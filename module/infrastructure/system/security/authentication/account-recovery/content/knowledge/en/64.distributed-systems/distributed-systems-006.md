@@ -1,61 +1,61 @@
-# Partial failure handling — Xử lý lỗi từng phần trong khôi phục tài khoản
+# Partial failure handling in account recovery
 
-## 1. Lỗi từng phần khác một yêu cầu thất bại hoàn toàn
+## 1. Partial failure differs from a completely failed request
 
-Một quy trình khôi phục tài khoản có thể phối hợp dịch vụ xác minh danh tính, đánh giá rủi ro, phê duyệt, quản lý credential, quản lý phiên và gửi thông báo. Một thành phần có thể thành công trong khi thành phần khác chưa xử lý, mất kết nối hoặc không phản hồi.
+An account recovery workflow may coordinate identity verification, risk evaluation, approvals, credential management, session management, and notification delivery. One component can succeed while another has not yet processed, lost connectivity, or failed to respond.
 
-**Partial failure** là tình huống chỉ một phần các bước hoặc tác động của quy trình đạt kết quả mong muốn. **Partial failure handling** là cách nhận diện trạng thái thực tế, giới hạn rủi ro và tiếp tục hoặc kết thúc quy trình mà không tạo thêm thay đổi trái phép.
+**Partial failure** is a situation where only part of the workflow's steps or effects reach the desired outcome. **Partial failure handling** is identifying the actual state, bounding risk, and continuing or terminating the workflow without creating unauthorized additional changes.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, lỗi từng phần có thể ảnh hưởng trực tiếp đến mật khẩu, MFA, passkey, token dùng một lần và phiên đăng nhập. Vì vậy, hệ thống không thể chỉ bắt exception rồi thử chạy lại toàn bộ luồng.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, partial failures can directly impact passwords, MFA, passkeys, single-use tokens, and login sessions. Therefore, the system cannot simply catch an exception and retry the entire flow.
 
-### Ví dụ mở đầu
+### Opening example
 
-Một người dùng mất thiết bị MFA. Dịch vụ danh tính đã ghi nhận thay đổi yếu tố xác thực, nhưng phản hồi về bộ điều phối bị mất. Trong cùng thời gian, dịch vụ phiên chưa xác nhận đã xử lý các phiên cũ và dịch vụ email đang ngừng hoạt động.
+A user loses their MFA device. The identity service records the authentication factor change, but the response back to the coordinator is lost. At the same time, the session service has not confirmed handling old sessions and the email service is down.
 
-Ba sự thật cần được giữ riêng:
+Three facts must be kept separate:
 
-- Thay đổi MFA có thể đã commit.
-- Điều kiện xử lý phiên có thể còn chờ.
-- Thông báo chưa được giao không chứng minh việc đổi MFA thất bại.
+- The MFA change may have committed.
+- Session handling conditions may still be pending.
+- An undelivered notification does not prove the MFA change failed.
 
-Nếu bộ điều phối đánh dấu mọi thứ là thất bại và mở lại token, nó có thể cho phép thực thi lần nữa. Nếu đánh dấu hoàn tất ngay, nó có thể che giấu một điều kiện bảo mật chưa đạt.
+If the coordinator marks everything as failed and reopens the token, it may permit execution a second time. If it marks complete immediately, it may conceal an unmet security condition.
 
-## 2. Phân loại lỗi theo điều đã biết về tác động
+## 2. Classify failures by what is known about the effect
 
-Một lỗi mạng hoặc mã phản hồi kỹ thuật không luôn cho biết tác động nghiệp vụ. Cần phân biệt ít nhất các nhóm sau:
+A network error or technical response code does not always tell the business impact. At minimum, distinguish the following groups:
 
-| Nhóm | Điều đã biết | Hướng xử lý |
+| Group | What is known | Handling direction |
 |---|---|---|
-| Chưa bắt đầu tác động | Có căn cứ rằng lệnh chưa được chấp nhận hoặc bước chưa chạy | Có thể thử lại nếu quyền và thời hạn còn phù hợp |
-| Thất bại chắc chắn không có tác động | Nguồn thực thi xác nhận transaction đã hủy hoặc hành động chưa thực hiện | Giữ kết quả và xác định có được retry hay không |
-| Tác động đã commit | Nguồn có thẩm quyền ghi nhận thành công | Không lặp hành động; xử lý các bước còn thiếu |
-| Kết quả chưa xác định | Không biết tác động đã xảy ra hay chưa | Tra cứu hoặc đối chiếu trước khi quyết định thực thi tiếp |
-| Thành công từng phần | Một số bước đã commit, một số bước còn chờ hoặc lỗi | Tiếp tục có điều phối hoặc bù trừ theo từng bước |
+| Effect not yet started | Basis exists that the command was not accepted or step has not run | May retry if grant and expiration remain valid |
+| Confirmed failure with no effect | Executing source confirms transaction aborted or action did not run | Keep outcome and determine whether retry is allowed |
+| Effect committed | Authoritative source recorded success | Do not repeat action; handle remaining missing steps |
+| Outcome unknown | Unknown whether the effect occurred or not | Look up or reconcile before deciding to execute further |
+| Partial success | Some steps committed while others are pending or errored | Continue with coordination or compensate step by step |
 
-Timeout thường thuộc nhóm chưa biết kết quả từ góc nhìn bên gọi. Dịch vụ nhận có thể đã hoàn tất rồi không gửi được phản hồi. Không đồng nhất timeout với “chưa có tác động”.
+Timeouts generally fall into the unknown-outcome group from the caller's perspective. The receiving service may have finished and failed to send the response. Do not equate timeout with "no effect."
 
-Lỗi xác thực, bằng chứng không đáp ứng chính sách và dịch vụ xác minh không phản hồi cũng khác nhau. Không thể suy ra người dùng giả mạo chỉ vì nhà cung cấp xác minh tạm thời không hoạt động; đồng thời, sự cố đó không cung cấp kết quả xác minh cần thiết để cấp quyền.
+Authentication errors, evidence failing policy, and an unresponsive verification service are also distinct. One cannot conclude a user is fraudulent just because a verification provider is temporarily down; at the same time, that outage does not supply the verification result needed to issue a grant.
 
-## 3. Xác định điều kiện an toàn trước khi chọn cách khắc phục
+## 3. Define safety conditions before choosing recovery actions
 
-Chiến lược xử lý cần dựa vào các bất biến của hành động khôi phục:
+Handling strategy must rely on the invariants of the recovery action:
 
-1. Chỉ đúng tenant, tài khoản, yêu cầu và phiên bản được phép chịu tác động.
-2. Một quyền dùng một lần không được thực hiện thêm vì retry hoặc mất phản hồi.
-3. Không cấp quyền mới khi thiếu điều kiện xác minh, rủi ro hoặc phê duyệt bắt buộc.
-4. Credential đã bị thu hồi hoặc thay thế không tự có hiệu lực trở lại do rollback.
-5. Các phiên và quyền bị ảnh hưởng được xử lý theo chính sách trước khi công bố mức hoàn tất tương ứng.
-6. Trạng thái chưa xác định được biểu diễn trung thực, không bị chuyển thành thành công hoặc thất bại theo phỏng đoán.
+1. Only the right tenant, account, request, and version may be affected.
+2. A single-use grant must not execute additionally due to retries or lost responses.
+3. No new authority is granted when required verification, risk, or approval conditions are missing.
+4. Revoked or replaced credentials do not become valid again via rollback.
+5. Affected sessions and grants are handled per policy before announcing the corresponding completion level.
+6. Unknown states are represented truthfully, not converted into success or failure by guesswork.
 
-Khi một điều kiện cần cho hành động nhạy cảm không thể xác minh, có thể cần giữ yêu cầu chờ hoặc hạn chế bước tiếp theo. Điều này không có nghĩa phải ngừng mọi chức năng của mọi tài khoản.
+When a condition required for a sensitive action cannot be verified, the request may need to be held or further steps restricted. This does not mean halting all functionality for all accounts.
 
-Giới hạn nên theo phạm vi rủi ro: thao tác đăng ký lại MFA, tài khoản đang tranh chấp hoặc tập phiên bị ảnh hưởng. Một lỗi gửi email đơn lẻ không nên tự biến thành lệnh khóa toàn hệ thống.
+Restrictions should follow risk scope: MFA re-enrollment operations, contested accounts, or affected session sets. A single email delivery failure should not turn into a system-wide lockout.
 
-Nếu có chế độ xử lý suy giảm, các điều kiện của nó phải được xác định trước theo chính sách. Không tự tạo một đường bỏ qua MFA hoặc bằng chứng vì hệ thống đang cần phục hồi nhanh.
+If a degraded processing mode exists, its conditions must be pre-defined by policy. Do not invent an MFA or evidence bypass just because the system needs quick recovery.
 
-## 4. Mô hình hóa kết quả từng bước và trạng thái toàn quy trình
+## 4. Model step-level results and overall workflow state
 
-Một cờ `failed` duy nhất không đủ cho luồng phân tán. Nên lưu trạng thái theo bước, định danh thao tác và kết quả có thể đối chiếu.
+A single `failed` flag is insufficient for distributed flows. Store state per step, operation identifiers, and reconcilable results.
 
 ```text
 recoveryOperationId
@@ -76,7 +76,7 @@ steps[]:
     lastErrorCode
 ```
 
-Các trạng thái bước có thể gồm:
+Possible step states may include:
 
 ```text
 NOT_STARTED
@@ -88,238 +88,238 @@ COMPENSATION_PENDING
 REQUIRES_INTERVENTION
 ```
 
-Đây là tập trạng thái minh họa, không phải một chuỗi mà mọi bước phải đi qua. `FAILED_NO_EFFECT` chỉ được dùng khi có căn cứ phù hợp; không đặt trạng thái này chỉ từ một timeout phía client.
+This is an illustrative state set, not a sequence every step must traverse. `FAILED_NO_EFFECT` may only be used when properly substantiated; do not set this state solely from a client-side timeout.
 
-Trạng thái toàn quy trình có thể tổng hợp từ các bước, nhưng phải giữ ý nghĩa nghiệp vụ. Ví dụ:
+Overall workflow state can aggregate from steps while preserving business meaning. For example:
 
-| Kết quả quan sát được | Cách mô tả phù hợp |
+| Observed outcome | Appropriate description |
 |---|---|
-| Chưa đổi credential, đang chờ kết quả xác minh | Chờ điều kiện đầu vào |
-| Chưa biết dịch vụ danh tính đã commit hay chưa | Đang đối chiếu kết quả thực thi |
-| Credential đã đổi, còn điều kiện phiên bắt buộc | Đang hoàn tất các bước bảo mật |
-| Đủ điều kiện bảo mật, email còn chờ | Hoàn tất hành động, thông báo đang xử lý nếu chính sách cho phép |
-| Không thể tự giải quyết một bất nhất | Cần can thiệp có thẩm quyền |
+| Credential not changed, waiting for verification result | Waiting for input conditions |
+| Unknown whether identity service committed | Reconciling execution result |
+| Credential changed, mandatory session condition remaining | Completing security steps |
+| Security conditions met, email still pending | Action complete; notification processing if policy permits |
+| Unable to automatically resolve an inconsistency | Requires authoritative intervention |
 
-Không cho phép một lỗi thông báo ghi đè kết quả credential đã thành công. Cũng không dùng trạng thái toàn quy trình để che mất một bước bảo mật còn chờ.
+Do not let a notification failure overwrite a successful credential result. Also do not use overall workflow state to hide a pending security step.
 
-## 5. Phân biệt bước bảo mật bắt buộc với tác vụ có thể chờ
+## 5. Separate mandatory security steps from deferrable tasks
 
-Mức độ phụ thuộc của mỗi bước phải được định nghĩa theo hành động và chính sách.
+Each step's dependency level must be defined by action and policy.
 
-| Bước | Vai trò có thể có | Khi lỗi cần xem xét |
+| Step | Possible role | When failing, consider |
 |---|---|---|
-| Xác minh danh tính | Điều kiện cấp quyền | Chưa được coi là đáp ứng nếu chưa có kết quả được chấp nhận |
-| Đánh giá rủi ro | Điều kiện cho hành động nhạy cảm | Giữ chờ hoặc dùng nhánh suy giảm đã được phê duyệt rõ |
-| Tiêu thụ grant và đổi credential | Tác động bảo mật chính | Cần kết quả bền vững và tính dùng một lần |
-| Xử lý phiên | Có thể là điều kiện bắt buộc trước khi mở truy cập | Xác nhận cơ chế vô hiệu hóa hoặc giữ giới hạn thích hợp |
-| Giao thông báo | Có thể tách khỏi commit hành động | Retry riêng; không tự đổi lại credential |
-| Cập nhật dashboard | Bản chiếu quan sát | Có thể đồng bộ lại từ nguồn có thẩm quyền |
+| Identity verification | Prerequisite for grant issuance | Not considered met without an accepted result |
+| Risk evaluation | Condition for sensitive action | Hold pending or use explicitly approved degraded branch |
+| Grant consumption and credential change | Primary security effect | Requires durable outcome and single-use enforcement |
+| Session handling | May be mandatory prerequisite before opening access | Confirm invalidation mechanism or keep appropriate restrictions |
+| Notification delivery | Can be decoupled from action commit | Retry separately; do not revert credential |
+| Dashboard update | Observation projection | Can resynchronize from authoritative source |
 
-Không mặc định mọi email đều là bước phụ. Nếu một thử thách qua email là điều kiện xác minh hoặc thông báo là điều kiện cụ thể của chính sách thực thi, lỗi ở bước đó phải được xử lý theo đúng vai trò.
+Do not assume every email is secondary. If an email challenge is a verification condition or notification is an explicit prerequisite of execution policy, a failure at that step must be handled per that role.
 
-Tương tự, việc một hệ thống phân tích hoặc dashboard chậm cập nhật không nhất thiết phải chặn hành động nếu nó không phải nguồn quyết định. Cần xác định đúng phụ thuộc để vừa giữ an toàn vừa tránh làm gián đoạn không cần thiết.
+Similarly, an analytics system or dashboard updating slowly does not necessarily have to block an action if it is not a decision source. Identify dependencies accurately to both maintain safety and avoid unnecessary disruption.
 
-## 6. Giảm khoảng hở bằng ranh giới giao dịch phù hợp
+## 6. Reduce gaps with appropriate transaction boundaries
 
-Trong cùng miền dữ liệu, nên phối hợp những thay đổi không được phép tách rời. Ví dụ, dịch vụ sở hữu credential có thể commit cùng nhau:
+Within the same data domain, changes that must not be separated should be coordinated. For example, the credential-owning service can commit together:
 
 ```text
-Tiêu thụ quyền thực thi
-    + đổi credential đúng phạm vi
-    + lưu kết quả operation
-    + cập nhật phiên bản bảo mật nếu áp dụng
-    + ghi outbox event
+Consume execution grant
+    + change credential within scope
+    + store operation result
+    + update security version if applicable
+    + write outbox event
     → commit
 ```
 
-Nếu transaction này thất bại và nguồn xác nhận đã rollback, các thay đổi thuộc transaction không được xem là đã commit. Nếu transaction đã commit nhưng phản hồi bị mất, operation vẫn cho phép tra cứu kết quả.
+If this transaction fails and the source confirms rollback, changes inside the transaction must not be treated as committed. If the transaction committed but the response was lost, the operation still permits looking up the result.
 
-Những thành phần ở cơ sở dữ liệu hoặc dịch vụ khác không tự nằm trong transaction đó. Outbox giúp phát sự kiện từ trạng thái đã lưu, nhưng không tự bảo đảm dịch vụ phiên hoặc nhà cung cấp thông báo đã thực hiện xong.
+Components in other databases or services are not automatically inside that transaction. Outbox helps emit events from saved state, but does not automatically guarantee the session service or notification provider finished executing.
 
-Nếu quyền và credential được quản lý ở hai dịch vụ, cần một contract cấp quyền và thực thi rõ ràng. Hai lời gọi lần lượt không tự có tính nguyên tử. Phải biết khi nào quyền được chốt, cách xử lý thu hồi cạnh tranh và cách tìm kết quả khi mất phản hồi.
+If grants and credentials are managed in two services, a clear authorization and execution contract is needed. Two sequential calls are not inherently atomic. It must be clear when the grant is locked in, how concurrent revocation is handled, and how results are found when responses are lost.
 
-Một bước kiểm tra từ xa rồi ghi ở nơi khác có thể có khoảng hở thay đổi trạng thái. Nếu chính sách đòi hỏi không được thực thi sau thu hồi tại điểm quyết định, cơ chế phối hợp phải thật sự đáp ứng yêu cầu đó, thay vì chỉ dựa vào việc vừa đọc được `approved = true`.
+Checking remotely and writing elsewhere can leave a state-change window. If policy forbids executing after revocation at the decision point, the coordination mechanism must genuinely satisfy that requirement instead of relying solely on having just read `approved = true`.
 
-## 7. Quy trình xử lý một lỗi từng phần
+## 7. Process for handling a partial failure
 
-Một trình tự thực tế có thể gồm:
+A practical sequence may include:
 
-### Bước 1: Ghi nhận lỗi và bảo toàn định danh
+### Step 1: Record the failure and preserve identifiers
 
-Giữ operation ID, step ID, tenant, tài khoản và phiên bản yêu cầu. Retry không được tạo ý định nghiệp vụ mới chỉ để vượt trạng thái lỗi.
+Keep the operation ID, step ID, tenant, account, and request version. Retries must not create a new business intent just to bypass an error state.
 
-Không ghi mật khẩu, OTP hoặc token thô vào báo cáo lỗi. Dữ liệu đối chiếu cần đủ để tìm operation mà không tạo thêm bản sao bí mật.
+Do not write passwords, OTPs, or raw tokens into error reports. Reconciliation data needs to be sufficient to locate the operation without creating extra copies of secrets.
 
-### Bước 2: Xác định phần đã biết và phần chưa biết
+### Step 2: Determine what is known and what is unknown
 
-Tra cứu kết quả ở dịch vụ sở hữu tác động, không chỉ đọc trạng thái phía bộ điều phối. Nếu chưa có căn cứ, giữ `OUTCOME_UNKNOWN` ở bên quan sát thay vì đoán.
+Look up the result at the service owning the effect, not just by reading coordinator state. Without basis, keep `OUTCOME_UNKNOWN` on the observer side rather than guessing.
 
-### Bước 3: Áp dụng giới hạn tạm thời khi cần
+### Step 3: Apply temporary restrictions when necessary
 
-Ngăn các bước có thể làm tăng quyền hoặc tạo thêm credential trong khi trạng thái chưa rõ. Nếu cần hạn chế truy cập tài khoản, phải có cơ chế thực thi ở các điểm truy cập thực tế; đổi một trường trạng thái mà mọi consumer bỏ qua không tạo ra giới hạn an toàn.
+Prevent steps that could escalate access or create extra credentials while state is unclear. If account access needs restriction, enforcement must exist at actual access points; flipping a state field ignored by every consumer creates no safety boundary.
 
-### Bước 4: Chọn cách tiếp tục theo từng bước
+### Step 4: Choose continuation per step
 
-Có thể retry một bước chưa có tác động, tiếp tục bước sau của một hành động đã commit, bù trừ một tài nguyên tạm hoặc chuyển sang can thiệp có thẩm quyền. Không dùng một quy tắc “lỗi thì chạy lại từ đầu” cho mọi loại tác động.
+One can retry a step with no effect, continue subsequent steps of a committed action, compensate a temporary resource, or escalate to authoritative intervention. Do not apply one "on error, restart from the beginning" rule to every type of effect.
 
-### Bước 5: Kiểm tra các điều kiện hiện hành
+### Step 5: Verify current conditions
 
-Trước hành động mới, kiểm tra thời hạn, phiên bản, phạm vi và trạng thái thu hồi theo contract. Việc đối chiếu một kết quả cũ và việc thực hiện một hành động mới có yêu cầu khác nhau.
+Before a new action, check expiration, version, scope, and revocation status per contract. Reconciling an old result and executing a new action have different requirements.
 
-### Bước 6: Ghi kết quả và thông báo đúng mức hoàn tất
+### Step 6: Record results and report the accurate completion level
 
-Lưu căn cứ quyết định tiếp tục hoặc dừng, kết quả từng bước và điều kiện còn chờ. Phản hồi cho người dùng phải phù hợp với trạng thái thực tế, không làm họ tưởng credential chưa đổi nếu nó đã đổi.
+Store the basis for continuing or stopping, step-level outcomes, and remaining pending conditions. User feedback must match actual state, avoiding making them think the credential did not change if it already did.
 
-## 8. Retry có kiểm soát và tính dùng một lần
+## 8. Controlled retries and single-use enforcement
 
-Retry phù hợp khi lỗi có thể phục hồi và dịch vụ đích có contract hỗ trợ. Cần giữ cùng định danh lệnh hoặc định danh bước, cùng nội dung được phép và cùng phạm vi.
+Retries are appropriate when errors are recoverable and the target service has a supporting contract. Keep the same command or step identifier, authorized content, and scope.
 
-Một luồng minh họa:
-
-```text
-Nhận lỗi hoặc timeout
-    → tra cứu operation bằng định danh ban đầu
-    → nếu đã thành công: nhận lại trạng thái, không thực thi thêm
-    → nếu chắc chắn chưa có tác động: cân nhắc retry còn hợp lệ
-    → nếu chưa rõ: tiếp tục đối chiếu hoặc chuyển xử lý
-```
-
-Khoảng lùi, phân tán thời điểm retry và giới hạn số tác vụ đồng thời giúp tránh làm dịch vụ đang lỗi quá tải. Các giới hạn này phục vụ vận hành, không thay thế kiểm tra quyền khôi phục.
-
-Một grant đã dùng không được chuyển về chưa dùng để retry thuận tiện. Nếu hai lệnh khác key cùng tham chiếu một grant, tính dùng một lần vẫn phải ngăn hành động thứ hai.
-
-Hết cửa sổ retry tự động không chứng minh lệnh thất bại không có tác động. Trạng thái chưa rõ vẫn cần được giữ và điều phối xử lý.
-
-Nếu dịch vụ đích không có chống trùng và cũng không cho tra cứu kết quả, việc retry một tác dụng phụ có thể gây lặp. Cần thay đổi cách tích hợp hoặc đưa trường hợp đó vào quy trình can thiệp, thay vì hứa tính thực thi một lần mà hệ thống không bảo đảm.
-
-## 9. Bù trừ không đồng nghĩa phục hồi mọi trạng thái cũ
-
-Một số tác động có thể đảo hoặc vô hiệu hóa tương đối rõ, như hủy một quyền tạm chưa dùng hoặc xóa tài nguyên staging do operation tạo. Những tác động khác không nên đảo máy móc.
-
-| Tác động đã xảy ra | Cách xử lý cần cân nhắc | Điều nguy hiểm |
-|---|---|---|
-| Mật khẩu đã đổi | Hoàn tất chính sách phiên, kiểm tra căn cứ hoặc mở luồng xử lý sự cố | Tự phục hồi mật khẩu cũ vì email gửi lỗi |
-| Phiên đã thu hồi | Giữ thu hồi và cho đăng nhập mới theo điều kiện | Kích hoạt lại phiên cũ để làm trạng thái giống trước |
-| Grant đã dùng | Giữ lịch sử tiêu thụ, đối chiếu operation | Mở lại grant vì mất phản hồi |
-| Yếu tố mới bị xác định không hợp lệ | Vô hiệu hóa theo chính sách, xác minh lại khi cần | Xóa lịch sử thay đổi như thể chưa từng thực thi |
-| Thông báo đã gửi | Gửi đính chính nếu cần và hạn chế quyền trong liên kết | Giả định có thể thu hồi mọi bản sao email |
-| Tài nguyên tạm chưa sử dụng | Thu hồi hoặc xử lý theo kế hoạch có nguồn gốc | Xóa theo tiêu chí quá rộng ảnh hưởng operation khác |
-
-Trong nhiều trường hợp, hướng an toàn là tiếp tục đưa hệ thống tới một trạng thái mới đã được xác minh, thay vì tua ngược. Ví dụ, credential đã đổi nhưng xử lý phiên còn chờ thì tiếp tục hoàn tất xử lý phiên, không quay lại credential cũ.
-
-Nếu nghi ngờ người yêu cầu là kẻ tấn công, không tiếp tục cấp quyền chỉ để hoàn thành quy trình. Cần chuyển sang nhánh bảo mật phù hợp, giữ các bằng chứng và kiểm soát những quyền đã phát sinh.
-
-## 10. Hủy yêu cầu, hết hạn và lỗi xảy ra đồng thời
-
-Một job có thể chờ lâu tới khi phê duyệt hoặc grant hết hạn. Việc job được tạo trong thời hạn không tự cho phép thực thi sau hạn. Dịch vụ có thẩm quyền cần kiểm tra thời gian tại điểm quyết định theo ngữ nghĩa đã định nghĩa.
-
-Nếu kết quả đã commit trước đó, trả lại trạng thái operation là quan sát hành động cũ, không phải thực hiện lại sau hạn. Đường tra cứu vẫn cần phân quyền và giới hạn dữ liệu phù hợp.
-
-Hủy yêu cầu có thể cạnh tranh với thực thi:
+An illustrative flow:
 
 ```text
-Nhánh A: hủy được chấp nhận trước điểm thực thi
-    → hành động mới không được thực hiện
-
-Nhánh B: hành động đã commit trước khi hủy có hiệu lực
-    → giữ sự thật đã commit
-    → đánh giá thao tác thu hồi hoặc xử lý tiếp nếu cần
+Receive error or timeout
+    → look up operation by original identifier
+    → if succeeded: accept state, do not execute further
+    → if confirmed no effect: consider valid retry
+    → if unknown: continue reconciliation or escalate
 ```
 
-Hệ thống phải có cơ chế phân xử tại miền có thẩm quyền, không dựa vào thứ tự event đến dashboard. Một message hủy đến muộn không tự đảo được thay đổi credential đã commit.
+Backoff, jitter, and concurrency limits help prevent overloading a failing service. These limits serve operations; they do not replace recovery grant checks.
 
-Lease của worker cũng là thời hạn khác. Worker cũ có thể vẫn chạy sau khi lease hết hạn; cần kiểm soát phiên bản sở hữu hoặc cơ chế tương đương ở nơi thực thi để ngăn lệnh cũ không còn hợp lệ.
+A used grant must not be reset to unused for convenient retrying. If two commands with different keys reference the same grant, single-use enforcement must still block the second action.
 
-## 11. Phiên đăng nhập là một phần của xử lý lỗi bảo mật
+Exhausting automatic retry windows does not prove a failed command had no effect. Unknown state must still be retained and coordinated for handling.
 
-Đổi credential và kiểm soát phiên cần được phối hợp theo chính sách. Nếu token hoặc phiên cũ vẫn có thể được chấp nhận sau thay đổi, việc báo hoàn tất quá sớm có thể gây hiểu nhầm về mức bảo vệ đã đạt.
+If the target service lacks deduplication and offers no result lookup, retrying a side effect can cause duplication. Change the integration approach or route such cases into an intervention workflow instead of promising once-only execution that the system cannot guarantee.
 
-Cần xác định rõ căn cứ cho trạng thái xử lý phiên:
+## 9. Compensation does not mean restoring every prior state
 
-- Dịch vụ sở hữu phiên đã commit trạng thái thu hồi nào?
-- Các điểm truy cập kiểm tra nguồn trạng thái hay một phiên bản bảo mật như thế nào?
-- Cache có thể chậm tới mức nào theo contract được chấp nhận?
-- Hành động nhạy cảm có yêu cầu kiểm tra mới hơn không?
+Some effects can be reversed or invalidated relatively cleanly, such as cancelling an unused temporary grant or deleting staging resources created by the operation. Other effects must not be mechanically reversed.
 
-Một ACK của broker không chứng minh phiên đã bị chặn. Một event đã phát cũng không chứng minh mọi dịch vụ đã áp dụng. Nếu chính sách đòi hỏi chặn ngay, phải có đường thực thi đáp ứng yêu cầu đó hoặc giữ giới hạn thích hợp.
-
-Nếu không thể hoàn tất bước phiên ngay, hệ thống có thể giữ trạng thái đang hoàn tất bảo mật và tiếp tục retry có định danh. Không tự mở một phiên đầy đủ cho người yêu cầu để “bù” cho lỗi xử lý phiên cũ.
-
-Giới hạn tạm thời phải có phạm vi, người chịu trách nhiệm và điều kiện giải phóng rõ ràng. Không để tài khoản rơi vào trạng thái khóa không ai biết cách xử lý chỉ vì một bước nền đã hết retry.
-
-## 12. Hàng đợi lỗi, đối chiếu và can thiệp thủ công
-
-Những lệnh lỗi kéo dài có thể được chuyển sang vùng chờ xử lý hoặc hàng đợi lỗi. Mục đích là giữ khả năng điều tra và điều phối tiếp, không phải tạo đường phát lại không giới hạn.
-
-Trước khi phát lại, cần kiểm tra:
-
-1. Operation có còn đúng tenant, tài khoản và phiên bản không?
-2. Dịch vụ đích đã có kết quả nào chưa?
-3. Quyền cho một hành động chưa thực hiện có còn hợp lệ không?
-4. Payload hoặc lỗi có chứa dữ liệu nhạy cảm cần được bảo vệ không?
-5. Người hoặc công cụ phát lại có thẩm quyền cho phạm vi này không?
-
-Phát lại giữ định danh nghiệp vụ và contract idempotency. Không sửa deadline, tenant hoặc trạng thái grant để lệnh cũ chạy được. Nếu cần một hành động mới, nó phải có quyết định và quyền mới theo chính sách.
-
-Một tác vụ đối chiếu có thể tìm các operation mắc kẹt, tra cứu nguồn và cập nhật trạng thái quan sát. Nó không được tự bịa một kết quả xác minh hoặc phê duyệt để làm các bảng khớp nhau.
-
-Can thiệp thủ công cũng cần được ghi nhận theo từng người và hành động. “Đã sửa bằng tay” không đủ để giải thích một tài khoản được mở lại hay một yếu tố xác thực bị thay đổi.
-
-## 13. Ví dụ xử lý một lần khôi phục MFA bị lỗi từng phần
-
-Giả sử operation `operation-demo-19` được phép đăng ký lại MFA và chính sách yêu cầu xử lý tập phiên bị ảnh hưởng trước khi công bố hoàn tất.
-
-| Mốc | Sự kiện | Trạng thái cần giữ |
+| Effect that occurred | Handling to consider | Danger |
 |---|---|---|
-| T1 | Dịch vụ danh tính nhận lệnh đúng phạm vi | Đang thực thi |
-| T2 | Credential, tiêu thụ grant, operation và outbox cùng commit | Hành động chính đã thành công tại nguồn |
-| T3 | Phản hồi về bộ điều phối bị mất | Bộ điều phối chưa rõ kết quả, không được mở lại grant |
-| T4 | Dịch vụ phiên tạm thời chưa xử lý được | Còn điều kiện bảo mật chờ hoàn tất |
-| T5 | Bộ điều phối tra cứu cùng operation | Nhận lại kết quả đã commit, không đổi MFA lần nữa |
-| T6 | Bước phiên được retry theo cùng định danh | Đối chiếu hoặc thực thi phần còn thiếu |
-| T7 | Có căn cứ chính sách phiên đã được áp dụng | Có thể đạt điều kiện hoàn tất bảo mật |
-| T8 | Email vẫn chờ gửi | Theo dõi riêng trạng thái thông báo nếu chính sách cho phép |
+| Password changed | Complete session policy, verify basis, or open incident flow | Automatically restoring old password because email failed |
+| Sessions revoked | Keep revoked and allow fresh login under conditions | Reactivating old sessions to match prior state |
+| Grant used | Preserve consumption history, reconcile operation | Reopening grant due to lost response |
+| New factor determined invalid | Invalidate per policy, re-verify when needed | Deleting change history as if never executed |
+| Notification sent | Send correction if needed and restrict link privileges | Assuming every email copy can be recalled |
+| Unused temporary resource | Revoke or clean up per traced plan | Deleting by overly broad criteria affecting other operations |
 
-Nếu đến T6 xuất hiện cảnh báo bằng chứng bị giả mạo, không chỉ tiếp tục theo kế hoạch cũ. Hệ thống cần đánh giá trạng thái mới và áp dụng nhánh xử lý sự cố, chẳng hạn vô hiệu hóa yếu tố hoặc quyền liên quan theo chính sách.
+In many cases, the safe path is moving forward to a newly verified state rather than rewinding. For instance, if the credential changed and session handling is pending, continue completing session handling rather than reverting to the old credential.
 
-Nếu bước phiên chưa thể xác nhận, trạng thái chưa hoàn tất phải còn được nhìn thấy. Việc operation chính đã commit giúp biết sự thật, nhưng không tự làm mọi phụ thuộc bảo mật thành công.
+If the requester is suspected to be an attacker, do not continue issuing privileges just to finish the workflow. Transition to an appropriate security branch, preserve evidence, and control any privileges already generated.
 
-## 14. Phản hồi cho người dùng và khả năng quan sát
+## 10. Cancellation, expiration, and concurrent failures
 
-Người dùng cần hiểu liệu họ nên chờ, đăng nhập lại hay thực hiện một bước xác minh mới. Một phản hồi “lỗi, hãy thử lại” cho mọi trường hợp có thể khiến họ tạo nhiều yêu cầu hoặc thay đổi nội dung trong khi thao tác cũ đã commit.
+A job may wait long enough for approval or the grant to expire. Having been created within the deadline does not automatically allow execution after expiration. The authoritative service must check time at the decision point per defined semantics.
 
-Phản hồi phù hợp có thể nêu rằng yêu cầu đang được xác nhận kết quả hoặc đang hoàn tất bước bảo mật, đồng thời cung cấp cách kiểm tra trạng thái được phân quyền. Không cần tiết lộ topology nội bộ hoặc dữ liệu phát hiện gian lận cho người chưa được xác minh.
+If the result already committed beforehand, returning operation status is observing an old action, not re-executing after expiration. The lookup path still needs appropriate authorization and data limits.
 
-Endpoint tra cứu operation cần kiểm soát người gọi, tenant, tài khoản và mức dữ liệu trả về. Biết operation ID không tự cho phép xem hồ sơ khôi phục hoặc nhận lại một bí mật.
+Request cancellation can compete with execution:
 
-Những chỉ số hữu ích gồm:
+```text
+Branch A: cancellation accepted before decision point
+    → new action is not executed
 
-- Số operation có kết quả chưa xác định và thời gian tồn tại của chúng.
-- Số trường hợp credential đã commit nhưng điều kiện phiên còn chờ.
-- Độ trễ outbox, số lần giao lại và lỗi đối chiếu.
-- Lệnh bị phát lại khi quyền đã hết hạn hoặc phiên bản đã đổi.
-- Bước bù trừ thất bại và số trường hợp cần can thiệp.
+Branch B: action committed before cancellation took effect
+    → preserve committed fact
+    → evaluate revocation or follow-up handling if needed
+```
 
-Nhật ký nên liên kết request, operation, step, attempt và nguồn kết quả, nhưng không chứa token thô, mật khẩu hoặc recovery code. Một cảnh báo được đóng phải có căn cứ xử lý, không chỉ là thay đổi nhãn trạng thái.
+The system must have an arbitration mechanism in the authoritative domain, not rely on event arrival order at a dashboard. A late cancellation message cannot automatically undo a committed credential change.
 
-## 15. Các tình huống thiết kế cần được làm rõ
+Worker leases are also another deadline. An old worker may still run after its lease expires; ownership versioning or an equivalent mechanism at the executing party is needed to block no-longer-valid stale commands.
 
-Những tình huống sau mô tả hành vi mong muốn, không phải báo cáo đã chạy kiểm thử hệ thống:
+## 11. Login sessions are part of security failure handling
 
-| Tình huống | Hành vi phù hợp |
+Credential changes and session control must be coordinated per policy. If old tokens or sessions remain acceptable after a change, reporting completion too early can mislead about the protection achieved.
+
+Establish clear basis for session handling status:
+
+- Which revocation state did the session-owning service commit?
+- How do access points check the state source or a security version?
+- How stale can caches be under the accepted contract?
+- Do sensitive actions require fresher checks?
+
+A broker ACK does not prove sessions are blocked. An emitted event also does not prove every service applied it. If policy mandates immediate blocking, an enforcement path meeting that requirement must exist, or appropriate restrictions must remain in place.
+
+If the session step cannot confirm immediately, the system can hold a security-completing state and continue retrying with identifiers. Do not automatically open a full session for the requester to "compensate" for an old-session handling failure.
+
+Temporary restrictions must have clear scope, accountable owners, and release criteria. Do not leave an account stuck in a lockout nobody knows how to resolve simply because a background step exhausted retries.
+
+## 12. Error queues, reconciliation, and manual intervention
+
+Long-failing commands can be moved to a holding area or error queue. The purpose is to preserve investigation and continued coordination, not to create an unrestricted replay path.
+
+Before replaying, verify:
+
+1. Does the operation still match the tenant, account, and version?
+2. Does the target service already have a result?
+3. Is the authority for an unexecuted action still valid?
+4. Do the payload or errors contain sensitive data needing protection?
+5. Is the person or replay tool authorized for this scope?
+
+Replay preserves business identifiers and the idempotency contract. Do not edit deadlines, tenants, or grant status just to make an old command run. If a new action is needed, it must have a new decision and grant per policy.
+
+A reconciliation task can find stuck operations, query sources, and update observed state. It must not fabricate a verification or approval result just to make tables match.
+
+Manual intervention must also be recorded by person and action. "Fixed manually" is insufficient to explain an account being reopened or an authentication factor changed.
+
+## 13. Example handling a partially failed MFA recovery
+
+Suppose operation `operation-demo-19` is authorized to re-enroll MFA and policy requires handling affected sessions before announcing completion.
+
+| Milestone | Event | State to maintain |
+|---|---|---|
+| T1 | Identity service receives properly scoped command | Executing |
+| T2 | Credential, grant consumption, operation, and outbox commit together | Primary action succeeded at source |
+| T3 | Response back to coordinator is lost | Coordinator has unknown outcome; must not reopen grant |
+| T4 | Session service is temporarily unable to process | Security conditions still pending completion |
+| T5 | Coordinator looks up the same operation | Receives committed result; does not change MFA again |
+| T6 | Session step retried with the same identifier | Reconciles or executes missing portion |
+| T7 | Basis obtained that session policy was applied | Security completion conditions can be satisfied |
+| T8 | Email still waiting to send | Track notification status separately if policy permits |
+
+If at T6 a forged-evidence alert appears, do not simply continue the old plan. The system must evaluate the new state and apply an incident handling branch, such as invalidating related factors or grants per policy.
+
+If the session step cannot yet be confirmed, the incomplete state must remain visible. The primary operation committing establishes the fact, but does not make all security dependencies succeed.
+
+## 14. User feedback and observability
+
+Users need to understand whether they should wait, sign in again, or perform a new verification step. A generic "error, please try again" response for every case can cause them to create multiple requests or alter content while the old operation already committed.
+
+Appropriate feedback can state that the request is confirming outcomes or completing security steps, while providing an authorized status-check mechanism. Internal topology or fraud-detection data need not be exposed to unverified callers.
+
+The operation lookup endpoint must enforce controls on caller, tenant, account, and returned data level. Knowing an operation ID does not automatically authorize viewing the recovery case or receiving a secret again.
+
+Useful metrics include:
+
+- Count of operations with unknown outcomes and their age.
+- Count of cases where credential committed while session conditions remain pending.
+- Outbox lag, redeliveries, and reconciliation errors.
+- Commands replayed after grant expiration or version change.
+- Failed compensation steps and cases requiring intervention.
+
+Logs should link request, operation, step, attempt, and outcome source, without containing raw tokens, passwords, or recovery codes. Closing an alert must have a resolution basis, not just a status label change.
+
+## 15. Design scenarios to clarify
+
+The following scenarios describe desired behavior, not reports of executed system tests:
+
+| Scenario | Appropriate behavior |
 |---|---|
-| Dịch vụ xác minh không phản hồi | Giữ trạng thái chưa có kết quả, không suy ra xác minh thành công |
-| Thay credential commit nhưng mất phản hồi | Tra cứu operation, không thực hiện thêm lần nữa |
-| Transaction chính được xác nhận rollback | Không công bố tác động đã commit; retry chỉ khi quyền còn phù hợp |
-| Dịch vụ phiên chưa xác nhận điều kiện bắt buộc | Giữ trạng thái còn chờ và giới hạn cần thiết |
-| Email lỗi sau khi credential đã đổi | Retry thông báo riêng, không khôi phục credential cũ |
-| Grant hết hạn trong lúc job chờ | Không dùng thời điểm tạo job để bỏ qua hạn thực thi |
-| Hủy yêu cầu đến sau khi hành động đã commit | Giữ lịch sử và xử lý thu hồi hoặc bước tiếp theo theo chính sách |
-| Worker cũ tiếp tục sau khi mất lease | Nơi thực thi ngăn lệnh không còn hợp lệ |
-| Hàng đợi lỗi được phát lại thủ công | Kiểm tra quyền, kết quả nguồn và phiên bản trước khi chạy |
-| Không còn đủ căn cứ xác định tác động bên ngoài | Giữ trạng thái chưa rõ, không tự đánh dấu không có tác động |
-| Có cảnh báo giả mạo sau thành công từng phần | Chuyển sang xử lý bảo mật mới, không hoàn tất máy móc |
+| Verification service unresponsive | Keep no-result state; do not infer verification succeeded |
+| Credential change commits but response lost | Look up operation; do not execute again |
+| Primary transaction confirmed rolled back | Do not announce committed effect; retry only if grant remains valid |
+| Session service has not confirmed mandatory condition | Keep pending state and necessary restrictions |
+| Email fails after credential already changed | Retry notification separately; do not restore old credential |
+| Grant expires while job waits | Do not use job creation time to bypass execution deadline |
+| Cancellation arrives after action committed | Preserve history and handle revocation or follow-up per policy |
+| Old worker continues after losing lease | Executing party blocks no-longer-valid command |
+| Error queue manually replayed | Check permissions, source result, and version before running |
+| Insufficient basis to determine external effect | Keep unknown state; do not mark as no effect |
+| Forgery alert after partial success | Transition to new security handling; do not complete mechanically |
 
-Những lỗi cốt lõi là coi timeout như rollback chắc chắn, thử lại toàn bộ quy trình với key mới, mở lại quyền đã dùng và đánh dấu hoàn tất khi các điều kiện bảo mật còn thiếu.
+Core mistakes are treating timeouts as guaranteed rollbacks, retrying the entire flow with a new key, reopening used grants, and marking complete while security conditions remain missing.
 
-Xử lý lỗi từng phần an toàn cần bảo toàn sự thật đã commit, xác định rõ phần chưa biết và chọn hành động tiếp theo theo từng tác động. Một luồng khôi phục mật khẩu, MFA hoặc passkey phải tiếp tục hướng tới trạng thái an toàn có thể giải thích, thay vì chỉ cố làm mọi dịch vụ hiển thị cùng một nhãn thành công.
+Safe partial failure handling requires preserving committed facts, explicitly identifying unknowns, and choosing next actions effect by effect. A password, MFA, or passkey recovery flow must continue advancing toward an explainable safe state rather than merely trying to make every service display the same success label.

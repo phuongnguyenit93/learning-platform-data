@@ -1,28 +1,28 @@
-# Permission theo action: định nghĩa quyền từ hành động nghiệp vụ
+# Action-Based Permissions: Defining Permissions from Business Actions
 
-Một user có thể xem tài liệu nhưng không được sửa, có thể xem báo cáo nhưng không được xuất CSV, hoặc có quyền tạo yêu cầu thanh toán nhưng không được tự phê duyệt. Nếu hệ thống chỉ hỏi “user có role `editor` không?” rồi mở tất cả thao tác trên tài liệu, những ranh giới này dễ bị phá vỡ.
+A user may be allowed to view a document but not edit it, view a report but not export it to CSV, or create a payment request but not approve their own request. If the system only asks "does the user have the `editor` role?" and then opens up all operations on documents, these boundaries are easily broken.
 
-**Permission theo action** là cách mô hình hóa quyền dựa trên **hành động được phép thực hiện**, chẳng hạn `document:read`, `document:update`, `document:publish` hoặc `report:export`. Action được định nghĩa bằng **ngữ nghĩa nghiệp vụ**, không đơn thuần bằng URL hay HTTP method. Khi đánh giá một request, hệ thống kết hợp permission phù hợp với **subject – action – resource – context** để quyết định liệu thao tác cụ thể có được thực thi hay không.
+**Action-based permissions** are a way of modeling permissions based on the **allowed action to be performed**, such as `document:read`, `document:update`, `document:publish`, or `report:export`. Actions are defined by **business semantics**, not merely by URL or HTTP method. When evaluating a request, the system combines the matching permission with **subject – action – resource – context** to decide whether the specific operation can be executed.
 
-Bài thuộc chương **Permission model** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung liên kết việc phân quyền theo action với RBAC, ABAC, ACL/object-level authorization, tenant isolation, thực thi tại server, quản trị policy, audit và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Permission model** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The content connects action-based authorization with RBAC, ABAC, ACL/object-level authorization, tenant isolation, server-side enforcement, policy governance, auditing, and access vulnerability testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **action**, **permission**, **role**, **resource**, **scope** và **authorization decision**.
-- Thiết kế danh mục action từ nghiệp vụ với tên rõ ràng, ví dụ `document:read`, `document:approve`, `document:share`.
-- Hiểu tại sao `read` không mặc nhiên bao gồm `list`, `download`, `export` hoặc `share`; `update` không mặc nhiên bao gồm `publish` hay `delete`.
-- Liên kết permission theo action với role assignment (RBAC), thuộc tính (ABAC), owner/ACL và tenant principal.
-- Ánh xạ các route, GraphQL resolver, background job và sự kiện nghiệp vụ vào **action kiểm tra quyền độc lập**.
-- Thiết kế policy/PEP có nguyên tắc **chỉ Permit khi action được cấp hợp lệ**, kể cả với action mới hoặc action không được nhận diện.
-- Xây dựng cấu trúc dữ liệu, code minh họa, audit và kiểm thử để ngăn BFLA, BOLA/IDOR và truy cập chéo tenant.
+- Distinguish **action**, **permission**, **role**, **resource**, **scope**, and **authorization decision**.
+- Design an action catalog from business requirements with clear names, such as `document:read`, `document:approve`, `document:share`.
+- Understand why `read` does not implicitly include `list`, `download`, `export`, or `share`; and `update` does not implicitly include `publish` or `delete`.
+- Link action-based permissions with role assignment (RBAC), attributes (ABAC), owner/ACL, and tenant principal.
+- Map routes, GraphQL resolvers, background jobs, and business events to **independent authorization check actions**.
+- Design policies/PEPs with the principle of **only Permit when the action is validly granted**, even for new or unrecognized actions.
+- Build data structures, illustrative code, audits, and tests to prevent BFLA, BOLA/IDOR, and cross-tenant access.
 
-## 2. Action, permission và decision không phải một
+## 2. Action, Permission, and Decision Are Not the Same
 
-### Action là thao tác muốn thực hiện
+### Action Is the Desired Operation
 
-**Action** mô tả một hành động trên loại tài nguyên hoặc miền nghiệp vụ:
+An **Action** describes an operation on a resource type or business domain:
 
 ```text
 document:read
@@ -37,11 +37,11 @@ role:assign
 invoice:approve
 ```
 
-Tên action chỉ là **định danh ổn định**. Nó không tự cấp quyền. User gọi endpoint xuất dữ liệu có thể yêu cầu action `document:export`, còn PDP phải xét user, tài nguyên, tenant, các điều kiện cụ thể và policy để trả quyết định.
+An action name is only a **stable identifier**. It does not grant permission by itself. A user calling a data export endpoint may request the `document:export` action, while the PDP must evaluate the user, resource, tenant, specific conditions, and policy to return a decision.
 
-### Permission là khả năng được cấp theo chính sách
+### Permission Is a Capability Granted by Policy
 
-Một permission có thể được hiểu là quyền thực hiện một **action trên một loại tài nguyên hoặc phạm vi xác định**. Ví dụ:
+A permission can be understood as the right to perform an **action on a defined resource type or scope**. For example:
 
 ```text
 Permission definition:
@@ -56,9 +56,9 @@ Grant:
   tenant        = "tenant-A"
 ```
 
-Trong RBAC, permission thường được gán cho **role** rồi role được gán cho principal. Trong hệ thống có ACL, một grant có thể gắn trực tiếp với object; trong ABAC, permission còn phụ thuộc vào thuộc tính tại thời điểm đánh giá. Cần phân biệt **định nghĩa permission** với **grant/assignment** và **kết quả evaluation**.
+In RBAC, permissions are usually assigned to a **role**, and the role is then assigned to a principal. In systems with ACLs, a grant may be attached directly to an object; in ABAC, permissions also depend on attributes at evaluation time. It is necessary to distinguish **permission definition** from **grant/assignment** and **evaluation result**.
 
-### Decision là kết quả với đủ đầu vào
+### Decision Is the Result Given Full Inputs
 
 ```text
 AuthorizationDecision = Evaluate(
@@ -69,60 +69,60 @@ AuthorizationDecision = Evaluate(
 )
 ```
 
-| Thành phần | Ví dụ | Trả lời câu hỏi |
+| Component | Example | Answers the question |
 | --- | --- | --- |
-| **Subject** | Lan, `tp-A-17`, role `editor` | Ai đang yêu cầu, trong tư cách nào? |
-| **Action** | `document:update` | Muốn thực hiện thao tác gì? |
-| **Resource** | `doc-A-42`, owner Lan, tenant A | Trên tài nguyên nào? |
-| **Context** | Trạng thái `DRAFT`, thời điểm, mức xác thực | Điều kiện hiện tại ra sao? |
-| **Decision** | `PERMIT` hoặc `DENY` | Có được thực thi action này không? |
+| **Subject** | Lan, `tp-A-17`, role `editor` | Who is making the request, in what capacity? |
+| **Action** | `document:update` | What operation do they want to perform? |
+| **Resource** | `doc-A-42`, owner Lan, tenant A | On which resource? |
+| **Context** | State `DRAFT`, timestamp, authentication level | What are the current conditions? |
+| **Decision** | `PERMIT` or `DENY` | Is this action allowed to execute? |
 
-**Có permission trong danh sách role không có nghĩa mọi request với action ấy đều được phép.** Nếu user có `document:update` nhưng tài liệu thuộc tenant khác hoặc đang `PUBLISHED`, PDP/PEP vẫn có thể từ chối.
+**Having a permission in a role's list does not mean every request with that action is allowed.** If a user has `document:update` but the document belongs to another tenant or is in `PUBLISHED` state, the PDP/PEP can still deny it.
 
-## 3. Xây danh mục action theo nghiệp vụ
+## 3. Building an Action Catalog from Business Logic
 
-Một catalog action tốt phản ánh **những khả năng quan trọng cần được kiểm soát riêng**, không chỉ các thao tác CRUD.
+A good action catalog reflects **important capabilities that need to be controlled separately**, not just CRUD operations.
 
-### Ví dụ vòng đời tài liệu
+### Document Lifecycle Example
 
-| Action | Ý nghĩa nghiệp vụ | Điều kiện thường gặp |
+| Action | Business meaning | Common conditions |
 | --- | --- | --- |
-| `document:create` | Tạo tài liệu trong phạm vi được cấp | Có quyền tạo trong tenant/project |
-| `document:list` | Liệt kê tập tài liệu/metadata | Filter theo tenant, visibility và quyền trên từng item |
-| `document:read` | Xem nội dung tài liệu cụ thể | ACL, classification, owner |
-| `document:update` | Chỉnh sửa nội dung hoặc thuộc tính được phép | State `DRAFT`, grant sửa, field restrictions |
-| `document:delete` | Xóa hoặc đưa vào thùng rác | Không bị legal hold; quyền xóa riêng |
-| `document:submit` | Gửi tài liệu vào luồng review | Role và state transition hợp lệ |
-| `document:approve` | Phê duyệt tài liệu | Approver, không vi phạm SoD |
-| `document:publish` | Xuất bản cho đối tượng đọc mới | Có quyền publish, state thích hợp |
-| `document:download` | Tải bản gốc hoặc file đính kèm | Đúng artifact và chính sách chia sẻ |
-| `document:export` | Xuất dữ liệu thành file/tập dữ liệu | Giới hạn hàng, trường, tenant và đích xuất |
-| `document:share` | Cấp khả năng truy cập cho người khác | Có quyền quản trị chia sẻ, người nhận hợp lệ |
-| `document:manage_permissions` | Sửa ACL của tài liệu | Phải có quyền quản lý permission, không chỉ quyền đọc |
+| `document:create` | Create a document within a granted scope | Has permission to create in the tenant/project |
+| `document:list` | List document sets/metadata | Filter by tenant, visibility, and per-item permissions |
+| `document:read` | View content of a specific document | ACL, classification, owner |
+| `document:update` | Edit allowed content or attributes | `DRAFT` state, edit grant, field restrictions |
+| `document:delete` | Delete or move to trash | Not under legal hold; separate delete permission |
+| `document:submit` | Submit document to review workflow | Role and valid state transition |
+| `document:approve` | Approve document | Approver, does not violate SoD |
+| `document:publish` | Publish to a new audience | Has publish permission, appropriate state |
+| `document:download` | Download original file or attachments | Matching artifact and sharing policy |
+| `document:export` | Export data into a file/dataset | Row, field, tenant, and destination limits |
+| `document:share` | Grant access capability to others | Has share management permission, valid recipients |
+| `document:manage_permissions` | Modify document ACL | Must have permission management rights, not just read |
 
-Nếu sản phẩm có những action này, điều quan trọng là **định nghĩa rõ ranh giới**, không bắt buộc tên phải chính xác như bảng. Ví dụ một ứng dụng có thể xem `download` là một biến thể `read` nếu đó là **quyết định policy có chủ đích, đã đánh giá rủi ro và được thực thi nhất quán**. Không được tự giả định hai thao tác tương đương chỉ vì đều trả dữ liệu.
+If a product has these actions, the important thing is to **define clear boundaries**, without forcing names to match the table verbatim. For example, an application may treat `download` as a variant of `read` if that is an **intentional policy decision that has been risk-assessed and consistently enforced**. Never assume two operations are equivalent just because both return data.
 
-### Ví dụ quản trị tenant
+### Tenant Administration Example
 
-| Action | Không đồng nghĩa với |
+| Action | Not synonymous with |
 | --- | --- |
 | `member:read` | `member:invite` |
 | `member:invite` | `member:remove` |
 | `role:read` | `role:assign` |
-| `role:assign` | `role:publish_definition` hoặc `policy:publish` |
+| `role:assign` | `role:publish_definition` or `policy:publish` |
 | `api_key:create` | `api_key:read_secret` |
 | `billing:read` | `billing:update_payment_method` |
 
-Các action quản trị có mức rủi ro cao cần chính sách **least privilege**, reviewer/approval nếu cần và audit rõ actor, target, tenant.
+High-risk administrative actions require a **least privilege** policy, reviewer/approval if needed, and clear auditing of actor, target, and tenant.
 
-## 4. Đặt tên action có hệ thống
+## 4. Systematic Action Naming
 
-Một quy ước thường gặp:
+A common convention:
 
 ```text
 <resource-type-or-domain>:<verb>
 
-Ví dụ:
+Example:
   document:read
   document:update
   document:export
@@ -131,71 +131,71 @@ Ví dụ:
   role:assign
 ```
 
-Đây là **quy ước do ứng dụng chọn**, không phải cú pháp bắt buộc của mọi policy engine. Điều cần giữ là tên action **duy nhất, có nghĩa ổn định và không mơ hồ**.
+This is an **application-chosen convention**, not a mandatory syntax for every policy engine. What must be maintained is that action names are **unique, semantically stable, and unambiguous**.
 
-### Quy tắc thực tế
+### Practical Rules
 
-1. **Dùng động từ nghiệp vụ:** `publish`, `approve`, `refund` thể hiện ranh giới tốt hơn `write` nếu hai thao tác có độ nhạy cảm khác nhau.
-2. **Tránh tên quá rộng:** `document:manage` dễ bao gồm update, delete, share và export ngoài ý định.
-3. **Tránh tên dựa vào UI:** `click_publish_button` có thể thay đổi khi thiết kế giao diện, trong khi action `document:publish` vẫn ổn định.
-4. **Tránh tên dựa vào path/HTTP verb:** `POST_/documents` vừa khó quản trị vừa không phản ánh thao tác.
-5. **Có namespace/resource type:** phân biệt `invoice:approve` với `document:approve`.
-6. **Xác định ngữ nghĩa từng action:** điều kiện, dữ liệu trả về, side effect, object scope và log.
-7. **Version/migrate có kiểm soát:** đổi tên action phải cập nhật code, policy, kiểm thử, catalog và audit.
+1. **Use business verbs:** `publish`, `approve`, `refund` express boundaries better than `write` if the two operations have different sensitivity levels.
+2. **Avoid overly broad names:** `document:manage` can easily imply update, delete, share, and export unintentionally.
+3. **Avoid UI-based names:** `click_publish_button` can change when the UI is redesigned, whereas `document:publish` remains stable.
+4. **Avoid path/HTTP-verb-based names:** `POST_/documents` is both hard to govern and does not reflect the operation.
+5. **Include namespace/resource type:** distinguish `invoice:approve` from `document:approve`.
+6. **Define semantics for each action:** conditions, returned data, side effects, object scope, and logging.
+7. **Controlled versioning/migration:** renaming an action requires updating code, policies, tests, catalog, and audits.
 
-Một action mới chưa có rule cho phép phải **mặc định bị từ chối**, thay vì được đưa vào `all_actions` ngoài kiểm soát.
+A new action without an allow rule must be **denied by default**, rather than being placed into `all_actions` without control.
 
-### Permission catalog nên ghi gì?
+### What Should a Permission Catalog Record?
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 | --- | --- |
 | `code` | `document:export` |
 | `resourceType` | `document` |
-| `description` | Xuất dữ liệu tài liệu hoặc danh sách tài liệu |
+| `description` | Export document data or document list |
 | `riskLevel` | `HIGH` |
 | `scopeType` | `tenant/project/object` |
 | `requiresObjectCheck` | `true` |
-| `dataClassification` | Cho phép theo policy dữ liệu |
+| `dataClassification` | Allowed per data policy |
 | `auditCategory` | `DATA_EXPORT` |
-| `status` | `ACTIVE` hoặc `DEPRECATED` |
+| `status` | `ACTIVE` or `DEPRECATED` |
 
-Các trường này là **schema minh họa của ứng dụng**. Catalog giúp các team không tạo tên tương đương nhưng khác cách viết, ví dụ `doc:export` và `document:download_all`, khi thực tế cùng side effect cần kiểm tra.
+These fields are an **illustrative application schema**. The catalog helps teams avoid creating semantically equivalent names with different spellings, such as `doc:export` and `document:download_all`, when in reality they share the same side effect that must be checked.
 
-## 5. Action nghiệp vụ khác HTTP method
+## 5. Business Actions Differ from HTTP Methods
 
-HTTP method mô tả ý định xử lý tài nguyên trên giao thức HTTP, **không tự quyết định quyền nghiệp vụ**.
+HTTP methods describe resource handling intent at the HTTP protocol level; **they do not determine business permissions**.
 
-| HTTP request | Action nghiệp vụ đề xuất | Vì sao không thể chỉ kiểm method? |
+| HTTP request | Suggested business action | Why method checks alone are insufficient |
 | --- | --- | --- |
-| `GET /documents/:id` | `document:read` | Cần kiểm quyền trên đúng object |
-| `GET /documents` | `document:list` | Có thể lộ metadata hoặc số lượng bản ghi |
-| `PATCH /documents/:id` | `document:update` | Cần kiểm field và state |
-| `POST /documents/:id/submit` | `document:submit` | POST này không phải “tạo tài liệu” |
-| `POST /documents/:id/approve` | `document:approve` | Quyền duyệt tách quyền sửa |
-| `POST /documents/export` | `document:export` | Xuất hàng loạt không phải create thông thường |
-| `POST /documents/:id/share` | `document:share` | Có thể tạo grant cho user khác |
-| `DELETE /documents/:id` | `document:delete` | Quyền xóa riêng, legal hold |
-| `POST /roles/:id/assignments` | `role:assign` | Phải kiểm quyền quản trị role và target |
+| `GET /documents/:id` | `document:read` | Requires checking permission on the exact object |
+| `GET /documents` | `document:list` | Can leak metadata or record counts |
+| `PATCH /documents/:id` | `document:update` | Requires checking fields and state |
+| `POST /documents/:id/submit` | `document:submit` | This POST is not "create document" |
+| `POST /documents/:id/approve` | `document:approve` | Approval permission is separate from edit |
+| `POST /documents/export` | `document:export` | Bulk export is not a normal create |
+| `POST /documents/:id/share` | `document:share` | Can create a grant for another user |
+| `DELETE /documents/:id` | `document:delete` | Separate delete permission, legal hold |
+| `POST /roles/:id/assignments` | `role:assign` | Must check role management permission and target |
 
-Một URL `POST` có thể thực hiện bất kỳ thao tác nghiệp vụ nào; một `GET` cũng có thể lộ thông tin nhạy cảm. **Không nên thiết kế permission chỉ có `GET_ALLOWED` hoặc `POST_ALLOWED`**.
+A `POST` URL can perform any business operation; a `GET` can also leak sensitive information. **Do not design permissions solely as `GET_ALLOWED` or `POST_ALLOWED`**.
 
-### Action không phải tên frontend event
+### Actions Are Not Frontend Event Names
 
-Frontend ẩn nút “Export” cho viewer là cải thiện UX, nhưng caller vẫn có thể gửi HTTP trực tiếp, gọi GraphQL mutation, WebSocket action hoặc message tương đương. **Server phải ánh xạ mọi đường vào thực hiện cùng side effect sang cùng chính sách action**, không tin rằng nút đã ẩn.
+Hiding an "Export" button in the frontend for viewers is a UX improvement, but callers can still send HTTP requests directly, call GraphQL mutations, WebSocket actions, or equivalent messages. **The server must map every entry path performing the same side effect to the same action policy**, never trusting that a button was hidden.
 
-## 6. Một action có thể bao phủ nhiều endpoint — và ngược lại
+## 6. One Action Can Cover Multiple Endpoints — and Vice Versa
 
-Đôi khi một action được dùng ở nhiều endpoint:
+Sometimes one action is used across multiple endpoints:
 
 ```text
 GET  /documents/:id
 POST /graphql { document(id: ...) { ... } }
 gRPC DocumentService.GetDocument
 
-Đều có thể cần kiểm document:read trên đúng object.
+All may require checking document:read on the exact object.
 ```
 
-Ngược lại, một endpoint có thể chứa nhiều hành động độc lập:
+Conversely, a single endpoint can contain multiple independent actions:
 
 ```http
 POST /api/documents/:id/actions
@@ -204,7 +204,7 @@ Content-Type: application/json
 {"operation": "publish"}
 ```
 
-Nếu backend phân nhánh theo `operation`, cần **map rõ từng giá trị tới action được phép**:
+If the backend branches on `operation`, it must **explicitly map each value to an allowed action**:
 
 ```ts
 const DOCUMENT_OPERATIONS = {
@@ -224,11 +224,11 @@ function resolveAction(input: unknown) {
 }
 ```
 
-Nếu client gửi `operation="delete_everything"`, không được rơi về `document:read` hay `document:manage` mặc định. **Unknown action → không có Permit**. Cần tránh cả việc client tự gửi chuỗi `permission="document:publish"` rồi backend tin rằng user đã có permission đó.
+If a client sends `operation="delete_everything"`, it must not fall back to `document:read` or `document:manage` by default. **Unknown action -> no Permit**. Also avoid letting the client send a string like `permission="document:publish"` and having the backend trust that the user has that permission.
 
-### Bulk endpoint
+### Bulk Endpoints
 
-Một request có thể chứa 100 tài liệu:
+A single request can contain 100 documents:
 
 ```json
 {
@@ -238,16 +238,16 @@ Một request có thể chứa 100 tài liệu:
 }
 ```
 
-Có quyền `document:update` trên **một** object không tự cấp quyền trên **toàn bộ batch**. Cần định nghĩa rõ atomicity:
+Having `document:update` permission on **one** object does not automatically grant permission on the **entire batch**. Atomicity must be clearly defined:
 
-- **All-or-nothing:** chỉ thực thi nếu mọi object đều được phép và đáp ứng điều kiện.
-- **Partial success:** thực thi từng object được phép, trả kết quả an toàn theo từng item.
+- **All-or-nothing:** execute only if every object is allowed and meets conditions.
+- **Partial success:** execute each allowed object and safely return per-item results.
 
-Không được vừa cập nhật item trái quyền vừa trả tổng quát “một vài mục thất bại”. Một request batch mới có thể cần action riêng nếu có rủi ro bổ sung như xuất/đổi hàng loạt.
+Do not update unauthorized items while returning a generic "some items failed" message. A new batch request may require a separate action if it introduces additional risks such as bulk export or bulk modification.
 
-## 7. RBAC: role chỉ gom permission theo action
+## 7. RBAC: Roles Simply Group Action-Based Permissions
 
-Trong RBAC, **Permission–Role Assignment (PA)** ánh xạ permission vào role, còn **User–Role Assignment (UA)** gán principal vào role:
+In RBAC, **Permission–Role Assignment (PA)** maps permissions to roles, while **User–Role Assignment (UA)** assigns principals to roles:
 
 ```mermaid
 flowchart LR
@@ -261,20 +261,20 @@ flowchart LR
     P2 --> C["Policy + tenant/object/context"]
     P3 --> C
     P4 --> C
-    C --> D["PEP quyết định action cho request cụ thể"]
+    C --> D["PEP decides action for specific request"]
 ```
 
-Ví dụ:
+Example:
 
-| Role | Các action được gán | Điều kiện bổ sung không thuộc bản thân role |
+| Role | Assigned actions | Additional conditions not belonging to the role itself |
 | --- | --- | --- |
-| `viewer` | `document:read`, `document:list` | Chỉ những object được phép nhìn |
-| `editor` | `document:read`, `document:create`, `document:update` | Bản nháp thuộc project/owner được cấp |
-| `approver` | `document:read`, `document:approve` | Không tự duyệt tài liệu mình tạo |
-| `exporter` | `document:export` | Phạm vi dòng/trường/tenant và chính sách xuất |
-| `tenant_admin` | `member:invite`, `role:assign_limited` | Chỉ role grantable, không tự nâng thành system admin |
+| `viewer` | `document:read`, `document:list` | Only objects permitted to view |
+| `editor` | `document:read`, `document:create`, `document:update` | Drafts belonging to granted project/owner |
+| `approver` | `document:read`, `document:approve` | Cannot approve documents they created |
+| `exporter` | `document:export` | Row/field/tenant scope and export policy |
+| `tenant_admin` | `member:invite`, `role:assign_limited` | Only grantable roles, cannot self-elevate to system admin |
 
-Role giúp quản lý permission theo chức năng, nhưng không thể thay thế kiểm tra object và ngữ cảnh. **Permission ứng viên từ role** chỉ là một trong các điều kiện:
+Roles help manage permissions by job function, but they cannot replace object and context checks. **Candidate permissions from a role** are only one of the conditions:
 
 ```text
 CanPerform(subject, action, resource, context) =
@@ -284,26 +284,26 @@ CanPerform(subject, action, resource, context) =
   AND NoApplicableBlockingPolicy(...)
 ```
 
-Đây là một cách biểu diễn ý tưởng; cách kết hợp Permit/Deny/NotApplicable phụ thuộc policy engine. Nếu một điều kiện bắt buộc chưa chứng minh được, PEP **không được cho phép**.
+This is a conceptual representation; how Permit/Deny/NotApplicable are combined depends on the policy engine. If a mandatory condition cannot be proven, the PEP **must not allow** the request.
 
-### Nhiều role không làm mất giới hạn
+### Multiple Roles Do Not Remove Restrictions
 
-Một user có `viewer` và `exporter` có các permission ứng viên `document:read` và `document:export`. Nhưng permission export chỉ có hiệu lực khi người đó thuộc tenant, có quyền trên tập tài liệu được xuất, và policy về field/destination được đáp ứng. Không dùng phép hợp role để bỏ qua deny rule hoặc ABAC.
+A user with `viewer` and `exporter` has candidate permissions `document:read` and `document:export`. However, the export permission only takes effect when they belong to the tenant, have permission on the exported document set, and field/destination policies are satisfied. Do not use role union to bypass deny rules or ABAC.
 
-## 8. Scope của permission: tenant, project và object
+## 8. Permission Scope: Tenant, Project, and Object
 
-Một định nghĩa action không nói **ở đâu** nó được phép. Scope có thể là:
+An action definition does not state **where** it is allowed. Scopes can be:
 
-| Scope | Ví dụ | Nguy cơ nếu không ràng buộc |
+| Scope | Example | Risk if unconstrained |
 | --- | --- | --- |
-| Global/system | `policy:publish_global` | Admin tenant ảnh hưởng toàn bộ hệ thống |
-| Tenant | `member:invite` trong tenant A | Role A dùng để mời member vào B |
-| Project | `document:create` trong project A1 | User tạo dữ liệu ngoài project |
-| Object | `document:update` trên `doc-A-42` | User sửa object của người khác |
-| Field | Sửa `title` nhưng không sửa `classification` | Mass assignment thay nhãn dữ liệu |
-| Relation/ownership | Owner hoặc collaborator được sửa | Đoán ID của object người khác để sửa |
+| Global/system | `policy:publish_global` | Tenant admin affects the entire system |
+| Tenant | `member:invite` in tenant A | Role in A used to invite members into B |
+| Project | `document:create` in project A1 | User creates data outside the project |
+| Object | `document:update` on `doc-A-42` | User modifies someone else's object |
+| Field | Edit `title` but not `classification` | Mass assignment alters data labels |
+| Relation/ownership | Owner or collaborator can edit | Guessing another user's object ID to edit |
 
-Một grant có thể được diễn đạt:
+A grant can be expressed as:
 
 ```text
 grant:
@@ -314,11 +314,11 @@ grant:
   condition = "document.state == DRAFT"
 ```
 
-Đây là schema minh họa, không phải cú pháp chuẩn chung. Trong hệ thống dùng RBAC, scope có thể được gắn vào **role assignment** hoặc **principal**, rồi kết hợp ABAC. Trong hệ thống ACL, object grant sẽ chứa resource ID. Quan trọng là người đánh giá quyền phải hiểu **scope có hiệu lực ở thời điểm request**.
+This is an illustrative schema, not a universal standard syntax. In RBAC systems, scope may be attached to the **role assignment** or **principal**, then combined with ABAC. In ACL systems, object grants contain the resource ID. Crucially, the evaluator must know the **effective scope at request time**.
 
-### Permission theo action và tenant principal
+### Action-Based Permissions and Tenant Principals
 
-Lan là editor tại tenant A và viewer tại tenant B:
+Lan is an editor in tenant A and a viewer in tenant B:
 
 ```text
 tenant-A / tp-A-17:
@@ -328,33 +328,33 @@ tenant-B / tp-B-17:
   permissions = document:read
 ```
 
-Khi Lan gọi `PATCH /tenants/tenant-B/documents/doc-B-1`, backend **không được dùng `document:update` từ tenant A**. Dù tên action giống nhau, role/grant phải được resolve trong chính tenant B và kiểm đúng tài liệu B.
+When Lan calls `PATCH /tenants/tenant-B/documents/doc-B-1`, the backend **must not use `document:update` from tenant A**. Even if action names are identical, roles/grants must be resolved within tenant B itself and checked against document B.
 
-## 9. Thiết kế action đủ nhỏ, nhưng không gây bùng nổ quyền
+## 9. Designing Fine-Grained Actions Without Permission Explosion
 
-Action quá rộng và quá nhỏ đều có nhược điểm.
+Actions that are too broad or too narrow both have drawbacks.
 
-| Cách thiết kế | Rủi ro | Hướng cân bằng |
+| Design approach | Risk | Balancing direction |
 | --- | --- | --- |
-| Một action `document:manage` cho mọi thao tác | Được sửa đồng nghĩa được xóa, share và export | Tách action có rủi ro và side effect khác biệt |
-| Mỗi trường UI có một action mới | Role/permission explosion, khó review và đồng bộ | Giữ action nghiệp vụ, dùng field-level policy cho dữ liệu nhạy cảm |
-| Tất cả API dùng `resource:read` | Khó phát hiện download/export/list đặc biệt | Tách các thao tác có khối lượng hoặc khả năng rò rỉ khác nhau |
-| Dùng action động theo ID, ví dụ `document:read:doc-42` | Catalog khổng lồ và khó duy trì | Action cố định + resource scope/ACL riêng |
-| Mọi action ngầm bao gồm mọi action “nhỏ hơn” | Quyền mở rộng không rõ ràng | Chỉ dùng implication/hierarchy nếu được tài liệu hóa và kiểm thử |
+| Single `document:manage` action for all operations | Being able to edit means being able to delete, share, and export | Split actions with distinct risks and side effects |
+| New action for every UI field | Role/permission explosion, hard to review and synchronize | Keep business actions, use field-level policies for sensitive data |
+| All APIs use `resource:read` | Hard to detect special download/export/list operations | Separate operations with different volume or leakage potential |
+| Dynamic actions per ID, e.g., `document:read:doc-42` | Huge catalog that is hard to maintain | Fixed actions + separate resource scope/ACL |
+| Every action implicitly includes all "smaller" actions | Unclear permission expansion | Only use implication/hierarchy if documented and tested |
 
-Nguyên tắc gợi ý: **tách action khi người quản trị có lý do chính đáng để cấp thao tác này nhưng từ chối thao tác kia**. Những thao tác gây thay đổi quyền, phát hành công khai, phê duyệt, xóa vĩnh viễn, xuất hàng loạt hoặc lộ trường nhạy cảm thường là ứng viên tách riêng.
+Guiding principle: **split an action when an administrator has a legitimate reason to grant one operation while denying another**. Operations that alter permissions, publish publicly, approve, permanently delete, bulk export, or expose sensitive fields are typical candidates for separation.
 
-### Có nên cho `admin` sở hữu mọi action?
+### Should `admin` Own Every Action?
 
-Không nên định nghĩa một role “all permissions” rồi áp dụng thiếu phạm vi. System admin và tenant admin có trách nhiệm khác nhau. Ngay cả người có quyền `policy:manage` cũng có thể không được tùy ý `data:export` nếu tổ chức áp dụng separation of duties. Với hành động nhạy cảm, có thể yêu cầu xác thực mạnh hơn, approval hoặc quy trình break-glass được quản lý riêng.
+Do not define an "all permissions" role and apply it without scope boundaries. System admins and tenant admins have different responsibilities. Even someone with `policy:manage` may not be allowed to arbitrarily run `data:export` if the organization enforces separation of duties. For sensitive actions, stronger authentication, approval, or a separately governed break-glass process may be required.
 
-### Action hierarchy: chỉ khi được quy định rõ
+### Action Hierarchy: Only When Explicitly Specified
 
-Một policy có thể **chủ động** định nghĩa `document:manage` bao gồm `document:update` và `document:delete`. Nhưng nếu đã chọn semantics như vậy, cần ghi rõ và kiểm thử; đừng tự suy “write chắc chắn bao gồm read” hay “admin chắc chắn được export”. Trong nhiều hệ thống, khả năng đọc dữ liệu hoặc xuất dữ liệu có thể bị kiểm soát độc lập với khả năng cập nhật.
+A policy may **intentionally** define `document:manage` to include `document:update` and `document:delete`. However, once such semantics are chosen, they must be explicitly documented and tested; never assume "write definitely includes read" or "admin definitely can export." In many systems, data reading or exporting capabilities can be controlled independently from update capabilities.
 
-## 10. Quyền action theo state và workflow
+## 10. Action Permissions by State and Workflow
 
-Action thường phụ thuộc vào trạng thái resource:
+Actions often depend on resource state:
 
 ```mermaid
 flowchart LR
@@ -364,21 +364,21 @@ flowchart LR
     R -->|"document:reject"| D
 ```
 
-Một user có permission `document:publish` chưa chắc được xuất bản tài liệu đang `DRAFT`, vì luồng nghiệp vụ chỉ cho publish từ `APPROVED`. Một approver có `document:approve` cũng chưa chắc được duyệt tài liệu do chính mình tạo.
+A user with `document:publish` permission is not necessarily allowed to publish a `DRAFT` document, because the business workflow only permits publishing from `APPROVED`. An approver with `document:approve` is also not necessarily allowed to approve a document they created themselves.
 
-| Action | Điều kiện có thể bắt buộc |
+| Action | Potentially mandatory conditions |
 | --- | --- |
-| `document:update` | State `DRAFT`, grant sửa trên object |
-| `document:submit` | State `DRAFT`, actor có quyền submit |
-| `document:approve` | State `IN_REVIEW`, actor khác creator, role phù hợp |
-| `document:publish` | State `APPROVED`, role/grant publish |
-| `document:delete` | Không có legal hold; retention cho phép |
+| `document:update` | `DRAFT` state, edit grant on the object |
+| `document:submit` | `DRAFT` state, actor has submit permission |
+| `document:approve` | `IN_REVIEW` state, actor differs from creator, appropriate role |
+| `document:publish` | `APPROVED` state, publish role/grant |
+| `document:delete` | No legal hold; retention policy permits |
 
-**Permission trả lời “loại hành động nào được cấp”; state machine và ABAC trả lời “hành động đó có hợp lệ với đối tượng và ngữ cảnh lúc này không”.** Cả hai phải được bảo đảm tại server.
+**Permissions answer "what type of action is granted"; state machines and ABAC answer "is that action valid for this object and context right now."** Both must be enforced on the server.
 
-## 11. Schema SQL cho permission catalog và role mapping
+## 11. SQL Schema for Permission Catalog and Role Mapping
 
-Một thiết kế PostgreSQL có thể tách **định nghĩa permission** khỏi **role** và **assignment**. Ví dụ catalog dùng mã action toàn hệ thống, còn role thuộc tenant:
+A PostgreSQL design can separate **permission definitions** from **roles** and **assignments**. For example, the catalog uses system-wide action codes while roles belong to tenants:
 
 ```sql
 CREATE TABLE permission_definitions (
@@ -437,9 +437,9 @@ CREATE TABLE role_assignments (
 );
 ```
 
-**Đây là schema giáo dục**, chưa phải đầy đủ cho production. Cần foreign key tới tenant/account, thời hạn và lịch sử role assignment, phiên bản policy, migration, audit/outbox và hệ thống nguồn của object grant. Việc dùng permission catalog chung không có nghĩa **assignment chung**: role và principal vẫn ràng buộc tenant.
+**This is an educational schema**, not yet complete for production. It needs foreign keys to tenant/account, expiration and history of role assignments, policy versions, migrations, audit/outbox, and a source of truth for object grants. Using a shared permission catalog does not mean **shared assignments**: roles and principals remain bound to tenants.
 
-### Truy vấn permission ứng viên
+### Querying Candidate Permissions
 
 ```sql
 SELECT DISTINCT pd.code
@@ -463,33 +463,33 @@ WHERE tp.tenant_id = :requested_tenant_id
   AND pd.status = 'ACTIVE';
 ```
 
-Truy vấn này chứng minh rằng principal có permission ứng viên `document:update` **trong tenant**, nhưng **không chứng minh** quyền sửa `doc-X` cụ thể. Nếu có ACL, role scope, ABAC, dynamic groups hoặc deny policies, cần evaluation riêng trên đúng resource/context.
+This query proves that the principal has candidate permission `document:update` **within the tenant**, but **does not prove** permission to edit a specific `doc-X`. If there are ACLs, role scopes, ABAC, dynamic groups, or deny policies, separate evaluation on the exact resource/context is required.
 
-### Không cho client lựa chọn principal cần truy vấn
+### Do Not Let Clients Choose the Principal to Query
 
-`:resolved_tenant_principal_id` phải do server xác định sau khi xác thực identity và kiểm tra membership. Không lấy trường `principalId` trong body rồi dùng làm principal của actor. Nếu API dành cho admin xem quyền user khác, cần action `permission:inspect` hoặc tương đương trên target và tenant.
+`:resolved_tenant_principal_id` must be determined by the server after authenticating the identity and verifying membership. Do not take a `principalId` field from the request body and use it as the actor's principal. If an API is for admins to inspect another user's permissions, it requires a `permission:inspect` action or equivalent on the target and tenant.
 
-## 12. PEP: ánh xạ action và thực thi đúng ở server
+## 12. PEP: Mapping Actions and Enforcing Properly on the Server
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 flowchart TD
-    A["Client gọi endpoint"] --> B["Authentication / resolve tenant principal"]
-    B --> C["Route/handler xác định action nghiệp vụ"]
-    C --> D["Load resource trong tenant + thuộc tính tin cậy"]
-    D --> E["PDP đánh giá subject/action/resource/context"]
-    E --> F{"PERMIT hợp lệ?"}
-    F -- "Không / lỗi" --> X["DENY hoặc fail closed; không side effect"]
-    F -- "Có" --> G{"Obligation và điều kiện ghi/đọc còn hợp lệ?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["Thực thi truy vấn/cập nhật có điều kiện"]
-    H --> I["Audit và response đúng phạm vi"]
+    A["Client calls endpoint"] --> B["Authentication / resolve tenant principal"]
+    B --> C["Route/handler identifies business action"]
+    C --> D["Load resource in tenant + trusted attributes"]
+    D --> E["PDP evaluates subject/action/resource/context"]
+    E --> F{"Valid PERMIT?"}
+    F -- "No / error" --> X["DENY or fail closed; no side effects"]
+    F -- "Yes" --> G{"Obligations and read/write conditions still valid?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Execute conditional query/update"]
+    H --> I["Audit and properly scoped response"]
 ```
 
-Điều quan trọng nhất: **PEP không cấp quyền chỉ vì tên action có trong client, vì user có role có vẻ phù hợp, hoặc vì PDP trả HTTP 200**. Nó phải kiểm tra kết quả evaluation hợp lệ và áp dụng nghĩa vụ cùng giới hạn dữ liệu.
+Most importantly: **the PEP does not grant access just because the action name came from the client, because the user has a seemingly appropriate role, or because the PDP returned HTTP 200**. It must verify a valid evaluation result and enforce obligations along with data limits.
 
-### TypeScript minh họa
+### Illustrative TypeScript
 
 ```ts
 type DocumentAction =
@@ -510,7 +510,7 @@ async function updateDocument(req: Request, res: Response) {
   const documentId = parseDocumentId(req.params.documentId);
   const input = validateEditableFields(req.body);
 
-  // Principal và role từ server, không lấy từ request body.
+  // Principal and roles come from the server, not from the request body.
   const principal = await tenantPrincipals.findActive({
     actorId: actor.id,
     tenantId
@@ -552,7 +552,7 @@ async function updateDocument(req: Request, res: Response) {
     throw new ServiceUnavailableError();
   }
 
-  // Chỉ Permit hợp lệ mới được đi tiếp.
+  // Only a valid Permit may proceed.
   if (decision.effect !== "PERMIT") {
     await auditAuthorizationDenied({
       actorId: actor.id, tenantId, documentId, action
@@ -560,11 +560,11 @@ async function updateDocument(req: Request, res: Response) {
     throw new ForbiddenError();
   }
 
-  // Nghĩa vụ bắt buộc: validate và thực thi theo hợp đồng PEP.
+  // Mandatory obligations: validate and enforce per PEP contract.
   const obligations = parseRequiredObligations(decision.obligations);
   await obligationEnforcer.prepare(obligations);
 
-  // Bảo vệ state/version/tenant ngay lúc ghi.
+  // Protect state/version/tenant at write time.
   const changed = await documents.updateIfCurrent({
     tenantId,
     documentId,
@@ -583,22 +583,22 @@ async function updateDocument(req: Request, res: Response) {
 }
 ```
 
-Đây là **mã minh họa**. Những hàm `parseValidatedPolicyDecision`, `obligationEnforcer` và repository phải được triển khai để bảo vệ thực tế. Đặc biệt:
+This is **illustrative code**. Functions such as `parseValidatedPolicyDecision`, `obligationEnforcer`, and repositories must be implemented for real-world protection. Specifically:
 
-- Nếu obligation bắt buộc như audit phải hoàn thành cùng thao tác ghi, cần **transactional outbox hoặc cơ chế nguyên tử phù hợp**. Không coi việc gọi `complete` sau commit rồi thất bại là đã đáp ứng obligation.
-- Điều kiện owner, ACL, role, membership hoặc policy có thể thay đổi trong lúc xử lý; hệ thống phải có chiến lược transaction/conditional authorization chống **TOCTOU**. `expectedVersion` không tự bảo đảm quyền thành viên vẫn hợp lệ.
-- Khi PDP dùng AuthZEN 1.0, response cơ bản có Boolean `decision` chứ không dùng trực tiếp enum `effect` trong ví dụ. Cần adapter có validate schema và fail closed.
-- `NOT_APPLICABLE`, `INDETERMINATE`, timeout hoặc response hỏng không được hiểu là Permit.
+- If a mandatory obligation such as auditing must complete alongside the write operation, a **transactional outbox or suitable atomic mechanism** is required. Do not treat calling `complete` after commit and having it fail as fulfilling the obligation.
+- Owner, ACL, role, membership, or policy conditions can change during processing; the system must have a transaction/conditional authorization strategy against **TOCTOU**. `expectedVersion` does not by itself guarantee that membership permissions remain valid.
+- When the PDP uses AuthZEN 1.0, the basic response has a Boolean `decision` rather than using the `effect` enum directly as in the example. An adapter with schema validation and fail-closed behavior is needed.
+- `NOT_APPLICABLE`, `INDETERMINATE`, timeouts, or malformed responses must not be interpreted as Permit.
 
-### Lấy ranh giới action ở đâu?
+### Where Do Action Boundaries Come From?
 
-Backend có thể dùng một **central action catalog** hoặc mapper ở controller/service layer để tránh mỗi endpoint tự tạo chuỗi không nhất quán. Nhưng mapping này không được trở thành điểm bypass nếu developer thêm route mới mà quên đăng ký action. Có thể bắt buộc action metadata cho mọi handler cần bảo vệ và dùng kiểm thử contract hoặc middleware default deny để phát hiện route thiếu metadata.
+The backend can use a **central action catalog** or mapper at the controller/service layer to avoid each endpoint inventing inconsistent strings. However, this mapping must not become a bypass point if a developer adds a new route and forgets to register an action. Action metadata can be required for every protected handler, using contract tests or default-deny middleware to detect routes missing metadata.
 
-## 13. Action đối với list, read, search và export
+## 13. Actions for List, Read, Search, and Export
 
-**Được phép gọi `document:list`** chưa chắc có quyền nhận thông tin của **mọi tài liệu**. Với tập tài nguyên, permission còn phải có ngữ nghĩa query.
+**Being allowed to call `document:list`** does not necessarily grant permission to receive information about **every document**. For resource collections, permissions must also carry query semantics.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT d.id, d.title, d.state
@@ -613,39 +613,39 @@ WHERE d.tenant_id = :tenant_id
   AND d.deleted_at IS NULL;
 ```
 
-Câu SQL chỉ minh họa trường hợp ACL có grant trực tiếp. Ứng dụng thật có thể cho phép đọc qua owner, role tenant, group hoặc ABAC; query cần áp dụng **đúng chính sách hợp nhất** chứ không thay thế mọi kiểu quyền bằng `JOIN document_grants`. Điều cốt lõi là server phải lọc **hàng dữ liệu được phép** trước khi phân trang, tính tổng, trả kết quả hoặc xuất file.
+This SQL only illustrates the direct ACL grant case. Real applications may allow reading via owner, tenant role, group, or ABAC; the query must apply the **exact unified policy** rather than replacing all permission types with `JOIN document_grants`. The core requirement is that the server must filter **authorized data rows** before pagination, totals, returning results, or exporting files.
 
-### Danh sách và metadata leak
+### Lists and Metadata Leaks
 
-Một hệ thống có thể có `document:list` để hiển thị những object mà actor được phép khám phá, nhưng `document:read` để đọc nội dung chi tiết. Hãy định nghĩa rõ trường nào được phép lộ khi list; danh sách chỉ chứa `id`, `title` hoặc `owner` cũng có thể làm rò dữ liệu. `count`, autocomplete và search facets cũng cần tuân thủ policy visibility.
+A system may use `document:list` to display objects that the actor is allowed to discover, while `document:read` is used to read detailed content. Clearly define which fields are allowed to be exposed during listing; a list containing only `id`, `title`, or `owner` can still leak data. `count`, autocomplete, and search facets must also obey visibility policies.
 
-### Export cần đánh giá riêng
+### Export Requires Separate Evaluation
 
-Giả sử viewer được đọc màn hình của 10 tài liệu nhưng không được xuất tất cả sang CSV. Nếu chỉ kiểm `document:read` rồi cho `POST /export`, ứng dụng tạo một kênh **trích xuất dữ liệu hàng loạt** ngoài ý định.
+Suppose a viewer can view 10 documents on screen but is not allowed to export them all to CSV. If the application only checks `document:read` and allows `POST /export`, it creates an unintended **bulk data exfiltration** channel.
 
-Một export an toàn thường cần:
+A secure export typically requires:
 
-1. Action riêng `document:export` hoặc chính sách tương đương được định nghĩa tường minh.
-2. Scope tenant, project, object và **field-level**; không chỉ giới hạn UI.
-3. Kiểm tra quyền tại **lúc tạo job**, **khi worker thực thi** và **khi tải artifact** theo yêu cầu vòng đời.
-4. Storage riêng tư, link hết hạn và giới hạn người có thể tải.
-5. Kiểm soát CSV injection, đích xuất, metadata file, audit và hạn mức nếu cần.
+1. A separate `document:export` action or an explicitly defined equivalent policy.
+2. Tenant, project, object, and **field-level** scope; not just UI limits.
+3. Authorization checks at **job creation**, **worker execution**, and **artifact download** per lifecycle requirements.
+4. Private storage, expiring links, and restrictions on who can download.
+5. CSV injection controls, export destination checks, file metadata controls, auditing, and quotas if needed.
 
-Không suy ra “được đọc một tài liệu” đồng nghĩa “được tải tập dữ liệu chứa tài liệu ấy dưới mọi định dạng”.
+Never infer "allowed to read a document" means "allowed to download a dataset containing that document in any format."
 
-### Field-level permissions
+### Field-Level Permissions
 
-`document:update` có thể cho sửa `title` nhưng không cho sửa `classification` hoặc `ownerId`. Khi đó:
+`document:update` may allow editing `title` but not `classification` or `ownerId`. In that case:
 
-- **Action permission** xác định loại thao tác.
-- **Field policy** xác định cột/thuộc tính nào được đọc hoặc ghi.
-- **Object policy** xác định object nào thuộc phạm vi quyền.
+- **Action permission** determines the type of operation.
+- **Field policy** determines which columns/attributes can be read or written.
+- **Object policy** determines which objects fall within the permission scope.
 
-Nếu code dùng `Object.assign(document, req.body)` sau khi kiểm `document:update`, client có thể tự sửa `ownerId` hoặc `visibility`. Phải validate **allowlist trường** ở server; những trường nhạy cảm có thể cần action riêng như `document:change_owner`.
+If code uses `Object.assign(document, req.body)` after checking `document:update`, clients can modify `ownerId` or `visibility` themselves. A **field allowlist** must be validated on the server; sensitive fields may require separate actions such as `document:change_owner`.
 
-## 14. Action liên quan thay đổi permission
+## 14. Actions Related to Modifying Permissions
 
-Nhóm action có thể tự mở rộng quyền của chủ thể cần được tách rõ:
+Actions that can expand a subject's own permissions must be clearly separated:
 
 ```text
 permission:read
@@ -657,59 +657,59 @@ role:edit_definition
 policy:publish
 ```
 
-**Granting permission** là một hành động nghiệp vụ có rủi ro cao. Nếu user có `document:update`, điều đó không có nghĩa họ được cấp `document:manage_permissions` cho bản thân hoặc người khác.
+**Granting permission** is a high-risk business action. If a user has `document:update`, that does not mean they can grant `document:manage_permissions` to themselves or others.
 
-### Kiểm tra grantable scope
+### Checking Grantable Scope
 
-Ví dụ quản trị viên tenant A có thể gán `viewer` và `editor` trong project A1, nhưng không được:
+For example, an administrator in tenant A can assign `viewer` and `editor` within project A1, but must not:
 
-- Tạo role `system_admin`.
-- Gán quyền `policy:publish_global`.
-- Gán role cho principal thuộc tenant B.
-- Tự cấp role quản trị cao hơn mức cho phép.
-- Cho phép người nhận truy cập object mà chính policy không cho chia sẻ.
+- Create a `system_admin` role.
+- Assign `policy:publish_global` permission.
+- Assign roles to principals belonging to tenant B.
+- Grant themselves an administrative role higher than permitted.
+- Grant a recipient access to an object that policy itself prohibits sharing.
 
-Một yêu cầu gán role cần đánh giá:
+A role assignment request needs to evaluate:
 
 ```text
-Subject: actor quản trị đang xác thực
+Subject: authenticated administrative actor
 Action: role:assign
 Resource: targetTenantPrincipal + targetRole + scope
 Context: grantableRoles, approval, SoD, policyVersion
 ```
 
-**Permission được đề nghị gán** không thể tự đóng vai trò bằng chứng rằng actor được quyền gán nó. Backend phải kiểm tra action quản trị và danh sách role/permission actor được phép cấp, giữ audit.
+**The permission being proposed for assignment** cannot serve as proof that the actor is authorized to assign it. The backend must check the administrative action and the list of roles/permissions the actor is allowed to grant, while keeping an audit trail.
 
-## 15. Quản trị catalog permission và vòng đời action
+## 15. Governing the Permission Catalog and Action Lifecycle
 
-Một catalog hành động thay đổi khi sản phẩm phát triển. Vòng đời có thể gồm:
+An action catalog evolves as the product grows. The lifecycle can include:
 
-| Giai đoạn | Việc cần làm |
+| Stage | Required tasks |
 | --- | --- |
-| **Đề xuất** | Mô tả action, side effect, resource type, đối tượng rủi ro |
-| **Review** | Xác định cần action riêng hay có thể dùng permission hiện có |
-| **Đăng ký** | Tạo code action ổn định, chủ sở hữu và chính sách default deny |
-| **Cấp quyền** | Cập nhật role/ACL/policy có kiểm soát, review ảnh hưởng tới user hiện hữu |
-| **Triển khai** | Bảo đảm endpoint/worker gọi đúng action; policy rollout đồng bộ |
-| **Kiểm thử** | Có phép thử Permit/Deny, object/tenant/field và đường lỗi |
-| **Quan sát** | Audit, metrics và phát hiện action không có policy |
-| **Deprecated** | Ngừng cấp mới, chuyển đổi caller và policy, loại bỏ quyền cũ |
+| **Proposal** | Describe action, side effects, resource type, risk profile |
+| **Review** | Determine whether a separate action is needed or an existing permission applies |
+| **Registration** | Create stable action code, owner, and default-deny policy |
+| **Granting** | Update role/ACL/policy in a controlled way, review impact on existing users |
+| **Deployment** | Ensure endpoints/workers invoke the right action; synchronize policy rollout |
+| **Testing** | Include Permit/Deny tests, object/tenant/field checks, and failure paths |
+| **Observability** | Audit, metrics, and detection of actions without policies |
+| **Deprecation** | Stop new grants, migrate callers and policies, remove legacy permissions |
 
-### Rủi ro khi mở rộng role
+### Risks When Expanding Roles
 
-Thêm `document:export` vào role `viewer` **tăng quyền của tất cả viewer hiện hữu**, không chỉ user mới. Thay đổi `PA` (permission–role mapping) có thể ảnh hưởng nhiều tenant nếu role template dùng chung. Vì vậy, thay đổi định nghĩa role nên có diff, impact analysis, review và kiểm thử regression.
+Adding `document:export` to the `viewer` role **increases permissions for all existing viewers**, not just new users. Changing `PA` (permission–role mapping) can affect multiple tenants if role templates are shared. Therefore, changes to role definitions should include diffs, impact analysis, review, and regression testing.
 
-### Action mới chưa có policy
+### New Actions Without Policies
 
-Nếu backend đã có endpoint `document:archive` nhưng PDP chưa định nghĩa permission tương ứng, PEP nên **DENY/NotApplicable → không thực thi**, thay vì tự ánh xạ sang `document:update` chỉ để tránh lỗi. Khi triển khai rollout nhiều service, cần có thứ tự phát hành policy/cấu hình và cảnh báo `NO_MATCH` để phát hiện chức năng chưa hoạt động mà không mở quyền.
+If the backend already has a `document:archive` endpoint but the PDP has not yet defined the corresponding permission, the PEP should **DENY/NotApplicable -> do not execute**, rather than falling back to `document:update` just to avoid errors. During multi-service rollouts, policy/configuration release ordering and `NO_MATCH` alerts are needed to detect inactive features without opening up permissions.
 
-### Policy ownership và audit
+### Policy Ownership and Auditing
 
-Mọi action nên có owner phụ trách ngữ nghĩa và thay đổi. Lưu audit khi tạo/sửa/xóa permission definition, thay PA của role hoặc cấp grant trực tiếp. Policy Administration Point (PAP) có thể quản lý quy trình phát hành; Policy Decision Point (PDP) đánh giá; Policy Enforcement Point (PEP) thực thi; Policy Information Point (PIP) cung cấp thuộc tính tin cậy.
+Every action should have an owner responsible for its semantics and changes. Audit logs should be recorded when creating/modifying/deleting permission definitions, changing role PA, or issuing direct grants. The Policy Administration Point (PAP) can manage release workflows; the Policy Decision Point (PDP) evaluates; the Policy Enforcement Point (PEP) enforces; and the Policy Information Point (PIP) provides trusted attributes.
 
-## 16. Audit permission theo action
+## 16. Auditing Action-Based Permissions
 
-Audit cần cho phép truy ra **ai** thực hiện **action nào** trên **resource nào**, theo **tenant**, với quyết định và kết quả thực thi ra sao.
+Audits must make it possible to trace **who** performed **which action** on **which resource**, in **which tenant**, along with the decision and execution outcome.
 
 ```json
 {
@@ -728,133 +728,133 @@ Audit cần cho phép truy ra **ai** thực hiện **action nào** trên **resou
 }
 ```
 
-Ví dụ trên là event nội bộ minh họa. **Reason code** có thể được phép dùng trong log/telemetry nhưng không nhất thiết được hiển thị cho caller nếu có nguy cơ lộ thông tin về role, object hoặc tenant.
+The example above is an illustrative internal event. A **reason code** may be permitted in logs/telemetry, but should not necessarily be exposed to the caller if it risks leaking information about roles, objects, or tenants.
 
-Một vài nguyên tắc:
+A few principles:
 
-- Ghi **action code ổn định**, không chỉ URL hoặc HTTP method.
-- Tách **decision audit** (PDP nói Permit/Deny) với **enforcement audit** (hành động thực sự thực hiện hay bị chặn).
-- Với job bất đồng bộ, giữ initiator, executor service, action được yêu cầu và kết quả tại từng checkpoint.
-- Không log raw token, credential, dữ liệu PII nhạy cảm hoặc toàn bộ tài liệu.
-- Kiểm soát quyền xem audit và retention theo tenant/độ nhạy cảm.
-- Nếu audit là obligation bắt buộc, dùng cơ chế bền vững để tránh “Permit thành công nhưng audit thất bại thầm lặng”.
+- Log **stable action codes**, not just URLs or HTTP methods.
+- Separate **decision audits** (the PDP said Permit/Deny) from **enforcement audits** (whether the action was actually executed or blocked).
+- For asynchronous jobs, retain initiator, executor service, requested action, and outcomes at each checkpoint.
+- Do not log raw tokens, credentials, sensitive PII, or full documents.
+- Control audit read access and retention by tenant and sensitivity.
+- If auditing is a mandatory obligation, use durable mechanisms to avoid "Permit succeeded but audit failed silently."
 
-## 17. Những lỗi bảo mật thường gặp
+## 17. Common Security Mistakes
 
-| Sai lầm | Kịch bản | Hướng phòng ngừa |
+| Mistake | Scenario | Prevention |
 | --- | --- | --- |
-| **BFLA (Broken Function Level Authorization)** | Viewer gọi `POST /roles/assign` và tự cấp admin | Action quản trị riêng, kiểm tra tại server |
-| **BOLA/IDOR** | Editor đổi `documentId` để sửa object người khác | Action + object/ACL/tenant check |
-| **Action quá rộng** | `document:manage` cho phép cả xóa và export | Tách action theo rủi ro |
-| **Tin HTTP method** | Cứ `POST` thì coi `document:create` | Route/mutation map sang action nghiệp vụ |
-| **UI-only enforcement** | Ẩn nút export nhưng API vẫn chạy | PEP ở server và worker |
-| **Action input giả** | Client gửi `permission="admin"` để vượt check | Action được xác định từ operation đã validate |
-| **Role cross-tenant** | Admin ở A được cho thao tác role ở B | Principal, assignment và resource theo tenant |
-| **Mass assignment field** | `document:update` sửa luôn `ownerId` | Field-level allowlist và permission chuyên biệt |
-| **Read implies export** | Viewer lấy CSV toàn bộ tenant | `document:export` riêng và scoping dữ liệu |
-| **Share implies assign-all** | User share document rồi cấp quyền quản trị toàn tenant | Scope quyền share đúng resource/recipient |
-| **Policy no-match mặc định allow** | Action mới không có rule nhưng API mở | Deny by default |
-| **PDP timeout fail open** | Lỗi mạng được coi như không có deny | Chỉ Permit hợp lệ mới thực thi |
-| **TOCTOU** | Object đổi owner/state sau evaluation | Conditional update/transaction và recheck |
-| **Không bảo vệ batch** | Có quyền một ID, endpoint cập nhật 100 IDs | Đánh giá từng object hoặc policy batch chặt |
-| **Permission alias không kiểm soát** | `download` bị hiểu nhầm là `read` trong service khác | Catalog/adapter và contract tests |
-| **Cache grant sai key** | `document:update` của A dùng cho B | Subject/tenant/action/resource/context key, invalidation |
-| **Worker bypass** | API chặn export nhưng background job chạy bằng superuser | Service principal + authorization checkpoint |
-| **Lộ metadata khi DENY** | Response nói owner và classification của object bí mật | Response tối thiểu, audit nội bộ có kiểm soát |
+| **BFLA (Broken Function Level Authorization)** | Viewer calls `POST /roles/assign` and grants themselves admin | Separate administrative actions, enforced on server |
+| **BOLA/IDOR** | Editor changes `documentId` to edit someone else's object | Action + object/ACL/tenant checks |
+| **Overly broad action** | `document:manage` allows both delete and export | Split actions by risk |
+| **Trusting HTTP methods** | Treating any `POST` as `document:create` | Map routes/mutations to business actions |
+| **UI-only enforcement** | Export button hidden, but API still works | Server-side and worker-side PEP |
+| **Spoofed action input** | Client sends `permission="admin"` to bypass checks | Action determined from validated operation |
+| **Cross-tenant role** | Admin in A allowed to operate on roles in B | Scope principals, assignments, and resources to tenant |
+| **Field mass assignment** | `document:update` also updates `ownerId` | Field-level allowlist and specialized permissions |
+| **Read implies export** | Viewer pulls CSV of entire tenant | Separate `document:export` and data scoping |
+| **Share implies assign-all** | User shares document and grants tenant-wide admin rights | Scope share permission to exact resource/recipient |
+| **Policy no-match defaults to allow** | New action has no rule yet, but API is open | Deny by default |
+| **PDP timeout fails open** | Network error treated as no deny | Only valid Permit executes |
+| **TOCTOU** | Object changes owner/state after evaluation | Conditional update/transaction and recheck |
+| **Unprotected batch** | Permission on one ID lets endpoint update 100 IDs | Evaluate per object or enforce strict batch policy |
+| **Uncontrolled permission aliases** | `download` mistaken for `read` in another service | Catalog/adapter and contract tests |
+| **Wrong grant cache key** | `document:update` from A reused for B | Key by subject/tenant/action/resource/context, invalidation |
+| **Worker bypass** | API blocks export, but background job runs as superuser | Service principal + authorization checkpoints |
+| **Metadata leak on DENY** | Response reveals owner and classification of a secret object | Minimal response, controlled internal audit |
 
-### Tránh policy drift giữa các service
+### Avoiding Policy Drift Across Services
 
-Một service dùng action `document:export`, service khác dùng `document:read` cho cùng việc phát CSV sẽ tạo quyền không nhất quán. Cần contract test trên các đường tạo side effect, cùng version catalog và giám sát việc policy rollout. Có thể dùng middleware/mapping tập trung, nhưng vẫn cần ownership tại từng service để không bỏ sót các đường nền hoặc đường truy cập khác HTTP.
+One service using `document:export` while another uses `document:read` for the same CSV generation creates inconsistent access control. Contract tests are needed across paths that produce side effects, along with catalog versioning and policy rollout monitoring. Centralized middleware/mapping can be used, but individual services still need ownership so background paths or non-HTTP entry points are not missed.
 
-## 18. Ma trận kiểm thử Permission theo action
+## 18. Test Matrix for Action-Based Permissions
 
-Giả định:
+Assumptions:
 
-- Tenant A: Lan có role `editor` với `document:read/create/update`; Minh có `viewer` với `document:read`; Hoa có role `exporter` chỉ cho project A1.
-- Tenant B có tài liệu và role riêng; Lan chỉ có `viewer` tại B.
-- `doc-A-1` thuộc Lan, state `DRAFT`; `doc-A-2` thuộc Minh, private; `doc-A-3` ở `APPROVED`.
-- Một số tài liệu có trường `personalId` nhạy cảm; role editor không được sửa classification/owner.
-- Có PDP giả lập cho Permit/Deny/NotApplicable/timeout.
+- Tenant A: Lan has role `editor` with `document:read/create/update`; Minh has `viewer` with `document:read`; Hoa has role `exporter` for project A1 only.
+- Tenant B has separate documents and roles; Lan only has `viewer` in B.
+- `doc-A-1` belongs to Lan, `DRAFT` state; `doc-A-2` belongs to Minh, private; `doc-A-3` is `APPROVED`.
+- Some documents have a sensitive `personalId` field; the editor role cannot modify classification/owner.
+- A mock PDP is available for Permit/Deny/NotApplicable/timeout.
 
-| Ca kiểm thử | Input/tình huống | Kỳ vọng |
+| Test case | Input/scenario | Expected |
 | --- | --- | --- |
-| Đọc hợp lệ | Minh đọc tài liệu được ACL cho phép | `PERMIT`, dữ liệu chỉ gồm trường được phép |
-| Đọc ngoài ACL | Minh đọc object private của Lan | `DENY`/`404` phù hợp, không lộ nội dung |
-| Sửa bản nháp | Lan sửa `doc-A-1` state `DRAFT` | Thành công khi scope/state/version còn hợp lệ |
-| Sửa object không sở hữu | Lan sửa `doc-A-2` private | Từ chối dù role có `document:update` |
-| Sửa tài liệu sai state | Lan update `doc-A-3` `APPROVED` | Từ chối nếu policy chỉ cho DRAFT |
-| Đổi field owner | Lan gửi `ownerId=Lan` trên object của Minh | Không sửa owner; validate field |
-| Không có export | Lan gọi `POST /export` chỉ với role editor | Từ chối nếu editor không được cấp `document:export` |
-| Export có scope | Hoa export project A1 | Chỉ tập hàng/trường được phép trong A1 |
-| Export ngoài scope | Hoa export project A2 | Từ chối, không tạo file/job |
-| Download riêng | Minh có read nhưng không có download theo policy | Không phát artifact tải xuống |
-| Share trái phép | Lan có update nhưng không có share | Không tạo ACL cho người khác |
-| Publish trái phép | Lan có update nhưng không có publish | Không chuyển `APPROVED → PUBLISHED` |
-| Approve SoD | Approver thử duyệt tài liệu do chính mình tạo | Từ chối theo rule SoD |
-| Cross-tenant | Lan dùng `document:update` từ tenant A để sửa B | Không thực thi; chỉ dùng role/grant tenant B |
-| Action mới | Gọi `document:archive` chưa có policy | NotApplicable/default deny |
-| Unknown operation | Body có `operation="dropAll"` | Không ánh xạ mặc định sang action hợp lệ |
-| GET/POST khác semantics | Cùng HTTP `POST` nhưng submit và approve | Kiểm tra action riêng, không dùng POST chung |
-| GraphQL resolver | Gọi mutation publish thay vì REST | Phân quyền `document:publish` như REST |
-| Bulk mixed scope | Batch có object cho phép và không cho phép | Theo contract all-or-nothing hoặc partial safe |
-| List metadata | Request list chứa tài liệu private | Không lộ item/count/facet ngoài quyền |
-| Client giả role | Body gửi `roles=["admin"]` | Không ảnh hưởng principal/decision |
-| Cấp role trái phép | Viewer gọi `role:assign` | Không tạo assignment, audit nỗ lực |
-| Grantable role | Tenant admin thử cấp system admin | Từ chối vượt quyền grantable |
-| Role definition đổi | Thêm export cho viewer | Phát hiện tăng quyền diện rộng, cần review |
-| Cache tenant khác | Cache Permit A, request B | Không dùng lại Permit sai tenant |
-| Cache object khác | Cache update `doc-A-1`, request `doc-A-2` | Không tái sử dụng Permit sai object |
-| PDP timeout | Không nhận decision hợp lệ | Fail closed, không side effect |
-| Malformed decision | PDP trả response thiếu `decision` | Không cấp quyền |
-| TOCTOU | State đổi DRAFT → APPROVED giữa evaluation và commit | Update không vượt ràng buộc |
-| Background job | Worker export khi permission đã bị thu hồi | Chặn phát artifact theo chính sách hiệu lực |
-| Audit | Action denied/allowed/failed | Log action/resource/tenant/actor và side effect chính xác |
+| Valid read | Minh reads document allowed by ACL | `PERMIT`, data contains only allowed fields |
+| Read outside ACL | Minh reads Lan's private object | Appropriate `DENY`/`404`, no content leaked |
+| Edit draft | Lan edits `doc-A-1` in `DRAFT` state | Succeeds while scope/state/version remain valid |
+| Edit unowned object | Lan edits private `doc-A-2` | Denied even though role has `document:update` |
+| Edit wrong state | Lan updates `doc-A-3` in `APPROVED` | Denied if policy only allows DRAFT |
+| Change owner field | Lan sends `ownerId=Lan` on Minh's object | Owner unchanged; field validation blocks |
+| Missing export | Lan calls `POST /export` with only editor role | Denied if editor is not granted `document:export` |
+| Scoped export | Hoa exports project A1 | Only allowed rows/fields within A1 |
+| Out-of-scope export | Hoa exports project A2 | Denied, no file/job created |
+| Separate download | Minh has read but not download per policy | Download artifact not served |
+| Unauthorized share | Lan has update but not share | No ACL created for others |
+| Unauthorized publish | Lan has update but not publish | No `APPROVED -> PUBLISHED` transition |
+| Approve SoD | Approver tries to approve document they created | Denied per SoD rule |
+| Cross-tenant | Lan uses `document:update` from tenant A to edit B | Not executed; only tenant B roles/grants apply |
+| New action | Calls `document:archive` with no policy yet | NotApplicable/default deny |
+| Unknown operation | Body has `operation="dropAll"` | Does not fall back to a valid action |
+| GET/POST different semantics | Same HTTP `POST` for submit and approve | Separate action checks, no generic POST permission |
+| GraphQL resolver | Calls publish mutation instead of REST | Enforces `document:publish` just like REST |
+| Bulk mixed scope | Batch contains permitted and unpermitted objects | Follows all-or-nothing or safe partial contract |
+| List metadata | List request includes private documents | Does not leak unauthorized items/counts/facets |
+| Spoofed client role | Body sends `roles=["admin"]` | Does not affect principal/decision |
+| Unauthorized role grant | Viewer calls `role:assign` | No assignment created, attempt audited |
+| Grantable role | Tenant admin tries to assign system admin | Denied for exceeding grantable privileges |
+| Role definition change | Adds export to viewer | Broad privilege increase detected, requires review |
+| Cross-tenant cache | Cached Permit A, request B | Permit from wrong tenant not reused |
+| Cross-object cache | Cached update `doc-A-1`, request `doc-A-2` | Permit from wrong object not reused |
+| PDP timeout | No valid decision received | Fail closed, no side effects |
+| Malformed decision | PDP returns response missing `decision` | Access not granted |
+| TOCTOU | State changes DRAFT -> APPROVED between evaluation and commit | Update does not bypass constraints |
+| Background job | Worker exports after permission was revoked | Artifact generation blocked per effective policy |
+| Audit | Action denied/allowed/failed | Logs action/resource/tenant/actor and side effect accurately |
 
-### Kiểm thử bất biến
+### Invariant Testing
 
 ```text
 Invariant 1:
-  action không có Permission/Permit phù hợp
-  => không thực hiện protected action.
+  action without matching Permission/Permit
+  => protected action is not executed.
 
 Invariant 2:
   HasActionPermission(subject, action)
-  nhưng ResourceScopeAllowed == false
+  but ResourceScopeAllowed == false
   => DENY.
 
 Invariant 3:
-  ActionPermission tại tenant A
-  không tạo ActionPermission ở tenant B.
+  ActionPermission in tenant A
+  does not create ActionPermission in tenant B.
 
 Invariant 4:
-  document:read không tự cấp document:export,
-  document:share, document:delete hoặc document:publish.
+  document:read does not implicitly grant document:export,
+  document:share, document:delete, or document:publish.
 
 Invariant 5:
-  Request tạo side effect qua REST, GraphQL, worker hoặc batch
-  => cùng action và policy bắt buộc đều được kiểm tra tại server.
+  Request causing side effects via REST, GraphQL, worker, or batch
+  => the same action and mandatory policies are checked on the server.
 ```
 
-Kiểm thử không chỉ assert HTTP `403`/`200`. Hãy kiểm tra **database, file export, audit, queue, thông điệp gửi đi, object storage, signed URL và permission assignment** để bảo đảm không có side effect trái phép xảy ra trước khi trả lỗi.
+Tests must not only assert HTTP `403`/`200`. Inspect **databases, exported files, audits, queues, outgoing messages, object storage, signed URLs, and permission assignments** to ensure no unauthorized side effects occurred before returning an error.
 
-## 19. Checklist thiết kế Permission theo action
+## 19. Action-Based Permission Design Checklist
 
-- Mỗi chức năng nghiệp vụ nhạy cảm đã có action rõ ràng trong catalog chưa?
-- Tên action có ổn định, phản ánh ngữ nghĩa, không phụ thuộc HTTP method hay nút UI không?
-- Có phân biệt `read`, `list`, `download`, `export`, `share`, `update`, `publish` và `delete` khi rủi ro khác nhau không?
-- Permission được định nghĩa tách khỏi role assignment và grant scope không?
-- PEP có lấy subject/tenant từ identity và membership đã xác thực, không tin client tự khai không?
-- Scope tenant, project, object, field và context có được kiểm tra **cùng action** không?
-- Có bảo vệ route, GraphQL, batch, job nền, export và các đường side effect khác nhau không?
-- Action mới hoặc action chưa match policy có **deny by default** không?
-- Nếu có action hierarchy/alias, semantics và kiểm thử có được mô tả tường minh không?
-- API quản lý role/permission có action riêng, grantable scope và SoD không?
-- List/search/count/export có lọc dữ liệu tại server thay vì ẩn trên UI không?
-- Có bảo vệ TOCTOU, revocation, cache và PDP lỗi không?
-- Thay đổi permission mapping của role có được review tác động trên toàn bộ user/tenant không?
-- Audit có phân biệt action, decision, enforcement và không làm lộ dữ liệu nhạy cảm không?
-- Test matrix có bao gồm BFLA, BOLA, cross-tenant, mass assignment, action không tồn tại và background job không?
+- Does every sensitive business capability have a clear action in the catalog?
+- Are action names stable, semantically meaningful, and independent of HTTP methods or UI buttons?
+- Are `read`, `list`, `download`, `export`, `share`, `update`, `publish`, and `delete` separated when risks differ?
+- Are permission definitions separated from role assignments and grant scopes?
+- Does the PEP obtain subject/tenant from authenticated identity and verified membership rather than trusting client-supplied claims?
+- Are tenant, project, object, field, and context scopes checked **alongside the action**?
+- Are routes, GraphQL, batches, background jobs, exports, and other side-effect paths protected?
+- Are new actions or unmatched actions **denied by default**?
+- If action hierarchies/aliases exist, are their semantics and tests explicitly documented?
+- Do role/permission management APIs have dedicated actions, grantable scopes, and SoD checks?
+- Do list/search/count/export filter data on the server rather than hiding items in the UI?
+- Are TOCTOU, revocation, caching, and PDP failures protected against?
+- Are changes to role permission mappings impact-reviewed across all users/tenants?
+- Do audits distinguish action, decision, and enforcement without leaking sensitive data?
+- Does the test matrix cover BFLA, BOLA, cross-tenant, mass assignment, nonexistent actions, and background jobs?
 
-## Tổng kết
+## Summary
 
-**Permission theo action** giúp hệ thống mô tả chính xác **chủ thể được làm việc gì** thay vì suy quyền từ tên role, HTTP method hay giao diện. Một permission như `document:update` hoặc `document:export` xác định **loại hành động**, nhưng quyền hiệu lực còn phụ thuộc vào **tenant, resource/object, trường dữ liệu, ngữ cảnh và các policy hạn chế**. Thiết kế catalog action rõ ràng, gán permission vào role có kiểm soát, ánh xạ mọi đường thực thi về đúng action, áp dụng **deny by default** tại PEP và kiểm thử side effect thực tế sẽ giúp RBAC/ABAC vận hành nhất quán, hỗ trợ **least privilege** và giảm nguy cơ BFLA, BOLA/IDOR cũng như rò rỉ dữ liệu giữa các tenant.
+**Action-based permissions** help a system precisely describe **what a subject is allowed to do** rather than inferring permissions from role names, HTTP methods, or UI elements. A permission like `document:update` or `document:export` identifies the **type of action**, while effective access still depends on **tenant, resource/object, data fields, context, and restrictive policies**. Designing a clear action catalog, assigning permissions to roles with proper controls, mapping every execution path to the right action, applying **deny by default** at the PEP, and testing actual side effects ensure that RBAC/ABAC operate consistently, support **least privilege**, and reduce the risk of BFLA, BOLA/IDOR, and cross-tenant data leakage.

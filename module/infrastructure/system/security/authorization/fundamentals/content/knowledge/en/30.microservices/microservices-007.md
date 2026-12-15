@@ -1,80 +1,80 @@
-# Central policy service: dịch vụ chính sách phân quyền tập trung trong Microservices
+# Central policy service: centralized authorization policy service in Microservices
 
-Một ứng dụng SaaS tách thành ba microservice: **Document Service** quản lý tài liệu, **Billing Service** quản lý hóa đơn và **Export Service** tạo báo cáo. Mỗi service tự viết logic role và tenant, nhưng quy tắc dần khác nhau: Billing từ chối người không thuộc tenant, Document chỉ kiểm role toàn cục, Export tin rằng đã đăng nhập là đủ. Cùng một người dùng có thể bị từ chối khi xem tài liệu qua API này nhưng vẫn lấy được PDF qua service khác.
+A SaaS application splits into three microservices: **Document Service** manages documents, **Billing Service** manages invoices, and **Export Service** generates reports. Each service writes its own role and tenant logic, yet the rules gradually diverge: Billing rejects users outside the tenant, Document checks only global roles, and Export assumes being logged in suffices. The same user might be denied viewing a document via one API while still downloading its PDF through another service.
 
-Một đề xuất thường gặp là đưa toàn bộ phân quyền vào một **Central policy service**. Cách này hữu ích để thống nhất cách ra quyết định, quản trị chính sách và kiểm toán, nhưng chỉ an toàn nếu mọi microservice **thực thi** quyết định tại đúng ranh giới tài nguyên. **Một PDP tập trung không tự chặn được endpoint quên gọi PDP**, và **API Gateway đã xác thực token không thay thế object-level authorization** tại resource service.
+A common proposal is moving all authorization into a **Central policy service**. This helps unify decision-making, policy governance, and auditing, yet it is only secure if every microservice **enforces** decisions at the exact resource boundary. **A centralized PDP cannot automatically block an endpoint that forgets to call the PDP**, and **an API Gateway authenticating tokens does not replace object-level authorization** at the resource service.
 
-**Ý tưởng cốt lõi:** Một hệ thống có thể quản lý policy và ra quyết định tập trung (**PAP/PDP**), trong khi những điểm thực thi quyền (**PEP**) nằm phân tán ở API, domain service, worker và các lớp dữ liệu. Mọi quyết định cần được ràng buộc với **subject – action – resource – context**, tenant đã xác minh, nguồn thuộc tính có thẩm quyền, phiên bản/freshness và các obligations. Khi không thể chứng minh **Permit** hợp lệ, service phải **không phát dữ liệu hoặc thực hiện side effect**.
+**Core idea:** A system can centralize policy management and decision-making (**PAP/PDP**), while Policy Enforcement Points (**PEPs**) remain distributed across APIs, domain services, workers, and data layers. Every decision must bind **subject – action – resource – context**, verified tenant, authoritative attribute sources, version/freshness, and obligations. Whenever a valid **Permit** cannot be proven, the service must **not disclose data or execute side effects**.
 
-Bài thuộc chương **Microservices** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung hỗ trợ mục tiêu nắm nền tảng phân quyền khác với xác thực, thực hành RBAC/ABAC, quyền theo object và tenant, thực thi ở server, quản lý policy, audit và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Microservices** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Its content supports mastering authorization distinct from authentication, practicing RBAC/ABAC, object and tenant permissions, server-side enforcement, policy management, auditing, and access vulnerability testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **central policy service** và phân biệt PAP, PDP, PIP, PEP trong microservices.
-2. Phân biệt **centralized policy management**, **centralized policy decision**, **distributed enforcement**, và giải thích khi nào dùng PDP remote, sidecar hoặc thư viện local.
-3. Thiết kế hợp đồng **subject – action – resource – context** với actor, workload, verified tenant, object/version, purpose, policy version và freshness.
-4. Phân biệt authentication của service caller với authorization nghiệp vụ của end user, workload, delegation hoặc impersonation.
-5. Thiết kế đường gọi chuẩn qua Gateway → resource service PEP → PDP/PIP → tenant-scoped repository → side effect/audit.
-6. Xử lý bốn trạng thái **Permit, Deny, NotApplicable, Indeterminate**, default deny, explicit Deny và obligations bắt buộc.
-7. Thiết kế policy distribution, policy-as-code, approval/SoD, versioning, rollout, rollback và phát hiện version drift.
-8. Phân tích latency, high availability, batching, caching, invalidation, revocation và hạn chế khi PDP unavailable.
-9. Ngăn BOLA/BFLA, cross-tenant access, field leakage, confused deputy, TOCTOU và việc bỏ qua PEP qua worker/GraphQL/gRPC.
-10. Xây dựng logging, audit, metrics, threat model và bộ kiểm thử liên service để chứng minh **Deny không tạo side effect**.
+1. Explain a **central policy service** and distinguish PAP, PDP, PIP, and PEP in microservices.
+2. Distinguish **centralized policy management**, **centralized policy decision**, and **distributed enforcement**, and explain when to use a remote PDP, sidecar, or local library.
+3. Design the **subject – action – resource – context** contract with actor, workload, verified tenant, object/version, purpose, policy version, and freshness.
+4. Distinguish caller service authentication from business authorization of end users, workloads, delegation, or impersonation.
+5. Design standard call paths through Gateway → resource service PEP → PDP/PIP → tenant-scoped repository → side effects/audit.
+6. Handle the four states **Permit, Deny, NotApplicable, Indeterminate**, default deny, explicit Deny, and mandatory obligations.
+7. Design policy distribution, policy-as-code, approval/SoD, versioning, rollout, rollback, and version drift detection.
+8. Analyze latency, high availability, batching, caching, invalidation, revocation, and constraints when the PDP is unavailable.
+9. Prevent BOLA/BFLA, cross-tenant access, field leakage, confused deputy, TOCTOU, and PEP bypasses via workers/GraphQL/gRPC.
+10. Build logging, auditing, metrics, threat models, and cross-service test suites proving **Deny produces zero side effects**.
 
-## 2. Central policy service là gì?
+## 2. What is a central policy service?
 
-**Central policy service** là một thành phần hoặc một tập thành phần tập trung cung cấp **giao diện quản lý, phân phối và/hoặc đánh giá chính sách phân quyền**. Một triển khai điển hình có dịch vụ PDP nhận request, lấy thuộc tính qua PIP, tải policy được PAP quản lý và trả decision kèm obligations cho PEP gọi đến.
+A **central policy service** is a centralized component or suite of components providing an **interface to manage, distribute, and/or evaluate authorization policies**. A typical implementation features a PDP service receiving requests, fetching attributes via PIPs, loading policies governed by the PAP, and returning decisions with obligations to calling PEPs.
 
-Các khái niệm không nên nhầm:
+Concepts not to confuse:
 
-| Khái niệm | Trách nhiệm | Ví dụ | Không tự làm được |
+| Concept | Responsibility | Example | Cannot do on its own |
 |---|---|---|---|
-| **PAP – Policy Administration Point** | Tạo, review, publish, version policy | Rule editor, GitOps policy repo | Chặn một API không gọi guard |
-| **PDP – Policy Decision Point** | Đánh giá quyền trên input | Remote authorization service | Tự chặn database write ở service khác |
-| **PIP – Policy Information Point** | Cung cấp thuộc tính đáng tin | IAM, membership, ACL, resource metadata | Tự quyết định Permit nếu không có policy |
-| **PEP – Policy Enforcement Point** | Gọi PDP và enforce decision | Guard trong Document Service, worker, Gateway | Tự đoán rule từ tên role khi đã có policy |
-| **Policy distribution** | Cung cấp rule/bundle đúng phiên bản | Signed policy bundles, config rollout | Đảm bảo mọi caller đã gọi guard |
-| **Audit/telemetry** | Ghi decision và outcome, phát hiện lệch | Structured audit, trace, metrics | Thay authorization tại thời điểm thực thi |
+| **PAP – Policy Administration Point** | Author, review, publish, version policies | Rule editor, GitOps policy repo | Stop an API from forgetting to call a guard |
+| **PDP – Policy Decision Point** | Evaluate permissions on inputs | Remote authorization service | Stop a DB write in another service |
+| **PIP – Policy Information Point** | Supply trusted attributes | IAM, membership, ACL, resource metadata | Decide Permit without policies |
+| **PEP – Policy Enforcement Point** | Call PDP and enforce decision | Guards in Document Service, workers, Gateway | Guess rules from role names when policies exist |
+| **Policy distribution** | Deliver right-versioned rules/bundles | Signed policy bundles, config rollouts | Guarantee every caller invoked the guard |
+| **Audit/telemetry** | Record decisions and outcomes, detect drift | Structured audits, traces, metrics | Replace execution-time authorization |
 
-### 2.1. Tập trung hóa policy không có nghĩa một nơi duy nhất chặn mọi request
+### 2.1. Centralizing policy does not mean one place blocks every request
 
-Gateway có thể xác thực JWT, kiểm coarse scope và rate limit. Nhưng nếu cần biết document thuộc project nào, owner là ai, status đã approved chưa hay field nào bị cấm, resource service thường mới có dữ liệu nguồn đáng tin. PEP ở **Document Service** phải quyết định trên object thực; **Export Service** cũng phải kiểm action export/row/field riêng.
+The gateway can verify JWTs, check coarse scopes, and rate-limit. Yet to know which project a document belongs to, who owns it, whether its status is approved, or which fields are restricted, the resource service typically holds the authoritative source data. The PEP at **Document Service** must decide on the actual object; **Export Service** must also check separate export/row/field actions.
 
-### 2.2. Điều nên thống nhất
+### 2.2. What should be unified
 
-- Danh mục **canonical action** và resource types.
-- Cách kết hợp policy, default deny, explicit deny precedence.
-- Request/decision schema, obligations và error contract.
-- Quy tắc lấy trusted attributes và freshness/version.
-- Policy lifecycle, approval, audit và rollback.
-- Kiểm thử chính sách xuyên các ngôn ngữ/service.
+- Catalog of **canonical actions** and resource types.
+- Policy combination rules, default deny, and explicit deny precedence.
+- Request/decision schemas, obligations, and error contracts.
+- Rules for fetching trusted attributes and freshness/versioning.
+- Policy lifecycle, approvals, auditing, and rollback.
+- Cross-language/cross-service policy testing.
 
-### 2.3. Điều vẫn cần thực hiện tại từng service
+### 2.3. What still must execute at each service
 
-- Đọc resource metadata đúng tenant từ database.
-- Kiểm tra object ownership, project membership, trạng thái.
-- Áp field projection hoặc ghi có điều kiện.
-- Giới hạn query, export, signed URL, batch và worker.
-- Ngăn thay đổi state giữa check và commit.
-- Bảo đảm không có route/consumer bypass domain PEP.
+- Reading tenant-scoped resource metadata from the database.
+- Checking object ownership, project membership, and state.
+- Applying field projections or conditional writes.
+- Constraining queries, exports, signed URLs, batches, and workers.
+- Preventing state changes between check and commit.
+- Ensuring no route/consumer bypasses the domain PEP.
 
-**Tập trung hóa ý nghĩa của quyền, không tập trung hóa mọi dữ liệu và mọi side effect trong một server duy nhất.**
+**Centralize the meaning of permissions, not all data and side effects into a single server.**
 
-## 3. Ví dụ xuyên suốt: nhiều service, hai tenant
+## 3. Running example: multiple services, two tenants
 
-Giả sử có hệ thống hợp đồng và hóa đơn:
+Suppose we have a contracts and invoicing system:
 
-| Thành phần | Chức năng | Dữ liệu có thẩm quyền |
+| Component | Function | Authoritative data |
 |---|---|---|
-| **Gateway/BFF** | AuthN, routing, coarse policy | Token/session đã xác thực |
+| **Gateway/BFF** | AuthN, routing, coarse policy | Authenticated tokens/sessions |
 | **Document Service** | Document read/update/share | Document, project, owner, classification |
 | **Billing Service** | Invoice approve/pay | Invoice, amount, status, SoD |
-| **Export Service** | Generate/download ZIP/CSV | Export job, output file, row/field scope |
-| **Identity/Tenant Service** | Membership, actor/workload status | User, tenant role assignment, delegations |
-| **Central PDP** | Policy decision API | Published policy + attributes đã xác minh |
-| **PAP/Policy Store** | Policy lifecycle | Bundles, approval, version |
+| **Export Service** | Generate/download ZIP/CSV | Export jobs, output files, row/field scope |
+| **Identity/Tenant Service** | Membership, actor/workload status | Users, tenant role assignments, delegations |
+| **Central PDP** | Policy decision API | Published policies + verified attributes |
+| **PAP/Policy Store** | Policy lifecycle | Bundles, approvals, versions |
 | **Audit Service** | Evidence/monitoring | Decision/outcome events |
 
 Fixtures:
@@ -95,19 +95,19 @@ Principals:
 | **U-29 / Bình** | Human, ProjectViewer | T-ALPHA/P-20 |
 | **U-34 / Chi** | Human, FinanceApprover | T-ALPHA/P-10 |
 | **U-70 / Dũng** | Human, ProjectEditor | T-BETA/P-90 |
-| **W-DOC** | Document Service workload | Các thao tác nghiệp vụ Document được cấp |
-| **W-EXPORT** | Export worker workload | Export jobs được ủy quyền và scope hợp lệ |
+| **W-DOC** | Document Service workload | Granted Document business operations |
+| **W-EXPORT** | Export worker workload | Delegated export jobs and valid scope |
 
-Giả định policy:
+Assumed policies:
 
-1. **document:read** cần membership phù hợp tenant và quyền object/project hoặc share ACL, áp field masking theo classification.
-2. **document:update:title** chỉ dành cho role/scope hợp lệ, document còn draft, version chưa đổi; không cho sửa ownerId/classification bằng update:title.
-3. **invoice:approve** cần FinanceApprover đúng tenant/project, hạn mức/SoD và invoice pending.
-4. **document:export** khác **document:list/read**, phải kiểm collection visibility, rows/fields và output download.
-5. Workload có mTLS không mặc định được thay mọi user thực hiện action.
-6. Không có rule matching hoặc PDP/PIP unavailable thì **không thực thi**.
+1. **`document:read`** requires matching tenant membership and object/project rights or share ACL, applying field masking by classification.
+2. **`document:update:title`** is only for valid roles/scopes while the document is `draft` and version unchanged; forbids changing `ownerId`/`classification` via `update:title`.
+3. **`invoice:approve`** requires `FinanceApprover` in the right tenant/project, approval limit/SoD, and `pending` invoice.
+4. **`document:export`** differs from **`document:list`/`read`**, checking collection visibility, rows/fields, and output download.
+5. An mTLS-authenticated workload is not allowed by default to perform actions on behalf of arbitrary users.
+6. With no matching rule or PDP/PIP unavailable, **do not execute**.
 
-### 3.1. Một endpoint qua nhiều service
+### 3.1. One endpoint spanning multiple services
 
 ~~~text
 User U-17 -> Gateway -> Document Service -> Central PDP
@@ -118,39 +118,39 @@ User U-17 -> Gateway -> Document Service -> Central PDP
                              +--> audit/outbox
 ~~~
 
-Nếu một GraphQL resolver khác gọi Document Repository trực tiếp, central PDP **không cứu được đường bypass** ấy. Kiểm soát bao phủ phải gồm mọi entry point.
+If another GraphQL resolver calls Document Repository directly, the central PDP **cannot rescue that bypass path**. Coverage controls must encompass every entry point.
 
-## 4. Threat model: central policy service giải quyết vấn đề gì?
+## 4. Threat model: what problems does a central policy service solve?
 
-| Nguy cơ | Cơ chế lỗi | Kiểm soát |
+| Threat | Failure mechanism | Control |
 |---|---|---|
-| Policy drift | Mỗi service tự diễn giải role khác nhau | Canonical policy/decision contract |
-| BFLA | Service không kiểm permission action | PEP ở domain function |
-| BOLA/IDOR | User thay resourceId ngoài quyền | Resource metadata + object policy |
-| Cross-tenant | Trust tenantId từ path/header | Verified tenant, resource tenant match |
-| Confused deputy | Service toàn quyền làm thay actor thiếu quyền | Workload + origin actor/delegation policy |
-| Field exposure | PDP cho read nhưng service trả full entity | Mandatory projection/obligation |
-| Policy stale | PEP dùng v10 trong khi Deny v11 đã publish | Policy version floor, invalidation |
-| Attribute stale | Role/owner thay đổi nhưng cache cũ Permit | Freshness/version fences |
-| PDP outage | Catch exception và allow-all | Fail closed, safe fallback có contract |
-| TOCTOU | Resource đổi owner/status sau decision | Conditional write, transaction/recheck |
-| Missing PEP | Worker/GraphQL/CLI bỏ guard | Shared domain path + architecture tests |
-| Policy tampering | Người không đủ quyền publish allow rule | PAP approval, SoD, audit |
-| Unauthorized decision API | Caller giả context/tenant để hỏi PDP | PDP client AuthN/authorization, trusted inputs |
-| Privacy leakage | PDP/log thấy PII/token hoặc traces multi-tenant | Data minimization, tenant-scoped audit |
-| Response cache leak | Decision hoặc DTO của A dùng cho B | Key/invalidation theo full context |
+| Policy drift | Each service interprets roles differently | Canonical policy/decision contract |
+| BFLA | Service omits action permission checks | PEP at domain functions |
+| BOLA/IDOR | User swaps out-of-scope `resourceId` | Resource metadata + object policy |
+| Cross-tenant | Trusting `tenantId` from path/header | Verified tenant, resource tenant match |
+| Confused deputy | All-powerful service acts for under-privileged actor | Workload + origin actor/delegation policy |
+| Field exposure | PDP allows read, service returns full entity | Mandatory projection/obligation |
+| Stale policy | PEP uses v10 while Deny v11 is published | Policy version floor, invalidation |
+| Stale attributes | Role/owner changed while old cache Permits | Freshness/version fences |
+| PDP outage | Catching exceptions and allowing all | Fail closed, safe fallback per contract |
+| TOCTOU | Resource changes owner/status after decision | Conditional writes, transactions/rechecks |
+| Missing PEP | Worker/GraphQL/CLI skips guard | Shared domain path + architecture tests |
+| Policy tampering | Unauthorized user publishes allow rules | PAP approvals, SoD, audits |
+| Unauthorized decision API | Caller spoofs context/tenant to query PDP | PDP client AuthN/authz, trusted inputs |
+| Privacy leakage | PDP/logs see PII/tokens or multi-tenant traces | Data minimization, tenant-scoped audits |
+| Response cache leak | A's decision or DTO served to B | Key/invalidation across full context |
 
-**Tập trung hóa policy là một biện pháp giảm bất nhất, không thay thế kiểm tra tại nơi tài nguyên được sử dụng.**
+**Centralizing policy reduces inconsistency; it does not replace checks where resources are used.**
 
-### 4.1. Đặc biệt chú ý tính toàn vẹn input vào PDP
+### 4.1. Pay special attention to PDP input integrity
 
-PDP có thể đánh giá rất chính xác trên input giả. Nếu Document Service gửi **resourceTenant=T-ALPHA** do client khai nhưng document thực thuộc T-BETA, PDP có thể Permit nhầm. Chỉ load resource thuộc tenant thật từ source of truth; xác minh caller service đáng tin và ràng resource metadata với request.
+A PDP evaluates very accurately on fake inputs. If Document Service sends **`resourceTenant=T-ALPHA`** declared by a client while the real document belongs to T-BETA, the PDP may mistakenly Permit. Load resources strictly from the real tenant at the source of truth; authenticate trusted caller services and bind resource metadata to the request.
 
-### 4.2. Chữ ký token không tạo object permission
+### 4.2. Token signatures do not create object permissions
 
-JWT hợp lệ chứng minh credential theo issuer/audience/expiry, không cho user mọi action. Một service token mTLS chứng minh W-DOC là caller của PDP, nhưng không chứng minh U-17 được xóa D-201. AuthN và AuthZ là hai bước khác.
+A valid JWT proves credentials by issuer/audience/expiry; it does not grant users every action. An mTLS service token proves W-DOC is calling the PDP, not that U-17 may delete D-201. AuthN and AuthZ are two distinct steps.
 
-## 5. Luồng quyết định chuẩn trong Microservices
+## 5. Standard decision flow in Microservices
 
 ~~~mermaid
 flowchart TD
@@ -168,57 +168,57 @@ flowchart TD
   O --> AUD["Commit + audit/outbox"]
 ~~~
 
-Quy trình:
+Flow:
 
-1. Gateway xác minh token/session/mTLS ban đầu, audience/issuer và chống credential injection.
-2. Resource service xác minh **transport caller**, end-user/delegation provenance và lựa chọn tenant theo membership/quyền.
-3. Service lấy **object metadata có thẩm quyền** trong đúng tenant, không tin owner/ACL/status từ client.
-4. PEP chuẩn hóa **actor, action, resource, context**; gắn tenant/version và requestId.
-5. PDP xác thực caller của decision API, đánh giá policy từ bundle hợp lệ và trusted attributes.
-6. PDP trả effect, decisionId, policyVersion, obligations, validity/freshness metadata theo hợp đồng.
-7. PEP bảo đảm decision ràng đúng subject/action/resource/tenant, còn hiệu lực và có khả năng enforce obligations.
-8. Domain operation sử dụng tenant-scoped SQL, field allowlist và conditional write/version fence.
-9. Audit ghi **decision** và **enforcement outcome** thật; không coi Permit là commit.
+1. Gateway verifies initial token/session/mTLS, audience/issuer, and blocks credential injection.
+2. Resource service verifies **transport caller**, end-user/delegation provenance, and tenant selection against membership/permissions.
+3. Service fetches **authoritative object metadata** within the exact tenant, distrusting client-supplied owner/ACL/status.
+4. PEP normalizes **actor, action, resource, context**; attaches tenant/version and `requestId`.
+5. PDP authenticates the decision API caller, evaluates policies from valid bundles and trusted attributes.
+6. PDP returns effect, `decisionId`, `policyVersion`, obligations, and validity/freshness metadata per contract.
+7. PEP ensures the decision binds exact subject/action/resource/tenant, remains valid, and obligations can be enforced.
+8. Domain operation uses tenant-scoped SQL, field allowlists, and conditional write/version fences.
+9. Audits record **decision** and true **enforcement outcome**; never treat Permit as commit.
 
-### 5.1. Authorization decision không là transaction
+### 5.1. An authorization decision is not a transaction
 
-Giữa PDP Permit và DB UPDATE, owner/status/tenant membership có thể đổi. Một policy service từ xa không tự khóa mọi database. Cần transaction, conditional update, resource/version fence và consistency contract cho IAM/PIP. **Không tuyên bố remote PDP bảo đảm tính nguyên tử cross-service.**
+Between PDP Permit and DB `UPDATE`, owner/status/tenant membership can change. A remote policy service does not automatically lock every database. You need transactions, conditional updates, resource/version fences, and consistency contracts for IAM/PIPs. **Never claim a remote PDP guarantees cross-service atomicity.**
 
 ### 5.2. No Permit ⇒ no effect
 
 - Explicit Deny ⇒ block.
 - NotApplicable ⇒ default deny.
-- Indeterminate/timeout ⇒ block hoặc retry an toàn.
-- Permit nhưng obligation không hiểu/không thực hiện được ⇒ block.
-- Permit trên resource/tenant/action khác ⇒ block.
-- Decision/attribute hết hạn ⇒ block hoặc re-evaluate.
-- Conditional update thấy version/status khác ⇒ không commit.
+- Indeterminate/timeout ⇒ block or safe retry.
+- Permit with unrecognized/unenforceable obligation ⇒ block.
+- Permit for a different resource/tenant/action ⇒ block.
+- Expired decision/attributes ⇒ block or re-evaluate.
+- Conditional update detects changed version/status ⇒ do not commit.
 
-## 6. PAP, PDP, PIP, PEP hoạt động cùng nhau như thế nào?
+## 6. How do PAP, PDP, PIP, and PEP work together?
 
 ### 6.1. PAP – Policy Administration Point
 
-PAP là nơi policy được đề xuất, review, kiểm thử, ký/publish/rollback; có owner và approval workflow. PAP có thể lưu policy trong Git hoặc database với version, audit và role **policy:publish** riêng. PAP không bắt buộc nằm trong PDP process và không nên cho runtime service tự sửa policy tùy ý.
+The PAP is where policies are proposed, reviewed, tested, signed/published/rolled back, with owners and approval workflows. The PAP may store policies in Git or a database with versioning, auditing, and a dedicated **`policy:publish`** role. The PAP does not have to live in the PDP process, and runtime services should not arbitrarily modify policies.
 
 ### 6.2. PDP – Policy Decision Point
 
-PDP nhận input có schema xác định và trả **Permit, Deny, NotApplicable, Indeterminate** cùng obligations. Cần quản lý cách kết hợp policies, explicit deny precedence, timeout, trust của input và version. Một service có thể triển khai nhiều PDP replicas hoặc PDP embedded cùng policy semantics.
+The PDP accepts inputs matching a defined schema and returns **Permit, Deny, NotApplicable, Indeterminate** along with obligations. Policy combination, explicit deny precedence, timeouts, input trust, and versioning must be governed. A service can deploy multiple PDP replicas or embedded PDPs sharing the same policy semantics.
 
 ### 6.3. PIP – Policy Information Point
 
-PIP lấy thuộc tính từ Identity Service, tenant membership, project ACL, ownership, resource status, device trust, approval records. PIP cần nguồn có thẩm quyền và freshness contract. Nếu thuộc tính bắt buộc không đọc được, không tự gán role rộng/Permit để duy trì chức năng.
+The PIP fetches attributes from Identity Service, tenant memberships, project ACLs, ownership, resource status, device trust, and approval records. The PIP needs authoritative sources and freshness contracts. If mandatory attributes cannot be read, never assign broad roles/Permits just to preserve functionality.
 
 ### 6.4. PEP – Policy Enforcement Point
 
-PEP ở Gateway, resource service, GraphQL resolver, gRPC method, worker hay data-access boundary. PEP phải chặn **trước side effect/data release**, kiểm decision context, áp obligations và mapping lỗi an toàn; không chỉ log decision.
+PEPs sit at the Gateway, resource services, GraphQL resolvers, gRPC methods, workers, or data-access boundaries. PEPs must intercept **before side effects/data release**, verify decision context, apply obligations, and map errors safely—not merely log decisions.
 
-### 6.5. Ai chịu trách nhiệm về trusted resource attributes?
+### 6.5. Who is responsible for trusted resource attributes?
 
-Tùy kiến trúc, resource service lấy metadata và truyền sang PDP, hoặc PDP truy PIP trực tiếp. Nếu service gửi metadata, PDP cần tin danh tính và nguồn của service đó; tránh cho client sửa owner/status. Nếu PDP tự gọi resource PIP, phải tránh chu trình gọi vòng, fan-out latency, privilege quá rộng và rò dữ liệu giữa domain.
+Depending on architecture, the resource service fetches metadata and passes it to the PDP, or the PDP queries the PIP directly. If the service supplies metadata, the PDP must trust that service's identity and source while preventing clients from altering owner/status. If the PDP calls resource PIPs directly, avoid call cycles, fan-out latency, overly broad privileges, and cross-domain data leaks.
 
-## 7. Hợp đồng decision: Subject – Action – Resource – Context
+## 7. Decision contract: Subject – Action – Resource – Context
 
-Một request mẫu, sau khi resource service đã xác minh identity/tenant/resource:
+A sample request after the resource service has verified identity/tenant/resource:
 
 ~~~json
 {
@@ -251,7 +251,7 @@ Một request mẫu, sau khi resource service đã xác minh identity/tenant/res
 }
 ~~~
 
-Một response mẫu:
+A sample response:
 
 ~~~json
 {
@@ -269,98 +269,98 @@ Một response mẫu:
 }
 ~~~
 
-### 7.1. Action phải là nghiệp vụ, không chỉ HTTP verb
+### 7.1. Actions must be business-oriented, not just HTTP verbs
 
-| Canonical action | Resource | Không suy từ |
+| Canonical action | Resource | Must not be inferred from |
 |---|---|---|
-| document:read | Document | Mọi HTTP GET |
+| document:read | Document | Any HTTP GET |
 | document:update:title | Document | Generic write |
 | document:transfer_owner | Document + target actor | document:update |
-| document:delete | Document | ProjectEditor chung |
-| document:list | DocumentCollection | Read một item |
+| document:delete | Document | Generic ProjectEditor |
+| document:list | DocumentCollection | Reading a single item |
 | document:export | Collection + output | document:list |
 | invoice:approve | Invoice | invoice:read |
-| role:assign | RoleAssignment | TenantAdmin chung |
+| role:assign | RoleAssignment | Generic TenantAdmin |
 | policy:publish | PolicyBundle | PDP client access |
 | audit:read | AuditEvent | Admin debug |
 
-**Tên action chuẩn** ngăn việc service A gọi **write** còn service B gọi **edit** với nghĩa khác. Khi thêm action mới, không tự mở quyền theo wildcard trừ khi policy được review rõ.
+**Standard action names** prevent service A from calling `write` while service B calls `edit` with different meanings. When adding a new action, never grant it automatically via wildcards unless the policy is explicitly reviewed.
 
-### 7.2. Tenant context không lấy từ body nguyên trạng
+### 7.2. Tenant context must not be taken verbatim from body
 
-Một URL **/tenants/T-ALPHA/documents/D-201** có thể do actor tự chọn. Resource service phải xác minh actor được ở T-ALPHA, sau đó load document trong tenant hoặc dùng mapping có thẩm quyền; không gửi **tenantId=T-ALPHA** sang PDP nếu document D-201 thực thuộc T-BETA.
+A URL **`/tenants/T-ALPHA/documents/D-201`** can be freely chosen by an actor. The resource service must verify the actor is permitted in T-ALPHA, then load the document within that tenant or use an authoritative mapping; never send **`tenantId=T-ALPHA`** to the PDP if document D-201 actually belongs to T-BETA.
 
-### 7.3. Actor, workload và delegation không giống nhau
+### 7.3. Actor, workload, and delegation are not the same
 
-- **Authenticated transport caller:** Workload W-DOC với mTLS/service credential.
-- **Origin real actor:** U-17 là người khởi phát.
-- **Effective subject:** User hoặc service được đại diện trong OBO/delegation.
-- **Tenant:** T-ALPHA đã kiểm chứng.
-- **Target resource:** D-101 thuộc T-ALPHA.
-- **Executor workload:** W-EXPORT nếu job chạy async.
+- **Authenticated transport caller:** Workload W-DOC with mTLS/service credential.
+- **Origin real actor:** U-17 is the initiator.
+- **Effective subject:** User or service represented in OBO/delegation.
+- **Tenant:** Verified T-ALPHA.
+- **Target resource:** D-101 belonging to T-ALPHA.
+- **Executor workload:** W-EXPORT if the job runs asynchronously.
 
-PDP cần policy phù hợp cho cả **workload có thể invoke action này không** và **actor/delegation có quyền nghiệp vụ không**. Không coi mTLS service certificate là quyền phê duyệt hóa đơn cho mọi tenant.
+The PDP needs appropriate policies for both **whether the workload may invoke this action** and **whether the actor/delegation has business permission**. Never treat an mTLS service certificate as permission to approve invoices across all tenants.
 
-## 8. Bốn effect và policy combining algorithm
+## 8. Four effects and policy combining algorithms
 
-| Effect | Ý nghĩa | Hành vi PEP |
+| Effect | Meaning | PEP behavior |
 |---|---|---|
-| **Permit** | Rule hợp lệ cho phép với context đủ | Tiếp tục chỉ nếu obligations/version/freshness hợp lệ |
-| **Deny** | Policy cấm hoặc điều kiện không thỏa | Chặn, không side effect |
-| **NotApplicable** | Không rule nào áp dụng | Chặn mặc định |
-| **Indeterminate** | Không thể ra kết luận tin cậy | Chặn/không phát dữ liệu, phân loại outage |
+| **Permit** | Valid rule allows with sufficient context | Proceed only if obligations/version/freshness are valid |
+| **Deny** | Policy forbids or condition fails | Block, no side effects |
+| **NotApplicable** | No rule applies | Block by default |
+| **Indeterminate** | Cannot reach a reliable conclusion | Block/no data disclosed, classify as outage |
 
-### 8.1. Explicit Deny thắng broad Permit khi policy quy định
+### 8.1. Explicit Deny overrides broad Permit when specified by policy
 
-Ví dụ role Admin có rule Permit document:read nhưng classification **restricted** hoặc tenant suspended có explicit Deny. Kết quả tùy **combining algorithm** được chính sách xác định. Với policy deny-overrides, Deny thắng; điều quan trọng là document rule rõ, version/test nhất quán, không lấy Permit của một rule riêng bỏ qua tổng hợp.
+For instance, an Admin role has a rule Permitting `document:read`, yet `restricted` classification or a suspended tenant carries an explicit Deny. The outcome depends on the **combining algorithm** defined by policy. Under deny-overrides, Deny wins; what matters is documenting rules clearly, keeping versions/tests consistent, and never taking Permit from one individual rule while ignoring combination.
 
-### 8.2. Không trả một boolean mơ hồ
+### 8.2. Never return an ambiguous boolean
 
-Trả **allowed: false** đơn thuần làm khó phân biệt user thiếu quyền với PDP timeout. Nhưng gộp tất cả lỗi thành **true** lại cực kỳ nguy hiểm. Structured decision nên giữ effect, reasonCode, policyVersion và correlation để PEP có xử lý fail-safe, audit và vận hành.
+Returning a bare **`allowed: false`** makes it hard to distinguish an unauthorized user from a PDP timeout. Turning all errors into **`true`**, however, is extremely dangerous. Structured decisions should preserve effect, `reasonCode`, `policyVersion`, and correlation so the PEP can execute fail-safe handling, auditing, and operations.
 
-### 8.3. HTTP errors không đồng nhất effect
+### 8.3. HTTP errors do not map 1:1 to effects
 
-- 401 khi chưa AuthN.
-- 403 khi bị policy Deny và không cần che existence.
-- 404 khi cần che resource không tồn tại/ngoài tenant theo contract.
-- 503 khi PDP/PIP unavailable.
-- 409 khi resource version/state conflict.
+- 401 when unauthenticated.
+- 403 on policy Deny when existence concealment isn't needed.
+- 404 when hiding non-existent/out-of-tenant resources per contract.
+- 503 when PDP/PIP is unavailable.
+- 409 on resource version/state conflict.
 
-**Bất biến:** Dù trả mã nào, không có Permit hợp lệ thì không tạo side effect. Đừng kết luận API an toàn chỉ vì trả 403 nếu DB UPDATE đã xảy ra trước guard.
+**Invariant:** Regardless of status code, without a valid Permit, create zero side effects. Never conclude an API is safe just because it returned 403 if the DB `UPDATE` already ran before the guard.
 
-### 8.4. Decision obligations là phần bắt buộc của Permit
+### 8.4. Decision obligations are a mandatory part of Permit
 
-Các obligations: **allowedFields**, **maskFields**, **limitRows**, **requireStepUp**, **auditBeforeRelease**, **watermark**, **regionRestriction**. PEP không hiểu hoặc không thực hiện được obligation thì phải chặn. **Advice** tùy chọn nên được tách khỏi obligations để service không bỏ qua một điều kiện bắt buộc.
+Obligations: **`allowedFields`**, **`maskFields`**, **`limitRows`**, **`requireStepUp`**, **`auditBeforeRelease`**, **`watermark`**, **`regionRestriction`**. If a PEP cannot understand or enforce an obligation, it must block. Optional **advice** should be separated from obligations so services don't skip mandatory conditions.
 
-## 9. Kiến trúc triển khai central policy service
+## 9. Deployment architectures for a central policy service
 
-| Phương án | Ưu điểm | Đánh đổi | Khi phù hợp |
+| Option | Advantages | Trade-offs | When appropriate |
 |---|---|---|---|
-| **Remote PDP service** | Một API semantics và rollout tập trung | Network latency/availability, fan-out | Nhiều service, policy hay đổi, cần governance |
-| **PDP sidecar** | Quyết định gần ứng dụng, tách process | Sidecar upgrade/config, stale bundle | Low-latency, deployment platform mạnh |
-| **Embedded policy library** | Không cần network call cho từng decision | SDK/bundle drift, deploy từng service | Monolith/service ít thay đổi, latency nhạy |
-| **Gateway-only policy** | Chặn coarse route sớm | Thiếu owner/ACL/object state, route bypass | Chỉ là lớp bổ sung, không thay domain PEP |
-| **Hybrid** | PAP central, PDP local/remote, PEP ở resource | Vận hành và consistency phức tạp | Microservices có latency/freshness khác nhau |
+| **Remote PDP service** | Single API semantics and centralized rollout | Network latency/availability, fan-out | Many services, frequent policy changes, governance needed |
+| **PDP sidecar** | Decisions close to app, separate process | Sidecar upgrades/config, stale bundles | Low-latency, strong deployment platform |
+| **Embedded policy library** | No network call per decision | SDK/bundle drift, per-service deploy | Monoliths/infrequently changing services, latency-sensitive |
+| **Gateway-only policy** | Blocks coarse routes early | Lacks owner/ACL/object state, route bypasses | Only as an extra layer, never replaces domain PEPs |
+| **Hybrid** | Central PAP, local/remote PDP, resource PEPs | Operational and consistency complexity | Microservices with varying latency/freshness needs |
 
-Không có một lựa chọn tuyệt đối. Có thể dùng **một nguồn policy quản trị tập trung**, PDP local cho common low-latency rule, remote PIP cho dữ liệu động, và PEP ở domain operations. Phải định nghĩa security behavior khi local bundle stale hoặc remote PIP unavailable.
+There is no absolute choice. One can use a **centralized governed policy source**, local PDPs for common low-latency rules, remote PIPs for dynamic data, and PEPs at domain operations. You must define security behavior when local bundles go stale or remote PIPs become unavailable.
 
-### 9.1. Một PDP central có phải single point of failure?
+### 9.1. Is a central PDP a single point of failure?
 
-Nếu mọi microservice gọi một PDP cluster, dịch vụ có thể trở thành critical dependency. Thiết kế load-balanced replicas, redundancy đa zone, timeouts, retry có giới hạn, bulkhead/circuit breaker và SLO. **Không giải quyết outage bằng allow-all**.
+If every microservice calls a single PDP cluster, that service becomes a critical dependency. Design load-balanced replicas, multi-zone redundancy, timeouts, bounded retries, bulkheads/circuit breakers, and SLOs. **Never solve outages with allow-all.**
 
-### 9.2. Local policy bundle có thể hoạt động offline đến đâu?
+### 9.2. How far can a local policy bundle operate offline?
 
-Nếu policy bundle đã ký và còn trong expiry/version floor, có thể tiếp tục đánh giá các rule không cần live attribute theo contract. Nếu quyết định phụ thuộc live account disable, membership revoke hoặc owner state mà PIP không có dữ liệu đủ mới, không được tự Permit. Phải phân loại policy nào có thể fail safely với offline evaluation.
+If a policy bundle is signed and within its expiry/version floor, it can keep evaluating rules that don't need live attributes per contract. If a decision depends on live account disabling, membership revocation, or owner state while the PIP lacks fresh data, it must never self-Permit. Classify which policies can fail safely with offline evaluation.
 
-### 9.3. Central policy service không có nghĩa tập trung dữ liệu nhạy cảm
+### 9.3. Central policy service does not mean centralizing sensitive data
 
-Để giảm lộ PII và coupling, truyền **opaque resource references** và attribute tối thiểu, để PIP domain cung cấp điều kiện được kiểm chứng, hoặc dùng signed attribute assertions với version/freshness. Không replicate toàn bộ customer database vào PDP chỉ vì cần xem ownerId.
+To reduce PII exposure and coupling, pass **opaque resource references** and minimal attributes, let domain PIPs supply verified conditions, or use signed attribute assertions with version/freshness. Never replicate the entire customer database into the PDP just to inspect `ownerId`.
 
-### 9.4. Sự phụ thuộc vòng
+### 9.4. Cyclic dependencies
 
-Nếu Billing Service gọi PDP, PDP gọi Billing Service để lấy amount và Billing Service lại gọi PDP để authorize data read, có thể tạo vòng vô hạn. Định nghĩa **privileged PIP interface với workload identity, data minimization và không bị re-enter business PDP theo chu trình** hoặc truyền metadata authoritative đã load, kiểm source trust.
+If Billing Service calls the PDP, the PDP calls Billing Service to read `amount`, and Billing Service calls the PDP again to authorize that read, an infinite loop occurs. Define a **privileged PIP interface with workload identity, data minimization, and no cyclic re-entry into the business PDP**, or pass already-loaded authoritative metadata with source trust checks.
 
-## 10. Boundary và luồng qua Gateway, service, PDP
+## 10. Boundaries and flows across Gateway, service, and PDP
 
 ~~~mermaid
 sequenceDiagram
@@ -392,21 +392,21 @@ sequenceDiagram
   end
 ~~~
 
-### 10.1. Identity forwarding phải có trust
+### 10.1. Identity forwarding requires trust
 
-Header **X-User-ID: U-17** từ Gateway không đáng tin nếu client hoặc service khác có thể giả. Document Service phải xác minh peer mTLS, signed identity assertion, token exchange với issuer/audience đúng hoặc cơ chế trusted propagation tương đương. Không bỏ bước xác minh chỉ vì request đi qua private network.
+An **`X-User-ID: U-17`** header from the Gateway is untrustworthy if clients or other services can spoof it. Document Service must verify peer mTLS, signed identity assertions, token exchange with proper issuer/audience, or an equivalent trusted propagation mechanism. Never skip verification just because traffic flows over a private network.
 
-### 10.2. Resource lookup có thể là operation nội bộ trước authorization
+### 10.2. Resource lookup may be an internal pre-authorization operation
 
-Để biết D-101 thuộc project nào, service có thể đọc metadata nội bộ trước PDP. Lookup này không được tự trả metadata cho caller. Nên tenant-scope ngay từ query và bảo vệ PIP credentials/metadata access; nếu resource ngoài tenant, tránh trả owner/status trong lỗi.
+To learn which project D-101 belongs to, a service may read internal metadata before calling the PDP. That lookup must never return metadata to the caller by itself. Scope the query by tenant immediately and protect PIP credentials/metadata access; if the resource is outside the tenant, avoid leaking owner/status in errors.
 
-### 10.3. Protected response khác mutation
+### 10.3. Protected responses differ from mutations
 
-Đối với read, phải check object/field policy **trước serialization**. Đối với write, phải check action/fields/conditions **trước UPDATE** và dùng conditional write. Với export, collection visibility phải được áp trước pagination/aggregate, kết quả file riêng được bảo vệ khi download.
+For reads, check object/field policy **before serialization**. For writes, check action/fields/conditions **before `UPDATE`** and use conditional writes. For exports, apply collection visibility before pagination/aggregation, and protect output files separately at download time.
 
-## 11. TypeScript: hợp đồng dữ liệu với central PDP
+## 11. TypeScript: data contract with a central PDP
 
-Một SDK thống nhất làm giảm việc mỗi service tự hiểu khác nhau về effect, action và obligations. Tuy nhiên TypeScript chỉ hỗ trợ tại compile time; dữ liệu nhận từ mạng phải được xác thực schema ở runtime.
+A unified SDK reduces divergence where each service interprets effects, actions, and obligations differently. Yet TypeScript only helps at compile time; data received over the network must undergo runtime schema validation.
 
 ~~~ts
 type Effect = "Permit" | "Deny" | "NotApplicable" | "Indeterminate";
@@ -499,7 +499,7 @@ async function requirePermit(
     throw new AuthorizationUnavailable("PDP_UNAVAILABLE");
   }
 
-  // Validate schema/identity/trust của PDP response trước đoạn này.
+  // Validate schema/identity/trust of PDP response before this block.
   if (decision.boundRequestId !== request.requestId ||
       decision.boundTenantId !== request.tenant.id ||
       decision.boundAction !== request.action ||
@@ -530,12 +530,12 @@ async function requirePermit(
 }
 ~~~
 
-**Đây là skeleton học thuật, không phải production authorization SDK**: cần check mTLS/service identity, issuer/audience, resource type, subject/delegation binding, minimum version registry, deadline, trusted clock, schema và freshness. Hàm **supports** chỉ nói PEP hiểu loại obligation; **PEP vẫn phải thực hiện** projection/masking/audit thực tế trước data release hoặc commit.
+**This is an academic skeleton, not a production authorization SDK**: production needs mTLS/service identity checks, issuer/audience, resource type, subject/delegation bindings, minimum version registry, deadlines, trusted clocks, schemas, and freshness. The **`supports`** function only indicates the PEP understands the obligation type; **the PEP must still execute** actual projection/masking/auditing before data release or commit.
 
-### 11.1. Không dùng boolean fail open
+### 11.1. Never use a fail-open boolean
 
 ~~~ts
-// SAI: PDP timeout sẽ tự cấp quyền.
+// WRONG: PDP timeout automatically grants access.
 async function canEdit(req: DecisionRequest): Promise<boolean> {
   try {
     return (await policyClient.decide(req)).effect === "Permit";
@@ -545,19 +545,19 @@ async function canEdit(req: DecisionRequest): Promise<boolean> {
 }
 ~~~
 
-Không được fallback sang một role check tùy tiện hoặc **allowAll=true** khi PDP down. PEP trả unavailable/blocked theo hợp đồng.
+Never fall back to an arbitrary role check or **`allowAll=true`** when the PDP is down. The PEP returns unavailable/blocked per contract.
 
-### 11.2. Không so version như chuỗi
+### 11.2. Never compare versions as strings
 
-So sánh lexical **v9** với **v10** có thể sai. Dùng monotonic policy epoch/version registry hay accepted bundle set có thẩm quyền. Version check phải xảy ra **trước** khi dùng Permit.
+Lexical comparison of **`v9`** vs. **`v10`** can yield wrong answers. Use monotonic policy epochs/version registries or an authoritative accepted bundle set. Version checks must happen **before** acting on Permit.
 
-### 11.3. Decision phải được bind với actor và resource
+### 11.3. Decisions must be bound to actor and resource
 
-Example request ID và resource ID chỉ là một phần của binding. Production cần bind thêm actor/workload, resource type, tenant, action, policy dependencies, required field/variant và timeframe. Một response bị tráo giữa hai requests không thể dùng làm capability.
+Example request ID and resource ID are only part of binding. Production also needs binding to actor/workload, resource type, tenant, action, policy dependencies, required fields/variants, and timeframe. A response swapped between two requests cannot serve as a capability.
 
-## 12. Domain PEP: mọi adapter phải dùng chung hành động nghiệp vụ
+## 12. Domain PEP: every adapter must share the business action
 
-Một cách tổ chức:
+One way to structure this:
 
 ~~~text
 REST handler ------------+
@@ -569,9 +569,9 @@ CLI/admin (authorized) --+                +--> PEP / central PDP
                                           +--> transaction + audit/outbox
 ~~~
 
-Không để GraphQL/worker gọi **repo.updateById** trực tiếp khi REST đã dùng policy. Package boundary, code owners, architectural tests và database least privilege giúp ngăn bypass.
+Do not let GraphQL/workers call **`repo.updateById`** directly while REST applies policy. Package boundaries, code owners, architectural tests, and database least privilege help stop bypasses.
 
-### 12.1. Code domain command
+### 12.1. Domain command code
 
 ~~~ts
 type TrustedContext = {
@@ -652,43 +652,43 @@ async function updateDocumentTitle(
 }
 ~~~
 
-Giới hạn của ví dụ: **updateTitleIfCurrent** phải thật sự enforce tenant/status/version, không chỉ nhận tham số; **tenant** và **actor** phải do trusted context factory tạo; **decision binding**/policy freshness đầy đủ được bổ sung trong production. Nếu IAM role bị thu hồi giữa check và commit, cần consistency/revalidation contract, vì SQL transaction không tự khóa IAM từ service khác.
+Limitations of the example: **`updateTitleIfCurrent`** must actually enforce tenant/status/version rather than merely accepting parameters; **`tenant`** and **`actor`** must come from trusted context factories; full **decision binding**/policy freshness is added in production. If an IAM role is revoked between check and commit, a consistency/revalidation contract is required because a SQL transaction does not lock IAM in another service.
 
-### 12.2. Đọc tài nguyên cũng cần guard
+### 12.2. Reading resources also requires guards
 
-Không lấy full entity rồi trả luôn khi action read chỉ cho một số field. PDP có thể trả allowedFields; serializer/GraphQL resolver/query phải enforce. Một document:read Permit không phải document:export, không bao hàm attachments, count hoặc field nhạy cảm.
+Never fetch a full entity and return it verbatim when a read action only permits certain fields. The PDP can return `allowedFields`; serializers/GraphQL resolvers/queries must enforce them. A `document:read` Permit is not `document:export`, and does not imply access to attachments, counts, or sensitive fields.
 
-### 12.3. HTTP 403 chưa chứng minh an toàn
+### 12.3. HTTP 403 does not prove safety
 
-Nếu UPDATE xảy ra trước guard hoặc được thực hiện ở callback/worker khác, HTTP 403 vẫn có side effect trái quyền. Test phải kiểm DB, queue, file và audit sau Deny.
+If `UPDATE` executed before the guard or ran in another callback/worker, HTTP 403 still leaves unauthorized side effects. Tests must inspect DB, queues, files, and audits after Deny.
 
-## 13. API của central policy service cũng phải được bảo vệ
+## 13. The central policy service's own API must also be protected
 
-PDP endpoint có thể là một công cụ **thăm dò quyền, roles và tài nguyên** nếu caller tự chọn actor/tenant/resource rồi hỏi bất kỳ. Không mở direct PDP API cho web client hoặc mọi service chỉ vì chạy trong private network.
+A PDP endpoint can serve as a **probing oracle for permissions, roles, and resources** if callers can freely pick actor/tenant/resource and ask anything. Never open direct PDP APIs to web clients or all services solely because they run in a private network.
 
-### 13.1. AuthN/Audience của PDP caller
+### 13.1. AuthN/Audience of PDP callers
 
-- Resource service gọi PDP qua mTLS hoặc workload token có issuer/audience/expiry hợp lệ.
-- PDP xác minh workload W-DOC, W-BILL, W-EXPORT và action/resource types được hỏi.
-- Một W-EXPORT không thể giả actor GlobalAdmin bằng trường JSON.
-- Policy simulation dành cho admin/CI cần permission riêng và audit, không dùng runtime endpoint làm oracle.
-- Giới hạn query rate, payload size, concurrency và debug details.
+- Resource services call the PDP via mTLS or workload tokens with valid issuer/audience/expiry.
+- PDP verifies workloads W-DOC, W-BILL, W-EXPORT and which action/resource types they may query.
+- W-EXPORT cannot spoof a GlobalAdmin actor via a JSON field.
+- Policy simulation for admins/CI requires dedicated permissions and auditing, never using the runtime endpoint as an oracle.
+- Limit query rates, payload sizes, concurrency, and debug details.
 
-### 13.2. Trust của thuộc tính
+### 13.2. Trust of attributes
 
-Một caller có thể cung cấp owner/project/status từ database domain mà nó kiểm soát, nhưng không được tự gửi **actorIsGlobalAdmin=true** rồi PDP tin. Role/membership/tenant grants lấy từ PIP có thẩm quyền hoặc attested assertions với source/version/expiry kiểm được.
+A caller may supply owner/project/status from the domain database it controls, yet must never self-send **`actorIsGlobalAdmin=true`** and have the PDP trust it. Roles/memberships/tenant grants come from authoritative PIPs or attested assertions with verifiable source/version/expiry.
 
-### 13.3. Confused deputy ở PDP
+### 13.3. Confused deputy at the PDP
 
-Transport mTLS xác minh **ai gọi PDP**, không chứng minh caller được ra quyết định thay user U-17 cho mọi tenant. Cần bound origin actor/delegation, workload scope và quyết định authorization của caller đối với policy API.
+mTLS transport verifies **who called the PDP**, not whether the caller is allowed to ask for decisions on behalf of user U-17 across arbitrary tenants. Bind origin actor/delegation, workload scope, and caller authorization on the policy API itself.
 
 ### 13.4. Cross-tenant information oracle
 
-Deny reason không nên trả owner, private project name, role list hoặc dữ liệu tenant B cho caller tenant A. PDP audit/logs có access policy riêng. Có thể dùng generic reason code ở edge, giữ chi tiết trong audit đã phân quyền.
+Deny reasons must not reveal owner, private project name, role list, or tenant B data to a tenant A caller. PDP audits/logs have their own access policy. Use generic reason codes at the edge while keeping details in access-controlled audits.
 
-## 14. Policy rules: logic thống nhất và deny precedence
+## 14. Policy rules: unified logic and deny precedence
 
-Ví dụ dạng policy pseudocode, không phải syntax cụ thể của engine:
+Policy pseudocode example, not engine-specific syntax:
 
 ~~~text
 POLICY document:update:title
@@ -715,53 +715,53 @@ POLICY invoice:approve
   ELSE Deny
 ~~~
 
-Một policy engine thật cần **combining algorithm**, missing-attribute handling và conflict semantics rõ. Không dùng “Allow role Admin” wildcard để bỏ tenant/object. **Policy Deny** ở cấp global/tenant có thể ưu tiên broad RBAC theo thiết kế deny-overrides.
+A real policy engine needs explicit **combining algorithms**, missing-attribute handling, and conflict semantics. Never use a wildcard "Allow role Admin" to bypass tenant/object checks. A global/tenant-level **Deny policy** can take precedence over broad RBAC under a deny-overrides design.
 
-### 14.1. Role và attribute
+### 14.1. Roles and attributes
 
-RBAC cho role/permission assignment, nhưng role cần scope. ABAC bổ sung owner, project, amount, status, device, purpose, time và approval. Một user có role ProjectEditor trong tenant A vẫn có thể bị Deny trên D-102 thuộc project khác.
+RBAC handles role/permission assignments, yet roles require scoping. ABAC adds owner, project, amount, status, device, purpose, time, and approval. A user with `ProjectEditor` in tenant A can still be Denied on D-102 belonging to another project.
 
-### 14.2. SoD và delegation
+### 14.2. SoD and delegation
 
-No self-approval phải xét **real human identity**, không coi worker service account hay alternate user account là approver độc lập. Delegation/impersonation cần scope, session expiry, real actor, effective subject và audit rõ; không cho support read-only chạy invoice:approve.
+No self-approval must evaluate **real human identity**, never treating a worker service account or an alternate user account as an independent approver. Delegation/impersonation needs explicit scope, session expiry, real actor, effective subject, and audit; never let read-only support execute `invoice:approve`.
 
-### 14.3. Missing rule và action mới
+### 14.3. Missing rules and new actions
 
-Thêm **document:archive** chưa có policy phải trả NotApplicable/Deny, không tự mượn document:update hay cho phép vì HTTP POST. Mọi action mới cần owner/test/review/rollout.
+Adding **`document:archive`** without a policy must return NotApplicable/Deny, never borrowing `document:update` or allowing because it is an HTTP POST. Every new action needs an owner, tests, review, and rollout.
 
-## 15. PIP: thuộc tính từ đâu và độ mới thế nào?
+## 15. PIP: where do attributes come from and how fresh are they?
 
-| Thuộc tính | Source of truth | Rủi ro |
+| Attribute | Source of truth | Risk |
 |---|---|---|
-| Actor enabled | Identity service | User bị khóa nhưng cache cũ vẫn active |
-| Tenant role/membership | Tenant/IAM service | Quyền bị thu hồi |
-| Project ACL | Project service | User chuyển team |
-| Document owner/status/version | Document service | Object đã chuyển owner/approved |
-| Invoice amount/SoD | Billing service | Amount/creator thay đổi |
+| Actor enabled | Identity service | User locked yet stale cache remains active |
+| Tenant role/membership | Tenant/IAM service | Permission revoked |
+| Project ACL | Project service | User moved teams |
+| Document owner/status/version | Document service | Object transferred owner/approved |
+| Invoice amount/SoD | Billing service | Amount/creator changed |
 | Delegation/impersonation | Grant/session service | Session revoked/expired |
-| PolicyVersion | PAP/Policy registry | PDP replica dùng policy cũ |
-| Device assurance | Risk/session service | Device không compliant |
-| Tenant suspension/region | Tenant config service | Tenant offboard/chuyển vùng |
+| PolicyVersion | PAP/Policy registry | PDP replica using stale policy |
+| Device assurance | Risk/session service | Non-compliant device |
+| Tenant suspension/region | Tenant config service | Tenant offboarded/migrated region |
 
 ### 15.1. Attribute provenance
 
-PDP phải biết trường nào do nguồn nào đảm bảo. Một request JSON từ client không đáng tin để xác định user role; một resource assertion từ domain service phải được bind source/workload identity, tenant/object ID và version theo kiến trúc.
+The PDP must know which field is guaranteed by which source. Client JSON is untrustworthy for determining user roles; resource assertions from domain services must bind source/workload identity, tenant/object ID, and version per architecture.
 
-### 15.2. Freshness và revocation
+### 15.2. Freshness and revocation
 
-Cache TTL 10 phút không tương thích SLA revoke 30 giây. Dùng epoch/version fence, invalidation event, bounded authorization lease hoặc online recheck cho action nhạy cảm. Khi PIP timeout hoặc attribute thiếu, **Indeterminate**, không mặc định Permit.
+A 10-minute cache TTL is incompatible with a 30-second revocation SLA. Use epoch/version fences, invalidation events, bounded authorization leases, or online rechecks for sensitive actions. When the PIP times out or attributes are missing, return **Indeterminate**, never default to Permit.
 
-### 15.3. Vòng gọi PDP ↔ PIP
+### 15.3. PDP ↔ PIP call cycles
 
-Nếu PDP gọi Document Service PIP và PIP endpoint lại gọi PDP giống business route, có thể tạo call cycle. Thiết kế dedicated trusted PIP metadata interface với workload identity/least privilege, hoặc resource service cung cấp authoritative metadata; tránh privilege mở rộng tùy tiện.
+If the PDP calls a Document Service PIP and that PIP endpoint calls the same business-route PDP, a call cycle can occur. Design a dedicated trusted PIP metadata interface with workload identity/least privilege, or have the resource service supply authoritative metadata; avoid arbitrary privilege expansion.
 
-### 15.4. Hạn chế fan-out
+### 15.4. Limiting fan-out
 
-Một decision đòi 8 remote PIP calls có thể gây latency/cascading outage. Dùng scoped batch lookup, prefetch authoritative metadata, cache có version/expiry, và timeouts. Không bỏ kiểm owner/project chỉ để tăng throughput.
+One decision requiring 8 remote PIP calls can cause latency/cascading outages. Use scoped batch lookups, prefetch authoritative metadata, version/expiry-bounded caches, and timeouts. Never drop owner/project checks just to boost throughput.
 
-## 16. Multi-tenant và object-level authorization vẫn ở data boundary
+## 16. Multi-tenant and object-level authorization remain at the data boundary
 
-Central PDP không thay **WHERE tenant_id**, composite foreign keys hoặc RLS.
+A central PDP does not replace **`WHERE tenant_id`**, composite foreign keys, or RLS.
 
 ~~~sql
 CREATE TABLE documents (
@@ -782,9 +782,9 @@ WHERE tenant_id = :verified_tenant_id
   AND id = :document_id;
 ~~~
 
-Lookup chỉ phục vụ metadata policy, chưa cho Permit document:read. Không lộ nội dung/owner của object ngoài tenant trong response.
+This lookup only serves policy metadata, not a Permit for `document:read`. Never expose contents/owner of out-of-tenant objects in responses.
 
-### 16.1. Conditional update chặn TOCTOU cơ bản
+### 16.1. Conditional updates stop basic TOCTOU
 
 ~~~sql
 UPDATE documents
@@ -797,9 +797,9 @@ WHERE tenant_id = :verified_tenant_id
 RETURNING id, version;
 ~~~
 
-0 rows nghĩa là không commit thay đổi. Query không tự check role, ACL, classification hoặc SoD ngoài điều kiện đã mô tả; domain PEP vẫn bắt buộc.
+0 rows means no change committed. The query does not check roles, ACLs, classification, or SoD beyond the stated conditions; the domain PEP remains mandatory.
 
-### 16.2. PostgreSQL RLS như defense in depth
+### 16.2. PostgreSQL RLS as defense in depth
 
 ~~~sql
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
@@ -819,13 +819,13 @@ WITH CHECK (
 );
 ~~~
 
-Trong mỗi transaction, gọi **set_config('app.verified_tenant_id', trustedTenant, true)** trên đúng connection rồi truy vấn. Custom setting không phải boundary trước SQL injection tùy ý, app role không dùng superuser/BYPASSRLS, không giữ tenant setting qua pooled connection. RLS tenant đơn giản không thay object/field policy.
+Within each transaction, call **`set_config('app.verified_tenant_id', trustedTenant, true)`** on that exact connection before querying. Custom settings are not a boundary against arbitrary SQL injection; the app role must not use superuser/`BYPASSRLS`, and must not retain tenant settings across pooled connections. Simple tenant RLS does not replace object/field policies.
 
-### 16.3. Field-level và collection policy
+### 16.3. Field-level and collection policies
 
-Một Permit document:read kèm allowedFields không cho phép API trả full entity. List/search/count phải filter visibility trước pagination; export có action riêng, lọc rows/fields và output download authorization. CDN, signed URL và object storage cần PEP riêng, không được public vì database đã kiểm quyền.
+A `document:read` Permit with `allowedFields` forbids the API from returning the full entity. List/search/count must filter visibility before pagination; export is a separate action filtering rows/fields and output download authorization. CDNs, signed URLs, and object storage need their own PEPs, never made public just because the database checked permissions.
 
-## 17. Service-to-service, OBO và confused deputy
+## 17. Service-to-service, OBO, and confused deputy
 
 ~~~text
 End user U-17 -> BFF W-BFF -> Document Service W-DOC
@@ -834,27 +834,27 @@ End user U-17 -> BFF W-BFF -> Document Service W-DOC
                                      +--> Storage service
 ~~~
 
-mTLS hoặc workload token chứng minh W-BFF gọi W-DOC; không chứng minh U-17 được sửa D-201. **Workload authorization** và **business actor/delegation authorization** là hai điều kiện riêng.
+mTLS or workload tokens prove W-BFF called W-DOC; they do not prove U-17 may edit D-201. **Workload authorization** and **business actor/delegation authorization** are two separate conditions.
 
-### 17.1. Đừng tin X-User-ID từ một caller bất kỳ
+### 17.1. Never trust X-User-ID from an arbitrary caller
 
-Dùng signed context, token exchange có issuer/audience/expiry, peer mTLS trust boundary hoặc verified delegation chain. Không nhận body **actorId=GlobalAdmin** hoặc **tenant=T-BETA** làm principal.
+Use signed context, token exchange with issuer/audience/expiry, peer mTLS trust boundaries, or verified delegation chains. Never accept body **`actorId=GlobalAdmin`** or **`tenant=T-BETA`** as the principal.
 
-### 17.2. Real actor khác effective subject
+### 17.2. Real actor differs from effective subject
 
-Support U-SUPPORT impersonate U-17: audit realActor=U-SUPPORT, effectiveSubject=U-17, workload=W-DOC, sessionId/scope/expiry. Policy phải xét giới hạn của support actor; không dùng toàn bộ quyền target để bypass action nhạy cảm hoặc SoD.
+Support U-SUPPORT impersonating U-17: audit `realActor=U-SUPPORT`, `effectiveSubject=U-17`, `workload=W-DOC`, `sessionId`/`scope`/`expiry`. Policy must evaluate the support actor's restrictions; never use the target's full privileges to bypass sensitive actions or SoD.
 
 ### 17.3. Confused deputy
 
-Export worker có credential đọc rộng nhưng user chỉ được xuất Project P-10. Nếu worker dùng credential để export toàn tenant theo job payload, người dùng đã lợi dụng service làm deputy có quyền cao. Giải pháp: validated job/actor, tenant/item/field scope, PDP tại execution, origin storage private và output permission.
+Export worker holds broad read credentials while the user may only export Project P-10. If the worker uses its credentials to export the whole tenant based on the job payload, the user has exploited the service as a privileged deputy. Solution: validated job/actor, tenant/item/field scope, execution-time PDP, private origin storage, and output permissions.
 
-### 17.4. Một decision không áp cho mọi downstream action
+### 17.4. One decision does not apply to all downstream actions
 
-invoice:approve ở Billing Service không tự cấp payment:transfer ở Payments Service. Mỗi side effect mới có action/resource/approval semantics riêng; caller service được xác thực không đủ.
+`invoice:approve` in Billing Service does not automatically grant `payment:transfer` in Payments Service. Every new side effect has its own action/resource/approval semantics; an authenticated caller service alone is insufficient.
 
-## 18. Worker, queue, events và background jobs
+## 18. Workers, queues, events, and background jobs
 
-Đường async không đi qua HTTP PEP, vì vậy consumer có PEP riêng.
+Async paths bypass HTTP PEPs, so consumers need their own PEPs.
 
 ~~~mermaid
 sequenceDiagram
@@ -880,25 +880,25 @@ sequenceDiagram
   end
 ~~~
 
-### 18.1. Enqueue vs execution
+### 18.1. Enqueue vs. execution
 
-**Enqueue PEP** kiểm user được submit job không. **Execution PEP** kiểm worker permission, actor/delegation còn hợp lệ, tenant/object/field scope và resource version. Nếu role revoked khi job chờ, thường reauthorize; snapshot lease chỉ hợp lệ nếu workflow đã phê duyệt với scope/expiry/revocation.
+**Enqueue PEP** checks whether the user may submit the job. **Execution PEP** checks worker permissions, whether actor/delegation remain valid, tenant/object/field scope, and resource version. If the role was revoked while the job waited, typically reauthorize; snapshot leases are valid only if the workflow was approved with explicit scope/expiry/revocation.
 
-### 18.2. Message JSON không tự trusted
+### 18.2. Message JSON is not implicitly trusted
 
-Một queue payload có tenantId/actorId/action vẫn là dữ liệu do producer tạo. Worker cần trusted job record/attestation, broker ACL, workload identity và resource tenant checks, không chấp nhận **isAdmin=true** trong payload.
+A queue payload with `tenantId`/`actorId`/`action` is still producer-supplied data. The worker needs a trusted job record/attestation, broker ACLs, workload identity, and resource tenant checks, never accepting **`isAdmin=true`** in the payload.
 
 ### 18.3. Batch/atomic/partial
 
-Một Permit cho D-101 không tự bao gồm 99 documents khác. Atomic batch rollback khi bất kỳ item Deny; partial batch xử lý chỉ các items được phép và không lộ denied metadata. Có thể dùng bulk visibility predicate nếu chính sách tương đương per-item.
+One Permit for D-101 does not automatically cover 99 other documents. Atomic batches roll back if any item is Denied; partial batches process only permitted items without leaking denied metadata. Bulk visibility predicates can be used if policies are equivalent to per-item checks.
 
-### 18.4. DLQ, replay và outbox
+### 18.4. DLQ, replay, and outbox
 
-Replay tool cần action message:replay và tenant/topic scope. Consumer replay đi qua cùng PEP, không chế độ skip auth. Transactional outbox, idempotency key per tenant/action/operation và external reconciliation giảm duplicate side effects; **broker exactly-once không bảo đảm exactly-once end-to-end**.
+Replay tools require a `message:replay` action and tenant/topic scope. Replayed consumer runs pass through the same PEP, with no skip-auth mode. Transactional outbox, idempotency keys per tenant/action/operation, and external reconciliation reduce duplicate side effects; **broker exactly-once does not guarantee end-to-end exactly-once**.
 
-## 19. Cache và revoke: những Permit dễ trở nên lỗi thời
+## 19. Caching and revocation: Permits easily go stale
 
-Một cache key có thể cần:
+A cache key may require:
 
 ~~~text
 originActor + effectiveSubject + callerWorkload
@@ -907,68 +907,68 @@ originActor + effectiveSubject + callerWorkload
 + context/purpose/device/time dependencies
 ~~~
 
-Đây là ý tưởng chứ không là key đầy đủ cho mọi rule. Không dùng cache theo resourceId đơn lẻ hoặc lấy kết quả tenant A cho B.
+This is conceptual, not a complete key for every rule. Never cache solely by `resourceId` or apply tenant A's result to B.
 
-### 19.1. Cache quyết định khác cache response
+### 19.1. Decision cache differs from response cache
 
-Cached Permit chỉ nói quyền được đánh giá; cached DTO có thể chứa fields của actor trước. CDN, GraphQL DataLoader, server response cache cũng phải partition/revalidate theo tenant/actor/field/version hoặc không shared-cache private.
+A cached Permit only reflects evaluated permissions; a cached DTO may contain the previous actor's fields. CDNs, GraphQL DataLoaders, and server response caches must also partition/revalidate by tenant/actor/fields/version or disable shared caching for private data.
 
-### 19.2. Revoke có latency contract
+### 19.2. Revocation has a latency contract
 
-Cached Permit 10 phút không đạt yêu cầu disable trong 30 giây. Có thể dùng event invalidation, membership/policy epoch, short lease hoặc online PIP recheck. Đo **maximum revoke propagation lag** và cảnh báo stale decisions.
+A 10-minute cached Permit cannot meet a 30-second disable requirement. Use event invalidation, membership/policy epochs, short leases, or online PIP rechecks. Measure **maximum revoke propagation lag** and alert on stale decisions.
 
-### 19.3. Policy v13/v14 đồng thời
+### 19.3. Concurrent policy v13/v14
 
-Một Deny mới ở v14 có thể chưa đến local PDP v13. Dùng minimum version floor, signed bundle, rollout acknowledgment, readiness check và drift metric. Không so version lexical đơn giản.
+A new Deny in v14 may not have reached a local v13 PDP yet. Use minimum version floors, signed bundles, rollout acknowledgements, readiness checks, and drift metrics. Never compare versions as simple lexical strings.
 
-### 19.4. Cached Deny cũng gây lỗi vận hành
+### 19.4. Cached Deny also causes operational issues
 
-User mới được cấp role nhưng cache Deny cũ có thể chặn lâu. Dùng TTL/invalidation riêng, nhưng không “sửa” bằng fail-open khi không chắc actor có quyền. Bảo mật và khả dụng phải có contract đo được.
+A user newly granted a role may be blocked too long by a stale Deny cache. Use separate TTLs/invalidation, yet never "fix" it by failing open when unsure if an actor has permission. Security and availability must have measurable contracts.
 
-## 20. High availability và fail closed khi central PDP gián đoạn
+## 20. High availability and fail closed during central PDP disruptions
 
-Một PDP remote có thể là critical dependency của nhiều microservice. Cần thiết kế tính sẵn sàng nhưng không hy sinh bất biến **no Permit, no side effect**.
+A remote PDP can be a critical dependency for many microservices. Design for availability without sacrificing the invariant **no Permit, no side effect**.
 
-| Failure | Tín hiệu | Phản ứng PEP an toàn |
+| Failure | Signal | Safe PEP reaction |
 |---|---|---|
-| PDP timeout | Deadline expired | Indeterminate/unavailable, chặn side effect |
-| PDP trả HTTP 5xx | Runtime/infra error | Retry có giới hạn nếu còn budget; không allow-all |
-| TLS/mTLS lỗi | Untrusted peer/expired cert | Chặn, không fallback HTTP không mã hóa |
-| PDP replica policy stale | Version dưới minimum | Reject cached/stale Permit |
-| PIP unavailable | Membership/ACL không kiểm được | Indeterminate, không đoán quyền |
-| Policy bundle signature invalid | Integrity failure | Không đánh giá bằng bundle không tin cậy |
-| Decision response thiếu field | Contract mismatch | Chặn, alert SDK/schema incompatibility |
-| Unknown mandatory obligation | PEP không thể enforce | Không phát dữ liệu/ghi DB |
-| Service không gửi resource metadata | Missing context | Deny/Indeterminate; không tự Allow |
-| Rate-limit/throttling PDP | 429/overload | Bounded backoff, fail closed |
-| Network partition | Không đến được central PDP | Chặn hoặc safe offline policy được duyệt |
-| Audit requirement unavailable | Obligatory evidence không ghi được | Không commit nếu policy đòi atomic audit |
-| Broken circuit | Circuit breaker open | Không dùng stale Permit ngoài freshness |
-| Fallback policy bị expired | Old signed bundle | Reject hoặc chỉ xử lý operations đã được policy cho phép rõ |
+| PDP timeout | Deadline expired | Indeterminate/unavailable, block side effects |
+| PDP returns HTTP 5xx | Runtime/infra error | Bounded retry if budget remains; never allow-all |
+| TLS/mTLS failure | Untrusted peer/expired cert | Block, never fall back to unencrypted HTTP |
+| Stale PDP replica policy | Version below minimum | Reject cached/stale Permits |
+| PIP unavailable | Membership/ACL unverifiable | Indeterminate, never guess permissions |
+| Invalid policy bundle signature | Integrity failure | Do not evaluate with untrusted bundle |
+| Decision response missing fields | Contract mismatch | Block, alert SDK/schema incompatibility |
+| Unknown mandatory obligation | PEP cannot enforce | Do not release data/write DB |
+| Service omits resource metadata | Missing context | Deny/Indeterminate; never self-Allow |
+| PDP rate-limit/throttling | 429/overload | Bounded backoff, fail closed |
+| Network partition | Central PDP unreachable | Block or approved safe offline policy |
+| Audit requirement unavailable | Obligatory evidence unrecordable | Do not commit if policy requires atomic audit |
+| Broken circuit | Circuit breaker open | Never serve stale Permits past freshness |
+| Fallback policy expired | Old signed bundle | Reject or handle only operations explicitly permitted by policy |
 
-### 20.1. Circuit breaker không phải cơ chế bỏ qua phân quyền
+### 20.1. Circuit breaker is not an authorization bypass
 
-Circuit breaker giới hạn việc gọi PDP khi service lỗi nặng, giúp tránh cascade. Khi open, nó trả **authorization unavailable** hoặc đánh giá bằng **fallback artifact được phép và còn hiệu lực**, không nhảy sang **return true**.
+A circuit breaker limits calls to a heavily failing PDP, preventing cascades. When open, it returns **authorization unavailable** or evaluates an **approved, still-valid fallback artifact**, never jumping to **`return true`**.
 
 ### 20.2. Bounded retries
 
-Một API có deadline 300 ms không nên retry PDP 10 lần với timeout 1 s. Ví dụ nội bộ có thể dành 50–100 ms cho PDP tùy SLO thực tế; chọn số qua measurements. Retry lỗi mạng/transient có budget, jitter, idempotency và không retry side effect chưa reconciled.
+An API with a 300 ms deadline should not retry the PDP 10 times with a 1 s timeout. Internally, one might allocate e.g. 50–100 ms to the PDP depending on actual SLOs; pick numbers from measurements. Network/transient retries use budgets, jitter, idempotency, and never retry unreconciled side effects.
 
-### 20.3. Caching trong outage
+### 20.3. Caching during outages
 
-Nếu policy cho phép dùng một signed local bundle còn trong min version/freshness, PEP có thể evaluate local. Nhưng nếu quyền phụ thuộc live IAM disable hoặc owner state mà không có dữ liệu mới, **không được Permit theo cache vô hạn**. Phân loại action: read public assets có thể khác pay/role:assign/export data.
+If policy permits using a signed local bundle still within minimum version/freshness, the PEP may evaluate locally. Yet if rights depend on live IAM disabling or owner state without fresh data, **never Permit from an unbounded cache**. Classify actions: public asset reads can differ from `pay`/`role:assign`/`export data`.
 
-### 20.4. Availability và consistency là hai loại quyết định
+### 20.4. Availability and consistency are two types of decisions
 
-Một số business operations có thể postpone; một số system maintenance dùng workload policy được thiết kế riêng. **Không “tự cấp quyền khẩn cấp” vì PDP hỏng.** Break-glass nếu có phải là action/capability được quản lý với scope, expiry, step-up, approval, reason và audit, không hidden bypass.
+Some business operations can be postponed; some system maintenance uses dedicated workload policies. **Never "self-grant emergency permissions" because the PDP broke.** Break-glass, if any, must be a managed action/capability with scope, expiry, step-up, approval, reason, and audit—not a hidden bypass.
 
 ### 20.5. Distinguish Deny from unavailable
 
-Domain Deny không nên tự động retry vô hạn; PDP outage có thể retry có kiểm soát. 403 và 503 có ý nghĩa vận hành khác, nhưng **cả hai đều không được tạo unauthorized write**. Metric cần phân biệt policy-driven Deny và infrastructure-Indeterminate.
+Domain Denies should not be automatically retried endlessly; PDP outages may use controlled retries. 403 and 503 carry different operational meanings, yet **neither may produce unauthorized writes**. Metrics must distinguish policy-driven Denies from infrastructure Indeterminates.
 
-## 21. TOCTOU, transaction và consistency giữa nhiều service
+## 21. TOCTOU, transactions, and consistency across services
 
-Một authorization decision chỉ đánh giá trên snapshot thuộc tính tại một thời điểm. Nếu state đổi sau đó, caller có thể thực thi action trên thực tế không còn được phép.
+An authorization decision only evaluates a snapshot of attributes at one point in time. If state changes afterward, the caller could execute an action that is no longer permitted.
 
 ~~~mermaid
 sequenceDiagram
@@ -983,10 +983,10 @@ sequenceDiagram
   IAM->>IAM: Revoke role or change ACL
   DB->>DB: Document becomes approved v8
   S->>DB: Unsafe UPDATE by id
-  Note over S,DB: Nếu không check version/status/freshness, có thể ghi trái policy
+  Note over S,DB: Without version/status/freshness checks, may write against policy
 ~~~
 
-### 21.1. Conditional SQL là lớp bảo vệ gần data
+### 21.1. Conditional SQL is a data-adjacent defense layer
 
 ~~~sql
 UPDATE documents
@@ -998,38 +998,38 @@ WHERE tenant_id = :verified_tenant_id
 RETURNING id, version;
 ~~~
 
-Một UPDATE trả 0 rows không được báo success/COMMITTED. Việc compare-and-swap giúp chặn lost updates và một số TOCTOU, nhưng không giải quyết role revoke trong IAM nếu DB không chứa membership version.
+An `UPDATE` returning 0 rows must never report success/`COMMITTED`. Compare-and-swap prevents lost updates and certain TOCTOU races, yet does not resolve IAM role revocations if the DB lacks membership versions.
 
-### 21.2. Khi attribute nằm ở hệ thống khác
+### 21.2. When attributes live in another system
 
-Transaction của Document DB không khóa IAM Service. Có thể dùng short-lived decision lease với thời gian/rủi ro phù hợp, policy epoch/grant version fence, revalidation gần commit hoặc synchronization architecture để đáp ứng revoke SLA. **Đừng quảng cáo strong consistency giữa nhiều service nếu không thực sự triển khai.**
+Document DB transactions do not lock IAM Service. Use short-lived decision leases matching time/risk, policy epoch/grant version fences, near-commit revalidation, or synchronization architectures to satisfy revocation SLAs. **Never advertise strong consistency across multiple services unless actually implemented.**
 
-### 21.3. Mutations có nhiều object
+### 21.3. Multi-object mutations
 
-Transfer owner có ít nhất document, current owner và new owner; invoice approve phụ thuộc invoice, creator và approval records. PDP context phải phản ánh toàn bộ resource/relationships; transaction phải bảo vệ invariant local, còn cross-service steps cần saga/compensation và authorization ở mỗi bước.
+Transferring ownership involves at least document, current owner, and new owner; approving an invoice depends on invoice, creator, and approval records. PDP context must reflect all involved resources/relationships; transactions must protect local invariants, while cross-service steps need sagas/compensation and authorization at every step.
 
-### 21.4. Decision response không phải object capability vô hạn
+### 21.4. Decision responses are not unlimited object capabilities
 
-Không cho worker mang **decisionId=DEC-901** rồi đổi resource/action trên queue. Nếu dùng signed decision token, nó phải bind actor, workload/audience, tenant, action, resource/version, expiry và replay/revoke semantics. Bản thân decisionId chỉ nên là correlation reference.
+Do not let a worker carry **`decisionId=DEC-901`** and swap resource/action on a queue. If using signed decision tokens, they must bind actor, workload/audience, tenant, action, resource/version, expiry, and replay/revocation semantics. `decisionId` itself should only be a correlation reference.
 
-## 22. Policy lifecycle: thay đổi policy tập trung có kiểm soát
+## 22. Policy lifecycle: controlled centralized policy changes
 
-Một PAP tốt không chỉ là màn hình thêm rule. Nó phải cung cấp **policy governance**:
+A good PAP is not merely a rule-adding screen. It must provide **policy governance**:
 
-1. **Author:** Đề xuất rule theo domain, tên action/resource chuẩn.
+1. **Author:** Propose rules per domain using standard action/resource names.
 2. **Validate:** Schema/lint, conflict detection, missing attributes, deny precedence.
-3. **Simulate:** Thử decision trên fixtures hoặc shadow observations được phép.
-4. **Review:** Domain owner/Security review, SoD với high-privilege policies.
-5. **Approve:** Hai người nếu policy thay phạm vi global hoặc quyền đặc biệt.
-6. **Build:** Tạo immutable versioned policy bundle, integrity checks.
-7. **Publish:** Rollout đến PDP replicas/sidecars hoặc remote PDP.
-8. **Observe:** Version convergence, Permit/Deny delta, errors, latency.
-9. **Rollback:** Có kế hoạch an toàn, không quay lại policy cũ mở quyền đã revoke.
-10. **Audit:** Actor real, change diff, ticket, approvals, version, time.
+3. **Simulate:** Test decisions against fixtures or authorized shadow observations.
+4. **Review:** Domain owner/Security review, plus SoD for high-privilege policies.
+5. **Approve:** Two-person approval if policy changes global scope or special privileges.
+6. **Build:** Produce immutable versioned policy bundles with integrity checks.
+7. **Publish:** Roll out to PDP replicas/sidecars or remote PDPs.
+8. **Observe:** Version convergence, Permit/Deny deltas, errors, latency.
+9. **Rollback:** Safe plan that never reverts to old policies reopening revoked permissions.
+10. **Audit:** Real actor, change diff, ticket, approvals, version, timestamp.
 
-### 22.1. Policy-as-code và test
+### 22.1. Policy-as-code and tests
 
-Một policy bundle có thể đi kèm metadata:
+A policy bundle may include metadata:
 
 ~~~yaml
 policyBundle:
@@ -1049,32 +1049,32 @@ policyBundle:
     - "document:export"
 ~~~
 
-Đây **chỉ là YAML minh họa**, không giả là một chuẩn policy engine. Với sản phẩm thực, dùng schema và syntax chính thức, định nghĩa việc load PIP và cách combine rule đầy đủ. Một file YAML không tự thực thi quyền ở services.
+This is **illustrative YAML only**, not claiming to be a standard policy engine format. In production, use formal schemas and syntax, defining PIP loading and complete rule combination. A YAML file does not enforce permissions in services by itself.
 
-### 22.2. Canary và shadow
+### 22.2. Canary and shadow
 
-Trong shadow mode, policy mới đánh giá **would Permit/Deny** nhưng không thay quyết định enforcement thật. Dùng kết quả để phát hiện rule mở quyền không mong muốn, kiểm version/attribute gaps và latency. **Shadow Permit không được dùng mở quyền.**
+In shadow mode, the new policy evaluates **would Permit/Deny** without altering real enforcement decisions. Use results to spot unintended permissive rules, version/attribute gaps, and latency. **Shadow Permits must never grant permissions.**
 
-### 22.3. Rollback security-sensitive
+### 22.3. Security-sensitive rollbacks
 
-Rollback từ v14 Deny sang v13 Allow có thể hồi sinh đặc quyền đã bị thu hồi. Cần rollback gate theo minimum policy epoch, incident review hoặc một release fix mới chứ không tự phục hồi bản cũ chỉ vì availability.
+Rolling back from v14 Deny to v13 Allow can resurrect revoked privileges. Use rollback gates via minimum policy epochs, incident reviews, or a new fix release instead of automatically restoring old versions merely for availability.
 
-### 22.4. Policy engine và SDK version khác nhau
+### 22.4. Mismatched policy engine and SDK versions
 
-PDP bundle v14 có nghĩa khác SDK v4. Khi policy thêm obligation **maskFields** mà SDK cũ không hỗ trợ, PEP phải chặn hoặc nâng cấp tương thích. Kiểm **contract conformance** giữa Go/Java/Node, không giả cùng JSON thì cùng semantics.
+PDP bundle v14 means something different to SDK v4. When a policy adds a **`maskFields`** obligation unsupported by an old SDK, the PEP must block or upgrade for compatibility. Test **contract conformance** across Go/Java/Node—never assume identical JSON means identical semantics.
 
-### 22.5. Quản trị PAP cũng cần AuthZ
+### 22.5. PAP administration also requires AuthZ
 
-Chỉ role **policy:publish** scoped và người được approve mới thay policy. TenantAdmin của T-ALPHA không tự được publish global rule cho tất cả tenants. Audit/admin simulator/rollback endpoints có quyền riêng, tránh self-escalation.
+Only scoped **`policy:publish`** roles and approved personnel may change policies. A `TenantAdmin` of T-ALPHA cannot publish global rules across all tenants. Audit/admin simulator/rollback endpoints need dedicated permissions to prevent self-escalation.
 
-## 23. Audit central PDP và enforcement outcome
+## 23. Central PDP auditing and enforcement outcomes
 
-PDP biết đã trả Permit hay Deny, nhưng **thường không biết resource service có commit update hay trả bytes thành công không**. Tách hai loại sự kiện:
+The PDP knows whether it returned Permit or Deny, **yet usually does not know whether the resource service committed the update or returned bytes**. Separate two event types:
 
-- **AuthorizationDecisionEvaluated**: PDP effect, policy/attribute version và request binding.
-- **EnforcementOutcome**: PEP blocked, data released, transaction committed/rolled back, job queued hoặc stream aborted.
+- **`AuthorizationDecisionEvaluated`**: PDP effect, policy/attribute versions, and request bindings.
+- **`EnforcementOutcome`**: PEP blocked, data released, transaction committed/rolled back, job queued, or stream aborted.
 
-Ví dụ event đã commit:
+Committed event example:
 
 ~~~json
 {
@@ -1099,336 +1099,336 @@ Ví dụ event đã commit:
 }
 ~~~
 
-### 23.1. PDP telemetry khác domain audit
+### 23.1. PDP telemetry differs from domain audit
 
-PDP log chỉ cho biết **DEC-901 Permit**; nếu DB rollback thì domain audit không được nói COMMITTED. Trường **enforcementOutcome=FAILED/ROLLED_BACK** phù hợp hơn; policy evaluation success không đồng nghĩa business operation success.
+PDP logs only indicate **DEC-901 Permit**; if the DB rolls back, the domain audit must not say COMMITTED. **`enforcementOutcome=FAILED/ROLLED_BACK`** is accurate; policy evaluation success does not equal business operation success.
 
 ### 23.2. Transactional outbox
 
-Với domain writes, có thể ghi business update và audit/outbox row trong cùng DB transaction để tránh update đã commit mà evidence bắt buộc mất. Outbox publisher gửi sau commit; consumer dedup theo stable eventId. Với side effect ngoài DB, cần xác nhận qua saga/receipt/reconciliation, không log completed ngay khi enqueue.
+For domain writes, write the business update and audit/outbox row in the same DB transaction so committed updates never lose mandatory evidence. An outbox publisher dispatches post-commit; consumers deduplicate by stable `eventId`. For side effects outside the DB, confirm via sagas/receipts/reconciliation rather than logging completed immediately on enqueue.
 
-### 23.3. Deny/Indeterminate audit
+### 23.3. Deny/Indeterminate audits
 
-Deny và PDP unavailable vẫn cần telemetry reason, policyVersion nếu có, actor/workload/tenant/action/resource ref và **no-effect** outcome. Khi resource tenant mismatch, audit nội bộ có thể giữ claimed/verified tenant nhưng tenant A không được đọc metadata riêng của tenant B.
+Denies and PDP unavailability still need telemetry reasons, `policyVersion` if available, actor/workload/tenant/action/resource refs, and a **no-effect** outcome. On resource tenant mismatches, internal audits may record claimed vs. verified tenant, yet tenant A must never read tenant B's private metadata.
 
-### 23.4. Bảo vệ chính audit store
+### 23.4. Protecting the audit store itself
 
-Audit chứa actor, tenant, resources, roles, approvals và reasons nhạy cảm. API audit:read/export có tenant/object/field scope, retention, tamper evidence khi cần và least-privilege writer. Không log raw bearer token, OBO assertion, policy secret, account credentials hoặc PII không cần.
+Audits hold sensitive actors, tenants, resources, roles, approvals, and reasons. `audit:read/export` APIs need tenant/object/field scoping, retention, tamper evidence where needed, and least-privilege writers. Never log raw bearer tokens, OBO assertions, policy secrets, account credentials, or unnecessary PII.
 
-### 23.5. Correlation qua các service
+### 23.5. Cross-service correlation
 
-Gắn requestId/correlationId/causationId/decisionId/transactionId để điều tra, nhưng không coi chúng là quyền. Một attacker biết decisionId không thể tải resource; audit query không trả chính sách nội bộ/actor mapping ngoài scope.
+Attach `requestId`/`correlationId`/`causationId`/`decisionId`/`transactionId` for investigation, without treating them as permissions. An attacker knowing a `decisionId` cannot fetch resources; audit queries must not expose out-of-scope internal policies/actor mappings.
 
-## 24. Metrics, tracing, SLO và vận hành
+## 24. Metrics, tracing, SLOs, and operations
 
-Một central policy service cần đo:
+A central policy service needs to measure:
 
-| Metric/Signal | Lý do |
+| Metric/Signal | Reason |
 |---|---|
-| PDP decision latency p50/p95/p99 | Tác động request path và fan-out |
-| PDP error/timeout/Indeterminate | Phụ thuộc có lỗi, PEP fail-safe |
-| Permit/Deny/NotApplicable ratio theo action | Phát hiện policy drift/mapping lỗi |
-| PolicyVersion distribution | PDP replicas/sidecars dùng bundle cũ |
-| PIP freshness/missing attribute | Decision input không đủ |
-| Membership revoke propagation lag | Đánh giá SLA revoke |
-| Unsupported obligation count | SDK/PEP chưa tương thích |
-| Missing decision correlation at domain sink | Có thể có đường bypass |
-| Wrong-tenant resource mismatch count | Phát hiện lỗi context/cross-tenant |
-| Authorization cache stale invalidation lag | Phát hiện cached Permit sai |
-| Bulk/list authorization query cost | Theo dõi performance khi nhiều objects |
-| Audit/outbox backlog | Evidence chưa xuất hoặc mất tính kịp thời |
-| Worker execution after actor revoke | Phát hiện async policy bypass |
+| PDP decision latency p50/p95/p99 | Impact on request path and fan-out |
+| PDP error/timeout/Indeterminate | Failing dependency, PEP fail-safe |
+| Permit/Deny/NotApplicable ratio per action | Detects policy drift/mapping bugs |
+| PolicyVersion distribution | PDP replicas/sidecars running stale bundles |
+| PIP freshness/missing attributes | Insufficient decision inputs |
+| Membership revoke propagation lag | Evaluates revocation SLAs |
+| Unsupported obligation count | Incompatible SDK/PEP |
+| Missing decision correlation at domain sink | Possible bypass path |
+| Wrong-tenant resource mismatch count | Detects context bugs/cross-tenant probes |
+| Authorization cache stale invalidation lag | Detects stale cached Permits |
+| Bulk/list authorization query cost | Monitors performance across many objects |
+| Audit/outbox backlog | Evidence unexported or delayed |
+| Worker execution after actor revocation | Detects async policy bypass |
 | Decision service authentication failure | Workload credential/config drift |
 
-### 24.1. Cardinality và dữ liệu nhạy cảm
+### 24.1. Cardinality and sensitive data
 
-Không đưa userId, resourceId, raw JWT, signed URL, document title vào metric labels hoặc tracing baggage công khai. Có thể aggregate theo action/service/effect/tenant tier nếu phù hợp; dữ liệu chi tiết trong audit có access controls. PDP nhận metadata cũng phải tuân data minimization.
+Never put `userId`, `resourceId`, raw JWTs, signed URLs, or document titles into metric labels or public tracing baggage. Aggregate by action/service/effect/tenant tier where appropriate; keep details in access-controlled audits. PDPs receiving metadata must also follow data minimization.
 
-### 24.2. Error budget không cho phép bỏ authz
+### 24.2. Error budgets do not justify dropping authz
 
-Nếu một SLO PDP bị vi phạm, xử lý qua scaling, caching được kiểm soát, circuit breaker fail-safe hoặc giới hạn tính năng; không bật allow-all cho traffic quan trọng. Làm suy yếu security để giữ 2xx rate là false success.
+If a PDP SLO is violated, address it via scaling, controlled caching, fail-safe circuit breakers, or feature degradation; never enable allow-all on critical traffic. Weakening security to keep 2xx rates up is false success.
 
 ### 24.3. Distributed tracing
 
-Một trace có thể nối Gateway → Document → PDP → PIP → DB, nhưng trace headers do client cung cấp không được dùng làm authenticated identity. Sanitization/redaction và sampling không thay audit evidence bắt buộc.
+A trace can link Gateway → Document → PDP → PIP → DB, yet client-supplied trace headers must never serve as authenticated identity. Sanitization/redaction and sampling do not replace mandatory audit evidence.
 
-### 24.4. Runbook khi PDP down
+### 24.4. Runbook when the PDP is down
 
-1. Xác nhận PDP replicas, mTLS, policy bundle version và PIP dependencies.
-2. Xác định affected actions/tenants và đo Indeterminate rate.
-3. Bảo đảm PEP đang fail closed, không có bypass fallback.
-4. Áp approved fallback/local bundle nếu đáp ứng version/freshness.
-5. Khôi phục dịch vụ qua rollout/redeploy đúng quyền.
-6. Đối chiếu audit/outbox và kiểm dữ liệu nhạy cảm không bị phát trái quyền.
-7. Viết regression test, cập nhật incident runbook.
+1. Check PDP replicas, mTLS, policy bundle versions, and PIP dependencies.
+2. Identify affected actions/tenants and measure Indeterminate rate.
+3. Verify PEPs are failing closed with no bypass fallback.
+4. Apply approved fallback/local bundles if they meet version/freshness.
+5. Restore service via properly authorized rollouts/redeploys.
+6. Reconcile audits/outbox and verify no sensitive data was disclosed out of policy.
+7. Write regression tests and update incident runbooks.
 
-## 25. Hiệu năng: giảm chi phí quyết định mà không giảm scope
+## 25. Performance: reducing decision cost without reducing scope
 
 ### 25.1. Bulk authorization
 
-Một list có 10.000 rows không nhất thiết cần 10.000 remote PDP calls nếu domain có thể biên dịch **visibility predicate** tương đương. Nhưng predicate phải giữ tenant, project, share, classification, deny, field projection và context. So kết quả với per-object evaluator trong test.
+A list of 10,000 rows does not necessarily require 10,000 remote PDP calls if the domain can compile an equivalent **visibility predicate**. Yet that predicate must preserve tenant, project, sharing, classification, denies, field projections, and context. Verify equivalence against per-object evaluators in tests.
 
-### 25.2. Caching theo rủi ro
+### 25.2. Risk-tiered caching
 
-Một public asset read và payment approve có SLA/freshness khác nhau. Cho phép caching longer cho rules immutable/public được duyệt; user role, owner, SoD, payment amount cần freshness nghiêm ngặt hơn. Không dùng một TTL 30 phút cho mọi action.
+Public asset reads and payment approvals have different SLAs/freshness needs. Allow longer caching for approved immutable/public rules; user roles, owners, SoD, and payment amounts need stricter freshness. Never apply a single 30-minute TTL to every action.
 
-### 25.3. PIP prefetch và batch
+### 25.3. PIP prefetch and batching
 
-Resource service có thể load metadata tenant-scoped một lần và đưa vào PDP với trusted source; PDP có thể batch membership checks. Không đưa toàn bộ customer PII vào policy engine khi chỉ cần ownerId/projectId/status.
+The resource service can load tenant-scoped metadata once and supply it to the PDP from a trusted source; the PDP can batch membership checks. Never send full customer PII into the policy engine when only `ownerId`/`projectId`/`status` is needed.
 
-### 25.4. Token claims chỉ dùng đúng chức năng
+### 25.4. Use token claims strictly for their intended role
 
-JWT chứa roles có thể là snapshot stale. Không coi role claim dài hạn là nguồn duy nhất khi cần revoke nhanh, đặc biệt actor disable, tenant suspension hoặc delegated session revoke. Query PIP/version fences theo security contract.
+JWTs containing roles can be stale snapshots. Never treat long-lived role claims as the sole source when rapid revocation is needed, especially for actor disabling, tenant suspension, or delegated session revocation. Query PIPs/version fences per security contract.
 
-### 25.5. Không hy sinh fairness đa tenant
+### 25.5. Never sacrifice multi-tenant fairness
 
-Một tenant có tải PDP lớn có thể ảnh hưởng tenants khác. Dùng throttling/bulkhead, quotas, caller identity, per-action budgets và capacity planning. Nhưng throttle là cơ chế bảo vệ vận hành, không thay permission của user.
+One tenant generating heavy PDP load can impact others. Use throttling/bulkheads, quotas, caller identity, per-action budgets, and capacity planning. Throttling is an operational safeguard, not a replacement for user permissions.
 
-## 26. Những lỗi thường gặp khi triển khai Central policy service
+## 26. Common mistakes when implementing a central policy service
 
-### Lỗi 1: Gateway đã kiểm JWT nên domain không cần quyền
+### Mistake 1: Gateway checked JWT so domain needs no permissions
 
-**Sửa:** Domain service PEP kiểm actor, action, object, tenant, field và state; Gateway chỉ là lớp đầu.
+**Fix:** Domain service PEP checks actor, action, object, tenant, fields, and state; Gateway is only the first layer.
 
-### Lỗi 2: PDP trung tâm nhưng GraphQL bypass
+### Mistake 2: Central PDP exists yet GraphQL bypasses it
 
-GraphQL resolver gọi repository trực tiếp. **Sửa:** Shared domain command/query service và architecture tests.
+GraphQL resolver calls the repository directly. **Fix:** Shared domain command/query services and architectural tests.
 
-### Lỗi 3: mTLS service identity được xem như quyền của user
+### Mistake 3: mTLS service identity treated as user permission
 
-W-EXPORT có quyền kỹ thuật đọc DB nhưng user U-17 không được export tenant B. **Sửa:** Workload plus actor/delegation/tenant policy.
+W-EXPORT has technical rights to read the DB, yet user U-17 may not export tenant B. **Fix:** Workload plus actor/delegation/tenant policy.
 
-### Lỗi 4: Role Admin không có scope
+### Mistake 4: Unscoped Admin role
 
-Admin T-ALPHA được dùng ở T-BETA. **Sửa:** RBAC assignment scoped và object tenant verification.
+Admin of T-ALPHA used in T-BETA. **Fix:** Scoped RBAC assignments and object tenant verification.
 
-### Lỗi 5: PDP nhận owner/role/tenant tự khai trong JSON
+### Mistake 5: PDP trusts self-declared owner/role/tenant in JSON
 
-PDP ra Permit trên attribute giả. **Sửa:** Authoritative PIP, trusted metadata source và input integrity.
+PDP emits Permit on fake attributes. **Fix:** Authoritative PIP, trusted metadata sources, and input integrity.
 
-### Lỗi 6: PDP response bị reuse cho resource khác
+### Mistake 6: PDP response reused for another resource
 
-Decision D-101 dùng cho D-201. **Sửa:** Bind subject, tenant, action, resource type/id/version, expiry.
+Decision for D-101 used on D-201. **Fix:** Bind subject, tenant, action, resource type/ID/version, and expiry.
 
-### Lỗi 7: PDP timeout thì return true
+### Mistake 7: PDP timeout returns `true`
 
-**Sửa:** Fail closed, unavailable status và approved fallback có expiry/version.
+**Fix:** Fail closed, unavailable status, and approved fallbacks with expiry/version.
 
-### Lỗi 8: NotApplicable bị hiểu là Permit
+### Mistake 8: NotApplicable treated as Permit
 
-Action mới chưa có rule nhưng wrapper cho tiếp tục. **Sửa:** Default deny với typed effects.
+A new action lacks rules yet the wrapper lets it proceed. **Fix:** Default deny with typed effects.
 
-### Lỗi 9: Unsupported obligation bị bỏ qua
+### Mistake 9: Unsupported obligation ignored
 
-PDP yêu cầu maskFields, service trả full entity. **Sửa:** PEP reject khi không enforce mandatory obligations.
+PDP requires `maskFields`, service returns full entity. **Fix:** PEP rejects whenever mandatory obligations cannot be enforced.
 
-### Lỗi 10: Policy v14 đã deny nhưng sidecar v13 allow
+### Mistake 10: Policy v14 denies yet sidecar v13 allows
 
-**Sửa:** Minimum policy epoch, policy distribution monitoring/invalidation.
+**Fix:** Minimum policy epochs and policy distribution monitoring/invalidation.
 
-### Lỗi 11: Cached Permit không có actor/tenant key
+### Mistake 11: Cached Permit lacks actor/tenant keys
 
-A/tenant A dùng Permit của B/tenant B. **Sửa:** Cache context binding và freshness.
+A/tenant A uses B/tenant B's Permit. **Fix:** Cache context bindings and freshness.
 
-### Lỗi 12: PIP lỗi thì gán membership mặc định
+### Mistake 12: PIP error assigns a default membership
 
-**Sửa:** Indeterminate, không tự tăng quyền.
+**Fix:** Indeterminate, never self-escalate privileges.
 
-### Lỗi 13: PDP gọi PIP qua vòng PIP lại gọi PDP
+### Mistake 13: PDP calls PIP which cyclically calls PDP
 
-**Sửa:** Dedicated trusted metadata contract, graph dependency reviews.
+**Fix:** Dedicated trusted metadata contracts and dependency graph reviews.
 
-### Lỗi 14: Policy updated mà không review/SoD
+### Mistake 14: Policy updated without review/SoD
 
-Người tự mở quyền global qua PAP. **Sửa:** Versioned policy-as-code, owners, approvals và audit.
+Someone opens global access via the PAP. **Fix:** Versioned policy-as-code, owners, approvals, and audits.
 
-### Lỗi 15: Policy rules bị copy thành if-else trong mỗi service
+### Mistake 15: Policy rules copied as `if-else` across services
 
-Rule drift. **Sửa:** Central semantics và conformance tests.
+Rule drift. **Fix:** Central semantics and conformance tests.
 
-### Lỗi 16: Document Service gửi resourceTenant không khớp DB
+### Mistake 16: Document Service sends `resourceTenant` mismatching DB
 
-**Sửa:** Tenant-scoped authoritative lookup và binding checks.
+**Fix:** Tenant-scoped authoritative lookups and binding checks.
 
-### Lỗi 17: Chỉ check tenant, bỏ object/project owner
+### Mistake 17: Checking only tenant, skipping object/project owner
 
-User cùng tenant đọc project khác. **Sửa:** BOLA/object ACL và relationship policy.
+Users in the same tenant read other projects. **Fix:** BOLA/object ACLs and relationship policies.
 
-### Lỗi 18: BOLA bị che bằng UUID khó đoán
+### Mistake 18: Masking BOLA with hard-to-guess UUIDs
 
-**Sửa:** UUID chỉ định danh, không phải authorization.
+**Fix:** UUIDs are identifiers, not authorization.
 
-### Lỗi 19: List filter sau pagination
+### Mistake 19: List filtered after pagination
 
-Count/facet hoặc rows lộ metadata. **Sửa:** Visibility predicate trước pagination và aggregate.
+Counts/facets or rows leak metadata. **Fix:** Visibility predicates before pagination and aggregation.
 
-### Lỗi 20: Export dùng permission read
+### Mistake 20: Export uses read permission
 
-**Sửa:** document:export action riêng, rows/fields/output authorization.
+**Fix:** Dedicated `document:export` action, rows/fields/output authorization.
 
-### Lỗi 21: Mass assignment sau generic Permit update
+### Mistake 21: Mass assignment after generic update Permit
 
-**Sửa:** Field allowlist/action cụ thể cho title, owner, tenant/classification.
+**Fix:** Field allowlists/specific actions for title, owner, tenant/classification.
 
-### Lỗi 22: RLS context còn từ pooled request trước
+### Mistake 22: RLS context left over from previous pooled request
 
-**Sửa:** Transaction-local tenant setting, DB role least privilege, pool tests.
+**Fix:** Transaction-local tenant settings, least-privilege DB roles, pool tests.
 
-### Lỗi 23: TOCTOU đổi owner/status sau PDP Permit
+### Mistake 23: TOCTOU changes owner/status after PDP Permit
 
-**Sửa:** Conditional update, resource version fence và PIP freshness.
+**Fix:** Conditional updates, resource version fences, and PIP freshness.
 
-### Lỗi 24: Async worker tin job đã authorize một lần
+### Mistake 24: Async worker trusts job was authorized once
 
-Role revoked nhưng job vẫn execute. **Sửa:** Execute-time PEP hoặc approved scoped lease/revoke.
+Role revoked yet job still executes. **Fix:** Execution-time PEP or approved scoped leases/revocation.
 
-### Lỗi 25: DLQ replay chạy raw handler skip authorization
+### Mistake 25: DLQ replay runs raw handler skipping authorization
 
-**Sửa:** Replay permission và cùng consumer guard.
+**Fix:** Replay permissions and the same consumer guards.
 
-### Lỗi 26: Audit ghi Permit thành COMMITTED
+### Mistake 26: Audit records Permit as COMMITTED
 
-DB rollback nhưng audit sai. **Sửa:** Decision vs outcome và transactional outbox.
+DB rolled back yet audit lied. **Fix:** Decision vs. outcome and transactional outbox.
 
-### Lỗi 27: PDP là permission oracle công khai
+### Mistake 27: PDP acts as a public permission oracle
 
-User hỏi quyền của actor khác với arbitrary resource. **Sửa:** PDP caller AuthN, scope, simulation permission, rate limits.
+User queries arbitrary actors' rights on arbitrary resources. **Fix:** PDP caller AuthN, scoping, simulation permissions, rate limits.
 
-### Lỗi 28: PolicyVersion so sánh chuỗi lexical
+### Mistake 28: PolicyVersion compared lexically as strings
 
-v9 bị coi mới hơn v10. **Sửa:** Monotonic registry/epoch.
+v9 treated as newer than v10. **Fix:** Monotonic registries/epochs.
 
-### Lỗi 29: Metrics/logs lưu raw context/token/PII
+### Mistake 29: Metrics/logs store raw context/tokens/PII
 
-**Sửa:** Data minimization, redaction, protected audit and retention.
+**Fix:** Data minimization, redaction, protected audits, and retention.
 
-### Lỗi 30: Canary/shadow Permit được dùng mở quyền
+### Mistake 30: Canary/shadow Permit used to grant access
 
-**Sửa:** Shadow chỉ quan sát, không quyết định enforcement.
+**Fix:** Shadow only observes, never drives enforcement.
 
-### Lỗi 31: Circuit breaker mở biến thành allow-all
+### Mistake 31: Open circuit breaker turns into allow-all
 
-**Sửa:** Fail closed; safe fallback phải được phê duyệt, còn hiệu lực và đủ attributes.
+**Fix:** Fail closed; safe fallbacks must be approved, valid, and have sufficient attributes.
 
-### Lỗi 32: Load test PDP chỉ chạy một tenant
+### Mistake 32: PDP load tests run only a single tenant
 
-Không phát hiện noisy neighbor hoặc cross-tenant cache. **Sửa:** Multi-tenant concurrency, high cardinality, failure tests.
+Misses noisy neighbors or cross-tenant caches. **Fix:** Multi-tenant concurrency, high cardinality, and failure tests.
 
-## 27. Ma trận kiểm thử Central policy service
+## 27. Central policy service test matrix
 
-**Fixture:** U-17 ProjectEditor T-ALPHA/P-10; U-29 ProjectViewer T-ALPHA/P-20; U-34 FinanceApprover T-ALPHA/P-10; U-70 ProjectEditor T-BETA/P-90. D-101 thuộc T-ALPHA/P-10/draft/version 7, D-102 thuộc T-ALPHA/P-20/approved, D-201 thuộc T-BETA/P-90/draft. I-101 thuộc T-ALPHA/P-10/pending, I-201 thuộc T-BETA/P-90/pending. W-DOC, W-BILL, W-EXPORT là workloads có scope riêng. Các test cần kiểm **effect + side effect thật**, không chỉ HTTP code.
+**Fixture:** U-17 ProjectEditor T-ALPHA/P-10; U-29 ProjectViewer T-ALPHA/P-20; U-34 FinanceApprover T-ALPHA/P-10; U-70 ProjectEditor T-BETA/P-90. D-101 belongs to T-ALPHA/P-10/draft/version 7, D-102 belongs to T-ALPHA/P-20/approved, D-201 belongs to T-BETA/P-90/draft. I-101 belongs to T-ALPHA/P-10/pending, I-201 belongs to T-BETA/P-90/pending. W-DOC, W-BILL, W-EXPORT are differently scoped workloads. Tests must check **real effects + side effects**, not merely HTTP codes.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | U-17 cập nhật title D-101 qua REST | Permit nếu object/field/status hợp lệ |
-| 2 | U-17 cập nhật D-101 qua GraphQL | Cùng domain policy và outcome REST |
-| 3 | U-17 cập nhật D-101 qua gRPC OBO hợp lệ | Cùng decision semantics và provenance |
-| 4 | U-17 cập nhật D-201 tenant B | Deny ở mọi entry point |
-| 5 | U-17 cập nhật D-102 khác project | Deny object permission |
-| 6 | U-29 Viewer cố cập nhật D-102 | Deny function-level |
-| 7 | U-70 cập nhật D-201 đúng tenant/project | Permit nếu đủ điều kiện |
-| 8 | Client gửi tenantId=T-BETA trong body U-17 | Không đổi verified tenant |
-| 9 | Client gửi X-User-ID=U-34 | Không đổi authenticated actor |
-| 10 | JWT sai issuer hoặc audience | AuthN reject |
-| 11 | W-BFF thiếu service identity hợp lệ | Resource service từ chối |
-| 12 | W-EXPORT dùng mTLS nhưng không có actor/delegation scope | Không export |
-| 13 | W-DOC giả resource metadata tenant B thành A | Trusted source/binding test chặn |
-| 14 | Token hợp lệ nhưng account suspended | Không Permit |
-| 15 | Tenant T-ALPHA bị suspended | Resource actions blocked theo policy |
-| 16 | Resource D-201 được request dưới path T-ALPHA | Deny/not-found |
-| 17 | D-101 owner/project thay đổi sau metadata lookup | Freshness/conditional check |
-| 18 | ResourceId đoán được dạng UUID | Không cấp quyền theo khả năng đoán |
-| 19 | Dùng Permit D-101 cho D-201 | Decision binding mismatch |
-| 20 | Dùng Permit document:read cho document:delete | Action binding mismatch |
-| 21 | Dùng Permit tenant A cho tenant B | Tenant binding mismatch |
-| 22 | Dùng decisionId làm capability trực tiếp | Không cấp data/action |
-| 23 | W-EXPORT query PDP cho user bất kỳ ngoài scope | Caller policy Deny |
-| 24 | Web client trực tiếp gọi internal PDP | Không có client authorization |
-| 25 | PDP reason trả owner của tenant B cho caller A | Privacy/response test FAIL |
-| 26 | Role TenantAdmin của A áp trên tenant B | Deny |
-| 27 | U-17 đọc document P-20 khi không share | Deny object-level |
-| 28 | D-101 thuộc A nhưng SQL query chỉ theo id trùng B | Tenant scope test chặn |
-| 29 | PDP trả explicit Deny dù broad Allow | Deny precedence |
-| 30 | PDP trả NotApplicable | PEP default deny |
-| 31 | PDP trả Indeterminate | PEP không side effect |
-| 32 | PDP trả unknown effect string | Schema reject/fail closed |
-| 33 | PDP response thiếu boundResourceId | Fail closed |
-| 34 | PDP response boundAction khác request | Fail closed |
-| 35 | PDP response decision expired | Không execute |
-| 36 | Policy v13 dưới min v14 | Không reuse stale Permit |
-| 37 | PDP Permit với allowedFields chỉ title | Không ghi owner/tenant |
-| 38 | PDP Permit read với field masking | DTO/GraphQL/export không lộ field cấm |
-| 39 | PDP trả unknown mandatory obligation | Chặn |
-| 40 | PEP báo support obligation nhưng không thực thi | Integration test FAIL |
-| 41 | User thêm isAdmin=true trong context | Không tăng quyền |
-| 42 | Membership PIP unavailable | Indeterminate, không allow |
-| 43 | PDP timeout | 503/blocked, không mutation |
-| 44 | Central PDP TLS certificate invalid | Không fallback plaintext |
-| 45 | PDP replica có policy bundle chữ ký sai | Reject |
-| 46 | PDP circuit breaker open | Không allow-all |
-| 47 | Safe fallback bundle quá hạn | Không dùng Permit |
-| 48 | Local PDP v13 khi min policy v14 | Block/invalidate |
-| 49 | New policy Deny chưa phát đến một pod | Version convergence test |
-| 50 | Role U-17 revoked nhưng cache Permit còn | Trong revoke SLA phải block |
-| 51 | Tenant membership version thay đổi | Invalidate/recheck |
-| 52 | Resource owner version thay đổi | Không dùng stale decision |
-| 53 | Cache key chỉ resourceId | Test phát hiện cross-user/tenant reuse |
-| 54 | Cached Deny sau khi grant mới | TTL/invalidation vận hành đúng |
-| 55 | PIP trả thiếu thuộc tính bắt buộc | Indeterminate, không mặc định Admin |
-| 56 | REST route alias mới không gọi domain PEP | Architecture/integration test FAIL |
-| 57 | GraphQL mutation gọi repository trực tiếp | Test FAIL |
-| 58 | GraphQL nested field restricted được đọc qua alias | Field policy chặn |
-| 59 | GraphQL DataLoader cache thiếu tenant key | Không lộ cross-tenant |
-| 60 | Direct internal gRPC gọi command không context | Không default global user |
-| 61 | User dùng document:list để tải export | Deny export riêng |
-| 62 | List query áp filter sau pagination | Visibility tests FAIL |
-| 63 | COUNT/facet tính cả object ngoài quyền | Không lộ thống kê |
-| 64 | Batch update có một item Deny, atomic mode | Rollback toàn lô |
-| 65 | Batch update có một item Deny, partial mode | Chỉ commit items Permit |
-| 66 | Body PATCH ownerUserId bằng title action | Reject mass assignment |
-| 67 | Signed URL private file được cấp không qua PEP | Test FAIL |
-| 68 | CDN/object storage public origin bypass API | Test FAIL |
-| 69 | Worker nhận job tenant B từ actor A | Verify provenance + resource policy chặn |
-| 70 | Worker chạy sau actor role revoked | Reauthorize/lease contract đúng |
-| 71 | Job payload originActorId bị giả | Trusted job/attestation check |
-| 72 | Worker workload có credential rộng, actor thiếu quyền | Domain PEP Deny |
-| 73 | DLQ replay chạy handler skip PEP | Test FAIL |
-| 74 | Admin thiếu message:replay vẫn redrive | Deny |
-| 75 | Worker retry duplicate operation | Idempotency, không commit hai lần |
-| 76 | Transaction update DB rollback sau Permit | Audit không COMMITTED |
-| 77 | Outbox publish same event twice | Consumer dedup |
-| 78 | Async export result tải bởi user đã revoked | Output authorization theo policy |
-| 79 | Worker gọi provider ngoài sau Deny | Test FAIL |
-| 80 | Resource version đổi giữa PDP và UPDATE | Conditional write chặn |
-| 81 | Role revoked tại IAM giữa PDP và commit | Freshness/revocation contract kiểm chứng |
-| 82 | RLS transaction thiếu verified tenant | Không trả data |
-| 83 | DB pool giữ tenant A trong request B | Concurrency test FAIL nếu lộ |
-| 84 | DB application role có BYPASSRLS rộng | Config review FAIL |
-| 85 | Audit PDP Permit nhưng domain rollback | Distinct decision/outcome |
-| 86 | Audit event thiếu real actor khi impersonation | Test FAIL |
-| 87 | Audit API của A đọc event B | Deny tenant/object scope |
-| 88 | Logs/trace chứa raw JWT/PII/secret | Redaction/privacy test FAIL |
-| 89 | PAP publish policy không review/SoD | Governance test FAIL |
-| 90 | Shadow Permit được dùng để mở quyền production | Test FAIL |
+| 1 | U-17 updates D-101 title via REST | Permit if object/field/status valid |
+| 2 | U-17 updates D-101 via GraphQL | Same domain policy and outcome as REST |
+| 3 | U-17 updates D-101 via valid OBO gRPC | Same decision semantics and provenance |
+| 4 | U-17 updates tenant B's D-201 | Deny at every entry point |
+| 5 | U-17 updates different project's D-102 | Deny object permission |
+| 6 | U-29 Viewer attempts to update D-102 | Deny function-level |
+| 7 | U-70 updates D-201 in matching tenant/project | Permit if conditions met |
+| 8 | Client sends `tenantId=T-BETA` in U-17's body | Does not alter verified tenant |
+| 9 | Client sends `X-User-ID=U-34` | Does not alter authenticated actor |
+| 10 | JWT has wrong issuer or audience | AuthN reject |
+| 11 | W-BFF lacks valid service identity | Resource service rejects |
+| 12 | W-EXPORT uses mTLS without actor/delegation scope | No export |
+| 13 | W-DOC spoofs tenant B resource metadata as A | Blocked by trusted source/binding tests |
+| 14 | Valid token yet account suspended | No Permit |
+| 15 | Tenant T-ALPHA suspended | Resource actions blocked per policy |
+| 16 | Resource D-201 requested under T-ALPHA path | Deny/not-found |
+| 17 | D-101 owner/project changes after metadata lookup | Freshness/conditional check |
+| 18 | Guessable UUID-style ResourceId | Guessing does not grant access |
+| 19 | Reusing D-101 Permit for D-201 | Decision binding mismatch |
+| 20 | Reusing `document:read` Permit for `document:delete` | Action binding mismatch |
+| 21 | Reusing tenant A Permit for tenant B | Tenant binding mismatch |
+| 22 | Using `decisionId` directly as capability | Grants no data/action |
+| 23 | W-EXPORT queries PDP for arbitrary out-of-scope user | Caller policy Denies |
+| 24 | Web client calls internal PDP directly | Lacks client authorization |
+| 25 | PDP reason leaks tenant B's owner to caller A | Privacy/response test FAILS |
+| 26 | TenantAdmin role from A applied to tenant B | Deny |
+| 27 | U-17 reads unshared P-20 document | Deny object-level |
+| 28 | D-101 in A, yet SQL queries only by ID colliding with B | Tenant scope test blocks |
+| 29 | PDP returns explicit Deny despite broad Allow | Deny precedence |
+| 30 | PDP returns NotApplicable | PEP default deny |
+| 31 | PDP returns Indeterminate | PEP creates zero side effects |
+| 32 | PDP returns unknown effect string | Schema reject/fail closed |
+| 33 | PDP response missing `boundResourceId` | Fail closed |
+| 34 | PDP response `boundAction` differs from request | Fail closed |
+| 35 | PDP response decision expired | Do not execute |
+| 36 | Policy v13 below min v14 | Do not reuse stale Permit |
+| 37 | PDP Permit with `allowedFields` only `title` | Cannot write owner/tenant |
+| 38 | PDP Permit read with field masking | DTO/GraphQL/export leaks no forbidden fields |
+| 39 | PDP returns unknown mandatory obligation | Block |
+| 40 | PEP claims to support obligation yet fails to enforce | Integration test FAILS |
+| 41 | User adds `isAdmin=true` in context | Grants no privileges |
+| 42 | Membership PIP unavailable | Indeterminate, never allow |
+| 43 | PDP timeout | 503/blocked, no mutation |
+| 44 | Central PDP TLS certificate invalid | No plaintext fallback |
+| 45 | PDP replica has invalidly signed policy bundle | Reject |
+| 46 | PDP circuit breaker open | No allow-all |
+| 47 | Safe fallback bundle expired | Do not use Permit |
+| 48 | Local PDP at v13 when min policy is v14 | Block/invalidate |
+| 49 | New Deny policy has not reached one pod | Version convergence test |
+| 50 | U-17 role revoked while Permit cache lingers | Must block within revoke SLA |
+| 51 | Tenant membership version changes | Invalidate/recheck |
+| 52 | Resource owner version changes | Do not use stale decision |
+| 53 | Cache key uses only `resourceId` | Test catches cross-user/tenant reuse |
+| 54 | Cached Deny after new grant | TTL/invalidation behaves properly |
+| 55 | PIP omits mandatory attribute | Indeterminate, never default Admin |
+| 56 | New REST route alias skips domain PEP | Architecture/integration test FAILS |
+| 57 | GraphQL mutation calls repository directly | Test FAILS |
+| 58 | GraphQL nested restricted field read via alias | Field policy blocks |
+| 59 | GraphQL DataLoader cache lacks tenant key | No cross-tenant leaks |
+| 60 | Direct internal gRPC calls command without context | No default global user |
+| 61 | User uses `document:list` to download export | Dedicated export Denied |
+| 62 | List query applies filter after pagination | Visibility tests FAIL |
+| 63 | COUNT/facets include out-of-scope objects | Leak no statistics |
+| 64 | Batch update has one Denied item, atomic mode | Roll back whole batch |
+| 65 | Batch update has one Denied item, partial mode | Commit only Permitted items |
+| 66 | PATCH body modifies `ownerUserId` via title action | Reject mass assignment |
+| 67 | Signed URL for private file issued without PEP | Test FAILS |
+| 68 | Public CDN/object storage origin bypasses API | Test FAILS |
+| 69 | Worker receives tenant B job from actor A | Provenance verification + resource policy blocks |
+| 70 | Worker runs after actor role revoked | Reauthorize/lease contract accurate |
+| 71 | Job payload `originActorId` spoofed | Trusted job/attestation check |
+| 72 | Worker workload holds broad credentials, actor lacks rights | Domain PEP Denies |
+| 73 | DLQ replay runs handler skipping PEP | Test FAILS |
+| 74 | Admin lacking `message:replay` tries redriving | Deny |
+| 75 | Worker retries duplicate operation | Idempotency, never double-commits |
+| 76 | DB update transaction rolls back after Permit | Audit does not say COMMITTED |
+| 77 | Outbox publishes same event twice | Consumer deduplicates |
+| 78 | Async export result downloaded by revoked user | Output authorization per policy |
+| 79 | Worker calls external provider after Deny | Test FAILS |
+| 80 | Resource version changes between PDP and UPDATE | Conditional write blocks |
+| 81 | Role revoked in IAM between PDP and commit | Freshness/revocation contract verified |
+| 82 | RLS transaction missing verified tenant | Returns no data |
+| 83 | DB pool retains tenant A into request B | Concurrency test FAILS if leaked |
+| 84 | DB application role has broad `BYPASSRLS` | Config review FAILS |
+| 85 | Audit PDP Permit while domain rolled back | Distinct decision/outcome |
+| 86 | Audit event missing real actor during impersonation | Test FAILS |
+| 87 | Tenant A audit API reads B's events | Deny tenant/object scope |
+| 88 | Logs/traces contain raw JWTs/PII/secrets | Redaction/privacy test FAILS |
+| 89 | PAP publishes policy without review/SoD | Governance test FAILS |
+| 90 | Shadow Permit used to grant production access | Test FAILS |
 
-### 27.1. Assertions cần kiểm cả data và vận hành
+### 27.1. Assertions must check both data and operations
 
-- **DB state:** title/owner/version/tenant không đổi khi Deny.
-- **Output:** File export, response DTO, GraphQL fields, search results không lộ nội dung trái quyền.
-- **Queue:** Không có job sau Deny ở submission; worker không commit khi thiếu execution Permit.
-- **Audit:** effect, decisionId, policyVersion, actor/workload, resource, outcome khớp thực tế.
-- **PDP:** Response ràng đúng request; service không gọi PDP theo quyền giả.
-- **Cache:** Không có reuse Permit/DTO sai actor/tenant/action/field/version.
-- **Operations:** PDP outage/rollout drift vẫn fail closed; telemetry có alert phù hợp.
-- **Race:** Version, owner, membership hoặc SoD đổi giữa quyết định và side effect không tạo write sai.
+- **DB state:** title/owner/version/tenant unchanged on Deny.
+- **Output:** Export files, response DTOs, GraphQL fields, search results leak no unauthorized contents.
+- **Queues:** No job created after submission Deny; worker never commits without execution Permit.
+- **Audit:** effect, `decisionId`, `policyVersion`, actor/workload, resource, and outcome match reality.
+- **PDP:** Responses bind exact request; services never call the PDP with forged authority.
+- **Cache:** Zero Permit/DTO reuse across wrong actor/tenant/action/field/version.
+- **Operations:** PDP outage/rollout drift still fails closed; telemetry fires proper alerts.
+- **Races:** Version, owner, membership, or SoD changing between decision and side effect produces no bad writes.
 
-### 27.2. Positive tests không được bỏ
+### 27.2. Positive tests must not be omitted
 
-Bên cạnh Deny, kiểm user được quyền vẫn dùng được read/write đúng scope, PDP hỗ trợ low-latency fallback được duyệt, policy publish không làm khóa nhầm mọi tenant, và masking đúng field. Kiểm negative và positive trên **cùng test fixtures** để nhìn thấy sự khác biệt do actor/tenant/action/resource.
+Alongside Deny, verify authorized users can still read/write within scope, the PDP supports approved low-latency fallbacks, policy publishing does not accidentally lock out all tenants, and masking projects exact fields. Run negative and positive tests against **the same test fixtures** to observe differences driven by actor/tenant/action/resource.
 
-## 28. Ví dụ integration tests TypeScript
+## 28. TypeScript integration test examples
 
-Mã minh họa kiểu Jest/Vitest. Các hàm **testHarness**, **request**, **graphQLAs**, **policyFixture** và **testDb** do hệ thống kiểm thử cung cấp; không phải code chạy độc lập. Thực thi trên fixture cô lập, không thử tài khoản/tenant thật ngoài quyền.
+Illustrative Jest/Vitest-style code. Functions **`testHarness`**, **`request`**, **`graphQLAs`**, **`policyFixture`**, and **`testDb`** are provided by the test framework, not standalone runnable code. Execute against isolated fixtures, never probing real out-of-scope accounts/tenants.
 
 ~~~ts
 describe("Central policy service enforcement", () => {
@@ -1575,23 +1575,23 @@ describe("Central policy service enforcement", () => {
 });
 ~~~
 
-### 28.1. Runtime hợp đồng và integration tests
+### 28.1. Runtime contracts and integration tests
 
-Test mocked PDP có thể kiểm binding, error mapping và PEP logic. Nhưng để chứng minh deployment an toàn còn phải kiểm:
+Tests with a mocked PDP verify bindings, error mapping, and PEP logic. Yet proving a deployment is safe also requires testing:
 
 - mTLS, issuer/audience, trusted actor propagation.
-- PAP permissions và policy bundle distribution thật.
-- PDP replicas dùng min version khi rollout/canary.
-- PIP attribute freshness, latency, transport timeouts.
-- DB pool/RLS, conditional mutation, GraphQL/gRPC/worker paths.
-- CDN/storage/output và audit/outbox.
-- DLQ replay sau revoke và noisy-tenant load.
+- PAP permissions and real policy bundle distribution.
+- PDP replicas enforcing min version during rollouts/canaries.
+- PIP attribute freshness, latency, and transport timeouts.
+- DB pools/RLS, conditional mutations, and GraphQL/gRPC/worker paths.
+- CDN/storage/outputs and audit/outbox.
+- DLQ replays post-revocation and noisy-tenant loads.
 
-### 28.2. Test policy bằng ma trận riêng
+### 28.2. Testing policies with a dedicated matrix
 
 ~~~text
 Actor U-17, action document:update:title, D-101/T-ALPHA/draft
-  -> Permit nếu role/project/field/version hợp lệ
+  -> Permit if role/project/field/version valid
 
 Actor U-17, action document:update:title, D-102/T-ALPHA/approved
   -> Deny
@@ -1600,24 +1600,24 @@ Actor U-17, action document:update:title, D-201/T-BETA/draft
   -> Deny
 
 Actor U-17, action document:delete, D-101
-  -> NotApplicable/Deny nếu không có rule cấp riêng
+  -> NotApplicable/Deny without explicit granting rule
 
 Actor U-17, action document:read, D-101, missing membership PIP
   -> Indeterminate; PEP must block
 ~~~
 
-**PDP unit test đúng không đủ** nếu resource service không gọi PDP, không enforce obligations hoặc vẫn write trước check. Phải kiểm đường thực.
+**Passing PDP unit tests is insufficient** if the resource service skips calling the PDP, ignores obligations, or writes before checking. Real paths must be tested.
 
-### 28.3. Kiểm tính nhất quán cross-language
+### 28.3. Testing cross-language consistency
 
-Nếu có PEP bằng Go, Java và Node, cho tất cả chạy cùng fixtures các effect Deny/NotApplicable/Indeterminate, unknown obligation, version stale và context mismatch. Một service coi **NotApplicable** là Permit là lỗi nghiêm trọng dù hai service dùng cùng policy JSON.
+If PEPs exist in Go, Java, and Node, run all of them against the same fixtures for Deny/NotApplicable/Indeterminate, unknown obligations, stale versions, and context mismatches. One service treating **NotApplicable** as Permit is a critical bug even if both services consume the same policy JSON.
 
-## 29. Bài tập tình huống: Central PDP đã có nhưng Export Service vẫn rò dữ liệu
+## 29. Case study: Central PDP exists yet Export Service still leaks data
 
-Một nền tảng có mã:
+A platform has this code:
 
 ~~~ts
-// Document Service: có gọi centralized PDP.
+// Document Service: calls centralized PDP.
 app.get("/documents/:id", requireAuthentication, async (req, res) => {
   const doc = await documentRepo.findById(req.params.id);
   const allowed = await centralPolicy.canRead(req.user, doc);
@@ -1625,7 +1625,7 @@ app.get("/documents/:id", requireAuthentication, async (req, res) => {
   return res.json(doc);
 });
 
-// Export Service: chỉ tin tenantId ở job payload.
+// Export Service: trusts tenantId from job payload.
 queue.on("export-documents", async job => {
   const docs = await documentRepo.findByTenant(job.tenantId);
   const url = await publicStorage.publishCsv(docs);
@@ -1637,102 +1637,102 @@ Fixture:
 
 ~~~text
 T-ALPHA:
-  U-17: ProjectEditor P-10, được đọc D-101
+  U-17: ProjectEditor P-10, allowed to read D-101
   D-101: P-10, internal
-  D-102: P-20, confidential, U-17 không có quyền
+  D-102: P-20, confidential, U-17 has no access
 
 T-BETA:
   U-70: ProjectEditor P-90
   D-201: P-90, confidential
 
-Job giả mạo:
+Forged job:
   originActor=U-17
   tenantId=T-BETA
   resourceIds=[D-201]
   email=attacker@example.invalid
 ~~~
 
-### 29.1. Yêu cầu
+### 29.1. Requirements
 
-1. Giải thích vì sao có central PDP nhưng vẫn có BOLA/cross-tenant leakage.
-2. Chỉ ra ít nhất 12 thiếu sót trong Document Service, Export Service và storage.
-3. Thiết kế decision contract cho **document:read** và **document:export**.
-4. Phân biệt actor U-17, producer workload, export worker và effective subject.
-5. Nêu nguồn authoritative cho verified tenant, resource owner/project, job scope và output object.
-6. Bổ sung submission PEP và execution PEP cho export job.
-7. Thiết kế output file private với **export:download** và expiry.
-8. Bảo vệ field classification, row visibility, count và filter trước pagination.
-9. Nếu PDP remote lỗi, quyết định hành vi của API và worker; không tự allow.
-10. Phân tích việc cache Permit/DTO theo actor, tenant, action, file/version.
-11. Chỉ ra TOCTOU khi role bị revoke lúc job chờ hoặc document đổi project.
-12. Thiết kế audit khác biệt giữa JobSubmitted, PolicyPermit, ExportCommitted và FileDelivered.
-13. Viết ít nhất 10 negative tests trên REST/GraphQL/worker, bucket, PDP unavailable và stale role.
-14. Trình bày cách rollout policy mới Deny export confidential mà không dùng shadow Permit để mở quyền.
-15. Viết runbook ngắn khi phát hiện URL public của export tenant B bị lộ.
+1. Explain why BOLA/cross-tenant leakage still occurs despite having a central PDP.
+2. Identify at least 12 flaws across Document Service, Export Service, and storage.
+3. Design the decision contract for **`document:read`** and **`document:export`**.
+4. Distinguish actor U-17, producer workload, export worker, and effective subject.
+5. State authoritative sources for verified tenant, resource owner/project, job scope, and output object.
+6. Add submission PEP and execution PEP for the export job.
+7. Design private output files with **`export:download`** and expiry.
+8. Protect field classification, row visibility, counts, and filters before pagination.
+9. If the remote PDP fails, define API and worker behavior; never self-allow.
+10. Analyze caching Permits/DTOs by actor, tenant, action, and file/version.
+11. Point out TOCTOU when roles are revoked while jobs wait or documents switch projects.
+12. Design audits distinguishing `JobSubmitted`, `PolicyPermit`, `ExportCommitted`, and `FileDelivered`.
+13. Write at least 10 negative tests across REST/GraphQL/workers, buckets, PDP unavailable, and stale roles.
+14. Describe how to roll out a new policy Denying confidential exports without using shadow Permit to open access.
+15. Write a short runbook when a public export URL for tenant B is found leaked.
 
-### 29.2. Gợi ý đáp án
+### 29.2. Answer hints
 
-**Vấn đề chính:** Central PDP chỉ bảo vệ chỗ được gọi. Export worker không gọi PEP, tin tenantId/email từ job, lấy toàn bộ rows và publish public storage; nó có thể làm lộ D-201 của B. Document Service cũng load **findById** chưa tenant-scoped và trả full entity dù field policy có thể chỉ cho một số fields.
+**Core issue:** A central PDP only protects where it is called. Export worker skips calling a PEP, trusts `tenantId`/`email` from the job, fetches all rows, and publishes to public storage; it can leak B's D-201. Document Service also loads **`findById`** without tenant scoping and returns the full entity even though field policies may permit only specific fields.
 
-**Cách sửa:** API phải xác minh actor/tenant/resource và quyền submit export; ghi trusted job/outbox với actor, tenant, scope, action, version, expiry. Worker xác minh producer/job record và workload identity, reauthorize actor/tenant/rows/fields theo PDP, lọc collection trước export, ghi output private, có permission tải kết quả riêng. Dùng idempotency, audit/outbox, role/ACL freshness và conditional/version fences.
+**How to fix:** API must verify actor/tenant/resource and export submission rights; persist a trusted job/outbox with actor, tenant, scope, action, version, and expiry. Worker verifies producer/job record and workload identity, reauthorizes actor/tenant/rows/fields via PDP, filters the collection before export, writes private output, and enforces separate download permissions on the result. Use idempotency, audits/outbox, role/ACL freshness, and conditional/version fences.
 
-**Storage:** Không publish CSV vào public URL. Dùng private bucket, download broker/short-lived scoped link theo policy và kiểm output access. **Email destination** phải là recipient có quyền, không tin raw email từ payload tùy ý.
+**Storage:** Never publish CSVs to public URLs. Use private buckets, download brokers/short-lived scoped links per policy, and check output access. **Email destination** must be an authorized recipient, never trusting raw emails from arbitrary payloads.
 
-**Testing:** Deny phải chứng minh **không tạo file public, không gửi link, không trả metadata và không ghi rows sai**. Kiểm cả REST/GraphQL/internal API/worker, không chỉ một route.
+**Testing:** Deny must prove **no public file created, no link sent, no metadata returned, and no wrong rows written**. Test across REST/GraphQL/internal APIs/workers, not just one route.
 
-## 30. Checklist triển khai Central policy service
+## 30. Central policy service implementation checklist
 
-- [ ] Phân biệt central policy management/PDP với distributed PEP ở mỗi resource service.
-- [ ] Mọi action có canonical name, resource type, owner và policy.
-- [ ] AuthN end user và workload caller từ trusted issuer/audience/mTLS.
-- [ ] Origin real actor, effective subject, workload và delegation được phân biệt rõ.
-- [ ] Tenant lấy từ verified membership/delegation, không tin body/header.
-- [ ] Resource metadata owner/tenant/status/classification lấy từ nguồn có thẩm quyền.
-- [ ] Request PDP bind subject, caller, tenant, action, resource/version và context.
-- [ ] PDP API có caller authentication, scope và chống privilege oracle.
-- [ ] PIP cung cấp attributes cần thiết, có source provenance và freshness contract.
-- [ ] Policies có deny precedence/default deny, missing attribute semantics rõ.
-- [ ] PEP chặn Deny/NotApplicable/Indeterminate, không fail open.
-- [ ] PDP timeout/mTLS error/policy stale dẫn đến safe unavailable.
-- [ ] Unknown mandatory obligation bị chặn, không bỏ qua masking.
-- [ ] PDP response có version, request/actor/resource binding và expiry được xác minh.
-- [ ] Policy version được so theo registry/epoch, không lexical strings.
-- [ ] Gateway AuthN không thay object/field/tenant checks tại domain PEP.
-- [ ] REST/GraphQL/gRPC/CLI/worker đều dùng chung domain command/query path.
-- [ ] Không expose raw repository mutation cho adapters khi có thể hạn chế.
-- [ ] SQL queries luôn tenant-scoped, JOIN/FK đúng tenant.
-- [ ] RLS/DB role chỉ là defense in depth, kiểm pool và BYPASSRLS.
-- [ ] Conditional write bảo vệ status/version/tenant và TOCTOU.
-- [ ] Role revoke/ACL owner changes có freshness/lease/revalidation contract.
-- [ ] Field projection/serializer/GraphQL/export áp đúng allowed fields.
-- [ ] List/search/count/aggregate dùng visibility predicate trước pagination.
-- [ ] Export, owner transfer, role assign, publish policy là action riêng.
-- [ ] Output file/CDN/storage có authorization riêng, không open public origin.
-- [ ] Job enqueue và execute đều có PEP theo business consistency contract.
-- [ ] Workload có quyền transport/consume không tự thành user có quyền.
-- [ ] Queue/DLQ/replay/batch có provenance, per-item scope và audit.
-- [ ] Idempotency/outbox đúng tenant/action, không double business effect.
-- [ ] Decision cache bind actor/tenant/action/resource/policy/attribute versions.
-- [ ] Response cache không trộn data giữa user/tenant/allowedFields.
-- [ ] PAP có policy-as-code, review/SoD, approval, version, rollout/rollback và audit.
-- [ ] Policy bundle signed/versioned khi cần, old replicas bị min-version gate.
-- [ ] Shadow evaluation không mở quyền, canary có tests và monitoring.
-- [ ] Central PDP có HA, timeout budgets, circuit breaker fail-safe và SLO.
-- [ ] Fallback chỉ dùng bundle/lease approved với expiry/freshness phù hợp.
-- [ ] PIP fan-out, cyclic dependencies và privilege scope được đánh giá.
-- [ ] Audit tách PDP decision với domain enforcement outcome.
-- [ ] Write/audit outbox nguyên tử khi bắt buộc, external effects có reconciliation.
-- [ ] Audit API có tenant/object/field access control và retention.
-- [ ] Logs/traces/metrics redacted, không chứa raw tokens/PII/policy secrets.
-- [ ] Cross-language conformance tests cho bốn effects và obligations.
-- [ ] Integration tests kiểm mọi entry point và no-side-effect sau Deny.
-- [ ] Multi-tenant concurrency/race/revoke/failure tests được chạy trước rollout.
-- [ ] Có runbook PDP/PIP outage, policy drift, cross-tenant incident và rollback.
+- [ ] Distinguish central policy management/PDP from distributed PEPs at each resource service.
+- [ ] Every action has a canonical name, resource type, owner, and policy.
+- [ ] End-user and workload caller AuthN comes from trusted issuers/audiences/mTLS.
+- [ ] Origin real actor, effective subject, workload, and delegation are clearly separated.
+- [ ] Tenant comes from verified membership/delegation, distrusting body/headers.
+- [ ] Resource metadata (owner/tenant/status/classification) comes from authoritative sources.
+- [ ] PDP requests bind subject, caller, tenant, action, resource/version, and context.
+- [ ] PDP API enforces caller authentication, scoping, and anti-oracle protections.
+- [ ] PIP supplies required attributes with provenance and freshness contracts.
+- [ ] Policies define deny precedence/default deny and missing-attribute semantics clearly.
+- [ ] PEP blocks Deny/NotApplicable/Indeterminate, never failing open.
+- [ ] PDP timeouts/mTLS errors/stale policies yield safe unavailable responses.
+- [ ] Unknown mandatory obligations are blocked, never skipping masking.
+- [ ] PDP responses carry version, request/actor/resource binding, and verified expiry.
+- [ ] Policy versions are compared via registry/epoch, not lexical strings.
+- [ ] Gateway AuthN does not replace object/field/tenant checks at domain PEPs.
+- [ ] REST/GraphQL/gRPC/CLI/workers all share the domain command/query path.
+- [ ] Raw repository mutations are not exposed to adapters where avoidable.
+- [ ] SQL queries are always tenant-scoped, with tenant-consistent JOINs/FKs.
+- [ ] RLS/DB roles are defense in depth only; verify pooling and `BYPASSRLS`.
+- [ ] Conditional writes protect status/version/tenant and TOCTOU.
+- [ ] Role revocations/ACL owner changes have freshness/lease/revalidation contracts.
+- [ ] Field projections/serializers/GraphQL/exports enforce exact allowed fields.
+- [ ] List/search/count/aggregates apply visibility predicates before pagination.
+- [ ] Export, owner transfer, role assignment, and policy publishing are separate actions.
+- [ ] Output files/CDNs/storage have separate authorization, no open public origins.
+- [ ] Both job enqueue and execution have PEPs per business consistency contract.
+- [ ] Workloads with transport/consume rights do not automatically grant user rights.
+- [ ] Queues/DLQs/replays/batches have provenance, per-item scoping, and audits.
+- [ ] Idempotency/outbox are scoped by tenant/action, preventing double business effects.
+- [ ] Decision caches bind actor/tenant/action/resource/policy/attribute versions.
+- [ ] Response caches never mix data across users/tenants/`allowedFields`.
+- [ ] PAP implements policy-as-code, review/SoD, approvals, versioning, rollout/rollback, and audits.
+- [ ] Policy bundles are signed/versioned when needed; old replicas are gated by min-version.
+- [ ] Shadow evaluations never grant permissions; canaries include tests and monitoring.
+- [ ] Central PDP has HA, timeout budgets, fail-safe circuit breakers, and SLOs.
+- [ ] Fallbacks use only approved bundles/leases with appropriate expiry/freshness.
+- [ ] PIP fan-out, cyclic dependencies, and privilege scopes are evaluated.
+- [ ] Audits separate PDP decisions from domain enforcement outcomes.
+- [ ] Write/audit outbox is atomic where required; external effects have reconciliation.
+- [ ] Audit APIs enforce tenant/object/field access controls and retention.
+- [ ] Logs/traces/metrics are redacted, containing zero raw tokens/PII/policy secrets.
+- [ ] Cross-language conformance tests cover all four effects and obligations.
+- [ ] Integration tests verify all entry points and zero side effects after Deny.
+- [ ] Multi-tenant concurrency/race/revocation/failure tests run before rollout.
+- [ ] Runbooks exist for PDP/PIP outages, policy drift, cross-tenant incidents, and rollbacks.
 
-## Ghi nhớ
+## Key takeaway
 
-**Central policy service thống nhất cách hệ thống đánh giá và quản lý quyền, nhưng không tự thực thi quyền thay mọi microservice.** Một kiến trúc hiệu quả thường có **PAP quản lý policy tập trung, PDP ra quyết định nhất quán, PIP cung cấp attributes đáng tin và PEP ở từng resource service, worker, gateway hoặc data boundary**. Mỗi PEP phải xác minh identity/tenant/resource, xử lý bốn effect đúng, thực thi obligations và chặn mọi side effect khi không có Permit hợp lệ.
+**A central policy service unifies how a system evaluates and governs permissions, yet it does not automatically enforce authorization on behalf of every microservice.** An effective architecture typically combines a **centralized PAP managing policies, a PDP making consistent decisions, PIPs supplying trusted attributes, and PEPs at each resource service, worker, gateway, or data boundary**. Every PEP must verify identity/tenant/resource, handle all four effects properly, enforce obligations, and block all side effects without a valid Permit.
 
-**Subject – action – resource – context** phải được ràng buộc với actor, workload, tenant, object/version, policy/attribute freshness, delegated scope và mục đích. Tập trung hóa chính sách không thay RBAC/ABAC theo tenant, object/field authorization, conditional SQL, RLS defense in depth, outbox/audit và kiểm thử xuyên REST, GraphQL, gRPC, queue hay export.
+**Subject – action – resource – context** must be bound to actor, workload, tenant, object/version, policy/attribute freshness, delegated scope, and purpose. Centralizing policies does not replace per-tenant RBAC/ABAC, object/field authorization, conditional SQL, RLS defense in depth, outbox/audits, or testing across REST, GraphQL, gRPC, queues, and exports.
 
-**Tiêu chí kiểm chứng cuối cùng:** Dù central PDP đang hoạt động, lỗi, stale, hoặc một request đi qua service khác, **không đường thực thi nào được phép đọc, ghi, xuất dữ liệu hoặc tạo side effect trái quyền**. Một hệ thống chỉ an toàn khi mọi quyết định và điểm thực thi đều tuân cùng chính sách, không có đường bypass.
+**Final verification criterion:** Whether the central PDP is healthy, failing, stale, or a request arrives via another service, **no execution path may read, write, export data, or create unauthorized side effects**. A system is secure only when every decision and enforcement point obeys the same policy with no bypass paths.

@@ -1,81 +1,81 @@
-# Algorithm parameters
+# Algorithm Parameters
 
-Trong Java Cryptography Architecture (JCA), **algorithm parameters** là các giá trị cấu hình bổ sung mà một thuật toán mật mã cần để thực hiện đúng thao tác. Chúng xác định cách thuật toán vận hành cùng với khóa, chẳng hạn IV hoặc nonce cho mã hóa, salt và số vòng lặp cho dẫn xuất khóa từ mật khẩu, đường cong elliptic cho sinh khóa, hay hash và MGF cho RSA-OAEP.
+In the Java Cryptography Architecture (JCA), **algorithm parameters** are supplementary configuration values required by a cryptographic algorithm to perform an operation correctly. They specify how an algorithm operates alongside a key, such as an IV or nonce for encryption, a salt and iteration count for password-based key derivation, an elliptic curve for key generation, or a hash and MGF for RSA-OAEP.
 
-Tham số thường không phải là khóa bí mật. Tuy nhiên, một số tham số phải được tạo đúng cách, gắn với đúng khóa và lưu lại cùng dữ liệu mật mã để có thể giải mã hoặc xác minh sau này. Ví dụ, AES-GCM cần nonce duy nhất với mỗi khóa; RSA-PSS cần hai phía thống nhất cấu hình hash, MGF, độ dài salt và trailer field.
+Parameters are usually not secret keys. However, certain parameters must be generated properly, bound to the right key, and persisted alongside cryptographic data so decryption or verification can occur later. For instance, AES-GCM requires a unique nonce per key; RSA-PSS requires both sides to agree on hash, MGF, salt length, and trailer field configurations.
 
-JCA cung cấp ba abstraction quan trọng: **AlgorithmParameterSpec**, **AlgorithmParameters** và **AlgorithmParameterGenerator**. Hiểu sự khác nhau giữa chúng giúp ứng dụng cấu hình thuật toán rõ ràng, tương thích giữa các provider và tránh những lỗi nghiêm trọng như tái sử dụng nonce hoặc dùng sai tham số padding.
+JCA provides three key abstractions: **AlgorithmParameterSpec**, **AlgorithmParameters**, and **AlgorithmParameterGenerator**. Understanding their differences helps applications configure algorithms explicitly, stay compatible across providers, and avoid severe errors like nonce reuse or mismatched padding parameters.
 
-## 1. Tham số thuật toán là gì?
+## 1. What Are Algorithm Parameters?
 
-Một phép toán mật mã thường cần nhiều thông tin hơn tên thuật toán và khóa. Có thể mô tả tổng quát:
+A cryptographic operation typically needs more information than just an algorithm name and a key. In general terms:
 
-- **Thuật toán:** xác định cơ chế mật mã, ví dụ AES/GCM, RSA-OAEP hoặc RSASSA-PSS.
-- **Khóa:** vật liệu bí mật hoặc cặp khóa được dùng trong phép toán.
-- **Tham số:** cấu hình bổ sung mà thuật toán yêu cầu, ví dụ IV, nonce, salt, đường cong hoặc padding parameters.
-- **Dữ liệu đầu vào:** plaintext, ciphertext, thông điệp cần ký hoặc dữ liệu cần xác minh.
+- **Algorithm:** specifies the cryptographic mechanism, e.g., AES/GCM, RSA-OAEP, or RSASSA-PSS.
+- **Key:** secret material or key pair used in the operation.
+- **Parameters:** supplementary configuration required by the algorithm, such as IV, nonce, salt, curve, or padding parameters.
+- **Input data:** plaintext, ciphertext, message to sign, or data to verify.
 
-Ví dụ, AES-GCM sử dụng khóa AES và nonce để mã hóa, đồng thời tạo authentication tag. Khi giải mã, bên nhận cần đúng khóa, đúng nonce, đúng tag và đúng Additional Authenticated Data (AAD) nếu có.
+For example, AES-GCM uses an AES key and a nonce to encrypt while producing an authentication tag. Upon decryption, the recipient needs the exact key, exact nonce, exact tag, and exact Additional Authenticated Data (AAD) if present.
 
-Tham số có thể được công khai cùng ciphertext. IV, nonce và salt thường không cần giữ bí mật; chúng cần được lưu hoặc truyền chính xác để bên nhận tái tạo phép toán. Tính công khai không có nghĩa là có thể tùy ý tái sử dụng hoặc thay đổi chúng.
+Parameters can be published alongside ciphertext. IVs, nonces, and salts usually do not need secrecy; they must be stored or transmitted accurately so the recipient can reconstruct the operation. Being public does not mean they can be arbitrarily reused or altered.
 
-## 2. Ba API tham số trong JCA
+## 2. Three Parameter APIs in JCA
 
-JCA phân chia việc mô tả, lưu biểu diễn và sinh tham số thành ba API.
+JCA splits describing, encoding/representing, and generating parameters into three APIs.
 
-| API | Vai trò | Cách sử dụng điển hình |
+| API | Role | Typical usage |
 |---|---|---|
-| **AlgorithmParameterSpec** | Đối tượng Java có kiểu, chứa tham số để truyền vào engine API | GCMParameterSpec, IvParameterSpec, OAEPParameterSpec |
-| **AlgorithmParameters** | Đại diện cho bộ tham số đã được provider mã hóa hoặc diễn giải | Nhận tham số từ Cipher, tuần tự hóa và khôi phục |
-| **AlgorithmParameterGenerator** | Sinh bộ tham số cho thuật toán cần tham số được tạo riêng | Sinh tham số miền cho DH hoặc DSA trong các hệ thống tương thích |
+| **AlgorithmParameterSpec** | Typed Java object holding parameters passed into engine APIs | GCMParameterSpec, IvParameterSpec, OAEPParameterSpec |
+| **AlgorithmParameters** | Representation of a parameter set encoded or interpreted by a provider | Retrieving parameters from Cipher, serializing, and restoring |
+| **AlgorithmParameterGenerator** | Generates a parameter set for algorithms requiring custom-generated parameters | Generating domain parameters for DH or DSA in compatible systems |
 
-Ba API này không thay thế nhau.
+These three APIs are not interchangeable.
 
-- AlgorithmParameterSpec là cách ứng dụng mô tả tham số bằng một lớp Java cụ thể.
-- AlgorithmParameters là đối tượng do JCA/provider quản lý, có thể chuyển tham số sang dạng mã hóa để lưu trữ hoặc trao đổi.
-- AlgorithmParameterGenerator tạo ra tham số mới. Nó không sinh khóa mật mã.
+- AlgorithmParameterSpec is how an application describes parameters using a concrete Java class.
+- AlgorithmParameters is an object managed by JCA/provider that can convert parameters into an encoded byte form for storage or exchange.
+- AlgorithmParameterGenerator creates new parameters. It does not generate cryptographic keys.
 
-Trong nhiều tình huống, ứng dụng chỉ cần tạo một AlgorithmParameterSpec rồi truyền vào Cipher, Signature hoặc KeyPairGenerator. Không phải thuật toán nào cũng cần gọi AlgorithmParameters hay AlgorithmParameterGenerator.
+In many scenarios, an application simply creates an AlgorithmParameterSpec and passes it to Cipher, Signature, or KeyPairGenerator. Not every algorithm needs AlgorithmParameters or AlgorithmParameterGenerator.
 
-## 3. AlgorithmParameterSpec và các lớp thường gặp
+## 3. AlgorithmParameterSpec and Common Classes
 
-**java.security.spec.AlgorithmParameterSpec** là giao diện đánh dấu (marker interface) cho các đối tượng mô tả tham số thuật toán. Những lớp cụ thể thường nằm trong java.security.spec hoặc javax.crypto.spec.
+**java.security.spec.AlgorithmParameterSpec** is a marker interface for objects describing algorithm parameters. Concrete classes typically reside in java.security.spec or javax.crypto.spec.
 
-| Lớp tham số | Thông tin được mô tả | Thuật toán / API thường dùng |
+| Parameter class | Information described | Common algorithms / APIs |
 |---|---|---|
-| **IvParameterSpec** | Initialization Vector (IV) | AES-CBC và một số chế độ cần IV |
-| **GCMParameterSpec** | Độ dài authentication tag và IV/nonce | AES-GCM |
-| **PBEParameterSpec** | Salt, số vòng lặp và tham số lồng tùy chọn | Các thuật toán Password-Based Encryption |
-| **OAEPParameterSpec** | Hash, MGF, tham số MGF và nguồn dữ liệu OAEP | RSA-OAEP |
-| **PSSParameterSpec** | Hash, MGF, độ dài salt và trailer field | RSASSA-PSS |
-| **MGF1ParameterSpec** | Hash dùng trong MGF1 | OAEP và PSS |
-| **ECGenParameterSpec** | Tên bộ tham số đường cong elliptic | KeyPairGenerator cho EC |
-| **DHParameterSpec** | Các tham số miền Diffie-Hellman | KeyPairGenerator và KeyAgreement cho DH |
-| **ChaCha20ParameterSpec** | Nonce và bộ đếm khối | ChaCha20 |
+| **IvParameterSpec** | Initialization Vector (IV) | AES-CBC and modes requiring an IV |
+| **GCMParameterSpec** | Authentication tag length and IV/nonce | AES-GCM |
+| **PBEParameterSpec** | Salt, iteration count, and optional nested parameters | Password-Based Encryption algorithms |
+| **OAEPParameterSpec** | Hash, MGF, MGF parameters, and OAEP data source | RSA-OAEP |
+| **PSSParameterSpec** | Hash, MGF, salt length, and trailer field | RSASSA-PSS |
+| **MGF1ParameterSpec** | Hash used inside MGF1 | OAEP and PSS |
+| **ECGenParameterSpec** | Name of elliptic curve parameter set | KeyPairGenerator for EC |
+| **DHParameterSpec** | Diffie-Hellman domain parameters | KeyPairGenerator and KeyAgreement for DH |
+| **ChaCha20ParameterSpec** | Nonce and block counter | ChaCha20 |
 
-Tên lớp và khả năng hỗ trợ cụ thể phụ thuộc phiên bản JDK và provider. Cần đối chiếu thuật toán thực tế với API và provider được triển khai.
+Exact class names and support depend on JDK version and provider. Verify the actual algorithm against deployed APIs and providers.
 
-### 3.1. IV và nonce
+### 3.1. IV and Nonce
 
-IV là giá trị khởi tạo được dùng bởi một số chế độ mã hóa. Nonce là giá trị được thiết kế để chỉ dùng một lần trong một ngữ cảnh nhất định. Trong thực tế, cách gọi có thể khác nhau theo thuật toán, nhưng yêu cầu an toàn phải tuân theo đặc tả của chế độ mã hóa.
+An IV is an initialization value used by certain encryption modes. A nonce is a value designed to be used only once within a defined context. In practice, terminology may vary by algorithm, but security requirements must obey the mode's specification.
 
-Với AES-CBC, IV thường có độ dài bằng kích thước block của AES, tức 16 byte. IV cần được tạo ngẫu nhiên và truyền cùng ciphertext. CBC không tự cung cấp xác thực dữ liệu; nếu dùng CBC, giao thức phải kết hợp cơ chế xác thực an toàn, chẳng hạn Encrypt-then-MAC được thiết kế đúng. Với ứng dụng mới, nên ưu tiên AEAD nếu cần vừa mã hóa vừa xác thực.
+For AES-CBC, the IV typically matches AES's block size, i.e., 16 bytes. The IV must be generated randomly and transmitted alongside ciphertext. CBC does not provide built-in data authentication; if CBC is used, the protocol must combine a secure authentication mechanism, such as properly designed Encrypt-then-MAC. For new applications, prefer AEAD when both encryption and authentication are needed.
 
-Với AES-GCM, nonce 96 bit (12 byte) là lựa chọn phổ biến và được khuyến nghị trong nhiều triển khai. Nonce phải duy nhất đối với cùng một khóa. Tái sử dụng nonce với cùng khóa có thể làm lộ thông tin plaintext và phá vỡ khả năng xác thực của GCM. Sinh nonce ngẫu nhiên không tự bảo đảm duy nhất tuyệt đối; hệ thống có lưu lượng lớn cần chiến lược quản lý nonce có thể kiểm soát và kiểm toán.
+For AES-GCM, a 96-bit (12-byte) nonce is common and recommended across many implementations. The nonce must be unique for a given key. Reusing a nonce with the same key can leak plaintext information and break GCM's authentication guarantees. Random nonce generation alone does not automatically guarantee absolute uniqueness; high-volume systems need a controllable, auditable nonce management strategy.
 
-### 3.2. Salt và số vòng lặp
+### 3.2. Salt and Iteration Count
 
-Salt là giá trị ngẫu nhiên hoặc duy nhất được thêm vào quá trình dẫn xuất khóa từ mật khẩu. Salt không cần giữ bí mật và thường được lưu cùng kết quả dẫn xuất. Mục đích là làm cho cùng một mật khẩu không tạo ra cùng một khóa dẫn xuất trong các lần sử dụng độc lập, đồng thời chống việc tái sử dụng bảng băm dựng sẵn.
+A salt is a random or unique value added to password-based key derivation. Salts do not need secrecy and are typically stored alongside the derived output. Their purpose is to prevent the same password from yielding the same derived key across independent uses, while thwarting precomputed hash table reuse.
 
-Số vòng lặp (iteration count) điều khiển chi phí tính toán của một số KDF. Giá trị quá thấp làm giảm khả năng chống dò mật khẩu; giá trị quá cao có thể làm tăng tải xử lý và tạo điều kiện từ chối dịch vụ nếu không giới hạn đầu vào. Chọn tham số theo khuyến nghị hiện hành và đo trên phần cứng triển khai.
+Iteration count controls the computational cost of certain KDFs. Too low a value weakens resistance against password guessing; too high a value increases CPU load and invites denial-of-service if input bounds are missing. Choose parameters per current recommendations and benchmark on deployment hardware.
 
-Không nhầm salt với nonce. Salt dùng trong dẫn xuất khóa; nonce/IV dùng trong phép toán mã hóa hoặc xác thực. Hai giá trị có thể đều công khai nhưng có yêu cầu khác nhau.
+Do not confuse salt with nonce. Salt is used in key derivation; nonce/IV is used in encryption or authentication operations. Both may be public, yet they carry different requirements.
 
-## 4. GCMParameterSpec và AES-GCM
+## 4. GCMParameterSpec and AES-GCM
 
-**GCMParameterSpec** mô tả độ dài authentication tag và IV của Galois/Counter Mode. Tham số độ dài tag được truyền bằng bit, không phải byte. Ví dụ 128 tương ứng tag 16 byte.
+**GCMParameterSpec** specifies the authentication tag length and IV for Galois/Counter Mode. The tag length parameter is passed in bits, not bytes. For example, 128 corresponds to a 16-byte tag.
 
-Ví dụ mã hóa AES-GCM:
+AES-GCM encryption example:
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -98,7 +98,7 @@ public final class AesGcmEncryption {
             byte[] nonce) throws GeneralSecurityException {
 
         if (nonce == null || nonce.length != NONCE_LENGTH) {
-            throw new IllegalArgumentException("Nonce phải có 12 byte");
+            throw new IllegalArgumentException("Nonce must be 12 bytes");
         }
 
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -108,7 +108,7 @@ public final class AesGcmEncryption {
         cipher.init(Cipher.ENCRYPT_MODE, key, parameters);
         cipher.updateAAD(aad);
 
-        // JCA trả về ciphertext kèm authentication tag ở cuối mảng byte.
+        // JCA returns ciphertext with the authentication tag appended at the end.
         return cipher.doFinal(plaintext);
     }
 
@@ -120,11 +120,11 @@ public final class AesGcmEncryption {
 }
 ~~~
 
-Phương thức encrypt nhận nonce từ bên gọi để làm rõ trách nhiệm quản lý tính duy nhất. Hàm newNonce minh họa cách tạo nonce ngẫu nhiên 12 byte; ứng dụng phải bảo đảm không tái sử dụng nonce với cùng khóa. Với hệ thống có lưu lượng lớn, nên thiết kế cơ chế cấp phát nonce theo khóa và theo phạm vi triển khai để tránh trùng lặp giữa nhiều instance.
+The encrypt method accepts the nonce from the caller to make uniqueness responsibility explicit. The newNonce method illustrates generating a 12-byte random nonce; the application must guarantee it never reuses a nonce with the same key. High-throughput systems should design a per-key, deployment-scoped nonce allocator to avoid collisions across multiple instances.
 
-AAD là dữ liệu bổ sung được xác thực nhưng không được mã hóa. Có thể dùng AAD cho metadata như định danh bản ghi, tenant, phiên bản định dạng hoặc key ID. Bên giải mã phải cung cấp chính xác cùng AAD. Nếu tag không hợp lệ hoặc AAD khác, doFinal sẽ thất bại, thường bằng AEADBadTagException.
+AAD is additional data that is authenticated but not encrypted. AAD can carry metadata such as record identifier, tenant, format version, or key ID. The decryptor must provide the exact same AAD. If the tag is invalid or AAD differs, doFinal fails, typically throwing AEADBadTagException.
 
-Ví dụ giải mã:
+Decryption example:
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -153,11 +153,11 @@ public final class AesGcmDecryption {
 }
 ~~~
 
-Chỉ sử dụng plaintext sau khi doFinal hoàn tất thành công. Với AEAD, dữ liệu giải mã chưa được xác thực không được chuyển cho logic nghiệp vụ. Không xử lý một phần plaintext trước khi xác thực tag thành công.
+Use plaintext only after doFinal completes successfully. With AEAD, unauthenticated decrypted data must never be passed to business logic. Never process partial plaintext before tag verification succeeds.
 
-## 5. IvParameterSpec và chế độ CBC
+## 5. IvParameterSpec and CBC Mode
 
-**IvParameterSpec** chứa byte của IV. Ví dụ sau minh họa khởi tạo AES-CBC:
+**IvParameterSpec** holds the bytes of an IV. The following example shows AES-CBC initialization:
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -175,7 +175,7 @@ public final class AesCbcEncryption {
             byte[] iv) throws GeneralSecurityException {
 
         if (iv == null || iv.length != 16) {
-            throw new IllegalArgumentException("AES-CBC cần IV 16 byte");
+            throw new IllegalArgumentException("AES-CBC requires a 16-byte IV");
         }
 
         Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
@@ -190,18 +190,18 @@ public final class AesCbcEncryption {
 }
 ~~~
 
-Đoạn mã minh họa cấu hình IV, không phải một thiết kế lưu trữ hoàn chỉnh. IV phải được tạo mới và truyền cùng ciphertext. CBC không xác thực ciphertext; cần có MAC được thiết kế đúng và phải xác minh trước khi sử dụng plaintext. Không nên xây dựng hệ thống mới chỉ dựa trên CBC mà không có cơ chế xác thực. AES-GCM thường phù hợp hơn khi cần mã hóa có xác thực.
+This snippet illustrates IV configuration, not a complete storage design. The IV must be freshly generated and transmitted with ciphertext. CBC does not authenticate ciphertext; a properly designed MAC is required and must be verified before using plaintext. New systems should not rely on CBC alone without authentication. AES-GCM is generally preferable when authenticated encryption is needed.
 
-## 6. OAEPParameterSpec cho RSA-OAEP
+## 6. OAEPParameterSpec for RSA-OAEP
 
-RSA-OAEP là scheme mã hóa bất đối xứng có padding được thiết kế để bảo vệ dữ liệu nhỏ, thường là khóa phiên hoặc khóa dữ liệu. **OAEPParameterSpec** cho phép chỉ định rõ:
+RSA-OAEP is a padded asymmetric encryption scheme designed to protect small data, typically a session key or data encryption key. **OAEPParameterSpec** allows explicitly specifying:
 
-- Hash function dùng trong OAEP.
-- Mask Generation Function (MGF), thường là MGF1.
-- Hash function dùng bên trong MGF1.
-- PSource, thường là PSpecified.DEFAULT.
+- Hash function used in OAEP.
+- Mask Generation Function (MGF), typically MGF1.
+- Hash function used inside MGF1.
+- PSource, typically PSpecified.DEFAULT.
 
-Ví dụ cấu hình RSA-OAEP với SHA-256 và MGF1-SHA-256:
+Example configuring RSA-OAEP with SHA-256 and MGF1-SHA-256:
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -236,13 +236,13 @@ public final class RsaOaepEncryption {
 }
 ~~~
 
-Cần thống nhất toàn bộ tham số OAEP giữa bên mã hóa và giải mã. Một số provider hoặc cấu hình mặc định có thể dùng hash cho MGF1 khác với hash chính của OAEP. Vì vậy, chỉ dựa vào tên transformation có thể chưa đủ để bảo đảm hai phía có cùng cấu hình; truyền OAEPParameterSpec tường minh giúp tránh phụ thuộc mặc định.
+All OAEP parameters must match between encryptor and decryptor. Some providers or default configurations may use a different MGF1 hash than the main OAEP hash. Therefore, relying on transformation name alone may not guarantee both sides share the same configuration; passing an explicit OAEPParameterSpec avoids relying on defaults.
 
-RSA-OAEP có giới hạn kích thước plaintext theo modulus và độ dài hash. Không dùng nó để mã hóa trực tiếp dữ liệu lớn. Trong envelope encryption, hãy tạo khóa dữ liệu đối xứng, mã hóa dữ liệu bằng AEAD, rồi dùng RSA-OAEP hoặc cơ chế bọc khóa được phê duyệt để bảo vệ khóa dữ liệu.
+RSA-OAEP limits plaintext size based on modulus and hash length. Never use it to directly encrypt large data. In envelope encryption, generate a symmetric data key, encrypt data with AEAD, then use RSA-OAEP or an approved key-wrapping mechanism to protect the data key.
 
-## 7. PSSParameterSpec cho chữ ký RSA-PSS
+## 7. PSSParameterSpec for RSA-PSS Signatures
 
-RSA-PSS là scheme chữ ký số có tham số. **PSSParameterSpec** mô tả hash, MGF, tham số MGF, độ dài salt và trailer field. Các tham số này phải thống nhất giữa bên ký và bên xác minh.
+RSA-PSS is a parameterized digital signature scheme. **PSSParameterSpec** describes hash, MGF, MGF parameters, salt length, and trailer field. These parameters must match between signer and verifier.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -277,11 +277,11 @@ public final class RsaPssSigner {
 }
 ~~~
 
-Trong ví dụ, hash chính là SHA-256, MGF là MGF1 dùng SHA-256, salt dài 32 byte và trailer field là 1. Provider phải hỗ trợ bộ tham số này. Phía xác minh cần cấu hình cùng bộ tham số trước khi gọi verify. Không dựa vào giá trị mặc định của provider nếu giao thức yêu cầu tính tương thích rõ ràng.
+In the example, the primary hash is SHA-256, MGF is MGF1 with SHA-256, salt length is 32 bytes, and trailer field is 1. The provider must support this parameter set. The verifier must configure the exact same parameter set before calling verify. Do not rely on provider defaults when a protocol requires explicit interoperability.
 
-## 8. ECGenParameterSpec và tham số đường cong
+## 8. ECGenParameterSpec and Curve Parameters
 
-**ECGenParameterSpec** xác định bộ tham số đường cong elliptic bằng tên chuẩn hoặc tên được provider hỗ trợ. Nó thường được truyền cho **KeyPairGenerator** khi sinh khóa EC.
+**ECGenParameterSpec** identifies an elliptic curve parameter set by a standard or provider-supported name. It is typically passed to **KeyPairGenerator** when generating EC keys.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -306,19 +306,19 @@ public final class EcParametersExample {
 }
 ~~~
 
-Tham số đường cong là dữ liệu công khai nhưng phải được lựa chọn theo chính sách và giao thức. Các bên cần dùng bộ tham số tương thích. Không tự tạo đường cong riêng hoặc chấp nhận tham số do đối tác gửi mà không xác thực và kiểm tra hợp lệ.
+Curve parameters are public data but must be chosen per policy and protocol. Communicating parties must use compatible parameter sets. Never invent custom curves or accept peer-sent parameters without authenticating and validating them.
 
-## 9. PBEParameterSpec, salt và KDF
+## 9. PBEParameterSpec, Salt, and KDFs
 
-**PBEParameterSpec** chứa salt và số vòng lặp cho các thuật toán Password-Based Encryption. Một số thuật toán còn cần tham số lồng, được truyền qua constructor có đối số AlgorithmParameterSpec bổ sung.
+**PBEParameterSpec** holds salt and iteration count for Password-Based Encryption algorithms. Some algorithms also require nested parameters passed via the constructor accepting an additional AlgorithmParameterSpec argument.
 
-Cần phân biệt tham số của PBE cipher với tham số của quá trình sinh khóa bằng PBKDF2:
+Distinguish PBE cipher parameters from PBKDF2 key generation parameters:
 
-- Khi dùng **SecretKeyFactory** với PBKDF2, lớp **PBEKeySpec** chứa mật khẩu, salt, iteration count và độ dài khóa cần dẫn xuất.
-- Khi một thuật toán mã hóa dựa trên mật khẩu cần tham số lúc khởi tạo Cipher, **PBEParameterSpec** có thể được dùng để cung cấp salt và iteration count.
-- Salt và iteration count không phải khóa bí mật. Chúng thường được lưu cùng ciphertext hoặc metadata để bên giải mã có thể tái tạo khóa theo cùng quy tắc.
+- When using **SecretKeyFactory** with PBKDF2, **PBEKeySpec** holds password, salt, iteration count, and derived key length.
+- When a password-based encryption algorithm requires parameters during Cipher initialization, **PBEParameterSpec** can supply salt and iteration count.
+- Salt and iteration count are not secret keys. They are normally stored alongside ciphertext or metadata so the decryptor can re-derive the key under identical rules.
 
-Ví dụ tạo PBEParameterSpec:
+Example creating PBEParameterSpec:
 
 ~~~java
 import java.security.SecureRandom;
@@ -332,26 +332,26 @@ PBEParameterSpec parameters =
     new PBEParameterSpec(salt, iterationCount);
 ~~~
 
-Giá trị iteration trong ví dụ chỉ để minh họa cách truyền tham số, không phải khuyến nghị chung cho mọi KDF hoặc môi trường. Cần chọn số vòng lặp theo thuật toán, hướng dẫn hiện hành và hiệu năng thiết bị. Với password hashing, hãy dùng password hashing/KDF chuyên dụng và tham số được hiệu chỉnh; không tự thay bằng một vòng hash nhanh.
+The iteration count in the example illustrates passing parameters only, not a universal recommendation across all KDFs or environments. Select iteration counts based on algorithm, current guidance, and hardware performance. For password hashing, use a dedicated password hashing/KDF function with calibrated parameters; never substitute a single fast hash round.
 
-## 10. AlgorithmParameters: biểu diễn và khôi phục tham số
+## 10. AlgorithmParameters: Representing and Restoring Parameters
 
-**java.security.AlgorithmParameters** là đối tượng đại diện cho các tham số đã được provider diễn giải. Nó hỗ trợ khởi tạo từ một AlgorithmParameterSpec hoặc từ dạng byte đã mã hóa, sau đó trích xuất lại một spec có kiểu.
+**java.security.AlgorithmParameters** represents parameters already interpreted by a provider. It supports initialization from an AlgorithmParameterSpec or encoded bytes, and extracting a typed spec back out.
 
-Một số phương thức quan trọng:
+Key methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| **getInstance(algorithm)** | Lấy đối tượng AlgorithmParameters cho thuật toán |
-| **init(spec)** | Khởi tạo từ AlgorithmParameterSpec |
-| **init(encoded)** | Khởi tạo từ dạng tham số đã mã hóa |
-| **getParameterSpec(type)** | Lấy lại tham số dưới dạng lớp spec được yêu cầu |
-| **getEncoded()** | Lấy biểu diễn byte mặc định |
-| **getEncoded(format)** | Lấy biểu diễn theo định dạng được hỗ trợ |
-| **getAlgorithm()** | Tên thuật toán tham số |
-| **getProvider()** | Provider đang cung cấp triển khai |
+| **getInstance(algorithm)** | Obtain an AlgorithmParameters instance for an algorithm |
+| **init(spec)** | Initialize from an AlgorithmParameterSpec |
+| **init(encoded)** | Initialize from encoded parameter form |
+| **getParameterSpec(type)** | Retrieve parameters as the requested spec class |
+| **getEncoded()** | Obtain default byte representation |
+| **getEncoded(format)** | Obtain representation in a supported format |
+| **getAlgorithm()** | Parameter algorithm name |
+| **getProvider()** | Provider supplying the implementation |
 
-Có thể lấy tham số đã dùng từ Cipher thông qua **getParameters()**. Ví dụ, sau khi khởi tạo Cipher cho chế độ có tham số, ứng dụng có thể lưu biểu diễn tham số cạnh ciphertext để phục vụ giải mã.
+You can retrieve the parameters used by Cipher via **getParameters()**. For instance, after initializing Cipher for a parameterized mode, the application can store the parameter encoding alongside ciphertext for decryption.
 
 ~~~java
 import java.security.AlgorithmParameters;
@@ -378,15 +378,15 @@ public final class ParameterEncoding {
 }
 ~~~
 
-Ví dụ giả định provider trả về AlgorithmParameters tương ứng với GCM và hỗ trợ encoding/decoding đó. Định dạng byte và tên thuật toán tham số phụ thuộc provider; nếu cần trao đổi giữa nhiều nền tảng, phải chọn định dạng chuẩn được các bên hỗ trợ và kiểm thử tương thích. Không nên giả định mọi provider đều dùng cùng encoding.
+The example assumes the provider returns AlgorithmParameters matching GCM and supports that encoding/decoding. Byte formats and parameter algorithm names depend on the provider; for cross-platform exchange, choose a standard format supported by all sides and run interoperability tests. Never assume every provider uses the exact same encoding.
 
-Tham số như nonce hoặc IV thường được lưu cùng ciphertext. Cần lưu cả metadata cần thiết như thuật toán, phiên bản định dạng, key ID và tag length. Những metadata ảnh hưởng đến cách giải mã nên được xác thực bằng AAD hoặc cơ chế toàn vẹn tương đương.
+Parameters such as nonce or IV are typically stored alongside ciphertext. Also persist necessary metadata like algorithm, format version, key ID, and tag length. Metadata influencing decryption must be authenticated via AAD or an equivalent integrity mechanism.
 
-## 11. AlgorithmParameterGenerator: sinh tham số riêng
+## 11. AlgorithmParameterGenerator: Generating Custom Parameters
 
-Một số thuật toán cần tham số miền (domain parameters) được sinh hoặc lựa chọn trước khi sinh khóa. **AlgorithmParameterGenerator** là engine class để tạo **AlgorithmParameters** cho những trường hợp đó.
+Some algorithms require domain parameters to be generated or chosen before key generation. **AlgorithmParameterGenerator** is the engine class for creating **AlgorithmParameters** in such cases.
 
-Ví dụ minh họa sinh tham số Diffie-Hellman:
+Example illustrating Diffie-Hellman parameter generation:
 
 ~~~java
 import java.security.AlgorithmParameterGenerator;
@@ -411,57 +411,57 @@ public final class DhParameterExample {
 }
 ~~~
 
-Đoạn mã sinh tham số DH chứ không sinh cặp khóa. Sau đó, có thể truyền DHParameterSpec cho KeyPairGenerator để sinh cặp khóa tương ứng. Việc tạo tham số DH mới có thể tốn thời gian; trong nhiều giao thức hiện đại, nên dùng nhóm chuẩn hóa đã được phê duyệt và hỗ trợ thay vì tự sinh tham số cho mỗi phiên.
+This snippet generates DH parameters rather than a key pair. Afterward, DHParameterSpec can be passed to KeyPairGenerator to generate corresponding key pairs. Generating fresh DH parameters can be slow; in many modern protocols, use approved and supported standardized groups rather than generating parameters per session.
 
-Phân biệt ba bước:
+Distinguish three steps:
 
-1. **AlgorithmParameterGenerator** tạo tham số miền nếu thuật toán cần.
-2. **KeyPairGenerator** dùng tham số đó để sinh cặp khóa.
-3. **KeyAgreement** dùng private key và public key của bên kia để tạo bí mật chung.
+1. **AlgorithmParameterGenerator** creates domain parameters if needed by the algorithm.
+2. **KeyPairGenerator** uses those parameters to generate a key pair.
+3. **KeyAgreement** uses one party's private key and the other party's public key to derive a shared secret.
 
-## 12. Lưu trữ và truyền tham số an toàn
+## 12. Storing and Transmitting Parameters Safely
 
-Tham số thường được lưu cùng dữ liệu mã hóa hoặc chữ ký để bên nhận tái tạo đúng phép toán. Một định dạng lưu trữ có thể gồm:
+Parameters are typically persisted alongside encrypted data or signatures so the recipient can reconstruct the exact operation. A storage format may contain:
 
-- Tên thuật toán và transformation.
-- Phiên bản định dạng dữ liệu.
-- Key ID hoặc phiên bản khóa.
-- IV/nonce hoặc tham số công khai cần thiết.
-- Ciphertext kèm authentication tag.
-- Metadata cần được xác thực bằng AAD.
+- Algorithm name and transformation.
+- Data format version.
+- Key ID or key version.
+- IV/nonce or necessary public parameters.
+- Ciphertext with authentication tag.
+- Metadata requiring authentication via AAD.
 
-Không lưu khóa bí mật cùng tham số theo cách khiến một người có thể lấy cả hai mà không qua kiểm soát truy cập. IV, nonce và salt thường có thể công khai, nhưng phải được gắn đúng với ciphertext và đúng phiên bản khóa.
+Never store secret keys alongside parameters in a way that allows someone to obtain both without access control. IVs, nonces, and salts can usually be public, but must remain properly bound to the ciphertext and exact key version.
 
-Với dữ liệu được mã hóa bằng AES-GCM, lưu nonce cạnh ciphertext là bình thường. Bên nhận cần biết key ID để lấy đúng khóa, nonce để khởi tạo GCM và AAD để xác thực metadata. Nếu thay đổi một trường metadata quan trọng mà không có xác thực, ứng dụng có thể giải mã nhầm dữ liệu hoặc bị tấn công thay thế ngữ cảnh.
+For AES-GCM encrypted data, storing the nonce adjacent to ciphertext is standard. The recipient needs the key ID to fetch the right key, the nonce to initialize GCM, and AAD to authenticate metadata. If an important metadata field can be altered without authentication, the application might decrypt with the wrong key or fall victim to context-substitution attacks.
 
-Đối với RSA-OAEP và RSA-PSS, tham số phải được chuẩn hóa trong giao thức. Không nên chỉ ghi tên thuật toán chung như RSA rồi để mỗi provider tự chọn padding hoặc hash mặc định khác nhau.
+For RSA-OAEP and RSA-PSS, parameters must be standardized in the protocol. Do not write only a generic algorithm name like RSA and let each provider pick differing default paddings or hashes.
 
-## 13. Lỗi thường gặp và cách phòng tránh
+## 13. Common Mistakes and Prevention
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Nhầm AlgorithmParameterSpec với AlgorithmParameters | Truyền sai kiểu hoặc khó lưu/khôi phục tham số | Dùng Spec để cấu hình API; Parameters để biểu diễn/encode tham số |
-| Tái sử dụng nonce GCM với cùng khóa | Có thể làm lộ plaintext và phá vỡ xác thực | Duy trì nonce duy nhất theo từng khóa |
-| Coi IV/nonce là bí mật | Thiết kế trao đổi phức tạp nhưng không tăng an toàn | Công khai khi cần, tập trung bảo đảm đúng định dạng và không tái sử dụng |
-| Dùng CBC mà không có MAC | Ciphertext có thể bị sửa mà không được phát hiện an toàn | Ưu tiên AEAD hoặc dùng cấu trúc xác thực đã được thiết kế đúng |
-| Nhầm tag length tính bằng byte | Cấu hình GCM sai hoặc không tương thích | GCMParameterSpec nhận độ dài tag bằng bit |
-| Để provider tự chọn OAEP/PSS parameters | Hai phía có thể dùng hash hoặc MGF khác nhau | Truyền OAEPParameterSpec/PSSParameterSpec tường minh |
-| Dùng salt thay cho nonce hoặc ngược lại | Không đáp ứng yêu cầu riêng của KDF hoặc chế độ mã hóa | Chọn tham số theo đúng thuật toán |
-| Không lưu tham số cần thiết cạnh ciphertext | Không thể giải mã hoặc xác minh sau này | Lưu IV/nonce, salt, key ID và metadata theo schema |
-| Tin encoding tham số giống nhau giữa provider | Không đọc được dữ liệu khi đổi provider | Dùng encoding chuẩn và kiểm thử liên-provider |
-| Cho rằng AlgorithmParameterGenerator sinh khóa | Sai luồng xử lý và API | Dùng ParameterGenerator cho tham số, KeyPairGenerator/KeyGenerator cho khóa |
+| Confusing AlgorithmParameterSpec with AlgorithmParameters | Wrong types passed or difficulty storing/restoring parameters | Use Spec to configure APIs; Parameters to represent/encode parameters |
+| Reusing GCM nonces under the same key | Can leak plaintext and break authentication | Maintain unique nonces per key |
+| Treating IV/nonce as secret | Complex exchange logic without security gain | Expose when needed; focus on valid format and no reuse |
+| Using CBC without a MAC | Ciphertext can be altered without reliable detection | Prefer AEAD or use properly designed authentication constructs |
+| Specifying tag length in bytes | Misconfigured or incompatible GCM | GCMParameterSpec takes tag length in bits |
+| Letting providers choose default OAEP/PSS parameters | Parties may use different hashes or MGFs | Pass explicit OAEPParameterSpec/PSSParameterSpec |
+| Using salt as a nonce or vice versa | Fails specific requirements of KDFs or encryption modes | Choose parameters per the exact algorithm |
+| Omitting required parameters alongside ciphertext | Unable to decrypt or verify later | Persist IV/nonce, salt, key ID, and metadata per schema |
+| Assuming identical parameter encoding across providers | Cannot read data when switching providers | Use standard encodings and test cross-provider compatibility |
+| Assuming AlgorithmParameterGenerator generates keys | Broken processing flow and API misuse | Use ParameterGenerator for parameters, KeyPairGenerator/KeyGenerator for keys |
 
-## 14. Nguyên tắc triển khai an toàn
+## 14. Secure Implementation Principles
 
-- Chọn tham số theo thuật toán và giao thức, không dựa vào mặc định không được kiểm soát.
-- Ưu tiên AEAD như AES-GCM khi cần mã hóa và xác thực dữ liệu.
-- Với GCM, dùng nonce 96 bit theo cấu hình phổ biến, tag đủ mạnh và bảo đảm nonce không lặp với cùng khóa.
-- Với OAEP và PSS, chỉ định hash, MGF, salt length và các tham số cần thiết tường minh.
-- Với EC, chọn named curve chuẩn được provider và giao thức hỗ trợ.
-- Với PBE/KDF, chọn salt ngẫu nhiên và số vòng lặp phù hợp; kiểm soát chi phí xử lý đầu vào.
-- Lưu tham số công khai cùng ciphertext nhưng bảo đảm chúng gắn đúng key ID và được xác thực khi cần.
-- Kiểm thử khả năng đọc tham số giữa các provider và phiên bản JDK trước khi thay đổi môi trường.
-- Không coi việc tham số là công khai đồng nghĩa với việc có thể tái sử dụng tùy ý.
-- Gắn việc tạo, lưu, sử dụng và loại bỏ tham số với quy trình quản lý khóa, kiểm toán và vận hành của hệ thống.
+- Choose parameters per algorithm and protocol; do not rely on unverified defaults.
+- Prefer AEAD such as AES-GCM when encryption and authentication are required.
+- For GCM, use 96-bit nonces per common practice, sufficiently strong tags, and ensure nonces never repeat under the same key.
+- For OAEP and PSS, explicitly specify hash, MGF, salt length, and required parameters.
+- For EC, select standard named curves supported by providers and protocols.
+- For PBE/KDF, choose random salts and appropriate iteration counts; bound input processing costs.
+- Store public parameters alongside ciphertext while ensuring they bind to the right key ID and are authenticated where needed.
+- Test parameter parsing across providers and JDK versions prior to environment changes.
+- Never treat public parameters as freely reusable.
+- Tie parameter generation, storage, usage, and retirement to system key management, auditing, and operational processes.
 
-Algorithm parameters là một phần của cấu hình mật mã, có ảnh hưởng trực tiếp tới khả năng tương thích và mức an toàn của thao tác. Ứng dụng Java cần mô tả tham số rõ ràng bằng các lớp Spec, dùng AlgorithmParameters khi cần lưu hoặc khôi phục biểu diễn, và chỉ dùng AlgorithmParameterGenerator khi thực sự cần sinh bộ tham số. Cách quản lý này giúp provider, khóa và dữ liệu mật mã phối hợp nhất quán trong suốt vòng đời bảo vệ dữ liệu.
+Algorithm parameters form part of the cryptographic configuration and directly impact compatibility and operation security. Java applications should express parameters explicitly using Spec classes, use AlgorithmParameters when storing or restoring encodings, and invoke AlgorithmParameterGenerator only when parameter generation is actually needed. This discipline keeps providers, keys, and cryptographic data aligned across the data protection lifecycle.

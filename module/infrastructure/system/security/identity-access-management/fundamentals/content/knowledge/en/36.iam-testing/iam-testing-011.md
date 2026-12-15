@@ -1,255 +1,255 @@
-# Provisioning test
+# Provisioning Test
 
-## 1. Provisioning test cần chứng minh điều gì?
+## 1. What Does Provisioning Testing Need to Prove?
 
-**Provisioning** là quá trình tạo và duy trì tài khoản, thuộc tính, nhóm hoặc quyền tại các hệ thống đích theo nguồn và chính sách có thẩm quyền. **Provisioning test** kiểm tra rằng thay đổi mong muốn ở nguồn được chuyển thành trạng thái đúng tại đích, trong phạm vi và thời gian đã xác định.
+**Provisioning** is the process of creating and maintaining accounts, attributes, groups, or permissions in target systems based on an authoritative source and policy. A **provisioning test** verifies that intended source changes translate into accurate target state within defined scope and timeframes.
 
-Ví dụ, một nhân viên mới cần được tạo tài khoản trong ứng dụng công việc với nhóm cơ bản. Khi họ chuyển đơn vị, quyền cũ phải được xử lý đúng và quyền mới được cấp theo chính sách. Khi tài khoản nguồn bị vô hiệu hóa, hệ thống đích phải thay đổi trạng thái truy cập theo hợp đồng vòng đời.
+For example, a new employee needs an account created in a work app with baseline groups. When they transfer departments, old permissions must be handled properly and new permissions granted per policy. When the source account is disabled, the target system must update access state per the lifecycle contract.
 
-Một response thành công từ connector chưa đủ chứng minh provisioning hoàn tất. Request có thể mới được tiếp nhận vào hàng đợi; tài khoản đã được tạo nhưng thiếu nhóm; hoặc trạng thái quản trị đã đổi nhưng đường truy cập vẫn sử dụng quyền cũ.
+A success response from a connector is insufficient to prove provisioning completed. The request might only have been queued; the account might exist without groups; or admin state might have changed while access paths still honor old privileges.
 
-Do đó, kết quả cần được kiểm tra ở ba mức:
+Outcomes must therefore be checked at three levels:
 
 ```text
-Trạng thái mong muốn từ nguồn
-  → trạng thái thực tế tại hệ thống đích
-  → hành vi truy cập chịu tác động theo hợp đồng
+Desired state from source
+  → actual state in target system
+  → affected access behavior per contract
 ```
 
-## 2. Phân biệt provisioning với đăng nhập và phân quyền
+## 2. Distinguishing Provisioning from Login and Authorization
 
-Provisioning, xác thực và đánh giá quyền liên quan nhưng không đồng nhất.
+Provisioning, authentication, and permission evaluation are related but distinct.
 
-| Chức năng | Nội dung kiểm tra chính |
+| Function | Primary Verification Focus |
 | --- | --- |
-| Provisioning | Tài khoản, thuộc tính và quyền được tạo hoặc cập nhật đúng ở đích |
-| Xác thực | Người dùng hoặc workload chứng minh danh tính theo cơ chế áp dụng |
-| Phân quyền | Chủ thể được thực hiện hành động nào với tài nguyên cụ thể |
-| Quản lý phiên và token | Trạng thái truy cập hiện hữu tiếp tục hoặc chấm dứt theo chính sách |
+| Provisioning | Accounts, attributes, and permissions created or updated accurately at targets |
+| Authentication | User or workload proves identity via applicable mechanism |
+| Authorization | Which actions a subject may perform on specific resources |
+| Session and token management | Existing access state continues or terminates per policy |
 
-Một người dùng có thể xác thực SSO thành công nhưng bị ứng dụng từ chối vì tài khoản chưa được cấp phát. Ngược lại, một tài khoản đích tồn tại không có nghĩa người dùng phải được cấp mọi quyền nghiệp vụ.
+A user might authenticate via SSO successfully yet be denied by the app because their account has not been provisioned. Conversely, an existing target account does not mean the user should receive all business permissions.
 
-Khi kiểm thử deprovisioning, không mặc định thao tác vô hiệu hóa tài khoản sẽ lập tức kết thúc mọi phiên hoặc token tại mọi ứng dụng. Cần xác định những lớp trạng thái nào phải thay đổi, bằng cơ chế nào và trong thời hạn nào.
+When testing deprovisioning, never assume disabling an account immediately terminates all sessions or tokens in every app. Identify which state layers must change, by what mechanism, and within what deadline.
 
-## 3. Xác định nguồn chuẩn và quyền sở hữu dữ liệu
+## 3. Identifying Authoritative Sources and Data Ownership
 
-Trước khi tạo test, làm rõ nguồn nào quyết định từng trường và hệ thống provisioning được phép thay đổi những gì.
+Before writing tests, clarify which source governs each field and what the provisioning system is allowed to modify.
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to Answer |
 | --- | --- |
-| Nguồn danh tính | Hệ thống nào quyết định người dùng tồn tại và đang hoạt động? |
-| Khóa liên kết | Tài khoản nguồn được nối với tài khoản đích bằng giá trị ổn định nào? |
-| Mapping thuộc tính | Trường nào được chuyển, biến đổi, bỏ trống hoặc giữ nguyên? |
-| Quyền và nhóm | Quyền nào do provisioning quản lý, quyền nào thuộc nguồn khác? |
-| Tenant và đích | Tài khoản phải nằm trong tổ chức, namespace và ứng dụng nào? |
-| Thu hồi | Vô hiệu hóa, gỡ quyền, xóa hay hành động khác được áp dụng trong trường hợp nào? |
-| Độ trễ | Khi nào thay đổi phải hiện diện và khi nào hành vi truy cập phải đổi? |
+| Identity source | Which system determines user existence and active status? |
+| Linking key | By which stable value are source and target accounts linked? |
+| Attribute mapping | Which fields are transferred, transformed, cleared, or preserved? |
+| Permissions and groups | Which permissions are provisioning-managed vs. owned elsewhere? |
+| Tenant and target | Into which organization, namespace, and app must the account land? |
+| Revocation | When are disable, permission removal, deletion, or other actions applied? |
+| Latency | When must state appear and when must access behavior change? |
 
-Email hoặc username có thể thay đổi, nên không mặc định chúng là khóa liên kết bất biến. Nếu email được đổi hoặc cấp lại, quá trình đồng bộ không được tự ghép hai người khác nhau thành một tài khoản chỉ vì cùng giá trị hiển thị.
+Emails or usernames can change, so never assume they are immutable linking keys. If an email is changed or reassigned, synchronization must never merge two different people into one account merely because display values match.
 
-Khóa liên kết cần có namespace phù hợp, chẳng hạn nguồn danh tính và tenant. Hai nguồn có cùng một mã cục bộ không tự đại diện cho cùng chủ thể.
+Linking keys need proper namespacing, such as identity source and tenant. Two sources sharing a local ID do not automatically represent the same subject.
 
-Một thuộc tính ở đích có thể được người dùng hoặc ứng dụng quản lý riêng. Test cần xác nhận provisioning không ghi đè phần ngoài quyền sở hữu của nó khi hợp đồng yêu cầu giữ lại.
+A target attribute may be managed independently by the user or target app. Tests must confirm provisioning does not overwrite fields outside its ownership when the contract requires preserving them.
 
-## 4. Chuẩn bị fixture và hệ thống đích kiểm thử
+## 4. Preparing Fixtures and Test Target Systems
 
-Sử dụng tài khoản, tenant, nhóm và dữ liệu tổng hợp trong phạm vi kiểm thử được cấp. Connector có thể tạo tác động thật, vì vậy fixture cần có định danh và cơ chế dọn phù hợp để không nhầm với dữ liệu đang sử dụng.
+Use synthetic accounts, tenants, groups, and data within an authorized test scope. Connectors can cause real side effects, so fixtures need unique identifiers and cleanup mechanisms to avoid confusion with active data.
 
-Một tập fixture có thể gồm:
+A fixture set might include:
 
-| Fixture | Mục đích |
+| Fixture | Purpose |
 | --- | --- |
-| Chủ thể mới chưa có tài khoản đích | Kiểm tra create |
-| Chủ thể đã có liên kết hợp lệ | Kiểm tra update và chạy lại |
-| Hai chủ thể có tên hiển thị giống nhau | Kiểm tra tránh ghép nhầm |
-| Hai tenant có mã cục bộ giống nhau nếu schema cho phép | Kiểm tra namespace và routing |
-| Chủ thể có quyền được provisioning quản lý | Kiểm tra thêm và gỡ quyền |
-| Tài khoản có thuộc tính ngoài quyền quản lý connector | Kiểm tra bảo toàn dữ liệu |
-| Tài khoản đã vô hiệu hóa hoặc từng được cấp phát | Kiểm tra vòng đời và tái kích hoạt theo chính sách |
+| New subject without target account | Test creation |
+| Subject with valid existing link | Test updates and re-runs |
+| Two subjects with identical display names | Test collision prevention |
+| Two tenants with matching local codes if schema permits | Test namespacing and routing |
+| Subject with provisioning-managed permissions | Test adding and removing permissions |
+| Account with fields outside connector ownership | Test data preservation |
+| Previously disabled or provisioned account | Test lifecycle and reactivation per policy |
 
-Tài khoản kỹ thuật của connector cần có đúng quyền mà môi trường vận hành dự kiến sử dụng. Nếu test luôn dùng tài khoản quản trị toàn cục, nó có thể bỏ qua vấn đề thiếu quyền hoặc che mất lỗi cô lập tenant.
+The connector's service account needs the exact permissions expected in operations. Always running tests with a global admin account can miss permission shortfalls or mask tenant isolation bugs.
 
-Phân biệt kiểm thử mapping bằng mock với kiểm thử tích hợp tại đích. Mock trả thành công chỉ chứng minh mã xử lý một response giả định, chưa chứng minh API đích thực sự tạo đúng tài khoản hay hỗ trợ đúng trường.
+Distinguish mocked mapping tests from integration tests against real targets. A mock returning success only proves code handles an assumed response, not that the target API creates the right account or supports the right fields.
 
-## 5. Kiểm thử tạo tài khoản và mapping thuộc tính
+## 5. Testing Account Creation and Attribute Mapping
 
-Một kịch bản create nên kiểm tra từ sự kiện nguồn tới đối tượng đích:
+A create scenario should verify from source event to target object:
 
-1. Nguồn có chủ thể và trạng thái mong muốn đã xác định.
-2. Chính sách chọn đúng hệ thống đích và tenant.
-3. Connector tạo hoặc xác định đúng tài khoản tương ứng.
-4. Thuộc tính và quyền ban đầu khớp mapping được phê duyệt.
-5. Liên kết nguồn–đích được lưu để phục vụ cập nhật sau này.
-6. Chạy lại cùng yêu cầu không tạo thêm tài khoản ngoài ý muốn.
+1. Source holds the subject and defined desired state.
+2. Policy selects the right target system and tenant.
+3. Connector creates or resolves the matching account.
+4. Initial attributes and permissions match approved mappings.
+5. Source–target link is persisted for future updates.
+6. Re-running the same request creates no unintended duplicate accounts.
 
-Các trường hợp mapping cần tách riêng:
+Separate these mapping edge cases:
 
-| Dữ liệu | Điều cần xác nhận |
+| Data | What to Confirm |
 | --- | --- |
-| Chuỗi Unicode và dấu tiếng Việt | Không mất hoặc biến đổi ký tự ngoài hợp đồng |
-| Email hoặc tên đăng nhập đổi | Cập nhật đúng tài khoản đã liên kết |
-| Giá trị rỗng, thiếu trường hoặc `null` | Phân biệt giữ nguyên, xóa giá trị và lỗi theo hợp đồng |
-| Nhóm hoặc quyền nhiều giá trị | Tập kết quả không thiếu, không thừa và không lặp ngoài ý nghĩa |
-| Trường đích không hỗ trợ | Xử lý lỗi hoặc giới hạn rõ, không báo đồng bộ đầy đủ giả |
-| Dữ liệu không hợp lệ | Không tạo tài khoản nửa đúng mà không có trạng thái đối soát |
+| Unicode and Vietnamese diacritics | Characters are not lost or mangled contrary to contract |
+| Changed email or username | Updates the right already-linked account |
+| Empty string, missing field, or `null` | Distinguishes preserve, clear value, and error per contract |
+| Multi-valued groups or permissions | Resulting set has no missing, extra, or semantically duplicate entries |
+| Unsupported target field | Clear error or bound handling, not false full-sync success |
+| Invalid data | Never creates a half-valid account lacking reconciliation state |
 
-Không nên chỉ so sánh JSON request với JSON response. Hệ thống đích có thể chuẩn hóa hoặc xử lý bất đồng bộ. Cần đọc lại trạng thái theo API hoặc cơ chế kiểm chứng có thẩm quyền tại đích, rồi so sánh theo ngữ nghĩa đã định nghĩa.
+Do not compare only JSON request vs. JSON response. Target systems may normalize or process asynchronously. Read back state via an authoritative target API or verification mechanism, then compare against defined semantics.
 
-## 6. Kiểm thử cập nhật quyền và thay đổi vị trí công việc
+## 6. Testing Permission Updates and Job Role Changes
 
-Một thay đổi đơn vị có thể vừa thêm quyền mới vừa gỡ quyền cũ. Chỉ kiểm tra nhóm mới đã xuất hiện sẽ bỏ sót quyền tích lũy.
+A department transfer can simultaneously add new permissions and remove old ones. Checking only that the new group appeared misses accumulated privilege creep.
 
-Ví dụ, chủ thể chuyển từ nhóm nghiệp vụ A sang B. Chính sách xác định quyền do provisioning quản lý phải trở thành tập `desiredManagedEntitlements`.
+For example, a subject moves from business group A to B. Policy dictates provisioning-managed rights must become `desiredManagedEntitlements`.
 
-Nếu `managedScope` là tập quyền mà connector được phép quản lý, có thể đối chiếu:
+If `managedScope` is the set of permissions the connector is authorized to manage, compare:
 
 ```text
 actualEntitlements ∩ managedScope
     = desiredManagedEntitlements
 ```
 
-Phép so sánh này giúp kiểm tra cả quyền thiếu và quyền thừa trong phạm vi quản lý. Các quyền ngoài `managedScope` cần được giữ hoặc xử lý theo hợp đồng riêng; không tự xóa mọi quyền khác để làm tập đích trùng với tập nguồn.
+This comparison detects both missing and excess permissions within managed scope. Permissions outside `managedScope` must be preserved or handled per a separate contract; never wipe all unrelated permissions just to force target state to match source.
 
-Kiểm tra thêm các trường hợp:
+Also test:
 
-- Gỡ người dùng khỏi một nhóm nhưng giữ các nhóm không liên quan.
-- Quyền trực tiếp và quyền nhận gián tiếp qua nhóm được xử lý đúng mô hình.
-- Tên nhóm giống nhau ở hai tenant không dẫn tới cấp sai nhóm.
-- Một mapping hoặc cấu hình sai không được cấp quyền đặc biệt ngoài danh sách cho phép.
-- Thu hồi một quyền ở nguồn có hiệu lực ở đích trong thời hạn đã cam kết.
+- Removing a user from one group while keeping unrelated groups intact.
+- Direct permissions vs. group-inherited permissions handled per model.
+- Identical group names in two tenants never causing wrong-group assignment.
+- A misconfigured mapping never granting privileged rights outside allowlists.
+- Revoking a permission at source takes effect at target within committed deadlines.
 
-Khi hệ thống đích có tầng policy hoặc cache quyền, kiểm tra hành vi truy cập chịu tác động, không chỉ danh sách nhóm trong giao diện quản trị.
+When the target system has a policy layer or permission cache, test actual affected access behavior rather than only inspecting group lists in the admin UI.
 
-## 7. Kiểm thử vô hiệu hóa, thu hồi và xóa
+## 7. Testing Disable, Revocation, and Deletion
 
-Deprovisioning có thể gồm nhiều hành động, với ý nghĩa khác nhau:
+Deprovisioning can span multiple actions with distinct semantics:
 
-| Hành động | Ý nghĩa cần kiểm chứng |
+| Action | Semantics to Verify |
 | --- | --- |
-| Vô hiệu hóa tài khoản | Đường truy cập bị hạn chế theo chính sách của ứng dụng |
-| Gỡ nhóm hoặc entitlement | Quyền cụ thể không còn được cấp theo mô hình áp dụng |
-| Thu hồi phiên hoặc token liên quan | Trạng thái truy cập hiện hữu thay đổi theo hợp đồng |
-| Xóa tài khoản | Đối tượng được xử lý theo vòng đời và các ràng buộc đã xác định |
-| Tách liên kết nguồn–đích | Không làm các lần đồng bộ sau gán nhầm tài khoản |
+| Disable account | Access paths restricted per application policy |
+| Remove group or entitlement | Specific permission no longer granted per model |
+| Revoke related sessions or tokens | Existing access state changes per contract |
+| Delete account | Object handled per lifecycle and defined constraints |
+| Unlink source–target | Subsequent syncs do not mislink accounts |
 
-Không coi “đã gỡ khỏi một nhóm” là tương đương “không còn quyền truy cập”. Tài khoản có thể còn quyền trực tiếp hoặc quyền từ nhóm khác.
+Do not equate "removed from one group" with "has no remaining access." The account might hold direct grants or membership in another group.
 
-Một kịch bản nên có trạng thái trước, sự kiện kết thúc vòng đời và kết quả theo từng đích. Đối chiếu cả đăng nhập mới, hành động được bảo vệ và khả năng gia hạn hoặc sử dụng phiên cũ nếu chính sách yêu cầu.
+Scenarios should capture prior state, lifecycle-ending event, and per-target results. Check new logins, protected actions, and renewal or reuse of old sessions if policy mandates it.
 
-Việc xóa cần được kiểm thử bằng dữ liệu tổng hợp phù hợp và đúng phạm vi. Không xóa tài khoản đang dùng chỉ để xác nhận connector hoạt động. Những dữ liệu còn cần giữ theo vòng đời hệ thống cũng phải có kết quả mong đợi rõ, thay vì giả định mọi bản ghi liên quan đều biến mất.
+Deletion must be tested with appropriate synthetic data within scope. Never delete an active operational account just to prove the connector works. Records required to be retained by system lifecycle rules must also have explicit expected outcomes rather than assuming all traces vanish.
 
-Nếu chủ thể được tái kích hoạt hoặc quay lại tổ chức, test cần kiểm tra cách liên kết tài khoản và cấp quyền mới. Không mặc định khôi phục mọi quyền cũ là hành vi đúng; quyền phải được tính theo trạng thái và chính sách hiện tại.
+If a subject is reactivated or rejoins the organization, test account re-linking and fresh permission calculation. Never assume restoring all old permissions is correct; rights must reflect current state and policy.
 
-## 8. Idempotency, retry và response bị mất
+## 8. Idempotency, Retries, and Lost Responses
 
-Một connector có thể gửi request create, đích đã tạo tài khoản nhưng response không quay về. Nếu retry tạo thêm một tài khoản, trạng thái cuối không còn đúng dù mỗi request riêng lẻ đều có thể được xử lý hợp lệ.
+A connector might send a create request, the target creates the account, yet the response is lost. If a retry creates a second account, final state is corrupt even though each individual request was validly processed.
 
-Các tình huống cần kiểm tra:
+Scenarios to verify:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Result to Confirm |
 | --- | --- |
-| Cùng sự kiện được gửi lại | Không tạo tài khoản hoặc quyền trùng ngoài ý muốn |
-| Đích xử lý xong nhưng response mất | Có cách đối soát và tìm đúng đối tượng đã tạo |
-| Connector dừng sau khi ghi đích, trước khi lưu liên kết | Sau khởi động lại vẫn không ghép nhầm hoặc nhân đôi |
-| Hai worker xử lý cùng chủ thể | Liên kết và đối tượng đích giữ các bất biến duy nhất |
-| Retry sau lỗi tạm thời | Chỉ thử lại theo phạm vi và số lần đã thiết kế |
+| Same event redelivered | Creates no unintended duplicate accounts or rights |
+| Target succeeded but response lost | Reconciles and locates the exact created object |
+| Connector crashes after target write, before saving link | Restarting neither mislinks nor duplicates |
+| Two workers process the same subject | Links and target objects preserve uniqueness invariants |
+| Retry after transient error | Retries only within designed scope and attempt limits |
 
-Idempotency là thuộc tính của toàn bộ quy trình có trạng thái, không chỉ việc gửi lại cùng body. Cần xác định khóa hoặc cơ chế đối soát ổn định và giới hạn của khả năng chống trùng mà đích hỗ trợ.
+Idempotency is a property of the whole stateful workflow, not merely resending the same body. Identify stable reconciliation keys or mechanisms and the duplicate-prevention limits supported by the target.
 
-Không mặc định mọi lỗi đều có thể retry. Dữ liệu không hợp lệ, thiếu quyền connector và đích không tồn tại cần được phân loại khác lỗi kết nối tạm thời. Một vòng retry vô hạn có thể che lỗi cấu hình và gây quá tải.
+Do not assume every error is retryable. Invalid data, missing connector permissions, and nonexistent targets must be classified differently from transient network errors. Infinite retry loops mask config bugs and cause overload.
 
-Với rate limit hoặc lỗi phụ thuộc, kiểm tra khoảng chờ, giới hạn lần thử và khả năng tiếp tục sau khi đích phục hồi. Trong khi còn chờ, trạng thái job không được bị ghi thành đã áp dụng thành công.
+For rate limits or dependency failures, test backoff intervals, attempt caps, and resumption after target recovery. While waiting, job state must never be marked successfully applied.
 
-## 9. Sự kiện sai thứ tự và vòng đời có phiên bản
+## 9. Out-of-Order Events and Versioned Lifecycles
 
-Một pipeline bất đồng bộ có thể nhận cập nhật cũ sau cập nhật mới. Ví dụ, sự kiện đổi đơn vị được giao lại sau khi tài khoản đã bị vô hiệu hóa. Nếu xử lý như trạng thái mới nhất, sự kiện cũ có thể khôi phục quyền không còn phù hợp.
+An asynchronous pipeline can deliver older updates after newer ones. For instance, a department-transfer event arrives after the account was disabled. Treating it as latest state could restore privileges that are no longer valid.
 
-Một test theo trình tự có thể gồm:
+A sequential ordering test might cover:
 
 ```text
-Nguồn tạo chủ thể ở phiên bản v1
-Nguồn cập nhật quyền ở phiên bản v2
-Nguồn vô hiệu hóa ở phiên bản v3
+Source creates subject at version v1
+Source updates permissions at version v2
+Source disables subject at version v3
 
-Hệ thống xử lý v1, v3 rồi nhận lại v2
+System processes v1, v3, then receives v2 again
 
-Kỳ vọng: trạng thái cuối vẫn tuân theo v3,
-không bị v2 kích hoạt lại tài khoản hoặc cấp lại quyền cũ.
+Expectation: final state still reflects v3,
+not reactivated or re-granted old rights by v2.
 ```
 
-Các ký hiệu phiên bản chỉ minh họa. Triển khai cần có cơ chế xác định thứ tự hoặc đối soát trạng thái có thẩm quyền theo từng đối tượng và namespace. Không chỉ tin thời gian do một message tùy ý khai báo là đủ để xác định sự kiện mới nhất.
+Version labels are illustrative. Implementations need authoritative ordering or state-reconciliation mechanisms per object and namespace. Never trust an arbitrary client-declared message timestamp alone to decide the latest event.
 
-Kiểm tra cả trường hợp xóa rồi tạo lại một tài khoản có tên giống cũ. Định danh hoặc thế hệ đối tượng cần tránh để một sự kiện cũ tác động nhầm vào tài khoản mới.
+Also test deleting and recreating an account with the same name. Object IDs or generations must prevent stale events from affecting the new account.
 
-Nếu hệ thống giữ trạng thái ghi nhớ đối tượng đã kết thúc vòng đời, việc giữ đó cần phù hợp với chính sách dữ liệu. Mục tiêu kỹ thuật là ngăn replay làm sống lại quyền, không phải giữ vô hạn mọi hồ sơ đã xóa.
+If the system retains tombstone state for terminated objects, retention must align with data policies. The technical goal is preventing replay from resurrecting privileges, not storing every deleted profile forever.
 
-## 10. Nhiều đích, lỗi từng phần và reconciliation
+## 10. Multi-Target, Partial Failures, and Reconciliation
 
-Một chủ thể có thể cần được cấp phát tới nhiều ứng dụng. Thành công ở đích A không chứng minh đích B đã hoàn tất.
+A subject may need provisioning across multiple apps. Success at target A does not prove target B finished.
 
 ```mermaid
 flowchart LR
-    S[Nguồn danh tính] --> P[Chính sách trạng thái mong muốn]
-    P --> A[Connector ứng dụng A]
-    P --> B[Connector ứng dụng B]
-    A --> TA[Trạng thái thực tế A]
-    B --> TB[Trạng thái thực tế B]
-    TA --> R[Đối soát theo từng đích]
+    S[Identity source] --> P[Desired state policy]
+    P --> A[App A connector]
+    P --> B[App B connector]
+    A --> TA[Actual state A]
+    B --> TB[Actual state B]
+    TA --> R[Per-target reconciliation]
     TB --> R
 ```
 
-Kiểm thử lỗi từng phần cần xác nhận trạng thái theo từng đích, khả năng retry đúng nơi lỗi và cách báo cáo tổng thể. Nếu sản phẩm có cơ chế bù hoặc rollback, cần kiểm tra đúng điều kiện; không mặc định mọi quy trình provisioning có giao dịch nguyên tử xuyên nhiều ứng dụng.
+Partial-failure testing must verify per-target state, targeted retries on failed targets, and aggregate reporting. If compensation or rollback exists, test its exact triggers; never assume every provisioning workflow has atomic distributed transactions across apps.
 
-**Reconciliation** là đối chiếu trạng thái thực tế với trạng thái mong muốn trong phạm vi được quản lý. Test nên tạo sai lệch có kiểm soát, như thiếu một nhóm do connector quản lý, rồi xác nhận hệ thống phát hiện và xử lý theo chính sách.
+**Reconciliation** compares actual state against desired state within managed scope. Tests should inject controlled drift—such as a missing connector-managed group—and confirm the system detects and handles it per policy.
 
-Cần phân biệt nguồn thay đổi hợp lệ ngoài provisioning với sai lệch phải sửa. Nếu quản trị viên ở đích quản lý một trường riêng, reconciliation không nên ghi đè nó chỉ vì không có trong nguồn.
+Distinguish valid out-of-band changes from drift requiring correction. If a target admin owns a specific field, reconciliation must not overwrite it simply because the source lacks it.
 
-Đối soát phải phát hiện cả quyền thừa, không chỉ tài khoản hoặc quyền thiếu. Các truy vấn liệt kê phân trang, lọc theo tenant và tài khoản đích không còn liên kết cũng cần được đưa vào phạm vi kiểm thử.
+Reconciliation must catch excess permissions, not only missing accounts or permissions. Paginated list queries, tenant filtering, and unlinked target accounts must also be included in test scope.
 
-## 11. Kiểm thử thời gian hội tụ bằng các mốc rõ ràng
+## 11. Testing Convergence Time with Clear Milestones
 
-Provisioning thường không hoàn tất ngay khi nguồn thay đổi. Cần xác định thời hạn cho từng mức kết quả:
+Provisioning rarely finishes instantaneously upon source changes. Define deadlines for each outcome level:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| `t_source` | Thay đổi nguồn có hiệu lực theo hợp đồng |
-| `t_accepted` | Pipeline đã tiếp nhận công việc |
-| `t_target` | Trạng thái đích được xác nhận đã áp dụng |
-| `t_access` | Hành vi truy cập đã phản ánh thay đổi khi cần kiểm chứng |
+| `t_source` | Source change takes effect per contract |
+| `t_accepted` | Pipeline accepted the work |
+| `t_target` | Target state confirmed applied |
+| `t_access` | Access behavior reflects the change when verification is required |
 
-Nếu mục tiêu là hội tụ từ nguồn tới đích, khoảng đo có thể là `t_target - t_source`, không chỉ thời gian HTTP của connector. Nếu yêu cầu thu hồi truy cập có thời hạn riêng, cần kiểm tra `t_access` theo mốc mà chính sách đã quy định.
+If measuring source-to-target convergence, measure `t_target - t_source`, not merely connector HTTP latency. If access revocation carries a separate SLA, verify `t_access` against the policy-defined deadline.
 
-Test nên chờ một điều kiện có ý nghĩa trong một thời hạn giới hạn, thay vì ngủ một khoảng cố định rồi coi mọi trạng thái là hoàn tất. Khi hết thời hạn, báo rõ công việc đang chờ, lỗi connector hay đích chưa phản ánh dữ liệu.
+Tests should poll meaningful conditions up to a bounded deadline rather than sleeping a fixed interval and assuming completion. Upon timeout, report clearly whether work is queued, connector failed, or target has not reflected data.
 
-Không tự kéo dài timeout test chỉ để che việc hệ thống không đạt cam kết. Ngược lại, thời hạn quá ngắn so với hợp đồng cũng tạo lỗi giả và làm giảm giá trị của bộ kiểm thử.
+Never inflate test timeouts merely to hide SLA misses. Conversely, timeouts shorter than contract SLAs cause false failures and reduce suite value.
 
-## 12. Phân tầng test và ghi bằng chứng an toàn
+## 12. Layering Tests and Recording Safe Evidence
 
-Có thể phân tầng theo trách nhiệm:
+Layer by responsibility:
 
-| Lớp | Nội dung phù hợp |
+| Layer | Appropriate Focus |
 | --- | --- |
-| Đơn vị | Mapping, chọn đích, tính tập quyền mong muốn, phân loại lỗi |
-| Contract hoặc tích hợp connector | Request/response, quyền tài khoản kỹ thuật, giới hạn API đích |
-| Tích hợp có trạng thái | Liên kết nguồn–đích, retry, thứ tự sự kiện và đối soát |
-| Đầu cuối | Vòng đời từ nguồn tới hành vi truy cập tại ứng dụng đích |
+| Unit | Mapping, target selection, desired-permission calculation, error classification |
+| Connector contract or integration | Request/response, service account permissions, target API limits |
+| Stateful integration | Source–target linking, retries, event ordering, and reconciliation |
+| End-to-end | Lifecycle from source to access behavior at target application |
 
-Một báo cáo nên ghi fixture chủ thể, nguồn, tenant, đích, loại thay đổi, phiên bản chính sách, trạng thái mong muốn, trạng thái thực tế và các mốc thời gian cần thiết. ID tương quan giúp nối sự kiện mà không phải ghi nguyên dữ liệu tài khoản.
+Reports should record subject fixture, source, tenant, target, change type, policy version, desired state, actual state, and relevant timestamps. Correlation IDs connect events without logging full account records.
 
-Không đưa mật khẩu tạm, khóa connector, token API, bí mật workload hoặc toàn bộ hồ sơ vào log và artifact test. Khi provisioning danh tính workload có phát hành thông tin xác thực, kiểm tra việc phân phối và quản lý bí mật bằng cơ chế có kiểm soát riêng, không in bí mật để chứng minh đã tạo.
+Never log temporary passwords, connector keys, API tokens, workload secrets, or complete profiles in test artifacts. When workload provisioning issues credentials, verify secret distribution and handling via separate controlled checks rather than printing secrets to prove creation.
 
-Sau khi chạy trong môi trường test, các tài nguyên tổng hợp cần được xử lý theo cơ chế cleanup có phạm vi và xác minh phù hợp. Một bộ test để lại tài khoản hoạt động hoặc quyền đặc biệt ngoài ý muốn cũng tạo sai lệch cần được quản lý.
+After running in test environments, clean up synthetic resources using scoped, verified cleanup mechanisms. A suite leaving active accounts or unintended privileges creates drift that must be managed.
 
-## 13. Các kết luận dễ sai
+## 13. Misleading Conclusions
 
-| Kết luận | Vì sao chưa đủ? |
+| Conclusion | Why It Is Insufficient |
 | --- | --- |
-| Connector trả thành công nên tài khoản đã sẵn sàng | Request có thể mới được tiếp nhận hoặc trạng thái còn thiếu |
-| Tài khoản tồn tại nên mapping đúng | Có thể sai thuộc tính, tenant, liên kết hoặc quyền |
-| Nhóm mới xuất hiện nên chuyển đơn vị đã hoàn tất | Quyền cũ có thể vẫn còn |
-| Chạy lại không báo lỗi nên đã idempotent | Có thể đã tạo đối tượng trùng hoặc liên kết sai |
-| Vô hiệu hóa tài khoản là mọi phiên lập tức hết hiệu lực | Cần kiểm tra cơ chế và phạm vi thu hồi thực tế |
-| Đồng bộ tạo tài khoản hoạt động nên deprovisioning cũng đúng | Đường thu hồi, xóa và sự kiện sai thứ tự có rủi ro riêng |
-| Mock đích trả thành công là đã chứng minh tích hợp | Chưa kiểm tra hành vi thật của hệ thống đích |
+| Connector returned success so account is ready | Request may only be queued or state incomplete |
+| Account exists so mapping is right | Attributes, tenant, linking, or permissions may be wrong |
+| New group appeared so transfer is complete | Old permissions might still remain |
+| Re-run threw no error so it is idempotent | Duplicate objects or wrong links may have formed |
+| Disabling account ends all sessions instantly | Actual revocation mechanisms and scope must be checked |
+| Account creation sync works so deprovisioning does too | Revocation, deletion, and out-of-order events carry distinct risks |
+| Mock target succeeded so integration is proven | Real target behavior has not been tested |
 
-Provisioning test có giá trị khi đối chiếu được trạng thái mong muốn với trạng thái thực tế theo từng chủ thể, tenant và đích, rồi xác nhận tác động truy cập liên quan. Các tình huống retry, lỗi từng phần và kết thúc vòng đời cần được kiểm tra cùng với đường tạo tài khoản thành công.
+A provisioning test is valuable when it reconciles desired state with actual state per subject, tenant, and target, then verifies corresponding access effects. Retries, partial failures, and lifecycle termination must be tested alongside account creation happy paths.

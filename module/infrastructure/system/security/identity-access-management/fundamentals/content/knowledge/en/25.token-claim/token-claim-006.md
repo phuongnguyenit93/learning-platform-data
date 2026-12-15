@@ -1,18 +1,18 @@
-# Token subject
+# Token Subject
 
-## 1. Subject trả lời câu hỏi nào?
+## 1. Which Question Does Subject Answer?
 
-**Subject** là chủ thể mà các phát biểu trong token nói đến. Trong JWT, claim thường dùng để nhận diện chủ thể này là `sub`. Subject có thể là một người dùng hoặc một danh tính ứng dụng, tùy loại token và quy tắc phát hành.
+The **subject** is the entity that the statements in a token refer to. In JWTs, the claim commonly used to identify this entity is `sub`. A subject can be a user or an application identity, depending on the token type and issuance rules.
 
-Ví dụ, ứng dụng quản lý hóa đơn gọi API nhân danh nhân viên An. Token có thể có subject là tài khoản của An, trong khi ứng dụng quản lý hóa đơn là client đã xin token. Nếu một job tự động gọi API bằng quyền của chính nó, subject lại có thể đại diện cho ứng dụng đó.
+For example, an invoice management application calls an API on behalf of employee An. The token may have An's account as its subject, while the invoice management application is the client that requested the token. If an automated job calls the API using its own permissions, the subject may instead represent that application.
 
-Theo JWT, giá trị `sub` là chuỗi phân biệt chữ hoa, chữ thường; định danh phải duy nhất trong phạm vi issuer hoặc duy nhất toàn cục. JWT tổng quát không bắt buộc mọi token đều có `sub`; profile sử dụng phải xác định khi nào claim này cần có. [RFC 7519, mục 4.1.2](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.2)
+Under JWT, the `sub` value is a case-sensitive string; the identifier must be unique within the issuer's scope or globally unique. Generic JWT does not require every token to have `sub`; the usage profile must specify when this claim is required. [RFC 7519, Section 4.1.2](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.2)
 
-Trong IAM, đọc subject là bước xác định “token đang đại diện cho chủ thể nào”. Việc đó chưa trả lời chủ thể có được phép đọc một hóa đơn, thuộc tenant nào hoặc có thể thực hiện thao tác quản trị hay không.
+In IAM, reading the subject is the step of identifying "which entity this token represents." That does not yet answer whether the entity is allowed to read an invoice, which tenant it belongs to, or whether it can perform administrative actions.
 
-## 2. Đọc subject trong một ví dụ
+## 2. Reading Subject in an Example
 
-Đây là phần dữ liệu minh họa của một access token theo hợp đồng tích hợp giả định. Nó không phải token hoàn chỉnh, không có bằng chứng mật mã và không dùng được để truy cập hệ thống:
+Below is illustrative data from an access token under a hypothetical integration contract. It is not a complete token, carries no cryptographic proof, and cannot be used to access a system:
 
 ```json
 {
@@ -24,94 +24,94 @@ Trong IAM, đọc subject là bước xác định “token đang đại diện 
 }
 ```
 
-Có thể diễn giải như sau:
+It can be interpreted as follows:
 
-| Thành phần | Vai trò trong ví dụ |
+| Component | Role in example |
 | --- | --- |
-| `iss` | Bên phát hành đưa ra các phát biểu trong token |
-| `sub` | Chủ thể được token nói đến: `person-7b32` |
-| `aud` | API dự kiến tiếp nhận token: `invoice-api` |
-| `client_id` | Client đã xin token: `invoice-web` |
-| `scope` | Phạm vi truy cập được biểu diễn trong tích hợp này |
+| `iss` | Issuer making the statements in the token |
+| `sub` | Subject the token refers to: `person-7b32` |
+| `aud` | API intended to receive the token: `invoice-api` |
+| `client_id` | Client that requested the token: `invoice-web` |
+| `scope` | Access scope represented in this integration |
 
-Như vậy, subject không phải URL của API và cũng không nhất thiết là client ID. Việc các giá trị đôi khi bằng nhau trong một luồng cụ thể không làm chúng trở thành cùng một khái niệm.
+Thus, subject is not the API's URL and is not necessarily the client ID. The fact that values sometimes coincide in a specific flow does not make them the same concept.
 
-Hợp đồng token phải mô tả rõ tên claim, kiểu dữ liệu, trường bắt buộc và ý nghĩa của từng trường. Không thể thấy một JSON có những tên quen thuộc rồi kết luận nó đã đáp ứng đầy đủ một chuẩn access token.
+The token contract must clearly document claim names, data types, required fields, and the meaning of each field. One cannot see a JSON object with familiar field names and conclude it fully satisfies an access token standard.
 
-## 3. Định danh bằng cặp issuer và subject
+## 3. Identifying via the Issuer and Subject Pair
 
-Giả sử API chấp nhận hai nhà cung cấp danh tính độc lập:
+Suppose an API accepts two independent identity providers:
 
-| Issuer | Subject | Danh tính thực tế trong ví dụ |
+| Issuer | Subject | Actual identity in example |
 | --- | --- | --- |
-| `https://idp-a.example.test` | `42` | Tài khoản An tại IdP A |
-| `https://idp-b.example.test` | `42` | Tài khoản Bình tại IdP B |
+| `https://idp-a.example.test` | `42` | An's account at IdP A |
+| `https://idp-b.example.test` | `42` | Bình's account at IdP B |
 
-Nếu API chỉ tra người dùng bằng `sub = "42"`, hai danh tính có thể bị nhập làm một. Một lỗi ánh xạ như vậy có thể dẫn tới đọc dữ liệu, dùng vai trò hoặc tiếp quản tài khoản của người khác dù token của cả hai đều có chữ ký hợp lệ từ issuer tương ứng.
+If the API looks up users solely by `sub = "42"`, the two identities can be merged into one. Such a mapping bug can lead to reading data, exercising roles, or taking over another person's account even though both tokens carry valid signatures from their respective issuers.
 
-Thiết kế thường dùng một khóa danh tính ngoài như sau:
+Designs typically use an external identity key like this:
 
 ```text
 ExternalIdentityKey = (validatedIssuer, validatedSubject)
 ```
 
-Từ “validated” có ý nghĩa quan trọng: issuer và subject phải đến từ token đã được xác minh theo cấu hình tin cậy. Một người gọi có thể tự viết chuỗi issuer trong JSON; việc chuỗi đó khớp một URL không chứng minh bên sở hữu URL đã phát hành token.
+The word "validated" matters: issuer and subject must come from a token verified against trusted configuration. A caller can write any issuer string in JSON; matching a URL does not prove the URL's owner issued the token.
 
-Một mô hình ánh xạ trong cơ sở dữ liệu có thể gồm:
+A database mapping model might include:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `issuer` | Định danh issuer đã được cấu hình tin cậy |
-| `subject` | Giá trị subject nguyên vẹn theo quy tắc của issuer |
-| `local_principal_id` | ID nội bộ mà ứng dụng dùng cho người dùng hoặc workload |
-| `link_status` | Trạng thái liên kết còn hoạt động hay đã bị vô hiệu hóa |
+| `issuer` | Issuer identifier configured as trusted |
+| `subject` | Exact subject value per the issuer's rules |
+| `local_principal_id` | Internal ID used by the application for the user or workload |
+| `link_status` | Whether the link is active or disabled |
 
-Nên có ràng buộc duy nhất trên cặp `(issuer, subject)` và xử lý liên kết tài khoản theo một quy trình được kiểm soát. Không ghép hai chuỗi bằng một ký tự bất kỳ rồi bỏ qua khả năng nhập nhằng của phép ghép; khóa ghép trong cơ sở dữ liệu hoặc kiểu dữ liệu có cấu trúc diễn tả quan hệ rõ hơn.
+There should be a unique constraint on `(issuer, subject)` and account linking should go through a controlled process. Do not concatenate two strings with an arbitrary delimiter while ignoring delimiter ambiguity; a composite database key or structured type expresses the relationship more safely.
 
-Khi issuer xác định thêm các quy tắc namespace hoặc loại danh tính, mô hình nội bộ cũng phải thể hiện chúng nhất quán. Không dùng một giá trị tenant chưa được xác minh để “sửa” xung đột định danh.
+When an issuer also defines namespace or identity-type rules, the internal model must represent them consistently. Do not use an unverified tenant value to "fix" identifier collisions.
 
-## 4. Subject của người dùng và subject của workload
+## 4. User Subjects and Workload Subjects
 
-Không nên mặc định mọi `sub` đều tra được trong bảng nhân viên.
+Do not assume every `sub` can be looked up in the employees table.
 
-Trong JWT Access Token Profile cho OAuth 2.0, với luồng có resource owner, subject thường tương ứng với resource owner; với luồng như client credentials không có resource owner tham gia, subject thường tương ứng với định danh ứng dụng do authorization server xác định. Đây là ngữ nghĩa của profile, không phải suy luận từ hình dạng chuỗi. [RFC 9068, mục 2.2](https://www.rfc-editor.org/rfc/rfc9068.html#section-2.2)
+In the JWT Access Token Profile for OAuth 2.0, for flows involving a resource owner, subject typically corresponds to the resource owner; for flows such as client credentials with no resource owner involved, subject typically corresponds to an application identifier determined by the authorization server. This is profile semantics, not an inference from string shape. [RFC 9068, Section 2.2](https://www.rfc-editor.org/rfc/rfc9068.html#section-2.2)
 
-Hai tình huống minh họa:
+Two illustrative scenarios:
 
 ```text
-Nhân viên dùng ứng dụng web:
-  subject được ánh xạ tới một người dùng
-  client được ánh xạ tới ứng dụng web
+Employee using a web app:
+  subject maps to a human user
+  client maps to the web application
 
-Job đồng bộ chạy bằng quyền của chính nó:
-  subject được ánh xạ tới một danh tính ứng dụng
-  client được ánh xạ tới ứng dụng xin token
+Sync job running with its own permissions:
+  subject maps to an application identity
+  client maps to the application requesting the token
 ```
 
-Hệ thống phân quyền cần biết loại principal theo dữ liệu đáng tin cậy. Ví dụ, quy tắc “chỉ nhân viên có thể tự phê duyệt hồ sơ của mình” không nên vô tình áp dụng cho một workload chỉ vì workload cũng có một chuỗi `sub`.
+The authorization system needs to know the principal type from trustworthy data. For example, a rule "only employees may self-approve their own records" must not accidentally apply to a workload just because the workload also has a `sub` string.
 
-Authorization server phải quản lý namespace chủ thể để ứng dụng không tự chọn một client ID trùng với subject của người dùng đặc quyền rồi được nhận quyền của người đó. RFC 9068 cũng nêu nguy cơ nhầm lẫn này khi dùng client ID làm subject cho client credentials. [RFC 9068, mục 5](https://www.rfc-editor.org/rfc/rfc9068.html#section-5)
+The authorization server must manage subject namespaces so an application cannot pick a client ID matching a privileged user's subject and inherit that user's permissions. RFC 9068 also notes this confusion risk when using client ID as the subject for client credentials. [RFC 9068, Section 5](https://www.rfc-editor.org/rfc/rfc9068.html#section-5)
 
-Ở phía API, không nhận diện loại principal chỉ bằng tiền tố như `person-` hoặc `service-` nếu hợp đồng tích hợp không bảo đảm và thực thi quy tắc đó. Một chuỗi trông giống tên người dùng không phải bằng chứng rằng đã có người dùng đăng nhập hoặc thực hiện MFA.
+On the API side, do not identify principal types purely by prefixes like `person-` or `service-` unless the integration contract guarantees and enforces that rule. A string looking like a username is not proof that a user signed in or completed MFA.
 
-## 5. Phân biệt subject với các định danh gần giống
+## 5. Distinguishing Subject from Similar Identifiers
 
-| Thông tin | Câu hỏi cần trả lời |
+| Field | Question to answer |
 | --- | --- |
-| Subject, thường là `sub` | Token đang nói về chủ thể nào? |
-| Issuer, thường là `iss` | Ai phát hành và chịu trách nhiệm về các phát biểu? |
-| Audience, thường là `aud` | Token dành cho bên nhận nào? |
-| `client_id` trong profile phù hợp | Client nào đã xin token? |
-| `azp` trong OpenID Connect | Bên được xác định là authorized party theo ngữ nghĩa OIDC |
-| Actor trong mô hình ủy quyền | Ai đang hành động thay mặt subject? |
-| Token ID, thường là `jti` | Đây là token cụ thể nào? |
-| Email hoặc tên hiển thị | Thông tin hồ sơ nào đang được cung cấp? |
+| Subject, typically `sub` | Which entity is the token about? |
+| Issuer, typically `iss` | Who issued and stands behind the statements? |
+| Audience, typically `aud` | Which recipient is the token intended for? |
+| `client_id` in applicable profiles | Which client requested the token? |
+| `azp` in OpenID Connect | Party identified as authorized party per OIDC semantics |
+| Actor in delegation models | Who is acting on behalf of the subject? |
+| Token ID, typically `jti` | Which specific token is this? |
+| Email or display name | What profile information is being provided? |
 
-Một người dùng có thể nhận nhiều token khác nhau theo thời gian. Vì thế, token ID không phù hợp để làm ID lâu dài của tài khoản. Tương tự, tên hiển thị có thể trùng và email có thể thay đổi; không nên mặc định các giá trị đó có tính ổn định như định danh chủ thể mà hợp đồng đã bảo đảm.
+One user can receive many different tokens over time. Thus, token ID is unsuitable as a long-term account ID. Similarly, display names can collide and emails can change; do not assume those values have the stability of a contract-guaranteed subject identifier.
 
-Trong token exchange, claim `act` có thể biểu diễn bên hành động được ủy quyền. `sub` ở cấp ngoài vẫn nói về subject của token, còn thông tin trong `act` nhận diện actor. Không được thay thế hai vai trò này cho nhau khi ra quyết định truy cập hoặc ghi audit. [RFC 8693, mục 4.1](https://www.rfc-editor.org/rfc/rfc8693.html#section-4.1)
+In token exchange, the `act` claim can represent an authorized acting party. The top-level `sub` still refers to the token's subject, while information inside `act` identifies the actor. Never swap these two roles when making access decisions or writing audit records. [RFC 8693, Section 4.1](https://www.rfc-editor.org/rfc/rfc8693.html#section-4.1)
 
-Ví dụ về thông tin logic trong một luồng ủy quyền đã được hệ thống hỗ trợ:
+Example of logical information in a system-supported delegation flow:
 
 ```json
 {
@@ -124,39 +124,39 @@ Ví dụ về thông tin logic trong một luồng ủy quyền đã được h�
 }
 ```
 
-Ví dụ này diễn đạt subject là `person-7b32`, actor hiện tại là `support-operator-18`. Nó không tự cấp quyền hỗ trợ viên hành động thay mặt bất kỳ ai. Cả việc phát hành token ủy quyền và việc chấp nhận thao tác tại API phải được chính sách cho phép.
+This example expresses that the subject is `person-7b32` and the current actor is `support-operator-18`. It does not by itself authorize support operators to act on anyone's behalf. Both issuing the delegation token and accepting the operation at the API must be permitted by policy.
 
-## 6. Khi nào có thể tin subject?
+## 6. When Can a Subject Be Trusted?
 
-Một chuỗi `sub` đọc được từ payload chưa thể trở thành danh tính của request. Cách xử lý cần dựa vào loại token và profile đã chọn:
+A `sub` string read from a payload cannot yet become the request's identity. Handling must depend on the chosen token type and profile:
 
 ```text
-Nhận credential
-  -> xác định loại token được API chấp nhận
-  -> kiểm tra bằng thư viện và cấu hình tin cậy
-  -> kiểm tra issuer, audience, thời gian và các ràng buộc áp dụng
-  -> kiểm tra subject đúng schema và yêu cầu của profile
-  -> ánh xạ danh tính ngoài sang principal nội bộ
-  -> kiểm tra trạng thái và quyền đối với tài nguyên
+Receive credential
+  -> determine token type accepted by API
+  -> validate using library and trusted configuration
+  -> check issuer, audience, time, and applicable constraints
+  -> verify subject matches schema and profile requirements
+  -> map external identity to internal principal
+  -> check status and permissions for the resource
 ```
 
-Với JWT được bảo vệ bằng chữ ký, phải xác minh tính toàn vẹn, thuật toán được phép và khóa thuộc đúng issuer theo cấu hình tin cậy. Không để token tự chỉ định một issuer hoặc địa chỉ khóa tùy ý rồi mặc nhiên tin nó. Với opaque token, thông tin subject cần đến từ cơ chế xác minh đáng tin cậy của hệ thống thay vì cố giải mã chuỗi.
+For signature-protected JWTs, verify integrity, allowed algorithms, and keys belonging to the right issuer per trusted configuration. Do not let the token specify an arbitrary issuer or key location and blindly trust it. For opaque tokens, subject info must come from the system's trusted verification mechanism rather than trying to decode the string.
 
-Nếu API yêu cầu subject, cần xác định rõ cách xử lý khi thiếu `sub`, có giá trị `null`, có kiểu số hoặc có chuỗi không đáp ứng hợp đồng. Không tự động chuyển sang `email`, `username` hay một subject mặc định để tiếp tục truy cập.
+If the API requires a subject, define clearly how to handle missing `sub`, `null`, numeric types, or strings violating the contract. Never silently fall back to `email`, `username`, or a default subject to continue access.
 
-Giữ nguyên quy tắc so sánh của định danh. Chẳng hạn, JWT quy định `sub` là chuỗi phân biệt hoa thường; tự chuyển hết về chữ thường có thể nhập hai subject thành một. Cũng không ép chuỗi `"00042"` thành số `42` chỉ để tiện truy vấn.
+Preserve the identifier's comparison rules. For instance, JWT specifies `sub` as a case-sensitive string; lowercasing everything can merge two subjects into one. Also do not coerce `"00042"` into the number `42` just for query convenience.
 
-API cần kiểm tra đúng loại token trước khi sử dụng subject. ID token dành cho client đăng nhập không tự trở thành access token hợp lệ của API dù có `sub` mà API nhận ra.
+The API must verify the right token type before using the subject. An ID token intended for client sign-in does not automatically become a valid API access token just because it has a `sub` the API recognizes.
 
-## 7. Từ subject đến kiểm soát truy cập ở mức đối tượng
+## 7. From Subject to Object-Level Access Control
 
-Giả sử sau khi xác minh token, API ánh xạ được:
+Suppose after verifying the token, the API maps:
 
 ```text
 (issuer, subject) -> local principal P100
 ```
 
-Một hóa đơn trong cơ sở dữ liệu có chủ sở hữu `P200`. Nếu request là:
+An invoice in the database has owner `P200`. If the request is:
 
 ```http
 GET /invoices/invoice-819 HTTP/1.1
@@ -164,64 +164,64 @@ Host: api.example.test
 Authorization: Bearer ACCESS_TOKEN_PLACEHOLDER
 ```
 
-API phải kiểm tra `P100` có quyền xem hóa đơn của `P200` hay không. Chữ ký hợp lệ và việc subject tồn tại chỉ giúp xác lập danh tính, không tự chứng minh quyền sở hữu đối tượng.
+The API must check whether `P100` is authorized to view `P200`'s invoice. A valid signature and an existing subject only establish identity, not object ownership.
 
-Có thể biểu diễn một chính sách minh họa:
+An illustrative policy can be expressed as:
 
 ```text
-Cho phép đọc hóa đơn nếu:
-  credential hợp lệ cho invoice-api
-  VÀ principal còn hoạt động
-  VÀ token có phạm vi đọc cần thiết
-  VÀ principal được phép truy cập tenant của hóa đơn
-  VÀ (principal là chủ sở hữu HOẶC có quyền xem thay được cấp rõ ràng)
+Allow reading invoice if:
+  credential is valid for invoice-api
+  AND principal is active
+  AND token has required read scope
+  AND principal is allowed to access the invoice's tenant
+  AND (principal is owner OR has explicitly granted delegated-view permission)
 ```
 
-Trong chính sách này, subject là một đầu vào để tìm principal. Scope, trạng thái tài khoản, tenant và quan hệ với đối tượng vẫn cần được đánh giá riêng. Vai trò hoặc thuộc tính cũng phải lấy từ nguồn có thẩm quyền, không suy ra từ nội dung định danh.
+In this policy, subject is an input used to look up the principal. Scope, account status, tenant, and relationship to the object still require separate evaluation. Roles or attributes must also come from authoritative sources, not be inferred from identifier contents.
 
-Không lấy tham số `userId` trong URL làm subject của request. Bên gọi có thể đổi URL, nhưng danh tính đã xác minh phải do lớp bảo mật thiết lập. Nếu API hỗ trợ thao tác thay mặt người khác, đó là một quyền riêng cần được kiểm tra và ghi nhận.
+Do not take a `userId` parameter in the URL as the request's subject. The caller can alter the URL, whereas the verified identity must be established by the security layer. If the API supports acting on behalf of others, that is a separate permission that must be checked and audited.
 
-## 8. Subject trong OpenID Connect và quyền riêng tư
+## 8. Subject in OpenID Connect and Privacy
 
-Đối với ID token của OpenID Connect, `sub` là bắt buộc và định danh người dùng trong phạm vi issuer; nó không được cấp lại cho một người dùng khác. OIDC định nghĩa subject kiểu public và pairwise. Với pairwise, định danh được tính theo sector, nên cùng người dùng có thể có subject khác nhau giữa các sector; các client cùng sector có thể nhận cùng định danh tương ứng. [OpenID Connect Core, mục 2 và 8](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes)
+For OpenID Connect ID tokens, `sub` is required and identifies the user within the issuer's scope; it must not be reassigned to another user. OIDC defines public and pairwise subject types. With pairwise, identifiers are computed per sector, so the same user can have different subjects across sectors; clients sharing a sector may receive the same corresponding identifier. [OpenID Connect Core, Sections 2 and 8](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes)
 
-Ví dụ, cùng một người dùng đăng nhập ứng dụng học tập và ứng dụng bán hàng có thể xuất hiện với hai subject pairwise khác nhau. Thiết kế này hạn chế khả năng các bên tự liên kết hoạt động chỉ bằng một ID chung.
+For example, the same user signing into a learning app and a retail app may appear with two different pairwise subjects. This design limits the ability of parties to correlate activity solely via a shared ID.
 
-Vì thế, không nên cho rằng mọi ứng dụng trong tổ chức đều có thể ghép tài khoản chỉ bằng cách so sánh `sub`. Cũng không được tự động ghép các subject khác nhau chỉ vì chúng có cùng email. Việc liên kết cần một quy trình xác minh quyền sở hữu tài khoản và thẩm quyền của nguồn dữ liệu.
+Therefore, do not assume every app in an organization can join accounts simply by comparing `sub`. Also do not automatically merge different subjects merely because they share an email. Account linking requires an ownership verification process and authoritative data sources.
 
-Public subject không có nghĩa dữ liệu phải được công khai trên Internet. Pairwise subject cũng không bảo đảm mọi dữ liệu trong token là vô danh: email, số điện thoại, tenant hoặc nhật ký truy cập vẫn có thể giúp nhận diện người dùng.
+Public subjects do not mean data should be made public on the Internet. Pairwise subjects also do not guarantee all data in the token is anonymous: email, phone number, tenant, or access logs can still help identify the user.
 
-Không suy đoán subject trong access token luôn bằng subject trong ID token. Các loại token có bên nhận và profile khác nhau; chỉ dựa vào quan hệ được bên phát hành bảo đảm và được hợp đồng tích hợp mô tả.
+Do not assume the subject in an access token always equals the subject in an ID token. Token types have different recipients and profiles; rely only on relationships guaranteed by the issuer and documented in the integration contract.
 
-## 9. Subject trong vòng đời danh tính
+## 9. Subject in the Identity Lifecycle
 
-Khi người dùng đổi tên hoặc email, liên kết tài khoản không nên tự mất chỉ vì ứng dụng đã chọn thông tin hiển thị làm khóa chính. Một định danh chủ thể ổn định giúp tách thông tin hồ sơ có thể đổi khỏi quan hệ danh tính mà ứng dụng đang quản lý.
+When a user changes their name or email, account links should not break merely because the application chose mutable profile info as a primary key. A stable subject identifier decouples changeable profile details from the identity relationship managed by the application.
 
-Tuy nhiên, subject ổn định không có nghĩa tài khoản luôn được phép truy cập. Nếu principal nội bộ bị vô hiệu hóa, quy trình cấp quyền và kiểm tra request phải thực hiện chính sách tương ứng. Chỉ thấy `(issuer, subject)` từng tồn tại trong cơ sở dữ liệu không đủ để khôi phục mọi quyền cũ.
+However, a stable subject does not mean the account is always allowed access. If the internal principal is disabled, provisioning and request validation must enforce the corresponding policy. Simply seeing that `(issuer, subject)` previously existed in the database is not enough to restore old permissions.
 
-Khi chuyển IdP hoặc thay đổi issuer, cần kế hoạch ánh xạ có chứng cứ. Cùng chuỗi subject dưới issuer mới không tự động là cùng tài khoản. Ngược lại, nếu cơ chế pairwise hoặc cấu hình sector thay đổi làm subject khác đi, cũng không nên tự tạo tài khoản trùng mà bỏ qua quy trình migration đã thiết kế.
+When migrating IdPs or changing issuers, a mapping plan backed by evidence is required. The same subject string under a new issuer is not automatically the same account. Conversely, if pairwise logic or sector configuration changes so subjects differ, do not blindly create duplicate accounts while bypassing the designed migration process.
 
-Liên kết một danh tính ngoài mới vào tài khoản có đặc quyền là thao tác nhạy cảm. Cần xác minh người yêu cầu có quyền thực hiện liên kết và giữ được dấu vết ai đã tạo, thay đổi hoặc gỡ ánh xạ.
+Linking a new external identity to a privileged account is a sensitive operation. Verify that the requester is authorized to perform the link and retain an audit trail of who created, modified, or removed the mapping.
 
-## 10. Audit và các tình huống kiểm thử
+## 10. Audit and Test Scenarios
 
-Nhật ký kiểm toán nên phân biệt principal nội bộ, issuer, subject, client và actor khi có. Điều này giúp trả lời “quyền của ai được sử dụng” và “bên nào thực hiện hành động” mà không ghi toàn bộ token.
+Audit logs should distinguish internal principal, issuer, subject, client, and actor when present. This helps answer "whose permissions were used" and "who performed the action" without logging entire tokens.
 
-Subject có thể là dữ liệu nhận diện gián tiếp. Chỉ ghi những trường cần thiết, giới hạn người đọc log và thời gian lưu; không coi một chuỗi khó đọc là dữ liệu không nhạy cảm. Với token chưa xác minh được, không ghi nhận subject do nó tự khai là danh tính đã đăng nhập thành công.
+Subjects can be indirect identifying data. Log only necessary fields, restrict log access and retention; do not treat an opaque-looking string as non-sensitive data. For unverified tokens, do not record the self-declared subject as a successfully authenticated identity.
 
-Các tình huống sau giúp kiểm chứng thiết kế:
+The following scenarios help verify the design:
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Expected outcome |
 | --- | --- |
-| Hai issuer tin cậy có cùng chuỗi `sub` | Ánh xạ thành hai danh tính ngoài độc lập |
-| JWT chứa subject đã biết nhưng chữ ký sai | Không thiết lập principal từ subject đó |
-| Token dành cho audience khác | Không dùng subject để bỏ qua kiểm tra bên nhận |
-| Thiếu hoặc sai kiểu `sub` khi profile yêu cầu | Từ chối, không fallback âm thầm sang email |
-| Subject chỉ khác chữ hoa hoặc số 0 đầu | So sánh theo hợp đồng, không tự chuẩn hóa gây nhập nhằng |
-| Workload có token hợp lệ | Áp dụng đúng chính sách cho danh tính máy |
-| Subject thuộc người dùng khác chủ hóa đơn | Kiểm tra quyền đối tượng trước khi trả dữ liệu |
-| Hai subject pairwise có cùng email | Không tự động gộp tài khoản |
-| Token có actor được ủy quyền | Phân biệt actor với subject trong quyền và audit |
-| Principal đã bị vô hiệu hóa | Thực thi chính sách trạng thái và thu hồi quyền đã thiết kế |
+| Two trusted issuers have the same `sub` string | Map to two independent external identities |
+| JWT contains a known subject but invalid signature | Do not establish a principal from that subject |
+| Token intended for a different audience | Do not use subject to bypass recipient validation |
+| Missing or wrong-typed `sub` when required by profile | Reject; do not silently fall back to email |
+| Subjects differing only by case or leading zeros | Compare per contract; do not normalize into ambiguity |
+| Workload presents a valid token | Apply the appropriate machine-identity policy |
+| Subject belongs to a different user than invoice owner | Check object-level permissions before returning data |
+| Two pairwise subjects share the same email | Do not automatically merge accounts |
+| Token has a delegated actor | Distinguish actor from subject in authorization and audit |
+| Principal has been disabled | Enforce designed status and revocation policies |
 
-Hiểu đúng token subject giúp nối dữ liệu trong token với mô hình danh tính của ứng dụng. Khóa định danh cần đúng phạm vi issuer, principal cần được ánh xạ từ bằng chứng đã xác minh, còn quyết định truy cập phải kết hợp trạng thái, quyền và tài nguyên cụ thể.
+Understanding token subject connects token data to the application's identity model. Identifier keys must be scoped by issuer, principals must be mapped from verified evidence, and access decisions must combine status, permissions, and the specific resource.

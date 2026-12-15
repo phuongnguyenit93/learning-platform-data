@@ -1,77 +1,77 @@
-# Phối hợp kiểm tra trạng thái tập trung với JWT tự chứa
+# Coordinating Centralized State Checks With Self-Contained JWTs
 
 > **Module:** SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)  
-> **Chương:** Vòng đời token  
-> **Phạm vi:** Kết hợp xác minh JWT tại chỗ với trạng thái thu hồi/phiên tập trung ở mức giao thức và kiến trúc hệ thống; không phụ thuộc Java, Spring hay framework cụ thể.
+> **Chapter:** Token Lifecycle  
+> **Scope:** Combining local JWT verification with centralized revocation/session state at the protocol and system-architecture level; independent of Java, Spring, or any specific framework.
 
-JWT thường được gọi là token tự chứa vì resource server có thể đọc claims và xác minh chữ ký bằng khóa công khai mà không cần hỏi authorization server trong mỗi request. Cách này giảm phụ thuộc mạng và giúp nhiều API xác minh độc lập. Tuy nhiên, token đã ký vẫn có thể cần bị vô hiệu hóa trước thời điểm **exp**: người dùng đăng xuất, tài khoản bị khóa, refresh token bị tái sử dụng, quyền bị thu hồi hoặc khóa ký bị xâm phạm.
+JWTs are often called self-contained tokens because resource servers can read claims and verify signatures with a public key without calling the authorization server on every request. This lowers network dependency and lets multiple APIs verify independently. However, a signed token may still need to be invalidated before **exp**: a user logs out, an account is locked, a refresh token is reused, permissions are revoked, or a signing key is compromised.
 
-Nếu mọi API chỉ kiểm tra chữ ký và thời hạn, token bị thu hồi có thể tiếp tục được chấp nhận đến khi hết hạn. Nếu mọi request đều gọi một dịch vụ trạng thái tập trung, hệ thống lại phụ thuộc vào độ sẵn sàng, độ trễ và tính nhất quán của dịch vụ đó.
+If every API checks only signatures and lifetimes, revoked tokens stay accepted until expiration. Conversely, if every request calls a centralized state service, the system becomes tightly coupled to that service's availability, latency, and consistency.
 
-Giải pháp thường dùng là **mô hình lai (hybrid)**: resource server tự xác minh chữ ký, issuer, audience, token type, thời hạn và quyền cơ bản; sau đó kiểm tra thêm trạng thái tập trung ở mức cần thiết theo rủi ro. Trạng thái tập trung có thể đại diện cho token cụ thể, session, grant, tài khoản hoặc phiên bản quyền. Hợp đồng cần xác định rõ dữ liệu nào là nguồn quyết định, độ trễ thu hồi tối đa, cache và cách xử lý khi dịch vụ trạng thái không khả dụng.
+The common solution is a **hybrid model**: resource servers locally verify signatures, issuer, audience, token type, lifetimes, and baseline permissions, then query centralized state to the degree required by risk. Centralized state can represent an individual token, session, grant, account, or permission version. The contract must clearly define the authoritative source of truth, maximum revocation latency, caching, and behavior when the state service is unavailable.
 
-## 1. JWT tự chứa và giới hạn của xác minh offline
+## 1. Self-Contained JWTs and the Limits of Offline Verification
 
-### 1.1. Xác minh offline có thể kiểm tra điều gì?
+### 1.1. What Can Offline Verification Check?
 
-Với một JWS JWT, resource server có thể thực hiện tại chỗ:
+For a JWS JWT, a resource server can locally verify:
 
-- Kiểm tra cấu trúc và giới hạn đầu vào.
-- Chọn khóa từ nguồn tin cậy đã gắn với issuer.
-- Xác minh chữ ký bằng thuật toán nằm trong allowlist.
-- Kiểm tra **iss**, **aud**, token type/profile và claims bắt buộc.
-- Kiểm tra **exp**, **nbf**, **iat**, lifetime và các giới hạn thời gian.
-- Đánh giá scope/permission có trong token theo policy đã cấu hình.
+- Token structure and input size limits.
+- Key selection from a trusted source bound to the issuer.
+- Signature verification using an allowlisted algorithm.
+- **iss**, **aud**, token type/profile, and mandatory claims.
+- **exp**, **nbf**, **iat**, lifetime, and timing bounds.
+- Scopes/permissions embedded in the token against configured policy.
 
-Các bước này không cần truy vấn trạng thái của từng token nếu hệ thống chỉ dựa vào dữ liệu đã ký và cấu hình cục bộ.
+These checks require no per-token state lookups when relying strictly on signed claims and local configuration.
 
-### 1.2. Điều gì không thể biết chỉ từ chữ ký?
+### 1.2. What Cannot Be Known From Signatures Alone?
 
-Chữ ký hợp lệ chứng minh dữ liệu được ký bằng khóa tương ứng và chưa bị thay đổi kể từ lúc ký, theo giả định khóa còn an toàn. Nó không cho biết:
+A valid signature proves the payload was signed with the matching key and unmodified since signing, assuming the key remains uncompromised. It does not tell you whether:
 
-- Người dùng vừa đăng xuất hay session đã bị quản trị viên thu hồi.
-- Refresh token hoặc grant đã bị thu hồi sau khi access token được phát hành.
-- Tài khoản vừa bị khóa hoặc bị đánh dấu rủi ro.
-- Quyền truy cập vừa bị thay đổi.
-- Token một lần đã được sử dụng ở request khác.
-- Một giao dịch đã bị hủy hoặc đã hoàn tất.
-- Một token cụ thể đã bị đưa vào denylist.
+- The user just logged out or an admin revoked the session.
+- The refresh token or grant was revoked after the access token was issued.
+- The account was just locked or flagged for risk.
+- Access permissions just changed.
+- A one-time token was already spent in another request.
+- A transaction was canceled or already finalized.
+- A specific token was added to a denylist.
 
-Các sự kiện trên xảy ra **sau thời điểm phát hành** và không thể sửa payload đã ký. Nếu cần phản ứng trước khi **exp**, resource server phải nhận thông tin trạng thái mới từ một nguồn có thẩm quyền.
+These events happen **after issuance** and cannot mutate the signed payload. To react before **exp**, the resource server must receive updated state from an authoritative source.
 
-### 1.3. Tự chứa không đồng nghĩa hoàn toàn stateless
+### 1.3. Self-Contained Does Not Mean Purely Stateless
 
-Một hệ thống vẫn có thể dùng JWT tự chứa nhưng tra cứu thêm:
+A system can still use self-contained JWTs while additionally looking up:
 
-- Denylist theo **jti**.
-- Trạng thái session hoặc grant.
-- Trạng thái tài khoản.
-- Phiên bản quyền hoặc phiên bản thông tin xác thực.
-- Kết quả introspection.
+- A **jti**-based denylist.
+- Session or grant status.
+- Account status.
+- Permission or credential versions.
+- Introspection results.
 
-JWT vẫn tự chứa các claims cần để xác minh và định tuyến; trạng thái tập trung bổ sung thông tin thay đổi theo thời gian. Khi có tra cứu này, hệ thống không còn stateless tuyệt đối ở bước authorization, nhưng có thể đạt được khả năng thu hồi nhanh hơn.
+The JWT remains self-contained for routing and identity/claim verification; centralized state supplies time-varying status. Once these lookups exist, authorization is no longer purely stateless, but achieves faster revocation.
 
-## 2. Những loại trạng thái có thể kiểm tra tập trung
+## 2. Types of State That Can Be Checked Centrally
 
-Không nên lưu mọi thứ vào một bảng denylist duy nhất. Trước tiên cần xác định đối tượng nào có thể bị vô hiệu hóa và phạm vi ảnh hưởng mong muốn.
+Avoid dumping everything into one generic denylist table. First identify which entity is being invalidated and the intended blast radius.
 
-| Đối tượng trạng thái | Khóa tra cứu thường dùng | Phạm vi thu hồi | Ví dụ |
+| State Entity | Common Lookup Key | Revocation Scope | Example |
 |---|---|---|---|
-| Token cụ thể | **iss + jti** hoặc token identifier đã chuẩn hóa | Một token | Một access token bị lộ |
-| Session | **sid** hoặc session ID phía server | Mọi token gắn với session | Người dùng đăng xuất một thiết bị |
-| Grant/authorization | Grant ID hoặc refresh-token family ID | Các token phát sinh từ một lần cấp quyền | Người dùng thu hồi quyền của ứng dụng |
-| Tài khoản/subject | **iss + sub** hoặc principal ID nội bộ | Nhiều session/token của một tài khoản | Tài khoản bị khóa |
-| Phiên bản thông tin xác thực | Subject ID + credential/authentication version | Token được phát hành trước phiên bản hiện tại | Đổi mật khẩu hoặc thu hồi mọi phiên |
-| Phiên bản quyền | Subject/client/tenant + policy version | Token có quyền cũ | Role hoặc tenant membership thay đổi |
-| Giao dịch/nghiệp vụ | Transaction ID hoặc request ID | Một hành động nghiệp vụ | Reset password hoặc phê duyệt giao dịch đã dùng |
+| Specific token | **iss + jti** or normalized token identifier | Single token | One leaked access token |
+| Session | **sid** or server-side session ID | All tokens tied to that session | User logs out one device |
+| Grant/authorization | Grant ID or refresh-token family ID | Tokens derived from one authorization grant | User revokes an app's access |
+| Account/subject | **iss + sub** or internal principal ID | Multiple sessions/tokens of one account | Account locked |
+| Credential version | Subject ID + credential/authentication version | Tokens issued prior to current version | Password change or global logout |
+| Permission version | Subject/client/tenant + policy version | Tokens carrying stale permissions | Role or tenant membership change |
+| Transaction/workflow | Transaction ID or request ID | Single business action | Spent password-reset or approval token |
 
-Các trường **sid**, grant ID, credential version hoặc authorization version thường là claim riêng hoặc dữ liệu liên kết phía server; không phải mọi JWT đều có sẵn. Hợp đồng phải định nghĩa tên, kiểu, issuer, tính bắt buộc và cách kiểm tra nếu sử dụng.
+Fields like **sid**, grant ID, credential version, or authorization version are typically private claims or server-linked attributes; not every JWT includes them. Contracts must define names, types, issuers, requirements, and validation rules when used.
 
-### 2.1. Thu hồi token cụ thể bằng jti
+### 2.1. Specific Token Revocation via `jti`
 
-Claim **jti** là JWT ID. Nếu issuer phát hành **jti** duy nhất trong phạm vi issuer và verifier kiểm tra trạng thái theo cặp **iss + jti**, hệ thống có thể chặn một token mà không thu hồi các token khác của cùng user.
+The **jti** claim is the JWT ID. If the issuer mints unique **jti** values per issuer and verifiers check status by **iss + jti**, the system can block a single token without disrupting the user's other tokens.
 
-Ví dụ trạng thái:
+Example state record:
 
 ~~~json
 {
@@ -84,41 +84,41 @@ Ví dụ trạng thái:
 }
 ~~~
 
-Đây là record trạng thái minh họa, không phải JWT claim hay schema RFC. Không lưu raw bearer token nếu chỉ cần một định danh đã xác minh để tra cứu.
+This is an illustrative state record, not a JWT claim or RFC schema. Never store raw bearer tokens when only a verified identifier is needed for lookup.
 
-Nếu token không có **jti**, hoặc issuer không bảo đảm tính duy nhất, không thể dựa vào một chuỗi ngẫu nhiên không có hợp đồng để thu hồi chính xác. Có thể cần bổ sung jti trong profile hoặc thu hồi theo session/grant.
+If a token lacks **jti**, or the issuer fails to guarantee uniqueness, you cannot rely on an uncontracted random string for precise revocation. Add `jti` to the profile or revoke by session/grant instead.
 
-### 2.2. Thu hồi theo session
+### 2.2. Session-Based Revocation
 
-Một access token có thể chứa claim **sid** hoặc session reference riêng. Verifier tra cứu trạng thái session để xác định session còn hoạt động không.
+An access token can include a **sid** claim or custom session reference. Verifiers query session status to confirm the session remains active.
 
-Phù hợp khi:
+Appropriate when:
 
-- Người dùng đăng xuất một thiết bị.
-- Quản trị viên chấm dứt một phiên cụ thể.
-- Có dấu hiệu session bị chiếm đoạt.
-- Muốn thu hồi tất cả access token được cấp trong cùng session.
+- A user logs out one device.
+- An admin terminates a specific session.
+- Session hijacking is suspected.
+- All access tokens issued under one session must be revoked together.
 
-Nếu người dùng có nhiều thiết bị, thu hồi theo session giúp không cần đăng xuất tất cả thiết bị. Ngược lại, logout toàn bộ tài khoản có thể thu hồi mọi session hoặc tăng credential version theo policy.
+When a user has multiple devices, session-based revocation avoids logging out all devices unnecessarily. Conversely, global account logout can revoke all sessions or bump credential version per policy.
 
-### 2.3. Thu hồi theo grant hoặc refresh-token family
+### 2.3. Grant or Refresh-Token Family Revocation
 
-Refresh token đại diện cho quyền tiếp tục xin access token. Khi grant bị thu hồi hoặc phát hiện refresh-token reuse, authorization server cần chặn việc phát hành token mới từ grant/family đó.
+A refresh token represents authority to keep requesting access tokens. When a grant is revoked or refresh-token reuse is detected, the authorization server must stop issuing new tokens for that grant/family.
 
-Tuy nhiên, access token đã phát hành trước đó có thể vẫn hợp lệ nếu resource server chỉ xác minh offline. Muốn chặn ngay, cần:
+However, previously issued access tokens may remain valid if resource servers only verify offline. To block them immediately, you must:
 
-- Liên kết access token với grant/session ID và kiểm tra trạng thái; hoặc
-- Thu hồi từng access token đã phát hành; hoặc
-- Dùng introspection/central status có thẩm quyền; hoặc
-- Giữ access token có lifetime đủ ngắn để giới hạn cửa sổ rủi ro.
+- Tie access tokens to grant/session IDs and check status; or
+- Individually revoke issued access tokens; or
+- Use authoritative introspection/central status; or
+- Keep access token lifetimes short enough to bound the risk window.
 
-Không giả định thu hồi refresh token tự động làm mọi access token đã cấp mất hiệu lực.
+Never assume revoking a refresh token automatically invalidates all previously issued access tokens.
 
-### 2.4. Thu hồi theo subject, tài khoản hoặc phiên bản
+### 2.4. Subject, Account, or Version-Based Revocation
 
-Nếu cần vô hiệu hóa hàng loạt token của một người dùng, hệ thống có thể duy trì credential version hoặc token version ở phía server. Token mang phiên bản tại thời điểm phát hành; verifier so sánh với phiên bản hiện tại.
+To invalidate a user's tokens en masse, maintain a credential version or token version on the server. Tokens carry the version active at issuance; verifiers compare it against the current version.
 
-Ví dụ claim riêng:
+Example custom claim:
 
 ~~~json
 {
@@ -129,124 +129,124 @@ Ví dụ claim riêng:
 }
 ~~~
 
-Nếu phiên bản hiện tại của user-42 tăng lên 13, token mang phiên bản 12 bị từ chối. Đây là mô hình ứng dụng, không phải registered claim chuẩn. Cần định nghĩa rõ thời điểm tăng version, phạm vi ảnh hưởng, cache và cách xử lý khi không tìm thấy trạng thái.
+If user-42's current version increments to 13, tokens carrying version 12 are rejected. This is an application pattern, not a standard registered claim. Clearly define when versions increment, blast radius, caching, and missing-state handling.
 
-## 3. Các mô hình kết hợp JWT với trạng thái tập trung
+## 3. Patterns for Combining JWTs With Centralized State
 
-### 3.1. Xác minh hoàn toàn offline
+### 3.1. Fully Offline Verification
 
-Resource server xác minh chữ ký và claims từ token, không tra cứu trạng thái từng request.
+Resource servers verify signatures and claims directly from the token without per-request state lookups.
 
-Ưu điểm:
+Benefits:
 
-- Độ trễ thấp và ít phụ thuộc mạng.
-- Resource server có thể hoạt động khi authorization server tạm thời không truy cập được.
-- Dễ mở rộng số lượng verifier.
+- Low latency and minimal network dependency.
+- Resource servers keep operating when the authorization server is temporarily unreachable.
+- Easy horizontal scaling of verifiers.
 
-Giới hạn:
+Limitations:
 
-- Token bị thu hồi có thể tiếp tục được chấp nhận đến **exp**.
-- Thay đổi trạng thái tài khoản/quyền không tự lan tới token đã phát hành.
-- Muốn giảm cửa sổ rủi ro phải dùng lifetime ngắn hoặc cơ chế chặn bổ sung.
+- Revoked tokens may continue to be accepted until **exp**.
+- Account/permission updates do not propagate to already issued tokens.
+- Shrinking the exposure window requires short lifetimes or supplemental blocking mechanisms.
 
-Phù hợp với token ngắn hạn, rủi ro thấp hơn hoặc hệ thống chấp nhận một khoảng trễ thu hồi đã được xác định.
+Suited for short-lived tokens, lower-risk endpoints, or systems accepting a defined revocation delay.
 
-### 3.2. Introspection mỗi request
+### 3.2. Per-Request Introspection
 
-Resource server gọi authorization server hoặc dịch vụ introspection để hỏi token còn active không. RFC 7662 định nghĩa OAuth 2.0 Token Introspection; phản hồi có trường **active** và có thể chứa thêm metadata tùy authorization server.
+Resource servers call the authorization server or an introspection service to check whether a token is still active. RFC 7662 defines OAuth 2.0 Token Introspection; responses include an **active** boolean and optional metadata depending on the authorization server.
 
-Ưu điểm:
+Benefits:
 
-- Authorization server có thể áp dụng trạng thái mới trước khi token hết hạn.
-- Resource server không cần tự duy trì toàn bộ trạng thái grant/session.
-- Một nguồn quyết định tập trung giúp đồng nhất policy giữa nhiều API.
+- Authorization server enforces updated state before token expiration.
+- Resource servers do not need to maintain full grant/session state locally.
+- One centralized decision point ensures consistent policy across multiple APIs.
 
-Giới hạn:
+Limitations:
 
-- Mỗi request thêm một lượt gọi mạng và độ trễ.
-- Introspection service trở thành dependency quan trọng.
-- Cần xác thực resource server, bảo vệ endpoint, kiểm soát tải và xử lý lỗi.
-- Nếu dịch vụ introspection bị gián đoạn, hành vi fail-open/fail-closed ảnh hưởng trực tiếp availability.
+- Adds a network round-trip and latency per request.
+- Makes the introspection service a critical dependency.
+- Requires authenticating resource servers, protecting the endpoint, controlling load, and handling errors.
+- During introspection outages, fail-open/fail-closed behavior directly impacts availability.
 
-Không phải mọi JWT đều bắt buộc phải introspect. Đây là lựa chọn kiến trúc theo mức độ cần thu hồi và khả năng vận hành.
+Not every JWT requires introspection. It is an architectural choice balancing revocation immediacy against operational overhead.
 
-### 3.3. JWT offline + denylist theo jti
+### 3.3. Offline JWT + `jti` Denylist
 
-Verifier xác minh chữ ký/claims tại chỗ, sau đó tra cứu xem **iss + jti** có nằm trong danh sách thu hồi không.
+Verifiers validate signatures/claims locally, then check whether **iss + jti** appears on a revocation list.
 
-Ưu điểm:
+Benefits:
 
-- Chỉ lưu các token bị thu hồi thay vì trạng thái mọi token.
-- Có thể chặn token cụ thể.
-- Có thể dùng cache cục bộ và sự kiện invalidation.
+- Stores only revoked tokens rather than state for every active token.
+- Can block individual tokens precisely.
+- Supports local caches and invalidation events.
 
-Giới hạn:
+Limitations:
 
-- Cần jti duy nhất và định nghĩa namespace.
-- Denylist phải được phân phối nhanh tới mọi verifier.
-- Mỗi request có thể cần tra cứu hoặc cache.
-- Nếu attacker tạo token giả bằng signing key bị lộ, denylist các jti đã biết không bao phủ token giả mới; phải chặn key identity hoặc issuer theo incident policy.
+- Requires unique `jti` values and explicit namespacing.
+- Denylist updates must propagate rapidly to all verifiers.
+- Every request may incur a lookup or cache hit.
+- If an attacker forges tokens using a leaked signing key, a denylist of known `jti` values will not catch newly minted forged tokens; key identities or issuers must be blocked per incident policy.
 
-### 3.4. JWT offline + session/grant/version lookup
+### 3.4. Offline JWT + Session/Grant/Version Lookup
 
-Verifier kiểm tra chữ ký rồi tra cứu session, grant, trạng thái subject hoặc version. Mô hình này phù hợp khi một thay đổi cần ảnh hưởng đến nhiều token cùng lúc.
+Verifiers validate signatures then query session, grant, subject status, or version state. This fits cases where a single change invalidates many tokens simultaneously.
 
-Ví dụ:
+Examples:
 
-- Logout một thiết bị: đánh dấu session ID đã revoked.
-- Khóa tài khoản: đánh dấu subject inactive hoặc tăng credential version.
-- Thu hồi quyền của client: đánh dấu grant revoked.
-- Thay đổi quyền tenant: tăng authorization version cho tenant/principal.
+- Single-device logout: mark session ID revoked.
+- Account lock: mark subject inactive or increment credential version.
+- Client de-authorization: mark grant revoked.
+- Tenant privilege change: increment authorization version for the tenant/principal.
 
-Nhược điểm là trạng thái tra cứu có thể trở thành điểm nóng; cần cache, partitioning, event propagation và chính sách nhất quán.
+The downside is that status lookups can become hot spots requiring caching, partitioning, event propagation, and consistency policies.
 
-### 3.5. Mô hình lai theo mức rủi ro
+### 3.5. Risk-Tiered Hybrid Model
 
-Không nhất thiết mọi endpoint đều tra cứu cùng một loại trạng thái:
+Not every endpoint needs identical state lookups:
 
-| Nhóm request | Xác minh cơ bản | Trạng thái bổ sung |
+| Request Group | Baseline Verification | Supplemental State |
 |---|---|---|
-| Đọc dữ liệu thông thường | Chữ ký, issuer, audience, exp, scope | Có thể dùng cache trạng thái ngắn hoặc offline nếu risk policy cho phép |
-| Thay đổi dữ liệu quan trọng | Xác minh JWT đầy đủ | Session/grant/revocation check mới |
-| Thanh toán hoặc hành động nhạy cảm | Xác minh JWT và quyền tài nguyên | Trạng thái trực tuyến, transaction state và step-up khi cần |
-| Token reset/verification một lần | Xác minh profile, thời hạn | Tra cứu trạng thái đã dùng/chưa dùng bắt buộc |
-| Token sau sự cố khóa hoặc account compromise | Xác minh JWT | Denylist/key block/subject status có ưu tiên cao |
+| Routine data reads | Signature, issuer, audience, `exp`, scope | Short status cache or offline allowed if risk policy permits |
+| Critical data mutations | Full JWT verification | Fresh session/grant/revocation check |
+| Payments or sensitive actions | JWT and resource authorization | Live status, transaction state, and step-up if required |
+| One-time reset/verification tokens | Profile and lifetime checks | Mandatory consumed/unconsumed atomic state check |
+| Post-lockout or account-compromise tokens | JWT verification | High-priority denylist/key block/subject status |
 
-Phân loại phải được ghi trong contract và áp dụng nhất quán. Không bỏ qua kiểm tra chữ ký/issuer/audience ở endpoint “ít rủi ro”.
+Classifications must be documented in the contract and applied consistently. Never skip signature/issuer/audience checks on "low-risk" endpoints.
 
-## 4. Pipeline xác minh kết hợp
+## 4. Hybrid Verification Pipeline
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ~~~mermaid
 flowchart TD
-    A[Request mang JWT] --> B[Chọn contract theo endpoint]
-    B --> C[Parse giới hạn và xác minh chữ ký]
-    C --> D{Chữ ký, issuer, audience, type và time hợp lệ?}
-    D -->|Không| X[Từ chối]
-    D -->|Có| E[Đọc jti, sid, grant hoặc version đã xác minh]
-    E --> F{Contract yêu cầu central status?}
-    F -->|Không| J[Kiểm tra scope và quyền tài nguyên]
-    F -->|Có| G[Tra cứu introspection hoặc status store]
-    G --> H{Active và chưa bị thu hồi?}
-    H -->|Không| X
-    H -->|Có| J
-    J --> K{Được phép?}
-    K -->|Không| X
-    K -->|Có| L[Chấp nhận request]
+    A[Request with JWT] --> B[Select contract for endpoint]
+    B --> C[Bounded parse and signature verification]
+    C --> D{Signature, issuer, audience, type, and time valid?}
+    D -->|No| X[Reject]
+    D -->|Yes| E[Read verified jti, sid, grant, or version]
+    E --> F{Contract requires central status?}
+    F -->|No| J[Check scope and resource permissions]
+    F -->|Yes| G[Query introspection or status store]
+    G --> H{Active and unrevoked?}
+    H -->|No| X
+    H -->|Yes| J
+    J --> K{Authorized?}
+    K -->|No| X
+    K -->|Yes| L[Accept request]
 ~~~
 
-Thứ tự chính xác có thể tối ưu theo chi phí, nhưng không được dùng claims chưa xác minh để cấp quyền hoặc truy cập status store tùy ý. Chỉ sau khi xác minh mật mã và xác định contract tin cậy mới sử dụng issuer, jti, sid hoặc grant ID từ token làm khóa tra cứu.
+Exact step ordering may be optimized for cost, but unverified claims must never authorize access or drive arbitrary status-store lookups. Only after cryptographic verification and trusted contract selection may `issuer`, `jti`, `sid`, or `grant_id` serve as lookup keys.
 
 ### 4.1. Pseudocode
 
 ~~~text
 authorizeRequest(endpoint, jwt, request):
     contract = trustedContracts.forEndpoint(endpoint)
-    reject nếu contract không tồn tại
+    reject if contract does not exist
 
     claims = verifyJwtCompletely(jwt, contract)
-    reject nếu chữ ký, iss, aud, type, claims hoặc time không hợp lệ
+    reject if signature, iss, aud, type, claims, or time are invalid
 
     if contract.statusPolicy.requiresCentralCheck:
         status = statusService.lookup(
@@ -256,39 +256,39 @@ authorizeRequest(endpoint, jwt, request):
             grantId = verified claims.grant_id,
             subject = verified claims.sub
         )
-        reject nếu trạng thái không active theo policy
+        reject if status is not active per policy
 
-    reject nếu scope hoặc quyền tài nguyên không đủ
+    reject if scope or resource permissions are insufficient
     ACCEPT
 ~~~
 
-Các trường **sid** và **grant_id** chỉ được truyền nếu contract định nghĩa chúng. Không cần gửi mọi định danh trong mọi lần tra cứu; chỉ gửi khóa trạng thái cần thiết, giảm dữ liệu cá nhân và tải.
+Fields **sid** and **grant_id** are passed only if defined by the contract. Avoid sending unneeded identifiers on every lookup; pass only necessary keys to minimize personal data exposure and load.
 
-## 5. Thiết kế status store và trạng thái token
+## 5. Status Store and Token State Design
 
-### 5.1. Mô hình dữ liệu tối thiểu
+### 5.1. Minimal Data Model
 
-Một record trạng thái có thể gồm:
+A status record might contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| issuer_id | Định danh issuer đã được chuẩn hóa theo trust configuration |
-| token_id / jti | JWT ID nếu thu hồi theo token |
-| session_id | Session liên quan nếu có |
-| grant_id | Grant hoặc refresh-token family nếu có |
-| subject_id | Principal liên quan, theo namespace issuer |
-| status | active, revoked, expired hoặc consumed theo mô hình |
-| reason | Mã lý do nội bộ |
-| created_at | Thời điểm tạo record |
-| revoked_at | Thời điểm thu hồi |
-| expires_at | Thời điểm record có thể được dọn |
-| version | Phiên bản record hoặc trạng thái |
+| `issuer_id` | Normalized issuer identifier per trust configuration |
+| `token_id` / `jti` | JWT ID when revoking per token |
+| `session_id` | Associated session if applicable |
+| `grant_id` | Grant or refresh-token family if applicable |
+| `subject_id` | Associated principal, namespaced by issuer |
+| `status` | `active`, `revoked`, `expired`, or `consumed` per model |
+| `reason` | Internal reason code |
+| `created_at` | Record creation time |
+| `revoked_at` | Revocation timestamp |
+| `expires_at` | Timestamp when record may be purged |
+| `version` | Record or state version |
 
-Không nhất thiết một bảng phải có tất cả trường. Tách token status, session, grant và subject status theo access pattern có thể hiệu quả hơn. Không lưu nguyên JWT hoặc secret nếu chỉ cần định danh và metadata tối thiểu.
+One table does not need every field. Separating token status, session, grant, and subject tables by access pattern can be more efficient. Never store raw JWTs or secrets when minimal identifiers and metadata suffice.
 
-### 5.2. Trạng thái và chuyển trạng thái
+### 5.2. States and State Transitions
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~mermaid
 stateDiagram-v2
@@ -301,47 +301,47 @@ stateDiagram-v2
     Expired --> [*]
 ~~~
 
-Không phải mọi token đều cần lưu trạng thái **active**. Với denylist, hệ thống chỉ lưu trạng thái revoked/consumed; nếu không có record, token có thể tiếp tục theo các kiểm tra còn lại. Với allowlist/session store, token/session phải có record active mới được chấp nhận. Hai mô hình có hành vi khác nhau khi dữ liệu bị thiếu hoặc kho trạng thái mất kết nối.
+Not every token needs an explicit **active** record stored. In a denylist model, only revoked/consumed entries are persisted; absent records allow processing to continue if other checks pass. In an allowlist/session-store model, tokens/sessions require an explicit active record to be accepted. The two models behave differently when data is missing or the state store disconnects.
 
-### 5.3. Denylist và allowlist
+### 5.3. Denylist vs. Allowlist
 
-| Mô hình | Cách quyết định | Ưu điểm | Rủi ro/chi phí |
+| Model | Decision Rule | Benefits | Risks / Costs |
 |---|---|---|---|
-| Denylist | Không có record revoked thì tiếp tục nếu các kiểm tra khác đạt | Ít record khi rất ít token bị thu hồi | Mất kết nối có thể không thấy revoke mới; cần đồng bộ deny events |
-| Allowlist | Chỉ token/session có record active mới được chấp nhận | Trạng thái rõ, dễ vô hiệu hóa | Cần ghi trạng thái mọi token/session; phụ thuộc kho dữ liệu |
-| Version check | So phiên bản token với phiên bản hiện tại | Thu hồi hàng loạt hiệu quả | Lookup subject/session; cần quản lý version và cache |
-| Introspection | Authorization server trả trạng thái active | Central policy | Thêm dependency và độ trễ |
+| Denylist | Proceed if no revoked record exists and other checks pass | Few records when revocations are rare | Disconnection may miss recent revokes; needs deny-event sync |
+| Allowlist | Accept only if an active token/session record exists | Explicit state; easy invalidation | Must persist state for every token/session; store dependency |
+| Version check | Compare token version against current version | Efficient bulk revocation | Subject/session lookup; requires version and cache management |
+| Introspection | Authorization server returns active status | Centralized policy | Adds dependency and latency |
 
-Chọn mô hình theo tần suất thu hồi, số lượng token, độ trễ cho phép, yêu cầu hoạt động khi mất kết nối và khả năng lưu trạng thái. Không mặc định denylist luôn nhẹ hơn; với số lượng revoke lớn hoặc yêu cầu fail-closed, allowlist/version có thể hợp lý hơn.
+Pick based on revocation rate, token volume, latency budgets, offline tolerance, and state storage capacity. Never assume a denylist is always lighter; under high revocation volumes or strict fail-closed demands, allowlists or versioning may fit better.
 
-### 5.4. TTL và dọn dữ liệu
+### 5.4. TTL and Data Cleanup
 
-Record denylist theo jti chỉ cần tồn tại đến khi token chắc chắn không còn được chấp nhận. TTL nên dựa trên:
+`jti` denylist records only need to survive until tokens are guaranteed unacceptable. Base TTL on:
 
-- **exp** đã xác minh.
-- Leeway/clock skew được contract cho phép.
-- Độ trễ đồng bộ giữa các verifier.
-- Thời gian cache tối đa.
-- Quy tắc lưu giữ phục vụ điều tra nếu có.
+- Verified **exp**.
+- Contract-allowed leeway / clock skew.
+- Synchronization lag across verifiers.
+- Maximum cache duration.
+- Investigative retention requirements if applicable.
 
-Không xóa record đúng tại exp nếu verifier còn được phép chấp nhận token trong một khoảng leeway sau exp. Ngược lại, không giữ dữ liệu trạng thái vô thời hạn nếu không có mục đích pháp lý/vận hành rõ.
+Never purge records right at `exp` if verifiers still honor post-`exp` leeway. Conversely, avoid retaining state indefinitely without a clear legal or operational purpose.
 
-## 6. Cache và tính nhất quán
+## 6. Caching and Consistency
 
-### 6.1. Vì sao cần cache?
+### 6.1. Why Cache?
 
-Tra cứu trạng thái tập trung trên mọi request có thể tạo tải lớn và tăng độ trễ. Cache cục bộ hoặc distributed cache giúp:
+Querying centralized state on every request can generate high load and latency. Local or distributed caches help:
 
-- Giảm số lượt gọi introspection/status service.
-- Giảm độ trễ ở resource server.
-- Giảm tải cho kho dữ liệu trạng thái.
-- Duy trì khả năng phục vụ trong một số lỗi mạng ngắn theo policy.
+- Reduce introspection/status-service calls.
+- Lower resource-server latency.
+- Reduce load on the state datastore.
+- Maintain availability across brief network blips per policy.
 
-Nhưng cache làm phát sinh một cửa sổ mà verifier có thể chưa nhìn thấy sự kiện thu hồi mới.
+However, caching opens a window where verifiers may not yet see fresh revocation events.
 
-### 6.2. Giới hạn TTL cache hợp lệ
+### 6.2. Bounding Valid Active Cache TTL
 
-Cache kết quả active không được sống lâu hơn giới hạn nhỏ nhất trong các yếu tố liên quan:
+Active-status cache entries must never outlive the tightest relevant constraint:
 
 \[
 TTL_{active} \leq \min(
@@ -351,22 +351,22 @@ revocation\_latency\_budget
 )
 \]
 
-Đây là mô hình thiết kế. Nếu còn session/grant/version check, TTL cũng phải phù hợp với độ mới tối đa được phép của các trạng thái đó. Với token nhạy cảm, có thể không cache active status hoặc dùng TTL rất ngắn.
+This is a design model. If session/grant/version checks also apply, TTL must stay within their maximum allowed staleness. For high-sensitivity tokens, skip active caching altogether or use a very short TTL.
 
-Ví dụ: contract yêu cầu thu hồi có hiệu lực tối đa trong 15 giây. Cache active 60 giây vi phạm mục tiêu dù token còn hạn 10 phút. Cache TTL phải được đặt sao cho tổng thời gian phát hiện, phân phối sự kiện và cache invalidation không vượt ngân sách 15 giây.
+For example, if the contract caps revocation latency at 15 seconds, caching `active` for 60 seconds violates the objective even if the token has 10 minutes left. Set cache TTL so detection, event delivery, and invalidation combined stay inside the 15-second budget.
 
-### 6.3. Cache trạng thái revoked
+### 6.3. Caching Revoked Status
 
-Trạng thái revoked/consumed có thể cache lâu hơn vì trạng thái này thường đơn điệu: token đã bị thu hồi thì không tự trở lại active. Tuy nhiên:
+Revoked/consumed states can safely be cached longer because those transitions are typically monotonic: a revoked token does not revert to active on its own. Still:
 
-- Cần xác định TTL và lưu giữ đến khi token hết hạn + leeway.
-- Không cho một cập nhật cũ ghi đè trạng thái revoked mới.
-- Chống race condition khi nhiều node xử lý đồng thời.
-- Với trạng thái one-time token, thao tác consume phải atomic để chỉ một request thành công.
+- Bound TTL and retain until token expiration plus leeway.
+- Prevent stale updates from overwriting newer revoked state.
+- Guard against race conditions across concurrent nodes.
+- For one-time tokens, ensure consumption is atomic so only one request succeeds.
 
-### 6.4. Invalidation chủ động
+### 6.4. Proactive Invalidation
 
-Thay vì chờ TTL hết hạn, status service có thể phát sự kiện tới các verifier/cache:
+Rather than waiting for TTL expiration, the status service can broadcast events to verifiers/caches:
 
 ~~~mermaid
 flowchart LR
@@ -380,207 +380,207 @@ flowchart LR
     F --> I[Invalidate active cache]
 ~~~
 
-Sự kiện nên chứa định danh tối thiểu như issuer + jti, session ID, grant ID hoặc subject/version. Không gửi raw JWT trong event. Consumer cần xử lý idempotent, retry và duplicate event.
+Events should carry minimal identifiers like `issuer + jti`, session ID, grant ID, or subject/version—never raw JWTs. Consumers must handle idempotency, retries, and duplicate events.
 
-### 6.5. Eventual consistency và ngân sách thu hồi
+### 6.5. Eventual Consistency and Revocation Budgets
 
-Trong hệ thống nhiều region, một event có thể đến trễ hoặc thất lạc tạm thời. Hợp đồng nên định nghĩa:
+Across multi-region deployments, events can arrive late or be temporarily dropped. Contracts should specify:
 
-- Mục tiêu thời gian từ revoke tới khi mọi verifier chặn.
-- Cơ chế retry, dead-letter và replay event.
-- Cách phát hiện consumer lag.
-- Cơ chế reconcile định kỳ giữa cache và nguồn trạng thái.
-- Hành vi khi event stream hoặc status store mất kết nối.
+- Target time from revocation until every verifier blocks the token.
+- Retry, dead-letter, and event-replay mechanisms.
+- Consumer lag detection.
+- Periodic reconciliation between caches and the authoritative store.
+- Behavior when the event stream or status store disconnects.
 
-Nếu yêu cầu “thu hồi tức thời” là bắt buộc, cần định nghĩa chính xác tức thời ở mức nào. Trong hệ thống phân tán, thường phải diễn đạt bằng một ngân sách thời gian và điều kiện kiểm chứng, không chỉ một từ chung chung.
+If "instant revocation" is mandated, define precisely what "instant" means. In distributed systems, express it via a measurable time budget and verification conditions rather than vague wording.
 
-## 7. Introspection và endpoint trạng thái
+## 7. Introspection and Status Endpoints
 
-### 7.1. Introspection theo RFC 7662
+### 7.1. Introspection per RFC 7662
 
-RFC 7662 định nghĩa endpoint để resource server hỏi authorization server về trạng thái token. Phản hồi có trường **active**; các trường khác có thể bao gồm scope, client, subject, audience, issuer và thời gian tùy authorization server.
+RFC 7662 defines an endpoint where resource servers query an authorization server for token status. Responses carry an **active** field and optionally scope, client, subject, audience, issuer, and timestamps depending on the authorization server.
 
-Resource server cần:
+Resource servers must:
 
-- Xác thực với introspection endpoint theo cơ chế đã cấu hình.
-- Gửi token qua kênh bảo mật; không đặt token trong URL.
-- Chỉ gọi endpoint thuộc authorization server tin cậy.
-- Xác minh phản hồi đến từ endpoint đó và diễn giải **active** theo profile.
-- Không tự coi thiếu trường **active** là active.
-- Không log raw token hoặc phản hồi chứa dữ liệu nhạy cảm không cần thiết.
+- Authenticate to the introspection endpoint via the configured mechanism.
+- Transmit tokens over secure channels; never put tokens in URLs.
+- Query only trusted authorization server endpoints.
+- Verify responses originate from that endpoint and interpret **active** per profile.
+- Never treat an omitted **active** field as active.
+- Never log raw tokens or unnecessarily sensitive response fields.
 
-### 7.2. Introspection JWT không thay thế mọi bước
+### 7.2. Introspecting JWTs Does Not Skip Other Steps
 
-Nếu hệ thống dùng JWT access token nhưng gọi introspection, có thể để authorization server là nguồn quyết định trạng thái tập trung. Resource server vẫn phải tuân thủ contract về issuer, audience, loại token và cách tin cậy introspection response. Tùy profile/kiến trúc, resource server có thể xác minh chữ ký cục bộ trước hoặc dựa vào introspection response đã được xác thực; lựa chọn phải được ghi rõ.
+If a system pairs JWT access tokens with introspection, the authorization server can serve as the centralized status authority. Resource servers must still enforce contractual issuer, audience, token type, and trust rules for the introspection response. Depending on architecture/profile, resource servers may validate signatures locally first or rely on authenticated introspection responses; document the choice clearly.
 
-Không trộn hai mô hình một cách mơ hồ, ví dụ vừa coi chữ ký local là đủ vừa bỏ qua trạng thái inactive từ introspection. Nếu introspection trả **active=false**, token phải bị từ chối theo hợp đồng.
+Never blend both models ambiguously—for instance, treating local signature validity as enough while ignoring `active=false` from introspection. If introspection returns **active=false**, the token must be rejected per contract.
 
-### 7.3. Bảo vệ endpoint trạng thái
+### 7.3. Protecting Status Endpoints
 
-Endpoint introspection/status là thành phần nhạy cảm:
+Introspection/status endpoints are sensitive infrastructure:
 
-- Chỉ resource server được ủy quyền mới được gọi.
-- Dùng TLS và cơ chế xác thực client phù hợp.
-- Giới hạn tốc độ, kích thước request và thời gian xử lý.
-- Không cho endpoint trở thành oracle tiết lộ thông tin tài khoản cho caller bất kỳ.
-- Không phản hồi quá nhiều dữ liệu principal nếu verifier chỉ cần active/inactive.
-- Theo dõi lỗi, latency, request volume và truy cập bất thường.
+- Permit calls only from authorized resource servers.
+- Enforce TLS and strong client authentication.
+- Enforce rate limits, request size bounds, and processing timeouts.
+- Prevent the endpoint from acting as an oracle exposing account info to arbitrary callers.
+- Avoid returning excessive principal data if verifiers only need active/inactive.
+- Monitor errors, latency, request volume, and anomalous access patterns.
 
-## 8. Chính sách khi status service không khả dụng
+## 8. Policy When the Status Service Is Unavailable
 
-### 8.1. Fail-closed
+### 8.1. Fail-Closed
 
-Nếu contract yêu cầu kiểm tra trạng thái tập trung và không thể xác minh trạng thái, verifier từ chối request hoặc trả lỗi dịch vụ theo giao thức. Phù hợp với:
+When the contract mandates centralized status verification and status cannot be determined, verifiers reject requests or return protocol-appropriate service errors. Suitable for:
 
-- Thanh toán, chuyển tiền hoặc thay đổi thông tin bảo mật.
-- Password reset/email verification một lần.
-- Token có nguy cơ bị thu hồi cao.
-- Sự cố khóa hoặc tài khoản đang trong quá trình containment.
+- Payments, funds transfers, or security setting changes.
+- One-time password resets or email verifications.
+- High-revocation-risk tokens.
+- Active lockout incidents or accounts under containment.
 
-Ưu điểm là không chấp nhận token khi không thể biết nó đã bị thu hồi chưa. Đổi lại, availability phụ thuộc status service.
+The benefit is never accepting a token of unknown revocation status. The trade-off is tying availability to the status service.
 
-### 8.2. Fail-open có điều kiện
+### 8.2. Conditional Fail-Open
 
-Một số API ít rủi ro có thể tiếp tục dùng kết quả active đã cache trong một khoảng rất ngắn khi status service gặp lỗi. Chỉ áp dụng nếu:
+Some low-risk APIs may keep honoring cached active results briefly during status-service outages. Apply this only when:
 
-- Contract cho phép rõ.
-- Cache được tạo từ nguồn tin cậy và chưa vượt TTL.
-- JWT vẫn hợp lệ về chữ ký, issuer, audience, token type và thời gian.
-- Không có denylist/key block khẩn cấp mới hơn cache.
-- Hành động được phép trong chế độ degraded được giới hạn.
-- Có cảnh báo và giới hạn thời gian degraded.
+- Explicitly permitted by contract.
+- The cache came from a trusted source and has not exceeded its TTL.
+- The JWT remains valid on signature, issuer, audience, token type, and timing.
+- No newer emergency denylist/key block overrides the cache.
+- Allowed actions in degraded mode are restricted.
+- Alerting and degraded-mode time caps are enforced.
 
-Fail-open không được dùng để bỏ qua chữ ký, audience, token type hoặc kiểm tra thuật toán. Nếu có tín hiệu compromise khẩn cấp, ưu tiên denylist/key block mới phải thắng cache active cũ.
+Never use fail-open to skip signature, audience, token type, or algorithm checks. If an emergency compromise signal exists, newer denylists/key blocks must always override older active caches.
 
-### 8.3. Ma trận quyết định
+### 8.3. Decision Matrix
 
-| Tình huống | Chính sách thường phù hợp | Lý do |
+| Scenario | Typically Appropriate Policy | Rationale |
 |---|---|---|
-| Status service lỗi, không có cache hợp lệ | Fail-closed nếu central check là bắt buộc | Không biết trạng thái token |
-| Status service lỗi, cache active còn trong TTL và endpoint rủi ro thấp | Có thể degraded theo contract | Cân bằng availability và độ trễ thu hồi |
-| Có key compromise hoặc emergency revoke event | Fail-closed cho key/subject bị ảnh hưởng | Cache active cũ không còn đáng tin |
-| Token one-time cần atomic consume nhưng store lỗi | Fail-closed | Không thể bảo đảm chống replay |
-| Chỉ một dependency phụ trợ không ảnh hưởng quyết định trạng thái | Tiếp tục nếu contract cho phép | Không biến lỗi không liên quan thành từ chối toàn bộ |
+| Status service down, no valid cache | Fail-closed if central check required | Token status is unknown |
+| Status service down, active cache within TTL, low-risk endpoint | Degraded mode allowed per contract | Balances availability and revocation lag |
+| Active key compromise or emergency revoke event | Fail-closed for affected key/subject | Stale active cache is no longer trustworthy |
+| One-time token needing atomic consume, store down | Fail-closed | Cannot enforce replay prevention |
+| Unrelated auxiliary dependency failing | Proceed if contract permits | Avoid turning unrelated faults into total outage |
 
-Không có một chính sách fail-open/closed duy nhất cho mọi endpoint. Phải phân loại theo rủi ro, nhưng không được để từng service tự chọn hành vi ngoài contract.
+No single fail-open/fail-closed rule suits every endpoint. Classify by risk, and never let individual services improvise fallbacks outside the contract.
 
-## 9. Thu hồi và sự kiện vòng đời
+## 9. Revocation and Lifecycle Events
 
-### 9.1. Logout một session
+### 9.1. Session Logout
 
-Một luồng logout có thể:
+A logout workflow may:
 
-1. Xác định session từ cookie/session context hoặc claim đã xác minh.
-2. Đánh dấu session revoked trong nguồn trạng thái có thẩm quyền.
-3. Phát sự kiện invalidation tới verifier/cache.
-4. Thu hồi refresh token/grant gắn với session nếu policy yêu cầu.
-5. Xóa cookie hoặc token ở client.
-6. Ghi audit event mà không ghi raw token.
+1. Identify the session from cookie/session context or verified claims.
+2. Mark the session revoked in the authoritative state store.
+3. Publish invalidation events to verifiers/caches.
+4. Revoke refresh tokens/grants bound to the session per policy.
+5. Clear client cookies or tokens.
+6. Emit an audit event without logging raw tokens.
 
-Nếu chỉ xóa token khỏi localStorage hoặc sessionStorage, token đã sao chép vẫn có thể được sử dụng.
+Clearing tokens only from `localStorage` or `sessionStorage` leaves copied tokens usable elsewhere.
 
-### 9.2. Khóa tài khoản hoặc thay đổi thông tin xác thực
+### 9.2. Account Lockout or Credential Changes
 
-Khi tài khoản bị khóa hoặc mật khẩu bị thay đổi:
+When an account is locked or a password changes:
 
-- Đánh dấu subject inactive hoặc tăng credential version theo policy.
-- Thu hồi session/refresh grant cần thiết.
-- Phát sự kiện tới các verifier đang cache trạng thái subject.
-- Xác định token nào cần bị từ chối ngay và token nào được phép tồn tại tới exp.
-- Không giả định thay mật khẩu tự động vô hiệu hóa mọi JWT offline.
+- Mark the subject inactive or bump credential version per policy.
+- Revoke necessary sessions/refresh grants.
+- Emit events to verifiers caching subject state.
+- Clarify which tokens must fail immediately versus persist until `exp`.
+- Never assume password changes automatically invalidate offline JWTs.
 
-### 9.3. Thay đổi quyền hoặc tenant membership
+### 9.3. Permission or Tenant Membership Changes
 
-Nếu scope/role trong JWT là snapshot tại thời điểm phát hành, thay đổi quyền phía server không tự sửa token đã phát hành.
+If JWT scopes/roles are issuance-time snapshots, server-side permission edits do not rewrite issued tokens.
 
-Có thể chọn:
+Options:
 
-- Chấp nhận quyền cũ tới exp với access token ngắn hạn.
-- Tra cứu authorization version/tenant membership cho request nhạy cảm.
-- Thu hồi session hoặc grant khi thay đổi đủ nghiêm trọng.
-- Dùng introspection để authorization server trả trạng thái hiện hành.
+- Accept stale permissions until `exp` with short-lived access tokens.
+- Look up authorization version/tenant membership on sensitive requests.
+- Revoke sessions or grants when changes are severe enough.
+- Use introspection so the authorization server reports live status.
 
-Quyết định phải tính cả tính nhất quán và trải nghiệm người dùng. Không phải mọi thay đổi role đều cần thu hồi mọi token ngay, nhưng phải ghi rõ độ trễ chấp nhận được.
+Decisions must weigh consistency against UX. Not every role edit requires revoking every active token immediately, but acceptable lag must be documented.
 
-### 9.4. Token một lần
+### 9.4. One-Time Tokens
 
-Với password reset, email verification hoặc transaction token, kiểm tra trạng thái phải gắn với thao tác consume nguyên tử:
+For password reset, email verification, or transaction tokens, status checking must pair with atomic consumption:
 
 ~~~text
 consumeOneTimeToken(issuer, jti):
     begin atomic operation
     record = load token status
-    reject nếu record không active
-    reject nếu token expired
+    reject if record is not active
+    reject if token expired
     mark record consumed
     commit
     ACCEPT
 ~~~
 
-Nếu hai request đồng thời cùng dùng token, chỉ một request được phép chuyển active → consumed thành công. Không thực hiện kiểu “đọc active rồi cập nhật consumed” tách rời mà không có transaction/conditional update, vì cả hai request có thể cùng vượt qua.
+If two concurrent requests present the token, only one may transition `active → consumed`. Never separate "read active" and "update consumed" without a transaction or conditional update, or both requests can succeed.
 
-## 10. Multi-region và đồng bộ trạng thái
+## 10. Multi-Region and State Synchronization
 
-### 10.1. Chọn nguồn sự thật
+### 10.1. Choosing the Source of Truth
 
-Hệ thống nhiều region cần chỉ rõ:
+Multi-region systems must specify:
 
-- Status store nào là authoritative.
-- Region nào có quyền ghi revoke.
-- Cách xử lý khi mất kết nối giữa các region.
-- Thứ tự và version của sự kiện.
-- Cách reconcile khi cache hoặc replica lệch.
-- Region nào được phép chấp nhận cache cũ trong degraded mode.
+- Which status store is authoritative.
+- Which regions may write revocations.
+- How cross-region partitions/disconnects are handled.
+- Event ordering and versioning.
+- How stale caches or replicas reconcile.
+- Which regions may use stale caches in degraded mode.
 
-Không để mỗi region tự ghi trạng thái độc lập mà không có quy tắc hợp nhất. Một revoke event cũ không được ghi đè một trạng thái mới hơn.
+Never let regions write independent state without reconciliation rules. An older event must never overwrite newer state.
 
-### 10.2. Event version và idempotency
+### 10.2. Event Versioning and Idempotency
 
-Mỗi sự kiện có thể mang:
+Each event can carry:
 
-- Event ID duy nhất.
+- Unique event ID.
 - Aggregate key (token/session/grant/subject).
-- Version tăng dần.
-- Event type: revoked, consumed, reactivated nếu được phép.
-- Thời điểm tạo và nguồn phát.
+- Monotonic version.
+- Event type: `revoked`, `consumed`, or `reactivated` if allowed.
+- Creation timestamp and emitter identity.
 
-Consumer cần xử lý duplicate event an toàn. Trạng thái revoked/consumed thường không nên chuyển ngược về active; nếu cần khôi phục session, tạo session/token mới thay vì tái kích hoạt credential cũ.
+Consumers must handle duplicate events safely. Revoked/consumed states should generally never revert to active; if a session must be restored, issue a fresh session/token instead of resurrecting old credentials.
 
-### 10.3. Outbox và retry
+### 10.3. Outbox and Retries
 
-Nếu ứng dụng cập nhật database rồi publish event ở hai thao tác độc lập, có thể xảy ra trạng thái đã revoke nhưng event không được gửi. Mô hình transactional outbox hoặc cơ chế tương đương giúp ghi thay đổi trạng thái và sự kiện trong cùng transaction, sau đó phát lại an toàn.
+If an app updates a database and publishes an event as two independent steps, state can end up revoked without the event ever firing. Using a transactional outbox or equivalent writes the state mutation and event inside the same transaction, then delivers reliably.
 
-Ngoài event-driven invalidation, cần một cơ chế đối soát định kỳ để phát hiện consumer bị dừng, message bị mất hoặc cache không cập nhật.
+Beyond event-driven invalidation, run periodic reconciliation to catch stopped consumers, dropped messages, or stale caches.
 
-## 11. Hiệu năng, quyền riêng tư và giới hạn dữ liệu
+## 11. Performance, Privacy, and Data Minimization
 
-### 11.1. Giảm chi phí tra cứu
+### 11.1. Reducing Lookup Cost
 
-- Chỉ kiểm tra trạng thái tập trung ở profile/endpoint cần thiết.
-- Dùng khóa tra cứu có index như issuer+jti, session ID hoặc subject ID.
-- Cache theo TTL gắn với ngân sách thu hồi.
-- Dùng batch lookup khi xử lý nhiều token trong một tác vụ nếu semantics cho phép.
-- Tránh truy vấn nhiều bảng không cần thiết cho mỗi request.
-- Theo dõi cache hit, miss, stale, invalidation lag và status service latency.
+- Enforce centralized status checks only on profiles/endpoints that need them.
+- Use indexed lookup keys such as `issuer+jti`, session ID, or subject ID.
+- Align cache TTLs with the revocation budget.
+- Use batch lookups when processing multiple tokens in one task if semantics allow.
+- Avoid multi-table joins on every request.
+- Monitor cache hits, misses, staleness, invalidation lag, and status-service latency.
 
-### 11.2. Giảm dữ liệu cá nhân
+### 11.2. Minimizing Personal Data
 
-Status service không cần nhận toàn bộ JWT nếu chỉ cần tra cứu trạng thái. Chỉ truyền định danh tối thiểu đã xác minh. Log không nên lưu:
+The status service does not need the entire JWT merely to check status. Pass only minimal verified identifiers. Logs should avoid storing:
 
-- Raw access/refresh token.
-- Toàn bộ payload chứa dữ liệu cá nhân.
-- Secret hoặc private key.
-- Dữ liệu principal không cần cho audit.
+- Raw access/refresh tokens.
+- Full payloads containing personal data.
+- Secrets or private keys.
+- Principal attributes unnecessary for auditing.
 
-Nếu lưu jti/session ID, áp dụng kiểm soát truy cập, thời hạn lưu giữ và chính sách bảo vệ dữ liệu phù hợp.
+Where storing `jti`/session IDs, apply access controls, retention limits, and data protection policies.
 
-### 11.3. Không biến status endpoint thành nguồn tin không giới hạn
+### 11.3. Never Expose Status Endpoints Without Restriction
 
-Status/introspection service phải kiểm tra caller. Nếu bất kỳ client nào cũng có thể hỏi trạng thái token tùy ý, endpoint có thể bị lạm dụng để dò token hoặc suy ra hoạt động tài khoản. Giới hạn caller theo resource server/client registration và chỉ trả dữ liệu cần thiết.
+Status/introspection services must verify callers. If arbitrary clients can query any token's status, attackers could probe tokens or infer account activity. Restrict callers to registered resource servers/clients and return only necessary fields.
 
-## 12. Ví dụ chính sách hybrid
+## 12. Example Hybrid Policy
 
-### 12.1. Ví dụ contract cho access token
+### 12.1. Example Access Token Contract
 
 ~~~yaml
 token_validation:
@@ -614,99 +614,99 @@ authorization:
   resource_level_check: required
 ~~~
 
-Đây là ví dụ minh họa, không phải schema RFC hoặc cấu hình thư viện. Giá trị TTL, claim bắt buộc, thuật toán và fail policy phải được chọn theo contract thực tế. Nếu cache active 10 giây nhưng hệ thống có thể mất thêm 20 giây để phát sự kiện, mục tiêu thu hồi 15 giây vẫn chưa đạt; phải tính tổng độ trễ end-to-end.
+This is an illustrative example, not an RFC schema or library config. TTLs, required claims, algorithms, and failure policies must reflect the actual contract. If active cache is 10 seconds while event delivery can take another 20 seconds, a 15-second propagation target is already missed; calculate end-to-end latency.
 
-### 12.2. Ví dụ xử lý request
+### 12.2. Example Request Processing
 
-Giả sử một access token còn hạn 8 phút, chữ ký hợp lệ và scope có orders:read:
+Suppose an access token has 8 minutes remaining, a valid signature, and `orders:read` scope:
 
-1. Orders API xác minh chữ ký bằng khóa của issuer đã cấu hình.
-2. API xác minh iss, aud, typ, exp và claims bắt buộc.
-3. API đọc jti và sid từ claims đã xác minh.
-4. Status service trả session active và jti chưa bị revoke.
-5. API kiểm tra user có quyền đọc đơn hàng cụ thể.
-6. Request được chấp nhận.
+1. Orders API verifies the signature using the configured issuer's key.
+2. API validates `iss`, `aud`, `typ`, `exp`, and mandatory claims.
+3. API extracts `jti` and `sid` from verified claims.
+4. Status service reports the session is active and `jti` is unrevoked.
+5. API verifies the user is authorized to read the specific order.
+6. Request is accepted.
 
-Nếu người dùng logout ngay sau bước 4, có một race window. Cách giảm cửa sổ này phụ thuộc TTL cache, event invalidation và thời điểm commit. Với hành động rất nhạy cảm, có thể kiểm tra trạng thái lại ngay trước khi commit giao dịch.
+If the user logs out right after step 4, a race window exists. Shrinking that window depends on cache TTL, event invalidation, and commit timing. For very sensitive actions, re-check status immediately prior to committing the transaction.
 
-## 13. Kiểm thử trạng thái và thu hồi
+## 13. Testing Status and Revocation
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| L01 | JWT hợp lệ, status active | Chấp nhận nếu quyền tài nguyên đạt |
-| L02 | JWT hợp lệ nhưng jti bị revoke | Từ chối |
-| L03 | JWT hợp lệ nhưng session bị revoke | Từ chối mọi token thuộc session theo policy |
-| L04 | Refresh grant bị revoke, access token cũ còn exp | Xử lý theo contract; không mặc định access token tự mất hiệu lực |
-| L05 | Subject inactive/credential version tăng | Token cũ bị từ chối theo policy |
-| L06 | Role/tenant version thay đổi | Token cũ được xử lý theo độ trễ quyền đã công bố |
-| L07 | Token thiếu jti nhưng contract yêu cầu revoke-by-jti | Từ chối |
-| L08 | Status service lỗi, không có cache | Fail policy được thực thi |
-| L09 | Status service lỗi, cache active hết TTL | Không dùng cache cũ |
-| L10 | Emergency revoke event đến sau cache active | Invalidation/block mới phải thắng |
-| L11 | Revocation event được gửi lặp | Consumer xử lý idempotent |
-| L12 | Event bị trễ hoặc mất ở một region | Monitoring/reconciliation phát hiện |
-| L13 | Hai request cùng consume one-time token | Chỉ một request thành công |
-| L14 | Cache active TTL vượt exp còn lại | TTL bị chặn bởi exp và policy |
-| L15 | Cache status của cùng jti nhưng khác issuer | Không dùng nhầm trạng thái |
-| L16 | Key compromise, attacker tạo jti mới | Key identity block chặn; denylist jti đơn lẻ không đủ |
-| L17 | Introspection trả active=false | Từ chối |
-| L18 | Caller không được phép gọi introspection | Endpoint từ chối caller |
+| L01 | Valid JWT, active status | Accepted if resource permissions pass |
+| L02 | Valid JWT, `jti` revoked | Rejected |
+| L03 | Valid JWT, session revoked | All tokens in session rejected per policy |
+| L04 | Refresh grant revoked, old access token unexpired | Handled per contract; never assume access token auto-revokes |
+| L05 | Subject inactive / credential version incremented | Old tokens rejected per policy |
+| L06 | Role/tenant version changed | Old tokens handled within published privilege latency |
+| L07 | Token lacks `jti` when contract mandates revoke-by-`jti` | Rejected |
+| L08 | Status service down, no cache | Configured failure policy enforced |
+| L09 | Status service down, active cache expired | Stale cache not used |
+| L10 | Emergency revoke arrives after active cache entry | Newer invalidation/block takes precedence |
+| L11 | Duplicate revocation event delivered | Consumer handles idempotently |
+| L12 | Event delayed or dropped in one region | Caught by monitoring/reconciliation |
+| L13 | Two requests concurrently consume one-time token | Only one request succeeds |
+| L14 | Active cache TTL exceeds remaining `exp` | TTL capped by `exp` and policy |
+| L15 | Cached status for same `jti` under different issuer | Status never cross-applied |
+| L16 | Key compromise where attacker mints fresh `jti` | Key identity block rejects; `jti` denylist alone insufficient |
+| L17 | Introspection returns `active=false` | Rejected |
+| L18 | Unauthorized caller invokes introspection | Endpoint rejects caller |
 
-### 13.1. Kiểm thử độ trễ thu hồi
+### 13.1. Measuring Revocation Latency
 
-Đo toàn bộ thời gian:
+Measure the full timeline:
 
-- Thời điểm người dùng/admin gửi yêu cầu revoke.
-- Thời điểm authoritative store commit trạng thái.
-- Thời điểm event được publish.
-- Thời điểm từng verifier nhận event.
-- Thời điểm cache bị invalidated.
-- Thời điểm request cuối cùng dùng token cũ bị từ chối.
+- When the user/admin submits the revocation request.
+- When the authoritative store commits state.
+- When the event is published.
+- When each verifier receives the event.
+- When caches are invalidated.
+- When the last request using the old token is rejected.
 
-Chỉ đo thời gian ghi database không chứng minh token đã bị chặn ở mọi API.
+Measuring only database write duration does not prove tokens are blocked across every API.
 
-## 14. Checklist thiết kế mô hình lai
+## 14. Hybrid Model Design Checklist
 
-**Hợp đồng**
+**Contract**
 
-- [ ] Nêu rõ kiểm tra nào thực hiện offline và kiểm tra nào cần central status.
-- [ ] Xác định trạng thái theo token, session, grant, subject hay policy version.
-- [ ] Claim định danh trạng thái như jti/sid/grant ID có schema và namespace rõ.
-- [ ] Định nghĩa độ trễ thu hồi tối đa cho từng loại request.
+- [ ] Specify which checks run offline and which require centralized status.
+- [ ] Define whether state tracks tokens, sessions, grants, subjects, or policy versions.
+- [ ] Claims identifying state (`jti`/`sid`/grant ID) have clear schemas and namespaces.
+- [ ] Define maximum revocation latency per request category.
 
-**Status store và cache**
+**Status store and cache**
 
-- [ ] Có nguồn trạng thái authoritative và quy tắc ghi/đọc.
-- [ ] TTL active cache bị giới hạn bởi exp và ngân sách thu hồi.
-- [ ] Revoked/consumed state không bị ghi đè bởi dữ liệu cũ.
-- [ ] One-time token được consume bằng thao tác atomic.
-- [ ] Có event invalidation, retry, idempotency và reconciliation.
+- [ ] Authoritative state source and read/write rules are defined.
+- [ ] Active cache TTL is bounded by `exp` and the revocation budget.
+- [ ] Revoked/consumed state cannot be overwritten by stale data.
+- [ ] One-time tokens are consumed atomically.
+- [ ] Event invalidation, retries, idempotency, and reconciliation exist.
 
-**Availability và bảo mật**
+**Availability and security**
 
-- [ ] Fail-open/closed được quy định theo rủi ro và endpoint.
-- [ ] Emergency key block/revocation luôn thắng cache active cũ.
-- [ ] Introspection/status endpoint xác thực caller và bảo vệ bằng TLS.
-- [ ] Không bỏ qua chữ ký, issuer, audience hoặc token type khi status service lỗi.
-- [ ] Không lưu raw JWT hoặc dữ liệu nhạy cảm không cần thiết trong status store/log.
+- [ ] Fail-open/fail-closed behavior is specified per risk level and endpoint.
+- [ ] Emergency key blocks/revocations always override stale active caches.
+- [ ] Introspection/status endpoints authenticate callers and enforce TLS.
+- [ ] Signature, issuer, audience, and token type checks are never skipped when the status service fails.
+- [ ] Raw JWTs and unnecessary sensitive data are never saved in status stores/logs.
 
-**Kiểm thử và vận hành**
+**Testing and operations**
 
-- [ ] Có test revoke theo jti, session, grant, subject và one-time token.
-- [ ] Có test cache stale, event lag, multi-region và dependency outage.
-- [ ] Đo độ trễ end-to-end từ revoke tới request bị từ chối.
-- [ ] Có dashboard cho cache hit/miss, event lag, status latency và lỗi introspection.
-- [ ] Có playbook khi status store, event stream hoặc issuer gặp sự cố.
+- [ ] Tests cover revocation by `jti`, session, grant, subject, and one-time tokens.
+- [ ] Tests cover stale cache, event lag, multi-region, and dependency outages.
+- [ ] End-to-end latency from revocation to request rejection is measured.
+- [ ] Dashboards track cache hits/misses, event lag, status latency, and introspection errors.
+- [ ] Playbooks exist for status store, event stream, or issuer outages.
 
-**Điều cần nhớ:** JWT tự chứa giúp xác minh chữ ký và claims mà không phải gọi issuer trong mọi request, nhưng không tự biết những thay đổi trạng thái xảy ra sau khi phát hành. Mô hình lai giữ xác minh mật mã tại resource server và bổ sung tra cứu trạng thái tập trung theo token, session, grant hoặc subject. Thiết kế tốt phải quy định rõ nguồn sự thật, độ trễ thu hồi, cache, nhất quán nhiều region và hành vi khi dependency lỗi.
+**Key takeaway:** Self-contained JWTs enable verifying signatures and claims without calling the issuer on every request, but cannot automatically reflect post-issuance state changes. A hybrid model keeps cryptographic verification at resource servers while adding centralized status lookups by token, session, grant, or subject. Good designs explicitly specify the source of truth, revocation latency, caching, multi-region consistency, and dependency-failure behavior.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Cấu trúc JWT và registered claims, gồm jti.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): Endpoint kiểm tra trạng thái token và trường active.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): Thu hồi access token và refresh token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): Profile access token và yêu cầu xác minh resource server.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Thực hành xác minh JWT và ràng buộc profile.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): Refresh token protection, rotation và phát hiện reuse.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): Ràng buộc token với bằng chứng sở hữu khóa.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): Sender-constrained access token bằng mTLS.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and registered claims, including `jti`.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): endpoint for inspecting token status and the `active` field.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking access tokens and refresh tokens.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token profile and resource server validation requirements.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT verification practices and profile enforcement.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token protection, rotation, and reuse detection.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): binding tokens via proof-of-possession.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): sender-constrained access tokens via mTLS.

@@ -1,63 +1,63 @@
-# TTL của quyền đặc biệt
+# TTL of Privileged Access
 
-## 1. TTL trả lời câu hỏi nào trong PAM?
+## 1. What question does TTL answer in PAM?
 
-Trong quản lý quyền truy cập đặc biệt (Privileged Access Management — PAM), TTL (*time to live*) là thời lượng hiệu lực của một đối tượng cấp quyền hoặc phương tiện truy cập. Khi nói “quyền quản trị có TTL 20 phút”, phải xác định rõ đối tượng nào hết hạn, thời điểm bắt đầu tính và thành phần nào thực thi việc hết hạn.
+In Privileged Access Management (PAM), TTL (*time to live*) is the validity duration of an access grant object or access credential. When saying "administrative access has a 20-minute TTL", one must clearly define which object expires, when counting begins, and which component enforces expiration.
 
-TTL giúp biến quyền quản trị thường trực thành quyền chỉ tồn tại trong một khoảng thời gian có chủ đích. Tuy nhiên, một con số trên cổng yêu cầu truy cập chưa bảo đảm hệ thống đích thực sự ngừng cho phép thao tác khi thời gian kết thúc.
+TTL helps turn standing administrative privileges into access that exists only for an intentional interval. However, a number on an access request portal does not guarantee the target system actually stops permitting actions when time runs out.
 
-Ba câu hỏi cần trả lời cùng lúc:
+Three questions must be answered together:
 
-1. **Ai được làm gì trên đâu?** Xác định người hoặc workload, hành động và tài nguyên được phép.
-2. **Được phép từ lúc nào đến lúc nào?** Xác định mốc bắt đầu, hạn cuối và điều kiện kết thúc sớm.
-3. **Cơ chế nào ngăn tiếp tục truy cập?** Xác định nơi kiểm tra quyền, xử lý credential, phiên và quyền phát sinh.
+1. **Who can do what on where?** Identify the human or workload, permitted actions, and resources.
+2. **Permitted from when until when?** Define start milestone, hard deadline, and early termination conditions.
+3. **What mechanism prevents continued access?** Identify where permissions are checked and how credentials, sessions, and derived privileges are handled.
 
-Trong chương JIT và JEA, TTL là chiều thời gian của **JIT — Just-in-Time**, còn **JEA — Just-Enough Access** giới hạn tập thao tác và tài nguyên. Quyền toàn năng trong 5 phút vẫn có thể gây thiệt hại lớn; quyền rất hẹp nhưng không có thời hạn vẫn tạo ra quyền tồn đọng. Thiết kế PAM cần cả hai chiều này.
+In the JIT and JEA chapter, TTL is the time dimension of **JIT — Just-in-Time**, while **JEA — Just-Enough Access** restricts the set of operations and resources. All-powerful privileges for 5 minutes can still cause major damage; very narrow privileges with no expiration still create lingering access. PAM design needs both dimensions.
 
-Bài học áp dụng cho tài khoản quản trị con người, tài khoản dịch vụ và truy cập hạ tầng nhạy cảm. Các giá trị thời gian trong ví dụ là giả định để thiết kế, không phải thời hạn chuẩn bắt buộc cho mọi tổ chức.
+This lesson applies to human administrative accounts, service accounts, and sensitive infrastructure access. Duration values in examples are hypothetical for design purposes, not mandatory standard timeouts for every organization.
 
-## 2. Đừng gộp mọi thời hạn thành một TTL
+## 2. Do not collapse all deadlines into one TTL
 
-Một yêu cầu JIT thường tạo ra nhiều đối tượng có vòng đời khác nhau:
+A JIT request typically creates multiple objects with different lifecycles:
 
-| Đối tượng hoặc thời hạn | Ý nghĩa | Điều không được mặc nhiên suy ra |
+| Object or deadline | Meaning | What must not be implicitly assumed |
 |---|---|---|
-| Thời gian chờ phê duyệt | Khoảng thời gian yêu cầu còn được xét duyệt | Được phê duyệt tức là quyền đã bắt đầu có hiệu lực |
-| Hạn kích hoạt | Hạn cuối để người yêu cầu bắt đầu sử dụng phê duyệt | Chưa kích hoạt thì có thể giữ phê duyệt vô hạn |
-| TTL của grant | Thời lượng một lần cấp quyền JIT có hiệu lực | Mọi token và kết nối tự kết thúc cùng grant |
-| TTL của credential hoặc token | Thời gian một phương tiện xác thực hoặc ủy quyền còn được chấp nhận theo cơ chế của nó | Token hết hạn sẽ dừng ngay mọi công việc đã khởi chạy |
-| Giới hạn tuyệt đối của phiên | Hạn cuối một phiên được tiếp tục | Người dùng hoạt động liên tục sẽ được kéo dài phiên |
-| Idle timeout | Thời lượng không hoạt động trước khi đóng phiên | Phiên đang hoạt động vẫn bị giới hạn bởi cùng cơ chế |
-| Thời gian thuê mật khẩu từ vault | Khoảng thời gian được checkout hoặc sử dụng theo chính sách vault | Mật khẩu đã được sao chép ra ngoài tự mất hiệu lực khi checkout kết thúc |
-| Thời gian lưu bằng chứng | Khoảng thời gian lưu log, phê duyệt, bản ghi phiên | Hết quyền thì phải xóa bằng chứng |
+| Approval wait time | Duration a request remains under review | Being approved means access has become effective |
+| Activation deadline | Deadline for the requester to begin using the approval | While unactivated, the approval can be held indefinitely |
+| Grant TTL | Duration a JIT access grant remains valid | Every token and connection ends automatically with the grant |
+| Credential or token TTL | Time an authentication or authorization credential remains accepted by its mechanism | An expired token immediately stops all already-launched work |
+| Absolute session limit | Hard deadline for a session to continue | Continuously active users get their session extended |
+| Idle timeout | Duration of inactivity before closing a session | Active sessions are still bounded by the same mechanism |
+| Vault password checkout duration | Duration checked out or usable per vault policy | A password copied externally loses validity when checkout ends |
+| Evidence retention period | Duration for retaining logs, approvals, session recordings | When access expires, evidence must be deleted |
 
-TTL của **grant** là trọng tâm của bài này. Những TTL khác cần được phối hợp để grant hết hạn có ý nghĩa thực tế.
+The **grant TTL** is the focus of this lesson. Other TTLs must be coordinated so grant expiration has practical effect.
 
-Ví dụ: Lan được cấp quyền quản trị cơ sở dữ liệu từ 09:00 đến 09:20. Một credential phát hành lúc 09:15 có thời hạn riêng 30 phút sẽ tạo ra khoảng truy cập ngoài dự kiến nếu cơ sở dữ liệu vẫn chấp nhận nó sau 09:20 và không có lớp kiểm tra khác. Nếu một kết nối đã xác thực vẫn chạy truy vấn sau 09:20, việc xóa grant trên cổng PAM cũng chưa đủ chứng minh truy cập đã dừng.
+For example: Lan is granted database admin access from 09:00 to 09:20. A credential issued at 09:15 with its own 30-minute lifetime will create an unintended access window if the database still accepts it after 09:20 and no other inspection layer exists. If an already-authenticated connection continues running queries after 09:20, deleting the grant on the PAM portal is not enough to prove access stopped.
 
-Với mật khẩu tĩnh, hết thời gian checkout chỉ kết thúc quyền thuê theo hệ thống vault. Để vô hiệu hóa bản sao đã lấy ra, phải thay đổi credential tại nơi xác thực hoặc có một cơ chế chặn truy cập khác đã được kiểm chứng. Thu hồi mật khẩu có thể ảnh hưởng ứng dụng đang dùng chung, nên cần quản lý phụ thuộc ngay từ thiết kế.
+For static passwords, checkout expiration only ends the lease according to the vault system. To invalidate an extracted copy, the credential must be changed at the authentication target or another verified access-blocking mechanism must exist. Password revocation can affect applications sharing the account, so dependency management must be built into the design.
 
-## 3. Xác định chính xác mốc bắt đầu và hạn cuối
+## 3. Define start milestones and deadlines precisely
 
-### 3.1. Hai mô hình bắt đầu thường gặp
+### 3.1. Two common start models
 
-**Bắt đầu khi phê duyệt hoặc cấp quyền:** nếu phê duyệt lúc 09:00 với TTL 20 phút, quyền hết hạn lúc 09:20 dù người dùng đến 09:12 mới đăng nhập. Mô hình này đơn giản nhưng có thể làm mất phần lớn thời gian hữu ích khi việc cấp phát hoặc đăng nhập chậm.
+**Starts at approval or grant:** if approved at 09:00 with a 20-minute TTL, access expires at 09:20 even if the user does not log in until 09:12. This model is simple, but can waste most of the useful time when provisioning or login is slow.
 
-**Bắt đầu khi kích hoạt:** phê duyệt cho phép kích hoạt trước một thời điểm nhất định; TTL bắt đầu khi kích hoạt thành công. Mô hình này cần hạn kích hoạt để một phê duyệt cũ không trở thành quyền quản trị có thể sử dụng tùy ý nhiều ngày sau đó.
+**Starts at activation:** approval allows activation before a certain time; TTL starts upon successful activation. This model requires an activation deadline so an old approval does not become administrative access usable at will days later.
 
-Ví dụ:
+Example:
 
-- Yêu cầu được duyệt lúc 09:00.
-- Phải kích hoạt trước 09:10; tại đúng 09:10 đã bị coi là quá hạn kích hoạt.
-- Người dùng kích hoạt thành công lúc 09:07.
-- TTL được phép là 20 phút; cửa sổ thay đổi kết thúc lúc 09:25.
-- Grant hết hạn lúc 09:25, vì cửa sổ thay đổi chặn thời hạn 09:27 tính từ lúc kích hoạt.
+- Request approved at 09:00.
+- Must activate before 09:10; at exactly 09:10 it is already considered past activation deadline.
+- User activates successfully at 09:07.
+- Permitted TTL is 20 minutes; the change window ends at 09:25.
+- Grant expires at 09:25, because the change window caps the 09:27 deadline calculated from activation.
 
-Cần ghi rõ “kích hoạt thành công” là sự kiện nào. Nếu hệ thống đích chỉ sẵn sàng sau vài phút cấp phát, không tự động cộng thời gian trễ vào hạn cuối đã duyệt. Có thể kết thúc lần cấp thất bại và tạo lần cấp mới nếu chính sách cho phép, nhưng phải có quyết định và dấu vết rõ ràng.
+Define explicitly which event counts as "successful activation". If the target system only becomes ready a few minutes after provisioning, do not automatically add the delay onto the approved deadline. A failed grant can be ended and a new grant created if policy permits, but with clear decisions and audit trails.
 
-### 3.2. Dùng thời điểm hết hạn tuyệt đối
+### 3.2. Use absolute expiration timestamps
 
-Một mô hình đơn giản:
+A simple model:
 
 ```text
 allowed_duration = min(requested_duration, policy_max_duration)
@@ -75,69 +75,69 @@ valid(now) = status == ACTIVE
              and required_context_is_still_valid
 ```
 
-`approved_window_end` và `parent_grant_expires_at` chỉ tham gia nếu tồn tại. Nếu `expires_at <= activated_at`, phải từ chối kích hoạt. Tại đúng `expires_at`, quyền đã hết hạn; không thêm một khoảng ân hạn ngầm.
+`approved_window_end` and `parent_grant_expires_at` participate only if present. If `expires_at <= activated_at`, activation must be denied. At exactly `expires_at`, access is already expired; do not add an implicit grace period.
 
-`expires_at` nên là thời điểm tuyệt đối, được trao đổi bằng định dạng có múi giờ rõ ràng, chẳng hạn `2026-11-26T02:25:00Z`. Giao diện có thể hiển thị giờ địa phương kèm múi giờ. Trong công thức, thời gian hiện tại phải đến từ thành phần có thẩm quyền, không lấy đồng hồ hoặc bộ đếm của trình duyệt làm nguồn quyết định.
+`expires_at` should be an absolute timestamp exchanged in a format with an explicit timezone, such as `2026-11-26T02:25:00Z`. The UI can display local time alongside the timezone. In the formula, current time must come from an authoritative component, not a browser's clock or timer as the decision source.
 
-Phải phân biệt yêu cầu “được kích hoạt đến 09:10” với yêu cầu “mọi truy cập phải chấm dứt trước 09:10”. Trường thứ nhất chặn thời điểm bắt đầu; trường thứ hai chặn thời điểm kết thúc. Tên trường và giao diện cần thể hiện đúng ý nghĩa này.
+Distinguish "can be activated until 09:10" from "all access must cease before 09:10". The first caps the start time; the second caps the end time. Field names and UI labels must accurately convey this meaning.
 
-## 4. Chọn TTL theo công việc và rủi ro
+## 4. Choose TTL by work and risk
 
-TTL hợp lý đủ cho một nhiệm vụ xác định, đồng thời hạn chế thời gian credential bị lợi dụng hoặc quyền bị bỏ quên. Không có một con số tối ưu chung cho mọi truy cập PAM.
+A reasonable TTL suffices for a defined task while limiting the window for credential abuse or forgotten privileges. There is no single optimal number for all PAM access.
 
-Các yếu tố cần xem xét:
+Factors to consider:
 
-- **Mức đặc quyền:** xem trạng thái dịch vụ khác với đổi cấu hình xác thực, tạo tài khoản quản trị hoặc đọc bí mật.
-- **Độ nhạy của tài nguyên:** môi trường thử nghiệm, hệ thống sản xuất và hệ thống lưu dữ liệu nhạy cảm có hậu quả khác nhau.
-- **Thời gian thao tác thực tế:** đo thời gian thực hiện nhiệm vụ, gồm xác minh và bước khôi phục đã được duyệt.
-- **Mức kiểm soát phiên:** truy cập qua proxy có khả năng chặn khác với credential tải xuống dùng trực tiếp.
-- **Ngữ cảnh truy cập:** tình trạng thiết bị, độ mới của xác thực, lịch thay đổi và dấu hiệu bất thường có thể ảnh hưởng quyết định.
-- **Khả năng thu hồi:** hệ thống không hỗ trợ ngắt phiên hoặc vô hiệu hóa token tức thời cần cách cấp quyền phù hợp với giới hạn đó.
-- **Loại chủ thể:** quản trị viên thao tác thủ công khác với workload cần credential ngắn hạn được cấp tự động.
+- **Privilege level:** viewing service status differs from changing authentication configuration, creating admin accounts, or reading secrets.
+- **Resource sensitivity:** test environments, production systems, and systems storing sensitive data carry different consequences.
+- **Actual operation duration:** measure task execution time, including verification and approved recovery steps.
+- **Session control level:** access via a blocking proxy differs from downloaded credentials used directly.
+- **Access context:** device posture, authentication freshness, change schedule, and anomaly signals can affect the decision.
+- **Revocation capability:** systems lacking instant session termination or token invalidation require grant patterns suited to those limits.
+- **Subject type:** human administrators operating manually differ from workloads needing automatically issued short-lived credentials.
 
-Một bảng giả định cho bài thực hành:
+A hypothetical table for a practice exercise:
 
-| Nhiệm vụ | Quyền tối thiểu | TTL minh họa | Điều kiện kết thúc sớm |
+| Task | Least privilege | Illustrative TTL | Early termination condition |
 |---|---|---|---|
-| Xem log để điều tra lỗi | Đọc log của một dịch vụ | 15 phút | Hoàn tất chẩn đoán hoặc ngữ cảnh truy cập không còn hợp lệ |
-| Khởi động lại một dịch vụ | Chạy lệnh được cho phép trên máy đích | 10 phút | Đã xác minh dịch vụ ổn định |
-| Thay đổi cấu hình theo ticket | Sửa nhóm cấu hình đã duyệt | 30 phút | Ticket bị hủy hoặc phát hiện hành vi ngoài phạm vi |
-| Workload thực hiện bước triển khai | Quyền triển khai một thành phần | 5 phút cho credential của bước | Bước triển khai bị hủy hoặc thất bại |
+| View logs to investigate an error | Read logs of one service | 15 minutes | Diagnosis complete or access context no longer valid |
+| Restart a service | Run allowed command on target host | 10 minutes | Service verified stable |
+| Configuration change per ticket | Edit approved config group | 30 minutes | Ticket canceled or out-of-scope behavior detected |
+| Workload executing a deploy step | Deploy permission for one component | 5 minutes for the step credential | Deploy step canceled or failed |
 
-Các con số này cần được điều chỉnh bằng dữ liệu vận hành. Nếu phần lớn nhiệm vụ phải gia hạn, hãy tìm nguyên nhân: TTL quá ngắn, phạm vi công việc quá lớn, thủ tục cấp quyền chậm hay nhiệm vụ chưa được tách nhỏ. Không tự động nâng TTL tối đa chỉ vì người dùng thấy bất tiện.
+These numbers must be tuned using operational data. If most tasks require extensions, find the root cause: TTL too short, work scope too large, slow provisioning procedure, or tasks not broken down sufficiently. Do not automatically raise maximum TTL just because users find it inconvenient.
 
-TTL rất ngắn cũng có chi phí: tăng số lần cấp credential, phụ thuộc vào độ sẵn sàng của dịch vụ cấp phát và có thể làm gián đoạn thao tác. Cách giảm chi phí nên bắt đầu từ tự động hóa và thu hẹp nhiệm vụ, thay vì duy trì quyền quản trị vĩnh viễn.
+Very short TTLs also have costs: more credential issuances, dependence on provisioning service availability, and potential operational interruption. Cost reduction should start with automation and narrowing tasks, rather than keeping permanent admin rights.
 
-## 5. TTL phải được thực thi ở đâu?
+## 5. Where must TTL be enforced?
 
-### 5.1. Từ cổng yêu cầu đến hệ thống đích
+### 5.1. From request portal to target system
 
-Luồng truy cập điển hình:
+Typical access flow:
 
 ```mermaid
 flowchart LR
-    A[Yêu cầu có mục đích và TTL] --> B[Chính sách và phê duyệt]
-    B --> C[Kích hoạt grant với expires_at]
-    C --> D[Phát hành credential hoặc mở phiên]
-    D --> E[Kiểm tra tại proxy hoặc hệ thống đích]
-    E --> F[Hết hạn hoặc thu hồi sớm]
-    F --> G[Chặn truy cập và xác minh kết quả]
-    G --> H[Lưu bằng chứng]
+    A[Request with purpose and TTL] --> B[Policy and approval]
+    B --> C[Activate grant with expires_at]
+    C --> D[Issue credential or open session]
+    D --> E[Check at proxy or target system]
+    E --> F[Expiration or early revocation]
+    F --> G[Block access and verify outcome]
+    G --> H[Store evidence]
 ```
 
-Cổng PAM là nơi quản lý quyết định, nhưng nơi thực thi thường là proxy, máy đích, dịch vụ xác thực, cơ sở dữ liệu hoặc các thành phần phối hợp. Phải biết thành phần nào đọc `expires_at` và kiểm tra ở thời điểm nào.
+The PAM portal manages decisions, but enforcement usually lives at proxies, target hosts, authentication services, databases, or coordinating components. Know which component reads `expires_at` and at what moment it checks.
 
-Có ba lớp cần kiểm chứng riêng:
+Three layers need separate verification:
 
-1. **Cấp mới:** sau khi grant hết hạn, không thể đổi grant lấy credential hoặc mở phiên đặc quyền mới.
-2. **Sử dụng credential đã cấp:** credential cũ không tiếp tục tạo ra truy cập đặc quyền sau hạn cuối theo cam kết của thiết kế.
-3. **Hoạt động đang diễn ra:** phiên, kết nối và tác vụ dài có cách xử lý được quy định rõ.
+1. **New issuance:** after grant expiration, the grant cannot be exchanged for credentials or used to open new privileged sessions.
+2. **Use of issued credentials:** old credentials do not continue producing privileged access past the deadline per design commitments.
+3. **Ongoing activity:** sessions, connections, and long-running tasks have clearly specified handling.
 
-Xóa một dòng cấp quyền trong hệ thống trung tâm thường mới giải quyết một phần của lớp đầu tiên.
+Deleting a grant row in a central system typically solves only part of the first layer.
 
-### 5.2. Ràng buộc credential con
+### 5.2. Constraining child credentials
 
-Một nguyên tắc thiết kế hữu ích:
+A useful design principle:
 
 ```text
 child_expires_at <= parent_grant_expires_at
@@ -148,95 +148,95 @@ credential_duration = min(
 )
 ```
 
-Nếu thời lượng còn lại không dương, từ chối cấp. Nếu giao thức hoặc nhà cung cấp yêu cầu thời lượng tối thiểu lớn hơn thời gian còn lại, không phát hành credential vượt hạn rồi coi như đã đáp ứng TTL. Cần từ chối lần cấp đó hoặc dùng cơ chế thực thi khác có thể chặn ở hạn cuối.
+If remaining duration is non-positive, deny issuance. If a protocol or provider mandates a minimum duration longer than remaining time, do not issue a credential exceeding the deadline and pretend TTL is satisfied. Deny that issuance or use another enforcement mechanism capable of blocking at the deadline.
 
-Quan hệ cha–con có thể kéo dài qua nhiều lớp: grant PAM → phiên quản trị → token cho dịch vụ khác → credential tạm thời. Nếu một lớp cho phép tạo credential dài hạn, TTL của grant ban đầu có thể mất tác dụng bảo vệ ở lớp sau.
+Parent–child relationships can span multiple layers: PAM grant → admin session → token for another service → temporary credential. If one layer permits creating long-lived credentials, the original grant's TTL can lose protective effect at downstream layers.
 
-Ràng buộc hạn cuối chỉ xử lý **hết hạn theo lịch**. Khi grant bị thu hồi sớm, credential con có `expires_at` hợp lệ vẫn có thể tiếp tục được chấp nhận nếu không có cơ chế kiểm tra hoặc thu hồi tương ứng.
+Deadline binding only handles **scheduled expiration**. When a grant is revoked early, child credentials with a valid `expires_at` may still be accepted unless corresponding inspection or revocation mechanisms exist.
 
-### 5.3. Phiên đang mở và tác vụ dài
+### 5.3. Open sessions and long tasks
 
-Phải phân biệt các sự kiện sau:
+Distinguish the following events:
 
-- Không được đăng nhập lại.
-- Không được gửi thao tác đặc quyền mới trên kết nối hiện có.
-- Phiên hiện có bị ngắt.
-- Tác vụ đã khởi chạy bị dừng hoặc bị hạn chế tiếp tục.
+- Cannot log in again.
+- Cannot send new privileged operations over an existing connection.
+- Existing session is disconnected.
+- Launched task is stopped or restricted from continuing.
 
-Các sự kiện này không tự động xảy ra cùng nhau. Chẳng hạn, credential chỉ được kiểm tra lúc thiết lập kết nối thì hết hạn credential chưa chắc đóng kết nối đang mở. Tiến trình được tạo trước khi hết TTL cũng có thể tiếp tục chạy sau khi phiên kết thúc.
+These events do not automatically occur together. For example, if credentials are checked only at connection setup, credential expiration does not necessarily close an open connection. Processes spawned before TTL expiry can also continue running after the session ends.
 
-Chính sách cần xác định ranh giới cho từng loại tác vụ:
+Policy must define boundaries for each task type:
 
-- Với lệnh tương tác: chặn lệnh mới và ngắt phiên theo hạn cuối đã cam kết.
-- Với công việc nền đã được duyệt: giao cho một danh tính workload riêng có quyền, thời hạn và log riêng; không để tiến trình âm thầm giữ toàn bộ quyền của người gọi.
-- Với thao tác khó ngắt giữa chừng: chỉ cho bắt đầu nếu còn đủ thời gian theo quy tắc vận hành, hoặc thiết kế cơ chế bàn giao và hoàn tất có kiểm soát.
-- Với yêu cầu được xếp hàng: kiểm tra quyền khi thực thi, không chỉ lúc đưa vào hàng đợi. Yêu cầu đến trước hạn nhưng chạy sau hạn không mặc nhiên còn hợp lệ.
+- For interactive commands: block new commands and disconnect sessions at the committed deadline.
+- For approved background work: assign a dedicated workload identity with its own permissions, expiration, and logs; do not let processes silently retain full caller privileges.
+- For operations difficult to interrupt mid-flight: permit starting only if sufficient time remains per operational rules, or design controlled handoff and completion mechanisms.
+- For queued requests: check permissions at execution time, not only at enqueue time. A request arriving before the deadline but running after it is not automatically valid.
 
-Đóng phiên không đồng nghĩa hoàn tác thay đổi đã ghi vào hệ thống. Việc khôi phục cấu hình, dữ liệu hoặc tài nguyên phải được xử lý bằng quy trình riêng.
+Closing a session does not equate to rolling back changes already written to the system. Restoring configurations, data, or resources must be handled by a separate workflow.
 
-## 6. Hết TTL khác với thu hồi sớm
+## 6. TTL expiration differs from early revocation
 
-**Hết TTL** là kết thúc hiệu lực theo hạn cuối đã biết. **Thu hồi sớm** là kết thúc trước hạn do hoàn tất công việc, hủy yêu cầu, đổi ngữ cảnh hoặc có sự cố.
+**TTL expiration** is end of validity according to a known deadline. **Early revocation** is termination ahead of schedule due to work completion, request cancellation, context change, or an incident.
 
-Ví dụ: grant có hạn cuối 09:30 nhưng phát hiện truy cập bất thường lúc 09:08. Chờ đến 09:30 mới xử lý sẽ bỏ qua mục đích của thu hồi khẩn cấp.
+Example: a grant has a 09:30 deadline, but anomalous access is detected at 09:08. Waiting until 09:30 to act defeats the purpose of emergency revocation.
 
-Một luồng thu hồi có thể gồm:
+A revocation flow may include:
 
-1. Ghi nhận quyết định thu hồi, người hoặc cơ chế thực hiện và lý do.
-2. Chặn kích hoạt, cấp credential, refresh và mở phiên mới từ grant đó.
-3. Gửi yêu cầu kết thúc phiên hoặc vô hiệu hóa quyền tại các điểm thực thi liên quan.
-4. Xử lý credential đã tiết lộ, bao gồm luân chuyển bí mật nếu cần và nếu có thể thực hiện an toàn.
-5. Xác minh kết quả tại điểm đích; ghi nhận thành phần chưa xử lý được.
+1. Record revocation decision, acting person or mechanism, and reason.
+2. Block activation, credential issuance, refresh, and opening new sessions from that grant.
+3. Send requests to terminate sessions or invalidate permissions at relevant enforcement points.
+4. Handle exposed credentials, including secret rotation if needed and safely executable.
+5. Verify outcomes at target points; record components that could not be processed.
 
-Không mặc định mọi token đều có thể thu hồi tức thời. Token được bên nhận tự xác minh mà không hỏi trạng thái trung tâm có thể còn được chấp nhận đến hạn của nó, trừ khi có lớp thực thi bổ sung. Khi thiết kế, phải nêu rõ độ trễ hoặc giới hạn thu hồi; không dùng nhãn “REVOKED” trong cổng quản lý để che một kết nối vẫn còn đặc quyền.
+Do not assume every token can be revoked instantaneously. Tokens self-validated by recipients without querying central state may continue to be accepted until their expiration unless an additional enforcement layer exists. In design, state revocation latency or limits explicitly; do not use a "REVOKED" label in the management portal to mask a still-privileged connection.
 
-Nếu hệ thống đích mất kết nối, việc ghi nhận thu hồi tại trung tâm vẫn cần diễn ra. Tuy nhiên, kết quả thực thi ở đích phải được ghi là chưa xác minh hoặc thất bại, kèm cảnh báo và quy trình xử lý. Cơ chế hết hạn cục bộ tại điểm thực thi giúp giảm phụ thuộc vào thông báo từ trung tâm.
+If the target system loses connectivity, central revocation recording must still proceed. However, target enforcement outcome must be recorded as unverified or failed, with alerts and remediation workflows. Local expiration mechanisms at enforcement points reduce reliance on central notifications.
 
-## 7. Gia hạn, refresh và cấp lại quyền
+## 7. Extensions, refreshes, and re-grants
 
-Ba thao tác này có thể trông giống nhau trên giao diện nhưng có ý nghĩa khác nhau:
+These three operations may look similar in the UI, yet carry different meanings:
 
-| Thao tác | Mục đích | Ràng buộc cần giữ |
+| Operation | Purpose | Constraints to preserve |
 |---|---|---|
-| Refresh credential | Đổi credential ngắn hạn trong cùng grant còn hiệu lực | Credential mới không vượt `expires_at` của grant |
-| Gia hạn grant | Dời hạn cuối của lần cấp quyền hiện tại | Phải là quyết định mới, tuân giới hạn và lưu dấu vết |
-| Cấp grant mới | Tạo một lần truy cập sau một quyết định mới | Không tự khôi phục quyền từ grant đã hết hạn hoặc bị thu hồi |
+| Credential refresh | Exchange short-lived credential within an active grant | New credential must not exceed grant's `expires_at` |
+| Grant extension | Move the deadline of the current grant | Must be a new decision, obey limits, and preserve audit trail |
+| New grant issuance | Create an access instance after a new decision | Do not auto-restore permissions from expired or revoked grants |
 
-Không dùng “còn hoạt động” làm lý do tự động kéo dài quyền. Idle timeout có thể được đặt lại khi có hoạt động, nhưng giới hạn tuyệt đối của grant phải được giữ nguyên nếu chưa có quyết định gia hạn hợp lệ.
+Do not use "still active" as a reason to automatically prolong access. Idle timeouts may reset upon activity, but the grant's absolute limit must hold unless a valid extension decision exists.
 
-Một chính sách gia hạn nên trả lời:
+An extension policy should answer:
 
-- Được yêu cầu gia hạn vào thời điểm nào?
-- Có cần xác thực lại hoặc duyệt lại không?
-- Có giới hạn tổng thời gian liên tục qua nhiều lần gia hạn không?
-- Cửa sổ thay đổi hoặc grant cha có còn cho phép thời hạn mới không?
-- Nếu phê duyệt gia hạn đến sau khi grant đã hết hạn thì xử lý như cấp mới hay từ chối?
-- Các phiên và credential hiện tại có thực sự nhận hạn mới không?
+- When may an extension be requested?
+- Is re-authentication or re-approval required?
+- Is there a total continuous duration cap across multiple extensions?
+- Do the change window or parent grant still allow the new deadline?
+- If extension approval arrives after the grant expired, is it handled as a new grant or rejected?
+- Do existing sessions and credentials actually pick up the new deadline?
 
-Ví dụ: grant hết hạn lúc 09:20. Yêu cầu gia hạn được gửi lúc 09:18 nhưng chưa được duyệt. Quyền vẫn kết thúc lúc 09:20. Không cho truy cập tiếp chỉ vì có yêu cầu đang chờ.
+Example: grant expires at 09:20. An extension request is submitted at 09:18 but not yet approved. Access still terminates at 09:20. Do not allow continued access just because a request is pending.
 
-Với workload, việc lấy credential mới thường được tự động hóa. Điều này không có nghĩa workload cần quyền quản trị vô hạn. Mỗi lần cấp vẫn phải dựa trên danh tính workload, nhiệm vụ được phép, ngữ cảnh hiện tại và grant hoặc chính sách có hiệu lực. Tác vụ bị hủy phải làm mất cơ sở cấp tiếp credential.
+For workloads, obtaining new credentials is often automated. This does not mean workloads need unbounded admin rights. Each issuance must still rely on workload identity, permitted task, current context, and active grant or policy. A canceled task must remove the basis for further credential issuance.
 
-## 8. Đồng hồ, bộ nhớ đệm và lỗi phân tán
+## 8. Clocks, caches, and distributed failures
 
-### 8.1. Sai lệch đồng hồ
+### 8.1. Clock skew
 
-Hai máy có đồng hồ lệch nhau có thể đánh giá cùng một `expires_at` khác nhau. Thiết kế cần đồng bộ thời gian, theo dõi mức sai lệch và quy định cách xử lý khi không tin cậy được đồng hồ.
+Two machines with skewed clocks can evaluate the same `expires_at` differently. Design must synchronize time, monitor skew magnitude, and define handling when clocks cannot be trusted.
 
-Với hệ thống có yêu cầu chặn sớm để tránh vượt hạn, có thể áp dụng một biên an toàn đã được thiết kế và kiểm chứng:
+For systems requiring early cutoff to avoid overrunning deadlines, a designed and verified safety margin can be applied:
 
 ```text
 if enforcement_now + safety_margin >= expires_at:
     deny_privileged_action
 ```
 
-Biên này làm thời gian sử dụng thực tế ngắn hơn. Nó không thay thế đồng bộ thời gian và không chữa được sai lệch không có giới hạn. Nếu một thư viện kiểm tra token cho phép dung sai sau hạn cuối, phải tính dung sai đó vào đánh giá khoảng truy cập thực tế.
+This margin shortens actual usable time. It does not replace time synchronization and cannot cure unbounded skew. If a token validation library permits clock skew leeway after the deadline, factor that leeway into assessing the actual access window.
 
-Một tiến trình có thể dùng đồng hồ đơn điệu để đo thời gian đã trôi, tránh ảnh hưởng khi đồng hồ hệ thống bị điều chỉnh trong lúc chạy. Nhưng khi khởi động lại hoặc trao đổi giữa các máy, vẫn cần đối chiếu hạn cuối bằng nguồn thời gian có thẩm quyền; không được khởi động lại bộ đếm TTL từ đầu.
+A process may use a monotonic clock to measure elapsed time, avoiding effects if the system clock is adjusted while running. Yet across restarts or inter-machine communication, deadlines still need comparison against an authoritative time source; never restart the TTL counter from scratch.
 
-### 8.2. Bộ nhớ đệm quyền
+### 8.2. Permission caches
 
-Cache không được kéo dài thời hạn mà quyết định gốc cho phép. Với bản ghi cache về grant:
+Caches must not extend the lifetime allowed by the original decision. For a cached grant entry:
 
 ```text
 cache_expires_at = min(
@@ -245,26 +245,26 @@ cache_expires_at = min(
 )
 ```
 
-Ngay cả khi cache chưa bị loại khỏi bộ nhớ, việc kiểm tra quyền vẫn phải xét hạn cuối. Một mục cache còn tồn tại không phải bằng chứng rằng quyền còn hợp lệ.
+Even when a cache entry has not yet been evicted from memory, authorization checks must still evaluate the deadline. An existing cache entry is not proof that access remains valid.
 
-Đối với thu hồi sớm, cache có thể giữ quyết định cũ đến lần cập nhật tiếp theo. Cần xác định độ trễ chấp nhận được, cách phát tín hiệu thu hồi và điều gì xảy ra khi mất liên lạc. Không đồng nhất “cache chưa hết hạn” với “grant chưa bị thu hồi”.
+For early revocation, a cache may hold stale decisions until the next refresh. Acceptable latency, revocation signaling, and disconnect behavior must be defined. Do not equate "cache not expired" with "grant not revoked".
 
-### 8.3. Bộ lập lịch và dịch vụ trung tâm gặp lỗi
+### 8.3. Scheduler and central service failures
 
-Không nên dựa hoàn toàn vào một tác vụ định kỳ xóa quyền sau TTL. Nếu tác vụ chạy chậm, người dùng vẫn có thể dùng quyền đã quá hạn.
+Do not rely solely on a periodic job deleting permissions after TTL. If the job runs late, users can still exercise expired access.
 
-Thiết kế tốt phối hợp hai việc:
+Good design coordinates two things:
 
-- **Thực thi:** điểm quyết định hoặc điểm thực thi kiểm tra hạn cuối để từ chối truy cập quá hạn.
-- **Dọn dẹp và đối soát:** thu hồi role còn sót, đóng tài nguyên phiên, xử lý lease và kiểm tra hệ thống đích.
+- **Enforcement:** decision or enforcement points check deadlines to reject expired access.
+- **Cleanup and reconciliation:** remove lingering roles, close session resources, process leases, and verify target systems.
 
-Nếu không xác minh được điều kiện bắt buộc để cấp hoặc gia hạn quyền, từ chối lần cấp hoặc gia hạn đó. Với grant đã tồn tại, hành vi khi mất kết nối phải được định nghĩa trước: một điểm thực thi có thể tiếp tục dùng quyết định đã xác minh đến hạn cuối cục bộ nếu mô hình rủi ro cho phép, nhưng không được tự gia hạn vì dịch vụ trung tâm đang lỗi.
+If mandatory conditions for granting or extending access cannot be verified, deny that grant or extension. For existing grants, disconnect behavior must be predefined: an enforcement point may continue honoring an already-verified decision until its local deadline if the risk model permits, but must never auto-extend because the central service is failing.
 
-Khi hệ thống khôi phục, quá trình đối soát phải dùng hạn cuối gốc. Việc phát lại sự kiện, thử lại lời gọi hoặc khởi động lại dịch vụ không được biến grant cũ thành grant mới còn đầy TTL.
+When the system recovers, reconciliation must use the original deadline. Replaying events, retrying calls, or restarting services must not turn an old grant into a new grant with a full TTL.
 
-## 9. Một chính sách minh họa có thể đọc được
+## 9. A readable illustrative policy
 
-Đoạn YAML dưới đây là mô hình chính sách để học, không phải cấu hình chạy trực tiếp cho một sản phẩm cụ thể:
+The YAML snippet below is a policy model for learning, not directly runnable configuration for a specific product:
 
 ```yaml
 policy:
@@ -299,121 +299,121 @@ policy:
     record_revocation_result: true
 ```
 
-Ý nghĩa của chính sách:
+Meaning of the policy:
 
-- Người vận hành chỉ được xem trạng thái và khởi động lại đúng dịch vụ, không nhận quyền quản trị mọi máy.
-- Có tối đa 10 phút để kích hoạt sau khi phê duyệt; sau kích hoạt, grant có tối đa 15 phút và còn bị chặn bởi cửa sổ thay đổi.
-- Mỗi credential có tối đa 5 phút, đồng thời phải kết thúc không muộn hơn grant.
-- Không hoạt động 3 phút thì phiên có thể bị đóng sớm; thao tác liên tục cũng không vượt hạn cuối của grant.
-- Gia hạn là một quyết định mới. Các lần gia hạn hợp lệ vẫn không được vượt giới hạn liên tục 30 phút hoặc các hạn cuối khác.
+- Operator can only inspect health and restart that exact service, without receiving admin rights across all machines.
+- Up to 10 minutes to activate after approval; once activated, grant has up to 15 minutes and is also capped by the change window.
+- Each credential has at most 5 minutes and must end no later than the grant.
+- After 3 minutes of inactivity, the session may close early; continuous activity still cannot exceed the grant's deadline.
+- Extension is a new decision. Valid extensions still cannot exceed the 30-minute continuous cap or other deadlines.
 
-Các trường `disconnect_at_deadline` và `must_not_outlive_grant` thể hiện yêu cầu thiết kế. Chỉ đánh dấu triển khai đạt yêu cầu khi điểm thực thi thực sự hỗ trợ và đã có bằng chứng kiểm chứng. Nếu không có khả năng đó, phải thay đổi kiến trúc hoặc mô tả rõ giới hạn để người phê duyệt đánh giá.
+Fields `disconnect_at_deadline` and `must_not_outlive_grant` represent design requirements. Mark an implementation as compliant only when enforcement points genuinely support them and verification evidence exists. If that capability is absent, alter the architecture or clearly document the limitation for approvers to evaluate.
 
-## 10. Ví dụ xuyên suốt: khởi động lại dịch vụ sản xuất
+## 10. End-to-end example: restarting a production service
 
-Minh cần khởi động lại `service-a` để xử lý lỗi. Phiếu thay đổi cho phép thao tác đến 09:30. Chính sách áp dụng TTL tối đa 15 phút và credential tối đa 5 phút.
+Minh needs to restart `service-a` to fix an error. The change ticket permits actions until 09:30. Policy enforces a max grant TTL of 15 minutes and max credential lifetime of 5 minutes.
 
-| Thời điểm | Sự kiện | Kết quả mong đợi |
+| Timestamp | Event | Expected outcome |
 |---|---|---|
-| 09:00 | Minh gửi yêu cầu cho đúng dịch vụ | Chưa có quyền đặc biệt |
-| 09:02 | Phê duyệt hoàn tất; cho kích hoạt trước 09:12 | Chỉ có quyền kích hoạt trong cửa sổ này |
-| 09:06 | Kích hoạt thành công | Grant có hạn cuối 09:21 |
-| 09:06 | Cấp credential đầu tiên | Hết hạn không muộn hơn 09:11 |
-| 09:10 | Refresh khi grant còn hợp lệ | Credential mới có hạn cuối không muộn hơn 09:15 |
-| 09:18 | Cần credential tiếp theo | Hạn cuối bị chặn ở 09:21, không được thành 09:23 |
-| 09:19 | Hoàn tất và xác minh dịch vụ ổn định | Kết thúc grant sớm, chặn cấp tiếp và xử lý phiên |
-| 09:20 | Thử dùng lại credential đã lấy | Bị chặn theo thiết kế thu hồi sớm, hoặc phải ghi nhận khoảng hiệu lực còn lại nếu kiến trúc chưa đáp ứng |
+| 09:00 | Minh submits request for the exact service | No privileged access yet |
+| 09:02 | Approval completes; activation allowed before 09:12 | Permission only to activate within this window |
+| 09:06 | Activation succeeds | Grant gets deadline 09:21 |
+| 09:06 | First credential issued | Expires no later than 09:11 |
+| 09:10 | Refreshes while grant is valid | New credential expires no later than 09:15 |
+| 09:18 | Needs next credential | Deadline capped at 09:21, does not become 09:23 |
+| 09:19 | Completes and verifies service is stable | Ends grant early, blocks further issuance, and handles session |
+| 09:20 | Attempts to reuse previously obtained credential | Blocked per early revocation design, or remaining validity window must be recorded if architecture cannot enforce |
 
-Nếu không kết thúc sớm, tại 09:21 phải chặn truy cập theo lịch hết hạn. Nếu chính sách credential không cho cấp thời lượng 3 phút ở 09:18, lần cấp đó bị từ chối hoặc đi qua cơ chế khác đã bảo đảm hạn cuối; không âm thầm cấp thêm 5 phút.
+If not ended early, access must be blocked at 09:21 per scheduled expiration. If credential policy does not permit issuing a 3-minute lifetime at 09:18, that issuance is rejected or routed through another mechanism guaranteeing the deadline; do not silently issue another 5 minutes.
 
-Giả sử Minh đã tạo một tài khoản quản trị mới lúc 09:17. Việc grant hết hạn lúc 09:21 không tự xóa tài khoản đó. Đây là lý do JEA phải cấm hành động tạo đường truy cập lâu dài khi nhiệm vụ chỉ cần khởi động lại dịch vụ, đồng thời giám sát các thay đổi quyền. TTL hạn chế thời gian sử dụng quyền gốc; nó không tự khắc phục mọi hiệu ứng mà quyền đó đã tạo ra.
+Suppose Minh created a new admin account at 09:17. The grant expiring at 09:21 does not automatically delete that account. This is why JEA must forbid creating long-lived access paths when the task only requires restarting a service, alongside monitoring permission changes. TTL limits how long the original privilege can be used; it does not automatically undo every effect that privilege produced.
 
-## 11. Khi nào TTL chưa đủ?
+## 11. When is TTL not enough?
 
-Các tình huống sau cần thêm kiểm soát:
+The following situations require additional controls:
 
-**Credential bị sao chép:** người dùng lấy mật khẩu từ vault rồi kết nối trực tiếp. Nếu mật khẩu vẫn hợp lệ, đóng phiên trên cổng PAM có thể không ảnh hưởng kết nối ngoài cổng. Có thể cần proxy bắt buộc, giới hạn đường mạng, credential tạm thời hoặc luân chuyển bí mật có quản lý phụ thuộc.
+**Copied credentials:** a user retrieves a password from a vault and connects directly. If the password remains valid, closing the session on the PAM portal may not affect connections outside the portal. Mandatory proxies, network path restrictions, ephemeral credentials, or dependency-aware secret rotation may be required.
 
-**Tạo quyền bền vững:** một grant ngắn nhưng cho phép thêm khóa đăng nhập, tạo service account, gán role hoặc đặt tác vụ định kỳ có thể để lại đường truy cập sau hạn cuối. Cần thu hẹp hành động và đối soát thay đổi quyền.
+**Persistent privilege creation:** a short grant that allows adding login keys, creating service accounts, assigning roles, or scheduling recurring tasks can leave behind access paths past the deadline. Narrow permitted actions and reconcile permission changes.
 
-**Tác vụ dài hơn grant:** một tiến trình nền hoặc tác vụ triển khai có thể tồn tại sau phiên tương tác. Phải xác định danh tính thực thi, thời hạn và hành vi khi hủy; không coi ngắt phiên là đã dừng mọi tiến trình.
+**Tasks outliving the grant:** a background process or deployment task may survive past the interactive session. Execution identity, expiration, and cancellation behavior must be defined; do not treat disconnecting a session as stopping all processes.
 
-**Quyền quản trị thường trực vẫn còn:** bật JIT cho một đường truy cập nhưng giữ một đường quản trị trực tiếp khác sẽ để lại rủi ro ngoài phạm vi TTL đó. Kiểm kê và giảm quyền thường trực là điều kiện để JIT tạo ra hiệu quả thực tế.
+**Standing administrative rights still present:** enabling JIT for one access path while leaving another direct admin path open leaves risk outside that TTL's scope. Inventorying and reducing standing privileges is a prerequisite for JIT to deliver practical effect.
 
-**Truy cập khẩn cấp:** tài khoản hoặc luồng break-glass cũng cần thời hạn, bằng chứng và xử lý credential sau sử dụng. Ngoại lệ phục vụ ứng phó sự cố cần có phạm vi và trách nhiệm rõ ràng; không nên biến thành một đường quyền vô thời hạn.
+**Emergency access:** break-glass accounts or workflows also need expiration, evidence, and post-use credential handling. Incident-response exceptions need explicit scope and accountability; they must not become an indefinite privilege path.
 
-## 12. Bằng chứng và chỉ số vận hành
+## 12. Evidence and operational metrics
 
-Một bản ghi cấp quyền hữu ích cho kiểm toán nên cho phép nối được toàn bộ chuỗi quyết định và sử dụng:
+An audit-useful access record should allow linking the entire decision and usage chain:
 
-| Nhóm thông tin | Dữ liệu cần có |
+| Information group | Data needed |
 |---|---|
-| Định danh | Grant ID, request ID, danh tính người hoặc workload, tài nguyên, tập hành động |
-| Cơ sở cấp quyền | Mục đích, phiếu thay đổi hoặc sự cố, phiên bản chính sách, quyết định phê duyệt |
-| Thời gian | Thời điểm yêu cầu, phê duyệt, kích hoạt, `expires_at` và các lần thay đổi hạn cuối |
-| Liên kết thực thi | Session ID, mã tham chiếu credential hoặc lease, điểm thực thi liên quan |
-| Kết thúc | Lý do hết hạn hoặc thu hồi, thời điểm gửi lệnh, xác nhận từ đích, lỗi còn tồn tại |
-| Kiểm chứng | Thời điểm và kết quả xác minh không còn khả năng truy cập đặc quyền |
+| Identification | Grant ID, request ID, human or workload identity, resource, action set |
+| Authorization basis | Purpose, change or incident ticket, policy version, approval decision |
+| Timing | Request, approval, activation timestamps, `expires_at`, and deadline changes |
+| Execution linkage | Session ID, credential or lease reference ID, relevant enforcement points |
+| Termination | Expiration or revocation reason, command dispatch time, target confirmation, lingering errors |
+| Verification | Timestamp and result confirming privileged access capability no longer exists |
 
-Không ghi giá trị mật khẩu, private key hay token vào log. Dùng mã tham chiếu đủ để đối chiếu mà không tiết lộ bí mật. Bản ghi phiên và log có thể chứa dữ liệu nhạy cảm; phải có quyền đọc và thời gian lưu riêng, độc lập với TTL của grant.
+Do not write password, private key, or token values into logs. Use reference IDs sufficient for correlation without exposing secrets. Session recordings and logs may contain sensitive data; they require separate read permissions and retention periods independent of grant TTL.
 
-Các chỉ số có ích:
+Useful metrics:
 
-- Số grant đã hết hạn nhưng chưa xác minh hoàn tất thu hồi hoặc dọn dẹp.
-- Số lần cấp credential có hạn cuối vượt grant cha; mục tiêu của thiết kế có ràng buộc này là không có trường hợp vi phạm.
-- Khoảng thời gian từ quyết định thu hồi đến khi từng điểm thực thi xác nhận; báo riêng trường hợp chưa có xác nhận.
-- Số lần thử truy cập sau hết hạn, cùng kết quả thực tế tại đích.
-- Tỷ lệ gia hạn và tổng thời gian đặc quyền liên tục theo loại nhiệm vụ.
-- Số trường hợp clock skew, cache hoặc lỗi kết nối ảnh hưởng quyết định hết hạn.
+- Number of grants expired without verified completion of revocation or cleanup.
+- Number of child credential issuances with deadlines exceeding the parent grant; for a design with this constraint, the target is zero violations.
+- Duration from revocation decision to confirmation by each enforcement point; report unconfirmed cases separately.
+- Number of access attempts after expiration, with actual outcomes at targets.
+- Extension rate and total continuous privilege duration by task type.
+- Number of cases where clock skew, cache, or connectivity errors affected expiration decisions.
 
-Thời điểm nhận xác nhận thu hồi và thời điểm kiểm tra không truy cập được là hai loại bằng chứng khác nhau. Chỉ số trung bình tốt không làm mất đi một phiên quá hạn còn tồn tại; cần theo dõi cả trường hợp chậm nhất và các trường hợp chưa kết thúc.
+Receiving a revocation confirmation and verifying inability to access are two different types of evidence. Good averages do not erase a single lingering overdue session; track worst-case tails and unclosed cases too.
 
-## 13. Bài thực hành: chứng minh quyền thực sự hết hạn
+## 13. Practice lab: proving access actually expires
 
-Thực hiện trong môi trường thử nghiệm được phép, với một tài nguyên không quan trọng và quyền hẹp. Đặt TTL đủ ngắn để quan sát nhưng đủ thời gian ghi nhận các mốc. Không thử thay đổi đồng hồ hoặc dừng dịch vụ kiểm soát trên hệ thống sản xuất để làm bài tập.
+Perform in an authorized test environment with a non-critical resource and narrow permissions. Set TTL short enough to observe while leaving enough time to record milestones. Do not alter clocks or stop control services on production systems for this exercise.
 
-### 13.1. Chuẩn bị
+### 13.1. Preparation
 
-1. Chọn một hành động đặc quyền có thể kiểm tra an toàn, chẳng hạn xem trạng thái một dịch vụ thử nghiệm.
-2. Xác định nơi cấp grant, nơi phát hành credential và nơi thực thi quyền.
-3. Ghi lại mốc bắt đầu, hạn cuối, hành vi dự kiến với phiên đang mở và đường truy cập trực tiếp nếu có.
-4. Chuẩn bị log chứa mã tham chiếu, không thu thập giá trị bí mật vào báo cáo.
+1. Pick a safely testable privileged action, such as inspecting health of a test service.
+2. Identify where grants are issued, where credentials are issued, and where permissions are enforced.
+3. Document start milestone, deadline, expected behavior for open sessions, and any direct access paths.
+4. Prepare logs containing reference IDs without collecting secret values in the report.
 
-### 13.2. Các tình huống cần quan sát
+### 13.2. Scenarios to observe
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 |---|---|
-| Trước kích hoạt | Chưa thể thực hiện hành động đặc quyền |
-| Trong thời hạn | Chỉ thực hiện được hành động và tài nguyên đã duyệt |
-| Ngay tại và sau hạn cuối | Không cấp mới hoặc refresh dựa trên grant hết hạn |
-| Dùng lại credential cũ sau hạn | Bị từ chối theo phạm vi bảo đảm của thiết kế |
-| Giữ phiên hoạt động liên tục | Hoạt động không làm dời hạn cuối tuyệt đối |
-| Kết nối đã mở trước hạn | Cơ chế chặn hoặc ngắt phiên hoạt động đúng chính sách |
-| Hủy grant trước hạn | Không cấp tiếp; kết quả xử lý credential và phiên được ghi nhận |
-| Yêu cầu gia hạn đang chờ | Không có quyền tiếp tục chỉ nhờ trạng thái chờ duyệt |
-| Thử lại yêu cầu cấp cũ | Không khởi động lại TTL hoặc tạo grant trùng ngoài quyết định |
-| Mô phỏng lỗi trung tâm trong lab | Điểm thực thi không tự kéo dài hạn cuối đã biết |
+| Before activation | Cannot yet perform privileged action |
+| Within lifetime | Only approved actions and resources work |
+| Exactly at and after deadline | No new issuance or refresh based on expired grant |
+| Reusing old credential after deadline | Rejected within the design's assurance scope |
+| Keeping session continuously active | Activity does not shift the absolute deadline |
+| Connection opened before deadline | Blocking or session disconnect works per policy |
+| Grant canceled ahead of deadline | No further issuance; credential and session handling recorded |
+| Pending extension request | No continued access solely from pending-approval state |
+| Retrying old grant request | Does not restart TTL or create duplicate grants outside decision |
+| Simulating central outage in lab | Enforcement point does not auto-extend known deadline |
 
-Không nhất thiết có thể điều khiển chính xác từng mili giây bằng thao tác tay. Khi kiểm chứng ranh giới thời gian, cần dựa vào timestamp phía máy chủ hoặc công cụ thử nghiệm phù hợp với môi trường. Ghi nhận độ chính xác đo và sai lệch đồng hồ để không kết luận quá mức từ một lần thử sát ranh giới.
+Millisecond-level manual timing is not always possible. When verifying time boundaries, rely on server-side timestamps or test tooling suited to the environment. Note measurement accuracy and clock skew to avoid over-concluding from a single boundary test.
 
-### 13.3. Cách lập kết quả
+### 13.3. Recording results
 
-Với mỗi tình huống, lưu: điều kiện ban đầu, hành động kiểm tra, thời điểm từ nguồn nào, kết quả thực tế, mã log liên quan và kết luận đạt hay chưa đạt. Nếu chỉ biết grant đã chuyển trạng thái trên cổng PAM mà chưa thử ở đích, ghi rõ là **chưa đủ bằng chứng về thực thi**.
+For each scenario, save: initial conditions, test action, timestamp source, actual outcome, related log IDs, and pass/fail conclusion. If only a grant status change on the PAM portal was observed without testing at the target, explicitly mark it as **insufficient evidence of enforcement**.
 
-Một kết quả chưa đạt cần chỉ ra lớp còn cho phép truy cập: cấp credential, cache, kết nối đang mở, quyền tại hệ thống đích hay tác vụ được tạo trước đó. Thông tin này giúp sửa đúng cơ chế thay vì chỉ giảm con số TTL trên giao diện.
+A failed result must pinpoint the layer still allowing access: credential issuance, cache, open connection, target-side permission, or previously created task. This information helps fix the actual mechanism rather than just lowering the TTL number in the UI.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chỉ hiển thị đồng hồ đếm ngược ở giao diện | Máy chủ vẫn chấp nhận truy cập sau hạn | Kiểm tra thời gian tại điểm thực thi có thẩm quyền |
-| Xóa grant bằng lịch chạy định kỳ là cơ chế duy nhất | Lịch chậm khiến quyền kéo dài | Kiểm tra `expires_at` khi quyết định truy cập; đối soát để dọn phần còn sót |
-| Cấp credential con dài hơn grant | Quyền thực tế vượt thời gian được duyệt | Chặn hạn cuối credential theo grant hoặc thay cơ chế truy cập |
-| Refresh tự kéo dài grant | Credential ngắn hạn trở thành truy cập liên tục | Giữ hạn cuối grant qua các lần refresh |
-| Chỉ kiểm tra TTL lúc đăng nhập | Kết nối cũ vẫn có thể thao tác quá hạn | Xác định kiểm tra từng thao tác, giới hạn phiên và cơ chế ngắt |
-| Khởi động lại hệ thống rồi tính lại TTL | Grant đã hết hạn có thể sống lại | Lưu hạn cuối tuyệt đối và khôi phục từ dữ liệu đó |
-| Coi hết hạn checkout là mật khẩu vô hiệu | Bản sao mật khẩu vẫn dùng được | Xác minh tại nơi xác thực; phối hợp luân chuyển hoặc kiểm soát đường truy cập |
-| Đóng phiên rồi coi tác vụ nền đã dừng | Quyền hoặc hoạt động đặc biệt còn tồn tại | Quản lý danh tính và vòng đời của tác vụ riêng |
-| Đặt TTL cực ngắn nhưng quyền quá rộng | Vẫn đủ thời gian tạo hậu quả lớn | Kết hợp TTL với JEA và giới hạn hành động nhạy cảm |
+| Only displaying a countdown clock in the UI | Server still accepts access after deadline | Check time at an authoritative enforcement point |
+| Deleting grants via scheduled job as sole mechanism | Delayed job lets access linger | Check `expires_at` on access decisions; reconcile to clean remainders |
+| Issuing child credentials longer than grant | Actual access exceeds approved time | Cap credential deadline by grant or change access mechanism |
+| Refresh auto-extends the grant | Short-lived credentials turn into continuous access | Keep grant deadline fixed across refreshes |
+| Checking TTL only at login | Old connections can still operate past deadline | Define per-operation checks, session limits, and disconnect mechanisms |
+| Recalculating TTL on system restart | Expired grants can resurrect | Persist absolute deadlines and recover from that data |
+| Treating checkout expiration as password invalidation | Copied passwords still work | Verify at authenticator; coordinate rotation or path control |
+| Closing session and assuming background tasks stopped | Special privileges or activities survive | Manage task identity and lifecycle separately |
+| Setting ultra-short TTL with overly broad privileges | Still enough time to cause major impact | Combine TTL with JEA and restrict sensitive actions |
 
-Thiết kế TTL đạt mục đích khi có thể trả lời bằng bằng chứng: quyền bắt đầu lúc nào, vì sao được cấp trong khoảng đó, thành phần nào chặn sau hạn cuối, và còn credential, phiên hoặc hoạt động nào cần xử lý. Con số TTL là đầu vào của chính sách; hành vi thực tế tại điểm sử dụng quyền mới quyết định phạm vi bảo vệ.
+A TTL design achieves its purpose when it can answer with evidence: when access started, why it was granted for that interval, which component blocked it after the deadline, and what credentials, sessions, or activities remain to handle. The TTL number is a policy input; actual behavior at the point where privilege is used determines the protection boundary.

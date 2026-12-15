@@ -1,335 +1,335 @@
-# Jump server trong truy cập quản trị từ xa
+# Jump Server in Remote Admin Access
 
-## 1. Jump server là gì?
+## 1. What is a jump server?
 
-Jump server là một máy hoặc điểm trung chuyển được chỉ định để người quản trị đi qua trước khi truy cập tài nguyên nằm trong vùng mạng được bảo vệ. Thay vì cho endpoint người dùng kết nối trực tiếp tới mọi máy chủ, kiến trúc tập trung một phần đường quản trị qua điểm có thể kiểm soát.
+A jump server is a designated machine or transit point that administrators pass through before accessing resources located inside a protected network zone. Rather than allowing user endpoints to connect directly to every server, the architecture centralizes part of the administrative path through a controllable point.
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), jump server có thể tham gia đường mở phiên SSH, RDP hoặc chạy công cụ quản trị. Mục tiêu là thu hẹp đường truy cập, quản lý danh tính, hạn chế credential, giám sát hoạt động và liên kết việc sử dụng quyền với yêu cầu được phê duyệt.
+In Privileged Access Management (PAM), a jump server can participate in the path for opening SSH, RDP, or administrative tool sessions. The goals are to narrow access paths, manage identities, restrict credentials, monitor activity, and link privilege usage to approved requests.
 
-Tuy nhiên, một máy chủ được đặt giữa hai mạng chưa tự trở thành giải pháp PAM đầy đủ. Nó có thể chỉ cung cấp đường kết nối, chưa có policy cấp quyền theo từng tài nguyên, chưa giữ credential trong vault và chưa ghi nội dung phiên.
+However, a server placed between two networks does not automatically become a complete PAM solution. It may provide only a connectivity path, lacking per-resource authorization policies, vault-held credentials, or session content recording.
 
-Một thiết kế cần trả lời:
+A design must answer:
 
-- Ai được vào jump server và ai được truy cập từng tài nguyên phía sau?
-- Có thể đi vòng qua jump server bằng một đường khác không?
-- Credential nằm ở client, trên jump server hay được broker sử dụng thay?
-- Jump server có quan sát được nội dung phiên hay chỉ biết kết nối đi đâu?
-- Quyền được giới hạn và kết thúc ở lớp nào?
-- Nếu jump server bị xâm nhập, phạm vi tài nguyên và credential bị ảnh hưởng là gì?
+- Who can enter the jump server and who can access each resource behind it?
+- Can the jump server be bypassed via another path?
+- Do credentials reside on the client, on the jump server, or get used by a broker on behalf of the user?
+- Does the jump server observe session contents or only know where connections go?
+- At which layer are privileges restricted and terminated?
+- If the jump server is compromised, what is the scope of affected resources and credentials?
 
-Jump server là một ranh giới quản trị nhạy cảm. Cần bảo vệ nó tương xứng với những tài nguyên nó có thể tiếp cận, thay vì xem nó là máy dùng chung tiện lợi.
+A jump server is a sensitive administrative boundary. It must be protected commensurately with the resources it can reach, rather than being treated as a convenient shared machine.
 
-## 2. Phân biệt các thuật ngữ liên quan
+## 2. Distinguishing related terms
 
-| Thuật ngữ | Vai trò thường gặp | Điều không nên tự suy ra |
+| Term | Typical role | What should not be assumed |
 |---|---|---|
-| Jump server / jump host | Trung chuyển hoặc nơi mở bước kết nối tiếp theo | Luôn giữ được secret ngoài endpoint hoặc ghi mọi thao tác |
-| Bastion host | Hệ thống được gia cố ở một ranh giới truy cập | Luôn là một sản phẩm proxy/PAM hay luôn phải đặt trực tiếp trên Internet |
-| VPN hoặc đường truy cập mạng | Tạo kết nối tới một vùng mạng theo chính sách | Người đã vào mạng được quyền quản trị mọi tài nguyên |
-| Gateway / proxy | Chuyển tiếp hoặc xử lý kết nối theo khả năng giao thức | Luôn thấy nội dung hoặc luôn có chức năng phê duyệt/rotation |
-| Session broker | Điều phối yêu cầu, quyết định và đường mở phiên | Nhất thiết chuyển tiếp toàn bộ dữ liệu phiên |
-| Vault | Bảo vệ và quản lý credential | Tự kiểm soát được mọi phiên sau khi credential đã được cấp |
+| Jump server / jump host | Transit point or place to open the next connection step | Always keeps secrets off endpoints or records all operations |
+| Bastion host | System hardened at an access boundary | Always a proxy/PAM product or always placed directly on the Internet |
+| VPN or network access path | Establishes connectivity to a network zone by policy | Users entering the network are entitled to administer all resources |
+| Gateway / proxy | Forwards or processes connections per protocol capability | Always sees content or always includes approval/rotation features |
+| Session broker | Coordinates requests, decisions, and session establishment paths | Necessarily relays all session data |
+| Vault | Protects and manages credentials | Automatically controls all sessions after credentials are issued |
 
-Trong thực tế, tên gọi jump host và bastion có thể được dùng thay nhau; một sản phẩm có thể gộp broker, proxy và gateway. Khi thiết kế, nên mô tả hành vi thật, đường dữ liệu và điểm thực thi thay vì dựa vào nhãn.
+In practice, the names jump host and bastion may be used interchangeably; a single product may combine broker, proxy, and gateway. When designing, describe real behavior, data paths, and enforcement points rather than relying on labels.
 
-Quyền kết nối mạng và quyền tại tài nguyên là hai lớp khác nhau. Một firewall cho phép jump server tới database không có nghĩa mọi người đăng nhập jump server đều nên được dùng tài khoản quản trị database.
+Network connectivity permissions and resource-level permissions are two separate layers. A firewall allowing the jump server to reach a database does not mean everyone logging into the jump server should use a database administrator account.
 
-## 3. Những mô hình jump server khác nhau
+## 3. Different jump server models
 
-### Đăng nhập vào jump rồi mở kết nối tiếp
+### Log in to the jump server then open the next connection
 
-Người dùng mở shell hoặc desktop trên jump server, sau đó dùng client tại đó để kết nối tới tài nguyên đích. Đây là mô hình dễ hiểu, nhưng làm jump server trở thành endpoint quản trị thật: nó có thể xử lý credential, lưu cấu hình, giữ session và chạy công cụ.
+Users open a shell or desktop on the jump server, then use a client there to connect to the target resource. This model is easy to understand, but makes the jump server a real administrative endpoint: it can handle credentials, store configurations, hold sessions, and run tools.
 
-Người dùng có thể cần quyền tương tác rộng trên jump server; điều này đòi hỏi kiểm soát công cụ, tệp, kết nối và các quyền tại máy trung chuyển. Không nên cho rằng một máy nhiều người cùng mở desktop sẽ tự tách biệt đầy đủ mọi thông tin nhạy cảm.
+Users may need broad interactive privileges on the jump server; this requires controlling tools, files, connections, and privileges on the transit machine. Do not assume a machine where multiple people open desktops simultaneously will fully isolate all sensitive information.
 
-### Trung chuyển kết nối mà không mở shell tương tác
+### Transit connections without opening an interactive shell
 
-Một cơ chế có thể chỉ cho phép chuyển kết nối tới những tài nguyên được phép. Credential và nội dung của phiên đích có thể vẫn nằm ở client và tài nguyên, tùy giao thức. Cách này giảm nhu cầu mở một môi trường làm việc đầy đủ trên jump nhưng không tự tạo ghi nhận nội dung.
+A mechanism may allow only forwarding connections to permitted resources. Credentials and contents of the target session may remain on the client and resource, depending on protocol. This reduces the need for a full working environment on the jump host, but does not automatically create content recording.
 
-### Jump server tích hợp PAM broker/proxy
+### Jump server integrated with a PAM broker/proxy
 
-Người dùng xác thực bằng danh tính cá nhân và nhận quyền kết nối có thời hạn. Broker/proxy dùng credential được quản lý để mở phiên, áp dụng giới hạn và ghi nhận theo khả năng nền tảng.
+Users authenticate with individual identities and receive time-bounded connection rights. The broker/proxy uses managed credentials to open sessions, apply limits, and record according to platform capabilities.
 
-| Mô hình | Nơi có thể xử lý credential đích | Khả năng ghi nội dung |
+| Model | Where target credentials may be handled | Content recording capability |
 |---|---|---|
-| Shell/desktop trên jump | Client chạy trên jump, có thể có bộ nhớ hoặc cấu hình liên quan | Phụ thuộc công cụ và điểm ghi; không tự có audit đầy đủ |
-| SSH trung chuyển đến đích | Client người dùng giữ vật liệu xác thực của phiên đích theo cách triển khai | Jump không mặc nhiên thấy nội dung SSH đích |
-| Broker/proxy xử lý phiên | Thành phần phía máy chủ dùng credential thay theo thiết kế | Có thể hỗ trợ ghi/kiểm soát nhưng phải xác minh giao thức và cấu hình |
+| Shell/desktop on jump | Client runs on jump; memory or related config may be involved | Depends on tools and capture point; no automatic full audit |
+| SSH transit to target | User client holds authentication material for target session per implementation | Jump does not inherently see target SSH content |
+| Broker/proxy handles session | Server-side component uses credentials on behalf per design | Can support recording/control, but protocol and config must be verified |
 
-Lựa chọn mô hình phải phù hợp yêu cầu. Nếu yêu cầu là password đích không tới client, không thể chỉ thêm một bước trung chuyển rồi mặc định đã đáp ứng.
+Model selection must fit requirements. If the requirement is that target passwords never reach the client, merely adding a transit hop cannot be assumed to satisfy it.
 
-## 4. Kiến trúc mạng tham chiếu
+## 4. Reference network architecture
 
 ```mermaid
 flowchart LR
-    U[Endpoint quản trị được phép] -->|Đường vào được xác thực| J[Jump server / điểm truy cập quản trị]
-    I[Danh tính / MFA / policy] --> J
-    J -->|Chỉ đích và giao thức được phép| S[Máy chủ trong vùng quản trị]
-    J --> D[Cơ sở dữ liệu hoặc công cụ quản trị được cấp]
-    V[Vault / broker nếu tích hợp] --> J
-    J --> A[Bằng chứng kết nối và phiên]
+    U[Permitted admin endpoint] -->|Authenticated entry path| J[Jump server / admin access point]
+    I[Identity / MFA / policy] --> J
+    J -->|Only permitted targets and protocols| S[Servers in management zone]
+    J --> D[Granted databases or admin tools]
+    V[Vault / broker if integrated] --> J
+    J --> A[Connection and session evidence]
     S --> A
     D --> A
 ```
 
-Sơ đồ chỉ biểu diễn những đường được phép về mặt logic. Cần kiểm tra các đường còn lại bằng cấu hình và quyền thực tế: endpoint tới thẳng máy đích, VPN cấp mạng quá rộng, interface quản trị khác, tài khoản cục bộ, khóa cũ hoặc đường khẩn cấp không được quản lý.
+The diagram shows only logically permitted paths. Remaining paths must be checked against actual configurations and permissions: endpoint directly to target machine, overly broad VPN network grants, other management interfaces, local accounts, stale keys, or unmanaged emergency paths.
 
-### Giới hạn cả đường vào lẫn đường ra
+### Limiting both inbound and outbound paths
 
-| Hướng | Phạm vi cần kiểm soát |
+| Direction | Scope to control |
 |---|---|
-| Endpoint → jump | Ai, từ đâu, bằng danh tính/thiết bị nào và qua giao thức nào |
-| Jump → tài nguyên | Đúng đích, cổng/giao thức và mục đích; không có quyền chuyển tiếp tùy ý tới toàn mạng |
-| Jump → dịch vụ hỗ trợ | Chỉ những phụ thuộc cần thiết như danh tính, thời gian, log, vault hoặc cập nhật được quản trị |
-| Tài nguyên → dịch vụ khác | Quyền và kết nối tại đích vẫn cần kiểm soát, tránh biến phiên quản trị thành đường đi tiếp ngoài phạm vi |
+| Endpoint → jump | Who, from where, with which identity/device, and over which protocol |
+| Jump → resource | Exact target, port/protocol, and purpose; no arbitrary forwarding across the network |
+| Jump → supporting services | Only necessary dependencies such as identity, time, logs, vault, or managed updates |
+| Resource → other services | Target permissions and connectivity still need control to prevent sessions from becoming an out-of-scope pivot |
 
-Đặt jump server trong một vùng mạng không thay thế ACL, xác thực và quyền ứng dụng. Mặt khác, ACL chỉ cho phép IP jump tới tài nguyên cũng chưa quy trách nhiệm được từng người; cần danh tính và bằng chứng ở các lớp phù hợp.
+Placing a jump server in a network zone does not replace ACLs, authentication, and application permissions. Conversely, an ACL allowing only the jump IP to reach resources does not attribute individual users; identity and evidence are needed at appropriate layers.
 
-Jump server không nhất thiết phải có dịch vụ SSH/RDP mở trực tiếp cho toàn Internet. Đường vào cần theo thiết kế truy cập từ xa đã được quản trị. Một endpoint không tin cậy vẫn có thể quan sát hoặc điều khiển phiên dù credential đích không được hiển thị, nên điều kiện endpoint cũng thuộc mô hình rủi ro.
+A jump server does not necessarily need SSH/RDP exposed directly to the entire Internet. The entry path should follow a governed remote access design. An untrusted endpoint can still view or control a session even if target credentials are not displayed, so endpoint conditions also belong to the risk model.
 
-## 5. Tách miền tin cậy và môi trường
+## 5. Separating trust domains and environments
 
-Nếu một jump server dùng chung cho development và production, người có quyền quản trị máy đó có thể ảnh hưởng tới các phiên hoặc credential production mà nó xử lý. Thư mục hoặc biểu tượng khác nhau không tạo ra ranh giới đầy đủ.
+If a jump server is shared between development and production, someone with administrative privileges on that machine can affect the production sessions or credentials it processes. Different folders or icons do not create an adequate boundary.
 
-Cần đánh giá khả năng tách theo môi trường, mức đặc quyền, nhóm tài nguyên hoặc miền tin cậy. Những thành phần dùng chung như nguồn danh tính, pipeline triển khai và quyền hạ tầng cũng phải được đưa vào phân tích.
+Separation capabilities by environment, privilege level, resource group, or trust domain must be evaluated. Shared components such as identity sources, deployment pipelines, and infrastructure permissions must also be included in the analysis.
 
-| Phạm vi | Ví dụ cách giới hạn |
+| Scope | Example restriction approaches |
 |---|---|
-| Development | Chỉ danh tính, credential và tài nguyên dev được giao |
-| Production | Đường quản trị, người được cấp, profile và credential prod theo policy |
-| Hạ tầng danh tính hoặc tài nguyên đặc biệt nhạy cảm | Kiểm soát phù hợp với mức tác động của quyền có thể sử dụng |
-| Nhà cung cấp bên ngoài | Danh tính riêng, tài nguyên/công việc cụ thể, thời hạn và giám sát phù hợp |
+| Development | Only assigned dev identities, credentials, and resources |
+| Production | Admin paths, authorized users, profiles, and prod credentials per policy |
+| Identity infrastructure or particularly sensitive resources | Controls matching the impact level of usable privileges |
+| External vendors | Dedicated identities, specific resources/work, duration, and appropriate monitoring |
 
-Không dùng một tài khoản quản trị mạnh để đăng nhập mọi jump và mọi tài nguyên ở các mức tin cậy khác nhau. Credential hoặc phiên ở máy có mức bảo vệ yếu hơn có thể làm tăng rủi ro cho vùng nhạy cảm hơn.
+Do not use a single high-privilege administrative account to log in to all jump hosts and all resources across different trust levels. Credentials or sessions on a machine with weaker protection can raise risks for a more sensitive zone.
 
-Tách nhiều jump server không tự loại bỏ quyền quản trị toàn cục. Nếu một người có thể thay code hoặc policy của mọi jump, họ vẫn có phạm vi tác động rộng. Cần phân quyền quản trị và kiểm soát thay đổi tương ứng.
+Separating multiple jump servers does not automatically remove global administrative privilege. If one person can alter code or policies across all jump hosts, they still hold broad blast radius. Administrative privileges and change controls must be scoped accordingly.
 
-## 6. Danh tính, phê duyệt và quyền tối thiểu
+## 6. Identity, approvals, and least privilege
 
-Mỗi người nên truy cập qua danh tính có thể quy trách nhiệm. Một tài khoản jump dùng chung cho cả đội làm khó việc xác định ai mở kết nối, ai đã được phê duyệt và ai cần bị thu hồi.
+Each person should access via an attributable identity. A jump account shared across a team makes it hard to determine who opened a connection, who was approved, and who needs revocation.
 
-Policy cần phân biệt:
+Policy should distinguish:
 
-- Quyền đăng nhập hoặc sử dụng chức năng của jump server.
-- Quyền đề nghị kết nối đến một tài nguyên.
-- Quyền dùng một tài khoản/role đặc quyền tại đích.
-- Quyền xem credential, sửa policy hoặc quản trị jump server.
-- Quyền giám sát, xem bản ghi và can thiệp phiên.
+- Permission to log in or use jump server functionality.
+- Permission to request a connection to a resource.
+- Permission to use a privileged account/role at the target.
+- Permission to view credentials, edit policies, or administer the jump server.
+- Permission to monitor, view recordings, and intervene in sessions.
 
-MFA tại đường vào giúp tăng bảo đảm xác thực nhưng không tự cấp quyền quản trị ở đích. Khi cần quyền nhạy cảm hơn, có thể có bước xác thực bổ sung hoặc phê duyệt đúng phạm vi; tài nguyên và hành động vẫn phải được kiểm tra.
+MFA at the entry point strengthens authentication assurance but does not automatically grant target administrative privileges. When more sensitive rights are needed, additional authentication or properly scoped approval may be required; resources and actions must still be checked.
 
-### JIT và JEA trong đường đi qua jump
+### JIT and JEA in paths through a jump host
 
-JIT giới hạn khi nào quyền được kích hoạt và khi nào phải thu hồi. JEA hoặc role hẹp tại đích giới hạn người dùng được làm gì. Chỉ rút ngắn thời gian của một shell toàn quyền không tự thay thế giới hạn tác vụ.
+JIT limits when privileges are activated and when they must be revoked. JEA or narrow target roles limit what users can do. Shortening the duration of a full-privilege shell does not replace task restrictions.
 
-Ví dụ, kỹ sư chỉ cần kiểm tra trạng thái dịch vụ được cấp profile chỉ đọc; không nên mặc định có shell root hoặc desktop quản trị toàn hệ thống. Profile phải được cưỡng chế tại endpoint/proxy/đích đủ khả năng, không chỉ là một nhãn trong ticket.
+For example, an engineer needing only to check service status receives a read-only profile; they should not receive a root shell or system-wide administrative desktop by default. The profile must be enforced at a capable endpoint/proxy/target, not merely a label in a ticket.
 
-Công cụ được phép có thể mở shell, thực thi code hoặc truy cập tệp ngoài mục đích. Do đó, đánh giá JEA cần xét khả năng thật của công cụ và quyền phía đích, không chỉ danh sách tên lệnh.
+Permitted tools may open shells, execute code, or access files beyond the intended purpose. Therefore, JEA evaluation must examine the actual capabilities of tools and target-side permissions, not just command name lists.
 
-Với workload tự động, cần danh tính máy và quyền theo tác vụ. Không nên cho batch dùng chung tài khoản cá nhân của kỹ sư trên jump hoặc buộc mọi ứng dụng nền đi qua desktop tương tác.
+For automated workloads, use machine identities and task-scoped permissions. Do not let batch jobs share an engineer's personal jump account or force background applications through interactive desktops.
 
-## 7. Credential trên đường trung chuyển
+## 7. Credentials on the transit path
 
-Jump server có thể nhìn thấy hoặc sử dụng secret tùy mô hình. Cần vẽ đường đi của password, private key, token, chứng thư và dữ liệu bắt đầu phiên để biết nơi nào thực sự nhận chúng.
+A jump server may see or use secrets depending on the model. Trace the path of passwords, private keys, tokens, certificates, and session startup data to know where they are actually received.
 
-Những nguyên tắc cần xem xét:
+Principles to consider:
 
-- Dùng vault/broker để quản lý vòng đời và quyền sử dụng credential khi tích hợp hỗ trợ.
-- Tách quyền mở phiên khỏi quyền reveal/export secret.
-- Không lưu password hoặc private key trong thư mục người dùng chung, script, lịch sử hoặc tệp cấu hình không được bảo vệ.
-- Hạn chế việc đưa credential production vào launcher/endpoint nếu yêu cầu là giữ secret ở phía máy chủ.
-- Xem xét quyền quản trị jump, bộ nhớ, crash dump, plugin và công cụ chẩn đoán như những đường có thể tiếp cận secret.
+- Use a vault/broker to manage lifecycles and credential usage permissions when integration supports it.
+- Separate session-opening permissions from secret reveal/export permissions.
+- Do not store passwords or private keys in shared user directories, scripts, history, or unprotected config files.
+- Restrict placing production credentials into launchers/endpoints if the requirement is to keep secrets server-side.
+- Inspect jump administrative permissions, memory, crash dumps, plugins, and diagnostic tools as potential secret exposure paths.
 
-Mã hóa khi lưu không ngăn một thành phần được cấp quyền sai lấy secret lúc chạy. Một trường password được che cũng không chứng minh giá trị chưa từng được gửi qua API hoặc đến client.
+Encryption at rest does not stop an improperly authorized component from retrieving secrets at runtime. A masked password field also does not prove the value was never sent over an API or to the client.
 
-### Agent forwarding và khả năng sử dụng khóa
+### Agent forwarding and key usage capability
 
-Với SSH agent forwarding, private key không nhất thiết được sao chép sang jump theo giao thức, nhưng máy trung chuyển có thể được cấp khả năng yêu cầu agent thực hiện thao tác xác thực. Nếu jump bị xâm nhập, khả năng đó có thể bị lạm dụng trong phạm vi agent cho phép.
+With SSH agent forwarding, the private key is not necessarily copied to the jump host by the protocol, but the transit machine can be granted the ability to ask the agent to perform authentication operations. If the jump host is compromised, that ability can be abused within the scope the agent allows.
 
-Vì vậy, không coi “khóa vẫn ở client” là kết luận đủ về an toàn. Cần đánh giá có thật sự cần forwarding không, phạm vi được cấp, vòng đời và những đường thay thế phù hợp. Tránh bật rộng chỉ vì thuận tiện qua nhiều hop.
+Therefore, do not treat "the key stayed on the client" as a sufficient safety conclusion. Evaluate whether forwarding is genuinely needed, the granted scope, lifecycle, and suitable alternatives. Avoid enabling it broadly just for convenience across multiple hops.
 
-Với mô hình RDP/desktop trung chuyển, cơ chế xử lý hoặc ủy quyền credential phụ thuộc chế độ xác thực và nền tảng. Không nên khẳng định một jump desktop bất kỳ giữ được mọi credential ngoài bộ nhớ hoặc ngoài tầm quản trị viên máy đó.
+In an RDP/desktop transit model, credential handling or delegation mechanisms depend on authentication modes and platforms. Do not claim an arbitrary jump desktop keeps all credentials out of memory or out of reach of that machine's administrators.
 
-## 8. Ví dụ SSH qua jump và giới hạn quan sát
+## 8. SSH over jump example and observation limits
 
-Với OpenSSH có hỗ trợ tùy chọn tương ứng, một kết nối minh họa có thể viết:
+With OpenSSH supporting the corresponding option, an illustrative connection can be written:
 
 ```sh
 ssh -J operator@jump.prod.example admin@server-01.prod.example
 ```
 
-Các hostname và tài khoản trong ví dụ chỉ là tên minh họa. Lệnh diễn tả dùng một jump host để đi tới đích; nó không phải cấu hình PAM hoàn chỉnh và không nên được hiểu là đã có phê duyệt, JIT, vault hoặc ghi phiên.
+Hostnames and accounts in the example are illustrative names only. The command describes using a jump host to reach a target; it is not a complete PAM configuration and should not be read as having approval, JIT, vaulting, or session recording.
 
-Trong mô hình ProxyJump, jump hỗ trợ đường chuyển tiếp để client thiết lập kết nối SSH tới đích. Phiên SSH đích vẫn có cơ chế xác thực và mã hóa riêng giữa client và tài nguyên. Do đó:
+In the `ProxyJump` model, the jump host supports a forwarding path for the client to establish an SSH connection to the target. The target SSH session still has its own authentication and encryption between the client and the resource. Therefore:
 
-- Client cần được phép sử dụng jump và được phép xác thực tới đích theo chính sách riêng.
-- Cần quản lý trust/host identity của cả jump và đích.
-- Jump có thể quan sát thông tin kết nối phù hợp nhưng không mặc nhiên đọc được nội dung terminal của phiên SSH đích.
-- Credential/key dùng tại client vẫn cần bảo vệ; thêm `-J` không tự thay đổi vòng đời hoặc nơi giữ credential.
+- The client must be authorized to use the jump host and authorized to authenticate to the target under separate policies.
+- Trust/host identity for both jump and target must be managed.
+- The jump host can observe appropriate connection info, but does not inherently read terminal contents of the target SSH session.
+- Credentials/keys used at the client still need protection; adding `-J` does not automatically change credential lifecycles or storage locations.
 
-Nếu yêu cầu phải ghi nội dung lệnh/terminal hoặc dùng credential thay người dùng, cần một cơ chế khác hoặc bổ sung đáp ứng yêu cầu, như proxy xử lý giao thức hoặc kiểm soát tại endpoint/đích. Phải xác minh khả năng thật của triển khai.
+If requirements call for recording command/terminal content or using credentials on behalf of the user, a different or supplementary mechanism is required, such as a protocol-processing proxy or endpoint/target controls. Actual implementation capabilities must be verified.
 
-Không nên tắt kiểm tra host identity để vượt qua cảnh báo kết nối. Cảnh báo có thể do thay đổi hợp lệ hoặc do sai/giả mạo đích; cần xác minh theo quy trình quản lý trust trước khi dùng credential.
+Do not disable host identity checks to bypass connection warnings. Warnings may stem from legitimate changes or a wrong/spoofed target; verify via trust management procedures before using credentials.
 
-Phạm vi chuyển tiếp cũng phải được giới hạn. Nếu tài khoản jump được phép mở đường đến mọi địa chỉ/cổng trong mạng, nó có thể trở thành một cổng kết nối rộng hơn nhu cầu. Quyền truy cập tới một jump không nên mặc nhiên là quyền chuyển tiếp tùy ý.
+Forwarding scope must also be constrained. If a jump account is permitted to open paths to any address/port in the network, it can become a broader connectivity gateway than needed. Access to a jump host should not imply arbitrary forwarding rights.
 
-## 9. Gia cố jump server như endpoint quản trị nhạy cảm
+## 9. Hardening the jump server as a sensitive admin endpoint
 
-Jump server cần được vận hành với bộ công cụ và dịch vụ phục vụ quản trị đã xác định. Cài thêm công cụ, plugin hoặc cho người dùng thay code có thể làm tăng bề mặt tấn công và khả năng quan sát credential/phiên.
+A jump server must be operated with a defined set of administrative tools and services. Installing extra tools, plugins, or letting users modify code can expand the attack surface and visibility into credentials/sessions.
 
-| Miền kiểm soát | Nội dung cần thiết kế |
+| Control domain | Content to design |
 |---|---|
-| Hệ điều hành và dịch vụ | Cấu hình được quản lý, cập nhật theo quy trình, giảm dịch vụ không cần thiết |
-| Công cụ quản trị | Nguồn cài đặt, phiên bản được chấp thuận, quyền thay đổi và kiểm soát plugin |
-| Tài khoản tại jump | Danh tính cá nhân, quyền tối thiểu và quyền quản trị máy được tách |
-| Kết nối | Đường vào, đường ra và danh mục đích/giao thức được giới hạn |
-| Dữ liệu cục bộ | Tệp tạm, cấu hình, clipboard, cache và dump được bảo vệ theo nhu cầu |
-| Quản lý thay đổi | Ai sửa policy, công cụ, mạng, image hoặc pipeline triển khai |
-| Quan sát | Sức khỏe, dấu hiệu xâm nhập, thay đổi cấu hình và tình trạng bằng chứng |
+| OS and services | Managed configuration, procedural updates, reduced unnecessary services |
+| Admin tools | Installation sources, approved versions, modification permissions, and plugin controls |
+| Jump accounts | Personal identities, least privilege, and separated machine administration |
+| Connectivity | Restricted inbound, outbound, and target/protocol catalog |
+| Local data | Temp files, configs, clipboard, cache, and dumps protected per need |
+| Change management | Who edits policies, tools, network, images, or deployment pipelines |
+| Observation | Health, compromise indicators, configuration drift, and evidence status |
 
-Công việc thông thường như đọc email hoặc truy cập web không liên quan đến quản trị làm tăng nội dung không tin cậy được xử lý trên endpoint nhạy cảm. Nên xác định rõ mục đích sử dụng jump và tách những công việc đó theo mô hình vận hành.
+General work such as reading email or non-admin web browsing increases untrusted content processed on a sensitive endpoint. Clearly define jump usage purposes and separate those tasks per operating model.
 
-Nếu người dùng có thể chạy code tùy ý với quyền mạnh trên jump, phải đánh giá khả năng họ đọc dữ liệu phiên khác, thay công cụ hoặc truy cập credential trong bộ nhớ. Chỉ phân thư mục theo username chưa đủ để bảo đảm cách ly.
+If users can run arbitrary code with strong privileges on the jump host, evaluate their ability to read other session data, alter tools, or access in-memory credentials. Separating directories by username alone does not guarantee isolation.
 
-Quyền quản trị hạ tầng chứa jump cũng quan trọng: snapshot, console, image, runtime và pipeline có thể tạo quyền gián tiếp dù tài khoản đó không có quyền đọc secret trong vault.
+Infrastructure admin permissions hosting the jump server also matter: snapshots, consoles, images, runtimes, and pipelines can create indirect privilege even when an account lacks vault secret read access.
 
-### Kiểm soát truyền dữ liệu
+### Data transfer controls
 
-Clipboard, file transfer, drive mapping, tunnel và những tính năng tương tự có thể phục vụ công việc hợp lệ nhưng cũng mở kênh đưa dữ liệu hoặc công cụ qua ranh giới. Cần quyết định chức năng nào được phép, ai được phép và bằng chứng nào được giữ.
+Clipboard, file transfer, drive mapping, tunnels, and similar features can serve legitimate work while also opening channels to move data or tools across boundaries. Decide which features are permitted, who is allowed, and what evidence is kept.
 
-Tắt một chức năng trong client không chứng minh mọi đường truyền cùng mục đích đã bị chặn. Cần xem giao thức, quyền trên jump và quyền tại tài nguyên. Người có shell hoặc công cụ thực thi rộng có thể tạo những đường khác ngoài giao diện dự kiến.
+Disabling a feature in the client does not prove all transfer paths serving the same purpose are blocked. Examine the protocol, jump privileges, and target privileges. Someone with a shell or broad execution tools can create paths outside the intended UI.
 
-## 10. Vòng đời phiên và kết thúc quyền
+## 10. Session lifecycle and privilege termination
 
-Một phiên qua jump thường có nhiều lớp: client tới jump, jump tới tài nguyên, phiên tại đích và những tác vụ được khởi phát. Thiết kế phải quản lý các lớp này thay vì chỉ theo dõi người dùng đã đóng cửa sổ hay chưa.
+A session through a jump server typically has multiple layers: client to jump, jump to resource, target-side session, and spawned tasks. The design must manage these layers rather than only tracking whether the user closed a window.
 
-| Mốc | Câu hỏi cần trả lời |
+| Milestone | Questions to answer |
 |---|---|
-| Trước mở phiên | Chủ thể, tài nguyên, account, profile và thời hạn nào đã được cho phép? |
-| Kích hoạt | Grant còn hiệu lực, đúng người/đích và chưa bị sử dụng trái policy không? |
-| Đang hoạt động | Có giám sát, kiểm tra điều kiện và giới hạn chức năng bắt buộc không? |
-| Mất kết nối | Phiên jump hoặc đích còn sống không, có cho reconnect không? |
-| Hết hạn/thu hồi | Điểm nào chặn quyền mới, đóng kết nối và xử lý quyền tại đích? |
-| Kết thúc | Những phần nào đã xác nhận, phần nào cần đối soát? |
+| Pre-session | Which subject, resource, account, profile, and duration were authorized? |
+| Activation | Is the grant still valid, matching person/target, and not used against policy? |
+| Active | Are mandatory monitoring, condition checks, and feature limits active? |
+| Disconnect | Are the jump or target sessions still alive, and is reconnect permitted? |
+| Expiration/revocation | Where are new permissions blocked, connections closed, and target privileges handled? |
+| Termination | Which parts are confirmed, and which parts need reconciliation? |
 
-Một RDP disconnect không tự là logoff. Một kết nối SSH đóng không chắc dừng mọi process tách rời hoặc job đã được lên lịch. Ngắt đường vào jump cũng chưa chắc đóng những kết nối từ jump tới tài nguyên nếu mô hình cho phép chúng tồn tại độc lập.
+An RDP disconnect is not automatically a logoff. Closing an SSH connection does not guarantee stopping detached processes or scheduled jobs. Cutting off entry to the jump host also does not guarantee closing connections from the jump host to resources if the model allows them to persist independently.
 
-JIT hết hạn cần được thực thi ở lớp phù hợp. Gỡ role/nhóm không tự loại bỏ mọi quyền đã nằm trong token hoặc phiên đang chạy. Hệ thống phải xác định khi nào đóng phiên, vô hiệu token, gỡ quyền hoặc dùng biện pháp khác theo khả năng nền tảng.
+JIT expiration must be enforced at the appropriate layer. Removing a role/group does not automatically strip privileges already inside active tokens or running sessions. The system must define when to close sessions, invalidate tokens, remove rights, or apply other platform-supported measures.
 
-### Rotation sau sử dụng
+### Post-use rotation
 
-Có thể có policy rotation credential sau một lần sử dụng nhạy cảm hoặc khi nghi lộ lọt. Nhưng đổi password không tự kết thúc mọi phiên đã xác thực, và một tài khoản dịch vụ có thể còn consumer khác cần cập nhật.
+There may be a policy to rotate credentials after sensitive use or suspected exposure. However, changing a password does not automatically terminate all authenticated sessions, and a service account may have other consumers needing updates.
 
-Cần phối hợp trạng thái phiên, vault, tài nguyên và consumer. Không nên đổi credential sau mọi lần disconnect mà không biết tài khoản dùng chung cho những gì.
+Coordinate session state, vault, resources, and consumers. Do not rotate credentials after every disconnect without knowing what shared accounts are used for.
 
-## 11. Giám sát, ghi nhận và bằng chứng
+## 11. Monitoring, logging, and evidence
 
-Jump server có thể tạo nhiều lớp bằng chứng, nhưng cần hiểu mỗi lớp chứng minh điều gì.
+A jump server can produce multiple layers of evidence, but it is necessary to understand what each layer proves.
 
-| Nguồn | Có thể hỗ trợ chứng minh | Giới hạn cần lưu ý |
+| Source | Can help prove | Limits to note |
 |---|---|---|
-| Log truy cập jump | Ai đăng nhập, thời điểm, nguồn và kết quả theo dữ liệu thu được | Không tự cho biết mọi hành động trên đích |
-| Metadata chuyển tiếp | Kết nối đến tài nguyên nào và trong khoảng nào | Không tự là nội dung phiên mã hóa |
-| Proxy/agent ghi phiên | Nội dung hoặc sự kiện trong phạm vi giao thức/công cụ hỗ trợ | Có thể có khoảng trống, kênh khác hoặc nội dung không quan sát được |
-| Log tài nguyên | Tài khoản đích, hành động/sự kiện mà đích ghi nhận | Có thể chỉ thấy tài khoản chung, cần ánh xạ về người khởi tạo |
-| Policy/PAM | Lý do, phê duyệt, profile, grant và thời hạn | Quyết định cho phép chưa là bằng chứng mọi ràng buộc đã thực thi |
+| Jump access logs | Who logged in, when, source, and outcome per captured data | Does not automatically show all actions on the target |
+| Forwarding metadata | Which resource was connected to and during what interval | Is not itself encrypted session content |
+| Session-recording proxy/agent | Content or events within supported protocol/tool scope | May have gaps, alternate channels, or unobservable content |
+| Resource logs | Target account, actions/events recorded by the target | May only show a shared account, needing mapping back to initiator |
+| Policy/PAM | Justification, approval, profile, grant, and duration | Allow decision is not proof all constraints were enforced |
 
-Shell history không phải một bản kiểm toán đầy đủ, đáng tin cậy cho mọi tác vụ. Nó có thể không ghi những hoạt động qua giao thức khác, công cụ hoặc ngữ cảnh khác, và có thể bị ảnh hưởng bởi cấu hình/quyền người dùng.
+Shell history is not a complete, reliable audit log for all tasks. It may omit activities via other protocols, tools, or contexts, and can be affected by user configurations/permissions.
 
-Bằng chứng nên nối danh tính cá nhân, request/grant ID, session ID, jump/proxy xử lý, tài nguyên/tài khoản đích, policy và kết quả kết thúc. Khi dùng tài khoản đích chung, mối liên kết này đặc biệt quan trọng.
+Evidence should connect personal identity, request/grant ID, session ID, handling jump/proxy, target resource/account, policy, and termination outcome. When using shared target accounts, this link is especially important.
 
-Không ghi password, private key hoặc token đầy đủ vào log. Bản ghi terminal/video có thể chứa dữ liệu nhạy cảm trên tài nguyên nên quyền xem, tải, lưu giữ và bảo vệ tính toàn vẹn cần được quản trị.
+Do not log full passwords, private keys, or tokens. Terminal/video recordings may contain sensitive resource data, so viewing, downloading, retention, and integrity protection must be governed.
 
-Người vận hành jump không nên mặc nhiên có thể xóa mọi dấu vết của chính mình. Cần xem quyền cấu hình đích log, tài khoản hạ tầng lưu bằng chứng và khả năng đối chiếu với nguồn khác. Tính toàn vẹn của bản ghi đã nhận không tự chứng minh nguồn bị xâm nhập đã phát đầy đủ sự kiện.
+Jump operators should not inherently be able to delete all traces of their own activity. Examine log destination configuration rights, evidence storage infrastructure accounts, and cross-checking with other sources. Integrity of received records does not by itself prove a compromised source emitted complete events.
 
-## 12. Tính sẵn sàng, lỗi và đường khẩn cấp
+## 12. Availability, failures, and emergency paths
 
-Tập trung đường quản trị qua jump làm tăng nhu cầu vận hành và khôi phục điểm đó. Nếu jump lỗi, tổ chức cần biết phiên nào bị ảnh hưởng, quyền nào còn ở đích và cách tiếp tục xử lý sự cố theo thẩm quyền.
+Centralizing administrative paths through a jump host increases operational and recovery requirements for that point. If the jump host fails, the organization needs to know which sessions are impacted, which rights remain on targets, and how to continue incident handling under authority.
 
-| Tình huống | Hành vi cần quy định |
+| Situation | Behavior to specify |
 |---|---|
-| Không xác thực được vào jump | Không mở đường thay thế không kiểm soát; có thông báo và runbook phù hợp |
-| Vault/broker lỗi | Không tự trả password hoặc dùng tài khoản toàn quyền dự phòng cho mọi người |
-| Không thể ghi phiên bắt buộc | Chặn mở mới hoặc xử lý phiên hiện hữu theo policy đã định |
-| Mất kết nối client | Kiểm tra trạng thái tại jump/đích, reconnect đúng người và thời hạn |
-| Jump khởi động lại | Đối soát phiên, quyền tạm, bản ghi chưa chuyển và tác vụ còn tồn tại |
-| Không tới được một đích | Không suy ra credential sai và tự reset tài khoản |
-| Lệnh thu hồi không được xác nhận | Giữ phần chưa xác minh, cảnh báo và xử lý theo runbook |
+| Unable to authenticate to jump | Do not open uncontrolled alternative paths; provide clear notice and runbooks |
+| Vault/broker failure | Do not automatically reveal passwords or use a fallback full-privilege account for everyone |
+| Mandatory session recording unavailable | Block new openings or handle existing sessions per defined policy |
+| Client connectivity lost | Check state at jump/target; reconnect only valid person within duration |
+| Jump restarts | Reconcile sessions, temporary rights, unsent recordings, and lingering tasks |
+| Target unreachable | Do not assume wrong credentials and automatically reset account |
+| Revocation command unconfirmed | Retain unverified part, alert, and handle per runbook |
 
-Nhiều jump server có thể cải thiện tiếp nhận kết nối mới, nhưng không bảo đảm một desktop hoặc phiên SSH đang chạy được chuyển sang node khác không gián đoạn. Cần nêu riêng bảo đảm cho yêu cầu mới, phiên hiện hữu và dữ liệu bằng chứng.
+Multiple jump servers can improve acceptance of new connections, but do not guarantee an active desktop or SSH session migrates seamlessly to another node. State separate guarantees for new requests, existing sessions, and evidence data.
 
-Nếu mất control plane mà phiên vẫn có thể hoạt động, cần giới hạn tiếp tục theo lease hoặc policy cục bộ đã được chấp thuận. Điểm thực thi không thể tự biết mọi quyết định thu hồi mới khi kênh thông tin không còn hoạt động.
+If the control plane is lost while sessions can still run, bound continuation via leases or approved local policies. An enforcement point cannot automatically know new revocation decisions when the communication channel is down.
 
 ### Break-glass
 
-Đường khẩn cấp cần được thiết kế trước: người được dùng, cách lấy quyền khi thành phần trung tâm lỗi, phạm vi, thời hạn, lưu bằng chứng và đối soát sau sử dụng. Một đường trực tiếp có credential được chia sẻ vô thời hạn không phải cơ chế khẩn cấp được kiểm soát.
+An emergency path must be designed in advance: who can use it, how to obtain privileges when central components fail, scope, duration, evidence preservation, and post-use reconciliation. A direct path with permanently shared credentials is not a controlled emergency mechanism.
 
-Nếu mục tiêu là xử lý lỗi jump hoặc nguồn danh tính, các phụ thuộc lấy quyền khẩn cấp phải phù hợp kịch bản. Không đặt toàn bộ credential cứu hộ ở nơi chỉ truy cập được sau khi đi qua chính thành phần đang hỏng.
+If the goal is handling jump or identity source failures, emergency access dependencies must fit the scenario. Do not place all rescue credentials where they are reachable only after traversing the failing component itself.
 
-## 13. Tình huống minh họa
+## 13. Illustrative scenario
 
-Một nhóm vận hành cần quản trị hai máy chủ thanh toán production. Ban đầu, mỗi kỹ sư có thể đi từ VPN tới nhiều máy chủ bằng khóa hoặc password lưu riêng. Tổ chức muốn thu hẹp đường truy cập, hạn chế secret phân phối và có bằng chứng gắn với công việc.
+An operations team needs to administer two production payment servers. Initially, each engineer could go from VPN to many servers using individually saved keys or passwords. The organization wants to narrow access paths, restrict secret distribution, and produce work-linked evidence.
 
-### Thiết kế phạm vi
+### Scope design
 
-Nhóm quyết định dùng một đường jump tích hợp proxy PAM cho production. Người dùng có danh tính cá nhân, điều kiện MFA và thiết bị theo policy; quyền đề nghị và quyền tại từng máy chủ được phân biệt. Proxy dùng credential được quản lý, profile quyền được cưỡng chế tại nơi phù hợp và phiên bắt buộc được ghi.
+The team decides to use a jump path integrated with a PAM proxy for production. Users have personal identities, MFA, and device conditions per policy; request rights and per-server rights are distinguished. The proxy uses managed credentials, permission profiles are enforced where appropriate, and mandatory sessions are recorded.
 
-Firewall và quyền tài nguyên được điều chỉnh theo kế hoạch để những đường truy cập trực tiếp không được phép không còn hoạt động. Các khóa, tài khoản cục bộ và đường khẩn cấp được kiểm kê riêng; chỉ dựng jump mà giữ nguyên mọi đường cũ chưa đáp ứng mục tiêu.
+Firewalls and resource permissions are adjusted as planned so unauthorized direct access paths no longer work. Keys, local accounts, and emergency paths are inventoried separately; merely setting up a jump server while leaving all old paths intact does not meet the goal.
 
-### Một yêu cầu truy cập
+### An access request
 
-Kỹ sư Linh cần kiểm tra trạng thái dịch vụ. Yêu cầu được đánh giá trên đúng hai tài nguyên được giao, không tự có shell quản trị toàn quyền. Khi cần tác vụ restart, Linh phải có quyền/profile tương ứng và những điều kiện phê duyệt áp dụng.
+Engineer Linh needs to check service status. The request is evaluated for the exact two assigned resources, without automatically granting a full administrative shell. When a restart task is needed, Linh must hold the corresponding permission/profile and applicable approval conditions.
 
-Trong ví dụ học tập, một quyền tạm có thể giới hạn 15 phút; thời hạn thật phải theo policy và công việc. Grant không được dùng cho tài nguyên khác hoặc kéo dài chỉ bằng việc mở lại cửa sổ.
+In this learning example, a temporary grant might be bounded to 15 minutes; real durations must follow policy and work needs. Grants must not be used for other resources or extended merely by reopening a window.
 
-### Mất kết nối và kết thúc
+### Disconnect and termination
 
-Client mất mạng khi phiên đã hoạt động. Hệ thống không coi đó là đã logoff tại đích. Proxy/broker xác định trạng thái, áp dụng reconnect trong thời hạn và ngăn sử dụng lại khi quyền đã bị thu hồi.
+The client loses network while a session is active. The system does not treat that as a target logoff. The proxy/broker determines status, enforces reconnect within remaining duration, and prevents reuse once access is revoked.
 
-Khi hết hạn, đường truy cập bị đóng, quyền tạm được xử lý và kết quả đối soát được ghi. Nếu endpoint chưa xác nhận gỡ quyền, báo cáo giữ hạng mục chưa xác minh thay vì đánh dấu toàn bộ hoàn tất.
+At expiration, the access path is closed, temporary rights are handled, and reconciliation results are recorded. If the endpoint has not confirmed privilege removal, the report keeps an unverified item rather than marking everything complete.
 
-Nếu nhóm chỉ dùng ProxyJump thông thường, cần mô tả kết quả khác: nó có thể đáp ứng đường kết nối được giới hạn nhưng không tự cung cấp việc dùng credential thay hoặc ghi terminal nội dung. Khi yêu cầu kiểm soát thay đổi, phải bổ sung đúng cơ chế thay vì gán thêm bảo đảm cho tên gọi jump.
+If the team only uses standard `ProxyJump`, describe the different outcome: it can satisfy a restricted connectivity path, but does not inherently provide credential substitution or terminal content recording. When control requirements change, add the right mechanism rather than attributing extra guarantees to the "jump" label.
 
-## 14. Kiểm tra thiết kế và lỗi thường gặp
+## 14. Design checks and common mistakes
 
-Các tình huống sau dùng để lập kế hoạch kiểm chứng trong phạm vi được phép. Cần kiểm tra ở API, mạng, jump và đích phù hợp, không chỉ quan sát giao diện.
+The following scenarios serve for planning verification within authorized scope. Check at the API, network, jump, and target layers as appropriate, not just the UI.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Người hợp lệ vào jump và tới tài nguyên được giao | Thành công theo quyền, có liên kết danh tính và bằng chứng |
-| Người chỉ được vào jump thử dùng tài nguyên khác | Bị chặn ở những lớp có thẩm quyền tương ứng |
-| Endpoint thử đường trực tiếp ngoài thiết kế | Không vượt được ranh giới quản trị theo policy |
-| Danh tính dev dùng đường prod | Bị từ chối nếu không có ủy quyền prod riêng |
-| Sửa hostname/account/secret ID trong yêu cầu | Không kết nối ngoài danh mục và grant đã cấp |
-| Host identity của jump hoặc đích không đúng | Không bỏ qua để dùng credential với đích chưa được xác minh |
-| Người có quyền mở phiên gọi reveal/export | Không được xem secret nếu thiếu quyền riêng |
-| Kết nối SSH trung chuyển có nội dung mã hóa riêng | Báo đúng giới hạn quan sát; không khẳng định đã ghi terminal tại jump |
-| Client disconnect hoặc grant hết hạn | Phiên/quyền ở đích được xử lý và báo theo phạm vi đã xác nhận |
-| Recorder hoặc jump lỗi | Có hành vi suy giảm và đối soát được quy định trước |
-| Credential cũ/khóa cũ còn đường sử dụng | Được phát hiện và xử lý theo kế hoạch, không bị bỏ qua vì jump đã hoạt động |
+| Valid user enters jump and reaches assigned resource | Succeeds per permissions, with identity linkage and evidence |
+| User only permitted into jump tries accessing another resource | Blocked at the corresponding authoritative layers |
+| Endpoint tries direct path outside design | Cannot bypass administrative boundary per policy |
+| Dev identity uses prod path | Denied without separate prod authorization |
+| Modifying hostname/account/secret ID in request | Does not connect outside catalog and issued grant |
+| Incorrect jump or target host identity | Does not skip check to use credentials with unverified target |
+| User with session-open permission calls reveal/export | Cannot view secret without separate permission |
+| Transit SSH connection with separate encrypted content | Reports observation limits accurately; does not claim jump recorded terminal |
+| Client disconnects or grant expires | Target session/rights handled and reported within confirmed scope |
+| Recorder or jump fails | Predefined degraded behavior and reconciliation exist |
+| Legacy credentials/old keys still have usable paths | Discovered and handled per plan, not ignored because jump works |
 
-Những lỗi thường gặp:
+Common mistakes:
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Coi jump là PAM đầy đủ | Thiếu policy, vault, giới hạn và bằng chứng | Mô tả rõ chức năng và bổ sung điểm kiểm soát cần thiết |
-| Jump có quyền ra toàn mạng | Một phiên bị chiếm có đường tiếp cận rộng | Giới hạn đích/giao thức và quyền tại tài nguyên |
-| Dùng tài khoản jump chung | Khó quy trách nhiệm và thu hồi theo người | Danh tính riêng, liên kết phiên và kiểm soát tài khoản đích chung khi cần |
-| Sao chép private key/password lên jump cho tiện | Tăng số bản sao và phạm vi lộ lọt | Thiết kế đường credential, vault/broker và quyền sử dụng theo nhu cầu |
-| Bật forwarding rộng mà không đánh giá | Máy trung chuyển có thể lạm dụng khả năng xác thực/chuyển tiếp | Chỉ cho chức năng thật sự cần, theo phạm vi và thời hạn |
-| Giả định mọi hop đều ghi được nội dung | Có khoảng trống kiểm toán | Xác minh nơi kết thúc/quan sát giao thức và nguồn bằng chứng |
-| Dùng chung jump cho nhiều miền tin cậy không được xem xét | Xâm nhập một vùng có thể ảnh hưởng vùng khác | Tách phạm vi, danh tính, credential và quyền quản trị phù hợp |
-| Đóng cửa sổ được coi là đã thu hồi | Phiên/quyền/tác vụ ở đích vẫn tồn tại | Quản lý vòng đời và xác nhận ở điểm thực thi |
+| Treating a jump host as complete PAM | Lacks policy, vaulting, limits, and evidence | Clearly describe features and add needed control points |
+| Jump can reach the entire network | A compromised session has broad reach | Restrict targets/protocols and resource-side permissions |
+| Using shared jump accounts | Hard to attribute and revoke per person | Individual identities, session linkage, and shared target controls if needed |
+| Copying private keys/passwords onto jump for convenience | Increases copies and leak exposure | Design credential paths, vault/broker, and usage rights per need |
+| Enabling broad forwarding without evaluation | Transit machine can abuse auth/forwarding capabilities | Allow only truly needed features, scoped and time-bound |
+| Assuming every hop records content | Audit gaps | Verify where protocol terminates/is observed and evidence sources |
+| Sharing jump across unexamined trust domains | Compromise in one zone can affect another | Separate scope, identities, credentials, and admin rights appropriately |
+| Closing window treated as revocation | Target sessions/privileges/tasks persist | Manage lifecycle and confirm at enforcement points |
 
-Để tự kiểm tra thiết kế, hãy trả lời:
+To self-check a design, answer:
 
-1. Jump cung cấp shell/desktop, chuyển tiếp kết nối hay xử lý giao thức như một proxy?
-2. Người được vào jump có thể kết nối tới những tài nguyên nào và lớp nào cưỡng chế giới hạn đó?
-3. Credential đích nằm ở đâu trong lúc sử dụng, và ai có thể điều khiển thành phần đó?
-4. Nếu dùng SSH ProxyJump, nội dung phiên đích được quan sát hoặc ghi ở đâu?
-5. Có đường trực tiếp, khóa cũ, tài khoản cục bộ hoặc đường khẩn cấp nào vượt ranh giới không?
-6. Khi mất mạng hoặc hết hạn JIT, phiên, token, quyền và tác vụ tại đích được xử lý thế nào?
-7. Nếu jump bị xâm nhập, những môi trường và credential nào có thể bị ảnh hưởng?
-8. Khi jump hoặc broker lỗi, đường khôi phục có còn truy cập được đúng kịch bản và thẩm quyền không?
+1. Does the jump host provide a shell/desktop, forward connections, or process protocols as a proxy?
+2. Which resources can someone entering the jump host connect to, and which layer enforces that limit?
+3. Where do target credentials reside during use, and who can control that component?
+4. If using SSH `ProxyJump`, where is target session content observed or recorded?
+5. Are there direct paths, old keys, local accounts, or emergency paths bypassing the boundary?
+6. Upon network loss or JIT expiration, how are sessions, tokens, privileges, and tasks at the target handled?
+7. If the jump server is compromised, which environments and credentials could be affected?
+8. When the jump server or broker fails, is the recovery path still reachable under the intended scenario and authority?
 
-Jump server có giá trị khi trở thành một phần của đường quản trị được thiết kế rõ: danh tính có thể quy trách nhiệm, kết nối được thu hẹp, credential được bảo vệ, quyền tại đích phù hợp và vòng đời phiên được kiểm chứng. Những bảo đảm này cần được xác nhận theo mô hình triển khai thật, không suy ra chỉ từ việc đã có một máy trung chuyển.
+A jump server has value when it becomes part of a clearly designed administrative path: attributable identities, narrowed connectivity, protected credentials, appropriate target privileges, and verified session lifecycles. These guarantees must be confirmed against the real deployment model, not inferred solely from having an intermediary machine.

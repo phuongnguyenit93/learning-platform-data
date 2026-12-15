@@ -1,345 +1,345 @@
-# Kiểm thử password mới sau rotation trong PAM
+# Testing a New Password After Rotation in PAM
 
-## 1. Mục tiêu của việc kiểm thử
+## 1. Purpose of Testing
 
-Sau khi thay mật khẩu, hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM) cần xác minh **password mới thực sự được đúng nguồn xác thực chấp nhận cho đúng tài khoản, qua một lần xác thực mới**.
+After changing a password, a Privileged Access Management (PAM) system must verify that **the new password is actually accepted by the right authentication source for the right account, via a fresh authentication**.
 
-Một phản hồi đổi mật khẩu thành công chưa đủ để kết luận điều đó. Vault có thể lưu sai phiên bản, connector có thể tác động nhầm đối tượng hoặc ứng dụng có thể tiếp tục dùng một kết nối cũ.
+A successful password-change response alone is insufficient to conclude this. The vault may store the wrong version, the connector may have acted on the wrong object, or applications may continue using an old connection.
 
-Kiểm thử cần trả lời riêng những câu hỏi:
+Testing must answer distinct questions separately:
 
-1. Đã kết nối tới đúng tài nguyên và xác minh danh tính máy chủ chưa?
-2. Tài khoản và nguồn xác thực có đúng phạm vi không?
-3. Có thực sự dùng password mới, thay vì credential khác hoặc bản cache không?
-4. Nguồn xác thực có chấp nhận lần đăng nhập mới không?
-5. Tài khoản có thực hiện được tác vụ cần thiết trong giới hạn quyền không?
-6. Consumer đã lấy và sử dụng phiên bản mới chưa?
-7. Password cũ, phiên cũ và các đường truy cập khác đã được xử lý theo mục tiêu chưa?
+1. Did it connect to the right resource and verify host identity?
+2. Are the account and authentication source in the right scope?
+3. Was the new password actually used, rather than another credential or cached copy?
+4. Did the authentication source accept the fresh login?
+5. Can the account perform required operations within its privilege boundaries?
+6. Have consumers fetched and used the new version?
+7. Have the old password, old sessions, and alternative access paths been handled per objective?
 
-Các kết quả này liên quan nhưng không thể thay thế nhau. Bài học tập trung vào cách thiết kế kiểm thử, phân loại kết quả và lưu bằng chứng, không thực hiện thay đổi trên một nền tảng cụ thể.
+These outcomes are related yet cannot substitute for one another. This lesson focuses on designing tests, classifying outcomes, and storing evidence, without performing changes on a specific platform.
 
-## 2. Phân biệt những mức bằng chứng
+## 2. Distinguishing Levels of Evidence
 
-| Kết quả quan sát | Điều được chứng minh | Điều chưa được chứng minh |
+| Observed Outcome | What Is Proven | What Is Not Proven |
 |---|---|---|
-| Tác vụ rotation đã chạy | Có một lần thực thi hoặc yêu cầu | Đích đã đổi và password mới dùng được |
-| Nguồn báo đã đổi | Nguồn trả kết quả áp dụng theo cơ chế | Consumer đã sử dụng phiên bản mới |
-| Vault có phiên bản mới | Dữ liệu quản lý đã được ghi | Nguồn xác thực chấp nhận giá trị đó |
-| Client tạo đối tượng kết nối mới | Client đã thực hiện một bước | Có phiên xác thực mới ở tầng giao thức |
-| Xác thực mới đúng phương thức thành công | Password được kiểm tra trong ngữ cảnh xác định | Quyền ứng dụng đủ hoặc password cũ hết hiệu lực |
-| Tác vụ đại diện thành công | Một chức năng đạt tiêu chí trong phạm vi | Mọi consumer và mọi đường đều đạt |
-| Password cũ bị từ chối có căn cứ | Một kiểm tra hoặc trạng thái nguồn xác nhận theo phạm vi | Mọi phiên cũ đã kết thúc |
-| Phiên được xác nhận đã đóng | Phiên cụ thể đã kết thúc | Không còn credential hoặc grant khác |
+| Rotation task ran | An execution or request occurred | Target changed and new password works |
+| Source reported changed | Source returned apply result per mechanism | Consumers are using the new version |
+| Vault holds new version | Management data was written | Authentication source accepts that value |
+| Client created new connection object | Client performed a step | A fresh protocol-level auth session occurred |
+| Fresh auth with right method succeeded | Password tested in defined context | App privileges suffice or old password is invalid |
+| Representative operation succeeded | One function met criteria in scope | All consumers and all paths pass |
+| Old password rejected with basis | One check or source status confirmed per scope | All old sessions have terminated |
+| Session confirmed closed | Specific session ended | No other credentials or grants remain |
 
-Không nên có một cờ PASS duy nhất mà không biết nó đại diện mức nào.
+Do not have a single PASS flag without knowing which level it represents.
 
-Ví dụ, một kiểm tra có thể đạt ở mức xác thực password mới nhưng toàn bộ rotation vẫn chưa hoàn tất vì job theo lịch chưa cập nhật. Báo cáo phải giữ được sự khác biệt đó.
+For example, a check may pass at the new-password authentication level while the overall rotation remains incomplete because a scheduled job has not updated. Reporting must preserve that distinction.
 
-## 3. Xác định đối tượng và ngữ cảnh kiểm thử
+## 3. Defining Target Object and Testing Context
 
-### 3.1. Tài khoản không chỉ là tên đăng nhập
+### 3.1. An Account Is Not Just a Login Name
 
-Cần ràng buộc kiểm thử với:
+Bind testing to:
 
-- Account ID và phạm vi định danh.
-- Nguồn xác thực: local, directory, database, issuer hoặc cơ chế tương ứng.
-- Target ID, môi trường và endpoint.
-- Giao thức và đường truy cập.
-- Credential object cùng phiên bản cần kiểm tra.
-- Rotation ID hoặc tham chiếu thay đổi.
-- Danh tính thực hiện probe và quyền được phép.
+- Account ID and identity scope.
+- Authentication source: local, directory, database, issuer, or corresponding mechanism.
+- Target ID, environment, and endpoint.
+- Protocol and access path.
+- Credential object and version under test.
+- Rotation ID or change reference.
+- Identity running the probe and permitted privileges.
 
-Tên đăng nhập giống nhau ở hai môi trường không đủ để chứng minh đã kiểm tra đúng tài khoản. Một endpoint logic cũng có thể dẫn tới nhiều node hoặc nhiều lớp xác thực.
+Identical login names in two environments do not prove the right account was tested. A logical endpoint may also route to multiple nodes or multiple authentication layers.
 
-### 3.2. Đường trực tiếp và đường ứng dụng trả lời câu hỏi khác nhau
+### 3.2. Direct Paths and Application Paths Answer Different Questions
 
-Kiểm tra trực tiếp tới nguồn có thể giúp xác định password mới có hiệu lực. Kiểm tra theo đường ứng dụng giúp xác định consumer có lấy đúng password và kết nối được qua các lớp liên quan.
+Direct checks to the source help determine whether the new password is valid. Application-path checks help determine whether consumers fetch the right password and connect through involved layers.
 
-Nếu ứng dụng qua proxy, có thể có:
+If the application passes through a proxy, the following may exist:
 
 ~~~text
-Ứng dụng → xác thực với proxy.
-Proxy → lấy hoặc giữ credential upstream.
-Proxy → xác thực tới hệ thống đích.
+Application -> authenticates to proxy.
+Proxy -> fetches or holds upstream credential.
+Proxy -> authenticates to target system.
 ~~~
 
-Thành công ở lớp đầu chưa chứng minh lớp sau đã dùng password mới. Cần xác định rõ câu hỏi mà từng probe muốn trả lời.
+Success at the first layer does not prove the later layer used the new password. Clearly define the question each probe is meant to answer.
 
-### 3.3. Phạm vi phải có giới hạn rõ
+### 3.3. Scope Must Have Clear Bounds
 
-Không dùng một credential mới để thử trên hàng loạt tài nguyên ngoài kế hoạch. Hoạt động đó có thể gây khóa tài khoản, tạo tải và làm sai phạm vi kiểm chứng.
+Do not test a new credential across numerous unplanned resources. Doing so can cause account lockouts, generate load, and distort verification scope.
 
-Những endpoint, node hoặc consumer chưa được kiểm tra cần được giữ ở trạng thái tương ứng, không tự suy rộng từ một lần thành công.
+Untested endpoints, nodes, or consumers must remain in their corresponding status rather than extrapolating from one success.
 
-## 4. Lập hợp đồng kiểm thử trước khi rotation
+## 4. Establishing a Test Contract Before Rotation
 
-Một kế hoạch nên quy định đầu vào, điều kiện, bước thực hiện và tiêu chí kết quả.
+A plan should specify inputs, preconditions, execution steps, and outcome criteria.
 
-| Nhóm | Nội dung cần xác định |
+| Group | Content to Define |
 |---|---|
-| Định danh | Account, source, target, môi trường |
-| Credential | Tham chiếu phiên bản được phép dùng |
-| Phương thức | Password hay luồng nhiều yếu tố có password |
-| Tính mới | Cách loại trừ phiên hoặc credential cache không phù hợp |
-| Trust | Cách xác minh máy chủ và kênh truyền |
-| Hành động | Kiểm tra xác thực và tác vụ đại diện |
-| Giới hạn | Timeout, số lần thử, tốc độ và phạm vi |
-| Cleanup | Đóng phiên hoặc xử lý đối tượng tạo ra |
-| Bằng chứng | Metadata cần ghi và dữ liệu phải che |
-| Phục hồi | Điều kiện dừng, đối soát hoặc chuyển xử lý |
+| Identity | Account, source, target, environment |
+| Credential | Permitted version reference |
+| Method | Password or multi-factor flow involving password |
+| Freshness | How to exclude inappropriate cached sessions or credentials |
+| Trust | How host identity and transport channel are verified |
+| Action | Authentication check and representative operation |
+| Limits | Timeouts, attempt counts, rate, and scope |
+| Cleanup | Closing sessions or handling created objects |
+| Evidence | Metadata to record and data to mask |
+| Recovery | Stop conditions, reconciliation, or escalation |
 
-Các yêu cầu này phải phù hợp nền tảng. Không mặc định một tùy chọn trong client có cùng ý nghĩa trên mọi giao thức.
+These requirements must fit the platform. Do not assume a client option carries identical meaning across all protocols.
 
-### 4.1. Ràng buộc phiên bản credential
+### 4.1. Binding the Credential Version
 
-Nếu kiểm thử luôn đọc một alias như current, alias có thể đã đổi bởi tác vụ khác trước khi probe chạy.
+If testing always reads an alias such as current, another task may have changed that alias before the probe runs.
 
-Cần biết probe đã lấy phiên bản nào và kết quả thuộc rotation nào. Nếu hệ thống hỗ trợ đọc theo phiên bản hoặc kiểm tra generation, dùng cơ chế đó theo thiết kế.
+Know which version the probe fetched and which rotation the result belongs to. If the system supports versioned reads or generation checks, use that mechanism per design.
 
-Không ghi password hoặc hash đơn giản của password để chứng minh phiên bản. Dùng định danh và metadata được quản lý.
+Do not log passwords or simple password hashes to prove version. Use managed identifiers and metadata.
 
-### 4.2. Xác định tiêu chí riêng cho từng lớp
+### 4.2. Defining Separate Criteria per Layer
 
 ~~~text
 PASS_AUTHENTICATION:
-  Đúng nguồn, đúng tài khoản, đúng phương thức,
-  dùng phiên bản cần kiểm tra, có xác thực mới.
+  Right source, right account, right method,
+  using version under test, with fresh authentication.
 
 PASS_FUNCTION:
-  Tác vụ đại diện trong phạm vi được phép đạt.
+  Representative operation within authorized scope passes.
 
 PASS_CONSUMER:
-  Consumer được xác định đã dùng đường cập nhật và xác thực mới.
+  Identified consumer used updated path and fresh authentication.
 
 ROTATION_COMPLETE:
-  Đạt những điều kiện vòng đời đã cam kết,
-  bao gồm phần credential cũ, phiên và dependency nếu áp dụng.
+  Meets committed lifecycle conditions,
+  including old credential, sessions, and dependencies if applicable.
 ~~~
 
-Các tên trên là nhãn logic minh họa, không phải trạng thái sản phẩm.
+These names are illustrative logical labels, not product states.
 
-## 5. Bảo vệ password trong quá trình kiểm thử
+## 5. Protecting the Password During Testing
 
-### 5.1. Lấy secret qua cơ chế được quản lý
+### 5.1. Fetching Secrets via Managed Mechanisms
 
-Probe cần quyền đọc hoặc sử dụng đúng đối tượng, không phải quyền đọc mọi secret.
+The probe needs permission to read or use only the exact object, not read access to all secrets.
 
-Có thể dùng một tham chiếu credential bảo mật, agent hoặc cơ chế mà nền tảng hỗ trợ. Giá trị rõ chỉ nên tồn tại trong phạm vi cần thiết của luồng xử lý.
+Use a secure credential reference, agent, or platform-supported mechanism. Plaintext values should exist only within the needed scope of the processing flow.
 
-Không truyền password qua tham số dòng lệnh dễ quan sát, URL, ticket, email hoặc trường log chẩn đoán.
+Do not pass passwords via visible command-line arguments, URLs, tickets, emails, or diagnostic log fields.
 
-### 5.2. Kiểm soát đầu ra của công cụ
+### 5.2. Controlling Tool Output
 
-Một client có thể in lại connection string, request, câu lệnh hoặc thông tin xác thực khi lỗi. Cần kiểm tra và cấu hình xử lý dữ liệu nhạy cảm trước khi dùng cho rotation.
+A client may print connection strings, requests, statements, or auth info on error. Inspect and configure sensitive-data handling before using it for rotation.
 
-Không chỉ che password trên giao diện PAM trong khi log của connector, trace hoặc audit phía dưới vẫn giữ giá trị.
+Do not mask passwords solely in the PAM UI while underlying connector logs, traces, or audits still retain values.
 
-Thông báo lỗi cũng nên được phân loại và lọc, thay vì lưu toàn bộ phản hồi không kiểm soát.
+Error messages should also be classified and filtered rather than saving full raw responses uncontrollably.
 
-### 5.3. Xử lý định dạng đúng cách
+### 5.3. Handling Formatting Properly
 
-Password mới có thể chứa ký tự cần được xử lý theo ngữ cảnh truyền. Lỗi mã hóa hoặc ghép chuỗi có thể khiến client gửi giá trị khác với giá trị trong vault.
+New passwords may contain characters needing proper handling for the transmission context. Encoding or string-concatenation bugs can cause a client to send a value different from the vault's.
 
-Ưu tiên các cơ chế truyền trường credential được hỗ trợ. Không tự ghép một connection string hoặc biểu thức quản trị rồi giả định mọi ký tự đều được hiểu nguyên vẹn.
+Prefer supported credential-field passing mechanisms. Do not build connection strings or admin expressions by raw concatenation and assume every character passes intact.
 
-Không giảm chất lượng password chỉ để che một lỗi xử lý định dạng của tích hợp mà chưa đánh giá nguyên nhân.
+Do not degrade password quality just to mask a formatting bug in an integration without assessing root cause.
 
-### 5.4. Kiểm thử không tạo thêm bản sao ngoài kiểm soát
+### 5.4. Testing Without Creating Uncontrolled Copies
 
-Không ghi password mới vào một tệp tạm thông thường rồi quên xử lý. Nếu nền tảng cần tệp hoặc vùng lưu tạm, quyền, vòng đời và dữ liệu chẩn đoán phải được quản lý phù hợp.
+Do not write the new password into an ordinary temporary file and forget cleanup. If the platform requires temporary files or staging buffers, manage permissions, lifecycle, and diagnostics appropriately.
 
-Xóa một tham chiếu trong chương trình không chứng minh mọi bản sao vật lý trong bộ nhớ đã bị xóa. Cần giảm phơi lộ và bảo vệ môi trường chạy thay vì dựa vào một cam kết xóa không được xác minh.
+Clearing a variable reference in code does not prove all physical memory copies were wiped. Minimize exposure and harden the runtime environment rather than relying on unverified zeroization promises.
 
-## 6. Bảo đảm một lần xác thực mới thật sự
+## 6. Guaranteeing a Genuinely Fresh Authentication
 
-### 6.1. Kết nối mới ở ứng dụng chưa chắc là phiên mới tại đích
+### 6.1. A New App Connection Is Not Necessarily a Fresh Target Session
 
-Một lệnh gọi lấy connection có thể chỉ mượn một kết nối đang có trong pool. Một đối tượng session mới ở client có thể dùng lại cookie, token hoặc kênh đã xác thực.
+A call to get a connection may simply borrow an existing one from a pool. A new client session object may reuse cookies, tokens, or an already-authenticated channel.
 
-Cần phương pháp tạo hoặc nhận diện một phiên xác thực mới ở lớp cần kiểm tra. Nếu không chứng minh được, kết quả phải nói rõ giới hạn.
+Use a method to create or identify a fresh authentication session at the layer under test. If unprovable, the outcome must explicitly state that limitation.
 
-### 6.2. Loại trừ cơ chế thay thế làm che password
+### 6.2. Excluding Alternative Mechanisms That Mask Passwords
 
-Tùy hệ thống, client có thể tự dùng:
+Depending on the system, a client may automatically use:
 
-- Danh tính tích hợp của môi trường chạy.
-- Vé hoặc token còn hiệu lực.
-- Khóa client hoặc chứng thư.
-- Cookie hoặc phiên đã đăng nhập.
-- Credential helper hoặc dữ liệu lưu sẵn.
-- Một phương thức fallback khác.
+- Integrated identity from the runtime environment.
+- Valid tickets or tokens.
+- Client keys or certificates.
+- Cookies or logged-in sessions.
+- Credential helpers or pre-stored data.
+- Another fallback method.
 
-Nếu mục tiêu là kiểm tra password, không để các phương thức này âm thầm tạo kết quả thành công.
+If the goal is testing the password, do not let these methods silently produce a passing result.
 
-Tuy nhiên, không được bỏ MFA hoặc điều kiện bắt buộc chỉ để “kiểm tra riêng password”. Với luồng nhiều yếu tố, cần thiết kế kiểm chứng đúng quy trình và mô tả password được xác minh trong ngữ cảnh nào.
+However, never disable MFA or mandatory requirements just to "test the password alone." For multi-factor flows, design compliant verification and describe the context in which the password was verified.
 
-### 6.3. Phiên cũ có thể che lỗi sau rotation
+### 6.3. Old Sessions Can Mask Failures After Rotation
 
 ~~~text
-Trước rotation:
-  Phiên được tạo bằng credential cũ.
+Before rotation:
+  Session created using old credential.
 
-Sau rotation:
-  Phiên vẫn hoạt động.
-  Một tác vụ đọc qua phiên đó thành công.
+After rotation:
+  Session stays active.
+  A read operation over that session succeeds.
 
-Kết luận hợp lệ:
-  Phiên cũ còn phục vụ được tác vụ đã thử.
+Valid conclusion:
+  Old session can still serve the tested operation.
 
-Kết luận chưa có cơ sở:
-  Password mới đã được chấp nhận.
+Unfounded conclusion:
+  New password has been accepted.
 ~~~
 
-Một probe độc lập có thể giúp kiểm tra password mới mà không đóng mọi phiên production. Cách thực hiện phải phù hợp nền tảng và quyền được giao.
+An independent probe can help test the new password without closing all production sessions. Execution must fit platform capabilities and granted permissions.
 
-### 6.4. Xác nhận phương thức đã dùng
+### 6.4. Confirming the Method Used
 
-Nếu công cụ hoặc nguồn có thể cung cấp metadata an toàn về phương thức xác thực, cần dùng để đối chiếu với kế hoạch.
+If the tool or source provides safe metadata on authentication method, compare it against the plan.
 
-Nếu chỉ có cấu hình client mà không có khả năng quan sát đầy đủ, phải ghi cơ sở và giới hạn của kết luận. Không tự ghi “password verified” khi thực tế không biết phương thức nào đã tạo thành công.
+If only client config is available without full observability, record the basis and limitations of the conclusion. Do not record "password verified" when it is actually unknown which method produced success.
 
-## 7. Trust, network và danh tính máy chủ
+## 7. Trust, Network, and Host Identity
 
-### 7.1. Kết nối được không chứng minh đúng đích
+### 7.1. Connectivity Does Not Prove Right Target
 
-Probe cần xác minh danh tính máy chủ bằng cơ chế phù hợp giao thức, như trust của chứng thư hoặc host key theo triển khai.
+Probes must verify host identity via protocol-appropriate mechanisms, such as certificate trust or host keys per deployment.
 
-Một kết nối tới endpoint sai nhưng chấp nhận cùng tài khoản không xác minh được mục tiêu rotation. Cần giữ target và nguồn xác thực trong bằng chứng.
+Connecting to the wrong endpoint that happens to accept the same account does not verify the rotation target. Keep target and authentication source in evidence.
 
-### 7.2. Không gửi password khi trust chưa đạt
+### 7.2. Do Not Send Passwords When Trust Fails
 
-Lỗi xác minh máy chủ cần được xử lý như một lớp riêng. Không bỏ qua kiểm tra trust để có một kết quả đăng nhập thành công.
+Host verification failures must be handled as a separate layer. Do not bypass trust checks just to get a passing login result.
 
-Nếu host key hoặc chứng thư thay đổi hợp lệ do thay node, phải có cách xác minh và cập nhật trust theo quy trình.
+If a host key or certificate legitimately changed due to node replacement, have a procedure to verify and update trust.
 
-### 7.3. Phân biệt lỗi mạng và lỗi mật khẩu
+### 7.3. Distinguishing Network Errors from Password Errors
 
-Không tới được endpoint, DNS sai, TLS thất bại hoặc proxy không phản hồi chưa chứng minh password sai.
+Unreachable endpoints, DNS errors, TLS failures, or unresponsive proxies do not prove the password is wrong.
 
-Phân loại đúng giúp tránh reset hoặc rotation thêm lần nữa khi nguồn xác thực có thể đã hoạt động đúng.
+Accurate classification avoids performing another reset or rotation when the authentication source may already be working fine.
 
-Cũng không coi timeout là bằng chứng chắc chắn xác thực chưa xảy ra. Nguồn có thể đã xử lý nhưng client chưa nhận kết quả; cần đối soát theo khả năng nền tảng.
+Likewise, do not treat a timeout as definitive proof authentication did not occur. The source may have processed it while the client missed the response; reconcile per platform capabilities.
 
-## 8. Quy trình probe xác thực mới
+## 8. Fresh Authentication Probe Workflow
 
-### Bước 1: Kiểm tra precondition
+### Step 1: Check Preconditions
 
-Xác nhận rotation, account, source, target và phiên bản credential cần kiểm thử. Kiểm tra quyền chạy probe, giới hạn thử và trạng thái account theo khả năng quan sát.
+Confirm rotation, account, source, target, and credential version under test. Check probe execution rights, attempt limits, and account status as observable.
 
-Nếu một tác vụ khác đang đổi cùng tài khoản, cần điều phối trước khi diễn giải kết quả.
+If another task is modifying the same account, coordinate before interpreting results.
 
-### Bước 2: Lấy đúng phiên bản qua kênh an toàn
+### Step 2: Fetch Exact Version via Secure Channel
 
-Giữ tham chiếu và generation phù hợp. Không lấy một giá trị tùy ý từ clipboard hoặc cấu hình cũ rồi gọi đó là password mới.
+Retain appropriate references and generation. Do not grab an arbitrary value from clipboard or stale config and call it the new password.
 
-Nếu không truy cập được phiên bản cần thiết, ghi lỗi ở lớp lấy secret. Không kết luận nguồn xác thực từ chối password.
+If unable to access the needed version, record an error at the secret-retrieval layer. Do not conclude the authentication source rejected the password.
 
-### Bước 3: Thiết lập ngữ cảnh xác thực mới
+### Step 3: Establish Fresh Authentication Context
 
-Tạo hoặc chọn luồng không dùng lại phiên đã xác thực trước đó. Giới hạn phương thức theo mục tiêu mà vẫn đáp ứng chính sách bảo mật bắt buộc.
+Create or select a flow that does not reuse previously authenticated sessions. Constrain methods to the target while still meeting mandatory security policies.
 
-Không mượn pool cũ để kiểm chứng password mới.
+Do not borrow from an old pool to verify a new password.
 
-### Bước 4: Xác minh máy chủ và kết nối
+### Step 4: Verify Host and Connection
 
-Kiểm tra trust trước khi gửi credential. Ghi định danh đích và đường đã sử dụng theo phạm vi cho phép.
+Check trust before sending credentials. Record target identity and path used within permitted scope.
 
-### Bước 5: Thực hiện xác thực
+### Step 5: Perform Authentication
 
-Gửi credential bằng cơ chế của giao thức và client được hỗ trợ. Chỉ sử dụng số lần thử trong ngân sách.
+Submit the credential via supported protocol and client mechanisms. Use only attempts within budget.
 
-Ghi kết quả phân loại, không ghi password hoặc toàn bộ phản hồi nhạy cảm.
+Record classified results; never record passwords or full sensitive responses.
 
-### Bước 6: Kiểm tra tác vụ đại diện nếu cần
+### Step 6: Run Representative Operation if Needed
 
-Sau khi xác thực đạt, thực hiện hành động ít tác động và đúng nhu cầu. Tác vụ này kiểm chứng quyền hoặc chức năng, không thay thế bằng chứng xác thực.
+After authentication passes, perform a low-impact action matching real needs. This verifies privileges or functionality, not replacing authentication evidence.
 
-### Bước 7: Cleanup
+### Step 7: Cleanup
 
-Đóng phiên hoặc kết nối probe. Nếu có đối tượng tạm theo thiết kế, xử lý vòng đời của nó và ghi phần chưa hoàn tất.
+Close probe sessions or connections. If temporary objects exist by design, manage their lifecycles and record incomplete items.
 
-Một probe xác thực thành công nhưng không đóng kết nối có thể để lại phiên ngoài mục tiêu. Cleanup cũng cần được theo dõi khi timeout.
+A probe authenticating successfully without closing connections can leave unintended sessions open. Cleanup must also be tracked on timeout.
 
-### Bước 8: Ràng buộc kết quả với trạng thái quản lý
+### Step 8: Bind Outcome to Management State
 
-Kiểm tra account, version và generation vẫn phù hợp trước khi cập nhật kết quả cho rotation.
+Verify account, version, and generation still match before updating the rotation outcome.
 
-Nếu có thay đổi đồng thời, kết quả vẫn có giá trị lịch sử tại thời điểm kiểm tra nhưng không được tự dùng làm bằng chứng cho phiên bản mới hơn.
+If concurrent changes occurred, the result retains historical value for the check timestamp but must not automatically verify a newer version.
 
 ~~~mermaid
 flowchart TD
-    P["Xác định account, target và phiên bản"] --> C["Kiểm tra quyền và precondition"]
-    C --> S["Lấy credential qua cơ chế an toàn"]
-    S --> F["Thiết lập xác thực mới đúng phương thức"]
-    F --> T{"Trust và kết nối đạt?"}
-    T -->|Chưa| N["Phân loại lỗi; chưa kết luận password sai"]
-    T -->|Đạt| A["Thử xác thực có giới hạn"]
-    A --> R{"Kết quả rõ?"}
-    R -->|Không| U["Ghi unknown và đối soát"]
-    R -->|Có| E["Ghi kết quả xác thực"]
-    E --> Q["Kiểm tra chức năng theo phạm vi"]
-    Q --> X["Cleanup và lưu bằng chứng"]
-    X --> V["Kiểm tra phiên bản trước cập nhật rotation"]
+    P["Identify account, target, and version"] --> C["Check permissions and preconditions"]
+    C --> S["Fetch credential via secure mechanism"]
+    S --> F["Set up fresh auth with exact method"]
+    F --> T{"Trust and connectivity pass?"}
+    T -->|No| N["Classify error; do not conclude password wrong"]
+    T -->|Yes| A["Bounded authentication attempt"]
+    A --> R{"Outcome clear?"}
+    R -->|No| U["Record unknown and reconcile"]
+    R -->|Yes| E["Record authentication outcome"]
+    E --> Q["Check scoped functionality"]
+    Q --> X["Cleanup and store evidence"]
+    X --> V["Verify version before updating rotation"]
 ~~~
 
-## 9. Những điểm khác nhau theo nền tảng
+## 9. Platform Differences
 
-| Đối tượng hoặc đường | Điều cần chứng minh | Bẫy dễ gặp |
+| Object or Path | What Must Be Proven | Common Traps |
 |---|---|---|
-| Database | Có phiên xác thực mới bằng password ở đúng nguồn | Client mượn lại kết nối từ pool |
-| Directory hoặc dịch vụ xác thực | Có lượt xác minh mới theo đúng danh tính và cơ chế | Dùng phiên đã bind hoặc token từ trước |
-| Máy chủ quản trị | Password được dùng trong luồng cho phép | Khóa client hoặc danh tính tích hợp tự tạo thành công |
-| Thiết bị mạng | Đúng node, tài khoản và bước xác thực | Đăng nhập được nhưng secret nâng quyền chưa được kiểm tra |
-| Giao diện web | Có luồng đăng nhập mới đúng điều kiện | Cookie hoặc SSO cũ che bước password |
-| Proxy hoặc gateway | Mỗi lớp xác thực cần thiết đã được kiểm tra | Chỉ xác thực client tới proxy |
-| Workload lấy token từ password | Password mới được issuer chấp nhận và luồng ứng dụng đạt | Token cũ vẫn dùng được dù password đã sai |
-| Cụm hoặc endpoint dự phòng | Phạm vi node và nguồn phản ánh thay đổi được hiểu | Một node thành công được suy rộng cho mọi node |
+| Database | Fresh password auth session at exact source | Client borrows connection from pool |
+| Directory or auth service | Fresh verification for exact identity and mechanism | Reuses pre-bound session or prior token |
+| Admin server | Password used in permitted flow | Client keys or integrated identity auto-succeed |
+| Network device | Exact node, account, and auth step | Login works yet elevation secret untested |
+| Web interface | Fresh login flow under right conditions | Old cookies or SSO mask password step |
+| Proxy or gateway | Each required auth layer tested | Tests only client-to-proxy |
+| Workload exchanging password for token | New password accepted by issuer and app flow passes | Old token works even when password is wrong |
+| Cluster or standby endpoint | Scope of nodes and change-reflecting sources understood | One passing node generalized to all nodes |
 
-### 9.1. Password đăng nhập và secret nâng quyền có thể khác
+### 9.1. Login Passwords and Elevation Secrets May Differ
 
-Một tài khoản thiết bị mạng hoặc hệ thống quản trị có thể đăng nhập ở quyền thấp rồi cần bước nâng quyền riêng.
+A network device or admin system account may log in at low privilege and require a separate privilege-escalation step.
 
-Kiểm tra login password chưa chứng minh secret nâng quyền đã được rotation hoặc dùng được. Phải ghi riêng đối tượng và kết quả.
+Testing the login password does not prove the elevation secret rotated or works. Record targets and results separately.
 
-### 9.2. Đường nhiều yếu tố
+### 9.2. Multi-Factor Paths
 
-Khi policy yêu cầu thêm yếu tố, probe phải tuân theo luồng được phép. Không tự bỏ yếu tố để tạo một phép thử đơn giản hơn.
+When policy requires additional factors, probes must follow the permitted flow. Do not strip factors to build a simpler test.
 
-Một kết quả nhiều yếu tố cần cho biết những bước nào được xác minh. Không suy ra riêng password sai nếu thực tế yếu tố tiếp theo mới là bước bị từ chối.
+A multi-factor outcome must show which steps were verified. Do not blame the password alone if a subsequent factor was actually what got rejected.
 
-### 9.3. Không áp dụng một lệnh chung cho mọi nền tảng
+### 9.3. Do Not Apply One Generic Command Across All Platforms
 
-Tên tài khoản, miền, phạm vi database, phương thức và trạng thái lỗi có thể khác nhau.
+Account names, domains, database scopes, methods, and error states can differ.
 
-Cần dùng client hoặc connector phù hợp và hiểu ngữ nghĩa kết quả. Một mã lỗi giống nhau trên hai hệ thống chưa chắc có cùng nguyên nhân.
+Use appropriate clients or connectors and understand result semantics. Identical error codes on two systems do not guarantee identical causes.
 
-## 10. Xác thực, ủy quyền và kiểm tra chức năng
+## 10. Authentication, Authorization, and Functional Checks
 
-### 10.1. Password đúng không đồng nghĩa được làm mọi việc
+### 10.1. Right Password Does Not Mean Permission to Do Everything
 
-Sau khi xác thực thành công, một hành động có thể bị từ chối vì role, grant, phạm vi tài nguyên hoặc điều kiện policy.
+After successful authentication, an action can be rejected due to roles, grants, resource scope, or policy conditions.
 
-Nếu probe định làm một việc ngoài quyền cần thiết, thất bại đó không chứng minh password sai.
+If the probe attempts something beyond required permissions, that failure does not prove the password is wrong.
 
-Ngược lại, không nên cấp thêm quyền quản trị để một bài kiểm tra không phù hợp trở thành PASS.
+Conversely, do not grant extra administrative privileges just so an inappropriate test passes.
 
-### 10.2. Tác vụ đại diện phải phù hợp mục tiêu
+### 10.2. Representative Operations Must Match Objectives
 
-Một tác vụ có thể kiểm chứng:
+A verifiable operation may include:
 
-- Truy cập được đúng database hoặc phạm vi dữ liệu.
-- Đọc được đối tượng trạng thái đã được cho phép.
-- Thực hiện được một API không thay đổi trạng thái.
-- Mở được phiên ở role dự kiến.
-- Đi qua được đường kết nối mà consumer thực sự dùng.
+- Accessing the exact database or data scope.
+- Reading an authorized status object.
+- Executing a non-mutating API call.
+- Opening a session under the expected role.
+- Traversing the connection path consumers actually use.
 
-Tác vụ chỉ đọc vẫn có thể trả dữ liệu nhạy cảm. Chọn dữ liệu và đầu ra phù hợp, không xuất toàn bộ cấu hình hoặc dữ liệu nghiệp vụ để làm bằng chứng.
+Even read-only operations can return sensitive data. Select appropriate data and outputs; do not dump full configs or business data as evidence.
 
-Nếu nhu cầu thực tế gồm thao tác ghi, phương pháp kiểm chứng phải có phạm vi, môi trường, cơ chế cleanup và thẩm quyền tương ứng. Không tạo thay đổi production ngoài kế hoạch chỉ để kiểm tra credential.
+If actual needs include writes, verification must match scope, environment, cleanup mechanisms, and authority. Do not create unplanned production changes just to test a credential.
 
-### 10.3. Ghi kết quả theo lớp
+### 10.3. Recording Outcomes by Layer
 
-Ví dụ:
+Example:
 
 ~~~text
 Fresh password authentication: PASS.
@@ -350,141 +350,141 @@ Consumer adoption: PENDING.
 Old password handling: VERIFIED_SEPARATELY.
 ~~~
 
-Đây là cách trình bày minh họa. Không gộp NOT_TESTED thành PASS khi tổng hợp.
+This presentation is illustrative. Do not collapse NOT_TESTED into PASS when summarizing.
 
-## 11. Kiểm tra consumer đã dùng password mới
+## 11. Verifying Consumers Use the New Password
 
-### 11.1. Probe độc lập và kiểm tra consumer có mục tiêu khác nhau
+### 11.1. Independent Probes and Consumer Checks Have Different Goals
 
-Probe độc lập có thể chứng minh nguồn chấp nhận password mới. Nó không chứng minh ứng dụng đã refresh.
+An independent probe can prove the source accepts the new password. It does not prove the application refreshed.
 
-Cần xem từng bước:
+Examine each step:
 
 ~~~text
-Vault có phiên bản mới.
-  → agent hoặc cơ chế phân phối đã nhận.
-  → consumer đọc lại hoặc được thay thế.
-  → phiên xác thực mới được tạo.
-  → tác vụ đại diện của consumer đạt.
+Vault has new version.
+  -> agent or distribution mechanism received it.
+  -> consumer reloads or is replaced.
+  -> fresh auth session established.
+  -> consumer representative operation passes.
 ~~~
 
-Một ACK từ agent chỉ chứng minh một phần luồng.
+An ACK from an agent proves only part of the flow.
 
-### 11.2. Instance và nhóm triển khai
+### 11.2. Instances and Deployment Groups
 
-Một instance đạt không đủ để xác nhận mọi instance. Cần định nghĩa phạm vi kiểm tra, cách triển khai và mức bằng chứng cần cho từng nhóm.
+One passing instance does not confirm all instances. Define test scope, rollout method, and required evidence level per group.
 
-Nếu lấy mẫu, báo rõ là lấy mẫu và giới hạn. Không dùng kết quả của mẫu làm tuyên bố đã kiểm tra toàn bộ.
+If sampling, state clearly it is sampling and note limits. Do not turn sample results into claims that everything was verified.
 
-### 11.3. Job ít chạy và dự phòng
+### 11.3. Infrequent Jobs and Standbys
 
-Job cuối tháng hoặc môi trường khởi động lạnh có thể chưa dùng credential mới trong cửa sổ triển khai.
+End-of-month jobs or cold-start environments may not use the new credential during the deployment window.
 
-Có thể cần một đường kiểm tra được phép đại diện, hoặc một công việc xác minh theo kế hoạch có owner cùng thời hạn. Không tự chạy tác vụ nghiệp vụ có tác động chỉ để thử password.
+An authorized representative check path, or a planned verification task with owner and deadline, may be needed. Do not run an impactful business job solely to test a password.
 
-Trạng thái chưa kiểm tra vẫn cần nhìn thấy khi báo cáo rotation.
+Unchecked statuses must remain visible when reporting rotation.
 
-### 11.4. Cấu hình mong muốn
+### 11.4. Desired Configuration
 
-Reference runtime đã đổi nhưng template hoặc pipeline còn cũ có thể làm lần deploy sau quay về credential không còn hợp lệ.
+Runtime references updated while templates or pipelines stay old can revert the next deployment to an invalid credential.
 
-Kiểm chứng cần bao gồm nguồn cấu hình trong phạm vi đã cam kết. Đây là bằng chứng duy trì trạng thái, khác với kết quả đăng nhập tại một thời điểm.
+Verification should include configuration sources within committed scope. This is state-persistence evidence, distinct from point-in-time login results.
 
-## 12. Có cần thử password cũ không?
+## 12. Should the Old Password Be Tested?
 
-### 12.1. Mục tiêu kiểm chứng phải riêng biệt
+### 12.1. Separate Verification Objective
 
-Password mới được chấp nhận không chứng minh password cũ bị từ chối. Một số thiết kế cho phép giai đoạn chồng lấn; một số khác ngừng password cũ ngay cho xác thực mới.
+The new password being accepted does not prove the old password is rejected. Some designs allow an overlap period; others stop the old password immediately for new authentications.
 
-Nếu mục tiêu rotation yêu cầu ngừng chấp nhận password cũ, cần bằng chứng tương ứng. Bằng chứng có thể đến từ trạng thái nguồn và phương pháp kiểm tra được hỗ trợ, không nhất thiết luôn là một lần đăng nhập sai có chủ ý.
+If rotation goals require stopping acceptance of the old password, gather corresponding evidence. Evidence may come from source state and supported checks, not necessarily always an intentional failed login.
 
-### 12.2. Không thử mù các phiên bản lịch sử
+### 12.2. Do Not Blindly Test Historical Versions
 
-Không lấy mọi password từng lưu rồi thử lần lượt trên nhiều endpoint. Cách đó có thể gây khóa tài khoản, tạo tải và làm tăng phơi lộ.
+Do not take every previously stored password and test them sequentially across endpoints. That risks account lockouts, extra load, and wider exposure.
 
-Cần xem ngân sách thử, số lần thất bại từ consumer còn dùng cũ và trạng thái account. Các lần thử phân tán vẫn có thể cùng tác động một tài khoản.
+Consider attempt budgets, failures from consumers still using old values, and account status. Distributed attempts can still impact the same account.
 
-### 12.3. Nếu thực hiện kiểm tra âm tính
+### 12.3. If Performing Negative Checks
 
-Cần xác minh:
+Verify:
 
-1. Đúng nguồn và tài khoản.
-2. Trust và đường kết nối đạt.
-3. Phương thức thực sự là password cần kiểm tra.
-4. Không có phiên hoặc credential thay thế che kết quả.
-5. Giới hạn thử và nguy cơ khóa tài khoản đã được xử lý.
-6. Kết quả từ chối đủ rõ để diễn giải.
-7. Không giữ hoặc log password cũ ngoài cơ chế được phép.
+1. Exact source and account.
+2. Trust and connectivity pass.
+3. Method is genuinely the password under test.
+4. No alternative session or credential masks the outcome.
+5. Attempt limits and lockout risk are managed.
+6. Rejection outcome is clear enough to interpret.
+7. Old password is not retained or logged outside permitted mechanisms.
 
-Nếu lỗi là account locked, không tới được nguồn hoặc MFA thất bại, chưa thể kết luận password cũ đã bị vô hiệu hóa.
+If the error is account locked, unreachable source, or MFA failure, you cannot conclude the old password was disabled.
 
-### 12.4. Không dùng phiên cũ để kiểm tra password cũ
+### 12.4. Do Not Use Old Sessions to Test Old Passwords
 
-Một phiên được tạo trước rotation có thể còn hoạt động dù password cũ không còn dùng để đăng nhập mới.
+A session created before rotation can stay active even when the old password can no longer log in fresh.
 
-Ngược lại, đóng phiên cũ không chứng minh password cũ đã mất hiệu lực. Hai yêu cầu phải được kiểm tra riêng.
+Conversely, closing old sessions does not prove the old password lost validity. Both requirements must be tested separately.
 
-## 13. Phân loại kết quả thay vì gộp thành “password sai”
+## 13. Classifying Results Rather Than Lumping Into "Wrong Password"
 
-| Kết quả hoặc quan sát | Cách diễn giải cần giữ |
+| Result or Observation | Interpretation to Preserve |
 |---|---|
-| Không đọc được phiên bản secret | Lỗi lấy credential, chưa có kết luận tại nguồn |
-| Không xác minh được máy chủ | Lỗi trust, không tiếp tục gửi credential |
-| Không tới được endpoint | Lỗi kết nối, chưa chứng minh password sai |
-| Nguồn xác nhận từ chối credential | Có bằng chứng xác thực thất bại trong ngữ cảnh đã ghi |
-| Tài khoản bị khóa hoặc vô hiệu hóa | Trạng thái account ngăn truy cập, không tự suy ra giá trị password |
-| Password hết hạn hoặc cần đổi thêm | Có điều kiện vòng đời chưa đáp ứng nhu cầu vận hành |
-| Xác thực bằng phương thức khác | Chưa kiểm tra được password theo mục tiêu |
-| Xác thực đạt nhưng hành động bị từ chối | Cần đánh giá quyền hoặc phạm vi tác vụ |
-| Timeout sau gửi yêu cầu | Kết quả có thể chưa xác định |
-| Thành công qua phiên có sẵn | Không đủ bằng chứng xác thực mới |
-| Đúng password mới qua phiên mới | Đạt điều kiện xác thực trong phạm vi được ghi |
+| Cannot read secret version | Credential retrieval failure; no conclusion at source |
+| Cannot verify host | Trust failure; stop sending credentials |
+| Unreachable endpoint | Connectivity error; does not prove wrong password |
+| Source confirms credential rejection | Evidence of auth failure in recorded context |
+| Account locked or disabled | Account state blocks access; cannot infer password value |
+| Password expired or change required | Lifecycle condition unmet for operational need |
+| Authenticated via another method | Password not tested per objective |
+| Auth passes yet action denied | Evaluate privileges or task scope |
+| Timeout after sending request | Outcome may be indeterminate |
+| Success via existing session | Insufficient evidence of fresh auth |
+| Correct new password via fresh session | Passes auth condition within recorded scope |
 
-Nhãn và mã lỗi thực tế phụ thuộc nền tảng. Cần ánh xạ từ nguồn bằng chứng, không tự đoán nguyên nhân chỉ từ một chuỗi thông báo chung.
+Actual labels and error codes depend on the platform. Map from evidence sources rather than guessing root cause from generic message strings.
 
-### 13.1. Giữ trạng thái UNKNOWN hoặc NOT_TESTED
+### 13.1. Preserving UNKNOWN or NOT_TESTED States
 
-UNKNOWN nghĩa chưa có đủ bằng chứng kết luận. NOT_TESTED nghĩa bước đó chưa được thực hiện theo kế hoạch.
+UNKNOWN means insufficient evidence to conclude. NOT_TESTED means that step was not executed per plan.
 
-Hai trạng thái đều khác thất bại password và khác PASS. Chúng cần owner hoặc bước xử lý tiếp theo khi ảnh hưởng tới tiêu chí đóng rotation.
+Both differ from password failure and from PASS. They require owners or follow-up actions when affecting rotation closure criteria.
 
-### 13.2. Trạng thái vận hành có thể khác kết quả xác thực
+### 13.2. Operational State Can Differ from Auth Outcome
 
-Password có thể đúng nhưng tài khoản buộc đổi password ở lần sử dụng đầu. Điều đó có thể không phù hợp với một workload không tương tác.
+A password may be right yet the account requires a password change on first use. That may be incompatible with a non-interactive workload.
 
-Cần ghi xác thực và điều kiện sử dụng riêng, thay vì coi một bước trung gian chấp nhận password là ứng dụng đã sẵn sàng.
+Record authentication and usability conditions separately rather than treating an intermediate password acceptance as application readiness.
 
-## 14. Retry, timeout và thay đổi đồng thời
+## 14. Retries, Timeouts, and Concurrent Changes
 
-### 14.1. Ngân sách thử phải tính theo tài khoản
+### 14.1. Attempt Budgets Must Be Tracked per Account
 
-Nhiều instance probe và consumer có thể cùng thử một password lỗi. Giới hạn cục bộ trên từng worker chưa chắc bảo vệ được tài khoản nếu không có điều phối phù hợp.
+Multiple probe instances and consumers may simultaneously try a failing password. Per-worker local limits will not protect the account without proper coordination.
 
-Cần tính tốc độ, số lần, khoảng chờ và điều kiện dừng theo phạm vi thật. Không retry không giới hạn chỉ vì lỗi được gọi là tạm thời.
+Calculate rate, count, backoff, and stop conditions over real scope. Do not retry infinitely merely because an error is labeled transient.
 
-### 14.2. Phân biệt thử xác thực lại với đổi password lại
+### 14.2. Distinguish Retrying Auth from Rotating Password Again
 
-Nếu probe timeout, không tự sinh password khác rồi rotation lại để “sửa” kết quả.
+If a probe times out, do not generate another password and re-rotate to "fix" the outcome.
 
-Nguồn có thể đã đổi đúng, trong khi lỗi nằm ở trust, network, consumer hoặc công cụ kiểm thử. Cần phân loại và đối soát trước.
+The source may have changed fine while the fault lies in trust, network, consumers, or testing tools. Classify and reconcile first.
 
-### 14.3. Kết quả thành công có thể trở nên cũ
+### 14.3. Passing Results Can Become Stale
 
-Một tác vụ khác có thể thay account ngay sau probe. Vì vậy, bằng chứng cần thời điểm, version và generation.
+Another task may modify the account right after the probe. Thus, evidence requires timestamps, versions, and generations.
 
-Khi cập nhật trạng thái quản lý, kiểm tra kết quả vẫn thuộc phiên bản đang xét. Nếu generation đã đổi, không dùng PASS của version trước để xác nhận version mới.
+When updating management state, check that results still match the version under review. If generation changed, never use a prior version's PASS to certify the new version.
 
-### 14.4. Dừng tác vụ không đồng nghĩa không có hiệu ứng
+### 14.4. Halting a Task Does Not Mean Zero Side Effects
 
-Một yêu cầu xác thực có thể đã tạo phiên dù client không nhận đủ phản hồi. Cần cleanup hoặc đối soát theo khả năng giao thức và hệ thống.
+An authentication request may have created a session even if the client missed the full response. Perform cleanup or reconciliation per protocol and system capabilities.
 
-Giữ tham chiếu an toàn để tìm phiên liên quan. Không lưu raw credential để khắc phục sự không chắc chắn.
+Keep safe references to locate related sessions. Do not store raw credentials to resolve uncertainty.
 
-## 15. Kế hoạch và giả mã kiểm thử
+## 15. Test Plan and Pseudocode
 
-Các cấu trúc dưới đây là mô hình minh họa, không phải cú pháp của một sản phẩm hoặc script có thể chạy trực tiếp.
+The following structures are illustrative models, not product syntax or directly runnable scripts.
 
-### 15.1. Kế hoạch logic
+### 15.1. Logical Plan
 
 ~~~yaml
 verification_plan:
@@ -513,9 +513,9 @@ verification_plan:
     record_cleanup_result: true
 ~~~
 
-Các trường chỉ biểu diễn yêu cầu. Viết require_fresh_authentication=true không tự khiến một thư viện bỏ pool hoặc cookie. Phải có cơ chế thực thi và bằng chứng phù hợp.
+Fields express requirements only. Writing `require_fresh_authentication=true` does not automatically stop a library from using pools or cookies. Enforcement mechanics and evidence must exist.
 
-### 15.2. Giả mã
+### 15.2. Pseudocode
 
 ~~~text
 verify_new_password(plan):
@@ -558,35 +558,35 @@ verify_new_password(plan):
     )
 ~~~
 
-Mô hình không giả định mọi client trả cùng metadata. Nếu không có đủ cơ sở chứng minh phương thức hoặc tính mới, cần ghi giới hạn thay vì tự tạo dữ liệu.
+The model does not assume every client returns identical metadata. Where basis to prove method or freshness is lacking, document limits rather than fabricating data.
 
-Kết quả chức năng hoặc cleanup không được che mất kết quả xác thực. Đồng thời, xác thực PASS không được xóa một cleanup còn pending.
+Functional or cleanup outcomes must not obscure authentication outcomes. Likewise, a PASS authentication must not erase a still-pending cleanup.
 
-### 15.3. Quyền cho probe
+### 15.3. Probe Permissions
 
-Probe cần quyền dùng đúng credential và thực hiện đúng hành động kiểm tra. Có thể dùng quyền vận hành JIT hoặc role giới hạn theo tác vụ khi nền tảng hỗ trợ.
+The probe needs permission to use the exact credential and run the exact check action. JIT operational rights or task-scoped roles can be used where supported by the platform.
 
-Không giao quyền đọc mọi secret, sửa mọi account và tắt audit cho một danh tính chỉ cần xác minh password. Giới hạn JEA phải tồn tại ở điểm thực thi, không chỉ trong tên role.
+Do not grant read-all secrets, edit-all accounts, and disable-audit rights to an identity needing only to verify a password. JEA boundaries must exist at execution points, not just in role names.
 
-## 16. Audit và bằng chứng kiểm thử
+## 16. Audit and Testing Evidence
 
-### 16.1. Những trường nên có
+### 16.1. Recommended Fields
 
-Một bản ghi cần đủ thông tin để hiểu kết quả mà không chứa secret:
+A record needs sufficient info to understand results without containing secrets:
 
-- Verification ID và rotation ID.
-- Account, source, target và phạm vi endpoint.
-- Credential object cùng version reference.
-- Thời điểm bắt đầu, kết thúc và trạng thái quản lý được đối chiếu.
-- Phương thức mong đợi và cơ sở xác nhận phương thức thực tế.
-- Cơ sở xác nhận một lần xác thực mới.
-- Kết quả xác thực, chức năng và cleanup riêng.
-- Số lần thử hoặc tham chiếu tới ngân sách thử.
-- Nguồn bằng chứng và những giới hạn còn lại.
+- Verification ID and rotation ID.
+- Account, source, target, and endpoint scope.
+- Credential object and version reference.
+- Start time, end time, and reconciled management state.
+- Expected method and basis confirming actual method.
+- Basis confirming fresh authentication.
+- Separate outcomes for authentication, function, and cleanup.
+- Attempt count or reference to attempt budget.
+- Evidence source and remaining limits.
 
-Không dùng suffix của password, ảnh chụp secret hoặc hash đơn giản để “chứng minh đã dùng đúng mật khẩu”.
+Do not use password suffixes, secret screenshots, or simple hashes to "prove the right password was used."
 
-### 16.2. Sự kiện minh họa
+### 16.2. Illustrative Event
 
 ~~~json
 {
@@ -606,193 +606,193 @@ Không dùng suffix của password, ảnh chụp secret hoặc hash đơn giản
 }
 ~~~
 
-Đây là dữ liệu giả định. Bản ghi thực tế cần thời điểm và metadata phù hợp hệ thống; không được ghi PASS nếu các trường basis chỉ là giả định.
+This is synthetic data. Real records need timestamps and system-appropriate metadata; do not record PASS if basis fields are merely assumptions.
 
-### 16.3. Bằng chứng tại PAM và tại đích
+### 16.3. Evidence at PAM and at Target
 
-PAM có thể chứng minh đã lấy version-13 và thực hiện probe theo kế hoạch. Log tại đích có thể giúp xác nhận một phiên mới hoặc phương thức theo khả năng.
+PAM can prove it fetched version-13 and ran the probe per plan. Target logs can help confirm a fresh session or method as observable.
 
-Cần liên kết bằng định danh, thời gian và ngữ cảnh phù hợp. Không coi log hiện tại của account là bằng chứng toàn bộ hành động trong quá khứ nếu không có liên kết đủ rõ.
+Link them via identifiers, timestamps, and appropriate context. Do not treat current account logs as proof of all past actions without clear linkage.
 
-### 16.4. Phạm vi của một kết quả
+### 16.4. Scope of a Result
 
-Bằng chứng xác nhận tại một thời điểm và ngữ cảnh. Nó không bảo đảm password sẽ tiếp tục có hiệu lực sau khi một actor khác thay account, policy hoặc endpoint.
+Evidence confirms at a point in time and context. It does not guarantee the password stays valid after another actor alters the account, policy, or endpoint.
 
-Giữ lịch sử đúng thời điểm. Nếu kiểm tra lại sau phục hồi, ghi một sự kiện mới thay vì sửa kết quả cũ cho khớp trạng thái hiện tại.
+Preserve point-in-time history. If re-testing after recovery, log a new event rather than altering old outcomes to match current state.
 
-## 17. Tình huống xuyên suốt: probe thành công nhờ pool cũ
+## 17. End-to-End Scenario: Probe Succeeds via Old Pool
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Một ứng dụng thanh toán dùng tài khoản database. Sau rotation, vault quản lý version-13. Ứng dụng vẫn đang hoạt động với pool được tạo trước đó.
+A payment application uses a database account. After rotation, the vault manages version-13. The application keeps running with a previously created pool.
 
-Tác vụ kiểm thử gọi một hàm lấy connection rồi thực hiện một thao tác đọc ít tác động. Hàm trả kết quả thành công, nên dashboard muốn đánh dấu password mới đã được xác minh.
+A test task calls a connection-fetching function and runs a low-impact read operation. The function succeeds, so the dashboard wants to mark the new password verified.
 
-### 17.2. Điều còn thiếu
+### 17.2. What Is Missing
 
-Connection được lấy có thể là kết nối cũ. Tác vụ đọc chứng minh kết nối đó còn hoạt động, chưa chứng minh version-13 đã được nguồn chấp nhận.
+The borrowed connection may be an old connection. The read proves that connection still works, not that version-13 was accepted by the source.
 
-Cần biết:
+Determine:
 
-- Probe có dùng lại pool không.
-- Credential được lấy theo version hay alias hiện hành.
-- Phương thức xác thực thực tế là gì.
-- Đích và account có đúng phạm vi không.
-- Có phiên xác thực mới hoặc bằng chứng tương đương không.
+- Did the probe reuse a pool?
+- Was the credential fetched by version or current alias?
+- What was the actual authentication method?
+- Are target and account in the right scope?
+- Does a fresh auth session or equivalent evidence exist?
 
-### 17.3. Thiết kế lại kiểm chứng theo lớp
+### 17.3. Redesigning Layered Verification
 
-Một probe độc lập được phép sử dụng version-13, đi tới đúng nguồn qua kênh đã xác minh và tạo một lần xác thực mới theo cơ chế được hỗ trợ.
+An authorized independent probe uses version-13, reaches the exact source over a verified channel, and establishes a fresh authentication via supported mechanisms.
 
-Probe thành công ở bước này xác nhận password mới tại nguồn trong phạm vi đã ghi.
+The probe passing here confirms the new password at the source within recorded scope.
 
-Sau đó, consumer được kiểm tra theo cơ chế refresh hoặc chuyển instance. Một kết nối mới từ đường consumer xác nhận ứng dụng đã áp dụng phiên bản theo kế hoạch.
+Next, consumers are checked per refresh or instance-replacement mechanisms. A fresh connection from the consumer path confirms the application applied the version per plan.
 
-Hai kết quả được lưu riêng; không lấy kết quả probe độc lập thay cho bằng chứng consumer.
+Both outcomes are stored separately; do not substitute independent probe results for consumer evidence.
 
-### 17.4. Một lỗi quyền không phải lỗi password
+### 17.4. A Permission Error Is Not a Password Error
 
-Giả sử probe đã xác thực nhưng tác vụ kiểm tra cố đọc một vùng quản trị mà tài khoản runtime không cần truy cập.
+Suppose the probe authenticated yet the test operation tried reading an administrative area the runtime account does not need.
 
-Nếu bị từ chối, kết quả đúng là authentication PASS, hành động kiểm tra không phù hợp hoặc chưa đạt điều kiện quyền theo kế hoạch.
+If denied, the accurate outcome is authentication PASS, with test action inappropriate or privilege preconditions unmet per plan.
 
-Không cấp quyền quản trị để “sửa password”. Cần điều chỉnh probe về hành động đại diện cho nhu cầu hợp lệ hoặc xử lý quyền bằng quyết định riêng.
+Do not grant administrative rights to "fix the password." Adjust the probe to a representative action for valid needs or handle permissions via a separate decision.
 
-### 17.5. Báo cáo kết quả
+### 17.5. Outcome Report
 
-| Phần | Kết quả minh họa |
+| Part | Illustrative Outcome |
 |---|---|
-| Xác thực mới bằng version-13 tại nguồn | Đã xác minh trong phạm vi |
-| Probe đọc qua pool cũ | Không dùng làm bằng chứng password mới |
-| Đường consumer sau refresh | Được xác minh riêng |
-| Job đối soát ít chạy | Còn chờ kiểm tra theo kế hoạch |
-| Password cũ | Được xử lý bằng bằng chứng riêng |
-| Phiên cũ | Theo dõi theo policy, không suy ra từ rotation |
+| Fresh auth with version-13 at source | Verified within scope |
+| Read probe via old pool | Not used as new-password evidence |
+| Consumer path post-refresh | Verified separately |
+| Infrequent reconciliation job | Pending check per plan |
+| Old password | Handled with separate evidence |
+| Old sessions | Tracked per policy, not inferred from rotation |
 
-Trạng thái tổng phải giữ phần chờ của job. Nếu có thay đổi version trong lúc kiểm thử, cần đánh giá lại cơ sở cập nhật trạng thái hiện hành.
+Overall state must retain the pending job portion. If versions change during testing, re-evaluate the basis for updating current state.
 
-## 18. Xử lý khi password mới chưa kiểm chứng được
+## 18. Handling When the New Password Cannot Be Verified
 
-### 18.1. Bắt đầu từ lớp lỗi
+### 18.1. Start at the Failure Layer
 
-Nếu không lấy được secret, sửa đường lấy hoặc quyền tương ứng. Nếu trust thất bại, xử lý trust. Nếu source từ chối, xem lại account, version, định dạng và trạng thái nguồn.
+If secret retrieval fails, fix retrieval paths or permissions. If trust fails, fix trust. If the source rejects, check account, version, formatting, and source state.
 
-Không tự đổi password thêm lần nữa cho mọi loại lỗi.
+Do not blindly re-rotate the password for every type of error.
 
-### 18.2. Kiểm tra đồng bộ sau timeout rotation
+### 18.2. Checking Sync After Rotation Timeout
 
-Có thể nguồn đã đổi nhưng vault chưa cập nhật hoặc client chưa nhận kết quả.
+The source may have changed while the vault failed to update or the client missed the result.
 
-Cần đối soát trạng thái đã biết, dùng phiên bản được bảo vệ và phương án reconcile được cho phép. Không thử lần lượt mọi password lịch sử để tìm một giá trị còn dùng.
+Reconcile known state using protected versions and permitted reconciliation plans. Do not try all historical passwords sequentially to find a working one.
 
-Một phản hồi source chưa rõ cần được ghi là chưa rõ, không chuyển thành thất bại chắc chắn của candidate.
+An ambiguous source response must be recorded as unknown rather than converted into a deterministic candidate failure.
 
-### 18.3. Không công bố credential chưa đạt điều kiện
+### 18.3. Do Not Publish Unqualified Credentials
 
-Nếu quy trình yêu cầu kiểm chứng tại nguồn trước khi công bố cho consumer, không bỏ gate đó chỉ vì muốn khép tác vụ.
+If the workflow requires source verification before publishing to consumers, do not skip that gate merely to close the task.
 
-Nếu hệ thống đã ở trạng thái thay đổi từng phần, cần kế hoạch phục hồi theo trạng thái thực tế. Có thể là hoàn tất cập nhật vault, chuyển consumer hoặc dùng danh tính phục hồi theo thẩm quyền.
+If the system is already partially modified, plan recovery from actual state—completing vault updates, migrating consumers, or using an authorized recovery identity.
 
-### 18.4. Không mặc định quay về password cũ
+### 18.4. Do Not Default to Reverting to Old Passwords
 
-Password cũ có thể đã bị lộ, không còn được phép tái sử dụng hoặc có consumer đã chuyển sang bản mới.
+The old password may be compromised, disallowed for reuse, or abandoned by consumers already on the new version.
 
-Rollback, reconcile và roll forward phải xét nguồn, vault, consumer cùng phạm vi ảnh hưởng. Một lần probe lỗi chưa đủ để lựa chọn phương án.
+Rollback, reconciliation, and roll-forward must weigh source, vault, consumers, and blast radius. One failing probe does not dictate the recovery choice.
 
-### 18.5. Cleanup và bằng chứng sau phục hồi
+### 18.5. Cleanup and Post-Recovery Evidence
 
-Đóng những phiên probe còn tồn tại nếu cần và trong phạm vi có thể. Ghi phần cleanup chưa xác minh.
+Close lingering probe sessions where needed and feasible. Record unverified cleanup portions.
 
-Sau khi sửa, chạy lại kiểm chứng theo kế hoạch và lưu sự kiện mới. Không đánh dấu mọi endpoint hoặc consumer đạt chỉ vì một đường đã phục hồi.
+After remediation, rerun planned checks and log a new event. Do not mark all endpoints or consumers passing just because one path recovered.
 
-## 19. Kiểm chứng triển khai và chỉ số
+## 19. Implementation Verification and Metrics
 
-### 19.1. Những tình huống nên được kiểm chứng
+### 19.1. Scenarios to Verify
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to Observe |
 |---|---|
-| Vault lưu đúng version nhưng target chưa đổi | Probe không ghi nhầm source đã chấp nhận |
-| Client có token hoặc phiên cũ | Không dùng thành công đó làm bằng chứng password |
-| Client mượn pool cũ | Freshness không bị suy ra từ API bề mặt |
-| Có phương thức fallback | Phân biệt hoặc chặn fallback theo kế hoạch được phép |
-| Trust của máy chủ không đạt | Không tiếp tục gửi password |
-| Đúng password nhưng thiếu quyền tác vụ | Tách xác thực và chức năng |
-| Account bị khóa | Không kết luận candidate sai chỉ từ trạng thái khóa |
-| Password cần đổi thêm | Ghi điều kiện vận hành chưa đạt |
-| Alias hoặc generation đổi giữa chừng | Không công bố PASS cho sai phiên bản |
-| Timeout sau gửi xác thực | Có trạng thái unknown và cleanup theo khả năng |
-| Nhiều probe cùng thử | Ngân sách tài khoản được điều phối |
-| Consumer ít chạy | Phần chưa kiểm tra được giữ rõ |
+| Vault holds right version but target unchanged | Probe does not falsely record source accepted |
+| Client holds old token or session | Does not use that success as password proof |
+| Client borrows old pool | Freshness not inferred from surface API |
+| Fallback method exists | Distinguished or blocked per approved plan |
+| Host trust fails | Stops sending password |
+| Right password yet lacks operation rights | Separates authentication and functionality |
+| Account locked | Does not conclude candidate is wrong solely from lock state |
+| Password requires further change | Records unmet operational condition |
+| Alias or generation changes mid-flight | Does not publish PASS for wrong version |
+| Timeout after sending auth | Records unknown state and cleans up as feasible |
+| Multiple probes test concurrently | Account budget coordinated |
+| Infrequent consumer | Unchecked portions kept visible |
 
-Việc kiểm chứng có thể dùng môi trường và phương pháp phù hợp. Không cần gây khóa account production hoặc đóng hàng loạt phiên để tạo một bằng chứng.
+Verification can use suitable environments and methods. Do not cause production account lockouts or mass session closures just to produce evidence.
 
-### 19.2. Chỉ số có ích
+### 19.2. Useful Metrics
 
-- Rotation có bằng chứng xác thực mới theo đúng phiên bản.
-- Probe không đủ cơ sở về phương thức hoặc freshness.
-- Kết quả UNKNOWN, NOT_TESTED và thời gian xử lý.
-- Lỗi theo lớp lấy secret, trust, network, authentication và authorization.
-- Số lần thử theo account và phạm vi.
-- Cleanup còn pending.
-- Consumer đã xác minh xác thực mới trong tập được quản lý.
-- Kết quả bị cũ do thay đổi generation.
-- Phần endpoint, job hoặc dự phòng chưa kiểm tra.
+- Rotations with fresh authentication evidence for the exact version.
+- Probes lacking basis on method or freshness.
+- UNKNOWN, NOT_TESTED counts and resolution times.
+- Failures broken down by secret retrieval, trust, network, authentication, and authorization.
+- Attempt counts per account and scope.
+- Pending cleanups.
+- Consumers verified for fresh authentication within managed set.
+- Results invalidated by generation changes.
+- Unchecked endpoints, jobs, or standby portions.
 
-Không dùng tổng số probe trả mã thành công làm số password đã được kiểm chứng. Một probe có thể thành công nhờ cache hoặc không đi qua bước xác thực cần kiểm tra.
+Do not use total probes returning success codes as the count of verified passwords. A probe can succeed via cache or bypass the authentication step needing verification.
 
-### 19.3. Mẫu số và giới hạn
+### 19.3. Denominators and Limits
 
-Tỷ lệ đạt trong tập endpoint đã biết không chứng minh đã bao phủ toàn bộ hạ tầng.
+Pass rates across known endpoints do not prove coverage of the whole infrastructure.
 
-Báo cáo cần phạm vi, thời điểm và cơ sở bằng chứng. Không đưa secret hoặc dữ liệu nhạy cảm không cần thiết vào nhãn metric.
+Reports need scope, timestamps, and evidence basis. Do not place secrets or unnecessary sensitive data into metric labels.
 
-## 20. Lỗi thường gặp và bài tập áp dụng
+## 20. Common Mistakes and Practice Exercise
 
-### 20.1. Lỗi thường gặp
+### 20.1. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Nguồn báo đổi thành công là coi đã kiểm thử | Candidate có thể chưa dùng được | Xác thực mới đúng nguồn |
-| Thao tác qua session cũ là PASS password mới | Kết quả giả do phiên còn hiệu lực | Thiết kế freshness và bằng chứng |
-| Đối tượng connection mới là kết nối mới | Pool có thể tái sử dụng phiên | Kiểm tra ở lớp xác thực thật |
-| Đăng nhập bằng khóa hoặc SSO nhưng ghi password PASS | Không kiểm tra phương thức cần thiết | Ràng buộc và xác nhận phương thức |
-| Bỏ MFA để probe dễ chạy | Thay đổi điều kiện bảo mật | Kiểm chứng theo luồng được phép |
-| Bỏ trust khi gặp lỗi chứng thư | Có thể gửi credential tới sai đích | Sửa trust trước khi gửi |
-| Gộp thiếu quyền thành password sai | Rotation hoặc reset không cần thiết | Tách authentication và authorization |
-| Thử password cũ liên tục | Gây khóa tài khoản | Kiểm tra âm tính có giới hạn |
-| Lưu password hoặc hash đơn giản trong evidence | Tạo điểm lộ | Dùng version và tham chiếu |
-| Ghi PASS theo alias sau khi alias đã đổi | Xác nhận sai version | Ràng buộc generation và thời điểm |
-| Probe độc lập đạt là coi mọi consumer đã chuyển | Bỏ sót cache, job và dự phòng | Xác minh consumer riêng |
-| Timeout là coi xác thực chưa xảy ra | Có thể bỏ sót phiên hoặc hiệu ứng | Ghi unknown và đối soát |
-| Cấp thêm quyền rộng để probe xanh | Tăng đặc quyền ngoài nhu cầu | Chọn tác vụ đúng phạm vi |
-| Sửa lịch sử sau phục hồi | Mất khả năng điều tra | Ghi sự kiện kiểm tra mới |
+| Treating source change success as tested | Candidate might not be usable | Fresh auth at exact source |
+| Operating over old session as new-password PASS | False positive from surviving session | Design freshness and evidence |
+| Treating new connection object as fresh connection | Pool may reuse session | Check at real authentication layer |
+| Logging in with key or SSO yet recording password PASS | Fails to test required method | Bind and confirm method |
+| Stripping MFA so probe runs easily | Alters security posture | Verify along permitted flow |
+| Bypassing trust on certificate error | Risks sending credential to wrong target | Fix trust before sending |
+| Lumping missing permissions into wrong password | Unnecessary rotation or reset | Separate authentication and authorization |
+| Repeatedly testing old password | Causes account lockout | Bounded negative checks |
+| Storing passwords or simple hashes in evidence | Creates exposure points | Use versions and references |
+| Recording PASS by alias after alias changed | Confirms wrong version | Bind generation and timestamp |
+| Independent probe passes so assuming all consumers switched | Misses caches, jobs, and standby | Verify consumers separately |
+| Treating timeout as auth did not occur | May miss sessions or side effects | Record unknown and reconcile |
+| Granting broad rights so probe turns green | Expands privilege beyond need | Choose properly scoped action |
+| Altering history after recovery | Loses forensic traceability | Record new verification event |
 
-### 20.2. Bài tập
+### 20.2. Exercise
 
-Một đội thay password của tài khoản quản trị thiết bị mạng. Gateway vẫn giữ phiên cũ. Probe dùng một client có khóa đăng nhập được lưu sẵn, nhận kết quả thành công và thực hiện một thao tác đọc. Dashboard ghi password mới PASS. Đội định thử password cũ nhiều lần để bảo đảm đã bị thu hồi, trong khi không biết các consumer khác đang tạo bao nhiêu lần đăng nhập lỗi.
+A team rotates the password of a network device admin account. The gateway retains an old session. The probe uses a client with a pre-stored login key, receives success, and performs a read operation. The dashboard marks the new password PASS. The team plans to test the old password several times to ensure revocation, unaware of how many failed logins other consumers are generating.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao kết quả hiện tại chưa đủ chứng minh password mới?
-2. Cần xác định những phương thức và phiên nào?
-3. Có phải mọi lỗi đọc đều là password sai không?
-4. Rủi ro của việc thử password cũ trong điều kiện này là gì?
-5. Bằng chứng nào cần cho kết quả xác thực, consumer và thu hồi riêng?
-6. Sau khi sửa probe, báo cáo nên giữ lịch sử cũ như thế nào?
+1. Why is the current result insufficient to prove the new password?
+2. Which methods and sessions must be identified?
+3. Are all read errors caused by wrong passwords?
+4. What is the risk of testing the old password under these conditions?
+5. What evidence is needed separately for auth outcome, consumers, and revocation?
+6. After fixing the probe, how should reporting preserve past history?
 
-Hướng phân tích:
+Analysis guidance:
 
-- Thành công có thể đến từ phiên cũ hoặc khóa client, không phải password mới.
-- Cần xác định nguồn, account, phương thức thật, freshness và bước nâng quyền nếu có.
-- Tác vụ có thể bị từ chối bởi role hoặc phạm vi dù xác thực đã đạt.
-- Ngân sách thử cần tính theo account và những lần thử khác; không biết trạng thái chưa đủ cơ sở thử lặp.
-- Cần bằng chứng riêng cho password mới, đường consumer, password cũ và phiên.
-- Kết quả trước cần được giữ đúng giới hạn hoặc phân loại lại có lịch sử; lần kiểm tra mới là sự kiện riêng.
+- Success may stem from an old session or client key, not the new password.
+- Identify source, account, actual method, freshness, and elevation steps if any.
+- Operations can be denied by role or scope even after authentication passed.
+- Attempt budgets must count across the account and other attempts; unknown state gives no basis for repeated testing.
+- Separate evidence is needed for the new password, consumer paths, old password, and sessions.
+- Prior results must remain scoped or reclassified with history; the new check is a distinct event.
 
-## 21. Các điểm cần nắm
+## 21. Key Takeaways
 
-Kiểm thử password mới phải chứng minh đúng credential được đúng nguồn chấp nhận qua một lần xác thực mới. Kết nối, phiên hoặc thao tác còn hoạt động chưa đủ để kết luận điều đó.
+Testing a new password must prove the exact credential is accepted by the exact source via a fresh authentication. Surviving connections, sessions, or operations are insufficient to draw that conclusion.
 
-Xác thực, quyền chức năng, consumer adoption, thu hồi password cũ và đóng phiên là các kết quả riêng. Mỗi phần cần phương pháp và bằng chứng phù hợp.
+Authentication, functional privileges, consumer adoption, old password revocation, and session closure are distinct outcomes. Each requires suitable methods and evidence.
 
-Giữ password khỏi log, giới hạn retry theo account, ràng buộc kết quả với phiên bản và báo rõ UNKNOWN hoặc NOT_TESTED. Chỉ khẳng định phạm vi đã thực sự được xác minh.
+Keep passwords out of logs, limit retries per account, bind outcomes to versions, and clearly report UNKNOWN or NOT_TESTED. Assert only the scope that was actually verified.

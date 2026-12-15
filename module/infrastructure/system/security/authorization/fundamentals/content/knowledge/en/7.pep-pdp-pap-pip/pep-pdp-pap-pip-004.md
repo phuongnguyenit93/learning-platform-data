@@ -1,74 +1,74 @@
-# Policy Information Point (PIP) — Nguồn thông tin cho quyết định phân quyền
+# Policy Information Point (PIP) — The Information Source for Authorization Decisions
 
-> **Chương:** PEP PDP PAP PIP  
+> **Chapter:** PEP PDP PAP PIP  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Chủ đề:** Vai trò của **Policy Information Point (PIP)** trong việc cung cấp thuộc tính và quan hệ đáng tin cậy để hệ thống đưa ra quyết định cấp quyền chính xác.
+> **Topic:** Role of the **Policy Information Point (PIP)** in supplying trustworthy attributes and relationships so the system makes accurate authorization decisions.
 
-Một người dùng gửi yêu cầu sửa tài liệu `doc-42`. Hệ thống đã xác thực được người gọi là `u17`, nhưng chỉ biết danh tính là **chưa đủ** để kết luận người đó có được sửa tài liệu hay không. Cần tìm thêm: `u17` còn là thành viên của tenant chứa tài liệu không, đang có vai trò nào, chủ sở hữu tài liệu là ai, tài liệu đã bị khóa chưa, và liệu có chính sách giới hạn ngữ cảnh hiện hành hay không.
+A user submits a request to update document `doc-42`. The system has authenticated the caller as `u17`, yet knowing identity alone is **not enough** to conclude whether they may edit the document. We still need to find out: is `u17` still a member of the tenant containing the document, what role do they hold, who owns the document, is the document locked, and are any current contextual restrictions in effect?
 
-**Policy Information Point (PIP)** là thành phần logic cung cấp những **thuộc tính, dữ kiện và quan hệ** cần thiết cho việc đánh giá chính sách. PIP có thể lấy thông tin từ cơ sở dữ liệu, hệ thống quản lý danh tính, dịch vụ membership, nguồn tài nguyên nghiệp vụ hoặc dịch vụ thuộc tính chuyên biệt.
+**Policy Information Point (PIP)** is the logical component that supplies the **attributes, facts, and relationships** required for policy evaluation. PIP can retrieve information from databases, identity management systems, membership services, business resource stores, or dedicated attribute services.
 
-Điều quan trọng: **PIP cung cấp thông tin; PDP mới đưa ra quyết định; PEP mới thực thi.** Một câu trả lời như `role=editor` từ PIP chưa phải là quyền sửa mọi tài liệu.
+Crucially: **PIP supplies information; PDP makes the decision; PEP enforces it.** An answer like `role=editor` from PIP is not yet permission to modify every document.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích trách nhiệm của PIP trong kiến trúc **PEP – PDP – PAP – PIP**, và cách thông tin đi từ nguồn dữ liệu đến quyết định.
-- Phân loại thuộc tính của **subject, resource, action, environment** và các quan hệ phục vụ RBAC, ABAC, ACL/ReBAC và tenant.
-- Thiết kế hợp đồng PIP có **nguồn dữ liệu đáng tin, phạm vi tenant, trạng thái thiếu dữ liệu và lỗi rõ ràng**.
-- Xử lý cache, độ mới dữ liệu, thu hồi quyền, tính nhất quán khi đánh giá và những rủi ro thay đổi trạng thái trước lúc thực thi.
-- Tạo ví dụ TypeScript/SQL và kiểm thử để ngăn **BOLA/IDOR**, truy cập chéo tenant và việc cấp quyền dựa trên dữ liệu giả hoặc đã lỗi thời.
+- Explain PIP's responsibilities within the **PEP – PDP – PAP – PIP** architecture, and how information flows from data sources to decisions.
+- Classify attributes of **subject, resource, action, and environment**, plus relationships supporting RBAC, ABAC, ACL/ReBAC, and multi-tenancy.
+- Design PIP contracts with **trustworthy data sources, tenant scoping, explicit missing-data states, and clear errors**.
+- Handle caching, data freshness, permission revocation, evaluation consistency, and state-change risks prior to execution.
+- Create TypeScript/SQL examples and tests to prevent **BOLA/IDOR**, cross-tenant access, and authorization based on spoofed or stale data.
 
-## 1. PIP nằm ở đâu trong kiến trúc authorization?
+## 1. Where Does PIP Sit in the Authorization Architecture?
 
-Một mô hình phổ biến có bốn trách nhiệm:
+A common model divides responsibilities into four parts:
 
-| Thành phần | Viết tắt | Nhiệm vụ | Câu hỏi cốt lõi |
+| Component | Acronym | Responsibility | Core Question |
 |---|---|---|---|
-| **Policy Enforcement Point** | **PEP** | Chặn yêu cầu tại API, service hoặc data layer; thực thi kết quả | “Có cho yêu cầu này đi tiếp không?” |
-| **Policy Decision Point** | **PDP** | Đánh giá chính sách trên dữ kiện đã được cung cấp | “ALLOW hay DENY?” |
-| **Policy Administration Point** | **PAP** | Quản lý, rà soát, phiên bản hóa và triển khai chính sách | “Quy tắc cấp quyền đang có hiệu lực là gì?” |
-| **Policy Information Point** | **PIP** | Cung cấp thuộc tính và quan hệ liên quan để đánh giá chính sách | “Dữ kiện nào đúng về người gọi, tài nguyên và ngữ cảnh?” |
+| **Policy Enforcement Point** | **PEP** | Intercepts requests at API, service, or data layer; enforces results | "Should this request proceed?" |
+| **Policy Decision Point** | **PDP** | Evaluates policies on provided facts | "ALLOW or DENY?" |
+| **Policy Administration Point** | **PAP** | Manages, reviews, versions, and deploys policies | "Which authorization rules are currently active?" |
+| **Policy Information Point** | **PIP** | Supplies relevant attributes and relationships for policy evaluation | "What facts are true about the caller, resource, and context?" |
 
-Ví dụ:
+Example:
 
 ~~~text
-Yêu cầu: u17 muốn document.update trên doc-42
+Request: u17 wants document.update on doc-42
 
-PEP: Có yêu cầu cần được kiểm tra.
-PIP: u17 là editor tại tenant t1, membership còn hiệu lực;
-     doc-42 thuộc t1, owner=u17, locked=false.
-PDP: Policy cho editor sửa tài liệu do mình sở hữu,
-     trong cùng tenant, chưa khóa.
+PEP: There is a request to check.
+PIP: u17 is editor in tenant t1, membership active;
+     doc-42 belongs to t1, owner=u17, locked=false.
+PDP: Policy permits editors to edit documents they own,
+     within the same tenant, while unlocked.
 PDP: ALLOW.
-PEP: Thực hiện cập nhật, bảo vệ điều kiện khi ghi.
+PEP: Execute update, guarding conditions at write time.
 ~~~
 
-Sơ đồ thể hiện luồng dữ liệu:
+Diagram showing the data flow:
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi yêu cầu] --> B[PEP ở API hoặc service]
-    B --> C[Đã xác thực chủ thể?]
-    C -- Không --> D[Từ chối]
-    C -- Rồi --> E[PDP cần dữ kiện để đánh giá]
-    E --> F[PIP cung cấp thuộc tính]
+    A[Client sends request] --> B[PEP in API or service]
+    B --> C[Subject authenticated?]
+    C -- No --> D[Deny]
+    C -- Yes --> E[PDP needs facts to evaluate]
+    E --> F[PIP supplies attributes]
     G[Identity / Membership / Resource / Context] --> F
-    H[PAP quản lý policy đã phê duyệt] --> I[PDP đánh giá quy tắc]
+    H[PAP manages approved policies] --> I[PDP evaluates rules]
     F --> I
-    I --> J{Quyết định cuối cùng}
-    J -- ALLOW --> K[PEP thực thi đúng phạm vi]
-    J -- DENY hoặc lỗi --> L[PEP chặn]
-    K --> M[Audit khi cần]
+    I --> J{Final decision}
+    J -- ALLOW --> K[PEP executes within exact scope]
+    J -- DENY or error --> L[PEP blocks]
+    K --> M[Audit when needed]
     L --> M
 ~~~
 
-Trong một số triển khai, **PEP lấy thông tin trước rồi chuyển cho PDP**; ở hệ thống khác, **PDP tự gọi PIP khi cần**. Cả hai đều phù hợp nếu dữ liệu có nguồn gốc đáng tin, không mất ranh giới tenant, và chính sách được thực thi nhất quán.
+In some implementations, **PEP fetches information first and passes it to PDP**; in others, **PDP queries PIP directly as needed**. Both are valid as long as data comes from trustworthy origins, tenant boundaries are preserved, and policies are enforced consistently.
 
-PIP là **vai trò kiến trúc**, không bắt buộc là một dịch vụ độc lập. Một repository đọc membership từ database hoặc một adapter truy vấn hệ thống danh tính có thể đảm nhận trách nhiệm PIP.
+PIP is an **architectural role**, not necessarily a standalone service. A repository reading memberships from a database or an adapter querying an identity system can fulfill the PIP responsibility.
 
-## 2. PIP trả lời những câu hỏi dữ liệu nào?
+## 2. Which Data Questions Does PIP Answer?
 
-Quyết định phân quyền thường có dạng:
+An authorization decision typically takes the form:
 
 ~~~text
 Decision = evaluate(
@@ -80,45 +80,45 @@ Decision = evaluate(
 )
 ~~~
 
-PIP giúp làm rõ những giá trị mà việc xác thực hoặc URL đầu vào chưa đủ xác định.
+PIP clarifies values that authentication or URL inputs alone cannot reliably establish.
 
-| Nhóm thuộc tính | Ví dụ | Nguồn thường gặp | Tác động đến quyết định |
+| Attribute Group | Examples | Common Sources | Impact on Decision |
 |---|---|---|---|
-| **Subject** | `userId`, `accountStatus`, phòng ban | Hệ thống danh tính/tài khoản | Có phải chủ thể hợp lệ, còn hoạt động? |
-| **Tenant membership** | `tenantId`, `role`, `active`, `expiresAt` | Dịch vụ membership / DB | User có quyền ở tổ chức nào? |
-| **Resource** | `documentId`, `tenantId`, `ownerId`, `locked`, `classification` | Kho dữ liệu nghiệp vụ | Đối tượng có thuộc phạm vi và điều kiện chính sách? |
-| **Relationship** | Owner, thành viên nhóm, ACL, người phê duyệt | Quan hệ trong DB / graph / ACL | User có quan hệ cấp quyền với đúng đối tượng? |
-| **Environment / context** | Thời điểm server, mức MFA đã đạt, trạng thái phiên | Server, session đã kiểm chứng, dịch vụ ngữ cảnh | Điều kiện sử dụng hiện tại có thỏa không? |
-| **Organization / policy context** | Phòng ban, vùng dữ liệu, trạng thái hợp đồng | Hệ thống nghiệp vụ có thẩm quyền | Có ràng buộc bổ sung theo tổ chức? |
+| **Subject** | `userId`, `accountStatus`, department | Identity/account system | Is the subject valid and active? |
+| **Tenant membership** | `tenantId`, `role`, `active`, `expiresAt` | Membership service / DB | Which organizations does the user hold permissions in? |
+| **Resource** | `documentId`, `tenantId`, `ownerId`, `locked`, `classification` | Business data store | Does the object match policy scope and conditions? |
+| **Relationship** | Owner, group member, ACL, approver | DB relationships / graph / ACL | Does the user hold an authorizing relationship with this exact object? |
+| **Environment / context** | Server timestamp, achieved MFA level, session status | Server, verified session, context service | Are current usage conditions met? |
+| **Organization / policy context** | Department, data region, contract status | Authoritative business system | Are there additional organizational constraints? |
 
-**Action** thường được PEP xác lập từ thao tác nghiệp vụ, chẳng hạn `document.read` hoặc `document.update`. PIP có thể cung cấp thuộc tính hỗ trợ action, nhưng không được để client tự khai “action=admin” rồi coi đó là quyền.
+**Action** is usually established by PEP from the business operation, such as `document.read` or `document.update`. PIP may supply attributes supporting actions, but clients must never be allowed to self-assert "action=admin" and have it treated as permission.
 
-Thuộc tính có thể là giá trị đơn, danh sách, quan hệ hoặc kết quả truy vấn. Ví dụ `departmentId=engineering` là một thuộc tính; `isMemberOf(user, group)` là một quan hệ; `document.ownerId===user.id` là điều kiện được PDP đánh giá dựa trên hai thuộc tính.
+Attributes may be single values, lists, relationships, or query results. For instance, `departmentId=engineering` is an attribute; `isMemberOf(user, group)` is a relationship; `document.ownerId===user.id` is a condition evaluated by PDP from two attributes.
 
-## 3. PIP khác authentication và policy decision thế nào?
+## 3. How Does PIP Differ from Authentication and Policy Decisions?
 
-Xét một access token hợp lệ xác nhận `subject=u17`. Middleware xác thực đã kiểm chứng chữ ký, thời hạn và điều kiện token. Vẫn có thể tồn tại tình huống:
+Consider a valid access token confirming `subject=u17`. Authentication middleware has verified signature, expiration, and token constraints. Still, any of these may hold:
 
-- `u17` đã bị đình chỉ sau khi token được phát hành.
-- Role `editor` của `u17` tại tenant `t1` đã bị thu hồi.
-- `u17` là `admin` ở `t1` nhưng chỉ là `viewer` ở `t2`.
-- Tài liệu `doc-42` đã chuyển owner hoặc bị khóa.
+- `u17` was suspended after the token was issued.
+- `u17`'s `editor` role in tenant `t1` was revoked.
+- `u17` is `admin` in `t1` but only `viewer` in `t2`.
+- Document `doc-42` changed owner or was locked.
 
-Các dữ kiện **hiện hành** này cần được lấy từ nguồn phù hợp, có thể qua PIP. Token đã xác thực là **bằng chứng danh tính hoặc claims có nguồn gốc kiểm chứng**, nhưng không đồng nghĩa mọi claim về quyền luôn còn mới. Nếu sử dụng claim role trong token, hệ thống cần chính sách rõ về độ tin cậy, thời hạn, cách thu hồi và tenant scope.
+These **current** facts must come from appropriate sources, possibly via PIP. An authenticated token is **evidence of identity or verified-origin claims**, not proof that permission claims are still fresh. If role claims inside tokens are used, the system needs clear policies on trust, lifetime, revocation, and tenant scope.
 
-Đừng nhầm ba câu hỏi:
+Do not confuse these three questions:
 
-| Khâu | Câu hỏi | Kết quả minh họa |
+| Stage | Question | Illustrative Output |
 |---|---|---|
-| **Authentication** | Yêu cầu đến từ ai? | `u17` |
-| **PIP** | Những dữ kiện nào đúng và đáng tin? | `u17` là editor đang hoạt động tại `t1`; `doc-42` chưa khóa |
-| **PDP** | Với những dữ kiện đó, chính sách cho phép không? | `ALLOW` hoặc `DENY` |
+| **Authentication** | Who is the request coming from? | `u17` |
+| **PIP** | Which facts are true and trustworthy? | `u17` is an active editor in `t1`; `doc-42` is unlocked |
+| **PDP** | Given those facts, does policy allow it? | `ALLOW` or `DENY` |
 
-**PIP không tự cấp quyền**, và trả về `role=admin` cũng không có nghĩa người đó được phép thực hiện mọi action. PDP còn phải xét đúng resource, tenant và các điều kiện khác; PEP phải bảo đảm quyết định được thi hành.
+**PIP does not grant access**, and returning `role=admin` does not mean the user can execute every action. PDP must still check the exact resource, tenant, and other conditions; PEP must ensure the decision is enforced.
 
-## 4. Tình huống xuyên suốt: PIP trong ứng dụng đa tenant
+## 4. Running Scenario: PIP in a Multi-Tenant Application
 
-Giả sử một nền tảng tài liệu phục vụ hai doanh nghiệp:
+Suppose a document platform serves two companies:
 
 ~~~text
 Tenant t1 (Acme)
@@ -136,79 +136,79 @@ Document doc-44: tenant=t2, owner=u20, locked=false
 Document doc-45: tenant=t1, owner=u17, locked=true
 ~~~
 
-Chính sách minh họa:
+Illustrative policy:
 
-- Người dùng phải có tài khoản hoạt động, membership tại tenant của tài liệu phải còn hiệu lực.
-- `viewer` có quyền đọc tài liệu trong tenant.
-- `editor` được đọc và cập nhật tài liệu **do mình sở hữu**, nếu chưa khóa.
-- `admin` được đọc, cập nhật hoặc xóa tài liệu trong tenant, nhưng không sửa/xóa tài liệu đã khóa.
-- Mọi action ngoài quy tắc, truy cập ngoài tenant và thiếu dữ liệu bắt buộc đều không được cấp quyền.
+- Users must have active accounts and valid memberships in the document's tenant.
+- `viewer` may read documents within the tenant.
+- `editor` may read and update documents **they own**, if unlocked.
+- `admin` may read, update, or delete documents in the tenant, but cannot modify/delete locked documents.
+- Any action outside rules, cross-tenant access, or missing required data is denied.
 
-### PIP cung cấp dữ liệu gì cho từng yêu cầu?
+### What Data Must PIP Supply for Each Request?
 
-| Yêu cầu | Dữ kiện PIP cần cung cấp | Decision mong đợi |
+| Request | Facts PIP Must Supply | Expected Decision |
 |---|---|---|
-| `u17` sửa `doc-42` | membership `editor@t1`; owner `u17`; `locked=false` | `ALLOW` |
-| `u17` sửa `doc-43` | membership `editor@t1`; owner `u18` | `DENY` |
-| `u17` sửa `doc-45` | membership `editor@t1`; owner `u17`; `locked=true` | `DENY` |
-| `u17` đọc `doc-44` | membership `viewer@t2`; resource thuộc `t2` | `ALLOW` |
-| `u17` sửa `doc-44` | membership `viewer@t2`; owner `u20` | `DENY` |
-| `u19` đọc `doc-44` | membership của `u19` chỉ có ở `t1`; document ở `t2` | `DENY` |
-| `u18` bị thu hồi membership t1 rồi đọc `doc-42` | Membership hiện hành không hợp lệ | `DENY` |
+| `u17` updates `doc-42` | membership `editor@t1`; owner `u17`; `locked=false` | `ALLOW` |
+| `u17` updates `doc-43` | membership `editor@t1`; owner `u18` | `DENY` |
+| `u17` updates `doc-45` | membership `editor@t1`; owner `u17`; `locked=true` | `DENY` |
+| `u17` reads `doc-44` | membership `viewer@t2`; resource belongs to `t2` | `ALLOW` |
+| `u17` updates `doc-44` | membership `viewer@t2`; owner `u20` | `DENY` |
+| `u19` reads `doc-44` | `u19` membership exists only in `t1`; document in `t2` | `DENY` |
+| `u18` has t1 membership revoked then reads `doc-42` | Current membership invalid | `DENY` |
 
-Đặc biệt: **role phải có phạm vi**. Nếu PIP trả một trường `user.globalRole="admin"` trong khi hệ thống thực sự cấp vai trò theo tenant, PDP có thể đưa ra `ALLOW` vượt ranh giới tổ chức. Hợp đồng dữ liệu nên biểu diễn `(userId, tenantId, role, active)`, không làm mất tenant.
+Crucially: **roles must be scoped**. If PIP returns `user.globalRole="admin"` when the system actually grants roles per tenant, PDP may emit `ALLOW` across organizational boundaries. Data contracts should express `(userId, tenantId, role, active)` without dropping the tenant.
 
-## 5. Thiết kế nguồn dữ liệu PIP đáng tin cậy
+## 5. Designing Trustworthy PIP Data Sources
 
-PIP thường phải tổng hợp dữ liệu từ nhiều nơi; mỗi thuộc tính cần có **nguồn thẩm quyền** rõ ràng.
+PIP often aggregates data from multiple places; every attribute must have a clear **authoritative source**.
 
-### 5.1. Bảng phân định nguồn thẩm quyền
+### 5.1. Authoritative Source Matrix
 
-| Thuộc tính | Nguồn nên được tin | Nguồn không đủ tin để cấp quyền |
+| Attribute | Source to Trust | Source Insufficient to Grant Access |
 |---|---|---|
-| `subject.id` | Middleware xác thực từ session/token đã kiểm chứng | `userId` tùy ý trong body |
-| `account.suspended` | Bản ghi tài khoản / dịch vụ identity hiện hành | Cờ `isActive` do frontend gửi |
-| `membership.role` | DB/dịch vụ membership được quản lý | `role` trong query hoặc request body |
-| `resource.tenantId` | Bản ghi tài nguyên trên server | Tenant chỉ được khai trong URL |
-| `resource.ownerId` | Bản ghi owner/quan hệ chia sẻ đáng tin | `ownerId` do client khai để xin cấp quyền |
-| `resource.locked` | Trạng thái workflow/resource hiện hành | `locked=false` trong payload cập nhật |
-| `mfaSatisfied` | Phiên hoặc hệ thống MFA đã xác minh | Checkbox “đã MFA” do client gửi |
-| `currentTime` | Đồng hồ phía server theo chính sách | Thời điểm do client tự cung cấp |
+| `subject.id` | Auth middleware from verified session/token | Arbitrary `userId` in body |
+| `account.suspended` | Current account record / identity service | Frontend-sent `isActive` flag |
+| `membership.role` | Managed membership DB/service | `role` in query or request body |
+| `resource.tenantId` | Server-side resource record | Tenant merely claimed in URL |
+| `resource.ownerId` | Trusted owner/share relationship record | Client-supplied `ownerId` requesting access |
+| `resource.locked` | Current workflow/resource state | `locked=false` inside update payload |
+| `mfaSatisfied` | Verified session or MFA system | Client-sent "MFA done" checkbox |
+| `currentTime` | Server-side clock per policy | Client-supplied timestamp |
 
-Dữ liệu từ hệ thống ngoài cũng cần xác thực nguồn, kiểm tra toàn vẹn, phân quyền truy cập và xác định **ngữ nghĩa thuộc tính**. Ví dụ thuộc tính `role="owner"` của một dự án không đồng nghĩa với quyền `owner` của tài liệu nếu hai hệ thống dùng từ “owner” với ý nghĩa khác nhau.
+External system data also requires source authentication, integrity checks, access control, and verified **attribute semantics**. For example, `role="owner"` on a project does not equate to document `owner` rights if two systems define "owner" differently.
 
-### 5.2. Provenance và chất lượng dữ liệu
+### 5.2. Provenance and Data Quality
 
-Đối với thuộc tính quan trọng, hãy biết:
+For critical attributes, know:
 
-1. **Nguồn nào** tạo giá trị này?
-2. Giá trị có được **xác thực và ánh xạ đúng danh tính** không?
-3. Nó có **thuộc đúng tenant/resource** đang đánh giá không?
-4. Dữ liệu được đọc **khi nào** và có thể đã bị thay đổi chưa?
-5. Nếu nguồn trả thiếu, mâu thuẫn hoặc không khả dụng thì xử lý ra sao?
+1. **Which source** produced this value?
+2. Has the value been **authenticated and mapped to the right identity**?
+3. Does it **belong to the exact tenant/resource** under evaluation?
+4. **When** was the data read and could it have changed since?
+5. How are missing, conflicting, or unavailable responses handled?
 
-PIP không nhất thiết phải trả toàn bộ metadata này ở mọi lời gọi; nhưng thiết kế cần có cách theo dõi phiên bản/sự kiện, độ mới hoặc tuổi cache khi mức độ rủi ro yêu cầu.
+PIP need not return all this metadata on every call; however, the design needs ways to track versions/events, freshness, or cache age when risk requires.
 
-### 5.3. Chuẩn hóa và kiểm tra schema
+### 5.3. Normalization and Schema Validation
 
-Nếu hai hệ thống biểu diễn trạng thái như `ACTIVE`, `active` và `1`, adapter PIP phải ánh xạ theo schema thống nhất, có kiểm tra chặt chẽ. Không nên dùng ép kiểu lỏng như:
+If two systems represent statuses as `ACTIVE`, `active`, and `1`, PIP adapters must map to a unified schema with strict validation. Avoid loose coercion such as:
 
 ~~~ts
-// Nguy hiểm nếu "false" là chuỗi có truthiness = true.
+// Dangerous if string "false" has truthiness = true.
 const active = Boolean(externalPayload.active);
 ~~~
 
-Thay vào đó, kiểm tra kiểu/giá trị theo hợp đồng cụ thể. Trường thiếu phải khác với giá trị `false` hợp lệ; một role không nhận diện được cần bị từ chối hoặc xem là lỗi dữ liệu, không chuyển sang `admin` hay giá trị mặc định có quyền cao.
+Instead, validate types/values against an explicit contract. Missing fields must remain distinct from valid `false` values; an unrecognized role must be rejected or treated as a data error, never defaulting to `admin` or a high-privilege fallback.
 
-## 6. Hợp đồng PIP: yêu cầu, kết quả và lỗi
+## 6. PIP Contract: Requests, Results, and Errors
 
-PIP nên nhận một yêu cầu có **định danh đã được xác thực/kiểm tra**, và trả thuộc tính kèm trạng thái được mô tả rõ. Ví dụ hợp đồng logic:
+PIP should accept requests containing **verified/validated identifiers**, returning attributes with clearly defined states. Illustrative logical contract:
 
 ~~~ts
 type AttributeQuery = {
-  authenticatedUserId: string; // Do middleware tin cậy cung cấp
-  requestedTenantId: string;   // Phạm vi client muốn thao tác
-  documentId: string;          // Đối tượng client muốn thao tác
+  authenticatedUserId: string; // Supplied by trusted middleware
+  requestedTenantId: string;   // Scope client wishes to act in
+  documentId: string;          // Object client wishes to act on
 };
 
 type AttributeBundle = {
@@ -233,21 +233,21 @@ type PipResult =
   | { kind: "UNAVAILABLE" };
 ~~~
 
-Ở đây, `requestedTenantId` và `documentId` chỉ là **bộ chọn để tìm thông tin**. PIP có trách nhiệm kiểm tra bản ghi thực tế thuộc phạm vi được yêu cầu; chúng không phải bằng chứng cấp quyền.
+Here, `requestedTenantId` and `documentId` serve solely as **selectors to look up information**. PIP is responsible for verifying the actual record belongs to the requested scope; they are not authorization evidence.
 
-Phân biệt:
+Distinguish:
 
-- **`FOUND`**: thuộc tính đã được tải và kiểm chứng đủ để PDP đánh giá.
-- **`NOT_FOUND`**: không tìm thấy membership/tài nguyên theo cách tra cứu và phạm vi của chính sách này; PEP có thể xử lý `404` để không lộ sự tồn tại.
-- **`UNAVAILABLE`**: hệ thống cung cấp thuộc tính lỗi hoặc chưa thể xác định đầy đủ; không được coi là “thuộc tính rỗng nhưng vẫn đủ quyền”.
+- **`FOUND`**: attributes loaded and verified sufficiently for PDP evaluation.
+- **`NOT_FOUND`**: membership/resource not found under this policy's lookup rules and scope; PEP may handle with `404` to avoid leaking existence.
+- **`UNAVAILABLE`**: attribute provider failed or could not determine completeness; must never be treated as "empty attributes yet still permitted".
 
-Bản thân PIP không cần trả `ALLOW`/`DENY`. Nếu thiếu dữ liệu bắt buộc, tầng quyết định có thể biểu diễn trạng thái `INDETERMINATE`; ở PEP, **không có `ALLOW` đáng tin cậy thì không thực thi hành động**.
+PIP itself does not need to return `ALLOW`/`DENY`. If required data is missing, the decision layer can express `INDETERMINATE`; at PEP, **without a trustworthy `ALLOW`, the action is not executed**.
 
-Một số nghiệp vụ phân biệt “resource không tồn tại” với “user không được quyền biết resource tồn tại”; API cần nhất quán về việc dùng `403` hoặc `404` để hạn chế tiết lộ thông tin.
+Some domains distinguish "resource does not exist" from "user is not permitted to know the resource exists"; APIs must be consistent in using `403` or `404` to limit information disclosure.
 
-## 7. Ví dụ TypeScript: thu thập thuộc tính cho PDP
+## 7. TypeScript Example: Gathering Attributes for PDP
 
-Ví dụ dưới đây minh họa việc gom thuộc tính từ ba nguồn tin cậy. Đây là code định hướng kiến trúc: `accounts`, `memberships` và `documents` là repository/server services phải được triển khai với validation và hợp đồng truy vấn thích hợp.
+The following illustrates aggregating attributes from three trusted sources. This is architecturally illustrative code: `accounts`, `memberships`, and `documents` are repositories/server services that must be implemented with proper validation and query contracts.
 
 ~~~ts
 type Role = "viewer" | "editor" | "admin";
@@ -293,9 +293,9 @@ interface DocumentRepository {
 }
 
 async function loadAuthorizationAttributes(
-  actorId: string,         // Từ middleware xác thực
-  tenantId: string,        // Đã parse và validate
-  documentId: string,      // Đã parse và validate
+  actorId: string,         // From authentication middleware
+  tenantId: string,        // Parsed and validated
+  documentId: string,      // Parsed and validated
   accounts: AccountRepository,
   memberships: MembershipRepository,
   documents: DocumentRepository
@@ -306,21 +306,21 @@ async function loadAuthorizationAttributes(
       return { kind: "NOT_FOUND" };
     }
 
-    // Role phải được lấy trong phạm vi tenant yêu cầu.
+    // Role must be fetched within the requested tenant scope.
     const membership = await memberships.findForUserAndTenant(
       actorId,
       tenantId
     );
     if (!membership) return { kind: "NOT_FOUND" };
 
-    // Không truy vấn tài liệu ngoài tenant đã chọn.
+    // Do not query documents outside the selected tenant.
     const resource = await documents.findByIdAndTenant(
       documentId,
       tenantId
     );
     if (!resource) return { kind: "NOT_FOUND" };
 
-    // Kiểm tra invariant để phát hiện dữ liệu nguồn không khớp.
+    // Check invariants to detect mismatched source data.
     if (
       membership.userId !== actorId ||
       membership.tenantId !== tenantId ||
@@ -335,19 +335,19 @@ async function loadAuthorizationAttributes(
       data: { subject, membership, resource }
     };
   } catch (err) {
-    // Ghi lỗi nội bộ đã loại bỏ thông tin nhạy cảm ở lớp vận hành.
+    // Log sanitized internal error at operational layer.
     return { kind: "UNAVAILABLE" };
   }
 }
 ~~~
 
-Lưu ý: interface TypeScript không tự bảo đảm dữ liệu runtime từ database hoặc dịch vụ ngoài tuân theo schema. Adapter ở ranh giới nguồn dữ liệu cần kiểm tra `role` thuộc tập enum hợp lệ, `active`/`locked` thực sự là boolean, và mọi ID được ánh xạ đúng. Nếu repository trả schema sai, PIP phải thất bại an toàn.
+Note: TypeScript interfaces do not automatically guarantee runtime data from databases or external services conforms to schema. Adapters at data-source boundaries must verify that `role` belongs to valid enum values, `active`/`locked` are genuine booleans, and all IDs match accurately. If a repository returns invalid schema data, PIP must fail safely.
 
-Chúng ta cố ý **không** trả `role` hay `ownerId` từ body mà client gửi. Việc client đổi `role=admin` không làm thay đổi thuộc tính tin cậy dùng cho PDP.
+We intentionally **do not** take `role` or `ownerId` from the client-submitted body. Client changes to `role=admin` do not alter the trusted attributes supplied to PDP.
 
-### Sử dụng thuộc tính PIP trong PDP
+### Using PIP Attributes in PDP
 
-Hàm quyết định thuần nhận bundle đã được kiểm chứng:
+A pure decision function receives the verified bundle:
 
 ~~~ts
 type Action = "document.read" | "document.update" | "document.delete";
@@ -363,7 +363,7 @@ function decide(
   if (membership.tenantId !== resource.tenantId) return "DENY";
 
   if (action === "document.read") {
-    // Chính sách ví dụ: thành viên hợp lệ được đọc trong tenant.
+    // Example policy: active members can read within the tenant.
     return "ALLOW";
   }
 
@@ -383,11 +383,11 @@ function decide(
 }
 ~~~
 
-PIP cung cấp `locked`, `role`, `ownerId`; PDP áp dụng quy tắc nghiệp vụ để trả `ALLOW` hoặc `DENY`. Tách trách nhiệm giúp kiểm thử độc lập: một bộ test kiểm tra tính đúng của adapter PIP, bộ khác kiểm tra policy trên dữ kiện đầu vào.
+PIP provides `locked`, `role`, `ownerId`; PDP applies business rules to return `ALLOW` or `DENY`. Separating responsibilities enables independent testing: one test suite verifies PIP adapter accuracy, while another verifies policy against input facts.
 
-## 8. Gắn PIP với endpoint mà không làm lộ tài nguyên
+## 8. Connecting PIP to an Endpoint Without Leaking Resources
 
-Một endpoint cập nhật nên thực thi theo thứ tự:
+An update endpoint should execute in sequence:
 
 ~~~ts
 async function updateDocument(request: Request) {
@@ -410,7 +410,7 @@ async function updateDocument(request: Request) {
   if (pip.kind === "NOT_FOUND") return response(404);
   if (pip.kind === "UNAVAILABLE") return response(503);
 
-  // PDP chỉ nhận attributes có nguồn gốc server.
+  // PDP receives only server-sourced attributes.
   if (decide(pip.data, "document.update") !== "ALLOW") {
     return response(403);
   }
@@ -427,28 +427,28 @@ async function updateDocument(request: Request) {
 }
 ~~~
 
-Trong ví dụ, `parseTenantId` và `parseDocumentId` chỉ xác nhận đầu vào có định dạng hợp lệ. **Việc có ID đúng định dạng không đồng nghĩa có quyền đối với đối tượng mang ID đó**.
+In this example, `parseTenantId` and `parseDocumentId` merely validate input format. **Having a properly formatted ID does not imply permission on the object bearing that ID.**
 
-`updateTitleWithGuard` là tên mô tả một thao tác cần **tái kiểm tra điều kiện ngay tại thời điểm ghi**: tenant, membership còn hiệu lực, account, owner, role và trạng thái khóa. Dữ kiện PIP thu thập ở thời điểm đọc có thể thay đổi trước khi ghi (rủi ro **TOCTOU**, *time-of-check to time-of-use*).
+`updateTitleWithGuard` names an operation that must **re-verify conditions at write time**: tenant, active membership, account, owner, role, and lock state. PIP facts gathered at read time may change before write commits (**TOCTOU**, *time-of-check to time-of-use* risk).
 
-Không thể kết luận rằng một câu trả lời `ALLOW` đã cấp quyền vĩnh viễn cho mọi thay đổi về sau. Nếu cần bảo đảm việc thu hồi quyền có hiệu lực tức thời trong các giao dịch đồng thời, hệ thống phải thiết kế isolation, locking hoặc một cơ chế đồng bộ phù hợp.
+One cannot assume an `ALLOW` response grants permanent permission for subsequent changes. If immediate revocation enforcement is required during concurrent transactions, the system must design isolation, locking, or an appropriate synchronization mechanism.
 
-## 9. Truy vấn SQL làm nguồn thuộc tính và ranh giới tenant
+## 9. SQL Queries as Attribute Sources and Tenant Boundaries
 
-PIP thường lấy membership và resource từ database. Với dữ liệu đa tenant, mỗi truy vấn cần giữ **đúng khóa định danh tài nguyên** và **phạm vi quyền**.
+PIP often fetches memberships and resources from databases. With multi-tenant data, every query must preserve **exact resource identifiers** and **permission scope**.
 
-Ví dụ membership theo `userId` và `tenantId`:
+Example membership lookup by `userId` and `tenantId`:
 
 ~~~sql
--- $1: userId lấy từ phiên đã xác thực
--- $2: tenantId được parse từ route
+-- $1: userId from authenticated session
+-- $2: tenantId parsed from route
 SELECT m.user_id, m.tenant_id, m.role, m.active
 FROM tenant_memberships AS m
 WHERE m.user_id = $1
   AND m.tenant_id = $2;
 ~~~
 
-Và truy vấn tài liệu:
+And document lookup:
 
 ~~~sql
 -- $1: documentId, $2: tenantId
@@ -458,15 +458,15 @@ WHERE d.id = $1
   AND d.tenant_id = $2;
 ~~~
 
-Các biến phải được truyền bằng **tham số truy vấn**, không ghép SQL thủ công. Nếu ID chỉ duy nhất trong tenant, `(tenant_id, id)` phải được bảo toàn từ route, repository đến khóa cache và audit.
+Variables must be passed via **query parameters**, never manual SQL concatenation. If IDs are only unique per tenant, `(tenant_id, id)` must be preserved from routes and repositories through cache keys and audits.
 
-Một câu lệnh bảo vệ thao tác cập nhật ngay tại database, minh họa cho chính sách trên:
+A statement protecting the update right at the database, illustrating the policy above:
 
 ~~~sql
--- $1: title hợp lệ
+-- $1: validated title
 -- $2: documentId
 -- $3: tenantId
--- $4: actorId từ phiên xác thực
+-- $4: actorId from authenticated session
 UPDATE documents AS d
 SET title = $1
 WHERE d.id = $2
@@ -488,77 +488,77 @@ WHERE d.id = $2
 RETURNING d.id;
 ~~~
 
-Tách trách nhiệm để dễ hiểu:
+Separating responsibilities for clarity:
 
-- **PIP** lấy đúng attributes để PDP quyết định.
-- **PDP** đánh giá policy cho yêu cầu.
-- **PEP/data layer** chỉ cho phép hành động khi thỏa điều kiện, kể cả điều kiện biến động khi ghi.
+- **PIP** fetches accurate attributes so PDP can decide.
+- **PDP** evaluates policy for the request.
+- **PEP/data layer** permits the action only when conditions hold, including volatile conditions at write time.
 
-Câu SQL trên là một lớp bảo vệ thao tác, không có nghĩa mọi policy cần viết lại thủ công trong SQL. Có thể dùng giao dịch, row-level security (RLS) hoặc cơ chế thống nhất khác; lựa chọn phải phù hợp với ranh giới dữ liệu và được kiểm thử. Nếu dùng nhiều cơ chế ở các lớp, quy tắc phải nhất quán để tránh khác biệt giữa quyết định và thực thi.
+The SQL above is one operation-guarding layer, not a requirement that every policy be hand-written in SQL. Transactions, row-level security (RLS), or other unified mechanisms can be used; choices must align with data boundaries and be tested. If multiple layers enforce checks, rules must remain consistent to avoid divergence between decision and execution.
 
-## 10. PIP, cache và độ mới của thuộc tính
+## 10. PIP, Caching, and Attribute Freshness
 
-PIP có thể phải truy vấn nhiều dịch vụ; cache giúp giảm độ trễ nhưng cũng có thể giữ **quyền đã bị thu hồi**.
+PIP may query multiple services; caching reduces latency, yet can retain **revoked permissions**.
 
-Tình huống:
+Scenario:
 
 ~~~text
-10:00  PIP cache: u17 là admin của t1
-10:01  Quản trị viên thu hồi quyền admin của u17
-10:02  PDP đọc role=admin từ cache cũ
-10:02  Quyết định ALLOW cho hành động xóa tài liệu
+10:00  PIP caches: u17 is admin of t1
+10:01  Administrator revokes u17's admin permission
+10:02  PDP reads role=admin from stale cache
+10:02  Decision ALLOW for document deletion
 ~~~
 
-Nếu hành động xóa cần quyền hiện hành, cache đã tạo ra kết quả sai.
+If deletion requires current permissions, caching produced the wrong decision.
 
-Thiết kế nên xem xét:
+Design should consider:
 
-| Vấn đề | Cách xử lý |
+| Issue | Mitigation |
 |---|---|
-| **Cache key** | Bao gồm tenant, subject và resource nếu thuộc tính phụ thuộc đối tượng; không dùng chỉ `userId` cho membership đa tenant |
-| **Độ mới** | Định nghĩa TTL/`validUntil` theo độ nhạy; quyền xóa hoặc đổi role thường cần kiểm tra sát lúc thực thi |
-| **Thu hồi quyền** | Có cơ chế invalidation/event, version hoặc tái đọc từ nguồn có thẩm quyền |
-| **Policy thay đổi** | Cache dữ kiện và cache decision là hai thứ khác nhau; cần xét cả thay đổi policy |
-| **Cache hỏng/không sẵn sàng** | Nếu thiếu dữ kiện bắt buộc, không chuyển sang ALLOW chỉ vì muốn hệ thống tiếp tục |
-| **Tính nhất quán** | Các thuộc tính lấy từ nhiều nguồn có thể thuộc các thời điểm khác nhau; xác định snapshot/tính mới phù hợp |
+| **Cache key** | Include tenant, subject, and resource when object-dependent; never key multi-tenant memberships on `userId` alone |
+| **Freshness** | Define TTL/`validUntil` by sensitivity; deletion or role edits typically need checks close to execution |
+| **Revocation** | Provide event/invalidation, versioning, or re-reads from authoritative sources |
+| **Policy changes** | Attribute caching and decision caching are distinct; account for policy changes too |
+| **Cache failure/unavailability** | When required facts are missing, never default to ALLOW just to keep the system running |
+| **Consistency** | Attributes fetched from multiple sources may reflect different timestamps; define suitable snapshot/freshness rules |
 
-Đối với yêu cầu đọc thông thường có rủi ro thấp, tổ chức có thể chấp nhận độ trễ cache nhất định theo chính sách rõ ràng. Với quyền quản trị, dữ liệu nhạy cảm hoặc thao tác không thể hoàn tác, nên ưu tiên thuộc tính mới và kiểm tra bổ sung.
+For ordinary low-risk reads, an organization may accept bounded cache staleness under an explicit policy. For administrative rights, sensitive data, or irreversible actions, prefer fresh attributes and additional verification.
 
-**Phân biệt cache thuộc tính và cache quyết định:** Cache `role=editor@t1` lưu một dữ kiện; cache `ALLOW document.update on doc-42` lưu kết luận từ nhiều dữ kiện và policy. Cả hai đều cần cơ chế tránh sử dụng sai khi membership, resource hoặc chính sách thay đổi.
+**Distinguish attribute cache vs. decision cache:** Caching `role=editor@t1` stores one fact; caching `ALLOW document.update on doc-42` stores a conclusion derived from multiple facts and policies. Both require mechanisms to avoid misuse when memberships, resources, or policies change.
 
-## 11. Khi PIP thiếu dữ kiện hoặc nguồn lỗi: không được “fail open”
+## 11. When PIP Lacks Facts or Sources Fail: Do Not "Fail Open"
 
-Hãy phân biệt những tình huống này:
+Distinguish these states:
 
-| Trạng thái | Ví dụ | Kết quả an toàn |
+| State | Example | Safe Outcome |
 |---|---|---|
-| Không có membership | `u17` chưa từng thuộc `t2` | Không cấp quyền trong t2 |
-| Membership hết hiệu lực | `active=false` hoặc hết hạn | Không cấp quyền |
-| Resource không tồn tại trong tenant yêu cầu | `doc-42` thuộc tenant khác | Không lộ resource ngoài phạm vi |
-| Thuộc tính bắt buộc thiếu | Không đọc được `ownerId` hoặc `locked` | Không cấp quyền cho action phụ thuộc thuộc tính đó |
-| Nguồn PIP lỗi | Timeout đến dịch vụ membership | Không tự coi role là admin; xử lý lỗi dịch vụ |
-| Hai nguồn trả dữ liệu mâu thuẫn | Resource tenant từ DB khác với dữ liệu indexing | Chặn hoặc đánh giá theo nguồn có thẩm quyền được quy định, đồng thời điều tra |
-| Dữ liệu không hợp lệ | Role ngoài tập enum, ID tenant sai định dạng | Lỗi dữ liệu; không gán quyền cao theo mặc định |
+| No membership | `u17` has never belonged to `t2` | Do not grant access in t2 |
+| Expired/inactive membership | `active=false` or expired | Do not grant access |
+| Resource absent in requested tenant | `doc-42` belongs to another tenant | Do not reveal out-of-scope resource |
+| Missing mandatory attribute | Unable to read `ownerId` or `locked` | Do not grant access for actions depending on that attribute |
+| PIP source error | Timeout to membership service | Do not assume role is admin; handle service error |
+| Conflicting sources | Resource tenant in DB differs from search index | Block or follow defined authoritative source, and investigate |
+| Invalid data | Role outside enum, malformed tenant ID | Data error; never default to high privileges |
 
-Ở tầng policy có thể dùng trạng thái `INDETERMINATE` để mô tả “chưa đủ cơ sở xác định”. Tại điểm thực thi, **chỉ quyết định ALLOW cuối cùng đáng tin cậy mới cho phép xử lý**. Hợp đồng API có thể trả `403`, `404` hoặc lỗi `5xx` tùy nguồn gốc lỗi và chính sách không tiết lộ dữ liệu.
+At the policy layer, `INDETERMINATE` can express "insufficient basis to decide". At enforcement, **only a trustworthy final `ALLOW` permits processing**. The API contract may return `403`, `404`, or `5xx` depending on error origin and non-disclosure policy.
 
-Một số ứng dụng công khai tài nguyên không cần đăng nhập theo chính sách riêng; điều đó phải là **quy tắc cho phép tường minh**, không phải fallback khi PIP không sẵn sàng.
+Some applications make certain resources public without login under a separate policy; that must be an **explicit allow rule**, not a fallback when PIP is unavailable.
 
-## 12. PIP trong RBAC, ABAC, object-level và ReBAC
+## 12. PIP in RBAC, ABAC, Object-Level, and ReBAC Models
 
-PIP đặc biệt quan trọng khi chính sách vượt ra ngoài việc chỉ kiểm tra role.
+PIP becomes especially critical once policies go beyond flat role checks.
 
-### RBAC: thuộc tính role phải có phạm vi
+### RBAC: Role Attributes Must Be Scoped
 
 ~~~text
 subject u17:
-  role tại t1 = editor
-  role tại t2 = viewer
+  role in t1 = editor
+  role in t2 = viewer
 ~~~
 
-Nếu chỉ tải “role mới nhất” hoặc “role đầu tiên” của `u17`, hệ thống có thể cấp sai quyền. PIP phải cung cấp **membership của đúng tenant**; PDP dùng role này để xét action.
+Loading only `u17`'s "latest role" or "first role" can grant wrong permissions. PIP must supply **membership for the exact tenant**; PDP uses that role to evaluate the action.
 
-### ABAC: cùng role, hai resource, hai quyết định
+### ABAC: Same Role, Two Resources, Two Decisions
 
 ~~~text
 doc-42: owner=u17, locked=false
@@ -566,20 +566,20 @@ doc-43: owner=u18, locked=false
 doc-45: owner=u17, locked=true
 ~~~
 
-Với `editor u17`, PDP chỉ cho cập nhật `doc-42`. PIP phải trả đúng owner và trạng thái của **từng resource**, từ đó policy phân biệt các kết quả.
+For `editor u17`, PDP permits updating only `doc-42`. PIP must return the exact owner and state of **each resource**, enabling policy to differentiate outcomes.
 
-### Object-level ACL: quyền theo ID cụ thể
+### Object-Level ACL: Per-ID Permissions
 
 ~~~text
 (documentId=doc-43, userId=u17, permission=read)
 (documentId=doc-43, userId=u19, permission=update)
 ~~~
 
-Nếu hệ thống dùng ACL, PIP phải tra theo **đúng resource identifier và tenant**; một ACL mang `docId=42` của tenant A không được áp dụng cho tài liệu ID 42 ở tenant B.
+If ACLs are used, PIP must query by **exact resource identifier and tenant**; an ACL carrying `docId=42` in tenant A must not apply to document ID 42 in tenant B.
 
-### ReBAC: suy quyền qua quan hệ
+### ReBAC: Inferring Permissions via Relationships
 
-Ví dụ: “User được đọc tài liệu nếu thuộc nhóm được chia sẻ tài liệu đó”. PIP có thể trả quan hệ:
+Example: "Users may read a document if they belong to a group shared on that document." PIP may return relationships:
 
 ~~~text
 u17 --memberOf--> team-7
@@ -587,32 +587,32 @@ team-7 --canRead--> doc-43
 doc-43 --belongsTo--> t1
 ~~~
 
-PDP đánh giá đường quan hệ theo policy. Cần chú ý nhóm đã bị giải tán, thành viên bị xóa, quan hệ đã hết hạn, hoặc dữ liệu graph cập nhật chậm.
+PDP evaluates the relationship path per policy. Watch out for disbanded groups, removed members, expired relationships, or graph replication lag.
 
-**Ranh giới tenant vẫn phải được áp dụng** nếu đây là điều kiện bắt buộc của sản phẩm. Một đường ACL/ReBAC hợp lệ riêng lẻ không nên tự phá vỡ tenant isolation.
+**Tenant boundaries must still be enforced** if mandatory for the product. An individual valid ACL/ReBAC path must not bypass tenant isolation on its own.
 
-## 13. Các lỗi thiết kế PIP thường tạo lỗ hổng truy cập
+## 13. Common PIP Design Mistakes Creating Access Vulnerabilities
 
-| Lỗi | Biểu hiện | Hậu quả |
+| Mistake | Symptom | Consequence |
 |---|---|---|
-| **Tin thuộc tính từ client** | `role=admin` hoặc `ownerId=u17` trong body được dùng trực tiếp | Leo thang quyền |
-| **Mất tenant khi truy vấn** | `findDocument(id)` nhưng thiếu tenant scope | BOLA và rò rỉ dữ liệu giữa tenant |
-| **Gộp role nhiều tenant** | Dùng `globalRole` thay `role@tenant` | Admin tenant A có thể truy cập tenant B |
-| **Dùng dữ liệu đã bị thu hồi** | Membership trong cache vẫn `active=true` | Tiếp tục cho phép thao tác nhạy cảm |
-| **Thiếu thuộc tính được coi là mặc định thuận lợi** | `locked` thiếu bị suy ra `false` | Sửa được tài liệu đang khóa |
-| **Sai canonical ID** | Alias ở PIP trỏ đối tượng khác với nơi PEP ghi | Policy đánh giá sai đối tượng |
-| **Không đối chiếu thuộc tính nhiều nguồn** | `membership.tenantId` và `resource.tenantId` khác nhau nhưng vẫn ALLOW | Truy cập ngoài phạm vi |
-| **PDP lỗi nhưng PEP cho qua** | Timeout PIP/PDP được coi là `ALLOW` | Fail-open |
-| **Chỉ kiểm tra tại UI** | Nút bị ẩn nhưng endpoint không hỏi PDP | Gọi API trực tiếp vẫn truy cập |
-| **Không kiểm lại điều kiện khi ghi** | Owner/locked thay đổi sau bước PIP | Lỗi TOCTOU |
+| **Trusting client attributes** | `role=admin` or `ownerId=u17` in body used directly | Privilege escalation |
+| **Dropping tenant in queries** | `findDocument(id)` lacks tenant scope | BOLA and cross-tenant data leak |
+| **Merging roles across tenants** | Using `globalRole` instead of `role@tenant` | Tenant A admin can access tenant B |
+| **Using revoked data** | Cached membership stays `active=true` | Sensitive operations continue to be permitted |
+| **Defaulting missing attributes favorably** | Missing `locked` inferred as `false` | Locked documents become editable |
+| **Wrong canonical ID** | PIP alias resolves to a different object than PEP writes | Policy evaluates the wrong object |
+| **Not cross-checking multi-source attributes** | `membership.tenantId` and `resource.tenantId` differ yet ALLOW | Out-of-scope access |
+| **PDP fails, PEP allows through** | PIP/PDP timeout treated as `ALLOW` | Fail-open |
+| **UI-only checks** | Button hidden while endpoint skips PDP | Direct API calls succeed |
+| **Skipping write-time re-checks** | Owner/locked changes after PIP step | TOCTOU vulnerability |
 
-Một nguyên tắc dễ áp dụng: **attribute chỉ có giá trị bảo mật khi nguồn, phạm vi, ý nghĩa và độ mới của nó phù hợp với quyết định đang được thực hiện**.
+A practical rule: **an attribute holds security value only when its source, scope, semantics, and freshness fit the decision being made.**
 
-## 14. Khả năng quan sát, audit và bảo vệ dữ liệu của PIP
+## 14. PIP Observability, Auditing, and Data Protection
 
-Khi debug “vì sao PDP trả DENY?”, cần đủ dấu vết để xác định PIP đã cung cấp dữ kiện gì, mà không ghi tràn dữ liệu nhạy cảm ra log.
+When debugging "why did PDP return DENY?", enough trace data is needed to identify what facts PIP supplied without flooding logs with sensitive data.
 
-Ví dụ một bản ghi đánh giá được rút gọn:
+Example redacted evaluation record:
 
 ~~~json
 {
@@ -631,38 +631,38 @@ Ví dụ một bản ghi đánh giá được rút gọn:
 }
 ~~~
 
-Nên chú ý:
+Pay attention to:
 
-- **Ghi kết quả và nguồn ở mức cần thiết**: ID, tenant, trạng thái dữ kiện, policy version, request ID, lý do từ chối phù hợp.
-- **Không ghi token, cookie, giá trị bí mật hoặc nội dung tài liệu** chỉ để debug quyền.
-- **Đo lỗi nguồn PIP**: timeout, dữ liệu thiếu, tỷ lệ cache cũ, độ trễ tra membership/tài nguyên, số lần đánh giá không xác định.
-- **Theo dõi tính nhất quán** giữa các nguồn khi có replication hoặc đồng bộ bất đồng bộ.
-- **Quản lý quyền truy cập log**; audit log cũng có thông tin về người dùng, tenant và tài nguyên.
-- **Tách kết quả quyết định khỏi kết quả thực thi**: PDP `ALLOW` nhưng thao tác DB bị chặn do trạng thái mới không đồng nghĩa đã cập nhật thành công.
+- **Log results and sources at the needed level**: IDs, tenant, fact status, policy version, request ID, appropriate denial reason.
+- **Never log tokens, cookies, secret values, or document content** merely to debug permissions.
+- **Measure PIP source errors**: timeouts, missing data, stale cache rates, membership/resource lookup latency, indeterminate counts.
+- **Monitor consistency** across sources when replication or async sync exists.
+- **Control access to logs**; audit logs themselves contain info about users, tenants, and resources.
+- **Separate decision outcome from execution outcome**: PDP `ALLOW` followed by a DB write blocked due to updated state does not mean the update succeeded.
 
-Trong hệ phân tán, nên truyền request/correlation ID qua PEP, PDP và PIP để ghép được dữ liệu kiểm toán. Mức chi tiết log và thời hạn lưu phải tuân theo yêu cầu bảo mật và vận hành của hệ thống.
+In distributed systems, pass request/correlation IDs across PEP, PDP, and PIP so audit data can be joined. Log granularity and retention must follow security and operational requirements.
 
-## 15. Kiểm thử PIP ở nhiều tầng
+## 15. Multi-Layer Testing of PIP
 
-**Kiểm thử hợp đồng PIP** xác minh adapter trả thuộc tính đúng nguồn, scope và schema. **Unit test PDP** dùng dữ kiện cố định để kiểm tra chính sách. **Integration test API** kiểm tra PEP thực sự lấy dữ kiện và thực thi quyết định, không bỏ lọt endpoint nào.
+**PIP contract tests** verify adapters return attributes from the right source, scope, and schema. **PDP unit tests** use fixed facts to verify policies. **API integration tests** confirm PEP actually fetches facts and enforces decisions without skipping any endpoint.
 
-| Ca thử | Dữ kiện hoặc tình huống | Điều cần xác minh |
+| Test Case | Facts or Scenario | What to Verify |
 |---|---|---|
-| Membership đúng tenant | `u17` có `editor@t1` | Trả role đúng tenant, không dùng role tenant khác |
-| Truy cập chéo tenant | `u19` chỉ có membership t1, hỏi tài liệu t2 | Không cấp quyền hoặc lộ tài nguyên t2 |
-| Owner khác | Editor muốn sửa tài liệu của đồng nghiệp | PIP trả owner thực; PDP từ chối |
-| Tài liệu khóa | `locked=true` | Không cho sửa dù editor là owner |
-| Client tự khai role | Body có `role=admin` | PIP bỏ qua hoặc từ chối field tự khai |
-| Schema dữ liệu sai | `active="false"` hoặc role lạ | Không cấp quyền do ép kiểu lỏng |
-| Resource không có trong tenant | ID tồn tại ở tenant khác | Không trả resource ngoài phạm vi |
-| PIP timeout | Membership DB không phản hồi | API không thực thi action; lỗi được ghi nhận |
-| Membership thu hồi | Cache còn role cũ | Kết quả tuân theo chính sách độ mới và thu hồi |
-| Thay đổi sau khi đánh giá | Tài liệu bị khóa trước khi ghi | Data layer chặn ghi trái phép |
-| ACL trên hai tenant trùng ID | `documentId=42` ở t1 và t2 | ACL được tra theo đúng scope, không lẫn |
-| Truy cập qua download/export | Cùng đối tượng có nhiều đường đọc | Không bỏ qua kiểm tra dựa trên thuộc tính tin cậy |
-| Log thuộc tính | Trace có `tenantId` và `reasonCode` | Không lộ token, nội dung, dữ liệu nhạy cảm |
+| Same-tenant membership | `u17` has `editor@t1` | Returns tenant-scoped role, not another tenant's role |
+| Cross-tenant access | `u19` only has t1 membership, requests t2 doc | Neither grants access nor reveals t2 resource |
+| Different owner | Editor wants to edit colleague's doc | PIP returns actual owner; PDP denies |
+| Locked document | `locked=true` | Edit blocked even when editor is owner |
+| Client self-asserted role | Body contains `role=admin` | PIP ignores or rejects self-asserted field |
+| Malformed data schema | `active="false"` or unknown role | Does not grant access via loose coercion |
+| Resource absent in tenant | ID exists in another tenant | Out-of-scope resource not returned |
+| PIP timeout | Membership DB unresponsive | API does not execute action; error logged |
+| Revoked membership | Cache holds stale role | Result obeys committed freshness and revocation policy |
+| Change after evaluation | Document locked prior to write | Data layer blocks unauthorized write |
+| Duplicate IDs across two tenants | `documentId=42` in t1 and t2 | ACL queried in exact scope without collision |
+| Access via download/export | Same object has multiple read paths | Checks based on trusted attributes are not bypassed |
+| Attribute logs | Trace has `tenantId` and `reasonCode` | No tokens, contents, or sensitive data leaked |
 
-Ví dụ một unit test cho tính nhất quán của PIP:
+Example unit test for PIP consistency:
 
 ~~~ts
 const result = await loadAuthorizationAttributes(
@@ -682,47 +682,47 @@ if (result.kind === "FOUND") {
 }
 ~~~
 
-Khi dựng fake repositories, hãy thêm các trường hợp trả dữ liệu **cố tình mâu thuẫn** và ném lỗi; chỉ test đường thành công sẽ không phát hiện lỗi fail-open. Thử **hai tenant và hai tài liệu khác owner**, thay ID trong API thực để kiểm tra BOLA/IDOR.
+When building fake repositories, include cases returning **deliberately inconsistent data** and throwing errors; testing only happy paths will miss fail-open bugs. Test **two tenants and two documents with different owners**, swapping IDs in real APIs to check BOLA/IDOR.
 
-## 16. Bài tập: xác định nguồn thuộc tính và quyết định an toàn
+## 16. Exercise: Identifying Attribute Sources and Safe Decisions
 
-Sử dụng chính sách của mục 4. Hãy tự trả lời trước khi xem đáp án:
+Use the policy from section 4. Answer on your own before viewing the answers:
 
-1. `u17` là editor của t1 và viewer của t2; muốn sửa `doc-44` thuộc t2. PIP phải trả role nào và PDP nên quyết định gì?
-2. `u17` muốn sửa `doc-42`. Client gửi thêm `ownerId=u17` và `locked=false`. PIP có nên tin hai field đó?
-3. `u19` là admin t1, muốn đọc `doc-44` thuộc t2. Dữ kiện tối thiểu nào phải được đối chiếu?
-4. Membership DB không khả dụng, nhưng cache của `u17` ghi `role=admin@t1` từ hôm trước. Hệ thống có thể tự động cấp quyền xóa không?
-5. `u17` được `ALLOW` sửa `doc-42`, sau đó tài liệu bị khóa trước khi cập nhật. Thành phần nào phải chặn thay đổi cuối?
-6. PIP tìm theo `documentId=42` nhưng hai tenant đều có bản ghi ID 42. Cần bổ sung gì vào truy vấn và khóa cache?
-7. `membership.active` không có trong payload từ hệ thống ngoài. Code dùng `active ?? true`. Điều này có an toàn không?
-8. PIP trả `ownerId=u17` nhưng nguồn indexing trả `ownerId=u18`. Có nên chọn bản ghi “cho phép” để request chạy?
-9. PIP cho biết `u17` thuộc `team-7`, nhưng quyền đọc của nhóm trên `doc-43` đã bị thu hồi. Việc chỉ xét membership của nhóm có đủ không?
-10. Bạn cần xem nguyên nhân `DENY` ở production. Những trường nào nên ghi log, và những dữ liệu nào nên tránh?
+1. `u17` is editor in t1 and viewer in t2; wants to edit `doc-44` in t2. What role must PIP return and what should PDP decide?
+2. `u17` wants to edit `doc-42`. Client also sends `ownerId=u17` and `locked=false`. Should PIP trust those two fields?
+3. `u19` is admin of t1, wants to read `doc-44` in t2. What minimal facts must be compared?
+4. Membership DB is unavailable, yet `u17`'s cache records `role=admin@t1` from yesterday. Can the system automatically grant delete permission?
+5. `u17` receives `ALLOW` to edit `doc-42`, then the document is locked before update. Which component must block the final mutation?
+6. PIP looks up `documentId=42` while both tenants have a record with ID 42. What must be added to queries and cache keys?
+7. `membership.active` is missing from an external payload. Code uses `active ?? true`. Is this safe?
+8. PIP returns `ownerId=u17` while a search index returns `ownerId=u18`. Should we pick the "permissive" record so the request succeeds?
+9. PIP reports `u17` belongs to `team-7`, but the group's read access on `doc-43` was revoked. Is checking group membership alone enough?
+10. You need to investigate `DENY` causes in production. Which fields should be logged, and what data should be avoided?
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-1. PIP cần trả **`viewer@t2`**; PDP **DENY** hành động sửa vì role tại t2 không đủ quyền.
-2. **Không.** Owner và trạng thái khóa phải lấy từ dữ liệu tài nguyên đáng tin cậy trên server.
-3. Kiểm tra **membership của `u19` trong t2** và **tenant thực của `doc-44`**; admin t1 không tự có quyền trong t2.
-4. **Không mặc định.** Quyết định phải tuân theo yêu cầu độ mới và thu hồi; thiếu dữ kiện đủ tin cậy thì chặn thao tác nhạy cảm.
-5. **PEP/data layer** phải bảo vệ điều kiện tại thời điểm ghi qua truy vấn có điều kiện, giao dịch hoặc cơ chế tương đương.
-6. Dùng **`(tenantId, documentId)`** trong truy vấn, chính sách liên quan và cache nếu ID chỉ duy nhất trong tenant.
-7. **Không.** Thiếu trạng thái bắt buộc không được diễn giải thành membership đang hoạt động.
-8. **Không.** Chọn nguồn thẩm quyền đã được định nghĩa, xử lý mâu thuẫn an toàn và điều tra; không chọn giá trị chỉ vì nó cho phép.
-9. **Không.** Cần kiểm tra quan hệ chia sẻ nhóm–tài liệu còn hiệu lực, cùng scope và các điều kiện policy khác.
-10. Ghi request ID, actor, tenant, resource, action, trạng thái nguồn, policy version, decision/reason khi cần; **tránh token, cookie, giá trị bí mật và nội dung tài liệu**.
+1. PIP must return **`viewer@t2`**; PDP **DENIES** update because the t2 role lacks edit permission.
+2. **No.** Owner and lock status must come from trustworthy server-side resource data.
+3. Verify **`u19`'s membership in t2** and **the actual tenant of `doc-44`**; admin in t1 grants no permissions in t2.
+4. **Not by default.** Decisions must obey freshness and revocation requirements; without sufficiently trusted facts, block sensitive operations.
+5. **PEP/data layer** must protect conditions at write time via conditional queries, transactions, or equivalent mechanisms.
+6. Use **`(tenantId, documentId)`** in queries, related policies, and caches whenever IDs are only unique per tenant.
+7. **No.** Missing mandatory status must not be interpreted as an active membership.
+8. **No.** Follow the defined authoritative source, handle conflicts safely, and investigate; never pick a value merely because it permits.
+9. **No.** Active group–document share relationships, scope, and other policy conditions must also be checked.
+10. Log request ID, actor, tenant, resource, action, source status, policy version, and decision/reason as needed; **avoid tokens, cookies, secret values, and document contents**.
 
-## 17. Checklist thiết kế PIP cho ứng dụng thực tế
+## 17. PIP Design Checklist for Real Applications
 
-- [ ] Liệt kê các thuộc tính **PDP thực sự cần** cho từng action và resource.
-- [ ] Chỉ định **nguồn thẩm quyền** của subject, role, tenant, owner, trạng thái và quan hệ.
-- [ ] Giữ **tenant/resource scope** trong mọi truy vấn, join, ACL và khóa cache.
-- [ ] Xác thực định dạng và schema dữ liệu, không tin thuộc tính phân quyền do client tự khai.
-- [ ] Quy định ý nghĩa của `null`, “không tồn tại”, “bị thu hồi” và “không lấy được dữ liệu”.
-- [ ] Định nghĩa TTL, độ mới, cách vô hiệu hóa cache và xử lý nguồn PIP không khả dụng.
-- [ ] Xác nhận PDP và PEP dùng **cùng danh tính tài nguyên đã chuẩn hóa**.
-- [ ] Tái kiểm tra điều kiện có thể thay đổi tại thời điểm ghi hoặc ở cơ chế bảo vệ tương đương.
-- [ ] Kiểm thử BOLA/IDOR, truy cập chéo tenant, role cũ, dữ liệu sai schema và lỗi nguồn thuộc tính.
-- [ ] Có observability/audit đủ để giải thích quyết định mà không lộ dữ liệu nhạy cảm.
+- [ ] List attributes **PDP genuinely needs** for each action and resource.
+- [ ] Designate **authoritative sources** for subject, role, tenant, owner, status, and relationships.
+- [ ] Preserve **tenant/resource scope** in all queries, joins, ACLs, and cache keys.
+- [ ] Validate data format and schema; never trust client-asserted authorization attributes.
+- [ ] Define semantics for `null`, "does not exist", "revoked", and "retrieval failed".
+- [ ] Define TTL, freshness, cache invalidation, and handling of unavailable PIP sources.
+- [ ] Confirm PDP and PEP use the **same normalized resource identity**.
+- [ ] Re-check mutable conditions at write time or via an equivalent guard mechanism.
+- [ ] Test BOLA/IDOR, cross-tenant access, stale roles, schema violations, and attribute-source failures.
+- [ ] Provide observability/auditing sufficient to explain decisions without exposing sensitive data.
 
-**Điểm ghi nhớ:** **PIP cung cấp sự thật đã được xác minh về chủ thể, tài nguyên, tenant và ngữ cảnh.** PDP dùng các dữ kiện đó để quyết định quyền theo policy; PEP thực thi đúng quyết định ở server. Chất lượng, nguồn gốc, phạm vi và độ mới của thuộc tính PIP quyết định một chính sách RBAC/ABAC, quyền cấp đối tượng hay tenant có thể hoạt động an toàn hay không.
+**Key takeaway:** **PIP supplies verified facts about subjects, resources, tenants, and context.** PDP uses those facts to decide access per policy; server-side PEP enforces the exact decision. The quality, provenance, scope, and freshness of PIP attributes determine whether RBAC/ABAC, object-level, and tenant policies can operate securely.

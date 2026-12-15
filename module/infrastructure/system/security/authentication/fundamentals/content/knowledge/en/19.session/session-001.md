@@ -1,37 +1,37 @@
-# Session là gì?
+# What Is a Session?
 
-## 1. Khái niệm session trong xác thực
+## 1. The Concept of a Session in Authentication
 
-**Session (phiên)** là trạng thái tương tác mà hệ thống duy trì cho một chủ thể trong một khoảng thời gian, thường bắt đầu sau khi người dùng hoặc workload được xác thực. Nhờ session, client có thể gửi nhiều request liên tiếp mà không phải thực hiện lại toàn bộ quy trình đăng nhập ở mỗi request. Máy chủ dùng thông tin phiên để nhận biết ngữ cảnh xác thực, tài khoản, thời điểm đăng nhập, phương thức đã dùng và các điều kiện bảo mật liên quan.
+A **session** is an interactive state that a system maintains for a principal over a period of time, typically beginning after a user or workload is authenticated. Thanks to a session, a client can send multiple consecutive requests without repeating the entire login flow on every request. The server uses session information to recognize the authentication context, account, authentication timestamp, method used, and related security conditions.
 
-Ví dụ: Mai đăng nhập vào ứng dụng quản lý công việc bằng passkey. Sau khi verifier kiểm tra assertion WebAuthn hợp lệ, ứng dụng tạo session và gửi cookie chứa một session identifier ngẫu nhiên cho trình duyệt. Những request tiếp theo gửi cookie đó; server tra cứu session, xác định tài khoản của Mai và tiếp tục xử lý request theo quyền hiện tại. Nếu cookie bị đánh cắp, người khác có thể dùng lại session trong thời gian nó còn hợp lệ.
+For example, Mai logs into a task management application using a passkey. After the verifier validates the WebAuthn assertion, the application creates a session and sends a cookie containing a random session identifier to the browser. Subsequent requests send that cookie; the server looks up the session, identifies Mai's account, and continues processing the request according to current permissions. If the cookie is stolen, another party can reuse the session while it remains valid.
 
-Trong mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**, session nối kết quả xác thực từ credential, mật khẩu, MFA, passkey và chứng chỉ với các request tiếp theo, token, liên kết danh tính và khôi phục tài khoản. Thiết kế session an toàn cần xác định ranh giới tin cậy, bảo vệ cookie/token, chống session fixation và hijacking, quản lý thời hạn, thu hồi và yêu cầu xác thực lại khi rủi ro tăng.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, sessions connect authentication results from credentials, passwords, MFA, passkeys, and certificates to subsequent requests, tokens, federated identity, and account recovery. Secure session design requires defining trust boundaries, protecting cookies/tokens, preventing session fixation and hijacking, managing lifetimes, revoking sessions, and requiring reauthentication when risk increases.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích session là gì và vì sao cần duy trì trạng thái sau xác thực.
-- Phân biệt authentication session, HTTP session, cookie, access token và refresh token.
-- Mô tả cách session ID được tạo, truyền, lưu trữ, xoay vòng và thu hồi.
-- Thiết kế cookie và thời hạn phiên phù hợp với mức rủi ro.
-- Nhận diện session fixation, session hijacking, replay, CSRF và rò rỉ token.
-- Quản lý nhiều phiên trên nhiều thiết bị và triển khai session trong hệ thống phân tán.
-- Thiết kế logout, revoke, reauthentication và step-up authentication.
+- Explain what a session is and why state must be maintained after authentication.
+- Distinguish authentication sessions, HTTP sessions, cookies, access tokens, and refresh tokens.
+- Describe how a session ID is generated, transmitted, stored, rotated, and revoked.
+- Design cookies and session lifetimes appropriate to the risk level.
+- Identify session fixation, session hijacking, replay, CSRF, and token leakage.
+- Manage multiple sessions across multiple devices and implement sessions in distributed systems.
+- Design logout, revocation, reauthentication, and step-up authentication.
 
-## 2. Session giải quyết vấn đề gì?
+## 2. What Problem Does a Session Solve?
 
-HTTP là giao thức request/response không tự duy trì trạng thái đăng nhập giữa các request. Một request tới server về cơ bản không tự mang theo bằng chứng rằng nó thuộc về lần đăng nhập trước đó. Nếu không có cơ chế duy trì trạng thái, server sẽ phải yêu cầu người dùng xác thực lại cho từng thao tác.
+HTTP is a request/response protocol that does not automatically maintain login state between requests. A request arriving at the server does not inherently carry proof that it belongs to a previous login. Without a state-maintenance mechanism, the server would have to require the user to reauthenticate for every operation.
 
-Session tạo ra một ngữ cảnh có thể được tham chiếu ở các request tiếp theo:
+A session creates a context that can be referenced in subsequent requests:
 
-1. Người dùng gửi credential hoặc bằng chứng xác thực.
-2. Verifier kiểm tra bằng chứng và xác định account ID.
-3. Ứng dụng tạo session gắn với tài khoản và metadata cần thiết.
-4. Server gửi session identifier cho client qua cơ chế phù hợp, thường là cookie.
-5. Client gửi lại cookie trong các request tiếp theo.
-6. Server kiểm tra session còn hợp lệ, tải ngữ cảnh và tiếp tục xử lý.
+1. The user submits a credential or authentication evidence.
+2. The verifier checks the evidence and determines the account ID.
+3. The application creates a session bound to the account and required metadata.
+4. The server sends the session identifier to the client via an appropriate mechanism, typically a cookie.
+5. The client sends the cookie back in subsequent requests.
+6. The server checks that the session is still valid, loads the context, and continues processing.
 
 ```mermaid
 sequenceDiagram
@@ -40,60 +40,60 @@ sequenceDiagram
     participant S as Session store
     participant API as Application API
     B->>A: Credential / passkey assertion
-    A->>A: Xác minh danh tính và chính sách
-    A->>S: Tạo session gắn với account ID
+    A->>A: Verify identity and policy
+    A->>S: Create session bound to account ID
     S-->>A: Session record
     A-->>B: Set-Cookie: session identifier
     B->>API: Request + session cookie
-    API->>S: Tra cứu và kiểm tra session
-    S-->>API: Session context còn hiệu lực
-    API->>API: Kiểm tra authorization
+    API->>S: Look up and validate session
+    S-->>API: Active session context
+    API->>API: Check authorization
     API-->>B: Response
 ```
 
-Session giúp:
+Sessions help to:
 
-- Giữ trạng thái đăng nhập giữa nhiều request.
-- Gắn request với một tài khoản hoặc workload đã xác thực.
-- Lưu thời điểm xác thực, phương thức, mức assurance và trạng thái bảo mật.
-- Hỗ trợ logout, quản lý thiết bị, giới hạn thời gian và thu hồi truy cập.
-- Cho phép yêu cầu step-up cho thao tác nhạy cảm mà không phải tạo lại toàn bộ tài khoản.
+- Maintain login state across multiple requests.
+- Bind a request to an authenticated account or workload.
+- Store authentication timestamp, method, assurance level, and security state.
+- Support logout, device management, time limits, and access revocation.
+- Allow step-up requirements for sensitive operations without recreating the entire account context.
 
-Session **không chứng minh rằng người đang gửi request hiện tại chắc chắn là người đã đăng nhập ban đầu**. Nó chứng minh request đang mang một tham chiếu phiên được server chấp nhận. Nếu tham chiếu đó bị đánh cắp, attacker có thể mạo danh phiên.
+A session **does not prove that the person currently sending the request is definitely the person who originally logged in**. It proves that the request carries a session reference accepted by the server. If that reference is stolen, an attacker can impersonate the session.
 
-## 3. Phân biệt session với các khái niệm liên quan
+## 3. Distinguishing Sessions from Related Concepts
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Authentication | Kiểm tra bằng chứng để xác nhận một tuyên bố danh tính | Kiểm tra mật khẩu, TOTP, WebAuthn assertion |
-| Session | Duy trì ngữ cảnh truy cập sau xác thực | Phiên đăng nhập của Mai trên trình duyệt |
-| Session ID | Giá trị tham chiếu tới session; thường là bearer secret | Chuỗi ngẫu nhiên trong cookie |
-| Cookie | Cơ chế trình duyệt lưu và gửi dữ liệu theo domain/path/policy | Cookie có tên __Host-session |
-| Access token | Credential/token được API chấp nhận trong phạm vi và thời hạn | OAuth access token |
-| Refresh token | Credential dùng để xin access token mới theo chính sách | OAuth refresh token |
-| ID token | Assertion trong OpenID Connect về sự kiện xác thực dành cho client | OIDC ID token |
-| Authorization | Quyết định chủ thể có quyền làm gì trên tài nguyên nào | Cho phép Mai sửa task của nhóm |
+| Authentication | Verifying evidence to confirm an identity claim | Checking a password, TOTP, WebAuthn assertion |
+| Session | Maintaining access context after authentication | Mai's login session in the browser |
+| Session ID | Reference value pointing to a session; usually a bearer secret | Random string in a cookie |
+| Cookie | Browser mechanism for storing and sending data by domain/path/policy | Cookie named `__Host-session` |
+| Access token | Credential/token accepted by an API within a scope and lifetime | OAuth access token |
+| Refresh token | Credential used to request a new access token according to policy | OAuth refresh token |
+| ID token | Assertion in OpenID Connect about an authentication event for the client | OIDC ID token |
+| Authorization | Deciding what a principal is allowed to do on which resource | Allowing Mai to edit her team's task |
 
-Một ứng dụng có thể triển khai session phía server, token tự chứa, hoặc kết hợp cả hai. Không nên đồng nhất mọi token với session. Access token thường là credential để gọi API; session là ngữ cảnh truy cập kéo dài. Một token có thể đại diện một số thuộc tính của session, nhưng vòng đời, phạm vi và cách thu hồi phụ thuộc kiến trúc.
+An application may implement server-side sessions, self-contained tokens, or a combination of both. Not every token should be equated with a session. An access token is typically a credential for calling an API; a session is an ongoing access context. A token may represent certain attributes of a session, but its lifecycle, scope, and revocation depend on the architecture.
 
-### Authentication session và HTTP session
+### Authentication Session vs. HTTP Session
 
-- **Authentication session:** ngữ cảnh bảo mật thể hiện người dùng đã xác thực bằng phương thức nào, lúc nào, mức assurance nào và có cần xác thực lại không.
-- **HTTP/application session:** trạng thái ứng dụng lưu cho một client, có thể chứa dữ liệu giao diện, giỏ hàng, CSRF state hoặc tham chiếu authentication context.
+- **Authentication session:** the security context indicating how the user authenticated, when, at what assurance level, and whether reauthentication is required.
+- **HTTP/application session:** application state stored for a client, which may contain UI data, a shopping cart, CSRF state, or a reference to the authentication context.
 
-Hai khái niệm có thể cùng được triển khai trong một session record, nhưng không phải mọi dữ liệu ứng dụng đều là bằng chứng xác thực. Ví dụ, giỏ hàng của khách chưa đăng nhập có thể có application session nhưng không có authenticated user.
+Both concepts can be implemented in the same session record, but not all application data is authentication evidence. For example, an unauthenticated guest's shopping cart may have an application session without an authenticated user.
 
-### Session cookie và persistent cookie
+### Session Cookie vs. Persistent Cookie
 
-Session cookie thường không có thuộc tính Expires hoặc Max-Age, nên trình duyệt có thể xóa khi kết thúc phiên trình duyệt. Tuy nhiên, hành vi khôi phục session của browser có thể giữ lại cookie; server vẫn cần áp dụng hạn phiên và thu hồi riêng. Persistent cookie có thời hạn lưu rõ ràng, nhưng cookie tồn tại lâu không có nghĩa server phải chấp nhận session lâu như vậy.
+A session cookie usually has no Expires or Max-Age attribute, so the browser may delete it when the browser session ends. However, browser session restore behavior may retain the cookie; the server must still enforce separate session timeouts and revocation. A persistent cookie has an explicit storage lifetime, but a long-lived cookie does not mean the server must accept the session for that long.
 
-**Thời hạn cookie ở client và thời hạn session ở server là hai điều kiện khác nhau.** Server phải tự kiểm tra thời gian hết hạn và trạng thái thu hồi.
+**Client-side cookie lifetime and server-side session lifetime are two different conditions.** The server must independently check expiration time and revocation status.
 
-## 4. Session stateful và stateless
+## 4. Stateful and Stateless Sessions
 
-### 4.1. Stateful session
+### 4.1. Stateful Session
 
-Với stateful session, client thường giữ một session ID ngẫu nhiên; dữ liệu phiên được lưu phía server hoặc session store. Mỗi request mang ID, server tra cứu record tương ứng.
+With a stateful session, the client typically holds a random session ID; session data is stored on the server or in a session store. Each request carries the ID, and the server looks up the corresponding record.
 
 ```text
 Browser                         Application
@@ -107,348 +107,348 @@ Browser                         Application
   |              response            |
 ```
 
-Ưu điểm:
+Advantages:
 
-- Có thể thu hồi phiên ngay bằng cách xóa/đổi trạng thái record.
-- Dễ quản lý danh sách phiên theo tài khoản và thiết bị.
-- Có thể lưu metadata xác thực, idle timeout và trạng thái rủi ro.
-- Có thể giới hạn phạm vi session hoặc chuyển sang trạng thái cần step-up.
+- Sessions can be revoked immediately by deleting or changing the record status.
+- Easy to manage the list of sessions by account and device.
+- Can store authentication metadata, idle timeout, and risk state.
+- Can restrict session scope or transition to a state requiring step-up.
 
-Đổi lại, server phải quản lý kho session, tính sẵn sàng, đồng bộ và hiệu năng. Nếu ứng dụng chạy nhiều instance, session store phải được chia sẻ hoặc có cơ chế phân phối phù hợp.
+In return, the server must manage the session store, availability, synchronization, and performance. If the application runs across multiple instances, the session store must be shared or use an appropriate distribution mechanism.
 
-### 4.2. Stateless token-based session
+### 4.2. Stateless Token-Based Session
 
-Một hệ thống có thể phát hành token tự chứa, ví dụ JWT, chứa subject, issuer, audience, expiry, scope hoặc các claim khác. API xác minh chữ ký và claim mà không cần tra một session record cho mỗi request.
+A system may issue self-contained tokens, such as JWTs, containing subject, issuer, audience, expiry, scope, or other claims. The API verifies the signature and claims without looking up a session record for every request.
 
-Ưu điểm:
+Advantages:
 
-- Có thể giảm truy vấn session store trên đường request.
-- Phù hợp hệ thống API phân tán và một số kiến trúc federation.
-- Token có thể mang thông tin giới hạn phạm vi truy cập.
+- Can reduce session store queries on the request path.
+- Suitable for distributed API systems and certain federation architectures.
+- Tokens can carry information that limits access scope.
 
-Giới hạn:
+Limitations:
 
-- Token bearer bị đánh cắp có thể được phát lại cho tới khi hết hạn hoặc bị vô hiệu hóa theo cơ chế bổ sung.
-- JWT tự chứa không tự biến mất khỏi mọi API khi người dùng logout hoặc admin khóa tài khoản.
-- Thay đổi role hoặc trạng thái tài khoản có thể không phản ánh ngay nếu API chỉ tin claim cũ.
-- Muốn thu hồi nhanh có thể cần introspection, denylist, token version, thời hạn ngắn hoặc trạng thái server-side.
+- A stolen bearer token can be replayed until it expires or is invalidated through an additional mechanism.
+- Self-contained JWTs do not automatically disappear from every API when the user logs out or an admin locks the account.
+- Role or account status changes may not be reflected immediately if the API only trusts old claims.
+- Rapid revocation may require introspection, a denylist, token versioning, short lifetimes, or server-side state.
 
-**Stateless không có nghĩa là không có session theo nghĩa nghiệp vụ.** Nó chỉ mô tả cách hệ thống lưu/kiểm tra trạng thái hoặc thông tin phiên. Một hệ thống vẫn có thể có vòng đời đăng nhập, logout và reauthentication ngay cả khi dùng token.
+**Stateless does not mean there is no session in the business sense.** It only describes how the system stores or checks session state or information. A system can still have a login, logout, and reauthentication lifecycle even when using tokens.
 
-### So sánh
+### Comparison
 
-| Tiêu chí | Stateful session | Stateless token |
+| Criterion | Stateful session | Stateless token |
 |---|---|---|
-| Trạng thái chính | Lưu phía server/session store | Mang một phần thông tin trong token |
-| Kiểm tra request | Tra cứu session hoặc cache | Xác minh token và claim |
-| Thu hồi tức thời | Thường đơn giản hơn qua record | Cần cơ chế bổ sung hoặc tra cứu trạng thái |
-| Mở rộng nhiều instance | Cần store dùng chung hoặc affinity | Dễ xác minh độc lập nếu có cùng trust configuration |
-| Cập nhật quyền | Có thể cập nhật record tập trung | Claim cũ có thể tồn tại tới khi token hết hạn/kiểm tra trạng thái |
-| Rủi ro chính | Session ID bị đánh cắp, store bị xâm nhập | Bearer token bị đánh cắp, token quá rộng hoặc khó thu hồi |
+| Primary state | Stored on server/session store | Carries part of the information in the token |
+| Request validation | Look up session or cache | Verify token and claims |
+| Immediate revocation | Usually simpler via record | Requires additional mechanism or state lookup |
+| Multi-instance scaling | Needs shared store or affinity | Easy to verify independently with shared trust configuration |
+| Permission updates | Can update record centrally | Old claims may persist until token expires or state is checked |
+| Primary risks | Stolen session ID, compromised store | Stolen bearer token, overly broad token, or difficult revocation |
 
-Có thể kết hợp: access token ngắn hạn cho API, refresh token được quản lý phía server, và session record để theo dõi thiết bị/thu hồi.
+Both approaches can be combined: short-lived access tokens for APIs, server-managed refresh tokens, and a session record to track devices and revocation.
 
-## 5. Session ID: tạo và quản lý an toàn
+## 5. Session ID: Secure Generation and Management
 
-Session ID thường hoạt động như **bearer secret**: ai có ID hợp lệ có thể được server nhận diện là session tương ứng. Vì vậy, ID phải khó đoán, được truyền qua kênh bảo vệ và không bị lộ.
+A session ID usually acts as a **bearer secret**: anyone holding a valid ID may be recognized by the server as the corresponding session. Therefore, the ID must be unpredictable, transmitted over a protected channel, and not leaked.
 
-### Yêu cầu với session identifier
+### Requirements for Session Identifiers
 
-- Sinh bằng CSPRNG, có entropy đủ cao để chống brute force.
-- Không chứa account ID, email, username, role hoặc thông tin cá nhân có thể suy ra.
-- Không tạo từ timestamp, bộ đếm, UUID yếu hoặc hash của dữ liệu công khai.
-- Không truyền trong URL, query string hoặc fragment.
-- Không ghi vào log, analytics, exception message hoặc telemetry ở dạng rõ.
-- Có thể thay mới và thu hồi khi có sự kiện bảo mật.
+- Generated using a CSPRNG with sufficient entropy to resist brute force.
+- Must not contain account ID, email, username, role, or derivable personal information.
+- Must not be derived from timestamps, counters, weak UUIDs, or hashes of public data.
+- Must not be transmitted in URLs, query strings, or fragments.
+- Must not be written to logs, analytics, exception messages, or telemetry in plaintext.
+- Can be rotated and revoked when a security event occurs.
 
-Không cần tự thiết kế thuật toán tạo session ID nếu framework bảo mật đã cung cấp bộ sinh ngẫu nhiên phù hợp. Cần kiểm tra cấu hình và cách framework lưu/đưa ID vào cookie.
+There is no need to design a custom session ID generation algorithm if the security framework already provides an appropriate random generator. Configuration and how the framework stores or places the ID into cookies must be verified.
 
-### Session fixation
+### Session Fixation
 
-Session fixation xảy ra khi attacker khiến nạn nhân sử dụng một session ID mà attacker đã biết trước. Nạn nhân đăng nhập thành công, nhưng nếu ứng dụng giữ nguyên ID cũ, attacker có thể dùng ID đó để truy cập session đã xác thực.
+Session fixation occurs when an attacker causes a victim to use a session ID that the attacker already knows in advance. The victim logs in successfully, but if the application keeps the old ID, the attacker can use that ID to access the authenticated session.
 
-Biện pháp quan trọng:
+Key countermeasures:
 
-- Tạo session ID mới sau khi xác thực thành công.
-- Xoay ID sau khi nâng quyền hoặc hoàn thành step-up nếu chính sách yêu cầu.
-- Vô hiệu hóa ID cũ sau khi xoay.
-- Không chấp nhận session ID do URL hoặc client tự chọn.
-- Dùng cơ chế chống session fixation của framework và kiểm thử cấu hình thực tế.
+- Generate a new session ID after successful authentication.
+- Rotate the ID after privilege elevation or completing step-up if policy requires.
+- Invalidate the old ID after rotation.
+- Do not accept session IDs from URLs or chosen by the client.
+- Use the framework's built-in session fixation protection and test the actual configuration.
 
 ```mermaid
 sequenceDiagram
     participant X as Attacker
-    participant U as Người dùng
+    participant U as User
     participant S as Server
-    X->>U: Gửi link/đưa session ID attacker biết
-    U->>S: Truy cập với session ID đó
-    U->>S: Đăng nhập
-    Note over S: Lỗi: giữ nguyên session ID cũ
-    X->>S: Dùng lại session ID đã biết
-    S-->>X: Có thể trả session đã xác thực
+    X->>U: Send link / supply attacker-known session ID
+    U->>S: Access site with that session ID
+    U->>S: Log in
+    Note over S: Bug: keeps the old session ID
+    X->>S: Reuse known session ID
+    S-->>X: May return authenticated session
 ```
 
-Luồng an toàn thay ID khi xác thực, khiến ID cũ không còn tham chiếu tới session đã đăng nhập. Khi session ID cũ bị hủy, attacker không thể dựa vào nó để tiếp tục phiên.
+A secure flow replaces the ID upon authentication, causing the old ID to no longer reference the logged-in session. Once the old session ID is invalidated, the attacker cannot rely on it to continue the session.
 
-## 6. Cookie session an toàn
+## 6. Secure Session Cookies
 
-Với ứng dụng web, cookie thường là cách phù hợp để trình duyệt gửi session ID tự động. Cấu hình cookie phải xét domain, path, HTTPS, JavaScript, cross-site request và các luồng SSO.
+For web applications, cookies are typically the appropriate way for browsers to send session IDs automatically. Cookie configuration must consider domain, path, HTTPS, JavaScript, cross-site requests, and SSO flows.
 
-### Các thuộc tính chính
+### Key Attributes
 
-| Thuộc tính | Ý nghĩa | Lưu ý |
+| Attribute | Meaning | Notes |
 |---|---|---|
-| Secure | Chỉ gửi cookie qua kết nối HTTPS | Không bảo vệ cookie nếu endpoint/thiết bị bị xâm nhập |
-| HttpOnly | JavaScript phía trang không đọc trực tiếp cookie | Giảm khả năng lấy cookie qua một số XSS; không ngăn XSS thực hiện request thay mặt người dùng |
-| SameSite | Điều khiển gửi cookie trong một số ngữ cảnh cross-site | Strict, Lax, None có hành vi khác nhau; None cần Secure trong browser hiện đại |
-| Path | Giới hạn path gửi cookie | Không nên xem là ranh giới bảo mật mạnh giữa ứng dụng cùng host |
-| Domain | Quy định host/subdomain nhận cookie | Bỏ thuộc tính Domain để tạo host-only cookie khi phù hợp |
-| Max-Age / Expires | Thời hạn lưu cookie ở client | Không thay thế timeout và expiry kiểm tra phía server |
+| Secure | Send cookie only over HTTPS connections | Does not protect the cookie if the endpoint/device is compromised |
+| HttpOnly | Client-side JavaScript cannot read the cookie directly | Reduces cookie theft via some XSS; does not prevent XSS from making requests on the user's behalf |
+| SameSite | Controls sending cookies in certain cross-site contexts | Strict, Lax, and None behave differently; None requires Secure in modern browsers |
+| Path | Restricts the path where the cookie is sent | Should not be treated as a strong security boundary between apps on the same host |
+| Domain | Specifies hosts/subdomains receiving the cookie | Omit the Domain attribute to create a host-only cookie when appropriate |
+| Max-Age / Expires | Client-side cookie storage lifetime | Does not replace server-side timeout and expiry checks |
 
-Với session cookie nhạy cảm, có thể cân nhắc prefix __Host- khi đáp ứng điều kiện của browser: phải có Secure, Path=/ và không có Domain. Ví dụ tên cookie là __Host-session. Prefix này giúp giảm một số rủi ro ghi đè cookie từ subdomain, nhưng không thay thế xác thực hay bảo vệ phiên ở server.
+For sensitive session cookies, consider the `__Host-` prefix when browser requirements are met: it must have Secure, Path=/, and no Domain. For example, cookie name `__Host-session`. This prefix helps reduce certain cookie-overwriting risks from subdomains, but does not replace server-side authentication or session protection.
 
-### SameSite không thay thế CSRF protection
+### SameSite Does Not Replace CSRF Protection
 
-Cookie được browser tự động gửi theo request có thể tạo rủi ro **Cross-Site Request Forgery (CSRF)**. SameSite giúp hạn chế một số request cross-site, nhưng có thể không đủ cho mọi luồng, đặc biệt khi ứng dụng có SSO, subdomain, form hoặc yêu cầu tương thích trình duyệt.
+Cookies sent automatically by the browser with requests can create **Cross-Site Request Forgery (CSRF)** risk. SameSite helps restrict some cross-site requests, but may not be sufficient for all flows, especially when the application uses SSO, subdomains, forms, or browser compatibility requirements.
 
-Với thao tác thay đổi trạng thái, nên có CSRF token hoặc cơ chế chống CSRF phù hợp, kiểm tra Origin/Referer khi khả thi và thiết kế SameSite đúng nhu cầu. HttpOnly không chống CSRF vì browser vẫn gửi cookie tự động.
+For state-changing operations, use CSRF tokens or an appropriate anti-CSRF mechanism, validate Origin/Referer when feasible, and configure SameSite appropriately for the requirements. HttpOnly does not prevent CSRF because the browser still sends the cookie automatically.
 
-### XSS và cookie
+### XSS and Cookies
 
-HttpOnly làm JavaScript khó đọc cookie, nhưng nếu attacker thực thi script trong origin của ứng dụng, họ vẫn có thể gửi request thay mặt người dùng hoặc lấy dữ liệu mà trang được phép đọc. Cần chống XSS bằng output encoding, CSP phù hợp, kiểm soát dependency và tránh chèn HTML/JavaScript không an toàn.
+HttpOnly makes it harder for JavaScript to read cookies, but if an attacker executes scripts within the application's origin, they can still send requests on behalf of the user or read data the page is allowed to access. XSS must be prevented through output encoding, appropriate CSP, dependency control, and avoiding unsafe HTML/JavaScript injection.
 
-## 7. Vòng đời session
+## 7. Session Lifecycle
 
-Một session an toàn có trạng thái và chuyển đổi rõ ràng:
+A secure session has clear states and transitions:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Anonymous
-    Anonymous --> Authenticated: Xác thực thành công
-    Authenticated --> StepUpRequired: Thao tác cần assurance cao hơn
-    StepUpRequired --> Authenticated: Step-up thành công
-    StepUpRequired --> Revoked: Thất bại / hủy / rủi ro
-    Authenticated --> Expired: Hết hạn
-    Authenticated --> Revoked: Logout / admin revoke / nghi bị chiếm
+    Anonymous --> Authenticated: Authentication succeeds
+    Authenticated --> StepUpRequired: Operation requires higher assurance
+    StepUpRequired --> Authenticated: Step-up succeeds
+    StepUpRequired --> Revoked: Failure / cancellation / risk
+    Authenticated --> Expired: Expired
+    Authenticated --> Revoked: Logout / admin revoke / suspected compromise
     Expired --> [*]
     Revoked --> [*]
 ```
 
-### Tạo session
+### Session Creation
 
-Sau khi verifier xác thực thành công, server tạo session ID mới và lưu record gắn với account ID. Record có thể chứa:
+After the verifier successfully authenticates the user, the server generates a new session ID and stores a record bound to the account ID. The record may contain:
 
-- Session ID hash hoặc khóa tra cứu nội bộ.
+- Session ID hash or internal lookup key.
 - Account ID / subject.
-- Thời điểm tạo và thời điểm xác thực gần nhất.
-- Phương thức xác thực và mức assurance do server/IdP tin cậy xác định.
-- Thời điểm hoạt động gần nhất.
-- Thời hạn tuyệt đối và idle timeout.
-- Trạng thái active/revoked.
-- Metadata thiết bị hoặc client ở mức cần thiết.
-- Thông tin phiên bản/token version hoặc dấu hiệu cần step-up.
+- Creation time and most recent authentication time.
+- Authentication method and assurance level determined by a trusted server/IdP.
+- Most recent activity time.
+- Absolute timeout and idle timeout.
+- Active/revoked status.
+- Device or client metadata to the extent necessary.
+- Version/token version information or an indicator that step-up is needed.
 
-Không lưu mật khẩu, private key, OTP secret hoặc toàn bộ bearer token trong session record nếu không có nhu cầu và biện pháp bảo vệ đặc biệt. Tránh lưu quá nhiều dữ liệu cá nhân/thiết bị không cần thiết.
+Do not store passwords, private keys, OTP secrets, or full bearer tokens in the session record without a clear need and special protections. Avoid storing excessive unnecessary personal or device data.
 
-### Sử dụng session
+### Session Usage
 
-Mỗi request cần:
+Each request must:
 
-1. Đọc session ID từ vị trí được phép (ví dụ cookie).
-2. Tra cứu session hoặc xác minh token theo kiến trúc.
-3. Kiểm tra trạng thái, thời hạn, thu hồi và các ràng buộc.
-4. Xác định account/subject từ dữ liệu đã được server kiểm chứng.
-5. Đánh giá assurance/độ mới nếu hành động yêu cầu.
-6. Kiểm tra authorization trên hành động và tài nguyên.
-7. Thực hiện thao tác và ghi audit phù hợp.
+1. Read the session ID from an allowed location (e.g., cookie).
+2. Look up the session or verify the token according to the architecture.
+3. Check status, expiration, revocation, and constraints.
+4. Identify the account/subject from server-verified data.
+5. Evaluate assurance/freshness if required by the action.
+6. Check authorization on the action and resource.
+7. Execute the operation and record appropriate audit logs.
 
-Không tin account ID, role hoặc trạng thái xác thực do client gửi trong JSON/header. Nếu request có userId trong payload, server phải kiểm tra người dùng hiện tại có quyền thao tác trên tài khoản/tài nguyên mục tiêu hay không.
+Do not trust account ID, role, or authentication state sent by the client in JSON/headers. If a request includes `userId` in the payload, the server must verify whether the current user is authorized to act on the target account/resource.
 
-### Hết hạn phiên
+### Session Expiration
 
-Hai giới hạn thường dùng:
+Two common limits:
 
-- **Idle timeout:** phiên hết hạn sau một khoảng thời gian không hoạt động.
-- **Absolute timeout:** phiên hết hạn sau tổng thời gian tối đa kể từ khi tạo/xác thực, kể cả có hoạt động liên tục.
+- **Idle timeout:** the session expires after a period of inactivity.
+- **Absolute timeout:** the session expires after a maximum total duration from creation/authentication, even with continuous activity.
 
-Có thể thêm thời hạn tối đa kể từ lần xác thực mạnh gần nhất cho thao tác nhạy cảm. Không nên gia hạn vô hạn chỉ vì browser gửi request nền hoặc heartbeat; phải xác định loại hoạt động nào được tính là tương tác có ý nghĩa theo chính sách.
+A maximum duration since the most recent strong authentication can be added for sensitive operations. Sessions should not be extended indefinitely just because the browser sends background requests or heartbeats; policy must define which types of activity count as meaningful interaction.
 
-### Logout và thu hồi
+### Logout and Revocation
 
-Logout an toàn cần:
+Secure logout requires:
 
-- Vô hiệu hóa session phía server/session store hoặc cập nhật trạng thái thu hồi.
-- Xóa cookie ở client với cùng tên, path và domain phù hợp.
-- Thu hồi refresh token hoặc token liên quan khi kiến trúc hỗ trợ.
-- Ghi audit; không ghi session ID hoặc token rõ.
-- Có khả năng logout một thiết bị hoặc tất cả phiên theo nhu cầu.
+- Invalidating the session on the server/session store or updating revocation status.
+- Deleting the cookie on the client with the matching name, path, and domain.
+- Revoking refresh tokens or related tokens when supported by the architecture.
+- Recording an audit log; do not log plaintext session IDs or tokens.
+- Supporting logging out a single device or all sessions as needed.
 
-Chỉ xóa cookie ở trình duyệt mà không thu hồi session server-side có thể để session ID bị sao chép tiếp tục hoạt động trên thiết bị khác.
+Merely deleting the cookie in the browser without revoking the server-side session can allow a copied session ID to continue working on another device.
 
-## 8. Session timeout và reauthentication
+## 8. Session Timeouts and Reauthentication
 
-Không có một thời gian timeout phù hợp cho mọi hệ thống. Chính sách phải dựa trên:
+There is no single timeout duration suitable for every system. Policy must be based on:
 
-- Độ nhạy cảm dữ liệu và hậu quả khi tài khoản bị chiếm.
-- Loại client và khả năng bảo vệ thiết bị.
-- Phương thức xác thực ban đầu và mức assurance.
-- Có MFA chống phishing hay không.
-- Mức độ khó khăn khi người dùng đăng nhập lại.
-- Yêu cầu pháp lý, hợp đồng hoặc chính sách nội bộ.
+- Data sensitivity and consequences of account takeover.
+- Client type and device protection capabilities.
+- Initial authentication method and assurance level.
+- Whether phishing-resistant MFA is present.
+- Friction caused when the user has to log in again.
+- Legal, contractual, or internal policy requirements.
 
-| Loại ứng dụng/thao tác | Hướng thiết kế tham khảo |
+| Application / Operation Type | Reference Design Direction |
 |---|---|
-| Ứng dụng nội dung ít nhạy cảm | Idle timeout và absolute timeout cân bằng trải nghiệm |
-| Ứng dụng doanh nghiệp | Session giới hạn, thu hồi khi nhân sự đổi trạng thái hoặc thiết bị bị mất |
-| Trang quản trị | Timeout ngắn hơn, xác thực lại cho thay đổi quyền/cấu hình |
-| Tài chính/giao dịch | Xác thực mới/step-up gắn với thao tác và chi tiết giao dịch |
-| Tài khoản đặc quyền | MFA chống phishing, session riêng, quản lý thiết bị và audit nghiêm ngặt |
+| Low-sensitivity content apps | Idle timeout and absolute timeout balancing user experience |
+| Enterprise applications | Bounded sessions, revoked when personnel status changes or device is lost |
+| Admin consoles | Shorter timeouts, reauthentication for permission/configuration changes |
+| Finance / transactions | Fresh authentication/step-up bound to the operation and transaction details |
+| Privileged accounts | Phishing-resistant MFA, separate sessions, device management, and strict auditing |
 
 ### Reauthentication
 
-Reauthentication là yêu cầu người dùng chứng minh lại quyền kiểm soát authenticator trước một thao tác hoặc khi session quá cũ. Ví dụ:
+Reauthentication requires the user to prove control of an authenticator again before an operation or when a session is too old. Examples:
 
-- Đổi mật khẩu hoặc recovery factor.
-- Thêm/gỡ passkey hay khóa bảo mật.
-- Thay email khôi phục.
-- Xuất dữ liệu nhạy cảm.
-- Thay đổi quyền quản trị.
-- Phê duyệt thanh toán hoặc giao dịch.
+- Changing password or recovery factors.
+- Adding/removing a passkey or security key.
+- Changing recovery email.
+- Exporting sensitive data.
+- Modifying administrative permissions.
+- Approving payments or transactions.
 
-Nếu dùng OIDC, ứng dụng có thể yêu cầu IdP thực hiện xác thực mới qua tham số/chính sách được hỗ trợ và kiểm tra các claim như auth_time, acr, amr sau khi xác minh token. Không được tự suy luận ý nghĩa mức assurance chỉ từ tên claim; hai bên cần thống nhất mapping và nguồn phát hành đáng tin cậy.
+When using OIDC, the application can request fresh authentication from the IdP via supported parameters/policies and check claims such as `auth_time`, `acr`, and `amr` after verifying the token. Do not infer assurance meaning solely from claim names; both parties must agree on the mapping and trusted issuer.
 
-### Step-up authentication
+### Step-Up Authentication
 
-Step-up yêu cầu bằng chứng mạnh hơn hoặc mới hơn so với session hiện tại. Sau step-up, server cập nhật ngữ cảnh xác thực hoặc tạo phiên mới theo chính sách. API vẫn cần kiểm tra quyền riêng; một người dùng vừa xác thực bằng passkey không tự động được cấp quyền admin.
+Step-up requires stronger or fresher evidence than the current session provides. After step-up, the server updates the authentication context or creates a new session according to policy. The API must still perform separate authorization checks; a user who just authenticated with a passkey is not automatically granted admin privileges.
 
-## 9. Session hijacking và các nguy cơ thường gặp
+## 9. Session Hijacking and Common Threats
 
-### 9.1. Session hijacking
+### 9.1. Session Hijacking
 
-Session hijacking xảy ra khi attacker lấy được session ID, cookie hoặc token hợp lệ rồi sử dụng nó để mạo danh phiên. Nguồn rò rỉ có thể gồm:
+Session hijacking occurs when an attacker obtains a valid session ID, cookie, or token and uses it to impersonate the session. Leak sources may include:
 
-- XSS hoặc malware trên thiết bị.
-- HTTP không mã hóa hoặc cấu hình TLS sai.
-- Log, analytics, URL, referrer hoặc crash report chứa token.
-- Extension/browser profile bị xâm nhập.
-- Thiết bị dùng chung không logout.
-- Backup hoặc database session bị truy cập trái phép.
-- Proxy/gateway ghi lại header Cookie hoặc Authorization.
+- XSS or malware on the device.
+- Unencrypted HTTP or misconfigured TLS.
+- Logs, analytics, URLs, referrers, or crash reports containing tokens.
+- Compromised browser extensions or profiles.
+- Shared devices left without logging out.
+- Unauthorized access to backups or session databases.
+- Proxies/gateways logging `Cookie` or `Authorization` headers.
 
-Biện pháp:
+Countermeasures:
 
-- TLS toàn bộ đường truyền.
-- Cookie Secure, HttpOnly, SameSite phù hợp.
-- Session ID ngẫu nhiên, không đoán được và không nằm trong URL.
+- TLS across the entire transport path.
+- Appropriately configured Secure, HttpOnly, and SameSite cookies.
+- Random, unpredictable session IDs that are never placed in URLs.
 - XSS/CSRF protection.
-- TTL và revoke phù hợp; quản lý phiên theo thiết bị.
-- Không log secret; giới hạn quyền đọc session store.
-- Step-up cho thao tác rủi ro cao.
+- Appropriate TTL and revocation; per-device session management.
+- Never log secrets; restrict read access to the session store.
+- Step-up for high-risk operations.
 
-### 9.2. Session fixation
+### 9.2. Session Fixation
 
-Attacker ép nạn nhân sử dụng session ID mà attacker biết, sau đó nạn nhân đăng nhập và session giữ nguyên ID. Cần xoay session ID sau authentication và privilege elevation, vô hiệu hóa ID cũ.
+An attacker forces the victim to use a session ID known to the attacker, then the victim logs in and the session retains the same ID. Rotate the session ID after authentication and privilege elevation, and invalidate the old ID.
 
 ### 9.3. CSRF
 
-Browser tự gửi cookie session tới site đích. Nếu người dùng đang đăng nhập và truy cập trang độc hại, trang đó có thể cố gửi request thay đổi dữ liệu tới ứng dụng thật. Dùng CSRF token, SameSite phù hợp, kiểm tra Origin và yêu cầu xác nhận bổ sung cho thao tác nhạy cảm.
+The browser automatically sends session cookies to the target site. If a logged-in user visits a malicious page, that page may attempt to send data-modifying requests to the real application. Use CSRF tokens, appropriate SameSite settings, Origin validation, and require additional confirmation for sensitive operations.
 
-### 9.4. Replay và bearer token
+### 9.4. Replay and Bearer Tokens
 
-Session ID hoặc bearer token bị đánh cắp có thể được gửi lại. TTL ngắn giảm cửa sổ tấn công nhưng không loại bỏ replay. Với một số hệ thống, sender-constrained token hoặc proof-of-possession có thể giảm khả năng token bị dùng từ client khác; phải chọn cơ chế tương thích kiến trúc.
+A stolen session ID or bearer token can be replayed. Short TTLs reduce the attack window but do not eliminate replay. For some systems, sender-constrained tokens or proof-of-possession can reduce the ability to use a token from another client; choose mechanisms compatible with the architecture.
 
-### 9.5. Session confusion và cross-site/cross-subdomain
+### 9.5. Session Confusion and Cross-Site / Cross-Subdomain Issues
 
-Cookie domain quá rộng có thể khiến nhiều subdomain cùng nhận cookie. Một subdomain yếu hoặc bị chiếm quyền có thể làm tăng rủi ro ghi đè/đánh cắp hoặc gửi cookie sai ngữ cảnh. Dùng host-only cookie khi phù hợp, prefix __Host-, tách origin và cấu hình SSO/callback có chủ đích.
+An overly broad cookie domain can cause multiple subdomains to receive the cookie. A weak or compromised subdomain can increase the risk of overwriting/stealing cookies or sending cookies in the wrong context. Use host-only cookies when appropriate, the `__Host-` prefix, origin separation, and deliberate SSO/callback configuration.
 
-## 10. Quản lý nhiều session và thiết bị
+## 10. Managing Multiple Sessions and Devices
 
-Một người dùng có thể đăng nhập trên điện thoại, laptop, tablet và nhiều browser profile. Mỗi phiên nên có định danh server-side riêng, để người dùng và quản trị viên có thể xem/thu hồi đúng phiên.
+A user may log in on a phone, laptop, tablet, and multiple browser profiles. Each session should have its own server-side identifier so users and administrators can view and revoke the right session.
 
-### Metadata phiên có thể hiển thị
+### Displayable Session Metadata
 
-- Tên thiết bị hoặc loại client ở mức suy luận thận trọng.
-- Thời điểm đăng nhập và hoạt động gần nhất.
-- Phương thức xác thực được sử dụng.
-- Vị trí gần đúng/IP ở mức hỗ trợ phát hiện, không xem là bằng chứng danh tính.
-- Trạng thái hiện tại.
+- Device name or client type at a cautious level of inference.
+- Login time and most recent activity time.
+- Authentication method used.
+- Approximate location/IP as a detection aid, not as proof of identity.
+- Current status.
 
-Không nên thu thập quá mức hoặc khẳng định chắc chắn tên thiết bị/vị trí từ user-agent hay IP. Các dữ liệu này có thể sai, bị giả mạo hoặc thay đổi.
+Do not over-collect data or claim certainty about device names/locations from user-agent or IP. These values can be inaccurate, spoofed, or change over time.
 
-### Chức năng quản lý session
+### Session Management Features
 
-- Xem danh sách phiên hiện tại.
-- Logout phiên hiện tại.
-- Thu hồi một phiên cụ thể.
-- Logout tất cả phiên khác.
-- Thu hồi phiên sau khi đổi mật khẩu, recovery hoặc phát hiện rủi ro.
-- Gửi thông báo khi có đăng nhập/thiết bị mới theo chính sách.
+- View list of current sessions.
+- Log out the current session.
+- Revoke a specific session.
+- Log out all other sessions.
+- Revoke sessions after password change, recovery, or risk detection.
+- Send notifications on new logins/devices per policy.
 
-### Session concurrency
+### Session Concurrency
 
-Một số hệ thống giới hạn số phiên đồng thời. Khi vượt giới hạn, có thể từ chối phiên mới hoặc thu hồi phiên cũ theo quy tắc rõ ràng. Không nên âm thầm thu hồi phiên quản trị hoặc phiên đang có giao dịch quan trọng mà không có thông báo/kiểm soát thích hợp.
+Some systems limit the number of concurrent sessions. When the limit is exceeded, the system may reject the new session or revoke an old session according to clear rules. Do not silently revoke an administrative session or a session performing a critical transaction without proper notification/controls.
 
-## 11. Session trong hệ thống phân tán
+## 11. Sessions in Distributed Systems
 
-Khi ứng dụng chạy trên nhiều instance, request tiếp theo có thể tới máy chủ khác với request tạo session. Có một số cách triển khai:
+When an application runs across multiple instances, a subsequent request may reach a different server than the one that created the session. Several deployment approaches exist:
 
-| Cách triển khai | Mô tả | Đánh đổi |
+| Approach | Description | Trade-offs |
 |---|---|---|
-| Shared session store | Các instance đọc/ghi cùng Redis/database hoặc store chuyên dụng | Cần bảo vệ, HA, TTL, consistency và kiểm soát truy cập |
-| Sticky sessions | Load balancer cố gắng đưa client về cùng instance | Giảm một phần truy vấn store nhưng khó chịu lỗi instance và scale |
-| Stateless token | Mỗi instance tự xác minh token | Khó thu hồi tức thời và đồng bộ thay đổi trạng thái |
-| Hybrid | Access token ngắn hạn + refresh/session state phía server | Linh hoạt nhưng cần quản lý vòng đời và luồng refresh |
+| Shared session store | Instances read/write the same Redis/database or dedicated store | Requires protection, HA, TTL, consistency, and access control |
+| Sticky sessions | Load balancer attempts to route client to the same instance | Reduces some store queries, but complicates instance failover and scaling |
+| Stateless token | Each instance verifies tokens independently | Difficult to revoke immediately and synchronize state changes |
+| Hybrid | Short-lived access tokens + server-side refresh/session state | Flexible, but requires managing lifecycle and refresh flows |
 
-### Shared session store
+### Shared Session Store
 
-Nếu dùng Redis hoặc database:
+If using Redis or a database:
 
-- Không mở store công khai; chỉ workload được phép mới kết nối.
-- Xác thực và mã hóa kết nối khi phù hợp, phân quyền theo ứng dụng.
-- Đặt TTL cho record và cơ chế dọn dữ liệu.
-- Không lưu session ID rõ trong log/metrics.
-- Kiểm soát backup, replication và quyền truy cập vận hành.
-- Thiết kế HA và xử lý khi store mất kết nối; không tự động cho phép request nhạy cảm khi không thể kiểm tra session.
+- Do not expose the store publicly; allow connections only from authorized workloads.
+- Authenticate and encrypt connections where appropriate, and apply per-application permissions.
+- Set TTL on records and implement cleanup mechanisms.
+- Do not store plaintext session IDs in logs/metrics.
+- Control backups, replication, and operational access permissions.
+- Design for HA and handle store connection loss; do not fail open for sensitive requests when the session cannot be checked.
 
-### Sticky session không phải bảo đảm bảo mật
+### Sticky Sessions Are Not a Security Guarantee
 
-Sticky session chỉ là quyết định định tuyến. Nó không chứng minh client là ai và không thay thế session validation. Nếu instance bị xâm nhập hoặc session local bị lộ, attacker vẫn có thể chiếm phiên.
+Sticky sessions are merely a routing decision. They do not prove who the client is and do not replace session validation. If an instance is compromised or local session state is exposed, an attacker can still hijack the session.
 
-### Cache và consistency
+### Cache and Consistency
 
-Cache session giúp giảm tải nhưng có thể khiến revoke không có hiệu lực tức thời nếu các instance giữ dữ liệu cũ. Cần xác định độ trễ chấp nhận được, invalidation, TTL cache và hành vi khi session bị khóa. Với tài khoản đặc quyền, có thể yêu cầu kiểm tra trạng thái tập trung hơn.
+Session caching helps reduce load but can delay revocation enforcement if instances hold stale data. Define acceptable latency, invalidation, cache TTL, and behavior when a session is locked. For privileged accounts, stricter centralized status checks may be required.
 
-## 12. Session và OAuth 2.0 / OpenID Connect
+## 12. Sessions and OAuth 2.0 / OpenID Connect
 
-Trong kiến trúc OAuth/OIDC, cần phân biệt:
+In OAuth/OIDC architectures, distinguish between:
 
-- **IdP/Authorization Server session:** phiên đăng nhập của người dùng tại nhà cung cấp danh tính.
-- **Client application session:** phiên của người dùng tại ứng dụng relying party.
-- **Access token:** credential được resource server chấp nhận theo audience/scope.
-- **Refresh token:** credential dùng xin access token mới theo chính sách.
-- **ID token:** assertion OIDC dành cho client về sự kiện xác thực.
+- **IdP/Authorization Server session:** the user's login session at the identity provider.
+- **Client application session:** the user's session at the relying party application.
+- **Access token:** credential accepted by a resource server based on audience/scope.
+- **Refresh token:** credential used to request new access tokens according to policy.
+- **ID token:** OIDC assertion for the client about the authentication event.
 
-Người dùng logout khỏi ứng dụng không nhất thiết đã logout khỏi IdP. Ngược lại, logout tại IdP không tự động xóa session ở mọi ứng dụng nếu không có cơ chế phối hợp.
+A user logging out of an application has not necessarily logged out of the IdP. Conversely, logging out at the IdP does not automatically delete sessions across all applications without a coordination mechanism.
 
-### Local logout
+### Local Logout
 
-Ứng dụng hủy session cục bộ, xóa cookie và thu hồi token liên quan theo kiến trúc. Phiên SSO tại IdP có thể vẫn còn, nên lần đăng nhập sau có thể được IdP xác thực lại tự động.
+The application terminates its local session, deletes cookies, and revokes related tokens according to its architecture. The SSO session at the IdP may still remain, so the next login may be automatically reauthenticated by the IdP.
 
-### Global logout / federated logout
+### Global Logout / Federated Logout
 
-Một số hệ thống hỗ trợ OIDC RP-Initiated Logout, Front-Channel Logout hoặc Back-Channel Logout theo khả năng của IdP/client. Cần cấu hình đúng post_logout_redirect_uri, state và session association; không giả định mọi ứng dụng đều nhận được sự kiện logout tức thời.
+Some systems support OIDC RP-Initiated Logout, Front-Channel Logout, or Back-Channel Logout depending on IdP/client capabilities. Configure `post_logout_redirect_uri`, `state`, and session association properly; do not assume every application receives logout events instantaneously.
 
-### Refresh token rotation
+### Refresh Token Rotation
 
-Với refresh token rotation, server cấp refresh token mới sau khi token cũ được dùng. Nếu token cũ bị dùng lại, hệ thống có thể phát hiện dấu hiệu token theft và thu hồi token family theo chính sách. Refresh token cần được bảo vệ như credential có giá trị cao, lưu trữ an toàn và gắn với client/session.
+With refresh token rotation, the server issues a new refresh token after the old one is used. If an old token is reused, the system can detect signs of token theft and revoke the token family according to policy. Refresh tokens must be protected as high-value credentials, stored securely, and bound to the client/session.
 
-### Không dùng ID token thay access token
+### Do Not Use ID Tokens as Access Tokens
 
-ID token xác nhận kết quả xác thực dành cho client theo OIDC. Resource server phải nhận access token được phát hành cho API và xác minh audience/scope/policy đúng cách. Decode JWT không phải xác minh chữ ký hoặc nguồn phát hành.
+An ID token confirms an authentication result intended for the client per OIDC. A resource server must receive an access token issued for the API and properly verify audience/scope/policy. Decoding a JWT is not verifying its signature or issuer.
 
-## 13. Ví dụ Java quản lý session trong Servlet
+## 13. Java Example for Session Management in Servlet
 
-Ví dụ sau minh họa một số nguyên tắc với Jakarta Servlet: sau khi xác thực thành công, đổi session ID để giảm session fixation, lưu account ID phía server và cấu hình cookie. Đây là đoạn minh họa, giả định lớp authentication đã xác minh credential và account ID đáng tin cậy:
+The following example illustrates several principles with Jakarta Servlet: after successful authentication, change the session ID to mitigate session fixation, store the account ID server-side, and configure the cookie. This is illustrative code assuming the authentication layer has already verified credentials and a trusted account ID:
 
 ```java
 import jakarta.servlet.ServletContext;
@@ -463,8 +463,8 @@ final class SessionConfiguration {
         config.setHttpOnly(true);
         config.setSecure(true);
         config.setPath("/");
-        // Không đặt Domain để cookie chỉ thuộc host hiện tại.
-        // Cấu hình SameSite tùy container/framework đang sử dụng.
+        // Omit Domain so the cookie belongs only to the current host.
+        // Configure SameSite depending on the container/framework in use.
     }
 }
 
@@ -473,9 +473,9 @@ final class LoginSessionHandler {
     void onAuthenticationSuccess(HttpServletRequest request,
                                  String verifiedAccountId) {
 
-        // Tạo/lấy session sau khi authentication đã thành công.
+        // Create/obtain session after authentication succeeds.
         HttpSession session = request.getSession(true);
-        // Xoay ID của session; ID cũ không còn được dùng cho phiên này.
+        // Rotate session ID; the old ID is no longer used for this session.
         request.changeSessionId();
         session = request.getSession(false);
         session.setAttribute("accountId", verifiedAccountId);
@@ -485,16 +485,16 @@ final class LoginSessionHandler {
 }
 ```
 
-Lưu ý khi áp dụng:
+Implementation notes:
 
-- Cấu hình cookie phải được áp dụng lúc khởi tạo ứng dụng; ví dụ trên dùng SessionCookieConfig để container phát hành cookie session thống nhất, không tự tạo thêm cookie chứa cùng session ID.
-- request.changeSessionId() yêu cầu container hỗ trợ Servlet API tương ứng và phải có session hiện tại; với framework khác, dùng cơ chế session fixation protection của framework.
-- setMaxInactiveInterval chỉ đặt idle timeout ở ví dụ; cần absolute timeout và policy reauthentication riêng.
-- Không dùng System.currentTimeMillis() làm nguồn thời gian bảo mật tổng quát trong code production nếu cần đồng hồ kiểm thử/đồng bộ; nên dùng abstraction Clock và metadata server-side phù hợp.
-- verifiedAccountId phải đến từ kết quả authentication đã kiểm chứng, không lấy từ request body.
-- SameSite không có setter chuẩn trong SessionCookieConfig của mọi Servlet version; cấu hình qua container/framework theo môi trường thực tế. Ví dụ không thể hiện CSRF token, logout/revoke, distributed session store hoặc authorization; các phần đó vẫn phải triển khai.
+- Cookie configuration must be applied at application startup; the example uses `SessionCookieConfig` so the container issues the session cookie consistently without manually creating duplicate cookies holding the same session ID.
+- `request.changeSessionId()` requires a container supporting the corresponding Servlet API and an existing session; with other frameworks, use the framework's session fixation protection mechanism.
+- `setMaxInactiveInterval` only sets the idle timeout in the example; separate absolute timeout and reauthentication policies are still required.
+- Do not use `System.currentTimeMillis()` as a general security time source in production code if testable/synchronized clocks are needed; use a `Clock` abstraction and appropriate server-side metadata.
+- `verifiedAccountId` must come from a verified authentication result, not from the request body.
+- `SameSite` does not have a standard setter in `SessionCookieConfig` across all Servlet versions; configure it via the container/framework for the actual environment. The example does not show CSRF tokens, logout/revocation, distributed session stores, or authorization; those parts must still be implemented.
 
-### Logout minh họa
+### Logout Illustration
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -504,7 +504,7 @@ import jakarta.servlet.http.HttpSession;
 void logout(HttpServletRequest request, HttpServletResponse response) {
     HttpSession session = request.getSession(false);
     if (session != null) {
-        session.invalidate(); // Thu hồi trạng thái phía server/container
+        session.invalidate(); // Revoke server/container-side state
     }
 
     var cookie = new jakarta.servlet.http.Cookie("__Host-session", "");
@@ -516,80 +516,80 @@ void logout(HttpServletRequest request, HttpServletResponse response) {
 }
 ```
 
-Trong hệ thống production, cần xác nhận cookie thực tế có cùng tên/path/domain và store đã invalidated. Nếu dùng refresh token hoặc token tự chứa, logout phải xử lý thêm token theo cơ chế tương ứng; chỉ invalidate HTTP session không tự thu hồi mọi token đã phát hành.
+In production systems, verify that the actual cookie has the matching name/path/domain and that the store has been invalidated. If refresh tokens or self-contained tokens are used, logout must also handle those tokens via the appropriate mechanism; merely invalidating the HTTP session does not automatically revoke all issued tokens.
 
-## 14. Tình huống thực tế
+## 14. Real-World Scenarios
 
-### Tình huống A — Session fixation sau đăng nhập
+### Scenario A — Session Fixation After Login
 
-Một ứng dụng nhận session ID từ URL và giữ nguyên ID sau khi người dùng đăng nhập. Attacker biết ID đó từ trước nên dùng lại được session đã xác thực.
+An application accepts a session ID from the URL and keeps the same ID after the user logs in. Since the attacker knew the ID beforehand, they can reuse the authenticated session.
 
-**Bài học:** không nhận session ID qua URL và phải xoay ID sau authentication/privilege elevation, vô hiệu hóa ID cũ.
+**Lesson:** never accept session IDs from URLs, rotate the ID after authentication/privilege elevation, and invalidate the old ID.
 
-### Tình huống B — Cookie bị lộ qua log
+### Scenario B — Cookie Exposed in Logs
 
-Reverse proxy ghi toàn bộ header Cookie vào access log. Một nhân viên hoặc hệ thống log bị xâm nhập có thể đọc session cookie rồi sử dụng lại.
+A reverse proxy logs the entire `Cookie` header into access logs. An insider or compromised log system can read the session cookie and reuse it.
 
-**Bài học:** redact cookie và Authorization header ở proxy, ứng dụng, APM và log pipeline; giới hạn quyền đọc log.
+**Lesson:** redact `Cookie` and `Authorization` headers at proxies, applications, APM, and log pipelines; restrict log read access.
 
-### Tình huống C — Logout chỉ xóa cookie
+### Scenario C — Logout Only Deletes the Cookie
 
-Ứng dụng xóa cookie trên browser nhưng không hủy session record. Attacker đã sao chép cookie trước đó vẫn truy cập được.
+An application deletes the cookie in the browser without invalidating the session record. An attacker who copied the cookie earlier can still access the session.
 
-**Bài học:** logout phải vô hiệu hóa session phía server và xử lý token liên quan.
+**Lesson:** logout must invalidate the server-side session and handle related tokens.
 
-### Tình huống D — JWT còn quyền cũ
+### Scenario D — JWT Retains Stale Permissions
 
-Nhân viên bị gỡ role quản trị, nhưng access token cũ chứa claim role=admin còn hạn thêm một giờ. API chỉ xác minh chữ ký và tin claim nên tiếp tục cho phép thao tác.
+An employee's admin role is removed, but an old access token containing the claim `role=admin` remains valid for another hour. The API only verifies the signature and trusts the claim, continuing to allow operations.
 
-**Bài học:** xác minh token chưa đủ; cần chính sách cập nhật/revoke quyền, token ngắn hạn hoặc kiểm tra trạng thái tập trung theo mức rủi ro.
+**Lesson:** verifying the token is not enough; implement permission update/revocation policies, short-lived tokens, or centralized state checks according to risk level.
 
-## 15. Kiểm thử session security
+## 15. Testing Session Security
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Đăng nhập thành công | Session ID mới được tạo và gắn với account đã xác thực |
-| Đăng nhập từ session ID attacker biết trước | ID được xoay; ID cũ không còn truy cập session authenticated |
-| Session hết idle timeout | Request tiếp theo bị từ chối hoặc yêu cầu đăng nhập lại |
-| Session vượt absolute timeout | Không thể tiếp tục chỉ bằng heartbeat |
-| Logout | Session server-side bị invalidated; cookie bị xóa |
-| Cookie thiếu Secure trên HTTPS app nhạy cảm | Kiểm thử cấu hình thất bại |
-| Cookie không có HttpOnly khi không cần JavaScript đọc | Cảnh báo/không đạt policy |
-| CSRF request từ origin không tin cậy | Bị chặn bởi token/origin/SameSite policy |
-| Session ID trong URL hoặc log | Không được phát sinh/lưu lại |
-| Token sai issuer/audience/signature/expiry | Từ chối |
-| JWT role đã cũ sau khi thu hồi quyền | Không tiếp tục cho phép nếu policy yêu cầu quyền hiện hành |
-| Một phiên bị revoke trong shared store | Các instance khác nhận biết theo SLA thu hồi |
-| Recovery MFA thành công | Xử lý phiên cũ và credential bị mất theo policy |
-| Mất kết nối session store | Không fail-open cho thao tác nhạy cảm |
-| Nhiều phiên trên nhiều thiết bị | Có thể liệt kê và thu hồi đúng phiên |
+| Successful login | A new session ID is generated and bound to the authenticated account |
+| Login from an attacker-known session ID | The ID is rotated; the old ID can no longer access the authenticated session |
+| Session exceeds idle timeout | Subsequent requests are rejected or require re-login |
+| Session exceeds absolute timeout | Cannot be kept alive solely via heartbeats |
+| Logout | Server-side session is invalidated; cookie is deleted |
+| Cookie missing Secure on a sensitive HTTPS app | Configuration test fails |
+| Cookie missing HttpOnly when JavaScript does not need to read it | Warning / policy failure |
+| CSRF request from an untrusted origin | Blocked by token/origin/SameSite policy |
+| Session ID in URL or logs | Must not be generated/stored |
+| Token with wrong issuer/audience/signature/expiry | Rejected |
+| JWT with stale role after permission revocation | No longer allowed if policy requires current permissions |
+| Session revoked in shared store | Other instances recognize revocation within the revocation SLA |
+| Successful MFA recovery | Handles old sessions and lost credentials according to policy |
+| Session store connection loss | Does not fail open for sensitive operations |
+| Multiple sessions across multiple devices | Can list and revoke the exact target session |
 
-### Audit và giám sát
+### Auditing and Monitoring
 
-Ghi nhận session created, rotated, renewed, revoked, expired; account ID; phương thức xác thực ở mức metadata; thời điểm; thiết bị/client ở mức cần thiết; lý do thu hồi và kết quả. Không ghi session ID, cookie, access token, refresh token, OTP, mật khẩu hoặc private key ở dạng rõ.
+Record session created, rotated, renewed, revoked, expired; account ID; authentication method at metadata level; timestamp; device/client to the extent necessary; revocation reason; and outcome. Do not log plaintext session IDs, cookies, access tokens, refresh tokens, OTPs, passwords, or private keys.
 
-Theo dõi các tín hiệu như session ID thay đổi bất thường, một session xuất hiện từ nhiều môi trường không phù hợp, thêm credential ngay sau đăng nhập đáng ngờ, nhiều lần thất bại, logout hàng loạt hoặc sử dụng phiên sau recovery.
+Monitor signals such as abnormal session ID changes, a session appearing from incompatible environments, adding credentials immediately after suspicious logins, multiple failures, mass logouts, or session usage after recovery.
 
-## 16. Checklist thiết kế session
+## 16. Session Design Checklist
 
-- [ ] Session chỉ được tạo sau khi authentication đạt yêu cầu.
-- [ ] Session ID được sinh bằng CSPRNG, khó đoán và không chứa thông tin cá nhân.
-- [ ] Session ID được xoay sau authentication và privilege elevation.
-- [ ] Cookie có Secure, HttpOnly, SameSite, Path và Domain phù hợp.
-- [ ] Không truyền session ID qua URL và không ghi secret vào log.
-- [ ] Có idle timeout, absolute timeout và chính sách reauthentication.
-- [ ] Có CSRF protection cho request thay đổi trạng thái.
-- [ ] Có chống XSS và bảo vệ token/cookie phía client.
-- [ ] Logout thu hồi session server-side và xử lý token liên quan.
-- [ ] Có quản lý nhiều phiên/thiết bị và chức năng revoke.
-- [ ] Session store được bảo vệ, có TTL, HA và kiểm soát quyền truy cập.
-- [ ] Token có issuer, audience, expiry, scope và được xác minh đúng loại.
-- [ ] Authorization được kiểm tra riêng ở server cho từng hành động/tài nguyên.
-- [ ] Có kiểm thử fixation, hijacking, replay, CSRF, timeout và revoke.
-- [ ] Recovery và thay đổi credential có thể thu hồi/đánh giá phiên liên quan.
+- [ ] Sessions are created only after authentication meets requirements.
+- [ ] Session IDs are generated via CSPRNG, unpredictable, and contain no personal information.
+- [ ] Session IDs are rotated after authentication and privilege elevation.
+- [ ] Cookies have appropriate Secure, HttpOnly, SameSite, Path, and Domain attributes.
+- [ ] Session IDs are not transmitted via URLs and secrets are not written to logs.
+- [ ] Idle timeout, absolute timeout, and reauthentication policies are in place.
+- [ ] CSRF protection is implemented for state-changing requests.
+- [ ] XSS defenses and client-side token/cookie protections are in place.
+- [ ] Logout revokes server-side sessions and handles related tokens.
+- [ ] Multi-session/device management and revocation capabilities exist.
+- [ ] Session store is protected, with TTL, HA, and access controls.
+- [ ] Tokens specify issuer, audience, expiry, scope, and are verified for the correct type.
+- [ ] Authorization is checked independently on the server for each action/resource.
+- [ ] Testing covers fixation, hijacking, replay, CSRF, timeouts, and revocation.
+- [ ] Recovery and credential changes can revoke/evaluate related sessions.
 
-## 17. Tổng kết
+## 17. Summary
 
-Session là trạng thái tương tác giúp hệ thống duy trì ngữ cảnh xác thực sau khi người dùng hoặc workload đã chứng minh danh tính. Session có thể được lưu phía server với một session ID opaque, biểu diễn bằng token hoặc kết hợp nhiều cơ chế. Dù triển khai theo cách nào, session identifier/token thường có giá trị cao vì có thể đại diện quyền truy cập đang hoạt động.
+A session is the interactive state that helps a system maintain authentication context after a user or workload has proven its identity. Sessions may be stored server-side with an opaque session ID, represented by tokens, or combine multiple mechanisms. Regardless of implementation, session identifiers/tokens are typically high-value because they can represent active access.
 
-Thiết kế session an toàn cần bảo vệ từ lúc tạo đến lúc thu hồi: ID khó đoán, cookie đúng thuộc tính, chống fixation/hijacking/CSRF, timeout, reauthentication, quản lý nhiều thiết bị, logout server-side và xử lý token trong hệ thống phân tán. **Session hợp lệ không thay thế authorization**; mỗi request vẫn phải được kiểm tra theo chủ thể, hành động, tài nguyên và chính sách hiện hành.
+Secure session design requires protection from creation to revocation: unpredictable IDs, properly configured cookies, defense against fixation/hijacking/CSRF, timeouts, reauthentication, multi-device management, server-side logout, and token handling in distributed systems. **A valid session does not replace authorization**; every request must still be checked against the principal, action, resource, and current policy.

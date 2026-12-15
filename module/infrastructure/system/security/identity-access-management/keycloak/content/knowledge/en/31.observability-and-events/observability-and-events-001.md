@@ -1,125 +1,125 @@
-# User events và admin events
+# User Events and Admin Events
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Khi một người dùng báo không đăng nhập được, bạn cần biết luồng nào thất bại, ở realm/client nào và lỗi được Keycloak ghi nhận là gì. Khi quyền hoặc cấu hình đổi ngoài ý định, bạn lại cần biết ai đã thực hiện thao tác quản trị, tác động tới tài nguyên nào và bằng chứng còn nằm ở đâu. Hai câu hỏi này dẫn tới hai nhóm sự kiện: **user events** và **admin events**.
+When a user reports that they cannot log in, you need to know which flow failed, in which realm/client, and what error Keycloak recorded. When permissions or configurations change unexpectedly, you need to know who performed the administrative operation, which resource was affected, and where the evidence remains. These two questions lead to two event groups: **user events** and **admin events**.
 
-Sự kiện là nguồn quan sát quan trọng của nền tảng danh tính, nhưng chỉ có ích khi được thu thập đúng phạm vi, đọc đúng ngữ nghĩa và bảo vệ phù hợp. Một màn hình không có event chưa chứng minh không có hoạt động; một event lỗi cũng chưa đủ kết luận đang có tấn công.
+Events are an important observability source for an identity platform, but they are only useful when collected within the right scope, interpreted with the right semantics, and protected appropriately. A screen with no events does not prove there was no activity; an error event alone is not sufficient to conclude an attack is underway.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt user events và admin events theo loại hoạt động, thay vì chỉ theo người thực hiện.
-- Đọc ngữ cảnh realm, client, user, actor, tài nguyên và kết quả.
-- Phân biệt phát sinh event, lưu event và chuyển event ra listener/log/SIEM.
-- Cấu hình và kiểm chứng việc thu thập theo realm.
-- Truy vấn phục vụ điều tra mà không nhầm actor với đối tượng bị tác động.
-- Đặt giới hạn lưu giữ, quyền truy cập và xử lý dữ liệu nhạy cảm.
+- Distinguish user events and admin events by activity type, rather than solely by who performed them.
+- Read context for realm, client, user, actor, resource, and outcome.
+- Distinguish event generation, event storage, and forwarding events to listeners/logs/SIEM.
+- Configure and verify collection per realm.
+- Query for investigations without confusing the actor with the affected target.
+- Set retention limits, access permissions, and sensitive data handling.
 
-Nội dung mở đầu chương **Quan sát và sự kiện**, áp dụng cho Keycloak như nền tảng danh tính tập trung với người dùng, role, group, OIDC/SAML, MFA, federation và nhiều tenant. Ví dụ độc lập ngôn ngữ/framework ứng dụng, không phụ thuộc Java hay Spring.
+This content opens the **Observability and Events** chapter, applicable to Keycloak as a centralized identity platform with users, roles, groups, OIDC/SAML, MFA, federation, and multiple tenants. Examples are independent of application language/framework, not tied to Java or Spring.
 
-## 1. Phân biệt hai nhóm sự kiện
+## 1. Distinguishing the Two Event Groups
 
-### 1.1. User events: hoạt động trên đường danh tính
+### 1.1. User Events: Activity on the Identity Path
 
-User events mô tả những hoạt động trong các luồng danh tính/giao thức, chẳng hạn đăng nhập, đăng ký, logout, đổi credential, liên kết IdP hoặc xử lý token. Chúng không chỉ là các lần người dùng bấm nút trên giao diện.
+User events describe activities in identity/protocol flows, such as login, registration, logout, credential changes, IdP linking, or token handling. They are not limited to users clicking buttons in the UI.
 
-Ví dụ các tên kỹ thuật có trong danh mục sự kiện của release được đối chiếu gồm `LOGIN`, `LOGIN_ERROR`, `CODE_TO_TOKEN`, `REFRESH_TOKEN`, `REGISTER`, `UPDATE_CREDENTIAL` và những loại lỗi liên quan. Danh mục cụ thể phải theo release; xem [Keycloak EventType](https://www.keycloak.org/docs-api/latest/javadocs/org/keycloak/events/EventType.html).
+Examples of technical names in the referenced release's event catalog include `LOGIN`, `LOGIN_ERROR`, `CODE_TO_TOKEN`, `REFRESH_TOKEN`, `REGISTER`, `UPDATE_CREDENTIAL`, and related error types. The specific catalog must follow the release; see [Keycloak EventType](https://www.keycloak.org/docs-api/latest/javadocs/org/keycloak/events/EventType.html).
 
-Một client làm tác vụ theo giao thức cũng có thể tạo sự kiện thuộc nhóm này. Không nên suy tên “user events” có nghĩa mọi bản ghi đều có một người dùng cuối đã xác định hoặc đều là thao tác tương tác trình duyệt.
+A client performing a protocol task can also generate events in this group. Do not infer from the name “user events” that every record has an identified end user or is an interactive browser action.
 
-### 1.2. Admin events: thao tác quản trị tài nguyên
+### 1.2. Admin Events: Administrative Operations on Resources
 
-Admin events giúp theo dõi các thao tác quản trị, ví dụ tạo client, sửa user, thay cấu hình realm hoặc thay ánh xạ quyền. Admin Console gọi giao diện quản trị phía server; automation hoặc công cụ quản trị cũng có thể thực hiện các thao tác tương tự qua API.
+Admin events help track administrative operations, such as creating a client, modifying a user, changing realm configuration, or changing role mappings. The Admin Console calls the server-side administrative interface; automation or management tools can also perform similar operations via the API.
 
-Các loại operation được mô hình hóa gồm `CREATE`, `UPDATE`, `DELETE` và `ACTION`; xem [Keycloak OperationType](https://www.keycloak.org/docs-api/latest/javadocs/org/keycloak/events/admin/OperationType.html). Phải đọc thêm loại tài nguyên và đường tài nguyên để hiểu thao tác cụ thể.
+Modeled operation types include `CREATE`, `UPDATE`, `DELETE`, and `ACTION`; see [Keycloak OperationType](https://www.keycloak.org/docs-api/latest/javadocs/org/keycloak/events/admin/OperationType.html). You must also read the resource type and resource path to understand the specific operation.
 
-Không đồng nhất admin event với “một người quản trị con người”. Actor có thể là tài khoản dịch vụ hoặc một principal được dùng bởi automation. Việc đăng nhập Admin Console và việc sửa tài nguyên sau khi đăng nhập là các hoạt động khác nhau.
+Do not equate an admin event with “a human administrator”. The actor can be a service account or a principal used by automation. Logging into the Admin Console and modifying resources after logging in are different activities.
 
-### 1.3. Bảng so sánh
+### 1.3. Comparison Table
 
-| Tiêu chí | User events | Admin events |
+| Criterion | User events | Admin events |
 |---|---|---|
-| Câu hỏi chính | Luồng danh tính/giao thức nào đã xảy ra? | Ai thực hiện thao tác quản trị tài nguyên nào? |
-| Trường phân loại thường dùng | Event type và error | Operation type, resource type/path và error |
-| Ngữ cảnh quan trọng | Realm, client, user/session khi có | Realm đích, auth details của actor, tài nguyên đích |
-| Tình huống điều tra | Login lỗi, token/refresh lỗi, credential hoặc liên kết thay đổi | Client bị sửa, quyền quản trị thay đổi, tài khoản bị tác động |
-| Điểm dễ nhầm | Một luồng có thể tạo nhiều loại event | Actor không phải user bị sửa trong resource path |
-| Giới hạn chung | Chỉ biết những gì được phát sinh và thu thập | Không mặc định là ảnh chụp trước/sau của mọi tài nguyên |
+| Main question | Which identity/protocol flow occurred? | Who performed which administrative operation on which resource? |
+| Commonly used classification fields | Event type and error | Operation type, resource type/path, and error |
+| Important context | Realm, client, user/session when present | Target realm, actor auth details, target resource |
+| Investigation scenarios | Login failure, token/refresh failure, credential or link changes | Client modified, admin permissions changed, account affected |
+| Common pitfalls | One flow can generate multiple event types | The actor is not the user being modified in the resource path |
+| General limitations | Only knows what is generated and collected | Not a before/after snapshot of every resource by default |
 
-Chọn nguồn theo hành động cần chứng minh. Một quản trị viên tự đổi credential có thể đi qua luồng tài khoản; một automation sửa user có thể tạo admin event. Vai trò của người đó không tự quyết định nhóm sự kiện.
+Choose the source based on the action that needs to be proven. An administrator changing their own credential may go through the account flow; automation modifying a user can generate an admin event. A person's role does not by itself determine the event group.
 
-## 2. Event được phát sinh chưa có nghĩa đã được giữ lại
+## 2. An Event Being Generated Does Not Mean It Was Retained
 
-### 2.1. Ba lớp cần kiểm chứng riêng
+### 2.1. Three Layers That Must Be Verified Separately
 
 ```mermaid
 flowchart LR
-    A[Hoạt động được Keycloak xử lý] --> E[Event được phát sinh]
-    E --> S[Lưu theo cấu hình event store]
-    E --> L[Listener xử lý theo cấu hình]
-    S --> Q[Console hoặc API truy vấn]
-    L --> C[Log hoặc đầu ra tích hợp]
-    C --> I[Collector và kho tập trung]
+    A[Activity processed by Keycloak] --> E[Event generated]
+    E --> S[Stored per event store configuration]
+    E --> L[Processed by listener per configuration]
+    S --> Q[Console or query API]
+    L --> C[Logs or integration outputs]
+    C --> I[Collector and central store]
 ```
 
-Sơ đồ diễn đạt các vai trò, không phải cam kết thứ tự transaction hay bảo đảm giao nhận của mọi provider.
+The diagram illustrates roles, not a guarantee of transaction ordering or delivery guarantees for every provider.
 
-Cần kiểm tra riêng:
+Check separately:
 
-1. Hành động có tạo loại event mong đợi trong release/flow này không?
-2. Cấu hình có lưu loại đó để truy vấn lại không?
-3. Listener/đường chuyển tiếp có xử lý và đưa bản ghi tới đích không?
+1. Does the action generate the expected event type in this release/flow?
+2. Does the configuration store that type for later querying?
+3. Does the listener/forwarding path process and deliver the record to the destination?
 
-Một bản ghi đã xuất hiện ở log chưa chứng minh nằm trong database event store. Ngược lại, tìm thấy trong Admin Console chưa chứng minh SIEM đã nhận được.
+A record appearing in logs does not prove it is in the database event store. Conversely, finding it in the Admin Console does not prove the SIEM received it.
 
-### 2.2. Không có bản ghi có nhiều nguyên nhân
+### 2.2. Missing Records Have Many Causes
 
-Các khả năng gồm:
+Possibilities include:
 
-- Hành động chưa tới Keycloak, bị proxy hoặc hệ thống ngoài từ chối trước đó.
-- Đang xem sai realm, thời gian hoặc loại event.
-- Loại event không nằm trong tập được lưu.
-- Chưa bật lưu, hoặc bật sau khi sự việc đã xảy ra.
-- Bản ghi đã hết thời hạn, bị xóa hoặc chưa được chuyển tiếp thành công.
-- Listener, mức log, parser hoặc pipeline không bao phủ đường đang điều tra.
+- The action never reached Keycloak, having been rejected earlier by a proxy or external system.
+- Looking at the wrong realm, time window, or event type.
+- The event type is not in the saved set.
+- Storage was not enabled, or was enabled after the incident occurred.
+- The record expired, was deleted, or was not forwarded successfully.
+- The listener, log level, parser, or pipeline does not cover the path under investigation.
 
-Vì vậy, câu trả lời chính xác thường là “chưa tìm thấy trong nguồn đã kiểm tra”, kèm phạm vi và giới hạn, thay vì “hoạt động đó không xảy ra”.
+Therefore, an accurate answer is usually “not found in the checked sources,” along with scope and limitations, rather than “that activity did not happen.”
 
-### 2.3. Sự kiện, log kỹ thuật và metrics bổ sung cho nhau
+### 2.3. Events, Technical Logs, and Metrics Complement Each Other
 
-| Nguồn | Điều nó giúp trả lời |
+| Source | What it helps answer |
 |---|---|
-| User/admin events | Hoạt động danh tính hoặc quản trị cùng ngữ cảnh |
-| Log server | Lỗi runtime, cấu hình, dependency hoặc thông tin chẩn đoán |
-| HTTP access log/proxy log | Request đi tới đâu, trạng thái giao tiếp và đường truyền |
-| Metrics | Tần suất, xu hướng, độ trễ hoặc tình trạng tổng hợp |
-| Audit ứng dụng/IdP/LDAP | Điều đã xảy ra ở hệ thống bên ngoài Keycloak |
+| User/admin events | Identity or administrative activity with context |
+| Server logs | Runtime, configuration, dependency errors, or diagnostic info |
+| HTTP access log/proxy log | Where requests went, communication status, and transport path |
+| Metrics | Rates, trends, latency, or aggregated state |
+| Application/IdP/LDAP audit | What happened in systems external to Keycloak |
 
-Ví dụ, `LOGIN_ERROR` giúp xác định nhóm lỗi, còn log dependency có thể giải thích kết nối LDAP bị lỗi. Metrics cho thấy lỗi tăng trên nhiều client; proxy log có thể cho thấy một phần request thậm chí chưa tới Keycloak.
+For example, `LOGIN_ERROR` helps identify the error category, while dependency logs can explain an LDAP connection failure. Metrics show errors rising across multiple clients; proxy logs can show that some requests never even reached Keycloak.
 
-Không bật log chi tiết cho mọi thứ như một cách thay thế thiết kế audit. Cần giữ đúng nguồn cho đúng mục tiêu và giới hạn dữ liệu nhạy cảm.
+Do not turn on verbose logging for everything as a substitute for audit design. Keep each source aligned with its intended purpose and limit sensitive data.
 
-## 3. Đọc một user event
+## 3. Reading a User Event
 
-### 3.1. Những trường cần nhận diện
+### 3.1. Fields to Identify
 
-Mô hình [EventRepresentation](https://www.keycloak.org/docs-api/latest/javadocs/org/keycloak/representations/idm/EventRepresentation.html) có các trường như `id`, `time`, `type`, `realmId`, `clientId`, `userId`, `sessionId`, `ipAddress`, `error` và `details`. Trường có mặt và nội dung thực tế phụ thuộc event/release/nguồn xuất.
+The [EventRepresentation](https://www.keycloak.org/docs-api/latest/javadocs/org/keycloak/representations/idm/EventRepresentation.html) model has fields such as `id`, `time`, `type`, `realmId`, `clientId`, `userId`, `sessionId`, `ipAddress`, `error`, and `details`. Which fields are present and their actual contents depend on the event/release/export source.
 
-| Nhóm trường | Cách dùng khi điều tra |
+| Field group | How to use during investigation |
 |---|---|
-| `time` | Xác định thời điểm theo định dạng nguồn, chuẩn hóa timezone khi đối chiếu |
-| `type`, `error` | Phân biệt loại hoạt động và mã lỗi được ghi nhận |
-| `realmId` | Giới hạn phạm vi danh tính; phân biệt ID với tên hiển thị |
-| `clientId` | Tìm ứng dụng/giao thức liên quan, đối chiếu ý nghĩa định danh của nguồn |
-| `userId`, `sessionId` | Liên kết hoạt động khi dữ liệu có mặt |
-| `ipAddress` | Ngữ cảnh kết nối đã được hệ thống nhận diện |
-| `details` | Thông tin bổ sung theo loại event, cần parser chịu được trường thiếu/mới |
+| `time` | Determine timestamp per source format, normalize timezone when correlating |
+| `type`, `error` | Distinguish activity type and recorded error code |
+| `realmId` | Bound identity scope; distinguish ID from display name |
+| `clientId` | Find related application/protocol, verify source identifier semantics |
+| `userId`, `sessionId` | Link activity when data is present |
+| `ipAddress` | Connection context as recognized by the system |
+| `details` | Additional info per event type; parsers must tolerate missing/new fields |
 
-Không ép mọi event phải có user ID hoặc session ID. Một lần thất bại trước khi xác định được tài khoản có thể thiếu định danh mà một lần login thành công có.
+Do not force every event to have a user ID or session ID. A failure before an account is identified may lack identifiers that a successful login has.
 
-### 3.2. Ví dụ minh họa
+### 3.2. Illustrative Example
 
-JSON sau là mẫu đã đơn giản hóa với dữ liệu giả, không phải schema bắt buộc cho mọi event:
+The following JSON is a simplified sample with synthetic data, not a mandatory schema for every event:
 
 ```json
 {
@@ -137,37 +137,37 @@ JSON sau là mẫu đã đơn giản hóa với dữ liệu giả, không phải
 }
 ```
 
-Từ ví dụ, có thể nói Keycloak đã ghi một lỗi login cho client/ngữ cảnh được nêu. Chưa thể khẳng định:
+From the example, we can state that Keycloak recorded a login error for the stated client/context. We cannot yet conclude:
 
-- Tài khoản cụ thể nào đã bị chiếm quyền.
-- Người gửi là ai chỉ từ địa chỉ IP.
-- Một lần thử duy nhất là hành vi tấn công.
-- API ứng dụng sau đó đã cho phép hay từ chối một thao tác nghiệp vụ.
+- Which specific account was compromised.
+- Who the sender is from the IP address alone.
+- That a single attempt is an attack.
+- Whether the application API subsequently allowed or denied a business operation.
 
-Mã lỗi cần được đọc cùng event type, flow và các nguồn liên quan. Không biến một chuỗi trong `details` thành bằng chứng đã được xác thực về danh tính người gửi.
+Error codes must be read together with the event type, flow, and related sources. Do not turn a string in `details` into verified proof of the sender's identity.
 
-### 3.3. Một phiên không tương đương một event
+### 3.3. One Session Does Not Equal One Event
 
-Một luồng OIDC có thể gồm đăng nhập, đổi authorization code lấy token, refresh và logout. Flow broker/MFA có thêm các bước tùy cấu hình. Không dùng tổng số event làm tổng số người dùng hoặc số phiên mà không định nghĩa phép đếm.
+An OIDC flow may include login, exchanging an authorization code for tokens, refresh, and logout. Broker/MFA flows add extra steps depending on configuration. Do not use total event count as total user count or session count without defining the counting method.
 
-Tương tự, một login thành công không tự chứng minh mọi yêu cầu phân quyền tại API đã thành công. Sự kiện trên đường xác thực và audit nghiệp vụ ở ứng dụng có phạm vi khác nhau.
+Similarly, a successful login does not by itself prove every authorization request at the API succeeded. Events on the authentication path and business audits in the application have different scopes.
 
-## 4. Đọc một admin event: actor và target
+## 4. Reading an Admin Event: Actor and Target
 
-### 4.1. Tách hai phía của thao tác
+### 4.1. Separating Both Sides of the Operation
 
-Mô hình [AdminEventRepresentation](https://www.keycloak.org/docs-api/latest/javadocs/org/keycloak/representations/idm/AdminEventRepresentation.html) bao gồm thời gian, realm, `authDetails`, loại thao tác, loại/đường tài nguyên, representation và lỗi khi có.
+The [AdminEventRepresentation](https://www.keycloak.org/docs-api/latest/javadocs/org/keycloak/representations/idm/AdminEventRepresentation.html) model includes time, realm, `authDetails`, operation type, resource type/path, representation, and error when present.
 
-Hai câu hỏi cần giữ riêng:
+Two questions must be kept separate:
 
 ```text
-Actor: ai hoặc principal nào đã xác thực để thực hiện thao tác?
-Target: tài nguyên nào trong realm nào bị tác động?
+Actor: who or which principal authenticated to perform the operation?
+Target: which resource in which realm was affected?
 ```
 
-`authDetails.userId` không phải mặc định user đang bị sửa. `resourcePath` có thể chỉ tài nguyên đích, bao gồm định danh không phải tên hiển thị. Ngữ cảnh realm của actor cũng cần được phân biệt với realm đích, nhất là khi có quản trị từ một realm khác.
+`authDetails.userId` is not by default the user being modified. `resourcePath` may indicate the target resource, including identifiers rather than display names. The actor's realm context must also be distinguished from the target realm, especially when administering from another realm.
 
-### 4.2. Ví dụ minh họa
+### 4.2. Illustrative Example
 
 ```json
 {
@@ -186,241 +186,241 @@ Target: tài nguyên nào trong realm nào bị tác động?
 }
 ```
 
-Đây là dữ liệu giả để minh họa cấu trúc. Actor là principal được ghi trong auth details; user ở cuối resource path là đối tượng bị tác động. Muốn biết những định danh đó tương ứng tài khoản hoặc client nào, cần tra đúng realm/nguồn thẩm quyền và thời điểm liên quan.
+This is synthetic data to illustrate structure. The actor is the principal recorded in auth details; the user at the end of the resource path is the affected target. To know which account or client those identifiers correspond to, look up the right realm/authoritative source at the relevant time.
 
-Bản ghi không có representation không nói rõ mọi thuộc tính đã đổi. Nếu đang điều tra việc cấp role, cần xem đúng resource path/type và thao tác liên quan, không chỉ một event `UPDATE` trên user rồi suy toàn bộ thay đổi quyền.
+A record without representation does not reveal every attribute that changed. If investigating role grants, look at the right resource path/type and related operations, not just a single `UPDATE` event on the user to infer all permission changes.
 
-### 4.3. Một thao tác giao diện có thể tạo nhiều lời gọi
+### 4.3. One UI Action Can Trigger Multiple Calls
 
-Admin Console có thể gọi nhiều endpoint để hoàn thành một tác vụ. Automation cũng có thể retry hoặc thực hiện nhiều bước. Vì vậy, đếm một nhóm admin events không tự cho ra số lần con người bấm nút.
+The Admin Console may call multiple endpoints to complete one task. Automation can also retry or perform multiple steps. Therefore, counting a group of admin events does not automatically yield the number of human button clicks.
 
-Cũng không mặc định admin events là access log của mọi request GET hoặc của mọi thao tác bị chặn trước khi tới lớp audit. Kiểm chứng những endpoint/thao tác quan trọng trong release đang dùng nếu yêu cầu điều tra cần mức bao phủ đó.
+Also do not assume admin events are an access log of every GET request or of every operation blocked before reaching the audit layer. Verify critical endpoints/operations in the release in use if investigative requirements need that coverage.
 
-Nếu một tài khoản dùng chung cho nhiều operator, audit chỉ ghi principal đó sẽ khó quy trách nhiệm đến từng người. Thiết kế danh tính cá nhân và tài khoản dịch vụ rõ chủ sở hữu giúp bằng chứng có ý nghĩa hơn.
+If a single account is shared among multiple operators, audits recording only that principal make individual attribution difficult. Designing individual identities and service accounts with clear owners makes evidence more meaningful.
 
-## 5. Bật lưu sự kiện theo realm
+## 5. Enabling Event Storage per Realm
 
-### 5.1. Cấu hình user events
+### 5.1. Configuring User Events
 
-Trong giao diện của release được đối chiếu, vào **Realm settings → Events → User events settings**, bật **Save events**, chọn loại cần lưu và đặt **Expiration**. Sau đó xem/lọc ở trang **Events**. Cấu hình admin events nằm trong tab riêng và cần được bật riêng; xem [Server Administration Guide: Auditing](https://www.keycloak.org/docs/latest/server_admin/index.html#configuring-auditing-to-track-events).
+In the referenced release's UI, go to **Realm settings → Events → User events settings**, enable **Save events**, select the types to save, and set **Expiration**. Then view/filter on the **Events** page. Admin events configuration is in a separate tab and must be enabled separately; see [Server Administration Guide: Auditing](https://www.keycloak.org/docs/latest/server_admin/index.html#configuring-auditing-to-track-events).
 
-Tên/vị trí giao diện có thể đổi theo release. Mục tiêu là xác nhận ba giá trị: có lưu không, lưu loại gì và giữ bao lâu.
+UI names/locations may change across releases. The goal is to confirm three settings: whether storage is enabled, which types are saved, and how long they are kept.
 
-Chọn tập event từ yêu cầu quan sát:
+Choose the event set from observability requirements:
 
-| Nhu cầu | Nhóm hoạt động cần kiểm chứng |
+| Need | Activity groups to verify |
 |---|---|
-| Điều tra login | Thành công/lỗi login và bối cảnh client/flow |
-| Vận hành token | Đổi code, refresh và lỗi liên quan nếu cần |
-| An ninh tài khoản | Credential, recovery và liên kết danh tính |
-| Federation | Các bước broker/federation thực sự dùng |
-| Tác vụ giao thức đặc thù | Những loại event của tính năng đang bật |
+| Login investigation | Login success/failure and client/flow context |
+| Token operations | Code exchange, refresh, and related errors if needed |
+| Account security | Credentials, recovery, and identity linking |
+| Federation | Broker/federation steps actually in use |
+| Protocol-specific tasks | Event types of enabled features |
 
-Tập loại được lưu cần đủ cho câu hỏi đã cam kết, đồng thời có ước lượng volume. Chỉ lưu lỗi sẽ thiếu ngữ cảnh thành công trước/sau một chuỗi thất bại.
+The saved set must be sufficient for committed questions while estimating volume. Saving only errors loses success context before/after a failure sequence.
 
-### 5.2. Cấu hình admin events và representation
+### 5.2. Configuring Admin Events and Representation
 
-Bật lưu admin events giúp giữ metadata thao tác quản trị. Tùy chọn **Include representation** thêm tài liệu JSON liên quan lời gọi quản trị theo cơ chế được hỗ trợ; nó có thể làm tăng đáng kể dữ liệu lưu. Xem phần [Auditing admin events](https://www.keycloak.org/docs/latest/server_admin/index.html#_auditing_admin_events).
+Enabling admin event storage preserves administrative operation metadata. The **Include representation** option adds JSON documents related to the admin call per supported mechanism; it can significantly increase stored data. See [Auditing admin events](https://www.keycloak.org/docs/latest/server_admin/index.html#_auditing_admin_events).
 
-Quyết định bật representation cần xét nhu cầu điều tra, độ nhạy cảm, giới hạn kích thước và retention. Không mặc định mọi trường đều đã che bí mật, đặc biệt khi có dữ liệu tùy chỉnh hoặc thành phần mở rộng.
+Deciding to enable representation must weigh investigative needs, sensitivity, size limits, and retention. Do not assume every field already masks secrets, especially with custom data or extensions.
 
-Representation cũng không phải nhật ký diff trước/sau hoàn chỉnh. Nó có thể phản ánh payload hoặc biểu diễn liên quan thao tác; muốn tái dựng lịch sử cấu hình phải hiểu endpoint và kết hợp nguồn phiên bản cấu hình phù hợp.
+Representation is also not a complete before/after diff log. It may reflect the payload or a representation related to the operation; reconstructing configuration history requires understanding endpoints and combining appropriate configuration version sources.
 
-### 5.3. Kiểm tra từng realm cần bao phủ
+### 5.3. Checking Every Realm That Needs Coverage
 
-Với nhiều realm, cấu hình một realm không chứng minh toàn bộ nền tảng đã được audit như nhau. Cần inventory realm, chủ sở hữu, tập sự kiện và retention.
+With multiple realms, configuring one realm does not prove the entire platform is audited identically. Maintain an inventory of realms, owners, event sets, and retention.
 
-Nếu nhiều tenant chung một realm, quyền nhìn dữ liệu audit cần phản ánh ranh giới tenant. Một bộ lọc trên dashboard không thay kiểm soát truy cập ở API/kho dữ liệu. Không trao quyền đọc toàn realm chỉ vì người nhận chỉ được hướng dẫn nhập bộ lọc tenant của họ.
+If multiple tenants share one realm, permissions to view audit data must reflect tenant boundaries. A dashboard filter does not replace access control at the API/data store. Do not grant full-realm read access just because recipients are instructed to enter only their tenant filter.
 
-### 5.4. Không có khả năng ghi lại quá khứ bằng cách bật muộn
+### 5.4. Late Enablement Cannot Record the Past
 
-Bật Save events sau sự cố không tự tạo bản ghi cho những sự kiện trước đó chưa được lưu. Có thể còn bằng chứng ở log, IdP, proxy hoặc ứng dụng, nhưng đó là các nguồn cần tìm riêng.
+Enabling Save events after an incident does not retroactively create records for prior unsaved events. Evidence may still exist in logs, IdPs, proxies, or applications, but those are separate sources to search.
 
-Sau thay cấu hình, tạo hoạt động thử và kiểm chứng từ đầu tới cuối. Đừng đợi sự cố thật mới phát hiện tập saved types thiếu loại cần điều tra.
+After changing configuration, generate test activity and verify end-to-end. Do not wait for a real incident to discover the saved types set is missing a type needed for investigation.
 
-## 6. Listener và đường log cần cấu hình riêng
+## 6. Listeners and Log Paths Need Separate Configuration
 
-### 6.1. Save events không đồng nghĩa bật mọi đầu ra
+### 6.1. Save Events Does Not Equal Enabling Every Output
 
-Listener nhận sự kiện để thực hiện hành động theo cấu hình. Đường log còn chịu mức log của listener, category và handler. Tài liệu [Configuring logging](https://www.keycloak.org/server/logging) mô tả việc cấu hình các mức và đầu ra này.
+Listeners receive events to act upon according to configuration. The log path is also governed by log levels of the listener, category, and handler. The [Configuring logging](https://www.keycloak.org/server/logging) documentation describes configuring these levels and outputs.
 
-Vì thế, khi muốn quan sát login thành công trong log, cần xác minh listener tương ứng và các mức lọc liên quan. Chỉ bật lưu database hoặc chỉ tăng root log level không chứng minh mọi bản ghi cần thiết sẽ tới collector.
+Therefore, when wanting to observe successful logins in logs, verify the corresponding listener and relevant filter levels. Enabling database storage alone or raising the root log level alone does not prove all required records will reach the collector.
 
-Không dùng việc thay một log level làm bằng chứng rằng audit database cũng đã thay đổi.
+Do not use changing a log level as proof that the audit database changed as well.
 
-### 6.2. Một chuỗi giao nhận cần được đo
+### 6.2. A Delivery Chain Must Be Measured
 
-Đối với pipeline tập trung, cần biết:
+For a centralized pipeline, you need to know:
 
 ```text
-Nguồn phát và cách nhận diện instance/realm
-Đường chuyển tiếp và định dạng
-Mốc event time và ingest time
-Xử lý lỗi, retry và dữ liệu trùng nếu có
-Hành vi khi đích không khả dụng
-Giới hạn buffer/retention trên từng chặng
-Quyền và mã hóa trên đường truyền/kho đích
+Emission source and how instance/realm are identified
+Forwarding path and format
+Event time and ingest time timestamps
+Error handling, retries, and duplicate data if any
+Behavior when destination is unavailable
+Buffer/retention limits at each hop
+Permissions and encryption in transit/at destination
 ```
 
-Không tự gán bảo đảm exactly-once cho mọi listener hoặc cho việc scrape log. Mức tin cậy phải dựa trên cơ chế triển khai thực tế và phép thử lỗi.
+Do not automatically assign exactly-once guarantees to every listener or to log scraping. Confidence levels must be based on the actual implementation mechanism and failure tests.
 
-Nếu cùng thu một event từ database API và log, cần tránh tính đôi. Dùng event ID khi nguồn có và phù hợp, kèm định danh môi trường/nguồn; chỉ ghép timestamp với user ID có thể gộp nhầm những hoạt động hợp lệ khác nhau.
+If collecting the same event from both the database API and logs, avoid double counting. Use the event ID when the source provides it and it is appropriate, along with environment/source identifiers; matching only timestamp and user ID can wrongly merge distinct legitimate activities.
 
-### 6.3. Theo dõi cả sức khỏe pipeline
+### 6.3. Monitor Pipeline Health Too
 
-Một dashboard không có event có thể đang thiếu dữ liệu. Theo dõi độ trễ nhận, lỗi parser, backlog, tình trạng collector và những thay đổi cấu hình thu thập.
+A dashboard with no events may be missing data. Monitor ingest latency, parser errors, backlog, collector health, and collection configuration changes.
 
-Có thể dùng một hoạt động kiểm chứng định kỳ phù hợp để biết nguồn đến kho vẫn thông. Đây là kiểm tra đường quan sát; không được tạo account/token thật rồi bỏ quên hoặc gửi thông báo ngoài ý định chỉ để tạo traffic.
+You can use an appropriate periodic verification activity to confirm the path from source to store remains open. This is an observability path check; do not create real accounts/tokens and abandon them or send unintended notifications just to generate traffic.
 
-## 7. Truy vấn bằng Console hoặc Admin REST API
+## 7. Querying via Console or Admin REST API
 
-### 7.1. Lọc nhỏ trước, mở rộng khi cần
+### 7.1. Filter Narrowly First, Expand When Needed
 
-Bắt đầu với realm, cửa sổ thời gian, loại event và định danh đã biết. Giữ múi giờ nhất quán giữa người điều tra, server và SIEM.
+Start with realm, time window, event type, and known identifiers. Keep timezones consistent across investigators, servers, and the SIEM.
 
-Admin REST API cung cấp các endpoint truy vấn user/admin events với bộ lọc và phân trang; tham chiếu [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html). Ví dụ đọc, dùng dữ liệu giả:
+The Admin REST API provides endpoints to query user/admin events with filtering and pagination; refer to [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html). Read example using synthetic data:
 
 ```http
 GET /admin/realms/sales-example/events?type=LOGIN_ERROR&first=0&max=100
-Authorization: Bearer <token-co-quyen-phu-hop>
+Authorization: Bearer <token-with-appropriate-permissions>
 ```
 
 ```http
 GET /admin/realms/sales-example/admin-events?operationTypes=UPDATE&first=0&max=100
-Authorization: Bearer <token-co-quyen-phu-hop>
+Authorization: Bearer <token-with-appropriate-permissions>
 ```
 
-Đường dẫn dùng tên realm theo API, còn dữ liệu event có thể chứa realm ID. Xác minh tham số thời gian, cách encode tên và ý nghĩa định danh bộ lọc theo phiên bản API đang dùng. Không chép access token thật vào báo cáo hoặc lịch sử chia sẻ.
+The path uses the realm name per the API, while event data may contain the realm ID. Verify time parameters, name encoding, and filter identifier semantics for the API version in use. Do not copy real access tokens into reports or shared histories.
 
-### 7.2. Phân trang không phải bảo đảm đã xuất đủ
+### 7.2. Pagination Does Not Guarantee Complete Export
 
-Nếu nguồn vẫn có event mới trong lúc truy vấn bằng offset, dữ liệu có thể dịch chuyển giữa các trang tùy thứ tự và cửa sổ. Một trang đầy 100 dòng không chứng minh chỉ có 100 event.
+If the source continues receiving new events while querying by offset, data can shift between pages depending on ordering and window. A full page of 100 rows does not prove there are only 100 events.
 
-Khi xây collector, cần chiến lược đọc lại cửa sổ phù hợp, kiểm soát trùng và phát hiện khoảng thiếu theo khả năng API. Thử các trường hợp burst, hết hạn và lỗi đọc. Không hứa không mất event chỉ vì đã dùng `first` và `max`.
+When building a collector, you need an appropriate window re-read strategy, duplicate handling, and gap detection per API capabilities. Test burst, expiration, and read error cases. Do not promise zero lost events just because `first` and `max` were used.
 
-Với điều tra một sự cố, ghi cả điều kiện truy vấn và thời điểm trích xuất. Nhờ vậy người khác có thể hiểu phần nào đã được kiểm tra và phần nào chưa.
+For an incident investigation, record both the query criteria and extraction timestamp. That way others can understand what was checked and what was not.
 
-### 7.3. Bộ lọc actor khác bộ lọc target
+### 7.3. Actor Filters Differ from Target Filters
 
-Khi hỏi “automation nào sửa user U”, cần tìm theo target/resource path rồi đọc actor. Nếu chỉ tìm auth user bằng U, bạn đang hỏi về hành động do U thực hiện, có thể bỏ sót chính thao tác đã sửa U.
+When asking “which automation modified user U”, search by target/resource path and then read the actor. If you only filter auth user by U, you are asking about actions performed by U, which may miss the operation that modified U.
 
-Tương tự, hoạt động quản trị từ một realm khác cần được đối chiếu ngữ cảnh auth và realm đích. Đừng chỉ tìm trong nguồn login của realm đích rồi kết luận actor chưa xác thực.
+Similarly, administrative activity from another realm needs to be correlated against auth context and target realm. Do not search only the target realm's login source and conclude the actor did not authenticate.
 
-## 8. Dùng sự kiện để phát hiện vấn đề có căn cứ
+## 8. Using Events to Detect Issues on Solid Evidence
 
-### 8.1. Login lỗi tăng không có một nguyên nhân duy nhất
+### 8.1. Rising Login Errors Do Not Have a Single Cause
 
-Các khả năng gồm người dùng nhập sai, client cấu hình sai, thay đổi flow, credential ngoài hết hạn, IdP/LDAP gặp sự cố hoặc hoạt động tự động đáng ngờ.
+Possibilities include user typos, misconfigured clients, flow changes, expired external credentials, LDAP/IdP outages, or suspicious automated activity.
 
-Phân tích theo realm, client, loại lỗi, khoảng thời gian và các nguồn hạ tầng liên quan. Một IP có thể là proxy/NAT chung; nhiều IP cũng có thể cùng thuộc một chiến dịch. Không dùng duy nhất IP để gán trách nhiệm cho một con người.
+Analyze by realm, client, error type, time range, and related infrastructure sources. One IP may be a shared proxy/NAT; multiple IPs may belong to the same campaign. Do not use IP alone to attribute responsibility to a human individual.
 
-Khi Keycloak ở sau proxy, độ tin cậy của IP còn phụ thuộc cấu hình nhận diện và nguồn header. Tài liệu [Configuring a reverse proxy](https://www.keycloak.org/server/reverseproxy) nêu các điều kiện tin cậy cần xét. Không chấp nhận header do client tự gửi như bằng chứng nguồn đáng tin nếu đường triển khai không bảo đảm điều đó.
+When Keycloak is behind a proxy, IP reliability also depends on detection configuration and header origin. The [Configuring a reverse proxy](https://www.keycloak.org/server/reverseproxy) documentation outlines the trust conditions to consider. Do not accept client-supplied headers as trusted origin evidence if the deployment path does not guarantee it.
 
-### 8.2. Định nghĩa đúng phép đếm
+### 8.2. Define Counting Formulas Correctly
 
-Một tỷ lệ minh họa:
+An illustrative ratio:
 
 ```text
-Tỷ lệ LOGIN_ERROR quan sát được
-= Số event LOGIN_ERROR
-  / (Số event LOGIN + Số event LOGIN_ERROR)
+Observed LOGIN_ERROR ratio
+= Number of LOGIN_ERROR events
+  / (Number of LOGIN events + Number of LOGIN_ERROR events)
 ```
 
-Đây chỉ là tỷ lệ trên hai loại event được thu thập trong cùng phạm vi, không mặc định là tỷ lệ mọi lần xác thực thật hoặc mọi người dùng bị ảnh hưởng. Nếu thiếu một loại, đổi tập lưu hoặc thay parser, phép so sánh trước/sau có thể sai.
+This is only a ratio over two collected event types within the same scope, not by default the ratio of all real authentications or all affected users. If one type is missing, the saved set changes, or the parser changes, before/after comparisons can be invalid.
 
-Đặt ngưỡng dựa trên baseline, lưu lượng và độ quan trọng của client. Một client ít traffic có thể có tỷ lệ lỗi cao chỉ từ vài sự kiện; một client lớn có thể có nhiều lỗi nhưng tỷ lệ thấp.
+Set thresholds based on baseline, traffic volume, and client criticality. A low-traffic client can have a high error ratio from just a few events; a large client can have many errors yet a low ratio.
 
-### 8.3. Những thay đổi quản trị đáng chú ý
+### 8.3. Notable Administrative Changes
 
-Tùy mô hình vận hành, có thể ưu tiên quan sát:
+Depending on the operating model, you may prioritize watching:
 
-- Thay đổi quyền quản trị, role/group hoặc policy quan trọng.
-- Sửa client, redirect URI, mapper hoặc trust của IdP.
-- Thay flow MFA hoặc cấu hình xác thực.
-- Tác động tới nhiều tài khoản trong thời gian ngắn.
-- Thay đổi cấu hình thu thập hoặc xóa dữ liệu audit.
+- Changes to admin permissions, critical roles/groups, or policies.
+- Changes to clients, redirect URIs, mappers, or IdP trust.
+- Changes to MFA flows or authentication configuration.
+- Modifications affecting many accounts in a short time.
+- Changes to collection configuration or deletion of audit data.
 
-Danh sách này là mục tiêu phân tích. Cần map sang operation/resource/event thực tế của release và thử tạo tình huống đại diện. Không bịa một tên event cho mỗi hành vi nghiệp vụ rồi giả định Keycloak tự phát sinh đúng tên đó.
+This list is an analysis target. Map it to actual operations/resources/events of the release and test representative scenarios. Do not invent an event name for each business behavior and assume Keycloak emits that exact name automatically.
 
-## 9. Bảo vệ dữ liệu sự kiện và bằng chứng
+## 9. Protecting Event Data and Evidence
 
-### 9.1. Metadata vẫn có thể nhạy cảm
+### 9.1. Metadata Can Still Be Sensitive
 
-Event có thể chứa username, user ID, địa chỉ IP, client, đường tài nguyên, chi tiết giao thức hoặc dữ liệu representation. Định danh giả danh vẫn có thể giúp liên kết hoạt động cá nhân; không coi mọi metadata là dữ liệu công khai.
+Events may contain usernames, user IDs, IP addresses, clients, resource paths, protocol details, or representation data. Pseudonymized identifiers can still help link individual activity; do not treat all metadata as public data.
 
-Chỉ lưu các trường cần cho mục tiêu đã xác định. Khi chuẩn hóa ra kho tập trung, áp dụng lọc/giảm dữ liệu phù hợp và bảo vệ bản raw nếu thực sự cần giữ.
+Store only the fields needed for defined objectives. When normalizing into a central store, apply appropriate filtering/data minimization and protect raw records if retention is genuinely required.
 
-Không lưu password, OTP, authorization code, access/refresh token hoặc private key vào bảng phân tích. Những thành phần tùy chỉnh và parser mới cần được kiểm tra để không đưa bí mật vào `details` hay representation.
+Do not store passwords, OTPs, authorization codes, access/refresh tokens, or private keys in analysis tables. Custom components and new parsers must be checked to ensure secrets are not placed into `details` or representation.
 
-### 9.2. Tách quyền xem, cấu hình và xóa
+### 9.2. Separate View, Configuration, and Delete Permissions
 
-Người cần điều tra không nhất thiết cần quyền đổi tập thu thập hoặc xóa lịch sử. Thiết kế quyền tối thiểu theo cơ chế của release và kho dữ liệu.
+People who need to investigate do not necessarily need permission to change the collection set or delete history. Design least-privilege permissions per the mechanisms of the release and data store.
 
-Các chức năng Clear user events/Clear admin events là thao tác xóa, không phải refresh giao diện. Trên môi trường thật, phải theo chính sách lưu giữ và quyền được giao, đồng thời có nguồn bằng chứng phù hợp cho thay đổi nhạy cảm.
+Clear user events/Clear admin events functions are deletion operations, not UI refreshes. In production environments, they must follow retention policies and assigned permissions, with an appropriate evidence source for sensitive changes.
 
-Một bảng event trong cùng hệ thống quản trị không tự trở thành kho chống sửa/xóa. Nếu yêu cầu bằng chứng đòi tính độc lập, cần kiến trúc và quyền ở kho ngoài phù hợp, rồi kiểm chứng đường chuyển tiếp.
+An event table within the same administrative system does not automatically become a tamper/delete-resistant store. If evidentiary requirements demand independence, design appropriate architecture and permissions in an external store, then verify the forwarding path.
 
-### 9.3. Retention là quyết định vận hành và dữ liệu
+### 9.3. Retention Is Both an Operational and Data Decision
 
-Retention phải đủ cho các cửa sổ điều tra đã cam kết và phù hợp chính sách tổ chức. Đồng thời cần tính volume, tăng trưởng, chi phí index/query và khả năng dọn dữ liệu của nguồn.
+Retention must cover committed investigation windows and align with organizational policy. At the same time, account for volume, growth, index/query cost, and the source's cleanup capability.
 
-Database event store, log file và SIEM có thể có retention khác nhau. Ghi rõ nguồn nào được dùng khi sự cố đã quá thời gian giữ ở Keycloak.
+The database event store, log files, and SIEM may have different retention periods. Document clearly which source is used when an incident exceeds Keycloak's retention window.
 
-Không giữ vô hạn mọi representation chỉ vì có thể. Cũng không xóa sớm ở nguồn trước khi biết đích tập trung đã nhận đủ theo mục tiêu đã đặt.
+Do not keep every representation indefinitely just because you can. Also do not delete early at the source before confirming the central destination has received data per stated objectives.
 
-## 10. Ví dụ điều tra nối user events với admin events
+## 10. Investigation Example Connecting User Events and Admin Events
 
-Lúc 09:10, một tenant báo nhiều người không đăng nhập được vào portal. Trước đó 09:00 có đợt automation cập nhật cấu hình client.
+At 09:10, a tenant reports many users cannot log into the portal. Earlier at 09:00, an automation run updated client configuration.
 
-Quy trình phân tích:
+Analysis procedure:
 
-1. Xác định realm/client, cửa sổ thời gian và flow bị ảnh hưởng.
-2. Tìm user events lỗi trước/sau 09:00; nhóm theo type/error, tránh công bố dữ liệu cá nhân ngoài phạm vi.
-3. Kiểm tra các client khác để biết lỗi riêng portal hay rộng hơn.
-4. Tìm admin events liên quan client/flow trong cửa sổ đó.
-5. Đọc auth details để xác định principal automation; đọc target để xác định tài nguyên bị sửa.
-6. Đối chiếu revision cấu hình/payload được phép xem, log dependency và báo cáo triển khai.
-7. Kiểm chứng giả thuyết bằng một luồng thử phù hợp; chưa kết luận nhân quả chỉ vì thời gian gần nhau.
-8. Sau sửa, xác minh login hợp lệ thành công và request sai vẫn bị từ chối.
+1. Identify the realm/client, time window, and affected flow.
+2. Search error user events before/after 09:00; group by type/error, avoiding disclosure of personal data outside scope.
+3. Check other clients to see whether errors are isolated to the portal or broader.
+4. Search admin events related to the client/flow in that window.
+5. Read auth details to identify the automation principal; read target to identify the modified resource.
+6. Cross-check permitted configuration revisions/payloads, dependency logs, and deployment reports.
+7. Verify the hypothesis with an appropriate test flow; do not conclude causality solely from temporal proximity.
+8. After fixing, verify valid logins succeed and invalid requests are still rejected.
 
-Nếu admin event không có representation, vẫn có thể có metadata chỉ ra actor và tài nguyên. Muốn biết giá trị trước/sau cần nguồn cấu hình hoặc bằng chứng bổ sung. Không tự suy một payload đầy đủ từ một event `UPDATE`.
+If the admin event has no representation, metadata may still point to the actor and resource. Knowing before/after values requires configuration sources or additional evidence. Do not infer a full payload from a single `UPDATE` event.
 
-Một báo cáo tốt tách rõ: điều đã quan sát, giả thuyết, bằng chứng xác nhận và những khoảng dữ liệu còn thiếu.
+A good report separates: what was observed, hypotheses, confirming evidence, and remaining data gaps.
 
-## 11. Bài thực hành kiểm chứng thu thập
+## 11. Collection Verification Lab
 
-Dùng realm và tài khoản thử được chuẩn bị trong môi trường phù hợp. Không dùng tài khoản production hoặc tạo hành động có tác động ngoài ý định.
+Use a prepared test realm and test accounts in an appropriate environment. Do not use production accounts or create actions with unintended impact.
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
-- Ghi release, realm và cấu hình lưu/listener hiện tại.
-- Chọn tập user events cần thử và retention phù hợp môi trường.
-- Bật admin events; quyết định representation theo độ nhạy cảm của bài thử.
-- Xác định người có quyền xem và đường tới log/kho tập trung nếu có.
-- Ghi timestamp và múi giờ làm mốc đối chiếu.
+- Record the release, realm, and current storage/listener configuration.
+- Select the user events set to test and environment-appropriate retention.
+- Enable admin events; decide on representation based on test sensitivity.
+- Identify authorized viewers and paths to logs/central store if present.
+- Record timestamps and timezone as reference benchmarks.
 
-### 11.2. Tạo các tình huống nhỏ
+### 11.2. Generating Small Scenarios
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Login thành công/lỗi bằng tài khoản thử | Type, client, user khi có và error phù hợp |
-| Refresh/logout theo luồng hỗ trợ | Sự kiện tương ứng nếu đã chọn và được phát sinh |
-| Một thao tác quản trị vô hại trên đối tượng thử | Operation, resource và actor/target tách đúng |
-| Automation thực hiện thao tác thử | Principal dịch vụ được nhận diện đúng |
-| Người không có quyền xem audit thử truy cập | Bị từ chối theo policy |
-| Chuyển tiếp tới kho tập trung nếu có | Nhận đúng, có thời gian/nguồn và kiểm soát trùng |
+| Successful/failed login with test account | Type, client, user when present, and appropriate error |
+| Refresh/logout per supported flow | Corresponding event if selected and generated |
+| A harmless admin operation on a test object | Operation, resource, and actor/target properly separated |
+| Automation performing a test operation | Service principal properly identified |
+| User without audit view permission attempts access | Denied per policy |
+| Forwarding to central store if present | Received accurately, with time/source and duplicate control |
 
-Không đòi mọi tình huống tạo đúng một event. Ghi kết quả thực tế, số bản ghi và giới hạn quan sát.
+Do not demand every scenario produce exactly one event. Record actual results, record counts, and observation limits.
 
-### 11.3. Tiêu chí hoàn thành
+### 11.3. Completion Criteria
 
-Bài thực hành đạt khi xác nhận được:
+The lab passes when you can confirm:
 
-1. Loại event mong đợi được phát sinh và được lưu/đưa tới nguồn cần dùng.
-2. Truy vấn đúng realm và thời gian trả về hoạt động thử.
-3. Actor và target được đọc chính xác.
-4. Không có secret trong dữ liệu được chia sẻ.
-5. Quyền không phù hợp không đọc được audit ngoài phạm vi.
-6. Retention và các điểm thiếu dữ liệu đã được ghi rõ.
+1. Expected event types are generated and stored/delivered to required sources.
+2. Querying the right realm and time returns the test activity.
+3. Actor and target are read accurately.
+4. No secrets appear in shared data.
+5. Unauthorized roles cannot read out-of-scope audits.
+6. Retention and data gaps are clearly documented.
 
-Đối với hệ thống đang vận hành, tiếp tục kiểm tra lại sau thay release, flow, listener, parser hoặc kiến trúc thu thập. Một cấu hình audit tồn tại không tự chứng minh bằng chứng vẫn đi được từ hoạt động danh tính đến nơi người điều tra có thể sử dụng.
+For operating systems, continue re-verifying after changing releases, flows, listeners, parsers, or collection architecture. An existing audit configuration does not by itself prove evidence still travels from identity activity to where investigators can use it.

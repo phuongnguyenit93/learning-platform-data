@@ -1,106 +1,106 @@
-# IKE negotiation và security association
+# IKE negotiation and security associations
 
-> **Học phần:** `SECURITY_NETWORK_SECURITY`  
-> **Chương:** VPN và truy cập từ xa  
-> **Trọng tâm:** Cơ chế thương lượng khóa và chính sách trong **IKEv2 (Internet Key Exchange version 2)**, cách tạo và duy trì **IKE SA** và **IPsec CHILD SA**, cùng những yếu tố bảo mật, vận hành và xử lý sự cố cho VPN site-to-site, VPN người dùng từ xa, mạng lai và hạ tầng đám mây.
+> **Module:** `SECURITY_NETWORK_SECURITY`  
+> **Chapter:** VPN and remote access  
+> **Focus:** Key and policy negotiation mechanisms in **IKEv2 (Internet Key Exchange version 2)**, creation and maintenance of **IKE SA** and **IPsec CHILD SA**, plus security, operational, and troubleshooting aspects for site-to-site VPNs, remote-user VPNs, hybrid networks, and cloud infrastructure.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau khi học, người đọc có thể:
+After studying this lesson, readers can:
 
-1. Phân biệt **IKE**, **IPsec**, **IKE SA**, **CHILD SA**, **SPI**, **SPD**, **SAD**, **traffic selector** và **proposal**.
-2. Mô tả trình tự IKEv2: `IKE_SA_INIT`, `IKE_AUTH`, `CREATE_CHILD_SA` và `INFORMATIONAL`.
-3. Giải thích vai trò của **Diffie–Hellman**, nonce, PRF, mã hóa, integrity/AEAD, xác thực thiết bị/người dùng và việc sinh khóa cho ESP.
-4. Phân tích các biến thể xác thực PSK, chứng chỉ số và EAP cho remote-access VPN; không nhầm kết nối IKE thành quyền truy cập ứng dụng.
-5. Thiết kế cấu hình policy ở mức khái niệm cho gateway, client, site-to-site, split tunnel/full tunnel, VPN cloud và phân đoạn mạng.
-6. Nhận diện và xử lý các lỗi phổ biến như proposal mismatch, lỗi chứng chỉ, traffic selector mismatch, NAT-T, MTU, route, firewall và rekey.
-7. Xây dựng kiểm thử, giám sát và phản ứng với sự cố IKE/IPsec bằng dữ liệu được phép, không ghi lộ khóa hay thông tin đăng nhập.
+1. Distinguish **IKE**, **IPsec**, **IKE SA**, **CHILD SA**, **SPI**, **SPD**, **SAD**, **traffic selector**, and **proposal**.
+2. Describe the IKEv2 sequence: `IKE_SA_INIT`, `IKE_AUTH`, `CREATE_CHILD_SA`, and `INFORMATIONAL`.
+3. Explain the roles of **Diffie–Hellman**, nonces, PRF, encryption, integrity/AEAD, device/user authentication, and key derivation for ESP.
+4. Analyze PSK, digital certificate, and EAP authentication variants for remote-access VPN; never confuse an IKE connection with application access permission.
+5. Design conceptual policy configurations for gateways, clients, site-to-site, split tunnel/full tunnel, cloud VPNs, and network segmentation.
+6. Identify and resolve common issues such as proposal mismatches, certificate errors, traffic selector mismatches, NAT-T, MTU, routing, firewalls, and rekeying.
+7. Build testing, monitoring, and incident response workflows for IKE/IPsec using authorized data without logging keys or credentials.
 
-## 1. IKE và IPsec giải quyết vấn đề gì?
+## 1. What problem do IKE and IPsec solve?
 
-**IPsec** là nhóm cơ chế bảo vệ lưu lượng ở lớp IP, thường sử dụng **Encapsulating Security Payload (ESP)** để cung cấp tính bí mật và bảo vệ tính toàn vẹn/xác thực gói theo cấu hình. **IKE** là giao thức dùng để **xác thực các thực thể ngang hàng, thương lượng tham số bảo mật và thiết lập/duy trì các khóa/SA** mà IPsec sử dụng.
+**IPsec** is a group of mechanisms protecting traffic at the IP layer, commonly using **Encapsulating Security Payload (ESP)** to provide confidentiality and packet integrity/authentication per configuration. **IKE** is the protocol used to **authenticate peers, negotiate security parameters, and establish/maintain the keys/SAs** used by IPsec.
 
-Một ví dụ:
+An example:
 
-- Chi nhánh A và trung tâm dữ liệu B cần truyền dữ liệu qua một mạng không tin cậy.
-- Hai gateway dùng **IKEv2** để xác thực lẫn nhau, thống nhất thuật toán và tạo **IKE SA**.
-- Qua kênh IKE đã được bảo vệ, hai bên tạo **CHILD SA** với khóa cho lưu lượng ESP.
-- Gói IP phù hợp policy đi qua SA và được **mã hóa/kiểm tra tính toàn vẹn**; gói không phù hợp policy không tự động được cấp quyền chỉ vì tunnel tồn tại.
+- Branch A and Data Center B need to transmit data over an untrusted network.
+- Both gateways use **IKEv2** to mutually authenticate, agree on algorithms, and establish an **IKE SA**.
+- Over the protected IKE channel, both sides create a **CHILD SA** with keys for ESP traffic.
+- IP packets matching policy traverse the SA and are **encrypted/integrity-checked**; packets not matching policy are not automatically authorized merely because the tunnel exists.
 
-**IKE không phải giao thức chở toàn bộ lưu lượng nghiệp vụ.** IKE là **control plane của IPsec**, còn ESP thường là **data plane** vận chuyển gói ứng dụng theo SA đã được tạo.
+**IKE is not the protocol carrying all business traffic.** IKE is the **control plane of IPsec**, whereas ESP typically serves as the **data plane** transporting application packets per established SAs.
 
-### Các thuật ngữ cốt lõi
+### Core terminology
 
-| Thuật ngữ | Ý nghĩa | Lưu ý bảo mật |
+| Term | Meaning | Security note |
 |---|---|---|
-| **IKEv2 peer** | Bên khởi tạo (*initiator*) hoặc đáp ứng (*responder*) của phiên IKE | Địa chỉ IP peer không thay thế xác thực danh tính |
-| **IKE SA** | Quan hệ bảo mật logic bảo vệ các bản tin điều khiển IKEv2 sau bước thiết lập ban đầu | Có khóa và SPI riêng, khác với IPsec/CHILD SA |
-| **CHILD SA** | Quan hệ bảo mật chứa tham số để bảo vệ traffic IPsec/ESP (hoặc AH nếu sử dụng) | Với ESP, các SA một chiều thường được tạo theo **cặp hướng** |
-| **SPI** | Security Parameter Index, định danh SA trong ngữ cảnh giao thức | IKE SPI và ESP SPI **không cùng định dạng/vai trò** |
-| **Proposal** | Bộ thuật toán/thuộc tính bảo mật mà peer đề xuất | Chỉ chọn giao điểm nằm trong policy an toàn |
-| **Traffic selectors** | Mô tả loại traffic được bảo vệ bởi CHILD SA, thường theo địa chỉ, protocol và cổng | Không thay thế firewall hoặc authorization |
-| **SPD** | Security Policy Database, xác định lưu lượng phải protect/bypass/discard | Cần kiểm soát cả chiều vào và ra |
-| **SAD** | Security Association Database, chứa SA hiện có và thông số xử lý | Theo dõi trạng thái, SPI, khóa và anti-replay mà không xuất secret |
-| **PAD** | Peer Authorization Database theo kiến trúc IPsec, hỗ trợ liên hệ danh tính peer với quyền/policy | Peer xác thực đúng vẫn cần được giới hạn prefix/traffic |
-| **Rekey** | Tạo khóa/SA thay thế trước khi khóa hoặc SA cũ hết hiệu lực | Hai phía có thể đồng thời yêu cầu rekey; cần xử lý race |
-| **DPD/liveness** | Kiểm tra tính sống của peer bằng cơ chế IKEv2 | Peer còn sống không có nghĩa data plane hoạt động |
+| **IKEv2 peer** | Initiator (*initiator*) or responder (*responder*) of an IKE session | Peer IP address does not replace identity authentication |
+| **IKE SA** | Logical security association protecting IKEv2 control messages after initial setup | Has separate keys and SPIs from IPsec/CHILD SA |
+| **CHILD SA** | Security association holding parameters to protect IPsec/ESP (or AH if used) traffic | With ESP, unidirectional SAs are usually created in **directional pairs** |
+| **SPI** | Security Parameter Index, identifies an SA in protocol context | IKE SPIs and ESP SPIs **differ in format and role** |
+| **Proposal** | Set of cryptographic algorithms/attributes proposed by a peer | Select only an intersection within a safe policy |
+| **Traffic selectors** | Describe traffic protected by a CHILD SA, typically by address, protocol, and port | Do not replace firewalls or authorization |
+| **SPD** | Security Policy Database, determines which traffic to protect/bypass/discard | Must be controlled for both inbound and outbound |
+| **SAD** | Security Association Database, holds active SAs and processing parameters | Track state, SPIs, keys, and anti-replay without exporting secrets |
+| **PAD** | Peer Authorization Database in the IPsec architecture, maps peer identity to permissions/policies | Authenticated peers still need prefix/traffic limits |
+| **Rekey** | Create replacement keys/SAs before old keys or SAs expire | Both sides may initiate rekey simultaneously; race handling needed |
+| **DPD/liveness** | Checks peer liveness via IKEv2 mechanisms | An alive peer does not guarantee the data plane works |
 
-## 2. Nhìn kiến trúc từ gateway đến ứng dụng
+## 2. Viewing the architecture from gateway to application
 
 ```mermaid
 flowchart LR
-    A["Chi nhánh A: 10.10.0.0/16"]
+    A["Branch A: 10.10.0.0/16"]
     GA["VPN gateway A"]
-    WAN["Mạng trung gian không tin cậy"]
+    WAN["Untrusted intermediate network"]
     GB["VPN gateway B"]
-    B["Trung tâm B: 10.20.0.0/16"]
+    B["Data Center B: 10.20.0.0/16"]
     FW["Segmentation / Firewall / IAM"]
     APP["Application / Data service"]
 
     A --> GA
     GA <-->|"IKEv2: UDP 500/4500 (control)"| GB
-    GA <-->|"ESP hoặc UDP-encapsulated ESP (data)"| WAN
+    GA <-->|"ESP or UDP-encapsulated ESP (data)"| WAN
     WAN <--> GB
     GB --> B
     B --> FW
     FW --> APP
 ```
 
-Sơ đồ minh họa logic: gói ESP đi trên **đường mạng trung gian** giữa hai gateway, không đi qua một luồng IKE riêng mang nội dung ứng dụng. Tùy NAT/firewall, ESP có thể chạy trực tiếp bằng IP protocol 50 hoặc được đóng gói qua UDP 4500 (*NAT traversal*).
+Logical illustration: ESP packets travel over the **intermediate network path** between the two gateways, not inside a separate IKE stream carrying application payloads. Depending on NAT/firewalls, ESP may run natively as IP protocol 50 or encapsulated in UDP 4500 (*NAT traversal*).
 
-### Ba lớp phải kiểm chứng độc lập
+### Three layers to verify independently
 
-1. **IKE control plane:** Peer có trao đổi bản tin đúng, xác thực thành công và tạo IKE SA không?
-2. **IPsec data plane:** Có CHILD SA/ESP cho đúng traffic; bộ đếm packet/byte, anti-replay, route và MTU hoạt động không?
-3. **Quyền truy cập:** Firewall, ACL, NAC, service account, identity, API/DB authorization có cho phép lưu lượng và hành động đó không?
+1. **IKE control plane:** Do peers exchange messages properly, authenticate successfully, and establish an IKE SA?
+2. **IPsec data plane:** Does a CHILD SA/ESP exist for the intended traffic; do packet/byte counters, anti-replay, routing, and MTU work?
+3. **Access permissions:** Do firewalls, ACLs, NAC, service accounts, identity, and API/DB authorization allow that traffic and action?
 
-Ví dụ, trạng thái “IKE SA established” **không chứng minh** client có thể kết nối database. Có thể chưa có CHILD SA, CHILD SA chứa sai selectors, route chưa dẫn vào tunnel hoặc database từ chối truy cập theo quyền.
+For example, "IKE SA established" **does not prove** a client can connect to a database. A CHILD SA might be missing, contain wrong selectors, routes might not enter the tunnel, or the database might reject access by permission.
 
-## 3. IKEv2 so với IKEv1 và lựa chọn phạm vi bài học
+## 3. IKEv2 vs. IKEv1 and lesson scope
 
-Bài học tập trung vào **IKEv2**, được đặc tả trong RFC 7296 và các cập nhật liên quan. IKEv1 có cấu trúc khác (Main/Aggressive Mode, Quick Mode) và nhiều thiết bị cũ vẫn có cấu hình tên “Phase 1/Phase 2”.
+This lesson focuses on **IKEv2**, specified in RFC 7296 and related updates. IKEv1 uses a different structure (Main/Aggressive Mode, Quick Mode) and many older devices still label configs "Phase 1/Phase 2".
 
-| Góc nhìn | IKEv1 (mô hình truyền thống) | IKEv2 |
+| Perspective | IKEv1 (traditional model) | IKEv2 |
 |---|---|---|
-| Thiết lập ban đầu | Phase 1 với Main/Aggressive Mode | `IKE_SA_INIT` và `IKE_AUTH` |
-| Thương lượng IPsec SA | Quick Mode của Phase 2 | CHILD SA ban đầu trong IKE_AUTH, sau đó `CREATE_CHILD_SA` |
-| Rekey và tạo CHILD SA | Theo cơ chế IKEv1 | `CREATE_CHILD_SA` theo IKEv2 |
-| Kiểm tra sống, delete, thông báo | Cơ chế IKEv1/vendor khác nhau | `INFORMATIONAL` và cơ chế IKEv2 liên quan |
-| NAT, mobility, fragmentation | Khả năng tùy phiên bản/extension | Có chuẩn mở rộng và triển khai IKEv2 phù hợp |
-| Yêu cầu triển khai mới | Tránh phụ thuộc thiết kế cũ nếu có lựa chọn an toàn | Ưu tiên khi hai phía cùng hỗ trợ và tương thích |
+| Initial setup | Phase 1 with Main/Aggressive Mode | `IKE_SA_INIT` and `IKE_AUTH` |
+| IPsec SA negotiation | Phase 2 Quick Mode | Initial CHILD SA inside IKE_AUTH, then `CREATE_CHILD_SA` |
+| Rekey and adding CHILD SAs | Per IKEv1 mechanisms | `CREATE_CHILD_SA` per IKEv2 |
+| Liveness, delete, notifications | Various IKEv1/vendor mechanisms | `INFORMATIONAL` and related IKEv2 mechanisms |
+| NAT, mobility, fragmentation | Version/extension dependent | Suitable standardized extensions and IKEv2 implementations |
+| New deployment guidance | Avoid relying on legacy design where safe alternatives exist | Preferred when both sides support and interoperate |
 
-**Đừng ánh xạ máy móc:** “IKEv2 Phase 1 = chỉ một message” hoặc “IKEv2 Phase 2 = luôn CREATE_CHILD_SA” đều không chính xác. IKEv2 có thể tạo **CHILD SA đầu tiên ngay trong IKE_AUTH**; `CREATE_CHILD_SA` được dùng để thêm hoặc rekey SA sau đó.
+**Do not map mechanically:** "IKEv2 Phase 1 = just one message" or "IKEv2 Phase 2 = always CREATE_CHILD_SA" are both inaccurate. IKEv2 can create the **first CHILD SA right inside IKE_AUTH**; `CREATE_CHILD_SA` is used to add or rekey SAs afterward.
 
-## 4. Bốn loại exchange của IKEv2
+## 4. Four IKEv2 exchange types
 
-| Exchange | Mục đích | Điểm quan trọng |
+| Exchange | Purpose | Key points |
 |---|---|---|
-| **IKE_SA_INIT** | Thỏa thuận thuật toán IKE, trao đổi Diffie–Hellman và nonce; có thể xử lý thông báo/cookie | Chưa hoàn tất xác thực peer; dữ liệu ban đầu chưa nằm trong kênh đã xác thực |
-| **IKE_AUTH** | Xác thực danh tính peer, hoàn tất IKE SA và thường thương lượng CHILD SA ban đầu | Payload được bảo vệ bằng khóa sinh sau IKE_SA_INIT; EAP có thể làm tăng số lượt trao đổi |
-| **CREATE_CHILD_SA** | Tạo thêm CHILD SA, rekey CHILD SA hoặc rekey IKE SA theo trường hợp | Dùng SA điều khiển đã được xác thực; có thể trao đổi DH mới khi yêu cầu |
-| **INFORMATIONAL** | Thông báo trạng thái, delete SA, liveness và các trao đổi điều khiển khác | Không phải mọi INFORMATIONAL đều là “lỗi” hoặc “keepalive cố định” |
+| **IKE_SA_INIT** | Agree on IKE algorithms, exchange Diffie–Hellman values and nonces; may handle cookies/notifications | Peer authentication not yet complete; initial data not inside authenticated channel |
+| **IKE_AUTH** | Authenticate peer identity, complete IKE SA, and usually negotiate initial CHILD SA | Payloads protected by keys derived after IKE_SA_INIT; EAP may increase round trips |
+| **CREATE_CHILD_SA** | Create additional CHILD SAs, rekey CHILD SA, or rekey IKE SA as needed | Uses authenticated control SA; may include new DH exchange when required |
+| **INFORMATIONAL** | Status notifications, SA deletion, liveness, and other control exchanges | Not every INFORMATIONAL is an "error" or a "fixed keepalive" |
 
-### Trình tự chuẩn tối giản với xác thực phù hợp
+### Minimal standard sequence with proper authentication
 
 ```mermaid
 sequenceDiagram
@@ -109,157 +109,157 @@ sequenceDiagram
     participant R as Responder
     I->>R: IKE_SA_INIT request: SAi1, KEi, Ni
     R-->>I: IKE_SA_INIT response: SAr1, KEr, Nr
-    Note over I,R: Hai bên tính khóa bảo vệ IKE; chưa xác thực danh tính xong
+    Note over I,R: Both compute IKE protection keys; identity not yet authenticated
     I->>R: IKE_AUTH request: IDi, AUTH, SAi2, TSi, TSr (encrypted)
     R-->>I: IKE_AUTH response: IDr, AUTH, SAr2, TSi, TSr (encrypted)
-    Note over I,R: IKE SA được xác thực và CHILD SA đầu tiên đã được tạo nếu thương lượng thành công
-    I->>R: CREATE_CHILD_SA: tạo thêm hoặc rekey (khi cần)
+    Note over I,R: IKE SA authenticated and first CHILD SA created if negotiation succeeds
+    I->>R: CREATE_CHILD_SA: add more or rekey (when needed)
     R-->>I: CREATE_CHILD_SA response
-    I->>R: INFORMATIONAL: liveness / Delete / Notify (khi cần)
+    I->>R: INFORMATIONAL: liveness / Delete / Notify (when needed)
     R-->>I: INFORMATIONAL response
 ```
 
-**Sơ đồ là một *happy path* giản lược**, không phải mọi triển khai đều có đúng sáu bản tin. Trong thực tế có thể xảy ra `COOKIE`, `INVALID_KE_PAYLOAD`, thông báo lỗi, certificate chain, nhiều lượt IKE_AUTH do EAP, các extension hoặc thương lượng selectors khác. **Hai cặp request/response đầu** là trình tự cơ bản trong trường hợp không cần các vòng bổ sung.
+**This diagram is a simplified *happy path***; not every implementation uses exactly six messages. In practice, `COOKIE`, `INVALID_KE_PAYLOAD`, error notifications, certificate chains, multiple IKE_AUTH rounds for EAP, extensions, or alternative selector negotiations may occur. **The first two request/response pairs** represent the basic flow when no extra rounds are needed.
 
-## 5. IKE_SA_INIT: thuật toán, nonce và Diffie–Hellman
+## 5. IKE_SA_INIT: algorithms, nonces, and Diffie–Hellman
 
-Mục đích của `IKE_SA_INIT` là tạo cơ sở mật mã để bảo vệ IKE traffic về sau.
+The purpose of `IKE_SA_INIT` is to establish the cryptographic foundation protecting subsequent IKE traffic.
 
-### Các payload thường gặp
+### Common payloads
 
-| Payload | Vai trò |
+| Payload | Role |
 |---|---|
-| `SAi1` / `SAr1` | Đề xuất và chọn **IKE SA transform**: encryption, PRF, integrity khi phù hợp và DH group |
-| `KEi` / `KEr` | Giá trị trao đổi khóa Diffie–Hellman tương ứng nhóm được lựa chọn |
-| `Ni` / `Nr` | Nonce của bên khởi tạo/đáp ứng, góp phần tạo key material mới |
-| `NAT_DETECTION_SOURCE_IP` / `NAT_DETECTION_DESTINATION_IP` | Hỗ trợ phát hiện NAT theo cơ chế IKEv2 |
-| `COOKIE` hoặc notification khác | Hỗ trợ giảm một số dạng DoS/tình trạng khớp proposal hoặc DH khi được dùng |
+| `SAi1` / `SAr1` | Propose and select **IKE SA transforms**: encryption, PRF, integrity where applicable, and DH group |
+| `KEi` / `KEr` | Diffie–Hellman key exchange public values for the chosen group |
+| `Ni` / `Nr` | Initiator/responder nonces contributing to fresh key material |
+| `NAT_DETECTION_SOURCE_IP` / `NAT_DETECTION_DESTINATION_IP` | Support NAT detection per IKEv2 mechanism |
+| `COOKIE` or other notifications | Help mitigate certain DoS scenarios or handle proposal/DH mismatches when used |
 
-**Không gửi khóa bí mật Diffie–Hellman qua mạng.** Hai phía trao đổi **giá trị công khai**, dùng private secret của mình để tính cùng shared secret. Kẻ quan sát không có private value đúng sẽ không dễ suy ra shared secret nếu thuật toán, tham số và triển khai an toàn.
+**Diffie–Hellman secret keys are never sent over the network.** Both sides exchange **public values** and use their own private secrets to compute the same shared secret. An observer lacking the right private value cannot easily deduce the shared secret if algorithms, parameters, and implementations are secure.
 
-### Tạo khóa IKE ở mức khái niệm
+### Conceptual IKE key generation
 
-Sau khi thống nhất DH và nonce, hai phía tính **SKEYSEED** rồi dẫn xuất các khóa bảo vệ IKE SA qua một hàm PRF/PRF+ theo đặc tả. Những khóa chức năng gồm:
+After agreeing on DH and nonces, both sides compute **SKEYSEED** and derive IKE SA protection keys via a PRF/PRF+ function per specification. Functional keys include:
 
-- Khóa để tạo **key material cho CHILD SA**;
-- Khóa dùng kiểm tra và xác thực thông tin liên quan tới IKE;
-- Khóa mã hóa/kiểm tra integrity IKE theo hai chiều.
+- Key to derive **CHILD SA key material**;
+- Keys used to verify and authenticate IKE-related information;
+- Bidirectional IKE encryption/integrity keys.
 
-Các tên trường theo RFC như `SK_d`, `SK_ai`, `SK_ar`, `SK_ei`, `SK_er`, `SK_pi`, `SK_pr` có vai trò khác nhau. Việc dùng **AEAD** làm thay đổi cách thể hiện integrity transform so với thuật toán không-AEAD; không nên cố tự xây key derivation bằng công thức rút gọn hoặc ghép chuỗi nonce trong code ứng dụng.
+RFC field names such as `SK_d`, `SK_ai`, `SK_ar`, `SK_ei`, `SK_er`, `SK_pi`, and `SK_pr` serve distinct roles. Using **AEAD** alters how integrity transforms are represented compared to non-AEAD algorithms; never attempt to roll custom key derivation by shorthand formulas or concatenating nonces in application code.
 
-### Bảo đảm và giới hạn
+### Guarantees and limits
 
-- DH tạo cơ sở bí mật phiên; kết quả ban đầu **chưa xác thực** đối tác.
-- Một attacker trên đường có thể gửi packet rác/đổi thông số hoặc làm gián đoạn trước xác thực; IKE_AUTH ràng buộc transcript và danh tính để ngăn MITM khi cấu hình đúng.
-- Không tự xem một nhóm DH đã có sẵn trên router là đủ mạnh; chọn nhóm/thuật toán theo chính sách và hỗ trợ của cả hai phía.
-- Khóa mạnh không thay thế **xác minh danh tính**, segmentation hay bảo vệ private key/PSK.
+- DH establishes session secret material; initial results do **not yet authenticate** the partner.
+- An on-path attacker could inject garbage packets/alter parameters or disrupt pre-auth messages; IKE_AUTH binds the transcript and identity to thwart MITM when properly configured.
+- Do not assume a pre-selected DH group on a router is automatically strong enough; select groups/algorithms based on policy and mutual support.
+- Strong keys do not replace **identity verification**, segmentation, or protecting private keys/PSKs.
 
-## 6. IKE_AUTH: xác minh peer và CHILD SA ban đầu
+## 6. IKE_AUTH: verifying peers and initial CHILD SA
 
-Trong `IKE_AUTH`, các bên dùng khóa vừa dẫn xuất để **mã hóa/bảo vệ các payload theo IKEv2**, truyền thông tin danh tính và bằng chứng xác thực. Những payload có thể gồm:
+In `IKE_AUTH`, peers use the newly derived keys to **encrypt/protect payloads per IKEv2**, conveying identity information and authentication proof. Payloads can include:
 
-- `IDi` và `IDr`: thông tin định danh initiator/responder;
-- `AUTH`: bằng chứng xác thực dựa trên phương thức đã thỏa thuận;
-- `CERT`/`CERTREQ` khi dùng chứng chỉ;
-- `SAi2`/`SAr2`: proposal cho **CHILD SA** đầu tiên;
-- `TSi`/`TSr`: traffic selectors được đề nghị/chấp nhận;
-- Configuration payload như cấp địa chỉ nội bộ cho remote-access client nếu được sử dụng;
-- EAP payload và nhiều lượt request/response bổ sung với profile EAP phù hợp.
+- `IDi` and `IDr`: initiator/responder identity payloads;
+- `AUTH`: authentication proof based on the agreed method;
+- `CERT`/`CERTREQ` when using certificates;
+- `SAi2`/`SAr2`: proposal for the first **CHILD SA**;
+- `TSi`/`TSr`: proposed/accepted traffic selectors;
+- Configuration payloads such as assigning internal addresses to remote-access clients if used;
+- EAP payloads and additional request/response exchanges for applicable EAP profiles.
 
-**Các payload mang danh tính không nên được hiểu là đã xác thực ngay khi nhìn thấy chúng.** Chỉ sau khi kiểm tra `AUTH`, chứng chỉ/EAP và ràng buộc transcript thành công, bên nhận mới tin vào danh tính peer theo chính sách.
+**Identity payloads must not be treated as verified upon mere receipt.** Only after validating `AUTH`, certificates/EAP, and transcript binding does the receiver trust the peer identity per policy.
 
-### IKE identity khác IP address
+### IKE identity differs from IP address
 
-Một peer có thể kết nối từ IP công cộng thay đổi do DHCP, roaming hoặc NAT. `IDi/IDr` có thể là FQDN, địa chỉ hoặc dạng danh tính được hỗ trợ. Người quản trị phải định nghĩa **expected peer identity** và mối liên hệ với chứng chỉ/PSK/PAD.
+A peer may connect from a changing public IP due to DHCP, roaming, or NAT. `IDi/IDr` may be an FQDN, address, or supported identity form. Administrators must define **expected peer identity** and its linkage to certificates/PSK/PAD.
 
-Không nên “chấp nhận mọi certificate từ một CA” nếu policy yêu cầu một gateway/nhóm thiết bị cụ thể. Xác minh chain, thời hạn, mục đích sử dụng, tên/danh tính và trạng thái thu hồi theo cơ chế sản phẩm hỗ trợ.
+Do not "accept any certificate from a CA" when policy requires a specific gateway/device group. Validate chain, validity period, intended usage, name/identity, and revocation status per supported product mechanisms.
 
-### Tại sao IKE_AUTH quan trọng?
+### Why IKE_AUTH matters
 
-Hai phía có thể tính khóa cùng dựa vào DH, nhưng nếu không có xác thực **đối tác nào cũng có thể cố tham gia một cuộc thương lượng mới**. IKE_AUTH làm việc với danh tính, chứng chỉ, PSK hoặc EAP để tránh tin nhầm peer. Một kết quả xác thực thành công là điều kiện **để tạo tunnel đáng tin**, không phải quyền truy cập vô hạn vào mọi subnet nội bộ.
+Two sides can derive matching keys from DH, yet without authentication **any counterparty could initiate a fresh negotiation**. IKE_AUTH verifies identities, certificates, PSKs, or EAP to avoid trusting the wrong peer. Successful authentication is a prerequisite **for establishing a trusted tunnel**, not unlimited access to every internal subnet.
 
-## 7. IKE SA và CHILD SA: hai lớp bảo mật khác nhau
+## 7. IKE SA and CHILD SA: two distinct security layers
 
-Một điểm nhầm lẫn phổ biến là gọi tất cả kết quả IKE là “một SA”. Trong IKEv2 có **IKE SA** bảo vệ control plane và một hoặc nhiều **CHILD SA** để bảo vệ IP traffic.
+A common mistake is calling the entire IKE outcome "one SA." In IKEv2, there is an **IKE SA** protecting the control plane and one or more **CHILD SAs** protecting IP traffic.
 
-| Thuộc tính | **IKE SA** | **CHILD SA / IPsec SA** |
+| Attribute | **IKE SA** | **CHILD SA / IPsec SA** |
 |---|---|---|
-| Mục đích | Bảo vệ trao đổi IKEv2 sau khi khởi tạo | Bảo vệ gói ESP/AH được chọn bởi policy |
-| Định danh | Cặp IKE SPIs 64-bit dùng trên IKEv2 header | Mỗi SA IPsec một chiều thường có ESP/AH SPI 32-bit |
-| Thuật toán | IKE encryption/integrity/PRF/DH theo policy | ESP/AH transforms, keys, replay protection |
-| Đối tượng traffic | Control-plane requests/responses | TCP/UDP/ICMP và traffic IP được chọn |
-| Số lượng | Một IKE SA có thể điều phối nhiều CHILD SAs | Có thể khác selectors, peer/route hoặc mục đích |
-| Vòng đời | Rekey/delete riêng, ràng buộc các CHILD SAs do nó quản lý | Rekey/delete riêng, đôi khi xảy ra thường xuyên hơn |
-| Quan sát | IKE peer state, IKE SPI, AUTH, message IDs | Inbound/outbound ESP SPI, byte/packet counters, anti-replay |
+| Purpose | Protects IKEv2 exchanges after initialization | Protects ESP/AH packets selected by policy |
+| Identifier | Pair of 64-bit IKE SPIs in the IKEv2 header | Each unidirectional IPsec SA usually has a 32-bit ESP/AH SPI |
+| Algorithms | IKE encryption/integrity/PRF/DH per policy | ESP/AH transforms, keys, replay protection |
+| Target traffic | Control-plane requests/responses | Selected TCP/UDP/ICMP and IP traffic |
+| Cardinality | One IKE SA can coordinate multiple CHILD SAs | Can differ by selectors, peer/route, or purpose |
+| Lifecycle | Separate rekey/delete, binding managed CHILD SAs | Separate rekey/delete, often occurring more frequently |
+| Observability | IKE peer state, IKE SPIs, AUTH, message IDs | Inbound/outbound ESP SPIs, byte/packet counters, anti-replay |
 
-### Hướng đi của SA
+### SA directionality
 
-IPsec SA về mặt xử lý ESP/AH được mô hình hóa **một chiều**. Một tunnel song hướng thường cần **một SA chiều A → B và một SA chiều B → A**, với SPIs và khóa tương ứng, được IKEv2 tạo như một **cặp**.
+For ESP/AH processing, IPsec SAs are modeled as **unidirectional**. A bidirectional tunnel normally requires **one A → B SA and one B → A SA**, with respective SPIs and keys, created by IKEv2 as a **pair**.
 
 ```mermaid
 flowchart LR
     GA["Gateway A"]
     GB["Gateway B"]
     IS["IKE SA: control plane"]
-    OUT["ESP SA A→B: SPI B chọn"]
-    IN["ESP SA B→A: SPI A chọn"]
-    GA <-->|"Trao đổi IKE được bảo vệ"| IS
+    OUT["ESP SA A→B: SPI chosen by B"]
+    IN["ESP SA B→A: SPI chosen by A"]
+    GA <-->|"Protected IKE exchanges"| IS
     IS <--> GB
     GA --> OUT --> GB
     GB --> IN --> GA
 ```
 
-Mỗi bên **chọn SPI cho chiều inbound mà mình sẽ nhận** và truyền thông tin thích hợp cho peer. Vì vậy hai chiều dữ liệu thường có SPI **khác nhau**. Một số giao diện quản trị hiện “tunnel up” dù chỉ một chiều có packet; kiểm tra riêng **inbound/outbound counters**.
+Each side **chooses the SPI for its inbound receiving direction** and conveys it appropriately to the peer. Thus the two data directions usually carry **different SPIs**. Some admin UIs report "tunnel up" even when only one direction sees packets; inspect **inbound/outbound counters** separately.
 
-### SA không thay ứng dụng phân quyền
+### SAs do not replace application authorization
 
-Khi tunnel A↔B đã lên, nó có thể vận chuyển traffic giữa hai subnet nếu SPD, selectors, route và firewall cho phép. Nhưng ứng dụng vẫn cần **TLS/mTLS ở tầng ứng dụng khi phù hợp, authentication, IAM/RBAC và kiểm tra dữ liệu**. IPsec không tự bảo đảm mỗi user phía chi nhánh được phép thao tác mọi tài nguyên trung tâm.
+Once tunnel A↔B is up, it can transport traffic between two subnets if SPD, selectors, routes, and firewalls permit. Yet applications still need **application-layer TLS/mTLS where appropriate, authentication, IAM/RBAC, and input validation**. IPsec does not ensure every branch user is allowed to operate on all central resources.
 
-## 8. ESP, AH, tunnel mode và transport mode
+## 8. ESP, AH, tunnel mode, and transport mode
 
-IKEv2 có thể tạo CHILD SA cho IPsec protocol tương ứng. Trong VPN doanh nghiệp hiện đại, **ESP** thường là lựa chọn chính.
+IKEv2 can create CHILD SAs for the applicable IPsec protocol. In modern enterprise VPNs, **ESP** is normally the primary choice.
 
-| Thành phần | Khả năng | Ghi chú |
+| Component | Capability | Notes |
 |---|---|---|
-| **ESP (IP protocol 50)** | Bảo vệ payload theo encryption và integrity/AEAD phù hợp; có anti-replay khi được bật | Có thể chạy trực tiếp trên IP hoặc được bọc qua UDP 4500 khi NAT-T |
-| **AH (IP protocol 51)** | Xác thực/integrity các phần IP header/payload theo thiết kế, không cung cấp encryption payload | Kém phù hợp với NAT; ít dùng cho remote-access VPN phổ biến |
-| **Tunnel mode** | Bọc gói IP gốc trong một gói IP bảo vệ khác | Phổ biến cho site-to-site, gateway và nhiều remote-access VPN |
-| **Transport mode** | Bảo vệ payload ở mức host-to-host trong khi giữ outer IP header | Phù hợp một số trường hợp host-to-host; không thay thế mọi nhu cầu tunnel |
-| **Anti-replay** | Nhận biết/loại một số gói có sequence number lặp hoặc quá cũ | Cửa sổ và trạng thái được duy trì trên SA nhận, cần xét reorder |
+| **ESP (IP protocol 50)** | Protects payload with appropriate encryption and integrity/AEAD; supports anti-replay when enabled | Can run directly over IP or encapsulated in UDP 4500 with NAT-T |
+| **AH (IP protocol 51)** | Authenticates/protects integrity of IP header/payload portions by design; provides no payload encryption | Poor fit for NAT; rarely used in common remote-access VPNs |
+| **Tunnel mode** | Wraps original IP packet inside another protective IP packet | Common for site-to-site, gateways, and many remote-access VPNs |
+| **Transport mode** | Protects host-to-host payload while preserving outer IP header | Suits certain host-to-host scenarios; does not replace all tunnel needs |
+| **Anti-replay** | Detects/drops duplicate or overly stale sequence-numbered packets | Window and state maintained on inbound SA; reordering must be considered |
 
-**Không mặc định “IPsec = giao thức TCP 500”.** IKEv2 thường dùng **UDP 500** (và **UDP 4500** với NAT traversal), còn ESP trực tiếp là **IP protocol 50**, không phải “TCP/UDP port 50”. Khi có UDP encapsulation, các gói ESP được bọc trong UDP 4500.
+**Never assume "IPsec = TCP protocol 500".** IKEv2 typically uses **UDP 500** (and **UDP 4500** for NAT traversal), whereas native ESP is **IP protocol 50**, not "TCP/UDP port 50". With UDP encapsulation, ESP packets are wrapped inside UDP 4500.
 
-### Tính bí mật và tính toàn vẹn
+### Confidentiality and integrity
 
-Với ESP và AEAD như AES-GCM, một transform có thể cung cấp đồng thời **encryption và integrity/authenticity** của dữ liệu theo thiết kế. Với mô hình encryption + integrity riêng như AES-CBC cùng cơ chế integrity thích hợp, phải có cấu hình tương thích và an toàn.
+With ESP and AEAD such as AES-GCM, a single transform can provide both **encryption and integrity/authenticity** of data by design. With separate encryption + integrity models like AES-CBC plus an appropriate integrity mechanism, compatible and secure settings are required.
 
-**Không tự ghép thuật toán từ tài liệu thành code mật mã.** Dùng implementation IPsec/IKEv2 được duy trì và cấu hình theo chính sách chính thức của tổ chức.
+**Do not piece algorithms from documentation into custom cryptographic code.** Use maintained IPsec/IKEv2 implementations configured per official organizational policy.
 
-## 9. Các proposal và quá trình chọn thuật toán
+## 9. Proposals and algorithm selection
 
-Trước khi thương lượng, mỗi peer có danh sách thuật toán được chấp nhận. Bên đáp ứng lựa chọn tổ hợp thỏa policy và đặc tả IKEv2.
+Before negotiation, each peer holds a list of acceptable algorithms. The responder selects a combination satisfying policy and IKEv2 rules.
 
 ### IKE SA proposal
 
-Thường gồm:
+Typically includes:
 
 - Encryption algorithm;
-- Integrity algorithm khi kiểu mã hóa yêu cầu riêng;
+- Integrity algorithm when encryption mode requires a separate one;
 - PRF;
 - Diffie–Hellman group.
 
 ### CHILD SA / ESP proposal
 
-Thường gồm:
+Typically includes:
 
-- ESP encryption/AEAD và integrity transform tương ứng;
-- các thông số chính sách khác theo sản phẩm;
-- ESN (Extended Sequence Numbers) khi được thương lượng và cần;
-- DH khi tạo/rekey CHILD SA theo trường hợp có trao đổi DH.
+- Corresponding ESP encryption/AEAD and integrity transforms;
+- Other product-specific policy parameters;
+- ESN (Extended Sequence Numbers) when negotiated and needed;
+- DH when creating/rekeying CHILD SA if DH exchange applies.
 
-**Không nhầm IKE proposal với ESP proposal.** IKE SA có thể thương lượng thành công, sau đó CHILD SA thất bại vì hai phía **không có giao điểm transform ESP**.
+**Do not confuse IKE proposals with ESP proposals.** IKE SA negotiation can succeed and CHILD SA subsequently fail because the two sides **have no common ESP transform intersection**.
 
-### Policy giả lập
+### Illustrative policy
 
 ```yaml
 ikePolicy:
@@ -283,178 +283,178 @@ childSaPolicy:
   trafficSelectors: "approved-local-remote-prefixes"
 ```
 
-**Đây là policy hướng dẫn, không phải cấu hình nạp trực tiếp vào strongSwan, Cisco, Fortinet, Windows, cloud VPN hay một sản phẩm cụ thể.** Tên thuật toán, mức độ hỗ trợ, lifetime và cách mô tả “PFS” có thể khác. Nếu peer hỗ trợ AES-GCM, cần kiểm tra cách implementation xử lý integrity transform để **không cấu hình nhầm** một transform riêng không phù hợp.
+**This is a conceptual policy guide, not a configuration ready to load into strongSwan, Cisco, Fortinet, Windows, cloud VPN, or any specific product.** Algorithm names, support levels, lifetimes, and how "PFS" is expressed vary. If peers support AES-GCM, check how the implementation treats integrity transforms so you **do not accidentally configure** an incompatible separate transform.
 
-### Nguyên tắc chọn mật mã
+### Cryptographic selection principles
 
-- Ưu tiên thuật toán hiện đại, được tổ chức và tiêu chuẩn áp dụng cho phép; tránh legacy cipher/hash/DH yếu.
-- Chọn **giao điểm đủ mạnh** giữa hai phía; không hạ xuống thuật toán kém an toàn chỉ để tunnel “lên”.
-- Quản lý vòng đời nâng cấp firmware/OS và khả năng tương thích.
-- Giám sát mọi trường hợp thương lượng chọn proposal khác policy mong đợi.
-- Xem xét yêu cầu tuân thủ, phần cứng tăng tốc, hiệu năng và độ bền khóa.
-- Đảm bảo **peer authentication** chặt chẽ; proposal tốt không bảo vệ được nếu thiết bị tin nhầm peer.
+- Prefer modern algorithms approved by organizational policy and applicable standards; avoid weak legacy ciphers/hashes/DH.
+- Choose a **sufficiently strong intersection** between both sides; do not downgrade to unsafe algorithms just to get the tunnel "up".
+- Manage firmware/OS upgrade lifecycles and compatibility.
+- Monitor any negotiation selecting a proposal other than the expected policy.
+- Consider compliance requirements, hardware acceleration, performance, and key strength.
+- Ensure strict **peer authentication**; good proposals do not protect you if the device trusts the wrong peer.
 
-## 10. Sinh khóa cho CHILD SA và Perfect Forward Secrecy
+## 10. CHILD SA key generation and Perfect Forward Secrecy
 
-**Perfect Forward Secrecy (PFS)** nói về việc lộ khóa dài hạn không cho phép suy ra khóa phiên trước đó khi giao thức và nhóm DH/ephemeral secret được triển khai đúng, trong các giả định bảo mật phù hợp.
+**Perfect Forward Secrecy (PFS)** concerns ensuring that compromising long-term keys does not expose past session keys when the protocol and DH/ephemeral secrets are properly implemented under appropriate security assumptions.
 
-### Điểm tinh tế trong IKEv2
+### Subtlety in IKEv2
 
-- **IKE_SA_INIT** dùng DH tạo shared secret cho IKE SA ban đầu; kết hợp nonce và KDF.
-- **CHILD SA đầu tiên** thường được tạo trong IKE_AUTH và dùng key material dẫn xuất từ `SK_d` và nonce theo cơ chế đặc tả. Exchange IKE_AUTH ban đầu **không có cặp DH riêng cho CHILD SA**.
-- **CREATE_CHILD_SA** dùng để tạo thêm/rekey CHILD SA; có thể mang trao đổi `KE` mới để đưa shared DH mới vào key derivation theo policy.
-- **IKE SA rekey** cũng dùng CREATE_CHILD_SA với trao đổi DH mới theo cơ chế tương ứng.
+- **IKE_SA_INIT** uses DH to establish the shared secret for the initial IKE SA, combined with nonces and KDF.
+- **The first CHILD SA** is normally created inside IKE_AUTH and uses key material derived from `SK_d` and nonces per spec. The initial IKE_AUTH exchange **has no separate DH pair for the CHILD SA**.
+- **CREATE_CHILD_SA** creates additional/rekeyed CHILD SAs; it can carry a fresh `KE` exchange to mix new DH shared secret material into key derivation per policy.
+- **IKE SA rekey** also uses CREATE_CHILD_SA with a fresh DH exchange per corresponding mechanism.
 
-Do đó, dòng cấu hình vendor “enable PFS for Phase 2” thường phản ánh **DH ở lần rekey/tạo CHILD SA sau**, không nên diễn giải rằng mọi CHILD SA trong IKE_AUTH có một DH riêng. Đồng thời, **khóa CHILD SA đầu tiên vẫn dựa trên IKE SA được tạo với DH**.
+Accordingly, a vendor setting like "enable PFS for Phase 2" typically refers to **DH during subsequent CHILD SA creation/rekey**, and should not be interpreted as meaning every CHILD SA inside IKE_AUTH has its own DH. At the same time, **initial CHILD SA keys still depend on an IKE SA established with DH**.
 
-### Lợi ích của rekey
+### Benefits of rekeying
 
-Rekey giới hạn thời gian sử dụng một bộ khóa và đáp ứng các điều kiện về lifetime/khối lượng dữ liệu của implementation. Rekey phải được thực hiện **trước khi SA cũ mất hiệu lực** để tránh gián đoạn; trong giai đoạn chuyển, hai thế hệ SA có thể cùng tồn tại ngắn hạn.
+Rekeying limits how long one key set is used and satisfies implementation lifetime/data-volume bounds. Rekey must occur **before the old SA expires** to avoid interruption; during transition, two SA generations may coexist briefly.
 
-### Không nên tự suy ra PFS từ một dòng log
+### Never infer PFS from a single log line
 
-Log “CHILD_SA established” không đủ chứng minh thuật toán, nhóm DH của lần rekey hoặc ràng buộc thời hạn đã đúng. Cần xem proposal thực sự đã chọn, exchange tạo SA, key lifetime và policy tương ứng, **không cần xuất khóa bí mật**.
+A log entry "CHILD_SA established" does not prove the algorithms, rekey DH groups, or lifetime constraints are right. Inspect the actually chosen proposal, the exchange creating the SA, key lifetimes, and corresponding policy **without exporting secret keys**.
 
-## 11. Traffic selectors: xác định traffic nào được tunnel bảo vệ
+## 11. Traffic selectors: defining which traffic the tunnel protects
 
-Một **CHILD SA** có các traffic selectors (thường gọi `TSi` và `TSr`) mô tả loại gói được bảo vệ theo góc nhìn initiator/responder, có thể bao gồm:
+A **CHILD SA** carries traffic selectors (commonly `TSi` and `TSr`) describing protected packets from initiator/responder perspectives, potentially including:
 
-- Prefix/range IP nguồn và đích, IPv4/IPv6;
-- giao thức transport như TCP/UDP hoặc “any”;
-- khoảng cổng nếu policy sử dụng;
-- giới hạn dựa trên mode và nền tảng.
+- Source and destination IP prefixes/ranges, IPv4/IPv6;
+- Transport protocols like TCP/UDP or "any";
+- Port ranges if used by policy;
+- Constraints based on mode and platform.
 
-Ví dụ site-to-site:
+Site-to-site example:
 
-| Thuộc tính | Gateway A | Gateway B |
+| Attribute | Gateway A | Gateway B |
 |---|---|---|
-| Mạng nội bộ | `10.10.0.0/16` | `10.20.0.0/16` |
+| Internal network | `10.10.0.0/16` | `10.20.0.0/16` |
 | Remote protected subnet | `10.20.0.0/16` | `10.10.0.0/16` |
-| IKE peer public address | Theo uplink của A | Theo uplink của B |
-| ESP CHILD SA | Gói A↔B theo policy | Bộ policy tương ứng ở B |
+| IKE peer public address | Per A's uplink | Per B's uplink |
+| ESP CHILD SA | A↔B packets per policy | Corresponding policy at B |
 
-Đây là ví dụ địa chỉ riêng. Trong triển khai route-based VPN, selectors có thể rộng và route/interface/tunnel policy được dùng để định hướng traffic; **không vì vậy bỏ qua firewall/segmentation**.
+These are private addressing examples. In route-based VPN deployments, selectors may be broad while routes/interfaces/tunnel policies direct traffic; **do not skip firewalls/segmentation as a result**.
 
 ### Narrowing
 
-IKEv2 cho phép responder **thu hẹp (narrow)** traffic selectors được yêu cầu để chúng phù hợp quyền/policy. Nếu initiator yêu cầu bảo vệ `0.0.0.0/0` nhưng responder chỉ cho phép một prefix cụ thể, kết quả có thể là bộ selectors được thu hẹp hoặc thương lượng thất bại tùy chính sách và khả năng thiết bị.
+IKEv2 allows a responder to **narrow** requested traffic selectors to match permissions/policy. If the initiator requests `0.0.0.0/0` protection while the responder permits only a specific prefix, the result may be narrowed selectors or negotiation failure depending on policy and device capability.
 
-**Không giả định responder có thể mở rộng** quyền sang nhiều traffic hơn client đã yêu cầu; việc thỏa thuận selectors phải tuân thủ IKEv2 và policy. Nếu phía client và gateway không chấp nhận kết quả narrowing, thấy lỗi như `TS_UNACCEPTABLE` ở thiết bị có thể là tín hiệu cần kiểm tra.
+**Do not assume the responder can widen** access to more traffic than the client requested; selector agreement must follow IKEv2 and policy. If client and gateway disagree on narrowing results, errors like `TS_UNACCEPTABLE` on the device signal something to inspect.
 
-### Các lỗi security thường gặp
+### Common security mistakes
 
-- Selectors quá rộng làm VPN mở đường tới management/data zone không cần thiết.
-- Một phía đổi prefix mà phía còn lại chưa cập nhật.
-- NAT địa chỉ nội bộ tạo địa chỉ quan sát khác với cấu hình selectors/đường định tuyến.
-- Route-based VPN có đường route qua tunnel nhưng firewall phía sau vẫn deny.
-- IPv4 thành công, IPv6 đi Internet trực tiếp vì chưa có v6 policy/tunnel.
-- Nhiều cặp selectors được cấu hình khác semantics giữa hai vendor.
+- Overly broad selectors exposing unnecessary management/data zones via VPN.
+- One side changes prefixes while the other side remains un-updated.
+- NAT of internal addresses yields observed addresses differing from configured selectors/routes.
+- Route-based VPN has a route through the tunnel, yet a downstream firewall still denies.
+- IPv4 succeeds while IPv6 goes direct to the Internet due to missing v6 policies/tunnels.
+- Multiple selector pairs configured with differing semantics across two vendors.
 
-**Kết luận:** selectors nói traffic nào được **IPsec bảo vệ**, còn authorization nói ai được phép truy cập **ứng dụng và dữ liệu**.
+**Conclusion:** selectors state which traffic is **IPsec-protected**, while authorization states who may access **applications and data**.
 
-## 12. SPD, SAD và xử lý một gói dữ liệu
+## 12. SPD, SAD, and processing a data packet
 
-**Security Policy Database (SPD)** quy định traffic nào phải:
+**Security Policy Database (SPD)** specifies which traffic must be:
 
-1. **PROTECT** qua IPsec;
-2. **BYPASS** không qua IPsec theo policy;
-3. **DISCARD** vì không được phép.
+1. **PROTECT**ed via IPsec;
+2. **BYPASS**ed outside IPsec per policy;
+3. **DISCARD**ed as unauthorized.
 
-**Security Association Database (SAD)** chứa các SA đang hoạt động để thiết bị xử lý gói ESP/AH theo SPI và thông số tương ứng.
+**Security Association Database (SAD)** contains active SAs enabling the device to process ESP/AH packets by SPI and corresponding parameters.
 
 ```mermaid
 flowchart TD
-    P["Gói IP từ application/host"]
+    P["IP packet from application/host"]
     SPD{"SPD: protect / bypass / discard?"}
-    SAD["Chọn CHILD SA trong SAD"]
-    ESP["ESP: encrypt/authenticate theo SA"]
-    OUT["Gửi qua tunnel"]
-    CLEAR["Chuyển gói không qua IPsec theo policy"]
-    DROP["Loại bỏ"]
-    REC["Peer nhận ESP"]
-    VERIFY["Tra SAD bằng SPI + context; kiểm integrity và anti-replay"]
-    INNER["Gói IP gốc + firewall/authorization"]
+    SAD["Select CHILD SA in SAD"]
+    ESP["ESP: encrypt/authenticate per SA"]
+    OUT["Send via tunnel"]
+    CLEAR["Forward packet without IPsec per policy"]
+    DROP["Drop"]
+    REC["Peer receives ESP"]
+    VERIFY["Lookup SAD by SPI + context; check integrity & anti-replay"]
+    INNER["Original IP packet + firewall/authorization"]
     P --> SPD
     SPD -- "Protect" --> SAD --> ESP --> OUT --> REC --> VERIFY --> INNER
     SPD -- "Bypass" --> CLEAR
     SPD -- "Discard" --> DROP
-    VERIFY -- "Sai tag/replay/không có SA" --> DROP
+    VERIFY -- "Bad tag/replay/no SA" --> DROP
 ```
 
-Một số implementation kết hợp SPD với kernel policy/xfrm, route-based VTI hoặc accelerator. Tên thành phần hiển thị có thể khác. Nhưng **ngữ nghĩa quan trọng** vẫn là lựa chọn lưu lượng theo policy và xử lý bằng SA đã thương lượng.
+Some implementations combine SPD with kernel policy/xfrm, route-based VTI, or accelerators. Displayed component names may vary. Yet the **critical semantics** remain selecting traffic by policy and processing it with negotiated SAs.
 
-### Kiểm tra hai chiều
+### Bidirectional checks
 
-Nếu gateway A báo outbound ESP tăng nhưng gateway B không báo inbound thành công, có thể do:
+If Gateway A reports rising outbound ESP while Gateway B shows no inbound success, causes may include:
 
-- Chặn ESP/UDP 4500 trên đường;
-- IP/port thay đổi bởi NAT;
-- SPI không trùng/lỗi SA đã xóa;
-- integrity/anti-replay thất bại;
+- ESP/UDP 4500 blocked on the path;
+- IP/port altered by NAT;
+- Mismatched SPI/deleted SA error;
+- Integrity/anti-replay failure;
 - MTU/fragmentation;
-- đường trả lời đi qua gateway khác.
+- Return traffic routed through a different gateway.
 
-Nếu cả hai chiều có ESP counters tăng nhưng API vẫn lỗi, hãy kiểm tra **route nội bộ, firewall, DNS, application auth và trạng thái service**, không mở rộng tất cả selectors ngay lập tức.
+If both directions show rising ESP counters yet the API still fails, inspect **internal routes, firewalls, DNS, application auth, and service status** rather than immediately widening all selectors.
 
-## 13. CREATE_CHILD_SA: thêm tunnel con và rekey
+## 13. CREATE_CHILD_SA: adding child tunnels and rekeying
 
-Một IKE SA đã xác thực có thể dùng `CREATE_CHILD_SA` để:
+An authenticated IKE SA can use `CREATE_CHILD_SA` to:
 
-- Tạo thêm CHILD SA cho traffic/chính sách khác;
-- rekey một CHILD SA đang tồn tại;
-- rekey chính IKE SA theo cơ chế của IKEv2.
+- Create additional CHILD SAs for other traffic/policies;
+- Rekey an existing CHILD SA;
+- Rekey the IKE SA itself per IKEv2 mechanisms.
 
-### Minh họa rekey CHILD SA
+### Illustrating CHILD SA rekey
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant A as Initiator / Gateway A
     participant B as Responder / Gateway B
-    Note over A,B: IKE SA đã được xác thực; CHILD SA cũ còn hoạt động
+    Note over A,B: IKE SA authenticated; old CHILD SA still active
     A->>B: CREATE_CHILD_SA request: SA, Ni, optional KE, REKEY_SA
     B-->>A: CREATE_CHILD_SA response: SA, Nr, optional KE
-    Note over A,B: Hai phía có khóa và SPI của CHILD SA mới
-    A->>B: INFORMATIONAL / Delete SA cũ theo quy trình
+    Note over A,B: Both sides hold new CHILD SA keys and SPIs
+    A->>B: INFORMATIONAL / Delete old SA per procedure
     B-->>A: Ack / delete completion
-    Note over A,B: Data traffic chuyển sang SA mới; tránh mất gói do lệch thời điểm
+    Note over A,B: Data traffic shifts to new SA; avoid packet loss from timing skew
 ```
 
-Đây là trình tự **khái niệm**. Thực tế có thể có simultaneous rekey, retry, packet reordering và các bước xóa SA khác nhau. Protocol cung cấp cơ chế xử lý; thiết bị vẫn phải duy trì state đồng bộ.
+This is a **conceptual** sequence. Real deployments may see simultaneous rekeying, retries, packet reordering, and varying SA deletion steps. The protocol provides handling mechanisms; devices must still keep state synchronized.
 
-### Rekey khác reauthentication
+### Rekey vs. reauthentication
 
-- **Rekey:** thay khóa/SA bằng exchange thích hợp, thường vẫn dựa vào IKE SA đã xác thực hoặc tạo IKE SA kế nhiệm.
-- **Reauthentication:** thực hiện lại xác thực peer/user theo policy/implementation, có thể cần tạo một IKE SA mới qua quy trình ban đầu.
+- **Rekey:** rotates keys/SAs using the appropriate exchange, typically still relying on the authenticated IKE SA or creating a successor IKE SA.
+- **Reauthentication:** re-executes peer/user authentication per policy/implementation, potentially requiring a new IKE SA via the initial flow.
 
-Không nên đồng nhất “rekey lifetime 1 giờ” với “bắt user nhập lại MFA mỗi giờ”. Session lifetime, authentication policy và SA key lifetime là những giá trị vận hành khác nhau.
+Do not equate "1-hour rekey lifetime" with "forcing the user to re-enter MFA every hour." Session lifetime, authentication policy, and SA key lifetime are separate operational parameters.
 
-## 14. INFORMATIONAL, liveness, DPD và xóa SA
+## 14. INFORMATIONAL, liveness, DPD, and SA deletion
 
-Exchange `INFORMATIONAL` cho phép các peer trao đổi thông báo điều khiển đã bảo vệ bằng IKE SA, ví dụ:
+The `INFORMATIONAL` exchange lets peers exchange control notifications protected by the IKE SA, such as:
 
-- Xóa IKE SA hoặc CHILD SA;
-- các NOTIFY phù hợp;
-- kiểm tra peer còn phản hồi hay không;
-- trao đổi thông tin khác khi extension sử dụng.
+- Deleting an IKE SA or CHILD SA;
+- Relevant NOTIFY payloads;
+- Checking whether the peer still responds;
+- Other exchanges when extensions apply.
 
-Trong IKEv2, liveness có thể được kiểm tra bằng request/response trống được bảo vệ hoặc thông qua các trao đổi IKE khác; nhiều giao diện vẫn dùng tên **DPD (Dead Peer Detection)** theo thói quen. Cơ chế và thời điểm gửi heartbeat phụ thuộc cấu hình và implementation.
+In IKEv2, liveness can be checked via protected empty requests/responses or other IKE exchanges; many UIs still use the name **DPD (Dead Peer Detection)** out of habit. Mechanism and heartbeat timing depend on configuration and implementation.
 
-### Liveness không phải kiểm tra mọi lớp
+### Liveness does not test every layer
 
-| Tín hiệu | Có thể nói | Không thể nói |
+| Signal | What it can tell | What it cannot tell |
 |---|---|---|
-| IKE peer trả lời | Control plane tới peer còn hoạt động | Database đích đang phục vụ |
-| CHILD SA có mặt | Có SA được thương lượng | Mọi prefix và route đang đúng |
-| ESP bytes tăng | Có traffic qua ESP SA | API/user có quyền ứng dụng |
-| ICMP ping thành công | Có ít nhất một đường data packet tương ứng | Mọi TCP port/MTU hoạt động |
-| Không có log lỗi | Chưa ghi nhận trong nguồn quan sát hiện có | Mạng an toàn hoặc log đầy đủ |
+| IKE peer responds | Control plane to peer is alive | Target database is serving |
+| CHILD SA present | Negotiated SA exists | All prefixes and routes are right |
+| ESP bytes increase | Traffic crosses the ESP SA | API/user has application permission |
+| ICMP ping succeeds | At least one corresponding data path works | Every TCP port/MTU works |
+| No error logs | Nothing logged in current observation source | Network is secure or logs are complete |
 
-Tránh cấu hình **DPD quá nhạy** trên đường di động/VPN roaming khiến tunnel flap, hoặc quá chậm làm trạng thái chết tồn tại lâu. Cần chọn theo đường truyền, thiết bị và SLO đã đo.
+Avoid configuring **overly sensitive DPD** on mobile/roaming VPN links that causes tunnel flapping, or overly slow DPD leaving dead states around too long. Choose values per link, devices, and measured SLOs.
 
-## 15. Vòng đời SA: lifetime, overlap và xử lý mất kết nối
+## 15. SA lifecycle: lifetimes, overlap, and disconnect handling
 
-Một tunnel vận hành có thể trải qua các trạng thái:
+An operational tunnel can transition through these states:
 
 ```mermaid
 stateDiagram-v2
@@ -463,39 +463,39 @@ stateDiagram-v2
     Init --> Auth: IKE_AUTH
     Auth --> Established: AUTH + initial CHILD SA accepted
     Established --> Rekey: CHILD SA / IKE SA rekey
-    Rekey --> Established: SA mới hoạt động
+    Rekey --> Established: New SA active
     Established --> Recover: DPD failure / network change
-    Recover --> Init: thương lượng lại theo policy
+    Recover --> Init: Renegotiate per policy
     Established --> Closing: DELETE / policy shutdown
     Closing --> [*]
     Auth --> NoIKE: authentication failed
 ```
 
-Đây là **state machine học tập**, không phải state names thật của mọi IKE daemon. Sau thương lượng IKE_AUTH có thể chỉ IKE SA được tạo hoặc CHILD SA gặp lỗi tùy tình huống; đừng dùng trạng thái “Established” của một GUI làm bằng chứng duy nhất.
+This is a **learning state machine**, not the exact state names of every IKE daemon. After IKE_AUTH negotiation, only the IKE SA might succeed while CHILD SA fails depending on the scenario; do not rely solely on a GUI "Established" indicator.
 
-### Các quyết định vận hành
+### Operational decisions
 
-- **IKE SA lifetime** và **CHILD SA lifetime** cần theo hướng dẫn sản phẩm, chính sách và peer agreement.
-- Rekey trước khi hard lifetime kết thúc để có thời gian hoàn thành.
-- Quản lý rollover, jitter và những tình huống cả hai phía rekey cùng lúc.
-- Xử lý SA **orphan/stale** khi peer đổi IP hoặc restart.
-- Khi rekey thất bại, ghi log rõ **IKE SA hay CHILD SA**, proposal hay transport/timeout.
-- Cân nhắc khả năng giữ kết nối khi user roaming, mất Wi-Fi hoặc đổi mạng.
-- Không xuất khóa bí mật hoặc private key vào log chỉ để đối chiếu phiên.
+- **IKE SA lifetime** and **CHILD SA lifetime** should follow product guidance, policy, and peer agreement.
+- Rekey before hard lifetime expires to leave time for completion.
+- Manage rollover, jitter, and simultaneous rekey situations.
+- Clean up **orphan/stale** SAs when peers change IPs or restart.
+- When rekey fails, log clearly whether **IKE SA or CHILD SA**, proposal, or transport/timeout failed.
+- Account for connection continuity when users roam, lose Wi-Fi, or switch networks.
+- Never export secret keys or private keys to logs just to compare sessions.
 
-**Thay đổi một chiều**: Nếu một bên giảm lifetime hoặc đổi thuật toán mà bên kia chưa hỗ trợ, tunnel có thể hoạt động tạm thời rồi lỗi đúng thời điểm rekey. Vì vậy phải kiểm tra **sau ít nhất một chu kỳ rekey trong lab/canary** khi có thay đổi mật mã.
+**One-sided changes:** If one side shortens lifetime or swaps algorithms unsupported by the other, the tunnel may work temporarily and break right at rekey time. Therefore test **through at least one rekey cycle in lab/canary** whenever changing cryptography.
 
-## 16. NAT traversal: UDP 500, UDP 4500 và ESP
+## 16. NAT traversal: UDP 500, UDP 4500, and ESP
 
-NAT thường thay đổi địa chỉ IP nguồn/đích và có thể thay cổng transport. IPsec ESP nguyên thủy không có TCP/UDP port để NAT truyền thống ánh xạ phiên dễ dàng trong mọi trường hợp. **NAT traversal (NAT-T)** hỗ trợ đóng gói ESP qua UDP 4500 khi phù hợp.
+NAT normally alters source/destination IP addresses and may alter transport ports. Native IPsec ESP has no TCP/UDP ports for traditional NAT to track sessions easily in every case. **NAT traversal (NAT-T)** supports encapsulating ESP over UDP 4500 when appropriate.
 
-### Diễn tiến khái niệm
+### Conceptual progression
 
-1. IKEv2 có thể bắt đầu bằng **UDP 500**, tùy kiến trúc và thiết bị.
-2. Hai bên trao đổi thông tin hỗ trợ phát hiện NAT trong `IKE_SA_INIT`.
-3. Khi NAT được phát hiện hoặc policy yêu cầu, kết nối có thể dùng **UDP 4500**.
-4. IKEv2 và UDP-encapsulated ESP có cơ chế **phân biệt payload** trên UDP 4500; không phải tất cả gói UDP 4500 là ESP.
-5. NAT mappings, keepalive và chính sách firewall phải cho phép các phiên còn hoạt động theo thiết kế.
+1. IKEv2 may start on **UDP 500**, depending on architecture and device.
+2. Both sides exchange NAT-detection payloads during `IKE_SA_INIT`.
+3. When NAT is detected or policy requires it, the connection can move to **UDP 4500**.
+4. IKEv2 and UDP-encapsulated ESP have a **payload distinction mechanism** on UDP 4500; not all UDP 4500 packets are ESP.
+5. NAT mappings, keepalives, and firewall rules must permit sessions to stay active as designed.
 
 ```mermaid
 flowchart LR
@@ -505,262 +505,262 @@ flowchart LR
     VPN["VPN gateway"]
     TUN["Internal zone via policy"]
     CLIENT <-->|"IKEv2 + UDP-ESP"| NAT
-    NAT <-->|"UDP 4500 (khi NAT-T)"| INTERNET
+    NAT <-->|"UDP 4500 (with NAT-T)"| INTERNET
     INTERNET <-->|"UDP 4500"| VPN
     VPN -->|"Decrypted data + firewall"| TUN
 ```
 
-### Firewall policy mẫu ở mức khái niệm
+### Conceptual sample firewall policy
 
-| Đường cần xem | Protocol/port | Khi nào |
+| Path to review | Protocol/port | When |
 |---|---|---|
-| Peer ↔ VPN gateway | **UDP 500** | IKEv2 initial negotiation trong thiết kế dùng UDP 500 |
-| Peer ↔ VPN gateway | **UDP 4500** | NAT-T và những triển khai sử dụng UDP 4500 |
-| Peer ↔ VPN gateway | **IP protocol 50 (ESP)** | ESP trực tiếp khi không dùng UDP encapsulation |
-| Peer ↔ VPN gateway | **IP protocol 51 (AH)** | Chỉ trong thiết kế dùng AH |
-| Client → ứng dụng nội bộ | TCP/UDP/ICMP theo nghiệp vụ | Chỉ sau giải mã IPsec, chịu ACL/firewall riêng |
+| Peer ↔ VPN gateway | **UDP 500** | Initial IKEv2 negotiation in designs using UDP 500 |
+| Peer ↔ VPN gateway | **UDP 4500** | NAT-T and deployments using UDP 4500 |
+| Peer ↔ VPN gateway | **IP protocol 50 (ESP)** | Direct ESP when not using UDP encapsulation |
+| Peer ↔ VPN gateway | **IP protocol 51 (AH)** | Only in designs using AH |
+| Client → internal apps | Business TCP/UDP/ICMP | Only after IPsec decryption, subject to separate ACL/firewall |
 
-**Không nên mở Any/Any** chỉ vì IKE không thành công. Đảm bảo peer identity, source scope, routing, NAT rules và protocol cụ thể. “Port 500” là **UDP**, không phải TCP 500.
+**Do not open Any/Any** simply because IKE fails. Enforce peer identities, source scopes, routing, NAT rules, and specific protocols. "Port 500" is **UDP**, not TCP 500.
 
-### NAT-T không sửa mọi lỗi
+### NAT-T does not fix every error
 
-- UDP 4500 có thể bị chặn bởi firewall của nhà mạng/doanh nghiệp.
-- NAT mapping có thể hết hạn nếu không có lưu lượng/keepalive tương thích.
-- CGNAT/multiple NAT có thể ảnh hưởng khả năng kết nối.
-- MTU nhỏ hơn do IPsec/UDP overhead có thể gây vấn đề gói lớn.
-- Peer đổi IP nhưng chính sách identity/route không được cập nhật.
-- Một số đường có IPsec passthrough/NAT behavior riêng, cần kiểm tra nền tảng.
+- UDP 4500 may be blocked by carrier/enterprise firewalls.
+- NAT mappings can time out without compatible traffic/keepalives.
+- CGNAT/multiple NAT layers can impair connectivity.
+- Lower MTU from IPsec/UDP overhead can cause large-packet issues.
+- Peer changes IP while identity/route policies remain stale.
+- Some links have peculiar IPsec passthrough/NAT behavior requiring platform verification.
 
-**Một IKE SA hoạt động trên UDP 4500 không bảo đảm ESP packets được chuyển qua NAT đúng.** Cần nhìn dữ liệu ESP packet/byte và route hai chiều.
+**An active IKE SA on UDP 4500 does not guarantee ESP packets traverse NAT properly.** Inspect ESP packet/byte data and bidirectional routes.
 
-## 17. Mobility, MOBIKE và remote-access client
+## 17. Mobility, MOBIKE, and remote-access clients
 
-Người dùng di động có thể chuyển từ Wi-Fi văn phòng sang mạng di động hoặc Wi-Fi gia đình, khiến IP và NAT mapping thay đổi. Extension **MOBIKE** cho IKEv2 hỗ trợ thay đổi địa chỉ của IKE/IPsec SA theo cơ chế được đặc tả nếu cả hai phía hỗ trợ và cấu hình phù hợp.
+Mobile users may switch from office Wi-Fi to cellular or home Wi-Fi, changing IP and NAT mappings. The **MOBIKE** extension to IKEv2 supports updating IKE/IPsec SA addresses per specification if both sides support and configure it appropriately.
 
-### Những điểm cần kiểm tra
+### Items to verify
 
-- Client và gateway có thực sự hỗ trợ MOBIKE không?
-- Peer identity và authentication còn đúng sau đổi IP?
-- Các tunnel/route selectors có được cập nhật không?
-- VPN DNS settings, private routes, split tunnel policies có theo phiên mới không?
-- Endpoint có áp firewall và kill switch/always-on phù hợp khi tunnel tạm mất không?
-- Sự kiện đổi mạng có làm DPD/reauth gây mất phiên ứng dụng không?
+- Do both client and gateway actually support MOBIKE?
+- Do peer identity and authentication remain valid after an IP change?
+- Are tunnel/route selectors updated?
+- Do VPN DNS settings, private routes, and split tunnel policies follow the new session?
+- Does the endpoint enforce proper firewall and kill switch/always-on controls during brief drops?
+- Does network switching cause DPD/reauth to drop application sessions?
 
-**MOBIKE không tự cấp quyền** để client đổi thành một principal khác hoặc truy cập thêm subnet. Nó là tính năng hỗ trợ duy trì đường kết nối khi địa chỉ mạng thay đổi; authorization vẫn dựa vào xác thực và chính sách.
+**MOBIKE does not grant permission** for a client to switch to another principal or access more subnets. It maintains link continuity when network addresses change; authorization still depends on authentication and policy.
 
-### Tình huống remote client bị mất tunnel ngắn
+### Short tunnel drop on remote client
 
-Một nhân viên đang làm việc qua Wi-Fi mất sóng rồi chuyển LTE. Nếu client/gateway hỗ trợ mobility và route policy đúng, có thể duy trì đường bảo vệ hoặc thương lượng lại nhanh. Nếu không hỗ trợ, client cần tạo phiên IKE mới. Cả hai trường hợp đều phải đo **thời gian mất kết nối và data-path recovery**, không chỉ số lần ghi log “SA up”.
+An employee working over Wi-Fi loses signal and switches to LTE. If client/gateway support mobility and proper route policies, the protected path may persist or renegotiate quickly. If unsupported, the client must create a new IKE session. In both cases, measure **outage duration and data-path recovery**, not just "SA up" log entries.
 
-## 18. Xác thực: PSK, certificate và EAP
+## 18. Authentication: PSK, certificates, and EAP
 
 ### 18.1 Pre-shared key (PSK)
 
-PSK là bí mật được các bên chia sẻ từ trước. Có thể hữu ích trong một số môi trường nhỏ/thiết bị legacy được quản trị, nhưng:
+A PSK is a secret shared beforehand between parties. It can work in small/legacy managed environments, but:
 
-- PSK yếu, dùng chung rộng hoặc nằm trong file cấu hình dễ bị lộ.
-- Không dễ thu hồi riêng từng thiết bị nếu nhiều peer dùng cùng PSK.
-- Có thể nhầm peer nếu policy match dựa trên IP rộng và PSK tái sử dụng.
-- Thay PSK cần quy trình rollover có phối hợp.
+- Weak, widely shared, or config-stored PSKs are easily exposed.
+- Hard to revoke per individual device if many peers share one PSK.
+- Peers can be confused if policies match broadly on IP and reuse PSKs.
+- Changing PSKs requires coordinated rollover.
 
-**Chọn PSK mạnh, ngẫu nhiên, phân biệt theo peer khi phù hợp**, lưu trong secret management, hạn chế quyền và không đưa vào log/ticket. Không coi “PSK đúng” là đủ nếu policy vẫn cho phép selectors quá rộng.
+**Choose strong, random, per-peer PSKs where appropriate**, store them in secret management, restrict access, and never place them in logs/tickets. Do not treat "valid PSK" as sufficient if policy still permits overly broad selectors.
 
-### 18.2 Chứng chỉ số
+### 18.2 Digital certificates
 
-Certificate-based authentication giúp quản lý danh tính gateway/client theo PKI. Các bước cần đúng:
+Certificate-based authentication manages gateway/client identities via PKI. Required checks:
 
-- Trust chain/CA và intermediate chain;
-- tên/identity mong đợi của peer so với chứng chỉ và cấu hình IKE ID;
-- thời hạn, key usage/EKU và chính sách xác minh nếu áp dụng;
-- trạng thái thu hồi theo quy trình;
-- bảo vệ private key trong HSM/TPM hoặc key store thích hợp;
-- cập nhật trước hết hạn, thử rollover ở cả hai phía.
+- Trust chain/CA and intermediate chain;
+- Expected peer name/identity vs. certificate and IKE ID config;
+- Validity window, key usage/EKU, and verification policy where applicable;
+- Revocation status per workflow;
+- Protecting private keys in HSM/TPM or suitable keystore;
+- Renewing before expiry and testing rollover on both sides.
 
-**Một certificate ký bởi CA đáng tin chưa đủ** nếu xác minh sai danh tính cụ thể. Ví dụ gateway muốn kết nối tới đối tác A thì không nên mặc nhiên chấp nhận certificate của đối tác B chỉ vì hai bên cùng được CA tổ chức cấp.
+**A certificate signed by a trusted CA is not enough** if the wrong specific identity is accepted. For instance, a gateway connecting to Partner A should not implicitly accept Partner B's certificate just because the same corporate CA issued both.
 
-### 18.3 EAP trong remote access
+### 18.3 EAP in remote access
 
-IKEv2 có thể sử dụng **Extensible Authentication Protocol (EAP)** để xác thực người dùng/client theo profile. EAP có thể kéo dài `IKE_AUTH` qua nhiều request/response. Việc xác thực server và cách bảo vệ credentials phụ thuộc **EAP method, certificate validation và chính sách client**.
+IKEv2 can use **Extensible Authentication Protocol (EAP)** to authenticate users/clients per profile. EAP can extend `IKE_AUTH` across multiple request/response exchanges. Server authentication and credential protection depend on **the specific EAP method, certificate validation, and client policy**.
 
-Không suy rằng “EAP = luôn có TLS bảo vệ server và MFA”. Chẳng hạn, **EAP-TLS** là một phương thức EAP dựa trên TLS và chứng chỉ, nhưng khả năng hỗ trợ trong IKEv2, lựa chọn profile cũng như cách xác minh server/client phải được kiểm tra theo sản phẩm. Một số phương thức khác cần cấu hình trust riêng; MFA là yếu tố ngoài hoặc tích hợp với IdP/RADIUS. Để có bảo mật tốt:
+Do not assume "EAP = always has TLS server protection and MFA." For example, **EAP-TLS** is an EAP method based on TLS and certificates, yet IKEv2 support, profile selection, and server/client validation must be checked per product. Other methods need separate trust configs; MFA is an external or IdP/RADIUS-integrated factor. For strong security:
 
-- Chọn EAP method phù hợp, xác thực server nghiêm ngặt;
-- kết hợp MFA khi rủi ro yêu cầu và sản phẩm hỗ trợ;
-- gắn quyền VPN với user/device posture và nhóm tài nguyên;
-- đặt thời hạn phiên, token lifetime, cơ chế thu hồi/khóa tài khoản;
-- giữ audit về authentication **không chứa password/OTP/private keys**.
+- Choose an appropriate EAP method with strict server verification;
+- Combine MFA when risk requires and the product supports it;
+- Bind VPN rights to user/device posture and resource groups;
+- Enforce session timeouts, token lifetimes, and account revocation/lockout;
+- Retain authentication audits **without passwords/OTPs/private keys**.
 
-### Bảng lựa chọn minh họa
+### Illustrative selection table
 
-| Phương thức | Tình huống | Rủi ro chính |
+| Method | Scenario | Primary risk |
 |---|---|---|
-| PSK riêng từng gateway | Site-to-site nhỏ, thiết bị ít | Phân phối/rotation và lộ secret |
-| Certificate cho gateway | Site-to-site cần danh tính rõ | Quản trị PKI, revocation và naming |
-| Certificate client + policy thiết bị | Remote access managed endpoint | Phát hành/thu hồi thiết bị, ràng buộc user |
-| EAP + xác thực server đúng + MFA theo triển khai | Remote access người dùng | EAP method, credential flow, identity mapping |
-| Mixed auth theo vendor | Một số cloud/network service | Phải xác minh tương thích và security guarantee |
+| Per-gateway unique PSK | Small site-to-site, few devices | Secret distribution/rotation and exposure |
+| Gateway certificate | Site-to-site needing clear identity | PKI administration, revocation, and naming |
+| Client certificate + device policy | Managed-endpoint remote access | Device issuance/revocation, user binding |
+| EAP + proper server auth + MFA per deployment | User remote access | EAP method, credential flow, identity mapping |
+| Vendor mixed auth | Certain cloud/network services | Must verify compatibility and security guarantees |
 
-## 19. Site-to-site VPN: policy và phân đoạn hai đầu
+## 19. Site-to-site VPN: policy and segmentation at both ends
 
-Một kết nối site-to-site đáng tin thường cần:
+A trustworthy site-to-site connection normally requires:
 
-1. Định nghĩa **địa chỉ gateway peer** và expected IKE identity.
-2. Định nghĩa thuật toán IKE/ESP phù hợp và phương thức xác thực.
-3. Xác định **subnet được phép** trao đổi theo yêu cầu nghiệp vụ.
-4. Chọn policy-based hoặc route-based phù hợp topology.
-5. Định nghĩa route, NAT exemption/translation nếu cần, firewall và IDS/IPS.
-6. Kiểm tra cả **hướng đi và hướng về**.
-7. Giám sát SA lifetime, rekey, ESP packet counters, NAT-T và health.
+1. Defining **gateway peer addresses** and expected IKE identities.
+2. Defining suitable IKE/ESP algorithms and authentication methods.
+3. Specifying **permitted subnets** to exchange per business need.
+4. Selecting policy-based or route-based to fit topology.
+5. Defining routes, NAT exemption/translation if needed, firewalls, and IDS/IPS.
+6. Verifying both **forward and return directions**.
+7. Monitoring SA lifetimes, rekey, ESP packet counters, NAT-T, and health.
 
-### Ma trận traffic mẫu
+### Sample traffic matrix
 
-| Nguồn | Đích | Cơ chế | Quyết định |
+| Source | Destination | Mechanism | Decision |
 |---|---|---|---|
-| `10.10.40.0/24` app A | `10.20.50.0/24` DB B | ESP qua VPN, firewall TCP 5432, DB auth | Allow có điều kiện |
-| `10.10.10.0/24` user A | `10.20.80.0/24` management B | Không có nhu cầu nghiệp vụ | Deny |
-| Monitoring A | Collector B | ESP + policy port/identity cụ thể | Allow hẹp |
-| Guest Wi-Fi A | Bất kỳ management/data B | Không thuộc trust relationship | Deny |
-| Các subnet khác | Data center B | Không có rule | Default deny trong vùng policy |
+| `10.10.40.0/24` app A | `10.20.50.0/24` DB B | ESP over VPN, firewall TCP 5432, DB auth | Conditional Allow |
+| `10.10.10.0/24` user A | `10.20.80.0/24` management B | No business need | Deny |
+| Monitoring A | Collector B | ESP + specific policy port/identity | Narrow Allow |
+| Guest Wi-Fi A | Any management/data B | Outside trust relationship | Deny |
+| Other subnets | Data center B | No rule | Default deny within policy zone |
 
-**Một route tới `10.20.0.0/16` không có nghĩa tất cả VLAN trong dải đó phải được cho phép.** Với route-based VPN, route tới VTI chỉ là quyết định forwarding; firewall/segmentation tiếp tục cần deny các luồng ngoài ma trận.
+**A route to `10.20.0.0/16` does not mean every VLAN inside that range should be allowed.** With route-based VPN, routing to a VTI is merely a forwarding decision; firewalls/segmentation must still deny flows outside the matrix.
 
-### Policy-based và route-based
+### Policy-based vs. route-based
 
-| Tiêu chí | Policy-based IPsec | Route-based IPsec / VTI |
+| Criterion | Policy-based IPsec | Route-based IPsec / VTI |
 |---|---|---|
-| Cách hướng traffic | Theo selectors/SPD và rule tương ứng | Route chuyển traffic vào tunnel interface, cùng security policy |
-| Quản lý nhiều subnet | Có thể cần nhiều selector/rule | Có thể linh hoạt hơn với routing động |
-| Quan sát | Nhìn cặp selectors/SA và policy | Nhìn interface, route, SA và firewall |
-| Lỗi thường gặp | Selector không khớp, NAT/crypto policy | Route sai, interface ACL, selector rộng hoặc ngầm định |
-| Bảo mật | Phải giới hạn theo đúng subnet/port/identity | Route **không thay thế** quyền truy cập và selectors |
+| Traffic steering | Via selectors/SPD and corresponding rules | Routing directs traffic into tunnel interface alongside security policy |
+| Managing many subnets | May require many selectors/rules | Can be more flexible with dynamic routing |
+| Observability | Inspect selector pairs/SAs and policies | Inspect interface, routes, SAs, and firewalls |
+| Common errors | Selector mismatch, NAT/crypto policy | Wrong route, interface ACL, broad or implicit selectors |
+| Security | Must restrict to exact subnets/ports/identities | Routing **does not replace** access rights and selectors |
 
-Không có lựa chọn nào mặc định “an toàn hơn trong mọi trường hợp”. Kết quả phụ thuộc quyền quản trị, routing, firewall, policy và cách implementation.
+Neither option is inherently "safer in all cases." Results depend on administrative control, routing, firewalls, policies, and implementation.
 
-## 20. Remote-access VPN: full tunnel, split tunnel và DNS
+## 20. Remote-access VPN: full tunnel, split tunnel, and DNS
 
-Một user VPN sau xác thực có thể được cấp một **virtual IP** hoặc mạng route nội bộ. IKEv2 configuration payload có thể truyền thông tin cấu hình như địa chỉ nội bộ/DNS theo khả năng client/gateway.
+After authentication, a VPN user may receive a **virtual IP** or internal routing setup. IKEv2 configuration payloads can deliver settings such as internal addresses/DNS depending on client/gateway capabilities.
 
 ### Full tunnel
 
-- Đường mạng ra ngoài theo policy được hướng vào VPN gateway.
-- Doanh nghiệp có thể áp egress security, proxy/DNS policy tập trung.
-- Tăng tải bandwidth/latency cho gateway; cần capacity và đường HA.
-- Không bảo đảm tất cả traffic được bảo vệ nếu thiết bị/client có ngoại lệ IPv6, application bypass hoặc tunnel drop.
+- Outbound network paths are routed to the VPN gateway per policy.
+- Enterprises can apply centralized egress security, proxy/DNS policies.
+- Increases gateway bandwidth/latency load; requires capacity and HA paths.
+- Does not guarantee all traffic is protected if the device/client has IPv6 exceptions, app bypasses, or tunnel drops.
 
 ### Split tunnel
 
-- Chỉ route cho tài nguyên nội bộ đi qua VPN; các mạng khác dùng đường trực tiếp.
-- Giảm tải và cải thiện hiệu năng cho user.
-- Đặt ra nhu cầu **endpoint firewall, secure DNS, device posture và policy ứng dụng** rõ ràng hơn.
-- Phải kiểm tra địa chỉ nội bộ overlap với mạng nhà, route priority, IPv4/IPv6 và DNS split-horizon.
+- Only routes for internal resources traverse the VPN; other networks use direct paths.
+- Reduces load and improves user performance.
+- Increases the need for explicit **endpoint firewall, secure DNS, device posture, and app policies**.
+- Must check internal address overlap with home networks, route priority, IPv4/IPv6, and split-horizon DNS.
 
-### DNS khi dùng IKEv2 VPN
+### DNS when using IKEv2 VPN
 
-Nếu client nhận DNS resolver nội bộ qua VPN nhưng OS/browser tiếp tục dùng resolver công cộng ngoài policy, một số tên miền nội bộ có thể không phân giải hoặc làm lộ metadata truy vấn. Các chức năng như DoH, DoT, DoQ, split DNS và hệ điều hành có thể thay đổi đường đi.
+If a client receives an internal DNS resolver over VPN yet the OS/browser continues querying a public resolver outside policy, internal domains may fail to resolve or leak query metadata. Features such as DoH, DoT, DoQ, split DNS, and OS behavior can alter paths.
 
-**Đừng suy rằng CHILD SA đã lên = mọi DNS query vào tunnel.** Kiểm tra route, resolver thực và profile trên endpoint.
+**Do not assume CHILD SA up = all DNS queries enter the tunnel.** Inspect routes, active resolvers, and endpoint profiles.
 
-### Phân đoạn sau kết nối
+### Post-connection segmentation
 
-VPN là **đường vận chuyển** đã xác thực, không phải mạng “tin cậy mặc định”. Nên dùng authorization theo user/device/role, per-app access, NAC/ZTNA khi phù hợp, chặn truy cập management không có nghiệp vụ và theo dõi hoạt động sau đăng nhập.
+A VPN is an authenticated **transport path**, not a "trusted-by-default" network. Apply user/device/role authorization, per-app access, NAC/ZTNA where suitable, block unwarranted management access, and monitor post-login activity.
 
-## 21. Rekey, NAT-T và policy trong cloud/hybrid
+## 21. Rekey, NAT-T, and policy in cloud/hybrid
 
-Hạ tầng cloud thường tích hợp VPN gateway managed service, BGP route exchange, tunnel redundancy và telemetry; nhưng khả năng IKE/IPsec khác nhau theo nhà cung cấp.
+Cloud environments often include managed VPN gateway services, BGP route exchange, tunnel redundancy, and telemetry; however, IKE/IPsec capabilities differ by provider.
 
-### Các điểm tương thích cần kiểm tra
+### Compatibility points to check
 
-| Thành phần | Câu hỏi thiết kế |
+| Component | Design question |
 |---|---|
-| **IKE version** | Hai bên cùng hỗ trợ IKEv2 và extension cần thiết? |
-| **Proposal IKE/ESP** | Thuật toán, DH group, PRF, AEAD, PFS ở lần rekey có giao điểm đủ mạnh? |
-| **Peer identity** | IP/ID/certificate/PSK được ánh xạ đúng, có hỗ trợ IP động? |
-| **Traffic selectors** | Route-based/cloud tunnel dùng selectors nào; có hỗ trợ narrowing? |
-| **BGP** | Route advertisement có được cài vào route table và filter đúng VRF/VPC/VNet? |
-| **NAT-T** | UDP 500/4500, NAT mapping và path firewall có cho phép? |
-| **ESP MTU** | Path MTU, fragmentation, MSS và các tunnel overhead có được tính? |
-| **Failover** | Hai tunnel hoạt động thế nào, có giữ session state và route symmetry? |
-| **Logging** | Managed service cung cấp IKE/Child SA logs, DPD/rekey events ở mức nào? |
-| **IAM/security group** | Một tunnel up không tự cấp quyền từ workload tới data/management |
+| **IKE version** | Do both sides support IKEv2 and needed extensions? |
+| **IKE/ESP proposals** | Do algorithms, DH groups, PRF, AEAD, and rekey PFS share a strong intersection? |
+| **Peer identity** | Are IP/ID/certificate/PSK mapped properly; are dynamic IPs supported? |
+| **Traffic selectors** | Which selectors do route-based/cloud tunnels use; is narrowing supported? |
+| **BGP** | Are route advertisements installed in route tables and filtered properly per VRF/VPC/VNet? |
+| **NAT-T** | Do UDP 500/4500, NAT mappings, and path firewalls permit them? |
+| **ESP MTU** | Are Path MTU, fragmentation, MSS, and tunnel overheads accounted for? |
+| **Failover** | How do dual tunnels operate; are session state and route symmetry maintained? |
+| **Logging** | To what detail does the managed service provide IKE/Child SA logs, DPD/rekey events? |
+| **IAM/security group** | A working tunnel does not automatically grant workload access to data/management |
 
-### Cloud VPN + BGP không đồng nghĩa “cho tất cả”
+### Cloud VPN + BGP does not mean "permit all"
 
-Một cloud VPN có thể thương lượng IKE/ESP tốt, học route chính xác nhưng access đến VM/DB vẫn bị security group, NACL, host firewall hoặc IAM chặn. Ngược lại, một route leak sai sau peering có thể tạo đường bypass firewall dự kiến; cần quản lý **routing security và segmentation cùng nhau**.
+A cloud VPN may negotiate IKE/ESP cleanly and learn routes accurately while VM/DB access remains blocked by security groups, NACLs, host firewalls, or IAM. Conversely, an improper route leak after peering can bypass intended firewalls; manage **routing security and segmentation together**.
 
-### HA và rekey
+### HA and rekey
 
-Khi dùng gateway HA hoặc nhiều đường VPN, kiểm tra:
+When using gateway HA or multiple VPN links, check:
 
-- Đường data plane đang chọn tunnel nào?
-- SA state có đồng bộ giữa HA nodes không, hay phải thương lượng lại sau failover?
-- Route preference/BGP convergence có làm traffic bất đối xứng?
-- Rekey đồng thời trên các đường có ảnh hưởng session ứng dụng không?
-- Nếu NAT IP/peer IP thay, identity/cert vẫn match không?
+- Which tunnel is the data plane currently selecting?
+- Is SA state synchronized across HA nodes, or must it renegotiate upon failover?
+- Do route preferences/BGP convergence create asymmetric traffic?
+- Do simultaneous rekeys across links affect application sessions?
+- If NAT IP/peer IP changes, do identity/certificates still match?
 
-## 22. MTU, MSS và fragmentation của IKE/IPsec
+## 22. MTU, MSS, and IKE/IPsec fragmentation
 
-ESP tunnel thêm IP header, ESP header/trailer, authentication tag và có thể UDP encapsulation. Do đó **kích thước gói thực trên đường truyền tăng** so với gói IP gốc.
+An ESP tunnel adds an IP header, ESP header/trailer, authentication tag, and potentially UDP encapsulation. Thus **actual packet size on the wire increases** over the original IP packet.
 
-### Hai vấn đề khác nhau
+### Two distinct issues
 
-1. **IKE message fragmentation:** Bản tin IKE_AUTH có chain chứng chỉ lớn có thể vượt giới hạn path MTU. IKEv2 fragmentation (RFC 7383) cho phép phân mảnh ở tầng IKE khi được hỗ trợ, tránh phụ thuộc vào IP fragmentation không ổn định.
-2. **Data packet MTU/MSS:** Gói TCP/UDP ứng dụng có thể vượt MTU còn lại sau ESP/NAT-T overhead. Cần PMTUD, MSS clamping hoặc điều chỉnh MTU ở vị trí thích hợp.
+1. **IKE message fragmentation:** `IKE_AUTH` messages carrying large certificate chains may exceed path MTU. IKEv2 fragmentation (RFC 7383) enables fragmentation at the IKE layer when supported, avoiding unreliable IP fragmentation.
+2. **Data packet MTU/MSS:** Application TCP/UDP packets may exceed remaining MTU after ESP/NAT-T overhead. Requires PMTUD, MSS clamping, or MTU tuning at appropriate points.
 
-### Triệu chứng thường thấy
+### Commonly observed symptoms
 
-| Triệu chứng | Phân tích khả dĩ |
+| Symptom | Possible analysis |
 |---|---|
-| IKE_SA_INIT qua, IKE_AUTH bị timeout khi gửi certificate | IKE_AUTH lớn, IP fragmentation bị chặn, thiếu IKE fragmentation hoặc lỗi cert |
-| Small ping thành công, HTTPS tải lớn bị treo | Path MTU/PMTUD, TCP MSS, ESP overhead hoặc application problem |
-| Tunnel lên nhưng chỉ một số website lỗi | MTU, DNS/split route, protocol/port policy, proxy hoặc IPv6 |
-| ESP counters inbound tăng nhưng packets bị drop | Anti-replay/integrity, PMTU, kernel policy hoặc firewall |
-| Mọi kết nối lỗi ngay sau rekey | SA/SPIs không đồng bộ, proposal/rekey state hoặc đường NAT thay |
+| IKE_SA_INIT passes, IKE_AUTH times out sending cert | Large IKE_AUTH, IP fragmentation blocked, missing IKE fragmentation, or cert error |
+| Small ping works, large HTTPS transfers hang | Path MTU/PMTUD, TCP MSS, ESP overhead, or application problem |
+| Tunnel up yet only certain websites fail | MTU, DNS/split route, protocol/port policy, proxy, or IPv6 |
+| Inbound ESP counters rise yet packets drop | Anti-replay/integrity, PMTU, kernel policy, or firewall |
+| All connections fail immediately after rekey | Desynchronized SA/SPIs, proposal/rekey state, or NAT path change |
 
-**Không chỉ tăng MTU một cách mù quáng.** Xác định underlay MTU, encapsulation, đường NAT, ICMP cần thiết cho PMTUD và ứng dụng chịu ảnh hưởng. Fragmentation ở IKE control plane không tự giải quyết data plane ESP MTU.
+**Do not blindly raise MTU.** Identify underlay MTU, encapsulation, NAT paths, ICMP required for PMTUD, and affected applications. IKE control-plane fragmentation does not solve data-plane ESP MTU.
 
-## 23. Security posture và threat modeling cho IKE/IPsec
+## 23. Security posture and threat modeling for IKE/IPsec
 
-### Những mối đe dọa cần đặt câu hỏi
+### Threats to question
 
-| Nhóm | Tình huống | Kiểm soát |
+| Category | Scenario | Controls |
 |---|---|---|
-| **Spoofing** | Client/gateway giả danh peer hoặc xác thực sai chứng chỉ | IKE AUTH, expected ID, PKI/PSK policy, MFA khi phù hợp |
-| **Tampering** | Proposal, route, selectors, firewall hoặc profile bị sửa trái phép | IAM/RBAC, signed change, config diff, policy review |
-| **Repudiation** | Không biết ai tạo/tắt VPN hoặc đổi key | Audit user/admin, change ticket và log điều khiển |
-| **Information Disclosure** | PSK/private key lộ, split DNS leak, route mở quá rộng | Secret management, segmentation, endpoint protection |
-| **Denial of Service** | Flood handshake, CPU exhaustion, rekey storms, link loss | IKE cookie/DoS controls, rate policies, HA, monitoring |
-| **Elevation of Privilege** | VPN user được route/quyền quản trị không đúng role | PAD/authorization, NAC/ZTNA, firewall, IAM, PAM |
+| **Spoofing** | Client/gateway impersonates peer or validates wrong cert | IKE AUTH, expected ID, PKI/PSK policy, MFA where applicable |
+| **Tampering** | Proposals, routes, selectors, firewalls, or profiles altered unauthorized | IAM/RBAC, signed changes, config diffs, policy review |
+| **Repudiation** | Unknown who created/disabled VPN or rotated keys | User/admin audits, change tickets, and control logs |
+| **Information Disclosure** | Exposed PSK/private key, split DNS leak, overly broad routes | Secret management, segmentation, endpoint protection |
+| **Denial of Service** | Handshake floods, CPU exhaustion, rekey storms, link loss | IKE cookies/DoS controls, rate policies, HA, monitoring |
+| **Elevation of Privilege** | VPN user receives routes/admin rights exceeding role | PAD/authorization, NAC/ZTNA, firewalls, IAM, PAM |
 
-### Các lưu ý quan trọng
+### Important notes
 
-- **Cookie chống DoS** trong IKEv2 giúp responder hạn chế dùng tài nguyên trước khi xác minh initiator có thể nhận packet tại địa chỉ khai báo, nhưng **không thay thế** scrubbing/rate limiting hoặc phòng chống DDoS mọi tầng.
-- **Anti-replay ESP** giúp giảm replay trong cửa sổ xử lý SA; nó không giải quyết kẻ tấn công có credential hợp lệ hay lạm dụng ứng dụng.
-- **PFS/ephemeral DH** giảm một số hậu quả của lộ khóa dài hạn nhưng không bảo đảm trước endpoint bị chiếm đang có plaintext.
-- **Chứng chỉ CA tin cậy** chưa đủ nếu không ràng buộc danh tính mong đợi của peer.
-- **TLS trên ứng dụng** vẫn hữu ích cho kiểm soát identity và bảo vệ end-to-end độc lập với gateway VPN.
-- **VPN account bị chiếm** có thể được xác thực IKE/EAP như user hợp lệ; cần MFA, device compliance, detection và least privilege.
-- **NAT/firewall thay đường** có thể làm sensor IDS/IPS không còn nhìn thấy traffic sau khi giải mã; thiết kế điểm quan sát ở gateway/zone phù hợp.
+- **DoS cookies** in IKEv2 help responders limit resource usage until the initiator proves it can receive packets at its claimed address, yet **do not replace** scrubbing/rate limiting or multi-layer DDoS defenses.
+- **ESP anti-replay** mitigates replays within the SA processing window; it does not stop attackers holding valid credentials or abusing applications.
+- **PFS/ephemeral DH** reduces certain impacts of long-term key compromise, yet does not protect against a compromised endpoint holding plaintext.
+- **Trusted CA certificates** are insufficient without binding to the expected peer identity.
+- **Application TLS** remains valuable for end-to-end identity control and protection independent of the VPN gateway.
+- **Compromised VPN accounts** can pass IKE/EAP like valid users; apply MFA, device compliance, detection, and least privilege.
+- **NAT/firewall path shifts** may leave IDS/IPS sensors blind to decrypted traffic; position observation points at appropriate gateways/zones.
 
-### Threat statement mẫu
+### Sample threat statement
 
-> Một gateway remote-access IKEv2 xác thực người dùng nhưng cấp selectors và route bao phủ toàn bộ management/data network, không có authorization theo role sau kết nối. Nếu một tài khoản hợp lệ bị chiếm, kẻ tấn công có thể tiếp cận nhiều dịch vụ ngoài nhu cầu. Giảm thiểu bằng expected server identity, MFA/device policy, split access theo role, firewall/segmentation, giám sát và kiểm thử negative flows.
+> A remote-access IKEv2 gateway authenticates users but issues selectors and routes covering all management/data networks without post-connect role-based authorization. If a valid account is compromised, an attacker can reach many unnecessary services. Mitigate via expected server identity, MFA/device policy, role-scoped split access, firewalls/segmentation, monitoring, and negative-flow testing.
 
-## 24. Log và giám sát IKE/CHILD SA
+## 24. Logging and monitoring IKE/CHILD SA
 
-### Những nguồn thông tin nên kết hợp
+### Data sources to combine
 
-| Nguồn | Dữ liệu có ích | Giới hạn |
+| Source | Useful data | Limitations |
 |---|---|---|
-| **IKE daemon/gateway** | Exchange type, message ID, peer ID, negotiation outcome, notify code | Không mặc định có toàn bộ packet data |
-| **IPsec SAD/ESP counters** | SPI, byte/packet in/out, anti-replay/integrity drops | Không chứng minh authorization ứng dụng |
-| **Firewall/network flow** | UDP 500/4500, ESP 50, allow/deny, NAT mapping | ESP mã hóa không cho thấy HTTP payload |
-| **RADIUS/IdP/PKI** | Authentication, certificate status, user/group, MFA outcome | Cần tránh log secret/PII không cần |
-| **Routing/BGP** | Prefix qua tunnel, route change, failover | Route tồn tại không chứng minh data plane thành công |
-| **DNS/Proxy** | Truy vấn DNS nội bộ, truy cập ứng dụng qua VPN | Có thể thiếu do split tunnel/cache/DoH |
-| **Endpoint/EDR/MDM** | Device posture, client VPN state, profile, process | Không có trên tất cả thiết bị |
-| **IDS/IPS/SIEM** | Alert sau decrypt/ở security zone, tương quan timeline | Vị trí sensor quyết định điều gì nhìn thấy |
+| **IKE daemon/gateway** | Exchange type, message ID, peer ID, negotiation outcome, notify codes | Does not contain full packet data by default |
+| **IPsec SAD/ESP counters** | SPI, bytes/packets in/out, anti-replay/integrity drops | Does not prove application authorization |
+| **Firewall/network flows** | UDP 500/4500, ESP 50, allow/deny, NAT mappings | Encrypted ESP hides HTTP payloads |
+| **RADIUS/IdP/PKI** | Authentication, cert status, user/group, MFA outcome | Avoid logging unnecessary secrets/PII |
+| **Routing/BGP** | Prefixes over tunnel, route changes, failover | Route existence does not prove data-plane success |
+| **DNS/Proxy** | Internal DNS queries, app access via VPN | Gaps possible due to split tunnel/cache/DoH |
+| **Endpoint/EDR/MDM** | Device posture, VPN client state, profiles, processes | Not present on every device |
+| **IDS/IPS/SIEM** | Alerts post-decryption/in security zones, timeline correlation | Sensor placement determines visibility |
 
-### Schema event giả định
+### Hypothetical event schema
 
 ```json
 {
@@ -785,63 +785,63 @@ ESP tunnel thêm IP header, ESP header/trailer, authentication tag và có thể
 }
 ```
 
-Đây là **dữ liệu mô phỏng**, không phải schema của sản phẩm. Địa chỉ `198.51.100.0/24` và `203.0.113.0/24` dành cho tài liệu. Những trường như `selectedEspProposal`, `childSaId` và `natTraversal` chỉ có nếu gateway thật cung cấp. Không đưa **PSK, private key, nonce nhạy cảm, session key, OTP hoặc payload người dùng** vào log tập trung.
+This is **simulated data**, not a real product schema. Addresses `198.51.100.0/24` and `203.0.113.0/24` are reserved for documentation. Fields such as `selectedEspProposal`, `childSaId`, and `natTraversal` exist only if provided by the actual gateway. Never send **PSKs, private keys, sensitive nonces, session keys, OTPs, or user payloads** to central logs.
 
-### Chỉ số vận hành
+### Operational metrics
 
-- IKE negotiation success/failure theo peer và loại exchange;
-- tỷ lệ lỗi xác thực/expired certificate và reason;
-- CHILD SA creation/rekey success, tuổi SA;
+- IKE negotiation success/failure by peer and exchange type;
+- Authentication/expired certificate error rates and reasons;
+- CHILD SA creation/rekey success and SA ages;
 - ESP bytes/packets in/out, replay/integrity failures;
 - IKE retransmissions, DPD failures, peer flapping;
 - NAT-T usage, UDP 500/4500 drops;
-- route/selector mismatches, tunnels không có data traffic;
-- virtual IP pool exhaustion, concurrent user sessions, MFA errors;
-- độ trễ ứng dụng và trải nghiệm user qua VPN;
-- gateway CPU/crypto utilization, packet loss và availability.
+- Route/selector mismatches, tunnels with zero data traffic;
+- Virtual IP pool exhaustion, concurrent user sessions, MFA errors;
+- Application latency and user experience across VPN;
+- Gateway CPU/crypto utilization, packet loss, and availability.
 
-**Chỉ số “tunnel up” chưa đủ.** Ưu tiên đo **khả năng truy cập dịch vụ cần thiết và số request hợp lệ thành công**.
+**"Tunnel up" metric alone is not enough.** Prioritize measuring **reachability of required services and successful authorized requests**.
 
-## 25. Chẩn đoán theo từng giai đoạn thương lượng
+## 25. Troubleshooting by negotiation stage
 
-Khi VPN không hoạt động, xác định **thất bại ở giai đoạn nào** trước khi thay cấu hình.
+When a VPN fails, determine **which stage failed** before modifying settings.
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng khoanh vùng |
+| Symptom | Possible causes | Isolation direction |
 |---|---|---|
-| Không có phản hồi IKE_SA_INIT | Sai IP/route, UDP 500/4500 bị chặn, peer offline, DoS controls | Firewall/flow, DNS, gateway listener, NAT |
-| `NO_PROPOSAL_CHOSEN` hoặc tương đương | Không có giao điểm IKE/ESP transforms | So sánh proposal thực tế từng exchange |
-| `INVALID_KE_PAYLOAD` | DH group được đề nghị không phù hợp với chọn lựa responder | Xem nhóm DH được hỗ trợ, policy và retry |
-| IKE_SA_INIT OK, IKE_AUTH fail | ID, certificate, PSK, EAP, trust chain, clock hoặc auth policy | Authentication logs, expected ID, CA/revocation |
-| Cert expired/identity mismatch | Quản lý PKI/ID chưa đồng bộ | Kiểm tra thời gian, SAN, danh tính, rollover |
-| IKE SA lên nhưng CHILD SA không lên | ESP proposal/TS/policy không khớp | CHILD SA logs, selectors, mode, PFS |
-| `TS_UNACCEPTABLE` | Selectors không phù hợp policy hoặc narrowing | So sánh local/remote prefix, protocol và NAT |
-| CHILD SA lên nhưng không có outbound ESP | SPD/route không chọn tunnel, không có traffic | Route, policy, application test |
-| Outbound ESP tăng, inbound bằng 0 | NAT/firewall, peer route, SPI/anti-replay, return path | Underlay flow, UDP4500/ESP50, peer counters |
-| ESP hai chiều có bytes nhưng TCP lỗi | Firewall nội bộ, MTU/MSS, DNS, app auth | Packet/flow, app logs, route/return |
-| Chỉ lỗi sau thời gian định kỳ | Rekey lifetime, concurrent rekey, stale state, NAT mapping | Timeline CREATE_CHILD_SA, key policy |
-| Chỉ lỗi trên Wi-Fi/mobile | NAT-T, MOBIKE, captive portal, split DNS | Endpoint profile, network switch, transport |
-| Site-to-site qua nhưng client không có quyền DB | Firewall/IAM/DB auth không cho phép | Phân biệt network reachability và authorization |
-| IPv4 chạy, IPv6 không | SPD/routes/selectors v6, firewall v6, DNS AAAA | Dual-stack traffic và client config |
-| VPN mới làm mất Internet | Default route/full tunnel/proxy/DNS | Route table và DNS resolver sau kết nối |
+| No IKE_SA_INIT response | Wrong IP/route, UDP 500/4500 blocked, peer offline, DoS controls | Firewall/flows, DNS, gateway listener, NAT |
+| `NO_PROPOSAL_CHOSEN` or equivalent | No intersection of IKE/ESP transforms | Compare actual proposals per exchange |
+| `INVALID_KE_PAYLOAD` | Proposed DH group mismatches responder preference | Check supported DH groups, policy, and retries |
+| IKE_SA_INIT OK, IKE_AUTH fail | ID, certificate, PSK, EAP, trust chain, clock, or auth policy | Auth logs, expected ID, CA/revocation |
+| Cert expired/identity mismatch | Unsynchronized PKI/ID management | Check time, SAN, identity, rollover |
+| IKE SA up yet CHILD SA fails | Mismatched ESP proposal/TS/policy | CHILD SA logs, selectors, mode, PFS |
+| `TS_UNACCEPTABLE` | Selectors violate policy or narrowing | Compare local/remote prefixes, protocol, and NAT |
+| CHILD SA up yet no outbound ESP | SPD/route not selecting tunnel, no traffic | Routes, policy, application test |
+| Outbound ESP rises, inbound 0 | NAT/firewall, peer route, SPI/anti-replay, return path | Underlay flows, UDP4500/ESP50, peer counters |
+| Bidirectional ESP bytes yet TCP fails | Internal firewall, MTU/MSS, DNS, app auth | Packet/flows, app logs, routes/return |
+| Fails only after fixed intervals | Rekey lifetime, concurrent rekey, stale state, NAT mapping | Timeline CREATE_CHILD_SA, key policy |
+| Fails only on Wi-Fi/mobile | NAT-T, MOBIKE, captive portal, split DNS | Endpoint profile, network switch, transport |
+| Site-to-site passes yet client denied DB | Firewall/IAM/DB auth denies | Separate network reachability from authorization |
+| IPv4 works, IPv6 fails | v6 SPD/routes/selectors, v6 firewall, AAAA DNS | Dual-stack traffic and client config |
+| New VPN kills Internet | Default route/full tunnel/proxy/DNS | Post-connect route table and DNS resolver |
 
-**Lưu ý:** Các tên Notify có thể xuất hiện trong log dưới dạng mã số hoặc chuỗi khác nhau theo vendor. Không khắc phục bằng cách bật proposal yếu, tắt certificate verification hoặc mở `0.0.0.0/0` không kiểm soát để “cho tunnel lên”.
+**Note:** Notify names can appear in logs as numeric codes or vendor-specific strings. Never remediate by enabling weak proposals, disabling certificate verification, or opening `0.0.0.0/0` unchecked just to "make the tunnel come up."
 
-### Quy trình chẩn đoán có thứ tự
+### Ordered diagnostic workflow
 
-1. **Transport:** peer có reachability? UDP 500/4500, ESP direct/NAT-T, route, NAT mapping.
-2. **IKE_SA_INIT:** hai phía có chọn cùng IKE transform, DH và nonce exchange hoàn tất?
-3. **IKE_AUTH:** ID, PSK/certificate/EAP, chain/trust, policy có đúng?
-4. **CHILD SA:** ESP transform, traffic selectors, keying và trạng thái outbound/inbound SPIs.
-5. **Route/SPD/SAD:** gói có được chọn vào SA; next hop và chính sách có đúng?
-6. **Data plane:** ESP counters, anti-replay, drops, PMTU/MSS, return path.
-7. **Security zone/application:** firewall, DNS, auth/RBAC và service health.
-8. **Vòng đời:** rekey, roaming, DPD, failover và dấu hiệu sau thay đổi.
+1. **Transport:** Is peer reachable? UDP 500/4500, direct/NAT-T ESP, routes, NAT mappings.
+2. **IKE_SA_INIT:** Did both sides agree on IKE transforms, DH, and nonce exchange?
+3. **IKE_AUTH:** Are ID, PSK/certificate/EAP, chain/trust, and policies valid?
+4. **CHILD SA:** ESP transforms, traffic selectors, keying, and outbound/inbound SPI state.
+5. **Route/SPD/SAD:** Are packets selected into the SA; are next hops and policies right?
+6. **Data plane:** ESP counters, anti-replay, drops, PMTU/MSS, return paths.
+7. **Security zone/application:** Firewalls, DNS, auth/RBAC, and service health.
+8. **Lifecycle:** Rekey, roaming, DPD, failover, and post-change indicators.
 
-## 26. Case study: site-to-site “IKE up, ứng dụng down”
+## 26. Case study: site-to-site "IKE up, application down"
 
-**Bối cảnh giả lập:** Hai gateway A và B đã tạo IKE SA thành công. Trang quản trị báo VPN connected, nhưng API ở `10.20.40.10` không thể truy cập từ server `10.10.30.10`.
+**Simulated context:** Gateways A and B created an IKE SA successfully. The admin portal reports VPN connected, yet an API at `10.20.40.10` is unreachable from server `10.10.30.10`.
 
-### Dữ liệu có sẵn
+### Available data
 
 ```text
 Gateway A:
@@ -857,42 +857,42 @@ Application:
   result: timeout
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- IKE SA đang established chỉ chứng minh control plane đã thương lượng/xác thực.
-- CHILD SA có selector local `10.10.10.0/24`, trong khi source thực là `10.10.30.10`. Nếu không có translation hoặc policy khác, traffic không khớp SA.
-- Outbound ESP bằng 0 nhất quán với khả năng traffic chưa được đưa vào tunnel.
-- Tuy vậy vẫn cần kiểm tra source IP sau NAT, route và SPD trước khi chốt root cause.
+- An established IKE SA proves only that the control plane negotiated/authenticated.
+- The CHILD SA has local selector `10.10.10.0/24`, whereas the actual source is `10.10.30.10`. Absent translation or another policy, traffic does not match the SA.
+- Zero outbound ESP aligns with traffic never entering the tunnel.
+- Still, inspect post-NAT source IP, routes, and SPD before finalizing root cause.
 
-**Biện pháp hợp lý:** Đối chiếu ma trận luồng được phê duyệt. Nếu source `10.10.30.0/24` thực sự được quyền vào service B, thay policy/selectors/route theo change ticket **ở cả hai phía** và kiểm tra firewall/authorization; nếu không được phê duyệt, giữ deny thay vì mở rộng dải tùy tiện.
+**Reasonable action:** Check the approved flow matrix. If source `10.10.30.0/24` is truly authorized for Service B, update policies/selectors/routes via change ticket **on both sides** and verify firewall/authorization; if unauthorized, keep it denied instead of arbitrarily widening ranges.
 
-### Kịch bản thứ hai: ESP có bytes nhưng API trả 403
+### Second scenario: ESP shows bytes yet API returns 403
 
-Nếu ESP packet counters hai chiều tăng và API đáp `HTTP 403`, đây là dấu hiệu transport mạng có thể đã thông nhưng **application authorization từ chối**. Không nên nới IPsec selectors hoặc tắt IPS khi lý do là user/service không có quyền.
+If bidirectional ESP packet counters increase and the API returns `HTTP 403`, network transport likely works while **application authorization rejected** the call. Do not widen IPsec selectors or disable IPS when the reason is lacking user/service permissions.
 
-## 27. Case study: VPN người dùng từ xa lỗi khi đổi Wi-Fi
+## 27. Case study: remote-user VPN breaks on Wi-Fi switch
 
-**Bối cảnh giả lập:** Client dùng IKEv2 EAP qua đường mạng Wi-Fi có NAT. Khi chuyển sang LTE, VPN bị gián đoạn và một số ứng dụng nội bộ không kết nối lại.
+**Simulated context:** A client uses IKEv2 EAP over NATed Wi-Fi. Switching to LTE disrupts the VPN and several internal apps fail to reconnect.
 
-| Dấu hiệu | Giả thuyết cần kiểm tra |
+| Symptom | Hypothesis to check |
 |---|---|
-| IKE peer IP thay | MOBIKE/reauth có được hỗ trợ và bật không? |
-| UDP 4500 bị chặn sau chuyển mạng | Carrier/firewall/NAT path khác |
-| IKE SA up nhưng CHILD SA cũ còn tồn tại | Rekey/SA cleanup, SPIs hoặc route chưa cập nhật |
-| DNS nội bộ không phân giải | Split DNS/virtual IP/config payload chưa được áp |
-| Không thể tới subnet nội bộ | Route/selector không khớp, tunnel policy lỗi |
-| Chỉ upload lớn bị treo | Path MTU/NAT-T overhead, PMTUD/MSS |
-| MFA prompt lặp liên tục | Session/reauth policy, clock/IdP hoặc certificate issue |
+| IKE peer IP changes | Is MOBIKE/reauth supported and enabled? |
+| UDP 4500 blocked post-switch | Different carrier/firewall/NAT path |
+| IKE SA up while old CHILD SA lingers | Rekey/SA cleanup, SPIs, or routes not updated |
+| Internal DNS fails to resolve | Split DNS/virtual IP/config payload not applied |
+| Internal subnets unreachable | Route/selector mismatch, tunnel policy failure |
+| Only large uploads hang | Path MTU/NAT-T overhead, PMTUD/MSS |
+| Repeated MFA prompts | Session/reauth policy, clock/IdP, or certificate issue |
 
-**Quy trình phân tích:** Liên kết client log (không ghi secret), gateway IKE events, UDP flow, IP/route/DNS trước–sau chuyển mạng, ESP counters và xác thực ứng dụng. Đánh giá xem sự cố chỉ thuộc mạng mới hay còn là chính sách endpoint.
+**Analysis workflow:** Correlate client logs (excluding secrets), gateway IKE events, UDP flows, pre/post-switch IPs/routes/DNS, ESP counters, and app authentication. Determine whether the issue stems from the new network or endpoint policy.
 
-**Biện pháp phòng vệ:** Duy trì client profile có expected gateway identity và server cert validation; không hướng dẫn user bỏ qua lỗi chứng chỉ hoặc chuyển sang VPN không mã hóa. Cân bằng availability với chính sách khóa phiên và route khi mất tunnel.
+**Preventive measures:** Maintain client profiles with expected gateway identity and server cert validation; never instruct users to ignore certificate errors or switch to unencrypted VPNs. Balance availability with session lock and route policies during tunnel drops.
 
-## 28. Lab mô phỏng IKEv2 và kiểm thử policy
+## 28. Simulated IKEv2 lab and policy testing
 
-**Phạm vi:** Chỉ sử dụng máy ảo, gateway kiểm thử hoặc log tổng hợp trong môi trường được cấp quyền. Không cần chặn traffic người dùng thật hoặc kiểm thử tràn gói lên gateway public.
+**Scope:** Use only virtual machines, test gateways, or synthetic logs in authorized environments. Never intercept real user traffic or flood public gateways.
 
-### Bản ghi các bước dự kiến
+### Expected step record
 
 ```yaml
 scenarioId: IKEV2-SITE-TO-SITE-LAB-003
@@ -923,9 +923,9 @@ expected:
   secretsNeverLogged: true
 ```
 
-Mẫu YAML là **mục tiêu kiểm thử**, không phải lệnh hoặc file cấu hình của sản phẩm.
+The YAML snippet is a **test target**, not product commands or a live config file.
 
-### Gherkin — kiểm tra hành vi bảo mật
+### Gherkin — testing security behavior
 
 ```gherkin
 Feature: IKEv2 negotiation establishes only authorized IPsec access
@@ -979,100 +979,100 @@ Feature: IKEv2 negotiation establishes only authorized IPsec access
     And the VPN remains limited to its network security purpose
 ```
 
-### Lệnh quan sát trên Linux, chỉ đọc trạng thái
+### Read-only state observation commands on Linux
 
-Những lệnh sau là **ví dụ trên host thử nghiệm có quyền quản trị** và có IPsec stack tương ứng. Không phải mọi kernel, container hoặc VPN client đều phơi bày cùng bảng dữ liệu.
+These commands are **examples on an authorized test host** with an IPsec stack. Not every kernel, container, or VPN client exposes the same tables.
 
 ```bash
-# Kiểm tra địa chỉ, route và policy routing (chỉ đọc).
+# Check addresses, routes, and policy routing (read-only).
 ip address show
 ip route show
 ip -6 route show
 ip rule show
 
-# Quan sát kernel XFRM/IPsec SA và policy nếu có quyền phù hợp.
-# Đầu ra có thể chứa thông tin nhạy cảm; không chia sẻ bản dump thô.
+# Inspect kernel XFRM/IPsec SAs and policies with proper privileges.
+# Output may contain sensitive info; do not share raw dumps.
 ip xfrm state
 ip xfrm policy
 
-# Thống kê interface và các socket UDP (nếu công cụ được cài).
+# Interface statistics and UDP sockets (if tools installed).
 ip -s link show
 ss -uan
 ```
 
-**Cảnh báo bảo mật:** Một số công cụ trạng thái `ip xfrm state` có thể hiển thị **key material** hoặc tham số mật mã nhạy cảm, tùy kernel/quyền/công cụ. Chỉ dùng trong lab được phép, bảo vệ terminal và **redact mọi khóa/secret trước khi đưa vào ticket/log**. Ưu tiên lệnh status của VPN daemon với mức redaction phù hợp khi có.
+**Security warning:** Some state tools like `ip xfrm state` can display **key material** or sensitive crypto parameters depending on kernel/privileges/tooling. Use only in authorized labs, protect terminal sessions, and **redact all keys/secrets before pasting into tickets/logs**. Prefer VPN daemon status commands with proper redaction where available.
 
-### Tiêu chí đạt của lab
+### Lab acceptance criteria
 
-- IKE_SA_INIT và IKE_AUTH thành công chỉ với proposal và peer identity được cấp phép.
-- CHILD SA ban đầu đúng selectors, ESP proposal và SPD.
-- Outbound/inbound ESP counters tăng cho luồng thử nghiệm được phép.
-- Luồng không được phép vẫn bị chặn bởi network/firewall hoặc application authorization.
-- Rekey diễn ra ổn định; có log trạng thái không chứa secret.
-- NAT-T, IPv6, DNS và route được kiểm thử theo topology có thật trong lab.
-- Không có bypass qua đường Internet trực tiếp khi policy yêu cầu full tunnel.
+- IKE_SA_INIT and IKE_AUTH succeed only with approved proposals and peer identities.
+- Initial CHILD SA matches selectors, ESP proposals, and SPD.
+- Outbound/inbound ESP counters increase for authorized test flows.
+- Unauthorized flows remain blocked by network/firewall or application authorization.
+- Rekey operates stably; status logs contain no secrets.
+- NAT-T, IPv6, DNS, and routes are tested according to real lab topology.
+- No bypass over direct Internet paths when policy requires full tunnel.
 
-## 29. Những hiểu nhầm thường gặp
+## 29. Common misconceptions
 
-**“IKE SA established là VPN đã truyền được mọi traffic.”** Không. Cần CHILD SA, SPD/SAD, route, ESP data path và firewall/ứng dụng.
+**"IKE SA established means the VPN passes all traffic."** No. You still need CHILD SA, SPD/SAD, routes, ESP data path, and firewalls/applications.
 
-**“IKEv2 luôn có một Phase 2 riêng chạy sau khi Phase 1 kết thúc.”** Không chính xác theo IKEv2. CHILD SA đầu tiên thường được thương lượng trong `IKE_AUTH`; `CREATE_CHILD_SA` dùng để thêm/rekey về sau.
+**"IKEv2 always runs a separate Phase 2 after Phase 1 finishes."** Inaccurate for IKEv2. The first CHILD SA is usually negotiated in `IKE_AUTH`; `CREATE_CHILD_SA` is used to add/rekey later.
 
-**“IKEv2 chạy TCP 500, còn ESP dùng UDP 50.”** Sai. IKE thường dùng UDP 500/4500; ESP trực tiếp là **IP protocol 50**, không phải UDP port 50.
+**"IKEv2 runs on TCP 500, and ESP uses UDP 50."** False. IKE normally uses UDP 500/4500; native ESP is **IP protocol 50**, not UDP port 50.
 
-**“IKE_AUTH chỉ là gửi username/password.”** Không. Có nhiều phương thức như PSK, certificate và EAP; xác thực phải ràng buộc peer identity và transcript bảo mật.
+**"IKE_AUTH is just sending username/password."** No. Multiple methods exist like PSK, certificates, and EAP; authentication must bind peer identity and protected transcript.
 
-**“Chứng chỉ đã được CA ký thì chấp nhận mọi gateway.”** Không. Phải đối chiếu expected peer identity và certificate policy.
+**"A CA-signed certificate accepts any gateway."** No. Must match expected peer identity and certificate policy.
 
-**“AES-256 là đủ, không cần xác thực peer.”** Sai. Thuật toán mã hóa mạnh không ngăn MITM nếu peer authentication được cấu hình yếu hoặc sai.
+**"AES-256 is enough; peer authentication isn't needed."** False. Strong encryption cannot prevent MITM if peer authentication is weak or misconfigured.
 
-**“PFS nghĩa mỗi CHILD SA đều có DH riêng trong IKE_AUTH.”** Không. CHILD SA đầu tiên dùng key material từ IKE SA đã thiết lập với DH; CREATE_CHILD_SA có thể dùng DH mới theo policy khi rekey/tạo SA sau.
+**"PFS means every CHILD SA has its own DH inside IKE_AUTH."** No. The first CHILD SA uses key material from the IKE SA established with DH; CREATE_CHILD_SA can use fresh DH per policy when creating/rekeying later SAs.
 
-**“IKEv2 bảo vệ khỏi mọi replay và mất gói.”** Không. IKE có message ID/retransmission, ESP có sequence/anti-replay theo SA; mất gói, reordering, SA state, MTU và transport vẫn có thể gây lỗi.
+**"IKEv2 protects against all replays and packet loss."** No. IKE has message IDs/retransmissions, ESP has per-SA sequence/anti-replay; packet loss, reordering, SA state, MTU, and transport can still break connections.
 
-**“NAT-T chỉ cần bật ở một gateway.”** Không luôn đúng. Hai phía và đường NAT/firewall phải hỗ trợ hành vi tương thích; UDP 4500 còn phải được cho phép qua mạng.
+**"NAT-T only needs to be enabled on one gateway."** Not always true. Both ends and NAT/firewall paths must support compatible behavior; UDP 4500 must also be permitted across the network.
 
-**“Tunnel up nghĩa DNS trong VPN tự đi đúng.”** Không. DNS resolver, split DNS, route, DoH/DoT và OS policy có thể khác kỳ vọng.
+**"Tunnel up means VPN DNS automatically routes right."** No. DNS resolvers, split DNS, routes, DoH/DoT, and OS policies may behave differently than expected.
 
-**“ESP packet counters tăng nghĩa request ứng dụng được cấp quyền.”** Không. Data plane thành công không đồng nghĩa application authorization.
+**"Rising ESP packet counters mean app requests are authorized."** No. Data-plane success does not equal application authorization.
 
-**“Tăng traffic selectors thành 0.0.0.0/0 để sửa lỗi luôn là an toàn.”** Không. Có thể mở đường tới mạng quản trị và tạo bypass; cần kiểm tra chính sách được phê duyệt.
+**"Widening traffic selectors to 0.0.0.0/0 to fix errors is always safe."** No. It can expose management networks and create bypasses; verify against approved policy.
 
-**“DPD thành công nghĩa mọi subnet reachable.”** Không. DPD chỉ hỗ trợ xác minh peer liveness ở IKE control plane.
+**"DPD succeeding means every subnet is reachable."** No. DPD only verifies peer liveness on the IKE control plane.
 
-**“Nếu rekey lỗi, chỉ cần kéo dài lifetime vô hạn.”** Không. Cần sửa tương thích, xác thực state, logs, thiết bị và key policy; lifetime vô hạn làm tăng rủi ro và không bảo đảm uptime.
+**"If rekey fails, just set lifetime to infinite."** No. Fix compatibility, state validation, logs, devices, and key policy; infinite lifetimes increase risk without guaranteeing uptime.
 
-## 30. Checklist triển khai và vận hành IKEv2/SA
+## 30. IKEv2/SA deployment and operations checklist
 
-- [ ] Đã xác định rõ mục tiêu VPN (site-to-site, remote access, cloud/hybrid) và các zone/tài sản được phép truy cập.
-- [ ] Dùng IKEv2 khi tương thích và policy hỗ trợ; không trộn lẫn cú pháp “Phase 1/2” với thực thể IKEv2.
-- [ ] Có inventory peer gateway, expected IKE identity, owner, DNS/certificate/PSK và vòng đời credential.
-- [ ] IKE proposals và ESP proposals được quản lý riêng, ưu tiên thuật toán mạnh theo chính sách.
-- [ ] Xác thực certificate chain, tên/danh tính peer, revocation và quản lý private key/PSK an toàn.
-- [ ] EAP/MFA cho remote-access được kiểm chứng theo profile; user không được bỏ qua cảnh báo chứng chỉ.
-- [ ] IKE_SA_INIT, IKE_AUTH, CHILD SA creation, CREATE_CHILD_SA và INFORMATIONAL được quan sát đúng loại.
-- [ ] SPD/SAD/traffic selectors và route có phạm vi tối thiểu; không mở management/data theo mặc định.
-- [ ] Site-to-site kiểm thử cả hướng đi/hướng về, IPv4/IPv6, NAT exemption và firewall policy.
-- [ ] Remote-access split/full tunnel, virtual IP, DNS, IPv6/DoH và endpoint firewall đúng thiết kế.
-- [ ] UDP 500/4500, ESP protocol 50 (và AH khi dùng) qua các đường firewall/NAT đúng phạm vi.
-- [ ] NAT-T/MOBIKE được kiểm chứng trên Wi-Fi, mạng di động và các topology có IP động.
-- [ ] Rà soát MTU/MSS, PMTUD, IKE fragmentation và ESP tunnel overhead.
-- [ ] IKE SA và CHILD SA lifetimes/rekey tương thích; kiểm thử cả thay khóa và failover.
-- [ ] Log có peer ID, exchange, đề xuất được chọn, trạng thái SA, ESP counters và Notify, nhưng không chứa secret.
-- [ ] Có monitoring DPD, retransmission, certificate expiration, rekey failure và anti-replay/integrity drops.
-- [ ] Định nghĩa hành động khi gateway/validator/IdP bị lỗi, tránh cấu hình fail-open trái policy.
-- [ ] Dùng segmentation, firewall, NAC/ZTNA, IAM và ứng dụng authorization **sau** khi tunnel được xác thực.
-- [ ] IDS/IPS/NDR đặt đúng điểm quan sát được lưu lượng giải mã hoặc metadata cần thiết.
-- [ ] Có source of truth cho route/selector/peer policy và change ticket, canary, rollback.
-- [ ] Kiểm thử Gherkin/negative cases: peer ID sai, weak proposal, selector không được phép, UDP 4500 mất, rekey và authz DB.
-- [ ] Sau mỗi thay đổi, đối chiếu IKE SA, CHILD SA, RIB/FIB, SPD/SAD, ESP counters và business service success.
-- [ ] SOC/Network team có playbook điều tra tách **transport → IKE → CHILD SA → data plane → application**.
-- [ ] Audit sự kiện đăng nhập VPN, cấu hình, revoked credentials và xử lý sự cố; giới hạn retention theo chính sách.
+- [ ] Clearly defined VPN goal (site-to-site, remote access, cloud/hybrid) and allowed zones/assets.
+- [ ] Use IKEv2 when compatible and supported by policy; do not mix "Phase 1/2" syntax with IKEv2 entities.
+- [ ] Maintain inventory of peer gateways, expected IKE identities, owners, DNS/certificates/PSKs, and credential lifecycles.
+- [ ] Manage IKE proposals and ESP proposals separately, preferring policy-approved strong algorithms.
+- [ ] Verify certificate chains, peer names/identities, revocation, and secure private key/PSK storage.
+- [ ] Verify EAP/MFA for remote access per profile; users cannot bypass certificate warnings.
+- [ ] Observe IKE_SA_INIT, IKE_AUTH, CHILD SA creation, CREATE_CHILD_SA, and INFORMATIONAL appropriately.
+- [ ] Keep SPD/SAD/traffic selectors and routes minimal; do not expose management/data by default.
+- [ ] Test site-to-site in both directions, IPv4/IPv6, NAT exemption, and firewall policies.
+- [ ] Ensure remote-access split/full tunnel, virtual IP, DNS, IPv6/DoH, and endpoint firewalls match design.
+- [ ] Permit UDP 500/4500, ESP protocol 50 (and AH if used) across firewall/NAT paths within scope.
+- [ ] Verify NAT-T/MOBIKE across Wi-Fi, cellular, and dynamic-IP topologies.
+- [ ] Review MTU/MSS, PMTUD, IKE fragmentation, and ESP tunnel overhead.
+- [ ] Ensure IKE SA and CHILD SA lifetimes/rekeys align; test both key rotation and failover.
+- [ ] Logs capture peer ID, exchange, selected proposal, SA state, ESP counters, and Notify without secrets.
+- [ ] Monitor DPD, retransmissions, certificate expiration, rekey failures, and anti-replay/integrity drops.
+- [ ] Define actions when gateway/validator/IdP fails, avoiding out-of-policy fail-open setups.
+- [ ] Enforce segmentation, firewalls, NAC/ZTNA, IAM, and application authorization **after** tunnel authentication.
+- [ ] Position IDS/IPS/NDR where decrypted traffic or necessary metadata is visible.
+- [ ] Maintain source of truth for route/selector/peer policies plus change tickets, canaries, and rollback.
+- [ ] Run Gherkin/negative tests: wrong peer ID, weak proposal, unauthorized selector, lost UDP 4500, rekey, and DB authz.
+- [ ] After every change, reconcile IKE SA, CHILD SA, RIB/FIB, SPD/SAD, ESP counters, and business service success.
+- [ ] SOC/Network teams have an investigative playbook separating **transport → IKE → CHILD SA → data plane → application**.
+- [ ] Audit VPN logins, configuration changes, revoked credentials, and incident handling; enforce policy-based retention.
 
-## Kết luận
+## Conclusion
 
-**IKE negotiation** tạo nên **quan hệ bảo mật đã được xác thực** để hai peer trao đổi khóa và chính sách IPsec một cách an toàn. Trong IKEv2, `IKE_SA_INIT` chuẩn bị cơ sở mật mã, `IKE_AUTH` xác thực đối tác và thường tạo CHILD SA đầu tiên, `CREATE_CHILD_SA` hỗ trợ thêm hoặc rekey SA, còn `INFORMATIONAL` phục vụ các trao đổi quản lý và liveness. **IKE SA bảo vệ control plane; CHILD SA/ESP bảo vệ data plane**, nhưng quyền truy cập ứng dụng vẫn phải được kiểm soát riêng.
+**IKE negotiation** establishes an **authenticated security relationship** so two peers can securely exchange keys and IPsec policies. In IKEv2, `IKE_SA_INIT` prepares cryptographic foundations, `IKE_AUTH` authenticates the partner and usually creates the first CHILD SA, `CREATE_CHILD_SA` adds or rekeys SAs, and `INFORMATIONAL` handles management and liveness exchanges. **IKE SA protects the control plane; CHILD SA/ESP protects the data plane**, while application access rights must still be controlled independently.
 
-Đối với VPN trong kiến trúc mạng an toàn, chất lượng bảo mật không chỉ nằm ở thuật toán mạnh. Cần đồng thời quản lý **peer identity, PKI/EAP/PSK, selectors, SPD/SAD, NAT-T, MTU, routing, phân đoạn, firewall, endpoint security, logging và rekey**. Việc kiểm tra theo từng lớp giúp xác định đúng nơi lỗi, tránh nới policy quá rộng khi tunnel không hoạt động và tăng độ tin cậy cho các dịch vụ truy cập từ xa.
+For VPNs in secure network architecture, security quality does not rest on strong algorithms alone. You must simultaneously govern **peer identity, PKI/EAP/PSK, selectors, SPD/SAD, NAT-T, MTU, routing, segmentation, firewalls, endpoint security, logging, and rekeying**. Layer-by-layer verification pinpoints exact failure points, prevents overly broad policy relaxation when a tunnel stalls, and increases remote-access service reliability.
 
-**Tài liệu đọc thêm:** RFC 7296 (*Internet Key Exchange Protocol Version 2 – IKEv2*); RFC 4301 (*Security Architecture for the Internet Protocol*); RFC 4303 (*IP Encapsulating Security Payload – ESP*); RFC 4302 (*IP Authentication Header*); RFC 3948 (*UDP Encapsulation of IPsec ESP Packets*); RFC 7383 (*IKEv2 Message Fragmentation*); RFC 4555 (*IKEv2 Mobility and Multihoming – MOBIKE*); RFC 8247 (*IKEv2 Algorithm Implementation Requirements and Usage Guidance*); NIST SP 800-77 Rev. 1 (*Guide to IPsec VPNs*) và tài liệu chính thức của IKE/IPsec implementation đang sử dụng. Khi triển khai, cần kiểm tra hỗ trợ thuật toán, EAP/cert/identity, SPIs, rekey và log field theo phiên bản sản phẩm thực tế.
+**Further reading:** RFC 7296 (*Internet Key Exchange Protocol Version 2 – IKEv2*); RFC 4301 (*Security Architecture for the Internet Protocol*); RFC 4303 (*IP Encapsulating Security Payload – ESP*); RFC 4302 (*IP Authentication Header*); RFC 3948 (*UDP Encapsulation of IPsec ESP Packets*); RFC 7383 (*IKEv2 Message Fragmentation*); RFC 4555 (*IKEv2 Mobility and Multihoming – MOBIKE*); RFC 8247 (*IKEv2 Algorithm Implementation Requirements and Usage Guidance*); NIST SP 800-77 Rev. 1 (*Guide to IPsec VPNs*); and official documentation for the active IKE/IPsec implementation. When deploying, verify algorithm support, EAP/cert/identity behavior, SPIs, rekeying, and log fields per actual product version.

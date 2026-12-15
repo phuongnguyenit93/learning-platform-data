@@ -1,173 +1,173 @@
-# Correlation rule
+# Correlation Rules
 
-Một hệ thống SaaS xử lý tài liệu trên cloud có audit logs cho thay đổi IAM, truy cập secrets, API authorization và job export. Vào lúc 10:02, một identity được cấp vai trò quản trị tạm thời. Đến 10:08, identity đó đọc một secret nhạy cảm. Mỗi sự kiện riêng lẻ có thể hợp lệ: bộ phận vận hành đôi khi cấp quyền khẩn, còn service có thể đọc secret để hoạt động. Nhưng **hai sự kiện xuất hiện theo đúng thứ tự, gần nhau và gắn với cùng identity** lại là tín hiệu đáng xem xét, nhất là nếu không có change ticket hoặc thuộc ngoài lịch bảo trì.
+A cloud document-processing SaaS has audit logs for IAM changes, secret access, API authorization, and export jobs. At 10:02, an identity is granted a temporary administrative role. At 10:08, that identity reads a sensitive secret. Each event in isolation may be legitimate: operations occasionally grants emergency access, and services read secrets to operate. However, **two events occurring in that exact sequence, close together, and tied to the same identity** are a signal worth examining—especially without a change ticket or outside a maintenance window.
 
-Công cụ chỉ tìm chuỗi chữ `admin` trong log sẽ không lý giải được tình huống này. Đội SOC cần một quy tắc kết hợp các sự kiện, xác minh cùng một chủ thể, đúng thời gian, đúng tài nguyên, kiểm tra ngữ cảnh và phát cảnh báo có thể điều tra. Đó là vai trò của **correlation rule**.
+A tool merely searching logs for the string `admin` cannot explain this scenario. The SOC needs a rule that combines events, verifies the same subject, checks timing and resources, evaluates context, and emits an investigable alert. That is the role of a **correlation rule**.
 
-**Correlation rule (quy tắc tương quan)** trong **Detection engineering** là một logic phát hiện **kết hợp từ hai hoặc nhiều sự kiện hoặc nhiều quan sát trong một khoảng thời gian, một phạm vi danh tính/tài nguyên và một điều kiện được xác định**, để nhận diện hành vi có ý nghĩa bảo mật mà từng sự kiện riêng lẻ không đủ để kết luận.
+A **correlation rule** in **Detection engineering** is detection logic that **combines two or more events or observations within a defined time interval, identity/resource scope, and set of conditions** to identify security-significant behavior that individual events alone cannot conclusively reveal.
 
-Không phải correlation rule nào cũng cần hai loại log: quy tắc “10 lần đăng nhập thất bại trong 5 phút theo account” cũng tương quan nhiều bản ghi của cùng một loại sự kiện. Có quy tắc xét **chuỗi theo thứ tự**, quy tắc **đếm/tổng hợp**, quy tắc **nhiều nguồn**, hoặc phát hiện **một sự kiện đáng lẽ phải xảy ra nhưng không có** — loại cuối cần đặc biệt thận trọng với sự thiếu log.
+Not every correlation rule requires two distinct log types: a rule like "10 failed logins within 5 minutes per account" also correlates multiple records of the same event type. Rules may evaluate **ordered sequences**, **counts/aggregations**, **multiple sources**, or **an expected event that failed to occur**—the last requiring extreme caution regarding missing logs.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, một correlation rule không chỉ nhằm tạo alert. Rule là một **security control có thể kiểm chứng** trong chuỗi **threat/risk → detection objective → data requirements → correlation logic → test → evidence → finding/response → assurance decision**. Câu hỏi cuối cùng không phải “SIEM đã chạy query chưa?”, mà là “có bằng chứng rule phát hiện được tình huống nó cam kết phát hiện, trong phạm vi dữ liệu đang có, với độ trễ và giới hạn đã biết không?”.
+In the **SECURITY_SECURITY_ASSURANCE** module, a correlation rule does more than generate alerts. It is a **verifiable security control** in the chain **threat/risk → detection objective → data requirements → correlation logic → test → evidence → finding/response → assurance decision**. The ultimate question is not "did the SIEM run the query?" but "is there evidence the rule detects the scenario it commits to detecting, within available data scope, with known latency and documented limits?".
 
-## 1. Correlation rule khác điều kiện lọc log thông thường
+## 1. How Correlation Rules Differ from Standard Log Filters
 
-Một quy tắc lọc đơn giản kiểm tra **một sự kiện** thỏa điều kiện, chẳng hạn:
+A simple filter rule checks **a single event** meeting criteria, such as:
 
-- Một request tới admin API bị từ chối.
-- Có cloud audit event đổi chính sách IAM.
-- Một workload tạo truy cập object storage.
-- Một đăng nhập thành công từ vị trí mới.
-- Một policy logging bị tắt.
+- A request to an admin API was denied.
+- A cloud audit event modified an IAM policy.
+- A workload accessed object storage.
+- A successful login occurred from a new location.
+- A logging policy was disabled.
 
-Các sự kiện này có thể đáng chú ý, nhưng để giảm nhiễu và nâng ngữ cảnh, ta thường cần biết **chúng có liên quan tới nhau không**.
+These events can be notable, yet to cut noise and raise context, we often need to know **whether they relate to one another**.
 
-### 1.1. Ví dụ hai cấp độ phát hiện
+### 1.1. Two Detection Levels Example
 
-**Single-event detection:** `iam.role_granted` có `role=admin`.
+**Single-event detection:** `iam.role_granted` with `role=admin`.
 
-**Correlation detection:** sau `iam.role_granted` cho principal P ở account A, trong 15 phút có `secret.read` thành công do chính P thực hiện trong A, và secret thuộc nhóm nhạy cảm được quản trị.
+**Correlation detection:** after `iam.role_granted` to principal P in account A, within 15 minutes there is a successful `secret.read` executed by that same P in A, and the secret belongs to a governed sensitive class.
 
-Rule thứ hai đòi hỏi:
-- Hai loại sự kiện được tạo và thu thập đúng.
-- Principal **được cấp quyền** trong sự kiện grant trùng với **actor** trong sự kiện đọc; không nhầm với administrator đã cấp quyền.
-- Account/tenant/resource scope được xác minh tương thích.
-- Thứ tự và khoảng thời gian được tính từ timestamp phù hợp.
-- Các bộ lọc quyền/trường dữ liệu không làm mất sự kiện.
-- Kết quả đủ rõ để analyst xem xét mà không lộ secret.
+The second rule requires:
+- Both event types are generated and collected properly.
+- The **granted** principal in the grant event matches the **actor** in the read event; do not confuse it with the administrator who issued the grant.
+- Account/tenant/resource scopes are verified compatible.
+- Ordering and duration are calculated from appropriate timestamps.
+- Permission or field filters do not drop events.
+- Output is clear enough for analysts to review without exposing secrets.
 
-**Correlation không tự chứng minh hành vi là tấn công.** Một hoạt động bảo trì hợp lệ cũng có thể khớp. Rule phát tín hiệu để phân tích, kết hợp phê duyệt thay đổi, identity posture, tài nguyên và hành vi trước/sau.
+**Correlation does not automatically prove an attack.** Legitimate maintenance can also match. The rule emits an investigative signal combining change approvals, identity posture, resources, and before/after behavior.
 
-### 1.2. Những khái niệm phải phân biệt
+### 1.2. Concepts That Must Be Distinguished
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Event** | Bản ghi về một hành động/quan sát | `secret.read allowed` |
-| **Signal** | Dấu hiệu có thể liên quan rủi ro | Có quyền admin mới được cấp |
-| **Detection hypothesis** | Giả thuyết có thể kiểm tra | Identity được nâng quyền rồi đọc secret nhạy cảm cần xem xét |
-| **Correlation rule** | Logic kết hợp sự kiện theo quan hệ/thời gian | Grant → read trong 15 phút cùng principal/account |
-| **Finding / alert** | Kết quả rule phát ra, chờ triage | Alert có 2 event IDs |
-| **Incident** | Sự việc được xác minh/điều tra theo quy trình | SOC xác định truy cập trái phép |
-| **Assurance evidence** | Bằng chứng rule hoạt động trong phạm vi | Test fixtures, run ID, alert và version |
+| **Event** | Record of a single action/observation | `secret.read allowed` |
+| **Signal** | Indication potentially tied to risk | New admin privilege granted |
+| **Detection hypothesis** | Testable hypothesis | Elevated identity reading sensitive secret warrants review |
+| **Correlation rule** | Logic combining events by relation/time | Grant → read within 15 minutes, same principal/account |
+| **Finding / alert** | Rule output awaiting triage | Alert referencing 2 event IDs |
+| **Incident** | Situation verified/investigated per process | SOC confirms unauthorized access |
+| **Assurance evidence** | Proof the rule works within scope | Test fixtures, run ID, alert, and version |
 
-Một **alert** không tự là **incident đã xác nhận**; việc một rule không phát alert cũng không tự chứng minh không có hành vi bất thường.
+An **alert** is not automatically a **confirmed incident**; nor does a silent rule automatically prove the absence of anomalous behavior.
 
-## 2. Vì sao correlation rule cần thiết?
+## 2. Why Are Correlation Rules Necessary?
 
-Hành vi tấn công hoặc sai phạm thường gồm nhiều bước. Một sự kiện đơn có thể có tỷ lệ false positive cao, trong khi một chuỗi có ràng buộc rõ giúp phân biệt bối cảnh tốt hơn.
+Attacks or policy violations frequently span multiple steps. Single events can carry high false-positive rates, whereas a tightly constrained sequence distinguishes context far better.
 
-Các mục tiêu điển hình:
+Typical goals:
 
-1. **Nối nhiều bước:** role grant → privilege use; login thất bại nhiều lần → login thành công; export created → download link used.
-2. **Đánh giá tần suất:** nhiều deny, nhiều API requests, nhiều thay đổi rule trong một cửa sổ.
-3. **Tìm mối liên hệ xuyên hệ thống:** identity logs + cloud audit + application logs + network telemetry.
-4. **Đánh giá hành vi trên baseline:** nguồn mới, điểm đến mới hoặc volume vượt mức bình thường.
-5. **Phát hiện mâu thuẫn:** policy yêu cầu deny nhưng audit của thao tác thực tế cho thấy allow.
-6. **Giảm cảnh báo rời rạc:** nhiều event được gom thành một alert có timeline và lý do.
-7. **Tăng khả năng điều tra:** analyst thấy actor, resource, session, job ID và bằng chứng tương quan.
-8. **Liên kết assurance:** test có thể chủ động tạo các event giả lập và xác minh rule nhận diện được.
+1. **Chain multiple steps:** role grant → privilege use; repeated login failures → successful login; export created → download link used.
+2. **Assess frequency:** multiple denies, API requests, or rule changes in one window.
+3. **Connect cross-system activity:** identity logs + cloud audit + application logs + network telemetry.
+4. **Evaluate behavior against baselines:** new sources, new destinations, or abnormal volumes.
+5. **Detect contradictions:** policy requires deny, yet actual execution audit shows allow.
+6. **Consolidate fragmented alerts:** multiple events rolled into one alert with timeline and rationale.
+7. **Improve investigability:** analysts see actor, resource, session, job ID, and correlation evidence.
+8. **Support assurance:** tests can deliberately generate synthetic events and verify the rule detects them.
 
-Tuy nhiên, rule phức tạp không mặc định tốt hơn rule đơn giản. Khi thêm nhiều điều kiện bắt buộc, rule có thể **giảm false positives nhưng tăng false negatives** nếu log thiếu, đến muộn hoặc schema thay đổi. Cần có luận cứ từ threat model và test, không chỉ tối ưu dashboard.
+However, complex rules are not inherently better than simple ones. Adding mandatory conditions can **cut false positives while increasing false negatives** if logs drop, arrive late, or schemas shift. Justify complexity through threat models and tests, not merely cleaner dashboards.
 
-## 3. Phân loại các kiểu tương quan
+## 3. Classification of Correlation Patterns
 
-| Kiểu | Logic tổng quát | Ví dụ | Rủi ro thiết kế |
+| Pattern | General Logic | Example | Design Risk |
 | --- | --- | --- | --- |
-| **Threshold/count** | N sự kiện thỏa điều kiện trong window | 8 login failures cùng account trong 5 phút | NAT/shared users, retries hợp lệ |
-| **Distinct count/cardinality** | Có ít nhất K tài nguyên/chủ thể khác nhau | Một principal đọc nhiều secrets khác nhau | Duplicate IDs, automation hợp lệ |
-| **Sequence/order** | A xảy ra trước B trong T | Grant quyền → đọc secret | Event đến sai thứ tự |
-| **Multi-source join** | A từ nguồn X kết hợp B từ nguồn Y | CI deploy → IAM change | Identity mapping sai |
-| **State transition** | Chuyển trạng thái bất thường | Account disabled → privileged action | State snapshot stale |
-| **Baseline/deviation** | Độ lệch so với profile đáng tin | Egress destination mới | Cold start, seasonality |
-| **Absence/missing event** | Có A nhưng thiếu B trong deadline | Job export xong nhưng không có audit record | Pipeline delay/loss làm sai kết luận |
-| **Graph/entity relation** | Liên kết nhiều identity/device/resource | User → role → instance → object access | Join key và ownership sai |
+| **Threshold/count** | N events matching condition within window | 8 login failures on same account in 5 minutes | NAT/shared users, legitimate retries |
+| **Distinct count/cardinality** | At least K distinct resources/subjects | One principal reading many distinct secrets | Duplicate IDs, legitimate automation |
+| **Sequence/order** | A occurs before B within T | Role grant → secret read | Out-of-order event arrival |
+| **Multi-source join** | A from source X joined with B from source Y | CI deploy → IAM change | Broken identity mapping |
+| **State transition** | Anomalous state change | Disabled account → privileged action | Stale state snapshot |
+| **Baseline/deviation** | Deviation from trusted profile | New egress destination | Cold start, seasonality |
+| **Absence/missing event** | A occurs yet B is missing before deadline | Export job finished without audit record | Pipeline lag/loss skews conclusions |
+| **Graph/entity relation** | Links multiple identities/devices/resources | User → role → instance → object access | Wrong join keys and ownership |
 
-### 3.1. Threshold không chỉ là “nhiều hơn một số”
+### 3.1. Thresholds Are More Than "Greater Than a Number"
 
-Rule “5 lần đăng nhập thất bại trong 5 phút” phải định nghĩa:
-- Theo **user ID**, IP, device, source network hay tổ hợp?
-- 5 là tổng events hay 5 giá trị distinct?
-- Cửa sổ sliding hay tumbling?
-- Event đến muộn có được tính lại?
-- Tài khoản test/monitoring được xử lý ra sao?
-- Alert khi vượt ngưỡng lần đầu hay mỗi event tiếp theo?
-- Nếu 5 thất bại ở 5 ứng dụng khác nhau thì có cùng scope?
+A rule for "5 failed logins in 5 minutes" must specify:
+- Grouped by **user ID**, IP, device, source network, or combination?
+- Does 5 mean total events or 5 distinct values?
+- Sliding or tumbling window?
+- Are late-arriving events re-counted?
+- How are test/monitoring accounts handled?
+- Alert once on first threshold crossing or on every subsequent event?
+- Do 5 failures across 5 different applications share the same scope?
 
-Không rõ các chi tiết này dễ khiến rule chạy khác mong đợi và khó giải thích với SOC.
+Ambiguity here causes rules to behave unexpectedly and makes them hard to explain to the SOC.
 
-### 3.2. Sequence cần định nghĩa “trước” bằng thời gian nào
+### 3.2. Sequences Must Define "Before" by Which Clock
 
-Trong hệ phân tán, event `A` có thể **xảy ra trước** nhưng **đến SIEM sau** event `B`. Engine cần nêu dùng event-time, ingest-time hay processing-time; phương án xử lý out-of-order và độ trễ phải được thử.
+In distributed systems, event `A` may **occur before** yet **reach the SIEM after** event `B`. Engines must specify event-time, ingest-time, or processing-time; out-of-order and latency handling must be tested.
 
-### 3.3. Absence detection là trường hợp khó
+### 3.3. Absence Detection Is Difficult
 
-Ví dụ “có secret read nhưng không có authorization audit tương ứng trong 2 phút”. Nếu audit bị trễ 3 phút, quy tắc có thể báo sai. Để diễn giải đúng cần đảm bảo nguồn bắt buộc, deadline, watermark, pipeline health và có thể nêu kết quả **missing evidence** thay vì kết luận **unauthorized access**.
+Example: "secret read without matching authorization audit within 2 minutes." If the audit arrives 3 minutes late, the rule false-alarms. Proper interpretation demands guaranteed mandatory sources, deadlines, watermarks, pipeline health, and potentially reporting **missing evidence** rather than concluding **unauthorized access**.
 
-## 4. Bắt đầu từ detection hypothesis và threat model
+## 4. Starting from Detection Hypotheses and Threat Models
 
-Một correlation rule tốt xuất phát từ **tình huống cần phát hiện**, không bắt đầu bằng query có vẻ hấp dẫn.
+A strong correlation rule starts from **the situation to detect**, not from a clever-looking query.
 
-### 4.1. Detection hypothesis minh họa
+### 4.1. Illustrative Detection Hypothesis
 
-> Sau khi principal được cấp quyền quản trị cao, việc principal đó truy cập secret nhạy cảm trong khoảng thời gian ngắn là tín hiệu sử dụng quyền mới cần kiểm tra, trừ khi có bằng chứng hợp lệ về thao tác quản trị đã được phê duyệt.
+> After a principal receives high administrative privileges, accessing a sensitive secret within a short window signals newly used privileges requiring inspection, unless valid evidence exists of an approved administrative task.
 
-**Mục tiêu phát hiện:** xác định nhanh chuỗi hành vi có thể biểu thị sử dụng quyền nhạy cảm bất thường.
+**Detection objective:** quickly identify behavior chains potentially indicating abnormal use of sensitive privileges.
 
-**Rủi ro liên quan:** cấp quyền quá mức, credential compromise, privilege misuse hoặc sai quy trình break-glass.
+**Related risks:** excessive permissions, credential compromise, privilege misuse, or flawed break-glass procedures.
 
-**Giả định:** cloud audit ghi được cả role-grant và secret-read với định danh cùng kiểu, timestamp đáng tin và phạm vi account rõ.
+**Assumptions:** cloud audit records both role-grant and secret-read with matching identifier types, trustworthy timestamps, and clear account scope.
 
-**Phản chứng:** hoạt động cấp quyền theo change ticket, bảo trì đã duyệt, service identity được sử dụng đúng quy trình.
+**Counter-evidence:** role grant tied to a change ticket, approved maintenance, service identity operating per procedure.
 
-**Giới hạn:** rule không biết mọi hình thức privilege misuse, không phát hiện hành vi trước grant, hoặc truy cập secret qua đường không phát ra event cần thiết.
+**Limitations:** the rule does not know all forms of privilege misuse, misses activity preceding the grant, and misses secret access along paths that emit no required events.
 
-### 4.2. Cấu trúc yêu cầu phát hiện
+### 4.2. Structure of a Detection Requirement
 
-Một record nên có:
-- `DETECT-ID` và owner;
-- threat scenario/risk ID và tài sản được bảo vệ;
-- mô tả hành vi cần phát hiện;
-- nguồn log bắt buộc và event contract;
-- correlation keys, điều kiện, cửa sổ thời gian;
+A record should capture:
+- `DETECT-ID` and owner;
+- threat scenario/risk ID and protected asset;
+- description of behavior to detect;
+- mandatory log sources and event contract;
+- correlation keys, conditions, time windows;
 - scope (accounts, regions, clusters, tenants);
-- severity/confidence dự kiến và enrichment;
-- tiêu chí alert, suppression/dedup;
-- phương án kiểm thử positive/negative;
-- các điều kiện dữ liệu đến muộn, thiếu hoặc không tin cậy;
-- nơi lưu rule/version và review approvals;
-- runbook, escalation path và bằng chứng.
+- expected severity/confidence and enrichment;
+- alert criteria, suppression/dedup;
+- positive/negative test plan;
+- handling of late, missing, or untrusted data;
+- rule storage/version and review approvals;
+- runbook, escalation path, and evidence.
 
-### 4.3. Tách detection khỏi điều tra và phản ứng
+### 4.3. Separating Detection from Investigation and Response
 
-Rule đưa ra **tín hiệu điều tra**, không thay người đánh giá kết luận chủ thể ác ý. Runbook có thể yêu cầu đối chiếu change ticket, owner, lịch bảo trì, vị trí đăng nhập, quyền và ảnh hưởng. Nếu có automation response như khóa account, cần **ủy quyền, điều kiện tin cậy, rollback và giới hạn tác động** riêng.
+Rules emit **investigative signals**, never replacing human judgment on malicious intent. Runbooks may direct cross-checking change tickets, owners, maintenance windows, login locations, permissions, and impact. If automated responses like account locking exist, they require separate **authorization, confidence thresholds, rollbacks, and blast-radius limits**.
 
-## 5. Data contract: điều kiện cần để tương quan đúng
+## 5. Data Contracts: Prerequisites for Accurate Correlation
 
-Một rule dù logic chính xác vẫn có thể sai nếu các sự kiện nguồn thiếu trường hoặc sai ngữ nghĩa.
+Even logically sound rules fail if source events lack fields or carry mismatched semantics.
 
-### 5.1. Event schema tối thiểu
+### 5.1. Minimum Event Schema
 
-| Field | Mục đích | Ví dụ và lưu ý |
+| Field | Purpose | Example and Notes |
 | --- | --- | --- |
-| `event_id` | Định danh bản ghi/dedup | ID cần đủ ổn định, nguồn tin cậy |
-| `event_type` | Phân loại sự kiện | `iam.role_granted` hoặc `secret.read` |
-| `event_time` | Thời điểm hành động tại nguồn | UTC và nguồn thời gian rõ |
-| `ingested_at` | Thời điểm SIEM/collector nhận | Dùng đo lag và out-of-order |
-| `cloud_account_ref` | Phạm vi account/project | Không dùng tên account hiển thị tùy ý |
-| `environment` | Prod/staging/DR | Tránh trộn false correlation |
-| `actor_ref` | Chủ thể thực thi hành động | Principal đã xác thực ở trust boundary |
-| `target_principal_ref` | Người được cấp quyền | Khác actor của sự kiện grant |
-| `resource_ref` | Tài nguyên bị tác động | Secret/object/service được định danh |
-| `action` | Hành động có ngữ nghĩa rõ | Grant, read, export, revoke |
-| `outcome` | Thành công/từ chối/lỗi | Không dùng HTTP 200 thay authz decision |
-| `request_id / trace_id` | Liên kết các request/spans | Không phải proof of principal |
-| `source_system` | Nguồn event | IdP/cloud/API/worker/collector |
-| `schema_version` | Quản lý parser | Phát hiện breaking change |
-| `trust_level` | Nguồn được xác minh hay user-supplied | Không join trên dữ liệu không đáng tin |
+| `event_id` | Record ID/dedup | Needs stability and trusted source |
+| `event_type` | Event classification | `iam.role_granted` or `secret.read` |
+| `event_time` | Action timestamp at source | UTC and clear time source |
+| `ingested_at` | Time received by SIEM/collector | Used to measure lag and out-of-order |
+| `cloud_account_ref` | Account/project scope | Avoid arbitrary display account names |
+| `environment` | Prod/staging/DR | Prevent cross-environment false correlation |
+| `actor_ref` | Subject executing action | Principal verified at trust boundary |
+| `target_principal_ref` | Recipient of privilege | Differs from grant event's actor |
+| `resource_ref` | Affected resource | Identified secret/object/service |
+| `action` | Semantically clear action | Grant, read, export, revoke |
+| `outcome` | Success/denied/error | Do not treat HTTP 200 as authz decision |
+| `request_id / trace_id` | Links requests/spans | Not proof of principal |
+| `source_system` | Event origin | IdP/cloud/API/worker/collector |
+| `schema_version` | Parser management | Detects breaking changes |
+| `trust_level` | Verified source vs. user-supplied | Never join on untrusted data |
 
-**Không bắt buộc mỗi loại event đều có mọi field**. Nhưng các field rule sử dụng phải có tính hiện diện, loại dữ liệu và semantics được kiểm chứng.
+**Not every event type needs every field.** However, fields used by the rule must have verified presence, data types, and semantics.
 
-### 5.2. Hai event JSON giả lập
+### 5.2. Two Synthetic JSON Events
 
 ```json
 {
@@ -203,95 +203,95 @@ Một rule dù logic chính xác vẫn có thể sai nếu các sự kiện ngu�
 }
 ```
 
-Hai event này là **dữ liệu mẫu phục vụ học tập**, không phải log có thật. Không chứa secret value, access token hay dữ liệu khách hàng.
+These two events are **sample data for learning**, not real logs. They contain no secret values, access tokens, or customer data.
 
-**Điểm quan trọng:** trong event cấp quyền, `actor_ref=admin-test-1` là người cấp quyền, còn `target_principal_ref=svc-export-7` mới là người được cấp. Trong event đọc secret, `actor_ref=svc-export-7` là người dùng quyền. Nếu join nhầm grant.actor với read.actor, rule sẽ bỏ qua tình huống đúng hoặc phát alert cho hành vi khác.
+**Key point:** in the grant event, `actor_ref=admin-test-1` is the granter, while `target_principal_ref=svc-export-7` is the grantee. In the secret read event, `actor_ref=svc-export-7` is the actor exercising the privilege. Joining `grant.actor` to `read.actor` by mistake will miss valid cases or alert on unrelated activity.
 
-### 5.3. Chuẩn hóa danh tính cần tránh nhập nhằng
+### 5.3. Identity Normalization Must Avoid Ambiguity
 
-Một người dùng có thể có các biểu diễn:
-- email hiển thị;
-- user ID nội bộ;
+One user may appear under multiple representations:
+- display email;
+- internal user ID;
 - cloud principal ID/ARN;
 - federated session;
-- role assumed bởi workload;
-- service account hoặc managed identity.
+- role assumed by a workload;
+- service account or managed identity.
 
-Không nên nối hai event chỉ vì email hay tên service giống nhau. Identity normalization cần quy tắc đáng tin, xét account/tenant, phiên và thời gian. Một role assumption có thể tạo **session principal** khác identity gốc; muốn correlate cần quan hệ được audit xác thực, không suy đoán bằng chuỗi.
+Never link two events merely because emails or service names match. Identity normalization requires trusted rules accounting for account/tenant, session, and timing. Role assumption can create a **session principal** distinct from the original identity; correlation requires audit-verified lineage, not string guesswork.
 
-### 5.4. Entity resolution theo scope
+### 5.4. Scoped Entity Resolution
 
-**Join key** có thể là `(cloud_account_ref, target_principal_ref)` ở grant và `(cloud_account_ref, actor_ref)` ở read. Với ứng dụng multi-tenant có thể cần thêm `tenant_ref` hoặc `resource_owner_ref`. Không cho phép hai account khác nhau cùng principal name bị gộp thành một.
+The **join key** can be `(cloud_account_ref, target_principal_ref)` on grants and `(cloud_account_ref, actor_ref)` on reads. Multi-tenant apps may also need `tenant_ref` or `resource_owner_ref`. Never allow identical principal names across separate accounts to merge.
 
-Nếu principal đổi tên hoặc được migrate, cần bảng ánh xạ có thời điểm hiệu lực. Dùng mapping hiện tại cho log lịch sử có thể gây liên kết sai.
+If a principal is renamed or migrated, maintain an effective-dated mapping table. Applying current mappings to historical logs causes false linkages.
 
-## 6. Cửa sổ thời gian: event-time, processing-time và late events
+## 6. Time Windows: Event-Time, Processing-Time, and Late Events
 
-### 6.1. Window types
+### 6.1. Window Types
 
-| Cửa sổ | Cách hoạt động | Phù hợp với |
+| Window | How It Works | Suited For |
 | --- | --- | --- |
-| **Tumbling window** | Chia thời gian thành khối không chồng lấn | Thống kê hoạt động theo mỗi 5 phút |
-| **Sliding/hopping window** | Cửa sổ chồng lấn hoặc trượt theo bước | Burst trong bất kỳ 5 phút |
-| **Session window** | Nhóm các event có khoảng cách không vượt idle gap | Một phiên thao tác bất thường |
-| **Sequence window** | B tìm thấy trong T sau A và đúng thứ tự | Role grant → secret read |
-| **Calendar window** | Theo giờ/ngày hoặc lịch nghiệp vụ | Thay IAM ngoài maintenance window |
+| **Tumbling window** | Splits time into non-overlapping blocks | Activity statistics every 5 minutes |
+| **Sliding/hopping window** | Overlapping or step-advancing windows | Bursts in any 5-minute span |
+| **Session window** | Groups events separated by less than an idle gap | Anomalous operational sessions |
+| **Sequence window** | B occurs within T after A in order | Role grant → secret read |
+| **Calendar window** | By hour/day or business schedule | IAM changes outside maintenance windows |
 
-Một tumbling window 10:00–10:05 và 10:05–10:10 có thể bỏ sót 5 lỗi xảy ra từ 10:04 đến 10:06 nếu quy tắc đếm theo từng khối. Sliding window có thể phát hiện nhưng tốn state và dễ tạo nhiều alerts trùng.
+Tumbling windows of 10:00–10:05 and 10:05–10:10 can miss 5 failures spanning 10:04 to 10:06 if counted per block. Sliding windows catch them yet consume more state and can emit duplicate alerts.
 
-### 6.2. Event-time khác ingestion-time
+### 6.2. Event-Time Differs from Ingestion-Time
 
-- **Event-time:** lúc hành động thực sự xảy ra theo nguồn phát event.
-- **Ingestion-time:** lúc collector/SIEM nhận event.
-- **Processing-time:** lúc rule engine xử lý event.
+- **Event-time:** when the action actually happened per the emitting source.
+- **Ingestion-time:** when the collector/SIEM received the event.
+- **Processing-time:** when the rule engine processed the event.
 
-Với hai event A xảy ra lúc 10:02 và B lúc 10:08, event B có thể đến trước nếu pipeline của A bị trễ. Một engine chỉ xét thứ tự nhận event có thể không phát hiện chuỗi **A trước B**, dù thứ tự thực tế đúng.
+With event A occurring at 10:02 and B at 10:08, B may arrive first if A's pipeline lags. An engine inspecting only arrival order may miss the sequence **A before B**, even though actual order matches.
 
-### 6.3. Watermark và allowed lateness
+### 6.3. Watermarks and Allowed Lateness
 
-Hệ thống streaming có thể chờ một **allowed lateness** (ví dụ 2 phút) trước khi kết luận cửa sổ đã đủ ổn định. Watermark là cách thể hiện tiến độ event-time mà engine tin rằng phần lớn dữ liệu trước mốc đó đã đến, không phải lời bảo đảm tuyệt đối.
+Streaming systems can wait an **allowed lateness** (e.g., 2 minutes) before considering a window sufficiently complete. A watermark expresses event-time progress where the engine expects most earlier data has arrived—not an absolute guarantee.
 
-Ví dụ:
-- A xảy ra 10:02 nhưng được ingest 10:09.
-- B xảy ra 10:08 và được ingest 10:08:14.
-- Event-time sequence đúng nhưng arrival order đảo.
-- Engine phải hỗ trợ xử lý lại state hoặc chờ watermark phù hợp; nếu không rule có false negative.
+Example:
+- A occurs at 10:02 yet ingests at 10:09.
+- B occurs at 10:08 and ingests at 10:08:14.
+- Event-time order is valid, while arrival order is inverted.
+- The engine must support reprocessing state or holding appropriate watermarks; otherwise the rule suffers false negatives.
 
-Lựa chọn allowed lateness là đánh đổi **độ trễ alert** với **độ bao phủ dữ liệu trễ**. Với control-plane event có SLA đến muộn, có thể cần khoảng đệm dài hơn; với cảnh báo phản ứng khẩn, có thể có early alert và late reconciliation.
+Choosing allowed lateness trades off **alert latency** against **late-data coverage**. Control-plane events with longer delivery SLAs may need larger buffers; urgent response alerts may emit early alerts plus late reconciliation.
 
-### 6.4. Cửa sổ không thay thế clock accuracy
+### 6.4. Windows Do Not Replace Clock Accuracy
 
-Nguồn event có thể lệch đồng hồ, ghi timestamp client-controlled hoặc dùng local timezone. Phải chuẩn hóa UTC, phân biệt thời gian đáng tin và client-supplied, theo dõi clock skew, và nêu giới hạn nếu không thể bảo đảm thứ tự.
+Event sources may suffer clock drift, log client-controlled timestamps, or emit local timezones. Normalize to UTC, separate trusted from client-supplied timestamps, monitor clock skew, and document limits when ordering cannot be guaranteed.
 
-### 6.5. TTL và state cleanup
+### 6.5. TTL and State Cleanup
 
-Correlation engine phải giữ state cho những sự kiện có thể ghép, thường ít nhất bằng window cộng tolerance cho late events theo ngữ nghĩa engine. Giữ state quá ngắn gây missed detections; giữ quá lâu làm tăng memory, chi phí và nguy cơ ghép sai. Sau khi alert, việc xóa hoặc giữ state phải theo quy tắc dedup/suppression được thiết kế.
+A correlation engine must retain state for candidate events at least for the window plus late-event tolerance per engine semantics. Too short a TTL causes missed detections; too long increases memory, cost, and false joins. After alerting, state cleanup or retention must follow the designed dedup/suppression policy.
 
-## 7. Các thành phần cấu thành một rule có thể review
+## 7. Components of a Reviewable Rule
 
-Một correlation rule nên có cấu trúc đủ rõ để người khác kiểm tra:
+A correlation rule should be structured clearly enough for peer inspection:
 
-1. **Rule identity/version:** ID, tên, owner, version và trạng thái.
-2. **Hypothesis/requirements:** mối đe dọa và điều muốn nhận diện.
-3. **Required sources:** event types, schema versions và data-health requirements.
-4. **Filters:** chỉ các events có outcome/role/resource liên quan.
-5. **Join/group keys:** identity, account, tenant, resource hoặc session.
-6. **Temporal semantics:** window, order, event-time và late arrivals.
-7. **Aggregation:** count, distinct count, sum hoặc state transition.
+1. **Rule identity/version:** ID, name, owner, version, and status.
+2. **Hypothesis/requirements:** threat and target condition.
+3. **Required sources:** event types, schema versions, and data-health requirements.
+4. **Filters:** solely relevant outcome/role/resource events.
+5. **Join/group keys:** identity, account, tenant, resource, or session.
+6. **Temporal semantics:** window, order, event-time, and late arrivals.
+7. **Aggregation:** count, distinct count, sum, or state transition.
 8. **Enrichment:** asset criticality, approved change, user risk, ownership.
-9. **Exclusions/suppressions:** điều kiện giới hạn, owner và expiry.
-10. **Alert strategy:** lúc nào emit, dedup và alert grouping.
-11. **Severity/confidence:** dựa trên điều kiện và ngữ cảnh, không cố định tùy tiện.
+9. **Exclusions/suppressions:** bounded conditions, owner, and expiry.
+10. **Alert strategy:** when to emit, dedup, and alert grouping.
+11. **Severity/confidence:** tied to conditions and context, not fixed arbitrarily.
 12. **Evidence payload:** event IDs, timestamps, source, keys, rule version, explanation.
-13. **Tests:** positive, negative, boundary, missing/late/duplicate và performance.
-14. **Response/runbook:** ai triage, bước xác minh, escalation và automation có quyền.
-15. **Coverage/limitations:** nơi chưa triển khai hoặc chưa có log.
+13. **Tests:** positive, negative, boundary, missing/late/duplicate, and performance.
+14. **Response/runbook:** triage owner, verification steps, escalation, and authorized automation.
+15. **Coverage/limitations:** undeployed scopes or missing logs.
 
-### 7.1. Minh họa rule dạng YAML theo DSL giả định
+### 7.1. Illustrative Rule in Hypothetical YAML DSL
 
 ```yaml
-# DSL minh họa học thuật: không phải cú pháp của Sigma, Splunk, KQL,
-# Elastic hoặc một SIEM cụ thể. Cần chuyển dịch và kiểm thử theo engine.
+# Educational illustrative DSL: NOT syntax for Sigma, Splunk, KQL,
+# Elastic, or any specific SIEM. Must be translated and tested per engine.
 correlation_rule:
   id: "DET-IAM-SECRET-001"
   title: "Privileged role granted then sensitive secret read"
@@ -342,17 +342,17 @@ correlation_rule:
     temporal: ["DET-IAM-SECRET-001-T01"]
 ```
 
-Đây là **mẫu mô hình logic**, không được nạp trực tiếp vào một công cụ như thể là schema chuẩn. Các engine có khả năng và semantics khác nhau, đặc biệt về sequence, late events, stream processing, YAML schema và custom enrichment. Rule trên chủ động biểu diễn điều kiện an toàn về **source health** để thiếu log không bị gọi nhầm là “không có hành vi”.
+This is a **logical model template**, not meant to be loaded directly into any tool as a standard schema. Engines differ in capabilities and semantics, particularly around sequences, late events, stream processing, YAML schemas, and custom enrichment. The rule explicitly encodes **source health** safety handling so missing logs are never mistaken for "no activity."
 
-### 7.2. Phân biệt scope, condition và enrichment
+### 7.2. Distinguishing Scope, Condition, and Enrichment
 
-- **Scope:** ở account/cluster/tenant nào rule phải hoạt động.
-- **Condition:** sự kiện và quan hệ nào bắt buộc để phát alert.
-- **Enrichment:** thông tin giúp triage và phân loại ưu tiên.
+- **Scope:** which accounts/clusters/tenants the rule covers.
+- **Condition:** which events and relationships are mandatory to fire an alert.
+- **Enrichment:** details aiding triage and priority classification.
 
-Không phải mọi enrichment nên là điều kiện bắt buộc. Ví dụ change ticket API tạm lỗi: nếu rule bắt buộc `ticket=unapproved` mới phát alert, nó có thể im lặng vì không lấy được ticket. Có thể phát một alert có trạng thái **approval unknown** và yêu cầu review, thay vì bỏ qua tín hiệu.
+Not every enrichment should be a mandatory filter. Suppose the change-ticket API temporarily fails: if the rule requires `ticket=unapproved` to fire, it could go silent simply because tickets are unreachable. Instead, emit an alert marked **approval unknown** for review rather than dropping the signal.
 
-## 8. Kiến trúc triển khai một correlation pipeline
+## 8. Implementation Architecture of a Correlation Pipeline
 
 ```mermaid
 flowchart LR
@@ -373,40 +373,40 @@ flowchart LR
     MON --> SOC
 ```
 
-Các điểm cần review:
-- Nguồn log có thật sự bật ở mọi account/project/region cần thiết?
-- Bộ lọc collection có loại nhầm event `iam.role_granted` hoặc `secret.read`?
-- Schema version và parser có đồng bộ không?
-- State store có đủ TTL, khả năng khôi phục và giám sát lag?
-- Nếu một nguồn bị thiếu, rule đánh dấu **DEGRADED** hay im lặng?
-- SIEM có ghi phiên bản rule và các event IDs khi phát alert?
-- Quyền sửa rule, tắt detector hoặc xóa alert được audit không?
-- Có thể replay test dataset để xác minh lại kết quả khi nâng engine không?
+Items to review:
+- Are log sources genuinely enabled across all required accounts/projects/regions?
+- Do collection filters accidentally drop `iam.role_granted` or `secret.read` events?
+- Are schema versions and parsers synchronized?
+- Does the state store have sufficient TTL, recovery capability, and lag monitoring?
+- If a source drops, does the rule mark **DEGRADED** or go silent?
+- Does the SIEM record rule version and event IDs when firing alerts?
+- Are rights to edit rules, disable detectors, or delete alerts audited?
+- Can test datasets be replayed to re-verify results upon engine upgrades?
 
-### 8.1. Kiến trúc nhiều môi trường
+### 8.1. Multi-Environment Architecture
 
-Staging, production và disaster recovery có thể dùng pipelines hoặc destinations khác nhau. Cần ngăn **event test của staging tương quan nhầm với production**. Khóa group nên bao gồm context được xác minh, và data access policy phải giới hạn người xem theo môi trường, tenant và mục đích.
+Staging, production, and disaster recovery may use separate pipelines or destinations. Prevent **staging test events from accidentally correlating with production**. Grouping keys must include verified environment context, and data access policies must restrict visibility by environment, tenant, and purpose.
 
-### 8.2. Điều gì xảy ra khi engine bị gián đoạn?
+### 8.2. What Happens When the Engine Experiences an Outage?
 
-Đánh giá:
-1. Buffer có giữ event và giới hạn dung lượng không?
-2. Engine có checkpoint state/replay không?
-3. Replayed events có làm phát lại alerts?
-4. State đã mất có thể được reconstruct từ event log gốc không?
-5. Rule versions khi replay có được ghi rõ?
-6. Có phát hiện khoảng thời gian không được kiểm tra không?
-7. Khi khôi phục, ai xác nhận backlog được xử lý đủ?
-8. Có dashboard health và alert tới SOC/Platform?
+Evaluate:
+1. Does the buffer retain events, and what are its capacity limits?
+2. Does the engine checkpoint state and support replay?
+3. Do replayed events trigger duplicate alerts?
+4. Can lost state be reconstructed from raw event logs?
+5. Are rule versions during replay clearly recorded?
+6. Are uninspected time intervals detected?
+7. Upon recovery, who verifies the backlog was fully processed?
+8. Are health dashboards and alerts sent to SOC/Platform?
 
-**Không có alert trong giai đoạn engine down không phải bằng chứng hệ thống không bị tấn công.**
+**Zero alerts during an engine outage is not evidence that the system was unattacked.**
 
-## 9. Logic tương quan dạng SQL minh họa
+## 9. Illustrative SQL-Style Correlation Logic
 
-Một số hệ thống SIEM hỗ trợ truy vấn bảng sự kiện hoặc cách diễn đạt tương tự SQL. Query sau là **SQL-style pseudocode**: tên bảng, JSON extraction, so sánh timestamp và cú pháp có thể phải đổi tùy engine. Nó minh họa rõ **khóa join và khoảng thời gian**.
+Some SIEM platforms support SQL-like queries over event tables. The query below is **SQL-style pseudocode**: table names, JSON extraction, timestamp comparisons, and syntax vary by engine. It highlights **join keys and time bounds**.
 
 ```sql
--- Minh họa, KHÔNG phải câu lệnh được bảo đảm chạy trên mọi SIEM.
+-- Illustrative, NOT guaranteed to run across every SIEM.
 WITH grants AS (
     SELECT
         event_id AS grant_event_id,
@@ -450,19 +450,19 @@ WHERE r.read_at >= g.granted_at
   AND r.read_at <= g.granted_at + INTERVAL '15' MINUTE;
 ```
 
-**Ý nghĩa:** một grant thành công cho P được nối với một read do P thực hiện, cùng account/environment, trong 15 phút sau grant. Query chưa xử lý late events, duplicate source records, runtime watermarks, approved change context, severity hoặc suppression; các yêu cầu này thuộc phần thực thi và policy vận hành.
+**Meaning:** a successful grant to P joins with a read by P in the same account/environment within 15 minutes after the grant. The query does not handle late events, duplicate source records, runtime watermarks, approved change context, severity, or suppression; those belong to runtime execution and operational policy.
 
-### 9.1. Nếu có nhiều grant trùng nhau
+### 9.1. If Multiple Overlapping Grants Exist
 
-Một read có thể match nhiều grants cho cùng principal. Nếu mỗi match tạo một alert, analyst có thể nhận nhiều cảnh báo cho một hành vi. Cần xác định grouping/dedup strategy, ví dụ một alert theo `(account, principal, secret, risk episode)`, kèm danh sách grants hỗ trợ. Dedupe không được xóa bằng chứng chuỗi thực sự khác nhau.
+One read may match several grants for the same principal. If each match emits an alert, analysts receive multiple alerts for one behavior. Define a grouping/dedup strategy, such as one alert per `(account, principal, secret, risk episode)`, attaching all supporting grants. Dedup must not erase genuinely distinct chains of evidence.
 
-### 9.2. Nếu role bị thu hồi trước read
+### 9.2. If the Role Was Revoked Before the Read
 
-Rule ở trên **không kiểm tra hiệu lực quyền tại thời điểm read**. Một role grant rồi revoke trước read có thể vẫn được match theo cửa sổ, dù read thành công qua một quyền khác. Để phát hiện chính xác “sử dụng quyền vừa cấp” cần model trạng thái role, revoke events, trusted effective-permission evidence và cách engine xử lý các thay đổi đan xen. Nếu không có nguồn này, diễn giải alert phải là **temporal association**, không phải quan hệ nhân quả đã được chứng minh.
+The rule above **does not verify effective privilege at read time**. A role granted and then revoked before the read can still match within the window, even if the read succeeded via a separate permission. Accurately detecting "use of newly granted privilege" requires modeling role state, revoke events, trusted effective-permission evidence, and interleaved changes. Without that data, the alert must be interpreted as a **temporal association**, not proven causality.
 
-## 10. Ví dụ thuật toán offline bằng Python để hiểu sequence
+## 10. Offline Python Algorithm Example to Understand Sequencing
 
-Ví dụ dưới đây cố tình đơn giản và **chỉ xử lý một tập sự kiện test đã được chuẩn hóa**. Nó chạy theo event-time sau khi sắp xếp, không có streaming watermark, clock-skew correction, runtime state checkpoint hay production alert routing. Không dùng để thay thế SIEM production.
+The example below is intentionally simple and **processes only a normalized test event list**. It evaluates by sorted event-time without streaming watermarks, clock-skew correction, runtime state checkpoints, or production alert routing. Never use it as a production SIEM replacement.
 
 ```python
 from datetime import datetime, timedelta, timezone
@@ -535,9 +535,9 @@ def correlate_grant_then_read(events: list[dict]) -> list[dict]:
     return alerts
 ```
 
-**Giới hạn có chủ đích:** cách lưu `grants` trên đây không có TTL/state eviction, không có dedup ở cấp alert, không xử lý revoke, không xác minh nguồn/schema và có thể phát nhiều match cho cùng read. Nó phù hợp làm **mô hình tham chiếu để test logic**, không được triển khai trực tiếp trên dòng log production có độ lớn không giới hạn.
+**Intentional limitations:** this `grants` store has no TTL/state eviction, no alert-level dedup, no revoke handling, no source/schema verification, and can emit multiple matches for the same read. It works as a **reference model for testing logic**, not for direct deployment on unbounded production log streams.
 
-### 10.1. Test fixture nhỏ
+### 10.1. Small Test Fixture
 
 ```python
 sample = [
@@ -570,64 +570,64 @@ assert alerts[0]["grant_event_id"] == "g1"
 assert alerts[0]["read_event_id"] == "r1"
 ```
 
-Ở fixture này, phần tử `r1` được đặt **trước** `g1` trong list để minh họa thứ tự nhận không trùng event-time. Hàm offline sắp xếp đúng thứ tự thời gian và tạo một alert. Trong streaming thực, phải có policy về late arrival thay vì mặc định mọi event đã sẵn sàng để sort.
+In this fixture, `r1` appears **before** `g1` in the list to illustrate arrival order diverging from event-time. The offline function sorts chronologically and emits one alert. In real streaming, define a late-arrival policy rather than assuming all events are already present to sort.
 
-### 10.2. Test phủ định cần bổ sung
+### 10.2. Negative Tests to Add
 
-- Read xảy ra **trước** grant → không match.
-- Read cách grant **hơn 15 phút** → không match.
-- Account hoặc environment khác → không match.
-- Principal tên giống nhưng ID thực khác → không match.
-- Grant không thành công hoặc không thuộc privileged roles → không match.
-- Read bị từ chối hoặc resource không thuộc nhóm nhạy cảm → không match.
-- Duplicate event ID → không tạo alert nhân đôi.
-- Event thiếu field bắt buộc → validation error/degraded, không âm thầm suy default.
-- Event nguồn chưa đến → trạng thái nguồn chưa đủ coverage, không gọi là negative proof.
-- Revoke xuất hiện giữa hai event → cần model trạng thái nếu detection claim đòi hỏi quyền đang hiệu lực.
+- Read occurs **before** grant → no match.
+- Read occurs **more than 15 minutes** after grant → no match.
+- Different account or environment → no match.
+- Same principal display name, different actual ID → no match.
+- Unsuccessful grant or non-privileged role → no match.
+- Denied read or non-sensitive resource → no match.
+- Duplicate event ID → no duplicate alerts.
+- Event missing required field → validation error/degraded, not silent defaults.
+- Source event not yet arrived → insufficient source coverage, not negative proof.
+- Revoke occurs between events → requires state modeling if the detection claim demands active privileges.
 
-## 11. Use case khác: thất bại đăng nhập rồi thành công
+## 11. Another Use Case: Failed Logins Followed by Success
 
-Một correlation rule phổ biến nhận diện nhiều lần login thất bại và sau đó login thành công. Đây có thể là dấu hiệu credential guessing hoặc người dùng nhập sai mật khẩu nhiều lần rồi đăng nhập đúng.
+A common correlation rule detects multiple failed logins followed by a successful login. This may indicate credential guessing or a user mistyping a password several times before succeeding.
 
-### 11.1. Định nghĩa minh họa
+### 11.1. Illustrative Definition
 
-> Với cùng account identity, nếu có ít nhất 8 lần xác thực thất bại trong cửa sổ trượt 5 phút, sau đó có login thành công trong 3 phút tiếp theo, tạo alert có bối cảnh IP/device, mức rủi ro identity và các bằng chứng liên quan.
+> For the same account identity, if at least 8 authentication failures occur in a 5-minute sliding window, followed by a successful login within the next 3 minutes, emit an alert with IP/device context, identity risk level, and supporting evidence.
 
-Phải làm rõ:
-- Cửa sổ “8 thất bại” tính theo user hay username string?
-- Thành công phải cùng source IP hay cùng identity là đủ?
-- MFA/step-up challenge có được coi là login success hoàn chỉnh không?
-- User đã disable hoặc bị lockout có thể phát event nào?
-- Retries do client/IdP có tạo nhiều bản ghi cho một attempt không?
-- IP NAT dùng chung có làm sai correlation không?
-- Có dịch vụ health check hoặc test identity được duyệt không?
-- Source event có được gửi tới SIEM trong mọi region/tenant không?
+Questions to clarify:
+- Is the "8 failures" window keyed by user ID or raw username string?
+- Must the success come from the same source IP, or is same identity enough?
+- Does an MFA/step-up challenge count as a complete login success?
+- Which events does a disabled or locked-out user emit?
+- Do client/IdP retries create multiple records per attempt?
+- Do shared NAT IPs distort correlation?
+- Are there authorized health checks or test identities?
+- Are source events shipped to the SIEM across all regions/tenants?
 
-### 11.2. Không chỉ dùng source IP làm identity
+### 11.2. Do Not Use Source IP Alone as Identity
 
-Một công ty có hàng trăm người dùng sau cùng NAT; attacker cũng có thể thay IP. Correlate chỉ theo IP có thể ghép hành vi của nhiều user, gây false positives. Theo username thuần cũng có vấn đề rename/case normalization. Nên dùng identity ID được hệ thống xác nhận, kết hợp source context khi giúp phân tích.
+A company may have hundreds of users behind one NAT; attackers can also rotate IPs. Correlating solely on IP merges distinct users' behavior, creating false positives. Keying on raw usernames suffers from rename and case-normalization issues. Use a system-verified identity ID, adding source context to aid analysis.
 
-### 11.3. Threshold có thể bị “tối ưu” sai
+### 11.3. Thresholds Can Be Wrongly "Optimized"
 
-Tăng ngưỡng đến mức gần như không còn alert có thể giúp dashboard sạch nhưng tăng false negatives. Giảm ngưỡng quá thấp có thể gây alert fatigue. Ngưỡng nên được chọn từ threat model, test data, hoạt động bình thường và mức độ rủi ro; được review theo phiên bản và thời gian.
+Raising thresholds until alerts almost vanish cleans dashboards while raising false negatives. Setting thresholds too low causes alert fatigue. Select thresholds from threat models, test data, normal baselines, and risk levels; review them across versions and over time.
 
-## 12. Use case SaaS multi-tenant: denied access, export và data flow
+## 12. Multi-Tenant SaaS Use Case: Denied Access, Exports, and Data Flow
 
-Giả sử hệ thống SaaS có:
-- `tenant-a` và `tenant-b`;
-- user B đăng nhập hợp lệ thuộc B;
-- `doc-a` có owner tenant A;
-- API đọc/tải tài liệu;
-- queue, export worker và object storage;
-- application authorization logs, export events, gateway logs và cloud storage audit.
+Suppose a SaaS platform has:
+- `tenant-a` and `tenant-b`;
+- user B legitimately authenticated in B;
+- `doc-a` owned by tenant A;
+- a document read/download API;
+- queue, export worker, and object storage;
+- application authorization logs, export events, gateway logs, and cloud storage audits.
 
-### 12.1. Detection hypothesis
+### 12.1. Detection Hypothesis
 
-> User B liên tục thử truy cập tài liệu ngoài quyền, sau đó có export job hoặc download output liên quan cùng object ngoài tenant. Đây là tín hiệu cần kiểm tra nguy cơ object-level authorization bị bypass hoặc luồng xử lý bất đồng bộ thiếu kiểm soát.
+> User B repeatedly attempts to access documents outside their permissions, followed by an export job or output download referencing the same cross-tenant object. This signals the need to check for object-level authorization bypass or uncontrolled async processing flows.
 
-Một điều kiện **“download allowed”** không tự chứng minh vi phạm. Để khẳng định cross-tenant, phải có **trusted ownership mapping** hoặc audit record về quyết định quyền ở tầng nghiệp vụ. Tài nguyên có thể được chia sẻ hợp lệ qua chính sách; cần đối chiếu share grants và hiệu lực của chúng tại thời điểm truy cập.
+A **"download allowed"** event does not prove a violation by itself. Confirming cross-tenant access requires **trusted ownership mapping** or business-layer authorization decision audit records. Resources may be legitimately shared by policy; reconcile share grants and their validity at access time.
 
-### 12.2. Một event flow cần tương quan
+### 12.2. An Event Flow to Correlate
 
 ```mermaid
 sequenceDiagram
@@ -639,7 +639,7 @@ sequenceDiagram
     participant D as Detector
     participant SOC as Security Operations
 
-    B->>API: Request doc-a (B khác owner A)
+    B->>API: Request doc-a (B not owner A)
     API-->>D: authz.denied + actor + doc-a
     B->>API: Request export doc-a
     API->>Q: job-id + trusted context
@@ -649,170 +649,170 @@ sequenceDiagram
     W-->>D: export.completed + output ref
     S-->>D: service-principal object access
     D-->>D: Correlate identity, job, object, time
-    D-->>SOC: Alert có event IDs và bối cảnh kiểm chứng
+    D-->>SOC: Alert with event IDs and verifiable context
 ```
 
-Sơ đồ minh họa **một chuỗi sự kiện có thể quan sát**, không khẳng định hệ thống đang có lỗi. Một detector không nên gửi cảnh báo tới người dùng B trong vai trò phản ứng tự động nếu chính sách không yêu cầu; đầu ra của rule là evidence/alert cho đội có thẩm quyền. Trong thực tế, `export.completed` có thể là hợp lệ vì job đã lọc tài liệu không được phép; phải xem output và decision trong ngữ cảnh an toàn.
+The diagram illustrates **an observable event sequence**, not an assertion that the system is flawed. A detector should not automatically notify user B as a response unless policy dictates; rule output is evidence/alerts for authorized responders. In practice, `export.completed` might be benign because the job filtered out unauthorized documents; inspect output and decisions in a safe context.
 
-### 12.3. Những khóa tương quan
+### 12.3. Correlation Keys
 
-| Nguồn | Join key đề xuất | Cảnh báo |
+| Source | Proposed Join Key | Warning |
 | --- | --- | --- |
-| User session/API | Trusted principal ID, tenant, request ID | Không tin client-supplied tenant header |
-| Document access | Object ID, object owner tenant, policy version | Owner mapping phải có thời điểm hiệu lực |
-| Export job | Job ID, requester, approved object scope | Không tin job payload do client tự tạo |
-| Worker | Job ID, workload identity, processing outcome | Worker identity không phải end-user identity |
-| Object storage | Cloud principal, object reference, request context | Storage log không luôn có user cuối |
-| Detection engine | Normalized actor/tenant/job/resource relationships | Chỉ join khi mapping đáng tin |
+| User session/API | Trusted principal ID, tenant, request ID | Never trust client-supplied tenant headers |
+| Document access | Object ID, object owner tenant, policy version | Owner mapping must be time-valid |
+| Export job | Job ID, requester, approved object scope | Never trust client-crafted job payloads |
+| Worker | Job ID, workload identity, processing outcome | Worker identity is not end-user identity |
+| Object storage | Cloud principal, object reference, request context | Storage logs often lack end-user identity |
+| Detection engine | Normalized actor/tenant/job/resource relationships | Join only when mappings are trustworthy |
 
-### 12.4. Giới hạn claim
+### 12.4. Claim Limits
 
-Một correlation rule có thể giúp SOC phát hiện chuỗi bất thường nhanh hơn; nó **không thay thế authorization controls và regression tests**. Nếu API trả data sai quyền, phải sửa root cause. Không dùng việc “SIEM sẽ cảnh báo” để bù cho đường truy cập trái quyền được xem là chấp nhận mặc định.
+A correlation rule helps the SOC spot anomalous sequences faster; it **does not replace authorization controls and regression tests**. If an API returns data across tenant boundaries, fix the root cause. Never rely on "the SIEM will alert" to excuse unauthorized access paths as acceptable defaults.
 
-## 13. Enrichment: biến sự kiện rời thành bối cảnh
+## 13. Enrichment: Turning Isolated Events into Context
 
-Correlation đúng keys vẫn có thể ồn. **Context enrichment** đưa thêm thông tin liên quan để phân tích.
+Even accurate join keys can be noisy. **Context enrichment** adds relevant details for analysis.
 
-### 13.1. Các nguồn enrichments hữu ích
+### 13.1. Useful Enrichment Sources
 
-- Asset criticality và data classification.
-- Human/workload owner, team và environment.
+- Asset criticality and data classification.
+- Human/workload owner, team, and environment.
 - Privileged role sensitivity.
-- Change ticket, maintenance window hoặc approved deployment.
-- Known automation/expected service behavior có owner.
-- Account posture, MFA/context từ IdP theo phạm vi.
-- Resource ownership, allowed sharing và policy effective date.
-- Prior detections/incident history, nếu hợp pháp và có quyền.
-- Source pipeline health, lag và data quality.
-- Network destination classification khi có ý nghĩa.
+- Change ticket, maintenance window, or approved deployment.
+- Known automation/expected service behavior with an owner.
+- Account posture and IdP MFA/context within scope.
+- Resource ownership, allowed sharing, and policy effective dates.
+- Prior detections/incident history, where lawful and authorized.
+- Source pipeline health, lag, and data quality.
+- Network destination classification where meaningful.
 
-### 13.2. Enrichment có thể sai hoặc lỗi thời
+### 13.2. Enrichment Can Be Wrong or Stale
 
-Nếu CMDB nói service account thuộc team cũ, rule có thể gửi alert sai người. Nếu change API không hoạt động, rule có thể coi mọi hoạt động là “unapproved” hoặc bỏ qua. Phải quy định **fallback**, ghi version/time của context, và tách **missing enrichment** khỏi **evidence of maliciousness**.
+If the CMDB lists a service account under an old team, alerts may route to the wrong owner. If the change API is down, a rule might mark all activity "unapproved" or skip checks. Specify **fallbacks**, record context version/timestamp, and separate **missing enrichment** from **evidence of maliciousness**.
 
-### 13.3. Không để tín hiệu sơ bộ thành kết luận chắc chắn
+### 13.3. Do Not Turn Preliminary Signals into Certain Conclusions
 
-Ví dụ event từ địa chỉ IP “lạ” chỉ là yếu tố tăng mức ưu tiên; geo-IP có thể sai, VPN/NAT ảnh hưởng kết quả. Risk scoring cần giải thích được đóng góp của từng yếu tố, tránh dùng một nhãn có tính suy diễn như “attacker=true” khi không có evidence.
+For example, an event from an "unfamiliar" IP only raises priority; geo-IP can be wrong, and VPN/NAT skews results. Risk scoring must explain each factor's contribution, avoiding speculative labels like `attacker=true` without evidence.
 
-## 14. Suppression, dedup và alert grouping
+## 14. Suppression, Dedup, and Alert Grouping
 
-Một rule đúng nhưng phát 1.000 alert tương đương có thể làm SOC bỏ lỡ trường hợp nghiêm trọng.
+An accurate rule firing 1,000 equivalent alerts can cause the SOC to miss critical cases.
 
-### 14.1. Phân biệt ba cơ chế
+### 14.1. Distinguishing Three Mechanisms
 
-| Cơ chế | Mục đích | Rủi ro |
+| Mechanism | Purpose | Risk |
 | --- | --- | --- |
-| **Deduplication** | Loại event/alert trùng do delivery hoặc replay | Gộp nhầm các hành vi độc lập |
-| **Alert grouping** | Gom các match liên quan vào một incident/case | Mất sequence details nếu không giữ IDs |
-| **Suppression/exclusion** | Giảm alert với hành vi đã được phê duyệt | Che hành vi thật nếu rộng hoặc hết hạn |
+| **Deduplication** | Drop duplicate events/alerts from delivery or replay | Wrongly merging independent behaviors |
+| **Alert grouping** | Bundle related matches into one incident/case | Losing sequence details if IDs are dropped |
+| **Suppression/exclusion** | Reduce alerts on approved behaviors | Hiding real behaviors if too broad or expired |
 
-### 14.2. Suppression cần quản trị
+### 14.2. Suppression Requires Governance
 
-Một suppression record nên có:
-- Rule ID/version và scope;
-- principal/resource/role chính xác;
-- lý do, người đề nghị và risk owner;
-- bắt đầu/kết thúc;
-- evidence của hoạt động hợp lệ;
-- cơ chế theo dõi khi suppression hoạt động;
-- ngày review và điều kiện thu hồi.
+A suppression record should include:
+- Rule ID/version and scope;
+- exact principal/resource/role;
+- rationale, requester, and risk owner;
+- start/end timestamps;
+- evidence of legitimate activity;
+- monitoring mechanism while suppression is active;
+- review date and revocation conditions.
 
-**Không đặt suppression toàn cục vô thời hạn chỉ để giảm số alert.** Nếu một workload thường xuyên cấp và sử dụng quyền nhạy cảm, tốt hơn cân nhắc sửa thiết kế quyền hoặc tối ưu detection theo yêu cầu nghiệp vụ.
+**Never set global, indefinite suppressions solely to cut alert counts.** If a workload routinely grants and uses sensitive privileges, prefer fixing privilege design or tailoring detection to business needs.
 
-### 14.3. Giữ raw evidence để điều tra
+### 14.3. Preserve Raw Evidence for Investigation
 
-Sau khi grouping, alert vẫn nên có:
-- Event IDs từ các nguồn;
-- timestamps và thứ tự;
+After grouping, alerts should still contain:
+- Event IDs from sources;
+- timestamps and ordering;
 - correlation keys;
-- matched conditions và window;
+- matched conditions and window;
 - rule version;
 - enrichment/suppression decisions;
-- links tới events được quản trị quyền.
+- access-controlled links to underlying events.
 
-Không cần đưa secret values, request bodies hay toàn bộ dữ liệu khách hàng vào alert chỉ để làm đẹp kết quả.
+Never dump secret values, request bodies, or full customer records into alerts just to make them look complete.
 
-## 15. False positive, false negative và detection quality
+## 15. False Positives, False Negatives, and Detection Quality
 
-### 15.1. Ma trận kết quả
+### 15.1. Outcome Matrix
 
-| Thực tế / Rule | Có alert | Không alert |
+| Reality / Rule | Alert | No Alert |
 | --- | --- | --- |
-| Hành vi cần phát hiện xảy ra | True positive (TP) | False negative (FN) |
-| Hành vi cần phát hiện không xảy ra | False positive (FP) | True negative (TN) |
+| Target behavior occurred | True positive (TP) | False negative (FN) |
+| Target behavior did not occur | False positive (FP) | True negative (TN) |
 
-Cần phân biệt **khớp điều kiện rule** với **hành vi độc hại được xác nhận**. Một match có thể đúng logic và phản ánh một hoạt động hợp lệ. Có thể theo dõi:
-- **Precision** = TP / (TP + FP): tỷ lệ cảnh báo đúng theo ground truth đánh giá.
-- **Recall** = TP / (TP + FN): tỷ lệ tình huống thật được phát hiện, nếu có ground truth đủ.
-- **False positive rate** = FP / (FP + TN): cần tập negative cases.
-- **Time to detect**: từ lúc hành vi xảy ra đến lúc alert sẵn sàng.
-- **Alert volume**, distinct entities affected và analyst workload.
+Distinguish **rule condition match** from **confirmed malicious behavior**. A match may be logically sound yet reflect legitimate activity. Track:
+- **Precision** = TP / (TP + FP): fraction of alerts true under evaluation ground truth.
+- **Recall** = TP / (TP + FN): fraction of real target scenarios detected, given sufficient ground truth.
+- **False positive rate** = FP / (FP + TN): requires a negative test set.
+- **Time to detect**: from behavior occurrence to alert readiness.
+- **Alert volume**, distinct entities affected, and analyst workload.
 
-### 15.2. Không tự tính recall production từ số alert
+### 15.2. Do Not Compute Production Recall from Alert Counts
 
-Một SIEM không biết số hành vi chưa phát hiện trong thực tế, nên khó xác định FN thực tế. Có thể đo **recall trên bộ kiểm thử có gắn nhãn / attack simulation được phê duyệt**, nhưng phải nói rõ đó là **controlled test recall**, không phải tỷ lệ phát hiện mọi tấn công ngoài đời.
+A SIEM does not know how many undetected behaviors occurred in reality, making true production FNs hard to determine. Measure **recall on labeled test suites / authorized attack simulations**, explicitly stating it is **controlled test recall**, not the detection rate over all real-world attacks.
 
-### 15.3. Ví dụ diễn giải số liệu
+### 15.3. Numeric Interpretation Example
 
-Giả sử trong một đợt đánh giá có 40 alert đã triage, 12 được đánh giá đúng theo detection objective và 28 là false positives. Precision trên **tập đã triage đó** là 12/40 = 30%. Nếu 5 trong số 40 alert chưa được review, không được lấy nhãn mặc định cho 5 alert để tính như đã xác nhận.
+Suppose an evaluation reviews 40 triaged alerts, finding 12 valid per the detection objective and 28 false positives. Precision on that **triaged set** is 12/40 = 30%. If 5 of the 40 alerts remain unreviewed, do not assign default labels to those 5 and count them as confirmed.
 
-Ngược lại, rule chỉ có 2 alert một tháng và cả hai đúng không chứng minh recall cao: rất có thể một nguồn log chưa được thu thập hoặc threshold quá chặt.
+Conversely, a rule yielding only 2 alerts in a month—both accurate—does not prove high recall: a log source may be uncollected or thresholds set too high.
 
-### 15.4. False negatives do data quality
+### 15.4. False Negatives from Data Quality
 
-Nguồn mất log, parser gãy schema, timestamp lệch hoặc identity mapping sai có thể làm rule bỏ sót dù điều kiện logic đúng. Cần quản lý **detection coverage** cùng **data source health**, không chỉ chỉnh query.
+Missing source logs, broken parser schemas, skewed timestamps, or bad identity mappings can cause misses despite accurate logic. Manage **detection coverage** alongside **data source health**, rather than endlessly tweaking queries.
 
-## 16. Thiết kế bộ kiểm thử cho correlation rule
+## 16. Designing a Correlation Rule Test Suite
 
-Một rule nên có **test suite theo event fixtures** và khi có thể **end-to-end verification** trong môi trường được phép.
+Every rule needs a **fixture-based test suite** and, where feasible, **end-to-end verification** in an authorized environment.
 
-### 16.1. Test matrix cho `DET-IAM-SECRET-001`
+### 16.1. Test Matrix for `DET-IAM-SECRET-001`
 
-| Test ID | Dữ liệu/điều kiện | Kết quả mong đợi |
+| Test ID | Input / Condition | Expected Outcome |
 | --- | --- | --- |
-| `P01` | Privileged grant rồi sensitive read 6 phút sau cùng account/principal | Có alert |
-| `P02` | Read đến SIEM trước grant nhưng event-time đúng, trong allowed lateness | Có alert nếu engine hỗ trợ như thiết kế |
-| `N01` | Read xảy ra trước grant | Không match sequence |
-| `N02` | Read cách grant 16 phút | Không match cửa sổ 15 phút |
-| `N03` | Principal khác hoặc account khác | Không match |
-| `N04` | Grant failed hoặc role không nhạy cảm | Không match |
-| `N05` | Secret read denied | Không match rule “allowed read” |
-| `N06` | Resource không nhạy cảm | Không match rule |
-| `D01` | Duplicate delivery cùng event IDs | Không tạo duplicate alerts |
-| `D02` | Một read match nhiều grants | Group/dedup theo policy, giữ toàn evidence |
-| `T01` | Ở chính ranh giới 15 phút | Match hoặc không match theo so sánh định nghĩa trước |
-| `T02` | Event đến sau allowed lateness | Theo late-event policy, ghi gap/reconciliation |
-| `S01` | Thiếu required field `target_principal_ref` | Reject/degraded, không ghép bừa |
-| `S02` | Event schema version mới | Parser/test contract báo đúng hoặc fail rõ |
-| `H01` | Mất nguồn data-access log | Source health alert, rule coverage degraded |
-| `E01` | Change-ticket enrichment unavailable | Alert có `approval_unknown`, không tự suppress |
-| `R01` | Replay cùng dataset qua hai lần chạy | Kết quả ổn định và không tạo alert trùng trái policy |
+| `P01` | Privileged grant then sensitive read 6 minutes later, same account/principal | Alert emitted |
+| `P02` | Read arrives at SIEM before grant, valid event-time within allowed lateness | Alert emitted if engine supports per design |
+| `N01` | Read occurs before grant | Sequence does not match |
+| `N02` | Read 16 minutes after grant | Exceeds 15-minute window; no match |
+| `N03` | Different principal or different account | No match |
+| `N04` | Failed grant or non-sensitive role | No match |
+| `N05` | Secret read denied | Does not match "allowed read" rule |
+| `N06` | Non-sensitive resource | Does not match rule |
+| `D01` | Duplicate delivery with identical event IDs | No duplicate alerts |
+| `D02` | One read matches multiple grants | Grouped/deduped per policy, preserving all evidence |
+| `T01` | Exactly at 15-minute boundary | Matches or not per pre-defined comparison |
+| `T02` | Event arrives after allowed lateness | Handled per late-event policy; gap/reconciliation logged |
+| `S01` | Missing required field `target_principal_ref` | Rejected/degraded, never blindly joined |
+| `S02` | New event schema version | Parser/contract test flags or fails explicitly |
+| `H01` | Data-access log source lost | Source health alert; rule coverage degraded |
+| `E01` | Change-ticket enrichment unavailable | Alert marked `approval_unknown`, not auto-suppressed |
+| `R01` | Replay same dataset across two runs | Deterministic output without policy-violating duplicate alerts |
 
-### 16.2. Positive test và negative test cần cả preconditions
+### 16.2. Both Positive and Negative Tests Need Preconditions
 
-Test positive phải chứng minh hai events thực sự có field/actor/role/resource như yêu cầu. Negative test phải đủ dữ liệu để **chỉ một điều kiện bị thay**, giúp người review biết vì sao rule không match.
+Positive tests must prove both events actually carry the required fields/actor/role/resource. Negative tests must supply enough valid data that **only one condition differs**, showing reviewers exactly what prevented the match.
 
-Ví dụ nếu `N03` vừa đổi account, vừa đổi principal, vừa đổi role thì không biết điều kiện nào đã ngăn match. Nên có riêng các ca:
-- khác account, principal giống;
-- cùng account, principal khác;
-- khác environment;
-- actor được cấp quyền không phải actor đọc.
+For example, if `N03` changes account, principal, and role all at once, you cannot tell which condition blocked the match. Include separate cases for:
+- different account, same principal;
+- same account, different principal;
+- different environment;
+- granting actor is not the reading actor.
 
-### 16.3. Test riêng boundary và timestamp
+### 16.3. Separate Boundary and Timestamp Tests
 
-Với window tối đa 15 phút và phép so sánh `<=`, read tại đúng 15 phút sẽ match; sau 15 phút một phần nhỏ sẽ không match. Khi chuyển rule giữa engines, làm rõ độ chính xác timestamp (milliseconds, seconds) và timezone để tránh behavior thay đổi.
+With a 15-minute maximum window and `<=`, a read at exactly 15 minutes matches; a fraction of a second past 15 minutes does not. When porting rules across engines, verify timestamp precision (milliseconds vs. seconds) and timezones to prevent behavior shifts.
 
-### 16.4. Replay test không thay end-to-end test
+### 16.4. Replay Tests Do Not Replace End-to-End Tests
 
-Replay vào function hoặc query kiểm logic rule. End-to-end test tạo event được phép ở nguồn cloud/IdP và xác minh collector, parser, correlation, alert routing tới SOC. Cả hai cần thiết khi claim bao gồm đường phát hiện vận hành, nhưng phải cân bằng với tác động và tính sẵn có của test environment.
+Replaying into a function or query verifies rule logic. End-to-end tests emit authorized events at the cloud/IdP source and verify collector, parser, correlation, and SOC alert routing. Both are needed when claims cover operational detection, balanced against environment availability and impact.
 
-### 16.5. Test không dùng tài khoản thật hoặc secret thật
+### 16.5. Never Test with Real Accounts or Real Secrets
 
-Có thể phát các **synthetic events được gắn nhãn test** hoặc dùng test identity/sandbox được cấp. Không tự tạo privilege grant trong production chỉ để xem alert có chạy, trừ khi có kế hoạch/ủy quyền phù hợp. Khi cần test read secret, dùng **test secret giá trị giả**, tránh tiết lộ dữ liệu bảo mật.
+Emit **test-tagged synthetic events** or use authorized test identities/sandboxes. Never create real production privilege grants just to see an alert fire unless explicitly planned and authorized. When testing secret reads, use **dummy test secrets**, avoiding exposure of sensitive data.
 
-## 17. Rule-as-code và CI/CD
+## 17. Rule-as-Code and CI/CD
 
-Correlation rules nên được quản lý như code: có version, review, tests, promotion và rollback.
+Correlation rules should be managed like code: versioned, reviewed, tested, promoted, and rolled back.
 
 ```mermaid
 flowchart TD
@@ -820,152 +820,152 @@ flowchart TD
     B --> C["Schema + syntax validation"]
     C --> D["Positive / negative fixture tests"]
     D --> E["Out-of-order, duplicate, performance tests"]
-    E --> F{"Policy / review đạt?"}
-    F -->|"Không"| X["Sửa rule / dữ liệu / giả định"]
+    E --> F{"Policy / review passed?"}
+    F -->|"No"| X["Fix rule / data / assumptions"]
     X --> B
-    F -->|"Có"| G["Deploy lên staging SIEM"]
+    F -->|"Yes"| G["Deploy to staging SIEM"]
     G --> H["End-to-end canary + alert routing"]
-    H --> I{"Coverage và kết quả đạt?"}
-    I -->|"Không"| X
-    I -->|"Có"| J["Promote rule version"]
+    H --> I{"Coverage and results met?"}
+    I -->|"No"| X
+    I -->|"Yes"| J["Promote rule version"]
     J --> K["Monitor FP/FN signals, drift, alert health"]
     K --> A
 ```
 
-### 17.1. Gate nên kiểm tra gì?
+### 17.1. What Should Gates Check?
 
-- Rule có ID, owner, hypothesis, source requirements và version.
-- Event schema/field names hợp lệ với parser hiện tại.
-- Positive/negative/boundary tests đạt.
-- Late/out-of-order behavior được mô tả và test.
-- Duplicate/suppression không che findings rủi ro cao.
-- Nguồn bắt buộc có coverage và pipeline health.
-- Engine query không vượt giới hạn chi phí/capacity theo budget.
-- Severity/runbook/alert routing được review.
-- Test deployment không đọc hoặc làm lộ raw sensitive data.
-- Query/rule đã được kiểm thử trên engine và data model thực tế.
-- Nếu test/collector lỗi, trạng thái `INCOMPLETE` hoặc `BLOCK` theo policy, không thành PASS.
+- Rule has ID, owner, hypothesis, source requirements, and version.
+- Event schema/field names validate against the active parser.
+- Positive/negative/boundary tests pass.
+- Late/out-of-order behavior is documented and tested.
+- Duplicates/suppressions do not mask high-risk findings.
+- Mandatory sources report coverage and pipeline health.
+- Engine queries stay within cost/capacity budgets.
+- Severity/runbook/alert routing are reviewed.
+- Test deployments neither read nor expose raw sensitive data.
+- Query/rule tested on the actual target engine and data model.
+- If tests or collectors fail, status becomes `INCOMPLETE` or `BLOCK` per policy—never PASS.
 
-### 17.2. Phân biệt các mức kiểm thử rule
+### 17.2. Distinguishing Rule Testing Levels
 
-| Mức | Kiểm chứng | Không tự chứng minh |
+| Level | Verifies | Does Not Self-Prove |
 | --- | --- | --- |
-| **Static lint** | Syntax/schema/required metadata | Logic phát hiện đúng |
-| **Fixture replay** | Rule match những trường hợp có nhãn | Nguồn cloud đang gửi log |
-| **Staging SIEM run** | Query chạy trên engine và data model | Production scope cũng giống staging |
-| **End-to-end canary** | Event nguồn đến alert | Bắt được mọi tình huống thực tế |
-| **Production health monitoring** | Rule đang chạy, nguồn có dữ liệu | Không còn false negatives |
-| **Adversary emulation có phép** | Một kịch bản threat được nhận diện | Bao phủ mọi biến thể tấn công |
+| **Static lint** | Syntax/schema/required metadata | That detection logic is accurate |
+| **Fixture replay** | Rule matches labeled cases | That cloud sources actually ship logs |
+| **Staging SIEM run** | Query runs on engine and data model | That production scope matches staging |
+| **End-to-end canary** | Source event reaches alert | That all real-world variants are caught |
+| **Production health monitoring** | Rule is running, sources have data | That zero false negatives exist |
+| **Authorized adversary emulation** | A threat scenario is recognized | Coverage across all attack variants |
 
-### 17.3. Chống sửa rule trái phép
+### 17.3. Preventing Unauthorized Rule Modification
 
-Nếu contributor có thể xóa correlation rule hoặc tăng threshold để bypass detection mà không có review, chương trình mất tính tin cậy. Nên dùng branch protection, least privilege đối với SIEM, peer review, audit thay đổi, cấu hình rollback và alert khi detector bị tắt.
+If a contributor can delete a correlation rule or raise thresholds to bypass detection without review, program trustworthiness collapses. Enforce branch protection, least privilege on the SIEM, peer review, change audits, rollback configs, and alerts when detectors are disabled.
 
-## 18. Hiệu năng, scale và chi phí tương quan
+## 18. Performance, Scale, and Cost of Correlation
 
-Correlation có thể cần giữ nhiều state theo account, principal, tenant, resource và thời gian.
+Correlation may retain large state across accounts, principals, tenants, resources, and time.
 
-### 18.1. High-cardinality joins
+### 18.1. High-Cardinality Joins
 
-Một rule giữ state theo mỗi `(tenant, principal, document)` trong hệ thống nhiều triệu đối tượng có thể tốn memory lớn. Cần:
-- Chọn khóa phù hợp với detection objective.
-- Giới hạn scope và thời gian.
-- TTL/state eviction theo window/late policy.
-- Phân vùng dữ liệu, kiểm tra skew giữa keys.
-- Tránh join cross-product không có khóa tin cậy.
-- Dùng pre-aggregation khi giữ được ý nghĩa.
-- Có giới hạn memory/latency và cảnh báo degraded.
-- Test workload cao nhưng có phép, không tác động production tùy tiện.
+A rule tracking state per `(tenant, principal, document)` across millions of objects can consume huge memory. Ensure:
+- Choose keys aligned with the detection objective.
+- Bound scope and time windows.
+- Evict state via TTL matching windows and late-arrival policies.
+- Partition data and monitor key skew.
+- Avoid cross-product joins lacking reliable keys.
+- Use pre-aggregation where semantics hold.
+- Set memory/latency caps and degraded alerts.
+- Load-test at high volume with authorization, without disrupting production arbitrarily.
 
-### 18.2. Rule đếm event cần chống duplicate
+### 18.2. Event-Counting Rules Need Duplicate Protection
 
-Khi collector retry, cùng event có thể xuất hiện hai lần. Nếu rule đếm 8 login failures, 4 requests được gửi hai lần có thể bị đếm thành 8 và gây false alert. Cần event IDs/normalization đáng tin hoặc phương án dedup theo semantics; đừng loại nhầm các attempts thật khác nhau chỉ vì cùng message text.
+When collectors retry, identical events arrive twice. If a rule counts 8 login failures, 4 retried requests could count as 8 and trigger false alerts. Use reliable event IDs/normalization or semantic dedup; do not discard distinct genuine attempts simply because message text matches.
 
-### 18.3. Hot keys và skew
+### 18.3. Hot Keys and Skew
 
-Một shared service principal hoặc gateway có thể có rất nhiều events, khiến một partition chậm và late events tăng. Cần giám sát cardinality, lag, state size và throughput theo rule; lựa chọn partitioning không được phá nguyên tắc join keys.
+A shared service principal or gateway can generate massive event counts, slowing one partition and inflating late arrivals. Monitor cardinality, lag, state size, and per-rule throughput; partitioning must not break join-key correctness.
 
-### 18.4. Tối ưu chi phí không đồng nghĩa bỏ event bắt buộc
+### 18.4. Cost Optimization Must Not Drop Mandatory Events
 
-Sampling/aggregation có thể thích hợp cho telemetry khối lượng lớn, nhưng nếu một detection objective dựa vào mọi lần đổi quyền, bỏ ngẫu nhiên sự kiện có thể làm hỏng sequence. Chính sách sampling phải nêu rõ giới hạn và data source requirements.
+Sampling or aggregation can suit high-volume telemetry, yet if a detection objective relies on every privilege change, randomly dropping events breaks sequences. Sampling policies must state explicit limits and data source requirements.
 
-## 19. Vận hành rule: từ alert đến triage
+## 19. Rule Operations: From Alert to Triage
 
-Một alert hữu ích cần đủ thông tin để analyst kiểm tra mà không phải tìm hiểu toàn bộ pipeline.
+A useful alert gives analysts enough information to investigate without reverse-engineering the entire pipeline.
 
-### 19.1. Alert payload tối thiểu
+### 19.1. Minimum Alert Payload
 
-- Rule ID/version, detection hypothesis và severity/confidence.
+- Rule ID/version, detection hypothesis, and severity/confidence.
 - Correlation key: principal/account/environment/resource.
-- Timeline: events A và B với event-time và ingest-time khi cần.
-- Source names và event IDs/raw references được bảo vệ.
-- Window/conditions đã match.
+- Timeline: events A and B with event-time and ingest-time as needed.
+- Source names and protected event IDs/raw references.
+- Matched window and conditions.
 - Enrichment: resource criticality, change approval context.
-- Data health: liệu nguồn có đủ coverage/lag không.
-- Các exceptions/suppressions đã áp dụng.
-- Hướng dẫn triage, owner và escalation.
-- Bằng chứng cần giữ và những thông tin chưa biết.
+- Data health: whether sources had full coverage/acceptable lag.
+- Applied exceptions/suppressions.
+- Triage guidance, owner, and escalation path.
+- Evidence to preserve and remaining unknowns.
 
-### 19.2. Các bước triage mẫu
+### 19.2. Sample Triage Steps
 
-1. Kiểm tra event IDs/timestamps và cùng account/principal.
-2. Xác nhận grant thực sự cấp quyền có hiệu lực hay chỉ là yêu cầu thất bại.
-3. Xem secret read có thành công và tài nguyên nhạy cảm không.
-4. Đối chiếu change ticket và approved admin session.
-5. Xem identity posture, ownership, network context và hành vi tiếp theo.
-6. Kiểm tra data gaps hoặc mapping sai gây false positive.
-7. Đánh giá impact, containment và escalation theo runbook.
-8. Ghi disposition: confirmed, benign authorized, false positive, inconclusive.
-9. Nếu có hành vi nguy hiểm, giao owner và xử lý theo incident/vulnerability process.
-10. Đưa pattern cần bổ sung vào rule regression suite.
+1. Inspect event IDs/timestamps and verify matching account/principal.
+2. Confirm the grant actually conferred effective privileges rather than failing.
+3. Verify the secret read succeeded and check resource sensitivity.
+4. Reconcile change tickets and approved admin sessions.
+5. Check identity posture, ownership, network context, and subsequent activity.
+6. Check for data gaps or mapping errors causing false positives.
+7. Assess impact, containment, and escalation per runbook.
+8. Record disposition: confirmed, benign authorized, false positive, inconclusive.
+9. If malicious activity occurred, assign owner and follow incident/vulnerability processes.
+10. Feed new patterns back into the rule regression suite.
 
-### 19.3. Không tự động khóa principal vì một correlation chưa xác minh
+### 19.3. Do Not Auto-Lock Principals on Unverified Correlations
 
-Auto-response có thể phù hợp với một số trường hợp có confidence cao, nhưng cần risk owner, phê duyệt, khả năng rollback, các điều kiện loại trừ account critical và việc ghi audit. Một rule có false positives ở service account có thể gây gián đoạn toàn hệ thống nếu tự khóa quyền.
+Auto-response can fit certain high-confidence cases, yet requires a risk owner, approval, rollback capability, exclusions for critical operational accounts, and audit logging. False positives on service accounts can cause system-wide outages if permissions are locked automatically.
 
 ## 20. Assurance: Claim – Argument – Evidence
 
-Trong **SECURITY_SECURITY_ASSURANCE**, detection engineering cung cấp bằng chứng **khả năng quan sát và phản ứng với một lớp hành vi**, không phải bằng chứng rằng chính hành vi ấy không bao giờ xảy ra.
+In **SECURITY_SECURITY_ASSURANCE**, detection engineering supplies evidence of **ability to observe and respond to a class of behavior**, not proof that the behavior itself can never occur.
 
-### 20.1. Claim có giới hạn
+### 20.1. Scoped Claim
 
-> **CLM-DET-CORR-01:** Đối với các cloud accounts, event sources và môi trường được xác định, correlation rule `DET-IAM-SECRET-001` phát hiện được kịch bản cấp privileged role rồi truy cập secret nhạy cảm trong cửa sổ được định nghĩa ở những điều kiện đã kiểm thử; rule có giám sát sức khỏe nguồn dữ liệu, routing alert và quản lý thay đổi.
+> **CLM-DET-CORR-01:** Across the identified cloud accounts, event sources, and environments, correlation rule `DET-IAM-SECRET-001` detects the sequence of a privileged role grant followed by sensitive secret access within the defined window under tested conditions; the rule includes data-source health monitoring, alert routing, and change governance.
 
-Claim này **không** khẳng định mọi hành vi lạm dụng IAM đều bị phát hiện hoặc tổ chức không có nguy cơ compromise.
+This claim does **not** assert that every IAM abuse is detected or that the organization faces zero compromise risk.
 
-### 20.2. Argument cần hỗ trợ claim
+### 20.2. Argument Supporting the Claim
 
-1. Rủi ro/hypothesis có mô tả rõ và mapping requirement.
-2. Data source inventory có owner, account/region scope và schema.
-3. Actor/target mapping và correlation keys là đáng tin.
-4. Event-time/window/late event semantics được xác định.
-5. Positive/negative/boundary/duplicate tests được thực hiện.
-6. Rule chạy trên SIEM được deploy, không chỉ trên mô phỏng code.
-7. Có end-to-end canary hoặc evidence nguồn → alert trong phạm vi.
-8. Source/data health được giám sát; missing logs không thành clean finding.
-9. Enrichment, suppression và exception có review và hạn.
-10. Alerts có runbook, routing, triage và audit trail.
-11. Findings, limitations và residual risk được ghi minh bạch.
-12. Rule thay đổi có CI/review/regression và kiểm chứng theo release.
+1. Risk/hypothesis clearly documented and mapped to requirements.
+2. Data source inventory has owners, account/region scope, and schemas.
+3. Actor/target mapping and correlation keys are trustworthy.
+4. Event-time/window/late-event semantics are defined.
+5. Positive/negative/boundary/duplicate tests are executed.
+6. Rule runs on the deployed SIEM, not just in code simulation.
+7. End-to-end canary or source-to-alert evidence exists within scope.
+8. Source/data health is monitored; missing logs never become clean findings.
+9. Enrichment, suppressions, and exceptions have reviews and expirations.
+10. Alerts have runbooks, routing, triage, and audit trails.
+11. Findings, limitations, and residual risks are disclosed transparently.
+12. Rule changes follow CI/review/regression and release verification.
 
-### 20.3. Evidence matrix
+### 20.3. Evidence Matrix
 
-| Evidence ID | Hiện vật | Hỗ trợ | Giới hạn |
+| Evidence ID | Artifact | Supports | Limitation |
 | --- | --- | --- | --- |
-| `EV-CORR-01` | Threat scenario và detection hypothesis | Vì sao cần rule | Không chứng minh hiệu quả |
-| `EV-CORR-02` | Source inventory và data contract | Nguồn/field dự kiến | Có thể khác runtime |
-| `EV-CORR-03` | Rule-as-code commit/version/review | Logic được quản trị | Không chứng minh engine chạy đúng |
-| `EV-CORR-04` | Schema + normalized event samples | Các field join tồn tại | Chưa chứng minh mọi source |
-| `EV-CORR-05` | Positive/negative/boundary test run | Match các kịch bản cụ thể | Không đại diện mọi hành vi thực |
-| `EV-CORR-06` | Late/duplicate/replay tests | Engine xử lý tình huống dữ liệu đặc biệt | Phụ thuộc vận hành/lag thực tế |
-| `EV-CORR-07` | SIEM deployment và runtime config | Rule version có hiệu lực | Snapshot chỉ tại thời điểm |
-| `EV-CORR-08` | End-to-end synthetic/canary event + alert | Đường nguồn đến SOC vận hành | Một canary không chứng minh mọi event |
-| `EV-CORR-09` | Source-health/lag/drop monitoring | Có cơ chế nhận biết mất coverage | Blind spots có thể còn |
-| `EV-CORR-10` | Alert triage/runbook và response history | Alert có quy trình xử lý | Triage quality phụ thuộc người/nguồn |
-| `EV-CORR-11` | Exceptions/suppressions, expiry, approvals | Giảm nhiễu có quản trị | Có thể che tín hiệu thực |
-| `EV-CORR-12` | Findings/remediation/retest | Vòng cải thiện được thực hiện | Không bảo đảm mọi finding đã đóng |
+| `EV-CORR-01` | Threat scenario and detection hypothesis | Why the rule is needed | Does not prove effectiveness |
+| `EV-CORR-02` | Source inventory and data contract | Expected sources/fields | May diverge at runtime |
+| `EV-CORR-03` | Rule-as-code commit/version/review | Governed logic | Does not prove engine executes cleanly |
+| `EV-CORR-04` | Schema + normalized event samples | Join fields exist | Does not prove all sources |
+| `EV-CORR-05` | Positive/negative/boundary test run | Matches specific scenarios | Not representative of all real traffic |
+| `EV-CORR-06` | Late/duplicate/replay tests | Engine handles edge data conditions | Depends on actual ops/lag |
+| `EV-CORR-07` | SIEM deployment and runtime config | Rule version is active | Point-in-time snapshot only |
+| `EV-CORR-08` | End-to-end synthetic/canary event + alert | Source-to-SOC path operates | One canary does not prove every event |
+| `EV-CORR-09` | Source-health/lag/drop monitoring | Mechanism to catch coverage loss | Blind spots may still exist |
+| `EV-CORR-10` | Alert triage/runbook and response history | Alerts have a handling workflow | Triage quality depends on staff/sources |
+| `EV-CORR-11` | Exceptions/suppressions, expiry, approvals | Governed noise reduction | Can still mask real signals |
+| `EV-CORR-12` | Findings/remediation/retest | Improvement loop executed | Does not guarantee all findings closed |
 
-### 20.4. Hồ sơ assurance bằng YAML
+### 20.4. Assurance Record in YAML
 
 ```yaml
 detection_correlation_assurance:
@@ -1020,9 +1020,9 @@ detection_correlation_assurance:
     residual_risk: "<risk-description>"
 ```
 
-Đây là **mẫu hồ sơ học thuật**, không phải định dạng tiêu chuẩn của SIEM và không phải chứng cứ đã được tạo. Các references phải dẫn tới hiện vật thật, có thời điểm, quyền truy cập và cơ chế bảo vệ tính toàn vẹn phù hợp.
+This is an **educational record template**, not a standard SIEM format and not already-generated evidence. References must point to real artifacts with timestamps, access controls, and appropriate integrity protections.
 
-## 21. Traceability từ rủi ro đến detector
+## 21. Traceability from Risk to Detector
 
 ```mermaid
 flowchart LR
@@ -1038,235 +1038,235 @@ flowchart LR
     M --> S
 ```
 
-Không nên gắn link rule query vào security requirement rồi kết luận “requirement đạt”. Reviewer phải biết **rule phát hiện chuyện gì**, các events có thật, test nào đã chạy, những paths/regions nào chưa được bao phủ và SOC có thể tiếp nhận alert hay không.
+Never link a rule query directly to a security requirement and declare "requirement met." Reviewers must know **what the rule detects**, that events are real, which tests ran, which paths/regions lack coverage, and whether the SOC can receive and act on alerts.
 
-## 22. Continuous detection engineering: thay đổi và drift
+## 22. Continuous Detection Engineering: Change and Drift
 
-### 22.1. Những thay đổi cần revalidate rule
+### 22.1. Changes Requiring Rule Revalidation
 
-- Cloud account, region, tenant hoặc service mới.
-- Thay tên event/field hoặc schema version.
-- Thay Identity Provider hoặc cách chuẩn hóa principal.
-- Bật/tắt data-access audit hoặc thay event selectors.
-- Thay pipeline, sink, SIEM parser, route hoặc retention.
-- Migration cloud/Kubernetes/workload identity.
-- Thay role definitions, IAM policies, resource sensitivity.
-- Thay thời gian ingest do network/collector.
-- Thay thresholds, windows, suppressions hoặc enrichments.
-- Cập nhật detection engine và query semantics.
-- Phát hiện false positive/false negative mới.
-- Incident có pattern chưa được rule phát hiện.
-- Thay change approval workflow hoặc chủ sở hữu tài nguyên.
+- New cloud account, region, tenant, or service.
+- Renamed event/field or new schema version.
+- Changes to Identity Provider or principal normalization.
+- Enabling/disabling data-access audits or altering event selectors.
+- Changes to pipelines, sinks, SIEM parsers, routes, or retention.
+- Cloud/Kubernetes/workload identity migrations.
+- Changes to role definitions, IAM policies, or resource sensitivity.
+- Ingest timing shifts from network or collector changes.
+- Changes to thresholds, windows, suppressions, or enrichments.
+- Detection engine upgrades and query semantic updates.
+- Newly discovered false positives or false negatives.
+- Incidents exhibiting patterns missed by the rule.
+- Changes to approval workflows or resource owners.
 
-### 22.2. Detector coverage phải theo phạm vi
+### 22.2. Detector Coverage Must Be Scoped
 
-Tổ chức có thể đã triển khai rule ở SIEM nhưng thiếu nguồn `secret.read` tại một account hoặc region. Cần ghi **degraded coverage**, không báo “rule healthy” chỉ vì job scheduler chạy mỗi phút.
+An organization may deploy a rule in the SIEM yet lack `secret.read` sources in one account or region. Mark **degraded coverage**—never report "rule healthy" simply because the job scheduler runs every minute.
 
-### 22.3. Chủ sở hữu và trách nhiệm
+### 22.3. Owners and Responsibilities
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 | --- | --- |
-| **Detection engineer** | Hypothesis, logic, tests, version, tuning |
+| **Detection engineer** | Hypotheses, logic, tests, versioning, tuning |
 | **Source owner / cloud team** | Audit categories, event selectors, source health |
-| **Data engineering / SIEM owner** | Ingestion, parser, state, scale, access, deployment |
+| **Data engineering / SIEM owner** | Ingestion, parsers, state, scale, access, deployment |
 | **IAM / asset owner** | Identity mapping, role semantics, sensitive resources |
-| **SOC analyst** | Triage, feedback, runbook, disposition |
-| **Threat intelligence / security architect** | Threat scenario và expected behavior |
-| **Privacy/data owner** | Data minimization, access, retention, tenant separation |
-| **Risk owner** | Approval ngoại lệ và residual risk |
-| **Assurance reviewer** | Evidence và giới hạn của claim |
+| **SOC analyst** | Triage, feedback, runbook execution, disposition |
+| **Threat intelligence / security architect** | Threat scenarios and expected behaviors |
+| **Privacy/data owner** | Data minimization, access, retention, tenant isolation |
+| **Risk owner** | Approving exceptions and residual risk |
+| **Assurance reviewer** | Evidence verification and claim boundaries |
 
-Một người có thể kiêm nhiều vai trò, nhưng không nên mặc định tác giả rule có thể tự bỏ rule critical khỏi production và tự chấp nhận rủi ro không cần review.
+One person may wear multiple hats, yet rule authors must not be allowed to unilaterally remove critical rules from production and self-accept the resulting risk without review.
 
-## 23. Metrics để quản trị correlation rules
+## 23. Metrics for Governing Correlation Rules
 
-| Metric | Câu hỏi | Cảnh báo diễn giải |
+| Metric | Question | Interpretation Warning |
 | --- | --- | --- |
-| **Required-source coverage** | Account/tenant/region nào có đủ event types? | Có pipeline nhưng chưa chắc có events |
-| **Data freshness / ingestion lag** | Event đến trễ bao lâu? | Event-time khác processing-time |
-| **Schema validation failures** | Field nào thiếu/đổi version? | Parser lỗi có thể tạo FN |
-| **Rule evaluation success** | Engine có xử lý mà không lỗi? | Job running không chứng minh match đúng |
-| **Canary detection rate** | Test scenarios bắt buộc có tạo alert? | Chỉ đại diện tình huống thử |
-| **Alert precision on triaged set** | Cảnh báo đúng trong tập đã xác nhận? | Mẫu đánh giá có thể thiên lệch |
-| **Controlled scenario recall** | Bộ tình huống gắn nhãn có được phát hiện? | Không suy rộng production recall |
-| **Time to detect (P50/P95)** | Độ trễ từ hành vi đến alert? | Phải kiểm soát clock skew |
-| **Duplicate alert ratio** | Một hành vi có nhiều alerts trùng? | Dedupe quá mạnh có thể che events |
-| **Suppression debt** | Exception nào rộng, hết hạn hoặc không còn owner? | Tắt rule không phải fix |
-| **State/compute cost** | Rule có chiếm tài nguyên quá mức? | Tối ưu không được bỏ mandatory events |
-| **Missed-detection findings** | Incident nào đáng lẽ rule phải thấy? | Cần source-level root cause |
-| **Rule change lead time** | Từ hypothesis/fix đến deploy test được? | Nhanh không thay review |
-| **Detection coverage gaps** | Threat paths nào chưa có kiểm tra hoặc dữ liệu? | Zero alerts không có nghĩa zero threats |
+| **Required-source coverage** | Which accounts/tenants/regions have required event types? | Having a pipeline does not guarantee events exist |
+| **Data freshness / ingestion lag** | How late do events arrive? | Event-time differs from processing-time |
+| **Schema validation failures** | Which fields are missing or changed version? | Parser bugs can create FNs |
+| **Rule evaluation success** | Does the engine run without errors? | A running job does not prove accurate matching |
+| **Canary detection rate** | Do mandatory test scenarios emit alerts? | Represents only tested scenarios |
+| **Alert precision on triaged set** | What fraction of confirmed alerts are accurate? | Evaluation sample may be biased |
+| **Controlled scenario recall** | How much of the labeled suite is detected? | Do not extrapolate to production recall |
+| **Time to detect (P50/P95)** | Latency from behavior to alert? | Must control for clock skew |
+| **Duplicate alert ratio** | Does one behavior generate duplicate alerts? | Aggressive dedup can mask distinct events |
+| **Suppression debt** | Which exceptions are broad, expired, or ownerless? | Disabling rules is not a fix |
+| **State/compute cost** | Does the rule consume excessive resources? | Optimization must not drop mandatory events |
+| **Missed-detection findings** | Which incidents should the rule have caught? | Requires source-level root-cause analysis |
+| **Rule change lead time** | From hypothesis/fix to deployable tested rule? | Speed does not replace review |
+| **Detection coverage gaps** | Which threat paths lack checks or data? | Zero alerts does not mean zero threats |
 
-Một dashboard với “0 alerts” có thể là dấu hiệu tốt hoặc là **một detector đã bị tắt**, mất source hoặc bị suppression. Luôn đọc cùng coverage, health, canary và test freshness.
+A dashboard showing "0 alerts" can be good news or a sign of **a disabled detector**, a lost source, or over-suppression. Always inspect alongside coverage, health, canaries, and test freshness.
 
-## 24. Sai lầm thường gặp
+## 24. Common Mistakes
 
-| Anti-pattern | Hậu quả | Cách cải thiện |
+| Anti-Pattern | Consequence | Improvement |
 | --- | --- | --- |
-| Join theo email hiển thị hoặc tên workload | Nhầm actor, gộp identity khác nhau | Trusted stable IDs và scope |
-| Join grant.actor với read.actor | Nhầm người cấp với người nhận quyền | Phân biệt actor và target principal |
-| Quên account/environment trong key | Ghép chéo account/tenant | Composite keys |
-| Chỉ dùng ingestion order | Miss sequence do late events | Event-time, watermark/replay policy |
-| Tumbling window cho burst qua ranh giới | Bỏ sót tín hiệu | Chọn sliding window khi cần |
-| Đếm duplicate events như attempts mới | False positive và alert fatigue | Stable event ID/dedup |
-| Suppress toàn bộ admin account | Che privilege misuse thật | Scoped/time-bound exceptions |
-| Thiếu một nguồn mà vẫn coi clean | False negative không quan sát được | Source-health and DEGRADED state |
-| Coi HTTP 200 là authorization allowed | Diễn giải nhầm outcome | Trusted business security event |
-| Lấy trace sampling làm audit đầy đủ | Bỏ lỡ các hành động bắt buộc | Event source phù hợp |
-| Dùng CMDB stale để xác nhận approved | False triage | Versioned contextual enrichment |
-| Query phức tạp nhưng không có test | Logic lỗi hoặc performance regression | Fixtures và replay tests |
-| Chỉ test case positive | Bỏ qua false matches | Negative, boundary, duplicate tests |
-| Không test đúng engine | DSL chạy khác semantics dự kiến | Staging SIEM validation |
-| Bỏ điều kiện timezone/clock skew | Ghép sai thứ tự/thời gian | Timestamp contract và sync |
-| Giữ state không có TTL | Memory/cost tăng, ghép sai | Bounded state + monitoring |
-| TTL quá ngắn | Bỏ late events | Window + lateness policy |
-| Đưa token/raw data vào alert | Tạo lộ dữ liệu mới | Redaction, protected event refs |
-| Tự động block account từ alert chưa xác minh | Outage và tài khoản quan trọng bị khóa | Risk-based response controls |
-| Rule CI xanh nên kết luận production được bảo vệ | Source/route/deploy có thể khác | E2E canary + runtime readback |
-| Rule được ký/version nhưng không có runbook | Analyst không biết hành động | Triage path, owner, escalation |
-| Đóng missed-detection finding bằng tăng threshold | Tăng false negatives | Phân tích root cause và retest |
-| Không kiểm change ticket service | Noise lớn lúc maintenance | Enrichment có fallback |
-| Mọi thứ là “Critical” | SOC mất ưu tiên | Risk-based severity/confidence |
+| Joining on display email or workload name | Confuses actors, merges distinct identities | Trusted stable IDs and scope |
+| Joining `grant.actor` with `read.actor` | Confuses granter with recipient | Separate actor from target principal |
+| Omitting account/environment from keys | Joins across accounts/tenants | Composite keys |
+| Relying solely on ingestion order | Misses sequences from late events | Event-time, watermark/replay policy |
+| Tumbling windows for boundary-spanning bursts | Drops cross-window signals | Use sliding windows where needed |
+| Counting duplicate events as new attempts | False positives and alert fatigue | Stable event IDs/dedup |
+| Suppressing entire admin accounts | Hides real privilege misuse | Scoped/time-bound exceptions |
+| Treating missing source as clean | Unobserved false negatives | Source-health checks and DEGRADED state |
+| Treating HTTP 200 as authorization allowed | Misinterprets outcomes | Trusted business security events |
+| Treating trace sampling as complete audit | Drops mandatory actions | Appropriate event sources |
+| Using stale CMDB to confirm approvals | False triage | Versioned contextual enrichment |
+| Complex queries without tests | Logic bugs or performance regressions | Fixtures and replay tests |
+| Testing only positive cases | Misses false matches | Negative, boundary, duplicate tests |
+| Failing to test on the target engine | DSL runs with unexpected semantics | Staging SIEM validation |
+| Ignoring timezone/clock skew | Wrong ordering/timing joins | Timestamp contracts and sync |
+| Retaining state without TTL | Memory/cost bloat, bad joins | Bounded state + monitoring |
+| Too short TTL | Drops late events | Window + lateness policy |
+| Putting tokens/raw data in alerts | Creates new data exposures | Redaction, protected event refs |
+| Auto-blocking accounts from unverified alerts | Outages and locked critical accounts | Risk-based response controls |
+| Green CI treated as production protection | Sources/routes/deploys may differ | E2E canary + runtime readback |
+| Signed/versioned rule without runbook | Analysts unsure how to act | Triage path, owner, escalation |
+| Closing missed-detection findings by raising thresholds | Increases false negatives | Root-cause analysis and retesting |
+| Not checking change-ticket service health | Noise spikes during maintenance | Enrichment with fallback |
+| Labeling everything "Critical" | SOC loses prioritization | Risk-based severity/confidence |
 
-## 25. Checklist thiết kế và kiểm chứng correlation rule
+## 25. Correlation Rule Design and Verification Checklist
 
-- [ ] Có threat scenario, detection hypothesis và security requirement rõ.
-- [ ] Rule ID/version/owner và scope theo environment/account/tenant được xác định.
-- [ ] Có required event types và data source owners.
-- [ ] Đã xác minh source audit thực sự phát sự kiện cần thiết.
-- [ ] Có schema contract, trường bắt buộc và quy tắc xử lý thiếu field.
-- [ ] Actor/target principal/resource mapping có nguồn tin cậy.
-- [ ] Join/group keys gồm các chiều cần chống ghép chéo account/tenant.
-- [ ] Có định nghĩa event-time vs ingest-time và timezone rõ.
-- [ ] Window, thứ tự, điều kiện biên và late arrival policy được ghi.
-- [ ] Dedup, grouping và state TTL được thiết kế.
-- [ ] Có mô tả enrichment, fallback khi mất nguồn và version context.
-- [ ] Suppression/exclusion có owner, lý do, phạm vi và expiry.
-- [ ] Severity/confidence gắn risk và không thay confirmation.
-- [ ] Alert payload có event IDs, rule version, timeline và lý do match.
-- [ ] Alert không chứa token, secret hoặc dữ liệu khách hàng không cần thiết.
-- [ ] Có positive tests với preconditions hợp lệ.
-- [ ] Có negative tests cho principal/account/resource/order/window khác.
-- [ ] Có test boundary 0 phút, 15 phút và quá hạn.
-- [ ] Có test duplicate delivery/replay/out-of-order events.
-- [ ] Có test parser/schema version changes.
-- [ ] Có test khi một source bắt buộc mất hoặc trễ.
-- [ ] Rule được kiểm tra trên SIEM/engine target, không chỉ DSL giả định.
-- [ ] End-to-end canary hoặc phương pháp tương đương đã kiểm chứng routing alert.
-- [ ] Query/state throughput và latency đáp ứng scope.
-- [ ] Detection rule-as-code có review, protected deployment và rollback.
-- [ ] Có runbook SOC, escalation và response safeguards.
-- [ ] Các trường hợp FALSE_POSITIVE, INCONCLUSIVE và MISSING_SOURCE được phân biệt.
-- [ ] Đã đánh giá recall trên bộ test có nhãn, không phóng đại thành production recall.
-- [ ] Source-health, canary và suppression debt được theo dõi liên tục.
-- [ ] Findings có owner, remediation và retest evidence.
-- [ ] Assurance claim gắn đúng rule version, dữ liệu, thời điểm và phạm vi.
-- [ ] Có trigger revalidate khi cloud, IAM, parser hoặc engine thay đổi.
+- [ ] Clear threat scenario, detection hypothesis, and security requirement.
+- [ ] Rule ID/version/owner and environment/account/tenant scope defined.
+- [ ] Required event types and data source owners assigned.
+- [ ] Source audit verified to actually emit required events.
+- [ ] Schema contract, required fields, and missing-field rules documented.
+- [ ] Actor/target principal/resource mappings backed by trusted sources.
+- [ ] Join/group keys include dimensions preventing cross-account/tenant joins.
+- [ ] Event-time vs. ingest-time and timezone semantics clearly defined.
+- [ ] Windows, ordering, boundary conditions, and late-arrival policies recorded.
+- [ ] Dedup, grouping, and state TTL designed.
+- [ ] Enrichment, source-outage fallbacks, and context versioning described.
+- [ ] Suppressions/exclusions have owners, rationale, scope, and expiry.
+- [ ] Severity/confidence tied to risk and never replace confirmation.
+- [ ] Alert payload contains event IDs, rule version, timeline, and match reason.
+- [ ] Alerts exclude unnecessary tokens, secrets, or customer data.
+- [ ] Positive tests exist with valid preconditions.
+- [ ] Negative tests cover differing principal/account/resource/order/window.
+- [ ] Boundary tests cover 0 minutes, 15 minutes, and expired windows.
+- [ ] Duplicate delivery/replay/out-of-order events tested.
+- [ ] Parser/schema version changes tested.
+- [ ] Mandatory source loss or delay tested.
+- [ ] Rule tested on target SIEM/engine, not only hypothetical DSL.
+- [ ] End-to-end canary or equivalent verified alert routing.
+- [ ] Query/state throughput and latency meet scope requirements.
+- [ ] Detection rule-as-code has review, protected deployment, and rollback.
+- [ ] SOC runbook, escalation, and response safeguards in place.
+- [ ] `FALSE_POSITIVE`, `INCONCLUSIVE`, and `MISSING_SOURCE` states distinguished.
+- [ ] Recall evaluated on labeled test suites, not overstated as production recall.
+- [ ] Source health, canaries, and suppression debt monitored continuously.
+- [ ] Findings have owners, remediation, and retest evidence.
+- [ ] Assurance claims cite exact rule version, data, timeframe, and scope.
+- [ ] Revalidation triggers defined for cloud, IAM, parser, or engine changes.
 
-## 26. Tình huống vận dụng
+## 26. Applied Scenarios
 
-### Tình huống A — Join nhầm người cấp và người được cấp quyền
+### Scenario A — Confusing Granter and Grantee
 
-Grant event có `actor_ref=admin-1`, `target_principal_ref=service-7`; secret read có `actor_ref=service-7`. Rule join theo `grant.actor_ref = read.actor_ref`. Tại sao không có alert?
+Grant event has `actor_ref=admin-1`, `target_principal_ref=service-7`; secret read has `actor_ref=service-7`. The rule joins on `grant.actor_ref = read.actor_ref`. Why is there no alert?
 
-**Vì join key sai.** Rule cần đối chiếu principal **được cấp quyền** với principal **sử dụng quyền**, cùng account/environment. Nên có test fixture phân biệt hai vai trò.
+**Wrong join key.** The rule must match the **granted** principal to the principal **exercising** the privilege, in the same account/environment. Include fixtures distinguishing both roles.
 
-### Tình huống B — Event đến sai thứ tự
+### Scenario B — Out-of-Order Events
 
-Grant xảy ra 10:02 nhưng ingest 10:09; read xảy ra 10:08 và ingest 10:08:15. Rule xử lý theo arrival order và bỏ qua. Có thể kết luận chuỗi không xảy ra?
+Grant happens at 10:02 yet ingests at 10:09; read happens at 10:08 and ingests at 10:08:15. The rule processes by arrival order and ignores it. Can we conclude the sequence did not happen?
 
-**Không.** Cần event-time semantics, chiến lược late/out-of-order và test với dữ liệu trễ. Có thể tạo alert muộn hoặc reconciliation theo risk policy.
+**No.** Requires event-time semantics, late/out-of-order handling, and late-data testing. Emit delayed alerts or run reconciliation per risk policy.
 
-### Tình huống C — Một principal name trên hai cloud accounts
+### Scenario C — Same Principal Name Across Two Cloud Accounts
 
-Hai accounts đều có service identity hiển thị `export-worker`; account A được grant, account B đọc secret. Rule join chỉ theo tên identity nên báo cùng một chuỗi. Có vấn đề gì?
+Both accounts have a service identity displayed as `export-worker`; account A receives the grant, account B reads the secret. The rule joins solely on identity name and flags one sequence. What is wrong?
 
-**Có.** Đây là false correlation. Nên join theo stable principal ID cùng cloud-account scope, và có test cho identical display names trên các account khác nhau.
+**False correlation.** Join on stable principal ID plus cloud-account scope, and test identical display names across distinct accounts.
 
-### Tình huống D — 5 lỗi đăng nhập qua ranh giới thời gian
+### Scenario D — 5 Login Failures Spanning a Window Boundary
 
-Có ba login failures 10:04–10:05 và ba failures 10:05–10:06. Rule tumbling mỗi 5 phút không báo dù tổng sáu trong hai phút. Có phải lỗi platform?
+Three login failures occur from 10:04–10:05 and three from 10:05–10:06. A 5-minute tumbling rule misses them despite six failures in two minutes. Is this a platform bug?
 
-**Không nhất thiết.** Đây là hậu quả của định nghĩa cửa sổ. Nếu detection objective yêu cầu mọi khoảng trượt 5 phút, phải dùng sliding window hoặc logic tương đương.
+**Not necessarily.** It is a consequence of window definition. If the detection objective requires catching any 5-minute rolling span, use a sliding window or equivalent logic.
 
-### Tình huống E — Collector gửi event hai lần
+### Scenario E — Collector Forwards Events Twice
 
-Bốn login attempts được forward hai lần, tạo tám bản ghi và vượt threshold. Có phải tám attempts thật?
+Four login attempts are forwarded twice, generating eight records and crossing the threshold. Were there eight real attempts?
 
-**Chưa.** Cần kiểm tra stable event IDs/attempt IDs, retries và dedup. Không xóa mọi dòng cùng message text vì nhiều attempts thật có thể giống nhau.
+**Not confirmed.** Check stable event IDs/attempt IDs, retries, and dedup. Never drop all rows with identical message text since multiple real attempts can look alike.
 
-### Tình huống F — Change ticket API không hoạt động
+### Scenario F — Change Ticket API Outage
 
-Rule chỉ alert nếu enrichment trả `change_approved=false`. Khi change API timeout, rule không phát cảnh báo. Có nên coi đó là không có hành vi đáng nghi?
+A rule alerts only if enrichment returns `change_approved=false`. When the change API times out, the rule emits no alerts. Should this count as no suspicious activity?
 
-**Không.** Thiếu enrichment khác với có phê duyệt. Nên có fallback/degraded state hoặc phát alert với approval unknown theo rủi ro.
+**No.** Missing enrichment differs from an existing approval. Implement fallback/degraded states or alert with approval unknown based on risk.
 
-### Tình huống G — Rule không có alert trong một account mới
+### Scenario G — Rule Produces Zero Alerts in a New Account
 
-Cloud account mới chưa bật data-access audit, nhưng SIEM rule scheduler chạy bình thường. Dashboard hiển thị `0 alerts`. Có thể coi detector hoạt động đầy đủ không?
+A new cloud account lacks data-access audits enabled, while the SIEM rule scheduler runs normally. The dashboard shows `0 alerts`. Is the detector operating fully?
 
-**Không.** Nguồn bắt buộc thiếu nên coverage degraded. Cần asset inventory, source canary và kiểm chứng theo account/region.
+**No.** A mandatory source is missing, so coverage is degraded. Require asset inventory, source canaries, and per-account/region verification.
 
-### Tình huống H — Alert có hai event IDs nhưng không có timestamp nguồn
+### Scenario H — Alert Has Two Event IDs Without Source Timestamps
 
-Analyst không biết hai event có đúng thứ tự và trong 15 phút hay không. Alert có đủ evidence?
+Analysts cannot verify whether the events occurred in order within 15 minutes. Does the alert carry enough evidence?
 
-**Chưa đủ.** Cần event-time, ingestion context, join keys, matched conditions và rule version để có thể review. Nếu timestamp không đáng tin, phải nêu giới hạn.
+**Insufficient.** Include event-time, ingestion context, join keys, matched conditions, and rule version for reviewability. If timestamps are untrustworthy, document the limit.
 
-### Tình huống I — Rule alert khi grant rồi revoke rồi read
+### Scenario I — Rule Alerts on Grant → Revoke → Read
 
-Identity được cấp quyền, sau đó quyền bị thu hồi, rồi read thành công qua một identity khác được ủy quyền. Rule chỉ nối grant và read theo thời gian, gây hiểu nhầm là đã dùng quyền mới. Làm sao sửa?
+An identity receives a role, the role is revoked, and then a read succeeds via another authorized identity. The rule links grant and read purely by time, misleadingly suggesting the new role was used. How to fix?
 
-Cần mô hình **trạng thái quyền**, revoke/assume-role mappings và effective permissions hoặc đổi claim của rule thành **temporal association** thay vì chứng minh quan hệ nhân quả. Test phải bao gồm grant→revoke→read.
+Model **permission state**, revoke/assume-role mappings, and effective permissions—or narrow the rule's claim to **temporal association** rather than proven causality. Tests must cover grant→revoke→read.
 
-### Tình huống J — 100% unit fixtures pass nhưng production im lặng
+### Scenario J — 100% Unit Fixtures Pass While Production Is Silent
 
-Rule logic test đều xanh, nhưng parser production đổi tên field `target_principal_ref`. Có thể kết luận detection readiness đạt?
+All logic unit tests are green, yet the production parser renamed `target_principal_ref`. Can we conclude detection readiness is met?
 
-**Không.** Unit fixtures chưa chứng minh pipeline/engine. Cần schema contract test, runtime readback và canary end-to-end.
+**No.** Unit fixtures do not prove pipeline/engine behavior. Require schema contract tests, runtime readback, and end-to-end canaries.
 
-### Tình huống K — Suppression kéo dài vô thời hạn
+### Scenario K — Indefinite Suppression
 
-Đội vận hành suppress mọi action của service account vì quá nhiều alert; sau đó tài khoản đó bị dùng để đọc secret trái quy định. Vì sao detector bỏ lỡ?
+Operations suppresses all actions by a service account due to noisy alerts; later, that account is used to read secrets against policy. Why did the detector miss it?
 
-Suppression quá rộng đã che tín hiệu. Cần suppression theo resource, window, owner, expiry và có alert đối với hoạt động vượt baseline ngay cả ở privileged service accounts.
+Overly broad suppression masked the signal. Scope suppressions by resource, window, owner, and expiry, and alert on anomalous baseline deviations even for privileged service accounts.
 
-### Tình huống L — Query quá tốn tài nguyên
+### Scenario L — Resource-Exhausting Query
 
-Một rule join hàng trăm triệu events theo principal name không có account scope, làm SIEM chậm và mất evaluation. Có nên tăng quota vô hạn?
+A rule joins hundreds of millions of events by principal name without account scope, slowing the SIEM and dropping evaluations. Should we raise quotas indefinitely?
 
-**Không.** Cần tối ưu join keys, filtering, bounded windows/state, partitioning, pre-aggregation và theo dõi query health. Query failure là coverage gap.
+**No.** Optimize join keys, filtering, bounded windows/state, partitioning, pre-aggregation, and monitor query health. Failed queries constitute a coverage gap.
 
-### Tình huống M — “Không có audit event” được coi là truy cập trái phép
+### Scenario M — "Missing Audit Event" Treated as Unauthorized Access
 
-Rule báo secret read không có authorization audit trong 1 phút. Nhưng audit stream đôi khi đến sau 3 phút. Có thể xác nhận unauthorized access không?
+A rule alerts when a secret read lacks an authorization audit within 1 minute. However, the audit stream occasionally takes 3 minutes to arrive. Can unauthorized access be confirmed?
 
-**Không.** Chỉ xác nhận thiếu event trong ngưỡng đã đặt, có thể vì delay. Cần source health, watermark/allowed lateness và thêm evidence về authorization.
+**No.** Only event absence within the chosen bound is confirmed—potentially due to delay. Check source health, watermarks/allowed lateness, and gather additional authorization evidence.
 
-### Tình huống N — Detection cần tự động vô hiệu hóa tài khoản
+### Scenario N — Auto-Disabling Accounts from Detections
 
-Một rule correlation có false positive đáng kể, nhưng team đề xuất tự khóa mọi privileged principal match. Có an toàn không?
+A correlation rule has notable false positives, yet the team proposes auto-locking every matching privileged principal. Is that safe?
 
-**Không tự động.** Cần risk review, confidence, blast radius, owner/approval, exception cho tài khoản vận hành trọng yếu và rollback. Triage có thể phù hợp hơn ở giai đoạn đầu.
+**Do not automate.** Requires risk review, confidence, blast radius assessment, owner/approval, exclusions for critical operational accounts, and rollback. Triage fits better initially.
 
-### Tình huống O — Có read secret nhưng output không chứa secret
+### Scenario O — Secret Read Without Secret Content in Output
 
-Một read audit event có `outcome=allowed`. SOC kết luận exfiltration đã xảy ra. Kết luận có đủ căn cứ?
+A read audit event shows `outcome=allowed`. The SOC concludes exfiltration occurred. Is that conclusion supported?
 
-**Chưa.** Event cho thấy quyền truy cập hoặc thao tác thành công theo semantics của nguồn, không chứng minh dữ liệu đã rời khỏi tổ chức. Cần telemetry/dataflow bổ sung và không thu thập secret thật ngoài quyền để chứng minh.
+**Not yet.** The event shows access or an operation succeeded per source semantics, not that data left the organization. Gather additional telemetry/dataflow evidence without capturing real secrets beyond authorization.
 
-### Tình huống P — Chuyển rule từ engine A sang B
+### Scenario P — Migrating a Rule from Engine A to Engine B
 
-Cùng một YAML rule được chuyển sang engine khác, nhưng window boundaries và late-arrival behavior khác nhau. Có thể coi hai phiên bản tương đương vì tên giống nhau?
+The same YAML rule is ported to another engine with different window boundaries and late-arrival semantics. Can both versions be treated as equivalent because they share a name?
 
-**Không.** Cần translation verification, fixture replay, boundary/late tests, performance và end-to-end validation trên engine B. Rule ID/version phải phản ánh thay đổi semantics.
+**No.** Require translation verification, fixture replay, boundary/late tests, performance tests, and end-to-end validation on engine B. Rule ID/version must reflect semantic shifts.
 
-## 27. Kết luận
+## 27. Conclusion
 
-**Correlation rule** là cơ chế liên kết sự kiện, danh tính, tài nguyên và thời gian để phát hiện những hành vi có ý nghĩa mà từng log riêng lẻ không đủ bộc lộ. Correlation có thể dựa trên threshold, distinct count, sequence, multi-source join, state transition hoặc absence; mỗi loại đòi hỏi **khóa liên kết đáng tin, dữ liệu nguồn đầy đủ, time semantics rõ, xử lý duplicate/late events và ngữ cảnh rủi ro phù hợp**.
+A **correlation rule** links events, identities, resources, and time to detect meaningful behaviors that single logs cannot expose alone. Correlation may rely on thresholds, distinct counts, sequences, multi-source joins, state transitions, or absences; each requires **trustworthy join keys, complete source data, clear time semantics, duplicate/late-event handling, and appropriate risk context**.
 
-Một rule hiệu quả cần được quản trị như một control có thể kiểm chứng: detection hypothesis cụ thể; event schema và source inventory có owner; rule-as-code; positive, negative, boundary và replay tests; SIEM end-to-end canary; alert payload có evidence; suppression có hạn; runbook SOC; giám sát hiệu năng và data health. Khi nguồn không đủ hoặc rule lỗi, cần công khai **DEGRADED/INCONCLUSIVE**, không coi sự im lặng là an toàn.
+An effective rule must be governed like a verifiable control: explicit detection hypothesis; owned event schemas and source inventories; rule-as-code; positive, negative, boundary, and replay tests; SIEM end-to-end canaries; evidence-backed alert payloads; expiring suppressions; SOC runbooks; and performance/data-health monitoring. When sources drop or rules fail, declare **DEGRADED/INCONCLUSIVE** openly—never treat silence as safety.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, correlation rule hỗ trợ **khả năng phát hiện và điều tra**, chứ không thay thế controls phòng ngừa như least privilege, authorization, network isolation hoặc secret protection. Kết luận assurance phải gắn với đúng rule version, data sources, environments, thời gian, tập kiểm thử và residual risks.
+In **SECURITY_SECURITY_ASSURANCE**, correlation rules support **detection and investigation**, never replacing preventive controls like least privilege, authorization, network isolation, or secret protection. Assurance conclusions must specify exact rule versions, data sources, environments, timeframes, test suites, and residual risks.
 
-**Một correlation rule đáng tin không phải rule tạo nhiều cảnh báo nhất, mà là rule liên kết đúng những bằng chứng cần thiết, phát hiện được tình huống đã cam kết trong phạm vi xác định, và giải thích được cả kết quả lẫn giới hạn khi hệ thống thay đổi.**
+**A trustworthy correlation rule is not the one firing the most alerts, but the one linking the right evidence, catching committed scenarios within a defined scope, and explaining both its findings and its limits as the system evolves.**

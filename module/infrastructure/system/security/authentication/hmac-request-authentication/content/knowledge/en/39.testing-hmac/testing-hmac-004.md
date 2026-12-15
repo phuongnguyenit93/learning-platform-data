@@ -1,41 +1,41 @@
-# Changed method test: kiểm thử chống thay đổi HTTP method sau khi ký HMAC
+# Changed method test: testing protection against HTTP method tampering after HMAC signing
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Bài học **Changed method test** thuộc chương **Testing HMAC** của module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module thiết kế xác thực HTTP request bằng **HMAC với shared secret** và một **canonical request** có hợp đồng rõ ràng về HTTP method, URI, header và/hoặc byte body. Người học còn phải kiểm tra timestamp/nonce để chống replay, quản lý key rotation, thử nghiệm qua proxy/gateway và phân biệt **authentication** với **authorization**.
+The **Changed method test** lesson belongs to the **Testing HMAC** chapter of the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. This module designs HTTP request authentication using **HMAC with a shared secret** and a **canonical request** with an explicit contract covering the HTTP method, URI, headers, and/or body bytes. Learners must also validate timestamps/nonces against replay, manage key rotation, test across proxies/gateways, and separate **authentication** from **authorization**.
 
-Một lỗi triển khai rất nguy hiểm là **chữ ký được tính trên phương thức HTTP này nhưng server lại thực thi phương thức khác**. Chẳng hạn, client ký `GET /orders/42`, kẻ tấn công hoặc một tầng proxy thay request thành `DELETE /orders/42` và giữ nguyên signature. Nếu verifier không đưa method vào canonical request, hoặc xác minh method trước rewrite nhưng controller xử lý method sau rewrite, request có thể bị đổi ý nghĩa mà không làm chữ ký thất bại.
+A highly dangerous implementation flaw occurs when **a signature is computed over one HTTP method while the server executes another**. For instance, the client signs `GET /orders/42`, and an attacker or proxy layer alters the request to `DELETE /orders/42` while keeping the original signature. If the verifier omits the method from the canonical request, or verifies the method before a rewrite while the controller handles the method after the rewrite, the request's meaning can be altered without failing signature verification.
 
-**Changed method test** là phép kiểm thử chứng minh rằng *đổi HTTP method sau khi ký, trong khi giữ nguyên bằng chứng HMAC*, sẽ bị từ chối theo hợp đồng xác thực, không tới handler nghiệp vụ và không tạo tác dụng phụ. Bài học đi từ test vector đơn vị tới tích hợp Spring MVC/WebFlux và end-to-end qua gateway/proxy.
+The **Changed method test** verifies that *changing the HTTP method after signing while preserving the HMAC proof* is rejected under the authentication contract, never reaches the business handler, and causes zero side effects. The lesson progresses from unit test vectors to Spring MVC/WebFlux integration and end-to-end tests through a gateway/proxy.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Nêu được lý do method phải nằm trong canonical request khi ý nghĩa/đặc quyền của API phụ thuộc method.
-2. Thiết kế positive test và **negative test có kiểm soát** cho thay `GET` ↔ `POST`, `POST` → `PUT`/`DELETE`/`PATCH`, `GET` ↔ `HEAD` và case-sensitive methods.
-3. Phân biệt **sửa method nhưng giữ chữ ký** với **client được phép ký một request mới bằng method khác**.
-4. Kiểm thử chính xác phương thức nhìn thấy tại verifier, gateway và controller; nhận diện method override, CORS preflight, route matching và các tầng proxy chuyển đổi request.
-5. Kết hợp test với timestamp/nonce, key state, body digest và phân quyền mà không vô tình khiến test thất bại vì lý do khác.
-6. Xây dựng assertion cho HTTP status, error body, security context, log và **không có side effect**.
+1. Explain why the method must be included in the canonical request whenever API semantics or privileges depend on the method.
+2. Design positive tests and **controlled negative tests** for swapping `GET` ↔ `POST`, `POST` → `PUT`/`DELETE`/`PATCH`, `GET` ↔ `HEAD`, and case-sensitive methods.
+3. Distinguish **modifying the method while keeping the signature** from **a client legitimately signing a new request with a different method**.
+4. Inspect the exact method observed at the verifier, gateway, and controller; identify method overrides, CORS preflight, route matching, and proxy request transformations.
+5. Combine tests with timestamp/nonce, key state, body digest, and authorization without inadvertently causing tests to fail for unrelated reasons.
+6. Build assertions for HTTP status, error bodies, security context, logs, and **zero side effects**.
 
-## 2. Vì sao đổi method là thay đổi có ý nghĩa bảo mật?
+## 2. Why is changing the method security-relevant?
 
-HTTP method biểu thị cách client muốn tương tác với tài nguyên. Các method thường dùng gồm:
+The HTTP method expresses how the client intends to interact with a resource. Common methods include:
 
-| Method | Ý nghĩa phổ biến | Nếu đổi method mà HMAC vẫn hợp lệ có thể dẫn tới |
+| Method | Common semantics | Risk if method changes while HMAC remains valid |
 |---|---|---|
-| `GET` | Đọc trạng thái/biểu diễn tài nguyên | Biến truy vấn đọc thành thao tác ghi/xóa ở route có cùng path |
-| `HEAD` | Giống GET về semantics nhưng response không có body | Khác behavior/handler, cache hoặc kiểm soát truy cập nếu cấu hình lệch |
-| `POST` | Gửi dữ liệu để xử lý/tạo tài nguyên | Thay đổi hành động nghiệp vụ hoặc tạo giao dịch |
-| `PUT` | Tạo/thay thế trạng thái của tài nguyên theo hợp đồng | Ghi đè tài nguyên thay vì chỉ lấy dữ liệu |
-| `PATCH` | Thay đổi một phần tài nguyên | Cập nhật nội dung không được client ký |
-| `DELETE` | Yêu cầu xóa tài nguyên | Xóa thay vì đọc hoặc tạo |
-| `OPTIONS` | Mô tả khả năng giao tiếp/tiền kiểm CORS trong nhiều trường hợp | Lọt qua hoặc vướng chính sách preflight khác với request thật |
+| `GET` | Read resource state/representation | Turns a read query into a write/delete operation on a route sharing the same path |
+| `HEAD` | Same semantics as GET without a response body | Different handler behavior, caching, or access control if misconfigured |
+| `POST` | Submit data to process/create a resource | Alters business action or creates a transaction |
+| `PUT` | Create/replace resource state per contract | Overwrites a resource instead of merely reading it |
+| `PATCH` | Partially modify a resource | Updates content never signed by the client |
+| `DELETE` | Request resource deletion | Deletes instead of reading or creating |
+| `OPTIONS` | Describes communication options / CORS preflight in many cases | Bypasses or hits different preflight policies than the real request |
 
-Đây là mô tả tổng quát về HTTP semantics, **không phải lời bảo đảm** rằng mọi API hiện thực đúng từng method. Điều cần bảo vệ là *ý nghĩa thật của request ở application*. Kẻ tấn công không phải lúc nào cũng đổi được method trên đường truyền HTTPS: khi TLS được cấu hình đúng, người ngoài không thể tự sửa bytes giữa hai endpoint TLS. Tuy nhiên, proxy terminate TLS, gateway có quyền rewrite, client/gateway có bug, HTTP method override hoặc nội bộ bị xâm nhập vẫn có thể làm method thực thi khác method đã ký.
+These are general descriptions of HTTP semantics, **not a guarantee** that every API implements each method accurately. What must be protected is the *actual meaning of the request at the application*. Attackers cannot always alter the method in transit over HTTPS: when TLS is configured properly, external observers cannot modify bytes between TLS endpoints. Nevertheless, TLS-terminating proxies, rewriting gateways, buggy clients/gateways, HTTP method overrides, or compromised internal hops can cause the executed method to differ from the signed method.
 
-### 2.1. Ví dụ tấn công giả định
+### 2.1. Hypothetical attack example
 
-Client sở hữu credential `partner-a-k3` ký:
+A client holding credential `partner-a-k3` signs:
 
 ```http
 GET /api/orders/42 HTTP/1.1
@@ -43,10 +43,10 @@ Host: api.example.test
 X-Key-Id: partner-a-k3
 X-Timestamp: 1795800000
 X-Nonce: n-unique-01
-X-Signature: <HMAC của GET /api/orders/42>
+X-Signature: <HMAC of GET /api/orders/42>
 ```
 
-Một tầng trung gian sửa thành:
+An intermediary modifies it to:
 
 ```http
 DELETE /api/orders/42 HTTP/1.1
@@ -54,24 +54,24 @@ Host: api.example.test
 X-Key-Id: partner-a-k3
 X-Timestamp: 1795800000
 X-Nonce: n-unique-01
-X-Signature: <chữ ký GET cũ>
+X-Signature: <old GET signature>
 ```
 
-Nếu canonical request bao gồm method chính xác, ví dụ `GET` so với `DELETE`, MAC phía server tính lại **khác** MAC từ client: phải từ chối.
+If the canonical request includes the exact method, e.g., `GET` vs. `DELETE`, the server's recomputed MAC **differs** from the client's MAC and must reject the request.
 
-Nếu hệ thống chỉ ký path + body mà **bỏ method**, hai request có thể có cùng canonical và chữ ký cũ vẫn pass. Đây là lỗi integrity của giao thức ký, không phải chỉ là cấu hình routing.
+If the system signs only path + body while **omitting the method**, both requests share the same canonical string and the old signature still passes. That is an integrity flaw in the signing protocol, not merely a routing issue.
 
-### 2.2. Những điều Changed method test *không* chứng minh
+### 2.2. What a Changed method test does *not* prove
 
-- Một test đổi `POST` thành `DELETE` và nhận `401` không tự chứng minh method được ký: có thể request fail do timestamp quá hạn, nonce trùng, route không tồn tại hoặc không có key.
-- Một test được trả `405 Method Not Allowed` có thể chưa hề chạy verifier. Nó chứng minh route từ chối method, **không chứng minh chữ ký ràng buộc method**.
-- Đổi method nhưng **ký lại hợp lệ** bằng key được cấp phép không phải tampering: đó là request khác, cần kiểm tra authentication, freshness và authorization như bình thường.
-- Bài kiểm thử mức Java unit không chứng minh gateway hoặc framework sẽ truyền **đúng raw method** vào hàm canonical ở production.
-- Không phải mọi route đều yêu cầu HMAC: `OPTIONS` preflight CORS hoặc health endpoint có thể được policy cho phép không ký; cần định nghĩa scope test.
+- A test that changes `POST` to `DELETE` and receives `401` does not automatically prove the method is signed: the request might fail due to an expired timestamp, duplicate nonce, missing route, or missing key.
+- A test returning `405 Method Not Allowed` may never have reached the verifier. It proves the route rejects the method, **not that the signature binds the method**.
+- Changing the method and **validly re-signing** with an authorized key is not tampering: it is a separate request that must undergo normal authentication, freshness, and authorization checks.
+- A Java unit test does not prove the gateway or framework passes the **exact raw method** into the canonical builder in production.
+- Not every route requires HMAC: CORS `OPTIONS` preflight or health endpoints may be unsigned by policy; test scope must be defined accordingly.
 
-## 3. Đặt HTTP method vào hợp đồng canonical
+## 3. Placing the HTTP method into the canonical contract
 
-Để kiểm thử có ý nghĩa, hai bên phải thống nhất **byte representation** của method. Dưới đây là một hợp đồng **HMAC-V1 chỉ dùng cho ví dụ thực hành**, không phải chuẩn mặc định của Spring:
+For testing to be meaningful, both sides must agree on the **byte representation** of the method. Below is an **HMAC-V1 contract strictly for hands-on exercises**, not a Spring default:
 
 ```text
 HMAC-V1
@@ -84,17 +84,17 @@ HMAC-V1
 <HEX_SHA256_BODY_BYTES_LOWERCASE>
 ```
 
-Quy ước:
+Conventions:
 
-1. Các dòng được nối bằng **LF** (`\n`), mã hóa **UTF-8**, **không có LF cuối**.
-2. `HTTP_METHOD` lấy từ **method thực tế ở HTTP request** được verifier xử lý, ví dụ `POST`; không lấy từ header tự khai như `X-Original-Method`.
-3. HTTP method token **phân biệt chữ hoa và chữ thường** theo HTTP semantics. Hợp đồng ví dụ chỉ cho phép đúng tập uppercase `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`. Không âm thầm dùng `toUpperCase()` để chấp nhận token khác; method extension cần chính sách phiên bản riêng.
-4. `RAW_PATH` và `RAW_QUERY` là request-target được định nghĩa tại điểm verify. Giữ nguyên percent-encoding và thứ tự query theo contract; `/api/a%2Fb` khác `/api/a/b`. Bài này không giả định hai biểu diễn đó là tương đương.
-5. `KEY_ID` dùng để tra shared secret, cũng nằm trong canonical để chống dùng lại cùng chữ ký với metadata key ID khác.
-6. `TIMESTAMP_SECONDS` và `NONCE` được ký để bảo vệ freshness và chống replay. Việc MAC đúng **chưa đủ**: verifier còn phải kiểm tra thời gian và claim nonce nguyên tử.
-7. `HEX_SHA256_BODY_BYTES_LOWERCASE` là SHA-256 trên **byte body nhận được tại điểm verify**; không parse JSON rồi serialize lại để tính hash.
+1. Lines are joined by **LF** (`\n`), **UTF-8** encoded, with **no trailing LF**.
+2. `HTTP_METHOD` is taken from the **actual method on the HTTP request** processed by the verifier, e.g., `POST`; never from a self-declared header like `X-Original-Method`.
+3. HTTP method tokens are **case-sensitive** per HTTP semantics. This example contract allows only the exact uppercase set `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`. Do not silently call `toUpperCase()` to accept other tokens; extension methods require an explicit versioned policy.
+4. `RAW_PATH` and `RAW_QUERY` represent the request-target defined at the verification point. Preserve percent-encoding and query order per contract; `/api/a%2Fb` differs from `/api/a/b`. This lesson does not assume those representations are equivalent.
+5. `KEY_ID` locates the shared secret and is also included in the canonical input to prevent signature reuse across different key ID metadata.
+6. `TIMESTAMP_SECONDS` and `NONCE` are signed to protect freshness and prevent replay. A valid MAC alone is **not enough**: the verifier must also check time and atomically claim the nonce.
+7. `HEX_SHA256_BODY_BYTES_LOWERCASE` is SHA-256 over the **body bytes received at the verification point**; do not parse JSON and re-serialize it to compute the hash.
 
-Công thức:
+Formula:
 
 ```text
 bodyHash  = lowercaseHex(SHA256(actualBodyBytes))
@@ -104,7 +104,7 @@ canonical = "HMAC-V1\n" + actualMethod + "\n" + rawPath + "\n"
 signature = Base64URL_noPadding(HMAC_SHA256(secret, UTF8(canonical)))
 ```
 
-Dữ liệu mẫu với body rỗng:
+Sample data with an empty body:
 
 ```text
 HMAC-V1
@@ -117,52 +117,52 @@ n-unique-01
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-Dòng trống giữa path và key ID là **raw query rỗng**. Nếu thay dòng `GET` bằng `DELETE`, canonical đã khác và HMAC-SHA256 tính lại phải khác với xác suất cực cao; đây là cơ sở để viết test. Không cần công bố secret trong log hoặc báo lỗi để thực hiện so sánh.
+The blank line between path and key ID is an **empty raw query**. Replacing `GET` with `DELETE` alters the canonical input, so the recomputed HMAC-SHA256 must differ with overwhelming probability; this forms the basis for writing tests. Secrets never need to be exposed in logs or error messages to perform this comparison.
 
-> Để tránh nhầm lẫn: giá trị timestamp trong ví dụ là dữ liệu test cố định, **không phải timestamp hợp lệ ở mọi thời điểm thực thi**. Test thuần cryptographic có thể dùng thời gian cố định; integration test có timestamp validation phải dùng fake clock hoặc giá trị gần thời điểm test.
+> To avoid confusion: the timestamp in the example is fixed test data, **not a timestamp valid at every execution time**. Pure cryptographic tests may use fixed timestamps; integration tests with timestamp validation must use a fake clock or timestamps close to test execution time.
 
-## 4. Thiết kế changed-method test không bị nhiễu
+## 4. Designing interference-free changed-method tests
 
-**Nguyên tắc cốt lõi:** giữa một positive test và negative test, **chỉ thay đổi đúng HTTP method**; những thành phần khác được giữ cố định. Khi sang integration test sử dụng anti-replay store, phải quản lý nonce có chủ đích vì request đã xác thực ở test trước có thể đã chiếm nonce.
+**Core principle:** between a positive test and a negative test, **change only the HTTP method**; keep all other components constant. When moving to integration tests with an anti-replay store, manage nonces deliberately because a request already authenticated in an earlier test may have claimed the nonce.
 
-### 4.1. Bộ test tối thiểu
+### 4.1. Minimum test suite
 
-| Ca | Request được ký | Method gửi tới verifier | Signature gửi | Kỳ vọng ở bước MAC |
+| Case | Signed request | Method sent to verifier | Signature sent | Expectation at MAC step |
 |---|---|---|---|---|
-| P1 — nguyên gốc | `POST` | `POST` | Chữ ký POST | Pass |
-| N1 — thay method | `POST` | `PUT` | **Giữ nguyên chữ ký POST** | Fail |
-| N2 — thay sang xóa | `GET` | `DELETE` | **Giữ nguyên chữ ký GET** | Fail |
-| N3 — ngược chiều | `DELETE` | `GET` | Giữ nguyên chữ ký DELETE | Fail |
-| N4 — HEAD vs GET | `GET` | `HEAD` | Giữ nguyên chữ ký GET | Fail |
-| N5 — PATCH vs PUT | `PATCH` | `PUT` | Giữ nguyên chữ ký PATCH | Fail |
-| P2 — ký request mới | `PUT` | `PUT` | Chữ ký PUT mới, timestamp/nonce hợp lệ | MAC pass; còn xét authorization |
-| N6 — method không thuộc policy | `POST` | `post` hoặc extension chưa cho phép | Chữ ký POST | Reject, không normalize thành POST |
-| N7 — thiếu ký method | Test fixture signer lỗi cố ý | `POST` rồi `DELETE` | Chữ ký theo contract lỗi | Test phải phát hiện thiếu ràng buộc method |
+| P1 — baseline | `POST` | `POST` | POST signature | Pass |
+| N1 — swapped method | `POST` | `PUT` | **Keep POST signature** | Fail |
+| N2 — swapped to delete | `GET` | `DELETE` | **Keep GET signature** | Fail |
+| N3 — reverse swap | `DELETE` | `GET` | Keep DELETE signature | Fail |
+| N4 — HEAD vs. GET | `GET` | `HEAD` | Keep GET signature | Fail |
+| N5 — PATCH vs. PUT | `PATCH` | `PUT` | Keep PATCH signature | Fail |
+| P2 — freshly signed request | `PUT` | `PUT` | New PUT signature, valid timestamp/nonce | MAC passes; still checks authorization |
+| N6 — non-policy method | `POST` | `post` or disallowed extension | POST signature | Reject, do not normalize to POST |
+| N7 — unsigned method | Intentionally buggy test signer fixture | `POST` then `DELETE` | Signature per buggy contract | Test must catch missing method binding |
 
-Để không tạo false positive:
+To avoid false positives:
 
-- Trong test unit về MAC, **không bật** nonce replay store; chỉ kiểm tra canonicalization và MAC.
-- Trong test tích hợp end-to-end, tạo **request ký hợp lệ mới** với nonce riêng cho từng ca độc lập. Riêng negative test “chỉ thay method” cần bắt đầu từ chữ ký mới **chưa được verifier sử dụng** hoặc reset replay store được cô lập để nó fail vì MAC, không phải fail do nonce đã tồn tại.
-- Dùng credential active, secret đúng, body đúng, timestamp trong cửa sổ, route/HTTP method được phép đến bộ kiểm tra HMAC.
-- Ghi **internal reason** của verifier trong test environment để xác minh fail vì `invalid_mac` hoặc `method_not_allowed_by_signing_contract`, nhưng public response vẫn là lỗi authentication chung.
-- Chỉ chạy test trên môi trường test cô lập, không dùng request `DELETE` nhắm dữ liệu production. Dùng mock handler/counter side effect.
+- In unit tests focused on MAC, **do not enable** the nonce replay store; test canonicalization and MAC only.
+- In end-to-end integration tests, generate a **newly signed valid request** with its own nonce for each independent case. Specifically, the "change method only" negative test must start from a fresh signature **never seen by the verifier**, or reset an isolated replay store so it fails on MAC rather than pre-existing nonce.
+- Use an active credential, right secret, matching body, in-window timestamp, and a route/HTTP method permitted to reach the HMAC verifier.
+- Record the verifier's **internal reason** in the test environment to confirm failure is `invalid_mac` or `method_not_allowed_by_signing_contract`, while keeping the public response a generic authentication error.
+- Run tests strictly in isolated test environments; never target production data with `DELETE` requests. Use mock handlers or side-effect counters.
 
-### 4.2. Hai trục kiểm thử khác nhau
+### 4.2. Two orthogonal test axes
 
-Một request `DELETE /api/orders/42` có thể **hợp lệ về HMAC** nhưng bị từ chối do client không có quyền xóa. Nên kiểm tra hai trục:
+A `DELETE /api/orders/42` request may have a **valid HMAC** yet be denied because the client lacks delete permissions. Test both axes:
 
-| MAC theo method thực tế | Authorization cho method đó | Hành vi |
+| MAC under actual method | Authorization for that method | Behavior |
 |---|---|---|
-| Sai | Không xét tiếp | 401 hoặc auth failure theo contract, handler không chạy |
-| Đúng | Thiếu quyền DELETE | 403 (hoặc 404 theo policy), không xóa |
-| Đúng | Đủ quyền DELETE | Đi vào handler; nghiệp vụ áp dụng idempotency/điều kiện riêng |
-| Đúng | Route không hỗ trợ DELETE | 405 theo routing policy, có thể xảy ra trước hoặc sau authentication tùy cấu hình |
+| Invalid | Not evaluated further | 401 or contract auth failure, handler does not run |
+| Valid | Missing DELETE permission | 403 (or 404 per policy), nothing deleted |
+| Valid | Has DELETE permission | Enters handler; business logic enforces idempotency/preconditions |
+| Valid | Route does not support DELETE | 405 per routing policy, occurring before or after authn depending on setup |
 
-Đừng viết test “đổi method phải luôn trả 401” khi route matcher hoặc security chain chỉ áp dụng cho một method nhất định. Muốn chứng minh binding method, phải **bắt được negative case tại chính verifier** (unit/contract test), sau đó kiểm tra policy thực tế ở integration layer.
+Do not write tests asserting "changing method must always return 401" when the route matcher or security chain only applies to a specific method. To prove method binding, **catch the negative case at the verifier itself** (unit/contract tests), then verify real policy at the integration layer.
 
-## 5. Ví dụ Java 17+: bộ canonicalizer và MAC cho test
+## 5. Java 17+ example: canonicalizer and MAC for tests
 
-Ví dụ dưới đây minh họa **riêng phần ràng buộc HTTP method trong HMAC** bằng Java thuần. Nó không triển khai credential registry, kiểm tra timestamp, atomic nonce claim hoặc Spring Security. Những phần đó sẽ được kiểm thử tích hợp riêng sau.
+The example below illustrates **strictly the HTTP method binding in HMAC** in plain Java. It does not implement a credential registry, timestamp checks, atomic nonce claiming, or Spring Security. Those parts are covered in separate integration tests later.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -198,7 +198,7 @@ final class TestHmacV1 {
         Objects.requireNonNull(request);
         Objects.requireNonNull(meta);
 
-        // Không tự upper/lowercase: method là token case-sensitive.
+        // Do not auto-upper/lowercase: method is a case-sensitive token.
         if (!METHODS.contains(request.method())) {
             throw new IllegalArgumentException("Method is not allowed by HMAC-V1");
         }
@@ -261,8 +261,8 @@ final class TestHmacV1 {
             HmacMetadata headers,
             byte[] secret) {
 
-        // Chỉ minh họa verify MAC. Production còn timestamp, key active,
-        // replay guard và error handling bảo mật.
+        // Illustrates MAC verification only. Production adds timestamp,
+        // active key check, replay guard, and secure error handling.
         String expected = sign(received, headers, secret);
         try {
             byte[] actual = Base64.getUrlDecoder()
@@ -284,18 +284,18 @@ final class TestHmacV1 {
 }
 ```
 
-**Giới hạn của mã minh họa:**
+**Limitations of the illustrative code:**
 
-- Hợp đồng chấp nhận một tập method uppercase cụ thể; method extension do API cho phép phải được định nghĩa rõ thay vì mặc nhiên đổi case.
-- `rawQuery == null` được biểu diễn là chuỗi rỗng theo contract test này. Nếu dự án phân biệt không có query với query rỗng, phải định nghĩa phiên bản canonical khác.
-- `body` trong record là mảng mutable; trong production nên snapshot/copy immutable bytes ở đúng thời điểm ký/xác minh. Nếu bộ lọc/proxy thay body sau khi ký thì bảo đảm không còn đúng.
-- Khóa secret trong ví dụ test phải được sinh ngẫu nhiên hoặc cung cấp từ fixture; production không hard-code key. HMAC-SHA256 là MAC có khóa, **không phải** hash SHA-256 thuần của dữ liệu và secret.
-- `MessageDigest.isEqual` giúp so MAC bằng phép so sánh ít phụ thuộc nội dung hơn `String.equals`; vẫn cần parse có giới hạn và bảo vệ cả pipeline khỏi side-channel về key existence.
-- Khi đưa `canonical(...)` vào server, mọi lỗi định dạng từ dữ liệu client phải ánh xạ thành response an toàn, không để lỗi unchecked vô tình thành `500` hoặc echo canonical/secret.
+- The contract accepts a specific uppercase method set; any API-permitted extension method must be explicitly defined rather than implicitly uppercased.
+- `rawQuery == null` is represented as an empty string under this test contract. If a project distinguishes absent query from empty query, define a different canonical version.
+- `body` in the record is a mutable array; production should snapshot/copy immutable bytes at the exact signing/verification point. If a filter/proxy alters the body after signing, guarantees no longer hold.
+- The secret key in test examples must be randomly generated or provided by fixtures; production must never hardcode keys. HMAC-SHA256 is a keyed MAC, **not** a plain SHA-256 hash of data and secret.
+- `MessageDigest.isEqual` compares MACs with less content-dependent timing leakage than `String.equals`; bounded parsing and pipeline-wide protections against key-existence side channels are still required.
+- When integrating `canonical(...)` into a server, map all client-data formatting errors to safe responses so unchecked exceptions never accidentally become `500` or echo canonical strings/secrets.
 
-### 5.1. Unit test JUnit 5: giữ nguyên chữ ký khi đổi method
+### 5.1. JUnit 5 unit tests: keeping signature fixed while changing method
 
-Các test sau dùng lại lớp `TestHmacV1` ở trên. Tất cả dữ liệu là fixture giả định; không cần kết nối server hay Redis.
+The following tests reuse `TestHmacV1` above. All data comes from dummy fixtures; no server or Redis connection is needed.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -344,8 +344,8 @@ class ChangedMethodHmacTest {
         SignedHttpInput post = request("POST");
         HmacMetadata proof = signedHeaders(post, "nonce-post-2");
 
-        // Chỉ method đổi: path, query, body, keyId, time, nonce,
-        // signature và secret không thay đổi.
+        // Only method changes: path, query, body, keyId, time, nonce,
+        // signature, and secret remain unchanged.
         SignedHttpInput tampered = request("PUT");
 
         assertFalse(TestHmacV1.verify(tampered, proof, SECRET));
@@ -385,7 +385,7 @@ class ChangedMethodHmacTest {
         HmacMetadata newProof = signedHeaders(put, "nonce-put-fresh");
 
         assertTrue(TestHmacV1.verify(put, newProof, SECRET));
-        // Authentication success KHÔNG có nghĩa PUT được authorization.
+        // Authentication success does NOT mean PUT is authorized.
     }
 
     @Test
@@ -418,14 +418,14 @@ class ChangedMethodHmacTest {
 }
 ```
 
-Với test về body, giá trị JSON được tính hash trên **byte thật**; không cần parse JSON. Với test method, thay đổi duy nhất method bảo đảm nếu kết quả fail thì nguyên nhân có liên quan tới method binding thay vì body hay URI.
+In the body test, JSON is hashed over its **raw bytes** without parsing JSON. In method tests, mutating only the method ensures any failure directly reflects method binding rather than body or URI changes.
 
-### 5.2. Mutation test: chứng minh test phát hiện lỗi thật
+### 5.2. Mutation testing: proving tests detect real bugs
 
-Một phép thử nâng cao là cố tình sửa hàm `canonical` trong **bản test tạm thời** để bỏ method:
+An advanced check is to intentionally modify `canonical` in a **temporary test branch** to drop the method:
 
 ```text
-Canonical lỗi:
+Faulty canonical:
 HMAC-V1
 <RAW_PATH>
 <RAW_QUERY>
@@ -435,29 +435,29 @@ HMAC-V1
 <BODY_HASH>
 ```
 
-Nếu signer và verifier đều dùng phiên bản lỗi này, test `changingPostToPutWithoutResigningMustFail` sẽ không còn đáng tin hoặc sẽ thất bại assertion: **negative test đã bắt được regression**. Có thể dùng mutation-testing framework hoặc thay đổi test-only branch để kiểm tra. Không deploy phiên bản bỏ method.
+If both signer and verifier use this faulty version, `changingPostToPutWithoutResigningMustFail` will cease to be reliable or fail its assertion: **the negative test caught the regression**. You can use a mutation-testing framework or a test-only branch to verify this. Never deploy a version that omits the method.
 
-Tương tự, có thể làm verifier nhầm `X-Original-Method` với actual HTTP method, hoặc ép tất cả method về `GET`, để xác nhận test bắt được. Một test suite tốt không chỉ pass trên mã đúng mà còn **fail trước các lỗi cố ý tương ứng với threat model**.
+Similarly, you can make the verifier confuse `X-Original-Method` with the actual HTTP method, or coerce all methods to `GET`, to confirm tests catch them. A strong test suite not only passes on valid code, it **fails on deliberate defects matching the threat model**.
 
-## 6. Test tích hợp HTTP: status, filter và handler side effect
+## 6. HTTP integration tests: status, filters, and handler side effects
 
-Unit test ở trên xác minh primitive HMAC nhưng chưa đi qua HTTP parser, Spring Security filter, route matcher hay handler. Một integration test tối thiểu phải:
+The unit tests above verify the HMAC primitive, yet bypass the HTTP parser, Spring Security filter, route matcher, and handler. A minimal integration test must:
 
-1. Tạo request có method nằm trong route được bảo vệ và có credential HMAC hợp lệ.
-2. Với case negative, ký request như `POST` nhưng gửi HTTP request thực tế là `PUT` với cùng signature; chọn route/policy cho phép request đi đến **HMAC verifier** để nó có cơ hội từ chối.
-3. Kiểm tra **đúng nguồn từ chối**: authentication failure do changed method, không phải 405 trước verifier hay 403 do quyền.
-4. Xác nhận response công khai có semantics đúng, ví dụ `401 Unauthorized` và `WWW-Authenticate` phù hợp với scheme HMAC do API định nghĩa.
-5. Xác nhận handler/controller không được gọi và không có cập nhật DB/event nghiệp vụ.
-6. Đảm bảo nonce của test chưa từng được claim; sau khi verify MAC fail, không claim nonce để tránh denial-of-service qua “đốt nonce”.
-7. Kiểm tra cả một positive test ký `PUT` **đúng method** rồi vẫn phân quyền riêng (ví dụ chưa có quyền update → 403).
+1. Construct a request whose method belongs to a protected route with valid HMAC credentials.
+2. For the negative case, sign the request as `POST` yet send the real HTTP request as `PUT` with the same signature; pick a route/policy allowing the request to reach the **HMAC verifier** so it has a chance to reject it.
+3. Verify the **exact rejection source**: authentication failure from changed method, not a 405 before the verifier or a 403 from permissions.
+4. Confirm the public response carries proper semantics, e.g., `401 Unauthorized` and a `WWW-Authenticate` header matching the API's defined HMAC scheme.
+5. Confirm the handler/controller was never called and zero DB updates or business events occurred.
+6. Ensure the test nonce was never claimed; when MAC verification fails, do not claim the nonce, preventing DoS via "nonce burning."
+7. Also test a positive case signing `PUT` with the **matching method**, still enforcing separate authorization (e.g., missing update permission → 403).
 
 ### 6.1. MockMvc (Spring Security Servlet)
 
-Giả sử có bean `HmacSigner` dành riêng cho test (ký theo hợp đồng thực tế), `MockMvc`, endpoint `/api/orders/42` được security chain áp HMAC cho cả POST/PUT và một spy service `orderService`. Pseudocode Java dưới đây là **khung test tích hợp**; `signForTest` và fixture phải được hiện thực theo cấu hình ứng dụng.
+Assume a test-specific `HmacSigner` bean (signing per the real contract), `MockMvc`, an `/api/orders/42` endpoint protected by HMAC for both POST and PUT, and a spy service `orderService`. The Java pseudocode below is an **integration test skeleton**; `signForTest` and fixtures must be implemented per app configuration.
 
 ```java
-// Pseudocode với JUnit 5 + Spring MockMvc:
-// Mục tiêu: HTTP method THỰC GỬI là PUT; signature tính cho POST.
+// JUnit 5 + Spring MockMvc pseudocode:
+// Goal: ACTUAL HTTP method sent is PUT; signature computed for POST.
 String rawPath = "/api/orders/42";
 String body = "{\"status\":\"ready\"}";
 String timestamp = Long.toString(clock.instant().getEpochSecond());
@@ -477,19 +477,19 @@ mockMvc.perform(put(rawPath)
     .andExpect(status().isUnauthorized())
     .andExpect(header().exists("WWW-Authenticate"));
 
-// orderService là spy/mock từ test context.
+// orderService is a spy/mock from the test context.
 verify(orderService, never()).updateOrder(any(), any());
 ```
 
-Điểm đáng kiểm tra là filter lấy method từ `HttpServletRequest.getMethod()` ở thời điểm verify; không lấy `X-HTTP-Method-Override` hoặc DTO nội bộ không gắn với request thực. Test cần giữ request body nguyên byte và tránh validator/business handler từ chối trước filter.
+A key point to verify is that the filter obtains the method from `HttpServletRequest.getMethod()` at verification time—never from `X-HTTP-Method-Override` or an internal DTO decoupled from the real request. Tests must preserve exact body bytes and keep validators/business handlers from rejecting before the filter runs.
 
-Trong Spring Security Servlet, vị trí custom filter so với `ExceptionTranslationFilter`/`AuthenticationFilter` quyết định cách `AuthenticationException` được chuyển thành 401. Nếu custom filter tự bắt lỗi, cần kiểm tra nó gọi entry point thống nhất **một lần**, không vô tình forward request khi MAC sai.
+In Spring Security Servlet, the custom filter's position relative to `ExceptionTranslationFilter`/`AuthenticationFilter` dictates how `AuthenticationException` turns into 401. If the custom filter catches errors itself, verify it invokes the unified entry point **once** and never accidentally forwards the request when the MAC fails.
 
 ### 6.2. WebTestClient (Spring WebFlux)
 
-Trong WebFlux, request cần xác thực là `ServerWebExchange.getRequest()`. Nếu có filter rewrite method, test phải đặt HMAC verifier vào **điểm đúng với hợp đồng ký** và đảm bảo Reactor Context không rò sang request khác.
+In WebFlux, the request under authentication is `ServerWebExchange.getRequest()`. If a filter rewrites the method, tests must place the HMAC verifier at the **exact point matching the signing contract** and ensure Reactor Context does not leak across requests.
 
-Ví dụ dạng pseudocode:
+Pseudocode example:
 
 ```java
 String timestamp = Long.toString(clock.instant().getEpochSecond());
@@ -512,40 +512,40 @@ webTestClient.put()
     .expectHeader().exists("WWW-Authenticate");
 ```
 
-Với HMAC có body, filter có thể cần tiêu thụ body để tính SHA-256 rồi cấp lại bytes downstream qua request decorator. Đảm bảo kiểm thử cả **positive POST/PUT** có thể đọc body đúng, và changed-method negative không hề chạy handler. Không gọi `block()` hoặc `subscribe()` thủ công trong filter, không sử dụng cùng mutable `DataBuffer` cho nhiều subscription và không vô tình biến lỗi body lớn thành 401 thay vì 413.
+For body-signing HMAC, the filter may need to consume the body to compute SHA-256 and then re-provide bytes downstream via a request decorator. Be sure to test both **positive POST/PUT** cases reading the body cleanly and changed-method negative cases never invoking the handler. Never call `block()` or manual `subscribe()` in the filter, never reuse the same mutable `DataBuffer` across multiple subscriptions, and never inadvertently turn oversized-body errors into 401 instead of 413.
 
-### 6.3. Kiểm tra không có side effect
+### 6.3. Verifying zero side effects
 
-`401` là assertion cần nhưng **chưa đủ**. Nếu verifier chạy sau handler hoặc lỗi được ghi khi response đã commit, hệ thống có thể trả 401 dù nghiệp vụ đã thực thi.
+`401` is a necessary assertion, **not sufficient**. If the verifier runs after the handler or writes the error after the response commits, the system could return 401 even though business logic already executed.
 
-Nên dùng spy/mock và DB fixture:
+Use spies/mocks and DB fixtures:
 
 ```text
-GIVEN: order 42 có status=READY
-WHEN:  ký POST /orders/42 nhưng gửi PUT /orders/42 với chữ ký POST
+GIVEN: order 42 has status=READY
+WHEN:  sign POST /orders/42 but send PUT /orders/42 with POST signature
 THEN:
-  response = 401 theo contract, có challenge nếu là auth failure
-  orderService.updateOrder(...) không được gọi
-  DB/order 42 vẫn có status=READY
-  không phát event "order_updated"
-  không tạo principal AUTHENTICATED từ credential đó
-  security event nội bộ reason=INVALID_MAC (không leak ra client)
+  response = 401 per contract, with challenge if auth failure
+  orderService.updateOrder(...) was not called
+  DB/order 42 still has status=READY
+  no "order_updated" event emitted
+  no AUTHENTICATED principal created from that credential
+  internal security event reason=INVALID_MAC (not leaked to client)
 ```
 
-Nếu hệ thống có queue bất đồng bộ, kiểm tra event recorder hoặc outbox test được cô lập. Nếu request có thể bị chặn tại proxy trước khi vào app, test cần quan sát handler ở cả hop và xác định chính xác điểm phát lỗi.
+If the system uses async queues, inspect an isolated test event recorder or outbox. If a proxy can reject requests before reaching the app, tests should observe handlers at each hop to pinpoint exactly where rejection occurs.
 
-## 7. HTTP method override: nơi dễ tạo “ký POST, xử lý DELETE”
+## 7. HTTP method override: where "sign POST, handle DELETE" easily happens
 
-Một số ứng dụng hỗ trợ **method override** để client gửi POST nhưng yêu cầu xử lý logic như PUT/DELETE:
+Some applications support **method override** so clients send POST while requesting logical PUT/DELETE handling:
 
-- Header `X-HTTP-Method-Override: DELETE` hoặc tên header tương tự theo cấu hình.
-- Trường form `_method=DELETE`.
-- Filter `HiddenHttpMethodFilter` hay cơ chế tương đương ở framework.
-- Rewrite rule tại proxy/API gateway làm thay method trước khi chuyển tới backend.
+- Header `X-HTTP-Method-Override: DELETE` or a similarly configured header name.
+- Form field `_method=DELETE`.
+- `HiddenHttpMethodFilter` or an equivalent framework mechanism.
+- Rewrite rules at a proxy/API gateway changing the method before forwarding to the backend.
 
-Điều này không phải lúc nào cũng là lỗ hổng: có các hệ thống **cố tình** hỗ trợ override. Nhưng nếu verifier ký method gốc `POST` trong khi router/controller dùng method hiệu dụng `DELETE`, bảo vệ HMAC không còn ràng buộc đúng hành động thực thi.
+This is not always a vulnerability: some systems **intentionally** support overrides. However, if the verifier signs the original method `POST` while the router/controller uses the effective method `DELETE`, HMAC protection no longer binds the executed action.
 
-### 7.1. Một test chống override
+### 7.1. An anti-override test
 
 ```http
 POST /api/orders/42 HTTP/1.1
@@ -553,43 +553,43 @@ X-Key-Id: partner-a-k3
 X-Timestamp: 1795800000
 X-Nonce: n-unique-42
 X-HTTP-Method-Override: DELETE
-X-Signature: <chữ ký POST>
+X-Signature: <POST signature>
 Content-Type: application/json
 
 {"reason":"cancel"}
 ```
 
-Test cần xác nhận **không bao giờ** có chuyện: HMAC trên `POST` pass, sau đó router lặng lẽ thực thi DELETE mà request/claim không ràng buộc hành động DELETE.
+The test must verify it is **never** possible for an HMAC on `POST` to pass and then have the router quietly execute DELETE without the request/claims binding the DELETE action.
 
-Các hướng giải quyết hợp lệ:
+Valid solutions:
 
-| Chính sách | Cách thiết kế | Test cần chứng minh |
+| Policy | Design approach | What tests must prove |
 |---|---|---|
-| **Cấm method override** trên API HMAC | Loại bỏ/không kích hoạt filter override; từ chối hoặc bỏ qua override header theo policy | Header override không khiến handler khác được thực thi |
-| **Ký method hiệu dụng** | Chuẩn hóa override **trước điểm xác minh**, ký/xác minh chính xác method hiệu dụng và áp dụng policy trên method đó | Chữ ký POST cũ không hợp lệ nếu method hiệu dụng DELETE |
-| **Ký cả method gốc lẫn hiệu dụng** | Hợp đồng canonical riêng có hai field được định nghĩa và kiểm tra | Không thể thay override khi giữ MAC; hai phía đồng thuận |
-| **Gateway verify rồi ký lại** | Gateway xác minh request gốc, quyết định override theo policy, sau đó ký outbound method cuối | Backend xác minh method cuối; không tin override header Internet |
+| **Forbid method override** on HMAC APIs | Remove/disable override filters; reject or ignore override headers per policy | Override headers never cause another handler to execute |
+| **Sign effective method** | Resolve override **before verification**, sign/verify the exact effective method, and enforce policy on that method | Old POST signature fails if effective method is DELETE |
+| **Sign both original and effective methods** | Dedicated canonical contract defining and checking both fields | Override cannot be altered while keeping MAC; both sides agree |
+| **Gateway verifies then re-signs** | Gateway verifies original request, decides override per policy, then signs final outbound method | Backend verifies final method; never trusts Internet-supplied override headers |
 
-Nếu API không cần method override, cách đơn giản và ít rủi ro nhất thường là **vô hiệu hóa nó** tại tất cả các hop liên quan. Chỉ xóa header `X-HTTP-Method-Override` có thể chưa đủ nếu framework còn hỗ trợ `_method` trong form hoặc query; cần kiểm tra cấu hình thực.
+If the API does not need method override, the simplest and safest option is usually to **disable it** across all hops. Stripping `X-HTTP-Method-Override` alone may not suffice if the framework also checks `_method` in form bodies or query strings; verify actual configuration.
 
-### 7.2. Những biến thể cần thử
+### 7.2. Variants to test
 
-- `X-HTTP-Method-Override: DELETE`, `X-Method-Override: DELETE` hoặc header custom thực sự được gateway/framework hỗ trợ.
-- Header trùng/khác hoa-thường, giá trị chứa space/CRLF, giá trị không thuộc allowlist, nhiều giá trị.
-- `_method=DELETE` trong `application/x-www-form-urlencoded` nếu ứng dụng bật filter.
-- Override xảy ra **trước** hoặc **sau** Spring Security filter; assert method ở đúng mỗi bước.
-- Header từ Internet bị proxy xóa/ghi đè khi gateway tự tạo metadata nội bộ.
-- `POST` có body JSON và override thành method theo semantics khác; không để body parser thay byte body âm thầm.
+- `X-HTTP-Method-Override: DELETE`, `X-Method-Override: DELETE`, or any custom header actually supported by the gateway/framework.
+- Duplicate/mixed-case headers, values with spaces/CRLF, values outside an allowlist, multi-value headers.
+- `_method=DELETE` in `application/x-www-form-urlencoded` if the application enables that filter.
+- Override executing **before** vs. **after** the Spring Security filter; assert the method at each stage.
+- Internet-supplied headers stripped/overwritten when the gateway generates internal metadata.
+- `POST` with a JSON body overridden to a method with different semantics; ensure body parsers do not silently alter body bytes.
 
-Không dùng header `X-Original-Method` do client tự khai làm nguồn xác thực. Nếu lưu “original method” để audit, phải lấy từ request/parser hoặc proxy tin cậy, có chính sách chống giả mạo và nếu ảnh hưởng tới quyền thì ràng buộc qua MAC.
+Never use a client-supplied `X-Original-Method` header as an authentication input. If storing "original method" for auditing, source it from the request/parser or a trusted proxy with spoofing protection, and bind it via MAC if it affects privileges.
 
-## 8. Reverse proxy và gateway: test ở từng ranh giới
+## 8. Reverse proxy and gateway: testing at every boundary
 
-Qua gateway, **method mà client ký** có thể khác **method mà backend xử lý** theo route rewriting. Phải lựa chọn rõ hai mô hình.
+Across a gateway, the **method signed by the client** may differ from the **method processed by the backend** due to route rewriting. Clearly choose between two models.
 
-### 8.1. Mô hình A — backend xác minh trực tiếp chữ ký client
+### 8.1. Model A — backend directly verifies client signature
 
-Gateway chuyển request đến backend và **không sửa trường đã ký**. Nếu method thuộc canonical, backend xây canonical từ method thực nhận. Negative test: proxy chủ động rewrite `POST` thành `PUT` nhưng giữ signature client POST → backend phải từ chối MAC.
+The gateway forwards the request to the backend **without modifying signed fields**. When method is in canonical, the backend builds canonical from the actually received method. Negative test: proxy intentionally rewrites `POST` to `PUT` while preserving the client's POST signature → backend must reject the MAC.
 
 ```mermaid
 sequenceDiagram
@@ -597,17 +597,17 @@ sequenceDiagram
     participant G as Gateway
     participant B as Backend verifier
     C->>G: POST + HMAC(POST)
-    G->>B: PUT + HMAC(POST) (mô phỏng rewrite lỗi)
-    B->>B: Tính HMAC(PUT) theo request thực nhận
+    G->>B: PUT + HMAC(POST) (simulates faulty rewrite)
+    B->>B: Compute HMAC(PUT) from received request
     B-->>G: 401 auth failure
-    G-->>C: 401 theo public contract
+    G-->>C: 401 per public contract
 ```
 
-Không tự khôi phục `POST` từ một `X-Original-Method` chưa được xác thực để làm MAC pass cho `PUT` đang được thực thi.
+Never "recover" `POST` from an unverified `X-Original-Method` just to make a MAC pass for a `PUT` being executed.
 
-### 8.2. Mô hình B — gateway xác minh client, biến đổi và ký lại
+### 8.2. Model B — gateway verifies client, transforms, and re-signs
 
-Gateway có thể xác minh chữ ký client trên request **ingress**, áp dụng routing/transform được phép rồi ký một request **outbound** bằng khóa gateway–backend riêng:
+The gateway can verify the client's signature on the **ingress** request, apply permitted routing/transforms, and then sign an **outbound** request with a dedicated gateway–backend key:
 
 ```mermaid
 sequenceDiagram
@@ -615,56 +615,56 @@ sequenceDiagram
     participant G as Gateway
     participant B as Backend verifier
     C->>G: POST + client HMAC(POST)
-    G->>G: Verify client trên POST gốc
-    G->>G: Policy cho phép transform POST → PUT?
-    alt Policy cho phép
-        G->>G: Tạo canonical outbound trên PUT
+    G->>G: Verify client on original POST
+    G->>G: Policy allows POST -> PUT transform?
+    alt Policy allows
+        G->>G: Build outbound canonical over PUT
         G->>B: PUT + gateway HMAC(PUT)
-        B->>B: Verify method PUT, audience, claims, nonce
-        B-->>G: Theo business/authorization policy
-    else Không được phép
-        G-->>C: Từ chối trước khi chuyển tiếp
+        B->>B: Verify PUT method, audience, claims, nonce
+        B-->>G: Per business/authorization policy
+    else Disallowed
+        G-->>C: Reject before forwarding
     end
 ```
 
-Trong trường hợp này chữ ký gateway PUT **có thể hợp lệ** mà không đồng nghĩa client từng ký PUT. Gateway chịu trách nhiệm bảo đảm phép chuyển POST → PUT đúng hợp đồng ứng dụng, đã xác thực client và đã kiểm tra policy tương ứng. Backend phải phân quyền method/tài nguyên cuối cùng dựa trên identity/tenant được gateway xác nhận và những claim nằm trong MAC nội bộ.
+In this setup, the gateway's PUT signature **may be valid** without implying the client ever signed PUT. The gateway is responsible for ensuring the POST → PUT transition conforms to application contract, having authenticated the client and checked applicable policies. The backend must still authorize the final method/resource using the gateway-verified identity/tenant and claims bound inside the internal MAC.
 
-Các test cần có:
+Required tests:
 
-1. Chữ ký client POST sai → gateway **không** được ký hộ outbound PUT.
-2. POST được xác thực nhưng mapping POST→PUT không được phép → gateway từ chối.
-3. POST hợp lệ và mapping được phép → gateway ký lại chính xác PUT; backend chấp nhận HMAC nội bộ nếu các policy còn lại pass.
-4. Sau khi gateway ký PUT, proxy nội bộ khác đổi thành DELETE mà giữ signature PUT → backend từ chối.
-5. Không forward các header `X-Verified-*`/`X-Gw-*` do client Internet tự khai; các claim phải được tạo từ credential đã xác minh và ký vào canonical hop nội bộ.
-6. Gateway/backend giữ correlation ID để xác định **hop nào** từ chối; không chuyển nguyên challenge HMAC nội bộ dành cho gateway ra client nếu sai nghĩa.
+1. Invalid client POST signature → gateway **must not** sign outbound PUT.
+2. Authenticated POST, yet POST→PUT mapping is disallowed → gateway rejects.
+3. Valid POST and permitted mapping → gateway accurately re-signs PUT; backend accepts internal HMAC if remaining policies pass.
+4. After gateway signs PUT, another internal proxy swaps it to DELETE keeping the PUT signature → backend rejects.
+5. Never forward Internet-client-declared `X-Verified-*`/`X-Gw-*` headers; claims must derive from verified credentials and be signed into the internal hop canonical.
+6. Gateway/backend retain a correlation ID to identify **which hop** rejected; do not pass internal gateway-targeted HMAC challenges verbatim out to clients if semantically inappropriate.
 
-### 8.3. Case-sensitive methods và HTTP parsing
+### 8.3. Case-sensitive methods and HTTP parsing
 
-Method trong HTTP semantics là token phân biệt hoa-thường. Nhiều HTTP framework định tuyến các method chuẩn bằng giá trị uppercase enum. Vì vậy:
+HTTP method tokens are case-sensitive in HTTP semantics. Many HTTP frameworks route standard methods via uppercase enum values. Consequently:
 
-- Một request mang token `post` có thể bị parser/router từ chối trước khi đến verifier.
-- Không dùng “`post` tương đương `POST`” nếu contract không định nghĩa rõ việc normalize và bảo vệ toàn bộ hệ thống.
-- Nếu API cho phép method extension, không ép về uppercase trừ khi hợp đồng chỉ rõ cả client/server và downstream đều dùng cùng quy ước.
-- Tại điểm verify, lấy method mà **downstream thực sự xử lý**, hoặc ký/verify thêm trường gốc/hiệu dụng có bảo vệ; tránh một lớp dùng lowercase còn lớp khác uppercase.
+- A request carrying token `post` may be rejected by the parser/router before reaching the verifier.
+- Do not treat "`post` equivalent to `POST`" unless the contract explicitly defines normalization and protects it system-wide.
+- If the API allows extension methods, do not force uppercase unless the contract stipulates that client, server, and downstream all share that convention.
+- At the verification point, extract the method **actually executed downstream**, or sign/verify protected original/effective fields; avoid one layer using lowercase while another uses uppercase.
 
-Kiểm thử trực tiếp bằng client thực có thể cần dụng cụ HTTP mức thấp để gửi method token khác thường vì HTTP client SDK thường chỉ cho phép enum uppercase; không kết luận hệ thống an toàn chỉ vì công cụ test không tạo được request đó.
+Direct testing with real clients may require low-level HTTP tooling to send unusual method tokens, since HTTP client SDKs often restrict methods to uppercase enums; never assume a system is safe merely because your test tool cannot emit a malformed request.
 
-## 9. Phân biệt 401, 403, 405 và 400 trong test
+## 9. Distinguishing 401, 403, 405, and 400 in tests
 
-Đổi method có thể khiến nhiều lớp từ chối trước khi HMAC verifier hoạt động. HTTP status phải phản ánh nguồn lỗi và **không nên dùng status làm bằng chứng duy nhất** cho tính đúng của canonicalization.
+Changing the method can trigger rejections in multiple layers before the HMAC verifier runs. HTTP status should reflect the error source and **should not be used as the sole proof** of canonicalization correctness.
 
-| Tình huống | Status thường phù hợp | Điều test phải chứng minh |
+| Scenario | Typically appropriate status | What tests must prove |
 |---|---|---|
-| Method bị đổi **sau ký**, request đến HMAC verifier, MAC không khớp | **401 Unauthorized** theo API HMAC | `invalid_mac` nội bộ, không tạo principal, handler không chạy |
-| Method token không nằm trong hợp đồng ký được chấp nhận | 401 hoặc 400 theo contract, tùy điểm parse | Không tự normalize/không gọi handler |
-| Method không được router/route hỗ trợ, bị từ chối trước verifier | **405 Method Not Allowed** | Không dùng kết quả này làm bằng chứng binding HMAC |
-| HTTP request line có cú pháp không hợp lệ | **400 Bad Request** do parser | Request bị từ chối ở tầng HTTP |
-| MAC đúng cho method mới, credential active, nhưng client thiếu quyền | **403 Forbidden** hoặc 404 theo policy | Authentication pass, authorization fail |
-| Key đã revoke, timestamp hết hạn hoặc nonce replay | **401 Unauthorized** | Phân loại đúng là credential/freshness, không lẫn changed-method |
-| Body quá kích thước an toàn | **413 Content Too Large** | Giới hạn payload, không gọi handler |
-| Redis nonce store/credential store gặp sự cố | **503/5xx** | Fail-closed, không coi lỗi hạ tầng là MAC sai |
+| Method altered **after signing**, request reaches HMAC verifier, MAC mismatch | **401 Unauthorized** per HMAC API | Internal `invalid_mac`, no principal created, handler never runs |
+| Method token outside accepted signing contract | 401 or 400 per contract, depending on parse point | No silent normalization / no handler invocation |
+| Method unsupported by router/route, rejected before verifier | **405 Method Not Allowed** | Do not treat this result as proof of HMAC binding |
+| Syntactically invalid HTTP request line | **400 Bad Request** by parser | Request rejected at HTTP layer |
+| Valid MAC for new method, active credential, client lacks permission | **403 Forbidden** or 404 per policy | Authentication passes, authorization fails |
+| Revoked key, expired timestamp, or nonce replay | **401 Unauthorized** | Properly classified as credential/freshness, not conflated with changed-method |
+| Body exceeds safe size limit | **413 Content Too Large** | Payload cap enforced, handler never runs |
+| Redis nonce store / credential store outage | **503/5xx** | Fail-closed, do not mislabel infra outage as bad MAC |
 
-Một public 401 dành cho HMAC có thể dùng:
+A public 401 for HMAC can return:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -680,49 +680,49 @@ Cache-Control: no-store
 }
 ```
 
-`HMAC` ở ví dụ là scheme riêng của API, không mặc định là một chuẩn được mọi SDK HTTP hỗ trợ. `WWW-Authenticate` của 401 phải là challenge áp dụng cho endpoint. Không công khai “Expected method was POST” nếu hệ thống không muốn lộ nội dung canonical hoặc các quyết định bảo mật nội bộ. Với auth failure khác nhau (key sai, MAC sai, timestamp lỗi, nonce replay), response công khai nên nhất quán, còn lý do chi tiết nằm ở log/test telemetry có phân quyền.
+`HMAC` in the example is a custom API scheme, not a universal standard supported automatically by all HTTP SDKs. The `401` `WWW-Authenticate` header must match the challenge applicable to the endpoint. Do not publicly expose "Expected method was POST" if the system avoids leaking canonical details or internal security decisions. Different auth failures (bad key, bad MAC, timestamp error, nonce replay) should present consistent public responses while logging granular reasons in privileged test telemetry/logs.
 
-## 10. Timestamp và nonce: tránh false positive khi test changed method
+## 10. Timestamp and nonce: avoiding false positives in changed-method tests
 
-Chống replay bằng nonce khiến một negative test dễ trở thành vô nghĩa nếu test đã gửi cùng proof một lần **thành công**. Ví dụ:
-
-```text
-T1: Gửi POST có chữ ký POST, nonce N1 → MAC pass, nonce N1 claimed
-T2: Gửi PUT với chữ ký POST cũ, nonce N1 → request bị 401
-
-Nếu T2 bị từ chối do nonce N1 đã dùng,
-test KHÔNG chứng minh method nằm trong canonical.
-```
-
-Cách viết chuẩn:
-
-1. Unit test signature dùng một fixture tĩnh, **không** gắn replay store.
-2. Negative integration test tạo chữ ký POST với **nonce chưa từng được gửi**; đổi thành PUT **trước lần gửi đầu tiên**.
-3. Dùng clock cố định cho signer và verifier trong test hoặc đồng bộ timestamp mới; tránh timestamp hết hạn khiến tất cả case nhận 401.
-4. Kiểm tra verifier báo `invalid_mac` trước bước claim nonce; một request sai MAC không được “đốt” nonce còn mới.
-5. Test replay riêng: gửi **cùng canonical request đã ký hợp lệ** hai lần → lần thứ hai bị từ chối vì nonce đã được claim.
-6. Test key rotation riêng: key active pass, key revoked fail dù chữ ký đúng, không lẫn với changed-method.
-
-Trong hệ thống nhiều instance, chống replay cần một store dùng chung với thao tác atomic, ví dụ Redis `SET nonce-key 1 NX EX ttl`. Một test riêng phải gửi cùng nonce hợp lệ đồng thời tới hai node và xác nhận tối đa một claim thành công. **Không dùng kết quả replay test để thay thế changed method test**.
-
-### 10.1. Test quyền khi method mới được ký hợp lệ
-
-Một tình huống độc lập:
+Nonce-based anti-replay makes a negative test meaningless if the test already submitted the same proof once **successfully**. For example:
 
 ```text
-Client có scope orders:read nhưng không có orders:delete.
-  GET /api/orders/42 ký GET đúng → Auth pass, GET có thể được phép.
-  DELETE /api/orders/42 ký DELETE đúng + nonce mới → Auth pass,
-                                                Authorization 403.
+T1: Send POST with POST signature, nonce N1 -> MAC passes, nonce N1 claimed
+T2: Send PUT with old POST signature, nonce N1 -> request returns 401
+
+If T2 is rejected because nonce N1 was already used,
+the test DOES NOT prove the method is in canonical.
 ```
 
-Nếu DELETE có MAC đúng, một `401` ở đây có thể chỉ ra filter/config bị lỗi hoặc credential không hợp lệ; nó không phải kết quả phân quyền mong muốn. Test phải xác nhận principal được tạo trước khi authorization kiểm tra scope/tenant/tài nguyên.
+Proper approach:
 
-## 11. Test vector cho client SDK đa ngôn ngữ
+1. Signature unit tests use a static fixture, **without** attaching a replay store.
+2. Negative integration tests sign POST with an **unused nonce**; swap to PUT **before the very first transmission**.
+3. Use a fixed clock for signer and verifier in tests or synchronize fresh timestamps; prevent expired timestamps from causing every case to return 401.
+4. Verify the verifier reports `invalid_mac` prior to nonce claiming; a bad-MAC request must not "burn" a fresh nonce.
+5. Test replay separately: send **the same validly signed canonical request** twice → the second fails because the nonce is already claimed.
+6. Test key rotation separately: active key passes, revoked key fails despite valid signature, never mixed into changed-method tests.
 
-Changed-method test hữu ích nhất khi signer và verifier được triển khai **độc lập** ở nhiều ngôn ngữ/SDK. Nếu cả hai cùng dùng một thư viện canonicalizer lỗi, chúng có thể cùng bỏ method mà vẫn pass mọi positive test.
+In multi-instance deployments, anti-replay requires a shared store with atomic operations, such as Redis `SET nonce-key 1 NX EX ttl`. A separate test must send the same valid nonce concurrently to two nodes and confirm at most one claim succeeds. **Never substitute a replay test result for a changed method test**.
 
-### 11.1. Cấu trúc test vector
+### 10.1. Testing permissions when a new method is validly signed
+
+An independent scenario:
+
+```text
+Client has scope orders:read but not orders:delete.
+  GET /api/orders/42 validly signed GET -> Auth passes, GET may be allowed.
+  DELETE /api/orders/42 validly signed DELETE + fresh nonce -> Auth passes,
+                                                             Authorization 403.
+```
+
+If DELETE has a valid MAC, a `401` here indicates a misconfigured filter or invalid credential rather than the desired authorization outcome. Tests must verify the principal was established before authorization checked scope/tenant/resource.
+
+## 11. Test vectors for multi-language client SDKs
+
+Changed-method tests are most valuable when signer and verifier are implemented **independently** across multiple languages/SDKs. If both share a single buggy canonicalizer library, both might omit the method and still pass every positive test.
+
+### 11.1. Test vector structure
 
 ```json
 {
@@ -758,213 +758,207 @@ Changed-method test hữu ích nhất khi signer và verifier được triển k
 }
 ```
 
-Đây là **schema minh họa có placeholder**, không phải bộ vector đã tính sẵn; để dùng CI cần điền secret test thật và expected canonical/signature do một implementation tham chiếu độc lập tạo, rồi review. Không lấy secret production làm test vector hoặc commit chúng vào repository.
+This is an **illustrative schema with placeholders**, not precomputed vectors; for CI use, fill in a real test secret and expected canonical/signature produced by an independent reference implementation, then review. Never pull production secrets into test vectors or commit them to the repository.
 
-Các vector nên có:
+Vectors should include:
 
-- Body rỗng, JSON UTF-8, bytes binary và payload có whitespace/newline.
-- Raw query có thứ tự tham số khác nhau, percent-encoding và giá trị rỗng.
-- Method các cặp `GET/HEAD`, `POST/PUT`, `PATCH/DELETE`.
-- Header whitespace/casing và trường được ký nếu hợp đồng có signed headers.
-- Chữ ký Base64URL sai/thiếu padding theo contract, MAC byte bị thay đổi.
-- Cả **original positive** và **changed-method negative**; không chỉ so sánh hai chuỗi canonical bằng mắt.
+- Empty body, UTF-8 JSON, binary bytes, and payloads with whitespace/newlines.
+- Raw queries with varying parameter orders, percent-encoding, and empty values.
+- Method pairs `GET/HEAD`, `POST/PUT`, `PATCH/DELETE`.
+- Header whitespace/casing and signed fields if the contract includes signed headers.
+- Bad Base64URL signatures / missing padding per contract, altered MAC bytes.
+- Both **original positive** and **changed-method negative** cases; do not merely eyeball two canonical strings.
 
-### 11.2. Không hard-code “expected signature” tự sinh bằng chính code đang test
+### 11.2. Do not hardcode "expected signatures" auto-generated by the code under test
 
-Nếu unit test gọi cùng một hàm lỗi để tạo `expectedSignature` và `actualSignature`, cả hai có thể cùng sai. Cần có vector được tính bằng implementation độc lập hoặc review tay theo hợp đồng cố định, sau đó dùng nó như nguồn kỳ vọng. Đối với changed-method negative, test cần xác minh lại từ **method thực tế** và giữ nguyên chữ ký từ vector gốc.
+If a unit test invokes the same buggy function to generate `expectedSignature` and `actualSignature`, both will be identically wrong. Maintain vectors computed by an independent implementation or manually reviewed against the fixed contract, and treat them as the source of truth. For changed-method negatives, re-verify against the **actual method** while preserving the original vector's signature.
 
-Một phương án mạnh là **property-based test**:
+A strong approach is **property-based testing**:
 
 ```text
 For each allowed method M1:
-  For each distinct allowed method M2:
-    Given identical rawPath, rawQuery, body, keyId, timestamp, nonce:
-      signature = Sign(M1, fields)
-      Assert Verify(M1, fields, signature) = true
-      Assert Verify(M2, fields, signature) = false
+  For each allowed method M2 != M1:
+    sig1 = sign(M1, path, query, keyId, ts, nonce, body)
+    assert verify(M2, path, query, keyId, ts, nonce, body, sig1) == false
 ```
 
-MAC collisions về lý thuyết không hoàn toàn bất khả thi nhưng với HMAC-SHA256 là không đáng kể trong số lượng test thực tế. Property-based test không thay thế kiểm thử HTTP method override và proxy ở production.
+Running over all pairs $(M_1, M_2)$ guarantees no pair of methods collides in the canonicalizer.
 
-## 12. Checklist test end-to-end qua gateway/proxy
+## 12. Gateway, proxy, HTTP/2, and connection pooling
 
-Trong hệ thống thực, có thể có CDN/WAF, load balancer, API gateway, Spring Security filter, HTTP router và controller. Đặt instrumentation ở từng hop để ghi **actual method** theo luồng tin cậy; không log secret hoặc signature.
-
-| Test | Điều gì thay đổi? | Điểm quan sát | Kỳ vọng |
+| Edge scenario | Risk | What to inspect | Expected outcome |
 |---|---|---|---|
-| Client ký GET, gửi GET | Không đổi | Gateway ingress | HMAC pass |
-| Client ký GET, gửi DELETE | Method đổi trước ingress | Gateway ingress | MAC fail nếu route vào verifier |
-| Client ký POST, proxy đổi PUT | Method đổi giữa ingress và backend, không ký lại | Backend verify | MAC fail |
-| Gateway verify POST, policy cho phép đổi PUT và ký lại | Đổi method có kiểm soát | Gateway outbound/backend | MAC gateway hợp lệ trên PUT; authz riêng |
-| Gateway ký PUT, proxy nội bộ đổi DELETE | Đổi method sau khi ký lại | Backend | MAC fail |
-| `X-HTTP-Method-Override: DELETE` | Method hiệu dụng có thể khác method transport | Web filter/router | Không cho POST MAC bảo vệ DELETE ngoài policy |
-| Method override trong form `_method` | Request bị filter biến thành method khác | Servlet filter order | Không bypass verifier |
-| `GET` ↔ `HEAD` | Body response khác, route có thể auto-handle HEAD | HTTP router/verifier | Method vẫn được ký đúng |
-| `OPTIONS` preflight CORS | Request có thể không có HMAC | CORS/security chain | Theo policy preflight, không lộ route được bảo vệ |
-| `post` lowercase | Token method case-sensitive | HTTP parser/verifier | Không âm thầm normalize |
-| Request retry ở gateway | Attempt mới có thể đổi method/nonce | Outbound signer | Mỗi attempt ký actual method, nonce mới |
-| Key revoked trên keep-alive connection | Credential state đổi | Verifier | Request mới không được pass dù MAC đúng |
-| Two clients on HTTP/2 connection | Đổi principal theo stream | Request context | Không reuse auth decision theo connection |
+| Gateway rewrites `POST` → `PUT` | Client signed POST, backend executes PUT | Verifier method + effective method | Reject unless gateway re-signs per policy |
+| Gateway routes `/public` → `/internal` keeping method | Path mismatch masks method test | Positive control via same route | Positive passes; changed method fails |
+| HTTP/2 `:method` pseudo-header | Translation between H2 and H1.1 | Actual method seen by verifier | Preserves exact token, rejects tampering |
+| `X-HTTP-Method-Override` header | Router dispatches DELETE while verifier sees POST | Framework override filter order | Disabled or signed effective method |
+| Form `_method` method override | Filter transforms request into another method | Servlet filter order | Does not bypass verifier |
+| `GET` ↔ `HEAD` | Different response body, route might auto-handle HEAD | HTTP router/verifier | Method still signed accurately |
+| CORS `OPTIONS` preflight | Request may omit HMAC | CORS/security chain | Per preflight policy, leaks no protected routes |
+| Lowercase `post` | Case-sensitive method token | HTTP parser/verifier | Never silently normalized |
+| Gateway request retry | New attempt might alter method/nonce | Outbound signer | Each attempt signs actual method and fresh nonce |
+| Revoked key on keep-alive connection | Credential state changes | Verifier | New request cannot pass despite valid MAC |
+| Two clients sharing HTTP/2 connection | Principal changes per stream | Request context | Never cache auth decision per connection |
 
-### 12.1. Bài test qua proxy cần đúng “điểm sửa” method
+### 12.1. Proxy tests must hit the exact "method mutation point"
 
-Nếu client tự gửi PUT trong khi signer ký POST, test chỉ chứng minh verifier nhìn thấy PUT. Để test **proxy rewrite**, phải:
+If the test client sends PUT itself while the signer signed POST, the test only proves the verifier sees PUT. To test **proxy rewrites**, you must:
 
-1. Cho client thực sự gửi POST + chữ ký POST tới proxy.
-2. Cấu hình proxy test đổi POST → PUT giữa hai điểm đo **mà không đổi signature**.
-3. Xác nhận backend nhận PUT và chữ ký POST (đối chiếu digest/correlation ở môi trường test).
-4. Xác nhận backend từ chối tại verify, handler không chạy.
-5. Lặp lại với gateway có quyền ký lại để xác minh hành vi theo policy đã công bố.
+1. Have the client genuinely send POST + POST signature to the proxy.
+2. Configure the test proxy to rewrite POST → PUT between the two observation points **without changing the signature**.
+3. Confirm the backend receives PUT and the POST signature (correlating digests/IDs in the test environment).
+4. Confirm the backend rejects at verification, with zero handler execution.
+5. Repeat with a re-signing gateway to confirm behavior follows published policy.
 
-Nên có correlation ID và **log nội bộ đã kiểm soát** gồm method thực tế, route template, contract version, hop và mã reason hữu hạn. Không cần log raw MAC, expected signature hoặc secret để chẩn đoán. Nếu muốn hiển thị raw request-target trong môi trường test, phải loại bỏ dữ liệu cá nhân và không bật tracing nhạy cảm đó ở production.
+Log a correlation ID and **controlled internal telemetry** capturing actual method, route template, contract version, hop, and bounded reason code. Never log raw MACs, expected signatures, or secrets for diagnostics. If displaying raw request-targets in a test environment, redact personal data and keep sensitive tracing disabled in production.
 
-## 13. Những lỗi triển khai mà changed-method test cần phát hiện
+## 13. Implementation bugs that changed-method tests must catch
 
-### 13.1. Signer bỏ method khỏi canonical
+### 13.1. Signer omits method from canonical
 
 ```text
 canonical = path + "\n" + query + "\n" + bodyHash
 ```
 
-Khi đổi method nhưng giữ path/query/body, MAC không đổi. Test N1/N2 phải fail và chỉ rõ lý do: **method không được bảo vệ**.
+Changing the method while keeping path/query/body leaves the MAC unchanged. Tests N1/N2 must fail and clearly point out: **method is unprotected**.
 
-### 13.2. Verifier hard-code method
+### 13.2. Verifier hardcodes the method
 
 ```java
-// SAI: verifier luôn tính MAC như GET bất kể HTTP request thực tế.
+// WRONG: verifier always computes MAC as GET regardless of actual HTTP request.
 String canonical = canonicalize("GET", rawPath, rawQuery, body);
 ```
 
-Một client có thể ký GET rồi gửi DELETE tới endpoint khác nếu các ràng buộc còn lại cho phép. Test phải dùng method từ request transport/hiệu dụng theo hợp đồng.
+A client could sign GET and send DELETE to another endpoint if other checks align. Tests must exercise the transport/effective method per contract.
 
-### 13.3. Chỉ dùng method lấy từ header chưa được ký
+### 13.3. Trusting a method from an unsigned header
 
 ```java
-// SAI: dữ liệu không tin cậy quyết định method dùng để verify.
+// WRONG: untrusted input decides which method gets verified.
 String methodToVerify = request.getHeader("X-Original-Method");
 ```
 
-Kẻ tấn công có thể gửi `DELETE` nhưng điền header là `GET`. Nếu ứng dụng thực thi DELETE mà verifier tính chữ ký GET, check không bảo vệ hành động cuối cùng.
+An attacker can send `DELETE` while setting the header to `GET`. If the app executes DELETE while the verifier verifies a GET signature, the check fails to protect the final action.
 
-### 13.4. Verify trước một filter âm thầm thay method
+### 13.4. Verifying before a filter silently swaps the method
 
 ```text
-HMAC filter ký trên POST → pass
-HiddenHttpMethodFilter đổi thành DELETE
-Controller thực thi DELETE
+HMAC filter signs over POST -> passes
+HiddenHttpMethodFilter swaps to DELETE
+Controller executes DELETE
 ```
 
-Khi ứng dụng cần override, phải có contract ký cả method hiệu dụng hoặc bảo đảm override được thực hiện **trước** điểm xác minh, và authorization xử lý method cuối. Không thể chỉ xem mỗi verify success là đủ.
+When overrides are needed, the contract must sign the effective method or guarantee overrides execute **before** verification, and authorization checks the final method. Seeing verify succeed alone is never enough.
 
-### 13.5. Test luôn nhận 405 nên tưởng đã bảo vệ method
+### 13.5. Tests always receive 405 and mistakenly assume method protection
 
-Route chỉ khai báo `POST /orders`. Test ký POST nhưng gửi PUT, server trả 405 mà HMAC filter không được gọi. Đổi method test **không đánh giá được MAC**. Dùng route test có cả POST/PUT hoặc mock HMAC verifier nhận method độc lập với routing, rồi tạo thêm routing test riêng.
+Suppose a route declares only `POST /orders`. A test signs POST and sends PUT; the server returns 405 before the HMAC filter runs. That test **failed to evaluate MAC binding**. Use a test route supporting both POST and PUT or test the HMAC verifier independently of routing, plus dedicated routing tests.
 
-### 13.6. Nonce từ positive test làm sai negative test
+### 13.6. Nonce from positive test invalidates negative test
 
-Một proof đã được gửi và nonce đã claim được gửi lại sau khi đổi method; server trả 401 vì replay. Khắc phục bằng nonce mới và chỉ gửi **mutated request** trong negative test; dùng internal reason/test spy xác định MAC thực sự thất bại.
+A previously submitted proof whose nonce was claimed is resent after changing the method; the server returns 401 due to replay. Fix by using a fresh nonce and sending **only the mutated request** in the negative test; inspect internal reasons/test spies to confirm MAC actually failed.
 
-### 13.7. Chỉ assert response status
+### 13.7. Asserting only the response status
 
-Có trường hợp controller chạy trước rồi response bị thay 401 bởi gateway/filter lỗi. Test phải assert **handler not invoked**, dữ liệu không thay đổi và event nghiệp vụ không phát ra.
+A controller might execute first and have its response overwritten to 401 by a buggy filter/gateway. Tests must assert **handler not invoked**, unchanged data, and zero emitted business events.
 
-### 13.8. HTTP client tự thay method khi retry/redirect
+### 13.8. HTTP client changes method during retry/redirect
 
-Một số HTTP client xử lý redirect theo semantics riêng và có thể đổi POST thành GET với một số loại redirect; test phải xác nhận **request thực tế gửi đi được ký**. Nếu signer ký trước khi client tự redirect/rewrite, chữ ký có thể không khớp ở đích. Policy an toàn là signer gắn với mỗi outbound attempt/request-target cuối cùng; không tự forward signature sang origin khác khi redirect.
+Some HTTP clients follow redirect semantics that turn POST into GET on certain status codes; tests must confirm **the actual transmitted request is signed**. If the signer signs before the client redirects/rewrites, signatures mismatch at the destination. Safe policy binds the signer to each outbound attempt/final request-target and never forwards signatures across origins on redirects.
 
-## 14. Ma trận acceptance test và bằng chứng
+## 14. Acceptance test matrix and evidence
 
-Một bộ test hoàn chỉnh nên có kết quả rõ ràng theo từng lớp:
+A complete suite should report clear outcomes at every layer:
 
-| Lớp | Test bắt buộc | Bằng chứng pass |
+| Layer | Mandatory test | Passing evidence |
 |---|---|---|
-| Canonicalizer | Thay mỗi method khác nhau, giữ các field còn lại | Chuỗi canonical khác nhau đúng dòng method |
-| Crypto verifier | Giữ chữ ký M1, verify trên M2 | MAC fail; không có bypass |
-| Positive signer | Ký M2 mới, verify trên M2 | MAC pass khi method hợp đồng cho phép |
-| Credential | Key active/revoked, wrong key ID | Không pass với credential không active |
-| Freshness | Timestamp, nonce riêng, replay | Không dùng replay failure thay chứng cứ method |
-| Spring Security | Auth failure/entry point, request context | 401 chung; handler không chạy khi MAC sai |
-| Authorization | Request method mới ký đúng nhưng thiếu quyền | 403/404 theo policy, không gộp auth failure |
-| Proxy | Rewrite trước/sau điểm ký | Fail hoặc ký lại theo đúng mô hình tin cậy |
-| Method override | Header/form/rewrite | Không thực thi method khác với method được bảo vệ |
-| HTTP parser | Method case-sensitive, invalid method, HEAD/OPTIONS | Không âm thầm normalize/bypass |
-| Observability | Reason nội bộ, request ID/hop | Không tiết lộ secret, MAC hay raw body |
-| CI regression | Unit + integration + end-to-end + mutation | Phát hiện khi method bị xóa khỏi canonical |
+| Canonicalizer | Change each method, hold other fields fixed | Canonical string differs strictly on method line |
+| Crypto verifier | Keep M1 signature, verify against M2 | MAC fails; no bypass |
+| Positive signer | Sign fresh M2, verify on M2 | MAC passes when method allowed by contract |
+| Credential | Active/revoked key, wrong key ID | Never passes with inactive credential |
+| Freshness | Timestamp, separate nonce, replay | Never uses replay failure as method proof |
+| Spring Security | Auth failure/entry point, request context | Generic 401; handler never runs on bad MAC |
+| Authorization | Validly signed new method lacking permission | 403/404 per policy, distinct from auth failure |
+| Proxy | Rewrite before/after signing point | Fails or re-signs per exact trust model |
+| Method override | Header/form/rewrite | Never executes a method different from protected method |
+| HTTP parser | Case-sensitive method, invalid method, HEAD/OPTIONS | No silent normalization/bypass |
+| Observability | Internal reason, request ID/hop | Leaks no secret, MAC, or raw body |
+| CI regression | Unit + integration + E2E + mutation | Fails when method is removed from canonical |
 
-### 14.1. Một tiêu chí pass có tính kiểm chứng
+### 14.1. Verifiable pass criteria
 
-Ví dụ định nghĩa:
-
-```text
-Given:
-  - Active HMAC credential thuộc client C
-  - Fixed canonical contract HMAC-V1 bao gồm HTTP method
-  - Raw path/query/body đúng, timestamp hợp lệ và nonce chưa dùng
-  - Signature được ký cho POST
-
-When:
-  - HTTP verifier nhận cùng request nhưng actual method=PUT
-  - Signature, keyId, timestamp, nonce, raw path/query/body không đổi
-
-Then:
-  - Verifier tính canonical với PUT và MAC mismatch
-  - Request không trở thành authenticated principal
-  - HTTP auth failure theo contract, thông thường 401
-  - Handler/cập nhật DB/event nghiệp vụ không xảy ra
-  - Không claim nonce cho request MAC sai
-  - Internal reason đủ để xác nhận invalid_mac;
-    response public không lộ expected MAC/method/secret
-```
-
-Cặp positive control:
+Example specification:
 
 ```text
 Given:
-  - Cùng request target/body và credential active
-  - Client ký PUT thật sự với timestamp/nonce hợp lệ mới
+  - Active HMAC credential belonging to client C
+  - Fixed canonical contract HMAC-V1 including HTTP method
+  - Exact raw path/query/body, valid timestamp, unused nonce
+  - Signature signed for POST
 
 When:
-  - Verifier nhận PUT + chữ ký PUT
+  - HTTP verifier receives the same request with actual method=PUT
+  - Signature, keyId, timestamp, nonce, raw path/query/body unchanged
 
 Then:
-  - MAC pass
-  - Nonce claim thành công nếu chưa dùng
-  - Principal được tạo từ registry đáng tin
-  - Authorization cho thao tác PUT quyết định có thực thi hay không
+  - Verifier builds canonical with PUT and MAC mismatches
+  - Request does not become an authenticated principal
+  - HTTP auth failure per contract, typically 401
+  - Zero handler/DB update/business event execution
+  - Nonce not claimed for invalid-MAC request
+  - Internal reason confirms invalid_mac;
+    public response leaks no expected MAC/method/secret
 ```
 
-Nếu thiếu positive control, negative test có thể pass ngay cả khi verifier luôn từ chối mọi request. Nếu thiếu negative control, positive test có thể pass dù verifier bỏ method. **Hai hướng kiểm thử phải đi cùng nhau**.
+Paired positive control:
 
-## 15. Bài thực hành
+```text
+Given:
+  - Same request target/body and active credential
+  - Client validly signs PUT with a fresh valid timestamp/nonce
 
-Hệ thống giả định gồm Spring Cloud Gateway và một backend Spring WebFlux. Client gọi `/api/orders/{id}` bằng HMAC-SHA256; canonical request bao gồm method, raw URI, key ID, timestamp, nonce và SHA-256 body. Gateway có hai mode test:
+When:
+  - Verifier receives PUT + PUT signature
 
-- **Pass-through:** backend trực tiếp xác minh HMAC client, gateway không thay các trường được ký.
-- **Re-sign:** gateway xác minh HMAC client ở ingress, có thể rewrite route/method theo policy và ký lại outbound bằng secret riêng của gateway–backend.
+Then:
+  - MAC passes
+  - Nonce claim succeeds if unused
+  - Principal created from trusted registry
+  - Authorization for PUT decides whether execution proceeds
+```
 
-Hãy thực hiện các bước sau:
+Without a positive control, negative tests can pass even when the verifier rejects everything. Without a negative control, positive tests can pass even when the verifier ignores the method. **Both directions must run together**.
 
-1. **Tạo test vector độc lập** cho `POST /api/orders/42?mode=standard`, body JSON `{"status":"ready"}`, key test 32 byte và timestamp/nonce xác định. Ghi canonical và signature test kỳ vọng.
-2. **Unit test changed method:** giữ nguyên mọi thành phần, chỉ đổi POST → PUT, POST → DELETE, GET → HEAD, PATCH → PUT; tất cả phải fail MAC. Test PUT ký lại mới phải pass MAC.
-3. **Test framework:** dùng MockMvc/WebTestClient và một handler spy để xác minh changed-method auth failure không tạo principal/không sửa order; tránh nhận 405 trước khi verifier chạy.
-4. **Test override:** gửi POST có `X-HTTP-Method-Override: DELETE` và `_method=DELETE` khi filter tương ứng được bật/tắt; xác nhận không có đường thực thi DELETE được bảo vệ chỉ bởi chữ ký POST.
-5. **Test proxy:** trong pass-through, thay POST→PUT sau điểm client ký và đảm bảo backend từ chối. Trong re-sign mode, gateway chỉ ký lại PUT nếu chính sách transform cho phép; backend xác minh chữ ký PUT, audience và claim do gateway xác nhận.
-6. **Test freshness:** đặt clock cố định; tạo nonce chưa được sử dụng cho negative test. Sau đó thử replay cùng request đúng chữ ký; xác nhận replay bị từ chối do nonce, tách biệt changed-method.
-7. **Test authorization:** client chỉ có scope đọc, ký DELETE đúng bằng secret của mình với nonce mới; xác nhận authentication pass và authorization trả 403, không xóa dữ liệu.
-8. **Test regression:** cố tình bỏ method khỏi canonicalizer test-only, chạy suite và xác minh test negative phát hiện.
-9. **Test báo cáo:** ghi vào kết quả CI các assertion về actual method tại ingress/backend, authentication decision, HTTP status, handler invocation và checksum body; không bao giờ ghi secret/expected MAC production.
+## 15. Practice exercise
 
-### Câu hỏi tự đánh giá
+Assume a system with Spring Cloud Gateway and a Spring WebFlux backend. Clients call `/api/orders/{id}` using HMAC-SHA256; the canonical request includes method, raw URI, key ID, timestamp, nonce, and body SHA-256. The gateway has two test modes:
 
-1. Vì sao chữ ký GET không được xác minh thành công khi HTTP request thực tế là DELETE?
-2. Vì sao HTTP 405 không chứng minh method đã nằm trong canonical HMAC?
-3. Nếu ký lại PUT bằng cùng secret và nonce đã dùng ở POST trước đó, điều kiện nào có thể khiến request vẫn bị 401?
-4. Vì sao test đổi method cần một nonce chưa sử dụng thay vì gửi lại positive fixture đã qua verifier?
-5. HTTP method token có phân biệt chữ hoa/chữ thường không, và tại sao tự uppercase trong verifier có thể gây sai hợp đồng?
-6. `X-HTTP-Method-Override` khác actual method như thế nào, và cần test tại vị trí nào?
-7. Khi gateway chủ động đổi POST thành PUT và ký lại, vì sao backend MAC pass không chứng minh client đã ký PUT?
-8. Khi nào request mới ký DELETE đúng phải nhận 403 thay vì 401?
-9. Vì sao unit test dùng chung signer/verifier có thể bỏ sót lỗi bỏ method?
-10. Vì sao phải assert handler không chạy và DB không đổi thay vì chỉ assert status 401?
+- **Pass-through:** backend directly verifies client HMAC; gateway leaves signed fields untouched.
+- **Re-sign:** gateway verifies client HMAC at ingress, may rewrite route/method per policy, and re-signs outbound with a dedicated gateway–backend secret.
 
-**Kết quả mong đợi:** người học có một bộ **Changed method test** độc lập, tái lập được và đủ mạnh để phát hiện mọi trường hợp “ký method A nhưng xử lý method B” ngoài hợp đồng. Bộ test chứng minh method được bảo vệ trong canonical HMAC, xác nhận verifier dùng actual/effective method đúng ranh giới, xử lý proxy/method override có kiểm soát, và không nhầm authentication failure với routing, replay hay authorization.
+Perform the following steps:
+
+1. **Create independent test vectors** for `POST /api/orders/42?mode=standard`, JSON body `{"status":"ready"}`, a 32-byte test key, and fixed timestamp/nonce. Record expected canonical string and test signature.
+2. **Unit test changed method:** hold everything else constant, swap POST → PUT, POST → DELETE, GET → HEAD, PATCH → PUT; all must fail MAC. A newly re-signed PUT must pass MAC.
+3. **Framework tests:** use MockMvc/WebTestClient and a handler spy to verify changed-method auth failures create no principal and modify no orders; avoid receiving 405 before the verifier runs.
+4. **Override tests:** send POST with `X-HTTP-Method-Override: DELETE` and `_method=DELETE` with corresponding filters toggled on/off; confirm no execution path lets a POST signature protect a DELETE action.
+5. **Proxy tests:** in pass-through mode, rewrite POST→PUT after client signing and verify backend rejection. In re-sign mode, the gateway only re-signs PUT if transform policy permits; backend verifies the PUT signature, audience, and gateway-verified claims.
+6. **Freshness tests:** fix the clock; use an unused nonce for negative tests. Then try replaying the validly signed request; confirm replay fails due to nonce, separate from changed-method.
+7. **Authorization tests:** a client with read-only scope validly signs DELETE with its secret and a fresh nonce; verify authentication passes and authorization returns 403 without deleting data.
+8. **Regression test:** temporarily remove method from the test-only canonicalizer, run the suite, and confirm negative tests catch it.
+9. **Reporting checks:** record assertions in CI results for actual method at ingress/backend, authentication decision, HTTP status, handler invocations, and body checksum; never log production secrets or expected MACs.
+
+### Self-assessment questions
+
+1. Why must a GET signature never verify successfully when the actual HTTP request is DELETE?
+2. Why does HTTP 405 fail to prove the method is included in the HMAC canonical request?
+3. If you re-sign PUT with the same secret and a nonce already used in an earlier POST, what condition can still cause a 401?
+4. Why does a changed-method test need an unused nonce instead of resending a positive fixture that already passed the verifier?
+5. Are HTTP method tokens case-sensitive, and why can auto-uppercasing in the verifier violate the contract?
+6. How does `X-HTTP-Method-Override` differ from the actual method, and at which boundary must it be tested?
+7. When a gateway intentionally rewrites POST to PUT and re-signs, why does backend MAC success not prove the client signed PUT?
+8. When must a freshly signed valid DELETE request receive 403 rather than 401?
+9. Why can unit tests sharing a single signer/verifier miss an omitted-method bug?
+10. Why assert zero handler invocations and unchanged DB state instead of asserting only status 401?
+
+**Expected outcome:** learners build an independent, reproducible **Changed method test** suite strong enough to catch every out-of-contract "sign method A, process method B" flaw. The suite proves the method is protected in canonical HMAC, verifies the verifier reads the actual/effective method at the proper boundary, handles proxies/method overrides safely, and never confuses authentication failure with routing, replay, or authorization.

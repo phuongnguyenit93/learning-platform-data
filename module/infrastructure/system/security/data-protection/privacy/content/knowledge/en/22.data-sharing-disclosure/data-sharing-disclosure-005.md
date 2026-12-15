@@ -1,346 +1,346 @@
-# Chia sẻ một lần và chia sẻ định kỳ
+# One-Time Sharing vs. Recurring Sharing
 
-Một doanh nghiệp sử dụng nền tảng học tập muốn nhận báo cáo tỷ lệ hoàn thành khóa học của nhân viên. Ban đầu, người quản lý yêu cầu **một tệp CSV duy nhất** để tổng kết chương trình. Sau đó, bộ phận vận hành đề xuất tự động gửi **một tệp mới vào ngày đầu mỗi tháng**. Vài tuần tiếp theo, nhóm kỹ thuật muốn đồng bộ mọi thay đổi tiến độ theo thời gian thực qua API, còn một nhà cung cấp phân tích đề nghị giữ bản sao lâu dài để “tiện đối chiếu”.
+An enterprise using a learning platform wants to receive course completion rate reports for its employees. Initially, the manager requests **a single CSV file** to wrap up a program. Later, operations proposes automatically sending **a new file on the first day of each month**. A few weeks later, the engineering team wants to sync all progress changes in real time via API, while an analytics vendor asks to retain long-term copies for "easier reconciliation."
 
-Bốn phương án trên không tương đương nhau. Chúng có thể dùng cùng những trường dữ liệu, nhưng **khác số lần tiết lộ, thời điểm, điều kiện kích hoạt, khả năng kiểm soát khi quyền hoặc mục đích thay đổi, lượng dữ liệu tích lũy và nguy cơ dữ liệu lan truyền**. Một phê duyệt cho lần xuất đầu tiên không tự cấp phép cho pipeline định kỳ hoặc đồng bộ liên tục.
+Those four approaches are not equivalent. They may use the exact same data fields, yet **differ in disclosure frequency, timing, trigger conditions, ability to maintain control when permissions or purposes change, cumulative data volume, and risk of data spread**. An approval for the initial export does not automatically authorize a recurring pipeline or continuous sync.
 
-**Chia sẻ một lần** và **chia sẻ định kỳ** là hai hình thức chuyển giao hoặc cho phép bên khác tiếp cận dữ liệu. Cả hai phải được đánh giá theo **mục đích, vai trò các bên, phạm vi dữ liệu, căn cứ và điều kiện xử lý, quyền của chủ thể dữ liệu, bảo vệ kỹ thuật, trách nhiệm sau khi nhận và vòng đời lưu giữ/xóa**. Điểm khác biệt quan trọng là chia sẻ định kỳ tạo ra một **cam kết xử lý lặp lại**: các điều kiện hôm nay có thể không còn đúng vào tháng sau.
+**One-time sharing** and **recurring sharing** are two modes of transferring or granting access to data. Both must be assessed against **purpose, party roles, data scope, lawful basis and processing conditions, data subject rights, technical safeguards, post-receipt accountability, and retention/deletion lifecycles**. The critical difference is that recurring sharing creates an **ongoing processing commitment**: conditions valid today may no longer hold next month.
 
-Bài học thuộc chương **Chia sẻ và tiết lộ dữ liệu** của module **SECURITY_DATA_PROTECTION_PRIVACY**, nối tiếp phạm vi học bảo vệ quyền riêng tư trong toàn bộ vòng đời: xác định mục đích, tối thiểu hóa dữ liệu, thông báo minh bạch, quyền của chủ thể, *Privacy by Design*, quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Data Sharing and Disclosure** chapter of module **SECURITY_DATA_PROTECTION_PRIVACY**, continuing the lifecycle privacy curriculum: purpose specification, data minimization, transparent notice, subject rights, *Privacy by Design*, sharing governance, retention, deletion, and privacy impact assessments.
 
-> **Lưu ý pháp lý:** Không có một quy tắc pháp luật chung cho mọi quốc gia nói rằng chia sẻ một lần luôn đơn giản hoặc định kỳ luôn phải xin lại đồng ý. Căn cứ xử lý, nghĩa vụ thông báo, sự đồng ý khi áp dụng, vai trò các bên, chuyển dữ liệu xuyên biên giới, loại dữ liệu nhạy cảm và quyền của cá nhân phải được đánh giá **theo pháp luật, hợp đồng và tình huống thực tế**. Ví dụ trong bài minh họa thiết kế kiểm soát, không xác nhận một hoạt động cụ thể được phép triển khai.
+> **Legal Notice:** There is no single universal rule across all countries stating that one-time sharing is always simple or that recurring sharing always requires re-obtaining consent. Lawful basis, notice duties, consent where applicable, party roles, cross-border data transfers, sensitive data categories, and individual rights must be assessed **against actual law, contracts, and context**. Examples in this lesson illustrate control design and do not certify that a specific activity is permitted for deployment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **chia sẻ một lần**, **chia sẻ định kỳ**, **chia sẻ theo sự kiện**, **đồng bộ liên tục** và **cấp quyền truy cập thường trực**.
-2. Giải thích vì sao **tần suất chuyển giao** ảnh hưởng đến rủi ro quyền riêng tư ngay cả khi schema dữ liệu không đổi.
-3. Thiết kế hồ sơ chia sẻ mô tả bên gửi, bên nhận, vai trò, mục đích, căn cứ, dữ liệu, người có dữ liệu, kênh truyền, thời gian, quyền và lưu/xóa.
-4. Xác định điểm phê duyệt cho **một lần giao**, cho **chương trình chia sẻ lặp lại** và cho **từng đợt thực thi**.
-5. Áp dụng nguyên tắc tối thiểu hóa qua danh sách trường, lọc dòng, hạn chế bản xuất, dữ liệu tổng hợp và delta.
-6. Kiểm soát thay đổi về dữ liệu, bên nhận, mục đích, hợp đồng, lựa chọn/quyền của người dùng và thời hạn trong một pipeline định kỳ.
-7. Thiết kế manifest, lịch thực thi, chính sách export, mã hóa, cơ chế xác nhận, retry, revoke và log có thể kiểm chứng.
-8. Phối hợp thực hiện quyền truy cập, sửa, xóa, phản đối hoặc rút lại sự đồng ý khi áp dụng với bản sao đã chia sẻ.
-9. Xây dựng bộ kiểm thử, chỉ số và quy trình đánh giá lại khi chương trình chia sẻ biến đổi.
-10. Phân tích một tình huống nền tảng học tập gửi báo cáo cho doanh nghiệp và nhà cung cấp phân tích.
+1. Distinguish **one-time sharing**, **recurring scheduled sharing**, **event-driven sharing**, **continuous sync**, and **standing access permissions**.
+2. Explain why **transfer frequency** affects privacy risk even when the data schema stays unchanged.
+3. Design sharing records specifying the disclosing party, recipient, roles, purpose, basis, data, data subjects, transmission channel, duration, rights, and retention/deletion.
+4. Identify approval gates for a **single delivery**, a **recurring sharing program**, and **each execution run**.
+5. Apply minimization via field allowlists, row filtering, export caps, aggregated data, and deltas.
+6. Govern changes in data, recipients, purposes, contracts, user choices/rights, and deadlines within a recurring pipeline.
+7. Design verifiable manifests, execution schedules, export policies, encryption, confirmation mechanisms, retries, revocation, and logs.
+8. Coordinate rights of access, rectification, erasure, objection, or consent withdrawal where applicable across already-shared copies.
+9. Build test suites, metrics, and re-evaluation workflows when a sharing program evolves.
+10. Analyze a scenario where a learning platform sends reports to an enterprise and an analytics vendor.
 
-## 2. Thế nào là chia sẻ và tiết lộ dữ liệu?
+## 2. What Are Data Sharing and Data Disclosure?
 
-### 2.1. Chia sẻ không chỉ là gửi file
+### 2.1. Sharing Is More Than Sending Files
 
-Trong bài này, **chia sẻ dữ liệu** là việc cho một bên nhận xác định tiếp cận hoặc xử lý dữ liệu trong phạm vi đã xác định. Hình thức có thể gồm:
+In this lesson, **data sharing** refers to granting a defined recipient access to or processing of data within a defined scope. Forms may include:
 
-- Gửi một tệp có cấu trúc hoặc tài liệu.
-- Cấp quyền tải xuống dữ liệu từ cổng quản trị.
-- Trả dữ liệu qua API cho hệ thống khác.
-- Đẩy sự kiện hoặc bản ghi qua queue, webhook, message broker.
-- Cho tài khoản bên nhận truy vấn một bảng hoặc dashboard.
-- Đồng bộ sang kho phân tích, hệ thống nhân sự, nhà cung cấp hoặc đối tác.
-- Đưa dữ liệu vào công cụ AI hoặc một dịch vụ xử lý bên ngoài.
+- Sending a structured file or document.
+- Granting download access from an admin portal.
+- Returning data via API to another system.
+- Pushing events or records via queues, webhooks, or message brokers.
+- Letting recipient accounts query a table or dashboard.
+- Syncing to an analytics warehouse, HR system, vendor, or partner.
+- Feeding data into an AI tool or external processing service.
 
-**Không nhất thiết phải có email hoặc đường truyền ra Internet mới được gọi là chia sẻ.** Việc một bộ phận nội bộ nhận quyền sử dụng dữ liệu cho mục đích mới cũng cần đánh giá giới hạn mục đích và quyền truy cập. Tuy nhiên, chuyển dữ liệu giữa các pháp nhân hoặc sang bên thứ ba có thể làm phát sinh nghĩa vụ khác; không đồng nhất mọi loại chia sẻ về mặt pháp lý.
+**Email or transmission over the Internet is not required for an activity to count as sharing.** Allowing an internal department to use data for a new purpose also requires assessing purpose limits and access rights. However, transferring data between legal entities or to third parties may trigger different obligations; do not treat all sharing as legally identical.
 
-### 2.2. “Tiết lộ” và “chia sẻ” có thể khác nhau theo ngữ cảnh
+### 2.2. "Disclosure" and "Sharing" Can Differ by Context
 
-Trong một số khung pháp luật hoặc tài liệu, *disclosure* nhấn mạnh việc làm dữ liệu sẵn có cho một bên nhận, còn *sharing* có thể chỉ mối quan hệ trao đổi rộng hơn. **Không dùng tên gọi để suy trách nhiệm pháp lý.** Quan trọng là dữ liệu thực sự được làm sẵn có cho ai, với mục đích, cách thức và thẩm quyền nào.
+In some legal frameworks or documents, *disclosure* emphasizes making data available to a recipient, whereas *sharing* may describe a broader exchange relationship. **Do not infer legal liability from terminology alone.** What matters is to whom data is actually made available, for what purpose, by what means, and under what authority.
 
-### 2.3. Những vai trò cần xác định
+### 2.3. Roles to Identify
 
-- **Bên gửi hoặc chủ nguồn:** hệ thống, bộ phận hoặc pháp nhân có dữ liệu.
-- **Bên quyết định mục đích/phương tiện thiết yếu:** tùy pháp luật có thể tương tự vai trò *controller*.
-- **Bên xử lý theo chỉ dẫn:** có thể tương tự *processor* trong một số luật.
-- **Bên nhận độc lập hoặc cùng quyết định:** có thể có mục đích và nghĩa vụ riêng.
-- **Bên nhận tiếp theo:** nhà thầu phụ, nhà cung cấp cloud hoặc đơn vị được chuyển tiếp.
-- **Chủ thể dữ liệu:** người học, giảng viên, nhân viên, phụ huynh, người thứ ba trong tài liệu.
+- **Disclosing party or source owner:** system, department, or legal entity holding the data.
+- **Party determining purposes/essential means:** depending on law, analogous to the *controller* role.
+- **Party processing on instructions:** analogous to a *processor* under certain laws.
+- **Independent or joint decision-maker:** may carry separate purposes and duties.
+- **Onward recipient:** subcontractor, cloud provider, or downstream transferee.
+- **Data subject:** learners, instructors, employees, parents, or third parties in records.
 
-Vai trò phải dựa vào **hành vi và thỏa thuận thực tế**, không đơn thuần là nhãn “đối tác”, “vendor” hoặc “khách hàng”.
+Roles must rest on **actual conduct and agreements**, not merely labels such as "partner", "vendor", or "customer."
 
-## 3. Phân biệt chia sẻ một lần và chia sẻ định kỳ
+## 3. Distinguishing One-Time Sharing from Recurring Sharing
 
-| Đặc điểm | Chia sẻ một lần | Chia sẻ định kỳ |
+| Characteristic | One-Time Sharing | Recurring Sharing |
 | --- | --- | --- |
-| **Số lần** | Một hoạt động chuyển giao hoặc mở truy cập giới hạn rõ. | Nhiều hoạt động theo lịch hoặc điều kiện lặp lại. |
-| **Điểm bắt đầu** | Một nhu cầu, sự kiện hoặc yêu cầu cụ thể. | Một quy tắc/schedule hoặc quan hệ tích hợp đang hoạt động. |
-| **Phạm vi phê duyệt** | Một bản dữ liệu và bên nhận tại một mốc. | Một chương trình xử lý với hạn, kỳ, điều kiện và kiểm soát từng đợt. |
-| **Biến động nguồn** | Có thể snapshot dữ liệu ở thời điểm đánh giá. | Dữ liệu, người có dữ liệu, quyền, hợp đồng có thể đổi giữa các kỳ. |
-| **Rủi ro tích lũy** | Một bản giao có thể khó thu hồi, nhưng số lần giao được giới hạn. | Nhiều bản xuất, bản lịch sử, dữ liệu dẫn xuất, tích lũy dài hạn. |
-| **Kiểm soát thực thi** | Kiểm tra trước chuyển giao và xác nhận sau giao. | Kiểm tra khi thiết lập **và tại từng lần chạy**. |
-| **Kết thúc** | Đã giao, xác nhận nhận, xử lý bản nguồn/bản xuất theo quy tắc. | Dừng scheduler, token, quyền, queue/retry và quản lý các bản sao tồn. |
-| **Giám sát** | Bên nhận, payload, biên bản giao, sự cố liên quan. | Mỗi batch/event, drift, thay đổi quyền, lỗi, trùng lặp, quá hạn, vendor. |
-| **Đánh giá lại** | Khi có đợt mới hoặc dùng tiếp ngoài phạm vi đã duyệt. | Theo mốc và trigger khi mục đích, dữ liệu, bên nhận, luật hoặc rủi ro đổi. |
+| **Frequency** | One clearly bounded transfer or access window. | Multiple operations on a schedule or repeated trigger. |
+| **Starting point** | A specific need, event, or request. | An active rule/schedule or live integration relationship. |
+| **Approval scope** | One dataset and recipient at a point in time. | A processing program with duration, periods, conditions, and per-run checks. |
+| **Source volatility** | Can snapshot data at assessment time. | Data, subjects, rights, and contracts can change between runs. |
+| **Cumulative risk** | A single transfer can still be hard to retract, yet occurrences are bounded. | Multiple exports, historical versions, derived data, long-term accumulation. |
+| **Execution control** | Pre-transfer checks and post-delivery confirmation. | Checks at setup **and on every run**. |
+| **Termination** | Delivered, receipt confirmed, source/export handled per rules. | Stop scheduler, tokens, permissions, queues/retries, and manage remaining copies. |
+| **Monitoring** | Recipient, payload, delivery log, related incidents. | Per batch/event, drift, permission changes, errors, duplicates, overdue runs, vendors. |
+| **Re-evaluation** | Upon a new run or reuse outside approved scope. | On schedule and on triggers when purpose, data, recipient, law, or risk changes. |
 
-### 3.1. Một lần xuất không phải sự cho phép dùng vô thời hạn
+### 3.1. One Export Is Not Permission for Indefinite Use
 
-Bên nhận đã nhận một tệp không đồng nghĩa họ được **giữ và sử dụng cho bất kỳ mục đích nào mãi mãi**. Trách nhiệm và giới hạn sau khi nhận phải dựa trên vai trò, căn cứ, hợp đồng và quy định áp dụng.
+That a recipient received a file does not mean they may **retain and use it for any purpose forever**. Post-receipt duties and limits depend on roles, lawful basis, contracts, and applicable rules.
 
-### 3.2. Một lịch định kỳ không biến mọi lần giao thành hợp lệ
+### 3.2. A Recurring Schedule Does Not Validate Every Delivery
 
-Ngay cả khi đã duyệt lịch “ngày đầu tháng”, từng đợt vẫn có thể phải dừng nếu **nguồn dữ liệu thêm trường mới, bên nhận đổi mục đích, quan hệ khách hàng kết thúc hoặc quyền/lựa chọn liên quan thay đổi**.
+Even after approving a "first-of-the-month" schedule, a run may still need to halt if **the data source adds new fields, the recipient shifts purpose, the customer relationship ends, or relevant rights/choices change**.
 
-### 3.3. Đừng dùng nhãn “một lần” để che hoạt động lặp lại
+### 3.3. Do Not Use "One-Off" Labels to Mask Recurring Activity
 
-Ba lần xuất thủ công mỗi tháng, mỗi lần tạo một ticket “one-off”, có thể trên thực tế là **một chuỗi chia sẻ thường xuyên**. Cần xem mô hình hoạt động, mục đích, tần suất và rủi ro tích lũy; có thể phải chuyển sang quản trị như chương trình định kỳ.
+Three manual exports per month, each filed as a "one-off" ticket, may in practice be a **regular sharing stream**. Evaluate the operational pattern, purpose, frequency, and cumulative risk; transition it to recurring-program governance if appropriate.
 
-## 4. Những biến thể của tần suất và cơ chế
+## 4. Variants of Frequency and Mechanism
 
-### 4.1. Một lần (*one-off export*)
+### 4.1. One-Off Export
 
-Một người có thẩm quyền tạo tệp chỉ chứa các bản ghi cần thiết, giao cho bên nhận đã xác định và lưu bằng chứng chuyển giao.
+An authorized person creates a file containing only needed records, delivers it to a defined recipient, and retains transfer evidence.
 
-Ví dụ: xuất danh sách học viên đã được cấp chứng nhận cho một đợt nghiệm thu **nếu mục đích, dữ liệu, bên nhận và các điều kiện phù hợp**.
+Example: exporting a list of learners awarded certificates for a single acceptance audit **if purpose, data, recipient, and conditions are met**.
 
-### 4.2. Theo lịch (*scheduled batch*)
+### 4.2. Scheduled Batch
 
-Hệ thống tạo bản xuất vào các mốc cố định: hằng ngày, tuần, tháng, quý. Định kỳ không có nghĩa phải gửi **toàn bộ** dữ liệu mỗi lần.
+The system generates exports at fixed intervals: daily, weekly, monthly, quarterly. Recurring does not mean sending **all** data every run.
 
-### 4.3. Theo sự kiện (*event-driven sharing*)
+### 4.3. Event-Driven Sharing
 
-Hệ thống gửi một sự kiện khi học viên hoàn thành khóa, sửa email hoặc có quyết định quyền mới. Tuy không dựa trên đồng hồ, đây vẫn là **luồng lặp lại** nếu được kích hoạt nhiều lần.
+The system emits an event when a learner completes a course, edits an email, or updates a rights decision. Although not clock-driven, this remains a **recurring flow** if triggered repeatedly.
 
-### 4.4. Đồng bộ gần thời gian thực hoặc liên tục
+### 4.4. Near-Real-Time or Continuous Sync
 
-API polling, CDC (*change data capture*), webhook, streaming hoặc replicated dataset làm dữ liệu đi ra gần liên tục. Các hệ thống này cần kiểm tra **scope, dữ liệu đầu ra, thứ tự sự kiện và thay đổi chính sách ngay trong luồng**, không chỉ lúc tạo credential.
+API polling, CDC (*change data capture*), webhooks, streaming, or replicated datasets push data out nearly continuously. These systems require verifying **scope, outbound data, event ordering, and policy changes inline**, not only when creating credentials.
 
-### 4.5. Quyền truy cập thường trực vào dashboard/API
+### 4.5. Standing Access to Dashboards/APIs
 
-Nếu bên nhận có token để gọi API bất kỳ lúc nào, không nên phân loại là “một lần” chỉ vì ngày đầu chưa có request nào. Đây là **khả năng truy cập tiếp diễn** và cần giới hạn thời hạn, hành động, tần suất và giám sát.
+If a recipient holds a token able to query an API anytime, do not classify it as "one-time" just because zero requests arrived on day one. This is **ongoing access capability** requiring expiration, action limits, rate limits, and monitoring.
 
-### 4.6. Chia sẻ kết quả và chia sẻ dữ liệu nguồn
+### 4.6. Sharing Results vs. Sharing Source Data
 
-Trả về **tỷ lệ hoàn thành** khác việc gửi **danh sách tên, từng lần xem video và câu trả lời bài kiểm tra**. Khi thiết kế kênh chia sẻ, luôn hỏi liệu có thể chỉ giao **kết quả tối thiểu phục vụ mục tiêu** thay cho dữ liệu nguồn.
+Returning **completion rate** differs from sending **names, individual video views, and quiz answers**. When designing sharing channels, always ask whether **minimal task-serving results** can replace source data.
 
-## 5. Điều cần đánh giá trước mọi hình thức chia sẻ
+## 5. What Must Be Evaluated Before Any Sharing Mode
 
-Một bản yêu cầu chia sẻ tốt trả lời các câu hỏi sau:
+A well-formed sharing request answers:
 
-1. **Ai gửi?** Pháp nhân, bộ phận, hệ thống và người có thẩm quyền.
-2. **Ai nhận?** Pháp nhân, hệ thống đích, nhóm người dùng, bên phụ và mục đích riêng nếu có.
-3. **Vì sao chia sẻ?** Mục đích được mô tả đủ cụ thể, phù hợp hoạt động xử lý đã đánh giá.
-4. **Dựa vào điều kiện nào?** Căn cứ xử lý, hợp đồng, thông báo và lựa chọn/quyền theo luật áp dụng.
-5. **Dữ liệu gì?** Trường, loại, nguồn, độ nhạy cảm, khả năng tái nhận diện và dữ liệu người thứ ba.
-6. **Về ai?** Nhóm chủ thể, người lao động, trẻ em, khách hàng và nhóm dễ tổn thương.
-7. **Cần đến mức nào?** Có thể tổng hợp, giảm trường, lọc dòng hoặc tạo báo cáo thay thế?
-8. **Chuyển thế nào?** File, API, SFTP, webhook, queue, quyền dashboard; môi trường và nơi xử lý.
-9. **Bao lâu?** Một lần, các kỳ, thời gian chương trình, lịch xem lại và điều kiện kết thúc.
-10. **Giữ bao lâu?** Thời hạn/tiêu chí lưu ở bên gửi, bản xuất, bên nhận và bản sao.
-11. **Quyền xử lý ra sao?** Truy cập, sửa, xóa, phản đối/rút lại khi áp dụng; phối hợp với bên nhận.
-12. **Bằng chứng gì?** Quyết định, payload mẫu, kết quả kiểm thử, giao nhận, log và xử lý sai lệch.
+1. **Who sends?** Legal entity, department, system, and authorized person.
+2. **Who receives?** Legal entity, target system, user group, subprocessors, and independent purposes if any.
+3. **Why share?** Purpose described concretely, aligned with an assessed processing activity.
+4. **Under what conditions?** Lawful basis, contracts, notices, and choices/rights under applicable law.
+5. **Which data?** Fields, categories, sources, sensitivity, re-identification risk, and third-party data.
+6. **About whom?** Subject groups, employees, children, customers, and vulnerable groups.
+7. **To what extent?** Can aggregates, fewer fields, row filters, or alternative reports suffice?
+8. **How is it transferred?** File, API, SFTP, webhook, queue, dashboard access; environments and processing locations.
+9. **For how long?** One-time, periods, program duration, review schedule, and end conditions.
+10. **How long is it kept?** Retention periods/criteria at sender, exports, recipient, and copies.
+11. **How are rights handled?** Access, rectification, erasure, objection/withdrawal where applicable; coordination with recipients.
+12. **What evidence?** Decisions, sample payloads, test results, receipts, logs, and discrepancy handling.
 
-**Nếu chưa biết bên nhận sẽ dùng dữ liệu cho mục đích gì, “đã mã hóa đường truyền” chưa đủ để cho phép chia sẻ.**
+**If the recipient's intended use is unknown, "encrypted in transit" is insufficient to permit sharing.**
 
-## 6. Mục đích chia sẻ phải riêng và đủ cụ thể
+## 6. Sharing Purposes Must Be Separate and Specific
 
-### 6.1. Cùng dữ liệu, hai mục đích khác nhau
+### 6.1. Same Data, Two Different Purposes
 
-Một email học viên có thể được dùng để cấp tài khoản; một bản xuất cho khách hàng doanh nghiệp có thể phục vụ vận hành chương trình; một bên tiếp thị muốn dùng email để quảng cáo. Cùng một trường **không đồng nghĩa cùng căn cứ, quyền, giới hạn sử dụng hoặc bên nhận được phép**.
+A learner's email may be used for account provisioning; an enterprise export may serve program operations; marketing wants that email for promotions. The same field **does not equate to the same basis, permissions, usage limits, or authorized recipients**.
 
-### 6.2. Mục đích ban đầu không tự bao phủ mục đích mới
+### 6.2. Initial Purpose Does Not Automatically Cover New Purposes
 
-Nếu nền tảng thu lịch sử học nhằm giúp học viên theo dõi tiến độ, việc gửi lịch sử này cho HR để suy ra năng suất làm việc có thể là **mục đích mới**. Phải đánh giá lại điều kiện, minh bạch, tính cần thiết, độ chính xác, quyền và rủi ro. Không chỉ đổi tên tệp thành `training_report.csv` để coi đó là mục đích cũ.
+If the platform collects learning history to help learners track progress, sending it to HR to infer job performance may be a **new purpose**. Re-assess conditions, transparency, necessity, accuracy, rights, and risks. Do not merely rename the file `training_report.csv` and treat it as the original purpose.
 
-### 6.3. Ghi mã mục đích và trường dữ liệu
+### 6.3. Recording Purpose IDs and Data Fields
 
-Ví dụ:
+Example:
 
-| Purpose ID minh họa | Mục đích ứng viên | Dữ liệu có thể cần xem xét | Điều cần đặc biệt chú ý |
+| Illustrative Purpose ID | Candidate Purpose | Data Potentially Considered | Special Attention Required |
 | --- | --- | --- | --- |
-| `course-completion-audit` | Đối chiếu hoàn thành khóa theo chương trình. | Mã người học được duyệt, trạng thái hoàn thành, mốc chứng nhận. | Ai được nhận, bao lâu, có cần tên và điểm cá nhân không? |
-| `aggregate-learning-planning` | Lập kế hoạch chương trình đào tạo. | Tổng hợp mức nhóm. | Nhóm nhỏ có thể bị suy ra danh tính. |
-| `account-notification-service` | Gửi thông báo thiết yếu. | Địa chỉ liên hệ cần thiết và loại thông báo. | Nhà cung cấp dùng cho mục đích riêng hay không? |
-| `optional-course-marketing` | Gửi giới thiệu khóa mới khi phù hợp. | Địa chỉ liên hệ được phép cho mục đích. | Quyền, điều kiện và lựa chọn theo từng hoạt động. |
-| `ai-learning-recommendation` | Gợi ý nội dung học. | Tập dữ liệu tối thiểu đã xác định. | AI/vendor, prompt, dữ liệu suy luận, dùng tiếp và quyền. |
+| `course-completion-audit` | Verify course completion per program. | Approved learner ID, completion status, certificate milestone. | Who receives, how long, are names and individual grades needed? |
+| `aggregate-learning-planning` | Plan training programs. | Group-level aggregates. | Small cohorts may allow identity deduction. |
+| `account-notification-service` | Send essential notifications. | Needed contact address and notice type. | Does the vendor use data for its own purposes? |
+| `optional-course-marketing` | Send new-course promotions where appropriate. | Contact address permitted for the purpose. | Permissions, conditions, and choices per activity. |
+| `ai-learning-recommendation` | Recommend learning content. | Defined minimal dataset. | AI/vendor, prompts, inferred data, reuse, and rights. |
 
-Đây là những **mục đích ứng viên cần được thẩm định**, không phải danh sách mặc định hợp pháp.
+These are **candidate purposes requiring vetting**, not a pre-approved lawful list.
 
-## 7. Căn cứ xử lý, thông báo và lựa chọn không thay thế nhau
+## 7. Lawful Basis, Notice, and Choice Do Not Substitute for Each Other
 
-### 7.1. Chia sẻ cần điều kiện thực chất
+### 7.1. Sharing Requires Substantive Conditions
 
-Cần đánh giá căn cứ phù hợp cho **hoạt động chuyển giao và mục đích của bên nhận** theo vai trò các bên. Không phải mọi hoạt động chia sẻ đều bắt buộc dựa trên consent, và consent không hợp thức hóa mọi hoạt động nếu thiếu điều kiện khác.
+Assess appropriate bases for **both the transfer activity and the recipient's purpose** according to party roles. Not every sharing activity must rely on consent, and consent cannot legitimize an activity missing other conditions.
 
-### 7.2. “Người học đã đồng ý chính sách” không phải giấy phép chung
+### 7.2. "The Learner Agreed to the Policy" Is Not a Blanket License
 
-Một checkbox chung không tự giải quyết:
+One generic checkbox does not resolve:
 
-- Phạm vi mục đích.
-- Bên nhận và cách dùng tiếp.
-- Thẩm quyền của người lựa chọn.
-- Sự tự nguyện và khả năng rút lại khi áp dụng.
-- Dữ liệu trẻ em, nhân viên hoặc người thứ ba.
-- Thời hạn hoặc phạm vi của các đợt chia sẻ sau.
+- Purpose scope.
+- Recipients and onward use.
+- Authority of the person choosing.
+- Voluntariness and withdrawal capability where applicable.
+- Data of children, employees, or third parties.
+- Duration or scope of future sharing runs.
 
-### 7.3. Thông báo phải phản ánh luồng thực tế
+### 7.3. Notices Must Reflect Actual Flows
 
-Nếu dữ liệu được gửi hằng tháng cho một bộ phận khác hoặc một pháp nhân khác, phải xác định **nghĩa vụ thông báo và mức thông tin cần cung cấp** theo luật áp dụng. Không chỉ cập nhật một đường dẫn chính sách mà bỏ qua API, webhook hoặc đối tác đang nhận dữ liệu.
+If data is sent monthly to another department or legal entity, verify **notice obligations and required detail** under applicable law. Do not merely update a policy hyperlink while overlooking active APIs, webhooks, or receiving partners.
 
-### 7.4. Bên nhận có nghĩa vụ riêng
+### 7.4. Recipients Carry Independent Obligations
 
-Bên nhận có thể xử lý theo chỉ dẫn hoặc cho mục đích độc lập, tùy luật và thỏa thuận. Nếu họ xác định mục đích riêng, không thể chỉ gắn nhãn “processor” trong hợp đồng để bỏ qua thực tế đó.
+A recipient may process on instructions or for an independent purpose depending on law and agreements. If they determine an independent purpose, simply labeling them "processor" in a contract cannot mask that reality.
 
-## 8. Tối thiểu hóa dữ liệu trước khi gửi
+## 8. Data Minimization Before Sending
 
-### 8.1. Bắt đầu từ đầu ra nghiệp vụ
+### 8.1. Start from the Business Output
 
-Câu hỏi là **“Bên nhận cần biết điều gì để hoàn thành nhiệm vụ?”**, không phải “Trong database có những trường nào tiện xuất?”.
+The question is **"What does the recipient need to know to perform the task?"**, not "Which database columns are convenient to export?"
 
-Ví dụ báo cáo hoàn thành khóa:
+Course completion report example:
 
-| Trường | Tình huống được đề xuất | Câu hỏi minimization |
+| Field | Proposed Scenario | Minimization Question |
 | --- | --- | --- |
-| Mã người học trong chương trình | Đối chiếu danh sách được phân quyền. | Có thể dùng mã dự án thay mã tài khoản toàn hệ thống không? |
-| Trạng thái hoàn thành | Kết quả chương trình. | Có cần thời gian xem từng video không? |
-| Ngày chứng nhận | Xác nhận mốc hoàn thành. | Chỉ gửi khi thật sự cần? |
-| Email công việc | Liên hệ/đối chiếu nếu cần. | Có thể đối chiếu qua mã đã có thay vì email không? |
-| Số điện thoại | Thường không cần cho báo cáo hoàn thành. | Vì sao phải có? |
-| Ngày sinh/giới tính | Có thể không liên quan mục tiêu. | Cần loại khỏi schema nếu không có lý do cụ thể. |
-| Nội dung bài làm | Có thể chứa thông tin nhạy cảm/người thứ ba. | Có nhất thiết phải xem không? |
-| Thời gian xem từng phút | Dữ liệu hành vi chi tiết. | Có nguy cơ dùng làm giám sát nhân viên không? |
+| Program learner ID | Reconcile authorized roster. | Can a project-scoped ID replace the global account ID? |
+| Completion status | Program outcome. | Are per-video watch times needed? |
+| Certification date | Confirm completion milestone. | Send only when genuinely needed? |
+| Work email | Contact/reconcile if needed. | Can existing codes reconcile instead of email? |
+| Phone number | Usually unneeded for completion reports. | Why must it be included? |
+| Birth date / gender | Likely unrelated to objective. | Strip from schema without specific justification. |
+| Submission content | May contain sensitive/third-party info. | Is viewing truly necessary? |
+| Minute-by-minute watch time | Granular behavioral data. | Risk of employee surveillance misuse? |
 
-### 8.2. Lọc hàng, cột và khoảng thời gian
+### 8.2. Filter Rows, Columns, and Timeframes
 
-Một export được phê duyệt cho **tenant A, khóa X, kỳ tháng 10** không nên trả cả tenant B, khóa khác hoặc dữ liệu quá hạn phạm vi.
+An export approved for **Tenant A, Course X, October** must not return Tenant B, other courses, or out-of-window records.
 
-Nên cấu hình:
+Configure:
 
-- `tenant_scope` hoặc tập tổ chức được phép.
-- `course_scope` và đối tượng thuộc chương trình.
+- `tenant_scope` or permitted organization set.
+- `course_scope` and in-program subjects.
 - `allowed_fields`.
 - `reporting_window`.
-- `purpose_id` và `recipient_id`.
-- `max_records` hoặc giới hạn tương xứng.
-- Điều kiện loại trừ bản ghi không đủ điều kiện, nếu được xác định.
-- Chính sách dữ liệu tổng hợp/ẩn trường khi phù hợp.
+- `purpose_id` and `recipient_id`.
+- `max_records` or proportionate limits.
+- Exclusion rules for ineligible records where defined.
+- Aggregate/field-suppression policies where appropriate.
 
-### 8.3. Tổng hợp không luôn đồng nghĩa ẩn danh
+### 8.3. Aggregation Does Not Always Equal Anonymization
 
-Một tỷ lệ 50% trong nhóm hai người có thể giúp người xem suy ra ai chưa hoàn thành. Cần xem **nguy cơ liên kết với những thông tin khác mà bên nhận có**, không chỉ có hay không cột tên.
+A 50% rate in a two-person cohort allows viewers to deduce who has not finished. Assess **linkage risks against external knowledge held by the recipient**, not just presence of a name column.
 
-### 8.4. Delta thay vì full snapshot
+### 8.4. Deltas Instead of Full Snapshots
 
-Với chia sẻ định kỳ, gửi **chỉ những thay đổi cần thiết** có thể giảm dung lượng và bản sao, nhưng cần xem:
+For recurring sharing, sending **only necessary changes** reduces volume and copies, yet requires checking:
 
-- Bên nhận có thực sự cần toàn bộ lịch sử không?
-- Delta có làm lộ lịch sử sửa chữa hoặc thông tin nhạy cảm khác không?
-- Xóa hoặc thu hồi bản ghi có được truyền và thực hiện không?
-- Có thể xây dựng lại trạng thái đúng khi thiếu một kỳ không?
-- Cơ chế reconciliation có tạo bản full dump thường xuyên ngoài phạm vi không?
+- Does the recipient genuinely need full history?
+- Do deltas expose edit history or other sensitive details?
+- Are deletions or revocations transmitted and executed?
+- Can state be rebuilt accurately if one cycle is missed?
+- Does reconciliation create frequent out-of-scope full dumps?
 
-**Delta chỉ giúp giảm một số rủi ro; không tự giải quyết mục đích hay nghĩa vụ.**
+**Deltas only mitigate select risks; they do not resolve purpose or obligations on their own.**
 
-## 9. Đánh giá và quản trị bên nhận
+## 9. Assessing and Governing Recipients
 
-### 9.1. Bên nhận phải được nhận diện cụ thể
+### 9.1. Recipients Must Be Specifically Identified
 
-“Đối tác” là nhãn quá rộng. Hồ sơ cần biết **pháp nhân hoặc hệ thống nhận**, người phụ trách, nơi lưu, loại quyền, bên phụ có liên quan và mục đích sử dụng.
+"Partner" is too broad a label. Records must capture the **receiving legal entity or system**, owner, storage location, access type, relevant subprocessors, and usage purpose.
 
-Nếu một tập đoàn có nhiều pháp nhân, không tự coi việc chuyển giữa mọi công ty trong nhóm là nội bộ không cần đánh giá.
+If a corporate group spans multiple legal entities, do not treat inter-company transfers as exempt internal flows without review.
 
-### 9.2. Vai trò xử lý và hợp đồng
+### 9.2. Processing Roles and Contracts
 
-Pháp chế/privacy và người quản lý vendor cần xem theo luật áp dụng:
+Legal/privacy and vendor managers must examine under applicable law:
 
-- Ai quyết định mục đích và phương tiện xử lý?
-- Ai chỉ nhận dữ liệu theo chỉ dẫn?
-- Bên nhận có mục đích riêng hoặc được chuyển tiếp không?
-- Điều kiện bảo mật, phân quyền và hỗ trợ quyền chủ thể ra sao?
-- Các điều khoản lưu giữ/xóa hoặc trả lại dữ liệu khi kết thúc?
-- Có yêu cầu kiểm tra hoặc chứng minh việc khắc phục không?
-- Các bên phối hợp ra sao khi xảy ra sự cố?
+- Who determines purposes and means of processing?
+- Who receives data solely on instructions?
+- Does the recipient have independent purposes or onward-transfer permissions?
+- What security, access control, and subject-rights assistance terms apply?
+- What retention/deletion or return clauses apply upon termination?
+- Are inspection rights or remediation proof required?
+- How do parties coordinate during incidents?
 
-Một DPA hoặc hợp đồng ký đúng **không thay kiểm tra payload thật hoặc chứng minh pipeline không gửi thừa dữ liệu**.
+A properly signed DPA or contract **does not replace inspecting live payloads or proving pipelines omit excess data**.
 
-### 9.3. Chuyển dữ liệu giữa khu vực pháp lý
+### 9.3. Transfers Across Legal Jurisdictions
 
-Khi dữ liệu được xử lý ở nơi khác, cần đánh giá **luật áp dụng, vai trò các bên, loại chuyển giao, điều kiện bổ sung và hệ quả thực tế**. Địa điểm đặt máy chủ không phải yếu tố duy nhất. Không tự khẳng định một nhà cung cấp hoặc quốc gia luôn hợp lệ/không hợp lệ mà chưa xem bối cảnh.
+When data is processed elsewhere, evaluate **applicable law, party roles, transfer type, additional conditions, and practical impact**. Server location is not the sole factor. Never declare a vendor or country unconditionally compliant/non-compliant without examining context.
 
-### 9.4. Thay đổi bên nhận
+### 9.4. Recipient Changes
 
-Nếu vendor thay bên phụ, hệ thống đích, địa điểm hoặc mục đích dùng tiếp, phải có trigger review phù hợp **trước khi dữ liệu của kỳ tiếp theo đi ra**, không mặc định hợp đồng/lịch cũ đủ mãi mãi.
+If a vendor changes subprocessors, target systems, locations, or reuse purposes, a review trigger must fire **before the next cycle's data leaves**, rather than assuming legacy contracts/schedules remain valid forever.
 
-## 10. Đặc thù của chia sẻ một lần
+## 10. Specifics of One-Time Sharing
 
-### 10.1. Chốt một snapshot có phạm vi
+### 10.1. Locking Down a Scoped Snapshot
 
-Một lần chia sẻ nên có một **bản kê (manifest)** nêu:
+A one-time share should have a **manifest** stating:
 
-- Bên nhận cụ thể và mục đích.
-- Nguồn dữ liệu và mốc snapshot.
-- Danh sách trường hoặc data contract.
-- Số lượng bản ghi, khoảng thời gian, tập đối tượng.
-- Phê duyệt/điều kiện trước giao.
-- Kênh truyền và người xác nhận nhận.
-- Thời hạn hoặc tiêu chí xử lý bản sao tại hai bên.
-- Cách phát hiện sai nguồn/sai bản ghi hoặc giao nhầm.
+- Specific recipient and purpose.
+- Data source and snapshot timestamp.
+- Field list or data contract.
+- Record count, timeframe, and subject set.
+- Pre-delivery approvals/conditions.
+- Channel and receiving confirmer.
+- Retention period or copy-handling criteria at both parties.
+- Detection plan for wrong source, wrong records, or misdelivery.
 
-### 10.2. Phê duyệt phải gắn với tệp thật
+### 10.2. Approval Must Bind to the Actual File
 
-Một người phê duyệt yêu cầu “xuất 50 chứng nhận” không có nghĩa tệp chứa 5.000 hồ sơ được phép chỉ vì tên file giống. Cần có **kiểm tra trường, số dòng, nguồn và bên nhận trước khi giao**.
+Approving "export 50 certificates" does not authorize a file holding 5,000 profiles just because the filename matches. Enforce **pre-delivery checks on fields, row counts, source, and recipient**.
 
-### 10.3. Hạn chế dùng đường truyền khó thu hồi
+### 10.3. Avoid Hard-to-Retract Transmission Channels
 
-Email chứa tệp đính kèm, đường link công khai hoặc kênh chat không được quản trị có thể làm bản sao lan truyền và khó kiểm soát. Có thể ưu tiên **kênh giao tệp có xác thực, hạn tải, quyền riêng cho bên nhận, mã hóa và ghi nhận truy cập** khi phù hợp.
+Email attachments, public links, or ungoverned chats let copies spread uncontrollably. Prefer **authenticated file-delivery channels with download limits, recipient-specific access, encryption, and access logging** where appropriate.
 
-Không hứa rằng link hết hạn nghĩa là **bản đã tải về biến mất**.
+Never promise that link expiration means **downloaded copies disappeared**.
 
-### 10.4. Xác nhận sau giao
+### 10.4. Post-Delivery Confirmation
 
-Bên nhận xác nhận tệp đúng phạm vi, người nhận đúng, lỗi định dạng hoặc phần dữ liệu thừa phải xử lý thế nào. Nếu giao nhầm, cần **ngăn lan truyền, đánh giá sự cố/nghĩa vụ và phối hợp xử lý**, không chỉ gửi tệp mới rồi bỏ qua tệp cũ.
+Confirm with the recipient that the file matches scope and recipient, and define how formatting errors or excess data are handled. If misdirected, **contain spread, assess incident/obligations, and coordinate remediation**, rather than merely sending a corrected file and ignoring the mistake.
 
-### 10.5. Chia sẻ một lần nhưng xử lý tiếp kéo dài
+### 10.5. One-Time Sharing Can Have Long-Lived Downstream Processing
 
-Sau khi nhận snapshot, bên nhận có thể nhập vào ERP, email, warehouse, backup. Vì vậy hồ sơ chia sẻ một lần cần vẫn có **cơ chế hỗ trợ thực hiện quyền, xử lý sai sót, lưu giữ và kết thúc hợp đồng**, theo vai trò/nghĩa vụ áp dụng.
+Upon receiving a snapshot, the recipient may import it into ERP, email, warehouses, or backups. Thus one-time sharing records still require **mechanisms for rights fulfillment, error correction, retention, and contract termination** per applicable roles/duties.
 
-## 11. Đặc thù của chia sẻ định kỳ
+## 11. Specifics of Recurring Sharing
 
-### 11.1. Một approval cho chương trình, không phải “allow forever”
+### 11.1. One Program Approval, Not "Allow Forever"
 
-Chương trình chia sẻ có thể được phê duyệt với:
+A sharing program can be approved with:
 
-1. Mục đích và căn cứ/điều kiện đã đánh giá.
-2. Bên nhận và vai trò cụ thể.
-3. Field/row allowlist, khoảng thời gian và kênh.
-4. Lịch hoặc điều kiện gửi.
-5. Cơ chế kiểm tra tại mỗi đợt.
-6. Thời hạn hiệu lực chương trình và lịch review.
-7. Trigger dừng/sửa khi luật, hợp đồng, dữ liệu, quyền hoặc mục đích thay đổi.
-8. Rủi ro còn lại, monitoring, sự cố và chủ sở hữu.
-9. Điều kiện chấm dứt và xử lý bản sao tại bên nhận.
+1. Assessed purpose and lawful basis/conditions.
+2. Specific recipient and role.
+3. Field/row allowlists, timeframe, and channel.
+4. Schedule or sending trigger.
+5. Per-run verification gates.
+6. Program validity window and review schedule.
+7. Stop/amend triggers when law, contract, data, rights, or purpose change.
+8. Residual risks, monitoring, incidents, and accountable owner.
+9. Termination conditions and handling of recipient copies.
 
-Không phải mọi đợt đều cần một cuộc họp phê duyệt thủ công. Có thể **tự động hóa các kiểm tra bắt buộc** từ policy đã duyệt trong đúng phạm vi; các trường hợp vượt phạm vi phải dừng hoặc chuyển đánh giá.
+Every run does not require a manual approval meeting. **Automate mandatory checks** from approved policies within exact scope; out-of-scope runs must halt or escalate for review.
 
-### 11.2. Trước mỗi kỳ cần kiểm tra gì?
+### 11.2. What Must Be Re-Checked Before Each Cycle?
 
-| Điều kiện | Tại sao phải kiểm tra lại? |
+| Condition | Why Re-Check? |
 | --- | --- |
-| Chương trình còn hiệu lực? | Có thể hết hạn, bị thu hồi hoặc bị đình chỉ. |
-| Bên nhận còn được phép? | Hợp đồng, vai trò hoặc token có thể đã thay đổi. |
-| Mục đích còn phù hợp? | Dịch vụ hoặc chương trình đào tạo có thể kết thúc. |
-| Schema không thay ngoài allowlist? | Dev có thể thêm trường nhạy cảm. |
-| Tập đối tượng còn đúng? | Người học chuyển tenant, rời công ty hoặc đổi chương trình. |
-| Quyền/lựa chọn liên quan còn hiệu lực? | Có thể xuất hiện quyết định mới theo mục đích. |
-| Retention/điều kiện giữ có thay đổi? | Có thể phải xóa hoặc hạn chế một phần dữ liệu. |
-| Nơi xử lý/bên phụ có đổi? | Vendor có thể thay cấu hình hoặc điều khoản. |
-| Kiểm soát bảo mật và kênh truyền hoạt động? | Credential hoặc endpoint có thể bị sai/lộ. |
-| Kỳ trước đã hoàn tất hay có sự cố đang mở? | Tránh gửi lại hoặc tiếp tục luồng chưa khắc phục. |
+| Is the program still active? | May have expired, been revoked, or suspended. |
+| Is the recipient still authorized? | Contract, role, or token may have changed. |
+| Does the purpose still hold? | Service or training program may have ended. |
+| Schema unchanged outside allowlist? | Developers may add sensitive fields. |
+| Subject set still accurate? | Learners transfer tenants, leave companies, or switch programs. |
+| Relevant rights/choices still valid? | New purpose-specific decisions may have arrived. |
+| Retention/hold conditions changed? | Portions of data may require deletion or restriction. |
+| Processing location/subprocessors changed? | Vendor may alter config or terms. |
+| Security controls and channel operational? | Credentials or endpoints may be stale/compromised. |
+| Prior cycle closed or open incident? | Avoid re-sending or continuing broken flows. |
 
-### 11.3. Thay đổi mục đích giữa chu kỳ
+### 11.3. Purpose Shift Mid-Cycle
 
-Nếu khách hàng muốn chuyển từ “báo cáo hoàn thành” sang “xếp hạng hiệu suất nhân viên”, không được chỉ sửa `report_name` và để scheduler chạy. Cần **đánh giá mục đích mới và thiết kế lại phạm vi**, có thể phải dừng luồng cũ hoặc từ chối.
+If a customer asks to pivot from "completion reporting" to "employee performance ranking," do not just rename `report_name` and leave the scheduler running. **Assess the new purpose and redesign scope**, potentially halting or rejecting the legacy flow.
 
-### 11.4. Không để lịch hoạt động vượt hợp đồng
+### 11.4. Do Not Let Schedules Outlive Contracts
 
-Token còn hạn không phải bằng chứng hợp đồng còn hiệu lực. Khi chương trình kết thúc, cần **tắt scheduler, chặn pull API, thu hồi quyền và phối hợp xử lý bản sao**, không chỉ ngừng gửi email thông báo.
+Valid tokens are not proof of an active contract. When a program ends, **disable schedulers, block pull APIs, revoke credentials, and coordinate copy disposal**, rather than merely stopping alert emails.
 
-## 12. Giao tiếp theo sự kiện và chia sẻ gần thời gian thực
+## 12. Event-Driven Communication and Near-Real-Time Sharing
 
-### 12.1. Mỗi event là một lần tiết lộ dữ liệu
+### 12.1. Every Event Is a Data Disclosure
 
-Một webhook `course.completed` có thể được gửi hàng nghìn lần. Mỗi event phải tuân theo phạm vi bên nhận, mục đích, schema và điều kiện hiện hành tương ứng.
+A `course.completed` webhook may fire thousands of times. Every event must comply with current recipient scope, purpose, schema, and active conditions.
 
-### 12.2. Event schema tối thiểu
+### 12.2. Minimal Event Schema
 
-Không nên gửi nguyên hồ sơ người học chỉ vì consumer cần biết “đã hoàn thành hay chưa”.
+Do not emit full learner profiles just because a consumer needs to know "completed or not."
 
 ~~~json
 {
@@ -355,90 +355,90 @@ Không nên gửi nguyên hồ sơ người học chỉ vì consumer cần biế
 }
 ~~~
 
-Đây là dữ liệu minh họa; việc gửi các trường trên vẫn phải phù hợp **mục đích, vai trò và quyền của chủ thể** trong tình huống thực tế.
+This is illustrative data; sending these fields still requires matching **purpose, roles, and subject rights** in real scenarios.
 
-### 12.3. Retry và gửi lặp
+### 12.3. Retries and Duplicate Delivery
 
-Một event có thể được thử gửi lại khi timeout. Hệ thống cần:
+An event may retry after timeout. Systems need:
 
-- `event_id` hoặc idempotency key để phát hiện trùng.
-- Giới hạn số lần retry, thời hạn và cơ chế dead-letter an toàn.
-- Kiểm tra lại trạng thái chương trình và điều kiện tại lúc retry khi cần.
-- Không gửi sang endpoint dự phòng chưa được đánh giá.
-- Không ghi toàn bộ payload nhạy cảm vào log lỗi hoặc dead-letter queue.
-- Có cách xác nhận bên nhận không xử lý lại nhiều lần theo cách tạo bản sao thừa.
+- `event_id` or idempotency keys to detect duplicates.
+- Bounded retry counts, TTLs, and secure dead-letter queues.
+- Re-checking program status and conditions at retry time where needed.
+- Never failing over to unassessed backup endpoints.
+- Avoiding logging full sensitive payloads in error logs or dead-letter queues.
+- Confirming the recipient does not re-process duplicates into redundant copies.
 
-### 12.4. Thứ tự sự kiện
+### 12.4. Event Ordering
 
-Ví dụ có event sửa trạng thái chứng nhận sau một event hoàn thành. Nếu bên nhận xử lý theo thứ tự ngược, dữ liệu của họ có thể sai. Cần quy định **version, ordering, correction và reconciliation**; không coi webhook “đã gửi” là bằng chứng trạng thái cuối đã đúng.
+Suppose a certificate correction arrives after a completion event. If the recipient processes them out of order, their records corrupt. Define **versioning, ordering, corrections, and reconciliation**; do not treat webhook "sent" as proof of accurate final state.
 
-### 12.5. Sự kiện xóa hoặc thu hồi
+### 12.5. Deletion or Withdrawal Events
 
-Một cơ chế thông báo thay đổi dữ liệu có thể cần event hỗ trợ **ngừng xử lý, xóa, sửa hoặc hạn chế** theo quyết định phù hợp. Điều này yêu cầu kiểm soát quyền của luồng event, không công khai nội dung cá nhân không cần thiết trong các thông điệp quản trị.
+A change-notification mechanism may need events supporting **halting processing, deletion, rectification, or restriction** per valid decisions. Restrict permissions on governance event streams and avoid exposing unneeded personal content in administrative messages.
 
-## 13. Bản đồ luồng chia sẻ và các điểm kiểm soát
+## 13. Sharing Flow Map and Control Points
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn dữ liệu người học"] --> B["Data map + phân loại + mục đích"]
-    B --> C["Hồ sơ sharing program / one-off request"]
-    C --> D["Đánh giá pháp lý, privacy và đối tác"]
-    D --> E{"Đủ điều kiện và được phê duyệt?"}
-    E -- "Không" --> X["Không chuyển dữ liệu; bổ sung hoặc thu hẹp"]
-    E -- "Có" --> F["Export/API policy gate"]
-    F --> G["Lọc tenant, người học, trường, thời gian"]
-    G --> H["Áp dụng hạn chế quyền/lựa chọn liên quan"]
-    H --> I["Kiểm tra schema + payload + bên nhận"]
-    I --> J{"Payload hợp lệ?"}
-    J -- "Không" --> X
-    J -- "Có" --> K["Gửi qua kênh có kiểm soát"]
-    K --> L["Bên nhận xử lý theo phạm vi"]
-    L --> M["Xác nhận giao, log tối thiểu, lifecycle"]
-    M --> N["Review từng kỳ / thay đổi / chấm dứt"]
+    A["Learner data source"] --> B["Data map + classification + purpose"]
+    B --> C["Sharing program record / one-off request"]
+    C --> D["Legal, privacy, and partner assessment"]
+    D --> E{"Conditions met and approved?"}
+    E -- "No" --> X["Do not transfer; supplement or narrow scope"]
+    E -- "Yes" --> F["Export/API policy gate"]
+    F --> G["Filter tenant, learners, fields, timeframe"]
+    G --> H["Enforce relevant rights/choice limits"]
+    H --> I["Validate schema + payload + recipient"]
+    I --> J{"Payload valid?"}
+    J -- "No" --> X
+    J -- "Yes" --> K["Transmit over controlled channel"]
+    K --> L["Recipient processes within scope"]
+    L --> M["Delivery confirmation, minimal logs, lifecycle"]
+    M --> N["Periodic review / change / termination"]
     N --> F
-    N --> O["Dừng, thu hồi, xử lý bản sao khi kết thúc"]
+    N --> O["Stop, revoke, handle copies upon closure"]
 ~~~
 
-Sơ đồ mô tả một kiến trúc tham khảo. Với **chia sẻ một lần**, quy trình kết thúc ở xác nhận giao và theo dõi nghĩa vụ sau giao. Với **chia sẻ định kỳ**, mỗi lần quay lại `F` phải dùng các điều kiện và quyết định hiện hành, không tái sử dụng vô điều kiện một approval cũ.
+The diagram depicts a reference architecture. For **one-time sharing**, the workflow ends at delivery confirmation and tracking post-delivery obligations. For **recurring sharing**, every loop back to `F` must evaluate current conditions and decisions rather than blindly reusing old approvals.
 
-### 13.1. Điểm kiểm tra kỹ thuật nên nằm trước khi dữ liệu rời nguồn
+### 13.1. Technical Checkpoints Should Sit Before Data Leaves the Source
 
-Nếu export job đã tạo tệp 100.000 dòng rồi mới kiểm tra người nhận và quyền, dữ liệu thừa đã được xử lý và có thể lọt vào bộ nhớ, log, kho tạm hoặc backup. Nên **lọc và áp chính sách càng sớm càng phù hợp**, đồng thời kiểm tra lại tại ranh giới giao.
+If an export job generates a 100,000-row file before checking recipient and permissions, excess data was already processed and may hit memory, logs, temp storage, or backups. **Filter and enforce policies as early as appropriate**, then re-verify at the dispatch boundary.
 
-### 13.2. Kiểm soát bên nhận không chỉ ở API gateway
+### 13.2. Recipient Controls Go Beyond the API Gateway
 
-Một service có thể có quyền `read_all` trên warehouse nhưng chỉ được gửi `completion_status` qua API. Nếu có đường SFTP, dashboard, email hoặc công cụ BI bên cạnh, cần bảo đảm **mọi đường thực tế** tuân cùng giới hạn.
+A service might hold `read_all` on the warehouse while only exposing `completion_status` via API. If SFTP, dashboards, email, or BI tools exist alongside it, ensure **every live path** obeys identical restrictions.
 
-## 14. Data sharing agreement và hợp đồng
+## 14. Data Sharing Agreements and Contracts
 
-### 14.1. Những nội dung cần được xem xét
+### 14.1. Provisions to Review
 
-Tùy quan hệ và luật áp dụng, thỏa thuận hoặc phụ lục có thể cần xác định:
+Depending on relationship and applicable law, agreements or addenda may need to specify:
 
-- Các bên, vai trò và nguồn dữ liệu.
-- Mục đích được phép, những cách dùng bị cấm.
-- Dữ liệu và nhóm chủ thể; dữ liệu nhạy cảm khi liên quan.
-- Kênh, tần suất, phạm vi, bên nhận phụ và nơi xử lý.
-- Bảo mật, hạn chế truy cập, ghi log và quản lý sự cố.
-- Hỗ trợ quyền truy cập, sửa, xóa, phản đối/rút lại khi áp dụng.
-- Thời hạn và tiêu chí lưu, xóa/trả dữ liệu khi kết thúc.
-- Chuyển tiếp cho bên khác, sử dụng AI/model training hoặc nghiên cứu.
-- Báo cáo sự cố, đánh giá/kiểm tra và phối hợp khắc phục.
-- Quy trình thay đổi, chấm dứt, trách nhiệm khi sai phạm.
+- Parties, roles, and data sources.
+- Permitted purposes and prohibited uses.
+- Data categories and subject groups; sensitive data where relevant.
+- Channels, frequency, scope, subprocessors, and processing locations.
+- Security, access limits, logging, and incident management.
+- Support for access, rectification, erasure, and objection/withdrawal rights where applicable.
+- Retention durations/criteria and deletion/return upon termination.
+- Onward transfers, AI/model training, or research restrictions.
+- Incident reporting, audit/inspection rights, and remediation cooperation.
+- Change processes, termination, and liability for breaches.
 
-**Tên hợp đồng không tự quyết định vai trò pháp lý**. Một “data processing agreement” không nên được dùng để che hoạt động bên nhận tự quyết định mục đích khác.
+**Contract titles do not determine legal roles.** A "data processing agreement" must not disguise activities where the recipient decides its own separate purposes.
 
-### 14.2. Đợt chia sẻ cụ thể cần nằm trong hợp đồng
+### 14.2. Specific Sharing Runs Must Fit Within the Contract
 
-Thỏa thuận nói “báo cáo hoàn thành” không tự cho phép export **điểm cá nhân, thời gian xem video, file bài làm hoặc dữ liệu trẻ em**. Cần có liên kết **hợp đồng → purpose → data contract → job/API → payload thật**.
+An agreement mentioning "completion reports" does not automatically authorize exporting **individual scores, video watch durations, assignment files, or children's data**. Link **contract → purpose → data contract → job/API → live payload**.
 
-### 14.3. Gia hạn hợp đồng và lịch chia sẻ
+### 14.3. Contract Renewals and Sharing Schedules
 
-Khi hợp đồng gia hạn, không được tự suy **mọi điều khoản, bên phụ, dữ liệu và mục đích vẫn giống**. Khi hợp đồng kết thúc, quyền truy cập/pipeline phải có trigger chấm dứt rõ ràng.
+Upon renewal, never assume **all terms, subprocessors, data, and purposes remain unchanged**. When a contract ends, access/pipelines must have clear termination triggers.
 
-## 15. Thiết kế hồ sơ chương trình chia sẻ
+## 15. Designing a Sharing Program Record
 
-Một hồ sơ chia sẻ nên có ID ổn định, phiên bản và owner. Không nên chỉ lưu “sẽ gửi báo cáo mỗi tháng”.
+A sharing record needs a stable ID, version, and owner—never just "will send a monthly report."
 
 ~~~yaml
 sharing_program_id: SHARE-LEARNING-DEMO-005
@@ -497,21 +497,21 @@ approval:
 example_only: true
 ~~~
 
-**Không dùng mẫu này để tự bật một luồng production.** Giá trị `pending` cần được hoàn thành bằng dữ liệu và quyết định thực, cũng như kiểm tra các nghĩa vụ riêng theo bối cảnh.
+**Do not use this template to enable a production flow directly.** `pending` fields must be replaced with real data and decisions, alongside verifying context-specific obligations.
 
-### 15.1. One-off có thể dùng cùng cấu trúc
+### 15.1. One-Off Shares Can Use the Same Structure
 
-Với một lần chia sẻ, đặt `mode: one_off` và giới hạn vào **một snapshot, một operation ID, một bên nhận, một hạn và một lần giao**. Nếu cần giao lại do lỗi, phải xem đó là **retry được phép trong cùng phạm vi** hay một lần chia sẻ mới phải phê duyệt.
+For a single share, set `mode: one_off` and restrict to **one snapshot, one operation ID, one recipient, one deadline, and one delivery**. If re-delivery is needed due to an error, determine whether it is an **authorized retry within the same scope** or a new share requiring approval.
 
-### 15.2. Có thể cần phiên bản data contract riêng
+### 15.2. Separate Data Contract Versioning May Be Needed
 
-Ngoài hồ sơ pháp lý/quản trị, data contract cần mô tả tên trường, kiểu dữ liệu, enum, giới hạn, mục đích và semantics của bản ghi. Một thay đổi như thêm `engagement_score` không được phép lọt vào export chỉ vì serializer tự thêm field mới.
+Alongside governance/legal records, data contracts must specify field names, data types, enums, limits, purposes, and record semantics. A change like adding `engagement_score` must never enter exports just because a serializer auto-adds new fields.
 
-## 16. Manifest cho từng đợt giao
+## 16. Manifests for Individual Deliveries
 
-### 16.1. Tách quyết định chương trình với giao thực tế
+### 16.1. Separating Program Decisions from Actual Deliveries
 
-Một chương trình chia sẻ được duyệt cho 12 tháng không có nghĩa 12 đợt đều đã chạy đúng. Mỗi đợt nên có **delivery manifest**:
+A program approved for 12 months does not mean all 12 runs executed cleanly. Each run should emit a **delivery manifest**:
 
 ~~~json
 {
@@ -537,91 +537,91 @@ Một chương trình chia sẻ được duyệt cho 12 tháng không có nghĩa
 }
 ~~~
 
-Manifest giúp **đối chiếu thông tin của đợt giao**, nhưng không nên lưu toàn bộ nội dung nhạy cảm ở đây. `rows: 120` là con số giả định, không phải ngưỡng chấp thuận.
+Manifests enable **reconciling delivery details**, without storing full sensitive payloads inside them. `rows: 120` is a hypothetical figure, not an approval threshold.
 
-### 16.2. Checksum không chứng minh chia sẻ hợp pháp
+### 16.2. Checksums Do Not Prove Lawful Sharing
 
-Một digest có thể giúp phát hiện file bị thay đổi hoặc phân biệt bản giao, **không xác nhận nội dung phù hợp mục đích**, không chứng minh người nhận có thẩm quyền và không thay kiểm tra dữ liệu cá nhân thừa.
+A digest helps detect file tampering or distinguish delivery batches; it **does not verify content fits the purpose**, prove recipient authority, or replace checking for excess personal data.
 
-### 16.3. Không nhúng secret vào manifest
+### 16.3. Never Embed Secrets in Manifests
 
-Khóa API, mật khẩu SFTP, token hoặc khóa giải mã không nên xuất hiện trong file manifest/ticket gửi rộng. Cần quản lý bằng hệ thống secret và quyền phù hợp.
+API keys, SFTP passwords, tokens, or decryption keys must not appear in broadly shared manifests or tickets. Manage them via secret managers and strict permissions.
 
-## 17. Quy trình phê duyệt chia sẻ một lần
+## 17. Approval Workflow for One-Time Sharing
 
-### 17.1. Bước 1 — Mô tả yêu cầu
+### 17.1. Step 1 — Describe the Request
 
-Người đề nghị nêu mục đích, bên nhận, nhóm người có dữ liệu, tập trường và lý do không thể dùng báo cáo tổng hợp hoặc ít dữ liệu hơn.
+The requester specifies purpose, recipient, data subject group, field set, and why aggregate reports or lower-data options cannot suffice.
 
-### 17.2. Bước 2 — Phân tích điều kiện
+### 17.2. Step 2 — Condition Analysis
 
-Product/data owner, privacy/legal và quản lý bên nhận xem đúng phạm vi: vai trò, căn cứ, thông báo, lựa chọn/quyền, hợp đồng, nơi xử lý và rủi ro cần đánh giá thêm.
+Product/data owners, privacy/legal, and recipient managers review exact scope: roles, lawful basis, notices, choices/rights, contracts, processing locations, and any deeper risk reviews required.
 
-### 17.3. Bước 3 — Kiểm tra nguồn và thiết kế export
+### 17.3. Step 3 — Source Verification and Export Design
 
-Kỹ thuật xác định schema, row filter, nguồn, thời điểm snapshot, quyền người tạo và kênh giao. QA kiểm tra kết quả với dữ liệu thử và một tập mẫu đã được phép dùng.
+Engineering defines schemas, row filters, sources, snapshot times, creator permissions, and delivery channels. QA checks outputs against test data and an authorized sample set.
 
-### 17.4. Bước 4 — Phê duyệt có điều kiện
+### 17.4. Step 4 — Scoped Approval
 
-Người có thẩm quyền duyệt **đúng một scope**. Nếu còn điều kiện chưa được đáp ứng thì **không được giao trước rồi bổ sung hồ sơ sau**.
+Authorized approvers approve **one exact scope**. If conditions remain unmet, **never deliver first and backfill paperwork later**.
 
-### 17.5. Bước 5 — Giao và xác nhận
+### 17.5. Step 5 — Delivery and Confirmation
 
-Dùng kênh phù hợp; xác nhận đúng bên nhận và phạm vi. Lưu bằng chứng tối thiểu: mã yêu cầu, schema version, số lượng, thời gian, kết quả giao và người xác nhận.
+Use the appropriate channel; confirm exact recipient and scope. Record minimal evidence: request ID, schema version, counts, timestamp, delivery outcome, and confirmer.
 
-### 17.6. Bước 6 — Theo dõi bản sao và đóng
+### 17.6. Step 6 — Copy Follow-Up and Closure
 
-Kiểm tra liệu có bản xuất tạm tại hệ thống gửi, file tải, log hoặc bên nhận nào cần xử lý theo vòng đời. Đóng công việc có kết quả và chủ sở hữu phần còn tồn, không chỉ ghi “file sent”.
+Verify whether temp exports, downloaded files, logs, or recipient copies require lifecycle handling. Close the task with outcomes and owners for any remaining copies—never just "file sent."
 
-## 18. Quy trình quản trị chia sẻ định kỳ
+## 18. Governance Workflow for Recurring Sharing
 
-### 18.1. Phê duyệt chương trình trước khi bật scheduler
+### 18.1. Program Approval Before Enabling Schedulers
 
-Ngoài các bước của chia sẻ một lần, cần xác định:
+Beyond one-time sharing steps, define:
 
-- **Cửa sổ hiệu lực** cho toàn chương trình.
-- Lịch chạy/múi giờ và trigger.
-- Data contract và trường được phép.
-- Cách lấy tập dữ liệu của kỳ.
-- Điều kiện **kiểm tra lại mỗi đợt**.
-- Quyền tạm và service identity cho worker.
-- Nhận diện bên nhận và kiểm soát credential.
-- Cơ chế dừng khẩn, thu hồi, retry/replay.
-- Review định kỳ và trigger khi thay đổi.
-- Kế hoạch kết thúc chương trình và xử lý dữ liệu đã giao.
+- **Effective window** for the whole program.
+- Run schedule/timezone and triggers.
+- Data contract and allowed fields.
+- How each period's dataset is selected.
+- **Per-run re-check** conditions.
+- Temporary permissions and service identity for workers.
+- Recipient verification and credential controls.
+- Emergency stop, revocation, and retry/replay rules.
+- Periodic reviews and change triggers.
+- Program termination and post-delivery data handling plans.
 
-### 18.2. Định kỳ không có nghĩa cấp service account toàn quyền
+### 18.2. Recurring Does Not Justify Over-Privileged Service Accounts
 
-Một worker chỉ cần đọc **view hoàn thành khóa dành cho tenant A** không nên dùng credential có quyền `SELECT *` mọi bảng của toàn hệ thống. Quyền nên giới hạn theo nhiệm vụ, tenant, action và môi trường; có thể dùng JIT hoặc cơ chế tương đương khi thích hợp.
+A worker reading only **a course-completion view for Tenant A** must not use credentials holding `SELECT *` across all system tables. Restrict privileges by task, tenant, action, and environment; use JIT or equivalent controls where suitable.
 
-### 18.3. Trước từng lần chạy
+### 18.3. Before Every Run
 
-Một **run gate** nên trả lời:
+A **run gate** should verify:
 
-1. Program đang active, chưa hết hạn, không bị đình chỉ?
-2. Version policy và data contract còn đúng?
-3. Recipient hiện tại đúng danh sách?
-4. Mục đích, vai trò, nghĩa vụ và phạm vi còn phù hợp?
-5. Quyền/lựa chọn đang có hiệu lực đã được xét?
-6. Tenant, course, người học thuộc đúng phạm vi?
-7. Thay đổi schema có bị chặn khi chưa review?
-8. Có sự cố chưa giải quyết buộc dừng?
-9. Mục đích đã kết thúc, hợp đồng bị chấm dứt hoặc nguồn bị hạn chế?
-10. Kênh và cơ chế bảo mật hoạt động phù hợp?
+1. Is the program active, unexpired, and unsuspended?
+2. Are policy and data contract versions still current?
+3. Does the recipient match the active approved list?
+4. Do purpose, roles, obligations, and scope still apply?
+5. Have active rights/choices for the purpose been evaluated?
+6. Do tenant, courses, and learners fall within exact scope?
+7. Are unreviewed schema changes blocked?
+8. Is there any unresolved incident forcing a halt?
+9. Has the purpose ended, contract terminated, or source been restricted?
+10. Are channels and security controls functioning properly?
 
-### 18.4. Sau từng lần chạy
+### 18.4. After Every Run
 
-- So sánh row count, schema và phân bố dữ liệu với kỳ vọng.
-- Ghi trạng thái thành công, thất bại hoặc một phần.
-- Xử lý việc retry, idempotency và xác nhận nhận.
-- Phát hiện bản xuất ngoài scope.
-- Quản lý file tạm và tác vụ dọn dữ liệu.
-- Đánh giá sự cố/quyền chủ thể nếu có sai lệch.
-- Cập nhật báo cáo quản trị và lịch review.
+- Compare row counts, schemas, and distributions against expectations.
+- Record success, failure, or partial status.
+- Handle retries, idempotency, and delivery receipts.
+- Detect out-of-scope exports.
+- Clean up temp files and run cleanup tasks.
+- Assess incidents/subject rights if discrepancies appear.
+- Update governance reports and review schedules.
 
-## 19. TypeScript: cổng quyết định trước khi gửi từng kỳ
+## 19. TypeScript: Pre-Delivery Decision Gate per Cycle
 
-Đây là pseudocode để minh họa **kiểm tra điều kiện ở runtime**. Dữ liệu trạng thái phải được lấy từ nguồn đáng tin cậy; đoạn code không tự thay việc đánh giá pháp lý.
+This pseudocode illustrates **runtime condition checks**. State inputs must come from trusted sources; the snippet does not replace legal evaluation.
 
 ~~~typescript
 type ShareDecision =
@@ -693,527 +693,527 @@ function evaluateDelivery(input: {
 }
 ~~~
 
-### 19.1. Chưa đủ chỉ cần một quyết định allow
+### 19.1. A Single `allow` Decision Is Not Enough
 
-Hệ thống thật cần thêm:
+Production systems also need:
 
-- Policy theo **từng bản ghi** khi tập người học thay đổi.
-- Giới hạn quyền cho service identity và nguồn dữ liệu.
-- Kênh giao bảo mật, rate limit, số dòng và kích thước.
-- Kiểm tra trước khi tạo bản xuất và trước lúc gửi.
-- Thuộc tính đáng tin, không tin `tenantId` hoặc `recipientId` do client tự truyền.
-- Xử lý hành động xóa/sửa/hạn chế theo đúng căn cứ và loại dữ liệu.
-- Quản lý dữ liệu chụp tại mốc và race condition giữa lọc/giao.
-- Audit tối thiểu, trạng thái từng đợt, retry/replay, idempotency và thông báo sự cố.
+- **Per-record** policies as learner cohorts evolve.
+- Scoped permissions for service identities and data sources.
+- Protected channels, rate limits, row caps, and size limits.
+- Checks before generating exports and before delivery.
+- Trusted attributes—never trust client-passed `tenantId` or `recipientId`.
+- Deletion/rectification/restriction handling per basis and data category.
+- Managing snapshot timing and race conditions between filtering and delivery.
+- Minimal audits, per-cycle statuses, retries/replays, idempotency, and incident alerts.
 
-### 19.2. Quyết định quyền tại thời điểm tạo batch có thể bị cũ khi giao
+### 19.2. Permissions at Batch Creation Can Stale Before Delivery
 
-Một job tạo file lúc 09:00 và gửi lúc 16:00; giữa hai mốc có thể xuất hiện quyết định mới hoặc bên nhận bị thu hồi. Tùy rủi ro, cần **kiểm tra điều kiện trước giao, TTL của artifact hoặc tạo lại bản xuất**, không mặc định snapshot cũ luôn được phép gửi.
+A job builds a file at 09:00 and sends it at 16:00; between those points, a new rights decision or recipient revocation may occur. Depending on risk, enforce **pre-delivery condition checks, artifact TTLs, or regeneration**, rather than assuming stale snapshots remain sendable.
 
-### 19.3. Không dùng Boolean client làm căn cứ
+### 19.3. Never Rely on Client Booleans
 
-Những biến `processingConditionsMet` và `rightsRestrictionsApplied` là **kết quả đã được tổng hợp bởi dịch vụ tin cậy** trong mô hình. Không được để frontend gửi `consent=true` hoặc `legal_approved=true` rồi hệ thống mặc nhiên tin.
+Variables `processingConditionsMet` and `rightsRestrictionsApplied` represent **outputs aggregated by trusted services** in this model. Never let frontends send `consent=true` or `legal_approved=true` and trust them blindly.
 
-## 20. Kiểm soát bảo mật khi chuyển giao
+## 20. Security Controls During Transfer
 
-### 20.1. Kênh truyền
+### 20.1. Transmission Channels
 
-Cần xem lựa chọn phù hợp như TLS, kênh truyền quản trị có xác thực, SFTP được cấu hình đúng, mã hóa file khi cần, kiểm tra chứng chỉ, ký hoặc xác minh toàn vẹn và giới hạn endpoint.
+Evaluate appropriate choices such as TLS, authenticated managed channels, properly hardened SFTP, file encryption where needed, certificate validation, signing or integrity verification, and endpoint limits.
 
-**Mã hóa khi truyền giải quyết một phần an toàn thông tin**, không thay mục đích, nghĩa vụ và phạm vi dữ liệu.
+**Encryption in transit addresses part of information security**, not purpose, obligations, or data scope.
 
-### 20.2. Mã hóa và quản lý khóa
+### 20.2. Encryption and Key Management
 
-Nếu bên nhận nhận một file mã hóa, đừng gửi **mật khẩu/khóa giải mã cùng email hoặc cùng kênh không được kiểm soát** theo cách vô hiệu biện pháp. Có thể dùng secret manager hoặc cơ chế giao khóa riêng tương xứng.
+When sending an encrypted file, never send **passwords/decryption keys in the same email or uncontrolled channel** in a way that defeats the safeguard. Use secret managers or proportionate separate key-exchange paths.
 
-### 20.3. Quyền truy cập và hạn tải
+### 20.3. Access Permissions and Download Limits
 
-Link tải xuống nên có xác thực, scope đúng bên nhận, thời hạn phù hợp và khả năng thu hồi khi có thể. Không coi **URL dài/khó đoán** là biện pháp phân quyền hoàn chỉnh.
+Download links should require authentication, bind to the right recipient scope, expire appropriately, and support revocation where possible. Do not treat **long/unguessable URLs** as complete authorization.
 
-### 20.4. API pull
+### 20.4. Pull APIs
 
-Nếu bên nhận chủ động gọi API, cần:
+If the recipient pulls data via API, require:
 
-- Credential riêng cho từng recipient/tenant.
-- Chỉ scope dữ liệu đã được duyệt.
-- Rate limit và action riêng cho export.
-- Hạn token, rotation và offboarding.
-- Ghi nhận số request, phạm vi và mục đích.
-- Chặn endpoint khi hợp đồng/chương trình hết hiệu lực.
-- Kiểm tra BOLA/IDOR và truy cập chéo tenant.
+- Dedicated credentials per recipient/tenant.
+- Scope limited to approved data only.
+- Rate limits and separate export actions.
+- Token expiry, rotation, and offboarding.
+- Logging request counts, scope, and purpose.
+- Blocking endpoints when contracts/programs expire.
+- Testing for BOLA/IDOR and cross-tenant access.
 
-### 20.5. Nguy cơ lộ qua log
+### 20.5. Log Exposure Risks
 
-Proxy, APM, tracing hoặc lỗi gửi có thể ghi cả URL, body, header và token. Cần dùng **log allowlist, mask secret, hạn lưu và kiểm tra dataflow**, không sao chép toàn bộ payload vào ticket điều tra.
+Proxies, APM tools, tracing, or delivery errors can capture URLs, bodies, headers, and tokens. Enforce **log allowlists, secret masking, retention limits, and data-flow reviews**, avoiding pasting full payloads into investigation tickets.
 
-### 20.6. Human error
+### 20.6. Human Error
 
-Người vận hành có thể chọn nhầm địa chỉ email, nhầm folder hoặc kéo tệp vào kênh chat chung. Ngoài kỹ thuật, cần **màn hình xác nhận bên nhận, kiểm tra quyền, hạn chế thao tác hàng loạt và hướng dẫn xử lý sai**.
+Operators may pick the wrong email address, wrong folder, or drop files into public chat channels. Beyond technical barriers, use **recipient-confirmation screens, permission checks, bulk-action caps, and mistake-handling guides**.
 
-## 21. Chia sẻ nội bộ giữa các nhóm và pháp nhân
+## 21. Internal Sharing Between Teams and Legal Entities
 
-### 21.1. Nội bộ không tự đồng nghĩa cùng mục đích
+### 21.1. Internal Does Not Automatically Mean Same Purpose
 
-Đội hỗ trợ sử dụng dữ liệu để giải quyết ticket; marketing muốn dùng cùng dữ liệu để tạo danh sách quảng cáo; HR muốn đánh giá năng suất. Tất cả có thể ở cùng tổ chức nhưng **các mục đích và điều kiện khác nhau**.
+Support uses data to resolve tickets; marketing wants the same data for ad lists; HR wants to assess productivity. All may sit within one organization, yet **purposes and conditions differ**.
 
-Cần thiết kế quyền theo purpose và context, không chỉ mở shared folder cho mọi phòng ban.
+Design access around purpose and context rather than opening shared folders across every department.
 
-### 21.2. Data warehouse dùng chung
+### 21.2. Shared Data Warehouses
 
-Kho phân tích có thể chứa dữ liệu từ nhiều nguồn. Cần phân tách **data product, tenant, role, field, mục đích và điều kiện dùng tiếp**, đặc biệt khi truy vấn có thể nối các nguồn thành hồ sơ cá nhân mới.
+Analytics warehouses hold multi-source data. Separate **data products, tenants, roles, fields, purposes, and reuse conditions**, especially when queries can join sources into new personal profiles.
 
-### 21.3. Chia sẻ giữa công ty trong tập đoàn
+### 21.3. Sharing Between Group Companies
 
-Không nên coi việc chuyển giữa nhiều pháp nhân là “bộ phận cùng công ty” nếu thực tế khác. Phải xác định vai trò, mục đích, nghĩa vụ chia sẻ/chuyển và các bên nhận theo luật áp dụng.
+Do not treat transfers across distinct legal entities as "internal departments" when reality differs. Determine roles, purposes, sharing/transfer obligations, and recipients under applicable law.
 
-### 21.4. Báo cáo người lao động
+### 21.4. Employee Reporting
 
-Dữ liệu học tập đưa cho quản lý có thể ảnh hưởng đến quan hệ lao động. Nên xem **sự cần thiết, độ hạt, thông báo, bối cảnh bất cân xứng quyền lực, các quyền và nguy cơ sử dụng làm quyết định ngoài mục đích**. Một dashboard tổng hợp có thể phù hợp hơn bản ghi chi tiết khi đủ nhu cầu.
+Learning data shared with managers can impact employment relationships. Evaluate **necessity, granularity, notices, power-imbalance context, rights, and risk of out-of-purpose decisions**. An aggregate dashboard may fit better than granular records when sufficient.
 
-## 22. Thực hiện quyền chủ thể khi dữ liệu đã chia sẻ
+## 22. Fulfilling Subject Rights After Data Is Shared
 
-### 22.1. Quyền không kết thúc ở ranh giới hệ thống gửi
+### 22.1. Rights Do Not Stop at the Disclosing System's Boundary
 
-Nếu cá nhân yêu cầu truy cập, sửa, xóa hoặc phản đối theo điều kiện áp dụng, tổ chức cần xác định **nguồn và bên nhận liên quan**, vai trò, trách nhiệm phối hợp và ngoại lệ có thể có. Việc đã giao một bản snapshot **không tự loại bỏ trách nhiệm cần xem xét quyền ở các bên**.
+When an individual requests access, rectification, erasure, or objection under applicable conditions, the organization must identify **relevant sources and recipients**, roles, coordination duties, and potential exceptions. Delivering a snapshot **does not remove obligations to consider rights across involved parties**.
 
-### 22.2. Quy trình phối hợp
+### 22.2. Coordination Workflow
 
-1. Nhận yêu cầu và xác minh tương xứng.
-2. Xác định quyền, điều kiện, ngoại lệ và phạm vi theo luật áp dụng.
-3. Tìm những sharing program, delivery và bên nhận liên quan.
-4. Quyết định hành động: sửa, xóa, hạn chế, ngừng một mục đích hoặc phản hồi phù hợp.
-5. Gửi chỉ dẫn/thông báo liên quan theo vai trò, hợp đồng và nghĩa vụ.
-6. Theo dõi việc thực thi ở nguồn, bên nhận, bản sao và luồng định kỳ.
-7. Kiểm chứng kết quả trong phạm vi thích hợp, ghi hạn và phản hồi đúng thực tế.
+1. Receive request and verify proportionately.
+2. Determine rights, conditions, exceptions, and scope under applicable law.
+3. Locate relevant sharing programs, deliveries, and recipients.
+4. Decide action: rectify, erase, restrict, halt a purpose, or respond appropriately.
+5. Issue corresponding instructions/notices per roles, contracts, and obligations.
+6. Track execution across source, recipients, copies, and recurring flows.
+7. Verify outcomes within appropriate bounds, document deadlines, and respond truthfully.
 
-Không tự suy rằng mọi bên nhận phải xử lý một yêu cầu theo cùng cách; nghĩa vụ có thể khác theo **vai trò, mục đích và luật**.
+Do not assume every recipient handles a request identically; duties vary by **role, purpose, and law**.
 
-### 22.3. Rút lại sự đồng ý khi xử lý dựa trên consent
+### 22.3. Withdrawing Consent When Processing Relies on Consent
 
-Nếu một hoạt động chia sẻ thực sự dựa trên sự đồng ý, cần xử lý việc rút lại theo điều kiện và phạm vi áp dụng. Không dùng một cờ `consent=false` toàn tài khoản để tự dừng mọi mục đích khác có căn cứ phù hợp; cũng không để **pipeline tiếp tục gửi cho mục đích đã bị rút** nếu điều kiện không còn.
+If a sharing activity genuinely relies on consent, handle withdrawal within applicable scope and conditions. Do not use an account-wide `consent=false` flag to stop unrelated lawful-basis activities; neither allow **pipelines to keep sending for a withdrawn purpose** once conditions cease.
 
-### 22.4. Yêu cầu xóa đối với bản đã gửi
+### 22.4. Erasure Requests for Already-Sent Copies
 
-Một email “vui lòng xóa dữ liệu” không chứng minh bên nhận đã xử lý. Cần xác định **xóa dữ liệu nào, nguồn/bản sao nào, trường hợp giữ hợp lệ, kết quả xác minh và thời gian xử lý**.
+An email saying "please delete the data" does not prove the recipient acted. Track **which data, which sources/copies, valid retention holds, verified outcomes, and resolution times**.
 
-### 22.5. Chia sẻ một lần vẫn có “đời sau”
+### 22.5. One-Time Shares Still Have an "Afterlife"
 
-Một snapshot đã nhập vào HR có thể không thể thu hồi đơn giản bằng việc xóa file ở bên gửi. Quy trình phải xem **khả năng cập nhật/correct/delete trong các hệ thống downstream**; nếu có ngoại lệ, phải giải thích và ghi nhận đúng.
+A snapshot imported into HR cannot simply be retracted by deleting the sender's file. Workflows must address **update/correction/deletion capability in downstream systems**; where exceptions apply, document and explain them accurately.
 
-## 23. Data correction, versioning và dữ liệu suy luận
+## 23. Data Correction, Versioning, and Inferred Data
 
-### 23.1. Dữ liệu nguồn thay đổi sau khi giao
+### 23.1. Source Data Changes After Delivery
 
-Một kết quả học có thể bị sửa vì sai điểm. Nếu một bản giao tháng trước đã đến bên nhận, cần có cơ chế xác định **bên nhận nào đang giữ giá trị cũ**, và nghĩa vụ/phương án sửa đúng theo quan hệ.
+A grade may be corrected due to scoring errors. If last month's delivery reached recipients, identify **which recipients hold stale values**, and apply correction duties/methods per the relationship.
 
-### 23.2. Full snapshot vs delta corrections
+### 23.2. Full Snapshots vs. Delta Corrections
 
-- **Full snapshot:** có thể mang trạng thái cập nhật, nhưng nếu bên nhận không xóa các dòng không còn trong snapshot, bản cũ có thể tồn.
-- **Delta:** có thể gửi sự kiện sửa/xóa nhưng dễ mất event, sai thứ tự hoặc retry trùng.
-- **Reconciliation:** đối chiếu có kiểm soát giúp phát hiện lệch, nhưng không nên tạo full dump thừa chỉ để “đối soát”.
+- **Full snapshots:** carry updated states, yet if recipients fail to purge rows absent from the new snapshot, stale records persist.
+- **Deltas:** emit edit/delete events, yet risk dropped events, misordering, or duplicate retries.
+- **Reconciliation:** controlled comparison catches drift, yet avoid creating unnecessary full dumps just to "reconcile."
 
-### 23.3. Dữ liệu suy luận
+### 23.3. Inferred Data
 
-Bên nhận có thể tạo `engagement_score`, nhóm nguy cơ hoặc hồ sơ suy luận từ dữ liệu được chia sẻ. Cần xem liệu đó có **mục đích hoặc loại xử lý mới**, ai được quyền dùng, điều kiện pháp lý và các quyền/retention liên quan. Không coi dữ liệu suy luận “do bên nhận tự sinh” nên hoàn toàn ngoài phạm vi đánh giá.
+Recipients may generate `engagement_score`, risk cohorts, or inferred profiles from shared data. Check whether this creates a **new purpose or processing type**, who may use it, legal conditions, and related rights/retention. Never dismiss inferred data as outside review simply because "the recipient generated it."
 
-### 23.4. Không dùng sai lệch để mở rộng chia sẻ
+### 23.4. Do Not Use Discrepancies to Widen Sharing
 
-Nếu bên nhận báo thiếu trường, không tự thêm `assessment_answer`, `phone` hoặc `device_id` vào batch kế tiếp. Phải quay lại **nhu cầu, minimization, căn cứ, thỏa thuận và data contract**.
+If a recipient reports missing fields, do not casually add `assessment_answer`, `phone`, or `device_id` to the next batch. Revisit **necessity, minimization, basis, agreements, and data contracts**.
 
-## 24. Retention và chấm dứt chia sẻ
+## 24. Retention and Terminating Sharing
 
-### 24.1. Các vòng đời phải tách biệt
+### 24.1. Separate Lifecycles Must Be Tracked
 
-| Bản thể dữ liệu | Cần xác định điều gì? |
+| Data Artifact | What Must Be Defined? |
 | --- | --- |
-| Bản gốc ở bên gửi | Mục đích nào còn, thời hạn/tiêu chí và quyền liên quan. |
-| Bản tạm khi export | Nơi lưu, ai truy cập, thời hạn và cách xóa. |
-| Bản giao qua kênh | Link, object, message, queue và log chứa dữ liệu. |
-| Bản nhập ở bên nhận | Mục đích, quyền truy cập, lưu giữ, xóa và dùng tiếp. |
-| Bản trong backup | Chính sách lưu/khôi phục và hạn chế tái sử dụng. |
-| Dữ liệu dẫn xuất | Báo cáo, embedding, nhãn suy luận, bản xuất thứ cấp. |
-| Bằng chứng chia sẻ | Manifest, quyết định, log; mục đích và hạn riêng. |
+| Source records at sender | Which purposes remain, retention period/criteria, and rights. |
+| Temp export files | Storage location, accessors, duration, and deletion method. |
+| Channel-transit artifacts | Links, objects, messages, queues, and logs holding data. |
+| Ingested data at recipient | Purpose, access rights, retention, deletion, and reuse. |
+| Backup copies | Retention/restore rules and reuse restrictions. |
+| Derived data | Reports, embeddings, inferred labels, secondary exports. |
+| Sharing evidence | Manifests, decisions, logs; separate purpose and duration. |
 
-**Không dùng một giá trị TTL của file xuất để tuyên bố mọi hệ thống đã xóa dữ liệu.**
+**Never use an export file's TTL to claim all systems deleted the data.**
 
-### 24.2. Khi chương trình kết thúc
+### 24.2. When a Program Ends
 
-- Đánh dấu program bị đình chỉ/thu hồi hoặc kết thúc theo quyết định.
-- Dừng scheduler, webhook, token và đường API pull.
-- Hủy hoặc đánh giá các job đang chờ, retry và dead-letter.
-- Ngăn event replay gửi dữ liệu mới sau khi điều kiện hết.
-- Xử lý file tạm, bản sao và quyền truy cập.
-- Thực hiện điều kiện với bên nhận về xóa/trả/giữ hạn chế khi áp dụng.
-- Kiểm chứng các bước và ghi phần còn tồn có owner.
-- Bảo toàn bằng chứng tối thiểu cần thiết, không giữ nội dung gốc vô hạn.
+- Mark the program suspended/revoked or terminated per decision.
+- Stop schedulers, webhooks, tokens, and pull API paths.
+- Cancel or assess pending jobs, retries, and dead-letter queues.
+- Prevent event replays from sending new data after conditions expire.
+- Dispose of temp files, copies, and access permissions.
+- Enforce recipient deletion/return/restriction terms where applicable.
+- Verify steps and assign owners to any remaining artifacts.
+- Preserve minimal required evidence without keeping raw content indefinitely.
 
-### 24.3. Legal hold hoặc nghĩa vụ giữ riêng
+### 24.3. Legal Holds or Separate Retention Duties
 
-Một phần dữ liệu có thể phải giữ cho mục đích nhất định. Phải xác định **phạm vi, căn cứ, quyền truy cập, kỳ rà soát và điều kiện kết thúc**. Giữ cho chứng cứ **không tự cho phép tiếp tục gửi định kỳ hoặc dùng cho marketing/AI**.
+Portions of data may require retention for specific obligations. Define **scope, basis, access limits, review cycles, and end conditions**. Retaining data for legal evidence **never authorizes continuing recurring exports or using it for marketing/AI**.
 
-### 24.4. Không hứa “thu hồi tuyệt đối”
+### 24.4. Do Not Promise "Absolute Retraction"
 
-Dữ liệu đã được tải xuống hoặc xử lý bởi bên nhận có thể không thể bị xóa về mặt vật lý ngay tức khắc. Cần phân biệt **khả năng kỹ thuật, nghĩa vụ pháp lý và bằng chứng đã thực hiện**, tránh hứa chắc khi chưa thể kiểm chứng.
+Data downloaded or processed by a recipient may not vanish physically on command. Distinguish **technical capability, legal obligations, and execution evidence**, avoiding absolute promises prior to verification.
 
-## 25. Theo dõi trạng thái một chương trình chia sẻ
+## 25. Tracking the State of a Sharing Program
 
-### 25.1. State machine tham khảo
+### 25.1. Reference State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Draft
     Draft --> Review
-    Review --> Rejected: Khong du dieu kien
-    Review --> ApprovedInactive: Da duyet scope
+    Review --> Rejected: Conditions unmet
+    Review --> ApprovedInactive: Scope approved
     ApprovedInactive --> Active: Control verified
     Active --> Suspended: Scope drift / incident / legal review
-    Suspended --> Review: Danh gia lai
+    Suspended --> Review: Re-evaluate
     Active --> Terminating: Contract ends / purpose ends
-    Suspended --> Terminating: Thu hoi
+    Suspended --> Terminating: Revoke
     Terminating --> ClosureReview: Stop jobs and manage copies
     ClosureReview --> Closed: Verified
     Closed --> [*]
 ~~~
 
-Trạng thái của **chương trình** không đồng nhất với trạng thái của **từng đợt giao**. Một program `active` có thể có một delivery `failed`, `delivered`, `duplicate_detected` hoặc `quarantined` cần xử lý.
+A **program's** state differs from an **individual delivery's** state. An `active` program can have a `failed`, `delivered`, `duplicate_detected`, or `quarantined` delivery requiring action.
 
-### 25.2. Trạng thái của một delivery
+### 25.2. Delivery States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `planned` | Có lịch nhưng chưa đánh giá run gate. |
-| `validated` | Scope, dữ liệu, recipient và điều kiện đã được kiểm tra. |
-| `preparing` | Đang tạo payload trong phạm vi cho phép. |
-| `ready_for_delivery` | Artifact đã hoàn tất và chờ kiểm tra/giao. |
-| `sending` | Đang chuyển qua kênh được duyệt. |
-| `delivered_unconfirmed` | Kênh báo đã gửi nhưng chưa chắc bên nhận xử lý. |
-| `acknowledged` | Bên nhận xác nhận theo hợp đồng/giao thức. |
-| `failed` | Lỗi cần quyết định retry hoặc khắc phục. |
-| `quarantined` | Dữ liệu hoặc điều kiện có sai lệch, không được gửi. |
-| `closed` | Kết quả, bằng chứng và bản tạm đã được xử lý theo quy tắc. |
+| `planned` | Scheduled, run gate not yet evaluated. |
+| `validated` | Scope, data, recipient, and conditions verified. |
+| `preparing` | Generating payload within permitted scope. |
+| `ready_for_delivery` | Artifact finalized and awaiting dispatch check. |
+| `sending` | Transmitting via approved channel. |
+| `delivered_unconfirmed` | Channel reports sent; recipient processing unconfirmed. |
+| `acknowledged` | Recipient confirmed per contract/protocol. |
+| `failed` | Error requiring retry or remediation decision. |
+| `quarantined` | Data or condition discrepancy; held back from sending. |
+| `closed` | Outcomes, evidence, and temp artifacts handled per rules. |
 
-### 25.3. Không sửa lịch sử bằng cách ghi đè trạng thái cuối
+### 25.3. Never Rewrite History by Overwriting Final Status
 
-Cần giữ một **sự kiện kiểm toán tối thiểu** cho chuyển trạng thái, lý do, người thực hiện và phiên bản policy. Không sửa ngược “đã gửi nhầm” thành “chưa từng gửi” để báo cáo đẹp hơn.
+Keep a **minimal audit event** for state transitions, rationale, actors, and policy versions. Never retroactively overwrite "sent by mistake" to "never sent" to make reports look cleaner.
 
-## 26. Tình huống xuyên suốt: báo cáo đào tạo cho doanh nghiệp
+## 26. End-to-End Scenario: Enterprise Training Reports
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Một doanh nghiệp thuê nền tảng học tập cho chương trình đào tạo bảo mật. Nền tảng có dữ liệu tên, email, mã nhân viên, tiến độ, kết quả bài kiểm tra, log xem video và file bài tập.
+An enterprise engages a learning platform for security training. The platform holds names, emails, employee IDs, progress, quiz results, video watch logs, and assignment files.
 
-Các bên đề xuất:
+Stakeholders propose:
 
-- **Yêu cầu A:** một bản xác nhận đã hoàn thành khóa cho nhóm học viên được chỉ định.
-- **Yêu cầu B:** báo cáo hằng tháng về tỷ lệ hoàn thành chương trình.
-- **Yêu cầu C:** đồng bộ thời gian xem video và điểm bài tập theo giờ vào HR.
-- **Yêu cầu D:** nhà cung cấp AI bên ngoài nhận dữ liệu theo chu kỳ để dự đoán “nhân viên có nguy cơ yếu kém”.
+- **Request A:** a one-time completion confirmation for a designated learner group.
+- **Request B:** a monthly report on program completion rates.
+- **Request C:** hourly sync of video watch times and assignment scores to HR.
+- **Request D:** an external AI vendor receiving periodic data to predict "at-risk underperforming employees."
 
-Bốn yêu cầu cần được đánh giá **tách mục đích và tác động**, không gộp thành “chia sẻ dữ liệu đào tạo”.
+These four requests must be evaluated **separately by purpose and impact**, not lumped together as "sharing training data."
 
-### 26.2. Yêu cầu A — Một lần
+### 26.2. Request A — One-Time
 
-Bên nhận chỉ cần đối chiếu **ai đã hoàn thành đợt đào tạo cụ thể**. Nhóm sản phẩm cân nhắc chỉ xuất mã nhân viên/mã chương trình, trạng thái và ngày xác nhận, nếu những trường đó cần và có điều kiện phù hợp.
+The recipient only needs to reconcile **who completed a specific training cohort**. Product considers exporting only employee ID/program ID, status, and confirmation date, if those fields are necessary and conditions hold.
 
-Cần ghi recipient, scope, snapshot, người duyệt, kênh giao, số dòng, thời hạn và cơ chế xử lý dữ liệu lỗi. Không thêm file bài tập vì “biết đâu đối tác muốn kiểm tra”.
+Document recipient, scope, snapshot, approver, channel, row count, duration, and error-handling rules. Do not include assignment files "just in case the partner wants to check."
 
-### 26.3. Yêu cầu B — Định kỳ
+### 26.3. Request B — Recurring
 
-Doanh nghiệp muốn số liệu tổng hợp theo tháng để cải thiện kế hoạch đào tạo. Nhóm xem:
+The enterprise wants monthly aggregate statistics to improve training planning. The team checks:
 
-- Có thể chỉ gửi số lượng hoàn thành/tổng số người trong nhóm?
-- Nhóm nhỏ có dễ nhận diện lại cá nhân không?
-- Cần dữ liệu tháng hiện tại hay toàn lịch sử?
-- Lịch và dữ liệu có phù hợp hợp đồng/mục đích không?
-- Ai sẽ nhận, có thể chuyển tiếp cho HR hay quản lý trực tiếp không?
-- Chương trình ngừng khi nào? Quyền/lựa chọn nào liên quan?
-- Cần review lại khi thêm loại khóa học, tenant hoặc nguồn dữ liệu không?
+- Can only completed counts / total cohort size be sent?
+- Could small cohorts re-identify individuals?
+- Is current-month data sufficient or is full history needed?
+- Do schedule and data align with contracts/purposes?
+- Who receives it, and can it be forwarded to HR or direct managers?
+- When does the program stop? Which rights/choices apply?
+- Does adding course types, tenants, or data sources require re-review?
 
-Nếu được phê duyệt, scheduler chạy theo policy, có run gate mỗi kỳ và phát hiện schema drift.
+If approved, the scheduler runs under policy, with per-cycle run gates and schema-drift detection.
 
-### 26.4. Yêu cầu C — Đồng bộ theo giờ vào HR
+### 26.4. Request C — Hourly Sync to HR
 
-Đây có thể là cách dùng **chi tiết hơn và có tác động lớn hơn** so với báo cáo tổng hợp. Cần đánh giá mục đích, căn cứ, sự cần thiết, quyền, độ chính xác, nguy cơ giám sát lao động, khả năng dùng cho quyết định nhân sự và dữ liệu nguồn.
+This is **more granular and higher impact** than aggregate reporting. Assess purpose, lawful basis, necessity, rights, accuracy, employee surveillance risks, HR decision-making risks, and source data.
 
-Không suy rằng **được gửi báo cáo hoàn thành** đồng nghĩa **được đồng bộ từng hành vi xem video**. Có thể phải từ chối hoặc thay bằng một báo cáo ít chi tiết hơn.
+Do not infer that **permission to send completion reports** implies **permission to sync every video-watching behavior**. It may require rejection or replacement with a far less granular report.
 
-### 26.5. Yêu cầu D — Đưa dữ liệu sang AI
+### 26.5. Request D — Feeding Data to AI
 
-Cần xem dữ liệu đầu vào, nhà cung cấp/bên phụ, huấn luyện và dùng tiếp, nơi xử lý, dữ liệu suy luận, chất lượng dự đoán, hệ quả tới nhân viên, cơ chế giải thích/quyền và nhu cầu đánh giá tác động.
+Review input data, vendor/subprocessors, training and reuse terms, processing locations, inferred outputs, prediction quality, employee impact, explanation/rights mechanisms, and impact assessment needs.
 
-**Không bật chỉ vì dữ liệu đã có ở nền tảng.** Cân nhắc dùng dữ liệu tổng hợp hoặc không triển khai nếu mục tiêu không đủ cơ sở/không thể kiểm soát tác động.
+**Never turn it on simply because the platform already holds the data.** Consider aggregate metrics or reject deployment if goals lack basis or impact cannot be controlled.
 
-### 26.6. Bảng quyết định minh họa
+### 26.6. Illustrative Decision Table
 
-| Yêu cầu | Phạm vi đánh giá | Quyết định học tập minh họa |
+| Request | Assessment Scope | Illustrative Learning Decision |
 | --- | --- | --- |
-| A — Một lần xác nhận hoàn thành | Mục đích, trường tối thiểu, bên nhận và một snapshot. | Chỉ xem xét giao khi đủ điều kiện, phê duyệt đúng tập người học. |
-| B — Báo cáo nhóm hằng tháng | Một chương trình định kỳ; kiểm tra nhóm nhỏ, scope và từng kỳ. | Ưu tiên số liệu tổng hợp với run gate, lịch review, hạn kết thúc. |
-| C — Hành vi chi tiết theo giờ cho HR | Mục đích khác, dữ liệu chi tiết, nguy cơ giám sát/đánh giá. | Chưa mở sync; đánh giá chuyên sâu và phương án giảm dữ liệu. |
-| D — AI dự đoán nhân viên | Bên nhận mới, dữ liệu dẫn xuất, tác động và quyền. | Chưa gửi dữ liệu thật cho đến khi đủ cơ sở, điều kiện, kiểm soát. |
+| A — One-time completion confirmation | Purpose, minimal fields, recipient, single snapshot. | Consider delivery only when conditions met; approve exact cohort. |
+| B — Monthly group report | Recurring program; check small groups, scope, and each run. | Prefer aggregates with run gate, review schedule, end date. |
+| C — Hourly granular behavior to HR | Different purpose, detailed data, surveillance/evaluation risk. | Do not open sync; deep assessment and data-reduction options. |
+| D — AI employee prediction | New recipient, derived data, impact, and rights. | Do not send live data until basis, conditions, and controls hold. |
 
-Đây chỉ là **quyết định giả định để học**, không phải ý kiến pháp lý về chương trình thực tế.
+These are **hypothetical decisions for learning**, not legal advice on live programs.
 
-### 26.7. Ba tháng sau: người học rời doanh nghiệp
+### 26.7. Three Months Later: A Learner Leaves the Enterprise
 
-Lịch B vẫn chạy. Nếu job lọc từ danh sách đã duyệt từ ba tháng trước, người đã rời chương trình vẫn có thể được đưa vào batch mới.
+Schedule B keeps running. If the job queries a roster approved three months prior, departed employees could still enter new batches.
 
-**Điểm kiểm soát:** kiểm tra tư cách người học/tenant, điều kiện và retention hiện hành cho từng kỳ; không coi membership cũ là quyền vĩnh viễn.
+**Control point:** verify current learner/tenant eligibility, conditions, and retention for each run; never treat historical membership as permanent authorization.
 
-### 26.8. Vendor thay endpoint và mục đích
+### 26.8. Vendor Changes Endpoint and Purpose
 
-Nhà cung cấp chuyển dữ liệu từ endpoint doanh nghiệp tới một dịch vụ cloud mới và muốn dùng bản sao để xây sản phẩm riêng. Đây là **thay đổi cần đánh giá lại**, không được chỉ đổi URL cấu hình.
+The vendor moves data from the enterprise endpoint to a new cloud service and wants to use copies to build its own product. This is a **change requiring re-assessment**, not merely updating a config URL.
 
-### 26.9. Kỳ xuất bị lỗi và gửi lặp
+### 26.9. Failed Export Cycle and Duplicate Sending
 
-Kênh báo timeout, nhưng bên nhận đã nhận file. Worker retry và gửi hai lần. Cần idempotency/delivery ID, nhận diện bản giao, cơ chế bên nhận xác nhận và tránh tạo thêm bản sao hoặc ghi đè sai dữ liệu.
+The channel times out, yet the recipient received the file. The worker retries and sends twice. Require idempotency/delivery IDs, batch identification, recipient confirmation mechanisms, and protections against duplicate copies or corrupt overwrites.
 
-### 26.10. Chương trình kết thúc
+### 26.10. Program Ends
 
-Khi chương trình đào tạo không còn hoạt động, tổ chức phải **dừng job, khóa pull API, thu hồi credential, xem quyền và chính sách xử lý bản sao ở hai bên**. Lời xác nhận “đã tắt scheduler” không đủ nếu token còn dùng được hoặc queue vẫn còn tác vụ chờ.
+When the training program becomes inactive, the organization must **stop jobs, lock pull APIs, revoke credentials, and address rights and copy-disposal policies at both parties**. Claiming "scheduler disabled" is insufficient if tokens remain valid or queues still hold pending tasks.
 
-## 27. Phân chia trách nhiệm và RACI
+## 27. Accountability Split and RACI
 
-RACI mô tả ai làm, ai chịu trách nhiệm đầu ra theo phân cấp, ai cần tham vấn và ai được thông tin. Đây là **mô hình nội bộ minh họa**, không tự định nghĩa trách nhiệm pháp lý của các pháp nhân.
+RACI clarifies who executes, who is accountable per hierarchy, who is consulted, and who is informed. This is an **illustrative internal model**; it does not define legal liability across legal entities.
 
-| Hoạt động | Product/Business | Data/Engineering | Privacy/Legal | Security/Vendor mgmt | Compliance/QA |
+| Activity | Product/Business | Data/Engineering | Privacy/Legal | Security/Vendor mgmt | Compliance/QA |
 | --- | --- | --- | --- | --- | --- |
-| Xác định mục đích và đầu ra cần thiết | **A/R** | C | C | I | I |
-| Lập data map và lọc trường | C | **A/R** | C | C | C |
-| Đánh giá căn cứ, vai trò, nghĩa vụ | C | C | **A/R** chuyên môn | C | I |
-| Đánh giá và quản lý bên nhận | A về nhu cầu | C | C | **R** trong phạm vi | C |
-| Xây data contract/export/API | C | **A/R** | C | C | C |
-| Quyết định phê duyệt scope | **A** theo phân cấp | C | C | C | R ghi hồ sơ |
-| Bật scheduler sau đủ điều kiện | C | **A/R** | I | C | C |
-| Run gate từng kỳ, kiểm tra payload | I | **R** | C khi có thay đổi | C | **A** điều phối kiểm chứng theo mô hình |
-| Nhận diện quyền/sửa/xóa liên quan | C | R kỹ thuật | **R** xác định điều kiện | C phối hợp bên nhận | **A** theo dõi quy trình |
-| Sự cố giao nhầm/ngoài phạm vi | **A** điều phối hoặc incident owner | R khắc phục | C nghĩa vụ | R containment | R bằng chứng/CAPA |
-| Chấm dứt chia sẻ và xử lý bản sao | **A** với chương trình | R hệ thống | C | R phối hợp bên nhận | R xác minh |
+| Define purpose and required output | **A/R** | C | C | I | I |
+| Build data map and filter fields | C | **A/R** | C | C | C |
+| Assess basis, roles, obligations | C | C | **A/R** specialist | C | I |
+| Assess and manage recipients | A on need | C | C | **R** within scope | C |
+| Build data contract/export/API | C | **A/R** | C | C | C |
+| Approve scope decision | **A** per hierarchy | C | C | C | R record file |
+| Enable scheduler after conditions met | C | **A/R** | I | C | C |
+| Per-cycle run gate, inspect payloads | I | **R** | C upon changes | C | **A** coordinate checks per model |
+| Identify related rights/rectify/erase | C | R technical | **R** determine conditions | C coordinate recipient | **A** track workflow |
+| Misdelivery/out-of-scope incident | **A** coordinate or incident owner | R fix | C obligations | R containment | R evidence/CAPA |
+| Terminate sharing and handle copies | **A** on program | R systems | C | R coordinate recipient | R verify |
 
-Tổ chức phải chỉ rõ **người có thẩm quyền quyết định**, đặc biệt khi có DPO với nhiệm vụ/độc lập theo luật áp dụng. Người quản lý vendor hoặc người viết API không tự quyết rằng mọi điều kiện pháp lý đã hoàn tất.
+Organizations must designate **authorized decision-makers**, especially where a DPO holds statutory duties/independence. Vendor managers or API developers cannot unilaterally declare all legal conditions satisfied.
 
-## 28. Chỉ số quản trị và cảnh báo
+## 28. Governance Metrics and Alerts
 
-| Chỉ số | Phát hiện điều gì? | Giới hạn khi diễn giải |
+| Metric | What It Detects? | Interpretation Limits |
 | --- | --- | --- |
-| Số chương trình chia sẻ chưa có owner/purpose. | Luồng dữ liệu chưa được quản trị. | Có hồ sơ chưa chứng minh luồng thực tế đúng. |
-| Số recipient active ngoài hợp đồng/thời hạn. | Quyền tiếp tục sau khi điều kiện kết thúc. | Cần kiểm tra token và request thật. |
-| Số batch có schema drift. | Thêm trường hoặc thay nghĩa dữ liệu. | Drift có thể lành tính nhưng vẫn cần review. |
-| Tỷ lệ lần giao qua run gate được kiểm chứng. | Điểm chặn còn thiếu. | Run gate phải dùng nguồn đúng/đủ mới. |
-| Số record hoặc field ngoài allowlist trong test. | Nguy cơ tiết lộ thừa dữ liệu. | Test cần sát nhiều đường xuất thực tế. |
-| Số export một lần lặp lại theo cùng mục đích. | Chia sẻ thực tế trở thành định kỳ. | Một số lần sửa lỗi hợp lệ, cần xem bối cảnh. |
-| Số chương trình quá hạn review. | Điều kiện đã cũ. | Không tự suy tất cả đã vi phạm luật. |
-| Số sự cố gửi nhầm bên nhận/tenant. | Lỗi kiểm tra đích và phạm vi. | Ngay một sự cố có thể nghiêm trọng. |
-| Số bản giao trùng/lỗi retry. | Idempotency và vận hành chưa hiệu quả. | Không phải mọi trùng lặp gây cùng tác động. |
-| Số yêu cầu quyền chưa phối hợp được bên nhận. | Khoảng trống downstream. | Cần xác định nghĩa vụ thực tế từng bên. |
-| Số job chạy sau khi chương trình bị thu hồi. | Revocation không có hiệu lực thực tế. | Phải xem queue, token, worker và lịch. |
-| Số bản sao không có hạn xử lý/owner. | Nguy cơ lưu giữ vô hạn. | Cần phân biệt chứng cứ giữ hợp lệ. |
-| Số sự kiện thay vendor/AI chưa review. | Luồng mới ngoài scope đã duyệt. | Nên đối chiếu config/network thực tế. |
+| Count of sharing programs lacking owner/purpose. | Ungoverned data flows. | Having records does not prove live flows match. |
+| Count of active recipients past contract/term. | Access continuing after conditions expire. | Must check live tokens and actual requests. |
+| Count of batches with schema drift. | Added fields or semantic shifts. | Benign drift still warrants review. |
+| % of deliveries passing verified run gates. | Missing blocking points. | Run gates must read accurate/fresh sources. |
+| Count of records/fields outside allowlist in tests. | Excess disclosure risk. | Tests must cover real export paths. |
+| Count of one-off exports repeated for same purpose. | De facto recurring sharing. | Some error fixes are valid; inspect context. |
+| Count of programs overdue for review. | Stale conditions. | Do not assume all are legal violations. |
+| Count of misdirected recipient/tenant incidents. | Destination and scope check failures. | Even a single incident can be severe. |
+| Count of duplicate deliveries/retry errors. | Weak idempotency and operations. | Not all duplicates carry identical impact. |
+| Count of rights requests uncoordinated with recipients. | Downstream gaps. | Clarify each party's actual obligations. |
+| Count of jobs running after program revocation. | Ineffective revocation. | Check queues, tokens, workers, and schedules. |
+| Count of copies lacking disposal limits/owners. | Indefinite retention risk. | Distinguish valid evidentiary holds. |
+| Count of unreviewed vendor/AI changes. | New flows outside approved scope. | Reconcile against live config/network. |
 
-**Không tối ưu theo số lượng batch thành công** để bỏ qua kiểm tra quyền. Một pipeline chậm hoặc dừng đúng lúc khi điều kiện chưa rõ có thể tốt hơn việc gửi nhanh dữ liệu sai phạm vi.
+**Do not optimize for batch success rate** at the expense of skipping permission checks. A pipeline slowed or halted properly when conditions are unclear beats rapidly sending out-of-scope data.
 
-## 29. Bộ kiểm thử cho chia sẻ một lần và định kỳ
+## 29. Test Suite for One-Time and Recurring Sharing
 
-### 29.1. Trước khi giao một lần
+### 29.1. Before One-Time Delivery
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Outcome |
 | --- | --- |
-| Request thiếu mục đích/bên nhận. | Không giao; yêu cầu bổ sung. |
-| Người đề nghị không có quyền xuất. | Từ chối đúng phạm vi. |
-| Recipient ID sai hoặc chưa duyệt. | Không gửi sang bên nhận khác. |
-| File có trường ngoài allowlist. | Chặn/quarantine, không giao. |
-| Snapshot chứa người tenant khác. | Chặn, phát hiện lỗi lọc dòng. |
-| Có file bài tập nhạy cảm ngoài mục đích. | Không đưa vào payload. |
-| Link tải công khai hoặc quá lâu. | Không phát hành theo cấu hình không đáp ứng kiểm soát. |
-| Manifest và payload không khớp. | Chặn giao và mở kiểm tra. |
-| Tệp được gửi nhầm địa chỉ. | Kích hoạt quy trình ngăn lan truyền/sự cố phù hợp. |
-| Người dùng đã có quyết định hạn chế xử lý có liên quan. | Đánh giá và áp dụng đúng điều kiện trước giao. |
+| Request missing purpose/recipient. | Do not deliver; require completion. |
+| Requester lacks export permission. | Deny within exact scope. |
+| Wrong or unapproved recipient ID. | Do not send to another recipient. |
+| File contains out-of-allowlist fields. | Block/quarantine; do not deliver. |
+| Snapshot contains other-tenant users. | Block; surface row-filter bug. |
+| Contains sensitive assignment files beyond purpose. | Exclude from payload. |
+| Public or overly long-lived download link. | Block release under non-compliant config. |
+| Manifest and payload mismatch. | Block delivery and open investigation. |
+| File emailed to wrong address. | Trigger containment/incident workflow. |
+| User holds active processing restriction. | Assess and enforce conditions pre-delivery. |
 
-### 29.2. Mỗi kỳ chia sẻ định kỳ
+### 29.2. Every Recurring Sharing Cycle
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Outcome |
 | --- | --- |
-| Program đã hết hạn. | Không tạo/gửi bản xuất mới. |
-| Contract hoặc quyền recipient chấm dứt. | API/scheduler từ chối. |
-| Thêm cột `health_note` vào schema nguồn. | Field không tự xuất, kích hoạt review. |
-| Người học chuyển tenant. | Batch chỉ chứa đúng scope hiện hành. |
-| Bên nhận đổi endpoint. | Không tự gửi đến đích chưa được đánh giá. |
-| Trạng thái quyền/lựa chọn cho mục đích thay đổi. | Reconcile và chỉ xử lý trong điều kiện còn hiệu lực. |
-| Có event cập nhật điểm sau kỳ trước. | Correction được xử lý đúng trong phạm vi. |
-| Job chạy trễ qua mốc hết quyền. | Run gate kiểm tra trạng thái hiện tại. |
-| Retry sau khi bên nhận đã xử lý. | Idempotency tránh xử lý/gửi trùng không cần. |
-| Replay event cũ sau khi dừng chương trình. | Không tái khởi động chia sẻ trái trạng thái. |
-| Tập dữ liệu nhóm quá nhỏ. | Kiểm tra nguy cơ tái nhận diện theo policy. |
-| Data export bị tạo nhưng chưa gửi. | Artifact tạm có quyền/hạn và cơ chế cleanup. |
-| Job bị lỗi giữa đường. | Ghi trạng thái một phần, đối soát trước retry. |
-| Vendor dùng dữ liệu cho mục đích mới. | Dừng/chuyển đánh giá theo nghĩa vụ và scope. |
-| Restore hệ thống từ backup cũ. | Trạng thái chương trình đã thu hồi vẫn được áp dụng. |
-| Data flow thêm công cụ AI. | Review trước gửi dữ liệu thật. |
+| Program expired. | Do not generate/send new exports. |
+| Contract or recipient permission terminated. | API/scheduler denies. |
+| `health_note` column added to source schema. | Field does not auto-export; triggers review. |
+| Learner switches tenant. | Batch contains only current valid scope. |
+| Recipient changes endpoint. | Do not auto-send to unassessed destination. |
+| Purpose rights/choice status changes. | Reconcile and process only under valid conditions. |
+| Score correction event after prior cycle. | Correction handled cleanly within scope. |
+| Job runs late past permission expiry. | Run gate checks current live state. |
+| Retry after recipient already processed. | Idempotency avoids redundant processing/sends. |
+| Replay old event after stopping program. | Never restart sharing against state. |
+| Dataset cohort too small. | Check re-identification risk per policy. |
+| Export created yet unsent. | Temp artifact has permissions/TTL and cleanup. |
+| Job fails mid-run. | Record partial state; reconcile before retry. |
+| Vendor uses data for new purpose. | Halt/escalate per obligations and scope. |
+| Restore system from old backup. | Revoked program state stays enforced. |
+| Data flow adds AI tool. | Review before sending real data. |
 
-### 29.3. Kiểm thử đường dữ liệu thực, không chỉ trạng thái ticket
+### 29.3. Test Real Data Paths, Not Just Ticket States
 
-Một scheduler có trạng thái `disabled` nhưng API pull vẫn còn mở; một job có kết quả `failed` nhưng file đã tới bên nhận; một batch được gắn `deidentified` nhưng còn mã nối dễ nhận diện. Cần kiểm thử **kênh thực tế, payload, bản sao, quyền và quy trình downstream**.
+A scheduler marked `disabled` while pull APIs remain open; a job marked `failed` after the file reached the recipient; a batch labeled `deidentified` yet carrying linkable IDs. Test **actual channels, payloads, copies, permissions, and downstream workflows**.
 
-## 30. Lỗi thường gặp và cách khắc phục
+## 30. Common Mistakes and Fixes
 
-| Ngộ nhận | Vấn đề | Cách tiếp cận phù hợp |
+| Misconception | Problem | Appropriate Approach |
 | --- | --- | --- |
-| “Đã chia sẻ một lần thì bên nhận có quyền dùng mãi.” | Bỏ qua mục đích, retention và quyền. | Ghi điều kiện dùng tiếp và vòng đời. |
-| “Phê duyệt một kỳ đủ cho mọi kỳ về sau.” | Dữ liệu, quyền và bên nhận có thể đổi. | Program approval + runtime gate và review. |
-| “Chạy thủ công mỗi tháng là one-off.” | Che thực tế xử lý lặp lại. | Đánh giá theo bản chất/tần suất chương trình. |
-| “Cùng trường dữ liệu nên cùng mục đích.” | Mục đích HR, marketing, học tập khác nhau. | Purpose-specific analysis. |
-| “Có DPA nghĩa là payload nào cũng được.” | Hợp đồng không thay minimization/kiểm thử. | Ràng data contract và kiểm tra thực tế. |
-| “Mã hóa TLS là đủ.” | Không giải quyết căn cứ, quyền, bên nhận. | Kết hợp legal/privacy/technical controls. |
-| “Không có tên thì không phải dữ liệu cá nhân.” | Có thể liên kết từ mã và dữ liệu nhóm nhỏ. | Đánh giá tái nhận diện theo ngữ cảnh. |
-| “Full snapshot an toàn hơn delta.” | Tăng bản sao, quá nhiều dữ liệu. | Chọn hình thức theo nhu cầu và kiểm soát. |
-| “Delta tự xử lý xóa và sửa.” | Có thể thiếu event, sai thứ tự. | Tombstone/correction/reconciliation. |
-| “Recipient ACK là đã xóa file tạm.” | Xác nhận nhận khác xử lý bản sao. | Disposal và evidence riêng. |
-| “Tắt scheduler là dừng chia sẻ.” | Token/API pull/queue có thể còn. | Kill switch toàn kênh và kiểm chứng. |
-| “Link hết hạn là file đã được thu hồi.” | Bên nhận có thể đã tải về. | Quản trị bản sao sau giao. |
-| “Marketing là mục đích phụ không cần review.” | Không tự có căn cứ và quyền. | Đánh giá riêng theo hoạt động. |
-| “Đã nhận dữ liệu thì AI muốn làm gì cũng được.” | Dùng tiếp/model training có thể là mục đích khác. | Rà vendor, mục đích, hợp đồng và rủi ro. |
-| “Rút consent thì xóa mọi tài khoản.” | Gộp các mục đích và căn cứ khác nhau. | Xử lý theo phạm vi quyết định cụ thể. |
-| “Một event đã gửi lúc hợp lệ thì retry mãi được.” | Điều kiện có thể hết và bản sao tăng. | Retry giới hạn và recheck khi cần. |
-| “Không cần sửa dữ liệu cũ đã giao.” | Bên nhận có thể giữ dữ liệu sai. | Xem correction/DSAR/contract và thực thi phù hợp. |
-| “Dữ liệu nội bộ tập đoàn không cần quản trị.” | Pháp nhân/mục đích/bên nhận có thể khác. | Xác định vai trò và nghĩa vụ thực tế. |
+| "Shared once, so recipient can use forever." | Ignores purpose, retention, and rights. | Document reuse limits and lifecycle. |
+| "Approving one cycle covers all future cycles." | Data, rights, and recipients can shift. | Program approval + runtime gates and reviews. |
+| "Running manually monthly is one-off." | Masks recurring processing reality. | Govern by nature and frequency of program. |
+| "Same data fields mean same purpose." | HR, marketing, and learning purposes differ. | Purpose-specific analysis. |
+| "Having a DPA means any payload is fine." | Contracts do not replace minimization/testing. | Bind data contracts and inspect live behavior. |
+| "TLS encryption is enough." | Does not solve basis, rights, or recipients. | Combine legal/privacy/technical controls. |
+| "No names means not personal data." | Linkable via codes and small cohorts. | Assess contextual re-identification. |
+| "Full snapshots are safer than deltas." | Increases copies and excess data. | Pick mechanism by need and controls. |
+| "Deltas handle deletes and edits automatically." | Can miss events or misorder. | Tombstones/corrections/reconciliation. |
+| "Recipient ACK means temp files deleted." | Receipt confirmation differs from copy disposal. | Separate disposal and evidence. |
+| "Stopping scheduler stops sharing." | Tokens/pull APIs/queues may persist. | Channel-wide kill switch and verification. |
+| "Link expired means file retracted." | Recipient may already have downloaded it. | Govern copies post-delivery. |
+| "Marketing is secondary, needs no review." | Lacks automatic basis and permissions. | Assess separately per activity. |
+| "Once received, AI can do anything with it." | Reuse/model training can be a separate purpose. | Vet vendor, purpose, contracts, and risks. |
+| "Withdrawing consent deletes all accounts." | Merges distinct purposes and bases. | Act within scope of the specific decision. |
+| "Event valid at creation can retry forever." | Conditions expire and copies multiply. | Bounded retries and re-checks where needed. |
+| "No need to fix previously delivered data." | Recipients may retain inaccurate data. | Evaluate correction/DSAR/contracts and act. |
+| "Intra-group data needs no governance." | Legal entities/purposes/recipients can differ. | Determine actual roles and obligations. |
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**Câu 1.** Vì sao chia sẻ một lần và định kỳ cần cách quản trị khác nhau?
+**Q1.** Why do one-time sharing and recurring sharing require different governance?
 
-**Gợi ý:** Chia sẻ định kỳ lặp lại khi dữ liệu, quyền, bên nhận và điều kiện có thể thay đổi; cần kiểm tra mỗi kỳ và quản trị vòng đời.
+**Hint:** Recurring sharing repeats while data, rights, recipients, and conditions evolve; requires per-cycle checks and lifecycle governance.
 
-**Câu 2.** Một lần xuất CSV đã được duyệt có tự cho phép đồng bộ API liên tục cùng trường dữ liệu không?
+**Q2.** Does an approved one-time CSV export automatically permit continuous API sync of the same fields?
 
-**Gợi ý:** Không. Tần suất, bên nhận, hậu quả tích lũy và scope có thể khác; cần đánh giá chương trình mới.
+**Hint:** No. Frequency, recipients, cumulative consequences, and scope may differ; evaluate as a new program.
 
-**Câu 3.** Nhà cung cấp có hợp đồng rồi, có thể thêm mọi trường vào payload không?
+**Q3.** A vendor has a signed contract; can any fields be added to the payload?
 
-**Gợi ý:** Không. Phải gắn mục đích, dữ liệu cần thiết, data contract và điều kiện pháp lý/hợp đồng.
+**Hint:** No. Must bind to purpose, necessary data, data contract, and legal/contractual conditions.
 
-**Câu 4.** Vì sao kết quả tổng hợp nhóm hai người vẫn có thể là dữ liệu cá nhân?
+**Q4.** Why can an aggregate result for a two-person cohort still be personal data?
 
-**Gợi ý:** Bên nhận có thể suy ra người cụ thể từ nguồn thông tin khác; cần đánh giá nguy cơ liên kết lại.
+**Hint:** Recipients can deduce specific individuals from auxiliary information; assess re-linkage risk.
 
-**Câu 5.** Trong một job định kỳ, kiểm tra quyền lúc bật scheduler có đủ không?
+**Q5.** In a recurring job, is checking permissions when enabling the scheduler enough?
 
-**Gợi ý:** Không. Quyền và mục đích có thể đổi giữa các kỳ, cần runtime gate và giám sát.
+**Hint:** No. Permissions and purposes can change between cycles; runtime gates and monitoring are required.
 
-**Câu 6.** Một người học rời doanh nghiệp nhưng vẫn trong danh sách xuất cũ. Có thể tiếp tục gửi dữ liệu không?
+**Q6.** A learner left the enterprise yet remains on an old export list. Can data keep being sent?
 
-**Gợi ý:** Phải kiểm tra tư cách/chương trình, mục đích, quyền và retention hiện tại; không dùng membership cũ như quyền vĩnh viễn.
+**Hint:** Verify current eligibility/program, purpose, rights, and retention; never treat legacy membership as permanent authority.
 
-**Câu 7.** Một sự kiện bị retry sau khi mục đích chia sẻ đã bị chấm dứt. Cần kiểm tra gì?
+**Q7.** An event is retried after the sharing purpose was terminated. What must be verified?
 
-**Gợi ý:** Hiệu lực program, điều kiện hiện hành, idempotency và điều kiện xử lý của thao tác retry.
+**Hint:** Program validity, active conditions, idempotency, and processing conditions of the retry.
 
-**Câu 8.** Vì sao checksum trong manifest không chứng minh hoạt động phù hợp privacy?
+**Q8.** Why does a checksum in a manifest not prove privacy compliance?
 
-**Gợi ý:** Checksum không xác định mục đích hợp lệ, bên nhận đúng hoặc trường dữ liệu tối thiểu.
+**Hint:** Checksums do not verify valid purpose, proper recipient, or minimal fields.
 
-**Câu 9.** Tắt scheduler có đồng nghĩa bản sao bên nhận đã bị xóa không?
+**Q9.** Does disabling a scheduler mean recipient copies are deleted?
 
-**Gợi ý:** Không. Phải xem API pull, queue, tệp, bản nhập và nghĩa vụ/phương án xử lý bản sao.
+**Hint:** No. Check pull APIs, queues, files, ingested records, and copy-disposal duties/plans.
 
-**Câu 10.** Một bên nhận muốn dùng dữ liệu học tập để xếp hạng nhân viên. Cần xem lại những gì?
+**Q10.** A recipient wants to use learning data to rank employees. What must be reviewed?
 
-**Gợi ý:** Mục đích mới, căn cứ, cần thiết, thông báo, quyền, độ chính xác, tác động tới người lao động và bên nhận.
+**Hint:** New purpose, basis, necessity, notices, rights, accuracy, impact on workers, and recipient.
 
-**Câu 11.** Chia sẻ dữ liệu sang một công ty con có tự miễn mọi kiểm tra không?
+**Q11.** Does sharing data with a subsidiary automatically waive all checks?
 
-**Gợi ý:** Không. Phải xác định vai trò pháp nhân, mục đích, luật/hợp đồng và điều kiện thực tế.
+**Hint:** No. Identify legal entity roles, purposes, laws/contracts, and actual conditions.
 
-**Câu 12.** Tại sao một webhook hoàn thành khóa cần dữ liệu ít hơn toàn bộ hồ sơ người học?
+**Q12.** Why does a course-completion webhook need less data than a full learner profile?
 
-**Gợi ý:** Consumer thường chỉ cần định danh theo phạm vi và trạng thái sự kiện; gửi thừa tăng bản sao và mục đích không cần.
+**Hint:** Consumers usually only need scoped identifiers and event status; excess data increases copies and unwanted purposes.
 
-**Câu 13.** Dữ liệu đã được sửa trong nguồn nhưng bên nhận còn bản cũ. Đâu là trách nhiệm cần xem?
+**Q13.** Data was corrected at source while the recipient holds a stale copy. What duties apply?
 
-**Gợi ý:** Cơ chế correction/reconciliation và nghĩa vụ phối hợp theo vai trò, hợp đồng, quyền của chủ thể.
+**Hint:** Correction/reconciliation mechanisms and coordination obligations per roles, contracts, and subject rights.
 
-**Câu 14.** Nếu muốn đo hiệu quả đào tạo, vì sao có thể nên gửi báo cáo tổng hợp thay vì từng lần xem video?
+**Q14.** To measure training effectiveness, why send aggregate reports instead of every video view?
 
-**Gợi ý:** Có thể đạt mục tiêu với ít thông tin hơn, giảm nguy cơ giám sát cá nhân và dùng sai mục đích.
+**Hint:** Achieves the goal with less data, lowering individual surveillance and misuse risks.
 
-**Câu 15.** Một delivery `acknowledged` có chứng minh dữ liệu đã được xóa khi hết hạn không?
+**Q15.** Does an `acknowledged` delivery prove data was deleted at expiration?
 
-**Gợi ý:** Không. ACK là nhận/giao, khác kết thúc vòng đời và bằng chứng disposal.
+**Hint:** No. ACK confirms receipt/delivery, distinct from lifecycle end and disposal evidence.
 
-**Câu 16.** Khi nào cần dừng chương trình chia sẻ trước ngày hết hạn dự kiến?
+**Q16.** When must a sharing program stop before its planned end date?
 
-**Gợi ý:** Khi mục đích/hợp đồng/điều kiện không còn, schema hoặc bên nhận thay ngoài scope, có sự cố/kiểm soát lỗi hoặc rủi ro chưa giải quyết.
+**Hint:** When purpose/contract/conditions end, schemas or recipients drift out of scope, incidents/control failures occur, or unresolved risks remain.
 
-**Câu 17.** Vì sao không nên ghi nguyên payload cá nhân vào log lỗi giao file?
+**Q17.** Why avoid logging full personal payloads in file-delivery error logs?
 
-**Gợi ý:** Tạo thêm kho dữ liệu nhạy cảm với người truy cập, mục đích và thời hạn mới; nên dùng metadata tham chiếu.
+**Hint:** Creates another sensitive data store with new accessors, purposes, and retention; use reference metadata.
 
-**Câu 18.** Đợt giao hằng tháng đã có approval nhưng vendor thay vùng xử lý. Có cần đánh giá lại không?
+**Q18.** A monthly delivery has approval, yet the vendor changed processing regions. Is re-assessment needed?
 
-**Gợi ý:** Cần xem thay đổi điều kiện pháp lý/hợp đồng, vai trò, khu vực và rủi ro trước kỳ tiếp theo trong phạm vi áp dụng.
+**Hint:** Review legal/contractual condition changes, roles, jurisdictions, and risks before the next cycle within applicable scope.
 
-## 32. Checklist chia sẻ một lần và chia sẻ định kỳ
+## 32. One-Time and Recurring Sharing Checklist
 
-### A. Xác định hoạt động
+### A. Identifying the Activity
 
-- [ ] Đã phân loại one-off, scheduled batch, event-driven, streaming hoặc quyền API tiếp diễn theo **bản chất thật**.
-- [ ] Mục đích cụ thể và giá trị nghiệp vụ đã được xác định, không chỉ là “tiện tích hợp”.
-- [ ] Đã xác định bên gửi, bên nhận, vai trò pháp lý, hệ thống và owner.
-- [ ] Có phân tích căn cứ/điều kiện, thông báo, lựa chọn/quyền theo luật áp dụng.
-- [ ] Đã xem dữ liệu trẻ em, nhân viên, dữ liệu nhạy cảm và dữ liệu người thứ ba khi liên quan.
-- [ ] Đã kiểm tra khả năng dùng báo cáo tổng hợp, ít trường, ít bản ghi hoặc dữ liệu giảm nhận diện phù hợp.
-- [ ] Không coi dữ liệu đã thu hợp lệ là tự được phép chia sẻ cho mọi mục đích.
+- [ ] Classified as one-off, scheduled batch, event-driven, streaming, or ongoing API access by **actual nature**.
+- [ ] Specific purpose and business value defined, not merely "convenient integration."
+- [ ] Disclosing party, recipient, legal roles, systems, and owners identified.
+- [ ] Basis/conditions, notices, and choices/rights analyzed under applicable law.
+- [ ] Checked children's, employee, sensitive, and third-party data where relevant.
+- [ ] Checked feasibility of aggregate reports, fewer fields, fewer records, or reduced-identifiability data.
+- [ ] Never assumed lawfully collected data is automatically sharable for any purpose.
 
-### B. Bên nhận và hợp đồng
+### B. Recipients and Contracts
 
-- [ ] Recipient và các bên phụ được xác định theo thực tế, không ghi “đối tác” chung chung.
-- [ ] Vai trò controller/processor hoặc tương đương được phân tích theo luật áp dụng.
-- [ ] Đã xem hợp đồng/thỏa thuận/chỉ dẫn, giới hạn dùng tiếp, quyền, bảo mật và retention.
-- [ ] Điều kiện chuyển dữ liệu giữa khu vực pháp lý được đánh giá khi liên quan.
-- [ ] Có trigger review khi vendor đổi mục đích, nơi xử lý, bên nhận hoặc điều khoản.
-- [ ] Có đầu mối sự cố, yêu cầu quyền và chấm dứt dịch vụ ở hai bên.
+- [ ] Recipients and sub-parties identified accurately, not labeled vaguely as "partners."
+- [ ] Controller/processor or equivalent roles analyzed under applicable law.
+- [ ] Contracts/agreements/instructions, reuse limits, rights, security, and retention reviewed.
+- [ ] Cross-jurisdiction transfer conditions assessed where relevant.
+- [ ] Review triggers set when vendor changes purpose, processing location, recipient, or terms.
+- [ ] Incident, rights-request, and offboarding contacts established at both parties.
 
-### C. Payload và phê duyệt
+### C. Payloads and Approvals
 
-- [ ] Có data contract và fields allowlist được kiểm chứng.
-- [ ] Đã lọc tenant, người học, khóa, kỳ báo cáo và đối tượng liên quan.
-- [ ] Không gửi dữ liệu nhạy cảm, hành vi chi tiết hoặc file gốc khi không cần.
-- [ ] Export/API/webhook có hành động và permission riêng, không tự kế thừa từ quyền xem.
-- [ ] Phê duyệt ghi rõ phạm vi, điều kiện, hiệu lực, bên nhận, tần suất và chủ sở hữu.
-- [ ] Chia sẻ một lần có snapshot, manifest và phạm vi giao cụ thể.
-- [ ] Chương trình định kỳ có hiệu lực hữu hạn, lịch review và điều kiện dừng.
-- [ ] Không cho phép tự động thêm trường mới vào payload khi schema đổi.
+- [ ] Verified data contract and fields allowlist in place.
+- [ ] Filtered by tenant, learner, course, reporting window, and relevant objects.
+- [ ] Sensitive data, granular behavior, or raw files omitted when unneeded.
+- [ ] Exports/APIs/webhooks have separate actions and permissions, not inherited from view rights.
+- [ ] Approvals state scope, conditions, validity, recipients, frequency, and owners.
+- [ ] One-time shares specify snapshot, manifest, and concrete delivery scope.
+- [ ] Recurring programs have finite validity, review schedules, and stop conditions.
+- [ ] Auto-adding new fields to payloads upon schema change is blocked.
 
-### D. Thực thi và bảo mật
+### D. Execution and Security
 
-- [ ] Mỗi lần chạy định kỳ có kiểm tra program, purpose, quyền, recipient và data contract hiện hành.
-- [ ] Dữ liệu được lọc trước khi rời tầng kiểm soát phù hợp.
-- [ ] Kênh truyền, xác thực, quản lý khóa, token và quyền được đánh giá theo rủi ro.
-- [ ] Có giới hạn truy cập/tải, row count, rate limit hoặc kiểm soát tương ứng.
-- [ ] Retry, replay và job trễ không tự vượt hiệu lực chương trình.
-- [ ] Event và batch có ID, idempotency, correction/ordering khi cần.
-- [ ] Có thể chặn ngay luồng do sự cố, thay bên nhận hoặc hết hợp đồng.
-- [ ] Log có đủ metadata đối soát nhưng không chép payload nhạy cảm thừa.
-- [ ] Có kiểm tra tệp tạm, queue, cache, APM và đường xuất phụ ngoài kênh chính.
+- [ ] Every recurring run checks active program, purpose, rights, recipient, and data contract.
+- [ ] Data filtered before leaving appropriate control layers.
+- [ ] Channels, authentication, key management, tokens, and permissions assessed against risk.
+- [ ] Access/download limits, row caps, rate limits, or equivalent controls active.
+- [ ] Retries, replays, and delayed jobs cannot bypass program validity.
+- [ ] Events and batches carry IDs, idempotency, and correction/ordering where needed.
+- [ ] Flows can be halted immediately upon incident, recipient change, or contract end.
+- [ ] Logs hold sufficient reconciliation metadata without copying excess sensitive payloads.
+- [ ] Temp files, queues, caches, APM, and secondary export paths inspected.
 
-### E. Vòng đời, quyền và đánh giá lại
+### E. Lifecycle, Rights, and Re-Evaluation
 
-- [ ] Có cách tra bên nhận và đợt giao liên quan khi người có dữ liệu thực hiện quyền.
-- [ ] Có cơ chế phối hợp sửa/xóa/hạn chế/ngừng mục đích khi phù hợp vai trò/nghĩa vụ.
-- [ ] Không tự xóa dữ liệu của mục đích khác có căn cứ hoặc tự bỏ qua yêu cầu hợp lệ.
-- [ ] Có quy tắc retention cho nguồn, bản xuất, bên nhận, backup và bằng chứng quản trị.
-- [ ] Chấm dứt gồm dừng scheduler, thu hồi API/token, xử lý job còn chờ và bản sao.
-- [ ] Đã xem dữ liệu suy luận hoặc AI có phát sinh từ bản chia sẻ hay không.
-- [ ] Có kiểm tra quyền mới, thay đổi law/contract, bên nhận, dữ liệu hoặc mục đích.
-- [ ] Khi xảy ra giao nhầm/sai phạm vi, có quy trình sự cố và khắc phục đúng nghĩa vụ.
-- [ ] Dashboard theo dõi program, kỳ giao, drift, lỗi, bản sao và hạn review.
-- [ ] Các trường hợp chưa rõ được dừng hoặc chuyển đánh giá, không mặc định “approved”.
+- [ ] Relevant recipients and deliveries are traceable when data subjects exercise rights.
+- [ ] Mechanisms exist to coordinate rectification/erasure/restriction/purpose-stop per roles/duties.
+- [ ] Neither blindly delete data under other valid bases nor ignore valid requests.
+- [ ] Retention rules defined for sources, exports, recipients, backups, and governance evidence.
+- [ ] Termination stops schedulers, revokes APIs/tokens, and resolves pending jobs and copies.
+- [ ] Checked whether inferred or AI data derives from shared datasets.
+- [ ] Checks exist for new permissions, law/contract shifts, recipients, data, or purposes.
+- [ ] Incident and remediation workflows handle misdirected/out-of-scope deliveries per duties.
+- [ ] Dashboards track programs, cycles, drift, errors, copies, and review due dates.
+- [ ] Unclear cases are paused or escalated for review, never defaulted to "approved."
 
-Checklist là công cụ quản trị và kiểm thử, **không tự chứng minh mọi lần chia sẻ đáp ứng đầy đủ nghĩa vụ pháp lý hoặc không còn rủi ro quyền riêng tư**.
+Checklists are governance and testing tools; **they do not by themselves prove every share satisfies all legal duties or eliminates privacy risks**.
 
-## 33. Kết luận
+## 33. Conclusion
 
-**Chia sẻ một lần** cần kiểm soát chính xác bản dữ liệu, mục đích, bên nhận và lần giao cụ thể; nhưng trách nhiệm với bản sao và dữ liệu đã chuyển không tự chấm dứt khi tệp được gửi. **Chia sẻ định kỳ** đòi thêm một lớp quản trị: chương trình có phạm vi và hạn, điều kiện kiểm tra tại từng đợt, cơ chế xử lý thay đổi, retry, quyền, bên nhận và việc chấm dứt luồng.
+**One-time sharing** requires precise control over the specific dataset, purpose, recipient, and delivery; yet responsibility for copies and transferred data does not automatically end once the file is sent. **Recurring sharing** adds another governance layer: scoped and time-bound programs, per-cycle verification gates, change handling, retries, rights, recipients, and clean flow termination.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, mọi hình thức chia sẻ phải đặt **quyền riêng tư và tác động tới con người** vào thiết kế: giảm dữ liệu, giới hạn mục đích, xác định căn cứ và minh bạch, kiểm soát người nhận, bảo vệ kênh, thực hiện quyền, quản lý lưu giữ/xóa và đánh giá rủi ro trước cũng như trong vận hành.
+In module **SECURITY_DATA_PROTECTION_PRIVACY**, every sharing mode must embed **privacy and human impact** into design: data reduction, purpose limitation, establishing bases and transparency, controlling recipients, protecting channels, fulfilling rights, governing retention/deletion, and assessing risks both before and during operations.
 
-**Trước khi xuất một file hoặc bật lịch đồng bộ, hãy hỏi: “Bên nhận thật sự cần dữ liệu nào cho mục đích gì, những điều kiện nào phải còn đúng ở từng lần giao, và ai có thể chứng minh dữ liệu đã được chuyển, sử dụng, sửa, dừng hoặc xóa đúng phạm vi?”**
+**Before exporting a file or enabling a sync schedule, ask: "Which exact data does the recipient truly need for what purpose, which conditions must still hold on every delivery, and who can prove the data was transferred, used, rectified, stopped, or deleted within exact scope?"**

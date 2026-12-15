@@ -1,679 +1,679 @@
-# Đánh cắp cookie hoặc token phiên sau khi người dùng hoàn thành MFA
+# Stealing Session Cookies or Tokens After a User Completes MFA
 
-Người dùng nhập mật khẩu, xác minh bằng ứng dụng TOTP hoặc khóa bảo mật và đăng nhập thành công. Một thời gian sau, tài khoản vẫn bị truy cập trái phép dù người dùng không hề cung cấp thêm mã MFA. Tình huống này không nhất thiết có nghĩa kẻ tấn công đã phá được yếu tố thứ hai. Có thể **bằng chứng của phiên đã được xác thực** — ví dụ session cookie hoặc access token — đã bị lộ, bị chiếm hoặc bị sử dụng thông qua một thiết bị bị xâm phạm.
+A user enters their password, verifies with a TOTP app or security key, and signs in successfully. Some time later, the account is accessed without authorization even though the user never supplied another MFA code. This situation does not necessarily mean the attacker broke the second factor. More likely, **proof of the authenticated session**—such as a session cookie or access token—was leaked, hijacked, or abused through a compromised device.
 
-Đây là bài toán **chiếm phiên sau xác thực (post-authentication session hijacking)**. Xác thực đa yếu tố giúp bảo vệ thời điểm thiết lập quyền truy cập, nhưng sau đó ứng dụng cần duy trì phiên để người dùng không phải xác thực lại ở mỗi yêu cầu. Chính cơ chế duy trì phiên tạo thêm tài sản cần bảo vệ.
+This is **post-authentication session hijacking**. Multi-factor authentication protects the moment access is established, after which the application maintains a session so users need not reauthenticate on every request. That very session-persistence mechanism introduces another asset to defend.
 
-Bài học thuộc chương **Mô hình đe dọa** của mô-đun `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, có mục tiêu hiểu bản chất xác thực đa yếu tố và những yếu tố liên quan. Phạm vi là **bảo mật nói chung**, độc lập với ngôn ngữ lập trình, framework hoặc nhà cung cấp dịch vụ. Nội dung tập trung vào nhận diện mối đe dọa, kiểm soát phòng vệ, phát hiện và ứng cứu; không phải hướng dẫn đánh cắp phiên.
+This lesson belongs to the **Threat Modeling** chapter of the `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` module, aiming to understand the nature of multi-factor authentication and its related factors. Its scope is **general security**, independent of programming languages, frameworks, or service providers. Content focuses on threat identification, defensive controls, detection, and response—not session-theft instructions.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một tài khoản **đã bật MFA** vẫn có thể bị sử dụng trái phép qua phiên hợp lệ.
-- Phân biệt session cookie, session ID, access token, refresh token, ID token và trạng thái phiên tại nhà cung cấp danh tính.
-- Vẽ ranh giới tin cậy từ xác thực ban đầu đến trình duyệt, ứng dụng, API và hệ thống lưu nhật ký.
-- Phân tích các đường rủi ro như phishing trung gian, XSS, thiết bị bị chiếm, extension độc hại, logging và token bị đặt sai chỗ.
-- Chọn biện pháp đúng phạm vi: thuộc tính cookie, phòng XSS/CSRF, giới hạn thời gian, xoay/thu hồi phiên, xác thực lại, ràng buộc token và cảnh báo.
-- Xây dựng quy trình xử lý sự cố chiếm phiên mà không nhầm việc đổi mật khẩu với thu hồi mọi phiên.
-- Kiểm chứng các biện pháp bằng tình huống phòng thủ, chỉ số giám sát và checklist.
+- Explain why an account **with MFA enabled** can still face unauthorized use through a valid session.
+- Distinguish session cookies, session IDs, access tokens, refresh tokens, ID tokens, and identity-provider session state.
+- Map trust boundaries from initial authentication to browsers, apps, APIs, and logging systems.
+- Analyze risk paths including intermediary phishing, XSS, compromised devices, malicious extensions, logging, and misplaced tokens.
+- Choose scoped defenses: cookie attributes, XSS/CSRF prevention, lifetimes, session rotation/revocation, reauthentication, token binding, and alerts.
+- Build a session-hijacking response workflow without confusing password resets with revoking all sessions.
+- Verify controls via defensive scenarios, monitoring metrics, and checklists.
 
-## 1. Từ xác thực MFA đến phiên làm việc: hai giai đoạn khác nhau
+## 1. From MFA Authentication to Working Session: Two Distinct Phases
 
-**Xác thực (authentication)** trả lời câu hỏi “Ai đang chứng minh quyền sử dụng tài khoản này, và bằng phương thức có mức bảo đảm nào?”. **Quản lý phiên (session management)** trả lời “Làm sao các yêu cầu tiếp theo tiếp tục được gắn với lần xác thực đã thành công?”.
+**Authentication** answers "Who is proving their right to use this account, and at what assurance level?" **Session management** answers "How do subsequent requests remain tied to that successful authentication?"
 
-Một quy trình web điển hình:
+A typical web workflow:
 
-1. Người dùng mở dịch vụ và thực hiện xác thực theo chính sách, có thể gồm hai hay nhiều yếu tố.
-2. Dịch vụ kiểm tra bằng chứng xác thực và quyết định đăng nhập thành công.
-3. Dịch vụ cấp một **định danh phiên hoặc token** cho client; trong web, định danh phiên thường được gửi qua cookie.
-4. Trình duyệt gửi bằng chứng phiên ở các yêu cầu tiếp theo, hoặc ứng dụng gửi access token cho API.
-5. Máy chủ kiểm tra phiên/token, thời hạn, quyền hạn và chính sách trước khi xử lý yêu cầu.
-6. Phiên kết thúc khi hết hạn, bị thu hồi, đăng xuất hoặc không còn đạt điều kiện bảo mật.
+1. User opens the service and authenticates per policy, potentially across two or more factors.
+2. Service checks authentication proof and determines login succeeded.
+3. Service issues a **session identifier or token** to the client; on the web, session IDs typically travel in cookies.
+4. Browser sends session proof on subsequent requests, or an app sends an access token to APIs.
+5. Server validates the session/token, expiry, privileges, and policies before handling requests.
+6. Session ends on expiration, revocation, logout, or failing security conditions.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt/thiết bị
-    participant I as Dịch vụ xác thực
-    participant A as Ứng dụng/API
-    U->>B: Yêu cầu đăng nhập
-    B->>I: Mật khẩu hoặc bằng chứng đầu tiên
-    I-->>B: Yêu cầu MFA theo chính sách
-    U->>B: Xác nhận yếu tố bổ sung
-    B->>I: Bằng chứng MFA
-    I-->>B: Thành công; tạo phiên/token
-    B->>A: Yêu cầu tiếp theo kèm bằng chứng phiên
-    A-->>B: Tài nguyên theo quyền phiên
-    Note over B,A: Các yêu cầu tiếp theo không nhất thiết chạy lại MFA
+    participant U as User
+    participant B as Browser / device
+    participant I as Authentication service
+    participant A as Application / API
+    U->>B: Request login
+    B->>I: Password or primary proof
+    I-->>B: Prompt MFA per policy
+    U->>B: Confirm additional factor
+    B->>I: MFA proof
+    I-->>B: Success; create session/token
+    B->>A: Subsequent requests with session proof
+    A-->>B: Resources per session privileges
+    Note over B,A: Subsequent requests do not necessarily re-run MFA
 ```
 
-MFA thường được kiểm tra **khi thiết lập phiên hoặc khi cần xác thực lại**, chứ không phải ở mỗi trang được mở. Điều này hợp lý về trải nghiệm người dùng; tuy nhiên, một **bearer token** còn hợp lệ thường có tính chất “ai trình ra token hợp lệ thì được xem là chủ phiên” trong phạm vi mà token cho phép.
+MFA is usually verified **at session establishment or reauthentication**, not on every page opened. That makes sense for user experience; however, a valid **bearer token** generally works on the rule "whoever presents a valid token is treated as the session holder" within the token's scope.
 
-**Kết luận quan trọng:** đăng nhập ban đầu bằng MFA và yêu cầu tiếp theo được chấp nhận bằng token là **hai quyết định bảo mật liên quan nhưng khác nhau**. Bảo vệ giai đoạn đầu không tự bảo vệ mọi bí mật được tạo sau đó.
+**Key conclusion:** initial MFA sign-in and subsequent requests accepted via tokens are **related yet distinct security decisions**. Protecting the first stage does not automatically protect secrets generated afterward.
 
-## 2. Các loại bằng chứng phiên cần phân biệt
+## 2. Distinguishing Types of Session Artifacts
 
-Nhiều hệ thống cùng dùng từ “token”, nhưng các đối tượng sau có mục đích, thời hạn và cơ chế thu hồi khác nhau.
+Many systems use the word "token," yet the following artifacts serve different purposes, lifetimes, and revocation mechanisms.
 
-| Thành phần | Vai trò chính | Rủi ro nếu bị chiếm |
+| Component | Primary Role | Risk if Compromised |
 | --- | --- | --- |
-| **Session ID** | Giá trị khó đoán tham chiếu tới trạng thái phiên lưu ở máy chủ | Người khác có thể được nhận là chủ phiên nếu chỉ cần ID còn hợp lệ |
-| **Session cookie** | Cơ chế trình duyệt giữ/gửi dữ liệu phiên, thường chứa session ID hoặc một token | Cookie bị lấy hoặc bị lạm dụng có thể cho phép truy cập dưới phiên đang có |
-| **Access token** | Cho client truy cập API trong phạm vi (*scope/audience*) và thời hạn được cấp | Có thể gọi API trong quyền và thời gian token còn hiệu lực |
-| **Refresh token** | Dùng để xin access token mới mà không phải xác thực tương tác từ đầu trong mọi lần | Có thể kéo dài khả năng truy cập nếu thiếu bảo vệ, xoay và thu hồi |
-| **ID token (OIDC)** | Mang thông tin về sự kiện xác thực và danh tính cho bên nhận phù hợp | Không được mặc định xem là access token để gọi mọi API; lộ dữ liệu danh tính và dùng sai ngữ cảnh cũng gây rủi ro |
-| **Phiên tại nhà cung cấp danh tính (IdP)** | Duy trì trạng thái đăng nhập ở hệ thống xác thực tập trung | Có thể cho phép tạo phiên mới ở các ứng dụng liên kết tùy chính sách SSO |
-| **Phiên tại ứng dụng (RP)** | Duy trì trạng thái của một ứng dụng nhận xác thực từ IdP | Có thể vẫn còn hoạt động sau khi một phiên IdP bị kết thúc nếu không có cơ chế phối hợp thu hồi |
+| **Session ID** | Unpredictable value referencing server-side session state | Others can be recognized as session owner if a valid ID suffices |
+| **Session cookie** | Mechanism for browser to hold/send session data, often containing a session ID or token | Stolen or abused cookie grants access under the active session |
+| **Access token** | Allows client API calls within granted *scope/audience* and lifetime | Attacker can invoke APIs within scope while unexpired |
+| **Refresh token** | Requests new access tokens without full interactive re-login every time | Can prolong access if lacking protection, rotation, and revocation |
+| **ID token (OIDC)** | Carries auth-event and identity info for the proper recipient | Should not be treated as a general API access token; identity exposure and misuse create risk |
+| **Identity Provider (IdP) session** | Maintains logged-in state at centralized auth system | May permit minting new sessions at linked apps per SSO policy |
+| **Relying Party (RP) session** | Local state of an app trusting the IdP | May stay active after IdP logout without coordinated revocation |
 
-**Cookie không đồng nghĩa token:** cookie là một cơ chế truyền/lưu dữ liệu của HTTP; cookie có thể chứa session ID hoặc token. **JWT không đồng nghĩa access token:** JWT là một định dạng token, có thể dùng cho nhiều mục đích. Một access token có thể là JWT hoặc một chuỗi opaque; một session có thể dựa vào trạng thái máy chủ thay vì JWT.
+**Cookie does not equal token:** a cookie is an HTTP transport/storage mechanism; it can hold a session ID or a token. **JWT does not equal access token:** JWT is a token format usable for many purposes. An access token can be a JWT or an opaque string; a session can rely on server-side state instead of JWTs.
 
-### Bearer token và token ràng buộc người gửi
+### Bearer Tokens vs. Sender-Constrained Tokens
 
-- **Bearer token:** việc xuất trình đúng token thường đủ để chứng minh quyền dùng token, nếu các điều kiện khác của dịch vụ đều đạt. Vì vậy **bảo mật giá trị token** là thiết yếu.
-- **Sender-constrained token:** quyền sử dụng token còn gắn với bằng chứng kiểm soát một khóa/đặc tính mật mã bổ sung. Kẻ chỉ sao chép chuỗi token có thể không sử dụng được nó nếu không có bằng chứng ràng buộc tương ứng.
+- **Bearer token:** presenting the right token generally proves authority to use it, provided other service checks pass. Therefore, **securing the token value** is vital.
+- **Sender-constrained token:** usage rights also bind to proof of possessing an extra cryptographic key or property. Merely copying the token string fails without the corresponding binding proof.
 
-Ràng buộc người gửi có thể dùng cơ chế như **mTLS** hoặc **DPoP** trong một số kiến trúc OAuth. Nó không tự miễn nhiễm với mã độc điều khiển chính client hợp lệ: mã độc vẫn có thể khiến ứng dụng/khóa được phép tạo những yêu cầu có hại trong phiên.
+Sender constraints can use mechanisms like **mTLS** or **DPoP** in certain OAuth architectures. They do not immunize against malware controlling the legitimate client itself: malware can still drive the authorized app/key to issue harmful requests inside the session.
 
-## 3. Vì sao đánh cắp phiên có thể vượt qua yêu cầu MFA?
+## 3. Why Can Session Theft Bypass MFA Requirements?
 
-Giả sử dịch vụ cấp session cookie `S` sau khi người dùng đã hoàn thành MFA. Khi nhận yêu cầu, dịch vụ kiểm tra `S` còn hợp lệ và gắn với tài khoản. Nếu chỉ cần **bằng chứng `S`**, một chủ thể khác có được `S` có thể cố trình nó cho dịch vụ mà không phải thực hiện lại hai yếu tố ban đầu.
+Suppose a service issues session cookie `S` after a user completes MFA. On incoming requests, the service verifies `S` is valid and linked to the account. If **proof `S`** alone suffices, another actor obtaining `S` can present it directly without repeating the initial two factors.
 
 ```mermaid
 flowchart TD
-    A["Người dùng hợp lệ hoàn tất MFA"] --> B["Dịch vụ cấp cookie/token phiên S"]
-    B --> C["Client giữ S để tiếp tục truy cập"]
-    C --> D{"S được bảo vệ trong suốt vòng đời?"}
-    D -->|Có| E["Yêu cầu hợp lệ tiếp tục theo chính sách"]
-    D -->|Bị lộ, bị chiếm hoặc bị lạm dụng| F["Chủ thể trái phép thử dùng phiên"]
-    F --> G{"Token hợp lệ và có kiểm soát bổ sung?"}
-    G -->|Chỉ cần bearer token hợp lệ| H["Nguy cơ truy cập trái phép"]
-    G -->|Ràng buộc/thu hồi/step-up chặn| I["Yêu cầu bị từ chối hoặc cần xác thực lại"]
+    A["Legitimate user completes MFA"] --> B["Service issues session cookie/token S"]
+    B --> C["Client retains S for continued access"]
+    C --> D{"Is S protected across its lifecycle?"}
+    D -->|Yes| E["Legitimate requests proceed per policy"]
+    D -->|Leaked, stolen, or abused| F["Unauthorized actor attempts session use"]
+    F --> G{"Valid token with extra controls?"}
+    G -->|Valid bearer token suffices| H["Risk of unauthorized access"]
+    G -->|Blocked by binding/revocation/step-up| I["Request denied or reauthentication required"]
 ```
 
-**Không phải cứ có bản sao cookie là chắc chắn chiếm được tài khoản.** Kết quả còn phụ thuộc token có được ràng buộc với thiết bị/khóa hay không, có bị thu hồi, bị giới hạn quyền, hết hạn, bị phát hiện bất thường hoặc có bắt buộc xác thực lại cho hành động cần thực hiện hay không.
+**Copying a cookie does not guarantee account takeover.** Outcomes also depend on device/key binding, revocation, privilege limits, expiry, anomaly detection, or mandatory reauthentication for the target action.
 
-Đây thường được gọi là **chiếm phiên** hơn là “phá mã MFA”: kẻ tấn công không nhất thiết biết mật khẩu, TOTP secret hoặc khóa riêng của trình xác thực. Họ nhắm vào **bằng chứng sau xác thực**. Phân biệt đúng nguồn tấn công quyết định biện pháp khắc phục.
+This is properly called **session hijacking** rather than "cracking MFA": attackers need not know passwords, TOTP seeds, or authenticator private keys. They target **post-authentication proof**. Correctly identifying the attack source determines the right fix.
 
-## 4. Dựng mô hình đe dọa: tài sản, tác nhân và ranh giới
+## 4. Building a Threat Model: Assets, Actors, and Boundaries
 
-Một mô hình đe dọa có ích phải bắt đầu từ hệ thống thực, không phải một danh sách kỹ thuật tấn công chung chung.
+A useful threat model starts with the actual system, not a generic list of attack techniques.
 
-### 4.1. Tài sản cần bảo vệ
+### 4.1. Assets to Protect
 
-1. **Bằng chứng phiên:** session IDs, access tokens, refresh tokens và khóa ràng buộc nếu có.
-2. **Quyền truy cập của phiên:** dữ liệu cá nhân, tài chính, tài khoản quản trị, thao tác thay đổi cấu hình, API.
-3. **Danh tính xác thực:** tài khoản, trình xác thực MFA đã đăng ký, thông tin thời điểm/mức xác thực.
-4. **Bề mặt lưu trữ và truyền:** cookie jar, ứng dụng, bộ nhớ, hệ thống lưu phiên, API gateway, reverse proxy.
-5. **Nhật ký và tích hợp:** log, tracing, hệ thống giám sát, support tools và dịch vụ bên thứ ba có thể nhìn thấy dữ liệu phiên.
-6. **Quy trình khôi phục:** logout, revoke, đổi mật khẩu, thêm/xóa MFA, support và khôi phục tài khoản.
+1. **Session artifacts:** session IDs, access tokens, refresh tokens, and binding keys if present.
+2. **Session access rights:** personal data, financial features, admin accounts, configuration changes, APIs.
+3. **Authentication identity:** account, enrolled MFA authenticators, timestamps/assurance metadata.
+4. **Storage and transit surfaces:** cookie jar, application memory, session stores, API gateways, reverse proxies.
+5. **Logs and integrations:** logs, tracing, monitoring systems, support tools, and third-party services able to observe session data.
+6. **Recovery workflows:** logout, revocation, password changes, MFA additions/removals, support, and account recovery.
 
-### 4.2. Tác nhân và khả năng
+### 4.2. Actors and Capabilities
 
-| Tác nhân giả định | Khả năng có thể có | Không nên tự suy diễn |
+| Assumed Actor | Plausible Capabilities | Do Not Automatically Infer |
 | --- | --- | --- |
-| Kẻ lừa đảo từ xa | Dựng trang giả, dụ người dùng làm theo hướng dẫn, chiếm dữ liệu họ tự cung cấp | Không mặc định có quyền đọc cookie `HttpOnly` trên thiết bị |
-| Mã độc/extension độc hại trên thiết bị | Tương tác với trình duyệt hoặc dữ liệu được cấp quyền | Mức quyền cụ thể khác nhau theo OS, browser và cơ chế sandbox |
-| Kẻ khai thác lỗ hổng web | Gây XSS hoặc hành động trái phép nếu có lỗ hổng | Không phải mọi XSS đều đọc được session cookie |
-| Người có quyền truy cập log/hạ tầng | Xem một số yêu cầu, header, trace hoặc artifact | Không mặc định họ có toàn bộ secret; phụ thuộc cơ chế che dữ liệu và quyền |
-| Chủ thể có token bị lộ | Thử dùng token cho API hoặc phiên trong quyền của token | Không mặc định vượt được cơ chế binding, thu hồi hoặc step-up |
+| Remote phisher | Builds spoofed sites, tricks users into actions, captures user-submitted data | Cannot by default read `HttpOnly` cookies from device |
+| Endpoint malware / malicious extension | Interacts with browser or accessible data | Exact privileges vary by OS, browser, and sandboxing |
+| Web vulnerability exploiter | Triggers XSS or unauthorized actions if bugs exist | Not every XSS can read session cookies |
+| Infrastructure/log viewer | Views certain requests, headers, traces, or artifacts | Does not necessarily see raw secrets; depends on masking and permissions |
+| Holder of leaked token | Tests token against APIs or sessions within its scope | Does not automatically defeat binding, revocation, or step-up |
 
-Mô hình đe dọa phải ghi rõ **điểm xuất phát**: kẻ tấn công chỉ có mật khẩu, đã có code execution trên client, có token bearer, hay chỉ có access log? Nếu bỏ qua giả định này, đánh giá dễ đưa ra biện pháp không liên quan.
+A threat model must state its **starting point**: does the attacker have only a password, client code execution, a bearer token, or just access logs? Skipping this assumption leads to irrelevant controls.
 
-### 4.3. Ranh giới tin cậy
+### 4.3. Trust Boundaries
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> B["Trình duyệt / ứng dụng"]
-    B --> AUTH["Dịch vụ xác thực / IdP"]
-    AUTH --> S["Phiên / token được tạo"]
+    U["User"] --> B["Browser / application"]
+    B --> AUTH["Authentication service / IdP"]
+    AUTH --> S["Issued session / token"]
     S --> B
-    B --> API["Ứng dụng / API bảo vệ tài nguyên"]
-    API --> STORE["Kho dữ liệu"]
+    B --> API["Resource-protecting app / API"]
+    API --> STORE["Data store"]
     API --> LOG["Logs / monitoring"]
-    B --> EXT["Extension, script hoặc thành phần thiết bị"]
-    LOG --> OPS["Người hoặc hệ thống vận hành"]
+    B --> EXT["Extensions, scripts, or device components"]
+    LOG --> OPS["Operators or ops systems"]
 ```
 
-Các điểm cần hỏi tại từng ranh giới:
+Questions at each boundary:
 
-- **Thiết bị → dịch vụ:** bằng chứng xác thực và phiên có được bảo vệ khi truyền không?
-- **Trang web → trình duyệt:** cookie/token có được lưu đúng cách, có bị script hoặc extension truy cập không?
-- **Trình duyệt → API:** request mang token nào, quyền nào, ai có thể khiến trình duyệt phát request?
-- **Ứng dụng → hệ thống giám sát:** token có đi vào log, error report, trace, URL hoặc ticket không?
-- **IdP → ứng dụng liên kết:** một phiên bị thu hồi ở đâu và ảnh hưởng tới phiên nào?
-- **Thiết bị/ứng dụng → quy trình thay đổi MFA:** ai được cấp phiên mới, thu hồi phiên cũ hoặc đăng ký yếu tố khác?
+- **Device → service:** are auth proof and session artifacts protected in transit?
+- **Web page → browser:** are cookies/tokens stored safely from scripts or extensions?
+- **Browser → API:** which tokens and scopes travel on requests, and who can cause the browser to send requests?
+- **Application → monitoring:** do tokens enter logs, error reports, traces, URLs, or tickets?
+- **IdP → federated apps:** where is a session revoked and which downstream sessions are affected?
+- **Device/app → MFA-change flows:** who can mint new sessions, revoke old ones, or enroll extra factors?
 
-## 5. Những đường gây lộ hoặc lạm dụng phiên
+## 5. Paths Causing Session Exposure or Abuse
 
-### 5.1. Phishing trung gian (*adversary-in-the-middle*, AiTM)
+### 5.1. Adversary-in-the-Middle (AiTM) Phishing
 
-Ở mức khái niệm, một trang hoặc luồng đăng nhập giả có thể **chuyển tiếp tương tác** với dịch vụ hợp lệ. Với các cơ chế xác thực dễ bị chuyển tiếp như mật khẩu và nhiều loại OTP, người dùng có thể hoàn thành MFA nhưng kẻ tấn công vẫn tìm cách lấy bằng chứng phiên được tạo sau đó.
+Conceptually, a fake page or flow can **relay interactions** with a genuine service. With relayable factors like passwords and many OTPs, users can complete MFA while the attacker captures the session credentials created afterward.
 
-MFA đã hoạt động trong lần xác thực, nhưng phiên bị sử dụng sai chủ thể. Biện pháp mạnh là **xác thực chống phishing có ràng buộc với dịch vụ hợp lệ** (ví dụ FIDO2/WebAuthn triển khai đúng), kết hợp bảo vệ phiên. Điều này giảm một lớp tấn công qua website giả; nó **không chống được mọi tình huống máy người dùng bị chiếm hoặc phiên bị lộ từ nơi khác**.
+MFA worked during authentication, yet the session fell to the wrong holder. Strong mitigation combines **phishing-resistant authentication bound to the genuine service** (e.g., properly implemented FIDO2/WebAuthn) with session protections. This blocks a class of fake-site attacks; it **does not prevent every compromised machine or token leak elsewhere**.
 
-### 5.2. XSS hoặc mã script không đáng tin trong website
+### 5.2. XSS or Untrusted Scripts Inside the Website
 
-Nếu mã JavaScript ngoài ý muốn được thực thi dưới quyền của trang, nó có thể cố đọc dữ liệu mà JavaScript được phép truy cập và **thực hiện các hành động trong ngữ cảnh phiên đang đăng nhập**.
+If unintended JavaScript runs under the page's origin, it can read JavaScript-accessible storage and **execute actions within the logged-in session context**.
 
-- Token đặt trong `localStorage`, `sessionStorage` hoặc biến JavaScript có thể gặp rủi ro nếu có XSS.
-- Cookie có thuộc tính `HttpOnly` **không đọc được trực tiếp bởi JavaScript trang** theo mô hình trình duyệt thông thường.
-- Tuy nhiên, `HttpOnly` **không ngăn** mã XSS yêu cầu trình duyệt gửi những request có cookie tự động kèm theo hoặc đọc một số phản hồi cùng nguồn gốc mà script có quyền đọc.
+- Tokens in `localStorage`, `sessionStorage`, or JS variables are exposed to XSS.
+- `HttpOnly` cookies **cannot be read directly by page JavaScript** under normal browser models.
+- However, `HttpOnly` **does not stop** XSS from instructing the browser to dispatch requests carrying cookies automatically, or reading same-origin responses accessible to script.
 
-Vì vậy, **XSS gây lạm dụng phiên** không nhất thiết đồng nghĩa **đánh cắp được chuỗi cookie**. Hai trường hợp có hậu quả và cách xử lý khác nhau; cần dùng cả biện pháp chống XSS lẫn bảo vệ phiên.
+Therefore, **session abuse via XSS** does not require **stealing the raw cookie string**. Both have distinct consequences and require combining XSS defenses with session safeguards.
 
-### 5.3. Thiết bị, trình duyệt hoặc extension bị xâm phạm
+### 5.3. Compromised Devices, Browsers, or Extensions
 
-Mã độc có quyền đủ cao trên thiết bị có thể tiếp xúc với nhiều tài sản vượt quá phạm vi mà một trang JavaScript bình thường nhìn thấy. Extension có quyền rộng, phần mềm giám sát độc hại hoặc trình duyệt bị can thiệp cũng có thể khiến phiên bị lạm dụng.
+High-privilege endpoint malware can access assets beyond what regular page JavaScript sees. Over-privileged extensions, malicious monitoring tools, or tampered browsers can likewise expose sessions.
 
-Không nên nghĩ `HttpOnly`, `SameSite` hoặc HTTPS sẽ giải quyết hoàn toàn một **endpoint compromise**. Những cơ chế ấy bảo vệ các lớp cụ thể; khi thiết bị bị chiếm, cần quản lý endpoint, cập nhật, hạn chế extension, giám sát và khả năng thu hồi phiên từ phía máy chủ.
+Never assume `HttpOnly`, `SameSite`, or HTTPS neutralizes an **endpoint compromise**. Those protect specific layers; compromised endpoints demand device management, patching, extension governance, monitoring, and server-side session revocation.
 
-### 5.4. Token vô tình rò rỉ qua URL, log hoặc tích hợp
+### 5.4. Accidental Token Leakage via URLs, Logs, or Integrations
 
-Token đôi khi bị đặt nhầm vào:
+Tokens sometimes accidentally land in:
 
-- Query string của URL, rồi xuất hiện trong browser history, access logs hoặc công cụ phân tích.
-- Thông báo lỗi, debug logs, trace, support ticket hoặc ảnh chụp màn hình.
-- Header được reverse proxy/gateway hoặc ứng dụng ghi lại mà không che giá trị.
-- Kho cấu hình, file build, artifact hoặc bản sao dữ liệu lưu trữ thiếu quyền bảo vệ.
-- Kênh chuyển tiếp không được thiết kế để giữ bí mật.
+- URL query strings, appearing in browser history, access logs, or analytics.
+- Error messages, debug logs, traces, support tickets, or screenshots.
+- Headers logged unmasked by reverse proxies, gateways, or applications.
+- Configuration stores, build files, artifacts, or under-protected backups.
+- Forwarding channels not designed to hold secrets.
 
-Đây là đường rò rỉ **không cần người dùng nhập lại mật khẩu/MFA**. Chính sách logging phải che hoặc loại bỏ token, đồng thời bảo vệ nguồn dữ liệu và người có quyền xem.
+This leak path **never requires the user to re-enter passwords or MFA**. Logging policies must redact or strip tokens while guarding log stores and reader permissions.
 
-### 5.5. Session fixation và quản lý định danh phiên sai
+### 5.5. Session Fixation and Poor Session-ID Management
 
-*Session fixation* là lớp nguy cơ mà một định danh phiên được giữ nguyên hoặc bị kiểm soát không phù hợp qua quá trình nâng trạng thái xác thực. Nếu hệ thống không thay định danh phiên khi đăng nhập hoặc nâng quyền, có thể tạo đường liên kết ngoài ý muốn giữa trạng thái trước và sau xác thực.
+*Session fixation* is the risk where a session identifier stays unchanged or externally controlled across an authentication-state upgrade. Failing to rotate the identifier on login or privilege elevation creates an unintended link between pre- and post-auth state.
 
-Biện pháp cốt lõi là **tạo định danh phiên mới ở các ranh giới xác thực/quyền quan trọng**, vô hiệu định danh cũ theo chính sách, và không chấp nhận session ID từ nguồn không đáng tin. Việc tạo token khó đoán không thay thế quản lý đúng vòng đời.
+Core control: **issue a fresh session identifier at key authentication/privilege boundaries**, invalidate or separate old identifiers per policy, and reject untrusted external session IDs. Unpredictable tokens alone do not replace proper lifecycle rotation.
 
-### 5.6. Quy trình khôi phục và phương thức đăng nhập yếu hơn
+### 5.6. Recovery Workflows and Weaker Login Methods
 
-Một hệ thống có thể dùng WebAuthn chống phishing, nhưng cho phép nhân viên hỗ trợ tạo phiên mới chỉ dựa trên thông tin hồ sơ dễ tìm, hoặc không thu hồi phiên cũ khi đổi yếu tố MFA. Khi đó đường recovery có thể làm yếu toàn bộ mô hình.
+A system can deploy phishing-resistant WebAuthn yet allow support staff to spin up sessions using easily guessed profile details, or leave old sessions valid after MFA changes. Recovery then undermines the entire model.
 
-**Đừng chỉ kiểm tra luồng đăng nhập tốt nhất**. Mô hình đe dọa phải bao gồm đăng ký thiết bị mới, mất điện thoại, reset mật khẩu, thay email, recovery code, đăng xuất mọi thiết bị và thao tác hỗ trợ.
+**Never test only the golden login path.** Include new-device enrollment, lost phones, password resets, email edits, recovery codes, global logouts, and support actions.
 
-## 6. Phân biệt bốn tình huống dễ bị gom thành “bypass MFA”
+## 6. Distinguishing Four Scenarios Often Lumped Under "MFA Bypass"
 
-| Tình huống | Điểm bị tấn công | MFA có thể đã hoạt động đúng không? | Bảo vệ cần ưu tiên |
+| Scenario | Targeted Point | Could MFA Have Worked Properly? | Priority Defenses |
 | --- | --- | --- | --- |
-| Lấy được cookie/session ID còn hiệu lực | Bằng chứng phiên | **Có** | Bảo vệ cookie, thu hồi, hạn dùng, phát hiện bất thường, ràng buộc nếu phù hợp |
-| XSS thực hiện thao tác bằng phiên của người dùng | Mã chạy trong ứng dụng/browser | **Có** | Chống XSS, kiểm soát hành động nhạy cảm, session controls |
-| Người dùng bị chuyển tiếp mật khẩu + OTP trong phishing | Luồng xác thực ban đầu và cấp phiên | Có thể, nhưng bị lạm dụng trong luồng | Phishing-resistant MFA, giáo dục người dùng, session defense |
-| Helpdesk reset MFA sai quy trình | Đăng ký/khôi phục yếu tố | MFA chính có thể rất mạnh | Xác minh recovery, approval, cảnh báo, audit |
+| Valid cookie/session ID captured | Session proof | **Yes** | Cookie protection, revocation, expiry, anomaly detection, binding where fit |
+| XSS triggers actions in user's session | Code running in app/browser | **Yes** | XSS defense, sensitive-action checks, session controls |
+| Password + OTP relayed in phishing | Initial auth and session issuance | Yes, yet abused mid-flow | Phishing-resistant MFA, user education, session defense |
+| Helpdesk resets MFA improperly | Factor enrollment/recovery | Primary MFA may be strong | Recovery verification, approvals, alerts, auditing |
 
-Phân biệt này hữu ích khi ứng cứu. Nếu nguồn rò rỉ là session token, **chỉ buộc đổi mật khẩu nhưng giữ token hoạt động** có thể không chấm dứt truy cập trái phép. Ngược lại, nếu thiết bị vẫn nhiễm mã độc, **chỉ thu hồi phiên rồi đăng nhập lại trên cùng thiết bị** có thể khiến sự cố tái diễn.
+This distinction guides incident response. If a session token leaked, **forcing only a password change while leaving tokens active** may fail to stop unauthorized access. Conversely, if a device still harbors malware, **revoking sessions and re-logging in on the same device** can repeat the breach.
 
-## 7. Thiết kế session cookie an toàn hơn
+## 7. Designing Safer Session Cookies
 
-Với ứng dụng web dựa vào cookie, các thuộc tính cookie là hàng rào phòng vệ cơ bản:
+For cookie-based web apps, cookie attributes provide the baseline defense:
 
 ```http
 Set-Cookie: __Host-session=<opaque-random-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Đây là **cú pháp minh họa**, không phải một cookie có thể dùng trực tiếp. Giá trị thực phải được sinh ngẫu nhiên có độ khó đoán phù hợp và phát qua HTTPS. Với tiền tố `__Host-`, cookie phải có `Secure`, `Path=/` và **không có thuộc tính `Domain`** theo quy tắc của trình duyệt hỗ trợ tiền tố này.
+This is **illustrative syntax**, not a plug-and-play header. Real values must be cryptographically random and issued over HTTPS. With the `__Host-` prefix, browsers supporting it enforce `Secure`, `Path=/`, and **no `Domain` attribute**.
 
-| Thuộc tính hoặc kiểm soát | Giảm rủi ro gì? | Không giải quyết được |
+| Attribute or Control | Risk Mitigated | What It Does Not Solve |
 | --- | --- | --- |
-| `Secure` | Ngăn cookie được gửi qua kết nối HTTP không an toàn theo hành vi trình duyệt | Mã độc ở endpoint hoặc token xuất hiện trong log |
-| `HttpOnly` | Ngăn JavaScript trang đọc cookie trực tiếp | XSS vẫn có thể gửi request cùng nguồn gốc bằng phiên |
-| `SameSite=Lax/Strict` | Giảm một số tình huống gửi cookie trong yêu cầu cross-site | Không thay thế đầy đủ biện pháp CSRF hoặc chống XSS |
-| `Path=/`, không `Domain`, tiền tố `__Host-` | Giảm phạm vi kiểm soát cookie ngoài ý muốn giữa các path/subdomain | Không ngăn máy chủ hoặc client bị xâm phạm |
-| HTTPS/HSTS | Bảo vệ giao tiếp khi truyền, giảm nguy cơ downgrade trong phạm vi hỗ trợ | Không bảo vệ plaintext ở hai đầu hoặc log |
-| Session ID ngẫu nhiên, không chứa dữ liệu đoán được | Giảm khả năng đoán hoặc dò ID | Không ngăn ID bị lấy từ kênh khác |
-| Thời gian hết hạn trên máy chủ | Giảm thời gian sử dụng phiên bị chiếm | Không ngăn lạm dụng khi phiên còn sống |
-| Thu hồi và xoay phiên | Cho phép kết thúc quyền cũ khi có sự kiện rủi ro | Không thay thế xử lý nguồn gây lộ |
+| `Secure` | Prevents cookie transmission over plain HTTP per browser rules | Endpoint malware or tokens written to logs |
+| `HttpOnly` | Blocks page JavaScript from reading the cookie directly | XSS sending same-origin authenticated requests |
+| `SameSite=Lax/Strict` | Reduces certain cross-site cookie transmissions | Does not fully replace CSRF or XSS defenses |
+| `Path=/`, no `Domain`, `__Host-` prefix | Limits unintended cookie scope across paths/subdomains | Compromised server or client |
+| HTTPS / HSTS | Protects transit and limits downgrade where supported | Plaintext at endpoints or logs |
+| Random, opaque Session ID | Prevents guessing or probing IDs | Exfiltration through other channels |
+| Server-side expiration | Caps stolen-session lifetime | Abuse while session remains alive |
+| Revocation and rotation | Ends old privileges on risk events | Fixing the underlying leak vector |
 
-**Không dùng các cờ cookie như phép chứng nhận “chống chiếm phiên hoàn toàn”.** Chúng giảm những đường tấn công cụ thể; cần thêm bảo vệ ứng dụng, endpoint và cơ chế máy chủ.
+**Never treat cookie flags as proof of "complete session-hijack immunity."** They block specific vectors; add app, endpoint, and server controls.
 
-### `SameSite` không phải lớp bảo vệ duy nhất trước CSRF
+### `SameSite` Is Not the Sole CSRF Defense
 
-Cookie có thể được trình duyệt tự động gửi kèm theo yêu cầu phù hợp. Vì vậy ứng dụng có nguy cơ **CSRF (Cross-Site Request Forgery)** nếu chấp nhận các thao tác thay đổi trạng thái mà không có cơ chế phân biệt yêu cầu do người dùng/ứng dụng hợp lệ khởi tạo.
+Browsers can attach cookies automatically to matching requests. Apps thus risk **CSRF (Cross-Site Request Forgery)** if state-changing actions accept requests without distinguishing legitimate app-initiated submissions.
 
-Có thể cần token chống CSRF, kiểm tra `Origin`/`Referer` khi phù hợp, thiết kế API đúng phương thức HTTP và biện pháp tương ứng kiến trúc. `SameSite` là lớp hỗ trợ; **CSRF và đánh cắp cookie là hai vấn đề khác nhau**. Một trang tấn công CSRF thường không cần nhìn thấy giá trị cookie, chỉ cần khiến trình duyệt gửi yêu cầu được xác thực.
+Deploy CSRF tokens, `Origin`/`Referer` checks where appropriate, sound HTTP method design, and architecture-matched controls. `SameSite` is defense in depth; **CSRF and cookie theft are separate threats**. A CSRF attack typically never sees the cookie value—it just makes the browser dispatch an authenticated request.
 
-## 8. Nên giữ token ở đâu trong ứng dụng web?
+## 8. Where Should Web Applications Store Tokens?
 
-Không có một lựa chọn lưu trữ tối ưu tuyệt đối cho mọi kiến trúc, nhưng mỗi lựa chọn có rủi ro cần thừa nhận.
+No storage spot is universally optimal for every architecture; each carries tradeoffs to acknowledge.
 
-| Cách lưu | Lợi ích | Rủi ro và điều kiện |
+| Storage Option | Benefit | Risks and Conditions |
 | --- | --- | --- |
-| Session cookie `HttpOnly` với phiên phía máy chủ | Script trang không đọc trực tiếp token; máy chủ có thể thu hồi session ID | Cookie tự gửi, cần chống CSRF/XSS và kiểm soát trạng thái máy chủ |
-| Access token trong bộ nhớ JavaScript | Không duy trì lâu dài ngoài vòng đời ứng dụng theo thiết kế | XSS có thể dùng token hoặc gọi API qua ngữ cảnh hợp lệ |
-| Token trong `localStorage` | Dễ duy trì qua lần tải lại trang | JavaScript cùng origin có quyền đọc; tăng nguy cơ bị lấy qua XSS hoặc script độc hại |
-| Token trong `sessionStorage` | Giới hạn theo ngữ cảnh tab/session storage | Vẫn có thể bị JavaScript cùng origin truy cập; không tự chống XSS |
-| Token trong cookie không `HttpOnly` | Có thể tiện cho script đọc | Mở thêm đường đọc cookie bằng JavaScript |
-| Mẫu **Backend for Frontend (BFF)** | Có thể giữ OAuth tokens phía server, browser chỉ giữ session cookie được bảo vệ | BFF vẫn phải chống CSRF, XSS, session theft và kiểm soát backend token store |
+| `HttpOnly` session cookie with server session | Page scripts cannot read token directly; server can revoke session ID | Auto-sent by browser; requires CSRF/XSS defenses and server state management |
+| Access token in JS memory | Does not persist past app lifecycle by design | XSS can invoke token or call APIs from legitimate context |
+| Token in `localStorage` | Persists easily across page reloads | Readable by any same-origin JS; heightened XSS/script exposure |
+| Token in `sessionStorage` | Scoped to tab/session storage | Still readable by same-origin JS; offers no XSS immunity |
+| Non-`HttpOnly` cookie | Convenient for scripts to read | Opens direct JS cookie reading |
+| **Backend for Frontend (BFF)** pattern | Keeps OAuth tokens server-side; browser holds only hardened session cookie | BFF must still defeat CSRF, XSS, session theft, and guard its token store |
 
-**Nguyên tắc:** đừng đặt access/refresh token vào một nơi chỉ vì “dễ lấy ra khi debug”. Giảm số thành phần có thể đọc bí mật, giới hạn thời gian/quyền, tránh token trên URL và cân nhắc mô hình BFF hoặc session phía máy chủ nếu phù hợp.
+**Principle:** never place access/refresh tokens somewhere simply for "easy debugging." Minimize components that can read secrets, tighten lifetimes/scopes, keep tokens out of URLs, and consider BFF or server-side sessions where fitting.
 
-Đối với ứng dụng native/mobile, có thể có kho khóa bảo mật riêng của nền tảng. Khi đánh giá, cần phân biệt token lưu trong vùng bảo vệ hệ điều hành với token xuất ra file/log hoặc truyền qua các thành phần không được kiểm soát. **Không tự suy rằng mọi token trên thiết bị đều được bảo vệ giống nhau**.
+Native/mobile apps may offer platform secure keystores. Separate tokens stored in OS-protected enclaves from tokens written to files/logs or passed through unguarded components. **Never assume all tokens on a device enjoy equal protection.**
 
-## 9. Kiểm soát vòng đời phiên: từ tạo đến chấm dứt
+## 9. Controlling the Session Lifecycle: Creation to Termination
 
-Một session an toàn cần quy tắc rõ ràng, không chỉ chọn một cookie có tên khó đoán.
+Secure sessions require explicit rules, not merely an obscure cookie name.
 
-### 9.1. Khi tạo và nâng trạng thái xác thực
+### 9.1. Upon Creation and Assurance Elevation
 
-- Sinh **session ID mới, ngẫu nhiên và đủ entropy** từ nguồn sinh số ngẫu nhiên bảo mật.
-- Thay/rotate session ID sau đăng nhập, xác thực lại hoặc nâng đặc quyền khi chính sách yêu cầu; tránh **session fixation**.
-- Không cho phép người dùng tự chọn định danh phiên.
-- Gắn phiên với tài khoản, thời điểm xác thực, mức bảo đảm, quyền và trạng thái thu hồi cần thiết.
-- Khi tích hợp IdP, chỉ tin các thông tin xác thực (*claims*) đã được kiểm tra đúng giao thức và bên phát hành.
+- Generate a **fresh, random, high-entropy session ID** using a cryptographic RNG.
+- Rotate session IDs after login, reauthentication, or privilege elevation per policy to defeat **session fixation**.
+- Never let clients pick their own session IDs.
+- Bind sessions to account, auth timestamp, assurance level, privileges, and revocation state.
+- With IdP integrations, trust only protocol-verified authentication *claims* from the valid issuer.
 
-### 9.2. Trong quá trình sử dụng
+### 9.2. During Active Use
 
-Định nghĩa đồng thời:
+Define both:
 
-- **Idle timeout:** phiên hết hiệu lực sau khoảng không hoạt động theo chính sách.
-- **Absolute timeout:** phiên phải kết thúc hoặc yêu cầu xác thực lại sau khoảng thời gian tổng thể, ngay cả khi vẫn hoạt động.
-- **Authentication freshness:** thao tác nhạy cảm có thể đòi hỏi người dùng xác thực lại với phương thức đủ mạnh và đủ mới.
-- **Scope/permissions:** phiên chỉ được làm những gì tài khoản và trạng thái xác thực cho phép.
-- **Anomaly handling:** khi có tín hiệu bất thường, hệ thống có thể chặn, yêu cầu xác thực lại hoặc thu hồi tùy rủi ro.
+- **Idle timeout:** expire after policy-defined inactivity.
+- **Absolute timeout:** terminate or demand reauthentication after a maximum total duration, even when active.
+- **Authentication freshness:** sensitive actions can demand recent, sufficiently strong reauthentication.
+- **Scope/permissions:** sessions act strictly within account and auth-level authorization.
+- **Anomaly handling:** on suspicious signals, block, re-prompt, or revoke proportional to risk.
 
-Cookie không có `Expires`/`Max-Age` không đồng nghĩa máy chủ có thể bỏ kiểm soát hạn dùng. Browser session restore và hành vi lưu trữ khác nhau; **thời hạn có hiệu lực phải được kiểm soát phía dịch vụ**.
+Omitting `Expires`/`Max-Age` on cookies does not relieve the server from enforcing expiry. Browser session-restore behavior varies; **validity must be enforced server-side**.
 
-### 9.3. Khi logout hoặc phát hiện sự cố
+### 9.3. Upon Logout or Incident Detection
 
-Xóa cookie ở trình duyệt giúp client ngừng gửi cookie, nhưng **không đủ** nếu một bản sao token còn hợp lệ ở nơi khác. Dịch vụ cần có cơ chế thu hồi tương ứng:
+Deleting cookies client-side stops the browser from sending them, **but is insufficient** if a token copy exists elsewhere. Provide matching server-side revocation:
 
-- Với **server-side session**, xóa hoặc đánh dấu session ID không còn hợp lệ trong kho phiên và cache liên quan.
-- Với **self-contained access token** có xác minh chữ ký độc lập, phải xét thời hạn ngắn, danh sách từ chối, kiểm tra phiên/tài khoản ở máy chủ hoặc cách khác nếu cần thu hồi tức thì.
-- Với **refresh token**, thu hồi token hoặc token family; khi có rotation, phát hiện việc sử dụng lại token đã xoay theo thiết kế của hệ thống.
-- Với **SSO**, đánh giá cả phiên tại ứng dụng và phiên tại IdP, cùng cơ chế thông báo đăng xuất/thu hồi giữa các bên nếu có.
+- **Server-side sessions:** delete or invalidate the session ID across the session store and caches.
+- **Self-contained access tokens** verified strictly by signature: combine short lifetimes, deny-lists, server-side status checks, or equivalent when instant revocation is needed.
+- **Refresh tokens:** revoke the token or token family; with rotation, detect reuse of rotated tokens per design.
+- **SSO:** handle both RP app sessions and IdP sessions, plus cross-party logout/revocation notifications where supported.
 
-**Đổi mật khẩu, gỡ yếu tố MFA hoặc đăng xuất ở một tab không mặc nhiên thu hồi tất cả access tokens, refresh tokens và phiên của mọi ứng dụng.** Kết quả phụ thuộc cách hệ thống triển khai.
+**Changing a password, removing MFA, or logging out in one tab does not automatically revoke every access token, refresh token, or app session.** Actual behavior depends on implementation.
 
-## 10. OAuth 2.0, OIDC và các token sống lâu
+## 10. OAuth 2.0, OIDC, and Long-Lived Tokens
 
-Trong hệ thống dùng OAuth/OIDC, cần phân biệt rõ **đăng nhập** và **ủy quyền API**.
+In OAuth/OIDC architectures, distinguish **authentication (login)** from **API authorization**.
 
-### Access token
+### Access Tokens
 
-Access token được cấp cho **resource server** hoặc phạm vi sử dụng đã xác định. API phải kiểm tra những thuộc tính bắt buộc, chẳng hạn **đơn vị phát hành (`iss`), đối tượng nhận (`aud`), thời gian (`exp`) và quyền (`scope`)** theo định dạng và chính sách đang dùng.
+Access tokens are issued for a specific **resource server** or scope. APIs must validate required claims—such as **issuer (`iss`), audience (`aud`), expiry (`exp`), and permissions (`scope`)**—per active format and policy.
 
-Một JWT có chữ ký hợp lệ **không tự động** là token phù hợp cho API hiện tại. Chữ ký giúp kiểm chứng tính toàn vẹn và nguồn theo khóa đúng, nhưng:
+A validly signed JWT **is not automatically** valid for the receiving API. Signatures verify integrity and origin under the right key, yet:
 
-- Không có nghĩa payload được mã hóa bí mật; nhiều JWT chỉ được mã hóa *biểu diễn* dạng Base64URL, không phải encryption.
-- Không có nghĩa token chưa hết hạn, đúng audience hoặc được phép làm mọi thao tác.
-- Không có nghĩa token có thể bị thu hồi ngay nếu resource server chỉ kiểm tra chữ ký và thời hạn.
+- Do not mean the payload is encrypted; standard JWTs are merely Base64URL-encoded, not confidential.
+- Do not prove the token is unexpired, matches audience, or permits every operation.
+- Do not enable instant revocation if the resource server verifies only signature and expiry.
 
-### Refresh token
+### Refresh Tokens
 
-Refresh token có thể cho phép lấy access token mới trong một thời gian dài hơn. Vì vậy rò rỉ refresh token có thể nghiêm trọng hơn rò rỉ access token ngắn hạn, tùy cơ chế ràng buộc, xoay và thu hồi.
+Refresh tokens can mint new access tokens over longer spans. Leaking a refresh token can therefore be far worse than leaking a short-lived access token, depending on binding, rotation, and revocation.
 
-Các lớp phòng vệ gồm:
+Defensive layers include:
 
-1. Hạn chế phạm vi và vòng đời token.
-2. Bảo vệ nơi lưu token; không đặt vào URL hoặc log.
-3. **Refresh token rotation** hoặc **sender-constraining** cho client phù hợp theo chính sách.
-4. Phát hiện **reuse** của refresh token đã bị thay thế; xử lý theo token family/rủi ro.
-5. Thu hồi khi đăng xuất, mất thiết bị, phát hiện rò rỉ hoặc thay đổi bảo mật có ảnh hưởng.
+1. Restrict token scopes and lifetimes.
+2. Protect storage; keep out of URLs and logs.
+3. Apply **refresh token rotation** or **sender-constraining** for appropriate clients per policy.
+4. Detect **reuse** of already-rotated refresh tokens; respond across the token family/risk tier.
+5. Revoke on logout, lost device, suspected leak, or impactful security edits.
 
-### ID token
+### ID Tokens
 
-ID token trong OIDC giúp client xác định thông tin về lần xác thực từ nhà cung cấp danh tính; **không được lấy ID token rồi dùng tùy tiện như access token** để gọi một resource API. Cần phân biệt chính xác token nào dùng cho API nào, với issuer/audience và validation logic riêng.
+OIDC ID tokens inform the client about the authentication event from the identity provider; **never arbitrarily repurpose an ID token as an access token** to call a resource API. Keep token types strictly segregated with dedicated issuer/audience validation.
 
-### Cơ chế ràng buộc token
+### Token-Binding Mechanisms
 
-**DPoP** hoặc **mTLS-bound access tokens** có thể giảm giá trị của việc chỉ sao chép chuỗi bearer token ở những kiến trúc được hỗ trợ. Tuy nhiên:
+**DPoP** or **mTLS-bound access tokens** reduce the value of copying raw bearer strings in supported architectures. However:
 
-- Client và resource server phải cùng triển khai, kiểm tra đúng các bằng chứng ràng buộc.
-- Khóa được dùng để tạo bằng chứng cần được bảo vệ.
-- Mã độc/XSS chạy trong chính client có thể **gây ra yêu cầu hợp lệ tại nơi giữ khóa** dù không lấy được khóa riêng.
-- Việc dùng cơ chế này không thay kiểm soát thời hạn, quyền, revocation và ứng cứu.
+- Both client and resource server must implement and verify binding proofs properly.
+- The key generating proofs must be protected.
+- Malware/XSS running inside the client can **trigger valid requests where the key resides** even without stealing the private key.
+- They do not replace lifetimes, scoping, revocation, or response workflows.
 
-Với tài khoản rủi ro cao, các biện pháp này có thể được cân nhắc như một lớp bổ sung, không phải quy tắc “mọi hệ thống cứ bật một header là chống được session theft”.
+For high-risk accounts, treat these as an extra defense layer rather than assuming "enabling one header stops all session theft."
 
-## 11. MFA chống phishing có giải quyết hoàn toàn session hijacking không?
+## 11. Does Phishing-Resistant MFA Completely Solve Session Hijacking?
 
-**Không.** Cần phân biệt hai giai đoạn:
+**No.** Separate two stages:
 
-| Giai đoạn | WebAuthn/FIDO2 có thể hỗ trợ gì? | Rủi ro còn lại |
+| Stage | What WebAuthn/FIDO2 Helps With | Remaining Risks |
 | --- | --- | --- |
-| **Đăng nhập ban đầu** | Bằng chứng mật mã ràng buộc với nguồn gốc dịch vụ hợp lệ, giúp chống nhiều dạng phishing chuyển tiếp thông tin xác thực | Thiết bị hoặc dịch vụ bị xâm phạm, recovery yếu, chính sách sai |
-| **Cấp phiên** | Chứng minh lần đăng nhập đạt phương thức xác thực được yêu cầu | Cookie/access token có thể cần bảo vệ riêng |
-| **Dùng phiên sau đăng nhập** | Dịch vụ có thể nhớ mức bảo đảm của lần xác thực trước | Bearer token bị chiếm, XSS thực hiện request, malware trên client |
-| **Thao tác nhạy cảm** | Có thể yêu cầu xác thực lại bằng WebAuthn/step-up và kiểm tra độ mới | Nếu phiên và client bị kiểm soát, vẫn phải cân nhắc xác thực giao dịch/ý định người dùng |
+| **Initial login** | Cryptographic proof bound to genuine service origin, defeating many credential-relay phishes | Compromised device or server, weak recovery, misconfigured policy |
+| **Session issuance** | Proves login satisfied the required auth method | Cookies/access tokens require separate protection |
+| **Post-login session use** | Service remembers the prior assurance level | Stolen bearer tokens, XSS-driven requests, endpoint malware |
+| **Sensitive actions** | Can demand fresh WebAuthn/step-up and check freshness | If both session and client are controlled, consider transaction/intent confirmation |
 
-TOTP/SMS mã ngắn có thể bị chuyển tiếp trong một số luồng phishing, còn WebAuthn ràng buộc origin giúp ngăn loại tấn công ấy. Nhưng nếu token phiên đã bị lấy **sau khi đăng nhập hợp lệ** qua đường khác, cơ chế xác thực ban đầu không tự biến một bearer token thành token ràng buộc thiết bị.
+Short OTPs can be phished in relay flows, whereas origin-bound WebAuthn stops that class. Yet if a session token leaks **after valid login** through another path, initial auth does not magically bind a bearer token to the device.
 
-**Không xem câu “đã bật MFA chống phishing” là đủ để bỏ qua session hardening, phòng XSS, quản trị endpoint và quy trình thu hồi.**
+**Never let "we enabled phishing-resistant MFA" justify skipping session hardening, XSS prevention, endpoint governance, and revocation.**
 
-## 12. Xác thực lại cho hành động nhạy cảm
+## 12. Reauthentication for Sensitive Actions
 
-Một cách hạn chế hậu quả khi phiên bị chiếm là không cho phiên cũ tự động thực hiện mọi hành động có rủi ro cao.
+One way to limit blast radius from a hijacked session is preventing an aged session from automatically performing high-risk operations.
 
-Ví dụ các hành động có thể cần **step-up hoặc reauthentication**:
+Actions commonly requiring **step-up or reauthentication**:
 
-- Thay đổi mật khẩu, email khôi phục hoặc yếu tố MFA.
-- Đăng ký trình xác thực mới và gỡ trình xác thực cũ.
-- Tạo API key có đặc quyền, cấp quyền quản trị hoặc thay chính sách bảo mật.
-- Xuất dữ liệu nhạy cảm với số lượng lớn.
-- Thực hiện giao dịch tài chính hoặc thay người thụ hưởng.
-- Vô hiệu nhật ký/cảnh báo hoặc thu hồi thiết bị giám sát.
+- Changing password, recovery email, or MFA factors.
+- Enrolling new authenticators and removing old ones.
+- Creating privileged API keys, granting admin roles, or editing security policies.
+- Bulk exporting sensitive data.
+- Executing financial transfers or modifying payout recipients.
+- Disabling logs/alerts or revoking monitoring agents.
 
-Yêu cầu xác thực lại cần xem **phương thức, độ mới và ngữ cảnh**. Một phiên được xác thực bằng MFA từ nhiều giờ trước không mặc nhiên đủ cho mọi thao tác. Với hệ thống liên kết danh tính, ứng dụng có thể sử dụng thông tin như `auth_time`, `acr` hoặc `amr` nếu chúng được IdP cung cấp và được kiểm tra đúng thỏa thuận; **không được tin một trường do client tự ghi**.
+Reauthentication rules must check **method, freshness, and context**. A session authenticated via MFA hours ago is not automatically sufficient for everything. In federated systems, apps can inspect claims like `auth_time`, `acr`, or `amr` when supplied by the IdP and validated under agreed contracts; **never trust client-written claims**.
 
-Step-up vẫn không chữa được mọi mã độc trên endpoint. Với thao tác cực kỳ nhạy cảm, có thể cần xác nhận **ý định/giao dịch** theo dữ liệu cụ thể và dùng quy trình phê duyệt tách biệt.
+Step-up still cannot defeat all endpoint malware. Ultra-sensitive actions may need **intent/transaction confirmation** showing exact details and separate approval workflows.
 
-### “Trusted device” và “remember this browser” có ý nghĩa gì?
+### What Do "Trusted Device" and "Remember This Browser" Mean?
 
-Nhiều dịch vụ cho phép tạm không hỏi lại MFA trên thiết bị quen thuộc. Thường đó là một cơ chế ghi nhớ thiết bị hoặc mức xác thực, không phải loại bỏ mọi rủi ro.
+Many services skip MFA prompts temporarily on familiar devices. This is a convenience state recording device/assurance recognition—not elimination of risk.
 
-Nếu cookie ghi nhớ thiết bị bị lộ hoặc máy bị chiếm, kẻ tấn công có thể hưởng lợi từ sự tin cậy đã cấp, tùy cơ chế. Cần đặt **thời hạn, khả năng thu hồi, điều kiện gắn với thiết bị và chính sách xác thực lại** cho thay đổi nhạy cảm.
+If a remember-device cookie leaks or the machine is compromised, attackers may inherit that trust depending on implementation. Enforce **expiration, revocation capability, device-binding conditions, and reauthentication rules** for sensitive edits.
 
-Không dùng địa chỉ IP hay chuỗi User-Agent làm “khóa thiết bị bất biến”: IP có thể đổi do mạng di động/VPN, User-Agent có thể bị giả, và ràng buộc cứng có thể khóa nhầm người hợp lệ.
+Never use IP addresses or User-Agent strings as an "immutable device lock": IPs shift on cellular/VPN networks, User-Agents are trivially spoofed, and rigid locks break legitimate access.
 
-## 13. Phát hiện hành vi chiếm phiên
+## 13. Detecting Session Hijacking
 
-Phòng vệ mạnh vẫn cần giám sát vì không có biện pháp đơn lẻ bao phủ mọi đường rò rỉ.
+Strong prevention still needs monitoring since no single control blocks every leak path.
 
-### Dấu hiệu đáng điều tra
+### Signals Worth Investigating
 
-- Phiên đang hoạt động đồng thời từ các bối cảnh thiết bị hoặc mạng rất khác nhau.
-- Có thay đổi vị trí/điều kiện đăng nhập khó giải thích trong khoảng thời gian ngắn.
-- Phiên bắt đầu thực hiện thao tác chưa từng có hoặc có độ rủi ro cao.
-- Một access/refresh token được dùng sau khi đã bị thu hồi hoặc token refresh đã xoay xuất hiện lại.
-- Có yêu cầu thay MFA, đổi email, tạo API key hoặc xuất dữ liệu ngay sau một sự kiện phiên bất thường.
-- Nhiều request bị từ chối do sai audience, token hết hạn, chứng minh DPoP không hợp lệ hoặc cơ chế binding thất bại.
+- Same session active concurrently from vastly different devices or network contexts.
+- Unexplained rapid shifts in location or login conditions.
+- Session suddenly performing unprecedented or high-risk actions.
+- Access/refresh token used after revocation, or a rotated refresh token reappearing.
+- Requests to alter MFA, email, API keys, or export data right after an anomalous session event.
+- Spikes in requests rejected for wrong audience, expired tokens, invalid DPoP proofs, or binding failures.
 
-Các dấu hiệu này **không tự chứng minh có tấn công**. Người hợp lệ có thể dùng VPN, đi công tác, đổi thiết bị hoặc sử dụng mạng di động. Hãy kết hợp tín hiệu, mức rủi ro và cơ chế phản hồi theo cấp độ để tránh khóa oan.
+These indicators **do not prove an attack alone**. Legitimate users run VPNs, travel, switch phones, and roam on cellular networks. Combine signals, risk tiers, and graduated responses to avoid false lockouts.
 
-### Lưu nhật ký thế nào mà không làm lộ token?
+### How to Log Without Leaking Tokens
 
-Nên ghi:
+Recommended fields:
 
-| Trường nên có | Giá trị phân tích |
+| Field to Capture | Analytical Value |
 | --- | --- |
-| Mã sự kiện/phiên **không phải token gốc** | Liên kết các sự kiện cùng một phiên |
-| Account ID theo chính sách riêng tư | Xác định phạm vi ảnh hưởng |
-| Thời gian tạo, xác thực lại, sử dụng và thu hồi | Xây dựng timeline |
-| Loại client, thiết bị, tín hiệu mạng phù hợp | Phát hiện bất thường và hỗ trợ điều tra |
-| Trạng thái MFA, mức bảo đảm, thời điểm xác thực | Phân biệt phiên cũ và step-up mới |
-| Thao tác nhạy cảm, kết quả kiểm tra quyền | Biết điều gì đã bị tác động |
-| Lý do kết thúc/thu hồi phiên | Phân biệt logout thường, timeout và xử lý sự cố |
+| Event/session ID **distinct from raw token** | Correlates events belonging to one session |
+| Privacy-compliant Account ID | Scopes impact |
+| Creation, reauth, usage, and revocation times | Builds incident timeline |
+| Client type, device, fitting network signals | Detects anomalies and aids triage |
+| MFA status, assurance level, auth timestamp | Distinguishes aged sessions from fresh step-up |
+| Sensitive action and authorization result | Shows what was impacted |
+| Session termination/revocation reason | Separates normal logout, timeout, and incident containment |
 
-**Không ghi nguyên cookie, `Authorization` header, access token, refresh token hoặc mã MFA vào log.** Nếu cần tương quan token, dùng một định danh phiên nội bộ, token identifier được thiết kế an toàn hoặc giá trị dẫn xuất có bảo vệ thay vì lưu bí mật gốc. Quyền xem log, retention và tuyến xuất log cũng thuộc mô hình đe dọa.
+**Never write raw cookies, `Authorization` headers, access tokens, refresh tokens, or MFA codes into logs.** To correlate tokens, log an internal session reference, secure token ID, or protected derived identifier instead of the raw secret. Log access, retention, and export pipelines are part of the threat model too.
 
-## 14. Ứng cứu khi nghi ngờ cookie hoặc token đã bị đánh cắp
+## 14. Responding When Cookie or Token Theft Is Suspected
 
-Mục tiêu ứng cứu gồm **chặn truy cập đang diễn ra**, **xác định phạm vi và tác động**, **xử lý nguồn rò rỉ** và **giúp người dùng phục hồi an toàn**.
+Goals include **halting ongoing access**, **determining scope and impact**, **closing the leak source**, and **helping users recover safely**.
 
-### Quy trình 8 bước
+### 8-Step Workflow
 
-1. **Ghi nhận dấu hiệu:** cảnh báo bất thường, báo cáo người dùng, token bị phát hiện trong log hoặc hoạt động nhạy cảm không do người dùng thực hiện.
-2. **Xác minh sơ bộ và phân loại mức độ:** tài khoản người dùng thường, tài khoản quản trị, token chỉ đọc hay token có quyền thay đổi; có dữ liệu nhạy cảm không.
-3. **Giảm thiểu ngay:** thu hồi phiên nghi vấn và refresh token liên quan; với rủi ro cao cân nhắc thu hồi mọi phiên/thiết bị của tài khoản theo quy trình đã phê duyệt.
-4. **Bảo vệ tài khoản:** đánh giá đổi mật khẩu, xác thực lại, kiểm tra MFA đã đăng ký, email khôi phục, API keys và quy tắc chuyển tiếp nếu phù hợp.
-5. **Xử lý nguồn rò rỉ:** XSS, endpoint malware, extension, proxy logging, token trong URL, tích hợp bên thứ ba hoặc lỗ hổng session lifecycle.
-6. **Điều tra hậu quả:** lập timeline thao tác, dữ liệu truy cập/xuất, thay đổi cấu hình và các phiên mới được tạo; lưu bằng chứng không chứa bí mật gốc.
-7. **Khôi phục sử dụng:** sau khi loại bỏ nguồn gây lộ, cấp phiên mới qua xác thực phù hợp, xác minh không còn token cũ hoạt động.
-8. **Đóng sự cố và cải tiến:** thông báo cho bên liên quan theo chính sách, cập nhật controls/test và theo dõi tái diễn.
+1. **Capture indicators:** anomaly alerts, user reports, tokens discovered in logs, or uninitiated sensitive activity.
+2. **Triage and classify severity:** standard user vs. admin account, read-only vs. mutating token scope, sensitive data exposure.
+3. **Contain immediately:** revoke suspect sessions and linked refresh tokens; for high risk, consider revoking all user sessions/devices per approved workflow.
+4. **Secure the account:** evaluate password rotation, reauthentication, enrolled MFA factors, recovery email, API keys, and forwarding rules as needed.
+5. **Remediate the leak source:** XSS, endpoint malware, extensions, proxy logging, tokens in URLs, third-party integrations, or session-lifecycle bugs.
+6. **Investigate impact:** build action timelines, accessed/exported data, configuration edits, and newly minted sessions; store evidence without raw secrets.
+7. **Restore access:** once the leak path is fixed, issue fresh sessions via sound auth and verify old tokens fail.
+8. **Close and improve:** notify stakeholders per policy, update controls/tests, and monitor for recurrence.
 
-**Lưu ý quan trọng:** thu hồi token hiện có không có tác dụng lâu dài nếu người dùng tiếp tục đăng nhập trên một thiết bị bị chiếm hoặc ứng dụng vẫn làm rò rỉ token qua cùng kênh.
+**Crucial warning:** revoking current tokens accomplishes little long-term if the user logs right back in on a compromised device or the app keeps leaking tokens down the same pipe.
 
-### Thu hồi có cần xoay khóa ký JWT không?
+### Does Revocation Require Rotating JWT Signing Keys?
 
-**Không mặc nhiên.** Nếu chỉ một token người dùng bị lộ nhưng khóa ký của dịch vụ vẫn an toàn, việc xoay khóa ký toàn hệ thống có thể không cần thiết và gây ảnh hưởng nhiều dịch vụ. Thay vào đó, xử lý thu hồi phiên/token, TTL, cơ chế kiểm tra trạng thái và nguồn rò rỉ.
+**Not by default.** If a single user token leaked while the service's signing key remained safe, global key rotation may be unnecessary and disruptive across services. Address it via session/token revocation, short TTLs, server-side status checks, and fixing the leak source.
 
-Nếu **khóa ký/token-signing key** thực sự bị lộ, phạm vi sự cố lớn hơn nhiều, khi đó cần một kế hoạch xoay khóa và vô hiệu hóa token theo kiến trúc. Hai tình huống phải được phân loại riêng.
+If the **token-signing key itself** was compromised, the blast radius is far wider—requiring planned key rotation and token invalidation per architecture. Classify token leaks separately from signing-key compromises.
 
-### Đăng xuất mọi thiết bị có đủ không?
+### Is "Log Out All Devices" Enough?
 
-Chỉ đủ nếu cơ chế “đăng xuất mọi thiết bị” thật sự **thu hồi tất cả loại phiên liên quan** trong phạm vi cần bảo vệ. Trong hệ thống SSO nhiều ứng dụng, có thể cần xử lý:
+Only if "log out all devices" genuinely **revokes every relevant session type** across the protected scope. In multi-app SSO environments, you may need to address:
 
-- Phiên của ứng dụng A, B, C.
-- Phiên ở nhà cung cấp danh tính.
-- Refresh tokens, access tokens chưa hết hạn và thiết bị đã cấp quyền.
-- Các phiên mobile/native không dùng cùng cookie browser.
-- Khóa API hoặc long-lived credentials nếu bị ảnh hưởng.
+- Local sessions in App A, B, and C.
+- The Identity Provider session.
+- Unexpired refresh tokens, access tokens, and authorized devices.
+- Native/mobile sessions independent of browser cookies.
+- API keys or long-lived credentials if impacted.
 
-Nhãn giao diện **“Logout all sessions”** không tự chứng minh những thành phần trên đều bị hủy; phải kiểm tra cơ chế và test thực tế.
+A UI label **"Logout all sessions"** does not guarantee all of those die; verify mechanics and test end-to-end.
 
-## 15. Case study: phiên được dùng trái phép sau MFA hợp lệ
+## 15. Case Study: Unauthorized Session Use After Valid MFA
 
-Giả sử dịch vụ quản lý tài khoản cho phép người dùng đăng nhập bằng mật khẩu và khóa bảo mật. Sau khi đăng nhập, dịch vụ cấp cookie phiên có thời gian sử dụng nhất định. Người dùng hoàn tất MFA vào buổi sáng; chiều cùng ngày, hệ thống phát hiện yêu cầu xuất dữ liệu với cùng định danh phiên nhưng hành vi khác thường.
+Assume an account service lets users log in with password and security key, issuing a fixed-lifetime session cookie. The user completes MFA in the morning; that afternoon, the system detects bulk data-export requests carrying the same session ID amid anomalous behavior.
 
-### Giả định điều tra
+### Investigative Assumptions
 
-- MFA ban đầu **thành công và hợp lệ**.
-- Có bằng chứng cho thấy session cookie bị lộ tại một thành phần log hoặc thiết bị, nhưng chưa xác định chính xác đường lộ.
-- Yêu cầu xuất dữ liệu **không cần xác thực lại**.
-- Dịch vụ chưa có khả năng thu hồi một phiên cụ thể ngay lập tức.
+- Initial MFA **succeeded legitimately**.
+- Evidence shows the session cookie exposed in a log component or device, exact vector still under review.
+- Data-export requests **did not require reauthentication**.
+- The service lacked immediate per-session revocation.
 
-### Phân tích
+### Analysis
 
-| Câu hỏi | Kết luận cần kiểm chứng |
+| Question | Conclusion to Verify |
 | --- | --- |
-| Yếu tố MFA có bị phá không? | Chưa có bằng chứng; sự cố có thể xảy ra ở vòng đời phiên |
-| Cookie có phải bearer token không? | Xem implementation; nếu chỉ cần cookie hợp lệ để truy cập, nguy cơ replay hiện hữu |
-| `HttpOnly` có bật không? | Cần kiểm tra, nhưng bật không chứng minh không có đường rò rỉ khác |
-| Phiên có bị ràng buộc không? | Xác định cơ chế và liệu request bất thường có vượt qua được |
-| Có step-up khi xuất dữ liệu không? | Nếu không, một phiên bị chiếm có thể đủ để làm thao tác nhạy cảm |
-| Có cơ chế thu hồi ngay không? | Nếu thiếu, exposure kéo dài tới khi token hết hạn hoặc có biện pháp khác |
-| Có thêm phiên hoặc API key được tạo không? | Cần tìm để tránh chỉ chặn một token mà bỏ sót quyền mới |
+| Was the MFA factor broken? | No evidence; compromise likely occurred in the session lifecycle |
+| Is the cookie a bearer token? | Check implementation; if valid cookie alone grants access, replay risk exists |
+| Was `HttpOnly` set? | Check, though setting it does not rule out other leak vectors |
+| Was the session bound? | Verify mechanism and whether anomalous requests passed it |
+| Was step-up enforced on export? | If absent, one stolen session suffices for high-impact exports |
+| Was immediate revocation available? | If missing, exposure lasts until expiry or other mitigations |
+| Were extra sessions or API keys created? | Investigate to avoid blocking one token while leaving persistent access |
 
-### Phương án cải tiến
+### Improvement Plan
 
-1. Ngăn token/cookie vào log và thu hẹp quyền xem log; kiểm tra toàn bộ đường xuất log.
-2. Dùng session ID khó đoán và cookie flags phù hợp, nhưng không coi đó là đủ.
-3. Thêm **server-side revocation** hoặc một cơ chế tương đương, kiểm tra hiệu lực phiên tại nơi cấp quyền.
-4. Giảm thời hạn phiên phù hợp rủi ro; thiết lập idle/absolute timeout.
-5. Yêu cầu xác thực lại cho xuất dữ liệu quy mô lớn hoặc thay yếu tố bảo mật.
-6. Ghi nhận hoạt động nhạy cảm, phát hiện bất thường nhưng tránh quyết định chỉ bằng IP.
-7. Diễn tập tình huống token bị lộ bằng tài khoản test và xác nhận việc thu hồi có hiệu lực.
+1. Keep tokens/cookies out of logs and restrict log access; audit all log-export pipelines.
+2. Use unpredictable session IDs and sound cookie flags, without treating them as sufficient alone.
+3. Add **server-side revocation** or equivalent, checking session validity at authorization boundaries.
+4. Shorten session lifetimes proportionally to risk; enforce idle/absolute timeouts.
+5. Mandate reauthentication for bulk exports or security-factor edits.
+6. Audit sensitive actions and detect anomalies without relying solely on IP.
+7. Run token-leak drills on test accounts and verify revocation actually terminates access.
 
-Kết luận của case study là **phải bảo vệ trạng thái sau khi MFA đã hoàn tất**, không phải “MFA vô dụng”. MFA vẫn cản trở nhiều nỗ lực chiếm tài khoản chỉ từ mật khẩu bị lộ.
+This case study proves **post-MFA session state must be protected**, not that "MFA is useless." MFA still defeated password-only takeover paths.
 
-## 16. Ma trận biện pháp và giới hạn còn lại
+## 16. Control Matrix and Remaining Limits
 
-| Biện pháp | Lớp bảo vệ | Rủi ro còn lại |
+| Control | Layer Protected | Residual Risk |
 | --- | --- | --- |
-| FIDO2/WebAuthn chống phishing | Đăng nhập và chống chuyển tiếp thông tin xác thực theo origin | Session sau đăng nhập vẫn cần bảo vệ |
-| `Secure`, `HttpOnly`, `SameSite` | Một số rủi ro truyền, script đọc cookie và cross-site requests | Endpoint compromise, XSS hành động trong phiên, log leakage |
-| Chống XSS và quản trị third-party scripts | Mã chạy trong ngữ cảnh web | Mã độc hệ điều hành hoặc lộ token từ backend |
-| Anti-CSRF và kiểm tra Origin phù hợp | Yêu cầu thay đổi trạng thái qua trình duyệt | Không thay chống XSS/session theft |
-| Token/session TTL ngắn | Giới hạn cửa sổ sử dụng | Kẻ tấn công vẫn có thể hành động khi token còn hiệu lực |
-| Refresh token rotation, reuse detection | Phát hiện/giảm một số đường lạm dụng refresh token | Không loại bỏ mọi access token còn sống |
-| Server-side revocation | Chấm dứt quyền phiên cụ thể khi phát hiện sự cố | Không sửa nguyên nhân làm lộ token |
-| Sender-constrained tokens | Giảm nguy cơ dùng token bị sao chép đơn lẻ | Mã độc trong client có thể sử dụng cơ chế ký hợp lệ |
-| Step-up cho thao tác nhạy cảm | Giới hạn quyền của phiên không đủ mới/mạnh | Không thay phân quyền và bảo vệ giao dịch |
-| Giám sát phiên, cảnh báo, audit | Phát hiện và hỗ trợ ứng cứu | Tín hiệu có false positives/false negatives |
-| Quản lý endpoint, giới hạn extension | Giảm khả năng chiếm dữ liệu phiên tại thiết bị | Không loại bỏ lỗ hổng phía server |
-| Quy trình recovery và đăng ký MFA chặt chẽ | Giảm bypass qua đường dự phòng | Phải kiểm tra cả IdP, ứng dụng và helpdesk |
+| Phishing-resistant FIDO2/WebAuthn | Login and origin-bound credential relay defense | Post-login sessions still need protection |
+| `Secure`, `HttpOnly`, `SameSite` | Certain transit, JS-read, and cross-site request risks | Endpoint compromise, XSS actions in session, log leaks |
+| XSS defenses and third-party script governance | Code execution inside web context | OS malware or backend token exposure |
+| Anti-CSRF and Origin checks | Browser state-changing requests | Does not replace XSS or session-theft defenses |
+| Short token/session TTLs | Caps usability window | Attackers can still act while unexpired |
+| Refresh token rotation & reuse detection | Detects/curbs certain refresh-token abuses | Does not kill all active access tokens |
+| Server-side revocation | Terminates specific session rights on incident | Does not fix the underlying leak source |
+| Sender-constrained tokens | Cuts value of standalone copied tokens | Client-resident malware can still invoke valid signing |
+| Step-up for sensitive actions | Restricts aged/low-assurance sessions | Does not replace authorization or transaction security |
+| Session monitoring, alerts, auditing | Detection and incident response support | Signals carry false positives/negatives |
+| Endpoint management, extension limits | Reduces local device session harvesting | Does not fix server-side vulnerabilities |
+| Tight MFA recovery and enrollment flows | Stops secondary-path bypasses | Must inspect IdP, apps, and helpdesk together |
 
-Mức ưu tiên phụ thuộc dữ liệu và quyền của phiên. Với dịch vụ thông tin công khai, TTL và session hardening có thể là trọng tâm. Với cổng quản trị hạ tầng hoặc tài khoản tài chính, cần cân nhắc cả reauthentication, sự kiện giao dịch, ràng buộc token và khả năng thu hồi nhanh.
+Prioritization depends on data sensitivity and session power. Low-sensitivity info portals may prioritize TTLs and cookie hardening; infrastructure admin consoles or financial accounts should consider reauthentication, transaction events, token binding, and rapid revocation.
 
-## 17. Thiết kế kiểm thử phòng thủ
+## 17. Designing Defensive Testing
 
-Kiểm thử nên sử dụng **tài khoản, token và môi trường thử được cấp phép**, không thu thập hoặc tái sử dụng phiên của người khác. Không cần thực hiện hành vi đánh cắp thực tế để kiểm tra nhiều yêu cầu bảo vệ.
+Testing should use **authorized test accounts, tokens, and environments**, never harvesting or replaying real users' sessions. Many safeguards can be verified without performing real-world theft.
 
-### 17.1. Kiểm tra cookie
+### 17.1. Cookie Checks
 
-- Sau đăng nhập, cookie phiên có `Secure` và `HttpOnly` phù hợp không?
-- `SameSite` được chọn theo luồng ứng dụng và có kiểm soát CSRF bổ sung không?
-- Cookie có dùng `__Host-` khi thích hợp, `Path=/` và không có `Domain` không?
-- Session ID có được đổi sau đăng nhập và khi nâng đặc quyền không?
-- Trình duyệt có gửi cookie qua các ngữ cảnh/host ngoài dự kiến không?
+- Post-login, do session cookies carry appropriate `Secure` and `HttpOnly` flags?
+- Is `SameSite` chosen for app flows and paired with CSRF defenses?
+- Does the cookie use `__Host-` where suitable, `Path=/`, and omit `Domain`?
+- Is the session ID rotated after login and privilege elevation?
+- Does the browser send the cookie to unintended hosts/contexts?
 
-### 17.2. Kiểm tra vòng đời phiên
+### 17.2. Session Lifecycle Checks
 
-- Sau logout, **chính token cũ** còn được máy chủ chấp nhận không?
-- Sau khi đổi mật khẩu hoặc gỡ MFA, những phiên nào phải bị thu hồi theo chính sách?
-- Idle timeout và absolute timeout có được cưỡng chế phía máy chủ không?
-- Khi admin thu hồi một phiên test, các request sau với token đó có bị từ chối không?
-- Access token đã hết hạn có bị từ chối ngay cả khi chữ ký hợp lệ không?
-- Khi refresh token rotation xảy ra, việc thử dùng lại token đã xoay có được xử lý theo chính sách không?
+- After logout, does the server still accept **the exact old token**?
+- After password changes or MFA removal, are linked sessions revoked per policy?
+- Are idle and absolute timeouts enforced server-side?
+- When an admin revokes a test session, are subsequent requests using that token rejected?
+- Are expired access tokens rejected even with valid signatures?
+- With refresh token rotation, is reusing an already-rotated token handled per policy?
 
-### 17.3. Kiểm tra thao tác nhạy cảm
+### 17.3. Sensitive Action Checks
 
-- Phiên đã xác thực quá lâu có được phép thay MFA hoặc xuất dữ liệu nhạy cảm không?
-- Nếu yêu cầu reauthentication, bằng chứng có thực sự được xác minh ở phía đáng tin không?
-- Các API có cùng yêu cầu như giao diện web không, hay giao diện chặn nhưng API không chặn?
-- Scope/quyền/token audience có được kiểm tra trước khi thao tác không?
-- Khi đăng xuất ứng dụng, IdP và các ứng dụng khác còn phiên nào hoạt động theo chính sách SSO?
+- Can an aged session change MFA or export sensitive data?
+- When reauthentication is required, is proof genuinely verified on a trusted backend?
+- Do APIs enforce the same rules as the web UI, or does only the UI block it?
+- Are scopes/privileges/token audience checked prior to execution?
+- On app logout, do the IdP and sibling apps retain sessions per SSO policy?
 
-### 17.4. Kiểm tra phát hiện và logging
+### 17.4. Detection and Logging Checks
 
-- Có log nguyên cookie, `Authorization` header hoặc refresh token không?
-- Có thể xác định phiên nào đã truy cập dữ liệu mà không lưu nguyên secret không?
-- Có cảnh báo khi thay MFA, tạo API key hoặc dùng phiên bất thường không?
-- Khi phát hiện token rò rỉ, người vận hành có thể thu hồi nhanh và kiểm chứng việc thu hồi không?
-- Bằng chứng điều tra có được lưu an toàn và giới hạn quyền/retention không?
+- Are raw cookies, `Authorization` headers, or refresh tokens logged?
+- Can responders trace which session accessed data without logging raw secrets?
+- Do alerts fire on MFA edits, API key creation, or anomalous session use?
+- When a token leak is simulated, can operators swiftly revoke and verify termination?
+- Is investigative evidence stored safely with restricted access and retention?
 
-### Tiêu chí đạt mẫu
+### Sample Pass Criteria
 
-| Kiểm thử | Kết quả kỳ vọng |
+| Test | Expected Outcome |
 | --- | --- |
-| Logout một phiên test | Request mới dùng session ID cũ bị từ chối |
-| Hết hạn phiên test | Không thể tiếp tục chỉ nhờ cookie đã hết hiệu lực phía máy chủ |
-| Thu hồi refresh token | Không dùng token đã thu hồi để xin quyền mới |
-| Step-up cho thay yếu tố MFA | Phiên cũ không đủ điều kiện nếu chưa xác thực lại đúng chính sách |
-| Kiểm tra log | Không có raw session/access/refresh token |
-| Cấp phiên sau đăng nhập | Session ID mới, ID cũ không được nâng quyền theo cách không mong muốn |
-| Cơ chế chống CSRF | Yêu cầu thay đổi trạng thái không hợp lệ bị từ chối theo thiết kế |
-| Phân quyền API | Token không đủ scope/audience không được dùng cho tài nguyên ngoài phạm vi |
+| Log out a test session | New requests carrying old session ID fail |
+| Expire a test session | Server rejects continued use via expired cookie |
+| Revoke refresh token | Revoked token cannot mint new access |
+| Step-up for MFA factor edit | Aged session fails without compliant reauthentication |
+| Inspect logs | Zero raw session/access/refresh tokens |
+| Post-login session issuance | Fresh session ID issued; old ID gains no elevated rights |
+| Anti-CSRF mechanism | Invalid state-changing request rejected per design |
+| API authorization | Token lacking scope/audience blocked from out-of-scope resources |
 
-Không giả định kiểm thử `HttpOnly` thành công sẽ làm mọi tình huống XSS vô hại. Phải kiểm thử an toàn cả hành vi ứng dụng và phương thức cấp quyền cho các thao tác.
+Never assume passing an `HttpOnly` test renders every XSS harmless. Safely verify both application behavior and action authorization.
 
-## 18. Những sai lầm phổ biến khi đánh giá sự cố
+## 18. Common Mistakes in Incident Evaluation
 
-| Ngộ nhận hoặc sai lầm | Vì sao thiếu chính xác? | Cách hiểu hoặc xử lý đúng |
+| Misconception or Mistake | Why It Is Inaccurate | Accurate Understanding / Action |
 | --- | --- | --- |
-| “Có MFA nên không thể bị chiếm phiên” | MFA thường bảo vệ lúc xác thực, token sống tiếp sau đó | Đánh giá cả vòng đời phiên |
-| “Kẻ tấn công phải biết OTP để dùng cookie” | Bearer session có thể đã đại diện cho MFA hoàn tất | Bảo vệ và thu hồi cookie/token |
-| “`HttpOnly` ngăn mọi tác động của XSS” | XSS có thể dùng phiên để thực hiện request | Chống XSS và xác minh thao tác nhạy cảm |
-| “`SameSite` giải quyết toàn bộ CSRF” | Tùy cookie/luồng và ngữ cảnh request | Thiết kế CSRF defense phù hợp |
-| “HTTPS là đủ để token không bị lộ” | Token có thể lộ tại endpoint, JS hoặc logs | Bảo vệ lưu trữ, runtime và log |
-| “JWT có chữ ký thì không bị đánh cắp” | Chữ ký không che nội dung hay chống sao chép bearer token | Kiểm soát scope, TTL, storage, revocation |
-| “JWT mã hóa sẵn mọi trường payload” | JWT thông thường không nhất thiết được mã hóa | Không lưu bí mật nhạy cảm trong payload dễ đọc |
-| “Đổi mật khẩu là đã logout mọi nơi” | Token phiên/refresh có thể vẫn hợp lệ | Thực thi và kiểm tra chính sách thu hồi |
-| “Xóa cookie là đã thu hồi bản sao bị mất” | Bản sao ở nơi khác có thể còn dùng được | Vô hiệu hóa phía máy chủ |
-| “Đổi khóa ký JWT là bước đầu tiên cho mọi token leak” | Có thể không cần nếu khóa ký vẫn an toàn | Phân loại token leak và signing-key compromise |
-| “Gắn IP cố định sẽ chống mọi session theft” | IP đổi hợp lệ, có NAT/VPN, có thể bị giả điều kiện | Xem IP là tín hiệu rủi ro, không phải bằng chứng bất biến |
-| “DPoP hoặc mTLS làm client bị nhiễm mã độc an toàn tuyệt đối” | Mã độc có thể gây request từ chính client giữ khóa | Kết hợp endpoint hardening và giới hạn hành động |
-| “FIDO2 bảo vệ cả cookie sau đăng nhập” | FIDO2 ràng buộc sự kiện xác thực với origin, không tự ràng buộc mọi bearer token | Bảo vệ phiên và sử dụng step-up khi cần |
-| “Đăng xuất IdP tức thì đăng xuất mọi ứng dụng” | RP sessions có thể được quản lý độc lập | Kiểm tra SSO logout/revocation end-to-end |
-| “Có cảnh báo IP mới thì chắc chắn có tấn công” | Người dùng có thể di chuyển, dùng VPN, mạng di động | Kết hợp nhiều tín hiệu và giảm false positives |
-| “Bật log đầy đủ token để dễ điều tra” | Bản thân log trở thành nguồn rò rỉ | Chỉ lưu định danh/tín hiệu không nhạy cảm |
+| "MFA prevents session hijacking" | MFA mainly guards authentication; tokens persist afterward | Evaluate the entire session lifecycle |
+| "Attackers must know the OTP to use a cookie" | A bearer session already represents completed MFA | Protect and revoke cookies/tokens |
+| "`HttpOnly` stops all XSS harm" | XSS can use the session to dispatch requests | Fix XSS and guard sensitive actions |
+| "`SameSite` solves all CSRF" | Depends on cookies, flows, and request contexts | Build explicit CSRF defenses |
+| "HTTPS prevents all token leaks" | Tokens leak via endpoints, JS, or logs | Harden storage, runtime, and logging |
+| "Signed JWTs cannot be stolen" | Signatures do not encrypt payloads or stop bearer copying | Control scope, TTL, storage, revocation |
+| "JWTs encrypt all payload fields by default" | Standard JWTs are unencrypted | Never put sensitive secrets in readable payloads |
+| "Changing password logs out everywhere" | Session/refresh tokens may remain valid | Enforce and test revocation policies |
+| "Clearing browser cookies revokes copied tokens" | Copies elsewhere may still work | Invalidate server-side |
+| "Rotate JWT signing key on every token leak" | Unnecessary if the signing key is safe | Separate token leaks from signing-key compromises |
+| "Pinning IP stops all session theft" | IPs change legitimately (NAT/VPN) and conditions can be spoofed | Treat IP as a risk signal, not an immutable lock |
+| "DPoP or mTLS makes malware-infected clients completely safe" | Malware can issue valid requests from the key-holding client | Pair with endpoint hardening and action limits |
+| "FIDO2 protects post-login cookies too" | FIDO2 binds auth to origin, not every bearer token | Protect sessions and enforce step-up as needed |
+| "IdP logout instantly ends every app session" | RP sessions may manage lifecycles independently | Test SSO logout/revocation end-to-end |
+| "A new IP alert proves an attack" | Users travel, use VPNs, or switch cellular networks | Combine multiple signals to cut false positives |
+| "Log full tokens to aid forensics" | Logs themselves become a leak source | Log non-sensitive IDs and signals only |
 
-## 19. Bài tập tình huống
+## 19. Case Exercises
 
-### Câu 1 — MFA hoàn thành nhưng phiên bị truy cập
+### Question 1 — MFA Completed Yet Session Accessed
 
-Một nhân viên dùng mật khẩu và TOTP để đăng nhập. Hai giờ sau xuất hiện thao tác không do nhân viên thực hiện, dùng cùng session ID. Có đủ bằng chứng kết luận TOTP đã bị phá chưa?
+An employee signs in with password + TOTP. Two hours later, uninitiated actions occur under the same session ID. Is there enough evidence to conclude TOTP was cracked?
 
-**Đáp án gợi ý:** Chưa. Có thể session cookie/token bị chiếm hoặc bị lạm dụng sau xác thực. Cần kiểm tra nguồn phiên, khả năng XSS, thiết bị, log và hành vi token, đồng thời thu hồi phiên nghi vấn.
+**Suggested answer:** No. The session cookie/token may have been stolen or abused post-auth. Inspect session origin, XSS exposure, endpoint state, logs, and token behavior while revoking the suspect session.
 
-### Câu 2 — Cookie `HttpOnly`
+### Question 2 — `HttpOnly` Cookie
 
-Một website đã bật `HttpOnly` nhưng vẫn có lỗ hổng XSS. Có thể khẳng định mã độc không làm được gì với tài khoản đang đăng nhập không?
+A website enables `HttpOnly` yet retains an XSS flaw. Can you assert scripts can do nothing to logged-in accounts?
 
-**Đáp án gợi ý:** Không. `HttpOnly` hạn chế JavaScript đọc cookie trực tiếp, nhưng mã XSS vẫn có thể khiến trình duyệt thực hiện các request được xác thực. Cần vá XSS và bảo vệ thao tác nhạy cảm.
+**Suggested answer:** No. `HttpOnly` blocks JS from reading the cookie directly, yet XSS can still make the browser send authenticated requests. Patch XSS and guard sensitive actions.
 
-### Câu 3 — Đăng xuất ở tab hiện tại
+### Question 3 — Logging Out of the Active Tab
 
-Người dùng nhấn Logout, trình duyệt xóa cookie, nhưng server chưa vô hiệu session ID. Tại sao vẫn nguy hiểm?
+A user clicks Logout, the browser clears the cookie, yet the server leaves the session ID valid. Why is this still dangerous?
 
-**Đáp án gợi ý:** Bản sao session ID ở nơi khác có thể tiếp tục được chấp nhận. Cần thu hồi phía máy chủ và xác minh request dùng ID cũ bị từ chối.
+**Suggested answer:** Any copy of that session ID elsewhere stays accepted. Enforce server-side revocation and verify requests using old IDs fail.
 
-### Câu 4 — Access token hết hạn nhanh
+### Question 4 — Short-Lived Access Tokens
 
-Một API phát access token có thời hạn ngắn nhưng refresh token lưu lâu dài và không có cơ chế thu hồi. Cửa sổ rủi ro có thực sự ngắn không?
+An API mints short-lived access tokens alongside unrevocable long-lived refresh tokens. Is the risk window truly short?
 
-**Đáp án gợi ý:** Không nhất thiết. Nếu refresh token bị lộ, kẻ tấn công có thể xin access token mới. Cần bảo vệ refresh token, giới hạn vòng đời, rotation/binding và revocation.
+**Suggested answer:** Not necessarily. If a refresh token leaks, attackers can mint fresh access tokens. Protect refresh tokens, bound lifetimes, apply rotation/binding, and support revocation.
 
-### Câu 5 — Passkey chống phishing
+### Question 5 — Phishing-Resistant Passkeys
 
-Một tài khoản dùng passkey/WebAuthn có user verification. Sau đó thiết bị bị nhiễm mã độc có quyền cao và phiên ứng dụng bị lạm dụng. Điều này có chứng minh WebAuthn không chống phishing không?
+An account uses passkeys/WebAuthn with user verification. Later, high-privilege endpoint malware abuses the app session. Does this prove WebAuthn isn't phishing-resistant?
 
-**Đáp án gợi ý:** Không. WebAuthn có thể chống một lớp phishing trong xác thực ban đầu, nhưng không tự ngăn malware hoặc chiếm phiên sau đăng nhập. Cần phân biệt mô hình tấn công.
+**Suggested answer:** No. WebAuthn stops a class of phishing at initial login, not post-login malware or session theft. Keep threat models distinct.
 
-### Câu 6 — JWT có chữ ký hợp lệ
+### Question 6 — Validly Signed JWTs
 
-API chấp nhận mọi JWT có chữ ký đúng, không kiểm tra `aud`, `iss` và `exp`. Có vấn đề gì?
+An API accepts any JWT with a valid signature without checking `aud`, `iss`, or `exp`. What is wrong?
 
-**Đáp án gợi ý:** Chữ ký không đủ để xác minh token phù hợp cho API và còn hiệu lực. API phải kiểm tra claims bắt buộc và chính sách thu hồi/độ mới tương ứng.
+**Suggested answer:** A signature alone does not prove the token targets this API or remains valid. Validate required claims and matching revocation/freshness rules.
 
-### Câu 7 — Token trong log
+### Question 7 — Tokens in Logs
 
-Một reverse proxy ghi nguyên `Authorization` header vào log để hỗ trợ điều tra. Vì sao đây là ranh giới tin cậy mới?
+A reverse proxy logs full `Authorization` headers to aid troubleshooting. Why does this create a new trust boundary?
 
-**Đáp án gợi ý:** Bất kỳ ai hoặc hệ thống nào truy cập log có thể tiếp xúc với bearer token. Cần che header nhạy cảm, giới hạn truy cập và rà soát những token đã bị ghi.
+**Suggested answer:** Anyone or any system reading logs gains access to bearer tokens. Mask sensitive headers, restrict log access, and rotate/revoke any exposed tokens.
 
-### Câu 8 — Phiên IP thay đổi
+### Question 8 — Session IP Changes
 
-Một người dùng đang làm việc trên điện thoại chuyển từ Wi-Fi sang mạng di động. IP thay đổi nhưng phiên vẫn hợp lệ. Hệ thống nên khóa vĩnh viễn tài khoản không?
+A mobile user switches from Wi-Fi to cellular data; IP changes while the session stays valid. Should the system permanently lock the account?
 
-**Đáp án gợi ý:** Không. IP là tín hiệu rủi ro và có thể thay đổi hợp lệ. Dùng nhiều tín hiệu cùng mức độ rủi ro để quyết định nhắc xác thực lại, cảnh báo hoặc chặn phù hợp.
+**Suggested answer:** No. IP is a risk signal that changes legitimately. Weigh multiple risk signals to decide on reauthentication prompts, alerts, or measured blocks.
 
-### Câu 9 — Tài khoản quản trị đổi MFA
+### Question 9 — Admin Account MFA Edits
 
-Một ứng dụng cho phép phiên đã đăng nhập từ hôm qua thêm khóa bảo mật mới mà không yêu cầu xác thực lại. Rủi ro gì?
+An application lets a session logged in yesterday add a new security key without reauthenticating. What is the risk?
 
-**Đáp án gợi ý:** Nếu phiên cũ bị chiếm, kẻ tấn công có thể đăng ký trình xác thực của họ và duy trì quyền truy cập. Cần step-up đủ mạnh, xác minh lại và cảnh báo thay đổi.
+**Suggested answer:** If that aged session was hijacked, attackers can enroll their own authenticator and keep access. Require strong step-up, re-verify, and send change alerts.
 
-### Câu 10 — SSO nhiều ứng dụng
+### Question 10 — Multi-App SSO
 
-Người dùng logout khỏi cổng danh tính nhưng vẫn truy cập được một ứng dụng đã có phiên riêng. Có nhất thiết là lỗi MFA không?
+A user signs out of the identity portal yet still accesses an app holding its own session. Is this automatically an MFA bug?
 
-**Đáp án gợi ý:** Không nhất thiết. Phiên IdP và RP có vòng đời riêng. Cần xem thiết kế single logout, token revocation, thời hạn và yêu cầu của tổ chức.
+**Suggested answer:** Not necessarily. IdP and RP sessions have separate lifecycles. Review single logout, token revocation, lifetimes, and organizational requirements.
 
-### Câu 11 — Sender-constrained token
+### Question 11 — Sender-Constrained Tokens
 
-Một API dùng token ràng buộc khóa DPoP. Điều này có làm mọi dạng tấn công XSS vô hại không?
+An API uses DPoP key-bound tokens. Does this render all XSS attacks harmless?
 
-**Đáp án gợi ý:** Không. Token ràng buộc khóa có thể giảm việc dùng token bị sao chép ở bên ngoài, nhưng mã XSS thực thi trong chính client có thể khiến client thực hiện request hợp lệ.
+**Suggested answer:** No. Key-bound tokens curb external replay of copied tokens, yet XSS running inside the client can drive the client to sign valid requests.
 
-### Câu 12 — Phản ứng sự cố
+### Question 12 — Incident Response
 
-Đội vận hành thu hồi phiên bị lộ, buộc đăng nhập lại nhưng không khắc phục extension độc hại trên thiết bị. Vì sao sự cố có thể lặp lại?
+Operations revokes leaked sessions and forces re-login without removing a malicious extension on the device. Why can the incident repeat?
 
-**Đáp án gợi ý:** Nguồn lộ phiên vẫn tồn tại; token mới có thể lại bị lộ hoặc bị lạm dụng. Cần đồng thời xử lý thiết bị/ứng dụng bị xâm phạm và xác minh các phiên mới an toàn.
+**Suggested answer:** The leak vector persists; newly minted tokens can be captured or abused again. Clean compromised devices/apps concurrently and verify new sessions safely.
 
-## 20. Checklist hoàn thiện mô hình đe dọa
+## 20. Threat Model Completion Checklist
 
-| Hạng mục | Câu hỏi bắt buộc |
+| Item | Mandatory Questions |
 | --- | --- |
-| **Phạm vi** | Những ứng dụng, API, IdP và thiết bị nào có liên quan? |
-| **Dữ liệu phiên** | Session IDs, cookies, access/refresh tokens nằm ở đâu? |
-| **Mức xác thực** | Phiên được cấp sau MFA nào, độ mới được lưu/kiểm tra ra sao? |
-| **Ranh giới client** | JS, extension, endpoint, storage có thể tiếp cận tài sản gì? |
-| **Ranh giới máy chủ** | Token có bị đưa vào URL, logs, tracing hoặc hỗ trợ khách hàng không? |
-| **Cookie controls** | `Secure`, `HttpOnly`, `SameSite`, scope, prefix có phù hợp? |
-| **XSS/CSRF** | Có phòng ngừa ở cả trình duyệt và phía dịch vụ không? |
-| **Token validation** | Issuer, audience, expiry, quyền và token binding có được xác minh? |
-| **TTL và rotation** | Idle/absolute timeout, refresh rotation, session regeneration có rõ? |
-| **Revocation** | Có thể thu hồi đúng phạm vi và kiểm tra token cũ bị từ chối không? |
-| **SSO** | Phiên IdP, RP và mobile clients được quản lý nhất quán không? |
-| **Sensitive actions** | Có xác thực lại/step-up và kiểm tra quyền cho thao tác nguy hiểm không? |
-| **Phát hiện** | Có tín hiệu bất thường, audit không chứa raw token và cảnh báo không? |
-| **Ứng cứu** | Có thể dừng truy cập, điều tra tác động và xử lý nguồn lộ không? |
-| **Recovery** | Đường thay mật khẩu, MFA, thiết bị hoặc API key có bị lợi dụng để duy trì phiên không? |
-| **Kiểm thử** | Có scenario an toàn chứng minh logout, revoke, expiry và step-up hoạt động không? |
+| **Scope** | Which apps, APIs, IdPs, and devices are involved? |
+| **Session data** | Where do session IDs, cookies, and access/refresh tokens live? |
+| **Auth level** | Which MFA produced the session, and how is freshness stored/checked? |
+| **Client boundary** | What assets can JS, extensions, endpoints, and local storage reach? |
+| **Server boundary** | Can tokens enter URLs, logs, tracing, or customer support? |
+| **Cookie controls** | Are `Secure`, `HttpOnly`, `SameSite`, scope, and prefixes fitting? |
+| **XSS/CSRF** | Are defenses active across both browser and server? |
+| **Token validation** | Are issuer, audience, expiry, privileges, and binding verified? |
+| **TTL & rotation** | Are idle/absolute timeouts, refresh rotation, and session regeneration clear? |
+| **Revocation** | Can scoped revocation run and reject old tokens cleanly? |
+| **SSO** | Are IdP, RP, and mobile client sessions governed consistently? |
+| **Sensitive actions** | Do dangerous operations demand reauth/step-up and privilege checks? |
+| **Detection** | Are anomalies monitored, secrets omitted from logs, and alerts active? |
+| **Response** | Can teams halt access, trace impact, and close the leak vector? |
+| **Recovery** | Can password/MFA/device/API-key flows be abused to sustain sessions? |
+| **Testing** | Do safe test scenarios verify logout, revocation, expiry, and step-up? |
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-1. **MFA bảo vệ quyết định xác thực, còn session cookie/token bảo vệ tính liên tục của phiên.** Cả hai phải được thiết kế an toàn.
-2. **Đánh cắp phiên không nhất thiết là phá MFA.** Một bearer token còn hiệu lực có thể được chấp nhận mà không yêu cầu lại yếu tố đã dùng khi đăng nhập.
-3. **Cookie, session ID, access token và refresh token khác vai trò.** Chính sách lưu trữ, thời hạn, quyền và thu hồi phải phù hợp từng loại.
-4. **`HttpOnly`, `Secure`, `SameSite` và HTTPS là các lớp phòng vệ cần thiết nhưng không bao phủ endpoint compromise, XSS hành động trong phiên hay log leakage.**
-5. **FIDO2/WebAuthn giúp chống phishing lúc xác thực, không tự miễn nhiễm cho mọi phiên sau đó.** Xem xét bảo vệ phiên, ràng buộc token và step-up theo rủi ro.
-6. **Đổi mật khẩu hay xóa cookie không mặc nhiên thu hồi mọi phiên.** Phải có cơ chế vô hiệu hóa phía dịch vụ và kiểm tra hiệu quả thực tế.
-7. **Phòng XSS, CSRF, bảo vệ thiết bị và tránh token trong log** quan trọng không kém các bước kiểm tra MFA.
-8. **Theo dõi, ứng cứu và phục hồi là một phần của xác thực.** Thu hồi token nhưng không xử lý nguồn gây lộ sẽ để nguy cơ tái diễn.
-9. **Bảo vệ thay đổi MFA và thao tác có đặc quyền** bằng xác thực lại đủ mới, đúng phương thức và đúng phạm vi.
-10. **Mô hình đe dọa phải ghi rõ tài sản, tác nhân, ranh giới và giả định**, thay vì kết luận “đã có MFA thì không còn nguy cơ”.
+1. **MFA protects authentication decisions, while session cookies/tokens protect session continuity.** Both must be securely designed.
+2. **Session theft is not necessarily breaking MFA.** A valid bearer token can be accepted without re-prompting login factors.
+3. **Cookies, session IDs, access tokens, and refresh tokens play distinct roles.** Storage, lifetimes, privileges, and revocation policies must fit each artifact.
+4. **`HttpOnly`, `Secure`, `SameSite`, and HTTPS are necessary defenses, yet do not cover endpoint compromise, in-session XSS actions, or log leakage.**
+5. **FIDO2/WebAuthn prevents phishing at authentication, without automatically shielding subsequent sessions.** Pair with session hardening, token binding, and risk-based step-up.
+6. **Password changes or clearing cookies do not automatically revoke every session.** Enforce server-side invalidation and test actual behavior.
+7. **XSS/CSRF prevention, device security, and keeping tokens out of logs** matter just as much as MFA checks.
+8. **Monitoring, response, and recovery belong to authentication security.** Revoking tokens without fixing the leak invites recurrence.
+9. **Guard MFA changes and privileged actions** with fresh, appropriately strong, scoped reauthentication.
+10. **Threat models must specify assets, actors, boundaries, and assumptions** instead of concluding "we have MFA, so we are safe."
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): khái niệm xác thực, phiên, xác thực lại và mức bảo đảm theo phiên bản hướng dẫn.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session IDs, cookie controls, hết hạn và thu hồi phiên.
-- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): phòng mã script không đáng tin trong website.
-- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): phòng các yêu cầu giả mạo dùng phiên của trình duyệt.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ token và quy trình OAuth.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): cơ chế ràng buộc token với bằng chứng kiểm soát khóa.
-- [W3C Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): xác thực mật mã theo origin và user verification.
-- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA, yêu cầu xác thực lại và bảo vệ recovery.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authentication concepts, sessions, reauthentication, and assurance levels per guidance version.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session IDs, cookie controls, expiration, and session revocation.
+- [OWASP Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): defending against untrusted scripts in websites.
+- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): defending against forged requests abusing browser sessions.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting OAuth tokens and workflows.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): binding tokens to proof of key possession.
+- [W3C Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): origin-bound cryptographic authentication and user verification.
+- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA, reauthentication requirements, and recovery protection.
 
-Khi triển khai thật, đối chiếu với **phiên bản tiêu chuẩn, kiến trúc token, trình duyệt, nhà cung cấp danh tính và mức rủi ro của hệ thống cụ thể**. Không có một thuộc tính cookie hay một cơ chế MFA đơn lẻ bảo vệ được mọi đường chiếm phiên.
+In production implementations, check **exact standard versions, token architectures, browsers, identity providers, and system-specific risk levels**. No single cookie flag or MFA mechanism protects every session-theft path.

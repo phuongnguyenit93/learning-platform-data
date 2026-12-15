@@ -1,140 +1,140 @@
-# Phân loại để làm gì?
+# Why Classify Data?
 
-## 1. Bài toán: không phải dữ liệu nào cũng cần được bảo vệ theo cùng một cách
+## 1. The Problem: Not All Data Requires the Same Protection
 
-Một hệ thống có thể đồng thời lưu mô tả sản phẩm để công bố công khai, tài liệu quy trình nội bộ, địa chỉ giao hàng, lịch sử thanh toán và khóa truy cập dịch vụ. Nếu mọi dữ liệu đều bị xử lý như nhau, tổ chức thường rơi vào một trong hai tình huống: bảo vệ quá ít đối với dữ liệu nhạy cảm hoặc áp dụng kiểm soát tốn kém cho cả thông tin không cần hạn chế.
+A single system may simultaneously store product descriptions for public release, internal procedure documents, shipping addresses, payment histories, and service access keys. If all data is handled identically, organizations usually fall into one of two traps: under-protecting sensitive data or applying costly controls to information that needs no restriction.
 
-**Phân loại dữ liệu (data classification)** là quá trình nhận diện và gắn mức độ nhạy cảm hoặc mức độ ảnh hưởng cho dữ liệu theo các tiêu chí đã thống nhất. Nhãn phân loại giúp trả lời các câu hỏi có thể triển khai thành quy tắc cụ thể:
+**Data classification** is the process of identifying and assigning a sensitivity or impact level to data according to agreed criteria. Classification labels help answer questions that translate into concrete rules:
 
-- Dữ liệu này chứa gì, thuộc về ai và đang nằm ở những đâu?
-- Nếu bị lộ, bị thay đổi trái phép hoặc không thể truy cập, hậu quả là gì?
-- Ai được xem, sử dụng, xuất hoặc chia sẻ dữ liệu, với mục đích nào?
-- Cần che giấu, mã hóa, giới hạn lưu giữ và xóa dữ liệu như thế nào?
-- Những bản sao trong log, hệ thống dự phòng và môi trường kiểm thử có được bảo vệ tương ứng không?
+- What does this data contain, whom does it belong to, and where does it reside?
+- If it is exposed, modified without authorization, or becomes unavailable, what are the consequences?
+- Who may view, use, export, or share the data, and for what purpose?
+- How must the data be masked, encrypted, retention-limited, and deleted?
+- Are copies in logs, backup systems, and test environments protected commensurately?
 
-Trong phạm vi **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, phân loại là điểm khởi đầu để thiết kế chính sách bảo vệ dữ liệu xuyên suốt vòng đời: kiểm kê, gắn nhãn nhạy cảm, xác định mục đích sử dụng và phạm vi chia sẻ, giảm thu thập không cần thiết, masking, retention, xóa dữ liệu và kiểm soát các bản sao. **Phân loại không tự tạo ra an toàn**; giá trị của nó nằm ở việc chuyển hiểu biết về dữ liệu thành các quyết định xử lý có thể thực thi và kiểm chứng.
+Within **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, classification is the starting point for designing lifecycle data protection policies: inventory, sensitivity labeling, defining usage purposes and sharing scope, reducing unnecessary collection, masking, retention, deletion, and controlling copies. **Classification does not create security by itself**; its value lies in turning understanding of data into enforceable, verifiable handling decisions.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể giải thích mục đích của phân loại dữ liệu, chọn mức bảo vệ tương xứng với rủi ro, liên hệ nhãn phân loại với chính sách thu thập–sử dụng–lưu trữ–chia sẻ–xóa, và phát hiện những vị trí dữ liệu nhạy cảm dễ bị bỏ sót.
+After this lesson, learners can explain the purpose of data classification, select protection levels proportionate to risk, connect classification labels to collection–use–storage–sharing–deletion policies, and spot locations where sensitive data is easily overlooked.
 
-## 2. Sáu mục đích chính của phân loại dữ liệu
+## 2. Six Primary Purposes of Data Classification
 
-### 2.1. Biết mình đang bảo vệ tài sản nào
+### 2.1. Knowing Which Assets You Are Protecting
 
-Không thể bảo vệ đầy đủ thứ mà tổ chức chưa nhận diện. Một bảng khách hàng có thể xuất hiện đồng thời trong cơ sở dữ liệu chính, kho phân tích, file CSV xuất tay, log gỡ lỗi, bản sao lưu và dữ liệu seed phục vụ kiểm thử. Phân loại buộc đội ngũ lập **danh mục dữ liệu (data inventory)**, xác định nguồn gốc, chủ sở hữu, nơi lưu trữ và đường đi của dữ liệu.
+An organization cannot adequately protect what it has not identified. A customer table may exist simultaneously in the primary database, an analytics warehouse, manual CSV exports, debug logs, backups, and test seed data. Classification compels teams to build a **data inventory**, identifying data sources, owners, storage locations, and data paths.
 
-Ví dụ: thông tin địa chỉ giao hàng được gắn nhãn nhạy cảm trong cơ sở dữ liệu chính nhưng bị ghi nguyên văn trong log HTTP. Việc phân loại theo *luồng dữ liệu*, thay vì chỉ theo bảng dữ liệu gốc, giúp phát hiện lỗ hổng ở log.
+For example: shipping address data is labeled sensitive in the primary database yet written in plaintext in HTTP logs. Classifying by *data flow* rather than solely by source table helps catch the gap in logs.
 
-### 2.2. Ưu tiên bảo vệ theo mức độ tác động
+### 2.2. Prioritizing Protection by Impact Level
 
-Nhãn phân loại cung cấp ngôn ngữ chung giữa kỹ thuật, bảo mật, pháp chế và nghiệp vụ để ưu tiên nguồn lực. Việc lộ khóa API đang hoạt động thường có hậu quả khác với việc lộ nội dung hướng dẫn đã công khai. Tùy dữ liệu, cần xem xét cả ba khía cạnh:
+Classification labels provide a common language across engineering, security, legal, and business teams to prioritize resources. Exposing an active API key usually carries different consequences than exposing published documentation. Depending on the data, all three dimensions must be considered:
 
-| Khía cạnh | Câu hỏi đánh giá | Ví dụ hậu quả |
+| Dimension | Assessment Question | Example Consequences |
 | --- | --- | --- |
-| **Bí mật (Confidentiality)** | Ai có thể bị ảnh hưởng nếu người không có quyền đọc được dữ liệu? | Lộ thông tin nhận dạng, bí mật kinh doanh, thông tin đăng nhập. |
-| **Toàn vẹn (Integrity)** | Hậu quả khi dữ liệu bị sửa sai hoặc giả mạo là gì? | Thay đổi tài khoản nhận hoàn tiền, sai giá bán, sai kết quả kiểm tra. |
-| **Sẵn sàng (Availability)** | Hậu quả nếu không thể truy cập dữ liệu đúng lúc là gì? | Không xử lý được đơn hàng, mất bằng chứng vận hành, gián đoạn dịch vụ. |
+| **Confidentiality** | Who could be harmed if unauthorized parties read the data? | Exposure of identity info, trade secrets, credentials. |
+| **Integrity** | What is the consequence if the data is corrupted or forged? | Altered refund destination account, wrong prices, falsified test results. |
+| **Availability** | What is the consequence if the data cannot be accessed on time? | Inability to process orders, loss of operational evidence, service disruption. |
 
-Một nhãn phân loại thường nhấn mạnh tính bí mật; khi quyết định kiểm soát, phải bổ sung yêu cầu về toàn vẹn và sẵn sàng. Không nên suy luận rằng dữ liệu ít nhạy cảm thì có thể sửa hoặc xóa tùy ý.
+A classification label often emphasizes confidentiality; when deciding controls, integrity and availability requirements must be added. Never infer that low-sensitivity data can be modified or deleted arbitrarily.
 
-### 2.3. Áp dụng kiểm soát phù hợp, nhất quán
+### 2.3. Applying Appropriate, Consistent Controls
 
-Phân loại giúp chuyển từ quyết định tùy hứng sang **chính sách xử lý dữ liệu**. Nhãn có thể chi phối quyền truy cập theo vai trò, điều kiện phê duyệt khi xuất dữ liệu, mã hóa khi truyền và khi lưu, masking trong giao diện, quy tắc ghi log và phạm vi đối tác được nhận dữ liệu.
+Classification shifts decisions from ad-hoc judgment to **data handling policies**. Labels can govern role-based access control, approval conditions for exports, encryption in transit and at rest, UI masking, logging rules, and the scope of partners eligible to receive data.
 
-Ví dụ, nhân viên giao hàng có thể cần xem địa chỉ của *đơn được phân công*, nhưng không cần tải toàn bộ địa chỉ của mọi khách hàng. Đây là việc kết hợp nhãn phân loại với **mục đích sử dụng, phạm vi đối tượng và nguyên tắc quyền tối thiểu**. Chỉ gắn nhãn `restricted` trên cột địa chỉ mà vẫn cho mọi tài khoản quản trị truy vấn tự do thì chưa đạt mục tiêu.
+For example, a delivery worker may need to see the address of *assigned orders*, without needing to download the addresses of all customers. This combines classification labels with **usage purpose, entity scope, and least-privilege principles**. Merely tagging the address column `restricted` while letting every admin account query freely falls short of the goal.
 
-### 2.4. Tạo cơ sở cho tối thiểu hóa dữ liệu
+### 2.4. Establishing a Basis for Data Minimization
 
-**Tối thiểu hóa dữ liệu (data minimization)** là chỉ thu thập, xử lý và duy trì lượng dữ liệu cần thiết cho mục đích hợp lệ đã xác định. Phân loại hỗ trợ việc này bằng cách làm rõ thông tin nào nhạy cảm, ai cần dùng và mức độ chi tiết cần thiết.
+**Data minimization** means collecting, processing, and retaining only the amount of data necessary for a defined valid purpose. Classification supports this by clarifying which information is sensitive, who needs it, and what level of detail is required.
 
-Ví dụ, để gửi thông báo trạng thái đơn hàng, ứng dụng có thể chỉ cần địa chỉ email hoặc kênh thông báo đã chọn; không nên mặc định yêu cầu thêm ngày sinh hay số giấy tờ tùy thân. Để lập báo cáo số lượng đơn theo tỉnh, thường có thể dùng số liệu tổng hợp thay cho danh sách địa chỉ chi tiết của từng người.
+For example, to send order-status notifications, an application may only need an email address or chosen notification channel; it should not request date of birth or national ID numbers by default. To report order counts by province, aggregated figures can usually replace lists of individual street addresses.
 
-**Điểm phân biệt:** phân loại trả lời *dữ liệu thuộc loại nào, cần được xử lý ra sao*; tối thiểu hóa trả lời *có cần thu thập hoặc tiếp tục giữ dữ liệu đó hay không*. Một dữ liệu được mã hóa rất tốt vẫn có thể là dữ liệu thu thập thừa.
+**Key distinction:** classification answers *what kind of data this is and how it must be handled*; minimization answers *whether collecting or continuing to keep that data is necessary*. Well-encrypted data can still be excessively collected data.
 
-### 2.5. Quản lý vòng đời và giới hạn chia sẻ
+### 2.5. Managing Lifecycle and Sharing Boundaries
 
-Dữ liệu thay đổi vị trí và hình thức từ khi được thu thập đến khi xóa. Nhãn phân loại tạo đầu vào cho chính sách về thời hạn lưu giữ (**retention**), lưu trữ dài hạn, sao lưu, xóa, hủy hoặc ẩn danh; đồng thời đặt giới hạn cho việc chia sẻ giữa nhóm nội bộ và bên thứ ba.
+Data changes location and form from collection until deletion. Classification labels feed into policies for **retention**, long-term archiving, backup, deletion, destruction, or anonymization; they also set boundaries for sharing across internal teams and third parties.
 
-Thời hạn cụ thể phải dựa vào mục đích nghiệp vụ, nghĩa vụ áp dụng và chính sách đã được phê duyệt; **không được suy ra thời hạn chỉ từ mức nhãn**. Hai bộ dữ liệu cùng mức `confidential` có thể có thời hạn lưu khác nhau. Khi hết thời hạn, cần xác định cách xóa cả bản gốc, bản xuất, bản sao có kiểm soát và xử lý dữ liệu còn trong bản sao lưu theo chu kỳ và quy trình khôi phục.
+Specific retention periods must rely on business purpose, applicable obligations, and approved policy; **retention periods must not be inferred solely from the label level**. Two datasets both rated `confidential` may have different retention periods. Upon expiration, define how to delete primary records, exports, and controlled copies, and how to handle data remaining in backups according to rotation cycles and restore procedures.
 
-### 2.6. Hỗ trợ kiểm tra, xử lý sự cố và trách nhiệm giải trình
+### 2.6. Supporting Audits, Incident Response, and Accountability
 
-Khi xảy ra truy cập bất thường, nhãn phân loại giúp nhóm ứng cứu xác định loại dữ liệu liên quan, phạm vi người bị ảnh hưởng và mức ưu tiên điều tra. Khi kiểm toán, tổ chức có thể đối chiếu **nhãn → chính sách → kiểm soát thực tế → bằng chứng**, chẳng hạn ai đã xuất dữ liệu, có phê duyệt không, log có che các trường nhạy cảm không.
+When anomalous access occurs, classification labels help responders identify the data types involved, affected scope, and investigation priority. During audits, the organization can trace **label → policy → actual control → evidence**, such as who exported data, whether approval existed, and whether logs masked sensitive fields.
 
-Phân loại cũng làm rõ người chịu trách nhiệm quyết định cách dùng dữ liệu (**data owner**), người vận hành các biện pháp kỹ thuật (**data custodian**) và người trực tiếp sử dụng dữ liệu theo quyền được cấp. Phân quyền trách nhiệm cụ thể tùy mô hình quản trị của tổ chức.
+Classification also clarifies who is accountable for deciding how data is used (**data owner**), who operates technical safeguards (**data custodian**), and who directly uses data under granted permissions. Exact responsibility splits depend on the organization's governance model.
 
-## 3. Từ nhãn phân loại đến hành vi bảo vệ
+## 3. From Classification Labels to Protective Actions
 
-Không có một bộ nhãn duy nhất đúng cho mọi tổ chức. Bảng sau là **ví dụ minh họa** về bốn mức để thấy nhãn có thể dẫn đến yêu cầu xử lý khác nhau; tên mức, ranh giới và yêu cầu cuối cùng phải được tổ chức phê duyệt.
+No single label set fits every organization. The table below is an **illustrative example** of four tiers showing how labels lead to different handling requirements; final tier names, boundaries, and requirements must be approved by the organization.
 
-| Mức minh họa | Dữ liệu điển hình | Tác động khi lộ trái phép | Hướng kiểm soát minh họa |
+| Illustrative Level | Typical Data | Impact of Unauthorized Exposure | Illustrative Controls |
 | --- | --- | --- | --- |
-| **Công khai (Public)** | Tài liệu sản phẩm đã duyệt xuất bản, thông báo công khai. | Thường thấp về bí mật; vẫn có yêu cầu tính đúng đắn và toàn vẹn. | Có thể công bố theo quy trình; kiểm soát quyền chỉnh sửa và tính toàn vẹn. |
-| **Nội bộ (Internal)** | Hướng dẫn vận hành chưa công bố, lịch làm việc nội bộ. | Ảnh hưởng hoạt động hoặc uy tín ở mức giới hạn. | Giới hạn trong người có nhu cầu công việc, quản lý kênh chia sẻ. |
-| **Mật (Confidential)** | Danh sách khách hàng, địa chỉ giao hàng, điều khoản hợp đồng không công bố. | Có thể xâm phạm quyền riêng tư hoặc gây thiệt hại cho tổ chức. | Phân quyền chi tiết, bảo vệ khi truyền/lưu, kiểm soát xuất dữ liệu và masking phù hợp. |
-| **Hạn chế nghiêm ngặt (Restricted)** | Khóa bí mật còn hiệu lực, token truy cập, dữ liệu định danh hoặc tài chính có tác động cao. | Có thể gây hậu quả nghiêm trọng nếu truy cập hoặc sử dụng sai. | Chỉ cấp cho người/hệ thống thật sự cần, quản lý bí mật chuyên dụng, giám sát truy cập và chia sẻ chặt chẽ. |
+| **Public** | Product docs approved for publication, public announcements. | Generally low for confidentiality; still requires accuracy and integrity. | Publishable via workflow; control edit rights and integrity. |
+| **Internal** | Unpublished operational guides, internal schedules. | Limited operational or reputational impact. | Restrict to personnel with business need; manage sharing channels. |
+| **Confidential** | Customer lists, shipping addresses, unpublished contract terms. | May infringe privacy or cause harm to the organization. | Granular access control, protection in transit/at rest, export controls, and appropriate masking. |
+| **Restricted** | Active secret keys, access tokens, high-impact identity or financial data. | May cause severe consequences if accessed or misused. | Grant only to strictly necessary people/systems, dedicated secrets management, strict access monitoring and sharing controls. |
 
-Một giá trị riêng lẻ có thể không nhạy cảm, nhưng khi ghép với dữ liệu khác lại nhận diện được một người hoặc tiết lộ hành vi của họ. Chẳng hạn mã đơn hàng có thể trở thành thông tin nhạy cảm nếu tra được tên, địa chỉ và lịch sử mua hàng. Vì vậy cần đánh giá **ngữ cảnh sử dụng, khả năng liên kết và quy mô tập dữ liệu**; không phân loại một trường chỉ dựa vào tên cột.
+An isolated value may be non-sensitive, yet when combined with other data can identify a person or reveal their behavior. For instance, an order ID can become sensitive if it looks up name, address, and purchase history. Thus **usage context, linkability, and dataset scale** must be evaluated; never classify a field solely by its column name.
 
-Ngoài mức nhạy cảm, chính sách hữu ích còn cần ghi rõ **mục đích sử dụng**, **vai trò được phép truy cập**, **phạm vi chia sẻ**, **thời hạn lưu**, **hệ thống đang chứa bản sao** và **điều kiện xóa**. Nhãn là đầu mối để áp dụng các chính sách này, không thay thế chúng.
+Beyond sensitivity level, a useful policy must also specify **usage purpose**, **authorized roles**, **sharing scope**, **retention period**, **systems holding copies**, and **deletion conditions**. Labels serve as anchors to apply these policies rather than replacing them.
 
-## 4. Quy trình phân loại phục vụ quyết định thực tế
+## 4. Practical Decision-Oriented Classification Workflow
 
 ```mermaid
 flowchart TD
-    A[Kiểm kê nguồn và luồng dữ liệu] --> B[Xác định chủ sở hữu và mục đích]
-    B --> C[Đánh giá độ nhạy cảm và tác động]
-    C --> D[Gắn nhãn và ghi nhận lý do]
-    D --> E[Áp dụng quyền truy cập, masking, chia sẻ, retention]
-    E --> F[Kiểm tra log, bản sao, dữ liệu kiểm thử và bản xuất]
-    F --> G[Theo dõi thay đổi và tái phân loại]
+    A[Inventory data sources and flows] --> B[Identify owners and purposes]
+    B --> C[Assess sensitivity and impact]
+    C --> D[Assign labels and document rationale]
+    D --> E[Enforce access, masking, sharing, and retention]
+    E --> F[Check logs, copies, test data, and exports]
+    F --> G[Monitor changes and reclassify]
     G --> C
 ```
 
-**Bước 1 — Kiểm kê.** Tìm dữ liệu đang được thu thập và sinh ra trong cơ sở dữ liệu, object storage, hàng đợi, API, báo cáo, file xuất, log, bản sao lưu và môi trường kiểm thử. Ghi nhận nguồn gốc, nơi nhận và luồng truyền giữa các hệ thống.
+**Step 1 — Inventory.** Find data collected and generated across databases, object storage, queues, APIs, reports, export files, logs, backups, and test environments. Record origins, destinations, and inter-system flows.
 
-**Bước 2 — Xác định mục đích.** Với mỗi tập dữ liệu, ghi mục đích sử dụng cụ thể, bên cần dùng, người chịu trách nhiệm và căn cứ/chính sách cho phép xử lý khi có yêu cầu. Nếu không giải thích được vì sao cần dữ liệu, đó là tín hiệu phải xem xét bỏ thu thập hoặc rút ngắn thời gian lưu.
+**Step 2 — Define purpose.** For each dataset, record the specific usage purpose, required consumers, accountable owner, and policy/basis permitting processing when required. If you cannot explain why data is needed, that is a signal to consider dropping collection or shortening retention.
 
-**Bước 3 — Đánh giá.** Xem xét nguy cơ lộ, sửa, mất khả năng truy cập; mức độ định danh; độ nhạy cảm của tổ hợp thông tin; số lượng bản ghi; bối cảnh người nhận và hậu quả có thể xảy ra. Tham khảo nghĩa vụ pháp lý và hợp đồng áp dụng cho dữ liệu liên quan.
+**Step 3 — Assess.** Evaluate risks of exposure, modification, and unavailability; identifiability; sensitivity of combined information; record volume; recipient context; and potential consequences. Consult applicable legal and contractual obligations for the relevant data.
 
-**Bước 4 — Gắn nhãn.** Ghi nhãn, lý do, chủ sở hữu và phạm vi áp dụng (bộ dữ liệu, trường, file hoặc đối tượng). Nếu cùng một tập dữ liệu chứa các trường có mức khác nhau, cần xác định cách áp dụng nhãn cho từng trường và cho bản xuất tổng hợp; không tự động hạ nhãn khi sao chép hoặc đổi định dạng.
+**Step 4 — Label.** Record the label, rationale, owner, and scope (dataset, field, file, or object). If a single dataset holds fields of varying levels, define how labels apply per field and to combined exports; never downgrade automatically upon copying or changing formats.
 
-**Bước 5 — Thực thi.** Chuyển nhãn thành các biện pháp đo được: kiểm soát truy cập, hạn chế truy vấn và tải xuống, mã hóa thích hợp, che dữ liệu trên giao diện/log, hạn chế chia sẻ, retention và xóa. Có thể áp dụng bằng quy tắc hệ thống hoặc các bước phê duyệt có ghi dấu vết.
+**Step 5 — Enforce.** Translate labels into measurable controls: access control, query and download restrictions, appropriate encryption, UI/log masking, sharing limits, retention, and deletion. Enforcement may use automated system rules or audited approval steps.
 
-**Bước 6 — Kiểm tra và cập nhật.** Kiểm tra nhãn còn bám theo dữ liệu khi xuất báo cáo, gửi thông điệp và sao lưu; rà soát khi mục đích, nguồn, người nhận hoặc yêu cầu quản lý thay đổi. Phân loại là quá trình liên tục, không chỉ là thao tác đặt tên một lần.
+**Step 6 — Verify and update.** Confirm labels stay attached when exporting reports, sending messages, and backing up; review when purposes, sources, recipients, or governance requirements change. Classification is an ongoing process, not a one-time naming exercise.
 
-### Bản ghi kiểm kê tối thiểu nên có gì?
+### What Should a Minimal Inventory Record Contain?
 
-| Thuộc tính | Ý nghĩa | Ví dụ giả định |
+| Attribute | Meaning | Hypothetical Example |
 | --- | --- | --- |
-| `data_asset` / `owner` | Tập dữ liệu và người chịu trách nhiệm. | `shipping_addresses` / chủ sở hữu nghiệp vụ đơn hàng. |
-| `purpose` | Mục đích được chấp thuận. | Giao hàng cho đơn đang xử lý. |
-| `classification` | Nhãn kèm lý do và phạm vi. | `confidential`: địa chỉ và số điện thoại của cá nhân. |
-| `allowed_access` | Vai trò và điều kiện truy cập. | Dịch vụ xử lý đơn và nhân sự giao vận theo đơn được giao. |
-| `sharing` | Bên nhận hoặc điều kiện xuất. | Chỉ chia sẻ dữ liệu cần thiết với đơn vị giao hàng được ủy quyền. |
-| `retention_rule` | Điều kiện giữ/xóa theo chính sách. | Xóa hoặc ẩn danh khi hết thời hạn đã phê duyệt và không còn nghĩa vụ lưu. |
-| `copies` / `review_date` | Nơi có bản sao và thời điểm cần xem lại. | DB, backup; kiểm tra lại khi tích hợp đối tác mới. |
+| `data_asset` / `owner` | Dataset and accountable person/unit. | `shipping_addresses` / order business owner. |
+| `purpose` | Approved purpose. | Delivering active orders. |
+| `classification` | Label with rationale and scope. | `confidential`: individual addresses and phone numbers. |
+| `allowed_access` | Roles and access conditions. | Order service and delivery staff per assigned order. |
+| `sharing` | Recipients or export conditions. | Share only necessary data with authorized delivery partners. |
+| `retention_rule` | Policy-based keep/delete condition. | Delete or anonymize once approved period ends and no retention obligation remains. |
+| `copies` / `review_date` | Where copies exist and when to review. | DB, backups; review upon new partner integration. |
 
-Đây là cấu trúc quản trị minh họa, không phải lược đồ bắt buộc cho mọi công cụ phân loại. Điều thiết yếu là **truy xuất được quyết định**, biết người có trách nhiệm và chứng minh các hệ thống xử lý đúng quyết định đó.
+This is an illustrative governance structure, not a mandatory schema for every classification tool. What is essential is **decision traceability**, clear accountability, and proof that systems enforce those decisions correctly.
 
-## 5. Tình huống xuyên suốt: một ứng dụng xử lý đơn hàng
+## 5. End-to-End Scenario: An Order-Processing Application
 
-Giả sử ứng dụng nhận đơn hàng, gửi xác nhận, chuyển thông tin sang đơn vị giao vận và tạo báo cáo vận hành. Nhóm phát triển phát hiện các trường sau:
+Suppose an application accepts orders, sends confirmations, passes details to a shipping carrier, and builds operational reports. The development team identifies the following fields:
 
-| Dữ liệu | Nhận định khi phân loại | Quyết định xử lý kéo theo |
+| Data | Classification Assessment | Resulting Handling Decision |
 | --- | --- | --- |
-| Mô tả sản phẩm đã xuất bản | Công khai theo quy trình duyệt nội dung. | Có thể hiển thị cho khách; hạn chế người được sửa. |
-| Email khách hàng | Thông tin cá nhân, cần phục vụ liên lạc theo mục đích xác định. | Chỉ cấp cho chức năng cần; che bớt trong giao diện không cần thấy toàn bộ. |
-| Tên, số điện thoại, địa chỉ nhận hàng | Có thể định danh cá nhân và tiết lộ vị trí. | Chia sẻ phần cần thiết cho giao vận; giới hạn truy cập theo đơn. |
-| Lịch sử mua hàng gắn với tài khoản | Khi liên kết có thể bộc lộ hành vi của khách hàng. | Phân quyền truy vấn, giới hạn mục đích phân tích và bản xuất. |
-| Access token kết nối dịch vụ | Bí mật kỹ thuật có thể cho phép truy cập thay mặt hệ thống. | Lưu trong nơi quản lý bí mật phù hợp, không ghi vào log hoặc dữ liệu kiểm thử. |
-| Báo cáo số đơn theo khu vực đã tổng hợp | Có thể ít nhạy cảm hơn dữ liệu đơn lẻ, nếu không thể suy ra khách cụ thể. | Xác minh nguy cơ tái nhận diện từ nhóm quá nhỏ trước khi hạ mức chia sẻ. |
+| Published product descriptions | Public per content approval workflow. | Displayable to customers; restrict who can edit. |
+| Customer email | Personal information required for communication under a defined purpose. | Expose only to needed functions; partially mask in UIs not needing the full address. |
+| Recipient name, phone, shipping address | Can identify an individual and reveal location. | Share needed portion with carrier; restrict access per order. |
+| Purchase history tied to account | When linked, may reveal customer behavior. | Restrict query permissions; limit analytics and export scope. |
+| Service connection access token | Technical secret enabling access on the system's behalf. | Store in appropriate secrets manager; never write to logs or test data. |
+| Aggregated order counts by region | Potentially less sensitive than individual records if specific customers cannot be inferred. | Verify re-identification risk from small groups before lowering sharing tier. |
 
-Ví dụ một quy tắc xử lý dữ liệu, viết dưới dạng YAML để dễ trao đổi giữa nhóm nghiệp vụ và kỹ thuật:
+Example of a data handling rule written in YAML for easy collaboration between business and engineering teams:
 
 ```yaml
-# Ví dụ chính sách minh họa; không phải cấu hình của sản phẩm cụ thể.
+# Illustrative policy example; not configuration for a specific product.
 data_asset: shipping_addresses
 classification: confidential
 purpose: fulfill_assigned_orders
@@ -150,46 +150,46 @@ test_data: synthetic_or_approved_deidentified_data
 retention: follow_approved_order_data_schedule
 ```
 
-Đoạn cấu hình chỉ biểu diễn **ý định chính sách**. Để có hiệu lực, dịch vụ phải kiểm tra quyền ở mỗi truy cập và lần xuất dữ liệu; lớp ghi log phải lọc đúng trường; lịch xóa và cơ chế kiểm soát bản sao phải được triển khai, quan sát và kiểm thử. `order_reference` cũng phải được đánh giá nếu có thể dùng để truy ngược đến khách hàng.
+This configuration snippet expresses only **policy intent**. To be effective, services must check permissions on every access and export; logging layers must filter the right fields; deletion schedules and copy controls must be implemented, observed, and tested. `order_reference` must also be evaluated if it can trace back to a customer.
 
-Khi đội sản phẩm đề xuất thêm trường *ngày sinh* vào biểu mẫu đặt hàng, quy trình phân loại làm nổi bật câu hỏi: **mục đích nào thực sự cần ngày sinh?** Nếu chức năng không cần và không có căn cứ xử lý phù hợp, giải pháp ưu tiên là không thu thập. Masking hay mã hóa trường không cần thiết không giải quyết được lý do thu thập thừa.
+When the product team proposes adding a *date of birth* field to the checkout form, the classification workflow highlights the question: **what purpose genuinely requires date of birth?** If the feature does not need it and lacks a valid processing basis, the preferred solution is not to collect it. Masking or encrypting an unnecessary field does not resolve the problem of over-collection.
 
-## 6. Vì sao phải theo nhãn tới log, bản sao và môi trường kiểm thử?
+## 6. Why Must Labels Follow Data into Logs, Backups, and Test Environments?
 
-Một nguyên tắc thực hành quan trọng là: **rủi ro của dữ liệu không biến mất chỉ vì dữ liệu được sao chép hoặc chuyển định dạng**. Các vị trí sau cần được kiểm tra trong phạm vi phân loại:
+An important practical principle is: **data risk does not disappear merely because data is copied or converted to another format**. The following locations must be checked within classification scope:
 
-- **Log và tracing:** thông điệp lỗi, request/response body và metadata có thể vô tình chứa tên, địa chỉ, token. Ưu tiên chỉ ghi trường phục vụ chẩn đoán, thực hiện lọc/che dữ liệu trước khi log và giới hạn quyền đọc log.
-- **Bản sao lưu và phục hồi:** bản sao có thể giữ dữ liệu đã xóa khỏi hệ thống hoạt động. Cần có chính sách lưu/xóa bản sao, hạn chế truy cập, bảo vệ khi lưu và quy trình xử lý dữ liệu được phục hồi trở lại.
-- **Môi trường kiểm thử:** tránh sao chép dữ liệu sản xuất nguyên dạng. Dùng dữ liệu tổng hợp nhân tạo hoặc dữ liệu đã khử định danh phù hợp với rủi ro; kiểm tra khả năng liên kết tái nhận diện trước khi coi dữ liệu an toàn hơn.
-- **Kho dữ liệu và báo cáo:** phép ghép bảng có thể làm tăng độ nhạy cảm; báo cáo tổng hợp có thể cần điều kiện về số lượng nhóm và khả năng suy ra cá nhân.
-- **File xuất và tích hợp đối tác:** nhãn cần được xem xét ở mỗi lần xuất, tải xuống hoặc truyền sang đơn vị khác. Một đối tác được nhận dữ liệu để giao hàng không mặc nhiên được dùng dữ liệu ấy cho tiếp thị.
+- **Logs and tracing:** error messages, request/response bodies, and metadata can accidentally contain names, addresses, and tokens. Prefer logging only diagnostic fields, filtering/masking before logging, and restricting log read permissions.
+- **Backups and recovery:** backups may retain data already deleted from active systems. Define copy retention/deletion policies, access restrictions, protection at rest, and procedures for handling data restored back into production.
+- **Test environments:** avoid copying production data as-is. Use synthetic data or de-identified data commensurate with risk; verify linkage/re-identification risk before treating data as safer.
+- **Data warehouses and reports:** table joins can elevate sensitivity; aggregate reports may require thresholds on group sizes and individual inference checks.
+- **Export files and partner integrations:** labels must be evaluated on every export, download, or external transfer. A partner receiving data for delivery is not automatically permitted to use that data for marketing.
 
-**Masking** thường là che một phần dữ liệu khi hiển thị hoặc ghi log (ví dụ chỉ để lộ vài ký tự cần xác nhận). **Bút danh hóa (pseudonymization)** thay thế định danh trực tiếp bằng mã tham chiếu nhưng vẫn có thể liên kết lại nhờ thông tin bổ sung; dữ liệu vẫn có thể cần bảo vệ như dữ liệu cá nhân. **Ẩn danh hóa (anonymization)** hướng đến việc không còn xác định cá nhân bằng phương tiện hợp lý trong bối cảnh áp dụng; không được coi đổi tên cột hoặc băm một định danh là tự động ẩn danh. Những biện pháp này hỗ trợ giảm rủi ro, nhưng không tự thay thế quyết định phân loại.
+**Masking** typically hides part of the data on display or in logs (e.g., revealing only a few confirmation characters). **Pseudonymization** replaces direct identifiers with reference codes yet can still be re-linked using additional information; data may still require protection as personal data. **Anonymization** aims to ensure individuals are no longer identifiable by reasonable means in the applied context; renaming columns or hashing an identifier must never be treated as automatic anonymization. These measures help reduce risk, yet do not replace classification decisions by themselves.
 
-## 7. Những sai lầm thường gặp
+## 7. Common Mistakes
 
-| Sai lầm | Vì sao không đạt mục đích | Cách tiếp cận tốt hơn |
+| Mistake | Why It Misses the Goal | Better Approach |
 | --- | --- | --- |
-| Chỉ phân loại bảng trong cơ sở dữ liệu chính. | Bỏ sót bản xuất, log, sự kiện, backup và dữ liệu kiểm thử. | Lập bản đồ luồng dữ liệu và kiểm tra các bản sao. |
-| Coi mọi dữ liệu “nội bộ” là an toàn để gửi cho mọi nhân viên. | Quyền truy cập vẫn có thể vượt nhu cầu công việc. | Kết hợp nhãn với mục đích, vai trò, phạm vi đối tượng và quyền tối thiểu. |
-| Coi mã hóa là lý do cho phép thu thập thêm. | Mã hóa giảm một số rủi ro, không tạo ra nhu cầu sử dụng hợp lệ. | Xác định mục đích và loại bỏ dữ liệu không cần ngay từ thiết kế. |
-| Gắn nhãn một lần rồi không xem lại. | Đối tác, mục đích, tập dữ liệu và khả năng liên kết có thể thay đổi. | Đặt điều kiện tái phân loại khi luồng xử lý hoặc tác động thay đổi. |
-| Tự hạ nhãn sau khi băm, masking hoặc tổng hợp. | Dữ liệu có thể vẫn liên kết hoặc tái nhận diện được. | Đánh giá rủi ro của đầu ra và bối cảnh người nhận trước khi đổi nhãn. |
-| Có bảng phân loại nhưng không triển khai kiểm soát. | Nhãn không thể tự chặn truy cập, xuất dữ liệu hay ghi log. | Liên kết mỗi loại dữ liệu với quy tắc kỹ thuật, người chịu trách nhiệm và bằng chứng kiểm tra. |
+| Classifying only tables in the primary database. | Misses exports, logs, events, backups, and test data. | Map data flows and inspect copies. |
+| Treating all "internal" data as safe to send to all staff. | Access may still exceed business need. | Combine labels with purpose, role, entity scope, and least privilege. |
+| Treating encryption as justification for extra collection. | Encryption reduces certain risks; it creates no valid usage need. | Define purpose and eliminate unnecessary data by design. |
+| Labeling once and never reviewing. | Partners, purposes, datasets, and linkability can change. | Set reclassification triggers when processing flows or impacts change. |
+| Auto-downgrading labels after hashing, masking, or aggregation. | Data may still be linkable or re-identifiable. | Assess output risk and recipient context before changing labels. |
+| Having a classification matrix without implementing controls. | Labels cannot block access, exports, or logging on their own. | Bind each data category to technical rules, owners, and audit evidence. |
 
-## 8. Kiểm tra một quyết định phân loại có hữu ích không
+## 8. Checking Whether a Classification Decision Is Useful
 
-Một quyết định phân loại nên đủ rõ để người khác áp dụng nhất quán. Hãy thử kiểm tra bằng các câu hỏi sau:
+A classification decision should be clear enough for others to apply consistently. Test it with these questions:
 
-1. Tập dữ liệu, trường dữ liệu và các bản sao liên quan đã được liệt kê chưa?
-2. Nhãn có lý do dựa trên tác động và ngữ cảnh, thay vì chỉ dựa vào tên cột, không?
-3. Mục đích xử lý, người chịu trách nhiệm, vai trò được phép dùng và giới hạn chia sẻ đã cụ thể chưa?
-4. Có trường nào đang được thu thập, sao chép hoặc giữ lâu hơn nhu cầu thực tế không?
-5. Quy tắc masking, log, bản xuất, backup, dữ liệu kiểm thử và retention có thực hiện được không?
-6. Có cách kiểm tra sự tuân thủ và xem lại nhãn khi hệ thống thay đổi không?
+1. Have the dataset, fields, and related copies been listed?
+2. Does the label have a rationale grounded in impact and context rather than column names alone?
+3. Are the processing purpose, accountable owner, authorized roles, and sharing limits concrete?
+4. Are any fields being collected, copied, or kept longer than actual need?
+5. Are masking, logging, export, backup, test-data, and retention rules actionable?
+6. Are there ways to verify compliance and review labels when the system changes?
 
-**Bài tập ngắn.** Đội vận hành muốn đưa toàn bộ cơ sở dữ liệu đơn hàng thật sang môi trường thử nghiệm để tái hiện một lỗi hiển thị. Cơ sở dữ liệu chứa tên, địa chỉ, số điện thoại và lịch sử mua hàng. Hãy trả lời: nhãn nào cần xem xét, rủi ro lan truyền nằm ở đâu, và phương án nào đáp ứng nhu cầu sửa lỗi với ít dữ liệu hơn?
+**Short exercise.** The operations team wants to copy the entire real orders database to a test environment to reproduce a display bug. The database contains names, addresses, phone numbers, and purchase histories. Answer: which labels require consideration, where do propagation risks lie, and what option satisfies debugging needs with less data?
 
-**Gợi ý phân tích:** nhận diện các trường và tổ hợp dữ liệu nhạy cảm; không tự hạ nhãn vì chuyển sang môi trường thử nghiệm; xác định đúng bản ghi/trường cần tái hiện; ưu tiên dữ liệu tổng hợp nhân tạo hoặc dữ liệu đã khử định danh được kiểm chứng; kiểm soát quyền, thời hạn giữ, log và việc xóa dữ liệu thử nghiệm sau khi hoàn tất. Phương án cuối cùng phải phù hợp chính sách và bối cảnh cụ thể của tổ chức.
+**Analysis hints:** identify sensitive fields and combinations; do not lower labels merely because data moves to a test environment; pinpoint the exact records/fields needed to reproduce the bug; prefer synthetic data or verified de-identified data; control access, retention duration, logs, and deletion of test data once finished. The final approach must fit organizational policy and specific context.
 
-Phân loại dữ liệu thành công khi nhãn giúp đội ngũ **ra quyết định nhất quán và giảm được rủi ro thực tế**: biết dữ liệu ở đâu, có thật sự cần hay không, ai được sử dụng, phải bảo vệ đến mức nào và khi nào cần ngừng lưu giữ. Đó là nền tảng để kết nối quản trị dữ liệu với kiểm soát kỹ thuật trong toàn bộ vòng đời.
+Data classification succeeds when labels help teams **make consistent decisions and reduce real risk**: knowing where data lives, whether it is truly needed, who may use it, how strictly it must be protected, and when retention must end. That forms the foundation connecting data governance with technical controls across the entire lifecycle.

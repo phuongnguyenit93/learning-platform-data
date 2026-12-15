@@ -1,143 +1,143 @@
-# Suspicious login — Đăng nhập đáng ngờ
+# Suspicious login
 
-## 1. Suspicious login là gì?
+## 1. What is a Suspicious Login?
 
-**Suspicious login** là một lần đăng nhập hoặc một chuỗi hoạt động xác thực có tín hiệu cho thấy tài khoản có thể đang bị người khác sử dụng, credential có thể đã bị lộ, hoặc request đang bị thao túng. Tín hiệu có thể đến từ thiết bị mới, mạng bất thường, mật khẩu bị thử trên nhiều tài khoản, MFA prompt không do người dùng khởi tạo, passkey/credential vừa được thêm, hoặc session tiếp tục hoạt động theo cách không phù hợp.
+A **suspicious login** is a sign-in event or sequence of authentication activities containing signals that indicate an account may be used by someone else, credentials may have been exposed, or requests are being manipulated. Signals can come from a new device, unusual network, password attempts across multiple accounts, uninitiated MFA prompts, a newly added passkey/credential, or a session continuing activity in an anomalous manner.
 
-Ví dụ: Huy thường đăng nhập hệ thống công việc từ laptop cá nhân bằng passkey. Một tối, hệ thống ghi nhận nhiều lần thử mật khẩu thất bại cho tài khoản của Huy, sau đó có một đăng nhập thành công từ browser chưa từng thấy. Vài phút sau, tài khoản yêu cầu thêm phương thức MFA và đổi email khôi phục. Chuỗi sự kiện này đáng điều tra vì có thể là credential stuffing tiếp theo là chiếm tài khoản và thiết lập persistence.
+Example: Huy normally signs into his work system from his personal laptop using a passkey. One evening, the system records multiple failed password attempts for Huy's account, followed by a successful login from an unseen browser. Minutes later, the account attempts to add an MFA method and change the recovery email. This sequence warrants investigation because it may indicate credential stuffing followed by account takeover and establishing persistence.
 
-Một lần đăng nhập từ thiết bị mới hoặc IP mới chưa đủ kết luận tài khoản đã bị chiếm. Người dùng có thể đổi điện thoại, đi công tác, dùng VPN hoặc chuyển mạng. Hệ thống cần kết hợp tín hiệu, xác định request thành công hay thất bại, đánh giá mức tin cậy của nguồn và chọn hành động tương xứng.
+A single sign-in from a new device or new IP is not enough to conclude the account was compromised. A user may have changed phones, traveled for work, used a VPN, or switched networks. The system must correlate signals, distinguish succeeded vs. failed requests, evaluate source trustworthiness, and take proportional action.
 
-Trong mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**, xử lý đăng nhập đáng ngờ kết nối credential, phishing, MFA, passkey, session, token, risk-based authentication và account recovery. Mục tiêu là phát hiện dấu hiệu sớm, giảm khả năng attacker duy trì quyền truy cập và hướng dẫn người dùng xác minh sự kiện qua kênh an toàn.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, handling suspicious logins connects credentials, phishing, MFA, passkeys, sessions, tokens, risk-based authentication, and account recovery. The objective is early detection, limiting attacker persistence, and guiding users to verify events via safe channels.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt login attempt đáng ngờ, đăng nhập thành công bất thường và session bị nghi chiếm.
-- Nhận diện tín hiệu liên quan tới phishing, credential stuffing, AiTM, MFA fatigue và token theft.
-- Kết hợp tín hiệu mà không kết luận chỉ từ IP, vị trí hoặc fingerprint.
-- Thiết kế luồng cảnh báo và xác minh “Đây có phải bạn không?” an toàn.
-- Xây dựng quy trình phản ứng khi người dùng xác nhận hoặc phủ nhận một lần đăng nhập.
-- Bảo vệ session, token, authenticator và recovery channel sau sự cố.
-- Thiết kế telemetry, audit, rate limit, privacy và kiểm thử phát hiện.
+- Distinguish suspicious login attempts, anomalous successful logins, and suspected hijacked sessions.
+- Recognize signals linked to phishing, credential stuffing, AiTM, MFA fatigue, and token theft.
+- Correlate signals without drawing conclusions solely from IP, location, or fingerprint.
+- Design safe "Was this you?" alert and verification flows.
+- Build response workflows when users confirm or deny a login.
+- Protect sessions, tokens, authenticators, and recovery channels post-incident.
+- Design telemetry, auditing, rate limits, privacy, and detection testing.
 
-## 2. Phân loại sự kiện đăng nhập đáng ngờ
+## 2. Classifying Suspicious Login Events
 
-Không phải mọi sự kiện đều có cùng ý nghĩa. Cần phân biệt ít nhất ba nhóm:
+Not every event carries the same meaning. Distinguish at least three categories:
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Category | Example | Meaning |
 |---|---|---|
-| Attempt bất thường nhưng thất bại | Password spraying, OTP sai nhiều lần, request từ bot | Có dấu hiệu dò tìm hoặc lạm dụng; chưa chứng minh attacker đã vào được |
-| Đăng nhập thành công bất thường | Credential hợp lệ từ thiết bị mới, MFA được phê duyệt ngoài ý muốn | Có thể là người dùng hợp lệ hoặc credential/session đã bị chiếm |
-| Hoạt động sau đăng nhập đáng ngờ | Thêm passkey, đổi recovery email, tạo API key, tải dữ liệu lớn | Có thể là persistence hoặc hành động của attacker sau khi chiếm session |
+| Anomalous but failed attempt | Password spraying, repeated wrong OTPs, bot requests | Indicates probing or abuse; does not prove attacker gained access |
+| Anomalous successful login | Valid credentials from new device, unintended MFA approval | Could be legitimate user or compromised credential/session |
+| Suspicious post-login activity | Adding passkey, changing recovery email, creating API key, bulk data download | Could indicate persistence or attacker actions after hijacking session |
 
-Một hệ thống chỉ gửi cảnh báo sau login thành công có thể bỏ lỡ giai đoạn dò mật khẩu và MFA fatigue. Ngược lại, nếu gửi cảnh báo cho mọi lần gõ sai mật khẩu, người dùng sẽ bị quá tải thông báo. Cần phân loại theo mức độ, tần suất, account impact và khả năng xác minh.
+A system that alerts only on successful logins may miss password-guessing and MFA fatigue phases. Conversely, alerting on every mistyped password overwhelms users with notifications. Classify by severity, frequency, account impact, and verifiability.
 
-### Attempt, authentication và session là ba điểm khác nhau
+### Attempt, Authentication, and Session Are Three Distinct Points
 
-- **Login attempt:** request đang cố xác thực. Nó có thể bị từ chối trước khi tạo session.
-- **Authentication result:** kết quả xác minh credential và các yếu tố bổ sung.
-- **Session activity:** request sử dụng trạng thái đã xác thực; attacker có thể dùng cookie/token bị đánh cắp mà không cần đăng nhập lại.
+- **Login attempt:** an authentication request. It may be rejected before a session is created.
+- **Authentication result:** the outcome of verifying credentials and additional factors.
+- **Session activity:** requests using an authenticated state; an attacker may use stolen cookies/tokens without logging in again.
 
-Vì vậy, cảnh báo “đăng nhập mới” cần nói rõ đó là lần thử thất bại, đăng nhập thành công hay hoạt động từ session hiện có. Không mô tả một lần thử thất bại như thể attacker đã truy cập được tài khoản.
+Therefore, "new login" alerts must clarify whether the event was a failed attempt, a successful sign-in, or activity from an existing session. Never describe a failed attempt as though an attacker accessed the account.
 
-## 3. Các tín hiệu thường gặp
+## 3. Common Signals
 
-### 3.1. Thiết bị hoặc browser mới
+### 3.1. New Device or Browser
 
-- Thiết bị chưa từng xuất hiện trong lịch sử của tài khoản.
-- Browser, hệ điều hành hoặc device binding thay đổi bất thường.
-- Một tài khoản có nhiều session mới trong thời gian ngắn.
-- Thiết bị mới xuất hiện ngay sau password reset hoặc account recovery.
+- A device never previously seen in the account's history.
+- Unusual changes in browser, operating system, or device binding.
+- One account accumulating multiple new sessions in a short span.
+- A new device appearing right after a password reset or account recovery.
 
-Thiết bị mới có thể hoàn toàn hợp lệ. User-Agent và browser fingerprint có thể thay đổi sau cập nhật hoặc bị giả mạo; chúng là tín hiệu hỗ trợ chứ không phải bằng chứng danh tính thiết bị. Device-bound key hoặc thông tin từ hệ thống quản lý thiết bị có thể có giá trị hơn nếu được xác minh đúng cách.
+A new device can be completely legitimate. User-Agent strings and browser fingerprints can change after updates or be spoofed; they are supporting signals rather than proof of device identity. Device-bound keys or signals from device management systems carry more value when properly verified.
 
-### 3.2. Mạng và vị trí bất thường
+### 3.2. Unusual Network and Location
 
-- IP/ASN mới hoặc có reputation xấu theo nguồn threat intelligence.
-- VPN, proxy, Tor exit node hoặc hosting provider xuất hiện trong ngữ cảnh bất thường.
-- Vị trí địa lý suy ra thay đổi nhanh.
-- Tốc độ request cao hoặc nhiều tài khoản cùng bị thử từ một nguồn.
+- New IP/ASN or poor reputation per threat intelligence sources.
+- VPNs, proxies, Tor exit nodes, or hosting providers appearing in unexpected contexts.
+- Rapid shifts in inferred geographic location.
+- High request velocity or multiple accounts probed from one source.
 
-IP geolocation có thể sai do VPN, NAT, roaming, mạng di động và định tuyến. “Impossible travel” là tín hiệu để kiểm tra thêm, không phải kết luận tự động rằng tài khoản bị chiếm. Không nên khóa tài khoản chỉ vì người dùng đang ở quốc gia khác.
+IP geolocation can be inaccurate due to VPNs, NAT, roaming, cellular networks, and routing. "Impossible travel" is a signal for further inspection, not an automatic verdict of account compromise. Accounts should not be locked solely because a user is in another country.
 
-### 3.3. Hành vi xác thực bất thường
+### 3.3. Anomalous Authentication Behavior
 
-- Nhiều mật khẩu sai, nhiều username bị thử theo cùng mẫu.
-- Một mật khẩu hợp lệ được dùng trên nhiều tài khoản.
-- OTP/TOTP sai liên tục hoặc nhiều MFA push bất ngờ.
-- MFA được phê duyệt ngay sau chuỗi push lặp lại.
-- Passkey hoặc authenticator mới được đăng ký sau login bất thường.
-- Login thành công sau một đợt password spraying.
+- Many wrong passwords, or multiple usernames probed in the same pattern.
+- One valid password tested across multiple accounts.
+- Continuous invalid OTP/TOTP entries or unexpected MFA push bursts.
+- MFA approved immediately after a sequence of repeated pushes.
+- A new passkey or authenticator enrolled after an unusual login.
+- Successful login following a password-spraying wave.
 
-MFA prompt mà người dùng không khởi tạo là tín hiệu đáng chú ý. Người dùng không nên phê duyệt chỉ để prompt biến mất; cần từ chối prompt và báo cáo qua ứng dụng/kênh hỗ trợ chính thức.
+An MFA prompt the user did not initiate is a notable signal. Users should never approve simply to dismiss the prompt; they must reject it and report via official apps/support channels.
 
-### 3.4. Hoạt động sau login
+### 3.4. Post-Login Activity
 
-- Thay đổi mật khẩu, email, số điện thoại hoặc recovery factor.
-- Thêm/xóa passkey, security key, TOTP hoặc thiết bị tin cậy.
-- Tạo API key, app password hoặc OAuth authorization grant.
-- Tắt MFA, thay đổi policy hoặc thêm admin.
-- Tạo rule chuyển tiếp email, thay đổi mailbox delegation hoặc export dữ liệu.
-- Truy cập dữ liệu nhạy cảm hoặc tải lượng lớn khác baseline.
+- Changing password, email, phone number, or recovery factors.
+- Adding/removing passkeys, security keys, TOTP, or trusted devices.
+- Creating API keys, app passwords, or OAuth authorization grants.
+- Disabling MFA, altering policies, or adding admins.
+- Creating email forwarding rules, modifying mailbox delegation, or exporting data.
+- Accessing sensitive data or downloading volumes deviating from baseline.
 
-Các hành động này có thể là công việc hợp lệ, nhưng cũng là cách attacker duy trì quyền truy cập hoặc lấy dữ liệu. Đánh giá theo account role và độ nhạy cảm của hành động.
+These actions may represent legitimate work, yet are also how attackers maintain access or exfiltrate data. Evaluate according to account role and action sensitivity.
 
-### 3.5. Tín hiệu phishing và AiTM
+### 3.5. Phishing and AiTM Signals
 
-- Người dùng báo đã nhập mật khẩu/OTP vào trang đăng nhập từ email hoặc tin nhắn.
-- Login thành công sau khi user truy cập URL giả mạo.
-- Có dấu hiệu MFA relay hoặc push approval không mong đợi.
-- Token/session được sử dụng từ một client khác ngay sau khi người dùng đăng nhập.
-- OAuth consent được cấp cho ứng dụng không rõ nguồn gốc.
+- User reports entering password/OTP on a login page from an email or message.
+- Successful login after the user visited a spoofed URL.
+- Indicators of MFA relay or unexpected push approval.
+- Token/session used from a different client right after user sign-in.
+- OAuth consent granted to an application of unknown origin.
 
-Trong tấn công adversary-in-the-middle (AiTM), trang trung gian có thể chuyển tiếp thông tin đăng nhập và MFA real-time tới dịch vụ thật, rồi lấy session cookie. Đổi mật khẩu đơn thuần có thể không chấm dứt session cookie đã bị đánh cắp; cần revoke session/token và kiểm tra persistence.
+In an adversary-in-the-middle (AiTM) attack, an intermediary page relays login details and MFA in real time to the real service and captures session cookies. Simply changing the password may not terminate stolen session cookies; sessions/tokens must be revoked and persistence checked.
 
-## 4. Đánh giá tín hiệu và tránh kết luận sai
+## 4. Evaluating Signals and Avoiding False Conclusions
 
-Một tín hiệu cần được xem xét theo nguồn, thời gian, confidence, khả năng giả mạo và quan hệ với các sự kiện khác.
+Each signal should be assessed for source, timing, confidence, spoofability, and relation to other events.
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 |---|---|
-| Provenance | Dữ liệu đến từ server, IdP, browser, thiết bị quản lý hay nguồn ngoài? |
-| Freshness | Sự kiện xảy ra khi nào; có còn phù hợp với trạng thái hiện tại? |
-| Confidence | Nguồn có được xác minh và có độ chính xác ra sao? |
-| Integrity | Attacker có thể sửa hoặc giả mạo tín hiệu không? |
-| Correlation | Có sự kiện độc lập nào củng cố hoặc làm yếu nhận định? |
-| Impact | Nếu sai, hậu quả của allow hoặc deny là gì? |
+| Provenance | Did the data come from the server, IdP, browser, managed device, or external source? |
+| Freshness | When did the event occur; is it still relevant to current state? |
+| Confidence | Is the source verified and how accurate is it? |
+| Integrity | Can an attacker alter or spoof this signal? |
+| Correlation | Do independent events reinforce or weaken the assessment? |
+| Impact | If wrong, what are the consequences of allowing vs. denying? |
 
-Ví dụ, IP mới và browser mới cùng xuất hiện có thể chỉ là người dùng đổi laptop khi đi công tác. Nếu cùng lúc có password spraying, MFA push không mong đợi, rồi đổi recovery email, chuỗi sự kiện có ý nghĩa nghiêm trọng hơn.
+For example, a new IP and new browser appearing together might simply mean a user switched laptops on a business trip. If paired simultaneously with password spraying, uninitiated MFA pushes, and a recovery email change, the sequence carries far greater weight.
 
-### Unknown không phải là safe
+### Unknown Does Not Mean Safe
 
-Nếu thiết bị không cung cấp telemetry, hệ thống không nên tự coi thiết bị là sạch. Ghi nhận trạng thái unknown và áp dụng policy dựa trên các bằng chứng còn lại. Tương tự, thiếu threat intelligence không có nghĩa IP tốt.
+If a device fails to supply telemetry, the system must not assume the device is clean. Record an `unknown` state and apply policy using remaining evidence. Similarly, missing threat intelligence does not mean an IP is benign.
 
-### Không cộng trùng tín hiệu tương quan
+### Do Not Double-Count Correlated Signals
 
-IP mới, ASN mới và quốc gia mới có thể bắt nguồn từ cùng một quan sát mạng. Coi chúng là ba bằng chứng độc lập sẽ phóng đại risk. Hãy nhóm tín hiệu theo nguồn và quan hệ, giới hạn trọng số và lưu reason code để điều tra.
+A new IP, new ASN, and new country can stem from a single network observation. Counting them as three independent pieces of evidence inflates risk. Group signals by source and relationship, cap weights, and record reason codes for investigation.
 
-### Phân biệt anomaly với compromise
+### Distinguish Anomaly from Compromise
 
-- **Anomaly:** khác baseline; có thể hợp lệ.
-- **Suspicious:** có một hoặc nhiều tín hiệu cần kiểm tra.
-- **Confirmed compromise:** có bằng chứng đủ mạnh, ví dụ người dùng xác nhận không thực hiện, credential bị lộ đã xác minh, hoặc điều tra xác nhận session bị chiếm.
+- **Anomaly:** deviates from baseline; may be legitimate.
+- **Suspicious:** exhibits one or more signals warranting review.
+- **Confirmed compromise:** backed by strong evidence, such as user denial of activity, verified credential exposure, or investigation confirming session hijacking.
 
-Không nâng một anomaly đơn lẻ thành confirmed compromise chỉ vì score cao. Nếu quyết định chặn tự động, phải có policy, bằng chứng và quy trình hỗ trợ/recovery rõ ràng.
+Never promote a single anomaly to confirmed compromise purely due to a high score. Automatic blocking decisions require clear policy, evidence, and recovery/support paths.
 
-## 5. Pipeline phát hiện suspicious login
+## 5. Suspicious Login Detection Pipeline
 
-Một pipeline điển hình:
+A typical pipeline:
 
-1. Thu thập sự kiện từ login gateway, IdP, MFA provider, session service và API.
-2. Chuẩn hóa account, device, network, timestamp, result và authentication context.
-3. Liên kết sự kiện theo account/session/device và cửa sổ thời gian.
-4. Đánh giá chất lượng, freshness và độ tin cậy của tín hiệu.
-5. Phân loại attempt, successful login hoặc post-login activity.
-6. Tính risk/đánh giá rule và áp dụng policy.
-7. Thực hiện monitor, step-up, restrict, revoke hoặc deny.
-8. Gửi thông báo phù hợp và lưu audit.
-9. Thu thập phản hồi người dùng/điều tra đã xác minh để cải thiện detection.
+1. Collect events from login gateways, IdP, MFA providers, session services, and APIs.
+2. Normalize account, device, network, timestamp, result, and authentication context.
+3. Correlate events by account/session/device and time window.
+4. Evaluate signal quality, freshness, and reliability.
+5. Classify attempt, successful login, or post-login activity.
+6. Compute risk/evaluate rules and apply policy.
+7. Execute monitor, step-up, restrict, revoke, or deny.
+8. Send appropriate notifications and store audit logs.
+9. Gather user feedback and verified investigation outcomes to improve detection.
 
 ```mermaid
 flowchart TD
@@ -155,271 +155,271 @@ flowchart TD
     J --> K["Review confirmed outcomes"]
 ```
 
-Không để detector tự cấp role hoặc quyền. Detector đưa ra assessment; policy engine quyết định; authentication/session/resource server thực thi và vẫn kiểm tra authorization bình thường.
+Never let the detector grant roles or permissions directly. The detector outputs an assessment; the policy engine decides; authentication/session/resource servers enforce while still performing standard authorization checks.
 
-## 6. Chính sách phản ứng theo mức độ
+## 6. Graduated Response Policies
 
-Hành động cần phù hợp với loại sự kiện, độ tin cậy và tác động:
+Actions must align with event type, confidence, and impact:
 
-| Mức tình huống | Ví dụ | Hành động có thể áp dụng |
+| Situation level | Example | Applicable actions |
 |---|---|---|
-| Thấp | Một lần đăng nhập thất bại, không có dấu hiệu khác | Ghi nhận; không làm phiền người dùng |
-| Cần chú ý | Thiết bị mới, login thành công nhưng authenticator mạnh hợp lệ | Gửi thông báo nhẹ; tăng theo dõi |
-| Đáng ngờ | Nhiều login fail, MFA push không mong đợi hoặc hoạt động recovery bất thường | Step-up độc lập, giới hạn thao tác nhạy cảm, yêu cầu xác minh |
-| Nghi compromise cao | Người dùng phủ nhận login thành công, session bị dùng từ môi trường không tương thích, credential compromise đã xác minh | Revoke session/token, chặn credential liên quan, bắt đầu incident response |
-| Compromise đã xác nhận | Điều tra xác nhận attacker kiểm soát account | Containment diện rộng, recovery có kiểm soát, kiểm tra persistence và thông báo |
+| Low | Single failed login with no other indicators | Log only; do not disturb user |
+| Notable | New device, successful login with valid strong authenticator | Send lightweight notice; increase monitoring |
+| Suspicious | Multiple login failures, unexpected MFA push, or unusual recovery activity | Independent step-up, restrict sensitive operations, require verification |
+| High compromise suspicion | User denies successful login, session used from incompatible environment, verified credential compromise | Revoke sessions/tokens, block affected credentials, initiate incident response |
+| Confirmed compromise | Investigation confirms attacker controls account | Broad containment, controlled recovery, inspect persistence, and notify |
 
-Không phải mọi high risk đều giải quyết được bằng OTP. Nếu attacker đang relay OTP hoặc kiểm soát email/SIM, gửi thêm mã qua cùng kênh không tạo thêm bằng chứng độc lập. Ưu tiên passkey/WebAuthn hoặc security key chống phishing khi phù hợp.
+Not every high-risk situation is solved by an OTP. If an attacker is relaying OTPs or controls email/SIM, sending another code over the same channel adds no independent proof. Prioritize phishing-resistant passkeys/WebAuthn or security keys when appropriate.
 
-### Step-up authentication
+### Step-Up Authentication
 
-Step-up có thể yêu cầu:
+Step-up may require:
 
-- Passkey/WebAuthn gắn với đúng RP ID và origin.
-- Security key đã đăng ký.
-- MFA độc lập chưa bị nghi compromise.
-- Reauthentication cho thao tác nhạy cảm.
-- Xác nhận giao dịch theo đúng người nhận/số tiền nếu hành động là giao dịch.
+- Passkeys/WebAuthn bound to the right RP ID and origin.
+- Registered security keys.
+- An independent MFA method not suspected of compromise.
+- Re-authentication for sensitive actions.
+- Transaction confirmation bound to recipient/amount if the action is a transaction.
 
-Step-up phải gắn với đúng account, session và transaction. Server xác minh kết quả; không tin cờ “MFA complete” do browser gửi.
+Step-up must bind to the exact account, session, and transaction. The server verifies the result; never trust a client-sent "MFA complete" flag.
 
-### Restrict thay vì khóa toàn bộ khi phù hợp
+### Restrict Rather Than Full Lockout When Appropriate
 
-Trong một số tình huống chưa đủ bằng chứng để revoke toàn account, có thể tạm chặn thay đổi recovery, thêm authenticator, tạo API key hoặc chuyển tiền, trong khi cho phép người dùng truy cập trang bảo mật để tự kiểm tra. Với dấu hiệu compromise đã xác nhận, cần containment mạnh hơn.
+When evidence is insufficient to revoke the entire account, temporarily block recovery modifications, authenticator additions, API key creation, or wire transfers while letting the user reach the security page to review activity. For confirmed compromise signals, apply stronger containment.
 
-## 7. Cảnh báo đăng nhập an toàn cho người dùng
+## 7. Safe Login Alerts for Users
 
-Thông báo login có thể giúp người dùng nhận ra sự kiện họ không thực hiện. Tuy nhiên, bản thân thông báo cũng có thể bị attacker giả mạo để dẫn người dùng tới trang phishing.
+Login notifications help users spot unauthorized activity. However, notifications themselves can be spoofed by attackers to lure users onto phishing sites.
 
-### Nội dung nên có
+### What to Include
 
-- Nêu rõ sự kiện là login thành công hay login attempt thất bại.
-- Thời điểm và múi giờ.
-- Thiết bị/browser ở mức khái quát, nếu nguồn đủ tin cậy.
-- Vị trí gần đúng và nói rõ đây là ước lượng.
-- Phương thức xác thực ở mức không tiết lộ bí mật.
-- Hướng dẫn mở ứng dụng/trang bảo mật bằng bookmark hoặc địa chỉ đã biết.
-- Cách liên hệ support qua kênh chính thức.
+- Clearly state whether the event was a successful login or failed login attempt.
+- Timestamp and timezone.
+- High-level device/browser description, if the source is sufficiently reliable.
+- Approximate location, explicitly labeled as an estimate.
+- Authentication method without exposing secrets.
+- Instructions to open the official app/security page via saved bookmark or known address.
+- How to contact support via official channels.
 
-### Nội dung không nên có
+### What to Exclude
 
-- Mật khẩu, OTP, recovery code, session ID hoặc token.
-- Link đăng nhập trực tiếp từ email/SMS bất ngờ.
-- Yêu cầu reply mật khẩu hoặc gửi mã xác minh cho nhân viên hỗ trợ.
-- Số điện thoại hoặc URL hỗ trợ không được xác minh.
-- Chi tiết detector có thể giúp attacker điều chỉnh hành vi né tránh.
+- Passwords, OTPs, recovery codes, session IDs, or tokens.
+- Direct login links inside unexpected emails/SMS messages.
+- Requests to reply with passwords or send verification codes to support staff.
+- Unverified support phone numbers or URLs.
+- Detector internals that could help attackers tune evasion.
 
-Thông báo có thể chứa link tới security center nếu tổ chức có cơ chế chống phishing rõ ràng, nhưng hướng dẫn an toàn nhất vẫn là mở ứng dụng chính thức hoặc tự nhập domain đã biết. Không yêu cầu người dùng đăng nhập qua link lạ chỉ để “xác nhận không phải mình”.
+Notifications may link to a security center if the organization maintains clear anti-phishing protections, yet the safest guidance remains opening the official app or typing the known domain directly. Never ask users to sign in via an unfamiliar link just to "confirm it wasn't you".
 
-### Ví dụ thông báo
+### Notification Example
 
 ```text
-Chúng tôi ghi nhận một lần đăng nhập thành công vào tài khoản của bạn.
+We detected a successful sign-in to your account.
 
-Thời điểm: 21:14, 22/11/2026 (UTC+7)
-Thiết bị: Browser trên máy tính, chưa từng thấy trước đây
-Vị trí gần đúng: Thành phố Hồ Chí Minh
-Phương thức: Passkey
+Time: 21:14, 22/11/2026 (UTC+7)
+Device: Desktop browser, not seen before
+Approximate location: Ho Chi Minh City
+Method: Passkey
 
-Nếu đây là bạn, không cần hành động.
-Nếu không phải bạn, hãy tự mở ứng dụng chính thức hoặc nhập địa chỉ
-dịch vụ mà bạn thường dùng, vào mục Bảo mật để kiểm tra phiên đăng nhập.
-Không chia sẻ mật khẩu, OTP hoặc recovery code với bất kỳ ai.
+If this was you, no action is needed.
+If this was not you, open the official app yourself or enter the service
+address you normally use, and go to Security to review active sessions.
+Never share your password, OTP, or recovery codes with anyone.
 ```
 
-Đây chỉ là nội dung minh họa. Hệ thống chỉ hiển thị phương thức/vị trí nếu có dữ liệu chính xác và được phép sử dụng. Không gửi ví dụ này như một thông báo thật.
+This text is illustrative only. Systems should display methods/locations only when accurate and permitted by policy. Do not send this example verbatim as a real alert.
 
-## 8. Luồng “Đây có phải bạn không?”
+## 8. The "Was This You?" Flow
 
-Nút phản hồi trong thông báo hoặc security center cần dẫn tới một quy trình xác minh an toàn. Không để một cú click không xác thực tự động khóa tài khoản của người khác.
+Response buttons in alerts or security centers must route into a secure verification workflow. Never let a single unauthenticated click automatically lock someone else's account.
 
-### Nếu người dùng xác nhận “Đúng, là tôi”
+### If the User Confirms "Yes, It Was Me"
 
-- Ghi nhận phản hồi gắn với sự kiện và account.
-- Không tự động biến thiết bị thành trusted chỉ từ một click trong email.
-- Nếu cần ghi nhớ thiết bị, yêu cầu hoàn tất đăng nhập bằng authenticator và policy phù hợp.
-- Không bỏ qua các tín hiệu risk khác hoặc policy cho thao tác nhạy cảm.
+- Record the feedback linked to the event and account.
+- Do not automatically mark the device as trusted from an email click alone.
+- If remembering the device, require completing sign-in with an authenticator under policy.
+- Do not bypass other risk signals or policies for sensitive operations.
 
-### Nếu người dùng chọn “Không phải tôi”
+### If the User Selects "Not Me"
 
-1. Xác minh người dùng qua security center/app chính thức hoặc session/credential độc lập còn tin cậy.
-2. Thu hồi session/token tương ứng; nếu chưa xác định được session, cân nhắc revoke all devices theo policy.
-3. Chặn credential hoặc authenticator bị nghi compromise.
-4. Yêu cầu đổi mật khẩu nếu mật khẩu có thể đã bị lộ.
-5. Kiểm tra passkey, MFA factor, recovery email/phone, OAuth grants và API keys mới thêm.
-6. Kiểm tra hoạt động sau login: thay đổi tài khoản, rule email, tải dữ liệu và quyền admin.
-7. Gửi thông báo xác nhận containment và hướng dẫn recovery.
+1. Verify the user via the official security center/app or an independent trusted session/credential.
+2. Revoke the corresponding session/token; if the session cannot be isolated, consider revoking all devices per policy.
+3. Block credentials or authenticators suspected of compromise.
+4. Require changing the password if password exposure is possible.
+5. Inspect newly added passkeys, MFA factors, recovery email/phone, OAuth grants, and API keys.
+6. Audit post-login activity: account changes, email rules, data downloads, and admin permissions.
+7. Send confirmation of containment and recovery guidance.
 
-Nếu người dùng chưa thể xác minh qua kênh tin cậy, đưa họ vào account recovery. Không gửi mã xác thực tới địa chỉ/số điện thoại mới do chính session đáng ngờ vừa thêm.
+If the user cannot verify via a trusted channel, route them into account recovery. Never send verification codes to a new email/phone added by the suspicious session itself.
 
-### Không biến phản hồi email thành một lỗ hổng
+### Do Not Turn Email Responses into a Vulnerability
 
-Một attacker có thể biết địa chỉ email và gửi request giả mạo “not me” để khóa tài khoản nạn nhân. Phản hồi từ email chỉ nên tạo tín hiệu cần xác minh; hành động revoke diện rộng cần được bảo vệ bởi policy và xác minh bổ sung. Với một số sự cố nghiêm trọng, có thể tạm hold phiên đáng ngờ ngay nhưng phải có đường khôi phục cho chủ tài khoản.
+An attacker knowing an email address could submit spoofed "not me" requests to lock out a victim's account. Email responses should only generate a verification signal; broad revocation actions require policy protection and supplemental verification. For severe incidents, suspicious sessions can be temporarily held while preserving an account-owner recovery path.
 
-## 9. Phòng thủ trước các kiểu tấn công đăng nhập
+## 9. Defending Against Common Login Attack Patterns
 
-### 9.1. Credential stuffing
+### 9.1. Credential Stuffing
 
-Attacker thử username/password từ các vụ rò rỉ trước đó trên nhiều dịch vụ.
+Attackers test leaked username/password pairs from prior breaches across multiple services.
 
-Biện pháp:
+Measures:
 
-- Rate limit theo account, IP, subnet, ASN và velocity; không chỉ giới hạn theo một IP.
-- Phát hiện pattern nhiều account bị thử cùng nguồn hoặc cùng mật khẩu.
-- Dùng password blocklist và kiểm tra mật khẩu bị lộ khi đổi mật khẩu.
-- MFA, ưu tiên phương thức chống phishing.
-- Trả lỗi đăng nhập không tiết lộ account có tồn tại hay không.
-- Không khóa tài khoản vĩnh viễn chỉ vì attacker liên tục gửi mật khẩu sai; dùng throttling/risk control.
+- Rate limit by account, IP, subnet, ASN, and velocity; never solely by a single IP.
+- Detect patterns where multiple accounts are tested from the same source or with the same passwords.
+- Use password blocklists and check for breached passwords during password changes.
+- Enforce MFA, prioritizing phishing-resistant methods.
+- Return login errors that do not reveal whether an account exists.
+- Never permanently lock accounts merely because attackers repeatedly submit wrong passwords; use throttling/risk controls.
 
-### 9.2. Password spraying
+### 9.2. Password Spraying
 
-Attacker thử một vài mật khẩu phổ biến trên nhiều tài khoản để tránh ngưỡng lockout từng account.
+Attackers try a few common passwords across many accounts to evade per-account lockout thresholds.
 
-Biện pháp:
+Measures:
 
-- Correlate theo IP/ASN/device và tập tài khoản trong cửa sổ dài.
-- Theo dõi phân phối lỗi và mẫu username.
-- Adaptive rate limit, bot defense và MFA.
-- Cảnh báo khi nhiều account có chuỗi thử giống nhau.
+- Correlate by IP/ASN/device and account sets over extended time windows.
+- Track failure distributions and username patterns.
+- Apply adaptive rate limiting, bot defenses, and MFA.
+- Alert when many accounts show identical attempt sequences.
 
-### 9.3. Adversary-in-the-middle (AiTM)
+### 9.3. Adversary-in-the-Middle (AiTM)
 
-Trang trung gian chuyển tiếp login tới IdP thật, thu thập password/OTP và có thể lấy session cookie.
+An intermediary page forwards login requests to the real IdP, capturing passwords/OTPs and potentially session cookies.
 
-Biện pháp:
+Measures:
 
-- Dùng passkey/WebAuthn hoặc security key chống phishing; credential được ràng buộc origin/RP ID.
-- Không dựa riêng vào TOTP/SMS OTP để chống AiTM.
-- Bảo vệ session cookie, dùng Secure/HttpOnly/SameSite phù hợp và TLS.
-- Revoke session/token khi nghi cookie bị đánh cắp.
-- Theo dõi login và session use bất thường sau MFA.
+- Use phishing-resistant passkeys/WebAuthn or security keys; credentials bind to origin/RP ID.
+- Do not rely solely on TOTP/SMS OTP to stop AiTM.
+- Harden session cookies with Secure/HttpOnly/SameSite and TLS.
+- Revoke sessions/tokens when cookie theft is suspected.
+- Monitor anomalous post-MFA logins and session usage.
 
-### 9.4. MFA fatigue và push bombing
+### 9.4. MFA Fatigue and Push Bombing
 
-Attacker gửi liên tục push request để người dùng mệt mỏi và phê duyệt nhầm.
+Attackers flood push requests until the user grows weary and approves by mistake.
 
-Biện pháp:
+Measures:
 
-- Number matching hoặc hiển thị context thiết bị/vị trí.
-- Rate limit và giới hạn số prompt.
-- Cho phép từ chối/báo cáo prompt bất ngờ.
-- Hủy prompt cũ khi có request mới và audit chuỗi push.
-- Chuyển sang passkey/security key khi phù hợp.
+- Number matching or displaying device/location context.
+- Rate limits and caps on prompt counts.
+- Allow denying/reporting unexpected prompts.
+- Cancel older prompts when new requests arrive and audit push bursts.
+- Transition to passkeys/security keys where suitable.
 
-### 9.5. Session/token theft
+### 9.5. Session/Token Theft
 
-Attacker lấy cookie, refresh token hoặc access token và sử dụng sau khi người dùng đã đăng nhập.
+Attackers steal cookies, refresh tokens, or access tokens and reuse them after the user has signed in.
 
-Biện pháp:
+Measures:
 
-- Bảo vệ token storage và chống XSS.
-- Không đặt token trong URL hoặc log.
-- Dùng access token TTL ngắn, refresh rotation/reuse detection.
-- Dùng sender-constrained token khi hệ sinh thái hỗ trợ.
-- Kiểm tra session/version và revoke khi có bằng chứng compromise.
+- Protect token storage and prevent XSS.
+- Never place tokens in URLs or logs.
+- Use short access token TTLs, refresh rotation/reuse detection.
+- Use sender-constrained tokens where the ecosystem supports them.
+- Check session/version state and revoke when compromise evidence exists.
 
-### 9.6. OAuth consent phishing
+### 9.6. OAuth Consent Phishing
 
-Người dùng bị dụ cấp quyền cho ứng dụng bên thứ ba không đáng tin.
+Users are tricked into granting permissions to untrustworthy third-party applications.
 
-Biện pháp:
+Measures:
 
-- Hiển thị rõ tên client, publisher và scope.
-- Hạn chế consent tự phục vụ với scope nhạy cảm.
-- Theo dõi grant mới hoặc scope rộng bất thường.
-- Cho phép người dùng xem và revoke connected apps.
-- Revoke grant/token liên quan khi xác nhận lạm dụng.
+- Clearly display client name, publisher, and scopes.
+- Restrict self-service consent for sensitive scopes.
+- Monitor new grants or unusually broad scopes.
+- Let users review and revoke connected apps.
+- Revoke related grants/tokens when abuse is confirmed.
 
-## 10. Bảo vệ trang đăng nhập và kênh hỗ trợ
+## 10. Protecting Login Pages and Support Channels
 
-Trang đăng nhập là mục tiêu phishing phổ biến. Hệ thống cần làm cho trang thật dễ nhận biết và hạn chế khả năng attacker dùng thương hiệu để lừa người dùng.
+Login pages are primary phishing targets. Systems must make genuine pages recognizable and limit attackers' ability to abuse brand cues.
 
-- Dùng HTTPS và domain đăng nhập ổn định, dễ nhận biết.
-- Dùng passkey/WebAuthn để browser/authenticator kiểm tra origin.
-- Không nhúng form đăng nhập của IdP vào iframe/embedded webview không phù hợp.
-- Không gửi password hoặc OTP qua chat, email hoặc support ticket.
-- Hướng dẫn người dùng tự mở domain/app đã biết thay vì bấm link bất ngờ.
-- Có kênh report phishing và quy trình xử lý URL giả mạo.
-- Kiểm soát redirect URI, open redirect và link trong email.
-- Dùng CSP, chống XSS và bảo vệ cookie/session.
+- Use HTTPS and stable, recognizable login domains.
+- Use passkeys/WebAuthn so browsers/authenticators verify origins.
+- Do not embed IdP login forms inside inappropriate iframes/embedded webviews.
+- Never send passwords or OTPs via chat, email, or support tickets.
+- Instruct users to open known domains/apps directly rather than clicking unexpected links.
+- Maintain a phishing report channel and workflows for spoofed URLs.
+- Control redirect URIs, open redirects, and links in emails.
+- Enforce CSP, XSS defenses, and cookie/session protection.
 
-Biểu tượng khóa HTTPS chỉ cho biết kết nối được mã hóa tới domain đang mở; nó không chứng minh domain đó là dịch vụ đúng. Hướng dẫn người dùng xác minh domain và dùng password manager/passkey có thể giúp phát hiện trang giả mạo.
+The HTTPS padlock icon indicates only that the connection is encrypted to the open domain; it does not prove that domain is the right service. Guiding users to verify domains and use password managers/passkeys helps uncover spoofed sites.
 
-### Hỗ trợ khách hàng
+### Customer Support
 
-Nhân viên hỗ trợ không được yêu cầu người dùng đọc OTP, recovery code, mật khẩu hoặc private key. Quy trình hỗ trợ phải xác minh danh tính theo policy và ghi audit. Không thay đổi email/phone recovery chỉ dựa trên thông tin mà người gọi cung cấp hoặc một email “khẩn cấp”.
+Support personnel must never ask users to read OTPs, recovery codes, passwords, or private keys. Support workflows must verify identity per policy and record audit trails. Never alter recovery emails/phones based solely on caller-supplied claims or an "urgent" email.
 
-## 11. Xử lý sau khi nghi ngờ tài khoản bị chiếm
+## 11. Handling Suspected Account Compromise
 
-Một playbook có thể chia thành containment, eradication, recovery và monitoring.
+A playbook can be divided into containment, eradication, recovery, and monitoring.
 
 ### Containment
 
-- Revoke session và refresh-token family đáng ngờ; nếu phạm vi chưa rõ, cân nhắc revoke all devices.
-- Chặn credential bị xác nhận compromise.
-- Tạm hạn chế thay đổi recovery, thêm authenticator, tạo API key và giao dịch nhạy cảm.
-- Bảo toàn log/sự kiện để điều tra.
+- Revoke suspicious sessions and refresh-token families; if scope is unclear, consider revoking all devices.
+- Block credentials confirmed compromised.
+- Temporarily restrict recovery modifications, adding authenticators, creating API keys, and sensitive transactions.
+- Preserve logs/events for investigation.
 
 ### Eradication
 
-- Đổi mật khẩu từ thiết bị sạch nếu mật khẩu có nguy cơ bị lộ.
-- Xóa passkey/MFA factor lạ sau khi xác minh chủ tài khoản.
-- Revoke OAuth grants, app passwords, API keys, certificates hoặc service credential bị lạm dụng.
-- Kiểm tra mailbox forwarding, delegation, inbox rules, admin role và thiết bị tin cậy.
-- Vá nguyên nhân như phishing, XSS, malware hoặc token storage yếu.
+- Change passwords from a clean device if password exposure is likely.
+- Remove unfamiliar passkeys/MFA factors after verifying the account owner.
+- Revoke abused OAuth grants, app passwords, API keys, certificates, or service credentials.
+- Inspect mailbox forwarding, delegation, inbox rules, admin roles, and trusted devices.
+- Remediate root causes such as phishing, XSS, malware, or weak token storage.
 
 ### Recovery
 
-- Xác minh chủ tài khoản qua phương thức độc lập.
-- Khôi phục recovery email/phone an toàn.
-- Đăng ký lại MFA/passkey dự phòng.
-- Đăng nhập mới và xác nhận các thiết bị còn tin cậy.
-- Thông báo các thay đổi bảo mật và cách liên hệ nếu còn hoạt động lạ.
+- Verify the account owner via independent methods.
+- Restore secure recovery email/phone.
+- Re-enroll MFA/backup passkeys.
+- Perform a fresh sign-in and confirm remaining trusted devices.
+- Notify of security changes and how to report further unusual activity.
 
 ### Monitoring
 
-- Theo dõi login, refresh, MFA, recovery và credential enrollment sau containment.
-- Cảnh báo khi credential cũ tiếp tục được thử.
-- Theo dõi session/token còn hoạt động trong thời gian propagation.
-- Chỉ đóng incident khi đã xác minh không còn persistence và quyền truy cập trái phép.
+- Monitor logins, refreshes, MFA, recovery, and credential enrollments post-containment.
+- Alert if old credentials continue being attempted.
+- Track active sessions/tokens during propagation windows.
+- Close the incident only after verifying no persistence or unauthorized access remains.
 
-Đổi mật khẩu không đủ nếu attacker còn session cookie, refresh token, passkey lạ hoặc OAuth grant. Cần rà soát mọi con đường duy trì quyền truy cập.
+Changing passwords is insufficient if the attacker still holds session cookies, refresh tokens, rogue passkeys, or OAuth grants. Audit every persistence path.
 
-## 12. Telemetry và dữ liệu audit
+## 12. Telemetry and Audit Data
 
-Một login event có thể chứa:
+A login event can include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Event ID | Correlation và idempotency |
-| Account reference | Liên kết sự kiện với tài khoản mà không lộ dữ liệu thừa |
-| Timestamp | Thời điểm và múi giờ |
+| Event ID | Correlation and idempotency |
+| Account reference | Link event to account without exposing excess data |
+| Timestamp | Time and timezone |
 | Result | Success, failure, challenged, blocked |
 | Authentication method | Password, passkey, TOTP, certificate, federation |
-| Session reference | Liên kết hoạt động sau login |
-| Device/network summary | Tín hiệu đánh giá, có provenance |
-| Risk reason codes | Giải thích quyết định |
-| Policy/model version | Tái hiện quyết định |
-| Correlation ID | Liên kết gateway, IdP, MFA và resource logs |
+| Session reference | Link post-login activity |
+| Device/network summary | Assessment signals, with provenance |
+| Risk reason codes | Explain decisions |
+| Policy/model version | Reproduce decisions |
+| Correlation ID | Link gateway, IdP, MFA, and resource logs |
 
-Không log password, OTP, recovery code, private key, cookie, access token, refresh token hoặc toàn bộ authorization header. IP, vị trí và fingerprint cần có retention, access control và mục đích sử dụng rõ.
+Never log passwords, OTPs, recovery codes, private keys, cookies, access tokens, refresh tokens, or full authorization headers. IP addresses, locations, and fingerprints require clear retention, access controls, and purpose limitations.
 
-### Chỉ số theo dõi
+### Metrics to Track
 
-- Login failure rate theo account, IP, ASN và client.
-- Số account bị password spraying/credential stuffing trong cùng cửa sổ.
-- MFA prompt count, deny rate và push approval bất thường.
-- Login success từ thiết bị mới và tỷ lệ được xác nhận là hợp lệ.
-- Tỷ lệ người dùng chọn “Không phải tôi”.
-- Thời gian từ report tới revoke session/token.
-- Tỷ lệ session cũ còn hoạt động sau containment.
-- False positive, false negative và abandonment rate.
+- Login failure rates by account, IP, ASN, and client.
+- Number of accounts targeted by password spraying/credential stuffing within the same window.
+- MFA prompt counts, deny rates, and anomalous push approvals.
+- Login success rates from new devices and confirmation rates as legitimate.
+- Rate of users selecting "Not me".
+- Time from report to session/token revocation.
+- Rate of old sessions remaining active post-containment.
+- False positive, false negative, and abandonment rates.
 
-Phản hồi “Đúng là tôi” không tự động là nhãn benign hoàn hảo; phản hồi có thể bị nhầm hoặc bị attacker kiểm soát email. Nhãn compromise nên dựa trên điều tra hoặc bằng chứng đủ tin cậy.
+A "Yes, it was me" response is not automatically a perfect benign label; responses can be mistaken or sent by an attacker controlling the mailbox. Compromise labels should rely on investigation or sufficiently reliable evidence.
 
-## 13. Ví dụ Java phân loại login event
+## 13. Java Example for Classifying Login Events
 
-Đoạn Java sau minh họa cách tách sự kiện khỏi quyết định policy. Các tín hiệu boolean và ngưỡng chỉ để minh họa; production cần provenance, freshness, confidence, trạng thái unknown và dữ liệu có kiểm soát.
+The following Java snippet illustrates separating event data from policy decisions. Boolean signals and thresholds are illustrative only; production systems require provenance, freshness, confidence, `unknown` states, and governed data.
 
 ```java
 import java.time.Instant;
@@ -524,61 +524,61 @@ final class SuspiciousLoginPolicy {
 }
 ```
 
-Giới hạn của ví dụ:
+Limitations of the example:
 
-- Score không phải xác suất compromise và các trọng số không phải ngưỡng production.
-- `CREDENTIAL_COMPROMISE_CONFIRMED` chỉ được đặt từ nguồn đã xác minh, không phải từ một IP reputation đơn lẻ.
-- Một login failure không chứng minh attacker đã truy cập; policy trong production cần xét velocity và nhiều account.
-- Trước khi revoke session hoặc contain account, cần kiểm tra phạm vi, xác thực actor và có quy trình recovery.
-- Không dùng phản hồi email đơn lẻ làm bằng chứng duy nhất để gắn nhãn confirmed compromise.
+- Score is not a probability of compromise, and weights are not production thresholds.
+- `CREDENTIAL_COMPROMISE_CONFIRMED` may only be set from a verified source, never from a standalone IP reputation lookup.
+- A single login failure does not prove attacker access; production policy must weigh velocity and cross-account patterns.
+- Before revoking sessions or containing an account, verify scope, authenticate the actor, and ensure recovery flows exist.
+- Never use a standalone email reply as the sole proof to label a confirmed compromise.
 
-## 14. Kiểm thử suspicious login
+## 14. Testing Suspicious Login Detection
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Một login failure đơn lẻ từ IP mới | Ghi nhận; không tự động khóa |
-| Nhiều account bị thử cùng mẫu mật khẩu | Phát hiện spraying/credential stuffing |
-| Login thành công bằng passkey từ thiết bị mới | Đánh giá ngữ cảnh; không mặc định compromise |
-| Người dùng nhận MFA push không yêu cầu | Có cách từ chối/report; không khuyến khích approve |
-| Login thành công sau chuỗi MFA push bất thường | Step-up/contain theo policy và điều tra |
-| Người dùng phủ nhận login thành công | Xác minh độc lập, revoke session/token phù hợp |
-| Attacker dùng cookie sau khi đổi mật khẩu | Session/token bị revoke hoặc bị từ chối theo policy |
-| Login sau khi account recovery vừa hoàn tất | Tăng kiểm tra với hành động nhạy cảm |
-| Thiết bị fingerprint thay đổi sau browser update | Không kết luận compromise chỉ từ fingerprint |
-| Impossible travel qua VPN/roaming | Kết hợp tín hiệu khác; không deny chỉ từ IP |
-| OAuth grant mới với scope nhạy cảm | Cảnh báo/step-up/revoke grant theo policy |
-| Email cảnh báo bị giả mạo | Người dùng được hướng dẫn tự mở app/domain đã biết |
-| “Not me” click từ email không xác thực | Chỉ tạo tín hiệu; không tự động khóa account |
-| Risk/detection service timeout | Fallback được định nghĩa; thao tác nhạy cảm không fail-open |
-| Event bị gửi lặp | Consumer idempotent, không gửi cảnh báo trùng không kiểm soát |
-| Login event thiếu device telemetry | Đánh dấu unknown, không coi là thiết bị an toàn |
+| Single login failure from a new IP | Logged; does not auto-lock |
+| Multiple accounts probed with same password pattern | Detects spraying/credential stuffing |
+| Successful passkey login from a new device | Evaluates context; does not default to compromise |
+| User receives uninitiated MFA push | Way to deny/report exists; does not nudge toward approve |
+| Successful login after anomalous MFA push burst | Step-up/contain per policy and investigate |
+| User denies successful login | Independent verification, revokes appropriate sessions/tokens |
+| Attacker uses cookie after password change | Session/token revoked or rejected per policy |
+| Login right after completed account recovery | Increases scrutiny on sensitive actions |
+| Device fingerprint shifts after browser update | Does not conclude compromise from fingerprint alone |
+| Impossible travel via VPN/roaming | Combines other signals; does not deny purely on IP |
+| New OAuth grant with sensitive scopes | Alerts/steps up/revokes grant per policy |
+| Spoofed alert email | Users instructed to open known apps/domains directly |
+| "Not me" click from unauthenticated email | Generates signal only; does not auto-lock account |
+| Risk/detection service timeout | Fallback defined; sensitive actions do not fail-open |
+| Duplicate event delivery | Idempotent consumer, no uncontrolled duplicate alerts |
+| Login event missing device telemetry | Marked `unknown`, never treated as safe device |
 
-### Diễn tập tabletop
+### Tabletop Exercises
 
-Thử một kịch bản từ đầu tới cuối: người dùng nhận email giả mạo, nhập mật khẩu và OTP vào trang AiTM, attacker lấy session cookie, đăng nhập từ thiết bị khác, thêm recovery factor rồi tạo OAuth grant. Nhóm vận hành cần chứng minh có thể phát hiện, xác minh với chủ tài khoản, revoke session/token, thu hồi credential/grant, khôi phục recovery channel và kiểm tra persistence.
+Run an end-to-end scenario: a user receives a spoofed email, enters password and OTP on an AiTM site, the attacker grabs the session cookie, signs in from another device, adds a recovery factor, and creates an OAuth grant. Operations must demonstrate ability to detect, verify with the account owner, revoke sessions/tokens, revoke credentials/grants, restore recovery channels, and inspect persistence.
 
-Ghi lại thời gian phát hiện, thời gian containment, số session/token còn dùng được, số dịch vụ đã nhận revoke event và các điểm người dùng bị hướng dẫn sai. Cập nhật runbook sau mỗi lần diễn tập.
+Record time to detect, time to contain, number of sessions/tokens remaining valid, services receiving revoke events, and places where user instructions fell short. Update runbooks after every exercise.
 
-## 15. Checklist thiết kế và vận hành
+## 15. Design and Operations Checklist
 
-- [ ] Phân biệt login attempt thất bại, login thành công và hoạt động sau login.
-- [ ] Kết hợp tín hiệu account, device, network, MFA, session và action.
-- [ ] Ghi provenance, freshness, confidence và trạng thái unknown.
-- [ ] Không dùng IP, geolocation hoặc fingerprint làm bằng chứng duy nhất.
-- [ ] Phát hiện credential stuffing, password spraying, MFA fatigue, AiTM và token theft.
-- [ ] Có policy allow/monitor/notify/step-up/restrict/revoke/contain rõ ràng.
-- [ ] Ưu tiên passkey/WebAuthn hoặc security key chống phishing cho step-up phù hợp.
-- [ ] Gắn step-up với đúng account, session và transaction.
-- [ ] Cảnh báo phân biệt login failure với login success.
-- [ ] Thông báo không yêu cầu mật khẩu, OTP hoặc recovery code; hướng dẫn mở app/domain đã biết.
-- [ ] “Not me” phải qua xác minh; không để click email đơn lẻ khóa tài khoản.
-- [ ] Khi compromise, revoke cả session/token và credential/grant liên quan.
-- [ ] Kiểm tra recovery method, passkey/MFA mới, OAuth grant, API key và persistence.
-- [ ] Bảo vệ log; không ghi password, OTP, token, cookie hoặc private key.
-- [ ] Có metrics, incident playbook, tabletop và kiểm thử false positive/negative.
+- [ ] Distinguish failed login attempts, successful logins, and post-login activity.
+- [ ] Correlate account, device, network, MFA, session, and action signals.
+- [ ] Track provenance, freshness, confidence, and `unknown` states.
+- [ ] Never use IP, geolocation, or fingerprint as sole proof.
+- [ ] Detect credential stuffing, password spraying, MFA fatigue, AiTM, and token theft.
+- [ ] Define explicit allow/monitor/notify/step-up/restrict/revoke/contain policies.
+- [ ] Prioritize phishing-resistant passkeys/WebAuthn or security keys for appropriate step-up.
+- [ ] Bind step-up to the exact account, session, and transaction.
+- [ ] Distinguish login failures from login successes in alerts.
+- [ ] Alerts never ask for passwords, OTPs, or recovery codes; instruct opening known apps/domains.
+- [ ] "Not me" requires verification; never let a single email click lock an account.
+- [ ] Upon compromise, revoke both sessions/tokens and related credentials/grants.
+- [ ] Inspect recovery methods, new passkeys/MFA, OAuth grants, API keys, and persistence.
+- [ ] Protect logs; never record passwords, OTPs, tokens, cookies, or private keys.
+- [ ] Maintain metrics, incident playbooks, tabletops, and false-positive/negative testing.
 
-## 16. Tổng kết
+## 16. Summary
 
-Suspicious login là một tín hiệu cần điều tra theo ngữ cảnh, không phải kết luận tự động rằng tài khoản đã bị chiếm. Hệ thống cần phân biệt login attempt thất bại, đăng nhập thành công bất thường và hành động đáng ngờ sau login; kết hợp tín hiệu có nguồn đáng tin; rồi áp dụng policy từ monitor/notify tới step-up, restrict, revoke hoặc contain.
+A suspicious login is a contextual signal requiring investigation, not an automatic conclusion of account compromise. Systems must distinguish failed login attempts, anomalous successful logins, and suspicious post-login actions; combine signals from trustworthy sources; and apply policies spanning monitor/notify through step-up, restrict, revoke, or contain.
 
-Thông báo cho người dùng cũng là một phần của bề mặt phishing. Cảnh báo phải nêu đúng loại sự kiện, không chứa bí mật, không yêu cầu người dùng cung cấp OTP và hướng dẫn họ tự mở ứng dụng/domain chính thức. Khi người dùng phủ nhận login hoặc có bằng chứng compromise, cần xác minh độc lập, thu hồi session/token và credential liên quan, kiểm tra persistence và khôi phục tài khoản an toàn. Một hệ thống tốt bảo vệ người dùng mà không biến mỗi lần đổi thiết bị hay mạng thành một sự cố giả.
+User notifications are also part of the phishing surface. Alerts must accurately state the event type, omit secrets, never request OTPs, and guide users to open official apps/domains directly. When users deny a login or compromise evidence exists, verify independently, revoke related sessions/tokens and credentials, check persistence, and recover accounts safely. A well-built system protects users without turning every device upgrade or network switch into a false incident.

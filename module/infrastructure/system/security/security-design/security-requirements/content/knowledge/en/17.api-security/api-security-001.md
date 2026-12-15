@@ -1,55 +1,55 @@
 # API security requirement
 
-## 1. Yêu cầu bảo mật API là cam kết về hành vi
+## 1. API security requirements are commitments about behavior
 
-API là điểm mà một chủ thể yêu cầu hệ thống đọc dữ liệu, thay đổi trạng thái hoặc tiêu thụ tài nguyên. Chủ thể đó có thể là người dùng qua ứng dụng web, ứng dụng di động, dịch vụ nội bộ hoặc đối tác tích hợp. Giao diện không quyết định mức tin cậy: một lời gọi từ mạng nội bộ vẫn cần có danh tính và quyền phù hợp với tác vụ.
+An API is the point where a principal requests the system to read data, change state, or consume resources. That principal may be a user through a web application, a mobile application, an internal service, or an integration partner. The interface does not determine the level of trust: a call from an internal network still requires an identity and permissions appropriate for the operation.
 
-**API security requirement** là yêu cầu xác định API phải cho phép điều gì, từ chối điều gì, bảo vệ dữ liệu và tài nguyên ra sao, đồng thời tạo bằng chứng nào để kiểm chứng các quyết định đó. Yêu cầu cần gắn với một thao tác và rủi ro cụ thể, thay vì chỉ nêu tên công nghệ.
+An **API security requirement** is a requirement that specifies what an API must allow, what it must deny, how it must protect data and resources, and what evidence it must produce to verify those decisions. A requirement needs to be tied to a specific operation and risk, rather than merely naming a technology.
 
-Ví dụ:
+For example:
 
-> API phải dùng HTTPS và JWT.
+> The API must use HTTPS and JWT.
 
-Đây mới là một phần lựa chọn thiết kế. Một token có thể hợp lệ nhưng người giữ token vẫn không được đọc báo cáo của tổ chức khác. Yêu cầu rõ hơn là:
+This is only part of a design choice. A token may be valid, yet the token holder still must not read another organization's report. A clearer requirement is:
 
-> Khi một thành viên đọc báo cáo, dịch vụ phải xác thực danh tính, xác định tổ chức được phép hoạt động và kiểm tra quyền đọc đối với báo cáo đó. Việc thay đổi `reportId`, `projectId` hoặc header do client gửi không được làm mở rộng phạm vi dữ liệu trả về.
+> When a member reads a report, the service must authenticate the identity, determine the permitted organization, and verify read permission for that report. Changing `reportId`, `projectId`, or client-sent headers must not expand the scope of returned data.
 
-Yêu cầu sau nói được tài sản cần bảo vệ, điều kiện cho phép và hành vi cần kiểm thử. Nó cũng giúp phân công trách nhiệm giữa nhóm danh tính, gateway, dịch vụ nghiệp vụ và kiểm thử.
+The latter requirement states the asset to protect, the conditions for allowance, and the behavior to test. It also helps assign responsibilities across the identity team, gateway, business service, and testing.
 
-Trong module thiết kế yêu cầu bảo mật, mục tiêu không phải áp dụng cùng một bộ cấu hình cho mọi API. Mục tiêu là chuyển mô hình đe dọa thành hợp đồng có phạm vi, chủ sở hữu và bằng chứng nghiệm thu. Một API công khai xem dữ liệu thời tiết khác một API phê duyệt thanh toán; cả hai vẫn cần yêu cầu về tài nguyên, tính toàn vẹn và quản lý vòng đời phù hợp.
+In the security requirements design module, the goal is not to apply the same set of configurations to every API. The goal is to turn a threat model into a contract with scope, owners, and acceptance evidence. A public API for viewing weather data differs from a payment approval API; both still need appropriate requirements for resources, integrity, and lifecycle management.
 
-## 2. Xác định đối tượng trước khi chọn biện pháp
+## 2. Identify the target before choosing controls
 
-### 2.1. Bắt đầu từ thao tác, không chỉ từ URL
+### 2.1. Start from the operation, not just the URL
 
-Một endpoint có thể có nhiều đường thực thi: gọi trực tiếp, gọi qua batch, tạo tác vụ nền hoặc lấy kết quả từ cache. Một chức năng cũng có thể xuất hiện trên nhiều phiên bản API. Nếu chỉ kiểm kê URL hiển thị trên tài liệu mới nhất, các đường cũ dễ bị bỏ sót.
+An endpoint may have multiple execution paths: direct calls, batch calls, background job creation, or retrieving results from cache. A capability can also appear across multiple API versions. If you only inventory URLs shown in the latest documentation, older paths are easily missed.
 
-Một mục kiểm kê API nên có:
+An API inventory entry should contain:
 
-| Thông tin | Câu hỏi cần trả lời |
+| Information | Question to answer |
 | --- | --- |
-| Thao tác và phiên bản | Đây là hành động nào, thuộc phiên bản nào? |
-| Chủ sở hữu | Nhóm nào chịu trách nhiệm yêu cầu và vận hành? |
-| Chủ thể gọi | Người dùng, dịch vụ hay đối tác nào được gọi? |
-| Dữ liệu | Trường nào nhạy cảm, thuộc tổ chức hoặc người dùng nào? |
-| Tác động | Chỉ đọc, thay đổi dữ liệu, chi tiền hay gọi dịch vụ trả phí? |
-| Cơ chế xác thực | Danh tính được chứng minh và kiểm tra bằng cách nào? |
-| Chính sách quyền | Quyền theo chức năng, đối tượng và trường dữ liệu là gì? |
-| Phụ thuộc | Identity provider, cơ sở dữ liệu, hàng đợi và API ngoài nào tham gia? |
-| Vòng đời | Đang hoạt động, sắp ngừng hay chỉ dành cho quản trị? |
+| Operation and version | What action is this, and which version does it belong to? |
+| Owner | Which team is responsible for requirements and operations? |
+| Calling principal | Which users, services, or partners are allowed to call it? |
+| Data | Which fields are sensitive, and which organization or user do they belong to? |
+| Impact | Read-only, data mutation, financial disbursement, or calling paid services? |
+| Authentication mechanism | How is identity proved and verified? |
+| Authorization policy | What are the function-level, object-level, and field-level permissions? |
+| Dependencies | Which identity provider, database, queue, and external APIs are involved? |
+| Lifecycle | Active, about to be retired, or administrative-only? |
 
-Các nhóm rủi ro trong [OWASP API Security Top 10 phiên bản 2023](https://api-security.owasp.org/editions/2023/en/0x11-t10/) có thể dùng để rà soát câu hỏi còn thiếu, gồm quyền theo đối tượng, quyền theo thuộc tính, chức năng, tiêu thụ tài nguyên và quản lý danh mục API. Danh sách rủi ro không tự trở thành bộ tiêu chí nghiệm thu cho một hệ thống cụ thể.
+The risk categories in the [OWASP API Security Top 10 2023 edition](https://api-security.owasp.org/editions/2023/en/0x11-t10/) can be used to review missing questions, including object-level authorization, property-level authorization, function-level authorization, resource consumption, and API inventory management. A risk list does not automatically become a set of acceptance criteria for a specific system.
 
-### 2.2. Tình huống xuyên suốt: API báo cáo theo tổ chức
+### 2.2. Running scenario: Organization-scoped reporting API
 
-Giả sử một nền tảng quản lý báo cáo có nhiều tổ chức, gọi là tenant. Mỗi dự án thuộc đúng một tenant; mỗi báo cáo thuộc một dự án. Trong một tenant có các quyền nghiệp vụ:
+Suppose a report management platform serves multiple organizations, called tenants. Each project belongs to exactly one tenant; each report belongs to one project. Within a tenant, there are business permissions:
 
-- `REPORT_VIEWER`: đọc báo cáo được cấp quyền.
-- `REPORT_EDITOR`: tạo và sửa báo cáo nháp theo phạm vi dự án.
-- `REPORT_APPROVER`: phê duyệt báo cáo đã gửi trong dự án được phân công.
-- `TENANT_ADMIN`: quản lý thành viên của tenant, không mặc nhiên được phê duyệt mọi báo cáo.
+- `REPORT_VIEWER`: read authorized reports.
+- `REPORT_EDITOR`: create and edit draft reports within project scope.
+- `REPORT_APPROVER`: approve submitted reports in assigned projects.
+- `TENANT_ADMIN`: manage members of the tenant, not implicitly allowed to approve every report.
 
-Một tập thao tác minh họa:
+An illustrative set of operations:
 
 ```text
 GET   /v1/projects/{projectId}/reports/{reportId}
@@ -59,293 +59,293 @@ POST  /v1/projects/{projectId}/report-exports
 GET   /v1/report-exports/{jobId}
 ```
 
-Các tên, quyền và giới hạn trong bài là lựa chọn của tình huống này, không phải tiêu chuẩn bắt buộc cho mọi sản phẩm. Đặc biệt, việc quản trị thành viên và phê duyệt báo cáo được tách để minh họa rằng tên vai trò có chữ “admin” không tự xác định mọi quyền.
+The names, permissions, and limits in this lesson are choices for this scenario, not mandatory standards for every product. In particular, member administration and report approval are separated to illustrate that a role name containing "admin" does not automatically determine every permission.
 
-Tài sản cần bảo vệ gồm nội dung báo cáo, ranh giới tenant, trạng thái phê duyệt, chi phí xuất báo cáo và lịch sử quyết định. Một yêu cầu chỉ nói “người dùng phải đăng nhập” không bao phủ đủ các tài sản đó.
+Assets to protect include report content, tenant boundaries, approval state, report export cost, and decision history. A requirement that only says "users must log in" does not sufficiently cover those assets.
 
-## 3. Viết yêu cầu theo cấu trúc có thể kiểm chứng
+## 3. Write requirements in a verifiable structure
 
-Một yêu cầu đủ rõ thường có các thành phần:
+A sufficiently clear requirement typically includes these components:
 
 ```text
-Mã yêu cầu + phạm vi áp dụng
-Chủ thể + thao tác + tài nguyên
-Điều kiện phải thỏa để cho phép
-Hành vi khi thiếu điều kiện hoặc phụ thuộc lỗi
-Dữ liệu và tác dụng phụ được phép
-Tiêu chí nghiệm thu + chủ sở hữu
+Requirement ID + applicable scope
+Principal + operation + resource
+Conditions that must be satisfied to allow
+Behavior when conditions are missing or dependencies fail
+Permitted data and side effects
+Acceptance criteria + owner
 ```
 
-Ví dụ chưa đủ rõ:
+An example that is not clear enough:
 
-> Hệ thống phải kiểm tra quyền người dùng khi gọi API.
+> The system must check user permissions when calling the API.
 
-Ví dụ có thể chuyển thành ca kiểm thử:
+An example that can be turned into test cases:
 
-> Với API đọc báo cáo v1, dịch vụ chỉ trả báo cáo khi tenant của báo cáo khớp tenant đã được xác lập trong ngữ cảnh danh tính và chủ thể có quyền đọc trên dự án chứa báo cáo. Trường hợp không thuộc phạm vi được phép phải không trả nội dung, trường nhạy cảm hoặc thông tin về tenant khác.
+> For the report read v1 API, the service must only return a report when the report's tenant matches the tenant established in the identity context and the principal has read permission on the project containing the report. Cases outside the permitted scope must not return content, sensitive fields, or information about another tenant.
 
-Không nhất thiết nhồi mọi kiểm soát vào một câu dài. Có thể tách thành các yêu cầu về xác thực, quyền đối tượng và nội dung phản hồi, rồi liên kết chúng với cùng thao tác.
+It is not necessary to cram every control into one long sentence. You can split them into requirements for authentication, object authorization, and response content, and link them to the same operation.
 
-| Mã minh họa | Kết quả bắt buộc | Cách quan sát |
+| Illustrative ID | Mandatory outcome | How to observe |
 | --- | --- | --- |
-| API-ID-01 | Request tới thao tác riêng tư phải có danh tính hợp lệ theo profile đã công bố | Thiếu credential, credential sai và credential hợp lệ |
-| API-AZ-01 | Quyền phải áp dụng đúng tenant, dự án và báo cáo | Đổi từng định danh trong path và dữ liệu đầu vào |
-| API-AZ-02 | Chỉ chủ thể có quyền phê duyệt được gọi thao tác phê duyệt | Ma trận vai trò, phạm vi và trạng thái |
-| API-DATA-01 | Client không được ghi trường thuộc quyền quản lý của dịch vụ | Gửi thêm `tenantId`, `ownerId`, `approvalStatus` |
-| API-COST-01 | Xuất báo cáo không vượt giới hạn tác vụ và dung lượng đã công bố | Ca tại biên và ca gọi đồng thời |
-| API-AUD-01 | Quyết định nhạy cảm phải có audit với trường đã quy định | Đối chiếu request, kết quả và sự kiện audit |
-| API-FAIL-01 | Lỗi xác định quyền không được chuyển thành truy cập cho phép | Làm lỗi phụ thuộc và quan sát tác dụng phụ |
+| API-ID-01 | Requests to private operations must carry a valid identity per the published profile | Missing credential, invalid credential, and valid credential |
+| API-AZ-01 | Permissions must apply to the exact tenant, project, and report | Swap each identifier in the path and input data |
+| API-AZ-02 | Only principals with approval permission may call the approval operation | Matrix of roles, scopes, and states |
+| API-DATA-01 | Clients must not write fields managed by the service | Send extra `tenantId`, `ownerId`, `approvalStatus` |
+| API-COST-01 | Report exports must not exceed published task and size limits | Boundary cases and concurrent call cases |
+| API-AUD-01 | Sensitive decisions must have audit records with specified fields | Correlate request, outcome, and audit event |
+| API-FAIL-01 | Failure to determine permissions must not turn into allowed access | Fault-inject dependency and observe side effects |
 
-Một yêu cầu ghi “nhanh”, “an toàn” hoặc “đủ log” vẫn còn quyết định chưa chốt. Cần thay bằng điều kiện và ngưỡng có đơn vị, hoặc ghi rõ quyết định đang chờ, người chịu trách nhiệm và hạn xử lý. Không để một giá trị chưa được thống nhất xuất hiện như tiêu chuẩn đã được phê duyệt.
+A requirement stating "fast", "secure", or "sufficient logs" still has unresolved decisions. Replace these with conditions and thresholds with units, or explicitly record the pending decision, responsible owner, and due date. Do not let an unagreed value appear as an approved standard.
 
-## 4. Danh tính: API biết ai đang yêu cầu điều gì?
+## 4. Identity: How does the API know who is requesting what?
 
-### 4.1. Phân biệt người dùng, ứng dụng và dịch vụ
+### 4.1. Distinguish users, applications, and services
 
-Một request có thể liên quan đến cả người dùng và ứng dụng đại diện người dùng. API cần biết chính sách áp dụng cho chủ thể nào. Một service account phục vụ đồng bộ dữ liệu không nên được coi là một người dùng có quyền quản trị toàn bộ tenant.
+A request may involve both a user and an application acting on the user's behalf. The API needs to know which principal the policy applies to. A service account for data synchronization should not be treated as a user with administrative permissions across the entire tenant.
 
-Yêu cầu về danh tính cần xác định:
+Identity requirements need to specify:
 
-- Loại chủ thể được hỗ trợ và thao tác nào cho phép truy cập ẩn danh.
-- Nguồn danh tính được tin cậy, cơ chế kiểm chứng và phạm vi credential.
-- Cách xác định tenant hoặc tập tenant mà chủ thể được hoạt động.
-- Thời hạn credential, xoay vòng và hành vi sau khóa tài khoản hoặc thu hồi quyền.
-- Hành vi khi không kiểm chứng được danh tính hoặc cấu hình xác thực bị lỗi.
+- Supported principal types and which operations allow anonymous access.
+- Trusted identity sources, verification mechanisms, and credential scope.
+- How to determine the tenant or set of tenants in which the principal is allowed to operate.
+- Credential lifetime, rotation, and behavior after account lock or permission revocation.
+- Behavior when identity cannot be verified or authentication configuration fails.
 
-Không nhận `X-User-Id`, `X-Tenant-Id` hoặc vai trò trong body như bằng chứng danh tính chỉ vì header hoặc trường đó có tên thuận tiện. Nếu gateway truyền ngữ cảnh đã xác thực, cần có ranh giới tin cậy: gateway loại bỏ giá trị client tự gửi, bảo vệ đường truyền tới backend và backend chỉ nhận ngữ cảnh từ nguồn được phép.
+Do not accept `X-User-Id`, `X-Tenant-Id`, or roles in the body as proof of identity just because those headers or fields have convenient names. If a gateway forwards authenticated context, there must be a trust boundary: the gateway strips client-sent values, protects the channel to the backend, and the backend only accepts context from an authorized source.
 
-Khi người dùng được chọn tenant trong số nhiều tenant đã tham gia, giá trị lựa chọn là đầu vào cần kiểm tra quan hệ thành viên. Nó không tự trở thành tenant được tin cậy. Phải nêu rõ nơi xác lập ngữ cảnh này để tránh mỗi endpoint tự diễn giải khác nhau.
+When a user can select one tenant among multiple tenants they belong to, the selected value is an input requiring membership verification. It does not automatically become a trusted tenant. It must be clearly stated where this context is established to avoid each endpoint interpreting it differently.
 
-### 4.2. Đặc tả profile credential thay vì chỉ ghi “dùng token”
+### 4.2. Specify a credential profile instead of just writing "use token"
 
-Nếu chọn JWT access token, yêu cầu phải nói rõ issuer, audience, thuật toán được phép, loại token, thời hạn và tập claim cần kiểm tra theo profile. Kiểm chứng chữ ký không thay thế kiểm tra token có dành cho API này hay không. ID token dành cho đăng nhập cũng không được mặc định là access token được chấp nhận tại mọi resource server. Các vấn đề về kiểm tra thuật toán, issuer và audience được thảo luận trong [RFC 8725, JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html).
+If choosing a JWT access token, the requirement must specify the issuer, audience, allowed algorithms, token type, lifetime, and set of claims to validate according to the profile. Signature verification does not replace checking whether the token is intended for this API. An ID token meant for login must also not be accepted by default as an access token at every resource server. Issues regarding algorithm, issuer, and audience validation are discussed in [RFC 8725, JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html).
 
-Nếu chọn token opaque, API cần cơ chế kiểm chứng hoặc tra cứu phù hợp với thiết kế đó. Không áp đặt bước decode JWT cho một credential không có cấu trúc JWT. Với xác thực bằng chứng chỉ hoặc cơ chế workload identity, yêu cầu cần liên kết danh tính kỹ thuật với quyền nghiệp vụ cụ thể.
+If choosing an opaque token, the API needs a verification or lookup mechanism suited to that design. Do not enforce a JWT decode step for a credential that does not have JWT structure. For certificate authentication or workload identity mechanisms, the requirement needs to bind the technical identity to specific business permissions.
 
-Credential không nên nằm trong query string vì URL có thể đi qua lịch sử, access log và nhiều lớp trung gian. Cần bảo vệ kênh truyền và xác định cách lưu secret ở phía client; khuyến nghị về HTTPS và xử lý credential được trình bày trong [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html).
+Credentials should not be placed in the query string because URLs can pass through browser history, access logs, and multiple intermediary layers. The transport channel must be protected and client-side secret storage defined; recommendations on HTTPS and credential handling are presented in the [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html).
 
-### 4.3. Quyền vừa bị thu hồi có hiệu lực khi nào?
+### 4.3. When does a newly revoked permission take effect?
 
-Yêu cầu “thu hồi quyền ngay” chưa đủ nếu dịch vụ chấp nhận token hoặc kết quả phân quyền từ cache. Cần xác định thời gian có thể quan sát việc thu hồi, phạm vi tác vụ đang chạy và cách xử lý khi không cập nhật được trạng thái.
+A requirement to "revoke permissions immediately" is insufficient if the service accepts cached tokens or cached authorization decisions. It is necessary to specify the observable revocation window, the scope of in-flight tasks, and how to handle inability to update state.
 
-Ví dụ đặc tả cho tình huống báo cáo:
+Example specification for the reporting scenario:
 
-> Sau khi quyền phê duyệt bị thu hồi, mọi quyết định phê duyệt mới phải phản ánh việc thu hồi trong thời hạn tối đa đã thống nhất. Cơ chế cache không được giữ quyền vượt thời hạn đó. Tác vụ đã vào giai đoạn commit được xử lý theo quy tắc giao dịch và ghi audit đã công bố.
+> After approval permission is revoked, all new approval decisions must reflect the revocation within the agreed maximum time limit. Caching mechanisms must not retain permissions beyond that time limit. Tasks that have entered the commit phase are handled according to published transaction and audit rules.
 
-Con số cụ thể phải phù hợp rủi ro và khả năng đồng bộ thực tế. Không ghi một thời hạn ngắn hơn điều kiến trúc có thể chứng minh chỉ để yêu cầu trông nghiêm ngặt.
+The specific number must match the risk and actual synchronization capability. Do not write a shorter time limit than the architecture can prove just to make the requirement look strict.
 
-## 5. Phân quyền phải bao phủ chức năng, đối tượng và thuộc tính
+## 5. Authorization must cover functions, objects, and properties
 
-### 5.1. Có quyền gọi chức năng chưa chắc có quyền với đối tượng
+### 5.1. Having permission to call a function does not guarantee permission on the object
 
-Kiểm tra `REPORT_VIEWER` chỉ trả lời một phần câu hỏi. Người có quyền đọc ở dự án P1 không mặc nhiên đọc được báo cáo của P2, kể cả hai dự án cùng tenant. Cần xác định đầy đủ:
+Checking `REPORT_VIEWER` only answers part of the question. Someone with read permission in project P1 cannot automatically read a report in P2, even if both projects belong to the same tenant. You must fully specify:
 
 ```text
-Chủ thể nào?
-Thao tác nào?
-Tenant nào?
-Dự án và báo cáo nào?
-Trạng thái hoặc quan hệ nghiệp vụ nào?
-Trường dữ liệu nào được đọc hoặc sửa?
+Which principal?
+Which operation?
+Which tenant?
+Which project and report?
+Which business state or relationship?
+Which data fields may be read or modified?
 ```
 
-Một ma trận minh họa cho nghiệp vụ:
+An illustrative matrix for the business domain:
 
-| Chủ thể | Báo cáo trong dự án được cấp quyền | Báo cáo ngoài dự án được cấp quyền | Báo cáo tenant khác | Phê duyệt |
+| Principal | Report in assigned project | Report outside assigned project | Report in another tenant | Approval |
 | --- | --- | --- | --- | --- |
-| Viewer | Đọc tập trường được phép | Từ chối | Từ chối | Từ chối |
-| Editor | Đọc; sửa phần được phép khi còn nháp | Từ chối | Từ chối | Từ chối nếu không có quyền approver |
-| Approver được phân công | Đọc theo phạm vi được cấp | Từ chối | Từ chối | Cho phép khi thỏa trạng thái và quy tắc phân tách trách nhiệm |
-| Tenant admin | Theo quyền dữ liệu được cấp riêng | Theo quyền dữ liệu được cấp riêng | Từ chối | Không tự động được phép |
-| Service account xuất báo cáo | Chỉ tập dữ liệu theo grant của dịch vụ | Từ chối | Từ chối | Từ chối |
+| Viewer | Read permitted set of fields | Deny | Deny | Deny |
+| Editor | Read; edit permitted parts while still draft | Deny | Deny | Deny if lacking approver permission |
+| Assigned approver | Read per granted scope | Deny | Deny | Allow when state and separation-of-duties rules are satisfied |
+| Tenant admin | Per separately granted data permissions | Per separately granted data permissions | Deny | Not automatically allowed |
+| Report export service account | Only dataset per service grant | Deny | Deny | Deny |
 
-Ma trận không thay thế chính sách chi tiết, nhưng giúp phát hiện những ô chưa có quyết định. Một ô trống không nên được hiểu thành cho phép. Nguyên tắc từ chối mặc định và kiểm tra quyền ở mỗi request được giải thích trong [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+The matrix does not replace detailed policy, but it helps uncover cells without decisions. An empty cell should not be interpreted as allow. The principle of deny by default and per-request permission checks are explained in the [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 5.2. Định danh khó đoán không phải là quyền truy cập
+### 5.2. Unpredictable identifiers are not access control
 
-UUID hoặc định danh ngẫu nhiên có thể làm việc dò đoán khó hơn, nhưng người dùng vẫn có thể biết định danh từ một liên kết, log hoặc thông điệp được chia sẻ. API phải kiểm tra quyền khi định danh đã bị biết, không chỉ khi kẻ tấn công cần đoán nó.
+UUIDs or random identifiers can make guessing harder, but users can still learn an identifier from a shared link, log, or message. The API must verify permissions even when the identifier is already known, not only when an attacker has to guess it.
 
-Đối với path có cả `projectId` và `reportId`, dịch vụ phải xác minh quan hệ giữa hai đối tượng. Không kiểm tra quyền dự án P1 rồi đọc một báo cáo của P2 chỉ vì `reportId` tồn tại. Một hướng triển khai là truy vấn tài nguyên trong phạm vi tenant và dự án được phép, sau đó áp dụng chính sách nghiệp vụ còn lại.
+For paths containing both `projectId` and `reportId`, the service must verify the relationship between the two objects. Do not check permission on project P1 and then read a report from P2 just because `reportId` exists. One implementation approach is to query the resource within the permitted tenant and project scope, then apply the remaining business policy.
 
-Các thao tác liệt kê, tìm kiếm, thống kê và batch cũng phải giữ cùng phạm vi. Chặn đọc một báo cáo riêng lẻ nhưng để endpoint tìm kiếm trả tên và nội dung của nó vẫn là lộ dữ liệu. Với batch, hợp đồng cần chọn rõ từ chối toàn bộ hay xử lý từng phần; kết quả lỗi từng phần cũng không được tiết lộ dữ liệu ngoài quyền.
+Listing, search, statistics, and batch operations must also maintain the same scope. Blocking reading an individual report while letting a search endpoint return its name and content is still a data leak. For batch operations, the contract needs to choose clearly between rejecting the whole batch or partial processing; partial error results must also not disclose out-of-scope data.
 
-### 5.3. Quyền đọc và quyền ghi từng trường
+### 5.3. Field-level read and write permissions
 
-Giả sử API sửa báo cáo chỉ cho phép `title` và `description`. Client gửi thêm:
+Suppose the report edit API only allows `title` and `description`. The client also sends:
 
 ```json
 {
-  "title": "Báo cáo quý",
-  "description": "Nội dung đề xuất",
-  "tenantId": "tenant-khac",
-  "ownerId": "nguoi-khac",
+  "title": "Quarterly Report",
+  "description": "Proposed content",
+  "tenantId": "other-tenant",
+  "ownerId": "other-user",
   "approvalStatus": "APPROVED"
 }
 ```
 
-Trong hợp đồng minh họa, các trường ngoài danh sách cho phép phải gây lỗi validation và không có cập nhật nào được commit. Nếu một sản phẩm chọn bỏ qua trường không biết vì lý do tương thích, phải ghi rõ và chứng minh chúng không bao giờ được bind vào trường nhạy cảm. Không để hành vi phụ thuộc ngầm vào mapper hoặc entity ORM.
+In the illustrative contract, fields outside the allowlist must trigger a validation error and no update may be committed. If a product chooses to ignore unknown fields for compatibility reasons, this must be explicitly documented and proven that they are never bound to sensitive fields. Do not let behavior depend implicitly on mappers or ORM entities.
 
-Phản hồi cũng phải được thiết kế theo trường. Việc client không hiển thị `internalRiskScore` không có nghĩa trường đó không được gửi qua mạng. API cần response model phù hợp thay vì tuần tự hóa nguyên đối tượng lưu trữ rồi trông chờ giao diện tự ẩn dữ liệu.
+Responses must also be designed field by field. Just because the client does not display `internalRiskScore` does not mean that field is not sent over the network. The API needs an appropriate response model instead of serializing the entire storage object and relying on the UI to hide data.
 
-## 6. Trạng thái nghiệp vụ là một phần của yêu cầu API
+## 6. Business state is part of the API requirement
 
-Một request có danh tính và quyền đúng vẫn có thể không được thực hiện nếu trạng thái nghiệp vụ không phù hợp. Ví dụ, chỉ báo cáo `SUBMITTED` mới được phê duyệt; người tạo không được tự phê duyệt nếu có yêu cầu phân tách trách nhiệm.
+A request with valid identity and permissions may still not be executed if the business state is inappropriate. For example, only a `SUBMITTED` report may be approved; the creator must not self-approve if separation of duties is required.
 
 ```text
-DRAFT --gửi duyệt--> SUBMITTED --phê duyệt--> APPROVED
-                              |
-                              +--từ chối--> REJECTED
+DRAFT --submit--> SUBMITTED --approve--> APPROVED
+                        |
+                        +--reject--> REJECTED
 ```
 
-Đặc tả cần quy định ai được thực hiện mỗi chuyển trạng thái, dữ liệu nào được phép thay đổi và điều kiện nào phải còn đúng tại thời điểm commit. Không để client sửa trực tiếp `approvalStatus` thông qua API cập nhật văn bản để đi vòng qua thao tác phê duyệt.
+The specification needs to define who may perform each state transition, which data may be changed, and which conditions must still hold at commit time. Do not let clients directly modify `approvalStatus` via the text update API to bypass the approval operation.
 
-Một yêu cầu minh họa:
+An illustrative requirement:
 
-> Thao tác phê duyệt chỉ được commit khi chủ thể có quyền phê duyệt trên dự án, không phải người tạo báo cáo, báo cáo đang ở trạng thái `SUBMITTED` và phiên bản dữ liệu vẫn khớp điều kiện cạnh tranh đã công bố. Hai request đồng thời không được tạo hai lần chuyển trạng thái hoặc hai hiệu ứng nghiệp vụ tương đương.
+> The approval operation must only be committed when the principal has approval permission on the project, is not the report creator, the report is in `SUBMITTED` state, and the data version still matches the published concurrency condition. Two concurrent requests must not produce two state transitions or two equivalent business effects.
 
-Kiểm tra trạng thái rồi cập nhật trong hai bước không có bảo vệ cạnh tranh có thể không đáp ứng yêu cầu. Thiết kế có thể dùng transaction, cập nhật có điều kiện, version hoặc cơ chế khác, nhưng phải chứng minh được tính chất tại biên commit. Việc kiểm tra quyền có thể còn phụ thuộc vào cơ chế đồng bộ chính sách; tính nguyên tử dữ liệu không tự giải quyết mọi trường hợp thu hồi quyền đồng thời.
+Checking state and then updating in two steps without concurrency protection may fail to meet the requirement. The design may use transactions, conditional updates, versioning, or other mechanisms, but must prove the property at the commit boundary. Permission checks may also depend on policy synchronization mechanisms; data atomicity does not by itself solve every concurrent permission revocation case.
 
-Đối với tác vụ nền, request tạo job, worker xử lý và request tải kết quả là các điểm kiểm soát riêng. Cần nêu rõ quyền được đánh giá lại khi nào, job chạy dưới danh tính nào và kết quả có được tải sau khi người yêu cầu mất quyền hay không. Chỉ bảo vệ endpoint tạo job chưa đủ để bảo vệ artifact cuối cùng.
+For background tasks, the job creation request, worker execution, and result download request are separate checkpoints. It must be stated when permissions are re-evaluated, under which identity the job runs, and whether results may be downloaded after the requester loses permission. Protecting only the job creation endpoint is not enough to protect the final artifact.
 
-## 7. Hợp đồng dữ liệu đầu vào và đầu ra
+## 7. Input and output data contracts
 
-### 7.1. Validation phải bao phủ hình dạng và ngữ nghĩa
+### 7.1. Validation must cover shape and semantics
 
-Yêu cầu nên chỉ rõ method, media type, schema, trường bắt buộc, giá trị cho phép và giới hạn. Với một API JSON, các lựa chọn minh họa có thể là:
+Requirements should specify method, media type, schema, required fields, allowed values, and limits. For a JSON API, illustrative choices might be:
 
-- Chỉ nhận `application/json` cho thao tác có body theo hợp đồng.
-- Từ chối body vượt kích thước cho phép trước khi xử lý nghiệp vụ tốn kém.
-- Giới hạn độ dài chuỗi, số phần tử mảng và độ sâu cấu trúc.
-- Chỉ chấp nhận những trường được phép ghi; xử lý trường không biết theo chính sách đã chọn.
-- Từ chối khóa trùng nếu hợp đồng yêu cầu một giá trị duy nhất và các lớp parse có thể diễn giải khác nhau.
-- Kiểm tra quan hệ nghiệp vụ, chẳng hạn kỳ báo cáo thuộc dự án và ngày kết thúc không trước ngày bắt đầu.
+- Accept only `application/json` for operations with a body per the contract.
+- Reject bodies exceeding the allowed size before expensive business processing.
+- Limit string lengths, array element counts, and structure depth.
+- Accept only writable fields; handle unknown fields according to the chosen policy.
+- Reject duplicate keys if the contract requires a unique value and parsing layers might interpret them differently.
+- Validate business relationships, such as the reporting period belonging to the project and the end date not preceding the start date.
 
-Giới hạn ở gateway và giới hạn trong ứng dụng cần tương thích. Nếu tầng trước chấp nhận một dạng request mà tầng sau hiểu khác, yêu cầu validation phải làm rõ cách biểu diễn được hỗ trợ thay vì để hai lớp tự suy đoán.
+Limits at the gateway and limits in the application need to be compatible. If the front layer accepts a request form that the back layer interprets differently, validation requirements must clarify the supported representation rather than letting the two layers guess.
 
-Validation không thay thế bảo vệ tại nơi sử dụng dữ liệu. Dữ liệu đã qua schema vẫn cần query có tham số khi truy vấn cơ sở dữ liệu, encoding theo ngữ cảnh khi hiển thị và kiểm soát đích khi được dùng để gọi URL. Cần liên kết các yêu cầu đó với đúng bước sử dụng, không gộp mọi thứ thành “lọc ký tự nguy hiểm”.
+Validation does not replace protection at the point where data is used. Data that passes schema validation still needs parameterized queries when querying the database, context-aware encoding when displayed, and destination controls when used to call URLs. Those requirements need to be linked to the exact usage step, rather than lumping everything into "filter dangerous characters."
 
-### 7.2. Phản hồi, cache và phân trang
+### 7.2. Responses, caching, and pagination
 
-API đọc báo cáo phải trả tập trường đúng quyền và giữ phạm vi tenant qua cache. Một cache dùng riêng `reportId` trong khi quyền phụ thuộc tenant, chủ thể hoặc tập trường có thể trả nhầm dữ liệu. Thiết kế cần xác định cache có dùng chung được không, thành phần khóa và điều kiện vô hiệu hóa khi quyền thay đổi.
+The report read API must return the authorized set of fields and preserve tenant scope across caching. A cache keyed solely on `reportId` when permissions depend on tenant, principal, or field set can return the wrong data. The design needs to determine whether the cache can be shared, the key components, and invalidation conditions when permissions change.
 
-Với dữ liệu nhạy cảm trong tình huống này, hợp đồng có thể chọn không cho lưu ở cache dùng chung và đặt chính sách cache phù hợp tại biên HTTP. Đây là quyết định theo dữ liệu và hạ tầng; không thay việc phân tích cache bằng một header được chép giống nhau vào mọi endpoint.
+For sensitive data in this scenario, the contract may choose to disallow storage in shared caches and set an appropriate cache policy at the HTTP boundary. This is a data- and infrastructure-specific decision; do not replace cache analysis with a header copied identically onto every endpoint.
 
-Phân trang cần giới hạn kích thước và giữ phạm vi truy vấn. Cursor không được coi là quyền truy cập. Nếu cursor mang tenant, bộ lọc hoặc vị trí dữ liệu, phải kiểm tra tính hợp lệ và đối chiếu với danh tính của request hiện tại. Không để đổi cursor trở thành cách bỏ qua điều kiện lọc tenant.
+Pagination needs to limit page size and preserve query scope. A cursor must not be treated as access permission. If a cursor carries tenant, filters, or data position, its integrity must be verified and matched against the current request's identity. Do not let swapping a cursor become a way to bypass tenant filtering conditions.
 
-## 8. Tài nguyên, lạm dụng nghiệp vụ và retry
+## 8. Resources, business abuse, and retries
 
-### 8.1. Rate limit không phải giới hạn tài nguyên duy nhất
+### 8.1. Rate limits are not the only resource limit
 
-Một request xuất báo cáo có thể đọc hàng triệu bản ghi hoặc gọi dịch vụ trả phí. Hạn chế số request mỗi phút không tự chặn một request quá đắt, tác vụ chạy quá lâu hoặc hàng nghìn job đã nằm trong queue.
+A report export request might read millions of records or call paid services. Limiting the number of requests per minute does not by itself block an overly expensive request, a long-running task, or thousands of jobs already sitting in the queue.
 
-Một profile giới hạn minh họa cho thao tác xuất báo cáo:
+An illustrative limit profile for the report export operation:
 
-| Đại lượng | Lựa chọn của ví dụ | Điều cần xác minh |
+| Quantity | Example choice | What needs verification |
 | --- | --- | --- |
-| Body sau giải nén | Tối đa 64 KiB | Áp dụng tại nơi thực sự đọc nội dung sau giải nén |
-| Số báo cáo được chọn | Tối đa 500 định danh | Không mở rộng qua trường lồng hoặc batch phụ |
-| Job chưa kết thúc | Tối đa 2 trên mỗi tenant | Tính cả job chờ và đang chạy trên mọi instance |
-| Tốc độ tạo job | Tối đa 5 lần được chấp nhận trong cửa sổ trượt 60 giây trên mỗi tenant | Request bị từ chối không tạo job mới |
-| Artifact | Tối đa 20 MiB | Không công bố artifact thiếu khi chạm giới hạn |
+| Post-decompression body | Max 64 KiB | Enforced where post-decompression content is actually read |
+| Selected reports | Max 500 identifiers | Not expanded via nested fields or sub-batches |
+| Unfinished jobs | Max 2 per tenant | Counts both queued and running jobs across all instances |
+| Job creation rate | Max 5 accepted in a 60-second sliding window per tenant | Rejected requests do not create new jobs |
+| Artifact | Max 20 MiB | Do not publish a truncated artifact when hitting the limit |
 
-Các con số trên phục vụ ví dụ, chưa phải cấu hình sản xuất. Chúng phải được chọn từ nhu cầu nghiệp vụ, kiểm thử năng lực, chi phí và thỏa thuận với bên sử dụng. Một cửa sổ trượt cũng khác một bộ đếm chia phút cố định; tên thuật toán và hành vi ở biên cần thống nhất nếu tiêu chí nghiệm thu phụ thuộc chúng.
+The numbers above serve as an example, not production configuration. They must be chosen based on business needs, capacity testing, cost, and consumer agreements. A sliding window also differs from a fixed per-minute counter; algorithm names and boundary behaviors need to be aligned if acceptance criteria depend on them.
 
-Với giới hạn trên toàn tenant, mở rộng thêm instance không được nhân hạn mức ngoài ý muốn. Đặc tả phải nói hạn mức có tính toàn cục hay từng instance và sai số được chấp nhận. Giới hạn theo IP có thể bổ sung tại biên nhưng không thay thế hạn mức chủ thể hoặc tenant, vì nhiều người dùng có thể dùng chung IP và một chủ thể có thể đổi IP.
+For tenant-wide limits, scaling out more instances must not unintentionally multiply the quota. The specification must state whether the limit is global or per-instance and what margin of error is acceptable. IP-based limits can be added at the edge but do not replace principal or tenant quotas, because multiple users can share an IP and a principal can change IPs.
 
-Khi áp dụng `429 Too Many Requests`, hợp đồng cần mô tả cách client biết khi nào thử lại. `Retry-After` có thể được dùng nếu hệ thống tính được thời gian phù hợp; không được giả định mọi loại quota đều tự có một thời điểm phục hồi. Mã 429 và khả năng dùng header này được quy định trong [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585.html).
+When applying `429 Too Many Requests`, the contract needs to describe how clients know when to retry. `Retry-After` can be used if the system can calculate an appropriate duration; do not assume every type of quota automatically has a time-based recovery point. Status code 429 and the use of this header are defined in [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585.html).
 
-### 8.2. Hạn chế lạm dụng một luồng hợp lệ
+### 8.2. Restricting abuse of a legitimate flow
 
-Người dùng có quyền vẫn có thể gọi một thao tác quá nhiều lần để làm cạn tài nguyên hoặc gây thiệt hại nghiệp vụ. Ví dụ, gửi lại yêu cầu phê duyệt, tạo nhiều bản xuất hoặc kích hoạt thông báo hàng loạt. Cần xác định chi phí và tác động của cả luồng, không chỉ request đơn lẻ.
+Authorized users can still invoke an operation too many times to exhaust resources or cause business harm. For example, resending approval requests, creating multiple exports, or triggering bulk notifications. The cost and impact of the entire flow must be determined, not just a single request.
 
-Yêu cầu có thể bao gồm hạn mức theo tenant, giới hạn đồng thời, ngân sách cho dịch vụ ngoài, điều kiện chống tự động hóa hoặc bước xác nhận tăng cường cho thao tác rủi ro cao. Mỗi kiểm soát phải gắn với vấn đề thực tế; không bắt mọi thao tác đọc dữ liệu công khai thực hiện cùng quy trình như một lệnh chi tiền.
+Requirements may include per-tenant quotas, concurrency limits, budgets for external services, anti-automation conditions, or step-up confirmation for high-risk operations. Every control must tie to a real problem; do not force every public data read operation through the same workflow as a funds transfer.
 
-### 8.3. Idempotency phải có phạm vi và thời hạn
+### 8.3. Idempotency must have scope and lifetime
 
-Nếu API tạo job nhận `Idempotency-Key`, hợp đồng nên xác định:
+If a job creation API accepts an `Idempotency-Key`, the contract should specify:
 
-- Khóa được ràng buộc với chủ thể hoặc client, tenant và thao tác nào.
-- Cách nhận biết cùng nội dung yêu cầu và cách xử lý khóa trùng với nội dung khác.
-- Thời gian giữ kết quả, trạng thái đang xử lý và hành vi sau khi hết hạn.
-- Cách xử lý hai request cùng khóa đến đồng thời hoặc tới hai instance khác nhau.
-- Việc kiểm tra quyền hiện tại trước khi trả lại một kết quả đã lưu.
+- Which principal or client, tenant, and operation the key is bound to.
+- How identical request content is identified and how a duplicate key with different content is handled.
+- Retention time for results, in-progress state, and behavior after expiration.
+- How two requests with the same key arriving concurrently or hitting two different instances are handled.
+- Re-checking current permissions before returning a stored result.
 
-Ví dụ, cùng tenant và cùng thao tác, khóa K với cùng nội dung được phép trả lại định danh job trước đó; khóa K với nội dung khác bị từ chối theo mã lỗi đã công bố. Tenant khác không được nhận lại kết quả của tenant đầu tiên dù gửi cùng chuỗi K.
+For example, within the same tenant and operation, key K with the same content may return the previous job identifier; key K with different content is rejected with a published error code. Another tenant must not receive the first tenant's result even if sending the same string K.
 
-Không dùng idempotency như lời hứa “exactly once” không có giới hạn. Nếu job gọi dịch vụ ngoài rồi tiến trình dừng trước khi ghi nhận kết quả, cần có cơ chế phối hợp, đối soát hoặc chống trùng phù hợp. Yêu cầu nên mô tả hiệu ứng nghiệp vụ và cách phục hồi thay vì chỉ yêu cầu thêm một header.
+Do not use idempotency as an unbounded "exactly once" promise. If a job calls an external service and the process stops before recording the result, appropriate coordination, reconciliation, or deduplication mechanisms are required. Requirements should describe business effects and recovery rather than just asking to add a header.
 
-## 9. Ranh giới gateway, dịch vụ và hệ thống ngoài
+## 9. Boundaries between gateway, services, and external systems
 
-### 9.1. Gateway không biết mọi chính sách nghiệp vụ
+### 9.1. The gateway does not know every business policy
 
-Gateway có thể xử lý TLS, kiểm tra credential, giới hạn request và chuẩn hóa đường vào. Dịch vụ nghiệp vụ thường biết báo cáo thuộc dự án nào, ai là người tạo và trạng thái nào cho phép phê duyệt. Yêu cầu phải đặt trách nhiệm kiểm tra ở nơi có đủ ngữ cảnh.
+The gateway can handle TLS, credential verification, request rate limiting, and ingress normalization. Business services typically know which project a report belongs to, who the creator is, and which states allow approval. Requirements must place verification responsibility where sufficient context exists.
 
 ```text
 Client
   |
   v
-Gateway: kênh truyền, credential, giới hạn tại biên
+Gateway: transport channel, credentials, edge limits
   |
   v
-Dịch vụ: tenant, đối tượng, trường dữ liệu, trạng thái nghiệp vụ
+Service: tenant, object, data fields, business state
   |
   v
-Kho dữ liệu / hàng đợi / API đối tác
+Data store / queue / partner API
 ```
 
-Không bắt buộc mỗi tầng thực hiện lại mọi bước theo cùng cách. Điều cần chứng minh là không có đường tới chức năng nghiệp vụ bỏ qua kiểm soát bắt buộc. Nếu backend chỉ được gọi qua gateway, cần giới hạn kết nối và xác thực nguồn gọi tương ứng. Nếu backend còn được các dịch vụ khác gọi trực tiếp, các đường đó cũng phải có chính sách danh tính và quyền rõ ràng.
+Every layer is not required to repeat every step in the exact same way. What must be proven is that no path to the business function bypasses mandatory controls. If the backend is only called through the gateway, connections and caller authentication must be restricted accordingly. If the backend is also called directly by other services, those paths must also have clear identity and authorization policies.
 
-### 9.2. Dữ liệu đối tác vẫn phải được kiểm tra
+### 9.2. Partner data must still be validated
 
-Phản hồi từ API đối tác có thể sai schema, quá lớn, chậm hoặc chứa URL không phù hợp. Không coi dữ liệu đó là đáng tin chỉ vì kết nối có TLS hoặc đối tác đã có hợp đồng thương mại.
+Responses from partner APIs can violate schema, be oversized, be slow, or contain inappropriate URLs. Do not treat that data as trusted just because the connection uses TLS or the partner has a commercial contract.
 
-Yêu cầu tích hợp cần nêu giới hạn thời gian, kích thước phản hồi, cách kiểm tra định dạng, xử lý mã lỗi, số lần retry và hành vi khi kết quả không xác định. Nếu dịch vụ tải URL do client cung cấp, cần chính sách đích được phép, chuyển hướng và kết nối mạng; đây là một yêu cầu kiểm soát outbound riêng, không được thay bằng validation chuỗi URL đơn giản.
+Integration requirements need to state timeouts, response size limits, format validation, error code handling, retry counts, and behavior when the outcome is unknown. If the service fetches a client-provided URL, policies for allowed destinations, redirects, and network connections are needed; this is a separate outbound control requirement and must not be replaced by simple URL string validation.
 
-### 9.3. CORS và CSRF phải theo loại client
+### 9.3. CORS and CSRF must match client types
 
-CORS điều khiển một số hành vi truy cập chéo origin của trình duyệt, không cấp quyền truy cập nghiệp vụ cho mọi loại client. Một lời gọi bằng công cụ HTTP hoặc dịch vụ nền không bị bảo vệ chỉ vì origin của nó không nằm trong cấu hình CORS.
+CORS controls certain cross-origin browser access behaviors; it does not grant business access permissions to all client types. A call from an HTTP tool or background service is not blocked just because its origin is absent from the CORS configuration.
 
-Nếu API dùng cookie mà trình duyệt tự gửi, yêu cầu cho thao tác thay đổi trạng thái cần xem xét CSRF theo kiến trúc xác thực đó. Nếu dùng credential trong header do ứng dụng chủ động gắn, mô hình tấn công và cách bảo vệ có khác biệt; không suy ra mọi rủi ro phía trình duyệt đã biến mất. Cần ghi rõ loại client và cơ chế mang credential trước khi chọn yêu cầu.
+If the API uses cookies that browsers automatically attach, requirements for state-changing operations need to address CSRF according to that authentication architecture. If using credentials in headers explicitly attached by the application, the threat model and protections differ; do not infer that all browser-side risks have vanished. Specify client types and credential transport mechanisms before choosing requirements.
 
-## 10. Lỗi, audit và hành vi khi phụ thuộc thất bại
+## 10. Errors, auditing, and behavior when dependencies fail
 
-### 10.1. Mã lỗi là một phần của hợp đồng
+### 10.1. Error codes are part of the contract
 
-Một lựa chọn minh họa cho API báo cáo:
+An illustrative choice for the reporting API:
 
-| Trường hợp | Phản hồi theo hợp đồng |
+| Case | Contract response |
 | --- | --- |
-| Thiếu hoặc sai credential | `401` và challenge xác thực phù hợp |
-| Danh tính hợp lệ nhưng thiếu quyền chức năng | `403`, không có tác dụng phụ |
-| Báo cáo không có trong phạm vi được phép | `404` theo chính sách che giấu tồn tại |
-| Request không đúng cấu trúc hợp đồng | `400`, mã lỗi ổn định cho client |
-| Media type không được hỗ trợ | `415` |
-| Nội dung quá lớn | `413` |
-| Trạng thái nghiệp vụ xung đột | `409` |
-| Vượt hạn mức request được định nghĩa | `429` theo chính sách hạn mức |
-| Không thể quyết định quyền vì phụ thuộc bắt buộc lỗi | Lỗi dịch vụ tạm thời đã đặc tả; không thực hiện thao tác |
+| Missing or invalid credential | `401` and appropriate authentication challenge |
+| Valid identity but lacking function permission | `403`, no side effects |
+| Report not within permitted scope | `404` per existence-hiding policy |
+| Request violates contract structure | `400`, stable error code for clients |
+| Unsupported media type | `415` |
+| Payload too large | `413` |
+| Conflicting business state | `409` |
+| Exceeds defined request rate limit | `429` per rate-limit policy |
+| Cannot determine permission because mandatory dependency failed | Specified temporary service error; do not execute operation |
 
-Ý nghĩa 401, 403 và khả năng dùng 404 để không tiết lộ sự tồn tại của tài nguyên được nêu trong [RFC 9110, mục Client Error 4xx](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5). Phản hồi 401 cần có `WWW-Authenticate` với challenge áp dụng cho tài nguyên. Lựa chọn cụ thể về mã validation và cấu trúc lỗi còn cần thống nhất trong hợp đồng API.
+The semantics of 401, 403, and the option of using 404 to avoid disclosing resource existence are stated in [RFC 9110, Section 15.5 Client Error 4xx](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5). A 401 response needs `WWW-Authenticate` with the challenge applicable to the resource. Specific choices on validation codes and error structure still need alignment in the API contract.
 
-Nếu quyết định che giấu sự tồn tại, nội dung lỗi, header và hành vi cache cũng phải phù hợp. Không trả `404` nhưng ghi “báo cáo thuộc tenant B” trong message. Cũng không hứa chống mọi suy luận qua thời gian chỉ nhờ đổi status code; nếu đó là yêu cầu, cần mô hình và phép đo riêng.
+If deciding to hide existence, error content, headers, and caching behavior must also align. Do not return `404` while writing "report belongs to tenant B" in the message. Also do not promise protection against all timing inference solely by changing status codes; if that is a requirement, separate modeling and measurement are needed.
 
-Một body lỗi có thể chỉ gồm mã ổn định và định danh tương quan:
+An error body might contain only a stable code and correlation identifier:
 
 ```json
 {
   "code": "REPORT_NOT_AVAILABLE",
-  "message": "Không thể truy cập báo cáo theo yêu cầu.",
+  "message": "Cannot access the requested report.",
   "requestId": "req-example-001"
 }
 ```
 
-Không trả stack trace, câu truy vấn, token, secret hoặc cấu hình nội bộ cho client. Mã lỗi công khai và lý do chi tiết trong audit có thể khác nhau theo quyền truy cập của từng đối tượng.
+Do not return stack traces, queries, tokens, secrets, or internal configuration to the client. Public error codes and detailed audit reasons can differ depending on each party's access rights.
 
-### 10.2. Audit phải chứng minh điều gì đã xảy ra
+### 10.2. Auditing must prove what happened
 
-Với thao tác phê duyệt, audit cần ghi được ai yêu cầu, tenant nào, thao tác nào, tài nguyên nào, quyết định gì, thời điểm nào và định danh tương quan. Có thể bổ sung phiên bản chính sách, trạng thái trước/sau và nguồn xác thực theo nhu cầu truy vết.
+For the approval operation, auditing needs to record who requested, which tenant, which operation, which resource, what decision, when, and the correlation identifier. Policy version, before/after state, and authentication source can be added as needed for traceability.
 
-Ví dụ sự kiện minh họa:
+Illustrative event example:
 
 ```json
 {
@@ -360,23 +360,23 @@ Ví dụ sự kiện minh họa:
 }
 ```
 
-Trong ví dụ, các định danh chỉ là dữ liệu giả; ở sản phẩm thật cần phân loại và bảo vệ log tương ứng. Không log toàn bộ authorization header hay body nhạy cảm. Audit cũng cần giới hạn quyền đọc, chống sửa trái phép và chính sách lưu giữ phù hợp.
+In the example, the identifiers are dummy data; in a real product, logs must be classified and protected accordingly. Do not log full authorization headers or sensitive bodies. Audits also need read-access restrictions, tamper resistance, and an appropriate retention policy.
 
-Yêu cầu “log mọi request” có thể tạo chi phí hoặc rủi ro dữ liệu lớn. Nên phân biệt audit nghiệp vụ bắt buộc, sự kiện an ninh và telemetry vận hành; xác định trường nào không được sampling và trường nào có thể tổng hợp. Nếu phát hiện dò tài nguyên hoặc tăng đột biến lỗi quyền là mục tiêu, cần mô tả điều kiện cảnh báo và nơi tiếp nhận, không chỉ tạo thêm dòng log.
+A requirement to "log every request" can create high costs or major data risks. Distinguish mandatory business audits, security events, and operational telemetry; specify which fields must not be sampled and which may be aggregated. If detecting resource enumeration or spikes in permission errors is a goal, describe alert conditions and destinations rather than just creating more log lines.
 
-### 10.3. Fail-closed cần đi cùng hành vi phục hồi
+### 10.3. Fail-closed must come with recovery behavior
 
-Nếu không xác minh được quyền bắt buộc, API không được tự chuyển sang cho phép. Tuy nhiên, yêu cầu cần nói thêm client nhận gì, có được retry không, hệ thống có ghi nhận sự kiện không và dữ liệu có bị thay đổi một phần không.
+If mandatory permissions cannot be verified, the API must not automatically switch to allow. However, the requirement needs to also state what the client receives, whether retries are allowed, whether the system records the event, and whether data could be partially modified.
 
-Trường hợp audit không sẵn sàng cũng cần quyết định riêng. Với thao tác nhạy cảm, có thể yêu cầu ghi bản ghi audit hoặc outbox bền vững cùng transaction trước khi trả thành công. Với telemetry không bắt buộc, thiết kế có thể chọn cách xử lý khác. Không mặc định một lần timeout gửi log đồng nghĩa phải dừng toàn bộ API, và cũng không mặc định bỏ mất bằng chứng phê duyệt là chấp nhận được.
+When auditing is unavailable, a separate decision is also required. For sensitive operations, the requirement might mandate writing an audit record or durable outbox within the same transaction before returning success. For non-mandatory telemetry, the design may choose different handling. Do not assume a single log-shipping timeout means halting the entire API, nor assume losing approval evidence is acceptable.
 
-## 11. Một hồ sơ yêu cầu hoàn chỉnh cho thao tác phê duyệt
+## 11. A complete requirement profile for the approval operation
 
-Đoạn YAML sau là nội dung minh họa cách ghi yêu cầu, không phải tệp cấu hình của module hay cấu hình thực thi tự động:
+The following YAML snippet illustrates how to document requirements, not a module configuration file or automated execution config:
 
 ```yaml
 id: API-APPROVE-001
-title: Chỉ phê duyệt báo cáo trong phạm vi được cấp
+title: Only approve reports within granted scope
 scope:
   method: POST
   path: /v1/projects/{projectId}/reports/{reportId}/approvals
@@ -411,69 +411,69 @@ verification:
 owner: report_service_team
 ```
 
-Hồ sơ này vẫn cần liên kết tới các quyết định chung về profile token, thời gian cập nhật quyền, mã lỗi, audit và xử lý cạnh tranh. Việc tham chiếu một yêu cầu chung giúp tránh sao chép những thông số có thể thay đổi vào mọi endpoint.
+This profile still needs to link to shared decisions on token profiles, permission update latency, error codes, auditing, and concurrency handling. Referencing a shared requirement helps avoid duplicating parameters that may change across every endpoint.
 
-Một bản yêu cầu chỉ được xem là sẵn sàng triển khai khi các tham chiếu đó đã có chủ sở hữu và giá trị chốt. Nếu một lựa chọn còn chưa rõ, phải ghi thành vấn đề mở thay vì giả định implementation sẽ tự quyết định giống nhau ở mọi dịch vụ.
+A requirement specification is only considered ready for implementation once those references have owners and finalized values. If a choice remains unclear, record it as an open issue rather than assuming implementations will make identical decisions across all services.
 
-## 12. Kế hoạch nghiệm thu: kiểm tra cả điều được phép và bị cấm
+## 12. Acceptance plan: verify both allowed and denied cases
 
-Các ca dưới đây là kế hoạch kiểm chứng cho tình huống minh họa, không phải kết quả kiểm thử của một ứng dụng đã triển khai.
+The cases below are a verification plan for the illustrative scenario, not test results from a deployed application.
 
-| Ca | Chuẩn bị | Kết quả quan sát bắt buộc |
+| Case | Setup | Mandatory observed outcome |
 | --- | --- | --- |
-| Hợp lệ | Approver được phân công, báo cáo `SUBMITTED`, không tự tạo | Một chuyển trạng thái hợp lệ và audit tương ứng |
-| Thiếu danh tính | Không gửi credential | Không thực hiện nghiệp vụ; lỗi theo profile xác thực |
-| Sai đối tượng nhận token | Token không dành cho API này | Từ chối trước khi sử dụng quyền nghiệp vụ |
-| Vượt tenant | Chủ thể tenant A dùng report của tenant B | Không dữ liệu B, không chuyển trạng thái B |
-| Lệch dự án | Path dự án P1 nhưng report thuộc P2 | Không dùng quyền P1 để thao tác report P2 |
-| Sai chức năng | Editor không có quyền approver | Không phê duyệt dù được sửa báo cáo nháp |
-| Tự phê duyệt | Người tạo đồng thời có vai trò approver | Từ chối theo quy tắc phân tách trách nhiệm |
-| Ghi trường cấm | PATCH kèm `approvalStatus` hoặc `tenantId` | Lỗi theo hợp đồng; không thay đổi trường nhạy cảm |
-| Trạng thái không phù hợp | Report đang `DRAFT`, `APPROVED` hoặc `REJECTED` | Không chuyển trạng thái ngoài hợp đồng |
-| Đồng thời | Hai request phê duyệt cùng thời điểm | Không có hai hiệu ứng phê duyệt hoặc thông báo trùng ngoài hợp đồng |
-| Quyền bị thu hồi | Thay đổi grant và gọi trong các mốc thời gian đã đặc tả | Hành vi khớp giới hạn độ trễ cập nhật quyền |
-| Phụ thuộc lỗi | Không thể có quyết định quyền đáng tin cậy | Không fallback thành allow; không cập nhật một phần |
-| Vượt tài nguyên | Tạo job vượt giới hạn hoặc gửi nội dung quá lớn | Từ chối theo hợp đồng; không tạo thêm công việc ngoài hạn mức |
-| Job và artifact | Người khác hoặc tenant khác dùng `jobId` | Không đọc trạng thái nhạy cảm hoặc tải kết quả trái quyền |
-| Cache | Hai chủ thể có tập trường được phép khác nhau | Không dùng lại phản hồi làm lộ trường ngoài quyền |
+| Valid | Assigned approver, `SUBMITTED` report, not creator | One valid state transition and corresponding audit |
+| Missing identity | No credential sent | No business execution; error per authentication profile |
+| Wrong token audience | Token not intended for this API | Rejected before using business permissions |
+| Cross-tenant | Tenant A principal uses tenant B's report | No tenant B data, no tenant B state transition |
+| Mismatched project | Path project P1 but report belongs to P2 | Cannot use P1 permission to act on P2 report |
+| Wrong function | Editor without approver permission | No approval despite being allowed to edit draft reports |
+| Self-approval | Creator also holds approver role | Rejected per separation-of-duties rule |
+| Writing forbidden field | PATCH including `approvalStatus` or `tenantId` | Error per contract; sensitive fields unchanged |
+| Invalid state | Report is `DRAFT`, `APPROVED`, or `REJECTED` | No out-of-contract state transition |
+| Concurrency | Two approval requests at the same time | No duplicate approval effects or notifications outside contract |
+| Revoked permission | Change grant and call at specified time marks | Behavior matches permission update latency limit |
+| Dependency failure | Unable to obtain reliable authorization decision | No fallback to allow; no partial update |
+| Resource exceeded | Create job exceeding limit or send oversized payload | Rejected per contract; no extra work created beyond quota |
+| Job and artifact | Another user or tenant uses `jobId` | Cannot read sensitive status or download unauthorized results |
+| Cache | Two principals with different permitted field sets | No response reuse leaking out-of-scope fields |
 
-### 12.1. Mã lỗi đúng chưa đủ chứng minh từ chối an toàn
+### 12.1. A correct error code is not enough to prove safe denial
 
-Một response `403` có thể xuất hiện sau khi dữ liệu đã cập nhật hoặc thông báo đã gửi. Vì vậy, ca âm cần kiểm tra cả trạng thái lưu trữ, hàng đợi, tác dụng phụ ngoài hệ thống và phản hồi, tùy thao tác.
+A `403` response might appear after data has already been updated or a notification already sent. Therefore, negative cases need to verify storage state, queues, external side effects, and responses, depending on the operation.
 
-Với yêu cầu phê duyệt, bằng chứng nên đối chiếu trạng thái báo cáo, số bản ghi phê duyệt, sự kiện thông báo và audit. Với yêu cầu chỉ đọc, cần kiểm tra response và khả năng dữ liệu ngoài quyền xuất hiện qua cache, tổng số bản ghi hoặc metadata.
+For approval requirements, evidence should cross-check report status, approval record count, notification events, and audit records. For read-only requirements, check responses and whether out-of-scope data surfaces via cache, total record counts, or metadata.
 
-Ca dương cũng cần thiết. Một hệ thống từ chối mọi request có thể vượt qua nhiều ca âm nhưng không đáp ứng chức năng. Ma trận nghiệm thu phải có đủ chủ thể được phép, không được phép và các điều kiện biên quan trọng.
+Positive cases are also necessary. A system that rejects every request can pass many negative cases yet fail functional requirements. The acceptance matrix must include authorized principals, unauthorized principals, and critical boundary conditions.
 
-### 12.2. Kiểm thử theo ranh giới và phiên bản
+### 12.2. Testing across boundaries and versions
 
-Nên đối chiếu cùng yêu cầu qua các đường vào thực sự tồn tại: gateway công khai, tích hợp dịch vụ, batch và tác vụ nền. Không tạo quyền truy cập mới chỉ để kiểm thử, nhưng phải biết kiến trúc có những đường nào cần được bao phủ.
+Cross-check the same requirement across every entry path that actually exists: public gateway, service integration, batch, and background tasks. Do not create new access permissions just for testing, but you must know which paths exist in the architecture that need coverage.
 
-Khi có v1 và v2 cùng hoạt động, mỗi phiên bản phải liên kết với chính sách áp dụng và bằng chứng riêng. Một bản vá ở endpoint mới không chứng minh endpoint cũ đã được bảo vệ. Các tài liệu và route không dùng nữa cần có quy trình ngừng hoạt động, thay vì chỉ bị xóa khỏi trang tài liệu.
+When v1 and v2 operate concurrently, each version must be linked to its own applicable policy and evidence. A patch on the new endpoint does not prove the old endpoint is protected. Deprecated documentation and routes need a decommissioning process rather than just being removed from the documentation page.
 
-### 12.3. Phân biệt đo lường và bằng chứng bao phủ
+### 12.3. Distinguish metrics from coverage evidence
 
-Có thể theo dõi tỷ lệ thao tác đã có chủ sở hữu, tỷ lệ yêu cầu đã liên kết ca nghiệm thu và số endpoint đang hoạt động không có profile bảo mật. Các chỉ số này hỗ trợ quản lý tiến độ, nhưng chất lượng phụ thuộc cách xác định danh mục.
+You can track the percentage of operations with owners, the percentage of requirements linked to acceptance cases, and the number of active endpoints without a security profile. These metrics aid progress tracking, but quality depends on how the inventory is defined.
 
-“100% test pass” không chứng minh mọi tài nguyên và đường vào đều được kiểm tra nếu danh mục còn thiếu. Vì vậy, cần giữ liên kết từ tài sản và rủi ro đến thao tác, yêu cầu, thiết kế thực thi và bằng chứng. Một phát hiện mới về đường vào phải cập nhật lại chuỗi liên kết này.
+"100% test pass" does not prove all resources and entry paths are tested if the inventory is incomplete. Therefore, maintain links from assets and risks to operations, requirements, execution design, and evidence. Any newly discovered entry path must update this traceability chain.
 
-## 13. Đưa yêu cầu API vào vòng đời phát triển
+## 13. Integrating API requirements into the development lifecycle
 
-Trước triển khai, nhóm cần chốt phạm vi, ma trận quyền, profile danh tính, schema, giới hạn và hành vi lỗi. Trong thiết kế, xác định điểm thực thi ở gateway, dịch vụ, dữ liệu và worker nền; tránh để một yêu cầu quan trọng chỉ tồn tại trong tài liệu mà không có thành phần chịu trách nhiệm.
+Before implementation, the team needs to lock down scope, permission matrix, identity profile, schemas, limits, and error behavior. In design, identify enforcement points at the gateway, service, data layer, and background workers; avoid leaving an important requirement purely in documentation with no responsible component.
 
-Khi thay đổi API, cần đánh giá tác động đến bảo mật ngay cả khi thay đổi được gọi là “chỉ thêm trường”. Một trường mới có thể làm lộ dữ liệu, tạo khả năng mass assignment hoặc thay đổi chi phí truy vấn. Thêm bộ lọc tìm kiếm, chế độ export hoặc quan hệ lồng cũng có thể mở một đường truy cập đối tượng khác.
+When changing an API, assess security impact even when the change is called "just adding a field." A new field can leak data, create mass assignment exposure, or alter query cost. Adding search filters, export modes, or nested relationships can also open another object access path.
 
-Trong vận hành, phải quản lý phiên bản, credential, quyền, hạn mức, cảnh báo và việc ngừng API. Một ngoại lệ tạm thời cần có lý do, phạm vi, chủ sở hữu, thời hạn và kiểm soát bù; không biến việc bỏ kiểm tra ở một endpoint thành mặc định mới cho toàn dịch vụ.
+In operations, manage versions, credentials, permissions, quotas, alerts, and API retirement. Any temporary exception needs justification, scope, owner, expiration date, and compensating controls; do not turn skipping a check on one endpoint into the new default for the entire service.
 
-Một chuỗi truy vết gọn cho tình huống này là:
+A concise traceability chain for this scenario is:
 
 ```text
-Tài sản: dữ liệu tenant và tính toàn vẹn phê duyệt
-    -> Đe dọa: thay ID, dùng sai quyền, vượt trạng thái, lạm dụng export
-    -> Yêu cầu: danh tính + phạm vi đối tượng + trường + luồng + giới hạn
-    -> Thiết kế: kiểm soát tại đúng ranh giới và bảo vệ tại commit
-    -> Kiểm chứng: ma trận dương/âm, cạnh tranh, lỗi phụ thuộc, tác dụng phụ
-    -> Vận hành: audit, cảnh báo, cập nhật quyền, quản lý phiên bản
+Asset: tenant data and approval integrity
+    -> Threats: ID manipulation, permission misuse, state bypass, export abuse
+    -> Requirements: identity + object scope + fields + workflow + limits
+    -> Design: controls at the right boundaries and protection at commit
+    -> Verification: positive/negative matrix, concurrency, dependency faults, side effects
+    -> Operations: auditing, alerting, permission updates, version management
 ```
 
-Yêu cầu bảo mật API có giá trị khi người triển khai biết phải thực thi ở đâu, người kiểm thử biết phải quan sát điều gì và người vận hành biết hệ thống phải làm gì khi điều kiện thay đổi. Danh tính hợp lệ, quyền đúng tài nguyên, dữ liệu đúng phạm vi và hành vi phục hồi rõ ràng phải cùng tạo thành hợp đồng của từng thao tác API.
+API security requirements are valuable when implementers know where to enforce, testers know what to observe, and operators know what the system must do when conditions change. Valid identity, proper resource permissions, scoped data, and clear recovery behavior must together form the contract of each API operation.

@@ -1,233 +1,233 @@
-# Thiết kế form đặt lại mật khẩu an toàn
+# Secure Password Reset Form Design
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Password Reset** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, form đặt lại mật khẩu là nơi người dùng chọn bí mật đăng nhập mới sau khi hoàn thành bước xác minh được chính sách chấp nhận.
+In the **Password Reset** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, the password reset form is where the user chooses a new sign-in secret after completing a verification step accepted by policy.
 
-Form này nằm trong hành trình khôi phục tài khoản khi quên mật khẩu. Nó cần phối hợp với đánh giá rủi ro, token dùng một lần, chống lạm dụng và kiểm soát session. Nếu người dùng còn mất MFA, passkey hoặc thiết bị xác thực, quyền đặt mật khẩu mới không mặc nhiên bao gồm quyền thay những phương thức đó.
+This form sits within the account recovery journey for a forgotten password. It must coordinate with risk evaluation, single-use tokens, abuse prevention, and session controls. If the user has also lost MFA, a passkey, or an authentication device, permission to set a new password does not implicitly include permission to alter those methods.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt form yêu cầu gửi liên kết, form đổi mật khẩu và form đặt lại mật khẩu.
-- Thiết kế trường nhập, thông báo, hỗ trợ trình quản lý mật khẩu và khả năng tiếp cận.
-- Giữ chính sách mật khẩu nhất quán giữa giao diện và máy chủ.
-- Liên kết form với quyền khôi phục đúng tài khoản, mục đích và thời hạn.
-- Xử lý gửi lặp, token hết hạn, nhiều tab và lỗi mạng mà không đặt mật khẩu hai lần.
-- Xác định điều kiện chuyển sang màn hình thành công và xử lý session sau thay đổi.
+- Distinguish between the recovery-request form, the change-password form, and the password-reset form.
+- Design input fields, messages, password manager support, and accessibility.
+- Keep password policy consistent between the UI and the server.
+- Bind the form to recovery authority for the exact account, purpose, and validity window.
+- Handle duplicate submissions, expired tokens, multiple tabs, and network errors without setting the password twice.
+- Define criteria for transitioning to the success screen and handling sessions after the change.
 
-Các đường dẫn, trạng thái, chính sách và mã trong bài là ví dụ thiết kế. Chúng không phải báo cáo về một hệ thống đã được triển khai hoặc kiểm thử.
+Paths, states, policies, and code in this lesson are design examples. They are not reports about a deployed or tested system.
 
-## 1. Phân biệt ba form có mục đích khác nhau
+## 1. Distinguishing Three Forms with Different Purposes
 
-| Form | Người dùng đang làm gì? | Căn cứ cho phép thao tác |
+| Form | What Is the User Doing? | Basis for Authorizing the Action |
 | --- | --- | --- |
-| Yêu cầu khôi phục | Nhập định danh để yêu cầu hướng dẫn hoặc liên kết | Chưa đủ để thay mật khẩu |
-| Đổi mật khẩu | Thay mật khẩu trong bối cảnh đã đăng nhập | Session và yêu cầu xác thực lại phù hợp |
-| Đặt lại mật khẩu | Chọn mật khẩu mới sau một luồng khôi phục | Quyền đặt lại đã được máy chủ xác minh |
+| Recovery request | Entering an identifier to request instructions or a link | Not yet sufficient to change the password |
+| Change password | Changing the password in an already signed-in context | Active session and appropriate re-authentication requirements |
+| Password reset | Choosing a new password after a recovery flow | Server-verified reset authority |
 
-Form đặt lại thường không yêu cầu mật khẩu cũ, vì người dùng có thể đã quên nó. Sự thiếu vắng mật khẩu cũ phải được bù bằng quyền khôi phục hợp lệ, không phải bằng việc tin rằng người dùng đã mở đúng trang.
+The reset form normally does not ask for the old password because the user may have forgotten it. The absence of the old password must be compensated by valid reset authority, not by trusting that the user opened the right page.
 
-Form cũng không nên cho nhập tùy ý email hoặc accountId để chọn tài khoản sẽ được thay đổi. Chủ thể của thao tác phải được suy ra từ quyền khôi phục do máy chủ quản lý.
+The form should also not allow entering an arbitrary email or accountId to choose which account gets modified. The subject of the operation must be derived from server-managed recovery authority.
 
-Nếu trình duyệt đang đăng nhập tài khoản A nhưng mở liên kết đặt lại cho tài khoản B, máy chủ phải xử lý đúng chủ thể của liên kết. Không lấy tài khoản trong session đăng nhập thông thường để thay thế chủ thể của quyền khôi phục.
+If the browser is signed into account A while opening a reset link for account B, the server must operate on the link's true principal. Never substitute the account from an ordinary login session for the principal of the recovery grant.
 
-## 2. Hợp đồng bảo mật của form
+## 2. Security Contract of the Form
 
-Trước khi xây giao diện, cần xác định những điều luôn phải đúng:
+Before building the interface, define the invariants that must always hold:
 
-1. Chỉ quyền có mục đích đặt lại mật khẩu mới được mở thao tác tương ứng.
-2. Tài khoản và tenant đích được lấy từ dữ liệu đáng tin cậy ở máy chủ.
-3. Mỗi lần gửi phải kiểm tra lại trạng thái và thời hạn quyền.
-4. Sai chính sách mật khẩu không làm thay đổi thông tin đăng nhập.
-5. Hai request cạnh tranh không thể cùng tiêu thụ một quyền.
-6. Thành công chỉ được thông báo khi thay đổi đã được ghi nhận bền vững.
-7. Mật khẩu, token và CSRF token không được đưa vào URL, log hoặc hệ thống phân tích.
-8. Hoàn tất form không tự cấp session đăng nhập đầy đủ.
-9. Đặt lại mật khẩu không tự vô hiệu MFA hoặc thêm passkey.
+1. Only authority scoped to password reset may open the corresponding operation.
+2. Target account and tenant are obtained from authoritative server-side data.
+3. Every submission must re-check authority status and expiration.
+4. Violating password policy does not modify login credentials.
+5. Two competing requests cannot both consume one grant.
+6. Success is reported only after the change has been durably committed.
+7. Passwords, tokens, and CSRF tokens must not be placed in URLs, logs, or analytics systems.
+8. Completing the form does not automatically grant a full login session.
+9. Resetting a password does not automatically disable MFA or add a passkey.
 
-OWASP khuyến nghị nhập lại mật khẩu để xác nhận, áp dụng cùng chính sách của ứng dụng, lưu mật khẩu an toàn, thông báo thay đổi và đưa người dùng về luồng đăng nhập bình thường. Xem [OWASP Forgot Password: User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
+OWASP recommends re-entering the password to confirm, applying the same application password policy, storing the password securely, notifying about the change, and returning the user to the normal login flow. See [OWASP Forgot Password: User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
 
-Điều quan trọng là phân biệt **trang có thể hiển thị** với **thao tác được phép thực hiện**. Việc render form không phải lần kiểm tra quyền cuối cùng.
+It is crucial to distinguish **whether a page can be displayed** from **whether the operation is permitted to execute**. Rendering the form is not the final authorization check.
 
-## 3. Từ liên kết khôi phục đến form
+## 3. From Recovery Link to Form
 
-Ví dụ trong bài dùng một reset context: trạng thái ngắn hạn phía máy chủ, chỉ phục vụ việc đặt lại mật khẩu. Trình duyệt giữ một cookie chứa định danh ngẫu nhiên để tham chiếu tới trạng thái đó.
+The examples in this lesson use a reset context: short-lived server-side state dedicated solely to resetting the password. The browser holds a cookie containing a random identifier referencing that state.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
-    participant R as Dịch vụ khôi phục
-    participant D as Kho dữ liệu
+    participant U as User
+    participant B as Browser
+    participant R as Recovery Service
+    participant D as Data Store
 
-    U->>B: Mở liên kết khôi phục
-    B->>R: GET liên kết có token
-    R->>D: Kiểm tra token và phạm vi
-    D-->>R: Trạng thái hiện tại
-    R-->>B: Tạo reset context, chuyển sang URL form sạch
-    U->>B: Nhập và xác nhận mật khẩu mới
-    B->>R: POST form cùng context và CSRF token
-    R->>D: Kiểm tra lại quyền, cập nhật và tiêu thụ nguyên tử
-    D-->>R: Commit thành công
-    R-->>B: Chuyển đến kết quả
-    U->>B: Đăng nhập qua luồng bình thường
+    U->>B: Open recovery link
+    B->>R: GET link with token
+    R->>D: Verify token and scope
+    D-->>R: Current state
+    R-->>B: Create reset context, redirect to clean form URL
+    U->>B: Enter and confirm new password
+    B->>R: POST form with context and CSRF token
+    R->>D: Re-check authority, update, and consume atomically
+    D-->>R: Commit succeeded
+    R-->>B: Navigate to result
+    U->>B: Sign in through normal flow
 ~~~
 
-### 3.1. Mở liên kết chưa được đổi mật khẩu
+### 3.1. Opening the Link Must Not Change the Password
 
-Email có thể được hệ thống quét liên kết truy cập trước người dùng. Trình duyệt cũng có thể tải trước hoặc mở lại trang.
+Email may be visited by link scanners before the user opens it. Browsers may also prefetch or reopen the page.
 
-Vì vậy, GET hoặc HEAD không được đổi mật khẩu, tắt MFA hay đánh dấu quyền đặt lại đã được tiêu thụ thành công. Có thể kiểm tra và tạo trạng thái tạm để hiển thị form, nhưng việc sử dụng quyền phải gắn với thao tác xác nhận hợp lệ.
+Therefore, GET or HEAD must never change the password, disable MFA, or mark the reset authority as successfully consumed. Temporary state may be checked and created to display the form, but exercising the authority must be tied to a valid confirmation action.
 
-Thiết kế này phù hợp với ý nghĩa phương thức an toàn trong HTTP; xem [RFC 9110, mục 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1).
+This design aligns with the semantics of safe HTTP methods; see [RFC 9110, Section 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1).
 
-### 3.2. Không giữ token trong URL form
+### 3.2. Do Not Keep the Token in the Form URL
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~text
 GET  /account/password-reset/start?token=<reset-token>
-     -> kiểm tra token
-     -> tạo reset context mới, không dùng lại định danh do client chọn
-     -> chuyển tới /account/password-reset/form
+     -> validate token
+     -> create new reset context, do not reuse client-chosen ID
+     -> redirect to /account/password-reset/form
 
 POST /account/password-reset/complete
-     -> gửi mật khẩu, xác nhận và CSRF token
-     -> cookie tham chiếu reset context
-     -> không cần gửi email hoặc accountId để chọn tài khoản
+     -> submit password, confirmation, and CSRF token
+     -> cookie references reset context
+     -> no need to submit email or accountId to select account
 ~~~
 
-Reset context tham chiếu đến quyền gốc; nó không kéo dài thời hạn của quyền đó. Nếu token chỉ còn hiệu lực một phút, tạo context mới không được biến thời hạn thành mười phút.
+The reset context references the original grant; it does not extend that grant's lifetime. If the token only had one minute left, creating a new context must not turn its lifetime into ten minutes.
 
-Chuyển tới URL sạch giúp giảm khả năng token tiếp tục xuất hiện trong các liên kết và tài nguyên sau đó. Nó không xóa bản sao đã có ở email, lịch sử hay log của request đầu tiên. Cần cấu hình che dữ liệu ngay tại proxy, ứng dụng và tracing.
+Redirecting to a clean URL reduces the chance of the token appearing in subsequent links and resources. It does not erase copies already present in email, history, or logs from the initial request. Data redaction must be configured directly at proxies, applications, and tracing.
 
-### 3.3. Context chỉ có quyền hẹp
+### 3.3. The Context Has Narrow Scope Only
 
-Một context hợp lệ có thể liên kết với:
+A valid context may be bound to:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| Tài khoản và tenant | Xác định chủ thể duy nhất |
-| Quyền khôi phục gốc | Kiểm tra trạng thái thực tế khi gửi form |
-| Mục đích PASSWORD_RESET | Không dùng cho đổi email, MFA hoặc passkey |
-| Thời hạn | Không cho sử dụng sau thời điểm hết hiệu lực |
-| CSRF token | Liên kết request với form và context tương ứng |
-| Trạng thái hoàn tất | Ngăn context tiếp tục ghi sau khi thành công |
+| Account and tenant | Identifies a unique principal |
+| Original recovery grant | Checks actual status upon form submission |
+| Purpose PASSWORD_RESET | Cannot be used for changing email, MFA, or passkeys |
+| Expiration | Disallows use after the expiry timestamp |
+| CSRF token | Binds the request to the corresponding form and context |
+| Completion state | Prevents the context from continuing to write after success |
 
-Cookie của context không được hệ thống xác thực coi là cookie đăng nhập. Sau khi hoàn tất, phải chấm dứt quyền ghi của context; nếu giữ biên nhận chỉ đọc để xử lý lỗi mạng, biên nhận đó không được mở lại quyền đặt mật khẩu.
+The context cookie must not be treated by the authentication system as a login cookie. After completion, the context's write capability must end; if a read-only receipt is kept for handling network errors, that receipt must not reopen password-reset permission.
 
-## 4. Trạng thái giao diện cần được thiết kế trước
+## 4. UI States That Must Be Designed Upfront
 
-| Trạng thái | Nội dung người dùng thấy | Hành vi của form |
+| State | Content Shown to User | Form Behavior |
 | --- | --- | --- |
-| Đang kiểm tra | Đang kiểm tra liên kết | Chưa cho gửi |
-| Có thể đặt lại | Hai ô mật khẩu và hướng dẫn | Cho nhập và gửi |
-| Dữ liệu chưa hợp lệ | Lỗi cụ thể tại trường cần sửa | Không tiêu thụ quyền chỉ vì lỗi nhập |
-| Đang gửi | Đang cập nhật mật khẩu | Hạn chế gửi lặp tại giao diện |
-| Liên kết không dùng được | Hướng dẫn yêu cầu liên kết mới | Không cho tiếp tục cập nhật |
-| Chưa xác định kết quả | Hướng dẫn kiểm tra trạng thái hoặc thử lại có kiểm soát | Không tự tuyên bố thành công hoặc thất bại |
-| Thành công | Mật khẩu đã được đặt lại, nút đến đăng nhập | Không hiển thị lại mật khẩu |
+| Checking | Checking link | Submission disabled |
+| Ready to reset | Two password fields and instructions | Allows input and submission |
+| Invalid input | Specific error at the field needing correction | Do not consume authority solely due to input errors |
+| Submitting | Updating password | Limit duplicate submissions in UI |
+| Link unusable | Instructions to request a new link | Disallow continuing update |
+| Unknown outcome | Guidance to check status or retry safely | Do not assert success or failure |
+| Success | Password has been reset, button to sign in | Do not redisplay the password |
 
-Ví dụ thông báo:
+Example messages:
 
-- “Hai mật khẩu chưa trùng nhau. Hãy kiểm tra lại.”
-- “Mật khẩu này quá phổ biến hoặc đã xuất hiện trong dữ liệu rò rỉ. Hãy chọn mật khẩu khác.”
-- “Liên kết này không còn sử dụng được. Bạn có thể yêu cầu liên kết mới.”
-- “Chưa nhận được kết quả cập nhật. Hãy kiểm tra trạng thái trước khi gửi lại.”
+- "The two passwords do not match. Please check again."
+- "This password is too common or has appeared in leaked data. Please choose another password."
+- "This link is no longer usable. You can request a new link."
+- "Update result not yet received. Please check status before submitting again."
 
-Không dùng một thông báo “Có lỗi” cho mọi tình huống. Người dùng cần phân biệt lỗi có thể sửa trong form với trường hợp phải bắt đầu yêu cầu khôi phục mới.
+Do not use a generic "An error occurred" message for every situation. Users need to distinguish errors fixable inside the form from cases where they must start a new recovery request.
 
-Cũng không cần công khai chi tiết như token có tồn tại trong cơ sở dữ liệu hay đã bị thu hồi bởi thao tác nào. Các trạng thái không hợp lệ có thể được gom vào cùng thông báo phù hợp với người dùng.
+There is also no need to publicly disclose details such as whether the token exists in the database or which operation revoked it. Invalid states can be grouped into appropriate user-facing messages.
 
-## 5. Thành phần của một form rõ ràng
+## 5. Components of a Clear Form
 
-Một form cơ bản gồm:
+A basic form includes:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 | --- | --- |
-| Tiêu đề “Đặt mật khẩu mới” | Xác định đây là bước tạo bí mật đăng nhập mới |
-| Hướng dẫn chính sách | Cho biết yêu cầu trước khi người dùng nhập |
-| Ô mật khẩu mới | Nhận mật khẩu sẽ được lưu |
-| Ô xác nhận | Giảm lỗi nhập và nhầm giá trị |
-| Điều khiển hiện mật khẩu | Cho người dùng tự kiểm tra tại nơi phù hợp |
-| Vùng lỗi tại từng trường | Chỉ rõ cần sửa gì |
-| Nút “Đặt lại mật khẩu” | Xác nhận một hành động cụ thể |
-| Liên kết yêu cầu khôi phục mới | Hướng xử lý khi context hết hạn |
+| Heading "Set a new password" | Identifies this as the step to create a new login secret |
+| Policy instructions | States requirements before the user types |
+| New password field | Captures the password to be stored |
+| Confirmation field | Reduces typos and mismatched values |
+| Show password control | Lets users verify input themselves where appropriate |
+| Per-field error regions | Indicates clearly what needs fixing |
+| "Reset password" button | Confirms a specific action |
+| Request new recovery link | Next step when context expires |
 
-Không thêm câu hỏi bảo mật, ngày sinh hay địa chỉ cũ vào form để tự động cho phép đi tiếp khi token không hợp lệ. Những dữ kiện đó không thay thế quyền đặt lại đã được chính sách yêu cầu.
+Do not add security questions, date of birth, or old addresses onto the form to automatically allow proceeding when the token is invalid. Those facts do not replace the reset authority required by policy.
 
-Nếu cần hiển thị tài khoản đích để tránh nhầm lẫn, chỉ hiển thị thông tin phù hợp với mức xác minh hiện tại, chẳng hạn định danh đã che một phần. Việc hiển thị phải lấy từ máy chủ; không lấy nhãn tài khoản từ query string.
+If displaying the target account is necessary to avoid confusion, display only information commensurate with the current verification level, such as a partially masked identifier. Displayed values must come from the server; never take an account label from the query string.
 
-### Hỗ trợ trình quản lý mật khẩu
+### Password Manager Support
 
-Cả ô mật khẩu mới và ô xác nhận nên khai báo autocomplete="new-password". Không dùng current-password cho một mật khẩu sắp tạo mới. Chuẩn HTML định nghĩa new-password cho trường hợp tạo hoặc thay mật khẩu; xem [HTML Standard: autofill](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill).
+Both the new password and confirmation fields should declare `autocomplete="new-password"`. Do not use `current-password` for a password being newly created. The HTML standard defines `new-password` for creating or changing a password; see [HTML Standard: autofill](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill).
 
-Cho phép dán vào cả hai ô và hỗ trợ mật khẩu do trình quản lý tạo. Chặn clipboard không chứng minh người dùng ghi nhớ tốt hơn; nó có thể khiến họ chọn mật khẩu ngắn hoặc dễ gõ hơn.
+Allow pasting into both fields and support password-manager-generated passwords. Blocking the clipboard does not prove users remember better; it may push them toward shorter or easier-to-type passwords.
 
-Không tự động ghi giá trị đang nhập vào localStorage, sessionStorage, URL hoặc công cụ ghi lại phiên sử dụng. Việc trình quản lý mật khẩu của người dùng hoạt động là chức năng khác với việc ứng dụng tự lưu bản nháp mật khẩu.
+Do not automatically save in-progress input into `localStorage`, `sessionStorage`, the URL, or session replay tools. Having the user's password manager operate is distinct from the application saving password drafts itself.
 
-## 6. Chính sách mật khẩu phải đến từ máy chủ
+## 6. Password Policy Must Come from the Server
 
-Form đặt lại cần dùng cùng hợp đồng mật khẩu với các luồng tạo, đổi và đăng nhập tương ứng. Không để nhánh khôi phục trở thành nơi có chính sách yếu hơn hoặc biến đổi chuỗi khác đi.
+The reset form must use the same password contract as the corresponding creation, change, and sign-in flows. Never let the recovery branch have a weaker policy or transform strings differently.
 
-NIST SP 800-63B-4 yêu cầu tối thiểu 15 ký tự khi mật khẩu dùng như yếu tố duy nhất; nếu chỉ dùng trong MFA, có thể cho phép ngắn hơn nhưng tối thiểu tám ký tự. Tài liệu khuyến nghị hỗ trợ độ dài tối đa ít nhất 64 ký tự và không áp đặt quy tắc pha trộn loại ký tự. Xem [NIST, mục 3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
+NIST SP 800-63B-4 requires a minimum of 15 characters when a password is used as a single factor; when used only within MFA, shorter passwords may be allowed, with a minimum of eight characters. The document recommends supporting a maximum length of at least 64 characters and not imposing character-composition rules. See [NIST, Section 3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
 
-Ví dụ của bài chọn chính sách sản phẩm **15 đến 128 Unicode code point**, kiểm tra giá trị phổ biến hoặc bị lộ và hỗ trợ passphrase. Mốc 128 là lựa chọn minh họa, không phải yêu cầu chung của NIST.
+This lesson's example chooses a product policy of **15 to 128 Unicode code points**, checking common or breached values and supporting passphrases. The 128 limit is an illustrative choice, not a general NIST requirement.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Quy tắc | Vai trò |
+| Rule | Role |
 | --- | --- |
-| Độ dài tối thiểu và tối đa | Xác định miền đầu vào được hỗ trợ |
-| Danh sách giá trị bị chặn | Loại mật khẩu phổ biến, dễ đoán hoặc đã bị lộ theo chính sách |
-| Thanh đánh giá độ mạnh | Hướng dẫn người dùng, không quyết định thay máy chủ |
-| Giới hạn kích thước request | Kiểm soát tài nguyên trước khi xử lý sâu |
-| Quy tắc Unicode và mã hóa | Bảo đảm đăng ký, đặt lại và đăng nhập dùng cùng giá trị |
-| Kiểm tra xác nhận | Phát hiện hai ô không biểu diễn cùng mật khẩu theo hợp đồng |
+| Minimum and maximum length | Defines the supported input domain |
+| Blocklist of disallowed values | Rejects common, easily guessed, or breached passwords per policy |
+| Strength meter | Guides the user; does not decide in place of the server |
+| Request size limits | Controls resource usage before deep processing |
+| Unicode and encoding rules | Ensures registration, reset, and sign-in use the same value |
+| Confirmation check | Detects when the two fields do not represent the same password per contract |
 
-OWASP cũng nêu các kiểm soát độ mạnh, hỗ trợ mật khẩu dài và chặn mật khẩu bị lộ trong [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#implement-proper-password-strength-controls).
+OWASP also outlines strength controls, support for long passwords, and blocking compromised passwords in the [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#implement-proper-password-strength-controls).
 
-### Không tự sửa mật khẩu
+### Do Not Silently Alter Passwords
 
-Không tự trim khoảng trắng, chuyển chữ thường, bỏ dấu hoặc cắt ngắn để đạt giới hạn. Người dùng có thể chủ ý dùng các giá trị đó.
+Do not automatically trim whitespace, lowercase, strip diacritics, or truncate to meet limits. Users may intentionally include those characters.
 
-Nếu hợp đồng mật khẩu sử dụng chuẩn hóa NFC, phải áp dụng nhất quán khi đặt lại và đăng nhập. Việc so sánh hai ô cũng cần theo cùng quy tắc đã công bố; không chuẩn hóa một ô nhưng giữ nguyên ô còn lại.
+If the password contract uses NFC normalization, apply it consistently during reset and sign-in. Comparing the two fields must follow the same published rule; never normalize one field while leaving the other untouched.
 
-Giới hạn giao diện không thay thế kiểm tra máy chủ. Đặc biệt, không mặc định độ dài chuỗi của trình duyệt, số Unicode code point và số byte UTF-8 luôn giống nhau.
+UI limits do not replace server validation. In particular, do not assume browser string length, Unicode code point count, and UTF-8 byte length are always identical.
 
-### Không đưa mật khẩu ra dịch vụ phân tích
+### Do Not Send Passwords to Analytics Services
 
-Không gửi mật khẩu từng gõ tới hệ thống analytics hoặc endpoint kiểm tra độ mạnh không được thiết kế để xử lý bí mật.
+Do not send keystroke-by-keystroke passwords to analytics systems or strength-checking endpoints not designed to handle secrets.
 
-Nếu kiểm tra giá trị đã bị lộ bằng dịch vụ ngoài, phải có thiết kế bảo vệ dữ liệu riêng; không gửi mật khẩu nguyên văn cho một dịch vụ bất kỳ. Hành vi kiểm tra cũng không được đưa bí mật vào query string.
+If checking breached values via an external service, a dedicated data-protection design is required; never send the plaintext password to an arbitrary service. Checking must also never put secrets into a query string.
 
-## 7. Ví dụ HTML có hỗ trợ khả năng tiếp cận
+## 7. Accessible HTML Example
 
-Đây là mẫu cấu trúc cho trạng thái form hợp lệ. Giá trị {{csrfToken}} là chỗ giữ chỗ để template phía máy chủ render bằng cơ chế mã hóa thuộc tính phù hợp; nó không phải giá trị cố định để dùng thật.
+This is a structural sample for a valid form state. The value `{{csrfToken}}` is a placeholder for a server-side template to render using appropriate HTML attribute encoding; it is not a hardcoded value for real use.
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Đặt mật khẩu mới</title>
+  <title>Set a new password</title>
   <script src="/assets/password-reset.js" defer></script>
 </head>
 <body>
   <main>
-    <h1>Đặt mật khẩu mới</h1>
+    <h1>Set a new password</h1>
 
     <p id="password-policy">
-      Dùng từ 15 đến 128 ký tự theo chính sách của hệ thống.
-      Bạn có thể dùng cụm từ dài hoặc mật khẩu do
-      trình quản lý mật khẩu tạo.
+      Use 15 to 128 characters per system policy.
+      You may use a long passphrase or a password
+      generated by a password manager.
     </p>
 
     <div id="error-summary" role="alert" tabindex="-1" hidden>
-      <p>Chưa thể đặt lại mật khẩu. Hãy kiểm tra các mục được báo lỗi.</p>
+      <p>Unable to reset password yet. Please check the items marked with errors.</p>
       <ul>
-        <!-- Máy chủ render liên kết tới trường có lỗi. -->
+        <!-- Server renders links to fields with errors. -->
       </ul>
     </div>
 
@@ -239,7 +239,7 @@ Nếu kiểm tra giá trị đã bị lộ bằng dịch vụ ngoài, phải có
              value="{{csrfToken}}">
 
       <div>
-        <label for="new-password">Mật khẩu mới</label>
+        <label for="new-password">New password</label>
         <input id="new-password"
                name="newPassword"
                type="password"
@@ -252,7 +252,7 @@ Nếu kiểm tra giá trị đã bị lộ bằng dịch vụ ngoài, phải có
       </div>
 
       <div>
-        <label for="confirm-password">Nhập lại mật khẩu mới</label>
+        <label for="confirm-password">Confirm new password</label>
         <input id="confirm-password"
                name="confirmPassword"
                type="password"
@@ -268,38 +268,38 @@ Nếu kiểm tra giá trị đã bị lộ bằng dịch vụ ngoài, phải có
               type="button"
               aria-controls="new-password confirm-password"
               aria-pressed="false">
-        Hiện mật khẩu
+        Show password
       </button>
 
-      <button type="submit">Đặt lại mật khẩu</button>
+      <button type="submit">Reset password</button>
     </form>
 
     <p>
-      Liên kết không còn sử dụng được?
-      <a href="/account/recovery">Yêu cầu hướng dẫn khôi phục mới</a>
+      Link no longer usable?
+      <a href="/account/recovery">Request new recovery instructions</a>
     </p>
   </main>
 </body>
 </html>
 ~~~
 
-Chính sách hiển thị trong ví dụ phải được render từ cùng cấu hình mà máy chủ dùng để kiểm tra, không sao chép con số sang nhiều nơi rồi cập nhật thủ công.
+The policy displayed in the example must be rendered from the exact same configuration the server uses for validation, rather than copying numbers into multiple places and updating them manually.
 
-Mẫu không thêm minlength hoặc maxlength cố định để tránh biến cách đếm của trình duyệt thành nguồn quyết định. Có thể bổ sung kiểm tra sớm nếu cách đếm và chính sách được đồng bộ; máy chủ vẫn phải kiểm tra độc lập.
+The sample omits fixed `minlength` or `maxlength` attributes to avoid turning browser character counting into the source of truth. Early validation may be added if counting rules and policy are synchronized; the server must still validate independently.
 
-Khi render lỗi:
+When rendering errors:
 
-- Bỏ hidden khỏi vùng tổng hợp và đưa tiêu điểm tới đó khi phù hợp.
-- Liên kết từng lỗi đến trường cần sửa.
-- Đặt aria-invalid="true" cho trường tương ứng.
-- Mô tả lỗi bằng chữ, không chỉ đổi màu viền.
-- Không render lại mật khẩu người dùng vừa gửi vào thuộc tính value.
+- Remove `hidden` from the summary region and move focus there when appropriate.
+- Link each error to the field needing correction.
+- Set `aria-invalid="true"` on the corresponding field.
+- Describe errors in text, not only by changing border color.
+- Do not re-render the password the user just submitted into the `value` attribute.
 
-WCAG yêu cầu nhận diện mục nhập có lỗi và mô tả lỗi bằng văn bản khi hệ thống tự phát hiện. Xem [W3C: Error Identification](https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html).
+WCAG requires identifying errored inputs and describing errors in text when automatically detected. See [W3C: Error Identification](https://www.w3.org/WAI/WCAG22/Understanding/error-identification.html).
 
-### Điều khiển hiện mật khẩu
+### Show Password Control
 
-Đoạn JavaScript minh họa cho script cùng origin được tham chiếu ở trên:
+Illustrative JavaScript for the same-origin script referenced above:
 
 ~~~javascript
 const toggle = document.getElementById("toggle-passwords");
@@ -319,68 +319,68 @@ toggle.addEventListener("click", () => {
 });
 ~~~
 
-Nhãn nút được giữ ổn định; trạng thái nhấn biểu thị chế độ hiện mật khẩu. Không gửi nội dung hai ô khi chuyển trạng thái này.
+The button label stays stable; the pressed state indicates reveal mode. Do not transmit the contents of the two fields when toggling this state.
 
-Nếu JavaScript không chạy, form vẫn gửi bằng POST và máy chủ vẫn xử lý được. Tính năng hiện mật khẩu là hỗ trợ nhập liệu, không phải điều kiện để hoàn tất thao tác.
+If JavaScript does not run, the form still submits via POST and the server can still process it. The show-password feature is an input aid, not a requirement to complete the operation.
 
-## 8. Bảo vệ request gửi form
+## 8. Protecting Form Submission Requests
 
-### 8.1. Kiểm tra phía client phục vụ trải nghiệm
+### 8.1. Client Validation Serves UX
 
-Client có thể phát hiện ô trống, hai ô khác nhau hoặc đầu vào chưa đạt một số yêu cầu. Tuy nhiên, người gửi có thể bỏ qua JavaScript và gửi request trực tiếp.
+The client can catch empty fields, mismatched fields, or inputs failing basic requirements. However, a sender can bypass JavaScript and submit requests directly.
 
-Backend vẫn phải kiểm tra:
+The backend must still verify:
 
-1. Request có cấu trúc, mã hóa và kích thước được hỗ trợ.
-2. Reset context còn hợp lệ và có đúng mục đích.
-3. CSRF token hoặc cơ chế bảo vệ tương ứng hợp lệ.
-4. Ngân sách thao tác chưa bị vượt.
-5. Hai mật khẩu khớp theo hợp đồng.
-6. Mật khẩu đạt chính sách hiện tại.
-7. Quyền khôi phục vẫn chưa dùng, chưa hết hạn và chưa bị thu hồi.
-8. Tài khoản vẫn đủ điều kiện cho thao tác này.
+1. The request has a supported structure, encoding, and size.
+2. The reset context is still valid and has the right purpose.
+3. The CSRF token or equivalent protection mechanism is valid.
+4. The operation budget has not been exceeded.
+5. Both passwords match per contract.
+6. The password satisfies current policy.
+7. The recovery grant is still unused, unexpired, and unrevoked.
+8. The account remains eligible for this operation.
 
-Không dùng các cờ client gửi như tokenVerified=true, passwordStrong=true hoặc mfaRecovered=true làm bằng chứng.
+Never trust client-supplied flags such as `tokenVerified=true`, `passwordStrong=true`, or `mfaRecovered=true` as proof.
 
-### 8.2. CSRF vẫn quan trọng khi form chưa có session đăng nhập
+### 8.2. CSRF Still Matters Even Without a Login Session
 
-Trong thiết kế này, trình duyệt tự gửi cookie reset context. Cookie đó mang quyền hạn hẹp nhưng vẫn liên quan đến một thao tác nhạy cảm.
+In this design, the browser automatically sends the reset-context cookie. That cookie carries narrow authority, yet it still governs a sensitive operation.
 
-Cần dùng cơ chế CSRF của framework khi có, hoặc triển khai mẫu phù hợp như synchronizer token. Token trong hidden field phải gắn với context và được kiểm tra ở backend. SameSite và kiểm tra Origin là các lớp bổ sung theo thiết kế; không mặc định có cookie SameSite là đủ cho mọi trường hợp. Xem [OWASP CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+Use the framework's built-in CSRF mechanism where available, or implement an appropriate pattern such as a synchronizer token. The token in the hidden field must be bound to the context and verified on the backend. `SameSite` and `Origin` checks are complementary layers by design; do not assume a `SameSite` cookie alone suffices in every scenario. See [OWASP CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-Nếu trình duyệt mở liên kết khác làm context thay đổi, CSRF token của form cũ phải bị từ chối khi không còn khớp. Không ghép mật khẩu từ form cũ với tài khoản của context mới.
+If the browser opens another link that changes the context, the old form's CSRF token must be rejected when it no longer matches. Never combine a password from an old form with the account of a new context.
 
-CSRF không giải quyết việc token khôi phục đã bị đánh cắp. Người giữ bearer token có thể tự mở một context mới; đó là lý do token, luồng xác minh và đường truyền vẫn phải được bảo vệ.
+CSRF protection does not solve stolen recovery tokens. Someone holding a bearer token can open a new context themselves; that is why tokens, verification flows, and transport must still be protected.
 
-### 8.3. Hạn chế lạm dụng trước bước băm tốn tài nguyên
+### 8.3. Curb Abuse Before Expensive Hashing
 
-Các bước rẻ như kiểm tra cấu trúc, context, CSRF và giới hạn tốc độ cần diễn ra trước thao tác băm mật khẩu tốn chi phí.
+Cheap checks such as structure, context, CSRF, and rate limits must occur before costly password hashing.
 
-Giới hạn nên phối hợp theo context, quyền khôi phục, tài khoản, nguồn gửi và toàn dịch vụ. Không chỉ giới hạn theo IP hoặc chỉ theo một cookie có thể tạo lại.
+Rate limits should coordinate across context, recovery grant, account, request source, and service-wide capacity. Never limit solely by IP or solely by a regenerable cookie.
 
-Sai chính sách mật khẩu không cần tự tiêu thụ quyền đặt lại. Người dùng có thể sửa lỗi trong thời hạn còn lại. Tuy nhiên, phải giới hạn các lần thử để tránh lạm dụng; không kéo dài thời hạn vì người dùng tiếp tục nhập.
+Failing password policy does not need to consume the reset authority. Users can fix typos within the remaining window. However, attempts must be limited to prevent abuse; do not extend the expiry window just because the user keeps typing.
 
-Các request chưa được xác minh cũng không được tự khóa mọi phương thức đăng nhập hợp lệ của tài khoản.
+Unverified requests must also never automatically lock out all valid sign-in methods on the account.
 
-## 9. Cập nhật mật khẩu và tiêu thụ quyền phải thống nhất
+## 9. Password Update and Authority Consumption Must Be Unified
 
-Lỗi thường gặp là kiểm tra token, cập nhật mật khẩu và đánh dấu token đã dùng bằng ba thao tác độc lập.
+A common bug is checking the token, updating the password, and marking the token used as three independent operations.
 
 ~~~text
-Request A: thấy token chưa dùng
-Request B: thấy token chưa dùng
-Request A: ghi mật khẩu X
-Request B: ghi mật khẩu Y
-Request A/B: đánh dấu đã dùng
+Request A: sees token unused
+Request B: sees token unused
+Request A: writes password X
+Request B: writes password Y
+Request A/B: marks token used
 ~~~
 
-Cả hai request có thể được báo thành công trong khi chỉ mật khẩu ghi cuối cùng còn hiệu lực.
+Both requests may report success while only the last-written password remains effective.
 
-Thiết kế cần bảo đảm cập nhật mật khẩu và tiêu thụ quyền có hiệu lực cùng nhau. Có thể dùng transaction với khóa hoặc cập nhật có điều kiện tùy kho dữ liệu. Việc vô hiệu các quyền đặt lại khác của cùng tài khoản cũng phải được xét trong cùng chính sách.
+The design must ensure the password update and authority consumption take effect together. Transactions with locks or conditional updates can be used depending on the data store. Invalidating other reset grants on the same account must also be considered under the same policy.
 
-### Mã giả theo cú pháp Java
+### Java-Style Pseudocode
 
-Ví dụ sau giả định tài khoản, grant, context và outbox có thể phối hợp trong cùng transaction. Các API là mô tả trách nhiệm, không phải lớp thư viện có sẵn.
+The following example assumes the account, grant, context, and outbox can coordinate in the same transaction. The APIs describe responsibilities, not ready-made library classes.
 
 ~~~java
 ResetResult completeReset(ResetRequest request, HttpRequest http) {
@@ -389,7 +389,7 @@ ResetResult completeReset(ResetRequest request, HttpRequest http) {
     csrf.requireValid(context, request.csrfToken(), http);
     limits.requireAllowed(context, http);
 
-    // Biên nhận chỉ đọc không mở lại quyền ghi.
+    // Read-only receipt does not reopen write authority.
     if (context.hasCompletionReceipt()) {
         return context.completedResult();
     }
@@ -401,14 +401,14 @@ ResetResult completeReset(ResetRequest request, HttpRequest http) {
             request.confirmPassword(),
             snapshot.passwordPolicyId());
 
-    // Băm trước để tránh giữ khóa DB trong suốt bước tốn chi phí.
+    // Hash beforehand to avoid holding DB locks during expensive work.
     EncodedPassword encoded = passwordHasher.hash(candidate);
 
     return transaction.run(() -> {
         Account account = accounts.lock(snapshot.accountId());
         ResetGrant grant = grants.lock(snapshot.grantId());
 
-        // Kiểm tra lại bằng trạng thái và thời gian có thẩm quyền.
+        // Re-check using authoritative state and time.
         recovery.requireStillAllowed(
                 context, grant, account,
                 database.currentTime(),
@@ -422,7 +422,7 @@ ResetResult completeReset(ResetRequest request, HttpRequest http) {
 
         ResetResult result = context.completeWithReadOnlyReceipt();
 
-        // Không chứa mật khẩu, token hay hash mật khẩu.
+        // Must not contain password, token, or password hash.
         outbox.appendPasswordResetCompleted(account.id());
 
         return result;
@@ -430,57 +430,57 @@ ResetResult completeReset(ResetRequest request, HttpRequest http) {
 }
 ~~~
 
-Lần kiểm tra trong transaction cần bao gồm tài khoản, tenant, mục đích, thời hạn, trạng thái chưa tiêu thụ, trạng thái tài khoản và các điều kiện chính sách liên quan. Không coi snapshot trước bước băm là dữ liệu còn đúng mãi.
+The in-transaction check should cover account, tenant, purpose, expiration, unconsumed status, account state, and relevant policy conditions. Do not treat the pre-hash snapshot as permanently valid data.
 
-Nếu quyền hết hạn trong lúc người dùng nhập hoặc trong lúc băm, thao tác ghi phải bị từ chối theo chính sách. Không gia hạn tự động chỉ vì form được mở trước đó.
+If authority expires while the user is typing or during hashing, the write must be rejected per policy. Do not extend the window automatically simply because the form was opened earlier.
 
-Nếu transaction thất bại, không được để mật khẩu đã thay nhưng grant vẫn dùng lại được, hoặc grant đã mất trong khi mật khẩu chưa đổi.
+If the transaction fails, it must never leave the password changed with the grant still reusable, or the grant lost while the password remained unchanged.
 
-Mật khẩu mới phải được lưu bằng cơ chế băm mật khẩu có salt và tham số phù hợp, qua thư viện được duy trì; không dùng hash nhanh đơn thuần hoặc mã hóa có thể giải ngược làm phương án lưu thông thường. Xem [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+The new password must be stored using a salted password-hashing mechanism with appropriate parameters via a maintained library; do not use plain fast hashes or reversible encryption as normal storage. See [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
 
-## 10. Gửi lặp, nhiều tab và lỗi mạng
+## 10. Duplicate Submissions, Multiple Tabs, and Network Errors
 
-### Nhấn nút hai lần
+### Double Clicking the Button
 
-Có thể vô hiệu nút gửi khi đang xử lý để giảm nhầm lẫn, đồng thời thông báo trạng thái cho công nghệ hỗ trợ. Đây chỉ là cải thiện giao diện.
+Disabling the submit button while processing can reduce confusion, while announcing status to assistive technologies. This is only a UI improvement.
 
-Backend vẫn phải bảo đảm một quyền chỉ tạo ra một thay đổi. Request đến sau có thể nhận lại biên nhận của cùng thao tác hoặc bị từ chối vì quyền không còn hiệu lực; nó không được ghi mật khẩu thêm lần nữa.
+The backend must still guarantee that one grant produces only one change. A later request may receive the receipt of the same operation or be rejected because the grant is no longer valid; it must not write the password a second time.
 
-### Mở hai tab với cùng liên kết
+### Opening Two Tabs with the Same Link
 
-Nếu cả hai tab có thể hiển thị form, lần gửi hợp lệ đầu tiên sẽ tiêu thụ quyền. Tab còn lại phải kiểm tra lại trạng thái khi gửi.
+If both tabs can display the form, the first valid submission consumes the grant. The other tab must re-check state upon submission.
 
-Không tự cấp token mới hoặc mở lại grant để “giúp tab thứ hai hoạt động”. Nếu tab thứ hai đang nhập mật khẩu khác, nó không được ghi đè kết quả đã commit.
+Never auto-issue a new token or reopen the grant to "help the second tab work." If the second tab is submitting a different password, it must not overwrite the committed result.
 
-### Mở liên kết của tài khoản khác trong cùng trình duyệt
+### Opening Another Account's Link in the Same Browser
 
-Cookie dùng chung có thể làm context hiện tại thay đổi. Form cũ phải bị từ chối nếu binding không còn phù hợp.
+Shared cookies can overwrite the current context. The old form must be rejected if the binding no longer matches.
 
-Muốn hỗ trợ nhiều luồng đồng thời cần thiết kế định danh luồng và binding riêng. Một hidden field chứa accountId không giải quyết được vấn đề vì client có thể sửa trường đó.
+Supporting multiple concurrent flows requires dedicated flow IDs and bindings. A hidden field containing `accountId` does not solve the problem because the client can alter that field.
 
-### Timeout sau khi máy chủ đã commit
+### Timeout After Server Commit
 
-Không nhận được response không có nghĩa cập nhật thất bại. Request có thể đã commit nhưng kết nối bị ngắt trước khi trang nhận kết quả.
+Not receiving a response does not mean the update failed. The request may have committed before the connection dropped on the way back.
 
-Một phương án là cung cấp endpoint trạng thái chỉ đọc, gắn với context hoặc biên nhận:
+One approach is providing a read-only status endpoint bound to that context or receipt:
 
 ~~~text
 GET /account/password-reset/status
-    -> nhận trạng thái của chính thao tác trong context đó
-    -> không gửi lại mật khẩu
-    -> không kéo dài quyền
-    -> không cung cấp cách tra cứu trạng thái tài khoản tùy ý
+    -> retrieves status of the exact operation in that context
+    -> does not resend the password
+    -> does not extend authority
+    -> does not provide arbitrary account-status lookup
 ~~~
 
-Nếu không xác định được trạng thái, hướng dẫn người dùng đăng nhập qua luồng bình thường hoặc yêu cầu hướng dẫn khôi phục mới. Không tự động gửi lại mật khẩu đã cất vào bộ nhớ lâu dài.
+If status cannot be determined, guide the user to sign in through the normal flow or request new recovery instructions. Do not automatically resubmit a password stored in long-lived storage.
 
-Sau POST thành công có thể dùng redirect 303 tới trang kết quả để giảm việc trình duyệt gửi lại body khi tải lại. Redirect không thay thế transaction và chống phát lại phía máy chủ.
+After a successful POST, a 303 redirect to a results page can help prevent the browser from resending the body on reload. A redirect does not replace server-side transactions and replay protection.
 
-## 11. HTTP, cookie và tránh rò rỉ bí mật
+## 11. HTTP, Cookies, and Preventing Secret Leakage
 
-Trang nhận token, trang form, phản hồi lỗi và trang kết quả cần có chính sách bảo vệ dữ liệu phù hợp.
+The token-intake page, form page, error responses, and result page need appropriate data-protection policies.
 
-Ví dụ header cho ứng dụng minh họa:
+Example headers for an illustrative application:
 
 ~~~http
 Cache-Control: no-store
@@ -489,139 +489,139 @@ X-Content-Type-Options: nosniff
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
 ~~~
 
-Chính sách CSP phải tương thích với tài nguyên thực tế và được kiểm tra khi triển khai. Không thêm nguồn bên thứ ba rộng rãi chỉ để một tiện ích phân tích tiếp tục chạy trên trang đặt mật khẩu.
+The CSP policy must be compatible with actual resources and verified upon deployment. Never add broad third-party sources just to keep an analytics widget running on the password-setting page.
 
-Các header trên hỗ trợ hạn chế lưu cache, rò referrer, nhúng trang và nguồn tải tài nguyên; chúng không thay thế kiểm soát XSS hay che dữ liệu trong log. Xem [OWASP HTTP Headers](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html).
+These headers help restrict caching, referrer leaks, page embedding, and resource origins; they do not replace XSS controls or log redaction. See [OWASP HTTP Headers](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html).
 
-Cookie tham chiếu context có thể dùng cấu trúc minh họa:
+The context-reference cookie can use an illustrative structure:
 
 ~~~http
 Set-Cookie: __Host-reset_ctx=<opaque-random-value>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600
 ~~~
 
-Tên có tiền tố __Host- đòi hỏi Secure, Path=/ và không có Domain. Dù cookie được gửi tới nhiều đường dẫn cùng host, máy chủ chỉ chấp nhận nó trong chức năng khôi phục tương ứng, không dùng để đăng nhập. Giá trị 600 giây là ví dụ; thời hạn thực tế vẫn phải bị chặn bởi thời hạn quyền gốc.
+The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute. Even though the cookie is sent to multiple paths on the same host, the server only accepts it in the corresponding recovery function, never for sign-in. The 600-second value is an example; actual lifetime must still be bounded by the original grant's expiration.
 
-Cần bảo đảm thêm:
+Also ensure:
 
-- Chỉ phục vụ qua HTTPS và tạo redirect trên origin tin cậy.
-- Không lấy đích gửi form hoặc đích redirect từ tham số tùy ý.
-- Không lưu body chứa mật khẩu trong access log, APM, tracing hoặc báo cáo lỗi.
-- Không ghi token trong log request đầu tiên, kể cả ở proxy.
-- Không nhúng công cụ ghi lại thao tác hoặc script quảng cáo vào trang này.
-- Không gửi mật khẩu qua GET, query string hoặc fragment.
-- Không đưa mật khẩu mới vào email thông báo hoặc trang kết quả.
+- Serve only over HTTPS and generate redirects on trusted origins.
+- Never derive form submission targets or redirect targets from arbitrary parameters.
+- Never store request bodies containing passwords in access logs, APM, tracing, or error reports.
+- Never log tokens on the initial request, including at proxies.
+- Never embed session-recording tools or ad scripts on this page.
+- Never send passwords via GET, query string, or fragment.
+- Never include the new password in notification emails or the result page.
 
-Cache-Control: no-store không phải lệnh xóa mọi lịch sử hoặc bản sao do người dùng hay phần mềm khác đã tạo. Cần thiết kế toàn bộ đường đi của bí mật, thay vì chỉ thêm một header ở trang form.
+`Cache-Control: no-store` is not a command to erase all history or copies already created by users or other software. The entire path of the secret must be designed carefully, rather than just adding a header on the form page.
 
-## 12. Hợp đồng lỗi giữa giao diện và máy chủ
+## 12. Error Contract Between UI and Server
 
-Một hợp đồng minh họa cho form đã có context:
+An illustrative contract for a form that already has a context:
 
-| Kết quả | HTTP gợi ý | Mã ứng dụng | Cách xử lý |
+| Outcome | Suggested HTTP | Application Code | Handling |
 | --- | --- | --- | --- |
-| Mật khẩu hoặc xác nhận chưa hợp lệ | 422 | PASSWORD_INPUT_INVALID | Hiển thị lỗi trường để sửa |
-| Context không còn dùng được | 400 | RESET_CONTEXT_INVALID | Ngừng gửi, hướng dẫn yêu cầu mới |
-| CSRF không hợp lệ | 403 | REQUEST_NOT_ALLOWED | Không cập nhật; hướng dẫn mở lại luồng |
-| Vượt ngân sách thử | 429 | RESET_RATE_LIMITED | Thông báo thời gian chờ thích hợp |
-| Lỗi tạm thời trước khi xác định kết quả | 503 | RESET_TEMPORARILY_UNAVAILABLE | Không khẳng định thành công, hỗ trợ kiểm tra trạng thái |
-| Hoàn tất bền vững | 303 | Chuyển trang kết quả | Hiển thị thành công, liên kết đăng nhập |
+| Invalid password or confirmation | 422 | PASSWORD_INPUT_INVALID | Display field error for correction |
+| Context no longer usable | 400 | RESET_CONTEXT_INVALID | Stop submitting, instruct to request a new link |
+| Invalid CSRF | 403 | REQUEST_NOT_ALLOWED | Do not update; instruct to reopen the flow |
+| Attempt budget exceeded | 429 | RESET_RATE_LIMITED | Inform appropriate wait time |
+| Temporary error before outcome known | 503 | RESET_TEMPORARILY_UNAVAILABLE | Do not assert success; support checking status |
+| Durable completion | 303 | Redirect to result page | Display success, link to sign in |
 
-Các mã HTTP là một lựa chọn thiết kế, không phải bộ mã bắt buộc cho mọi hệ thống. Quan trọng là client không phải đoán trạng thái từ nội dung lỗi tự do.
+HTTP status codes are a design choice, not a mandatory set for every system. What matters is that the client does not have to guess state from free-form error text.
 
-Ví dụ phản hồi lỗi sau khi đã xác thực context:
+Example error response after the context has been validated:
 
 ~~~json
 {
   "code": "PASSWORD_INPUT_INVALID",
   "fieldErrors": {
-    "confirmPassword": "Hai mật khẩu chưa trùng nhau."
+    "confirmPassword": "The two passwords do not match."
   }
 }
 ~~~
 
-Không trả lại giá trị mật khẩu trong JSON. Không kèm token, hash, email đầy đủ hoặc chi tiết kho dữ liệu.
+Never return the password value in JSON. Never include tokens, hashes, full emails, or data-store internals.
 
-Trước khi context hợp lệ, không cung cấp lỗi trường riêng có thể giúp phân biệt tài khoản hay nhánh khôi phục. Việc yêu cầu liên kết mới ở bước trước vẫn cần phản hồi phù hợp để chống dò tài khoản.
+Before a context is valid, do not provide per-field errors that could help distinguish accounts or recovery branches. Requesting a new link in an earlier step still needs responses tailored to prevent account enumeration.
 
-Nếu chính sách thay đổi trong lúc form đang mở, máy chủ phải áp dụng quy tắc có thẩm quyền và trả hướng dẫn cập nhật. Không chấp nhận chính sách cũ chỉ vì client gửi passwordPolicyId cũ.
+If policy changes while the form is open, the server must enforce the authoritative rules and return updated guidance. Do not accept an old policy just because the client sent an old `passwordPolicyId`.
 
-## 13. Màn hình thành công và kiểm soát session
+## 13. Success Screen and Session Controls
 
-Màn hình thành công chỉ được hiển thị dựa trên kết quả commit hoặc biên nhận đáng tin cậy. Không dùng một query string như success=true làm bằng chứng rằng mật khẩu đã thay đổi.
+The success screen must be displayed only based on a commit outcome or trustworthy receipt. Never use a query string like `success=true` as proof that the password was changed.
 
-Nội dung có thể gồm:
+Content may include:
 
 ~~~text
-Mật khẩu đã được đặt lại.
+Your password has been reset.
 
-Hãy đăng nhập bằng mật khẩu mới.
-Nếu tài khoản có MFA, bạn vẫn cần hoàn tất bước xác thực đó.
+Please sign in with your new password.
+If your account has MFA, you will still need to complete that verification step.
 
-[Đến trang đăng nhập]
+[Go to sign-in page]
 ~~~
 
-Không tự đăng nhập bằng reset context. Khi người dùng đăng nhập sau đó, hệ thống tạo session mới qua cơ chế thông thường, không nâng cấp nguyên trạng cookie khôi phục thành session xác thực.
+Do not automatically sign in using the reset context. When the user signs in afterward, the system creates a new session via the normal mechanism, rather than upgrading the recovery cookie in-place into an authenticated session.
 
-### Session cũ không tự biến mất khi đổi hash
+### Old Sessions Do Not Vanish When the Hash Changes
 
-Đổi hash mật khẩu không làm mọi session hoặc refresh token đang tồn tại tự hết hiệu lực. Cần chính sách rõ ràng về thu hồi sau đặt lại.
+Changing the password hash does not automatically invalidate existing sessions or refresh tokens. An explicit post-reset revocation policy is needed.
 
-Trong ví dụ, tăng credentialVersion trong transaction giúp ghi nhận mốc thay đổi. Cơ chế này chỉ có tác dụng nếu các thành phần xác thực thật sự kiểm tra và thực thi phiên bản. Nếu cache hoặc access token tự chứa còn được chấp nhận, cần thiết kế cơ chế thu hồi hay giới hạn thời gian tương ứng.
+In the example, incrementing `credentialVersion` inside the transaction records the change point. This mechanism only works if authentication components actually inspect and enforce the version. If caches or self-contained access tokens are still accepted, design corresponding revocation mechanisms or lifetime limits.
 
-Không hiển thị “mọi thiết bị đã đăng xuất ngay” nếu hệ thống chỉ mới phát một sự kiện bất đồng bộ mà chưa bảo đảm hiệu lực đó.
+Do not display "all devices have been signed out immediately" if the system only emitted an asynchronous event without guaranteeing enforcement.
 
-Với khôi phục sau nghi ngờ chiếm đoạt, còn cần xem xét quyền đặt lại cũ, thay đổi trái phép ở kênh khôi phục và phương thức xác thực. Form đặt mật khẩu không được tự xử lý tất cả bằng cách tắt MFA hoặc khôi phục một số điện thoại đã bị thay thế trước đây.
+For recovery after suspected compromise, old reset grants, unauthorized changes to recovery channels, and authentication methods must also be reviewed. The password-setting form must not handle all of that by disabling MFA or restoring a previously replaced phone number.
 
-### Thông báo sau thay đổi
+### Post-Change Notification
 
-Gửi thông báo qua kênh đã đăng ký phù hợp, kèm cách báo cáo nếu người dùng không thực hiện thao tác. Nội dung không chứa mật khẩu hoặc token có thể tiếp tục đặt lại.
+Send a notification via an appropriate registered channel, along with instructions to report if the user did not perform the action. Content must not include the password or a token that can continue resetting.
 
-Nếu gửi thông báo gặp lỗi sau khi transaction đã commit, không thông báo rằng mật khẩu chưa đổi. Có thể dùng outbox để gửi lại sự kiện một cách kiểm soát; lỗi hệ thống thông báo là vấn đề vận hành riêng với kết quả cập nhật mật khẩu.
+If sending the notification fails after the transaction has committed, do not report that the password was not changed. An outbox can be used to retry the event in a controlled manner; notification-system failures are an operational issue separate from the password update outcome.
 
-## 14. Ví dụ xuyên suốt
+## 14. End-to-End Example
 
-Minh quên mật khẩu nhưng vẫn giữ phương thức MFA. Anh mở liên kết khôi phục trên điện thoại, nhập mật khẩu do trình quản lý tạo và dán vào ô xác nhận.
+Minh forgot his password but still has his MFA method. He opens the recovery link on his phone, enters a password generated by his password manager, and pastes it into the confirmation field.
 
-Luồng đúng diễn ra như sau:
+The correct flow proceeds as follows:
 
-1. GET kiểm tra liên kết và mở form, chưa thay mật khẩu hay tiêu thụ quyền.
-2. Form hỗ trợ dán, hiển thị chính sách và cho Minh tự bật hiện mật khẩu.
-3. Lần gửi đầu bị từ chối vì hai ô không khớp; quyền chưa bị tiêu thụ chỉ vì lỗi này.
-4. Minh sửa lại rồi gửi. Backend kiểm tra context, CSRF, chính sách và giới hạn thao tác.
-5. Một transaction ghi mật khẩu mới, tiêu thụ quyền, xử lý các quyền đặt lại khác và ghi sự kiện hoàn tất.
-6. Kết nối bị ngắt trước khi điện thoại nhận response.
-7. Trang kiểm tra trạng thái bằng context chỉ đọc và xác nhận thao tác đã hoàn tất; không đặt lại thêm lần nữa.
-8. Minh đến trang đăng nhập, nhập mật khẩu mới và vẫn hoàn tất MFA.
+1. GET validates the link and opens the form without changing the password or consuming the authority.
+2. The form supports pasting, displays the policy, and lets Minh toggle password visibility himself.
+3. The first submission is rejected because the two fields do not match; authority is not consumed solely due to this error.
+4. Minh fixes it and submits again. The backend checks context, CSRF, policy, and rate limits.
+5. One transaction writes the new password, consumes the grant, handles other reset grants, and records the completion event.
+6. The connection drops before the phone receives the response.
+7. The page checks status via the read-only context and confirms the operation completed; it does not reset a second time.
+8. Minh goes to the sign-in page, enters the new password, and still completes MFA.
 
-Nếu Minh đồng thời mất thiết bị MFA, màn hình phải đưa anh tới quy trình khôi phục phương thức xác thực phù hợp. Không thêm checkbox “Bỏ MFA vì tôi đã đặt lại mật khẩu” vào form.
+If Minh also lost his MFA device, the screen must route him to the appropriate authentication-method recovery workflow. Do not add a "Disable MFA because I reset my password" checkbox to the form.
 
-Nếu email của Minh có dấu hiệu bị chiếm đoạt, chỉ việc mở được liên kết trong email chưa chắc đáp ứng chính sách khôi phục cho tài khoản đó. Hệ thống có thể phải yêu cầu bằng chứng bổ sung trước khi cho phép thao tác đặt mật khẩu.
+If Minh's email shows signs of compromise, merely opening the link in email may not satisfy the recovery policy for that account. The system may need to require additional proof before permitting the password-reset operation.
 
-## 15. Các tình huống cần kiểm chứng khi triển khai
+## 15. Verification Scenarios During Implementation
 
-Bảng dưới là yêu cầu kiểm chứng cho thiết kế, không phải kết quả kiểm thử đã chạy.
+The table below states design verification requirements, not executed test results.
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Hệ thống quét email truy cập GET hoặc HEAD | Không đổi mật khẩu, không tiêu thụ quyền |
-| Người dùng gửi trực tiếp, bỏ qua JavaScript | Backend vẫn kiểm tra đầy đủ |
-| Hai ô mật khẩu khác nhau | Không cập nhật, chỉ rõ lỗi cần sửa |
-| Mật khẩu không đạt chính sách | Cho sửa trong thời hạn còn lại, không tự gia hạn quyền |
-| Người dùng dán mật khẩu từ trình quản lý | Không bị chặn chỉ vì thao tác dán |
-| Người dùng dùng bàn phím hoặc trình đọc màn hình | Đọc được nhãn, trạng thái và lỗi; tới được trường cần sửa |
-| Token hết hạn sau khi form đã mở | Lần gửi bị từ chối trước khi ghi |
-| Sửa email hoặc accountId trong request | Không đổi tài khoản đích của quyền khôi phục |
-| Thiếu hoặc sai CSRF token | Không cập nhật |
-| Có quyền đổi email nhưng gọi endpoint đặt mật khẩu | Bị từ chối vì sai mục đích |
-| Hai request cùng tiêu thụ một quyền | Chỉ một thay đổi có hiệu lực |
-| Hai tab gửi hai mật khẩu khác nhau | Tab đến sau không ghi đè kết quả đã hoàn tất |
-| Context đổi sang tài khoản khác | Form cũ không cập nhật tài khoản mới |
-| Timeout sau commit | Có cách nhận biết kết quả mà không đặt lại lần nữa |
-| Transaction thất bại giữa chừng | Không có trạng thái nửa cập nhật, nửa tiêu thụ |
-| Email thông báo gửi thất bại | Không đổi kết luận về transaction đã thành công |
-| Đặt lại thành công khi tài khoản còn MFA | MFA tiếp tục được yêu cầu khi đăng nhập |
-| Kiểm tra proxy log, APM và báo cáo lỗi | Không có mật khẩu, reset token hoặc CSRF token |
-| Dùng Back, reload hoặc gửi lại request cũ | Không khôi phục quyền ghi đã tiêu thụ |
-| Dùng session cũ sau mốc thu hồi | Bị xử lý đúng chính sách thực thi đã công bố |
+| Email scanner accesses GET or HEAD | Password unchanged, authority unconsumed |
+| User submits directly, bypassing JavaScript | Backend still performs full validation |
+| Two password fields differ | No update; clearly indicates error to fix |
+| Password fails policy | Allows fixing within remaining window; does not auto-extend authority |
+| User pastes password from manager | Not blocked merely for pasting |
+| User uses keyboard or screen reader | Labels, states, and errors are readable; errored field is reachable |
+| Token expires after form is opened | Submission rejected before write |
+| Modifying email or accountId in request | Target account of recovery grant does not change |
+| Missing or wrong CSRF token | No update |
+| Calling password-reset endpoint with email-change grant | Rejected due to wrong purpose |
+| Two requests consume the same grant | Only one change takes effect |
+| Two tabs submit different passwords | Later tab does not overwrite committed result |
+| Context switches to a different account | Old form does not update the new account |
+| Timeout after commit | Way to observe result without resetting a second time |
+| Transaction fails mid-way | No half-updated, half-consumed state |
+| Notification email fails to send | Does not alter conclusion of committed transaction |
+| Reset succeeds while account has MFA | MFA continues to be required upon sign-in |
+| Inspecting proxy logs, APM, and error reports | No passwords, reset tokens, or CSRF tokens present |
+| Using Back, reload, or resending old request | Does not restore consumed write authority |
+| Using old session after revocation point | Handled strictly per published enforcement policy |
 
-Form đặt lại mật khẩu hoàn chỉnh cần nối được trải nghiệm nhập liệu với một giao dịch thay đổi thông tin xác thực có quyền hạn rõ ràng. Hai ô mật khẩu và nút gửi chỉ là phần nhìn thấy; tính an toàn phụ thuộc vào binding của quyền khôi phục, kiểm tra khi ghi, tiêu thụ một lần và việc thực thi chính sách session sau đó.
+A complete password reset form connects the input experience to a credential-changing transaction with clearly scoped authority. The two password inputs and submit button are only the visible part; security depends on recovery-grant binding, checks at write time, single-use consumption, and subsequent session policy enforcement.

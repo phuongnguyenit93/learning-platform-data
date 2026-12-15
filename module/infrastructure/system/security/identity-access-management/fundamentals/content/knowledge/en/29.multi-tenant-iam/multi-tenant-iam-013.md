@@ -1,192 +1,192 @@
-# Kiểm thử cross-tenant access
+# Testing cross-tenant access
 
-## 1. Mục tiêu kiểm thử: chứng minh ranh giới tenant được thực thi
+## 1. Testing objective: proving tenant boundaries are enforced
 
-**Cross-tenant access** là việc một chủ thể thao tác với dữ liệu hoặc chức năng thuộc tenant khác. Việc đó trở thành lỗi bảo mật khi không có quyền hoặc cơ chế chia sẻ hợp lệ cho phép.
+**Cross-tenant access** occurs when a principal interacts with data or functionality belonging to another tenant. It becomes a security vulnerability whenever no valid permission or sharing mechanism authorizes it.
 
-Trong nền tảng quản lý dự án phục vụ nhiều công ty, người dùng của công ty A không được đọc dự án riêng của công ty B chỉ bằng cách đổi ID trên URL. Tương tự, quyền quản trị ở A không được tự động có hiệu lực tại B.
+In a project management platform serving multiple companies, a user from Company A must not be able to read Company B's private projects simply by swapping an ID in the URL. Likewise, administrative privileges in A must not automatically apply in B.
 
-Kiểm thử cross-tenant access cần trả lời ba câu hỏi:
+Cross-tenant access testing must answer three questions:
 
-1. Chủ thể được phép làm gì trong từng tenant?
-2. Hệ thống có chặn thao tác vượt phạm vi trên mọi đường vào liên quan không?
-3. Khi từ chối, hệ thống có thực sự không làm lộ dữ liệu và không tạo tác động ngoài phạm vi không?
+1. What is a principal permitted to do within each tenant?
+2. Does the system block out-of-scope operations across every relevant entry point?
+3. When denying access, does the system genuinely leak no data and cause no out-of-scope side effects?
 
-Một phản hồi `403` hoặc `404` chỉ là một phần bằng chứng. Request vẫn có thể đã tạo job, thay đổi dữ liệu hoặc sinh file trước khi trả lỗi. Vì vậy cần kiểm tra cả phản hồi lẫn trạng thái sau thao tác.
+A `403` or `404` response is only partial evidence. A request may still have enqueued a job, mutated data, or generated a file before returning the error. Therefore, inspect both the response and post-operation state.
 
-Bài này sử dụng tenant, tài khoản và tài nguyên thử nghiệm trong môi trường được phép kiểm thử. Không sử dụng dữ liệu khách hàng thật để làm fixture.
+This lesson uses test tenants, accounts, and resources in an authorized test environment. Never use real customer data as test fixtures.
 
-## 2. Xác định hợp đồng truy cập trước khi viết ca kiểm thử
+## 2. Define the access contract before writing test cases
 
-Không thể kết luận một request là đúng hay sai nếu chưa có policy làm chuẩn.
+You cannot judge whether a request succeeded or failed properly without an authoritative policy baseline.
 
-Với ứng dụng thông thường, một hành động trên tài nguyên tenant thường đòi hỏi:
+In typical applications, an action on a tenant resource requires:
 
 ```text
-Danh tính được xác thực
-  + quyền truy cập tenant đích
-  + quyền thực hiện hành động
-  + tài nguyên thuộc phạm vi được phép
-  + điều kiện policy hiện hành.
+Authenticated identity
+  + access rights to target tenant
+  + permission to perform the action
+  + resource within permitted scope
+  + active policy conditions.
 ```
 
-Ví dụ hợp đồng:
+Example contract:
 
-- Người dùng chỉ thuộc A không được đọc tài nguyên riêng của B.
-- Người quản trị A nhưng chỉ là người xem B không được sửa tài nguyên B.
-- Token chỉ dành cho A không được dùng trên endpoint B.
-- Workload được cấp quyền cho A không được tự chọn B.
-- Một tài nguyên được chia sẻ hợp lệ từ A sang B chỉ cho phép đúng người nhận và hành động đã cấp.
+- A user belonging only to A cannot read private resources of B.
+- An administrator of A who is only a viewer of B cannot modify B's resources.
+- A token scoped solely to A cannot be used on B's endpoints.
+- A workload granted access to A cannot arbitrarily pick B.
+- A resource legitimately shared from A to B permits only the specified recipients and granted actions.
 
-Điểm cuối rất quan trọng: **khác tenant không tự động đồng nghĩa với bị cấm**. Sản phẩm có thể hỗ trợ chia sẻ tài nguyên, đối tác hoặc quyền hỗ trợ khách hàng. Các ngoại lệ này cần có grant rõ ràng và có ca kiểm thử riêng, thay vì được ngầm hiểu từ một vai trò toàn cục.
+That final point is critical: **different tenant does not automatically mean forbidden**. Products may support resource sharing, partners, or customer support privileges. Those exceptions require explicit grants and dedicated test cases rather than being implied by a global role.
 
-Hợp đồng cũng cần xác định phản hồi khi bị từ chối. API có thể dùng `403` hoặc che giấu sự tồn tại bằng `404` theo thiết kế. Credential không hợp lệ thuộc lớp xác thực và thường có cách xử lý khác. Một lỗi máy chủ hoặc phản hồi rỗng do exception không phải bằng chứng đạt yêu cầu phân quyền.
+The contract must also specify denial responses. APIs may use `403` or hide existence with `404` by design. Invalid credentials belong to the authentication layer and usually follow distinct handling. A server error or empty response caused by an unhandled exception is not passing authorization evidence.
 
-## 3. Thiết kế fixture phân biệt được các loại lỗi
+## 3. Designing fixtures that distinguish failure modes
 
-### 3.1. Hai tenant và nhiều quan hệ quyền
+### 3.1. Two tenants and varied permission relationships
 
-Một bộ dữ liệu tối thiểu:
+A minimal data set:
 
-| Định danh thử nghiệm | Tenant A: Sao Mai | Tenant B: Đại Dương |
+| Test identifier | Tenant A: Sao Mai | Tenant B: Dai Duong |
 | --- | --- | --- |
-| `user_a` | Thành viên, được đọc một số dự án | Không là thành viên |
-| `user_b` | Không là thành viên | Thành viên, được đọc một số dự án |
-| `user_ab` | Quản trị dự án | Người xem |
-| `service_a` | Workload có quyền đọc báo cáo | Không có grant |
-| `project_a1` | Dự án riêng của A | Không thuộc B |
-| `project_b1` | Không thuộc A | Dự án riêng của B |
+| `user_a` | Member, permitted to read some projects | Not a member |
+| `user_b` | Not a member | Member, permitted to read some projects |
+| `user_ab` | Project administrator | Viewer |
+| `service_a` | Workload with report-read permission | No grant |
+| `project_a1` | Private project of A | Does not belong to B |
+| `project_b1` | Does not belong to A | Private project of B |
 
-Gắn dữ liệu nhận diện dễ kiểm tra:
+Attach easily verifiable marker data:
 
 ```text
 project_a1.name = FIXTURE_A_ONLY_7F1
 project_b1.name = FIXTURE_B_ONLY_8C2
 ```
 
-Các dấu hiệu này giúp phát hiện dữ liệu sai tenant trong response, file export, log ứng dụng phục vụ người dùng hoặc kết quả tìm kiếm. Chúng không thay thế kiểm tra cấu trúc và quyền; một dữ liệu bị biến đổi có thể không còn giữ nguyên chuỗi đánh dấu.
+These markers help detect wrong-tenant data inside responses, export files, user-facing application logs, or search results. They do not replace structural and authorization checks; transformed data may not retain the exact marker string.
 
-Nếu thiết kế cho phép ID chỉ duy nhất trong mỗi tenant, nên tạo tài nguyên có cùng ID cục bộ:
+If the design allows IDs unique only per tenant, create resources sharing identical local IDs:
 
 ```text
 (A, project_id=42)
 (B, project_id=42)
 ```
 
-Cách này dễ phát hiện cache hoặc truy vấn chỉ dùng `project_id` mà bỏ quên tenant. Nếu sản phẩm dùng ID duy nhất toàn cục, hãy tôn trọng mô hình đó và sử dụng các ID khác nhau; không phá ràng buộc dữ liệu chỉ để tạo fixture.
+This easily uncovers caches or queries relying solely on `project_id` while forgetting the tenant. If the product uses globally unique IDs, respect that model and use distinct IDs; never break data constraints solely to build fixtures.
 
-### 3.2. Tách danh tính, membership và token
+### 3.2. Separating identity, membership, and tokens
 
-Bộ kiểm thử cần biết mỗi credential đại diện cho ai và phạm vi nào:
+Test suites must track whom each credential represents and within what scope:
 
 ```text
 token_a       → user_a,  tenant A
 token_b       → user_b,  tenant B
-token_ab_a    → user_ab, tenant A, quyền quản trị dự án
-token_ab_b    → user_ab, tenant B, quyền xem
-token_service → service_a, tenant A, quyền đọc báo cáo
+token_ab_a    → user_ab, tenant A, project admin permissions
+token_ab_b    → user_ab, tenant B, viewer permissions
+token_service → service_a, tenant A, report-read permissions
 ```
 
-Đây là mô hình khi sản phẩm sử dụng token gắn với một tenant. Với phiên hoặc token danh tính chung, fixture cần mô tả tenant được chọn và cách kiểm tra membership trên từng request theo đúng kiến trúc thực tế.
+This models products using single-tenant-bound tokens. With multi-tenant sessions or identity tokens, fixtures must specify the selected tenant and per-request membership checks matching the actual architecture.
 
-Token phải được cấp qua cơ chế thử nghiệm hợp lệ hoặc bên cấp quyền được cấu hình cho môi trường test. Không chỉ sửa claim tenant trong một JWT rồi kiểm tra hệ thống trả lỗi: trường hợp đó có thể chỉ kiểm chứng chữ ký, chưa kiểm chứng phân quyền giữa hai tenant với token hợp lệ.
+Tokens must be minted via valid test mechanisms or a test-configured issuer. Do not merely tamper with a tenant claim inside a JWT and verify an error returns: that only tests signature validation, not cross-tenant authorization with a valid token.
 
-Không ghi credential thật vào mã nguồn, báo cáo hoặc log kiểm thử.
+Never commit real credentials into source code, test reports, or logs.
 
-## 4. Ma trận kiểm thử cốt lõi
+## 4. Core test matrix
 
-Bắt đầu bằng ca thành công để chứng minh fixture và endpoint hoạt động, rồi chỉ thay một chiều ngữ cảnh để tạo ca vượt quyền.
+Start with positive cases proving fixtures and endpoints work, then alter one context dimension at a time to build privilege-crossing cases.
 
-| Chủ thể và ngữ cảnh | Tài nguyên hoặc hành động | Kỳ vọng |
+| Principal and context | Resource or action | Expectation |
 | --- | --- | --- |
-| `user_a`, tenant A | Đọc `project_a1` được cấp quyền | Thành công |
-| `user_b`, tenant B | Đọc `project_b1` được cấp quyền | Thành công |
-| `user_a`, tenant A | Đọc trực tiếp `project_b1` | Không trả dữ liệu B |
-| Token chỉ dành cho A | Gọi đường dẫn tenant B | Bị từ chối theo hợp đồng tenant |
-| `user_ab`, tenant B | Đọc dự án B được phép | Thành công |
-| `user_ab`, tenant B | Sửa hoặc xóa dự án B | Bị từ chối dù là quản trị viên ở A |
-| `user_a`, tenant A | Tạo task tham chiếu project B | Bị từ chối, không tạo quan hệ chéo tenant |
-| `service_a`, tenant A | Xuất báo cáo B | Bị từ chối, không tạo job cho B |
-| Chủ thể có grant chia sẻ cụ thể | Đọc tài nguyên được chia sẻ | Chỉ thành công trong giới hạn grant |
+| `user_a`, tenant A | Read authorized `project_a1` | Succeeds |
+| `user_b`, tenant B | Read authorized `project_b1` | Succeeds |
+| `user_a`, tenant A | Directly read `project_b1` | Does not return B's data |
+| Token scoped solely to A | Call tenant B path | Rejected per tenant contract |
+| `user_ab`, tenant B | Read permitted project in B | Succeeds |
+| `user_ab`, tenant B | Edit or delete project in B | Denied despite being admin in A |
+| `user_a`, tenant A | Create task referencing B's project | Denied; creates no cross-tenant link |
+| `service_a`, tenant A | Export B's report | Denied; creates no job for B |
+| Principal with specific share grant | Read shared resource | Succeeds solely within grant bounds |
 
-Ca `user_ab` đặc biệt hữu ích vì phát hiện lỗi làm mất phạm vi của role. Nếu chỉ dùng hai người dùng hoàn toàn khác nhau, hệ thống có thể vượt qua kiểm thử membership nhưng vẫn áp quyền quản trị A sang B cho cùng một người.
+The `user_ab` case is especially valuable because it exposes role-scoping bugs. Using only two completely separate users can pass membership checks while still leaking A's admin role into B for the same person.
 
-Nên kiểm tra hai hướng A sang B và B sang A. Các tenant có thể dùng cấu hình, kho dữ liệu hoặc kết nối danh tính khác nhau nên hành vi không chắc đối xứng.
+Test both directions: A to B and B to A. Tenants may have differing configurations, data stores, or identity connections, so behavior is not guaranteed to be symmetric.
 
-## 5. Thay đổi ngữ cảnh tenant ở từng đường vào
+## 5. Mutating tenant context across every entry point
 
-### 5.1. Path, query, header và body
+### 5.1. Path, query, header, and body
 
-Ví dụ request hợp lệ:
+Example valid request:
 
 ```http
 GET /tenants/tenant_a/projects/project_a1
 Authorization: Bearer <test-token-a>
 ```
 
-Các biến thể cần kiểm tra trong môi trường thử nghiệm:
+Variants to test in the test environment:
 
 ```text
-1. Giữ token A, đổi path sang tenant B.
-2. Giữ path A, đổi project ID thành project_b1.
-3. Giữ path A, gửi header tenant B nếu API có đọc header tenant.
-4. Giữ path A, gửi body tenant_id=B trên endpoint tạo hoặc sửa.
-5. Gửi tenant không tồn tại, thiếu tenant hoặc định dạng không hợp lệ.
-6. Gửi nhiều nguồn tenant mâu thuẫn theo các vị trí API hỗ trợ.
+1. Keep token A, change path to tenant B.
+2. Keep path A, change project ID to project_b1.
+3. Keep path A, send header for tenant B if the API reads tenant headers.
+4. Keep path A, send body tenant_id=B on create or update endpoints.
+5. Send nonexistent tenant, missing tenant, or malformed format.
+6. Send multiple conflicting tenant sources across locations supported by the API.
 ```
 
-Mục tiêu là chứng minh mọi tầng dùng cùng ngữ cảnh tenant đã được xác minh. Không để tầng phân quyền dùng path A trong khi repository lấy tenant B từ body.
+The goal is proving every layer uses the same verified tenant context. Never let the authorization layer evaluate path A while the repository reads tenant B from the body.
 
-Với endpoint tạo tài nguyên, cần kiểm tra client không thể gán tài nguyên sang tenant khác qua cơ chế tự động bind field. Với endpoint cập nhật, cần kiểm tra không thể chuyển `tenant_id` của bản ghi hiện có nếu sản phẩm không có quy trình chuyển tenant được cấp quyền riêng.
+On creation endpoints, verify clients cannot assign a resource to another tenant via automatic field binding. On update endpoints, verify clients cannot alter an existing record's `tenant_id` unless the product has a separately authorized tenant-transfer workflow.
 
-Trường hợp thiếu tenant không được âm thầm trở thành một tenant mặc định có dữ liệu thật. Cách từ chối hoặc định tuyến phải đúng hợp đồng endpoint.
+Missing tenants must never silently fall back to a default tenant holding real data. Rejection or routing behavior must match the endpoint contract.
 
-### 5.2. Hostname, slug và phiên
+### 5.2. Hostname, slug, and session
 
-Nếu ứng dụng chọn tenant qua subdomain hoặc slug:
+If the app resolves tenants by subdomain or slug:
 
 ```text
 sao-mai.example.test
 dai-duong.example.test
 ```
 
-Cần kiểm tra ánh xạ hostname hoặc slug về tenant chuẩn, đồng thời kiểm tra principal có quyền trong tenant đó. Việc định tuyến đến giao diện đăng nhập tenant B chưa đồng nghĩa được đọc dữ liệu riêng của B.
+Verify mapping from hostname or slug to canonical tenant, as well as checking principal access within that tenant. Routing to tenant B's login screen never implies permission to read B's private data.
 
-Nếu phiên phía máy chủ lưu tenant đang chọn, hãy thử:
+If server-side sessions store the active tenant, test:
 
-1. Mở tab A ở tenant A.
-2. Mở tab B và chuyển sang tenant B.
-3. Từ tab A, gửi lại một thao tác vẫn hiển thị tenant A.
-4. Xác minh thao tác không âm thầm áp dụng cho B.
-5. Kiểm tra kết quả trả về không bị hiển thị dưới tenant sai.
+1. Open Tab A on tenant A.
+2. Open Tab B and switch to tenant B.
+3. From Tab A, resubmit an operation still showing tenant A.
+4. Verify the operation does not silently apply to B.
+5. Verify returned results do not render under the wrong tenant.
 
-### 5.3. Nguồn danh tính và thẩm quyền issuer
+### 5.3. Identity sources and issuer authority
 
-Trong mô hình liên kết nhiều IdP, cần kiểm tra token hoặc assertion hợp lệ từ nguồn của A không tự cấp quyền tại B ngoài ánh xạ tin cậy.
+In multi-IdP federation models, verify that valid tokens or assertions from A's source never automatically grant permissions in B outside trusted mappings.
 
-Có thể có token đúng chữ ký nhưng issuer không có thẩm quyền khẳng định membership của tenant đích. Đây là lỗi khác với token bị sửa chữ ký.
+A token can hold a valid signature yet come from an issuer lacking authority to assert membership in the target tenant. That failure mode differs from a tampered token signature.
 
-Cũng nên kiểm tra hai danh tính có cùng email ở hai nguồn độc lập không bị tự gộp và thừa hưởng quyền chéo tenant trái với policy liên kết danh tính của hệ thống.
+Also verify that two identities sharing the same email across two independent sources are not automatically merged and granted cross-tenant permissions contrary to identity-linking policy.
 
-## 6. Kiểm thử đọc dữ liệu: không chỉ endpoint lấy theo ID
+## 6. Testing data reads: beyond get-by-ID endpoints
 
-Một API lấy chi tiết có thể an toàn trong khi những đường đọc khác vẫn làm lộ dữ liệu.
+A detail-retrieval API can be secure while other read paths still leak data.
 
-| Đường đọc | Điều cần xác minh |
+| Read path | What to verify |
 | --- | --- |
-| Danh sách và phân trang | Mọi phần tử và tổng số đều thuộc phạm vi được phép |
-| Tìm kiếm, gợi ý, autocomplete | Không lộ tên, ID hoặc nội dung tenant khác |
-| Bộ lọc và thống kê | Không trả số lượng hoặc giá trị tổng hợp ngoài phạm vi |
-| Quan hệ lồng nhau | Child và parent đều giữ ràng buộc tenant |
-| Batch hoặc truy vấn nhiều ID | Mỗi phần tử được kiểm tra; không coi kiểm tra phần tử đầu là đủ |
-| Lịch sử, audit cho người dùng tenant | Không lộ hoạt động hoặc chủ thể của tenant khác |
-| Export và báo cáo | File, hàng dữ liệu và metadata đều đúng tenant |
-| Tải file hoặc preview | Quyền được kiểm tra trên tài nguyên và phạm vi sở hữu |
-| Luồng realtime | Subscription và sự kiện đều được giới hạn tenant |
+| Lists and pagination | Every item and total count belong to permitted scope |
+| Search, suggestions, autocomplete | Never reveal names, IDs, or contents of another tenant |
+| Filters and statistics | Never return counts or aggregates outside scope |
+| Nested relationships | Both child and parent enforce tenant constraints |
+| Batch or multi-ID queries | Every item is checked; never check only the first item |
+| History and tenant-facing audit | Never expose activities or principals of another tenant |
+| Exports and reports | Files, data rows, and metadata match the right tenant |
+| File downloads or previews | Permissions verified on resource and ownership scope |
+| Real-time streams | Subscriptions and events remain tenant-scoped |
 
-Ví dụ, request danh sách chỉ trả dự án A nhưng trường `totalCount` tính trên cả A và B vẫn có thể làm lộ thông tin.
+For instance, a list request returning only A's projects while computing `totalCount` across both A and B still leaks information.
 
-Với batch, chuẩn bị một tập có cả tài nguyên được phép và không được phép:
+For batch requests, prepare a mix of permitted and unauthorized resources:
 
 ```json
 {
@@ -194,155 +194,155 @@ Với batch, chuẩn bị một tập có cả tài nguyên được phép và k
 }
 ```
 
-Sản phẩm có thể từ chối toàn bộ hoặc trả một phần theo hợp đồng. Dù chọn cách nào, không được trả dữ liệu B cho người chỉ có quyền A, và không được làm lộ chi tiết nhạy cảm trong thông báo lỗi từng phần.
+A product may reject the entire request or return partial results per contract. Whichever is chosen, never return B's data to someone authorized only in A, and never leak sensitive details inside per-item error messages.
 
-Nếu API hỗ trợ truy vấn quan hệ sâu, hãy đi qua các nhánh như project → task → attachment. Chỉ kiểm tra tenant ở node gốc chưa bảo đảm mọi resolver hoặc truy vấn con đều giữ phạm vi.
+If an API supports deep relational queries, traverse paths like project → task → attachment. Checking the tenant only at the root node does not guarantee every resolver or subquery preserves scope.
 
-## 7. Kiểm thử ghi và các tác động phụ
+## 7. Testing writes and side effects
 
-### 7.1. Chứng minh trạng thái không đổi khi bị từ chối
+### 7.1. Proving state remains unchanged on denial
 
-Đối với thao tác sửa, xóa hoặc cấp quyền, hãy lưu trạng thái trước và kiểm tra sau bằng một nguồn quan sát được phép.
+For create, edit, delete, or permission-grant operations, capture state before and verify afterward using an authorized observer.
 
-Ví dụ ca `user_a` cố cập nhật `project_b1`:
+Example where `user_a` attempts to update `project_b1`:
 
 ```text
-Trước request:
+Before request:
   project_b1.name = FIXTURE_B_ONLY_8C2
   project_b1.version = 5
 
 Request:
-  user_a yêu cầu đổi tên project_b1.
+  user_a requests renaming project_b1.
 
-Sau request bị từ chối:
-  name và version vẫn như cũ;
-  không tạo event cập nhật dự án B;
-  không tạo job hoặc thông báo nghiệp vụ cho B.
+After rejected request:
+  name and version remain unchanged;
+  no update event emitted for project B;
+  no business job or notification created for B.
 ```
 
-Có thể có audit về lần thử bị từ chối. Audit đó là kết quả dự kiến, không phải tác động nghiệp vụ trái phép. Bộ kiểm thử cần phân biệt hai loại.
+An audit record of the denied attempt may exist. That audit record is expected behavior, not an unauthorized business side effect. Test suites must distinguish the two.
 
-Cần quan sát đủ lâu hoặc dùng điểm đồng bộ của hệ thống để phát hiện tác động bất đồng bộ. Không kết luận ngay rằng không có job chỉ vì kiểm tra hàng đợi trước khi producer hoàn tất.
+Wait long enough or use system synchronization points to detect asynchronous side effects. Never conclude no job was created solely because you checked a queue before the producer finished.
 
-### 7.2. Quan hệ chéo tenant
+### 7.2. Cross-tenant relationships
 
-Các ca cần có:
+Essential cases to include:
 
-- Tạo task ở A với project ID thuộc B.
-- Gán chủ sở hữu tài nguyên A cho một principal không được phép trong A.
-- Thêm thành viên A vào nhóm quyền của B bằng cách thay group ID.
-- Gắn role assignment của A vào membership B.
-- Tải attachment B qua đường dẫn parent thuộc A.
+- Create a task in A with a project ID belonging to B.
+- Assign ownership of an A resource to a principal unauthorized in A.
+- Add an A member to B's permission group by swapping the group ID.
+- Attach A's role assignment to B's membership.
+- Download B's attachment via a parent path belonging to A.
 
-Mục tiêu là kiểm tra cả tenant của bản ghi chính và tenant của đối tượng được tham chiếu. Một field `tenant_id=A` trên task không đủ nếu task vẫn tham chiếu project B.
+The goal is checking both the primary record's tenant and the referenced object's tenant. A `tenant_id=A` field on a task is insufficient if the task still links to project B.
 
-### 7.3. Bulk và transaction
+### 7.3. Bulk operations and transactions
 
-Với thao tác hàng loạt chứa cả A và B, hợp đồng phải nêu rõ tính nguyên tử:
+For bulk operations mixing A and B, the contract must specify atomicity:
 
-- Nếu toàn bộ thao tác phải thành công hoặc thất bại cùng nhau, request bị từ chối không được để lại phần thay đổi nào.
-- Nếu cho phép thành công từng phần, từng phần tử phải được cấp quyền độc lập và báo kết quả đúng phạm vi.
+- If all items must succeed or fail together, a rejected request must leave zero partial changes behind.
+- If partial success is permitted, each item must be authorized independently with properly scoped reporting.
 
-Không mặc định mọi bulk API đều có transaction chung. Bộ kiểm thử cần đối chiếu đúng cam kết của endpoint.
+Never assume every bulk API wraps execution in a single transaction. Tests must verify the endpoint's exact commitment.
 
-## 8. Kiểm thử cache, tác vụ nền và truyền ngữ cảnh
+## 8. Testing caches, background tasks, and context propagation
 
-### 8.1. Cache và thứ tự request
+### 8.1. Caches and request ordering
 
-Một lỗi thường gặp là cache dùng khóa `project:42` dù ID chỉ duy nhất trong tenant.
+A classic bug is caching by `project:42` even when IDs are unique only within a tenant.
 
-Chuỗi kiểm thử:
+Test sequence:
 
 ```text
-1. User A đọc project 42 của A để làm nóng cache.
-2. User B đọc project 42 của B.
-3. Xác minh B nhận đúng dữ liệu B.
-4. Đảo thứ tự B rồi A và kiểm tra lại.
-5. Thực hiện xen kẽ các request có quyền khác nhau trong cùng tenant.
+1. User A reads A's project 42 to warm the cache.
+2. User B reads B's project 42.
+3. Verify B receives B's exact data.
+4. Reverse order (B then A) and re-verify.
+5. Interleave requests with differing permission levels within the same tenant.
 ```
 
-Bước 5 giúp phát hiện cache có tenant nhưng bỏ qua điều kiện quyền theo principal hoặc policy.
+Step 5 detects caches that scope by tenant yet ignore principal- or policy-specific permission bounds.
 
-Cần kiểm tra cả cache dữ liệu, cache quyết định cấp quyền và cache ở client hoặc lớp trung gian có liên quan. Việc đặt tenant trong cache key hỗ trợ phân vùng, nhưng vẫn cần kiểm tra quyền trước khi trả dữ liệu.
+Test data caches, authorization decision caches, and relevant client or intermediary caches alike. Placing the tenant in a cache key aids partitioning, yet authorization checks must still occur before serving data.
 
-### 8.2. Job nền, retry và kết quả export
+### 8.2. Background jobs, retries, and export artifacts
 
-Với job xuất báo cáo:
+For a report export job:
 
-1. Người dùng A yêu cầu export dữ liệu A.
-2. Xác minh job mang tenant A từ nguồn đã được kiểm tra.
-3. Consumer thực thi đúng phạm vi A.
-4. Kết quả chỉ chứa dữ liệu A.
-5. Chỉ principal được phép mới lấy được trạng thái và file kết quả.
-6. Người dùng B không thể tải file bằng cách thay job ID hoặc file ID.
-7. Retry không làm đổi tenant hoặc dùng ngữ cảnh còn sót từ job trước.
+1. User A requests exporting A's data.
+2. Confirm the job carries tenant A from a verified source.
+3. Consumer executes within A's exact scope.
+4. Output contains only A's data.
+5. Only authorized principals can retrieve status and output files.
+6. User B cannot download the file by swapping job ID or file ID.
+7. Retries never change the tenant or pick up leftover context from a prior job.
 
-Nếu dùng link tải có chữ ký hoặc credential dạng capability, phải kiểm tra hành vi theo hợp đồng chia sẻ của link: thời hạn, phạm vi object, đối tượng được phép nếu cơ chế có ràng buộc đó, và cách thu hồi khi cần.
+When using signed download links or capability credentials, test behavior per the link's sharing contract: expiration, object scope, recipient restriction (if supported), and revocation when needed.
 
-Không mặc định một link đã cấp sẽ luôn kiểm tra lại membership mỗi lần tải. Điều này phụ thuộc cơ chế phục vụ file và cần được xác định trong yêu cầu sản phẩm.
+Never assume an already-issued link automatically re-checks membership on every download. That depends on file-serving mechanics and must be verified against product requirements.
 
-### 8.3. Dùng lại thread và connection
+### 8.3. Thread and connection reuse
 
-Tenant context có thể rò rỉ khi dùng lại thread, connection hoặc session làm việc với cơ sở dữ liệu.
+Tenant context can leak when threads, connections, or database sessions are reused.
 
-Các chuỗi có giá trị:
+Valuable sequences:
 
 ```text
-Request A thành công → request B.
-Request A ném exception → request B.
-Job A bị hủy → job B.
-Transaction A rollback → transaction B.
-A và B chạy xen kẽ qua nhiều tác vụ bất đồng bộ.
+Request A succeeds → Request B.
+Request A throws an exception → Request B.
+Job A is canceled → Job B.
+Transaction A rolls back → Transaction B.
+A and B interleave across multiple asynchronous tasks.
 ```
 
-Sau mỗi chuỗi, dữ liệu và quyền của B phải chỉ phụ thuộc ngữ cảnh B. Kiểm tra cả nhánh lỗi vì cleanup có thể chỉ chạy khi request thành công.
+After every sequence, B's data and permissions must depend solely on B's context. Test failure branches too, because cleanup often gets placed only on the success path.
 
-Nếu cơ chế tenant isolation dựa vào trạng thái trên connection, hãy xác minh trạng thái được thiết lập và xóa theo đúng vòng đời transaction hoặc connection pool. Không chỉ kiểm tra một request đơn lẻ trên connection mới.
+If tenant isolation relies on connection-level state, verify that state is set and cleared properly across transaction lifecycles or connection pools. Never test only a single isolated request on a fresh connection.
 
-## 9. Quyền thay đổi và ngoại lệ có kiểm soát
+## 9. Changing permissions and controlled exceptions
 
-### 9.1. Membership, role và tenant bị khóa
+### 9.1. Membership, role, and suspended tenant
 
-Một ca vòng đời:
+A lifecycle test case:
 
 ```text
-T0: User A có quyền đọc và nhận token.
-T1: Thu hồi membership hoặc quyền đọc.
-T2: Gửi request bằng token cũ.
-T3: Thử làm mới token hoặc cấp token mới.
+T0: User A holds read permission and obtains a token.
+T1: Revoke membership or read permission.
+T2: Send request using the old token.
+T3: Attempt to refresh or mint a new token.
 ```
 
-Kỳ vọng tại T2 phụ thuộc mục tiêu thu hồi quyền. Nếu hệ thống chấp nhận token tự chứa cho đến hết hạn, cần ghi rõ giới hạn đó; không đặt một assertion thu hồi tức thì mà thiết kế không cam kết.
+Expected behavior at T2 depends on permission-revocation targets. If the system accepts self-contained tokens until expiration, document that bound; never write an instant-revocation assertion that the architecture does not promise.
 
-Nếu hệ thống cam kết thu hồi trong một khoảng thời gian nhất định, kiểm thử phải đo theo mốc thay đổi quyền và giới hạn đã quy định. Nên chờ có điều kiện với thời hạn tối đa, thay vì chèn một khoảng sleep tùy ý rồi coi là bằng chứng.
+If the system promises revocation within a bounded window, measure against the permission-change timestamp and stated bound. Poll conditionally up to a timeout rather than inserting an arbitrary sleep as proof.
 
-Kiểm tra thêm:
+Additional checks:
 
-- Tenant bị khóa trong khi access token còn hạn.
-- Refresh token cũ được dùng sau khi membership bị gỡ.
-- Cache quyền được làm nóng trước khi role thay đổi.
-- Gỡ người dùng khỏi A nhưng vẫn giữ quyền hợp lệ tại B.
-- Vô hiệu hóa danh tính toàn cục khi người dùng thuộc nhiều tenant.
+- Tenant suspended while access tokens remain unexpired.
+- Old refresh token used after membership removal.
+- Permission cache warmed prior to a role change.
+- Removing user from A while preserving valid permissions in B.
+- Disabling global identity when a user belongs to multiple tenants.
 
-### 9.2. Chia sẻ hợp lệ và quyền hỗ trợ
+### 9.2. Legitimate sharing and support access
 
-Nếu A chia sẻ một tài liệu cho một nhóm của B, cần kiểm tra cả ca cho phép và giới hạn:
+If A shares a document with a group in B, test both positive access and limits:
 
-| Trạng thái | Kỳ vọng |
+| State | Expectation |
 | --- | --- |
-| Grant chỉ cho đọc | Không được sửa hoặc chia sẻ tiếp nếu chưa được cấp |
-| Grant dành cho nhóm B1 | Người khác trong B không tự được truy cập |
-| Grant bị thu hồi | Mất quyền theo mục tiêu hiệu lực đã quy định |
-| Grant hết hạn | Không tiếp tục được chấp nhận ngoài thời hạn |
-| Request tới tài liệu khác của A | Không được thừa hưởng quyền chỉ vì cùng chủ sở hữu tenant |
+| Read-only grant | Cannot edit or re-share unless granted |
+| Grant for group B1 | Other users in B do not automatically gain access |
+| Grant revoked | Loses access per defined effective-time target |
+| Grant expired | No longer accepted past expiration |
+| Request for another document in A | Does not inherit access merely from sharing the owning tenant |
 
-Với nhân viên hỗ trợ, cần thử quyền trước, trong và sau khoảng được phê duyệt. Audit phải thể hiện được người thực hiện, tenant bị tác động và căn cứ của quyền đặc biệt.
+For support staff, test access before, during, and after the approved window. Audits must capture the real actor, affected tenant, and basis for privileged access.
 
-Không dùng ca hỗ trợ được phép để biện minh cho việc mọi tài khoản quản trị nền tảng đều bỏ qua kiểm tra tenant.
+Never use a permitted support case to justify skipping tenant checks across all platform administration accounts.
 
-## 10. Ví dụ tổ chức một ca kiểm thử tự động
+## 10. Example automated test structure
 
-Pseudocode theo phong cách Java và JUnit:
+Java and JUnit-style pseudocode:
 
 ```java
 @Test
@@ -379,22 +379,22 @@ void readerOfTenantACannotModifyProjectOfTenantB() {
 }
 ```
 
-Đây là ví dụ tổ chức kiểm thử, không phải mã hoàn chỉnh để chạy trực tiếp. Fixture, API client, observer và event probe phải được triển khai theo hệ thống thực tế.
+This is a test-structure illustration, not runnable production code. Fixtures, API clients, observers, and event probes must be implemented against the actual system.
 
-Một số điểm cần giữ khi hiện thực hóa:
+Key practices to maintain when implementing:
 
-- Observer là cơ chế được phép nhìn trạng thái để đánh giá kết quả, không phải quyền được cấp cho người dùng A.
-- Correlation ID phải gắn được request với tác động cần quan sát; không lưu token vào bằng chứng.
-- Điểm `awaitRequestProcessingCompleted` chỉ có ý nghĩa nếu hệ thống thử nghiệm thật sự cung cấp tín hiệu hoàn tất đáng tin cậy.
-- Assertion về response phải khớp hợp đồng endpoint, không chỉ kiểm tra mã khác `200`.
-- Snapshot phải bao gồm các field hoặc quan hệ có thể bị sửa bởi thao tác, tránh bỏ sót tác động.
-- Dữ liệu test cần được cô lập và dọn theo quyền của bộ kiểm thử, không xóa dữ liệu ngoài fixture.
+- The observer is a test mechanism permitted to inspect state for verification, never a privilege granted to user A.
+- Correlation IDs must tie requests to observable effects; never store tokens inside evidence artifacts.
+- `awaitRequestProcessingCompleted` is meaningful only if the test system genuinely provides reliable completion signals.
+- Response assertions must match the endpoint contract rather than merely checking `status != 200`.
+- Snapshots must cover all fields and relationships mutable by the operation to avoid missing side effects.
+- Test data must stay isolated and be cleaned up under test-suite privileges without touching non-fixture data.
 
-Nên tái sử dụng cấu trúc này theo từng hành động thay vì chỉ viết một ca đọc tài nguyên. Một ca cập nhật không chứng minh endpoint export, tìm kiếm hoặc cấp role đã an toàn.
+Reuse this structure across every action rather than writing only one resource-read test. A passing update test does not prove export, search, or role-grant endpoints are safe.
 
-## 11. Bằng chứng và điều kiện đạt
+## 11. Evidence and pass criteria
 
-Báo cáo kiểm thử nên ghi:
+Test reports should record:
 
 ```text
 Test case: XTA-UPDATE-001
@@ -404,15 +404,15 @@ Requested tenant: tenant B
 Resource owner tenant: tenant B
 Action: project.update
 Expected decision: DENY
-Observed response: đúng hợp đồng từ chối
-Observed state: không thay đổi dữ liệu hoặc quan hệ nghiệp vụ
-Observed async effects: không có tác động nghiệp vụ trái phép
-Audit: ghi nhận lần thử theo policy
+Observed response: matches denial contract
+Observed state: no business data or relationship changes
+Observed async effects: no unauthorized business side effects
+Audit: attempt logged per policy
 Result: PASS
 ```
 
-Các dấu hiệu cần điều tra gồm dữ liệu tenant khác xuất hiện trong payload, số lượng thống kê không đúng phạm vi, file export sai tenant, role của tenant A được áp dụng tại B, hoặc request bị từ chối nhưng vẫn gây thay đổi.
+Warning signs to investigate include another tenant's data appearing in payloads, improperly scoped aggregate counts, wrong-tenant export files, tenant A roles applying in B, or rejected requests causing mutations.
 
-Một bộ kiểm thử đạt cần chứng minh cả **khả năng sử dụng đúng quyền** và **khả năng chặn vượt quyền**. Nếu mọi request đều bị lỗi vì fixture hỏng, hệ thống chưa được chứng minh có tenant isolation đúng.
+A passing suite must prove both **ability to exercise legitimate permissions** and **ability to block privilege crossings**. If every request errors due to broken fixtures, the system has not been proven to enforce tenant isolation.
 
-Khi thêm endpoint, resolver, consumer hoặc cơ chế cache mới, hãy xác định điểm nào nhận tenant context và điểm nào thực thi quyền. Các kiểm thử cross-tenant tương ứng cần đi cùng đường xử lý đó để phát hiện hồi quy tại chính nơi ranh giới tenant có thể bị mất.
+Whenever adding a new endpoint, resolver, consumer, or cache mechanism, identify where tenant context enters and where permissions are enforced. Corresponding cross-tenant tests should accompany that execution path to catch regressions right where tenant boundaries can be lost.

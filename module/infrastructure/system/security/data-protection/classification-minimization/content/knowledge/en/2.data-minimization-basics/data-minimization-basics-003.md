@@ -1,90 +1,90 @@
-# Relevant data – Dữ liệu phù hợp với mục đích xử lý
+# Relevant Data – Data Relevant to the Processing Purpose
 
-**Relevant data (dữ liệu có liên quan, phù hợp với mục đích)** là dữ liệu có mối liên hệ rõ ràng và có thể giải thích được với **một mục đích xử lý cụ thể**. Khi quyết định thu thập, đọc, lưu giữ hay chia sẻ một trường dữ liệu, tổ chức cần trả lời: *Trường này hỗ trợ bước nghiệp vụ nào? Nếu không dùng trường này thì mục đích đã nêu có còn đạt được một cách hợp lý không?*
+**Relevant data** is data that has a clear, explainable relationship to **a specific processing purpose**. When deciding whether to collect, read, retain, or share a data field, an organization must answer: *Which business step does this field support? Without using this field, can the stated purpose still be reasonably achieved?*
 
-Ví dụ: để gửi thông báo cập nhật trạng thái giao hàng, hệ thống có thể cần mã đơn và một kênh liên hệ được khách hàng chọn. Ngày sinh, ảnh giấy tờ tùy thân hoặc toàn bộ lịch sử mua hàng thường không liên quan trực tiếp đến hành động gửi thông báo này. Những thông tin đó có thể hữu ích cho **mục đích khác**, nhưng điều đó không tự động cho phép sử dụng chúng trong luồng hiện tại.
+For example, to send a delivery status update notification, a system may need an order ID and a contact channel chosen by the customer. Date of birth, an ID document photo, or full purchase history are usually not directly relevant to sending this notification. That information might be useful for **another purpose**, but that does not automatically authorize its use in the current flow.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, nhận diện *relevant data* là nền tảng của **data minimization (tối thiểu hóa dữ liệu)**. Dữ liệu được kiểm kê, phân loại nhạy cảm, gắn mục đích sử dụng và xác định phạm vi chia sẻ để chỉ thu thập, xử lý và lưu giữ phần thực sự cần thiết. Quyết định này còn ảnh hưởng đến masking, thời hạn lưu giữ (retention), xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, identifying *relevant data* is a cornerstone of **data minimization**. Data is inventoried, classified for sensitivity, tagged with processing purposes, and bounded in sharing scope so that only what is genuinely needed is collected, processed, and retained. This decision also impacts masking, retention periods, data deletion, and protection of logs, copies, and test data across the entire lifecycle.
 
-## 1. “Relevant” nghĩa là gì và không nghĩa là gì?
+## 1. What "Relevant" Means and Does Not Mean
 
-Một trường được coi là phù hợp khi có **lý do nghiệp vụ hoặc nghĩa vụ áp dụng cụ thể**, có cơ sở để chứng minh rằng việc sử dụng trường đó hỗ trợ trực tiếp mục đích đã khai báo, và cách sử dụng tương xứng với nhu cầu.
+A field is considered relevant when there is a **specific business rationale or applicable obligation**, a defensible basis showing that using the field directly supports the declared purpose, and the usage is proportionate to the need.
 
-| Khái niệm dễ nhầm | Ý nghĩa | Vì sao khác relevant data? |
+| Easily Confused Concept | Meaning | Why It Differs from Relevant Data |
 | --- | --- | --- |
-| **Available data** – dữ liệu sẵn có | Hệ thống đã lưu trường đó. | Có sẵn không đồng nghĩa được phép lấy lại cho mọi tính năng. |
-| **Useful data** – dữ liệu có vẻ hữu ích | Có thể đem lại lợi ích trong một số phân tích. | “Biết đâu sau này cần” chưa phải một mục đích cụ thể. |
-| **Accurate data** – dữ liệu chính xác | Phản ánh đúng sự việc. | Ngày sinh chính xác vẫn có thể không liên quan đến việc gửi email báo trạng thái đơn. |
-| **Sensitive data** – dữ liệu nhạy cảm | Nếu lộ hoặc bị dùng sai có thể gây tác động lớn. | Mức nhạy cảm và sự phù hợp là hai chiều độc lập; dữ liệu ít nhạy cảm vẫn có thể thừa. |
-| **Required field** – trường bắt buộc | Phần mềm yêu cầu người dùng nhập. | Đánh dấu bắt buộc trong code không chứng minh nhu cầu nghiệp vụ. |
-| **Authorized access** – đã có quyền đọc | Chủ thể được cấp quyền kỹ thuật. | Quyền đọc rộng không chứng minh mọi lần đọc đều phù hợp với mục đích hiện tại. |
+| **Available data** | The system already stores the field. | Availability does not equate to permission to reuse across every feature. |
+| **Useful data** | May provide insights in certain analyses. | "Might be needed later" is not a specific purpose. |
+| **Accurate data** | Factually reflects reality. | An accurate date of birth can still be irrelevant to sending an order status email. |
+| **Sensitive data** | Exposure or misuse could cause high impact. | Sensitivity and relevance are independent dimensions; low-sensitivity data can still be excess. |
+| **Required field** | Software forces the user to enter it. | Marking a field required in code does not prove business necessity. |
+| **Authorized access** | Subject has been granted technical read permission. | Broad read privileges do not prove every read is relevant to the current purpose. |
 
-Tính phù hợp là **phụ thuộc ngữ cảnh**. Cùng một địa chỉ giao hàng có thể phù hợp với tác vụ giao lại hàng, không phù hợp với báo cáo số lượng đơn theo tháng, và có thể chỉ cần hiển thị dưới dạng che bớt cho nhân viên theo dõi trạng thái.
+Relevance is **context-dependent**. The same shipping address may be relevant to a re-delivery task, irrelevant to a monthly order-count report, and only need to be displayed in masked form to staff tracking status.
 
-Mức phân loại dữ liệu trả lời *“nếu sử dụng sai hoặc bị lộ, tác động đến đâu?”*; đánh giá relevant data trả lời *“có cần trường này cho mục đích đang xét không?”*. Hai câu hỏi nên được trả lời cùng nhau.
+Data classification answers *"if misused or exposed, how severe is the impact?"*; a relevant data assessment answers *"is this field needed for the purpose under review?"*. Both questions should be answered together.
 
-## 2. Vai trò của relevant data trong tối thiểu hóa
+## 2. Role of Relevant Data in Minimization
 
-Một nguyên tắc thường được dùng trong thiết kế bảo vệ dữ liệu là: dữ liệu được xử lý phải **đủ để hoàn thành mục đích, phù hợp với mục đích và giới hạn ở mức cần thiết**. Ba thuộc tính liên quan nhưng không thay thế nhau:
+A common principle in data protection design is: processed data must be **adequate to fulfill the purpose, relevant to the purpose, and limited to what is necessary**. These three properties are related but not interchangeable:
 
-| Tiêu chí | Câu hỏi kiểm tra | Ví dụ với xử lý yêu cầu giao hàng |
+| Criterion | Verification Question | Example for Handling a Delivery Inquiry |
 | --- | --- | --- |
-| **Adequate – Đủ** | Dữ liệu có giúp xử lý đúng và đầy đủ không? | Có mã đơn để tìm đúng giao dịch và loại vấn đề để phân luồng. |
-| **Relevant – Phù hợp** | Mỗi trường có đóng góp thực tế cho mục đích này không? | Mã đơn liên quan; ngày sinh thường không liên quan. |
-| **Limited to what is necessary – Giới hạn ở mức cần thiết** | Có thể đạt mục tiêu với ít trường hơn, độ chi tiết thấp hơn, ít người xem hơn hoặc thời gian ngắn hơn không? | Chỉ lấy trạng thái giao hàng thay vì tải toàn bộ hồ sơ khách hàng. |
+| **Adequate** | Does the data enable accurate and complete handling? | Having the order ID to locate the right transaction and issue type for routing. |
+| **Relevant** | Does each field make a real contribution to this purpose? | Order ID is relevant; date of birth is usually irrelevant. |
+| **Limited to what is necessary** | Can the goal be reached with fewer fields, lower granularity, fewer viewers, or shorter duration? | Fetch only delivery status instead of loading the full customer profile. |
 
-Chỉ giảm **số lượng trường** chưa chắc đạt tối thiểu hóa. Một trường văn bản tự do chứa nhiều thông tin riêng tư có thể gây rủi ro lớn hơn nhiều trường số liệu tổng hợp. Ngược lại, loại bỏ trường nhận diện giao dịch cần thiết có thể làm xử lý nhầm đơn.
+Reducing **field count** alone does not guarantee minimization. A single free-text field containing private details can pose greater risk than multiple aggregated numeric fields. Conversely, removing an essential transaction identifier can cause misrouted orders.
 
-Đánh giá đúng phải cân bằng hai yêu cầu: **đủ dữ liệu để thực hiện mục đích đã xác định** và **không thu thập hoặc xử lý thêm dữ liệu không có lý do chính đáng**.
+A sound assessment balances two requirements: **sufficient data to perform the defined purpose** and **no collection or processing of additional data without valid justification**.
 
-## 3. Mục đích sử dụng là điểm xuất phát
+## 3. Intended Purpose Is the Starting Point
 
-Không thể xác định dữ liệu nào phù hợp nếu mục đích được mô tả quá mơ hồ, chẳng hạn “để cải thiện dịch vụ” hoặc “phục vụ vận hành”. Mục đích cần đủ cụ thể để ánh xạ tới một hành động và tập trường dữ liệu.
+It is impossible to determine which data is relevant if the purpose is described too vaguely, such as "to improve service" or "for operations." A purpose must be concrete enough to map to an action and a set of data fields.
 
-| Mô tả mơ hồ | Mô tả đủ cụ thể để đánh giá |
+| Vague Description | Description Specific Enough to Assess |
 | --- | --- |
-| Xử lý đơn hàng | Xác định đơn hàng khách hàng đang khiếu nại và gửi trạng thái giao lại. |
-| Hỗ trợ khách hàng | Chuyển ticket lỗi giao hàng cho đúng nhóm và phản hồi qua kênh đã đăng ký. |
-| Phân tích kinh doanh | Tính số đơn bị giao trễ theo tuần và khu vực ở cấp tổng hợp. |
-| Bảo đảm an toàn | Phát hiện số lần đăng nhập thất bại bất thường theo tài khoản trong khoảng thời gian đã xác định. |
+| Process orders | Identify the order a customer is disputing and send re-delivery status. |
+| Customer support | Route delivery-error tickets to the right team and reply via the registered channel. |
+| Business analytics | Calculate weekly delayed orders by region at an aggregated level. |
+| Ensure security | Detect abnormal failed login counts per account within a defined timeframe. |
 
-Từ mục đích cụ thể, nhóm thiết kế mới xác định được trường đầu vào, độ chi tiết, người nhận và thời hạn cần thiết. Trong bối cảnh pháp luật hoặc hợp đồng yêu cầu lưu một số dữ liệu, cần ghi nhận **nghĩa vụ cụ thể** và phạm vi lưu giữ đó; không mở rộng thành lý do chung để giữ mọi trường.
+From a concrete purpose, the design team can determine required input fields, granularity, recipients, and retention periods. Where laws or contracts require keeping certain data, document the **specific obligation** and that retention scope; do not expand it into a blanket excuse to retain every field.
 
-Một mục đích mới, ví dụ tái sử dụng dữ liệu hỗ trợ khách hàng để xây dựng mô hình dự đoán hành vi, đòi hỏi **đánh giá mới** về tính phù hợp, căn cứ xử lý, quyền truy cập và khả năng dùng bản tổng hợp/ẩn danh. Dữ liệu từng được thu thập hợp lý cho mục đích A không tự động phù hợp với mục đích B.
+A new purpose—such as reusing customer support data to build a behavioral prediction model—requires a **new assessment** of relevance, processing basis, access controls, and whether aggregated/anonymized data can be used. Data validly collected for purpose A is not automatically relevant to purpose B.
 
-### Câu hỏi dành cho từng trường
+### Questions for Each Field
 
-1. **Vì sao cần?** Trường này phục vụ quyết định hoặc thao tác nào?
-2. **Cần ở bước nào?** Khi đăng ký, khi xác minh, khi giao hàng hay chỉ trong một tình huống ngoại lệ?
-3. **Ai cần?** Người dùng, chức năng, vai trò hoặc dịch vụ nào cần đọc?
-4. **Cần chi tiết đến đâu?** Đầy đủ, che một phần, chỉ một thuộc tính hay giá trị tổng hợp?
-5. **Có cách ít xâm lấn hơn không?** Có thể dùng mã tham chiếu, kiểm tra đúng/sai hoặc dùng dữ liệu đã có?
-6. **Bao lâu thì hết cần?** Khi giao dịch kết thúc, hết thời gian xử lý khiếu nại hay theo một nghĩa vụ riêng?
-7. **Bằng chứng quyết định là gì?** Chủ sở hữu dữ liệu nào duyệt và phiên bản chính sách nào áp dụng?
+1. **Why is it needed?** Which decision or operation does this field serve?
+2. **At which step is it needed?** At signup, verification, delivery, or only in an exceptional scenario?
+3. **Who needs it?** Which user, function, role, or service needs to read it?
+4. **How detailed must it be?** Full value, partially masked, a single attribute, or an aggregated value?
+5. **Is there a less intrusive option?** Can a reference code, boolean check, or existing data be used?
+6. **When is it no longer needed?** Upon transaction completion, end of dispute window, or per a specific obligation?
+7. **What is the decision evidence?** Which data owner approved it and which policy version applies?
 
-Nếu không trả lời được câu hỏi số 1, nên coi trường đó là **ứng viên cần loại bỏ hoặc xem xét lại**, thay vì giữ mặc định.
+If question #1 cannot be answered, treat the field as a **candidate for removal or review**, rather than keeping it by default.
 
-## 4. Tình huống: biểu mẫu hỗ trợ giao hàng
+## 4. Scenario: Delivery Support Form
 
-Giả sử một nền tảng bán hàng có tính năng **báo lỗi giao hàng**. Mục đích của luồng này là xác định đúng đơn, phân loại lỗi và phản hồi kết quả cho người gửi yêu cầu.
+Suppose an e-commerce platform has a **report delivery issue** feature. The purpose of this flow is to identify the right order, categorize the error, and return the result to the requester.
 
-| Trường đề xuất | Có phù hợp? | Quyết định thiết kế minh họa |
+| Proposed Field | Relevant? | Illustrative Design Decision |
 | --- | --- | --- |
-| Mã đơn hàng | **Có** | Tìm đúng đơn; xác minh đơn thuộc tài khoản đang đăng nhập trước khi trả dữ liệu. |
-| Loại vấn đề (giao trễ, sai địa chỉ, thất lạc) | **Có** | Danh sách lựa chọn giúp phân luồng, giảm nhu cầu nhập văn bản tự do. |
-| Kênh liên hệ đã đăng ký | **Có điều kiện** | Ưu tiên lựa chọn hiện có; chỉ yêu cầu thêm kênh khi cần. |
-| Email liên hệ bổ sung | **Có điều kiện** | Chỉ yêu cầu nếu không thể phản hồi qua kênh sẵn có hoặc người dùng chọn kênh khác. |
-| Địa chỉ giao hàng đầy đủ | **Có điều kiện** | Chỉ truy cập khi cần xác minh hoặc giao lại; không trả mặc định trong mọi API. |
-| Ngày sinh | **Thường không** | Không có vai trò rõ ràng khi xử lý sự cố giao hàng thông thường. |
-| Ảnh giấy tờ định danh | **Thường không** | Không thu thập mặc định; luồng xác minh đặc biệt cần căn cứ và kiểm soát riêng. |
-| Toàn bộ lịch sử mua sắm | **Không** | Mã đơn đang có vấn đề thường đủ; lịch sử toàn bộ tạo phạm vi truy cập quá rộng. |
-| Nội dung mô tả tự do | **Có điều kiện** | Giới hạn độ dài, hướng dẫn không gửi bí mật; quản lý nội dung nhạy cảm phát sinh. |
+| Order ID | **Yes** | Locate the exact order; verify the order belongs to the signed-in account before returning data. |
+| Issue type (delayed, wrong address, lost) | **Yes** | Selection list enables routing and reduces need for free-text input. |
+| Registered contact channel | **Conditional** | Prefer existing choice; only ask for an additional channel when needed. |
+| Additional contact email | **Conditional** | Request only if unable to reply via existing channel or user selects another channel. |
+| Full delivery address | **Conditional** | Access only when verification or re-delivery is needed; do not return by default in every API. |
+| Date of birth | **Usually no** | No clear role when handling routine delivery issues. |
+| Identity document image | **Usually no** | Do not collect by default; special verification flows require separate rationale and controls. |
+| Full purchase history | **No** | The problematic order ID usually suffices; full history creates overly broad access scope. |
+| Free-text description | **Conditional** | Limit length, instruct users not to submit secrets; manage sensitive content if submitted. |
 
-“Có điều kiện” phản ánh rằng **một trường có thể chỉ cần ở một nhánh nghiệp vụ cụ thể**. Hệ thống nên yêu cầu hoặc truy xuất trường đó khi nhánh được kích hoạt, thay vì thu thập tất cả ngay từ đầu.
+"Conditional" reflects that **a field may only be needed in a specific business branch**. The system should request or retrieve that field only when the branch is triggered, instead of collecting everything upfront.
 
-### Hai cách thiết kế cùng một API
+### Two Ways to Design the Same API
 
-**Thu thập quá rộng:**
+**Over-collection:**
 
 ~~~json
 {
@@ -98,9 +98,9 @@ Giả sử một nền tảng bán hàng có tính năng **báo lỗi giao hàng
 }
 ~~~
 
-Đối với việc báo giao trễ, ngày sinh, ảnh giấy tờ và toàn bộ lịch sử mua hàng không có sự cần thiết được chứng minh. Việc API nhận chúng còn khiến dữ liệu thừa đi qua validation, telemetry, queue, lưu trữ và có nguy cơ xuất hiện trong log hoặc dữ liệu kiểm thử.
+For reporting a delivery delay, date of birth, ID image, and full purchase history lack demonstrated necessity. Accepting them in the API also sends excess data through validation, telemetry, queues, storage, and risks exposing them in logs or test data.
 
-**Thu thập đúng phần cần cho nhánh thông thường:**
+**Collecting only what is needed for the standard branch:**
 
 ~~~json
 {
@@ -109,47 +109,47 @@ Giả sử một nền tảng bán hàng có tính năng **báo lỗi giao hàng
 }
 ~~~
 
-Trong thiết kế thứ hai, hệ thống dùng phiên đăng nhập và mã đơn để xác minh quyền gửi yêu cầu, rồi lấy thông tin trạng thái cần thiết từ dịch vụ đơn hàng. Nếu khách hàng cần giao lại, một bước sau mới kiểm tra có cần xác nhận địa chỉ hay không.
+In the second design, the system uses the authenticated session and order ID to verify permission to submit the request, then fetches needed status details from the order service. If the customer needs re-delivery, a subsequent step checks whether address confirmation is needed.
 
-Đây là minh họa thiết kế, không phải danh sách trường bắt buộc cho mọi doanh nghiệp. Trường thực tế phải căn cứ quy trình, rủi ro và nghĩa vụ áp dụng.
+This is a design illustration, not a mandatory field list for every organization. Actual fields must be grounded in processes, risks, and applicable obligations.
 
-## 5. Phương pháp quyết định một trường có phù hợp hay không
+## 5. Method for Deciding Whether a Field Is Relevant
 
-Có thể sử dụng ma trận **mục đích – thao tác – trường dữ liệu – lý do cần thiết – phạm vi** làm tài liệu thiết kế và kiểm tra định kỳ.
+A **purpose – operation – data field – necessity rationale – scope** matrix can serve as design documentation and a periodic audit artifact.
 
-| Mục đích | Thao tác | Dữ liệu cần xem xét | Phạm vi người nhận |
+| Purpose | Operation | Data to Consider | Recipient Scope |
 | --- | --- | --- | --- |
-| Tiếp nhận lỗi | Tìm và gắn yêu cầu vào một đơn | Mã đơn, loại vấn đề, tài khoản từ phiên xác thực | Dịch vụ hỗ trợ và nhân viên phụ trách |
-| Phản hồi trạng thái | Gửi cập nhật | Mã đơn, trạng thái, kênh liên hệ phù hợp | Khách hàng có quyền với đơn |
-| Giao lại | Xác định điểm giao | Mã đơn, địa chỉ giao được xác nhận khi cần | Bộ phận giao nhận được phân công |
-| Báo cáo tỷ lệ trễ | Tổng hợp theo tuần/khu vực | Tuần, khu vực ở mức phù hợp, số đơn và số đơn trễ | Nhóm phân tích |
+| Issue intake | Locate and attach request to an order | Order ID, issue type, account from authenticated session | Support service and assigned staff |
+| Status reply | Send update | Order ID, status, appropriate contact channel | Customer authorized for the order |
+| Re-delivery | Determine drop-off point | Order ID, confirmed delivery address when needed | Assigned delivery team |
+| Delay rate report | Aggregate by week/region | Week, region at appropriate granularity, order count and delayed count | Analytics team |
 
-Mỗi dòng cần bổ sung **data owner**, mức phân loại, căn cứ xử lý, thời hạn retention và ngày rà soát. Quan trọng là ghi được *vì sao* từng trường được chọn.
+Each row should include **data owner**, classification level, processing basis, retention period, and review date. Crucially, document *why* each field was chosen.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục đích cụ thể"] --> B["Liệt kê thao tác và kết quả cần đạt"]
-    B --> C["Xem xét từng trường / tập dữ liệu"]
-    C --> D{"Phục vụ thao tác hoặc nghĩa vụ cụ thể?"}
-    D -->|Không| E["Không thu thập hoặc truy xuất"]
-    D -->|Có| F{"Có cách ít dữ liệu hơn mà vẫn đủ?"}
-    F -->|Có| G["Dùng mã tham chiếu, trường rút gọn hoặc tổng hợp"]
-    F -->|Không| H["Giữ mức chi tiết thực sự cần"]
-    G --> I["Quy định người nhận, quyền truy cập và thời hạn"]
+    A["Define specific purpose"] --> B["List operations and target outcomes"]
+    B --> C["Examine each field / dataset"]
+    C --> D{"Serves specific operation or obligation?"}
+    D -->|No| E["Do not collect or retrieve"]
+    D -->|Yes| F{"Is there a lower-data way that remains sufficient?"}
+    F -->|Yes| G["Use reference ID, reduced field, or aggregate"]
+    F -->|No| H["Keep genuinely needed granularity"]
+    G --> I["Define recipients, access rights, and retention"]
     H --> I
-    I --> J["Ghi nhận phê duyệt và triển khai kiểm soát"]
-    J --> K["Rà soát khi mục đích hoặc luồng xử lý thay đổi"]
+    I --> J["Record approval and deploy controls"]
+    J --> K["Review when purpose or workflow changes"]
 ~~~
 
-“Có thể dùng được trong tương lai” chưa phải bằng chứng của tính phù hợp. Nếu thực sự có mục đích tương lai, cần mô tả, đánh giá và phê duyệt trước khi mở rộng xử lý.
+"Might be useful in the future" is not proof of relevance. If a genuine future purpose exists, describe, assess, and approve it before expanding processing.
 
-## 6. Thực thi tại các ranh giới kỹ thuật
+## 6. Enforcement at Technical Boundaries
 
-Tính phù hợp nên được áp dụng tại **mỗi nơi dữ liệu được yêu cầu hoặc truyền đi**. Giảm trường trong form là một bước; hệ thống vẫn có thể lấy dư từ database, đẩy dư lên queue hoặc đưa toàn bộ đối tượng vào log.
+Relevance should be enforced at **every point where data is requested or transmitted**. Trimming fields on a form is one step; the system can still over-fetch from the database, push excess data onto queues, or dump entire objects into logs.
 
-### 6.1. API: chỉ chấp nhận trường đã xác định
+### 6.1. API: Accept Only Declared Fields
 
-Ví dụ TypeScript đơn giản minh họa allowlist và validation. Danh tính người dùng được lấy từ phiên đã xác thực; mã đơn vẫn phải kiểm tra thuộc quyền truy cập của người gửi.
+A simple TypeScript example illustrating allowlisting and validation. User identity comes from the authenticated session; the order ID must still be checked for ownership by the sender.
 
 ~~~ts
 type DeliveryIssueInput = {
@@ -171,7 +171,7 @@ function parseDeliveryIssue(raw: unknown): DeliveryIssueInput {
 
   const input = raw as Record<string, unknown>;
 
-  // Chặn dữ liệu ngoài phạm vi ngay ở ranh giới API.
+  // Block out-of-scope data right at the API boundary.
   if (Object.keys(input).some(key => !allowedFields.has(key))) {
     throw new Error("Unexpected field");
   }
@@ -191,15 +191,15 @@ function parseDeliveryIssue(raw: unknown): DeliveryIssueInput {
   };
 }
 
-// Bước tiếp theo: kiểm tra orderId thuộc tài khoản đang đăng nhập
-// trước khi đọc dữ liệu đơn hàng.
+// Next step: verify orderId belongs to the signed-in account
+// before reading order data.
 ~~~
 
-Đây chỉ là ví dụ về **giới hạn schema**; ứng dụng thực còn cần xác thực, ủy quyền tài nguyên, giới hạn kích thước request và xử lý lỗi an toàn. Không được đưa nguyên request lỗi vào log chỉ để tìm trường thừa.
+This is only a **schema restriction** example; real applications also need authentication, resource authorization, request size limits, and safe error handling. Do not dump the entire failed request into logs just to inspect extra fields.
 
-### 6.2. Truy vấn: chỉ đọc trường cần dùng
+### 6.2. Queries: Read Only Needed Columns
 
-Thay vì tải toàn bộ hồ sơ khách hàng để kiểm tra trạng thái giao hàng, có thể truy vấn cột cần thiết và giới hạn theo tài khoản:
+Instead of loading an entire customer profile to check delivery status, query only required columns and scope by account:
 
 ~~~sql
 SELECT order_id, delivery_status
@@ -208,21 +208,21 @@ WHERE order_id = :orderId
   AND customer_id = :authenticatedCustomerId;
 ~~~
 
-Truy vấn mọi cột bằng SELECT * thường khiến dữ liệu ngoài nhu cầu đi vào bộ nhớ, quá trình tuần tự hóa và các thành phần trung gian. Tuy nhiên, chọn ít cột **vẫn chưa đủ** nếu truy vấn không giới hạn bản ghi theo quyền của người yêu cầu.
+Querying all columns with `SELECT *` typically pulls unneeded data into memory, serialization, and intermediate components. However, selecting fewer columns is **still insufficient** if the query does not scope records by the requester's permissions.
 
-### 6.3. Response và chia sẻ: chỉ gửi trường phục vụ người nhận
+### 6.3. Responses and Sharing: Send Only Fields Serving the Recipient
 
-Một màn hình hỗ trợ có thể cần trạng thái đơn và mã liên hệ; màn hình báo cáo tổng hợp chỉ cần số lượng và tỷ lệ. Nên định nghĩa DTO, view hoặc response riêng cho từng mục đích:
+A support screen might need order status and a contact identifier; a summary reporting screen only needs counts and rates. Define dedicated DTOs, views, or responses for each purpose:
 
-- **Nhân viên theo dõi:** mã đơn, trạng thái và thời điểm dự kiến; chỉ xem dữ liệu khách hàng nếu cần giải quyết trường hợp được giao.
-- **Nhóm báo cáo:** số liệu tổng hợp theo tuần hoặc khu vực; đánh giá khả năng tái nhận diện với nhóm quá nhỏ.
-- **Đối tác giao vận:** thông tin giao nhận cần thiết cho nhiệm vụ được giao, theo quyền truy cập và thỏa thuận tương ứng.
+- **Tracking staff:** order ID, status, and estimated time; view customer data only if needed to resolve an assigned case.
+- **Reporting team:** weekly or regional aggregated metrics; evaluate re-identification risk for overly small groups.
+- **Delivery partners:** shipping details needed for the assigned task, under corresponding access permissions and agreements.
 
-**Masking** giúp giảm dữ liệu hiển thị, nhưng bản gốc vẫn cần được bảo vệ theo mức phân loại. Nếu một chức năng chỉ cần xác nhận khách hàng đủ tuổi, kết quả đúng/sai có thể phù hợp hơn truyền toàn bộ ngày sinh, miễn cách tính và căn cứ xử lý đáp ứng yêu cầu nghiệp vụ.
+**Masking** reduces displayed data, yet the underlying value still requires protection per its classification. If a feature only needs to confirm a customer meets an age requirement, a boolean result may be more appropriate than passing the full date of birth, provided the calculation and processing basis satisfy business needs.
 
-### 6.4. Log và giám sát: lưu thông tin sự kiện vừa đủ
+### 6.4. Logs and Monitoring: Store Just Enough Event Information
 
-Log có thể cần mã tương quan, loại sự kiện, trạng thái, thời gian xử lý và kết quả. Log thường **không cần** request body đầy đủ, token, giấy tờ định danh hoặc nội dung riêng tư.
+Logs may need correlation IDs, event types, statuses, processing durations, and outcomes. Logs usually **do not need** full request bodies, tokens, identity documents, or private content.
 
 ~~~json
 {
@@ -234,63 +234,63 @@ Log có thể cần mã tương quan, loại sự kiện, trạng thái, thời 
 }
 ~~~
 
-Trong hệ thống thực, mã tương quan vẫn có thể liên kết về cá nhân qua nguồn dữ liệu khác, nên log cần được phân loại, giới hạn quyền xem và có retention phù hợp. Bỏ tên/email khỏi log không tự động tạo ra dữ liệu ẩn danh.
+In production systems, correlation IDs can still be linked back to an individual via other data sources, so logs must be classified, access-restricted, and given appropriate retention. Removing names/emails from logs does not automatically yield anonymous data.
 
-## 7. Relevant data thay đổi theo vòng đời
+## 7. Relevant Data Changes Across the Lifecycle
 
-Một trường phù hợp ở **thời điểm thu thập** không mặc nhiên phù hợp với **mọi lần truy xuất** hoặc **mọi thời điểm về sau**.
+A field relevant at **collection time** is not automatically relevant to **every subsequent read** or **every future point in time**.
 
-| Giai đoạn | Câu hỏi cần đặt ra | Hướng xử lý |
+| Stage | Question to Ask | Handling Approach |
 | --- | --- | --- |
-| **Thiết kế/thu thập** | Trường nào phục vụ nhánh nghiệp vụ đang xảy ra? | Bỏ trường thừa, thu thập theo từng bước, dùng mặc định bảo vệ dữ liệu. |
-| **Lưu trữ** | Có cần giữ nguyên độ chi tiết? | Chỉ lưu trường đã duyệt; cân nhắc mã tham chiếu hoặc giá trị rút gọn. |
-| **Sử dụng** | Vai trò/chức năng này có cần trường không? | Giới hạn quyền, cột, dòng và đối tượng theo mục đích. |
-| **Phân tích** | Cần từng bản ghi hay chỉ thống kê? | Tổng hợp, giảm định danh khi phù hợp, kiểm tra rủi ro tái nhận diện. |
-| **Chia sẻ** | Người nhận cần gì cho phần việc của họ? | Giới hạn trường và điều kiện xuất dữ liệu. |
-| **Ghi log** | Cần gì để chẩn đoán hoặc điều tra? | Ghi metadata sự kiện vừa đủ, tránh bí mật và payload gốc. |
-| **Kiểm thử** | Có thực sự cần dữ liệu sản xuất không? | Ưu tiên dữ liệu giả/tổng hợp; ngoại lệ phải có căn cứ và bảo vệ riêng. |
-| **Sao lưu** | Bản sao phục vụ khôi phục nào, trong bao lâu? | Hạn chế quyền, đặt expiry và tránh nhân bản ngoài kiểm soát. |
-| **Retention/xóa** | Mục đích hoặc nghĩa vụ giữ dữ liệu còn không? | Áp dụng thời hạn theo loại dữ liệu, xóa hoặc giảm độ chi tiết khi phù hợp. |
+| **Design/collection** | Which fields serve the active business branch? | Drop excess fields, collect progressively, apply data-protecting defaults. |
+| **Storage** | Is full granularity still needed? | Store only approved fields; consider reference IDs or reduced values. |
+| **Usage** | Does this role/feature need the field? | Restrict permissions, columns, rows, and objects by purpose. |
+| **Analytics** | Are individual records needed or just statistics? | Aggregate, de-identify when appropriate, check re-identification risk. |
+| **Sharing** | What does the recipient need for their part of the work? | Restrict exported fields and export conditions. |
+| **Logging** | What is needed for diagnosis or investigation? | Log just enough event metadata, avoid secrets and raw payloads. |
+| **Testing** | Is production data truly necessary? | Prefer synthetic/dummy data; exceptions require rationale and dedicated safeguards. |
+| **Backups** | Which recovery does the copy serve, and for how long? | Restrict permissions, set expiry, and prevent uncontrolled replication. |
+| **Retention/deletion** | Does the purpose or retention obligation still hold? | Apply duration per data category, delete or reduce granularity when appropriate. |
 
-**Tính liên quan theo thời gian** đặc biệt quan trọng. Địa chỉ đầy đủ có thể cần khi giao hàng, nhưng không nhất thiết phù hợp trong báo cáo xu hướng vài năm sau. Khi hết mục đích, cần xét nghĩa vụ lưu giữ cụ thể và khả năng chỉ giữ dữ liệu ít chi tiết hơn.
+**Temporal relevance** is especially critical. A full address may be relevant during delivery, but not necessarily relevant in trend reports years later. When a purpose ends, evaluate specific retention obligations and the option of keeping lower-granularity data.
 
-Không đặt retention chỉ dựa trên nhãn phân loại: nhãn nhạy cảm cho biết mức bảo vệ, còn thời hạn lưu giữ dựa trên mục đích, nghĩa vụ và chính sách. Khi xóa, cần tính đến bản ghi chính, bản xuất, cache, log và vòng đời bản sao lưu; xóa một hàng trong database không đủ để khẳng định đã xóa khỏi mọi nơi.
+Do not set retention solely by classification label: sensitivity labels indicate protection levels, whereas retention periods derive from purpose, obligations, and policy. When deleting, account for primary records, exports, caches, logs, and backup lifecycles; deleting one row in a database is not enough to claim deletion everywhere.
 
-## 8. Trường văn bản tự do và dữ liệu kết hợp
+## 8. Free-Text Fields and Combined Data
 
-Với dữ liệu có cấu trúc như email, số điện thoại hoặc ngày sinh, có thể đánh giá từng trường qua data catalog và schema API. Nhưng một trường **mô tả vấn đề** dù cần thiết vẫn có thể chứa nội dung người dùng tự gửi không liên quan: số căn cước, thông tin tài chính, mật khẩu hoặc thông tin của người khác.
+For structured data like email, phone number, or date of birth, fields can be evaluated individually via data catalogs and API schemas. Yet a **problem description** field, even if necessary, can contain irrelevant user-submitted content: national ID numbers, financial details, passwords, or third-party information.
 
-Để giảm rủi ro với văn bản tự do, cần kết hợp:
+To reduce risks with free text, combine:
 
-- Hướng dẫn rõ người dùng chỉ mô tả vấn đề liên quan.
-- Giới hạn dung lượng, định dạng và quyền đính kèm.
-- Xem xét cơ chế phát hiện, che hoặc xử lý thông tin nhạy cảm không cần thiết, kèm quy trình xử lý ngoại lệ.
-- Tránh sao chép tự động toàn bộ mô tả vào log, email thông báo, ticket phụ hoặc môi trường kiểm thử.
+- Clear instructions guiding users to describe only the relevant issue.
+- Limits on length, format, and attachment permissions.
+- Evaluating mechanisms to detect, mask, or handle unnecessary sensitive info, alongside exception workflows.
+- Avoiding automatic copying of full descriptions into logs, notification emails, secondary tickets, or test environments.
 
-Không có bộ lọc tự động nào bảo đảm phát hiện hết dữ liệu nhạy cảm. Vẫn cần quy trình khi người dùng vô tình gửi thừa.
+No automated filter guarantees catching all sensitive data. A procedure is still needed for when users accidentally submit excess info.
 
-**Dữ liệu phát sinh, suy luận hoặc kết hợp** cũng phải được đánh giá theo mục đích mới. Hai bảng không có trường nhận diện trực tiếp có thể tạo khả năng nhận diện khi ghép với nhau. Ví dụ, báo cáo theo quận và tuần nếu chỉ có một đơn giao trễ có thể làm lộ thông tin về một khách hàng; cần cân nhắc gộp vùng, gộp kỳ thống kê, ngưỡng công bố hoặc giới hạn người xem.
+**Derived, inferred, or combined data** must also be assessed against the new purpose. Two tables lacking direct identifiers can create identifiability when joined together. For example, a report by district and week with only one delayed order could expose information about a single customer; consider grouping regions, widening reporting periods, publication thresholds, or restricting viewers.
 
-## 9. Ghi nhận và quản trị quyết định
+## 9. Documenting and Governing Decisions
 
-Quyết định “cần trường này” phải có **người chịu trách nhiệm** và đủ thông tin để kiểm tra lại. Có thể ghi trong tài liệu thiết kế, data catalog hoặc hệ thống chính sách:
+The decision "this field is needed" must have an **accountable owner** and enough detail for re-audit. It can be recorded in design docs, a data catalog, or a policy system:
 
 ~~~yaml
 dataUseId: delivery_issue_report
-purpose: "Gắn yêu cầu báo lỗi với đơn và phân luồng xử lý"
+purpose: "Link error report to order and route for handling"
 dataOwner: delivery_operations
 allowedFields:
   - name: orderId
-    reason: "Xác định giao dịch đang được báo lỗi"
+    reason: "Identify transaction being reported"
     requiredAt: "submission"
   - name: issueType
-    reason: "Phân luồng cho nhóm xử lý"
+    reason: "Route to handling team"
     requiredAt: "submission"
 excludedFields:
   - name: dateOfBirth
-    reason: "Không cần khi xử lý lỗi giao hàng thông thường"
+    reason: "Not needed when handling routine delivery issues"
   - name: citizenIdImage
-    reason: "Chỉ xem xét trong luồng xác minh riêng có căn cứ"
+    reason: "Only considered in a separate justified verification flow"
 reviewTriggers:
   - new_business_purpose
   - new_data_field
@@ -299,39 +299,39 @@ reviewTriggers:
 retentionPolicyRef: DELIVERY_ISSUE_RETENTION
 ~~~
 
-Metadata này chỉ mô tả quyết định; bản thân nó **không chứng minh** hệ thống đã thực thi. Schema, API, quyền truy cập, log, backup và quy trình xóa phải khớp với các ràng buộc được duyệt.
+This metadata only describes the decision; by itself it **does not prove** the system enforces it. Schemas, APIs, access permissions, logs, backups, and deletion workflows must match approved constraints.
 
-Những bên cần phối hợp gồm: **data owner** xác định mục đích và phê duyệt ngoại lệ; **nhóm phát triển** triển khai schema, giới hạn truy vấn và response; **bảo mật/quyền riêng tư** đánh giá rủi ro và phạm vi chia sẻ; **vận hành/dữ liệu** kiểm soát log, bản sao, kiểm thử và retention.
+Parties that must coordinate include: **data owner** defines purpose and approves exceptions; **engineering team** implements schemas, query limits, and responses; **security/privacy** assesses risks and sharing scope; **operations/data** governs logs, copies, testing, and retention.
 
-Khi thêm trường mới hoặc gửi dữ liệu cho đối tác mới, cần đánh giá lại tính phù hợp trước khi đưa thay đổi vào vận hành. Cần lưu phiên bản quyết định để biết ở thời điểm nào trường nào được phép dùng.
+When adding a new field or sending data to a new partner, re-evaluate relevance before deploying the change. Maintain decision versions to know which fields were authorized at any given time.
 
-## 10. Kiểm tra việc tuân thủ thiết kế
+## 10. Verifying Design Compliance
 
-| Nội dung kiểm tra | Dấu hiệu đạt | Dấu hiệu cần xem lại |
+| Audit Area | Sign of Compliance | Sign Needing Review |
 | --- | --- | --- |
-| **Mục đích rõ ràng** | Mỗi tập trường có mục đích và thao tác cụ thể. | Mô tả chung “phục vụ kinh doanh”. |
-| **Giải thích từng trường** | Có ma trận trường → lý do → bước sử dụng. | Giữ trường chỉ vì database đang có. |
-| **Thu thập theo tình huống** | Nhánh thông thường chỉ hỏi trường thiết yếu. | Form bắt nộp giấy tờ cho cả tình huống hiếm. |
-| **Truy xuất giới hạn** | Truy vấn/response chỉ trả trường và dòng được phép. | Lấy toàn bộ bản ghi rồi gửi rộng sang hệ thống khác. |
-| **Dữ liệu phát sinh được kiểm soát** | Log, queue, export và test data theo phạm vi duyệt. | Bản sao chứa thông tin không phục vụ mục đích. |
-| **Giới hạn theo thời gian** | Có retention và quy trình rà soát/xóa. | Lưu vô hạn vì “sau này có thể phân tích”. |
-| **Thay đổi có đánh giá** | Mục đích, trường hoặc người nhận mới kích hoạt review. | Tự tái sử dụng vì API có sẵn. |
+| **Clear purpose** | Each field group has a specific purpose and operation. | Generic description "for business use." |
+| **Field-by-field rationale** | Field → reason → usage step matrix exists. | Field kept merely because the database has it. |
+| **Contextual collection** | Standard branches ask only for essential fields. | Form requires ID documents even for rare scenarios. |
+| **Bounded retrieval** | Queries/responses return only allowed fields and rows. | Fetching full records then broadcasting them to other systems. |
+| **Controlled derived data** | Logs, queues, exports, and test data match approved scope. | Copies contain information not serving the purpose. |
+| **Time-bounded** | Retention and review/deletion processes exist. | Kept indefinitely because "we might analyze it later." |
+| **Change-reviewed** | New purposes, fields, or recipients trigger review. | Reused automatically because an API already exists. |
 
-Một số **ca kiểm thử thực tế**:
+Some **practical test cases**:
 
-1. Gửi thêm trường ngày sinh vào API báo lỗi giao hàng: hệ thống xử lý theo chính sách đã định mà không lưu dữ liệu thừa.
-2. Gửi mã đơn của tài khoản khác: hệ thống từ chối trước khi trả bất kỳ dữ liệu đơn hàng nào.
-3. Đăng nhập bằng vai trò chỉ xem báo cáo: response không có email, địa chỉ hoặc toàn bộ nội dung ticket.
-4. Gửi request sai cấu trúc: log lỗi không chứa toàn bộ request body, token hoặc giấy tờ.
-5. Xuất thống kê theo tuần: file kết quả chỉ chứa số liệu tổng hợp đã được duyệt.
-6. Tạo môi trường kiểm thử: ticket giả được dùng thay cho bản sao dữ liệu sản xuất.
-7. Hết thời hạn: dữ liệu được xử lý theo chính sách lưu giữ, bao gồm các bản sao liên quan.
+1. Submit an extra date-of-birth field to the delivery issue API: the system handles it per defined policy without storing excess data.
+2. Submit an order ID belonging to another account: the system rejects it before returning any order data.
+3. Log in with a report-viewer-only role: response contains no email, address, or full ticket text.
+4. Send a malformed request: error logs do not contain the full request body, tokens, or ID documents.
+5. Export weekly statistics: output file contains only approved aggregated figures.
+6. Provision test environment: synthetic tickets are used instead of production data copies.
+7. Retention period expires: data is processed per retention policy, including related copies.
 
-Mục tiêu là xác minh rằng quyết định về tính phù hợp được **thực thi trên luồng dữ liệu thật**, không chỉ nằm trong tài liệu.
+The goal is verifying that relevance decisions are **enforced on real data flows**, not merely documented.
 
-## 11. Bài tập áp dụng
+## 11. Applied Exercise
 
-Một nhóm sản phẩm muốn tạo báo cáo **đếm số yêu cầu hỗ trợ theo tuần, loại lỗi và khu vực**. Nguồn đề xuất chứa:
+A product team wants to build a report **counting support requests by week, issue type, and district**. The proposed source contains:
 
 ~~~text
 ticketId, customerId, fullName, email, phoneNumber,
@@ -339,21 +339,21 @@ fullAddress, district, issueType, createdAt,
 customerMessage, identityDocumentImage
 ~~~
 
-**Yêu cầu:** Chọn trường liên quan đến mục đích báo cáo, nhận diện ít nhất hai rủi ro và đề xuất cách xử lý với ít dữ liệu hơn.
+**Requirement:** Select fields relevant to the reporting purpose, identify at least two risks, and propose a lower-data approach.
 
-**Gợi ý lời giải:**
+**Suggested solution:**
 
-1. Đầu ra có thể chỉ cần **tuần, loại lỗi, khu vực và số lượng ticket**. Dữ liệu nguồn dùng để tính có thể cần thời gian tạo, loại lỗi, khu vực và cách đếm ticket thích hợp. Không cần đưa tên, email, số điện thoại, mô tả riêng tư hoặc ảnh giấy tờ vào báo cáo.
-2. Mã ticket có thể cần trong quá trình xử lý để chống đếm trùng, nhưng **không có nghĩa** phải công bố mã ticket trong bảng tổng hợp.
-3. Nhóm khu vực có quá ít ticket có thể cho phép suy ra người liên quan; cân nhắc gộp khu vực/kỳ thống kê và giới hạn người xem.
-4. Tổng hợp ở môi trường có quyền phù hợp; chỉ lưu kết quả cần thiết, không ghi dữ liệu nguồn vào log hoặc sao chép sang test, đặt thời hạn retention.
-5. Nếu nhóm muốn phân tích theo độ tuổi trong tương lai, đó là **mục đích mới** cần đánh giá riêng; nó không biện minh cho việc thêm ngày sinh ở mục đích hiện tại.
+1. The output may only need **week, issue type, district, and ticket count**. Source data used for calculation may need creation timestamp, issue type, district, and an appropriate way to count tickets. There is no need to include name, email, phone number, private descriptions, or ID images in the report.
+2. `ticketId` may be needed during processing to prevent double-counting, but that **does not mean** `ticketId` must be published in the summary table.
+3. District buckets with very few tickets may allow inferring individuals; consider aggregating districts/reporting periods and restricting viewers.
+4. Aggregate in an environment with appropriate permissions; store only needed results, avoid logging source data or copying it to test environments, and set retention periods.
+5. If the team wants age-based analysis in the future, that is a **new purpose** requiring a separate evaluation; it does not justify adding date of birth for the current purpose.
 
-### Tự kiểm tra
+### Self-Check
 
-- Bạn có mô tả được mục đích đủ cụ thể và chứng minh từng trường phục vụ thao tác nào không?
-- Bạn có thể giảm số trường, độ chi tiết, người đọc, nơi lưu và thời gian lưu mà vẫn hoàn thành mục đích không?
-- Khi dữ liệu được xuất, đưa vào log, backup, báo cáo hoặc môi trường thử nghiệm, quyết định giới hạn dữ liệu còn được áp dụng không?
-- Khi có mục đích mới, đã có cơ chế đánh giá lại thay vì mặc định cho phép sử dụng lại chưa?
+- Can you state the purpose specifically enough and justify which operation each field serves?
+- Can you reduce field count, granularity, readers, storage locations, and retention time while still fulfilling the purpose?
+- When data is exported or placed into logs, backups, reports, or test environments, are data-limiting decisions still enforced?
+- When a new purpose emerges, is there a re-evaluation mechanism rather than allowing reuse by default?
 
-**Kết quả học tập mong đợi:** người học có thể xuất phát từ một mục đích nghiệp vụ cụ thể, xác định dữ liệu liên quan, giải thích vì sao từng trường cần có, chọn phương án ít dữ liệu hơn và chuyển quyết định đó thành các kiểm soát kỹ thuật có thể kiểm chứng trong hệ thống thực.
+**Expected learning outcome:** learners can start from a specific business purpose, identify relevant data, explain why each field is needed, choose lower-data alternatives, and translate those decisions into verifiable technical controls in real systems.

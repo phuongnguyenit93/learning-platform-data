@@ -1,86 +1,86 @@
 # Pagination limit
 
-## 1. Pagination limit là một yêu cầu bảo mật
+## 1. Pagination limit is a security requirement
 
-Phân trang chia một tập kết quả thành những phần nhỏ hơn. Trong API, pagination limit thường là giới hạn số phần tử mà một request được yêu cầu hoặc được trả về trong một trang.
+Pagination splits a result set into smaller chunks. In APIs, a pagination limit typically caps how many items a request may ask for or receive in one page.
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/documents?limit=25&offset=0
 ```
 
-Nếu server dùng nguyên giá trị limit do client cung cấp, một request có thể yêu cầu hàng triệu bản ghi. Tác động có thể xuất hiện ở nhiều tầng:
+If the server passes the client-supplied limit directly, a single request could ask for millions of records. Impact can surface across multiple layers:
 
-- Cơ sở dữ liệu đọc, sắp xếp hoặc join quá nhiều dữ liệu.
-- Ứng dụng giữ một tập đối tượng lớn trong bộ nhớ.
-- Quá trình mapping và serialization sử dụng nhiều CPU.
-- Response tiêu tốn băng thông, thời gian kết nối và tài nguyên proxy.
-- Những request khác bị chậm do dùng chung connection pool, thread hoặc quota.
+- Databases read, sort, or join excessive data.
+- Applications hold huge object sets in memory.
+- Mapping and serialization consume heavy CPU.
+- Responses consume bandwidth, connection duration, and proxy resources.
+- Other requests slow down due to shared connection pools, threads, or quotas.
 
-Vì vậy, pagination limit không chỉ là tiện ích giao diện. Nó là một phần của kiểm soát tiêu thụ tài nguyên và bảo vệ tính sẵn sàng.
+Therefore, pagination limits are not just UI convenience. They form part of resource-consumption control and availability protection.
 
-Tuy nhiên, “mỗi trang tối đa 100 bản ghi” vẫn chưa đủ để chứng minh một API có chi phí hữu hạn phù hợp. Một trăm bản ghi lớn, nhiều quan hệ lồng nhau hoặc một truy vấn phải quét hàng triệu hàng vẫn có thể gây áp lực lớn.
+However, "at most 100 records per page" still does not prove an API has appropriately bounded cost. One hundred huge records, deep nested relationships, or a query scanning millions of rows can still exert heavy load.
 
-Yêu cầu bảo mật tốt cần xác định cả kích thước trang, kiểu phân trang, độ sâu được phép, chi phí liên quan và cách xử lý khi chạm giới hạn.
+Good security requirements need to specify page size, pagination type, permitted depth, related costs, and handling when hitting limits.
 
-### 1.1. Giới hạn do server quyết định
+### 1.1. Limits are decided by the server
 
-Client có thể đề nghị kích thước trang, nhưng server phải quyết định giới hạn thực tế.
+Clients may request a page size, yet the server must enforce the actual cap.
 
-Một hợp đồng minh họa:
+An illustrative contract:
 
 ```text
-Kích thước mặc định: 25 phần tử
-Kích thước tối thiểu: 1 phần tử
-Kích thước tối đa: 100 phần tử
-Offset tối đa: 10.000
-Giá trị ngoài phạm vi: trả lỗi validation trước khi truy vấn dữ liệu
+Default size: 25 items
+Minimum size: 1 item
+Maximum size: 100 items
+Maximum offset: 10,000
+Out-of-range values: return validation error before querying data
 ```
 
-Các con số trên chỉ minh họa cách đặc tả. Giá trị của một sản phẩm phải dựa trên cấu trúc response, dữ liệu thực tế, năng lực hệ thống và mục tiêu độ trễ của endpoint.
+These numbers merely illustrate specification style. A product's values must rest on response structure, real data sizes, system capacity, and endpoint latency targets.
 
-Không mặc định cùng một giới hạn cho danh sách tên tài liệu, báo cáo tổng hợp và danh sách có file nhúng. Chi phí một phần tử có thể rất khác nhau.
+Do not assume the same limit fits document title lists, aggregate reports, and lists with embedded files. Cost per item can differ vastly.
 
-### 1.2. Pagination limit khác rate limit
+### 1.2. Pagination limits differ from rate limits
 
-| Kiểm soát | Câu hỏi |
+| Control | Question |
 |---|---|
-| Pagination limit | Một request được lấy bao nhiêu phần tử? |
-| Response size limit | Một response được tạo tối đa bao nhiêu byte? |
-| Query budget | Truy vấn được dùng bao nhiêu tài nguyên hoặc thời gian? |
-| Rate limit | Một chủ thể được gửi bao nhiêu request trong một khoảng thời gian? |
-| Concurrency limit | Có bao nhiêu công việc được chạy đồng thời? |
+| Pagination limit | How many items may one request retrieve? |
+| Response size limit | How many bytes at most may one response generate? |
+| Query budget | How much resource or time may a query consume? |
+| Rate limit | How many requests may a principal send in a time period? |
+| Concurrency limit | How many jobs may execute simultaneously? |
 
-Một request rất lớn có thể gây vấn đề dù rate limit chưa bị vượt. Ngược lại, hàng nghìn request có limit nhỏ vẫn có thể làm cạn tài nguyên.
+A single huge request can cause trouble even without exceeding rate limits. Conversely, thousands of requests with tiny limits can still exhaust resources.
 
-Các kiểm soát bổ sung cho nhau. Không dùng sự tồn tại của rate limit để cho phép limit tùy ý, và không coi limit nhỏ là bằng chứng đã ngăn được việc duyệt hàng loạt toàn bộ dữ liệu.
+Controls complement each other. Do not use the presence of rate limiting to permit arbitrary limits, and do not treat small page limits as proof against bulk scraping of all data.
 
-## 2. Những yếu tố làm chi phí một trang tăng
+## 2. Factors that increase per-page cost
 
-### 2.1. Số hàng trả về không bằng số hàng phải đọc
+### 2.1. Rows returned do not equal rows read
 
-Một truy vấn có LIMIT 100 có thể vẫn phải:
+A query with LIMIT 100 may still have to:
 
-- Quét một tập dữ liệu lớn để tìm 100 hàng phù hợp.
-- Sắp xếp nhiều hàng trước khi lấy kết quả.
-- Bỏ qua một offset rất sâu.
-- Tính toán biểu thức hoặc join có chi phí cao.
-- Kiểm tra quyền trên nhiều bản ghi.
-- Chạy một truy vấn count riêng trên toàn bộ tập.
+- Scan a huge dataset to find 100 matching rows.
+- Sort many rows before taking results.
+- Skip past a very deep offset.
+- Evaluate expensive expressions or joins.
+- Check permissions across many records.
+- Run a separate count query over the entire set.
 
-LIMIT là giới hạn đầu ra của truy vấn, không phải một cam kết chung rằng cơ sở dữ liệu chỉ làm việc trên đúng số hàng đó.
+LIMIT caps query output, not a universal guarantee that the database only touches that exact row count.
 
-Yêu cầu cần gắn pagination với điều kiện lọc, thứ tự sắp xếp, index phù hợp và ngân sách thực thi của endpoint.
+Requirements need to tie pagination to filter conditions, sort orders, suitable indexes, and endpoint execution budgets.
 
-### 2.2. Một phần tử có thể chứa nhiều dữ liệu
+### 2.2. One item can contain a lot of data
 
-Ví dụ một document chứa:
+For example, a document containing:
 
 ```json
 {
   "id": "doc-example",
-  "title": "Tài liệu",
+  "title": "Document",
   "content": "...",
   "comments": [],
   "attachments": [],
@@ -88,87 +88,87 @@ Ví dụ một document chứa:
 }
 ```
 
-Nếu mỗi phần tử có nội dung dài và nhiều collection con, giới hạn 100 document không giới hạn tổng số comment, attachment hoặc độ dài content.
+If every item holds long content and large child collections, capping at 100 documents fails to cap total comments, attachments, or content length.
 
-Một endpoint danh sách nên xác định projection: những trường nào được trả về cho mỗi phần tử. Nội dung lớn hoặc quan hệ nhiều phần tử có thể cần endpoint riêng và phân trang độc lập.
+List endpoints should define projections: which fields return per item. Large contents or high-cardinality relationships may require separate endpoints with independent pagination.
 
-### 2.3. Fan-out làm ngân sách nhân lên
+### 2.3. Fan-out multiplies the budget
 
-Nếu mỗi tài liệu khiến service gọi thêm một API hoặc thực hiện một truy vấn lấy chi tiết, 100 tài liệu có thể dẫn tới 100 công việc phụ.
+If each document triggers the service to call another API or run a detail query, 100 documents can trigger 100 subtasks.
 
-Với dữ liệu lồng nhau:
+With nested data:
 
 ```text
-50 dự án × 100 tài liệu mỗi dự án × 50 bình luận mỗi tài liệu
+50 projects × 100 documents per project × 50 comments per document
 ```
 
-số phần tử con có thể lớn hơn nhiều so với giới hạn ở cấp cao nhất.
+child item counts can vastly exceed the top-level limit.
 
-Yêu cầu nên giới hạn cả số phần tử mỗi collection, chiều sâu mở rộng và tổng chi phí của request. Trong GraphQL hoặc API cho phép chọn trường, một giới hạn ở root list không tự giới hạn tất cả nhánh con.
+Requirements should cap item counts per collection, expansion depth, and total request cost. In GraphQL or field-selecting APIs, a limit on a root list does not automatically bound all child branches.
 
-## 3. Hợp đồng đầu vào cho tham số phân trang
+## 3. Input contract for pagination parameters
 
-### 3.1. Xác định tên và ngữ nghĩa
+### 3.1. Specify names and semantics
 
-Những kiểu thường gặp:
+Common styles:
 
-| Kiểu | Ví dụ | Điểm cần đặc tả |
+| Style | Example | Points to specify |
 |---|---|---|
-| Limit và offset | limit=25&offset=50 | Giới hạn kích thước và độ sâu |
-| Page và size | page=3&size=25 | Trang bắt đầu từ 0 hay 1; phép nhân có kiểm soát |
-| Cursor | limit=25&cursor=... | Cấu trúc, tính toàn vẹn, phạm vi và vòng đời cursor |
-| Forward/backward | first, after, last, before | Tổ hợp nào được phép và giới hạn ở mỗi chiều |
+| Limit and offset | limit=25&offset=50 | Size and depth caps |
+| Page and size | page=3&size=25 | 0-based or 1-based pages; overflow-checked multiplication |
+| Cursor | limit=25&cursor=... | Structure, integrity, scope, and cursor lifetime |
+| Forward/backward | first, after, last, before | Allowed combinations and limits per direction |
 
-Không nên cho phép mọi kiểu cùng lúc nếu không có quy tắc giải quyết xung đột. Ví dụ request có cả offset và cursor phải bị từ chối hoặc được xử lý theo một quy tắc đã công bố.
+Do not allow mixing every style simultaneously without conflict-resolution rules. For instance, a request providing both offset and cursor must be rejected or handled per a published rule.
 
-Sự khác nhau giữa page bắt đầu từ 0 và từ 1 có thể tạo request ngoài dự kiến. Đặc tả phải nhất quán giữa API, SDK và tài liệu.
+Confusion between 0-based and 1-based paging can produce unexpected requests. Specifications must stay consistent across APIs, SDKs, and documentation.
 
-### 3.2. Mặc định phải hữu hạn
+### 3.2. Defaults must be finite
 
-Thiếu limit nên dẫn đến một mặc định có giới hạn, không phải “trả tất cả”.
+Missing limit must resolve to a bounded default, never "return everything."
 
-Cần phân biệt:
+Distinguish:
 
-- Không có tham số: dùng mặc định.
-- Tham số có giá trị rỗng: lỗi hay mặc định.
-- Giá trị 0: được phép hay bị từ chối.
-- Giá trị âm: bị từ chối.
-- Giá trị quá lớn: bị từ chối hay được giảm xuống.
-- Giá trị không phải số nguyên: bị từ chối.
+- Missing parameter: use default.
+- Empty parameter value: error or default.
+- Value 0: allowed or rejected.
+- Negative values: rejected.
+- Oversized values: rejected or clamped down.
+- Non-integer values: rejected.
 
-Ví dụ, một API có thể quy định limit=0 không hợp lệ, trong khi một API khác dùng nó để chỉ lấy metadata. Cả hai đều cần đặc tả rõ; không để ý nghĩa của 0 vô tình trở thành “không giới hạn” do cách thư viện hoạt động.
+For example, one API may specify limit=0 as invalid, while another uses it to fetch metadata only. Both require explicit specification; never let 0 accidentally mean "unlimited" due to library behavior.
 
-### 3.3. Chọn reject hoặc clamp
+### 3.3. Choose reject or clamp
 
-Hai hợp đồng có thể sử dụng:
+Two contracts may be used:
 
-| Cách xử lý | Ví dụ khi limit=1000 và trần là 100 |
+| Handling | Example when limit=1000 and cap is 100 |
 |---|---|
-| Reject | Trả lỗi validation, không thực hiện truy vấn dữ liệu |
-| Clamp | Xử lý với effectiveLimit=100 và công bố giá trị thực tế |
+| Reject | Return validation error without querying data |
+| Clamp | Process with effectiveLimit=100 and publish actual value |
 
-Reject giúp phát hiện client sai và giữ hợp đồng nghiêm ngặt. Clamp có thể thuận tiện cho một số API nhưng phải được triển khai nhất quán.
+Reject helps catch client bugs and enforces strict contracts. Clamp can be convenient for some APIs yet must be implemented consistently.
 
-Nếu clamp:
+If clamping:
 
-- Giá trị rất lớn hoặc malformed vẫn phải được parse an toàn.
-- Response nên cho biết kích thước thực tế hoặc cung cấp next link đúng.
-- Truy vấn, prefetch và serialization đều phải dùng effectiveLimit.
-- Không được tạo công việc theo giá trị gốc rồi mới cắt response xuống 100.
+- Very large or malformed values must still be parsed safely.
+- Responses should state the actual size or provide accurate next links.
+- Queries, prefetching, and serialization must all use effectiveLimit.
+- Never execute work for the original value and truncate the response down to 100 afterward.
 
-Dù chọn cách nào, giới hạn nội bộ phải luôn có hiệu lực.
+Whichever option is chosen, internal limits must always take effect.
 
-### 3.4. Tham số lặp và kiểu dữ liệu bất thường
+### 3.4. Duplicate parameters and unusual data types
 
-Request:
+A request:
 
 ```http
 GET /api/documents?limit=10&limit=1000000
 ```
 
-có thể được các lớp diễn giải khác nhau: lấy giá trị đầu, giá trị cuối hoặc danh sách. Cần xác định một chính sách thống nhất, chẳng hạn từ chối tham số phân trang lặp.
+can be interpreted differently across layers: taking first, last, or a list. Define a unified policy, such as rejecting duplicate pagination parameters.
 
-Tương tự, khi tham số nằm trong JSON, không chấp nhận tùy tiện:
+Similarly, when parameters live in JSON, do not accept arbitrarily typed inputs:
 
 ```json
 {
@@ -177,31 +177,31 @@ Tương tự, khi tham số nằm trong JSON, không chấp nhận tùy tiện:
 }
 ```
 
-Một số framework hỗ trợ binding linh hoạt; hợp đồng bảo mật nên yêu cầu đúng kiểu, đúng số lượng và không có ép kiểu làm thay đổi ý nghĩa.
+Some frameworks support permissive binding; security contracts should enforce exact types, exact multiplicity, and zero coercions that alter meaning.
 
-### 3.5. Tràn số và phép tính offset
+### 3.5. Integer overflow and offset arithmetic
 
-Với page và size:
+With page and size:
 
 ```text
 offset = page × size
 ```
 
-cần kiểm tra cả hai toán hạng và phép nhân. Một giá trị được parse thành số nguyên lớn có thể làm tràn khi chuyển sang kiểu nhỏ hơn hoặc nhân trước khi kiểm tra.
+validate both operands and the multiplication. A value parsed into a large integer can overflow when cast to a narrower type or multiplied prior to checks.
 
-Không nên xử lý theo thứ tự:
+Avoid this order:
 
 ```text
-parse → nhân không kiểm tra → ép kiểu → mới kiểm tra offset
+parse → unchecked multiply → cast → check offset afterward
 ```
 
-Thay vào đó, giới hạn miền giá trị trước, dùng phép toán có kiểm tra hoặc kiểu đủ rộng và xác minh kết quả trước khi gọi repository.
+Instead, bound input ranges first, use checked arithmetic or sufficiently wide types, and validate the result before calling the repository.
 
-Những biểu diễn như số thực, số dạng mũ, dấu cộng ở đầu hoặc chuỗi có khoảng trắng cần có quy tắc rõ ràng. Chấp nhận hay từ chối là lựa chọn hợp đồng; không nên phụ thuộc ngẫu nhiên vào parser của từng lớp.
+Representations such as floats, scientific notation, leading plus signs, or strings with whitespace require clear rules. Accepting or rejecting them is a contract choice rather than an accidental artifact of each layer's parser.
 
-## 4. Ví dụ Java: chuyển đầu vào thô thành một window có giới hạn
+## 4. Java example: turning raw input into a bounded window
 
-Ví dụ dưới đây dùng Java 17 trở lên, chọn chính sách reject và chỉ chấp nhận số thập phân ASCII không có dấu, không có khoảng trắng và không có số 0 ở đầu, ngoại trừ chính giá trị 0.
+The example below targets Java 17 or later, adopts a reject policy, and accepts only unsigned ASCII decimals without whitespace or leading zeros, except for the value 0 itself.
 
 ```java
 public final class Pagination {
@@ -278,48 +278,48 @@ public final class Pagination {
 }
 ```
 
-Hành vi theo hợp đồng:
+Contract behavior:
 
-| Đầu vào | Kết quả |
+| Input | Outcome |
 |---|---|
-| Không có limit và offset | limit=25, offset=0 |
-| limit=1 | Chấp nhận |
-| limit=100 | Chấp nhận |
-| limit=101 | Từ chối |
-| limit=0 | Từ chối |
-| limit=-1 | Từ chối |
-| limit rỗng | Từ chối |
-| limit=01 | Từ chối theo quy ước biểu diễn của ví dụ |
-| offset=10000 | Chấp nhận |
-| offset=10001 | Từ chối |
-| Chuỗi số rất dài | Từ chối trước truy vấn |
+| Missing limit and offset | limit=25, offset=0 |
+| limit=1 | Accepted |
+| limit=100 | Accepted |
+| limit=101 | Rejected |
+| limit=0 | Rejected |
+| limit=-1 | Rejected |
+| Empty limit | Rejected |
+| limit=01 | Rejected per example representation convention |
+| offset=10000 | Accepted |
+| offset=10001 | Rejected |
+| Very long digit string | Rejected prior to query |
 
-Ví dụ kiểm tra độ dài trước khi parse và kiểm tra phạm vi trong kiểu Window. fetchLimit tối đa là 101 nên phép cộng không chạm giới hạn số nguyên trong hợp đồng này.
+The example checks string length before parsing and checks bounds inside `Window`. `fetchLimit` reaches at most 101 so addition never nears integer overflow in this contract.
 
-Có những trách nhiệm không nằm trong hàm parse:
+Responsibilities outside this parse function include:
 
-- HTTP adapter phải từ chối tham số lặp trước khi chọn rawLimit.
-- Lỗi validation cần được chuyển thành response client error có kiểm soát.
-- Repository phải dùng Window, không đọc lại giá trị thô từ request.
-- Hệ thống vẫn cần giới hạn độ dài URL và request tại ranh giới phù hợp.
-- Con số MAX_OFFSET phải được đánh giá trên dữ liệu và truy vấn thực tế.
+- The HTTP adapter must reject duplicate parameters before picking rawLimit.
+- Validation failures must map to controlled client error responses.
+- Repositories must use `Window`, never re-reading raw values from requests.
+- Systems still need URL and request length limits at the right boundaries.
+- `MAX_OFFSET` must be evaluated against real data and query plans.
 
-Không trả nguyên chuỗi đầu vào khổng lồ trong thông báo lỗi hoặc log. Chỉ ghi mã lỗi và thông tin cần thiết theo chính sách vận hành.
+Do not echo huge raw input strings in error messages or logs. Record only error codes and needed details per operational policy.
 
-## 5. Áp giới hạn tại tầng truy vấn
+## 5. Enforce limits at the query layer
 
-### 5.1. Không tải tất cả rồi cắt danh sách
+### 5.1. Do not load everything and slice the list
 
-Cách xử lý không đáp ứng mục tiêu tài nguyên:
+Handling that fails resource goals:
 
 ```text
 allRows = repository.findAllMatching(...)
 return allRows.take(validatedLimit)
 ```
 
-Dù response có 100 phần tử, ứng dụng và cơ sở dữ liệu có thể đã xử lý toàn bộ tập.
+Even if the response holds 100 items, the application and database may have processed the entire dataset.
 
-Cách mong muốn:
+Desired pattern:
 
 ```text
 window = validatePagination(request)
@@ -331,11 +331,11 @@ rows = repository.findVisiblePage(
 return buildPage(rows, window)
 ```
 
-Giới hạn phải đi vào thao tác truy vấn hoặc cơ chế đọc dữ liệu phía dưới, không chỉ tầng trình bày.
+Limits must pass down into the query or underlying data reader, not solely the presentation layer.
 
-### 5.2. Ví dụ truy vấn có phạm vi
+### 5.2. Scoped query example
 
-Một ví dụ đơn giản cho danh sách tài liệu mà người gọi sở hữu:
+A simple example listing documents owned by the caller:
 
 ```sql
 SELECT id, title, created_at
@@ -347,60 +347,60 @@ LIMIT :fetch_limit
 OFFSET :validated_offset;
 ```
 
-Các giá trị phải được bind bằng cơ chế tham số của lớp truy cập dữ liệu, không nối vào SQL từ chuỗi request.
+Values must be bound via parameterized data-access mechanisms, never concatenated into SQL from request strings.
 
-Điều kiện owner_id chỉ minh họa một chính sách quyền đơn giản. Nếu sản phẩm có chia sẻ theo nhóm hoặc grant, truy vấn phải phản ánh phạm vi thực tế đó.
+The `owner_id` predicate illustrates only a simple ownership policy. If the product supports group sharing or grants, queries must reflect that actual scope.
 
-Phân quyền cần được áp dụng trước khi phân trang và tính metadata. Lọc quyền sau khi đã lấy một trang toàn cục có thể gây lộ count, trả trang không ổn định hoặc đưa dữ liệu ngoài phạm vi vào các lớp trung gian.
+Authorization must be applied before pagination and metadata calculation. Filtering permissions after fetching a global page can leak counts, yield unstable pages, or pull out-of-scope data into intermediate layers.
 
-### 5.3. Thứ tự phải ổn định
+### 5.3. Ordering must be deterministic
 
-ORDER BY created_at mà không có khóa phân định có thể không tạo thứ tự duy nhất nếu nhiều bản ghi cùng thời điểm.
+`ORDER BY created_at` without a tie-breaker may yield non-deterministic ordering when multiple records share timestamps.
 
-Thêm một tie-breaker ổn định, chẳng hạn id, giúp xác định ranh giới trang:
+Adding a stable tie-breaker, such as `id`, defines clear page boundaries:
 
 ```text
 created_at DESC, id DESC
 ```
 
-Cột sắp xếp phải được chọn từ tập được phép. Không nhận một đoạn ORDER BY hoặc tên cột tùy ý từ cursor hay request rồi ghép trực tiếp vào truy vấn.
+Sort columns must be chosen from an allowlist. Never take an arbitrary `ORDER BY` snippet or column name from a cursor or request and concatenate it into the query.
 
-Ngay cả khi có thứ tự duy nhất, dữ liệu thêm hoặc xóa giữa các request vẫn có thể làm thay đổi kết quả offset pagination. Nếu chức năng cần snapshot nhất quán, phải có thiết kế riêng; thứ tự ổn định không tự tạo snapshot.
+Even with unique ordering, insertions or deletions between requests can shift offset pagination results. If a feature needs a consistent snapshot, build a dedicated design; deterministic ordering does not create snapshots by itself.
 
-### 5.4. Lấy thêm một phần tử để xác định hasNext
+### 5.4. Fetch one extra item to determine hasNext
 
-Nếu client yêu cầu L phần tử, server có thể truy vấn tối đa L+1 phần tử:
+If a client asks for L items, the server can query up to L+1 items:
 
 ```text
 fetchLimit = L + 1
-hasNext = số phần tử đã lấy > L
-items = tối đa L phần tử đầu
+hasNext = fetched items > L
+items = at most the first L items
 ```
 
-Phần tử thăm dò không được trả ra ngoài hoặc bị tính là phần tử của trang hiện tại.
+The probe item must not be returned or counted as an item of the current page.
 
-Đối với cursor, next cursor nên gắn với phần tử cuối cùng thực sự đã trả, không phải phần tử thăm dò. Nếu lấy vị trí của phần tử thăm dò làm ranh giới, trang tiếp theo có thể bỏ sót nó.
+For cursors, the next cursor should reference the last item actually returned, not the probe item. Using the probe item's position as the boundary can cause the next page to skip it.
 
-Kỹ thuật này có thể tránh một count toàn cục chỉ để biết còn trang sau, nhưng không làm truy vấn nền tự rẻ. Vẫn cần phạm vi, index và ngân sách phù hợp.
+This technique avoids a global count just to check whether more pages remain, yet does not automatically make the underlying query cheap. Appropriate scoping, indexes, and budgets remain mandatory.
 
-## 6. Offset sâu và cursor pagination
+## 6. Deep offsets and cursor pagination
 
-### 6.1. Vì sao phải giới hạn offset?
+### 6.1. Why bound offsets?
 
-Một offset rất lớn có thể buộc hệ thống bỏ qua nhiều kết quả trước khi trả một trang nhỏ. Chi phí cụ thể phụ thuộc engine, index và kế hoạch truy vấn, nhưng không nên giả định limit nhỏ khiến offset sâu luôn rẻ.
+A huge offset can force the engine to skip past vast numbers of results before returning a small page. Exact cost depends on engine, indexes, and query plans, yet never assume a small limit makes deep offsets cheap.
 
-Hợp đồng có thể:
+Contracts can:
 
-- Giới hạn offset tối đa.
-- Chỉ hỗ trợ offset cho danh sách có kích thước vừa phải.
-- Chuyển sang cursor cho luồng duyệt dài.
-- Cung cấp export bất đồng bộ có quota cho nhu cầu tải khối lượng lớn.
+- Cap the maximum offset.
+- Support offsets only for moderately sized lists.
+- Switch to cursors for long traversal flows.
+- Provide quota-controlled asynchronous exports for bulk retrieval needs.
 
-Khi vượt trần offset, response nên hướng client tới cách truy cập được hỗ trợ theo tài liệu. Không tự bỏ giới hạn vì client muốn “trang cuối”.
+When exceeding the offset ceiling, responses should guide clients toward documented supported access paths. Never drop limits simply because a client wants the "last page."
 
 ### 6.2. Keyset pagination
 
-Với thứ tự giảm dần theo created_at và id, trang sau có thể dùng vị trí cuối đã trả:
+Ordered descending by `created_at` and `id`, subsequent pages can resume from the last returned position:
 
 ```sql
 SELECT id, title, created_at
@@ -418,13 +418,13 @@ ORDER BY created_at DESC, id DESC
 LIMIT :fetch_limit;
 ```
 
-Đây là ví dụ cho dữ liệu có các cột không null và kiểu id hỗ trợ so sánh theo thứ tự đã chọn. Thiết kế thực tế phải thống nhất thứ tự, precision thời gian, kiểu dữ liệu và index.
+This example assumes non-null columns and an ID type supporting ordered comparison. Real designs must align sort order, timestamp precision, data types, and indexes.
 
-Keyset tránh biểu diễn vị trí bằng một offset lớn, nhưng không tự bảo đảm mọi filter đều hiệu quả. Filter không phù hợp index hoặc có join phức tạp vẫn cần đánh giá chi phí.
+Keyset avoids representing position via large offsets, yet does not make every filter cheap. Filters misaligned with indexes or complex joins still require cost evaluation.
 
-### 6.3. Cursor là dữ liệu không tin cậy
+### 6.3. Cursors are untrusted data
 
-Một cursor thường mang trạng thái phân trang. Có thể gồm:
+A cursor typically carries pagination state. It might hold:
 
 ```json
 {
@@ -438,48 +438,48 @@ Một cursor thường mang trạng thái phân trang. Có thể gồm:
 }
 ```
 
-Cấu trúc này chỉ minh họa payload logic, không phải token hoàn chỉnh.
+This structure illustrates only logical payload, not a complete token.
 
-Yêu cầu cần xác định:
+Requirements must specify:
 
-- Độ dài cursor tối đa trước khi decode hoặc parse.
-- Schema, version và kiểu dữ liệu được chấp nhận.
-- Cách bảo vệ tính toàn vẹn hoặc lưu trạng thái ở server.
-- Phạm vi tenant, filter và sort mà cursor thuộc về.
-- Thời hạn nếu cursor có vòng đời hữu hạn.
-- Cách xử lý cursor sai, cũ hoặc không phù hợp request.
+- Maximum cursor length before decoding or parsing.
+- Accepted schema, version, and data types.
+- Integrity protection or server-side state storage.
+- Tenant, filter, and sort scope the cursor belongs to.
+- Expiration if the cursor has a finite lifetime.
+- Handling of malformed, stale, or mismatched cursors.
 
-Base64 không tạo tính toàn vẹn và không tạo bí mật. Nếu cursor có nội dung nhạy cảm, chữ ký chỉ chống sửa đổi chứ không che nội dung. Có thể cần mã hóa hoặc dùng token ngẫu nhiên tham chiếu trạng thái phía server, tùy mô hình.
+Base64 provides neither integrity nor confidentiality. If a cursor holds sensitive data, a signature only prevents tampering without hiding contents. Encryption or random server-state tokens may be needed depending on the model.
 
-Không tự viết một thuật toán token mới chỉ để làm cursor. Hãy sử dụng thành phần mật mã hoặc cơ chế trạng thái đã được thiết kế và quản lý khóa phù hợp.
+Do not invent a custom token cryptography scheme just for cursors. Use established cryptographic components or server-state mechanisms with proper key management.
 
-### 6.4. Cursor không thay thế authorization
+### 6.4. Cursors do not replace authorization
 
-Ngay cả cursor có chữ ký hợp lệ cũng không tự là quyền đọc tài nguyên.
+Even a validly signed cursor is not permission to read resources.
 
-Mỗi trang phải áp dụng quyền hiện hành theo hợp đồng của chức năng. Nếu membership bị thu hồi, cursor cũ không được tiếp tục mở quyền ngoài chính sách.
+Every page must enforce current permissions per the function's contract. If membership is revoked, old cursors must not continue granting access outside policy.
 
-Nếu response phụ thuộc riêng vào subject, cần ràng buộc cursor hoặc truy vấn với subject phù hợp. Một cursor không được biến thành cách chuyển kết quả đã phân quyền của người A cho người B.
+If responses depend individually on the subject, bind the cursor or query to the appropriate subject. A cursor must not transfer one user's authorized view to another user.
 
-Nếu hệ thống chủ ý dùng một capability token để cấp quyền, đó là một cơ chế ủy quyền riêng có phạm vi, thời hạn, khả năng thu hồi và yêu cầu bảo mật tương ứng; không mặc định mọi cursor có vai trò đó.
+If a system intentionally uses capability tokens to grant access, that is a dedicated authorization mechanism with its own scope, lifetime, revocation, and security requirements; do not assume every cursor plays that role.
 
-### 6.5. Không để cursor điều khiển truy vấn tùy ý
+### 6.5. Never let cursors drive arbitrary queries
 
-Sau khi xác minh cursor, server vẫn phải ánh xạ dữ liệu vào những cấu trúc cho phép:
+After verifying a cursor, the server must still map values into allowed structures:
 
-- Sort là một lựa chọn hữu hạn, không phải đoạn SQL.
-- Vị trí cuối có kiểu dữ liệu cố định.
-- Limit luôn được kiểm tra theo policy hiện tại.
-- Tenant vẫn đến từ context đáng tin.
-- Filter phải khớp ngữ cảnh cursor hoặc được kiểm tra lại.
+- Sort comes from a finite allowlist, never a SQL fragment.
+- Last position uses fixed data types.
+- Limit is always checked against current policy.
+- Tenant still comes from trusted context.
+- Filters match cursor context or are re-validated.
 
-Một cursor đã ký nhưng chứa page size lớn được cấp từ cấu hình cũ không được vô hiệu hóa trần an toàn hiện hành một cách ngoài dự kiến.
+A signed cursor carrying a large page size issued under an old configuration must not unexpectedly bypass current safety ceilings.
 
-## 7. Count, projection và giới hạn response
+## 7. Counts, projections, and response budgets
 
-### 7.1. Total count có ngân sách riêng
+### 7.1. Total counts have their own budget
 
-Một API trả:
+An API returning:
 
 ```json
 {
@@ -488,303 +488,303 @@ Một API trả:
 }
 ```
 
-có thể phải chạy một truy vấn count đáng kể dù items rất nhỏ.
+may execute a costly count query even when `items` is tiny.
 
-Cần quyết định:
+Decide:
 
-- Có thực sự cần exact total trên mọi request không.
-- Count có áp dụng cùng phạm vi quyền và filter không.
-- Có cho phép bỏ count và chỉ trả hasNext không.
-- Có dùng ước lượng hoặc count giới hạn không, và client được thông báo thế nào.
-- Count có timeout hoặc cache phù hợp không.
+- Is an exact total truly needed on every request?
+- Does the count apply the same permission scope and filters?
+- Can count be omitted in favor of `hasNext` only?
+- Are estimates or capped counts used, and how are clients informed?
+- Does count have appropriate timeouts or caching?
 
-Không trả ước lượng như thể là số chính xác. Không dùng count toàn tenant nếu người gọi chỉ được xem một tập con, trừ khi có quyền thống kê riêng.
+Never present estimates as exact figures. Never return tenant-wide counts if callers may see only a subset, unless a dedicated statistics permission exists.
 
-### 7.2. Projection giúp giới hạn chi phí mỗi phần tử
+### 7.2. Projections cap per-item cost
 
-Endpoint danh sách có thể chỉ trả:
+A list endpoint might return only:
 
 ```json
 {
   "id": "doc-example",
-  "title": "Tên tài liệu",
+  "title": "Document Title",
   "updatedAt": "2026-01-01T10:00:00Z"
 }
 ```
 
-Nội dung tài liệu, lịch sử và file được lấy qua những thao tác riêng có kiểm soát.
+Document body, history, and files are retrieved via separate controlled operations.
 
-Nếu client được chọn fields hoặc include, phải có allowlist và ngân sách tương ứng. Không để include=all mở toàn bộ quan hệ lồng nhau dù limit ở root vẫn nhỏ.
+If clients can choose `fields` or `include`, apply allowlists and corresponding budgets. Do not let `include=all` open every nested relationship even when the root limit remains small.
 
-Một giới hạn độ dài trường hoặc số phần tử con có thể cần thiết để giữ tổng kích thước response có thể dự đoán.
+Field-length caps or child-item caps may be necessary to keep total response size predictable.
 
-### 7.3. Số byte cần được định nghĩa rõ
+### 7.3. Byte counts must be clearly defined
 
-Nếu đặt response budget, cần nói rõ đang đo:
+When setting response budgets, clarify whether you measure:
 
-- JSON UTF-8 trước nén.
-- Dữ liệu đã nén trên đường truyền.
-- Tổng dung lượng được đọc từ nguồn.
-- Hay một kết hợp các giới hạn.
+- Uncompressed UTF-8 JSON.
+- Compressed bytes on the wire.
+- Total volume read from data sources.
+- Or a combination of limits.
 
-Một response nén nhỏ có thể vẫn cần nhiều bộ nhớ và CPU để dựng trước khi nén. Vì vậy, chỉ giới hạn byte sau nén không đáp ứng mọi mục tiêu.
+A small compressed response can still demand substantial memory and CPU to build prior to compression. Thus, capping compressed bytes alone misses important goals.
 
-Nếu quá ngân sách, API cần có hành vi đã thiết kế. Không ghi một nửa JSON rồi bất ngờ đổi status code. Có thể cần buffer hữu hạn, cơ chế đo sớm hoặc giao thức streaming có cách biểu diễn lỗi riêng.
+When exceeding budget, the API needs designed behavior. Do not stream half a JSON document and abruptly change status codes. Bounded buffering, early measurement, or streaming protocols with dedicated error frames may be required.
 
-Nếu cho phép trả ít hơn requestedLimit vì ngân sách byte, next cursor phải dựa trên phần tử cuối thực sự đã trả để tránh mất dữ liệu giữa các trang.
+If permitted to return fewer items than `requestedLimit` due to byte budgets, the next cursor must point to the last item actually returned to prevent skipping data across pages.
 
-## 8. Ngân sách thời gian, hủy công việc và tải đồng thời
+## 8. Time budgets, cancellation, and concurrent load
 
-### 8.1. Timeout ở client không đủ
+### 8.1. Client timeouts are not enough
 
-Client ngừng chờ không có nghĩa query ở database hoặc các request downstream đã dừng.
+A client giving up waiting does not stop database queries or downstream requests automatically.
 
-Yêu cầu nên xác định:
+Requirements should specify:
 
-- Timeout truy vấn hoặc statement ở tầng dữ liệu.
-- Deadline của request.
-- Timeout cho lời gọi downstream.
-- Cách truyền tín hiệu hủy và giới hạn tài nguyên khi việc hủy chưa có hiệu lực.
-- Giới hạn concurrency cho tác vụ nặng.
+- Query or statement timeouts at the data layer.
+- Request deadlines.
+- Timeouts for downstream calls.
+- Cancellation signal propagation and resource limits when cancellation lags.
+- Concurrency limits for heavy operations.
 
-Những ngân sách này cần phù hợp với nhau để không giữ công việc chạy lâu sau khi request đã thất bại.
+These budgets must align so work does not linger long after the request fails.
 
-Không hứa việc hủy có hiệu lực tức thời ở mọi tầng. Cần bảo đảm công việc còn lại bị giới hạn và có quan sát được.
+Do not promise instant cancellation across every layer. Guarantee remaining work stays bounded and observable.
 
-### 8.2. Giới hạn theo loại endpoint
+### 8.2. Limits by endpoint type
 
-Có thể một endpoint metadata cho phép 100 phần tử, còn một endpoint tổng hợp chỉ cho 20. Quyền gọi API không tự cấp quyền bỏ qua trần tài nguyên.
+A metadata endpoint may allow 100 items while an aggregation endpoint allows only 20. Permission to call an API does not grant permission to bypass resource ceilings.
 
-Nếu có quota cao hơn cho một loại service account, phải có policy cụ thể và giới hạn hữu hạn. Tránh một nhánh “admin không giới hạn” làm mất bảo vệ tính sẵn sàng.
+If higher quotas exist for specific service accounts, establish explicit policies with finite bounds. Avoid an "unlimited admin" branch that undermines availability protection.
 
-### 8.3. Export không phải pagination không giới hạn
+### 8.3. Export is not unbounded pagination
 
-Nhu cầu lấy nhiều dữ liệu nên được thiết kế như một workflow riêng khi phù hợp:
+Bulk data retrieval needs should be modeled as dedicated workflows when appropriate:
 
 ```text
-Yêu cầu export
-    → kiểm tra quyền và quota
-    → xếp hàng có giới hạn
-    → xử lý theo từng chunk hữu hạn
-    → lưu artifact có thời hạn
-    → kiểm tra quyền khi tải kết quả
+Export request
+    → check permissions and quotas
+    → enqueue with bounded limits
+    → process in finite chunks
+    → store time-bounded artifact
+    → check permissions when downloading results
 ```
 
-Export vẫn cần giới hạn số hàng hoặc dung lượng, thời gian, concurrency và lưu trữ. Không chuyển endpoint đồng bộ sang limit=-1 để đáp ứng xuất dữ liệu lớn.
+Exports still need row or byte caps, timeouts, concurrency limits, and storage bounds. Never turn a synchronous endpoint into `limit=-1` to satisfy bulk exports.
 
-Phân trang cũng không phải cơ chế chống trích xuất toàn bộ dữ liệu. Một người có quyền có thể gọi nhiều trang; việc hạn chế harvesting cần quota, phát hiện hành vi và chính sách truy cập phù hợp.
+Pagination is also not an anti-scraping control for entire datasets. Authorized users can still page repeatedly; curbing bulk harvesting requires quotas, behavioral detection, and proper access policies.
 
-## 9. Kiến trúc thực thi nhất quán
+## 9. Consistent enforcement architecture
 
-Một luồng request có thể được tổ chức:
+A request flow can be structured as:
 
 ```mermaid
 flowchart LR
-    A["Request thô"] --> B["Kiểm tra tham số và tổ hợp"]
-    B --> C["Window / cursor đã xác minh"]
-    C --> D["Áp quyền, filter và sort cho phép"]
-    D --> E["Truy vấn hữu hạn và deadline"]
-    E --> F["Projection và ngân sách response"]
-    F --> G["Items cùng metadata phân trang"]
+    A["Raw request"] --> B["Validate params & combinations"]
+    B --> C["Verified window / cursor"]
+    C --> D["Apply authz, allowed filters & sort"]
+    D --> E["Bounded query & deadline"]
+    E --> F["Projection & response budget"]
+    F --> G["Items with pagination metadata"]
 ```
 
-Giới hạn tại proxy hoặc gateway hữu ích nhưng service không nên phụ thuộc hoàn toàn vào đó. Một caller nội bộ, job hoặc đường gọi mới có thể không đi qua cùng gateway.
+Proxy or gateway limits help, yet services must not depend solely on them. Internal callers, jobs, or new paths may bypass that gateway.
 
-Có thể đặt policy chung cho cách parse và giới hạn cơ bản, đồng thời cho phép từng endpoint có trần thấp hơn theo chi phí.
+Shared policies can define parsing and baseline caps while permitting individual endpoints lower ceilings matching their cost.
 
-Những điểm cần đồng nhất:
+Components to keep aligned:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| HTTP adapter | Đúng kiểu, tham số lặp, tổ hợp không hợp lệ |
-| Pagination policy | Mặc định, min, max, trần offset, version |
-| Cursor component | Xác minh tính toàn vẹn, schema và phạm vi |
-| Service | Quyền, filter, lựa chọn query và deadline |
-| Repository | Giới hạn thực tế ở nguồn dữ liệu |
-| Mapper/serializer | Projection, số phần tử và ngân sách byte |
-| Response builder | next cursor, hasNext và effective limit chính xác |
-| Vận hành | Theo dõi vi phạm, thời gian, số hàng và tài nguyên |
+| HTTP adapter | Type checking, duplicate params, invalid combinations |
+| Pagination policy | Defaults, min, max, offset ceiling, versioning |
+| Cursor component | Integrity, schema, and scope verification |
+| Service | Permissions, filters, query selection, and deadlines |
+| Repository | Real bounds at the data source |
+| Mapper/serializer | Projection, item counts, and byte budgets |
+| Response builder | Accurate `next` cursor, `hasNext`, and effective limit |
+| Operations | Monitoring violations, timings, row counts, and resources |
 
-Không để controller dùng max=100 nhưng repository helper lại có chế độ “0 là không giới hạn”. Giá trị đã chuẩn hóa phải giữ cùng ngữ nghĩa suốt luồng.
+Do not have controllers enforce `max=100` while a repository helper treats `0` as "unlimited." Normalized values must keep identical semantics end-to-end.
 
-## 10. Chuyển rủi ro thành yêu cầu có thể kiểm chứng
+## 10. Turning risks into verifiable requirements
 
-### 10.1. Yêu cầu mơ hồ và yêu cầu cụ thể
+### 10.1. Vague vs. concrete requirements
 
-Yêu cầu mơ hồ:
+Vague requirement:
 
-> API phải hỗ trợ pagination để tránh quá tải.
+> The API must support pagination to prevent overload.
 
-Yêu cầu cụ thể cho một endpoint danh sách:
+Concrete requirement for a list endpoint:
 
-> Endpoint danh sách tài liệu dùng limit mặc định 25 và chỉ chấp nhận số nguyên từ 1 đến 100. Offset nằm trong khoảng 0 đến 10.000. Tham số rỗng, lặp, sai kiểu hoặc ngoài phạm vi bị từ chối trước khi thực hiện truy vấn dữ liệu. Không có giá trị đặc biệt nào được hiểu là trả toàn bộ kết quả.
+> The document list endpoint uses a default limit of 25 and accepts only integers from 1 to 100. Offset ranges from 0 to 10,000. Empty, duplicate, wrong-type, or out-of-range parameters are rejected before executing data queries. No special value is interpreted as returning all results.
 
-Yêu cầu thực thi:
+Enforcement requirement:
 
-> Service phải truyền window đã validation xuống repository. Repository chỉ lấy tối đa limit+1 bản ghi cho mục đích xác định hasNext; response trả tối đa limit bản ghi. Không tải toàn bộ tập rồi cắt ở tầng ứng dụng.
+> The service must pass the validated `Window` to the repository. The repository fetches at most `limit+1` records to determine `hasNext`; responses return at most `limit` records. Never load the full set and slice at the application layer.
 
-Yêu cầu về quyền:
+Authorization requirement:
 
-> Điều kiện truy vấn, count và cursor phải áp dụng phạm vi dữ liệu hiện hành của người gọi. Cursor không được dùng làm bằng chứng thay thế membership hoặc quyền đọc.
+> Query predicates, counts, and cursors must apply the caller's current data scope. Cursors must not substitute for membership or read permission evidence.
 
-Yêu cầu về chi phí:
+Cost requirement:
 
-> Các filter, sort, projection và expansion được hỗ trợ phải có ngân sách thực thi xác định. Mỗi collection con có trần riêng; tổng response và lời gọi phụ phải nằm trong ngân sách của endpoint.
+> Supported filters, sorts, projections, and expansions must carry explicit execution budgets. Every child collection has its own ceiling; total responses and sub-calls must fit within the endpoint budget.
 
-Các mức thời gian, dung lượng và chi phí cần được điền từ quyết định kiến trúc đã đánh giá. Không để những cụm từ “hữu hạn hợp lý” thay cho con số hoặc cơ chế có thể đo.
+Latency, size, and cost thresholds must be populated from evaluated architectural decisions. Do not leave phrases like "reasonably bounded" in place of measurable numbers or mechanisms.
 
-### 10.2. Mẫu yêu cầu truy vết
+### 10.2. Traceability requirement template
 
 ```text
 ID: API-PAGE-01
-Tài sản: tính sẵn sàng của API và hệ thống dữ liệu
-Endpoint: danh sách tài liệu
-Đầu vào:
+Asset: API and data-system availability
+Endpoint: document list
+Inputs:
     limit, offset
-Quy tắc:
-    mặc định 25
+Rules:
+    default 25
     1 <= limit <= 100
-    0 <= offset <= 10.000
-    không tham số lặp
-    không chế độ trả tất cả
-Điểm thực thi:
-    adapter + kiểu Window + repository
+    0 <= offset <= 10,000
+    no duplicate parameters
+    no return-all mode
+Enforcement points:
+    adapter + Window type + repository
 Response:
-    tối đa limit phần tử
-    hasNext đúng theo phần tử thăm dò
-Bằng chứng:
-    giá trị biên, đầu vào bất thường và quan sát truy vấn
-Chủ sở hữu:
-    nhóm phụ trách API danh sách tài liệu
+    at most limit items
+    accurate hasNext from probe item
+Evidence:
+    boundary values, anomalous inputs, and query inspection
+Owner:
+    document list API team
 ```
 
-Đây là mẫu ghi yêu cầu, không phải cấu hình bắt buộc cho mọi API.
+This is a requirement template, not mandatory configuration for every API.
 
-### 10.3. Bảng rủi ro và bằng chứng
+### 10.3. Risk and evidence table
 
-| Rủi ro | Kiểm soát | Bằng chứng chấp nhận |
+| Risk | Control | Acceptance evidence |
 |---|---|---|
-| Client yêu cầu trang rất lớn | Trần server hữu hạn | Không có truy vấn dữ liệu với giá trị ngoài phạm vi |
-| Tràn khi tính offset | Parse và phép toán có kiểm soát | Đầu vào lớn không tạo offset âm hoặc bypass |
-| Offset sâu gây chi phí lớn | Trần offset hoặc cursor | Request vượt trần có hành vi đã công bố |
-| Tải mọi hàng rồi cắt | Giới hạn tại repository | Số hàng được materialize có giới hạn phù hợp |
-| Count vượt quyền hoặc quá đắt | Phạm vi quyền và ngân sách count | Metadata không tính ngoài phạm vi được phép |
-| Nested expansion nhân dữ liệu | Trần từng nhánh và tổng chi phí | Không có collection con vô hạn |
-| Cursor bị sửa | Kiểm tra tính toàn vẹn hoặc trạng thái server | Cursor không hợp lệ bị từ chối trước query |
-| Cursor chéo tenant hoặc filter | Ràng buộc phạm vi | Không tái sử dụng để đổi ngữ cảnh trái hợp đồng |
-| Response quá lớn | Projection và ngân sách byte | Không tạo response vượt mức đã định nghĩa |
-| Nhiều request nhỏ làm cạn pool | Rate và concurrency limit | Tải đồng thời không vượt quota đã thiết kế |
+| Client requests huge page | Finite server ceiling | Zero data queries executed for out-of-range values |
+| Overflow calculating offset | Checked parsing and arithmetic | Large inputs produce no negative offset or bypass |
+| Deep offset causes high cost | Offset cap or cursor | Requests above ceiling follow published behavior |
+| Loading all rows then slicing | Bounded at repository | Materialized row counts stay properly bounded |
+| Unauthorized or costly counts | Permission scope and count budget | Metadata computes strictly over permitted scope |
+| Nested expansion multiplies data | Per-branch caps and total cost cap | No unbounded child collections |
+| Tampered cursor | Integrity check or server state | Invalid cursors rejected before query |
+| Cross-tenant or cross-filter cursor | Scope binding | Cannot reuse cursor to switch context outside contract |
+| Oversized response | Projection and byte budget | No responses exceed defined bounds |
+| Many small requests drain pool | Rate and concurrency limits | Concurrent load stays within designed quota |
 
-## 11. Tình huống chấp nhận
+## 11. Acceptance scenarios
 
-Những tình huống dưới đây mô tả cách kiểm chứng khi triển khai, không phải kết quả kiểm thử đã chạy cho một hệ thống cụ thể.
+The scenarios below describe implementation verification methods, not test results run on a specific system.
 
-### 11.1. Giá trị biên
+### 11.1. Boundary values
 
-Với hợp đồng minh họa 1..100:
+For the illustrative 1..100 contract:
 
-- Thiếu limit dùng 25.
-- limit=1 và limit=100 được chấp nhận.
-- limit=0, limit=-1 và limit=101 bị từ chối.
-- Chuỗi số dài bị xử lý có kiểm soát.
-- Giá trị rỗng, dấu cách, số thực và số dạng mũ tuân thủ đúng quy tắc.
-- Tham số limit lặp không được mỗi tầng hiểu một cách.
-- Offset ở trần được xử lý đúng; vượt trần bị từ chối.
-- Nếu dùng page × size, kết quả không tràn số.
+- Missing limit defaults to 25.
+- `limit=1` and `limit=100` are accepted.
+- `limit=0`, `limit=-1`, and `limit=101` are rejected.
+- Long digit strings are handled safely.
+- Empty values, spaces, floats, and scientific notation follow exact rules.
+- Duplicate `limit` parameters are never interpreted differently across layers.
+- Offset at ceiling works; exceeding ceiling is rejected.
+- If using `page × size`, results never overflow.
 
-Khi kiểm tra request bị từ chối, cần xác nhận không có truy vấn danh sách hoặc count tốn kém đã được thực hiện trước validation. Những thao tác xác thực hoặc ghi log có thể vẫn xảy ra theo kiến trúc, nhưng không được khởi chạy công việc dữ liệu không hợp lệ.
+When verifying rejected requests, confirm no expensive list or count query ran prior to validation. Auth or logging may still occur per architecture, yet invalid data work must not start.
 
-### 11.2. Kết quả và metadata
+### 11.2. Results and metadata
 
-| Trạng thái dữ liệu | Kết quả mong đợi |
+| Data state | Expected outcome |
 |---|---|
-| Không có phần tử phù hợp | items rỗng; metadata nhất quán |
-| Có ít hơn limit | Trả đúng phần tử được phép |
-| Có đúng limit và không còn dữ liệu | hasNext=false theo cơ chế đã chọn |
-| Có nhiều hơn limit | Trả tối đa limit, hasNext=true |
-| Nhiều hàng cùng sort key | Tie-breaker giữ thứ tự xác định |
-| Có phần tử thăm dò | Không trả phần tử đó trong trang hiện tại |
-| Trang bị giảm vì ngân sách byte | Cursor tiếp theo không bỏ sót phần tử chưa trả |
-| Dữ liệu thay đổi giữa hai trang | Hành vi phù hợp cam kết nhất quán của API |
+| No matching items | Empty items; consistent metadata |
+| Fewer than limit | Returns exact permitted items |
+| Exactly limit with no more data | `hasNext=false` per chosen mechanism |
+| More than limit | Returns at most limit, `hasNext=true` |
+| Multiple rows with equal sort key | Tie-breaker preserves deterministic order |
+| Probe item present | Probe item excluded from current page |
+| Page truncated by byte budget | Next cursor omits no unreturned items |
+| Data changes between two pages | Behavior aligns with API consistency commitments |
 
-### 11.3. Cursor và thay đổi quyền
+### 11.3. Cursors and permission changes
 
-Cần bao phủ:
+Cover:
 
-- Cursor bị cắt ngắn, quá dài hoặc sai định dạng.
-- Cursor có version không hỗ trợ.
-- Cursor có tính toàn vẹn không hợp lệ.
-- Cursor hết hạn nếu hợp đồng có thời hạn.
-- Cursor dùng với filter hoặc sort khác.
-- Cursor của tenant khác.
-- Cursor được dùng sau khi quyền bị thu hồi.
-- Cursor cũ khi trần limit hiện hành đã giảm.
-- Hai request dùng lại cursor theo chính sách đã công bố.
+- Truncated, oversized, or malformed cursors.
+- Unsupported cursor versions.
+- Cursors with invalid integrity.
+- Expired cursors if lifetimes apply.
+- Cursors reused with different filters or sorts.
+- Cursors from another tenant.
+- Cursors used after permission revocation.
+- Old cursors when current limit ceilings tighten.
+- Two requests reusing a cursor per published policy.
 
-Không mặc định cursor phải dùng một lần. Replay có thể là hành vi hợp lệ cho phân trang đọc; nếu cần ngăn replay, phải có lý do và thiết kế trạng thái riêng.
+Do not assume cursors must be single-use. Replay can be valid for read pagination; if preventing replay is needed, justify it and build dedicated state tracking.
 
-### 11.4. Kiểm chứng chi phí
+### 11.4. Cost verification
 
-Không chỉ đếm số phần tử trong JSON. Cần xem xét:
+Do not count only items in JSON. Inspect:
 
-- Số hàng hoặc dữ liệu được đọc, materialize và serialize.
-- Query plan trên kích thước dữ liệu đại diện.
-- Chi phí count và filter khó nhất trong tập được hỗ trợ.
-- Số truy vấn hoặc lời gọi downstream trên một trang.
-- Bộ nhớ và CPU khi các trường có kích thước lớn.
-- Kích thước response theo định nghĩa trước hoặc sau nén.
-- Thời gian giữ connection khi query timeout hoặc client ngắt.
-- Tải đồng thời trong ngân sách đã thiết kế.
+- Rows or data read, materialized, and serialized.
+- Query plans on representative data volumes.
+- Cost of the heaviest supported counts and filters.
+- Number of queries or downstream calls per page.
+- Memory and CPU when fields are large.
+- Response sizes as defined pre- or post-compression.
+- Connection hold durations during query timeouts or client drops.
+- Concurrent load within designed budgets.
 
-Một phép thử trên bảng có vài hàng không đủ để kết luận trần an toàn cho dữ liệu sản xuất lớn hơn nhiều.
+Testing on a table with a handful of rows cannot certify safe ceilings for much larger production datasets.
 
-## 12. Lỗi thường gặp và vận hành
+## 12. Common mistakes and operations
 
-### 12.1. Chỉ giới hạn ở frontend
+### 12.1. Limiting only in the frontend
 
-Client có thể gọi API trực tiếp và bỏ qua lựa chọn page size trong giao diện. Server phải thực thi độc lập.
+Clients can call APIs directly and ignore UI page-size dropdowns. Servers must enforce independently.
 
-### 12.2. Mặc định nhỏ nhưng không có max
+### 12.2. Small default without a maximum
 
-Một mặc định 25 không có tác dụng với request gửi limit=1000000 nếu server vẫn chấp nhận. Mặc định và trần là hai quyết định riêng.
+A default of 25 helps nothing against `limit=1000000` if the server accepts it. Defaults and ceilings are two separate decisions.
 
-### 12.3. Giới hạn response sau khi đã làm hết công việc
+### 12.3. Capping responses after doing all the work
 
-Cắt danh sách sau findAll hoặc cắt JSON sau khi dựng toàn bộ không bảo vệ chi phí ở các tầng trước. Giới hạn phải đi vào nguồn dữ liệu và workflow.
+Slicing lists after `findAll` or truncating JSON after building everything fails to protect upstream layers. Limits must reach data sources and workflows.
 
-### 12.4. Tin cursor vì đã Base64
+### 12.4. Trusting Base64 cursors
 
-Base64 chỉ là biểu diễn. Dữ liệu cursor vẫn cần schema, giới hạn độ dài và cơ chế bảo vệ phù hợp.
+Base64 is merely encoding. Cursor data still requires schemas, length bounds, and appropriate protection mechanisms.
 
-### 12.5. Đếm toàn bộ để trả một trang nhỏ
+### 12.5. Counting everything to return one small page
 
-Nếu count không cần cho chức năng, có thể tránh hoặc tách riêng. Nếu cần, phải có ngân sách, phạm vi quyền và cách thông báo độ chính xác.
+If counts are unnecessary for the feature, omit or separate them. If needed, apply budgets, permission scope, and accuracy disclosures.
 
-### 12.6. Bỏ qua phần tử lồng nhau
+### 12.6. Overlooking nested elements
 
-Giới hạn root list không giới hạn content, history hoặc comments bên trong. Projection và expansion cần chính sách riêng.
+Capping root lists does not cap embedded content, history, or comments. Projections and expansions require dedicated policies.
 
-### 12.7. Giám sát và điều chỉnh
+### 12.7. Monitoring and tuning
 
-Những chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Phân bố requestedLimit và effectiveLimit.
-- Tỷ lệ request bị từ chối vì tham số phân trang.
-- Độ sâu offset được sử dụng.
-- Kích thước response.
-- Thời gian query, count và serialization.
-- Số lời gọi phụ trên mỗi trang.
-- Timeout, cancellation và số công việc còn chạy sau deadline.
-- Cursor không hợp lệ theo nhóm nguyên nhân.
+- Distribution of `requestedLimit` and `effectiveLimit`.
+- Rejection rates from pagination parameters.
+- Offset depths used.
+- Response sizes.
+- Query, count, and serialization durations.
+- Downstream sub-calls per page.
+- Timeouts, cancellations, and work continuing past deadlines.
+- Invalid cursors grouped by cause.
 
-Không ghi nguyên cursor nếu nó chứa dữ liệu nhạy cảm hoặc có vai trò token. Có thể ghi loại lỗi, endpoint và correlation ID theo chính sách log.
+Do not log raw cursors if they hold sensitive data or act as tokens. Log error types, endpoints, and correlation IDs per logging policy.
 
-Khi thay trần, cần cập nhật đồng bộ policy, tài liệu, SDK và cursor nếu bị ảnh hưởng. Việc tăng max để giải quyết một yêu cầu nghiệp vụ phải dựa trên đánh giá chi phí mới, không chỉ sửa một hằng số.
+When changing ceilings, update policies, docs, SDKs, and cursors in sync if affected. Raising maximums for a business request must rest on fresh cost evaluation rather than merely changing a constant.
 
-## 13. Điểm cần ghi nhớ
+## 13. Key takeaways
 
-Pagination limit là một phần của hợp đồng sử dụng tài nguyên: server kiểm soát kích thước trang, cách duyệt dữ liệu và lượng công việc cần làm.
+Pagination limits form part of the resource-usage contract: the server controls page size, data traversal, and work volume.
 
-Một thiết kế đầy đủ kết hợp validation đầu vào, truy vấn có giới hạn, thứ tự ổn định, trần offset hoặc cursor phù hợp, phạm vi phân quyền, projection, ngân sách response và deadline. Rate limit, concurrency limit và export có kiểm soát giải quyết những nhu cầu bổ sung.
+A complete design combines input validation, bounded queries, deterministic ordering, offset ceilings or cursors, authorization scoping, projections, response budgets, and deadlines. Rate limits, concurrency limits, and controlled exports address complementary needs.
 
-Yêu cầu có thể kiểm chứng phải chỉ rõ giá trị mặc định, trần, hành vi vượt giới hạn, điểm thực thi và bằng chứng tài nguyên. Số phần tử ít trong response chỉ có ý nghĩa bảo vệ khi toàn bộ luồng xử lý cũng tuân theo ngân sách đã thiết kế.
+Verifiable requirements must specify defaults, ceilings, over-limit behavior, enforcement points, and resource evidence. Small item counts in responses provide protection only when the entire pipeline obeys the designed budget.

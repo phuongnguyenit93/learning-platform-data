@@ -1,161 +1,161 @@
-# Giới hạn dữ liệu theo key trong mật mã đối xứng
+# Per-Key Data Limits in Symmetric Cryptography
 
-**Giới hạn dữ liệu theo key (per-key data limits)** là tập các ràng buộc về **lượng dữ liệu**, **số lần thực hiện phép toán mật mã**, **số khối**, **nonce/IV**, **thời gian sử dụng** và đôi khi **số đối tượng dữ liệu** được phép bảo vệ bằng **một khóa hoặc một phiên bản khóa**. Khi đạt ngưỡng, hệ thống phải ngừng dùng khóa cho thao tác mới, cấp khóa mới hoặc chuyển sang phiên bản khóa khác theo chính sách.
+**Per-key data limits** are the set of constraints on **data volume**, **cryptographic invocation counts**, **block counts**, **nonces/IVs**, **usage duration**, and sometimes **object counts** permitted to be protected by **a single key or key version**. Upon reaching a threshold, the system must stop using that key for new operations, provision a fresh key, or switch to another key version per policy.
 
-Đây là chủ đề quan trọng của chương **Mật mã đối xứng** trong module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**: một thuật toán mạnh như AES cũng không đảm bảo an toàn vô hạn nếu một key bị dùng quá lâu, tái sử dụng nonce sai cách hoặc được chia sẻ cho quá nhiều workload. Giới hạn sử dụng khóa phải gắn với vòng đời **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi, hủy**, cùng **KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán**.
+This is a core topic in the **Symmetric Cryptography** chapter of module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**: even a strong cipher like AES does not guarantee unlimited safety if a key is used too long, mismanages nonces, or is shared across too many workloads. Key usage limits must connect directly to the lifecycle—**generation, provisioning, storage, usage, rotation, revocation, destruction**—alongside **KMS/HSM, envelope encryption, access control, and auditing**.
 
-> **Không có một con số dung lượng tối đa áp dụng cho mọi key AES.** Giới hạn thực tế phụ thuộc vào **mode** (GCM, CTR, CBC, XTS...), cách sinh IV/nonce, độ dài thẻ xác thực, quy mô sử dụng, giả định an toàn và chính sách vận hành. Phải phân biệt giới hạn **cho một lần mã hóa**, **cho một nonce** và **cho toàn bộ vòng đời khóa**.
+> **No single maximum byte limit applies to every AES key.** Practical limits depend on the **mode** (GCM, CTR, CBC, XTS, etc.), IV/nonce generation method, authentication tag length, deployment scale, security assumptions, and operational policies. Distinguish limits **per single encryption**, **per nonce**, and **across the entire key lifecycle**.
 
-## 1. Vì sao một khóa không nên mã hóa dữ liệu vô hạn?
+## 1. Why shouldn't one key encrypt unlimited data?
 
-Khi ngày càng nhiều dữ liệu được xử lý dưới cùng một khóa, một số rủi ro tăng lên:
+As more data is processed under the same key, multiple risks accumulate:
 
-1. **Trùng nonce/IV:** với các chế độ yêu cầu nonce duy nhất như AES-GCM, hai lần mã hóa dùng cùng **key + nonce** có thể làm phá vỡ tính bí mật và tính toàn vẹn. Nếu nonce được chọn ngẫu nhiên, xác suất va chạm tăng theo số lần phát sinh.
-2. **Giới hạn toán học của chế độ:** mỗi mode có giới hạn về độ dài thông điệp, bộ đếm, tổng số khối xử lý và biên an toàn của xác thực. Vi phạm điều kiện có thể khiến bảo đảm mật mã không còn như thiết kế.
-3. **Tăng phạm vi lộ dữ liệu:** nếu key bị chiếm đoạt, tất cả bản mã còn được bảo vệ bởi key đó đều có khả năng bị ảnh hưởng; cùng một key dùng quá rộng làm tăng hậu quả.
-4. **Gia tăng quyền và phụ thuộc:** càng nhiều hệ thống dùng chung một key, việc phân quyền, xoay vòng, thu hồi và hủy càng khó, đồng thời dễ tác động dây chuyền.
-5. **Khó chứng minh tuân thủ:** nếu không có key ID, phiên bản, số lượng thao tác và thống kê dung lượng, đội vận hành không thể biết khi nào cần chuyển khóa.
+1. **Nonce/IV collisions:** in modes requiring unique nonces like AES-GCM, two encryptions sharing **key + nonce** can break confidentiality and integrity. With random nonces, collision odds grow with invocation count.
+2. **Mathematical mode bounds:** each mode caps message length, counters, total processed blocks, and authentication safety margins. Violating those conditions breaks design guarantees.
+3. **Expanded breach blast radius:** if a key is compromised, every ciphertext still protected under that key is exposed; wide key reuse magnifies damage.
+4. **Entangled permissions and dependencies:** the more services share a key, the harder access control, rotation, revocation, and destruction become—and the easier cascading failures occur.
+5. **Harder compliance proof:** without key IDs, versions, operation counters, and volume metrics, operators cannot prove when key switchover is due.
 
-**Đổi khóa theo lịch** (ví dụ mỗi tháng) chỉ là một phần quản lý vòng đời. Một dịch vụ xử lý lưu lượng tăng đột biến có thể chạm giới hạn trước khi hết tháng. Vì vậy chính sách nên kết hợp **ngưỡng sử dụng, thời hạn và cảnh báo sự cố**, thay vì chỉ dựa vào lịch.
+**Calendar-based rotation** (e.g., monthly) is only part of lifecycle governance. A sudden traffic spike can exhaust safe limits before month-end. Therefore policies should combine **usage thresholds, time limits, and anomaly alerts** rather than relying solely on dates.
 
-## 2. Phân biệt các loại giới hạn
+## 2. Distinguishing types of limits
 
-| Phạm vi | Đơn vị ví dụ | Mục đích |
+| Scope | Example units | Purpose |
 | --- | --- | --- |
-| **Một lần mã hóa (per invocation)** | Byte plaintext/AAD, số khối, độ dài bản mã | Tránh vượt giới hạn của mode và định dạng thông điệp. |
-| **Một nonce hoặc IV** | Số khối/byte dùng với một giá trị nonce | Không làm tràn bộ đếm hoặc sử dụng sai cách ghép nonce với key. |
-| **Một key/phiên bản key** | Tổng số lần mã hóa, tổng byte/khối, thời hạn, số bản ghi | Hạn chế xác suất trùng nonce, suy giảm biên an toàn và phạm vi tác động. |
-| **Một miền phân phối** | Số node/worker/tenant cùng dùng khóa | Bảo đảm các node dùng chung **một ngân sách** và quy tắc nonce thống nhất. |
-| **Một dữ liệu/tenant** | Tập bản mã phụ thuộc DEK/KEK | Cho phép xoay, tái mã hóa hoặc xóa dữ liệu trong phạm vi cần thiết. |
+| **Per invocation** | Plaintext/AAD bytes, block count, ciphertext length | Avoid exceeding mode and message-format limits. |
+| **Per nonce or IV** | Blocks/bytes processed under one nonce | Prevent counter overflow or improper nonce/key pairing. |
+| **Per key / key version** | Total encryptions, total bytes/blocks, age, record count | Cap nonce collision probability, margin degradation, and blast radius. |
+| **Per distributed domain** | Nodes/workers/tenants sharing a key | Ensure all nodes draw from **one shared budget** and unified nonce rules. |
+| **Per dataset / tenant** | Ciphertexts tied to a DEK/KEK | Allow rotating, re-encrypting, or deleting data within clean boundaries. |
 
-Cần theo dõi riêng **số lần mã hóa** và **lượng dữ liệu đã mã hóa**. Một triệu thông điệp 100 byte và một triệu thông điệp 10 MB có cùng số lần gọi nhưng tổng khối xử lý rất khác nhau. Ngược lại, một thông điệp cực lớn có thể chạm giới hạn **per invocation** dù key còn mới.
+Track **encryption invocation counts** and **encrypted byte volume** separately. One million 100-byte messages and one million 10 MB messages share identical call counts yet differ vastly in block counts. Conversely, a single huge message can hit **per-invocation** bounds even on a brand-new key.
 
-**Ghi nhớ:** Một key ID trong KMS có thể có nhiều **phiên bản vật liệu khóa** do xoay vòng. Bộ đếm cần xác định chính xác nó đang quản lý **phiên bản mật mã thực sự sử dụng** nào, chứ không được nhầm alias hiện tại với tất cả phiên bản lịch sử.
+**Remember:** A KMS key ID may hold multiple **key material versions** due to rotation. Counters must track exactly which **actual cryptographic version** they govern, rather than conflating a current alias with all historical versions.
 
-## 3. Trường hợp trọng tâm: AES-GCM
+## 3. Primary focus: AES-GCM
 
-**AES-GCM** là chế độ mã hóa xác thực (**AEAD**) dựa trên AES, kết hợp tính bí mật với kiểm tra tính toàn vẹn của ciphertext và **AAD (Additional Authenticated Data)**. Một phép mã hóa cần:
+**AES-GCM** is an authenticated encryption mode (**AEAD**) built on AES, combining confidentiality with integrity verification of ciphertext and **AAD (Additional Authenticated Data)**. An encryption needs:
 
-- **K:** khóa AES.
-- **N:** nonce/IV. Giá trị này không cần bí mật nhưng phải được sử dụng đúng quy tắc; 96 bit (12 byte) là kích thước thông dụng.
-- **P:** plaintext; có thể kèm **AAD** không mã hóa nhưng được xác thực.
-- **T:** thẻ xác thực (authentication tag), thường dài 128 bit.
+- **K:** AES key.
+- **N:** nonce/IV. Need not be secret, yet must follow strict rules; 96 bits (12 bytes) is standard.
+- **P:** plaintext; optionally accompanied by unencrypted yet authenticated **AAD**.
+- **T:** authentication tag, typically 128 bits.
 
-Tài liệu **NIST SP 800-38D** đặt giới hạn độ dài plaintext **cho một lần mã hóa GCM** là tối đa `2^39 - 256` bit, tương đương khoảng **64 GiB trừ 32 byte**. Đây **không phải** là quyền được dùng vô hạn số lần mã hóa 64 GiB dưới cùng một key; giới hạn tổng số phép toán và nonce là bài toán riêng.
+**NIST SP 800-38D** caps plaintext length **for a single GCM invocation** at `2^39 - 256` bits, roughly **64 GiB minus 32 bytes**. This is **not** permission to run unlimited 64 GiB encryptions under one key; total invocations and nonces are separate constraints.
 
-### 3.1. Tái sử dụng key + nonce nguy hiểm như thế nào?
+### 3.1. How dangerous is key + nonce reuse?
 
-Trong GCM, nếu hai bản rõ khác nhau được mã hóa với **cùng key và cùng nonce**, chúng có thể làm lộ quan hệ giữa bản rõ và tạo điều kiện tấn công tính xác thực. Với hệ thống thực tế, đây là lỗi thiết kế nghiêm trọng, không được xem như một sự cố vô hại chỉ vì khóa vẫn dài 256 bit.
+In GCM, encrypting two different plaintexts with the **same key and same nonce** exposes plaintext relationships and enables authentication attacks. In real systems, this is a severe design bug—never harmless merely because the key is 256 bits.
 
 ~~~mermaid
 flowchart TD
-    A["Key K đang hoạt động"] --> Q{"Còn ngân sách sử dụng key?"}
-    Q -->|Không| STOP["Ngừng mã hóa và chuyển key"]
-    Q -->|Có| N["Cấp nonce theo chiến lược được phê duyệt"]
+    A["Active key K"] --> Q{"Key usage budget remaining?"}
+    Q -->|No| STOP["Stop encrypting and rotate key"]
+    Q -->|Yes| N["Allocate nonce per approved strategy"]
     N --> E["AES-GCM encrypt: plaintext + AAD"]
     E --> C["Ciphertext + tag + nonce + key ID"]
-    C --> R["Lưu/Truyền bản mã"]
+    C --> R["Store/Transmit ciphertext"]
 ~~~
 
-Sơ đồ diễn đạt quy tắc kiểm soát: **mỗi phép mã hóa mới dùng một nonce chưa từng dùng dưới cùng key**, kể cả khi chạy ở node khác hoặc sau khi dịch vụ khởi động lại. Không cần giữ nonce bí mật, nhưng thường cần lưu nó cùng bản mã để giải mã được dữ liệu.
+The diagram expresses the governing rule: **every new encryption uses a nonce never used before under the same key**, even across different nodes or service restarts. Nonces need not be hidden, yet must usually be persisted alongside ciphertext for decryption.
 
-**Nonce ngẫu nhiên 96 bit** có không gian rất lớn nhưng vẫn có rủi ro va chạm theo hiệu ứng sinh nhật. Khi các nonce được chọn ngẫu nhiên, xác suất xuất hiện ít nhất một cặp trùng sau `q` lần mã hóa xấp xỉ:
+**Random 96-bit nonces** have a huge space yet still face birthday-effect collision risk. With randomly chosen nonces, the probability of at least one collision after `q` encryptions is roughly:
 
 \[
 P_{collision} \approx \frac{q(q-1)}{2^{97}}
 \]
 
-Công thức trên giả định nonce độc lập và phân phối đều trên 96 bit, đồng thời xác suất va chạm còn đủ nhỏ để dùng phép xấp xỉ. Ví dụ:
+This formula assumes independent, uniformly distributed 96-bit nonces while collision probability remains small enough for the approximation. Examples:
 
-| Số lần mã hóa dưới cùng key | Xác suất va chạm nonce ngẫu nhiên 96 bit, xấp xỉ |
+| Encryptions under same key | Approximate 96-bit random nonce collision probability |
 | ---: | ---: |
-| 1.000.000 | 6,3 × 10⁻¹⁸ |
-| 100.000.000 | 6,3 × 10⁻¹⁴ |
-| 1.000.000.000 | 6,3 × 10⁻¹² |
-| 2³² | 1,16 × 10⁻¹⁰ |
+| 1,000,000 | 6.3 × 10⁻¹⁸ |
+| 100,000,000 | 6.3 × 10⁻¹⁴ |
+| 1,000,000,000 | 6.3 × 10⁻¹² |
+| 2³² | 1.16 × 10⁻¹⁰ |
 
-Những xác suất này **chỉ phản ánh va chạm nonce do chọn ngẫu nhiên**; chúng không thể thay thế toàn bộ phân tích an toàn của GCM, vốn còn phụ thuộc độ dài thông điệp, tag, số khối được xử lý và xác suất giả mạo. Theo quy tắc trong NIST SP 800-38D, với cách xây dựng IV không chỉ sử dụng dạng xác định 96 bit, **tổng số lần gọi hàm mã hóa có xác thực dưới một key không được vượt 2³²**. Trong thực tế nên đặt giới hạn thấp hơn nhiều tùy ngân sách rủi ro và khối lượng dữ liệu.
+These odds reflect **only random nonce collisions**; they do not replace full GCM security analysis, which also depends on message lengths, tag lengths, processed blocks, and forgery probabilities. Under NIST SP 800-38D rules, for IV constructions other than strict deterministic 96-bit formatting, **total authenticated encryption invocations under one key must not exceed 2³²**. In practice, enforce far lower caps depending on risk budgets and data volume.
 
-### 3.2. Nonce theo bộ đếm có giải quyết tất cả không?
+### 3.2. Do counter-based nonces solve everything?
 
-Một cách khác là dùng **nonce duy nhất có tính xác định**, chẳng hạn kết hợp trường định danh miền/thiết bị được cấp phát riêng với một bộ đếm tăng đơn điệu, theo đúng đặc tả GCM. Cách này giúp tránh va chạm ngẫu nhiên nếu bảo đảm:
+An alternative is **deterministic unique nonces**, such as pairing a uniquely allocated domain/device identifier with a monotonic counter per GCM specification. This avoids random collisions if you guarantee:
 
-1. **Mỗi node/worker có miền nonce riêng**, không trùng khi cùng dùng một key.
-2. **Bộ đếm được lưu bền vững hoặc cấp phát an toàn**, không quay lại giá trị cũ sau restart, restore snapshot hoặc failover.
-3. **Không tràn hoặc quay vòng bộ đếm** trong vòng đời khóa.
-4. **Số phép toán và lượng dữ liệu vẫn được giới hạn**, kể cả khi chưa bao giờ trùng nonce.
+1. **Disjoint nonce domains per node/worker**, never overlapping under the same key.
+2. **Durable counter persistence or safe allocation**, never reverting to old values across restarts, snapshot restores, or failovers.
+3. **No counter overflow or wrap-around** during the key's lifetime.
+4. **Capping total operations and data volume**, even when nonces never collide.
 
-Không được suy luận rằng bộ đếm giúp một key AES-GCM có thể dùng mãi. Phải tuân thủ giới hạn mode, chính sách bảo mật và thiết kế vòng đời khóa.
+Never assume counters allow an AES-GCM key to run forever. Obey mode bounds, security policies, and key lifecycle designs.
 
-### 3.3. AAD và tag không thay thế chính sách giới hạn
+### 3.3. AAD and tags do not replace limit policies
 
-AAD có thể gắn bản mã với tenant ID, object ID, schema version; tag xác thực ciphertext và AAD. Tuy nhiên:
+AAD binds ciphertext to tenant ID, object ID, and schema version; tags verify ciphertext and AAD. However:
 
-- AAD **không được mã hóa**.
-- Tag hợp lệ không chứng minh người gọi **có quyền** đọc dữ liệu hoặc không phát lại bản mã cũ.
-- **Tag ngắn hơn** làm giảm ngân sách an toàn trước hành vi giả mạo; giới hạn sử dụng có thể khắt khe hơn.
-- Kẻ tấn công có quyền decrypt/unwrap có thể gây thiệt hại dù AES-GCM và tag không bị phá.
+- AAD is **not encrypted**.
+- A valid tag does not prove the caller **is authorized** to read data or isn't replaying old ciphertext.
+- **Shorter tags** shrink anti-forgery margins; usage limits may become stricter.
+- An attacker holding decrypt/unwrap permissions can cause damage even without breaking AES-GCM or tags.
 
-Giữ tag chuẩn có độ dài phù hợp, kiểm tra quyền riêng biệt và từ chối bản mã bị sửa đổi trước khi cung cấp plaintext cho nghiệp vụ.
+Keep full-length standard tags, enforce authorization independently, and reject tampered ciphertexts before passing plaintext to business logic.
 
-## 4. Các chế độ đối xứng khác có giới hạn khác nhau
+## 4. Other symmetric modes have different limits
 
-| Chế độ/cơ chế | Mối quan tâm về giới hạn | Điều phải làm |
+| Mode/mechanism | Limit concerns | Required actions |
 | --- | --- | --- |
-| **AES-GCM** | Nonce duy nhất theo key; tổng lần dùng/khối; giới hạn bản rõ mỗi invocation; độ dài tag. | Quản lý nonce, quota và phiên bản key; dừng mã hóa khi vượt ngưỡng. |
-| **AES-CTR** | Không được tái dùng luồng key + nonce/counter; bộ đếm có thể tràn. | Phân bổ miền counter/nonce, tránh reuse và có cơ chế xác thực riêng. |
-| **AES-CBC** | Kích thước khối 128 bit, yêu cầu IV đúng cách; không tự xác thực bản mã. | Dùng giao thức an toàn có xác thực; hạn chế các thiết kế mới chỉ dùng CBC. |
-| **AES-XTS** | Ràng buộc theo data unit/sector và các giới hạn chuẩn của chế độ. | Theo dõi cách đặt tweak, kích thước đơn vị dữ liệu và phương án thay khóa; không dùng XTS thay AEAD cho thông điệp. |
-| **AES-KW/KWP** | Bọc key material có quy tắc định dạng/kích thước riêng; KEK có nhiều khóa phụ thuộc. | Kiểm soát usage của KEK, quyền wrap/unwrap và rủi ro khi một KEK phục vụ quá nhiều DEK. |
-| **ChaCha20-Poly1305** | Nonce duy nhất theo key và giới hạn bộ đếm/độ dài thông điệp theo biến thể. | Áp dụng tài liệu chuẩn của biến thể đang dùng; không sao chép máy móc quota của AES-GCM. |
+| **AES-GCM** | Per-key unique nonces; total invocations/blocks; per-invocation plaintext limit; tag length. | Govern nonces, quotas, and key versions; stop encrypting at threshold. |
+| **AES-CTR** | Never reuse key + nonce/counter stream; counter overflow possible. | Partition counter/nonce ranges, prevent reuse, and add separate authentication. |
+| **AES-CBC** | 128-bit block size, strict IV rules; no self-authentication of ciphertext. | Use vetted authenticated protocols; avoid CBC-only in new designs. |
+| **AES-XTS** | Bound per data unit/sector and mode-specific standard limits. | Follow tweak construction, data-unit sizes, and key rotation; never use XTS in place of message AEAD. |
+| **AES-KW/KWP** | Key-material wrapping has specific framing/size rules; KEKs back many dependent keys. | Govern KEK usage, wrap/unwrap permissions, and blast radius of wrapping too many DEKs. |
+| **ChaCha20-Poly1305** | Per-key unique nonces and variant-specific counter/message length limits. | Follow specification of exact variant used; never blindly copy AES-GCM quotas. |
 
-**Mọi con số trong tài liệu chuẩn đều gắn với một thuật toán/chế độ cụ thể.** Không lấy giới hạn độ dài cho một lần GCM rồi dùng làm giới hạn cho CBC, CTR hoặc XTS; cũng không lấy số byte đã mã hóa để thay thế yêu cầu duy nhất nonce.
+**Every standard limit attaches to a specific algorithm and mode.** Never take a per-invocation GCM limit and apply it to CBC, CTR, or XTS; nor substitute encrypted byte counts for per-key nonce uniqueness.
 
-## 5. Ba mức quota cần có trong hệ thống
+## 5. Three quota tiers needed in systems
 
-Giả sử dịch vụ mã hóa bản ghi dưới một DEK AES-GCM. Có thể áp dụng ba giới hạn bổ trợ:
+Suppose a service encrypts records under an AES-GCM DEK. Three complementary limit tiers apply:
 
-### 5.1. Giới hạn theo một bản ghi
+### 5.1. Per-record limit
 
-Giới hạn độ dài plaintext và AAD để tránh vượt quy tắc mode hoặc quota bộ nhớ/CPU. Với tệp lớn, có thể **chia thành chunk** và mã hóa từng chunk theo giao thức có xác thực riêng.
+Bound plaintext and AAD sizes to stay within mode rules and memory/CPU budgets. For large files, **split into chunks** and encrypt each chunk under a properly authenticated protocol.
 
-Mỗi chunk phải có nonce hợp lệ và AAD gắn **file ID, chunk index, tổng số chunk hoặc thông tin cấu trúc cần xác thực**. Cần thiết kế phát hiện chunk bị thiếu, đảo thứ tự hoặc thay thế; chỉ xác thực tag của từng chunk mà không xác thực cấu trúc tổng thể có thể chưa đủ.
+Each chunk needs a valid nonce and AAD binding **file ID, chunk index, total chunks, or required structural info**. Design to detect missing, reordered, or substituted chunks; authenticating each chunk's tag alone without whole-structure authentication can be insufficient.
 
-### 5.2. Giới hạn tích lũy theo một key
+### 5.2. Cumulative per-key limit
 
-Theo dõi ít nhất:
+Track at least:
 
-- Số lượt **encrypt** được thực hiện với phiên bản key.
-- Tổng **plaintext bytes** hoặc tổng số khối đã xử lý, đúng với mô hình bảo mật.
-- Thời điểm tạo/key activation và hạn dùng.
-- Quy tắc sinh nonce, số phiên/node đang chia sẻ key và ngưỡng cảnh báo.
+- Count of **encrypt** invocations under the key version.
+- Total **plaintext bytes** or total blocks processed, matching the security model.
+- Key creation/activation time and expiration deadline.
+- Nonce generation rules, count of sessions/nodes sharing the key, and warning thresholds.
 
-Các giá trị do đội an toàn đặt phải dựa trên thuật toán, tài liệu tiêu chuẩn, đặc điểm lưu lượng và mục tiêu rủi ro. Ví dụ chính sách nội bộ có thể đặt **tối đa 1 triệu lần mã hóa, 8 GiB plaintext hoặc 30 ngày**, lấy điều kiện chạm ngưỡng nào trước. **Các số này chỉ minh họa một chính sách thận trọng, không phải giới hạn tiêu chuẩn bắt buộc của AES-GCM.**
+Security teams set exact numbers from algorithms, standards, traffic patterns, and risk targets. For instance, an internal policy might set **at most 1 million encryptions, 8 GiB plaintext, or 30 days**, whichever hits first. **These numbers illustrate a conservative policy only, not a mandatory AES-GCM standard limit.**
 
-### 5.3. Giới hạn phạm vi chia sẻ key
+### 5.3. Key sharing scope limit
 
-Hạn chế một DEK trên một tập bản ghi, phiên/đơn vị dữ liệu hoặc tenant thích hợp. Dùng **KEK** trong KMS để bảo vệ nhiều DEK qua **envelope encryption**; qua đó mỗi DEK có ngân sách sử dụng độc lập.
+Limit one DEK to an appropriate set of records, sessions/data units, or tenants. Use a **KEK** in KMS to wrap many DEKs via **envelope encryption**, giving each DEK an independent usage budget.
 
-Nếu một tenant có DEK riêng, việc xoay hoặc hủy DEK đó ít ảnh hưởng tenant khác hơn so với dùng một DEK chung toàn hệ thống. Tuy nhiên, nếu một **KEK chung** bọc mọi DEK, KEK vẫn là một thành phần tập trung cần phân quyền và kiểm toán chặt.
+When each tenant has its own DEK, rotating or destroying that DEK affects other tenants far less than one global DEK. However, if a **shared KEK** wraps all DEKs, that KEK remains a centralized component requiring tight access control and auditing.
 
-## 6. Ví dụ tính toán ngân sách sử dụng key
+## 6. Example: calculating a key usage budget
 
-Xét dịch vụ mã hóa mỗi bản ghi 4 KiB, trung bình 20.000 bản ghi/ngày, dùng một DEK AES-GCM và nonce ngẫu nhiên 96 bit. Với mức sử dụng ổn định trong 30 ngày:
+Consider a service encrypting 4 KiB records at an average of 20,000 records/day, using one AES-GCM DEK and 96-bit random nonces. Over 30 days of steady load:
 
-| Chỉ số | Cách tính | Kết quả |
+| Metric | Calculation | Result |
 | --- | --- | ---: |
-| Tổng lần mã hóa | 20.000 × 30 | 600.000 |
-| Tổng dữ liệu | 600.000 × 4 KiB | 2.343,75 MiB (~2,29 GiB) |
-| Mức so với quota minh họa 1 triệu lần | 600.000 / 1.000.000 | 60% |
-| Mức so với quota minh họa 8 GiB | 2,29 / 8 | ~28,6% |
+| Total encryptions | 20,000 × 30 | 600,000 |
+| Total data | 600,000 × 4 KiB | 2,343.75 MiB (~2.29 GiB) |
+| Share of illustrative 1M-call quota | 600,000 / 1,000,000 | 60% |
+| Share of illustrative 8 GiB quota | 2.29 / 8 | ~28.6% |
 
-Trong trường hợp này, số lượt mã hóa tiến sát quota nhanh hơn dung lượng. Nhưng nếu một đợt nhập dữ liệu tạo những bản ghi rất lớn, **quota byte** có thể chạm trước số lượt mã hóa. Vì vậy cả hai chỉ số đều có ý nghĩa.
+Here, invocation count approaches the quota faster than byte volume. Yet if a bulk import writes huge records, the **byte quota** could trigger before the invocation quota. Both metrics matter.
 
-**Số liệu trên chưa bao gồm lượt mã hóa khi retry, tác vụ batch, hệ thống dự phòng, worker khác hoặc bản dữ liệu tạm.** Để tính chính xác ngân sách của key, phải gộp **mọi lần mã hóa thực tế cùng key**, kể cả những lần mà kết quả không được ghi thành công nhưng phép toán đã thực hiện.
+**These figures omit encryptions from retries, batch jobs, standby workers, or temporary data.** Accurate key budgeting must count **every actual encryption performed under that key**, including calls where results failed to persist afterward.
 
-## 7. Ví dụ Java 17+: chặn mã hóa khi vượt quota key
+## 7. Java 17+ example: blocking encryption when key quota is exceeded
 
-Đoạn code dưới đây minh họa cách tổ chức **giới hạn số lần encrypt và tổng byte plaintext**. Ví dụ dùng JCA với AES-GCM, nonce ngẫu nhiên 96 bit và các biến đếm thread-safe trong **một tiến trình**.
+The snippet below illustrates enforcing **invocation count and total plaintext byte caps**. It uses JCA with AES-GCM, 96-bit random nonces, and thread-safe counters within a **single process**.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -167,7 +167,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 public class PerKeyBudgetDemo {
-    static final long MAX_ENCRYPTIONS = 1_000_000L;  // Chính sách ví dụ
+    static final long MAX_ENCRYPTIONS = 1_000_000L;  // Example policy
     static final long MAX_PLAINTEXT_BYTES = 8L * 1024 * 1024 * 1024;
     static final int MAX_RECORD_BYTES = 4 * 1024 * 1024;
 
@@ -183,15 +183,15 @@ public class PerKeyBudgetDemo {
             this.key = key;
         }
 
-        // Chỉ là quota cục bộ một JVM; khi có nhiều node,
-        // cần ngân sách dùng chung, bền vững và đồng bộ.
+        // Local per-JVM quota only; multi-node requires a shared,
+        // durable, synchronized budget.
         Result encrypt(byte[] plaintext, byte[] aad) throws Exception {
             if (plaintext.length > MAX_RECORD_BYTES) {
                 throw new IllegalArgumentException("Record too large");
             }
 
-            // Đặt trước ngân sách; nếu lỗi sau bước này thì vẫn tính quota,
-            // để tránh thao tác lặp đi lặp lại mà không bị ghi nhận.
+            // Reserve budget upfront; errors after this still consume quota,
+            // preventing uncounted repeated attempts.
             long n = encryptions.incrementAndGet();
             long total = usedBytes.addAndGet(plaintext.length);
             if (n > MAX_ENCRYPTIONS || total > MAX_PLAINTEXT_BYTES) {
@@ -230,118 +230,118 @@ public class PerKeyBudgetDemo {
 }
 ~~~
 
-**Giới hạn của ví dụ:** Đây là mã **minh họa ý tưởng quota**, không phải bộ cấp nonce phân tán hoặc cơ chế bảo đảm ngân sách an toàn ở sản xuất. Một node khác có thể dùng cùng DEK mà không chia sẻ `AtomicLong`; counters mất khi restart; còn nonce ngẫu nhiên chỉ mang tính xác suất duy nhất. Dưới tải phân tán, nên dùng **dịch vụ quản lý key usage bền vững**, phân phối khóa/miền nonce được kiểm soát, kiểm tra quyền và cơ chế khóa/phiên bản phù hợp.
+**Limitations of the example:** This code **illustrates the quota concept**, not a distributed nonce allocator or production budget enforcer. Another node could use the same DEK without sharing `AtomicLong`; counters reset on restart; and random nonces give only probabilistic uniqueness. Under distributed load, use a **durable key-usage service**, controlled key/nonce-domain distribution, permission checks, and proper key/version management.
 
-Mã cố tình **trừ ngân sách trước khi mã hóa** để tránh vượt ngưỡng do hai luồng cùng chạy. Việc cộng số lần và số byte trong hai biến riêng có thể tạo tình huống quota **bảo thủ hơn cần thiết** nếu một phép bị chặn sau khi đặt chỗ; không dùng cấu trúc hai bộ đếm này làm bằng chứng giao dịch chính xác. Trong hệ thống sản xuất, cần giải quyết atomic reservation, idempotency, retry, lỗi giao dịch và ghi nhận mọi thao tác đã thực hiện.
+The code deliberately **deducts budget before encrypting** to prevent concurrent threads from overshooting limits. Updating call count and byte count in two separate variables can make quotas **more conservative than strictly necessary** if one call fails after reserving; do not treat these dual counters as an exact transactional ledger. Production systems must handle atomic reservation, idempotency, retries, transaction rollbacks, and tracking all executed operations.
 
-Thực tế nên tránh xuất DEK thô vào ứng dụng nếu có thể dùng **KMS/HSM hoặc dịch vụ mã hóa** phù hợp. Cần lưu key ID/phiên bản, nonce, tag và metadata đã xác thực cùng bản mã; không ghi nội dung khóa vào log.
+In practice, avoid exporting raw DEKs to application processes when **KMS/HSM or a dedicated crypto service** can be used. Persist key ID/version, nonce, tag, and authenticated metadata alongside ciphertext; never write key contents to logs.
 
-## 8. Vòng đời khi một key chạm giới hạn
+## 8. Lifecycle when a key reaches its limit
 
 ~~~mermaid
 flowchart TD
-    A["DEK v1 đang ACTIVE"] --> B["Theo dõi encrypt count, byte count, age, nonce budget"]
-    B --> C{"Chạm ngưỡng cảnh báo?"}
-    C -->|Chưa| A
-    C -->|Có| D["Chuẩn bị và cấp phát DEK v2"]
-    D --> E["Cập nhật phiên bản cho thao tác ghi mới"]
-    E --> F{"DEK v1 còn nhận encrypt mới?"}
-    F -->|Có| G["Ngừng encrypt mới bằng v1"]
-    F -->|Không| H["Giữ v1 cho decrypt hợp lệ nếu còn dữ liệu cần đọc"]
+    A["DEK v1 ACTIVE"] --> B["Track encrypt count, byte count, age, nonce budget"]
+    B --> C{"Warning threshold reached?"}
+    C -->|No| A
+    C -->|Yes| D["Prepare and provision DEK v2"]
+    D --> E["Update active version for new writes"]
+    E --> F{"Is DEK v1 still taking new encrypts?"}
+    F -->|Yes| G["Halt new encrypts under v1"]
+    F -->|No| H["Keep v1 for valid decrypts if readable data remains"]
     G --> H
-    H --> I["Re-encrypt/di chuyển dữ liệu cũ khi cần"]
-    I --> J["Kiểm tra backup, retention và khả năng khôi phục"]
-    J --> K["Thu hồi/hủy v1 theo chính sách khi đủ điều kiện"]
+    H --> I["Re-encrypt/migrate old data when needed"]
+    I --> J["Verify backups, retention, and recoverability"]
+    J --> K["Revoke/destroy v1 per policy once eligible"]
 ~~~
 
-Một kế hoạch vận hành hợp lý bao gồm:
+A sound operational plan covers:
 
-1. **Tạo và cấp phát:** tạo DEK bằng CSPRNG/KMS, gắn key ID, phiên bản, thuật toán, mode, usage và chủ sở hữu.
-2. **Thiết lập policy:** khai báo giới hạn cho **mỗi message, mỗi key, thời gian và phạm vi tenant**, cùng mức cảnh báo (ví dụ 70%, 90%, 100%). Đây là ngưỡng vận hành ví dụ, cần hiệu chỉnh.
-3. **Đo lường:** đếm số lần mã hóa và byte ở điểm kiểm soát tập trung hoặc cơ chế dùng chung giữa các node; theo dõi nonce strategy, restart, retry và replica.
-4. **Chuyển key trước hạn:** tạo DEK mới, đưa vào KMS/envelope encryption; cập nhật nơi ghi mới và quy tắc key version.
-5. **Ngừng encrypt bằng key cũ:** chặn các lệnh mã hóa mới với phiên bản chạm ngưỡng. Việc **giải mã dữ liệu lịch sử** có thể còn được cho phép, miễn key chưa bị thu hồi/hủy và caller có quyền.
-6. **Di chuyển dữ liệu nếu cần:** thay DEK và mã hóa lại bản mã cũ khi chính sách hoặc sự cố yêu cầu. Chỉ **rewrap DEK dưới KEK mới** không làm giảm dữ liệu đã mã hóa bằng DEK cũ.
-7. **Thu hồi và hủy:** sau khi kiểm kê tất cả ciphertext, backup, replica và điều kiện lưu giữ, mới tiến hành hủy key material theo chính sách. Tránh hủy DEK quá sớm gây mất dữ liệu vĩnh viễn.
+1. **Generation and provisioning:** create DEK via CSPRNG/KMS; attach key ID, version, algorithm, mode, usage, and owner.
+2. **Policy configuration:** declare **per-message, per-key, time, and tenant-scope** limits plus warning levels (e.g., 70%, 90%, 100%). These percentages are illustrative operational thresholds to tune.
+3. **Measurement:** count encryptions and bytes at a central enforcement point or shared cross-node tracker; track nonce strategy, restarts, retries, and replicas.
+4. **Proactive key switchover:** generate a new DEK into KMS/envelope encryption; update writers and key-version routing.
+5. **Halt encryption on old key:** block new encryptions on the maxed-out version. **Decrypting historical data** can remain allowed while the key is not revoked/destroyed and callers stay authorized.
+6. **Migrate data when needed:** replace the DEK and re-encrypt old ciphertexts if policy or incident demands. Merely **rewrapping a DEK under a new KEK** does not reduce data encrypted under the old DEK.
+7. **Revocation and destruction:** after inventorying all ciphertexts, backups, replicas, and retention rules, destroy key material per policy. Avoid premature DEK destruction causing permanent data loss.
 
-Chạm giới hạn toán học hoặc nonce phải được xử lý theo hướng **fail closed**: không cho encrypt mới với key đã vượt ngưỡng. Nếu một khóa bị **lộ**, chỉ rotate cho dữ liệu mới có thể chưa đủ: cần đánh giá bản mã lịch sử, quyền decrypt, khả năng tái mã hóa và xử lý sự cố.
+Reaching mathematical or nonce bounds must **fail closed**: never allow new encryptions on an exhausted key. If a key is **compromised**, rotating for new data alone is often insufficient: evaluate historical ciphertexts, decrypt rights, re-encryption, and incident response.
 
-## 9. Tổ chức quota trong KMS/HSM và envelope encryption
+## 9. Organizing quotas in KMS/HSM and envelope encryption
 
-Một hệ thống quản lý khóa thường phân tầng:
+Key management systems typically layer keys:
 
 ~~~text
 KMS / HSM: KEK-2026
     |
-    +-- wrapped DEK-TenantA-v1 -> AES-GCM records A (quota riêng)
+    +-- wrapped DEK-TenantA-v1 -> AES-GCM records A (separate quota)
     |                |
-    |                +-- DEK-TenantA-v2 -> bản mã A mới
+    |                +-- DEK-TenantA-v2 -> new A ciphertexts
     |
-    +-- wrapped DEK-TenantB-v1 -> AES-GCM records B (quota riêng)
+    +-- wrapped DEK-TenantB-v1 -> AES-GCM records B (separate quota)
     |
-    +-- wrapped DEK-TenantC-v1 -> AES-GCM records C (quota riêng)
+    +-- wrapped DEK-TenantC-v1 -> AES-GCM records C (separate quota)
 ~~~
 
-**DEK** có nhiệm vụ mã hóa/giải mã dữ liệu, vì vậy ngân sách nonce/số lượt AES-GCM áp dụng trực tiếp cho **từng DEK**. **KEK** có nhiệm vụ wrap/unwrap DEK; nó cũng có giới hạn, usage và chính sách riêng của thuật toán bọc khóa hoặc KMS, nhưng không thể đơn giản cộng số byte ciphertext của DEK rồi suy ra giới hạn toán học của KEK.
+**DEKs** encrypt/decrypt data directly, so AES-GCM nonce and invocation budgets apply directly **per DEK**. **KEKs** wrap/unwrap DEKs; they carry their own limits, usage tracking, and policies per wrapping algorithm or KMS, yet you cannot simply sum DEK ciphertext bytes to infer a KEK's cryptographic limit.
 
-Chủ sở hữu khóa nên định nghĩa các policy:
+Key owners should define policies:
 
-| Đối tượng | Chỉ số nên theo dõi | Hành động khi chạm ngưỡng |
+| Target | Metrics to track | Action at threshold |
 | --- | --- | --- |
-| **DEK AES-GCM** | Encrypt count, tổng byte/khối, tuổi, nonce uniqueness, key version | Không encrypt mới; cấp DEK mới; đánh giá re-encrypt. |
-| **KEK** | Số lần wrap/unwrap theo chính sách, tenant/workload được phép, tuổi, bản sao, số DEK phụ thuộc | Rotate/rewrap khi cần; kiểm tra phạm vi trước revoke/destroy. |
-| **KMS/HSM API** | Lượt gọi, lỗi, độ trễ, throttling, quyền sử dụng, nhật ký nhạy cảm | Rate limit, cảnh báo, xử lý lỗi; không xem quota API như giới hạn mật mã của DEK. |
-| **Dữ liệu/tenant** | Số bản mã, phiên bản DEK, trạng thái backup, retention | Lập kế hoạch di chuyển và xóa theo ranh giới dữ liệu. |
+| **AES-GCM DEK** | Encrypt count, total bytes/blocks, age, nonce uniqueness, key version | Block new encrypts; issue fresh DEK; evaluate re-encrypt. |
+| **KEK** | Wrap/unwrap count per policy, allowed tenants/workloads, age, copies, dependent DEK count | Rotate/rewrap as needed; check scope before revoke/destroy. |
+| **KMS/HSM API** | Call volume, errors, latency, throttling, permissions, sensitive logs | Rate limit, alert, handle errors; never mistake API quota for DEK crypto limits. |
+| **Data/tenant** | Ciphertext count, DEK versions, backup state, retention | Plan migration and deletion along data boundaries. |
 
-**Quota dịch vụ KMS** (số request mỗi giây) khác **quota mật mã của key** (số lần/byte dùng key). Nếu KMS chỉ thực hiện thao tác unwrap và ứng dụng AES-GCM cục bộ, KMS có thể không thấy số lượt encrypt thực tế. Cần bổ sung đo lường ở phía ứng dụng hoặc dịch vụ mã hóa.
+**KMS service quotas** (requests per second) differ from **cryptographic key quotas** (invocations/bytes under a key). If KMS only unwraps DEKs and the app executes AES-GCM locally, KMS never sees actual encryption counts. Add instrumentation at the application or encryption service.
 
-**HSM/KMS non-exportable** giúp hạn chế lộ key material nhưng không thay thế least privilege. Một danh tính có quyền gọi unwrap hoặc decrypt quá rộng vẫn có thể đọc dữ liệu mà không cần xuất KEK.
+**Non-exportable HSM/KMS keys** limit key material leakage yet do not replace least privilege. An identity with overly broad unwrap or decrypt access can still read data without exporting the KEK.
 
-## 10. Giám sát và kiểm toán giới hạn dữ liệu
+## 10. Monitoring and auditing data limits
 
-Hồ sơ quản lý một key nên có:
+A key's management profile should track:
 
-- **Định danh:** key ID, phiên bản, thuật toán/mode, key usage, owner, môi trường, tenant và thời điểm kích hoạt.
-- **Ngưỡng:** max invocations, max plaintext bytes/blocks, giới hạn mỗi message, tuổi, nonce strategy, mức cảnh báo và chính sách khi hết quota.
-- **Thực tế sử dụng:** encrypt/decrypt count tách biệt, byte đã mã hóa, số lỗi quota, luồng retry, các node dùng key, thời điểm dùng cuối.
-- **Bằng chứng chuyển đổi:** key version mới, thời điểm cắt lưu lượng ghi, số ciphertext đã di chuyển, kết quả thử khôi phục, tình trạng backup.
-- **Dấu vết kiểm toán:** ai/phần mềm nào tạo, cấp phát, truy cập, rotate, vô hiệu hóa hoặc hủy key; phê duyệt, kết quả và lý do nghiệp vụ.
+- **Identity:** key ID, version, algorithm/mode, key usage, owner, environment, tenant, and activation time.
+- **Thresholds:** max invocations, max plaintext bytes/blocks, per-message limit, age, nonce strategy, alert thresholds, and exhaustion policy.
+- **Actual usage:** separate encrypt/decrypt counts, encrypted bytes, quota errors, retry flows, nodes using the key, and last-used timestamp.
+- **Migration evidence:** new key version, write-cutover timestamp, migrated ciphertext counts, restore test results, and backup status.
+- **Audit trail:** which principal/software created, provisioned, accessed, rotated, disabled, or destroyed the key; approvals, outcomes, and business justification.
 
-Không ghi **DEK/KEK dạng rõ, private key hay nội dung plaintext** vào audit log. Theo dõi số lượng phép mã hóa theo key ID giúp cảnh báo sớm khi một ứng dụng đột ngột phát sinh nhiều lượt sử dụng bất thường hoặc một key được dùng từ nhiều môi trường ngoài dự kiến.
+Never write **plaintext DEKs/KEKs, private keys, or plaintext contents** into audit logs. Tracking encryption counts per key ID surfaces early warnings if a service suddenly spikes invocations or uses a key from an unexpected environment.
 
-### Cảnh báo vận hành cần có
+### Operational alerts to configure
 
-- Mức sử dụng key đạt **ngưỡng cảnh báo** hoặc ngày hết hạn sắp đến.
-- Xuất hiện **nonce/counter trùng lặp** hoặc sự cố đồng bộ nonce.
-- Worker mới được cấu hình sử dụng **key version cũ** hoặc phát sinh encrypt sau thời điểm chặn.
-- Nhiều lỗi **unwrap/decrypt** hoặc quyền sử dụng key thay đổi bất thường.
-- Quá trình chuyển key bị kẹt do backup, dữ liệu lịch sử hoặc chưa đủ quyền rewrap.
+- Key usage hitting **warning thresholds** or approaching expiration.
+- Any **duplicate nonce/counter** or nonce synchronization failure.
+- New workers configured to use an **old key version** or encrypting past block-off time.
+- Spikes in **unwrap/decrypt errors** or unexpected key permission edits.
+- Key transitions stalled due to backups, legacy data, or insufficient rewrap permissions.
 
-## 11. Các sai lầm thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Cho rằng AES-256 cho phép mã hóa vô hạn | Dùng sai mode/nonce hoặc vượt ngân sách an toàn. | Áp dụng giới hạn theo thuật toán và chính sách per-key. |
-| Đếm byte nhưng không đếm số lần encrypt | Không kiểm soát được số nonce đã sử dụng. | Theo dõi cả count và byte/blocks. |
-| Đếm số lần ở từng node nhưng dùng chung key | Tổng sử dụng thực tế lớn hơn mọi dashboard đơn lẻ. | Ngân sách tổng hợp qua tất cả node và phiên bản key. |
-| Reset nonce counter sau restart | Có thể tái sử dụng key + nonce, phá vỡ GCM. | Lưu bền vững counter/miền nonce hoặc thiết kế phân phối an toàn. |
-| Dùng nonce ngẫu nhiên mà không giới hạn số lần mã hóa | Xác suất va chạm ngày càng tăng. | Đặt quota theo mô hình rủi ro và xoay DEK trước hạn. |
-| Chỉ rotate theo ngày cố định | Lưu lượng tăng có thể chạm ngưỡng trước lịch. | Kết hợp quota, tuổi và cảnh báo. |
-| Coi thay KEK là đã thay DEK | Dữ liệu cũ vẫn mã hóa dưới DEK cũ. | Phân biệt rewrap với re-encrypt. |
-| Dùng lại DEK cho mọi tenant | Lộ/hủy một key ảnh hưởng nhiều bên. | Phân đoạn DEK theo tenant, tập dữ liệu hoặc mục tiêu hủy. |
-| Hủy key ngay khi đạt ngưỡng encrypt | Dữ liệu lịch sử mất khả năng giải mã. | Chặn encrypt mới nhưng duy trì decrypt hợp lệ đến khi di chuyển/retention xong. |
-| Coi KMS API rate limit là per-key crypto limit | Không quan sát được encrypt thực tế ở ứng dụng. | Theo dõi hoạt động mật mã tại điểm thực thi. |
-| Tự rút ngắn GCM tag mà giữ nguyên ngân sách | Biên an toàn xác thực giảm. | Đánh giá lại theo chuẩn; ưu tiên tag đầy đủ khi có thể. |
+| Assuming AES-256 allows unlimited encryptions | Violates mode/nonce rules or exhausts safety budgets. | Enforce algorithm-specific and per-key policy limits. |
+| Counting bytes without counting encrypt invocations | Fails to track how many nonces were consumed. | Track both invocation count and bytes/blocks. |
+| Counting per node while sharing a key | Actual key usage exceeds any single dashboard. | Aggregate budgets across all nodes and key versions. |
+| Resetting nonce counters on restart | Can reuse (key, nonce), breaking GCM. | Persist counters/nonce domains durably or use safe distribution. |
+| Using random nonces without capping invocations | Collision probability climbs steadily. | Set risk-modeled quotas and rotate DEKs early. |
+| Rotating strictly on fixed calendar dates | Traffic bursts can hit limits before schedule. | Combine quotas, age, and alerts. |
+| Treating KEK rotation as DEK replacement | Old data stays encrypted under the old DEK. | Distinguish rewrap from re-encrypt. |
+| Reusing one DEK across all tenants | Compromising/destroying one key affects every tenant. | Segment DEKs by tenant, dataset, or deletion unit. |
+| Destroying keys immediately upon hitting encrypt quota | Historical data becomes undecryptable. | Block new encrypts while preserving valid decrypts until migration/retention completes. |
+| Treating KMS API rate limits as per-key crypto limits | Blind to actual application-side encryptions. | Track crypto usage at the execution point. |
+| Shortening GCM tags while keeping the same budget | Authentication safety margin shrinks. | Re-evaluate per standards; prefer full-length tags whenever possible. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Vì sao không thể áp dụng một giới hạn “10 TB/key” cho mọi chế độ AES?
-2. Giới hạn **mỗi lần mã hóa** khác gì với giới hạn **tích lũy của một key**?
-3. Nếu hai worker cùng dùng DEK AES-GCM, vì sao mỗi worker tự đếm nonce không nhất thiết đủ an toàn?
-4. Một hệ thống xử lý tệp lớn nên giới hạn/chia chunk như thế nào để không làm mất kiểm tra tính toàn vẹn?
-5. Nếu một DEK chạm quota encrypt, có phải hủy ngay DEK đó hay không?
-6. Sự khác biệt giữa rotate KEK và rotate DEK ảnh hưởng thế nào đến ngân sách AES-GCM?
-7. Vì sao API rate limit của KMS không chứng minh số lần ứng dụng đã mã hóa dưới một DEK?
-8. Khi tăng kích thước tag hoặc đổi cách sinh nonce, chính sách hạn mức có cần đánh giá lại không?
+1. Why can't a single limit like "10 TB/key" be applied blindly to every AES mode?
+2. How does a **per-invocation** limit differ from a **cumulative per-key** limit?
+3. If two workers share an AES-GCM DEK, why is each worker counting nonces independently insufficient?
+4. How should a system handling large files chunk and bound data without losing integrity verification?
+5. When a DEK hits its encryption quota, should that DEK be destroyed immediately?
+6. How does the difference between KEK rotation and DEK rotation affect AES-GCM budgets?
+7. Why do KMS API rate limits not prove how many times an app encrypted under a DEK?
+8. When changing tag size or nonce generation strategy, must quota policies be re-evaluated?
 
-**Ghi nhớ:** Giới hạn dữ liệu theo key là một phần của **thiết kế an toàn mật mã và vận hành vòng đời khóa**, không phải chỉ là tham số dung lượng. Muốn dùng AES-GCM an toàn cần bảo đảm **key + nonce không lặp**, kiểm soát **số lần mã hóa và tổng dữ liệu**, phân tách DEK/KEK, quan sát việc sử dụng ở mọi node và xoay khóa có kiểm chứng. KMS/HSM, quyền truy cập và kiểm toán giúp thực thi chính sách đó trên toàn hệ thống.
+**Key takeaway:** Per-key data limits are part of **cryptographic security design and key lifecycle operations**, not just a storage capacity setting. Safe AES-GCM usage requires **non-repeating key + nonce**, capping **invocation counts and total data**, separating DEKs/KEKs, observing usage across every node, and executing verified rotations. KMS/HSM, access control, and auditing enforce that policy system-wide.

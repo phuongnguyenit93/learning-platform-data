@@ -1,14 +1,14 @@
-# Attack path likelihood: ước lượng khả năng một đường tấn công xảy ra
+# Attack path likelihood: estimating the likelihood of an attack path occurring
 
-**Attack path likelihood** là mức độ có khả năng một chuỗi bước tấn công cụ thể được thực hiện thành công trong bối cảnh hệ thống, đối thủ, thời điểm và các biện pháp kiểm soát đang tồn tại. Một attack path mô tả cách attacker có thể đi từ điểm vào ban đầu đến tài sản hoặc mục tiêu có giá trị, thông qua các bước như khai thác lỗ hổng, chiếm danh tính, vượt trust boundary, di chuyển ngang, lấy quyền cao hơn và truy cập dữ liệu.
+**Attack path likelihood** is the degree to which a specific sequence of attack steps is likely to be executed successfully given the system context, adversary, timeframe, and existing controls. An attack path describes how an attacker can move from an initial entry point to a valuable asset or target through steps such as exploiting vulnerabilities, compromising identities, crossing trust boundaries, moving laterally, elevating privileges, and accessing data.
 
-Ước lượng likelihood giúp đội bảo mật phân biệt đường tấn công chỉ tồn tại trên lý thuyết với đường có điều kiện khai thác thực tế. Một dịch vụ có lỗ hổng nghiêm trọng nhưng không thể truy cập từ vị trí attacker và được cô lập tốt có thể có likelihood thấp hơn một API cấu hình sai đang public, dùng credential có quyền rộng và không có kiểm soát bổ sung. Ngược lại, một đường tấn công có xác suất thấp nhưng dẫn đến mất dữ liệu lớn vẫn có thể cần xử lý ưu tiên do impact rất cao.
+Estimating likelihood helps security teams distinguish purely theoretical attack paths from paths with practical exploitation conditions. A service with a critical vulnerability that is unreachable from the attacker's position and well isolated may carry lower likelihood than a misconfigured public API using an over-privileged credential with no compensating controls. Conversely, a low-probability attack path leading to massive data loss may still require urgent remediation due to very high impact.
 
-Likelihood không phải lời tiên đoán chắc chắn hay một con số khách quan tuyệt đối. Nó là đánh giá có căn cứ, gắn với giả định, evidence, thời hạn và mức độ không chắc chắn. Giá trị của nó nằm ở khả năng giải thích vì sao một path dễ hoặc khó thực hiện, yếu tố nào làm thay đổi đánh giá và kiểm soát nào có thể cắt đường tấn công.
+Likelihood is neither a certain prediction nor an absolute objective number. It is an evidence-backed assessment tied to assumptions, evidence, time horizons, and uncertainty. Its value lies in explaining why a path is easy or hard to execute, which factors alter the assessment, and which controls can sever the path.
 
-## Attack path và likelihood trong attack surface
+## Attack paths and likelihood in the attack surface
 
-Attack path thường gồm các node và edge. Node có thể là identity, endpoint, workload, host, cloud account, database hoặc dữ liệu. Edge mô tả khả năng chuyển từ node này sang node khác thông qua một điều kiện như network reachability, credential, trust relationship, permission, vulnerability hoặc thao tác nghiệp vụ.
+An attack path generally consists of nodes and edges. Nodes can be identities, endpoints, workloads, hosts, cloud accounts, databases, or data. Edges describe the ability to transition from one node to another via a condition such as network reachability, credentials, trust relationships, permissions, vulnerabilities, or business operations.
 
 ~~~mermaid
 flowchart LR
@@ -22,325 +22,325 @@ flowchart LR
     D -.->|Audit / alert| Z[Detection control]
 ~~~
 
-Sơ đồ chỉ là ví dụ. Mỗi edge cần điều kiện và evidence cụ thể. Chẳng hạn, "Application identity có thể truy cập cloud control plane" phải được xác minh bằng trust policy, permission, token issuance và resource scope; không thể suy ra chỉ từ tên role.
+This diagram is only an example. Each edge requires specific conditions and evidence. For instance, "Application identity can access cloud control plane" must be verified via trust policies, permissions, token issuance, and resource scopes; it cannot be inferred merely from a role name.
 
-### Phân biệt các khái niệm
+### Distinguishing concepts
 
-| Khái niệm | Câu hỏi |
+| Concept | Question |
 |---|---|
-| Attack path | Attacker cần đi qua những bước nào để đạt mục tiêu? |
-| Attack path likelihood | Trong bối cảnh hiện tại, path có khả năng được thực hiện đến mức nào? |
-| Impact | Nếu path thành công, hậu quả là gì? |
-| Risk | Mức rủi ro tổng hợp từ likelihood, impact và bối cảnh |
-| Exploitability | Điều kiện và độ khó kỹ thuật để khai thác một điểm yếu cụ thể |
-| Exposure | Attacker có thể tiếp cận tài sản hoặc điểm yếu từ đâu? |
-| Threat capability | Năng lực, quyền truy cập và nguồn lực của nhóm attacker được xét |
-| Control effectiveness | Biện pháp kiểm soát có ngăn, phát hiện hoặc giới hạn path hiệu quả đến đâu? |
+| Attack path | Which steps must an attacker traverse to reach the goal? |
+| Attack path likelihood | Given the current context, how likely is the path to be executed? |
+| Impact | If the path succeeds, what is the consequence? |
+| Risk | Combined risk derived from likelihood, impact, and context |
+| Exploitability | Technical conditions and difficulty of exploiting a specific weakness |
+| Exposure | From where can an attacker reach the asset or weakness? |
+| Threat capability | Capabilities, access, and resources of the considered adversary group |
+| Control effectiveness | How effectively do controls prevent, detect, or limit the path? |
 
-Likelihood không đồng nghĩa với CVSS, severity hoặc impact. CVSS có thể hỗ trợ đánh giá mức độ nghiêm trọng của một vulnerability, nhưng không tự tính likelihood của toàn bộ đường tấn công trong môi trường cụ thể. Một vulnerability có exploitability cao vẫn có thể không tạo được path đến mục tiêu nếu có boundary hiệu quả; một chuỗi nhiều điểm yếu nhỏ có thể tạo thành path khả thi khi kết hợp.
+Likelihood is not synonymous with CVSS, severity, or impact. CVSS can assist in assessing the severity of an individual vulnerability, yet cannot independently compute the likelihood of an entire attack path in a specific environment. A vulnerability with high exploitability may still fail to create a path to the target if effective boundaries exist; a chain of multiple minor weaknesses can combine into a feasible path.
 
-## Vì sao cần ước lượng likelihood theo path?
+## Why estimate likelihood per path?
 
-Đánh giá từng lỗ hổng riêng lẻ có thể bỏ qua cách attacker kết hợp nhiều điều kiện. Một quyền đọc metadata có thể không nghiêm trọng khi đứng riêng, nhưng nếu nó cho phép lấy token, token đó assume được role khác và role mới đọc được dữ liệu production, chuỗi này tạo ra một path đáng chú ý.
+Evaluating vulnerabilities in isolation can overlook how attackers combine multiple conditions. Permission to read metadata may seem minor on its own, yet if it yields a token, that token assumes another role, and that role reads production data, the chain forms a notable path.
 
-Ước lượng theo path giúp:
+Path-based estimation helps:
 
-- Ưu tiên các chuỗi có thể dẫn đến crown jewels hoặc trust boundary quan trọng.
-- Xác định điểm vào và điều kiện cần thiết để attacker tiến sâu.
-- Phát hiện quyền hoặc cấu hình nhỏ nhưng có thể kết hợp thành privilege escalation.
-- So sánh nhiều phương án giảm thiểu theo khả năng cắt edge hoặc phá vỡ prerequisite.
-- Đánh giá tác dụng thực tế của MFA, segmentation, least privilege, hardening và detection.
-- Gắn mức ưu tiên với threat intelligence và bằng chứng exploitation hiện có.
-- Giải thích cho chủ tài sản vì sao một đường cần xử lý trước.
+- Prioritize chains capable of reaching crown jewels or critical trust boundaries.
+- Identify entry points and conditions required for attackers to advance deeper.
+- Detect minor permissions or configs that combine into privilege escalation.
+- Compare mitigation options by their ability to sever edges or break prerequisites.
+- Evaluate the practical effect of MFA, segmentation, least privilege, hardening, and detection.
+- Align priorities with threat intelligence and observed exploitation evidence.
+- Explain to asset owners why one path must be addressed first.
 
-Path likelihood cũng giúp tránh tập trung quá mức vào số lượng CVE. Một hệ thống có nhiều finding severity cao nhưng không reachable có thể ít cấp bách hơn một path gồm misconfiguration, credential exposure và quyền truy cập rộng đang hoạt động.
+Path likelihood also prevents over-focusing on raw CVE counts. A system with many high-severity findings that are unreachable may be less urgent than an active path combining misconfiguration, credential exposure, and broad access permissions.
 
-## Xây dựng attack path trước khi chấm likelihood
+## Build the attack path before scoring likelihood
 
-Không thể đánh giá path nếu các bước, điều kiện và mục tiêu chưa được mô tả rõ. Path nên bắt đầu từ một attacker profile hoặc điểm vào cụ thể và kết thúc tại một mục tiêu có ý nghĩa.
+A path cannot be evaluated if its steps, conditions, and target are not clearly described. A path should begin from a concrete attacker profile or entry point and end at a meaningful target.
 
-### Thành phần của path
+### Path components
 
-- **Initial access:** vị trí hoặc quyền ban đầu, ví dụ Internet, tài khoản người dùng, VPN, endpoint hoặc repository.
-- **Prerequisite:** điều kiện phải có trước khi thực hiện bước tiếp theo.
-- **Technique/action:** hành động như exploit, phishing, token theft, abuse trust hoặc lateral movement.
-- **Intermediate asset:** service, host, identity, queue, control plane hoặc workload trung gian.
-- **Privilege transition:** thay đổi quyền hoặc trust context.
-- **Target asset:** dữ liệu, hệ thống quản trị, production environment hoặc business function.
-- **Success condition:** trạng thái quan sát được cho biết attacker đã đạt mục tiêu.
-- **Control:** preventive, detective hoặc response control ảnh hưởng đến edge.
+- **Initial access:** starting position or privilege, such as Internet, user account, VPN, endpoint, or repository.
+- **Prerequisite:** condition that must exist before executing the next step.
+- **Technique/action:** action such as exploit, phishing, token theft, trust abuse, or lateral movement.
+- **Intermediate asset:** intermediate service, host, identity, queue, control plane, or workload.
+- **Privilege transition:** change in privileges or trust context.
+- **Target asset:** data, management system, production environment, or business function.
+- **Success condition:** observable state indicating the attacker achieved the objective.
+- **Control:** preventive, detective, or responsive control affecting the edge.
 
-### Mô tả edge có thể kiểm chứng
+### Describing verifiable edges
 
-Một edge tốt cần chỉ rõ:
+A good edge should specify:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| From / To | Node nguồn và node đích |
-| Action | Attacker phải thực hiện gì |
-| Required access | Network, identity, role hoặc session cần có |
-| Preconditions | Vulnerability, misconfiguration hoặc trust condition |
-| Evidence | Log, policy, scan, test hoặc configuration reference |
-| Control | Biện pháp ngăn/chặn/phát hiện đang áp dụng |
-| Time window | Điều kiện có hiệu lực trong khoảng thời gian nào |
-| Confidence | Mức độ chắc chắn của bằng chứng |
-| Owner | Nhóm chịu trách nhiệm xác minh |
+| From / To | Source node and destination node |
+| Action | What the attacker must execute |
+| Required access | Network, identity, role, or session needed |
+| Preconditions | Vulnerability, misconfiguration, or trust condition |
+| Evidence | Log, policy, scan, test, or configuration reference |
+| Control | Active preventive/blocking/detective measures |
+| Time window | Timeframe during which the condition is active |
+| Confidence | Certainty level of the evidence |
+| Owner | Team responsible for verification |
 
-Không tạo edge chỉ vì hai service có kết nối. Kết nối network không đồng nghĩa có quyền đọc dữ liệu; quyền gọi API không đồng nghĩa có quyền thực hiện mọi action; và một identity tồn tại không đồng nghĩa attacker có thể chiếm hoặc sử dụng identity đó.
+Never create an edge solely because two services have connectivity. Network connectivity does not imply permission to read data; permission to call an API does not imply permission to perform every action; and an existing identity does not imply an attacker can compromise or use that identity.
 
-## Các yếu tố ảnh hưởng đến likelihood
+## Factors influencing likelihood
 
-Likelihood nên được phân tích từ nhiều yếu tố có quan hệ với nhau. Không phải path nào cũng cần cùng một bộ yếu tố, nhưng đánh giá cần nêu rõ yếu tố nào làm path dễ hơn hoặc khó hơn.
+Likelihood should be analyzed across multiple interrelated factors. Not every path requires the exact same factor set, yet an assessment must explicitly state which factors make the path easier or harder.
 
-### 1. Khả năng tiếp cận điểm vào
+### 1. Entry point reachability
 
-Xem xét attacker có thể tiếp cận điểm vào từ Internet, mạng đối tác, endpoint người dùng, VPN, tenant khác hoặc môi trường nội bộ hay không.
+Examine whether the attacker can reach the entry point from the Internet, partner networks, user endpoints, VPNs, other tenants, or internal environments.
 
-Các dấu hiệu làm likelihood tăng:
+Signals increasing likelihood:
 
-- Endpoint public hoặc không yêu cầu xác thực phù hợp.
-- Dịch vụ quản trị mở rộng đến mạng không tin cậy.
-- API cho phép truy cập từ nhiều tenant mà không có boundary rõ.
-- DNS, routing hoặc firewall mở rộng ngoài dự kiến.
-- Thiết bị hoặc tài khoản có thể truy cập từ xa với kiểm soát yếu.
+- Public endpoints or lacking appropriate authentication.
+- Management services exposed to untrusted networks.
+- APIs permitting multi-tenant access without clear boundaries.
+- DNS, routing, or firewalls opened wider than intended.
+- Devices or accounts remotely accessible with weak controls.
 
-Các dấu hiệu làm likelihood giảm:
+Signals decreasing likelihood:
 
-- Network segmentation được xác minh.
-- Private endpoint và egress allowlist phù hợp.
-- Access gateway yêu cầu identity mạnh và device posture.
-- Điểm vào không reachable từ attacker profile đang xét.
+- Verified network segmentation.
+- Private endpoints and appropriate egress allowlists.
+- Access gateways requiring strong identity and device posture.
+- Entry point unreachable from the evaluated attacker profile.
 
-Không kết luận "không thể truy cập" chỉ dựa trên sơ đồ network. Cần đối chiếu route, firewall, security group, DNS, proxy và kiểm thử reachability có phạm vi.
+Do not conclude "unreachable" based solely on a network diagram. Cross-check routes, firewalls, security groups, DNS, proxies, and scoped reachability tests.
 
-### 2. Mức độ dễ khai thác
+### 2. Ease of exploitation
 
-Xem xét exploit có công khai hay không, cần xác thực hay không, có yêu cầu tương tác người dùng không, độ phức tạp, điều kiện môi trường và khả năng lặp lại.
+Assess whether exploits are public, require authentication, require user interaction, complexity, environmental conditions, and repeatability.
 
-Evidence có thể gồm:
+Evidence may include:
 
-- Advisory của nhà cung cấp và mô tả điều kiện khai thác.
-- Exploit maturity và hoạt động exploitation đã quan sát.
-- Kết quả kiểm tra phiên bản, cấu hình và exposure.
-- Kiểm thử có kiểm soát trên bản sao hoặc môi trường staging.
-- Dữ liệu threat intelligence có nguồn và thời điểm.
+- Vendor advisories and descriptions of exploitation conditions.
+- Exploit maturity and observed exploitation activity.
+- Version, configuration, and exposure check results.
+- Controlled testing on a replica or staging environment.
+- Threat intelligence data with source and timestamp.
 
-Một PoC tồn tại không có nghĩa mọi hệ thống đều bị khai thác dễ dàng. Cần xác minh phiên bản, cấu hình, feature flag, network reachability và prerequisite của đúng tài sản.
+The existence of a PoC does not mean every system is easily exploited. Verify exact versions, configurations, feature flags, network reachability, and prerequisites for the target asset.
 
-### 3. Khả năng chiếm hoặc sử dụng identity
+### 3. Ability to compromise or use identities
 
-Nhiều path phụ thuộc vào việc attacker lấy được credential hoặc token. Cần đánh giá:
+Many paths depend on an attacker obtaining credentials or tokens. Evaluate:
 
-- MFA và phishing resistance.
-- Credential có nằm trong repository, log, image hoặc artifact không.
-- Token lifetime, audience, scope và binding.
-- OIDC trust condition và workload identity policy.
-- Quyền của service account và khả năng impersonation.
-- Secret rotation, revocation và detection.
-- Khả năng dùng credential từ thiết bị hoặc network khác.
+- MFA and phishing resistance.
+- Whether credentials reside in repositories, logs, images, or artifacts.
+- Token lifetimes, audiences, scopes, and binding.
+- OIDC trust conditions and workload identity policies.
+- Service account permissions and impersonation capabilities.
+- Secret rotation, revocation, and detection.
+- Ability to use credentials from different devices or networks.
 
-Không xem một secret bị lộ là path hoàn chỉnh nếu chưa xác minh secret còn hiệu lực, audience phù hợp và quyền đích. Ngược lại, credential ngắn hạn vẫn có thể tạo path nghiêm trọng nếu attacker có thể lấy token liên tục.
+Do not treat an exposed secret as a complete path without verifying whether it is still valid, matches the audience, and holds target permissions. Conversely, short-lived credentials can still form a severe path if an attacker can continuously mint tokens.
 
-### 4. Quyền và trust relationship
+### 4. Permissions and trust relationships
 
-Path dễ thành công hơn khi quyền rộng hoặc trust boundary lỏng:
+Paths succeed more easily when permissions are broad or trust boundaries are loose:
 
-- Wildcard permission hoặc quyền quản trị quá mức.
-- Cross-account role trust không giới hạn principal.
-- Service account có thể impersonate identity khác.
-- Owner hoặc tenant context do client kiểm soát.
-- Role assignment không có approval hoặc expiry.
-- Network service có thể gọi control plane không cần kiểm tra bổ sung.
-- Database role có quyền đọc nhiều schema không liên quan.
+- Wildcard permissions or excessive admin rights.
+- Cross-account role trusts without constrained principals.
+- Service accounts able to impersonate other identities.
+- Owner or tenant context controlled by clients.
+- Role assignments lacking approvals or expirations.
+- Network services able to invoke control planes without extra checks.
+- Database roles authorized to read multiple unrelated schemas.
 
-Đánh giá cần xét cả quyền trực tiếp và quyền có thể kế thừa qua group, role chaining, delegation, federation và policy combination.
+Assess both direct permissions and permissions inheritable through groups, role chaining, delegation, federation, and policy combinations.
 
-### 5. Mức độ sẵn có của mục tiêu và dữ liệu
+### 5. Target and data discoverability
 
-Attacker cần biết tài sản ở đâu, cách xác định nó và điều kiện truy cập. Asset inventory, naming convention, metadata endpoint, error response, public bucket listing hoặc API enumeration có thể làm giảm công sức khám phá. Tuy nhiên, không nên dùng tính khó đoán của ID hoặc tên tài nguyên làm control chính.
+Attackers must know where an asset lives, how to address it, and access conditions. Asset inventories, naming conventions, metadata endpoints, error responses, public bucket listings, or API enumeration can lower discovery effort. However, never rely on hard-to-guess IDs or resource names as a primary control.
 
-### 6. Biện pháp kiểm soát
+### 6. Controls
 
-Phân biệt:
+Distinguish:
 
-- **Preventive controls:** chặn edge hoặc prerequisite, như MFA, patch, network segmentation, least privilege và admission policy.
-- **Detective controls:** phát hiện hành vi, như audit, anomaly detection, EDR, SIEM và alert.
-- **Responsive controls:** giảm thời gian hoặc hậu quả, như revoke credential, isolate host, disable key và incident runbook.
+- **Preventive controls:** block edges or prerequisites, such as MFA, patching, network segmentation, least privilege, and admission policies.
+- **Detective controls:** detect behaviors, such as auditing, anomaly detection, EDR, SIEM, and alerts.
+- **Responsive controls:** reduce dwell time or fallout, such as credential revocation, host isolation, key disabling, and incident runbooks.
 
-Control có thể làm giảm likelihood bằng cách chặn path, tăng khả năng phát hiện sớm hoặc làm attacker khó duy trì hoạt động. Tuy nhiên, detective control không tự động làm path không thể xảy ra. Cần đánh giá độ bao phủ, độ trễ, chất lượng alert và khả năng phản ứng thực tế.
+Controls lower likelihood by blocking paths, enabling earlier detection, or making persistence harder. However, detective controls do not automatically prevent a path from occurring. Assess coverage, latency, alert quality, and real response capability.
 
-### 7. Năng lực và mục tiêu của attacker
+### 7. Attacker capability and objective
 
-Xác định attacker profile rõ ràng:
+Define the attacker profile clearly:
 
-- Attacker không xác thực từ Internet.
-- Người dùng đã xác thực với quyền thấp.
-- Nhân viên nội bộ hoặc contractor.
-- Đối tác có kết nối được tin cậy.
-- Attacker đã chiếm một workload hoặc service account.
-- Nhóm có nguồn lực, kỹ năng và khả năng duy trì truy cập cao.
+- Unauthenticated Internet attacker.
+- Authenticated low-privilege user.
+- Internal employee or contractor.
+- Partner with trusted connectivity.
+- Attacker who already compromised a workload or service account.
+- Group with high resources, skill, and persistence capability.
 
-Likelihood thay đổi theo profile. Một path cần quyền VPN nội bộ có thể khó với attacker Internet nhưng khả thi với tài khoản contractor bị chiếm. Không gộp mọi attacker thành một giả định chung.
+Likelihood varies by profile. A path requiring internal VPN access may be hard for an Internet attacker yet feasible via a compromised contractor account. Do not collapse all attackers into a single generic assumption.
 
-## Đánh giá likelihood cho từng bước và toàn path
+## Assessing likelihood per step and for the full path
 
-Path nhiều bước cần được phân tích theo điều kiện. Nếu một bước bắt buộc có xác suất thấp, nó có thể là điểm nghẽn; nhưng không nên nhân các xác suất đơn giản khi các bước phụ thuộc nhau hoặc dùng chung nguyên nhân.
+Multi-step paths must be analyzed conditionally. If one mandatory step has low probability, it can act as a bottleneck; however, do not simply multiply probabilities when steps are dependent or share a common cause.
 
-### Cách tiếp cận định tính
+### Qualitative approach
 
-Một thang định tính dễ dùng:
+An easy-to-use qualitative scale:
 
-| Mức | Diễn giải | Dấu hiệu điển hình |
+| Level | Interpretation | Typical indicators |
 |---|---|---|
-| Rất thấp | Khó thực hiện trong bối cảnh hiện tại; prerequisite hiếm hoặc boundary mạnh | Không reachable từ attacker profile; cần nhiều điều kiện đặc biệt; control đã được kiểm thử hiệu quả |
-| Thấp | Có thể xảy ra nhưng cần điều kiện hoặc kỹ năng đáng kể | Exposure hạn chế, exploit khó, identity mạnh hoặc có nhiều bước xác minh |
-| Trung bình | Có đường thực hiện thực tế với một số prerequisite phổ biến | Endpoint reachable, một số control còn thiếu hoặc quyền tương đối rộng |
-| Cao | Dễ tiếp cận và có cách thực hiện đã biết, control yếu hoặc thiếu | Public exposure, exploit đáng tin cậy, credential dễ lấy, quyền đích rộng |
-| Rất cao | Đang bị khai thác hoặc path gần như trực tiếp với attacker profile | Exploitation được xác nhận trong môi trường tương tự/đích; điều kiện gần như sẵn có |
+| Very low | Difficult in current context; rare prerequisites or strong boundaries | Unreachable from attacker profile; requires multiple special conditions; tested effective controls |
+| Low | Possible but requires substantial conditions or skill | Limited exposure, hard exploit, strong identity, or multiple verification steps |
+| Medium | Practical execution path with several common prerequisites | Reachable endpoint, some missing controls, or relatively broad permissions |
+| High | Easily reachable with known execution techniques and weak/missing controls | Public exposure, reliable exploit, easily obtained credentials, broad target permissions |
+| Very high | Actively exploited or nearly direct path for the attacker profile | Confirmed exploitation in similar/target environments; conditions nearly ready |
 
-Thang này cần được điều chỉnh theo tổ chức. Mỗi mức phải có mô tả và evidence expectation để hai nhóm không gán mức khác nhau cho cùng một path.
+This scale must be calibrated to the organization. Every level needs criteria and evidence expectations so two teams do not assign different levels to the same path.
 
-### Đánh giá từng edge
+### Assessing each edge
 
-Có thể chấm từng edge theo các chiều:
+Each edge can be evaluated across these dimensions:
 
-| Chiều đánh giá | Câu hỏi |
+| Evaluation dimension | Question |
 |---|---|
-| Reachability | Attacker có thể tiếp cận bước này không? |
-| Prerequisite availability | Điều kiện cần có phổ biến hay hiếm? |
-| Exploit maturity | Kỹ thuật khai thác đã biết, dễ lặp lại hay còn lý thuyết? |
-| Required skill/resources | Cần kỹ năng, thiết bị, thời gian hoặc quyền gì? |
-| Identity barrier | MFA, token binding, approval hoặc device trust có cản không? |
-| Control strength | Control có chặn hoặc phát hiện edge trong thực tế không? |
-| Evidence quality | Có bằng chứng runtime/test hay chỉ là giả định thiết kế? |
-| Time sensitivity | Điều kiện có đang tồn tại và còn hiệu lực không? |
+| Reachability | Can the attacker reach this step? |
+| Prerequisite availability | Are required conditions common or rare? |
+| Exploit maturity | Is the technique known, repeatable, or still theoretical? |
+| Required skill/resources | What skill, tooling, time, or privileges are needed? |
+| Identity barrier | Do MFA, token binding, approvals, or device trust impede it? |
+| Control strength | Do controls block or detect the edge in practice? |
+| Evidence quality | Is there runtime/test evidence, or only design assumptions? |
+| Time sensitivity | Do conditions currently exist and remain active? |
 
-Sau đó xác định edge nào là prerequisite bắt buộc, edge nào có thể thay thế và edge nào là nhánh song song. Path có nhiều nhánh thay thế có thể vẫn có likelihood cao dù một edge cụ thể khó khai thác.
+Then identify which edges are mandatory prerequisites, which can be substituted, and which are parallel branches. A path with multiple alternative branches can still carry high likelihood even if one specific edge is difficult to exploit.
 
-### Không nhân xác suất một cách máy móc
+### Do not mechanically multiply probabilities
 
-Nếu các bước độc lập và xác suất đã được ước lượng đúng, phép nhân có thể là mô hình tham khảo. Trong thực tế, các bước thường phụ thuộc:
+If steps were independent and probabilities accurately estimated, multiplication could serve as a reference model. In practice, steps are frequently dependent:
 
-- Một credential bị lộ có thể đồng thời mở nhiều bước tiếp theo.
-- Một control như MFA có thể ảnh hưởng nhiều edge cùng lúc.
-- Một exploit thành công có thể cung cấp quyền hoặc thông tin làm bước sau dễ hơn.
-- Các bước có thể dùng chung một prerequisite hoặc cùng bị ảnh hưởng bởi một sự cố.
-- Attacker có thể chọn một trong nhiều nhánh thay thế.
+- A single leaked credential can simultaneously unlock multiple subsequent steps.
+- A single control like MFA can affect multiple edges at once.
+- A successful exploit can provide privileges or information making subsequent steps easier.
+- Steps may share a single prerequisite or be affected together by one incident.
+- Attackers can choose among multiple alternative branches.
 
-Vì vậy, không nên lấy điểm số từng bước rồi nhân để tạo ra một xác suất có vẻ chính xác. Với path phức tạp, dùng attack graph, conditional scenario hoặc đánh giá định tính có giải thích thường phù hợp hơn.
+Therefore, do not take step scores and multiply them to produce a falsely precise probability. For complex paths, attack graphs, conditional scenarios, or explained qualitative assessments are usually more appropriate.
 
-## Mô hình điểm số có thể hiệu chỉnh
+## Calibrated scoring models
 
-Một tổ chức có thể dùng scorecard để tạo tính nhất quán. Scorecard là công cụ hỗ trợ quyết định, không phải xác suất thống kê trừ khi đã có dữ liệu và mô hình hiệu chỉnh phù hợp.
+An organization may use a scorecard for consistency. A scorecard is a decision-support aid, not statistical probability unless calibrated against appropriate data and models.
 
-Ví dụ thang điểm mỗi chiều từ 1 đến 5:
+Example 1–5 scale per factor:
 
-| Yếu tố | 1 điểm | 3 điểm | 5 điểm |
+| Factor | 1 point | 3 points | 5 points |
 |---|---|---|---|
-| Reachability | Không reachable trong scope | Reachable qua boundary hạn chế | Public hoặc dễ tiếp cận |
-| Exploit maturity | Chưa có phương thức khả thi | Có kỹ thuật nhưng cần điều kiện | Exploit tin cậy hoặc exploitation đã xác nhận |
-| Prerequisite | Nhiều điều kiện hiếm | Một số điều kiện có thể đạt | Điều kiện phổ biến hoặc đã sẵn có |
-| Identity barrier | Strong auth và binding hiệu quả | Có MFA nhưng còn điểm yếu | Credential/token dễ lấy hoặc kiểm soát yếu |
-| Privilege transition | Quyền bị giới hạn và tách biệt | Có quyền mở rộng một phần | Dễ đạt quyền cao hoặc cross-boundary |
-| Control effectiveness | Preventive control đã test | Control một phần hoặc coverage không đều | Thiếu control hoặc bypass dễ |
+| Reachability | Unreachable in scope | Reachable across constrained boundary | Public or easily reachable |
+| Exploit maturity | No feasible method | Technique exists with conditions | Reliable exploit or confirmed exploitation |
+| Prerequisite | Multiple rare conditions | Some achievable conditions | Common or already present conditions |
+| Identity barrier | Strong auth and effective binding | MFA present with gaps | Credentials/tokens easily obtained or weak controls |
+| Privilege transition | Bounded and separated privileges | Partial expansion capability | Easy high-privilege or cross-boundary access |
+| Control effectiveness | Tested preventive controls | Partial controls or uneven coverage | Missing controls or easy bypass |
 
-Điểm 2 và 4 có thể dùng cho trạng thái trung gian. Tổ chức cần quy định chiều nào là bắt buộc, cách xử lý dữ liệu thiếu và cách hiệu chỉnh score bằng incident/test history.
+Scores 2 and 4 can represent intermediate states. The organization must specify which dimensions are mandatory, how missing data is handled, and how scores are calibrated using incident/test history.
 
-### Ví dụ cách tổng hợp
+### Example aggregation approach
 
-Có thể dùng quy tắc đơn giản:
+A simple rule set can be used:
 
-- Gán mức từng yếu tố theo rubric.
-- Xác định prerequisite bắt buộc và edge thay thế.
-- Đặt mức path theo edge bottleneck và khả năng có nhánh khác.
-- Tăng mức khi có exploitation evidence đáng tin.
-- Giảm mức chỉ khi preventive control được xác minh trên đúng path.
-- Ghi confidence và uncertainty riêng.
+- Assign levels per factor using the rubric.
+- Identify mandatory prerequisites and alternative edges.
+- Base path level on bottleneck edges and presence of alternative branches.
+- Increase level when reliable exploitation evidence exists.
+- Decrease level only when preventive controls are verified on the exact path.
+- Record confidence and uncertainty separately.
 
-Không lấy trung bình cộng mọi điểm một cách máy móc. Một edge bắt buộc rất khó có thể giới hạn path, nhưng một nhánh bypass song song có thể làm path vẫn dễ. Một control mạnh ở ingress không có ý nghĩa nếu attacker có một initial access khác.
+Never mechanically average all scores. One very difficult mandatory edge can constrain a path, yet a parallel bypass branch can keep the path easy. A strong ingress control is meaningless if an attacker has another initial access route.
 
-## Likelihood, impact và risk
+## Likelihood, impact, and risk
 
-Likelihood trả lời "có khả năng xảy ra đến mức nào?". Impact trả lời "nếu thành công thì hậu quả ra sao?". Risk kết hợp hai yếu tố cùng bối cảnh tổ chức.
+Likelihood answers "how likely is this to happen?" Impact answers "if it succeeds, what is the consequence?" Risk combines both factors alongside organizational context.
 
-Ví dụ:
+Examples:
 
-| Path | Likelihood | Impact | Nhận định |
+| Path | Likelihood | Impact | Assessment |
 |---|---|---|---|
-| Public API đến dữ liệu marketing đã công khai | Cao | Thấp | Cần xem xét abuse, nhưng tác động dữ liệu hạn chế |
-| Tài khoản nội bộ đến production admin qua role trust | Trung bình | Rất cao | Có thể cần ưu tiên cao do impact |
-| Lỗ hổng trên host cô lập, không có route đến dữ liệu quan trọng | Thấp | Trung bình | Cần xử lý theo exposure và khả năng thay đổi |
-| Credential CI bị lộ, có thể phát hành image và deploy production | Cao khi credential còn hiệu lực | Rất cao | Cần xử lý khẩn cấp và điều tra supply chain |
+| Public API to already-public marketing data | High | Low | Check for abuse, though data impact is limited |
+| Internal account to production admin via role trust | Medium | Very high | Likely high priority due to impact |
+| Vulnerability on isolated host with no route to critical data | Low | Medium | Handle according to exposure and changeability |
+| Exposed CI credential able to publish images and deploy to production | High while credential is valid | Very high | Urgent remediation and supply chain investigation |
 
-Không nên dùng một ma trận likelihood-impact mà bỏ qua uncertainty, control dependency, asset criticality và thời gian. Một path likelihood thấp nhưng impact thảm khốc có thể cần preventive control mạnh. Một path likelihood cao nhưng impact thấp vẫn cần rate limit hoặc abuse control.
+Never use a likelihood-impact matrix while ignoring uncertainty, control dependencies, asset criticality, and time. A low-likelihood path with catastrophic impact may still demand strong preventive controls. A high-likelihood, low-impact path still needs rate limits or abuse controls.
 
-## Confidence và uncertainty
+## Confidence and uncertainty
 
-Confidence mô tả mức độ tin cậy của evidence dùng để đưa ra đánh giá. Nó không phải likelihood. Hai path cùng được đánh giá likelihood cao có thể có confidence khác nhau nếu một path được xác minh bằng test/runtime evidence còn path kia chỉ dựa trên sơ đồ và giả định.
+Confidence describes how trustworthy the evidence backing an assessment is. It is not likelihood. Two paths both rated high likelihood may have different confidence if one was verified by test/runtime evidence while the other rests solely on diagrams and assumptions.
 
-### Thang confidence gợi ý
+### Suggested confidence scale
 
-| Mức | Diễn giải | Evidence điển hình |
+| Level | Interpretation | Typical evidence |
 |---|---|---|
-| Cao | Nhiều nguồn độc lập, mới và phù hợp với path | Runtime configuration, audit, test có kiểm soát và owner xác nhận |
-| Trung bình | Có một số evidence đáng tin nhưng còn khoảng trống | Config snapshot và một phần telemetry; chưa test toàn path |
-| Thấp | Chủ yếu dựa vào giả định hoặc tài liệu cũ | Diagram, scan cũ hoặc mô tả chưa được xác minh |
+| High | Multiple independent, recent sources matching the path | Runtime configuration, audits, controlled tests, and owner confirmation |
+| Medium | Some reliable evidence with remaining gaps | Config snapshots and partial telemetry; full path not yet tested |
+| Low | Mostly based on assumptions or outdated docs | Diagrams, old scans, or unverified descriptions |
 
-Ghi rõ:
+Document clearly:
 
-- Giả định về attacker profile.
-- Thời điểm và môi trường evidence được thu thập.
-- Tài sản hoặc edge chưa quan sát được.
-- Sampling, log gap và collector failure.
-- Control chưa được test hoặc có thể bị bypass.
-- Thông tin threat intelligence đã cũ hoặc chưa xác minh.
-- Nhánh thay thế chưa được đánh giá.
+- Assumptions about the attacker profile.
+- Timestamp and environment of evidence collection.
+- Unobserved assets or edges.
+- Sampling, log gaps, and collector failures.
+- Untested or potentially bypassable controls.
+- Stale or unverified threat intelligence.
+- Unevaluated alternative branches.
 
-Khi evidence thiếu, không tự động đặt likelihood thấp. Có thể đặt mức tạm thời bảo thủ hoặc ghi "unknown" cho đến khi có thêm bằng chứng. Unknown là trạng thái hợp lệ, giúp tổ chức nhìn thấy blind spot.
+When evidence is missing, do not automatically assign low likelihood. Assign a conservative provisional rating or mark "unknown" until more evidence is gathered. Unknown is a valid state that reveals blind spots to the organization.
 
-## Evidence dùng để hiệu chỉnh likelihood
+## Evidence used to calibrate likelihood
 
-### Exposure và reachability
+### Exposure and reachability
 
-- Network topology, route table, firewall/security group.
-- DNS, WAF, proxy, load balancer và egress configuration.
-- Internet exposure scan và asset inventory.
-- Kiểm thử reachability trong phạm vi được phép.
+- Network topologies, route tables, firewalls/security groups.
+- DNS, WAF, proxies, load balancers, and egress configurations.
+- Internet exposure scans and asset inventories.
+- Reachability testing within approved scope.
 
-### Vulnerability và exploitability
+### Vulnerability and exploitability
 
-- Version và patch inventory.
-- Vulnerability advisory, vendor bulletin và exploit maturity.
-- Scan result, configuration check và test result.
-- Bằng chứng về prerequisite và điều kiện khai thác.
+- Version and patch inventories.
+- Vulnerability advisories, vendor bulletins, and exploit maturity.
+- Scan results, configuration checks, and test results.
+- Evidence of prerequisites and exploitation conditions.
 
-### Identity và privilege
+### Identity and privilege
 
-- IAM policy, trust relationship và role assignment.
-- MFA, conditional access, token audience/scope/lifetime.
-- Service account, workload identity và secret exposure.
-- Audit event, access review và privilege graph.
+- IAM policies, trust relationships, and role assignments.
+- MFA, conditional access, token audiences/scopes/lifetimes.
+- Service accounts, workload identities, and secret exposure.
+- Audit events, access reviews, and privilege graphs.
 
 ### Control effectiveness
 
-- Kết quả kiểm thử preventive control.
-- Alert coverage, detection latency và incident history.
+- Preventive control test results.
+- Alert coverage, detection latency, and incident history.
 - EDR/identity/network telemetry.
-- Firewall deny, policy evaluation và admission decision.
-- Incident exercise và response runbook test.
+- Firewall denials, policy evaluations, and admission decisions.
+- Incident exercises and response runbook tests.
 
 ### Threat context
 
-- Threat intelligence có nguồn, thời điểm và mức độ tin cậy.
-- Hoạt động exploitation được xác nhận trong ngành hoặc môi trường tương tự.
-- Attacker objective và năng lực được giả định.
-- Tần suất tiếp xúc với attacker và giá trị mục tiêu.
+- Threat intelligence with source, timestamp, and reliability.
+- Confirmed exploitation activity in the industry or similar environments.
+- Assumed attacker objectives and capabilities.
+- Exposure frequency to attackers and target value.
 
-Evidence cần gắn với path edge cụ thể. Một báo cáo scan toàn hệ thống không tự chứng minh edge đang reachable; một alert không tự chứng minh attacker đã vượt qua control.
+Evidence must tie to a specific path edge. A system-wide scan report does not prove an edge is reachable; an alert does not prove an attacker bypassed a control.
 
-## Attack graph và các nhánh thay thế
+## Attack graphs and alternative branches
 
-Attack graph biểu diễn nhiều path có thể dẫn đến cùng một mục tiêu. Nó giúp nhận diện điểm hội tụ, node có nhiều kết nối và control có thể cắt nhiều đường cùng lúc.
+An attack graph represents multiple paths that can lead to the same target. It surfaces convergence points, highly connected nodes, and controls capable of severing multiple paths at once.
 
 ~~~mermaid
 flowchart TD
@@ -357,208 +357,208 @@ flowchart TD
     DATA --> GOAL[Data exfiltration]
 ~~~
 
-Trong ví dụ, có hai initial access path: public API và tài khoản nhân viên. Cả hai có thể hội tụ tại workload role. Chỉ vá public API không loại bỏ path qua identity provider; chỉ tăng MFA không giải quyết quyền workload quá rộng. Attack graph giúp tìm control chung như giảm quyền role, giới hạn KMS access và kiểm soát egress.
+In this example, there are two initial access paths: a public API and an employee account. Both can converge on the workload role. Patching only the public API does not eliminate the identity provider path; strengthening MFA alone does not fix overly broad workload permissions. Attack graphs highlight shared controls such as shrinking role permissions, restricting KMS access, and controlling egress.
 
-### Cut set và điểm kiểm soát
+### Cut sets and control points
 
-Cut set là tập node/edge mà nếu được chặn hiệu quả, các path đã mô hình hóa không thể đến mục tiêu qua các tuyến đó. Một control ở điểm hội tụ có thể giảm nhiều path hơn control chỉ bảo vệ một điểm vào.
+A cut set is a set of nodes/edges that, if effectively blocked, prevents modeled paths from reaching the target via those routes. A control at a convergence point can mitigate more paths than a control guarding a single entry point.
 
-Ví dụ:
+Examples:
 
-- Giới hạn quyền của workload role có thể chặn nhiều initial access path cùng hội tụ.
-- Tách admin identity khỏi workload identity giảm khả năng dùng một credential để đi qua nhiều boundary.
-- Egress allowlist có thể giới hạn data exfiltration dù attacker đã đọc được dữ liệu.
-- Immutable backup và separation of duties giảm tác động của path phá hoại dữ liệu.
+- Restricting a workload role's permissions can block multiple converging initial access paths.
+- Separating admin identities from workload identities limits using one credential across multiple boundaries.
+- Egress allowlists can curb data exfiltration even if an attacker reads data.
+- Immutable backups and separation of duties reduce the impact of data destruction paths.
 
-Không nên giả định một cut set là tuyệt đối. Attacker có thể tìm node hoặc edge thay thế; cần rà soát path mới sau khi thay đổi kiến trúc và kiểm thử control.
+Do not assume a cut set is absolute. Attackers may find alternative nodes or edges; re-check for new paths after architectural changes and test controls.
 
-## Ví dụ: từ credential CI đến production data
+## Example: from CI credential to production data
 
-Một pipeline CI có quyền phát hành container image và dùng workload identity để triển khai production. Nếu credential hoặc workflow bị chiếm, attacker có thể sửa artifact, triển khai mã độc và dùng quyền của workload để truy cập dữ liệu.
+A CI pipeline is authorized to publish container images and uses a workload identity to deploy to production. If credentials or workflows are compromised, an attacker can alter artifacts, deploy malicious code, and use the workload's permissions to access data.
 
-### Path giả định
+### Hypothesized path
 
-1. Attacker lấy được quyền ghi vào repository hoặc workflow.
-2. Attacker sửa pipeline hoặc build input.
-3. CI chạy workflow bằng identity có quyền phát hành.
-4. Artifact độc hại được ký hoặc đẩy vào registry.
-5. Deployment pipeline chấp nhận artifact và triển khai.
-6. Workload dùng service identity có quyền đọc dữ liệu.
-7. Attacker điều khiển workload và lấy dữ liệu.
+1. Attacker gains write access to the repository or workflow.
+2. Attacker modifies the pipeline or build inputs.
+3. CI runs the workflow using an identity authorized to publish.
+4. Malicious artifact is signed or pushed to the registry.
+5. Deployment pipeline accepts the artifact and deploys it.
+6. Workload uses a service identity authorized to read data.
+7. Attacker controls the workload and extracts data.
 
-### Đánh giá từng bước
+### Step-by-step assessment
 
-| Bước | Điều kiện cần | Evidence cần có | Control ảnh hưởng likelihood |
+| Step | Required condition | Required evidence | Controls affecting likelihood |
 |---|---|---|---|
-| Repository compromise | Quyền ghi hoặc token bị chiếm | Branch protection, audit, identity event | MFA phishing-resistant, protected branch, review |
-| Workflow tampering | Có thể sửa workflow hoặc build input | Workflow history, code review, policy | CODEOWNERS, signed commit, protected environment |
-| CI identity abuse | Workflow nhận được quyền phát hành | OIDC trust policy, token claims, IAM audit | Subject/audience restriction, short-lived token |
-| Artifact substitution | Có thể phát hành artifact không được duyệt | Digest, signature, provenance, registry audit | Attestation verification, immutable digest |
-| Unauthorized deployment | Deployment chấp nhận artifact không hợp lệ | Admission event, deployment manifest | Admission policy, approval, environment separation |
-| Workload data access | Runtime identity có quyền đọc dữ liệu | IAM policy, DB audit, runtime identity | Least privilege, resource scope, segmentation |
-| Exfiltration | Workload có thể gửi dữ liệu ra ngoài | Egress logs, proxy, DLP, storage audit | Egress allowlist, alert, response control |
+| Repository compromise | Write permission or stolen token | Branch protection, audits, identity events | Phishing-resistant MFA, protected branches, reviews |
+| Workflow tampering | Can edit workflows or build inputs | Workflow history, code reviews, policies | CODEOWNERS, signed commits, protected environments |
+| CI identity abuse | Workflow receives publish privileges | OIDC trust policy, token claims, IAM audits | Subject/audience restrictions, short-lived tokens |
+| Artifact substitution | Can publish unapproved artifacts | Digests, signatures, provenance, registry audits | Attestation verification, immutable digests |
+| Unauthorized deployment | Deployment accepts invalid artifacts | Admission events, deployment manifests | Admission policies, approvals, environment separation |
+| Workload data access | Runtime identity has data read access | IAM policies, DB audits, runtime identities | Least privilege, resource scope, segmentation |
+| Exfiltration | Workload can send data externally | Egress logs, proxies, DLP, storage audits | Egress allowlists, alerts, response controls |
 
-### Đánh giá tổng thể
+### Overall assessment
 
-Giả sử repository được bảo vệ tốt nhưng CI identity có trust condition rộng, registry cho phép tag mutable và deployment chỉ kiểm tra tag. Path vẫn có thể ở mức trung bình hoặc cao tùy attacker profile, vì một điểm yếu ở CI có thể vượt qua nhiều bước.
+Suppose the repository is well protected, yet the CI identity has a broad trust condition, the registry allows mutable tags, and deployment checks only tags. The path may still rate medium or high depending on attacker profile, because one CI flaw can bypass multiple steps.
 
-Nếu workflow identity được giới hạn vào protected branch, artifact cần provenance và signature hợp lệ, deployment dùng digest bất biến và workload chỉ có quyền đọc một tập dữ liệu nhỏ, likelihood của path giảm đáng kể. Tuy nhiên, cần kiểm tra các đường khác như runner compromise, dependency substitution, secret trong build log và quyền quản trị registry.
+If the workflow identity is restricted to protected branches, artifacts require valid provenance and signatures, deployment uses immutable digests, and the workload only has read permissions on a small dataset, path likelihood drops substantially. Still, check other routes such as runner compromise, dependency substitution, secrets in build logs, and registry admin permissions.
 
-## Ví dụ: path từ public API đến dữ liệu tenant khác
+## Example: path from public API to another tenant's data
 
-Một API public có chức năng export báo cáo. Attacker đã xác thực bằng tài khoản tenant A và gửi tenant ID của tenant B. Nếu backend dùng tenant ID từ request thay vì xác minh membership, attacker có thể đọc dữ liệu tenant B.
+A public API provides a report export feature. An attacker authenticated as tenant A submits tenant B's tenant ID. If the backend uses the tenant ID from the request instead of verifying membership, the attacker can read tenant B's data.
 
-Các yếu tố likelihood:
+Likelihood factors:
 
-- Endpoint public và dễ tiếp cận.
-- Attacker chỉ cần tài khoản thường, không cần quyền admin.
-- API nhận tenant ID từ client.
-- Query không có tenant-scoped authorization.
-- Response trả dữ liệu đầy đủ.
-- Không có alert cho cross-tenant access.
+- Endpoint is public and easily reachable.
+- Attacker only needs a standard account, no admin privileges.
+- API accepts tenant ID from the client.
+- Query lacks tenant-scoped authorization.
+- Response returns full data.
+- No alert exists for cross-tenant access.
 
-Path có ít prerequisite và dễ lặp lại, nên likelihood có thể cao. Một control hiệu quả cần enforce tenant context server-side và row-level authorization trong backend. WAF hoặc rate limit có thể hỗ trợ giảm abuse nhưng không sửa lỗi authorization gốc.
+The path has few prerequisites and is easily repeatable, so likelihood can be high. Effective controls must enforce tenant context server-side and row-level authorization in the backend. A WAF or rate limit can help slow abuse, yet does not fix the underlying authorization flaw.
 
-Evidence cần thu thập gồm API contract, code path, tenant membership source, query plan, authorization decision, access log, test với hai tenant giả lập và audit event. Không thử truy cập dữ liệu tenant thật ngoài scope.
+Evidence to collect includes the API contract, code path, tenant membership source, query plan, authorization decisions, access logs, tests with two synthetic tenants, and audit events. Never attempt to access real out-of-scope tenant data.
 
-## Phân biệt likelihood trước và sau kiểm soát
+## Distinguishing pre-control and post-control likelihood
 
-Đánh giá inherent likelihood mô tả path trước khi tính đến các control đang có hoặc theo giả định baseline. Residual likelihood mô tả khả năng còn lại sau khi xét control đã triển khai và hiệu quả được xác minh.
+Inherent likelihood describes the path before accounting for existing controls or under a baseline assumption. Residual likelihood describes remaining likelihood after accounting for deployed controls with verified effectiveness.
 
-Không phải tổ chức nào cũng cần hai score riêng, nhưng nếu sử dụng thì phải định nghĩa rõ:
+Not every organization needs two separate scores, but if used, define them clearly:
 
-- **Inherent likelihood:** điều kiện path nếu không tính control đang xét.
-- **Residual likelihood:** điều kiện path sau control thực tế.
-- **Target likelihood:** mức tổ chức muốn đạt sau remediation.
+- **Inherent likelihood:** path conditions without counting the evaluated controls.
+- **Residual likelihood:** path conditions after real controls.
+- **Target likelihood:** level the organization aims to reach after remediation.
 
-Chỉ giảm residual likelihood khi có evidence cho thấy control hoạt động trên đúng edge. Một policy được cấu hình nhưng không enforce ở runtime không phải control hiệu quả. Một alert tồn tại nhưng không có owner hoặc không được xử lý trong thời gian phù hợp cũng không đủ để giảm likelihood đáng kể.
+Reduce residual likelihood only when evidence demonstrates the control operates on the exact edge. A configured policy not enforced at runtime is not an effective control. An existing alert with no owner or timely handling is likewise insufficient to materially lower likelihood.
 
-## Khi nào cần cập nhật likelihood?
+## When must likelihood be updated?
 
-Likelihood thay đổi theo thời gian. Đánh giá cũ có thể mất giá trị khi:
+Likelihood changes over time. Stale assessments lose validity when:
 
-- Tài sản được public hoặc chuyển sang network zone khác.
-- Có exploit mới hoặc exploitation được xác nhận.
-- Credential, token hoặc key bị lộ.
-- IAM trust, role hoặc permission thay đổi.
-- Thêm vendor, partner, integration hoặc service account.
-- Control bị tắt, bypass, lỗi hoặc hết coverage.
-- Deployment, image, schema hoặc feature flag thay đổi.
-- Attacker profile và threat intelligence thay đổi.
-- Có incident, near miss hoặc kết quả red team/pentest mới.
-- Một path thay thế được phát hiện.
+- An asset becomes public or moves to another network zone.
+- New exploits appear or active exploitation is confirmed.
+- Credentials, tokens, or keys are exposed.
+- IAM trusts, roles, or permissions change.
+- Vendors, partners, integrations, or service accounts are added.
+- Controls are disabled, bypassed, misconfigured, or lose coverage.
+- Deployments, images, schemas, or feature flags change.
+- Attacker profiles and threat intelligence evolve.
+- New incidents, near misses, or red team/pentest results arise.
+- An alternative path is discovered.
 
-Đặt review cadence theo criticality và volatility. Path đến production control plane, identity provider, payment, key management hoặc dữ liệu nhạy cảm cần được xem xét thường xuyên hơn. Sự kiện thay đổi có thể kích hoạt đánh giá ngay, không chờ đến kỳ review.
+Set review cadences based on criticality and volatility. Paths to production control planes, identity providers, payments, key management, or sensitive data need more frequent reviews. Change events can trigger immediate reassessment without waiting for the scheduled review.
 
-## Thiết kế Attack path likelihood inventory
+## Designing an attack path likelihood inventory
 
-Mỗi path cần một record có thể truy nguyên:
+Each path needs a traceable record:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Path ID | Định danh ổn định |
-| Path name | Tên mô tả mục tiêu và hướng đi |
-| Objective | Dữ liệu/hệ thống/hành động attacker muốn đạt |
-| Attacker profile | Initial access và năng lực giả định |
-| Start node | Điểm vào ban đầu |
-| Target node | Tài sản/mục tiêu cuối |
-| Nodes and edges | Chuỗi bước, prerequisite và action |
-| Required access | Network, identity, role và token |
-| Evidence | Config, audit, scan, test và threat intel |
-| Existing controls | Preventive, detective và response |
-| Likelihood | Mức đánh giá và rationale |
-| Confidence | Cao, trung bình, thấp hoặc unknown |
-| Impact | Hậu quả nếu path thành công |
-| Residual risk | Mức rủi ro sau control |
-| Alternatives | Nhánh thay thế hoặc bypass |
-| Owner | Team quản lý path/node |
-| Mitigation | Control cần triển khai |
-| Review trigger | Thay đổi cần đánh giá lại |
-| Last verified | Thời điểm evidence được xác minh |
+| Path ID | Stable identifier |
+| Path name | Descriptive name of target and trajectory |
+| Objective | Data/system/action the attacker wants to achieve |
+| Attacker profile | Initial access and assumed capabilities |
+| Start node | Initial entry point |
+| Target node | Final asset/objective |
+| Nodes and edges | Sequence of steps, prerequisites, and actions |
+| Required access | Network, identity, role, and tokens |
+| Evidence | Configs, audits, scans, tests, and threat intel |
+| Existing controls | Preventive, detective, and responsive |
+| Likelihood | Assessment level and rationale |
+| Confidence | High, medium, low, or unknown |
+| Impact | Consequence if the path succeeds |
+| Residual risk | Risk level post-controls |
+| Alternatives | Alternative branches or bypasses |
+| Owner | Team managing the path/nodes |
+| Mitigation | Controls to implement |
+| Review trigger | Changes requiring reassessment |
+| Last verified | Timestamp when evidence was verified |
 
-Không chỉ lưu một score. Rationale, evidence, assumptions và owner mới giúp người khác có thể kiểm tra hoặc cập nhật đánh giá.
+Do not store just a score. Rationale, evidence, assumptions, and owners are what enable others to verify or update the assessment.
 
-## Quy trình khám phá và đánh giá Attack path likelihood
+## Process for discovering and assessing attack path likelihood
 
-### 1. Chọn mục tiêu và attacker profile
+### 1. Select target and attacker profile
 
-Xác định tài sản quan trọng, mục tiêu attacker và điểm xuất phát. Mô tả rõ attacker là bên ngoài, người dùng đã xác thực, insider, partner hay attacker đã chiếm một workload.
+Identify critical assets, attacker objective, and starting point. Clearly specify whether the attacker is external, authenticated user, insider, partner, or has already compromised a workload.
 
-### 2. Dựng attack graph
+### 2. Build the attack graph
 
-Liệt kê node, edge, prerequisite, identity, trust boundary và nhánh thay thế. Chỉ giữ path có điều kiện kỹ thuật và nghiệp vụ có thể giải thích.
+List nodes, edges, prerequisites, identities, trust boundaries, and alternative branches. Retain only paths with explainable technical and business conditions.
 
-### 3. Xác minh reachability và prerequisite
+### 3. Verify reachability and prerequisites
 
-Đối chiếu network route, endpoint, IAM, token, resource policy, vulnerability và runtime state. Ghi rõ điều kiện đã xác minh và điều kiện còn giả định.
+Cross-check network routes, endpoints, IAM, tokens, resource policies, vulnerabilities, and runtime state. Explicitly distinguish verified conditions from remaining assumptions.
 
-### 4. Đánh giá từng edge
+### 4. Evaluate each edge
 
-Xem xét exposure, exploit maturity, required skill, identity barrier, privilege transition, control effectiveness và thời gian hiệu lực. Không suy rộng một điểm yếu sang mọi node.
+Examine exposure, exploit maturity, required skill, identity barriers, privilege transitions, control effectiveness, and validity windows. Do not generalize one weakness across all nodes.
 
-### 5. Ước lượng likelihood toàn path
+### 5. Estimate full-path likelihood
 
-Xác định prerequisite bắt buộc, dependency, nhánh thay thế và điểm nghẽn. Dùng rubric định tính hoặc scorecard đã hiệu chỉnh; không nhân điểm một cách máy móc.
+Identify mandatory prerequisites, dependencies, alternative branches, and bottlenecks. Use a qualitative rubric or calibrated scorecard; do not multiply scores mechanically.
 
-### 6. Ghi confidence và uncertainty
+### 6. Record confidence and uncertainty
 
-Đánh giá chất lượng evidence, sampling, thời điểm, coverage, giả định và khoảng trống. Nếu chưa đủ dữ liệu, ghi unknown hoặc đánh giá tạm thời có giải thích.
+Assess evidence quality, sampling, recency, coverage, assumptions, and gaps. If data is insufficient, record unknown or a provisional rating with explanation.
 
-### 7. Đánh giá impact và chọn control
+### 7. Assess impact and select controls
 
-Đánh giá hậu quả ở target, xác định cut point và chọn preventive/detective/response control. Ưu tiên control cắt nhiều path hoặc giảm quyền ở điểm hội tụ.
+Evaluate target consequences, identify cut points, and select preventive/detective/responsive controls. Prioritize controls that sever multiple paths or reduce privileges at convergence points.
 
-### 8. Kiểm thử, ghi nhận và cập nhật
+### 8. Test, record, and update
 
-Dùng test có phạm vi để xác minh edge/control, cập nhật inventory, residual likelihood, owner và review trigger. Đánh giá lại khi topology, identity, exploit hoặc threat context thay đổi.
+Use scoped testing to verify edges/controls, update the inventory, residual likelihood, owner, and review triggers. Reassess when topology, identity, exploits, or threat context change.
 
-## Kiểm thử và xác minh sau khắc phục
+## Testing and verification after remediation
 
-Kiểm thử cần chứng minh path đã bị chặn hoặc likelihood đã giảm theo rationale:
+Testing must prove the path is blocked or likelihood dropped according to rationale:
 
-- Initial access được kiểm tra từ attacker profile đúng scope.
-- Reachability và trust boundary được xác minh từ cấu hình và runtime.
-- Prerequisite khai thác được kiểm tra trên phiên bản/môi trường liên quan.
-- Identity, token, role và permission được kiểm tra theo principal thực tế.
-- Control được test trên đúng edge thay vì chỉ xem cấu hình.
-- Nhánh thay thế và bypass được rà soát.
-- Detection có event, alert, owner và response time phù hợp.
-- Credential revoke, isolation hoặc response action được diễn tập khi cần.
-- Evidence có thời điểm, nguồn, version và confidence.
-- Residual likelihood được giải thích sau khi kiểm tra control.
-- Impact và risk được đánh giá riêng.
-- Path inventory có owner, mitigation và review trigger.
+- Initial access tested from the in-scope attacker profile.
+- Reachability and trust boundaries verified via configuration and runtime.
+- Exploitation prerequisites checked on relevant versions/environments.
+- Identities, tokens, roles, and permissions tested under real principals.
+- Controls tested on the exact edge rather than only inspecting config.
+- Alternative branches and bypasses reviewed.
+- Detection verified with proper events, alerts, owners, and response times.
+- Credential revocation, isolation, or response actions drilled when needed.
+- Evidence includes timestamp, source, version, and confidence.
+- Residual likelihood explained after control verification.
+- Impact and risk assessed separately.
+- Path inventory includes owner, mitigation, and review triggers.
 
-Thực hiện trong môi trường thử nghiệm hoặc theo phạm vi kiểm thử được phê duyệt. Không khai thác production, lấy credential thật, di chuyển ngang hoặc truy cập dữ liệu khách hàng để xác minh likelihood nếu chưa có authorization cụ thể.
+Execute in test environments or within approved testing scope. Never exploit production, extract real credentials, move laterally, or access customer data to prove likelihood without explicit authorization.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-- **Severity cao đồng nghĩa likelihood cao.** Severity mô tả mức nghiêm trọng; likelihood còn phụ thuộc exposure, prerequisite, attacker và control.
-- **Có PoC nghĩa là path chắc chắn thành công.** Cần xác minh phiên bản, cấu hình, reachability và prerequisite.
-- **Không có incident nghĩa là likelihood thấp.** Có thể thiếu telemetry hoặc chưa phát hiện.
-- **Một edge khó nghĩa là toàn path khó.** Có thể có nhánh thay thế hoặc prerequisite đã có sẵn.
-- **Điểm trung bình của các edge là likelihood của path.** Dependency và bottleneck có thể khiến phép trung bình sai lệch.
-- **Detective control ngăn path xảy ra.** Detection có thể giảm thời gian attacker hoạt động nhưng không nhất thiết chặn bước đầu.
-- **MFA làm mọi identity path an toàn.** Token theft, workload identity, session hijack và privilege delegation vẫn cần xem xét.
-- **Network connection chứng minh có quyền truy cập dữ liệu.** Reachability và authorization là hai điều kiện khác nhau.
-- **Score là xác suất thống kê.** Scorecard thường là rubric tương đối, không phải probability đã hiệu chỉnh.
-- **Likelihood thấp thì không cần xử lý.** Impact cao hoặc uncertainty lớn vẫn có thể yêu cầu control.
-- **Đánh giá một lần dùng mãi.** Attack path thay đổi khi tài sản, identity, exploit và control thay đổi.
-- **Một control chặn path trên sơ đồ là đủ.** Cần kiểm thử control và tìm bypass/alternate path.
+- **High severity equals high likelihood.** Severity describes seriousness; likelihood also depends on exposure, prerequisites, attackers, and controls.
+- **A PoC exists means the path is guaranteed to succeed.** Verify versions, configurations, reachability, and prerequisites.
+- **No incidents means low likelihood.** Telemetry may be missing or intrusions undetected.
+- **One hard edge makes the entire path hard.** Alternative branches or existing prerequisites may exist.
+- **Averaging edge scores equals path likelihood.** Dependencies and bottlenecks can distort averages.
+- **Detective controls prevent paths from occurring.** Detection can shorten dwell time, yet does not necessarily block initial steps.
+- **MFA makes every identity path safe.** Token theft, workload identities, session hijacking, and privilege delegation still require review.
+- **Network connectivity proves data access permission.** Reachability and authorization are distinct conditions.
+- **Scores are statistical probabilities.** Scorecards are usually relative rubrics, not calibrated probabilities.
+- **Low likelihood means no action needed.** High impact or high uncertainty may still require controls.
+- **Assess once and use forever.** Attack paths change as assets, identities, exploits, and controls evolve.
+- **One control blocking a path on a diagram suffices.** Controls must be tested and bypasses/alternate paths investigated.
 
-## Tự kiểm tra
+## Self-check
 
-1. Attack path likelihood khác vulnerability severity và impact như thế nào?
-2. Một attack path cần những node, edge và prerequisite nào?
-3. Vì sao attacker profile làm thay đổi likelihood?
-4. Những yếu tố nào ảnh hưởng reachability, exploitability và identity barrier?
-5. Vì sao không nên nhân xác suất từng edge một cách máy móc?
-6. Phân biệt likelihood và confidence.
-7. Attack graph và cut set giúp chọn control như thế nào?
-8. Inherent likelihood và residual likelihood khác nhau ra sao?
-9. Evidence nào giúp xác minh một path từ CI credential đến production data?
-10. Những sự kiện nào cần kích hoạt đánh giá lại likelihood?
+1. How does attack path likelihood differ from vulnerability severity and impact?
+2. Which nodes, edges, and prerequisites does an attack path require?
+3. Why does the attacker profile change likelihood?
+4. Which factors affect reachability, exploitability, and identity barriers?
+5. Why should edge probabilities not be multiplied mechanically?
+6. Distinguish likelihood from confidence.
+7. How do attack graphs and cut sets help select controls?
+8. How do inherent likelihood and residual likelihood differ?
+9. What evidence helps verify a path from CI credentials to production data?
+10. Which events should trigger a likelihood reassessment?
 
-## Kết luận
+## Conclusion
 
-Attack path likelihood ước lượng khả năng attacker đi qua một chuỗi điều kiện để đạt mục tiêu trong bối cảnh cụ thể. Đánh giá đáng tin cần mô tả attacker profile, node, edge, prerequisite, reachability, identity, exploit maturity, control và nhánh thay thế. Dùng evidence mới, ghi confidence và uncertainty, phân biệt likelihood với impact, rồi chọn control ở điểm có thể cắt nhiều path. Khi attack graph và inventory được cập nhật theo thay đổi của tài sản, identity, exploit và telemetry, tổ chức có thể ưu tiên xử lý dựa trên đường tấn công thực tế thay vì chỉ nhìn từng finding riêng lẻ.
+Attack path likelihood estimates the plausibility of an attacker traversing a chain of conditions to reach a target in a specific context. Reliable assessments describe attacker profiles, nodes, edges, prerequisites, reachability, identity, exploit maturity, controls, and alternative branches. Use fresh evidence, record confidence and uncertainty, separate likelihood from impact, and place controls where they sever multiple paths. When attack graphs and inventories stay aligned with asset, identity, exploit, and telemetry changes, organizations can prioritize remediation based on real attack paths rather than isolated findings alone.

@@ -1,211 +1,211 @@
-# Test expression payload: kiểm thử injection trong các bộ đánh giá biểu thức
+# Test expression payload: testing injection in expression evaluators
 
-## 1. Mục tiêu: chứng minh dữ liệu có bị đánh giá như biểu thức hay không
+## 1. Objective: proving whether data is evaluated as an expression
 
-**Expression injection** xảy ra khi dữ liệu chưa tin cậy được đưa vào **nguồn biểu thức** (*expression source*) mà một engine phân tích và đánh giá. Engine có thể là Spring Expression Language (SpEL), Jakarta Expression Language (EL), OGNL, MVEL, Apache Commons JEXL, một template expression engine hoặc ngôn ngữ quy tắc (rule engine) của sản phẩm. Tùy cấu hình, biểu thức có thể chỉ thực hiện phép toán hoặc được cấp thêm khả năng truy cập thuộc tính, gọi hàm, nạp kiểu, tương tác với object và các tác vụ khác.
+**Expression injection** occurs when untrusted data enters the **expression source** that an engine parses and evaluates. The engine may be Spring Expression Language (SpEL), Jakarta Expression Language (EL), OGNL, MVEL, Apache Commons JEXL, a template expression engine, or a product's rule language. Depending on configuration, expressions may merely perform arithmetic or gain abilities to access properties, invoke functions, load types, interact with objects, and perform other tasks.
 
-**Test expression payload** là hoạt động dùng những **đầu vào thử nghiệm được kiểm soát** để xác định:
+**Testing expression payloads** is the practice of using **controlled test inputs** to determine:
 
-1. Dữ liệu được hiển thị/lưu giữ **nguyên văn** hay bị biên dịch, phân tích và đánh giá?
-2. Có bộ đánh giá biểu thức nào được gọi ngoài ý định của tính năng không?
-3. Nếu tính năng **chủ động cho phép biểu thức**, phạm vi toán tử, biến, hàm và tài nguyên có bị giới hạn theo hợp đồng không?
-4. Có lỗi, side effect, rò rỉ thông tin hoặc vượt quyền khi gặp biểu thức sai cú pháp hay quá tốn tài nguyên không?
-5. Việc phòng vệ có được kiểm tra bằng test tự động và môi trường tương đương production không?
+1. Is data displayed/stored **verbatim**, or compiled, parsed, and evaluated?
+2. Is any expression evaluator invoked beyond the feature's intent?
+3. If the feature **intentionally permits expressions**, are operators, variables, functions, and resources bounded per contract?
+4. Do errors, side effects, information leaks, or authorization bypasses occur on malformed or resource-heavy expressions?
+5. Are defenses verified via automated tests and production-equivalent environments?
 
-Đây là bài học về **phương pháp kiểm thử phòng vệ**, không phải hướng dẫn chạy lệnh hệ điều hành hoặc lấy secret qua expression engine. Những ví dụ probe dưới đây chỉ sử dụng phép toán, chuỗi literal hoặc ký hiệu không phá hoại. Chúng phù hợp để học cách **phát hiện sai ranh giới**, nhưng chỉ được chạy trên ứng dụng/môi trường mình sở hữu hoặc được phép kiểm thử.
+This lesson covers **defensive testing methodology**, not a guide to running OS commands or extracting secrets via expression engines. The probe examples below use strictly arithmetic, string literals, or non-destructive markers. They are suited for learning how to **detect broken boundaries**, and must only be executed against applications/environments you own or are authorized to test.
 
-### Phân biệt với những dạng injection lân cận
+### Distinguishing neighboring injection classes
 
-| Dạng lỗi | Interpreter | Dữ liệu bị đưa nhầm thành |
+| Flaw type | Interpreter | Data mistaken as |
 | --- | --- | --- |
-| Expression injection | SpEL, EL, OGNL, JEXL, MVEL hoặc rule engine | Biểu thức có toán tử, biến, lời gọi |
-| Server-side template injection (SSTI) | Jinja2, Twig, FreeMarker, template engine | Template source / expression trong template |
-| SQL injection | SQL parser | Cú pháp query, điều kiện, lệnh SQL |
-| OS command injection | Shell / command interpreter | Cú pháp dòng lệnh hệ điều hành |
-| XPath/LDAP injection | XPath/LDAP filter parser | Điều kiện và cấu trúc truy vấn |
-| Cross-site scripting (XSS) | Trình duyệt | Markup/script trong output |
-| Prompt injection | LLM và workflow tool | Chỉ thị/hành động ngoài trust boundary |
+| Expression injection | SpEL, EL, OGNL, JEXL, MVEL, or rule engine | Expression with operators, variables, calls |
+| Server-side template injection (SSTI) | Jinja2, Twig, FreeMarker, template engine | Template source / expression inside template |
+| SQL injection | SQL parser | Query syntax, conditions, SQL commands |
+| OS command injection | Shell / command interpreter | OS command-line syntax |
+| XPath/LDAP injection | XPath/LDAP filter parser | Query conditions and structure |
+| Cross-site scripting (XSS) | Browser | Markup/script in output |
+| Prompt injection | LLM and workflow tools | Out-of-boundary directives/actions |
 
-**Quan trọng:** Một số template engine có expression language bên trong. Nếu user input trở thành template source, lỗi có thể được gọi là **SSTI**, đồng thời bao gồm cơ chế **expression injection**. Khi kiểm thử, phải định danh đúng **engine, đầu vào, sink và tập quyền** thay vì chỉ tìm một chuỗi ký tự chung.
+**Important:** Some template engines embed an expression language. If user input becomes template source, the flaw may be called **SSTI** while also involving **expression injection**. During testing, identify the exact **engine, input, sink, and privilege set** rather than firing one generic character sequence.
 
-## 2. Threat model: nguồn dữ liệu, điểm đánh giá và quyền hiệu lực
+## 2. Threat model: data sources, evaluation points, and effective privileges
 
-Một luồng có nguy cơ:
+A risky flow:
 
 ```text
 HTTP / webhook / queue / file / database
      ↓
-Trường input: filter, formula, condition, rule, message, label
+Input field: filter, formula, condition, rule, message, label
      ↓
-Application nội suy thành expression source
+Application interpolates into expression source
      ↓
 Expression parser / evaluator
      ↓
-Variables, object graph, functions, services trong evaluation context
+Variables, object graph, functions, services in evaluation context
      ↓
-Kết quả boolean/string/number hoặc side effect
+Boolean/string/number result or side effect
 ```
 
 ```mermaid
 flowchart TD
-    U["Giá trị chưa tin cậy"] --> P["Parse schema và kiểm tra kiểu"]
-    P --> Q{"Nội dung đi vào đâu?"}
-    Q -->|"Giá trị cho biểu thức cố định"| V["Parser xử lý source do code sở hữu"]
-    V --> E["Evaluator đọc input như dữ liệu"]
-    Q -->|"Ghép vào expression source"| C["Parser có thể thấy cú pháp do user tạo"]
-    C --> X["Injection: thay đổi biểu thức/ngữ nghĩa"]
-    E --> A["Authorization và quota vẫn cần"]
+    U["Untrusted value"] --> P["Parse schema and check types"]
+    P --> Q{"Where does content go?"}
+    Q -->|"Value for fixed expression"| V["Parser processes code-owned source"]
+    V --> E["Evaluator reads input as data"]
+    Q -->|"Concatenated into expression source"| C["Parser may see user-crafted syntax"]
+    C --> X["Injection: alters expression/semantics"]
+    E --> A["Authorization and quotas still needed"]
     X --> A
 ```
 
-**Điểm sink** thường có tên như `parseExpression`, `evaluate`, `eval`, `compile`, `getValue` hoặc API template source. Ngoài các lệnh gọi trực tiếp, còn có rule engine, workflow runner, expression-enabled configurations và thư viện bên thứ ba tự nội suy biểu thức.
+**Sinks** often have names like `parseExpression`, `evaluate`, `eval`, `compile`, `getValue`, or template source APIs. Beyond direct calls, watch for rule engines, workflow runners, expression-enabled configurations, and third-party libraries that auto-interpolate expressions.
 
-Một trường `expression` trong request **không tự chứng minh có lỗi**: nếu sản phẩm là một máy tính hoặc công cụ tạo quy tắc cho phép người dùng viết biểu thức, parser có thể là tính năng chủ đích. Khi đó bài toán chuyển sang **sandbox/DSL, phép toán được phép, data exposure, authorization và giới hạn tài nguyên**. Ngược lại, một trường chỉ cần mang tên khách hàng hoặc nhãn báo cáo **không nên** được quyền thay đổi expression.
+An `expression` field in a request **does not automatically prove a bug**: if the product is a calculator or rule-builder letting users author expressions, the parser may be an intentional feature. The focus then shifts to **sandbox/DSL, permitted operations, data exposure, authorization, and resource limits**. Conversely, a field meant only for a customer name or report label **must never** alter an expression.
 
-### Xác định quyền của evaluation context
+### Determining privileges of the evaluation context
 
-Một biểu thức được chạy trong context chỉ có biến số thuần khác với một context chứa toàn bộ request, application context, service/DAO, hàm đọc file, object có getter gây side effect hoặc quyền nạp kiểu. Vì vậy đánh giá mức độ ảnh hưởng phải dựa trên:
+An expression running in a context with pure numeric variables differs vastly from a context containing full requests, application contexts, services/DAOs, file-reading functions, side-effecting getters, or type-loading privileges. Impact assessment must therefore examine:
 
-- Engine và phiên bản thực tế.
-- Chế độ đánh giá, parser options, class/type/property accessors.
-- Những biến, functions, root object, bean resolver hoặc helper được expose.
-- Principal/tenant và quyền DB, filesystem, network của process.
-- Giới hạn recursion, timeout, memory, output và concurrency.
-- Khả năng render/đánh giá **lần hai** ở downstream.
+- Exact engine and version.
+- Evaluation mode, parser options, class/type/property accessors.
+- Exposed variables, functions, root objects, bean resolvers, or helpers.
+- Principal/tenant and process DB, filesystem, and network privileges.
+- Recursion, timeout, memory, output, and concurrency bounds.
+- Possibility of **second-pass** rendering/evaluation downstream.
 
-## 3. Thiết kế probe không phá hoại: hỏi đúng câu, quan sát đúng dấu hiệu
+## 3. Designing non-destructive probes: ask the right question, observe the right signal
 
-Một *probe* là đầu vào thử nghiệm nhằm kiểm tra một giả thuyết. Với expression injection, ưu tiên các phép toán/chuỗi **không tạo side effect**; chẳng hạn thử xem một engine có đánh giá biểu thức số học hay không.
+A *probe* is a test input checking a hypothesis. For expression injection, prefer **side-effect-free** operations/strings—such as checking whether an engine evaluates an arithmetic expression.
 
-Ba loại quan sát chính:
+Three main observation categories:
 
-| Quan sát | Diễn giải hợp lý | Điều chưa thể kết luận |
+| Observation | Reasonable interpretation | What cannot yet be concluded |
 | --- | --- | --- |
-| Input được giữ nguyên | Có thể đang đi qua luồng dữ liệu thông thường | Không chứng minh mọi sink khác đều an toàn |
-| Kết quả tính toán xuất hiện | Có khả năng expression đã được evaluate ở một tầng | Chưa xác định chắc engine hay quyền thực thi |
-| Lỗi parse/evaluate | Có thể có expression parser hoặc validation liên quan | Không tự chứng minh injection hoặc khả năng RCE |
+| Input preserved verbatim | Likely passing through normal data flow | Does not prove all other sinks are safe |
+| Computed result appears | Expression may have been evaluated at some layer | Does not yet confirm exact engine or execution privileges |
+| Parse/evaluate error | Expression parser or related validation may exist | Does not prove injection or RCE |
 
-Ví dụ một trang cho người dùng đặt **tiêu đề**. Nếu nhập chuỗi `{{ 7 * 11 }}` mà kết quả hiển thị thành `77`, đó là tín hiệu cần truy vết liệu backend có biến tiêu đề thành template source hay không. Nếu kết quả là nguyên chuỗi `{{ 7 * 11 }}`, có thể giá trị đang được xử lý đúng như dữ liệu. Tuy nhiên, một frontend hoặc service khác vẫn có thể xử lý lại chuỗi này sau đó.
+For example, a page lets users set a **title**. Entering `{{ 7 * 11 }}` and seeing `77` displayed is a signal to trace whether the backend turned the title into template source. Seeing `{{ 7 * 11 }}` literally may mean the value was handled properly as data. However, another frontend or service could still re-process that string later.
 
-### Quy tắc chọn phép thử
+### Rules for selecting probes
 
-1. **Chỉ thử trên phạm vi được phép:** staging, local, test tenant, mock service hoặc môi trường penetration test được ủy quyền.
-2. **Ưu tiên giá trị bất biến:** số học và chuỗi vô hại, không gọi method có tác dụng, không đọc environment/secret.
-3. **Có đối chứng:** gửi chuỗi bình thường, cùng chuỗi có syntax marker, và một chuỗi trông giống syntax nhưng được escape/literal.
-4. **Đặt expected output trước khi chạy:** phân biệt “giữ nguyên”, “đánh giá hợp lệ theo tính năng”, “bị reject”.
-5. **Ghi điểm dữ liệu có thể được biến đổi:** HTML escape, JSON serialization, URL encode, markdown renderer hoặc ứng dụng frontend có thể đổi chuỗi mà không có expression evaluation.
-6. **Kiểm tra tác dụng phụ bằng spy/mock:** một request bị từ chối không được tạo job, gửi email, ghi DB hoặc gọi helper nhạy cảm.
-7. **Giữ giới hạn tải:** không dùng vòng lặp vô hạn, biểu thức rất dài, recursion sâu hoặc phép tính tốn tài nguyên làm probe ban đầu.
+1. **Test only within authorized scope:** staging, local, test tenant, mock service, or authorized penetration test environments.
+2. **Prefer invariant-preserving values:** benign math and strings, zero side-effecting method calls, zero environment/secret reads.
+3. **Include controls:** send normal text, the same text with syntax markers, and syntax-like text altered/literalized.
+4. **Define expected output before running:** distinguish "preserved verbatim," "validly evaluated by feature," and "rejected."
+5. **Note where data transforms:** HTML escaping, JSON serialization, URL encoding, markdown renderers, or frontend apps can alter strings without expression evaluation.
+6. **Check side effects via spies/mocks:** a rejected request must never spawn jobs, send emails, write DB records, or invoke sensitive helpers.
+7. **Keep load bounded:** never use infinite loops, huge expressions, deep recursion, or expensive calculations as initial probes.
 
-### Tránh xác nhận sai do chọn payload không đúng engine
+### Avoid false negatives from choosing the wrong engine syntax
 
-Một cú pháp biểu thức **không phải tiêu chuẩn chung**. Jinja2 thường dùng `{{ ... }}` trong template source; JSP/EL có cách biểu diễn `${...}` trong các ngữ cảnh cụ thể; SpEL khi dùng qua API parse raw expression có thể nhận `7 * 11` **không có dấu bao**. Việc gửi một dấu bao sai và không thấy thay đổi **không chứng minh an toàn**.
+Expression syntax is **not universal**. Jinja2 commonly uses `{{ ... }}` in template source; JSP/EL uses `${...}` in specific contexts; SpEL via raw expression parsing APIs can accept `7 * 11` **without delimiters**. Sending the wrong delimiter and observing no change **does not prove safety**.
 
-Vì vậy hãy nhận diện technology và **đường code thực thi** trước khi chọn probe. Nếu chưa biết engine, nên rà soát source/configuration, không bắn hàng loạt payload ngẫu nhiên và kết luận dựa vào lỗi trả về.
+Identify the technology and **execution code path** before selecting probes. If the engine is unknown, inspect source/configuration rather than firing random payloads and guessing from error responses.
 
-## 4. Bộ probe cơ bản: arithmetic, literal và sai cú pháp có kiểm soát
+## 4. Basic probe set: arithmetic, literals, and controlled syntax errors
 
-### Probe A — biểu thức số học vô hại
+### Probe A — benign arithmetic expression
 
-Khi test một template source **được phép kiểm thử**, có thể dùng:
+When testing an **authorized** template source:
 
 ```text
 {{ 7 * 11 }}
 ```
 
-Nếu engine là Jinja2 và chuỗi đó thực sự nằm trong **template source**, kết quả có thể là `77`. Đây là minh họa cho hành vi evaluator, **không phải lời hứa mọi template engine đều xử lý như vậy**. Nếu chuỗi ấy nằm trong giá trị của biến context, Jinja2 thông thường sẽ hiển thị nó nguyên văn.
+If the engine is Jinja2 and the string truly sits inside **template source**, the result can be `77`. This illustrates evaluator behavior, **not a promise that every template engine behaves identically**. If that string sits in a context variable value, standard Jinja2 renders it verbatim.
 
-### Probe B — literal và chuỗi trông giống mã
+### Probe B — literals and code-like strings
 
-So sánh một giá trị thông thường với một giá trị chứa ký hiệu:
-
-```text
-Tên báo cáo: Q4
-Tên báo cáo: {{ 7 * 11 }}
-Tên báo cáo: { { 7 * 11 } }
-```
-
-Ở đây cần quan sát chính xác **trường dữ liệu được lưu/đưa ra**. Nếu ký hiệu bị HTML-escape, đó là dấu hiệu về xử lý đầu ra; nếu phép toán bị evaluate, đó là dấu hiệu khác. Nếu ứng dụng có định dạng Markdown hoặc syntax highlighting, những hệ thống đó có thể xử lý ký tự mà không tạo SSTI.
-
-### Probe C — cú pháp không hợp lệ
-
-Trong môi trường test kiểm soát, một marker bị thiếu dấu đóng như `{{ 7 * ` có thể giúp kiểm tra lỗi parser **nếu đang test đúng Jinja2 source context**. Không suy rằng một phản hồi `500` là bằng chứng đủ của SSTI: đó cũng có thể là exception từ validation, API gateway hoặc logic không liên quan.
-
-Lỗi cần được xử lý an toàn: không trả raw exception, tên classpath, variables, template source, connection strings hoặc trace nội bộ ra người gọi. Một test tốt kiểm tra **cả không phát side effect và không lộ thông tin**, thay vì chỉ đếm status code.
-
-### Probe D — phép thử thứ tự đánh giá
-
-Hãy quan sát **dữ liệu ở từng bước** trong một môi trường có instrumentation:
+Compare an ordinary value against symbol-bearing values:
 
 ```text
-Input từ client
-   ↓
-Giá trị sau parse/validation
-   ↓
-Template/expression source trước compile
-   ↓
-Biến/context được bind
-   ↓
-Kết quả từ evaluator
-   ↓
-Output HTML/JSON/PDF được encode
+Report name: Q4
+Report name: {{ 7 * 11 }}
+Report name: { { 7 * 11 } }
 ```
 
-Ghi nhận cấu trúc nhưng **không log nguyên secret hoặc toàn bộ context**. Nếu một literal chỉ trở thành expression ở vòng render thứ hai, test phải cover vòng đó. Một phép thử trên output HTTP của vòng đầu có thể bỏ sót rủi ro trong email worker hoặc PDF renderer.
+Observe the exact **stored/emitted data field**. If symbols are HTML-escaped, that reflects output handling; if arithmetic evaluates, that signals something else. If the app uses Markdown formatting or syntax highlighting, those systems can transform characters without SSTI.
 
-## 5. Bảng cú pháp minh họa theo engine: không copy payload giữa các ngữ cảnh
+### Probe C — invalid syntax
 
-Các ví dụ sau chỉ chứa toán tử vô hại và **phải được hiểu trong context mà engine thực sự dùng**:
+In controlled test environments, an unclosed marker like `{{ 7 * ` can help verify parser error behavior **when testing a real Jinja2 source context**. Do not treat a `500` response as sufficient proof of SSTI: it could also stem from validation, an API gateway, or unrelated logic.
 
-| Engine / ngữ cảnh | Mẫu probe số học minh họa | Điều kiện cần lưu ý |
+Errors must be handled safely: never return raw exceptions, classpaths, variables, template sources, connection strings, or internal traces to callers. Good tests assert **both zero side effects and zero information disclosure**, rather than counting status codes alone.
+
+### Probe D — evaluation-order probe
+
+Observe **data at each step** in an instrumented environment:
+
+```text
+Input from client
+   ↓
+Value after parse/validation
+   ↓
+Template/expression source before compile
+   ↓
+Bound variables/context
+   ↓
+Result from evaluator
+   ↓
+Encoded HTML/JSON/PDF output
+```
+
+Record structure yet **never log raw secrets or entire contexts**. If a literal becomes an expression only on a second render pass, tests must cover that pass. Testing only first-pass HTTP output can miss flaws in email workers or PDF renderers.
+
+## 5. Illustrative syntax table by engine: never copy payloads blindly across contexts
+
+The following examples contain only benign operators and **must be understood within the context the engine actually uses**:
+
+| Engine / context | Illustrative arithmetic probe | Conditions to watch |
 | --- | --- | --- |
-| Jinja2 template source | `{{ 7 * 11 }}` | Chỉ evaluate khi là source/template expression, không tự parse lại context string |
-| FreeMarker template source | `${7 * 11}` | Cú pháp interpolation của FreeMarker; kết quả/format theo config |
-| Jakarta EL trong JSP/EL hỗ trợ | `${7 * 11}` | Chỉ trong vị trí mà EL được đánh giá, không phải mọi chuỗi chứa marker |
-| Spring SpEL qua `parseExpression` | `7 * 11` | Raw SpEL expression có thể không cần marker; template mode dùng cấu hình khác |
-| Thymeleaf Spring dialect | `${7 * 11}` bên trong một attribute expression phù hợp | Không suy raw HTML text sẽ tự evaluate; phụ thuộc dialect/context |
-| MVEL/JEXL qua API evaluator | `7 * 11` | Dùng khi input thực sự là expression source |
-| OGNL qua API parse/evaluate | `7 * 11` | Có thể có cú pháp khác theo framework/embedding |
+| Jinja2 template source | `{{ 7 * 11 }}` | Evaluates only when in source/template expression; context strings are not auto-reparsed |
+| FreeMarker template source | `${7 * 11}` | FreeMarker interpolation syntax; output/formatting per config |
+| Jakarta EL in supported JSP/EL | `${7 * 11}` | Only where EL is evaluated, not every string with markers |
+| Spring SpEL via `parseExpression` | `7 * 11` | Raw SpEL expressions need no delimiters; template mode uses separate config |
+| Thymeleaf Spring dialect | `${7 * 11}` inside an appropriate attribute expression | Raw HTML text does not auto-evaluate; depends on dialect/context |
+| MVEL/JEXL via evaluator API | `7 * 11` | Applies when input is actually expression source |
+| OGNL via parse/evaluate API | `7 * 11` | Syntax may vary by framework/embedding |
 
-**Bảng không phải bộ payload phổ quát để quét mọi server.** Ví dụ Spring SpEL dùng trong template parsing có thể dùng **prefix/suffix** do ứng dụng định nghĩa; biểu thức Spring `#{...}` trong cấu hình framework không có nghĩa mọi API `parseExpression` tự nhận dấu bao đó. OGNL, MVEL và JEXL có khả năng khác nhau theo phiên bản và config; cần xem **đúng nơi gọi parser**.
+**This table is not a universal payload list for scanning servers.** For instance, Spring SpEL in template parsing mode can use application-defined **prefixes/suffixes**; Spring `#{...}` expressions in framework configuration do not mean every `parseExpression` API expects those delimiters. OGNL, MVEL, and JEXL capabilities vary by version and config; inspect the **exact parser call site**.
 
-Số học được chọn để **phát hiện khả năng đánh giá** mà không thử nạp kiểu, truy cập thuộc tính nhạy cảm, gọi phương thức hoặc chạy command. Nếu chỉ xác định có đánh giá không, không cần chuyển ngay sang payload nguy hiểm hơn. Phần đánh giá năng lực và quyền nên thực hiện qua **code review, kiểm tra context và unit/integration tests trong môi trường cô lập**.
+Arithmetic is chosen to **detect evaluation capability** without attempting type loading, sensitive property reads, method calls, or command execution. Once evaluation is confirmed or ruled out, do not escalate to dangerous payloads; perform capability and privilege assessment via **code review, context inspection, and unit/integration tests in isolated environments**.
 
-## 6. Những dấu hiệu dễ bị hiểu sai khi quan sát kết quả
+## 6. Signals easily misinterpreted when observing results
 
-### 6.1. `77` không nhất thiết là injection
+### 6.1. `77` is not necessarily injection
 
-Nếu tính năng là “máy tính biểu thức” và user chủ động nhập `7 * 11`, kết quả `77` là **đúng hợp đồng**. Lỗ hổng chỉ tồn tại nếu engine đánh giá input **ngoài ý định**, hoặc tính năng biểu thức được phép nhưng không giới hạn đúng quyền, dữ liệu, hàm, tài nguyên hoặc tenant.
+If the feature is an "expression calculator" and the user intentionally enters `7 * 11`, returning `77` matches the **contract**. A flaw exists only when the engine evaluates input **unintentionally**, or an allowed expression feature fails to constrain permissions, data, functions, resources, or tenants.
 
-Một phép thử cần ghi rõ:
+A test must document:
 
-- **Input field** thực tế dành cho text thuần hay expression?
-- **Parser** có được gọi một cách có chủ đích hay không?
-- **Policy** của ngôn ngữ biểu thức cho phép những toán tử/function nào?
-- **Principal** hiện tại được phép đánh giá biểu thức với dữ liệu nào?
+- Is the **input field** actually meant for plain text or expressions?
+- Is the **parser** invoked intentionally?
+- Which operators/functions does the expression language **policy** allow?
+- Which data is the current **principal** permitted to evaluate expressions against?
 
-### 6.2. `500` không tự chứng minh có SSTI/RCE
+### 6.2. `500` does not by itself prove SSTI/RCE
 
-Lỗi server có thể đến từ các nguyên nhân khác. Cần **log server có kiểm soát, test spy parser, trace handler** và chứng cứ về luồng dữ liệu trước khi kết luận expression injection. Khi phát hiện lỗi parse, không trả nguyên diagnostic ra public endpoint.
+Server errors can have many causes. Require **controlled server logs, parser spy tests, handler traces**, and data-flow evidence before concluding expression injection. When parse errors occur, never expose raw diagnostics on public endpoints.
 
-### 6.3. Output được escape không chứng minh expression chưa evaluate
+### 6.3. Escaped output does not prove expressions went unevaluated
 
-Auto-escaping HTML hoặc JSON encoding hoạt động **sau** một số bước xử lý biểu thức. Một biểu thức có thể đã được đánh giá trên server, rồi kết quả bị HTML-escape khi hiển thị. Đây là lý do test cần xem **source vs value**, không chỉ nhìn trang có XSS hay không.
+HTML auto-escaping or JSON encoding operates **after** some expression evaluation steps. An expression may have evaluated on the server and its result subsequently HTML-escaped on output. That is why tests must verify **source vs. value**, not merely check whether XSS appears.
 
-### 6.4. Không thấy output không có nghĩa không có side effect
+### 6.4. Absence of output does not mean absence of side effects
 
-Một expression engine có thể được dùng để quyết định boolean, rule, điều kiện điều hướng hoặc trigger tác vụ. Kết quả evaluation có thể **không bao giờ được phản hồi cho client**. Trong trường hợp này, test cần kiểm tra hành vi qua unit tests, telemetry an toàn hoặc side-effect spies, không mặc định “không thấy 77” nghĩa là không có injection.
+An expression engine may decide a boolean, rule, routing condition, or task trigger whose evaluation output is **never returned to the client**. Here, tests must check behavior via unit tests, safe telemetry, or side-effect spies rather than assuming "no `77` seen" means no injection.
 
-## 7. Ví dụ Spring SpEL: dữ liệu threshold không được trở thành expression source
+## 7. Spring SpEL example: threshold data must not become expression source
 
-Giả sử backend cần kiểm tra điều kiện **tuổi của user lớn hơn hoặc bằng ngưỡng tối thiểu**. Nếu API nhận ngưỡng từ một hệ thống cấu hình không tin cậy, không được ghép text vào SpEL source:
+Suppose the backend checks whether **user age is greater than or equal to a minimum threshold**. If the API receives the threshold from an untrusted configuration system, never concatenate text into SpEL source:
 
 ```java
 import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
 import org.springframework.expression.spel.support.StandardEvaluationContext;
 
-// KHÔNG AN TOÀN: raw threshold trở thành một phần biểu thức SpEL.
+// UNSAFE: raw threshold becomes part of the SpEL expression.
 static boolean isEligibleUnsafe(
     int actualAge, String untrustedThreshold
 ) {
@@ -220,19 +220,19 @@ static boolean isEligibleUnsafe(
 }
 ```
 
-Khi `actualAge = 16` và input `untrustedThreshold = "18"`, expression có ý nghĩa so sánh `16 >= 18` và kết quả `false`. Nhưng input thử nghiệm vô hại `"18 or true"` tạo ra expression:
+When `actualAge = 16` and `untrustedThreshold = "18"`, the expression means `16 >= 18` and evaluates to `false`. Yet the benign test input `"18 or true"` creates the expression:
 
 ```text
 #age >= 18 or true
 ```
 
-Theo cú pháp SpEL hỗ trợ toán tử boolean, phần `or true` có thể khiến kết quả đánh giá thành `true` dù người dùng chưa đủ tuổi. **Dữ liệu threshold đã thay đổi logic của điều kiện**. Đây là minh họa expression injection trực tiếp vào rule, không cần gọi shell, nạp class hay truy cập secret.
+Under SpEL boolean operator syntax, `or true` can flip the result to `true` even though the user is underage. **Threshold data altered the condition's logic.** This illustrates direct rule expression injection without calling shells, loading classes, or reading secrets.
 
-### Phòng vệ A — nếu nghiệp vụ chỉ cần so sánh số, không dùng expression engine
+### Defense A — if business logic needs only numeric comparison, drop the expression engine
 
 ```java
 static boolean isEligible(int actualAge, String untrustedThreshold) {
-    // Chỉ nhận số nguyên thập phân theo contract; giới hạn range nghiệp vụ.
+    // Accept only decimal integers per contract; enforce business range.
     if (untrustedThreshold == null ||
         !untrustedThreshold.matches("[0-9]{1,3}")) {
         throw new IllegalArgumentException("INVALID_THRESHOLD");
@@ -245,11 +245,11 @@ static boolean isEligible(int actualAge, String untrustedThreshold) {
 }
 ```
 
-Cách này loại bỏ hẳn parser biểu thức khỏi bài toán chỉ cần phép so sánh. Input `"18 or true"` bị từ chối vì không phải số theo contract. Tuy nhiên người dùng vẫn không được tự xác định một chính sách tuổi tối thiểu có thẩm quyền nếu nghiệp vụ không cho phép. **Data validation và authorization là hai lớp độc lập**.
+This removes the expression parser completely from a problem needing only comparison. `"18 or true"` is rejected because it violates the numeric contract. Still, users must not choose authoritative minimum-age policies unless business logic permits it. **Data validation and authorization are two independent layers**.
 
-### Phòng vệ B — biểu thức cố định, giá trị truyền qua context
+### Defense B — fixed expression, values passed via context
 
-Khi một tính năng thật sự cần engine, hãy giữ **expression do code kiểm soát** và đặt các giá trị vào biến thay vì nội suy chúng thành source:
+When a feature genuinely needs the engine, keep the **expression controlled by code** and place values in variables rather than interpolating them into source:
 
 ```java
 import org.springframework.expression.ExpressionParser;
@@ -262,16 +262,16 @@ static boolean isEligibleWithFixedExpression(int age, int minAge) {
     context.setVariable("age", age);
     context.setVariable("minAge", minAge);
 
-    // Chuỗi biểu thức do developer sở hữu, không bao giờ ghép raw input.
+    // Expression string owned by developer, never concatenating raw input.
     Boolean result = parser.parseExpression("#age >= #minAge")
         .getValue(context, Boolean.class);
     return Boolean.TRUE.equals(result);
 }
 ```
 
-`SimpleEvaluationContext` là một lựa chọn có phạm vi hoạt động hạn chế hơn `StandardEvaluationContext` đối với nhiều tính năng SpEL, nhưng **không nên được hiểu là sandbox đầy đủ để đánh giá biểu thức do kẻ tấn công viết**. Trong ví dụ, cách phòng trực tiếp là expression source `"#age >= #minAge"` **cố định**; `age` và `minAge` chỉ là dữ liệu. Nếu không cần expression engine, phương án A đơn giản và dễ kiểm tra hơn.
+`SimpleEvaluationContext` is a more restricted option than `StandardEvaluationContext` for many SpEL features, yet **must not be treated as a full sandbox for evaluating attacker-written expressions**. In the example, the direct defense is the **fixed** `"#age >= #minAge"` expression source; `age` and `minAge` are strictly data. If an expression engine is unnecessary, option A is simpler and easier to verify.
 
-### Test hồi quy cho ví dụ SpEL
+### Regression test for the SpEL example
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -293,11 +293,11 @@ class AgeRuleTest {
 }
 ```
 
-Trong project thực tế, hai hàm phải được đặt trong class/module và import phù hợp; test minh họa có thể điều chỉnh cú pháp JUnit theo project. Quan trọng là **assertion phản ánh contract**, không kiểm thử bằng cách cho expression engine chạy các hàm gây side effect. Nên test thêm input quá dài, số âm, số quá lớn và thao tác với user/tenant ngoài phạm vi cho phép.
+In a real project, both methods must live in appropriate classes/modules with proper imports; the illustrative test can adapt JUnit syntax to the project. What matters is that **assertions reflect the contract**, never testing by letting an expression engine execute side-effecting functions. Also test oversized inputs, negative numbers, huge numbers, and unauthorized users/tenants.
 
-## 8. Jinja2: test literal được giữ nguyên, không render lần hai
+## 8. Jinja2: test that literals stay intact, with no second render
 
-Với Jinja2, ranh giới phổ biến là **template source** so với **context data**. Đây là một biến thể biểu thức trong template; nếu source được user điều khiển, bài toán thường thuộc SSTI.
+With Jinja2, the common boundary is **template source** versus **context data**. This is the template-expression variant; if source is user-controlled, the issue usually falls under SSTI.
 
 ```python
 from jinja2 import Environment
@@ -305,14 +305,14 @@ from jinja2 import Environment
 env = Environment(autoescape=True)
 template = env.from_string("<p>{{ label }}</p>")
 
-# label ở vị trí dữ liệu, không phải source.
+# label sits in data position, not source.
 untrusted_label = "{{ 7 * 11 }}"
 html = template.render(label=untrusted_label)
 
 assert html == "<p>{{ 7 * 11 }}</p>"
 ```
 
-Test này kiểm tra input trông giống template expression không được evaluate. Một test đối chứng **chỉ trong test harness** có thể chứng minh engine đánh giá source expression:
+This test verifies input resembling a template expression is not evaluated. A control test **strictly inside the test harness** can demonstrate the engine evaluates source expressions:
 
 ```python
 from jinja2 import Environment
@@ -321,9 +321,9 @@ env = Environment(autoescape=True)
 assert env.from_string("{{ 7 * 11 }}").render() == "77"
 ```
 
-Không được suy từ việc engine **có khả năng** đánh giá biểu thức ra kết luận endpoint bị SSTI. Cần chứng minh endpoint **đã cho dữ liệu user đi vào source**. Trái lại, test ở context value đúng chưa chứng minh không tồn tại đường render lần hai trong email, PDF hoặc worker.
+Do not conclude an endpoint has SSTI merely because the engine **can** evaluate expressions. You must prove the endpoint **fed user data into source**. Conversely, testing a proper context value does not prove no second-render path exists in email, PDF, or workers.
 
-### Vấn đề double-render
+### The double-render issue
 
 ```python
 first = env.from_string("{{ label }}").render(
@@ -331,22 +331,22 @@ first = env.from_string("{{ label }}").render(
 )
 assert first == "{{ 7 * 11 }}"
 
-# KHÔNG AN TOÀN khi áp dụng lên dữ liệu user ở production.
-# Minh họa tác dụng khi nội dung output lại bị compile như template source.
+# UNSAFE when applied to user data in production.
+# Illustrates what happens when output text is compiled again as template source.
 assert env.from_string(first).render() == "77"
 ```
 
-**Test phòng vệ** nên xác minh hệ thống không gọi `from_string`/`render_template_string` lần hai trên văn bản đã chứa dữ liệu chưa tin cậy. Nếu bắt buộc xử lý nhiều giai đoạn, cần giữ *source trusted* riêng ở từng giai đoạn và truyền dữ liệu qua context thay vì dùng output làm source.
+**Defensive tests** should verify the system never calls `from_string`/`render_template_string` a second time on text already containing untrusted data. If multi-stage processing is mandatory, keep *trusted source* separate at each stage and pass data via context rather than treating output as source.
 
-### Autoescape không phải phép thử SSTI
+### Autoescape is not an SSTI test
 
-Nếu user nhập HTML `<b>test</b>` và response hiển thị `&lt;b&gt;test&lt;/b&gt;`, điều đó cho thấy HTML escaping hoạt động ở context hiện tại. Nó **không kiểm tra** input `{{ 7 * 11 }}` có thể bị parser đánh giá hay không. Ngược lại, output `77` trong một đường source động chứng minh khả năng đánh giá expression, không có nghĩa trình duyệt có thể chạy JavaScript.
+If a user enters HTML `<b>test</b>` and the response shows `&lt;b&gt;test&lt;/b&gt;`, that shows HTML escaping works in the current context. It **does not test** whether `{{ 7 * 11 }}` can be evaluated by the parser. Conversely, output `77` on a dynamic source path proves expression evaluation capability, not that the browser can run JavaScript.
 
-## 9. Khi một rule engine chủ động cho phép biểu thức: test theo policy
+## 9. When a rule engine intentionally allows expressions: test against policy
 
-Một hệ thống quản lý chương trình khuyến mãi, bộ lọc bảng hoặc rule automation có thể **cố ý** cho người dùng viết biểu thức. Chẳng hạn quyền của một nhân viên được quản lý để tạo điều kiện `total >= 1000`. Kết quả tính toán không phải bug chỉ vì nó được đánh giá; vấn đề là **biểu thức có được thực thi trong phạm vi được cấp hay không**.
+A promotion manager, table filter, or rule automation system may **intentionally** let users write expressions. For instance, an authorized staff member creates a condition `total >= 1000`. Evaluating it is not a bug merely because computation occurred; the question is **whether expressions run strictly within granted bounds**.
 
-Thiết kế một DSL có cấu trúc giúp giới hạn các khả năng:
+A structured DSL design constrains capabilities:
 
 ```json
 {
@@ -356,9 +356,9 @@ Thiết kế một DSL có cấu trúc giúp giới hạn các khả năng:
 }
 ```
 
-Ở đây, `field` và `operator` phải thuộc allowlist do hệ thống định nghĩa; `value` là kiểu số được kiểm tra. Đừng chuyển toàn bộ JSON thành source của một ngôn ngữ mạnh rồi đánh giá trong context chứa toàn bộ object của ứng dụng.
+Here, `field` and `operator` must belong to system-defined allowlists; `value` is a validated numeric type. Never translate arbitrary JSON into source for a powerful language evaluated inside a context holding full application objects.
 
-### Ví dụ TypeScript không cần expression engine
+### TypeScript example without an expression engine
 
 ```ts
 type Rule = {
@@ -383,27 +383,27 @@ function matchesRule(rule: Rule, order: Order): boolean {
 }
 ```
 
-TypeScript type chỉ có tác dụng khi dữ liệu đã được validate; **HTTP JSON cần runtime schema validation**, không ép kiểu kiểu `as Rule` rồi tin mọi field. Bài toán thật phải kiểm tra principal có quyền tạo/sửa rule, rule áp dụng cho dataset/tenant nào và action được kích hoạt khi điều kiện đúng.
+TypeScript types help only after data is validated; **HTTP JSON needs runtime schema validation**, never casting `as Rule` and trusting every field. Real systems must also verify principal permissions to create/edit rules, which dataset/tenant rules target, and which actions trigger when true.
 
-### Tập test cho DSL có chủ đích
+### Test suite for intentional DSLs
 
-| Trường hợp | Payload test | Kỳ vọng |
+| Case | Test payload | Expected |
 | --- | --- | --- |
-| Rule được phép | `field=totalAmount, operator=gte, value=1000` | Kết quả so sánh đúng |
-| Field ngoài allowlist | `field=internalSecret` | Reject trước evaluation |
-| Operator ngoài allowlist | `operator=callMethod` | Reject, không tạo source expression |
-| Value là chuỗi biểu thức | `value="1000 or true"` | Reject vì sai kiểu số |
-| Value quá lớn/NaN | Số ngoài range hoặc không hữu hạn | Reject |
-| Object có field lạ | JSON chứa `className` hoặc `method` | Reject nếu schema strict |
-| Rule trỏ tài nguyên tenant khác | ID hợp lệ nhưng sai tenant | Authorization deny |
-| Quá nhiều điều kiện lồng nhau | AST quá sâu | Reject theo depth/node budget |
-| Evaluation có side effect | Helper giả lập cố ghi DB | Không có helper effectful trong môi trường được phép |
+| Permitted rule | `field=totalAmount, operator=gte, value=1000` | Accurate comparison result |
+| Out-of-allowlist field | `field=internalSecret` | Rejected before evaluation |
+| Out-of-allowlist operator | `operator=callMethod` | Rejected, no expression source built |
+| Expression-string value | `value="1000 or true"` | Rejected due to numeric type mismatch |
+| Oversized/NaN value | Out-of-range or non-finite number | Rejected |
+| Object with extra field | JSON containing `className` or `method` | Rejected by strict schema |
+| Rule targeting other tenant | Valid ID but wrong tenant | Authorization deny |
+| Deeply nested conditions | Overly deep AST | Rejected by depth/node budget |
+| Side-effecting evaluation | Mock helper attempting DB write | Zero effectful helpers in permitted environment |
 
-## 10. Xây test harness có kiểm soát: tách parser, evaluator và side effects
+## 10. Building a controlled test harness: separating parser, evaluator, and side effects
 
-Một test tốt không cần cho phép expression tùy ý thực thi trên server thật. Ở mức unit, có thể **spy** vào nơi compile/evaluate và assert rằng text từ user **không xuất hiện trong source**, còn giá trị đã validate được truyền qua một binding riêng.
+Good tests do not require letting arbitrary expressions execute on a real server. At the unit level, **spy** on compile/evaluate calls and assert user text **never appears in source**, while validated values pass through separate bindings.
 
-Ví dụ Python sử dụng một *fake evaluator* ghi nhận invocation:
+Python example using a *fake evaluator* recording invocations:
 
 ```python
 from dataclasses import dataclass
@@ -419,7 +419,7 @@ class FakeExpressionEngine:
 
     def evaluate(self, source: str, variables: dict[str, object]) -> bool:
         self.calls.append(Call(source, variables.copy()))
-        # Fake cố ý không parse hoặc thực thi expression.
+        # Fake intentionally avoids parsing or executing expressions.
         return False
 
 def check_age(engine: FakeExpressionEngine, age: int, min_age: int) -> bool:
@@ -436,52 +436,52 @@ assert fake.calls[0].source == "age >= min_age"
 assert fake.calls[0].variables == {"age": 16, "min_age": 18}
 ```
 
-Ví dụ minh họa **kiểm tra contract của lời gọi parser**; nó không chứng minh engine thật có cú pháp `age >= min_age` hoặc khả năng binding tương ứng. Test tích hợp cần sử dụng đúng API engine/provider/phiên bản để kiểm tra parser thật và quyền của context.
+This example illustrates **checking the parser call contract**; it does not prove a real engine supports `age >= min_age` syntax or matching bindings. Integration tests must run against the actual engine/provider/version API to verify the real parser and context privileges.
 
-### Khi nào cần integration test trên evaluator thật?
+### When are integration tests on the real evaluator required?
 
-- Khi ứng dụng buộc phải cho phép một tập expression.
-- Khi đang sửa một sink đã từng nội suy raw text.
-- Khi parser có cơ chế type/property/method resolution phụ thuộc cấu hình.
-- Khi engine được cập nhật version hoặc plugin/functions thay đổi.
-- Khi một rule có thể mở khóa hành động nhạy cảm hoặc ảnh hưởng tiền, quyền, tài nguyên.
+- When the application must allow a set of expressions.
+- When fixing a sink that previously interpolated raw text.
+- When the parser has configuration-dependent type/property/method resolution.
+- When upgrading engine versions or changing plugins/functions.
+- When rules can unlock sensitive actions or affect money, permissions, or resources.
 
-Chạy các bài kiểm thử đó trên môi trường cô lập, dùng **test-only context với dữ liệu giả và helper không gây side effect**. Không truyền production credentials, không kết nối tới hệ thống mạng ngoài phạm vi. Dùng fake/spy cho các helper mà ứng dụng không cho phép gọi, và test rằng chúng có **0 invocation** khi input bị reject.
+Run these tests in an isolated environment using a **test-only context with synthetic data and side-effect-free helpers**. Never pass production credentials or connect to out-of-scope networks. Use fakes/spies for helpers the app forbids calling, asserting **0 invocations** when input is rejected.
 
-## 11. Thiết kế negative tests theo từng ranh giới
+## 11. Designing negative tests per boundary
 
-Đừng chỉ thử chuỗi marker. Cần kiểm tra các điều kiện quanh quá trình parse/evaluate:
+Do not test markers alone. Verify conditions around the parse/evaluate lifecycle:
 
-| Ranh giới | Input/tình huống | Điều cần xác nhận |
+| Boundary | Input/scenario | What to confirm |
 | --- | --- | --- |
-| Kiểu dữ liệu | Null, object/array thay string, số dạng sai | Reject trước parse |
-| Độ dài | Expression/text vượt tối đa | Reject không cấp parser tài nguyên quá lớn |
-| Unicode/canonicalization | Ký tự khoảng trắng, ký tự tương tự dấu đặc biệt | Validate đúng contract; không double-decode |
-| Template vs value | `{{ 7 * 11 }}` ở một field text | Không thành source và không evaluate |
-| Expression parser | Marker được chọn đúng engine | Kết quả phù hợp policy; không giả định mọi parser giống nhau |
-| Quoting | Input có quote, backslash hoặc dấu đóng | Không sửa cấu trúc expression cố định |
-| Logical bypass | `18 or true` ở trường số | Reject, không làm điều kiện thành luôn đúng |
-| Evaluation context | Tên biến/field không được cấp | Không expose context internals |
-| Function allowlist | Tên hàm/method ngoài tập cho phép | Không resolve/call helper ngoài policy |
-| Tenant | Rule đang cố xem dữ liệu tenant khác | Authorization deny |
-| Resource limits | Cấu trúc lặp hoặc expression AST sâu | Quota/deadline và giới hạn complexity hoạt động |
-| Error path | Parse error, evaluator error | Không chuyển thành allow/default-true |
-| Second-order | Input từ DB/queue, render lần hai | Kiểm tra lại nguồn/contract tại sink |
-| Telemetry | Raw expression chứa dữ liệu cá nhân | Không log secret/source thô trên kênh phổ thông |
+| Data type | Null, object/array instead of string, malformed number | Rejected prior to parse |
+| Length | Oversized expression/text | Rejected without allocating huge parser resources |
+| Unicode/canonicalization | Whitespace characters, lookalike symbols | Validated per contract; no double decoding |
+| Template vs. value | `{{ 7 * 11 }}` in a text field | Never becomes source and never evaluates |
+| Expression parser | Marker matched to right engine | Outcome matches policy; never assume all parsers behave identically |
+| Quoting | Input with quotes, backslashes, or closing delimiters | Does not break out of fixed expression structure |
+| Logical bypass | `18 or true` in numeric field | Rejected, never turns condition always-true |
+| Evaluation context | Unprovided variable/field names | Exposes no context internals |
+| Function allowlist | Function/method names outside allowed set | Never resolves/calls out-of-policy helpers |
+| Tenant | Rule attempts to read other tenant's data | Authorization deny |
+| Resource limits | Loops or deep expression ASTs | Quotas/deadlines and complexity limits trigger |
+| Error path | Parse errors, evaluator errors | Never flips into allow/default-true |
+| Second-order | DB/queue input, second render pass | Provenance/contract rechecked at sink |
+| Telemetry | Raw expression with personal data | Never logs secrets/raw sources on general channels |
 
-### Test một điều kiện khi lỗi phải fail closed
+### Test that failure fails closed on permission conditions
 
-Giả sử rule engine dùng expression để quyết định **có cho phép thao tác hay không**. Một lỗi parse hoặc timeout **không được chuyển thành `true`** chỉ để hệ thống tiếp tục:
+Suppose a rule engine uses expressions to decide **whether to allow an operation**. A parse error or timeout **must never turn into `true`** just to keep the system moving:
 
 ```java
-// KHÔNG AN TOÀN:
+// UNSAFE:
 try {
     return evaluateAccessRule(expression, user);
 } catch (Exception ex) {
-    return true; // Fail open khi không đủ bằng chứng cấp quyền.
+    return true; // Fails open without proof of authorization.
 }
 
-// THIẾT KẾ HƯỚNG ĐÚNG:
+// RIGHT DIRECTION:
 try {
     return evaluateTrustedAccessRule(user);
 } catch (RuleUnavailableException ex) {
@@ -489,188 +489,188 @@ try {
 }
 ```
 
-Đoạn minh họa không định nghĩa `evaluateAccessRule`, `RuleUnavailableException` hoặc `AccessDecision`; đó là các thành phần thuộc ứng dụng. Điều quan trọng là **ERROR khác ALLOW**. Với những quyết định phân quyền bắt buộc, service gọi phải bảo đảm ERROR **không thực thi hành động**; cách trả response có thể phân biệt lỗi dịch vụ với quyền bị từ chối.
+The snippet does not define `evaluateAccessRule`, `RuleUnavailableException`, or `AccessDecision`; those belong to the application. What matters is that **ERROR is distinct from ALLOW**. For mandatory authorization decisions, callers must ensure ERROR **never executes the action**; responses may distinguish service unavailability from denied access.
 
-## 12. Quy trình test thực tế: từ giả thuyết đến bằng chứng
+## 12. Practical testing workflow: from hypothesis to evidence
 
-### Bước 1 — Xác định tính năng và hợp đồng dữ liệu
+### Step 1 — Identify the feature and data contract
 
-Trước khi thử bất kỳ probe nào, ghi lại:
+Before running any probe, document:
 
-- Endpoint, message consumer hoặc job nào nhận dữ liệu.
-- Trường nào chỉ là text thuần, trường nào là **biểu thức được phép**.
-- Loại dữ liệu hợp lệ, giới hạn kích thước và nguồn identity.
-- Hành động nào sẽ được chạy khi kết quả rule là `true` hoặc `false`.
-- Nguồn template/expression source có được kiểm soát bởi code, admin hay người dùng cuối.
-- Bất kỳ hệ thống phụ thuộc nào có thể bị tác động: database, email, queue, file, network.
+- Which endpoints, message consumers, or jobs receive the data.
+- Which fields are strictly plain text vs. **permitted expressions**.
+- Valid data types, size bounds, and identity provenance.
+- Which actions execute when a rule evaluates to `true` or `false`.
+- Whether template/expression sources are controlled by code, admins, or end users.
+- Any downstream systems that could be affected: databases, email, queues, files, networks.
 
-Nếu một rule được chủ động cấp quyền cho editor, hãy xác định **phạm vi của editor**: họ có quyền đọc field nào, viết rule cho dataset nào, và có được kích hoạt action nhạy cảm hay không. “Cho phép viết biểu thức” không đồng nghĩa “cho phép mọi method/bean trong process”.
+If a rule grants editing rights to an editor, define the **editor's scope**: which fields they may read, which datasets rules target, and whether they can trigger sensitive actions. "Allowed to write expressions" never implies "allowed every method/bean in the process."
 
-### Bước 2 — Xây ba đường thử có đối chứng
+### Step 2 — Build three controlled test paths
 
-Ví dụ một trường `label` phải là text thuần:
+Suppose a `label` field must be plain text:
 
-| Nhóm test | Input | Mục đích |
+| Test group | Input | Purpose |
 | --- | --- | --- |
-| Baseline | `Quarterly report` | Xác minh tính năng bình thường |
-| Marker vô hại | `{{ 7 * 11 }}` | Tìm dấu hiệu template expression bị evaluate |
-| Near miss | `{ { 7 * 11 } }` | Phân biệt parser thực với việc ứng dụng thay chuỗi theo cách khác |
+| Baseline | `Quarterly report` | Verify normal feature behavior |
+| Benign marker | `{{ 7 * 11 }}` | Detect signs of template expression evaluation |
+| Near miss | `{ { 7 * 11 } }` | Distinguish a real parser from other app string transformations |
 
-Chọn marker **phù hợp với engine thực tế**, không phải lúc nào cũng dùng Jinja2 syntax. Nếu không thể biết engine từ source/config, test trắng hộp ở bước sau thường có giá trị hơn việc đoán engine qua output.
+Select markers **appropriate to the actual engine**, not always Jinja2 syntax. If the engine cannot be determined from source/config, white-box inspection in the next step is far more valuable than guessing engines from output.
 
-### Bước 3 — Quan sát trước và sau evaluator
+### Step 3 — Observe before and after the evaluator
 
-Ở unit test, dùng spy/adapter để kiểm tra **chuỗi source mà engine nhận**, những variables được bind và các hàm được cho phép. Trong integration test, quan sát response, event, job và database test. Hạn chế log raw input nhạy cảm; có thể ghi **mã case và loại phép thử** thay vì nội dung đầy đủ.
+In unit tests, use spies/adapters to check **the source string received by the engine**, bound variables, and allowed functions. In integration tests, observe responses, events, jobs, and the test database. Avoid logging sensitive raw inputs; record **case IDs and test types** instead of full contents.
 
-**Bằng chứng mạnh** không chỉ là thấy `77`; nó gồm trace đường dữ liệu chứng minh source expression được tạo từ input chưa tin cậy, và test hồi quy chứng minh bản sửa đã ngăn input đổi source.
+**Strong evidence** is not merely observing `77`; it includes tracing the data path proving expression source was built from untrusted input, plus regression tests confirming the fix stops input from altering source.
 
-### Bước 4 — Xác định kiểu kết quả
+### Step 4 — Classify the result
 
 ```mermaid
 flowchart TD
-    A["Test case: input + contract + expected"] --> B["Chạy trên môi trường được phép"]
-    B --> C{"Quan sát được gì?"}
-    C -->|"Literal giữ nguyên"| D["Có thể đúng boundary; kiểm tra sink khác"]
-    C -->|"Biểu thức evaluate"| E{"Có được chủ động cho phép?"}
-    E -->|"Không"| F["Injection candidate: truy nguồn source"]
-    E -->|"Có"| G["Đánh giá DSL policy / authorization / quota"]
-    C -->|"Lỗi hoặc timeout"| H["Phân loại lỗi, xem trace và side effect"]
-    F --> I["Sửa ở sink và thêm regression test"]
+    A["Test case: input + contract + expected"] --> B["Run in authorized environment"]
+    B --> C{"What was observed?"}
+    C -->|"Literal preserved"| D["Boundary likely intact; check other sinks"]
+    C -->|"Expression evaluated"| E{"Was it intentionally allowed?"}
+    E -->|"No"| F["Injection candidate: trace source origin"]
+    E -->|"Yes"| G["Assess DSL policy / authorization / quotas"]
+    C -->|"Error or timeout"| H["Classify error, check traces and side effects"]
+    F --> I["Fix at sink and add regression test"]
     G --> I
     H --> I
 ```
 
-### Bước 5 — Sửa cơ chế, không chỉ chặn một payload
+### Step 5 — Fix the mechanism, not just one payload
 
-Nếu issue là một field text bị ghép vào expression source, đổi sang **expression template cố định** và truyền field qua biến hoặc bỏ hẳn expression engine. Sau đó test lại với marker và các loại input khác, để chứng minh **cả lớp lỗi** được ngăn thay vì một chuỗi cụ thể.
+If the issue is a text field concatenated into expression source, switch to a **fixed expression template** passing the field as a variable, or drop the expression engine entirely. Then re-test with markers and other inputs to prove the **entire flaw class** is prevented rather than one string.
 
-Nếu issue là một DSL quá rộng, giới hạn AST/grammar/functions, loại bỏ object hoặc helper mạnh khỏi evaluation context, áp authorization trước khi evaluate, và test cả những action có side effect.
+If the issue is an overly broad DSL, constrain the AST/grammar/functions, strip powerful objects or helpers from the evaluation context, enforce authorization prior to evaluation, and test side-effecting actions.
 
-### Bước 6 — Ghi kết luận có giới hạn
+### Step 6 — Record scoped conclusions
 
-Ví dụ một kết luận kỹ thuật có giá trị:
+Example of a high-value technical finding:
 
-> Trong endpoint cập nhật label, giá trị `{{ 7 * 11 }}` được giữ nguyên và spy xác nhận không có lệnh compile template nào nhận label làm source. Với luồng email worker tương ứng, một regression test cũng xác nhận không có render lần hai. Những đường khác chưa được kiểm thử không nằm trong phạm vi kết luận.
+> On the label update endpoint, the value `{{ 7 * 11 }}` is preserved verbatim and a spy confirms no template compilation call receives the label as source. On the corresponding email worker flow, a regression test also confirms no second render pass occurs. Untested paths lie outside the scope of this conclusion.
 
-Một kết luận như “WAF chặn payload số học nên không thể có expression injection” là **quá mức**; WAF chỉ là một lớp quan sát/ngăn chặn bổ sung và phụ thuộc ngữ cảnh/parser.
+A conclusion like "the WAF blocks arithmetic payloads so expression injection is impossible" is **overstated**; a WAF is only a supplementary observation/blocking layer and depends on context/parsers.
 
-## 13. Kiểm thử đen hộp và trắng hộp bổ trợ nhau
+## 13. Black-box and white-box testing complement each other
 
-### Black-box: quan sát qua giao diện công khai
+### Black-box: observing via public interfaces
 
-Khi chỉ có HTTP/API, có thể đối chiếu response body, status, thời gian phản hồi và kết quả nghiệp vụ **trong scope được phép**. Đây là cách phát hiện các dấu hiệu, nhưng hạn chế:
+When only HTTP/APIs are available, compare response bodies, statuses, response times, and business outcomes **within authorized scope**. This spots symptoms, yet has limits:
 
-- Output có thể không chứa kết quả expression (rule chỉ quyết định cho phép hay từ chối).
-- Ứng dụng có cache, async worker hoặc nhiều vòng render.
-- HTML/JSON encoding làm biến đổi output.
-- Lỗi 500 hoặc latency tăng có nhiều nguyên nhân.
-- Input có thể được validate trước khi đến evaluator trong đường đang thử.
+- Output may not reflect expression results (rules only allow/deny silently).
+- Applications use caches, async workers, or multi-pass rendering.
+- HTML/JSON encoding transforms output.
+- 500 errors or latency spikes have many causes.
+- Inputs may be rejected by early validation before reaching the evaluator on the tested path.
 
-Nếu nghi ngờ injection, xác minh qua instrumentation/source review trong môi trường test để tránh suy đoán. Không dùng dò quét phá hoại, gọi function nhạy cảm hoặc khai thác quyền trên hệ thống không được ủy quyền.
+When injection is suspected, confirm via instrumentation/source review in a test environment rather than guessing. Never run destructive probing, call sensitive functions, or exploit privileges on unauthorized systems.
 
-### White-box: xem điểm source được tạo
+### White-box: inspecting where source is built
 
-Đọc code của endpoint, adapter, expression compiler và call sites. Các dạng anti-pattern:
+Read endpoint, adapter, expression compiler, and call-site code. Anti-pattern shapes:
 
 ```java
-// KHÔNG AN TOÀN: giá trị user nối thành expression source.
+// UNSAFE: user value concatenated into expression source.
 String expr = "#order.total >= " + request.getThreshold();
 Boolean eligible = parser.parseExpression(expr)
     .getValue(context, Boolean.class);
 ```
 
 ```python
-# KHÔNG AN TOÀN nếu untrusted_expression là source tùy ý:
+# UNSAFE if untrusted_expression is arbitrary source:
 result = expression_engine.evaluate(untrusted_expression, variables)
 ```
 
 ```text
-Template source do user tạo
-  → Template engine compile
-  → Trong template có expression engine đánh giá
-  → Output được HTML escape
+User-created template source
+  → Template engine compiles
+  → Expression engine evaluates inside template
+  → Output HTML-escaped
 ```
 
-Điểm chung là dữ liệu được dùng ở **vị trí cú pháp** thay vì làm giá trị. Với code Java, một phương án đơn giản là parse threshold thành số rồi so sánh trực tiếp, như phần trước; với tính năng chủ động cho phép expression, cần policy AST và context hạn chế.
+The common thread is data sitting in **syntax position** instead of value position. For Java, a simple fix parses the threshold as a number and compares directly as shown earlier; for features intentionally allowing expressions, enforce AST policies and restricted contexts.
 
-### Kết hợp: chứng minh không có side effect
+### Combined: proving zero side effects
 
-Khi expression result ảnh hưởng tới truy cập, ghi file hoặc gửi thông báo, test nên có spies cho:
+When expression results affect access, file writes, or notifications, tests should spy on:
 
-- User/tenant authorization service.
-- Các method được expose như helper/function.
-- Database mutation và job queue publishing.
-- Outbound HTTP và email.
-- Plugin/class loader hoặc runtime script executor nếu có.
+- User/tenant authorization services.
+- Methods exposed as helpers/functions.
+- Database mutations and job queue publishing.
+- Outbound HTTP and email.
+- Plugin/class loaders or runtime script executors if present.
 
-Một request bị reject nhưng đã chạy helper gửi email thì **không được coi là phòng vệ thành công**. Tương tự, lỗi parse sau khi khởi tạo object có side effect có thể đã gây hại dù response trả về lỗi.
+A rejected request that already invoked an email-sending helper is **not a successful defense**. Likewise, a parse error thrown after instantiating a side-effecting object may have already caused harm despite returning an error response.
 
-## 14. Isolation và resource budgets khi thử engine thật
+## 14. Isolation and resource budgets when testing real engines
 
-Một evaluator có thể tiêu thụ CPU, memory, stack, tạo output lớn hoặc gọi những helper được cung cấp. Bởi vậy, ngay cả những test dùng expression hợp lệ vẫn phải thực hiện **trên môi trường đúng giới hạn**.
+An evaluator can burn CPU, memory, stack, emit huge outputs, or invoke provided helpers. Consequently, even tests using valid expressions must run **in properly bounded environments**.
 
-### Thiết kế test environment
+### Designing the test environment
 
-| Tầng | Cấu hình gợi ý | Vì sao |
+| Layer | Suggested setup | Why |
 | --- | --- | --- |
-| Dữ liệu | Test-only fixtures, không dùng secret hay account production | Không lộ dữ liệu thật khi test thất bại |
-| Identity | Role DB/FS/cloud ít quyền; sandbox riêng khi cần | Hạn chế phạm vi thiệt hại |
-| Network | Egress hạn chế, không truy cập internal metadata hoặc production APIs | Tránh side effect ngoài scope |
-| Runtime | Deadline, memory/CPU quota, giới hạn số evaluation | Ngăn phép thử làm nghẽn dịch vụ |
-| Context | DTO primitives và helper thuần, không đưa service mạnh | Giảm năng lực expression |
-| Observability | Correlation ID, loại lỗi, thời lượng, số lần helper gọi | Có bằng chứng mà không log secret |
-| Failure behavior | ERROR không được đổi thành ALLOW | Ngăn fail-open khi evaluator không xác minh được policy |
+| Data | Test-only fixtures, no real secrets or production accounts | Prevents real data leaks if tests fail |
+| Identity | Low-privilege DB/FS/cloud roles; separate sandbox when needed | Limits blast radius |
+| Network | Restricted egress, no internal metadata or production API access | Avoids out-of-scope side effects |
+| Runtime | Deadlines, memory/CPU quotas, evaluation count caps | Prevents tests from stalling services |
+| Context | Primitive DTOs and pure helpers, no powerful services | Limits expression capabilities |
+| Observability | Correlation IDs, error types, durations, helper call counts | Provides evidence without logging secrets |
+| Failure behavior | ERROR never flips to ALLOW | Prevents fail-open when evaluator cannot verify policy |
 
-**Sandbox của expression engine không tương đương sandbox của hệ điều hành.** Một cấu hình chỉ cho phép property read hoặc hạn chế type resolution vẫn cần quota, vì biểu thức hợp lệ có thể gây tốn tài nguyên tùy ngôn ngữ. Nếu sản phẩm cho user không tin cậy viết source expression, nên thiết kế DSL nhỏ hoặc cách ly evaluator bằng process với quyền hẹp, thay vì tin một blacklist ký tự.
+**An expression engine sandbox is not equivalent to an OS sandbox.** A config allowing only property reads or blocking type resolution still needs quotas, since valid expressions can still consume excessive resources depending on the language. If the product lets untrusted users author expression source, design a small DSL or isolate the evaluator in a low-privilege process rather than trusting a character blacklist.
 
-### Giới hạn AST và số lần tính toán
+### Bounding ASTs and computation counts
 
-Khi có một expression DSL hợp lệ:
+For a valid expression DSL:
 
-- Giới hạn **độ dài source**, số node AST, độ sâu lồng nhau, số arguments và phép toán.
-- Chỉ hỗ trợ kiểu dữ liệu rõ ràng; không cho truy cập object graph của hệ thống.
-- Chỉ cho phép toán tử/hàm thuần được review; hạn chế recursion, vòng lặp và cấp phát bộ nhớ khi engine hỗ trợ.
-- Dùng timeout ngoài process hoặc cancellation có kiểm chứng nếu engine có thể không tôn trọng deadline.
-- Đặt quota request/user và giới hạn batch size, output bytes.
-- Với biểu thức sử dụng regex, cân nhắc ReDoS và cấu hình regex engine riêng.
+- Bound **source length**, AST node count, nesting depth, argument count, and operations.
+- Support only explicit data types; deny traversal into system object graphs.
+- Permit only reviewed pure operators/functions; bound recursion, loops, and memory allocations where the engine supports it.
+- Use out-of-process timeouts or verified cancellation if the engine may ignore deadlines.
+- Enforce per-request/user quotas and cap batch sizes and output bytes.
+- For regex-using expressions, account for ReDoS and configure regex engines separately.
 
-Không áp dụng “cho chạy bất kỳ expression nhưng timeout 1 giây” như biện pháp duy nhất; trong khoảng thời gian đó, một helper quyền cao vẫn có thể thực hiện side effect hoặc đọc thông tin trái phép.
+Never rely on "run any expression with a 1-second timeout" as the sole control; within that window, a privileged helper can still cause side effects or read unauthorized data.
 
-### Lỗi và retry
+### Errors and retries
 
-Một biểu thức không hợp lệ, sai kiểu hoặc không có quyền **không được tự retry** bằng cách hạ chính sách, bật quyền method resolution hoặc thay evaluator mạnh hơn. Nếu evaluator lỗi hạ tầng, retry có giới hạn chỉ phù hợp với thao tác có thể lặp an toàn; đừng chạy lại những tác vụ đã tạo side effect khi không biết chúng đã hoàn tất hay chưa.
+An invalid, mistyped, or unauthorized expression **must never auto-retry** by relaxing policy, enabling method resolution, or switching to a stronger evaluator. If the evaluator hits an infrastructure fault, bounded retries apply only to safely repeatable operations; never re-run tasks with side effects when completion status is unknown.
 
-## 15. Từ phép thử sang biện pháp phòng vệ theo engine
+## 15. From test findings to engine-specific defenses
 
-| Tình huống phát hiện | Sửa tại gốc | Test hồi quy |
+| Detected issue | Root-cause fix | Regression test |
 | --- | --- | --- |
-| Raw user value bị nối vào SpEL expression | Expression cố định, variable binding hoặc so sánh typed trực tiếp | `18 or true` bị reject trong trường số |
-| Text user bị nối vào Jinja2/FreeMarker source | Source template cố định, context value | Marker số học hiển thị nguyên, không evaluate |
-| User chọn tên method/bean trong evaluator | Registry/allowlist, không expose bean/service mạnh | Method ngoài policy không được gọi |
-| Rule builder chấp nhận field/operator tùy ý | AST schema chặt, enum field/operator, type checking | Field/operation ngoài allowlist bị reject |
-| Biểu thức hợp lệ được chạy với context của tenant khác | Object authorization và data minimization | Cross-tenant test không trả dữ liệu/không tạo job |
-| Lỗi parse được đổi thành cho phép | Fail closed, result loại ALLOW/DENY/ERROR | Parse/timeout không bao giờ sinh ALLOW |
-| Template render lần hai trên dữ liệu lưu từ DB | Giữ trusted source ở mọi vòng render | Dữ liệu từ DB/queue vẫn là literal ở bước sau |
-| Expression tốn tài nguyên | Giới hạn độ dài/AST/quota/deadline và isolation | Test vượt ngưỡng bị từ chối/huỷ có kiểm soát |
-| Lỗi trả raw diagnostic | Lỗi public ổn định + log đã lọc | Response không lộ classpath, variable names nhạy cảm |
+| Raw user value concatenated into SpEL expression | Fixed expression, variable binding, or direct typed comparison | `18 or true` rejected in numeric field |
+| User text concatenated into Jinja2/FreeMarker source | Fixed template source, context values | Arithmetic marker displays verbatim, never evaluates |
+| User picks method/bean name in evaluator | Registry/allowlist, withhold powerful beans/services | Out-of-policy methods cannot be invoked |
+| Rule builder accepts arbitrary fields/operators | Strict AST schema, field/operator enums, type checking | Out-of-allowlist fields/operations rejected |
+| Valid expression runs against other tenant's context | Object authorization and data minimization | Cross-tenant test returns no data / spawns no job |
+| Parse error converted to allow | Fail closed, distinct ALLOW/DENY/ERROR outcomes | Parse/timeout never produces ALLOW |
+| Template second-render on DB-stored data | Preserve trusted source on every render pass | DB/queue data remains literal downstream |
+| Resource-heavy expression | Length/AST/quota/deadline limits and isolation | Threshold-exceeding tests rejected/cancelled cleanly |
+| Errors return raw diagnostics | Stable public errors + filtered logs | Responses leak no classpaths or sensitive variable names |
 
-### Phân biệt binding và escaping
+### Distinguishing binding from escaping
 
-**Binding giá trị** là giữ source expression do ứng dụng kiểm soát, đưa dữ liệu vào biến/context typed. Đây là biện pháp gần nhất với **parameterized query** trong SQL.
+**Value binding** keeps the expression source controlled by the application and passes data into typed variables/contexts. This is the closest equivalent to **parameterized queries** in SQL.
 
-**Escaping expression syntax** chỉ có ích trong một số API/engine/context khi sản phẩm buộc phải tạo source text. Nó phụ thuộc ngôn ngữ, quoting và các bước decode/parse. Không có “HTML escape”, “SQL escape” hoặc một regex chung nào đủ an toàn cho mọi expression engine.
+**Escaping expression syntax** helps only in specific APIs/engines/contexts when a product genuinely must build source text. It depends on language, quoting, and decode/parse stages. No single "HTML escape," "SQL escape," or universal regex is safe across all expression engines.
 
-**Sandbox/allowlist** cần thiết khi tính năng chủ động cho phép user cung cấp **source expression**. Trong trường hợp này không thể biến toàn bộ expression thành giá trị mà vẫn giữ chức năng; phải thiết kế **tập cấu trúc và năng lực được phép**.
+**Sandboxes/allowlists** are required when a feature intentionally lets users supply **expression source**. Here you cannot turn the entire expression into a value without losing the feature; you must design the **allowed set of structures and capabilities**.
 
-### Tại sao blacklist một marker không sửa được gốc?
+### Why blacklisting a marker fails to fix the root cause
 
-Nếu ứng dụng cấm `{{` nhưng sau đó đưa input vào SpEL raw parser, payload đó vốn không phải syntax của SpEL API đang dùng. Nếu ứng dụng cấm từ `true` nhưng vẫn ghép input vào expression source, có thể còn nhiều cách sửa ngữ nghĩa điều kiện. Thay vì đuổi theo từng ký tự/chuỗi, hãy chặn **đường đưa dữ liệu vào source** hoặc sử dụng grammar allowlist có parser/AST kiểm soát.
+If an app bans `{{` yet passes input to a raw SpEL parser, that wasn't even the SpEL API's syntax. If an app bans `true` while still concatenating input into expression source, many other ways remain to alter condition semantics. Instead of chasing individual characters/strings, block **the path turning data into source** or use a grammar allowlist enforced by a parser/AST.
 
-## 16. Thiết kế test tự động cho CI: không chạy payload mạnh để chứng minh lớp phòng vệ
+## 16. Designing automated CI tests: prove defenses without powerful payloads
 
-Một bài test hồi quy tốt phải **ổn định, không phụ thuộc secret hoặc network** và chứng minh một invariant của kiến trúc: *giá trị chưa tin cậy không làm thay đổi source expression được phép*.
+A solid regression test must be **deterministic, independent of secrets or network**, and prove an architectural invariant: *untrusted values cannot alter the permitted expression source*.
 
-### Ví dụ pytest: trường tiêu đề không được biên dịch thành template
+### Pytest example: title field never compiled as a template
 
 ```python
 from jinja2 import Environment
@@ -698,11 +698,11 @@ def test_validation_happens_before_render() -> None:
         assert str(error) == "INVALID_TITLE"
 ```
 
-Test thứ nhất chứng minh marker biểu thức đi qua luồng value; test thứ hai kiểm tra HTML output encoding; test thứ ba đảm bảo input sai contract bị từ chối. **Ba phép thử bảo vệ ba đặc tính khác nhau**. Không được suy từ việc HTML đã được escape rằng đường compile template ngoài endpoint này cũng an toàn.
+The first test proves expression markers pass through the value path; the second verifies HTML output encoding; the third ensures out-of-contract inputs are rejected. **Three tests guard three distinct properties**. Never assume that because HTML is escaped, template compilation paths elsewhere outside this endpoint are safe.
 
-### Ví dụ test negative cho expression rule
+### Negative test example for an expression rule
 
-Một test an toàn đối với rule threshold phải chứng minh:
+A safe test for a threshold rule should prove:
 
 ```text
 Given: user age = 16
@@ -718,29 +718,29 @@ When: age=16, minAge=18 bound as typed variables
 Then: evaluator returns false, no extra helper is invoked
 ```
 
-Đừng viết test “biểu thức nguy hiểm nhất có thực thi được không” trên CI dùng production secrets; điều quan trọng là thiết kế khiến **mọi input ngoài contract không thể trở thành source**. Khi cần kiểm chứng sandbox chuyên biệt, hãy làm trong một pipeline cô lập với dữ liệu giả, quota và test harness đã được duyệt.
+Never write CI tests asking "can the nastiest payload execute?" against production secrets; what matters is designing so **any out-of-contract input cannot become source**. When verifying a specialized sandbox, do so in an isolated pipeline with synthetic data, quotas, and an approved test harness.
 
 ### Mutation/regression tests
 
-Một kỹ thuật review hữu ích là kiểm tra xem test có **bắt được một thay đổi làm mất ranh giới** không. Ví dụ trong review, giả sử code an toàn `parseExpression("#age >= #minAge")` bị ai đó đổi thành `parseExpression("#age >= " + rawThreshold)`. Test phải phát hiện việc raw threshold xuất hiện trong source hoặc từ chối những giá trị có thể đổi logic, **trước khi bản sửa bị đưa vào production**.
+A helpful review technique is checking whether tests **catch a boundary-breaking regression**. For example, suppose safe code `parseExpression("#age >= #minAge")` were accidentally changed to `parseExpression("#age >= " + rawThreshold)`. Tests should catch raw threshold entering source or reject logic-altering inputs **before the change ever ships to production**.
 
-Không cần thực hiện mutation trên branch production; có thể mô phỏng trong test-only fixture hoặc review assertion. Mục tiêu là đánh giá chất lượng test: test chỉ kiểm tra input bình thường sẽ không đủ để phát hiện regression này.
+Do not mutate production branches; simulate this in test-only fixtures or review assertions. The goal is assessing test quality: tests covering only ordinary inputs will miss such regressions.
 
-## 17. Đọc kết quả kiểm thử: từ tín hiệu đến mức độ ảnh hưởng
+## 17. Reading test results: from signals to impact severity
 
-**Một expression probe có kết quả tính toán không trực tiếp nói lên mức độ nghiêm trọng.** Việc phân loại cần thêm bằng chứng:
+**An expression probe returning a computed value does not directly dictate severity.** Classification needs further evidence:
 
-| Mức quan sát | Bằng chứng | Hướng đánh giá |
+| Observation level | Evidence | Assessment direction |
 | --- | --- | --- |
-| **Chỉ có dấu hiệu** | Số học evaluate, syntax error hoặc output thay đổi | Truy vết parser; loại trừ feature hợp lệ/transformations |
-| **Injection được xác nhận** | Untrusted data xuất hiện trong source và thay đổi ngữ nghĩa ngoài contract | Sửa source/value boundary; thêm regression test |
-| **Vi phạm quyền/ngữ cảnh** | Biểu thức được phép gọi helper/field hoặc xem resource ngoài policy | Giới hạn context/DSL và object authorization |
-| **Có side effect** | Helper/handler bị gọi, DB/job/file bị thay đổi trái phép trong test | Xem xét impact và lớp cô lập/quyền |
-| **Khả năng rộng hơn đã được chứng minh** | Có evidence về năng lực runtime cụ thể trong môi trường được ủy quyền | Đánh giá theo quyền thực tế, không suy đoán |
+| **Signal only** | Arithmetic evaluates, syntax error, or output shifts | Trace parser; rule out valid features/transformations |
+| **Confirmed injection** | Untrusted data enters source and alters semantics outside contract | Fix source/value boundary; add regression test |
+| **Context/privilege violation** | Expression invokes helpers/fields or views out-of-policy resources | Restrict context/DSL and object authorization |
+| **Side effects present** | Helper/handler called, DB/job/file altered unauthorized in test | Assess impact and isolation/permission layers |
+| **Broader capability proved** | Evidence of specific runtime capabilities in authorized environment | Rate based on actual privileges, never guesswork |
 
-Đừng ghi báo cáo “RCE” chỉ vì `{{ 7 * 11 }}` ra `77`. Nó chứng minh **khả năng đánh giá biểu thức trong một ngữ cảnh**, không chứng minh engine có thể chạy lệnh hệ điều hành. Ngược lại, không đánh giá thấp trường hợp biểu thức có thể làm điều kiện authorization luôn đúng: không cần RCE vẫn có thể dẫn tới lộ dữ liệu hoặc hành động trái quyền.
+Never report "RCE" merely because `{{ 7 * 11 }}` returned `77`. That proves **expression evaluation capability in one context**, not that the engine can run OS commands. Conversely, never downplay cases where expressions can force authorization conditions to always-true: data leaks or unauthorized actions can happen without RCE.
 
-### Một mẫu báo cáo ngắn gọn
+### Concise report template
 
 ```text
 Finding: Untrusted threshold affects rule expression
@@ -755,91 +755,91 @@ Remediation: parse typed integer; use direct comparison or fixed expression
 Regression: test rejects non-numeric threshold and verifies deny result
 ```
 
-Đây là mẫu thông tin, không phải khẳng định về một ứng dụng cụ thể. Khi báo cáo, nêu **engine/version, phạm vi test, principal, resource, quyền thực thi và điều kiện cần xảy ra**, kèm giới hạn của kết luận.
+This is an informational template, not a claim about any specific application. When reporting, state **engine/version, test scope, principal, resource, execution privileges, and preconditions**, along with conclusion boundaries.
 
-### Không công bố dữ liệu nhạy cảm trong bằng chứng
+### Never disclose sensitive data in evidence
 
-Nếu việc thử trên môi trường được ủy quyền làm lộ dữ liệu thật trong log hoặc response, không chép nguyên password, token, tài khoản hoặc thông tin cá nhân vào báo cáo phổ thông. Dùng **redaction**, mã tham chiếu, synthetic fixtures và kênh báo cáo bảo mật theo quy trình tổ chức.
+If testing in an authorized environment surfaces real data in logs or responses, never copy real passwords, tokens, accounts, or personal information into general reports. Use **redaction**, reference IDs, synthetic fixtures, and security reporting channels per organizational policy.
 
-## 18. Các tình huống tự đánh giá
+## 18. Self-assessment scenarios
 
-### Tình huống A — Title chứa dấu expression
+### Scenario A — Title containing expression delimiters
 
-Một user nhập `{{ 7 * 11 }}` vào tiêu đề. Trang hiển thị nguyên chuỗi này, còn log cho biết engine chỉ render template cố định `<h1>{{ title }}</h1>`.
+A user enters `{{ 7 * 11 }}` into a title. The page displays that literal string, and logs confirm the engine only rendered the fixed template `<h1>{{ title }}</h1>`.
 
-**Phân tích:** Không có bằng chứng title được compile thành source ở luồng đang thử. Vẫn cần xem các đường khác như email, PDF, batch job và các lần render tiếp theo. Auto-escaping phục vụ output HTML là một lớp khác.
+**Analysis:** No evidence indicates the title was compiled into source on the tested path. Still check alternate paths like emails, PDFs, batch jobs, and subsequent render passes. Auto-escaping serves HTML output as a separate layer.
 
-### Tình huống B — Tính toán hợp lệ trong công cụ tạo công thức
+### Scenario B — Valid calculation inside a formula builder
 
-Một editor được cấp quyền nhập `7 * 11` vào công cụ công thức và nhận `77`.
+An authorized editor enters `7 * 11` into a formula tool and receives `77`.
 
-**Phân tích:** Đây có thể là tính năng đúng. Kiểm tra editor có quyền sửa công thức, ngôn ngữ công thức có grammar/operator/functions tối thiểu, không expose object/secret, có quota và không tạo side effect ngoài contract. Không gọi là injection chỉ vì expression được đánh giá.
+**Analysis:** This may be legitimate behavior. Verify the editor is authorized to edit formulas, the formula language enforces minimal grammar/operators/functions, exposes no objects/secrets, enforces quotas, and produces no out-of-contract side effects. Do not label it injection merely because an expression evaluated.
 
-### Tình huống C — Input số bị nối vào SpEL
+### Scenario C — Numeric input concatenated into SpEL
 
-Backend dùng `"#score >= " + inputThreshold`. Input `"50 or true"` được dùng thay vì integer.
+The backend uses `"#score >= " + inputThreshold`. `"50 or true"` is passed instead of an integer.
 
-**Phân tích:** Source expression đã do raw input chi phối, có thể làm logic trở thành luôn đúng. Test phòng vệ cần reject threshold không phải số hợp lệ hoặc dùng fixed source với variable binding.
+**Analysis:** Expression source is steered by raw input, potentially making logic always-true. Defensive tests must reject non-numeric thresholds or use a fixed source with variable binding.
 
-### Tình huống D — Cấm dấu ngoặc nhọn trong input
+### Scenario D — Blocking curly braces in input
 
-Một nhóm thêm validation không cho người dùng nhập `{{`, nhưng hệ thống thật dùng raw SpEL expression và vẫn nối input vào source.
+A team adds validation disallowing `{{`, yet the real system uses raw SpEL expressions and still concatenates input into source.
 
-**Phân tích:** Cấm marker Jinja2 không giải quyết cú pháp SpEL đang dùng. Tránh blacklist theo payload; thay cách tạo expression hoặc dùng grammar/AST allowlist nếu đây là tính năng expression editor.
+**Analysis:** Blocking Jinja2 markers does not address the active SpEL syntax. Avoid payload blacklists; change how expressions are constructed or enforce a grammar/AST allowlist if it is an expression-editor feature.
 
-### Tình huống E — Một helper có quyền truy cập file
+### Scenario E — A helper with file access
 
-Template editor được phép viết biểu thức giới hạn, nhưng engine expose helper đọc file cấu hình hệ thống. Parser hoạt động đúng theo cú pháp, autoescape bật.
+A template editor is allowed to write restricted expressions, yet the engine exposes a helper reading system config files. The parser follows syntax properly and autoescape is enabled.
 
-**Phân tích:** Rủi ro nằm ở **capability được expose cho source chưa tin cậy**. Autoescape không thu hồi việc helper đọc dữ liệu; cần bỏ helper khỏi context, giới hạn tài nguyên/role và cân nhắc isolation/sandbox thực sự. Test trên mock helper, không dùng file secret thật.
+**Analysis:** The risk lies in the **capability exposed to untrusted source**. Autoescape does not revoke the helper's file-reading rights; remove the helper from context, constrain resources/roles, and consider true isolation/sandboxing. Test against mock helpers, never real secret files.
 
-### Tình huống F — Input từ queue được xem như rule
+### Scenario F — Queue input treated as a rule
 
-Một worker nhận text rule qua queue, do hệ thống đối tác có thể gửi. Vì message được đưa qua broker nội bộ, worker gọi expression engine trực tiếp.
+A worker receives text rules from a queue that partner systems can publish to. Because messages arrive via an internal broker, the worker calls the expression engine directly.
 
-**Phân tích:** Queue không tự làm source đáng tin. Worker cần xác thực nguồn, kiểm tra tenant, schema và quyền; nếu chỉ cần điều kiện nghiệp vụ cố định, dùng structured DSL. Nếu chấp nhận source expression thì áp policy của engine, cô lập và quota.
+**Analysis:** A queue does not automatically make source trusted. The worker must authenticate provenance, check tenant, schema, and permissions; for fixed business conditions, use a structured DSL. If accepting expression source, enforce engine policies, isolation, and quotas.
 
-### Tình huống G — Parse lỗi nhưng policy trả ALLOW
+### Scenario G — Parse error yet policy returns ALLOW
 
-Một hệ thống kiểm tra truy cập bằng expression; exception xảy ra thì handler trả `true` để “không làm gián đoạn dịch vụ”.
+An access-control system evaluates permissions via expressions; on exception, the handler returns `true` to "avoid interrupting service."
 
-**Phân tích:** Đây là fail-open nghiêm trọng. Test phải xác minh cả parse errors, timeouts và missing variables đều **không** cấp quyền. Có thể trả kết quả ERROR và response lỗi hạ tầng phù hợp, nhưng không thực thi action chưa được chứng minh là hợp lệ.
+**Analysis:** This is a critical fail-open flaw. Tests must verify parse errors, timeouts, and missing variables **never** grant access. Returning ERROR and an infrastructure error response is acceptable, provided the unverified action is not executed.
 
-### Tình huống H — Không thấy payload trong response
+### Scenario H — Payload never surfaces in response
 
-Một expression chỉ quyết định có tạo một job hay không, không in ra kết quả. Pentest chỉ xem HTTP body nên không thấy thay đổi.
+An expression only decides whether to enqueue a job, printing no output. A pentester inspecting only HTTP bodies sees no change.
 
-**Phân tích:** Quan sát response không đủ. Test unit/integration với spy job publisher hoặc DB state cần kiểm tra việc expression có làm thay đổi **hành vi** ngoài policy không. Không dùng side effect phá hoại để kiểm tra; dùng mock hoặc môi trường riêng.
+**Analysis:** Observing responses alone is insufficient. Unit/integration tests with job-publisher spies or DB state checks must verify whether expressions alter **behavior** outside policy. Never trigger destructive side effects to test; use mocks or isolated environments.
 
-## 19. Checklist kiểm thử expression payload trước khi release
+## 19. Pre-release expression payload testing checklist
 
-1. Đã xác định **engine, phiên bản, cú pháp và API parse/evaluate** đang dùng chưa?
-2. Trường input có contract là **text thuần** hay **biểu thức được phép**? Principal nào có quyền nhập nó?
-3. Có đường nào đưa dữ liệu HTTP/queue/file/DB/AI vào `parseExpression`, `evaluate`, `eval` hoặc template source bằng nối chuỗi không?
-4. Probe đã được chọn **theo đúng engine và embedding context**, không suy đoán từ tên công nghệ gần giống chưa?
-5. Payload đầu tiên có **không phá hoại, không đọc secret, không gọi helper quyền cao** và chỉ chạy trên môi trường được phép không?
-6. Có baseline và near-miss để phân biệt expression evaluation với HTML/JSON formatting hoặc text replacement không?
-7. Có xác minh **source mà parser thực sự nhận**, thay vì chỉ nhìn output cuối không?
-8. Có test input được truyền như **typed value/context variable**, không được parse lại thành source ở lần xử lý tiếp theo không?
-9. Với tính năng DSL hợp lệ, đã allowlist field/operator/function/type, kiểm tra AST/độ sâu và không expose service mạnh chưa?
-10. Có kiểm tra principal, tenant, resource và action trước khi đánh giá hoặc tạo side effect không?
-11. Khi lỗi parser, thiếu biến, timeout hoặc policy deny, có bảo đảm **không cấp quyền** và không chạy helper không?
-12. Test có giám sát side effects qua spy DB/queue/file/network thay vì chỉ HTTP status không?
-13. Có giới hạn CPU/memory/time/output/concurrency, sử dụng dữ liệu test và secret giả không?
-14. Có test đường gián tiếp: input đã lưu trong DB, queue, email, PDF worker hoặc render lần hai không?
-15. Có regression tests cho input số học marker, logical bypass, kiểu sai, field/hàm ngoài allowlist và cross-tenant không?
-16. Log và error response có tránh raw expression, credential, object graph, stack trace, classpath và dữ liệu nhạy cảm không?
-17. Báo cáo có ghi rõ **bằng chứng và giới hạn kết luận**, không đồng nhất số học được đánh giá với RCE không?
+1. Identified the active **engine, version, syntax, and parse/evaluate APIs**?
+2. Is the input field contracted as **plain text** or a **permitted expression**? Which principals may supply it?
+3. Are there paths putting HTTP/queue/file/DB/AI data into `parseExpression`, `evaluate`, `eval`, or template source via string concatenation?
+4. Were probes selected **for the exact engine and embedding context**, rather than guessed from similar-sounding tech?
+5. Are initial payloads **non-destructive, secret-free, free of high-privilege helpers**, and run strictly in authorized environments?
+6. Are baseline and near-miss cases included to distinguish expression evaluation from HTML/JSON formatting or text replacement?
+7. Have you verified the **exact source received by the parser**, rather than inspecting only final output?
+8. Are inputs tested as **typed values/context variables** that never re-parse into source downstream?
+9. For intentional DSL features, are fields/operators/functions/types allowlisted, AST/depth bounded, and powerful services withheld?
+10. Are principal, tenant, resource, and action checked prior to evaluation or side effects?
+11. On parser errors, missing variables, timeouts, or policy denials, is **zero privilege granted** and zero helper invoked?
+12. Do tests monitor side effects via DB/queue/file/network spies instead of HTTP status alone?
+13. Are CPU/memory/time/output/concurrency limits enforced using synthetic data and fake secrets?
+14. Are indirect paths tested: data stored in DB, queues, emails, PDF workers, or second-pass renders?
+15. Are regression tests present for arithmetic markers, logical bypasses, wrong types, out-of-allowlist fields/functions, and cross-tenant checks?
+16. Do logs and error responses avoid raw expressions, credentials, object graphs, stack traces, classpaths, and sensitive data?
+17. Do reports clearly state **evidence and conclusion boundaries**, never equating evaluated arithmetic with RCE?
 
-## 20. Tóm tắt
+## 20. Summary
 
-**Test expression payload** không đơn thuần là gửi một chuỗi có dấu ngoặc rồi xem output có biến thành số hay không. Đó là quy trình xác minh **dữ liệu từ đâu đến, có bị đưa vào expression source không, evaluator có năng lực gì và một kết quả có thể dẫn tới hành động nào**.
+**Testing expression payloads** is not merely sending bracketed strings to see if output turns into numbers. It is a systematic verification of **where data comes from, whether it enters expression source, which capabilities the evaluator holds, and which actions results can trigger**.
 
-Một chiến lược test tốt có bốn đặc tính:
+A strong testing strategy has four traits:
 
-- **Đúng engine:** probe phải khớp syntax và cách nhúng expression đang được sử dụng.
-- **Đúng ranh giới:** phân biệt biểu thức cố định + biến dữ liệu với expression source do input điều khiển.
-- **Đúng bằng chứng:** quan sát source, context, side effects và authorization thay vì chỉ nhìn response/error.
-- **Đúng phòng vệ:** ưu tiên bỏ expression engine nếu không cần; nếu cần, sử dụng typed binding, grammar/AST allowlist, data minimization, least privilege, quota và regression tests.
+- **Engine-accurate:** probes match the actual syntax and expression embedding in use.
+- **Boundary-accurate:** distinguishes fixed expressions + data variables from input-controlled expression sources.
+- **Evidence-accurate:** observes source, context, side effects, and authorization instead of responses/errors alone.
+- **Defense-accurate:** favors removing expression engines where unneeded; when needed, applies typed bindings, grammar/AST allowlists, data minimization, least privilege, quotas, and regression tests.
 
-**Ghi nhớ:** Một phép toán vô hại bị đánh giá ngoài ý định là **tín hiệu để kiểm tra và sửa ranh giới dữ liệu–biểu thức**, không tự động là bằng chứng RCE. Khi dữ liệu không tin cậy chỉ còn là **giá trị đã được kiểm tra** hoặc một biểu thức trong **ngôn ngữ được cấp phép và cô lập**, nguy cơ expression injection được giảm ngay tại gốc.
+**Key takeaway:** A benign arithmetic calculation evaluated unintentionally is a **signal to inspect and fix the data–expression boundary**, not automatic proof of RCE. When untrusted data remains strictly a **validated value** or an expression inside an **authorized and isolated sub-language**, expression injection risk is eliminated at the root.

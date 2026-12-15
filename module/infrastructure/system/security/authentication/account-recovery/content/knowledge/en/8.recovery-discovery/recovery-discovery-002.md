@@ -1,203 +1,203 @@
-# Tìm các kênh khôi phục đã đăng ký
+# Discovering Registered Recovery Channels
 
-Trong chương **Recovery Discovery** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, **discovering registered channels** là quá trình giúp người dùng xác định những kênh liên hệ đã được thiết lập cho việc khôi phục tài khoản và chọn một đường còn sử dụng được.
+In the **Recovery Discovery** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, **discovering registered channels** is the process of helping users identify which contact channels have been configured for account recovery and select a route that is still usable.
 
-Khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, người dùng có thể không nhớ email hay số điện thoại nào đã đăng ký. Hệ thống cần hướng dẫn họ mà không biến trang khôi phục thành công cụ dò tài khoản hoặc tra cứu thông tin liên hệ của người khác.
+When losing a password, MFA, passkey, or authentication device, users may not remember which email address or phone number was registered. The system must guide them without turning the recovery page into an account enumeration tool or a lookup service for other people's contact details.
 
-Bài toán gồm hai phần: tìm đúng những kênh mà chính sách cho phép dùng và chỉ tiết lộ thông tin phù hợp với quyền hiện tại của người yêu cầu. Việc tìm thấy hoặc hiển thị một kênh chưa chứng minh người yêu cầu kiểm soát kênh đó và chưa cấp quyền thay đổi tài khoản.
+The problem has two parts: finding the exact channels that policy permits using, and disclosing only the information appropriate to the requester's current authority. Finding or displaying a channel does not prove the requester controls that channel and does not grant authority to modify the account.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kênh đã được lưu, đã xác minh, có hiệu lực và đủ điều kiện cho một hành động khôi phục.
-- Thiết kế bước tìm kênh dành cho người chưa đăng nhập mà không công khai cấu hình tài khoản.
-- Giải thích vì sao che một phần email hoặc số điện thoại chưa đủ để bảo vệ thông tin.
-- Ràng buộc việc chọn và gửi bằng chứng với tài khoản, giao dịch và kênh phía máy chủ.
-- Xử lý kênh đang chờ thay đổi, bị thu hồi, không còn truy cập được hoặc thay đổi trong lúc khôi phục.
-- Xác định thông tin nào người dùng, nhân viên hỗ trợ và hệ thống vận hành thực sự cần xem.
+- Distinguish channels that are stored, verified, effective, and eligible for a recovery action.
+- Design channel discovery steps for unauthenticated users without exposing account configuration.
+- Explain why partially masking an email address or phone number is not enough to protect information.
+- Bind evidence selection and delivery to the server-side account, transaction, and channel.
+- Handle channels that are pending change, revoked, no longer accessible, or modified during recovery.
+- Determine what information users, support staff, and operational systems actually need to see.
 
-## 2. Kênh khôi phục không đồng nghĩa mọi phương thức xác thực
+## 2. Recovery Channels Are Not Synonymous with All Authentication Methods
 
-Trong bài này, kênh khôi phục chủ yếu là địa chỉ hoặc điểm nhận thông tin mà dịch vụ có thể sử dụng theo chính sách, chẳng hạn email hoặc số điện thoại đã thiết lập.
+In this lesson, a recovery channel primarily refers to an address or message-receiving endpoint that the service can use according to policy, such as a configured email address or phone number.
 
-Cần phân biệt kênh với authenticator và đường xử lý:
+Distinguish channels from authenticators and handling paths:
 
-| Thành phần | Vai trò | Cách liên hệ với bước tìm kênh |
+| Component | Role | Relationship to Channel Discovery |
 | --- | --- | --- |
-| Email khôi phục | Có thể nhận liên kết hoặc mã theo chính sách | Có thể được chọn để gửi bằng chứng nếu đủ điều kiện |
-| Số điện thoại khôi phục | Có thể nhận thông tin qua cơ chế sản phẩm hỗ trợ | Cần kiểm tra trạng thái và phạm vi sử dụng |
-| Ứng dụng TOTP | Tạo mã từ bí mật đã thiết lập | Không phải địa chỉ để máy chủ gửi lại bí mật TOTP |
-| Passkey hoặc khóa bảo mật | Thực hiện xác thực bằng credential đã đăng ký | Có thể là đường thay thế, không nên công khai danh sách thiết bị qua tra cứu nặc danh |
-| Mã dự phòng | Bí mật khôi phục được cấp từ trước | Người dùng cung cấp mã; không gửi lại toàn bộ mã chỉ vì họ tìm được tài khoản |
-| Quy trình hỗ trợ | Xử lý theo bằng chứng và thẩm quyền đã định | Không phải một kênh liên hệ mới tự chứng minh quyền sở hữu |
+| Recovery email | Can receive links or codes per policy | Can be selected to send evidence if eligible |
+| Recovery phone number | Can receive information through product-supported mechanisms | Must check status and scope of use |
+| TOTP app | Generates codes from a previously provisioned secret | Not an address for the server to resend the TOTP secret |
+| Passkey or security key | Authenticates using a registered credential | Can be an alternative route; should not expose device lists via anonymous lookup |
+| Backup codes | Recovery secrets issued in advance | User supplies a code; do not resend all codes just because they found the account |
+| Support workflow | Processes according to defined evidence and authority | Not a new contact channel that by itself proves ownership |
 
-Một tài khoản có thể có nhiều phương thức xác thực nhưng chỉ một kênh nhận thông báo, hoặc ngược lại. Không nên dùng một danh sách chung rồi cho mọi mục quyền khôi phục giống nhau.
+An account may have multiple authentication methods but only one notification channel, or vice versa. Do not use a single flat list and give every item identical recovery privileges.
 
-Ví dụ, một email dùng nhận bản tin không tự trở thành email được phép nhận liên kết gỡ MFA. Việc một số điện thoại xuất hiện trong hồ sơ giao hàng cũng không tự cấp cho số đó vai trò bảo mật.
+For example, an email used for newsletters does not automatically become eligible to receive MFA-removal links. Having a phone number in a shipping profile likewise does not automatically grant that number a security role.
 
-## 3. Bốn trạng thái cần phân biệt trước khi hiển thị
+## 3. Four States to Distinguish Before Display
 
-Một bản ghi liên hệ cần được đánh giá qua nhiều điều kiện.
+A contact record must be evaluated across multiple conditions.
 
-1. **Đã được lưu:** có trong dữ liệu, có thể do đăng ký, nhập hồ sơ hoặc tích hợp.
-2. **Đã được xác minh:** đã hoàn thành bước kiểm tra tương ứng tại một thời điểm.
-3. **Đang có hiệu lực:** đã được áp dụng, chưa bị thay thế hoặc thu hồi và không chỉ là giá trị ứng viên.
-4. **Đủ điều kiện cho hành động hiện tại:** chính sách cho phép dùng kênh đó trong giao dịch và bối cảnh đang xét.
+1. **Stored:** present in data, possibly from signup, profile entry, or integration.
+2. **Verified:** completed the corresponding check at some point in time.
+3. **Effective:** applied and active, not replaced or revoked, and not merely a candidate value.
+4. **Eligible for the current action:** policy permits using that channel in the transaction and context under review.
 
-Chỉ một trường như “verified=true” không trả lời đủ cả bốn câu hỏi.
+A single field such as `verified=true` does not answer all four questions.
 
-| Ví dụ | Đánh giá cần làm |
+| Example | Evaluation Needed |
 | --- | --- |
-| Email mới vừa nhập nhưng chưa xác minh | Chưa được xem là kênh khôi phục đã thiết lập |
-| Email ứng viên đã nhận mã nhưng yêu cầu đổi email chưa hoàn tất | Không tự coi là kênh có hiệu lực |
-| Email đã xác minh nhưng bị báo có khả năng bị chiếm | Cần đánh giá theo chính sách sự cố, không mặc định an toàn |
-| Số điện thoại đã bị thu hồi khỏi tài khoản | Không dùng lại chỉ vì một bản sao dữ liệu vẫn còn |
-| Email có hiệu lực cho đặt lại mật khẩu | Chưa chắc đủ điều kiện để gỡ MFA hoặc thêm passkey mới |
+| New email just entered but not verified | Not yet considered an established recovery channel |
+| Candidate email received a code, but email-change request is incomplete | Not automatically treated as an effective channel |
+| Verified email reported as potentially compromised | Must be evaluated under incident policy, not assumed safe |
+| Phone number revoked from the account | Do not reuse simply because a copy of the data still exists |
+| Email effective for password reset | Not necessarily eligible to remove MFA or add a new passkey |
 
-Việc xác minh trước đây cũng không bảo đảm người yêu cầu hiện tại vẫn kiểm soát kênh. Đó là lý do bước gửi và kiểm tra bằng chứng vẫn cần tồn tại sau bước tìm kênh.
+Past verification also does not guarantee the current requester still controls the channel. That is why the evidence delivery and verification steps still need to exist after channel discovery.
 
-## 4. Những thông tin có thể bị lộ trong quá trình tìm kênh
+## 4. Information That Can Leak During Channel Discovery
 
-Đối thủ không nhất thiết cần thấy địa chỉ đầy đủ. Những thông tin sau cũng có thể có giá trị:
+An adversary does not necessarily need to see the full address. The following information can also be valuable:
 
-- Tài khoản có tồn tại hay không.
-- Có hay không có email, số điện thoại hoặc một phương thức cụ thể.
-- Số lượng kênh đã đăng ký.
-- Một phần tên hộp thư, miền email hoặc đuôi số điện thoại.
-- Tài khoản thuộc tổ chức hoặc bên quản lý danh tính nào.
-- Một kênh vừa được thay đổi, đang bị hạn chế hoặc đã bị thu hồi.
+- Whether the account exists.
+- Presence or absence of an email, phone number, or specific method.
+- Number of registered channels.
+- Part of the mailbox name, email domain, or trailing phone digits.
+- Which organization or identity provider the account belongs to.
+- Whether a channel was recently changed, is restricted, or was revoked.
 
-Ví dụ, trả về “không có số điện thoại trong tài khoản” sau khi người dùng nhập email đã là tiết lộ cấu hình. Hiển thị một email được che bớt vẫn có thể giúp đối thủ liên hệ hồ sơ trên nhiều dịch vụ.
+For example, returning "no phone number on account" after a user enters an email already discloses configuration. Displaying a masked email can still help an adversary correlate profiles across multiple services.
 
-### Che bớt nội dung chỉ là một biện pháp trình bày
+### Masking Content Is Only a Presentation Measure
 
-Không có một mẫu che email hay số điện thoại bảo đảm riêng tư cho mọi tình huống. Ký tự còn lộ, độ dài, miền email và số mục đều có thể hỗ trợ suy luận.
+There is no email or phone masking pattern that guarantees privacy in all scenarios. Exposed characters, length, email domain, and item count can all aid inference.
 
-Một giao diện hiển thị “kênh đã đăng ký” chung chung nhưng API trả địa chỉ thật vẫn làm lộ dữ liệu. Tương tự, dữ liệu trong HTML ẩn hoặc thuộc tính của phần tử không trở nên an toàn chỉ vì chưa được vẽ lên màn hình.
+A UI that displays generic "registered channels" while the API returns the full address still leaks data. Likewise, data placed in hidden HTML or element attributes does not become safe merely because it is not rendered on screen.
 
-Cần quyết định trước **ai được biết điều gì**, rồi mới thiết kế cách trình bày. Không bắt đầu bằng giả định “che bốn ký tự là đủ”.
+Decide **who is allowed to know what** first, and then design presentation. Do not start from the assumption that "masking four characters is enough."
 
-## 5. Hai cách tổ chức bước tìm kênh
+## 5. Two Ways to Organize the Channel Discovery Step
 
-### 5.1. Người dùng tự cung cấp kênh họ nhớ
+### 5.1. User Supplies the Channel They Remember
 
-Ở phần công khai, hệ thống có thể hỏi người dùng thử một email hoặc số điện thoại mà họ đã thiết lập trước đây. Máy chủ kiểm tra nội bộ và chỉ gửi theo đường được phép nếu có sự phù hợp.
+In the public area, the system may ask the user to try an email or phone number they previously configured. The server checks internally and only sends along a permitted route if there is a match.
 
-Ưu điểm là không cần công khai danh sách kênh của tài khoản. Giới hạn là người dùng phải nhớ được thông tin đủ chính xác.
+The advantage is not needing to expose the account's channel list. The limitation is that the user must remember the details accurately enough.
 
-Nếu người dùng chỉ nhớ một phần, không nên biến biểu mẫu thành API tìm kiếm theo tiền tố rồi trả dần các gợi ý của tài khoản. Có thể hướng dẫn thử đường khác hoặc quy trình hỗ trợ được thiết kế cho tình huống đó.
+If the user only remembers part of it, do not turn the form into a prefix-search API returning incremental hints for the account. You can guide them to try another route or a support workflow designed for that situation.
 
-### 5.2. Hiển thị có giới hạn sau khi đạt điều kiện
+### 5.2. Limited Display After Meeting Conditions
 
-Sau khi người yêu cầu đã có bằng chứng phù hợp, chính sách có thể cho phép hiển thị một số lựa chọn để họ nhận ra kênh còn sử dụng được.
+After the requester has appropriate evidence, policy may allow displaying certain choices so they can recognize a still-usable channel.
 
-Thông tin được hiển thị nên tối thiểu cho mục đích lựa chọn. Không mặc định phải công khai toàn bộ địa chỉ, số lượng kênh hoặc lịch sử thay đổi.
+Displayed information should be minimal for selection purposes. Do not default to exposing full addresses, channel counts, or change history.
 
-Việc đạt một bước xác minh cũng không tự cho quyền xem mọi dữ liệu bảo mật. Ví dụ, quyền tiếp tục một giao dịch đặt lại mật khẩu chưa chắc cho phép xem toàn bộ phương thức MFA và các địa chỉ liên hệ của tài khoản.
+Passing one verification step also does not automatically grant permission to view all security data. For example, authority to continue a password-reset transaction does not necessarily permit viewing all MFA methods and contact addresses on the account.
 
-| Cách tổ chức | Phù hợp khi | Giới hạn cần giữ |
+| Organization Approach | Suitable When | Boundaries to Maintain |
 | --- | --- | --- |
-| Tự nhập kênh đã thiết lập | Người dùng còn nhớ thông tin liên hệ | Phản hồi công khai không xác nhận có khớp tài khoản hay không |
-| Hiển thị lựa chọn sau bằng chứng phù hợp | Cần giúp nhận ra kênh và chính sách cho phép tiết lộ | Chỉ trả những mục và chi tiết cần cho giao dịch |
-| Hướng dẫn phương thức khác | Người dùng không còn truy cập kênh hoặc không nhớ đủ | Không chuyển thành việc thêm kênh mới chưa được cấp quyền |
-| Chuyển quy trình hỗ trợ | Sản phẩm thực sự hỗ trợ và có căn cứ xác minh phù hợp | Nhân viên không đọc lại toàn bộ liên hệ cho người chưa chứng minh quyền |
+| Self-enter established channel | User remembers contact details | Public response does not confirm whether it matched an account |
+| Display options after suitable evidence | Need to help recognize channels and policy permits disclosure | Only return items and details needed for the transaction |
+| Guide to another method | User lost channel access or does not remember enough | Do not turn into adding a new unauthorized channel |
+| Escalate to support workflow | Product genuinely supports it and has appropriate verification grounds | Staff do not read back full contacts to someone who has not proven authority |
 
-Các cách này có thể cùng tồn tại. Điểm quan trọng là mỗi bước có ranh giới tiết lộ rõ, không dùng việc biết định danh tài khoản làm quyền xem danh sách kênh.
+These approaches can coexist. What matters is that each step has clear disclosure boundaries and does not treat knowing an account identifier as authority to view the channel list.
 
-## 6. Thiết kế phần công khai không xác nhận cấu hình tài khoản
+## 6. Designing the Public Interface Without Confirming Account Configuration
 
-Một phản hồi minh họa sau khi người dùng gửi thông tin là:
+An illustrative response after the user submits information is:
 
-> Nếu thông tin phù hợp với một tài khoản và kênh khôi phục được hỗ trợ, hướng dẫn sẽ được gửi.
+> If the information matches a supported account and recovery channel, instructions will be sent.
 
-Câu này có thể dùng cho các trường hợp tài khoản không tồn tại, kênh không phù hợp hoặc yêu cầu được tiếp nhận theo chính sách. Kết quả nội bộ vẫn cần được xử lý chính xác, nhưng không trả toàn bộ lý do ra điểm công khai.
+This wording can be used when the account does not exist, the channel does not match, or the request is accepted per policy. Internal outcomes must still be processed accurately, without returning all reasons at the public endpoint.
 
-Một ví dụ hợp đồng phản hồi:
+An example response contract:
 
 ~~~json
 {
   "status": "REQUEST_ACCEPTED",
-  "message": "Nếu thông tin phù hợp, hướng dẫn sẽ được gửi.",
+  "message": "If the information matches, instructions will be sent.",
   "requestRef": "opaque_reference"
 }
 ~~~
 
-Đây là cấu trúc minh họa, không phải API bắt buộc. Nếu có mã tham chiếu, mã đó không nên trực tiếp chứa định danh tài khoản hay trở thành quyền truy cập tài khoản.
+This is an illustrative structure, not a mandatory API. If a reference ID is present, it must not directly encode the account identifier or act as account access authority.
 
-Mã tham chiếu cũng không được dẫn tới một API khác tiết lộ “đã tìm thấy tài khoản” hoặc địa chỉ nhận. Bảo vệ phản hồi đầu nhưng để lộ qua truy vấn trạng thái không giải quyết được bài toán.
+The reference ID must also not lead to another API that discloses "account found" or the delivery destination. Protecting the initial response while leaking through a status query does not solve the problem.
 
-### Những khác biệt ngoài câu chữ
+### Differences Beyond Copy Text
 
-Cần xem xét cả:
+Also examine:
 
-- Cấu trúc và mã phản hồi.
-- Chuyển trang hoặc loại biểu mẫu tiếp theo.
-- Chênh lệch thời gian xử lý có thể quan sát lặp lại.
-- Đường gửi lại và cách hiển thị giới hạn thử.
-- Thông tin trả từ API phụ hoặc nội dung tải sẵn.
-- Các trạng thái công khai của hàng đợi và gửi thông báo.
+- Response structure and codes.
+- Redirects or the type of next form shown.
+- Repeatedly observable processing time differences.
+- Resend routes and how attempt limits are displayed.
+- Information returned from auxiliary APIs or preloaded content.
+- Publicly visible queue and delivery states.
 
-Có thể tách việc tiếp nhận yêu cầu khỏi xử lý và gửi thông tin ở phía sau. Tuy nhiên, chỉ thêm một khoảng trễ ngẫu nhiên không tự loại bỏ khác biệt có thể suy ra qua nhiều lần quan sát.
+You can decouple request intake from backend lookup and delivery. However, merely adding a random delay does not eliminate differences inferable across repeated observations.
 
-Lỗi định dạng đầu vào, chẳng hạn trường bắt buộc bị bỏ trống, có thể được hướng dẫn theo quy tắc chung. Không nên gắn lỗi định dạng với việc xác nhận tài khoản hoặc kênh có đăng ký hay không.
+Input format errors, such as a missing required field, can be guided under general rules. Do not tie format errors to confirming whether an account or channel is registered.
 
-### Giới hạn thực tế của việc chống dò
+### Practical Limits of Anti-Enumeration
 
-Phản hồi chung bảo vệ thông tin tại điểm công khai; nó không làm mọi dấu vết biến mất. Người có quyền truy cập hộp thư, nhà cung cấp kênh hoặc hệ thống vận hành vẫn có thể quan sát một phần hoạt động.
+Generic responses protect information at the public endpoint; they do not erase all traces. Someone with mailbox access, channel providers, or operational systems can still observe part of the activity.
 
-Thiết kế cần giới hạn nội dung thông báo và quyền truy cập dữ liệu phù hợp. Không nên gửi thông báo giả tới địa chỉ tùy ý chỉ để bắt chước hành vi của tài khoản thật, vì điều đó có thể tạo quấy rối và lạm dụng.
+Design must limit notification contents and data access rights appropriately. Do not send fake notifications to arbitrary addresses just to mimic real account behavior, as that can enable harassment and abuse.
 
-## 7. Tìm và chọn kênh phía máy chủ
+## 7. Server-Side Channel Lookup and Selection
 
-Một quy trình có thể được tổ chức như sau:
+A workflow can be organized as follows:
 
-1. Cố định tài khoản đích và phạm vi tổ chức trong ngữ cảnh nội bộ.
-2. Xác định hành động khôi phục đang yêu cầu.
-3. Tải những kênh có hiệu lực từ nguồn dữ liệu có thẩm quyền.
-4. Áp dụng chính sách theo loại kênh, tình trạng xác minh và bối cảnh sự cố.
-5. Xác định thông tin nào người yêu cầu được phép xem.
-6. Cho chọn trong phạm vi được phép hoặc xử lý kênh người dùng tự cung cấp.
-7. Kiểm tra lại điều kiện trước khi phát hành bằng chứng.
-8. Gửi tới địa chỉ được máy chủ xác định từ bản ghi hợp lệ.
+1. Pin the target account and organization scope in the internal context.
+2. Identify the requested recovery action.
+3. Load effective channels from the authoritative data source.
+4. Apply policy by channel type, verification state, and incident context.
+5. Determine what information the requester is permitted to see.
+6. Allow selection within permitted scope or process a user-supplied channel.
+7. Re-check preconditions before issuing evidence.
+8. Deliver to the server-resolved address from the valid record.
 
-Điểm cuối đặc biệt quan trọng: client không được tự chọn một địa chỉ giao nhận tùy ý rồi yêu cầu máy chủ phát hành token có quyền với tài khoản đích.
+The final point is especially critical: the client must never pick an arbitrary delivery address and ask the server to issue a token carrying authority over the target account.
 
-Nếu biểu mẫu cho nhập email, máy chủ phải kiểm tra email đó thuộc đường được phép. Không được coi việc người dùng nhập đúng tên tài khoản là đủ để gửi liên kết khôi phục tới bất kỳ email nào họ nhập tiếp theo.
+If a form allows entering an email, the server must check that the email belongs to a permitted route. Entering a valid username must not be treated as sufficient to send a recovery link to whatever email they enter next.
 
-### Dùng tham chiếu có phạm vi cho lựa chọn đã hiển thị
+### Use Scoped References for Displayed Options
 
-Sau khi được phép hiển thị danh sách, máy chủ có thể trả một tham chiếu mờ cho mỗi lựa chọn. Tham chiếu nên gắn với tài khoản, giao dịch, hành động và thời hạn phù hợp.
+When displaying a list is permitted, the server can return an opaque reference for each option. The reference should bind to the account, transaction, action, and appropriate expiration.
 
-Nó giúp tránh việc client trực tiếp truyền địa chỉ thật ở những bước không cần thiết. Tuy nhiên, “khó đoán” không thay thế kiểm tra quyền. Máy chủ vẫn phải xác minh tham chiếu thuộc đúng giao dịch và kênh còn đủ điều kiện.
+This avoids having the client directly pass real addresses during steps where it is unnecessary. However, "unpredictability" does not replace authorization checks. The server must still verify the reference belongs to the right transaction and the channel remains eligible.
 
-Không dùng một số thứ tự toàn cục hoặc mã bản ghi dễ thay thế để chọn kênh của tài khoản khác. Việc đổi giá trị trong yêu cầu không được làm thay đổi tài khoản đích hoặc phạm vi tổ chức.
+Do not use a global sequence number or easily substitutable record ID to select another account's channel. Changing a value in a request must not switch the target account or organization scope.
 
-## 8. Mô hình quyết định và mã giả
+## 8. Decision Model and Pseudocode
 
-Quá trình tìm kênh có thể được biểu diễn thành hai bộ lọc:
+Channel discovery can be represented as two filters:
 
-- **Bộ lọc sử dụng:** kênh có được dùng cho hành động hiện tại không?
-- **Bộ lọc tiết lộ:** người yêu cầu hiện được biết những gì về kênh?
+- **Usage filter:** may this channel be used for the current action?
+- **Disclosure filter:** what is the requester currently permitted to know about the channel?
 
-Một kênh có thể được máy chủ sử dụng để gửi thông tin mà chưa được công khai địa chỉ trên giao diện. Ngược lại, người dùng có thể biết một địa chỉ trong hồ sơ nhưng địa chỉ đó không đủ điều kiện nhận quyền khôi phục.
+A channel may be used by the server to send information without exposing its address on the UI. Conversely, a user may know a profile address that is not eligible to grant recovery privileges.
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu tìm đường khôi phục] --> B[Xác định tài khoản, phạm vi và hành động nội bộ]
-    B --> C[Tải kênh có hiệu lực và áp dụng chính sách sử dụng]
-    C --> D{Người yêu cầu được phép xem lựa chọn riêng của tài khoản?}
-    D -- Chưa --> E[Hướng dẫn chung hoặc nhận kênh người dùng tự cung cấp]
-    D -- Có --> F[Hiển thị tối thiểu những lựa chọn được phép]
-    E --> G[Kiểm tra lựa chọn hoặc thông tin phù hợp phía máy chủ]
+    A[Request to find recovery route] --> B[Determine account, scope, and internal action]
+    B --> C[Load effective channels and apply usage policy]
+    C --> D{Requester allowed to see account-specific options?}
+    D -- Not yet --> E[General guidance or accept user-supplied channel]
+    D -- Yes --> F[Display minimal permitted options]
+    E --> G[Validate option or match on server]
     F --> G
-    G --> H{Kênh hiện còn đủ điều kiện?}
-    H -- Có --> I[Phát hành bằng chứng cho đúng giao dịch và gửi qua kênh]
-    H -- Không --> J[Không cấp quyền; hướng dẫn tiếp tục theo phạm vi được phép]
-    I --> K[Xác minh bằng chứng trước khi cấp quyền thay đổi]
+    G --> H{Channel currently still eligible?}
+    H -- Yes --> I[Issue transaction-scoped evidence and send via channel]
+    H -- No --> J[Grant no privilege; guide continuation within permitted scope]
+    I --> K[Verify evidence before granting modification authority]
 ~~~
 
-Mã giả dưới đây minh họa bước gửi sau khi người dùng chọn một kênh đã được phép hiển thị:
+The pseudocode below illustrates the send step after a user selects a channel that was permitted to be displayed:
 
 ~~~text
 requestProofForSelectedChannel(context, channelReference):
@@ -230,151 +230,151 @@ requestProofForSelectedChannel(context, channelReference):
     return RESPONSE_ALLOWED_FOR_THIS_CONTEXT
 ~~~
 
-Mã giả không cấp phiên đăng nhập và không xác nhận đã khôi phục xong. Nó cũng không thay thế việc xử lý lỗi, thời hạn, xung đột trạng thái và quyền một lần trong triển khai thực tế.
+This pseudocode does not grant a login session and does not confirm recovery completion. Nor does it replace error handling, timeouts, state conflicts, and single-use enforcement in a real implementation.
 
-Đối với phần công khai chưa được phép xem lựa chọn, kết quả không tìm thấy hoặc không đủ điều kiện cần được chuyển thành phản hồi công khai phù hợp. Không trả trực tiếp mọi lỗi nội bộ của mã giả.
+For public stages not yet authorized to view options, "not found" or "ineligible" outcomes must be translated into appropriate public responses. Never return all internal errors from the pseudocode directly.
 
-## 9. Kênh thay đổi giữa lúc hiển thị và gửi
+## 9. Channel Changes Between Display and Delivery
 
-Danh sách hiển thị chỉ là trạng thái tại một thời điểm. Trước khi người dùng bấm chọn:
+A displayed list is only a point-in-time snapshot. Before the user clicks to select:
 
-- Email có thể đã được thay theo một giao dịch hợp lệ khác.
-- Số điện thoại có thể đã bị thu hồi.
-- Một kênh có thể bị đánh dấu không còn dùng cho khôi phục.
-- Tài khoản có thể bị hạn chế hoặc chính sách thay đổi.
-- Giao dịch hiện tại có thể hết hạn hoặc bị hủy.
+- An email may have been changed by another valid transaction.
+- A phone number may have been revoked.
+- A channel may have been marked unusable for recovery.
+- The account may have been restricted or policy changed.
+- The current transaction may have expired or been canceled.
 
-Vì vậy, máy chủ cần kiểm tra lại điều kiện khi phát hành và sử dụng bằng chứng. Không chỉ tin danh sách đã tải trước đó hoặc một token có chữ ký đúng.
+Therefore, the server must re-check preconditions when issuing and consuming evidence. Do not trust a previously loaded list or a token solely because its signature is valid.
 
-### Không chuyển quyền âm thầm sang địa chỉ mới
+### Do Not Silently Redirect Authority to a New Address
 
-Giả sử người dùng chọn một tham chiếu từng tương ứng email A. Trong thời gian chờ, cấu hình đổi sang B.
+Suppose a user selects a reference that previously corresponded to email A. While waiting, the configuration changes to B.
 
-Không nên tự biến thao tác đã chọn A thành việc phát hành quyền tới B chỉ vì trường “email hiện tại” đã đổi. Cần quy tắc rõ về phiên bản kênh, nội dung giao dịch và việc đánh giá lại.
+Do not automatically convert the action that selected A into issuing authority to B simply because the "current email" field changed. Clear rules are needed around channel versions, transaction contents, and re-evaluation.
 
-Nếu lựa chọn đã cũ, có thể yêu cầu tải lại những lựa chọn được phép hoặc tiếp tục một đường khác. Mức chi tiết của thông báo phụ thuộc quyền hiện có, tránh dùng lỗi này để tiết lộ lịch sử thay đổi cho người chưa được phép biết.
+If a selection is stale, you can ask to reload permitted options or continue via another route. Message detail depends on current authority; avoid using this error to leak change history to someone not authorized to know it.
 
-### Kênh ứng viên không nằm trong danh sách có hiệu lực
+### Candidate Channels Are Not in the Effective List
 
-Một email mới đã nhận mã xác minh nhưng đang chờ phê duyệt không tự trở thành địa chỉ nhận token khôi phục. Cần tách dữ liệu ứng viên khỏi dữ liệu có hiệu lực trong cơ sở dữ liệu, cache và hệ thống gửi.
+A new email that received a verification code but is awaiting approval does not automatically become a destination for recovery tokens. Separate candidate data from effective data across databases, caches, and delivery systems.
 
-Nếu hệ thống dùng bản sao hoặc hàng đợi, nội dung gửi phải giữ đúng ràng buộc đã được chấp nhận. Không chỉ lấy lại một trường liên hệ có thể đã thay mà không kiểm tra tác động tới quyền.
+If the system uses replicas or queues, queued sends must preserve the exact accepted binding. Do not re-read a contact field that may have changed without checking its impact on authority.
 
-## 10. Khi người dùng không còn truy cập được kênh đã đăng ký
+## 10. When the User No Longer Has Access to Registered Channels
 
-“Đã tìm thấy kênh” không có nghĩa “đã giải quyết việc mất quyền”. Người dùng có thể nhận ra email nhưng không đăng nhập được, hoặc nhận ra số điện thoại nằm trên thiết bị đã mất.
+"Channel found" does not mean "loss of access resolved." A user may recognize the email but cannot sign in to it, or recognize a phone number tied to a lost device.
 
-Hành trình cần có lựa chọn thực tế:
+The journey needs realistic alternatives:
 
-- Thử một authenticator đã đăng ký khác nếu chính sách cho phép.
-- Dùng mã dự phòng còn giữ được theo đường được thiết kế.
-- Thử một kênh khác đủ điều kiện mà người dùng được phép lựa chọn.
-- Chuyển sang quy trình xử lý mất toàn bộ phương thức hoặc nghi bị chiếm nếu có hỗ trợ.
-- Kết thúc chưa đủ căn cứ nếu không có đường phù hợp.
+- Try another registered authenticator if policy permits.
+- Use preserved backup codes via the designed route.
+- Try another eligible channel that the user is permitted to select.
+- Escalate to an all-factors-lost or suspected-compromise process if supported.
+- Conclude with insufficient basis if no suitable route exists.
 
-Không ép người dùng lặp lại bước nhận mã ở đúng kênh họ vừa báo không còn sử dụng được.
+Do not force users to repeat receiving a code at the exact channel they just reported unusable.
 
-### Hai kênh khác nhau chưa chắc độc lập
+### Two Different Channels Are Not Necessarily Independent
 
-Email và SMS có thể cùng được truy cập trên một thiết bị đã mất. Hai email có thể cùng phụ thuộc một tài khoản hoặc môi trường bị chiếm.
+Email and SMS may both be accessible on the same lost device. Two emails may both depend on the same compromised account or environment.
 
-Việc hiển thị hai lựa chọn không tự tạo ra hai lớp xác minh độc lập. Chính sách cần xét quan hệ phụ thuộc và bối cảnh sự cố nếu muốn kết hợp bằng chứng.
+Displaying two choices does not automatically create two independent verification layers. Policy must assess dependency relationships and incident context when combining evidence.
 
-Thiết bị mới cũng không tự là dấu hiệu người yêu cầu không hợp lệ. Chủ tài khoản có thể đang chủ động dùng môi trường khác để tránh thiết bị bị mất hoặc bị xâm nhập.
+A new device also does not automatically indicate an invalid requester. The account owner may actively be using a different environment to avoid a lost or compromised device.
 
-### Thêm kênh mới là một hành động khác
+### Adding a New Channel Is a Separate Action
 
-Email mới có thể được dùng làm địa chỉ liên lạc của hồ sơ hỗ trợ nếu quy trình cho phép. Điều đó không biến email mới thành kênh khôi phục của tài khoản.
+A new email may be used as a contact address for a support ticket if the workflow allows it. That does not turn the new email into a recovery channel for the account.
 
-Quyền thêm hoặc thay kênh phải đến từ quyết định khôi phục đạt điều kiện. Không tạo vòng tròn: không truy cập kênh cũ, tự nhập kênh mới, nhận mã ở kênh mới rồi dùng mã đó làm căn cứ duy nhất để tiếp quản tài khoản.
+Authority to add or replace a channel must come from a qualifying recovery decision. Do not create a circular loop: cannot access old channel, enters a new channel, receives a code at the new channel, and uses that code as the sole basis to take over the account.
 
-## 11. Chuẩn hóa, tài khoản liên kết và nhiều phạm vi
+## 11. Normalization, Federated Accounts, and Multiple Scopes
 
-Thông tin người dùng nhập cần được xử lý theo quy tắc định danh của sản phẩm. Chuẩn hóa sai có thể gửi bằng chứng nhầm nơi hoặc gộp những tài khoản không cùng danh tính.
+User-entered details must be processed according to the product's identity rules. Incorrect normalization can send evidence to the wrong destination or merge accounts that do not share the same identity.
 
-Không tự áp dụng một quy tắc xóa dấu chấm, bỏ nhãn phụ hoặc biến đổi địa chỉ cho mọi nhà cung cấp email. Với số điện thoại, cần xử lý định dạng và phạm vi phù hợp theo quy tắc đã được thiết kế, không chỉ so sánh vài chữ số cuối.
+Do not automatically apply dot-removal, subaddress stripping, or address transformations across all email providers. For phone numbers, handle formatting and scope per designed rules rather than matching just the last few digits.
 
-Nếu một thông tin liên hệ xuất hiện trong nhiều tài khoản hoặc nhiều tổ chức, cần giữ đúng tài khoản đích và phạm vi được phép. Không trả danh sách mọi tài khoản gắn với email cho bất kỳ ai vừa nhập email đó.
+If a contact detail appears across multiple accounts or organizations, preserve the target account and permitted scope. Never return a list of all accounts associated with an email to anyone who just typed that email.
 
-Đối với tài khoản dùng đăng nhập liên kết, ứng dụng cần biết mình quản lý kênh khôi phục nào và phần nào thuộc bên quản lý danh tính khác. Không suy luận từ miền email rồi tự tạo đường đặt lại mật khẩu cục bộ.
+For accounts using federated sign-in, the application must know which recovery channels it manages and which belong to the external identity provider. Do not infer from an email domain and fabricate a local password-reset route.
 
-Chỉ hướng người dùng tới những đường quản lý đã được sản phẩm hoặc tổ chức chấp nhận. Việc chọn đường cũng cần tránh tiết lộ không cần thiết mối quan hệ giữa tài khoản và tổ chức cho người chưa có quyền.
+Direct users only to management routes accepted by the product or organization. Route selection must also avoid unnecessarily disclosing relationships between accounts and organizations to unauthorized parties.
 
-## 12. Chống lạm dụng mà không tạo thêm nguồn tiết lộ
+## 12. Abuse Prevention Without Creating New Disclosure Channels
 
-Bước tìm và thử kênh có thể bị sử dụng để dò định danh hoặc gửi thông tin hàng loạt. Những kiểm soát phù hợp có thể giới hạn theo nguồn yêu cầu, đích nhận, giao dịch và bối cảnh sử dụng.
+Channel lookup and probing steps can be abused for identifier enumeration or mass messaging. Appropriate controls can limit by request source, destination, transaction, and usage context.
 
-Cần kiểm tra tác động đến cả bảo mật và người dùng:
+Verify impacts on both security and legitimate users:
 
-- Giới hạn gửi không nên chỉ tồn tại ở giao diện.
-- Gửi lại không nên tự vô hiệu hóa mọi giao dịch hợp lệ do chủ tài khoản đang thực hiện.
-- Cách thông báo bị giới hạn không nên công khai kênh nào thật sự tồn tại.
-- Chặn theo một tín hiệu đơn lẻ không nên mặc nhiên khóa vĩnh viễn chủ tài khoản.
-- Việc gửi thất bại hoặc bị nhà cung cấp từ chối cần có xử lý nội bộ phù hợp, không tự chuyển sang gửi quyền tới một địa chỉ chưa được cấp phép.
+- Sending limits should not exist only in the UI.
+- Resending should not automatically invalidate every valid transaction the account owner is currently running.
+- Rate-limit notices must not expose which channels actually exist.
+- Blocking on a single signal should not by default lock out the account owner permanently.
+- Delivery failures or provider rejections need appropriate internal handling without falling back to sending privileges to an unauthorized address.
 
-Không nên hạ điều kiện bằng chứng chỉ vì dịch vụ gửi thông báo đang lỗi. Có thể cho thử lại, chọn đường khác được phép hoặc xử lý sự cố vận hành.
+Do not lower evidence requirements simply because the notification service is failing. Allow retrying, choosing another permitted route, or handling the operational incident.
 
-Một yêu cầu tìm kênh chưa được xác minh cũng không tự là căn cứ để thu hồi toàn bộ phiên hay thay cấu hình tài khoản. Khởi tạo khôi phục, xác minh và xử lý sự cố là những quyền cần được phân biệt.
+An unverified channel discovery request also does not by itself justify revoking all sessions or altering account configuration. Initiating recovery, verifying, and incident response are distinct authorities that must remain separated.
 
-## 13. Hỗ trợ, dữ liệu và quan sát vận hành
+## 13. Support, Data, and Operational Observability
 
-Nhân viên hỗ trợ có thể cần biết trạng thái một đường gửi hoặc hướng dẫn bước tiếp theo. Điều đó không có nghĩa họ cần đọc toàn bộ địa chỉ và lịch sử kênh cho mọi hồ sơ.
+Support staff may need to know the status of a delivery route or guide the next step. That does not mean they need to read full addresses and channel history for every case.
 
-Phân quyền nên phù hợp với nhiệm vụ:
+Access control should fit the role:
 
-| Bên sử dụng | Thông tin có thể cần | Điều cần hạn chế |
+| Consumer | Information Potentially Needed | What Must Be Restricted |
 | --- | --- | --- |
-| Người chưa xác minh | Hướng dẫn chung, lựa chọn do họ tự khai báo | Danh sách kênh và trạng thái riêng của tài khoản |
-| Người đã có quyền cho giao dịch | Lựa chọn tối thiểu được chính sách cho phép | Dữ liệu ngoài hành động đang được xử lý |
-| Nhân viên hỗ trợ | Trạng thái và thông tin cần cho quy trình được giao | Tra cứu hoặc tiết lộ liên hệ không có mục đích |
-| Hệ thống gửi | Đích nhận và nội dung cần thiết cho lần gửi | Quyền thay tài khoản hoặc truy cập hồ sơ vượt nhiệm vụ |
-| Hệ thống phân tích | Sự kiện, kết quả và lý do ở mức cần thiết | Token, OTP, mã dự phòng và liên hệ đầy đủ không cần thiết |
+| Unverified user | General guidance, options they declared themselves | Account-specific channel list and status |
+| User authorized for transaction | Minimal options permitted by policy | Data outside the action currently being handled |
+| Support staff | Status and info required for assigned workflow | Unscoped lookups or purposeless contact disclosure |
+| Delivery system | Destination and payload required for the send | Authority to modify accounts or access records beyond its task |
+| Analytics system | Events, outcomes, and reason codes at needed granularity | Tokens, OTPs, backup codes, and unnecessary full contact info |
 
-Không coi việc người yêu cầu đoán đúng đuôi số điện thoại hoặc một phần email mà nhân viên đọc ra là bằng chứng sở hữu. Thông tin đó có thể đã biết từ trước hoặc bị lộ qua chính cuộc trao đổi.
+Do not treat a requester guessing trailing phone digits or part of an email read out by an agent as proof of ownership. That information may already be known or leaked during the conversation itself.
 
-Băm một email cũng không tự làm dữ liệu trở thành vô danh, vì email có thể dễ được thử và đối chiếu. Cần lựa chọn cách bảo vệ và quyền truy cập phù hợp, đồng thời giảm dữ liệu được ghi nhận ngay từ đầu.
+Hashing an email also does not automatically anonymize data, because emails can easily be guessed and matched. Choose appropriate protection and access controls while minimizing logged data from the start.
 
-Các chỉ số hữu ích có thể gồm tỷ lệ tiếp tục theo từng đường, số lần không nhận được thông báo, giới hạn gửi, lựa chọn đã cũ và số ca không còn kênh sử dụng được. Không nên đưa địa chỉ liên hệ đầy đủ hoặc bí mật vào sự kiện phân tích.
+Useful metrics can include continuation rates per route, undelivered notification counts, send limits hit, stale selections, and cases with no usable channel remaining. Full contact addresses or secrets should not be placed in analytics events.
 
-## 14. Những tình huống minh họa
+## 14. Illustrative Scenarios
 
-### Tình huống A: Danh sách bị che nhưng vẫn làm lộ cấu hình
+### Scenario A: Masked List Still Leaks Configuration
 
-Một trang cho nhập email rồi trả hai mục: email cá nhân được che bớt và số điện thoại có bốn số cuối.
+A page accepts an email and returns two items: a masked personal email and a phone number with the last four digits.
 
-Dù chưa có địa chỉ đầy đủ, người bất kỳ đã biết tài khoản tồn tại và có hai kênh tương ứng. Cách sửa không chỉ là che thêm ký tự; cần đưa việc hiển thị danh sách sau điều kiện tiết lộ phù hợp hoặc dùng bước người dùng tự cung cấp thông tin.
+Even without full addresses, anyone already knows the account exists and has those two corresponding channels. The fix is not merely masking more characters; move list display behind appropriate disclosure conditions or use a user-supplied input step.
 
-### Tình huống B: Người dùng đã đủ điều kiện chọn kênh nhưng mất điện thoại
+### Scenario B: User Eligible to Select Channel Lost Their Phone
 
-Bình đã hoàn thành một bước xác minh mà chính sách cho phép xem một số lựa chọn. Bình nhận ra số điện thoại nhưng không còn giữ thiết bị.
+Binh completed a verification step where policy allows viewing certain options. Binh recognizes the phone number but no longer has the device.
 
-Hệ thống cần cho Bình chọn đường khác được phép, không coi việc số đã đăng ký là bằng chứng Bình có thể nhận mã ngay. Việc xem lựa chọn và kiểm soát lựa chọn vẫn là hai bước.
+The system must let Binh pick another permitted route, rather than treating the registered number as proof Binh can receive a code right away. Viewing an option and controlling that option remain two separate steps.
 
-### Tình huống C: Email mới đang chờ áp dụng
+### Scenario C: New Email Pending Application
 
-Chi đang chuyển email từ A sang B. B đã nhận mã nhưng thay đổi chưa hoàn tất. Một yêu cầu khôi phục xuất hiện.
+Chi is changing email from A to B. B has received a code, but the change is not complete. A recovery request arrives.
 
-Hệ thống không đưa B vào danh sách kênh có hiệu lực chỉ vì B được xác minh trong giao dịch thay email. Nếu A bị nghi chiếm, cần đường xử lý phù hợp thay vì mặc định chọn A hoặc tự kích hoạt B.
+The system does not include B in the effective channel list just because B was verified in the email-change transaction. If A is suspected compromised, an appropriate handling route is needed instead of defaulting to A or activating B automatically.
 
-### Tình huống D: Lựa chọn cũ sau khi kênh bị thu hồi
+### Scenario D: Stale Selection After Channel Revocation
 
-Dung mở một màn hình lựa chọn được phép. Trước lúc Dung bấm gửi, kênh đó bị thu hồi theo một giao dịch bảo mật hợp lệ.
+Dung opens a permitted selection screen. Before Dung clicks send, that channel is revoked by a valid security transaction.
 
-Máy chủ kiểm tra lại, không phát hành bằng chứng qua kênh đã mất điều kiện. Nó cũng không tự chuyển quyền sang một đích mới mà Dung chưa chọn trong giao dịch phù hợp.
+The server re-checks and does not issue evidence through the channel that lost eligibility. Nor does it automatically transfer authority to a new destination Dung did not select in a valid transaction.
 
-## 15. Danh sách kiểm tra khi thiết kế bước tìm kênh
+## 15. Design Checklist for Channel Discovery
 
-Một thiết kế rõ ràng cần trả lời được:
+A clear design must answer:
 
-- Đâu là dữ liệu liên hệ thông thường, đâu là kênh khôi phục đã được thiết lập?
-- Kênh đã xác minh, có hiệu lực và đủ điều kiện cho hành động nào?
-- Người yêu cầu được biết tài khoản, số lượng kênh và chi tiết liên hệ từ thời điểm nào?
-- Mẫu che thông tin có còn tiết lộ dữ liệu không cần thiết không?
-- API, HTML, chuyển trang và truy vấn trạng thái có cùng giữ giới hạn tiết lộ không?
-- Client chọn một tham chiếu có phạm vi hay có thể tự chỉ định đích nhận quyền?
-- Máy chủ có giữ đúng tài khoản, tổ chức, giao dịch và hành động khi gửi không?
-- Kênh vừa thay, đang chờ, bị thu hồi hoặc bị nghi chiếm được xử lý thế nào?
-- Người không còn truy cập được kênh có đường tiếp tục thực tế nào?
-- Giới hạn lạm dụng, hỗ trợ và log có bảo vệ dữ liệu mà vẫn giải thích được quyết định không?
+- Which data is ordinary contact data, and which is an established recovery channel?
+- Which channels are verified, effective, and eligible for which actions?
+- At what point is a requester permitted to know the account, channel count, and contact details?
+- Does the masking pattern still disclose unnecessary data?
+- Do APIs, HTML, redirects, and status queries all uphold the same disclosure limits?
+- Does the client select a scoped reference, or can it specify an arbitrary privilege destination?
+- Does the server preserve the exact account, organization, transaction, and action when sending?
+- How are recently changed, pending, revoked, or suspected-compromised channels handled?
+- What realistic continuation path exists for someone who lost channel access?
+- Do abuse limits, support tooling, and logs protect data while still explaining decisions?
 
-Tìm kênh khôi phục an toàn là giúp người dùng nhận ra và sử dụng một đường phù hợp trong giới hạn quyền hiện có. Danh sách liên hệ không phải bằng chứng sở hữu; việc gửi mã chưa cấp quyền thay đổi; và mọi lựa chọn phải được kiểm tra lại theo trạng thái thực tế của tài khoản.
+Secure recovery channel discovery is about helping users recognize and use an appropriate route within their current privilege boundaries. Contact lists are not proof of ownership; sending a code does not grant modification authority; and every selection must be re-checked against actual account state.

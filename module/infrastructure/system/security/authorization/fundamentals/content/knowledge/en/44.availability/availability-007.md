@@ -1,24 +1,24 @@
-# Policy distribution: phân phối chính sách phân quyền sẵn sàng và an toàn
+# Policy distribution: available and secure distribution of authorization policies
 
-## 1. Policy distribution giải quyết vấn đề gì?
+## 1. What problem does policy distribution solve?
 
-Trong một hệ thống có nhiều API, worker và tenant, chính sách phân quyền có thể được quản lý tập trung nhưng **quyết định cấp quyền lại được thực thi ở nhiều nơi**. `document-api` kiểm tra quyền đọc tài liệu, `billing-api` kiểm tra quyền duyệt hóa đơn, `export-worker` kiểm tra quyền xuất dữ liệu và các service nội bộ có thể dùng Policy Decision Point (PDP) riêng hoặc một PDP dùng chung. Khi nhóm bảo mật thay đổi chính sách, mọi thành phần liên quan phải nhận **đúng phiên bản**, hiểu đúng ngữ nghĩa và áp dụng nó ở thời điểm đã cam kết.
+In a system with multiple APIs, workers, and tenants, authorization policies may be managed centrally, yet **authorization decisions are enforced in many places**. `document-api` checks document read permissions, `billing-api` checks invoice approval permissions, `export-worker` checks data export permissions, and internal services may run dedicated Policy Decision Points (PDPs) or share a centralized PDP. When the security team updates a policy, every relevant component must receive the **exact right version**, interpret its semantics identically, and enforce it within the committed timeframe.
 
-**Policy distribution** là quy trình đưa các **policy artifact đã được phê duyệt** cùng thông tin **phiên bản đang có hiệu lực** từ nơi quản lý chính sách đến những PDP/PEP thực thi, đồng thời kiểm soát tính toàn vẹn, độ mới, khả năng khôi phục và sự không nhất quán giữa các bản triển khai.
+**Policy distribution** is the process of delivering **approved policy artifacts** alongside **currently effective version metadata** from policy management to enforcing PDPs/PEPs while controlling integrity, freshness, recoverability, and drift across deployments.
 
-Ví dụ: trước 10:00, policy `documents.read@v7` cho phép owner đọc tài liệu `RESTRICTED` không cần MFA; bản `v8` yêu cầu MFA mức 2. Nếu `document-api` ở vùng A dùng `v8` nhưng `export-worker` ở vùng B vẫn dùng `v7`, cùng một tài liệu có thể bị chặn khi đọc trực tiếp nhưng lại bị xuất qua job nền. Đây vừa là vấn đề **availability/consistency**, vừa là lỗi **authorization enforcement** có thể dẫn đến truy cập vượt quyền.
+For example: before 10:00, policy `documents.read@v7` allows owners to read `RESTRICTED` documents without MFA; `v8` requires MFA level 2. If `document-api` in region A runs `v8` while `export-worker` in region B still runs `v7`, the same document could be blocked on direct reads yet exported through a background job. This is both an **availability/consistency** issue and an **authorization enforcement** defect that can cause privilege bypass.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, phân quyền dựa trên **subject + action + resource + context**. Phân phối policy đúng cách là điều kiện để RBAC, ABAC, quyền từng đối tượng và ranh giới tenant được đánh giá nhất quán tại server. Cần nhớ: **token/session xác thực hợp lệ không thay thế quyết định cấp quyền**, và một PDP có chính sách mới cũng không tự giúp endpoint an toàn nếu PEP không gọi PDP hoặc không thực thi `DENY`.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization relies on **subject + action + resource + context**. Proper policy distribution is prerequisite to evaluating RBAC, ABAC, object-level permissions, and tenant boundaries consistently on the server. Remember: **a valid authentication token/session never replaces an authorization decision**, and a PDP holding a new policy still cannot secure an endpoint if the PEP skips calling the PDP or fails to enforce `DENY`.
 
-### Ba câu hỏi vận hành trọng tâm
+### Three core operational questions
 
-1. **Đúng nội dung chưa?** Mỗi PDP có tải được artifact nguyên vẹn, đã duyệt, tương thích engine và thuộc phạm vi service/tenant của nó không?
-2. **Đúng phiên bản có hiệu lực chưa?** PDP biết bản nào đang active ở môi trường/tenant của request và có cập nhật đủ nhanh khi quyền bị thu hồi không?
-3. **Khi phân phối lỗi thì sao?** Hệ thống tiếp tục hoạt động với bản cũ trong giới hạn nào, khi nào bắt buộc fail closed và ai phát hiện service lệch phiên bản?
+1. **Right content?** Did every PDP load an uncorrupted, approved, engine-compatible artifact scoped to its service/tenant?
+2. **Right effective version?** Does the PDP know which version is active for the request's environment/tenant, and does it update quickly enough on revocations?
+3. **What when distribution fails?** Within what bounds can the system keep running on an older version, when must it fail closed, and who detects services running stale versions?
 
-## 2. Kiến trúc: control plane, data plane và điểm thực thi quyền
+## 2. Architecture: control plane, data plane, and policy enforcement points
 
-Một thiết kế dễ kiểm soát tách **control plane** (soạn, phê duyệt, phát hành, kích hoạt chính sách) khỏi **data plane** (đánh giá quyền trong request thực tế).
+A controllable design separates the **control plane** (authoring, approving, publishing, activating policies) from the **data plane** (evaluating permissions on live requests).
 
 ```mermaid
 flowchart LR
@@ -28,7 +28,7 @@ flowchart LR
     R --> V[Activation registry + revision]
     V --> E[Change event / notification]
   end
-  subgraph DP[Data plane: nhiều service / region]
+  subgraph DP[Data plane: multiple services / regions]
     E -.-> F[Policy sync agent]
     V -->|Pull / reconcile| F
     S -->|Artifact + content hash| F
@@ -39,86 +39,86 @@ flowchart LR
   end
 ```
 
-| Thành phần | Trách nhiệm | Điều không nên tự ý làm |
+| Component | Responsibility | What it must never do arbitrarily |
 |---|---|---|
-| **Policy authoring/review** | Tạo rule, test, kiểm duyệt RBAC/ABAC, tenant và object semantics | Sửa trực tiếp artifact đã được publish trong production. |
-| **Artifact store** | Lưu định nghĩa/bundle bất biến theo ID, version và hash | Đổi nội dung sau khi công bố nhưng giữ nguyên version. |
-| **Activation registry** | Xác định version active theo environment, service, tenant hoặc rollout cohort | Tin version do client yêu cầu để quyết định quyền. |
-| **Publisher/distributor** | Gửi tín hiệu có phiên bản, cung cấp artifact và theo dõi cập nhật | Coi một event gửi thành công là mọi PDP đã áp dụng thành công. |
-| **Policy sync agent** | Tải, xác minh, biên dịch, kiểm tra tương thích, stage và activate snapshot | Kích hoạt bản chưa verify hoặc coi event chưa xác thực là lệnh cấp quyền. |
-| **PDP** | Đánh giá policy đã active trên input được xác minh | Tự phát minh rule/default allow khi thiếu policy hoặc dependency. |
-| **PEP** | Chặn `DENY`/`ERROR` trước hành động; ghi dấu policy version | Bỏ kiểm tra vì request nội bộ hoặc frontend đã ẩn chức năng. |
+| **Policy authoring/review** | Author rules, run tests, review RBAC/ABAC, tenant, and object semantics | Edit published artifacts directly in production. |
+| **Artifact store** | Store immutable definitions/bundles by ID, version, and hash | Mutate contents after publishing while keeping the same version. |
+| **Activation registry** | Specify the active version per environment, service, tenant, or rollout cohort | Trust a client-requested version to decide permissions. |
+| **Publisher/distributor** | Emit versioned signals, serve artifacts, and track rollout progress | Assume a published event means every PDP applied it successfully. |
+| **Policy sync agent** | Fetch, verify, compile, check compatibility, stage, and activate snapshots | Activate unverified bundles or treat unauthenticated events as grants. |
+| **PDP** | Evaluate active policies over verified inputs | Invent rules or default-allow when policies or dependencies are missing. |
+| **PEP** | Block `DENY`/`ERROR` before acting; log policy version | Skip checks for internal requests or because the UI hid a button. |
 
-**Policy logic** khác với **dữ liệu quyền**: phiên bản rule `v8` có thể giữ nguyên trong khi user bị thu hồi vai trò, document đổi owner, ACL thay đổi hoặc tenant bị khóa. Hệ thống phải phân phối hoặc truy vấn **cả những thay đổi entitlement/resource** theo cơ chế phù hợp; chỉ đồng bộ policy bundle không giải quyết stale `ALLOW` do dữ liệu quyền cũ.
+**Policy logic** differs from **permission data**: rule version `v8` can stay unchanged while a user loses a role, a document changes owners, an ACL updates, or a tenant gets suspended. Systems must distribute or query **both entitlement/resource changes and policies** appropriately; syncing policy bundles alone will not prevent stale `ALLOW`s caused by outdated permission data.
 
-## 3. Những thứ phải phân phối và phiên bản hóa
+## 3. What must be distributed and versioned
 
-Không nên gom tất cả vào một chuỗi `version` mơ hồ:
+Never lump everything into one ambiguous `version` string:
 
-| Thông tin | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `policy_id` | Danh tính logic của chính sách | `documents.read` |
-| `policy_version` | Bản định nghĩa rule bất biến | `v8` |
-| `bundle_hash` | Dấu băm nội dung canonical của một bộ chính sách/dependency | SHA-256 của bundle đã phát hành |
-| `activation_revision` | Số revision tăng đơn điệu của thao tác chọn bản active | `184` rồi `185` |
-| `scope` | Environment, service, tenant hoặc cohort nhận bản active | `production/document-api/tenant-A` |
-| `policy_engine_version` | Phiên bản engine/runtime hiểu ngôn ngữ policy | `pdp-runtime-3` |
-| `entitlement_version` | Phiên bản role/group membership của subject | `user-17@42` |
-| `resource_authz_version` | Phiên bản owner/ACL/status của tài nguyên | `doc-42@12` |
+| `policy_id` | Logical identity of the policy | `documents.read` |
+| `policy_version` | Immutable rule definition version | `v8` |
+| `bundle_hash` | Canonical content digest of a policy bundle/dependencies | SHA-256 of released bundle |
+| `activation_revision` | Monotonically increasing revision of active-version selection | `184` then `185` |
+| `scope` | Target environment, service, tenant, or cohort | `production/document-api/tenant-A` |
+| `policy_engine_version` | Engine/runtime version understanding the policy language | `pdp-runtime-3` |
+| `entitlement_version` | Subject's role/group membership version | `user-17@42` |
+| `resource_authz_version` | Resource's owner/ACL/status version | `doc-42@12` |
 
-**Publish khác activate:** artifact `v8` có thể đã được ký, lưu và phân phối tới mọi node nhưng chưa được dùng để quyết định. Chỉ khi activation record đáng tin cậy chỉ đến `v8` thì các request thuộc scope tương ứng mới dùng `v8`. Tách hai bước giúp chuẩn bị artifact, kiểm tra compatibility và chủ động canary trước khi thay đổi hành vi.
+**Publish differs from activate:** artifact `v8` can be signed, stored, and distributed to every node without yet being used for decisions. Only when an authoritative activation record points to `v8` do matching requests switch to `v8`. Separating the two steps lets nodes pre-stage artifacts, check compatibility, and canary deliberately before changing behavior.
 
-Một lần **rollback** về nội dung `v7` **không nên giảm** `activation_revision` từ `185` về `183`. Thay vào đó, phát hành activation revision mới `186` trỏ đến artifact `v7` đã được phê duyệt lại sau khi đánh giá rủi ro. Nhờ đó node cũ không thể ghi đè một quyết định activation mới bằng event trễ.
+A **rollback** to `v7` content **should not decrement** `activation_revision` from `185` back to `183`. Instead, publish a new activation revision `186` pointing to the re-approved `v7` artifact after risk assessment. That prevents stale nodes from letting delayed events overwrite a newer activation decision.
 
-### Artifact phải được xem là bất biến
+### Artifacts must be treated as immutable
 
-Một `policy_id + policy_version` phải luôn trỏ đến cùng nội dung đã review. Hash giúp phát hiện hỏng file hoặc tráo nội dung; **hash không tự chứng minh nguồn gốc** nếu bên tấn công cũng sửa được manifest chứa hash. Manifest và kênh lấy nội dung cần được bảo vệ bằng chữ ký/nguồn registry đáng tin hoặc cơ chế toàn vẹn tương đương.
+A given `policy_id + policy_version` must always map to the exact reviewed content. Hashes detect file corruption or tampering; **hashes alone do not prove provenance** if an attacker can also alter the manifest carrying the hash. Protect both manifests and download channels via signatures, trusted registries, or equivalent integrity controls.
 
-## 4. Push, pull và hybrid distribution
+## 4. Push, pull, and hybrid distribution
 
-| Mô hình | Cách triển khai | Ưu điểm | Điểm yếu/cần lưu ý |
+| Model | Implementation | Strengths | Weaknesses / caveats |
 |---|---|---|---|
-| **Push event** | Registry phát thông báo tới subscriber khi activation đổi | Phát hiện thay đổi nhanh ở kết nối khỏe | Event có thể mất, trễ, trùng hoặc đến sai thứ tự; cần đồng bộ lại. |
-| **Periodic pull** | Mỗi node hỏi registry revision hiện hành theo chu kỳ | Tự sửa trạng thái khi bỏ lỡ event, ít phụ thuộc broker | Có độ trễ theo chu kỳ, dễ tạo tải đồng thời nếu không jitter. |
-| **Hybrid: push hint + pull reconcile** | Event báo có revision mới; node lấy manifest/artifact từ nguồn tin cậy, định kỳ kiểm tra | Cân bằng phát hiện nhanh và khả năng tự phục hồi | Phải thiết kế idempotency, revision, rate limit, timeout và quan sát. |
-| **Central remote PDP** | PEP hỏi PDP qua mạng cho từng quyết định | Rule tập trung, dễ đồng bộ logic tại PDP cluster | Tăng round trip và phụ thuộc availability mạng/PDP; vẫn có vấn đề đồng bộ giữa PDP replicas. |
-| **Embedded/local PDP** | Service dùng bản policy đã tải để đánh giá tại chỗ | Latency thấp, giảm phụ thuộc mạng trong đường request | Khó bảo đảm tức thì mọi replica đều dùng bản mới; cần freshness contract. |
+| **Push event** | Registry notifies subscribers when activation changes | Fast change detection over healthy connections | Events can drop, lag, duplicate, or arrive out of order; requires reconciliation. |
+| **Periodic pull** | Nodes poll the registry for current revision on a schedule | Self-heals missed events; minimal broker coupling | Poll-interval delay; risks synchronized load spikes without jitter. |
+| **Hybrid: push hint + pull reconcile** | Events signal new revisions; nodes fetch manifests/artifacts from trusted source and reconcile periodically | Balances fast detection with self-healing | Must engineer idempotency, revisions, rate limits, timeouts, and observability. |
+| **Central remote PDP** | PEPs query a PDP cluster over the network per decision | Centralized logic, simpler sync inside PDP cluster | Adds network round-trips and PDP/network availability coupling; PDP replicas still sync. |
+| **Embedded/local PDP** | Services evaluate loaded policies locally | Low latency, less per-request network coupling | Harder to guarantee instant global convergence; requires explicit freshness contracts. |
 
-Với kiến trúc nhiều vùng và yêu cầu latency thấp, một lựa chọn thường dùng là **local PDP + hybrid distribution**: event làm tín hiệu, registry là nguồn xác định active revision và sync agent định kỳ reconcile. Nhưng không có phương án chung tối ưu cho mọi hệ thống; quyền quản trị và thu hồi khẩn cấp có thể yêu cầu xác minh trực tuyến hoặc cơ chế dừng các thao tác nhạy cảm.
+For multi-region architectures with strict latency goals, a common pattern is **local PDP + hybrid distribution**: events act as hints, the registry is the source of truth for active revisions, and sync agents reconcile periodically. Yet no single pattern fits all cases; admin privileges and emergency revocations may still demand online verification or halting sensitive operations.
 
-### Tại sao không thể chỉ dựa vào pub/sub?
+### Why cannot you rely solely on pub/sub?
 
-Một node có thể offline khi event `v7 -> v8` được phát. Khi khởi động lại, nó cần đọc **desired state hiện hành** từ registry, chứ không dựa vào event cuối nó nhớ được. Tương tự, nếu node nhận `rev=185` rồi mới nhận `rev=184`, nó phải bỏ qua event cũ. Nếu broker giao at-least-once, việc nhận cùng event nhiều lần phải **idempotent**, không gây thay đổi ngược hoặc compile cùng artifact vô hạn.
+A node may be offline when the `v7 -> v8` event fires. On restart, it must fetch the **current desired state** from the registry rather than trusting the last event it remembers. Similarly, if a node sees `rev=185` and later receives `rev=184`, it must ignore the older event. With at-least-once brokers, processing the same event repeatedly must be **idempotent**, avoiding downgrades or endless recompilation.
 
-Với event chỉ là tín hiệu, subscriber nên dùng revision/identity từ event để quyết định **có cần pull**; không tin nội dung policy tùy ý được nhúng trong message chưa xác minh. Poll định kỳ cần jitter, retry backoff và giới hạn concurrency để tránh thundering herd khi registry phục hồi.
+When events are hints only, subscribers use revision/identity metadata solely to decide **whether to pull**; never trust arbitrary policy rules embedded inside unverified broker messages. Periodic polling requires jitter, retry backoff, and concurrency limits to avoid thundering herds when the registry recovers.
 
-## 5. Consistency và availability: chọn mức cam kết theo rủi ro
+## 5. Consistency and availability: choosing guarantees by risk
 
-Độ sẵn sàng của policy không chỉ là “registry còn chạy hay không”; nó còn là **một request có đang dùng policy và quyền còn hợp lệ không**. Có ba mô hình vận hành thường gặp:
+Policy availability is not merely "is the registry up?"; it also asks **whether a request is evaluated against still-valid policies and permissions**. Three common operating modes:
 
-| Chế độ | Hành vi khi registry/distribution bị gián đoạn | Rủi ro / trường hợp phù hợp |
+| Mode | Behavior when registry/distribution is disrupted | Risk / suitable use cases |
 |---|---|---|
-| **Strict freshness** | PEP/PDP chỉ cho phép nếu có bằng chứng phiên bản đang có hiệu lực đủ mới; không xác minh được thì chặn | Dùng cho thay quyền, duyệt thanh toán, export nhạy cảm, thu hồi bắt buộc có hiệu lực nhanh. |
-| **Bounded stale / last-known-good** | Dùng snapshot đã verify trong một khoảng stale tối đa đã được chấp nhận; hết giới hạn thì chặn | Tăng availability nhưng có cửa sổ quyền cũ; chỉ phù hợp khi business chấp nhận rủi ro được định nghĩa rõ. |
-| **Always use cached policy** | Tiếp tục dùng bản cuối vô thời hạn khi mất kết nối | Có nguy cơ tái sử dụng `ALLOW` bị thu hồi; không phù hợp với quyết định nhạy cảm. |
+| **Strict freshness** | PEP/PDP permits only with fresh proof of the active version; blocks if unverifiable | Privilege changes, payment approvals, sensitive exports, fast-effect revocations. |
+| **Bounded stale / last-known-good** | Uses verified snapshot within an accepted max staleness window; blocks past limit | Raises availability at the cost of a bounded stale window; fits only explicitly accepted business risks. |
+| **Always use cached policy** | Keeps serving last loaded bundle indefinitely when disconnected | Risks honoring revoked `ALLOW`s; unsuitable for sensitive decisions. |
 
-**Last-known-good (LKG)** chỉ có nghĩa “artifact cuối cùng đã được xác minh”, **không có nghĩa policy vẫn đang active hoặc an toàn**. Thậm chí bản LKG vẫn cho `ALLOW` khi một role, ACL hoặc policy đã bị thu hồi. Không dùng LKG như cách bỏ qua yêu cầu thu hồi khẩn cấp.
+**Last-known-good (LKG)** only means "last verified artifact"—**it does not mean the policy is still active or safe**. An LKG bundle can still emit `ALLOW` after a role, ACL, or policy was revoked. Never use LKG as an excuse to ignore emergency revocations.
 
-Nếu hệ thống yêu cầu **thu hồi quyền có hiệu lực ngay** hoặc trong thời gian rất ngắn, chỉ dựa trên event không đồng bộ, TTL hay lease dài là không đủ. Cần một trong các cơ chế đáp ứng ràng buộc cụ thể: **kiểm tra phiên bản/entitlement hiện hành ở nguồn nhất quán**, barrier đồng bộ có xác nhận của các PEP cần thiết, hoặc **tạm chặn** thao tác nhạy cảm khi chưa xác nhận các node đã cập nhật. Không thể đạt đồng thời offline availability vô hạn và bảo đảm mọi quyền vừa thu hồi có hiệu lực tức thì.
+If a system demands **immediate** or near-immediate revocation, asynchronous events, long TTLs, or long leases alone will not suffice. You need one of: **checking current versions/entitlements against a consistent store**, an acknowledgement barrier across required PEPs, or **temporarily blocking** sensitive actions until convergence is confirmed. You cannot achieve infinite offline availability and instant global revocation simultaneously.
 
-### Hợp đồng độ mới phải định nghĩa được
+### Freshness contracts must be quantifiable
 
-Thay vì tuyên bố “eventual consistency là đủ”, hãy ghi rõ:
+Instead of claiming "eventual consistency is fine," specify:
 
-- Policy change loại nào được stale? Ví dụ thay nhãn audit có thể khác với bỏ quyền duyệt hóa đơn.
-- Sự kiện nào khởi đầu thời hạn? Thời điểm **activation commit**, nhận event, hay lúc node cuối cập nhật?
-- Chỉ số mục tiêu là p95/p99 propagation lag, hay một giới hạn cứng cho mọi node liên quan?
-- Sau khi hết thời hạn stale, PEP trả `ERROR`/`503` hay từ chối theo business contract nào?
-- Kiểm soát cụ thể ra sao khi **mạng phân vùng** hoặc registry không truy cập được?
+- Which policy changes tolerate staleness? E.g., changing audit labels differs from revoking invoice approvals.
+- Which timestamp starts the clock? **Activation commit**, event receipt, or last-node update?
+- Is the target a p95/p99 propagation lag, or a hard ceiling across all relevant nodes?
+- Once staleness exceeds the bound, does the PEP return `ERROR`/`503` or deny per business contract?
+- What happens during a **network partition** or registry outage?
 
-Một `maxStalenessMs = 30_000` chỉ là cam kết thực tế nếu hệ thống còn đo được tuổi của trạng thái đã xác minh, đồng hồ được quản lý phù hợp, và PEP thực sự chặn khi vượt ngưỡng. Nó **không** tự tạo bảo đảm thu hồi trong 30 giây nếu một số node không áp dụng guard hoặc thời điểm activation chưa được đồng bộ.
+A `maxStalenessMs = 30_000` setting is a real guarantee only if the system measures proof age against managed clocks and the PEP genuinely blocks past the threshold. It does **not** guarantee 30-second revocation if some nodes lack the guard or activation commits are unsynchronized.
 
-## 6. Lifecycle phân phối an toàn: prepare, activate, verify
+## 6. Safe distribution lifecycle: prepare, activate, verify
 
 ```mermaid
 sequenceDiagram
@@ -143,17 +143,17 @@ sequenceDiagram
   N-->>P: Decision + policy revision
 ```
 
-**Prepare:** artifact được phân phối, verify/compile và stage trước khi kích hoạt; lỗi schema, signature, rule semantics hoặc compatibility được báo lại sớm. **Activate:** control plane ghi desired active revision một cách có kiểm soát và đồng nhất trong chính registry. **Verify:** quan sát PDP đã thực sự nạp, áp dụng đúng scope và phiên bản.
+**Prepare:** distribute, verify/compile, and stage artifacts before activation so schema, signature, semantic, or compatibility failures surface early. **Activate:** the control plane atomically records the desired active revision in the registry. **Verify:** observe that PDPs actually loaded and activated the right scope and version.
 
-Một số hệ thống đòi hỏi **barrier/ack quorum** trước khi public traffic chuyển sang policy mới; số khác chấp nhận rollout dần theo tenant/cohort. Không được nhầm **atomic update của registry** với việc **mọi node trên thế giới chuyển cùng một thời điểm**. Nếu nghiệp vụ yêu cầu tính nguyên tử rộng hơn, cần cơ chế điều phối rõ ràng hoặc chặn các request rủi ro trong giai đoạn chuyển tiếp.
+Some systems require an **ack quorum/barrier** before exposing traffic to new policies; others roll out gradually by tenant/cohort. Never confuse an **atomic registry update** with **every node globally switching at the exact same instant**. When tighter atomicity is required, use coordination barriers or pause risky traffic during transitions.
 
-### Activation là thay đổi điều khiển, không phải dữ liệu request
+### Activation is a control-plane change, not request input
 
-`X-Policy-Version`, `?policy=v7` hoặc `tenantId` client tự gửi không được phép chọn chính sách cũ để né luật mới. Selector activation do server xác định từ environment, service, tenant đã xác minh và cohort do control plane quản lý. Phải kiểm tra quyền của operator tạo/sửa activation, có audit cho publication, approval, rollout và rollback.
+Client-sent `X-Policy-Version`, `?policy=v7`, or `tenantId` parameters must never select older policies to evade stricter rules. Server-side selectors determine activation from verified environment, service, tenant, and control-plane-managed cohorts. Enforce authorization on operators creating/updating activations, and audit every publication, approval, rollout, and rollback.
 
-## 7. Manifest và event mẫu
+## 7. Sample manifest and event
 
-Một **activation manifest** minh họa cho `document-api` ở `tenant-A`:
+An illustrative **activation manifest** for `document-api` in `tenant-A`:
 
 ```json
 {
@@ -173,9 +173,9 @@ Một **activation manifest** minh họa cho `document-api` ở `tenant-A`:
 }
 ```
 
-Đây là **dữ liệu ví dụ**, hash/chữ ký chưa phải giá trị thực. Trong hệ thống triển khai, cần đặc tả rõ biểu diễn canonical dùng để ký, thuật toán chữ ký cho phép, nguồn khóa tin cậy, xử lý quay vòng khóa và thời gian hiệu lực. `valid_until` có thể được hiểu như **hạn dùng của bằng chứng activation**; nó không chứng minh không có thay đổi khẩn cấp trước hạn đó. Cam kết độ mới thực tế vẫn phải phụ thuộc mô hình consistency đã chọn.
+This is **sample data**; hashes and signatures are placeholders. Real implementations must specify canonical serialization for signing, allowed signature algorithms, trusted key distribution, key rotation, and validity bounds. `valid_until` acts as an **expiration on activation evidence**—not proof that no emergency override happened before expiry. Actual freshness guarantees depend on the chosen consistency model.
 
-Một event trong cơ chế *push-hint / pull-truth* nên nhỏ, không chứa policy tự khai:
+A *push-hint / pull-truth* event should be small and never carry self-asserted policies:
 
 ```json
 {
@@ -191,11 +191,11 @@ Một event trong cơ chế *push-hint / pull-truth* nên nhỏ, không chứa p
 }
 ```
 
-Subscriber nhận event chỉ nên xác định rằng trạng thái có thể đã đổi, rồi **đọc manifest mới nhất từ registry đáng tin**. Đối với hàng trăm nghìn tenant, cần thiết kế scope/subscription đủ hẹp và tránh biến một thay đổi tenant nhỏ thành tải đồng bộ cho mọi PDP.
+Subscribers receiving the event merely learn state may have changed, then **fetch the latest manifest from the trusted registry**. With hundreds of thousands of tenants, design narrow scopes/subscriptions so one small tenant edit does not trigger sync storms across every PDP.
 
-## 8. Ví dụ TypeScript: kiểm tra phiên bản, stage rồi mới swap
+## 8. TypeScript example: verifying versions, staging, then swapping
 
-Đoạn mã sau mô tả **sync agent** có thể được kích hoạt khi nhận event hoặc theo lịch reconcile. Nó cố tình để các adapter `registry`, `artifacts`, `trustedVerifier`, `compiler` là giao diện; mục tiêu là làm rõ bất biến bảo mật, **không phải một thư viện production có thể chạy ngay**.
+The snippet below depicts a **sync agent** triggered by events or periodic reconciliation. Interfaces like `registry`, `artifacts`, `trustedVerifier`, and `compiler` are intentionally abstract; the aim is clarifying security invariants, **not providing a drop-in production library**.
 
 ```ts
 type Scope = { environment: string; service: string; tenantId: string };
@@ -227,14 +227,14 @@ function scopeKey(scope: Scope): string {
   return `${scope.environment}/${scope.service}/${scope.tenantId}`;
 }
 
-// Một process: cập nhật tham chiếu snapshot bằng phép gán đồng bộ.
-// Với nhiều process/threads hoặc shared state cần cơ chế đồng bộ tương ứng.
+// Single process: updates snapshot reference atomically by assignment.
+// Multi-process/thread or shared state requires appropriate synchronization.
 const activeByScope = new Map<string, ActiveSnapshot>();
 
 async function reconcileScope(scope: Scope): Promise<void> {
   const key = scopeKey(scope);
 
-  // Fetch từ registry được cấu hình tin cậy, không theo URL client đưa.
+  // Fetch from trusted configured registry, never a client-provided URL.
   const signed = await registry.getCurrentSignedManifest(scope);
   const manifest: Manifest = await trustedVerifier.verifyManifest(signed);
 
@@ -248,15 +248,15 @@ async function reconcileScope(scope: Scope): Promise<void> {
 
   const current = activeByScope.get(key);
   if (current && manifest.activationRevision < current.revision) {
-    return; // Bỏ dữ liệu cũ hoặc đến sai thứ tự.
+    return; // Discard stale or out-of-order data.
   }
   if (current && manifest.activationRevision === current.revision) {
     if (current.hash !== manifest.bundleSha256 ||
         current.version !== manifest.policyVersion) {
       throw new Error("Same revision refers to different artifact");
     }
-    // Cùng revision có thể mang bằng chứng freshness mới đã verify;
-    // logic gia hạn lease phải được tách và kiểm tra chính sách của hệ thống.
+    // Same revision may carry refreshed verified lease evidence;
+    // lease renewal logic must be separated and policy-checked.
     return;
   }
 
@@ -264,13 +264,13 @@ async function reconcileScope(scope: Scope): Promise<void> {
     throw new Error("Expired activation evidence");
   }
 
-  // Artifact nhận về phải khớp hash trong manifest đã verify.
+  // Downloaded artifact must match the hash inside the verified manifest.
   const bytes: Uint8Array = await artifacts.downloadByHash(
     manifest.bundleSha256
   );
   await trustedVerifier.verifyArtifactHash(bytes, manifest.bundleSha256);
 
-  // Compiler kiểm tra schema, rule limits, compatibility và policy semantics.
+  // Compiler verifies schema, rule bounds, compatibility, and policy semantics.
   const engine: CompiledPolicy = await compiler.compileVerifiedBundle({
     bytes,
     expectedPolicyId: manifest.policyId,
@@ -286,9 +286,9 @@ async function reconcileScope(scope: Scope): Promise<void> {
     engine
   });
 
-  // Đọc lại desired revision ngay trước khi swap để tránh kích hoạt
-  // bản đã bị thay thế trong lúc tải/biên dịch mất nhiều thời gian.
-  // Registry trả signed manifest; phải verify như lần đầu.
+  // Re-read desired revision right before swapping to avoid activating
+  // a version superseded during slow download/compilation.
+  // Registry returns a signed manifest; verify just like the initial fetch.
   const latest = await trustedVerifier.verifyManifest(
     await registry.getCurrentSignedManifest(scope)
   );
@@ -298,11 +298,11 @@ async function reconcileScope(scope: Scope): Promise<void> {
     throw new Error("Activation changed during staging; retry reconcile");
   }
 
-  // Cạnh tranh giữa hai lần reconcile của cùng scope phải được serialize/CAS.
+  // Concurrent reconciliations for the same scope must serialize/CAS.
   await perScopeLock.withLock(key, async () => {
     const nowActive = activeByScope.get(key);
     if (nowActive && nowActive.revision >= staged.revision) return;
-    activeByScope.set(key, staged); // Swap trọn snapshot, không cập nhật nửa bundle.
+    activeByScope.set(key, staged); // Swap whole snapshot atomically, never half a bundle.
   });
 
   await distributionAudit.recordApplied({
@@ -314,11 +314,11 @@ async function reconcileScope(scope: Scope): Promise<void> {
 }
 ```
 
-Điểm chính: event chỉ là **hint**; manifest lấy từ registry, verify chữ ký/scope/revision; artifact verify hash, compile trước khi dùng; snapshot được thay **nguyên khối**; bản cũ/trùng bị bỏ qua; service ghi phiên bản thực sự áp dụng. Lần đọc lại desired revision giảm một loại race, nhưng **không thể bảo đảm registry không đổi ngay sau lần đọc ấy**. Muốn cam kết mạnh hơn phải dùng lease/epoch, subscriber barrier hoặc xác minh freshness tại đường request phù hợp.
+Core takeaways: events are **hints** only; manifests come from the registry and pass signature/scope/revision checks; artifacts match hashes and compile before swap; snapshots swap **atomically**; stale/duplicate items are discarded; services audit what actually applied. Re-reading the desired revision narrows one race window, yet **cannot guarantee the registry did not change right after that read**. Stronger guarantees require leases/epochs, subscriber barriers, or request-path freshness verification.
 
-**Giới hạn quan trọng của skeleton:** `Map` chỉ sống trong một process; không cung cấp đồng bộ giữa replicas, persistence chống rollback sau restart, bảo vệ khóa ký, kiểm soát clock skew, lease renewal, bounded concurrency, retry/backoff hay quản lý biến thể canary. `perScopeLock`, `trustedVerifier` và `compiler` cần triển khai và kiểm thử riêng. Khi process khởi động lại, phải lấy durable high-watermark hoặc desired state từ nguồn tin cậy trước khi đưa service vào readiness; không nhận một snapshot cũ trên ổ đĩa chỉ vì chữ ký còn hợp lệ.
+**Important skeleton limitations:** `Map` lives inside one process; it does not synchronize across replicas, persist anti-rollback state across restarts, protect signing keys, bound clock skew, renew leases, cap concurrency, handle retry/backoff, or manage canary variants. Implement and test `perScopeLock`, `trustedVerifier`, and `compiler` separately. On process restarts, fetch durable high-watermarks or desired state from a trusted source before marking readiness; never load a stale disk snapshot solely because its signature is valid.
 
-### Đường request phải sử dụng snapshot theo hợp đồng freshness
+### Request path must consume snapshots under freshness contracts
 
 ```ts
 async function authorizeDocumentRead(
@@ -327,14 +327,14 @@ async function authorizeDocumentRead(
   requireStrictFreshness: boolean
 ): Promise<"ALLOW" | "DENY" | "ERROR"> {
   const snapshot = activeByScope.get(scopeKey(scope));
-  if (!snapshot) return "ERROR"; // PEP fail closed
+  if (!snapshot) return "ERROR"; // PEP fails closed
 
-  // Valid-until là hạn an toàn của bằng chứng activation cục bộ.
+  // Valid-until bounds local activation evidence safety.
   if (Date.now() >= snapshot.validUntilEpochMs) return "ERROR";
 
   if (requireStrictFreshness) {
-    // Dịch vụ tin cậy phải chứng minh current desired revision,
-    // không chỉ đọc một local cache revision có thể stale.
+    // Trusted service must prove current desired revision,
+    // never merely read a potentially stale local revision cache.
     try {
       const currentRevision = await activationFreshnessGuard
         .getCurrentTrustedRevision(scope);
@@ -352,53 +352,53 @@ async function authorizeDocumentRead(
 }
 ```
 
-PEP phải chặn cả `DENY` và `ERROR`, **không** coi `ERROR` là `ALLOW`. `activationFreshnessGuard` chỉ có thể đáp ứng strict freshness nếu kết quả của nó phản ánh nguồn authority đủ nhất quán theo yêu cầu; một cache replica không được bảo đảm độ mới **không** tạo ra strict guarantee. Ngay khi policy hiện hành, subject membership, resource owner, ACL, tenant và context cũng cần đủ mới; chúng thuộc phần *authorization data freshness* tách khỏi policy distribution.
+The PEP must block both `DENY` and `ERROR`, **never** treating `ERROR` as `ALLOW`. `activationFreshnessGuard` satisfies strict freshness only if backed by a sufficiently consistent authority; a replica cache lacking freshness guarantees does **not** establish a strict guarantee. Even with the right policy active, subject memberships, resource owners, ACLs, tenants, and contexts must also be fresh—handled by *authorization data freshness* alongside policy distribution.
 
-## 9. Rollout canary, nhiều vùng và rollback có kiểm soát
+## 9. Canary rollouts, multi-region, and controlled rollbacks
 
-Một lần deploy policy có thể tác động hàng chục service và hàng nghìn tenant. Quy trình triển khai nên chia thành các bước:
+A policy deployment can impact dozens of services and thousands of tenants. Structure rollouts in stages:
 
-1. **Static validation và unit test:** kiểm tra cú pháp policy language, schema input, quyền RBAC/ABAC/object/tenant và default deny; so sánh decision matrix trước/sau.
-2. **Publish artifact bất biến:** lưu bundle và hash; ghi provenance/reviewer/approval và compatibility với engine.
-3. **Prepare trên các node đích:** tải/verify/compile policy, đánh dấu `PREPARED`, kiểm tra thiếu dependency trước khi kích hoạt.
-4. **Shadow evaluation (nếu phù hợp):** chạy policy mới song song nhưng **không dùng kết quả shadow để cấp quyền**; so `ALLOW -> DENY` và `DENY -> ALLOW` với chính sách kỳ vọng.
-5. **Canary scope nhỏ:** kích hoạt theo tenant/cohort/service được control plane chọn; ghi policy/activation revision vào decision log.
-6. **Theo dõi và mở rộng:** kiểm tra node coverage, propagation lag, lỗi compile/verify, quyết định `DENY` bất thường, latency PDP và business impact.
-7. **Kết thúc / rollback:** chỉ mở rộng khi thỏa tiêu chí và đã nhận xác nhận thực thi; rollback là một activation revision **mới**, có audit đầy đủ.
+1. **Static validation and unit tests:** check policy syntax, input schemas, RBAC/ABAC/object/tenant rules, and default deny; diff decision matrices before vs. after.
+2. **Publish immutable artifact:** store bundle and hash; record provenance, reviewers, approvals, and engine compatibility.
+3. **Prepare on target nodes:** download/verify/compile, mark `PREPARED`, and catch missing dependencies before activation.
+4. **Shadow evaluation (where appropriate):** evaluate candidate policies in parallel **without using shadow results to grant access**; inspect `ALLOW -> DENY` and `DENY -> ALLOW` deltas.
+5. **Small canary scope:** activate for server-selected tenants/cohorts/services; record policy/activation revisions in decision logs.
+6. **Monitor and expand:** track node coverage, propagation lag, verify/compile errors, unexpected `DENY` spikes, PDP latency, and business impact.
+7. **Complete / roll back:** expand only once criteria and applied acknowledgements pass; roll back via a **new** fully audited activation revision.
 
-**Canary ngẫu nhiên theo từng request** có thể làm một workflow nhiều bước thấy các chính sách khác nhau. Thường nên gắn cohort ổn định theo tenant hoặc transaction (do server chọn), đồng thời xác định hành vi khi request chuyển service/vùng. Không cho client tự chọn cohort hoặc version để né chính sách.
+**Random per-request canarying** can expose multi-step workflows to inconsistent policies mid-flow. Prefer stable server-assigned cohorts per tenant or transaction, and define behavior when requests cross services or regions. Never let clients pick cohorts or versions to bypass rules.
 
-Rollback **không mặc định an toàn**. Nếu `v8` khắc phục lỗ hổng của `v7`, chuyển lại `v7` có thể cấp quyền quá rộng. Có thể cần hotfix `v9` hoặc tạm dừng thao tác nhạy cảm thay vì rollback. Kiểm soát quyền của operator rollback và lưu reason/approval cũng quan trọng như khi activate.
+Rollbacks are **not safe by default**. If `v8` patched a flaw in `v7`, rolling back to `v7` re-opens overly broad permissions. Pushing a `v9` hotfix or pausing sensitive actions may be safer than rolling back. Protect rollback permissions and audit reasons/approvals just as strictly as activations.
 
-## 10. Sự cố distribution và hành vi được kỳ vọng
+## 10. Distribution failures and expected behavior
 
-| Sự cố | Rủi ro | Biện pháp/kỳ vọng |
+| Failure | Risk | Control / expected behavior |
 |---|---|---|
-| Broker mất event | Node không biết revision mới | Periodic pull reconcile, startup sync, metric version lag. |
-| Event đến trễ hoặc trùng | Ghi đè bản mới bằng bản cũ hoặc compile lặp | Monotonic `activation_revision`, idempotent processing, compare version/hash. |
-| Node offline khi revoke policy | Node tiếp tục cho `ALLOW` theo policy cũ | Freshness guard, bounded staleness theo rủi ro, chặn đường nhạy cảm khi không chứng minh được rev hiện hành. |
-| Registry tạm thời unavailable | Node không tải được desired state | Retry/backoff, health/readiness và fail-closed với hoạt động cần strict freshness. |
-| Artifact bị sửa hoặc tải dở | Engine nhận rule ngoài ý muốn hoặc lỗi parse | Verify chữ ký manifest, hash nội dung, schema và compile trước swap. |
-| Artifact không tương thích runtime | PDP không đánh giá được / khác ngữ nghĩa | Engine compatibility gate, reject activation tại node, không fallback allow. |
-| Nhiều instance chuyển phiên bản lệch nhau | Cùng request ra kết quả khác theo vùng | Ack coverage, stable cohort, routing/barrier hoặc tạm dừng hành động nhạy cảm cho tới convergence. |
-| Rollback event có revision cũ | Node không biết rollback hoặc nhận rollback như downgrade | Rollback bằng revision mới trỏ về artifact đã được kiểm duyệt. |
-| Cache quyết định còn `ALLOW` cũ | Bỏ qua policy/role/ACL thay đổi | Cache key version-aware, invalidate và re-evaluate lúc thực thi. |
-| Database/entitlement store bị phân vùng | PDP có policy mới nhưng dữ liệu quyền cũ | Theo dõi dữ liệu quyền riêng, kiểm tra phiên bản hiện hành hoặc fail closed. |
-| Kẻ tấn công giả policy event | Bắt PDP nạp rule mở quyền | Event chỉ hint, manifest signed/verified từ registry trusted, authn/authz cho control plane. |
-| Clock lệch làm lease hết hạn sai | Từ chối nhầm hoặc chấp nhận bản stale | Nguồn thời gian quản lý, skew bound, lease semantics và test boundary. |
+| Broker drops events | Nodes miss new revisions | Periodic pull reconciliation, startup sync, version-lag metrics. |
+| Delayed or duplicate events | Overwriting newer versions or endless recompilation | Monotonic `activation_revision`, idempotent handling, version/hash checks. |
+| Node offline during policy revocation | Node keeps emitting `ALLOW` under stale policy | Freshness guards, risk-bounded staleness, block sensitive paths without current-rev proof. |
+| Registry temporarily unavailable | Nodes cannot fetch desired state | Retry/backoff, health/readiness, fail closed for strict-freshness actions. |
+| Tampered or truncated artifact | Engine runs unintended rules or fails parsing | Verify manifest signature, content hash, schema, and compile before swap. |
+| Runtime-incompatible artifact | PDP fails evaluation or diverges semantically | Engine compatibility gate; reject activation on node, never fall back to allow. |
+| Instances switch versions unevenly | Identical requests diverge across regions | Ack coverage, stable cohorts, routing/barriers, or pause sensitive actions until convergence. |
+| Rollback event carries lower revision | Nodes miss rollback or treat it as a downgrade | Roll back by issuing a new monotonic revision pointing to a vetted artifact. |
+| Decision cache holds stale `ALLOW` | Ignores policy/role/ACL updates | Version-aware cache keys, invalidation, and execution-time re-evaluation. |
+| Entitlement store partitioned | PDP holds new policy with stale permission data | Track permission-data freshness independently, check live versions, or fail closed. |
+| Attacker spoofs policy event | Forces PDPs to load permissive rules | Treat events as hints only; pull signed/verified manifests from trusted registry; lock down control plane authn/authz. |
+| Clock skew expires leases wrongly | False rejections or accepting stale bundles | Managed time sources, bounded skew, lease semantics, and boundary tests. |
 
-### Cold start và failover giữa các region
+### Cold starts and cross-region failover
 
-Node vừa khởi động **không nên sẵn sàng phục vụ quyền nhạy cảm** nếu chưa biết desired activation state và chưa verify artifact. Khi region chính lỗi, region dự phòng cần có artifact và manifest hợp lệ, nhưng **không được tự suy đoán** rằng bản cuối còn hiệu lực nếu có khả năng revoke vừa xảy ra. Chuyển vùng phải đi kèm consistency contract và định tuyến tới PDP đã bắt kịp revision, hoặc chặn hoạt động không thể xác minh.
+Newly booted nodes **should not serve sensitive authorization** until they fetch desired activation state and verify artifacts. During a primary region outage, standby regions need valid artifacts and manifests, yet **must never assume** their latest local copy remains valid if a revocation could have occurred just before failure. Failovers require explicit consistency contracts and routing to up-to-date PDPs, or blocking unverifiable operations.
 
-## 11. Cache và dữ liệu authorization ngoài policy bundle
+## 11. Caching and authorization data outside policy bundles
 
-Policy `documents.read@v8` được phân phối đầy đủ nhưng subject mất role `viewer` lúc 10:05; nếu decision cache còn `ALLOW` từ 10:03, quyền vẫn có thể bị vi phạm. Vì thế cần quản lý hai nhóm dependency **riêng nhưng phối hợp**:
+Even if `documents.read@v8` is distributed everywhere, a subject loses `viewer` at 10:05; if decision caches hold `ALLOW` from 10:03, access is breached. Manage two **separate yet coordinated** dependency classes:
 
-- **Logic dependency:** policy/bundle version, activation revision, combining algorithm và engine version.
-- **Data dependency:** subject entitlement version, resource owner/ACL/status version, tenant membership, context MFA/session, attribute freshness.
+- **Logic dependencies:** policy/bundle version, activation revision, combining algorithm, and engine version.
+- **Data dependencies:** subject entitlement version, resource owner/ACL/status version, tenant membership, MFA/session context, and attribute freshness.
 
-Một cache key có thể mang:
+A cache key can include:
 
 ```text
 authz:{service}:{tenant}:{policy_id}:{policy_version}:{activation_revision}:
@@ -406,35 +406,35 @@ authz:{service}:{tenant}:{policy_id}:{policy_version}:{activation_revision}:
      {resource_authz_version}:{context_fingerprint}
 ```
 
-Key trên là **mẫu khái niệm**; cách dùng phải bảo đảm những version đến từ nguồn tin cậy đủ mới. Nếu chính các version bị cache stale, đổi cấu trúc key cũng không ngăn lỗi. Khi phát hành policy mới, có thể warm compiled bundle để giảm gián đoạn, nhưng không nên warm hàng loạt kết quả `ALLOW` dựa trên entitlement chưa xác minh.
+This key is a **conceptual pattern**; all versions inside it must come from sufficiently fresh trusted sources. If the version numbers themselves are read from stale caches, changing key formats will not stop bugs. On new policy releases, pre-warming compiled bundles reduces latency spikes, whereas bulk-warming `ALLOW` decisions without verified entitlements is unsafe.
 
-Với **search, list, export**, mỗi đường dữ liệu phải dùng cùng semantic quyền cho từng object hoặc một query pushdown có thể chứng minh tương đương. Không dùng một `ALLOW` trên bản tài liệu để cấp quyền với cả thư mục hay toàn bộ tenant; cũng không dùng role `admin` của service worker thay quyền user mà worker đang đại diện.
+For **search, list, and export**, every data path must enforce identical per-object semantics or a provably equivalent query pushdown. Never turn one `ALLOW` on a single document into access for a whole folder or tenant, and never substitute a worker service's `admin` role for the user it acts on behalf of.
 
-## 12. Observability, audit và SLO phân phối policy
+## 12. Observability, auditing, and policy distribution SLOs
 
-Việc biết control plane đã báo “publish thành công” **không đủ**. Hệ thống cần thấy mỗi node đang thực sự áp dụng bản gì, trong phạm vi nào, và tỷ lệ request bị ảnh hưởng ra sao.
+Knowing the control plane logged "publish succeeded" **is not enough**. Operations must see which version each node actually applies, for which scope, and how requests behave.
 
-| Metric / tín hiệu | Cách sử dụng |
+| Metric / signal | How to use it |
 |---|---|
-| `policy_activation_revision_desired` | Revision mục tiêu từ registry cho scope đang quản lý. |
-| `policy_activation_revision_applied` | Revision node thực sự đang dùng; không lấy từ event đã nhận. |
-| `policy_distribution_lag_seconds` | Trễ từ thời điểm activation commit tới khi node áp dụng; đo p95/p99 và max phù hợp. |
-| `policy_distribution_ack_coverage` | Tỷ lệ node đủ điều kiện trong phạm vi đã xác nhận bản mong muốn. |
-| `policy_bundle_verify_failures_total` | Lỗi signature/hash/scope/schema/compatibility; cần cảnh báo. |
-| `policy_reconcile_errors_total` | Lỗi pull/compile/registry hoặc retry kéo dài. |
-| `policy_snapshot_age_seconds` | Tuổi của bằng chứng activation/snapshot ở request path. |
-| `policy_evaluation_error_total` | PDP trả `ERROR` hoặc PEP fail closed khi không thể xác minh quyền. |
-| `authz_decision_allow_deny_rate` | Phát hiện khác biệt quyết định sau rollout; phân tích cùng phân bố traffic. |
-| `policy_shadow_diff_rate` | Tỷ lệ quyết định khác nhau giữa candidate và active policy khi shadow. |
+| `policy_activation_revision_desired` | Target revision from registry for each managed scope. |
+| `policy_activation_revision_applied` | Revision actually running on each node; never derive from received events. |
+| `policy_distribution_lag_seconds` | Time from activation commit until nodes apply it; track p95/p99 and max. |
+| `policy_distribution_ack_coverage` | Share of eligible nodes in scope acknowledging desired revision. |
+| `policy_bundle_verify_failures_total` | Signature/hash/scope/schema/compatibility errors; trigger alerts. |
+| `policy_reconcile_errors_total` | Pull/compile/registry errors or prolonged retries. |
+| `policy_snapshot_age_seconds` | Age of activation/snapshot evidence on the request path. |
+| `policy_evaluation_error_total` | PDP returning `ERROR` or PEP failing closed when unable to verify. |
+| `authz_decision_allow_deny_rate` | Spots decision shifts post-rollout; analyze alongside traffic mix. |
+| `policy_shadow_diff_rate` | Divergence rate between candidate and active policies during shadow runs. |
 
-Metric có label theo service, region, environment, policy family hoặc rollout cohort là hữu ích; tránh dùng `subject_id`, `resource_id` hoặc tenant ID có cardinality quá lớn làm label hàng loạt. Log chi tiết có thể lưu scope/tenant một cách kiểm soát quyền, hạn chế dữ liệu nhạy cảm và thời gian lưu.
+Labeling metrics by service, region, environment, policy family, or rollout cohort is helpful; avoid high-cardinality labels like `subject_id`, `resource_id`, or thousands of raw tenant IDs. Keep detailed tenant/scope records in access-controlled audit logs with controlled retention and minimal sensitive fields.
 
-### Audit của hai loại sự kiện
+### Auditing two distinct event streams
 
-1. **Management/distribution audit:** ai tạo, duyệt, publish, activate hoặc rollback; artifact/hash, revision trước/sau, scope, thời điểm, lý do, node nhận và lỗi triển khai.
-2. **Authorization decision audit:** request/trace ID, subject, action, resource, tenant, effect/reason, `policy_version`, `activation_revision`, điểm PEP/PDP và phiên bản dữ liệu quyền khi cần.
+1. **Management/distribution audit:** who authored, approved, published, activated, or rolled back; artifact/hash, before/after revisions, scope, timestamps, rationale, node acknowledgements, and deployment errors.
+2. **Authorization decision audit:** request/trace ID, subject, action, resource, tenant, effect/reason, `policy_version`, `activation_revision`, PEP/PDP point, and permission-data revisions where relevant.
 
-Ví dụ event không chứa credential:
+Example credential-free event:
 
 ```json
 {
@@ -450,51 +450,51 @@ Ví dụ event không chứa credential:
 }
 ```
 
-Không log raw access token, signing private key, toàn bộ policy input chứa dữ liệu nhạy cảm hoặc nội dung tài liệu. Bằng chứng audit phải giúp điều tra “node nào đã dùng bản nào” nhưng bản thân API xem log cũng phải có authorization theo tenant/role thích hợp.
+Never log raw access tokens, signing private keys, sensitive full policy inputs, or document contents. Audit evidence must answer "which node enforced which version," and the log-viewing API itself must enforce proper tenant/role authorization.
 
-## 13. Kiểm thử phân phối và khả năng chịu lỗi
+## 13. Testing distribution and fault tolerance
 
-Nên kiểm thử **policy unit test** cùng với **integration/chaos test của distribution**, vì evaluator đúng chưa chứng minh các node đang dùng evaluator đúng phiên bản. Các bài kiểm thử nên xác minh **hành vi quyết định và trạng thái data plane**, không chỉ kiểm tra callback nhận event.
+Pair **policy unit tests** with **distribution integration/chaos tests**, because a bug-free evaluator means little if nodes run the wrong version. Tests should assert **actual decisions and data-plane state**, not merely event-callback firing.
 
-| Ca kiểm thử | Kết quả phải xác minh |
+| Test case | Outcome to verify |
 |---|---|
-| Publish `v8` nhưng chưa activate | Node có thể stage `v8`; request production vẫn dùng version active được chọn. |
-| Activate `v8` cho tenant A, tenant B vẫn `v7` | Scope selection đúng; không lẫn quyền/decision/cache giữa tenant. |
-| Event `rev=185` bị nhận hai lần | Idempotent; không compile/swap vô hạn, không thay kết quả. |
-| Event `rev=184` đến sau `rev=185` | Bỏ event cũ; snapshot không downgrade. |
-| Missing event hoặc node offline rồi reconnect | Periodic reconcile/boot sync cuối cùng đạt desired revision. |
-| Manifest sai chữ ký hoặc scope | Từ chối nạp artifact; không thực hiện `ALLOW` từ rule chưa tin. |
-| Artifact hash sai hoặc compile lỗi | Không swap nửa policy; trạng thái lỗi/metric được ghi. |
-| Một PDP trong region dùng version cũ | Readiness/routing/barrier hoặc freshness guard bảo đảm chính sách có cam kết được tôn trọng. |
-| Registry lỗi khi yêu cầu strict freshness | PEP fail closed, không cho phép hành động nhạy cảm. |
-| Bounded stale hết hạn | Không tiếp tục `ALLOW` từ LKG quá hạn. |
-| Rollback nội dung `v8 -> v7` qua revision mới | Node chấp nhận revision mới, audit lý do và test rủi ro mở quyền. |
-| Role/ACL/owner bị thu hồi nhưng policy bundle không đổi | Không tái sử dụng cached `ALLOW` sai; kiểm tra entitlement/resource freshness. |
-| Đồng thời update policy và resource | Không rò rỉ quyền qua TOCTOU; PEP/repository xử lý đúng consistency contract. |
-| Engine cũ không hiểu policy mới | Reject chuẩn bị/kích hoạt, không nới quyền hoặc bỏ qua rule. |
-| User thay header `X-Policy-Version` hoặc tenant ID | Không chọn được version/tenant tùy ý ở server. |
-| Worker/job/export đang chạy khi activation đổi | Áp dụng quy tắc chốt version hoặc tái kiểm tra quyền đã định nghĩa; không bypass. |
+| Publish `v8` without activating | Nodes may stage `v8`; production requests continue using active version. |
+| Activate `v8` for tenant A while B stays on `v7` | Exact scope selection; zero cross-tenant permission/decision/cache bleed. |
+| `rev=185` event delivered twice | Idempotent; no endless recompile/swap, unchanged results. |
+| `rev=184` arrives after `rev=185` | Stale event ignored; snapshot never downgrades. |
+| Dropped event or offline node reconnects | Periodic reconcile / startup sync converges to desired revision. |
+| Manifest has bad signature or scope | Artifact rejected; never emits `ALLOW` from untrusted rules. |
+| Corrupt artifact hash or compile failure | Never swaps half-loaded policies; errors/metrics recorded. |
+| One regional PDP lags on old version | Readiness/routing/barriers or freshness guards uphold committed policy. |
+| Registry down under strict freshness | PEP fails closed; sensitive actions blocked. |
+| Bounded-staleness window expires | Stops emitting `ALLOW` from expired LKG snapshot. |
+| Roll back `v8 -> v7` via new revision | Nodes accept monotonic new revision; reason audited and over-permission risk tested. |
+| Role/ACL/owner revoked without policy bundle change | Stale cached `ALLOW`s rejected; entitlement/resource freshness enforced. |
+| Concurrent policy and resource updates | Zero TOCTOU leaks; PEP/repository uphold consistency contract. |
+| Old engine lacks support for new policy | Rejects preparation/activation; never relaxes or ignores unknown rules. |
+| User tampers with `X-Policy-Version` or tenant ID | Server ignores client-selected version/tenant. |
+| Worker/job/export running across activation change | Applies defined version pinning or revalidation; zero bypasses. |
 
-Các tình huống trên nên được chạy trong môi trường test kiểm soát được **network delay, event ordering, clock, registry availability và deployment topology**. Kết quả được so với policy reference trên các trường hợp `ALLOW`/`DENY`, gồm RBAC, ABAC, object-level, tenant và default deny. Với những điều kiện cần chặn quyền tức thời, nên có test **emergency revoke** chứng minh node còn stale không thể hoàn tất thao tác trái quyền.
+Run these in test harnesses controlling **network delay, event ordering, clocks, registry availability, and deployment topology**. Compare outputs against a policy reference oracle across `ALLOW`/`DENY`, RBAC, ABAC, object-level, tenant, and default-deny cases. For immediate-block requirements, include **emergency revocation** tests proving stale nodes cannot complete forbidden operations.
 
-### Bài thực hành: khi một vùng chưa nhận bản mới
+### Hands-on scenario: when one region misses the latest version
 
-Hệ thống có hai vùng `region-A` và `region-B`. Cả hai đang dùng `documents.read@v5`. Tại 14:00, nhóm bảo mật kích hoạt `v6` để **cấm viewer đọc tài liệu `RESTRICTED` khi thiếu MFA**. Vùng A áp dụng `rev=206` ngay; vùng B mất kết nối registry và còn `rev=205`. User không có MFA thử đọc một tài liệu restricted qua region B lúc 14:01.
+A system runs `region-A` and `region-B`, both on `documents.read@v5`. At 14:00, security activates `v6` to **forbid viewers from reading `RESTRICTED` documents without MFA**. Region A applies `rev=206` immediately; region B loses registry connectivity and remains on `rev=205`. At 14:01, a user lacking MFA tries reading a restricted document through region B.
 
-**Câu hỏi:** (1) Nếu `region-B` trả `ALLOW` bằng `v5`, rủi ro là gì? (2) Những cơ chế nào phải có để không vượt quá cam kết thu hồi? (3) Khi khôi phục kết nối, node cần làm gì nếu nhận event `rev=204`, rồi `rev=206`?
+**Questions:** (1) If `region-B` returns `ALLOW` using `v5`, what is the risk? (2) Which controls prevent violating revocation commitments? (3) Once connectivity returns, what must the node do if it receives `rev=204` then `rev=206`?
 
-**Gợi ý lời giải:** Nếu policy `v6` cần có hiệu lực ngay, vùng B dùng `v5` và cho `ALLOW` là **lỗi bảo mật**; lỗi nằm ở đường thực thi không đáp ứng freshness contract, dù artifact `v5` từng hợp lệ. Để chặn, có thể yêu cầu xác minh revision hiện hành qua nguồn đáng tin, chặn thao tác nhạy cảm khi không chứng minh được độ mới hoặc điều phối activation barrier/routing tới vùng đã cập nhật. Nếu hệ thống chủ động chấp nhận bounded stale cho một loại thao tác ít nhạy cảm, cần giới hạn rõ và không tuyên bố revoke tức thì. Khi kết nối phục hồi, node pull desired manifest, verify, nạp snapshot mới và bỏ `rev=204`; `rev=206` được áp dụng nếu là desired revision hợp lệ, đúng scope/hash, không có revision mới hơn. Audit phải ghi lúc nào mỗi node thật sự dùng phiên bản nào.
+**Suggested solution:** If `v6` requires immediate effect, region B allowing via `v5` is a **security failure**—the enforcement path breached its freshness contract even though `v5` was previously valid. To prevent this, require trusted live revision checks, block sensitive operations when freshness cannot be proved, or enforce activation barriers/routing to updated regions. If the product intentionally accepts bounded staleness for low-risk operations, document the bound explicitly and never promise immediate revocation. Upon reconnection, the node pulls the current desired manifest, verifies and loads the new snapshot, ignores `rev=204`, and applies `rev=206` if it is the valid desired revision for that scope/hash with nothing newer. Audits must record exactly when each node switched versions.
 
-## 14. Checklist trước khi vận hành policy distribution
+## 14. Pre-production checklist for policy distribution
 
-1. **Control plane có nguồn sự thật:** policy artifact bất biến, manifest/hash/chữ ký tin cậy, registry xác định activation revision theo environment/service/tenant.
-2. **Tách publish và activate:** stage và verify/compile trước khi đổi active; chỉ operator có quyền mới được kích hoạt/rollback.
-3. **Phân phối có tự phục hồi:** event là hint, periodic pull reconcile, startup sync, retry/backoff, xử lý event mất/trễ/trùng và revision tăng đơn điệu.
-4. **Áp dụng snapshot nguyên tử:** không dùng nửa bundle mới/nửa bundle cũ; kiểm tra engine compatibility và scope trước swap.
-5. **Chọn consistency contract theo rủi ro:** strict freshness hoặc bounded stale có giới hạn; emergency revoke không phụ thuộc TTL hay last-known-good vô hạn.
-6. **Đảm bảo enforcement trên server:** PEP chặn `DENY`/`ERROR`; mọi đường API, service, worker, search/export và data access dùng quyền phù hợp.
-7. **Theo dõi cả dữ liệu quyền:** role, group, owner, ACL, tenant, context và cache cũng cần độ mới, version và invalidation thích hợp.
-8. **Có observability và audit:** desired/applied revision, node coverage, distribution lag, verify/compile failures, policy decision reason/version.
-9. **Thử failure modes trước production:** partition, cold start, rollback, mixed-version, stale cache, signature mismatch, cross-tenant, revoke, TOCTOU và fail closed.
+1. **Authoritative control plane:** immutable policy artifacts, trusted manifests/hashes/signatures, and registry-managed activation revisions per environment/service/tenant.
+2. **Separate publish and activate:** stage and verify/compile before switching active pointers; restrict activation/rollback to authorized operators.
+3. **Self-healing distribution:** events as hints, periodic pull reconciliation, startup sync, retry/backoff, handling dropped/delayed/duplicate events, and monotonic revisions.
+4. **Atomic snapshot swaps:** never run half-new/half-old bundles; check engine compatibility and scope before swapping.
+5. **Risk-aligned consistency contracts:** strict freshness or bounded staleness; emergency revocations never rely on arbitrary TTLs or indefinite LKG.
+6. **Server-side enforcement:** PEPs block `DENY`/`ERROR`; every API, service, worker, search/export, and data path enforces matching permissions.
+7. **Track permission data too:** roles, groups, owners, ACLs, tenants, contexts, and caches also require freshness, versioning, and invalidation.
+8. **Observability and auditing:** desired vs. applied revisions, node coverage, distribution lag, verify/compile failures, and decision versions/reasons.
+9. **Test failure modes pre-production:** partitions, cold starts, rollbacks, mixed versions, stale caches, signature mismatches, cross-tenant, revocations, TOCTOU, and fail closed.
 
-**Policy distribution** là sự phối hợp giữa **độ sẵn sàng của hệ thống** và **tính đúng của quyết định phân quyền**. Phân phối nhanh chỉ có giá trị khi policy được xác minh, áp dụng đúng scope, phản ánh phiên bản đã có hiệu lực và không tiếp tục cấp quyền trái phép lúc thành phần phân phối gặp sự cố. Một thiết kế tốt mô tả rõ mức độ nhất quán cần đạt, đo được tình trạng của từng PDP/PEP, và luôn giữ cơ chế chặn ở phía server đối với các hành động mà quyền không thể xác minh chắc chắn.
+**Policy distribution** coordinates **system availability** with **authorization correctness**. Fast distribution matters only when policies are verified, scoped accurately, reflect currently active revisions, and never keep granting unauthorized access when distribution fails. Sound designs state clear consistency targets, monitor every PDP/PEP's real state, and keep server-side blocking intact whenever permissions cannot be verified with certainty.

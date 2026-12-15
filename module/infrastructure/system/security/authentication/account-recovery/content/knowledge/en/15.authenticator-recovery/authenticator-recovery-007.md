@@ -1,150 +1,150 @@
-# Authenticator recovery audit
+# Authenticator Recovery Audit
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**Authenticator recovery audit** là việc ghi nhận, đối chiếu và đánh giá bằng chứng của quá trình khôi phục phương tiện xác thực, nhằm trả lời: ai được trao quyền thay phương tiện xác thực, dựa trên điều kiện nào, hệ thống đã thực hiện thay đổi gì và còn đường truy cập cũ nào hoạt động?
+**Authenticator recovery audit** is the recording, reconciliation, and evaluation of evidence from the authentication factor recovery process to answer: who was granted authority to replace an authentication factor, under what conditions, what changes did the system make, and what old access paths remain active?
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, “khôi phục thành công” cần được đánh giá theo quyền kiểm soát tài khoản sau toàn bộ quá trình. Một thông báo reset thành công chưa cho biết thiết bị bị mất đã bị vô hiệu hóa, refresh token cũ đã bị thu hồi hay người sở hữu tài khoản đã nhận được cảnh báo.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, "successful recovery" must be evaluated based on account control after the entire process. A reset-succeeded notification does not yet show whether the lost device was disabled, old refresh tokens were revoked, or the account owner received an alert.
 
-Bài học thuộc chương **Authenticator Recovery**, tập trung vào thiết kế dấu vết kiểm toán và cách dùng dấu vết đó để phát hiện điểm yếu. Những nội dung về xác minh danh tính, token dùng một lần và kiểm soát session được xem xét dưới câu hỏi: **kiểm toán viên có thể chứng minh chúng đã được áp dụng đúng cho chính lần khôi phục này hay không?**
+This lesson belongs to the **Authenticator Recovery** chapter and focuses on designing audit trails and using them to uncover gaps. Topics covering identity verification, single-use tokens, and session controls are examined under the question: **can an auditor prove they were properly applied to this specific recovery?**
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xây dựng chuỗi sự kiện từ yêu cầu khôi phục đến khi các biện pháp bảo vệ đã có hiệu lực.
-- Phân biệt bằng chứng đã xác minh, lời khai của người yêu cầu và kết quả thực thi.
-- Thiết kế sự kiện audit đủ để điều tra mà không làm lộ bí mật xác thực.
-- Phát hiện khoảng trống giữa quyết định chấp thuận, thay authenticator, thu hồi session và gửi thông báo.
-- Lập kết luận audit có bằng chứng, phạm vi ảnh hưởng và điều kiện xác nhận đã khắc phục.
+- Construct an event chain from the recovery request through when protective controls take effect.
+- Distinguish verified evidence, claimant assertions, and execution outcomes.
+- Design audit events detailed enough for investigation without exposing authentication secrets.
+- Detect gaps between approval decisions, authenticator replacement, session revocation, and notification delivery.
+- Write audit findings with evidence, impact scope, and remediation verification conditions.
 
-### 1.1. Những đối tượng cần phân biệt
+### 1.1. Objects to Distinguish
 
-| Đối tượng | Ý nghĩa trong bài |
+| Object | Meaning in This Lesson |
 | --- | --- |
-| Authenticator | Phương tiện giúp chứng minh quyền xác thực, như ứng dụng TOTP, khóa bảo mật hoặc passkey |
-| Recovery case | Hồ sơ nghiệp vụ gom toàn bộ bước của một lần khôi phục |
-| Recovery grant | Quyền tạm thời, giới hạn mục đích, cho phép thực hiện bước khôi phục cụ thể |
-| Audit event | Bản ghi có cấu trúc về một sự kiện hoặc một quyết định đã xảy ra |
-| Audit review | Hoạt động đánh giá chuỗi bằng chứng và hiệu lực của các kiểm soát |
-| Security incident | Sự cố cần điều tra và xử lý khi có dấu hiệu khôi phục trái phép hoặc mất kiểm soát |
+| Authenticator | A means of proving authentication authority, such as a TOTP app, security key, or passkey |
+| Recovery case | A business record grouping all steps of one recovery attempt |
+| Recovery grant | A temporary, purpose-scoped grant permitting execution of a specific recovery step |
+| Audit event | A structured record of an event or decision that occurred |
+| Audit review | The activity of evaluating the evidence chain and effectiveness of controls |
+| Security incident | An incident requiring investigation and handling upon signs of unauthorized recovery or loss of control |
 
-Với TOTP, thay authenticator thường là cấp secret mới và vô hiệu hóa secret cũ. Với passkey, hệ thống dịch vụ đăng ký credential mới và thu hồi credential cũ theo phạm vi đã xác định; dịch vụ không lấy lại private key từ nhật ký. Nếu một credential có nhiều bản sao đồng bộ, xóa bản ghi credential ở phía dịch vụ và xóa các bản sao trên mọi thiết bị là hai việc khác nhau. Audit cần phản ánh đúng phạm vi hệ thống kiểm soát.
+For TOTP, replacing an authenticator typically means issuing a new secret and disabling the old secret. For passkeys, the service registers a new credential and revokes old credentials within the defined scope; the service does not recover private keys from logs. If a credential has multiple synced copies, deleting the credential record server-side and removing copies across all devices are two different things. Audits must accurately reflect the scope the system actually controls.
 
-NIST SP 800-63B-4 yêu cầu duy trì hồ sơ authenticator gắn với tài khoản và thời điểm của các sự kiện vòng đời quan trọng. Tài liệu cũng yêu cầu thông báo cho chủ tài khoản khi khôi phục. Đây là hai điểm đối chiếu hữu ích cho audit. [NIST — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+NIST SP 800-63B-4 requires maintaining authenticator records bound to accounts and timestamps of key lifecycle events. The document also requires notifying the account owner during recovery. These are two useful reference points for audits. [NIST — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-Các trạng thái, tên sự kiện và mẫu kiến trúc bên dưới là **đề xuất thiết kế minh họa của bài học**, cần điều chỉnh theo mô hình rủi ro của sản phẩm; chúng không phải một chứng nhận tuân thủ NIST.
+The states, event names, and architectural patterns below are **illustrative design proposals for this lesson**, to be adapted to the product's risk model; they are not a NIST compliance certification.
 
-## 2. Câu hỏi kiểm toán và các bất biến cần bảo vệ
+## 2. Audit Questions and Invariants to Protect
 
-Audit nên bắt đầu từ câu hỏi về quyền kiểm soát tài khoản, sau đó mới chọn dữ liệu cần thu thập.
+Audits should start with questions about account control, then select the data to collect.
 
-| Câu hỏi | Bất biến cần kiểm tra | Bằng chứng cần có |
+| Question | Invariant to Check | Required Evidence |
 | --- | --- | --- |
-| Ai được quyền thay authenticator? | Quyết định dựa trên chính sách hợp lệ và bằng chứng đủ điều kiện | Quyết định xác minh, phiên bản chính sách, liên kết bằng chứng |
-| Có thể dùng bằng chứng của tài khoản A cho B không? | Grant và bằng chứng bị ràng buộc vào tài khoản, tenant, case và mục đích | Các định danh được đối chiếu phía máy chủ |
-| Một mã có dùng được hai lần không? | Việc tiêu thụ mã hoặc grant là nguyên tử và có giới hạn thời gian | Trạng thái tiêu thụ, kết quả cạnh tranh, sự kiện từ chối phát lại |
-| Quyền tạm thời có trở thành quyền truy cập đầy đủ không? | Recovery grant chỉ cho phép các bước đã cấp | Phạm vi quyền và kết quả kiểm tra phân quyền ở API liên quan |
-| Phương tiện xác thực mới có thực sự được kiểm tra không? | Credential mới chỉ hoạt động sau bước xác nhận phù hợp loại authenticator | Kết quả kiểm tra đăng ký và thời điểm kích hoạt |
-| Authenticator cũ và session cũ còn dùng được không? | Phạm vi vô hiệu hóa đáp ứng quyết định xử lý rủi ro | Kết quả thu hồi, phiên bản bảo mật, phép thử sử dụng lại |
-| Helpdesk có thể tự bỏ qua điều kiện không? | Ngoại lệ được kiểm soát, tách người đề xuất và người duyệt khi chính sách yêu cầu | Danh tính nhân viên, phê duyệt, lý do, thời hạn |
-| Người dùng có cơ hội phát hiện hành vi giả mạo không? | Thông báo đi đến kênh phù hợp đã có trước thay đổi | Tham chiếu phiên bản kênh, trạng thái gửi, hướng dẫn phản đối |
+| Who is authorized to replace an authenticator? | Decisions rely on valid policy and qualifying evidence | Verification decision, policy version, evidence links |
+| Can evidence from account A be used for B? | Grants and evidence bind to account, tenant, case, and purpose | Server-reconciled identifiers |
+| Can a code be used twice? | Code or grant consumption is atomic and time-bounded | Consumption status, concurrency outcome, replay rejection events |
+| Can temporary authority become full access? | Recovery grants permit only issued steps | Permission scope and authorization check results at relevant APIs |
+| Was the new authentication factor truly verified? | New credentials activate only after factor-appropriate confirmation | Enrollment check outcome and activation timestamp |
+| Can the old authenticator and old sessions still be used? | Invalidation scope matches the risk-handling decision | Revocation outcomes, security version, reuse test attempts |
+| Can helpdesk staff bypass conditions unilaterally? | Exceptions are controlled, separating proposer and approver when policy requires | Staff identity, approval, reason, expiration |
+| Does the user have a chance to detect spoofing? | Notifications go to appropriate channels existing prior to changes | Channel version reference, delivery status, dispute guidance |
 
-Đặc biệt, “tài khoản đã đăng nhập” không tự chứng minh rằng người đang yêu cầu thay MFA là chủ sở hữu. Cookie phiên có thể bị đánh cắp; audit cần lưu kết quả kiểm tra điều kiện xác thực lại thay vì suy ra từ việc có session.
+In particular, "account is logged in" does not by itself prove the person requesting an MFA change is the owner. Session cookies can be stolen; audits must record re-authentication check outcomes rather than inferring them from session presence.
 
-OWASP xem thay yếu tố MFA là thao tác rủi ro cao: cần xác minh phù hợp, tránh chỉ dựa vào session đang hoạt động và thông báo cho người dùng khi yếu tố thay đổi. [OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP views changing MFA factors as a high-risk operation: appropriate verification is needed, avoiding relying solely on an active session, and notifying the user when factors change. [OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-### 2.1. Xác định đầy đủ đường vào
+### 2.1. Identify All Entry Paths
 
-Phạm vi review cần bao gồm:
+Review scope must include:
 
-- Luồng tự phục vụ trên web và ứng dụng di động.
-- API dành cho helpdesk, quản trị viên và quy trình phục hồi ngoại lệ.
-- Tác vụ nền thay trạng thái, retry gửi thông báo và retry thu hồi session.
-- Dịch vụ danh tính hoặc nhà cung cấp xác minh bên ngoài.
-- Tình huống bỏ dở, hủy, hết hạn, bị từ chối và bị phản đối sau khi hoàn tất.
+- Self-service flows on web and mobile applications.
+- APIs for helpdesk, administrators, and exception recovery workflows.
+- Background jobs changing state, retrying notifications, and retrying session revocations.
+- Identity services or external verification providers.
+- Abandoned, cancelled, expired, denied, and post-completion disputed scenarios.
 
-Nếu chỉ kiểm tra endpoint tự phục vụ, audit có thể bỏ sót một chức năng quản trị cho phép xóa MFA trực tiếp.
+Inspecting only self-service endpoints may cause an audit to miss an admin tool that deletes MFA directly.
 
-## 3. Mô hình hóa vòng đời để đọc được cả thành công lẫn thất bại
+## 3. Modeling the Lifecycle to Read Both Successes and Failures
 
-Một mô hình tham khảo:
+A reference model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
     REQUESTED --> VERIFYING
-    VERIFYING --> DENIED: Không đạt điều kiện
-    VERIFYING --> APPROVED: Bằng chứng được chấp thuận
-    APPROVED --> BINDING: Dùng grant đúng phạm vi
-    BINDING --> CONTROLS_PENDING: Commit thay đổi bảo mật
-    CONTROLS_PENDING --> COMPLETED: Các điều kiện hoàn tất đã được xác nhận
+    VERIFYING --> DENIED: Conditions not met
+    VERIFYING --> APPROVED: Evidence accepted
+    APPROVED --> BINDING: Use scoped grant
+    BINDING --> CONTROLS_PENDING: Commit security change
+    CONTROLS_PENDING --> COMPLETED: Completion conditions confirmed
     REQUESTED --> CANCELLED
     VERIFYING --> CANCELLED
     APPROVED --> EXPIRED
     BINDING --> EXPIRED
-    CONTROLS_PENDING --> REMEDIATION_REQUIRED: Quá hạn hoặc lỗi không tự sửa được
-    REMEDIATION_REQUIRED --> COMPLETED: Khắc phục và xác nhận lại
-    COMPLETED --> DISPUTED: Chủ tài khoản phản đối
+    CONTROLS_PENDING --> REMEDIATION_REQUIRED: Timed out or non-self-healing error
+    REMEDIATION_REQUIRED --> COMPLETED: Remediated and re-confirmed
+    COMPLETED --> DISPUTED: Account owner objects
     DISPUTED --> INCIDENT_REVIEW
 ```
 
-Các chuyển trạng thái phải do máy chủ kiểm tra. Thông tin ở trình duyệt chỉ là đầu vào yêu cầu. Nhánh hủy và hết hạn trong sơ đồ được rút gọn; thiết kế thực tế phải nêu trạng thái nào còn được hủy và cách xử lý thay đổi đã commit.
+State transitions must be validated server-side. Browser data is merely request input. Cancellation and expiration edges in the diagram are simplified; an actual design must specify which states remain cancellable and how already-committed changes are handled.
 
-Một số điểm chuyển cần giải thích rõ:
+Several transition points require clear explanation:
 
-- `APPROVED`: điều kiện cấp quyền khôi phục đã được đáp ứng, chưa có nghĩa credential mới đã hoạt động.
-- `BINDING`: người yêu cầu đang chứng minh quyền kiểm soát authenticator mới.
-- `CONTROLS_PENDING`: thay đổi cục bộ đã commit, còn tác vụ cần xác nhận ở hệ khác.
-- `COMPLETED`: bộ điều kiện hoàn tất do chính sách quy định đã đạt; không tự đồng nghĩa email đã được đọc.
-- `DISPUTED`: đã nhận phản đối; nội dung phản đối vẫn cần xác minh, chưa tự kết luận tài khoản bị chiếm đoạt.
+- `APPROVED`: conditions to issue recovery authority were met; does not yet mean the new credential is active.
+- `BINDING`: the claimant is proving control of the new authenticator.
+- `CONTROLS_PENDING`: local changes committed; tasks remain awaiting confirmation on other systems.
+- `COMPLETED`: policy-defined completion criteria were met; does not automatically mean an email was read.
+- `DISPUTED`: an objection was received; the objection itself still requires verification before concluding account takeover.
 
-Trong ví dụ này, điều kiện hoàn tất gồm: credential mới hợp lệ, các credential thuộc diện thu hồi đã bị vô hiệu hóa, kiểm soát session đã được xác nhận và nghĩa vụ thông báo đã đạt trạng thái tối thiểu được chính sách chấp nhận. Nếu chỉ mới xếp thông báo vào hàng đợi thì cần thể hiện đúng trạng thái đó.
+In this example, completion criteria include: the new credential is valid, credentials slated for revocation were disabled, session controls were confirmed, and notification obligations reached the minimum policy-accepted state. If a notification was only queued, reflect that exact state.
 
-Không “quay lui” lịch sử bằng cách sửa sự kiện thành công thành thất bại. Khi xuất hiện vấn đề sau commit, ghi thêm sự kiện bù trừ hoặc khắc phục, kèm liên kết đến sự kiện ban đầu.
+Never "rewrite" history by mutating a success event into a failure. When issues emerge after commit, append compensating or remediation events linked to the original event.
 
-## 4. Thiết kế chuỗi sự kiện audit
+## 4. Designing the Audit Event Chain
 
-### 4.1. Tên sự kiện thể hiện sự thật đã biết
+### 4.1. Event Names Express Known Facts
 
-Tách ý định và kết quả giúp tránh diễn giải sai:
+Separating intent from outcome helps avoid misinterpretation:
 
-| Giai đoạn | Sự kiện minh họa | Nội dung cần chứng minh |
+| Phase | Illustrative Event | What Must Be Proven |
 | --- | --- | --- |
-| Tiếp nhận | `recovery.request_recorded` | Hệ thống đã nhận yêu cầu; chưa khẳng định người yêu cầu là chủ tài khoản |
-| Xác minh | `recovery.proof_evaluated` | Bằng chứng nào được đánh giá, bởi bộ kiểm tra nào, kết quả ra sao |
-| Quyết định | `recovery.decision_recorded` | Cho phép, từ chối hoặc cần kiểm tra thêm, theo phiên bản chính sách nào |
-| Ngoại lệ | `recovery.override_approved` | Ai phê duyệt ngoại lệ và giới hạn áp dụng |
-| Grant | `recovery.grant_issued`, `recovery.grant_consumed` | Quyền tạm đã cấp và đã dùng, không chứa giá trị token |
-| Đăng ký | `authenticator.binding_verified` | Bước kiểm tra credential mới đã đạt |
-| Thay đổi | `authenticator.replacement_committed` | Thay đổi trạng thái đã commit tại nguồn dữ liệu có thẩm quyền |
-| Thu hồi | `session.revocation_requested`, `session.revocation_confirmed` | Phân biệt lệnh đã gửi với hiệu lực được xác nhận |
-| Thông báo | `notification.queued`, `notification.provider_accepted`, `notification.failed` | Tiến trình giao nhận và giới hạn của từng trạng thái |
-| Kết thúc | `recovery.completed`, `recovery.expired`, `recovery.cancelled` | Kết quả nghiệp vụ và điều kiện đạt được |
-| Phản đối | `recovery.disputed` | Phản hồi và liên kết hồ sơ điều tra |
+| Intake | `recovery.request_recorded` | System received a request; does not assert the claimant is the owner |
+| Verification | `recovery.proof_evaluated` | Which evidence was evaluated, by which verifier, and with what outcome |
+| Decision | `recovery.decision_recorded` | Allow, deny, or require further review, under which policy version |
+| Exception | `recovery.override_approved` | Who approved the exception and its scope limits |
+| Grant | `recovery.grant_issued`, `recovery.grant_consumed` | Temporary authority issued and used, containing no token value |
+| Binding | `authenticator.binding_verified` | New credential check step passed |
+| Change | `authenticator.replacement_committed` | State change committed at the authoritative data source |
+| Revocation | `session.revocation_requested`, `session.revocation_confirmed` | Distinguish sent command from confirmed enforcement |
+| Notification | `notification.queued`, `notification.provider_accepted`, `notification.failed` | Delivery progress and the limits of each status |
+| Closure | `recovery.completed`, `recovery.expired`, `recovery.cancelled` | Business outcome and satisfied conditions |
+| Objection | `recovery.disputed` | Feedback and link to investigation case |
 
-Không cần phát sinh đúng toàn bộ tên trên trong mọi sản phẩm. Điều cần giữ là sự phân biệt giữa **yêu cầu**, **quyết định**, **commit thay đổi** và **hiệu lực tại hệ thống đích**.
+Every product need not emit these exact names verbatim. What must be preserved is the distinction between **request**, **decision**, **change commit**, and **enforcement at target systems**.
 
-### 4.2. Các trường nên có trong hợp đồng sự kiện
+### 4.2. Recommended Fields in the Event Contract
 
-| Nhóm | Trường minh họa | Lý do cần |
+| Group | Illustrative Fields | Why Needed |
 | --- | --- | --- |
-| Định danh | `event_id`, `event_type`, `schema_version` | Khử trùng lặp và giải mã đúng phiên bản |
-| Liên kết | `recovery_case_id`, `operation_id`, `correlation_id`, `causation_event_id` | Nối sự kiện xuyên dịch vụ và tìm nguyên nhân trực tiếp |
-| Thời gian | `occurred_at`, `recorded_at`, `ingested_at` | Phân biệt lúc xảy ra, lúc lưu và lúc nhận tại kho tập trung |
-| Thứ tự | `case_sequence`, `account_security_version` | Đọc thứ tự nghiệp vụ khi đồng hồ hoặc mạng không đồng nhất |
-| Chủ thể đích | `tenant_ref`, `account_ref` | Xác định phạm vi tài khoản mà không dùng email làm khóa tương quan |
-| Tác nhân | `actor_type`, `actor_ref`, `initiator_ref` | Phân biệt người yêu cầu, nhân viên phê duyệt và dịch vụ thực thi |
-| Quyết định | `outcome`, `reason_code`, `policy_version` | Giải thích kết quả bằng mã có kiểm soát |
-| Bằng chứng | `proof_method`, `proof_result`, `evidence_ref` | Biết điều gì đã được kiểm tra mà không chép tài liệu gốc |
-| Thay đổi | `old_authenticator_ref`, `new_authenticator_ref`, `revocation_scope` | Chỉ ra đối tượng bị thay và phạm vi kiểm soát |
-| Nguồn | `producer`, `producer_version`, `source_context_ref` | Xác định thành phần tạo sự kiện và ngữ cảnh hỗ trợ điều tra |
+| Identifiers | `event_id`, `event_type`, `schema_version` | Deduplication and version-accurate decoding |
+| Linkage | `recovery_case_id`, `operation_id`, `correlation_id`, `causation_event_id` | Connect events across services and trace direct cause |
+| Timing | `occurred_at`, `recorded_at`, `ingested_at` | Distinguish when it happened, persisted, and reached central storage |
+| Ordering | `case_sequence`, `account_security_version` | Read business order when clocks or networks vary |
+| Target subject | `tenant_ref`, `account_ref` | Scope the account without using email as a correlation key |
+| Actors | `actor_type`, `actor_ref`, `initiator_ref` | Distinguish claimant, approving staff, and executing service |
+| Decision | `outcome`, `reason_code`, `policy_version` | Explain outcomes using controlled codes |
+| Evidence | `proof_method`, `proof_result`, `evidence_ref` | Know what was checked without copying raw documents |
+| Change | `old_authenticator_ref`, `new_authenticator_ref`, `revocation_scope` | Point out replaced targets and control scope |
+| Source | `producer`, `producer_version`, `source_context_ref` | Identify the event-producing component and investigation context |
 
-`account_ref` và `actor_ref` nên là định danh nội bộ hoặc tham chiếu giả danh có phạm vi phù hợp. Chúng vẫn có thể là dữ liệu cá nhân nếu liên kết ngược được với một người.
+`account_ref` and `actor_ref` should be internal identifiers or appropriately scoped pseudonymous references. They may still constitute personal data if linkable back to an individual.
 
-Với yêu cầu chưa xác thực, `actor_type=UNVERIFIED_CLAIMANT` phản ánh đúng trạng thái hiểu biết. Không lấy email người gửi nhập vào để gán `actor_ref` của chủ tài khoản. Việc tra cứu tài khoản không thành công cần được ghi nhận ở khu vực truy cập hạn chế, đồng thời phản hồi công khai phải tránh tiết lộ tài khoản có tồn tại hay không.
+For unauthenticated requests, `actor_type=UNVERIFIED_CLAIMANT` accurately reflects the state of knowledge. Never take a caller-entered email and assign the account owner's `actor_ref`. Failed account lookups should be recorded in a restricted-access area while public responses avoid disclosing whether an account exists.
 
-### 4.3. Ví dụ sự kiện commit
+### 4.3. Example Commit Event
 
-Ví dụ sau sử dụng dữ liệu giả và chỉ lưu tham chiếu không dùng được để xác thực:
+The following example uses dummy data and stores only non-authenticating references:
 
 ```json
 {
@@ -183,71 +183,71 @@ Ví dụ sau sử dụng dữ liệu giả và chỉ lưu tham chiếu không d�
 }
 ```
 
-Sự kiện này khẳng định thay đổi cục bộ đã commit. Nó chưa khẳng định mọi resource server đã từ chối token cũ. Kết luận đó cần bằng chứng riêng từ cơ chế session và kiểm tra hiệu lực.
+This event confirms the local change committed. It does not confirm that every resource server has rejected old tokens. That conclusion requires separate evidence from session mechanisms and validity checks.
 
-## 5. Bằng chứng đủ dùng và dữ liệu phải loại trừ
+## 5. Sufficient Evidence and Data That Must Be Excluded
 
-Audit có thể trở thành điểm rò rỉ nếu nhận toàn bộ request, response hoặc tài liệu nhận dạng. OWASP khuyến nghị loại bỏ hoặc bảo vệ mật khẩu, access token, định danh session và dữ liệu cá nhân nhạy cảm trong log; dữ liệu sự kiện cũng cần được xử lý để chống log injection. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+Audits can become leak vectors if they ingest full requests, responses, or identity documents. OWASP recommends excluding or protecting passwords, access tokens, session identifiers, and sensitive personal data in logs; event data must also be sanitized against log injection. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Thiết kế bài học áp dụng danh sách trường cho phép thay vì serialize toàn bộ đối tượng:
+The lesson's design applies an allowlist of fields rather than serializing whole objects:
 
-| Dữ liệu nghiệp vụ | Cách biểu diễn trong audit |
+| Business Data | How to Represent in Audit |
 | --- | --- |
-| TOTP secret, QR đăng ký, private key | Loại khỏi audit hoàn toàn |
-| OTP, recovery code, recovery token | Chỉ lưu loại bằng chứng, ID bản ghi hoặc kết quả tiêu thụ |
-| Cookie, access token, refresh token | Dùng tham chiếu session không có khả năng xác thực |
-| Ảnh giấy tờ, ảnh khuôn mặt, nội dung cuộc gọi | Lưu trong kho bằng chứng chuyên biệt khi thật sự cần; audit chỉ chứa tham chiếu |
-| Email hoặc số điện thoại nhận thông báo | Tham chiếu kênh và phiên bản kênh; hiển thị che một phần nếu cần |
-| IP, thông tin thiết bị | Chọn mức chi tiết theo nhu cầu điều tra và thời hạn lưu phù hợp |
-| Nhận xét tự do của helpdesk | Giới hạn độ dài, làm sạch, tách khỏi trường mã quyết định |
-| Lý do chấm điểm rủi ro | Lưu mã tín hiệu và phiên bản mô hình trong khu vực có quyền đọc phù hợp |
+| TOTP secrets, enrollment QR codes, private keys | Exclude from audits completely |
+| OTPs, recovery codes, recovery tokens | Store only evidence type, record ID, or consumption outcome |
+| Cookies, access tokens, refresh tokens | Use non-authenticating session references |
+| Document photos, facial photos, call recordings | Store in a dedicated evidence vault when truly needed; audit holds only references |
+| Notification email or phone number | Channel reference and channel version; partially mask if display is needed |
+| IP, device info | Choose granularity per investigative need and appropriate retention |
+| Free-form helpdesk comments | Length-limit, sanitize, separate from decision code fields |
+| Risk scoring reasons | Store signal codes and model version in an appropriately access-controlled area |
 
-Không ghi hash của OTP sáu chữ số với giả định như vậy đã an toàn: không gian tìm kiếm nhỏ vẫn cho phép thử toàn bộ. Đối với audit, ID ngẫu nhiên của bản ghi bằng chứng đã đủ để liên kết các lần sử dụng; không cần bản dẫn xuất của chính bí mật.
+Never log hashes of six-digit OTPs assuming that is safe: the tiny search space still permits exhaustive brute-forcing. For audits, a random evidence record ID suffices to link usages; no derivative of the secret itself is needed.
 
-Tài liệu gốc và sự kiện đánh giá có thời hạn lưu khác nhau. Khi bằng chứng gốc đã hết hạn lưu, hồ sơ audit cần thể hiện trạng thái đó; không tạo liên kết trông như vẫn truy cập được hoặc kéo dài việc lưu tài liệu chỉ vì log còn tồn tại.
+Original documents and evaluation events have different retention periods. When original evidence expires from retention, the audit record should reflect that status; do not leave links looking accessible or extend document retention merely because logs still exist.
 
-Nếu sử dụng HMAC để giả danh định danh người dùng, cần xác định phạm vi khóa, phiên bản khóa và kế hoạch đổi khóa. HMAC giúp hạn chế khả năng tra cứu trực tiếp khi thiếu khóa; nó không biến dữ liệu có thể liên kết thành dữ liệu vô danh.
+If using HMAC to pseudonymize user identifiers, define key scope, key version, and key rotation plans. HMAC limits direct lookup without the key; it does not turn linkable data into anonymous data.
 
-## 6. Ghi audit cùng thay đổi bảo mật
+## 6. Recording Audits Together With Security Changes
 
-### 6.1. Hai cửa sổ mất bằng chứng thường gặp
+### 6.1. Two Common Evidence-Loss Windows
 
-Cách viết sau tạo khoảng trống:
+Writing code like this creates a gap:
 
 ```text
-1. Cập nhật authenticator trong database.
+1. Update authenticator in database.
 2. Commit.
-3. Gửi audit đến hệ thống thu thập log.
+3. Send audit to log collection system.
 ```
 
-Nếu tiến trình chết sau bước 2, tài khoản đã thay authenticator nhưng kho audit có thể không có sự kiện. Đảo thứ tự cũng có vấn đề: gửi “thành công” trước commit có thể để lại bằng chứng thành công cho một giao dịch đã rollback.
+If the process crashes after step 2, the account replaced its authenticator while the audit store may lack the event. Reversing the order is also problematic: emitting "succeeded" before commit can leave success evidence for a rolled-back transaction.
 
-Một thiết kế phù hợp cho thay đổi cục bộ là lưu **trạng thái nghiệp vụ, sự kiện audit bền vững và bản ghi outbox trong cùng transaction**. Outbox là bảng chứa việc cần chuyển tiếp sau commit.
+A sound design for local changes persists **business state, durable audit event, and outbox record in the same transaction**. An outbox is a table holding work to forward after commit.
 
 ```mermaid
 sequenceDiagram
     participant S as Recovery Service
     participant DB as Database
     participant W as Outbox Worker
-    participant A as Kho audit tập trung
+    participant A as Central Audit Store
     participant X as Session Service
-    S->>DB: BEGIN và khóa các bản ghi liên quan
-    S->>DB: Kiểm tra grant, binding proof và chính sách
-    S->>DB: Thay authenticator, tăng security version
-    S->>DB: Ghi audit và outbox
+    S->>DB: BEGIN and lock related records
+    S->>DB: Verify grant, binding proof, and policy
+    S->>DB: Replace authenticator, increment security version
+    S->>DB: Write audit and outbox
     S->>DB: COMMIT
-    W->>DB: Đọc việc chưa chuyển tiếp
-    W->>A: Chuyển sự kiện theo event_id
-    W->>X: Yêu cầu thu hồi theo operation_id
-    X-->>W: Kết quả có thẩm quyền
-    W->>DB: Lưu xác nhận và sự kiện kết quả
+    W->>DB: Read unforwarded work
+    W->>A: Forward event by event_id
+    W->>X: Request revocation by operation_id
+    X-->>W: Authoritative outcome
+    W->>DB: Persist confirmation and outcome event
 ```
 
-Các consumer cần xử lý lặp an toàn. Việc gửi có thể hoàn tất nhưng acknowledgment bị mất; worker sẽ gửi lại. Vì vậy, dùng ID sự kiện ổn định, ràng buộc duy nhất khi lưu và kiểm soát idempotency cho lệnh tác động bảo mật. Không giả định hàng đợi tự tạo bảo đảm “chỉ thực thi đúng một lần” cho toàn bộ quá trình.
+Consumers must handle duplicate deliveries safely. Delivery may finish while the acknowledgment is lost; the worker will resend. Therefore, use stable event IDs, unique storage constraints, and idempotency controls for security-impacting commands. Never assume a homemade queue guarantees "exactly-once execution" across the entire flow.
 
-### 6.2. Giả mã Java cho ranh giới transaction
+### 6.2. Java Pseudocode for Transaction Boundaries
 
-Đoạn sau minh họa thứ tự ghi nhận, không phải một implementation hoàn chỉnh. Các hàm kiểm tra đại diện cho logic phía máy chủ, các ràng buộc dữ liệu và cơ chế phân quyền cần được triển khai riêng.
+The snippet below illustrates recording order, not a complete implementation. Validation functions represent server-side logic; data constraints and authorization checks must be implemented separately.
 
 ```java
 FinalizeResult finalizeRecovery(
@@ -255,7 +255,7 @@ FinalizeResult finalizeRecovery(
         FinalizeCommand command) {
 
     return transaction.required(() -> {
-        // Các luồng thay bảo mật khác cũng phải tuân theo thứ tự khóa này.
+        // Other security-changing flows must also follow this lock order.
         Account account = accounts.lock(
                 context.tenantId(), context.accountId());
 
@@ -280,8 +280,8 @@ FinalizeResult finalizeRecovery(
                 account.id(), recoveryCase.id(), "REPLACE_AUTHENTICATOR");
         grant.requireUnusedAndUnexpired(clock.instant());
 
-        // Đây là bản ghi kết quả kiểm tra đáng tin cậy do server tạo.
-        // Không nhận boolean "verified" từ client.
+        // This is a trusted server-created verification result record.
+        // Never accept a "verified" boolean from the client.
         VerifiedBinding binding = bindings.lock(
                 recoveryCase.id(), command.bindingReference());
 
@@ -313,184 +313,184 @@ FinalizeResult finalizeRecovery(
 }
 ```
 
-Các điều kiện quan trọng của ví dụ:
+Important preconditions of the example:
 
-1. `AuthorizedRecoveryContext` được tạo sau kiểm tra quyền ở máy chủ; nó không phải DTO người gọi tự cung cấp.
-2. Binding proof chỉ được tạo sau kiểm tra đăng ký authenticator phù hợp. Với WebAuthn, điều đó bao gồm kiểm tra challenge, origin, RP ID và các yêu cầu xác minh người dùng theo chính sách.
-3. Việc chấp thuận ban đầu không thay thế kiểm tra ngay trước commit. Tài khoản có thể đã bị khóa, thay đổi kênh liên lạc hoặc có một recovery case khác làm thay đổi trạng thái bảo mật.
-4. Retry cùng thao tác trả kết quả an toàn đã có; tái sử dụng grant cho một thao tác khác phải bị từ chối.
-5. Không thực hiện cuộc gọi mạng đến nhà cung cấp trong transaction đang giữ khóa dài. Kết quả kiểm tra từ bên ngoài cần được xác minh, lưu và ràng buộc trước khi sử dụng.
-6. Các trường hợp bị từ chối và transaction rollback cần có đường ghi nhận riêng. Một audit row nằm trong transaction đã rollback sẽ không còn tồn tại.
+1. `AuthorizedRecoveryContext` is created after server-side authorization checks; it is not a caller-supplied DTO.
+2. Binding proof is created only after appropriate authenticator enrollment checks. For WebAuthn, that includes checking challenge, origin, RP ID, and policy-mandated user verification requirements.
+3. Initial approval does not replace checks right before commit. The account may have been locked, changed contact channels, or another recovery case may have altered security state.
+4. Retrying the same operation returns the existing safe result; reusing the grant for a different operation must be rejected.
+5. Never make network calls to external providers inside a transaction holding long locks. External check outcomes must be verified, saved, and bound before use.
+6. Rejected attempts and rolled-back transactions need their own recording paths. An audit row inside a rolled-back transaction ceases to exist.
 
-Grant reference trong audit là ID của bản ghi grant, không phải bearer token. Dù một người đọc được ID này, họ vẫn không được phép thực hiện khôi phục.
+The grant reference in audits is the grant record's ID, not the bearer token. Even if someone reads this ID, they still cannot execute recovery.
 
-### 6.3. Chính sách khi thành phần audit gặp lỗi
+### 6.3. Policy When Audit Components Fail
 
-| Sự cố | Hành vi thiết kế minh họa |
+| Incident | Illustrative Design Behavior |
 | --- | --- |
-| Kho tìm kiếm hoặc SIEM tạm ngừng | Giữ sự kiện trong kho bền vững và outbox; retry, đo độ trễ, cảnh báo tồn đọng |
-| Không thể lưu audit bền vững trong transaction thay authenticator | Rollback bước thay đổi; trả lỗi có kiểm soát và tạo tín hiệu vận hành qua kênh độc lập nếu có |
-| Worker gửi trùng sự kiện | Kho nhận khử trùng lặp theo `event_id`; không đếm thành hai lần recovery |
-| Session Service từ chối hoặc chưa xác nhận | Giữ `CONTROLS_PENDING`; retry có giới hạn và chuyển xử lý khi quá hạn |
-| Nhà cung cấp thông báo gặp lỗi | Ghi trạng thái lỗi, thử lại hoặc dùng kênh phù hợp khác theo chính sách |
-| Outbox gần cạn dung lượng | Áp dụng giới hạn tiếp nhận và quy trình vận hành đã định; không âm thầm bỏ sự kiện bảo mật |
+| Search store or SIEM temporarily down | Keep events in durable store and outbox; retry, measure lag, alert on backlog |
+| Unable to durably save audit within authenticator replacement transaction | Roll back the change step; return controlled error and emit operational signal via an independent channel if available |
+| Worker sends duplicate event | Receiving store deduplicates by `event_id`; do not double-count recovery |
+| Session Service rejects or has not confirmed | Hold `CONTROLS_PENDING`; bounded retries and escalate on timeout |
+| Notification provider fails | Record error status, retry, or use another appropriate channel per policy |
+| Outbox nearing capacity | Apply intake throttling and defined operational procedures; never silently drop security events |
 
-Đây là chính sách lựa chọn cho thao tác thay quyền kiểm soát tài khoản. Nó không yêu cầu toàn bộ ứng dụng dừng hoạt động khi một hệ quan sát gặp lỗi. Cần tách lỗi kho tìm kiếm tập trung khỏi lỗi mất khả năng lưu bằng chứng cục bộ, đồng thời kiểm soát lưu lượng để kẻ tấn công không dễ làm đầy kho.
+This is a chosen policy for account-control-changing operations. It does not require halting the entire application when an observability system fails. Separate central search store outages from failures to persist local evidence, while rate-limiting traffic so attackers cannot easily fill up the store.
 
-## 7. Audit hiệu lực session và authenticator sau khôi phục
+## 7. Auditing Session and Authenticator Validity Post-Recovery
 
-### 7.1. Các đối tượng cần kiểm tra riêng
+### 7.1. Objects Requiring Individual Verification
 
-Thay authenticator không tự thu hồi mọi quyền đã được cấp trước đó. Một bản kế hoạch thu hồi có thể gồm:
+Replacing an authenticator does not automatically revoke every previously issued privilege. A revocation checklist may include:
 
-| Đối tượng | Bằng chứng cần kiểm tra |
+| Object | Evidence to Check |
 | --- | --- |
-| TOTP secret cũ | Bản ghi đã vô hiệu hóa; mã tạo bằng secret cũ bị từ chối |
-| WebAuthn credential cũ | Credential nằm trong phạm vi thu hồi không còn được chấp nhận |
-| Recovery grant đang dùng | Đã tiêu thụ và không thực hiện được thao tác thứ hai |
-| Recovery code đã dùng | Bị vô hiệu hóa nguyên tử; bộ mã còn lại được xử lý theo chính sách |
-| Browser session | Session cũ bị kết thúc hoặc bị chặn bởi security version |
-| Refresh token | Các token hoặc token family thuộc phạm vi thu hồi không đổi được token mới |
-| Access token tự chứa | Resource server áp dụng đúng cơ chế chặn và cửa sổ hiệu lực đã công bố |
-| Remembered device | Quyền bỏ qua bước xác minh trên thiết bị cũ được xem xét lại |
-| API key, application password, OAuth grant | Được đánh giá riêng nếu có dấu hiệu compromise; không suy ra đã bị thu hồi từ việc reset MFA |
+| Old TOTP secret | Record disabled; codes generated with old secret rejected |
+| Old WebAuthn credential | Credentials within revocation scope are no longer accepted |
+| Used recovery grant | Consumed and unable to execute a second operation |
+| Used recovery code | Atomically disabled; remaining code set handled per policy |
+| Browser sessions | Old sessions terminated or blocked by security version |
+| Refresh tokens | Tokens or token families within revocation scope cannot exchange for new tokens |
+| Self-contained access tokens | Resource servers enforce declared blocking mechanism and validity window |
+| Remembered devices | Step-skipping trust on old devices is re-evaluated |
+| API keys, application passwords, OAuth grants | Evaluated separately if signs of compromise exist; do not infer revocation from MFA reset |
 
-Audit cần kiểm tra độ bao phủ và phạm vi hệ thống. “Đã đăng xuất tất cả” trong giao diện có thể chỉ bao gồm session của một ứng dụng, trong khi ứng dụng khác vẫn dùng token từ cùng nhà cung cấp danh tính.
+Audits must verify system coverage and scope. "Log out everywhere" in the UI may cover only one application's sessions while another application still uses tokens from the same identity provider.
 
-### 7.2. Security version có tác dụng khi được thực thi
+### 7.2. Security Version Works Only When Enforced
 
-Một cách thiết kế là tăng `account_security_version` từ 18 lên 19 tại thời điểm commit. Session hoặc token cũ mang version 18 sẽ bị từ chối **nếu nơi ra quyết định truy cập đối chiếu với version hiện tại**.
+One design increments `account_security_version` from 18 to 19 at commit time. Old sessions or tokens carrying version 18 are rejected **if access-decision points compare against the current version**.
 
-Chỉ thêm claim version vào JWT chưa tạo ra thu hồi. Resource server chỉ kiểm chữ ký và thời hạn vẫn có thể chấp nhận token cũ. Nếu version được cache, cần xác định thời gian cache tối đa, cách invalidation, trạng thái khi không đọc được version và phép đo độ trễ thực tế.
+Merely adding a version claim to a JWT does not cause revocation. A resource server checking only signature and expiration can still accept old tokens. If the version is cached, define maximum cache TTL, invalidation mechanism, behavior when version is unreadable, and measured enforcement latency.
 
-Tương tự, thu hồi refresh token ngăn việc xin token mới nhưng không chứng minh access token đã cấp trước đó bị vô hiệu ngay. Hồ sơ audit nên ghi:
+Similarly, revoking a refresh token blocks minting new tokens but does not prove previously issued access tokens became invalid immediately. Audit records should capture:
 
-- Thời điểm yêu cầu thu hồi.
-- Đối tượng hoặc nhóm token thuộc phạm vi thu hồi.
-- Hệ thống đích và cơ chế thực thi.
-- Thời điểm xác nhận và nguồn xác nhận.
-- Cửa sổ còn có thể chấp nhận token cũ, nếu kiến trúc có giới hạn này.
-- Kết quả kiểm tra trực tiếp trên các resource server quan trọng.
+- Timestamp revocation was requested.
+- Objects or token groups within revocation scope.
+- Target systems and enforcement mechanisms.
+- Confirmation timestamp and confirmation source.
+- Window during which old tokens may still be accepted, if the architecture has such a limit.
+- Direct verification test results on critical resource servers.
 
-OWASP khuyến nghị xác thực lại sau các sự kiện rủi ro, trong đó có khôi phục tài khoản, và đổi định danh session khi mức đặc quyền thay đổi. [OWASP — Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#reauthentication-after-risk-events).
+OWASP recommends re-authentication after risk events, including account recovery, and rotating session identifiers when privilege levels change. [OWASP — Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#reauthentication-after-risk-events).
 
-Trong thiết kế của bài, recovery grant chỉ cho phép đăng ký lại authenticator và hoàn thành bước kiểm tra cần thiết. Khi chuyển sang session đầy đủ, hệ thống đánh giá lại điều kiện truy cập và cấp session thích hợp; không tái dùng nguyên một token đặc quyền hạn chế rồi chỉ đổi nhãn ở client.
+In this lesson's design, recovery grants permit only re-enrolling the authenticator and completing required verification steps. When transitioning to a full session, the system re-evaluates access conditions and issues an appropriate session; never reuse a restricted-privilege token and merely relabel it on the client.
 
-### 7.3. Thông báo là một chuỗi trạng thái
+### 7.3. Notifications Are a State Progression
 
-Các trạng thái sau có ý nghĩa khác nhau:
+The following states have distinct meanings:
 
 ```text
 QUEUED -> PROVIDER_ACCEPTED -> DELIVERY_REPORTED
-                              hoặc DELIVERY_FAILED
+                              or DELIVERY_FAILED
 ```
 
-Nhà cung cấp chấp nhận một email không chứng minh người dùng đã đọc email. Biên nhận giao nhận cũng có giới hạn tùy kênh. Vì vậy, một báo cáo phải mô tả chính xác mức xác nhận có được.
+A provider accepting an email does not prove the user read the email. Delivery receipts also have channel-dependent limitations. Therefore, a report must describe the exact level of confirmation obtained.
 
-Audit kế hoạch thông báo cần đối chiếu kênh đã có trước lần recovery với kênh được chọn khi gửi. Nếu người yêu cầu vừa đổi số điện thoại rồi chỉ nhận thông báo tại số mới, cảnh báo có thể không đến được chủ tài khoản thật.
+Auditing the notification plan must compare channels present before recovery against channels chosen when sending. If the claimant just changed the phone number and notifications only went to the new number, alerts may never reach the rightful account owner.
 
-Tham chiếu phiên bản kênh giúp chứng minh quyết định đã sử dụng dữ liệu nào. Việc lưu snapshot không miễn trừ kiểm tra kênh đã bị vô hiệu hóa vì compromise; quyết định chọn kênh vẫn cần được đánh giá theo chính sách hiện hành.
+Channel version references prove which data the decision used. Storing a snapshot does not exempt checking whether a channel was disabled due to compromise; channel selection decisions still require evaluation under current policy.
 
-## 8. Bảo vệ chính hệ thống audit
+## 8. Protecting the Audit System Itself
 
-### 8.1. Quyền ghi, quyền đọc và quyền vận hành
+### 8.1. Write, Read, and Operational Permissions
 
-Trong mô hình đề xuất:
+In the proposed model:
 
-- Dịch vụ nghiệp vụ ghi các loại sự kiện được phép qua danh tính dịch vụ riêng.
-- Helpdesk chỉ xem phần hồ sơ cần xử lý và không sửa lịch sử.
-- Người duyệt ngoại lệ không có quyền xóa bằng chứng của ngoại lệ.
-- Nhân viên điều tra được cấp quyền đọc theo phạm vi và thời gian cần thiết.
-- Thao tác xuất dữ liệu, xem bằng chứng nhạy cảm và đổi cấu hình lưu trữ đều có audit riêng.
+- Business services write permitted event types via dedicated service identities.
+- Helpdesk views only the portion of cases needed for handling and cannot edit history.
+- Exception approvers lack permission to delete exception evidence.
+- Investigators receive read access scoped by boundary and duration needed.
+- Data exports, viewing sensitive evidence, and changing retention configs are each separately audited.
 
-Đặt kho bằng chứng tách khỏi giao diện helpdesk giúp giảm việc lộ tài liệu cá nhân khi một tài khoản hỗ trợ bị chiếm đoạt. Tuy vậy, tham chiếu bằng chứng cũng phải kiểm tra quyền ở mỗi lần truy cập; biết URL hoặc ID không được coi là quyền đọc.
+Keeping the evidence vault separate from the helpdesk UI reduces exposure of personal documents if a support account is compromised. Even so, evidence references must enforce authorization on every access; knowing a URL or ID is never read permission.
 
-### 8.2. Chống sửa đổi và nhận biết khoảng trống
+### 8.2. Tamper Resistance and Gap Detection
 
-Append-only ở lớp ứng dụng giúp ngăn sửa qua API thông thường nhưng chưa ngăn một quản trị viên database sửa trực tiếp. Có thể bổ sung lưu trữ có chính sách bất biến, phân tách quyền quản trị và cơ chế kiểm chứng toàn vẹn ngoài hệ thống nguồn.
+Application-layer append-only prevents edits via normal APIs, yet does not stop a database administrator from editing directly. Immutable storage policies, administrative role separation, and external integrity verification can be added outside the source system.
 
-Hash chain có thể phát hiện thay đổi khi người kiểm tra có mốc tin cậy độc lập. Nếu kẻ tấn công sửa được cả dữ liệu và mốc kiểm chứng, họ có thể tái tạo chuỗi. Ngay cả một chuỗi hợp lệ cũng không chứng minh producer đã phát đủ mọi sự kiện.
+Hash chains can detect tampering when verifiers hold an independent trust anchor. If an attacker can alter both data and verification anchors, they can recompute the chain. Even a valid chain does not prove the producer emitted every event.
 
-Do đó, cần đối chiếu ít nhất ba nguồn:
+Therefore, reconcile across at least three sources:
 
-1. Thay đổi trạng thái authenticator tại nguồn dữ liệu nghiệp vụ.
-2. Sự kiện audit tương ứng.
-3. Kết quả thực thi tại session service hoặc hệ đích liên quan.
+1. Authenticator state changes at the authoritative business data store.
+2. Corresponding audit events.
+3. Execution outcomes at the session service or relevant target systems.
 
-Giám sát khoảng trống sequence và heartbeat giúp phát hiện pipeline ngừng hoạt động, nhưng không thay thế việc đối chiếu dữ liệu nghiệp vụ.
+Monitoring sequence gaps and heartbeats helps detect stalled pipelines, yet cannot replace reconciliation against business data.
 
-### 8.3. Thời gian và bằng chứng điều tra
+### 8.3. Time and Investigative Evidence
 
-Dùng thời gian UTC có định dạng nhất quán cho sự kiện máy chủ. Lưu thời gian tiếp nhận tại collector để nhận biết sự kiện đến muộn. Thời gian client cung cấp phải được đánh dấu là lời khai, không dùng làm nguồn duy nhất để kết luận thứ tự.
+Use consistent UTC formatting for server events. Record ingestion timestamps at collectors to detect late-arriving events. Client-supplied timestamps must be marked as assertions and never used as the sole source for ordering.
 
-Khi xuất hồ sơ điều tra, lưu bộ lọc đã dùng, khoảng thời gian, thời điểm xuất, danh tính người xuất, nguồn dữ liệu và manifest kiểm tra toàn vẹn. Hồ sơ nên chỉ ra các vùng thiếu dữ liệu hoặc nghi ngờ sai lệch đồng hồ.
+When exporting investigative bundles, record applied filters, time range, export timestamp, exporter identity, data sources, and integrity manifest. Bundles should flag missing data regions or suspected clock skew.
 
-Việc lưu trữ cần có thời hạn được xác định theo nhu cầu điều tra và các nghĩa vụ áp dụng cho tổ chức. Không có một số ngày chung phù hợp cho mọi hệ thống. Cần tính cả bản sao lưu, dữ liệu xuất, bảng tạm và liên kết đến kho bằng chứng khi thực hiện quy trình hết hạn lưu.
+Retention needs durations defined by investigative needs and applicable organizational obligations. No single day count fits every system. Account for backups, exports, staging tables, and links to evidence vaults when executing retention expiration.
 
-## 9. Thực hiện một đợt audit có thể tái lập
+## 9. Conducting a Reproducible Audit
 
-### 9.1. Chốt phạm vi và tập hồ sơ gốc
+### 9.1. Lock Scope and Base Population
 
-Xác định kỳ audit, tenant, loại tài khoản, loại authenticator, phiên bản chính sách và các đường vào. Ghi rõ những hệ thống có tham gia nhưng chưa được cung cấp dữ liệu.
+Define the audit period, tenants, account types, authenticator types, policy versions, and entry paths. Explicitly list participating systems whose data was not provided.
 
-Tập hồ sơ gốc nên lấy từ trạng thái nghiệp vụ có thẩm quyền: hồ sơ recovery, thay đổi authenticator và lệnh thu hồi. Nếu lấy toàn bộ mẫu chỉ từ SIEM, các lần recovery bị mất log sẽ không có cơ hội xuất hiện trong mẫu.
+Base populations should come from authoritative business state: recovery cases, authenticator changes, and revocation commands. Sampling solely from a SIEM guarantees that recoveries with dropped logs never appear in the sample.
 
-Chọn mẫu theo rủi ro, bao gồm cả:
+Use risk-based sampling, including:
 
-- Hồ sơ tự phục vụ hoàn tất bình thường.
-- Hồ sơ do helpdesk xử lý, có ngoại lệ hoặc thuộc tài khoản đặc quyền.
-- Hồ sơ nhiều lần thất bại, nhiều lần retry hoặc bị bỏ dở.
-- Hồ sơ khôi phục gần thời điểm đổi kênh liên hệ.
-- Hồ sơ phát sinh khi dịch vụ thu hồi hoặc thông báo đang gián đoạn.
-- Hồ sơ bị chủ tài khoản phản đối sau khi hoàn tất.
+- Normally completed self-service cases.
+- Helpdesk-handled cases, cases with overrides, or privileged accounts.
+- Cases with multiple failures, multiple retries, or abandonment.
+- Recovery cases occurring close to contact-channel changes.
+- Cases occurring during revocation or notification service outages.
+- Cases disputed by the account owner after completion.
 
-Kết quả kiểm tra một mẫu không đại diện tự động cho mọi tenant và mọi phiên bản triển khai. Phạm vi kết luận phải đi cùng phương pháp chọn mẫu.
+Findings from a sample do not automatically generalize to all tenants and deployment versions. Conclusion scope must accompany the sampling methodology.
 
-### 9.2. Dựng timeline cho từng hồ sơ
+### 9.2. Reconstruct Timelines for Each Case
 
-Với mỗi case:
+For each case:
 
-1. Tìm yêu cầu ban đầu và trạng thái xác thực của người yêu cầu tại thời điểm đó.
-2. Nối các lần đánh giá bằng chứng, kết quả rủi ro và quyết định chính sách.
-3. Đối chiếu người đề xuất, người phê duyệt và dịch vụ thực thi nếu có can thiệp thủ công.
-4. Kiểm tra grant: ràng buộc đúng tài khoản, tenant, mục đích, thời hạn và lần sử dụng.
-5. Tìm binding proof, thay đổi authenticator đã commit và sự kiện vô hiệu hóa đối tượng cũ.
-6. Đối chiếu lệnh thu hồi với xác nhận từ hệ thống đích.
-7. Đối chiếu kế hoạch thông báo với kênh và trạng thái gửi thực tế.
-8. Ghi các khoảng trống, sự kiện đến muộn và hành động sau recovery có liên quan.
+1. Locate the initial request and the claimant's authentication state at that moment.
+2. Link evidence evaluations, risk outcomes, and policy decisions.
+3. Reconcile proposer, approver, and execution service if manual intervention occurred.
+4. Check the grant: bound to right account, tenant, purpose, expiration, and usage.
+5. Locate binding proof, committed authenticator change, and old-object invalidation events.
+6. Reconcile revocation commands against confirmations from target systems.
+7. Reconcile the notification plan against actual channels and delivery states.
+8. Record gaps, late events, and relevant post-recovery actions.
 
-Dùng thứ tự trong case và liên kết nguyên nhân để hỗ trợ sắp xếp. Đừng sắp theo thời gian ingest rồi kết luận rằng phê duyệt xảy ra sau commit chỉ vì một sự kiện đến chậm.
+Use per-case sequence numbers and causal links to assist ordering. Never sort by ingestion time and conclude approval happened after commit merely because one event arrived late.
 
-### 9.3. Kiểm tra lại các kiểm soát quan trọng
+### 9.3. Re-Test Critical Controls
 
-Đọc log có thể cho thấy một nhánh kiểm tra đã chạy. Để đánh giá hiệu lực, cần thêm kiểm tra cấu hình, quyền truy cập và thực nghiệm có kiểm soát trên môi trường phù hợp.
+Reading logs can show a check branch ran. Evaluating effectiveness requires configuration checks, access control checks, and controlled testing in an appropriate environment.
 
-| Tình huống kiểm tra | Kết quả bảo mật mong đợi | Dấu vết mong đợi |
+| Test Scenario | Expected Security Outcome | Expected Trail |
 | --- | --- | --- |
-| Hai yêu cầu đồng thời dùng cùng grant | Một thay đổi hợp lệ tối đa | Một commit; yêu cầu còn lại bị từ chối hoặc trả kết quả idempotent của cùng thao tác |
-| Dùng grant của tài khoản A để thay B | Không có thay đổi ở B | Từ chối do sai ràng buộc; không lộ chi tiết tài khoản khác |
-| Dùng recovery grant gọi API lấy dữ liệu cá nhân | Không được cấp quyền ngoài phạm vi | Sự kiện từ chối phù hợp và liên kết case nếu xác định được |
-| Dùng secret hoặc credential cũ sau thu hồi | Bị từ chối trong phạm vi đã cam kết | Bằng chứng trạng thái và kết quả xác thực thất bại |
-| Dùng session, refresh token cũ | Bị chặn theo kế hoạch và thời hạn | Kết quả tại hệ thống đích, không chỉ log của recovery service |
-| Ngắt collector sau commit | Sự kiện vẫn còn để chuyển tiếp | Outbox tồn tại, backlog tăng và được chuyển sau phục hồi |
-| Làm transaction thay authenticator rollback | Không có thay đổi thành công | Không có sự kiện commit giả; lỗi được ghi bằng đường thích hợp |
-| Nhập chuỗi có CR/LF vào ghi chú | Không tạo sự kiện giả | Một bản ghi có cấu trúc, dữ liệu bị giới hạn và mã hóa an toàn |
-| Nhân viên tự duyệt ngoại lệ của mình | Bị chặn nếu chính sách yêu cầu tách nhiệm vụ | Quyết định từ chối và danh tính nhân viên |
-| Gửi lại callback nhà cung cấp | Không nhân đôi tác động | Callback được xác minh, đối chiếu yêu cầu và khử trùng lặp |
+| Two concurrent requests use the same grant | At most one valid change | One commit; the other rejected or returning idempotent result of the same operation |
+| Use account A's grant to replace B | No change on B | Rejected due to binding mismatch; no disclosure of other account details |
+| Use recovery grant to call personal data API | No out-of-scope access granted | Appropriate rejection event and case link if identifiable |
+| Use old secret or credential after revocation | Rejected within committed scope | State evidence and failed authentication outcome |
+| Use old sessions or refresh tokens | Blocked per plan and deadline | Outcome at target system, not just recovery service logs |
+| Cut collector after commit | Events remain available for forwarding | Outbox persists, backlog grows, and forwards upon recovery |
+| Force authenticator replacement transaction rollback | No successful change | No fake commit event; failure logged via appropriate path |
+| Enter strings with CR/LF into notes | No forged events created | Single structured record, bounded and safely encoded data |
+| Staff self-approves own exception | Blocked when policy requires separation of duties | Rejection decision and staff identity |
+| Replay provider callback | No duplicated impact | Callback verified, matched to request, and deduplicated |
 
-Dùng dữ liệu và tài khoản thử nghiệm được cấp quyền; không đưa bí mật thật vào bộ bằng chứng kiểm tra. Kết quả cần lưu đủ để một người khác có thể hiểu điều kiện thử và tái lập trên cùng cấu hình.
+Use authorized test data and test accounts; never put real secrets into audit test evidence. Results must be saved thoroughly enough for someone else to understand test conditions and reproduce them under the same configuration.
 
-## 10. Truy vấn và cảnh báo phát hiện khoảng trống
+## 10. Queries and Alerts to Detect Gaps
 
-### 10.1. Tìm thay đổi đã commit nhưng thiếu xác nhận thu hồi
+### 10.1. Finding Committed Changes Missing Revocation Confirmation
 
-Ví dụ SQL giả định:
+Hypothetical SQL example:
 
-- `recovery_operations` là bảng nghiệp vụ có thẩm quyền, ghi từng thao tác thay authenticator.
-- `audit_events` là biểu diễn phẳng của hợp đồng sự kiện; trường lồng trong JSON được ánh xạ ra cột.
-- `operation_id` định danh một thao tác cụ thể; một case có thể có nhiều thao tác.
-- `revocation_deadline` được tính theo chính sách áp dụng cho hồ sơ đó.
-- `:as_of` là thời điểm chốt của lần kiểm tra, do công cụ truy vấn truyền dưới dạng tham số.
+- `recovery_operations` is the authoritative business table recording each authenticator replacement operation.
+- `audit_events` is a flattened representation of the event contract; nested JSON fields are mapped to columns.
+- `operation_id` identifies a specific operation; one case may have multiple operations.
+- `revocation_deadline` is calculated per the policy applicable to that case.
+- `:as_of` is the cutoff timestamp of the check, passed by the query tool as a parameter.
 
 ```sql
 SELECT
@@ -514,114 +514,114 @@ WHERE o.replacement_committed_at IS NOT NULL
   );
 ```
 
-Kết quả là **danh sách cần điều tra**, chưa phải kết luận mọi session cũ đang hoạt động. Có thể thu hồi đã có hiệu lực nhưng sự kiện xác nhận chưa đến, hoặc producer ghi sai hợp đồng.
+The output is an **investigation list**, not a conclusion that all old sessions remain active. Revocation may have taken effect while the confirmation event has not arrived, or the producer wrote a mismatched contract.
 
-Trước khi kết luận, kiểm tra watermark của pipeline, backlog, thời gian đồng hồ và trạng thái trực tiếp ở hệ đích. Nếu có nhiều hệ đích, phải đối chiếu từng hệ bắt buộc trong kế hoạch thu hồi; một xác nhận từ một hệ không đại diện cho tất cả.
+Before concluding, check pipeline watermarks, backlogs, clock time, and direct state on target systems. If multiple target systems exist, reconcile every mandatory system in the revocation plan; confirmation from one system does not represent all.
 
-Tương tự, tìm thay đổi trong bảng nghiệp vụ nhưng thiếu `authenticator.replacement_committed` giúp phát hiện mất bằng chứng, kể cả khi không có `recovery.completed` trong kho tập trung.
+Similarly, searching for changes in business tables missing `authenticator.replacement_committed` detects lost evidence, even without `recovery.completed` in the central store.
 
-### 10.2. Tín hiệu lạm dụng nên kết hợp nhiều điều kiện
+### 10.2. Abuse Signals Should Combine Multiple Conditions
 
-| Tín hiệu | Khả năng cần điều tra | Giới hạn diễn giải |
+| Signal | Potential Investigation Need | Interpretation Limits |
 | --- | --- | --- |
-| Một nguồn tạo recovery cho nhiều tài khoản | Tự động hóa dò tìm hoặc tấn công hàng loạt | IP dùng chung có thể là mạng công ty hoặc nhà mạng |
-| Một tài khoản liên tục thay phương thức xác minh sau thất bại | Tìm đường xác minh yếu hơn | Người dùng thật cũng có thể mất nhiều thiết bị |
-| Đổi kênh liên hệ rồi recovery rất sớm | Chiếm quyền kênh khôi phục | Có thể là chuyển thiết bị hợp lệ |
-| Một nhân viên có tỷ lệ ngoại lệ tăng bất thường | Lạm dụng quyền hoặc quy trình thiếu kiểm soát | Cần so sánh loại hồ sơ và ca trực |
-| Recovery xong rồi thêm API key hoặc đổi quyền | Tạo đường truy cập bền vững | Cần xét quyền và hành vi bình thường của tài khoản |
-| Nhiều case kẹt ở `CONTROLS_PENDING` | Lỗi hệ đích hoặc sự cố pipeline | Chưa thể suy ra có kẻ tấn công |
-| Chủ tài khoản phản đối nhưng vẫn có đăng nhập mới | Có thể còn phiên hoặc credential ngoài phạm vi | Cần kiểm tra danh tính và tính hợp lệ của phản đối |
+| One source initiates recovery for many accounts | Automated enumeration or bulk attack | Shared IP may be a corporate network or carrier NAT |
+| One account repeatedly switches verification methods after failure | Probing for weaker verification paths | Genuine users can also lose multiple devices |
+| Contact channel changed followed quickly by recovery | Recovery channel takeover | Could be a legitimate device migration |
+| One staff member has abnormally rising override rate | Privilege abuse or under-controlled process | Must compare case types and shift schedules |
+| Post-recovery addition of API keys or permission changes | Establishing persistent access | Must examine account roles and normal behavior |
+| Many cases stuck in `CONTROLS_PENDING` | Target system failure or pipeline outage | Cannot yet infer an attacker |
+| Account owner disputes yet new logins still appear | Out-of-scope sessions or credentials remain | Must verify identity and validity of the objection |
 
-Ngưỡng phụ thuộc sản phẩm, nhóm tài khoản và lưu lượng nền. Một ngưỡng như “ba lần trong mười phút” chỉ là tham số thử nghiệm nếu chưa có dữ liệu đánh giá. Đo độ chính xác, thời gian phát hiện và gánh nặng xử lý trước khi dùng cảnh báo để tự động hạn chế quyền.
+Thresholds depend on product, account tiers, and baseline traffic. A threshold like "three times in ten minutes" is only a trial parameter without evaluation data. Measure precision, detection latency, and operational triage load before using alerts to auto-restrict access.
 
-Không dùng yêu cầu recovery chưa xác thực làm căn cứ duy nhất để thu hồi mọi session hoặc khóa tài khoản nạn nhân. Nếu không, kẻ tấn công có thể chủ động làm người dùng mất quyền truy cập. Cảnh báo cần đi kèm quy trình xác minh và hành động tương xứng với độ tin cậy.
+Never use unverified recovery requests as the sole basis to revoke all sessions or lock the victim's account. Otherwise, attackers can actively deny access to users. Alerts must pair with verification workflows and actions proportional to confidence.
 
-### 10.3. Chỉ số phản ánh chất lượng kiểm soát
+### 10.3. Metrics Reflecting Control Quality
 
-| Chỉ số | Cách tính hoặc cách đọc |
+| Metric | Calculation or Interpretation |
 | --- | --- |
-| Độ bao phủ sự kiện commit | Số thao tác thay authenticator có sự kiện tương ứng / tổng thao tác commit tại nguồn nghiệp vụ |
-| Độ đầy đủ bằng chứng | Tỷ lệ hồ sơ có đủ các loại bằng chứng bắt buộc cho đúng phương thức recovery |
-| Độ trễ thu hồi | Khoảng từ commit thay đổi đến thời điểm kiểm soát thu hồi có hiệu lực được xác nhận |
-| Hồ sơ quá hạn | Số case chưa đạt điều kiện hoàn tất sau deadline của chính sách |
-| Tỷ lệ ngoại lệ | Số hồ sơ được override / số hồ sơ có can thiệp thủ công, kèm phân nhóm rủi ro |
-| Mức đạt nghĩa vụ thông báo | Tỷ lệ đạt đúng trạng thái thông báo tối thiểu đã công bố, không gọi chung là “đã nhận” |
-| Tỷ lệ phản đối | Số hồ sơ bị phản đối / số hồ sơ recovery trong cùng quần thể, có khoảng trễ quan sát |
+| Commit event coverage | Authenticator replacement operations with matching events / total committed operations at authoritative source |
+| Evidence completeness | Share of cases having all mandatory evidence types for the exact recovery method |
+| Revocation latency | Interval from change commit to confirmed enforcement of revocation control |
+| Overdue cases | Count of cases failing completion criteria past policy deadline |
+| Override rate | Overridden cases / manually handled cases, segmented by risk tier |
+| Notification obligation fulfillment | Share reaching exact declared minimum notification state, not loosely labeled "received" |
+| Dispute rate | Disputed cases / recovery cases in the same cohort, with observation lag window |
 
-Mẫu số phải xuất phát từ nguồn có thẩm quyền và được định nghĩa rõ. Chỉ đếm các sự kiện đã đến SIEM có thể làm tỷ lệ bao phủ trông hoàn hảo trong khi một nhóm sự kiện bị mất hoàn toàn.
+Denominators must come from authoritative sources and be clearly defined. Counting only events that reached the SIEM can make coverage look 100% while an entire class of events was completely lost.
 
-## 11. Tình huống: audit tìm thấy phiên cũ sau khi thay passkey
+## 11. Scenario: Audit Finds an Old Session After Passkey Replacement
 
-Một người dùng khai báo mất điện thoại chứa passkey. Theo chính sách minh họa của sản phẩm, hồ sơ được chấp thuận sau khi dùng mã recovery đã lưu và xác thực bằng mật khẩu đã gắn với tài khoản. Điều kiện chấp thuận này là bối cảnh của ví dụ; không tự suy ra mọi tổ hợp bằng chứng đều đủ cho mọi cấp bảo đảm.
+A user reports losing a phone containing a passkey. Under the product's illustrative policy, the case is approved after using a stored recovery code and authenticating with the password bound to the account. This acceptance criterion is the context of the example; do not generalize that every evidence combination suffices for every assurance level.
 
-Timeline được dựng từ các hệ thống:
+Timeline reconstructed across systems:
 
-| Thời điểm UTC | Sự kiện hoặc bằng chứng |
+| UTC Timestamp | Event or Evidence |
 | --- | --- |
-| 02:10:00 | Tiếp nhận case `rc_demo_042` |
-| 02:12:10 | Hoàn tất đánh giá bằng chứng, lưu phiên bản chính sách |
-| 02:13:00 | Cấp grant chỉ cho phép thay authenticator của case |
-| 02:15:04 | Credential mới được kiểm tra; commit thay đổi; security version tăng từ 18 lên 19 |
-| 02:15:05 | Gửi lệnh thu hồi session trước recovery |
-| 02:15:06 | Session Service xác nhận thu hồi refresh token |
-| 02:15:08 | Nhà cung cấp chấp nhận thông báo gửi đến kênh đã lưu |
-| 02:16:00 | Một access token version 18 vẫn gọi được API hồ sơ |
-| 02:25:00 | Access token cũ hết hạn và bắt đầu bị từ chối |
+| 02:10:00 | Intake case `rc_demo_042` |
+| 02:12:10 | Completed evidence evaluation, saved policy version |
+| 02:13:00 | Issued grant solely permitting authenticator replacement for the case |
+| 02:15:04 | New credential verified; change committed; security version incremented from 18 to 19 |
+| 02:15:05 | Sent revocation command for pre-recovery sessions |
+| 02:15:06 | Session Service confirmed refresh token revocation |
+| 02:15:08 | Provider accepted notification to stored channel |
+| 02:16:00 | A version-18 access token still successfully called the profile API |
+| 02:25:00 | Old access token expired and began getting rejected |
 
-Ban đầu, dashboard hiển thị “thu hồi thành công” vì chỉ đọc sự kiện Session Service. Đối chiếu với resource server cho thấy service đó chỉ thực thi thu hồi refresh token; API hồ sơ chỉ kiểm tra chữ ký và thời hạn access token.
+Initially, the dashboard showed "revocation succeeded" because it read only Session Service events. Cross-checking with the resource server revealed that service enforced only refresh token revocation; the profile API checked only access token signature and expiration.
 
-Kết luận cần được viết có giới hạn:
+Conclusions must be written with explicit bounds:
 
-- Credential cũ đã bị thu hồi tại dịch vụ danh tính theo bằng chứng quan sát được.
-- Refresh token thuộc phạm vi lệnh đã bị vô hiệu.
-- Access token cấp trước recovery tiếp tục được API hồ sơ chấp nhận đến lúc hết hạn.
-- Nếu chính sách cam kết chặn toàn bộ truy cập cũ trước 02:16:00 thì kết quả thực tế không đạt cam kết.
-- Chưa có bằng chứng xác định người sử dụng access token cũ là kẻ tấn công.
+- The old credential was revoked at the identity service per observed evidence.
+- Refresh tokens within command scope were invalidated.
+- Pre-recovery access tokens continued being accepted by the profile API until expiration.
+- If policy committed to blocking all old access before 02:16:00, actual results failed that commitment.
+- There is not yet evidence proving who used the old access token was an attacker.
 
-Hướng khắc phục có thể là thêm đối chiếu security version, dùng cơ chế introspection hoặc thay đổi kiến trúc thu hồi phù hợp. Nếu kiến trúc vẫn dựa vào access token sống ngắn, chính sách và giao diện phải phản ánh cửa sổ còn hiệu lực; không ghi nhận “đã thu hồi toàn bộ ngay lập tức”.
+Remediation may add security version checks, use introspection mechanisms, or adopt appropriate revocation architectures. If the architecture still relies on short-lived access tokens, policy and UI must reflect the active window; never record "all revoked immediately."
 
-Điều kiện đóng phát hiện gồm kiểm tra lại token cũ tại các resource server trong phạm vi, đo độ trễ thực thi, xác nhận event contract và bảo đảm case không chuyển `COMPLETED` sớm hơn điều kiện chính sách.
+Finding closure criteria include re-testing old tokens across in-scope resource servers, measuring enforcement latency, confirming event contracts, and ensuring cases do not transition to `COMPLETED` before policy conditions are satisfied.
 
-## 12. Viết phát hiện audit và theo dõi khắc phục
+## 12. Writing Audit Findings and Tracking Remediation
 
-Một phát hiện hữu ích cần nối được điều kiện mong đợi với bằng chứng thực tế:
+A useful finding connects expected conditions to observed evidence:
 
-| Thành phần | Ví dụ diễn đạt |
+| Component | Example Phrasing |
 | --- | --- |
-| Tiêu chí | Sau recovery có nghi ngờ compromise, mọi phiên thuộc phạm vi phải bị chặn trong deadline của chính sách |
-| Quan sát | Resource server A tiếp tục chấp nhận access token cũ sau deadline |
-| Bằng chứng | ID case, operation, sự kiện commit, kết quả thử, cấu hình và phiên bản triển khai |
-| Phạm vi | Tenant, ứng dụng, loại token và khoảng thời gian chịu ảnh hưởng đã xác định |
-| Nguyên nhân | API chỉ kiểm chữ ký và hạn token; không nhận thông tin thu hồi |
-| Rủi ro | Người giữ token cũ có thể tiếp tục truy cập dữ liệu trong cửa sổ còn hiệu lực |
-| Hành động | Bổ sung kiểm soát thu hồi và cập nhật tiêu chí hoàn tất |
-| Chủ sở hữu | Nhóm có quyền sửa resource server và phối hợp dịch vụ danh tính |
-| Điều kiện đóng | Kết quả kiểm tra lại xác nhận token cũ bị từ chối trong giới hạn đã duyệt |
+| Criteria | After recovery with suspected compromise, all in-scope sessions must be blocked within the policy deadline |
+| Observation | Resource server A continued accepting old access tokens past the deadline |
+| Evidence | Case ID, operation, commit event, test results, configuration, and deployed version |
+| Scope | Identified tenant, applications, token types, and affected time interval |
+| Root cause | API checks only token signature and expiration; does not consume revocation info |
+| Risk | Holders of old tokens can keep accessing data during the remaining validity window |
+| Action | Add revocation enforcement and update completion criteria |
+| Owner | Team owning resource server changes and identity service coordination |
+| Closure criteria | Re-test confirms old tokens are rejected within approved bounds |
 
-Mức ưu tiên phụ thuộc quyền của tài khoản, dữ liệu có thể truy cập, khả năng khai thác và thời gian tồn tại. Thiếu một sự kiện audit và bằng chứng xác thực trái phép có tác động khác nhau; báo cáo phải nêu đúng điều đã chứng minh.
+Priority depends on account privileges, accessible data, exploitability, and exposure duration. A missing audit event and proof of unauthorized authentication have different impacts; reports must state precisely what was proven.
 
-Khi nghi ngờ chiếm đoạt đang diễn ra, bảo toàn bằng chứng và chuyển quy trình ứng phó sự cố song song với xử lý quyền truy cập. Không chờ kết thúc kỳ audit mới xử lý một đường truy cập trái phép đã được xác nhận.
+When active takeover is suspected, preserve evidence and escalate incident response in parallel with fixing access controls. Never wait until the end of an audit period to shut down a confirmed unauthorized access path.
 
-## 13. Danh sách đối chiếu khi thiết kế
+## 13. Design Review Checklist
 
-- [ ] Mỗi thay đổi authenticator có thể liên kết với case, thao tác, quyết định và phiên bản chính sách.
-- [ ] Lời khai người yêu cầu được phân biệt với bằng chứng đã xác minh.
-- [ ] Grant và binding proof bị ràng buộc đúng tài khoản, tenant, mục đích, thời hạn và lần sử dụng.
-- [ ] Đường quản trị, helpdesk và ngoại lệ có dấu vết và kiểm tra quyền tương ứng.
-- [ ] Thay đổi đã commit có sự kiện bền vững, độc lập với khả năng tìm kiếm tức thời của SIEM.
-- [ ] Các trạng thái yêu cầu thu hồi và xác nhận hiệu lực được phân biệt.
-- [ ] Access token, refresh token, session và remembered device được xem xét theo phạm vi riêng.
-- [ ] Thông báo ghi đúng kênh, phiên bản kênh và mức xác nhận giao nhận.
-- [ ] Audit không chứa secret, mã dùng một lần, token hoặc toàn bộ tài liệu xác minh.
-- [ ] Quyền đọc, xuất và thay cấu hình audit có kiểm soát và dấu vết riêng.
-- [ ] Có phép đối chiếu từ dữ liệu nghiệp vụ để tìm sự kiện bị thiếu.
-- [ ] Mọi phát hiện có bằng chứng, phạm vi, chủ sở hữu và điều kiện đóng kiểm chứng được.
+- [ ] Every authenticator change links to a case, operation, decision, and policy version.
+- [ ] Claimant assertions are distinguished from verified evidence.
+- [ ] Grants and binding proofs bind to the exact account, tenant, purpose, expiration, and usage.
+- [ ] Admin, helpdesk, and override paths have audit trails and corresponding authorization checks.
+- [ ] Committed changes have durable events independent of immediate SIEM search availability.
+- [ ] Revocation request states and enforcement confirmation states are distinguished.
+- [ ] Access tokens, refresh tokens, sessions, and remembered devices are assessed under separate scopes.
+- [ ] Notifications record exact channel, channel version, and delivery confirmation level.
+- [ ] Audits exclude secrets, one-time codes, tokens, and full verification documents.
+- [ ] Audit read, export, and configuration-change permissions are controlled and separately audited.
+- [ ] Reconciliation from business data exists to detect missing events.
+- [ ] Every finding has evidence, scope, owner, and verifiable closure conditions.
 
-## 14. Tài liệu đối chiếu
+## 14. References
 
-Các nguồn sau hỗ trợ nguyên tắc nền tảng; cần đọc đúng phạm vi điều khoản trước khi đưa ra tuyên bố tuân thủ:
+The following sources support foundational principles; read exact clause scopes before making compliance claims:
 
-- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): hồ sơ vòng đời authenticator và thông báo liên quan đến recovery.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): bảo vệ thao tác reset và thay yếu tố MFA.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu cần bảo vệ trong log và việc kiểm tra cơ chế ghi nhận.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): vòng đời session và xác thực lại sau sự kiện rủi ro.
+- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): authenticator lifecycle records and recovery-related notifications.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): protecting MFA factor resets and changes.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data to protect in logs and verifying logging mechanisms.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle and re-authentication after risk events.

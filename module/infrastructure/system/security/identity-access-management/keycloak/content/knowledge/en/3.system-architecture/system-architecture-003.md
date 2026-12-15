@@ -1,120 +1,120 @@
-# Luồng đăng nhập qua redirect và callback
+# Login Flow via Redirect and Callback
 
-## 1. Vì sao ứng dụng phải chuyển hướng người dùng?
+## 1. Why Must an Application Redirect the User?
 
-Khi dùng Keycloak làm nền tảng danh tính tập trung, ứng dụng giao việc xác thực cho một hệ thống chuyên trách. Ứng dụng cần biết người dùng là ai và có được phép tiếp tục hay không; Keycloak chịu trách nhiệm thực hiện quy trình đăng nhập, MFA, liên kết nhà cung cấp danh tính và quản lý phiên SSO.
+When using Keycloak as a centralized identity platform, the application delegates authentication to a dedicated system. The application needs to know who the user is and whether they are permitted to proceed; Keycloak is responsible for executing the login process, MFA, identity provider federation, and SSO session management.
 
-Với luồng đăng nhập trên trình duyệt, ứng dụng thường không tự thu mật khẩu rồi gửi sang Keycloak. Thay vào đó, ứng dụng chuyển trình duyệt đến Keycloak. Sau khi hoàn thành xác thực hoặc khi có kết quả lỗi, Keycloak trả trình duyệt về một địa chỉ của ứng dụng gọi là **redirect URI** hoặc **callback URL**.
+In browser-based login flows, the application generally does not collect passwords itself and forward them to Keycloak. Instead, the application redirects the browser to Keycloak. After completing authentication or when an error occurs, Keycloak sends the browser back to an application address known as the **redirect URI** or **callback URL**.
 
-Điểm dễ hiểu sai là xem callback như một thông báo trực tiếp từ máy chủ Keycloak. Trong luồng redirect thông thường, **trình duyệt là bên gửi yêu cầu đến callback** sau khi nhận lệnh chuyển hướng. Vì vậy, mọi tham số trên callback phải được kiểm tra như dữ liệu đầu vào chưa đáng tin. Việc URL callback có `code` không chứng minh người dùng đã được xác thực hợp lệ.
+A common misconception is treating the callback as a direct notification from the Keycloak server. In a standard redirect flow, **the browser is the party sending the request to the callback** after receiving the redirect instruction. Therefore, every parameter on the callback must be validated as untrusted input. Seeing `code` in the callback URL does not prove the user was legitimately authenticated.
 
-Bài học sử dụng OpenID Connect, gọi tắt là OIDC, với Authorization Code Flow kết hợp PKCE làm luồng chính. Các nguyên tắc áp dụng cho ứng dụng web, ứng dụng có backend phục vụ giao diện, SPA và hệ thống nhiều tenant, không phụ thuộc ngôn ngữ hay framework.
+This lesson uses OpenID Connect, abbreviated as OIDC, with Authorization Code Flow combined with PKCE as the primary flow. The principles apply to web applications, backend-for-frontend applications, SPAs, and multi-tenant systems, regardless of language or framework.
 
-## 2. Các thành phần và ranh giới tin cậy
+## 2. Components and Trust Boundaries
 
-Giả sử một nền tảng học tập có các địa chỉ sau:
+Suppose a learning platform has the following addresses:
 
-| Thành phần | Ví dụ | Trách nhiệm |
+| Component | Example | Responsibility |
 |---|---|---|
-| Ứng dụng | `https://learn.example.vn` | Phục vụ nội dung và quyết định quyền truy cập |
-| Callback | `https://learn.example.vn/auth/callback` | Tiếp nhận kết quả đăng nhập và hoàn thành giao dịch |
-| Keycloak realm | `https://sso.example.vn/realms/learning` | Phát hành danh tính cho các client thuộc realm |
-| OIDC client | `learning-web` | Đại diện cho ứng dụng trong cấu hình Keycloak |
-| Trình duyệt | Thiết bị của người học | Đi qua các trang, mang cookie và thực hiện redirect |
+| Application | `https://learn.example.vn` | Serves content and makes access control decisions |
+| Callback | `https://learn.example.vn/auth/callback` | Receives login results and completes the transaction |
+| Keycloak realm | `https://sso.example.vn/realms/learning` | Issues identities for clients belonging to the realm |
+| OIDC client | `learning-web` | Represents the application in Keycloak configuration |
+| Browser | Learner's device | Navigates pages, carries cookies, and follows redirects |
 
-Đường dẫn realm ở trên là ví dụ cho một cách công bố Keycloak thông dụng; hệ thống thực tế có thể dùng đường dẫn gốc khác. Ứng dụng phải dùng issuer đã được cấu hình và metadata OIDC tương ứng, thay vì tự suy đoán địa chỉ từ tham số do trình duyệt cung cấp.
+The realm path above is an example of a common Keycloak exposure layout; actual systems may use a different base path. Applications must use the configured issuer and corresponding OIDC metadata rather than guessing addresses from browser-supplied parameters.
 
-Một realm có thể chứa nhiều client. Mỗi client có cấu hình riêng về redirect URI, phương thức xác thực client, phạm vi truy cập và luồng cho phép. `client_id` là định danh công khai của client, không phải mật khẩu.
+A realm can contain multiple clients. Each client has its own configuration for redirect URIs, client authentication method, access scopes, and allowed flows. `client_id` is the client's public identifier, not a secret.
 
-Luồng có hai loại trao đổi:
+The flow involves two types of exchanges:
 
-- **Front-channel:** đi qua trình duyệt, chẳng hạn yêu cầu đến authorization endpoint và redirect về callback. URL có thể xuất hiện trong lịch sử, log proxy hoặc công cụ theo dõi.
-- **Back-channel:** ứng dụng hoặc thành phần xử lý OIDC trao đổi trực tiếp với token endpoint. Với ứng dụng web có backend, đây là kết nối từ backend đến Keycloak.
+- **Front-channel:** passes through the browser, such as requests to the authorization endpoint and redirects back to the callback. URLs may appear in browser history, proxy logs, or tracking tools.
+- **Back-channel:** the application or OIDC handler communicates directly with the token endpoint. For a web application with a backend, this is a connection from the backend to Keycloak.
 
-Trong SPA, đoạn mã chạy trong trình duyệt có thể tự gọi token endpoint. Đây vẫn là trao đổi token trực tiếp, nhưng không có một backend riêng để giữ bí mật. Không được suy luận rằng mọi trao đổi với token endpoint đều diễn ra trên máy chủ ứng dụng.
+In an SPA, code running in the browser may call the token endpoint itself. This is still a direct token exchange, but there is no separate backend to hold secrets. Do not infer that every exchange with the token endpoint happens on an application server.
 
-## 3. Toàn bộ vòng đi và về
+## 3. The Complete Round-Trip
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người học
-    participant B as Trình duyệt
-    participant A as Ứng dụng / backend
+    actor U as Learner
+    participant B as Browser
+    participant A as Application / backend
     participant K as Keycloak
-    U->>B: Mở bài học cần đăng nhập
+    U->>B: Open lesson requiring login
     B->>A: GET /courses/42
-    A->>A: Tạo giao dịch state, nonce, PKCE
-    A-->>B: Redirect đến authorization endpoint
-    B->>K: Yêu cầu đăng nhập OIDC
-    K->>K: Kiểm tra phiên SSO và thực hiện xác thực cần thiết
+    A->>A: Create transaction: state, nonce, PKCE
+    A-->>B: Redirect to authorization endpoint
+    B->>K: OIDC login request
+    K->>K: Check SSO session and perform required authentication
     K-->>B: Redirect callback?code=...&state=...
     B->>A: GET /auth/callback?code=...&state=...
-    A->>A: Đối chiếu giao dịch và state
-    A->>K: Đổi code, gửi code_verifier
-    K-->>A: ID token, access token và có thể refresh token
-    A->>A: Kiểm tra token và thiết lập phiên ứng dụng
-    A-->>B: Set-Cookie phiên; redirect đến trang đích
-    B->>A: GET /courses/42 kèm cookie phiên ứng dụng
-    A-->>B: Trả nội dung được phép truy cập
+    A->>A: Match transaction and state
+    A->>K: Exchange code, send code_verifier
+    K-->>A: ID token, access token, and possibly refresh token
+    A->>A: Validate tokens and establish application session
+    A-->>B: Set-Cookie session; redirect to destination page
+    B->>A: GET /courses/42 with application session cookie
+    A-->>B: Return authorized content
 ```
 
-Sơ đồ minh họa ứng dụng web có backend. Trong mô hình này, trình duyệt đi qua Keycloak nhưng token có thể được giữ hoàn toàn ở backend. Trình duyệt chỉ cần cookie phiên của ứng dụng.
+The diagram illustrates a web application with a backend. In this model, the browser passes through Keycloak, while tokens can be kept completely on the backend. The browser only needs the application's session cookie.
 
-Các bước không nhất thiết đều xuất hiện dưới dạng màn hình. Nếu Keycloak đã có phiên SSO phù hợp, người dùng có thể quay lại ứng dụng mà không nhập lại mật khẩu. Ngược lại, Keycloak có thể yêu cầu MFA, cập nhật thông tin bắt buộc hoặc đăng nhập qua một nhà cung cấp danh tính khác trước khi trả kết quả.
+Steps do not necessarily appear as interactive screens. If Keycloak already has an appropriate SSO session, the user may return to the application without re-entering a password. Conversely, Keycloak may require MFA, mandatory profile updates, or login via another identity provider before returning a result.
 
-## 4. Bước khởi tạo: tạo một giao dịch đăng nhập
+## 4. Initialization Step: Creating a Login Transaction
 
-Khi chưa có phiên ứng dụng hợp lệ, ứng dụng tạo một giao dịch ngắn hạn trước khi redirect. Giao dịch phải gắn với trình duyệt đang bắt đầu đăng nhập và có thời hạn đủ ngắn để giảm nguy cơ phát lại.
+When no valid application session exists, the application creates a short-lived transaction before redirecting. The transaction must be bound to the browser initiating login and have a sufficiently short lifetime to reduce replay risk.
 
-Một bản ghi khái niệm có thể có cấu trúc:
+A conceptual record may have the structure:
 
 ```text
 LoginTransaction {
-  state: giá trị ngẫu nhiên khó đoán,
-  nonce: giá trị ngẫu nhiên độc lập,
-  code_verifier: bí mật ngắn hạn dùng cho PKCE,
+  state: hard-to-guess random value,
+  nonce: independent random value,
+  code_verifier: short-lived secret used for PKCE,
   redirect_uri: https://learn.example.vn/auth/callback,
   expected_issuer: https://sso.example.vn/realms/learning,
   expected_client_id: learning-web,
   return_path: /courses/42,
-  created_at: thời điểm tạo,
-  expires_at: thời điểm hết hạn,
+  created_at: creation timestamp,
+  expires_at: expiration timestamp,
   consumed: false
 }
 ```
 
-Ở backend, bản ghi thường nằm trong kho phiên hoặc kho giao dịch phía máy chủ. Trình duyệt giữ một cookie tương quan hoặc định danh phiên để backend tìm lại đúng giao dịch. Nếu dùng một cookie chứa dữ liệu giao dịch, phải bảo vệ tính toàn vẹn và tính bí mật phù hợp với nội dung; không đưa `code_verifier` vào dữ liệu mà bên ngoài đọc được.
+On a backend, the record usually lives in a server-side session or transaction store. The browser holds a correlation cookie or session identifier so the backend can retrieve the right transaction. If using a cookie containing transaction data, protect its integrity and confidentiality appropriately for its contents; do not place `code_verifier` in data readable by external parties.
 
-### Ba giá trị khác nhau: state, nonce và PKCE
+### Three Distinct Values: state, nonce, and PKCE
 
-| Giá trị | Liên kết điều gì? | Kiểm tra ở đâu? |
+| Value | What does it bind? | Where is it verified? |
 |---|---|---|
-| `state` | Yêu cầu khởi tạo với callback và ngữ cảnh trình duyệt | Ứng dụng đối chiếu khi nhận callback |
-| `nonce` | Yêu cầu OIDC với ID token được phát hành | Ứng dụng so sánh claim `nonce` trong ID token khi đã gửi nonce |
-| PKCE | Yêu cầu xin code với bên được phép đổi code | Keycloak kiểm tra `code_verifier` tại token endpoint |
+| `state` | Initial request to callback and browser context | Application compares when receiving callback |
+| `nonce` | OIDC request to the issued ID token | Application compares `nonce` claim in ID token when nonce was sent |
+| PKCE | Code request to the party authorized to exchange the code | Keycloak verifies `code_verifier` at the token endpoint |
 
-`state` giúp chống giả mạo giao dịch đăng nhập, bao gồm login CSRF, nhưng chỉ có tác dụng khi được kiểm tra cùng ngữ cảnh đã khởi tạo. Nhận một chuỗi `state` bất kỳ rồi tin rằng nó an toàn là không đủ.
+`state` helps protect against login transaction forgery, including login CSRF, but only works when checked against the initiated context. Receiving an arbitrary `state` string and trusting it is not sufficient.
 
-`nonce` không thay cho `state`. PKCE cũng không loại bỏ nhu cầu quản lý giao dịch callback. Các cơ chế này giải quyết những liên kết khác nhau; ứng dụng nên dùng thư viện OIDC đáng tin cậy để thực hiện thay vì tự ghép một phần giao thức.
+`nonce` does not replace `state`. Nor does PKCE eliminate the need for callback transaction management. These mechanisms solve different bindings; applications should use a trusted OIDC library to implement them rather than assembling partial protocol logic manually.
 
-Với PKCE dùng phương thức `S256`:
+For PKCE using the `S256` method:
 
 ```text
 code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))
 ```
 
-`code_verifier` được tạo ngẫu nhiên theo yêu cầu của PKCE, giữ ở bên xử lý giao dịch và chỉ gửi khi đổi code. Authorization request mang `code_challenge`, không mang `code_verifier`. Khi dùng Base64URL cho PKCE, không thêm phần đệm `=`.
+`code_verifier` is randomly generated per PKCE requirements, kept by the party handling the transaction, and sent only when exchanging the code. The authorization request carries `code_challenge`, not `code_verifier`. When using Base64URL for PKCE, omit `=` padding.
 
-### Giữ trang đích ở đâu?
+### Where to Store the Destination Page?
 
-Trang đích sau đăng nhập nên được lưu trong giao dịch dưới dạng đường dẫn nội bộ đã kiểm tra, chẳng hạn `/courses/42`. Không dùng một tham số như `returnUrl=https://unknown.example` rồi redirect vô điều kiện sau khi đăng nhập. Điều đó biến ứng dụng thành điểm open redirect và có thể hỗ trợ lừa đảo.
+The post-login destination page should be stored inside the transaction as a validated internal path, such as `/courses/42`. Do not accept a parameter like `returnUrl=https://unknown.example` and redirect unconditionally after login. That turns the application into an open redirect and can aid phishing.
 
-Có thể dùng `state` như một khóa tra cứu giao dịch. Nếu cần đưa ngữ cảnh vào chính `state`, phải bảo vệ chống sửa đổi, quản lý hạn dùng và ràng buộc với trình duyệt; ký dữ liệu không tự động cung cấp tính bí mật hoặc ngăn phát lại.
+`state` can serve as a transaction lookup key. If context must be encoded into `state` itself, protect it against tampering, enforce expiration, and bind it to the browser; signing data alone does not automatically provide confidentiality or prevent replay.
 
-## 5. Bước redirect đến authorization endpoint
+## 5. Redirect Step to the Authorization Endpoint
 
-Ứng dụng lấy authorization endpoint từ metadata OIDC của issuer tin cậy. Một yêu cầu minh họa, đã xuống dòng để dễ đọc:
+The application obtains the authorization endpoint from the OIDC metadata of a trusted issuer. An illustrative request, wrapped across lines for readability:
 
 ```http
 GET /realms/learning/protocol/openid-connect/auth
@@ -129,89 +129,89 @@ GET /realms/learning/protocol/openid-connect/auth
 Host: sso.example.vn
 ```
 
-Trong HTTP thực tế, request target nằm trên một dòng và các giá trị được URL-encode đúng cách.
+In actual HTTP, the request target sits on one line and values are properly URL-encoded.
 
-Các tham số có ý nghĩa trực tiếp với thiết kế luồng:
+Parameters directly meaningful to flow design:
 
-- `response_type=code` yêu cầu authorization code.
-- `scope` chứa `openid` để yêu cầu đăng nhập theo OIDC. Các scope bổ sung phải phục vụ nhu cầu dữ liệu cụ thể.
-- `redirect_uri` cho biết nơi nhận kết quả, đồng thời phải phù hợp với cấu hình redirect URI được phép của client.
-- `state`, `nonce` và các tham số PKCE được tạo cho từng giao dịch.
-- `client_id` giúp Keycloak chọn đúng client và áp dụng chính sách tương ứng.
+- `response_type=code` requests an authorization code.
+- `scope` includes `openid` to request OIDC authentication. Additional scopes must serve specific data needs.
+- `redirect_uri` specifies where to return the result and must match the client's allowed redirect URI configuration.
+- `state`, `nonce`, and PKCE parameters are generated per transaction.
+- `client_id` enables Keycloak to select the right client and apply corresponding policies.
 
-Không đưa client secret vào authorization URL. Trình duyệt không phải nơi giữ client secret, kể cả khi ứng dụng chỉ phục vụ người dùng nội bộ.
+Do not include a client secret in the authorization URL. The browser is not a place for client secrets, even if the application serves only internal users.
 
-### Redirect URI và Web Origins là hai cấu hình khác nhau
+### Redirect URI and Web Origins Are Two Different Configurations
 
-Redirect URI được phép quyết định Keycloak có được trả kết quả về một địa chỉ hay không. Cấu hình Web Origins/CORS quyết định nguồn trình duyệt nào có thể đọc một số phản hồi của Keycloak khi gọi bằng JavaScript. Thêm một origin vào CORS không tự hợp lệ hóa callback; thêm callback không tự giải quyết CORS cho SPA.
+Allowed redirect URIs determine whether Keycloak may return results to a given address. Web Origins/CORS configuration determines which browser origins may read certain Keycloak responses when called via JavaScript. Adding an origin to CORS does not validate a callback; adding a callback does not solve CORS for an SPA.
 
-Trong môi trường vận hành, ưu tiên danh sách callback cụ thể. Tránh wildcard rộng và không trộn callback phát triển với callback vận hành khi không có lý do rõ ràng. Phải xét đủ scheme, hostname, port, path và các quy tắc đối sánh được hệ thống hỗ trợ; đừng dựa vào giả định rằng mọi biến thể URL đều tương đương.
+In production environments, prefer explicit callback lists. Avoid broad wildcards and do not mix development callbacks with production callbacks without clear justification. Account for scheme, hostname, port, path, and the matching rules supported by the system; do not rely on the assumption that all URL variants are equivalent.
 
-`https://learn.example.vn/auth/callback` và `http://learn.example.vn/auth/callback` không phải cùng một đích bảo mật. Tương tự, hostname nội bộ của container không thể thay cho hostname công khai mà trình duyệt sử dụng.
+`https://learn.example.vn/auth/callback` and `http://learn.example.vn/auth/callback` are not the same security destination. Likewise, an internal container hostname cannot substitute for the public hostname used by browsers.
 
-## 6. Keycloak xử lý đăng nhập và phiên SSO
+## 6. Keycloak Handles Login and SSO Sessions
 
-Khi nhận authorization request hợp lệ, Keycloak xác định realm, client và authentication flow cần thực hiện. Các khả năng thường gặp gồm:
+Upon receiving a valid authorization request, Keycloak identifies the realm, client, and authentication flow to execute. Common outcomes include:
 
-1. Chưa có phiên SSO: hiển thị trang đăng nhập hoặc chuyển đến nhà cung cấp danh tính đã chọn.
-2. Có phiên SSO đáp ứng yêu cầu: tiếp tục mà không cần nhập lại thông tin xác thực.
-3. Có phiên nhưng cần mức xác thực bổ sung: thực hiện MFA hoặc các bước cần thiết theo cấu hình.
-4. Tài khoản có required action: yêu cầu hoàn thành thao tác trước khi kết thúc đăng nhập.
-5. Người dùng hủy hoặc không đáp ứng chính sách: trả lỗi theo giao thức khi có thể trả về callback an toàn.
+1. No SSO session exists: displays the login page or forwards to a selected identity provider.
+2. A qualifying SSO session exists: proceeds without re-prompting credentials.
+3. A session exists, but an additional authentication level is needed: executes MFA or required steps per configuration.
+4. The account has a required action: prompts completion before finishing login.
+5. The user cancels or fails policy requirements: returns a protocol error when returning to the callback is safe.
 
-Yêu cầu đăng nhập im lặng với `prompt=none` không có nghĩa luôn thành công. Nếu không có phiên phù hợp hoặc cần tương tác, ứng dụng phải xử lý lỗi tương ứng. Các biện pháp chống theo dõi của trình duyệt và hạn chế cookie trong iframe cũng ảnh hưởng các cách kiểm tra SSO nền; không nên thiết kế luồng cốt lõi dựa hoàn toàn vào cookie bên thứ ba.
+A silent login request with `prompt=none` does not guarantee success. If no suitable session exists or interaction is required, the application must handle the resulting error appropriately. Browser anti-tracking measures and iframe cookie restrictions also affect background SSO checks; core flows should not depend completely on third-party cookies.
 
-Nếu client cần người dùng xác thực lại, các tham số như `prompt` hoặc `max_age` phải được dùng theo chính sách và khả năng của thư viện. Việc giao diện không hiện màn hình mật khẩu không phải bằng chứng rằng Keycloak bỏ qua xác thực; có thể người dùng đang tái sử dụng phiên SSO hợp lệ.
+If a client requires user re-authentication, parameters such as `prompt` or `max_age` must be used according to policy and library capabilities. The absence of a password screen is not proof that Keycloak bypassed authentication; the user may be reusing a valid SSO session.
 
-### Khi Keycloak liên kết một nhà cung cấp danh tính khác
+### When Keycloak Brokers Another Identity Provider
 
-Luồng có thể mở rộng thành:
+The flow can extend into:
 
 ```text
-Ứng dụng → Keycloak → Nhà cung cấp danh tính → Keycloak → Ứng dụng
+Application → Keycloak → Identity Provider → Keycloak → Application
 ```
 
-Khi đó có ít nhất hai callback với trách nhiệm khác nhau:
+At least two callbacks with distinct responsibilities exist:
 
-- Callback của nhà cung cấp danh tính trả về Keycloak để Keycloak hoàn tất bước identity brokering.
-- Callback của client trả về ứng dụng để ứng dụng hoàn tất giao dịch OIDC với Keycloak.
+- The external identity provider's callback returns to Keycloak so Keycloak completes the identity brokering step.
+- The client's callback returns to the application so the application completes the OIDC transaction with Keycloak.
 
-Ứng dụng vẫn kiểm tra issuer là Keycloak realm mà nó đã tin cậy. Không lấy authorization code của nhà cung cấp phía trên để đổi trực tiếp tại Keycloak, và không cấu hình callback của ứng dụng vào chỗ callback dành cho identity broker.
+The application still validates the issuer as the Keycloak realm it trusts. Do not take an upstream provider's authorization code to exchange directly at Keycloak, and do not configure the application's callback in the slot reserved for the identity broker callback.
 
-## 7. Callback: điểm bắt đầu xác minh kết quả
+## 7. Callback: The Starting Point for Result Verification
 
-Sau khi xác thực thành công, Keycloak hướng trình duyệt đến callback, ví dụ:
+After successful authentication, Keycloak directs the browser to the callback, for example:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://learn.example.vn/auth/callback?code=ONE_TIME_CODE&state=RANDOM_STATE
 ```
 
-Sau đó trình duyệt thực hiện yêu cầu đến ứng dụng. Authorization code là một thông tin nhạy cảm, dùng ngắn hạn và một lần. Nó không phải access token và không được đưa vào `Authorization: Bearer` để gọi API.
+The browser then issues the request to the application. The authorization code is sensitive, short-lived, and single-use. It is not an access token and must not be placed in `Authorization: Bearer` to call APIs.
 
-Một callback tốt thực hiện các kiểm tra theo thứ tự rõ ràng:
+A proper callback performs checks in a clear order:
 
-1. Đọc và chuẩn hóa đầu vào theo giao thức; từ chối cấu trúc mơ hồ, thiếu thông tin bắt buộc hoặc kết quả không phù hợp.
-2. Tìm giao dịch đăng nhập dựa trên cơ chế tương quan đã thiết kế.
-3. Kiểm tra giao dịch chưa hết hạn, chưa được dùng và thuộc ngữ cảnh trình duyệt đang xử lý.
-4. Đối chiếu `state` với giá trị đã lưu bằng cơ chế so sánh thích hợp của thư viện.
-5. Xử lý kết quả lỗi nếu có. Chỉ tiếp tục trao đổi token khi callback biểu diễn kết quả thành công hợp lệ.
-6. Dùng issuer, client, redirect URI và PKCE verifier từ giao dịch đã lưu để đổi code.
-7. Xác minh token trước khi thiết lập phiên đăng nhập của ứng dụng.
+1. Parse and normalize input per protocol; reject ambiguous structures, missing required fields, or invalid outcomes.
+2. Locate the login transaction via the designed correlation mechanism.
+3. Verify the transaction is unexpired, unused, and bound to the current browser context.
+4. Compare `state` against the stored value using an appropriate library comparison mechanism.
+5. Handle error results if present. Proceed to token exchange only when the callback represents a valid successful result.
+6. Use the issuer, client, redirect URI, and PKCE verifier from the stored transaction to exchange the code.
+7. Validate tokens before establishing the application login session.
 
-Callback lỗi cũng cần được tương quan với một yêu cầu đã khởi tạo; không vì có `error` mà bỏ qua toàn bộ kiểm tra trạng thái. Với yêu cầu không có giao dịch hợp lệ, ứng dụng hiển thị kết quả an toàn và cho phép bắt đầu lại đăng nhập, thay vì tự chấp nhận danh tính hoặc tạo vòng redirect vô hạn.
+Error callbacks must also be correlated with an initiated request; do not skip all state checks simply because `error` is present. For requests lacking a valid transaction, the application displays a safe message and allows restarting login, rather than trusting an identity or triggering an infinite redirect loop.
 
-Không nhận `issuer`, `token_endpoint`, `client_id` hoặc `redirect_uri` tùy ý từ query của callback rồi dùng trực tiếp. Trong hệ thống hỗ trợ nhiều realm hay nhiều nhà cung cấp, lựa chọn tin cậy đã được lưu khi khởi tạo phải quyết định nơi đổi code và nơi xác minh token. Nếu phản hồi có tham số issuer được hỗ trợ, thư viện cũng cần kiểm tra nó với issuer dự kiến.
+Do not read `issuer`, `token_endpoint`, `client_id`, or `redirect_uri` arbitrarily from callback query parameters and use them directly. In systems supporting multiple realms or multiple providers, the trusted choice stored at initialization must govern where the code is exchanged and where tokens are verified. If the response includes a supported issuer parameter, the library must also check it against the expected issuer.
 
-### Ngăn phát lại và xử lý callback đồng thời
+### Preventing Replay and Handling Concurrent Callbacks
 
-Một giao dịch phải có cơ chế tiêu thụ một lần hoặc chuyển trạng thái nguyên tử để hai yêu cầu callback không đồng thời dùng cùng bản ghi. Nếu người dùng bấm tải lại callback hoặc mở cùng URL ở tab khác, ứng dụng không được coi đó là một lần đăng nhập mới.
+A transaction must enforce single consumption or atomic state transition so two concurrent callback requests cannot use the same record. If the user clicks reload on the callback or opens the same URL in another tab, the application must not treat it as a new login.
 
-Không nên tự động đổi lại cùng một code khi gặp timeout chưa rõ kết quả. Token endpoint có thể đã tiêu thụ code dù ứng dụng chưa nhận được phản hồi. Nếu không thể khôi phục giao dịch theo cơ chế đã thiết kế, đưa người dùng đến trang bắt đầu lại là hành vi an toàn và dễ hiểu hơn việc lặp trao đổi code không giới hạn.
+Do not automatically retry exchanging the same code after an uncertain timeout. The token endpoint may already have consumed the code even though the application did not receive the response. If the transaction cannot be recovered by design, sending the user to restart login is safer and clearer than unbounded code-exchange retries.
 
-## 8. Đổi code và xác minh token
+## 8. Exchanging the Code and Verifying Tokens
 
-Với client có backend, backend gửi yêu cầu HTTPS trực tiếp đến token endpoint:
+For a client with a backend, the backend sends a direct HTTPS request to the token endpoint:
 
 ```http
 POST /realms/learning/protocol/openid-connect/token HTTP/1.1
@@ -225,31 +225,31 @@ Content-Type: application/x-www-form-urlencoded
  &code_verifier=ORIGINAL_PKCE_VERIFIER
 ```
 
-Phần body ở trên được trình bày nhiều dòng để dễ đọc; body form thực tế phải được mã hóa đúng. Với client có khả năng giữ bí mật, yêu cầu còn phải sử dụng phương thức xác thực client đã cấu hình, chẳng hạn HTTP Basic cho client secret hoặc một phương thức xác thực phù hợp khác. Không hiểu ví dụ rút gọn là cho phép bỏ xác thực của confidential client.
+The body above is wrapped across multiple lines for readability; an actual form body must be properly encoded. For clients capable of holding a secret, the request must also use the configured client authentication method, such as HTTP Basic with a client secret or another appropriate client authentication method. Do not interpret an abbreviated example as allowing confidential clients to skip authentication.
 
-Một public client như SPA không có bí mật có thể giữ an toàn trong mã nguồn phân phối tới trình duyệt. Nó dùng cấu hình public client phù hợp và PKCE; nhúng client secret vào JavaScript không biến nó thành confidential client. Với confidential client, PKCE bổ sung ràng buộc cho giao dịch và không thay thế phương thức xác thực client.
+A public client such as an SPA has no secret it can safely keep in source code distributed to the browser. It uses a public client configuration and PKCE; embedding a client secret in JavaScript does not make it a confidential client. For confidential clients, PKCE adds transaction binding and does not replace client authentication.
 
-Keycloak kiểm tra các ràng buộc như code còn hiệu lực, chưa dùng, thuộc đúng client, redirect URI phù hợp và PKCE verifier khớp. Một code lấy từ client hoặc giao dịch khác phải bị từ chối.
+Keycloak verifies constraints such as whether the code is valid, unused, belongs to the right client, matches the redirect URI, and matches the PKCE verifier. A code obtained for another client or transaction must be rejected.
 
-### Phân biệt các loại token
+### Distinguishing Token Types
 
-| Kết quả | Vai trò | Không nên dùng để làm gì |
+| Output | Role | What NOT to use it for |
 |---|---|---|
-| ID token | Cung cấp kết quả xác thực OIDC cho client | Thay access token khi gọi API |
-| Access token | Truy cập tài nguyên theo audience và quyền được cấp | Làm bằng chứng đăng nhập chỉ bằng cách giải mã payload |
-| Refresh token, nếu được cấp | Xin token mới theo chính sách phiên | Đưa vào URL hoặc lưu trong log |
+| ID token | Provides OIDC authentication result to the client | Substituting for an access token when calling APIs |
+| Access token | Accesses resources per granted audience and permissions | Proof of login by merely decoding the payload |
+| Refresh token, if issued | Requests new tokens per session policy | Placing in URLs or recording in logs |
 
-Nhận một chuỗi có hình dạng JWT chưa đủ. Đối với ID token, thư viện OIDC cần kiểm tra ít nhất chữ ký với khóa tin cậy, thuật toán được phép, issuer, audience/client, hạn dùng và các yêu cầu liên quan. Khi có nhiều audience hoặc có claim `azp`, cần áp dụng quy tắc OIDC tương ứng. Nếu đã gửi nonce, claim nonce phải khớp. Nếu yêu cầu độ mới của xác thực bằng `max_age`, kết quả cũng phải được kiểm tra phù hợp, bao gồm thông tin thời điểm xác thực khi giao thức yêu cầu.
+Receiving a JWT-shaped string is not enough. For an ID token, the OIDC library must validate at least the signature with trusted keys, allowed algorithms, issuer, audience/client, expiration, and related requirements. When multiple audiences exist or an `azp` claim is present, apply the corresponding OIDC rules. If a nonce was sent, the nonce claim must match. If authentication freshness was requested via `max_age`, the result must also be verified appropriately, including authentication timestamp information when required by the protocol.
 
-Ứng dụng nên lấy metadata và bộ khóa công khai từ issuer đã cấu hình. Không tin một URL khóa do token tự đưa vào để lựa chọn tùy ý nơi tải khóa. Bộ nhớ đệm khóa phải hỗ trợ việc thay khóa; kiểm tra token không có nghĩa là dùng cố định mãi một khóa đã chép tay.
+The application should obtain metadata and public key sets from the configured issuer. Do not trust a key URL supplied by the token itself to fetch keys arbitrarily. Key caches must support key rotation; validating tokens does not mean hardcoding a manually copied key forever.
 
-Với access token, API nhận token phải tự kiểm tra điều kiện chấp nhận của tài nguyên đó, bao gồm audience và các quyền cần thiết. Việc ứng dụng web vừa đăng nhập thành công không tự chứng minh rằng mọi API đều phải chấp nhận token của nó.
+For access tokens, the receiving API must independently check acceptance criteria for that resource, including audience and required permissions. The fact that the web application just logged in successfully does not prove every API must accept its token.
 
-## 9. Tạo phiên ứng dụng và dọn sạch URL
+## 9. Creating the Application Session and Cleaning the URL
 
-Chỉ sau khi hoàn thành kiểm tra, backend mới tạo hoặc nâng cấp phiên ứng dụng. Nếu tái sử dụng cơ chế phiên trước đăng nhập, cần đổi định danh phiên ở ranh giới xác thực để giảm nguy cơ session fixation.
+Only after verification succeeds should the backend create or upgrade the application session. If reusing a pre-login session mechanism, rotate the session identifier across the authentication boundary to mitigate session fixation.
 
-Một phản hồi minh họa:
+An illustrative response:
 
 ```http
 HTTP/1.1 303 See Other
@@ -258,124 +258,124 @@ Cache-Control: no-store
 Location: /courses/42
 ```
 
-`app_session` nên là một định danh khó đoán. Trong mô hình backend quản lý phiên, cookie không cần chứa access token hay refresh token. Backend lưu thông tin cần thiết ở kho phù hợp và dùng token khi gọi tài nguyên thay mặt người dùng.
+`app_session` should be a hard-to-guess identifier. In a backend-managed session model, the cookie does not need to contain the access token or refresh token. The backend stores needed data in an appropriate store and uses tokens when calling resources on the user's behalf.
 
-Redirect ngay sang một URL sạch giúp giảm thời gian code và state nằm trên thanh địa chỉ, tránh việc tải lại callback vô tình phát lại code. Callback không nên tải script phân tích, ảnh quảng cáo hoặc tài nguyên bên thứ ba trước khi xử lý xong. Chính sách referrer phù hợp và việc che dữ liệu ở log giúp giảm rò rỉ tham số đăng nhập; `Cache-Control: no-store` không tự xóa mọi bản ghi URL ở proxy hoặc lịch sử đã phát sinh.
+Redirecting immediately to a clean URL reduces how long code and state remain in the address bar and prevents reloading the callback from accidentally replaying the code. The callback should not load analytics scripts, ad pixels, or third-party resources before completing processing. Appropriate referrer policies and log masking reduce login parameter leakage; `Cache-Control: no-store` does not retroactively erase URL records already captured in proxies or history.
 
-### Có hai miền phiên khác nhau
+### Two Distinct Session Domains
 
-| Phiên | Nơi quản lý | Ý nghĩa |
+| Session | Where managed | Meaning |
 |---|---|---|
-| Phiên SSO của Keycloak | Keycloak và cookie tại miền Keycloak | Cho phép nhận diện người dùng khi quay lại Keycloak |
-| Phiên ứng dụng | Ứng dụng và cookie tại miền ứng dụng | Cho phép truy cập ứng dụng sau khi callback hoàn tất |
+| Keycloak SSO session | Keycloak and cookies on Keycloak domain | Enables recognizing the user upon returning to Keycloak |
+| Application session | Application and cookies on application domain | Grants access to the application after callback completes |
 
-Keycloak không đặt cookie phiên nội bộ thay cho ứng dụng ở một miền không thuộc quyền của nó. Ứng dụng cũng không cần đọc cookie SSO của Keycloak để biết người dùng đã đăng nhập; nó hoàn tất giao thức OIDC rồi tạo phiên riêng.
+Keycloak does not set internal session cookies on behalf of an application on a domain outside Keycloak's control. Nor does the application need to read Keycloak's SSO cookie to know the user is logged in; it completes the OIDC protocol and creates its own session.
 
-Người dùng có thể còn phiên SSO nhưng phiên ứng dụng đã hết hạn. Khi ứng dụng bắt đầu đăng nhập lại, Keycloak có thể trả kết quả rất nhanh. Ngược lại, nếu phiên SSO kết thúc, ứng dụng phải áp dụng chính sách phiên, làm mới token và đăng xuất đã thiết kế; không giả định rằng việc xóa một cookie lập tức xóa mọi phiên liên quan.
+A user may still have an SSO session while the application session has expired. When the application initiates login again, Keycloak may return a result very quickly. Conversely, if the SSO session ends, the application must apply its designed session, token refresh, and logout policies; do not assume deleting one cookie immediately terminates all related sessions.
 
-Đăng nhập cũng không đồng nghĩa với được phép đọc mọi dữ liệu. Ứng dụng và API vẫn phải kiểm tra role, group, scope hoặc các thuộc tính cần thiết theo mô hình phân quyền. Người dùng đăng nhập thành công nhưng thiếu quyền nên nhận kết quả từ chối phù hợp, tránh bị đưa trở lại vòng đăng nhập.
+Logging in also does not mean permission to read all data. Applications and APIs must still verify roles, groups, scopes, or required attributes per the authorization model. A user who logs in successfully but lacks permissions should receive an appropriate denial rather than being sent back into a login loop.
 
-## 10. Cookie, SameSite và những lỗi khó thấy
+## 10. Cookies, SameSite, and Subtle Failures
 
-Callback chỉ được xác minh khi ứng dụng còn tìm được giao dịch ban đầu. Một nguyên nhân phổ biến của lỗi mất state là cookie tương quan không được gửi theo yêu cầu callback.
+A callback can only be verified if the application can still locate the original transaction. A common cause of missing-state errors is the correlation cookie not being sent with the callback request.
 
-Với callback là điều hướng cấp cao nhất bằng GET từ một site khác, `SameSite=Lax` thường phù hợp với cookie tương quan. `SameSite=Strict` có thể làm cookie không được gửi trên lần quay về từ Keycloak nếu hai bên thuộc các site khác nhau. Khái niệm site của trình duyệt không giống hoàn toàn với origin; hai hostname khác nhau chưa đủ để kết luận mọi trường hợp đều là cross-site.
+For a callback that is a top-level GET navigation from another site, `SameSite=Lax` is usually appropriate for the correlation cookie. `SameSite=Strict` can prevent the cookie from being sent on the return navigation from Keycloak if the two belong to different sites. The browser's concept of site is not identical to origin; two different hostnames do not automatically imply every case is cross-site.
 
-Nếu chọn response mode dùng POST hoặc có một luồng thực hiện trong iframe, điều kiện gửi cookie khác với điều hướng GET. Cookie cần được đánh giá cho đúng kiến trúc; khi phải dùng `SameSite=None`, trình duyệt hiện đại yêu cầu `Secure`. Các hạn chế cookie bên thứ ba vẫn có thể ảnh hưởng luồng dù thuộc tính cookie đã đúng.
+If a POST response mode is chosen or part of the flow runs inside an iframe, cookie transmission rules differ from top-level GET navigations. Cookies must be evaluated for the exact architecture; when `SameSite=None` is required, modern browsers require `Secure`. Third-party cookie restrictions can still affect flows even when cookie attributes are valid.
 
-Ngoài SameSite, cần kiểm tra domain, path, HTTPS, hạn dùng và việc cookie có bị ghi đè giữa các ứng dụng hay không. Ví dụ, cookie tương quan có `Path=/login` sẽ không được gửi đến `/auth/callback`.
+Beyond SameSite, verify domain, path, HTTPS, expiration, and whether cookies are overwritten across applications. For example, a correlation cookie with `Path=/login` will not be sent to `/auth/callback`.
 
-Không sửa lỗi cookie bằng cách bỏ kiểm tra state hoặc cho phép callback không có giao dịch. Cần sửa cơ chế lưu và gửi dữ liệu tương quan.
+Do not fix cookie failures by disabling state checks or allowing callbacks without transactions. Fix the mechanism that stores and transmits correlation data.
 
-### Hai tab đăng nhập
+### Two Login Tabs
 
-Nếu chỉ lưu một biến `current_state` cho toàn bộ phiên, tab thứ hai có thể ghi đè giao dịch của tab thứ nhất. Khi tab thứ nhất quay về, state không còn khớp dù người dùng thao tác hợp lệ.
+If only a single `current_state` variable is stored for the whole session, a second tab can overwrite the first tab's transaction. When the first tab returns, state no longer matches even though the user acted legitimately.
 
-Thiết kế phù hợp hơn là giữ nhiều giao dịch ngắn hạn, mỗi giao dịch có định danh riêng, hạn dùng riêng và trạng thái tiêu thụ riêng. Cần giới hạn số lượng và thời gian tồn tại để tránh tích lũy không kiểm soát.
+A better design keeps multiple short-lived transactions, each with its own identifier, expiration, and consumption status. Bound both quantity and lifetime to avoid unbounded accumulation.
 
-## 11. Khác biệt giữa backend web, SPA và ứng dụng native
+## 11. Differences Between Web Backends, SPAs, and Native Apps
 
-| Kiến trúc | Ai xử lý callback và đổi code? | Điểm thiết kế chính |
+| Architecture | Who handles callback and exchanges code? | Key design considerations |
 |---|---|---|
-| Web có backend hoặc BFF | Backend nhận callback và gọi token endpoint | Giữ token phía máy chủ, bảo vệ cookie và kho phiên |
-| SPA xử lý OIDC trực tiếp | Mã OIDC trong trình duyệt | Public client, PKCE, CORS đúng và giảm rủi ro XSS |
-| Ứng dụng native | Ứng dụng nhận callback theo cơ chế nền tảng | Trình duyệt hệ thống, PKCE và redirect URI phù hợp nền tảng |
+| Web with backend or BFF | Backend receives callback and calls token endpoint | Keeps tokens server-side, protects cookies and session store |
+| SPA handling OIDC directly | OIDC code in the browser | Public client, PKCE, proper CORS, and XSS risk reduction |
+| Native application | App receives callback via platform mechanisms | System browser, PKCE, and platform-appropriate redirect URIs |
 
-BFF là một backend phục vụ giao diện và giữ token thay cho trình duyệt. Cách này giảm việc token xuất hiện trong mã JavaScript, nhưng vẫn cần chống CSRF cho các thao tác dựa trên cookie và bảo vệ phiên ứng dụng.
+A BFF is a backend serving the UI that holds tokens on behalf of the browser. This keeps tokens out of JavaScript code, but still requires CSRF protection for cookie-based operations and securing the application session.
 
-Với SPA trực tiếp, mã xác minh PKCE và trạng thái tạm thời cần tồn tại qua lần điều hướng để hoàn tất callback. Lựa chọn bộ nhớ lưu cần cân bằng giữa khả năng khôi phục luồng và rủi ro mã độc trong origin. Dữ liệu trong `localStorage` hoặc `sessionStorage` đều có thể bị đọc bởi JavaScript chạy trong cùng origin; `sessionStorage` không phải vùng giữ bí mật chống XSS. Không lưu token dài hạn chỉ vì thuận tiện cho việc tải lại trang.
+For direct SPAs, the PKCE verifier and temporary state must survive across the navigation to complete the callback. Storage choices must balance flow recovery against malicious code risks within the origin. Data in `localStorage` or `sessionStorage` can be read by JavaScript running in the same origin; `sessionStorage` is not an XSS-proof secret vault. Do not store long-lived tokens merely for page-reload convenience.
 
-Với ứng dụng native, ưu tiên trình duyệt hệ thống và redirect được hệ điều hành hỗ trợ thay vì tự thu mật khẩu trong một màn hình web nhúng tùy ý. Redirect qua custom scheme, liên kết được xác minh hoặc loopback có mô hình đe dọa và quy tắc riêng; cần dùng thư viện OIDC phù hợp nền tảng.
+For native apps, prefer the system browser and OS-supported redirects rather than collecting passwords inside an arbitrary embedded webview. Redirects via custom schemes, verified links, or loopback have distinct threat models and rules; use a platform-appropriate OIDC library.
 
-## 12. Callback trong hệ thống nhiều node và nhiều tenant
+## 12. Callbacks in Multi-Node and Multi-Tenant Systems
 
-### Ứng dụng có nhiều node
+### Multi-Node Applications
 
-Giả sử yêu cầu bắt đầu đăng nhập đến node A nhưng callback được cân bằng tải đến node B. Nếu `state`, nonce và PKCE verifier chỉ nằm trong RAM của A, B sẽ báo mất giao dịch.
+Suppose the login initiation request hits node A, while the callback is load-balanced to node B. If `state`, nonce, and the PKCE verifier live only in node A's RAM, node B will report a missing transaction.
 
-Các lựa chọn kiến trúc gồm kho giao dịch dùng chung hoặc cơ chế lưu trạng thái được bảo vệ phù hợp. Sticky session có thể giữ hai yêu cầu về cùng node trong điều kiện thông thường, nhưng không giải quyết đầy đủ tình huống node chết, triển khai thay phiên bản hoặc mất bộ nhớ. Thiết kế phải nói rõ hành vi khi giao dịch không còn khả dụng.
+Architectural options include a shared transaction store or an appropriately protected state storage mechanism. Sticky sessions may keep both requests on the same node under normal conditions, but they do not fully solve node crashes, rolling deployments, or memory loss. The design must specify behavior when a transaction is no longer available.
 
-Cũng cần tách hai vấn đề: callback của ứng dụng cần tìm giao dịch của ứng dụng; cụm Keycloak cần duy trì trạng thái xác thực của chính Keycloak. Sửa kho phiên ứng dụng không tự sửa mọi lỗi trạng thái ở phía Keycloak và ngược lại.
+Also separate two issues: the application callback needs to locate the application's transaction; the Keycloak cluster needs to maintain Keycloak's own authentication state. Fixing the application session store does not automatically fix state errors on Keycloak's side, and vice versa.
 
-### Ứng dụng phục vụ nhiều tenant
+### Multi-Tenant Applications
 
-Tenant có thể dùng các client khác nhau trong một realm hoặc các realm khác nhau. Dù chọn cách nào, giao dịch đăng nhập phải ghi lại tenant dự kiến, issuer, client và callback tương ứng.
+Tenants may use different clients within one realm or separate realms. Either way, the login transaction must record the expected tenant, issuer, client, and corresponding callback.
 
-Không dùng `tenant=...` trên callback như nguồn sự thật duy nhất. Một người có thể sửa tham số đó. Backend cần lấy thông tin đã được ràng buộc khi khởi tạo và kiểm tra danh tính nhận về có phù hợp tenant đang yêu cầu hay không.
+Do not use `tenant=...` on the callback as the sole source of truth. Someone can alter that parameter. The backend must retrieve the context bound at initiation and check whether the returned identity is valid for the requested tenant.
 
-Định danh người dùng nên tính đến issuer cùng `sub`, chẳng hạn cặp `(issuer, subject)`. Không giả định cùng một email ở hai realm luôn là cùng một tài khoản nội bộ.
+User identifiers should account for issuer alongside `sub`, such as the `(issuer, subject)` pair. Do not assume the same email across two realms always refers to the same internal account.
 
-### Reverse proxy và địa chỉ công khai
+### Reverse Proxies and Public Addresses
 
-Proxy có thể kết thúc TLS rồi chuyển HTTP vào mạng nội bộ. Nếu ứng dụng dựng callback dựa trên scheme hoặc host nội bộ, nó có thể gửi sai `redirect_uri`, gây lỗi đối sánh hoặc đưa trình duyệt đến địa chỉ không truy cập được.
+A proxy may terminate TLS and forward HTTP into the internal network. If the application builds callbacks using the internal scheme or host, it may send an incorrect `redirect_uri`, causing mismatch errors or sending browsers to unreachable addresses.
 
-Ứng dụng và Keycloak cần hiểu đúng URL công khai. Các header chuyển tiếp chỉ được tin khi đến từ proxy đã được xác định; không dựng URL bảo mật từ `Host` hay forwarded header tùy ý do bên ngoài gửi. Dùng callback đã cấu hình cố định thường dễ kiểm soát hơn việc tự suy ra từ mọi yêu cầu.
+Applications and Keycloak must know the true public URL. Forwarded headers should only be trusted when arriving from identified proxies; do not construct security-sensitive URLs from untrusted external `Host` or forwarded headers. Using explicitly configured callbacks is usually easier to control than deriving them dynamically from every request.
 
-## 13. Liên hệ với SAML: cùng có bước quay về nhưng khác thông điệp
+## 13. Relation to SAML: Same Return Step, Different Messages
 
-Keycloak cũng hỗ trợ đăng nhập SAML. Khi ứng dụng là SAML Service Provider, nơi nhận phản hồi thường được gọi là Assertion Consumer Service, viết tắt là ACS.
+Keycloak also supports SAML login. When an application acts as a SAML Service Provider, the endpoint receiving the response is commonly called the Assertion Consumer Service, abbreviated ACS.
 
 ```text
-Service Provider → Keycloak: yêu cầu xác thực SAML
-Keycloak → Trình duyệt → ACS của Service Provider: phản hồi SAML
-Service Provider: kiểm tra phản hồi và thiết lập phiên ứng dụng
+Service Provider → Keycloak: SAML authentication request
+Keycloak → Browser → Service Provider ACS: SAML response
+Service Provider: validate response and establish application session
 ```
 
-Trong một luồng SAML phổ biến, trình duyệt chuyển `SAMLResponse` bằng HTTP POST đến ACS. Ứng dụng phải xác minh thông điệp/assertion theo cấu hình tin cậy, bao gồm chữ ký theo profile được sử dụng, issuer, audience, destination/recipient, thời hạn và chống phát lại. Với luồng do SP khởi tạo, cần đối chiếu phản hồi với yêu cầu tương ứng qua `InResponseTo` theo quy tắc SAML. Luồng do IdP khởi tạo có điều kiện và rủi ro riêng; không coi thiếu tương quan là mặc định an toàn cho mọi cấu hình.
+In a common SAML flow, the browser delivers `SAMLResponse` via HTTP POST to the ACS. The application must validate the message/assertion per trust configuration, including signature per used profile, issuer, audience, destination/recipient, timestamps, and replay prevention. For SP-initiated flows, match the response against the corresponding request via `InResponseTo` per SAML rules. IdP-initiated flows carry separate conditions and risks; do not assume omitting correlation is safe by default for all configurations.
 
-`RelayState` mang ngữ cảnh quay về nhưng không phải bằng chứng xác thực và không được biến thành open redirect. Callback POST cũng khiến việc lựa chọn cookie tương quan và SameSite cần được đánh giá khác với callback GET thường gặp của OIDC.
+`RelayState` carries return context, but is not proof of authentication and must not become an open redirect. POST callbacks also mean correlation cookies and SameSite settings must be evaluated differently than OIDC's common GET callbacks.
 
-Không trộn hai giao thức: SAMLResponse không phải authorization code; ACS không gọi OIDC token endpoint để đổi nó thành token. Điểm chung nằm ở việc trình duyệt vận chuyển kết quả và ứng dụng phải xác minh trước khi tạo phiên.
+Do not mix the two protocols: a SAMLResponse is not an authorization code; the ACS does not call the OIDC token endpoint to exchange it for tokens. The commonality lies in the browser transporting the result and the application validating it before creating a session.
 
-## 14. Chẩn đoán luồng bằng triệu chứng
+## 14. Diagnosing the Flow by Symptoms
 
-| Triệu chứng | Điểm cần kiểm tra trước |
+| Symptom | Where to check first |
 |---|---|
-| Keycloak báo redirect URI không hợp lệ | Client đã chọn, callback đăng ký, URL công khai và encoding |
-| Đã nhập mật khẩu nhưng callback báo thiếu state | Cookie tương quan, kho giao dịch, path/domain, nhiều tab hoặc hết hạn |
-| Token endpoint trả `invalid_grant` | Code đã dùng/hết hạn, redirect URI, PKCE verifier hoặc giao dịch không khớp |
-| Token endpoint trả lỗi xác thực client | Phương thức xác thực, định danh client và bí mật/khóa tương ứng |
-| Chỉ lỗi khi chạy nhiều node | Giao dịch có dùng chung, định tuyến, thời gian sống và triển khai thay node |
-| Lặp giữa ứng dụng và Keycloak | Phiên ứng dụng không được lưu/gửi, callback lỗi bị đổi thành bắt đầu đăng nhập vô hạn |
-| Đăng nhập được nhưng API trả 403 | Audience, quyền tài nguyên và chính sách phân quyền |
-| Trả về nhầm tenant | Cách ràng buộc tenant, issuer và client trong giao dịch |
+| Keycloak reports invalid redirect URI | Selected client, registered callbacks, public URL, and encoding |
+| Password entered, but callback reports missing state | Correlation cookie, transaction store, path/domain, multiple tabs, or expiration |
+| Token endpoint returns `invalid_grant` | Used/expired code, redirect URI, PKCE verifier, or transaction mismatch |
+| Token endpoint returns client auth error | Authentication method, client identifier, and corresponding secret/key |
+| Fails only in multi-node deployments | Whether transactions are shared, routing, TTL, and rolling node replacements |
+| Loop between application and Keycloak | Application session not saved/sent, or callback errors converted into infinite login restarts |
+| Login succeeds, but API returns 403 | Audience, resource permissions, and authorization policy |
+| Wrong tenant returned | How tenant, issuer, and client are bound inside the transaction |
 
-Nếu `redirect_uri` ban đầu không được Keycloak chấp nhận, Keycloak không nên chuyển hướng lỗi đến chính địa chỉ chưa được tin cậy đó. Vì thế lỗi có thể xuất hiện ngay tại Keycloak thay vì đến callback. Cần phân biệt trường hợp này với lỗi xác thực đã được trả về callback hợp lệ.
+If the initial `redirect_uri` is not accepted by Keycloak, Keycloak should not redirect the error back to that untrusted address. Thus the error may appear directly at Keycloak rather than reaching the callback. Distinguish this case from authentication errors returned to a valid callback.
 
-Log nên ghi mã lỗi được kiểm soát, bước thất bại, client/tenant được chọn và mã tương quan nội bộ. Không ghi toàn bộ callback URL, authorization code, token, client secret hoặc PKCE verifier. Khi dùng công cụ mạng của trình duyệt để điều tra, phải bảo vệ dữ liệu bắt được như dữ liệu nhạy cảm.
+Logs should record controlled error codes, the failing step, selected client/tenant, and an internal correlation ID. Do not log full callback URLs, authorization codes, tokens, client secrets, or PKCE verifiers. When using browser network tools to investigate, protect captured data as sensitive information.
 
-Một lượt kiểm tra thực tế có thể lần theo bốn câu hỏi:
+A practical check can follow four questions:
 
-1. Ứng dụng đã phát đi authorization request cho đúng issuer và client chưa?
-2. Trình duyệt đã đến đúng callback kèm đúng cơ chế tương quan chưa?
-3. Bên xử lý callback đã đổi code và xác minh kết quả thành công chưa?
-4. Phiên ứng dụng đã được thiết lập và gửi ở yêu cầu trang đích chưa?
+1. Did the application issue the authorization request to the right issuer and client?
+2. Did the browser reach the right callback with the proper correlation mechanism?
+3. Did the callback handler exchange the code and validate the result successfully?
+4. Was the application session established and sent on the request to the destination page?
 
-Việc xác định đúng bước đứt gãy giúp tránh thay đổi ngẫu nhiên cấu hình redirect, CORS và cookie cùng lúc.
+Pinpointing the exact failing step avoids changing redirect, CORS, and cookie settings blindly all at once.
 
-## 15. Ví dụ xử lý callback ở mức thiết kế
+## 15. Design-Level Callback Handling Example
 
-Mã giả sau mô tả ranh giới trách nhiệm, không thay thế thư viện OIDC:
+The following pseudocode illustrates responsibility boundaries and does not replace an OIDC library:
 
 ```text
 function handleCallback(request):
@@ -411,6 +411,6 @@ function handleCallback(request):
     return setSessionCookieAndRedirect(session, tx.safeReturnPath)
 ```
 
-`findForBrowser` không chỉ là tìm bản ghi bằng state do bên gọi tự khai; nó bao hàm ràng buộc với cơ chế tương quan đã lưu khi bắt đầu. `claimOnce` biểu diễn thao tác nguyên tử chống xử lý đồng thời. Khi trao đổi token hay xác minh thất bại, ứng dụng cần kết thúc hoặc vô hiệu hóa giao dịch theo thiết kế và cho phép bắt đầu lại, không tạo phiên một phần.
+`findForBrowser` is not merely looking up a record by a caller-supplied state; it implies binding to the correlation mechanism saved at initiation. `claimOnce` represents an atomic operation preventing concurrent processing. When token exchange or verification fails, the application must terminate or invalidate the transaction as designed and allow restarting, without creating a partial session.
 
-Bất biến quan trọng của toàn bộ luồng là: **chỉ tạo phiên ứng dụng sau khi đã nối được yêu cầu khởi tạo, callback, kết quả token và issuer/client dự kiến thành cùng một giao dịch hợp lệ**. Redirect giúp người dùng đi qua hệ thống danh tính; các bước xác minh sau callback mới biến kết quả đó thành một phiên ứng dụng có thể tin cậy.
+The critical invariant of the entire flow is: **create an application session only after tying the initiation request, callback, token result, and expected issuer/client into the same valid transaction**. Redirecting guides the user through the identity system; post-callback verification steps turn that result into a trustworthy application session.

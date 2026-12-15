@@ -1,39 +1,39 @@
-# Authorization theo tenant
+# Tenant-Based Authorization
 
-Một nền tảng SaaS phục vụ hai doanh nghiệp **Anpha** và **Beta**. Minh là quản trị viên tại Anpha nhưng chỉ có quyền xem dữ liệu ở Beta. Minh đăng nhập thành công, nhận access token hợp lệ có scope `orders:read` rồi gọi `GET /tenants/beta/orders/42`. Có nên trả đơn hàng 42 không?
+A SaaS platform serves two companies, **Alpha** and **Beta**. Minh is an administrator at Alpha, yet holds only viewer permissions at Beta. Minh signs in successfully, receives a valid access token with scope `orders:read`, and calls `GET /tenants/beta/orders/42`. Should order 42 be returned?
 
-**Chưa đủ cơ sở để cho phép.** API phải chứng minh ba điều: token thật sự hợp lệ và dành cho API; Minh có quyền đọc đơn **trong tenant Beta**; đơn 42 thuộc Beta và Minh được xem đúng đơn đó. Việc là admin tại Anpha hoặc có scope đọc đơn không trao quyền truy cập mọi dữ liệu của Beta.
+**There is not enough basis to allow it.** The API must prove three things: the token is genuinely valid and intended for this API; Minh has permission to read orders **within tenant Beta**; and order 42 belongs to Beta and Minh is allowed to view that exact order. Being an admin at Alpha or holding an order-reading scope does not grant access to all of Beta's data.
 
-Bài thuộc phần **Authorization** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Mục tiêu là nối mô hình tin cậy và vòng đời token JWT/opaque, access/refresh token trong OAuth 2.0/OIDC với **ranh giới dữ liệu và quyền của mỗi tenant**. Chúng ta sẽ xét phát hành, kiểm tra `iss`/`aud`/`scope`, chọn tenant, kiểm membership, cô lập dữ liệu, thu hồi quyền và phòng chống token bị đánh cắp/phát lại.
+This lesson belongs to the **Authorization** section of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its goal is to connect trust models and JWT/opaque, access/refresh token lifecycles in OAuth 2.0/OIDC with **per-tenant data and permission boundaries**. We will examine issuance, verifying `iss`/`aud`/`scope`, tenant selection, membership checks, data isolation, permission revocation, and preventing stolen/replayed tokens.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt user, client/service principal, tenant, membership, role theo tenant, OAuth scope và quyền đối với tài nguyên.
-- Mô tả cách ràng buộc tenant context với access token và cách API kiểm tenant của URL, token và bản ghi.
-- Thiết kế authorization cho người dùng thuộc nhiều tenant, đổi tenant, API Gateway và service-to-service.
-- Chặn cross-tenant access, IDOR/BOLA ngay cả khi token có chữ ký và scope hợp lệ.
-- Kiểm thử các đường rò qua truy vấn, cache, search, background job, file, queue và vòng đời quyền.
+- Distinguish user, client/service principal, tenant, membership, per-tenant roles, OAuth scopes, and resource permissions.
+- Describe how tenant context binds to access tokens and how APIs verify the tenant across URL, token, and record.
+- Design authorization for multi-tenant users, tenant switching, API Gateways, and service-to-service calls.
+- Prevent cross-tenant access and IDOR/BOLA even when tokens carry valid signatures and scopes.
+- Test leakage vectors across queries, caches, search, background jobs, files, queues, and entitlement lifecycles.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational Concepts
 
-**Tenant** là ranh giới cô lập logic/quản trị của một khách hàng, tổ chức hoặc đơn vị nghiệp vụ. Nó có thể dùng chung ứng dụng và database với tenant khác, hoặc có schema/database riêng. Cách lưu dữ liệu khác nhau nhưng **mỗi request đều phải được kiểm quyền theo tenant**.
+A **tenant** is the logical/administrative isolation boundary for a customer, organization, or business unit. It may share an application and database with other tenants, or have its own schema/database. Storage models vary, yet **every request must enforce tenant-based authorization**.
 
-| Khái niệm | Ví dụ | Điều cần nhớ |
+| Concept | Example | Key Point to Remember |
 |---|---|---|
-| **Subject / principal** | `user-742`, `service-importer` | Chủ thể thực hiện hành động; có thể là người dùng hoặc dịch vụ. |
-| **Tenant** | `tenant-anpha`, `tenant-beta` | Phạm vi cô lập dữ liệu/quyền. |
-| **Membership** | `(user-742, tenant-beta)` | Quan hệ của chủ thể với tenant, có trạng thái và quyền riêng. |
-| **Tenant role** | `admin` tại Anpha, `viewer` tại Beta | Role phải gắn với tenant, không lan sang tenant khác. |
-| **Permission / policy** | `orders.read`, `orders.cancel` | Quy tắc cụ thể để được làm một thao tác. |
-| **OAuth scope** | `orders:read` | Phạm vi được Authorization Server cấp cho token; chưa chứng minh quyền trong từng tenant. |
-| **Audience (`aud`)** | `orders-api` | Resource Server được nhận access token; không đồng nghĩa tenant. |
-| **Issuer (`iss`)** | `https://login.example.com` | Nguồn phát hành token được API cấu hình để tin. |
-| **Active tenant** | `tenant-beta` | Tenant đang được yêu cầu/thực thi theo ngữ cảnh đáng tin cậy. |
-| **Resource tenant** | `order-42.tenant_id = tenant-beta` | Tenant thực sự sở hữu dữ liệu. |
+| **Subject / principal** | `user-742`, `service-importer` | Entity performing the action; can be a user or a service. |
+| **Tenant** | `tenant-anpha`, `tenant-beta` | Data/permission isolation boundary. |
+| **Membership** | `(user-742, tenant-beta)` | Subject's relationship with a tenant, carrying its own status and permissions. |
+| **Tenant role** | `admin` at Alpha, `viewer` at Beta | Roles must be bound to a tenant, never bleeding across tenants. |
+| **Permission / policy** | `orders.read`, `orders.cancel` | Specific rule permitting an operation. |
+| **OAuth scope** | `orders:read` | Scope granted to the token by the Authorization Server; does not prove rights in every tenant. |
+| **Audience (`aud`)** | `orders-api` | Resource Server permitted to accept the access token; not synonymous with tenant. |
+| **Issuer (`iss`)** | `https://login.example.com` | Token-issuing authority configured as trusted by the API. |
+| **Active tenant** | `tenant-beta` | Tenant currently requested/executed under trusted context. |
+| **Resource tenant** | `order-42.tenant_id = tenant-beta` | Tenant that actually owns the data. |
 
-Ví dụ dữ liệu:
+Data example:
 
 ~~~text
 user-742:
@@ -46,19 +46,19 @@ orders:
   order-93:  tenant-anpha
 ~~~
 
-Nếu code lưu `user-742 -> admin` rồi áp dụng role này cho mọi tenant thì đã xóa bỏ ranh giới quan trọng. Mối quan hệ đúng là **`(principal, tenant) -> role/permissions`**.
+If code stores `user-742 -> admin` and applies that role across all tenants, it erases a critical boundary. The proper relationship is **`(principal, tenant) -> role/permissions`**.
 
-### 2.1. Authentication, token validation và authorization khác nhau
+### 2.1. Authentication, Token Validation, and Authorization Differ
 
-- **Authentication** trả lời “đây là ai?” qua mật khẩu, MFA, passkey hoặc cơ chế xác thực thích hợp.
-- **Token validation** trả lời “token có do issuer được tin phát hành, còn hiệu lực và dành cho API này không?”.
-- **Authorization theo tenant** trả lời “chủ thể có được thao tác trên tài nguyên này **ở tenant mục tiêu** hay không?”.
+- **Authentication** answers "who is this?" via password, MFA, passkey, or suitable authentication mechanism.
+- **Token validation** answers "was the token issued by a trusted issuer, still valid, and intended for this API?".
+- **Tenant-based authorization** answers "is this subject allowed to act on this resource **in the target tenant**?".
 
-MFA mạnh không cho phép bỏ qua tenant policy. JWT hợp lệ không tự bảo đảm người dùng có quyền với mọi đơn hàng. Token dành cho API A không thể dùng tại API B chỉ vì cả hai dùng chung Authorization Server.
+Strong MFA does not permit bypassing tenant policies. A valid JWT does not guarantee the user has rights to every order. A token for API A cannot be used at API B merely because both share the same Authorization Server.
 
-## 3. Bất biến bảo mật khi cấp quyền theo tenant
+## 3. Security Invariants When Authorizing by Tenant
 
-Với mô hình **token gắn một active tenant**, quyết định cho phép có thể mô tả:
+In a **token bound to a single active tenant** model, the allow decision can be expressed as:
 
 ~~~text
 ALLOW =
@@ -73,49 +73,49 @@ ALLOW =
     AND business_and_risk_checks_pass
 ~~~
 
-Không phải mọi hệ thống bắt buộc dùng token gắn một active tenant. Một số hệ thống dùng access token chỉ định danh principal, rồi tra membership theo tenant của request. Với mô hình đó, thay phép so sánh `request_tenant == token_tenant` bằng **phép kiểm có căn cứ rằng principal được phép làm hành động tại target tenant**. Điều bất biến không đổi là **resource tenant phải trùng tenant đã được cấp quyền**, và quyền tại tenant A không mở rộng sang B.
+Not every system must bind a token to a single active tenant. Some issue access tokens that only identify the principal, then query membership for the request's tenant. In that model, replace `request_tenant == token_tenant` with a **verified check that the principal is authorized to act in the target tenant**. The invariant remains unchanged: **the resource tenant must match an authorized tenant**, and privileges in tenant A never extend to B.
 
-Hai sai lầm thường gặp:
+Two common mistakes:
 
-1. Chỉ kiểm `scope: orders:read` mà không tra quyền tại tenant.
-2. Chỉ kiểm membership tenant mà không kiểm bản ghi có thuộc tenant đó hoặc có nằm trong phạm vi quyền của người dùng hay không.
+1. Checking only `scope: orders:read` without looking up tenant-level permissions.
+2. Checking only tenant membership without verifying whether the record belongs to that tenant or falls within the user's permission scope.
 
-Một người có thể là member tenant Beta nhưng không được đọc đơn của team khác trong Beta. Đây là lý do **resource-level authorization** vẫn cần thiết.
+Someone can be a member of tenant Beta yet not allowed to read another team's orders within Beta. That is why **resource-level authorization** remains necessary.
 
-## 4. Tenant của request đến từ đâu?
+## 4. Where Does the Request's Tenant Come From?
 
-| Nguồn | Ví dụ | Mức tin cậy |
+| Source | Example | Trust Level |
 |---|---|---|
-| URL path/query | `/tenants/tenant-beta/orders` | Client có thể thay đổi; chỉ là tenant *được yêu cầu*. |
-| Subdomain | `beta.example.com` | Có ích để định tuyến, chưa tự chứng minh quyền. |
-| Request header | `X-Tenant-Id: tenant-beta` | Không đáng tin nếu do client tự gửi. |
-| Request body | `{"tenantId":"tenant-beta"}` | Không đáng tin trước khi kiểm quyền. |
-| Claim token đã xác minh | `"tenant_id":"tenant-beta"` | Có thể tin theo hợp đồng với issuer và chính sách freshness. |
-| Introspection đáng tin cậy | `active=true` và metadata tenant | Có thể dùng khi AS công bố và Resource Server kiểm đúng. |
-| Membership/permission backend | Bảng `user_tenant_memberships` hoặc PDP | Nguồn kiểm quyền hiện tại khi được bảo vệ phù hợp. |
-| `tenant_id` trong database | `orders.tenant_id` | Căn cứ xác định bản ghi thuộc tenant nào. |
+| URL path/query | `/tenants/tenant-beta/orders` | Client can alter; only indicates the *requested* tenant. |
+| Subdomain | `beta.example.com` | Useful for routing; does not prove permission by itself. |
+| Request header | `X-Tenant-Id: tenant-beta` | Untrusted if supplied directly by the client. |
+| Request body | `{"tenantId":"tenant-beta"}` | Untrusted before permission checks. |
+| Verified token claim | `"tenant_id":"tenant-beta"` | Trustworthy per issuer contract and freshness policy. |
+| Trusted introspection | `active=true` and tenant metadata | Usable when published by AS and checked properly by Resource Server. |
+| Membership/permission backend | `user_tenant_memberships` table or PDP | Source of current entitlements when appropriately protected. |
+| `tenant_id` in database | `orders.tenant_id` | Authoritative source of which tenant owns the record. |
 
-**Không bao giờ lấy tenant ID do client gửi làm bằng chứng cấp quyền.** Backend phải đối chiếu tenant được yêu cầu với ngữ cảnh đã được xác minh và phép kiểm quyền.
+**Never treat a client-supplied tenant ID as proof of authorization.** The backend must compare the requested tenant against verified context and permission checks.
 
-### 4.1. Token gắn một active tenant
+### 4.1. Single-Active-Tenant Token
 
-Authorization Server (AS) có thể cấp token sau khi người dùng chọn tenant Beta và AS đã xác thực membership tại Beta. Access token có `tenant_id=tenant-beta`. Khi người dùng gọi `/tenants/tenant-anpha/...` với token Beta, API từ chối. Nếu muốn đổi sang Anpha, client dùng cơ chế được AS hỗ trợ để lấy token/ngữ cảnh Anpha sau khi AS kiểm quyền.
+The Authorization Server (AS) may issue a token after the user selects tenant Beta and the AS verifies membership in Beta. The access token contains `tenant_id=tenant-beta`. When the user calls `/tenants/tenant-anpha/...` with the Beta token, the API denies it. To switch to Alpha, the client uses an AS-supported mechanism to obtain an Alpha token/context after the AS verifies permissions.
 
-Ưu điểm: dễ phát hiện mismatch, scope và role có thể thu hẹp cho một tenant, giảm khả năng vô tình dùng quyền tenant khác. Hạn chế: thêm công việc lúc chuyển tenant; claims có thể lỗi thời khi membership/role bị thu hồi.
+Pros: easy to detect mismatches, scopes and roles can be narrowed to one tenant, lowers risk of accidental cross-tenant privilege use. Cons: extra work when switching tenants; claims can go stale if membership/roles are revoked.
 
-### 4.2. Token dùng cho nhiều tenant hoặc không có tenant claim
+### 4.2. Multi-Tenant or Tenantless Tokens
 
-Một số thiết kế đưa danh sách tenant vào token, số khác chỉ phát token định danh principal và để API tra membership. Trong trường hợp này, API phải xác định target tenant một cách rõ ràng từ request/resource, kiểm membership và **role của principal tại target tenant**. Không được suy ra quyền từ role của tenant đang mở trên giao diện hoặc role nằm ngoài tenant context.
+Some designs include a list of tenants in the token, while others issue tokens identifying only the principal and let the API look up memberships. In this case, the API must explicitly determine the target tenant from the request/resource, verify membership, and check the **principal's role in the target tenant**. Never infer permissions from whichever tenant is open in the UI or roles outside the target tenant context.
 
-Danh sách membership trong JWT có thể trở nên cũ. Hệ thống nhiều quyền nhạy cảm nên cân nhắc tra trạng thái hiện tại, token TTL ngắn hoặc cơ chế thu hồi.
+Membership lists inside a JWT can become stale. Systems handling sensitive privileges should consider checking current state, short token TTLs, or revocation mechanisms.
 
-### 4.3. Xác định tenant mục tiêu
+### 4.3. Determining the Target Tenant
 
-Với `GET /tenants/{tenantId}/orders/{id}`, path nói tenant đang được yêu cầu. Với `GET /orders/{id}`, backend phải dùng tenant context đã kiểm hoặc tìm tenant sở hữu resource theo cách đáng tin cậy rồi kiểm membership. Không được đặt tenant theo body từ client để bỏ qua tenant thực sự của bản ghi.
+For `GET /tenants/{tenantId}/orders/{id}`, the path specifies the requested tenant. For `GET /orders/{id}`, the backend must use the verified tenant context or look up the resource's owning tenant reliably before verifying membership. Never set the tenant from a client body to bypass the record's actual tenant.
 
-## 5. JWT access token mang tenant context
+## 5. JWT Access Token Carrying Tenant Context
 
-AS có thể phát hành JWT access token minh họa sau:
+An AS might issue the following illustrative JWT access token:
 
 ~~~json
 {
@@ -133,29 +133,29 @@ AS có thể phát hành JWT access token minh họa sau:
 }
 ~~~
 
-`tenant_id` và `tenant_roles` là **claim tùy biến trong hợp đồng AS–Resource Server**, không phải claim OAuth/OIDC có ngữ nghĩa bắt buộc ở mọi hệ thống. Số lượng và tên các claim còn lại tùy hồ sơ JWT mà issuer sử dụng. Không suy đoán cấu trúc token bằng cách tách chuỗi hoặc giải mã Base64URL mà chưa kiểm mật mã.
+`tenant_id` and `tenant_roles` are **custom claims under the AS–Resource Server contract**, not OAuth/OIDC claims with mandatory semantics in every system. The number and names of remaining claims depend on the JWT profile used by the issuer. Never guess token structure by splitting strings or Base64URL-decoding without cryptographic verification.
 
-API cần xác minh:
+The API must verify:
 
-1. Đây là **access token** đúng hồ sơ được Resource Server chấp nhận; không dùng ID token hoặc refresh token như access token.
-2. `iss` thuộc tập issuer đáng tin; khóa JWKS/thuật toán xác minh được ràng buộc đúng issuer, không tùy ý tải khóa từ URL trong header token.
-3. Chữ ký hợp lệ, `aud` chứa `orders-api`, `exp` và `nbf` hợp lệ; kiểm các claim bắt buộc theo hồ sơ token.
-4. `tenant_id` đúng ngữ nghĩa hợp đồng, khớp tenant mà request cần truy cập theo mô hình single-active-tenant.
-5. Scope, role/policy tenant và quyền trên resource đều cho phép hành động; cân nhắc quyền đã bị thu hồi.
+1. It is an **access token** matching the profile accepted by the Resource Server; never use an ID token or refresh token as an access token.
+2. `iss` belongs to the trusted issuer set; JWKS keys/verification algorithms are bound to the right issuer, never fetching keys arbitrarily from a URL in the token header.
+3. Valid signature, `aud` contains `orders-api`, valid `exp` and `nbf`; verify mandatory claims per token profile.
+4. `tenant_id` follows contract semantics and matches the tenant the request needs to access under the single-active-tenant model.
+5. Scope, tenant role/policy, and resource-level permissions all permit the action; account for revoked entitlements.
 
-**Chữ ký JWT bảo đảm tính toàn vẹn, không mã hóa payload.** Không đưa dữ liệu nội bộ nhạy cảm hoặc danh sách quyền quá rộng vào token nếu không cần thiết.
+**JWT signatures guarantee integrity, not payload encryption.** Avoid placing sensitive internal data or overly broad permission lists in tokens unless necessary.
 
-### 5.1. Phân biệt tenant và audience
+### 5.1. Distinguishing Tenant and Audience
 
-Giả sử API đơn hàng và API thanh toán cùng phục vụ tenant Beta. Access token có `aud=payments-api` và `tenant_id=tenant-beta` không thể được dùng để gọi `orders-api`: **đúng tenant nhưng sai audience**.
+Suppose both Orders API and Payments API serve tenant Beta. An access token with `aud=payments-api` and `tenant_id=tenant-beta` cannot be used to call `orders-api`: **right tenant, wrong audience**.
 
-Ngược lại, token `aud=orders-api` và `tenant_id=tenant-anpha` không được dùng cho đơn hàng Beta: **đúng audience nhưng sai tenant**.
+Conversely, a token with `aud=orders-api` and `tenant_id=tenant-anpha` cannot be used for Beta's orders: **right audience, wrong tenant**.
 
-Chỉ khi cả hai phù hợp, API mới tiếp tục kiểm scope, membership và quyền bản ghi.
+Only when both match does the API proceed to verify scope, membership, and record-level permissions.
 
-### 5.2. Opaque token và introspection
+### 5.2. Opaque Tokens and Introspection
 
-Access token có thể là chuỗi opaque. Resource Server dùng cơ chế tra cứu hoặc OAuth 2.0 Token Introspection với AS đáng tin cậy:
+Access tokens can be opaque strings. The Resource Server uses a lookup or OAuth 2.0 Token Introspection with a trusted AS:
 
 ~~~json
 {
@@ -169,49 +169,49 @@ Access token có thể là chuỗi opaque. Resource Server dùng cơ chế tra c
 }
 ~~~
 
-Phản hồi trên là ví dụ về metadata đã được hệ thống thống nhất. Ngoài `active`, các trường phụ thuộc AS. Resource Server phải gọi endpoint qua TLS, xác thực đúng kênh/đối tượng gọi khi yêu cầu, kiểm `active` và metadata trước khi cấp quyền.
+The response above illustrates agreed-upon metadata. Beyond `active`, fields depend on the AS. The Resource Server must call the endpoint over TLS, authenticate the caller properly when required, and check `active` plus metadata before granting access.
 
-**`active=true` không phải quyền truy cập mọi tenant**. Hệ thống vẫn cần tenant, scope và resource-level checks. Cache introspection giúp giảm độ trễ nhưng có thể khiến quyền bị thu hồi vẫn được chấp nhận trong cửa sổ cache.
+**`active=true` does not grant access to every tenant.** The system still requires tenant, scope, and resource-level checks. Caching introspection reduces latency, yet can allow revoked permissions to remain accepted during the cache window.
 
-### 5.3. Vì sao ID token và refresh token không dùng ở API?
+### 5.3. Why Are ID Tokens and Refresh Tokens Not Used at APIs?
 
-- **ID token** của OIDC mô tả kết quả đăng nhập, thường có `aud` là `client_id`, ví dụ `shop-web`. Nó dành cho OIDC Client và không là bằng chứng ủy quyền để gọi `orders-api`.
-- **Refresh token** dành cho client gửi đến **token endpoint của AS** nhằm xin access token mới; không gửi cho API nghiệp vụ.
-- Chỉ **access token dành cho đúng Resource Server** mới được API xét để cấp quyền, và còn phải kiểm tenant.
+- OIDC **ID tokens** describe the login event and usually set `aud` to `client_id`, such as `shop-web`. They are meant for the OIDC Client and are not authorization proof to call `orders-api`.
+- **Refresh tokens** are sent by clients to the **AS token endpoint** to obtain new access tokens; never send them to business APIs.
+- Only an **access token intended for the right Resource Server** may be evaluated by the API, and tenant checks still apply.
 
-## 6. Luồng end-to-end: từ đăng nhập đến truy vấn dữ liệu
+## 6. End-to-End Flow: From Sign-In to Data Query
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as SaaS Client
     participant AS as Authorization Server
     participant API as Orders API
     participant P as Membership/Policy
     participant DB as Orders DB
-    U->>C: Đăng nhập và chọn tenant Beta
-    C->>AS: Authorization Code + PKCE, yêu cầu tenant context
-    AS->>AS: Xác thực, kiểm membership Beta
+    U->>C: Sign in and select tenant Beta
+    C->>AS: Authorization Code + PKCE, request tenant context
+    AS->>AS: Authenticate, check Beta membership
     AS-->>C: Authorization code
-    C->>AS: Đổi code + PKCE verifier
-    AS-->>C: Access token cho orders-api, tenant-beta
+    C->>AS: Exchange code + PKCE verifier
+    AS-->>C: Access token for orders-api, tenant-beta
     C->>API: GET /tenants/tenant-beta/orders/42 + Bearer
-    API->>API: Xác minh token, iss, aud, exp, scope
-    API->>API: So tenant path với context đã xác minh
-    API->>P: user-742 được đọc đơn ở Beta?
+    API->>API: Verify token, iss, aud, exp, scope
+    API->>API: Compare path tenant with verified context
+    API->>P: Can user-742 read orders in Beta?
     P-->>API: Allow/Deny
-    API->>DB: Tìm order WHERE tenant_id=Beta AND id=42
-    DB-->>API: Bản ghi hoặc không có kết quả
-    API->>API: Kiểm quyền trên đơn hàng cụ thể
-    API-->>C: 200, 403 hoặc 404 theo kết quả
+    API->>DB: Query order WHERE tenant_id=Beta AND id=42
+    DB-->>API: Record or no result
+    API->>API: Check permissions on specific order
+    API-->>C: 200, 403, or 404 per result
 ~~~
 
-**Lưu ý:** OAuth 2.0 không định nghĩa một tham số `tenant` chung bắt buộc cho mọi Authorization Server. Cơ chế chọn tenant khi authorize và phát token là hợp đồng cụ thể của hệ thống; client yêu cầu ngữ cảnh, AS quyết định có cấp hay không.
+**Note:** OAuth 2.0 does not define a single universal mandatory `tenant` parameter across all Authorization Servers. Tenant selection during authorization and token issuance is a system-specific contract; the client requests context, and the AS decides whether to grant it.
 
-### 6.1. Ba phép so sánh cần giữ đúng
+### 6.1. Three Comparisons That Must Hold
 
-Trong mô hình active tenant, API cần bảo đảm:
+In the active-tenant model, the API must enforce:
 
 ~~~text
 request.tenant_id == verified_access_token.tenant_id
@@ -219,34 +219,34 @@ resource.tenant_id == verified_access_token.tenant_id
 policy.can(principal, verified_access_token.tenant_id, action, resource)
 ~~~
 
-Token hợp lệ với đúng issuer và audience chỉ là điều kiện đầu. Nếu resource thuộc tenant khác, request phải thất bại dù ID được đoán đúng hoặc người dùng là admin ở tenant hiện hành.
+A valid token with the right issuer and audience is only the first condition. If the resource belongs to another tenant, the request must fail even if the ID was guessed accurately or the user is an admin in the current tenant.
 
-## 7. Policy theo tenant: RBAC, ABAC và ReBAC
+## 7. Per-Tenant Policies: RBAC, ABAC, and ReBAC
 
-| Mô hình | Áp dụng tại tenant | Ví dụ |
+| Model | Applied per Tenant | Example |
 |---|---|---|
-| **RBAC** | Vai trò gắn với membership trong tenant | Minh là `admin` tại Anpha nhưng `viewer` tại Beta |
-| **ABAC** | Kiểm thuộc tính principal, resource, tenant và ngữ cảnh | Chỉ sửa đơn thuộc department người dùng, trước trạng thái khóa |
-| **ReBAC** | Kiểm quan hệ user–team–project–resource | Chỉ nhóm phụ trách đơn mới được xem thông tin khách hàng |
+| **RBAC** | Roles bound to tenant membership | Minh is `admin` in Alpha yet `viewer` in Beta |
+| **ABAC** | Check attributes of principal, resource, tenant, and context | Only edit orders in user's department, before locked state |
+| **ReBAC** | Check user–team–project–resource relationships | Only the team handling the order can view customer details |
 
-Scope `orders:write` có thể được AS cấp cho client, nhưng nếu Minh là `viewer` tại Beta thì API **không được** cho phép xóa đơn ở Beta. Ngược lại, Minh có role admin ở Anpha mà token thiếu scope cho endpoint thì cũng không được gọi endpoint đó.
+Scope `orders:write` may be granted to the client by the AS, yet if Minh is a `viewer` in Beta, the API **must not** allow deleting orders in Beta. Conversely, if Minh holds an admin role in Alpha while the token lacks the scope for the endpoint, that endpoint still cannot be called.
 
-### 7.1. Policy matrix minh họa
+### 7.1. Illustrative Policy Matrix
 
-| Principal / tenant | Scope token | Role tại tenant | Hành động | Kết quả |
+| Principal / Tenant | Token Scope | Role in Tenant | Action | Outcome |
 |---|---|---|---|---|
-| Minh / Anpha | `orders:read` | admin | Đọc đơn Anpha | Có thể cho phép nếu đúng ngữ cảnh và bản ghi |
-| Minh / Beta | `orders:read` | viewer | Đọc đơn Beta | Có thể cho phép sau kiểm ownership/team |
-| Minh / Beta | `orders:write` | viewer | Xóa đơn Beta | Từ chối vì permission tenant không đủ |
-| Minh / Gamma | `orders:read` | Không là member | Đọc đơn Gamma | Từ chối |
-| Service sao lưu / Beta | `backup:run` | Service permission Beta | Sao lưu Beta | Chỉ cho phép nếu policy service binding phù hợp |
-| Service sao lưu / Gamma | `backup:run` | Không có quyền Gamma | Sao lưu Gamma | Từ chối |
+| Minh / Alpha | `orders:read` | admin | Read Alpha order | May be allowed if context and record match |
+| Minh / Beta | `orders:read` | viewer | Read Beta order | May be allowed after ownership/team check |
+| Minh / Beta | `orders:write` | viewer | Delete Beta order | Denied due to insufficient tenant permission |
+| Minh / Gamma | `orders:read` | Not a member | Read Gamma order | Denied |
+| Backup service / Beta | `backup:run` | Beta service permission | Backup Beta | Allowed only if service binding policy matches |
+| Backup service / Gamma | `backup:run` | No Gamma permission | Backup Gamma | Denied |
 
-Nếu policy engine không sẵn sàng, tenant context thiếu hoặc membership không rõ, mặc định **deny** thay vì cấp quyền rộng hơn.
+If the policy engine is unavailable, tenant context is missing, or membership is unclear, default to **deny** rather than granting broader access.
 
-## 8. Thuật toán kiểm tra ở Resource Server
+## 8. Verification Algorithm at the Resource Server
 
-Pseudocode minh họa cho mô hình token gắn **một active tenant**:
+Illustrative pseudocode for a token bound to **one active tenant**:
 
 ~~~text
 function getOrder(request, tenantPath, orderId):
@@ -283,11 +283,11 @@ function getOrder(request, tenantPath, orderId):
     return 200, serializeAllowedFields(order)
 ~~~
 
-`verifyAccessToken` phải dùng thư viện JWT/introspection đã cấu hình chuẩn, không tự viết mã mật mã. Pseudocode chưa bao gồm xử lý lỗi, audit, rate limit và tất cả chính sách ứng dụng.
+`verifyAccessToken` must use a properly configured JWT/introspection library; never write custom cryptography. The pseudocode omits error handling, auditing, rate limiting, and full application policies.
 
-### 8.1. Ví dụ Spring Security
+### 8.1. Spring Security Example
 
-Giả sử ứng dụng đã cấu hình OAuth2 Resource Server để xác minh **issuer, audience, thuật toán và JWT claims**. Ví dụ controller ở mức minh họa:
+Assume the application has configured OAuth2 Resource Server to verify **issuer, audience, algorithms, and JWT claims**. Illustrative controller example:
 
 ~~~java
 @GetMapping("/tenants/{tenantId}/orders/{orderId}")
@@ -320,15 +320,15 @@ public OrderDto readOrder(
 }
 ~~~
 
-**Điều phải kiểm trong ứng dụng thật:**
+**What must be verified in a real application:**
 
-1. `@AuthenticationPrincipal Jwt` chỉ an toàn khi qua filter/decoder xác minh token; không tự chuyển payload client thành principal.
-2. `hasAuthority('SCOPE_orders:read')` kiểm scope, **không kiểm tenant**; do đó cần policy tenant trong service.
-3. `findByTenantIdAndId` phải thật sự lọc cả tenant và ID; kiểm định nghĩa repository, constraint/index.
-4. Chuyển logic kiểm quyền dùng chung vào domain/policy service để mọi endpoint áp dụng nhất quán.
-5. Với opaque token, lấy ngữ cảnh từ principal/introspection đã tin, không giả định luôn có `Jwt`.
+1. `@AuthenticationPrincipal Jwt` is safe only after passing through token-verifying filters/decoders; never convert a client payload into a principal manually.
+2. `hasAuthority('SCOPE_orders:read')` checks scope, **not tenant**; hence tenant policy is needed in the service.
+3. `findByTenantIdAndId` must genuinely filter both tenant and ID; check repository definitions, constraints/indexes.
+4. Move shared authorization logic into a domain/policy service so all endpoints enforce it consistently.
+5. With opaque tokens, obtain context from a trusted principal/introspection result rather than assuming a `Jwt` is always present.
 
-### 8.2. Bảo vệ tại SQL
+### 8.2. Protecting at the SQL Level
 
 ~~~sql
 SELECT id, tenant_id, owner_id, status
@@ -337,7 +337,7 @@ WHERE tenant_id = :authorized_tenant_id
   AND id = :order_id;
 ~~~
 
-Ngay cả lệnh ghi cũng phải giữ tenant boundary:
+Write statements must preserve the tenant boundary as well:
 
 ~~~sql
 UPDATE orders
@@ -347,13 +347,13 @@ WHERE tenant_id = :authorized_tenant_id
   AND status = :expected_status;
 ~~~
 
-Tham số `authorized_tenant_id` phải xuất phát từ ngữ cảnh đã được **xác minh và kiểm quyền**. Nếu client gửi `tenantId` trong body khi tạo đơn, backend phải đối chiếu hoặc bỏ giá trị đó theo hợp đồng; không tạo dữ liệu tùy ý trong tenant khác.
+The `:authorized_tenant_id` parameter must originate from a **verified and authorized** context. If a client sends `tenantId` in the body when creating an order, the backend must compare or discard that value per contract; never create arbitrary data in another tenant.
 
-## 9. Cô lập dữ liệu: database, join, RLS
+## 9. Data Isolation: Database, Joins, RLS
 
-### 9.1. Shared database/shared schema
+### 9.1. Shared Database / Shared Schema
 
-Các bảng dữ liệu của tenant thường có `tenant_id`. Mọi truy vấn, lọc, phân trang, aggregate, join, update, delete, export phải giữ tenant filter.
+Tenant data tables typically include `tenant_id`. Every query, filter, pagination, aggregate, join, update, delete, and export must retain the tenant filter.
 
 ~~~sql
 SELECT o.id, i.sku
@@ -364,48 +364,48 @@ JOIN order_items i
 WHERE o.tenant_id = :authorized_tenant_id;
 ~~~
 
-Một join chỉ bằng `order_id` có thể trộn dữ liệu nếu ID không duy nhất hoặc dữ liệu import không nhất quán. Khóa/index/foreign key ghép `(tenant_id, id)` giúp củng cố ranh giới.
+Joining solely on `order_id` can mix data if IDs are not unique or imported data is inconsistent. Composite keys/indexes/foreign keys on `(tenant_id, id)` help reinforce boundaries.
 
-**Row-Level Security (RLS)** của database có thể là lớp bảo vệ bổ sung. Nhưng ứng dụng phải đặt đúng tenant context trên transaction/kết nối, tránh rò context giữa requests trong connection pool; tài khoản database không được vô tình bypass policy. RLS không thay quyền nghiệp vụ trên từng bản ghi.
+Database **Row-Level Security (RLS)** can serve as an additional defense layer. However, the application must set the right tenant context on the transaction/connection, avoiding context leakage across requests in a connection pool; the database account must not inadvertently bypass policies. RLS does not replace business-level permissions on individual records.
 
-### 9.2. Mỗi tenant một schema/database
+### 9.2. Separate Schema or Database per Tenant
 
-Dù cô lập vật lý rõ hơn, backend vẫn cần **kiểm quyền trước khi chọn connection/schema/database**. Nếu client tự chọn schema, có thể xảy ra cross-tenant access dù dữ liệu được lưu riêng.
+Even with clearer physical isolation, the backend must still **check permissions before selecting a connection/schema/database**. If clients can choose the schema themselves, cross-tenant access can still occur despite isolated storage.
 
-### 9.3. Các nơi tenant context dễ bị mất
+### 9.3. Places Where Tenant Context Easily Gets Lost
 
-- **Cache:** key `order:{id}` hoặc `reports:last` có thể vô tình trả kết quả tenant khác. Dùng key có tenant và, khi cần, principal/quyền; định nghĩa invalidate theo tenant.
-- **Full-text/vector search:** bắt buộc filter tenant phía server và kiểm quyền trên kết quả.
-- **File/object storage:** signed URL, đường dẫn và quyền download phải được phát sau kiểm resource ownership; cân nhắc thời hạn URL.
-- **Report/export:** background job phải mang tenant context đáng tin cậy và tái kiểm khi chạy nếu chính sách yêu cầu.
-- **Queue/event:** consumer không tin tùy ý `tenant_id` trong message từ nguồn không được xác thực; xác định service/producer được phép tác động tenant nào.
-- **Batch & pagination:** mọi phần tử và count/aggregate phải giới hạn tenant; không rò số lượng hoặc metadata khách hàng khác.
-- **Audit & logging:** ghi tenant đã được xác minh, quyết định quyền và correlation ID; không ghi nguyên access/refresh token.
-- **Idempotency:** khóa chống gửi lặp nên gắn tenant và operation/principal phù hợp để không xung đột xuyên tenant.
+- **Cache:** keys like `order:{id}` or `reports:last` can accidentally return another tenant's results. Include tenant and, where needed, principal/permissions in keys; define per-tenant invalidation.
+- **Full-text/vector search:** enforce server-side tenant filters and check permissions on results.
+- **File/object storage:** signed URLs, paths, and download rights must be issued only after checking resource ownership; limit URL lifetimes.
+- **Reports/exports:** background jobs must carry a trusted tenant context and re-check at runtime if policy requires.
+- **Queues/events:** consumers must not blindly trust `tenant_id` in messages from unauthenticated sources; specify which services/producers may affect which tenants.
+- **Batch & pagination:** every item and count/aggregate must be tenant-scoped; never leak counts or metadata of other customers.
+- **Audit & logging:** record verified tenant, authorization decision, and correlation ID; never log raw access/refresh tokens.
+- **Idempotency:** deduplication keys should include tenant and operation/principal as appropriate to prevent cross-tenant collisions.
 
-## 10. Đổi tenant và quyền thay đổi theo thời gian
+## 10. Switching Tenants and Permissions Changing Over Time
 
-Một người có thể ở Anpha và Beta nhưng đang dùng access token `tenant_id=tenant-anpha`. Click “Chuyển sang Beta” trên UI hoặc sửa `X-Tenant-Id` không nâng quyền. Với thiết kế single-active-tenant, client cần lấy token/context cho Beta qua cơ chế đã được AS phê duyệt sau khi AS kiểm membership.
+A user may belong to both Alpha and Beta while holding an access token with `tenant_id=tenant-anpha`. Clicking "Switch to Beta" in the UI or tampering with `X-Tenant-Id` does not grant Beta privileges. In a single-active-tenant design, the client must obtain a Beta token/context via an AS-approved flow after the AS checks membership.
 
-Nếu thiết kế token không gắn tenant và tra quyền theo từng request, client có thể thay target tenant ở URL nhưng API vẫn **phải kiểm membership/role tại tenant mới**. Khi đổi tenant, client cần phân tách cache, state giao diện và tác vụ đang chạy để không đưa dữ liệu tenant cũ vào tenant mới.
+If tokens are tenant-agnostic and permissions are queried per request, the client can change the target tenant in the URL, yet the API **must still verify membership/role in the new tenant**. When switching tenants, the client must segregate caches, UI state, and in-flight tasks so data from the old tenant does not bleed into the new one.
 
-### 10.1. Role bị thu hồi sau khi token được cấp
+### 10.1. Role Revoked After Token Issuance
 
-Ví dụ admin xóa membership Beta của Minh lúc 10:05; JWT của Minh còn `exp` đến 10:15 và claim role cũ. Nếu API chỉ kiểm chữ ký cục bộ, nó có thể vẫn chấp nhận quyền cũ trong cửa sổ này.
+Suppose an admin removes Minh's Beta membership at 10:05; Minh's JWT still has `exp` at 10:15 and carries the old role claim. If the API only verifies the signature locally, it may still accept the old permissions during this window.
 
-Các lựa chọn dựa trên rủi ro:
+Risk-based options:
 
-1. Access token **TTL ngắn** để giới hạn độ trễ quyền.
-2. API tra membership/role hiện tại hoặc dùng token/policy version tại các hành động nhạy cảm.
-3. Opaque token + introspection, denylist hoặc cơ chế thu hồi có trạng thái; chú ý cache.
-4. Thu hồi refresh token/phiên để chặn xin token tiếp, nhưng **không mặc định** mọi access JWT đã cấp lập tức vô hiệu.
-5. Đồng bộ sự kiện thay đổi membership để invalidate cache, có cơ chế xử lý khi event chậm/thất lạc.
+1. **Short access token TTL** to bound permission staleness.
+2. API queries current membership/roles or uses token/policy versions for sensitive actions.
+3. Opaque tokens + introspection, denylist, or stateful revocation mechanisms; mind caching.
+4. Revoke refresh tokens/sessions to block further issuance, though **do not assume** already-issued access JWTs immediately become invalid.
+5. Synchronize membership change events to invalidate caches, with fallback handling if events are delayed or lost.
 
-Thời điểm **`iat` của access token mới** không tự chứng minh quyền tenant được kiểm lại trong refresh grant, trừ khi AS thực sự có chính sách đó.
+A new access token's **`iat`** timestamp does not by itself prove tenant permissions were re-checked during a refresh grant, unless the AS genuinely enforces that policy.
 
-## 11. Service-to-service và quản trị xuyên tenant
+## 11. Service-to-Service and Cross-Tenant Administration
 
-Với OAuth 2.0 `client_credentials`, principal thường là **ứng dụng/dịch vụ**, không phải end user. Dịch vụ sao lưu được gọi nội bộ không đồng nghĩa có quyền với toàn bộ tenant.
+With OAuth 2.0 `client_credentials`, the principal is typically an **application/service**, not an end user. A backup service called internally does not imply permission across all tenants.
 
 ~~~text
 principal = verifyAccessToken(token, audience="backup-api")
@@ -419,37 +419,37 @@ if not servicePolicy.canBackup(principal.clientId, tenant):
 runBackupRestrictedTo(tenant)
 ~~~
 
-Khi service A gọi service B, token phải có audience thích hợp cho B; không chuyển tiếp tùy tiện access token dành cho API khác. Nếu thực hiện thay mặt người dùng, có thể dùng cơ chế ủy quyền/token exchange mà AS hỗ trợ để bảo toàn subject, actor/client, audience, scope và tenant.
+When service A calls service B, the token must have an audience suitable for B; never arbitrarily forward access tokens intended for another API. If acting on behalf of a user, use an AS-supported delegation/token-exchange mechanism preserving subject, actor/client, audience, scope, and tenant.
 
-Quyền **platform-admin** hoặc thao tác nhiều tenant phải có cơ chế riêng: principal/permission chuyên biệt, xác thực đủ mạnh, lý do truy cập, giới hạn thời gian/phạm vi và audit. Không diễn giải `tenant_admin` của một tenant thành quyền quản trị toàn hệ thống.
+**Platform-admin** privileges or multi-tenant operations must have dedicated controls: specialized principal/permissions, strong authentication, access justification, time/scope limits, and auditing. Never interpret one tenant's `tenant_admin` as a system-wide administrator.
 
-### 11.1. API Gateway và forwarded identity
+### 11.1. API Gateway and Forwarded Identity
 
-Gateway có thể xác minh access token và truyền ngữ cảnh principal/tenant cho microservices, nhưng phía sau chỉ nên tin header từ **gateway đã được xác thực**. Phải loại bỏ header danh tính do client ngoài tự gửi, bảo vệ kết nối nội bộ và duy trì resource policy tại service sở hữu dữ liệu. `X-User-Id` hay `X-Tenant-Id` từ internet không phải bằng chứng đáng tin cậy.
+A gateway may validate access tokens and pass principal/tenant context to microservices, yet downstream services should trust headers only from an **authenticated gateway**. Strip externally supplied identity headers from clients, protect internal connections, and maintain resource policies in the data-owning service. `X-User-Id` or `X-Tenant-Id` from the internet is never trustworthy evidence.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Ví dụ | Hệ quả và cách sửa |
+| Mistake | Example | Consequence and Fix |
 |---|---|---|
-| **BOLA/IDOR** | Đổi `orderId` sang bản ghi tenant khác | Truy vấn bằng `tenant_id + id`, kiểm resource ownership |
-| **Tin tenant header/path** | Tự gửi `X-Tenant-Id: tenant-beta` | Luôn kiểm context token/membership |
-| **Role toàn cục** | Minh admin Anpha được xóa dữ liệu Beta | Gắn role với `(principal, tenant)` |
-| **Chỉ kiểm scope** | `orders:write` để sửa bất kỳ đơn nào | Thêm tenant policy và resource policy |
-| **Bỏ audience** | Token dành cho billing gọi orders | Buộc `aud` đúng API |
-| **ID token dùng tại API** | ID token đăng nhập được chấp nhận như access | Chỉ nhận access token đúng mục đích |
-| **Tin JWT payload chưa xác minh** | Client sửa `tenant_id` | Xác minh chữ ký, issuer, thuật toán và claims |
-| **Join không filter tenant** | Item của tenant khác lọt vào đơn | Join theo `tenant_id` và key chính |
-| **Cache không phân tenant** | Key `orders:list` cho mọi tenant | Phân key/permission theo tenant |
-| **Job mất context** | Export toàn bộ dữ liệu trên cron | Mang tenant context xuyên pipeline và kiểm lại |
-| **Quyền stale** | Member đã bị xóa, JWT còn hạn | TTL, refresh policy, revocation hoặc tra trạng thái |
-| **Default tenant không an toàn** | Claim tenant thiếu thì chọn `main` | Fail closed; không tự fallback |
-| **Wildcard admin tùy tiện** | `tenant=*` tự mở tất cả dữ liệu | Thiết kế global privilege riêng, audit |
+| **BOLA/IDOR** | Swapping `orderId` to another tenant's record | Query by `tenant_id + id`, check resource ownership |
+| **Trusting tenant header/path** | Client sends `X-Tenant-Id: tenant-beta` | Always verify token/membership context |
+| **Global roles** | Alpha admin Minh deletes Beta data | Bind roles to `(principal, tenant)` |
+| **Checking only scope** | `orders:write` used to edit any order | Add tenant policy and resource policy |
+| **Ignoring audience** | Token for billing calls orders | Require `aud` matching the exact API |
+| **Using ID token at API** | Sign-in ID token accepted as access token | Accept only purpose-matched access tokens |
+| **Trusting unverified JWT payload** | Client tampers with `tenant_id` | Verify signature, issuer, algorithm, and claims |
+| **Joins without tenant filter** | Another tenant's items leak into order | Join on `tenant_id` and primary key |
+| **Unpartitioned cache** | Key `orders:list` shared across tenants | Partition cache keys and permissions by tenant |
+| **Jobs dropping context** | Cron exports all tenants' data | Carry tenant context across pipeline and re-verify |
+| **Stale permissions** | Removed member's JWT still unexpired | TTL, refresh policy, revocation, or live state lookup |
+| **Unsafe default tenant** | Missing tenant claim falls back to `main` | Fail closed; never fall back implicitly |
+| **Arbitrary wildcard admin** | `tenant=*` opens all data | Design dedicated global privilege with audit |
 
-**403 hay 404?** Với token hợp lệ nhưng không có quyền, thông thường 403. Với bản ghi thuộc tenant khác, có thể trả 404 để tránh tiết lộ sự tồn tại; chính sách phải nhất quán và không rò dữ liệu trong error, count hoặc thời gian phản hồi. Token thiếu/hết hạn/không hợp lệ thường dẫn đến 401. Nếu chỉ thiếu scope, có thể dùng `insufficient_scope` theo OAuth Bearer.
+**403 or 404?** With a valid token lacking permission, usually 403. For records belonging to another tenant, 404 may be returned to avoid disclosing existence; policy must be consistent and never leak data via errors, counts, or response timing. Missing/expired/invalid tokens usually yield 401. If only scope is missing, `insufficient_scope` per OAuth Bearer may be used.
 
-## 13. Bài thực hành tình huống
+## 13. Scenario Practice
 
-Hệ thống quản lý hóa đơn có:
+An invoice management system has:
 
 ~~~text
 User: user-742
@@ -463,7 +463,7 @@ Access token:
   sub       = user-742
   tenant_id = tenant-beta
   scope     = invoices:read invoices:write
-  exp       = còn hiệu lực
+  exp       = unexpired
 
 Resources:
   invoice-100: tenant-beta,  draft
@@ -471,83 +471,83 @@ Resources:
   invoice-102: tenant-gamma, approved
 ~~~
 
-Áp dụng mô hình **single-active-tenant**; `billing_viewer` chỉ được đọc hóa đơn trong tenant của mình.
+Using the **single-active-tenant** model; `billing_viewer` may only read invoices in their own tenant.
 
-| Request | Kết luận | Lý do |
+| Request | Conclusion | Reason |
 |---|---|---|
-| `GET /tenants/tenant-beta/invoices/100` | Có thể cho phép | Token cho Beta, role đọc và resource thuộc Beta; vẫn cần policy bản ghi |
-| `PATCH /tenants/tenant-beta/invoices/100` | Từ chối | Role viewer không đủ dù token có scope ghi |
-| `GET /tenants/tenant-anpha/invoices/101` | Từ chối với token hiện tại | Token đang ở Beta; cần context/token Anpha hợp lệ |
-| `GET /tenants/tenant-beta/invoices/101` | Không trả dữ liệu | Invoice 101 thuộc Anpha |
-| `GET /tenants/tenant-gamma/invoices/102` | Từ chối | Không membership Gamma, sai tenant token |
-| `POST /tenants/tenant-beta/invoices` body có `tenant_id=tenant-gamma` | Từ chối hoặc bỏ giá trị body theo hợp đồng | Tenant được gán từ context đã xác minh |
+| `GET /tenants/tenant-beta/invoices/100` | May be allowed | Token is for Beta, read role and resource belong to Beta; record policy still applies |
+| `PATCH /tenants/tenant-beta/invoices/100` | Denied | Viewer role is insufficient even though token has write scope |
+| `GET /tenants/tenant-anpha/invoices/101` | Denied with current token | Token is scoped to Beta; needs valid Alpha context/token |
+| `GET /tenants/tenant-beta/invoices/101` | Return no data | Invoice 101 belongs to Alpha |
+| `GET /tenants/tenant-gamma/invoices/102` | Denied | No Gamma membership, mismatched token tenant |
+| `POST /tenants/tenant-beta/invoices` with body `tenant_id=tenant-gamma` | Deny or ignore body value per contract | Tenant is assigned from verified context |
 
-### 13.1. Ma trận kiểm thử âm tính
+### 13.1. Negative Test Matrix
 
-1. Token đúng chữ ký nhưng **sai issuer**, sai audience, hết hạn, tenant claim thiếu.
-2. Payload `tenant_id`/role bị sửa mà không ký lại: phải từ chối.
-3. Token Anpha gọi path Beta hoặc giả header `X-Tenant-Id: beta`.
-4. User admin Anpha, viewer Beta: không được dùng quyền admin của Anpha ở Beta.
-5. ID bản ghi Anpha dùng trong endpoint Beta: không rò dữ liệu qua result/error/cache.
-6. Scope đủ nhưng user không còn membership Beta hoặc tenant Beta bị khóa.
-7. Service token dùng `client_credentials` bị gán nhầm quyền của user.
-8. Batch/search/export/report trả lẫn bản ghi và số lượng của tenant khác.
-9. Cache được ghi từ tenant Anpha phải không được đọc từ Beta với key tương đương.
-10. Token bị thu hồi, refresh token rotation và quyền vừa thay đổi phải tuân thủ cửa sổ hiệu lực đã thiết kế.
-11. Background job bắt đầu ở Beta nhưng tenant bị khóa trước khi job chạy.
-12. API Gateway nhận header identity giả từ internet: downstream không được tin.
+1. Validly signed token, yet **wrong issuer**, wrong audience, expired, or missing tenant claim.
+2. Tampered `tenant_id`/role payload without re-signing: must reject.
+3. Alpha token calling Beta path or spoofing header `X-Tenant-Id: beta`.
+4. User is admin in Alpha, viewer in Beta: must not use Alpha admin rights in Beta.
+5. Alpha record ID used in Beta endpoint: no data leaked via result/error/cache.
+6. Sufficient scope, yet user no longer holds Beta membership or Beta tenant is locked.
+7. Service token using `client_credentials` mistakenly granted user permissions.
+8. Batch/search/export/reports mixing records and counts from other tenants.
+9. Cache populated from tenant Alpha must not be read from Beta under an equivalent key.
+10. Revoked tokens, refresh token rotation, and newly changed permissions must honor designed validity windows.
+11. Background job starts in Beta, then tenant is locked before job execution.
+12. API Gateway receives forged identity headers from the internet: downstream must not trust them.
 
-### 13.2. Câu hỏi tự kiểm tra
+### 13.2. Self-Check Questions
 
-**Câu 1.** JWT đúng issuer, audience và scope; claim `tenant_id=tenant-anpha`. Request tới `/tenants/tenant-beta` có được phép không?  
-**Không** trong mô hình active tenant. Phải cấp/kiểm ngữ cảnh Beta đúng chính sách.
+**Q1.** A JWT has valid issuer, audience, and scope; claim `tenant_id=tenant-anpha`. Is a request to `/tenants/tenant-beta` allowed?  
+**No** in the active-tenant model. Beta context must be issued/verified per policy.
 
-**Câu 2.** Minh là member Beta và có scope đọc đơn. Có thể bỏ lọc tenant trong SQL nếu controller đã kiểm membership không?  
-**Không.** Dữ liệu vẫn phải được lấy theo tenant đã được cấp quyền; membership không xác nhận mọi `orderId` đều thuộc Beta.
+**Q2.** Minh is a Beta member and has order-read scope. Can the tenant filter in SQL be omitted if the controller already checked membership?  
+**No.** Data must still be fetched scoped to the authorized tenant; membership does not confirm every `orderId` belongs to Beta.
 
-**Câu 3.** Xóa refresh token của Minh sau khi rời Beta có lập tức vô hiệu hóa mọi access JWT đã cấp không?  
-**Không chắc.** Nếu Resource Server tự xác minh JWT mà không dùng revocation/state bổ sung, token có thể được chấp nhận tới `exp`.
+**Q3.** Does deleting Minh's refresh token after leaving Beta immediately invalidate all already-issued access JWTs?  
+**Not necessarily.** If the Resource Server validates JWTs locally without extra revocation/state checks, tokens may remain accepted until `exp`.
 
-**Câu 4.** Khi API cho service nội bộ quyền backup Beta, có thể mặc nhiên dùng token đó để backup Gamma?  
-**Không.** Service principal cũng cần quyền theo tenant; việc “nội bộ” không phải permission.
+**Q4.** When an API grants an internal service permission to back up Beta, can that token implicitly be used to back up Gamma?  
+**No.** Service principals also require per-tenant authorization; being "internal" is not a permission.
 
-## 14. Thu hồi, chống phát lại và vòng đời token theo tenant
+## 14. Revocation, Anti-Replay, and Per-Tenant Token Lifecycle
 
-Bearer token bị đánh cắp có thể bị kẻ khác gửi lại trong thời gian token còn hiệu lực. Bản thân chữ ký JWT chỉ xác nhận issuer/tính toàn vẹn; **không chứng minh request hiện tại đến từ người vừa đăng nhập**. Để giảm rủi ro:
+A stolen bearer token can be replayed by someone else while it remains valid. A JWT signature alone only verifies issuer and integrity; **it does not prove the current request comes from the user who just signed in**. To mitigate risk:
 
-- **Scope và audience tối thiểu**, access token TTL ngắn, ưu tiên giới hạn tenant context khi phù hợp.
-- Bảo vệ token bằng HTTPS, lưu trữ an toàn theo loại client, không ghi token vào URL/log/analytics.
-- Refresh token rotation hoặc sender-constraining theo chính sách AS; không bao giờ dùng refresh token gọi API nghiệp vụ.
-- Khi membership/role/tenant thay đổi, áp dụng revocation/introspection, tra trạng thái hiện tại hoặc cơ chế vô hiệu hóa cache nếu yêu cầu thu hồi sớm.
-- Cân nhắc DPoP hoặc mTLS sender-constrained access token, **và phải thực sự kiểm** bằng chứng sở hữu khóa, request binding và chống replay phù hợp giao thức.
-- Với công việc kéo dài hoặc chuyển tenant giữa chừng, bảo đảm tenant context và chính sách được kiểm ở thời điểm thực thi cần thiết; tránh race condition giữa kiểm quyền và ghi dữ liệu.
+- **Minimal scopes and audience**, short access token TTL, preferring tenant-context binding where appropriate.
+- Protect tokens with HTTPS, secure storage per client type, and never log tokens in URLs/logs/analytics.
+- Refresh token rotation or sender-constraining per AS policy; never use refresh tokens to call business APIs.
+- When membership/role/tenant changes, apply revocation/introspection, current-state checks, or cache invalidation if rapid revocation is required.
+- Consider DPoP or mTLS sender-constrained access tokens, **and actually verify** proof of key possession, request binding, and protocol-appropriate replay protection.
+- For long-running work or mid-session tenant switches, ensure tenant context and policy are checked at execution time; avoid race conditions between authorization check and write.
 
-Cơ chế sender-constrained token giúp giảm khả năng dùng lại token chỉ bị sao chép; nó **không thay** tenant policy và resource ownership. Quyền toàn hệ thống vẫn phải được đánh giá ở mỗi điểm truy cập dữ liệu.
+Sender-constrained token mechanisms reduce misuse of a merely copied token; they **do not replace** tenant policies and resource ownership checks. System-wide permissions must still be evaluated at each data access point.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Đã định nghĩa tenant, membership, role và permission theo **`(principal, tenant)`**.
-- [ ] API chỉ chấp nhận access token đúng issuer, audience, chữ ký/thuật toán hoặc introspection, thời hạn, loại token.
-- [ ] Tenant context được xác minh; URL/header/body từ client không được dùng làm bằng chứng quyền.
-- [ ] Mỗi request kiểm scope, membership, role/permission và chính sách trên tài nguyên cụ thể.
-- [ ] Mọi query, join, update/delete, batch, aggregate, report và export đều giữ tenant filter.
-- [ ] Cache, search index, object storage, queue, background job và audit không trộn ngữ cảnh tenant.
-- [ ] Tenant switch có cơ chế cập nhật context/token và tách dữ liệu giao diện phù hợp.
-- [ ] Service-to-service có audience riêng và permission theo tenant; global admin là quyền riêng được audit.
-- [ ] TTL, thu hồi, membership thay đổi và cache invalidation có chính sách rõ ràng.
-- [ ] Test cross-tenant IDOR/BOLA, sai issuer/audience, sai scope, thiếu tenant, stale role và replay.
-- [ ] Khi policy hoặc tenant context không hợp lệ/không sẵn sàng, hệ thống **fail closed**.
+- [ ] Tenant, membership, role, and permission are defined by **`(principal, tenant)`**.
+- [ ] APIs accept only access tokens with valid issuer, audience, signature/algorithm or introspection, lifetime, and token type.
+- [ ] Tenant context is verified; client-supplied URLs/headers/bodies are never treated as proof of permission.
+- [ ] Every request checks scope, membership, role/permission, and policies on the specific resource.
+- [ ] Every query, join, update/delete, batch, aggregate, report, and export preserves the tenant filter.
+- [ ] Caches, search indexes, object storage, queues, background jobs, and audits never mix tenant contexts.
+- [ ] Tenant switching has a mechanism to update context/tokens and isolate UI data appropriately.
+- [ ] Service-to-service calls have distinct audiences and per-tenant permissions; global admin is a separate audited privilege.
+- [ ] TTL, revocation, membership changes, and cache invalidation have explicit policies.
+- [ ] Tests cover cross-tenant IDOR/BOLA, wrong issuer/audience, wrong scope, missing tenant, stale roles, and replay.
+- [ ] When policy or tenant context is invalid/unavailable, the system **fails closed**.
 
-**Ghi nhớ:** xác minh token chỉ chứng minh nó đáng tin và dành cho API; `scope` giới hạn loại hành động; **authorization theo tenant** đòi hỏi chủ thể thực sự có quyền **trong tenant đang xét** và tài nguyên thực sự **thuộc tenant đó**. Một access token hợp lệ không bao giờ là giấy phép truy cập dữ liệu của mọi khách hàng.
+**Key Takeaway:** Token verification only proves the credential is trustworthy and intended for the API; `scope` limits the operation category; **tenant-based authorization** requires that the subject actually holds rights **within the target tenant** and the resource actually **belongs to that tenant**. A valid access token is never a blanket pass to every customer's data.
 
-### Tài liệu chuẩn để tra cứu
+### Reference Standards
 
 - **RFC 6749** — The OAuth 2.0 Authorization Framework.
 - **RFC 6750** — OAuth 2.0 Bearer Token Usage.
-- **RFC 7519** — JSON Web Token (JWT), các claims `iss`, `aud`, `exp` và `sub`.
+- **RFC 7519** — JSON Web Token (JWT), `iss`, `aud`, `exp`, and `sub` claims.
 - **RFC 7662** — OAuth 2.0 Token Introspection.
 - **RFC 9068** — JWT Profile for OAuth 2.0 Access Tokens.
 - **RFC 8693** — OAuth 2.0 Token Exchange.
 - **RFC 9700** — Best Current Practice for OAuth 2.0 Security.
-- **OWASP API Security Top 10** — Broken Object Level Authorization và các lỗi phân quyền API.
-- **OWASP Authorization Cheat Sheet** — deny by default, kiểm quyền trên mỗi request và object-level access.
+- **OWASP API Security Top 10** — Broken Object Level Authorization and API authorization flaws.
+- **OWASP Authorization Cheat Sheet** — deny by default, per-request authorization, and object-level access.

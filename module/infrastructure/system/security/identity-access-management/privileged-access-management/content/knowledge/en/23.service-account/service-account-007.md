@@ -1,233 +1,233 @@
 # Workload identity
 
-Một ứng dụng cần danh tính để đọc cơ sở dữ liệu, lấy secret, ghi bản sao lưu hoặc triển khai thành phần khác. Cách triển khai quen thuộc là cấp một mật khẩu hoặc khóa truy cập dài hạn rồi đưa nó vào cấu hình ứng dụng. Khi credential bị sao chép, hệ thống đích thường khó phân biệt ứng dụng hợp lệ với người đang cầm bản sao đó.
+An application needs an identity to read databases, fetch secrets, write backups, or deploy other components. The familiar implementation is issuing a long-lived password or access key and placing it in application configuration. Once a credential is copied, target systems often struggle to distinguish the legitimate application from someone holding that copy.
 
-**Workload identity** là cách nhận diện và xác thực một thực thể phần mềm đang chạy dựa trên danh tính và ngữ cảnh được một nền tảng tin cậy xác nhận. Workload có thể là dịch vụ, container, máy ảo, tác vụ xử lý hoặc job trong pipeline. Sau khi được nhận diện, workload có thể nhận credential hoặc quyền có thời hạn để thực hiện công việc được cho phép.
+**Workload identity** is the practice of identifying and authenticating a running software entity based on an identity and context attested by a trusted platform. A workload may be a service, container, virtual machine, processing task, or pipeline job. Once recognized, the workload can receive time-bound credentials or permissions to perform authorized work.
 
-Trong chương trình Privileged Access Management (PAM), workload identity giúp giảm sự phụ thuộc vào secret dài hạn và làm rõ tài khoản, dịch vụ nào đang sử dụng quyền đặc biệt. Giá trị này chỉ đạt được khi danh tính, quan hệ tin cậy, quyền truy cập và bằng chứng vận hành đều được thiết kế đúng. Token ngắn hạn vẫn có thể mang quyền quá rộng, bị đánh cắp hoặc được cấp cho sai workload.
+In a Privileged Access Management (PAM) program, workload identity helps reduce reliance on long-lived secrets and clarifies which account or service is using elevated privileges. This value is realized only when identity, trust relationships, access permissions, and operational evidence are all designed properly. Short-lived tokens can still carry overly broad permissions, be stolen, or be issued to the wrong workload.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt workload identity với service account, credential và quyền truy cập.
-- Giải thích chuỗi tin cậy từ nền tảng chạy workload tới tài nguyên đích.
-- Xác định các điều kiện cần kiểm tra khi chấp nhận một bằng chứng danh tính.
-- Thiết kế việc gắn danh tính và cấp quyền theo least privilege.
-- Nhận diện rủi ro của metadata endpoint, token bị đánh cắp và quan hệ federation quá rộng.
-- Lập kế hoạch chuyển một workload từ secret dài hạn sang danh tính được quản lý.
-- Xác định log, kiểm thử và chỉ số cần thiết để chứng minh kiểm soát PAM.
+- Distinguish workload identity from service accounts, credentials, and access permissions.
+- Explain the chain of trust from the workload execution platform to target resources.
+- Identify conditions that must be verified when accepting an identity proof.
+- Design identity attachment and permission grants following least privilege.
+- Recognize risks of metadata endpoints, stolen tokens, and overly broad federation relationships.
+- Plan a workload's migration from long-lived secrets to managed identities.
+- Specify logs, tests, and metrics needed to prove PAM controls.
 
-Bài học sử dụng mô hình chung, không giả định mọi nền tảng đều có cùng giao thức, API hoặc khả năng thu hồi.
+This lesson uses a general model and does not assume every platform shares the same protocol, API, or revocation capability.
 
-## 2. Danh tính, tài khoản và credential
+## 2. Identity, account, and credential
 
-### 2.1. Workload là phần mềm đang thực hiện công việc
+### 2.1. A workload is software performing work
 
-Ví dụ về workload:
+Examples of workloads:
 
-- Một dịch vụ tạo hóa đơn.
-- Một job xuất báo cáo chạy cuối ngày.
-- Một tiến trình sao lưu.
-- Một máy ảo chạy ứng dụng.
-- Một pipeline triển khai.
-- Một container xử lý sự kiện.
+- An invoice generation service.
+- An end-of-day report export job.
+- A backup process.
+- A virtual machine running an application.
+- A deployment pipeline.
+- An event-processing container.
 
-Tên ứng dụng trong danh mục không tự chứng minh tiến trình đang chạy thật sự thuộc ứng dụng đó. Nền tảng cần có cơ chế gắn quá trình thực thi với một danh tính đã được cấp phép.
+An application name in a catalog does not by itself prove a running process belongs to that application. The platform needs a mechanism to bind execution to an authorized identity.
 
-Ví dụ, nhãn cấu hình `application=invoice` có thể giúp quản lý tài nguyên, nhưng nếu bất kỳ người dùng nào cũng tự đặt nhãn đó thì nhãn không đủ mạnh để cấp quyền đọc dữ liệu tài chính.
+For example, a configuration label `application=invoice` helps organize resources, yet if any user can set that label themselves, the label is not strong enough to grant permission to read financial data.
 
-### 2.2. Service account là một đối tượng danh tính có thể được gắn cho workload
+### 2.2. A service account is an identity object attachable to a workload
 
-Service account thường là đối tượng đại diện cho dịch vụ trong một miền quản lý danh tính. Workload identity mô tả rộng hơn cách workload được chứng minh và sử dụng danh tính.
+A service account is typically an object representing a service within an identity management domain. Workload identity describes more broadly how a workload proves and uses an identity.
 
-Một service account có thể được dùng theo nhiều cách:
+A service account may be used in multiple ways:
 
-- Ứng dụng giữ mật khẩu dài hạn của tài khoản.
-- Nền tảng cấp token có thời hạn cho workload được gắn tài khoản.
-- Một hệ thống đích tin cậy bằng chứng từ nền tảng khác và ánh xạ sang tài khoản hoặc vai trò nội bộ.
+- The application holds a long-lived password for the account.
+- The platform issues time-bound tokens to the workload bound to the account.
+- A target system trusts proof from another platform and maps it to an internal account or role.
 
-Vì vậy, sử dụng service account không tự động đồng nghĩa đã áp dụng workload identity theo một mô hình giảm secret dài hạn.
+Therefore, using a service account does not automatically mean workload identity has been applied in a model that reduces long-lived secrets.
 
-### 2.3. Credential là phương tiện chứng minh danh tính
+### 2.3. A credential is the means of proving identity
 
-Credential hoặc bằng chứng xác thực có thể là:
+A credential or authentication proof may be:
 
-- Token được ký.
-- Chứng thư và khóa riêng dùng trong giao thức xác thực.
-- Credential tạm thời do một dịch vụ cấp.
-- Bằng chứng gắn với phiên hoặc khóa mà workload phải chứng minh đang sở hữu.
+- A signed token.
+- A certificate and private key used in an authentication protocol.
+- Temporary credentials issued by a service.
+- Proof bound to a session or key that the workload must prove possession of.
 
-Danh tính có thể tồn tại ổn định qua nhiều lần triển khai, trong khi credential thay đổi và hết hạn. Với một dịch vụ có nhiều bản sao, các instance có thể cùng đại diện cho danh tính logic của dịch vụ nhưng vẫn có metadata thực thi riêng để điều tra.
+An identity can remain stable across many deployments, while credentials change and expire. For a service with multiple replicas, instances may represent the service's logical identity while retaining distinct execution metadata for investigation.
 
-Cần chọn độ chi tiết phù hợp. Nếu mọi dịch vụ dùng chung một danh tính, việc quy trách nhiệm và giới hạn phạm vi ảnh hưởng sẽ yếu. Nếu tạo danh tính bền vững cho từng token tạm thời, inventory lại trở nên khó quản lý mà chưa chắc tăng giá trị kiểm soát.
+Choose appropriate granularity. If all services share one identity, accountability and blast radius limits become weak. If persistent identities are created for every temporary token, the inventory becomes hard to manage without necessarily increasing control value.
 
-### 2.4. Xác thực không thay thế cấp quyền
+### 2.4. Authentication does not replace authorization
 
-Xác thực trả lời: **Bên gọi được hệ thống nhận diện là ai?**
+Authentication answers: **Who does the system recognize the caller as?**
 
-Cấp quyền trả lời: **Danh tính đó được thực hiện hành động nào trên tài nguyên nào, trong điều kiện nào?**
+Authorization answers: **Which actions on which resources, under what conditions, is that identity allowed to perform?**
 
-Một workload được xác thực thành công vẫn có thể phải nhận kết quả từ chối truy cập. Ngược lại, một cấu hình cấp quyền rất hẹp không có giá trị nếu bằng chứng danh tính có thể được giả mạo.
+A successfully authenticated workload can still receive an access-denied result. Conversely, a very narrow authorization configuration has no value if identity proofs can be forged.
 
-| Khái niệm | Ví dụ minh họa | Điều không nên suy ra |
+| Concept | Illustrative example | What not to infer |
 | --- | --- | --- |
-| Workload | Job xuất hóa đơn trong production | Tên job tự chứng minh nguồn gốc |
-| Danh tính | Danh tính logic của dịch vụ xuất hóa đơn | Mọi instance của nó đều được phép làm mọi việc |
-| Credential | Token có thời hạn hoặc chứng thư | Credential ngắn hạn không thể bị đánh cắp |
-| Quyền | Đọc tập dữ liệu hóa đơn đã chốt | Xác thực thành công là được đọc mọi bảng |
-| Trust policy | Điều kiện chấp nhận bằng chứng từ một bên phát hành | Tin một issuer nghĩa là tin mọi subject của issuer |
+| Workload | Production invoice export job | Job name proves origin by itself |
+| Identity | Logical identity of invoice export service | Every instance of it is allowed to do everything |
+| Credential | Time-bound token or certificate | Short-lived credentials cannot be stolen |
+| Permission | Read finalized invoice dataset | Successful authentication allows reading all tables |
+| Trust policy | Conditions to accept proof from an issuer | Trusting an issuer means trusting every subject of that issuer |
 
-## 3. Chuỗi tin cậy của workload identity
+## 3. Workload identity trust chain
 
-Một mô hình phổ biến có các thành phần sau:
+A common model has the following components:
 
-1. **Nền tảng thực thi:** nơi chạy workload và biết workload được triển khai theo cấu hình nào.
-2. **Bên phát hành bằng chứng danh tính:** xác nhận danh tính hoặc ngữ cảnh của workload bằng một cơ chế được bảo vệ.
-3. **Bên chấp nhận hoặc trao đổi bằng chứng:** kiểm tra bằng chứng rồi ánh xạ sang danh tính hoặc quyền mà hệ thống đích hiểu.
-4. **Tài nguyên đích:** thực thi quyết định cấp quyền khi xử lý yêu cầu.
-5. **Hệ thống giám sát và quản lý vòng đời:** ghi lại việc gắn danh tính, cấp credential, sử dụng quyền và thay đổi chính sách.
+1. **Execution platform:** runs the workload and knows what configuration the workload was deployed with.
+2. **Identity proof issuer:** attests to the workload's identity or context using a protected mechanism.
+3. **Proof acceptor or broker:** validates the proof and maps it to an identity or permissions understood by the target system.
+4. **Target resource:** enforces authorization decisions when processing requests.
+5. **Monitoring and lifecycle management system:** records identity attachments, credential issuance, permission usage, and policy changes.
 
-Trong một hệ thống, một thành phần có thể đảm nhiệm nhiều vai trò. Không phải triển khai nào cũng có bước trao đổi token riêng.
+In a system, one component may cover multiple roles. Not every deployment has a separate token-exchange step.
 
 ~~~mermaid
 sequenceDiagram
     participant W as Workload
-    participant P as Nền tảng danh tính
-    participant B as Bên chấp nhận / trao đổi
-    participant R as Tài nguyên đích
-    W->>P: Yêu cầu bằng chứng theo danh tính đã gắn
-    P-->>W: Bằng chứng có thời hạn và đối tượng nhận
-    W->>B: Trình bằng chứng
-    B->>B: Kiểm tra nguồn, hiệu lực và điều kiện tin cậy
-    B-->>W: Credential hoặc quyền cho đích
-    W->>R: Yêu cầu nghiệp vụ kèm bằng chứng được đích chấp nhận
-    R->>R: Kiểm tra xác thực và quyền trên tài nguyên
-    R-->>W: Kết quả hoặc từ chối
+    participant P as Identity platform
+    participant B as Acceptor / broker
+    participant R as Target resource
+    W->>P: Request proof for attached identity
+    P-->>W: Time-bound, audience-scoped proof
+    W->>B: Present proof
+    B->>B: Verify source, validity, and trust conditions
+    B-->>W: Credential or permission for target
+    W->>R: Business request with target-accepted proof
+    R->>R: Verify authentication and resource permissions
+    R-->>W: Result or denial
 ~~~
 
-Các mũi tên không tự tạo ra bảo mật. Mỗi bước dựa vào một cấu hình tin cậy cụ thể:
+Arrows do not create security by themselves. Each step relies on a concrete trust configuration:
 
-- Ai được phép gắn danh tính cho workload?
-- Nền tảng nhận biết tiến trình nào đang yêu cầu bằng chứng bằng cách nào?
-- Bên chấp nhận tin issuer nào và chỉ chấp nhận subject nào?
-- Credential đầu ra được dùng ở tài nguyên nào?
-- Ai có thể thay đổi mã, cấu hình hoặc đường phân phối danh tính?
+- Who is allowed to attach identities to workloads?
+- How does the platform recognize which process is requesting proof?
+- Which issuers does the acceptor trust and which subjects does it allow?
+- On which resources can the output credential be used?
+- Who can change code, configurations, or identity distribution paths?
 
-Nếu kẻ tấn công được phép sửa workload hợp lệ, chúng có thể chạy mã dưới danh tính hợp lệ mà không cần giả mạo chữ ký token.
+If an attacker is allowed to modify a legitimate workload, they can run code under a legitimate identity without forging token signatures.
 
-## 4. Bài toán khởi tạo niềm tin
+## 4. The bootstrap trust problem
 
-### 4.1. Bỏ secret trong mã nguồn chưa giải quyết hết vấn đề
+### 4.1. Removing secrets from source code does not solve everything
 
-Chuyển một mật khẩu từ mã nguồn sang biến môi trường chỉ thay đổi nơi đặt secret. Chuyển nó vào vault cải thiện khả năng quản lý, nhưng workload vẫn cần một cách xác thực với vault.
+Moving a password from source code to an environment variable only changes where the secret sits. Moving it to a vault improves manageability, yet the workload still needs a way to authenticate to the vault.
 
-Workload identity giải quyết một phần bài toán này bằng cách dùng khả năng nhận diện của nền tảng thay cho một secret ứng dụng tự mang theo. Ví dụ, nền tảng có thể xác nhận máy ảo, tác vụ hoặc job được tạo trong một phạm vi nhất định và được gắn một danh tính cụ thể.
+Workload identity partially solves this problem by using platform attestation instead of an application-carried secret. For example, the platform can attest that a VM, task, or job was created within a specific scope and attached to a specific identity.
 
-Câu hỏi phải được đẩy tới tận gốc:
+The question must be pushed to the root:
 
-> Điều gì khiến bên cấp credential tin rằng yêu cầu này đến từ workload được phép, thay vì một tiến trình khác đang cố mượn danh tính?
+> What convinces the credential issuer that this request comes from an authorized workload rather than another process trying to borrow the identity?
 
-Có thể tồn tại credential ở lớp nền tảng như khóa của node, khóa của bên phát hành hoặc chứng thư của agent. Mục tiêu là quản lý chúng tại ranh giới tin cậy phù hợp, không phải tuyên bố hệ thống không có bí mật nào.
+Platform-layer credentials such as node keys, issuer keys, or agent certificates may exist. The goal is managing them at the appropriate trust boundary, not claiming the system has zero secrets.
 
-### 4.2. Danh tính gắn với nền tảng, không chỉ gắn với lời khai
+### 4.2. Identity binds to platform attestation, not mere claims
 
-Một workload tự gửi chuỗi `service=payment` không đủ để nhận quyền của dịch vụ thanh toán. Chuỗi đó phải được gắn với bằng chứng từ nguồn được tin cậy và các điều kiện không thể tùy tiện tự đặt.
+A workload sending `service=payment` by itself is insufficient to receive payment service permissions. That claim must be bound to proof from a trusted source and conditions that cannot be arbitrarily self-asserted.
 
-Ví dụ, điều kiện có thể liên quan đến:
+For example, conditions may involve:
 
-- Miền quản lý hoặc trust domain.
-- Tài khoản, dự án hoặc môi trường thực thi.
-- Danh tính được nền tảng gắn cho workload.
-- Namespace và đối tượng chạy được nền tảng xác nhận.
-- Repository, workflow và môi trường triển khai của một job tự động hóa.
+- Management domain or trust domain.
+- Account, project, or execution environment.
+- Identity attached to the workload by the platform.
+- Platform-attested namespace and runtime object.
+- Repository, workflow, and deployment environment of an automation job.
 
-Các trường trên chỉ đáng tin khi issuer thật sự xác nhận chúng và bên chấp nhận hiểu đúng ý nghĩa của chúng. Không phải trường nào trong token cũng là điều kiện tin cậy phù hợp.
+These fields are trustworthy only when the issuer genuinely attests to them and the acceptor correctly understands their meaning. Not every field in a token is a suitable trust condition.
 
-### 4.3. Quyền sửa workload là quyền sử dụng gián tiếp danh tính
+### 4.3. Permission to modify workloads is indirect identity usage
 
-Một người không được đọc token trực tiếp vẫn có thể chiếm quyền của workload nếu họ có thể:
+Someone without permission to read tokens directly can still seize a workload's privileges if they can:
 
-- Sửa mã hoặc cấu hình mà workload sẽ chạy.
-- Gắn danh tính production vào workload do họ kiểm soát.
-- Sửa pipeline phát hành.
-- Thêm tác vụ gọi API trong một job hợp lệ.
-- Thay image hoặc artifact mà quy trình triển khai tin tưởng.
+- Modify code or configuration the workload will execute.
+- Attach a production identity to a workload they control.
+- Modify release pipelines.
+- Add API-calling tasks inside a legitimate job.
+- Swap images or artifacts trusted by the deployment process.
 
-Do đó, inventory và đánh giá PAM phải bao gồm cả đường quản trị workload và đường cấp danh tính. Chỉ bảo vệ secret tại đích mà bỏ qua quyền triển khai sẽ để lại một đường truy cập đặc biệt quan trọng.
+Therefore, PAM inventories and assessments must cover both workload administration paths and identity attachment paths. Protecting secrets at the target while ignoring deployment permissions leaves a critical privilege path open.
 
-## 5. Các mô hình thường gặp
+## 5. Common patterns
 
-### 5.1. Danh tính do nền tảng thực thi quản lý
+### 5.1. Execution-platform-managed identity
 
-Nền tảng chạy workload có thể cung cấp credential tạm thời cho danh tính đã được gắn. Ứng dụng dùng cơ chế được nền tảng hỗ trợ để nhận và làm mới credential.
+The workload runtime platform can supply temporary credentials for an attached identity. Applications use platform-supported mechanisms to receive and refresh credentials.
 
-Điểm cần kiểm tra:
+Points to check:
 
-- Danh tính gắn ở mức máy, tác vụ hay workload cụ thể.
-- Tiến trình nào trên cùng môi trường có thể lấy credential.
-- Người nào được phép gắn, đổi hoặc sử dụng danh tính.
-- Credential có giới hạn đối tượng nhận và tài nguyên hay không.
-- SDK hoặc thư viện thực sự chọn nguồn credential nào.
+- Whether identity attaches at the host, task, or specific workload level.
+- Which processes in the same environment can retrieve credentials.
+- Who is allowed to attach, change, or use the identity.
+- Whether credentials restrict audience and resources.
+- Which credential source the SDK or library actually chooses.
 
-Nếu mọi tiến trình trên cùng một máy đều có thể lấy credential của máy, ranh giới bảo vệ không phải từng ứng dụng riêng lẻ trên máy đó. Cần thiết kế môi trường và quyền tương ứng với ranh giới thật.
+If every process on the same host can retrieve the host's credential, the protection boundary is not individual applications on that host. Design environments and permissions to match the real boundary.
 
-### 5.2. Federation giữa hai miền tin cậy
+### 5.2. Federation between two trust domains
 
-Federation cho phép hệ thống đích chấp nhận bằng chứng do một miền khác phát hành, theo chính sách đã cấu hình.
+Federation lets a target system accept proof issued by another domain, per configured policy.
 
-Ví dụ, một job chạy trên nền tảng tự động hóa trình bằng chứng cho hệ thống quản lý tài nguyên. Hệ thống này chỉ cấp quyền triển khai nếu nguồn phát hành, danh tính job và môi trường đều phù hợp.
+For example, a job running on an automation platform presents proof to a resource management system. That system grants deployment permissions only if the issuer, job identity, and environment all match.
 
-Federation giúp tránh sao chép khóa đích dài hạn vào nền tảng nguồn. Tuy nhiên, nó chuyển trọng tâm sang chất lượng trust policy. Một chính sách chỉ kiểm tra issuer nhưng cho phép mọi job cùng issuer nhận quyền production sẽ tạo phạm vi tin cậy quá rộng.
+Federation avoids copying long-lived target keys into the source platform. However, it shifts focus to trust policy quality. A policy that checks only the issuer while allowing any job from that issuer to receive production rights creates an overly broad trust scope.
 
-### 5.3. Danh tính dùng chứng thư và xác thực hai chiều
+### 5.3. Certificate-based identity and mutual authentication
 
-Một môi trường có thể cấp chứng thư ngắn hạn cho workload để dùng trong xác thực kết nối, chẳng hạn mTLS.
+An environment may issue short-lived certificates to workloads for connection authentication, such as mTLS.
 
-Cần phân biệt:
+Distinguish:
 
-- Kết nối được mã hóa.
-- Hai bên đã được xác thực theo chính sách chứng thư.
-- Danh tính trong chứng thư đã được ánh xạ đúng.
-- Yêu cầu nghiệp vụ đã được cấp quyền.
+- Encrypted connection.
+- Both sides authenticated per certificate policy.
+- Identity inside the certificate accurately mapped.
+- Business request authorized.
 
-mTLS không tự quyết định dịch vụ nào được đọc dữ liệu hoặc gọi một thao tác quản trị. Việc xác nhận đúng danh tính phía đối tác và áp dụng chính sách cấp quyền vẫn cần được thực hiện.
+mTLS does not by itself decide which service can read data or invoke an administrative operation. Verifying the peer's exact identity and applying authorization policies still must be performed.
 
-Chứng thư có thời hạn cũng không tự làm khóa riêng an toàn. Phải bảo vệ nơi tạo, lưu và sử dụng khóa, đồng thời xác định khả năng tác động nếu host hoặc agent bị xâm phạm.
+Short-lived certificates also do not automatically make private keys safe. Protect where keys are generated, stored, and used, and assess the impact if a host or agent is compromised.
 
-## 6. Kiểm tra bằng chứng danh tính
+## 6. Validating identity proofs
 
-Một mô hình dùng token được ký cần kiểm tra nhiều hơn việc token “giải mã được”.
+A signed-token model must check much more than whether a token “can be decoded”.
 
-### 6.1. Những kiểm tra cốt lõi
+### 6.1. Core checks
 
-| Thành phần | Câu hỏi phải trả lời |
+| Component | Question to answer |
 | --- | --- |
-| Nguồn phát hành | Issuer có đúng nguồn đã cấu hình và được phép không? |
-| Chữ ký | Chữ ký có được xác minh bằng khóa tin cậy và thuật toán được cho phép không? |
-| Đối tượng nhận | Audience có chứa đối tượng mà bên xác minh này được cấu hình để chấp nhận không? |
-| Subject | Danh tính nguồn có đúng workload hoặc mẫu danh tính đã phê duyệt không? |
-| Thời gian | Bằng chứng có hiệu lực theo quy tắc của giao thức và chính sách không? |
-| Ngữ cảnh | Môi trường, workflow, tenant hoặc thuộc tính bắt buộc có phù hợp không? |
-| Ánh xạ | Bằng chứng này được ánh xạ sang danh tính đích và quyền nào? |
-| Ràng buộc sử dụng | Có điều kiện chống dùng sai đích hoặc bằng chứng sở hữu khóa cần kiểm tra không? |
+| Issuer | Is the issuer the configured and permitted source? |
+| Signature | Is the signature verified with trusted keys and allowed algorithms? |
+| Audience | Does audience contain the target this verifier is configured to accept? |
+| Subject | Does the source identity match an approved workload or pattern? |
+| Time | Is the proof valid per protocol and policy rules? |
+| Context | Do environment, workflow, tenant, or required attributes match? |
+| Mapping | Which target identity and permissions does this proof map to? |
+| Usage constraints | Are anti-misdirection conditions or proof-of-possession checks required? |
 
-Không phải mọi định dạng có cùng claim hoặc cùng quy tắc xác minh. Phải dùng thư viện và quy trình được giao thức, nền tảng hỗ trợ; bảng trên là tập câu hỏi thiết kế.
+Not all formats share the same claims or verification rules. Use libraries and procedures supported by the protocol and platform; the table above is a set of design questions.
 
-### 6.2. Audience không phải danh sách quyền
+### 6.2. Audience is not a permission list
 
-Audience mô tả đối tượng nhận theo ngữ nghĩa của hệ thống phát hành và xác minh. Nó không thay thế scope, role hoặc chính sách tài nguyên.
+Audience describes the intended recipient per the semantics of the issuing and verifying systems. It does not replace scopes, roles, or resource policies.
 
-Một token dành cho bên trao đổi credential không mặc nhiên được API dữ liệu chấp nhận. Tương tự, một ID token dùng cho một luồng xác thực không tự động là access token hợp lệ cho một API bất kỳ.
+A token meant for a credential broker should not implicitly be accepted by a data API. Likewise, an ID token used for an authentication flow is not automatically a valid access token for an arbitrary API.
 
-Bên nhận phải kiểm tra đúng loại bằng chứng và mục đích sử dụng. Việc bỏ qua khác biệt này dễ dẫn đến chấp nhận nhầm token giữa các hệ thống.
+Recipients must verify the right proof type and intended purpose. Ignoring this distinction easily leads to cross-system token confusion.
 
-### 6.3. Subject cần đủ hẹp
+### 6.3. Subjects must be sufficiently narrow
 
-Ví dụ chính sách ý tưởng:
+Conceptual policy example:
 
 ~~~yaml
-# Mô hình khái niệm; không phải cấu hình dùng trực tiếp cho một nhà cung cấp.
+# Conceptual model; not direct configuration for a specific provider.
 trusted_source:
   issuer_ref: approved-ci-issuer
   required_subject: repo:finance/invoice-service:environment:production
@@ -245,481 +245,481 @@ authorization:
     - publish_approved_release
 ~~~
 
-Chính sách này vẫn cần kiểm tra nguồn có thực sự bảo vệ được environment và subject đó hay không. Nếu người không được phép vẫn có thể tạo job mang cùng ngữ cảnh, cấu hình so khớp chuỗi chính xác chưa đủ bảo vệ.
+This policy still needs verification that the source genuinely protects that environment and subject. If unauthorized people can still create jobs carrying the same context, exact string matching alone does not protect adequately.
 
-Khi phải dùng mẫu thay vì giá trị chính xác, cần giải thích rõ tập đối tượng được bao phủ và kiểm thử các trường hợp gần giống nhưng không được phép. Tránh wildcard rộng trên repository, namespace hoặc môi trường nếu không có lý do kiểm soát được.
+When patterns must be used instead of exact values, document the covered entity set clearly and test denied cases that look similar. Avoid broad wildcards on repositories, namespaces, or environments without controllable justification.
 
-### 6.4. Không tự xây một bộ xác minh token sơ sài
+### 6.4. Do not build a naive token verifier
 
-Những lỗi phổ biến:
+Common mistakes:
 
-- Chỉ giải mã payload rồi đọc `sub`.
-- Chấp nhận thuật toán do token tùy ý đề xuất.
-- Không kiểm tra issuer hoặc audience.
-- Tin một URL khóa tùy ý lấy từ dữ liệu không tin cậy.
-- Cho phép thời gian lệch quá rộng để xử lý lỗi đồng hồ.
-- Chấp nhận token đã hết hạn khi hệ thống cấp token gặp sự cố.
+- Only decoding the payload and reading `sub`.
+- Accepting any algorithm arbitrarily proposed by the token.
+- Skipping issuer or audience checks.
+- Trusting an arbitrary key URL taken from untrusted token data.
+- Allowing overly wide clock skew tolerances to mask clock issues.
+- Accepting expired tokens when the token issuer experiences an outage.
 
-Nguồn khóa xác minh phải bắt nguồn từ cấu hình tin cậy. Việc cập nhật khóa, cache và xử lý khóa mới phải theo cơ chế được nền tảng hỗ trợ; không biến thông tin do token tự khai thành quyền tải khóa từ bất kỳ địa chỉ nào.
+Verification key sources must originate from trusted configuration. Key updates, caching, and handling new keys must follow platform-supported mechanisms; do not turn self-declared token info into authority to fetch keys from arbitrary addresses.
 
-## 7. Thiết kế quyền theo least privilege
+## 7. Designing least privilege permissions
 
-### 7.1. Tách ranh giới danh tính
+### 7.1. Separate identity boundaries
 
-Một thiết kế thường bắt đầu bằng việc tách:
+Design typically starts by separating:
 
-- Production và các môi trường khác.
-- Dịch vụ có chức năng khác nhau.
-- Quyền runtime và quyền triển khai.
-- Quyền đọc dữ liệu và quyền quản trị.
-- Tác vụ thường ngày và tác vụ khôi phục đặc biệt.
+- Production from other environments.
+- Services with different functions.
+- Runtime permissions from deployment permissions.
+- Data read permissions from administrative permissions.
+- Routine tasks from special recovery tasks.
 
-Không phải lúc nào cũng cần danh tính riêng cho mọi tiến trình. Cần chọn ranh giới có ý nghĩa đối với trách nhiệm, phạm vi ảnh hưởng và chính sách có thể vận hành được.
+Separate identities are not always needed for every single process. Choose boundaries meaningful for accountability, blast radius, and operable policy.
 
-Ví dụ, API hóa đơn chỉ cần đọc và ghi bản ghi theo chức năng nghiệp vụ. Job triển khai có thể cập nhật phiên bản dịch vụ nhưng không cần đọc nội dung hóa đơn. Dùng chung danh tính cho hai workload sẽ trộn hai loại đặc quyền rất khác nhau.
+For instance, an invoice API only needs to read and write records per business functions. A deployment job can update the service version without needing to read invoice contents. Sharing an identity across both workloads mixes two very different privilege classes.
 
-### 7.2. Quyền ngắn hạn không có nghĩa quyền tối thiểu
+### 7.2. Short-lived permissions do not mean least privilege
 
-Hai thuộc tính độc lập:
+Two independent attributes:
 
 ~~~text
-Thời gian được sử dụng quyền
-            và
-Phạm vi hành động / tài nguyên được phép
+Duration permissions can be used
+            and
+Scope of permitted actions / resources
 ~~~
 
-Token hiệu lực ngắn nhưng mang quyền quản trị toàn hệ thống vẫn có thể gây tác động lớn ngay khi bị lộ. Ngược lại, credential dài hạn có quyền hẹp vẫn tạo rủi ro tồn tại lâu và khó kiểm soát bản sao.
+A short-lived token carrying system-wide administrative permissions can still cause major impact the moment it is exposed. Conversely, a long-lived credential with narrow permissions still creates persistence risk and hard-to-control copies.
 
-Thiết kế cần giảm cả thời gian và phạm vi theo nhu cầu thực tế. Phải tính thêm khả năng workload xin credential mới: một tiến trình đã bị chiếm quyền có thể liên tục lấy token mới nếu vẫn giữ quyền nhận danh tính.
+Design must reduce both duration and scope per actual need. Also factor in the workload's ability to request new credentials: a hijacked process can keep requesting fresh tokens if it retains identity rights.
 
-### 7.3. Quyền tạo hoặc sử dụng danh tính cũng là đặc quyền
+### 7.3. Permission to create or use identities is also a privilege
 
-Các thao tác sau cần được đưa vào mô hình PAM:
+The following operations belong in the PAM model:
 
-- Tạo danh tính workload.
-- Gắn danh tính vào ứng dụng hoặc tài nguyên thực thi.
-- Sửa trust policy.
-- Cấp quyền cho danh tính đích.
-- Sửa nguồn mã, artifact hoặc pipeline được tin cậy.
-- Đọc hoặc điều khiển môi trường có thể lấy credential.
+- Creating workload identities.
+- Attaching identities to applications or execution resources.
+- Editing trust policies.
+- Granting permissions to target identities.
+- Modifying trusted source code, artifacts, or pipelines.
+- Reading or controlling environments capable of retrieving credentials.
 
-Có thể cần phê duyệt thay đổi, quyền quản trị có thời hạn, phân tách trách nhiệm và lưu bằng chứng cho các thao tác này. Với workload tự động chạy liên tục, không nhất thiết phải yêu cầu con người phê duyệt từng lần lấy token; kiểm soát nên đặt vào cấu hình, điều kiện cấp và vòng đời quyền phù hợp.
+Change approvals, time-bound administrative rights, separation of duties, and evidence retention may be required for these actions. For continuously running automated workloads, human approval per token fetch is generally unnecessary; place controls on configuration, issuance conditions, and permission lifecycles.
 
-## 8. Bảo vệ credential lúc chạy
+## 8. Protecting credentials at runtime
 
-### 8.1. Bearer token vẫn có thể bị sao chép
+### 8.1. Bearer tokens can still be copied
 
-Nếu việc sở hữu token đủ để sử dụng, người lấy được token có thể thực hiện hành động trong phạm vi token khi token còn được chấp nhận.
+If possessing a token suffices to use it, anyone obtaining the token can act within the token's scope while it remains accepted.
 
-Token có thời hạn giảm một phần cửa sổ khai thác nhưng không ngăn:
+Time-bound tokens narrow part of the exploitation window, yet do not prevent:
 
-- Tiến trình bị xâm phạm sử dụng token ngay.
-- Token rò rỉ qua log hoặc thông báo lỗi.
-- Một bên có quyền đọc bộ nhớ hoặc filesystem lấy token.
-- Tác nhân đang kiểm soát workload liên tục yêu cầu token mới.
+- A compromised process immediately using the token.
+- Tokens leaking via logs or error messages.
+- Someone with memory or filesystem read access extracting the token.
+- An actor controlling the workload continuously requesting fresh tokens.
 
-Một số mô hình hỗ trợ ràng buộc token hoặc bằng chứng sở hữu khóa, nhưng không nên giả định mọi credential đều có tính chất đó.
+Some models support token binding or proof-of-possession, though not every credential should be assumed to have that property.
 
-### 8.2. Metadata endpoint và nguồn credential cục bộ
+### 8.2. Metadata endpoints and local credential sources
 
-Một nền tảng có thể cung cấp credential qua endpoint hoặc agent cục bộ. Khi đó cần xem xét:
+A platform may deliver credentials via a local endpoint or agent. Examine:
 
-- Workload nào truy cập được endpoint.
-- Ứng dụng có lỗ hổng khiến bên ngoài điều khiển yêu cầu từ phía server hay không.
-- Có ranh giới giữa các workload dùng chung host không.
-- Cấu hình mạng và nền tảng có ngăn truy cập ngoài dự kiến không.
-- Credential trả về thuộc danh tính và phạm vi nào.
+- Which workloads can reach the endpoint.
+- Whether the application has flaws allowing external control of server-side requests.
+- Whether boundaries exist between workloads sharing a host.
+- Whether network and platform configs block unintended access.
+- Which identity and scope the returned credential carries.
 
-Nếu một ứng dụng bị lợi dụng để gửi yêu cầu tùy ý tới nguồn credential, việc credential không nằm trong file cấu hình vẫn chưa đủ bảo vệ.
+If an application can be tricked into sending arbitrary requests to the credential source, keeping credentials out of config files is still insufficient protection.
 
-Biện pháp cụ thể phụ thuộc nền tảng. Cần đánh giá cơ chế bảo vệ metadata, cách cô lập workload và xử lý yêu cầu từ ứng dụng; không dựa vào việc endpoint “chỉ nội bộ” như bằng chứng an toàn duy nhất.
+Specific measures depend on the platform. Evaluate metadata protections, workload isolation, and application request handling; do not rely on an endpoint being “internal-only” as sole security proof.
 
-### 8.3. Thư viện có thể dùng nhầm nguồn credential
+### 8.3. Libraries can pick the wrong credential source
 
-Một chuỗi tìm credential có thể thử nhiều nguồn như cấu hình tĩnh, biến môi trường, hồ sơ người dùng và danh tính nền tảng. Thứ tự thực tế phụ thuộc thư viện.
+A credential lookup chain may try multiple sources such as static config, environment variables, user profiles, and platform identity. Actual order depends on the library.
 
-Rủi ro chuyển đổi thường gặp là ứng dụng chạy thành công nhưng vẫn dùng khóa cũ từ biến môi trường. Nhóm triển khai tưởng workload identity đã hoạt động vì lời gọi API không lỗi.
+A common migration risk is an application succeeding while still using an old key from an environment variable. The deployment team thinks workload identity works because API calls do not fail.
 
-Cần xác minh danh tính hiệu lực bằng log hoặc metadata không chứa secret, đồng thời kiểm tra và loại bỏ nguồn credential cũ theo kế hoạch. Không suy ra nguồn xác thực chỉ từ kết quả thành công.
+Verify the effective identity using secret-free logs or metadata, and check and remove old credential sources per plan. Do not infer the authentication source merely from success.
 
-### 8.4. Không log credential để tiện điều tra
+### 8.4. Do not log credentials for troubleshooting convenience
 
-Không ghi token thô, header xác thực, private key hoặc nội dung secret vào log. Với token có cấu trúc, payload cũng có thể chứa dữ liệu nhạy cảm dù không mã hóa.
+Never write raw tokens, auth headers, private keys, or secret values to logs. With structured tokens, payloads may also contain sensitive data even without encryption.
 
-Để đối soát, có thể ghi:
+For reconciliation, log:
 
-- ID danh tính logic.
-- Issuer đã được chuẩn hóa.
-- Tài nguyên hoặc audience được chấp nhận khi phù hợp.
-- ID sự kiện phát hành hoặc ID tương quan do hệ thống cung cấp.
-- Thời điểm, kết quả và lý do từ chối.
-- Instance hoặc phiên bản workload.
+- Logical identity ID.
+- Normalized issuer.
+- Accepted target resource or audience when appropriate.
+- System-provided issuance event ID or correlation ID.
+- Timestamp, outcome, and denial reason.
+- Workload instance or version.
 
-Các trường này cũng cần kiểm soát truy cập và thời gian lưu phù hợp. Không đưa toàn bộ claim vào log chỉ vì không ghi chữ ký token.
+These fields also require appropriate access control and retention periods. Do not dump all claims into logs simply because you omitted the token signature.
 
-## 9. Thời hạn, làm mới và thu hồi
+## 9. Lifetimes, refresh, and revocation
 
-### 9.1. Có nhiều thời hạn trong cùng một luồng
+### 9.1. Multiple lifetimes exist in a single flow
 
-Một luồng federation có thể có:
+A federation flow can involve:
 
-1. Thời hạn của bằng chứng nguồn.
-2. Thời hạn của credential được trao đổi.
-3. Thời hạn của phiên hoặc kết nối tới tài nguyên.
-4. Thời gian cache chính sách và thông tin danh tính.
+1. Source proof lifetime.
+2. Exchanged credential lifetime.
+3. Resource session or connection lifetime.
+4. Policy and identity metadata cache duration.
 
-Các thời hạn không tự động trùng nhau. Bằng chứng nguồn hết hạn không nhất thiết làm credential đầu ra hoặc kết nối đã thiết lập chấm dứt ngay.
+These lifetimes do not automatically match. Source proof expiring does not necessarily terminate output credentials or established connections immediately.
 
-Phải hiểu hành vi của từng thành phần trước khi cam kết thời gian thu hồi trong runbook.
+Understand each component's behavior before committing to revocation timelines in runbooks.
 
-### 9.2. Làm mới phải chịu được lỗi nhưng giữ ranh giới kiểm soát
+### 9.2. Refresh must tolerate errors while preserving control boundaries
 
-Một thiết kế vận hành thường cần:
+An operational design typically needs:
 
-- Làm mới trước khi hết hạn với khoảng dự phòng phù hợp.
-- Phân tán thời điểm làm mới để tránh mọi instance cùng gọi một lúc.
-- Retry có giới hạn và độ trễ tăng dần theo cơ chế được hỗ trợ.
-- Đồng bộ thời gian đáng tin cậy.
-- Đo lỗi cấp credential và thời gian còn lại trước khi hết hạn.
-- Hạn chế nhân bản logic làm mới ở nhiều lớp nếu thư viện đã xử lý đúng.
+- Refreshing before expiration with an appropriate buffer.
+- Staggering refresh times so all instances do not call simultaneously.
+- Bounded retries with exponential backoff per supported mechanism.
+- Reliable clock synchronization.
+- Measuring credential issuance errors and time remaining before expiration.
+- Avoiding duplicating refresh logic across multiple layers if libraries already handle it properly.
 
-Nếu bên cấp credential tạm thời không hoạt động, credential còn hiệu lực có thể tiếp tục dùng theo hành vi và chính sách của hệ thống. Không kéo dài hiệu lực của credential đã hết hạn hoặc bỏ kiểm tra chỉ để giữ dịch vụ chạy.
+If the credential issuer is temporarily down, valid existing credentials may continue to be used per system behavior and policy. Never extend the validity of expired credentials or skip checks merely to keep a service running.
 
-Ứng dụng phải có cách xử lý khi không thể xác thực: báo lỗi đúng, giảm tải hoặc tạm dừng tác vụ theo yêu cầu nghiệp vụ. Việc âm thầm quay về một khóa quản trị dài hạn sẽ phá vỡ mục tiêu kiểm soát.
+Applications must handle authentication failures gracefully: report errors properly, shed load, or pause tasks per business requirements. Silently falling back to a long-lived administrative key breaks control objectives.
 
-### 9.3. Ngừng cấp mới và chấm dứt quyền đang tồn tại là hai việc
+### 9.3. Stopping new issuance and terminating existing permissions are two tasks
 
-Khi cần thu hồi quyền:
+When revoking access:
 
-- Chặn workload nhận credential mới.
-- Thu hồi hoặc giảm quyền tại đích theo khả năng nền tảng.
-- Xử lý token, phiên hoặc kết nối đã được cấp nếu có cơ chế.
-- Cô lập workload hoặc host khi cần.
-- Kiểm tra các danh tính phụ và đường truy cập khác.
-- Xác nhận qua bằng chứng rằng thao tác mới đã bị từ chối.
+- Block the workload from receiving new credentials.
+- Revoke or reduce permissions at the target per platform capability.
+- Handle issued tokens, sessions, or connections if mechanisms exist.
+- Isolate the workload or host when needed.
+- Check secondary identities and alternative access paths.
+- Confirm via evidence that new operations are denied.
 
-Đổi khóa ký của issuer không phải biện pháp thay thế phổ quát cho thu hồi một workload. Nó có thể gây ảnh hưởng rộng và vẫn cần hiểu cách cache khóa, xác minh và phiên hoạt động.
+Rotating an issuer's signing keys is not a universal substitute for revoking one workload. It can cause wide impact and still requires understanding key caching, verification, and active sessions.
 
-## 10. Tích hợp với PAM và inventory
+## 10. Integrating with PAM and inventory
 
-### 10.1. Workload identity có thể bổ sung cho vault
+### 10.1. Workload identity can complement vaults
 
-Có ít nhất hai hướng phổ biến:
+There are at least two common directions:
 
-- Workload dùng danh tính của mình để lấy secret cần cho một hệ thống cũ.
-- Workload dùng danh tính để nhận credential động hoặc truy cập trực tiếp một tài nguyên hỗ trợ cơ chế đó.
+- The workload uses its identity to retrieve a secret needed for a legacy system.
+- The workload uses its identity to receive dynamic credentials or directly access a supporting resource.
 
-Ở hướng thứ nhất, secret tại đích vẫn tồn tại. Cần tiếp tục kiểm kê, giới hạn và luân chuyển nó; việc bỏ secret xác thực với vault không làm secret cơ sở dữ liệu tự biến mất.
+In the first direction, the target secret still exists. It must still be inventoried, scoped, and rotated; eliminating the vault auth secret does not make the database secret disappear.
 
-Ở hướng thứ hai, cần quản lý vòng đời credential động và chính sách phát hành. Quyền cấp credential hoặc sửa chính sách phát hành có thể là đặc quyền rất quan trọng.
+In the second direction, manage dynamic credential lifecycles and issuance policies. Permissions to issue credentials or edit issuance policies can be very critical privileges.
 
-### 10.2. Thông tin cần giữ trong inventory
+### 10.2. Information to keep in the inventory
 
-| Nhóm thông tin | Ví dụ |
+| Information group | Examples |
 | --- | --- |
-| Danh tính logic | Dịch vụ, owner, môi trường, mã định danh ổn định |
-| Nguồn tin cậy | Issuer, trust domain, nền tảng thực thi |
-| Cách gắn danh tính | Đối tượng triển khai nào nhận danh tính, ai được phép thay đổi |
-| Điều kiện chấp nhận | Subject, audience, ngữ cảnh bắt buộc, phiên bản trust policy |
-| Danh tính đích | Tài khoản, vai trò hoặc principal sau ánh xạ |
-| Quyền và tài nguyên | Hành động được phép, tài nguyên đích, giới hạn điều kiện |
-| Credential và phiên | Loại, cơ chế cấp, thời hạn theo cấu hình, cách làm mới |
-| Thu hồi | Cách ngừng cấp mới, xử lý quyền hoặc phiên đang tồn tại |
-| Bằng chứng | Sự kiện triển khai, cấp credential, từ chối và sử dụng quyền |
+| Logical identity | Service, owner, environment, stable identifier |
+| Trust source | Issuer, trust domain, execution platform |
+| Attachment method | Which deployment object receives the identity, who can change it |
+| Acceptance conditions | Subject, audience, required context, trust policy version |
+| Target identity | Mapped account, role, or principal |
+| Permissions and resources | Permitted actions, target resources, conditional limits |
+| Credentials and sessions | Type, issuance mechanism, configured lifetime, refresh method |
+| Revocation | How to stop new issuance, handle existing permissions or sessions |
+| Evidence | Deployment, issuance, denial, and permission usage events |
 
-Không cần lưu một bản ghi tài khoản bền vững cho mỗi token. Có thể lưu sự kiện cấp và liên kết token hoặc phiên với danh tính theo khả năng nền tảng, trong khi inventory giữ cấu hình và quan hệ bền vững.
+Do not store a persistent account record for every token. Issuance events can be logged and tokens or sessions linked to the identity per platform capability, while the inventory retains persistent configurations and relationships.
 
-### 10.3. Bằng chứng kiểm toán cho truy cập máy
+### 10.3. Audit evidence for machine access
 
-Với tài khoản quản trị viên, session recording có thể là một nguồn bằng chứng. Với workload, bằng chứng thường đến từ sự kiện cấp credential, log API, hoạt động trên tài nguyên và thay đổi cấu hình.
+For human administrators, session recording can be one source of evidence. For workloads, evidence usually comes from credential issuance events, API logs, resource activity, and configuration changes.
 
-Một chuỗi đối soát có ích là:
+A useful reconciliation chain is:
 
 ~~~text
-Thay đổi được phê duyệt
-    -> phiên bản workload được triển khai
-    -> danh tính được gắn
-    -> bằng chứng được chấp nhận
-    -> quyền được cấp
-    -> thao tác trên tài nguyên
+Approved change
+    -> deployed workload version
+    -> attached identity
+    -> accepted proof
+    -> granted permissions
+    -> operations on resource
 ~~~
 
-Khả năng liên kết có thể không đầy đủ trong mọi nền tảng. Phải ghi rõ khoảng trống và chất lượng nguồn, thay vì tuyên bố truy vết hoàn chỉnh chỉ vì các hệ thống đều có log.
+Correlation capability may be incomplete on some platforms. Document gaps and source quality clearly rather than claiming full traceability merely because systems have logs.
 
-## 11. Kế hoạch chuyển đổi từ secret dài hạn
+## 11. Migration plan from long-lived secrets
 
-### Bước 1: Lập bản đồ phụ thuộc
+### Step 1: Map dependencies
 
-Xác định workload, môi trường, tài nguyên, credential hiện tại, owner và mọi consumer dùng chung.
+Identify workloads, environments, resources, current credentials, owners, and all shared consumers.
 
-Kiểm tra cả tác vụ ít chạy như khôi phục, xuất dữ liệu cuối kỳ và job vận hành thủ công. Nếu chỉ chuyển luồng chính, secret cũ có thể vẫn cần cho một consumer chưa biết.
+Check infrequent tasks like recovery, end-of-period exports, and manual operational jobs. If only the main flow migrates, the old secret may still be required by an unknown consumer.
 
-### Bước 2: Chọn danh tính và ranh giới quyền
+### Step 2: Choose identities and permission boundaries
 
-Thiết kế danh tính cho runtime, triển khai hoặc khôi phục theo nhu cầu. Xác định quyền tối thiểu và tài nguyên chính xác.
+Design identities for runtime, deployment, or recovery as needed. Define minimum permissions and exact resources.
 
-Ví dụ, job xuất báo cáo chỉ được đọc tập dữ liệu đã phê duyệt và ghi vào vùng đích của nó. Nó không cần quyền sửa chính sách cấp quyền hoặc tạo tài khoản mới.
+For instance, a report export job only reads approved datasets and writes to its target area. It does not need permission to edit authorization policies or create new accounts.
 
-### Bước 3: Cấu hình quan hệ tin cậy
+### Step 3: Configure trust relationships
 
-Chọn nguồn phát hành đã được quản lý, điều kiện chấp nhận và ánh xạ danh tính đích. Xác định ai có thể sửa các điều kiện đó.
+Select managed issuers, acceptance conditions, and target identity mappings. Define who can modify those conditions.
 
-Lưu cấu hình qua quy trình thay đổi có thể rà soát. Một thay đổi wildcard trong trust policy có thể mở rộng quyền đáng kể dù không sửa chính sách tài nguyên.
+Store configurations via reviewable change workflows. A wildcard change in a trust policy can expand privileges dramatically without touching resource policies.
 
-### Bước 4: Tích hợp cơ chế nhận và làm mới
+### Step 4: Integrate retrieval and refresh
 
-Dùng cơ chế được nền tảng hỗ trợ, hạn chế ứng dụng tự xử lý token khi không cần thiết.
+Use platform-supported mechanisms, avoiding custom application token handling unless necessary.
 
-Thử nghiệm:
+Test:
 
-- Khởi động mới.
-- Làm mới qua nhiều chu kỳ.
-- Mất kết nối tạm thời tới nguồn cấp.
-- Thay khóa hoặc chứng thư theo quy trình hỗ trợ.
-- Mở rộng nhiều instance.
-- Chạy đủ dài để vượt thời hạn credential ban đầu.
+- Fresh startup.
+- Refresh across multiple cycles.
+- Temporary connectivity loss to issuer.
+- Key or certificate rotation per supported process.
+- Scaling across multiple instances.
+- Running long enough to exceed initial credential lifetime.
 
-Một phép thử API ngay sau khởi động chưa chứng minh cơ chế làm mới hoạt động.
+A single API test right after startup does not prove refresh works.
 
-### Bước 5: Kiểm thử trường hợp được phép và bị cấm
+### Step 5: Test allowed and denied cases
 
-Không chỉ kiểm tra “đã đọc được dữ liệu”. Cần kiểm tra workload hoặc ngữ cảnh sai không được nhận quyền.
+Do not check only “can read data”. Verify wrong workloads or contexts do not receive permissions.
 
-Tách lỗi xác thực khỏi lỗi cấp quyền để biết chính sách nào đã thực sự chặn yêu cầu.
+Separate authentication errors from authorization errors so you know which policy actually blocked the request.
 
-### Bước 6: Chuyển traffic hoặc tác vụ có kiểm soát
+### Step 6: Controlled traffic or task cutover
 
-Quan sát danh tính hiệu lực, lỗi xác thực và kết quả nghiệp vụ. Đặt tiêu chí dừng và phương án khôi phục được phê duyệt.
+Observe effective identity, authentication errors, and business outcomes. Set stop criteria and approved recovery plans.
 
-Nếu phải giữ credential cũ trong giai đoạn chuyển đổi, ghi rõ phạm vi, owner, hạn kết thúc và bằng chứng sử dụng. Tránh để cơ chế dự phòng tồn tại vô thời hạn.
+If old credentials must remain during transition, document scope, owner, end date, and usage evidence. Avoid letting fallback mechanisms persist indefinitely.
 
-### Bước 7: Thu hồi secret cũ và đối soát
+### Step 7: Revoke old secrets and reconcile
 
-Sau khi mọi consumer đã chuyển:
+Once all consumers have migrated:
 
-- Ngừng khả năng dùng credential cũ theo quy trình của đích.
-- Kiểm tra nguồn cấu hình và nơi phân phối để loại bỏ bản sao còn được quản lý.
-- Theo dõi lỗi từ consumer chưa phát hiện.
-- Xác nhận ứng dụng không quay về nguồn credential cũ.
-- Cập nhật inventory, runbook và bằng chứng.
+- Disable old credential usability per target process.
+- Inspect configuration sources and distribution locations to remove managed copies.
+- Monitor errors from undiscovered consumers.
+- Confirm the application does not fall back to old credential sources.
+- Update inventory, runbooks, and evidence.
 
-Không tuyên bố đã thu hồi toàn bộ chỉ vì xóa một biến môi trường ở một phiên bản triển khai.
+Do not claim full revocation merely from deleting one environment variable on one deployment version.
 
-## 12. Ví dụ: job xuất hóa đơn
+## 12. Example: invoice export job
 
-### 12.1. Trước chuyển đổi
+### 12.1. Before migration
 
-Job `invoice-export` chạy trong production. Một khóa truy cập dài hạn được đưa vào cấu hình để đọc dữ liệu hóa đơn và ghi tệp kết quả.
+The `invoice-export` job runs in production. A long-lived access key is placed in configuration to read invoice data and write output files.
 
-Các vấn đề:
+Issues:
 
-- Staging từng dùng chung khóa.
-- Khóa có quyền đọc nhiều vùng dữ liệu hơn nhu cầu.
-- Không biết bản sao nào còn tồn tại trong các cấu hình cũ.
-- Log tài nguyên chỉ ghi tài khoản chung, khó phân biệt job.
-- Luân chuyển khóa phụ thuộc vào cập nhật nhiều nơi.
+- Staging used to share the key.
+- The key has read permissions across more data areas than needed.
+- Unknown which copies remain in old configurations.
+- Resource logs record only the shared account, complicating job distinction.
+- Key rotation depends on updating multiple locations.
 
-### 12.2. Thiết kế đích
+### 12.2. Target design
 
 ~~~text
 Workload:
   invoice-export, production
 
-Danh tính nguồn:
-  danh tính riêng được gắn cho job production
+Source identity:
+  dedicated identity attached to production job
 
-Quan hệ tin cậy:
-  nguồn phát hành được phê duyệt
-  subject đúng job production
-  audience đúng bên chấp nhận
-  chỉ môi trường production được ánh xạ sang danh tính đích
+Trust relationship:
+  approved issuer
+  subject matches production job
+  audience matches acceptor
+  only production environment maps to target identity
 
-Quyền đích:
-  đọc tập dữ liệu hóa đơn đã chốt
-  ghi vùng kết quả của invoice-export
-  không sửa chính sách hoặc tài khoản
+Target permissions:
+  read finalized invoice dataset
+  write to invoice-export output area
+  no policy or account modifications
 
-Vận hành:
-  credential có thời hạn
-  cơ chế làm mới được hỗ trợ
-  log cấp quyền và thao tác đích
-  runbook ngừng cấp mới và xử lý phiên đang tồn tại
+Operations:
+  time-bound credentials
+  supported refresh mechanism
+  permission issuance and target operation logs
+  runbook for stopping new issuance and handling active sessions
 ~~~
 
-Workload staging dùng danh tính và quyền riêng. Nó không được nhận credential production dù dùng cùng một mã nguồn.
+The staging workload uses a separate identity and permissions. It cannot receive production credentials despite sharing the same source code.
 
-### 12.3. Các phép thử cần có
+### 12.3. Required tests
 
-| Phép thử | Kết quả mong đợi | Bằng chứng |
+| Test | Expected result | Evidence |
 | --- | --- | --- |
-| Job production hợp lệ đọc dữ liệu đã cho phép | Thành công | Log danh tính hiệu lực và thao tác đích |
-| Job staging xin quyền production | Bị từ chối | Sự kiện từ chối đúng điều kiện môi trường hoặc subject |
-| Bằng chứng dành cho bên nhận khác | Bị từ chối | Lỗi kiểm tra audience ở bên xác minh phù hợp |
-| Danh tính hợp lệ đọc tài nguyên ngoài phạm vi | Bị từ chối | Log cấp quyền tại tài nguyên |
-| Job chạy qua nhiều chu kỳ credential | Tiếp tục hoạt động nhờ làm mới hợp lệ | Chuỗi sự kiện và kết quả nghiệp vụ |
-| Chặn cấp mới cho job | Không nhận được credential mới | Log phát hành và thử lại sau thời điểm chặn |
-| Dùng credential cũ sau thu hồi theo cơ chế đích | Bị từ chối theo hành vi đã xác định | Log đích, kèm giới hạn phiên hoặc cache nếu có |
+| Valid production job reads permitted data | Succeeds | Effective identity and target operation logs |
+| Staging job requests production permissions | Denied | Denial event matching environment or subject condition |
+| Proof meant for another recipient | Denied | Audience check failure at appropriate verifier |
+| Valid identity reads out-of-scope resource | Denied | Resource authorization logs |
+| Job runs across multiple credential cycles | Continues operating via valid refresh | Event chain and business results |
+| Block new issuance for job | Receives no new credentials | Issuance logs and retries after block timestamp |
+| Use old credential after revocation per target mechanism | Denied per defined behavior | Target logs, noting session or cache bounds if any |
 
-Nếu một phép thử âm tính thất bại do lỗi mạng trước khi tới điểm xác minh, chưa thể dùng nó để chứng minh chính sách danh tính chặn đúng yêu cầu. Cần biết yêu cầu đã đi đến đâu và thành phần nào đưa ra quyết định.
+If a negative test fails due to a network error before reaching the verification point, it cannot yet be used to prove identity policy blocked the request. You must know how far the request traveled and which component made the decision.
 
-## 13. Vận hành và ứng phó sự cố
+## 13. Operations and incident response
 
-### 13.1. Khi có dấu hiệu token bị lộ
+### 13.1. When signs of token exposure appear
 
-Không chỉ chờ token hết hạn. Cần xác định:
+Do not simply wait for the token to expire. Determine:
 
-- Token hoặc credential thuộc danh tính nào.
-- Bị lộ ở đâu và workload còn bị kiểm soát bởi kẻ tấn công không.
-- Có thể xin credential mới không.
-- Tài nguyên và hành động nào có thể bị ảnh hưởng.
-- Có token hoặc phiên đầu ra khác được tạo từ bằng chứng đó không.
-- Cần cô lập, giảm quyền hoặc chấm dứt phiên bằng cơ chế nào.
+- Which identity the token or credential belongs to.
+- Where it leaked and whether the workload remains attacker-controlled.
+- Whether new credentials can still be requested.
+- Which resources and actions may be impacted.
+- Whether other downstream tokens or sessions were created from that proof.
+- Which mechanisms are needed to isolate, reduce permissions, or terminate sessions.
 
-Lưu bằng chứng phù hợp nhưng không sao chép token đang có hiệu lực vào ticket thông thường.
+Retain appropriate evidence, yet do not copy live valid tokens into ordinary tickets.
 
-### 13.2. Khi bên phát hành hoặc broker gặp sự cố
+### 13.2. When the issuer or broker fails
 
-Phân biệt:
+Distinguish:
 
-- Workload chưa có credential.
-- Workload có credential còn hiệu lực.
-- Workload cần làm mới nhưng nguồn cấp không hoạt động.
-- Tài nguyên đích không thể xác minh bằng chứng do vấn đề khóa hoặc cấu hình.
+- Workloads without a credential yet.
+- Workloads holding a valid credential.
+- Workloads needing refresh while the issuer is down.
+- Target resources unable to verify proof due to key or config issues.
 
-Mỗi tình huống có thể có hành vi khác nhau. Runbook phải dựa trên thời hạn và khả năng thực tế của hệ thống. Tránh một cơ chế “khẩn cấp” bỏ qua kiểm tra cho mọi workload vì sẽ mở quyền đúng lúc hệ thống khó quan sát nhất.
+Each situation may behave differently. Runbooks must rest on actual system lifetimes and capabilities. Avoid an “emergency” mechanism bypassing checks for all workloads, as that opens permissions precisely when observability is weakest.
 
-Nếu có phương án truy cập khẩn cấp được tổ chức chấp thuận, nó cần phạm vi, thời hạn, owner và bằng chứng riêng; không nên ẩn trong logic tự động của ứng dụng.
+If an organizationally approved emergency access path exists, it needs dedicated scope, duration, owner, and evidence; it should not hide inside automatic application logic.
 
-### 13.3. Khi nền tảng thực thi bị xâm phạm
+### 13.3. When the execution platform is compromised
 
-Danh tính workload phụ thuộc một phần vào độ tin cậy của nền tảng. Nếu kẻ tấn công kiểm soát node, agent hoặc quyền quản trị nền tảng, chúng có thể tiếp cận credential hoặc tạo yêu cầu dưới danh tính workload, tùy kiến trúc.
+Workload identity relies partly on platform trustworthiness. If an attacker controls a node, agent, or platform admin rights, they may access credentials or issue requests under the workload identity, depending on architecture.
 
-Biện pháp xử lý có thể cần:
+Remediation may require:
 
-- Cô lập hạ tầng bị ảnh hưởng.
-- Chặn gắn hoặc cấp danh tính từ phạm vi đó.
-- Đổi hoặc thu hồi credential nền tảng có liên quan.
-- Xem lại sự kiện cấp quyền và thao tác đích.
-- Khôi phục workload từ nguồn tin cậy.
+- Isolating affected infrastructure.
+- Blocking identity attachment or issuance from that scope.
+- Rotating or revoking relevant platform credentials.
+- Reviewing permission grant events and target operations.
+- Restoring workloads from trusted sources.
 
-Chỉ thay token ứng dụng mà giữ nguyên môi trường đã bị kiểm soát thường không loại bỏ được nguyên nhân.
+Simply swapping application tokens while leaving a compromised environment intact usually fails to remove the root cause.
 
-## 14. Chỉ số kiểm soát
+## 14. Control metrics
 
-Chỉ số phải có mẫu số và phạm vi rõ ràng.
+Metrics must have explicit denominators and scopes.
 
-### 14.1. Tỷ lệ workload đã chuyển cơ chế xác thực
+### 14.1. Percentage of workloads migrated
 
 ~~~text
-Số workload trong phạm vi đã xác minh dùng danh tính được quản lý
+In-scope workloads verified to use managed identities
 /
-Tổng số workload được xác định cần chuyển trong phạm vi
+Total workloads identified for migration in scope
 ~~~
 
-“Đã xác minh” nên bao gồm danh tính hiệu lực, cơ chế làm mới và trạng thái credential cũ. Chỉ có cấu hình mới chưa đủ.
+“Verified” should cover effective identity, refresh mechanism, and old credential status. Having new config alone is insufficient.
 
-### 14.2. Tình trạng trust policy
+### 14.2. Trust policy posture
 
-Theo dõi:
+Track:
 
-- Quan hệ tin cậy không rõ owner.
-- Điều kiện subject hoặc môi trường quá rộng.
-- Danh tính đích dùng chung giữa các ranh giới không phù hợp.
-- Chính sách chưa có kiểm thử âm tính.
-- Thay đổi chính sách không có bằng chứng rà soát.
+- Trust relationships without clear owners.
+- Overly broad subject or environment conditions.
+- Target identities shared across inappropriate boundaries.
+- Policies lacking negative tests.
+- Policy changes lacking review evidence.
 
-Không có một số lượng wildcard duy nhất phản ánh đầy đủ rủi ro; cần hiểu wildcard bao phủ đối tượng nào và chúng có thể nhận quyền gì.
+No single count of wildcards fully reflects risk; understand which entities wildcards cover and what permissions they can receive.
 
-### 14.3. Sức khỏe phát hành và làm mới
+### 14.3. Issuance and refresh health
 
-Theo dõi lỗi cấp credential, lỗi làm mới, độ trễ, lỗi đồng hồ và các đợt tăng đột biến. Đối chiếu với kết quả nghiệp vụ để tránh tình huống credential được cấp thành công nhưng ứng dụng vẫn không truy cập được tài nguyên cần thiết.
+Track credential issuance errors, refresh errors, latency, clock errors, and spikes. Cross-reference with business outcomes to avoid cases where credentials issue successfully yet apps still cannot access needed resources.
 
-### 14.4. Khả năng thu hồi
+### 14.4. Revocation capability
 
-Đo và diễn tập thời gian từ khi quyết định chặn tới khi:
+Measure and drill the time from a block decision until:
 
-- Không thể nhận credential mới.
-- Thao tác mới tại đích bị từ chối.
-- Phiên hoặc kết nối cũ được xử lý theo mục tiêu kiểm soát.
+- New credentials cannot be obtained.
+- New target operations are denied.
+- Old sessions or connections are handled per control objective.
 
-Các mốc có thể khác nhau. Báo cáo một con số “thu hồi tức thì” khi chỉ mới chặn phát hành sẽ gây hiểu nhầm.
+Milestones may differ. Reporting “instant revocation” when only issuance was blocked is misleading.
 
-## 15. Bài thực hành thiết kế
+## 15. Design practice exercise
 
-Một hệ thống có ba workload:
+A system has three workloads:
 
-- `orders-api` chạy liên tục trong production.
-- `orders-deployer` triển khai phiên bản mới từ pipeline.
-- `orders-recovery` chỉ chạy khi khôi phục dữ liệu.
+- `orders-api` running continuously in production.
+- `orders-deployer` deploying new versions from a pipeline.
+- `orders-recovery` running only during data recovery.
 
-Hiện tại cả ba dùng một tài khoản có quyền đọc dữ liệu, sửa dịch vụ và quản trị một vùng lưu trữ.
+Currently all three share one account with permissions to read data, modify services, and administer a storage area.
 
-### Yêu cầu
+### Requirements
 
-1. Đề xuất ranh giới danh tính cho ba workload.
-2. Ghi mục đích, owner, môi trường và tài nguyên của mỗi danh tính.
-3. Mô tả nguồn bằng chứng và điều kiện để mỗi workload được nhận quyền.
-4. Liệt kê người hoặc hệ thống có thể sửa workload hoặc gắn danh tính.
-5. Thiết kế các phép thử từ chối cho môi trường, subject và tài nguyên sai.
-6. Mô tả cách làm mới và hành vi khi nguồn cấp credential không hoạt động.
-7. Xác định cách chặn cấp mới và cách xử lý quyền đã cấp.
-8. Lập kế hoạch thu hồi tài khoản hoặc credential dùng chung cũ.
+1. Propose identity boundaries for the three workloads.
+2. Document purpose, owner, environment, and resources for each identity.
+3. Describe proof sources and conditions for each workload to receive permissions.
+4. List people or systems able to modify workloads or attach identities.
+5. Design deny tests for wrong environment, subject, and resource.
+6. Describe refresh handling and behavior when the credential issuer is down.
+7. Specify how to block new issuance and handle already-granted permissions.
+8. Plan revocation of the old shared account or credential.
 
-### Hướng giải thích tham khảo
+### Reference explanation guide
 
-- `orders-api` cần quyền runtime theo dữ liệu nghiệp vụ, không cần quyền triển khai.
-- `orders-deployer` cần quyền triển khai ở phạm vi dịch vụ được giao, không mặc nhiên cần đọc dữ liệu khách hàng.
-- `orders-recovery` cần quy trình kích hoạt, phạm vi khôi phục và bằng chứng riêng; không nên bị coi là thừa chỉ vì ít hoạt động.
-- Quyền sửa pipeline hoặc gắn danh tính production phải được xem như đường sử dụng đặc quyền gián tiếp.
-- Điều kiện tin cậy cần phân biệt đúng workload và môi trường, đồng thời dựa trên thuộc tính được nguồn tin cậy bảo vệ.
-- Việc làm mới phải được kiểm thử qua thời hạn credential ban đầu.
-- Thu hồi credential cũ chỉ thực hiện sau khi đã kiểm tra mọi consumer và chuẩn bị xử lý sự cố.
+- `orders-api` needs runtime business data permissions, not deployment permissions.
+- `orders-deployer` needs deployment rights scoped to its assigned service, not default access to read customer data.
+- `orders-recovery` needs activation workflows, recovery scope, and separate evidence; it should not be deemed redundant merely for running infrequently.
+- Permissions to edit pipelines or attach production identities must be treated as indirect privilege usage paths.
+- Trust conditions must accurately distinguish workloads and environments while relying on attributes protected by trusted sources.
+- Refresh must be tested past the initial credential lifetime.
+- Revoking old credentials proceeds only after checking all consumers and preparing incident response.
 
-Bài thực hành đạt khi thiết kế giải thích được không chỉ ai truy cập thành công, mà cả vì sao workload hoặc ngữ cảnh sai bị từ chối và phải dùng bằng chứng nào để kiểm tra.
+The exercise passes when the design explains not only who succeeds in accessing, but also why wrong workloads or contexts are denied and what evidence must be verified.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. Workload identity có nghĩa là hệ thống không còn secret nào không?**
+**1. Does workload identity mean the system has zero secrets?**
 
-Không. Nó có thể giảm secret dài hạn mà ứng dụng phải tự quản lý. Nền tảng, bên phát hành hoặc đích cũ vẫn có thể sử dụng khóa, chứng thư và secret cần được bảo vệ.
+No. It can reduce long-lived secrets applications must manage themselves. Platforms, issuers, or legacy targets may still use keys, certificates, and secrets requiring protection.
 
-**2. Token hợp lệ chữ ký đã đủ để cấp quyền chưa?**
+**2. Is a token with a valid signature sufficient to grant permissions?**
 
-Chưa. Cần kiểm tra nguồn, mục đích nhận, hiệu lực, subject, ngữ cảnh và chính sách ánh xạ, rồi áp dụng quyền tại tài nguyên.
+No. Verify issuer, audience, validity, subject, context, and mapping policies, then enforce permissions at the resource.
 
-**3. Vì sao token ngắn hạn vẫn có thể gây rủi ro lớn?**
+**3. Why can short-lived tokens still pose major risk?**
 
-Nó có thể mang quyền rộng, bị dùng ngay khi lộ, hoặc được xin lại liên tục nếu workload vẫn bị kiểm soát.
+They can carry broad permissions, be used immediately upon exposure, or be continuously re-requested if the workload remains compromised.
 
-**4. Audience có thay thế quyền truy cập tài nguyên không?**
+**4. Does audience replace resource access permissions?**
 
-Không. Audience giúp kiểm tra đối tượng nhận theo cơ chế xác thực. Quyền đọc, ghi hoặc quản trị tài nguyên cần được cấp và thực thi riêng.
+No. Audience validates the intended recipient per authentication mechanics. Read, write, or administrative permissions on resources must be granted and enforced separately.
 
-**5. Vì sao quyền sửa workload cần nằm trong đánh giá PAM?**
+**5. Why must permissions to modify workloads be included in PAM assessments?**
 
-Người sửa được mã hoặc cấu hình có thể làm workload thực hiện hành động bằng danh tính hợp lệ. Đây là một đường sử dụng quyền gián tiếp.
+Someone able to edit code or configs can make the workload perform actions under a legitimate identity. This is an indirect privilege usage path.
 
-**6. Làm sao biết ứng dụng thật sự đã chuyển khỏi khóa cũ?**
+**6. How do you know an application has genuinely switched away from an old key?**
 
-Kiểm tra danh tính hiệu lực, nguồn credential được sử dụng, hoạt động qua các chu kỳ làm mới và kết quả sau khi credential cũ bị thu hồi theo kế hoạch.
+Verify effective identity, credential source used, operation across refresh cycles, and outcomes after the old credential is revoked per plan.
 
-**7. Chặn cấp token mới có chấm dứt mọi truy cập ngay không?**
+**7. Does blocking new token issuance terminate all access immediately?**
 
-Không nhất thiết. Credential đầu ra, token đã cấp, cache hoặc kết nối có thể còn hiệu lực theo cơ chế riêng. Runbook phải xác định và kiểm thử các giới hạn đó.
+Not necessarily. Output credentials, issued tokens, caches, or connections may remain valid per separate mechanisms. Runbooks must identify and test those limits.
 
-## 17. Checklist áp dụng
+## 17. Application checklist
 
-- Có danh tính và owner rõ ràng cho workload trong phạm vi.
-- Ranh giới production, runtime, triển khai và khôi phục được xem xét phù hợp.
-- Nguồn phát hành và nguồn khóa xác minh được cấu hình tin cậy.
-- Bằng chứng được kiểm tra đúng loại, issuer, audience, subject và hiệu lực.
-- Quan hệ tin cậy chỉ bao phủ workload và ngữ cảnh cần thiết.
-- Quyền tại tài nguyên được giới hạn theo công việc thực tế.
-- Quyền gắn danh tính và sửa workload được quản lý như đường đặc quyền.
-- Credential không bị đưa vào log hoặc kho lưu trữ không phù hợp.
-- Cơ chế làm mới và lỗi nguồn cấp đã được kiểm thử.
-- Có kiểm thử từ chối, không chỉ kiểm thử thành công.
-- Credential cũ có kế hoạch thu hồi và bằng chứng hoàn tất.
-- Inventory, log và runbook mô tả được chuỗi cấp và sử dụng quyền.
+- Workloads in scope have clear identities and owners.
+- Production, runtime, deployment, and recovery boundaries are appropriately assessed.
+- Issuers and verification key sources are configured as trusted.
+- Proofs are validated for exact type, issuer, audience, subject, and validity.
+- Trust relationships cover only necessary workloads and contexts.
+- Resource permissions are restricted to actual tasks.
+- Identity attachment and workload modification permissions are governed as privileged paths.
+- Credentials do not enter logs or inappropriate stores.
+- Refresh mechanisms and issuer outages have been tested.
+- Deny tests exist, not only success tests.
+- Old credentials have a revocation plan and completion evidence.
+- Inventories, logs, and runbooks describe the issuance and permission usage chain.
 
-Workload identity tạo nền tảng để phần mềm nhận quyền theo danh tính được kiểm chứng, thay vì phụ thuộc vào một secret dài hạn được sao chép giữa nhiều nơi. Trong PAM, nền tảng đó cần đi cùng quyền tối thiểu, quản lý quan hệ tin cậy, bảo vệ môi trường thực thi và bằng chứng về toàn bộ vòng đời truy cập.
+Workload identity establishes the foundation for software to receive permissions via attested identity, rather than relying on a long-lived secret copied across many places. In PAM, that foundation must pair with least privilege, trust relationship management, runtime environment protection, and evidence across the entire access lifecycle.

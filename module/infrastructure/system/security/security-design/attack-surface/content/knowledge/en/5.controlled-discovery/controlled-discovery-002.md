@@ -1,123 +1,123 @@
 # Active discovery
 
-Active discovery là hoạt động chủ động gửi truy vấn hoặc gói tin đến các tài sản trong phạm vi được ủy quyền để xác minh tài sản, dịch vụ, giao diện và khả năng tiếp cận của chúng. Kết quả có thể cho biết một hostname phân giải về địa chỉ nào, máy chủ có phản hồi trên cổng nào, dịch vụ nào đang cung cấp endpoint HTTPS hoặc một API có thể truy cập từ vùng mạng kiểm tra.
+Active discovery is the activity of proactively sending queries or packets to assets within an authorized scope to verify those assets, their services, interfaces, and reachability. Results can show which address a hostname resolves to, which ports a server responds on, which service provides an HTTPS endpoint, or whether an API is reachable from the testing network segment.
 
-Trong quản lý attack surface, active discovery giúp kiểm chứng inventory và phát hiện những điểm tiếp cận chưa được ghi nhận. Một tài sản có thể không xuất hiện trong CMDB nhưng vẫn phản hồi trên mạng; một cấu hình firewall có thể cho phép cổng nhưng dịch vụ phía sau đã dừng; một endpoint backend có thể được công khai gián tiếp qua load balancer. Chủ động kiểm tra từ các vị trí mạng đã xác định giúp làm rõ sự khác biệt giữa cấu hình dự kiến và trạng thái quan sát được.
+In attack surface management, active discovery helps validate the inventory and detect unrecorded access points. An asset may be absent from the CMDB yet still respond on the network; a firewall rule may permit a port while the backend service has stopped; a backend endpoint may be indirectly exposed through a load balancer. Proactively testing from defined network locations helps clarify discrepancies between intended configuration and observed state.
 
-Active discovery tạo lưu lượng thực tế và có thể kích hoạt log, cảnh báo, rate limit hoặc hành vi xử lý của ứng dụng. Vì vậy, mỗi hoạt động phải có phạm vi, phương pháp, giới hạn, thời gian và điều kiện dừng rõ ràng. Mục tiêu là thu thập bằng chứng cần thiết để quản lý tài sản và giảm rủi ro, không tạo tải hoặc thay đổi trạng thái hệ thống ngoài kế hoạch.
+Active discovery generates real traffic and can trigger logs, alerts, rate limits, or application processing behaviors. Therefore, every activity must have a clear scope, method, limits, timeframe, and stop conditions. The goal is to gather the evidence needed for asset management and risk reduction, not to generate unplanned load or alter system state.
 
-## 1. Active discovery là gì?
+## 1. What is active discovery?
 
-Active discovery là quá trình gửi một phép thử có chủ đích đến một tài sản hoặc điểm cuối rồi quan sát phản hồi. Phép thử có thể là truy vấn DNS, kết nối TCP, datagram UDP, yêu cầu HTTP, bắt tay TLS hoặc truy vấn API được công bố. Kết quả được dùng để xác nhận một thuộc tính cụ thể như hostname đang hoạt động, cổng có thể tiếp cận, dịch vụ phản hồi hay chứng thư đang được trình bày.
+Active discovery is the process of sending a targeted probe to an asset or endpoint and observing the response. A probe can be a DNS query, TCP connection, UDP datagram, HTTP request, TLS handshake, or documented API call. Results are used to confirm specific attributes such as an active hostname, reachable port, responding service, or presented certificate.
 
-Ví dụ:
+Examples:
 
-- Truy vấn DNS cho một hostname đã biết để xác minh A, AAAA hoặc CNAME.
-- Kết nối đến TCP 443 của một máy chủ được phép kiểm tra để xác nhận HTTPS có thể tiếp cận từ mạng kiểm tra.
-- Gửi yêu cầu HTTP `HEAD` đến một health endpoint được chỉ định để xác nhận dịch vụ phản hồi.
-- Thực hiện TLS handshake để ghi nhận chứng thư, hostname và phiên bản giao thức được thương lượng.
-- Gọi một API health hoặc metadata endpoint đã được tài liệu hóa bằng tài khoản thử nghiệm được cấp.
+- Querying DNS for a known hostname to verify A, AAAA, or CNAME records.
+- Connecting to TCP 443 on an authorized host to confirm HTTPS is reachable from the testing network.
+- Sending an HTTP `HEAD` request to a designated health endpoint to confirm service responsiveness.
+- Performing a TLS handshake to record the certificate, hostname, and negotiated protocol version.
+- Calling a documented health or metadata API endpoint using a provisioned test account.
 
-Active discovery thường trả lời câu hỏi “từ vị trí này, tại thời điểm này, tài sản phản hồi như thế nào?”. Nó không tự chứng minh mọi đường truy cập đều đã được tìm thấy, cũng không xác nhận toàn bộ cấu hình nội bộ.
+Active discovery generally answers the question "from this location, at this time, how does the asset respond?". It does not by itself prove that all access paths have been found, nor does it confirm the entire internal configuration.
 
-### Phân biệt passive discovery và active discovery
+### Distinguishing passive discovery and active discovery
 
-| Tiêu chí | Passive discovery | Active discovery |
+| Criterion | Passive discovery | Active discovery |
 |---|---|---|
-| Cách thu thập | Phân tích dữ liệu đã tồn tại như DNS logs, flow logs, CMDB, cloud audit logs | Chủ động gửi truy vấn, kết nối hoặc yêu cầu đến mục tiêu |
-| Tác động lên mục tiêu | Thường không tạo lưu lượng mới đến dịch vụ được quan sát | Tạo lưu lượng và có thể kích hoạt xử lý ở mục tiêu |
-| Góc nhìn | Phụ thuộc vào nơi log hoặc telemetry được thu thập | Phụ thuộc vào vị trí scanner hoặc máy thực hiện truy vấn |
-| Điểm mạnh | Có thể quan sát hoạt động theo thời gian và phát hiện tài sản từ sự kiện thực tế | Xác minh khả năng phản hồi và tiếp cận ở thời điểm kiểm tra |
-| Giới hạn | Có thể thiếu tài sản chưa phát sinh lưu lượng hoặc không nằm trong nguồn log | Có thể bỏ sót tài sản bị chặn, tắt, chỉ hoạt động theo lịch hoặc chỉ truy cập từ vùng khác |
+| Collection method | Analyzes existing data such as DNS logs, flow logs, CMDB, cloud audit logs | Proactively sends queries, connections, or requests to the target |
+| Impact on target | Typically generates no new traffic toward observed services | Generates traffic and may trigger processing on the target |
+| Perspective | Depends on where logs or telemetry are collected | Depends on the location of the scanner or querying host |
+| Strengths | Can observe activity over time and discover assets from real events | Verifies responsiveness and reachability at the time of testing |
+| Limitations | May miss assets that have not generated traffic or are absent from log sources | May miss blocked, powered-off, scheduled, or differently routed assets |
 
-Hai phương pháp bổ trợ cho nhau. Passive discovery giúp hình thành danh sách mục tiêu và hiểu lịch sử hoạt động; active discovery xác minh có kiểm soát một số thuộc tính tại thời điểm kiểm tra. Nên liên kết kết quả của cả hai thay vì coi một phương pháp là nguồn đầy đủ duy nhất.
+The two approaches complement each other. Passive discovery helps build target lists and understand operational history; active discovery verifies specific attributes in a controlled manner at testing time. Correlate results from both rather than treating either as the sole complete source.
 
-## 2. Active discovery khác gì vulnerability scanning và penetration testing?
+## 2. How does active discovery differ from vulnerability scanning and penetration testing?
 
-Các hoạt động này có thể dùng chung một số công cụ nhưng khác mục tiêu và mức độ tác động.
+These activities may share some tools, yet they differ in objectives and impact levels.
 
-- **Active discovery:** xác định tài sản, endpoint, cổng, dịch vụ, giao thức và khả năng tiếp cận. Phép thử thường tập trung vào nhận diện và xác minh.
-- **Vulnerability scanning:** so sánh phiên bản, cấu hình hoặc phản hồi với dấu hiệu của lỗ hổng đã biết. Một số kiểm tra có thể gửi payload đặc thù và cần giới hạn cẩn thận.
-- **Penetration testing:** đánh giá khả năng khai thác và tác động của điểm yếu theo kịch bản, phạm vi và quy tắc kiểm thử được phê duyệt.
+- **Active discovery:** identifies assets, endpoints, ports, services, protocols, and reachability. Probes typically focus on identification and verification.
+- **Vulnerability scanning:** compares versions, configurations, or responses against signatures of known vulnerabilities. Some checks may send specific payloads and require careful limits.
+- **Penetration testing:** evaluates exploitability and impact of weaknesses according to approved scenarios, scope, and rules of engagement.
 
-Một lần nhận diện dịch vụ trên TCP 443 không có nghĩa đã thực hiện vulnerability scan. Một cổng đang mở cũng không chứng minh có lỗ hổng. Khi phát hiện dấu hiệu đáng ngờ, hãy ghi nhận bằng chứng và chuyển sang quy trình đánh giá tiếp theo có phạm vi phù hợp; không tự mở rộng phép thử sang khai thác hoặc thay đổi dữ liệu.
+Identifying a service on TCP 443 does not mean a vulnerability scan has been performed. An open port also does not prove a vulnerability exists. When suspicious indicators are found, record evidence and hand off to an appropriately scoped follow-up assessment process; do not unilaterally expand probes into exploitation or data modification.
 
-## 3. Xác định mục tiêu và câu hỏi cần trả lời
+## 3. Defining objectives and questions to answer
 
-Trước khi chọn công cụ, hãy viết rõ câu hỏi cần xác minh. Câu hỏi tốt giúp chọn phương pháp tối thiểu cần thiết và giới hạn tác động.
+Before selecting tools, write down the exact questions that need verification. Good questions help choose the minimal necessary method and limit impact.
 
-Ví dụ:
+Examples:
 
-| Câu hỏi | Phép kiểm tra phù hợp | Kết quả mong đợi |
+| Question | Appropriate check | Expected outcome |
 |---|---|---|
-| Hostname đã biết có phân giải không? | Truy vấn DNS A/AAAA/CNAME | Bản ghi và thời điểm trả lời |
-| Một máy chủ có nhận TCP trên cổng dịch vụ không? | Kết nối TCP đến danh sách cổng được duyệt | Trạng thái từ vị trí kiểm tra |
-| Dịch vụ nào phản hồi trên cổng? | Service detection có giới hạn | Fingerprint và mức độ tin cậy |
-| Endpoint HTTPS trình bày chứng thư nào? | TLS handshake | Subject, SAN, issuer, validity và giao thức |
-| API health có hoạt động không? | Gọi đúng endpoint tài liệu hóa | HTTP status, thời gian phản hồi và nội dung tối thiểu |
-| Một dịch vụ nội bộ có thể truy cập từ subnet ứng dụng không? | Kiểm tra từ một máy kiểm tra trong subnet được duyệt | Kết quả theo đúng góc nhìn mạng |
-| Listener frontend chuyển tiếp đến đâu? | Đối chiếu listener và target configuration, sau đó xác minh có kiểm soát | Quan hệ frontend/backend |
+| Does a known hostname resolve? | DNS A/AAAA/CNAME query | Records and response timestamp |
+| Does a host accept TCP on service ports? | TCP connect to an approved port list | State from the testing vantage point |
+| Which service responds on the port? | Limited service detection | Fingerprint and confidence level |
+| Which certificate does an HTTPS endpoint present? | TLS handshake | Subject, SAN, issuer, validity, and protocol |
+| Is the health API operational? | Call the exact documented endpoint | HTTP status, response time, and minimal payload |
+| Is an internal service reachable from the application subnet? | Test from an authorized host in the approved subnet | Result from the exact network perspective |
+| Where does a frontend listener forward traffic? | Reconcile listener and target configuration, then verify in a controlled manner | Frontend/backend relationship |
 
-Không dùng một phép thử rộng để trả lời nhiều câu hỏi không liên quan. Chọn mục tiêu, nguồn kiểm tra, giao thức và dữ liệu cần lưu trước khi thực hiện.
+Do not use a single broad probe to answer multiple unrelated questions. Select targets, test sources, protocols, and data to store before execution.
 
-## 4. Xác định phạm vi và quyền kiểm tra
+## 4. Defining scope and testing authorization
 
-Phạm vi là điều kiện quan trọng nhất của active discovery. Cần có xác nhận rằng người thực hiện được phép kiểm tra các tài sản và giao diện được liệt kê. Quyền truy cập vào một mạng hoặc tài khoản không tự động có nghĩa là được phép quét mọi tài sản có thể định tuyến từ đó.
+Scope is the most critical prerequisite of active discovery. Confirmation is required that the operator is authorized to test the listed assets and interfaces. Having access to a network or account does not automatically grant permission to scan every asset routable from it.
 
-Một kế hoạch phạm vi nên ghi rõ:
+A scoping plan should specify:
 
-- **Tổ chức và người phê duyệt:** đơn vị sở hữu tài sản, người chịu trách nhiệm và đầu mối vận hành.
-- **Mục tiêu:** hostname, IP, CIDR, cloud resource ID, API hoặc dịch vụ cụ thể.
-- **Môi trường:** production, staging, development, sandbox hoặc disaster recovery.
-- **Góc nhìn:** Internet, VPN, subnet ứng dụng, mạng quản trị hoặc vị trí scanner khác.
-- **Giao thức và phép thử:** DNS, TCP, UDP, HTTP, TLS, API hoặc kiểm tra cấu hình read-only.
-- **Giới hạn:** cổng được phép, tốc độ, số kết nối đồng thời, timeout, retry và thời lượng.
-- **Thời gian:** cửa sổ kiểm tra, múi giờ và khoảng thời gian thông báo trước.
-- **Loại trừ:** hệ thống bên thứ ba, thiết bị công nghiệp, dịch vụ nhạy cảm hoặc tài sản chưa được phê duyệt.
-- **Xử lý sự cố:** người liên hệ, điều kiện dừng, cách báo cáo và phương án khôi phục nếu có tác động.
+- **Organization and approver:** asset-owning unit, accountable owner, and operational point of contact.
+- **Targets:** specific hostnames, IPs, CIDRs, cloud resource IDs, APIs, or services.
+- **Environments:** production, staging, development, sandbox, or disaster recovery.
+- **Vantage point:** Internet, VPN, application subnet, management network, or other scanner locations.
+- **Protocols and probes:** DNS, TCP, UDP, HTTP, TLS, API, or read-only configuration checks.
+- **Limits:** permitted ports, rate, concurrency, timeouts, retries, and duration.
+- **Timing:** testing window, timezone, and advance notification lead time.
+- **Exclusions:** third-party systems, industrial equipment, sensitive services, or unapproved assets.
+- **Incident handling:** contacts, stop conditions, reporting channels, and rollback plans if impact occurs.
 
-Với tài sản bên thứ ba, cần có sự cho phép phù hợp từ bên có thẩm quyền. Không suy rộng phạm vi từ domain chính sang toàn bộ hạ tầng của nhà cung cấp hoặc từ một IP sang các địa chỉ lân cận.
+For third-party assets, appropriate authorization from the responsible authority is required. Do not extrapolate scope from the primary domain to the entire provider infrastructure, or from one IP to neighboring addresses.
 
-### Ví dụ ma trận phạm vi
+### Example scope matrix
 
-| Hạng mục | Ví dụ minh họa |
+| Item | Illustrative example |
 |---|---|
-| Mục tiêu | `api.example.test`, `192.0.2.10` |
-| Môi trường | Staging |
-| Nguồn kiểm tra | Máy scanner trong subnet kiểm thử |
-| Phép thử | DNS lookup, TCP 443 và HTTP HEAD `/health` |
-| Giới hạn | Một mục tiêu, một yêu cầu health, timeout ngắn, không brute force |
-| Loại trừ | Production database, hệ thống nhà cung cấp |
-| Cửa sổ | Khung giờ đã được owner xác nhận |
-| Điều kiện dừng | Tăng lỗi ứng dụng, cảnh báo vận hành hoặc yêu cầu từ owner |
+| Targets | `api.example.test`, `192.0.2.10` |
+| Environment | Staging |
+| Test source | Scanner host in the testing subnet |
+| Probes | DNS lookup, TCP 443, and HTTP HEAD `/health` |
+| Limits | One target, one health request, short timeout, no brute force |
+| Exclusions | Production databases, vendor systems |
+| Window | Time window confirmed by the owner |
+| Stop conditions | Spike in application errors, operational alerts, or owner request |
 
-Các hostname và IP trong ví dụ là giá trị dành cho tài liệu. Thay bằng mục tiêu cụ thể đã được phê duyệt khi thực hiện công việc thực tế.
+The hostnames and IPs in this example are documentation values. Replace them with specific approved targets when performing real work.
 
-## 5. Chuẩn bị trước khi gửi probe
+## 5. Preparation before sending probes
 
-Chuẩn bị tốt giúp giảm lưu lượng thừa và tránh kết luận sai.
+Thorough preparation reduces unnecessary traffic and prevents false conclusions.
 
-**Làm rõ danh sách mục tiêu.** Chuẩn hóa hostname, IP, CIDR, port, protocol và resource ID. Loại bỏ bản ghi trùng, xác định địa chỉ IPv4/IPv6 và kiểm tra mục tiêu có nằm trong phạm vi đã duyệt hay không.
+**Clarify the target list.** Normalize hostnames, IPs, CIDRs, ports, protocols, and resource IDs. Remove duplicates, distinguish IPv4/IPv6 addresses, and verify that targets fall within approved scope.
 
-**Chọn điểm quan sát.** Xác định máy kiểm tra đặt ở đâu, có đi qua VPN, proxy, NAT hoặc firewall nào và DNS resolver nào được sử dụng. Kết quả chỉ có ý nghĩa khi biết góc nhìn mạng.
+**Select vantage points.** Determine where the test host is located, which VPNs, proxies, NATs, or firewalls traffic traverses, and which DNS resolver is used. Results are meaningful only when the network perspective is known.
 
-**Kiểm tra trạng thái vận hành.** Xác nhận cửa sổ kiểm tra, tải hệ thống, lịch backup, batch job, triển khai và các hoạt động nhạy cảm khác. Không kiểm tra khi owner yêu cầu hoãn hoặc hệ thống đang trong tình trạng không ổn định.
+**Check operational state.** Confirm the testing window, system load, backup schedules, batch jobs, deployments, and other sensitive activities. Do not test when the owner requests a deferral or when systems are unstable.
 
-**Cấu hình giới hạn.** Chọn timeout, retry, tốc độ và concurrency phù hợp. Bắt đầu với một số ít mục tiêu hoặc một endpoint đại diện, xem kết quả rồi mới mở rộng trong phạm vi đã duyệt.
+**Configure limits.** Choose appropriate timeouts, retries, rates, and concurrency. Start with a small number of targets or one representative endpoint, review results, and only then expand within the approved scope.
 
-**Chuẩn bị ghi nhận.** Ghi thời gian bắt đầu, người thực hiện, scanner/source IP, công cụ và phiên bản, cấu hình kiểm tra, danh sách mục tiêu, ticket phê duyệt và nơi lưu kết quả.
+**Prepare logging.** Record start time, operator, scanner/source IP, tool and version, test configuration, target list, approval ticket, and result storage location.
 
-**Thông báo đúng người.** Đầu mối SOC, NOC hoặc nhóm ứng dụng cần biết hoạt động kiểm tra khi quy trình tổ chức yêu cầu, để phân biệt hoạt động được duyệt với hành vi bất thường và phản ứng đúng nếu phát sinh tác động.
+**Notify the right people.** SOC, NOC, or application team contacts should know about the testing activity when organizational processes require it, to distinguish authorized activity from anomalies and respond properly if impact occurs.
 
-## 6. Các lớp active discovery
+## 6. Layers of active discovery
 
-Active discovery có thể được triển khai theo từng lớp từ định danh đến dịch vụ. Không nhất thiết thực hiện tất cả lớp cho mọi mục tiêu; chọn lớp phù hợp với câu hỏi và quyền được cấp.
+Active discovery can be executed in layers from identifiers to services. Not every layer is necessary for every target; choose layers suited to the question and granted permissions.
 
-### DNS và định danh mạng
+### DNS and network identifiers
 
-Với hostname đã biết, truy vấn A, AAAA, CNAME và các record liên quan để xác minh ánh xạ. Có thể kiểm tra nhiều resolver hoặc authoritative source khi cần làm rõ sự khác biệt. Ghi lại TTL, thời điểm truy vấn, resolver và câu trả lời.
+For known hostnames, query A, AAAA, CNAME, and related records to verify mappings. Multiple resolvers or authoritative sources may be checked when clarifying discrepancies. Record TTL, query timestamp, resolver, and answer.
 
-Ví dụ truy vấn một hostname thuộc phạm vi:
+Example querying an in-scope hostname:
 
 ```bash
 dig api.example.test A
@@ -125,129 +125,129 @@ dig api.example.test AAAA
 dig api.example.test CNAME
 ```
 
-Kết quả DNS không chứng minh dịch vụ đang hoạt động. Một record có thể trỏ đến IP cũ, CDN, load balancer hoặc dịch vụ dùng chung. Cần liên kết với inventory cloud và phép xác minh tiếp theo.
+DNS results do not prove a service is active. A record may point to a stale IP, CDN, load balancer, or shared service. Correlate with cloud inventory and subsequent verification checks.
 
-### TCP và UDP
+### TCP and UDP
 
-Kiểm tra TCP có thể xác minh một kết nối đến cổng đích có được thiết lập từ vị trí scanner hay không. Với UDP, dịch vụ có thể không phản hồi probe không hợp lệ nên trạng thái thường khó kết luận hơn. Hãy giới hạn port list và tốc độ theo kế hoạch.
+TCP checks can verify whether a connection to a destination port can be established from the scanner location. With UDP, services may not respond to invalid probes, making status harder to conclude. Limit port lists and rates according to the plan.
 
-Ví dụ kiểm tra một host tài liệu trên ba cổng TCP đã chỉ định:
+Example checking a documentation host on three designated TCP ports:
 
 ```bash
 nmap -sT -sV -T2 --max-retries 1 --host-timeout 2m -p 22,80,443 192.0.2.10
 ```
 
-Lệnh minh họa kết nối TCP và nhận diện dịch vụ với nhịp thận trọng trên một mục tiêu. `192.0.2.10` là địa chỉ dành cho tài liệu, không phải mục tiêu thực. Trong môi trường thật, chỉ thay bằng host được phê duyệt. Không mở rộng sang toàn bộ subnet, không bật script kiểm tra lỗ hổng hoặc khai thác nếu công việc chỉ được duyệt cho discovery.
+This command illustrates TCP connect and service detection at a conservative pace on a single target. `192.0.2.10` is a documentation address, not a real target. In a real environment, substitute only approved hosts. Do not expand to entire subnets, and do not enable vulnerability checking or exploitation scripts when the engagement is approved only for discovery.
 
-Với UDP, hãy chọn một số cổng và dịch vụ đã biết, kiểm tra trong cửa sổ cho phép và diễn giải trạng thái `open|filtered` thận trọng. Kết hợp kết quả scanner với listener trên host, log và cấu hình mạng nếu cần.
+For UDP, select a few known ports and services, test within the permitted window, and interpret `open|filtered` states cautiously. Combine scanner results with host listeners, logs, and network configuration where needed.
 
-### HTTP và HTTPS
+### HTTP and HTTPS
 
-HTTP discovery có thể xác minh status code, redirect, header, TLS endpoint và nội dung health tối thiểu. Ưu tiên endpoint được công bố trong tài liệu hoặc service catalog. Tránh gửi payload không cần thiết hoặc thử hàng loạt đường dẫn ngẫu nhiên.
+HTTP discovery can verify status codes, redirects, headers, TLS endpoints, and minimal health responses. Prioritize endpoints published in documentation or the service catalog. Avoid sending unnecessary payloads or probing large numbers of arbitrary paths.
 
-Ví dụ gửi yêu cầu HEAD đến health endpoint:
+Example sending a HEAD request to a health endpoint:
 
 ```bash
 curl --head --max-time 5 --connect-timeout 3 https://api.example.test/health
 ```
 
-Ghi nhận hostname, thời điểm, status code, redirect và thời gian phản hồi. Không lưu cookie, token hoặc body chứa dữ liệu nhạy cảm vào báo cáo. Một status `401` hoặc `403` vẫn có thể chứng minh endpoint đang tồn tại và có kiểm soát truy cập; không đồng nghĩa dịch vụ không hoạt động.
+Record the hostname, timestamp, status code, redirects, and response time. Do not store cookies, tokens, or bodies containing sensitive data in reports. A `401` or `403` status can still confirm that the endpoint exists and enforces access control; it does not mean the service is down.
 
-### TLS và chứng thư
+### TLS and certificates
 
-TLS discovery xác minh dịch vụ có thể bắt tay và chứng thư được trình bày. Có thể ghi subject, Subject Alternative Name (SAN), issuer, thời hạn, chain và phiên bản giao thức. Ví dụ:
+TLS discovery verifies that a service can complete a handshake and records the presented certificate. Record subject, Subject Alternative Name (SAN), issuer, validity period, chain, and protocol version. For example:
 
 ```bash
 openssl s_client -connect api.example.test:443 -servername api.example.test -brief
 ```
 
-Lệnh minh họa một TLS handshake đến hostname và cổng cụ thể. Sử dụng hostname trong SNI để kiểm tra đúng virtual host. Kết quả handshake không thay thế việc đánh giá cấu hình TLS đầy đủ hoặc kiểm tra trust store trên client.
+This command illustrates a TLS handshake to a specific hostname and port. Use the hostname in SNI to test the correct virtual host. Handshake results do not replace a full TLS configuration assessment or client trust-store validation.
 
-### API và giao diện ứng dụng
+### APIs and application interfaces
 
-Ưu tiên API được liệt kê trong OpenAPI/Swagger, service catalog, gateway hoặc tài liệu nội bộ. Dùng tài khoản thử nghiệm có quyền tối thiểu để gọi endpoint health hoặc metadata đã được phê duyệt. Ghi route, method, status, auth requirement và service owner.
+Prioritize APIs listed in OpenAPI/Swagger, the service catalog, gateways, or internal documentation. Use least-privilege test accounts to call approved health or metadata endpoints. Record routes, methods, statuses, auth requirements, and service owners.
 
-Không tự động dò đường dẫn ẩn, thử credential, enumerate user hoặc gửi payload khai thác khi phạm vi chỉ cho phép active discovery. Nếu phát hiện endpoint không được ghi nhận, xác minh với owner trước khi mở rộng kiểm tra.
+Do not automatically probe hidden paths, test credentials, enumerate users, or send exploit payloads when scope permits only active discovery. If an undocumented endpoint is discovered, verify with the owner before expanding tests.
 
-### Cloud control plane và nền tảng
+### Cloud control plane and platforms
 
-Khi có quyền đọc, có thể truy vấn cloud control plane để lấy listener, public IP, security group, firewall, load balancer, endpoint, network interface và resource metadata. Đây là discovery chủ động qua API quản trị, thường ít gây tác động đến workload hơn việc gửi probe đến từng dịch vụ, nhưng vẫn cần giới hạn quyền, account và region.
+When read access is available, query the cloud control plane for listeners, public IPs, security groups, firewalls, load balancers, endpoints, network interfaces, and resource metadata. This is active discovery via management APIs, usually causing less workload impact than probing individual services, though permissions, accounts, and regions must still be scoped.
 
-Kết hợp cấu hình cloud với kiểm tra từ mạng để phân biệt policy cho phép với khả năng tiếp cận thực tế. Ghi lại account, project, region, resource ID và thời điểm lấy dữ liệu.
+Combine cloud configuration with network checks to distinguish permitted policy from actual reachability. Record account, project, region, resource ID, and retrieval timestamp.
 
-## 7. Kiểm soát tốc độ và tác động
+## 7. Rate and impact control
 
-Tốc độ kiểm tra cần phù hợp với độ nhạy của mục tiêu. Nhiều kết nối đồng thời, timeout ngắn và retry dày có thể tạo tải, làm đầy connection pool, kích hoạt hệ thống chống xâm nhập hoặc làm sai lệch số liệu vận hành.
+Testing speed must match target sensitivity. High concurrency, short timeouts, and aggressive retries can create load, exhaust connection pools, trigger intrusion prevention systems, or skew operational metrics.
 
-Các biện pháp kiểm soát gồm:
+Controls include:
 
-- Bắt đầu với một mục tiêu hoặc một nhóm nhỏ đã duyệt.
-- Dùng timeout hữu hạn và số lần retry thấp.
-- Giới hạn số kết nối đồng thời và tốc độ gửi probe.
-- Chia batch, tạo khoảng nghỉ giữa các nhóm nếu cần.
-- Chỉ kiểm tra port hoặc endpoint liên quan đến câu hỏi.
-- Tránh kiểm tra lặp lại quá thường xuyên nếu trạng thái không thay đổi.
-- Theo dõi latency, error rate, CPU, connection count và cảnh báo vận hành khi có thể.
-- Không dùng credential quản trị hoặc truy vấn dữ liệu lớn để nhận diện một dịch vụ.
+- Start with a single target or a small approved group.
+- Use finite timeouts and low retry counts.
+- Limit concurrent connections and probe transmission rate.
+- Batch targets and insert pauses between groups if needed.
+- Check only ports or endpoints relevant to the question.
+- Avoid repeating checks too frequently when state has not changed.
+- Monitor latency, error rate, CPU, connection counts, and operational alerts where possible.
+- Do not use administrative credentials or large data queries just to identify a service.
 
-Đối với production, chọn phương pháp ít tác động nhất có thể và phối hợp với owner. Một yêu cầu health đơn lẻ có thể đủ để xác minh endpoint; không cần tải xuống toàn bộ dữ liệu hoặc thực hiện thao tác ghi.
+For production, choose the lowest-impact method possible and coordinate with the owner. A single health request may suffice to verify an endpoint; there is no need to download full datasets or perform write operations.
 
-### Điều kiện dừng
+### Stop conditions
 
-Tạm dừng ngay khi xuất hiện một trong các tình huống đã được quy định trước, chẳng hạn:
+Pause immediately when any pre-defined condition occurs, such as:
 
-- Owner, SOC hoặc NOC yêu cầu dừng.
-- Tỷ lệ lỗi, latency hoặc tải vượt ngưỡng theo dõi.
-- Scanner gửi lưu lượng đến tài sản ngoài phạm vi.
-- Phát hiện hệ thống không ổn định hoặc đang có sự cố.
-- Tài khoản thử nghiệm bị khóa hoặc dịch vụ kích hoạt cơ chế bảo vệ bất thường.
-- Phép thử có dấu hiệu gây thay đổi dữ liệu hoặc trạng thái ngoài dự kiến.
+- Owner, SOC, or NOC requests a stop.
+- Error rate, latency, or load exceeds monitored thresholds.
+- The scanner sends traffic to out-of-scope assets.
+- System instability or an ongoing incident is detected.
+- Test accounts are locked out or services trigger abnormal protective mechanisms.
+- Probes show signs of causing unexpected data or state changes.
 
-Ghi thời điểm dừng, mục tiêu liên quan, lưu lượng đã gửi và người được thông báo. Không tiếp tục bằng cách thay đổi nguồn, công cụ hoặc tốc độ để vượt qua biện pháp chặn.
+Record the stop timestamp, affected targets, traffic sent, and notified contacts. Do not continue by switching source IPs, tools, or rates to bypass blocking controls.
 
-## 8. Diễn giải kết quả và độ tin cậy
+## 8. Interpreting results and confidence
 
-Kết quả active discovery là bằng chứng có giới hạn theo thời điểm, vị trí và phương pháp. Một lần không nhận được phản hồi có thể do firewall, route, DNS, timeout, service downtime hoặc giới hạn scanner. Không nên chuyển ngay thành kết luận “không tồn tại”.
+Active discovery results are evidence bounded by time, location, and method. A single lack of response may be due to a firewall, route, DNS, timeout, service downtime, or scanner limitations. Do not jump immediately to the conclusion "does not exist."
 
-Hãy phân biệt:
+Distinguish the following:
 
-| Kết quả | Diễn giải phù hợp |
+| Outcome | Appropriate interpretation |
 |---|---|
-| Confirmed responsive | Có phản hồi hợp lệ từ mục tiêu theo phép thử đã xác định |
-| Confirmed service | Đã xác minh dịch vụ bằng fingerprint, cấu hình hoặc phản hồi ứng dụng |
-| Reachable from vantage point | Có thể tiếp cận từ đúng nguồn kiểm tra được ghi nhận |
-| No response | Không nhận được phản hồi trong điều kiện kiểm tra; nguyên nhân chưa rõ |
-| Filtered/blocked | Có bằng chứng hoặc phản hồi cho thấy lưu lượng bị lọc/chặn từ góc nhìn đó |
-| DNS unresolved | Resolver không trả về kết quả phù hợp tại thời điểm kiểm tra |
-| Unknown | Bằng chứng chưa đủ hoặc nguồn dữ liệu mâu thuẫn |
+| Confirmed responsive | Valid response received from the target under the defined probe |
+| Confirmed service | Service verified via fingerprint, configuration, or application response |
+| Reachable from vantage point | Reachable from the exact recorded testing source |
+| No response | No response received under test conditions; cause undetermined |
+| Filtered/blocked | Evidence or response indicates traffic is filtered/blocked from that perspective |
+| DNS unresolved | Resolver returned no matching record at the time of testing |
+| Unknown | Insufficient evidence or conflicting data sources |
 
-Độ tin cậy có thể được phân loại:
+Confidence can be classified as:
 
-- **Cao:** nhiều nguồn độc lập nhất quán, ví dụ host listener, cloud configuration và kết quả kết nối cùng xác nhận một dịch vụ.
-- **Trung bình:** một nguồn trực tiếp xác nhận, nhưng chưa có đối chiếu hoặc chỉ quan sát từ một góc nhìn.
-- **Thấp:** chỉ có suy đoán từ tên cổng, DNS cũ, banner không rõ hoặc dữ liệu không còn mới.
+- **High:** multiple independent sources agree, e.g., host listener, cloud configuration, and connection test all confirm the same service.
+- **Medium:** one direct source confirms, without cross-checking or observed from only one vantage point.
+- **Low:** inferred solely from port number, stale DNS, ambiguous banner, or outdated data.
 
-Ghi rõ bằng chứng hỗ trợ và phần chưa được xác minh. Không biến fingerprint thành kết luận chắc chắn về phiên bản hoặc lỗ hổng nếu phản hồi không đủ tin cậy.
+Explicitly record supporting evidence and unverified portions. Do not turn a fingerprint into a definitive conclusion about version or vulnerabilities if the response is insufficiently reliable.
 
-## 9. Chuẩn hóa dữ liệu và cập nhật inventory
+## 9. Data normalization and inventory updates
 
-Sau khi thu thập, chuẩn hóa kết quả để có thể so sánh giữa lần chạy và liên kết với asset inventory.
+After collection, normalize results so they can be compared across runs and linked to the asset inventory.
 
-Các trường nên lưu:
+Fields to store:
 
-| Nhóm | Trường gợi ý |
+| Group | Suggested fields |
 |---|---|
-| Mục tiêu | Hostname, IP, resource ID, môi trường, asset ID |
-| Phép thử | DNS/TCP/UDP/HTTP/TLS/API, port hoặc endpoint, cấu hình probe |
-| Nguồn quan sát | Scanner ID, source IP, network zone, resolver |
-| Kết quả | Status, service fingerprint, HTTP status, certificate metadata |
-| Thời gian | Started_at, observed_at, duration, timezone |
-| Công cụ | Tên, phiên bản, cấu hình hoặc profile được dùng |
-| Bằng chứng | Scan ID, log tham chiếu, output đã làm sạch |
-| Chất lượng | Confidence, limitation, conflict, verification status |
-| Trách nhiệm | Owner, ticket, trạng thái xử lý, ngày rà soát |
+| Target | Hostname, IP, resource ID, environment, asset ID |
+| Probe | DNS/TCP/UDP/HTTP/TLS/API, port or endpoint, probe configuration |
+| Observation source | Scanner ID, source IP, network zone, resolver |
+| Outcome | Status, service fingerprint, HTTP status, certificate metadata |
+| Timing | Started_at, observed_at, duration, timezone |
+| Tooling | Name, version, configuration or profile used |
+| Evidence | Scan ID, log reference, sanitized output |
+| Quality | Confidence, limitation, conflict, verification status |
+| Accountability | Owner, ticket, remediation status, review date |
 
-Ví dụ một bản ghi kết quả:
+Example result record:
 
 ```yaml
 discovery_id: staging-api-https-2026-11-28
@@ -272,138 +272,138 @@ evidence:
 owner: application-platform
 ```
 
-Ví dụ chỉ minh họa schema. Không lưu nội dung response nhạy cảm hoặc header chứa credential. Kết quả mới nên được liên kết với tài sản hiện có; nếu không tìm được asset tương ứng, tạo bản ghi cần xác minh thay vì tự động tạo tài sản đã được xác nhận.
+This example merely illustrates the schema. Do not store sensitive response bodies or headers containing credentials. New results should be linked to existing assets; if no matching asset is found, create a record needing verification rather than automatically creating a confirmed asset.
 
-### Đối soát với cấu hình dự kiến
+### Reconciliation against intended configuration
 
-So sánh kết quả với service catalog, CMDB, IaC, cloud inventory, DNS và firewall policy. Có thể phân loại sai lệch:
+Compare results against the service catalog, CMDB, IaC, cloud inventory, DNS, and firewall policies. Discrepancies can be classified as:
 
-- **Asset mới:** mục tiêu phản hồi nhưng chưa có bản ghi inventory.
-- **Endpoint mới:** tài sản đã biết nhưng xuất hiện cổng hoặc route mới.
-- **Exposure drift:** cấu hình hoặc khả năng tiếp cận khác với trạng thái được duyệt.
-- **Service mismatch:** dịch vụ thực tế khác với mô tả hoặc mục đích được ghi.
-- **Stale record:** bản ghi cũ không còn được xác nhận qua các nguồn hiện tại.
-- **Unresolved:** dữ liệu chưa đủ để kết luận hoặc các nguồn mâu thuẫn.
+- **New asset:** target responds but has no inventory record.
+- **New endpoint:** known asset exhibits a new port or route.
+- **Exposure drift:** configuration or reachability differs from approved state.
+- **Service mismatch:** actual service differs from recorded description or purpose.
+- **Stale record:** old record is no longer confirmed across current sources.
+- **Unresolved:** insufficient data to conclude or sources conflict.
 
-Không tự động xóa tài sản hoặc đánh dấu cổng đã đóng chỉ vì một lần kiểm tra không nhận được phản hồi. Cần đối chiếu nguồn khác, kiểm tra trạng thái vận hành và xác minh với owner.
+Do not automatically delete an asset or mark a port closed just because one test received no response. Cross-check other sources, verify operational state, and confirm with the owner.
 
-## 10. Quy trình active discovery lặp lại
+## 10. Repeatable active discovery workflow
 
-Một quy trình có thể được triển khai theo các bước sau:
+A workflow can be implemented with the following steps:
 
-1. **Nhận yêu cầu và xác nhận quyền:** kiểm tra người phê duyệt, mục tiêu, giới hạn và tài sản loại trừ.
-2. **Đặt câu hỏi:** xác định thuộc tính cần xác minh và bằng chứng cần thu thập.
-3. **Chuẩn bị mục tiêu:** chuẩn hóa hostname/IP/resource ID, xác định vị trí scanner và kiểm tra trùng lặp.
-4. **Chọn probe:** chọn DNS, TCP/UDP, HTTP/TLS, API hoặc cloud read-only phù hợp.
-5. **Cấu hình giới hạn:** đặt timeout, retry, tốc độ, concurrency, thời lượng và điều kiện dừng.
-6. **Thử trên mẫu nhỏ:** kiểm tra một số mục tiêu đại diện, đánh giá tác động và chất lượng kết quả.
-7. **Thực hiện trong phạm vi:** lưu cấu hình, thời gian, nguồn và kết quả.
-8. **Xác minh và đối soát:** so sánh với nguồn khác, phân loại độ tin cậy và đánh dấu sai lệch.
-9. **Chuyển phát hiện:** giao owner xử lý, bổ sung ticket và mức ưu tiên theo exposure/tác động.
-10. **Kiểm tra lại:** sau khắc phục, lặp lại đúng phép thử để xác nhận thay đổi.
-11. **Cập nhật inventory:** lưu kết quả, bằng chứng, thời điểm và giới hạn quan sát.
+1. **Receive request and confirm authorization:** verify approver, targets, limits, and excluded assets.
+2. **Define questions:** specify attributes to verify and evidence to collect.
+3. **Prepare targets:** normalize hostnames/IPs/resource IDs, identify scanner locations, and deduplicate.
+4. **Select probes:** choose appropriate DNS, TCP/UDP, HTTP/TLS, API, or read-only cloud checks.
+5. **Configure limits:** set timeouts, retries, rate, concurrency, duration, and stop conditions.
+6. **Pilot on a small sample:** test a few representative targets, evaluate impact and result quality.
+7. **Execute within scope:** record configuration, timing, source, and results.
+8. **Verify and reconcile:** compare with other sources, classify confidence, and flag discrepancies.
+9. **Route findings:** assign to owner for handling, attach ticket and priority based on exposure/impact.
+10. **Retest:** after remediation, repeat the exact probe to confirm the change.
+11. **Update inventory:** store results, evidence, timestamps, and observation limitations.
 
-Quy trình này nên được tích hợp vào quản lý thay đổi và vận hành bảo mật. Với môi trường thay đổi nhanh, có thể chạy discovery theo sự kiện hoặc theo lịch phù hợp; tránh quét liên tục nếu không có câu hỏi mới hoặc giá trị bổ sung.
+This workflow should be integrated into change management and security operations. For rapidly changing environments, discovery can be event-driven or appropriately scheduled; avoid continuous scanning if there are no new questions or added value.
 
-## 11. Ví dụ thực hành: xác minh một API staging
+## 11. Practical example: verifying a staging API
 
-Nhóm nền tảng muốn xác nhận API staging có đúng là chỉ truy cập được từ mạng kiểm thử. Service catalog ghi hostname `api.example.test`, còn cloud inventory cho biết endpoint đi qua một load balancer. Nhóm có phê duyệt kiểm tra từ hai vị trí: máy scanner trong subnet kiểm thử và một scanner bên ngoài được quản lý.
+The platform team wants to confirm that a staging API is reachable only from the testing network. The service catalog lists the hostname `api.example.test`, and cloud inventory shows the endpoint goes through a load balancer. The team has approval to test from two locations: a scanner host in the testing subnet and a managed external scanner.
 
-Nhóm trước tiên truy vấn DNS để xác định record và địa chỉ đích. Tiếp đó, kiểm tra TCP 443 từ hai vị trí, thực hiện TLS handshake và gửi một yêu cầu HEAD đến endpoint health đã được tài liệu hóa. Nhóm đối chiếu kết quả với listener, security group và target group của load balancer.
+The team first queries DNS to identify records and destination addresses. Next, they test TCP 443 from both locations, perform a TLS handshake, and send a HEAD request to the documented health endpoint. They reconcile results with the load balancer's listener, security group, and target group.
 
-Kết quả minh họa:
+Illustrative results:
 
-| Phép kiểm tra | Từ subnet kiểm thử | Từ Internet | Diễn giải |
+| Check | From testing subnet | From Internet | Interpretation |
 |---|---|---|---|
-| DNS lookup | Có record | Có record | Hostname phân giải được từ hai nguồn |
-| TCP 443 | Có thể kết nối | Có thể kết nối | Endpoint có thể tiếp cận từ cả hai góc nhìn |
-| TLS handshake | Thành công | Thành công | Cùng hostname trình bày chứng thư hợp lệ theo phép thử |
-| HTTP HEAD `/health` | 200 | 200 | Health endpoint phản hồi từ cả hai vị trí |
+| DNS lookup | Record present | Record present | Hostname resolves from both sources |
+| TCP 443 | Connectable | Connectable | Endpoint is reachable from both vantage points |
+| TLS handshake | Succeeded | Succeeded | Same hostname presents a valid certificate per the test |
+| HTTP HEAD `/health` | 200 | 200 | Health endpoint responds from both locations |
 
-Nhóm phát hiện cấu hình dự kiến chỉ cho phép subnet kiểm thử, nhưng listener hoặc security group thực tế cho phép nguồn rộng hơn. Đây là exposure drift cần owner xác minh. Nhóm không thử truy cập dữ liệu nghiệp vụ hoặc endpoint quản trị. Sau khi owner giới hạn nguồn, nhóm lặp lại đúng phép thử và xác nhận TCP/HTTPS không còn tiếp cận từ Internet trong khi vẫn hoạt động từ subnet kiểm thử.
+The team discovers that intended configuration permits only the testing subnet, but the actual listener or security group permits broader sources. This is exposure drift requiring owner verification. The team does not attempt to access business data or administrative endpoints. After the owner restricts sources, the team repeats the exact probes and confirms TCP/HTTPS is no longer reachable from the Internet while remaining operational from the testing subnet.
 
-Ví dụ này cho thấy kết quả cần được hiểu theo từng góc nhìn. Một phép thử từ mạng nội bộ đơn lẻ sẽ không phát hiện việc endpoint đang công khai; một phép thử Internet đơn lẻ cũng không mô tả được những đường truy cập nội bộ hợp lệ.
+This example shows that results must be interpreted per vantage point. A single test from the internal network would not detect public exposure; a single Internet test would not describe valid internal access paths.
 
-## 12. Quản lý phát hiện và ưu tiên xử lý
+## 12. Managing findings and prioritizing remediation
 
-Không phải mọi phản hồi bất ngờ đều là sự cố nghiêm trọng. Cần đánh giá theo exposure, chức năng, dữ liệu, quyền, mức độ quan trọng và mức tin cậy của bằng chứng.
+Not every unexpected response is a critical incident. Assess based on exposure, function, data, privileges, criticality, and evidence confidence.
 
-Ưu tiên xác minh sớm khi:
+Prioritize early verification when:
 
-- Endpoint quản trị hoặc database có thể truy cập từ nguồn ngoài dự kiến.
-- API hoặc dịch vụ không có trong inventory nhưng phản hồi từ Internet.
-- Dịch vụ nhạy cảm không yêu cầu xác thực hoặc có hành vi truy cập vượt phạm vi.
-- TLS certificate sai hostname, hết hạn hoặc có cấu hình không phù hợp với baseline.
-- Một endpoint mới xuất hiện sau thay đổi mà không có phê duyệt.
-- Kết quả cho thấy dịch vụ hoặc phiên bản không khớp với thông tin owner đã khai báo.
+- Administrative or database endpoints are reachable from unexpected sources.
+- APIs or services absent from the inventory respond from the Internet.
+- Sensitive services lack authentication or exhibit out-of-scope access behavior.
+- TLS certificates have mismatched hostnames, are expired, or have configurations deviating from baseline.
+- A new endpoint appears after a change without approval.
+- Results show a service or version mismatching owner-declared information.
 
-Một phát hiện nên có:
+A finding should include:
 
-- Tài sản và endpoint liên quan.
-- Phép thử, nguồn kiểm tra và thời điểm.
-- Kết quả quan sát cùng bằng chứng tối thiểu.
-- Cấu hình dự kiến và sai lệch thực tế.
-- Tác động tiềm năng và mức độ tin cậy.
-- Owner, người nhận xử lý, thời hạn và trạng thái.
-- Phép thử xác minh sau khắc phục.
+- Affected asset and endpoint.
+- Probe, testing source, and timestamp.
+- Observed result with minimal evidence.
+- Intended configuration and actual discrepancy.
+- Potential impact and confidence level.
+- Owner, assignee, deadline, and status.
+- Verification probe after remediation.
 
-Nếu kết quả có thể do scanner hoặc mạng trung gian gây ra, hãy ghi nhận chưa xác định và xác minh bằng nguồn khác. Không gắn nhãn lỗ hổng chỉ dựa trên việc cổng phản hồi hoặc banner tiết lộ tên sản phẩm.
+If a result may be caused by the scanner or intermediate network, mark it undetermined and verify via another source. Do not label a finding as a vulnerability solely because a port responds or a banner reveals a product name.
 
-## 13. Giám sát thay đổi và đo hiệu quả
+## 13. Change monitoring and effectiveness measurement
 
-Active discovery có thể là hoạt động định kỳ hoặc được kích hoạt khi có thay đổi. Những sự kiện đáng xem xét gồm:
+Active discovery can be periodic or triggered by changes. Notable events to watch include:
 
-- Domain, DNS record, public IP hoặc endpoint mới.
-- Listener, port mapping, load balancer, ingress hoặc firewall rule thay đổi.
-- Tài sản cloud hoặc workload mới được triển khai.
-- API route hoặc phiên bản dịch vụ mới được phát hành.
-- Thay đổi danh tính, quyền hoặc cấu hình truy cập từ xa.
-- Tài sản không còn phản hồi hoặc thay đổi fingerprint so với inventory.
-- Ngoại lệ discovery hoặc cổng truy cập tạm thời sắp hết hạn.
+- New domains, DNS records, public IPs, or endpoints.
+- Changes to listeners, port mappings, load balancers, ingress, or firewall rules.
+- Newly deployed cloud assets or workloads.
+- Newly released API routes or service versions.
+- Changes to identities, permissions, or remote access configurations.
+- Assets no longer responding or changing fingerprints compared to inventory.
+- Temporary discovery exceptions or access ports nearing expiration.
 
-Chỉ số có thể dùng:
+Metrics that can be used:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ tài sản quan trọng được xác minh trong kỳ | Đo độ bao phủ discovery |
-| Tỷ lệ mục tiêu có kết quả và nguồn quan sát rõ | Đo khả năng truy vết |
-| Số endpoint mới chưa có owner | Đo khoảng trống inventory |
-| Số exposure drift được phát hiện | Đo thay đổi so với cấu hình dự kiến |
-| Tỷ lệ phát hiện được xác minh từ nhiều nguồn | Đo chất lượng bằng chứng |
-| Thời gian từ discovery đến khi owner xác nhận | Đo tốc độ điều phối |
-| Thời gian khắc phục endpoint ngoài dự kiến | Đo hiệu quả giảm attack surface |
-| Tỷ lệ lần kiểm tra không vượt ngưỡng tác động | Đo chất lượng kiểm soát vận hành |
+| Percentage of critical assets verified in period | Measures discovery coverage |
+| Percentage of targets with clear results and observation sources | Measures traceability |
+| Number of new endpoints without an owner | Measures inventory gaps |
+| Number of exposure drifts detected | Measures deviation from intended configuration |
+| Percentage of findings verified across multiple sources | Measures evidence quality |
+| Time from discovery to owner confirmation | Measures coordination speed |
+| Time to remediate unexpected endpoints | Measures attack surface reduction effectiveness |
+| Percentage of checks staying within impact thresholds | Measures operational control quality |
 
-Chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không tối ưu số lượng probe hoặc số lượng phát hiện bằng cách tăng tốc độ quét. Thành công được đo bằng inventory chính xác hơn, sai lệch được xử lý và khả năng tiếp cận không cần thiết được giảm.
+Metrics require defined scope, denominators, data sources, and cadences. Do not optimize probe count or finding volume by increasing scan speed. Success is measured by a more accurate inventory, resolved discrepancies, and reduced unnecessary reachability.
 
-## 14. Sai lầm thường gặp
+## 14. Common pitfalls
 
-- **Quét rộng trước khi xác nhận scope:** dễ chạm vào tài sản không được phép hoặc tạo tải ngoài dự kiến.
-- **Coi không phản hồi là không tồn tại:** bỏ qua firewall, route, timeout, service downtime và góc nhìn scanner.
-- **Chỉ kiểm tra từ một vị trí:** không nhìn thấy sự khác biệt giữa Internet, VPN và mạng nội bộ.
-- **Dùng quá nhiều retry hoặc concurrency:** gây tải, kích hoạt bảo vệ và làm sai lệch kết quả.
-- **Dựa vào số cổng để kết luận dịch vụ:** cổng có thể chạy giao thức khác hoặc service fingerprint không chắc chắn.
-- **Nhầm active discovery với vulnerability scanning:** thực hiện phép thử có tác động cao hơn mục tiêu đã duyệt.
-- **Gọi API không được tài liệu hóa hoặc dò đường dẫn hàng loạt:** tạo hành vi ngoài phạm vi và có thể tác động dữ liệu.
-- **Không lưu vị trí và thời gian kiểm tra:** khiến kết quả không thể tái hiện hoặc so sánh.
-- **Lưu response chứa dữ liệu nhạy cảm:** biến báo cáo discovery thành một nơi lưu trữ dữ liệu không cần thiết.
-- **Không kiểm tra lại sau khắc phục:** không biết exposure đã thực sự được giới hạn hay chưa.
+- **Scanning broadly before confirming scope:** easily touches unauthorized assets or generates unexpected load.
+- **Treating no response as non-existence:** ignores firewalls, routing, timeouts, service downtime, and scanner perspective.
+- **Testing from only one location:** misses differences between Internet, VPN, and internal networks.
+- **Using excessive retries or concurrency:** causes load, triggers protections, and skews results.
+- **Relying on port numbers to conclude services:** ports may run different protocols or service fingerprints may be uncertain.
+- **Confusing active discovery with vulnerability scanning:** executing higher-impact probes than approved objectives.
+- **Calling undocumented APIs or brute-forcing paths:** creates out-of-scope behavior and may affect data.
+- **Omitting test location and timestamp:** makes results impossible to reproduce or compare.
+- **Storing responses containing sensitive data:** turns discovery reports into an unnecessary sensitive data store.
+- **Failing to retest after remediation:** leaves unknown whether exposure was actually restricted.
 
-## 15. Checklist active discovery có kiểm soát
+## 15. Controlled active discovery checklist
 
-- [ ] Có người phê duyệt và xác nhận quyền kiểm tra.
-- [ ] Hostname, IP, CIDR, resource ID và môi trường được liệt kê rõ.
-- [ ] Tài sản loại trừ và hệ thống bên thứ ba được xác định.
-- [ ] Câu hỏi, mục tiêu và bằng chứng cần thu thập được viết trước.
-- [ ] Vị trí scanner, source IP, resolver và đường mạng được ghi nhận.
-- [ ] Giao thức, cổng, endpoint và phương pháp được giới hạn theo mục tiêu.
-- [ ] Timeout, retry, tốc độ, concurrency và thời lượng có giới hạn.
-- [ ] Cửa sổ kiểm tra, người liên hệ và điều kiện dừng được thống nhất.
-- [ ] Thử nghiệm trên mẫu nhỏ trước khi mở rộng.
-- [ ] Kết quả được gắn thời gian, nguồn, công cụ và độ tin cậy.
-- [ ] Không lưu secret, token hoặc dữ liệu nhạy cảm không cần thiết.
-- [ ] Sai lệch được đối chiếu với inventory, IaC và cấu hình mạng.
-- [ ] Phát hiện được giao owner và ưu tiên theo exposure cùng tác động.
-- [ ] Sau khắc phục, lặp lại phép thử phù hợp và cập nhật inventory.
+- [ ] Approver and testing authorization are confirmed.
+- [ ] Hostnames, IPs, CIDRs, resource IDs, and environments are clearly listed.
+- [ ] Excluded assets and third-party systems are identified.
+- [ ] Questions, objectives, and required evidence are written beforehand.
+- [ ] Scanner location, source IP, resolver, and network path are recorded.
+- [ ] Protocols, ports, endpoints, and methods are restricted to objectives.
+- [ ] Timeouts, retries, rates, concurrency, and duration are bounded.
+- [ ] Testing window, contacts, and stop conditions are agreed upon.
+- [ ] Small sample is tested before expanding.
+- [ ] Results are tagged with timestamp, source, tool, and confidence.
+- [ ] Unnecessary secrets, tokens, or sensitive data are not stored.
+- [ ] Discrepancies are reconciled against inventory, IaC, and network configuration.
+- [ ] Findings are assigned to owners and prioritized by exposure and impact.
+- [ ] After remediation, appropriate probes are repeated and inventory is updated.
 
-Active discovery có giá trị khi mỗi probe trả lời một câu hỏi rõ ràng và được thực hiện trong phạm vi có kiểm soát. Khi kết quả được gắn với vị trí quan sát, thời điểm, bằng chứng, độ tin cậy và owner, tổ chức có thể xác minh attack surface thực tế, phát hiện exposure drift và ưu tiên giảm những đường tiếp cận không cần thiết.
+Active discovery provides value when each probe answers a clear question and is executed within a controlled scope. When results are tied to observation location, timestamp, evidence, confidence, and owner, organizations can verify the actual attack surface, detect exposure drift, and prioritize reducing unnecessary access paths.

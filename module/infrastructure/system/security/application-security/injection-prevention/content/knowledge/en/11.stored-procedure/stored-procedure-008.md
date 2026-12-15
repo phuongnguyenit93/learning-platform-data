@@ -1,84 +1,84 @@
-# Không tin stored procedure là tự động an toàn trước injection
+# Never trust stored procedures to be automatically safe against injection
 
-## Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao gọi **stored procedure** bằng tham số không đồng nghĩa mọi SQL bên trong procedure đều được tham số hóa.
-2. Phân biệt ba ranh giới: ứng dụng gọi procedure, procedure xây câu SQL và database thực thi với một danh tính/quyền cụ thể.
-3. Nhận diện mẫu nguy hiểm khi procedure dùng `EXEC`, `EXECUTE`, `PREPARE` hoặc cơ chế dynamic SQL tương đương để nối giá trị không tin cậy vào cú pháp.
-4. Sử dụng cách truyền giá trị an toàn trong SQL Server (`sp_executesql`) và PostgreSQL PL/pgSQL (`EXECUTE ... USING`); chọn tên cột, bảng và chiều sắp xếp bằng allowlist.
-5. Đánh giá ảnh hưởng của `EXECUTE AS`, `SECURITY DEFINER`, quyền trên bảng, tìm kiếm đối tượng và những hành vi ORM, trigger hoặc job có liên quan.
-6. Thiết kế ca kiểm thử để chứng minh procedure không làm thay đổi cấu trúc SQL theo dữ liệu người dùng và không vượt quyền truy cập được cấp.
+1. Explain why calling a **stored procedure** with parameters does not mean every SQL statement inside the procedure is parameterized.
+2. Distinguish three boundaries: the application calling the procedure, the procedure building SQL statements, and the database executing under a specific identity/privilege set.
+3. Recognize dangerous patterns where a procedure uses `EXEC`, `EXECUTE`, `PREPARE`, or an equivalent dynamic SQL mechanism to concatenate untrusted values into syntax.
+4. Use safe value-passing mechanisms in SQL Server (`sp_executesql`) and PostgreSQL PL/pgSQL (`EXECUTE ... USING`), and choose column names, tables, and sort directions via allowlists.
+5. Evaluate the impact of `EXECUTE AS`, `SECURITY DEFINER`, table privileges, object resolution, and related ORM, trigger, or job behavior.
+6. Design test cases proving a procedure does not alter SQL structure based on user data and does not exceed granted access privileges.
 
-Bài thuộc chương **Stored procedure** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; các kỹ thuật phòng vệ gồm tham số hóa, output encoding, kiểm thử và bảo vệ theo ngữ cảnh. Đề bài trực tiếp của bài này là **Không tin procedure là tự động an toàn**.
+This lesson belongs to the **Stored procedure** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module studies injection when untrusted data is interpreted as commands, queries, or executable syntax, covering SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection; defenses include parameterization, output encoding, testing, and context-aware protection. The direct topic of this lesson is **Never trust procedures to be automatically safe**.
 
-## 1. Stored procedure là gì và ngộ nhận phổ biến
+## 1. What is a stored procedure and the common misconception
 
-Stored procedure là chương trình chứa logic xử lý dữ liệu, được định nghĩa trong hệ quản trị cơ sở dữ liệu và gọi từ ứng dụng hoặc các thành phần khác. Procedure có thể nhận tham số, chạy một hoặc nhiều truy vấn, thực hiện cập nhật, gọi procedure khác, dùng transaction và đôi khi tạo SQL động.
+A stored procedure is a program containing data-processing logic, defined in a database management system and invoked from applications or other components. A procedure can accept parameters, run one or more queries, perform updates, call other procedures, use transactions, and sometimes construct dynamic SQL.
 
-Ví dụ một ứng dụng quản lý đơn hàng có thể gọi:
+For example, an order-management application might call:
 
 ~~~sql
--- Ví dụ ý tưởng về một API procedure:
+-- Conceptual example of a procedure API:
 CALL find_orders_by_status(42, 'paid');
 ~~~
 
-Cú pháp gọi cụ thể khác nhau giữa PostgreSQL, MySQL, SQL Server, Oracle và API driver. Điểm quan trọng không phải tên `CALL`, `EXEC` hay `execute`, mà là **giá trị được sử dụng như thế nào ở mọi tầng**.
+Exact invocation syntax differs across PostgreSQL, MySQL, SQL Server, Oracle, and driver APIs. What matters is not the keyword `CALL`, `EXEC`, or `execute`, but **how values are handled at every tier**.
 
-Một ngộ nhận thường gặp:
+A common misconception:
 
-> “Chỉ cần đưa truy vấn vào stored procedure và ứng dụng gọi procedure bằng tham số là hết SQL injection.”
+> "Just put queries inside stored procedures and call them with parameters from the app, and SQL injection is gone."
 
-Nhận định này **không đúng**. Một procedure dùng câu SQL tĩnh với biến/tham số được tham chiếu đúng cách có thể an toàn ở ranh giới injection của truy vấn đó. Nhưng nếu procedure **ghép tham số thành chuỗi SQL rồi thực thi động**, dữ liệu lại được đưa vào cú pháp SQL. Hơn nữa, một procedure chạy với quyền cao có thể khuếch đại tác động của lỗi.
+That claim is **false**. A procedure using static SQL with properly referenced variables/parameters can be safe at that query's injection boundary. However, if the procedure **concatenates parameters into a SQL string and executes it dynamically**, data enters SQL syntax again. Moreover, a procedure running with elevated privileges can amplify the impact of a flaw.
 
-### Hai mẫu code có kết quả bảo mật khác nhau
+### Two code patterns with different security outcomes
 
 ~~~text
-Mẫu A: tương đối an toàn về cấu trúc SQL
+Pattern A: relatively safe with respect to SQL structure
   App --bind--> procedure(name)
-  Procedure --giá trị--> SELECT ... WHERE username = name
+  Procedure --value--> SELECT ... WHERE username = name
 
-Mẫu B: có nguy cơ injection
+Pattern B: vulnerable to injection
   App --bind--> procedure(name)
-  Procedure --nối chuỗi--> "SELECT ... WHERE username = '" + name + "'"
-  Database --parse--> SQL text vừa được dựng
+  Procedure --concat--> "SELECT ... WHERE username = '" + name + "'"
+  Database --parse--> newly constructed SQL text
 ~~~
 
-Trong mẫu B, việc binding ở lần gọi **không tự chuyển thành binding của câu SQL được dựng sau đó**. Đó là ranh giới quan trọng nhất của bài học.
+In Pattern B, binding at the call **does not automatically become binding in the SQL constructed afterward**. That is the single most important boundary in this lesson.
 
-## 2. Ba ranh giới cần kiểm tra
+## 2. Three boundaries to inspect
 
 ~~~mermaid
 flowchart TD
-    A["HTTP / form / API / job"] --> B{"Gọi stored procedure"}
-    B -->|Bind giá trị| C["Tham số procedure"]
-    B -->|Nối chuỗi câu CALL| X["Injection ngay tại application layer"]
-    C --> D{"Logic bên trong procedure"}
-    D -->|SQL tĩnh, dùng biến như giá trị| E["Truy vấn với cấu trúc cố định"]
-    D -->|Ghép dữ liệu thành SQL text| F["Dynamic SQL có nguy cơ injection"]
-    D -->|Dynamic SQL có bind + allowlist| G["Dynamic SQL được kiểm soát"]
-    E --> H{"Execution context và quyền"}
+    A["HTTP / form / API / job"] --> B{"Call stored procedure"}
+    B -->|Bind values| C["Procedure parameters"]
+    B -->|Concatenate CALL string| X["Injection right at application layer"]
+    C --> D{"Logic inside procedure"}
+    D -->|Static SQL, variables as values| E["Query with fixed structure"]
+    D -->|Concatenate data into SQL text| F["Dynamic SQL with injection risk"]
+    D -->|Dynamic SQL with bind + allowlist| G["Controlled dynamic SQL"]
+    E --> H{"Execution context and privileges"}
     F --> H
     G --> H
-    H --> I["Bảng, dữ liệu và tác động thực tế"]
+    H --> I["Tables, data, and actual impact"]
 ~~~
 
-Ba câu hỏi review tương ứng:
+Three corresponding review questions:
 
-1. **Ở nơi gọi:** `CallableStatement`, `SqlCommand`, ORM hoặc database client có bind giá trị, hay ứng dụng đang nối dữ liệu vào chuỗi lệnh `CALL/EXEC`?
-2. **Bên trong procedure:** các tham số được dùng trực tiếp trong SQL tĩnh, hay bị chèn vào câu SQL động? Nếu có dynamic SQL, những phần nào được bind, những phần nào là cấu trúc?
-3. **Khi thực thi:** câu SQL chạy với quyền của người gọi, quyền người định nghĩa hay một execution context khác? Câu SQL có giữ điều kiện tenant, owner và soft delete không?
+1. **At the call site:** Does `CallableStatement`, `SqlCommand`, the ORM, or the DB client bind values, or is the application concatenating data into a `CALL`/`EXEC` command string?
+2. **Inside the procedure:** Are parameters used directly in static SQL, or inserted into dynamic SQL? If dynamic SQL exists, which parts are bound and which parts are structural?
+3. **At execution:** Does the SQL run under caller privileges, definer privileges, or another execution context? Does the SQL preserve tenant, owner, and soft-delete predicates?
 
-Một procedure có thể an toàn với injection nhưng vẫn sai **authorization**. Ngược lại, một câu SQL có đủ điều kiện tenant nhưng được ghép chuỗi không an toàn vẫn có nguy cơ injection.
+A procedure can be safe against injection yet still have broken **authorization**. Conversely, a SQL statement with complete tenant predicates yet unsafe string concatenation still carries injection risk.
 
-## 3. Phân biệt SQL tĩnh và SQL động
+## 3. Distinguishing static SQL and dynamic SQL
 
-### SQL tĩnh
+### Static SQL
 
-SQL tĩnh là câu lệnh mà cấu trúc đã được viết cố định trong định nghĩa procedure. Tham số hoặc biến được sử dụng ở **vị trí giá trị** của biểu thức, không tạo câu SQL mới từ chuỗi.
+Static SQL consists of statements whose structure is fixed in the procedure definition. Parameters or variables are used in **value positions** of expressions, never building new SQL from strings.
 
-Ví dụ SQL Server:
+SQL Server example:
 
 ~~~sql
 CREATE OR ALTER PROCEDURE dbo.FindOrdersByStatus
@@ -96,14 +96,14 @@ BEGIN
 END;
 ~~~
 
-Trong ví dụ này, `@Status` được T-SQL xử lý như giá trị của một biểu thức. Không có phép nối `@Status` vào cú pháp SQL. Tuy vậy, procedure vẫn cần ràng buộc quyền: ai được `EXECUTE`, ai được nhìn đơn hàng của tenant nào, dữ liệu đầu vào có đúng schema và liệu bảng có chứa thông tin nhạy cảm hay không.
+In this example, `@Status` is treated by T-SQL as an expression value. `@Status` is never concatenated into SQL syntax. Even so, the procedure still needs access constraints: who has `EXECUTE`, who may view which tenant's orders, whether inputs match the schema, and whether the table contains sensitive fields.
 
-### SQL động
+### Dynamic SQL
 
-SQL động là câu truy vấn được tạo trong lúc chạy, thường dưới dạng chuỗi rồi được đưa cho SQL engine phân tích cú pháp. Nó có thể cần thiết khi tên bảng, cột hoặc một phần cấu trúc thực sự thay đổi theo chức năng. **Dynamic SQL không mặc định là injection**, nhưng cách ghép dữ liệu vào nó là nguồn lỗi phổ biến.
+Dynamic SQL is a query built at runtime, typically as a string passed to the SQL engine for parsing. It can be necessary when table names, columns, or structural clauses genuinely vary by feature. **Dynamic SQL does not automatically mean injection**, yet how data is placed into it is a common source of vulnerabilities.
 
 ~~~sql
--- SQL Server: ví dụ nguy hiểm, chỉ dùng để nhận diện khi review.
+-- SQL Server: dangerous example, for review recognition only.
 CREATE OR ALTER PROCEDURE dbo.FindUserUnsafe
     @Username nvarchar(100)
 AS
@@ -118,22 +118,22 @@ BEGIN
 END;
 ~~~
 
-`@Username` tuy đã là tham số của procedure, nhưng sau phép nối chuỗi, giá trị của nó trở thành một phần văn bản SQL mới. Khi `EXEC (@sql)` chạy, SQL parser sẽ phân tích **câu lệnh vừa tạo**, không còn biết phần nào ban đầu là dữ liệu do người gọi truyền.
+Although `@Username` is already a procedure parameter, after string concatenation its value becomes part of new SQL text. When `EXEC (@sql)` runs, the SQL parser parses the **newly built statement**, no longer knowing which portion originated as caller-supplied data.
 
-Đừng nghĩ rằng mọi đầu vào đều phải có mục đích tấn công mới gây lỗi: tên chứa dấu nháy đơn có thể đã làm câu truy vấn bị sai cú pháp. Các chuỗi trông giống biểu thức SQL còn có thể gây sai lệch điều kiện hoặc kết quả, tùy quyền thực thi và môi trường.
+Do not assume inputs must be malicious to break things: a name containing a single quote already breaks query syntax. Strings resembling SQL expressions can also distort predicates or results depending on privileges and environment.
 
-## 4. Gọi procedure từ ứng dụng: cũng phải dùng binding
+## 4. Calling procedures from the application: binding is still required
 
-Ngay cả khi nội dung procedure là SQL tĩnh, ứng dụng vẫn có thể tạo injection bằng cách nối trực tiếp giá trị vào lệnh gọi.
+Even when the procedure body is static SQL, the application can still introduce injection by concatenating values directly into the call statement.
 
 ~~~java
-// SAI: nối userName vào chuỗi CALL/EXEC.
+// WRONG: concatenating userName into a CALL/EXEC string.
 String sql =
     "EXEC dbo.FindUserByName @Username = N'" + userName + "'";
 statement.execute(sql);
 ~~~
 
-Cách phù hợp hơn với JDBC là API `CallableStatement`:
+A better approach with JDBC is the `CallableStatement` API:
 
 ~~~java
 import java.sql.CallableStatement;
@@ -154,25 +154,25 @@ public void listOrders(
         try (ResultSet rs = stmt.executeQuery()) {
             while (rs.next()) {
                 long id = rs.getLong("id");
-                // Xử lý hàng dữ liệu theo nghiệp vụ.
+                // Process row per business logic.
             }
         }
     }
 }
 ~~~
 
-Đây là minh họa cho JDBC với procedure trả một result set; cách xử lý result set, output parameters, transaction và cú pháp call có thể khác theo driver. Dù API bên ngoài bind đúng, **vẫn phải review câu lệnh bên trong** `FindOrdersByStatus`. Không lấy `authenticatedTenantId` từ một field ẩn trong request; nó cần được xác minh từ ngữ cảnh xác thực.
+This illustrates JDBC with a procedure returning a single result set; handling result sets, output parameters, transactions, and call syntax can vary by driver. Even when the outer API binds properly, **you must still review the statements inside** `FindOrdersByStatus`. Do not take `authenticatedTenantId` from a hidden request field; verify it from the authentication context.
 
-Tương tự, `EntityManager.createStoredProcedureQuery` hoặc API procedure của ORM chỉ bảo đảm những gì tài liệu provider nêu về việc truyền tham số. Nó không “khử độc” các đoạn dynamic SQL mà procedure tự xây ở database.
+Similarly, `EntityManager.createStoredProcedureQuery` or an ORM's procedure API only guarantees what its provider documentation states about passing parameters. It does not "sanitize" dynamic SQL built internally by the procedure in the database.
 
-## 5. SQL Server: sp_executesql không tự động an toàn nếu dùng sai
+## 5. SQL Server: sp_executesql is not automatically safe if misused
 
-`sp_executesql` cho phép thực thi một câu T-SQL động và khai báo các tham số của câu đó. Nhưng bản thân việc gọi `sp_executesql` chưa đủ nếu biến đầu vào đã bị chèn trực tiếp vào `@stmt`.
+`sp_executesql` executes a dynamic T-SQL statement and declares its parameters. Calling `sp_executesql` alone is insufficient if input variables have already been interpolated directly into `@stmt`.
 
-### Vẫn nguy hiểm: ghép giá trị trước khi gọi sp_executesql
+### Still dangerous: concatenating values before calling sp_executesql
 
 ~~~sql
--- SAI: @Username đã được nội suy vào @stmt.
+-- WRONG: @Username has already been interpolated into @stmt.
 DECLARE @sql nvarchar(max) =
     N'SELECT id FROM dbo.Users WHERE username = N''' +
     @Username + N'''';
@@ -180,12 +180,12 @@ DECLARE @sql nvarchar(max) =
 EXEC sys.sp_executesql @sql;
 ~~~
 
-Trình thông dịch vẫn nhận một SQL text mà dữ liệu người dùng có thể làm thay đổi cấu trúc.
+The interpreter still receives SQL text whose structure user data can alter.
 
-### Đúng: để placeholder trong câu SQL động rồi bind giá trị
+### Right: put placeholders in dynamic SQL and bind values
 
 ~~~sql
--- Bên trong procedure, @TenantId và @Username là tham số đầu vào.
+-- Inside the procedure, @TenantId and @Username are input parameters.
 DECLARE @sql nvarchar(max) =
     N'SELECT id, username ' +
     N'FROM dbo.Users ' +
@@ -198,29 +198,29 @@ EXEC sys.sp_executesql
     @pUsername = @Username;
 ~~~
 
-Ở đây có **hai bộ biến cần phân biệt**:
+There are **two sets of variables to distinguish** here:
 
-| Biến | Vai trò |
+| Variable | Role |
 |---|---|
-| `@TenantId`, `@Username` | Tham số hoặc biến đang tồn tại trong procedure bên ngoài |
-| `@pTenantId`, `@pUsername` | Placeholder/parameter được khai báo cho **câu SQL động** |
-| `@sql` | Câu SQL chứa mẫu truy vấn; không ghép giá trị người dùng |
+| `@TenantId`, `@Username` | Parameters or variables existing in the outer procedure |
+| `@pTenantId`, `@pUsername` | Placeholders/parameters declared for the **dynamic SQL statement** |
+| `@sql` | SQL string containing the query template; never concatenated with user values |
 
-Binding chỉ có tác dụng khi giá trị được đưa qua phần khai báo/tham số của `sp_executesql`, và SQL text chứa tham chiếu đến những placeholder tương ứng.
+Binding works only when values are passed through the parameter declaration/arguments of `sp_executesql` and the SQL text references those matching placeholders.
 
-**Không phải mọi phần SQL đều bind được.** Tên cột trong `ORDER BY`, tên bảng, một phần `JOIN` hay từ khóa `ASC`/`DESC` thuộc cấu trúc; chúng cần được lựa chọn theo allowlist hoặc câu truy vấn mẫu cố định, không lấy nguyên văn từ request.
+**Not every SQL element can be bound.** Column names in `ORDER BY`, table names, `JOIN` parts, and keywords `ASC`/`DESC` are structural; they must be chosen from allowlists or fixed query templates, never taken verbatim from requests.
 
-## 6. Dynamic ORDER BY trong procedure: allowlist cấu trúc, bind giá trị
+## 6. Dynamic ORDER BY in procedures: allowlist structure, bind values
 
-Giả sử báo cáo cho phép sắp đơn hàng theo thời điểm tạo hoặc tổng tiền. Không làm:
+Suppose a report allows sorting orders by creation time or total amount. Never do:
 
 ~~~sql
--- SAI: @SortBy là chuỗi không tin cậy được đặt vào cú pháp.
+-- WRONG: @SortBy is an untrusted string placed into syntax.
 SET @sql = N'SELECT id, total FROM dbo.Orders ORDER BY ' + @SortBy;
 EXEC (@sql);
 ~~~
 
-Thay vào đó, ánh xạ **khóa nghiệp vụ** thành các mảnh SQL do code định nghĩa:
+Instead, map **business keys** to code-defined SQL fragments:
 
 ~~~sql
 CREATE OR ALTER PROCEDURE dbo.SearchOrders
@@ -249,7 +249,7 @@ BEGIN
     IF @SortColumn IS NULL OR @SortDirection IS NULL
         THROW 50001, N'Unsupported sort option', 1;
 
-    -- Chỉ nối hai hằng số do code lựa chọn, không nối input trực tiếp.
+    -- Concatenate only two code-selected constants, never direct input.
     DECLARE @sql nvarchar(max) =
         N'SELECT o.id, o.total, o.created_at ' +
         N'FROM dbo.Orders AS o ' +
@@ -266,45 +266,45 @@ BEGIN
 END;
 ~~~
 
-Trong thiết kế này:
+In this design:
 
-1. Người gọi chỉ được chọn `newest` hoặc `amount`, `asc` hoặc `desc`.
-2. Cột và chiều sort là các chuỗi **được định nghĩa cứng trong procedure**.
-3. `@TenantId` và `@Status` tiếp tục là **giá trị được bind trong câu SQL động**.
-4. `o.id ASC` là khóa phụ để có thứ tự xác định khi các hàng trùng giá trị sort tại cùng một ảnh chụp dữ liệu.
-5. Một sort key hợp lệ về schema vẫn có thể cần kiểm tra quyền: không cho phép sắp theo các trường nội bộ nhạy cảm chỉ vì chúng tồn tại.
+1. Callers can choose only `newest` or `amount`, `asc` or `desc`.
+2. Columns and sort directions are strings **hard-coded inside the procedure**.
+3. `@TenantId` and `@Status` remain **bound values inside the dynamic SQL**.
+4. `o.id ASC` is a tie-breaker key for deterministic ordering when rows share equal sort values in the same data snapshot.
+5. Even a schema-valid sort key may still require authorization checks: do not allow sorting by sensitive internal fields just because they exist.
 
-Nếu hệ thống hỗ trợ nhiều trường sort, mỗi phần tử của danh sách phải qua schema, giới hạn số trường, loại trùng và ánh xạ từ code. Không chấp nhận một tham số `@OrderByClause` chứa SQL tùy ý.
+If the system supports multiple sort fields, each element in the list must pass schema validation, field-count limits, deduplication, and code-side mapping. Never accept an `@OrderByClause` parameter containing arbitrary SQL.
 
 ## 7. PostgreSQL PL/pgSQL: EXECUTE ... USING
 
-Trong PostgreSQL, một hàm PL/pgSQL có thể dùng `EXECUTE` để thực thi câu SQL được tạo động. Nếu xây SQL bằng cách nối giá trị vào chuỗi, nguy cơ injection xuất hiện tương tự SQL Server.
+In PostgreSQL, a PL/pgSQL function can use `EXECUTE` to run dynamically constructed SQL. Building SQL by concatenating values into strings creates injection risks just like in SQL Server.
 
-### Mẫu sai
+### Wrong pattern
 
 ~~~sql
--- Bên trong hàm PL/pgSQL, p_username là đầu vào.
--- SAI: giá trị được đặt vào cú pháp SQL bằng phép nối.
+-- Inside a PL/pgSQL function, p_username is input.
+-- WRONG: value is placed into SQL syntax via concatenation.
 EXECUTE
     'SELECT id FROM app.users WHERE username = ''' ||
     p_username || '''';
 ~~~
 
-### Mẫu đúng khi chỉ thay đổi giá trị
+### Right pattern when only values vary
 
 ~~~sql
--- Câu SQL động giữ placeholder $1, $2.
+-- Dynamic SQL keeps $1, $2 placeholders.
 RETURN QUERY EXECUTE
     'SELECT u.id FROM app.users AS u ' ||
     'WHERE u.tenant_id = $1 AND u.username = $2'
 USING p_tenant_id, p_username;
 ~~~
 
-`USING` truyền **giá trị** vào các placeholder `$1`, `$2` của câu SQL động trong PL/pgSQL. Không cần escape dấu nháy thủ công, không biến tên chứa nháy đơn thành mảnh SQL.
+`USING` passes **values** into placeholders `$1` and `$2` of dynamic SQL in PL/pgSQL. No manual quote escaping is needed, and names containing single quotes never become SQL fragments.
 
-### Trường hợp bắt buộc chọn tên cột
+### When choosing column names is unavoidable
 
-PostgreSQL cung cấp `format('%I', identifier)` để quote một **identifier** trong chuỗi SQL động. Tuy nhiên, quote đúng không có nghĩa bất kỳ cột nào người dùng đề xuất đều được phép sử dụng: vẫn phải chọn từ allowlist.
+PostgreSQL provides `format('%I', identifier)` to quote an **identifier** in a dynamic SQL string. However, proper quoting does not mean any user-proposed column is permitted: it must still come from an allowlist.
 
 ~~~sql
 CREATE OR REPLACE FUNCTION app.search_orders(
@@ -342,20 +342,20 @@ END;
 $fn$;
 ~~~
 
-Điểm cần quan sát:
+Points to observe:
 
-- `format(..., sort_column)` chỉ tạo identifier đã được **server chọn từ allowlist**. `%I` có tác dụng quote identifier.
-- `$1`, `$2` xuất hiện trong SQL text động; `USING` cung cấp giá trị.
-- `SECURITY INVOKER` giữ nguyên nguyên tắc thực thi theo quyền người gọi, nhưng cần thiết kế quyền truy cập thực tế cho schema và bảng.
-- Mã giả định kiểu cột `id bigint` và `total numeric` khớp với kiểu trả về. Ở dự án thực cần kiểm tra kiểu, collation và kế hoạch thực thi.
+- `format(..., sort_column)` inserts only an identifier **chosen by the server from an allowlist**. `%I` quotes the identifier.
+- `$1`, `$2` appear in the dynamic SQL text; `USING` supplies the values.
+- `SECURITY INVOKER` preserves execution under caller privileges, though real schema and table permissions still must be designed.
+- The code assumes column types `id bigint` and `total numeric` match the return types. In real projects, verify types, collations, and execution plans.
 
-Không áp dụng máy móc cú pháp `EXECUTE ... USING` của PL/pgSQL cho SQL Server hoặc MySQL; mỗi hệ quản trị có API và giới hạn riêng.
+Do not mechanically apply PL/pgSQL's `EXECUTE ... USING` syntax to SQL Server or MySQL; each DBMS has its own APIs and limits.
 
-## 8. Một số hệ quản trị khác: cùng nguyên tắc, cú pháp khác
+## 8. Other DBMSs: same principles, different syntax
 
 ### MySQL
 
-Trong MySQL, stored procedure có thể sử dụng SQL tĩnh với tham số `IN`:
+In MySQL, stored procedures can use static SQL with `IN` parameters:
 
 ~~~sql
 DELIMITER //
@@ -375,70 +375,70 @@ END //
 DELIMITER ;
 ~~~
 
-`DELIMITER` là chỉ thị thường dùng trong client `mysql` khi nhập định nghĩa procedure; nó không phải cú pháp SQL được server lưu làm nội dung routine. Câu SELECT ở đây không xây SQL text từ chuỗi, nên không đặt `p_status` vào vị trí cú pháp.
+`DELIMITER` is a directive commonly used in the `mysql` client when entering a procedure definition; it is not SQL syntax stored by the server as routine content. The `SELECT` here does not construct SQL text from strings, so `p_status` is never placed in a syntax position.
 
-MySQL còn có `PREPARE`/`EXECUTE` cho dynamic SQL, với cú pháp và quy tắc biến/placeholder riêng. Nếu procedure phải dùng cách đó, hãy xác minh mọi **giá trị** được truyền qua cơ chế binding được hỗ trợ; các tên bảng/cột phải qua allowlist và escaping identifier đúng ngữ cảnh. Không dựa vào quy tắc bind của PostgreSQL hay SQL Server để suy ra cách viết MySQL.
+MySQL also supports `PREPARE`/`EXECUTE` for dynamic SQL, with its own variable/placeholder syntax and rules. If a procedure must use that approach, ensure every **value** is passed via a supported binding mechanism; table/column names must go through allowlists and context-appropriate identifier escaping. Never infer MySQL syntax from PostgreSQL or SQL Server binding rules.
 
 ### Oracle
 
-Trong Oracle PL/SQL, có thể dùng `EXECUTE IMMEDIATE ... USING` hoặc API `DBMS_SQL` để thực thi SQL động với bind variables. Nếu xây identifier động, Oracle cung cấp `DBMS_ASSERT` hỗ trợ kiểm tra một số dạng tên/identifier. Nhưng **kiểm tra cú pháp tên hợp lệ không thay thế allowlist và authorization**.
+In Oracle PL/SQL, `EXECUTE IMMEDIATE ... USING` or the `DBMS_SQL` API can execute dynamic SQL with bind variables. When constructing dynamic identifiers, Oracle provides `DBMS_ASSERT` to help check certain forms of names/identifiers. Still, **checking syntactic validity of a name does not replace allowlists and authorization**.
 
-Một quy tắc cần giữ xuyên mọi hệ quản trị:
+A rule to hold across every DBMS:
 
-> Bind **giá trị**; chọn **cấu trúc** bằng mã đáng tin cậy; kiểm tra **quyền** độc lập.
+> Bind **values**; choose **structure** using trusted code; check **authorization** independently.
 
-## 9. Parameter binding không giải quyết mọi ngữ nghĩa của giá trị
+## 9. Parameter binding does not solve all value semantics
 
-Ngay cả khi mọi giá trị đi qua placeholder, các toán tử SQL vẫn có quy tắc riêng:
+Even when all values pass through placeholders, SQL operators retain their own semantics:
 
-| Tình huống | Binding bảo vệ điều gì? | Cần kiểm soát thêm |
+| Scenario | What does binding protect? | What extra control is needed? |
 |---|---|---|
-| Tên chứa `'` | Không phá string literal của SQL | Kiểu, độ dài, quyền dữ liệu |
-| `LIKE` với `%` hoặc `_` | Không đổi cấu trúc SQL | Có cho phép wildcard hay cần escape nguyên văn? |
-| `IN` nhiều giá trị | Giá trị không bị nối thành SQL | Giới hạn số phần tử; bind từng giá trị/collection theo dialect |
-| `NULL` | Chuyển giá trị null đúng cơ chế | `= NULL` khác `IS NULL`; định nghĩa ngữ nghĩa |
-| Tên bảng hoặc cột | Không thể dùng bind value như identifier | Allowlist/quote identifier đúng dialect |
-| `ORDER BY` | Giá trị lọc được bind | Chiều sort và biểu thức là cú pháp được kiểm soát |
-| Thời gian hoặc decimal | Tham số không biến thành text SQL | Parse kiểu, timezone, độ chính xác và giới hạn |
+| Name containing `'` | Does not break SQL string literal | Type, length, data authorization |
+| `LIKE` with `%` or `_` | Does not alter SQL structure | Allow wildcards or escape for literal search? |
+| Multiple values in `IN` | Values are not concatenated into SQL | Cap element count; bind individual values/collection per dialect |
+| `NULL` | Transfers null properly | `= NULL` differs from `IS NULL`; define semantics |
+| Table or column name | Cannot use bind value as identifier | Allowlist/quote identifier per dialect |
+| `ORDER BY` | Filter values are bound | Sort direction and expression are controlled syntax |
+| Datetime or decimal | Parameter does not become SQL text | Type parsing, timezone, precision, and bounds |
 
-### LIKE: wildcard không phải SQL injection
+### LIKE: wildcards are not SQL injection
 
-Nếu một procedure dùng:
+If a procedure uses:
 
 ~~~sql
 SELECT id FROM dbo.Users WHERE username LIKE @Pattern;
 ~~~
 
-thì `@Pattern` có thể là `%an%` do ứng dụng hoặc procedure tạo. Ký tự `%` và `_` là wildcard trong `LIKE`, dù `@Pattern` là giá trị được bind. Nếu tính năng chỉ muốn so khớp nguyên văn, cần escape wildcard theo ngữ pháp `LIKE` của database rồi bind pattern.
+`@Pattern` could be `%an%` constructed by the app or procedure. `%` and `_` act as wildcards in `LIKE`, even though `@Pattern` is a bound value. If the feature intends literal matching only, escape wildcards per the database's `LIKE` grammar and still bind the pattern.
 
-**Đừng dùng blacklist dấu nháy, dấu phần trăm hoặc từ khóa SQL làm lớp phòng vệ chính.** Đầu vào hợp lệ vẫn có thể chứa các ký tự ấy; cơ chế binding và chính sách nghiệp vụ giải quyết hai vấn đề khác nhau.
+**Do not use blacklists of quotes, percent signs, or SQL keywords as the primary defense.** Valid inputs can still contain those characters; binding mechanisms and business policies solve two different problems.
 
 ### NULL
 
-Một tham số đầu vào có giá trị SQL NULL không khiến `col = @Param` trở thành phép kiểm tra null đúng. Procedure phải chọn biểu thức `IS NULL` nếu nghiệp vụ muốn tìm bản ghi chưa có giá trị, hoặc dùng toán tử null-safe của dialect phù hợp.
+An input parameter holding SQL `NULL` does not make `col = @Param` a valid null check. The procedure must use `IS NULL` if business logic intends matching null records, or use an appropriate dialect null-safe operator.
 
-## 10. Danh sách nhiều giá trị và bảng trung gian
+## 10. Multi-value lists and intermediate tables
 
-Một procedure có thể nhận danh sách trạng thái, mã sản phẩm hoặc ID. Không nên tạo:
+A procedure may accept a list of statuses, product codes, or IDs. Avoid building:
 
 ~~~sql
--- SAI nếu @StatusList chứa các giá trị được ghép để tạo SQL text.
+-- WRONG if @StatusList contains values concatenated to form SQL text.
 SET @sql =
     N'SELECT id FROM dbo.Orders WHERE status IN (' +
     @StatusList + N')';
 EXEC (@sql);
 ~~~
 
-Các lựa chọn an toàn tùy hệ quản trị:
+Safe options depend on the DBMS:
 
-- **SQL Server:** table-valued parameter với kiểu bảng do server định nghĩa; hoặc parse một biểu diễn danh sách đã kiểm tra vào bảng tạm/bảng biến rồi JOIN.
-- **PostgreSQL:** bind array và dùng `= ANY($1::text[])` trong ngữ cảnh phù hợp; kiểm tra kích thước và kiểu từng phần tử.
-- **MySQL/Oracle:** sử dụng dạng collection/table phù hợp dialect, hoặc tạo placeholder cho từng phần tử và bind tách biệt qua API được hỗ trợ.
+- **SQL Server:** table-valued parameter with a server-defined table type; or parse a validated list representation into a temp table/table variable and `JOIN`.
+- **PostgreSQL:** bind an array and use `= ANY($1::text[])` in suitable contexts; check size and element types.
+- **MySQL/Oracle:** use dialect-appropriate collection/table mechanisms, or generate one placeholder per element and bind separately via supported APIs.
 
-Với SQL Server, table-valued parameter có thể được dùng mà không phải nối danh sách thành câu SQL:
+In SQL Server, a table-valued parameter can be used without concatenating lists into SQL statements:
 
 ~~~sql
--- Kiểu bảng do server định nghĩa.
+-- Server-defined table type.
 CREATE TYPE dbo.StatusList AS TABLE (
     status nvarchar(20) NOT NULL PRIMARY KEY
 );
@@ -459,79 +459,79 @@ END;
 GO
 ~~~
 
-`GO` là bộ phân cách batch của một số công cụ SQL Server, không phải câu lệnh T-SQL. Trong ứng dụng, vẫn phải giới hạn số giá trị và kiểm tra enum trạng thái trước khi gọi procedure. Quyền `EXECUTE` và quyền sử dụng table type cần được cấu hình phù hợp với mô hình cấp quyền của SQL Server.
+`GO` is a batch separator in certain SQL Server tools, not a T-SQL statement. In the application, still cap the number of values and validate status enums before calling the procedure. `EXECUTE` and table-type permissions must be configured per SQL Server's permission model.
 
-## 11. Execution context: procedure có thể chạy với quyền cao hơn
+## 11. Execution context: procedures can run with higher privileges
 
-Injection chỉ là một phần của bài toán bảo mật. Procedure còn có thể thực thi trong một **ngữ cảnh quyền** khác người gọi trực tiếp.
+Injection is only part of the security picture. A procedure can also run in a **privilege context** different from the direct caller.
 
 ### SQL Server
 
-SQL Server có cơ chế ownership chaining, quyền `EXECUTE`, `EXECUTE AS` và ký module bằng certificate. Các cơ chế này có thể cho phép ứng dụng gọi procedure mà không cần cấp quyền trực tiếp trên từng bảng. Tuy nhiên:
+SQL Server provides ownership chaining, `EXECUTE`, `EXECUTE AS`, and certificate-based module signing. These mechanisms can let an application invoke a procedure without needing direct table grants. However:
 
-- Quyền thực sự của câu SQL tĩnh và câu **dynamic SQL** có thể khác nhau do cơ chế ownership chaining, execution context và module signing.
-- Dùng `EXECUTE AS OWNER` hoặc một context có nhiều quyền có thể làm hậu quả của lỗi injection nghiêm trọng hơn.
-- Một procedure nhận tenant ID từ caller mà không kiểm tra quyền có thể tạo truy cập chéo tenant, dù SQL không bị injection.
-- Cấp `EXECUTE` cho toàn bộ nhóm người dùng trên một procedure có quyền cao cần được đánh giá theo tác động thực tế của từng nhánh lệnh.
+- Effective permissions of static SQL and **dynamic SQL** can differ due to ownership chaining, execution context, and module signing.
+- Using `EXECUTE AS OWNER` or a broadly privileged context can worsen the impact of an injection flaw.
+- A procedure accepting a tenant ID from the caller without authorization checks can allow cross-tenant access even without SQL injection.
+- Granting `EXECUTE` to broad user groups on a high-privilege procedure must be evaluated against the actual impact of every code branch.
 
-Không nên thiết kế một procedure “tiện dụng” có quyền rộng chỉ để tránh cấu hình quyền database một cách tường minh.
+Never design an overly broad "convenience" procedure just to avoid configuring explicit database permissions.
 
 ### PostgreSQL
 
-PostgreSQL phân biệt `SECURITY INVOKER` và `SECURITY DEFINER` cho function. Với `SECURITY DEFINER`, function chạy với đặc quyền của người sở hữu, vì vậy những đối tượng được tham chiếu không đủ chặt chẽ có thể ảnh hưởng tới truy vấn.
+PostgreSQL distinguishes `SECURITY INVOKER` and `SECURITY DEFINER` for functions. Under `SECURITY DEFINER`, the function executes with the owner's privileges, so loosely qualified references can affect queries.
 
-Các biện pháp thường cần xem xét:
+Controls commonly needed:
 
-1. Sử dụng `SECURITY INVOKER` khi không cần nâng quyền.
-2. Nếu buộc phải dùng `SECURITY DEFINER`, hạn chế quyền của owner, xác định **search_path đáng tin**, và schema-qualify bảng/function quan trọng.
-3. Không để schema mà người dùng không tin cậy có quyền tạo object được tìm kiếm trước schema đáng tin trong execution context đặc quyền.
-4. Kiểm soát các đối tượng tạm, tên hàm/toán tử và những trường hợp shadowing liên quan đến phiên bản và cấu hình.
-5. Thiết kế rõ quyền `EXECUTE` trên function và quyền đối với tài nguyên được truy xuất.
+1. Use `SECURITY INVOKER` when privilege elevation is unnecessary.
+2. When `SECURITY DEFINER` is unavoidable, restrict owner privileges, set a **trusted `search_path`**, and schema-qualify critical tables/functions.
+3. Never place schemas where untrusted users can create objects ahead of trusted schemas in a privileged execution context.
+4. Guard against temporary objects, function/operator name resolution, and shadowing issues specific to the version and configuration.
+5. Explicitly design `EXECUTE` privileges on functions and permissions on accessed resources.
 
-Lời khuyên “dùng `SECURITY DEFINER` để truy vấn chạy được” có thể giải quyết lỗi thiếu quyền trong ngắn hạn nhưng mở rộng tác động bảo mật của một lỗi dynamic SQL hoặc object-resolution.
+The advice "use `SECURITY DEFINER` so the query works" may fix a permission error short-term while expanding the security impact of a dynamic SQL or object-resolution flaw.
 
-### Cần phân biệt quyền database và quyền nghiệp vụ
+### Distinguishing database privileges from business authorization
 
-Database role có thể được phép đọc bảng, nhưng người dùng đang đăng nhập ứng dụng vẫn chỉ được xem một số đơn hàng. Procedure cần ràng buộc `tenant_id`, owner ID hoặc chính sách row-level security tương ứng. Nếu gọi procedure bằng một tài khoản database dùng chung cho mọi tenant, **không thể mặc định database tự biết tenant của request** trừ khi ứng dụng thiết lập context đáng tin cậy và chính sách xử lý nó được thiết kế chính xác.
+A database role may be permitted to read a table, yet the logged-in application user may only view certain orders. The procedure needs `tenant_id` constraints, owner IDs, or corresponding row-level security policies. If the procedure runs via a shared database account across all tenants, **you cannot assume the database automatically knows the request's tenant** unless the application sets a trusted context and the handling policy is properly designed.
 
-## 12. Tên bảng/cột động: quote identifier không thay thế allowlist
+## 12. Dynamic table/column names: quoting identifiers does not replace allowlists
 
-Đôi khi procedure phải truy vấn một trong vài bảng báo cáo hoặc sort theo một trong nhiều cột. Các API như `QUOTENAME` (SQL Server), `format('%I', ...)` (PostgreSQL), các hàm quote identifier của driver hoặc `DBMS_ASSERT` (Oracle) có thể giúp xử lý **cú pháp identifier**.
+Sometimes a procedure must query one of several reporting tables or sort by one of several columns. APIs like `QUOTENAME` (SQL Server), `format('%I', ...)` (PostgreSQL), driver identifier-quoting helpers, or `DBMS_ASSERT` (Oracle) handle **identifier syntax**.
 
-Nhưng có hai câu hỏi khác nhau:
+Yet there are two distinct questions:
 
-- **Cú pháp:** Tên được biểu diễn hợp lệ để parser không hiểu thành nhiều token không mong đợi hay không?
-- **Quyền:** Người gọi có được phép chọn bảng/cột đó không?
+- **Syntax:** Is the name represented validly so the parser does not split it into unexpected tokens?
+- **Authorization:** Is the caller allowed to pick that table or column?
 
-Ví dụ một endpoint chỉ được phép sắp theo `created_at` hoặc `total` không nên chấp nhận `internal_risk_score` chỉ vì nó là tên cột hợp lệ và có thể quote đúng. Hãy map `newest → created_at`, `amount → total` theo mã nguồn.
+For example, an endpoint meant to sort only by `created_at` or `total` should not accept `internal_risk_score` simply because it is a real column name and quotes cleanly. Map `newest → created_at`, `amount → total` in source code.
 
-Một mối nguy khác là lấy tên bảng từ input sau URL decode hoặc JSON parse, kiểm tra sơ sài rồi lại thay đổi nó bằng normalization/decoding ở một tầng sau. Quy tắc áp dụng là **kiểm tra giá trị ở dạng cuối được dùng** và không decode ngoài hợp đồng.
+Another hazard is taking a table name from input after URL decoding or JSON parsing, loosely checking it, and then altering it via normalization/decoding at a later tier. The rule is to **validate the value in its final used form** and never decode outside contract.
 
-## 13. Stored procedure có thể có các sink thứ hai
+## 13. Stored procedures can have secondary sinks
 
-Một procedure không chỉ đọc hoặc ghi một bảng. Nó có thể:
+A procedure does not merely read or write a table. It can:
 
-- Ghi nội dung người dùng vào một bảng báo cáo được render sau này trên HTML.
-- Chuyển dữ liệu sang hàng đợi để job khác xử lý.
-- Gọi dynamic SQL trong procedure khác.
-- Lưu chuỗi cấu hình được dùng về sau để chọn tên cột, template hoặc đối số lệnh.
-- Trả về nội dung sẽ được nhúng vào prompt của hệ thống AI.
+- Write user content into a reporting table later rendered in HTML.
+- Forward data to a queue for another job to process.
+- Invoke dynamic SQL in another procedure.
+- Save configuration strings later used to pick column names, templates, or command arguments.
+- Return content embedded into an AI system's prompt.
 
-Binding giá trị ở procedure giúp chống **SQL injection tại câu SQL đó**; nó **không thay thế**:
+Binding values in a procedure prevents **SQL injection in that SQL statement**; it **does not replace**:
 
-| Sink tiếp theo | Rủi ro còn tồn tại | Biện pháp tương ứng |
+| Downstream sink | Remaining risk | Corresponding defense |
 |---|---|---|
-| HTML/template | Stored XSS hoặc template injection khi render sai | Output encoding, template cố định, sanitizer có chính sách |
-| NoSQL query | Object chứa cấu trúc toán tử không được phép | Schema chặt và query builder an toàn |
-| OS command | Chuỗi thành đối số shell hoặc option | Argument array, executable cố định, giới hạn quyền |
-| LDAP/XPath | Chuỗi thành cú pháp filter/query | Builder/variable binding hoặc escape theo ngữ pháp |
-| LLM/RAG/agent | Nội dung lưu trữ chứa chỉ dẫn nhằm đổi hành vi agent | Dữ liệu không được nâng thành instruction; kiểm tra quyền tool ở backend |
+| HTML/template | Stored XSS or template injection when rendered improperly | Output encoding, fixed templates, policy-based sanitizer |
+| NoSQL query | Objects containing unauthorized operator structures | Strict schemas and safe query builders |
+| OS command | Strings becoming shell arguments or options | Argument arrays, fixed executables, privilege limits |
+| LDAP/XPath | Strings becoming filter/query syntax | Builders/variable binding or grammar-specific escaping |
+| LLM/RAG/agent | Stored content containing instructions to alter agent behavior | Data never elevated to instructions; backend tool authorization |
 
-Đừng xem dữ liệu đã lưu bởi một procedure được parameterize là “trusted code”. Nguồn gốc và cách sử dụng sau vẫn quyết định mức độ tin cậy.
+Never treat data stored by a parameterized procedure as "trusted code." Provenance and downstream usage still determine trust.
 
-## 14. Second-order injection từ dữ liệu đã lưu
+## 14. Second-order injection from stored data
 
-Giả sử ứng dụng lưu bộ lọc báo cáo:
+Suppose the application saves a report filter:
 
 ~~~json
 {
@@ -540,91 +540,91 @@ Giả sử ứng dụng lưu bộ lọc báo cáo:
 }
 ~~~
 
-Lần lưu dữ liệu ban đầu có thể rất an toàn:
+Initial storage can be completely safe:
 
 ~~~sql
--- Ví dụ SQL Server: values truyền như tham số.
+-- SQL Server example: values passed as parameters.
 INSERT INTO dbo.SavedReports(tenant_id, status, sort_key)
 VALUES (@TenantId, @Status, @SortKey);
 ~~~
 
-Một tháng sau, job đọc `sort_key` và nối nó vào `ORDER BY` để tạo SQL động. Nếu dữ liệu lưu trước hoặc một công cụ quản trị khác có thể sửa trường ấy, **second-order injection** vẫn có thể xảy ra.
+A month later, a job reads `sort_key` and concatenates it into `ORDER BY` to build dynamic SQL. If previously stored data or another admin tool could alter that field, **second-order injection** can still occur.
 
-Quy tắc:
+Rules:
 
-1. Tham số hóa thao tác ghi **và** mọi câu SQL dùng dữ liệu sau khi đọc.
-2. Với cấu trúc động, validate lại cấu hình đã lưu theo **allowlist hiện hành**.
-3. Không tin rằng dữ liệu đến từ database đã được kiểm tra bằng cùng phiên bản schema hay cùng nguồn.
-4. Thực hiện authorization ở thời điểm tác vụ chạy; quyền và trạng thái tài nguyên có thể đã đổi.
-5. Không cho job thực thi câu SQL tự do chỉ vì chuỗi đó đã lưu trong bảng cấu hình.
+1. Parameterize the write operation **and** every SQL statement using the data after reading it back.
+2. For dynamic structures, revalidate stored configs against the **current allowlist**.
+3. Never assume data coming from the database was checked under the same schema version or origin.
+4. Enforce authorization at job execution time; resource permissions and state may have changed.
+5. Never let a job execute arbitrary SQL strings merely because they were saved in a config table.
 
-Một procedure an toàn khi lưu không thể bảo đảm một procedure khác an toàn khi đọc; phải kiểm tra đầy đủ **dataflow**.
+A procedure safe on write does not guarantee another procedure is safe on read; audit the full **dataflow**.
 
-## 15. Kiểm soát input validation và canonicalization
+## 15. Input validation and canonicalization controls
 
-Input validation có ích nhưng không thể thay thế parameter binding:
+Input validation helps, yet cannot replace parameter binding:
 
-- Kiểm tra **kiểu và miền giá trị**: `status` là enum, `tenantId` là ID hợp lệ, `sortKey` nằm trong allowlist.
-- Giới hạn **độ dài string, số phần tử list và kích thước batch**.
-- Parse dữ liệu theo **đúng giao thức** trước khi kiểm tra: JSON escape, URL percent encoding hoặc form data có thể tạo giá trị khác raw text ban đầu.
-- Tránh decode nhiều lần sau validation rồi đưa kết quả vào dynamic SQL.
-- Nếu input là JSON object lồng nhau, không biến nguyên object thành fragment SQL, tên cột hoặc chuỗi `WHERE`.
+- Validate **types and domains**: `status` is an enum, `tenantId` is a valid ID, `sortKey` is in the allowlist.
+- Cap **string lengths, list element counts, and batch sizes**.
+- Parse data according to the **exact protocol** before validating: JSON escapes, URL percent-encoding, or form data can produce values different from the initial raw text.
+- Avoid decoding multiple times after validation before feeding results into dynamic SQL.
+- If input is a nested JSON object, never turn raw objects into SQL fragments, column names, or `WHERE` strings.
 
-Ví dụ tên người dùng `O'Neil` là một chuỗi hợp lệ. Khi dùng SQL tĩnh hay dynamic SQL có binding, không cần cấm dấu nháy đơn. Ngược lại, việc chặn từ khóa `SELECT`, `OR`, `--` không ngăn được injection một cách có hệ thống vì những bộ thông dịch có nhiều ngữ cảnh cú pháp và cách biểu diễn.
+For example, a person's name `O'Neil` is a valid string. When using static SQL or bound dynamic SQL, there is no need to ban single quotes. Conversely, blocking keywords like `SELECT`, `OR`, or `--` cannot systematically prevent injection because interpreters have many syntactic contexts and representations.
 
-## 16. Thực thi tối thiểu quyền và thu hẹp phạm vi tác động
+## 16. Least privilege execution and blast-radius reduction
 
-Ngoài việc ngăn data-to-code, một hệ thống nên hạn chế hậu quả nếu vẫn tồn tại lỗ hổng:
+Beyond preventing data-to-code transitions, a system should bound consequences if a flaw still exists:
 
-| Biện pháp | Giá trị bảo mật | Giới hạn cần nhớ |
+| Control | Security value | Limitation to remember |
 |---|---|---|
-Account chỉ có quyền cần thiết | Hạn chế thao tác trên dữ liệu và schema | Không sửa được logic sai trong phạm vi quyền hiện có |
-| Grant `EXECUTE` có chọn lọc | Không để mọi caller gọi procedure nhạy cảm | Procedure được cấp quyền vẫn cần authorization |
-| Row-level security phù hợp | Có thể ràng buộc dữ liệu theo vai trò/context | Context phải đáng tin, cấu hình đúng, không mặc định tự có |
-| Owner/definer không có quyền quá rộng | Giảm tác động của lỗi dynamic SQL | Cần kiểm tra search path và object resolution |
-| Timeout, quota, limit | Giảm ảnh hưởng khi query tốn CPU/I/O | Không ngăn việc trả sai dữ liệu đã được phép truy cập |
-| Transaction rõ ràng | Giảm trạng thái ghi dở khi lỗi | Không tự biến thao tác trái phép thành được cấp quyền |
-| Audit có kiểm soát | Hỗ trợ phát hiện truy vấn bất thường | Tránh log tham số chứa bí mật/dữ liệu cá nhân |
+| Account with only needed privileges | Restricts operations on data and schemas | Cannot fix faulty logic within existing privileges |
+| Selective `EXECUTE` grants | Prevents arbitrary callers from invoking sensitive procedures | Authorized procedures still need authorization checks |
+| Appropriate row-level security | Can restrict data by role/context | Context must be trustworthy and misconfiguration avoided; not automatic |
+| Non-overprivileged owner/definer | Reduces impact of dynamic SQL flaws | Still requires checking search path and object resolution |
+| Timeouts, quotas, limits | Reduces impact of CPU/I/O-heavy queries | Does not stop returning wrong authorized data |
+| Clear transactions | Reduces partial-write states on errors | Does not turn unauthorized actions into authorized ones |
+| Controlled auditing | Supports detecting anomalous queries | Avoid logging parameters containing secrets/personal data |
 
-Không nên cấp quyền `ALTER`, `DROP`, quyền mở rộng filesystem hoặc tài khoản quản trị cho procedure chỉ phục vụ tra cứu thông thường. Hạn chế cả khả năng thực thi procedure khác hoặc truy cập chức năng database có quyền cao khi không có nhu cầu nghiệp vụ.
+Never grant `ALTER`, `DROP`, filesystem extensions, or admin accounts to a procedure serving routine lookups. Also restrict calling other procedures or accessing high-privilege database features without a business need.
 
-## 17. Kiểm thử: chứng minh không đổi cú pháp và không vượt quyền
+## 17. Testing: proving syntax stability and privilege boundaries
 
-Đừng chỉ thấy câu lệnh `CALL` dùng placeholder rồi đánh dấu đã an toàn. Kiểm thử cần đi **tới dynamic SQL bên trong** và quan sát kết quả trên database thử nghiệm.
+Do not stop at seeing a `CALL` statement using placeholders and mark it safe. Testing must reach **internal dynamic SQL** and observe results on a test database.
 
-| Ca kiểm thử | Giá trị/kịch bản | Điều cần xác nhận |
+| Test case | Value/scenario | What to verify |
 |---|---|---|
-| Tên có nháy đơn | `O'Neil` | Truy vấn chạy, so khớp nguyên văn, không lỗi cú pháp |
-| Chuỗi trông như SQL | `x' OR '1'='1` dùng như giá trị tìm kiếm | Không mở rộng điều kiện `WHERE` |
-| Sort key ngoài allowlist | `private_score` | Procedure từ chối, không ghép vào ORDER BY |
-| Chiều sort không hợp lệ | `descending` | Từ chối, không nội suy raw input |
-| Kiểu sai hoặc quá dài | `status` dài bất thường | Xử lý theo schema, không gây tiêu tốn tài nguyên ngoài mức cho phép |
-| NULL | `@Status = NULL` | Có chính sách: từ chối, bỏ filter hoặc `IS NULL`, không suy diễn |
-| Danh sách IN | Danh sách rỗng, quá lớn, sai enum | Xử lý trước khi tạo SQL, không nối các phần tử |
-| Tenant khác | ID hợp lệ nhưng không được phép | Không trả/cập nhật dữ liệu ngoài tenant |
-| Quyền caller thấp | Role chỉ có quyền EXECUTE cần thiết | Không đọc/ghi vượt phạm vi được thiết kế |
-| Definer/owner quyền cao | Procedure có execution context đặc biệt | Không mở rộng tác động khi có input bất thường |
-| PostgreSQL search_path | Có schema có khả năng chứa object không tin cậy | Không resolve nhầm object trong context có đặc quyền |
-| Stored config | `sort_key` được lưu rồi job đọc lại | Job vẫn áp dụng allowlist |
-| CALL từ ứng dụng | API truyền parameter qua driver | Không nội suy dữ liệu vào câu CALL trước khi bind |
-| Multi-statement behavior | Driver/database có chính sách riêng | An toàn không dựa vào việc chặn nhiều statement |
-| Stored procedure lồng nhau | Proc A gọi proc B có dynamic SQL | B vẫn bind giá trị và kiểm soát cấu trúc |
+| Name with single quote | `O'Neil` | Query runs, matches literally, no syntax error |
+| SQL-like string | `x' OR '1'='1` as a search value | Does not broaden `WHERE` predicate |
+| Out-of-allowlist sort key | `private_score` | Procedure rejects; never concatenated into `ORDER BY` |
+| Invalid sort direction | `descending` | Rejected; raw input never interpolated |
+| Wrong type or oversized | Unusually long `status` | Handled per schema; no excessive resource usage |
+| NULL | `@Status = NULL` | Explicit policy: reject, skip filter, or `IS NULL`, never guessed |
+| IN list | Empty list, oversized, invalid enum | Handled before building SQL; elements not concatenated |
+| Different tenant | Valid yet unauthorized ID | Never returns/updates cross-tenant data |
+| Low caller privilege | Role with only required `EXECUTE` | Cannot read/write beyond designed scope |
+| High-privilege definer/owner | Procedure with special execution context | Does not expand impact on unusual input |
+| PostgreSQL `search_path` | Schema potentially holding untrusted objects | Does not resolve wrong object in privileged context |
+| Stored config | `sort_key` saved then read by job | Job still applies allowlist |
+| `CALL` from application | API passes parameters via driver | No data interpolated into `CALL` before binding |
+| Multi-statement behavior | Driver/database has its own policies | Safety does not rely on blocking multi-statements |
+| Nested stored procedures | Proc A calls proc B with dynamic SQL | B still binds values and controls structure |
 
-### Tập dữ liệu thử nghiệm
+### Test dataset
 
-Chuẩn bị một database test riêng, gồm:
+Prepare a dedicated test database containing:
 
-- Hai tenant, có đơn hàng trùng trạng thái và tên tương tự.
-- Một vài tên hợp lệ có dấu nháy đơn hoặc ký tự Unicode.
-- Một giá trị chứa văn bản **trông giống cú pháp SQL**, nhưng được lưu như một chuỗi dữ liệu.
-- Một tài khoản chỉ có quyền thực thi procedure được chỉ định, và một tài khoản DBA dùng riêng cho setup fixture.
-- Một bản cấu hình báo cáo lưu sẵn để kiểm thử job chạy lại.
+- Two tenants with orders sharing identical statuses and similar names.
+- Several valid names containing single quotes or Unicode characters.
+- A value containing text **resembling SQL syntax**, stored as an ordinary data string.
+- An account granted only execution rights on designated procedures, and a separate DBA account solely for fixture setup.
+- A pre-saved report configuration record to test re-execution jobs.
 
-Kiểm tra **số hàng, ID, phạm vi tenant và dữ liệu thực tế**. HTTP 200 chỉ cho biết request được xử lý, không tự chứng minh truy vấn không bị thay đổi logic.
+Verify **row counts, IDs, tenant scope, and actual data**. HTTP 200 only shows the request was processed; it does not prove query logic was unaltered.
 
-## 18. Ví dụ kiểm thử tự động ở application boundary
+## 18. Automated test example at the application boundary
 
-Mẫu sau dùng JUnit để kiểm tra một service gọi procedure thông qua `CallableStatement`. Các đối tượng connection và dữ liệu fixture cần được cung cấp bởi test setup; mã nhấn mạnh các bất biến cần quan sát:
+The sample below uses JUnit to test a service invoking a procedure via `CallableStatement`. Connection objects and fixture data must be supplied by test setup; the code highlights invariants to assert:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -632,19 +632,19 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 class StoredProcedureIntegrationTest {
-    private OrderProcedureRepository repository; // Inject từ test setup.
+    private OrderProcedureRepository repository; // Injected by test setup.
 
     @Test
     void validStatusReturnsOnlyCurrentTenant() throws Exception {
-        // Fixture: tenant 42 có 2 đơn "paid"; tenant 99 có 1 đơn "paid".
+        // Fixture: tenant 42 has 2 "paid" orders; tenant 99 has 1 "paid" order.
         List<Long> ids = repository.findIdsByStatus(42L, "paid");
         assertEquals(2, ids.size());
-        assertFalse(ids.contains(9001L)); // ID của tenant 99 trong fixture.
+        assertFalse(ids.contains(9001L)); // Tenant 99's ID in fixture.
     }
 
     @Test
     void sqlLookingTextIsNotExecutedAsSql() throws Exception {
-        // Fixture không có đơn có status bằng nguyên chuỗi này.
+        // Fixture has no order with status equal to this literal string.
         List<Long> ids =
             repository.findIdsByStatus(42L, "x' OR '1'='1");
         assertTrue(ids.isEmpty());
@@ -658,113 +658,113 @@ class StoredProcedureIntegrationTest {
 }
 ~~~
 
-Trong ví dụ, `OrderProcedureRepository` là thành phần giả định của hệ thống; các test này không chạy độc lập nếu thiếu datasource, schema, migrations và test fixture. Quan trọng hơn, chỉ test call-site chưa đủ: trong kiểm thử tích hợp, phải dùng **đúng định nghĩa stored procedure đang chạy** để quan sát hành vi dynamic SQL bên trong.
+In this example, `OrderProcedureRepository` is a hypothetical system component; these tests do not run standalone without a datasource, schemas, migrations, and fixtures. More importantly, testing only the call site is insufficient: integration tests must execute against the **actual running stored procedure definition** to observe internal dynamic SQL behavior.
 
-### Kiểm thử cấu trúc truy vấn khi procedure dùng dynamic SQL
+### Testing query structure when procedures use dynamic SQL
 
-Một phương pháp review hiệu quả là xác nhận:
+An effective review method is confirming:
 
-1. Mẫu SQL text chứa placeholder và không chứa giá trị thử nghiệm được nối nguyên văn.
-2. `sp_executesql` có danh sách tham số phù hợp; `EXECUTE ... USING` có số và thứ tự tham số đúng.
-3. Các fragment động (`ORDER BY`, identifier, join) chỉ đến từ mapping/enum cố định.
-4. SQL cuối cùng không làm mất điều kiện tenant, soft delete hoặc các ràng buộc quyền.
-5. Kết quả trên database thử nghiệm đúng cả khi đầu vào chứa ký tự đặc biệt.
+1. The SQL text template contains placeholders and never raw test values concatenated verbatim.
+2. `sp_executesql` has a matching parameter list; `EXECUTE ... USING` has the right parameter count and order.
+3. Dynamic fragments (`ORDER BY`, identifiers, joins) come exclusively from fixed mappings/enums.
+4. The final SQL preserves tenant, soft-delete, and authorization predicates.
+5. Results on the test database are accurate even when inputs contain special characters.
 
-Một số công cụ log hiển thị truy vấn với giá trị đã được điền vào để dễ đọc; chỉ nhìn chuỗi debug đó **không đủ để suy ra** ứng dụng đã nối chuỗi nguy hiểm. Cần xác minh API và đường đi của binding thực tế.
+Some logging tools render queries with values filled in for readability; looking only at such debug strings is **not enough to infer** the application performed dangerous concatenation. Verify the actual API and binding path.
 
-## 19. Xử lý lỗi và quan sát vận hành
+## 19. Error handling and operational observability
 
-Procedure có thể phát sinh lỗi validation, lỗi SQL, timeout, vi phạm constraint hoặc lỗi quyền. Phản hồi API nên phân loại thành mã lỗi phù hợp, nhưng không làm lộ nguyên SQL text, connection string, tên bảng nhạy cảm hoặc giá trị đầu vào.
+Procedures can raise validation errors, SQL errors, timeouts, constraint violations, or permission errors. API responses should classify them into appropriate error codes without exposing raw SQL text, connection strings, sensitive table names, or input values.
 
-Gợi ý vận hành:
+Operational recommendations:
 
-- Log correlation ID, tên procedure được phép, loại lỗi, thời gian và số hàng ảnh hưởng.
-- Với tham số nhạy cảm, chỉ log loại/độ dài hoặc mã kiểm thử có chủ đích; không log token, mật khẩu, toàn bộ dữ liệu cá nhân.
-- Theo dõi những lời gọi thất bại lặp lại với sort key không hợp lệ hoặc số lượng kết quả bất thường.
-- Giới hạn thời gian thực thi và số hàng/giá trị cần xử lý theo hợp đồng API.
-- Kiểm tra transaction rollback với các procedure ghi dữ liệu để tránh cập nhật dở.
-- Khi tối ưu dynamic SQL, xét plan cache, parameter sensitivity và index, nhưng **không bỏ binding** để đạt một tối ưu ngắn hạn.
+- Log correlation ID, allowed procedure name, error category, duration, and affected row count.
+- For sensitive parameters, log only type/length or intentional test markers; never log tokens, passwords, or full personal data.
+- Monitor repeated failed calls with invalid sort keys or abnormal result counts.
+- Cap execution time and processed rows/values per API contract.
+- Verify transaction rollback on write procedures to avoid partial updates.
+- When optimizing dynamic SQL, consider plan caching, parameter sensitivity, and indexes, yet **never drop binding** for a short-term optimization.
 
-Thông báo lỗi có thể được đưa vào hệ thống giám sát như một chuỗi dữ liệu không tin cậy; không nhúng nó vào HTML hay một bộ thông dịch khác dưới dạng cú pháp.
+Error messages fed into monitoring systems remain untrusted data strings; never embed them into HTML or another interpreter as syntax.
 
-## 20. Bảng lỗi thường gặp và cách sửa
+## 20. Common flaws and fixes table
 
-| Lỗi thiết kế | Vì sao nguy hiểm | Hướng sửa |
+| Design flaw | Why dangerous | Fix direction |
 |---|---|---|
-| “Procedure có tham số thì an toàn” | Procedure có thể nối tham số thành SQL text | Review dynamic SQL bên trong |
-| `EXEC(@sql)` với dữ liệu đã ghép | SQL parser diễn giải dữ liệu thành cú pháp | `sp_executesql` và bind đúng placeholder |
-| `sp_executesql` nhưng vẫn nối `@Username` | Hàm thực thi không tự chuyển chuỗi đã nối thành bind | Chuyển dữ liệu vào khai báo tham số của `sp_executesql` |
-| PostgreSQL `EXECUTE` nối string literal từ input | Dữ liệu bị parse lại thành SQL | Dùng `USING` |
-| Ghép `ORDER BY` raw từ client | Cho client chọn biểu thức SQL | Allowlist tên cột và chiều |
-| Chỉ dùng `QUOTENAME`/`%I` cho mọi cột | Quoting không chứng minh quyền chọn cột | Mapping theo nghiệp vụ và authorization |
-| Truyền cả danh sách `IN` thành chuỗi | Phần tử thành cú pháp SQL | Table-valued parameter, array bind hoặc placeholders |
-| Procedure chạy dưới owner quá mạnh | Tăng tác động nếu xuất hiện injection | Quyền tối thiểu, invoker nếu phù hợp |
-| Dùng `SECURITY DEFINER` không khóa search_path | Dễ có sai lệch object resolution trong context đặc quyền | Search path đáng tin, schema-qualify |
-| App ghép câu `CALL` từ input | Injection xảy ra trước khi vào procedure | CallableStatement/driver parameter binding |
-| Chỉ bảo vệ procedure đầu tiên | Procedure khác, trigger hoặc job vẫn có thể tạo SQL động | Review mọi nơi tiêu thụ dữ liệu |
-| Tin cấu hình từ database | Có thể phát sinh second-order injection | Validate/bind lại khi dùng |
-| Dùng bind thay authorization | Câu SQL an toàn vẫn truy cập sai dữ liệu | Kiểm tra tenant, owner và quyền |
+| "Parameterized procedure means safe" | Procedure may concatenate parameters into SQL text | Review dynamic SQL inside |
+| `EXEC(@sql)` with concatenated data | SQL parser interprets data as syntax | `sp_executesql` and bind placeholders properly |
+| `sp_executesql` while still concatenating `@Username` | Execution function does not convert concatenated text into binds | Move data into `sp_executesql` parameter declarations |
+| PostgreSQL `EXECUTE` concatenating string literals from input | Data is re-parsed as SQL | Use `USING` |
+| Concatenating raw `ORDER BY` from client | Lets client choose SQL expressions | Allowlist column names and directions |
+| Using only `QUOTENAME`/`%I` for any column | Quoting does not prove authorization to pick columns | Business mapping and authorization |
+| Passing an entire `IN` list as a string | Elements become SQL syntax | Table-valued parameters, array binds, or placeholders |
+| Procedure running under overly strong owner | Increases impact if injection occurs | Least privilege, invoker where appropriate |
+| Using `SECURITY DEFINER` without locking `search_path` | Object resolution can be subverted in privileged context | Trusted search path, schema-qualify |
+| App concatenates `CALL` from input | Injection happens before entering procedure | `CallableStatement`/driver parameter binding |
+| Protecting only the first procedure | Other procedures, triggers, or jobs may build dynamic SQL | Review every data consumer |
+| Trusting configs from database | Can trigger second-order injection | Revalidate/re-bind at use time |
+| Using binding instead of authorization | Safe SQL still accesses wrong data | Check tenant, owner, and permissions |
 
-## 21. Quy trình review stored procedure trong dự án
+## 21. Stored procedure review process in a project
 
-Khi duyệt một procedure, có thể làm theo trình tự:
+When reviewing a procedure, follow this sequence:
 
-1. **Xác định hợp đồng:** tên procedure, tham số, kiểu, dữ liệu đầu ra, bảng bị đọc/ghi và caller được phép.
-2. **Tìm các điểm SQL động:** `EXEC`, `sp_executesql`, `EXECUTE`, `PREPARE`, `DBMS_SQL` hoặc những hàm wrapper.
-3. **Lần theo nguồn giá trị:** HTTP, queue, file, database, config, kết quả gọi function khác.
-4. **Phân loại từng đoạn nối chuỗi:** giá trị, identifier, keyword, toàn bộ fragment hay chỉ là câu SQL tĩnh do code lựa chọn?
-5. **Kiểm tra binding:** mọi giá trị đi vào SQL động phải có placeholder và API bind tương ứng.
-6. **Kiểm tra identifier:** allowlist/enum, quoting đúng dialect, quyền chọn bảng/cột và trường hợp bất hợp lệ.
-7. **Kiểm tra quyền thực thi:** `EXECUTE`, definer/invoker, module signing, search path, row-level security và điều kiện tenant.
-8. **Kiểm tra quy tắc dữ liệu:** schema validation, NULL, LIKE, collection, kiểu ngày/số, giới hạn kích thước.
-9. **Kiểm tra luồng sau:** nested procedures, triggers, jobs, bảng lưu config, giao diện HTML và tích hợp AI.
-10. **Kiểm thử tích hợp:** dùng DB test đúng dialect, dữ liệu có ký tự đặc biệt, nhiều tenant, caller quyền thấp và cấu hình đã lưu.
-11. **Đánh giá vận hành:** timeout, transaction, kế hoạch truy vấn, logging và giám sát lỗi.
+1. **Define the contract:** procedure name, parameters, types, output data, tables read/written, and permitted callers.
+2. **Locate dynamic SQL points:** `EXEC`, `sp_executesql`, `EXECUTE`, `PREPARE`, `DBMS_SQL`, or wrapper helpers.
+3. **Trace value sources:** HTTP, queues, files, databases, configs, results from other function calls.
+4. **Classify each concatenated piece:** value, identifier, keyword, whole fragment, or code-selected static SQL?
+5. **Verify binding:** every value entering dynamic SQL must have a placeholder and matching bind API.
+6. **Verify identifiers:** allowlists/enums, dialect-proper quoting, table/column authorization, and invalid cases.
+7. **Verify execution privileges:** `EXECUTE`, definer/invoker, module signing, search path, row-level security, and tenant predicates.
+8. **Verify data rules:** schema validation, NULL, `LIKE`, collections, date/numeric types, size limits.
+9. **Verify downstream flow:** nested procedures, triggers, jobs, config tables, HTML UIs, and AI integrations.
+10. **Run integration tests:** test DB in the exact dialect, special-character data, multiple tenants, low-privilege callers, and stored configs.
+11. **Evaluate operations:** timeouts, transactions, query plans, logging, and error monitoring.
 
-Quy trình này giúp tránh kết luận dựa trên tên “stored procedure”, thay vào đó xác minh cụ thể **cách dữ liệu đi tới bộ thông dịch và tác động mà nó có thể gây ra**.
+This process prevents concluding safety from the label "stored procedure," instead verifying specifically **how data reaches the interpreter and what impact it can cause**.
 
-## 22. Bài tập tình huống
+## 22. Case-study exercise
 
-Một hệ thống thương mại có procedure tạo báo cáo đơn hàng với các tham số:
+An e-commerce system has a procedure generating order reports with these parameters:
 
 ~~~text
-tenantId   : ID tenant từ phiên đã xác thực
+tenantId   : tenant ID from authenticated session
 status     : paid | pending | cancelled
 sortBy     : newest | amount
 direction  : asc | desc
-pageSize   : số nguyên 1–100
+pageSize   : integer 1–100
 ~~~
 
-Thiết kế procedure cho SQL Server và một phiên bản tương đương cho PostgreSQL. Yêu cầu:
+Design the procedure for SQL Server and an equivalent version for PostgreSQL. Requirements:
 
-1. Không cho client gửi một đoạn SQL `ORDER BY` hoàn chỉnh.
-2. Dùng `sp_executesql` hoặc `EXECUTE ... USING` để bind **tenant, status và pageSize** ở nơi dialect hỗ trợ.
-3. Ánh xạ `sortBy` và `direction` qua allowlist. Có khóa phụ `id` để sắp xếp ổn định.
-4. Giới hạn quyền để procedure không đọc bảng ngoài phạm vi cần thiết; kiểm tra tenant ID không thể do client tự đổi.
-5. Với PostgreSQL, giả sử dùng `SECURITY DEFINER` vì yêu cầu nghiệp vụ đặc biệt: xác định owner, search path, object qualification và quyền `EXECUTE` an toàn.
-6. Viết test cho tên trạng thái không hợp lệ, sort key ngoài allowlist, pageSize quá lớn, ID tenant khác và cấu hình báo cáo đã lưu.
-7. Trình bày vì sao một procedure có thể vẫn nguy hiểm nếu gọi từ ứng dụng bằng chuỗi `EXEC ...` được nối thủ công.
+1. Never allow clients to send a complete SQL `ORDER BY` clause.
+2. Use `sp_executesql` or `EXECUTE ... USING` to bind **tenant, status, and pageSize** where supported by the dialect.
+3. Map `sortBy` and `direction` through allowlists. Include secondary key `id` for deterministic sorting.
+4. Restrict privileges so the procedure cannot read tables beyond needed scope; verify tenant ID cannot be altered by clients.
+5. For PostgreSQL, assume `SECURITY DEFINER` is needed for a special business requirement: specify owner, search path, object qualification, and safe `EXECUTE` grants.
+6. Write tests for invalid status names, out-of-allowlist sort keys, oversized `pageSize`, cross-tenant IDs, and saved report configurations.
+7. Explain why a procedure can still be dangerous if called from the application via a manually concatenated `EXEC ...` string.
 
-Đáp án đạt yêu cầu phải chỉ rõ **giá trị nào được bind, fragment nào do code cố định, ai có quyền thực thi và test quan sát điều gì**; không chỉ liệt kê ký tự cần cấm.
+A solid solution must explicitly specify **which values are bound, which fragments are code-fixed, who holds execution privileges, and what tests observe**, rather than merely listing forbidden characters.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-check questions
 
-1. Vì sao procedure được gọi bằng tham số không mặc nhiên ngăn SQL injection bên trong?
-2. Phân biệt `EXEC(@sql)` với `sp_executesql` có khai báo và bind tham số. Trường hợp nào `sp_executesql` vẫn nguy hiểm?
-3. Ở PostgreSQL PL/pgSQL, `EXECUTE ... USING` giải quyết vấn đề gì và có bind được tên cột không?
-4. Tại sao `QUOTENAME` hoặc `format('%I', ...)` không đủ để cho phép mọi tên bảng/cột?
-5. Khi nào có thể dùng SQL tĩnh thay vì dynamic SQL? Nó mang lại lợi ích gì cho review?
-6. Một procedure có named parameters hoặc positional parameters trong ứng dụng nhưng vẫn nối giá trị thành câu SQL bên trong sẽ tạo rủi ro gì?
-7. `LIKE` với ký tự `%` hoặc `_` khác SQL injection như thế nào?
-8. Nên xử lý danh sách nhiều trạng thái trong procedure ra sao để không nối các phần tử thành SQL?
-9. `SECURITY INVOKER` và `SECURITY DEFINER` khác nhau về quyền thực thi như thế nào?
-10. Vì sao `search_path` có thể quan trọng với function chạy dưới đặc quyền cao?
-11. Nếu procedure chạy bằng tài khoản database dùng chung, tenant ID cần được bảo vệ ra sao?
-12. Vì sao SQL injection có thể xuất hiện ở background job dù procedure ghi dữ liệu ban đầu an toàn?
-13. Binding ở stored procedure có giúp ngăn stored XSS trong trang web đọc dữ liệu ra không?
-14. Một kiểm thử chỉ xác nhận HTTP 200 có chứng minh procedure an toàn không? Cần quan sát thêm gì?
-15. Ba bằng chứng nào bạn cần để kết luận một procedure thực sự tách dữ liệu khỏi SQL syntax và không vượt quyền?
+1. Why does calling a procedure with parameters not automatically prevent SQL injection inside it?
+2. Distinguish `EXEC(@sql)` from `sp_executesql` with declared and bound parameters. When is `sp_executesql` still dangerous?
+3. In PostgreSQL PL/pgSQL, what problem does `EXECUTE ... USING` solve, and can it bind column names?
+4. Why aren't `QUOTENAME` or `format('%I', ...)` enough to permit arbitrary table/column names?
+5. When can static SQL be used instead of dynamic SQL? What benefits does it bring to review?
+6. What risk arises if a procedure has named or positional parameters in the app yet concatenates values into SQL statements inside?
+7. How does `LIKE` with `%` or `_` differ from SQL injection?
+8. How should a multi-status list be handled in a procedure without concatenating elements into SQL?
+9. How do `SECURITY INVOKER` and `SECURITY DEFINER` differ in execution privileges?
+10. Why can `search_path` matter for functions running under elevated privileges?
+11. If a procedure runs via a shared database account, how must `tenant ID` be protected?
+12. Why can SQL injection appear in a background job even though the procedure that initially wrote the data was safe?
+13. Does binding in a stored procedure prevent stored XSS in a web page displaying the read data?
+14. Does a test confirming only HTTP 200 prove a procedure is safe? What else must be observed?
+15. What three pieces of evidence do you need to conclude a procedure truly separates data from SQL syntax and does not exceed privileges?
 
-## Kết luận
+## Conclusion
 
-**Stored procedure không tự động an toàn.** Nó chỉ là một nơi khác để đặt logic thực thi: ứng dụng có thể gọi sai, procedure có thể ghép dữ liệu thành dynamic SQL, và quyền của procedure có thể rộng hơn quyền người dùng. Phòng chống injection đòi hỏi **parameter binding ở mọi ranh giới thực thi**, **allowlist cho cấu trúc SQL động**, **validation và canonicalization đúng ngữ cảnh**, **quyền tối thiểu**, cùng **kiểm thử kết quả và phạm vi dữ liệu thực tế**. Một lời gọi procedure an toàn chỉ là bước đầu; điều quan trọng là toàn bộ chuỗi từ input đến SQL engine và các consumer tiếp theo vẫn giữ dữ liệu ở vai trò dữ liệu.
+**Stored procedures are not automatically safe.** They are simply another place to put execution logic: the application can invoke them unsafely, the procedure can concatenate data into dynamic SQL, and procedure privileges can exceed user privileges. Injection prevention requires **parameter binding at every execution boundary**, **allowlists for dynamic SQL structure**, **context-appropriate validation and canonicalization**, **least privilege**, and **testing actual outputs and data scope**. A safe procedure call is only the first step; what matters is that the entire chain from input to SQL engine and downstream consumers keeps data in the role of data.

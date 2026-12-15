@@ -1,23 +1,23 @@
-# Chọn JWT hay opaque token
+# Choosing JWT vs. opaque token
 
-## 1. Bài toán thiết kế: token tự mô tả hay token tham chiếu?
+## 1. The design problem: self-contained token or reference token?
 
-Khi thiết kế OAuth 2.0/OIDC, một quyết định quan trọng là access token sẽ được biểu diễn dưới dạng **JWT** hay **opaque token**. Lựa chọn này ảnh hưởng đến cách Resource Server xác minh token, tốc độ thu hồi quyền, khả năng vận hành khi Authorization Server gián đoạn, mức độ lộ thông tin và chi phí quản lý khóa.
+When designing OAuth 2.0/OIDC, an important decision is whether an access token will be represented as a **JWT** or an **opaque token**. This choice affects how the Resource Server verifies the token, the speed of permission revocation, operational capability when the Authorization Server is disrupted, the degree of information exposure, and key management costs.
 
-Cần phân biệt hai khái niệm:
+Two concepts need to be distinguished:
 
-- **JWT (JSON Web Token)** là định dạng token có cấu trúc. JWT thường được ký dưới dạng JWS để Resource Server có thể xác minh chữ ký và đọc claims. JWT cũng có thể được mã hóa dưới dạng JWE, nhưng access token JWT phổ biến thường là JWS ký số, không phải dữ liệu được mã hóa.
-- **Opaque token** là token không mang cấu trúc có ý nghĩa đối với client hoặc Resource Server. Nó thường là một chuỗi ngẫu nhiên khó đoán, được Authorization Server ánh xạ tới trạng thái và quyền ở phía server. Resource Server thường xác minh qua introspection hoặc một cơ chế tra cứu tin cậy khác.
+- **JWT (JSON Web Token)** is a structured token format. A JWT is usually signed as a JWS so that the Resource Server can verify the signature and read claims. A JWT can also be encrypted as a JWE, but common JWT access tokens are usually digitally signed JWS, not encrypted data.
+- **Opaque token** is a token that carries no meaningful structure to the client or Resource Server. It is usually an unpredictable random string, mapped by the Authorization Server to server-side state and permissions. The Resource Server usually verifies it via introspection or another trusted lookup mechanism.
 
-JWT và opaque mô tả **cách biểu diễn/tra cứu token**, không phải hai loại quyền khác nhau. Cả hai đều có thể là access token OAuth 2.0. Access token dùng để gọi API; ID token của OIDC cung cấp thông tin xác thực cho client. Không dùng ID token thay access token chỉ vì cả hai đều có thể là JWT.
+JWT and opaque describe **how a token is represented/looked up**, not two different types of permissions. Both can be OAuth 2.0 access tokens. Access tokens are used to call APIs; OIDC ID tokens provide authentication information for the client. Do not use an ID token in place of an access token just because both can be JWTs.
 
-**JWT không mặc nhiên an toàn hơn opaque token, và opaque token không mặc nhiên dễ thu hồi hơn nếu hệ thống cache sai cách.** Quyết định phải dựa trên yêu cầu về revocation, độ trễ, tính sẵn sàng, privacy, quy mô và năng lực vận hành.
+**A JWT is not inherently more secure than an opaque token, and an opaque token is not inherently easier to revoke if the system caches improperly.** The decision must be based on requirements for revocation, latency, availability, privacy, scale, and operational capability.
 
-## 2. Hai mô hình hoạt động
+## 2. Two operating models
 
 ### JWT access token
 
-Authorization Server phát hành token chứa claims như issuer, subject, audience, scope và thời hạn, sau đó ký bằng private key. Resource Server lấy public key từ JWKS đã cấu hình tin cậy, xác minh chữ ký và kiểm tra claims cục bộ.
+The Authorization Server issues a token containing claims such as issuer, subject, audience, scope, and expiration time, then signs it with a private key. The Resource Server retrieves the public key from a trusted configured JWKS, verifies the signature, and checks claims locally.
 
 ```mermaid
 sequenceDiagram
@@ -25,20 +25,20 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as Resource Server
 
-    C->>AS: Xin access token
-    AS->>AS: Xác thực client/user và policy
+    C->>AS: Request access token
+    AS->>AS: Authenticate client/user and policy
     AS-->>C: JWT access token
     C->>RS: API request + Bearer JWT
-    RS->>RS: Lấy public key/JWKS
+    RS->>RS: Retrieve public key/JWKS
     RS->>RS: Verify signature, iss, aud, exp, scope
-    RS-->>C: Kết quả API
+    RS-->>C: API response
 ```
 
-Trong đường đi thông thường, Resource Server không cần gọi Authorization Server ở mỗi request. Điều này giảm độ trễ và phụ thuộc mạng, nhưng token đã phát hành có thể tiếp tục được chấp nhận đến khi hết hạn nếu không có kiểm tra trạng thái bổ sung.
+In the normal path, the Resource Server does not need to call the Authorization Server on every request. This reduces latency and network dependency, but an already-issued token may continue to be accepted until expiration if there is no additional state check.
 
 ### Opaque access token
 
-Authorization Server phát hành một chuỗi không chứa claims mà client có thể tự đọc. Resource Server gửi token đến introspection endpoint bằng danh tính client được xác thực. Authorization Server tra cứu trạng thái và trả metadata cần thiết, ví dụ token còn active hay không, audience, scope và thời hạn.
+The Authorization Server issues a string containing no claims that the client can read on its own. The Resource Server sends the token to the introspection endpoint using an authenticated client identity. The Authorization Server looks up the state and returns the necessary metadata, such as whether the token is still active, audience, scope, and expiration time.
 
 ```mermaid
 sequenceDiagram
@@ -46,21 +46,21 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as Resource Server
 
-    C->>AS: Xin access token
+    C->>AS: Request access token
     AS-->>C: Opaque access token
     C->>RS: API request + Bearer token
-    RS->>AS: Introspection + xác thực RS
-    AS->>AS: Tra cứu token và trạng thái hiện tại
+    RS->>AS: Introspection + RS authentication
+    AS->>AS: Look up token and current state
     AS-->>RS: active, aud, scope, exp, client_id...
-    RS->>RS: Kiểm tra quyền endpoint
-    RS-->>C: Kết quả API
+    RS->>RS: Check endpoint permissions
+    RS-->>C: API response
 ```
 
-Mỗi request có thể tạo thêm một lần gọi introspection. Có thể cache kết quả để giảm tải, nhưng cache tạo ra khoảng trễ giữa lúc revoke và lúc Resource Server nhận biết trạng thái mới.
+Each request can incur an additional introspection call. Results can be cached to reduce load, but caching creates a delay between revocation and the time the Resource Server recognizes the new state.
 
-## 3. JWT: điểm mạnh và giới hạn
+## 3. JWT: strengths and limitations
 
-Một JWT access token theo profile phù hợp có thể có payload minh họa:
+A JWT access token following an appropriate profile can have an illustrative payload:
 
 ```json
 {
@@ -76,96 +76,96 @@ Một JWT access token theo profile phù hợp có thể có payload minh họa:
 }
 ```
 
-Đây là claims giả lập để minh họa. Tên và ý nghĩa claim phải tuân theo profile token và hợp đồng giữa issuer với Resource Server. Không đưa dữ liệu bí mật vào payload chỉ vì JWT được ký: JWS thường chỉ mã hóa nội dung theo Base64URL, không giữ bí mật nội dung.
+These are mock claims for illustration. Claim names and semantics must conform to the token profile and the contract between the issuer and the Resource Server. Do not put secret data into the payload just because the JWT is signed: JWS typically only Base64URL-encodes the content and does not keep the content confidential.
 
-### Ưu điểm
+### Advantages
 
-- **Xác minh cục bộ:** Resource Server có thể kiểm tra chữ ký bằng public key đã tin cậy mà không gọi AS cho từng request.
-- **Độ trễ thấp:** phù hợp hệ thống có lưu lượng lớn hoặc nhiều service ở nhiều vùng mạng.
-- **Giảm phụ thuộc runtime vào AS:** API vẫn có thể xác minh token khi introspection service tạm thời không truy cập được, miễn JWKS/key cache còn hợp lệ và policy cho phép.
-- **Claims mang theo ngữ cảnh:** issuer, subject, audience, scope, client và một số authorization context có thể được cung cấp cùng token.
-- **Hỗ trợ nhiều Resource Server:** public key có thể được phân phối qua JWKS, giúp các service xác minh độc lập.
+- **Local verification:** The Resource Server can verify the signature using a trusted public key without calling the AS for each request.
+- **Low latency:** Suitable for high-traffic systems or many services across multiple network zones.
+- **Reduced runtime dependency on the AS:** APIs can still verify tokens when the introspection service is temporarily unreachable, provided the JWKS/key cache is still valid and policy permits.
+- **Claims carry context:** Issuer, subject, audience, scope, client, and certain authorization context can be provided with the token.
+- **Supports multiple Resource Servers:** Public keys can be distributed via JWKS, enabling services to verify independently.
 
-### Giới hạn và rủi ro
+### Limitations and risks
 
-- **Thu hồi tức thì khó hơn:** JWT đã ký có thể còn hợp lệ đến thời điểm exp nếu RS chỉ xác minh offline.
-- **Claims có thể cũ:** role, membership hoặc trạng thái tenant thay đổi sau khi token được phát hành nhưng token vẫn chứa giá trị cũ.
-- **Lộ metadata:** người có token có thể đọc payload JWS; không đặt thông tin nhạy cảm hoặc dữ liệu cá nhân không cần thiết vào claims.
-- **Quản lý khóa phức tạp:** cần rotation, JWKS propagation, overlap window, bảo vệ private key và xử lý compromise.
-- **Token có thể lớn:** nhiều claims làm tăng header/request size, chi phí truyền tải và nguy cơ vượt giới hạn proxy.
-- **Khó đồng bộ trạng thái toàn cục:** denylist, token version hoặc introspection bổ sung lại đưa một phần stateful behavior vào kiến trúc.
+- **Immediate revocation is harder:** A signed JWT may remain valid until `exp` if the RS only verifies offline.
+- **Claims can become stale:** Role, membership, or tenant state changes after the token is issued, yet the token still contains the old values.
+- **Metadata exposure:** Anyone holding the token can read the JWS payload; do not place sensitive information or unnecessary personal data in claims.
+- **Complex key management:** Requires rotation, JWKS propagation, overlap windows, private key protection, and compromise handling.
+- **Tokens can be large:** Many claims increase header/request size, transmission overhead, and the risk of exceeding proxy limits.
+- **Harder global state synchronization:** Denylists, token versions, or supplementary introspection reintroduce partial stateful behavior into the architecture.
 
-JWT phù hợp khi hệ thống chấp nhận một cửa sổ hiệu lực hữu hạn, cần xác minh phân tán và có quy trình quản lý signing key tốt. Nếu quyền phải thay đổi có hiệu lực gần như ngay lập tức, cần thêm cơ chế trạng thái; không thể chỉ dựa vào chữ ký JWT.
+JWT is suitable when the system accepts a finite validity window, needs distributed verification, and has a solid signing key management process. If permission changes must take effect almost immediately, an additional state mechanism is required; you cannot rely solely on the JWT signature.
 
-## 4. Opaque token: điểm mạnh và giới hạn
+## 4. Opaque token: strengths and limitations
 
-Opaque token thường có dạng chuỗi ngẫu nhiên, ví dụ:
+An opaque token typically takes the form of a random string, for example:
 
 ```text
 v2_8mQxJf4sTn9kR3pLw7cA...
 ```
 
-Giá trị trên chỉ là chuỗi minh họa, không phải token có thể sử dụng. Resource Server không giải mã chuỗi để lấy claims; nó hỏi AS hoặc tra một kho trạng thái được bảo vệ.
+The value above is only an illustrative string, not a usable token. The Resource Server does not decode the string to extract claims; it queries the AS or looks up a protected state store.
 
-### Ưu điểm
+### Advantages
 
-- **Quyền được giữ ở server:** scope, audience, trạng thái revoke và metadata có thể được thay đổi mà không phải chờ token tự hết hạn, miễn RS kiểm tra trạng thái đủ mới.
-- **Thu hồi thuận tiện:** AS có thể đánh dấu token inactive hoặc thu hồi grant/token family theo policy.
-- **Ít lộ metadata cho client:** token không tự bộc lộ claims như subject, tenant hoặc scope khi bị quan sát ở dạng chuỗi.
-- **Dễ áp chính sách động:** AS có thể kiểm tra user, membership, tenant, risk signal hoặc trạng thái phiên tại thời điểm introspection.
-- **Không cần Resource Server quản lý JWT signing key:** RS dùng endpoint introspection và xác thực với AS; AS vẫn cần bảo vệ các khóa nội bộ nếu có.
+- **Permissions are kept server-side:** Scope, audience, revocation state, and metadata can be changed without waiting for the token to expire naturally, provided the RS checks sufficiently fresh state.
+- **Convenient revocation:** The AS can mark a token inactive or revoke a grant/token family according to policy.
+- **Less metadata exposed to the client:** The token does not self-reveal claims such as subject, tenant, or scope when observed as a string.
+- **Easier dynamic policy enforcement:** The AS can check user, membership, tenant, risk signals, or session state at introspection time.
+- **No need for Resource Servers to manage JWT signing keys:** The RS uses the introspection endpoint and authenticates with the AS; the AS still needs to protect internal keys if any.
 
-### Giới hạn và rủi ro
+### Limitations and risks
 
-- **Phụ thuộc introspection:** nếu AS/introspection không sẵn sàng, RS có thể không xác định được token có active hay không.
-- **Độ trễ và tải:** mỗi request có thể thêm một network round trip và truy vấn trạng thái.
-- **Cache làm chậm revoke:** cache active=true quá lâu khiến token đã revoke vẫn được chấp nhận trong thời gian cache.
-- **Cần bảo vệ introspection endpoint:** endpoint phải xác thực Resource Server, giới hạn quyền xem metadata và chống lạm dụng.
-- **Khó mở rộng nếu tra cứu không hiệu quả:** cần thiết kế cache, database, sharding, rate limit và capacity planning.
-- **Opaque không đồng nghĩa token một lần:** cùng một bearer opaque token vẫn có thể được dùng cho nhiều request đến khi hết hạn hoặc bị revoke.
+- **Introspection dependency:** If the AS/introspection is unavailable, the RS may be unable to determine whether a token is active.
+- **Latency and load:** Each request can add a network round trip and state lookup.
+- **Caching slows revocation:** Caching `active=true` for too long allows revoked tokens to remain accepted during the cache period.
+- **Introspection endpoint must be protected:** The endpoint must authenticate the Resource Server, restrict metadata visibility, and prevent abuse.
+- **Hard to scale if lookups are inefficient:** Requires designing caching, databases, sharding, rate limits, and capacity planning.
+- **Opaque does not mean single-use token:** The same bearer opaque token can still be used for multiple requests until expiration or revocation.
 
-Opaque token phù hợp khi cần kiểm soát tập trung và trạng thái thay đổi nhanh, đồng thời hệ thống đủ khả năng vận hành introspection ổn định, có cache policy rõ ràng và chấp nhận độ trễ bổ sung.
+Opaque tokens are suitable when centralized control and rapidly changing state are needed, and the system can operate introspection reliably, has a clear cache policy, and accepts the additional latency.
 
-## 5. So sánh theo tiêu chí thiết kế
+## 5. Comparison by design criteria
 
-| Tiêu chí | JWT access token | Opaque access token |
+| Criterion | JWT access token | Opaque access token |
 |---|---|---|
-| Cách xác minh | Chữ ký, issuer, audience, thời hạn và claims | Introspection hoặc lookup tin cậy |
-| Phụ thuộc AS trên mỗi request | Không bắt buộc nếu xác minh offline | Thường có, trừ khi dùng cache/replica |
-| Độ trễ request | Thường thấp hơn | Có thể cao hơn do network lookup |
-| Thu hồi sớm | Cần denylist, version check, introspection hoặc TTL ngắn | AS có thể đánh dấu inactive; hiệu lực phụ thuộc cache |
-| Thay đổi quyền | Token cũ giữ claims cũ nếu không kiểm tra trạng thái | Metadata trả về có thể phản ánh quyền mới |
-| Khả năng hoạt động khi AS gián đoạn | Có thể tiếp tục xác minh nếu key cache còn hợp lệ | Phụ thuộc cache và fail policy |
-| Privacy của claims | Payload JWS có thể đọc được | Chuỗi token không tự bộc lộ claims |
-| Quản lý khóa tại RS | Cần tin cậy issuer/JWKS và xử lý rotation | Cần xác thực kết nối tới introspection; không cần public signing key để đọc token |
-| Kích thước token | Thay đổi theo số lượng claims | Thường ngắn hơn, tùy định dạng |
-| Scale nhiều RS | Phân phối public key và verify cục bộ | AS/introspection cần chịu tải hoặc có cache/replica |
-| Kiểm soát tập trung | Thấp hơn nếu chỉ offline | Cao hơn khi introspection được gọi thường xuyên |
-| Khả năng audit | Có thể liên kết jti, kid, issuer và request | Có thể liên kết token reference/fingerprint và introspection event |
+| Verification method | Signature, issuer, audience, expiration, and claims | Introspection or trusted lookup |
+| AS dependency per request | Not required if verified offline | Usually yes, unless using cache/replica |
+| Request latency | Usually lower | Can be higher due to network lookup |
+| Early revocation | Requires denylist, version check, introspection, or short TTL | AS can mark inactive; effectiveness depends on cache |
+| Permission changes | Old token retains old claims if state is not checked | Returned metadata can reflect new permissions |
+| Operation during AS outage | Can continue verifying if key cache is still valid | Depends on cache and fail policy |
+| Claim privacy | JWS payload is readable | Token string does not self-reveal claims |
+| Key management at RS | Must trust issuer/JWKS and handle rotation | Must authenticate connection to introspection; no public signing key needed to read token |
+| Token size | Varies with number of claims | Usually shorter, depending on format |
+| Scaling across many RSs | Distribute public keys and verify locally | AS/introspection must handle load or use cache/replica |
+| Centralized control | Lower if offline-only | Higher when introspection is called frequently |
+| Auditability | Can correlate jti, kid, issuer, and request | Can correlate token reference/fingerprint and introspection event |
 
-Không có cột nào luôn thắng. Ví dụ, JWT có thể được introspect để thu hồi sớm; opaque token có thể được cache để giảm độ trễ. Các biện pháp bổ sung làm thay đổi trade-off ban đầu và phải được tính vào quyết định.
+Neither column always wins. For example, a JWT can be introspected for early revocation; an opaque token can be cached to reduce latency. Additional measures alter the initial trade-offs and must be factored into the decision.
 
-## 6. Quyết định quan trọng nhất: yêu cầu revocation nhanh đến mức nào?
+## 6. The most important decision: how fast must revocation be?
 
-Hãy bắt đầu từ câu hỏi: khi admin disable user, thu hồi membership hoặc phát hiện token bị đánh cắp, Resource Server phải ngừng chấp nhận token trong bao lâu?
+Start with the question: when an admin disables a user, revokes membership, or detects a stolen token, how quickly must the Resource Server stop accepting the token?
 
-### JWT xác minh offline
+### Offline-verified JWT
 
-Nếu JWT có TTL 10 phút và RS không kiểm tra trạng thái, cửa sổ sử dụng sau khi disable có thể gần bằng thời gian còn lại của token. TTL ngắn giúp giới hạn cửa sổ nhưng không tạo ra revoke tức thì.
+If a JWT has a 10-minute TTL and the RS does not check state, the usable window after disabling can be nearly equal to the remaining lifetime of the token. A short TTL limits the window but does not provide immediate revocation.
 
-Có thể bổ sung:
+Additions can include:
 
-- **Denylist:** RS kiểm tra jti hoặc token fingerprint với trạng thái revoke.
-- **Authorization version:** token chứa version; RS so sánh với version hiện tại của user, tenant hoặc membership.
-- **Introspection:** RS hỏi AS với những endpoint hoặc request nhạy cảm.
-- **Revocation event:** AS phát sự kiện cập nhật cache/denylist ở gateway và RS.
-- **TTL ngắn:** giảm khoảng thời gian token cũ còn được chấp nhận.
+- **Denylist:** The RS checks `jti` or token fingerprint against revocation state.
+- **Authorization version:** The token contains a version; the RS compares it with the current version of the user, tenant, or membership.
+- **Introspection:** The RS queries the AS for sensitive endpoints or requests.
+- **Revocation event:** The AS emits events to update caches/denylists at gateways and RSs.
+- **Short TTL:** Reduces the period during which old tokens remain accepted.
 
-Mỗi cơ chế cần kiểm tra tính sẵn sàng, consistency, cache TTL và failure mode. Nếu status store không truy cập được, hệ thống phải có policy rõ ràng: fail closed cho hành động nhạy cảm, hoặc chấp nhận một cửa sổ rủi ro đã được phê duyệt.
+Each mechanism requires checking availability, consistency, cache TTL, and failure modes. If the status store is unreachable, the system must have a clear policy: fail closed for sensitive actions, or accept an approved risk window.
 
-### Opaque với introspection
+### Opaque with introspection
 
-Khi AS revoke token, introspection có thể trả:
+When the AS revokes a token, introspection can return:
 
 ```json
 {
@@ -173,7 +173,7 @@ Khi AS revoke token, introspection có thể trả:
 }
 ```
 
-Khi token còn hiệu lực, response có thể chứa metadata như:
+When the token is still valid, the response can contain metadata such as:
 
 ```json
 {
@@ -187,40 +187,40 @@ Khi token còn hiệu lực, response có thể chứa metadata như:
 }
 ```
 
-Response là ví dụ minh họa; tập claim được trả về phụ thuộc AS và policy. RS phải kiểm tra active, audience, scope và các ràng buộc cần thiết; không coi active=true là đủ để cho phép mọi endpoint.
+The response is an illustrative example; the set of returned claims depends on the AS and policy. The RS must check `active`, `audience`, `scope`, and required constraints; do not treat `active=true` as sufficient to allow every endpoint.
 
-Nếu RS cache response active=true trong 60 giây, token có thể tiếp tục được chấp nhận tối đa khoảng thời gian cache còn hiệu lực sau khi revoke, tùy cách cache và invalidation hoạt động. TTL càng ngắn thì revoke càng nhanh nhưng tải introspection càng lớn.
+If the RS caches an `active=true` response for 60 seconds, the token can continue to be accepted for up to the remaining cache validity period after revocation, depending on how caching and invalidation work. A shorter TTL means faster revocation but higher introspection load.
 
-### Đặt SLA trước khi chọn
+### Set the SLA before choosing
 
-| Mức yêu cầu | Cách tiếp cận có thể phù hợp |
+| Requirement level | Potentially suitable approach |
 |---|---|
-| Chấp nhận token còn hiệu lực đến hết TTL ngắn | JWT offline với access token TTL ngắn |
-| Thu hồi trong vài chục giây | Opaque + introspection cache ngắn hoặc JWT + status/version propagation |
-| Gần tức thì cho thao tác rủi ro cao | Kiểm tra trạng thái online/denylist có consistency mạnh tại điểm thực thi |
-| API đọc lưu lượng rất lớn, quyền ít thay đổi | JWT offline, audience hẹp và scope tối thiểu |
-| Quyền tenant/membership thay đổi thường xuyên | Opaque introspection hoặc JWT kèm tenant/membership version check |
+| Acceptable for token to remain valid until short TTL expires | Offline JWT with short access token TTL |
+| Revocation within tens of seconds | Opaque + short introspection cache or JWT + status/version propagation |
+| Near-immediate for high-risk operations | Online state/denylist check with strong consistency at enforcement point |
+| Very high-volume read API, infrequently changing permissions | Offline JWT, narrow audience, and minimal scope |
+| Frequently changing tenant/membership permissions | Opaque introspection or JWT with tenant/membership version check |
 
-Đây là hướng thiết kế tham khảo. SLA thực tế cần đo trong môi trường triển khai, gồm thời gian phát event, invalidation, cache propagation và request đang chạy.
+These are reference design directions. The actual SLA must be measured in the deployment environment, including event emission time, invalidation, cache propagation, and in-flight requests.
 
-## 7. Kiểm tra JWT access token đúng cách
+## 7. Validating JWT access tokens properly
 
-Resource Server không nên chỉ decode JWT rồi tin payload. Một quy trình xác minh cần có:
+A Resource Server should not just decode a JWT and trust the payload. A verification workflow needs to:
 
-1. Chỉ chấp nhận thuật toán được cấu hình rõ; không chọn thuật toán theo giá trị tùy ý từ token header.
-2. Lấy key từ issuer/JWKS đã tin cậy; xử lý kid không tìm thấy một cách an toàn.
-3. Xác minh chữ ký và loại token theo profile được chấp nhận.
-4. Kiểm tra iss đúng issuer.
-5. Kiểm tra aud chứa API hiện tại.
-6. Kiểm tra exp, nbf và clock skew theo policy.
-7. Kiểm tra scope/authority cho endpoint.
-8. Kiểm tra sub, client_id, tenant, actor hoặc authorization version nếu policy yêu cầu.
-9. Nếu token sender-constrained, xác minh DPoP proof hoặc mTLS certificate binding.
-10. Không ghi raw token vào log và không dùng ID token thay access token.
+1. Accept only explicitly configured algorithms; do not choose the algorithm from an arbitrary value in the token header.
+2. Retrieve keys from a trusted issuer/JWKS; handle missing `kid` safely.
+3. Verify the signature and token type according to the accepted profile.
+4. Check that `iss` matches the exact issuer.
+5. Check that `aud` contains the current API.
+6. Check `exp`, `nbf`, and clock skew according to policy.
+7. Check scope/authority for the endpoint.
+8. Check `sub`, `client_id`, tenant, actor, or authorization version if required by policy.
+9. If the token is sender-constrained, verify the DPoP proof or mTLS certificate binding.
+10. Do not log raw tokens and do not use an ID token in place of an access token.
 
-RFC 9068 mô tả JWT Profile cho OAuth 2.0 Access Token. Khi dùng profile này, Resource Server cần xác minh đúng các yêu cầu của profile, gồm typ phù hợp, issuer, audience, chữ ký và claims bắt buộc. RFC 8725 cung cấp best practices chung để tránh nhầm lẫn thuật toán và token substitution.
+RFC 9068 describes the JWT Profile for OAuth 2.0 Access Tokens. When using this profile, the Resource Server must verify the profile's requirements properly, including the appropriate `typ`, issuer, audience, signature, and required claims. RFC 8725 provides general best practices to avoid algorithm confusion and token substitution.
 
-### Ví dụ cấu hình Spring Security cho JWT
+### Spring Security configuration example for JWT
 
 ```java
 @Bean
@@ -249,24 +249,24 @@ JwtDecoder jwtDecoder() {
 }
 ```
 
-Đây là đoạn minh họa, cần import và cấu hình authority mapping phù hợp. Endpoint vẫn phải kiểm tra scope, ví dụ SCOPE_orders.read. Nếu cần disable/revoke nhanh, bổ sung validator hoặc authorization check đọc trạng thái/version; validator audience không thay thế kiểm tra trạng thái user hay tenant.
+This is an illustrative snippet; appropriate imports and authority mapping configuration are needed. Endpoints must still check scope, such as `SCOPE_orders.read`. If fast disabling/revocation is needed, add a validator or authorization check that reads status/version; an audience validator does not replace checking user or tenant status.
 
-## 8. Kiểm tra opaque token và introspection
+## 8. Validating opaque tokens and introspection
 
-Resource Server phải xác thực với introspection endpoint bằng cơ chế phù hợp, thường là client authentication. Không cho client bên ngoài tùy ý introspect token của user hoặc workload khác.
+The Resource Server must authenticate to the introspection endpoint using an appropriate mechanism, typically client authentication. Do not allow external clients to arbitrarily introspect tokens belonging to other users or workloads.
 
-Các bước chính:
+Main steps:
 
-1. Gửi token đến endpoint introspection qua TLS.
-2. Xác thực Resource Server/client có quyền introspect.
-3. Kiểm tra response active.
-4. Kiểm tra audience/resource có đúng API hiện tại.
-5. Kiểm tra scope có đủ cho endpoint.
-6. Kiểm tra thời hạn và subject/client theo policy.
-7. Cache kết quả theo TTL phù hợp với revocation SLA.
-8. Khi AS/introspection lỗi, thực hiện fail policy đã thiết kế; không tự coi token là active.
+1. Send the token to the introspection endpoint over TLS.
+2. Authenticate the Resource Server/client authorized to introspect.
+3. Check the `active` field in the response.
+4. Check that `audience`/`resource` matches the current API.
+5. Check that `scope` is sufficient for the endpoint.
+6. Check expiration and `subject`/`client` according to policy.
+7. Cache the result with a TTL consistent with the revocation SLA.
+8. When the AS/introspection fails, execute the designed fail policy; do not assume the token is active.
 
-### Ví dụ Spring Security cho opaque token
+### Spring Security example for opaque token
 
 ```java
 @Bean
@@ -292,195 +292,195 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là ví dụ API của Spring Security; cần kiểm tra đúng overload theo phiên bản framework đang dùng và lấy secret từ secret manager, không hard-code vào source. Cần cấu hình audience validation cho introspection principal hoặc custom opaque token introspector nếu response/contract của AS yêu cầu.
+This is a Spring Security API example; verify the correct overload for your framework version and retrieve the secret from a secret manager rather than hard-coding it in source code. Configure audience validation on the introspection principal or a custom opaque token introspector if required by the AS response/contract.
 
-### Cache introspection
+### Introspection caching
 
-Cache có thể giảm tải AS nhưng làm chậm thu hồi. Cache key phải phân biệt issuer, token fingerprint và context cần thiết; không ghi raw token làm cache key trong log. Không cache active=true lâu hơn revocation SLA. Có thể cache active=false trong khoảng phù hợp để giảm lặp lại lookup token đã bị từ chối.
+Caching can reduce load on the AS but slows down revocation. Cache keys must distinguish issuer, token fingerprint, and necessary context; do not log raw tokens as cache keys. Do not cache `active=true` longer than the revocation SLA. `active=false` can be cached for an appropriate period to reduce repeated lookups for already-rejected tokens.
 
-## 9. Privacy và dữ liệu trong token
+## 9. Privacy and data in tokens
 
-JWT JWS có payload đọc được. Không đưa các thông tin sau vào JWT nếu Resource Server không thực sự cần:
+A JWS JWT has a readable payload. Do not put the following information into a JWT unless the Resource Server genuinely needs it:
 
-- Email, số điện thoại hoặc địa chỉ đầy đủ.
-- Thông tin thanh toán, hồ sơ sức khỏe hoặc dữ liệu nhạy cảm.
-- Danh sách lớn tenant membership hoặc quyền chi tiết.
-- Dữ liệu nghiệp vụ có thể thay đổi nhanh.
-- Bí mật, password, API key hoặc private key.
+- Email, phone number, or full address.
+- Payment information, health records, or sensitive data.
+- Large lists of tenant memberships or fine-grained permissions.
+- Business data that can change rapidly.
+- Secrets, passwords, API keys, or private keys.
 
-Opaque token che giấu claims khỏi người chỉ nhìn thấy chuỗi token, nhưng không làm token tự động an toàn nếu bị đánh cắp. Bearer opaque token vẫn là credential: người nắm giữ có thể sử dụng nó đến khi hết hạn hoặc bị revoke.
+Opaque tokens hide claims from anyone who only sees the token string, but do not make the token automatically safe if stolen. A bearer opaque token is still a credential: whoever possesses it can use it until it expires or is revoked.
 
-Nếu cần mang thông tin bí mật trong token, xem xét thiết kế dữ liệu và cơ chế mã hóa phù hợp; không nhầm chữ ký JWS với mã hóa JWE. Thường tốt hơn là chỉ đưa định danh và quyền tối thiểu vào access token, còn dữ liệu nhạy cảm được truy xuất qua API có authorization.
+If confidential information must be carried in a token, consider the data design and appropriate encryption mechanism; do not confuse JWS signing with JWE encryption. It is usually better to include only minimal identifiers and permissions in the access token, and retrieve sensitive data through an authorized API.
 
-## 10. Hiệu năng, availability và khả năng mở rộng
+## 10. Performance, availability, and scalability
 
-### JWT offline
+### Offline JWT
 
-Chi phí chính nằm ở xác minh chữ ký, kiểm tra claims và tải/cache JWKS. Khi JWKS endpoint gián đoạn, RS có thể tiếp tục dùng key đã cache nếu policy cho phép và key còn trong thời hạn tin cậy. Tuy nhiên, nếu issuer rotate key mà RS không tải được public key mới, token ký bằng key mới có thể bị từ chối.
+The main cost lies in signature verification, claims checking, and fetching/caching JWKS. When the JWKS endpoint is disrupted, the RS can continue using cached keys if policy permits and the keys are still within their trust validity period. However, if the issuer rotates keys and the RS cannot fetch the new public key, tokens signed with the new key may be rejected.
 
-Cần đo:
+Things to measure:
 
-- CPU/latency của signature verification.
-- JWKS refresh, cache TTL và hành vi kid mới.
-- Số lượng claims và kích thước HTTP header.
-- Số lần gọi status/version store nếu có.
-- Hành vi khi AS/JWKS/status service gián đoạn.
+- CPU/latency of signature verification.
+- JWKS refresh, cache TTL, and behavior with a new `kid`.
+- Number of claims and HTTP header size.
+- Number of calls to the status/version store, if any.
+- Behavior when the AS/JWKS/status service is disrupted.
 
 ### Opaque + introspection
 
-Chi phí chính là network round trip, xác thực RS, lookup trạng thái và cache. Khi lưu lượng tăng, introspection có thể trở thành điểm nóng hoặc điểm lỗi tập trung. Cần đo:
+The main cost is the network round trip, RS authentication, state lookup, and caching. As traffic grows, introspection can become a hotspot or central point of failure. Things to measure:
 
-- Latency p50/p95/p99 của introspection.
-- Throughput và capacity của AS.
-- Cache hit ratio và độ trễ revoke.
-- Timeout, retry, circuit breaker và connection pool.
-- Phân vùng/replication trạng thái token.
-- Hành vi khi introspection trả lỗi hoặc không truy cập được.
+- p50/p95/p99 introspection latency.
+- Throughput and capacity of the AS.
+- Cache hit ratio and revocation delay.
+- Timeouts, retries, circuit breakers, and connection pools.
+- Partitioning/replication of token state.
+- Behavior when introspection returns errors or is unreachable.
 
-Không retry vô hạn trên mỗi API request khi introspection chậm; điều đó có thể khuếch đại sự cố. Dùng timeout ngắn, giới hạn retry và fail policy phù hợp độ nhạy cảm của API.
+Do not retry indefinitely on every API request when introspection is slow; that can amplify an incident. Use short timeouts, limited retries, and a fail policy appropriate for the API's sensitivity.
 
-## 11. Chọn theo loại hệ thống và nghiệp vụ
+## 11. Choosing by system type and business domain
 
-| Bối cảnh | Hướng lựa chọn thường phù hợp | Lý do và điều kiện |
+| Context | Typically suitable choice | Rationale and conditions |
 |---|---|---|
-| Nhiều microservice, lưu lượng lớn, verify phân tán | JWT | Giảm lookup trung tâm; cần TTL, audience và key rotation tốt |
-| API quản trị, quyền thay đổi thường xuyên | Opaque hoặc JWT có status check | Cần revoke/disable có hiệu lực nhanh |
-| Payment/transaction nhạy cảm | Kết hợp theo threat model; opaque hoặc online status check ở điểm quyết định | Cần trạng thái quyền và giao dịch hiện tại; token format không thay kiểm tra nghiệp vụ |
-| API nội bộ với workload identity | JWT ngắn hạn hoặc token theo platform | Chọn theo khả năng xác minh phân tán và policy của identity platform |
-| Nhiều tenant, membership thay đổi thường xuyên | Opaque hoặc JWT kèm tenant/membership version | Tránh dùng claims cũ để quyết định quyền tenant |
-| Hệ thống cần giảm metadata lộ ra ngoài client | Opaque | Claims được giữ ở AS; vẫn phải bảo vệ bearer token |
-| Edge service cần hoạt động khi AS gián đoạn | JWT offline | RS có thể verify với key cache; chấp nhận giới hạn revocation |
-| Hệ thống nhỏ, ít API, cần vận hành đơn giản | Dựa trên khả năng AS và SLA | Không chọn JWT chỉ vì phổ biến hoặc opaque chỉ vì dễ revoke |
+| Many microservices, high traffic, distributed verification | JWT | Reduces central lookups; requires good TTL, audience, and key rotation |
+| Admin APIs, frequently changing permissions | Opaque or JWT with status check | Requires fast effective revocation/disabling |
+| Sensitive payment/transaction | Combined per threat model; opaque or online status check at decision point | Requires current permission and transaction state; token format does not replace business checks |
+| Internal APIs with workload identity | Short-lived JWT or platform-issued token | Choose based on distributed verification capability and identity platform policy |
+| Multi-tenant, frequently changing memberships | Opaque or JWT with tenant/membership version | Avoid using stale claims to decide tenant permissions |
+| Systems needing to minimize metadata exposed outside to clients | Opaque | Claims are kept at the AS; bearer token must still be protected |
+| Edge services needing to operate during AS outage | Offline JWT | RS can verify with key cache; accepts revocation limitations |
+| Small system, few APIs, simple operations needed | Based on AS capabilities and SLA | Do not pick JWT just because it is popular or opaque just because revocation is easy |
 
-### Cây quyết định
+### Decision tree
 
 ```mermaid
 flowchart TD
-    A[Chọn access token representation] --> B{Cần revoke/disable gần tức thì?}
-    B -->|Có| C{Có thể vận hành introspection/status service ổn định?}
-    C -->|Có| D[Opaque + introspection]
-    C -->|Không| E[JWT + status/version check tại điểm nhạy cảm]
-    B -->|Không| F{Cần verify phân tán, ít phụ thuộc AS?}
-    F -->|Có| G[JWT offline, TTL và audience hẹp]
-    F -->|Không| H[So sánh privacy, latency và năng lực vận hành]
-    H --> I[Chọn opaque hoặc JWT theo SLA và threat model]
+    A[Choose access token representation] --> B{Need near-immediate revoke/disable?}
+    B -->|Yes| C{Can operate introspection/status service reliably?}
+    C -->|Yes| D[Opaque + introspection]
+    C -->|No| E[JWT + status/version check at sensitive points]
+    B -->|No| F{Need distributed verification, low AS dependency?}
+    F -->|Yes| G[Offline JWT, narrow TTL and audience]
+    F -->|No| H[Compare privacy, latency, and operational capability]
+    H --> I[Choose opaque or JWT per SLA and threat model]
 ```
 
-Đây là cây quyết định khởi đầu. Kết quả cuối cùng cần được xác nhận bằng tải thực tế, threat model, yêu cầu tuân thủ và khả năng vận hành.
+This is a starting decision tree. The final outcome must be confirmed with actual load, threat model, compliance requirements, and operational capability.
 
-## 12. Mô hình kết hợp: dùng token khác nhau cho từng trust boundary
+## 12. Hybrid model: using different tokens per trust boundary
 
-Không nhất thiết toàn bộ nền tảng chỉ dùng một dạng token. Có thể chọn theo từng API hoặc từng ranh giới tin cậy:
+The entire platform does not have to use only one token format. You can choose per API or per trust boundary:
 
-- Browser/mobile client nhận access token có audience dành cho API public.
-- Gateway introspect opaque token ở điểm vào nếu cần trạng thái tập trung.
-- Service nội bộ nhận JWT ngắn hạn qua token exchange, audience riêng cho từng downstream.
-- API quản trị nhạy cảm kiểm tra trạng thái user/tenant online dù access token là JWT.
-- Workload dùng mTLS hoặc DPoP để ràng buộc token với khóa của client khi threat model yêu cầu.
+- Browser/mobile clients receive an access token with an audience intended for the public API.
+- The gateway introspects opaque tokens at the entry point if centralized state is needed.
+- Internal services receive short-lived JWTs via token exchange, with a separate audience for each downstream service.
+- Sensitive admin APIs check user/tenant status online even if the access token is a JWT.
+- Workloads use mTLS or DPoP to bind the token to the client's key when the threat model requires it.
 
-Ví dụ, token dành cho Order API không nên được chuyển nguyên sang Payment API nếu audience khác. Order API có thể dùng OAuth Token Exchange để xin token mới có audience Payment API và scope tối thiểu. Token mới có thể là JWT hoặc opaque tùy khả năng AS và yêu cầu của Payment API.
+For example, a token intended for the Order API should not be forwarded as-is to the Payment API if the audience differs. The Order API can use OAuth Token Exchange to obtain a new token with the Payment API audience and minimal scope. The new token can be JWT or opaque depending on AS capabilities and Payment API requirements.
 
-**Đừng dùng định dạng token để thay thế authorization.** Dù JWT hay opaque, Resource Server vẫn phải kiểm tra audience, scope, tenant context và quyền trên đối tượng/giao dịch cụ thể.
+**Do not use token format as a substitute for authorization.** Whether JWT or opaque, the Resource Server must still check audience, scope, tenant context, and permissions on specific objects/transactions.
 
-## 13. Lộ trình chuyển đổi JWT sang opaque hoặc ngược lại
+## 13. Migration path from JWT to opaque or vice versa
 
-Nếu hệ thống đã có token format đang vận hành, thay đổi cần có kế hoạch tương thích.
+If a system already has an operational token format, changing it requires a compatibility plan.
 
-### JWT sang opaque
+### JWT to opaque
 
-1. AS hỗ trợ phát hành opaque token cho client/resource được chọn.
-2. RS được cấu hình introspection endpoint, client authentication, audience/scope mapping và timeout.
-3. Chạy song song hai loại token trong thời gian chuyển tiếp nếu contract cho phép.
-4. Theo dõi latency, cache hit, introspection errors và revoke propagation.
-5. Cập nhật client, gateway, observability và runbook.
-6. Ngừng chấp nhận JWT cũ sau khi token cũ hết hạn hoặc theo quy trình revoke đã xác định.
-7. Xóa public key/issuer trust chỉ khi không còn consumer cần xác minh token cũ.
+1. The AS supports issuing opaque tokens for selected clients/resources.
+2. The RS is configured with the introspection endpoint, client authentication, audience/scope mapping, and timeouts.
+3. Run both token types in parallel during the transition period if contracts allow.
+4. Monitor latency, cache hits, introspection errors, and revocation propagation.
+5. Update clients, gateways, observability, and runbooks.
+6. Stop accepting old JWTs after old tokens expire or according to a defined revocation process.
+7. Remove public key/issuer trust only when no consumers remain that need to verify old tokens.
 
-### Opaque sang JWT
+### Opaque to JWT
 
-1. Chọn JWT access token profile, claims tối thiểu, issuer, audience và signing algorithm.
-2. Tạo signing key trong KMS/HSM và công bố public key qua JWKS.
-3. Cấu hình RS verify signature, issuer, audience, expiration, token type và scope.
-4. Xác định cách xử lý revoke: TTL, denylist, status/version hoặc introspection.
-5. Chạy song song, quan sát lỗi kid, JWKS cache, token size và authorization mapping.
-6. Ngừng opaque introspection khi mọi consumer đã chuyển và token cũ hết hiệu lực.
-7. Giữ audit cho thay đổi issuer/key/consumer và khả năng rollback trong thời gian chuyển tiếp.
+1. Choose the JWT access token profile, minimal claims, issuer, audience, and signing algorithm.
+2. Create signing keys in KMS/HSM and publish public keys via JWKS.
+3. Configure RS to verify signature, issuer, audience, expiration, token type, and scope.
+4. Define how revocation is handled: TTL, denylist, status/version, or introspection.
+5. Run in parallel, monitoring `kid` errors, JWKS cache, token size, and authorization mapping.
+6. Decommission opaque introspection once all consumers have migrated and old tokens have expired.
+7. Maintain audit logs for issuer/key/consumer changes and rollback capability during the transition.
 
-Không thay token format mà không kiểm kê tất cả Resource Server, gateway, background worker, job và integration client. Một consumer bị bỏ sót có thể khiến token hợp lệ bị từ chối hoặc tạo đường xác minh yếu hơn.
+Do not change token formats without inventorying all Resource Servers, gateways, background workers, jobs, and integration clients. A missed consumer can cause valid tokens to be rejected or create a weaker verification path.
 
-## 14. Ma trận kiểm thử trước khi quyết định
+## 14. Pre-decision test matrix
 
-| Nhóm kiểm thử | JWT | Opaque |
+| Test group | JWT | Opaque |
 |---|---|---|
-| Token hợp lệ | Verify chữ ký, issuer, audience, thời hạn và scope | Introspection active, audience và scope đúng |
-| Token giả/sửa | Chữ ký sai phải bị từ chối | Token không tồn tại phải inactive |
-| Sai audience | RS từ chối | RS từ chối metadata audience không phù hợp |
-| Hết hạn | exp hết hạn bị từ chối | Introspection inactive hoặc exp hết hạn bị từ chối |
-| Thiếu scope | 403 theo policy endpoint | 403 theo policy endpoint |
-| Revoke | Kiểm tra denylist/version/TTL hoặc introspection bổ sung | Introspection inactive theo propagation SLA |
-| Disable user/tenant | Status/version check hoặc giới hạn theo TTL | AS từ chối refresh/introspection theo policy |
-| AS outage | Verify offline với JWKS cache theo policy | Cache/fail policy; không tự coi token active |
-| JWKS/key rotation | RS nhận kid mới, vẫn xử lý token cũ trong overlap | Không phải đường xác minh token chính, nhưng AS vẫn cần bảo vệ khóa nội bộ |
-| Introspection outage | Chỉ ảnh hưởng nếu JWT dùng status check | Timeout/fail closed hoặc policy được phê duyệt |
-| Token theft | Đánh giá bearer risk, DPoP/mTLS và revoke | Đánh giá bearer risk, DPoP/mTLS và revoke |
-| Token substitution | Kiểm tra issuer, audience, token type và thuật toán | Kiểm tra issuer/resource/client qua introspection contract |
-| Cache | JWKS/status cache không vượt policy | Introspection cache không vượt revocation SLA |
-| Load test | Verify CPU, token size, JWKS refresh | Introspection throughput, latency và cache hit |
-| Logging | Không log raw JWT | Không log raw opaque token |
+| Valid token | Verify signature, issuer, audience, expiration, and scope | Introspection active, correct audience and scope |
+| Forged/tampered token | Invalid signature must be rejected | Non-existent token must be inactive |
+| Wrong audience | RS rejects | RS rejects mismatched audience metadata |
+| Expired | Expired `exp` is rejected | Introspection inactive or expired `exp` is rejected |
+| Missing scope | 403 per endpoint policy | 403 per endpoint policy |
+| Revocation | Check denylist/version/TTL or supplementary introspection | Introspection inactive within propagation SLA |
+| Disable user/tenant | Status/version check or bounded by TTL | AS rejects refresh/introspection per policy |
+| AS outage | Verify offline with JWKS cache per policy | Cache/fail policy; do not assume token active |
+| JWKS/key rotation | RS picks up new `kid`, still processes old tokens in overlap | Not primary token verification path, but AS still needs to protect internal keys |
+| Introspection outage | Only affects if JWT uses status check | Timeout/fail closed or approved policy |
+| Token theft | Evaluate bearer risk, DPoP/mTLS, and revocation | Evaluate bearer risk, DPoP/mTLS, and revocation |
+| Token substitution | Check issuer, audience, token type, and algorithm | Check issuer/resource/client via introspection contract |
+| Cache | JWKS/status cache must not exceed policy | Introspection cache must not exceed revocation SLA |
+| Load test | Verify CPU, token size, JWKS refresh | Introspection throughput, latency, and cache hit |
+| Logging | Do not log raw JWT | Do not log raw opaque token |
 
-Nên kiểm thử cả đường thành công, lỗi, timeout, concurrency và multi-instance. Với mỗi loại token, đo thời gian từ lúc revoke/disable đến request cuối cùng bị từ chối; đây là số liệu thực tế để xác nhận SLA.
+Test success, error, timeout, concurrency, and multi-instance paths. For each token type, measure the time from revocation/disabling to the last rejected request; this is the actual metric to confirm the SLA.
 
-## 15. Ví dụ ghi quyết định thiết kế (ADR)
+## 15. Example Architecture Decision Record (ADR)
 
-Một quyết định thiết kế nên ghi rõ bối cảnh và trade-off, thay vì chỉ ghi “chọn JWT vì nhanh”.
+A design decision should clearly document the context and trade-offs, instead of simply stating "chose JWT because it is fast".
 
 ```markdown
-# ADR: Access token cho Orders API
+# ADR: Access token for Orders API
 
 ## Status
 Accepted
 
 ## Context
-Orders API có lưu lượng cao, nhiều instance và cần xác minh token khi Authorization Server tạm gián đoạn. Quyền đọc đơn hàng thay đổi không thường xuyên; thao tác quản trị nhạy cảm vẫn cần kiểm tra trạng thái hiện tại.
+Orders API has high traffic, multiple instances, and needs to verify tokens when the Authorization Server is temporarily disrupted. Order read permissions change infrequently; sensitive admin operations still need current state checks.
 
 ## Decision
-Dùng JWT access token theo RFC 9068, audience riêng cho Orders API, scope tối thiểu và TTL ngắn. Signing key được giữ trong KMS/HSM và public key phân phối qua JWKS.
+Use JWT access tokens per RFC 9068, with a dedicated audience for Orders API, minimal scope, and short TTL. Signing keys are kept in KMS/HSM and public keys distributed via JWKS.
 
 ## Revocation
-Với API thông thường, chấp nhận cửa sổ hiệu lực tối đa theo TTL. Với thao tác quản trị/rủi ro cao, kiểm tra authorization version hoặc trạng thái online.
+For standard APIs, accept a maximum validity window equal to the TTL. For admin/high-risk operations, check authorization version or online status.
 
 ## Consequences
-Giảm network lookup ở mỗi request. Đổi lại, phải vận hành key rotation, JWKS cache và cơ chế status check cho các thao tác nhạy cảm.
+Reduces network lookups on each request. In return, we must operate key rotation, JWKS caching, and a status check mechanism for sensitive operations.
 ```
 
-ADR cho opaque token có thể chọn introspection, cache TTL ngắn và fail policy rõ ràng; cần ghi latency budget, capacity, availability target và cách xử lý khi AS không truy cập được.
+An ADR for opaque tokens might choose introspection, a short cache TTL, and a clear fail policy; it should record latency budgets, capacity, availability targets, and how to handle AS unreachability.
 
-## 16. Checklist ra quyết định
+## 16. Decision checklist
 
-- Xác định token là access token hay ID token; Resource Server chỉ nhận access token đúng audience.
-- Đánh giá yêu cầu revoke/disable theo thời gian cụ thể, không dùng khái niệm “ngay lập tức” mơ hồ.
-- Đo latency và capacity của introspection nếu chọn opaque.
-- Đánh giá khả năng quản lý signing key, JWKS, rotation và compromise nếu chọn JWT.
-- Xác định claims tối thiểu; không đưa dữ liệu nhạy cảm vào JWS payload.
-- Kiểm tra issuer, audience, scope, expiration và token type ở mọi Resource Server.
-- Định nghĩa cache TTL và failure policy cho JWKS, introspection, denylist hoặc authorization version.
-- Xác định cách disable user, membership, tenant và client ảnh hưởng token hiện tại.
-- Kiểm thử token theft, replay, DPoP/mTLS binding và revocation.
-- Tách audience và scope theo downstream service; dùng token exchange khi cần delegation.
-- Kiểm tra mọi gateway, service, job nền và integration client trước khi đổi format.
-- Ghi ADR với lý do, trade-off, SLA, owner và kế hoạch chuyển đổi/rollback.
+- Determine whether the token is an access token or ID token; Resource Servers only accept access tokens with the right audience.
+- Evaluate revocation/disabling requirements in concrete time bounds, not vague terms like "immediately".
+- Measure introspection latency and capacity if choosing opaque.
+- Evaluate capability to manage signing keys, JWKS, rotation, and compromise if choosing JWT.
+- Define minimal claims; do not put sensitive data in the JWS payload.
+- Check issuer, audience, scope, expiration, and token type on every Resource Server.
+- Define cache TTL and failure policy for JWKS, introspection, denylist, or authorization version.
+- Define how disabling a user, membership, tenant, or client affects existing tokens.
+- Test token theft, replay, DPoP/mTLS binding, and revocation.
+- Separate audience and scope per downstream service; use token exchange when delegation is needed.
+- Check every gateway, service, background job, and integration client before changing formats.
+- Write an ADR with rationale, trade-offs, SLAs, owners, and a migration/rollback plan.
 
-## Tài liệu chuẩn để tra cứu
+## Standard reference documents
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): vai trò access token, refresh token, client và Resource Server.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc và claims của JWT.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): chữ ký và tính toàn vẹn của nội dung JWT.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): phân phối và biểu diễn public key/JWKS.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái và metadata của token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT an toàn và ngăn nhầm lẫn token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth 2.0 hiện hành.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): xác định resource/audience khi xin token.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles of access token, refresh token, client, and Resource Server.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and claims.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signature and integrity of JWT content.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): distribution and representation of public keys/JWKS.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): checking token status and metadata.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): secure JWT verification and preventing token confusion.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): current OAuth 2.0 security recommendations.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): specifying resource/audience when requesting tokens.
 
-**Ghi nhớ:** JWT phù hợp khi cần xác minh phân tán và chấp nhận được cửa sổ hiệu lực có giới hạn; opaque phù hợp khi cần trạng thái tập trung và revocation nhanh với introspection được vận hành tốt. Hãy chọn theo SLA thu hồi, privacy, latency, availability và năng lực vận hành, rồi xác nhận bằng integration test và số liệu thực tế.
+**Takeaway:** JWT is suitable when distributed verification is needed and a bounded validity window is acceptable; opaque is suitable when centralized state and fast revocation with well-operated introspection are needed. Choose based on revocation SLA, privacy, latency, availability, and operational capability, then confirm with integration tests and real metrics.

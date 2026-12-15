@@ -1,200 +1,200 @@
 # Credential stuffing defense
 
-## 1. Credential stuffing là gì?
+## 1. What is credential stuffing?
 
-Credential stuffing là việc dùng lại những cặp định danh và mật khẩu đã bị lộ từ một hệ thống khác để thử đăng nhập vào hệ thống đích. Kẻ tấn công tận dụng thói quen dùng chung mật khẩu giữa nhiều dịch vụ. Vì vậy, một lần đăng nhập bằng mật khẩu đúng vẫn có thể do người không sở hữu tài khoản thực hiện.
+Credential stuffing is reusing identifier and password pairs leaked from another system to try logging in to a target system. Attackers exploit the habit of reusing passwords across multiple services. Thus, a login using a valid password can still be carried out by someone who does not own the account.
 
-Cần phân biệt ba kiểu thử thông tin đăng nhập:
+Three credential-testing patterns must be distinguished:
 
-| Kiểu tấn công | Dữ liệu được thử | Ví dụ khái quát |
+| Attack type | Data tested | High-level example |
 | --- | --- | --- |
-| Brute force | Nhiều mật khẩu cho một hoặc vài tài khoản | Liên tục đoán mật khẩu của một tài khoản quản trị |
-| Password spraying | Một số ít mật khẩu phổ biến trên nhiều tài khoản | Thử cùng mật khẩu dễ đoán cho nhiều nhân viên |
-| Credential stuffing | Các cặp định danh–mật khẩu từ nguồn đã lộ | Dùng lại cặp thông tin của một dịch vụ khác |
+| Brute force | Many passwords against one or a few accounts | Continuously guessing passwords on an admin account |
+| Password spraying | A small set of common passwords across many accounts | Trying the same guessable password across many employees |
+| Credential stuffing | Identifier–password pairs from leaked sources | Reusing login pairs exposed from another service |
 
-Sự phân biệt này ảnh hưởng đến cách phòng vệ: đếm số lần sai trên từng tài khoản chưa đủ khi mỗi tài khoản chỉ bị thử một lần. Định nghĩa và phạm vi các kiểu tấn công trên được trình bày trong [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html).
+This distinction shapes defense: counting failures per account falls short when each account is only tried once. Definitions and scopes of these attack types are covered in the [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html).
 
-Trong IAM, mục tiêu phòng vệ gồm ba phần: giảm cơ hội chấp nhận credential bị lộ, kiểm soát khả năng thử tự động, và hạn chế thiệt hại nếu một bước xác thực đã bị vượt qua. Bài học tập trung vào luồng đăng nhập tương tác của người dùng; danh tính workload cần cơ chế cấp phát và xác thực riêng.
+In IAM, defense objectives have three parts: reducing the chance of accepting exposed credentials, controlling automated probing, and limiting damage if one authentication step is bypassed. This lesson focuses on interactive user login flows; workload identities require dedicated provisioning and authentication mechanisms.
 
-## 2. Tình huống xuyên suốt
+## 2. Running scenario
 
-Giả sử một cổng học tập có tài khoản học viên, giảng viên và quản trị viên. Cổng có ứng dụng web, ứng dụng di động và một phiên bản API đăng nhập cũ. Người dùng đăng nhập bằng email, sau đó có thể xem hồ sơ, tải tài liệu hoặc thực hiện công việc quản trị.
+Suppose a learning portal has student, instructor, and administrator accounts. The portal has a web app, a mobile app, and a legacy login API version. Users sign in with email, then view profiles, download materials, or perform administrative tasks.
 
-Trong một đợt bất thường, hệ thống nhận 60.000 yêu cầu đăng nhập trong 20 phút, đến từ nhiều địa chỉ mạng. Phần lớn yêu cầu thử các tài khoản khác nhau. Một số mật khẩu khớp, nhưng chủ tài khoản không thực hiện đăng nhập.
+During an abnormal spike, the system receives 60,000 login requests in 20 minutes from many network addresses. Most requests test different accounts. Some passwords match, yet the account owners did not initiate those logins.
 
-Các con số này là dữ liệu giả định để phân tích thiết kế. Chúng không phải ngưỡng phát hiện chung và cũng không phải kết quả đo của một sản phẩm.
+These figures are hypothetical data for design analysis. They are neither universal detection thresholds nor benchmark results from a product.
 
-Nếu đội vận hành chỉ nhìn số mật khẩu sai của từng tài khoản, đợt này có thể trông giống nhiều người dùng nhập nhầm riêng lẻ. Nếu chỉ chặn một địa chỉ IP, lưu lượng vẫn tiếp tục từ các địa chỉ khác. Thiết kế cần nhìn được cả từng giao dịch và hình dạng của toàn bộ đợt đăng nhập.
+If operations only watch wrong-password counts per account, this wave may look like isolated user typos. If they only block one IP address, traffic continues from others. The design needs visibility into both individual transactions and the shape of the entire login wave.
 
-### 2.1. Những tài sản phải bảo vệ
+### 2.1. Assets to protect
 
-Trong tình huống này, tài sản không chỉ là mật khẩu:
+In this scenario, passwords are not the only asset:
 
-- Phiên đăng nhập và refresh token có thể giữ quyền truy cập sau lần xác thực đầu tiên.
-- Kênh email, số điện thoại và authenticator quyết định khả năng khôi phục tài khoản.
-- Quyền quản trị có thể cho phép thay đổi tài khoản của người khác.
-- Năng lực xử lý đăng nhập cần đủ cho người dùng hợp lệ trong lúc có tấn công.
-- Dữ liệu quan sát phải giúp điều tra mà không trở thành một kho credential mới.
+- Login sessions and refresh tokens can sustain access after the initial authentication.
+- Email channels, phone numbers, and authenticators govern account recovery capability.
+- Admin privileges can permit modifying other users' accounts.
+- Login processing capacity must remain available for legitimate users during an attack.
+- Telemetry data must aid investigation without turning into a new credential store.
 
-Vì vậy, thành công không chỉ được đo bằng số yêu cầu bị chặn. Cần biết bao nhiêu phiên rủi ro đã được ngăn phát hành, bao nhiêu người dùng hợp lệ bị cản và các chức năng nhạy cảm có còn được bảo vệ hay không.
+Therefore, success is not measured solely by blocked request counts. Track how many risky sessions were prevented from issuing, how many legitimate users suffered friction, and whether sensitive functions remain protected.
 
-## 3. Xác định đủ bề mặt đăng nhập
+## 3. Inventorying the full login surface
 
-Trước khi viết rule, lập danh sách mọi nơi có thể xác minh mật khẩu hoặc đổi một bằng chứng xác thực thành phiên.
+Before writing rules, list every place capable of verifying passwords or exchanging authentication evidence for a session.
 
-Với cổng học tập, danh sách có thể như sau:
+For the learning portal, the inventory might look like:
 
-| Bề mặt | Điểm phải kiểm tra | Chủ sở hữu trong ví dụ |
+| Surface | Points to inspect | Owner in example |
 | --- | --- | --- |
-| Web login | Chính sách trước và sau kiểm tra mật khẩu | Nhóm nền tảng IAM |
-| Mobile login API | Có dùng cùng policy và bộ đếm với web không? | Nhóm mobile và IAM |
-| API đăng nhập cũ | Có đường bỏ qua MFA hoặc limiter không? | Nhóm dịch vụ |
-| Cổng quản trị | Điều kiện xác thực mạnh và phiên quản trị | Nhóm IAM và vận hành |
-| Khôi phục tài khoản | Có thể thay thế bước xác thực mạnh bằng kênh yếu không? | Nhóm tài khoản |
-| Đăng ký hoặc thay MFA | Có đòi hỏi bằng chứng phù hợp trước khi thay yếu tố không? | Nhóm IAM |
+| Web login | Pre- and post-password-check policies | IAM platform team |
+| Mobile login API | Does it share the same policy and counters as web? | Mobile and IAM teams |
+| Legacy login API | Are there MFA or limiter bypass paths? | Service team |
+| Admin portal | Strong authentication requirements and admin sessions | IAM and operations teams |
+| Account recovery | Can a weak channel substitute for strong authentication? | Accounts team |
+| Enrolling or changing MFA | Does changing a factor demand adequate proof first? | IAM team |
 
-Đây là bảng thiết kế minh họa, không phải danh sách endpoint bắt buộc. Với hệ thống dùng SSO, bổ sung ranh giới giữa ứng dụng và nhà cung cấp danh tính: nơi nào thực sự kiểm tra mật khẩu, nơi nào quyết định phát hành phiên ứng dụng, và bên nào chịu trách nhiệm xử lý sự kiện bất thường.
+This is an illustrative design table, not a mandatory endpoint list. For SSO-enabled systems, also map the boundary between application and identity provider: where passwords are actually checked, where application sessions are issued, and which party handles anomalous events.
 
-Một lỗi thiết kế dễ gặp là gia cố giao diện web trong khi API di động gọi trực tiếp vào dịch vụ xác thực có chính sách yếu hơn. Để tránh điều này, nên đặt quyết định xác thực tại thành phần dùng chung và kiểm tra từng đường vào bằng cùng các tình huống.
+A common design mistake is hardening the web UI while the mobile API calls directly into an authentication service with weaker policy. To avoid this, centralize authentication decisions in a shared component and test every entry point against the same scenarios.
 
-## 4. Giảm sự phụ thuộc vào mật khẩu dùng lại
+## 4. Reducing reliance on reused passwords
 
-### 4.1. MFA tạo thêm một ranh giới
+### 4.1. MFA establishes an additional boundary
 
-Khi mật khẩu đã đúng, hệ thống vẫn có thể yêu cầu một bằng chứng độc lập trước khi hoàn tất đăng nhập. OWASP xem MFA là một biện pháp quan trọng chống các cuộc tấn công dựa trên mật khẩu; CAPTCHA và chặn IP chỉ nên là những lớp bổ sung. Xem [hướng dẫn phòng credential stuffing của OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html).
+Even when a password matches, the system can still require independent evidence before completing login. OWASP treats MFA as a critical defense against password-based attacks; CAPTCHA and IP blocking should remain supplemental layers. See [OWASP Credential Stuffing Prevention guidance](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html).
 
-Trong cổng học tập, có thể đặt chính sách riêng cho quản trị viên và người dùng thông thường. Ví dụ, quản trị viên phải đáp ứng điều kiện xác thực mạnh cho mọi phiên quản trị; một giao dịch đăng nhập học viên có tín hiệu bất thường phải vượt qua bước xác minh bổ sung trước khi truy cập hồ sơ.
+In the learning portal, separate policies can apply to admins and regular users. For example, admins must meet strong authentication requirements for every admin session; a student login showing anomalous signals must pass extra verification before accessing their profile.
 
-MFA không có nghĩa là gửi thêm một mật khẩu tĩnh. Hai bí mật cùng loại có thể cùng bị lộ hoặc dùng lại. Đồng thời, thiết kế phải bảo vệ việc đăng ký, thay và khôi phục yếu tố: nếu người có mật khẩu bị lộ tự thêm authenticator mới mà không cần bằng chứng khác, ranh giới vừa dựng đã bị vô hiệu hóa.
+MFA does not mean submitting another static password. Two secrets of the same type can be leaked or reused together. Designs must also protect enrolling, replacing, and recovering factors: if someone holding a leaked password can enroll a new authenticator without other proof, that boundary is nullified.
 
-Không gửi hàng loạt yêu cầu phê duyệt MFA do những request chưa được kiểm soát tạo ra. Trong thiết kế ví dụ, giao dịch phải qua kiểm soát lưu lượng, có trạng thái chờ hữu hạn và không tự tạo lại thông báo liên tục.
+Never flood users with MFA approval prompts triggered by uncontrolled requests. In the example design, transactions must pass traffic controls, maintain bounded pending state, and avoid endlessly regenerating notifications.
 
-### 4.2. Passkey thay đổi loại bằng chứng
+### 4.2. Passkeys change the type of evidence
 
-WebAuthn sử dụng credential khóa công khai được gắn với một relying party. Máy chủ xác minh bằng chứng mật mã thay vì yêu cầu người dùng nhập lại cùng một mật khẩu dùng chung. Cơ chế phạm vi credential được mô tả trong [đặc tả WebAuthn của W3C](https://www.w3.org/TR/webauthn-3/).
+WebAuthn uses public-key credentials scoped to a relying party. The server verifies cryptographic proof instead of asking the user to type a shared password. Credential scoping is specified in the [W3C WebAuthn specification](https://www.w3.org/TR/webauthn-3/).
 
-Từ đó có thể suy ra: một cặp email–mật khẩu bị lộ ở dịch vụ khác không tự tạo được bằng chứng WebAuthn cho cổng học tập. Đây là lý do thiết kế ví dụ ưu tiên đưa người dùng sang passkey.
+Consequently, an email–password pair leaked at another service cannot generate valid WebAuthn proof for the learning portal. That is why the example design prioritizes migrating users toward passkeys.
 
-Tuy nhiên, nếu nút “dùng mật khẩu thay thế” vẫn phát hành đầy đủ phiên chỉ bằng mật khẩu, hệ thống còn giữ bề mặt credential stuffing đó. Việc triển khai phải xem xét cả đường fallback và khôi phục, đồng thời xác định các yêu cầu xác minh người dùng của authenticator. Không mặc định rằng mọi cấu hình passkey đều có cùng mức bảo đảm.
+However, if a “use password instead” button still issues full sessions on a password alone, that credential stuffing surface remains open. Rollouts must evaluate fallback and recovery paths while defining authenticator user-verification requirements. Never assume every passkey configuration yields the same assurance level.
 
-### 4.3. Sàng lọc mật khẩu khi thiết lập hoặc thay đổi
+### 4.3. Screening passwords upon creation or change
 
-Một biện pháp ở đầu vòng đời credential là kiểm tra mật khẩu mới với danh sách giá trị phổ biến hoặc đã bị lộ. NIST mô tả việc kiểm tra blocklist khi thiết lập hoặc thay mật khẩu, cùng yêu cầu hạn chế các lần xác thực thất bại, trong [Digital Identity Guidelines — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
+An early lifecycle control checks new passwords against lists of common or known-breached values. NIST describes blocklist checks during password setup or change, alongside throttling failed authentications, in [Digital Identity Guidelines — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
 
-Với ví dụ cổng học tập, quyết định triển khai cần trả lời:
+For the learning portal example, implementation decisions must answer:
 
-- Danh sách kiểm tra được cập nhật bằng cách nào?
-- Nếu dịch vụ kiểm tra không truy cập được, thao tác đổi mật khẩu được xử lý ra sao?
-- Dữ liệu nào rời hệ thống và có làm lộ bí mật người dùng không?
-- Người dùng nhận được hướng dẫn nào để chọn một mật khẩu riêng cho dịch vụ?
+- How are check lists updated?
+- If the checking service is unreachable, how are password changes handled?
+- What data leaves the system, and could it expose user secrets?
+- What guidance helps users pick a password unique to this service?
 
-Không gửi mật khẩu nguyên văn cho một dịch vụ phân tích bên ngoài. Cũng không lưu mật khẩu đã nhập vào log để “đối chiếu sau”. Nếu dùng một giao thức truy vấn có cơ chế bảo vệ dữ liệu, cần triển khai và đánh giá đúng giao thức đó.
+Never send plaintext passwords to an external analytics service. Nor log entered passwords to “compare later”. If using a privacy-preserving lookup protocol, implement and evaluate that protocol properly.
 
-Sàng lọc không chứng minh rằng mật khẩu chưa từng được dùng ở nơi khác. Trong mô hình này, nó giảm một phần rủi ro đầu vào và phải đi cùng các ranh giới còn lại.
+Screening does not prove a password was never used elsewhere. In this model, it reduces part of the input risk and must operate alongside the remaining boundaries.
 
-## 5. Tách kiểm tra mật khẩu khỏi việc phát hành phiên
+## 5. Separating password verification from session issuance
 
-Một bất biến quan trọng của thiết kế là: “mật khẩu khớp” chưa đồng nghĩa “đăng nhập đã hoàn tất”.
+A key design invariant is: “password matched” does not mean “login completed”.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu đăng nhập] --> B[Kiểm tra đầu vào và ngân sách xử lý]
-    B --> C{Có thể tiếp tục?}
-    C -->|Không| D[Từ chối hoặc yêu cầu thử lại]
-    C -->|Có| E[Kiểm tra mật khẩu]
-    E --> F{Mật khẩu khớp?}
-    F -->|Không| G[Lỗi xác thực chung và cập nhật tín hiệu]
-    F -->|Có| H[Đánh giá điều kiện hoàn tất đăng nhập]
-    H --> I{Cần xác minh bổ sung?}
-    I -->|Có| J[Giao dịch chờ xác minh có thời hạn]
-    J --> K{Bằng chứng hợp lệ?}
-    K -->|Không| L[Kết thúc hoặc giữ chờ trong giới hạn]
-    K -->|Có| M[Phát hành phiên]
-    I -->|Không| M
+    A[Login request] --> B[Validate input and processing budget]
+    B --> C{Can continue?}
+    C -->|No| D[Reject or ask to retry]
+    C -->|Yes| E[Verify password]
+    E --> F{Password matches?}
+    F -->|No| G[Generic auth error and update signals]
+    F -->|Yes| H[Evaluate login completion conditions]
+    H --> I{Additional verification needed?}
+    I -->|Yes| J[Expiring pending verification transaction]
+    J --> K{Evidence valid?}
+    K -->|No| L[Terminate or keep pending within limits]
+    K -->|Yes| M[Issue session]
+    I -->|No| M
 ```
 
-Bước đầu tiên bảo vệ năng lực xử lý và áp dụng chính sách với dữ liệu chưa được tin cậy. Bước sau khi mật khẩu khớp có thêm ngữ cảnh tài khoản để quyết định có cần xác minh bổ sung hay không.
+The first step protects capacity and applies policy to untrusted data. Once the password matches, account context informs whether additional verification is needed.
 
-Trong giao dịch chờ, nếu trình duyệt cần giữ một mã tham chiếu thì mã đó chỉ cho phép tiếp tục giao dịch xác thực. Nó không được có quyền gọi API hồ sơ, không phải phiên ứng dụng đầy đủ và phải hết hạn.
+During a pending transaction, if the browser holds a reference token, that token only permits continuing the authentication transaction. It must not grant access to profile APIs, must not be a full application session, and must expire.
 
-Một giao dịch chờ trong ví dụ có các thuộc tính:
+A pending transaction in the example has these properties:
 
 ```text
-transaction_id: giá trị ngẫu nhiên do máy chủ tạo
-subject_id: tài khoản đang xác minh
+transaction_id: server-generated random value
+subject_id: account being verified
 state: PENDING_ADDITIONAL_VERIFICATION
-created_at: thời điểm bắt đầu
-expires_at: thời hạn kết thúc
-attempt_budget: giới hạn số lần kiểm tra bằng chứng
-policy_version: phiên bản chính sách áp dụng
+created_at: start timestamp
+expires_at: expiration deadline
+attempt_budget: limit on evidence checks
+policy_version: applied policy version
 ```
 
-Không để client gửi một cờ như `mfaPassed=true` rồi được cấp phiên. Máy chủ phải kiểm tra trạng thái của giao dịch và bằng chứng tương ứng. Sau khi hoàn tất, giao dịch phải được tiêu thụ theo cách ngăn việc dùng lại để tạo thêm phiên ngoài ý muốn.
+Never let the client send a flag like `mfaPassed=true` to receive a session. The server must check transaction state and the corresponding evidence. Upon completion, the transaction must be consumed so it cannot be reused to mint extra sessions unintentionally.
 
-## 6. Thiết kế giới hạn theo nhiều chiều
+## 6. Designing multi-dimensional limits
 
-### 6.1. Mỗi chiều trả lời một câu hỏi khác nhau
+### 6.1. Each dimension answers a different question
 
-Trong thiết kế đề xuất cho cổng học tập:
+In the proposed learning portal design:
 
-| Chiều quan sát | Câu hỏi cần trả lời | Hạn chế cần tính đến |
+| Observation dimension | Question to answer | Limitation to account for |
 | --- | --- | --- |
-| Định danh tài khoản | Tài khoản này đang bị thử nhiều không? | Không đủ khi mỗi tài khoản bị thử ít lần |
-| Nguồn mạng | Nguồn này đang tạo bao nhiêu request? | Nhiều người hợp lệ có thể dùng chung mạng |
-| Tổ hợp nguồn và tài khoản | Một quan hệ cụ thể có bất thường không? | Không bao quát được cả chiến dịch phân tán |
-| Giao dịch hoặc client đã nhận diện | Một luồng đang lặp hoặc dùng lại challenge không? | Client có thể xóa cookie hoặc giả metadata |
-| Toàn dịch vụ | Năng lực xử lý có đang bị vượt không? | Chặn rộng có thể ảnh hưởng người dùng hợp lệ |
-| Loại tác vụ | Login, reset và kiểm tra MFA có bị lạm dụng riêng không? | Chỉ giới hạn login có thể bỏ sót đường khác |
+| Account identifier | Is this account under heavy probing? | Insufficient when each account sees few tries |
+| Network source | How many requests is this source sending? | Many legitimate users may share one network |
+| Source and account pair | Is a specific pairing anomalous? | Misses distributed campaigns |
+| Transaction or identified client | Is a flow looping or replaying challenges? | Clients can clear cookies or spoof metadata |
+| Service-wide | Is processing capacity being exceeded? | Broad blocks can impact legitimate users |
+| Operation type | Are login, reset, or MFA checks abused individually? | Limiting only login misses other paths |
 
-Không dùng “IP mới” hoặc “thiết bị mới” làm kết luận tài khoản đã bị chiếm. Trong ví dụ, đó chỉ là dữ liệu đầu vào cho quyết định; người dùng có thể đổi điện thoại, dùng VPN hoặc chuyển mạng hợp lệ.
+Do not use “new IP” or “new device” to conclude account compromise. In the example, those are merely decision inputs; users replace phones, use VPNs, or switch networks legitimately.
 
-### 6.2. Bộ đếm phải tương ứng với phạm vi hệ thống
+### 6.2. Counters must match system scope
 
-Giả sử dịch vụ xác thực chạy trên bốn instance. Nếu mỗi instance cho phép một ngân sách riêng mà không chia sẻ trạng thái, request đi qua nhiều instance có thể nhận nhiều ngân sách hơn dự kiến.
+Suppose the authentication service runs on four instances. If each instance allows an independent budget without shared state, requests routed across instances receive multiples of the intended budget.
 
-Vì vậy, đề xuất cho cổng này dùng một cơ chế giới hạn có thao tác cập nhật nguyên tử cho các khóa cần chia sẻ. Bộ đếm trong bộ nhớ của một instance chỉ là lớp bảo vệ cục bộ, không được mô tả như một giới hạn chính xác cho toàn dịch vụ.
+Therefore, the portal proposal uses a limiter with atomic updates for shared keys. Single-instance in-memory counters are only local protection, not an accurate service-wide limit.
 
-Nếu dùng kho phân tán, thao tác “kiểm tra còn ngân sách rồi tiêu thụ” phải được xử lý nguyên tử theo cơ chế của kho đó. Tách thành hai thao tác đọc và ghi thông thường có thể làm nhiều request cùng thấy còn ngân sách.
+With a distributed store, “check remaining budget and consume” must execute atomically via that store's mechanism. Splitting it into plain read and write calls lets concurrent requests see available budget simultaneously.
 
-Cũng cần quy định:
+Also specify:
 
-- Thời hạn sống của khóa và thời điểm loại bỏ dữ liệu.
-- Giới hạn số khóa mà request chưa xác thực có thể tạo.
-- Cách vận hành qua nhiều vùng hoặc khi kho trạng thái bị phân vùng.
-- Mức sai lệch có thể chấp nhận nếu dùng số đếm gần đúng.
-- Quyền đọc, ghi và thời hạn lưu dữ liệu của thành phần giới hạn.
+- Key TTLs and eviction timing.
+- Bounds on keys unauthenticated requests can create.
+- Behavior across regions or during state-store partitions.
+- Acceptable error margins if using approximate counts.
+- Read/write permissions and data retention for the limiter component.
 
-Nếu mỗi định danh ngẫu nhiên đều tạo một khóa tồn tại lâu, chính cơ chế phòng vệ có thể làm cạn bộ nhớ. Trong thiết kế ví dụ, số khóa, thời hạn và độ dài đầu vào đều là phần của ngân sách tài nguyên.
+If every random identifier creates a long-lived key, the defense itself can exhaust memory. In the example design, key count, TTLs, and input lengths are all part of the resource budget.
 
-### 6.3. Chuẩn hóa định danh đúng với luồng xác thực
+### 6.3. Align identifier normalization with the authentication flow
 
-Khóa giới hạn cần được tạo từ cách định danh mà hệ thống thực sự dùng để tìm tài khoản. Nếu luồng đăng nhập coi hai dạng nhập là cùng tài khoản nhưng limiter lại coi là hai khóa khác nhau, ngân sách có thể bị tách ngoài ý muốn.
+Rate-limit keys must derive from the same identifier representation the system actually uses to look up accounts. If login treats two input forms as the same account while the limiter hashes them as distinct keys, budgets split unintentionally.
 
-Ngược lại, không tự biến đổi mật khẩu như xóa khoảng trắng hoặc chuyển chữ thường. Quy tắc chuẩn hóa định danh không phải quyền sửa bí mật.
+Conversely, never mutate passwords by stripping whitespace or lowercasing. Identifier normalization rules do not grant license to alter secrets.
 
-Với dữ liệu quan sát hoặc bộ đếm, ví dụ có thể dùng một khóa HMAC từ định danh đã chuẩn hóa thay cho email nguyên văn. Khóa HMAC phải được bảo vệ và có kế hoạch xoay phù hợp. Đây là cách giảm việc lộ trực tiếp email, không phải tuyên bố dữ liệu đã được ẩn danh tuyệt đối.
+For telemetry or counters, the example may use an HMAC key derived from the canonicalized identifier instead of plaintext emails. The HMAC key needs protection and a rotation plan. This reduces direct email exposure rather than making the data truly anonymous.
 
-### 6.4. Chọn phản ứng theo mức độ và mục tiêu
+### 6.4. Choose responses by severity and target
 
-Trong cổng học tập, có thể minh họa ba mức phản ứng:
+In the learning portal, three response levels can be illustrated:
 
-1. Tăng nhẹ kiểm soát với một nguồn đang tạo nhiều request.
-2. Yêu cầu xác minh bổ sung đối với một giao dịch có mật khẩu khớp nhưng rủi ro cao.
-3. Chặn tạm thời một luồng lạm dụng rõ ràng, đồng thời giữ đường hỗ trợ người dùng hợp lệ.
+1. Lightly tighten checks on a source generating high request rates.
+2. Require additional verification on a transaction where the password matches under elevated risk.
+3. Temporarily block clear abusive traffic while keeping support paths for legitimate users.
 
-Việc khóa tài khoản theo số lần sai phải cân nhắc khả năng kẻ tấn công cố ý làm người dùng mất quyền truy cập. Phản hồi đăng nhập cũng cần tránh tiết lộ tài khoản có tồn tại hay không. Hai vấn đề này được nêu trong [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
+Locking accounts by failure counts must weigh the risk of attackers intentionally locking out users. Login responses should also avoid disclosing whether an account exists. Both concerns are detailed in the [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
 
-Với ví dụ này, không cho request chưa xác thực tự động khóa vĩnh viễn tài khoản của người khác. Nếu có trạng thái hạn chế tài khoản, phải định nghĩa rõ thời hạn, điều kiện thoát và cách xác minh để khôi phục.
+In this example, never let unauthenticated requests automatically lock someone else's account permanently. If an account-restriction state exists, define its duration, exit criteria, and verification steps for restoration.
 
-### 6.5. Không biến trì hoãn thành việc giữ cạn tài nguyên
+### 6.5. Never turn delays into resource exhaustion
 
-Một thiết kế “chờ thêm vài giây” bằng cách giữ worker thread cho mỗi request có thể làm hàng đợi phình lớn. Trong ví dụ, nên ưu tiên từ chối sớm hoặc điều phối chờ bằng cơ chế phù hợp với kiến trúc, có giới hạn đồng thời và thời gian tối đa.
+A “wait a few seconds” design that parks a worker thread per request can bloat queues. In the example, prefer failing fast or coordinating waits via architecture-appropriate mechanisms with concurrency and time caps.
 
-Đối với API, có thể dùng phản hồi giới hạn tốc độ có quy ước retry rõ ràng. Nhưng phản hồi không nên chỉ xuất hiện cho email có thật, vì như vậy chính limiter tạo thêm tín hiệu dò tài khoản.
+For APIs, rate-limit responses can follow clear retry conventions. However, such responses must not trigger solely for real emails, lest the limiter itself become an account enumeration signal.
 
-## 7. Policy minh họa và giả mã xử lý
+## 7. Illustrative policy and processing pseudocode
 
-Đoạn cấu hình dưới đây là một đề xuất để thảo luận trên hệ thống giả định. Mọi con số phải được thay bằng kết quả đo và yêu cầu vận hành của hệ thống thực tế.
+The configuration below is a discussion proposal for a hypothetical system. All numbers must be replaced by measurements and operational needs of the actual system.
 
 ```yaml
 illustrative_login_policy:
@@ -211,9 +211,9 @@ illustrative_login_policy:
     ordinary_login: bounded_local_protection_and_existing_factor
 ```
 
-Các ngân sách trong ví dụ chỉ là điều kiện bắt đầu kiểm soát, không phải chứng cứ duy nhất để tuyên bố một tài khoản bị tấn công. Chính sách cũng cần thể hiện rõ retry, quan sát theo nhiều cửa sổ thời gian và điều kiện cho từng loại tài khoản.
+Budgets in the example are thresholds to start controls, not sole proof that an account is under attack. Policies must also specify retries, multi-window tracking, and per-account-type conditions.
 
-Giả mã sau thể hiện thứ tự và ranh giới trách nhiệm. Nó không phải thư viện bảo mật sẵn để đưa vào production.
+The following pseudocode shows responsibility order and boundaries. It is not a production-ready security library.
 
 ```text
 handleLogin(request):
@@ -260,45 +260,45 @@ handleLogin(request):
     return issueSessionAfterCompletedAuthentication(subject, completion)
 ```
 
-Một số điểm cần giải thích:
+Points to clarify:
 
-- Nguồn mạng được xác định tại ingress tin cậy. Không lấy tùy ý giá trị header do client tự gửi để làm nguồn đáng tin.
-- Tài khoản không tồn tại vẫn được xử lý theo một đường xác minh giả phù hợp để giảm chênh lệch dễ quan sát. Điều này không bảo đảm toàn bộ request có thời gian hoàn toàn giống nhau.
-- Admission control xảy ra trước tác vụ kiểm tra mật khẩu tốn chi phí. Nhánh xác minh giả cũng cần nằm trong ngân sách này.
-- Kiểm tra trạng thái tài khoản vẫn tồn tại, nhưng lý do chi tiết được giữ ở phía máy chủ.
-- Hàm phát hành phiên chỉ được gọi sau khi chính sách hoàn tất xác thực đã đạt.
-- Giao dịch chờ xác minh có endpoint xử lý riêng với ngân sách và điều kiện hoàn tất tương ứng.
+- Network source is resolved at trusted ingress. Never treat arbitrary client-sent headers as trusted sources.
+- Non-existent accounts pass through an appropriate dummy verification path to reduce observable discrepancies. This does not guarantee strictly identical request timing.
+- Admission control precedes expensive password checking. The dummy verification branch must also sit within this budget.
+- Account-status checks remain active, while detailed reasons stay server-side.
+- Session issuance is called only after completion policy passes.
+- Pending verification transactions have a dedicated endpoint with corresponding budgets and completion rules.
 
-Không dùng ví dụ này để bỏ qua những yêu cầu khác của đăng nhập như bảo vệ kênh truyền, xử lý cookie, bảo vệ request theo kiến trúc ứng dụng và quản lý vòng đời token.
+Never use this example to skip other login requirements such as transport protection, cookie security, CSRF/request protection per architecture, and token lifecycle management.
 
-## 8. Xử lý khi một thành phần phòng vệ gặp lỗi
+## 8. Handling defensive component failures
 
-Phòng vệ phải có hành vi xác định khi kho bộ đếm, dịch vụ rủi ro hoặc dịch vụ challenge không hoạt động.
+Defenses need deterministic behavior when the counter store, risk service, or challenge service fails.
 
-Trong ví dụ, nhóm thiết kế chốt trước bảng sau:
+In the example, the design team settles on this table beforehand:
 
-| Sự cố | Hành vi đề xuất cho cổng học tập | Tín hiệu vận hành |
+| Incident | Proposed behavior for learning portal | Operational signal |
 | --- | --- | --- |
-| Kho giới hạn phân tán lỗi | Bật giới hạn cục bộ hữu hạn; đăng nhập quản trị tạm từ chối | Cảnh báo giảm mức bảo vệ |
-| Dịch vụ chấm điểm rủi ro lỗi | Dùng policy bảo thủ đã định trước; không tự coi rủi ro bằng 0 | Ghi chế độ suy giảm và phạm vi ảnh hưởng |
-| Dịch vụ challenge lỗi | Không cấp phiên chỉ vì challenge không kiểm tra được | Cảnh báo lỗi phụ thuộc |
-| Đường ghi sự kiện bị chậm | Dùng hàng đợi có giới hạn; báo số sự kiện mất nếu có | Theo dõi độ trễ, tồn đọng và mất dữ liệu |
+| Distributed rate-limit store fails | Enable bounded local limits; temporarily deny admin logins | Protection-degradation alert |
+| Risk scoring service fails | Apply predefined conservative policy; never default risk to 0 | Log degraded mode and blast radius |
+| Challenge service fails | Never issue sessions just because challenges cannot be verified | Dependency error alert |
+| Event logging path lags | Use bounded queue; report dropped events if any | Track latency, backlog, and data loss |
 
-Đây là các lựa chọn thiết kế cho tình huống minh họa. Hệ thống khác có thể chọn cách khác theo yêu cầu sẵn sàng và mức nhạy cảm, nhưng phải quyết định trước và thử nghiệm.
+These are design choices for the illustrative scenario. Other systems may pick differently per availability needs and sensitivity, provided decisions are made and tested upfront.
 
-Không thể đồng thời tuyên bố rằng giới hạn toàn cục luôn chính xác và dịch vụ vẫn hoạt động hoàn toàn bình thường khi mất toàn bộ trạng thái cần để tính giới hạn. Cần mô tả trung thực mức bảo vệ còn lại trong chế độ suy giảm.
+You cannot simultaneously claim global limits are always exact and the service runs completely normally when all state needed for limiting is lost. Accurately document remaining protection in degraded mode.
 
-## 9. Quan sát mà không thu thập credential
+## 9. Observing without collecting credentials
 
-Thiết kế sự kiện theo từng giai đoạn giúp phân biệt:
+Per-stage event design separates:
 
-- Request bị từ chối trước khi kiểm tra mật khẩu.
-- Mật khẩu không khớp.
-- Mật khẩu khớp nhưng còn chờ xác minh.
-- Xác minh bổ sung thất bại hoặc hết hạn.
-- Đăng nhập hoàn tất và phiên được phát hành.
+- Requests rejected before password checking.
+- Password mismatches.
+- Password matches awaiting verification.
+- Additional verification failures or expirations.
+- Completed logins and issued sessions.
 
-Với cổng học tập, một sự kiện nội bộ có thể có dạng:
+For the learning portal, an internal event might look like:
 
 ```json
 {
@@ -313,26 +313,26 @@ Với cổng học tập, một sự kiện nội bộ có thể có dạng:
 }
 ```
 
-Giá trị trong ví dụ là dữ liệu giả. Các lý do nội bộ không được trả nguyên văn ra giao diện đăng nhập.
+Values in the example are dummy data. Internal reasons must not be returned verbatim to the login UI.
 
-Không ghi password, OTP, recovery code, cookie phiên, access token hoặc refresh token vào sự kiện. Nếu cần liên kết các sự kiện theo phiên, dùng mã tham chiếu được thiết kế cho điều tra thay vì log bearer token.
+Never log passwords, OTPs, recovery codes, session cookies, access tokens, or refresh tokens into events. To correlate events by session, use an investigative reference ID instead of logging bearer tokens.
 
-Thời hạn lưu dữ liệu phải đủ cho nhu cầu vận hành đã xác định và có kiểm soát quyền truy cập. HMAC của email vẫn có thể liên kết hành vi qua thời gian; cần quản lý nó như dữ liệu nhạy cảm theo thiết kế của hệ thống.
+Retention limits must fit defined operational needs with access control. An email HMAC can still link behavior over time; manage it as sensitive data per system design.
 
-### 9.1. Đo cả an toàn và trải nghiệm
+### 9.1. Measuring both security and user experience
 
-Một dashboard minh họa nên có các nhóm chỉ số:
+An illustrative dashboard should include these metric groups:
 
-| Nhóm | Câu hỏi đánh giá |
+| Category | Evaluation questions |
 | --- | --- |
-| Lưu lượng | Tăng ở web, mobile hay API cũ? Tăng trên một nguồn hay nhiều nguồn? |
-| Xác thực | Có bao nhiêu giao dịch đạt bước mật khẩu và bao nhiêu phiên thực sự được cấp? |
-| Xác minh bổ sung | Tỷ lệ hoàn tất, hết hạn và bỏ dở thay đổi thế nào? |
-| Người dùng hợp lệ | Khiếu nại đăng nhập, khôi phục và độ trễ tăng ở đâu? |
-| Năng lực hệ thống | CPU xác minh mật khẩu, hàng đợi, độ trễ kho giới hạn có bất thường không? |
-| Hiệu quả policy | Rule nào đang tác động; phiên bản nào tạo nhiều cản trở nhất? |
+| Traffic | Is volume rising on web, mobile, or legacy API? From one source or many? |
+| Authentication | How many transactions reach the password step vs. actually get sessions? |
+| Additional verification | How do completion, expiration, and abandonment rates shift? |
+| Legitimate users | Where are login complaints, recoveries, and latencies rising? |
+| System capacity | Are password-verification CPU, queues, or limiter store latencies abnormal? |
+| Policy effectiveness | Which rules trigger; which policy version creates the most friction? |
 
-Ví dụ, có thể tính:
+For example, compute:
 
 ```text
 additional_verification_completion_rate
@@ -342,75 +342,75 @@ observed_legitimate_login_impact
   = labeled_legitimate_attempts_affected / labeled_legitimate_attempts
 ```
 
-Cả hai cần cửa sổ thời gian và mẫu số rõ ràng. Chỉ số thứ hai phụ thuộc vào chất lượng gán nhãn; không thể lấy tất cả request bị chặn rồi gọi chúng là tấn công.
+Both require clear time windows and denominators. The second metric depends on labeling quality; you cannot simply label all blocked requests as attacks.
 
-Tương tự, “mật khẩu đúng nhưng xác minh thất bại” là tín hiệu điều tra, không tự chứng minh credential stuffing. Người dùng thật có thể mất thiết bị hoặc gặp lỗi mạng. Kết luận cần tương quan sự kiện, bối cảnh và bằng chứng bổ sung.
+Similarly, “password right but verification failed” is an investigative signal, not automatic proof of credential stuffing. Real users lose devices or hit network glitches. Conclusions require correlating events, context, and supplemental evidence.
 
-## 10. Ứng phó khi nghi ngờ đã phát hành phiên cho kẻ tấn công
+## 10. Responding when an attacker session may have been issued
 
-Nếu một phiên rủi ro đã được cấp, tăng giới hạn request login không thu hồi được phiên đó. Trong cổng học tập, runbook cần chuyển từ kiểm soát thử đăng nhập sang kiểm soát quyền truy cập hiện có.
+If a risky session was already issued, tightening login rate limits will not revoke that session. In the learning portal, runbooks must pivot from login-attempt control to controlling existing access.
 
-Quy trình minh họa:
+Illustrative procedure:
 
-1. Xác định tài khoản, giao dịch và phiên liên quan bằng mã tương quan.
-2. Áp dụng hạn chế phù hợp với phiên nghi ngờ hoặc thu hồi phiên khi có căn cứ.
-3. Kiểm tra thay đổi email, số điện thoại, MFA, thông tin khôi phục và quyền quản trị.
-4. Yêu cầu xác minh qua một đường tin cậy phù hợp trước khi khôi phục đầy đủ truy cập.
-5. Xử lý credential bị lộ, đồng thời kiểm tra refresh token và các phiên còn hiệu lực.
-6. Thông báo có chọn lọc, qua kênh đã được đánh giá; lưu bằng chứng phục vụ điều tra.
-7. Đối chiếu các đường đăng nhập để tìm chính sách thiếu hoặc cấu hình lệch.
+1. Identify affected accounts, transactions, and sessions via correlation IDs.
+2. Restrict suspicious sessions or revoke sessions where warranted.
+3. Audit changes to email, phone, MFA, recovery info, and admin roles.
+4. Require verification through an appropriate trusted path before restoring full access.
+5. Handle compromised credentials while inspecting refresh tokens and active sessions.
+6. Notify selectively via vetted channels; preserve evidence for investigation.
+7. Audit all login paths for missing policy or config drift.
 
-Đổi mật khẩu không mặc nhiên thu hồi mọi token trong mọi kiến trúc. Runbook phải biết cơ chế thực tế của hệ thống: token nào có thể thu hồi ngay, token nào còn hiệu lực đến khi hết hạn, và thành phần nào kiểm tra trạng thái thu hồi.
+Changing a password does not automatically revoke all tokens in every architecture. Runbooks must know the system's real mechanics: which tokens revoke immediately, which stay valid until expiration, and which components check revocation state.
 
-Đối với quản trị viên, kiểm tra cả thay đổi quyền và hành động đã thực hiện trong khoảng thời gian phiên nghi ngờ hoạt động. Việc ngăn đăng nhập tiếp theo không tự đảo ngược thay đổi dữ liệu hoặc quyền đã xảy ra.
+For administrators, also review permission changes and actions taken while the suspicious session was active. Blocking future logins does not undo data or privilege mutations already committed.
 
-## 11. Kiểm thử phòng vệ trong phạm vi được kiểm soát
+## 11. Testing defenses within controlled scope
 
-Chỉ dùng tài khoản thử nghiệm, credential giả và môi trường được phép. Không dùng danh sách tài khoản bị lộ của người thật để kiểm thử thiết kế này.
+Use only test accounts, dummy credentials, and authorized environments. Never use real breached credential lists of actual people to test this design.
 
-Một bộ tình huống cho cổng học tập có thể gồm:
+A test suite for the learning portal might cover:
 
-| Tình huống | Kết quả mong đợi cần xác minh |
+| Scenario | Expected outcome to verify |
 | --- | --- |
-| Một nguồn thử nhiều định danh giả | Chính sách nguồn và ngân sách tài nguyên có tác dụng |
-| Nhiều nguồn thử cùng tài khoản thử | Bộ đếm tài khoản không bị chia theo instance |
-| Nhiều nguồn thử nhiều tài khoản, mỗi tài khoản ít lần | Quan sát chiến dịch có thể nhận ra mẫu tổng thể |
-| Mật khẩu đúng nhưng chưa qua bước bổ sung | Không gọi được API yêu cầu phiên hoàn tất |
-| Tải giao dịch chờ từ hai request đồng thời | Không phát hành phiên ngoài điều kiện đã định |
-| Dùng lại giao dịch đã hoàn tất hoặc hết hạn | Không tạo được lần hoàn tất mới trái phép |
-| Gửi header nguồn mạng tự khai | Không thay được nguồn mà ingress tin cậy xác định |
-| Kho bộ đếm ngừng hoạt động | Hành vi đúng với policy suy giảm đã công bố |
-| Người dùng hợp lệ dùng chung mạng lớn | Đo được mức ảnh hưởng và đường xử lý |
-| Gọi API đăng nhập cũ | Không vượt qua chính sách áp dụng cho cùng tài khoản |
-| Đọc log sau các trường hợp trên | Không xuất hiện mật khẩu, OTP hoặc token |
+| One source probes many fake identifiers | Source policy and resource budgets take effect |
+| Many sources probe same test account | Account counters are not split per instance |
+| Many sources probe many accounts, few tries each | Campaign telemetry spots the aggregate pattern |
+| Password right, pending additional step | Cannot call APIs requiring completed session |
+| Two concurrent requests hit pending transaction | No session issued outside defined conditions |
+| Reusing completed or expired transaction | Cannot trigger unauthorized completion |
+| Sending self-claimed network source header | Cannot override trusted-ingress source resolution |
+| Counter store stops responding | Behavior matches published degraded policy |
+| Legitimate users behind large shared network | Impact and support path remain measurable |
+| Calling legacy login API | Cannot bypass policies applied to the same account |
+| Inspecting logs after all tests above | No passwords, OTPs, or tokens appear |
 
-Tình huống phân tán phải đi qua nhiều instance nếu hệ thống thực tế có nhiều instance. Một bài thử trên một tiến trình không xác nhận được tính nhất quán của bộ đếm dùng chung.
+Distributed scenarios must span multiple instances if production runs multiple instances. Single-process tests cannot verify shared-counter consistency.
 
-Với giới hạn tốc độ, cần thử cả request đồng thời gần ranh giới ngân sách và hành vi sau khi cửa sổ hết hạn. Với giao dịch xác minh, cần thử tính hết hạn, số lần thử, liên kết với tài khoản và điều kiện tiêu thụ.
+For rate limits, test concurrent requests near budget boundaries and post-window expiration behavior. For verification transactions, test expiration, attempt counts, account binding, and consumption rules.
 
-Đây là đề xuất kiểm thử cho người triển khai, không phải tuyên bố rằng các bài thử đã được chạy trên một hệ thống cụ thể.
+These are test suggestions for implementers, not claims that these tests were executed on a specific system.
 
-## 12. Những hiểu nhầm cần tránh
+## 12. Misconceptions to avoid
 
-**“Mật khẩu được băm tốt thì credential stuffing không thành công.”** Băm mật khẩu bảo vệ dữ liệu lưu trữ. Khi kẻ tấn công đã có mật khẩu nguyên văn đúng từ nơi khác, hệ thống vẫn có thể xác minh nó thành công.
+**“If passwords are well hashed, credential stuffing cannot succeed.”** Password hashing protects stored data. Once attackers hold the real plaintext password from elsewhere, the system can verify it cleanly.
 
-**“Mật khẩu dài và phức tạp thì có thể dùng chung.”** Một bí mật mạnh nhưng đã lộ vẫn có thể được dùng lại. Độ khó đoán và việc tránh tái sử dụng giải quyết hai rủi ro khác nhau.
+**“Long and complex passwords can be reused.”** A strong secret leaked elsewhere can still be replayed. Unpredictability and avoiding reuse solve two different risks.
 
-**“SSO đã giải quyết toàn bộ.”** SSO chuyển một phần trách nhiệm sang nhà cung cấp danh tính. Ứng dụng vẫn phải hiểu điều kiện xác thực được đáp ứng, bảo vệ phiên của mình và kiểm tra các đường đăng nhập cục bộ còn tồn tại.
+**“SSO solves everything.”** SSO shifts part of the responsibility to the identity provider. Applications must still understand satisfied auth conditions, protect their own sessions, and audit lingering local login paths.
 
-**“CAPTCHA chứng minh người đăng nhập là chủ tài khoản.”** Một challenge chống tự động hóa không phải bằng chứng sở hữu danh tính. Trong thiết kế ví dụ, nó không thay thế MFA hoặc điều kiện hoàn tất xác thực.
+**“CAPTCHA proves the person logging in owns the account.”** An anti-automation challenge is not proof of identity ownership. In the example design, it neither replaces MFA nor satisfies auth completion conditions.
 
-**“Khóa càng lâu càng an toàn.”** Nếu request chưa xác thực có thể khóa tài khoản bất kỳ, chính sách có thể trở thành công cụ gây gián đoạn. Cần cân bằng khả năng ngăn thử, thời hạn và đường khôi phục đáng tin.
+**“Longer locks are always safer.”** If unauthenticated requests can lock arbitrary accounts, policies become disruption tools. Balance anti-guessing, durations, and reliable recovery.
 
-**“Số request bị chặn tăng nghĩa là phòng vệ tốt hơn.”** Đó có thể là do tấn công tăng, rule quá rộng hoặc hành vi client thay đổi. Cần xem số phiên rủi ro, ảnh hưởng người dùng và chất lượng bằng chứng cùng lúc.
+**“More blocked requests means better defense.”** Rising blocks might reflect heavier attacks, overly broad rules, or client changes. Evaluate risky sessions, user impact, and evidence quality together.
 
-## 13. Vận dụng kiến thức
+## 13. Applying the concepts
 
-Hãy trở lại tình huống cổng học tập và trả lời bốn câu hỏi:
+Return to the learning portal scenario and answer four questions:
 
-1. Nếu toàn bộ request tấn công đều có mật khẩu đúng, những ranh giới nào vẫn ngăn việc cấp phiên?
-2. Nếu một IP có hàng nghìn học viên hợp lệ, chính sách nào giúp giảm chặn nhầm?
-3. Nếu kho bộ đếm lỗi, nhóm vận hành có biết mức bảo vệ đang suy giảm và những loại đăng nhập nào bị hạn chế không?
-4. Nếu một phiên đã bị chiếm, hệ thống có thể thu hồi quyền truy cập thực tế và kiểm tra thay đổi MFA hay chỉ chặn các lần login mới?
+1. If every attacking request carries a valid password, which boundaries still block session issuance?
+2. If one IP hosts thousands of legitimate students, which policies curb false-positive blocks?
+3. If the counter store fails, do operators know protection degraded and which login types are restricted?
+4. If a session was compromised, can the system revoke actual access and audit MFA changes, or only block future logins?
 
-Một thiết kế có thể giải thích rõ các câu trả lời này sẽ nối được phòng vệ credential stuffing với quản lý vòng đời credential, MFA, phiên, đặc quyền và kiểm toán trong IAM.
+A design that clearly explains these answers connects credential stuffing defense to credential lifecycle management, MFA, sessions, privileges, and auditing in IAM.

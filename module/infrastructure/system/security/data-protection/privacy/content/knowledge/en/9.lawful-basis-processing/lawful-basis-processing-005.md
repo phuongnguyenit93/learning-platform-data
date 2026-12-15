@@ -1,348 +1,348 @@
-# Xử lý vì lợi ích hợp pháp
+# Processing for Legitimate Interests
 
-> **Chương:** Cơ sở xử lý  
-> **Chủ đề:** Khi nào có thể dựa vào lợi ích hợp pháp/chính đáng để xử lý dữ liệu cá nhân, cách đánh giá lợi ích, tính cần thiết và quyền của cá nhân, cùng các yêu cầu minh bạch, giảm thu thập, chia sẻ, lưu giữ, xóa và quản trị rủi ro.
+> **Chapter:** Lawful Basis for Processing  
+> **Topic:** When personal data processing can rely on legitimate interests, how to evaluate the interest, necessity, and individual rights, along with requirements for transparency, data minimization, sharing, retention, deletion, and risk governance.
 >
-> **Phạm vi pháp lý:** Bài học dùng căn cứ **legitimate interests** tại **Điều 6(1)(f) GDPR** của Liên minh châu Âu làm ví dụ có cấu trúc. **Không áp dụng máy móc** căn cứ này cho Việt Nam hoặc các quốc gia khác. Pháp luật Việt Nam có hệ thống điều kiện xử lý riêng, được đối chiếu ở mục 3.
+> **Legal scope:** This lesson uses the **legitimate interests** basis under **Article 6(1)(f) of the European Union's GDPR** as a structured example. **Do not mechanically apply** this basis to Vietnam or other jurisdictions. Vietnamese law has its own system of processing conditions, compared in Section 3.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao **“tổ chức có lợi ích”** chưa đồng nghĩa với **“được phép xử lý dữ liệu cá nhân”**.
-2. Phân biệt **căn cứ lợi ích hợp pháp** với sự đồng ý, thực hiện hợp đồng, nghĩa vụ pháp lý, lợi ích sống còn và nhiệm vụ công trong những hệ thống pháp luật có các căn cứ này.
-3. Thực hiện **đánh giá lợi ích hợp pháp (Legitimate Interests Assessment — LIA)** theo ba điều kiện tích lũy: lợi ích hợp pháp, tính cần thiết và cân bằng với quyền/lợi ích của cá nhân.
-4. Nhận diện sự khác nhau giữa **Điều 6(1)(f) GDPR** và các **trường hợp xử lý không cần sự đồng ý theo Điều 19 Luật Bảo vệ dữ liệu cá nhân Việt Nam số 91/2025/QH15**.
-5. Chuyển kết quả đánh giá thành yêu cầu **Privacy by Design**, dữ liệu tối thiểu, thông báo minh bạch, quyền phản đối, hạn chế chia sẻ và quản lý thời hạn lưu giữ/xóa.
-6. Biết khi nào cần xem xét thêm **PIA/DPIA**, điều kiện xử lý dữ liệu nhạy cảm, quy tắc về marketing/cookie, nhà cung cấp và chuyển dữ liệu.
-7. Đánh giá một tình huống hệ thống phần mềm và giải thích có căn cứ vì sao nên chấp thuận có điều kiện, đổi thiết kế hoặc dừng một hoạt động xử lý.
+1. Explain why **"the organization has an interest"** does not mean **"it is permitted to process personal data."**
+2. Distinguish the **legitimate interests basis** from consent, contract performance, legal obligation, vital interests, and public task in legal systems that provide these bases.
+3. Conduct a **Legitimate Interests Assessment (LIA)** across three cumulative conditions: legitimate interest, necessity, and balancing against individual rights/interests.
+4. Identify differences between **GDPR Article 6(1)(f)** and **cases of processing without consent under Article 19 of Vietnam's Personal Data Protection Law No. 91/2025/QH15**.
+5. Translate assessment results into **Privacy by Design** requirements, data minimization, transparent notices, the right to object, sharing restrictions, and retention/deletion management.
+6. Recognize when to additionally consider **PIA/DPIA**, conditions for sensitive data, marketing/cookie rules, vendors, and data transfers.
+7. Evaluate a software system scenario and justify with evidence why a processing activity should be conditionally approved, redesigned, or halted.
 
-## 1. Vấn đề mở đầu: “Chúng ta cần dữ liệu để bảo vệ dịch vụ”
+## 1. Opening Problem: "We Need Data to Protect the Service"
 
-Một nền tảng học trực tuyến phát hiện hàng loạt lượt đăng nhập đáng ngờ. Đội an ninh đề xuất lưu các tín hiệu đăng nhập, địa chỉ IP, mốc thời gian và kết quả kiểm tra rủi ro để phát hiện tấn công. Đồng thời, nhóm marketing muốn dùng chính lịch sử đăng nhập đó để dự đoán thời điểm người học dễ mua khóa học và gửi quảng cáo cá nhân hóa.
+An online learning platform detects a surge of suspicious logins. The security team proposes storing login signals, IP addresses, timestamps, and risk check results to detect attacks. Simultaneously, the marketing team wants to use that exact login history to predict when learners are likely to purchase courses and send personalized ads.
 
-Hai nhóm đều có thể nói rằng việc xử lý mang lại **lợi ích cho doanh nghiệp**. Nhưng hai đề xuất khác nhau rõ rệt:
+Both teams could say the processing brings **benefits to the business**. Yet the two proposals differ starkly:
 
-- **Phát hiện lạm dụng tài khoản:** có thể có lợi ích cụ thể trong việc bảo vệ người học và hệ thống, với phạm vi dữ liệu được chứng minh là cần thiết.
-- **Tiếp thị từ log an ninh:** mục đích mới, ít được người học dự đoán hơn, tạo khả năng theo dõi hành vi sâu và có thể cần điều kiện xử lý khác.
+- **Detecting account abuse:** may serve a concrete interest in protecting learners and systems, with data scope demonstrated as necessary.
+- **Marketing from security logs:** a new purpose, far less predictable to learners, creating deep behavioral tracking capabilities and potentially requiring different processing conditions.
 
-Không thể kết luận đề xuất đầu tiên luôn hợp lệ hoặc đề xuất thứ hai luôn bị cấm nếu chưa biết luật áp dụng, mức dữ liệu, thời hạn, bối cảnh và các biện pháp bảo vệ. Cũng không thể kết luận chỉ từ việc **HTTPS đã bật**, **cơ sở dữ liệu đã mã hóa** hoặc **người dùng có tài khoản**.
+One cannot conclude the first proposal is always valid or the second is always prohibited without knowing applicable law, data granularity, retention, context, and safeguards. Nor can one conclude merely from **HTTPS being enabled**, **the database being encrypted**, or **the user having an account**.
 
-> **Nguyên tắc:** Lợi ích chính đáng của tổ chức là một yếu tố cần xem xét; quyền, tự do và lợi ích của cá nhân cũng phải được bảo vệ. Căn cứ xử lý chỉ hợp lệ khi **tất cả điều kiện của pháp luật áp dụng** được đáp ứng trước khi bắt đầu xử lý.
+> **Principle:** An organization's legitimate interest is one factor to consider; the rights, freedoms, and interests of individuals must also be protected. A lawful basis is valid only when **all conditions of applicable law** are satisfied before processing begins.
 
-Một thiết kế có trách nhiệm bắt đầu bằng câu hỏi “Có cần xử lý dữ liệu cá nhân này để đạt mục đích không?”, trước khi đặt câu hỏi “Nên lưu nó ở bảng nào?”.
+Responsible design starts with asking "Is processing this personal data necessary to achieve the purpose?" before asking "Which table should we store it in?"
 
-## 2. “Lợi ích hợp pháp” nghĩa là gì?
+## 2. What Does "Legitimate Interests" Mean?
 
-Trong ngữ cảnh GDPR, **legitimate interests** là một trong các căn cứ cho phép bên kiểm soát xử lý dữ liệu cá nhân theo Điều 6(1)(f), khi việc xử lý **cần thiết cho lợi ích hợp pháp của bên kiểm soát hoặc một bên thứ ba**, trừ khi lợi ích hoặc quyền và tự do cơ bản của chủ thể dữ liệu được ưu tiên hơn.
+In the GDPR context, **legitimate interests** is one of the bases permitting a controller to process personal data under Article 6(1)(f), when processing is **necessary for the purposes of the legitimate interests pursued by the controller or by a third party**, except where such interests are overridden by the interests or fundamental rights and freedoms of the data subject.
 
-Lợi ích được viện dẫn cần **hợp pháp, cụ thể, hiện hữu và thực chất**, có thể mô tả rõ; không thể chỉ là một mong muốn mơ hồ hoặc hoạt động trái pháp luật. Lợi ích này có thể là lợi ích thương mại, an ninh, vận hành hoặc bảo vệ người dùng, tùy bối cảnh. Nhưng **không lợi ích nào được tự động chấp thuận** chỉ vì thường thấy trong doanh nghiệp.
+The invoked interest must be **lawful, specific, present, and real**, capable of clear articulation—never a vague wish or unlawful activity. This interest may be commercial, security-related, operational, or protective of users, depending on context. However, **no interest is automatically approved** merely because it is common in business.
 
-Ví dụ về các **ứng viên để đánh giá**, không phải trường hợp được phép mặc định:
+Examples of **candidates for assessment**, not default permissions:
 
-| Lợi ích được nêu | Mục đích có thể diễn đạt cụ thể | Điều phải chứng minh thêm |
+| Stated Interest | Specifically Articulated Purpose | What Still Must Be Proven |
 | --- | --- | --- |
-| Phát hiện gian lận | Phân tích các lần đăng nhập bất thường nhằm chặn chiếm đoạt tài khoản | Dữ liệu nào thật sự cần, giữ bao lâu, ảnh hưởng và biện pháp giảm thiểu. |
-| Bảo vệ hệ thống | Lưu các tín hiệu tối thiểu để điều tra hành vi tấn công vào API | Phạm vi log, quyền xem, loại dữ liệu, mục đích sử dụng lại. |
-| Vận hành dịch vụ | Phân tích lỗi thất bại khi tải bài học để giảm gián đoạn | Có thể dùng thống kê ít định danh hơn không? |
-| Bảo vệ quyền của bên thứ ba | Điều tra một khiếu nại lạm dụng cụ thể | Có bằng chứng sự việc, phạm vi cần thiết, hạn lưu và luật áp dụng không? |
-| Tiếp thị | Gửi đề xuất khóa học liên quan | Có phù hợp kỳ vọng, quy định truyền thông điện tử, quyền phản đối và điều kiện xử lý không? |
-| Phát triển tính năng | Xem mẫu sử dụng để cải thiện điều hướng sản phẩm | Có cần lịch sử mức cá nhân hay chỉ tổng số theo màn hình? |
+| Fraud detection | Analyze anomalous login attempts to block account takeover | Which data is genuinely needed, how long retained, impact, and mitigation measures. |
+| System protection | Store minimal signals to investigate API attack behavior | Log scope, viewer permissions, data types, reuse boundaries. |
+| Service operations | Analyze lesson loading failures to reduce downtime | Can less-identifiable statistics be used instead? |
+| Protecting third-party rights | Investigate a concrete abuse complaint | Is there factual evidence, necessary scope, retention limits, and applicable law? |
+| Marketing | Send relevant course recommendations | Alignment with expectations, e-communications rules, right to object, and processing conditions? |
+| Feature development | Review usage patterns to improve product navigation | Is individual-level history needed, or just screen-level totals? |
 
-Không được viết “business interest” vào một cấu hình rồi coi việc xử lý là hợp lệ. Cần ghi **đúng hoạt động**, **lợi ích được bảo vệ**, **người hưởng lợi**, **dữ liệu cần thiết** và **hệ quả với cá nhân**.
+Never write "business interest" into a config and assume processing is valid. Document the **exact activity**, **interest protected**, **beneficiary**, **necessary data**, and **consequences for individuals**.
 
-## 3. Phạm vi pháp lý: GDPR và Việt Nam không dùng cùng một công thức
+## 3. Legal Scope: GDPR and Vietnam Do Not Use the Same Formula
 
-### 3.1. Trường hợp GDPR áp dụng
+### 3.1. When GDPR Applies
 
-GDPR Điều 6(1) đưa ra sáu căn cứ cho xử lý dữ liệu cá nhân, trong đó có **lợi ích hợp pháp** tại điểm (f). Điều 6(1)(f) yêu cầu đồng thời ba điều kiện: **có lợi ích hợp pháp; xử lý là cần thiết; quyền và tự do của cá nhân không được ưu tiên hơn lợi ích đó**.
+GDPR Article 6(1) provides six bases for processing personal data, including **legitimate interests** at point (f). Article 6(1)(f) requires three cumulative conditions simultaneously: **there is a legitimate interest; processing is necessary; and the individual's rights and freedoms do not override that interest**.
 
-Một lưu ý quan trọng: **cơ quan công quyền không được dựa vào điểm (f) khi thực hiện nhiệm vụ của mình**; việc xử lý cho nhiệm vụ công cần được xem xét theo căn cứ phù hợp khác. Ngoài ra, dữ liệu thuộc các nhóm đặc biệt theo GDPR có thể cần thỏa **điều kiện bổ sung tại Điều 9**, không chỉ Điều 6(1)(f).
+An important caveat: **public authorities cannot rely on point (f) in the performance of their tasks**; processing for a public task must be assessed under another appropriate basis. Furthermore, special category data under GDPR may require satisfying **additional conditions under Article 9**, not merely Article 6(1)(f).
 
-**GDPR có các căn cứ khác.** Không nên “đổi” từ một cơ sở xử lý không đáp ứng yêu cầu sang lợi ích hợp pháp chỉ vì tiện triển khai. Cơ sở phải được chọn và ghi nhận phù hợp với mục đích, bối cảnh và dữ liệu **trước khi xử lý**. Đồng thời, lợi ích hợp pháp không chỉ là “căn cứ cuối cùng” để dùng khi không còn lựa chọn nào khác.
+**GDPR has other bases.** One should not "switch" from an unfulfilled basis to legitimate interests merely for implementation convenience. The basis must be selected and documented appropriately for the purpose, context, and data **before processing**. At the same time, legitimate interests is not merely a "last resort" used when no other option remains.
 
-### 3.2. Trường hợp pháp luật Việt Nam áp dụng
+### 3.2. When Vietnamese Law Applies
 
-**Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15**, có hiệu lực từ **ngày 01/01/2026**, quy định về sự đồng ý và các **trường hợp xử lý không cần sự đồng ý**.
+**Personal Data Protection Law No. 91/2025/QH15**, effective **01/01/2026**, regulates consent and **cases of processing without consent**.
 
-Đặc biệt, **Điều 19** liệt kê những nhóm trường hợp cụ thể, gồm việc cần thiết để bảo vệ các quyền/lợi ích được nêu trong những hoàn cảnh luật quy định, xử lý tình huống khẩn cấp hoặc phòng chống hành vi vi phạm, thực hiện một số chức năng nhà nước, thực hiện thỏa thuận của chủ thể dữ liệu và những trường hợp khác theo luật. Đối với nhánh bảo vệ quyền/lợi ích trước hành vi xâm phạm tại điểm a khoản 1, luật có yêu cầu **chứng minh trường hợp áp dụng**.
+Specifically, **Article 19** enumerates concrete groups of cases, including necessity to protect specified rights/interests under statutorily defined circumstances, handling emergency situations or preventing violations, performing certain state functions, performing data subject agreements, and other cases prescribed by law. For the branch protecting rights/interests against infringing acts in point a, clause 1, the law requires **substantiating the applicable case**.
 
-**Không đồng nhất** cụm “lợi ích chính đáng” trong một trường hợp cụ thể của Điều 19 với căn cứ **legitimate interests** rộng hơn của Điều 6(1)(f) GDPR. Ví dụ, tổ chức nói “quảng cáo giúp tăng doanh thu” không tự chứng minh thuộc ngoại lệ không cần đồng ý ở Việt Nam.
+**Do not equate** the phrase "legitimate interest" in a specific scenario of Article 19 with the broader **legitimate interests** basis of GDPR Article 6(1)(f). For example, an organization saying "advertising increases revenue" does not prove it falls under a non-consent exception in Vietnam.
 
-Một dịch vụ phục vụ cả người dùng Việt Nam và châu Âu có thể phải đánh giá nhiều chế độ pháp lý đồng thời. Bộ phận pháp lý/quyền riêng tư cần xác định phạm vi áp dụng, loại dữ liệu, căn cứ hoặc trường hợp ngoại lệ cụ thể, nội dung thông báo, yêu cầu chứng minh và quy trình thực hiện quyền. **Mẫu LIA theo GDPR không thay thế đánh giá pháp luật Việt Nam.**
+A service serving both Vietnamese and European users may need to evaluate multiple legal regimes concurrently. Legal/Privacy teams must determine scope of applicability, data types, specific bases or exceptions, notice contents, substantiation requirements, and rights workflows. **A GDPR LIA template does not replace a Vietnamese legal assessment.**
 
-### 3.3. Bảng đối chiếu mục đích học tập
+### 3.3. Comparison Table for Learning Purposes
 
-| Nội dung | GDPR Điều 6(1)(f) | Luật BVDLCN Việt Nam số 91/2025/QH15 |
+| Aspect | GDPR Article 6(1)(f) | Vietnam PDPL No. 91/2025/QH15 |
 | --- | --- | --- |
-| Cách tiếp cận | Căn cứ “legitimate interests” với ba điều kiện tích lũy. | Sự đồng ý theo Điều 9 và các trường hợp không cần sự đồng ý được quy định cụ thể, trong đó có Điều 19. |
-| Lợi ích của doanh nghiệp | Có thể là đối tượng đánh giá nếu hợp pháp, cần thiết và vượt qua phép cân bằng. | Không tồn tại quyền chung được suy ra từ câu “doanh nghiệp có lợi ích”; phải xác định trường hợp luật cho phép. |
-| Vai trò của đánh giá lợi ích | LIA ghi nhận điều kiện lợi ích, tính cần thiết và cân bằng theo GDPR. | Cần chứng minh điều kiện của ngoại lệ cụ thể và áp dụng cơ chế quản trị/giám sát theo luật Việt Nam; LIA chỉ có thể hỗ trợ phân tích nội bộ. |
-| Quyền của cá nhân | Ví dụ quyền phản đối theo Điều 21 GDPR. | Quyền và điều kiện thực hiện được quy định bởi Luật Việt Nam cùng các quy định liên quan. |
-| Kết luận triển khai | Phải đạt toàn bộ điều kiện GDPR và các luật chuyên biệt liên quan. | Phải đạt quy định Việt Nam tương ứng và các nghĩa vụ bổ sung, không dùng nguyên kết luận GDPR. |
+| Approach | "Legitimate interests" basis with three cumulative conditions. | Consent under Article 9 and specifically prescribed non-consent cases, including Article 19. |
+| Business interests | Can be evaluated if lawful, necessary, and passes balancing test. | No general right inferred from "the business has an interest"; must identify a legally permitted case. |
+| Role of interest assessment | LIA documents interest, necessity, and balancing under GDPR. | Must substantiate conditions of the specific exception and apply governance/oversight under Vietnamese law; LIA can only assist internal analysis. |
+| Individual rights | E.g., right to object under GDPR Article 21. | Rights and execution conditions are governed by Vietnamese law and related regulations. |
+| Deployment conclusion | Must meet all GDPR conditions and related specialized laws. | Must meet corresponding Vietnamese regulations and extra obligations; do not reuse GDPR conclusions verbatim. |
 
-Phần còn lại của bài giới thiệu **phương pháp LIA theo GDPR** như một kỹ năng phân tích có cấu trúc, đồng thời chỉ ra điểm cần kiểm tra lại khi triển khai ở khu vực pháp lý khác.
+The remainder of this lesson introduces the **GDPR LIA methodology** as a structured analytical skill, while noting what must be re-verified when deploying in other jurisdictions.
 
-## 4. Ba điều kiện tích lũy của legitimate interests
+## 4. Three Cumulative Conditions of Legitimate Interests
 
-Theo cách tiếp cận tại Điều 6(1)(f) GDPR và hướng dẫn của European Data Protection Board (EDPB), ba điều kiện đều phải đạt:
+Under the GDPR Article 6(1)(f) approach and European Data Protection Board (EDPB) guidance, all three conditions must be satisfied:
 
-1. **Purpose test — Kiểm tra lợi ích/mục đích:** có lợi ích hợp pháp rõ ràng, hiện hữu, thực chất của bên kiểm soát hoặc bên thứ ba không?
-2. **Necessity test — Kiểm tra tính cần thiết:** xử lý những dữ liệu này theo cách này có thực sự cần để đạt lợi ích đó không; có giải pháp ít xâm phạm hơn mà vẫn hiệu quả tương đương một cách hợp lý không?
-3. **Balancing test — Kiểm tra cân bằng:** lợi ích của bên kiểm soát/bên thứ ba có bị quyền, tự do và lợi ích của cá nhân lấn át hay không, đặc biệt với dữ liệu trẻ em?
+1. **Purpose test:** Is there a clear, present, real legitimate interest pursued by the controller or a third party?
+2. **Necessity test:** Is processing this data in this manner genuinely necessary to achieve that interest; is there a less intrusive solution that is reasonably equally effective?
+3. **Balancing test:** Are the controller's/third party's interests overridden by the individual's interests, rights, and freedoms, especially where the data subject is a child?
 
-Không được chỉ thực hiện bước 3 nếu bước 1 hay 2 không đạt. Không có công thức số học tự động “điểm doanh thu lớn hơn điểm rủi ro thì được xử lý”.
+Never proceed to step 3 if step 1 or 2 fails. There is no automated arithmetic formula saying "revenue score greater than risk score means permitted."
 
 ~~~mermaid
 flowchart TD
-  A["Đề xuất xử lý dữ liệu cá nhân"] --> J{"Luật áp dụng có căn cứ<br/>legitimate interests phù hợp?"}
-  J -->|"Không / chưa xác định"| L["Xác minh căn cứ hoặc<br/>ngoại lệ theo luật áp dụng"]
-  J -->|"Có"| P{"1. Lợi ích hợp pháp,<br/>cụ thể, hiện hữu?"}
-  P -->|"Không"| X["Không dựa vào căn cứ này"]
-  P -->|"Có"| N{"2. Xử lý dữ liệu cá nhân<br/>thực sự cần thiết?"}
-  N -->|"Không"| R["Dùng phương án ít<br/>xâm phạm hơn"]
-  N -->|"Có"| B{"3. Quyền và lợi ích của cá nhân<br/>có được ưu tiên hơn không?"}
-  B -->|"Có"| X
-  B -->|"Chưa đủ thông tin"| V["Đánh giá lại/thiết kế lại,<br/>tham vấn chuyên trách"]
-  B -->|"Không, sau đánh giá"| C["Ghi LIA; kiểm tra minh bạch,<br/>quyền, bảo mật, lưu giữ và luật khác"]
-  C --> D["Triển khai có kiểm soát,<br/>giám sát và đánh giá lại"]
+  A["Proposed personal data processing"] --> J{"Does applicable law have a suitable<br/>legitimate interests basis?"}
+  J -->|"No / undetermined"| L["Verify basis or exception<br/>under applicable law"]
+  J -->|"Yes"| P{"1. Lawful, specific,<br/>present interest?"}
+  P -->|"No"| X["Do not rely on this basis"]
+  P -->|"Yes"| N{"2. Processing personal data<br/>genuinely necessary?"}
+  N -->|"No"| R["Use a less<br/>intrusive option"]
+  N -->|"Yes"| B{"3. Do individual rights and interests<br/>override it?"}
+  B -->|"Yes"| X
+  B -->|"Insufficient info"| V["Reassess / redesign,<br/>consult specialists"]
+  B -->|"No, after assessment"| C["Record LIA; check transparency,<br/>rights, security, retention, other laws"]
+  C --> D["Deploy with controls,<br/>monitor, and reassess"]
 ~~~
 
-Sơ đồ mô tả quá trình ra quyết định **khi GDPR áp dụng**. Các nhánh “không” không có nghĩa tự động được chọn một căn cứ thay thế; căn cứ khác phải được kiểm tra độc lập.
+The diagram depicts the decision flow **when GDPR applies**. "No" branches do not automatically authorize picking an alternative basis; any other basis must be verified independently.
 
-## 5. Bước 1 — Purpose test: lợi ích được nêu có thực sự hợp pháp?
+## 5. Step 1 — Purpose Test: Is the Stated Interest Truly Legitimate?
 
-### 5.1. Đặt tên đúng cho lợi ích
+### 5.1. Naming the Interest Properly
 
-Hãy mô tả lợi ích bằng câu có thể kiểm chứng:
+Describe the interest with verifiable statements:
 
-- **Quá rộng:** “Bảo vệ hoạt động của công ty”.
-- **Cụ thể hơn:** “Phát hiện các chuỗi đăng nhập thất bại bất thường nhằm ngăn chiếm đoạt tài khoản người học”.
-- **Quá rộng:** “Tối ưu kinh doanh”.
-- **Cụ thể hơn:** “Đo tỷ lệ lỗi khi xác nhận đăng ký khóa học để giảm việc mất đăng ký do lỗi ứng dụng”.
+- **Too broad:** "Protect company operations."
+- **More specific:** "Detect anomalous failed login sequences to prevent learner account takeover."
+- **Too broad:** "Optimize business."
+- **More specific:** "Measure error rates during course enrollment confirmation to reduce lost registrations from app bugs."
 
-Một lợi ích cần **hiện hữu, thực chất và hợp pháp**, không chỉ là giả định có thể có ích trong tương lai. Cần nêu ai hưởng lợi: người học, dịch vụ, bên kiểm soát, bên thứ ba hay cộng đồng.
+An interest must be **present, real, and lawful**, not a hypothetical assumption that it might be useful someday. State who benefits: learners, the service, the controller, a third party, or the public.
 
-### 5.2. Phân biệt lợi ích, mục đích và cách xử lý
+### 5.2. Distinguishing Interest, Purpose, and Processing
 
-| Thành phần | Ví dụ |
+| Element | Example |
 | --- | --- |
-| **Lợi ích** | Bảo vệ tài khoản người học khỏi đăng nhập trái phép. |
-| **Mục đích xử lý** | Phát hiện dấu hiệu đăng nhập tự động bất thường để chủ động khóa/thách thức phiên nghi vấn. |
-| **Hoạt động xử lý** | Thu thập loại sự kiện, thời điểm, địa chỉ nguồn, mã tài khoản; tính tín hiệu rủi ro trong khoảng thời gian giới hạn. |
-| **Kết quả được dùng** | Đưa ra cảnh báo hoặc yêu cầu xác thực bổ sung theo ngưỡng đã được đánh giá. |
+| **Interest** | Protecting learner accounts from unauthorized logins. |
+| **Processing purpose** | Detecting anomalous automated login signs to proactively lock/challenge suspicious sessions. |
+| **Processing operation** | Collecting event type, timestamp, source address, account ID; computing risk signals within a bounded window. |
+| **Result used** | Raising alerts or requiring step-up authentication per evaluated thresholds. |
 
-Một lợi ích có thể có nhiều cách thực hiện. Chính cách thực hiện cụ thể mới là đối tượng kiểm tra tính cần thiết và cân bằng.
+One interest can be pursued in multiple ways. It is the concrete implementation that undergoes necessity and balancing checks.
 
-### 5.3. Câu hỏi cần có trong hồ sơ
+### 5.3. Questions Required in Documentation
 
-- Lợi ích này hợp pháp theo luật liên quan không?
-- Có bằng chứng nhu cầu hiện tại không (sự cố, yêu cầu vận hành, tiêu chí đo)?
-- Lợi ích có liên quan trực tiếp đến hoạt động xử lý được đề xuất không?
-- Nếu là lợi ích của **bên thứ ba**, bên đó là ai và có cơ sở rõ ràng cho việc nhận dữ liệu không?
-- Mục đích có được nêu đủ cụ thể để cá nhân hiểu không?
-- Có đang che mục đích phụ như quảng cáo, huấn luyện mô hình hoặc chia sẻ cho đối tác không?
+- Is this interest lawful under relevant legislation?
+- Is there evidence of a current need (incidents, operational requirements, measurement criteria)?
+- Does the interest relate directly to the proposed processing activity?
+- If it is a **third party's** interest, who is that party and what clear basis exists for them to receive the data?
+- Is the purpose stated specifically enough for individuals to understand?
+- Is it concealing secondary purposes like advertising, model training, or partner sharing?
 
-Không đạt bước này thì không nên mở pipeline chỉ vì người đề xuất có quyền kỹ thuật truy vấn dữ liệu.
+If this step fails, do not open a pipeline merely because the requester has technical permission to query data.
 
-## 6. Bước 2 — Necessity test: dữ liệu này có thật sự cần không?
+## 6. Step 2 — Necessity Test: Is This Data Truly Necessary?
 
-**Cần thiết** là điều kiện chặt hơn “hữu ích”, “thuận tiện” hoặc “có thể giúp một chút”. Phải so sánh mục đích với phương án **ít xâm phạm hơn mà vẫn đạt lợi ích một cách hiệu quả hợp lý**.
+**Necessary** is stricter than "useful," "convenient," or "might help a bit." Compare the purpose against **less intrusive options that still achieve the interest reasonably effectively**.
 
-### 6.1. Ba lớp cần thiết
+### 6.1. Three Layers of Necessity
 
-1. **Cần xử lý dữ liệu cá nhân không?** Một phép thống kê ở mức nhóm, dữ liệu giả hoặc quy tắc không cần định danh có đủ không?
-2. **Cần từng trường cụ thể không?** Có phải cần email, IP, lịch sử địa điểm, ID thiết bị, thời gian đến mili giây...?
-3. **Cần phạm vi, tần suất và thời gian giữ như thế không?** Có cần thu liên tục, chia sẻ cho nhiều service hoặc lưu 24 tháng?
+1. **Is processing personal data needed at all?** Would group-level statistics, synthetic data, or non-identifying rules suffice?
+2. **Is each specific field needed?** Do we really need email, IP, location history, device ID, millisecond timestamps, etc.?
+3. **Are this scope, frequency, and retention duration needed?** Do we need continuous collection, multi-service sharing, or 24-month retention?
 
-Ví dụ, hệ thống cần phát hiện tấn công đoán mật khẩu:
+Example: the system needs to detect password-guessing attacks:
 
-| Phương án | Đánh giá sơ bộ |
+| Option | Preliminary Assessment |
 | --- | --- |
-| Lưu mọi request body, token, mật khẩu và hành trình người dùng | Quá rộng, có thể tạo rủi ro mới; chưa chứng minh cần cho mục đích. |
-| Dùng số lần thất bại theo phiên/tài khoản và tín hiệu nguồn trong thời hạn giới hạn | Có thể phù hợp hơn; vẫn cần kiểm tra mức chính xác và hạn lưu. |
-| Chỉ lưu tổng số thất bại toàn hệ thống | Ít chi tiết hơn nhưng có thể không đủ để phát hiện việc nhắm vào từng tài khoản; cần thử hiệu quả. |
-| Phân tích tại gateway và chỉ gửi cảnh báo tối thiểu tới hệ thống vận hành | Có thể giảm luồng dữ liệu chi tiết sang nhiều dịch vụ. |
+| Store every request body, token, password, and user journey | Overbroad, creates new risks; necessity for purpose unproven. |
+| Use failure counts per session/account and source signals within a bounded window | Potentially more suitable; still must check granularity and retention limit. |
+| Store only system-wide total failure counts | Less granular, yet may fail to detect account-targeted attacks; test effectiveness. |
+| Analyze at gateway and send only minimal alerts to operations | Can reduce detailed data flowing across multiple services. |
 
-Nếu biện pháp ít xâm phạm vẫn hiệu quả tương đương một cách hợp lý, cần ưu tiên nó. Không thể viện dẫn lợi ích hợp pháp để bảo vệ một thiết kế thu thập thừa.
+If a less intrusive measure is reasonably equally effective, prioritize it. Legitimate interests cannot justify an over-collecting design.
 
-### 6.2. Ràng buộc kỹ thuật vẫn phải được cân nhắc
+### 6.2. Technical Constraints Must Still Be Weighed
 
-Có trường hợp cần độ chính xác cao cho điều tra gian lận, xử lý khiếu nại hoặc khôi phục bảo mật. Khi đó, giới hạn phạm vi bằng **quyền riêng, thời hạn lưu ngắn hợp lý, phân vùng kho, hạn truy cập, ghi log phù hợp và đánh giá lại**.
+High granularity is sometimes needed for fraud investigation, dispute resolution, or security recovery. In those cases, bound scope via **dedicated permissions, reasonably short retention, store partitioning, access limits, proper logging, and re-evaluation**.
 
-Mục đích “để sau này dùng được” không đủ để giữ mọi dữ liệu vô thời hạn. Nếu mục đích mở rộng, cần một lần đánh giá mới theo quy định áp dụng.
+"So it can be used later" is insufficient to hold all data indefinitely. If the purpose expands, a fresh assessment under applicable rules is required.
 
-## 7. Bước 3 — Balancing test: cân bằng quyền và lợi ích của cá nhân
+## 7. Step 3 — Balancing Test: Balancing Individual Rights and Interests
 
-Đây là bước dễ bị làm sơ sài nhất. Không thể chỉ lấy **lợi ích của tổ chức** trừ **chi phí tuân thủ**. Trọng tâm là **tác động đến quyền, tự do và lợi ích của chủ thể dữ liệu** khi hoạt động xử lý diễn ra đúng như thiết kế.
+This is the step most often done superficially. One cannot simply take **organizational benefit** minus **compliance cost**. The focus is **impact on the data subject's rights, freedoms, and interests** when processing runs exactly as designed.
 
-### 7.1. Yếu tố cần xem
+### 7.1. Factors to Consider
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment Question |
 | --- | --- |
-| **Bản chất dữ liệu** | Định danh trực tiếp/gián tiếp, hành vi, tài chính, sức khỏe, vị trí, dữ liệu nhạy cảm hoặc dẫn xuất? |
-| **Nguồn và bối cảnh thu thập** | Người dùng chủ động cung cấp cho mục đích nào? Quan hệ giữa họ và tổ chức ra sao? |
-| **Kỳ vọng hợp lý** | Trong bối cảnh đó, người dùng có thể hợp lý dự đoán việc xử lý này không? |
-| **Quy mô và mức xâm phạm** | Thu theo sự kiện hay liên tục; dữ liệu thô hay tổng hợp; ít hay nhiều người; có ghép nhiều nguồn không? |
-| **Tác động nếu dùng đúng thiết kế** | Có theo dõi quá mức, nhắm mục tiêu gây tổn hại, đánh giá sai, phân biệt đối xử hoặc từ chối cơ hội không? |
-| **Người chịu ảnh hưởng** | Có trẻ em hoặc nhóm dễ bị tổn thương không? Có chênh lệch quyền lực khiến cá nhân khó kiểm soát không? |
-| **Bên nhận và điều kiện sử dụng** | Có mở quyền nội bộ, cung cấp cho nhà xử lý/đối tác, chuyển vùng hoặc sử dụng lại không? |
-| **Bảo đảm bổ sung** | Có giảm dữ liệu, hạn lưu, tách mục đích, mã hóa, phân quyền, minh bạch, quyền phản đối và khả năng sửa sai không? |
+| **Nature of data** | Direct/indirect identifiers, behavioral, financial, health, location, sensitive, or derived data? |
+| **Source and collection context** | For what purpose did users actively provide it? What is their relationship with the organization? |
+| **Reasonable expectations** | In that context, can users reasonably foresee this processing? |
+| **Scale and intrusiveness** | Event-based or continuous; raw or aggregated; few or many people; combining multiple sources? |
+| **Impact when used as designed** | Could it cause excessive tracking, harmful targeting, misjudgment, discrimination, or denied opportunities? |
+| **Affected individuals** | Are children or vulnerable groups involved? Is there a power imbalance hindering individual control? |
+| **Recipients and usage conditions** | Are internal access opened, data sent to processors/partners, regions shifted, or data reused? |
+| **Additional safeguards** | Are minimization, retention limits, purpose separation, encryption, access controls, transparency, objection rights, and error correction in place? |
 
-**Kỳ vọng hợp lý không phải là “người dùng đã đọc chính sách dài 40 trang”.** Cần xem bối cảnh thực tế: người học dùng ứng dụng để hoàn thành bài học có hợp lý dự đoán rằng lịch sử đọc sẽ bị dùng để xếp hạng tín nhiệm hoặc bán cho nhà quảng cáo hay không?
+**Reasonable expectations do not mean "the user read a 40-page policy."** Look at actual context: would a learner using an app to finish lessons reasonably expect reading history to be used for credit scoring or sold to advertisers?
 
-### 7.2. Đánh giá hậu quả theo người bị ảnh hưởng
+### 7.2. Assessing Consequences from the Affected Person's Perspective
 
-Ví dụ hệ thống phát hiện truy cập đáng ngờ có thể tạm yêu cầu người dùng xác thực bổ sung. Cần cân nhắc kết quả sai khiến người dùng bị khóa tài khoản, cách khiếu nại/mở khóa, độ chính xác của tín hiệu và thời gian lưu dấu vết.
+For example, a suspicious access detector may temporarily require step-up authentication. One must weigh false positives locking out learners, appeal/unlock channels, signal accuracy, and trace retention.
 
-Ví dụ mô hình dự đoán “học viên có nguy cơ bỏ học” có thể hữu ích cho cố vấn, nhưng nếu dùng để từ chối học bổng hoặc gắn nhãn lâu dài thì tác động rất khác. **Cùng dữ liệu, cùng mô hình, kết quả dùng khác nhau có thể tạo đánh giá cân bằng khác nhau.**
+A model predicting "learners at risk of dropping out" may aid advisors, yet if used to deny scholarships or attach lasting labels, its impact differs dramatically. **Same data, same model, different downstream use can yield a completely different balancing outcome.**
 
-### 7.3. Biện pháp giảm thiểu không hợp thức hóa mọi trường hợp
+### 7.3. Mitigations Do Not Legitimize Every Scenario
 
-Mã hóa, RBAC và logging có thể giảm nguy cơ lộ hoặc lạm dụng. Chúng **không tự loại bỏ tác động của việc chính tổ chức thu thập và dùng dữ liệu sai mục đích**. Có những hoạt động phải đổi phạm vi hoặc không triển khai dù hệ thống an toàn về kỹ thuật.
+Encryption, RBAC, and logging reduce exposure or abuse risks. They **do not eliminate the impact of the organization itself collecting and using data for an improper purpose**. Some activities must be narrowed in scope or abandoned even when technically secure.
 
-### 7.4. Kết luận sau cân bằng
+### 7.4. Post-Balancing Conclusions
 
-Một LIA có thể kết luận:
+An LIA may conclude:
 
-- **Đạt điều kiện sau giảm thiểu:** cần tài liệu hóa biện pháp bắt buộc và người chịu trách nhiệm.
-- **Chưa thể kết luận:** thiếu thông tin về dữ liệu, bối cảnh, trẻ em, hậu quả hoặc nhà cung cấp.
-- **Không đạt:** quyền/lợi ích của cá nhân được ưu tiên hơn; không dựa vào căn cứ này để xử lý theo phương án đề xuất.
+- **Conditionally passed after mitigations:** must document mandatory controls and owners.
+- **Inconclusive:** missing information on data, context, children, consequences, or vendors.
+- **Failed:** individual rights/interests override; do not rely on this basis to process under the proposed design.
 
-Không nên biến LIA thành phép chấm điểm do một người tự đặt ngưỡng rồi cho kết quả “PASS” mặc định.
+Do not turn an LIA into a scoring rubric where one person sets arbitrary thresholds to force a default "PASS."
 
-## 8. Mẫu đánh giá LIA xuyên suốt: log phòng chống đăng nhập bất thường
+## 8. End-to-End LIA Example: Anomalous Login Prevention Logs
 
-Giả sử `Account Service` muốn lưu tín hiệu đăng nhập phục vụ phát hiện credential stuffing và chiếm đoạt tài khoản. Phần này **minh họa cách lập hồ sơ khi GDPR áp dụng**, chưa phải phê duyệt pháp lý thực tế.
+Suppose `Account Service` wants to store login signals to detect credential stuffing and account takeover. This section **illustrates how to document when GDPR applies**, not an actual legal approval.
 
-### 8.1. Mô tả hoạt động
+### 8.1. Activity Description
 
-| Trường | Mô tả minh họa |
+| Field | Illustrative Description |
 | --- | --- |
-| Mục đích | Phát hiện và ngăn các chuỗi đăng nhập bất thường nhằm bảo vệ tài khoản người học. |
-| Lợi ích viện dẫn | Giảm chiếm đoạt tài khoản và tác hại đối với người dùng/hệ thống. |
-| Chủ thể dữ liệu | Người học, người đăng nhập; có thể bao gồm người dùng trẻ tuổi nếu dịch vụ phục vụ nhóm này. |
-| Dữ liệu dự kiến | Mã tài khoản, loại sự kiện, timestamp cần thiết, tín hiệu địa chỉ IP/thiết bị ở mức được chứng minh cần. |
-| Nơi xử lý | Authentication gateway và hệ thống phát hiện gian lận có quyền riêng. |
-| Đầu ra | Tín hiệu rủi ro, cảnh báo hoặc yêu cầu xác thực bổ sung. |
-| Bên nhận | Chỉ nhân sự/dịch vụ bảo mật được phép; nhà cung cấp bên ngoài nếu đã đánh giá. |
-| Lưu giữ | Thời hạn cụ thể xác định theo mục đích điều tra và nghĩa vụ phù hợp; không mặc định vô thời hạn. |
+| Purpose | Detect and prevent anomalous login sequences to protect learner accounts. |
+| Invoked interest | Reduce account takeover and harm to users/systems. |
+| Data subjects | Learners, sign-in users; may include younger users if the service serves them. |
+| Planned data | Account ID, event type, necessary timestamp, IP/device signals proven necessary. |
+| Processing location | Authentication gateway and dedicated fraud detection system with isolated permissions. |
+| Outputs | Risk signals, alerts, or step-up authentication prompts. |
+| Recipients | Authorized security staff/services only; external vendors only if assessed. |
+| Retention | Specific duration set by investigation purpose and appropriate obligations; never indefinite by default. |
 
-### 8.2. Ba bài kiểm tra
+### 8.2. The Three Tests
 
-**Purpose test:** lợi ích bảo vệ tài khoản là mục tiêu cụ thể. Cần chứng minh nguy cơ thực tế và việc xử lý nhắm vào nguy cơ đó.
+**Purpose test:** protecting accounts is a specific goal. Must substantiate real threat and show processing targets that threat.
 
-**Necessity test:** trước hết thử giới hạn tốc độ, thống kê theo phiên, tín hiệu thất bại và cửa sổ thời gian cần thiết. Nếu phải dùng IP hoặc dấu hiệu thiết bị để phát hiện tấn công phân tán, phải ghi rõ lý do từng trường, khả năng giảm độ chính xác và thời gian cần lưu. Không ghi password, token hoặc toàn bộ request body.
+**Necessity test:** first try rate limiting, per-session counts, failure signals, and tight time windows. If IP or device signals are needed to catch distributed attacks, document rationale per field, coarsening options, and retention window. Never log passwords, tokens, or full request bodies.
 
-**Balancing test:** log có thể bị dùng để theo dõi hoạt động; cảnh báo sai có thể khóa nhầm người học. Giảm thiểu bằng quyền truy cập hạn chế, thời hạn giữ xác định, kênh khôi phục tài khoản, giám sát tỷ lệ báo sai, dữ liệu không sử dụng cho quảng cáo và thông báo minh bạch.
+**Balancing test:** logs could be used for activity surveillance; false alerts could wrongly lock out learners. Mitigate via restricted access, defined retention, account recovery channels, false-positive monitoring, zero use for ads, and transparent notice.
 
-### 8.3. Điều kiện đưa vào thiết kế
+### 8.3. Conditions Embedded in Design
 
-- Chỉ nhận sự kiện cần cho phát hiện lạm dụng; không xuất log bảo mật cho marketing.
-- Lưu tín hiệu chi tiết trong kho chuyên trách, tách với kho phân tích sản phẩm.
-- Thiết lập retention theo mục đích đã xác định, chủ sở hữu và cơ chế dọn dữ liệu.
-- Kiểm tra mọi consumer của topic/log, bao gồm retry, DLQ, APM và nhà xử lý.
-- Giải thích hoạt động xử lý, quyền và cách liên hệ theo yêu cầu pháp luật áp dụng.
-- Có quy trình xem xét phản đối/giới hạn khi áp dụng, cùng biện pháp không làm suy yếu khả năng phòng vệ cần thiết một cách không có kiểm soát.
-- Đánh giá lại nếu bổ sung tín hiệu vị trí, sinh trắc, hành vi chi tiết, nhà cung cấp hoặc mô hình chấm điểm mới.
+- Ingest only events needed for abuse detection; never export security logs to marketing.
+- Store detailed signals in a dedicated store separate from product analytics.
+- Set retention per defined purpose, owner, and cleanup mechanism.
+- Audit all consumers of the topic/log, including retries, DLQs, APM, and processors.
+- Explain processing, rights, and contact methods per applicable legal requirements.
+- Maintain a workflow to handle objection/restriction where applicable, with safeguards against weakening essential defenses uncontrollably.
+- Reassess if adding location signals, biometrics, detailed behavior, vendors, or new scoring models.
 
-**Kết quả mẫu:** “Có thể tiếp tục đánh giá trên cơ sở LIA khi GDPR áp dụng, với điều kiện chứng minh tính cần thiết, cân bằng và hoàn tất kiểm soát”. Đây **không phải** kết luận rằng dự án cụ thể đã có căn cứ hợp pháp.
+**Sample outcome:** "May continue evaluation on an LIA basis when GDPR applies, subject to demonstrating necessity, balancing, and completing controls." This **does not** conclude a concrete project already has a lawful basis.
 
-## 9. Các trường hợp dễ hiểu sai
+## 9. Easily Misunderstood Scenarios
 
-### 9.1. “Phòng chống gian lận” không phải giấy phép ghi mọi thứ
+### 9.1. "Fraud Prevention" Is Not a License to Log Everything
 
-Lợi ích giảm gian lận có thể hợp pháp, nhưng không có nghĩa cần thu GPS liên tục, lịch sử mọi cú nhấp hoặc nội dung tin nhắn riêng tư. Phải xác định **kiểu gian lận**, **tín hiệu thực sự giúp phát hiện** và **mức ít xâm phạm**.
+Reducing fraud can be a legitimate interest, yet it does not mean collecting continuous GPS, every clickstream, or private message contents. Identify the **fraud type**, **signals genuinely aiding detection**, and **least intrusive level**.
 
-### 9.2. “Cải thiện sản phẩm” phải mô tả thành hoạt động cụ thể
+### 9.2. "Product Improvement" Must Be Articulated as Concrete Activities
 
-Có khác biệt giữa “đếm lỗi tải video theo thiết bị” và “xây hồ sơ hành vi chi tiết để đo mức độ tập trung của từng người”. Cái sau có thể phát sinh nguy cơ giám sát và suy luận lớn hơn, cần đánh giá riêng.
+There is a difference between "counting video load errors by device" and "building detailed behavioral profiles to measure each person's attention span." The latter introduces higher surveillance and inference risks requiring separate assessment.
 
-### 9.3. Direct marketing có quy tắc riêng
+### 9.3. Direct Marketing Has Dedicated Rules
 
-Trong bối cảnh GDPR, lợi ích hợp pháp **có thể được xem xét** cho một số hoạt động tiếp thị trực tiếp, nhưng không tự động hợp lệ. Phải kiểm tra tính cần thiết, cân bằng, kỳ vọng, nguồn dữ liệu và luật chuyên ngành như quy định về truyền thông điện tử/cookie khi áp dụng.
+In the GDPR context, legitimate interests **may be considered** for certain direct marketing activities, yet is not automatically valid. One must verify necessity, balancing, expectations, data sources, and sector laws like e-communications/cookie rules where applicable.
 
-Theo **Điều 21(2)–(3) GDPR**, khi cá nhân phản đối xử lý cho **tiếp thị trực tiếp**, dữ liệu của họ **không tiếp tục được xử lý cho mục đích tiếp thị đó**, bao gồm lập hồ sơ liên quan. Đây là quy tắc đặc thù cần phân biệt với phản đối một số hoạt động khác theo Điều 21(1).
+Under **GDPR Article 21(2)–(3)**, when an individual objects to processing for **direct marketing**, their personal data **shall no longer be processed for such purposes**, including related profiling. This is a specific rule distinct from objecting to certain other activities under Article 21(1).
 
-Vì vậy, một luồng marketing không thể chỉ lưu trạng thái “có LIA” rồi bỏ qua danh sách người phản đối, cơ chế ngừng gửi, nhà cung cấp nhận dữ liệu và các lựa chọn khác mà luật chuyên ngành yêu cầu.
+Accordingly, a marketing pipeline cannot simply store "has LIA" and ignore suppression lists, opt-out mechanisms, receiving vendors, and other choices mandated by sector rules.
 
-### 9.4. Dữ liệu trẻ em và nhóm dễ bị tổn thương
+### 9.4. Children's Data and Vulnerable Groups
 
-Cân bằng cần đặc biệt chú ý đến **trẻ em** theo Điều 6(1)(f) GDPR. Trong ứng dụng học tập dành cho trẻ, việc đo hành vi, suy luận năng lực, xếp hạng hoặc tiếp thị có thể gây tác động lớn hơn người dùng trưởng thành. Thiết kế cần giảm dữ liệu, hạn chế lập hồ sơ và xác định các điều kiện pháp lý bổ sung.
+Balancing under GDPR Article 6(1)(f) must pay particular attention to **children**. In learning apps for children, measuring behavior, inferring ability, ranking, or marketing can affect them more severely than adult users. Designs must minimize data, restrict profiling, and verify supplemental legal conditions.
 
-### 9.5. Dữ liệu nhạy cảm và quyết định tự động
+### 9.5. Sensitive Data and Automated Decisions
 
-Nếu dữ liệu thuộc nhóm đặc biệt theo GDPR, **Điều 9 có điều kiện riêng** ngoài căn cứ tại Điều 6. Việc dựa vào lợi ích hợp pháp không tự đủ cho xử lý dữ liệu sức khỏe, sinh trắc học dùng để nhận diện duy nhất cá nhân và các nhóm dữ liệu được luật quy định.
+If data falls into special categories under GDPR, **Article 9 imposes separate conditions** beyond an Article 6 basis. Relying on legitimate interests alone is insufficient to process health data, biometric data for uniquely identifying a person, and legally specified categories.
 
-Khi dữ liệu dùng để ra quyết định tự động có tác động pháp lý hoặc tác động tương tự đáng kể, cần xem xét các quy tắc riêng như Điều 22 GDPR khi áp dụng, cùng chất lượng, giải thích và khả năng thực hiện quyền.
+When data drives automated decisions producing legal or similarly significant effects, review dedicated rules such as GDPR Article 22 where applicable, alongside data quality, explainability, and rights execution.
 
-### 9.6. Lợi ích của bên thứ ba
+### 9.6. Third-Party Interests
 
-Điều 6(1)(f) có thể đề cập lợi ích của bên thứ ba, nhưng không đồng nghĩa được chuyển dữ liệu cho bất kỳ đối tác nào có nhu cầu. Phải xác định **bên thứ ba là ai, lợi ích gì, vì sao cần dữ liệu, tác động đến cá nhân và yêu cầu riêng về chia sẻ/chuyển dữ liệu**.
+Article 6(1)(f) can reference a third party's interest, yet that does not permit transferring data to any interested partner. Must identify **who the third party is, what the interest is, why data is needed, individual impact, and dedicated sharing/transfer requirements**.
 
-## 10. Minh bạch và quyền phản đối
+## 10. Transparency and the Right to Object
 
-Nếu GDPR áp dụng và bên kiểm soát dựa vào Điều 6(1)(f), người dùng phải được cung cấp thông tin thích hợp về **lợi ích hợp pháp được theo đuổi**, cùng mục đích, loại dữ liệu và các thông tin bắt buộc khác theo điều kiện áp dụng.
+If GDPR applies and the controller relies on Article 6(1)(f), users must be provided appropriate information on the **legitimate interests pursued**, alongside purposes, data categories, and other mandatory details under applicable conditions.
 
-### 10.1. Thông báo cần có ý nghĩa
+### 10.1. Notices Must Be Meaningful
 
-**Quá mơ hồ:** “Chúng tôi xử lý dữ liệu vì lợi ích hợp pháp để cải thiện dịch vụ”.
+**Too vague:** "We process data under legitimate interests to improve our services."
 
-**Rõ hơn:** “Chúng tôi sử dụng các sự kiện đăng nhập thất bại, thời điểm và tín hiệu nguồn cần thiết để phát hiện truy cập đáng ngờ, bảo vệ tài khoản và điều tra sự cố. Dữ liệu chỉ được bộ phận bảo mật được cấp quyền truy cập và được giữ theo thời hạn đã xác định cho mục đích này”.
+**Clearer:** "We use failed login events, timestamps, and necessary source signals to detect suspicious access, protect accounts, and investigate incidents. Data is accessible only to authorized security personnel and retained for the defined period for this purpose."
 
-Nội dung công bố thực tế phải đúng với triển khai, căn cứ được áp dụng và chi tiết bắt buộc theo luật. Không tự đưa một thông báo chung chung lên giao diện để thay cho LIA.
+Actual disclosures must match implementation, applied basis, and legally mandated details. Never place a generic notice in the UI as a substitute for an LIA.
 
-### 10.2. Quyền phản đối theo GDPR
+### 10.2. Right to Object Under GDPR
 
-Theo **Điều 21(1) GDPR**, khi xử lý dựa trên Điều 6(1)(f), người có dữ liệu có quyền phản đối vì lý do liên quan đến hoàn cảnh riêng của họ; bên kiểm soát phải dừng xử lý, trừ khi chứng minh được căn cứ hợp pháp cấp thiết vượt trội so với quyền/lợi ích của cá nhân hoặc cần để xác lập, thực hiện hay bảo vệ yêu cầu pháp lý.
+Under **GDPR Article 21(1)**, where processing relies on Article 6(1)(f), the data subject has the right to object on grounds relating to their particular situation; the controller must stop processing unless demonstrating compelling legitimate grounds overriding the individual's rights/interests or for establishing, exercising, or defending legal claims.
 
-Theo **Điều 21(2)–(3)**, phản đối **tiếp thị trực tiếp** có cơ chế mạnh hơn: khi đã phản đối, không tiếp tục xử lý cho mục đích tiếp thị đó. Quyền phản đối cần được thông báo rõ ràng theo quy định, và hệ thống phải thực hiện thật ở các luồng liên quan.
+Under **Article 21(2)–(3)**, objecting to **direct marketing** carries a stronger mechanism: once objected, processing for that marketing purpose stops unconditionally. The right to object must be clearly brought to attention per rules, and systems must enforce it across relevant flows.
 
-**Đừng đánh đồng** quyền phản đối của GDPR với quyền rút sự đồng ý. Đây là hai cơ chế khác nhau, gắn với các căn cứ khác nhau và điều kiện xử lý khác nhau.
+**Do not conflate** the GDPR right to object with the right to withdraw consent. They are two distinct mechanisms tied to different bases and handling conditions.
 
-### 10.3. Quy trình trong phần mềm
+### 10.3. Software Workflow
 
 ~~~mermaid
 sequenceDiagram
-  participant U as Người dùng
+  participant U as User
   participant P as Privacy Request Service
   participant D as Data Owner
   participant S as Security/Operations
-  participant V as Nhà xử lý liên quan
-  U->>P: Phản đối xử lý và nêu bối cảnh nếu cần
-  P->>P: Xác minh, phân loại mục đích và cơ sở xử lý
-  P->>D: Xác định loại phản đối và phạm vi dữ liệu
-  D->>S: Kiểm tra điều kiện, quyền và ngoại lệ theo luật
-  alt Tiếp thị trực tiếp trong phạm vi GDPR
-    D->>V: Dừng xử lý cho mục đích tiếp thị
-    D->>D: Dừng job và hạn chế sử dụng cho tiếp thị
-  else Phản đối xử lý dựa trên điểm f trong bối cảnh khác
-    D->>D: Đánh giá căn cứ cấp thiết hoặc yêu cầu pháp lý
-    D->>V: Đồng bộ kết quả và biện pháp thích hợp
+  participant V as Relevant Processors
+  U->>P: Objects to processing and states context if needed
+  P->>P: Verify, classify purpose and lawful basis
+  P->>D: Determine objection type and data scope
+  D->>S: Check legal conditions, rights, and exceptions
+  alt Direct marketing within GDPR scope
+    D->>V: Halt processing for marketing purpose
+    D->>D: Stop jobs and restrict use for marketing
+  else Objection to point (f) processing in another context
+    D->>D: Assess compelling grounds or legal claims
+    D->>V: Sync outcome and appropriate measures
   end
-  D-->>P: Kết quả, lý do và ngoại lệ phù hợp
-  P-->>U: Phản hồi theo quy trình và thời hạn áp dụng
+  D-->>P: Outcome, rationale, and applicable exceptions
+  P-->>U: Respond per workflow and applicable timelines
 ~~~
 
-Sơ đồ minh họa, không khẳng định mọi yêu cầu đều buộc xóa toàn bộ tài khoản. Một thông tin có thể được dùng cho nhiều mục đích có căn cứ khác nhau; khi dừng một mục đích phải kiểm soát dữ liệu tương ứng và đánh giá việc giữ cho mục đích độc lập, nếu có.
+The diagram is illustrative and does not mean every request forces full account deletion. One piece of information may serve multiple purposes with distinct bases; stopping one purpose requires controlling corresponding data and evaluating retention for independent purposes, if any.
 
-## 11. Từ LIA sang Privacy by Design
+## 11. From LIA to Privacy by Design
 
-LIA là **hồ sơ quyết định**, còn hệ thống phải thực hiện các giới hạn được duyệt qua kiến trúc, code và vận hành.
+An LIA is a **decision record**, while the system must enforce approved boundaries via architecture, code, and operations.
 
-### 11.1. Kiểm soát theo mục đích, không chỉ theo bảng dữ liệu
+### 11.1. Controls by Purpose, Not Just by Table
 
 ~~~mermaid
 flowchart LR
-    U["Người học"] --> GW["API Gateway"]
+    U["Learner"] --> GW["API Gateway"]
     GW --> ACC["Account Service"]
-    ACC --> DB[("Tài khoản / dữ liệu cần thiết")]
+    ACC --> DB[("Accounts / required data")]
     ACC --> SEC["Security Event Processor"]
-    SEC --> LOG[("Kho tín hiệu bảo mật<br/>quyền riêng / TTL")]
-    ACC --> ANA["Analytics Processor<br/>trường đã giảm"]
-    ANA --> WH[("Kho báo cáo tổng hợp")]
-    ACC -. "Không tự động được phép" .-> MKT["Marketing Processor"]
-    PR["Privacy Controls<br/>mục đích / quyền / LIA"] --> SEC
+    SEC --> LOG[("Security signal store<br/>isolated permissions / TTL")]
+    ACC --> ANA["Analytics Processor<br/>reduced fields"]
+    ANA --> WH[("Aggregate reporting store")]
+    ACC -. "Not automatically allowed" .-> MKT["Marketing Processor"]
+    PR["Privacy Controls<br/>purpose / rights / LIA"] --> SEC
     PR --> ANA
     PR --> MKT
     DEL["Data Subject Request Workflow"] --> LOG
@@ -350,23 +350,23 @@ flowchart LR
     DEL --> DB
 ~~~
 
-Một service có quyền đọc database vì nhiệm vụ vận hành **không tự có quyền** tái sử dụng dữ liệu cho marketing, huấn luyện mô hình hoặc cung cấp cho đối tác. Data map phải ghi rõ luồng, mục đích, các trường và bên nhận.
+A service holding database read access for operational duties **does not automatically have the right** to reuse data for marketing, model training, or partner disclosures. Data maps must document flows, purposes, fields, and recipients.
 
-### 11.2. Yêu cầu thiết kế có thể kiểm thử
+### 11.2. Testable Design Requirements
 
-| Lớp | Kiểm soát gợi ý | Bằng chứng kiểm thử |
+| Layer | Suggested Control | Test Evidence |
 | --- | --- | --- |
-| Product | Mục đích rõ; định nghĩa trường/tính năng; thông báo phù hợp | Acceptance criteria, nội dung thông báo được duyệt |
-| Data contract | Allowlist trường theo mục đích, phân loại ID/dữ liệu nhạy cảm | Schema review, kiểm tra payload |
-| Backend | Quyền theo service identity và tác vụ; kiểm tra tài nguyên ở server | Test quyền và truy cập chéo |
-| Event bus | Consumer được duyệt; tránh phát toàn profile; TTL topic/DLQ | Danh mục consumer, cấu hình và log vận hành |
-| Observability | Không log token, mật khẩu, request body nhạy cảm; hạn quyền | Kiểm tra mẫu log và cấu hình |
-| Analytics | Giảm độ chi tiết, nhóm phù hợp, hạn xuất dữ liệu thô | Test bộ lọc, xuất CSV và phép suy luận |
-| Nhà cung cấp | Giới hạn payload, mục đích, thời hạn, nơi xử lý, quyền dữ liệu | Hồ sơ vendor, hợp đồng và đánh giá bảo vệ |
-| Retention | Hạn lưu theo tập/mục đích; dọn cache, log, warehouse và backup | Báo cáo tác vụ xóa, đối soát khi restore |
-| Rights | Nhận, phân loại, thực hiện và phản hồi yêu cầu | Kết quả thực thi ở các service/bên nhận |
+| Product | Clear purpose; defined fields/features; proper notices | Acceptance criteria, approved notice text |
+| Data contract | Field allowlist per purpose, classify IDs/sensitive data | Schema review, payload checks |
+| Backend | Authorization by service identity and task; server-side resource checks | Authorization and cross-access tests |
+| Event bus | Approved consumers; avoid broadcasting full profiles; topic/DLQ TTLs | Consumer inventory, config, and operational logs |
+| Observability | Never log tokens, passwords, sensitive request bodies; restrict access | Sample log inspection and config |
+| Analytics | Reduce granularity, proper grouping, restrict raw exports | Filter tests, CSV exports, and inference checks |
+| Vendors | Limit payloads, purposes, retention, processing regions, data rights | Vendor records, contracts, and safeguard assessments |
+| Retention | Expiry per store/purpose; clean caches, logs, warehouses, backups | Deletion job reports, restore reconciliation |
+| Rights | Intake, classify, execute, and respond to requests | Execution outcomes across services/recipients |
 
-### 11.3. Ví dụ metadata của một hoạt động xử lý
+### 11.3. Sample Processing Activity Metadata
 
 ~~~yaml
 processing_activity: suspicious_login_detection
@@ -427,9 +427,9 @@ governance:
     - changed_risk_profile
 ~~~
 
-Đây là **mẫu tài liệu thiết kế**, không phải cơ chế tự động xác nhận căn cứ pháp lý. Giá trị `pending_approved_assessment` và `approved_policy_required` cần có hồ sơ và quyết định thực tế trước triển khai.
+This is a **design documentation template**, not an automated validator of legal basis. Values like `pending_approved_assessment` and `approved_policy_required` require real documentation and decisions prior to deployment.
 
-### 11.4. Mã giả về kiểm soát
+### 11.4. Control Pseudocode
 
 ~~~text
 function processSecuritySignal(request, data):
@@ -448,142 +448,142 @@ function processSecuritySignal(request, data):
     return OK
 ~~~
 
-Mã giả chỉ biểu thị nguyên tắc. `purpose` do client truyền không được tin một cách mù quáng; phải ràng buộc với service identity, workflow, quyền thực tế và hồ sơ được phê duyệt. Cơ sở pháp lý cũng không thể được đánh giá chỉ bằng một cờ boolean.
+The pseudocode only illustrates principles. Client-supplied `purpose` must never be trusted blindly; it must bind to service identity, workflows, real permissions, and approved records. Nor can a lawful basis be evaluated by a single boolean flag.
 
-## 12. Lưu giữ và xóa: lợi ích đã kết thúc thì sao?
+## 12. Retention and Deletion: What When the Interest Ends?
 
-Một lợi ích đã được đánh giá không cho phép giữ dữ liệu vô thời hạn. Đối với từng hoạt động xử lý, cần xác định:
+An assessed interest does not justify keeping data indefinitely. For each processing activity, specify:
 
-1. **Sự kiện bắt đầu lưu:** khi nào và vì sao dữ liệu được tạo.
-2. **Mục đích đang phục vụ:** hoạt động bảo vệ hoặc vận hành cụ thể.
-3. **Tiêu chí/thời hạn kết thúc:** điều kiện nào chứng minh dữ liệu không còn cần.
-4. **Ngoại lệ hợp lệ:** nghĩa vụ giữ theo luật hoặc yêu cầu pháp lý cần giải quyết, với phạm vi hạn chế.
-5. **Đích xóa/ẩn danh:** DB, log, cache, queue, DLQ, analytics, search, export, backup và nhà xử lý.
-6. **Bằng chứng xử lý:** kết quả các tác vụ, lỗi, retry và giải trình phần còn được giữ.
+1. **Retention start event:** when and why data is created.
+2. **Active purpose served:** the concrete protection or operational activity.
+3. **End criteria/duration:** conditions proving data is no longer needed.
+4. **Valid exceptions:** statutory retention duties or legal claims to resolve, with limited scope.
+5. **Deletion/anonymization targets:** DBs, logs, caches, queues, DLQs, analytics, search, exports, backups, and processors.
+6. **Processing evidence:** job outcomes, errors, retries, and rationale for retained parts.
 
-Ví dụ, lịch sử sự kiện phục vụ điều tra đăng nhập bất thường có thể có một hạn giữ riêng đã được phê duyệt; dashboard tổng hợp không cần sao chép toàn bộ lịch sử đó. Khi phát hiện nhu cầu kéo dài hạn, cần đánh giá lại mục đích, tính cần thiết và tác động.
+For example, event history for anomalous login investigation may have its own approved retention limit; aggregate dashboards do not need to copy that full history. When a need to extend duration emerges, reassess purpose, necessity, and impact.
 
-**Soft delete** chỉ đánh dấu trạng thái và thường chưa giải quyết việc kết thúc lưu trữ. Backup có thể có cơ chế hết hạn khác bản ghi hoạt động; khi khôi phục từ snapshot cũ phải đối soát để không vô tình tái đưa dữ liệu đã được xóa hoặc hạn chế xử lý hợp lệ vào luồng sản phẩm.
+**Soft delete** only marks status and usually does not resolve storage termination. Backups may carry different expiry cycles than live records; when restoring from old snapshots, reconcile to avoid accidentally re-introducing validly deleted or restricted data into production flows.
 
-## 13. LIA không thay thế DPIA/PIA hoặc đánh giá pháp luật khác
+## 13. An LIA Does Not Replace a DPIA/PIA or Other Legal Reviews
 
-**LIA** giải quyết câu hỏi hẹp: trong ngữ cảnh GDPR, ba điều kiện để dùng căn cứ **legitimate interests** có được đáp ứng không?
+An **LIA** answers a narrow question: in the GDPR context, are the three conditions to use the **legitimate interests** basis satisfied?
 
-**PIA/DPIA** xem xét rộng hơn tác động của việc xử lý đối với cá nhân, tính cần thiết/tương xứng và các biện pháp giảm rủi ro; **DPIA có thể bắt buộc** trong trường hợp có nguy cơ cao theo pháp luật áp dụng. Một LIA tốt có thể là đầu vào của DPIA, nhưng **LIA PASS không có nghĩa DPIA PASS hoặc không cần DPIA**.
+A **PIA/DPIA** examines broader processing impact on individuals, necessity/proportionality, and risk mitigations; a **DPIA may be mandatory** in high-risk scenarios under applicable law. A solid LIA can feed into a DPIA, yet **passing an LIA does not mean passing a DPIA or skipping a DPIA**.
 
-| Kiểm tra | Câu hỏi | Kết quả |
+| Check | Question | Outcome |
 | --- | --- | --- |
-| **Đánh giá căn cứ xử lý** | Có điều kiện pháp lý phù hợp cho hoạt động không? | Căn cứ/ngoại lệ rõ và được lập hồ sơ. |
-| **LIA theo GDPR** | Lợi ích, tính cần thiết và cân bằng có đạt không? | Kết luận ba điều kiện và biện pháp bắt buộc. |
-| **PIA/DPIA** | Hậu quả của toàn bộ hoạt động với cá nhân là gì? Có rủi ro cao không? | Biện pháp giảm tác động, rủi ro còn lại và trách nhiệm. |
-| **Threat modeling security** | Hacker, nội gián, lỗi quyền hoặc gián đoạn có thể gây sự cố gì? | Kiểm soát xác thực, mã hóa, phân quyền và phản ứng. |
-| **Đánh giá chia sẻ/chuyển dữ liệu** | Bên nhận, vị trí và luật liên quan cho phép hay cần điều kiện nào? | Phạm vi, hợp đồng, bảo vệ và nghĩa vụ bổ sung. |
+| **Lawful basis assessment** | Is there an appropriate legal condition for the activity? | Clear, documented basis/exception. |
+| **GDPR LIA** | Are interest, necessity, and balancing met? | Three-test conclusion and mandatory safeguards. |
+| **PIA / DPIA** | What are the consequences of the full activity for individuals? Is risk high? | Impact mitigations, residual risk, and accountability. |
+| **Security threat modeling** | What incidents could hackers, insiders, auth bugs, or outages cause? | Auth, encryption, access, and response controls. |
+| **Sharing / transfer review** | Do recipients, locations, and laws allow it or require conditions? | Scope, contracts, safeguards, and extra obligations. |
 
-Một dự án xây hồ sơ hành vi người học quy mô lớn có thể đạt kết quả bảo mật kỹ thuật nhưng vẫn cần đánh giá sâu về kỳ vọng, hậu quả, độ chính xác và quyền của cá nhân. Nếu rủi ro còn lớn, giải pháp có thể là giảm phạm vi, đổi thiết kế hoặc không triển khai.
+A large-scale learner behavioral profiling project may pass technical security checks yet still require deep assessment of expectations, consequences, accuracy, and individual rights. If residual risks remain high, the solution may be reducing scope, redesigning, or not deploying.
 
-## 14. Hồ sơ đánh giá hoàn chỉnh nên ghi những gì?
+## 14. What Should a Complete Assessment Record Document?
 
-Một **LIA record** hữu ích cho kỹ sư, Product và người kiểm tra sau này có thể gồm:
+A useful **LIA record** for engineers, Product, and future reviewers can include:
 
-| Mục | Nội dung cần ghi |
+| Section | Contents to Record |
 | --- | --- |
-| ID và phiên bản | Mã hoạt động, ngày, bản mô tả thay đổi và chủ sở hữu. |
-| Phạm vi pháp lý | Khu vực pháp lý nào áp dụng, vì sao có thể xem xét Điều 6(1)(f) hoặc căn cứ khác. |
-| Lợi ích | Mục đích cụ thể; lợi ích của ai; bằng chứng nhu cầu hiện tại. |
-| Hoạt động xử lý | Nguồn, loại dữ liệu, người có dữ liệu, kỹ thuật biến đổi, đầu ra và người nhận. |
-| Tính cần thiết | Lý do từng trường và tần suất; phương án ít xâm phạm được so sánh, kết quả thử. |
-| Cân bằng | Kỳ vọng hợp lý, đặc điểm đối tượng, tác động, quyền, tự do, biện pháp giảm rủi ro. |
-| Dữ liệu nhạy cảm/trẻ em | Điều kiện bổ sung và phân tích chuyên biệt nếu liên quan. |
-| Minh bạch và quyền | Nội dung thông báo, kênh tiếp nhận phản đối, quy trình thực thi và thời hạn áp dụng. |
-| Chia sẻ và nơi lưu | Mỗi service, vendor, bản sao, vùng xử lý, retention, cơ chế xóa. |
-| Kết luận | Có đạt ba điều kiện không; những việc phải hoàn tất trước triển khai; rủi ro còn lại. |
-| Phê duyệt | Người chịu trách nhiệm, ý kiến Privacy/Legal và điều kiện theo dõi. |
-| Thay đổi cần review lại | Mục đích mới, trường mới, tăng độ chi tiết, dữ liệu trẻ em, vendor mới, lưu lâu hơn. |
+| ID and version | Activity ID, date, changelog description, and owner. |
+| Legal scope | Which jurisdictions apply, why Article 6(1)(f) or another basis may be considered. |
+| Interest | Specific purpose; whose interest; evidence of present need. |
+| Processing activity | Sources, data categories, data subjects, transformation techniques, outputs, and recipients. |
+| Necessity | Rationale per field and frequency; compared less intrusive options, test results. |
+| Balancing | Reasonable expectations, subject characteristics, impacts, rights, freedoms, risk mitigations. |
+| Sensitive data / children | Additional conditions and specialized analysis if relevant. |
+| Transparency and rights | Notice content, objection intake channel, execution workflow, and applicable timelines. |
+| Sharing and storage | Every service, vendor, copy, processing region, retention, deletion mechanism. |
+| Conclusion | Whether the three conditions pass; tasks required before launch; residual risk. |
+| Approval | Accountable owner, Privacy/Legal input, and monitoring conditions. |
+| Review triggers | New purpose, new fields, higher granularity, children's data, new vendor, longer retention. |
 
-**Minh họa cách ghi một quyết định:** “Chỉ triển khai luồng phát hiện đăng nhập đáng ngờ sau khi đã giới hạn dữ liệu vào sự kiện thất bại và tín hiệu nguồn cần thiết, tách khỏi marketing, đặt retention và hoàn thành đánh giá LIA/luật áp dụng. Bất kỳ thay đổi nào về mục đích, mức chi tiết hoặc bên nhận phải được đánh giá lại.”
+**Sample decision wording:** "Deploy suspicious login detection flow only after restricting data to failed events and necessary source signals, isolating from marketing, setting retention, and completing LIA/applicable law reviews. Any change to purpose, granularity, or recipients requires reassessment."
 
-Không dùng mô tả trên như văn bản phê duyệt cho hệ thống thực tế; hồ sơ phải được điền và xác nhận bởi người có trách nhiệm.
+Do not treat the sample wording above as real system approval; records must be filled out and confirmed by accountable persons.
 
-## 15. Anti-pattern: những ngộ nhận cần tránh
+## 15. Anti-Patterns: Misconceptions to Avoid
 
-| Ngộ nhận | Vì sao sai | Cách sửa |
+| Misconception | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| “Cứ có lợi ích kinh doanh là legitimate interests.” | Lợi ích phải hợp pháp, cụ thể, cần thiết và vượt qua cân bằng. | Viết LIA đầy đủ theo luật áp dụng. |
-| “Người dùng không phản đối nên mặc nhiên đồng ý.” | Im lặng không tự tạo sự đồng ý; quyền phản đối là cơ chế khác. | Xác định căn cứ riêng và thực hiện nghĩa vụ minh bạch/quyền. |
-| “Mã hóa dữ liệu là đủ.” | Bảo mật không chứng minh mục đích và tính cần thiết. | Kiểm tra từng trường, thời hạn, bên nhận và tác động. |
-| “Không cần LIA nếu mục đích là phòng gian lận.” | Không mục đích thông thường nào tự động đạt ba điều kiện. | Đánh giá loại gian lận, biện pháp ít dữ liệu hơn và hậu quả. |
-| “LIA dùng được ở mọi quốc gia.” | Hệ thống căn cứ xử lý khác nhau. | Xác định luật áp dụng, đặc biệt phân biệt GDPR và Việt Nam. |
-| “Có LIA thì không cần hỏi người dùng điều gì.” | Còn nghĩa vụ thông báo, quyền phản đối và luật chuyên ngành. | Thiết kế giao diện, kênh yêu cầu và kiểm soát thực tế. |
-| “LIA cho cả database, muốn dùng mục đích nào cũng được.” | Đánh giá phải gắn với hoạt động, mục đích và mức xử lý cụ thể. | Tạo hồ sơ theo luồng và review khi thay mục đích. |
-| “Được xử lý log an ninh thì cũng được dùng cho marketing.” | Mục đích và tác động thay đổi đáng kể. | Phân tách luồng; đánh giá mới trước khi tái sử dụng. |
-| “Dữ liệu băm không còn là dữ liệu cá nhân.” | Mã băm có thể liên kết hoặc suy ra danh tính. | Đánh giá khả năng nhận diện lại trong bối cảnh. |
-| “Dữ liệu trẻ em cũng cân bằng giống người lớn.” | Có yêu cầu và mức bảo vệ riêng, quyền trẻ em được chú trọng. | Đánh giá nhóm dễ bị tổn thương và giới hạn xử lý. |
-| “Chỉ cần luật cho phép, không cần retention.” | Hợp lệ về căn cứ không loại bỏ giới hạn lưu trữ. | Có chính sách giữ và xóa các bản sao. |
+| "Any business interest counts as legitimate interests." | Interest must be lawful, specific, necessary, and pass balancing. | Write a full LIA under applicable law. |
+| "User did not object, so they consented." | Silence does not create consent; the right to object is a separate mechanism. | Determine a proper basis and fulfill transparency/rights obligations. |
+| "Encrypting data is enough." | Security does not prove purpose or necessity. | Review every field, duration, recipient, and impact. |
+| "No LIA needed if the goal is fraud prevention." | No ordinary purpose passes the three tests automatically. | Assess fraud type, lower-data measures, and consequences. |
+| "An LIA works in every country." | Lawful basis systems vary. | Determine applicable law, especially distinguishing GDPR and Vietnam. |
+| "With an LIA, no need to tell users anything." | Notice duties, right to object, and sector laws still apply. | Design UI notices, request channels, and real controls. |
+| "LIA for the whole database; use for any purpose." | Assessment must bind to specific activity, purpose, and processing level. | Document per flow and review upon purpose changes. |
+| "Allowed to process security logs means allowed for marketing." | Purpose and impact change substantially. | Segregate flows; run fresh assessment before reuse. |
+| "Hashed data is no longer personal data." | Hashes can still link or reveal identity. | Assess re-identification likelihood in context. |
+| "Children's data balances the same as adults'." | Children carry dedicated protections and heightened weight on rights. | Assess vulnerable groups and restrict processing. |
+| "As long as law allows it, no retention needed." | Valid basis does not remove storage limitation. | Maintain retention and copy deletion policies. |
 
-## 16. Bài tập tình huống: ba mục đích, một tập dữ liệu
+## 16. Case Study Exercise: Three Purposes, One Dataset
 
-**Bối cảnh:** nền tảng quản lý khóa học đã thu thập `account_id`, `login_at`, `ip_source`, `lesson_progress` và `email` cho các chức năng vận hành. Nhóm Product đề xuất thêm ba luồng:
+**Context:** A course management platform already collects `account_id`, `login_at`, `ip_source`, `lesson_progress`, and `email` for operational features. Product proposes three new flows:
 
-- **Luồng A:** phát hiện đăng nhập bất thường để hạn chế chiếm đoạt tài khoản, dựa trên các sự kiện thất bại trong cửa sổ ngắn.
-- **Luồng B:** gửi email quảng cáo khóa học của đối tác dựa trên từng lần người học đăng nhập.
-- **Luồng C:** công bố tỷ lệ lỗi đăng nhập theo tháng và nhóm thiết bị, không cần thông tin mức cá nhân.
+- **Flow A:** Detect anomalous logins to curb account takeover, based on failed events in a short window.
+- **Flow B:** Email ads for partner courses triggered by each learner login.
+- **Flow C:** Publish monthly login error rates by device group, needing no individual-level info.
 
-### 16.1. Câu hỏi cho người học
+### 16.1. Questions for Learners
 
-1. Mỗi luồng có **lợi ích** và **mục đích cụ thể** gì?
-2. Trong bối cảnh GDPR, luồng nào có thể được **đem ra đánh giá** theo Điều 6(1)(f)? Có luồng nào tự động đạt không?
-3. Vì sao luồng B không thể mặc nhiên dựa vào lợi ích bảo mật của luồng A?
-4. Luồng C có thể tính từ tín hiệu ít định danh hơn không? Có khả năng tái nhận diện qua nhóm quá nhỏ không?
-5. Nếu người học phản đối tiếp thị trực tiếp theo Điều 21 GDPR, hệ thống cần xử lý những đích nào?
-6. Nếu triển khai ở Việt Nam, vì sao không thể dùng một LIA GDPR thay kết luận về Điều 19 Luật BVDLCN?
-7. Những tình huống nào đòi hỏi đánh giá tác động và rà soát dữ liệu trẻ em, nhà cung cấp ngoài, log/backup?
-8. Nếu nhóm muốn giữ raw log hai năm, cần chứng minh gì về sự cần thiết, cân bằng, mục đích và thời gian giữ?
+1. What are the **interest** and **specific purpose** of each flow?
+2. In a GDPR context, which flow can be **brought forward for evaluation** under Article 6(1)(f)? Does any flow pass automatically?
+3. Why can Flow B not automatically piggyback on Flow A's security interest?
+4. Can Flow C be computed from less-identifying signals? Is there a re-identification risk via small cohorts?
+5. If a learner objects to direct marketing under GDPR Article 21, which targets must the system handle?
+6. If deployed in Vietnam, why can a GDPR LIA not substitute for an assessment under Article 19 of the PDPL?
+7. Which scenarios trigger an impact assessment and reviews of children's data, external vendors, and logs/backups?
+8. If the team wants to keep raw logs for two years, what must be demonstrated regarding necessity, balancing, purpose, and retention?
 
-### 16.2. Gợi ý giải quyết
+### 16.2. Suggested Solutions
 
-**Luồng A:** mục đích chống chiếm đoạt tài khoản cụ thể và có thể là ứng viên đánh giá legitimate interests khi GDPR áp dụng. Phải chứng minh từng trường cần thiết, hậu quả khóa nhầm, quyền, thông báo và giới hạn retention. Ở Việt Nam, xem điều kiện pháp luật Việt Nam, không suy từ LIA.
+**Flow A:** Anti-account-takeover purpose is specific and a candidate for legitimate interests evaluation when GDPR applies. Must prove necessity per field, false-lockout harm, rights, notices, and retention limits. In Vietnam, review Vietnamese statutory conditions rather than inferring from an LIA.
 
-**Luồng B:** mục đích tiếp thị khác với bảo vệ tài khoản; người học có thể không dự đoán việc dùng IP/giờ đăng nhập cho nhắm quảng cáo. Phải đánh giá căn cứ, bối cảnh, tính cần thiết, luật chuyên ngành và quyền. Khi cá nhân phản đối tiếp thị trực tiếp trong phạm vi GDPR, phải ngừng xử lý cho mục đích đó, kể cả phối hợp nhà cung cấp liên quan.
+**Flow B:** Marketing purpose differs from account protection; learners likely do not expect IP/login timestamps to trigger ad targeting. Must assess basis, context, necessity, sector laws, and rights. When an individual objects to direct marketing within GDPR scope, halt processing for that purpose, coordinating with relevant vendors.
 
-**Luồng C:** có thể dùng thống kê số sự kiện lỗi theo tháng ở vùng kiểm soát rồi xuất báo cáo tổng hợp, hạn chế bản ghi cá nhân ở đích. Tuy nhiên, số đếm nhóm nhỏ hoặc nhiều bộ lọc có thể làm lộ thông tin; cần kiểm tra nguy cơ tái nhận diện và điều kiện xử lý phù hợp.
+**Flow C:** Can aggregate failure counts per month in a controlled zone and output aggregate reports, restricting individual records at the destination. However, small cell counts or multiple filters can leak info; verify re-identification risk and appropriate processing conditions.
 
-**Luồng dữ liệu cần lập bản đồ:** Account/Login Service, Gateway, log/trace, Security Analytics, Event Broker, DLQ, Marketing Service, nhà cung cấp email, dashboard, warehouse, backup và các bản xuất CSV. Gắn mỗi nơi nhận với mục đích và thời hạn xử lý.
+**Data flows to map:** Account/Login Service, Gateway, logs/traces, Security Analytics, Event Broker, DLQ, Marketing Service, email provider, dashboards, warehouses, backups, and CSV exports. Bind each destination to its purpose and retention period.
 
-**Kết luận học tập:** không có “một lần phê duyệt cho mọi luồng”. Lợi ích, tính cần thiết, hậu quả và điều kiện pháp lý phải được xem theo **từng hoạt động và từng mục đích**.
+**Learning conclusion:** There is no "single approval for all flows." Interests, necessity, consequences, and legal conditions must be reviewed **per activity and per purpose**.
 
-## 17. Checklist trước khi triển khai xử lý vì lợi ích hợp pháp
+## 17. Pre-Deployment Checklist for Processing on Legitimate Interests
 
-### Phạm vi pháp lý và lợi ích
+### Legal Scope and Interest
 
-- [ ] Đã xác định luật áp dụng và cơ sở/ngoại lệ thực sự có thể dùng; **không mặc định GDPR áp dụng tại Việt Nam**.
-- [ ] Với GDPR, đã mô tả rõ lợi ích hợp pháp, người hưởng lợi, mục đích cụ thể và bằng chứng nhu cầu hiện tại.
-- [ ] Đã xét liệu hoạt động thuộc một căn cứ khác hoặc bị giới hạn bởi quy tắc riêng về cơ quan công quyền, dữ liệu đặc biệt, trẻ em, marketing hay không.
-- [ ] Đã kiểm tra luật truyền thông điện tử/cookie và điều kiện khác nếu hoạt động liên quan.
+- [ ] Identified applicable law and genuinely usable bases/exceptions; **do not assume GDPR applies in Vietnam**.
+- [ ] For GDPR, clearly documented legitimate interest, beneficiary, specific purpose, and evidence of present need.
+- [ ] Checked whether the activity belongs under another basis or is restricted by rules on public authorities, special data, children, or marketing.
+- [ ] Verified e-communications/cookie laws and other conditions if applicable.
 
-### Tính cần thiết và cân bằng
+### Necessity and Balancing
 
-- [ ] Đã chứng minh cần xử lý dữ liệu cá nhân, từng trường, tần suất và thời gian giữ.
-- [ ] Đã so sánh cách ít xâm phạm hơn: không thu thập, tổng hợp, làm thô, xử lý tại nguồn hoặc giảm bản sao.
-- [ ] Đã phân tích kỳ vọng hợp lý của cá nhân trong bối cảnh thu thập.
-- [ ] Đã xem tác động đối với trẻ em, nhóm dễ tổn thương, quyết định tự động và sai lệch mô hình.
-- [ ] Đã đánh giá biện pháp giảm rủi ro, rủi ro còn lại và kết luận ba điều kiện LIA nếu dùng điểm (f).
+- [ ] Proved necessity of processing personal data, each field, frequency, and retention duration.
+- [ ] Compared less intrusive alternatives: non-collection, aggregation, coarsening, edge processing, or reducing copies.
+- [ ] Analyzed reasonable expectations of individuals in the collection context.
+- [ ] Checked impacts on children, vulnerable groups, automated decisions, and model bias.
+- [ ] Evaluated risk mitigations, residual risk, and three-test LIA conclusions if relying on point (f).
 
-### Hệ thống và vận hành
+### Systems and Operations
 
-- [ ] Mục đích, trường và bên nhận đã thể hiện trong data map, hợp đồng API/event và quyền hệ thống.
-- [ ] Thông báo quyền riêng tư phản ánh đúng hoạt động xử lý và lợi ích được viện dẫn khi luật yêu cầu.
-- [ ] Có kênh và quy trình phản đối/giới hạn phù hợp; đặc biệt ngừng xử lý tiếp thị trực tiếp sau phản đối khi GDPR áp dụng.
-- [ ] Có retention, xóa/ẩn danh, kiểm soát log, cache, analytics, backup và bên xử lý liên quan.
-- [ ] Đã đánh giá tác động PIA/DPIA và nghĩa vụ chia sẻ/chuyển dữ liệu nếu cần.
-- [ ] Đã ghi quyết định, người phê duyệt, điều kiện phát hành và trigger đánh giá lại khi có thay đổi.
+- [ ] Purposes, fields, and recipients reflected in data maps, API/event contracts, and system permissions.
+- [ ] Privacy notices accurately reflect processing activities and invoked interests where legally required.
+- [ ] Appropriate objection/restriction channels and workflows exist; specifically halt direct marketing after objection where GDPR applies.
+- [ ] Retention, deletion/anonymization, and controls over logs, caches, analytics, backups, and processors exist.
+- [ ] Evaluated PIA/DPIA and data sharing/transfer obligations if needed.
+- [ ] Documented decisions, approvers, release conditions, and reassessment triggers upon changes.
 
-## Tài liệu tham khảo và đối chiếu pháp lý
+## Legal References and Cross-Checks
 
-- **GDPR — Quy định (EU) 2016/679:** [Điều 5, Điều 6, Điều 9, Điều 13–14, Điều 21 và các điều liên quan](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/). Điều 6(1)(f) là căn cứ legitimate interests; Điều 21 quy định quyền phản đối.
-- **European Data Protection Board (EDPB):** [Guidelines 1/2024 on processing of personal data based on Article 6(1)(f) GDPR — bản 2.0, thông tin cập nhật 10/11/2026](https://www.edpb.europa.eu/documents/guideline/guidelines-12024-on-processing-of-personal-data-based-on-article-61f-gdpr_en). Hướng dẫn nhấn mạnh ba điều kiện tích lũy, đánh giá trước khi xử lý và ghi hồ sơ.
-- **Việt Nam:** [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 — Công báo Chính phủ](https://congbao.chinhphu.vn/tai-ve-van-ban-so-91-2025-qh15-45578-57730?format=pdf), đặc biệt Điều 9 và Điều 19. [Giới thiệu chính thức về các trường hợp không cần sự đồng ý](https://xaydungchinhsach.chinhphu.vn/cac-truong-hop-xu-ly-du-lieu-ca-nhan-khong-can-su-dong-y-cua-chu-the-du-lieu-119250725163811636.htm).
-- Việc áp dụng thực tế còn phụ thuộc quy định chi tiết, pháp luật chuyên ngành, thời điểm xử lý, loại dữ liệu, chủ thể và nơi xử lý; cần kiểm tra văn bản và hướng dẫn có hiệu lực tại thời điểm triển khai.
+- **GDPR — Regulation (EU) 2016/679:** [Articles 5, 6, 9, 13–14, 21, and related articles](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/). Article 6(1)(f) is the legitimate interests basis; Article 21 governs the right to object.
+- **European Data Protection Board (EDPB):** [Guidelines 1/2024 on processing of personal data based on Article 6(1)(f) GDPR — version 2.0, updated 10/11/2026](https://www.edpb.europa.eu/documents/guideline/guidelines-12024-on-processing-of-personal-data-based-on-article-61f-gdpr_en). The guidelines emphasize three cumulative conditions, pre-processing assessment, and documentation.
+- **Vietnam:** [Personal Data Protection Law No. 91/2025/QH15 — Government Official Gazette](https://congbao.chinhphu.vn/tai-ve-van-ban-so-91-2025-qh15-45578-57730?format=pdf), especially Articles 9 and 19. [Official introduction on cases not requiring consent](https://xaydungchinhsach.chinhphu.vn/cac-truong-hop-xu-ly-du-lieu-ca-nhan-khong-can-su-dong-y-cua-chu-the-du-lieu-119250725163811636.htm).
+- Practical application also depends on implementing decrees, sector laws, processing timing, data types, data subjects, and processing locations; verify effective texts and guidance at deployment time.
 
-## Ghi nhớ
+## Key Takeaways
 
-**“Có lợi ích hợp pháp” không đồng nghĩa “được phép xử lý dữ liệu cá nhân”.** Khi GDPR áp dụng, tổ chức phải chứng minh đồng thời **lợi ích hợp pháp cụ thể, tính cần thiết của việc xử lý và kết quả cân bằng không để quyền/lợi ích của cá nhân được ưu tiên hơn**, đồng thời thực hiện minh bạch, quyền và các nghĩa vụ liên quan. Với Việt Nam, phải áp dụng **những trường hợp và điều kiện thực tế của pháp luật Việt Nam**, không sao chép căn cứ GDPR. Một thiết kế Privacy by Design tốt biến đánh giá đó thành dữ liệu tối thiểu, quyền truy cập theo mục đích, luồng chia sẻ được kiểm soát, thời hạn lưu giữ/xóa rõ ràng và khả năng giải trình trong toàn bộ vòng đời dữ liệu cá nhân.
+**"Having a legitimate interest" does not mean "permitted to process personal data."** When GDPR applies, the organization must concurrently prove a **specific legitimate interest, necessity of processing, and a balancing outcome where individual rights/interests do not override**, alongside transparency, rights, and related obligations. In Vietnam, apply the **actual cases and conditions of Vietnamese law**, rather than copying GDPR bases. Sound Privacy by Design translates that assessment into minimal data, purpose-scoped access rights, controlled sharing flows, clear retention/deletion limits, and accountability across the entire personal data lifecycle.

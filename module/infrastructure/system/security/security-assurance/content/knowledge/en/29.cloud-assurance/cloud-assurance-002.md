@@ -1,169 +1,169 @@
-# Shared responsibility trong Cloud Assurance
+# Shared Responsibility in Cloud Assurance
 
-Khi đưa một hệ thống lên cloud, tổ chức không chuyển toàn bộ trách nhiệm bảo mật cho nhà cung cấp. Nhà cung cấp dịch vụ đám mây (*Cloud Service Provider*, CSP) bảo vệ những thành phần và hoạt động thuộc phạm vi họ kiểm soát; khách hàng vẫn chịu trách nhiệm về cách sử dụng dịch vụ, dữ liệu, định danh, cấu hình và những phần mềm do mình triển khai. **Shared responsibility** là mô hình phân định những nghĩa vụ đó, bao gồm các điểm giao nhau cần phối hợp giữa hai bên.
+When moving a system to the cloud, an organization does not transfer all security responsibility to the provider. The Cloud Service Provider (*CSP*) protects the components and operations within the scope they control; the customer remains responsible for how the service is used, data, identities, configurations, and the software they deploy. **Shared responsibility** is the model that defines those obligations, including the overlapping areas that require coordination between both parties.
 
-Trong **security assurance**, biết “ai chịu trách nhiệm” mới là bước đầu. Tổ chức phải chứng minh bằng bằng chứng phù hợp rằng từng biện pháp kiểm soát (*security control*) đã được triển khai, hoạt động hiệu quả và có người xử lý khi phát hiện sai lệch. Một chứng nhận của CSP không thay thế được việc kiểm tra cấu hình tài khoản cloud của khách hàng; ngược lại, quét cấu hình phía khách hàng không kiểm chứng được toàn bộ kiểm soát bên trong trung tâm dữ liệu của CSP.
+In **security assurance**, knowing "who is responsible" is only the first step. The organization must prove with appropriate evidence that each *security control* has been implemented, operates effectively, and has an owner to handle deviations when detected. A CSP certification does not replace inspecting the customer's cloud account configuration; conversely, scanning customer-side configuration cannot verify all controls inside the CSP's datacenters.
 
-Sau bài học này, người học có thể xác định ranh giới trách nhiệm theo IaaS, PaaS, SaaS; lập ma trận trách nhiệm đến cấp kiểm soát; thu thập bằng chứng từ cả hai phía; và vận hành quy trình đánh giá, giám sát, khắc phục trong suốt vòng đời dịch vụ.
+After this lesson, learners can identify responsibility boundaries across IaaS, PaaS, and SaaS; build a responsibility matrix down to the control level; collect evidence from both sides; and operate an assessment, monitoring, and remediation process throughout the service lifecycle.
 
-## 1. Hiểu đúng về ranh giới trách nhiệm
+## 1. Understanding Responsibility Boundaries Correctly
 
-Một cách diễn đạt thường dùng là:
+A commonly used phrasing is:
 
-- **Security *of* the cloud**: CSP bảo vệ cơ sở hạ tầng, nền tảng và các thành phần họ vận hành theo phạm vi dịch vụ đã cam kết.
-- **Security *in* the cloud**: khách hàng bảo vệ ứng dụng, dữ liệu, danh tính, cấu hình và những tài nguyên mình được quyền quản lý.
+- **Security *of* the cloud**: the CSP protects the infrastructure, platform, and components they operate within the committed service scope.
+- **Security *in* the cloud**: the customer protects applications, data, identities, configurations, and the resources they have the authority to manage.
 
-Đây là quy tắc định hướng, không phải ranh giới pháp lý hoặc kỹ thuật áp dụng giống nhau cho mọi sản phẩm. Chẳng hạn, CSP có thể vận hành dịch vụ quản lý khóa mã hóa, nhưng khách hàng vẫn phải quản lý chính sách cho phép sử dụng khóa, quyền quản trị và vòng đời khóa theo lựa chọn dịch vụ. Một cơ chế kiểm soát có thể có **nhiều phần việc do các bên khác nhau thực hiện**.
+This is a guiding rule, not a legal or technical boundary that applies identically to every product. For example, the CSP may operate an encryption key management service, yet the customer must still manage key usage policies, administrative permissions, and key lifecycle according to the chosen service option. A single control mechanism may have **multiple tasks performed by different parties**.
 
-Cần phân biệt bốn khái niệm:
+Four concepts must be distinguished:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| **Trách nhiệm** (*responsibility*) | Bên nào phải thực hiện hoặc cung cấp điều gì? | CSP bảo trì máy chủ vật lý; khách hàng cấu hình quyền truy cập vào kho dữ liệu. |
-| **Trách nhiệm giải trình** (*accountability*) | Ai phải bảo đảm kết quả cuối cùng được kiểm soát và chấp nhận rủi ro? | Chủ sở hữu hệ thống của tổ chức chịu trách nhiệm trước bộ phận quản trị về việc dùng cloud an toàn. |
-| **Quyền kiểm soát** (*control/authority*) | Bên nào thực sự có khả năng thay đổi cấu hình hoặc vận hành thành phần? | Khách hàng chỉnh được chính sách IAM, nhưng không vá được hệ điều hành của máy chủ vật lý CSP. |
-| **Bằng chứng assurance** (*assurance evidence*) | Dựa vào đâu để đánh giá nghĩa vụ đã được đáp ứng? | Báo cáo kiểm toán CSP trong phạm vi liên quan, cấu hình IAM xuất từ API, kết quả kiểm tra truy cập. |
+| **Responsibility** | Which party must perform or provide what? | The CSP maintains physical servers; the customer configures access permissions to the data store. |
+| **Accountability** | Who must ensure the final outcome is controlled and accept the risk? | The organization's system owner is accountable to governance for using the cloud securely. |
+| **Control / authority** | Which party actually has the capability to change configurations or operate the component? | The customer can edit IAM policies, but cannot patch the OS of the CSP's physical host. |
+| **Assurance evidence** | Based on what can obligations be assessed as met? | CSP audit reports within the relevant scope, IAM configurations exported via API, access test results. |
 
-Một yêu cầu có thể là trách nhiệm phối hợp nhưng vẫn cần **chia thành các nghĩa vụ nhỏ có chủ sở hữu rõ ràng**. Ví dụ, yêu cầu “chỉ người được phép mới truy cập dữ liệu” bao gồm bảo vệ hạ tầng của CSP, thực thi chính sách truy cập của dịch vụ và phân quyền người dùng do khách hàng quản lý. Ghi chung “hai bên cùng chịu trách nhiệm” sẽ khiến kiểm soát khó được thực thi và kiểm tra.
+A requirement can be a coordinated responsibility while still needing to be **broken down into smaller obligations with clear owners**. For example, the requirement "only authorized persons may access data" includes protecting the CSP's infrastructure, enforcing the service's access policy, and managing user authorization on the customer side. Simply writing "both parties are jointly responsible" makes the control difficult to enforce and verify.
 
-### Trách nhiệm thay đổi theo những gì?
+### What Does Responsibility Depend On?
 
-Trước khi phân công, phải xác định **dịch vụ cụ thể**, mô hình triển khai, tính năng bật/tắt, vùng lưu trữ dữ liệu, hợp đồng/SLA, các tùy chọn managed, phương thức mã hóa và bên thứ ba tham gia. Cùng là “database trên cloud” nhưng trách nhiệm vá hệ điều hành của máy ảo tự quản trị khác với trách nhiệm vá nền tảng của dịch vụ cơ sở dữ liệu được quản lý.
+Before assigning responsibilities, you must identify the **specific service**, deployment model, enabled/disabled features, data storage regions, contracts/SLAs, managed options, encryption methods, and involved third parties. Both may be called a "cloud database," yet OS patching responsibility for a self-managed VM differs from platform patching responsibility for a managed database service.
 
-Nhà cung cấp có thể sử dụng nhà thầu phụ (*subservice organization*); tổ chức sử dụng cloud cũng có thể thuê một nhà cung cấp dịch vụ quản trị (*managed service provider*, MSP). Việc thuê ngoài hoạt động không tự động xóa trách nhiệm giải trình của tổ chức. Phải ghi rõ nghĩa vụ trong hợp đồng và kiểm tra bằng chứng từ chuỗi cung ứng liên quan.
+A provider may use subcontractors (*subservice organizations*); a cloud-consuming organization may also hire a *managed service provider* (MSP). Outsourcing operations does not automatically remove the organization's accountability. Obligations must be clearly documented in contracts and verified with evidence from the relevant supply chain.
 
-## 2. Phân chia điển hình theo IaaS, PaaS và SaaS
+## 2. Typical Division Across IaaS, PaaS, and SaaS
 
-| Lớp hoặc hoạt động | IaaS: máy ảo, mạng ảo, đĩa | PaaS: runtime / database được quản lý | SaaS: ứng dụng hoàn chỉnh |
+| Layer or activity | IaaS: virtual machines, virtual networks, disks | PaaS: managed runtime / database | SaaS: complete application |
 |---|---|---|---|
-| Trung tâm dữ liệu, thiết bị vật lý, nền tảng ảo hóa | CSP vận hành và bảo vệ | CSP vận hành và bảo vệ | CSP vận hành và bảo vệ |
-| Hệ điều hành và phần mềm hệ thống | Khách hàng quản trị, vá OS của VM; CSP bảo vệ host | CSP thường quản lý OS/runtime nằm trong dịch vụ; khách hàng quản lý thành phần được phép cấu hình | CSP quản lý hạ tầng và ứng dụng SaaS |
-| Mã nguồn ứng dụng và thư viện | Khách hàng | Khách hàng đối với ứng dụng tự triển khai; CSP đối với thành phần nền tảng | CSP đối với sản phẩm SaaS; khách hàng đối với mã tích hợp, script và tiện ích bổ sung do mình quản lý |
-| Cấu hình mạng và điểm truy cập | Khách hàng cấu hình security group, tuyến mạng, firewall ảo; CSP bảo vệ mạng nền tảng | CSP bảo vệ mạng nền tảng; khách hàng thiết lập public/private endpoint, ACL và kết nối được cung cấp | CSP bảo vệ mạng ứng dụng; khách hàng cấu hình các tùy chọn truy cập, thiết bị, tích hợp khi dịch vụ hỗ trợ |
-| Tài khoản, định danh và quyền | CSP bảo vệ dịch vụ IAM; khách hàng cấp quyền, MFA, vòng đời tài khoản | Tương tự; bổ sung danh tính ứng dụng và quyền truy cập dịch vụ | CSP thực thi cơ chế đăng nhập/ủy quyền của sản phẩm; khách hàng quản lý người dùng, nhóm, SSO/MFA và quyền trong tenant |
-| Dữ liệu, phân loại, chia sẻ, lưu giữ | Khách hàng quyết định chính sách và cấu hình bảo vệ | Khách hàng quyết định chính sách và tùy chọn dịch vụ; CSP vận hành thành phần dữ liệu được quản lý | Khách hàng chịu trách nhiệm chính sách dữ liệu, chia sẻ và thời hạn lưu giữ trong các giới hạn tính năng/hợp đồng |
-| Ghi log, sao lưu và khôi phục | CSP cung cấp khả năng theo dịch vụ; khách hàng bật, cấu hình, giám sát và thử khôi phục phần mình quản lý | Trách nhiệm chia theo dịch vụ, cấp hỗ trợ và chính sách retention đã chọn | Phụ thuộc tính năng, hợp đồng và phạm vi xuất dữ liệu; khách hàng vẫn phải xác định yêu cầu và kiểm tra khả năng đáp ứng |
+| Datacenters, physical equipment, virtualization platform | CSP operates and protects | CSP operates and protects | CSP operates and protects |
+| Operating system and system software | Customer administers and patches the VM OS; CSP protects the host | CSP typically manages the OS/runtime included in the service; customer manages configurable components | CSP manages the infrastructure and SaaS application |
+| Application source code and libraries | Customer | Customer for self-deployed applications; CSP for platform components | CSP for the SaaS product; customer for self-managed integration code, scripts, and add-ons |
+| Network configuration and access points | Customer configures security groups, network routes, virtual firewalls; CSP protects the underlying network | CSP protects the underlying network; customer sets up public/private endpoints, ACLs, and provided connectivity | CSP protects the application network; customer configures access, device, and integration options where supported by the service |
+| Accounts, identities, and permissions | CSP protects the IAM service; customer assigns permissions, MFA, and account lifecycle | Similar; plus application identities and service access permissions | CSP enforces the product's login/authorization mechanisms; customer manages users, groups, SSO/MFA, and permissions within the tenant |
+| Data, classification, sharing, retention | Customer decides policies and protection configurations | Customer decides policies and service options; CSP operates the managed data component | Customer remains responsible for data policies, sharing, and retention periods within feature/contract limits |
+| Logging, backup, and recovery | CSP provides capabilities per service; customer enables, configures, monitors, and tests recovery for what they manage | Responsibility split by service, support tier, and selected retention policy | Depends on features, contract, and data export scope; customer must still define requirements and verify capability to meet them |
 
-**Lưu ý:** Bảng nêu xu hướng điển hình, không phải cam kết của một CSP. Ví dụ “managed database” có thể được CSP vá engine trong phạm vi nhất định, nhưng khách hàng vẫn phải cấu hình truy cập, tham số bảo mật, mức phiên bản được phép, lịch bảo trì và kiểm tra ảnh hưởng đến ứng dụng. Quyết định cuối cùng phải dựa trên tài liệu trách nhiệm **của chính dịch vụ** và điều khoản có hiệu lực.
+**Note:** This table illustrates typical trends, not a commitment by any specific CSP. For example, a "managed database" may have its engine patched by the CSP within a defined scope, yet the customer must still configure access, security parameters, allowed version levels, maintenance windows, and test application impact. Final decisions must be based on the responsibility documentation **of the exact service** and the terms in effect.
 
-Quy tắc thực hành là: **mức trừu tượng hóa dịch vụ càng cao thì CSP thường vận hành nhiều lớp kỹ thuật hơn**, nhưng nghĩa vụ quản trị dữ liệu, phân quyền người dùng, đánh giá rủi ro và tuân thủ của khách hàng vẫn tồn tại.
+The practical rule is: **the higher the level of service abstraction, the more technical layers the CSP typically operates**, yet the customer's obligations for data governance, user authorization, risk assessment, and compliance still remain.
 
-## 3. Chuyển mô hình trách nhiệm thành kiểm soát có thể kiểm chứng
+## 3. Turning the Responsibility Model into Verifiable Controls
 
-Một sơ đồ IaaS/PaaS/SaaS chưa đủ để đánh giá assurance. Cần đi từ **mục tiêu bảo mật → thành phần trong phạm vi → nghĩa vụ từng bên → bằng chứng → phép kiểm tra → kết luận**.
+An IaaS/PaaS/SaaS diagram is not enough to evaluate assurance. You must go from **security objective → in-scope components → each party's obligations → evidence → test → conclusion**.
 
-Giả sử doanh nghiệp vận hành ứng dụng xử lý đơn hàng, gồm:
+Suppose an enterprise operates an order-processing application consisting of:
 
-- API chạy trên máy ảo IaaS.
-- Cơ sở dữ liệu giao dịch dưới dạng managed database.
-- Kho object storage chứa hóa đơn và tài liệu khách hàng.
-- Hệ thống IAM dùng để cấp quyền cho quản trị viên, ứng dụng và nhân viên.
+- An API running on an IaaS virtual machine.
+- A transactional database as a managed database.
+- An object storage repository storing invoices and customer documents.
+- An IAM system used to grant permissions to administrators, applications, and employees.
 
-Ma trận kiểm soát minh họa:
+Illustrative control matrix:
 
-| Mục tiêu kiểm soát | Nghĩa vụ CSP cần làm rõ | Nghĩa vụ khách hàng | Bằng chứng / cách kiểm tra ở phía khách hàng |
+| Control objective | CSP obligations to clarify | Customer obligations | Customer-side evidence / verification |
 |---|---|---|---|
-| Hạn chế truy cập đặc quyền | Bảo vệ và vận hành dịch vụ IAM, cơ chế xác thực được cung cấp | Bật MFA, cấp quyền tối thiểu, loại bỏ tài khoản không sử dụng, rà soát định kỳ | Danh sách principal/role, cấu hình MFA, kết quả access review, truy vấn phát hiện quyền quá rộng |
-| Bảo vệ hệ điều hành của API | Bảo vệ host và nền tảng ảo hóa IaaS | Vá OS trong VM, cấu hình hardening, EDR và quyền đăng nhập | Báo cáo bản vá, baseline cấu hình, kết quả quét lỗ hổng trên VM |
-| Bảo vệ managed database | Vận hành, vá và bảo vệ các lớp CSP quản lý theo phạm vi dịch vụ | Giới hạn kết nối, phân quyền DB, cấu hình TLS, sao lưu, tham số an toàn | Snapshot cấu hình, danh sách DB user, kiểm tra kết nối trái phép, bài thử restore |
-| Ngăn công khai hóa tài liệu | Bảo vệ hạ tầng và thực thi các cơ chế chính sách của object storage | Cấm public access, thiết lập policy/ACL, phân loại dữ liệu, kiểm soát chia sẻ | Policy-as-code, bản chụp cấu hình, phép thử truy cập ẩn danh được cho phép |
-| Bảo vệ khóa và dữ liệu mã hóa | Vận hành chức năng mã hóa và quản lý khóa theo phương án đã chọn | Chọn chế độ mã hóa, phân quyền dùng khóa, quy định thay đổi/vô hiệu hóa khóa | Cấu hình encryption, key policy, lịch sử thay đổi và kiểm tra truy cập |
-| Phát hiện và xử lý sự cố | Ghi nhận, thông báo các sự cố thuộc phạm vi CSP theo quy định dịch vụ/hợp đồng | Bật audit log, chuyển log, phát hiện hành vi bất thường, phản ứng trong tenant | Cấu hình log, sự kiện kiểm thử, cảnh báo SIEM, biên bản diễn tập |
-| Khôi phục dịch vụ | Cung cấp khả năng dự phòng/sao lưu của từng dịch vụ như đã cam kết | Đặt RPO/RTO, cấu hình và kiểm tra backup, thực hiện diễn tập khôi phục ứng dụng | Lịch sử backup, báo cáo restore, kết quả đối chiếu dữ liệu và thời gian phục hồi |
+| Restrict privileged access | Protect and operate the IAM service and provided authentication mechanisms | Enable MFA, enforce least privilege, remove unused accounts, conduct periodic reviews | List of principals/roles, MFA configurations, access review results, queries detecting overly broad permissions |
+| Protect the API operating system | Protect the IaaS host and virtualization platform | Patch the VM OS, configure hardening, EDR, and login permissions | Patch reports, configuration baselines, VM vulnerability scan results |
+| Protect the managed database | Operate, patch, and protect CSP-managed layers per service scope | Restrict connectivity, assign DB permissions, configure TLS, backups, and security parameters | Configuration snapshots, list of DB users, unauthorized connection tests, restore drills |
+| Prevent public exposure of documents | Protect infrastructure and enforce object storage policy mechanisms | Block public access, set up policies/ACLs, classify data, control sharing | Policy-as-code, configuration snapshots, authorized anonymous access tests |
+| Protect keys and encrypted data | Operate encryption and key management functions per the chosen option | Choose encryption mode, assign key usage permissions, define key rotation/disabling rules | Encryption configurations, key policies, change history, and access tests |
+| Incident detection and response | Record and notify CSP-scope incidents per service/contract terms | Enable audit logs, forward logs, detect anomalous behavior, respond within the tenant | Log configurations, test events, SIEM alerts, drill records |
+| Service recovery | Provide per-service redundancy/backup capabilities as committed | Set RPO/RTO, configure and verify backups, perform application recovery drills | Backup history, restore reports, data reconciliation results, and recovery time |
 
-Trong bảng, cụm “CSP cần làm rõ” là điểm phải **đối chiếu tài liệu dịch vụ/hợp đồng**, không phải lời bảo đảm mặc định. Nếu CSP chịu trách nhiệm triển khai một biện pháp, khách hàng có thể không trực tiếp kiểm tra máy chủ CSP; khi đó phải xác định cách nhận bằng chứng độc lập phù hợp và rủi ro còn lại.
+In the table, "CSP obligations to clarify" indicates where you must **cross-check service documentation/contracts**, rather than treating it as a default guarantee. If the CSP is responsible for implementing a measure, the customer may not be able to inspect CSP servers directly; in that case, appropriate independent evidence and residual risk must be defined.
 
-### Không dùng “shared” thay cho phân công cụ thể
+### Do Not Use "Shared" in Place of Specific Assignment
 
-Ví dụ mục tiêu “mã hóa dữ liệu khi lưu trữ” thường cần tách thành:
+For example, the objective "encrypt data at rest" typically needs to be split into:
 
-1. **CSP:** cung cấp và vận hành cơ chế mã hóa của dịch vụ, bảo vệ thành phần hạ tầng và khóa thuộc phạm vi CSP quản lý.
-2. **Khách hàng:** chọn tùy chọn mã hóa phù hợp, cấu hình quyền sử dụng khóa, quản trị khóa do mình kiểm soát nếu chọn customer-managed key.
-3. **Nhóm assurance:** kiểm tra bằng chứng về bảo vệ nền tảng của CSP, trạng thái mã hóa trên từng tài nguyên, quyền sử dụng khóa và các ngoại lệ.
+1. **CSP:** provides and operates the service's encryption mechanism, and protects infrastructure components and keys within CSP-managed scope.
+2. **Customer:** selects the appropriate encryption option, configures key usage permissions, and governs customer-controlled keys if choosing a customer-managed key.
+3. **Assurance team:** inspects evidence of CSP platform protection, encryption status on each resource, key usage permissions, and exceptions.
 
-Nếu dùng khóa do khách hàng tự quản lý, việc mất khóa hoặc thu hồi nhầm quyền có thể khiến dữ liệu không đọc được dù dịch vụ cloud vẫn hoạt động. Trách nhiệm mã hóa phải bao gồm cả **tính bảo mật lẫn khả năng khôi phục**.
+If customer-managed keys are used, losing the key or mistakenly revoking permissions can render data unreadable even while the cloud service remains operational. Encryption responsibility must cover both **confidentiality and recoverability**.
 
-## 4. Hai nguồn bằng chứng: từ CSP và từ chính tenant
+## 4. Two Sources of Evidence: From the CSP and From the Tenant Itself
 
-### 4.1. Bằng chứng do CSP cung cấp
+### 4.1. Evidence Provided by the CSP
 
-Tùy mức độ rủi ro, quy định và điều khoản dịch vụ, tổ chức có thể sử dụng:
+Depending on risk level, regulations, and service terms, an organization may use:
 
-- Tài liệu **shared responsibility** và phạm vi vận hành riêng của dịch vụ, kèm lịch sử thay đổi.
-- Báo cáo đánh giá độc lập như **SOC 2 Type II**, giấy chứng nhận **ISO/IEC 27001**, báo cáo kiểm toán hoặc bản công bố kiểm soát được CSP cho phép tiếp cận.
-- Bản mô tả **phạm vi hệ thống**, vùng địa lý, tổ chức phụ trợ, ngoại lệ/ý kiến kiểm toán, thời kỳ được kiểm tra và các biện pháp khách hàng bắt buộc tự thực hiện (*Complementary User Entity Controls* – CUECs, nếu báo cáo có nêu).
-- Cam kết hợp đồng về bảo vệ dữ liệu, thông báo sự cố, tính sẵn sàng, bảo mật, hỗ trợ điều tra, vị trí xử lý dữ liệu và quyền tiếp cận bằng chứng.
-- Tài liệu kiến trúc và tính năng bảo mật có thể đối chiếu với dịch vụ thực tế đang dùng.
+- **Shared responsibility** documentation and the service's specific operating scope, along with change history.
+- Independent assessment reports such as **SOC 2 Type II**, **ISO/IEC 27001** certificates, audit reports, or control attestations made accessible by the CSP.
+- Descriptions of **system scope**, geographic regions, subservice organizations, audit exceptions/opinions, the audited period, and controls customers are required to implement themselves (*Complementary User Entity Controls* – CUECs, if stated in the report).
+- Contractual commitments regarding data protection, incident notification, availability, security, investigation support, data processing locations, and evidence access rights.
+- Architecture documentation and security features that can be verified against the actual service in use.
 
-Không thể kết luận “ứng dụng tuân thủ” chỉ vì CSP có chứng nhận. Cần đọc **phạm vi**, **kỳ hiệu lực**, **điều kiện loại trừ**, **các ngoại lệ** và **nghĩa vụ của khách hàng**. Chứng nhận ở cấp tổ chức của CSP cũng không tự chứng minh rằng một tính năng hoặc một cấu hình tenant cụ thể đã được kích hoạt đúng.
+You cannot conclude "the application is compliant" solely because the CSP holds certifications. You must read the **scope**, **validity period**, **exclusions**, **exceptions**, and **customer obligations**. An organization-level certification of the CSP also does not automatically prove that a specific feature or tenant configuration has been properly enabled.
 
-Bằng chứng CSP thường chỉ có thể được chia sẻ theo điều khoản bảo mật. Kho lưu trữ assurance phải phân quyền truy cập, ghi nguồn gốc và không đưa các báo cáo mật lên repository công khai.
+CSP evidence can often only be shared under confidentiality terms. The assurance repository must enforce access control, record provenance, and never upload confidential reports to public repositories.
 
-### 4.2. Bằng chứng khách hàng phải tự tạo
+### 4.2. Evidence the Customer Must Generate
 
-Nhóm cloud/platform, đội phát triển và nhóm bảo mật nên tạo bằng chứng có thể kiểm tra lại:
+Cloud/platform teams, development teams, and security teams should produce verifiable evidence:
 
-| Nhóm bằng chứng | Dữ liệu nên lưu | Sai lầm thường gặp |
+| Evidence category | Data to retain | Common mistakes |
 |---|---|---|
-| Cấu hình tài nguyên | Snapshot từ API cloud, IaC, chính sách và thời điểm thu thập | Chỉ chụp màn hình một thời điểm, không truy được tài nguyên/phiên bản |
-| Kiểm soát danh tính | Role, policy, MFA, account lifecycle, log cấp/thu hồi quyền | Chỉ liệt kê user mà bỏ qua service account và quyền xuyên tài khoản |
-| Kiểm thử kỹ thuật | Kết quả kiểm tra cấu hình, quét lỗ hổng, thử truy cập, thử restore | Có kết quả “PASS” nhưng thiếu tiêu chí, đầu vào và phạm vi thử |
-| Vận hành kiểm soát | Audit log, alert, ticket sự cố, kết quả xử lý, phê duyệt thay đổi | Chứng minh đã bật công cụ nhưng không chứng minh đã theo dõi/can thiệp |
-| Quản trị và rủi ro | Control owner, đánh giá rủi ro, ngoại lệ có hạn, quyết định chấp nhận rủi ro | Để ngoại lệ vô thời hạn hoặc không gắn với chủ sở hữu |
+| Resource configuration | Snapshots from cloud APIs, IaC, policies, and collection timestamps | Taking only a one-time screenshot without tracing the resource/version |
+| Identity controls | Roles, policies, MFA, account lifecycle, grant/revoke logs | Listing only users while omitting service accounts and cross-account permissions |
+| Technical testing | Configuration check results, vulnerability scans, access tests, restore tests | Having a "PASS" result without criteria, inputs, or test scope |
+| Control operation | Audit logs, alerts, incident tickets, handling results, change approvals | Proving a tool is enabled without proving it is monitored/acted upon |
+| Governance and risk | Control owner, risk assessments, time-bound exceptions, risk acceptance decisions | Leaving exceptions indefinite or without an assigned owner |
 
-Mỗi bằng chứng nên có ít nhất **control ID, asset/service ID, môi trường, người chịu trách nhiệm, thời điểm, phạm vi, phương pháp thu thập, kết quả và nơi lưu an toàn**. Với kiểm soát liên tục, cần xác định tuổi tối đa của bằng chứng. Thông tin chứa bí mật, token, dữ liệu cá nhân hoặc chi tiết nhạy cảm phải được ẩn/lọc và kiểm soát quyền truy cập trước khi lưu.
+Each piece of evidence should include at least **control ID, asset/service ID, environment, responsible owner, timestamp, scope, collection method, result, and secure storage location**. For continuous controls, a maximum evidence age must be defined. Information containing secrets, tokens, personal data, or sensitive details must be redacted/filtered and access-controlled before storage.
 
-## 5. Quy trình Cloud Assurance dựa trên trách nhiệm được chia sẻ
+## 5. Cloud Assurance Process Based on Shared Responsibility
 
-Có thể triển khai quy trình sau như một vòng lặp trong phát triển và vận hành:
+The following process can be implemented as a continuous loop in development and operations:
 
-1. **Lập phạm vi:** kiểm kê tài khoản/subscription/project, region, dịch vụ, tài nguyên, luồng dữ liệu, mức phân loại dữ liệu, kết nối với hệ thống bên ngoài và nhà cung cấp phụ trợ. Chỉ ra nơi CSP kết thúc quyền kiểm soát và nơi khách hàng bắt đầu.
-2. **Xác định mục tiêu và kiểm soát:** xuất phát từ yêu cầu bảo mật, pháp lý, hợp đồng và đánh giá rủi ro. Có thể tham chiếu NIST CSF, NIST SP 800-53 hoặc CSA Cloud Controls Matrix; không thay thế việc kiểm tra thực tế bằng việc “đã ánh xạ framework”.
-3. **Phân công công việc:** tạo ma trận theo từng control/tài nguyên; chỉ rõ bên thực hiện, người chịu trách nhiệm giải trình phía tổ chức, bên cần phối hợp, cơ chế bàn giao và nghĩa vụ CUEC nếu có.
-4. **Xác định tiêu chí đạt:** viết tiêu chí kiểm chứng được, ví dụ “mọi tài khoản quản trị tương tác đều dùng MFA”, “không có bucket chứa dữ liệu nhạy cảm cho phép truy cập công khai”, “khôi phục DB đáp ứng RTO/RPO đã phê duyệt”. Đặt ngưỡng dựa trên chính sách của tổ chức, không xem các ví dụ là chuẩn bắt buộc cho mọi môi trường.
-5. **Thu thập và xác minh bằng chứng:** rà soát báo cáo CSP theo đúng phạm vi, kiểm tra cấu hình tenant qua API/IaC, thực hiện thử nghiệm được phép và đối chiếu dữ liệu quan sát với tiêu chí.
-6. **Ghi kết luận và xử lý phát hiện:** phân loại đạt/không đạt/chưa đủ bằng chứng/không áp dụng; gán owner, mức ưu tiên, thời hạn sửa, bằng chứng retest. Đánh giá rủi ro còn lại và phê duyệt ngoại lệ bằng người có thẩm quyền.
-7. **Giám sát khi có thay đổi:** kiểm tra ở pull request và pipeline triển khai, định kỳ rà soát quyền và báo cáo CSP, cảnh báo cấu hình trôi (*configuration drift*), đánh giá lại khi thay đổi vùng, dịch vụ, hợp đồng hoặc nhà cung cấp.
+1. **Scoping:** inventory accounts/subscriptions/projects, regions, services, resources, data flows, data classification levels, connections to external systems, and subservice providers. Pinpoint where CSP control ends and where customer control begins.
+2. **Defining objectives and controls:** derive from security, legal, contractual, and risk assessment requirements. You may reference NIST CSF, NIST SP 800-53, or CSA Cloud Controls Matrix; do not substitute "framework mapping" for actual verification.
+3. **Assigning work:** create a matrix per control/resource; clearly identify the executor, internal accountable owner, consulted parties, handoff mechanisms, and CUEC obligations if applicable.
+4. **Defining pass criteria:** write verifiable criteria, such as "all interactive admin accounts use MFA," "no bucket containing sensitive data allows public access," "DB recovery meets approved RTO/RPO." Set thresholds based on organizational policy; do not treat examples as mandatory standards for every environment.
+5. **Collecting and verifying evidence:** review CSP reports within the exact scope, inspect tenant configurations via API/IaC, run authorized tests, and reconcile observed data against criteria.
+6. **Recording conclusions and handling findings:** classify as pass/fail/insufficient evidence/not applicable; assign owner, priority, remediation deadline, and retest evidence. Assess residual risk and approve exceptions through an authorized party.
+7. **Monitoring on change:** verify in pull requests and deployment pipelines, periodically review permissions and CSP reports, alert on *configuration drift*, and reassess when regions, services, contracts, or providers change.
 
-Một kiểm soát **không đủ bằng chứng** không nên được đánh dấu “PASS”. Thiếu bằng chứng phải hiển thị thành một trạng thái cần xử lý riêng, đặc biệt ở các bước phát hành có yêu cầu assurance.
+A control with **insufficient evidence** must not be marked "PASS." Missing evidence must be surfaced as a separate status requiring action, especially at release gates with assurance requirements.
 
-### RACI ở bên khách hàng
+### Customer-Side RACI
 
-Với mỗi kiểm soát, cần xác định ai **thực hiện** (*Responsible*), ai **chịu trách nhiệm giải trình** (*Accountable*), ai **được tham vấn** (*Consulted*) và ai **được thông báo** (*Informed*). Thông thường chỉ nên có một đầu mối accountable trong tổ chức cho một quyết định cụ thể, dù có nhiều người thực hiện. RACI nội bộ không thay thế nghĩa vụ của CSP trong hợp đồng.
+For each control, identify who is **Responsible** (executes), **Accountable** (answers for the outcome), **Consulted**, and **Informed**. Typically, there should be only one accountable owner within the organization for a specific decision, even if multiple people execute tasks. Internal RACI does not replace the CSP's contractual obligations.
 
-Ví dụ với cấu hình object storage: platform team viết chính sách mặc định, product team phân loại dữ liệu và phê duyệt nhu cầu chia sẻ, security team kiểm tra độc lập, service owner chịu trách nhiệm chấp nhận rủi ro đối với tài nguyên của mình. Nếu phát hiện public access trái quy định, ticket phải có owner và bằng chứng đóng lỗi.
+For example, with object storage configuration: the platform team writes default policies, the product team classifies data and approves sharing needs, the security team performs independent verification, and the service owner is accountable for accepting risk on their resources. If unauthorized public access is detected, the ticket must have an owner and closure evidence.
 
-## 6. Ví dụ hồ sơ assurance cho một kiểm soát
+## 6. Example Assurance Record for a Control
 
-Một biểu ghi nhỏ có thể gắn trong control register hoặc hệ thống GRC, giúp tránh đánh giá chung chung theo tên sản phẩm:
+A small record can be attached in a control register or GRC system, helping avoid generic assessments based solely on product names:
 
 ~~~yaml
 control_id: CLOUD-DATA-ACCESS-01
 asset_id: order-invoices
 environment: production
 service_model: object-storage
-objective: "Chỉ danh tính được cấp phép mới đọc hóa đơn"
+objective: "Only authorized identities may read invoices"
 
 provider:
-  obligation: "Vận hành cơ chế lưu trữ và thực thi chính sách truy cập"
-  evidence_required: "Tài liệu dịch vụ và bằng chứng assurance trong phạm vi"
+  obligation: "Operate storage mechanism and enforce access policies"
+  evidence_required: "Service documentation and in-scope assurance evidence"
 
 customer:
   accountable: "Order Service Owner"
   responsible: "Cloud Platform Team"
   obligations:
-    - "Chặn truy cập công khai"
-    - "Áp dụng quyền tối thiểu cho ứng dụng và người vận hành"
-    - "Ghi log truy cập theo chính sách"
+    - "Block public access"
+    - "Apply least privilege for applications and operators"
+    - "Log access according to policy"
 
 verification:
   criteria:
-    - "Không có cấu hình công khai trái chính sách"
-    - "Không có quyền đọc ngoài các principal được phê duyệt"
-    - "Audit log đã bật và được chuyển tới nơi lưu theo quy định"
-  method: "IaC scan, cloud API check và thử truy cập có kiểm soát"
-  frequency: "Mỗi lần triển khai và theo lịch rà soát"
-  evidence_location: "Kho bằng chứng nội bộ có kiểm soát quyền"
+    - "No policy-violating public configuration"
+    - "No read access outside approved principals"
+    - "Audit logs enabled and forwarded to designated storage"
+  method: "IaC scan, cloud API check, and controlled access test"
+  frequency: "Every deployment and on review schedule"
+  evidence_location: "Access-controlled internal evidence repository"
   result: "PENDING"
 
 remediation:
@@ -171,71 +171,71 @@ remediation:
   tracking_ticket: null
 ~~~
 
-Đây là **ví dụ về cấu trúc dữ liệu**, không phải cấu hình để triển khai trực tiếp. Các chuỗi tên nhóm, tên tài nguyên, kiểm soát và tần suất cần thay bằng giá trị thực tế. Trạng thái ban đầu là PENDING; chỉ chuyển PASS khi có bằng chứng đáp ứng tất cả tiêu chí.
+This is an **example data structure**, not a configuration for direct deployment. Placeholder strings for team names, resource names, controls, and frequencies must be replaced with real values. The initial state is PENDING; it transitions to PASS only when evidence satisfies all criteria.
 
-Giả sử pipeline phát hiện kho hóa đơn bị cấu hình public. CSP vẫn có thể bảo vệ máy chủ lưu trữ, mạng lõi và cơ chế policy đúng cam kết. Tuy nhiên, **khách hàng đã vi phạm nghĩa vụ cấu hình quyền**, nên kết luận assurance cho kiểm soát truy cập là FAIL. Cách khắc phục gồm chặn quyền công khai, kiểm tra log để đánh giá khả năng dữ liệu đã bị truy cập, xử lý sự cố nếu cần, sửa IaC/baseline và chạy lại kiểm tra. Bằng chứng đóng phát hiện phải thể hiện cả cấu hình mới lẫn kết quả retest.
+Suppose the pipeline detects that the invoices bucket is configured as public. The CSP may still be protecting the storage servers, core network, and policy engine as committed. However, **the customer violated their permission-configuration obligation**, so the assurance conclusion for the access control is FAIL. Remediation includes blocking public access, inspecting logs to assess potential data exposure, handling as an incident if needed, fixing IaC/baseline, and re-running verification. Finding closure evidence must demonstrate both the new configuration and retest results.
 
-## 7. Các điểm giao nhau dễ bị bỏ sót
+## 7. Overlapping Areas Frequently Overlooked
 
-### Định danh và truy cập
+### Identity and Access
 
-CSP thường cung cấp IAM, token service hoặc tính năng SSO. Khách hàng phải bảo vệ tài khoản gốc/quản trị, chọn chính sách xác thực, kiểm soát service principal, workload identity, quyền liên tài khoản và khóa API. Nếu dùng dịch vụ danh tính bên thứ ba, kiểm tra cả đường đi khi đồng bộ nhóm, thu hồi quyền và xử lý sự cố. Việc CSP hỗ trợ MFA **không có nghĩa** MFA đã được bật cho tất cả đối tượng cần bảo vệ.
+CSPs typically provide IAM, token services, or SSO features. Customers must protect root/admin accounts, choose authentication policies, and control service principals, workload identities, cross-account permissions, and API keys. If using a third-party identity service, also verify group sync paths, permission revocation, and incident handling. The fact that a CSP supports MFA **does not mean** MFA is enabled for every subject requiring protection.
 
-### Mã hóa và quản lý khóa
+### Encryption and Key Management
 
-Cần xác định rõ mã hóa khi truyền, mã hóa khi lưu, khóa do CSP quản lý hay khách hàng quản lý, quyền sử dụng khóa, rotation, logging và thủ tục khôi phục. Cấu hình mã hóa mặc định không đủ để kết luận bảo vệ dữ liệu nếu tài khoản có quyền truy cập quá rộng hoặc sao lưu không cùng mức bảo vệ. Không được coi “có encryption” là bằng chứng tự động cho tính bí mật đầu cuối.
+You must clearly define encryption in transit, encryption at rest, CSP-managed versus customer-managed keys, key usage permissions, rotation, logging, and recovery procedures. Default encryption settings are insufficient to conclude data protection if accounts have overly broad access or backups do not share the same protection level. Having "encryption" must not be treated as automatic proof of end-to-end confidentiality.
 
-### Log, giám sát và điều tra
+### Logging, Monitoring, and Investigation
 
-CSP thường sở hữu log nội bộ của nền tảng; khách hàng thấy tập telemetry do dịch vụ cung cấp. Tổ chức phải quyết định loại log nào cần bật, thời hạn lưu, nguồn đồng bộ, cảnh báo, người phản hồi và yêu cầu phục vụ điều tra. Khi xảy ra sự cố, cần quy trình phối hợp để nhận thông tin từ CSP, bảo toàn bằng chứng phía tenant và phân định các bước xử lý.
+CSPs usually own internal platform logs; customers see the telemetry set provided by the service. The organization must decide which log types to enable, retention periods, synchronization targets, alerts, responders, and forensic requirements. When an incident occurs, a coordination procedure is needed to obtain information from the CSP, preserve tenant-side evidence, and assign response steps.
 
-### Sao lưu, khôi phục và tính sẵn sàng
+### Backup, Recovery, and Availability
 
-Độ bền dữ liệu (*durability*) hoặc SLA uptime của một dịch vụ không đồng nghĩa khả năng khôi phục toàn bộ ứng dụng sau lỗi cấu hình, xóa nhầm hoặc ransomware. Cần phân biệt khả năng CSP cung cấp với chính sách backup, bản sao độc lập nếu cần, retention, kiểm tra restore và phương án DR của khách hàng. Kiểm chứng bằng thử nghiệm RPO/RTO thực tế theo mức yêu cầu đã phê duyệt.
+Service *durability* or an uptime SLA does not equate to the ability to recover the entire application after misconfiguration, accidental deletion, or ransomware. You must distinguish CSP-provided capabilities from customer backup policies, independent copies if needed, retention, restore testing, and DR plans. Verify via actual RPO/RTO testing against approved targets.
 
-### Bảo vệ dữ liệu cá nhân và tuân thủ
+### Personal Data Protection and Compliance
 
-CSP có thể cung cấp hợp đồng xử lý dữ liệu, chức năng chọn vùng và thông tin về nhà cung cấp phụ trợ. Tổ chức vẫn phải xác định mục đích xử lý, phân loại dữ liệu, căn cứ tuân thủ áp dụng, quyền truy cập, thời gian lưu, quy trình xóa và cách xử lý yêu cầu của chủ thể dữ liệu. Phạm vi tuân thủ phụ thuộc luật, vai trò của các bên và hợp đồng cụ thể; **chứng nhận CSP không tự chuyển thành chứng nhận tuân thủ cho khách hàng**.
+CSPs may offer data processing agreements, region selection features, and subprocessor information. The organization must still determine processing purposes, data classification, applicable compliance bases, access rights, retention durations, deletion procedures, and how to handle data subject requests. Compliance scope depends on laws, party roles, and specific contracts; **CSP certification does not automatically transfer into compliance certification for the customer**.
 
-### Đa đám mây, hybrid và dịch vụ bên thứ ba
+### Multi-Cloud, Hybrid, and Third-Party Services
 
-Với hệ thống kết nối nhiều CSP, mạng on-premises, CDN, SIEM, công cụ CI/CD hoặc MSP, cần mô tả từng **giao diện chuyển giao trách nhiệm**: ai quản lý chứng chỉ kết nối, ai theo dõi log luồng dữ liệu, ai vô hiệu hóa khóa khi sự cố, ai chịu trách nhiệm sao lưu khi dữ liệu đã rời hệ thống gốc. Các khoảng trống thường xuất hiện ở chính nơi hai bên đều cho rằng bên còn lại sẽ làm.
+For systems connecting multiple CSPs, on-premises networks, CDNs, SIEMs, CI/CD tools, or MSPs, each **responsibility handoff interface** must be documented: who manages connection certificates, who monitors data-flow logs, who revokes keys during an incident, and who is responsible for backups once data leaves the origin system. Gaps often appear right where both sides assume the other will handle it.
 
-## 8. Sai lầm thường gặp và tác động đến assurance
+## 8. Common Misconceptions and Their Impact on Assurance
 
-| Nhận định sai | Vì sao sai | Cách kiểm chứng đúng |
+| Misconception | Why it is wrong | Proper verification |
 |---|---|---|
-| “Dùng cloud nghĩa là CSP chịu mọi trách nhiệm bảo mật.” | Khách hàng vẫn quản lý nhiều cấu hình, tài khoản, dữ liệu và workload. | Đọc ranh giới theo từng dịch vụ và tạo ma trận đến mức kiểm soát. |
-| “CSP có SOC 2/ISO 27001, vậy hệ thống đã an toàn.” | Báo cáo có phạm vi/kỳ đánh giá riêng, không kiểm chứng cấu hình tenant. | Rà soát phạm vi, ngoại lệ, CUECs; thu thập thêm bằng chứng từ tenant. |
-| “Managed service đồng nghĩa không phải cấu hình hay cập nhật gì.” | Khách hàng thường còn quyền quyết định policy, phiên bản, endpoint, truy cập và thay đổi tương thích. | Kiểm tra mục “customer responsibilities” của chính dịch vụ và các tùy chọn đã chọn. |
-| “Đã bật log tức là có giám sát.” | Log có thể không đủ nguồn, không được giữ, không có cảnh báo hoặc không được xử lý. | Gửi sự kiện kiểm thử, truy dấu đến alert/ticket và đánh giá quy trình phản hồi. |
-| “Có backup tức là có thể phục hồi.” | Backup có thể hỏng, quá cũ hoặc không khôi phục được toàn bộ phụ thuộc của ứng dụng. | Diễn tập restore và đo RPO/RTO. |
-| “Kiểm tra một lần lúc go-live là đủ.” | Quyền, cấu hình, phiên bản và phạm vi dịch vụ thay đổi liên tục. | Gắn kiểm tra vào CI/CD và lịch đánh giá lại khi có thay đổi. |
+| "Using the cloud means the CSP handles all security." | Customers still manage many configurations, accounts, data, and workloads. | Read boundaries per service and build a control-level matrix. |
+| "The CSP has SOC 2/ISO 27001, so the system is secure." | Reports have their own scope/audit periods and do not verify tenant configurations. | Review scope, exceptions, CUECs; collect additional tenant evidence. |
+| "Managed service means no configuration or updates needed." | Customers often retain authority over policies, versions, endpoints, access, and compatibility changes. | Check the "customer responsibilities" section of the exact service and chosen options. |
+| "Enabling logs means monitoring is in place." | Logs may lack sources, lack retention, lack alerts, or go unactioned. | Send test events, trace to alerts/tickets, and evaluate the response process. |
+| "Having backups means recovery is possible." | Backups may be corrupted, too old, or fail to restore all application dependencies. | Conduct restore drills and measure RPO/RTO. |
+| "Checking once at go-live is enough." | Permissions, configurations, versions, and service scopes change continuously. | Integrate checks into CI/CD and schedule reassessments upon change. |
 
-## 9. Bộ câu hỏi rà soát trước khi kết luận
+## 9. Review Questions Before Concluding
 
-Dùng những câu hỏi này trong design review, cloud onboarding, kiểm toán nội bộ hoặc trước khi phát hành:
+Use these questions during design reviews, cloud onboarding, internal audits, or pre-release checks:
 
-- **Phạm vi:** Đã biết những dịch vụ/region/tài khoản và luồng dữ liệu liên quan chưa? Có nhà thầu phụ hoặc tích hợp bên ngoài không?
-- **Trách nhiệm:** Mỗi nghĩa vụ có bên thực hiện và owner nội bộ không? Các điểm “shared” đã tách thành phần việc kiểm chứng được chưa?
-- **Bằng chứng CSP:** Tài liệu/báo cáo có bao phủ dịch vụ, thời gian và phạm vi đang dùng không? Có ngoại lệ hoặc CUEC chưa được đáp ứng không?
-- **Bằng chứng khách hàng:** Cấu hình, quyền, log, kết quả kiểm thử và restore có chứng minh được mục tiêu không? Bằng chứng có đủ mới và truy xuất được không?
-- **Phát hiện:** Những trường hợp FAIL, chưa đủ bằng chứng và ngoại lệ có người xử lý, thời hạn, mức rủi ro và kế hoạch retest không?
-- **Liên tục:** Có cơ chế phát hiện drift và đánh giá lại khi thêm dịch vụ, thay đổi hợp đồng, region, quyền hoặc kiến trúc không?
+- **Scope:** Are all relevant services/regions/accounts and data flows identified? Are there subservice providers or external integrations?
+- **Responsibility:** Does every obligation have an executor and an internal owner? Have "shared" items been split into verifiable tasks?
+- **CSP evidence:** Do documents/reports cover the exact service, period, and scope in use? Are there unaddressed exceptions or unmet CUECs?
+- **Customer evidence:** Do configurations, permissions, logs, test results, and restores prove the objective? Is evidence sufficiently fresh and traceable?
+- **Findings:** Do FAIL, insufficient-evidence, and exception cases have owners, deadlines, risk levels, and retest plans?
+- **Continuity:** Is there a mechanism to detect drift and reassess when services, contracts, regions, permissions, or architectures change?
 
-**Tiêu chí hoàn thành một đánh giá:** Từng kiểm soát trong phạm vi có kết luận dựa trên bằng chứng, chỉ rõ trách nhiệm, hạn chế của bằng chứng và trạng thái xử lý rủi ro. Các điểm chưa kiểm chứng phải được giữ lại để theo dõi, không được ngầm xem là đạt.
+**Assessment completion criterion:** Every control in scope has an evidence-based conclusion, explicitly stating responsibilities, evidence limitations, and risk handling status. Unverified items must remain tracked and never implicitly treated as passed.
 
-## 10. Bài tập tình huống
+## 10. Scenario Exercise
 
-Một nhóm phát triển chuyển ứng dụng nhân sự từ máy chủ tự quản lý sang SaaS. Nhà cung cấp thông báo có mã hóa dữ liệu, chứng nhận bảo mật và sao lưu định kỳ. Trong quá trình kiểm tra, nhóm phát hiện người dùng có thể chia sẻ hồ sơ nhân sự ra ngoài tổ chức qua đường liên kết công khai.
+A development team migrates an HR application from self-managed servers to SaaS. The provider states it has data encryption, security certifications, and periodic backups. During testing, the team discovers that users can share employee records outside the organization via public links.
 
-**Câu hỏi:** Nhà cung cấp đã có các kiểm soát bảo mật nêu trên, vậy trách nhiệm đối với việc chia sẻ sai là của ai? Cần bằng chứng gì để kết luận và khắc phục?
+**Question:** Given the provider's stated security controls, who is responsible for the improper sharing? What evidence is needed to conclude and remediate?
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
-1. Xác định tính năng chia sẻ và chính sách quyền thực tế của SaaS; kiểm tra tài liệu/hợp đồng để biết CSP vận hành cơ chế gì và khách hàng có quyền cấu hình gì.
-2. Nếu khách hàng quản lý chính sách chia sẻ, nhóm quản trị tenant phải chặn chia sẻ trái quy định, hạn chế quyền, rà soát những liên kết đã tạo và xác định phạm vi dữ liệu có thể bị lộ. CSP chịu trách nhiệm vận hành cơ chế thực thi theo cam kết; nếu có dấu hiệu cơ chế đó hoạt động sai, mở yêu cầu điều tra với CSP.
-3. Thu thập cấu hình chia sẻ trước/sau, danh sách liên kết và quyền, log truy cập/xuất dữ liệu sẵn có, biên bản phân loại ảnh hưởng, ticket khắc phục và kết quả thử lại. Bảo vệ dữ liệu cá nhân trong quá trình thu thập chứng cứ.
-4. Bổ sung chính sách mặc định, quy trình phê duyệt chia sẻ, cảnh báo và kiểm tra định kỳ. Không dùng chứng nhận CSP làm lý do bỏ qua phát hiện ở cấp tenant.
+1. Identify the SaaS product's sharing features and effective permission policies; check documentation/contract to see what mechanism the CSP operates and what the customer has authority to configure.
+2. If the customer manages sharing policies, tenant administrators must block unauthorized sharing, restrict permissions, review already created links, and determine the scope of potentially exposed data. The CSP is responsible for operating the enforcement mechanism as committed; if there are signs that mechanism malfunctioned, open an investigation request with the CSP.
+3. Collect before/after sharing configurations, lists of links and permissions, available access/export logs, impact triage records, remediation tickets, and retest results. Protect personal data during evidence collection.
+4. Add default policies, sharing approval workflows, alerts, and periodic checks. Do not use CSP certifications as a reason to ignore tenant-level findings.
 
-Bài tập thể hiện nguyên tắc cốt lõi của **Cloud Assurance**: trách nhiệm luôn phải được gắn với một thành phần và hành động cụ thể; mức độ bảo đảm chỉ được kết luận từ bằng chứng cho cả những phần CSP thực hiện lẫn những nghĩa vụ mà tổ chức sử dụng cloud phải đáp ứng.
+This exercise illustrates the core principle of **Cloud Assurance**: responsibility must always be tied to a specific component and action; assurance can only be concluded from evidence covering both what the CSP executes and the obligations the cloud-consuming organization must fulfill.

@@ -1,239 +1,237 @@
 # Review calendar
 
-**Review calendar** trong chương **Governance** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** là lịch quản trị giúp một tổ chức **lập kế hoạch, kích hoạt, giao trách nhiệm, thực hiện, chứng minh và theo dõi kết quả các kỳ rà soát** đối với cách dữ liệu được phân loại, thu thập, sử dụng, chia sẻ, masking, lưu giữ, xóa và sao chép. Một lịch tốt không chỉ là lời mời họp lặp lại; nó là cơ chế bảo đảm mỗi policy, data asset, mục đích xử lý, kiểm soát bảo vệ, bản sao và ngoại lệ **được xem lại đúng thời điểm rủi ro thay đổi**, có người phê duyệt, có bằng chứng và có công việc khắc phục sau đánh giá.
+A **review calendar** in the **Governance** chapter of **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** is the governance schedule enabling an organization to **plan, trigger, assign ownership for, execute, evidence, and track outcomes of reviews** across how data is classified, collected, used, shared, masked, retained, deleted, and copied. A sound calendar is far more than a recurring meeting invite; it ensures every policy, data asset, processing purpose, safeguard, copy, and exception **gets revisited right when risk shifts**, backed by authorized approvers, fresh evidence, and post-review remediation tracking.
 
-Ngữ cảnh toàn module là: *thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ; áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời*. Vì vậy, review calendar phải liên kết **data inventory, sensitivity label, purpose/recipient, field-level controls, retention schedule, disposal, logging/telemetry, backups, test artifacts, third parties và AI pipelines**, thay vì chỉ rà một văn bản “Data Protection Policy” mỗi năm.
+The scope of the entire module is: *designing data classification and minimization policies from inventory and sensitivity labeling through defining intended purposes and sharing scope; applying masking, collection limits, retention, deletion, and safeguarding logs, copies, and test data across the entire lifecycle*. Consequently, a review calendar must link **data inventory, sensitivity labels, purposes/recipients, field-level controls, retention schedules, disposal, logging/telemetry, backups, test artifacts, third parties, and AI pipelines**, rather than skimming a single “Data Protection Policy” once a year.
 
-Ví dụ giả lập: hệ thống giao hàng có bảng orders, API xem tiến độ, topic DeliveryStatusChanged, warehouse, Redis, support SaaS, dữ liệu lưu trữ DR và RAG support assistant. Lịch mỗi quý yêu cầu data owner xác nhận purpose và nhãn của các trường liên hệ người nhận. Nhưng giữa hai kỳ có một bản nâng cấp API trả thêm supportNote và một vendor mới nhận raw CSV. Nếu bộ máy chỉ dựa vào **đúng ngày họp quý sau**, dữ liệu thừa có thể được chia sẻ hàng tuần mà không ai phát hiện. Review calendar trưởng thành dùng **cả nhịp rà soát định kỳ và sự kiện kích hoạt ngay** cho thay đổi rủi ro.
+Synthetic example: a delivery platform holds an orders table, progress API, `DeliveryStatusChanged` topic, warehouse, Redis, support SaaS, DR archives, and a RAG support assistant. A quarterly cycle asks the data owner to confirm purposes and labels on recipient contact fields. Yet mid-quarter an API release begins returning `supportNote`, and a new vendor ingests raw CSV exports. Waiting strictly for **next quarter's calendar date** lets excess data flow for weeks undetected. A mature review calendar combines **periodic review cadences with immediate event-driven triggers** whenever risk changes.
 
-> **Nguyên tắc:** Một kỳ review chỉ hoàn thành khi **đúng đối tượng, đúng chính sách/phiên bản, đúng người có thẩm quyền, có bằng chứng đủ mới và quyết định có thể kiểm toán**. “Đã gửi lời mời”, “đã có cuộc họp”, “người nhận nhấn Complete”, “scanner không báo lỗi” hoặc “ticket đã đóng” **không tự là proof** dữ liệu được kiểm soát đúng.
+> **Principle:** A review completes only when it covers **the right target, current policy/version, authorized reviewer, sufficiently fresh evidence, and auditable decisions**. “Invite sent”, “meeting held”, “owner clicked Complete”, “zero scanner alerts”, or “ticket closed” **never prove on their own** that data controls work properly.
 
-Các chu kỳ, chỉ số, field, vai trò và mốc thời gian trong bài là **ví dụ học tập**, không phải lịch bắt buộc hay hạn pháp lý chung. Trong thực tế, yêu cầu từ pháp luật, hợp đồng, records schedule, incident procedure, data subjects' rights, vận hành và nguồn lực phải được cơ quan/owner có thẩm quyền xác định trước. **SPECIAL_NOTE được giao rỗng**, vì vậy bài không giả định yêu cầu bổ sung.
+All cadences, metrics, fields, roles, and timelines here are **learning examples**, not mandatory schedules or universal legal deadlines. In practice, rules from law, contracts, records schedules, incident workflows, data subject rights, operations, and staffing must be confirmed first by qualified internal authorities. **No additional `SPECIAL_NOTE` constraints were provided**, so this lesson introduces no extra assumptions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa review calendar, phân biệt **cadence**, **review window**, **due date**, **trigger**, **escalation**, **evidence** và **remediation**.
-2. Xác định các đối tượng cần review trong chuỗi **inventory → classification → purpose → access/sharing → lifecycle → monitoring**.
-3. Thiết kế chu kỳ theo **risk tier, biến động nội dung, môi trường, yêu cầu có thẩm quyền và mức độ quan sát được**; không áp một tần suất máy móc.
-4. Kết hợp **review định kỳ** với **event-driven review** cho schema changes, label overrides, new recipients, retention/hold changes, vendor changes và incident findings.
-5. Lập RACI giữa data owner, steward, application/platform owners, security, privacy/records, vendor sponsor và independent verifier.
-6. Thiết kế review task có scope, population, snapshotRef, owner, evidence links, decision, due date, status và next review trigger.
-7. Phân biệt **review completed**, **control compliant**, **issue accepted with expiry**, **remediation verified** và **unknown/unreviewed**.
-8. Thiết kế lịch hằng tuần/tháng/quý/năm minh họa nhưng cho phép **risk-specific override** và quy tắc business calendar/timezone.
-9. Xây dữ liệu và ví dụ **YAML, PostgreSQL SQL, JSON, Java/Spring Boot scheduling, Mermaid và Prometheus** theo nguyên tắc ít dữ liệu.
-10. Theo dõi **on-time review, overdue, coverage, evidence freshness, open findings, exception expiry, trigger-to-review lag và orphaned owners**.
-11. Viết negative/positive tests cho lịch, timezone, idempotency, escalation, owner changes, policy version và quyền truy cập evidence.
-12. Áp dụng checklist bàn giao để review dẫn tới **quyết định bảo vệ dữ liệu có thể kiểm chứng**, không chỉ một cuộc họp.
+1. Define a review calendar, distinguishing **cadence**, **review window**, **due date**, **trigger**, **escalation**, **evidence**, and **remediation**.
+2. Identify review targets along **inventory → classification → purpose → access/sharing → lifecycle → monitoring**.
+3. Design cadences around **risk tiers, content volatility, environments, authoritative obligations, and observability** rather than one mechanical timer.
+4. Pair **periodic reviews** with **event-driven reviews** for schema updates, label overrides, new recipients, retention/hold changes, vendor shifts, and incident findings.
+5. Build RACI separating data owners, stewards, app/platform owners, security, privacy/records, vendor sponsors, and independent verifiers.
+6. Specify review tasks carrying scope, population, `snapshotRef`, owners, evidence links, decisions, due dates, states, and next triggers.
+7. Separate **review completed**, **control compliant**, **issue accepted with expiry**, **remediation verified**, and **unknown/unreviewed**.
+8. Construct illustrative weekly/monthly/quarterly/annual portfolios while supporting **risk-specific overrides** and business-calendar/timezone rules.
+9. Implement low-data models across **YAML, PostgreSQL SQL, JSON, Java/Spring Boot scheduling, Mermaid, and Prometheus**.
+10. Track **on-time reviews, overdue items, coverage, evidence freshness, open findings, expiring exceptions, trigger-to-review lag, and orphaned owners**.
+11. Write negative and positive tests covering calendars, timezones, idempotency, escalations, owner handovers, policy versions, and evidence access controls.
+12. Apply handover checklists ensuring reviews yield **verifiable data-protection decisions** rather than empty meetings.
 
-## 2. Review calendar là gì và không phải gì?
+## 2. What Is a Review Calendar—and What Is It Not?
 
-**Review calendar** là một phần của governance operating model: nó tạo **review obligations** từ policies/risk, lập lịch, chỉ định ownership, thu thập evidence và ghi nhận outcomes. Các khái niệm liên quan:
+A **review calendar** sits inside the governance operating model: it translates policies and risks into **review obligations**, schedules tasks, assigns owners, gathers evidence, and records decisions. Related concepts:
 
-| Khái niệm | Câu hỏi | Lưu ý |
+| Concept | Core question | Caveat |
 |---|---|---|
-| Review cadence | Bao lâu phải xem lại? | Theo policy/impact, không tự mặc định |
-| Review window | Khoảng nào được thực hiện review? | Có openedAt/dueAt/calendar |
-| Review task | Ai phải xác minh gì? | Một data scope có reviewer cụ thể |
-| Review trigger | Điều gì làm review phát sinh sớm? | Schema, policy, vendor, incident |
-| Evidence snapshot | Bằng chứng thuộc phiên bản/thời điểm nào? | Không tự là evidence hiện hành |
-| Decision | Approve, change required, reject, escalate? | Authority + reason |
-| Remediation item | Cần sửa gì sau review? | Owner, due, verified closure riêng |
-| Risk acceptance | Ngoại lệ được ai chấp thuận và đến khi nào? | Không đồng nghĩa control passed |
-| Effective review coverage | Bao nhiêu population được rà soát? | Phải biết denominator |
-| Calendar health | Scheduler/notifications có hoạt động? | Không đồng nghĩa data protection pass |
+| Review cadence | How often must this be checked? | Driven by policy/impact, never guessed uniformly |
+| Review window | During what interval is review permitted? | Tracks `openedAt`/`dueAt`/business calendar |
+| Review task | Who must verify what? | Specific data scope bound to an assigned reviewer |
+| Review trigger | What forces an early out-of-cycle review? | Schema, policy, vendor, or incident events |
+| Evidence snapshot | Which version and timestamp does proof cover? | Never automatically counts as live state |
+| Decision | Approve, require changes, reject, or escalate? | Authority + documented rationale |
+| Remediation item | What must be fixed post-review? | Separate owner, due date, and verified closure |
+| Risk acceptance | Who accepted an exception and until when? | Never equivalent to control passed |
+| Effective review coverage | How much of the population was reviewed? | Requires an accurate denominator |
+| Calendar health | Are schedulers and notifications running cleanly? | Healthy jobs != passing data safeguards |
 
-### 2.1. Review khác scan
+### 2.1. Review Differs from Scanning
 
-Scanner có thể phát hiện field phone xuất hiện trong logs; **review** đánh giá phép xử lý có cần thiết/hợp lệ theo purpose, nhãn và policy, quyết định action và owner. Scanner healthy không tự đảm bảo reviewer đã ra quyết định.
+Scanners detect phone numbers appearing in logs; **review** evaluates whether processing is necessary and permitted under purpose, labels, and policy, assigning actions and owners. Healthy scanners never guarantee reviewers actually made decisions.
 
-### 2.2. Review khác audit
+### 2.2. Review Differs from Audit
 
-Audit độc lập có thể đánh giá evidence và hiệu quả kiểm soát ở mức khác. Review định kỳ thường là hoạt động của first/second line owners, với audit trail đủ để hỗ trợ audit; không tuyên bố một calendar tự thay thế independent audit.
+Independent audits assess evidence and control effectiveness at a higher bar. Periodic reviews are primarily first- and second-line owner activities generating auditable trails—never claim a review calendar replaces independent auditing.
 
-### 2.3. Review khác remediation
+### 2.3. Review Differs from Remediation
 
-Data owner xác nhận API đang trả dư raw fields = review đã phát hiện issue. Remediation vẫn mở cho tới khi server projection, ACL, logs và copies được xử lý theo acceptance criteria. Không đóng finding chỉ vì review meeting đã kết thúc.
+A data owner confirming an API over-shares raw fields means the review uncovered a gap. Remediation remains open until server projections, ACLs, logs, and copies meet acceptance criteria. Never close findings simply because the review meeting ended.
 
-### 2.4. Review không nên chỉ tồn tại trong calendar invite
+### 2.4. Reviews Must Not Live Solely Inside Calendar Invites
 
-Lời mời Outlook/Google Calendar không đủ lưu policy version, approved data scope, evidence, decisions, hold dispositions và remediation outcome. Cần **source-of-truth review register**, còn calendar chỉ hỗ trợ nhắc/mời.
+Outlook or Google Calendar invites cannot hold policy versions, approved scopes, evidence refs, decisions, hold states, or remediation trails. Maintain a **source-of-truth review register**, using calendar events strictly for reminders.
 
-## 3. Vì sao cần lịch rà soát quản trị dữ liệu?
+## 3. Why Organizations Need a Data Governance Review Calendar
 
-Một nhãn Restricted có thể đúng hôm nay nhưng sai sau khi producer thêm schema field, data owner đổi role, customer purpose thay, vendor mở OAuth scope hoặc backup restore dữ liệu từ năm trước. Cần lịch để:
+A `Restricted` tag valid today turns wrong once producers add fields, owners rotate, purposes drift, vendors expand OAuth scopes, or restores pull back old data. Calendars help:
 
-- **Ngăn nhãn lỗi thời**: invalidation khi schema/source/lineage đổi.
-- **Chống mục đích trôi**: dữ liệu được dùng cho analytics/AI ngoài purpose ban đầu.
-- **Kiểm quyền chia sẻ**: direct grants, public links, external recipients, service accounts.
-- **Đánh giá minimization**: form/API/event/log có thu/trả fields thật cần?
-- **Giữ retention minh bạch**: schedules, legal hold, deletion windows và restore gates.
-- **Bao phủ bản sao**: log sink, CI artifact, warehouse, RAG index, partner download, backup.
-- **Duy trì accountability**: mỗi data asset có steward, owner, reviewer, escalation.
-- **Giải quyết ngoại lệ**: không có allow-all hoặc exception vĩnh viễn.
-- **Hướng cải tiến**: review findings tạo owner/priority/tests thay vì chỉ “ghi nhận”.
-- **Bảo vệ bằng chứng**: audit access và retention cho chính review reports.
+- **Prevent stale labels:** Invalidate labels when schemas, sources, or lineage change.
+- **Stop purpose creep:** Catch operational datasets drifting into analytics or AI training unapproved.
+- **Verify sharing permissions:** Check direct grants, public links, external sinks, and service accounts.
+- **Enforce minimization:** Validate forms, APIs, events, and logs emit only essential fields.
+- **Keep retention transparent:** Audit schedules, legal holds, deletion jobs, and restore gates.
+- **Cover every copy:** Log sinks, CI bundles, warehouses, RAG indexes, partner downloads, backups.
+- **Maintain accountability:** Keep stewards, owners, reviewers, and escalation paths active.
+- **Retire exceptions:** Prevent perpetual waivers or allow-all shortcuts.
+- **Drive real fixes:** Turn findings into owned, prioritized, tested remediation work.
+- **Protect governance proof:** Guard access and retention across review artifacts themselves.
 
-### 3.1. Rủi ro giữa hai kỳ
+### 3.1. Mid-Cycle Exposure Risk
 
-Lịch hằng quý có thể bỏ lỡ một public CSV tồn tại vài giờ. Do đó **continuous control monitoring/event-driven triggers** không được thay bằng review cố định.
+Quarterly calendars can easily miss a public CSV standing exposed for several hours. Therefore, **continuous control monitoring and event-driven triggers** must complement fixed cycles.
 
-### 3.2. Reviews quá nhiều gây review fatigue
+### 3.2. Too Many Reviews Cause Review Fatigue
 
-Nếu mọi field Public được bắt manually approve hằng ngày, người phê duyệt có thể tick bừa. Risk-tier/capability-based cadence và grouping tasks làm review hữu ích hơn, miễn không loại High/Unknown khỏi scope.
+Requiring manual daily sign-off on harmless `Public` docs breeds rubber-stamping. Risk-tiered cadences and batched reviews keep human attention focused—provided `High` and `Unknown` items never drop out of scope.
 
-### 3.3. Reviews quá ít có thể làm lạc hậu evidence
+### 3.3. Too Few Reviews Cause Stale Evidence
 
-Nhãn của static documentation có thể ổn định lâu hơn than dynamic API logs. Tần suất nên dựa trên update rate, sensitivity, access exposure, obligation và reliability of automated controls.
+Static documentation shifts slowly compared to dynamic API logs. Base cadence on churn rate, sensitivity, exposure surface, obligations, and automated control reliability.
 
-## 4. Phạm vi review: đối tượng nào có lịch?
+## 4. Review Scope: Which Objects Carry a Schedule?
 
-| Nhóm review | Đối tượng | Câu hỏi bắt buộc |
+| Review category | Targets | Mandatory questions |
 |---|---|---|
-| Data inventory | Data source, asset, owner, lineage | Có nguồn/copy mới chưa kiểm kê? |
-| Classification | Dataset/field/document labels | Nhãn có đúng, trusted và đủ mới? |
-| Data purpose | Process, use case, purpose register | Dữ liệu còn cần cho mục đích duyệt? |
-| Collection | Form, SDK, API input | Có thu thêm fields không cần? |
-| Processing | Jobs, SQL, feature pipelines | Có đọc/giữ raw dữ liệu dư không? |
-| Sharing | API output, exports, recipients | Recipient/action được phép? |
-| Access | RBAC/ABAC, direct grants, accounts | Effective access còn phù hợp? |
-| Masking/redaction | UI, API, field roles | Raw có rò qua network/log/export? |
-| DLP | Policies, detectors, overrides | Rules còn phủ đúng channel? |
-| Logging/telemetry | App/gateway/APM/SIEM | Có raw PII/token trong attributes? |
-| Copies/backups | Replicas, snapshots, archives | Copy ownership/ACL/retention/restore? |
-| Development/test | CI fixtures, debug dumps, previews | Có production data không được phép? |
-| Retention | Record families, TTL, hold | Schedule và actual disposition đúng? |
-| Deletion/correction | Rights request, tombstones, propagation | Copies có outcome verified/pending/held/unknown? |
-| Analytics/AI | Warehouse features, RAG, prompts | Derived label, purpose, ACL, vendor? |
-| SaaS/vendor | External app, DPA/contract, region | Người nhận/phạm vi/retention còn duyệt? |
-| Security operations | Findings/incidents/exception | Có overdue/reopened/control regression? |
-| Monitoring health | Connectors, schema discovery, labels | Dashboard có blind spots? |
+| Data inventory | Sources, assets, owners, lineage | Are new sources or uncataloged copies missing? |
+| Classification | Dataset, field, and doc labels | Are labels accurate, trusted, and current? |
+| Data purpose | Processes, use cases, purpose registers | Is the data still required for approved aims? |
+| Collection | Forms, SDKs, API inputs | Are excess fields being ingested? |
+| Processing | Jobs, SQL, feature pipelines | Are jobs reading or caching excess raw fields? |
+| Sharing | API responses, exports, recipients | Are recipients and actions still authorized? |
+| Access | RBAC/ABAC, direct grants, workloads | Do effective permissions fit least privilege? |
+| Masking / redaction | UIs, APIs, field roles | Does plaintext leak in payloads, logs, or exports? |
+| DLP | Policies, detectors, overrides | Do rules still cover active egress channels? |
+| Logging / telemetry | App, gateway, APM, SIEM | Do attributes leak raw PII or tokens? |
+| Copies / backups | Replicas, snapshots, archives | Are copy owners, ACLs, TTLs, and restores sound? |
+| Development / test | CI fixtures, debug dumps, previews | Did unauthorized live data enter nonprod? |
+| Retention | Record series, TTLs, holds | Do live schedules match actual disposition? |
+| Deletion / correction | Subject requests, tombstones, propagation | Are copies verified, pending, held, or unknown? |
+| Analytics / AI | Warehouse features, RAG, prompts | Are derived labels, ACLs, purposes, and vendors checked? |
+| SaaS / vendors | External apps, DPAs, regions | Are recipients, scopes, and retention still approved? |
+| Security operations | Findings, incidents, exceptions | Are items overdue, reopened, or regressing? |
+| Monitoring health | Connectors, schema scanners, labels | Are dashboards hiding collection blind spots? |
 
-### 4.1. Không gộp mọi thứ vào một review task
+### 4.1. Never Dump Everything into One Monolithic Review
 
-Một policy classification global có thể review hằng năm, nhưng field-level labels ở data products dynamic có trigger khi schema change; backup restore phải test theo DR program; vendor contract có renewal review riêng. Có thể đặt trong cùng **calendar portfolio**, không cùng một checklist.
+Global classification taxonomies might review annually, dynamic API field contracts trigger on every schema change, backup restores follow DR drills, and vendor contracts align with renewals. Group them in one **calendar portfolio** rather than one bloated checklist.
 
-### 4.2. C/I/A và nghĩa vụ độc lập
+### 4.2. Confidentiality Labels Do Not Cover Integrity, Availability, or Legal Duties
 
-Classification về confidentiality không tự giải quyết data integrity, availability, retention, residency, lawful basis hay contract conditions. Review form nên có applicable dimensions và UNKNOWN khi thiếu thông tin.
+Confidentiality tiers never resolve integrity, availability, retention, residency, lawful basis, or contract rules automatically. Capture all applicable dimensions cleanly, marking `UNKNOWN` wherever evidence lacks.
 
-### 4.3. Nguồn chưa quan sát vẫn là đối tượng
+### 4.3. Unobservable Sources Remain Inside the Population
 
-Một SaaS connector 403 hoặc archived repository chưa scan là gap/unknown, không tự loại khỏi review population để tỷ lệ đạt 100%.
+A SaaS connector throwing HTTP 403 or an unscannable encrypted repo stays an explicit gap/unknown—never drop it from the denominator just to show 100% reviewed.
 
-## 5. Đơn vị review và identity
+## 5. Review Granularity and Identity
 
-Review task phải có **reviewSubjectRef**, subject type, environment, tenant/business scope, policyRef và version, data owner, review type, due window và unique cycle/trigger reference.
+Every review task must record **`reviewSubjectRef`**, subject type, environment, tenant/business scope, `policyRef` and version, data owner, review type, due window, and unique cycle/trigger ID.
 
-| Độ hạt | Ví dụ | Vì sao cần tách |
+| Granularity | Example | Why separate it |
 |---|---|---|
-| Policy | CLASSIFICATION_POLICY_V3 | Approval cho taxonomy/rules |
-| System | Order Service prod | Overall ownership/purpose |
-| Dataset | orders, customer_support | Label/retention lineage |
-| Field/profile | recipientPhone on status API | Field-level exposure |
-| Copy | Backup v42, exported CSV | Distinct access/disposition |
-| Flow/edge | Source → partner webhook | Recipient/purpose agreement |
-| Control | READ_RAW authorization | Effective access review |
-| SaaS tenant | Helpdesk app + OAuth scopes | External copies/permissions |
-| Request cohort | Rights-request batch | Statutory/contract clock riêng |
-| Exception | Scoped public export waiver | Expiry/reapproval |
-| Change event | Schema v5 introduces rawNote | Immediate triggered review |
+| Policy | `CLASSIFICATION_POLICY_V3` | Approves baseline taxonomy and rules |
+| System | Order Service prod | Overall service ownership and purpose |
+| Dataset | `orders`, `customer_support` | Lineage of labels and retention |
+| Field / profile | `recipientPhone` on status API | Field-level exposure boundaries |
+| Copy | Backup v42, exported CSV | Distinct ACLs and disposal lifecycles |
+| Flow / edge | Source → partner webhook | Specific recipient and purpose agreements |
+| Control | `READ_RAW` authorization | Effective privilege checks |
+| SaaS tenant | Helpdesk app + OAuth scopes | External copies and vendor permissions |
+| Request cohort | Data subject request batch | Distinct statutory or contract clocks |
+| Exception | Scoped public export waiver | Expiration and re-approval |
+| Change event | Schema v5 adds `rawNote` | Immediate triggered evaluation |
 
-### 5.1. Không đồng nhất logical asset với physical copy
+### 5.1. Do Not Conflate Logical Assets with Physical Copies
 
-Một dataset có label nhưng 5 copies nằm ở region/vendors khác nhau. Dataset-level review có thể là một task; copy lifecycle review cần 5 scopes nếu mỗi copy có retention/ACL khác.
+One labeled dataset may spawn five copies across different regions and vendors. Dataset classification might need one task, while copy lifecycle review demands five scopes if ACLs and retention diverge.
 
-### 5.2. Versioned identity tránh review nhầm
+### 5.2. Versioned Identity Prevents Misapplied Reviews
 
-Một API endpoint v1/v2 có fields khác. Review v2 không tự xác minh v1 hay cached responses. SubjectRef và schemaVersion giúp biết evidence áp cho cái gì.
+API v1 and v2 return distinct schemas. Reviewing v2 never clears v1 or lingering caches—pin exact `subjectRef` and `schemaVersion` so proof remains unambiguous.
 
-### 5.3. Không để raw data trong review identifier
+### 5.3. Keep Raw Sensitive Values Out of Review Identifiers
 
-Không dùng customerEmail, phone, payment token hoặc object path chứa PII làm calendar title, event ID, metric label hoặc ticketRef. Dùng opaque IDs và controlled mapping ở catalog.
+Never embed `customerEmail`, phone numbers, tokens, or PII file paths inside calendar titles, event IDs, metric labels, or `ticketRef` keys. Use opaque identifiers linked to protected catalogs.
 
-## 6. Cadence: nhịp rà soát theo risk, volatility và obligations
+## 6. Cadence: Adapting Frequency to Risk, Volatility, and Obligations
 
-Không có một chu kỳ chung áp được cho mọi chủ đề. Một model minh họa:
+No single frequency fits every domain. Illustrative model:
 
-| Risk/change pattern | Đặc điểm | Cách review gợi ý |
+| Risk / change profile | Characteristics | Recommended review approach |
 |---|---|---|
-| High impact, exposed, rapidly changing | Public-facing API, sensitive exports | On-change triggers + frequent evidence checks |
-| High impact, relatively static | Credentials/regulated archives, backup controls | Review khi thay policy/access/restore và periodic assurance |
-| Medium impact, routine changes | Internal data products | Scheduled sampling + on-schema-change |
-| Low impact, stable content | Static approved documentation | Longer periodic cadence + exception triggers |
-| Unknown or unscannable | Vendor/file formats không quan sát được | Owner review + compensating controls + escalation |
-| Legal/contract-controlled deadline | Rights requests, hold/retention | Hạn theo nguồn thẩm quyền, không tự chọn |
-| External contract renewal | SaaS/DPA, subprocessors | Trước renewal và khi recipient change |
-| Incident/regression | Data exposure, label downgrade | Event-triggered immediate triage |
+| High impact, exposed, fast-changing | Public APIs, sensitive exports | Event-triggered on change + frequent verification |
+| High impact, relatively stable | Credentials, regulated archives, backups | Review on policy/access/restore changes + periodic checks |
+| Medium impact, steady updates | Internal data products | Scheduled sampling + schema-change triggers |
+| Low impact, static content | Stable public/internal reference docs | Longer periodic cadence + exception triggers |
+| Unknown or unscannable | Unobservable vendor/encrypted stores | Owner triage + compensating controls + escalation |
+| Statutory / contract deadline | Subject requests, legal holds | Authority-driven clocks, never arbitrary picks |
+| Vendor contract renewal | SaaS DPAs, subprocessors | Pre-renewal and upon recipient shifts |
+| Incident / regression | Data leaks, unauthorized downgrades | Immediate event-triggered triage |
 
-### 6.1. Calendar policy phải nêu “theo điều kiện nào?”
+### 6.1. State Explicitly How Periodic vs. Triggered Clocks Interact
 
-Một policy có thể định nghĩa cadence=quarterly cho source ổn định, nhưng “new external recipient” trigger review ngay. Quy tắc effective next review nên lấy **mốc sớm phù hợp** giữa periodic due và activated trigger due theo severity/authority.
+A policy might assign `quarterly` periodic cadence for a steady source while enforcing immediate review on “new external recipient”. Generally enforce **whichever deadline arrives sooner** between periodic due dates and active high-severity triggers.
 
-### 6.2. Frequency không thay risk management
+### 6.2. Frequency Does Not Replace Quality
 
-Kiểm mỗi ngày vẫn có thể sai nếu reviewer không xem actual ACLs/fields và chỉ tick “No change”. Chất lượng evidence và completion gates quan trọng ngang nhịp.
+Daily reviews fail if reviewers rubber-stamp “No change” without verifying live ACLs and payloads. Evidence quality and completion gates matter as much as cadence.
 
-### 6.3. Tự động hóa để giảm thao tác, không tự phê duyệt
+### 6.3. Automate Prep Work, Not Governance Approvals
 
-Scanner có thể chuẩn bị evidence snapshot, diff, population và gợi ý findings; **human/authorized policy engine** mới ra quyết định theo governance. Auto-close khi “no alerts” có thể che blind spot.
+Scanners assemble snapshots, diffs, populations, and candidate findings; **authorized humans or governed policy engines** issue formal decisions. Auto-closing reviews on “zero alerts” masks broken sensors.
 
-## 7. Periodic vs event-driven vs continuous assurance
+## 7. Periodic vs. Event-Driven vs. Continuous Assurance
 
-Ba cơ chế bổ sung nhau:
+Three complementary mechanisms:
 
-| Cơ chế | Ví dụ | Vai trò |
+| Mechanism | Example | Role |
 |---|---|---|
-| **Periodic review** | Data owner xác nhận nhãn và purpose theo kỳ | Tái khẳng định governance |
-| **Event-driven review** | Schema thêm field; vendor đổi subprocessor | Xử lý thay đổi giữa kỳ |
-| **Continuous assurance** | Monitor raw logs, public links, runtime auth | Phát hiện điều kiện đang sai |
-| **Incident response** | Public Restricted object/active secret leak | Contain ngay, không chờ review window |
-| **Exception expiry review** | Waiver sắp hết hạn | Không biến exemption thành vĩnh viễn |
-| **Post-change verification** | Sau migrate label/access/retention | Kiểm kết quả data plane |
+| **Periodic review** | Data owner reconfirms labels/purposes each cycle | Re-establishes baseline governance |
+| **Event-driven review** | Schema adds field; vendor adds subprocessor | Catches mid-cycle shifts quickly |
+| **Continuous assurance** | Monitors raw logs, public links, runtime auth | Detects active violations |
+| **Incident response** | Public Restricted object or active token leak | Immediate containment without waiting |
+| **Exception expiry review** | Temporary waiver nears expiration | Prevents silent permanence |
+| **Post-change verification** | Follows label, access, or retention migrations | Confirms live data-plane enforcement |
 
-### 7.1. Không xem periodic review là đủ cho Critical
+### 7.1. Periodic Reviews Never Suffice for Critical Exposures
 
-Nếu scanner báo Restricted data public, trigger incident review theo authority ngay. Recurring meeting có thể dùng cho root-cause learning, không thay containment.
+When a scanner spots `Restricted` data exposed publicly, trigger incident containment immediately per policy—use scheduled meetings later for root-cause lessons.
 
-### 7.2. Event-driven cần idempotency
+### 7.2. Event-Driven Triggers Demand Idempotency
 
-Một schema change phát nhiều events không nên tạo hàng trăm reviews giống nhau. Khóa theo subjectRef + policyVersion + triggerType + eventEpisodeRef trong một cửa sổ phù hợp; vẫn giữ log occurrence.
+Multiple bursts from one schema rollout must not spam hundreds of duplicate review tickets. Deduplicate via **`subjectRef + policyVersion + triggerType + eventEpisodeRef`** within a defined window while keeping raw occurrence logs.
 
-### 7.3. Events có thể bị mất
+### 7.3. Change Events Can Be Dropped
 
-Webhook delivery/queue có thể drop, cloud audit disabled, vendor không publish thay đổi. Kết hợp **periodic reconciliation** và source-health alerts, không hứa mọi change event đều đến.
+Webhooks fail, cloud auditing lags or disables, and vendors skip notices. Pair event listeners with **periodic reconciliation** and source-health alerts rather than assuming every event arrives cleanly.
 
-## 8. Vai trò và RACI trong review calendar
+## 8. Roles and RACI Inside the Review Calendar
 
-| Vai trò | Trách nhiệm chính | Hạn chế |
+| Role | Primary responsibilities | Boundaries |
 |---|---|---|
-| Accountable data owner | Approve purpose, classification, recipient context | Không tự xóa record khỏi production khi thiếu authority |
-| Data steward | Chuẩn bị catalog, label lineage và review set | Không tự hạ nhãn Restricted ngoài authority |
-| Application owner | Xác minh API/DB/event/log paths và sửa kỹ thuật | Không tự tuyên bố sharing purpose hợp lệ |
-| IAM/platform owner | Grants/ABAC/effective access, backups, KMS | Không tự quyết legal hold |
-| Security reviewer | Risk, DLP, incident/control evidence | Không đòi giữ raw evidence vô hạn |
-| Privacy/records/legal (khi áp dụng) | Retention, hold, rights request, obligation | Không tự tạo app grants |
-| Vendor sponsor | External recipient, contract, copy follow-up | Vendor “Accepted” không là verified deleted |
-| QA/independent verifier | Kiểm acceptance và readback | Không tự đổi requirement để pass |
-| Governance coordinator | Portfolio calendar, scheduling, escalation và metrics | Không được biến meeting completion thành policy approval |
-| Auditor | Scoped evidence review độc lập | Không sửa outcome/history |
+| Accountable data owner | Approves purpose, classification, recipient context | Must not delete live records bypassing authority |
+| Data steward | Maintains catalog, label lineage, review packets | Never downgrades `Restricted` labels outside policy |
+| Application owner | Verifies API/DB/event/log paths and fixes code | Cannot self-declare new sharing purposes valid |
+| IAM / platform owner | Enforces grants, ABAC, effective rights, backups, KMS | Cannot decide legal holds unilaterally |
+| Security reviewer | Assesses risk, DLP, incident/control proof | Cannot hoard raw forensic payloads indefinitely |
+| Privacy / records / legal | Governs retention, holds, rights, obligations (as applicable) | Does not provision application IAM grants |
+| Vendor sponsor | Coordinates external recipients, contracts, copy tracking | Vendor “Accepted” != verified erased |
+| QA / independent verifier | Validates acceptance tests and readbacks | Must not relax requirements just to pass |
+| Governance coordinator | Runs portfolio schedule, escalation, and metrics | Never equates meeting completion with approval |
+| Auditor | Performs independent scoped proof reviews | Never mutates review outcomes or history |
 
-### 8.1. Một task cần accountable owner và reviewer
+### 8.1. Every Task Needs Both an Accountable Owner and Assigned Reviewer
 
-Task người nhận không rõ có thể bị bỏ quên qua organizational change. Resolve owner từ authoritative inventory và đặt backup/escalation group theo policy.
+Orphaned tasks get abandoned during reorganizations. Resolve owners live from authoritative registries and enforce backup/escalation routing.
 
-### 8.2. Separation of duties theo rủi ro
+### 8.2. Risk-Based Separation of Duties
 
-Với high-risk label downgrade, external raw sharing hoặc hold change, người đề xuất có thể cần independent approver. Developer tự merge code rồi tự đánh review “Approved” không đủ nếu policy yêu cầu phân vai.
+High-risk label downgrades, raw external exports, and hold changes require independent approvers. A developer merging a PR and clicking “Approved” on their own review fails SoD.
 
-### 8.3. Vendor không thay accountable sponsor nội bộ
+### 8.3. Vendors Never Replace Internal Accountable Sponsors
 
-Nếu provider chưa phản hồi deletion/retention review, internal sponsor vẫn phải theo dõi, báo Pending/Unknown và escalation. Không để task bị “closed vì phụ thuộc bên ngoài”.
+If a provider ignores deletion or retention inquiries, the internal sponsor must continue tracking, mark `Pending`/`Unknown`, and escalate—never closing tasks as “blocked externally”.
 
-## 9. Review lifecycle và state machine
-
-Một review có thể đi qua:
+## 9. Review Lifecycle and State Machine
 
 ~~~mermaid
 flowchart TD
@@ -256,422 +254,422 @@ flowchart TD
     L --> O
 ~~~
 
-### 9.1. Review status và control status khác nhau
+### 9.1. Review Status Differs from Control Status
 
-Một cycle có thể COMPLETE với finding OPEN, nếu reviewer đã ra quyết định và tạo remediation có owner/next action; **không** báo underlying control “compliant”. “Completed with findings” và “Approved compliant” là outcomes khác.
+A cycle can finish (`COMPLETE`) with `OPEN` findings when reviewers record valid decisions and assign owned remediation; yet the **underlying control stays non-compliant**. Keep “completed with actions” distinct from “approved compliant”.
 
-### 9.2. Có evidence nhưng stale vẫn không pass
+### 9.2. Stale Evidence Still Fails
 
-Một screenshot policy từ năm cũ không chứng minh IAM hiện tại, logging SDK mới hoặc OAuth scope sau update. Evidence phải có source, time, tested scope, applicable policyVersion và freshness.
+Last year's policy screenshot proves nothing about today's IAM policies, upgraded logging SDKs, or expanded OAuth tokens. Require source attribution, timestamps, tested scope, `policyVersion`, and freshness checks.
 
-### 9.3. Review có thể không chờ issue xử lý xong
+### 9.3. Completing Reviews While Remediation Runs
 
-Nếu cycle đã đánh giá và ghi action chính xác, trạng thái REVIEW_COMPLETE_WITH_ACTIONS có thể hợp lệ; remediation được theo dõi bằng lifecycle riêng. Nếu policy đòi post-fix verification, mở follow-up task, không xóa finding.
+If reviewers record clear actions and owners, `REVIEW_COMPLETE_WITH_ACTIONS` can close the review phase while remediation tracks separately—paired with follow-up verification gates rather than dropping findings.
 
-### 9.4. Review due không tự bằng overdue
+### 9.4. Due Differs from Overdue
 
-OPEN/IN_REVIEW trong review window còn thời gian khác OVERDUE khi qua effectiveDueAt. Calendar phải xử lý business day rules và approved extension history nếu cần.
+Tasks sitting inside active review windows are `OPEN`/`IN_REVIEW`, turning `OVERDUE` strictly past `effectiveDueAt`. Honor business-day calendars and audited extension histories.
 
-## 10. Review task: dữ liệu tối thiểu bắt buộc
+## 10. Review Task: Minimum Required Data
 
-Một review task có thể được tạo bởi lịch tuần/tháng/quý, asset registration, policy change hoặc finding; nó phải đủ cụ thể để reviewer biết cần kiểm gì và để auditor tái lập kết luận.
+Whether triggered by weekly/monthly/quarterly cycles, asset onboarding, policy edits, or incidents, tasks must carry enough context for reviewers and auditors to reproduce outcomes cleanly:
 
-| Field | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 |---|---|---|
-| reviewTaskRef | REV-2026-EXAMPLE-042 | Opaque identity |
-| reviewType | FIELD_LABEL_AND_PURPOSE | Khía cạnh được xét |
-| subjectRef / subjectVersion | DATASET-ORDERS-V3 | Exact review subject |
-| tenant/businessScopeRef | BUSINESS-UNIT-SCOPE | Ranh giới quyền |
-| environment | production | Tránh lẫn staging |
-| schedulePolicyRef | REVIEW-CALENDAR-V3 | Cadence/trigger source |
-| triggerRef / triggerType | SCHEMA-CHANGE-EVT-17 | Vì sao phát sinh |
-| openedAt / dueAt | ISO timestamp | Review window |
-| lastCompletedAt | timestamp hoặc NULL | Lịch sử |
-| accountableOwnerRef | data owner role | Owner chịu trách nhiệm |
-| assignedReviewerRef | assigned steward | Người xử lý |
-| independentApproverRef | security reviewer | Phân vai theo risk |
-| classification / riskTier | Restricted / High | Ưu tiên |
-| purposeRef / recipientRef | VIEW_DELIVERY / CUSTOMER | Necessary scope |
-| evidencePlanRef | PLAN-REV-42 | Những facts phải kiểm |
-| evidenceRefs | Controlled references | Không chứa raw data |
-| policyVersionRef | TAXONOMY-V5 | Tính so sánh |
-| decision / state | ACTION_REQUIRED / COMPLETE | Outcome rõ |
-| findingRefs | FND-321 | Remediation links |
-| exceptionRef / holdRef | khi áp dụng | Không tự compliant |
-| nextReviewAt / nextTrigger | timestamp / event list | Renewal |
-| calendarTimezone | Asia/Ho_Chi_Minh | Presentation/recurrence |
-| auditEventRef | eventRef | Accountability |
+| `reviewTaskRef` | `REV-2026-EXAMPLE-042` | Opaque task identity |
+| `reviewType` | `FIELD_LABEL_AND_PURPOSE` | Dimension under inspection |
+| `subjectRef` / `subjectVersion` | `DATASET-ORDERS-V3` | Exact scoped version |
+| `tenant` / `businessScopeRef` | `BUSINESS-UNIT-SCOPE` | Authorization boundary |
+| `environment` | `production` | Keeps staging separate |
+| `schedulePolicyRef` | `REVIEW-CALENDAR-V3` | Originating cadence/trigger policy |
+| `triggerRef` / `triggerType` | `SCHEMA-CHANGE-EVT-17` | Reason task opened |
+| `openedAt` / `dueAt` | ISO timestamp | Review window bounds |
+| `lastCompletedAt` | timestamp or NULL | Historical trail |
+| `accountableOwnerRef` | data owner role | Ultimate accountable party |
+| `assignedReviewerRef` | assigned steward | Day-to-day executor |
+| `independentApproverRef` | security reviewer | Risk-tiered independent check |
+| `classification` / `riskTier` | Restricted / High | Prioritization tier |
+| `purposeRef` / `recipientRef` | `VIEW_DELIVERY` / `CUSTOMER` | Necessary sharing bounds |
+| `evidencePlanRef` | `PLAN-REV-42` | Facts required to conclude |
+| `evidenceRefs` | Controlled references | Zero raw PII |
+| `policyVersionRef` | `TAXONOMY-V5` | Ensures comparability |
+| `decision` / `state` | `ACTION_REQUIRED` / `COMPLETE` | Explicit verdict |
+| `findingRefs` | `FND-321` | Links to remediation items |
+| `exceptionRef` / `holdRef` | where applicable | Never auto-marked compliant |
+| `nextReviewAt` / `nextTrigger` | timestamp / event list | Continuity schedule |
+| `calendarTimezone` | `Asia/Ho_Chi_Minh` | Display/recurrence rules |
+| `auditEventRef` | `eventRef` | Traceability |
 
-### 10.1. Không lưu raw identifiers vào review calendar
+### 10.1. Keep Raw Identifiers Out of Review Calendars
 
-Không tạo title kiểu “Review số CMND 123…” hay attendee description chứa customer data. Dùng subjectRef an toàn và link đến catalog có authorization; calendar invite chỉ nên là metadata đã kiểm soát.
+Never write titles like “Review National ID 123…” or pack customer profiles into invite descriptions. Use safe `subjectRef` pointers to authorized catalogs.
 
-### 10.2. Task không phải một câu hỏi Yes/No
+### 10.2. Tasks Are Never Bare Yes/No Checkboxes
 
-Một reviewer cần checklist context-specific, actual evidence/ref, limits, classification decision, finding category, approver và remediation route. “No changes” phải được chứng minh bằng scoped diff và source health, không là tick box trống.
+Supply context-tailored checklists, live evidence refs, limitations, classification rulings, finding categories, approvers, and remediation routes. “No changes” demands schema diffs and healthy scan proof—never a blank checkbox.
 
-### 10.3. Đa tenant và delegated reviewers
+### 10.3. Multi-Tenancy and Delegated Reviewers
 
-Một steward được xem portfolio chung không tự được mở raw evidence tenant khác. Resolve scope theo verified identity; assignment không vượt access to controlled details.
+Stewards viewing aggregate portfolio metrics cannot automatically browse raw tenant evidence. Resolve permissions per verified identity; assignment never overrides data isolation.
 
-## 11. Quy tắc chọn ngày đến hạn và cửa sổ review
+## 11. Due-Date Calculation and Review Window Rules
 
-Một review event có thể xuất phát từ periodic rule hoặc trigger event. Định nghĩa:
+Every review stems from a periodic rule or event trigger. Define cleanly:
 
-- **period anchor**: last approved completion, fixed calendar boundary hoặc effective date của policy.
-- **window opens at**: mốc có thể bắt đầu review và lấy evidence.
-- **effective due at**: hạn được approved owner/policy tính theo calendar/timezone.
-- **escalation at**: ngưỡng nhắc/route review cấp trên, có thể trước hoặc sau due theo tier.
-- **max evidence age**: độ mới của bằng chứng, độc lập từ thời điểm task được tạo.
-- **trigger effective date**: mốc event được quan sát/confirmed, có thể khác occurredAt.
-- **exception expiry**: mốc waiver phải rà lại, thường không tự tạo gia hạn.
+- **Period anchor:** Prior verified completion, fixed calendar boundary, or policy effective date.
+- **Window opens at:** Earliest timestamp reviewers may gather fresh evidence.
+- **Effective due at:** Deadline computed under approved calendar and timezone rules.
+- **Escalation at:** Notification/routing threshold before or past due per risk tier.
+- **Max evidence age:** Freshness limit on snapshots independent of task open date.
+- **Trigger effective date:** When an event was observed/confirmed (may trail `occurredAt`).
+- **Exception expiry:** Date waivers expire without automatic renewal.
 
-### 11.1. Fixed cadence vs completion-based
+### 11.1. Fixed Cadence vs. Completion-Based Scheduling
 
-Nếu policy review hàng quý theo ngày cố định, hoàn thành review trễ vào tháng tiếp không nên tự đẩy lịch quý sau vô hạn. Nếu policy tính “mỗi 90 ngày từ verified completion”, cần khai rõ; hai lịch không giống nhau.
+Under fixed quarterly schedules, finishing Q1 late into Q2 must not push Q2 out indefinitely. Under “90 days from verified completion”, state that rule explicitly—the two models diverge sharply.
 
-### 11.2. Calendar day và business day khác nhau
+### 11.2. Calendar Days vs. Business Days
 
-Một window có 5 **calendar days** không tương đương 5 **working days**. Lễ, cuối tuần, timezone, DST trong phạm vi địa lý và approved business calendar phải được tính khi policy chỉ định. Không hardcode Việt Nam có/không holiday nào nếu source calendar chưa được quản trị.
+Five **calendar days** rarely match five **working days**. Account for weekends, DST, geographic calendars, and versioned official holiday lists—never hardcoding national holidays unless governed cleanly.
 
-### 11.3. Store timestamps theo UTC/Instant
+### 11.3. Store Timestamps as UTC Instants
 
-Lưu occurredAt/openedAt/dueAt như UTC instants hoặc offset-aware; lưu timezone ID riêng cho recurrence và hiển thị. Khi user thay múi giờ, không làm due instant thay đổi trừ policy yêu cầu.
+Persist `occurredAt`, `openedAt`, and `dueAt` as UTC instants while storing `ZoneId` separately for recurrence rules and display. Moving a user's UI timezone should not silently extend deadlines unless policy says otherwise.
 
-### 11.4. Tránh double execution ở ranh giới ngày
+### 11.4. Prevent Boundary Double Execution
 
-Một scheduler chạy 23:59 và 00:01, DST change hoặc retry ở queue có thể tạo duplicate task. Dùng deterministic schedule key + unique constraints + idempotent insert/upsert.
+Schedulers ticking across `23:59`/`00:01`, DST jumps, or queue retries easily spawn duplicate tasks. Enforce deterministic schedule keys, unique DB constraints, and idempotent upserts.
 
-### 11.5. Overdue không đồng nghĩa chưa có evidence
+### 11.5. Overdue Differs from Lacking Evidence
 
-Task có thể được collect evidence nhưng chưa được reviewer/approver quyết định; trạng thái OVERDUE vẫn đúng khi quá effectiveDueAt. Ngược lại đủ evidence không tự APPROVED.
+A task holding gathered evidence still turns `OVERDUE` once `effectiveDueAt` passes without an authorized decision. Conversely, full evidence alone never equals `APPROVED`.
 
-## 12. Tạo calendar portfolio hằng tuần, tháng, quý, năm — ví dụ
+## 12. Building Weekly, Monthly, Quarterly, and Annual Portfolios — Illustrative Model
 
-Bảng sau **minh họa cách phân tầng**, không là cadence bắt buộc:
+This table **illustrates risk-tiered layering**, not fixed mandatory frequencies:
 
-| Tần suất gợi ý | Review portfolio | Triggers phá lịch |
+| Illustrative cadence | Review portfolio | Cycle-breaking triggers |
 |---|---|---|
-| Hằng ngày/near-real-time | Critical data exposure alerts, connector health, exception expiries gần hạn | Public link, credential, incident |
-| Hằng tuần | High-risk open findings/overdue, new data source registrations, API field drifts | New restricted field, API error leakage |
-| Hằng tháng | Privileged access review theo applicable systems, DLP false-negative QA, log minimization spot-check | New IAM grant, APM SDK change |
-| Hằng quý | Data owner classification/purpose, external recipient, sensitive field profile, nonprod/CI data copies | Schema/purpose/vendor change |
-| Nửa năm | Data map completeness, backup restore policy/test evidence, high-impact AI data flows | DR change, model training dataset change |
-| Hằng năm | Taxonomy, global minimization policies, records schedule, vendor inventory/contract renewal alignment | Law/contract/policy change |
-| Theo sự kiện | Incident/exception/deletion/hold/restore/vendor/schema trigger | Khi bất kỳ điều kiện xảy ra |
+| Daily / near-real-time | Critical exposure alerts, connector health, expiring exceptions | Public links, exposed secrets, incidents |
+| Weekly | Overdue high-risk findings, newly registered sources, API field drift | New restricted fields, error log leaks |
+| Monthly | Privileged access reviews, DLP false-negative QA, log minimization spot-checks | New IAM grants, APM/SDK updates |
+| Quarterly | Owner classification/purpose confirmations, external recipients, nonprod/CI copies | Schema, purpose, or vendor changes |
+| Semi-annual | Data-map completeness, backup restore drills, high-impact AI flows | DR architecture or training-set shifts |
+| Annual | Taxonomies, global minimization policy, retention schedules, vendor renewals | Law, contract, or policy revisions |
+| Event-driven | Incidents, exceptions, deletions, holds, restores, vendors, schemas | Fires immediately upon event |
 
-### 12.1. Đọc bảng đúng cách
+### 12.1. Read This Table Properly
 
-“Quarterly” là minh họa của governance program giả định, không có nghĩa Restricted data luôn được chờ tới quý mới. Nếu risk cần review nhanh hơn, hoặc legal/contract có lịch khác, dùng requirement cụ thể.
+“Quarterly” here belongs to a sample governance program—never imply `Restricted` datasets always wait three months. Higher risk or legal/contract clocks override slower cycles immediately.
 
-### 12.2. Lịch review khác lịch thi hành retention job
+### 12.2. Review Schedules Differ from Retention Job Schedules
 
-Một deletion job có thể chạy hằng ngày, nhưng governance review việc job tuân thủ schedule theo cadence khác. Nếu job fails và dữ liệu quá hạn còn, incident/finding được trigger ngay, không đợi audit lịch.
+Purge janitors may run nightly while governance reviews job adherence on a separate cadence. Whenever purges fail and expired records linger, raise findings immediately rather than waiting on quarterly meetings.
 
-### 12.3. Buffer cho dependencies
+### 12.3. Buffer for External Dependencies
 
-Vendor cần 30 ngày cung cấp access report? Lên lịch yêu cầu evidence trước due review, có follow-up và escalation; không đặt ngày họp trùng ngày vendor mới gửi dữ liệu và tự gọi compliant.
+If a vendor takes 30 days to produce access audits, schedule evidence requests ahead of the due date with tracked reminders rather than holding empty review meetings awaiting data.
 
-## 13. Review data inventory và data map
+## 13. Reviewing Data Inventories and Data Maps
 
-Review inventory gồm **planned/known sources, owner, environment, regions, sensitive classes, data flows, vendors, copies, retention schedules và scan capability**.
+Inventory reviews inspect **planned/known sources, owners, environments, regions, sensitive classes, flows, vendors, copies, retention schedules, and scan reach**.
 
 ### 13.1. Checklist
 
-- Source đã đăng ký có còn hoạt động, owner còn đúng?
-- Có new cloud accounts/buckets/SaaS OAuth integrations, local exports, nonprod data?
-- Dòng chảy producer→consumer có thêm recipients hoặc derived outputs?
-- Có tables/columns/JSON paths mới, schema versions, topics và DLQs?
-- Catalog có physical copies, backups, warehouse, test fixtures và AI indexes?
-- Connector scans đầy đủ hay chỉ metadata/partial?
-- Unreachable sources/403/vendor API limitations đã có owner?
-- Xóa/decommission source có còn retained copies không?
+- Are registered sources still live with accurate owners?
+- Have shadow cloud accounts, buckets, SaaS OAuth apps, local exports, or nonprod clones appeared?
+- Did producer → consumer streams gain extra recipients or derived tables?
+- Did new tables, columns, JSON keys, topics, or DLQs emerge?
+- Does the catalog track physical copies, backups, warehouses, test sets, and AI indexes?
+- Are connectors scanning content deeply or metadata-only?
+- Do 403/unreachable sources and API-limited vendors carry assigned owners?
+- Do decommissioned sources still leave lingering retained copies?
 
-### 13.2. Snapshot denominator
+### 13.2. Honest Snapshot Denominators
 
-Khi review coverage, denominator phải lấy từ **authoritative planned scope**, không chỉ successful scanner results. Một nguồn bị mất quyền scan không tự biến mất khỏi review population.
+Compute coverage against the **authoritative planned population**, never merely healthy scanner outputs. Losing scan permissions never deletes a system from review scope.
 
-### 13.3. Unknown không thành Public
+### 13.3. Unknown Never Becomes Public
 
-Nếu phát hiện bucket không owner/label và không đọc content được, đưa vào Unknown/partial review với next action, không đánh Public để hoàn tất calendar.
+Buckets missing owners, labels, or scannability enter `Unknown`/`Partial` triage with follow-up actions—never tagged `Public` to close the calendar.
 
-### 13.4. Kết quả review
+### 13.4. Review Outcomes
 
-Có thể quyết: INVENTORY_VERIFIED_WITHIN_SCOPE, INVENTORY_GAP_REMEDIATION, SOURCE_NOT_IN_SCOPE_APPROVED hoặc NEEDS_AUTHORITY_REVIEW. Mỗi kết quả cần evidence và scope; không viết “tất cả data được biết” khi vẫn còn shadow apps ngoài khả năng quan sát.
+Conclude cleanly with `INVENTORY_VERIFIED_WITHIN_SCOPE`, `INVENTORY_GAP_REMEDIATION`, `SOURCE_NOT_IN_SCOPE_APPROVED`, or `NEEDS_AUTHORITY_REVIEW`—backed by scope and evidence, never claiming “all company data mapped” while shadow SaaS persists.
 
-## 14. Review nhãn phân loại và quy tắc kế thừa
+## 14. Reviewing Classification Labels and Inheritance Rules
 
-Một classification review cần trả lời **nhãn hiện còn đúng không, ai xác minh và bằng chứng có đủ mới so với thay đổi source/content không**.
+Classification reviews verify **whether current labels stay accurate, who confirmed them, and whether proof postdates recent source/content changes**.
 
-### 14.1. Trạng thái nhãn cần phân biệt
+### 14.1. Label States to Separate
 
-- DIRECT_VERIFIED: owner/approved rule xác minh field/source.
-- INHERITED_VALID: propagation có trusted parent/rule/version.
-- AUTO_PROPOSED: detector/ML đề nghị, chưa được approval nếu yêu cầu.
-- STALE: source/policy/schema thay sau verification.
-- CONFLICTED: source và sink labels không nhất quán.
-- UNKNOWN/UNSCANNABLE: chưa có nội dung/provenance tin cậy.
-- EXEMPT_APPROVED: ngoại lệ có scope/expiry, không coi verified.
+- `DIRECT_VERIFIED`: Owner or approved rule confirmed field/source directly.
+- `INHERITED_VALID`: Propagated cleanly from trusted parent/rule/version.
+- `AUTO_PROPOSED`: Classifier/ML suggested label awaiting required human sign-off.
+- `STALE`: Source, schema, or policy updated post-verification.
+- `CONFLICTED`: Source and downstream sink labels contradict.
+- `UNKNOWN`/`UNSCANNABLE`: Missing reliable content inspection or provenance.
+- `EXEMPT_APPROVED`: Bounded exception with expiry—never treated as verified.
 
-### 14.2. Thay schema làm invalidation review
+### 14.2. Schema Updates Invalidate Prior Reviews
 
-Một table đã Confidential nhưng vừa thêm supportNote không tự chứng minh field mới Confidential hoặc Public. Trigger field-level review, policy purpose/retention và downstream API/event projection.
+Adding `supportNote` to an already-Confidential table does not inherit clean confirmation automatically. Fire field-level classification, purpose, retention, and API/event projection reviews immediately.
 
-### 14.3. Nhãn inherited không tự là content scan
+### 14.3. Inheritance Is Not Content Scanning
 
-Folder Restricted có thể gắn cho files con; nhưng copy sang object storage, CSV export, RAG chunks có thể mất tags. Rà propagation và conservative controls; không báo full field coverage từ một label ở parent.
+Tagging a parent folder `Restricted` does not guarantee S3 copies, CSV exports, or RAG chunks retained tags. Audit propagation and conservative defaults directly rather than claiming blanket coverage from parent tags.
 
-### 14.4. Declassification cần authority
+### 14.4. Declassification Demands Authority
 
-Nếu Restricted → Internal/Public, reviewer cần reason, applicable transformation evidence, owner approval và independent review khi policy yêu cầu. Không tự dùng detector no-match để hạ label.
+Lowering `Restricted` to `Internal`/`Public` requires documented rationale, verified transformation evidence, owner sign-off, and independent approval per risk—never relying on zero regex matches alone.
 
-### 14.5. C/I/A và obligation metadata
+### 14.5. C/I/A and Obligation Metadata
 
-Nếu Confidentiality đã duyệt nhưng Integrity/Availability hoặc hold/retention/purpose còn Unknown, review outcome phải ghi thiếu chiều nào; không gọi “classification complete” theo mọi tiêu chuẩn.
+Validating confidentiality while Integrity, Availability, holds, retention, or purpose stay `Unknown` cannot pass as “fully classified”—record missing dimensions explicitly.
 
-## 15. Review mục đích xử lý và data minimization
+## 15. Reviewing Processing Purposes and Data Minimization
 
-Đối với mỗi data product/use case, data owner xác nhận **mục đích**, actor, allowed action, necessary fields, collection method, transformations, recipients và retention.
+For every data product and use case, the data owner confirms **purpose**, actors, permitted operations, essential fields, collection methods, transforms, recipients, and retention.
 
-### 15.1. Khi nào purpose review cần diễn ra?
+### 15.1. Triggers Requiring Purpose Review
 
-- Tính năng mới thu ngày sinh, sức khỏe hoặc location.
-- Một dataset vận hành được dùng cho BI/marketing/AI training.
-- Công cụ support thêm auto-logging request/response.
-- Partner mới nhận event/topic/export.
-- Retention period hoặc legal/contract basis thay.
-- Thay đối tượng user/tenant access hoặc role READ_RAW/EXPORT.
+- Features adding birthdates, health data, or precise location.
+- Operational datasets feeding new BI, marketing, or AI training flows.
+- Support SDKs turning on full request/response body logging.
+- New external partners subscribing to topics, webhooks, or exports.
+- Shifts in retention clocks or legal/contract bases.
+- Expanded tenant/user scopes or `READ_RAW`/`EXPORT` grants.
 
-### 15.2. Tránh kiểm "all fields" quá trừu tượng
+### 15.2. Avoid Abstract “All-Field” Reviews
 
-Gắn purpose vào endpoint/action, query projection, event schema, log attribute allowlist và data recipient. Một phone có thể cần cho courier task nhưng dư với customer status API.
+Bind purposes to concrete endpoints, SQL projections, event contracts, log allowlists, and recipients. `recipientPhone` can be essential for active courier tasks yet excessive in customer status lookups.
 
-### 15.3. Kiểm cả input và output
+### 15.3. Inspect Both Inputs and Outputs
 
-Frontend không hiển thị phone không chứng minh server không thu; DTO mới bỏ raw field khỏi JSON output không bảo đảm repository đã ngừng SELECT *. Review nên có boundary matrix: client input, DB read, API response, event egress, telemetry và copies.
+Hiding a phone field in frontend React proves nothing about API collection; removing it from JSON DTOs proves nothing if repositories still run `SELECT *`. Audit across boundaries: client input, DB read, API output, event egress, telemetry, and copies.
 
-### 15.4. Necessary-field completeness
+### 15.4. Preserving Necessary Fields
 
-Review loại data dư cũng phải bảo vệ Integrity/Availability: không xóa currencyCode, status hoặc audit category nếu làm sai nghiệp vụ/bảo mật. Kết quả tốt là **đúng fields cần, không dư, đúng scope**, không phải giảm field count bằng mọi giá.
+Minimization must respect Integrity and Availability: stripping `currencyCode`, order status, or required audit refs breaks workflows and security trails. Target **exact required fields without excess**, not blind column deletion.
 
-### 15.5. Tách measures
+### 15.5. Keep Measures Granular
 
-Có thể đo số fields giảm, current excess, classification coverage, raw-field exposure, record/copy disposition và necessary-field completeness. Không gọi tất cả là một "privacy score".
+Track fields dropped, remaining excess, label coverage, raw exposure, copy disposal, and necessary-field completeness separately—never collapsing them into one opaque “privacy score”.
 
-## 16. Review access, ABAC, masking và exports
+## 16. Reviewing Access, ABAC, Masking, and Exports
 
-### 16.1. Effective access chứ không chỉ policy text
+### 16.1. Verify Effective Access Beyond Written Policy
 
-Có thể có RBAC group memberships, resource ACL, OAuth grants, signed links, direct IAM trust, service accounts, third-party local roles. Review phải xác minh **effective rights** theo actor/resource/action, không chỉ đọc một đoạn IaC.
+Trace group inheritance, resource ACLs, OAuth scopes, presigned URLs, cross-account IAM trusts, service principals, and SaaS local roles to establish **effective permissions** per actor, resource, and action—never just reading Terraform scripts.
 
-### 16.2. Field-level actions cần tách
+### 16.2. Separate Field-Level Operations
 
-READ_MASKED, REVEAL_RAW, COPY_RAW, EXPORT, UPDATE, DELETE là quyền khác nhau. Một support role có thể xem masked phone nhưng không được raw bulk export; calendar phải rà sensitive actions.
+Distinguish `READ_MASKED`, `REVEAL_RAW`, `COPY_RAW`, `EXPORT`, `UPDATE`, and `DELETE`. Support agents allowed masked phones must remain blocked from bulk CSV exports; calendars must audit sensitive operations directly.
 
-### 16.3. UI masking không đủ
+### 16.3. UI Masking Is Insufficient
 
-Review actual network responses, caches, browser preview, print/PDF/download, clipboard, search suggestions, GraphQL nested fields, error paths; CSS blur/hidden fields không làm raw data biến mất khỏi client.
+Check raw HTTP payloads, browser caches, previews, print/PDF/download routes, clipboard handlers, search typeahead, nested GraphQL queries, and error traces—CSS masking never hides plaintext over the wire.
 
-### 16.4. Positive/negative tests
+### 16.4. Pair Positive and Negative Access Tests
 
-Một review effective access cần test denial của actor không có quyền **và** business use case đúng quyền vẫn chạy. Không để “deny all” thành thành tích bảo vệ dữ liệu mà phá operational requirements.
+Verify unauthorized identities receive denials **while** legitimate roles complete core tasks—never celebrating blanket `deny-all` controls that break business delivery.
 
-### 16.5. Mức độ đủ của evidence
+### 16.5. Respect Scope Bounds on Evidence
 
-Một negative test user A bị 403 tại resource R trong context C chỉ chứng minh C, không đảm bảo mọi role, signed URL và external downloads đều đã chặn. Ghi tested contexts, unknown paths và controls cần rà thêm.
+One HTTP 403 test against user A on resource R in context C proves C alone—never guaranteeing all service roles, signed URLs, or exports stay secure. Document tested paths alongside untested surfaces.
 
-## 17. Review chia sẻ nội bộ, SaaS và third-party processors
+## 17. Reviewing Internal Sharing, SaaS, and Third-Party Processors
 
-Review đối tượng nhận dữ liệu là một trong những phần dễ bị bỏ sót vì quyền và copies nằm ngoài database gốc.
+Recipient reviews frequently slip because external copies and roles live outside core databases.
 
-### 17.1. Data flow review
+### 17.1. End-to-End Flow Review
 
-Data owner xác định source class, purpose, data minimization, recipient, field allowlist, output representation, region, contract/processor terms, retention và onward transfers, theo chính sách có thẩm quyền.
+Confirm source sensitivity, purpose, minimization, approved recipient, field allowlist, output format, region, processor contract clauses, retention, and onward transfers under qualified policy authority.
 
-### 17.2. Sự kiện trigger bắt buộc xét
+### 17.2. Mandatory Triggers
 
-- New vendor hoặc subprocessor.
-- OAuth scope tăng; sharing link chuyển public.
-- Thay tenant/region/location xử lý.
-- New export template, event consumer hoặc partner webhook.
-- DLP override/exception cho raw fields.
-- Data sharing contract, purpose hoặc consent/legal basis liên quan thay.
+- New vendor or subprocessor added.
+- OAuth scopes expanded or sharing links made public.
+- Tenant, processing location, or storage region shifted.
+- New export templates, Kafka consumers, or partner webhooks launched.
+- Raw-field DLP overrides or exceptions granted.
+- Changes to data-sharing contracts, purposes, or consent bases.
 
-### 17.3. Bản sao đã tải khác future access
+### 17.3. Downloaded Copies Survive Access Revocation
 
-Revoke link chặn lần tải tiếp theo, nhưng CSV đã được tải ở vendor có thể còn. Review copy ledger, recipient reports và evidence; **Accepted** hoặc email “đã ghi nhận” không là VERIFIED_DISPOSED.
+Killing an API link stops future pulls while leaving previously downloaded CSVs inside vendor environments. Track copy ledgers and disposal evidence—email replies saying “acknowledged” never equal `VERIFIED_DISPOSED`.
 
-### 17.4. Không kết luận vendor không có dữ liệu vì API không expose
+### 17.4. Missing Vendor APIs Never Prove Zero Data
 
-Vendor thiếu audit/export/delete API là coverage gap. Ghi Unknown, internal sponsor, mitigations và next review/escalation; không xóa source khỏi denominator.
+Lacking vendor audit, export, or deletion APIs is an observability gap. Mark `Unknown`, keep the internal sponsor accountable, apply mitigations, and schedule escalation rather than omitting the vendor from scope.
 
-## 18. Review retention, legal hold và deletion
+## 18. Reviewing Retention, Legal Holds, and Deletion
 
-Review retention khác execution schedule. Governance calendar phải nối approved retention schedule với actual disposition status, hold logic và copies.
+Reviewing retention differs from cron disposal execution. Calendars connect approved retention schedules to live disposal outcomes, hold enforcement, and copy lifecycles.
 
-### 18.1. Những gì cần rà
+### 18.1. Verification Points
 
-- Mỗi record family có owner/purpose/scheduleRef và lawful/contract context phù hợp?
-- TTL jobs đang chạy, có failed batches, skipped archives hoặc missing keys?
-- Hold scopes có validity/approver/expiry review không?
-- Data subject requests hoặc corrections đang Pending/Overdue?
-- Source delete có propagate sang Redis, search, analytics, event/DLQ và vendor?
-- Backup immutable có approved retention/access/restore restrictions?
-- Restore/replay đã áp current deletion tombstones trước khi serve?
+- Does every record family hold an owner, purpose, `scheduleRef`, and valid legal/contract anchor?
+- Are TTL jobs running cleanly without silent batch failures or skipped archives?
+- Do active holds carry valid scope, approvers, and review schedules?
+- Are data subject erasure or correction tasks sitting `Pending` or `Overdue`?
+- Do source purges propagate across Redis, search, BI, event/DLQs, and vendors?
+- Do immutable backups enforce approved retention, ACLs, and restore guards?
+- Do restores and replays apply current deletion tombstones prior to reopening traffic?
 
-### 18.2. Phân biệt statuses per copy
+### 18.2. Per-Copy Lifecycle Statuses
 
-VERIFIED_DISPOSED, VERIFIED_RESTRICTED, PENDING, FAILED, HELD, UNKNOWN và NOT_APPLICABLE_APPROVED. HELD là một disposition constraint có approval, không phải physical deletion; UNKNOWN không là verified.
+Track `VERIFIED_DISPOSED`, `VERIFIED_RESTRICTED`, `PENDING`, `FAILED`, `HELD`, `UNKNOWN`, and `NOT_APPLICABLE_APPROVED`. `HELD` reflects authorized preservation rather than deletion; `UNKNOWN` never marks verified.
 
-### 18.3. Không xóa dữ liệu trái hold để hoàn tất calendar
+### 18.3. Never Violate Holds to Finish Calendar Checklists
 
-Xóa backup key hoặc phá immutable archive có thể vi phạm hold hoặc Availability objectives. Chọn scoped control và evidence phù hợp, schedule disposition sau hold release.
+Wiping shared KMS keys or breaking immutable archives threatens legal preservation and Availability. Apply target-scoped restrictions and schedule cleanup properly once holds release.
 
-### 18.4. Mỗi quyền yêu cầu có clock riêng
+### 18.4. Honor Dedicated Clocks for Rights and Statutory Duties
 
-Rights request hoặc statutory deadline phải lấy từ nguồn luật/chính sách áp dụng, không tự dùng lịch quý. Kỳ review portfolio không được trì hoãn action có hạn cụ thể.
+Subject requests and statutory windows follow authoritative laws and policies—never wait for quarterly review dates when shorter legal clocks apply.
 
-## 19. Review logging, test data, AI và backups
+## 19. Reviewing Logging, Test Data, AI, and Backups
 
-### 19.1. Logging/telemetry
+### 19.1. Logging and Telemetry
 
-Xác minh application/gateway/APM/SIEM không capture raw request body, Authorization header, SQL bind values, support notes, personal IDs hoặc prompts ngoài mục đích. Canary/test synthetic và structured field allowlist giúp tìm regressions. Một log stream gắn Internal không chứng minh không có token.
+Confirm app, gateway, APM, and SIEM feeds strip raw request bodies, `Authorization` headers, SQL binds, support notes, national IDs, and unapproved prompts. Use synthetic canaries and field allowlists—labeling a stream `Internal` never stops token leaks.
 
-### 19.2. CI/test/developer copies
+### 19.2. CI, Test, and Developer Copies
 
-Test fixture, screenshots, heap dumps, build artifacts, local data exports, preview environments và remote dev workspaces có inventory/owner/expiry phù hợp? Nếu đã dùng production-like data, cần provenance/minimization, de-identification review, access và cleanup.
+Inventory and schedule TTLs across test fixtures, CI screenshots, heap dumps, build archives, local exports, preview branches, and cloud workspaces. Any approved production-derived subset demands provenance, minimization, de-identification verification, tight ACLs, and guaranteed cleanup.
 
-### 19.3. Backup/DR
+### 19.3. Backups and DR
 
-Review labels, access, KMS role, backup immutability, snapshot retention, restore testing và replay of deleted records. Không yêu cầu destructive operations trực tiếp trên production chỉ để tạo evidence; dùng isolated restore test theo policy.
+Audit backup labels, IAM, KMS roles, immutability settings, snapshot retention, isolated restore tests, and deletion-ledger replay. Verify via isolated restore rehearsals rather than running destructive tests on live backups.
 
-### 19.4. AI/RAG và derived data
+### 19.4. AI, RAG, and Derived Artifacts
 
-RAG chunks/embeddings, model prompts, tool outputs, inference logs và training data có source lineage, current ACL, purpose, recipient, retention và derived-label review? Prompt nói “đừng lộ PII” không thay tool authorization. Xóa training CSV không chứng minh model đã unlearned.
+Verify RAG chunks, vector embeddings, LLM prompts, tool outputs, inference logs, and training sets retain source lineage, active ACLs, approved purposes, recipient rules, retention, and derived classifications. Prompt instructions saying “never leak PII” never substitute for tool authz—and deleting raw CSVs never proves model weights forgot data.
 
-### 19.5. Review calendar của các công cụ giám sát
+### 19.5. Reviewing Monitoring Tools Themselves
 
-Chính DLP/content classifiers, OCR/NER, schema scanners, catalog connectors và telemetry exporters cần version/coverage/precision/recall/health review. Không có alerts khi scanner chết **không** chứng minh an toàn.
+Audit DLP rules, classifiers, OCR/NER pipelines, schema scanners, catalog connectors, and exporters for version currency, precision/recall QA, coverage, and uptime. Zero alerts from a dead scanner never signal safety.
 
-## 20. Bộ evidence chuẩn cho một kỳ review
+## 20. Standard Evidence Package for a Review Cycle
 
-Một calendar invite là thông báo; **review evidence package** mới là cơ sở để đánh giá. Gói evidence cần tối thiểu đủ để tái lập kết quả, không phải sao nguyên PII vào ticket.
+Calendar invites merely announce meetings; **review evidence packages** substantiate decisions without dumping raw PII into tickets.
 
-| Nhóm evidence | Ví dụ metadata an toàn | Kiểm soát |
+| Evidence group | Safe metadata examples | Safeguards |
 |---|---|---|
-| Identity & scope | taskRef, subjectRef, sourceVersion, tenantScope | RBAC/ABAC tới catalog |
-| Policy context | taxonomyRef, purposeRef, retentionRuleRef | Registry current version |
-| Scan health | connectorRef, scanMode, watermark, status | Unreachable/partial riêng |
-| Data class | label state, provenance, reviewedAt | Trusted source/reviewer |
-| Field minimization | approved allowlist, schema diff counts | Actual API/SQL contracts |
-| Effective access | tested actor/action, pass/deny, ACLRef | No raw credentials |
-| DLP/sharing | ruleVersion, recipient scope, decision counts | No matched value |
-| Lifecycle | copyRef, holdRef, disposition outcome | Actual readback when possible |
-| AI/analytics | source labels, transformation/ACLRef | Inference/purpose checks |
-| Decision | approverRef, decisionCode, reason, occurredAt | Immutable audit trail |
-| Follow-up | findingRef, remediation owner, duePolicyRef | Independent verification |
+| Identity & scope | `taskRef`, `subjectRef`, `sourceVersion`, `tenantScope` | Catalog RBAC/ABAC |
+| Policy context | `taxonomyRef`, `purposeRef`, `retentionRuleRef` | Live registry versions |
+| Scan health | `connectorRef`, `scanMode`, watermark, health status | Track unreachable/partial separately |
+| Data classification | Label tier, provenance, `reviewedAt` | Trusted owners/classifiers |
+| Field minimization | Approved allowlist, schema diff counts | Verified against live API/SQL |
+| Effective access | Tested actor/action, pass/deny, `ACLRef` | Zero raw secrets |
+| DLP / sharing | `ruleVersion`, recipient scope, hit counts | Omit matched sensitive values |
+| Lifecycle | `copyRef`, `holdRef`, disposal status | Readback checks where supported |
+| AI / analytics | Source labels, transform/`ACLRef` | Purpose and inference checks |
+| Decision | `approverRef`, `decisionCode`, rationale, `occurredAt` | Append-only audit trail |
+| Follow-up | `findingRef`, remediation owner, `duePolicyRef` | Independent closure checks |
 
-### 20.1. Evidence mới không đồng nghĩa đầy đủ
+### 20.1. Fresh Evidence Can Still Be Partial
 
-Một scanner chạy hôm nay nhưng chỉ kiểm metadata không đủ xác minh toàn PDF encrypted; một API contract pass nhưng error response chưa test vẫn partial. Lưu **capability và known limitations**.
+Today's metadata scan cannot verify encrypted PDFs; passing API schema checks while ignoring error paths leaves coverage partial. Always document **inspection capability and known limits**.
 
-### 20.2. Không copy raw datasets để “đủ hồ sơ”
+### 20.2. Never Copy Raw Datasets to “Complete Evidence”
 
-Một review thường chỉ cần report field categories/counters, ref tới source được kiểm quyền và synthetic test evidence. Nếu forensic access tới raw data thật cần, phải có scope/authority, audit, retention và cleanup riêng.
+Field category counts, authorized source refs, and synthetic tests suffice for routine reviews. Where forensic inspection genuinely demands live excerpts, bind it to case authority, auditing, retention, and purge rules.
 
-### 20.3. Không dùng evidence quá cũ
+### 20.3. Reject Stale Proof
 
-Nếu snapshot được scan trước khi source schema v6 ra mắt, review task cho v6 không thể dùng kết luận từ v5. Dùng sourceVersion, policyVersion, lastScanAt và invalidation triggers.
+If snapshots ran before schema v6 shipped, v6 reviews cannot sign off on v5 scans. Enforce `sourceVersion`, `policyVersion`, `lastScanAt`, and invalidation triggers strictly.
 
-### 20.4. Kết quả đánh giá có độ bất định
+### 20.4. Express Uncertainty Honestly
 
-Decision có thể là APPROVED_WITHIN_VERIFIED_SCOPE, ACTION_REQUIRED, INSUFFICIENT_EVIDENCE hoặc EXCEPTION_REQUESTED. Tránh chữ “COMPLIANT” không kèm phạm vi khi data flows/recipients chưa được kiểm.
+Use `APPROVED_WITHIN_VERIFIED_SCOPE`, `ACTION_REQUIRED`, `INSUFFICIENT_EVIDENCE`, or `EXCEPTION_REQUESTED`—avoid blanket “COMPLIANT” labels while flows or recipients remain uninspected.
 
-## 21. Quyết định review và tiêu chí hoàn tất
+## 21. Review Decisions and Completion Criteria
 
-Một mẫu tiêu chí hoàn tất:
+Standard completion bar:
 
-1. **Subject in scope:** review đúng source/field/flow/version/environment/recipient.
-2. **Owner authority:** reviewer được giao, có approval phù hợp policy.
-3. **Fresh evidence:** data/control snapshots đủ mới so với event source thay đổi.
-4. **Reviewed population:** không drop Unknown/partial/failed connectors.
-5. **Decision recorded:** approved / remediation / exception / defer with reason.
-6. **Findings linked:** những vấn đề được ghi vào remediation backlog với priority, owner, dueRef, verification criteria.
-7. **Exceptions isolated:** accepted risk có justification/scope/expiry, không gọi verified fix.
-8. **Audit history preserved:** actor, time, rule/policy, evidence refs, changes.
-9. **Next review scheduled:** periodic due và event-driven triggers được duy trì.
-10. **No raw evidence leaks:** review record không chứa sensitive matched strings.
+1. **Scoped target:** Exact source, field, flow, version, environment, and recipient evaluated.
+2. **Valid authority:** Assigned owner/reviewer executed decisions within charter.
+3. **Current proof:** Data and control snapshots postdate the latest relevant change.
+4. **Honest population:** Unknown, partial, and unreachable stores stay inside scope.
+5. **Recorded verdict:** Explicit decision—approved, remediation, exception, or deferred—with rationale.
+6. **Linked findings:** Concrete backlog items assigned owners, priorities, due rules, and verification criteria.
+7. **Isolated exceptions:** Risk acceptances specify justification, scope, and expiry without calling themselves fixed.
+8. **Preserved audit trail:** Actors, timestamps, rule versions, evidence refs, and transitions retained.
+9. **Scheduled continuity:** Next periodic review date and event triggers armed.
+10. **Zero raw leaks:** Review records exclude raw matched PII or secrets.
 
-### 21.1. Cycle-complete with findings
+### 21.1. Completed with Findings
 
-Một review cycle có thể “COMPLETED_WITH_ACTIONS” khi người có thẩm quyền đã đánh giá và giao công việc, **nhưng control vẫn FAIL/OPEN_FINDING**. Dashboard phải tách tỷ lệ completed reviews với tỷ lệ controls passed/remediations verified.
+Reviews can reach `COMPLETED_WITH_ACTIONS` once authorized reviewers evaluate proof and assign fixes—yet the **underlying control stays `FAIL`/`OPEN_FINDING`**. Track completed reviews separately from compliant controls and verified fixes.
 
-### 21.2. Deferral không phải approval
+### 21.2. Deferral Is Not Approval
 
-Nếu reviewer thiếu evidence vì SaaS API outage, task có thể BLOCKED/DEFERRED_BY_APPROVED_PROCESS cùng owner và next action; nó không nên được tính vào verified-review numerator.
+When a SaaS outage blocks evidence gathering, mark `BLOCKED`/`DEFERRED_BY_APPROVED_PROCESS` with owner and next step—never counting it as a verified pass.
 
-### 21.3. Automated no-change có điều kiện
+### 21.3. Conditional Automated Attestations
 
-Đối với review low-risk có policy chấp nhận automated attestation, phải có full source health, stable policy/version và evidence current; nếu một precondition fail, escalate to human review. Không auto-close high-risk chỉ vì zero DLP alerts.
+Low-risk periodic cycles permitting automated attestations must verify healthy sources, unchanged policy/schema versions, and fresh snapshots—escalating to human review upon any gap rather than closing blindly on zero alerts.
 
-## 22. Ngoại lệ, accepted risk và review calendar
+## 22. Exceptions, Risk Acceptance, and the Review Calendar
 
-Ngoại lệ cho phân loại hoặc xử lý dữ liệu là một đối tượng phải **có lịch hết hạn, review trigger và quyền phê duyệt**.
+Exceptions covering classification or processing require **expirations, review triggers, and qualified approvals**.
 
-### 22.1. Trường bắt buộc của exception
+### 22.1. Mandatory Exception Fields
 
-exceptionRef, applicable policyRef, affected field/asset/recipient scope, justification, residual risk, compensating controls, approverRef, approvedAt, expiresAt, nextReviewAt, renewal constraints và remediation option.
+`exceptionRef`, `policyRef`, affected field/asset/recipient scope, justification, residual risk, compensating controls, `approverRef`, `approvedAt`, `expiresAt`, `nextReviewAt`, renewal bounds, and remediation plan.
 
-### 22.2. Không đồng nhất exemption với data classification
+### 22.2. Exemptions Never Change Inherent Classification
 
-Nếu một bucket không được scan vì vendor hạn chế, việc có approved exception không làm nội dung trong bucket Public hay verified. Review outcome phải ghi coverage limitation và mitigations.
+If a bucket stays unscannable under vendor limits, granting an exception does not turn its contents `Public` or verified. Record coverage blind spots and compensating safeguards.
 
-### 22.3. Before-expiry reminders
+### 22.3. Pre-Expiry Reminders
 
-Một lịch tốt có reminders trước expiresAt, owner review và escalation nếu overdue. Sau expiry, exception không tự tiếp tục hiệu lực; policy phải chỉ rõ xử lý access/action hoặc review escalation.
+Send nudges ahead of `expiresAt`, route owner re-reviews, and escalate overdue waivers. Once expired, exceptions cease automatically—policy must explicitly block access or force authorized review.
 
-### 22.4. Renewal có điều kiện
+### 22.4. Conditional Renewals
 
-Một exception có thể được gia hạn theo authority nếu lawful/contractual framework cho phép; phải đánh giá lại risk, copies, controls và source evidence. Không clone ticket rồi đặt một expiresAt xa vô hạn.
+Where legal/contract terms allow extensions, re-verify risk, copies, controls, and fresh proof—never cloning tickets with infinite `expiresAt` values.
 
-### 22.5. Hold không phải exception to leak
+### 22.5. Legal Holds Are Not Licenses to Leak
 
-Legal hold có thể yêu cầu giữ dữ liệu, nhưng **không** cấp quyền chia sẻ raw data cho mọi người. Review vẫn kiểm access restrictions, restore gates và disposition khi hold release.
+Legal holds protect data from disposal without granting broad sharing rights. Keep reviewing access locks, restore gates, and post-release cleanup.
 
-## 23. Policy governance: review quy tắc, không chỉ reviews trên assets
+## 23. Policy Governance: Reviewing Rules Themselves, Not Just Assets
 
-Review calendar cần bao gồm việc rà các **quy tắc sinh ra reviews**, để ngăn lịch lỗi thời khi risk landscape đổi.
+Review calendars must also inspect the **policies and rules generating tasks** so governance stays calibrated as threats and business lines evolve.
 
-### 23.1. Những policy cần xem phiên bản
+### 23.1. Policy Artifacts Requiring Versioned Review
 
-- Taxonomy cho sensitivity và C/I/A.
-- Quy tắc label inheritance/override.
-- Field-level minimization, masking, output profiles.
-- DLP matching/confidence/override workflow.
-- Data sharing/third-party recipient approvals.
-- Access control PDP/PEP attributes và auth design.
-- Retention/disposition schedules, legal holds, deletion/restore.
-- Logging, telemetry, security audit event allowlists.
-- Backup/DR and test-data policy.
-- AI training/retrieval/provider/derived data policy.
-- Evidence retention and incident response.
-- Review calendar cadence, scope/exception rules.
+- Sensitivity taxonomies and C/I/A criteria.
+- Inheritance and override rules.
+- Field minimization, masking, and output profiles.
+- DLP matching, confidence thresholds, and overrides.
+- Internal/external sharing and third-party approval standards.
+- Access control PDP/PEP attributes and auth design.
+- Retention/disposition schedules, holds, deletion, and restore gates.
+- Logging, telemetry, and security audit allowlists.
+- Backup/DR and test-data policies.
+- AI training, retrieval, provider, and derived-data rules.
+- Evidence retention and incident playbooks.
+- Review cadence rules, scopes, and exception standards.
 
-### 23.2. Taxonomy đổi phải mở ảnh hưởng downstream
+### 23.2. Taxonomy Revisions Must Cascade Downstream
 
-Ví dụ label Internal đổi ý nghĩa hoặc regulated category mới được thêm. Data owner cần reclassify affected assets/fields, kiểm DLP/ABAC/masking/retention mappings và chia sẻ. Không chờ annual cycle nếu policy change hiệu lực ngay.
+If `Internal` changes meaning or a new regulated tier appears, owners reclassify impacted fields/assets, update DLP/ABAC/masking/retention bindings, and adjust sharing contracts immediately when effective—without waiting on annual cycles.
 
-### 23.3. Controlled change and version pinning
+### 23.3. Version Pinning and Historical Context
 
-Review task lưu policyVersion đang dùng và evaluator version, để có thể giải thích vì sao decision năm trước khác decision hiện nay. Khi requirement thay, trigger re-review hoặc invalidate evidence theo impact.
+Pin `policyVersion` and evaluator version on every task so auditors see why last year's decision differed from today's. Tightened requirements invalidate old evidence or trigger targeted re-reviews.
 
-### 23.4. Reviewer guideline/version cũng là control
+### 23.4. Reviewer Checklists Are Controls Too
 
-Một checklist thay item nhưng hệ thống vẫn gửi template cũ có thể khiến reviewer bỏ qua external export. Theo dõi checklistVersion, training/acknowledgment và regression tests khi update.
+Updating review criteria while forms serve cached checklist templates lets reviewers miss new export risks. Version `checklistVersion`, update training, and test template rollouts.
 
-## 24. Liên kết remediation backlog và review calendar
+## 24. Linking Review Calendars to Remediation Backlogs
 
-Một review finding thường cần xử lý qua workflow độc lập:
+Findings trigger dedicated remediation workflows:
 
 ~~~mermaid
 flowchart LR
@@ -689,23 +687,23 @@ flowchart LR
     C --> K
 ~~~
 
-### 24.1. Calendar action ≠ remediation done
+### 24.1. Review Completion != Verified Remediation
 
-Review completedAt có thể trước remediation verifiedAt. Tính hai metrics riêng; nếu issue Critical đã contain nhưng chưa xử lý partner copy, incident/remediation status vẫn phải phản ánh residual risk.
+`completedAt` precedes `verifiedAt`. Keep both metrics distinct; if a critical leak is contained while partner copies linger, remediation stays open carrying residual risk.
 
-### 24.2. One-to-many mapping
+### 24.2. One-to-Many Findings
 
-Một review của dataset có thể phát hiện API excessive fields, APM raw logging và backup stale label: ba remediation tasks với các owners khác nhau; task review có thể complete with actions, không mất linkage.
+One dataset review may uncover over-broad API payloads, raw APM logging, and mislabeled backups—spawning three remediation tasks across three owners while keeping clear linkage to the parent review.
 
-### 24.3. Recurrence liên kết review mới
+### 24.3. Tracking Recurrence Across Cycles
 
-Nếu một field Restricted bị reintroduced sau khi DTO đã sửa, tạo triggered review/recurrence finding, giữ prior firstSeen/remediation history, không đặt một review như lần đầu rồi reset tuổi rủi ro.
+If a previously removed `Restricted` column reappears in a DTO, log a triggered regression keeping original `firstSeen` history rather than pretending it is a brand-new low-age finding.
 
-### 24.4. High-impact work không chờ cycle meeting
+### 24.4. Urgent Leaks Never Wait for Scheduled Meetings
 
-Một leak đang diễn ra trigger incident theo policy ngay, dù task review kỳ sau mới đến hạn. Lịch được bổ sung bởi continuous alerting và on-call process.
+Live exposures trigger incident containment immediately under policy regardless of future calendar dates. Continuous monitoring and on-call response backstop every schedule.
 
-## 25. Tổng quan mô hình lịch bằng sơ đồ
+## 25. Visual Architecture of the Review Calendar Model
 
 ~~~mermaid
 flowchart TD
@@ -730,21 +728,21 @@ flowchart TD
     Q --> M["Health, overdue, coverage metrics"]
 ~~~
 
-### 25.1. Source of truth và notification channels
+### 25.1. Queue DB as Source of Truth Over Invites
 
-Review queue/database là nguồn trạng thái chính. Email, calendar invites, chat reminders và dashboards chỉ là projections; không coi sự kiện calendar được xóa là review đã cancel hoặc completed.
+Treat the review database/queue as authoritative. Emails, `.ics` invites, Slack nudges, and BI tiles are read-only projections—deleting an invite never cancels or finishes a governance obligation.
 
-### 25.2. Reconciliation với inventory
+### 25.2. Reconciling Against Authoritative Inventory
 
-Nếu một data asset mới được tạo nhưng không có review task, scheduler cần kiểm inventory→expected obligations so với actual queue và tạo gap. Không chỉ tạo tasks cho subjects đã từng review.
+Whenever a new asset enters production without scheduled tasks, reconcilers diff expected obligations against live queues and flag missing tasks—rather than scheduling solely known prior subjects.
 
-### 25.3. Event health
+### 25.3. Monitoring Event Health
 
-Nếu event bus thiếu event schema-changed, periodic reconciliation vẫn phải phát hiện source version drift. Calendar monitoring bao gồm missed events, lag và failed subscriptions.
+If message queues drop `schema-changed` events, periodic reconciliation catches `sourceVersion` drift. Monitor dropped messages, consumer lag, and dead subscriptions alongside calendar tasks.
 
-## 26. Mẫu JSON metadata-only cho review task
+## 26. Metadata-Only JSON Example for a Review Task
 
-Ví dụ sau là thông điệp nội bộ đã giới hạn dữ liệu, không có raw customer data.
+Illustrative internal task payload free of raw customer values:
 
 ~~~json
 {
@@ -787,21 +785,21 @@ Ví dụ sau là thông điệp nội bộ đã giới hạn dữ liệu, không
 }
 ~~~
 
-### 26.1. effectiveDueAt null là governance gap
+### 26.1. `null` `effectiveDueAt` Signals a Governance Gap
 
-Chỉ dùng giá trị null để minh họa một policy pending, không có nghĩa High risk được vô hạn. Owner/platform phải resolve rule và escalation theo approved authority; nếu có active exposure, incident process độc lập.
+Using `null` here illustrates an unresolved due rule—never indefinite High-risk immunity. Owners/platforms must resolve due rules per policy while active exposures route independently to incident response.
 
-### 26.2. Evidence refs có scope
+### 26.2. Scope Evidence Refs Tightly
 
-Ref không được là bearer URL có quyền đọc raw file cho bất kỳ ai. Detail view cần authorize actor/tenant/purpose/action, audit và retention; ngay metadata/field paths cũng có thể nhạy cảm.
+Refs must never serve unauthenticated raw payloads. Gate detail views on actor, tenant, purpose, and action with auditing and retention—even schema paths carry sensitivity.
 
-### 26.3. Không tự cho reviewer sửa policy version
+### 26.3. Prevent Reviewers from Overriding Policy Versions
 
-Nếu client thay taxonomyVersion hoặc riskTier để pass gate, review không còn tin cậy. Server resolve from authoritative registries, actor identity và event source.
+If callers can submit lower `riskTier` or stale `taxonomyVersion` values to pass gates, reviews lose integrity. Resolve those server-side from authoritative registries, trusted identities, and verified sources.
 
-## 27. YAML review calendar policy minh họa
+## 27. Illustrative YAML Review Calendar Policy
 
-YAML mô tả **định hướng quản trị**, không phải cấu hình đã được một framework tự áp dụng. Production cần implementation, approval/versioning, security, monitoring và tests.
+This YAML captures **governance intent**, not live plug-and-play enforcement. Real usage demands adapters, approvals, versioning, security, monitoring, and testing.
 
 ~~~yaml
 policy_id: DATA_PROTECTION_REVIEW_CALENDAR_EXAMPLE
@@ -899,21 +897,21 @@ metrics:
   findings_to_verified_remediation: tracked_separately
 ~~~
 
-### 27.1. Không hardcode tần suất từ YAML minh họa
+### 27.1. Never Hardcode Frequencies from Illustrative YAML
 
-cadence.rule_registry_ref trỏ approved risk-specific rules; tài liệu không xác định số ngày cố định cho mọi labels/records. Khi policy chưa được duyệt, tạo POLICY_UNKNOWN finding, không tự đặt dueAt giả.
+`cadence.rule_registry_ref` points to authorized risk-tier rules rather than baking fixed day counts into prose. Missing policies open `POLICY_UNKNOWN` findings rather than inventing fake `dueAt` stamps.
 
-### 27.2. Trigger không tự phê duyệt thay đổi
+### 27.2. Triggers Open Reviews—They Never Approve Changes
 
-Một producer báo schema changed chỉ nên tạo subject for review, không tự gắn Public hoặc approve external sharing. Dùng trusted owner decision/controls.
+A `schema_changed` event opens a review task rather than auto-tagging fields `Public` or opening external sharing. Decisions flow strictly through trusted owners and controls.
 
-### 27.3. Sự khác biệt approved exception và unresolved risk
+### 27.3. Separate Approved Exceptions from Unresolved Risks
 
-Một exception có quyền và expiry cần reporting riêng; nó không là bằng chứng affected data đã được xóa hoặc ACL đã phù hợp. Calendar trigger ngay trước expiry và khi risk condition đổi.
+Time-bound exceptions track separately from compliant controls—they never erase risk or verify deletion/ACL parity. Schedule reviews right before expiry and upon context changes.
 
-## 28. PostgreSQL: mô hình lưu schedule policies và review tasks
+## 28. PostgreSQL: Storing Schedule Rules and Materialized Review Tasks
 
-Một implementation review calendar cần immutable scheduled rules, materialized tasks và audit events. DDL dưới là **ví dụ PostgreSQL**; production cần composite tenant keys, transaction/isolation, RLS/ABAC, outbox, indexes, retention, idempotent ingest và policy approvals.
+Implementations need immutable schedule rules, materialized tasks, and append-only event logs. This **PostgreSQL example** leaves composite tenant FKs, RLS/ABAC, outboxes, indexes, retention, and policy locks for full production design.
 
 ~~~sql
 CREATE TABLE governance_review_rules (
@@ -994,25 +992,25 @@ CREATE TABLE governance_review_findings (
 );
 ~~~
 
-### 28.1. Idempotency và concurrency
+### 28.1. Idempotency and Concurrency
 
-Unique key giúp chống duplicate periodic/event tasks theo scope, nhưng collision giữa trigger events phải được thiết kế theo episode semantics. Upsert/transaction lock/optimistic versioning cần đúng policy; không reset dueAt khi scheduler retry.
+Unique keys stop duplicate tasks per episode, yet event bursts require careful episode identity modeling. Use atomic inserts, optimistic locking, and ensure scheduler retries never reset `dueAt`.
 
-### 28.2. Multi-tenancy chưa đầy đủ trong DDL minh họa
+### 28.2. Multi-Tenancy Gaps in Simplified DDL
 
-Foreign keys chỉ theo rule_ref/task_ref chưa bảo đảm child và parent tenant khớp nếu app bug. Production cần composite tenant-aware FKs, RLS và verified actor authorization, không coi WHERE tenant_ref từ client là đủ.
+Plain FKs on `rule_ref`/`task_ref` alone cannot guard against cross-tenant mismatches if app logic glitches. Production enforces composite `(tenant_scope_ref, ...)` FKs, PostgreSQL RLS, and verified server tenant contexts.
 
-### 28.3. Audit trail
+### 28.3. Append-Only Audit Trails
 
-Không overwrite previous reviewer decision một cách âm thầm; append review_events với actor/time/reason/evidence. Current row chỉ phục vụ query, event history bảo vệ accountability và có retention/hold policies.
+Never overwrite prior decisions silently; append rows to `governance_review_events` recording actor, time, rationale, and proof while protecting audit retention.
 
-### 28.4. Policy change và lịch cũ
+### 28.4. Policy Migrations vs. Historical Records
 
-Nếu risk cadence version đổi, cần migration plan cho scheduled tasks: giữ lịch sử old rule, đánh tasks cần rebaseline, tạo triggered review khi cần; không update old history để che overdue.
+When cadence tiers revise, keep historical rule records intact, flag active tasks needing re-baselining, and never rewrite past deadlines to conceal overdue items.
 
-## 29. PostgreSQL: due, overdue, owner và review coverage
+## 29. PostgreSQL: Due, Overdue, Ownership, and Review Coverage
 
-Một dashboard quản trị nên hiện **tổng review obligations đến hạn**, completed-on-time, completed-with-actions, unknown/partial, overdue và no-owner. Truy vấn sau áp dụng tới tasks có thật trong bảng và **không thay thế expected-subject reconciliation**.
+Dashboards need visibility across **due tasks**, on-time completions, actions-required outcomes, `unknown`/`partial` proof, overdue counts, and unowned tasks. This query reflects materialized tasks only and **does not replace expected-obligation reconciliation**.
 
 ~~~sql
 WITH scoped AS (
@@ -1070,27 +1068,25 @@ GROUP BY risk_tier
 ORDER BY risk_tier;
 ~~~
 
-### 29.1. Time-to-review và evidence freshness
+### 29.1. Timeliness Still Requires Fresh Evidence
 
-Một task completed trước dueAt có thể dựa trên snapshot quá cũ. Tỷ lệ on-time cần kiểm **eligible evidence quality**, không chỉ completed_at.
+Completing ahead of `dueAt` with stale proof fails quality. Gate on-time KPIs on **verified evidence freshness**, not timestamps alone.
 
-### 29.2. Ngoại lệ nằm đâu?
+### 29.2. Where Do Exceptions Sit?
 
-RISK_ACCEPTED_WITH_EXPIRY có thể nằm ở portfolio quản trị riêng; không đếm là compliant review. Report exception owner, expiry, last decision và current risk separately.
+Keep `RISK_ACCEPTED_WITH_EXPIRY` in its own risk register rather than counting it as compliant. Report owner, expiry, last decision, and active risk separately.
 
-### 29.3. Zero tasks không chứng minh không có obligations
+### 29.3. Zero Tasks Never Means Zero Obligations
 
-Nếu scheduler không tạo task do 403 hoặc registry thiếu sources, query trả 0; phải đối chiếu **expected reviews from authoritative inventory/rules**, health và backlog.
+Broken schedulers or incomplete asset catalogs yield zero rows; reconcile continuously against **expected obligations from authoritative registries** and health monitors.
 
-### 29.4. Status enum mới cần contract update
+### 29.4. Guard Against Unmapped Enum Drift
 
-Nếu workflow thêm WAITING_VENDOR mà SQL active list chưa thêm, dashboard giảm giả. Contract tests phải fail khi unknown status không được mapping, không silently exclude.
+Adding a `WAITING_VENDOR` state without updating SQL filters silently drops backlog items. Enforce contract tests failing on unmapped statuses.
 
-## 30. SQL: tìm review bị bỏ sót khỏi lịch
+## 30. PostgreSQL: Detecting Missed Reviews Missing from the Calendar
 
-Một trong những phép đo quan trọng nhất là **expected review coverage**. Không nên chỉ đếm những task đã được tạo thành công.
-
-Giả sử có view được một service có thẩm quyền chuẩn hóa từ active scope registry + applicable policies, mỗi dòng là một obligation kỳ review với key xác định:
+Measuring **expected review coverage** catches scheduling failures that task-only queries miss. Assume an authorized view computed from live inventories and policies yields one row per expected review key:
 
 ~~~sql
 -- Illustrative governed view populated from authoritative scope.
@@ -1112,25 +1108,25 @@ WHERE e.tenant_scope_ref = :authorized_tenant_scope_ref
   AND t.task_ref IS NULL;
 ~~~
 
-### 30.1. View không được tự suy từ tasks
+### 30.1. Expected Views Must Derive Externally from Tasks
 
-Nếu expected obligations được suy từ tasks đã tồn tại, missing tasks không bao giờ xuất hiện. Cần authoritative sources/rules/owner registry và state của connector.
+Deriving expected obligations from already-created tasks hides every missed task. Source expectations strictly from inventories, policies, owners, and connector health.
 
-### 30.2. Status của source bị unreachable
+### 30.2. Unreachable Sources Stay In Scope
 
-Nếu một SaaS connector mất quyền, expected obligation vẫn tồn tại khi source nằm trong approved scope. Tạo coverage gap và accountable platform owner, không xóa source để tỷ lệ đẹp.
+When a SaaS integration hits 403, its review obligation persists as long as the system stays in service scope—open a coverage gap assigned to the platform owner instead of dropping it from metrics.
 
-### 30.3. Chênh lệch policy version
+### 30.3. Policy Version Drift
 
-Một subject có thể được review theo taxonomy cũ nhưng hiện yêu cầu policy version mới; diff expected task keys và sourceVersion, mở re-review hoặc mark stale.
+Targets reviewed under an outdated taxonomy while a newer policy applies should diff `policyVersion`/`sourceVersion` and open fresh re-review obligations.
 
-### 30.4. Một review không thể bao phủ mọi source copy
+### 30.4. One Source Review Does Not Cover Physical Copies
 
-Nếu một dataset sinh 4 physical copies, expected obligations có thể phải bao gồm 4 copy-specific tasks theo risk/retention; đừng coi một task source label đại diện toàn lifecycle.
+If one dataset spawns four physical copies with distinct retention/ACLs, expected obligations should track copy-specific review tasks where risk demands it.
 
-## 31. SQL: review decisions, follow-ups và trạng thái ngoại lệ
+## 31. PostgreSQL: Review Decisions, Follow-Ups, and Exception States
 
-Các decision categories giúp tránh gộp mọi “Complete” thành Compliant.
+Breaking down verdicts stops collapsing every “Complete” into compliant:
 
 ~~~sql
 SELECT
@@ -1146,53 +1142,51 @@ GROUP BY risk_tier, decision_code, evidence_coverage
 ORDER BY risk_tier, decision_code, evidence_coverage;
 ~~~
 
-### 31.1. Link đến remediation
+### 31.1. Linking to Remediation Closure
 
-Một review hoàn tất ACTION_REQUIRED chưa sửa gì; cần join findings → remediation records/verified closure từ hệ thống nguồn. Nếu ticket đã DONE trong ITSM nhưng không có data-plane readback, báo REMEDIATION_UNVERIFIED.
+Closing a review as `ACTION_REQUIRED` fixes nothing by itself; join findings through to verified technical remediation. ITSM tickets marked `DONE` without live readback remain `REMEDIATION_UNVERIFIED`.
 
-### 31.2. Event-sourced metrics
+### 31.2. Event-Sourced Metrics
 
-Lịch sử review_due, owner changes, reminder sent, completed, re-open, exception renewal nên dựa append-only events. Current-state snapshot không đủ tính time-to-review và rework nếu bị overwrite.
+Compute review latencies, handoffs, reopens, and renewals from append-only events so mutable rows never erase rework history.
 
-### 31.3. Không đánh giá reviewer chỉ theo số completed
+### 31.3. Never Judge Reviewers on Throughput Alone
 
-Nếu KPI thưởng “review 1.000 assets trong 1 ngày”, reviewer dễ tick all-green. Báo coverage/evidence freshness, findings quality, high-risk delays, rate of reopens và actual risk reduction.
+Rewarding “1,000 assets reviewed per day” encourages rubber-stamping. Track evidence freshness, finding precision, overdue high-risk backlogs, reopen rates, and real exposure reduction.
 
-### 31.4. Trùng findings cần canonical lineage
+### 31.4. Deduplicate Findings Safely
 
-Một source mislabel có thể sinh nhiều reviewers/alerts; tránh 10 tickets trùng bằng canonical findingRef, nhưng không merge mất affected copies/recipients.
+One mislabeled source firing multiple alerts should consolidate via canonical `findingRef` without losing affected downstream copies or recipients.
 
-## 32. Lịch và múi giờ: recurrence đúng nghĩa
+## 32. Calendars and Timezones: Accurate Recurrence Semantics
 
-### 32.1. UTC instant và local calendar rule
+### 32.1. UTC Instants Paired with Local Calendar Rules
 
-Lưu **dueAt** bằng UTC và **calendarTimezone** bằng IANA timezone ID. Với policy “ngày làm việc cuối tháng theo nơi của owner”, việc cộng Duration.ofDays(30) **không** tương đương tính tháng lịch.
+Persist `dueAt` in UTC and `calendarTimezone` via IANA IDs. Under rules like “last business day of the owner's local month”, adding `Duration.ofDays(30)` breaks completely.
 
-### 32.2. DST và ngày giờ không tồn tại
+### 32.2. DST Transitions and Ambiguous Times
 
-Một timezone có DST có thể có local time bị bỏ qua hoặc lặp. Dùng timezone-aware scheduler/calendar library và policy về ambiguous local times; không tính bằng cách cộng millis cố định vào last run.
+DST zones skip or repeat local clock hours. Rely on timezone-aware calendar libraries and explicit rules for gaps/overlaps rather than adding fixed millisecond intervals.
 
-### 32.3. Asia/Ho_Chi_Minh là ví dụ, không là default toàn cầu
+### 32.3. `Asia/Ho_Chi_Minh` Is Illustrative, Not a Global Hardcode
 
-Module tiếng Việt có thể dùng dữ liệu ngoài Việt Nam. Mỗi review rule cần vùng thẩm quyền/owner calendar đã duyệt, không hardcode timezone cho vendor hoặc region khác.
+Systems operating internationally must store per-rule or per-owner approved calendar zones rather than hardcoding one regional timezone across global vendors.
 
-### 32.4. Month-end anchor
+### 32.4. Month-End Anchors
 
-Một lịch review vào ngày cuối tháng không đồng nghĩa ngày 31 mỗi tháng. Review recurrence cần business calendar, month-end semantics và policyVersion. Giữ fixed annual/quarterly anchors nếu policy dùng fixed periods.
+Monthly reviews set to “end of month” mean Feb 28/29, Apr 30, Jul 31—never blindly pinning day 31. Keep fixed annual/quarterly calendar anchors consistent when policy calls for fixed dates.
 
-### 32.5. Ngày nghỉ và SLA
+### 32.5. Holidays and SLAs
 
-Nếu policy nói working days, cần authoritative holiday calendar có version; không tự trừ weekend/holiday khi policy nói calendar days. Nếu statutory deadlines không cho gia hạn theo holiday, engine phải dùng đúng source rule.
+Working-day rules demand versioned authoritative holiday calendars; calendar-day clocks include weekends and holidays. Statutory deadlines follow strict statutory clock rules without casual holiday extensions.
 
-### 32.6. DueAt đã phát hành phải có lịch sử
+### 32.6. Preserve History Whenever Due Dates Change
 
-Nếu policy thay và dueAt được điều chỉnh, giữ oldDueAt/newDueAt, reason, authority, policyVersion và effectiveAt. Không làm overdue history biến mất bằng một UPDATE âm thầm.
+If policy amendments shift `dueAt`, retain `oldDueAt`, `newDueAt`, rationale, authority, `policyVersion`, and `effectiveAt` rather than silently rewriting history to clear overdue counts.
 
-## 33. Spring Boot: scheduler chỉ phát tín hiệu, không tự phê duyệt
+## 33. Spring Boot: Schedulers Materialize Obligations—They Never Self-Approve
 
-Trong một Spring Boot application, bộ lập lịch có thể chạy định kỳ để **materialize expected review tasks** rồi để workflow owner xử lý. Không dùng scheduler quyết “Approved/Compliant”.
-
-Mẫu sau là skeleton Java/Spring Boot 3 minh họa. Policy planner ở phía server là nguồn due rules có approved timezone/business calendar; adapter phải bảo đảm idempotency và concurrency.
+A Spring Boot scheduler periodically materializes expected review tasks for human/policy workflows, never auto-marking controls compliant. Server-side planners supply due dates using approved calendars/timezones, backed by DB uniqueness and idempotency.
 
 ~~~java
 import java.time.Clock;
@@ -1266,36 +1260,36 @@ public final class GovernanceReviewScheduler {
 }
 ~~~
 
-### 33.1. Chạy mỗi 15 phút không nghĩa review 15 phút một lần
+### 33.1. A 15-Minute Cron Does Not Mean Reviewing Every 15 Minutes
 
-Cron chỉ là nhịp scheduler kiểm due obligations. Business cadence có thể khác và được giải bằng ApprovedReviewPlanner. Các case yêu cầu near-real-time incident vẫn cần event-driven listener.
+The cron merely polls for due obligations; business cadences live inside `ApprovedReviewPlanner`, while near-real-time exposures rely on event listeners.
 
-### 33.2. Tránh double create khi multi-node
+### 33.2. Multi-Node Concurrency
 
-Hai app nodes chạy @Scheduled cùng lúc có thể race. Unique key ở DB + transactional insert-on-conflict/idempotency event key là điều kiện; cron không giải quyết concurrency.
+Multiple app replicas running `@Scheduled` simultaneously will race. Enforce DB unique constraints paired with transactional insert-on-conflict or distributed locking.
 
-### 33.3. Không để planner tự tạo policy mới
+### 33.3. Planners Never Invent Default Policies
 
-Nếu risk-tier rule missing hoặc owner không xác định, tạo governance gap/escalation; không đặt dueAt=now+90days để scheduler chạy đẹp.
+If a risk-tier rule or owner is missing, open a governance gap and escalate rather than slipping in `now + 90 days` just to keep jobs green.
 
-### 33.4. Outbox/notification delivery
+### 33.4. Transactional Outbox for Notifications
 
-Tạo task trong DB và gửi email/calendar invite là hai hệ thống. Dùng transactional outbox/retry hoặc tương đương để tránh task được tạo nhưng notification mất; notification failure không tự xóa task.
+Creating tasks in PostgreSQL and sending invites/emails cross system boundaries. Pair inserts with transactional outboxes and retries so lost emails never drop tasks or mask errors.
 
-### 33.5. Scheduler health cũng cần được đo
+### 33.5. Monitor Scheduler Health
 
-Nếu cron job ngừng chạy, số overdue mới có thể không tăng. Bổ sung heartbeat, lastSuccessAt, planned scope reconciliation và alert khi missed schedule.
+If cron execution stalls, overdue task counts freeze falsely. Emit heartbeats, `lastSuccessAt`, and reconcile against expected schedules continuously.
 
-## 34. Java: policy resolver cho due time — không hardcode 90 ngày
+## 34. Java: Policy Resolvers for Due Times—Avoid Hardcoding 90 Days
 
-Một anti-pattern phổ biến:
+A classic anti-pattern:
 
 ~~~java
 // Incorrect for risk- and calendar-driven governance:
 // Instant nextDue = lastCompleted.plus(Duration.ofDays(90));
 ~~~
 
-Cách phù hợp hơn là mô hình interface với rules được phê duyệt:
+Instead, isolate due calculation behind explicit approved policy contracts:
 
 ~~~java
 import java.time.Instant;
@@ -1332,25 +1326,25 @@ interface ApprovedReviewCalendarPolicy {
 }
 ~~~
 
-### 34.1. Fixed anchor vs last completion
+### 34.1. Fixed Anchor vs. Last Completion
 
-Interface cố ý không tự chọn quy tắc: implementation phải nhận approved policy context và được kiểm nghiệm calendar semantics. Có thể cần thêm policyPeriodAnchor/lastCompletion khác nhau tùy cadence.
+This interface intentionally leaves cadence semantics to the approved policy implementation, tested against exact calendar/timezone rules and appropriate anchor timestamps.
 
-### 34.2. Trigger review không tự đổi periodic anchor
+### 34.2. Triggered Reviews Never Silently Shift Fixed Periodic Anchors
 
-Schema change giữa quý có thể tạo một review sớm, nhưng **không mặc nhiên đẩy lịch quý tiếp theo**. Chỉ policy có authority mới quy định cách reset cycle.
+Mid-quarter schema updates trigger immediate out-of-cycle reviews without pushing next quarter's fixed date back unless explicit policy specifies cycle resets.
 
-### 34.3. Không có rule không là “never due”
+### 34.3. Missing Rules Never Equal “Never Due”
 
-Nếu calculate returns unknown vì thiếu approved calendar, tạo gap và escalation; đừng ghi effectiveDueAt null rồi coi ticket không overdue vô hạn.
+If policy lookup lacks a valid calendar rule, raise an escalation gap rather than persisting `effectiveDueAt = null` and hiding overdue risk forever.
 
-### 34.4. Approver khác executor
+### 34.4. Resolve Context Server-Side
 
-ReviewRuleContext/riskTier phải đến từ trusted policy/source, không lấy một JSON field do reviewer tự thay để được deadline dài hơn.
+Pull `ReviewRuleContext` and `riskTier` strictly from trusted registries—never letting reviewers pass lower risk strings in API payloads for longer deadlines.
 
-## 35. Event-driven triggers: schema/recipient/label thay đổi
+## 35. Event-Driven Triggers: Schema, Recipient, and Label Changes
 
-Một triggered review có thể được tạo bởi data contract diff, access grant, DLP alert, new SaaS subprocessor, backup restore hoặc policy change.
+Contract diffs, new IAM grants, DLP hits, subprocessors, backup restores, and policy revisions launch triggered reviews:
 
 ~~~json
 {
@@ -1368,32 +1362,32 @@ Một triggered review có thể được tạo bởi data contract diff, access
 }
 ~~~
 
-### 35.1. Event ingest xác thực provenance
+### 35.1. Authenticate Event Provenance
 
-Không tin client tự gửi field riskTier=LOW hoặc “review passed”. Trigger receiver xác thực producer identity, version/signature/authorization tùy topology và resolve current labels/policy từ trusted sources.
+Reject caller-supplied `riskTier=LOW` or fake `review_passed` flags. Verify producer identities, signatures/authz, and look up current classifications server-side.
 
-### 35.2. Partial delivery và reconciliation
+### 35.2. Reconciliation Guards Against Dropped Events
 
-Idempotent consumer ngăn duplicates nhưng không bảo đảm event không mất. Periodic schema registry diff, inventory audit và alerting consumer lag giúp phát hiện missed events.
+Idempotency prevents duplicates yet misses dropped messages. Run periodic schema/inventory diffs alongside consumer-lag alerts.
 
-### 35.3. Repeated schema change
+### 35.3. Batching Related Release Changes Safely
 
-Nếu cùng source thêm hai sensitive fields trong một release, một review task có thể bao phủ cùng episode nhưng phải lưu cả affected fieldRefs và reviewer checklist. Không merge unrelated source exposures làm một green closure.
+Adding two sensitive columns in one release can map to one episode review—provided every affected `fieldRef` and checklist item stays tracked rather than blurring unrelated findings into one green stamp.
 
-### 35.4. Event severity floor
+### 35.4. Enforce Incident Severity Floors
 
-Một public Restricted object hoặc active secret leak phải đi incident route theo policy, không chỉ tạo review task để chờ approver hôm sau.
+Exposed `Restricted` links or live credential leaks route straight to incident response immediately rather than sitting in next day's review queue.
 
-## 36. Calendar export và lời mời: phụ trợ cho review register
+## 36. Calendar Exports and Invites: Auxiliary Reminders Only
 
-Lời mời sự kiện hữu ích để nhắc owner, nhưng metadata của lịch có thể bị forward hoặc hiển thị trên thiết bị cá nhân. Không đưa raw identifiers, sensitive findings hoặc signed evidence URLs vào invite.
+Calendar invites remind owners effectively, yet titles and bodies sync across phones and email servers. Strip raw IDs, sensitive findings, and signed evidence links cleanly.
 
-Một ví dụ **iCalendar (.ics) tối giản** với opaque subjectRef, thời gian UTC minh họa:
+Minimal **iCalendar (`.ics`) example** using opaque refs and illustrative UTC times:
 
 ~~~text
 BEGIN:VCALENDAR
 VERSION:2.0
-PRODID:-//Example Data Governance//Review Calendar//VI
+PRODID:-//Example Data Governance//Review Calendar//EN
 CALSCALE:GREGORIAN
 BEGIN:VEVENT
 UID:review-demo-2026-001@example.invalid
@@ -1407,70 +1401,70 @@ END:VEVENT
 END:VCALENDAR
 ~~~
 
-### 36.1. iCalendar không là source of truth
+### 36.1. `.ics` Is Not the Source of Truth
 
-Thay đổi hoặc hủy invite không tự thay đổi state/policy dueAt trong review register. Tạo event từ approved task version; giữ mapping UID và reschedule history.
+Declining or deleting a calendar invite never changes task states or `dueAt` inside the governance database. Link invites via versioned UIDs and log schedule edits cleanly.
 
-### 36.2. Đừng gửi sensitive context trong SUMMARY/DESCRIPTION
+### 36.2. Scrub `SUMMARY` and `DESCRIPTION`
 
-Một title kiểu “Xóa data bệnh án khách XYZ” có thể xuất hiện ngoài hệ thống kiểm soát, đồng bộ email, notifications trên thiết bị. Dùng generic title và controlled link/access.
+Titles like “Purge patient X medical file” leak straight onto lock screens and mail logs. Stick to generic titles paired with access-controlled workspace refs.
 
-### 36.3. UTC giờ không có nghĩa mọi reviewer đều ở UTC
+### 36.3. UTC Export Times Do Not Mean Every Reviewer Lives in UTC
 
-DTSTART/DTEND được ghi UTC để dễ interoperable; thời gian hiển thị do client/calendar timezone quyết định. Quy tắc recurrence thực nên ở approved policy engine với timezone và business-day calendar, không tự nhân bản qua file .ics.
+`.ics` writes interoperable UTC while client apps render local views; keep authoritative timezone and holiday recurrence math inside the backend policy engine rather than `.ics` `RRULE` hacks.
 
-### 36.4. Bảo vệ attendee list
+### 36.4. Protect Attendee Lists
 
-Danh sách người tham dự có thể cho biết ai quản lý sensitive systems hoặc investigation. Chỉ mời đúng reviewer role, tránh public calendar và automatic external sharing.
+Invite lists expose who administers sensitive datasets or incident cases. Invite strictly assigned reviewer roles and forbid public calendars or auto-forwarding.
 
-## 37. Metrics: review coverage, timeliness và evidence quality
+## 37. Metrics: Measuring Coverage, Timeliness, and Evidence Quality
 
-Đo review calendar không chỉ là đếm số cuộc họp. Cần **metric contracts** với scope, numerator, denominator và freshness.
+Measure governance via **metric contracts** pinning exact scopes, numerators, denominators, and freshness rather than meeting counts:
 
-| Chỉ số | Định nghĩa | Sai lầm hay gặp |
+| Metric | Definition | Common pitfall |
 |---|---|---|
-| Expected review obligations | Số subjects×rules×cycles đang eligible | Chỉ đếm tasks đã tạo |
-| Task materialization coverage | Generated expected tasks / expected obligations | Scheduler lỗi bị che |
-| Review completion rate | Validly completed reviews / due reviews trong window | Gộp approved và completed-with-actions |
-| On-time completion | Reviews completed trước applicable due / eligible due reviews | Đổi dueAt để KPI đẹp |
-| Overdue count | Due reviews chưa completed khi snapshot>dueAt | NULL dueAt bị coi on-time |
-| Evidence completeness | Required proofs present/current / applicable evidence items | 200 HTTP = full scan |
-| Owner coverage | Eligible tasks có accepted owner / eligible tasks | Unowned sources bị bỏ |
-| Trigger-to-triage | Time between trusted event detection and acknowledged review | Dùng event ingestion time thay true occurrence |
-| Findings rate | Reviews tạo confirmed findings / reviews đủ evidence | Review fatigue/scan scope |
-| Remediation verified rate | Findings thực sự verified remediated / actionable findings | Ticket Done = fixed |
-| Exception renewal age | Thời gian từ last approved re-review | Chỉ gửi nhắc rồi auto-renew |
-| Source health | Healthy expected connectors / planned connectors | Nguồn lớn fail nhưng count 9/10 vẫn đẹp |
-| Policy freshness | Tasks được review theo current policyVersion | Taxonomy đổi nhưng results cũ được tái dùng |
-| Reviewer workload | Active reviews/owner theo risk tier | Thưởng reviewer tick nhanh |
-| Recurrence | Previously verified issues reappear | Xóa history và new ID |
-| Unknown scope count | Planned subjects/copies chưa thể verify | Unknown bị mặc định Public |
+| Expected review obligations | Eligible `subjects × rules × cycles` | Counting only already-created tasks |
+| Task materialization coverage | Generated expected tasks / expected obligations | Hides failed schedulers |
+| Review completion rate | Validly completed reviews / due reviews in window | Conflating approved vs. action-required |
+| On-time completion | Reviews finished before `dueAt` / eligible due tasks | Gaming `dueAt` to look green |
+| Overdue count | Uncompleted due tasks past `effectiveDueAt` | Counting `NULL` dueAt as on time |
+| Evidence completeness | Current required proofs / applicable items | Equating HTTP 200 with full scan |
+| Owner coverage | Eligible tasks holding active owners / total eligible | Omitting unowned assets |
+| Trigger-to-triage latency | Trusted event detection to acknowledged review | Using late ingest time over occurrence |
+| Findings rate | Reviews flagging confirmed issues / reviewed tasks | Skewed by fatigue or narrow scans |
+| Remediation verified rate | Fixes verified live / actionable findings | Equating Jira Done with verified fix |
+| Exception renewal age | Time since last authorized re-review | Auto-renewing via reminders |
+| Source health | Healthy connectors / planned connectors | Counting 9/10 while missing huge stores |
+| Policy freshness | Tasks reviewed under live `policyVersion` | Reusing stale taxonomy verdicts |
+| Reviewer workload | Open tasks/owner by risk tier | Incentivizing fast rubber-stamping |
+| Recurrence rate | Previously closed issues resurfacing | Creating new IDs to erase history |
+| Unknown scope count | Planned items unobservable or unverified | Defaulting `Unknown` to `Public` |
 
-### 37.1. Công thức review completion trong population
+### 37.1. Formal Completion Formula
 
-Gọi \(O_t\) là tập expected review obligations đã đến hạn tại thời điểm \(t\) theo approved scope/policy, \(C_t\subseteq O_t\) là cycles **đã có decision hợp lệ, evidence và owner**, khi đó:
+Let $O_t$ denote the set of expected review obligations due at time $t$ within approved scope/policy, and $C_t \subseteq O_t$ the cycles **holding valid decisions, current evidence, and confirmed owners**. Then:
 
 \[
 ReviewCompletion(t)=\frac{|C_t|}{|O_t|}.
 \]
 
-Nếu \(|O_t|=0\) thì **N/A**, không suy 100%. Nếu source registry chưa đủ, tỷ lệ chỉ có nghĩa trong known/planned scope và phải đi cùng source coverage/unknown.
+If $|O_t| = 0$, report **N/A**—never 100%. Whenever source discovery remains incomplete, percentages describe solely known planned scope and must accompany source coverage and `unknown` counts.
 
-### 37.2. Completed-with-findings khác compliant
+### 37.2. Completed-with-Findings vs. Compliant
 
-Một cycle có quyết định ACTION_REQUIRED và remediation đang mở có thể nằm trong \(C_t\) nếu metric contract cho phép **review complete with findings**. Nhưng nó **không** thuộc compliant-control numerator. Báo hai số riêng.
+Cycles marked `ACTION_REQUIRED` with open remediation may count inside $C_t$ if the contract tracks *completed reviews*, yet **never enter compliant-control numerators**. Publish both ratios separately.
 
-### 37.3. Completion rate chưa phản ánh severity
+### 37.3. Aggregate Completion Masks Severity
 
-100 Low reviews completed, 1 Critical public exposure chưa review. Tổng tỷ lệ rất cao nhưng risk quan trọng. Dashboard có risk-tier count, oldest critical, overdue-age và active incident candidates.
+Completing 100 Low reviews while leaving 1 Critical public exposure unreviewed yields 99% completion with severe live exposure. Surface counts per risk tier, oldest critical overdue age, and active incident triggers.
 
-### 37.4. Metrics có timestamp và policy version
+### 37.4. Annotate Metrics with Timestamps and Policy Versions
 
-Nếu schedule cadence đổi từ quarterly sang monthly, denominator tăng dù review team không kém đi. Hiển thị policy/scope change annotations và like-for-like comparisons.
+Shifting cadence from quarterly to monthly enlarges denominators without performance drops. Display policy/scope change markers for apples-to-apples comparisons.
 
-## 38. Prometheus: aggregate review metrics không chứa raw identifiers
+## 38. Prometheus: Safe Aggregate Metrics Free of Raw Identifiers
 
-Chỉ publish counts theo bounded dimensions như review_type, environment, risk_tier, status và source_type. Không đưa fieldRef, customer ID, ticketRef, path có PII hoặc reviewer email vào timeseries labels.
+Expose only bounded low-cardinality labels: `review_type`, `environment`, `risk_tier`, `status`, and `source_type`. Exclude `fieldRef`, customer IDs, `ticketRef`, PII paths, and reviewer emails.
 
 ~~~text
 governance_review_expected{environment="production",risk_tier="high"} 120
@@ -1483,7 +1477,7 @@ governance_review_source_health{environment="production",source_type="saas",stat
 governance_review_snapshot_timestamp_seconds{environment="production"} 1796040000
 ~~~
 
-### 38.1. Review completion ratio
+### 38.1. Review Completion Ratio
 
 ~~~promql
 sum by (environment, risk_tier) (
@@ -1495,9 +1489,9 @@ sum by (environment, risk_tier) (
 )
 ~~~
 
-Ví dụ gauge đếm **cumulative eligible tasks trong cùng snapshot**, không reset khác nhau giữa numerator/denominator. Nếu exporter phát multiple snapshots trên same labels, ratio có thể không nhất quán; publish atomic snapshot hoặc watermark consistency.
+Both gauges must reflect the **exact same atomic snapshot** so ratios never divide mismatched cycles across scrapes.
 
-### 38.2. Kiểm snapshot stale
+### 38.2. Detecting Stale Snapshots
 
 ~~~promql
 time() -
@@ -1506,111 +1500,111 @@ governance_review_snapshot_timestamp_seconds{
 }
 ~~~
 
-Ngưỡng stale do monitoring objective của hệ thống quyết; không tự xem một giá trị giây cố định là chuẩn pháp lý.
+Set stale alert thresholds around operational SLOs rather than treating arbitrary second counts as statutory norms.
 
-### 38.3. On-time và pending review không là gauge duy nhất
+### 38.3. On-Time vs. Pending Requires History, Not Two Snapshot Gauges
 
-Muốn đo timeliness theo historical cohorts, cần event history/task facts, approved due rule và timezone. Đừng dùng current completedCount trừ current overdueCount rồi gọi “on-time rate”.
+Historical timeliness requires append-only task/event ledgers plus calendar rules—never compute “on-time rate” by subtracting current `overdue` from `completed`.
 
-### 38.4. Missing data khác zero overdue
+### 38.4. Missing Series != Zero Overdue
 
-Nếu nguồn metrics mất, Prometheus không có series không đồng nghĩa overdue=0. Alert absent exporter, snapshot old, failed source feed và reconcile expected obligations.
+Broken exporters erase time series without fixing overdue tasks. Alert on missing exporters, stale snapshots, dropped feeds, and reconciliation diffs.
 
-### 38.5. Không dùng rate trên snapshot gauge
+### 38.5. Never Apply `rate()` to Snapshot Gauges
 
-governance_review_completed có thể giảm khi scope/version đổi hoặc review stale, không phải monotonic counter. Nếu muốn review completions/second, thêm independent event counter và idempotent episode semantics.
+`governance_review_completed` drops whenever scopes or policy versions shift, breaking monotonic counter assumptions. Track completions/sec using dedicated event counters.
 
-## 39. Dashboard quản trị và hàng công việc
+## 39. Governance Dashboards and Role-Based Queues
 
-### 39.1. Executive/leadership view
+### 39.1. Executive / Leadership View
 
-- Reviews due/completed/on-time theo risk tier và business domain.
-- High-impact unreviewed/overdue và unknown subjects.
-- Review decisions: approved, completed with actions, exceptions, insufficient evidence.
-- Open remediation/incident items và verified fixes, không gộp với attendance.
-- Vendor/copy/retention/hold risks và expiry pipeline.
-- Coverage/health của source scanners, inventory và event ingestion.
+- Reviews due, completed, and on-time by risk tier and domain.
+- Unreviewed/overdue high-impact items and unknown subjects.
+- Breakdown across approved, actions-required, exceptions, and insufficient proof.
+- Open remediation/incidents and verified fixes—never merged with meeting attendance.
+- Vendor, copy, retention, hold, and expiring-waiver pipelines.
+- Health/coverage of scanners, discovery, and event pipelines.
 
-### 39.2. Data owner work queue
+### 39.2. Data Owner Work Queue
 
-- SubjectRef, review type, policy version, dueAt, last reviewedAt, priority/risk.
-- Checklist applicable, missing evidence, reviewer/approver, next action.
-- Impacted fields/recipients/copies qua controlled catalog links.
-- Blocked dependencies, vendor expected reply, exception expiry.
-- Findings và remediation owner/ref, next triggered review.
-- Ability to attest/approve chỉ trong authorized scope.
+- `SubjectRef`, review type, policy version, `dueAt`, `lastReviewedAt`, priority/risk.
+- Applicable checklists, missing proofs, reviewers/approvers, next actions.
+- Linked fields, recipients, and copies inside access-controlled catalogs.
+- Blocked vendor replies, dependencies, and expiring exceptions.
+- Open findings, remediation owners, and upcoming triggered reviews.
+- Attestation/sign-off controls limited cleanly to authorized scope.
 
-### 39.3. Security/privacy/records view
+### 39.3. Security / Privacy / Records View
 
-- Label downgrade, public sensitive exports, raw sharing outside purpose.
-- Data subject requests/retention overdue và hold constraints.
-- External vendor/subprocessor changes, RAG/AI prompt data flows.
-- Access grants, DLP policy/overrides, logging/test data copies.
-- High-risk review gaps và incomplete effective control evidence.
+- Label downgrades, public sensitive links, out-of-purpose raw sharing.
+- Overdue data subject requests, retention backlogs, and legal holds.
+- New vendors/subprocessors and RAG/AI prompt/index flows.
+- Elevated grants, DLP rules/overrides, log and test-data copies.
+- High-risk gaps and missing runtime enforcement verification.
 
-### 39.4. Data quality/operations view
+### 39.4. Data Quality / Operations View
 
-- Missing source owners, unknown policy rules, wrong checklist versions.
-- Scheduler heartbeat, queue lag, failed idempotent writes, missed events.
-- Scan capability, pagination completeness, collector errors.
-- Tasks generated without corresponding expected obligations.
-- Stale evidence used for current policies.
-- Metrics/cardinality/storage safety of calendar records.
+- Unowned sources, missing cadence rules, stale checklist templates.
+- Scheduler heartbeats, queue lags, idempotent write errors, missed triggers.
+- Scan reach, pagination drops, connector 403/429s.
+- Orphaned tasks lacking expected-obligation entries.
+- Stale evidence reused under newer policies.
+- Cardinality, storage, and PII hygiene inside calendar tables.
 
-### 39.5. Dashboard exports phải có quyền
+### 39.5. Authorize Dashboard Exports Separately
 
-Read-only dashboard access không tự cho phép bulk export review subjects, vendor names, security findings hoặc evidence. Có scoped action EXPORT_REPORT, audit và data minimization cho file xuất.
+Read-only dashboard viewers must not bulk-export lists of sensitive assets, vendors, security gaps, or proof refs. Gate `EXPORT_REPORT` actions with auditing and minimization.
 
-## 40. Review scheduler test strategy
+## 40. Review Scheduler Test Strategy
 
-Các tests phải xác minh cả **lịch sinh tasks** và **các state transitions/approvals**. Đặc biệt tránh tạo false-green khi scheduler/connector lỗi.
+Verify both **task generation** and **workflow state transitions/approvals**, guarding specifically against false-green states when schedulers or connectors fail.
 
-### 40.1. Unit tests cho cadence resolver
+### 40.1. Unit Tests for Cadence Resolvers
 
-- Fixed monthly/quarterly anchors, last day of month và leap-year.
-- Calendar-day vs business-day theo versioned holiday calendar.
-- DST gap/overlap ở timezone có DST; UTC instant correct.
-- Window open, due, escalation với risk-tier policy.
-- No cadence rule → POLICY_UNKNOWN, không default 90 days.
-- Schema trigger đến giữa kỳ → independent triggered review.
-- Trigger review không tự reset fixed periodic cycle.
-- Exception expiry tạo review/escalation, không auto-renew.
-- Due extension có approval/audit và không xóa oldDueAt.
-- Policy version update tạo re-evaluation đúng scope.
+- Monthly/quarterly fixed anchors, month-ends, and leap years.
+- Calendar days vs. business days against versioned holiday calendars.
+- DST gaps/overlaps preserving exact UTC instants.
+- Window opens, effective due dates, and tier escalations.
+- Missing cadence rules yielding `POLICY_UNKNOWN` rather than defaulting 90 days.
+- Mid-cycle schema changes spawning independent triggered tasks.
+- Triggered reviews leaving fixed periodic cycles intact.
+- Expiring waivers firing reviews/escalations instead of auto-renewing.
+- Audited due extensions preserving `oldDueAt`.
+- Policy version upgrades triggering scoped re-evaluation.
 
-### 40.2. Integration tests cho persistence/concurrency
+### 40.2. Persistence and Concurrency Integration Tests
 
-- Hai scheduler nodes cùng chạy không tạo duplicate.
-- Retry/replayed schema event idempotent theo episode key.
-- Transaction rollback khi DB insert/audit outbox fail.
-- Task created, notification failed → task không mất; retry delivery.
-- Subject reclassified High đang có Low schedule → re-evaluate.
-- Orphaned owner → escalation, không assign ngẫu nhiên.
-- Tenant A cannot read/update tenant B review/evidence.
-- Audit events append-only, actor/decision authority được kiểm.
-- Unknown status enum fail metric mapping, không silently exclude.
-- Planned sources without task được detection via reconciliation.
-- Deleted/decommissioned sources with retained copies không tự exclude.
+- Multi-node scheduler runs produce zero duplicate tasks.
+- Duplicate/replayed schema events deduplicate cleanly per episode.
+- DB transactions roll back cleanly if outbox/audit writes fail.
+- Email/invite failures preserve materialized DB tasks and retry delivery.
+- Reclassifying assets Low → High updates schedules cleanly.
+- Departed/missing owners escalate rather than assigning randomly.
+- Tenant A cannot view or modify tenant B tasks/evidence.
+- Append-only audit events verify actor and authority bounds.
+- Unknown status enums fail contract tests rather than slipping out of metrics.
+- Expected-obligation diffs catch missed scheduled sources.
+- Decommissioned sources retaining copies stay under copy review.
 
-### 40.3. Runtime/integration evidence tests
+### 40.3. Runtime / Integration Evidence Checks
 
-- API field profile reviewer thấy đúng schema/purpose/version.
-- IAM grants và effective permissions có test positive/negative.
-- DLP/secret canaries không lọt logs, evidence notifications.
-- Source connector 403/429/partial pagination → insufficient evidence.
-- Backup restore có current deletion/correction gate.
-- SaaS vendor Accepted không auto verified-disposed.
-- Compliance decision không được approved bằng stale evidence.
-- Broken endpoint không được tính successful minimization.
-- Scheduled cycle completed with actions không báo controls compliant.
+- API field reviewers see accurate schemas, purposes, and versions.
+- Positive and negative checks verify IAM grants and effective rights.
+- Synthetic PII/secret canaries stay out of logs and calendar invites.
+- 403/429 or truncated vendor pagination resolves to `PARTIAL`/`INSUFFICIENT_EVIDENCE`.
+- Backup restore rehearsals enforce deletion/correction reconciliation.
+- Vendor HTTP 202 stays `PENDING` rather than `VERIFIED_DISPOSED`.
+- Stale scans fail compliance sign-offs on newer schemas.
+- Broken endpoints fail positive functionality assertions rather than passing minimization.
+- `COMPLETED_WITH_ACTIONS` never counts as compliant controls.
 
-### 40.4. Chỉ dùng synthetic data
+### 40.4. Strictly Synthetic Data
 
-Test fixtures tạo subjectRefs giả, fake tenants, fake tokens/canaries, mock vendor responses. Không dùng production PII trong CI stdout, email invite hay screenshot để chứng minh approval.
+Test suites use mock `subjectRefs`, synthetic tenants, fake token canaries, and stub vendor endpoints—never pushing production PII into CI logs, invites, or screenshots.
 
-## 41. JUnit: scheduler retry vẫn idempotent
+## 41. JUnit: Idempotent Scheduler Retries
 
-Các ví dụ Java của mục 33 có interfaces, nên có thể dùng in-memory writer để kiểm scheduler không tạo duplicate tasks. Test không thay transaction unique constraints thực tế.
+Using section 33 interfaces, an in-memory store validates scheduler retry idempotency—remembering production still relies on real DB unique constraints and transactions.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1673,469 +1667,464 @@ public class GovernanceReviewSchedulerTest {
 }
 ~~~
 
-### 41.1. In-memory uniqueness không thay DB
+### 41.1. In-Memory Sets Do Not Replace Database Constraints
 
-Trong multi-node runtime, HashSet test không giải quyết distributed concurrency. Production cần DB unique constraint và transactional insert-if-absent, với outbox/notification idempotency.
+`HashSet` unit tests omit multi-node races. Real services need unique DB keys, transactional insert-on-conflict, and outbox idempotency.
 
-### 41.2. Test calendar resolver riêng
+### 41.2. Test Policy Resolvers Independently
 
-Test trên chỉ chứng minh scheduler gọi planner và writer, **không chứng minh** recurrence dates được tính đúng hay evidence đủ. Thêm test policy resolver với approved business calendar/timezone, boundaries và expiry scenarios.
+This test verifies wiring between planner and writer without testing calendar date math or proof adequacy. Pair it with dedicated resolver suites covering timezones, holidays, boundaries, and expiries.
 
-### 41.3. Không để test giả trở thành policy thật
+### 41.3. Keep Synthetic Fixtures Separate from Live Policy
 
-Review-rule-synthetic và cycle key là fixtures, không tuyên bố tổ chức có quarterly legal requirement hoặc chính sách due một ngày mặc định.
+`review-rule-synthetic` and Q4 keys are unit fixtures, making no claim about statutory quarterly schedules or universal 1-day SLAs.
 
-## 42. Ma trận kiểm thử review calendar
+## 42. Review Calendar Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Periodic rule valid, subject eligible | Một task có cycle key |
-| Scheduler chạy hai lần cùng cycle | Không duplicate |
-| Two nodes cùng tạo review | DB uniqueness/transaction protects |
-| Source scanner trả 403 | Coverage gap, không auto approved |
-| SaaS API chỉ trả trang đầu | PARTIAL, không full evidence |
-| Inventory source chưa có owner | Escalate owner discovery |
-| Risk tier Unknown | Conservative review, không auto Low |
-| Nhãn source thay sau review | Trigger re-review/invalidate evidence |
-| New API field outside allowlist | Trigger purpose/field review |
-| New GraphQL nested raw field | Control review và tests |
-| New partner webhook | Recipient/purpose/data flow review |
-| New external subprocessor | Vendor governance review |
-| OAuth app tăng scopes | Sharing/access review |
-| Public link trên Restricted data | Incident priority, không chờ kỳ |
-| Active token xuất trong APM logs | Incident/rotation review |
-| Unknown file encrypted/unsupported | Incomplete evidence và owner |
-| Policy taxonomy version upgraded | Affected subjects re-review |
-| Review dùng last year snapshot | Stale evidence fail |
-| Reviewed source v2 nhưng v1 vẫn active | Scope gap retained |
-| Parent label inherited nhưng child copy mất label | Propagation finding |
-| DLP detector nhiều false negatives | QA/rule review |
-| Label downgraded không authority | Review fail/escalate |
-| Approved declassification with evidence | Scoped decision recorded |
-| Data owner rời tổ chức | Reassign via authoritative registry |
-| Reviewer tự approve high-risk exception | SoD violation |
-| Risk acceptance không có expiry | Reject policy gate |
-| Exception expiry đến hạn | Re-review, không auto renewal |
-| Legal hold đang hiệu lực | Keep held, restrict, no forced delete |
-| Hold release | Trigger disposition re-review |
-| Source row deleted but DLQ still raw | Copy review pending |
-| Backup restore revives deleted record | Restore gate failure |
-| Vendor accepted deletion API 202 | Pending, not Verified |
-| Partner copy không thấy được | Unknown, sponsor follow-up |
-| Dashboard đọc denied tenant khác | RBAC/ABAC fail |
-| Email invite chứa raw customer ID | Calendar data leak finding |
-| Evidence URL là long-lived bearer link | Access control finding |
-| Notification delivery failed | Task persists, retry notification |
-| Event queue dropped schema change | Periodic reconciliation finds gap |
-| Scheduler heartbeat missing | Monitoring health alert |
-| Review dueAt null with required rule | Governance gap |
-| Reviewer dời dueAt không authority | Audit/authorization violation |
-| SLA business day vs calendar day | Due correctly computed |
-| Leap-year February period | Correct month-end semantics |
-| DST spring-forward gap | Zoned recurrence stable |
-| DST fall-back overlap | No duplicate cycle |
-| Review done before due but outdated evidence | Not valid completion |
-| Completed with actions | Review completion, not control compliant |
-| Remediation ticket marked Done, no readback | Still unverified control |
-| Scan healthy but review missed source | Expected obligation reconciliation |
-| Zero expected review denominator | N/A, not 100% |
-| Coverage expands to new SaaS | Scope delta explains lower rate |
-| Exception expired during blocked vendor review | Escalation, not silent renewal |
-| One Critical overdue and 99 Low on time | Priority view surfaces Critical |
-| High-risk field removed but API breaks | Necessary-field/positive test fail |
-| New RAG index without source ACL | AI lineage/authorization review |
-| AI training uses operational support notes | Purpose/recipient review |
-| Test fixture production data in CI | Nonprod data protection review |
-| Logging SDK update captures body | Event-driven log review |
-| Backup snapshot ACL changes | Effective access/restore review |
-| New schema dynamic map unsupported | UNKNOWN paths, not verified |
-| Review event retry overwrites historical decision | Audit integrity fail |
-| Reviewer click Complete from calendar app | No policy decision without evidence |
+| Valid periodic rule, eligible asset | Single task with cycle key created |
+| Scheduler runs twice in same cycle | Zero duplicates |
+| Two nodes materialize simultaneously | DB uniqueness/transaction guards cleanly |
+| Source scanner hits 403 | Coverage gap logged; no auto-approval |
+| SaaS API returns first page only | Marked `PARTIAL`, never full evidence |
+| Catalog asset missing owner | Escalates owner discovery |
+| Unknown risk tier | Conservative review; never defaults `Low` |
+| Source label shifts post-review | Triggers re-review and invalidates stale proof |
+| New API column outside allowlist | Fires purpose/field review |
+| Nested raw GraphQL field exposed | Triggers control review and tests |
+| New partner webhook added | Triggers recipient, purpose, flow review |
+| Vendor introduces new subprocessor | Triggers vendor governance review |
+| OAuth app widens scopes | Fires sharing and access review |
+| Public link exposes `Restricted` asset | Incident escalation immediately—never waits |
+| Live token printed to APM logs | Incident and rotation workflow fires |
+| Encrypted/unsupported file format | Incomplete proof assigned an owner |
+| Taxonomy upgrades version | Re-reviews impacted assets |
+| Review attaches last year's scan | Fails freshness validation |
+| Source v2 reviewed while v1 runs live | Keeps v1 coverage gap visible |
+| Parent tagged, child copy strips tag | Flags propagation defect |
+| DLP detector misses canary test | Tunes rules and flags blind spot |
+| Unauthorized label downgrade | Blocks and escalates |
+| Approved declassification with proof | Records scoped decision cleanly |
+| Data owner departs company | Reassigns via authoritative directory |
+| Reviewer approves own high-risk exception | Blocked by SoD |
+| Risk acceptance omits expiration | Rejected by policy gate |
+| Exception hits expiry | Re-reviews rather than auto-renewing |
+| Active legal hold | Preserves narrowly, locks use, blocks purge |
+| Hold releases | Triggers disposition re-evaluation |
+| Primary row wiped while DLQ holds raw payload | Keeps copy review open |
+| DR restore revives deleted rows | Restore gate blocks and catches error |
+| Vendor replies HTTP 202 to delete | Stays `Pending`, not `Verified` |
+| Partner copies remain unobservable | Marked `Unknown` with sponsor follow-up |
+| Dashboard queries unauthorized tenant | RBAC/ABAC denies |
+| Invite subject leaks customer ID | Flagged as calendar data leak |
+| Proof URL acts as bearer secret | Flagged as access-control defect |
+| Invite email fails to send | DB task survives; notification retries |
+| Dropped schema event in broker | Periodic reconciliation flags drift |
+| Scheduler misses heartbeat | Fires monitoring health alert |
+| Required rule yields `null` `dueAt` | Logs missing-rule gap |
+| Reviewer pushes `dueAt` unauthorized | Audited and blocked |
+| Business days vs. calendar days | Computes distinct dates accurately |
+| Leap-year February cycle | Handles Feb 29 / month-end properly |
+| DST spring-forward gap | Preserves exact UTC trigger time |
+| DST fall-back overlap | Prevents duplicate cycle creation |
+| Finished on time with stale scans | Fails completion check |
+| Finished with open findings | Marked `completed-with-actions`, not compliant |
+| Jira closed without live readback | Remediation stays unverified |
+| Healthy scans miss unregistered asset | Obligation diff catches gap |
+| Zero expected tasks denominator | Displays `N/A`, never 100% |
+| Onboarding new SaaS lowers rate | Scope annotation explains denominator growth |
+| Waiver expires mid-blocked vendor audit | Escalates instead of auto-extending |
+| 1 Critical overdue vs. 99 Low on time | Priority queue highlights Critical loudly |
+| Removing sensitive field breaks valid API | Positive functionality test catches break |
+| New RAG index lacks source ACL | Fires AI lineage/access review |
+| AI training reads support notes | Triggers purpose/recipient review |
+| Production dump spotted in CI fixtures | Triggers nonprod governance review |
+| Upgraded logging SDK captures bodies | Fires event-driven log audit |
+| Backup snapshot ACL widens | Fires access/restore review |
+| Dynamic map fields unsupported by scanner | Marks `UNKNOWN` paths rather than verified |
+| Retry overwrites prior review verdict | Fails audit integrity check |
+| Reviewer clicks Complete inside calendar app | Rejects sign-off lacking register evidence |
 
-### 42.1. Tests phải có scope/test identity
+### 42.1. Pin Test Scope and Identities
 
-Mỗi test ghi policyVersion, subjectRef, environment, synthetic principal, expected state và evidence type. Không dùng real phone, credentials, customer support text trong test reports.
+Record `policyVersion`, `subjectRef`, environment, synthetic principal, expected state, and evidence type—never embedding real phone numbers, secrets, or live support text inside test reports.
 
-### 42.2. Không chấm pass nếu source không quan sát được
+### 42.2. Never Pass Unobservable Sources
 
-Một verification query trả no rows do permission denied không phải chứng minh không có dữ liệu. Source-health checks là điều kiện để chấp nhận review evidence.
+A verification query yielding zero rows due to permission denials proves nothing. Healthy source-access checks remain a prerequisite to valid proof.
 
-### 42.3. Workflow hợp lệ vẫn phải chạy
+### 42.3. Permitted Workflows Must Keep Working
 
-Một review dẫn đến “deny all external exports” có thể vi phạm business/contract requirement hợp lệ. Test cả allowed use case và denied inappropriate paths.
+A review culminating in “block every external export” can violate valid contractual obligations. Verify both permitted business paths and blocked improper paths.
 
-## 43. Runbook: khi review calendar có task overdue hoặc stale evidence
+## 43. Runbook: Handling Overdue Tasks or Stale Evidence
 
-1. **Xác định loại:** task periodic, triggered, exception-expiry hay incident-related; lấy taskRef, riskTier, purpose, ruleVersion và due.
-2. **Kiểm nguồn/owner:** source còn in-scope? owner nghỉ việc? inventory hoặc connector mất quyền? Ghi UNKNOWN thay vì tự đóng.
-3. **Xác minh due semantics:** timezone, business calendar, start anchor, policy changes và approved extensions; không sửa firstDueAt không audit.
-4. **Đánh giá exposure:** public Restricted link, active secret, unlawful processing hoặc deletion violation có thể cần incident escalation ngay.
-5. **Tìm evidence:** current schema, label, fields, effective access, recipient copy/hold; xem capability và freshness.
-6. **Triaging thiếu bằng chứng:** 403/partial scan/vendor reply → assign platform sponsor, deadline và compensating controls.
-7. **Giao reviewer/approver:** data owner, steward, security/records theo risk; independent reviewer khi cần.
-8. **Thực hiện review:** necessity, sharing, controls, retention/copies và functional tests trong approved scope.
-9. **Ghi decision:** approved with evidence, actions required, exception review hoặc insufficient evidence; actor/time/version.
-10. **Tạo/điều chỉnh findings:** owner, severity, duePolicyRef, acceptance criteria, per-copy outcomes; không gộp review completion và remediation verification.
-11. **Theo dõi follow-up:** re-scan/source readback sau fix, linked remediation, reviewer approval và recurrence triggers.
-12. **Khôi phục calendar health:** resolve missing owner/connector/scheduler bug, rerun expected-obligation reconciliation, fix reminders.
-13. **Báo cáo:** overdue age, affected high-risk subjects, reasons, unknown/blocked, next review due, residual risk; không tuyên bố mọi data protected vì task đã Done.
+1. **Identify type:** Periodic, triggered, waiver-expiry, or incident-driven; gather `taskRef`, `riskTier`, purpose, `ruleVersion`, and `due`.
+2. **Verify source & owner:** Is the system still active? Did the owner depart? Did connectors lose permissions? Mark `UNKNOWN` rather than closing blindly.
+3. **Verify due math:** Confirm timezone, holiday calendar, anchor date, rule shifts, and approved extensions—never editing `firstDueAt` unlogged.
+4. **Assess live risk:** Public `Restricted` links, exposed secrets, unlawful processing, or broken holds escalate to incidents immediately.
+5. **Gather fresh proof:** Current schemas, labels, fields, effective IAM, copy/hold states—noting scan reach and timestamps.
+6. **Triage missing proof:** On 403/truncation/vendor delays, assign platform/vendor sponsors, deadlines, and interim mitigations.
+7. **Route reviewers/approvers:** Engage owners, stewards, security, records, and independent approvers per risk tier.
+8. **Conduct review:** Validate necessity, sharing, controls, lifecycles, copies, and positive functional tests.
+9. **Record verdict:** Approved with proof, actions required, exception review, or insufficient proof—with actor, timestamp, and policy version.
+10. **Spawn/update findings:** Assign owners, severities, due rules, acceptance bars, and per-copy actions separately from review status.
+11. **Follow through:** Verify source readbacks post-fix, independent closure sign-off, and armed regression triggers.
+12. **Restore calendar health:** Fix missing owners, dead connectors, or scheduler bugs and re-run reconciliation.
+13. **Report honestly:** Surface overdue age, critical gaps, unknowns, next due dates, and residual risks—never claiming “data protected” just because tasks finished.
 
-### 43.1. Não trạng đúng về due date
+### 43.1. Respect Authoritative Due Dates
 
-DueAt là hệ quả của approved policy. Thay dueAt để “đạt SLA” là manipulation nếu không có authority/history. Nếu pháp luật/hợp đồng quy định hạn khác, tuân thủ nguồn thẩm quyền thay vì linh động theo nhịp họp.
+`dueAt` flows from governed policy. Tweaking `dueAt` just to clear SLA dashboards without charter authority falsifies reporting; statutory and contractual deadlines always override meeting convenience.
 
-### 43.2. Calendar health là một lỗ hổng độc lập
+### 43.2. Calendar Outages Are Independent Blind Spots
 
-Nếu scheduler không chạy, review tasks có thể không được tạo nên overdueCount=0. Luôn có heartbeat, reconciliation expected tasks và alert missing source health.
+Stopped schedulers yield `overdueCount=0`. Maintain heartbeats, expected-task reconciliation, and dead-feed alarms.
 
-### 43.3. Review không được sao raw data qua email
+### 43.3. Never Mail Raw Data During Reviews
 
-Chỉ gửi opaque subjectRef/category và controlled access link; không attach full API log, PII CSV hoặc secrets. Việc lưu evidence cũng có data minimization và retention.
+Share opaque `subjectRef` tags and gated workspace links—never raw API payloads, customer CSVs, or tokens—protecting evidence repositories with minimization and retention too.
 
-## 44. Case study: lịch review cho nền tảng giao hàng
+## 44. Case Study: Review Calendar for a Delivery Platform
 
-### 44.1. Kiến trúc và bối cảnh
+### 44.1. Architecture and Data Elements
 
-Nền tảng giả lập gồm Order Service (Spring Boot), PostgreSQL, Redis, Kafka, Data Warehouse, Support SaaS, Partner Webhook, API Gateway/APM, Backup Vault, CI pipeline và RAG support assistant.
+A synthetic platform runs Order Service (Spring Boot), PostgreSQL, Redis, Kafka, Data Warehouse, Support SaaS, Partner Webhooks, API Gateway/APM, Backup Vault, CI pipelines, and a RAG support assistant.
 
-Các trường ví dụ:
+Illustrative data elements:
 
-| Data element | Phân loại minh họa | Purpose và control |
+| Data element | Illustrative label | Purpose and controls |
 |---|---|---|
-| orderRef/status/ETA | Internal/linkable | Customer view theo record quyền |
-| recipientPhone/address | Confidential | Courier task, masked support |
-| paymentCredentialRef | Restricted | Payment workflow, không raw export |
-| supportNote | Unknown/unstructured | Owner review, hạn log/AI |
-| internalRiskScore | Derived/sensitive | Restricted recipient/purpose |
-| customerEmail | Confidential | Approved notification flow |
-| raw tokens/headers | Secret | Không log, quản lý secret |
-| delivery aggregates | Derived, context-specific | BI, small-cell checks |
+| `orderRef` / status / ETA | Internal / linkable | Customer view scoped by ownership |
+| `recipientPhone` / address | Confidential | Courier tasks; masked in support UI |
+| `paymentCredentialRef` | Restricted | Payment flow only; zero raw exports |
+| `supportNote` | Unknown / unstructured | Owner review; excluded from logs/AI |
+| `internalRiskScore` | Derived / sensitive | Restricted purpose and recipients |
+| `customerEmail` | Confidential | Approved notification channels |
+| Raw tokens / headers | Secret | Stripped from logs; secrets-managed |
+| Delivery aggregates | Derived / context-bound | BI reporting with small-cell guards |
 
-### 44.2. Lịch review được thiết kế
+### 44.2. Designed Review Portfolio
 
-Chương trình quản trị giả định có các review classes:
+The sample governance program tracks:
 
-- **Data inventory và classification:** owner rà catalog/lineage, new fields và inherited labels theo cadence approved.
-- **API minimization:** mỗi change trong OrderStatusView trigger check necessary-field allowlist; periodic reconciling source schema và active client versions.
-- **Access and masking:** effective READ_RAW/EXPORT grants, support/courier roles và cross-tenant negative tests.
-- **Kafka/event schema:** producer/consumer contract change trigger review, cùng old DLQ/replay copies.
-- **Logging/APM:** khi instrumentation SDK thay; canary và source omission checks.
-- **SaaS/partner:** new vendor/OAuth scope/data recipient/contract renewal trigger review.
-- **Retention/deletion:** disposition batch failure, legal hold expiry và restoration create follow-up.
-- **CI/test:** production-like fixture or secret finding triggers nonprod review.
-- **RAG/AI:** new index/model provider/training purpose and source ACL changes trigger review.
-- **Governance policy:** taxonomy/purpose/retention rule versions thay trigger affected subjects.
+- **Data inventory & classification:** Owners review catalogs, lineage, new fields, and inherited tags on approved cadences.
+- **API minimization:** Changes to `OrderStatusView` trigger allowlist validation; periodic diffs align source schemas with live client builds.
+- **Access & masking:** Effective `READ_RAW`/`EXPORT` rights, courier/support scopes, and cross-tenant negative suites.
+- **Kafka / event schemas:** Contract updates trigger reviews covering live topics, DLQs, and replay copies.
+- **Logging / APM:** SDK upgrades trigger telemetry canary checks and omission tests.
+- **SaaS / partners:** New vendors, OAuth scopes, recipients, or renewals fire targeted reviews.
+- **Retention / deletion:** Failed purges, expiring holds, and restores trigger immediate follow-up.
+- **CI / testing:** Production-like dumps or secret alerts trigger nonprod audits.
+- **RAG / AI:** New indexes, model providers, training uses, or source ACL updates trigger reviews.
+- **Governance policy:** Taxonomy, purpose, or schedule version bumps re-evaluate impacted domains.
 
-Lịch định kỳ ở đây **không có số tháng mặc định**: mỗi risk cohort dùng approved rule tương ứng. Critical exposures trigger incident process ngay, không chờ cuộc họp.
+Fixed periodic intervals use **no arbitrary global month count**: each risk cohort follows its governed rule, while live exposures fire incident workflows instantly.
 
-### 44.3. Một kỳ có 20 expected obligations
+### 44.3. Sample Cycle with 20 Expected Obligations
 
-Giả sử tại snapshot cuối kỳ, expected registry tạo 20 obligations trong approved scope:
+At period close, expected obligations total 20 across approved scope:
 
-| Outcome theo review | Số lượng | Ý nghĩa |
+| Review outcome | Count | Meaning |
 |---|---:|---|
-| Approved with fresh evidence | 13 | Scope/control reviewed |
-| Completed with actions | 4 | Review done, remediation còn open |
-| Incomplete evidence/blocked | 2 | Scanner/vendor chưa đủ |
-| Unreviewed and overdue | 1 | Owner escalation |
-| **Tổng** | **20** | Expected population |
+| Approved with fresh evidence | 13 | Scope and controls validated |
+| Completed with actions | 4 | Decision logged; remediation open |
+| Incomplete evidence / blocked | 2 | Scanner or vendor proof lacking |
+| Unreviewed and overdue | 1 | Escalated to accountable owner |
+| **Total** | **20** | Expected population |
 
-Khi metric contract công nhận cả completed-with-actions có decision hợp lệ:
+Where metric rules count valid actions-required completions inside review progress:
 
 \[
 C_{\mathrm{review}}=(13+4)/20=85\%.
 \]
 
-Nhưng **13/20 = 65%** chỉ có thể gọi là “approved-with-evidence share of expected obligations” **trong scope này**, không tự gọi 65% enterprise compliance. Có **4 completed with unresolved remediation** và **3 incomplete/unreviewed**, nên “85% review completion” **không** có nghĩa 85% data protection controls đã pass.
+However, **13/20 = 65%** represents strictly “approved with fresh evidence inside this scope”—never 65% enterprise compliance. With **4 open remediation items** and **3 incomplete/overdue**, “85% review completion” **never** means 85% of controls pass.
 
-### 44.4. Sự kiện bất ngờ giữa hai kỳ
+### 44.4. Mid-Cycle Schema Event
 
-Sau kỳ review, API v3 thêm supportNote vào order-status response. Event-driven schema diff tạo review task cho profile VIEW_DELIVERY_STATUS ngay dù review định kỳ tiếp theo chưa đến. Data owner xác nhận supportNote không cần cho purpose, security verifier thấy endpoint error path cũng log note raw. Các tasks:
+Mid-quarter, API v3 exposes `supportNote` in `order-status` responses. Event-driven schema diffing fires an immediate review on `VIEW_DELIVERY_STATUS`. The owner confirms `supportNote` has zero business need here, and security checks discover error logs also print raw notes. Actions:
 
-1. Chặn raw supportNote ở output boundary, không chỉ CSS hide.
-2. Kiểm repository query projection; bỏ SELECT * nếu không cần.
-3. Sửa gateway/APM logs, canary/positive-negative tests.
-4. Xác minh event consumers/warehouse/RAG derived copies.
-5. Lập per-copy ledger nếu dữ liệu đã phát ra: Redis, logs, vendor, backup.
-6. Ghi review decision ACTION_REQUIRED và linked remediation; không tự đánh compliant.
+1. Strip raw `supportNote` at backend serialization—not CSS.
+2. Tighten repository queries away from `SELECT *`.
+3. Scrub gateway/APM logs and add canary positive/negative tests.
+4. Inspect Kafka consumers, BI warehouses, and RAG indexes for copies.
+5. Track per-copy cleanup across Redis, logs, vendors, and backups.
+6. Log `ACTION_REQUIRED` plus linked findings rather than marking compliant.
 
-### 44.5. Một vendor mới mở OAuth scope
+### 44.5. Vendor Expands OAuth Scope
 
-Support SaaS mở thêm scope đọc attachments; policy kích hoạt recipient/purpose/security review độc lập với cycle quarterly. Nếu vendor không thể enumerate historical file downloads, ghi UNKNOWN_EXTERNAL_COPIES và sponsor follow-up; không cấp phép chỉ vì OAuth app cũ đã từng được duyệt.
+Support SaaS adds attachment-reading scopes; policy triggers an independent recipient, purpose, and security review immediately. Since the vendor cannot list prior file pulls, record `UNKNOWN_EXTERNAL_COPIES` with sponsor follow-up—never trusting legacy approvals.
 
-### 44.6. Backup và legal hold
+### 44.6. Backups Under Legal Hold
 
-Records owner xác định một backup đang theo approved retention và hold có hiệu lực. Calendar outcome là HELD_WITH_RESTORE_RESTRICTIONS, không phải VERIFIED_DELETED; khi hold release sẽ có trigger re-evaluate disposition. Source delete không tự xóa archive.
+Records governance confirms a backup falls under valid retention and hold. Report `HELD_WITH_RESTORE_RESTRICTIONS` rather than `VERIFIED_DELETED`, setting a post-release trigger to re-evaluate cleanup cleanly.
 
-### 44.7. Report đầy đủ sau review
+### 44.7. Complete Post-Cycle Report
 
-Một báo cáo chất lượng ghi: 20 expected obligations, 17 completed decisions (13 approved, 4 actions), 2 incomplete evidence, 1 overdue; review source coverage, classifier health, high-risk findings, owners, due policy, copy Unknown/HELD và next follow-up. Không công bố 100% protection khi còn unresolved issues.
+Strong reporting states: 20 expected obligations, 17 decided (13 approved, 4 actions), 2 blocked on proof, 1 overdue; source reach, classifier health, critical findings, owners, due policy, `Unknown`/`HELD` copy states, and follow-up dates—never rounding up to 100% protected while gaps stay open.
 
-### 44.8. Lợi ích lớn nhất
+### 44.8. Core Payoff
 
-Không phải số cuộc họp, mà là mọi thay đổi quan trọng đều có **review đúng authority**, owner biết việc gì cần làm, các exposures đang diễn ra được contain theo incident workflow, và historical copies/retention được phân biệt minh bạch.
+Success is measured not by meeting hours, but by **qualified reviews triggered on every material change**, clear owner backlogs, instant containment of live leaks, and transparent separation of active purges from held/unknown copies.
 
-## 45. Anti-patterns khiến Review calendar trở thành hình thức
+## 45. Anti-Patterns Reducing Review Calendars to Theater
 
-| Anti-pattern | Hậu quả | Thiết kế tốt hơn |
+| Anti-pattern | Consequence | Better design |
 |---|---|---|
-| Mỗi quý chỉ tick “No change” | Schema/vendor change bị bỏ | Periodic + event-driven triggers |
-| Calendar invite = approved review | Không có evidence/decision | Source-of-truth review register |
-| Đếm attendees thay completed controls | Metric không ý nghĩa | Evidence/decision states |
-| Scanner không có findings = compliant | Scanner có thể chết | Source health + known limitations |
-| Denominator chỉ tasks đã tạo | Missing obligations biến mất | Expected scope reconciliation |
-| Risk High/Unknown chuyển thành Low | KPI đẹp giả | Trusted taxonomy/owner |
-| Một cadence 90 ngày cho tất cả | Không hợp impact/obligations | Approved risk-specific rules |
-| Reset due từ ngày review hoàn tất trễ | Lịch trượt mãi | Fixed vs completion-based contract |
-| Scheduler chạy multi-node không unique keys | Task trùng/alert storm | Idempotent DB insert |
-| Calendar UI cho tự đổi deadline | Thao túng overdue | Policy/authority/audit history |
-| NULL dueAt coi là on time | Governance gap bị che | Missing due alerts |
-| Business day tính bằng 24h | Sai deadline/timezone | Approved calendar resolver |
-| Không test DST/month-end | Duplicates/missing cycles | Zoned calendar boundary tests |
-| Scheduled review reset triggered review | Bỏ event gap | Independent cycle/episode |
-| Auto-approve khi no scanner alerts | False compliance | Trusted evidence gates |
-| Reviewer tự approve label downgrade high-risk | SoD yếu | Independent approval |
-| Đánh exception như compliant | Residual risk biến mất | Expiry + risk portfolio |
-| Risk acceptance tự renew | Permanent bypass | Scoped re-review |
-| Review xong thì đóng remediation | Source/copies vẫn lỗi | Separate backlog and verified closure |
-| Source row deleted = all copies erased | DLQ/backup/vendor còn | Per-copy outcomes |
-| Backup HELD coi là deleted | Sai lifecycle | Hold/restore controls |
-| Vendor 202 Accepted = verified disposed | Không có readback | Pending/verified separation |
-| Review catalog label mà không xem API | Output raw vẫn rò | Boundary/field authorization |
-| Mask UI đủ | Network/cache raw | Backend profile and tests |
-| Chỉ test success HTTP | Error paths leaking | Positive/negative variants |
-| Remove audit fields để giảm data | Mất Integrity/security | Necessary audit allowlist |
-| RAG index không theo source ACL | Cross-tenant leakage | Retrieval policy/lineage review |
-| Không thấy nonprod copies | CI/laptop raw data | Test artifact/source registry |
-| Email invite chứa raw customer details | Secondary leak | Opaque refs + controlled link |
-| Export dashboard cho mọi viewer | Bulk sensitive metadata exposure | Independent export authorization |
-| Evidence sống mãi vì “compliance” | Data accumulation | Approved evidence retention |
-| KPI chỉ chấm reviewer throughput | Rubber-stamping | Quality/risk/finding metrics |
-| Không kiểm owner nghỉ việc | Unowned overdue | Authoritative owner registry |
-| Review khi scanner 403 vẫn approved | Missing evidence | Blocked/partial and escalation |
-| Policy đổi nhưng task chưa re-evaluate | Stale decisions | Versioned invalidation |
-| Không test event loss | Missed schema/recipient changes | Periodic reconciliation |
-| Chỉ review current object version | Old raw versions còn | Version/copy-aware scope |
-| Không theo dõi exceptions/hard holds | Outdated residual risk | Expiry/review triggers |
+| Clicking “No change” quarterly | Misses mid-cycle schema/vendor drift | Pair periodic cycles with event triggers |
+| Treating calendar invites as reviews | Zero proof or formal verdicts | Back schedules with a durable review ledger |
+| Counting attendees instead of controls | Vanity metrics | Measure fresh proof and verified fixes |
+| Zero alerts = compliant | Hides dead scanners | Track source health and blind spots |
+| Denominator = created tasks only | Conceals missed assets | Reconcile against expected inventory |
+| Re-tagging `High`/`Unknown` to `Low` | Fake green KPIs | Lock risk tiers to trusted owners/taxonomies |
+| Blanket 90-day cadence everywhere | Misaligned to risk and law | Governed risk-specific cadence policies |
+| Measuring next due from late sign-off | Perpetually slips fixed cycles | Explicit fixed vs. completion-based rules |
+| Multi-node schedulers without unique keys | Duplicate task storms | Idempotent DB constraints |
+| UI lets reviewers push `dueAt` casually | Masks SLA breaches | Policy-governed due dates with audit trails |
+| Counting `NULL` `dueAt` as on time | Conceals missing rules | Alert on missing due configs |
+| Treating business days as 24h blocks | Breaks DST and holiday SLAs | Governed calendar/timezone resolvers |
+| Skipping DST and month-end tests | Skips or duplicates cycles | Zoned boundary unit suites |
+| Periodic runs resetting event reviews | Drops urgent change checks | Separate cycle IDs vs. episode keys |
+| Auto-approving on zero DLP hits | False compliance | Require positive proof and health checks |
+| Reviewers self-approving downgrades | Breaks SoD | Mandatory independent approvers |
+| Reporting exceptions as compliant | Hides residual risk | Track expiry and risk registers separately |
+| Auto-renewing risk acceptances | Permanent policy bypass | Expiry-gated re-reviews |
+| Closing findings when meetings finish | Leaves broken runtime systems | Separate remediation verification gates |
+| Primary DB wipe = all copies deleted | DLQs, backups, vendors survive | Per-copy lifecycle tracking |
+| Calling `HELD` backups deleted | Falsifies records state | Track holds and restore guards |
+| Vendor HTTP 202 = verified erased | Unproven remote state | Keep `Pending` until scoped proof arrives |
+| Checking catalog tags without API tests | Payloads still leak raw PII | Verify field projection at boundaries |
+| Trusting UI masking alone | Raw JSON reaches browsers | Server-side filtering and negative tests |
+| Testing only HTTP 200 paths | Error handlers dump secrets | Test negative and failure paths |
+| Stripping audit fields for minimization | Blinds security forensics | Maintain minimal safe audit allowlists |
+| RAG indexes skipping source ACLs | Cross-tenant leakage | Bind lineage and retrieval ACLs |
+| Blindness to nonprod copies | CI and dev laptops hoard PII | Track test provenance and cleanup |
+| Invites carrying customer identifiers | Leaks data across mail systems | Use opaque refs and gated portals |
+| Allowing every viewer bulk report exports | Exposes sensitive asset metadata | Enforce separate export authz and trimming |
+| Hoarding review proof forever | Unneeded metadata risk | Set retention schedules on evidence too |
+| Scoring reviewers purely on speed | Fuels rubber-stamping | Measure evidence quality and risk reduction |
+| Ignoring owner turnover | Unowned overdue backlogs | Sync with authoritative org directories |
+| Approving reviews while scanner throws 403 | Unverified sign-off | Enforce blocked/partial and escalate |
+| Updating policies without re-evaluating tasks | Decisions stay stale | Trigger version invalidation |
+| Ignoring dropped change events | Uncaught drift | Reconcile inventories periodically |
+| Checking only current object versions | Older S3 versions survive | Track version- and copy-aware scopes |
+| Forgetting expiring exceptions/holds | Stale residual risk lingers | Wire expiry and release triggers |
 
-## 46. Bài tập tình huống kèm gợi ý
+## 46. Scenario Exercises with Guidance
 
-### A. Review quý vừa xong, schema thêm rawPhone
+### A. Quarterly Review Just Finished, Schema Adds `rawPhone`
 
-**Hỏi:** Có chờ quý tiếp theo?
+**Question:** Wait until next quarter?
 
-**Gợi ý:** Không nếu policy trigger schema change. Tạo triggered review và đánh purpose/recipient output profile ngay theo severity.
+**Guidance:** No—if policy triggers on schema changes, open an out-of-cycle review immediately assessing purpose, recipient output profiles, and severity.
 
-### B. 30 tasks đã tạo, 25 completed, còn 10 expected assets chưa có task
+### B. 30 Tasks Created, 25 Done, Yet 10 Assets Lack Tasks
 
-**Hỏi:** Tỷ lệ completion có phải 25/30?
+**Question:** Is completion 25/30?
 
-**Gợi ý:** Tỷ lệ trên generated tasks là 25/30, nhưng **review obligation coverage** phải xét expected population 40. Có gap materialization/inventory; không gọi 83,3% enterprise reviewed.
+**Guidance:** Completion of generated tasks is 25/30, yet **obligation coverage** measures against all 40 expected targets—indicating materialization or inventory gaps rather than 83.3% coverage.
 
-### C. Reviewer nhấn Complete, remediation vẫn Pending
+### C. Reviewer Marks Complete While Remediation Sits Pending
 
-**Hỏi:** Review và control state là gì?
+**Question:** What are the review and control states?
 
-**Gợi ý:** Có thể COMPLETED_WITH_ACTIONS nếu decision/evidence hợp lệ; underlying control/remediation vẫn chưa Verified.
+**Guidance:** Review status may stand at `COMPLETED_WITH_ACTIONS` if decisions and proof are sound, while underlying control compliance stays unverified/open.
 
-### D. High-risk exception đã hết hạn
+### D. High-Risk Exception Expires While Owner Leaves Company
 
-**Hỏi:** Có tự gia hạn khi owner nghỉ việc?
+**Question:** Auto-extend until backfilled?
 
-**Gợi ý:** Không. Re-review/escalate tới authorized backup owner, giữ original history và residual risk; không auto-approve.
+**Guidance:** Never. Route re-review/escalation to authorized backups preserving history and residual risk—zero silent auto-approval.
 
-### E. Vendor trả HTTP 202 cho deletion
+### E. Vendor Returns HTTP 202 for Deletion
 
-**Hỏi:** Đã VERIFIED_DISPOSED?
+**Question:** Mark `VERIFIED_DISPOSED`?
 
-**Gợi ý:** Chưa; provider accepted là Pending. Cần actual evidence theo scope, hoặc ghi Unknown và sponsor follow-up.
+**Guidance:** No; acceptance is `Pending`. Gather scoped verification proof or mark `Unknown` with sponsor follow-up.
 
-### F. Backup đang legal hold
+### F. Backup Under Legal Hold Past Standard Retention
 
-**Hỏi:** Lịch yêu cầu delete overdue, có xóa backup không?
+**Question:** Purge backup to satisfy review calendar?
 
-**Gợi ý:** Không tự destructive; kiểm hold authority, restricted access, restore gate, next review sau hold release và report HELD.
+**Guidance:** Never purge against active holds; verify hold authority, lock access and restores, schedule post-release re-evaluation, and report `HELD`.
 
-### G. Monitoring không gửi schema events vì queue outage
+### G. Queue Outage Drops Schema Change Events
 
-**Hỏi:** Review tasks không phát sinh có phải không có thay đổi?
+**Question:** Does zero tasks mean zero changes?
 
-**Gợi ý:** Không. Source health alert, periodic reconciliation với authoritative schemas, tạo missed-task findings.
+**Guidance:** No. Alert on ingestion health, reconcile inventories periodically against live schemas, and materialize missed tasks.
 
-### H. Review due vào cuối tháng ở timezone có DST
+### H. Monthly Due Date Lands on Month-End in a DST Zone
 
-**Hỏi:** Dùng plus 30 days có ổn không?
+**Question:** Is `+ 30 days` fine?
 
-**Gợi ý:** Không mặc định; resolve monthly anchor và timezone/business calendar theo policy, test gap/overlap.
+**Guidance:** Never by default; use governed month-end/timezone/business-calendar resolvers tested across DST jumps.
 
-### I. Developer tự nâng nhãn Public cho field để pass review
+### I. Developer Flips Sensitive Field Label to `Public` to Pass Review
 
-**Hỏi:** Control nào thiếu?
+**Question:** Which controls failed?
 
-**Gợi ý:** Trusted label provenance, independent declassification approval, source/field content evidence và audit history.
+**Guidance:** Label provenance, independent declassification approval, content-scan verification, and immutable change auditing.
 
-### J. Support UI che rawPhone nhưng JSON trả nguyên
+### J. UI Masks `rawPhone` While Raw JSON Still Arrives
 
-**Hỏi:** Review masking pass?
+**Question:** Does the masking review pass?
 
-**Gợi ý:** Không. Backend field-level projection/authorization và network negative tests phải đạt.
+**Guidance:** No. Demand backend field projections, authorization, and negative HTTP tests.
 
-### K. Client mới có thêm approved deliveryWindow
+### K. New Approved Client Feature Adds `deliveryWindow`
 
-**Hỏi:** Current field count tăng thì minimization thất bại?
+**Question:** Does rising field count mean minimization failed?
 
-**Gợi ý:** Chưa chắc. Necessary field set/purpose version có thể đổi hợp lệ; rebaseline và test correct behavior.
+**Guidance:** Not necessarily. Valid business purposes evolve; update approved contracts/versions and verify functionality alongside negative exclusions.
 
-### L. Một source cũ decommission nhưng logs còn
+### L. Source Decommissioned While Logs Remain
 
-**Hỏi:** Có loại khỏi calendar hoàn toàn không?
+**Question:** Remove completely from the review calendar?
 
-**Gợi ý:** Source active review có thể kết thúc, nhưng retained-copy/retention/deletion/hold review còn theo schedule; cần verified disposition.
+**Guidance:** End active-source reviews while keeping copy retention, hold, and deletion checks scheduled until verified disposed.
 
-### M. Chatbot RAG dùng supportNote cho purpose mới
+### M. RAG Chatbot Reads `supportNote` for a New Use Case
 
-**Hỏi:** Review nào trigger?
+**Question:** Which reviews fire?
 
-**Gợi ý:** Purpose/AI data flow, source labels/ACL, provider/retention và derived index copies.
+**Guidance:** Purpose/AI data flow, source labels and ACLs, vendor/retention terms, and derived vector index copies.
 
-### N. Data owner thiếu evidence vì scanner không OCR PDF
+### N. Scanner Cannot OCR Encrypted/Scanned PDFs
 
-**Hỏi:** Kết luận file Public được không?
+**Question:** Conclude files are `Public`?
 
-**Gợi ý:** Không. Content modality unknown, owner/manual review và compensating controls theo risk.
+**Guidance:** No. Flag unknown content modality, trigger owner/manual inspection, and apply risk-tiered safeguards.
 
-### O. Annual taxonomy review thay definition Restricted
+### O. Annual Review Tightens Definition of `Restricted`
 
-**Hỏi:** Có sửa mọi historical review thành Compliant theo taxonomy mới?
+**Question:** Retroactively edit last year's compliant scores?
 
-**Gợi ý:** Không. Preserve historical policyVersions, trigger affected subjects re-review và rebaseline metrics.
+**Guidance:** No. Preserve historical `policyVersions`, open targeted re-reviews on impacted records, and annotate re-baselined trends.
 
-### P. KPI review completion=100%, một Critical raw export public đang mở
+### P. Review Completion Hits 100% While One Critical Raw Export Sits Public
 
-**Hỏi:** Có thể tuyên bố data protected?
+**Question:** Report data is protected?
 
-**Gợi ý:** Không. Risk/incident and remediation state độc lập review completion; phải contain và xử lý affected copies.
+**Guidance:** No. Live risks and remediation stand apart from review completion; launch immediate containment and copy cleanup.
 
-## 47. Lộ trình triển khai và mức trưởng thành
+## 47. Implementation Roadmap and Maturity Stages
 
-### 47.1. Giai đoạn 0 — lịch họp rời rạc
+### 47.1. Stage 0 — Ad-Hoc Meeting Invites
 
-Nhóm có email/reminders nhưng không biết toàn bộ sources/owners, không có review population và decision evidence. Bắt đầu bằng authoritative inventory, owner registry, review types và risk policies, không xây dashboard 100% dựa trên số meetings.
+Teams send email reminders without complete asset inventories, owners, expected denominators, or evidence trails. Begin by building authoritative inventories, owner directories, review types, and risk rules rather than measuring meeting attendance.
 
-### 47.2. Giai đoạn 1 — review obligations và audit tối thiểu
+### 47.2. Stage 1 — Governed Review Obligations and Minimum Audits
 
-Mỗi subject/rule/cycle có reviewTaskRef, accountable owner, reviewer, dueAt, evidencePlan và decision. Calendar invites chỉ là projection; không chứa raw data. Có overdue/ownership alerts.
+Every subject, rule, and cycle holds `reviewTaskRef`, accountable owner, reviewer, `dueAt`, `evidencePlan`, and verdict. Calendar invites act purely as PII-free projections backed by overdue/ownership alerts.
 
-### 47.3. Giai đoạn 2 — risk-tier cadence và triggered reviews
+### 47.3. Stage 2 — Risk-Tiered Cadence and Event Triggers
 
-Áp approved cadence policies, schema/vendor/label/exception events, idempotent task creation, reconciliation khi event loss, đúng timezone/business calendar và versioned decision rules.
+Enforce risk-tier schedules, schema/vendor/label/exception triggers, idempotent task materialization, missed-event reconciliation, proper timezone/holiday math, and versioned rules.
 
-### 47.4. Giai đoạn 3 — full data lifecycle reviews
+### 47.4. Stage 3 — Full Data Lifecycle Coverage
 
-Mở rộng sang API/SQL/events, effective rights/masking, logs, copies/backup, nonprod, SaaS, analytics/AI, retention/deletion and restore. Per-copy statuses và remediation backlog được liên kết.
+Extend across APIs/SQL/events, effective ACLs/masking, telemetry, backups/copies, nonprod, SaaS, analytics/AI, retention/deletion, and restores—linking per-copy statuses directly to remediation backlogs.
 
-### 47.5. Giai đoạn 4 — continuous assurance và closed-loop quality
+### 47.5. Stage 4 — Continuous Assurance and Closed-Loop Governance
 
-Automated evidence snapshots có scan capability/freshness, approval gates, false-negative QA, synthetic negative tests, scheduler and event health, incident integration, verified remediation and recurring exception governance. Vẫn báo Unknown/Partial và residual risk.
+Automate fresh proof snapshots with scan capabilities, SoD approval gates, false-negative QA, synthetic negative tests, scheduler/event health monitors, incident handoffs, verified remediation, and exception governance—while keeping `Unknown`/`Partial` visible honestly.
 
-### 47.6. Triển khai từ High-risk
+### 47.6. Roll Out High-Risk First
 
-Ưu tiên data paths đang exposed, external recipients, raw fields và deletion/hold deadlines. Sau đó mở rộng stable low-risk assets, tối ưu số tasks và review fatigue nhưng giữ transparency of population.
+Prioritize externally exposed flows, third-party shares, raw sensitive fields, and deletion/hold obligations first, then scale smoothly across steady low-risk stores without creating blinding review fatigue.
 
-## 48. Checklist thiết kế Review calendar
+## 48. Review Calendar Design Checklist
 
-### 48.1. Policy và scope
+### 48.1. Policy and Scope
 
-- [ ] Review types đầy đủ cho inventory, classification, purpose, controls, lifecycle và copies.
-- [ ] Mỗi review subject có canonical opaque identity và version.
-- [ ] Cadence theo approved risk rule, không dùng một chu kỳ cho tất cả.
-- [ ] Periodic anchor và event-trigger semantics được mô tả chính xác.
-- [ ] Business calendar/timezone/day-count semantics có nguồn authority.
-- [ ] Source registry gồm sources unreachable, unowned và hidden copies cần follow-up.
-- [ ] C/I/A, recipients, purpose, retention/hold obligations không bị gộp vào một field label.
-- [ ] Exception/accepted risk có owner, scope, reason, expiry và review trigger.
+- [ ] Review categories cover inventory, classification, purpose, controls, lifecycle, and copies.
+- [ ] Every review subject carries a canonical opaque ID and version.
+- [ ] Cadences follow approved risk rules rather than one global frequency.
+- [ ] Periodic anchors vs. event-trigger rules are specified unambiguously.
+- [ ] Business calendars, timezones, and day-counting tie to authoritative sources.
+- [ ] Inventory scope keeps unreachable, unowned, and hidden copies visible.
+- [ ] C/I/A, recipients, purposes, and retention/holds stay distinct from single classification labels.
+- [ ] Exceptions and accepted risks carry owners, scope, rationale, expiries, and review triggers.
 
-### 48.2. Review task và approval
+### 48.2. Review Tasks and Approvals
 
-- [ ] Task có owner, reviewer, approver, dueAt, evidencePlan, policyVersion.
-- [ ] Reviewer được phân quyền theo scope/tenant; SoD áp dụng nếu high-risk.
-- [ ] Decision khác nhau: approved, action required, insufficient evidence, exception.
-- [ ] Completed-with-actions không được gọi control compliant.
-- [ ] Evidence có observedAt, source capability, trusted provenance và limitations.
-- [ ] Owner nghỉ việc/role đổi tạo reassignment/escalation.
-- [ ] OldDueAt và transition events còn đầy đủ khi extensions/reopens.
-- [ ] Không đóng task dựa trên invitation acceptance hoặc “no alerts” đơn lẻ.
+- [ ] Tasks specify owner, reviewer, approver, `dueAt`, `evidencePlan`, and `policyVersion`.
+- [ ] Reviewers stay scoped by tenant/authority with SoD on high-risk changes.
+- [ ] Decisions distinguish approved, actions-required, insufficient evidence, and exception.
+- [ ] `Completed-with-actions` never masquerades as compliant controls.
+- [ ] Proof records `observedAt`, scan capabilities, provenance, and limitations.
+- [ ] Owner departures trigger automated reassignment and escalation.
+- [ ] Extensions and reopens preserve original `dueAt` and transition logs.
+- [ ] Zero closures rely solely on calendar RSVPs or “zero alerts”.
 
-### 48.3. Technical implementation
+### 48.3. Technical Implementation
 
-- [ ] Expected obligation registry có nguồn ngoài task table.
-- [ ] Scheduler idempotent, multi-node safe và có heartbeat.
-- [ ] Event-driven triggers không làm mất fixed periodic cycle.
-- [ ] Periodic reconciliation bắt missed/duplicate events.
-- [ ] JSON/REST/queue metadata không chứa raw values/credentials.
-- [ ] Calendar exports không lộ source names nhạy cảm hay signed evidence URL.
-- [ ] Database tenant-aware authorization, audit/retention và secure exports.
-- [ ] Tests bao gồm month-end/leap year/DST/holiday rules.
-- [ ] Monitoring reports overdue/unknown/partial, không tô xanh khi feed chết.
-- [ ] Policy changes invalidate stale reviews và trigger re-evaluation.
+- [ ] Expected-obligation registries live independently of task tables.
+- [ ] Schedulers enforce idempotency, multi-node safety, and heartbeats.
+- [ ] Triggered reviews never wipe out fixed periodic cycles silently.
+- [ ] Periodic reconcilers catch dropped or duplicated events.
+- [ ] JSON, REST, and queue payloads strip raw values and credentials.
+- [ ] Calendar exports omit sensitive system titles and bearer evidence URLs.
+- [ ] DBs enforce tenant isolation, audit trails, retention, and authorized exports.
+- [ ] Tests cover month-ends, leap years, DST, and versioned holiday rules.
+- [ ] Monitors alert on overdue, unknown, partial, and dead telemetry feeds.
+- [ ] Policy revisions invalidate stale proof and fire targeted re-reviews.
 
-### 48.4. Data-control evidence
+### 48.4. Data-Control Evidence
 
-- [ ] Source labels và provenance được review sau schema/content changes.
-- [ ] Field minimization, API/event/error/log outputs có positive/negative tests.
-- [ ] Effective IAM/ABAC/masking/export rights có actual evidence.
-- [ ] DLP rules, override, detector QA và scan health được xem xét.
-- [ ] SaaS/vendor scope/region/recipient and copies có sponsor.
-- [ ] CI/test/log/APM/AI/RAG and backup copies có lifecycle review.
-- [ ] Retention/deletion/hold có source/copy outcomes đúng nghĩa.
-- [ ] Restore/replay không re-serve deleted/corrected records trái policy.
-- [ ] Không tuyên bố universal deletion khi chỉ xác minh primary source.
-- [ ] Evidence và review attachments cũng có own retention/deletion controls.
+- [ ] Labels and provenance re-validate post schema/content shifts.
+- [ ] Field minimization across APIs, events, error paths, and logs carries positive/negative tests.
+- [ ] Effective IAM/ABAC, masking, and export rights hold live proof.
+- [ ] DLP rules, overrides, recall QA, and connector health undergo review.
+- [ ] SaaS/vendor scopes, regions, recipients, and copies carry internal sponsors.
+- [ ] CI, test, log, APM, AI/RAG, and backup copies follow lifecycle reviews.
+- [ ] Retention, deletion, and holds track genuine per-source and per-copy statuses.
+- [ ] Restores and replays block resurfaced deleted/corrected records.
+- [ ] Primary DB erasure never claims enterprise-wide physical wiping.
+- [ ] Review proof and tickets themselves carry retention and disposal policies.
 
-## 49. Checklist vận hành và tổng kết
+## 49. Operations Checklist and Summary
 
-### 49.1. Trước kỳ review
+### 49.1. Pre-Review
 
-- [ ] Chốt expected population và subject owners.
-- [ ] Xác minh applicable policies, taxonomy, purposes và version.
-- [ ] Xác nhận window/due theo đúng calendar/region/risk.
-- [ ] Request evidence đủ sớm với vendors/platform owners.
-- [ ] Kiểm scanner/connector health, pagination, modality, freshness.
-- [ ] Lọc duplicate review episodes, giữ canonical lineage.
-- [ ] Kiểm reviewer authority và independent approval khi cần.
-- [ ] Không gửi PII/secrets trong meeting invite hoặc email.
+- [ ] Confirm expected population and accountable owners.
+- [ ] Confirm active policies, taxonomies, purposes, and versions.
+- [ ] Validate windows and deadlines per calendar, region, and risk tier.
+- [ ] Request vendor/platform proof early enough ahead of deadlines.
+- [ ] Audit scanner/connector health, pagination, modality reach, and freshness.
+- [ ] Deduplicate triggers cleanly while preserving canonical lineage.
+- [ ] Confirm reviewer authority and independent approvers where needed.
+- [ ] Strip PII and secrets from meeting invites and reminder emails.
 
-### 49.2. Trong review
+### 49.2. During Review
 
-- [ ] Xác minh data needs, classified fields, C/I/A và obligations.
-- [ ] Kiểm effective access, output projections, masking và data sharing.
-- [ ] Bao gồm source, backup, logs, test, warehouse, external and AI copies.
-- [ ] Ghi Unknown/Partial khi thiếu khả năng quan sát.
-- [ ] Đánh giá purpose/recipient changes và incident triggers.
-- [ ] Kết luận scoped decision từ current evidence.
-- [ ] Tạo remediation finding với owner, risk, acceptance criteria và due rule.
-- [ ] Không đánh APPROVED nếu chỉ có 0 scanner alerts hoặc bare checkbox.
+- [ ] Verify data necessity, sensitivity labels, C/I/A, and legal/contract duties.
+- [ ] Inspect effective access, server projections, masking, and sharing routes.
+- [ ] Cover primary stores, backups, logs, test fixtures, warehouses, vendors, and AI copies.
+- [ ] Mark `Unknown`/`Partial` honestly wherever visibility fails.
+- [ ] Assess purpose/recipient drift and incident triggers.
+- [ ] Record scoped verdicts strictly grounded in fresh proof.
+- [ ] Open remediation findings with owners, risk tiers, acceptance criteria, and due rules.
+- [ ] Block `APPROVED` verdicts built on zero alerts or bare checkboxes.
 
-### 49.3. Sau review
+### 49.3. Post-Review
 
-- [ ] Lưu decision/event history, approver và evidence refs an toàn.
-- [ ] Follow-up remediation theo trạng thái Verified/Pending/Held/Unknown.
-- [ ] Giữ residual risk/exception portfolio riêng.
-- [ ] Recompute next periodic due đúng policy, không tự đẩy anchor.
-- [ ] Event-driven triggers và alerts tiếp tục hoạt động.
-- [ ] Owner/vendor/dependency gaps có escalation.
-- [ ] Dashboard tách completed reviews, control passed và verified remediations.
-- [ ] Metrics nêu expected denominator, source health, overdue và risk tiers.
-- [ ] Review evidence có retention/hold/access/export policies.
-- [ ] Nếu policy/source/recipient đổi, trigger re-review kịp thời.
-- [ ] Báo rõ giới hạn kiểm chứng và việc còn cần xử lý.
-- [ ] Hoàn thành bài STEP 4 không tự được gọi là Content QA học thuật hoặc production compliance audit.
+- [ ] Persist append-only decision histories, approvers, and safe evidence refs.
+- [ ] Track remediation across `Verified`, `Pending`, `Held`, and `Unknown`.
+- [ ] Maintain residual risks and exceptions in a separate expiring register.
+- [ ] Recompute next periodic dates accurately without slipping fixed anchors.
+- [ ] Keep event-driven listeners and health alerts active between cycles.
+- [ ] Escalate unresolved owner, vendor, or scanner gaps cleanly.
+- [ ] Separate completed reviews, compliant controls, and verified fixes on dashboards.
+- [ ] Publish denominators, source health, overdue ages, and risk tiers accurately.
+- [ ] Apply retention, hold, ACL, and export controls onto review evidence itself.
+- [ ] Re-trigger reviews immediately whenever policies, schemas, or recipients change.
+- [ ] Document verification bounds and remaining follow-up transparently.
+- [ ] Completing this educational lesson never substitutes for academic content QA or live production compliance audits.
 
 ---
 
-**Điểm cần ghi nhớ:** **Review calendar** là cơ chế vận hành quản trị dữ liệu **theo lịch định kỳ lẫn theo sự kiện**, kết nối **data inventory → classification/label provenance → purpose/field minimization → effective access/masking/DLP/sharing → logs/test/AI/vendor/backup → retention/deletion/restore**. Một kỳ review có giá trị khi có **subject/scope/version, accountable owner, approved due rule, current evidence, authorized decision và action closure path**, chứ không phải vì cuộc họp đã diễn ra. Cần tách bạch **review completion, control compliance, risk acceptance, remediation verified, copy disposition Pending/Held/Unknown**; không coi deadline bị sửa, scanner ngừng gửi findings hoặc nguồn unreachable là thành tích. Lịch có thể đặt nhịp riêng cho từng risk tier, nhưng **incident và thay đổi quan trọng phải tạo trigger ngay**, còn scheduler/event ingestion phải được kiểm bằng idempotency, timezone và reconciliation. Cuối cùng, chính calendar, dashboard, notifications và evidence cũng phải **tối thiểu hóa thông tin nhạy cảm, phân quyền và có retention**, để công tác governance không tạo thêm rủi ro dữ liệu.
-
-
-
-
-
+**Key takeaway:** A **review calendar** is a **both periodic and event-driven** data-governance engine linking **data inventory → classification/provenance → purpose/field minimization → effective access/masking/DLP/sharing → logs/test/AI/vendors/backups → retention/deletion/restores**. Reviews generate real assurance only when bound to **exact subjects/scopes/versions, accountable owners, authorized due rules, fresh proof, valid decisions, and closed-loop remediation**—never merely because a meeting occurred. Keep **review completion, control compliance, risk acceptance, verified fixes, and Pending/Held/Unknown copy states** strictly distinct, refusing to game deadlines or mistake silent dead scanners for safety. While baseline cadences scale by risk tier, **critical exposures and material shifts trigger reviews immediately**, protected by scheduler idempotency, timezone correctness, and inventory reconciliation. Finally, apply **minimization, least privilege, and retention to calendars, dashboards, notifications, and evidence** so governance never spawns new data leaks.

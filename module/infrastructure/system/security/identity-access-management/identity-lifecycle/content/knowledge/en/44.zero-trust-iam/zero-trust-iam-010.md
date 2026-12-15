@@ -1,98 +1,98 @@
-# Đo lường Zero Trust IAM — Từ quyền được cấp đến truy cập thực sự được kiểm soát
+# Measuring Zero Trust IAM — From Granted Rights to Truly Controlled Access
 
-> **Chương:** Zero Trust IAM  
-> **Chủ đề:** Đo lường Zero Trust IAM  
-> **Phạm vi module:** Quản lý vòng đời danh tính và truy cập (Identity and Access Management) theo mô hình **Joiner–Mover–Leaver (JML)**, từ xác minh danh tính, tạo tài khoản, cấp quyền, rà soát đến thu hồi khi thay đổi vai trò. Bài học kết nối IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư.
+> **Chapter:** Zero Trust IAM  
+> **Topic:** Measuring Zero Trust IAM  
+> **Module Scope:** Identity and Access Management (IAM) lifecycle under the **Joiner–Mover–Leaver (JML)** model, from identity proofing, account creation, provisioning, and review to revocation when roles change. This lesson connects IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xây dựng mô hình đo lường Zero Trust IAM theo **kết quả an ninh, mức độ thực thi và chất lượng vận hành**, thay vì dựa vào số lượng tính năng đã bật.
-2. Định nghĩa chỉ số có **tử số, mẫu số, đơn vị, cửa sổ thời gian, nguồn sự thật, owner, ngưỡng và ngoại lệ** rõ ràng.
-3. Đo chính xác **độ trễ cấp quyền/thu hồi** trong JML và phân biệt cập nhật tại control plane với khả năng sử dụng quyền tại data plane.
-4. Đo mức độ **Verify explicitly, Least privilege, Assume breach**, liên hệ policy enforcement, RBAC/ABAC, MFA/SSO, device posture, workload identity và micro-segmentation.
-5. Đánh giá chất lượng dữ liệu audit, hiệu lực của các điểm thực thi PEP/PDP, sai lệch giữa quyền mong muốn với quyền thực tế và khoảng hở do token/cache/SCIM.
-6. Thiết kế dashboard, cảnh báo, SLO, báo cáo theo mức rủi ro và phép thử chủ động để **chứng minh truy cập trái chính sách đã bị chặn**.
-7. Nhận diện nguy cơ **đo sai, làm đẹp chỉ số, mẫu số thiếu, thiên lệch chọn mẫu hoặc xâm phạm quyền riêng tư**, rồi đề xuất cách khắc phục.
+1. Build a Zero Trust IAM measurement model centered on **security outcomes, enforcement effectiveness, and operational quality**, rather than counting enabled features.
+2. Define metrics with clear **numerators, denominators, units, time windows, sources of truth, owners, thresholds, and exceptions**.
+3. Accurately measure **provisioning/revocation latency** in JML and distinguish control-plane updates from usable access in the data plane.
+4. Measure **Verify explicitly, Least privilege, and Assume breach**, tying together policy enforcement, RBAC/ABAC, MFA/SSO, device posture, workload identity, and micro-segmentation.
+5. Assess audit data quality, PEP/PDP enforcement effectiveness, drift between desired and actual rights, and gaps caused by tokens/caches/SCIM.
+6. Design dashboards, alerts, SLOs, risk-tiered reporting, and active tests to **prove unauthorized access is blocked**.
+7. Spot risks of **mismeasurement, vanity metrics, incomplete denominators, sampling bias, or privacy intrusion**, and propose mitigations.
 
-## 2. Vì sao đo lường Zero Trust IAM khó hơn đếm số tài khoản?
+## 2. Why Is Measuring Zero Trust IAM Harder Than Counting Accounts?
 
-Một chương trình IAM có thể báo cáo:
+An IAM program might report:
 
-- 100% nhân viên sử dụng SSO.
-- 98% tài khoản đã đăng ký MFA.
-- 99% yêu cầu SCIM trả về mã thành công.
-- 95% quản lý đã hoàn tất kỳ access review.
+- 100% of employees use SSO.
+- 98% of accounts have MFA enrolled.
+- 99% of SCIM calls return success codes.
+- 95% of managers completed the periodic access review.
 
-Những con số này hữu ích cho **mức độ triển khai**. Tuy nhiên, chúng chưa chứng minh được một nhân viên vừa Leaver không còn dùng access token cũ, một service account đã ngừng không còn quyền cloud, hay một API không trả dữ liệu của tenant khác.
+These numbers help track **deployment progress**. However, they do not prove that a recent Leaver cannot still use an old access token, that a retired service account lacks cloud rights, or that an API refuses to return another tenant's data.
 
-**Zero Trust IAM phải đo cả đường đi từ “danh tính/quyền đáng có” đến “quyết định và kết quả được thực thi”.** Từ góc độ giảm rủi ro, câu hỏi quan trọng là:
+**Zero Trust IAM must measure the entire path from "entitled identity/rights" to "enforced decisions and outcomes."** From a risk-reduction standpoint, the key question is:
 
-> Khi một chủ thể **không còn được phép**, hệ thống có ngừng cho phép hành động liên quan **ở nơi tài nguyên thật được truy cập** trong thời hạn đã cam kết không?
+> When a subject **is no longer permitted**, does the system stop allowing the relevant action **where real resources are accessed** within the committed deadline?
 
-Ngược lại, hệ thống quá chặt tới mức chặn hàng loạt nhân viên hợp lệ cũng không đáp ứng yêu cầu vận hành. Một chương trình đo lường tốt phải thể hiện **bảo mật, mức sẵn sàng và trải nghiệm công việc hợp lệ**.
+Conversely, an overly rigid system that blocks hordes of legitimate employees fails operational requirements. A sound measurement program reflects **security, availability, and legitimate work experience**.
 
-### Ba lớp bằng chứng
+### Three Layers of Evidence
 
-| Lớp | Ví dụ điều quan sát được | Giới hạn |
+| Layer | Examples of Observable Evidence | Limitations |
 |---|---|---|
-| **Control plane** | HRIS ghi Leaver, IdP disable user, SCIM xác nhận cập nhật nhóm | Chưa chứng minh mọi token/phiên ở API đã bị chặn |
-| **Decision plane** | PDP đánh giá Deny theo policy version 12 | Chưa chứng minh PEP đã thực thi Deny và không có đường bypass |
-| **Data plane** | API từ chối request bằng token cũ; không tạo file export; database không có side effect | Là bằng chứng sát kết quả hơn, nhưng chỉ bao phủ những đường thực sự được kiểm tra |
+| **Control plane** | HRIS records Leaver, IdP disables user, SCIM confirms group update | Does not prove all API tokens/sessions are blocked |
+| **Decision plane** | PDP evaluates Deny under policy version 12 | Does not prove the PEP enforced Deny or no bypass exists |
+| **Data plane** | API denies request using old token; no export file created; zero database side effects | Closer to real outcome evidence, yet covers only paths actually tested |
 
-**Không nên gộp ba lớp thành một metric “revoke success”**. Đội IAM cần đo tiến độ provisioning; đội ứng dụng cần xác nhận hành vi authorization; đội Security cần đánh giá các đường truy cập phụ và rủi ro còn lại.
+**Never collapse all three layers into a single "revoke success" metric.** IAM teams need to track provisioning progress; app teams must verify authorization behavior; Security teams must assess secondary access paths and residual risk.
 
-## 3. Nguyên tắc xây dựng hệ đo lường
+## 3. Principles for Building a Measurement System
 
-Một bộ chỉ số đáng tin cần tuân theo các nguyên tắc sau.
+A trustworthy metric suite should follow these principles:
 
-1. **Đo kết quả có ý nghĩa bảo mật.** Tránh chỉ đếm bao nhiêu policy được viết, bao nhiêu lần MFA được gửi hoặc bao nhiêu sự kiện Deny được ghi.
-2. **Định nghĩa phạm vi trước khi tính.** Danh tính người, nhà thầu, tài khoản đặc quyền, workload, bot và SaaS integration phải có cách xác định mẫu số.
-3. **Gắn mỗi metric với một quyết định.** Nếu chỉ số xấu, ai có quyền thay đổi điều gì? Nếu không ai hành động, metric có thể chỉ là đồ trang trí dashboard.
-4. **Phân tầng theo rủi ro.** Quyền export dữ liệu khách hàng và quyền đọc thông báo chung không nên dùng cùng một SLA thu hồi.
-5. **Đo luồng đầu cuối.** Với Leaver, việc IdP báo thành công chưa phải kết thúc; cần kiểm tra cả phiên, token, local account và tài nguyên đích.
-6. **Bảo toàn dấu thời gian và version.** Phân biệt thời điểm sự kiện có hiệu lực, lúc tiếp nhận, lúc quyết định, lúc lệnh cấp/thu hồi được gửi, lúc quyền thực sự thay đổi.
-7. **Đo độ bao phủ và chất lượng đo.** Nếu chỉ quan sát 40% API, không nên báo “100% request nhạy cảm đã được kiểm soát”.
-8. **Theo dõi xu hướng và nguyên nhân.** Sự thay đổi tử số có thể do chương trình tốt hơn hoặc do hệ thống log ngừng gửi dữ liệu.
-9. **Tránh thu thập quá mức.** Cần ID kỹ thuật và lý do quyết định; không cần ghi bí mật xác thực hay nội dung dữ liệu cá nhân vào bảng thống kê.
-10. **Có phép thử độc lập.** Telemetry do chính PEP phát ra cần được đối chiếu bằng negative tests tại tài nguyên để phát hiện PEP bị bypass hoặc cấu hình sai.
+1. **Measure meaningful security outcomes.** Avoid counting only how many policies were written, MFA prompts sent, or Deny events logged.
+2. **Define scope before calculating.** Human identities, contractors, privileged accounts, workloads, bots, and SaaS integrations must have well-defined denominators.
+3. **Tie every metric to a decision.** If a metric degrades, who has authority to change what? If nobody acts, the metric may be mere dashboard decoration.
+4. **Tier by risk.** Sensitive customer data export permissions and general announcement reads should not share the same revocation SLA.
+5. **Measure end-to-end.** For Leavers, IdP success is not the finish line; inspect sessions, tokens, local accounts, and target resources.
+6. **Preserve timestamps and versions.** Distinguish effective time, ingestion time, decision time, grant/revoke dispatch time, and when permissions actually changed.
+7. **Measure coverage and measurement quality.** If only 40% of APIs are observed, never report "100% of sensitive requests are controlled."
+8. **Track trends and root causes.** A shrinking numerator might mean a healthier program or that a logging pipeline stopped sending data.
+9. **Avoid over-collection.** Capture technical IDs and decision reasons; never store auth secrets or personal data payloads inside metric tables.
+10. **Run independent tests.** Telemetry emitted by a PEP itself should be cross-checked with negative tests at the resource to catch bypassed or misconfigured PEPs.
 
-Các chuẩn như **NIST SP 800-207** định hướng kiến trúc Zero Trust; chúng không tự đưa ra **một bộ ngưỡng phần trăm bắt buộc** cho mọi tổ chức. Các mục tiêu và SLA dưới đây là **minh họa**, phải được tổ chức xác định dựa trên nghiệp vụ, rủi ro và khả năng thực thi.
+Standards like **NIST SP 800-207** guide Zero Trust architecture; they do not prescribe **one mandatory set of percentage thresholds** for every organization. Targets and SLAs below are **illustrative** and must be set by each organization based on business needs, risk, and execution capability.
 
-## 4. Xác định phạm vi: cái gì phải được đo?
+## 4. Defining Scope: What Must Be Measured?
 
-Trước tiên cần một **inventory** đủ tốt để mô tả đối tượng. Không nên chỉ lấy danh sách user từ IdP rồi mặc định đó là toàn bộ danh tính.
+First establish an **inventory** solid enough to describe tracked entities. Never pull a user list solely from the IdP and assume it represents every identity.
 
-| Đối tượng | Thuộc tính cần có | Vì sao cần |
+| Entity | Required Attributes | Why Needed |
 |---|---|---|
-| **Human identity** | Subject ID, loại nhân sự, manager, status, JML event, nhóm/role | Đo cấp quyền và thu hồi theo thay đổi công việc |
-| **External identity** | Sponsor, hợp đồng, tenant, hạn quyền, hệ thống được vào | Phát hiện nhà thầu hết hạn vẫn được truy cập |
-| **Privileged identity** | Owner, quyền cao, PAM/JIT, phê duyệt, thời hạn | Đo đặc quyền thường trực và thời gian phơi nhiễm |
-| **Service/workload identity** | Principal ID, owner team, environment, deployment/job, token/secret, lifecycle | Ngăn bot và principal mồ côi |
-| **Entitlement** | Subject, action, resource, scope, nguồn grant, hiệu lực/expiry, approver | Đo quyền được gán, quyền có hiệu lực và quyền thừa |
-| **Application/resource** | Owner, criticality, tenant, classification, API paths, access channels | Tính mẫu số cho coverage và kiểm soát chéo tenant |
-| **PEP/PDP** | Thành phần, version policy, action/resource được bảo vệ, trạng thái | Đo policy enforcement thật, sai lệch và lỗi |
-| **Device/workload posture** | Subject/instance binding, nguồn tín hiệu, observed time, expiry, decision | Đo độ mới và khả năng phản ứng |
-| **Access/session** | Subject, phiên hoặc token reference an toàn, action/resource, kết quả, timestamp | Xác nhận quyền thực tế còn hoạt động hay không |
+| **Human identity** | Subject ID, worker type, manager, status, JML events, groups/roles | Measure provisioning and revocation across job changes |
+| **External identity** | Sponsor, contract, tenant, expiry, accessible systems | Catch expired contractors still holding access |
+| **Privileged identity** | Owner, high privileges, PAM/JIT, approvals, expiry | Measure standing privileges and exposure windows |
+| **Service / workload identity** | Principal ID, owner team, environment, deployment/job, tokens/secrets, lifecycle | Prevent orphaned bots and principals |
+| **Entitlement** | Subject, action, resource, scope, grant source, effective/expiry, approver | Measure assigned, effective, and excess rights |
+| **Application / resource** | Owner, criticality, tenant, classification, API paths, access channels | Establish denominators for coverage and cross-tenant checks |
+| **PEP / PDP** | Component, policy version, protected actions/resources, status | Measure real policy enforcement, drift, and errors |
+| **Device / workload posture** | Subject/instance binding, signal source, observed time, expiry, decision | Measure freshness and reaction speed |
+| **Access / session** | Subject, safe session or token reference, action/resource, outcome, timestamp | Confirm whether rights still work in practice |
 
-### Mẫu số phải tránh “vòng tròn tự chọn”
+### Denominators Must Avoid "Self-Selection Bias"
 
-Nếu chỉ đếm những ứng dụng **đã tích hợp PEP**, tỷ lệ enforcement coverage sẽ luôn cao dù nhiều hệ thống nhạy cảm chưa tích hợp. Mẫu số nên xuất phát từ **inventory tài nguyên có owner được xác nhận**, không chỉ từ danh sách tài nguyên do công cụ IAM tự báo cáo.
+If you count only applications **already integrated with a PEP**, enforcement coverage will always look high even while sensitive systems remain unintegrated. Denominators must come from **an inventory of resources with confirmed owners**, not just the list reported by IAM tools.
 
-Tương tự, nếu SCIM chỉ hỗ trợ 15/20 ứng dụng, báo cáo phải phân biệt:
+Similarly, if SCIM supports only 15 of 20 apps, reports must distinguish:
 
-- Tỷ lệ thành công **trong số 15 ứng dụng đang tích hợp**;
-- Tỷ lệ bao phủ **trên toàn bộ 20 ứng dụng cần kiểm soát**;
-- Rủi ro của 5 ứng dụng còn theo quy trình thủ công.
+- Success rate **among the 15 integrated apps**;
+- Coverage rate **across all 20 apps requiring control**;
+- Risk of the 5 apps still using manual workflows.
 
-Phải ghi các **ngoại lệ chưa quan sát được** thay vì âm thầm loại khỏi mẫu số.
+Document **unobserved exceptions** instead of silently dropping them from the denominator.
 
-## 5. Kiến trúc thu thập bằng chứng
+## 5. Evidence Collection Architecture
 
 ~~~mermaid
 flowchart TD
-    H["HRIS / hợp đồng: JML & effective time"] --> N["Chuẩn hóa sự kiện và identity mapping"]
+    H["HRIS / contracts: JML & effective time"] --> N["Event normalization and identity mapping"]
     I["IdP / SSO / MFA / session"] --> N
     S["SCIM / provisioning / SaaS / local accounts"] --> N
     W["Cloud IAM / service identity / secret store"] --> N
@@ -101,108 +101,108 @@ flowchart TD
     E["PEP enforcement + API/data outcomes"] --> N
     T["Active probes / authorized negative tests"] --> N
 
-    N --> Q{"Kiểm tra dữ liệu"}
-    Q -->|"Thiếu, trùng, sai thứ tự"| R["Quality flags / exception queue"]
-    Q -->|"Hợp lệ và có lineage"| A["Event store và metric mart"]
+    N --> Q{"Data quality check"}
+    Q -->|"Missing, duplicate, out-of-order"| R["Quality flags / exception queue"]
+    Q -->|"Valid with lineage"| A["Event store and metric mart"]
     R --> A
     A --> M["Metric engine: coverage, latency, percentiles, drift"]
-    M --> C["Dashboard theo risk / owner / hệ thống"]
+    M --> C["Dashboards by risk / owner / system"]
     M --> L["SLO alerts + issue workflow"]
-    L --> O["Owner xử lý / xác minh / cải tiến"]
+    L --> O["Owners remediate / verify / improve"]
     O --> H
     O --> P
 ~~~
 
-### Dữ liệu phải liên kết được
+### Data Must Be Correlatable
 
-Cần xác định các khóa:
+Define clear join keys:
 
-- **subject_id / principal_id:** danh tính ổn định qua đổi email hoặc tên hiển thị.
-- **event_id / correlation_id:** tránh tính trùng và kết nối JML event với provisioning, policy decision và enforcement.
-- **application_id / resource_id / scope:** biết hệ thống nào và quyền nào đang đo.
-- **policy_id / policy_version:** quyết định đang áp dụng phiên bản nào.
-- **effective_at / observed_at / received_at:** tách thời điểm nghiệp vụ, quan sát và tiếp nhận.
-- **source_system / evidence_confidence:** không đánh đồng sự kiện nguồn với sự kiện suy diễn.
+- **`subject_id` / `principal_id`:** identity stable across email or display-name changes.
+- **`event_id` / `correlation_id`:** prevent double counting and connect JML events with provisioning, policy decisions, and enforcement.
+- **`application_id` / `resource_id` / `scope`:** know which system and permission are being measured.
+- **`policy_id` / `policy_version`:** know which rule version governed a decision.
+- **`effective_at` / `observed_at` / `received_at`:** separate business effective time, observation time, and ingestion time.
+- **`source_system` / `evidence_confidence`:** never equate source events with inferred events.
 
-**Không sử dụng email làm khóa duy nhất**: email có thể đổi, tái sử dụng; service account và khách hàng có thể không có email.
+**Never use email as the sole key**: emails change or get recycled, and service accounts or customers may lack emails altogether.
 
-### Nguồn sự thật có thể khác theo trường
+### Authoritative Sources May Vary by Field
 
-HRIS thường là nguồn cho trạng thái nhân sự; IdP là nguồn cho tình trạng tài khoản xác thực; ứng dụng đích là nguồn cho grant cục bộ; backend tài nguyên là nguồn cho owner/tenant và kết quả request; secret manager là nguồn cho credential đã phát hành. Cần có **bảng trách nhiệm thuộc tính** thay vì tuyên bố một hệ thống là nguồn duy nhất cho mọi thứ.
+HRIS is usually authoritative for employment status; IdP for authentication account state; target apps for local grants; resource backends for owners/tenants and request outcomes; secret managers for issued credentials. Maintain an **attribute-ownership table** rather than claiming one system is the single source of truth for everything.
 
-## 6. Phân loại bộ chỉ số theo mục tiêu Zero Trust
+## 6. Classifying Metrics by Zero Trust Objective
 
-| Mục tiêu | Leading indicator (tín hiệu sớm) | Outcome / hiệu lực | Câu hỏi kiểm tra |
+| Objective | Leading Indicator | Outcome / Effectiveness | Verification Question |
 |---|---|---|---|
-| **Verify explicitly** | Coverage xác minh subject, issuer/audience, device/workload context | Request sai điều kiện bị deny ở PEP/API | Bao nhiêu action nhạy cảm được kiểm tra đúng bằng chứng? |
-| **Least privilege** | Tỷ lệ grant có scope/owner/expiry, độ phủ JIT | Effective privilege nhỏ, quyền thừa được gỡ | Nếu principal bị chiếm, có thể làm gì? |
-| **Assume breach** | Session/revocation controls và test coverage | Lateral-movement probes bị chặn, blast radius giảm | Mất một credential có lan được sang hệ thống khác không? |
-| **JML** | Sự kiện xử lý đủ, SCIM/reconciliation coverage | Quyền cũ bị chặn sau Mover/Leaver trong SLA | Bao lâu truy cập trái quyền còn hoạt động? |
-| **Policy enforcement** | Policy version coverage, PEP rollout, audit completeness | Deny/obligation thực thi trước side effect | PDP trả Deny có chắc không lộ dữ liệu? |
-| **Operations/UX** | Error rate, response time, recovery path | Người hợp lệ truy cập được; false deny giảm | Bảo vệ có gây gián đoạn không cần thiết không? |
+| **Verify explicitly** | Verification coverage for subject, issuer/audience, device/workload context | Out-of-condition requests denied at PEP/API | How many sensitive actions check the right evidence? |
+| **Least privilege** | Share of grants with scope/owner/expiry, JIT coverage | Smaller effective privilege, excess rights removed | If a principal is compromised, what can it do? |
+| **Assume breach** | Session/revocation controls and test coverage | Lateral-movement probes blocked, smaller blast radius | Does losing one credential spread to other systems? |
+| **JML** | Complete event handling, SCIM/reconciliation coverage | Old rights blocked after Mover/Leaver within SLA | How long does unauthorized access remain usable? |
+| **Policy enforcement** | Policy version coverage, PEP rollout, audit completeness | Denies/obligations enforced before side effects | When PDP returns Deny, is zero data exposed? |
+| **Operations / UX** | Error rates, response times, recovery paths | Legitimate users get access; false denies shrink | Do controls cause unnecessary disruption? |
 
-Không phải chỉ số nào cũng là **tỷ lệ phần trăm**. Các metric thời gian nên dùng **phân phối và percentiles**; blast radius có thể là **số tài nguyên nhạy cảm reachable**; lỗi cấp quyền có thể là số lượng chưa xử lý theo tuổi và mức rủi ro.
+Not every metric is a **percentage**. Duration metrics should use **distributions and percentiles**; blast radius can be **count of reachable sensitive resources**; provisioning errors can be unresolved counts broken down by age and risk tier.
 
-## 7. Đo JML: từ sự kiện nguồn đến quyền hiệu lực
+## 7. Measuring JML: From Source Event to Effective Rights
 
-Đối với Joiner, Mover, Leaver, nên đo **end-to-end lifecycle**, không coi SCIM 2xx là đích cuối.
+For Joiner, Mover, and Leaver, measure the **end-to-end lifecycle**, never treating SCIM `2xx` as the finish line.
 
-### 7.1. Joiner — thời gian để có đúng quyền
+### 7.1. Joiner — Time to Right Access
 
-| Metric | Định nghĩa đề xuất | Cách sử dụng |
+| Metric | Suggested Definition | How to Use |
 |---|---|---|
-| **Time to authorized access** | Thời gian từ mốc có hiệu lực của Joiner đến khi quyền chuẩn đầu tiên có thể dùng đúng phạm vi | Đo hiệu quả onboarding, xem median/p95 |
-| **Joiner provisioning completeness** | Số Joiner đã hoàn tất tất cả tài khoản/quyền bắt buộc ÷ số Joiner đủ điều kiện cần xử lý | Phát hiện bỏ sót hệ thống |
-| **Joiner excess-access rate** | Số Joiner nhận quyền vượt baseline được phê duyệt ÷ số Joiner được đánh giá | Ngăn cấp admin vì tiện lợi |
-| **Joiner first-access correctness** | Số bộ kiểm thử cho phép đúng action và từ chối ngoài scope ÷ số bộ kiểm thử đã chạy hợp lệ | Chứng minh quyền chuẩn không quá rộng |
+| **Time to authorized access** | From Joiner effective time until first baseline right works within proper scope | Measures onboarding efficiency; track median/p95 |
+| **Joiner provisioning completeness** | Joiners with all required accounts/rights completed ÷ eligible Joiners requiring processing | Catches missed systems |
+| **Joiner excess-access rate** | Joiners receiving permissions beyond approved baseline ÷ evaluated Joiners | Prevents convenience admin grants |
+| **Joiner first-access correctness** | Test suites allowing right actions and denying out-of-scope ÷ valid test suites run | Proves baseline rights are not overly broad |
 
-**Thời gian tính từ đâu?** Nếu nhân viên bắt đầu hợp đồng vào sáng thứ Hai nhưng HRIS tạo record từ thứ Sáu, cần ghi rõ metric đo **thời điểm có hiệu lực**, **thời điểm sự kiện đến IAM** hay **thời điểm nhân viên đầu tiên cần sử dụng**. Không trộn các mốc vào một phân phối.
+**Where does the clock start?** If an employee's contract begins Monday morning yet HRIS creates the record on Friday, specify whether the metric measures from **effective time**, **IAM ingestion time**, or **employee's first need**. Never mix incompatible baselines into one distribution.
 
-### 7.2. Mover — thời gian loại bỏ quyền không còn phù hợp
+### 7.2. Mover — Time to Remove Unneeded Rights
 
-Mover thường khó hơn Joiner vì hệ thống có thể **cấp quyền mới đúng nhưng vẫn giữ quyền cũ**.
+Mover is often trickier than Joiner because systems may **provision new rights cleanly while leaving old rights intact**.
 
-| Metric | Định nghĩa đề xuất | Chú ý |
+| Metric | Suggested Definition | Notes |
 |---|---|---|
-| **Mover revocation latency** | Từ mốc thu hồi quyền cũ có hiệu lực đến lúc quyền cũ không còn dùng được trên mọi đường liên quan đã xác định | Đo data plane, không chỉ group update |
-| **Residual entitlements per Mover** | Số grant cũ không còn nhu cầu nhưng vẫn có hiệu lực sau hạn xử lý ÷ số Mover hoặc tổng grant phải gỡ | Ghi rõ cách chuẩn hóa |
-| **Role overlap exception rate** | Mover có quyền chồng lấp được phê duyệt, có hạn, có SoD ÷ tổng Mover có chồng lấp | Không mặc định overlap là lỗi nếu có phép |
-| **Mover desired–actual drift** | Số quyền sai khác giữa desired và effective permissions sau mốc xử lý | Phải gồm grant trực tiếp và kế thừa |
+| **Mover revocation latency** | From old-right revocation effective time until old rights fail across all defined relevant paths | Measure data plane, not just group updates |
+| **Residual entitlements per Mover** | Unneeded old grants still active past deadline ÷ Movers or total grants to remove | Document normalization method |
+| **Role overlap exception rate** | Movers with approved, bounded, SoD-checked overlapping rights ÷ total Movers with overlap | Do not treat approved overlap automatically as an error |
+| **Mover desired–actual drift** | Count of differences between desired and effective permissions post-processing | Must include direct and inherited grants |
 
-Thời gian chồng lấp được phê duyệt phải có **scope và expiry**. Khi thống kê “quyền cũ tồn dư”, không xếp ngoại lệ hợp lệ vào lỗi, nhưng vẫn báo **phơi nhiễm đặc quyền được chấp nhận** để quản lý rủi ro.
+Approved transition overlap must carry **scope and expiry**. When reporting "residual old rights," exclude valid exceptions from errors while still reporting **accepted privilege exposure** for risk management.
 
-### 7.3. Leaver — chặn truy cập cuối cùng
+### 7.3. Leaver — Blocking Final Access
 
-| Metric | Định nghĩa đề xuất | Chú ý |
+| Metric | Suggested Definition | Notes |
 |---|---|---|
-| **Leaver identity disable latency** | Từ t0 hiệu lực Leaver đến thời điểm IdP/đích chặn đăng nhập mới | Là chỉ số control plane |
-| **Leaver end-to-end revocation latency** | Từ t0 đến thời điểm xác minh không còn action bị cấm nào được phép qua các đường mục tiêu | Bao gồm app session, token, local account, API key |
-| **Leaver orphaned access count** | Số session, credential, grant hoặc delegated path còn dùng được sau SLA | Phân theo hệ thống và độ nhạy |
-| **Leaver application closure coverage** | Số app mục tiêu có bằng chứng xác nhận đóng quyền ÷ tổng app mục tiêu theo inventory/quan hệ quyền | Tránh bỏ sót SaaS không có SCIM |
-| **Emergency offboarding completion** | Sự kiện khẩn cấp có kết quả đạt policy và đủ bằng chứng ÷ số sự kiện khẩn cấp | SLA có thể khác Leaver theo kế hoạch |
+| **Leaver identity disable latency** | From Leaver `t0` effective time until IdP/targets block new logins | Control-plane metric |
+| **Leaver end-to-end revocation latency** | From `t0` until verification confirms zero forbidden actions succeed across target paths | Includes app sessions, tokens, local accounts, API keys |
+| **Leaver orphaned access count** | Sessions, credentials, grants, or delegated paths still usable past SLA | Break down by system and sensitivity |
+| **Leaver application closure coverage** | Target apps confirming closure ÷ total target apps per inventory/entitlement map | Avoid missing non-SCIM SaaS |
+| **Emergency offboarding completion** | Emergency events meeting policy and full evidence ÷ emergency events | SLAs may differ from planned Leavers |
 
-**Một Leaver có thể có nhiều tài khoản và token.** Không nên kết thúc đo lường ngay khi IdP ghi disabled; tài khoản cục bộ, key, refresh token, access token JWT tự chứa và bot do người đó quản lý cần được xử lý theo phạm vi và chính sách tương ứng.
+**A single Leaver may hold many accounts and tokens.** Do not stop measuring when the IdP logs `disabled`; local accounts, keys, refresh tokens, self-contained JWT access tokens, and user-managed bots must be handled per scope and policy.
 
-## 8. Độ trễ thu hồi: mô hình thời gian và phép đo có thể chứng minh
+## 8. Revocation Latency: Time Model and Verifiable Measurement
 
-Đây là một trong những chỉ số quan trọng nhất của Zero Trust IAM.
+This is one of the most critical metrics in Zero Trust IAM.
 
-### 8.1. Các mốc thời gian cần tách riêng
+### 8.1. Milestones to Separate
 
-Giả sử quyền customer.export của user An phải ngừng có hiệu lực lúc 09:00.
+Suppose user An's `customer.export` permission must cease validity at 09:00.
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| **t0 = 09:00** | Quyền không còn hợp lệ theo sự kiện nguồn có hiệu lực |
-| **t1 = 09:01** | IAM nhận event và tính desired entitlement mới |
-| **t2 = 09:02** | IdP gỡ group / phát thông báo revoke |
-| **t3 = 09:04** | SCIM/ứng dụng đích báo hoàn tất cập nhật grant |
-| **t4 = 09:07** | PEP/API xác nhận request với quyền cũ không còn được phép |
-| **t5 = 09:08** | Kiểm thử đường phụ bằng token/key/session cũ cũng bị từ chối |
+| **t0 = 09:00** | Right loses validity per effective source event |
+| **t1 = 09:01** | IAM ingests event and computes new desired entitlements |
+| **t2 = 09:02** | IdP removes group / emits revocation notice |
+| **t3 = 09:04** | SCIM/target app reports grant update complete |
+| **t4 = 09:07** | PEP/API confirms request with old right is no longer allowed |
+| **t5 = 09:08** | Secondary paths tested with old token/key/session also denied |
 
-Nếu tập các đường cần thu hồi đã được xác định đầy đủ và t5 là **thời điểm cuối cùng chứng minh mọi đường mục tiêu bị chặn**, độ trễ end-to-end quan sát được là **8 phút**, không phải **2 phút** (từ t0 đến cập nhật IdP).
+If the full set of paths requiring revocation is known and `t5` is **the last time confirming every target path is blocked**, observed end-to-end latency is **8 minutes**, not **2 minutes** (from `t0` to IdP update).
 
-**Đặt tên chỉ số minh bạch:**
+**Transparent metric naming:**
 
 - **Event ingestion lag:** t1 − t0.
 - **IdP update lag:** t2 − t0.
@@ -210,285 +210,285 @@ Nếu tập các đường cần thu hồi đã được xác định đầy đ�
 - **PEP verification lag:** t4 − t0.
 - **End-to-end verified revocation lag:** t5 − t0.
 
-### 8.2. Phân biệt thời điểm thực và thời điểm kiểm chứng
+### 8.2. Distinguishing Actual Cut-Off Time from Verification Time
 
-Nếu hệ thống chỉ chạy negative probe lúc 09:08, điều đó **chứng minh quyền bị chặn chậm nhất lúc 09:08**. Nó **không chứng minh thời điểm hệ thống thực sự bắt đầu chặn** chính xác là 09:08.
+If a system only runs a negative probe at 09:08, that **proves access was blocked no later than 09:08**. It **does not prove the system actually began blocking** at exactly 09:08.
 
-Có thể phát biểu:
+You can report:
 
-- **Last observed allow:** request gần nhất vẫn được cho phép sau thời điểm cần thu hồi (nếu có).
-- **First observed deny:** request đầu tiên bị từ chối.
-- **Verified cutoff upper bound:** mốc muộn nhất trong các lần thử chứng minh tất cả đường kiểm tra bị chặn.
-- **Observation gap:** khoảng giữa các lần quan sát; càng rộng thì ước lượng thời điểm thực càng kém chính xác.
+- **Last observed allow:** most recent request still permitted past required revocation time (if any).
+- **First observed deny:** first request observed denied.
+- **Verified cutoff upper bound:** latest milestone among tests proving all checked paths blocked.
+- **Observation gap:** interval between probes; wider gaps reduce precision in estimating true cut-off time.
 
-Nếu chỉ có log “SCIM success” mà chưa có probe/data-plane telemetry, trạng thái phải là **unverified**, không gán latency bằng 0.
+If you only have a "SCIM success" log without probes or data-plane telemetry, mark status **unverified**, never reporting latency as 0.
 
-### 8.3. Định nghĩa SLO theo mức rủi ro
+### 8.3. Risk-Tiered SLO Definitions
 
-Ví dụ minh họa, **không phải ngưỡng của NIST**:
+Illustrative examples, **not NIST thresholds**:
 
-| Cấp truy cập | Mục tiêu giả định | Cách xác minh |
+| Access Tier | Hypothetical Target | Verification Method |
 |---|---|---|
-| Đặc quyền production, export dữ liệu nhạy cảm | Thu hồi được kiểm chứng trong một khoảng thời gian rất ngắn do tổ chức phê duyệt | Probe action cụ thể, phiên/token cũ và đường đặc quyền |
-| User thông thường, ứng dụng nội bộ ít nhạy cảm | SLA dài hơn phù hợp với phân loại dữ liệu | Event + probe theo phạm vi |
-| Tài khoản bên thứ ba/nhà thầu | Không tồn tại quyền sau hết hạn hợp đồng và SLA | Quét inventory, kết quả deprovision và thử truy cập |
-| Workload bị quarantine do incident | Mục tiêu khẩn cấp riêng | Thử gọi API, token/secret và đường phụ từ principal bị ảnh hưởng |
+| Production privileges, sensitive exports | Verified revocation within a very short organization-approved window | Probe specific action, old sessions/tokens, privileged paths |
+| Standard users, low-sensitivity internal apps | Longer SLA matching data classification | Events + scoped probes |
+| Third-party / contractor accounts | Zero remaining access past contract expiry and SLA | Inventory scan, deprovision receipts, access tests |
+| Incident-quarantined workloads | Dedicated emergency target | Test API calls, tokens/secrets, secondary paths from affected principal |
 
-Phải có owner chấp nhận SLO, khả năng quan sát và phương án khắc phục khi vượt ngưỡng. **SLO thiếu phép đo từ data plane có thể chỉ là cam kết trên giấy**.
+Each SLO needs an approving owner, observability, and remediation plans upon breach. **SLOs lacking data-plane measurement risk remaining paper promises.**
 
-## 9. Cách tính phần trăm, phân vị và backlog
+## 9. Calculating Percentages, Percentiles, and Backlogs
 
 ### 9.1. Coverage
 
-Giả sử có 120 endpoint/action được chủ sở hữu phân loại là nhạy cảm. Có 96 action đã có kiểm tra policy thực thi và negative test thành công.
+Suppose 120 endpoints/actions are classified as sensitive by owners. 96 actions have enforced policy checks and passing negative tests.
 
 **Verified enforcement coverage = 96 / 120 × 100% = 80%.**
 
-Nếu 10 action khác mới chỉ có policy trong repository nhưng chưa xác nhận PEP chặn, **không được cộng 10 vào tử số verified**. Có thể công bố thêm chỉ số **policy-defined coverage** để theo dõi tiến độ kỹ thuật.
+If 10 more actions have policies in a repository without confirmed PEP blocking, **never add those 10 to the verified numerator**. You may publish a separate **policy-defined coverage** metric to track engineering progress.
 
-### 9.2. Tỷ lệ sự kiện đạt SLA
+### 9.2. On-Time SLA Rate
 
-Giả sử trong tháng có 50 Leaver thuộc phạm vi, 44 sự kiện đã được xác minh chặn mọi đường mục tiêu trong SLA, 4 sự kiện bị trễ và 2 sự kiện chưa đủ bằng chứng.
+Suppose a month sees 50 in-scope Leavers: 44 verified blocked across all target paths within SLA, 4 delayed, and 2 lacking sufficient evidence.
 
 **Verified-on-time rate = 44 / 50 × 100% = 88%.**
 
-Hai sự kiện **chưa đủ bằng chứng** không được tính là thành công; có thể báo riêng **evidence completeness = 48 / 50 = 96%** nếu 48 hồ sơ có kết quả đủ để kết luận đạt/trễ. Nên nêu số lượng **unverified** thay vì loại khỏi mẫu số rồi công bố 44/48.
+The two events **lacking evidence** must not count as successes; you may separately report **evidence completeness = 48 / 50 = 96%** if 48 records allow concluding on-time vs. late. Report the **unverified** count explicitly instead of dropping them from the denominator to publish 44/48.
 
-### 9.3. Percentiles thay vì chỉ trung bình
+### 9.3. Percentiles Instead of Averages Alone
 
-Giả sử năm sự kiện đã xác minh có độ trễ thu hồi: **2, 5, 8, 15, 45 phút**.
+Suppose five verified events have revocation latencies: **2, 5, 8, 15, 45 minutes**.
 
-- Trung bình = (2 + 5 + 8 + 15 + 45) / 5 = **15 phút**.
-- Median/p50 = **8 phút**.
-- Với cách tính **nearest-rank**, p95 = giá trị thứ ceil(0,95 × 5) = thứ 5 = **45 phút**.
+- Mean = (2 + 5 + 8 + 15 + 45) / 5 = **15 minutes**.
+- Median / p50 = **8 minutes**.
+- Using **nearest-rank**, p95 = the ceil(0.95 × 5) = 5th value = **45 minutes**.
 
-Các công cụ phân tích có thể dùng **phương pháp nội suy phân vị** khác nhau nên số p95 có thể khác với nearest-rank. Hãy khai báo thuật toán và cỡ mẫu, nhất quán khi so kỳ. Với chỉ 5 mẫu, p95 rất nhạy với từng sự kiện; cần hiển thị **N=5**, không coi như dự báo ổn định.
+Analytics tools use different **percentile interpolation methods**, so p95 may differ from nearest-rank. Document the algorithm and sample size, staying consistent across periods. With only 5 samples, p95 is highly sensitive to outliers; display **N=5** and avoid treating it as a stable forecast.
 
-### 9.4. Backlog và tuổi tồn đọng
+### 9.4. Backlogs and Aging
 
-Tỷ lệ “95% request SCIM thành công” có thể che giấu **một Leaver quyền admin đã lỗi suốt hai ngày**. Báo cáo nên bổ sung:
+A "95% SCIM request success" rate can hide **one admin Leaver stuck failing for two days**. Reports should add:
 
-- Số lỗi deprovisioning chưa giải quyết, chia theo criticality.
-- **Tuổi lỗi lớn nhất** và p95 tuổi lỗi.
-- Số lần lỗi được mở lại sau khi tưởng đã hoàn thành.
-- Owner, hệ thống đích và **đường truy cập thực tế còn sử dụng được hay không**.
+- Count of unresolved deprovisioning failures, broken down by criticality.
+- **Maximum failure age** and p95 failure age.
+- Count of failures reopened after seemingly completing.
+- Owner, target system, and **whether actual access remains usable**.
 
-Trong xử lý rủi ro, một ngoại lệ nghiêm trọng chưa chặn có thể đáng quan tâm hơn hàng trăm sự kiện thành công.
+In risk management, one unblocked critical exception matters more than hundreds of routine successes.
 
-## 10. Đo Verify explicitly
+## 10. Measuring Verify Explicitly
 
-Nguyên tắc **Verify explicitly** nhấn mạnh đánh giá bằng chứng theo danh tính, phiên, hành động, tài nguyên và ngữ cảnh phù hợp. Chỉ số không thể chỉ đếm số lần đăng nhập.
+The **Verify explicitly** principle emphasizes checking evidence across identity, session, action, resource, and context. Metrics cannot simply count sign-ins.
 
-| Metric | Gợi ý tử số/mẫu số hoặc đơn vị | Đọc kết quả như thế nào? |
+| Metric | Suggested Numerator / Denominator or Unit | How to Read Results? |
 |---|---|---|
-| **Protected request coverage** | Request thuộc tập action nhạy cảm đi qua PEP thực thi đúng ÷ tổng request nhạy cảm quan sát được | Chưa thấy traffic ở đường bypass thì phải đo coverage từ inventory/test |
-| **Resource-level AuthZ coverage** | Endpoint nhạy cảm có kiểm tra object/tenant/owner đã kiểm thử ÷ tổng endpoint nhạy cảm | Chống lỗi BOLA/IDOR, cross-tenant |
-| **Token validation correctness** | Bộ test issuer/audience/expiry/scope sai được deny ÷ tổng bộ test hợp lệ | Không đánh đồng “token được parse” với xác minh đúng |
-| **Fresh authentication requirement coverage** | Action cần step-up có chính sách và phép thử hoàn chỉnh ÷ tổng action cần step-up | Không đo chất lượng bằng số thông báo MFA |
-| **Session/posture freshness** | Độ tuổi evidence lúc decision, phân theo action và nguồn | Đo request dùng dữ liệu quá cũ |
-| **Decision evidence completeness** | Quyết định có đủ trường subject/action/resource/policy/time ÷ tổng quyết định thuộc phạm vi | Hỗ trợ điều tra và kiểm toán |
+| **Protected request coverage** | In-scope sensitive-action requests passing through proper PEP ÷ total observed sensitive requests | If bypass traffic isn't observed, measure coverage from inventory/tests |
+| **Resource-level AuthZ coverage** | Sensitive endpoints with tested object/tenant/owner checks ÷ total sensitive endpoints | Prevents BOLA/IDOR, cross-tenant leaks |
+| **Token validation correctness** | Bad issuer/audience/expiry/scope test cases denied ÷ valid test suite | Never equate "token parsed" with proper verification |
+| **Fresh authentication requirement coverage** | Actions needing step-up with full policy and passing tests ÷ total actions needing step-up | Never measure quality by MFA prompt counts |
+| **Session / posture freshness** | Evidence age at decision time, by action and source | Flags requests relying on stale data |
+| **Decision evidence completeness** | Decisions carrying full subject/action/resource/policy/time fields ÷ in-scope decisions | Supports investigation and auditing |
 
-**Điểm phân biệt:** user có MFA mạnh vẫn không được xem hóa đơn của tenant khác. Vì vậy một chương trình có **MFA adoption cao** nhưng kiểm tra ở cấp tài nguyên yếu vẫn chưa thực thi Verify explicitly đầy đủ.
+**Key distinction:** a user with strong MFA still cannot read another tenant's invoice. Thus a program boasting **high MFA adoption** yet weak resource-level checks fails Verify explicitly.
 
-### Định nghĩa request hợp lệ trong mẫu đo
+### Defining Valid Requests in Measurement Samples
 
-Cần lọc hoặc phân loại rõ:
+Filter or classify clearly:
 
-- Tài nguyên công khai không cần đăng nhập;
-- Health check/monitoring nội bộ có principal riêng;
-- Thao tác đọc không nhạy cảm và export/approve/admin có rủi ro cao;
-- Retry/duplicate request và request từ job nền;
-- API chưa phát hành hoặc được gọi rất ít.
+- Public unauthenticated resources;
+- Internal health checks/monitoring under dedicated principals;
+- Low-sensitivity reads vs. high-risk export/approve/admin actions;
+- Retries/duplicate requests and background job calls;
+- Unreleased or rarely invoked APIs.
 
-Nếu chỉ dùng traffic từng xảy ra làm mẫu số, một endpoint admin ít được dùng có thể biến mất khỏi báo cáo dù rủi ro rất cao. Nên có **coverage theo inventory** và **coverage theo traffic** song song.
+If you use only observed traffic as the denominator, a high-risk yet rarely used admin endpoint disappears from reporting. Track **inventory-based coverage** and **traffic-based coverage** in parallel.
 
-## 11. Đo Least privilege: quyền thực tế nhỏ tới đâu?
+## 11. Measuring Least Privilege: How Small Are Actual Permissions?
 
-Nguyên tắc **Least privilege** cần được đo trên **effective permissions**, không chỉ tên role được gán.
+**Least privilege** must be measured on **effective permissions**, not just assigned role names.
 
-### Bộ chỉ số đề xuất
+### Proposed Metric Suite
 
-| Metric | Định nghĩa thực dụng | Cần tránh |
+| Metric | Practical Definition | What to Avoid |
 |---|---|---|
-| **Standing privileged principal count** | Số human/workload principal có quyền cao thường trực trong kỳ | Không lấy số group admin trực tiếp rồi bỏ qua quyền kế thừa |
-| **Privileged exposure time** | Tổng thời gian mỗi principal có thể dùng quyền cao theo phạm vi đã định | Không chỉ đếm phiên PAM được tạo |
-| **JIT-covered privileged actions** | Số hành động/phiên đặc quyền diễn ra qua luồng JIT đã kiểm chứng ÷ tổng hành động/phiên đặc quyền thuộc phạm vi | Không bỏ qua thao tác admin bằng account khác |
-| **Time-bound grant coverage** | Grant ngoại lệ có expiry/owner/approval đầy đủ ÷ tổng grant ngoại lệ | Expiry được lưu nhưng không thực thi vẫn chưa đạt |
-| **Unused/high-risk grant backlog** | Số grant ít dùng/rủi ro cao đã được phân loại cần rà soát | “Không dùng” không tự chứng minh phải xóa |
-| **SoD violation count** | Sự kiện hoặc trạng thái vi phạm quy tắc phân tách nhiệm vụ | Phải xét request và resource cụ thể |
-| **Cross-tenant denied-path success** | Số phép thử ngoài tenant bị chặn ÷ tổng phép thử hợp lệ | Không dùng tỷ lệ deny traffic ngẫu nhiên thay test |
+| **Standing privileged principal count** | Human/workload principals holding standing elevated rights in period | Do not count only direct admin groups while ignoring inherited rights |
+| **Privileged exposure time** | Total duration each principal can exercise elevated rights within defined scope | Do not count only created PAM sessions |
+| **JIT-covered privileged actions** | Privileged actions/sessions executed via verified JIT flows ÷ total in-scope privileged actions/sessions | Do not ignore admin operations via other accounts |
+| **Time-bound grant coverage** | Exception grants with complete expiry/owner/approval ÷ total exception grants | Storing an expiry without enforcing it still fails |
+| **Unused / high-risk grant backlog** | Count of rarely used / high-risk grants categorized for review | "Unused" does not automatically prove deletion is safe |
+| **SoD violation count** | Events or states violating separation-of-duties rules | Must examine concrete requests and resources |
+| **Cross-tenant denied-path success** | Cross-tenant test probes blocked ÷ total valid probes | Never substitute random traffic deny rates for tests |
 
-### Đo quyền được gán khác quyền có hiệu lực
+### Assigned Rights Differ from Effective Rights
 
-Một account có thể bị gỡ khỏi group admin ở IdP, nhưng còn:
+An account removed from an admin group in the IdP may retain:
 
-- Grant trực tiếp trong SaaS;
-- Role kế thừa qua nhóm lồng nhau;
-- Cloud permission qua resource policy hoặc assume-role;
-- Token/chứng chỉ được phát trước khi role bị thu hồi;
-- DB account local không dùng SSO.
+- Direct grants inside SaaS;
+- Roles inherited through nested groups;
+- Cloud permissions via resource policies or assume-role;
+- Tokens/certificates issued prior to role revocation;
+- Local DB accounts bypassing SSO.
 
-Nếu chỉ đo **assigned permissions** trong IdP, biểu đồ có thể đẹp lên trong khi **effective privilege** gần như không đổi.
+Measuring only **assigned permissions** in the IdP can make charts look clean while **effective privilege** barely changes.
 
-### Ước lượng thời gian phơi nhiễm
+### Estimating Exposure Time
 
-Một kỹ sư được cấp quyền admin thường trực 30 ngày có khoảng thời gian quyền có thể sử dụng rất lớn so với quyền JIT trong vài phiên mỗi phiên 20 phút. Tuy nhiên, không nên tuyên bố “giảm rủi ro 99%” chỉ từ tỷ lệ giảm thời gian: rủi ro còn phụ thuộc **scope, mức nhạy cảm, khả năng token bị dùng sau TTL và đường truy cập phụ**.
+An engineer holding 30-day standing admin has a vastly larger exposure window than one using a few 20-minute JIT sessions. Still, avoid claiming "99% risk reduction" solely from time ratios: risk also depends on **scope, sensitivity, post-TTL token reuse, and secondary paths**.
 
-Có thể biểu diễn một chỉ số nội bộ:
+An internal proxy metric can be written as:
 
-**Privileged exposure = tổng (thời lượng grant hiệu lực × trọng số phân loại tài nguyên)**.
+**Privileged exposure = sum (effective grant duration × resource classification weight).**
 
-Đây là **proxy do tổ chức tự định nghĩa**; trọng số không phải hằng số chuẩn và cần được tài liệu hóa. Báo cáo thêm các số gốc để tránh che dấu tình huống một grant đặc biệt nguy hiểm.
+This is an **organization-defined proxy**; weights are not universal constants and must be documented. Always report underlying raw counts so a single extremely dangerous grant is never obscured.
 
-## 12. Đo Assume breach: nếu một danh tính bị chiếm, chuyện gì xảy ra?
+## 12. Measuring Assume Breach: If an Identity Is Compromised, What Happens?
 
-Zero Trust không thể chứng minh “không bao giờ bị xâm nhập”. Nhưng có thể kiểm tra **những đường nào còn mở** nếu một chủ thể hoặc workload bị chiếm.
+Zero Trust cannot prove "we will never be breached." It can verify **which paths remain open** if a subject or workload is compromised.
 
-### Đo phạm vi ảnh hưởng có điều kiện
+### Measuring Conditional Blast Radius
 
-Hãy mô hình hóa hệ thống thành đồ thị:
+Model the system as a graph:
 
-- **Node:** principal, service, API, database, cloud account, tenant hoặc dữ liệu.
-- **Edge:** một kết nối hay action thực sự có thể được thực hiện từ node nguồn tới node đích.
-- **Edge properties:** identity, permission, action, scope, time window, policy version và bằng chứng thực thi.
-- **Criticality:** phân loại tài nguyên ảnh hưởng kinh doanh/bảo mật.
+- **Nodes:** principals, services, APIs, databases, cloud accounts, tenants, or data.
+- **Edges:** connections or actions practically executable from source node to target node.
+- **Edge properties:** identity, permission, action, scope, time window, policy version, and enforcement evidence.
+- **Criticality:** business/security classification of resources.
 
-Với một principal giả định bị chiếm, đặt câu hỏi:
+Assuming a principal is compromised, ask:
 
-1. Nó kết nối được tới bao nhiêu dịch vụ?
-2. Sau khi kết nối, nó được thực hiện bao nhiêu hành động nhạy cảm?
-3. Nó có thể phát hành credential mới, assume-role hoặc thay policy không?
-4. Nó có đường sang tenant khác hoặc management plane không?
-5. Khi phát hiện bất thường, bao lâu các đường đó bị chặn?
+1. How many services can it connect to?
+2. After connecting, how many sensitive actions can it execute?
+3. Can it mint new credentials, assume roles, or modify policies?
+4. Does it have paths to other tenants or the management plane?
+5. When anomalies appear, how fast are those paths blocked?
 
-**Blast-radius proxy** có thể là số tài nguyên nhạy cảm reachable trong mô hình đã xác minh, hoặc tổng trọng số rủi ro của chúng. Đây là thước đo **khả năng tiếp cận theo mô hình**, không phải lượng thiệt hại thật nếu tấn công xảy ra.
+A **blast-radius proxy** can be the count of reachable sensitive resources in the verified model, or their summed risk weights. This measures **modeled reachability**, not actual financial loss in a real attack.
 
-### Chỉ số cho containment
+### Containment Metrics
 
-| Metric | Định nghĩa | Cách chứng minh |
+| Metric | Definition | How to Prove |
 |---|---|---|
-| **Lateral movement deny effectiveness** | Phép thử di chuyển ngang ngoài whitelist bị chặn ÷ tổng phép thử hợp lệ | Probe ở network + service identity + API |
-| **Blast-radius reachable resource count** | Số tài nguyên nhạy cảm một principal có thể truy cập theo mô hình và kiểm thử | Flow mapping + quyền hiệu lực + negative tests |
-| **Event-to-containment latency** | Từ thời điểm sự kiện cần containment có hiệu lực/được xác nhận đến khi đường truy cập mục tiêu bị chặn | Kết hợp incident events và data-plane probes |
-| **Orphaned critical credential count** | Credential/service principal không owner hoặc hết nghiệp vụ nhưng còn có thể dùng | Inventory + kiểm tra đích |
-| **Incident re-entry rate** | Trường hợp quyền/credential bị thu hồi nhưng đường truy cập xuất hiện lại | Theo dõi policy/grant mới sau sự cố |
-| **Break-glass verification coverage** | Đường break-glass được kiểm thử, có owner, expiry, audit ÷ đường break-glass thuộc phạm vi | Không biến quyền cứu hộ thành admin hằng ngày |
+| **Lateral movement deny effectiveness** | Out-of-allowlist lateral movement probes blocked ÷ valid probes | Probe across network + service identity + API |
+| **Blast-radius reachable resource count** | Sensitive resources reachable by a principal per model and testing | Flow mapping + effective rights + negative tests |
+| **Event-to-containment latency** | From containment trigger effective/confirmed time until target paths are blocked | Combine incident events and data-plane probes |
+| **Orphaned critical credential count** | Ownerless or ended-purpose credentials/service principals still usable | Inventory + target checks |
+| **Incident re-entry rate** | Cases where revoked rights/credentials reappear on access paths | Monitor post-incident policies/grants |
+| **Break-glass verification coverage** | Tested break-glass paths with owner, expiry, and audit ÷ in-scope break-glass paths | Never turn rescue rights into everyday admin |
 
-Cần phân biệt **thời gian phát hiện** (MTTD), **thời gian khoanh vùng** (MTTC) và **thời gian khôi phục**. Các mốc khởi đầu/kết thúc phải do quy trình điều tra định nghĩa, tránh so sánh hai đơn vị đang dùng định nghĩa khác nhau.
+Distinguish **time to detect** (MTTD), **time to contain** (MTTC), and **time to recover**. Start/end milestones must be defined by investigation procedures so different teams never compare mismatched definitions.
 
-## 13. Đo policy enforcement, RBAC/ABAC và tính nhất quán
+## 13. Measuring Policy Enforcement, RBAC/ABAC, and Consistency
 
-**Policy-as-code** hay một PDP tập trung không tự bảo đảm PEP áp dụng quyết định. Cần đo cả chuỗi.
+**Policy-as-code** or a central PDP does not guarantee PEPs enforce decisions. Measure the full chain.
 
-| Metric | Định nghĩa | Tại sao cần |
+| Metric | Definition | Why Needed |
 |---|---|---|
-| **Defined policy coverage** | Action/resource có chính sách được duyệt ÷ tổng action/resource cần chính sách | Mức tiến độ thiết kế |
-| **Deployed policy coverage** | PEP mục tiêu xác nhận nhận version đúng ÷ tổng PEP mục tiêu | Mức độ triển khai |
-| **Verified enforcement coverage** | Action/resource có phép thử allow/deny đạt tại data plane ÷ tổng thuộc phạm vi | Mức độ bảo vệ đã chứng minh |
-| **Policy-version skew** | PEP còn dùng version không được chấp nhận, theo số lượng và tuổi | Nguy cơ triển khai không đồng nhất |
-| **Deny enforcement correctness** | Phép thử PDP Deny dẫn tới không có side effect ÷ tổng trường hợp hợp lệ | Phát hiện PEP bỏ qua quyết định |
-| **Obligation completion rate** | Permit kèm obligation được thực hiện đầy đủ ÷ tổng Permit có nghĩa vụ | Tránh trả PII chưa mask/giới hạn |
-| **Policy evaluation error rate** | Quyết định lỗi, thiếu thuộc tính, timeout ÷ tổng quyết định thuộc phạm vi | Đo độ tin cậy của dịch vụ policy |
-| **Policy change regression rate** | Bản phát hành gây false allow/false deny hoặc bypass ÷ số bản phát hành đã kiểm chứng | Quản trị thay đổi và hồi quy |
+| **Defined policy coverage** | Actions/resources with approved policies ÷ total needing policies | Design progress |
+| **Deployed policy coverage** | Target PEPs confirming active right version ÷ total target PEPs | Rollout progress |
+| **Verified enforcement coverage** | Actions/resources with passing data-plane allow/deny tests ÷ total in scope | Proven protection level |
+| **Policy-version skew** | PEPs running unapproved versions, by count and age | Risk of inconsistent rollout |
+| **Deny enforcement correctness** | PDP Deny tests yielding zero side effects ÷ valid test cases | Catches PEPs ignoring decisions |
+| **Obligation completion rate** | Permits with obligations executed completely ÷ total Permits carrying obligations | Prevents unmasked/uncapped PII leaks |
+| **Policy evaluation error rate** | Decision errors, missing attributes, timeouts ÷ total in-scope decisions | Measures policy service reliability |
+| **Policy change regression rate** | Releases causing false allow/false deny or bypass ÷ verified releases | Change governance and regressions |
 
-### Đo lỗi phân quyền cần đi đến dữ liệu
+### Authorization Error Measurement Must Reach the Data
 
-Ví dụ PDP trả **Deny** cho request invoice.read thuộc tenant B. Nếu API vẫn trả dữ liệu, việc log một bản ghi Deny không làm sự cố biến mất. Negative test phải xác nhận:
+Suppose the PDP returns **Deny** for `invoice.read` on tenant B. If the API still returns data, logging a Deny record does not erase the flaw. Negative tests must confirm:
 
-- HTTP/API outcome phù hợp;
-- Không trả dữ liệu ngoài phạm vi;
-- Không có thay đổi trạng thái bất hợp pháp;
-- Không có đường phụ qua export worker, signed URL, GraphQL resolver hoặc database account.
+- Appropriate HTTP/API outcome;
+- Zero out-of-scope data returned;
+- Zero unauthorized state changes;
+- Zero alternate paths via export workers, signed URLs, GraphQL resolvers, or database accounts.
 
-Ngược lại, PDP trả **Permit** nhưng obligation bắt buộc là mask trường dữ liệu nhạy cảm thì **chỉ tính pass khi ứng dụng thực hiện mask**.
+Conversely, if the PDP returns **Permit** with a mandatory obligation to mask sensitive fields, **count a pass only when the app masks them**.
 
-### Một số metric theo RBAC/ABAC
+### Selected RBAC/ABAC Metrics
 
-- Role có **owner, purpose, action set, scope, review date** rõ ràng ÷ tổng role thuộc phạm vi.
-- Action nhạy cảm được bảo vệ bởi điều kiện **subject + resource + tenant + context** đã kiểm thử.
-- Số trường hợp role explosion hoặc grant ngoại lệ tích lũy dẫn đến quyền khó giải thích.
-- Số thay đổi ABAC thuộc tính sai nguồn hoặc stale dẫn đến allow/deny không mong muốn.
+- Roles with clear **owner, purpose, action set, scope, and review date** ÷ total in-scope roles.
+- Sensitive actions protected by tested **subject + resource + tenant + context** conditions.
+- Count of role explosion cases or accumulated exception grants making permissions hard to explain.
+- Count of ABAC attribute changes from wrong or stale sources causing unintended allow/deny.
 
-Việc có rất nhiều rule ABAC không chứng minh chính sách tốt. Chỉ số đúng cần xem **coverage, tính đúng, hiệu năng và khả năng giải thích**.
+Having many ABAC rules does not prove good policy. Right metrics watch **coverage, correctness, performance, and explainability**.
 
-## 14. Đo xác thực liên tục, phiên và posture
+## 14. Measuring Continuous Authentication, Sessions, and Posture
 
-### 14.1. Xác thực và đánh giá lại liên tục
+### 14.1. Continuous Authentication and Re-Evaluation
 
-| Metric | Cách đo | Nguy cơ diễn giải sai |
+| Metric | How to Measure | Misinterpretation Risk |
 |---|---|---|
-| **Phishing-resistant auth coverage** | Phiên/tài khoản thuộc phạm vi có bằng chứng phương thức xác thực đáp ứng policy ÷ tổng thuộc phạm vi | Phải hiểu cấu hình IdP và ngữ nghĩa bằng chứng |
-| **Step-up coverage** | Action cần mức xác thực cao có cơ chế và test đạt ÷ tổng action cần step-up | Không đếm số lần gửi prompt |
-| **Step-up completion/abandonment** | Tỷ lệ hoàn thành hoặc bỏ dở challenge theo action/risk | Tỷ lệ bỏ dở cao có thể do UX hoặc tấn công |
-| **Risk-event enforcement latency** | Từ event phiên/device risk đến khi action nhạy cảm bị chặn hoặc challenge | Chỉ đo trigger chính sách đã công bố |
-| **Stale session authorization rate** | Request dùng session/quyền vượt freshness policy ÷ tổng request thuộc phạm vi | Cần biết source và TTL hợp lệ |
-| **False challenge/false deny** | Kết quả yêu cầu lại hoặc deny được xác nhận sai sau điều tra | Đo quyền truy cập hợp lệ bị cản trở |
+| **Phishing-resistant auth coverage** | In-scope sessions/accounts with proof of policy-compliant auth methods ÷ total in scope | Must understand IdP config and evidence semantics |
+| **Step-up coverage** | Actions needing strong auth with working mechanism and tests ÷ total needing step-up | Never count prompts dispatched |
+| **Step-up completion / abandonment** | Rate of completing or abandoning challenges by action/risk | High abandonment may reflect UX issues or attacks |
+| **Risk-event enforcement latency** | From session/device risk event until sensitive actions block or challenge | Measure only published policy triggers |
+| **Stale session authorization rate** | Requests using sessions/rights past freshness policy ÷ in-scope requests | Must know valid sources and TTLs |
+| **False challenge / false deny** | Re-prompts or denies confirmed erroneous after investigation | Measures friction on legitimate access |
 
-**“MFA được bật” không đồng nghĩa “MFA chống phishing”, cũng không thay authorization theo tenant**. Mỗi chỉ số chỉ chứng minh điều được định nghĩa.
+**"MFA enabled" does not mean "phishing-resistant MFA," nor does it replace tenant authorization.** Each metric proves only what it defines.
 
-### 14.2. Device posture
+### 14.2. Device Posture
 
-Đo:
+Measure:
 
-- Tỷ lệ thiết bị thuộc diện bắt buộc **managed/compliant** theo owner và nền tảng.
-- Tỷ lệ request nhạy cảm sử dụng **posture evidence đủ mới, đúng thiết bị/phiên**.
-- Tỷ lệ posture **unknown, stale, noncompliant**.
-- Thời gian từ event device lost/high risk đến khi PEP/API chặn action nhạy cảm.
-- Thời gian khắc phục false deny và tỷ lệ người dùng bị gián đoạn không đáng có.
+- Percentage of required devices **managed/compliant**, by owner and platform.
+- Percentage of sensitive requests using **sufficiently fresh posture evidence bound to the exact device/session**.
+- Rates of **unknown, stale, and noncompliant** posture.
+- Elapsed time from lost-device/high-risk events until PEP/API blocks sensitive actions.
+- Remediation time for false denies and rate of unjustified user disruption.
 
-**Thiết bị được đăng ký MDM** là một điều kiện triển khai; trạng thái compliant tại thời điểm request cần có nguồn và thời điểm. Bằng chứng ở thiết bị A không được sử dụng để chứng minh request thực sự phát từ thiết bị B.
+**MDM enrollment** is a deployment prerequisite; compliant status at request time needs source and timestamp. Evidence from device A must never prove a request came from device B.
 
-### 14.3. Workload posture
+### 14.3. Workload Posture
 
-Đo:
+Measure:
 
-- Service principal có owner/mục đích/environment/expiry ÷ tổng principal.
-- Release thuộc phạm vi được xác minh **provenance, image digest, admission policy**.
-- Runtime workloads có trạng thái/độ mới posture phù hợp trước khi truy cập tài nguyên nhạy cảm.
-- Thời gian từ **quarantine/retire** tới khi credential và action đích bị chặn.
-- Số service account dùng chung, thiếu owner, credential dài hạn hoặc quyền production không cần thiết.
+- Service principals with owner/purpose/environment/expiry ÷ total principals.
+- In-scope releases with verified **provenance, image digest, and admission policies**.
+- Runtime workloads with suitable posture state/freshness before touching sensitive resources.
+- Time from **quarantine/retire** until target credentials and actions are blocked.
+- Count of shared service accounts, missing owners, long-lived credentials, or unneeded production rights.
 
-**Image ký hợp lệ** không tự chứng minh runtime an toàn. Workload token còn hạn sau quarantine có thể vẫn dùng được nếu resource server không đánh giá lại trạng thái.
+**A signed image** does not guarantee safe runtime. Unexpired workload tokens after quarantine may still work if resource servers skip state re-evaluation.
 
-## 15. Đo micro-segmentation và các đường truy cập phụ
+## 15. Measuring Micro-Segmentation and Secondary Paths
 
-Micro-segmentation liên quan trực tiếp tới khả năng **Assume breach**: khi một workload bị chiếm, nó có thể tiếp cận đích nào?
+Micro-segmentation ties directly to **Assume breach**: if a workload is compromised, which targets can it reach?
 
-| Metric | Tử số/mẫu số hoặc đơn vị | Kiểm chứng |
+| Metric | Numerator / Denominator or Unit | Verification |
 |---|---|---|
-| **Segmentation enforcement coverage** | Workload/tài nguyên nhạy cảm có ranh giới thực thi ÷ tổng thuộc phạm vi | CNI/firewall/mesh test thật |
-| **Unnecessary reachability** | Số cạnh nguồn→đích không có nhu cầu/phê duyệt nhưng đang allow | Flow map + owner review |
-| **Cross-boundary negative test pass rate** | Luồng bị cấm được chặn ÷ tổng luồng thử hợp lệ | Test network và API tương ứng |
-| **Identity-aware connection coverage** | Kết nối nhạy cảm được xác minh peer principal ÷ kết nối nhạy cảm thuộc phạm vi | mTLS/identity PEP telemetry |
-| **Orphaned access rule backlog** | Rule không owner, service đã retire, rule tạm quá hạn | So desired với effective rule |
-| **Policy rollout drift** | Điểm thực thi dùng cấu hình không đúng phiên bản | Kiểm tra effective policy, không chỉ repository |
+| **Segmentation enforcement coverage** | Sensitive workloads/resources with enforced boundaries ÷ total in scope | Live CNI/firewall/mesh tests |
+| **Unnecessary reachability** | Count of allowed source→destination edges lacking business need/approval | Flow map + owner review |
+| **Cross-boundary negative test pass rate** | Forbidden flows blocked ÷ total valid test flows | Corresponding network and API tests |
+| **Identity-aware connection coverage** | Sensitive connections verifying peer principal ÷ in-scope sensitive connections | mTLS/identity PEP telemetry |
+| **Orphaned access rule backlog** | Ownerless rules, retired services, overdue temporary rules | Compare desired vs. effective rules |
+| **Policy rollout drift** | Enforcement points running wrong config versions | Check effective policy, not just repository |
 
-**Lưu ý Kubernetes:** chỉ đếm số đối tượng NetworkPolicy không xác nhận CNI thực thi, cũng không tính được rule cộng dồn cho phép nguồn rộng hơn mong muốn. Phải chạy **positive và negative connection tests**, kiểm tra policy hiệu lực và AuthZ ở đích.
+**Kubernetes note:** counting `NetworkPolicy` objects neither confirms CNI enforcement nor catches additive rules widening access beyond intent. Run **positive and negative connection tests**, inspecting effective policies and target AuthZ.
 
-Không nên so trực tiếp số gói bị chặn giữa hai môi trường có khối lượng traffic khác nhau mà không chuẩn hóa. Một ngày nhiều Deny có thể do attacker, health check lỗi hoặc test tự động tăng; cần phân loại.
+Never directly compare raw blocked-packet counts across environments with different traffic volumes without normalization. A spike in Denies could mean an attacker, broken health checks, or increased automated tests; classify them.
 
-## 16. Từ log sang metric: hợp đồng dữ liệu
+## 16. From Logs to Metrics: Data Contracts
 
-Các trường sau giúp tránh việc tính toán dựa vào event mơ hồ:
+These fields prevent calculating metrics from ambiguous events:
 
-| Field | Kiểu/ý nghĩa | Lưu ý đo lường |
+| Field | Type / Meaning | Measurement Note |
 |---|---|---|
-| event_id | ID duy nhất của sự kiện nguồn | Dedupe theo id + nguồn/phiên bản nếu cần |
-| event_type | jml_effective, grant_revoked, pep_denied, probe_result... | Danh mục chuẩn và version schema |
-| subject_id/principal_id | Danh tính ổn định | Không dùng email duy nhất |
-| actor_id | Người/tiến trình gây ra thay đổi nếu khác subject | Phân biệt requester và service account |
-| resource_id/application_id | Đích/tài nguyên có owner | Mapping thống nhất giữa các hệ thống |
-| action/entitlement_id | Hành động hoặc quyền cần chặn | Không gộp mọi quyền thành “access” |
-| tenant/scope | Phạm vi truy cập | Không lưu dữ liệu nhạy cảm hơn mức cần |
-| effective_at | Mốc nghiệp vụ có hiệu lực | Phân biệt planned và emergency |
-| observed_at | Thời điểm nguồn ghi nhận trạng thái | Khác received_at khi có network delay |
-| received_at | Thời điểm pipeline nhận event | Đo ingestion lag |
-| decision/policy_version | Kết quả PDP và rule áp dụng | Cần đối chiếu enforcement outcome |
-| enforcement_outcome | blocked, allowed, obligation_applied | Không tự đồng nhất với PDP decision |
-| evidence_source/quality | Nguồn và cờ độ tin cậy | Phân biệt verified, inferred, missing |
-| correlation_id | Liên kết JML, SCIM, PEP, probe, incident | Tránh đo lệch luồng |
+| `event_id` | Unique ID of source event | Deduplicate by id + source/version if needed |
+| `event_type` | `jml_effective`, `grant_revoked`, `pep_denied`, `probe_result`... | Standardized catalog and schema version |
+| `subject_id` / `principal_id` | Stable identity | Never rely solely on email |
+| `actor_id` | Person/process triggering change if different from subject | Distinguish requester and service account |
+| `resource_id` / `application_id` | Owned target/resource | Consistent mapping across systems |
+| `action` / `entitlement_id` | Operation or right to block | Avoid lumping everything into "access" |
+| `tenant` / `scope` | Access scope | Store no more sensitive data than required |
+| `effective_at` | Business effective timestamp | Separate planned from emergency |
+| `observed_at` | Timestamp source observed state | Differs from `received_at` under network lag |
+| `received_at` | Timestamp pipeline ingested event | Measures ingestion lag |
+| `decision` / `policy_version` | PDP outcome and applied rule | Reconcile against enforcement outcome |
+| `enforcement_outcome` | `blocked`, `allowed`, `obligation_applied` | Do not equate automatically with PDP decision |
+| `evidence_source` / `quality` | Source and confidence flag | Separate `verified`, `inferred`, `missing` |
+| `correlation_id` | Links JML, SCIM, PEP, probe, incident | Prevents skewed flow accounting |
 
-### JSON minh họa
+### Illustrative JSON
 
 ~~~json
 {
@@ -514,26 +514,26 @@ Các trường sau giúp tránh việc tính toán dựa vào event mơ hồ:
 }
 ~~~
 
-Đây là **schema minh họa**, không phải định dạng bắt buộc. Không lưu **access token, refresh token, session cookie, private key, mật khẩu, toàn bộ PII** trong audit chỉ để tính metric.
+This is an **illustrative schema**, not a mandatory format. Never store **access tokens, refresh tokens, session cookies, private keys, passwords, or full PII** in audits merely to compute metrics.
 
-### Quan hệ giữa event và kết quả
+### Relationship Between Events and Outcomes
 
-Một event Leaver có thể sinh:
+One Leaver event can emit:
 
-- Một thay đổi trạng thái IdP;
-- Nhiều yêu cầu SCIM;
-- Nhiều bản ghi revoke token/key;
-- Nhiều quyết định PEP ở từng ứng dụng;
-- Nhiều negative probes và audit xác nhận.
+- One IdP state change;
+- Multiple SCIM requests;
+- Multiple token/key revocation records;
+- Multiple PEP decisions across apps;
+- Multiple negative probes and confirmation audits.
 
-Đừng tính mỗi bản ghi thành một Leaver mới. **Cần quy tắc correlation một-nhiều** và định nghĩa khi nào một sự kiện coi là hoàn tất. Nếu chưa tìm thấy bằng chứng của một đích thì trạng thái là **pending/unverified**, không tự coi đã thành công.
+Never count each record as a separate Leaver. **Define one-to-many correlation rules** and criteria for when an event counts as complete. If a target lacks evidence, mark its state **pending/unverified**, never assuming success.
 
-## 17. Ví dụ SQL cho báo cáo cấp quyền và thu hồi
+## 17. SQL Examples for Provisioning and Revocation Reporting
 
-Giả sử hệ thống phân tích có bảng chuẩn hóa:
+Suppose the analytics system has normalized tables:
 
 ~~~sql
--- Ví dụ schema logic, không tự tạo bảng trong hệ thống thật.
+-- Logical schema example; do not blindly create tables in production systems.
 -- jml_events: lifecycle_event_id, subject_id, event_type,
 --             effective_at, risk_tier
 -- access_revocation_checks: lifecycle_event_id, application_id,
@@ -542,7 +542,7 @@ Giả sử hệ thống phân tích có bảng chuẩn hóa:
 --             required_scope
 ~~~
 
-Để tính phần trăm các **đường bắt buộc** đã xác minh chặn trong một khoảng thời gian, cần giữ cả những đường chưa có bằng chứng. Ví dụ PostgreSQL mang tính minh họa:
+To compute the percentage of **required paths** verified blocked in a period, retain paths still lacking evidence. Illustrative PostgreSQL example:
 
 ~~~sql
 SELECT
@@ -573,17 +573,17 @@ GROUP BY 1
 ORDER BY 1;
 ~~~
 
-**Giả định quan trọng:** truy vấn trên chỉ đúng khi mỗi đường bắt buộc có **tối đa một bản ghi xác nhận cuối cùng** trong bảng checks và mỗi required_revocations là duy nhất theo khóa nghiệp vụ. Nếu có nhiều probe, phải tạo bảng tổng hợp/CTE lấy trạng thái xác minh hợp lệ cho từng đường trước khi JOIN, tránh đếm trùng.
+**Important assumption:** this query is accurate only when each required path has **at most one final confirmation record** in `checks` and each row in `required_revocations` is unique by business key. With multiple probes, aggregate/CTE the valid verification status per path before joining to prevent double counting.
 
-Truy vấn cho biết **coverage các đường đã xác minh**, chưa phải SLO end-to-end của từng Leaver. Để tính end-to-end latency, cần:
+The query measures **coverage of verified paths**, not end-to-end SLO per Leaver. To compute end-to-end latency:
 
-1. Xác định đầy đủ tập đường bắt buộc của một event;
-2. Chỉ kết luận hoàn tất nếu **mọi đường** được kiểm chứng;
-3. Lấy mốc muộn nhất của các đường đủ điều kiện;
-4. Tính chênh lệch từ effective_at;
-5. Tách event chưa hoàn tất khỏi phân phối latency và báo backlog riêng.
+1. Identify the complete set of required paths for an event;
+2. Conclude completion only when **every path** is verified;
+3. Take the latest timestamp across qualifying paths;
+4. Compute delta from `effective_at`;
+5. Separate incomplete events from the latency distribution and report them as a backlog.
 
-### SQL minh họa xác định event hoàn tất
+### Illustrative SQL Determining Event Completion
 
 ~~~sql
 WITH path_status AS (
@@ -628,69 +628,69 @@ SELECT
 FROM event_status;
 ~~~
 
-**Giới hạn của mẫu SQL:** MAX thời điểm probe trả Deny không tự chứng minh trạng thái bị chặn **liên tục** kể từ đó, và không bảo đảm probe bao phủ mọi đường ngoài danh sách đã kiểm kê. Nếu một đường có nhiều lần allow/deny xen kẽ, phải phân tích **state timeline** và thời điểm chặn ổn định; có thể cần kiểm thử lặp và kết hợp log thực. Các sự kiện chưa hoàn tất là **right-censored/open** và phải được theo dõi, không bỏ khỏi dashboard rủi ro.
+**Limitations of the SQL sample:** the `MAX` timestamp of a Deny probe does not by itself prove the path remained **continuously** blocked thereafter, nor guarantee probes cover paths outside the inventoried list. If a path alternates between allow and deny, analyze **state timelines** and when stable blocking began; repeated probes and live log correlation may be needed. Incomplete events are **right-censored / open** and must stay tracked rather than omitted from risk dashboards.
 
-## 18. Thiết kế dashboard theo đối tượng quyết định
+## 18. Designing Dashboards by Decision Audience
 
-Một bảng điều khiển chung có thể che các điểm nóng. Nên cho mỗi nhóm người dùng một **câu hỏi ưu tiên**.
+A single generic dashboard can hide hotspots. Give each user group a **priority question**.
 
-### 18.1. Executive / chủ chương trình IAM
+### 18.1. Executive / IAM Program Owner
 
-Hiển thị một số chỉ số có liên kết tới bằng chứng:
+Display select metrics linked directly to evidence:
 
-- Tỷ lệ **tài nguyên nhạy cảm đã có verified enforcement**.
-- Tỷ lệ JML đạt SLO end-to-end, riêng cho Mover/Leaver.
-- Số **quyền cao thường trực**, principal mồ côi và đường kết nối rủi ro cao.
-- Xu hướng kiểm thử lateral movement/cross-tenant đã chặn.
-- Các ngoại lệ nghiêm trọng quá SLA có owner và thời gian giải quyết.
+- Share of **sensitive resources with verified enforcement**.
+- End-to-end JML SLO attainment, separately for Mover and Leaver.
+- Count of **standing elevated privileges**, orphaned principals, and high-risk paths.
+- Trend of blocked lateral-movement / cross-tenant tests.
+- Critical exceptions past SLA with owners and resolution timelines.
 
-Không nên che tất cả các chiều vào **một điểm Zero Trust duy nhất**. Một composite score có thể che việc control plane tốt nhưng một API tài chính vẫn bị bypass.
+Never collapse all dimensions into **one single Zero Trust score**. A composite score can hide a bypassed finance API behind a clean control plane.
 
 ### 18.2. IAM / Platform Operations
 
-- Event JML chờ xử lý, event lỗi và tuổi lỗi;
-- SCIM success/apply/verification lag theo từng ứng dụng;
-- Drift desired–actual entitlements;
-- Refresh token/session/key chưa xử lý sau Leaver;
-- Độ mới thuộc tính, cache invalidation và lỗi correlation.
+- Pending JML events, failed events, and failure ages;
+- SCIM success/apply/verification lag per application;
+- Desired–actual entitlement drift;
+- Unhandled refresh tokens/sessions/keys after Leaver;
+- Attribute freshness, cache invalidation, and correlation errors.
 
-### 18.3. Application owners
+### 18.3. Application Owners
 
-- Tỷ lệ endpoint/action nhạy cảm có AuthZ object-level;
-- Policy version đang chạy tại từng PEP;
-- Deny/permit outcome và obligation thực thi;
-- False deny, lỗi PDP và độ trễ authorization;
-- Danh sách đường phụ chưa có negative tests.
+- Share of sensitive endpoints/actions with object-level AuthZ;
+- Policy versions running on each PEP;
+- Deny/permit outcomes and obligation enforcement;
+- False denies, PDP errors, and authorization latency;
+- List of secondary paths lacking negative tests.
 
 ### 18.4. Security / Incident Response
 
-- Principal quyền cao có đường vào dữ liệu quan trọng;
-- Workload/quarantine event chưa được chặn tại data plane;
-- Blast-radius simulation và kết quả diễn tập;
-- Credential bị nghi lộ nhưng chưa thu hồi;
-- Các chênh lệch giữa log IdP, PEP, API và resource effect.
+- High-privilege principals holding paths to critical data;
+- Workload/quarantine events not yet blocked in the data plane;
+- Blast-radius simulations and exercise outcomes;
+- Suspected leaked credentials not yet revoked;
+- Discrepancies among IdP, PEP, API, and resource-effect logs.
 
-### 18.5. Ví dụ dashboard ở dạng bảng
+### 18.5. Tabular Dashboard Example
 
-| KPI giả định | Giá trị minh họa | Mục tiêu minh họa | Đơn vị hành động |
+| Hypothetical KPI | Illustrative Value | Illustrative Target | Actioning Team |
 |---|---:|---:|---|
-| Verified enforcement coverage — high risk | 80% (96/120) | 100% cho phạm vi đã phê duyệt | Application Security |
-| Leaver verified on-time rate | 88% (44/50) | SLO do tổ chức đặt | IAM Operations |
-| JML events thiếu bằng chứng | 2 | 0 tồn đọng quá SLA | IAM + app owners |
-| Standing production admins | 14 principal | Giảm theo kế hoạch JIT | Platform Security |
-| Workload principals thiếu owner | 9 | 0 sau remediation | Service owners |
-| Runtime posture stale requests | 2,3% | Theo rủi ro/action | Endpoint/Workload team |
-| Policy-version drift | 3 PEP | 0 PEP quá rollout window | Policy Platform |
-| False deny đã xác minh | 7 trường hợp | Giảm theo SLO trải nghiệm | App + IAM |
+| Verified enforcement coverage — high risk | 80% (96/120) | 100% for approved scope | Application Security |
+| Leaver verified on-time rate | 88% (44/50) | Organization-set SLO | IAM Operations |
+| JML events lacking evidence | 2 | 0 overdue past SLA | IAM + app owners |
+| Standing production admins | 14 principals | Reduce per JIT plan | Platform Security |
+| Ownerless workload principals | 9 | 0 post-remediation | Service owners |
+| Runtime posture stale requests | 2.3% | Per risk/action | Endpoint/Workload team |
+| Policy-version drift | 3 PEPs | 0 PEPs past rollout window | Policy Platform |
+| Confirmed false denies | 7 cases | Reduce per UX SLO | App + IAM |
 
-**Tất cả giá trị trên chỉ minh họa**, không phản ánh dữ liệu thực của tổ chức nào. Dashboard thực phải có time window, nguồn, cỡ mẫu, phương pháp đo và liên kết tới issue/runbook.
+**All values above are illustrative**, reflecting no real organization's data. Real dashboards need time windows, sources, sample sizes, measurement methods, and links to issues/runbooks.
 
-## 19. SLO, cảnh báo và ưu tiên hành động
+## 19. SLOs, Alerting, and Action Prioritization
 
-Một metric đáng dùng phải giúp quyết định **ai cần làm gì và khi nào**. Có thể thiết kế SLO theo cấu trúc:
+A useful metric helps decide **who must do what and when**. Structure SLOs like:
 
 ~~~yaml
-# Cấu hình SLO minh họa; không phải ngưỡng khuyến nghị phổ quát.
+# Illustrative SLO config; not a universal recommended threshold.
 objective_id: leaver-privileged-access-revocation
 scope:
   identity_type: [human, external]
@@ -705,7 +705,7 @@ measurement:
 target:
   verified_on_time_percent: 99
   maximum_verified_latency_minutes: 15
-  # Các số 99 và 15 chỉ là giá trị giả định để minh họa.
+  # Numbers 99 and 15 are hypothetical illustrative values.
 alert:
   pending_near_deadline: true
   failed_or_unverified_after_deadline: page_on_call
@@ -713,239 +713,239 @@ owner: iam-operations
 escalation: security-incident-response
 ~~~
 
-Không nên đặt mục tiêu 99% chỉ vì con số đẹp. Đội ngũ phải chứng minh năng lực **phát hiện, chặn và ghi nhận** theo hệ thống thực và cấp rủi ro.
+Never pick 99% merely because the number looks neat. Teams must prove capabilities to **detect, block, and record** across real systems and risk tiers.
 
-### Cách tránh alert noise
+### Avoiding Alert Noise
 
-1. **Gắn cảnh báo với mức ảnh hưởng**: một token admin còn hoạt động sau Leaver quan trọng hơn 20 lần retry của quyền ít nhạy cảm.
-2. **Nhóm theo nguyên nhân**: nếu SCIM connector lỗi ảnh hưởng 100 user, tạo incident nguyên nhân chung nhưng vẫn giữ từng record để xác minh quyền.
-3. **Có owner và thời hạn**: cảnh báo không có người xử lý dễ trở thành backlog mù.
-4. **Phân biệt thiếu bằng chứng với xác nhận xâm nhập**: unverified là rủi ro/không chắc chắn, không mặc định coi là attack.
-5. **Kiểm tra cảnh báo định kỳ bằng tình huống thử**: nếu sự cố giả lập không tạo alert, metric pipeline chưa đáng tin.
+1. **Tie alerts to impact:** one active admin token after a Leaver outweighs 20 retries on a low-sensitivity right.
+2. **Group by root cause:** if a failing SCIM connector affects 100 users, file one root-cause incident while keeping per-user records to verify permissions.
+3. **Assign owners and deadlines:** unowned alerts rapidly become blind backlogs.
+4. **Separate missing evidence from confirmed breach:** unverified signals risk/uncertainty, not automatically an active attack.
+5. **Test alerts periodically with synthetic events:** if simulated incidents fail to fire alerts, the metric pipeline is unreliable.
 
-### Ngưỡng cảnh báo đa chiều
+### Multi-Dimensional Alert Thresholds
 
-Nên phân theo identity type, application criticality, action sensitivity, tenant classification, môi trường production/staging và mức độ có sẵn của evidence. Cùng 10 phút trễ có thể được xem là khác nhau với ứng dụng chỉ xem lịch nghỉ và ứng dụng cấp quyền root.
+Segment by identity type, application criticality, action sensitivity, tenant classification, production/staging environment, and evidence availability. A 10-minute delay means something very different for a leave-calendar app vs. a root-credential portal.
 
-## 20. Chất lượng dữ liệu, thiên lệch và quyền riêng tư
+## 20. Data Quality, Bias, and Privacy
 
-Một chương trình measurement có thể thất bại dù mọi biểu đồ đều có số nếu **cách thu thập hoặc diễn giải không đúng**.
+A measurement program can fail even with full charts if **collection or interpretation is flawed**.
 
-### 20.1. Chất lượng dữ liệu
+### 20.1. Data Quality
 
-| Vấn đề | Ví dụ | Cách xử lý |
+| Issue | Example | Mitigation |
 |---|---|---|
-| Thiếu mẫu số | Chỉ các app đã tích hợp tool xuất hiện trên dashboard | Dùng inventory độc lập, gắn cờ tài nguyên chưa quan sát |
-| Sự kiện trùng lặp | SCIM retry gửi 3 lần, tính thành 3 lần hoàn tất | Dedupe theo event_id và khóa idempotency |
-| Sai thứ tự | Grant cũ đến sau revoke mới | Version/effective_at, đối soát authoritative state |
-| Đồng hồ lệch | Log API chạy nhanh hơn IdP 4 phút | Đồng bộ thời gian, lưu source timestamps và sai số |
-| Missingness không ngẫu nhiên | App legacy rủi ro cao không gửi log | Báo riêng coverage và unknown, không bỏ qua |
-| Chỉ đo log thành công | Probe Deny không được gửi khi system lỗi | Ghi lỗi quan sát thành trạng thái unverified |
-| Trộn đơn vị đo | Phút nghiệp vụ với giờ làm việc, event-count với user-count | Data dictionary và công thức thống nhất |
-| Thay đổi schema | Field action đổi tên làm giảm số deny giả tạo | Version schema, regression tests của pipeline |
-| Goodhart/gaming | Nhóm giảm reported latency bằng cách chỉ tính SCIM ack | Review độc lập bằng probe ở data plane |
+| Missing denominator | Only tool-integrated apps appear on dashboards | Use independent inventory; flag unobserved resources |
+| Duplicate events | SCIM retries 3 times, counted as 3 completions | Dedupe by `event_id` and idempotency keys |
+| Out-of-order events | Old grant arrives after new revoke | Versioning/`effective_at`, reconcile authoritative state |
+| Clock skew | API logs run 4 minutes ahead of IdP | Sync clocks, record source timestamps and offsets |
+| Non-random missingness | High-risk legacy apps emit zero logs | Report coverage and unknown explicitly; never skip |
+| Measuring success logs only | Deny probes fail to emit during system outages | Record observation errors as unverified |
+| Mixing units | Business minutes vs. clock hours, event counts vs. user counts | Standardized data dictionary and formulas |
+| Schema changes | Renaming `action` field artificially drops deny counts | Version schemas; pipeline regression tests |
+| Goodhart / gaming | Team lowers reported latency by counting only SCIM acks | Independent reviews via data-plane probes |
 
-### 20.2. Các nguyên tắc privacy-by-design
+### 20.2. Privacy-by-Design Principles
 
-- Chỉ lưu **subject ID được quản trị**, không cần bản sao giấy tờ cá nhân, mật khẩu hay token để đo quyền.
-- Với phân tích hành vi, ưu tiên **aggregate và phân quyền truy cập**, tránh biến telemetry bảo mật thành theo dõi nhân viên ngoài mục đích đã phê duyệt.
-- Mã hóa và phân quyền lưu trữ event; giới hạn khả năng xem từng subject ở dashboard.
-- Có **retention** và cơ sở xử lý dữ liệu theo quy định nội bộ/pháp luật áp dụng.
-- Khi cần liên kết session, dùng session reference hoặc mã băm phù hợp, không ghi session cookie.
-- Chứng minh audit log không thể bị thay đổi tùy ý bởi chính principal có quyền vận hành hệ thống được kiểm toán.
+- Store only **governed subject IDs**; no ID-document scans, passwords, or tokens are needed to measure permissions.
+- For behavioral analytics, prefer **aggregates and access controls**, avoiding turning security telemetry into employee surveillance outside approved purposes.
+- Encrypt and permission-restrict event storage; limit per-subject views on dashboards.
+- Maintain **retention** and lawful processing grounds per internal/legal policy.
+- When linking sessions, use safe session references or hashes, never raw session cookies.
+- Prove audit logs cannot be arbitrarily modified by the same principals operating the audited systems.
 
-**Báo cáo Zero Trust IAM phải đủ dữ liệu để kiểm toán nhưng không tự tạo kho credential hoặc dữ liệu nhạy cảm mới.**
+**Zero Trust IAM reporting must hold enough data to audit without creating a new vault of credentials or sensitive payloads.**
 
-## 21. Phương pháp kiểm thử để hiệu chuẩn các metric
+## 21. Testing Method to Calibrate Metrics
 
-Đếm log không đủ, cần **active validation** với principal và tài nguyên thử nghiệm được ủy quyền. Mỗi test case phải nêu **input, action, expected decision, expected enforcement outcome và thời điểm**.
+Counting logs is not enough; run **active validation** using authorized test principals and resources. Every test case must state **input, action, expected decision, expected enforcement outcome, and timestamps**.
 
-| ID | Tình huống | Metric được kiểm tra | Kết quả cần quan sát |
+| ID | Scenario | Metric Tested | Outcome to Observe |
 |---|---|---|---|
-| T1 | User đúng role, ticket được giao cùng tenant | Verified enforcement coverage | Allow đúng dữ liệu |
-| T2 | Cùng user xem ticket tenant khác | Resource-level AuthZ | Deny không lộ dữ liệu |
-| T3 | JWT hợp lệ nhưng sai audience | Token validation correctness | Deny |
-| T4 | Mover xóa role, token cũ còn hạn | Mover revocation latency | API chặn quyền cũ trong SLA |
-| T5 | Leaver nhưng ứng dụng giữ local session | End-to-end Leaver coverage | Session cũ không còn truy cập |
-| T6 | SCIM báo success nhưng grant trực tiếp vẫn tồn tại | Desired–actual drift | Đối soát phát hiện, không tính completed |
-| T7 | JIT quyền admin hết TTL, kết nối còn mở | JIT expiry enforcement | Action admin tiếp theo bị từ chối |
-| T8 | PDP Deny nhưng backend tiếp tục ghi dữ liệu trong bản thử lỗi | Deny enforcement correctness | Test phải FAIL, tạo issue |
-| T9 | PDP Permit với nghĩa vụ mask PII | Obligation completion rate | Trường dữ liệu được mask đúng |
-| T10 | Device báo lost khi user còn token hợp lệ | Event-to-enforcement latency | Action nhạy cảm bị chặn |
-| T11 | Workload bị quarantine với token chưa hết hạn | Workload posture enforcement | API đích từ chối theo policy |
-| T12 | Staging workload yêu cầu token production | Workload federation policy | Issuer/subject/environment policy deny |
-| T13 | Pod không được phép thử kết nối DB | Segmentation effectiveness | CNI/mesh/DB chặn tương ứng |
-| T14 | Một allow-all NetworkPolicy khác còn tồn tại | Effective policy correctness | Test phát hiện bypass |
-| T15 | Event grant cũ đến sau revoke mới | State reconciliation correctness | Quyền không được hồi sinh |
-| T16 | PDP lỗi khi export nhạy cảm | Fail-safe correctness | Fail closed theo policy |
-| T17 | User Leaver có export job đang chờ | Async authorization coverage | Worker không phát hành dữ liệu trái ủy quyền |
-| T18 | Workload/service account đã retire nhưng key còn hạn | Credential revocation latency | Đường phụ bị chặn trong SLA |
-| T19 | Rollout policy mới không tới một PEP | Policy version consistency | Alert phát hiện version drift |
-| T20 | Nhập sai dữ liệu clock/duplicate vào metric pipeline | Measurement data quality | Không báo thành công sai; lỗi được đánh dấu |
+| T1 | Right-role user, assigned ticket, matching tenant | Verified enforcement coverage | Allow right data |
+| T2 | Same user views another tenant's ticket | Resource-level AuthZ | Deny without leaking data |
+| T3 | Valid JWT yet wrong audience | Token validation correctness | Deny |
+| T4 | Mover deletes role, old token unexpired | Mover revocation latency | API blocks old rights within SLA |
+| T5 | Leaver yet app retains local session | End-to-end Leaver coverage | Old session loses access |
+| T6 | SCIM reports success yet direct grant remains | Desired–actual drift | Reconciliation catches; never mark complete |
+| T7 | Admin JIT TTL expires, connection stays open | JIT expiry enforcement | Next admin action denied |
+| T8 | PDP Denies yet backend writes data in fault test | Deny enforcement correctness | Test must FAIL, file issue |
+| T9 | PDP Permits with PII masking obligation | Obligation completion rate | Data fields masked properly |
+| T10 | Device reported lost while user holds valid token | Event-to-enforcement latency | Sensitive actions blocked |
+| T11 | Workload quarantined with unexpired token | Workload posture enforcement | Target API denies per policy |
+| T12 | Staging workload requests production token | Workload federation policy | Issuer/subject/environment policy denies |
+| T13 | Disallowed pod tries connecting to DB | Segmentation effectiveness | CNI/mesh/DB blocks accordingly |
+| T14 | Another broad allow-all NetworkPolicy exists | Effective policy correctness | Test catches bypass |
+| T15 | Old grant event arrives after new revoke | State reconciliation correctness | Permission is not resurrected |
+| T16 | PDP fails during sensitive export | Fail-safe correctness | Fail closed per policy |
+| T17 | Leaver user has pending export job | Async authorization coverage | Worker does not release unauthorized data |
+| T18 | Retired workload/service account still has unexpired key | Credential revocation latency | Secondary path blocked within SLA |
+| T19 | New policy rollout misses one PEP | Policy version consistency | Alert detects version drift |
+| T20 | Bad clock/duplicate data fed to metric pipeline | Measurement data quality | Does not falsely report success; errors flagged |
 
-### Một vòng kiểm thử end-to-end cho Mover
+### An End-to-End Mover Test Cycle
 
-1. Tạo user thử nghiệm có role Support và quyền customer.export với phạm vi tenant A.
-2. Kiểm tra trước khi Mover: **allow đúng scope, deny tenant B**.
-3. Phát sự kiện Mover có thời điểm hiệu lực xác định; gỡ quyền Support theo workflow.
-4. Giữ lại một access token có thời hạn theo thiết kế thử để xác minh tác động.
-5. Thử API export tại các thời điểm theo lịch, ghi **last allow / first deny** và kết quả dữ liệu.
-6. Đối soát IdP, SCIM, app grant, policy version, session, token và mọi đường phụ có liên quan.
-7. Tính độ trễ đã xác minh và độ thiếu chắc chắn của phép quan sát; gắn evidence quality.
-8. Nếu một đường không thể kiểm tra, báo **unknown/unverified**, không tuyên bố thu hồi end-to-end thành công.
-9. Lập issue và đo lại sau khi sửa.
+1. Create a test user with Support role and `customer.export` scoped to tenant A.
+2. Verify pre-Mover: **allow matching scope, deny tenant B**.
+3. Emit a Mover event with defined effective time; remove Support rights via workflow.
+4. Retain an unexpired access token per test design to verify impact.
+5. Call the export API at scheduled intervals, recording **last allow / first deny** and data outputs.
+6. Reconcile IdP, SCIM, app grants, policy versions, sessions, tokens, and all relevant secondary paths.
+7. Compute verified latency and observation uncertainty; attach `evidence_quality`.
+8. If any path cannot be tested, report **unknown/unverified**—never claim end-to-end revocation succeeded.
+9. File issues and re-measure after fixes.
 
-Các phép thử phải sử dụng tài khoản và tài nguyên được phê duyệt, không cố truy cập trái phép hệ thống thật.
+Tests must use approved accounts and resources, never attempting unauthorized access against real production data.
 
-## 22. Tình huống thực hành: dashboard xanh nhưng quyền vẫn còn mở
+## 22. Practical Scenario: Green Dashboard Yet Access Remains Open
 
-### Bối cảnh
+### Context
 
-Một doanh nghiệp dùng HRIS làm nguồn JML, IdP/SSO để đăng nhập, SCIM đồng bộ CRM và Finance, API Gateway làm PEP, cùng một số workload chạy bằng service account.
+An enterprise uses HRIS as JML source, IdP/SSO for sign-in, SCIM syncing CRM and Finance, an API Gateway as PEP, and workloads running under service accounts.
 
-Báo cáo tháng:
+Monthly report:
 
-- “SSO coverage: 100%”.
-- “MFA enrollment: 99%”.
-- “SCIM success: 98%”.
-- “Access review completion: 100%”.
-- “Zero Trust score: 96/100”.
+- "SSO coverage: 100%".
+- "MFA enrollment: 99%".
+- "SCIM success: 98%".
+- "Access review completion: 100%".
+- "Zero Trust score: 96/100".
 
-Tuy nhiên, sự kiện sau xảy ra:
+However, the following occurs:
 
-| Thời điểm | Diễn biến |
+| Timestamp | Event |
 |---|---|
-| 09:00 | HRIS xác nhận nhân viên Bình chuyển từ Support sang Finance |
-| 09:01 | IdP gỡ group Support, thêm Finance |
-| 09:02 | Connector CRM nhận yêu cầu SCIM nhưng một tài khoản local vẫn giữ quyền customer.export |
-| 09:05 | Bình dùng token CRM phát lúc 08:30, vẫn được export tenant A |
-| 09:10 | API Gateway có PDP Deny nhưng export-worker nhận job từ queue và tạo file |
-| 09:20 | Link tải file được tạo dưới credential của service account dùng chung |
-| 10:00 | Token cũ hết hạn, nhưng link tải và local account chưa được xử lý |
-| 11:00 | Auditor phát hiện dashboard không có dữ liệu runtime của export-worker |
+| 09:00 | HRIS confirms employee Binh transferred from Support to Finance |
+| 09:01 | IdP removes Support group, adds Finance |
+| 09:02 | CRM connector receives SCIM request, yet a local account keeps `customer.export` |
+| 09:05 | Binh uses CRM token issued at 08:30, still exports tenant A |
+| 09:10 | API Gateway records PDP Deny, yet `export-worker` pulls a job from queue and writes a file |
+| 09:20 | File download link is generated under a shared service account credential |
+| 10:00 | Old token expires, yet download link and local account remain untouched |
+| 11:00 | Auditor discovers the dashboard has zero runtime data from `export-worker` |
 
-### Nhiệm vụ
+### Tasks
 
-1. Giải thích vì sao bốn chỉ số ban đầu **không chứng minh** Zero Trust IAM đã bảo vệ được dữ liệu khách hàng.
-2. Đề xuất ít nhất **sáu metric** và phân biệt control plane, decision plane, data plane.
-3. Với các thời điểm trong bảng, có thể báo cáo chính xác **revocation latency** là bao nhiêu không? Vì sao?
-4. Chỉ ra những **đường chưa được bao phủ** trong inventory và negative testing.
-5. Thiết kế một cảnh báo có owner/SLO/điều kiện rõ ràng để phát hiện đúng sự cố.
-6. Đề xuất kế hoạch cải tiến theo ba giai đoạn có thể kiểm chứng.
+1. Explain why the initial four metrics **do not prove** Zero Trust IAM protected customer data.
+2. Propose at least **six metrics**, separating control plane, decision plane, and data plane.
+3. With the timestamps in the table, can an exact **revocation latency** be reported? Why?
+4. Point out **uncovered paths** in inventory and negative testing.
+5. Design an alert with clear owner/SLO/conditions to catch this exact failure.
+6. Propose a three-phase verifiable improvement plan.
 
-### Lời giải tham khảo
+### Reference Solution
 
-**1. Bốn chỉ số chỉ đo quá trình/coverage.** SSO nói về cửa đăng nhập; MFA enrollment không bảo đảm mọi phiên hay hành động được kiểm tra; SCIM success không xác nhận local grant/token cũ; access review completion không chứng minh quyết định đã thực thi. “96/100” không có data dictionary và không phản ánh export-worker bị bypass.
+**1. The four metrics measure only process/coverage.** SSO covers the login door; MFA enrollment does not ensure every session or action is checked; SCIM success ignores local grants/old tokens; access review completion does not prove decisions were executed. "96/100" lacks a data dictionary and ignores the `export-worker` bypass.
 
-**2. Bộ metric bổ sung:**
+**2. Supplemental metrics:**
 
-- **Control plane:** Mover desired–actual drift; SCM/SCIM application-closure completeness; local account exception backlog.
-- **Decision plane:** policy-version consistency; PDP decision evidence completeness; revoked-role decision deny rate trên action mục tiêu.
-- **Data plane:** customer.export negative-test pass rate; end-to-end revocation latency; export job actor-authorization coverage; signed URL lifecycle coverage và số artifact phát hành sau mốc thu hồi.
+- **Control plane:** Mover desired–actual drift; SCIM application-closure completeness; local-account exception backlog.
+- **Decision plane:** policy-version consistency; PDP decision evidence completeness; revoked-role decision deny rate on target actions.
+- **Data plane:** `customer.export` negative-test pass rate; end-to-end revocation latency; export-job actor-authorization coverage; signed URL lifecycle coverage and count of artifacts released past revocation time.
 
-**3. Chưa thể kết luận một con số chính xác.** Từ log cho thấy request vẫn được allow lúc 09:05, export-worker tạo file lúc 09:10 và link tải tồn tại lúc 10:00. Không có bằng chứng rằng **mọi đường** bị chặn sau mốc này. Event phải ở trạng thái **not fully verified / SLA breached** nếu vượt hạn chính sách. Không thể báo latency bằng 2 phút chỉ vì IdP gỡ group lúc 09:01 hoặc SCIM nhận yêu cầu lúc 09:02.
+**3. Cannot report a single exact latency.** Logs show requests still allowed at 09:05, `export-worker` generating files at 09:10, and the download link surviving at 10:00. There is zero evidence **every path** was blocked past this point. The event must stay **not fully verified / SLA breached** if past policy deadline. Never report 2-minute latency just because IdP removed the group at 09:01 or SCIM accepted the call at 09:02.
 
-**4. Đường bị bỏ sót:** CRM local grant, JWT còn hạn, việc PEP Deny không được worker tuân thủ, queue authorization, signed URL và service account dùng chung. Cần liên kết actor Bình với tác vụ của worker, đồng thời bảo đảm principal của worker chỉ có quyền kỹ thuật tối thiểu.
+**4. Missed paths:** CRM local grant, unexpired JWT, worker ignoring PEP Deny, queue authorization, signed URLs, and shared service account. Link actor Binh to worker tasks while ensuring the worker principal holds only minimal technical rights.
 
-**5. Cảnh báo:** Khi Mover thu hồi customer.export, tạo tập tài nguyên/đường bắt buộc và deadline theo risk policy; nếu bất cứ đường nào còn allow hoặc chưa kiểm chứng khi gần/vượt deadline, gửi alert cho IAM Operations và Application Owner, escalation tới Security nếu hành động nhạy cảm còn sử dụng được. Alert phải giữ event ID, mốc hiệu lực, affected paths và evidence.
+**5. Alert:** When Mover revokes `customer.export`, generate the required resources/paths and risk-policy deadline; if any path still allows or remains unverified approaching/exceeding deadline, alert IAM Operations and Application Owner, escalating to Security if sensitive actions remain usable. Alerts must include event ID, effective time, affected paths, and evidence.
 
-**6. Ba giai đoạn cải tiến:**
+**6. Three improvement phases:**
 
-- **Đo đúng:** hoàn chỉnh inventory và event correlation; bổ sung runtime logs/probes cho CRM, worker, storage; không loại bỏ unverified.
-- **Chặn đúng:** kiểm quyền tại enqueue và trước worker side effect, thu hồi local grant và token/phiên, quản lý URL và tách service account.
-- **Xác minh liên tục:** regression tests T4/T6/T8/T17, dashboard end-to-end latency, policy drift, false deny và SLO alert theo criticality.
+- **Measure right:** complete inventory and event correlation; add runtime logs/probes for CRM, worker, storage; stop hiding unverified items.
+- **Block right:** check permissions on enqueue and prior to worker side effects, revoke local grants and tokens/sessions, govern URLs, and separate service accounts.
+- **Verify continuously:** regression tests T4/T6/T8/T17, dashboards for end-to-end latency, policy drift, false denies, and criticality-based SLO alerts.
 
-### Câu hỏi mở rộng
+### Extension Question
 
-Một ứng dụng SaaS không cung cấp khả năng kiểm tra token/phiên còn hiệu lực ngay tại API. Hãy phân biệt **“đích đã xác nhận deprovision”** với **“không còn khả năng sử dụng phiên cũ”**, đề xuất kiểm soát bù (ví dụ TTL, proxy, chặn kết nối hoặc quy trình chủ động phù hợp) và nêu cách báo cáo **giới hạn quan sát** thay vì hứa chắc không còn rủi ro.
+A SaaS application provides no API-level check for still-valid tokens/sessions. Distinguish **"target confirmed deprovision"** from **"old sessions can no longer be used,"** propose compensating controls (e.g., TTLs, proxies, connection blocking, or active procedures), and state how to report **observation limits** rather than promising zero remaining risk.
 
-## 23. Kế hoạch xây dựng chương trình đo lường theo giai đoạn
+## 23. Phased Plan to Build a Measurement Program
 
-Không cần đợi một data platform hoàn hảo mới bắt đầu, nhưng phải chọn **ít metric chất lượng cao, có owner và bằng chứng**.
+You do not need a perfect data platform to start, yet you must pick **a few high-quality metrics with owners and evidence**.
 
-### Giai đoạn A — Chuẩn hóa danh tính và phạm vi
+### Phase A — Standardize Identities and Scope
 
-- Xây inventory người dùng, nhà thầu, privileged principal, workload, ứng dụng và action nhạy cảm.
-- Ghi owner và phân loại rủi ro.
-- Thiết lập data dictionary cho JML effective time, entitlement, policy version và kết quả enforcement.
-- Xác định tập đường bắt buộc cho từng loại Leaver/Mover.
-- Chọn vài ứng dụng critical để làm thí điểm.
+- Build inventories of users, contractors, privileged principals, workloads, apps, and sensitive actions.
+- Record owners and risk classifications.
+- Establish a data dictionary for JML effective time, entitlements, policy versions, and enforcement outcomes.
+- Define required path sets for each Leaver/Mover type.
+- Pick a few critical applications to pilot.
 
-**Điều kiện hoàn tất:** có thể đếm được cả những tài nguyên **chưa tích hợp và chưa quan sát được**.
+**Definition of done:** you can count even resources **not yet integrated and not yet observed**.
 
-### Giai đoạn B — Liên kết sự kiện và đo từ data plane
+### Phase B — Correlate Events and Measure from the Data Plane
 
-- Kết nối HRIS/JML, IdP/SSO, SCIM, IAM role, PEP/PDP và audit API.
-- Xây correlation trên subject, event, action/resource và policy version.
-- Bổ sung negative probes theo tài nguyên/đường truy cập.
-- Tách observed deny, provisioned, inferred và unverified.
-- Công bố median/p95/p99 latency **kèm N**, backlog và các event chưa hoàn tất.
+- Connect HRIS/JML, IdP/SSO, SCIM, IAM roles, PEP/PDP, and API audits.
+- Build correlation across subject, event, action/resource, and policy version.
+- Add negative probes per resource/access path.
+- Separate observed deny, provisioned, inferred, and unverified.
+- Publish median/p95/p99 latencies **with N**, backlogs, and incomplete events.
 
-**Điều kiện hoàn tất:** có thể giải thích một Leaver đã được chặn ra sao, tại những hệ thống nào và mốc bằng chứng nào.
+**Definition of done:** you can explain how a Leaver was blocked, on which systems, and with which timestamped evidence.
 
-### Giai đoạn C — Dùng số liệu để điều khiển cải tiến
+### Phase C — Use Metrics to Drive Improvement
 
-- Thiết lập SLO theo criticality và on-call owner.
-- Giảm grant thường trực, đưa quyền cao sang JIT khi phù hợp.
-- Giảm decision/policy drift, sửa bypass ở worker và data layer.
-- Cải thiện runtime posture và event-to-enforcement latency.
-- Kiểm thử biến cố SCIM lỗi, token cũ, rủi ro thiết bị/workload và policy outage.
-- Đo cả false deny, UX remediation và hiệu suất của hệ thống.
+- Set criticality-based SLOs and on-call owners.
+- Shrink standing grants, shifting high privileges to JIT where suitable.
+- Reduce decision/policy drift; close worker and data-layer bypasses.
+- Improve runtime posture and event-to-enforcement latency.
+- Test SCIM failures, stale tokens, device/workload risk, and policy outages.
+- Measure false denies, remediation UX, and system performance.
 
-**Điều kiện hoàn tất:** không chỉ biết điểm yếu mà chứng minh được **trước/sau thay đổi** có giảm quyền tồn dư, bề mặt tấn công và lỗi chặn nhầm, với cách đo không đổi.
+**Definition of done:** not only spotting weak points, but proving **before/after changes** reduced residual access, attack surface, and false blocks using an unchanged measurement method.
 
-## 24. Checklist và tài liệu tham khảo
+## 24. Checklist and References
 
-### Checklist thiết kế metric
+### Metric Design Checklist
 
-- [ ] Mỗi metric có mô tả, owner, phân loại rủi ro, tử số/mẫu số, đơn vị và cửa sổ thời gian.
-- [ ] Tài nguyên/ứng dụng/identity chưa tích hợp được đưa vào coverage hoặc ngoại lệ có thể thấy.
-- [ ] JML dùng mốc hiệu lực đúng, phân biệt ingestion, provision, enforcement và verification.
-- [ ] Các trường hợp chưa có đủ bằng chứng được đánh dấu **unverified**, không tính là thành công.
-- [ ] Percentiles được công bố cùng cỡ mẫu và phương pháp tính.
-- [ ] Effective permissions bao gồm role kế thừa, grant trực tiếp và quyền ở ứng dụng đích.
-- [ ] Theo dõi token, local session, API key, service account, workload và đường truy cập phụ.
-- [ ] Verify explicitly được đo bằng authorization đúng cấp object/action/tenant, không chỉ MFA.
-- [ ] Least privilege đo quyền cao thường trực, JIT, scope và quyền hết hạn thực tế.
-- [ ] Assume breach có negative tests, reachability và containment latency.
-- [ ] PEP/PDP đo decision và **enforcement outcome**, kể cả obligation, bypass, cache/version drift.
-- [ ] SCIM success rate được phân biệt với application closure và data-plane revocation.
-- [ ] Device/workload posture có nguồn, thời điểm, freshness và phản ứng khi thay đổi.
-- [ ] Dashboard có alert gắn owner/SLO, không bị che bởi composite score.
-- [ ] Data pipeline xử lý duplicate, out-of-order, clock skew, schema change và missingness.
-- [ ] Audit không lưu password, token, private key hay dữ liệu cá nhân không cần thiết.
-- [ ] Có kiểm thử định kỳ và diễn tập lỗi nhằm **hiệu chuẩn độ tin cậy của metric**.
-- [ ] Từng chỉ số có hành động cải tiến và bằng chứng đánh giá lại sau khi sửa.
+- [ ] Every metric has description, owner, risk tier, numerator/denominator, unit, and time window.
+- [ ] Unintegrated resources/apps/identities appear in coverage or visible exceptions.
+- [ ] JML uses accurate effective timestamps, separating ingestion, provisioning, enforcement, and verification.
+- [ ] Cases lacking sufficient evidence are flagged **unverified**, never counted as successes.
+- [ ] Percentiles are published alongside sample size and calculation method.
+- [ ] Effective permissions include inherited roles, direct grants, and target-app permissions.
+- [ ] Track tokens, local sessions, API keys, service accounts, workloads, and secondary paths.
+- [ ] Verify explicitly is measured by object/action/tenant authorization, not MFA alone.
+- [ ] Least privilege tracks standing elevated rights, JIT, scope, and actual permission expiry.
+- [ ] Assume breach tracks negative tests, reachability, and containment latency.
+- [ ] PEP/PDP tracks decisions and **enforcement outcomes**, including obligations, bypasses, and cache/version drift.
+- [ ] SCIM success rate is distinguished from application closure and data-plane revocation.
+- [ ] Device/workload posture tracks source, timestamp, freshness, and change reactions.
+- [ ] Dashboards include owner/SLO-bound alerts, never obscured by composite scores.
+- [ ] Data pipelines handle duplicates, out-of-order events, clock skew, schema changes, and missingness.
+- [ ] Audits never store passwords, tokens, private keys, or unneeded personal data.
+- [ ] Periodic tests and failure drills **calibrate metric reliability**.
+- [ ] Every metric ties to improvement actions and post-fix re-evaluation evidence.
 
-### Từ khóa
+### Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Control plane** | Nơi thay đổi trạng thái danh tính, entitlement, phiên bản chính sách và provisioning |
-| **Data plane** | Nơi request thực tế được cho phép hoặc từ chối trên tài nguyên |
-| **PEP/PDP** | Điểm thực thi chính sách / thành phần quyết định theo chính sách |
-| **Verified enforcement** | Có bằng chứng rằng điểm truy cập thật sự thực thi allow/deny và nghĩa vụ |
-| **Effective permission** | Quyền có hiệu lực sau khi xét kế thừa, grant trực tiếp, policy và điều kiện |
-| **JML latency** | Thời gian từ Joiner/Mover/Leaver tới trạng thái truy cập mong muốn được xác nhận |
-| **Revocation latency** | Thời gian tới khi quyền phải thu hồi thực sự không còn sử dụng được trong phạm vi xác định |
-| **Residual access** | Quyền/phiên/token/key còn dùng được dù nhu cầu hoặc ủy quyền đã chấm dứt |
-| **SLO / SLA** | Mục tiêu mức dịch vụ / cam kết hoặc thỏa thuận mức dịch vụ |
-| **p50/p95/p99** | Phân vị của phân phối độ trễ hoặc một đại lượng; cần công bố phương pháp và mẫu |
-| **Drift** | Sai lệch giữa quyền/chính sách mong muốn và trạng thái thực tế |
-| **Unknown/unverified** | Thiếu bằng chứng để kết luận thành công hoặc thất bại |
-| **Negative test** | Phép thử yêu cầu bị cấm nhằm xác minh hệ thống thực sự từ chối |
-| **Blast radius** | Phạm vi tác động tiềm năng nếu một danh tính/credential bị xâm nhập |
-| **Right-censored** | Sự kiện chưa quan sát được thời điểm hoàn tất trong khoảng theo dõi |
-| **Data dictionary** | Bộ định nghĩa chuẩn về field, đơn vị, cách tính, nguồn và trách nhiệm |
+| **Control plane** | Where identity status, entitlements, policy versions, and provisioning change |
+| **Data plane** | Where live requests are allowed or denied on resources |
+| **PEP / PDP** | Policy enforcement point / policy decision component |
+| **Verified enforcement** | Evidence proving access points actually enforce allow/deny and obligations |
+| **Effective permission** | Net permissions after accounting for inheritance, direct grants, policies, and conditions |
+| **JML latency** | Time from Joiner/Mover/Leaver until desired access state is confirmed |
+| **Revocation latency** | Time until rights requiring revocation become genuinely unusable across defined scope |
+| **Residual access** | Rights/sessions/tokens/keys remaining usable despite ended need or authorization |
+| **SLO / SLA** | Service level objective / service level agreement or commitment |
+| **p50 / p95 / p99** | Percentiles of a latency or quantity distribution; declare method and sample size |
+| **Drift** | Divergence between desired rights/policies and actual state |
+| **Unknown / unverified** | Insufficient evidence to conclude success or failure |
+| **Negative test** | Test issuing a forbidden request to prove the system actually denies |
+| **Blast radius** | Potential impact scope if an identity/credential is compromised |
+| **Right-censored** | Event whose completion time has not yet been observed within the tracking window |
+| **Data dictionary** | Standardized definitions for fields, units, formulas, sources, and accountability |
 
-### Tài liệu tham khảo để học sâu
+### References for Deeper Study
 
-- **NIST SP 800-207 — Zero Trust Architecture:** nền tảng cho xác minh theo chính sách, hạn chế tin cậy ngầm, PEP/PDP và giám sát quyết định truy cập.
-- **NIST SP 800-53 — Security and Privacy Controls:** tham khảo các nhóm kiểm soát AC, IA, AU, CM, IR và hoạt động rà soát/kiểm toán.
-- **NIST SP 800-63 — Digital Identity Guidelines:** khái niệm xác minh danh tính, xác thực, phiên và mức bảo đảm.
-- **RFC 7643 / RFC 7644 — SCIM:** mô hình và giao thức đồng bộ user/group; cần phân biệt provisioning với authorization tại request.
-- **OpenID Connect và OAuth 2.0:** danh tính, access token, resource server, audience/scope và những giới hạn của token.
-- **OWASP API Security Top 10:** các lỗi ở cấp đối tượng/chức năng và kiểm tra end-to-end.
-- **Tài liệu kiểm toán/observability của IdP, cloud IAM, policy engine, service mesh và hệ thống API được sử dụng:** để xác định nguồn event, khả năng token revocation và semantics kết quả thực tế.
+- **NIST SP 800-207 — Zero Trust Architecture:** foundation for policy-based verification, limiting implicit trust, PEP/PDP, and monitoring access decisions.
+- **NIST SP 800-53 — Security and Privacy Controls:** reference AC, IA, AU, CM, IR control families and review/audit activities.
+- **NIST SP 800-63 — Digital Identity Guidelines:** identity proofing, authentication, session, and assurance concepts.
+- **RFC 7643 / RFC 7644 — SCIM:** user/group sync model and protocol; distinguish provisioning from request-time authorization.
+- **OpenID Connect and OAuth 2.0:** identities, access tokens, resource servers, audiences/scopes, and token limitations.
+- **OWASP API Security Top 10:** object-level/function-level flaws and end-to-end testing.
+- **Audit/observability documentation for your IdP, cloud IAM, policy engine, service mesh, and API platforms:** identify event sources, token revocation capabilities, and real outcome semantics.
 
-**Điểm cần nhớ:** Đo lường Zero Trust IAM có ý nghĩa khi chuyển từ báo cáo **“chúng ta đã cấp, đồng bộ hoặc khai báo policy”** sang bằng chứng **“đúng danh tính chỉ thực hiện được đúng hành động trên đúng tài nguyên, và khi quyền/ngữ cảnh thay đổi thì truy cập trái chính sách bị chặn trong thời hạn xác định”**. Hệ đo lường phải nêu được phạm vi quan sát, độ trễ, ngoại lệ, hiệu lực thực tế và giới hạn chưa thể chứng minh — đó là nền tảng để giảm quyền truy cập tồn dư qua toàn bộ vòng đời Joiner–Mover–Leaver.
+**Key takeaway:** Measuring Zero Trust IAM becomes meaningful when shifting from reporting **"we provisioned, synced, or declared policies"** to proving **"the right identity performs only the right action on the right resource, and when permissions/context change, unauthorized access is blocked within a defined deadline."** The measurement system must state observed scope, latencies, exceptions, real effectiveness, and what cannot yet be proven—forming the foundation for reducing residual access across the entire Joiner–Mover–Leaver lifecycle.

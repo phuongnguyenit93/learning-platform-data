@@ -1,41 +1,41 @@
-# Xử lý yêu cầu đồng thời trong quá trình làm mới
+# Handling Concurrent Requests During Refresh
 
-## 1. Vì sao refresh token dễ gặp race condition?
+## 1. Why Are Refresh Tokens Prone to Race Conditions?
 
-Access token thường có thời hạn ngắn. Khi access token hết hạn hoặc sắp hết hạn, client gửi refresh token tới authorization server để nhận access token mới và, tùy chính sách, một refresh token mới. Trong ứng dụng thực tế, nhiều request có thể cùng phát hiện access token hết hạn và đồng thời gọi refresh endpoint.
+Access tokens typically have short lifetimes. When an access token expires or is nearing expiration, the client sends a refresh token to the authorization server to obtain a new access token and, depending on policy, a new refresh token. In real applications, multiple requests can simultaneously detect an expired access token and call the refresh endpoint concurrently.
 
-Ví dụ một trang web tải hồ sơ, danh sách đơn hàng và thông báo cùng lúc. Ba request API đều nhận 401 vì access token đã hết hạn. Nếu mỗi request tự gọi refresh endpoint bằng cùng một refresh token, server có thể nhận ba yêu cầu gần như đồng thời.
+For example, a web page loads a profile, an order list, and notifications at once. All three API calls receive `401` because the access token has expired. If each request independently invokes the refresh endpoint using the same refresh token, the server may receive three nearly simultaneous requests.
 
-Với **refresh token rotation**, mỗi lần sử dụng refresh token hợp lệ sẽ phát hành token kế tiếp và vô hiệu hóa token cũ. Khi nhiều request cùng dùng token cũ:
+With **refresh token rotation**, each valid use of a refresh token issues a successor token and invalidates the old one. When multiple requests submit the old token concurrently:
 
-- Request đầu tiên có thể xoay token thành công.
-- Request thứ hai đến sau có thể thấy token cũ đã được sử dụng.
-- Server có thể coi lần sử dụng thứ hai là dấu hiệu replay và thu hồi cả token family.
-- Client có thể bị đăng xuất dù các request ban đầu đều xuất phát từ cùng một ứng dụng hợp lệ.
+- The first request may rotate the token successfully.
+- A slightly later second request sees that the old token was already used.
+- The server may treat the second usage as a replay signal and revoke the entire token family.
+- The client may be logged out even though all initial requests came from the same legitimate application.
 
-Đây là **race condition trong vòng đời token**. Thiết kế phải bảo đảm chỉ có một lần chuyển trạng thái hợp lệ, đồng thời xử lý được retry, mất phản hồi, nhiều tab, nhiều thiết bị và nhiều instance server.
+This is a **token-lifecycle race condition**. The design must guarantee a single valid state transition while also handling retries, lost responses, multiple tabs, multiple devices, and multiple server instances.
 
-Bài thuộc chương **Vòng đời token** của module **Security - JSON Web Token (JWT)**. Nội dung áp dụng chung cho OAuth 2.0/JWT và các hệ thống quản lý phiên, không phụ thuộc Java hay framework.
+This lesson belongs to the **Token Lifecycle** chapter of the **Security - JSON Web Token (JWT)** module. The concepts apply generally to OAuth 2.0/JWT and session management systems, independent of Java or any specific framework.
 
-## 2. Refresh token rotation và trạng thái của một token family
+## 2. Refresh Token Rotation and Token Family State
 
-### 2.1. Refresh token không nên là credential dùng vô hạn
+### 2.1. Refresh Tokens Should Not Be Unlimited-Use Credentials
 
-Refresh token có thời hạn dài hơn access token và có thể dùng để cấp access token mới. Nếu một refresh token bị đánh cắp và vẫn được chấp nhận nhiều lần, attacker có thể duy trì phiên truy cập trong thời gian dài.
+Refresh tokens live longer than access tokens and can mint new access tokens. If a refresh token is stolen and accepted repeatedly, an attacker can sustain a session indefinitely.
 
-Với **refresh token rotation**, mỗi lần refresh thành công sẽ:
+With **refresh token rotation**, each successful refresh will:
 
-1. Xác thực refresh token hiện tại.
-2. Đánh dấu token hiện tại đã được sử dụng/tiêu thụ.
-3. Cấp access token mới.
-4. Cấp refresh token kế tiếp.
-5. Liên kết token mới với cùng phiên hoặc token family.
+1. Validate the current refresh token.
+2. Mark the current token as used/consumed.
+3. Issue a new access token.
+4. Issue a successor refresh token.
+5. Link the new token to the same session or token family.
 
-Refresh token cũ không còn được dùng cho lần refresh tiếp theo. Nếu token cũ xuất hiện lại, đó có thể là dấu hiệu token bị sao chép và sử dụng đồng thời bởi hai bên.
+The old refresh token can no longer be used for subsequent refreshes. If the old token reappears, it may indicate the token was copied and used concurrently by two parties.
 
-### 2.2. Token family
+### 2.2. Token Family
 
-Một **token family** là chuỗi refresh token thuộc cùng một phiên đăng nhập hoặc cùng một lần cấp quyền. Mỗi token mới là hậu duệ của token trước:
+A **token family** is the chain of refresh tokens belonging to a single login session or authorization grant. Each new token is a descendant of its predecessor:
 
 ~~~text
 Family F-123
@@ -44,36 +44,36 @@ Family F-123
    consumed          consumed          consumed
 ~~~
 
-Token family thường được gắn với subject, client/application, phiên đăng nhập hoặc thiết bị, thời điểm tạo, thời hạn tối đa và trạng thái hiện tại.
+A token family is typically tied to a subject, client/application, login session or device, creation time, maximum lifetime, and current status.
 
-Tách family theo phiên hoặc thiết bị giúp thu hồi đúng phạm vi. Nếu người dùng đăng nhập trên điện thoại và máy tính, replay ở phiên điện thoại không nhất thiết phải đăng xuất máy tính, trừ khi chính sách yêu cầu thu hồi toàn bộ phiên.
+Separating families per session or device helps scope revocations properly. If a user is logged in on both a phone and a desktop, replay on the phone session need not log out the desktop unless policy mandates global revocation.
 
-### 2.3. State machine
+### 2.3. State Machine
 
-Trạng thái của một refresh token:
+States of a single refresh token:
 
-| Trạng thái | Ý nghĩa | Có được refresh? |
+| State | Meaning | Eligible for refresh? |
 | --- | --- | --- |
-| ACTIVE | Token hiện tại còn hiệu lực và chưa sử dụng | Có, nếu mọi kiểm tra khác đạt |
-| CONSUMED | Đã dùng để tạo token kế tiếp | Không |
-| REVOKED | Bị thu hồi chủ động hoặc do sự cố | Không |
-| EXPIRED | Đã hết thời hạn | Không |
+| ACTIVE | Current token is valid and unused | Yes, if all other checks pass |
+| CONSUMED | Already used to mint a successor token | No |
+| REVOKED | Explicitly revoked or invalidated by an incident | No |
+| EXPIRED | Past its expiration timestamp | No |
 
-Trạng thái family:
+Family states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| ACTIVE | Phiên còn hoạt động và có thể refresh |
-| REVOKED | Phiên bị thu hồi; mọi refresh token trong family đều không được dùng |
-| EXPIRED | Đã vượt thời hạn tối đa của phiên |
+| ACTIVE | Session is active and eligible for refresh |
+| REVOKED | Session is revoked; no refresh tokens in the family may be used |
+| EXPIRED | Exceeded maximum session lifetime |
 
-Một token có thể còn hạn theo claim `exp` nhưng đã ở trạng thái CONSUMED hoặc REVOKED. Vì vậy, chữ ký JWT hợp lệ và thời hạn chưa hết không đủ để chứng minh refresh token còn được phép sử dụng.
+A token can still be unexpired per its `exp` claim yet already be `CONSUMED` or `REVOKED`. Hence, a valid JWT signature and future `exp` are never enough to prove a refresh token is still permitted.
 
-## 3. Race condition điển hình
+## 3. Typical Race Conditions
 
-### 3.1. Hai request cùng dùng một refresh token
+### 3.1. Two Requests Submitting the Same Refresh Token
 
-Giả sử client đang giữ RT-0. Hai request A và B được gửi gần như cùng lúc:
+Suppose a client holds RT-0. Two requests A and B fire nearly simultaneously:
 
 ~~~text
 Client                 Authorization Server
@@ -82,20 +82,20 @@ Client                 Authorization Server
   |                             |
   |---- refresh(RT-0) ---------->|
   |                             |
-  |                       A kiểm tra RT-0
-  |                       B kiểm tra RT-0
-  |                       A phát hành RT-1
-  |                       B cũng phát hành RT-2?
+  |                       A checks RT-0
+  |                       B checks RT-0
+  |                       A issues RT-1
+  |                       B also issues RT-2?
   |                             |
   |<--- access-1, RT-1 ----------|
   |<--- access-2, RT-2 ----------|
 ~~~
 
-Nếu server chỉ đọc trạng thái token rồi mới cập nhật mà không có thao tác nguyên tử, cả A và B có thể cùng thấy RT-0 đang active. Kết quả là hai token kế tiếp được tạo ra từ cùng một token cha. Điều này phá vỡ giả định single-use và khiến server không biết nhánh nào là nhánh hợp lệ.
+If the server reads token status and updates it afterward without atomicity, both A and B can observe RT-0 as active. Two successor tokens are minted from the same parent, breaking the single-use guarantee and leaving the server uncertain which branch is legitimate.
 
-### 3.2. Race sau khi server đã rotation
+### 3.2. Race After the Server Has Rotated
 
-Một triển khai khác có thể xử lý A trước:
+Another implementation might serialize A ahead of B:
 
 ~~~text
 RT-0 ACTIVE
@@ -105,34 +105,34 @@ RT-0 ACTIVE
     +-- Request B: sees RT-0 already consumed
 ~~~
 
-Nếu chính sách reuse detection nghiêm ngặt, B có thể làm cả family bị thu hồi. Cách này phát hiện replay tốt, nhưng có thể gây false positive khi A và B thực chất là hai request hợp lệ của cùng client.
+Under strict reuse detection, B can trigger revocation of the entire family. While this catches replay effectively, it produces false positives when A and B were both legitimate requests from the same client.
 
-### 3.3. Phản hồi bị mất sau khi server đã commit
+### 3.3. Lost Response After Server Commit
 
-Một race khó xử lý hơn:
+An even trickier race:
 
-1. Client gửi refresh bằng RT-0.
-2. Server đánh dấu RT-0 consumed, tạo RT-1 và commit transaction.
-3. Server gửi phản hồi chứa RT-1.
-4. Mạng bị ngắt hoặc client timeout trước khi nhận được phản hồi.
-5. Client vẫn chỉ biết RT-0.
-6. Client retry bằng RT-0.
+1. Client sends a refresh using RT-0.
+2. Server marks RT-0 consumed, creates RT-1, and commits the transaction.
+3. Server sends the response carrying RT-1.
+4. The network drops or the client times out before receiving the response.
+5. Client still knows only RT-0.
+6. Client retries with RT-0.
 
-Từ góc nhìn server, lần retry giống hệt một lần replay token đã dùng. Nhưng từ góc nhìn client, đây chỉ là retry của một giao dịch đã thành công mà phản hồi bị mất.
+From the server's viewpoint, the retry looks identical to replaying a spent token. From the client's viewpoint, it is simply retrying an operation whose successful outcome was lost in transit.
 
-Nếu server thu hồi family ngay lập tức, phiên hợp lệ có thể bị hủy. Nếu server luôn chấp nhận token cũ, attacker có thể lợi dụng cửa sổ đó. Thiết kế cần phân biệt **duplicate request có thể chứng minh** với **replay không thể tin cậy**.
+If the server revokes the family immediately, a valid session dies. If the server blindly accepts old tokens, attackers gain a replay window. Designs must distinguish **provable duplicate requests** from **untrusted replays**.
 
-### 3.4. Nhiều tab hoặc nhiều tiến trình client
+### 3.4. Multiple Tabs or Multiple Client Processes
 
-Race có thể xuất hiện khi nhiều tab cùng mở ứng dụng, nhiều component cùng xử lý 401, một request nền refresh trong lúc người dùng thao tác, ứng dụng desktop/mobile có nhiều worker, service worker và trang chính cùng gọi API, hoặc hai thiết bị dùng chung một refresh token.
+Races occur when multiple browser tabs stay open, multiple UI components handle `401` simultaneously, a background job refreshes during user activity, desktop/mobile apps run multiple workers, a service worker and main page call APIs concurrently, or two devices share one refresh token.
 
-Không nên giả định mỗi phiên đăng nhập chỉ có một request refresh tại một thời điểm nếu client chưa có cơ chế điều phối.
+Never assume a login session has only one active refresh request at a time unless the client explicitly coordinates them.
 
-## 4. Vì sao kiểm tra rồi cập nhật riêng rẽ không an toàn?
+## 4. Why Separate Check-Then-Act Is Unsafe
 
-### 4.1. Mẫu check-then-act có race
+### 4.1. Racy Check-Then-Act Pattern
 
-Logic sau không an toàn khi có nhiều request:
+The following logic is unsafe under concurrency:
 
 ~~~text
 token = database.find(refreshTokenId)
@@ -144,11 +144,11 @@ if token.status == ACTIVE:
     return successor
 ~~~
 
-Hai request có thể cùng đọc ACTIVE trước khi request nào kịp cập nhật. Việc đọc và chuyển trạng thái phải được bảo vệ bằng một thao tác nguyên tử hoặc transaction có mức cô lập và khóa phù hợp.
+Two requests can both read `ACTIVE` before either writes. Reading and transitioning state must be protected by an atomic operation or transaction with appropriate isolation and locking.
 
-### 4.2. Mutex trong một instance là chưa đủ
+### 4.2. Single-Instance Mutexes Are Not Enough
 
-Một mutex trong bộ nhớ có thể tuần tự hóa request trên cùng tiến trình. Nhưng nếu hệ thống có nhiều instance:
+An in-memory mutex serializes requests within a single process. However, in multi-instance deployments:
 
 ~~~text
               Load Balancer
@@ -160,19 +160,19 @@ Một mutex trong bộ nhớ có thể tuần tự hóa request trên cùng ti�
                Shared Database
 ~~~
 
-Lock A và lock B không chia sẻ trạng thái. Hai request có thể đi vào hai instance khác nhau và cùng refresh một token. Cơ chế đồng bộ phải có hiệu lực trên toàn bộ instance, thường dựa vào database hoặc hệ thống điều phối phân tán.
+Lock A and Lock B share no state. Two requests routed to different instances can refresh the same token concurrently. Synchronization must span all instances, typically via the database or a distributed coordinator.
 
-### 4.3. Distributed lock không tự giải quyết mọi vấn đề
+### 4.3. Distributed Locks Do Not Automatically Solve Everything
 
-Distributed lock có thể hữu ích, nhưng cần xử lý lease hết hạn khi request vẫn đang chạy, client giữ lock bị pause, lock được cấp lại khi request cũ vẫn tiếp tục, mạng phân vùng và node không đồng bộ.
+Distributed locks can help, but must handle lease expiration while a request is still running, GC pauses on the lock holder, lock re-granting while an older request continues, network partitions, and unsynchronized nodes.
 
-Nếu dùng distributed lock, cần lease có giới hạn, fencing token hoặc cơ chế kiểm tra phiên bản để ngăn chủ sở hữu lock cũ ghi đè trạng thái mới. Database vẫn nên có điều kiện cập nhật nguyên tử và ràng buộc duy nhất làm lớp bảo vệ cuối cùng.
+When using distributed locks, pair bounded leases with fencing tokens or version checks so a stale lock holder cannot overwrite newer state. The database should still enforce conditional atomic updates and uniqueness constraints as the final line of defense.
 
-## 5. Đồng bộ phía client: chỉ một refresh đang chạy
+## 5. Client-Side Synchronization: Single In-Flight Refresh
 
-### 5.1. Single-flight refresh
+### 5.1. Single-Flight Refresh
 
-Client nên gom các request refresh đồng thời thành một thao tác duy nhất:
+Clients should coalesce concurrent refresh attempts into a single operation:
 
 ~~~text
 API request A ----\
@@ -186,43 +186,43 @@ API request C ----/                              |
                     retry A                  retry B             retry C
 ~~~
 
-Khi nhiều API request cùng nhận 401 do access token hết hạn:
+When multiple API requests receive `401` due to an expired access token:
 
-1. Request đầu tiên tạo một refresh operation.
-2. Các request khác chờ cùng operation đó.
-3. Client chỉ gửi một refresh request.
-4. Khi refresh thành công, cập nhật credential mới một lần.
-5. Các request đang chờ được retry bằng access token mới.
-6. Chỉ retry request gốc khi có thể bảo đảm thao tác chưa được thực hiện hoặc request có idempotency protection riêng.
-7. Mỗi request gốc chỉ retry có giới hạn; không tạo vòng lặp 401 vô hạn.
+1. The first request initiates a single refresh operation.
+2. Subsequent requests await that same in-flight operation.
+3. The client dispatches only one refresh call.
+4. Once refresh succeeds, update stored credentials once.
+5. Replay waiting requests using the new access token.
+6. Only retry original requests if confirmed unexecuted or protected by their own idempotency keys.
+7. Cap per-request retries to prevent infinite `401` loops.
 
-Đây thường được gọi là **single-flight**, **refresh deduplication** hoặc **request coalescing**.
+This pattern is commonly called **single-flight**, **refresh deduplication**, or **request coalescing**.
 
-### 5.2. Đồng bộ giữa nhiều tab
+### 5.2. Cross-Tab Synchronization
 
-Trong trình duyệt, các tab có thể phối hợp bằng BroadcastChannel, Web Locks API, SharedWorker, service worker hoặc cơ chế điều phối phiên phía server.
+In browsers, tabs can coordinate via `BroadcastChannel`, the Web Locks API, `SharedWorker`, service workers, or server-side session coordination.
 
-Không gửi refresh token thô qua BroadcastChannel hoặc message bus chỉ để đồng bộ. Nếu token được lưu trong cookie HttpOnly, JavaScript không đọc được giá trị cookie; các tab có thể điều phối trạng thái refresh mà không cần trao đổi giá trị cookie.
+Never broadcast raw refresh tokens over `BroadcastChannel` or message buses solely for synchronization. If tokens live in `HttpOnly` cookies, JavaScript cannot read cookie values anyway; tabs can coordinate refresh state without exchanging token values.
 
-Các tab cũng cần đồng bộ trạng thái access token và kết quả refresh. Một tab đã refresh thành công nên thông báo rằng credential đã thay đổi để tab khác không tiếp tục dùng access token cũ. Thông điệp chỉ nên chứa trạng thái hoặc phiên bản credential, không chứa refresh token.
+Tabs should also synchronize access token state and refresh outcomes. A tab that finishes refreshing should notify other tabs that credentials updated so they stop using stale access tokens. Messages should carry only status or credential version, never raw refresh tokens.
 
-Local storage không phải mutex an toàn tuyệt đối: thao tác đọc/ghi có thể đua nhau và không cung cấp transaction compare-and-swap đáng tin cậy cho mọi tình huống. Không lưu refresh token dài hạn trong localStorage chỉ để giải quyết đồng bộ.
+`localStorage` is not a safe mutex: reads and writes race and lack reliable compare-and-swap transactions across all scenarios. Never store long-lived refresh tokens in `localStorage` merely to simplify tab synchronization.
 
-### 5.3. Đồng bộ trên mobile/desktop
+### 5.3. Synchronization on Mobile/Desktop
 
-Ứng dụng có nhiều worker hoặc tiến trình nên có một refresh coordinator theo từng session/account. Các thao tác cần refresh được xếp hàng hoặc cùng chờ một operation. Khi credential đổi, các request đang chờ dùng phiên bản mới.
+Applications with multiple workers or background processes should maintain a per-session/per-account refresh coordinator. Operations needing renewal queue behind or await one active operation. When credentials update, waiting requests pick up the new version.
 
-Nếu ứng dụng hỗ trợ nhiều tài khoản, khóa điều phối phải gắn với đúng session/account; không để refresh của tài khoản A chặn hoặc ghi đè credential của tài khoản B.
+If an application supports multiple accounts, lock scoping must match the exact session/account; never let Account A's refresh block or overwrite Account B's credentials.
 
-### 5.4. Client coordination chỉ là lớp giảm race
+### 5.4. Client Coordination Is Only a Race-Reduction Layer
 
-Client có thể crash, bị kill, mất mạng hoặc bị attacker bỏ qua hoàn toàn. Một client tùy biến cũng có thể gửi nhiều refresh request song song. Vì vậy single-flight ở client cải thiện trải nghiệm và giảm tải, nhưng **server vẫn phải bảo đảm rotation nguyên tử**.
+Clients can crash, be killed, drop connectivity, or be bypassed entirely by attackers. A custom client can also fire parallel refresh requests intentionally. Thus, client single-flight improves UX and lowers load, but **the server must still guarantee atomic rotation**.
 
-## 6. Xử lý nguyên tử ở server
+## 6. Atomic Server-Side Handling
 
-### 6.1. Mục tiêu của transaction
+### 6.1. Transaction Objectives
 
-Một lần refresh thành công cần được xem là một chuyển trạng thái duy nhất:
+A successful refresh must execute as a single state transition:
 
 ~~~text
 PRECONDITION:
@@ -243,11 +243,11 @@ POSTCONDITION:
   old token cannot be used again as a new refresh
 ~~~
 
-Nếu bất kỳ thao tác nào thất bại, transaction phải rollback toàn bộ thay đổi liên quan. Không được đánh dấu token cũ consumed rồi thất bại khi lưu token mới mà không có cơ chế phục hồi.
+If any step fails, the transaction must roll back all related mutations. Never mark an old token consumed and fail inserting the new token without a clean recovery path.
 
-### 6.2. Conditional update / compare-and-swap
+### 6.2. Conditional Update / Compare-and-Swap
 
-Một cách phổ biến là chỉ cho phép chuyển trạng thái nếu token vẫn đang active:
+A common approach transitions status only if the token is still active:
 
 ~~~sql
 UPDATE refresh_tokens
@@ -260,17 +260,17 @@ WHERE token_id = :token_id
   AND expires_at > CURRENT_TIMESTAMP;
 ~~~
 
-Server kiểm tra số dòng được cập nhật:
+The server inspects the affected row count:
 
-- Đúng một dòng: request đã giành quyền tiêu thụ token.
-- Không dòng nào: token không còn active, không tồn tại, sai family hoặc đã hết hạn.
-- Nhiều hơn một dòng: vi phạm invariant dữ liệu; dừng xử lý và báo lỗi nghiêm trọng.
+- Exactly one row: this request won consumption rights.
+- Zero rows: token is inactive, missing, wrong family, or expired.
+- More than one row: data invariant violation; abort and raise a critical error.
 
-Việc tạo successor và cập nhật family phải nằm trong cùng transaction. Không gửi token mới cho client trước khi transaction commit thành công.
+Creating the successor and updating the family must occur in the same transaction. Never return the new token to the client until the transaction commits successfully.
 
-### 6.3. Transaction và khóa bản ghi
+### 6.3. Transactions and Row Locking
 
-Một lựa chọn khác là khóa bản ghi token/family trong transaction:
+Another approach locks the token/family records inside a transaction:
 
 ~~~text
 BEGIN TRANSACTION
@@ -287,46 +287,46 @@ update family.current_token_id
 COMMIT
 ~~~
 
-Khóa phải được lấy trên đúng tài nguyên đại diện cho family hoặc token hiện tại. Mọi đường ghi trạng thái refresh phải tuân thủ cùng quy tắc; nếu một đường code bỏ qua lock, race vẫn có thể xảy ra.
+Locks must target the authoritative resource representing the family or current token. Every code path writing refresh state must follow the same locking rule; if one path bypasses the lock, races return.
 
-Mức cô lập transaction và cơ chế khóa phụ thuộc database. Cần kiểm tra hành vi thật khi hai transaction cùng cập nhật một token, bao gồm deadlock, serialization failure và retry transaction.
+Transaction isolation levels and locking semantics depend on the database. Test real behavior when two transactions update the same token concurrently, including deadlocks, serialization failures, and transaction retries.
 
-### 6.4. Ràng buộc dữ liệu ở database
+### 6.4. Database Data Constraints
 
-Ngoài logic ứng dụng, dùng constraint để bảo vệ invariant:
+Beyond application logic, enforce invariants via database constraints:
 
-- Mỗi token ID là duy nhất.
-- Một token chỉ có tối đa một successor.
-- Một family chỉ có một token current/active theo mô hình dữ liệu đã chọn.
-- Quan hệ parent-child không tạo chu trình.
-- Token successor phải thuộc cùng family và đúng session/client.
-- Trạng thái consumed không thể quay lại active bằng thao tác thông thường.
+- Every token ID is unique.
+- Each token has at most one successor.
+- Each family has only one current/active token per the chosen data model.
+- Parent-child links cannot form cycles.
+- A successor token must belong to the same family and matching session/client.
+- `CONSUMED` state cannot revert to `ACTIVE` under normal operations.
 
-Constraint cụ thể có thể là unique index, foreign key, check constraint hoặc thiết kế bảng phù hợp. Không chỉ dựa vào một câu điều kiện ở tầng ứng dụng.
+Implement these with unique indexes, foreign keys, check constraints, or table designs rather than relying solely on application `if` statements.
 
-### 6.5. Thứ tự tạo token và commit
+### 6.5. Ordering Token Generation and Commit
 
-Server thường cần tạo giá trị refresh token mới trước khi lưu hash/identifier của nó. Một trình tự an toàn:
+The server often needs the new refresh token value before computing its stored hash/identifier. A safe sequence:
 
-1. Tạo token successor ngẫu nhiên hoặc ký JWT successor theo policy.
-2. Tính hash/identifier cần lưu.
-3. Trong transaction, atomically consume token cũ, insert successor và cập nhật family.
+1. Generate the random successor token or sign a successor JWT per policy.
+2. Compute the hash/identifier to persist.
+3. Inside the transaction, atomically consume the old token, insert the successor, and update the family.
 4. Commit.
-5. Chỉ sau commit mới gửi access token và refresh token mới về client.
+5. Send the new access token and refresh token to the client only after commit.
 
-Nếu commit thất bại, không gửi token successor. Nếu commit thành công nhưng response bị mất, xử lý bằng idempotency/recovery policy; không tạo một successor thứ hai tùy tiện.
+If commit fails, never send the successor. If commit succeeds but the response is lost, handle via idempotency/recovery policy rather than arbitrarily creating a second successor.
 
-Với thao tác ký qua KMS/HSM từ xa, cân nhắc tạo chữ ký trước transaction để không giữ lock trong thời gian gọi mạng. Token chưa được gửi ra ngoài nên có thể bị bỏ đi nếu transaction không thắng. Cần tránh để token được ký nhưng trạng thái lưu trữ không thể commit rồi lại bị client nhận.
+When signing via remote KMS/HSM, consider signing outside the transaction so network calls do not hold database locks. Unsent tokens can simply be discarded if the transaction loses the race. Ensure a signed token whose state failed to commit is never returned to a client.
 
-Có thể tạo trước candidate successor và access token, sau đó transaction chỉ persist candidate của request thắng. Candidate của request thua phải bị loại bỏ và không được trả cho client. Nếu token được tạo trước transaction, không được xem việc tạo chữ ký là bằng chứng rotation đã thành công; điểm thành công vẫn là commit trạng thái.
+Candidate successors and access tokens may be generated ahead of the transaction, persisting only the winning request's candidate while discarding losers. Never treat signature generation as proof rotation succeeded; success occurs only at state commit.
 
-## 7. Xử lý duplicate request và idempotency
+## 7. Handling Duplicate Requests and Idempotency
 
-### 7.1. Idempotency có tác dụng gì?
+### 7.1. What Does Idempotency Achieve?
 
-Một request refresh có thể thành công ở server nhưng client không nhận được phản hồi. Nếu client gửi lại đúng thao tác, server cần biết đây là retry của cùng một operation hay một lần sử dụng lại token cũ độc lập.
+A refresh request can succeed on the server while the client misses the response. If the client resends the same operation, the server needs to tell whether this is a retry of that operation or an independent reuse of an old token.
 
-**Idempotency key** là định danh do client tạo cho một operation refresh. Server lưu kết quả theo khóa đó trong phạm vi session/client và một thời gian giới hạn. Khi nhận lại cùng operation, server có thể trả lại kết quả đã ghi nhận thay vì xoay token lần nữa.
+An **idempotency key** is a client-generated identifier for one refresh operation. The server stores the result keyed to that operation within the session/client scope for a bounded period. When the same operation arrives again, the server can return the recorded outcome instead of rotating again.
 
 ~~~http
 POST /oauth/token HTTP/1.1
@@ -336,87 +336,87 @@ Idempotency-Key: 7f4c...unique-operation-id
 grant_type=refresh_token&refresh_token=<RT-0>
 ~~~
 
-Header minh họa; idempotency key không phải chuẩn bắt buộc của OAuth token endpoint và cần được định nghĩa trong hợp đồng riêng giữa client/server.
+Illustrative header; idempotency keys are not a mandatory OAuth token-endpoint standard and must be defined in a private client/server contract.
 
-### 7.2. Idempotency key không phải bằng chứng xác thực
+### 7.2. Idempotency Keys Are Not Authentication Proofs
 
-Attacker có thể tự tạo idempotency key. Vì vậy, không được chỉ dựa vào key này để trả lại credential mới. Operation phải được ràng buộc với refresh token cũ hợp lệ, client/session phù hợp, sender constraint nếu có, dấu vân tay request và thời hạn lưu idempotency result ngắn.
+Attackers can invent idempotency keys too. Therefore, never return fresh credentials based on the key alone. Bind the operation to the valid old refresh token, matching client/session, sender constraints if any, request fingerprint, and a short idempotency retention window.
 
-Nếu cùng một idempotency key được dùng với refresh token khác, client khác hoặc request có tham số khác, phải từ chối và ghi nhận bất thường.
+If the same idempotency key is submitted with a different refresh token, different client, or mismatched parameters, reject and log an anomaly.
 
-Idempotency key chỉ giúp nhận diện một operation đã được ghi nhận; nó không chứng minh người gửi là client hợp lệ. Với bearer refresh token, nếu attacker đánh cắp được cả token và thông tin operation cần thiết, server có thể không phân biệt được retry của client thật với replay của attacker. Sender-constrained token hoặc proof-of-possession giúp tăng khả năng phân biệt, nhưng vẫn phải có policy xử lý trường hợp không thể chứng minh nguồn gửi.
+An idempotency key merely identifies a previously recorded operation; it does not prove the caller is the legitimate client. With bearer refresh tokens, if an attacker steals both the token and the operation metadata, the server cannot tell a genuine retry from an attacker replay. Sender-constrained tokens or proof-of-possession improve differentiation, though policies must still cover unprovable origins.
 
-### 7.3. Trả lại cùng kết quả sau retry
+### 7.3. Returning the Same Outcome on Retry
 
-Để trả lại cùng refresh token successor sau khi response bị mất, server phải có cách khôi phục chính xác kết quả đã phát hành. Nếu chỉ lưu hash của successor, server không thể dựng lại raw token.
+To return the identical successor refresh token after a lost response, the server must be able to recover the exact issued outcome. Storing only a one-way hash of the successor prevents reconstructing the raw token.
 
-Một số lựa chọn:
+Options include:
 
-1. Lưu response credential đã mã hóa bằng khóa server, với thời gian sống ngắn và quyền truy cập rất hạn chế.
-2. Dùng cơ chế token có thể tái tạo an toàn từ dữ liệu operation đã lưu, nếu thiết kế mật mã và quản lý khóa chứng minh được tính an toàn.
-3. Không trả lại token cũ; yêu cầu reauthentication khi kết quả refresh không thể khôi phục.
+1. Persist the encrypted response credential under a server-managed key with short retention and tightly restricted access.
+2. Use a token design safely reconstructible from persisted operation state, if cryptographic design and key management prove secure.
+3. Refuse to replay the old token; require re-authentication when the refresh outcome cannot be recovered.
 
-Không lưu refresh token thô trong bảng idempotency hoặc log chỉ để tiện retry. Nếu lưu response mã hóa, phải bảo vệ encryption key, giới hạn retention và xóa dữ liệu sau khi cửa sổ retry kết thúc.
+Never store plaintext refresh tokens in idempotency tables or logs merely for retry convenience. If encrypting responses, protect encryption keys, cap retention, and purge data once the retry window closes.
 
-### 7.4. Ràng buộc fingerprint của request
+### 7.4. Binding the Request Fingerprint
 
-Server có thể lưu fingerprint gồm client ID, family/session ID, token ID cũ, idempotency key, loại grant, tham số liên quan và sender key thumbprint nếu có.
+The server can compute a fingerprint combining client ID, family/session ID, old token ID, idempotency key, grant type, relevant parameters, and sender key thumbprint if present.
 
-Không đưa raw refresh token vào log hoặc dùng nó trực tiếp làm idempotency key. Fingerprint phải được tạo an toàn, tránh lộ credential và không cho phép va chạm phạm vi giữa các client.
+Never log raw refresh tokens or use raw tokens directly as idempotency keys. Build fingerprints securely without leaking credentials or risking cross-client scope collisions.
 
-Client ID thường là định danh công khai, không phải bằng chứng xác thực. Không dùng riêng client ID, IP address hoặc User-Agent để kết luận hai request đến từ cùng một client đáng tin cậy.
+Client IDs are typically public identifiers, not authentication proofs. Never rely solely on client ID, IP address, or User-Agent to conclude two requests came from the same trusted client.
 
-### 7.5. Thời gian lưu idempotency result
+### 7.5. Retention Window for Idempotency Results
 
-Thời gian này phải đủ cho retry mạng hợp lệ nhưng không dài vô hạn. Ví dụ, hệ thống có thể chọn cửa sổ vài chục giây hoặc vài phút dựa trên timeout/retry của client. Con số cụ thể là policy triển khai, không phải giá trị chuẩn áp dụng cho mọi hệ thống.
+Retention must cover legitimate network retries without lasting indefinitely. For instance, systems may choose tens of seconds or a few minutes aligned with client timeouts and retry budgets. Exact numbers are implementation policy, not universal standards.
 
-Sau khi cửa sổ kết thúc, operation cũ không được tạo successor mới; token cũ vẫn consumed và chính sách reuse detection được áp dụng.
+Once the window expires, the old operation cannot return the successor; the old token stays consumed and normal reuse detection applies.
 
-### 7.6. Hai request đồng thời dùng cùng idempotency key
+### 7.6. Two Concurrent Requests Sharing an Idempotency Key
 
-Hai request retry có thể đến cùng lúc trước khi operation record được tạo. Cả hai transaction đều có thể chưa nhìn thấy bản ghi idempotency. Vì vậy, thao tác lưu operation result cũng cần bảo vệ bằng unique constraint, ví dụ trên cặp client/family và hash của operation key.
+Two retry requests can arrive simultaneously before an operation record exists, so neither transaction sees it yet. Guard operation-result creation with a unique constraint as well, such as on `(client/family, operation_key_hash)`.
 
-Một cách xử lý:
+One approach:
 
-1. Cả hai request xác thực và tính cùng request fingerprint.
-2. Mỗi request thử tạo operation record trong transaction.
-3. Unique constraint chỉ cho một transaction tạo bản ghi.
-4. Transaction thắng thực hiện rotation và lưu response đã bảo vệ.
-5. Transaction thua rollback phần xử lý trùng, đọc lại operation record đã commit.
-6. So khớp fingerprint, client/session binding và sender proof; nếu khớp thì trả lại cùng kết quả trong cửa sổ idempotency.
+1. Both requests authenticate and compute the same request fingerprint.
+2. Each attempts to insert the operation record inside a transaction.
+3. The unique constraint lets only one transaction create the record.
+4. The winner performs rotation and stores the protected response.
+5. The loser rolls back duplicate work and reads the committed operation record.
+6. Match fingerprint, client/session binding, and sender proof; if aligned within the idempotency window, return the same result.
 
-Nếu request thua không tìm thấy operation record sau khi transaction thắng rollback, nó có thể thử lại theo giới hạn. Không để hai transaction cùng tạo hai successor chỉ vì cùng một operation key.
+If the loser still finds no operation record because the winner rolled back, it may retry within bounds. Never allow two transactions to mint two successors for the same operation key.
 
-## 8. Grace period: lợi ích và rủi ro
+## 8. Grace Periods: Benefits and Risks
 
-### 8.1. Grace period là gì?
+### 8.1. What Is a Grace Period?
 
-Một số hệ thống cho phép token cũ được gửi lại trong một khoảng ngắn sau rotation để giảm false positive do request đồng thời hoặc response bị mất. Đây thường được gọi là **grace period** hoặc overlap window.
+Some systems accept an old token briefly after rotation to reduce false positives from concurrent requests or lost responses. This is commonly called a **grace period** or overlap window.
 
-Grace period có thể cải thiện trải nghiệm khi nhiều request cùng được gửi trước khi client nhận token mới, response refresh bị trễ/mất hoặc nhiều tab chưa kịp đồng bộ credential.
+Grace periods can smooth UX when multiple requests fire before the client saves the new token, responses arrive late/drop, or multiple tabs have not synchronized credentials.
 
-### 8.2. Vì sao grace period nguy hiểm nếu quá rộng?
+### 8.2. Why Overly Broad Grace Periods Are Dangerous
 
-Nếu token cũ vẫn được chấp nhận tùy ý trong một khoảng thời gian, attacker có token bị đánh cắp cũng có thể sử dụng nó trong cửa sổ đó. Nếu mỗi lần dùng token cũ lại tạo một successor mới, server có thể tạo nhiều nhánh token family.
+If an old token remains arbitrarily usable for a period, an attacker holding a stolen copy can exploit it during that window. And if each use mints a brand-new successor, the server forks multiple token family branches.
 
-Do đó, grace period không nên đơn giản có nghĩa là “chấp nhận token cũ thêm một lúc”. Cần xác định có trả lại cùng successor hay tạo token mới, request được ràng buộc với client/session thế nào, có idempotency key hoặc sender proof không, số lần retry tối đa và cách ghi nhận reuse.
+Therefore, a grace period must never mean simply "keep accepting the old token for a while." Explicitly specify whether it returns the identical successor or mints a new one, how requests bind to client/session, whether idempotency keys or sender proofs are required, retry caps, and how reuse is logged.
 
-### 8.3. Các chính sách thường gặp
+### 8.3. Common Policies
 
-| Chính sách | Hành vi | Đánh đổi |
+| Policy | Behavior | Trade-off |
 | --- | --- | --- |
-| Strict single-use | Lần đầu thành công; lần sau dùng token cũ bị xem là reuse | Bảo mật đơn giản, dễ false positive với concurrency/retry |
-| Idempotent retry | Cùng operation đã nhận diện được trả lại cùng kết quả | Trải nghiệm tốt hơn; cần lưu kết quả nhạy cảm an toàn |
-| Bounded grace | Cho phép retry giới hạn trong cửa sổ ngắn và có ràng buộc | Giảm lỗi mạng nhưng mở thêm cửa sổ replay |
-| Reauthentication | Không thể xác định kết quả; yêu cầu đăng nhập lại | An toàn và đơn giản, nhưng tăng ma sát người dùng |
+| Strict single-use | First call succeeds; any later use of old token flags reuse | Simpler security, prone to concurrency/retry false positives |
+| Idempotent retry | Recognized duplicate operation returns identical outcome | Better UX; requires securely persisting sensitive outcomes |
+| Bounded grace | Permits limited retries within a narrow bound window | Absorbs network glitches, widens replay window slightly |
+| Reauthentication | Outcome indeterminate; require fresh login | Safe and simple, adds user friction |
 
-Không có grace period mặc định phù hợp mọi hệ thống. Nếu chọn grace, phải coi đó là quyết định rủi ro có chủ đích và kiểm thử replay.
+No default grace period suits all systems. If adopted, treat it as an explicit risk decision and test thoroughly against replay.
 
-## 9. Reuse detection và thu hồi token family
+## 9. Reuse Detection and Revoking Token Families
 
-### 9.1. Phát hiện refresh token đã bị dùng lại
+### 9.1. Detecting Reused Refresh Tokens
 
-Với rotation nghiêm ngặt, server ghi nhận token cũ đã consumed. Nếu token đó được trình bày lại ngoài một operation duplicate hợp lệ đã được nhận diện, đây có thể là dấu hiệu token bị sao chép.
+Under strict rotation, the server records old tokens as consumed. If an old token reappears outside a recognized valid duplicate operation, it may indicate token cloning.
 
 ~~~text
 RT-0 --valid refresh--> RT-1
@@ -430,188 +430,188 @@ RT-0 --valid refresh--> RT-1
       revoke family F
 ~~~
 
-Server có thể thu hồi family để ngăn cả attacker và client hợp lệ tiếp tục dùng các hậu duệ của token bị lộ. Hành động này gây gián đoạn phiên nhưng hạn chế khả năng attacker giữ quyền sau khi bị phát hiện.
+The server can revoke the family to block both the attacker and the legitimate client from using descendants of the exposed token. While disruptive to the session, it stops attackers from retaining access once detected.
 
-### 9.2. Không phải mọi duplicate đều chứng minh token bị đánh cắp
+### 9.2. Not Every Duplicate Proves Token Theft
 
-Hai request cùng xuất phát từ một client có thể tạo ra cùng dấu hiệu với attacker replay. Các tín hiệu giúp phân biệt gồm operation đã ghi nhận, client/session và sender key, retry window, dấu thời gian và proof-of-possession nếu có.
+Two requests from the same legitimate client look identical to an attacker replay. Differentiating signals include recorded operations, client/session and sender keys, retry windows, timing, and proof-of-possession where supported.
 
-IP address hoặc User-Agent không phải bằng chứng danh tính chắc chắn: chúng có thể thay đổi, bị chia sẻ hoặc bị giả mạo. Không dùng riêng chúng làm căn cứ duy nhất để miễn reuse detection.
+IP addresses and User-Agents are not reliable identity proofs: they change, are shared, or can be spoofed. Never rely solely on them to waive reuse detection.
 
-### 9.3. Thu hồi family
+### 9.3. Revoking the Family
 
-Khi xác định replay đáng tin cậy:
+When credible replay is detected:
 
-1. Đánh dấu family là revoked một cách nguyên tử.
-2. Không cho phép refresh từ bất kỳ token nào trong family.
-3. Ghi nhận sự kiện bảo mật và thời điểm phát hiện.
-4. Vô hiệu hóa session liên quan theo chính sách.
-5. Thông báo cho người dùng hoặc yêu cầu đăng nhập lại khi phù hợp.
-6. Điều tra nguồn lộ token và xem xét các phiên khác.
+1. Atomically mark the family revoked.
+2. Block refreshes from any token in the family.
+3. Log the security event and detection timestamp.
+4. Invalidate associated sessions per policy.
+5. Notify the user or prompt for re-login as appropriate.
+6. Investigate the leak vector and inspect other sessions.
 
-Nếu token family được tách theo thiết bị, có thể thu hồi riêng family bị ảnh hưởng. Nếu chính sách sự cố yêu cầu mức cao hơn, có thể thu hồi tất cả phiên của subject.
+If token families are scoped per device, revoke only the affected family. If incident policy warrants broader containment, revoke all sessions of the subject.
 
-### 9.4. Access token đã cấp vẫn có thể còn hiệu lực
+### 9.4. Previously Issued Access Tokens May Remain Valid
 
-Thu hồi refresh token family không tự động làm một access JWT stateless đã phát hành trở nên vô hiệu. Access token có thể tiếp tục được chấp nhận đến `exp` nếu resource server chỉ xác minh chữ ký và claims cục bộ.
+Revoking a refresh token family does not automatically invalidate already issued stateless JWT access tokens. Access tokens stay valid until `exp` if resource servers verify only local signatures and claims.
 
-Các biện pháp giới hạn thời gian ảnh hưởng:
+Controls to bound impact:
 
-- Access token có TTL ngắn.
-- Resource server kiểm tra session/family status hoặc denylist khi cần thu hồi tức thì.
-- Dùng introspection hoặc một cơ chế revocation state được chia sẻ.
-- Với hệ thống phù hợp, ràng buộc token với sender key để giảm khả năng sử dụng token bị đánh cắp.
+- Keep access token TTLs short.
+- Check session/family status or denylists at resource servers when fast revocation is required.
+- Use introspection or shared revocation state.
+- Bind tokens to sender keys where supported to limit stolen bearer replay.
 
-Chọn mức độ kiểm tra trạng thái online dựa trên yêu cầu thu hồi, độ trễ, khả năng chịu lỗi và chi phí vận hành.
+Select online state-checking granularity based on revocation SLAs, latency budgets, fault tolerance, and operational cost.
 
-## 10. JWT refresh token và trạng thái phía server
+## 10. JWT Refresh Tokens and Server-Side State
 
-### 10.1. Chữ ký JWT không ngăn sử dụng lại
+### 10.1. JWT Signatures Do Not Prevent Reuse
 
-Một refresh JWT có thể chứa `jti`, `sub`, `iss`, `aud`, `exp` và thông tin session/family. Chữ ký chứng minh token do issuer ký và chưa bị sửa, nhưng không chứng minh token chưa từng được dùng.
+A refresh JWT can carry `jti`, `sub`, `iss`, `aud`, `exp`, and session/family metadata. The signature proves the issuer signed it and nobody altered it, not that it has never been spent.
 
-Để rotation và reuse detection có hiệu lực, server cần trạng thái phía server hoặc cơ chế đồng bộ tương đương:
+For rotation and reuse detection to work, the server requires server-side state or equivalent synchronization:
 
-- Lưu `jti`/token identifier và trạng thái active/consumed/revoked.
-- Lưu family/session ID và token hiện tại.
-- Ghi nhận quan hệ parent-successor.
-- Thực hiện chuyển trạng thái nguyên tử.
+- Persist `jti`/token identifiers and `active`/`consumed`/`revoked` status.
+- Persist family/session IDs and the current active token.
+- Record parent-successor links.
+- Execute atomic state transitions.
 
-Nếu không lưu trạng thái đã dùng, hai request đồng thời có thể cùng xác minh JWT hợp lệ và tạo hai successor. Một hệ thống hoàn toàn stateless không thể tự biết token đã được tiêu thụ ở request trước.
+Without persisted usage state, two concurrent requests can both verify a valid JWT and mint two successors. A purely stateless server cannot know a token was already spent earlier.
 
-### 10.2. Opaque refresh token
+### 10.2. Opaque Refresh Tokens
 
-Một lựa chọn là refresh token opaque, ngẫu nhiên, không chứa claims đọc được:
+One option is an opaque, random refresh token carrying no readable claims:
 
 ~~~text
 client receives: random high-entropy token
 server stores: hash(token), family_id, status, expiry, successor_id
 ~~~
 
-Server tra hash để tìm trạng thái và xoay token. Vì token opaque không tự mang claims, mọi thông tin phiên được tra từ kho trạng thái. Token phải đủ ngẫu nhiên để không thể đoán; hash của token entropy cao có thể được lưu thay cho giá trị thô.
+The server hashes incoming tokens to look up state and rotate. Because opaque tokens carry no claims, all session data lives in the state store. Tokens must be random enough to be unguessable; hashes of high-entropy tokens can safely be stored instead of raw values.
 
-### 10.3. Lựa chọn lưu token identifier hay hash toàn token
+### 10.3. Storing Token Identifiers vs. Full-Token Hashes
 
-Với refresh JWT, có thể lưu `jti` hoặc hash của toàn bộ token:
+For refresh JWTs, you can store `jti` or a hash of the full token:
 
-- Lưu `jti` giúp tra cứu nhanh nhưng phải bảo đảm `jti` ngẫu nhiên/duy nhất và token không thể bị giả mạo.
-- Lưu hash toàn token giúp đối chiếu chính xác credential được trình bày và tránh lưu token thô.
-- Có thể kết hợp `jti`, family ID và hash để đáp ứng audit/rotation.
+- Storing `jti` allows fast lookup, provided `jti` is random/unique and tokens cannot be forged.
+- Storing a full-token hash verifies the exact credential presented while avoiding storing raw tokens.
+- Combining `jti`, family ID, and hash can support both auditing and rotation.
 
-Không lưu raw refresh token trong database nếu không có lý do rõ ràng và cơ chế bảo vệ tương xứng. Nếu cần trả lại cùng successor sau retry, lưu response mã hóa trong kho idempotency riêng có retention ngắn.
+Never store raw refresh tokens in databases without compelling justification and commensurate protections. If returning the identical successor on retry, keep encrypted responses in a dedicated short-retention idempotency store.
 
-## 11. Hệ thống phân tán và nhiều vùng dữ liệu
+## 11. Distributed Systems and Multi-Region Deployments
 
-### 11.1. Read replica có thể làm hỏng quyết định refresh
+### 11.1. Read Replicas Can Break Refresh Decisions
 
-Nếu request A cập nhật token ở primary nhưng request B đọc trạng thái từ read replica chưa đồng bộ, B có thể vẫn thấy token active. Khi đó B có thể cố refresh lần nữa.
+If Request A updates a token on the primary while Request B reads from a lagging read replica, B may still observe the token as active and attempt a second refresh.
 
-Đối với quyết định single-use, việc đọc trạng thái hiện tại phải có tính nhất quán đủ mạnh. Không dùng dữ liệu eventual-consistent làm căn cứ duy nhất để tiêu thụ token.
+Single-use decisions require sufficiently strong read consistency for current state. Never base token consumption solely on eventually consistent reads.
 
-### 11.2. Nhiều region
+### 11.2. Multiple Regions
 
-Nếu cùng một token family có thể được refresh ở nhiều region, cần một cơ chế đảm bảo chỉ một region thắng:
+If the same token family can refresh across multiple regions, enforce a mechanism guaranteeing only one region wins:
 
-- Ghi trạng thái family vào datastore có consistency phù hợp.
-- Partition/route family về một region chủ sở hữu.
-- Dùng transaction hoặc compare-and-swap toàn cục.
-- Có quy tắc xử lý khi region mất kết nối hoặc failover.
+- Write family state to a datastore with appropriate consistency.
+- Partition/route each family to an owning home region.
+- Use global transactions or compare-and-swap.
+- Define clear rules for regional disconnects and failovers.
 
-Nếu hai region độc lập đều có thể ghi ACTIVE -> CONSUMED mà không đồng bộ, mỗi region có thể phát hành successor khác nhau.
+If two independent regions can both transition `ACTIVE -> CONSUMED` without synchronization, each region can mint conflicting successors.
 
-### 11.3. Không dùng timestamp làm khóa đồng bộ
+### 11.3. Never Use Timestamps as Synchronization Keys
 
-Timestamp, thời điểm request hoặc thứ tự đến từ các máy khác nhau không đủ để quyết định request nào thắng. Đồng hồ có thể lệch và hai request có thể cùng timestamp.
+Timestamps, request arrival times, or machine clocks cannot decide race winners. Clocks drift and two requests can share identical timestamps.
 
-Dùng version/sequence tăng đơn điệu, transaction hoặc compare-and-swap trên trạng thái authoritative. Đồng hồ phục vụ kiểm tra thời hạn và audit, không thay thế cơ chế loại trừ tương tranh.
+Use monotonic versions/sequences, transactions, or compare-and-swap on authoritative state. Clocks exist for expiration checks and auditing, not concurrency exclusion.
 
-### 11.4. Eventual consistency cho dữ liệu phụ, không cho quyền tiêu thụ
+### 11.4. Eventual Consistency for Auxiliary Data, Never Consumption Rights
 
-Analytics, audit stream hoặc notification có thể được xử lý bất đồng bộ. Nhưng quyết định token còn active và việc consume token phải có một điểm commit có tính nhất quán rõ ràng.
+Analytics, audit streams, and notifications can process asynchronously. However, deciding whether a token is active and consuming it must have a clearly consistent commit point.
 
-Có thể phát event sau commit qua transactional outbox để đồng bộ cache, metrics và notification. Không phát sự kiện “rotation thành công” trước khi transaction chính commit.
+Post-commit events can publish via a transactional outbox to update caches, metrics, and notifications. Never emit "rotation succeeded" events before the primary transaction commits.
 
-## 12. Sender-constrained refresh token
+## 12. Sender-Constrained Refresh Tokens
 
-### 12.1. Ràng buộc token với client
+### 12.1. Binding Tokens to Clients
 
-Sender-constrained token gắn quyền sử dụng token với khóa hoặc chứng thư của client. Ví dụ:
+Sender-constrained tokens tie usage rights to a client's key or certificate, such as:
 
-- Mutual TLS client certificate.
+- Mutual TLS client certificates.
 - Demonstrating Proof-of-Possession (DPoP).
 
-Khi refresh request đến, server xác minh token và bằng chứng client sở hữu khóa tương ứng. Điều này giảm nguy cơ attacker chỉ đánh cắp chuỗi refresh token rồi sử dụng từ client khác.
+On refresh, the server validates both the token and proof the client possesses the bound key. This reduces the risk of an attacker stealing just the refresh token string and using it from another host.
 
-### 12.2. Sender constraint không thay thế rotation
+### 12.2. Sender Constraints Do Not Replace Rotation
 
-Sender constraint không giải quyết mọi race:
+Sender constraints do not eliminate all races:
 
-- Cùng client hợp lệ vẫn có thể gửi hai request đồng thời.
-- Một thiết bị bị xâm nhập có thể bị lộ cả token và khóa proof.
-- Retry sau khi mất response vẫn cần idempotency hoặc recovery policy.
-- Server vẫn cần trạng thái family và atomic transition để ngăn hai successor.
+- The same legitimate client can still fire two concurrent requests.
+- A compromised device can leak both the token and the proof key.
+- Lost-response retries still need idempotency or recovery policies.
+- The server still needs family state and atomic transitions to prevent forked successors.
 
-Do đó sender constraint là lớp giảm replay từ bên ngoài; rotation và đồng bộ vẫn cần thiết.
+Thus, sender constraints mitigate external replay while rotation and synchronization remain essential.
 
-### 12.3. Ràng buộc idempotency với proof key
+### 12.3. Binding Idempotency to Proof Keys
 
-Nếu dùng idempotent retry, có thể yêu cầu operation duplicate phải gắn với cùng sender key thumbprint. Một request cùng idempotency key nhưng proof key khác không được tự động nhận lại successor credential.
+With idempotent retries, require duplicate operations to match the same sender key thumbprint. A request carrying the same idempotency key under a different proof key must not receive the successor credential.
 
-Không coi IP address hoặc User-Agent là sender constraint. Chúng không chứng minh client đang sở hữu khóa bí mật.
+Never treat IP addresses or User-Agents as sender constraints; neither proves cryptographic key possession.
 
-## 13. Xử lý timeout, retry và trạng thái không xác định
+## 13. Handling Timeouts, Retries, and Unknown Outcomes
 
-### 13.1. Phân biệt thất bại trước và sau commit
+### 13.1. Distinguishing Pre-Commit vs. Post-Commit Failures
 
-Client thường không biết server đã commit hay chưa khi request timeout:
+Clients often cannot tell whether the server committed before a request timed out:
 
-| Trạng thái thực tế | Client quan sát | Cách xử lý |
+| Actual State | Client Observation | Handling |
 | --- | --- | --- |
-| Server chưa xử lý | Timeout hoặc mất kết nối | Có thể retry cùng operation theo policy |
-| Server đã xử lý và commit, response mất | Timeout hoặc mất kết nối | Retry phải được nhận diện idempotent hoặc dùng recovery flow |
-| Server xử lý nhưng transaction rollback | Timeout/lỗi | Retry có thể được phép vì token cũ vẫn active |
+| Server never processed | Timeout or dropped connection | Safe to retry the same operation per policy |
+| Server committed, response lost | Timeout or dropped connection | Retry must match idempotency or use recovery flow |
+| Server processed, transaction rolled back | Timeout or error | Retry may be allowed since old token stays active |
 
-Không nên coi mọi timeout là “server chưa làm gì”. Đây là lỗi phổ biến dẫn đến refresh token reuse ngoài ý muốn.
+Never assume every timeout means "the server did nothing." That common misconception causes accidental refresh token reuse.
 
-### 13.2. Retry cùng operation
+### 13.2. Retrying the Same Operation
 
-Khi client retry:
+When a client retries:
 
-- Dùng lại cùng idempotency key cho cùng operation.
-- Không tạo operation ID mới cho mỗi lần retry mạng.
-- Giữ nguyên client/session binding và proof key.
-- Áp dụng số lần retry và thời hạn hữu hạn.
-- Không retry vô hạn khi server trả lỗi token đã bị thu hồi.
+- Reuse the exact same idempotency key for that operation.
+- Never mint a fresh operation ID for each network retry.
+- Preserve the same client/session binding and proof key.
+- Enforce bounded retry counts and timeouts.
+- Stop retrying immediately if the server reports the token was revoked.
 
-Nếu server không hỗ trợ idempotency/recovery, client có thể phải yêu cầu đăng nhập lại khi kết quả refresh không xác định. Đây là lựa chọn rõ ràng hơn việc thử dùng token cũ nhiều lần.
+If the server lacks idempotency/recovery support, clients may need to prompt re-login on indeterminate refresh results—preferable to hammering with an old token.
 
-### 13.3. Tránh retry mọi lỗi
+### 13.3. Avoid Retrying Every Error
 
-Phân biệt:
+Distinguish errors carefully:
 
-- Timeout/network failure: có thể retry theo idempotency policy.
-- `invalid_grant` do token expired/revoked/consumed: không retry mù quáng.
-- Client authentication failure: không lặp refresh với cùng credential sai.
-- Server unavailable: backoff có giới hạn, giữ trạng thái session chưa xác định.
-- Policy denial/reuse detected: dừng refresh và xử lý phiên theo hướng dẫn server.
+- Timeout/network failure: retryable under idempotency policy.
+- `invalid_grant` from expired/revoked/consumed token: never retry blindly.
+- Client authentication failure: never loop with the same bad credentials.
+- Server unavailable: bounded backoff, keep session state indeterminate.
+- Policy denial / reuse detected: halt refreshing and handle session per server guidance.
 
-Không để interceptor tự động refresh lại chính refresh endpoint hoặc tạo vòng lặp retry khi access token mới vẫn bị từ chối.
+Never let an HTTP interceptor auto-refresh the refresh endpoint itself or spin in retry loops when newly issued access tokens are still rejected.
 
-## 14. Ví dụ thiết kế luồng refresh an toàn
+## 14. Example Secure Refresh Flow Design
 
-### 14.1. Dữ liệu trạng thái tối thiểu
+### 14.1. Minimal State Schema
 
-Một mô hình dữ liệu minh họa:
+Illustrative data model:
 
-| Bản ghi | Trường chính | Mục đích |
+| Record | Key Fields | Purpose |
 | --- | --- | --- |
-| Token family | family_id, subject_id, client_id, status, current_token_id, version, expires_at | Trạng thái phiên |
-| Refresh token | token_id, family_id, token_hash, status, issued_at, expires_at, consumed_at, successor_id | Trạng thái từng refresh token |
-| Idempotency operation | client_id, family_id, operation_key_hash, request_fingerprint, result_ciphertext, expires_at | Khôi phục response duplicate |
+| Token family | `family_id`, `subject_id`, `client_id`, `status`, `current_token_id`, `version`, `expires_at` | Session state |
+| Refresh token | `token_id`, `family_id`, `token_hash`, `status`, `issued_at`, `expires_at`, `consumed_at`, `successor_id` | Individual refresh token state |
+| Idempotency operation | `client_id`, `family_id`, `operation_key_hash`, `request_fingerprint`, `result_ciphertext`, `expires_at` | Duplicate response recovery |
 
-Đây là mô hình khái niệm. Có thể dùng schema khác nếu vẫn bảo đảm cùng invariant và tính nguyên tử.
+Conceptual model; other schemas are fine if they preserve the same invariants and atomicity.
 
-### 14.2. Pseudocode phía server
+### 14.2. Server-Side Pseudocode
 
 ~~~text
 function refresh(request):
@@ -671,11 +671,11 @@ function refresh(request):
     return accessToken and successor
 ~~~
 
-Mã giả rút gọn để minh họa transaction; triển khai phải xử lý rollback, uniqueness conflict, serialization failure, lock timeout và lỗi mã hóa response. Nếu operation key đã tồn tại nhưng fingerprint hoặc client binding khác, không trả credential cũ.
+Abbreviated pseudocode illustrating transactions; production code must handle rollbacks, uniqueness conflicts, serialization failures, lock timeouts, and response encryption errors. If an operation key exists with a different fingerprint or client binding, never return the old credential.
 
-Nếu thao tác tạo operation record và transaction refresh bị tranh chấp, unique constraint phải quyết định một request thắng. Request còn lại cần đọc lại operation result sau khi transaction thắng commit. Khi token đã consumed mà không có operation hợp lệ tương ứng, áp dụng reuse detection theo policy; không tự động coi đó là retry an toàn.
+If creating the operation record races with another refresh transaction, a unique constraint must pick one winner. The losing request reads the winning operation result after commit. If a token is already consumed without a matching valid operation, trigger reuse detection per policy rather than assuming a safe retry.
 
-### 14.3. Pseudocode phía client
+### 14.3. Client-Side Pseudocode
 
 ~~~text
 function getValidAccessToken():
@@ -699,11 +699,11 @@ function getValidAccessToken():
         clearRefreshOperation()
 ~~~
 
-Client chỉ cần một refresh operation đang chạy cho cùng session. Khi trạng thái không xác định, phải dùng cùng operation ID để retry nếu server hỗ trợ; không tự tạo nhiều refresh operation độc lập.
+The client needs only one active refresh operation per session. When outcomes are unknown, retry with the exact same operation ID if supported by the server rather than spawning independent refresh operations.
 
-Khi retry request nghiệp vụ sau refresh, cần xét riêng tính idempotent của request đó. Một POST tạo đơn hàng hoặc chuyển tiền có thể đã được xử lý dù client không nhận được response. Dùng idempotency key riêng cho thao tác nghiệp vụ hoặc chỉ retry khi server chứng minh request trước chưa thực hiện; không dùng idempotency key của refresh để bảo đảm tính duy nhất cho API nghiệp vụ.
+When retrying business requests after refresh, evaluate business-level idempotency separately. A `POST` creating an order or transferring funds may already have executed even if the response dropped. Use separate idempotency keys for business actions or retry only when non-execution is proven; never reuse the refresh idempotency key to deduplicate business APIs.
 
-### 14.4. Sequence diagram
+### 14.4. Sequence Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -711,163 +711,163 @@ sequenceDiagram
     participant A as API
     participant AS as Authorization Server
     participant DB as State Store
-    C->>A: Request 1 với access token hết hạn
+    C->>A: Request 1 with expired access token
     A-->>C: 401
-    C->>A: Request 2 với access token hết hạn
+    C->>A: Request 2 with expired access token
     A-->>C: 401
-    Note over C: Single-flight gộp hai yêu cầu refresh
+    Note over C: Single-flight coalesces two refresh attempts
     C->>AS: Refresh RT-0 + operation key
-    AS->>DB: Transaction consume RT-0, create RT-1
-    DB-->>AS: Commit thành công
-    AS-->>C: Access token mới + RT-1
-    C->>A: Retry Request 1 và 2 với access token mới
-    A-->>C: Kết quả API
+    AS->>DB: Transaction consumes RT-0, creates RT-1
+    DB-->>AS: Commit succeeded
+    AS-->>C: New access token + RT-1
+    C->>A: Retry Request 1 and 2 with new access token
+    A-->>C: API responses
 ~~~
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Mistakes and Fixes
 
-| Lỗi | Nguyên nhân | Hậu quả | Cách xử lý |
+| Mistake | Cause | Consequence | Fix |
 | --- | --- | --- | --- |
-| Mỗi API request tự refresh | Không có single-flight | Nhiều request cùng dùng RT cũ | Gộp refresh operation ở client |
-| Check active rồi update riêng | Không có atomic transition | Hai successor từ một token cha | CAS/transaction/lock và constraint |
-| Chỉ dùng mutex trong process | Nhiều server instance | Race giữa các instance | Đồng bộ trên datastore authoritative |
-| Đọc từ replica trễ | Eventual consistency | Token consumed vẫn được thấy active | Đọc/ghi trạng thái refresh với consistency đủ mạnh |
-| Response mất sau commit | Client retry token cũ | False positive reuse detection | Idempotency/recovery hoặc reauthentication |
-| Grace period không giới hạn | Muốn tránh lỗi đồng thời | Attacker có cửa sổ replay dài | Bounded policy, ràng buộc client và audit |
-| Idempotency key không ràng buộc | Coi key như credential | Có thể trả kết quả cho request khác | Bind với token, family, client và proof |
-| Lưu raw successor trong log | Muốn debug | Lộ refresh credential | Không log token; bảo vệ result mã hóa nếu cần |
-| Thu hồi cả user vì một device race | Family không tách theo phiên | Đăng xuất không cần thiết | Token family riêng theo session/device |
-| Chỉ thu hồi refresh token | Quên access token còn hiệu lực | Access JWT cũ vẫn dùng được tới exp | TTL ngắn hoặc revocation check |
-| Retry vô hạn | Không phân loại lỗi | Tải tăng và lặp invalid_grant | Retry hữu hạn, backoff, dừng khi policy deny |
-| Hai region cùng refresh | Không có điểm commit chung | Hai nhánh token family | Strong consistency/partition ownership |
+| Every API request refreshes independently | Missing single-flight | Multiple requests send old RT concurrently | Coalesce refresh operations on client |
+| Check active then update separately | Non-atomic transition | Two successors from one parent token | CAS/transaction/lock and DB constraints |
+| In-process mutex only | Multiple server instances | Cross-instance race | Synchronize on authoritative datastore |
+| Reading from lagging replicas | Eventual consistency | Consumed token still read as active | Strong consistency for refresh state |
+| Response lost after commit | Client retries old token | False-positive reuse detection | Idempotency/recovery or reauthentication |
+| Unbounded grace period | Trying to hide concurrency bugs | Long replay window for attackers | Bounded policy, client binding, and auditing |
+| Unbound idempotency key | Treating key like a credential | Could serve results to wrong caller | Bind to token, family, client, and proof |
+| Logging raw successors | Debugging convenience | Refresh credential leakage | Never log tokens; protect encrypted results |
+| Revoking entire user on single device race | Families not scoped per session | Unnecessary global logout | Separate token families per session/device |
+| Revoking only refresh tokens | Forgetting unexpired access tokens | Old access JWTs work until `exp` | Short TTL or revocation checks |
+| Infinite retries | Failing to classify errors | Load spike and repeated `invalid_grant` | Bounded retries, backoff, stop on policy deny |
+| Concurrent refreshes across regions | Lacking shared commit point | Forked token family branches | Strong consistency or partition ownership |
 
-## 16. Checklist thiết kế và vận hành
+## 16. Design and Operations Checklist
 
-### 16.1. Phía client
+### 16.1. Client Side
 
-- [ ] Có một refresh coordinator cho mỗi session/account.
-- [ ] Các request cùng gặp access token hết hạn được gộp vào một refresh operation.
-- [ ] Nhiều tab/worker có cơ chế phối hợp phù hợp.
-- [ ] Request gốc chỉ retry có giới hạn sau refresh thành công.
-- [ ] Retry mạng dùng lại cùng operation ID nếu server hỗ trợ idempotency.
-- [ ] Không phát tán refresh token thô qua message bus hoặc log.
-- [ ] Khi kết quả refresh không xác định và không thể recovery, xử lý đăng nhập lại rõ ràng.
+- [ ] One refresh coordinator exists per session/account.
+- [ ] Concurrent requests hitting expired access tokens coalesce into one refresh operation.
+- [ ] Multiple tabs/workers coordinate appropriately.
+- [ ] Original requests retry within strict bounds after successful refresh.
+- [ ] Network retries reuse the same operation ID if server supports idempotency.
+- [ ] Raw refresh tokens are never sent over message buses or logged.
+- [ ] Indeterminate unrecoverable refreshes trigger clean re-login handling.
 
-### 16.2. Phía server
+### 16.2. Server Side
 
-- [ ] Refresh token có trạng thái và token family/session rõ ràng.
-- [ ] Rotation là chuyển trạng thái nguyên tử.
-- [ ] Chỉ một request có thể consume token hiện tại.
-- [ ] Successor và cập nhật family cùng commit trong một transaction.
-- [ ] Database constraint bảo vệ quan hệ token và trạng thái active.
-- [ ] Reuse detection phân biệt duplicate operation đã nhận diện với lần dùng lại độc lập.
-- [ ] Idempotency key được ràng buộc với token/client/session và request fingerprint.
-- [ ] Nếu cần trả lại successor, kết quả được bảo vệ mã hóa và có retention ngắn.
-- [ ] Grace period có giới hạn, có lý do và được kiểm thử replay.
-- [ ] Family revoke ngăn mọi refresh token thuộc family tiếp tục sử dụng.
-- [ ] Chính sách xử lý access token đã phát hành được xác định.
+- [ ] Refresh tokens carry explicit state and token family/session associations.
+- [ ] Rotation executes as an atomic state transition.
+- [ ] At most one request can consume the current token.
+- [ ] Successor creation and family update commit in the same transaction.
+- [ ] Database constraints protect token lineage and active-token invariants.
+- [ ] Reuse detection distinguishes recognized duplicate operations from independent reuse.
+- [ ] Idempotency keys bind to token/client/session and request fingerprint.
+- [ ] If returning identical successors on retry, stored results are encrypted with short retention.
+- [ ] Any grace period is tightly bounded, justified, and tested against replay.
+- [ ] Revoking a family blocks every refresh token belonging to it.
+- [ ] Handling for previously issued access tokens is explicitly defined.
 
-### 16.3. Hạ tầng phân tán
+### 16.3. Distributed Infrastructure
 
-- [ ] Nhiều instance dùng cùng cơ chế atomic state transition.
-- [ ] Refresh không dựa vào read replica có thể trễ.
-- [ ] Multi-region có một điểm đồng bộ/ownership rõ ràng.
-- [ ] Distributed lock có lease/fencing nếu được sử dụng.
-- [ ] Transaction retry xử lý deadlock và serialization failure an toàn.
-- [ ] Event thông báo rotation chỉ phát sau commit, có thể dùng transactional outbox.
-- [ ] Có metrics cho duplicate, reuse, rotation conflict và family revoke.
+- [ ] All server instances share the same atomic state-transition mechanism.
+- [ ] Refresh flows never rely on lagging read replicas.
+- [ ] Multi-region deployments have a clear synchronization point or region ownership.
+- [ ] Distributed locks use bounded leases and fencing if employed.
+- [ ] Transaction retry logic handles deadlocks and serialization failures safely.
+- [ ] Rotation notifications emit only after commit, such as via transactional outbox.
+- [ ] Metrics track duplicates, reuse, rotation conflicts, and family revocations.
 
-## 17. Kiểm thử race condition
+## 17. Testing Race Conditions
 
-### 17.1. Kiểm thử đồng thời cơ bản
+### 17.1. Basic Concurrency Tests
 
-Với một refresh token active:
+Starting with one active refresh token:
 
-1. Gửi đồng thời N request dùng cùng token.
-2. Kiểm tra chỉ có một transition consume thành công.
-3. Kiểm tra family chỉ có một successor current.
-4. Kiểm tra không có hai token con active.
-5. Kiểm tra request thua cuộc có kết quả theo đúng policy duplicate/reuse.
+1. Dispatch N concurrent requests carrying the same token.
+2. Verify only one consumption transition succeeds.
+3. Verify the family has only one current successor.
+4. Verify no two child tokens are active.
+5. Verify losing requests receive outcomes matching duplicate/reuse policy.
 
-Không chỉ kiểm tra HTTP response; phải xác minh invariant trong datastore.
+Verify invariants directly in the datastore, not solely from HTTP responses.
 
-### 17.2. Kiểm thử response bị mất
+### 17.2. Lost-Response Tests
 
-- Server commit thành công nhưng cắt kết nối trước khi response tới client.
-- Client retry cùng operation key.
-- Xác minh server trả cùng kết quả đã lưu hoặc thực hiện recovery policy đã thiết kế.
-- Xác minh không phát hành successor thứ hai.
-- Thử lại với operation key khác để kiểm tra reuse detection.
+- Server commits successfully, then sever the connection before the response reaches the client.
+- Client retries with the same operation key.
+- Verify the server returns the stored outcome or executes the designed recovery policy.
+- Verify no second successor is minted.
+- Retry with a different operation key to confirm reuse detection fires.
 
-### 17.3. Kiểm thử đa instance và multi-region
+### 17.3. Multi-Instance and Multi-Region Tests
 
-- Gửi request A tới instance 1, request B tới instance 2.
-- Cố ý làm chậm transaction để tăng khả năng đua.
-- Đọc từ replica trễ trong môi trường test để xác minh luồng refresh không dựa vào dữ liệu stale.
-- Mô phỏng lock lease hết hạn và request cũ tiếp tục chạy.
-- Mô phỏng failover region khi refresh đang commit.
-- Kiểm tra constraint vẫn bảo đảm chỉ một successor.
+- Route Request A to Instance 1 and Request B to Instance 2.
+- Artificially slow transactions to widen the race window.
+- Read from a lagging replica in test environments to prove refresh flows never consume stale state.
+- Simulate expired lock leases while older requests keep running.
+- Simulate regional failover mid-commit.
+- Confirm constraints still enforce a single successor.
 
-### 17.4. Kiểm thử bảo mật
+### 17.4. Security Tests
 
-- Attacker dùng lại token consumed với client binding khác.
-- Dùng idempotency key hợp lệ nhưng refresh token khác.
-- Dùng cùng refresh token nhưng sender proof khác.
-- Dùng token đã revoke hoặc family đã expired.
-- Thử token cũ sau khi grace window kết thúc.
-- Kiểm tra log không chứa raw refresh token hoặc response credential.
-- Xác minh family revoke không bị ghi đè bởi request đang chạy.
+- Attacker replays a consumed token with mismatched client binding.
+- Valid idempotency key paired with a different refresh token.
+- Same refresh token paired with a different sender proof.
+- Revoked token or expired family submitted.
+- Old token submitted after the grace window closes.
+- Verify logs contain zero raw refresh tokens or response credentials.
+- Verify family revocation cannot be overwritten by an in-flight request.
 
-### 17.5. Tiêu chí đạt
+### 17.5. Pass Criteria
 
-- Không có hai successor cùng được xem là current.
-- Không có đường code bỏ qua trạng thái consumed/revoked.
-- Retry hợp lệ không tạo nhánh token mới ngoài ý muốn.
-- Replay độc lập được phát hiện theo policy.
-- Một request thất bại không để lại trạng thái nửa cập nhật.
-- Mất kết nối không khiến server phát hành token không được lưu hoặc client nhận token chưa commit.
+- Never two successors considered current simultaneously.
+- No code path bypasses `consumed`/`revoked` state checks.
+- Legitimate retries do not fork unintended token branches.
+- Independent replays are detected per policy.
+- Failed requests never leave half-updated state.
+- Dropped connections never leave clients holding uncommitted tokens or servers minting unpersisted tokens.
 
-## 18. Những hiểu lầm phổ biến
+## 18. Common Misconceptions
 
-**“Chỉ cần client không gửi refresh đồng thời là đủ.”** Sai. Client có thể crash, nhiều tab hoặc bị thay thế; server phải bảo vệ atomicity.
+**"Just having the client avoid concurrent refreshes is enough."** False. Clients crash, run multiple tabs, or get replaced; the server must enforce atomicity.
 
-**“Dùng mutex trong một server là đủ.”** Sai khi có nhiều instance hoặc nhiều region.
+**"A single-server mutex is sufficient."** False when running multiple instances or multiple regions.
 
-**“Hai request cùng token chắc chắn là attacker.”** Không hẳn. Có thể là request hợp lệ đồng thời hoặc retry sau khi response bị mất; cần policy duplicate/reuse rõ ràng.
+**"Two requests with the same token must be an attacker."** Not necessarily. They can be concurrent legitimate requests or a retry after a dropped response; clear duplicate/reuse policies are needed.
 
-**“Grace period càng dài càng thân thiện.”** Sai. Cửa sổ chấp nhận token cũ càng dài thì cơ hội replay càng lớn.
+**"Longer grace periods are always friendlier."** False. Longer old-token acceptance windows widen attacker replay opportunities.
 
-**“Idempotency key tự nó chứng minh request hợp lệ.”** Sai. Nó phải được ràng buộc với refresh token, family, client và sender proof nếu có.
+**"An idempotency key alone proves a request is valid."** False. It must be bound to the refresh token, family, client, and sender proof if used.
 
-**“JWT có chữ ký nên không cần database trạng thái.”** Sai nếu cần rotation single-use và reuse detection. Chữ ký không cho biết token đã bị tiêu thụ.
+**"Signed JWTs need no state database."** False when single-use rotation and reuse detection are required. Signatures do not track prior consumption.
 
-**“Thu hồi refresh token là access token cũng mất hiệu lực ngay.”** Sai với access JWT được xác minh hoàn toàn stateless.
+**"Revoking a refresh token immediately kills access tokens."** False for purely stateless offline-verified access JWTs.
 
-**“Timestamp đến trước sẽ thắng.”** Sai. Đồng hồ các instance có thể lệch; dùng transaction, version hoặc compare-and-swap.
+**"Whichever timestamp arrives first wins."** False. Clocks across instances drift; use transactions, versions, or compare-and-swap.
 
-**“Nếu response timeout thì server chắc chắn chưa xử lý.”** Sai. Server có thể đã commit và chỉ mất response trên đường về.
+**"If a response times out, the server definitely didn't process it."** False. The server may have committed while only the response was lost in transit.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao refresh token rotation tạo ra race khi nhiều request dùng cùng một token?
-2. Token family là gì và vì sao nên tách theo session/device?
-3. Vì sao check-then-act không bảo đảm single-use?
-4. Compare-and-swap hoặc transaction bảo vệ invariant nào?
-5. Vì sao mutex trong một process không giải quyết race giữa nhiều server instance?
-6. Mô tả tình huống server đã commit RT-1 nhưng client chỉ nhận timeout; retry RT-0 nên được xử lý thế nào?
-7. Idempotency key giúp gì và vì sao không phải bằng chứng xác thực?
-8. Grace period giảm false positive như thế nào và mở ra rủi ro gì?
-9. Reuse detection có thể thu hồi token family ra sao?
-10. Vì sao refresh JWT vẫn cần trạng thái phía server nếu muốn rotation single-use?
-11. Vì sao read replica eventual-consistent có thể làm hỏng quyết định refresh?
-12. Sender-constrained token giảm replay ra sao nhưng không loại bỏ concurrency?
-13. Thu hồi refresh token family có làm access JWT đã phát hành mất hiệu lực ngay không?
-14. Những test nào chứng minh không có hai successor được tạo từ cùng một token cha?
+1. Why does refresh token rotation introduce races when multiple requests use the same token?
+2. What is a token family and why should families be isolated per session/device?
+3. Why does check-then-act fail to guarantee single-use?
+4. Which invariants do compare-and-swap or transactions protect?
+5. Why does an in-process mutex fail to prevent races across server instances?
+6. Describe a scenario where the server commits RT-1 yet the client times out; how should retrying RT-0 be handled?
+7. What do idempotency keys solve and why are they not authentication proofs?
+8. How do grace periods cut false positives and what security risks do they introduce?
+9. How does reuse detection revoke a token family?
+10. Why do refresh JWTs still require server-side state for single-use rotation?
+11. How can an eventually consistent read replica break refresh decisions?
+12. How do sender-constrained tokens reduce replay without eliminating concurrency?
+13. Does revoking a refresh token family immediately invalidate already issued access JWTs?
+14. Which tests prove two successors can never be minted from the same parent token?
 
-## 20. Tiêu chuẩn và tài liệu tham khảo
+## 20. Standards and References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749), refresh token grant và lỗi invalid_grant.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009), thu hồi access token và refresh token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700), bảo vệ refresh token, rotation và phát hiện reuse.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449), sender-constrained token bằng proof-of-possession.
-- [RFC 6819 — OAuth 2.0 Threat Model and Security Considerations](https://www.rfc-editor.org/rfc/rfc6819), mô hình đe dọa và rủi ro token.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749), refresh token grant and `invalid_grant` errors.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009), revoking access tokens and refresh tokens.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700), refresh token protection, rotation, and reuse detection.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449), sender-constrained tokens via proof-of-possession.
+- [RFC 6819 — OAuth 2.0 Threat Model and Security Considerations](https://www.rfc-editor.org/rfc/rfc6819), threat models and token risks.

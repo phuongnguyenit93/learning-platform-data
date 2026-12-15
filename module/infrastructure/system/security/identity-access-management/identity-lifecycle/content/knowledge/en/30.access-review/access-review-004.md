@@ -1,117 +1,117 @@
-# Review theo group trong Access review và quản lý vòng đời danh tính IAM
+# Group-Centric Access Review in IAM Identity Lifecycle Management
 
-**Review theo group** (*group-based access review* hoặc *group membership certification*) là quá trình người có thẩm quyền **xem xét và xác nhận ai còn cần thuộc một nhóm quyền**, nhóm đó cung cấp quyền truy cập gì, và thành viên nào cần được giữ, điều chỉnh hoặc thu hồi. Nhóm có thể nằm trong **Active Directory (AD)**, Identity Provider (IdP), hệ thống SaaS hoặc ứng dụng nội bộ. Việc rà soát cần dựa trên **quyền hiệu lực ở hệ thống đích**, không chỉ danh sách tên người trong một group.
+**Group-centric access review** (also called *group-based access review* or *group membership certification*) is the process by which an authorized party **examines and certifies who still belongs in an access group**, what privileges that group confers, and which memberships must be retained, adjusted, or revoked. Groups may live in **Active Directory (AD)**, an Identity Provider (IdP), SaaS applications, or internal apps. Reviews must evaluate **effective permissions at target systems**, not merely a list of names inside a group.
 
-Ví dụ, group `ERP-Invoice-Approvers` ánh xạ đến role phê duyệt hóa đơn tại ERP. Sau khi một nhân viên chuyển từ Finance sang Analytics, tên người đó có thể vẫn còn trong group vì quy trình **Mover** chỉ cấp quyền mới mà chưa gỡ quyền cũ. Review theo group giúp người sở hữu quyền phát hiện và yêu cầu gỡ membership không còn căn cứ.
+For example, group `ERP-Invoice-Approvers` maps to the invoice-approval role in the ERP. After an employee transfers from Finance to Analytics, their account might remain in the group because the **Mover** workflow provisioned new access without removing old access. Group-centric review enables group owners to spot and request removal of unjustified memberships.
 
-Trong **Identity and Access Management (IAM)**, review theo group là một phần của **access governance** xuyên suốt **Joiner–Mover–Leaver (JML)**. Nó bổ sung cho việc xác minh danh tính, provisioning, deprovisioning và reconciliation; phối hợp với **IdP/SSO, SCIM, RBAC/ABAC, kiểm toán và quản trị tài khoản dịch vụ** để giảm đặc quyền và quyền truy cập tồn dư.
+In **Identity and Access Management (IAM)**, group review is a core element of **access governance** across **Joiner–Mover–Leaver (JML)**. It complements identity proofing, provisioning, deprovisioning, and reconciliation—working alongside **IdP/SSO, SCIM, RBAC/ABAC, auditing, and service account governance** to curb excess privilege and residual access.
 
-## 1. Group được dùng để cấp quyền như thế nào?
+## 1. How Groups Are Used to Grant Access
 
-**Group** là tập hợp các chủ thể hoặc tài khoản; ứng dụng có thể dùng membership làm căn cứ cấp role, permission hay policy. Tuy nhiên **group không hoàn toàn đồng nghĩa role**: một group có thể phục vụ phân phối cấu hình, danh sách liên lạc hoặc quản trị, trong khi role đại diện tập quyền theo nhiệm vụ.
+A **group** is a collection of subjects or accounts; applications may use group membership to derive roles, permissions, or policies. However, **a group is not strictly identical to a role**: a group may serve configuration distribution, mailing lists, or administration, whereas a role represents a duty-based set of permissions.
 
-| Đối tượng | Ý nghĩa trong review | Câu hỏi cần trả lời |
+| Object | Meaning in Review | Question to Answer |
 | --- | --- | --- |
-| **Group** | Tập thành viên được quản trị | Nhóm còn cần thiết và có owner không? |
-| **Direct member** | User/group/workload được thêm trực tiếp | Có căn cứ tiếp tục membership không? |
-| **Nested group** | Nhóm thành viên của nhóm khác | Những identity nào gián tiếp nhận quyền? |
-| **Effective member** | Identity có tư cách thành viên sau khi tính kế thừa | Ai thực sự hưởng quyền qua group? |
-| **Entitlement mapping** | Liên hệ group với role, ACL hoặc ứng dụng | Membership cho phép hành động nào? |
-| **Owner** | Người chịu trách nhiệm phê duyệt/đánh giá | Có hiểu phạm vi và rủi ro không? |
-| **Target account** | Account hiện có trong ứng dụng đích | Quyền có thực sự được cấp/thu hồi ở đích? |
+| **Group** | Governed collection of members | Is the group still needed and owned? |
+| **Direct member** | User/group/workload added directly | Is continued membership justified? |
+| **Nested group** | Group that is a member of another group | Which identities gain indirect access? |
+| **Effective member** | Identity holding membership after inheritance | Who actually receives access via the group? |
+| **Entitlement mapping** | Link from group to roles, ACLs, or apps | What actions does membership allow? |
+| **Owner** | Person accountable for approving/reviewing | Do they understand scope and risk? |
+| **Target account** | Account present in target app | Has access actually been granted/revoked at target? |
 
-Nhóm `Finance-Readers` có thể cấp quyền đọc báo cáo, nhưng một ứng dụng khác có thể ánh xạ cùng group thành quyền rộng hơn. Vì vậy, **không suy luận quyền chỉ từ tên group**; phải kiểm tra mapping và permission thực tế.
+Group `Finance-Readers` might grant report read access in one app, yet another app might map that same group to broader privileges. Therefore, **never infer permissions solely from a group name**; check actual mappings and permissions.
 
-## 2. Mục tiêu của access review theo group
+## 2. Objectives of Group-Centric Access Review
 
-Một đợt review cần đạt được những kết quả rõ ràng:
+A review campaign should achieve clear outcomes:
 
-1. **Xác định quyền mà group mang lại** và độ nhạy cảm của tài nguyên.
-2. **Xác nhận từng direct/effective member** vẫn có nhiệm vụ hợp lệ.
-3. **Phát hiện Mover residual access:** quyền từ bộ phận hoặc dự án cũ chưa được gỡ.
-4. **Phát hiện Leaver/orphan account:** account không còn quan hệ hoặc owner hợp lệ.
-5. **Kiểm tra least privilege:** group có cấp quyền vượt nhu cầu không?
-6. **Kiểm tra SoD:** membership kết hợp với quyền khác có tạo xung đột nhiệm vụ không?
-7. **Xử lý ngoại lệ:** xác định lý do, người phê duyệt, phạm vi và ngày hết hạn.
-8. **Thu hồi và xác minh:** quyết định Remove phải được thực thi, đọc lại và kiểm chứng.
-9. **Lưu bằng chứng:** ai review, quyết định nào, dữ liệu nào và kết quả thực tế ra sao.
+1. **Identify permissions conferred by the group** and the sensitivity of underlying resources.
+2. **Certify each direct/effective member** retains valid business duties.
+3. **Detect Mover residual access:** Unremoved groups from former departments or projects.
+4. **Detect Leaver/orphan accounts:** Accounts lacking valid engagements or owners.
+5. **Check least privilege:** Does the group grant more access than necessary?
+6. **Check SoD:** Does membership combined with other access create Separation of Duties conflicts?
+7. **Govern exceptions:** Record rationale, approver, scope, and expiration.
+8. **Revoke and verify:** Remove decisions must be executed, read back, and verified.
+9. **Retain evidence:** Who reviewed, what was decided, what data was shown, and actual target outcomes.
 
-**Review thành công không phải chỉ đạt 100% nút “Approve”.** Mục tiêu là chứng minh quyền còn phù hợp và những quyền không phù hợp đã bị xử lý.
+**A successful review is not merely 100% “Approve” clicks.** The goal is proving retained access is valid and removing invalid access.
 
-## 3. Review theo group khác review theo user hoặc entitlement
+## 3. Group Review vs. User Review or Entitlement Review
 
-| Kiểu review | Đơn vị hiển thị | Ưu điểm | Điểm cần bổ sung |
+| Review Type | Display Unit | Strengths | What Must Complement It |
 | --- | --- | --- | --- |
-| **Theo group** | Một group và danh sách thành viên | Owner thấy ai có quyền qua một cơ chế chung | Cần mở rộng nested groups và mapping |
-| **Theo user** | Một identity và tất cả entitlement | Manager thấy tổng thể quyền của một người | Manager có thể không hiểu quyền kỹ thuật |
-| **Theo application** | Account/role trong ứng dụng | App owner hiểu tác động tài nguyên | Có thể bỏ sót identity tương quan hoặc quyền gián tiếp |
-| **Theo privileged entitlement** | Các quyền nhạy cảm nhất | Tập trung rủi ro cao | Cần kiểm tra toàn bộ đường truy cập |
+| **Group-centric** | One group and its member list | Owner sees everyone gaining access via a shared mechanism | Expand nested groups and mappings |
+| **User-centric** | One identity and all entitlements | Manager sees a person’s full footprint | Managers may lack technical permission knowledge |
+| **Application-centric** | Accounts/roles inside an app | App owner understands resource impact | May miss correlated identities or indirect paths |
+| **Privileged entitlement** | Most sensitive rights | Concentrates on high risk | Must inspect all access paths |
 
-Các cách rà soát **bổ sung cho nhau**. Group review có thể xác nhận membership đúng, nhưng vẫn bỏ sót quyền ERP **gán trực tiếp** ngoài group; account reconciliation và review theo ứng dụng cần phát hiện sai lệch đó.
+These views **complement each other**. A group review may confirm clean membership while missing ERP rights **granted directly** outside the group; account reconciliation and application reviews catch that drift.
 
-## 4. Chuẩn bị danh mục group trước chiến dịch review
+## 4. Preparing the Group Catalog Before a Review Campaign
 
-Trước khi giao reviewer, IAM cần có metadata đáng tin:
+Before routing to reviewers, IAM needs trustworthy metadata:
 
-| Trường | Ví dụ minh họa | Vai trò |
+| Field | Illustrative Example | Purpose |
 | --- | --- | --- |
-| `groupId` | `grp-erp-approvers-01` | Khóa ổn định |
-| `displayName` | ERP Invoice Approvers | Hiển thị dễ hiểu |
-| `sourceSystem` | AD / IdP / ERP | Xác định nơi quản trị |
-| `targetApplications` | ERP Production | Biết quyền ở đích |
-| `ownerId` | `finance-control-owner` | Định tuyến reviewer |
-| `riskLevel` | High | Lựa chọn tần suất và cấp xét |
-| `membershipType` | Static / Dynamic | Hiểu cơ chế cấp |
-| `roleMappings` | `invoice.approve` | Giải thích permission |
-| `groupStatus` | Active / Retired | Tránh review group đã ngừng |
-| `lastReconciledAt` | Timestamp | Đánh giá độ mới dữ liệu |
+| `groupId` | `grp-erp-approvers-01` | Stable key |
+| `displayName` | ERP Invoice Approvers | Human-readable label |
+| `sourceSystem` | AD / IdP / ERP | Identifies system of record |
+| `targetApplications` | ERP Production | Shows downstream impact |
+| `ownerId` | `finance-control-owner` | Routes reviewers |
+| `riskLevel` | High | Drives cadence and review depth |
+| `membershipType` | Static / Dynamic | Explains provisioning mechanism |
+| `roleMappings` | `invoice.approve` | Explains permission semantics |
+| `groupStatus` | Active / Retired | Avoids reviewing retired groups |
+| `lastReconciledAt` | Timestamp | Indicates data freshness |
 
-Đây là **schema minh họa**, không phải định dạng chuẩn SCIM hoặc AD. Không sử dụng email, tên group hay `displayName` làm khóa duy nhất: group có thể đổi tên và email có thể được tái sử dụng.
+This is an **illustrative schema**, not a SCIM or AD standard format. Never use email, group name, or `displayName` as a unique key: groups get renamed and emails get recycled.
 
-**Group owner khác manager của mọi thành viên.** Owner hiểu tại sao group tồn tại và có thể xác nhận điều kiện membership; manager xác nhận công việc của từng nhân viên. Quyền nhạy cảm có thể cần cả hai góc nhìn.
+**Group owners differ from every member’s line manager.** The owner understands why the group exists and can validate membership criteria; line managers verify individual employees’ work duties. Sensitive rights may require both perspectives.
 
-## 5. Quy trình end-to-end review theo group
+## 5. End-to-End Group Review Process
 
 ```mermaid
 flowchart TD
-    A[Khởi tạo chiến dịch access review] --> B[Chọn group theo phạm vi và rủi ro]
-    B --> C[Đọc group, member, nested group và mapping]
-    C --> D[Liên kết account với identity và trạng thái JML]
-    D --> E[Giao đúng reviewer theo owner/policy]
-    E --> F[Đánh giá từng membership]
-    F --> G{Quyết định}
-    G -->|Keep| H[Lưu căn cứ duy trì]
+    A[Initiate access review campaign] --> B[Select groups by scope and risk]
+    B --> C[Read groups, members, nested groups, and mappings]
+    C --> D[Link accounts to identities and JML status]
+    D --> E[Assign appropriate reviewers per owner/policy]
+    E --> F[Evaluate each membership]
+    F --> G{Decision}
+    G -->|Keep| H[Record retention rationale]
     G -->|Remove| I[Deprovision membership/entitlement]
-    G -->|Exception/Investigate| J[Escalate, kiểm tra và quyết định theo hạn]
-    I --> K[Readback từ nguồn và ứng dụng đích]
-    K --> L{Quyền còn hiệu lực?}
-    L -->|Có| M[Cảnh báo và remediation]
-    L -->|Không| N[Đóng quyết định đã thực thi]
-    H --> O[Audit chiến dịch]
+    G -->|Exception/Investigate| J[Escalate, inspect, decide within deadline]
+    I --> K[Read back from source and target app]
+    K --> L{Access still effective?}
+    L -->|Yes| M[Alert and remediate]
+    L -->|No| N[Close executed decision]
+    H --> O[Campaign audit]
     J --> O
     N --> O
     M --> O
 ```
 
-**Quyết định Review và thực hiện Remediation là hai mốc khác nhau.** Một người nhấn Remove không bảo đảm group đã được cập nhật và ứng dụng đã ngừng chấp nhận quyền.
+**Review decision and remediation execution are two separate milestones.** Clicking Remove does not guarantee the group updated or the app stopped honoring the entitlement.
 
-## 6. Snapshot dữ liệu và phạm vi review
+## 6. Data Snapshots and Review Scope
 
-Một chiến dịch cần ghi lại **snapshot** danh sách group/member tại thời điểm bắt đầu, cùng version hoặc thời gian truy xuất. Trong thời gian reviewer làm việc, nhân sự có thể Joiner, Mover hoặc Leaver, khiến danh sách thay đổi.
+Campaigns should record a **snapshot** of groups/members at start time along with version or capture timestamp. While reviewers work, Joiner, Mover, or Leaver events may change memberships.
 
-Ví dụ:
+Example:
 
-- Ngày 1: Lan thuộc group `Support-Exporters`, xuất hiện trong snapshot.
-- Ngày 2: Lan chuyển bộ phận; workflow Mover gỡ group.
-- Ngày 3: Reviewer mở item cũ và nhấn Keep.
+- Day 1: Lan belongs to `Support-Exporters` and appears in the snapshot.
+- Day 2: Lan transfers departments; the Mover workflow removes the group.
+- Day 3: The reviewer opens the stale item and clicks Keep.
 
-Nếu hệ thống dùng quyết định Keep để **thêm lại membership** mà không kiểm tra trạng thái hiện hành, quyền đã thu hồi có thể bị tái cấp. Cần phân biệt snapshot phục vụ bằng chứng với **observed state hiện tại**, và **revalidate JML/policy trước mọi hành động cấp hoặc sửa quyền**.
+If the system uses that Keep decision to **re-add the membership** without checking live state, revoked access returns. Separate audit snapshots from **current observed state**, and **revalidate JML/policies before any write or modification**.
 
-Không nên tự động provision quyền chỉ vì reviewer Keep một item đã được deprovision; Keep chỉ xác nhận quyền **đang được xét** còn cần, không phải approval cấp mới ngoài luồng.
+Never auto-provision access just because a reviewer Kept an already-deprovisioned item; Keep only attests that **reviewed existing access** remains needed, not an out-of-band new grant.
 
-## 7. Xử lý nested groups và effective membership
+## 7. Handling Nested Groups and Effective Membership
 
-**Nested group** gây rủi ro đặc biệt vì một identity có thể hưởng quyền qua nhiều tầng.
+**Nested groups** introduce hidden risk because identities gain access across multiple hops.
 
 ```mermaid
 flowchart TD
@@ -122,139 +122,139 @@ flowchart TD
     C --> F[Partner account]
 ```
 
-Trong ví dụ, `ERP-Approvers` không trực tiếp chứa Lan mà chứa group `Finance-Managers`. Nếu reviewer chỉ xem direct members của `ERP-Approvers`, họ có thể bỏ sót Lan và hàng trăm thành viên gián tiếp.
+Here, `ERP-Approvers` does not hold Lan directly; it contains `Finance-Managers`. Reviewers seeing only direct members of `ERP-Approvers` will miss Lan and potentially hundreds of indirect holders.
 
-Kiểm soát cần có:
+Necessary controls:
 
-1. **Hiển thị direct và effective membership** rõ ràng, kèm chuỗi kế thừa.
-2. **Giới hạn độ sâu và phát hiện chu trình** khi tính quan hệ nhóm.
-3. **Kiểm tra quy tắc nesting của hệ thống đích**: không phải mọi group hay ứng dụng đều kế thừa giống nhau.
-4. **Phân biệt nguồn quyền:** group đích, group nguồn, role kế thừa và quyền gán trực tiếp.
-5. **Chỉ ra nơi cần thu hồi thực tế:** gỡ user khỏi nhóm con hay gỡ liên kết nhóm con–nhóm cha?
-6. **Đánh giá tác động:** gỡ một nested group có thể thu hồi quyền của rất nhiều người.
-7. **Đọc lại effective entitlement**, không chỉ trạng thái direct member.
+1. **Clearly display direct and effective membership** alongside inheritance paths.
+2. **Bound recursion depth and detect cycles** when resolving group graphs.
+3. **Verify target nesting rules:** Not every group type or application inherits identically.
+4. **Distinguish grant sources:** Target group, source group, inherited roles, and direct grants.
+5. **Pinpoint where removal must occur:** Remove user from child group or unlink child from parent?
+6. **Assess blast radius:** Removing a nested group can revoke access for many users at once.
+7. **Read back effective entitlements**, not merely direct membership state.
 
-**Không mặc nhiên gỡ toàn bộ nested group** nếu chỉ một thành viên không còn căn cứ. Cần chọn remediation ít ảnh hưởng nhất và có phê duyệt tương ứng.
+**Never remove an entire nested group by default** when only one member lost justification. Choose the least-disruptive remediation with appropriate approval.
 
-## 8. Membership động và membership tĩnh
+## 8. Dynamic vs. Static Membership
 
-Một số IdP/directory hỗ trợ **dynamic group membership** từ thuộc tính: bộ phận, loại quan hệ, dự án hoặc điều kiện khác. Review theo group động cần xem xét **cả quy tắc lẫn dữ liệu nguồn**.
+Some IdPs/directories support **dynamic group membership** driven by attributes: department, worker type, project, or custom rules. Reviewing dynamic groups requires inspecting **both the rule and source attributes**.
 
-| Loại group | Cần review điều gì? | Rủi ro |
+| Group Type | What to Review | Risk |
 | --- | --- | --- |
-| **Static/manual** | Từng assignment và lý do giữ quyền | Không gỡ quyền khi Mover/Leaver |
-| **Dynamic/rule-based** | Rule, nguồn thuộc tính, owner và tập member thực tế | Rule sai cấp quyền trên diện rộng |
-| **Hybrid** | Quy tắc và ngoại lệ thủ công | Ngoại lệ tồn tại ngoài rule |
-| **Nested** | Chuỗi quan hệ, tác động gián tiếp | Bỏ sót quyền kế thừa |
-| **Privileged** | Cơ chế kích hoạt, thời gian, SoD và quyền hiệu lực | Đặc quyền tồn dư |
+| **Static/manual** | Individual assignments and rationale | Failure to remove upon Mover/Leaver |
+| **Dynamic/rule-based** | Rules, attribute sources, owners, resulting members | Flawed rules grant broad access |
+| **Hybrid** | Rules plus manual exceptions | Exceptions persisting outside rules |
+| **Nested** | Inheritance chains, indirect impact | Overlooking inherited privileges |
+| **Privileged** | Activation controls, duration, SoD, effective access | Residual privileges |
 
-Với group động, **gỡ member thủ công có thể không bền vững**: rule tiếp tục khớp sẽ thêm lại user. Khi đó cần sửa dữ liệu nguồn có thẩm quyền, điều kiện rule hoặc chính sách ngoại lệ, theo quy trình kiểm soát và phân tích tác động.
+For dynamic groups, **manual member removal is fragile**: if the rule still matches, it re-adds the user. Fix the authoritative source attribute, rule condition, or exception policy under change control and impact analysis.
 
-## 9. Quyết định Keep, Remove và Exception
+## 9. Keep, Remove, and Exception Decisions
 
-Một item review nên có các kết quả nghiệp vụ rõ ràng:
+Every review item should support clear business outcomes:
 
-| Quyết định | Ý nghĩa | Việc cần làm |
+| Decision | Meaning | Required Follow-Up |
 | --- | --- | --- |
-| **Keep / Certify** | Membership vẫn phù hợp | Lưu căn cứ, reviewer và thời điểm |
-| **Remove / Revoke** | Membership không còn cần | Tạo hành động deprovision và xác minh |
-| **Change scope** | Quyền còn cần nhưng quá rộng | Chuyển sang role/group ít quyền hơn theo policy |
-| **Exception** | Duy trì tạm vì lý do đặc biệt | Owner, lý do, ngày hết hạn, phê duyệt |
-| **Investigate** | Chưa đủ dữ liệu để quyết định | Giao xử lý, thời hạn và cảnh báo |
-| **No response / overdue** | Reviewer chưa quyết định | Escalation theo chính sách, không tự xem là Keep |
+| **Keep / Certify** | Membership remains appropriate | Store justification, reviewer, timestamp |
+| **Remove / Revoke** | Membership no longer needed | Generate deprovisioning action and verify |
+| **Change scope** | Access needed yet overly broad | Move to narrower role/group per policy |
+| **Exception** | Temporarily retained for special reason | Owner, rationale, expiry, approval |
+| **Investigate** | Insufficient data to decide | Assign follow-up, deadline, alerts |
+| **No response / overdue** | Reviewer has not decided | Escalate per policy; never auto-Keep |
 
-Một quyết định Keep không nên chỉ là “tôi biết tên người này”. Reviewer phải hiểu **người đó có nhiệm vụ gì, group cấp quyền gì và liệu quyền vẫn còn cần trong phạm vi hiện tại**.
+A Keep decision must never rest on “I recognize this name.” Reviewers must verify **the person’s duties, what the group grants, and whether access fits current scope**.
 
-Đối với quyền đặc biệt hoặc quyền không có owner, tổ chức cần quy tắc xử lý rủi ro rõ, có thể yêu cầu revoke hoặc tạm hạn chế khi không tìm được căn cứ hợp lệ.
+For special or ownerless access, policy should enforce strict risk handling—requiring revocation or temporary restriction when valid justification cannot be found.
 
-## 10. Review theo group trong Joiner
+## 10. Group Review in Joiner
 
-Khi **Joiner**, HRIS/nguồn quan hệ cung cấp thông tin cần thiết để cấp nhóm theo role và chính sách. Review có thể kiểm tra:
+During **Joiner**, HRIS/relationship sources drive role- and policy-based group provisioning. Reviews verify:
 
-- Account có identity ID ổn định, không bị gán nhầm vào người khác.
-- Group thuộc bộ quyền cơ bản hay quyền nhạy cảm cần approval riêng.
-- Ngày hiệu lực của nhân viên đã đến trước khi quyền dùng được.
-- Group mapping ở IdP/AD có trùng hoặc xung đột với entitlement khác không.
-- Người nhận quyền có đúng tenant, vị trí hoặc dự án theo RBAC/ABAC không.
+- Accounts hold stable identity IDs and are not mis-linked.
+- Whether groups belong to baseline access or sensitive rights needing separate approval.
+- Employee effective date has arrived before access becomes usable.
+- IdP/AD group mappings do not overlap or conflict with other entitlements.
+- Recipients match expected tenant, location, or project per RBAC/ABAC.
 
-Ví dụ một nhân viên Support được gán `Support-Readers` tự động, nhưng `Support-Customer-Export` phải qua data-owner approval. Nếu chiến dịch review phát hiện người mới chưa có nhiệm vụ xuất dữ liệu, reviewer có thể Remove quyền export, trong khi quyền đọc thông thường vẫn được giữ.
+For example, a Support hire automatically receives `Support-Readers`, while `Support-Customer-Export` requires data-owner approval. If review finds a new hire lacks export duties, the reviewer Removes export while keeping standard read access.
 
-## 11. Review theo group trong Mover
+## 11. Group Review in Mover
 
-**Mover là nguồn phổ biến của quyền tồn dư.** Khi người dùng chuyển bộ phận hoặc dự án, hệ thống có thể chỉ thêm group mới mà quên gỡ group cũ.
+**Movers are a primary source of residual access.** When employees change teams or projects, systems often add new groups without removing old ones.
 
-| Trước Mover | Sau Mover mong muốn | Review cần phát hiện |
+| Pre-Mover | Desired Post-Mover | Review Must Catch |
 | --- | --- | --- |
-| `Finance-Approvers` | `Analytics-Readers` | Group Finance còn hiệu lực |
-| `Project-A-Writers` | `Project-B-Writers` | ACL dự án A còn qua group |
-| `Production-Operators` | `Security-Auditors` | Đặc quyền production không còn căn cứ |
-| `Temporary-OnCall` | Không trực ca | Group tạm đã quá hạn |
+| `Finance-Approvers` | `Analytics-Readers` | Finance group still active |
+| `Project-A-Writers` | `Project-B-Writers` | Project A ACL persisting via group |
+| `Production-Operators` | `Security-Auditors` | Unjustified production privilege |
+| `Temporary-OnCall` | Off rotation | Expired temporary group |
 
-Review cần phối hợp **thông tin Mover từ HR/project catalog** với mapping nhóm; nếu chỉ hỏi “người này vẫn còn làm ở công ty không?” thì không phát hiện role accumulation.
+Combine **Mover telemetry from HR/project catalogs** with group mappings; asking only “is this person still at the company?” misses role accumulation.
 
-Giai đoạn bàn giao có thể cần quyền cũ trong thời gian ngắn. Ngoại lệ phải có **owner, phạm vi, lý do và ngày hết hạn**, không thể biến thành Keep vĩnh viễn mà không có đánh giá lại.
+Handover periods may briefly require old access. Such exceptions require **an owner, scope, rationale, and expiration**, never turning into permanent Keep decisions without re-evaluation.
 
-## 12. Review theo group trong Leaver
+## 12. Group Review in Leaver
 
-Khi **Leaver**, quyền truy cập công việc thường phải được thu hồi theo sự kiện có thẩm quyền, **không đợi đến chiến dịch review định kỳ**.
+Upon **Leaver**, work access must be revoked via authoritative events, **never waiting for periodic review campaigns**.
 
-Review giúp phát hiện các trường hợp quy trình Leaver chưa hoàn tất:
+Reviews help catch incomplete Leaver execution:
 
-- Account đã disabled nhưng vẫn thuộc group ứng dụng.
-- Nhóm AD bị gỡ nhưng role SaaS gán trực tiếp còn active.
-- JWT/cookie phiên cũ vẫn mang claim nhóm và được API chấp nhận.
-- API key hoặc credential phụ không liên quan trực tiếp IdP còn hoạt động.
-- Account không tìm thấy identity gốc hoặc người phụ trách.
-- Group partner chứa người đã hết hợp đồng.
+- Account disabled yet still listed in application groups.
+- AD group removed yet direct SaaS role remains active.
+- Stale JWTs/session cookies still carry group claims accepted by APIs.
+- API keys or secondary non-IdP credentials still active.
+- Accounts lacking a mapped root identity or custodian.
+- Partner groups retaining users with expired contracts.
 
-**Disable IdP hoặc SCIM `active=false` không tự bảo đảm mọi phiên và token bị thu hồi ngay**. Với quyền nhạy cảm, cần kiểm chứng bằng negative authorization test tại ứng dụng/API và xử lý session/token theo khả năng nền tảng.
+**IdP disablement or SCIM `active=false` does not guarantee all sessions and tokens terminate immediately.** For sensitive access, verify via negative authorization tests at the app/API and handle sessions/tokens per platform capabilities.
 
-## 13. IdP, SSO, SCIM và group review
+## 13. IdP, SSO, SCIM, and Group Review
 
-| Thành phần | Liên quan đến group review | Giới hạn |
+| Component | Relevance to Group Review | Limitation |
 | --- | --- | --- |
-| **IdP / directory** | Nguồn group và claim; có thể quản lý dynamic membership | Claim có thể trễ hoặc sai lệch với ứng dụng |
-| **SSO/OIDC/SAML** | Truyền thông tin xác thực hoặc group claim theo trust | Không tự provision/deprovision mọi group ở SaaS |
-| **SCIM/connector** | Đồng bộ User, Group và membership theo hỗ trợ | Không phải mọi ứng dụng có cùng mapping/filtered PATCH |
-| **RBAC** | Ánh xạ group sang role/permission | Tên group không đủ xác định quyền |
-| **ABAC/PBAC** | Giới hạn quyền theo tài nguyên, tenant và ngữ cảnh | Membership đúng chưa chắc cho phép mọi tài nguyên |
-| **IAM/IGA** | Tính desired state, owner, review và remediation | Cần readback từ đích |
-| **Audit/reconciliation** | Đối chiếu quyết định với quyền thực tế | Không thay thế enforcement tại API |
+| **IdP / directory** | Source of groups/claims; may manage dynamic membership | Claims can lag or diverge from apps |
+| **SSO/OIDC/SAML** | Transmits authentication or group claims per trust | Does not automatically provision/deprovision SaaS groups |
+| **SCIM/connector** | Syncs Users, Groups, and memberships where supported | Apps vary in mappings and filtered PATCH support |
+| **RBAC** | Maps groups to roles/permissions | Group names alone do not define permissions |
+| **ABAC/PBAC** | Constrains access by resource, tenant, and context | Valid membership may still fail resource policies |
+| **IAM/IGA** | Computes desired state, owners, reviews, remediation | Requires target readback |
+| **Audit/reconciliation** | Compares decisions against actual access | Does not replace API enforcement |
 
-Đặc biệt, **ID token OIDC không phải access token dùng gọi API**. Với API cần kiểm tra access token phù hợp và authorization theo resource. Nếu một session đã chứa group claim cũ, việc gỡ membership ở IdP không nhất thiết khiến session lập tức mất quyền.
+Specifically, **an OIDC ID token is not an API access token**. APIs require validating appropriate access tokens and resource authorization. When a session already caches old group claims, removing IdP membership may not immediately drop session access.
 
-## 14. Review nhóm đặc quyền và SoD
+## 14. Reviewing Privileged Groups and SoD
 
-Group như `Domain-Admins`, `Database-Owners` hoặc `Payment-Approvers` đòi hỏi mức kiểm soát cao hơn group đọc thông tin.
+Groups like `Domain-Admins`, `Database-Owners`, or `Payment-Approvers` demand stricter controls than read-only groups.
 
-Cần xác nhận:
+Verify:
 
-1. Có owner cụ thể và purpose hợp lệ?
-2. Người được cấp quyền còn đúng vai trò công việc?
-3. Có thể giảm xuống **least privilege** hoặc **Just Enough Administration (JEA)**?
-4. Quyền có được kích hoạt theo **Just-in-Time (JIT)** thay vì luôn thường trực?
-5. Người dùng có các role xung đột theo **Separation of Duties (SoD)**?
-6. Có account phụ, nhóm lồng nhau hoặc đường truy cập qua service identity?
-7. Có session/token quản trị còn tồn dư sau khi gỡ membership?
-8. Quyết định review có được xác minh tại hạ tầng/API đích không?
+1. Specific owner and valid business purpose?
+2. Holders still perform the matching job role?
+3. Can access be narrowed to **least privilege** or **Just Enough Administration (JEA)**?
+4. Can access move to **Just-in-Time (JIT)** activation instead of standing privilege?
+5. Do users hold conflicting roles under **Separation of Duties (SoD)**?
+6. Are there secondary accounts, nested groups, or service-identity paths?
+7. Do privileged sessions/tokens linger after membership removal?
+8. Are review decisions verified at target infrastructure/APIs?
 
-Ví dụ một người thuộc `Payment-Creators` và gián tiếp thuộc `Payment-Approvers` qua nested group. **SoD phải xét quyền hiệu lực sau kế thừa**, không chỉ danh sách role trực tiếp.
+For example, someone belongs to `Payment-Creators` and indirectly to `Payment-Approvers` via a nested group. **SoD must evaluate inherited effective access**, not just direct roles.
 
-## 15. Partner và service account trong group review
+## 15. Partner and Service Accounts in Group Reviews
 
-### Partner identity
+### Partner Identities
 
-Một group B2B có thể chứa nhiều tài khoản từ cùng đối tác nhưng chỉ được phép truy cập dữ liệu theo **partner ID, tenant, sponsor và hợp đồng còn hiệu lực**. Group owner phải rà soát cả **người nhận quyền** lẫn **quan hệ hợp đồng**. Partner IdP xác thực thành công không tự tạo quyền cho mọi dữ liệu ở bên cung cấp.
+A B2B group may hold accounts from a partner permitted access only per **partner ID, tenant, sponsor, and active contract**. Group owners must review both **holders** and **contractual relationships**. Partner IdP authentication success never grants blanket access to provider data.
 
-Khi hợp đồng kết thúc, quyền cần được thu hồi chủ động. Nếu partner vẫn xuất hiện trong group, review phải ghi nhận và xử lý sai lệch theo mức rủi ro.
+Upon contract end, proactively revoke access. If partners still appear in groups, reviews must log and remediate the drift per risk.
 
-### Service/workload identity
+### Service/Workload Identities
 
-Một số group cấp quyền cho service account hoặc workload. Không thể đánh giá chúng chỉ bằng `department` hay `manager` của nhân viên tạo account.
+Some groups grant rights to service accounts or workloads. Never evaluate them solely via the creator’s `department` or `manager`.
 
-Với workload cần kiểm tra **service ID, owner kỹ thuật, mục đích, môi trường, resource scope, credential lifecycle và phụ thuộc vận hành**. Khi kỹ sư rời tổ chức, cần chuyển owner và thu hồi quyền cá nhân đối với secret, nhưng không xóa mù workload đang hoạt động.
+Check **service ID, technical owner, purpose, environment, resource scope, credential lifecycle, and operational dependencies**. When an engineer departs, transfer ownership and revoke their personal access to secrets—never blindly delete active workloads.
 
-## 16. Reconciliation sau quyết định Remove
+## 16. Reconciliation After a Remove Decision
 
 ```text
 desired_membership = approved_membership(group_id, policy, JML)
@@ -264,117 +264,117 @@ missing = desired_membership - observed_membership
 excess  = observed_membership - desired_membership
 ```
 
-Đây là mô hình logic. Để xác định **effective permissions**, còn phải tính nested groups, role mapping, ACL cục bộ, cache và trạng thái token/session.
+This is a logical model. Computing **effective permissions** also requires evaluating nested groups, role mappings, local ACLs, caches, and token/session state.
 
-Quy trình Remove an toàn:
+Safe Remove workflow:
 
-1. Ghi quyết định review gắn với **group ID, account ID, reviewer và thời điểm**.
-2. Kiểm tra người dùng hiện vẫn thuộc group và quyết định chưa bị thay thế.
-3. Xác định **nơi quản trị nguồn** để không xóa ở đích rồi bị đồng bộ lại.
-4. Thực hiện remove qua directory, SCIM PATCH hoặc connector phù hợp.
-5. Đọc lại direct membership và effective entitlement ở hệ thống đích.
-6. Kiểm chứng hành động trái quyền bị từ chối, khi mức rủi ro yêu cầu.
-7. Đóng remediation khi có bằng chứng; nếu thất bại phải cảnh báo/escalate.
+1. Record the decision bound to **group ID, account ID, reviewer, and timestamp**.
+2. Confirm the user still belongs to the group and the decision has not been superseded.
+3. Identify the **authoritative source of management** so target deletion isn’t overwritten by re-sync.
+4. Execute removal via directory, SCIM PATCH, or appropriate connector.
+5. Read back direct membership and effective entitlements at the target.
+6. Verify unauthorized actions are denied where risk requires.
+7. Close remediation upon evidence; alert/escalate on failure.
 
-**SCIM PATCH thành công không đồng nghĩa phiên ứng dụng cũ đã bị thu hồi.** Quyết định Remove không nên được đánh dấu “remediated” chỉ vì connector trả 200/204; phải phù hợp tiêu chí kiểm chứng của hệ thống.
+**A successful SCIM PATCH does not prove legacy app sessions are revoked.** Never mark Remove “remediated” solely on HTTP 200/204; meet target verification criteria.
 
-## 17. Lỗi thường gặp khi review theo group
+## 17. Common Pitfalls in Group-Centric Reviews
 
-| Lỗi | Hậu quả | Kiểm soát |
+| Pitfall | Consequence | Control |
 | --- | --- | --- |
-| Reviewer không biết group cấp quyền gì | Keep theo cảm tính | Hiển thị mapping, tài nguyên và rủi ro |
-| Chỉ review direct member | Bỏ sót thành viên nested | Tính effective membership và đường kế thừa |
-| Review group động bằng remove thủ công | User được rule tự thêm lại | Sửa rule hoặc dữ liệu nguồn đúng |
-| Account sai identity correlation | Duy trì quyền của người đã nghỉ | Liên kết ID ổn định và trạng thái JML |
-| Không kiểm tra quyền ứng dụng cục bộ | Role tồn dư ngoài IdP | Application review và reconciliation |
-| Chỉ thống kê tỷ lệ hoàn thành | Không biết quyền đã được thu hồi chưa | Đo remediation verified |
-| Reviewer quá nhiều item | Duyệt hàng loạt không hiểu quyền | Phân loại rủi ro, ưu tiên và chia workload |
-| Hành động Remove trên group cha quá rộng | Thu hồi nhầm quyền nhiều người | Phân tích blast radius và chọn điểm gỡ đúng |
-| Giữ quyền không có hạn/owner | Privilege creep | Ngoại lệ có thời hạn và phê duyệt |
-| Dùng snapshot cũ để cấp lại quyền | Đảo ngược Mover/Leaver | Revalidation trước mọi write |
+| Reviewers do not know what permissions a group grants | Guessing Keep | Display mappings, resources, and risk |
+| Reviewing direct members only | Missing nested members | Compute effective membership and inheritance paths |
+| Manually removing dynamic group members | Rule re-adds user | Fix rule or authoritative source attribute |
+| Poor account-to-identity correlation | Retaining Leaver access | Stable IDs and JML status linking |
+| Ignoring local app rights | Residual roles outside IdP | Application reviews and reconciliation |
+| Tracking only completion rate | Unclear whether access actually dropped | Measure verified remediation |
+| Overloading reviewers | Rubber-stamping without reading | Risk-tiering, prioritization, workload splitting |
+| Removing an overly broad parent group | Revoking valid users’ access | Analyze blast radius and pick exact removal point |
+| Retaining access with no expiry/owner | Privilege creep | Time-bound, approved exceptions |
+| Re-granting from stale snapshots | Reversing Mover/Leaver actions | Revalidate before every write |
 
-**Không tự động coi không phản hồi là Keep.** Chính sách xử lý overdue cần tùy rủi ro: có thể escalation, hạn chế hoặc revoke có kiểm soát, kèm đánh giá tác động và thông báo.
+**Never treat no-response as Keep.** Overdue policies should follow risk: escalation, restriction, or controlled revocation with impact assessment and notice.
 
-## 18. Thiết kế chiến dịch review hiệu quả
+## 18. Designing an Effective Review Campaign
 
-Một chiến dịch nên xác định:
+A campaign should specify:
 
-- **Scope:** nhóm đặc quyền, nhóm chứa dữ liệu nhạy cảm, nhóm B2B hoặc toàn bộ nhóm theo mức rủi ro.
-- **Frequency:** tần suất theo yêu cầu nội bộ và độ nhạy cảm; review sự kiện JML không thay thế review định kỳ.
-- **Reviewer assignment:** group owner, manager, data owner và cấp duyệt cần thiết.
-- **Evidence:** danh sách member, đường nesting, role mapping, last-used signal nếu đáng tin và căn cứ công việc.
-- **Decision deadline:** thời gian đánh giá và escalation.
-- **Remediation SLA:** giới hạn thời gian từ Remove đến quyền đích mất hiệu lực.
-- **Exception governance:** owner, lý do, thời hạn và đánh giá lại.
-- **Post-review QA:** lấy mẫu quyết định Keep/Remove và kiểm tra quyền thực tế.
+- **Scope:** Privileged groups, sensitive-data groups, B2B groups, or all groups by risk tier.
+- **Frequency:** Cadence matching internal policy and sensitivity; JML event reviews do not replace periodic reviews.
+- **Reviewer assignment:** Group owners, managers, data owners, and required approvers.
+- **Evidence:** Member lists, nesting paths, role mappings, reliable last-used signals, and business justification.
+- **Decision deadline:** Evaluation window and escalation path.
+- **Remediation SLA:** Maximum time from Remove decision to target revocation.
+- **Exception governance:** Owner, rationale, expiration, and re-evaluation.
+- **Post-review QA:** Sample Keep/Remove decisions and verify effective target access.
 
-Tín hiệu `lastLogin` hoặc `lastUsed` có thể hữu ích nhưng **không đủ để tự quyết định**. Một tài khoản break-glass hợp lệ có thể ít dùng, còn một quyền thường được sử dụng nhiều lần không có nghĩa hợp lệ sau Mover.
+`lastLogin` or `lastUsed` signals are helpful yet **insufficient for autonomous decisions**. Valid break-glass accounts show rare use, while heavily used access can still be invalid post-Mover.
 
-## 19. Ví dụ bảng chứng nhận membership
+## 19. Example Membership Certification Table
 
-| Group | Thành viên | Ngữ cảnh | Quyết định | Hành động |
+| Group | Member | Context | Decision | Action |
 | --- | --- | --- | --- | --- |
-| ERP Approvers | Lan | Chuyển từ Finance sang Analytics | Remove | Gỡ membership, kiểm tra role ERP |
-| Support Readers | Minh | Vẫn phụ trách Support | Keep | Ghi căn cứ |
-| Project A Writers | Hòa | Đã chuyển dự án B | Remove | Gỡ ACL và group A |
-| Temporary OnCall | An | Ngoại lệ bàn giao còn 3 ngày | Exception | Hết hạn tự động và recheck |
-| Partner Orders | Partner X user | Hợp đồng hết hạn | Remove | Disable/deprovision B2B |
-| Service Reports | Workload R | Owner hiện tại chưa rõ | Investigate | Xác định owner, hạn xử lý |
+| ERP Approvers | Lan | Transferred Finance → Analytics | Remove | Remove membership, check ERP roles |
+| Support Readers | Minh | Remains in Support | Keep | Record justification |
+| Project A Writers | Hoa | Moved to Project B | Remove | Remove ACL and group A |
+| Temporary OnCall | An | 3-day handover exception left | Exception | Auto-expire and recheck |
+| Partner Orders | Partner X user | Contract expired | Remove | Disable/deprovision B2B |
+| Service Reports | Workload R | Current owner unclear | Investigate | Identify owner, set resolution SLA |
 
-Bảng minh họa logic review, không khẳng định các tài khoản/tài nguyên có thật. Quyết định cần gắn định danh ổn định thay vì chỉ tên hiển thị.
+This table illustrates review logic and does not represent real accounts/resources. Bind decisions to stable identifiers rather than display names alone.
 
-## 20. Kiểm thử quy trình review
+## 20. Testing the Review Process
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Group có một user trực tiếp | Reviewer nhìn thấy đúng identity |
-| Group có nested group | Hiển thị effective members và nguồn kế thừa |
-| Dynamic group với rule còn khớp | Không gỡ thủ công rồi coi đã xong |
-| User đã Mover trước snapshot review | Không cấp lại role cũ từ Keep |
-| User đã Leaver nhưng còn session | Remove và kiểm tra quyền thực tế |
-| Group đặc quyền chứa user không owner | Điều tra ưu tiên, không auto-Keep |
-| Reviewer không đủ thẩm quyền | Không được xác nhận group nhạy cảm |
-| Connector lỗi khi Remove | Giữ trạng thái remediation pending/failed |
-| Remove một thành viên | Không xóa nhầm những thành viên khác |
-| Group bị rename giữa chiến dịch | Vẫn liên kết bằng group ID ổn định |
-| Partner hết hợp đồng | Không tiếp tục entitlement |
-| Workload service account bị đổi owner | Review owner và phạm vi mà không gián đoạn mù quáng |
+| Group with one direct user | Reviewer sees accurate identity |
+| Group with nested group | Effective members and inheritance paths shown |
+| Dynamic group with matching rule | Do not remove manually and declare done |
+| User Mover occurred pre-snapshot | Keep does not re-grant old role |
+| Leaver user retains open session | Remove and verify actual access |
+| Privileged group contains ownerless user | High-priority investigation, no auto-Keep |
+| Reviewer lacks authority | Blocked from certifying sensitive group |
+| Connector fails during Remove | Remains remediation pending/failed |
+| Removing one member | Other members remain untouched |
+| Group renamed mid-campaign | Remains linked via stable group ID |
+| Partner contract expires | Entitlement does not persist |
+| Workload service account changes owner | Review owner and scope without blind outage |
 
-Khi kiểm thử SCIM Group, một lệnh `remove` trên toàn thuộc tính `members` có thể ảnh hưởng tất cả thành viên; cần chọn đúng phần tử hoặc cơ chế gỡ membership do provider hỗ trợ.
+When testing SCIM Groups, a `remove` operation targeting the entire `members` attribute can wipe all members; target the specific element or provider-supported removal mechanism.
 
-## 21. Audit và chỉ số đo lường
+## 21. Auditing and Metrics
 
-Audit nên chứa **campaign ID, group ID, member/account/identity ID, reviewer, role mapping, snapshot time, policy version, quyết định, lý do, lệnh remediation, phản hồi đích và readback**. Không lưu access token, mật khẩu, cookie, private key hoặc thông tin nhân sự không cần thiết.
+Audit records should include **campaign ID, group ID, member/account/identity ID, reviewer, role mapping, snapshot time, policy version, decision, rationale, remediation command, target response, and readback**. Never store access tokens, passwords, cookies, private keys, or unnecessary HR data.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-- **Certification coverage:** tỷ lệ group thuộc scope đã được rà soát.
-- **Decision completion:** tỷ lệ item có quyết định hợp lệ.
-- **Removal decision rate:** tỷ lệ membership được xác định không còn cần.
-- **Verified revocation rate:** tỷ lệ quyết định Remove đã được chứng minh tại đích.
-- **Remediation latency:** thời gian từ quyết định Remove đến thu hồi thực tế.
-- **Nested entitlement visibility:** mức bao phủ effective membership.
-- **Orphan member count:** account không có identity/owner hợp lệ.
-- **Mover residual access:** quyền cũ của nhân viên chuyển vị trí.
-- **Leaver time to deny:** độ trễ chặn truy cập thực tế sau Leaver.
-- **Privileged exception overdue:** ngoại lệ group đặc quyền quá hạn.
+- **Certification coverage:** Share of in-scope groups reviewed.
+- **Decision completion:** Share of items with valid decisions.
+- **Removal decision rate:** Share of memberships deemed unneeded.
+- **Verified revocation rate:** Share of Remove decisions verified at target.
+- **Remediation latency:** Time from Remove decision to effective removal.
+- **Nested entitlement visibility:** Coverage of effective membership resolution.
+- **Orphan member count:** Accounts lacking valid identity/owner.
+- **Mover residual access:** Legacy privileges persisting post-transfer.
+- **Leaver time to deny:** Latency to effective denial post-Leaver.
+- **Privileged exception overdue:** Expired privileged group exceptions.
 
-**100% quyết định review đã hoàn thành không đồng nghĩa 100% quyền dư đã được gỡ.** Cần báo cáo riêng quyết định, trạng thái remediation và bằng chứng kiểm chứng.
+**100% review decisions completed does not equal 100% excess access removed.** Report decisions, remediation states, and verification evidence separately.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Tình huống A:** Reviewer thấy group `ERP-Approvers` có nested group `Finance-Managers`. Chỉ review direct membership đã đủ chưa? **Chưa.** Phải tính effective members và quyền kế thừa.
+**Scenario A:** Reviewer sees `ERP-Approvers` contains nested group `Finance-Managers`. Is reviewing direct membership enough? **No.** Compute effective members and inherited permissions.
 
-**Tình huống B:** Hà đã Mover nhưng role Finance vẫn còn. Reviewer nhấn Remove. Có thể đóng remediation ngay không? **Không.** Cần gỡ quyền ở hệ thống nguồn/đích và readback.
+**Scenario B:** Ha became a Mover yet the Finance role persists. Reviewer clicks Remove. Can remediation close immediately? **No.** Remove at source/target and read back.
 
-**Tình huống C:** Lan thuộc dynamic group theo department Finance. Reviewer gỡ thủ công nhưng rule vẫn khớp. Vấn đề gì xảy ra? **Membership có thể được thêm lại**; cần xử lý nguồn thuộc tính hoặc rule.
+**Scenario C:** Lan belongs to a dynamic group for department Finance. Reviewer manually removes Lan while the rule still matches. What happens? **Membership may be re-added**; address the source attribute or rule.
 
-**Tình huống D:** Group review đã Keep account của một người trước khi nhận event Leaver. Có được provision lại theo Keep không? **Không.** Phải revalidate trạng thái JML trước mọi write.
+**Scenario D:** A group review Kept someone’s account prior to a Leaver event. Can provisioning re-add them per Keep? **No.** Revalidate JML status before any write.
 
-**Tình huống E:** Group được gỡ nhưng cookie SaaS còn quyền cũ. Thu hồi đã hoàn tất chưa? **Chưa.** Phải kiểm tra session/token và authorization thực tế.
+**Scenario E:** The group was removed, yet a SaaS cookie retains old permissions. Is revocation complete? **No.** Inspect sessions/tokens and runtime authorization.
 
-**Tình huống F:** Service account trong group đọc báo cáo không có owner, job đang chạy. Nên làm gì? **Điều tra và xác định owner/phụ thuộc, giảm scope theo chính sách**, không tự xóa mù workload.
+**Scenario F:** A service account in a report-reading group lacks an owner while its job runs. What to do? **Investigate and assign an owner/check dependencies, narrow scope per policy**—do not blindly delete the workload.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Review theo group** giúp xác nhận **ai còn cần quyền qua membership**, bao gồm thành viên trực tiếp, nested group, dynamic group và entitlement được ánh xạ tại ứng dụng. Quy trình an toàn phải có **group owner, căn cứ nhiệm vụ, trạng thái Joiner–Mover–Leaver, least privilege, SoD, quyết định Keep/Remove/Exception, remediation và readback**. Phối hợp **IdP/SSO, SCIM, RBAC/ABAC, quản trị service identity và audit** để không chỉ hoàn thành chứng nhận trên giấy mà còn **thực sự loại bỏ quyền truy cập tồn dư**.
+**Group-centric access review** confirms **who still needs access via group membership**, spanning direct members, nested groups, dynamic rules, and downstream app mappings. A secure workflow requires **group owners, job-duty justification, Joiner–Mover–Leaver status, least privilege, SoD, Keep/Remove/Exception decisions, remediation, and readback**. Coordinate **IdP/SSO, SCIM, RBAC/ABAC, service identity governance, and auditing** so reviews go beyond paper certifications to **actually eliminate residual access**.

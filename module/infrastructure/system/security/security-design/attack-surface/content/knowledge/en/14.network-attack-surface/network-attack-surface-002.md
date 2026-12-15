@@ -1,411 +1,411 @@
-# Internal listener
+# Internal Listener
 
-Internal listener (dịch vụ lắng nghe nội bộ) là tiến trình hoặc thành phần mạng đang chờ nhận kết nối trên một địa chỉ và cổng được dùng trong mạng riêng, mạng quản trị, mạng container hoặc một vùng mạng không được công bố trực tiếp ra Internet. Ví dụ gồm API nội bộ, cơ sở dữ liệu, cache, message broker, giao diện quản trị, dịch vụ metrics, agent giám sát và cổng giao tiếp giữa các workload.
+An internal listener is a process or network component waiting to accept connections on an address and port used within a private network, management network, container network, or a network zone not directly exposed to the Internet. Examples include internal APIs, databases, caches, message brokers, administrative interfaces, metrics services, monitoring agents, and workload-to-workload communication ports.
 
-Trong network attack surface, một listener nội bộ vẫn là điểm vào cần kiểm kê và bảo vệ. Địa chỉ private hoặc tên gọi internal không tự chứng minh rằng chỉ người dùng đáng tin cậy mới tiếp cận được. Kết nối có thể đến từ subnet khác, VPN, mạng peering, workload bị xâm nhập, máy chủ dùng chung, container, node Kubernetes hoặc đường truy cập quản trị. Khi attacker đã có chỗ đứng trong một vùng mạng, các listener nội bộ thường trở thành mục tiêu để di chuyển ngang, thu thập dữ liệu hoặc chiếm quyền dịch vụ.
+Within the network attack surface, an internal listener remains an entry point that must be inventoried and protected. A private address or the label "internal" does not prove that only trusted users can reach it. Connections can originate from other subnets, VPNs, peered networks, compromised workloads, shared hosts, containers, Kubernetes nodes, or administrative access paths. Once an attacker gains a foothold in a network zone, internal listeners often become targets for lateral movement, data collection, or service takeover.
 
-Quản lý tốt internal listener cần trả lời bốn câu hỏi: tiến trình nào đang lắng nghe, nó bind vào địa chỉ nào, những nguồn nào có thể kết nối tới, và danh tính hoặc quyền nào được yêu cầu sau khi kết nối thành công. Cần kết hợp inventory tiến trình, cấu hình mạng, định tuyến, firewall, service discovery, xác thực service-to-service và telemetry để xác định exposure thực tế.
+Effective management of internal listeners requires answering four questions: which process is listening, which address it binds to, which sources can connect to it, and what identity or permissions are required after a connection succeeds. Process inventories, network configurations, routing, firewalls, service discovery, service-to-service authentication, and telemetry must be combined to determine actual exposure.
 
-## 1. Listener nội bộ là gì?
+## 1. What is an internal listener?
 
-Listener là socket hoặc endpoint mà một tiến trình mở để chờ nhận kết nối hoặc datagram. Với TCP, ứng dụng thường tạo socket ở trạng thái lắng nghe trên địa chỉ và cổng cụ thể. Với UDP, ứng dụng bind socket để nhận datagram; khái niệm trạng thái listener khác TCP nhưng vẫn tạo ra một điểm nhận dữ liệu mạng.
+A listener is a socket or endpoint opened by a process to wait for incoming connections or datagrams. With TCP, an application typically creates a socket in the listening state on a specific address and port. With UDP, an application binds a socket to receive datagrams; although the listener state concept differs from TCP, it still creates a network data reception point.
 
-Một internal listener có thể nằm ở:
+An internal listener may reside on:
 
-- Địa chỉ loopback của máy chủ, chỉ dành cho tiến trình hoặc người dùng trên cùng host theo cấu hình mạng.
-- Địa chỉ private của một interface trong subnet nội bộ.
-- Interface của mạng container hoặc pod.
-- Địa chỉ nội bộ của load balancer hoặc service mesh.
-- Mạng quản trị, VPN hoặc mạng kết nối giữa các site.
-- Endpoint chỉ được công bố trong một VPC, VNet, project hoặc cluster.
+- A host's loopback address, intended only for processes or users on the same host depending on network configuration.
+- A private address on an interface within an internal subnet.
+- A container or pod network interface.
+- The internal address of a load balancer or service mesh.
+- A management network, VPN, or site-to-site interconnect.
+- An endpoint exposed only within a VPC, VNet, project, or cluster.
 
-Phân loại internal dựa trên kiến trúc và phạm vi truy cập thực tế, không chỉ dựa trên hostname hoặc dải IP. Một dịch vụ private trong cloud có thể vẫn được nhiều account, subnet, peered network hoặc đối tác truy cập nếu route và policy cho phép.
+Classifying a listener as internal depends on architecture and actual reachability scope, not solely on hostnames or IP ranges. A private service in the cloud may still be reachable by multiple accounts, subnets, peered networks, or partners if routes and policies allow it.
 
-## 2. Các thuộc tính cần ghi nhận cho mỗi listener
+## 2. Attributes to record for each listener
 
-Một bản ghi inventory cần mô tả listener đủ chi tiết để liên kết tiến trình với đường truy cập và owner.
+An inventory record must describe a listener in sufficient detail to link the process to its access paths and owner.
 
-| Thuộc tính | Nội dung cần ghi |
+| Attribute | Information to record |
 |---|---|
-| Asset ID | Máy chủ, VM, container, pod, node hoặc workload |
-| Process/service | Tên tiến trình, service unit hoặc workload |
-| Bind address | Loopback, private IP, wildcard hoặc socket path |
-| Port và protocol | TCP, UDP hoặc giao thức khác |
-| Address family | IPv4, IPv6 hoặc dual stack |
-| Interface/zone | Interface, subnet, VPC/VNet, VLAN hoặc network namespace |
-| Application protocol | HTTP, HTTPS, gRPC, database protocol, SSH, metrics hoặc giao thức riêng |
-| Exposure path | Các vùng nguồn và route có thể tiếp cận |
-| Authentication | Cơ chế xác thực client hoặc workload |
-| Authorization | Quyền được phép sau khi kết nối |
-| Encryption | TLS, mTLS hoặc bảo vệ tương đương |
-| Owner | Nhóm kỹ thuật và người chịu trách nhiệm |
-| Purpose | Mục đích nghiệp vụ hoặc vận hành |
-| Lifecycle | Runtime, startup, temporary, deprecated hoặc scheduled |
-| Evidence | Nguồn inventory, cấu hình và thời điểm quan sát |
+| Asset ID | Host, VM, container, pod, node, or workload |
+| Process/service | Process name, service unit, or workload |
+| Bind address | Loopback, private IP, wildcard, or socket path |
+| Port and protocol | TCP, UDP, or other protocol |
+| Address family | IPv4, IPv6, or dual stack |
+| Interface/zone | Interface, subnet, VPC/VNet, VLAN, or network namespace |
+| Application protocol | HTTP, HTTPS, gRPC, database protocol, SSH, metrics, or custom protocol |
+| Exposure path | Source zones and routes that can reach it |
+| Authentication | Client or workload authentication mechanism |
+| Authorization | Permissions allowed after connection |
+| Encryption | TLS, mTLS, or equivalent protection |
+| Owner | Technical team and accountable person |
+| Purpose | Business or operational purpose |
+| Lifecycle | Runtime, startup, temporary, deprecated, or scheduled |
+| Evidence | Inventory source, configuration, and observation timestamp |
 
-Không nên chỉ lưu số port và IP. Hai tiến trình có thể dùng cùng port trong các network namespace khác nhau; một tiến trình có thể mở nhiều socket trên IPv4 và IPv6; một listener có thể được proxy chuyển tiếp từ một endpoint khác. Cần ghi nhận mối liên hệ giữa listener, process, workload và resource mạng.
+Do not record only port numbers and IPs. Two processes can use the same port in different network namespaces; one process can open multiple sockets on IPv4 and IPv6; and a listener can be proxied from another endpoint. Document the relationships among listeners, processes, workloads, and network resources.
 
-## 3. Vì sao mạng nội bộ vẫn là ranh giới không đáng tin cậy tuyệt đối?
+## 3. Why internal networks are still not absolute trust boundaries
 
-Mạng nội bộ thường chứa nhiều loại hệ thống với mức bảo vệ khác nhau: máy trạm người dùng, server ứng dụng, database, hệ thống build, thiết bị quản trị, workload cloud và hệ thống của đối tác. Khi một thiết bị hoặc workload bị xâm nhập, attacker có thể tìm các listener khác trong phạm vi route và policy cho phép.
+Internal networks often contain diverse systems with varying protection levels: user workstations, application servers, databases, build systems, management appliances, cloud workloads, and partner systems. When a device or workload is compromised, an attacker can probe other listeners permitted by routes and policies.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Máy trạm bị malware có thể kết nối tới dịch vụ quản trị hoặc database nội bộ.
-- Một ứng dụng public bị khai thác có thể gọi tới dịch vụ private mà ứng dụng được phép truy cập.
-- Workload trong cùng subnet có thể kết nối lẫn nhau do security group hoặc firewall quá rộng.
-- VPN cấp quyền vào cả dải mạng lớn thay vì chỉ dịch vụ cần thiết.
-- Kết nối peering hoặc transit network làm mở rộng phạm vi truy cập ngoài dự kiến.
-- Một pod bị xâm nhập có thể dò tìm service nội bộ trong cluster.
-- Máy chủ dùng chung có thể truy cập socket hoặc listener chỉ được thiết kế cho nhóm quản trị.
-- Một listener debug hoặc metrics không xác thực có thể tiết lộ cấu hình và thông tin vận hành.
+- A malware-infected workstation can connect to internal management services or databases.
+- An exploited public application can call private services that the application is permitted to access.
+- Workloads in the same subnet can connect to each other due to overly broad security groups or firewalls.
+- A VPN grants access to an entire large address range rather than only required services.
+- Peering or transit networks expand reachability beyond expectations.
+- A compromised pod can probe internal services inside the cluster.
+- A shared host can access sockets or listeners designed solely for administrators.
+- An unauthenticated debug or metrics listener can disclose configurations and operational details.
 
-Do đó, không nên dùng nhãn trusted network làm cơ chế xác thực. Mỗi dịch vụ cần xác minh danh tính caller và kiểm tra quyền theo chức năng. Network segmentation giảm khả năng kết nối, còn service identity và authorization giới hạn những gì caller được làm khi kết nối đã được thiết lập.
+Therefore, do not use the label "trusted network" as an authentication mechanism. Every service should verify caller identity and enforce function-level authorization. Network segmentation reduces connectivity, while service identity and authorization limit what a caller can do once connected.
 
-## 4. Phân biệt bind address và khả năng reachability
+## 4. Distinguishing bind address from reachability
 
-Bind address cho biết tiến trình nhận kết nối trên địa chỉ nào. Reachability cho biết một nguồn cụ thể có thể thực sự đi tới listener qua route và các lớp kiểm soát mạng hay không. Hai khái niệm này liên quan nhưng không giống nhau.
+The bind address indicates which address a process accepts connections on. Reachability indicates whether a specific source can actually traverse routes and network control layers to reach the listener. These two concepts are related but not identical.
 
-| Bind address | Ý nghĩa thường gặp | Lưu ý |
+| Bind address | Common meaning | Notes |
 |---|---|---|
-| 127.0.0.1 | IPv4 loopback | Chỉ nhận kết nối qua loopback IPv4 trên host tương ứng |
-| ::1 | IPv6 loopback | Chỉ nhận kết nối qua loopback IPv6 |
-| Private IP cụ thể | Bind vào một interface/address riêng | Reachability phụ thuộc route và firewall |
-| 0.0.0.0 | Bind trên mọi địa chỉ IPv4 local | Có thể nhận từ nhiều interface nếu policy cho phép |
-| :: | Bind trên địa chỉ IPv6 wildcard | Hành vi dual-stack phụ thuộc OS và socket option |
-| Unix domain socket | IPC qua filesystem hoặc namespace | Quyền file, thư mục và namespace quyết định ai truy cập được |
+| 127.0.0.1 | IPv4 loopback | Accepts connections only via IPv4 loopback on that host |
+| ::1 | IPv6 loopback | Accepts connections only via IPv6 loopback |
+| Specific private IP | Bound to a specific private interface/address | Reachability depends on routing and firewalls |
+| 0.0.0.0 | Bound to all local IPv4 addresses | Can accept from multiple interfaces if policies allow |
+| :: | Bound to IPv6 wildcard address | Dual-stack behavior depends on OS and socket options |
+| Unix domain socket | IPC via filesystem or namespace | File, directory, and namespace permissions govern access |
 
-Bind vào 0.0.0.0 hoặc :: không có nghĩa chắc chắn Internet truy cập được, nhưng mở rộng interface nhận kết nối và làm tăng yêu cầu kiểm soát ở firewall và routing. Ngược lại, bind vào private IP không đảm bảo chỉ một nhóm nhỏ có thể kết nối.
+Binding to 0.0.0.0 or :: does not automatically mean Internet reachability, but it widens the listening interfaces and increases reliance on firewall and routing controls. Conversely, binding to a private IP does not guarantee only a small group can connect.
 
-Cần kiểm tra cả IPv4 lẫn IPv6. Một dịch vụ có thể bị giới hạn trên IPv4 nhưng vẫn lắng nghe trên IPv6 wildcard. Hành vi socket dual-stack thay đổi theo hệ điều hành và cấu hình, nên phải xác minh trên runtime thực tế.
+Check both IPv4 and IPv6. A service may be restricted over IPv4 yet still listen on the IPv6 wildcard. Dual-stack socket behavior varies by operating system and configuration, so it must be verified against actual runtime state.
 
-## 5. TCP, UDP và các nhóm dịch vụ thường gặp
+## 5. TCP, UDP, and common service categories
 
-Inventory nên phân loại theo giao thức và mục đích, vì mỗi loại listener có cách kiểm soát và telemetry khác nhau.
+The inventory should classify listeners by protocol and purpose, as each listener category requires different controls and telemetry.
 
-| Nhóm dịch vụ | Ví dụ | Rủi ro cần rà soát |
+| Service category | Examples | Risks to review |
 |---|---|---|
-| Ứng dụng nội bộ | HTTP API, gRPC, service endpoint | Authentication yếu, authorization thiếu, dữ liệu nhạy cảm |
-| Cơ sở dữ liệu | SQL database, document database | Quyền rộng, truy cập không mã hóa, tài khoản mặc định |
-| Cache và search | Redis, Memcached, search engine | Không xác thực hoặc lộ dữ liệu qua interface nội bộ |
-| Message broker | Queue, event bus, streaming | Quyền publish/subscribe quá rộng, giao thức quản trị |
-| Quản trị hệ thống | SSH, RDP, WinRM, management API | Truy cập từ subnet không cần thiết, credential yếu |
-| Metrics và debug | Prometheus endpoint, profiler, debug console | Tiết lộ cấu hình, token, biến môi trường hoặc stack trace |
-| Hạ tầng mạng | DNS, NTP, proxy, resolver | Open resolver, abuse, cấu hình trust sai |
-| Cluster/container | kubelet, node agent, control-plane endpoint | Quyền truy cập node hoặc cluster vượt nhu cầu |
+| Internal applications | HTTP APIs, gRPC, service endpoints | Weak authentication, missing authorization, sensitive data |
+| Databases | SQL databases, document databases | Overbroad privileges, unencrypted access, default accounts |
+| Caches and search | Redis, Memcached, search engines | Unauthenticated access or data exposure on internal interfaces |
+| Message brokers | Queues, event buses, streaming | Overly broad publish/subscribe permissions, admin protocols |
+| System administration | SSH, RDP, WinRM, management APIs | Access from unnecessary subnets, weak credentials |
+| Metrics and debug | Prometheus endpoints, profilers, debug consoles | Disclosure of configs, tokens, env vars, or stack traces |
+| Network infrastructure | DNS, NTP, proxies, resolvers | Open resolvers, abuse, misconfigured trust |
+| Cluster/container | Kubelet, node agents, control-plane endpoints | Node or cluster access exceeding need |
 
-Port number không phải bằng chứng chắc chắn về service hoặc mức độ an toàn. Dịch vụ có thể dùng port không chuẩn, nhiều giao thức có thể dùng cùng một port theo proxy hoặc multiplexing. Xác định service bằng process ownership, cấu hình và telemetry thay vì suy luận chỉ từ số port.
+A port number is not conclusive proof of the service or its security posture. Services can run on non-standard ports, and multiple protocols can share a port via proxying or multiplexing. Identify services using process ownership, configuration, and telemetry rather than inferring from port numbers alone.
 
-## 6. Kiểm kê listener từ host và nền tảng
+## 6. Inventorying listeners from hosts and platforms
 
-Không có một nguồn duy nhất cho biết toàn bộ listener. Cần đối chiếu dữ liệu ở nhiều lớp:
+No single source reveals every listener. Data must be correlated across multiple layers:
 
-- Hệ điều hành: socket đang mở, process ID, service manager và network namespace.
-- Host firewall: rule inbound/outbound, profile và interface áp dụng.
-- Cloud control plane: network interface, security group, network ACL, route table và load balancer.
-- Container platform: port mapping, pod/container network và host networking.
-- Kubernetes: Service, EndpointSlice, Ingress, Gateway API, NetworkPolicy và node port.
-- Service mesh: listener proxy, route, mTLS và authorization policy.
-- Service catalog: owner, purpose, environment và criticality.
-- Telemetry: flow log, firewall log, connection log và application access log.
+- Operating system: open sockets, process IDs, service managers, and network namespaces.
+- Host firewall: inbound/outbound rules, profiles, and applied interfaces.
+- Cloud control plane: network interfaces, security groups, network ACLs, route tables, and load balancers.
+- Container platform: port mappings, pod/container networks, and host networking.
+- Kubernetes: Services, EndpointSlices, Ingresses, Gateway API, NetworkPolicies, and node ports.
+- Service mesh: proxy listeners, routes, mTLS, and authorization policies.
+- Service catalog: owner, purpose, environment, and criticality.
+- Telemetry: flow logs, firewall logs, connection logs, and application access logs.
 
-Ví dụ, trên Linux có thể dùng công cụ hệ điều hành để liệt kê socket đang bind và process liên quan; trên Windows có thể kiểm tra TCP connection ở trạng thái Listen và ánh xạ PID tới service. Các thao tác này nên được thực hiện trên host hoặc môi trường mà người kiểm tra có quyền quản trị.
+For example, on Linux, OS utilities can list bound sockets and associated processes; on Windows, TCP connections in the Listen state can be inspected and PIDs mapped to services. These operations should be performed on hosts or environments where the reviewer has administrative authorization.
 
-Ảnh chụp tại một thời điểm có thể bỏ sót listener ngắn hạn, socket được mở khi xử lý một job, hoặc dịch vụ chỉ khởi động theo yêu cầu. Cần kết hợp snapshot với cấu hình khai báo, service manager, deployment manifest và dữ liệu quan sát theo thời gian.
+Point-in-time snapshots can miss ephemeral listeners, sockets opened during job execution, or on-demand services. Combine snapshots with declarative configurations, service managers, deployment manifests, and time-series observations.
 
-## 7. Đánh giá reachability theo đường mạng
+## 7. Evaluating reachability along network paths
 
-Để biết listener có thể bị tiếp cận từ đâu, hãy mô hình hóa đường đi từ vùng nguồn tới endpoint đích. Một đường kết nối có thể đi qua nhiều lớp:
+To determine from where a listener can be reached, model the path from source zones to the target endpoint. A connection path may traverse several layers:
 
-1. Nguồn khởi tạo: user subnet, workload, VPN, partner network hoặc Internet edge.
-2. Route: route table, peering, transit gateway, VPN hoặc overlay network.
-3. Lớp lọc: cloud security group, network ACL, firewall host hoặc network firewall.
-4. Proxy/load balancer: listener public/private và rule chuyển tiếp.
-5. Network namespace hoặc service mesh.
-6. Host hoặc pod interface.
-7. Process listener và cơ chế xác thực ở ứng dụng.
+1. Origin: user subnet, workload, VPN, partner network, or Internet edge.
+2. Routing: route tables, peering, transit gateways, VPNs, or overlay networks.
+3. Filtering layers: cloud security groups, network ACLs, host firewalls, or network firewalls.
+4. Proxies/load balancers: public/private listeners and forwarding rules.
+5. Network namespaces or service mesh.
+6. Host or pod interfaces.
+7. Process listener and application-level authentication mechanisms.
 
-Với mỗi đường, ghi source zone, destination zone, protocol, port, direction, route, policy, identity và mục đích nghiệp vụ. Không kết luận listener private chỉ vì không có public IP; nó có thể được truy cập thông qua load balancer, bastion, VPN, peering hoặc một dịch vụ trung gian.
+For each path, record source zone, destination zone, protocol, port, direction, route, policy, identity, and business purpose. Do not classify a listener as unreachable merely because it lacks a public IP; it may be reachable via a load balancer, bastion, VPN, peering, or an intermediary service.
 
-Reachability cần được đánh giá theo từng nguồn. Ví dụ, database có thể chỉ nhận kết nối từ application subnet, trong khi management endpoint chỉ nhận từ admin subnet. Một kết quả “reachable” từ một nguồn không chứng minh rằng mọi nguồn đều truy cập được; cũng không chứng minh rằng listener có xác thực đúng.
+Reachability must be evaluated per source. For example, a database may accept connections only from the application subnet, while a management endpoint accepts connections only from the admin subnet. Being "reachable" from one source neither proves all sources can connect nor proves the listener lacks proper authentication.
 
-## 8. Network segmentation và firewall policy
+## 8. Network segmentation and firewall policy
 
-Segmentation chia mạng thành các vùng có mức tin cậy và mục đích khác nhau. Internal listener nên chỉ nhận kết nối từ các vùng và workload cần thiết.
+Segmentation divides the network into zones with distinct trust levels and purposes. Internal listeners should accept connections only from required zones and workloads.
 
-Các lớp kiểm soát có thể gồm:
+Control layers may include:
 
-- VLAN hoặc subnet segmentation.
-- Cloud security group hoặc firewall rule theo workload.
-- Network ACL ở subnet hoặc ranh giới mạng.
-- Host firewall trên VM hoặc server.
-- Kubernetes NetworkPolicy hoặc cơ chế policy tương đương.
-- Service mesh authorization và mTLS.
-- VPN/bastion access cho quản trị.
-- Egress control để hạn chế kết nối outbound từ workload.
+- VLAN or subnet segmentation.
+- Cloud security groups or workload-level firewall rules.
+- Network ACLs at subnets or network boundaries.
+- Host firewalls on VMs or servers.
+- Kubernetes NetworkPolicies or equivalent policy mechanisms.
+- Service mesh authorization and mTLS.
+- VPN/bastion access for administration.
+- Egress controls to restrict outbound connections from workloads.
 
-Nên dùng allowlist theo nguồn, đích, protocol và port. Tránh rule kiểu toàn bộ private CIDR được phép kết nối tới mọi port của server. Rule cần có owner, lý do, thời hạn nếu là ngoại lệ, môi trường và lịch rà soát.
+Use allowlists specifying source, destination, protocol, and port. Avoid rules allowing an entire private CIDR to connect to all ports on a server. Rules need an owner, justification, expiration if temporary, environment, and review schedule.
 
-Một firewall rule cho phép kết nối chỉ chứng minh network path được mở. Nó không thay thế authentication và authorization tại dịch vụ. Nếu một workload được phép kết nối tới database, database vẫn cần xác thực client và giới hạn quyền SQL hoặc quyền dữ liệu.
+A firewall rule permitting a connection only shows that the network path is open. It does not replace service-level authentication and authorization. If a workload is allowed to connect to a database, the database must still authenticate the client and restrict SQL or data permissions.
 
-## 9. Internal listener trong cloud network
+## 9. Internal listeners in cloud networks
 
-Trong cloud, internal listener có thể được tiếp cận qua nhiều cơ chế kết nối: VPC/VNet, subnet, peering, transit gateway, VPN, private endpoint, private link và load balancer nội bộ.
+In the cloud, internal listeners can be reached through multiple connectivity mechanisms: VPCs/VNets, subnets, peering, transit gateways, VPNs, private endpoints, private links, and internal load balancers.
 
-Cần rà soát:
+Review:
 
-- Resource có public IP hoặc public endpoint ngoài dự kiến không?
-- Internal load balancer có listener và backend pool nào?
-- Security group có cho phép nguồn quá rộng không?
-- Network ACL và route table có tạo đường đi ngoài dự kiến không?
-- Peering có mở rộng reachability sang account/project khác không?
-- Private endpoint có policy giới hạn consumer không?
-- NAT hoặc egress path có cho phép workload truy cập dịch vụ không cần thiết không?
-- DNS private zone có được chia sẻ tới đúng network không?
-- Có đường truy cập quản trị thông qua bastion hoặc VPN nào?
-- Có rule tạm thời chưa được thu hồi không?
+- Does the resource have an unexpected public IP or public endpoint?
+- Which listeners and backend pools does the internal load balancer have?
+- Do security groups allow overly broad sources?
+- Do network ACLs and route tables create unintended paths?
+- Does peering extend reachability to other accounts/projects?
+- Do private endpoints have policies restricting consumers?
+- Do NAT or egress paths allow workloads to reach unnecessary services?
+- Are private DNS zones shared only with intended networks?
+- Are there administrative access paths through bastions or VPNs?
+- Are there temporary rules that have not been revoked?
 
-Tên “private subnet” không phải bảo đảm đầy đủ. Một subnet có thể không có route trực tiếp ra Internet nhưng vẫn có kết nối tới nhiều mạng khác thông qua transit hoặc peering. Cần đánh giá topology và policy cùng nhau.
+The name "private subnet" is not a sufficient guarantee. A subnet may lack a direct route to the Internet yet still have connectivity to many other networks through transit gateways or peering. Topology and policies must be evaluated together.
 
-## 10. Internal listener trong container và Kubernetes
+## 10. Internal listeners in containers and Kubernetes
 
-Container và pod thường có network namespace riêng. Một tiến trình bind vào 0.0.0.0 trong container có thể chỉ nhận trên interface của container, nhưng port mapping, host networking hoặc Service có thể làm listener được tiếp cận từ phạm vi rộng hơn.
+Containers and pods typically have dedicated network namespaces. A process binding to 0.0.0.0 inside a container may listen only on the container interface, yet port mapping, host networking, or a Service can make the listener reachable far more broadly.
 
-Trong Kubernetes, cần xem xét:
+In Kubernetes, examine:
 
-- Pod IP và container port.
-- Service type ClusterIP, NodePort hoặc LoadBalancer.
-- Ingress hoặc Gateway API.
-- hostNetwork và hostPort.
-- EndpointSlice và backend thực tế.
-- NetworkPolicy ingress/egress.
-- Namespace boundary và service account.
-- Kubelet, node agent và control-plane endpoint.
-- Service mesh sidecar và authorization policy.
+- Pod IPs and container ports.
+- Service types ClusterIP, NodePort, or LoadBalancer.
+- Ingress or Gateway API resources.
+- `hostNetwork` and `hostPort`.
+- EndpointSlices and actual backends.
+- NetworkPolicy ingress/egress rules.
+- Namespace boundaries and service accounts.
+- Kubelet, node agents, and control-plane endpoints.
+- Service mesh sidecars and authorization policies.
 
-ClusterIP thường chỉ cung cấp endpoint nội bộ cluster theo cấu hình mạng, nhưng không đồng nghĩa chỉ một namespace hoặc workload được phép truy cập. Nếu không có NetworkPolicy hoặc kiểm soát tương đương, traffic east-west có thể rộng hơn dự kiến.
+ClusterIP typically provides a cluster-internal endpoint per network configuration, but this does not mean only a single namespace or workload can access it. Without NetworkPolicies or equivalent controls, east-west traffic can be broader than intended.
 
-Không nên giả định NetworkPolicy đang có hiệu lực chỉ vì manifest tồn tại. Cần xác nhận CNI hỗ trợ policy, policy selector khớp đúng pod, ingress/egress được áp dụng và không có đường hostNetwork hoặc node-level bypass ngoài thiết kế.
+Do not assume a NetworkPolicy is enforced merely because a manifest exists. Confirm that the CNI supports policies, policy selectors match the intended pods, ingress/egress are enforced, and no unintended `hostNetwork` or node-level bypasses exist.
 
-## 11. Xác thực và authorization service-to-service
+## 11. Service-to-service authentication and authorization
 
-Network segmentation giới hạn ai có thể mở kết nối; service authentication xác định workload nào đang gọi; authorization quyết định workload đó được làm gì.
+Network segmentation limits who can open a connection; service authentication identifies which workload is calling; authorization determines what that workload may do.
 
-Các cơ chế phù hợp có thể gồm:
+Suitable mechanisms may include:
 
-- Mutual TLS để xác thực hai phía và bảo vệ dữ liệu trên đường truyền.
-- Workload identity hoặc service account với credential ngắn hạn.
-- Token có audience và scope phù hợp với service đích.
-- Authorization policy theo service identity, namespace hoặc thuộc tính workload.
-- Database account riêng cho từng ứng dụng hoặc nhóm tác vụ.
-- Secret manager để cấp và xoay vòng credential.
-- Xác minh certificate, issuer, audience, thời hạn và trạng thái credential.
+- Mutual TLS for bidirectional authentication and encryption in transit.
+- Workload identities or service accounts with short-lived credentials.
+- Tokens with audience and scopes tailored to the target service.
+- Authorization policies based on service identity, namespace, or workload attributes.
+- Separate database accounts per application or task group.
+- Secret managers to issue and rotate credentials.
+- Verification of certificates, issuers, audiences, lifetimes, and credential status.
 
-Không dùng một shared secret cho mọi service nếu có thể tách danh tính theo workload. Nếu một service bị xâm nhập, quyền và credential riêng giúp hạn chế khả năng giả mạo service khác.
+Do not share a single secret across all services when identities can be separated per workload. If one service is compromised, dedicated credentials and permissions limit the ability to impersonate other services.
 
-mTLS bảo vệ danh tính ở tầng kết nối nhưng không tự quyết định mọi quyền nghiệp vụ. Một client certificate hợp lệ vẫn cần policy giới hạn endpoint, method, tenant và thao tác dữ liệu.
+mTLS protects identity at the connection layer but does not by itself enforce all business permissions. A valid client certificate still requires policies limiting endpoints, methods, tenants, and data operations.
 
-## 12. Listener quản trị, debug và metrics
+## 12. Administrative, debug, and metrics listeners
 
-Các listener phục vụ vận hành thường chứa thông tin có giá trị cao. Ví dụ gồm SSH/RDP, management API, profiler, actuator endpoint, metrics, debug console, health detail và giao diện admin.
+Operational listeners often contain high-value information. Examples include SSH/RDP, management APIs, profilers, actuator endpoints, metrics, debug consoles, health details, and admin interfaces.
 
-Một số endpoint có thể tiết lộ:
+Some endpoints can disclose:
 
-- Biến môi trường, cấu hình runtime hoặc đường dẫn file.
-- Phiên bản phần mềm và dependency.
-- Tên database, hostname nội bộ và topology.
-- Queue, topic, cache key hoặc service dependency.
-- Trạng thái health, thread, memory và request gần đây.
-- Credential hoặc token nếu endpoint debug bị cấu hình sai.
-- Chức năng thay đổi cấu hình hoặc thực thi tác vụ quản trị.
+- Environment variables, runtime configurations, or file paths.
+- Software versions and dependencies.
+- Database names, internal hostnames, and topologies.
+- Queues, topics, cache keys, or service dependencies.
+- Health status, threads, memory, and recent requests.
+- Credentials or tokens if debug endpoints are misconfigured.
+- Functions to modify configurations or execute administrative tasks.
 
-Nên tách management listener khỏi listener nghiệp vụ. Chỉ cho phép truy cập từ admin network hoặc hệ thống giám sát có danh tính rõ ràng; bật xác thực mạnh; giới hạn quyền; tắt debug endpoint trong production nếu không cần; và ghi audit cho thao tác thay đổi.
+Separate management listeners from business listeners. Permit access only from admin networks or clearly identified monitoring systems; enable strong authentication; restrict permissions; disable debug endpoints in production when unneeded; and audit configuration changes.
 
-Health check dành cho load balancer có thể cần phản hồi đơn giản và không xác thực theo một thiết kế cụ thể. Không nên để endpoint health công khai trả về dependency detail, cấu hình hoặc thông tin nhạy cảm.
+Health checks for load balancers may require simple, unauthenticated responses in specific designs. Public health endpoints should not return dependency details, configurations, or sensitive information.
 
-## 13. Service discovery, DNS và listener động
+## 13. Service discovery, DNS, and dynamic listeners
 
-Listener có thể được tạo hoặc thay đổi khi workload scale, deploy, failover hoặc khởi động tác vụ. Service discovery và DNS giúp client tìm endpoint, nhưng cũng có thể làm lộ tên dịch vụ và mở rộng phạm vi kết nối nếu quyền truy cập không được giới hạn.
+Listeners can be created or modified when workloads scale, deploy, fail over, or start jobs. Service discovery and DNS help clients locate endpoints, but they can also expose service names and expand connectivity if access permissions are unrestricted.
 
-Cần quản lý:
+Manage:
 
-- DNS record nội bộ và private zone.
-- Service registry và metadata của endpoint.
-- TTL, health check và endpoint rotation.
-- Dynamic port hoặc ephemeral listener.
-- Registration/deregistration khi workload tạo và kết thúc.
-- Quyền đọc service catalog hoặc registry.
-- Chống giả mạo registration và endpoint poisoning.
-- Cách client xác thực danh tính service sau khi resolve DNS.
+- Internal DNS records and private zones.
+- Service registries and endpoint metadata.
+- TTLs, health checks, and endpoint rotation.
+- Dynamic ports or ephemeral listeners.
+- Registration/deregistration when workloads start and terminate.
+- Read permissions for service catalogs or registries.
+- Protection against spoofed registrations and endpoint poisoning.
+- How clients authenticate service identity after resolving DNS.
 
-DNS phân giải tên thành địa chỉ, không chứng minh service ở địa chỉ đó là đúng danh tính. Khi cần xác minh service, dùng certificate, workload identity hoặc cơ chế xác thực ứng dụng. Không chỉ tin tên DNS hoặc IP private.
+DNS resolves names to addresses; it does not prove that the service at that address holds the legitimate identity. When service verification is required, use certificates, workload identity, or application-layer authentication. Do not rely solely on DNS names or private IPs.
 
-## 14. Giao thức, TLS và bảo vệ dữ liệu nội bộ
+## 14. Protocols, TLS, and protecting internal data
 
-Traffic nội bộ có thể đi qua nhiều network segment, hypervisor, node, proxy hoặc kết nối cloud. Vì vậy, không nên mặc định dữ liệu được bảo vệ chỉ vì không đi qua Internet.
+Internal traffic may traverse multiple network segments, hypervisors, nodes, proxies, or cloud interconnects. Therefore, never assume data is protected solely because it does not cross the Internet.
 
-Cần xác định:
+Determine:
 
-- Listener có hỗ trợ TLS hay không.
-- Có yêu cầu mTLS giữa workload không.
-- Certificate được cấp, gia hạn và thu hồi như thế nào.
-- Client có kiểm tra certificate chain và hostname không.
-- Protocol cũ hoặc cipher yếu có còn được bật không.
-- Có nguy cơ downgrade hoặc plaintext fallback không.
-- Database và message broker có mã hóa cả kết nối quản trị không.
-- Secret có bị gửi qua protocol không mã hóa không.
+- Whether the listener supports TLS.
+- Whether mTLS is required between workloads.
+- How certificates are issued, renewed, and revoked.
+- Whether clients validate certificate chains and hostnames.
+- Whether legacy protocols or weak ciphers remain enabled.
+- Whether downgrade or plaintext fallback risks exist.
+- Whether databases and message brokers encrypt administrative connections as well.
+- Whether secrets are transmitted over unencrypted protocols.
 
-TLS bảo vệ tính bí mật và toàn vẹn của kênh truyền, nhưng không thay thế authorization. Cần kiểm tra cả hai đầu và không cho phép client bỏ qua lỗi certificate trong production.
+TLS protects channel confidentiality and integrity, but it does not replace authorization. Check both ends and prohibit clients from skipping certificate validation in production.
 
-## 15. Các sai lệch cấu hình thường gặp
+## 15. Common configuration discrepancies
 
-| Sai lệch | Tác động | Kiểm soát |
+| Discrepancy | Impact | Control |
 |---|---|---|
-| Bind wildcard ngoài nhu cầu | Listener nhận trên nhiều interface | Bind địa chỉ cụ thể hoặc giới hạn bằng firewall |
-| Firewall cho cả private CIDR | Mọi workload trong dải có thể kết nối | Allowlist nguồn theo service và port |
-| Không có owner | Listener tồn tại ngoài vòng đời quản lý | Gắn owner và purpose vào inventory |
-| Admin endpoint chung với app listener | Mở rộng bề mặt truy cập | Tách management plane và giới hạn nguồn |
-| IPv6 bị bỏ sót | Listener có thể lộ qua IPv6 | Kiểm kê và kiểm thử cả hai address family |
-| Pod/service policy quá rộng | East-west traffic không cần thiết | Namespace segmentation và NetworkPolicy |
-| Backend nhận traffic trực tiếp | Bypass gateway hoặc proxy | Giới hạn nguồn và xác thực service-to-service |
-| Không xác thực nội bộ | Bất kỳ nguồn reach được có thể dùng dịch vụ | Workload identity, mTLS và authorization |
-| Listener debug ở production | Lộ thông tin hoặc chức năng quản trị | Tắt hoặc giới hạn truy cập và audit |
-| Rule tạm thời không thu hồi | Exposure tồn tại lâu dài | Expiry, owner và review định kỳ |
+| Unnecessary wildcard bind | Listener accepts on multiple interfaces | Bind specific addresses or restrict via firewall |
+| Firewall allowing full private CIDR | Any workload in the range can connect | Allowlist sources by service and port |
+| Missing owner | Listener persists outside lifecycle management | Assign owner and purpose in inventory |
+| Admin endpoint sharing app listener | Expands access surface | Separate management plane and restrict sources |
+| IPv6 overlooked | Listener may be exposed over IPv6 | Inventory and test both address families |
+| Overbroad pod/service policies | Unnecessary east-west traffic | Namespace segmentation and NetworkPolicy |
+| Backend accepting direct traffic | Bypasses gateway or proxy | Restrict sources and enforce service-to-service auth |
+| No internal authentication | Any reachable source can use the service | Workload identity, mTLS, and authorization |
+| Debug listener in production | Information or admin function exposure | Disable or restrict access and audit |
+| Unrevoked temporary rules | Persistent unintended exposure | Expirations, owners, and periodic reviews |
 
-## 16. Kiểm thử và xác minh listener trong phạm vi được phép
+## 16. Scoped listener testing and verification
 
-Kiểm thử cần xác minh cả listener đang tồn tại lẫn đường mạng có thể tiếp cận nó. Thực hiện trên asset, account, subnet và thời gian đã được phê duyệt.
+Testing must verify both existing listeners and the network paths that can reach them. Execute within approved assets, accounts, subnets, and maintenance windows.
 
-Các bước rà soát:
+Review steps:
 
-1. **Inventory host:** lấy danh sách socket, process và service đang bind.
-2. **Đối chiếu cấu hình:** so sánh với service manifest, systemd/service manager, container spec hoặc deployment config.
-3. **Kiểm tra interface:** xác minh bind address, IPv4, IPv6, loopback và network namespace.
-4. **Kiểm tra policy:** rà soát host firewall, cloud security group, network ACL, route và NetworkPolicy.
-5. **Kiểm tra reachability:** từ các source zone được phép, xác nhận listener nào có thể tiếp cận.
-6. **Xác minh authentication:** kiểm tra kết nối không có credential hoặc sai identity bị từ chối an toàn.
-7. **Xác minh authorization:** caller hợp lệ nhưng không có quyền vẫn không truy cập được dữ liệu hoặc thao tác ngoài phạm vi.
-8. **Kiểm tra TLS:** xác minh certificate, hostname, chain và cấu hình giao thức.
-9. **Rà soát thông tin trả về:** bảo đảm metrics, health và error response không lộ chi tiết.
-10. **Ghi bằng chứng:** lưu kết quả, nguồn, thời điểm, giới hạn và owner.
+1. **Host inventory:** collect bound sockets, processes, and listening services.
+2. **Configuration cross-check:** compare against service manifests, systemd/service managers, container specs, or deployment configs.
+3. **Interface checks:** verify bind addresses, IPv4, IPv6, loopback, and network namespaces.
+4. **Policy checks:** review host firewalls, cloud security groups, network ACLs, routes, and NetworkPolicies.
+5. **Reachability checks:** from permitted source zones, confirm which listeners are reachable.
+6. **Authentication verification:** confirm connections without credentials or with invalid identities are safely rejected.
+7. **Authorization verification:** valid callers lacking permission cannot access out-of-scope data or operations.
+8. **TLS checks:** verify certificates, hostnames, chains, and protocol configurations.
+9. **Output review:** ensure metrics, health, and error responses do not leak details.
+10. **Record evidence:** save results, sources, timestamps, limitations, and owners.
 
-Một listener ở trạng thái LISTEN trên host không đồng nghĩa nó reachable từ mọi subnet. Ngược lại, việc không thấy listener trong một snapshot không chứng minh dịch vụ không tồn tại; nó có thể được khởi động động hoặc nằm trong network namespace khác. Cần kết hợp nhiều bằng chứng và ghi rõ giới hạn quan sát.
+A listener in the LISTEN state on a host does not guarantee reachability from every subnet. Conversely, the absence of a listener in a single snapshot does not prove a service does not exist; it may start dynamically or reside in another network namespace. Combine multiple sources of evidence and explicitly note observation limitations.
 
-## 17. Xử lý listener không cần thiết hoặc bị phơi lộ
+## 17. Handling unnecessary or exposed listeners
 
-Khi phát hiện listener không có owner, không có mục đích hoặc mở cho nguồn quá rộng, cần xác minh trước khi thay đổi để tránh ảnh hưởng dịch vụ phụ thuộc.
+When a listener is found without an owner, without a purpose, or open to overly broad sources, verify dependencies before making changes to avoid service disruption.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác định process, workload, owner và dependency.
-2. Xác nhận port, protocol, bind address và các source zone đang truy cập.
-3. Kiểm tra listener có được khai báo trong IaC, manifest hoặc service manager không.
-4. Thu thập log kết nối và lịch sử thay đổi nếu có.
-5. Thống nhất biện pháp: tắt service, đổi bind address, giới hạn firewall, yêu cầu mTLS hoặc loại bỏ endpoint.
-6. Thử nghiệm trên môi trường phù hợp và xác minh consumer hợp lệ.
-7. Triển khai qua change process có owner.
-8. Kiểm tra lại listener và reachability từ các zone liên quan.
-9. Cập nhật inventory, sơ đồ mạng và policy.
-10. Theo dõi lỗi phụ thuộc sau thay đổi.
+1. Identify the process, workload, owner, and dependencies.
+2. Confirm port, protocol, bind address, and accessing source zones.
+3. Check whether the listener is declared in IaC, manifests, or the service manager.
+4. Collect connection logs and change history where available.
+5. Agree on remediation: stop the service, change the bind address, restrict firewall rules, require mTLS, or remove the endpoint.
+6. Test in an appropriate environment and verify legitimate consumers.
+7. Deploy through an owner-approved change process.
+8. Re-verify the listener and reachability from relevant zones.
+9. Update the inventory, network diagrams, and policies.
+10. Monitor for dependency errors after the change.
 
-Không nên chỉ đóng port ở một lớp mà bỏ qua listener ở lớp khác. Ví dụ, chặn NodePort nhưng vẫn giữ LoadBalancer hoặc hostPort ngoài dự kiến có thể để lại đường truy cập. Sau khi xử lý, cần xác minh toàn bộ access path.
+Do not close a port at one layer while ignoring listeners at another. For instance, blocking a NodePort while leaving an unintended LoadBalancer or `hostPort` open can leave an access path intact. Verify the entire access path after remediation.
 
-## 18. Logging, giám sát và phát hiện thay đổi
+## 18. Logging, monitoring, and change detection
 
-Giám sát listener cần kết hợp cấu hình mong muốn với trạng thái runtime và kết nối thực tế.
+Listener monitoring should combine desired configuration with runtime state and actual connections.
 
-Các sự kiện nên ghi nhận:
+Events to record:
 
-- Process mới bắt đầu lắng nghe trên port hoặc interface mới.
-- Listener đổi từ loopback sang wildcard hoặc private interface.
-- Service mới xuất hiện trong subnet hoặc namespace nhạy cảm.
-- Security group, firewall hoặc NetworkPolicy mở rộng nguồn.
-- Route, peering, VPN hoặc load balancer thay đổi.
-- Một nguồn mới bắt đầu kết nối tới management hoặc database listener.
-- Tăng đột biến connection failure, authentication failure hoặc traffic volume.
-- Listener debug hoặc metrics được bật trong production.
-- Workload không có owner hoặc không có trong service catalog.
+- A new process starts listening on a new port or interface.
+- A listener changes from loopback to wildcard or a private interface.
+- A new service appears in a sensitive subnet or namespace.
+- Security groups, firewalls, or NetworkPolicies widen allowed sources.
+- Routes, peering, VPNs, or load balancers change.
+- A new source begins connecting to a management or database listener.
+- Spikes in connection failures, authentication failures, or traffic volume.
+- Debug or metrics listeners are enabled in production.
+- Workloads lack an owner or are absent from the service catalog.
 
-Log nên ghi asset ID, process/service, protocol, port, bind address, source zone, destination, principal, kết quả và timestamp. Tránh ghi credential, token hoặc payload nhạy cảm. Flow log có thể không cung cấp đầy đủ danh tính ứng dụng, vì vậy cần liên kết với audit log và service telemetry.
+Logs should record asset ID, process/service, protocol, port, bind address, source zone, destination, principal, outcome, and timestamp. Avoid logging credentials, tokens, or sensitive payloads. Flow logs may lack complete application identity, so correlate them with audit logs and service telemetry.
 
-## 19. Chỉ số quản lý internal listener
+## 19. Internal listener management metrics
 
-Các chỉ số có thể giúp theo dõi mức độ bao phủ và chất lượng kiểm soát:
+Metrics can help track coverage and control quality:
 
-- **Tỷ lệ listener có owner:** số listener runtime đã được gắn nhóm chịu trách nhiệm.
-- **Tỷ lệ listener có purpose và classification:** phản ánh mức độ hiểu mục đích và độ nhạy cảm.
-- **Tỷ lệ listener được đối chiếu với cấu hình khai báo:** phát hiện drift giữa runtime và IaC/manifest.
-- **Số listener bind wildcard:** phân loại theo nhu cầu và mức phơi lộ.
-- **Số listener không xác thực hoặc dùng protocol plaintext:** theo dõi ngoại lệ cần xử lý.
-- **Tỷ lệ management listener chỉ nhận từ admin zone:** đo segmentation.
-- **Tỷ lệ service-to-service có identity và mTLS khi yêu cầu:** đo bảo vệ east-west traffic.
-- **Số firewall rule quá rộng hoặc quá hạn:** phản ánh policy hygiene.
-- **Thời gian phát hiện listener mới ngoài baseline:** đo khả năng giám sát drift.
-- **Thời gian xử lý listener không cần thiết:** từ xác nhận tới khi đóng exposure.
-- **Tỷ lệ listener có test reachability và authorization:** bảo đảm policy được xác minh thực tế.
+- **Owner coverage rate:** percentage of runtime listeners assigned to a responsible team.
+- **Purpose and classification coverage:** reflects understanding of intent and sensitivity.
+- **Configuration reconciliation rate:** detects drift between runtime and IaC/manifests.
+- **Wildcard-bound listener count:** categorized by necessity and exposure level.
+- **Unauthenticated or plaintext listener count:** tracks exceptions requiring remediation.
+- **Management listener isolation rate:** percentage accepting connections only from admin zones, measuring segmentation.
+- **Service-to-service identity and mTLS coverage:** measures east-west traffic protection where required.
+- **Overbroad or expired firewall rule count:** reflects policy hygiene.
+- **Time to detect out-of-baseline listeners:** measures drift monitoring capability.
+- **Time to remediate unnecessary listeners:** from confirmation to exposure closure.
+- **Reachability and authorization test coverage:** ensures policies are verified in practice.
 
-Không nên đặt mục tiêu bằng không cho mọi listener wildcard hoặc mọi kết nối nội bộ. Một số dịch vụ cần bind nhiều interface để phục vụ kiến trúc. Mục tiêu là mọi listener đều có owner, mục đích, phạm vi truy cập được phê duyệt và biện pháp bảo vệ tương xứng.
+Do not set a blanket target of zero for all wildcard listeners or internal connections. Some services legitimately bind multiple interfaces by architecture. The goal is for every listener to have an owner, a purpose, an approved access scope, and commensurate protections.
 
-## 20. Ví dụ: database listener trong mạng ứng dụng
+## 20. Example: database listener in an application network
 
-Một database phục vụ ba ứng dụng nội bộ. Listener bind vào private interface của subnet database. Firewall hiện cho phép toàn bộ CIDR của VPC kết nối tới port database, dù chỉ ba workload cần truy cập.
+A database serves three internal applications. Its listener binds to the private interface of the database subnet. Currently, the firewall permits the entire VPC CIDR to connect to the database port, even though only three workloads require access.
 
-Rà soát cho thấy:
+Review reveals:
 
-- Các workload khác trong VPC có thể mở kết nối tới database.
-- Một subnet quản trị và một mạng peering cũng có route tới subnet database.
-- Database xác thực bằng password nhưng chưa mã hóa kết nối nội bộ.
-- Một tài khoản ứng dụng có quyền đọc và ghi trên nhiều schema hơn nhu cầu.
+- Other workloads in the VPC can open connections to the database.
+- A management subnet and a peered network also have routes to the database subnet.
+- The database authenticates with passwords but does not yet encrypt internal connections.
+- One application account holds read and write privileges across more schemas than necessary.
 
-Cách gia cố:
+Hardening steps:
 
-1. Xác định chính xác workload, account và service identity cần truy cập.
-2. Thay firewall rule rộng bằng allowlist nguồn theo workload hoặc subnet cần thiết.
-3. Bật TLS hoặc mTLS theo khả năng database và kiến trúc.
-4. Tách database account theo ứng dụng và giới hạn quyền schema/table.
-5. Rà soát route peering và đường quản trị, chỉ giữ kết nối được phê duyệt.
-6. Kiểm thử từ workload hợp lệ và một nguồn không được phép.
-7. Theo dõi connection log và cảnh báo nguồn mới.
-8. Cập nhật network inventory và owner.
+1. Identify the exact workloads, accounts, and service identities requiring access.
+2. Replace the broad firewall rule with a source allowlist scoped to required workloads or subnets.
+3. Enable TLS or mTLS according to database capabilities and architecture.
+4. Separate database accounts per application and restrict schema/table privileges.
+5. Review peering routes and administrative paths, keeping only approved connections.
+6. Test from legitimate workloads and an unauthorized source.
+7. Monitor connection logs and alert on new sources.
+8. Update the network inventory and owner records.
 
-Việc thu hẹp network path giảm số nguồn có thể kết nối; xác thực database và quyền dữ liệu tiếp tục bảo vệ khi một workload được phép kết nối bị xâm nhập.
+Narrowing network paths reduces the number of sources able to connect; database authentication and data permissions provide continued defense if an authorized workload is compromised.
 
-## 21. Sai lầm thường gặp
+## 21. Common mistakes
 
-- **Coi private IP là an toàn:** nhiều vùng mạng và workload vẫn có thể truy cập.
-- **Đồng nhất bind với reachability:** firewall và routing có thể thay đổi kết quả thực tế.
-- **Chỉ kiểm kê TCP:** bỏ sót UDP, IPv6, Unix socket và listener động.
-- **Dựa vào port number để nhận diện service:** port có thể được tùy chỉnh hoặc multiplex.
-- **Cho phép toàn private CIDR:** mở east-west access rộng hơn nhu cầu.
-- **Tin network zone thay cho identity:** workload trong cùng subnet vẫn cần xác thực.
-- **Bỏ qua management và metrics:** endpoint vận hành có thể tiết lộ thông tin hoặc quyền cao.
-- **Không kiểm tra đường bypass gateway:** backend có thể nhận kết nối trực tiếp.
-- **Giả định NetworkPolicy đã có hiệu lực:** CNI hoặc selector có thể không áp dụng như dự kiến.
-- **Bỏ sót IPv6:** policy IPv4 không tự động bảo vệ IPv6.
-- **Không quản lý listener tạm thời:** socket do job hoặc sidecar tạo có thể tồn tại ngoài inventory.
-- **Chỉ đóng port mà không kiểm tra dependency:** gây gián đoạn hoặc để lại access path khác.
+- **Treating private IPs as safe:** many network zones and workloads can still reach them.
+- **Equating bind with reachability:** firewalls and routing alter actual outcomes.
+- **Inventorying TCP only:** misses UDP, IPv6, Unix sockets, and dynamic listeners.
+- **Relying on port numbers to identify services:** ports can be customized or multiplexed.
+- **Allowing entire private CIDRs:** opens east-west access wider than needed.
+- **Trusting network zones instead of identity:** workloads in the same subnet still require authentication.
+- **Overlooking management and metrics:** operational endpoints can leak data or high privileges.
+- **Failing to check gateway bypass paths:** backends may accept direct connections.
+- **Assuming NetworkPolicies are active:** CNIs or selectors may not enforce as expected.
+- **Overlooking IPv6:** IPv4 policies do not automatically protect IPv6.
+- **Failing to manage temporary listeners:** sockets created by jobs or sidecars may exist outside the inventory.
+- **Closing ports without checking dependencies:** causes outages or leaves alternate access paths open.
 
-## 22. Checklist thực hành
+## 22. Practical checklist
 
-Khi thiết kế hoặc rà soát internal listener, hãy kiểm tra:
+When designing or reviewing internal listeners, verify:
 
-- [ ] Mỗi listener có asset ID, process, owner và purpose rõ ràng không?
-- [ ] Đã ghi bind address, port, protocol, address family và network namespace chưa?
-- [ ] Đã phân biệt loopback, private interface, wildcard và Unix socket chưa?
-- [ ] Đã kiểm kê cả IPv4 lẫn IPv6 và hành vi dual-stack chưa?
-- [ ] Đã xác định source zone và toàn bộ route tới listener chưa?
-- [ ] Host firewall, cloud security group, network ACL và policy container có giới hạn nguồn không?
-- [ ] Có kết nối qua VPN, peering, transit, bastion hoặc private endpoint ngoài dự kiến không?
-- [ ] Kubernetes Service, Ingress/Gateway, hostNetwork, hostPort và NetworkPolicy đã được rà soát chưa?
-- [ ] Management, debug, metrics và health endpoint có được tách và giới hạn không?
-- [ ] Service-to-service có xác thực workload và authorization theo chức năng không?
-- [ ] TLS/mTLS và certificate validation phù hợp với độ nhạy cảm dữ liệu không?
-- [ ] Database, broker và cache có tài khoản/quyền tối thiểu không?
-- [ ] DNS và service discovery có owner, access control và quy trình cập nhật không?
-- [ ] Có giám sát listener mới, bind address drift và firewall rule thay đổi không?
-- [ ] Log có đủ metadata để điều tra nhưng không chứa credential hoặc payload nhạy cảm không?
-- [ ] Có kiểm thử reachability từ nguồn được phép và nguồn không được phép không?
-- [ ] Sau khi xử lý, đã xác minh mọi access path và consumer hợp lệ chưa?
-- [ ] Inventory, sơ đồ mạng, policy và owner được cập nhật khi kiến trúc thay đổi không?
+- [ ] Does every listener have a clear asset ID, process, owner, and purpose?
+- [ ] Are bind address, port, protocol, address family, and network namespace recorded?
+- [ ] Are loopback, private interfaces, wildcards, and Unix sockets distinguished?
+- [ ] Have both IPv4 and IPv6 and dual-stack behaviors been inventoried?
+- [ ] Have source zones and all routes to the listener been identified?
+- [ ] Do host firewalls, cloud security groups, network ACLs, and container policies restrict sources?
+- [ ] Are there unintended connections via VPN, peering, transit, bastion, or private endpoints?
+- [ ] Have Kubernetes Services, Ingress/Gateway, `hostNetwork`, `hostPort`, and NetworkPolicies been reviewed?
+- [ ] Are management, debug, metrics, and health endpoints separated and restricted?
+- [ ] Does service-to-service communication enforce workload authentication and function-level authorization?
+- [ ] Are TLS/mTLS and certificate validation aligned with data sensitivity?
+- [ ] Do databases, brokers, and caches enforce least-privilege accounts and permissions?
+- [ ] Do DNS and service discovery have owners, access controls, and update procedures?
+- [ ] Are new listeners, bind address drift, and firewall rule changes monitored?
+- [ ] Do logs contain sufficient metadata for investigation without storing credentials or sensitive payloads?
+- [ ] Is reachability tested from both permitted and unauthorized sources?
+- [ ] After remediation, have all access paths and legitimate consumers been verified?
+- [ ] Are inventories, network diagrams, policies, and owners updated when architecture changes?
 
-Internal listener là các điểm nhận kết nối quan trọng trong network attack surface, kể cả khi chúng không được công bố trực tiếp ra Internet. Khi tổ chức liên kết listener với tiến trình, workload, owner và đường reachability; phân đoạn mạng theo nhu cầu; xác thực từng service; giới hạn quyền quản trị; và giám sát thay đổi runtime, khả năng di chuyển ngang và truy cập nội bộ ngoài dự kiến sẽ được giảm đáng kể.
+Internal listeners are critical connection reception points in the network attack surface, even when not directly exposed to the Internet. When organizations link listeners to processes, workloads, owners, and reachability paths; segment networks by need; authenticate every service; restrict administrative privileges; and monitor runtime drift, the risk of lateral movement and unintended internal access is significantly reduced.

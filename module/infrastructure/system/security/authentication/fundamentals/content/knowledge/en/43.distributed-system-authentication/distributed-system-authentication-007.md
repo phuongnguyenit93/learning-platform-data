@@ -1,342 +1,342 @@
-# Partial failure
+# Partial Failure
 
-## 1. Partial failure là gì?
+## 1. What is Partial Failure?
 
-**Partial failure (lỗi từng phần)** xảy ra khi một phần của hệ thống phân tán không hoạt động đúng, trong khi các thành phần khác vẫn hoạt động. Một request đăng nhập hoặc kiểm tra quyền có thể đi qua browser, gateway, authentication service, Identity Provider (IdP), token service, session store, policy service và ứng dụng đích. Nếu chỉ một dependency timeout hoặc trả dữ liệu lỗi, toàn bộ luồng có thể thất bại dù các thành phần còn lại vẫn khỏe.
+**Partial failure** occurs when one part of a distributed system malfunctions while other components continue working. A login or authorization request may pass through a browser, gateway, authentication service, Identity Provider (IdP), token service, session store, policy service, and target application. If a single dependency times out or returns erroneous data, the entire flow can fail even though the remaining components are healthy.
 
-Ví dụ: người dùng đã có access token hợp lệ và gửi request tới Orders API. API có thể tự xác minh chữ ký JWT bằng public key đã cache, nhưng dịch vụ introspection hoặc policy engine đang mất kết nối. Request đọc một trang thông thường có thể vẫn được xử lý theo policy đã xác định; request chuyển tiền hoặc thay đổi quyền quản trị có thể phải từ chối vì không kiểm tra được trạng thái thu hồi hoặc policy mới nhất.
+For example, a user holds a valid access token and sends a request to the Orders API. The API can verify the JWT signature locally using cached public keys, yet the introspection service or policy engine has lost connectivity. A routine page-read request might still proceed under a defined policy; a funds transfer or admin privilege change may have to be rejected because revocation status or current policy cannot be verified.
 
-Partial failure khác với việc toàn hệ thống ngừng hoạt động. Một service có thể trả lỗi cho một nhóm request, một vùng mạng, một tenant hoặc một loại credential, trong khi các request khác vẫn thành công. Vì vậy, việc thiết kế authentication trong distributed system cần giả định dependency có thể chậm, mất kết nối, trả dữ liệu cũ hoặc chỉ phục hồi một phần.
+Partial failure differs from a total system outage. A service may fail for a subset of requests, one network zone, one tenant, or one credential type while other requests succeed. Therefore, designing authentication in distributed systems must assume dependencies can be slow, unreachable, return stale data, or only partially recover.
 
-Trong module SECURITY_AUTHENTICATION_FUNDAMENTALS, partial failure là vấn đề cốt lõi khi xác thực qua nhiều service, federation, token, session và authorization boundary. Thiết kế phải xác định rõ khi nào được tiếp tục với bằng chứng đã xác minh, khi nào cần từ chối an toàn và cách phục hồi mà không tạo thêm lỗ hổng hoặc gây retry storm.
+In the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, partial failure is a core concern when authenticating across services, federations, tokens, sessions, and authorization boundaries. Designs must specify when to proceed using verified evidence, when to reject safely, and how to recover without introducing new vulnerabilities or triggering retry storms.
 
-## 2. Vì sao authentication dễ gặp partial failure?
+## 2. Why is Authentication Prone to Partial Failure?
 
-Một luồng xác thực thường phụ thuộc nhiều thành phần có vòng đời và miền lỗi khác nhau:
+An authentication flow typically depends on multiple components with distinct lifecycles and failure domains:
 
-| Thành phần | Dạng lỗi có thể gặp | Ảnh hưởng |
+| Component | Possible Failure Modes | Impact |
 | --- | --- | --- |
-| DNS/service discovery | Không phân giải được tên, trả endpoint cũ. | Không tìm được IdP hoặc service đích. |
-| Network/TLS | Timeout, reset, certificate hết hạn hoặc trust chain lỗi. | Không thiết lập được kênh tin cậy. |
-| Identity Provider | Mất kết nối, quá tải hoặc một vùng không khả dụng. | Không đăng nhập mới hoặc không hoàn tất federation. |
-| Token endpoint | Timeout sau khi xử lý request, trả 5xx hoặc rate limit. | Không biết token đã được phát hành hay chưa. |
-| JWKS endpoint | Không tải được key mới hoặc cache hết hạn. | Không xác minh được token có key ID chưa biết. |
-| Introspection/revocation service | Không truy vấn được trạng thái opaque token. | Không xác định được token còn active hay đã revoke. |
-| Session store | Mất kết nối, replication lag hoặc lỗi ghi. | Không tạo, đọc hoặc thu hồi session đúng cách. |
-| Policy/authorization service | Timeout hoặc dữ liệu policy không đồng bộ. | Không đánh giá được quyền hiện tại. |
-| MFA provider | Push/SMS/TOTP backend lỗi hoặc phản hồi chậm. | Không hoàn tất factor bổ sung. |
-| Database/credential store | Lỗi đọc verifier, lock contention hoặc failover. | Không xác minh credential hoặc trạng thái account. |
-| Message broker | Queue chậm, consumer dừng hoặc message lặp. | Tác vụ cấp/thu hồi quyền bị trễ. |
-| Clock/NTP | Đồng hồ lệch giữa node hoặc vùng. | Token bị coi là chưa hiệu lực/hết hạn sai thời điểm. |
+| DNS/service discovery | Name fails to resolve, returns stale endpoints. | Cannot locate IdP or target service. |
+| Network/TLS | Timeouts, resets, expired certificates, or broken trust chains. | Cannot establish a trusted channel. |
+| Identity Provider | Connectivity loss, overload, or a region unavailable. | Cannot perform new logins or complete federation. |
+| Token endpoint | Times out after processing request, returns 5xx or rate limits. | Unknown whether a token was issued. |
+| JWKS endpoint | Fails to fetch new keys or cache expired. | Cannot verify tokens with unknown key IDs. |
+| Introspection/revocation service | Cannot query opaque token status. | Cannot determine if a token is active or revoked. |
+| Session store | Lost connection, replication lag, or write errors. | Cannot properly create, read, or revoke sessions. |
+| Policy/authorization service | Timeouts or unsynchronized policy data. | Cannot evaluate current permissions. |
+| MFA provider | Push/SMS/TOTP backend errors or slow responses. | Cannot complete additional factor. |
+| Database/credential store | Verifier read failures, lock contention, or failovers. | Cannot verify credentials or account status. |
+| Message broker | Slow queues, stopped consumers, or duplicate messages. | Permission grant/revocation tasks delayed. |
+| Clock/NTP | Clocks skewed across nodes or regions. | Tokens wrongly treated as not yet valid or expired. |
 
-Một luồng có càng nhiều synchronous dependency thì càng dễ thất bại khi một dependency chậm. Chẳng hạn, nếu mọi API request đều gọi IdP để introspect token và gọi thêm policy service, hai dịch vụ này trở thành dependency trực tiếp trên đường request.
+The more synchronous dependencies a flow has, the more likely it is to fail when one dependency slows down. For example, if every API request calls the IdP to introspect tokens and also calls a policy service, both services become direct dependencies on the request path.
 
-## 3. Phân biệt lỗi, timeout và kết quả không xác định
+## 3. Distinguishing Errors, Timeouts, and Indeterminate Outcomes
 
-Không phải mọi lỗi đều có cùng ý nghĩa:
+Not all errors carry the same meaning:
 
-- **Definite rejection:** server trả kết quả rõ ràng rằng credential/token không hợp lệ hoặc policy từ chối.
-- **Dependency unavailable:** không thể kết nối hoặc dependency trả lỗi tạm thời.
-- **Timeout with unknown outcome:** caller không nhận được response; request có thể chưa tới server, đang xử lý hoặc đã hoàn tất nhưng response bị mất.
-- **Stale response:** nhận được dữ liệu hợp lệ về định dạng nhưng không còn mới so với trạng thái thực tế.
-- **Partial response:** một phần dữ liệu hoặc một số dependency có kết quả, phần còn lại lỗi.
+- **Definite rejection:** the server explicitly returns that the credential/token is invalid or policy denies access.
+- **Dependency unavailable:** unable to connect, or the dependency returns a transient error.
+- **Timeout with unknown outcome:** the caller receives no response; the request may never have reached the server, may still be processing, or may have completed with the response lost.
+- **Stale response:** structurally valid data is received, yet it is no longer fresh relative to actual state.
+- **Partial response:** some data or dependencies return results while others fail.
 
-Timeout không đồng nghĩa request chưa được thực hiện. Ví dụ, token endpoint có thể đã tiêu thụ authorization code và phát token, nhưng response bị mất trên đường về. Nếu client retry cùng code một cách mù quáng, authorization server có thể từ chối vì code đã dùng. Với lệnh revoke, timeout cũng không cho biết revoke đã hoàn tất hay chưa; cần kiểm tra trạng thái hoặc dùng operation ID có tính idempotent.
+A timeout does not mean the request was never executed. For instance, a token endpoint may have already consumed an authorization code and issued a token, yet the response was lost in transit. If the client blindly retries the same code, the authorization server may reject it as already used. Similarly, a timeout on a revoke call does not indicate whether revocation succeeded; status checks or idempotent operation IDs are required.
 
-Hệ thống phải phân biệt lỗi xác thực thật với lỗi hạ tầng. Không ghi mọi timeout thành “password sai”, vì điều đó làm sai số liệu, gây khóa nhầm và che giấu sự cố dependency.
+Systems must distinguish genuine authentication failures from infrastructure failures. Never record every timeout as "wrong password," as this skews metrics, triggers false lockouts, and masks dependency incidents.
 
-## 4. Nguyên tắc thiết kế khi có partial failure
+## 4. Design Principles Under Partial Failure
 
-Một kiến trúc authentication có khả năng chịu lỗi cần:
+A fault-tolerant authentication architecture requires:
 
-1. **Đặt timeout có chủ đích:** mỗi dependency và toàn bộ request có deadline rõ ràng.
-2. **Giới hạn retry:** retry chỉ với lỗi tạm thời, có backoff và jitter; không retry vô hạn.
-3. **Chặn retry amplification:** dùng circuit breaker, bulkhead và quota để tránh một dependency lỗi làm sập cả hệ thống.
-4. **Định nghĩa fail policy theo hành động:** phân biệt đọc ít rủi ro với chuyển tiền, đổi credential hoặc thao tác quản trị.
-5. **Dùng cache có giới hạn:** cache key, metadata và policy có TTL; xác định rõ tác động của dữ liệu cũ.
-6. **Giữ bằng chứng đã xác minh:** không yêu cầu người dùng đăng nhập lại vô ích khi dependency chỉ tạm chậm và session/token hiện tại vẫn hợp lệ theo policy.
-7. **Không hạ thấp assurance:** không bỏ MFA hoặc bỏ authorization chỉ để giữ availability.
-8. **Thiết kế idempotency và reconciliation:** xử lý được request lặp và kết quả không xác định.
-9. **Giám sát theo dependency và trust boundary:** phát hiện lỗi theo vùng, tenant, issuer, resource và loại credential.
-10. **Có quy trình phục hồi:** khi dependency trở lại, đồng bộ trạng thái, xử lý event tồn đọng và kiểm tra quyền đã thay đổi.
+1. **Intentional timeouts:** every dependency and the overall request must have explicit deadlines.
+2. **Bounded retries:** retry only on transient failures, with backoff and jitter; never retry indefinitely.
+3. **Prevent retry amplification:** use circuit breakers, bulkheads, and quotas so one failing dependency cannot collapse the entire system.
+4. **Action-based fail policies:** distinguish low-risk reads from funds transfers, credential changes, or administrative operations.
+5. **Bounded caching:** cache keys, metadata, and policies with TTLs; explicitly account for stale data impact.
+6. **Preserve verified evidence:** avoid forcing users to re-authenticate needlessly when a dependency is merely slow and the current session/token remains valid per policy.
+7. **Never lower assurance:** never skip MFA or authorization merely to preserve availability.
+8. **Design idempotency and reconciliation:** handle duplicate requests and indeterminate outcomes.
+9. **Monitor by dependency and trust boundary:** detect errors by region, tenant, issuer, resource, and credential type.
+10. **Recovery workflows:** when dependencies return, sync state, drain queued events, and inspect changed permissions.
 
-Availability là mục tiêu quan trọng nhưng không thể đạt bằng cách chấp nhận mọi request khi không xác minh được danh tính hoặc quyền. Policy phải nêu rõ dữ liệu nào được cache, trong bao lâu và loại hành động nào được phép khi dependency không sẵn sàng.
+Availability is important, yet cannot be achieved by accepting every request when identity or permissions cannot be verified. Policies must define what data may be cached, for how long, and which actions are allowed when dependencies are unavailable.
 
-## 5. Fail closed và fail open
+## 5. Fail Closed vs. Fail Open
 
-Hai cách xử lý thường được nhắc đến:
+Two common approaches are cited:
 
-- **Fail closed:** nếu không thể xác minh điều kiện bảo mật bắt buộc, từ chối request.
-- **Fail open:** nếu dependency lỗi, vẫn cho phép request theo một quy tắc dự phòng.
+- **Fail closed:** if a mandatory security condition cannot be verified, reject the request.
+- **Fail open:** if a dependency fails, still allow requests under a fallback rule.
 
-Không nên áp dụng một lựa chọn duy nhất cho toàn hệ thống. Cần đánh giá mức độ nhạy cảm, khả năng thu hồi, thời gian cache, loại token và hậu quả khi chấp nhận nhầm.
+Never apply a single blanket choice across the entire system. Evaluate sensitivity, revocability, cache durations, token types, and the consequences of false acceptance.
 
-| Tình huống | Hướng xử lý thường phù hợp | Lý do |
+| Scenario | Typically Appropriate Handling | Reason |
 | --- | --- | --- |
-| Đăng nhập mới nhưng không xác minh được password/MFA | Fail closed. | Chưa có bằng chứng xác thực đủ tin cậy. |
-| JWT hợp lệ, chữ ký xác minh được bằng key đã cache, IdP tạm mất | Có thể tiếp tục trong giới hạn token và policy. | Không cần gọi IdP cho mọi request nếu token đã được xác minh đầy đủ. |
-| Opaque token cần introspection nhưng introspection không khả dụng | Thường fail closed; chỉ dùng cache response trong TTL/policy đã duyệt. | Không thể xác định trạng thái active/revoked mới nhất. |
-| Policy service lỗi khi đọc dữ liệu ít nhạy cảm | Có thể dùng policy snapshot gần nhất nếu được phê duyệt và còn hạn. | Giữ availability với giới hạn rõ. |
-| Policy service lỗi khi chuyển tiền hoặc đổi quyền admin | Fail closed. | Quyết định cần policy và trạng thái hiện hành. |
-| Session store lỗi với session opaque | Fail closed hoặc dùng phương án dự phòng đã thiết kế. | Không thể xác minh session/revocation state. |
-| MFA provider lỗi | Không tự bỏ MFA; dùng factor dự phòng được phê duyệt hoặc từ chối tạm thời. | Tránh downgrade authentication. |
-| Audit sink lỗi | Có thể ghi durable local/outbox theo policy; không được làm mất sự kiện quan trọng. | Cần bảo toàn khả năng điều tra và truy vết. |
+| New login when password/MFA cannot be verified | Fail closed. | Sufficiently trustworthy authentication evidence does not exist yet. |
+| Valid JWT verified with cached key, IdP temporarily unreachable | Can proceed within token and policy limits. | No need to call IdP on every request if the token is fully verified. |
+| Opaque token needing introspection when introspection is unavailable | Usually fail closed; use cached responses only within approved TTL/policy. | Cannot determine latest active/revoked state. |
+| Policy service fails during low-sensitivity read | Can use most recent policy snapshot if approved and unexpired. | Preserves availability within explicit bounds. |
+| Policy service fails during transfer or admin role change | Fail closed. | Decision requires current policy and live state. |
+| Session store fails for opaque session | Fail closed or use pre-designed fallback. | Cannot verify session/revocation state. |
+| MFA provider fails | Never skip MFA; use approved backup factor or temporarily reject. | Avoids authentication downgrade. |
+| Audit sink fails | Write to durable local/outbox buffer per policy; never drop critical events. | Investigation and traceability must be preserved. |
 
-Fail open phải là một chế độ có chủ đích, giới hạn theo resource, action, thời gian và assurance. Không dùng thông điệp “dịch vụ xác thực đang lỗi” làm lý do tự động bỏ qua authentication hoặc authorization.
+Fail open must be a deliberate mode bounded by resource, action, duration, and assurance. Never use "the authentication service is down" as an excuse to bypass authentication or authorization automatically.
 
-## 6. JWT validation khi IdP hoặc mạng bị gián đoạn
+## 6. JWT Validation During IdP or Network Disruptions
 
-Với JWT access token, resource server có thể xác minh token cục bộ nếu đã có public key đáng tin và token còn hiệu lực. Điều này giảm phụ thuộc vào IdP trên từng request.
+With JWT access tokens, resource servers can verify tokens locally if trusted public keys are present and tokens remain valid. This reduces per-request runtime dependence on the IdP.
 
-Các bước xác minh vẫn phải thực hiện:
+Verification steps that must still run:
 
-- Chữ ký theo thuật toán được allowlist và key tin cậy.
-- Issuer đúng cấu hình.
-- Audience dành cho resource server hiện tại.
-- Token type/profile đúng mục đích.
-- Các claim thời gian exp, nbf và clock skew trong giới hạn.
-- Scope/role/tenant và các claim bắt buộc theo policy.
-- Sender constraint hoặc confirmation binding nếu token yêu cầu.
+- Signature under an allowlisted algorithm and trusted key.
+- Configured issuer match.
+- Audience targeting the current resource server.
+- Correct token type/profile for the purpose.
+- Time claims `exp`, `nbf`, and clock skew within limits.
+- Required `scope`/role/tenant and mandatory claims per policy.
+- Sender constraint or confirmation binding if required by the token.
 
-Nếu IdP tạm ngừng hoạt động nhưng JWKS key đã cache còn được tin cậy, token đã phát hành có thể tiếp tục được xác minh cho tới thời điểm hết hạn. Đây là một dạng resilience có chủ đích, nhưng có trade-off: token bị revoke hoặc account bị khóa có thể chưa bị phát hiện ngay nếu resource server không có kênh cập nhật trạng thái.
+If the IdP temporarily goes down while cached JWKS keys remain trusted, already-issued tokens can continue to be verified until expiration. This is intentional resilience, with a trade-off: revoked tokens or locked accounts may not be detected immediately if the resource server lacks a state update channel.
 
-### 6.1. Cache JWKS an toàn
+### 6.1. Safe JWKS Caching
 
-Resource server nên cache JWKS theo cấu hình issuer và TTL phù hợp. Khi gặp key ID chưa biết:
+Resource servers should cache JWKS per configured issuer with appropriate TTLs. When encountering an unknown key ID:
 
-1. Thử refresh JWKS từ issuer đã cấu hình, không lấy key từ URL do token tự khai.
-2. Gộp các request refresh đồng thời để tránh một đợt token lạ tạo ra hàng nghìn fetch.
-3. Giới hạn số lần refresh và timeout.
-4. Nếu key vẫn không có hoặc endpoint không truy cập được, từ chối token đó.
-5. Không chấp nhận chữ ký không xác minh được chỉ vì JWKS endpoint đang lỗi.
+1. Attempt to refresh JWKS from the configured issuer; never fetch keys from URLs asserted by the token itself.
+2. Coalesce concurrent refresh requests so a burst of unfamiliar tokens does not trigger thousands of fetches.
+3. Cap refresh attempts and timeouts.
+4. If the key is still absent or the endpoint is unreachable, reject that token.
+5. Never accept an unverified signature merely because the JWKS endpoint is failing.
 
-Khi JWKS endpoint lỗi, key cũ đã cache có thể được dùng trong thời gian stale-if-error đã định nghĩa nếu key đó vẫn nằm trong trust policy. Không nên dùng key cũ vô thời hạn; cần giới hạn stale window, cảnh báo và quy trình xử lý key compromise.
+When the JWKS endpoint fails, previously cached keys can be used during a defined `stale-if-error` period if they remain within trust policy. Never keep old keys indefinitely; enforce bounded stale windows, alerts, and key compromise procedures.
 
-### 6.2. Key rotation và overlap
+### 6.2. Key Rotation and Overlap
 
-Issuer nên công bố public key mới trước khi bắt đầu ký token bằng key đó, giữ key cũ trong JWKS đủ lâu để resource server cập nhật và xác minh token cũ trong thời hạn. Khi rotation, cần có khoảng overlap hợp lý và quy trình khẩn cấp để loại bỏ key bị compromise.
+Issuers should publish new public keys before signing tokens with them, and keep old keys in JWKS long enough for resource servers to refresh and verify in-flight tokens within their lifetimes. Rotation requires a reasonable overlap window and an emergency process to remove compromised keys.
 
-Nếu resource server chưa tải được key mới và nhận token có key ID mới, nó phải từ chối token đó. Việc tiếp tục dùng key cũ để xác minh một token không có chữ ký tương ứng là không an toàn.
+If a resource server has not yet loaded a new key and receives a token carrying a new key ID, it must reject that token. Continuing to use an old key to verify a token lacking a matching signature is unsafe.
 
-## 7. Opaque token và introspection failure
+## 7. Opaque Tokens and Introspection Failures
 
-Opaque access token không mang đủ thông tin để resource server tự xác minh trạng thái chỉ bằng chữ ký. Resource server thường gọi introspection endpoint hoặc một dịch vụ kiểm tra token.
+Opaque access tokens do not carry enough information for resource servers to verify status via signature alone. Resource servers usually call an introspection endpoint or token-checking service.
 
-Nếu introspection timeout:
+If introspection times out:
 
-- Không coi timeout là kết quả active=true.
-- Có thể dùng kết quả introspection đã cache trong TTL ngắn nếu policy cho phép và mức rủi ro phù hợp.
-- Với quyền cao hoặc dữ liệu nhạy cảm, yêu cầu introspection thành công hoặc từ chối.
-- Theo dõi tuổi cache, issuer, audience, token reference và thời điểm kiểm tra gần nhất.
-- Không cache phản hồi active quá lâu vì token có thể đã bị revoke sau đó.
+- Never treat a timeout as `active=true`.
+- Cached introspection results may be used within a short TTL if permitted by policy and appropriate for risk.
+- For high privileges or sensitive data, require successful introspection or reject.
+- Track cache age, issuer, audience, token reference, and last check timestamp.
+- Never cache `active` responses too long because the token may have been revoked since.
 
-Cache trạng thái inactive cũng cần TTL và invalidation hợp lý; không giữ kết quả inactive vô thời hạn nếu token có thể được cấp lại với cùng reference theo một hệ thống không bảo đảm uniqueness.
+Cached `inactive` states also require sensible TTLs and invalidation; do not hold `inactive` entries forever if a system does not guarantee unique token references upon re-issuance.
 
-## 8. Session store và lỗi tạo/thu hồi session
+## 8. Session Stores and Session Creation/Revocation Failures
 
-Với session opaque lưu phía server, mọi request được bảo vệ thường cần kiểm tra session record hoặc một cache có cơ chế invalidation.
+With server-side opaque sessions, protected requests typically check the session record or an invalidatable cache.
 
-Các trường hợp:
+Cases:
 
-- **Session store read failure:** không thể xác nhận session còn active. Không tự coi cookie tồn tại là bằng chứng đủ.
-- **Session creation write failure:** không phát cookie báo đăng nhập thành công nếu session chưa được lưu bền vững.
-- **Session revoke timeout:** kết quả chưa xác định; cần operation ID và kiểm tra lại trạng thái.
-- **Replication lag:** một node đã revoke nhưng node khác vẫn đọc bản ghi cũ.
+- **Session store read failure:** cannot confirm the session is still active. Do not treat cookie presence alone as sufficient proof.
+- **Session creation write failure:** never issue a login-success cookie if the session has not been durably persisted.
+- **Session revoke timeout:** outcome is indeterminate; requires operation IDs and state re-checks.
+- **Replication lag:** one node revoked while another still reads an older record.
 
-Để giảm lỗi:
+To reduce failures:
 
-- Dùng session ID ngẫu nhiên, không suy ra từ user ID.
-- Ghi session bền vững trước khi phát cookie.
-- Xoay session ID sau authentication và step-up.
-- Có session version hoặc revocation epoch để thu hồi theo principal.
-- Dùng cache invalidation/event có bảo đảm và TTL giới hạn.
-- Với sự cố revoke diện rộng, có thể tăng version hoặc disable principal ở nguồn có thẩm quyền.
+- Use random session IDs, never derived from user IDs.
+- Durably persist sessions before issuing cookies.
+- Rotate session IDs after authentication and step-up.
+- Maintain session versions or revocation epochs to revoke by principal.
+- Use reliable cache invalidation/events with bounded TTLs.
+- For widespread revocation incidents, increment versions or disable principals at the authoritative source.
 
-Nếu session store lỗi, không nên chuyển tự động sang chế độ coi mọi cookie là hợp lệ. Có thể giữ một luồng degraded riêng chỉ cho nội dung công khai hoặc tài nguyên ít rủi ro, còn hành động được bảo vệ phải tuân theo policy rõ.
+If the session store fails, do not automatically switch to treating all cookies as valid. A dedicated degraded path can serve public content or low-risk resources, while protected actions obey explicit policies.
 
-## 9. Token endpoint timeout và kết quả không xác định
+## 9. Token Endpoint Timeouts and Indeterminate Outcomes
 
-Một request tới token endpoint có thể timeout ở nhiều thời điểm:
+A request to the token endpoint can time out at several stages:
 
-1. Request chưa tới authorization server.
-2. Server nhận request nhưng chưa xử lý.
-3. Server đã tiêu thụ authorization code và phát token nhưng response bị mất.
-4. Server trả response nhưng client không nhận được do network reset.
+1. Request never reached the authorization server.
+2. Server received the request but has not processed it yet.
+3. Server consumed the authorization code and issued tokens, but the response was lost.
+4. Server returned the response, but the client never received it due to a network reset.
 
-Client không thể suy ra trường hợp nào chỉ từ timeout. Với Authorization Code Flow, code thường dùng một lần; retry cùng code có thể bị từ chối hoặc kích hoạt kiểm soát reuse.
+Clients cannot infer which case occurred from a timeout alone. With the Authorization Code Flow, codes are typically single-use; retrying the same code may be rejected or trigger reuse protections.
 
-Hướng xử lý:
+Handling guidance:
 
-- Không log authorization code, access token, refresh token hoặc client secret.
-- Không retry vô hạn hoặc song song cùng một code.
-- Nếu kết quả exchange không xác định, xử lý theo protocol/provider: bắt đầu authorization flow mới khi cần, thay vì giả định code vẫn còn dùng được.
-- Với refresh token rotation, nếu response bị mất sau khi token cũ đã bị tiêu thụ, dùng recovery/retry semantics do provider hỗ trợ; không tự gửi refresh token cũ lặp lại tùy tiện.
-- Theo dõi correlation ID và token request ID không chứa secret.
+- Never log authorization codes, access tokens, refresh tokens, or client secrets.
+- Never retry the same code endlessly or in parallel.
+- If exchange outcome is unknown, follow protocol/provider rules: start a new authorization flow when needed rather than assuming the code remains usable.
+- With refresh token rotation, if a response is lost after consuming the old token, use provider-supported recovery/retry semantics; never blindly replay the old refresh token.
+- Track correlation IDs and secret-free token request IDs.
 
-Các API nghiệp vụ phía sau token issuance cũng cần idempotency. Không dùng cùng một request retry để tạo nhiều giao dịch chỉ vì client không nhận được response đầu tiên.
+Business APIs behind token issuance also need idempotency. Never let retries of a request create duplicate transactions merely because the client missed the first response.
 
-## 10. Timeout, deadline và retry
+## 10. Timeouts, Deadlines, and Retries
 
-Mỗi request nên có deadline tổng thể và timeout riêng cho dependency. Timeout của dependency phải ngắn hơn deadline còn lại của request để service có thời gian trả kết quả có kiểm soát.
+Each request should have an overall deadline and per-dependency timeouts. Dependency timeouts must be shorter than the remaining request deadline so the service has time to return a controlled response.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
-Request deadline: 2.0 giây
+Request deadline: 2.0 seconds
 
-JWKS cache lookup: nội bộ, không chặn nếu cache hit
-JWKS refresh: tối đa 300 ms
-Policy service: tối đa 400 ms
-Session store: tối đa 250 ms
-Response reserve: ít nhất 200 ms
+JWKS cache lookup: local, non-blocking on cache hit
+JWKS refresh: max 300 ms
+Policy service: max 400 ms
+Session store: max 250 ms
+Response reserve: at least 200 ms
 ~~~
 
-Đây chỉ là ví dụ minh họa; con số thật phụ thuộc latency budget, vùng triển khai và SLO. Không cộng các timeout độc lập vượt quá deadline request.
+This is only illustrative; actual numbers depend on latency budgets, deployment regions, and SLOs. Never let the sum of independent timeouts exceed the request deadline.
 
-Retry chỉ phù hợp khi:
+Retries are appropriate only when:
 
-- Lỗi có khả năng tạm thời, như một số lỗi network hoặc 503.
-- Request có thể retry an toàn hoặc có idempotency key.
-- Còn thời gian trong deadline.
-- Retry không vượt quota và không làm dependency quá tải.
+- The error is likely transient, such as certain network errors or 503s.
+- The request is safe to retry or carries an idempotency key.
+- Time remains within the deadline.
+- Retries stay within quotas and do not overload the dependency.
 
-Không retry các lỗi xác thực xác định như invalid password, invalid signature, wrong audience hoặc expired token. Retry có thể thực hiện với exponential backoff và jitter, nhưng phải giới hạn số lần và tổng thời gian.
+Do not retry deterministic authentication failures such as invalid passwords, invalid signatures, wrong audiences, or expired tokens. Retries can use exponential backoff and jitter, while bounding retry counts and total duration.
 
-### 10.1. Tránh retry storm
+### 10.1. Preventing Retry Storms
 
-Khi dependency chậm, nhiều caller có thể đồng loạt retry, làm tải tăng và khiến dependency càng khó phục hồi. Đây là retry storm.
+When a dependency slows down, many callers may retry concurrently, multiplying load and making recovery harder. This is a retry storm.
 
-Biện pháp:
+Mitigations:
 
-- Exponential backoff với jitter.
-- Giới hạn retry count và retry budget.
-- Circuit breaker khi tỷ lệ lỗi vượt ngưỡng.
-- Bulkhead để một dependency không chiếm hết thread/connection.
-- Queue hoặc shed load cho công việc không khẩn cấp.
-- Cache hợp lệ cho dữ liệu public key/policy có thể cache.
-- Tránh nhiều tầng retry độc lập; gateway, SDK và service không nên mỗi tầng tự retry nhiều lần.
+- Exponential backoff with jitter.
+- Bounded retry counts and retry budgets.
+- Circuit breakers when error rates cross thresholds.
+- Bulkheads so one dependency cannot exhaust all threads/connections.
+- Queuing or load shedding for non-urgent work.
+- Valid caching for cacheable public keys/policies.
+- Avoid independent multi-layer retries; gateways, SDKs, and services should not each multiply retries.
 
-## 11. Circuit breaker và bulkhead
+## 11. Circuit Breakers and Bulkheads
 
-**Circuit breaker** tạm ngừng gọi dependency khi nó liên tục lỗi, để hệ thống không tiếp tục tạo tải vào một dịch vụ đang suy giảm. Các trạng thái thường gồm:
+A **circuit breaker** temporarily stops calling a dependency when it fails repeatedly, preventing the system from piling load onto a degraded service. Common states:
 
-- **Closed:** request được gửi bình thường; thống kê lỗi.
-- **Open:** tạm từ chối hoặc chuyển sang fallback khi lỗi vượt ngưỡng.
-- **Half-open:** cho một số request thử để xác định dependency đã phục hồi chưa.
+- **Closed:** requests flow normally; failures are counted.
+- **Open:** temporarily rejects or falls back when errors exceed the threshold.
+- **Half-open:** lets a limited number of probe requests through to test recovery.
 
-**Bulkhead** cô lập tài nguyên cho từng dependency hoặc nhóm request. Ví dụ, pool kết nối tới IdP không được phép chiếm hết connection của Orders API.
+**Bulkheads** isolate resources per dependency or request class. For example, an IdP connection pool must never exhaust all connections needed by the Orders API.
 
-Fallback của circuit breaker vẫn phải tuân thủ authentication policy. Nếu introspection circuit đang open, không được mặc định mọi opaque token là active. Có thể dùng cached result trong giới hạn đã duyệt hoặc từ chối request cần introspection.
+Circuit breaker fallbacks must still obey authentication policy. If the introspection circuit is open, never assume all opaque tokens are active. Approved cached results may be used within limits, or requests requiring introspection must be rejected.
 
-## 12. MFA và partial failure
+## 12. MFA and Partial Failure
 
-MFA flow có nhiều điểm có thể lỗi: tạo challenge, gửi push/SMS, nhận callback, kiểm tra OTP, ghi trạng thái factor và hoàn tất session.
+MFA flows have multiple failure points: generating challenges, sending push/SMS, receiving callbacks, checking OTPs, recording factor state, and completing sessions.
 
-Các nguyên tắc:
+Principles:
 
-- Challenge phải có ID ngẫu nhiên, expiry, purpose và binding với login transaction.
-- Không tạo challenge vô hạn khi provider chậm.
-- Không coi timeout của push provider là user đã từ chối hoặc đã chấp thuận.
-- Không bỏ qua factor bắt buộc khi MFA provider không khả dụng.
-- Dùng factor dự phòng đã được đăng ký và policy cho phép; không hạ assurance tùy tiện.
-- Tiêu thụ OTP/challenge thành công một lần bằng thao tác nguyên tử.
-- Ghi trạng thái pending/verified/expired rõ ràng để xử lý callback trễ hoặc trùng.
+- Challenges must have random IDs, expiry, purpose, and binding to the login transaction.
+- Never spawn unbounded challenges when a provider is slow.
+- Never interpret a push provider timeout as user denial or user approval.
+- Never skip mandatory factors when an MFA provider is unavailable.
+- Use enrolled backup factors permitted by policy; never arbitrarily lower assurance.
+- Consume successful OTPs/challenges once using atomic operations.
+- Track pending/verified/expired states explicitly to handle late or duplicate callbacks.
 
-Nếu push callback đến sau khi login transaction đã hết hạn, server phải từ chối hoàn tất session từ transaction đó. Không dùng callback cũ để mở một login flow mới.
+If a push callback arrives after the login transaction has expired, the server must refuse to finalize a session from that transaction. Never use an old callback to start a new login flow.
 
-## 13. Policy service không khả dụng
+## 13. Policy Service Unavailability
 
-Authorization service có thể phụ thuộc policy store, relationship graph hoặc dữ liệu entitlement. Khi dependency lỗi, cần phân loại policy:
+Authorization services may depend on policy stores, relationship graphs, or entitlement data. When dependencies fail, classify policies:
 
-- **Static, low-risk policy:** có thể cache snapshot đã ký hoặc versioned trong thời gian giới hạn.
-- **Dynamic resource policy:** cần kiểm tra ownership, trạng thái record hoặc quan hệ hiện thời; cache lâu có thể tạo quyền sai.
-- **High-impact policy:** chuyển tiền, xóa dữ liệu, thay đổi quyền, export dữ liệu nhạy cảm; thường cần dữ liệu hiện hành và fail closed khi không thể đánh giá.
+- **Static, low-risk policies:** signed or versioned snapshots can be cached for bounded durations.
+- **Dynamic resource policies:** require checking ownership, record state, or live relationships; long caches risk wrong permissions.
+- **High-impact policies:** funds transfers, data deletion, permission changes, sensitive exports; typically require live data and fail closed when unevaluated.
 
-Một policy cache nên có version, source, timestamp, expiry và scope. Không cache một kết quả allow chung rồi áp dụng cho mọi tenant/resource. Khi policy version tăng hoặc quyền bị revoke, hệ thống cần invalidation hoặc giới hạn thời gian stale.
+Policy caches should track version, source, timestamp, expiry, and scope. Never cache a single global `allow` decision across tenants/resources. When policy versions increment or permissions are revoked, invalidation or bounded stale windows are required.
 
-Nếu policy service trả partial response, không được diễn giải phần thiếu thành allow. Ví dụ, nếu không lấy được SoD constraint hoặc tenant ownership, cần từ chối hoặc chuyển review tùy hành động.
+If the policy service returns a partial response, never interpret missing pieces as `allow`. For example, if SoD constraints or tenant ownership cannot be retrieved, deny or route to review depending on the action.
 
-## 14. Clock skew và token thời gian
+## 14. Clock Skew and Time-Bound Tokens
 
-JWT, TOTP, certificate và session timeout phụ thuộc đồng hồ. Nếu node lệch thời gian:
+JWTs, TOTP, certificates, and session timeouts rely on clocks. If nodes drift out of sync:
 
-- Token hợp lệ có thể bị từ chối vì exp hoặc nbf.
-- Token đã hết hạn có thể được chấp nhận quá lâu.
-- TOTP có thể không khớp time step.
-- Certificate có thể bị coi là chưa hiệu lực hoặc hết hạn.
-- Audit timeline giữa service có thể không nhất quán.
+- Valid tokens may be rejected due to `exp` or `nbf`.
+- Expired tokens may be accepted for too long.
+- TOTP codes may mismatch time steps.
+- Certificates may appear not yet valid or expired.
+- Audit timelines across services may become inconsistent.
 
-Biện pháp:
+Mitigations:
 
-- Đồng bộ đồng hồ qua NTP/time service tin cậy.
-- Theo dõi offset và cảnh báo khi vượt ngưỡng.
-- Dùng clock source nhất quán và UTC trong log.
-- Chỉ cho phép clock skew nhỏ, được policy định nghĩa.
-- Không tăng skew quá rộng chỉ để che giấu lỗi đồng hồ.
-- Trong TOTP, giới hạn time window và chống replay kể cả khi cho phép lệch một bước.
+- Synchronize clocks via trusted NTP/time services.
+- Monitor offsets and alert above thresholds.
+- Use consistent clock sources and UTC in logs.
+- Allow only small, policy-defined clock skew.
+- Never widen skew excessively just to mask clock issues.
+- In TOTP, cap time windows and enforce replay protection even when allowing a one-step offset.
 
-Clock skew tolerance không được dùng để kéo dài token vô thời hạn. Cần tính cả sai lệch giữa issuer, gateway và resource server.
+Clock skew tolerances must never extend tokens indefinitely. Account for skew across issuers, gateways, and resource servers combined.
 
-## 15. Thu hồi credential khi event propagation bị trễ
+## 15. Revoking Credentials When Event Propagation Is Delayed
 
-Trong hệ thống phân tán, sự kiện revoke có thể được phát qua message bus tới nhiều service. Một số node nhận event chậm hoặc mất kết nối, khiến credential đã revoke vẫn được chấp nhận tạm thời.
+In distributed systems, revocation events may be broadcast via a message bus to multiple services. Some nodes may receive events late or disconnect, allowing revoked credentials to remain temporarily accepted.
 
-Các biện pháp:
+Mitigations:
 
-- Dùng event có ID duy nhất, version/sequence và timestamp.
-- Consumer xử lý idempotent và lưu offset/checkpoint bền vững.
-- Có cơ chế reconcile định kỳ với nguồn trạng thái có thẩm quyền.
-- Dùng TTL ngắn cho cache authorization và session state.
-- Với principal bị khóa khẩn cấp, có đường truyền deny/kill switch ưu tiên.
-- Không coi việc publish event thành công là bằng chứng mọi resource server đã áp dụng revoke.
+- Give events unique IDs, versions/sequences, and timestamps.
+- Consumers process idempotently and persist offsets/checkpoints durably.
+- Periodically reconcile against authoritative state sources.
+- Keep short TTLs on authorization and session state caches.
+- For urgently locked principals, maintain a priority deny/kill-switch channel.
+- Never treat successful event publication as proof every resource server has applied the revocation.
 
-Một hệ thống cần biết revoke propagation lag tối đa là bao lâu. Với thao tác nhạy cảm, nếu không thể đảm bảo trạng thái mới nhất, có thể cần introspection hoặc kiểm tra version trực tiếp.
+Systems must know their maximum revocation propagation lag. For sensitive operations, if freshness cannot be guaranteed, introspection or direct version checks may be required.
 
-## 16. Degraded mode có kiểm soát
+## 16. Controlled Degraded Mode
 
-Degraded mode là chế độ hoạt động giới hạn khi một số dependency không sẵn sàng. Chế độ này cần được thiết kế trước, không tạo ra ngẫu hứng trong lúc incident.
+Degraded mode is a restricted operating mode when certain dependencies are unavailable. It must be designed upfront, never improvised during an incident.
 
-Ví dụ:
+Example:
 
-| Chức năng | Khi dependency lỗi | Degraded behavior có thể chấp nhận |
+| Feature | When Dependency Fails | Acceptable Degraded Behavior |
 | --- | --- | --- |
-| Nội dung công khai | Session store lỗi | Tiếp tục phục vụ nội dung không cần authentication. |
-| Đọc profile ít nhạy cảm | Policy service lỗi | Có thể dùng policy snapshot mới, đúng tenant và còn TTL nếu đã phê duyệt. |
-| Đăng nhập mới | IdP/credential store lỗi | Từ chối tạm thời và hiển thị lỗi dịch vụ; không bỏ qua xác thực. |
-| Thanh toán | Policy/introspection lỗi | Từ chối hoặc giữ pending; không tự động thực hiện. |
-| Đăng ký factor mới | Session/re-auth service lỗi | Không cho thay đổi factor khi không xác minh được session/re-auth. |
-| Thu hồi session | Session store lỗi | Ghi durable revoke request và kích hoạt đường khẩn cấp; không tuyên bố hoàn tất trước khi xác nhận. |
-| Audit | Log collector lỗi | Ghi outbox/durable buffer theo policy, giới hạn dung lượng và cảnh báo. |
+| Public content | Session store error | Continue serving content that requires no authentication. |
+| Low-sensitivity profile read | Policy service error | May use recent, tenant-matched, unexpired policy snapshot if approved. |
+| New logins | IdP/credential store error | Temporarily reject and display service error; never skip authentication. |
+| Payments | Policy/introspection error | Reject or hold pending; never execute automatically. |
+| Enrolling new factors | Session/re-auth service error | Disallow factor changes when session/re-auth cannot be verified. |
+| Session revocation | Session store error | Record durable revoke request and trigger emergency path; never claim completion before confirmation. |
+| Auditing | Log collector error | Write to outbox/durable buffer per policy with capacity limits and alerts. |
 
-Mỗi degraded mode cần xác định:
+Every degraded mode must define:
 
-- Điều kiện kích hoạt và dependency liên quan.
-- Hành động nào được phép/không được phép.
-- Thời hạn tối đa và cách tự thoát chế độ.
-- Nguồn dữ liệu cache được tin cậy và TTL.
-- Ai có quyền kích hoạt thủ công.
-- Cách audit, thông báo và rollback.
+- Activation conditions and affected dependencies.
+- Permitted and prohibited actions.
+- Maximum duration and automatic exit criteria.
+- Trusted cache sources and TTLs.
+- Who is authorized to activate it manually.
+- Auditing, notification, and rollback procedures.
 
-## 17. Observability và chẩn đoán
+## 17. Observability and Diagnostics
 
-Để phát hiện partial failure, không chỉ theo dõi tỷ lệ login thành công. Cần đo theo từng dependency và theo loại flow:
+To detect partial failures, track more than overall login success rates. Measure per dependency and per flow:
 
-- Latency p50/p95/p99 của IdP, JWKS, introspection, session store và policy service.
-- Tỷ lệ timeout, 5xx, connection reset, TLS error và DNS error.
-- Tỷ lệ token invalid theo nguyên nhân: signature, issuer, audience, expiry, unknown key.
-- JWKS cache hit/miss, refresh failure và tuổi key cache.
-- Session create/read/revoke error và replication lag.
-- MFA challenge pending/expired/callback duplicate.
-- Token refresh failure và authorization code exchange unknown outcome.
-- Policy cache age/version mismatch và decision failure.
-- Revoke event lag, consumer backlog và reconciliation mismatch.
-- Retry count, circuit breaker state, bulkhead saturation và request shed.
+- p50/p95/p99 latency for IdP, JWKS, introspection, session store, and policy service.
+- Rates of timeouts, 5xx responses, connection resets, TLS errors, and DNS errors.
+- Token invalidity rates by cause: signature, issuer, audience, expiry, unknown key.
+- JWKS cache hits/misses, refresh failures, and key cache age.
+- Session create/read/revoke errors and replication lag.
+- MFA challenges pending/expired/duplicate callbacks.
+- Token refresh failures and indeterminate authorization code exchanges.
+- Policy cache age/version mismatches and decision failures.
+- Revocation event lag, consumer backlog, and reconciliation mismatches.
+- Retry counts, circuit breaker states, bulkhead saturation, and shed requests.
 
-Log cần có request ID, correlation ID, issuer, resource, tenant và dependency name ở mức được phép. Không ghi password, OTP, authorization code, bearer token, refresh token, session cookie hoặc private key.
+Logs must carry request ID, correlation ID, issuer, resource, tenant, and dependency name as permitted. Never log passwords, OTPs, authorization codes, bearer tokens, refresh tokens, session cookies, or private keys.
 
-Thông báo lỗi cho người dùng nên phân biệt “thông tin xác thực không hợp lệ” với “dịch vụ đăng nhập tạm thời không khả dụng” ở mức không tiết lộ chi tiết nhạy cảm. Việc phân biệt giúp người dùng không đổi password vô ích và giúp đội vận hành nhận diện dependency failure.
+User-facing error messages should distinguish "invalid credentials" from "login service temporarily unavailable" without leaking sensitive details. This prevents users from unnecessarily resetting passwords and helps operators spot dependency failures.
 
-## 18. Ví dụ pseudocode: xác minh token với JWKS cache
+## 18. Pseudocode Example: Verifying Tokens with a JWKS Cache
 
 ~~~ts
 async function verifyAccessTokenWithCachedKeys(token, issuerConfig) {
@@ -374,74 +374,74 @@ async function verifyAccessTokenWithCachedKeys(token, issuerConfig) {
 }
 ~~~
 
-Đây là pseudocode minh họa. Không tự đọc URL JWKS từ JWT header; issuer và endpoint phải đến từ cấu hình tin cậy. Hàm refresh cần chống nhiều request cùng refresh. Nếu key ID vẫn chưa biết sau refresh, từ chối token. Việc dùng cached key khi JWKS lỗi chỉ hợp lệ trong stale window đã được policy cho phép và không có tín hiệu key bị compromise.
+This is illustrative pseudocode. Never read a JWKS URL directly from the JWT header; issuers and endpoints must come from trusted configuration. Refresh functions must coalesce concurrent refreshes. If the key ID remains unknown after refresh, reject the token. Using cached keys during JWKS failures is valid only within a policy-approved stale window and with no compromise signals.
 
-## 19. Ví dụ: IdP gián đoạn trong giờ cao điểm
+## 19. Example: IdP Disruption During Peak Hours
 
-Một hệ thống thương mại có Web Portal, Orders API và Payments API. IdP ở một vùng bị lỗi mạng trong 10 phút.
+A commerce system comprises a Web Portal, Orders API, and Payments API. A regional IdP suffers a 10-minute network outage.
 
-**Tình huống:**
+**Situation:**
 
-- Người dùng mới không thể hoàn tất login hoặc MFA.
-- Một số JWT access token đã phát hành vẫn còn hiệu lực và có key xác minh trong JWKS cache.
-- Một số API dùng opaque token cần introspection.
-- Policy service vẫn hoạt động, nhưng một số cache policy đã cũ.
+- New users cannot complete login or MFA.
+- Several already-issued JWT access tokens remain valid with verifying keys in the JWKS cache.
+- Some APIs use opaque tokens requiring introspection.
+- The policy service remains operational, though certain policy caches are stale.
 
-**Cách xử lý:**
+**Handling:**
 
-1. Gateway phát hiện lỗi IdP và mở circuit breaker cho các request gọi token endpoint.
-2. Login mới và MFA mới được thông báo tạm thời không khả dụng; không bỏ qua factor.
-3. Orders API tiếp tục xác minh JWT có issuer, audience, chữ ký và expiry hợp lệ bằng key đã cache, trong stale window được phê duyệt.
-4. Payments API từ chối opaque token nếu introspection không có kết quả hợp lệ hoặc cache active đã quá TTL.
-5. Giao dịch có rủi ro cao cần policy hiện hành; nếu policy cache hết hạn, request bị từ chối hoặc chuyển pending.
-6. Các request không khẩn cấp được giới hạn tải; retry dùng backoff và jitter.
-7. Khi IdP phục hồi, circuit breaker chuyển half-open rồi closed sau các probe thành công.
-8. Hệ thống refresh JWKS, kiểm tra token refresh và xử lý event revoke tồn đọng.
-9. Reconcile session/grant và kiểm tra các request pending có kết quả không xác định.
-10. Đội vận hành đối chiếu SLO, revoke lag, token issuance và số request bị từ chối trước khi đóng incident.
+1. The gateway detects IdP failures and opens the circuit breaker for requests calling the token endpoint.
+2. New logins and new MFA flows report temporary unavailability; factors are never skipped.
+3. Orders API continues verifying JWTs with valid issuer, audience, signature, and expiry using cached keys within the approved stale window.
+4. Payments API rejects opaque tokens when introspection yields no valid result or cached `active` entries exceed TTL.
+5. High-risk transactions require current policy; if policy caches have expired, requests are rejected or held pending.
+6. Non-urgent requests are load-shed; retries use backoff and jitter.
+7. When the IdP recovers, circuit breakers transition through half-open to closed after successful probes.
+8. Systems refresh JWKS, verify token refreshes, and drain backlogged revocation events.
+9. Reconcile sessions/grants and inspect pending requests with indeterminate outcomes.
+10. Operations verifies SLOs, revocation lag, token issuance, and rejection counts before closing the incident.
 
-Degraded mode này giữ một số thao tác ít rủi ro hoạt động dựa trên bằng chứng còn hợp lệ, trong khi các thao tác cần trạng thái mới nhất vẫn được bảo vệ.
+This degraded mode keeps low-risk operations running on still-valid evidence while protecting operations requiring current state.
 
-## 20. Các lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Fail open cho mọi request khi IdP lỗi | Attacker có thể truy cập mà không có bằng chứng mới. | Phân loại theo resource/action và fail closed cho điều kiện bắt buộc. |
-| Gọi introspection trên mọi request không timeout | Dependency chậm làm cạn thread/connection. | Deadline, cache có TTL, circuit breaker và bulkhead. |
-| Dùng JWKS cache vô thời hạn | Key bị revoke/compromise vẫn được tin. | TTL, stale window, rotation và emergency key removal. |
-| Chấp nhận token khi key ID không tìm thấy | Bỏ qua xác minh chữ ký. | Refresh JWKS có giới hạn rồi từ chối nếu vẫn không có key. |
-| Retry token exchange vô hạn | Retry storm hoặc authorization code reuse. | Deadline, retry budget và xử lý unknown outcome theo protocol. |
-| Phát cookie trước khi session được lưu | Browser có session ID không tồn tại hoặc trạng thái không nhất quán. | Ghi session bền vững trước khi phát cookie. |
-| Coi timeout revoke là đã hoàn tất | Session/token có thể vẫn active. | Operation ID, kiểm tra trạng thái và reconciliation. |
-| Cache allow decision quá lâu | Quyền đã revoke vẫn được dùng. | Version, TTL, invalidation và policy theo rủi ro. |
-| Bỏ MFA khi provider lỗi | Downgrade làm giảm assurance. | Factor dự phòng được phê duyệt hoặc từ chối tạm thời. |
-| Retry ở nhiều tầng cùng lúc | Tải nhân lên khi dependency lỗi. | Một retry owner, retry budget, jitter và circuit breaker. |
-| Bỏ qua clock skew | Token/TOTP bị chấp nhận hoặc từ chối sai. | NTP, monitoring và skew tolerance nhỏ. |
-| Coi publish revoke event là đã revoke toàn hệ thống | Consumer chậm vẫn chấp nhận credential cũ. | Theo dõi lag, ack, version và reconcile. |
-| Gộp timeout thành invalid credential | Người dùng bị khóa hoặc đổi password vô ích. | Phân biệt auth rejection với dependency failure. |
-| Không có degraded mode định nghĩa trước | Quyết định ứng phó tùy tiện trong incident. | Runbook theo action, TTL, owner và điều kiện rollback. |
+| Failing open for all requests when IdP fails | Attackers gain access without fresh evidence. | Classify by resource/action and fail closed on mandatory conditions. |
+| Calling introspection on every request without timeouts | Slow dependencies exhaust threads/connections. | Deadlines, TTL caching, circuit breakers, and bulkheads. |
+| Caching JWKS indefinitely | Revoked/compromised keys remain trusted. | TTLs, stale windows, rotation, and emergency key removal. |
+| Accepting tokens when key ID is missing | Skips signature verification. | Bounded JWKS refresh, then reject if key remains absent. |
+| Retrying token exchange indefinitely | Retry storms or authorization code reuse. | Deadlines, retry budgets, and protocol-compliant unknown-outcome handling. |
+| Issuing cookies before persisting sessions | Browser holds nonexistent session ID or inconsistent state. | Durably persist sessions before issuing cookies. |
+| Treating revoke timeouts as completed | Sessions/tokens may remain active. | Operation IDs, status checks, and reconciliation. |
+| Caching allow decisions too long | Revoked permissions remain usable. | Versioning, TTLs, invalidation, and risk-based policies. |
+| Skipping MFA when provider fails | Downgrade lowers assurance. | Approved backup factors or temporary rejection. |
+| Retrying at multiple layers simultaneously | Amplifies load when dependencies fail. | Single retry owner, retry budgets, jitter, and circuit breakers. |
+| Ignoring clock skew | Tokens/TOTP wrongly accepted or rejected. | NTP, monitoring, and small skew tolerances. |
+| Treating revocation publish as system-wide revocation | Slow consumers still accept old credentials. | Track lag, acks, versions, and reconcile. |
+| Collapsing timeouts into invalid credentials | Users locked out or resetting passwords needlessly. | Distinguish auth rejections from dependency failures. |
+| No pre-defined degraded modes | Ad-hoc incident decisions. | Runbooks by action, TTL, owner, and rollback conditions. |
 
-## 21. Checklist thiết kế authentication chịu partial failure
+## 21. Checklist for Partial-Failure-Resilient Authentication
 
-Trước khi đưa hệ thống phân tán vào production, hãy kiểm tra:
+Before deploying distributed systems to production, check:
 
-1. Đã lập danh sách dependency của login, token, session, MFA, federation và authorization chưa?
-2. Mỗi dependency có timeout và deadline tổng thể phù hợp không?
-3. Có phân biệt invalid credential, dependency unavailable, timeout unknown outcome và stale response không?
-4. Fail closed/open được định nghĩa riêng cho từng action và resource chưa?
-5. JWT validation có thể chạy cục bộ với key cache đáng tin khi IdP lỗi không?
-6. JWKS refresh có allowlist issuer, timeout, single-flight, stale window và xử lý unknown key an toàn không?
-7. Opaque token introspection có TTL cache, timeout và policy khi unavailable không?
-8. Session store có ghi bền vững trước khi phát cookie và có cơ chế revoke/version không?
-9. Token endpoint/refresh flow có xử lý timeout và kết quả không xác định theo protocol không?
-10. Retry có giới hạn, backoff, jitter, idempotency và retry budget không?
-11. Circuit breaker và bulkhead có bảo vệ dependency và thread/connection pool không?
-12. MFA provider lỗi có giữ nguyên assurance, không downgrade tùy tiện không?
-13. Policy cache có version, timestamp, TTL và giới hạn theo tenant/resource/action không?
-14. Clock/NTP, token expiry, TOTP và certificate validity có được giám sát không?
-15. Revoke event có ID/version, consumer idempotent, theo dõi lag và reconciliation không?
-16. Degraded mode có scope, TTL, owner, audit và rollback rõ ràng không?
-17. Log/trace có đủ correlation nhưng không chứa password, token, cookie hoặc secret không?
-18. Có kiểm thử IdP outage, JWKS rotation, unknown key, introspection timeout, session store failure, delayed revoke, clock skew, duplicate callback và retry storm không?
+1. Are dependencies listed for login, tokens, sessions, MFA, federation, and authorization?
+2. Does each dependency have appropriate timeouts and an overall request deadline?
+3. Are invalid credentials, unavailable dependencies, timeout unknown outcomes, and stale responses distinguished?
+4. Is fail-closed/fail-open defined per action and resource?
+5. Can JWT validation run locally with trusted cached keys when the IdP fails?
+6. Does JWKS refresh enforce issuer allowlists, timeouts, single-flight, stale windows, and safe unknown-key handling?
+7. Does opaque token introspection have TTL caching, timeouts, and unavailability policies?
+8. Does the session store persist durably before issuing cookies and support revocation/versioning?
+9. Do token endpoint/refresh flows handle timeouts and indeterminate outcomes per protocol?
+10. Do retries have bounds, backoff, jitter, idempotency, and retry budgets?
+11. Do circuit breakers and bulkheads protect dependencies and thread/connection pools?
+12. Do MFA provider errors preserve assurance without arbitrary downgrades?
+13. Do policy caches track version, timestamp, TTL, and tenant/resource/action scoping?
+14. Are clock/NTP, token expiry, TOTP, and certificate validity monitored?
+15. Do revocation events carry IDs/versions, idempotent consumers, lag monitoring, and reconciliation?
+16. Do degraded modes specify scope, TTL, owners, auditing, and rollback?
+17. Do logs/traces carry sufficient correlation without passwords, tokens, cookies, or secrets?
+18. Are IdP outages, JWKS rotations, unknown keys, introspection timeouts, session store failures, delayed revocations, clock skew, duplicate callbacks, and retry storms tested?
 
-**Kết luận:** Partial failure là trạng thái bình thường cần dự liệu trong authentication phân tán: IdP, JWKS, introspection, session store, MFA và policy service có thể lỗi độc lập hoặc trả kết quả chậm/cũ. Hệ thống cần timeout, retry có giới hạn, cache có TTL, circuit breaker, idempotency và degraded mode theo rủi ro. JWT đã xác minh bằng key cache có thể tiếp tục hoạt động trong giới hạn; opaque token hoặc hành động nhạy cảm cần trạng thái mới nhất có thể phải từ chối khi dependency không sẵn sàng. Không dùng fail open để bỏ qua authentication hoặc authorization, và chỉ tuyên bố revoke hoàn tất sau khi đã xác nhận trạng thái thực tế.
+**Conclusion:** Partial failure is a normal condition to anticipate in distributed authentication: IdPs, JWKS, introspection, session stores, MFA, and policy services can fail independently or return slow/stale results. Systems need timeouts, bounded retries, TTL caching, circuit breakers, idempotency, and risk-based degraded modes. JWTs verified via cached keys can continue operating within limits; opaque tokens or sensitive actions needing live state may have to reject when dependencies are unavailable. Never use fail-open to bypass authentication or authorization, and only declare revocation complete after verifying actual state.

@@ -1,180 +1,180 @@
-# Session metadata trong PAM
+# Session metadata in PAM
 
-Session metadata là tập dữ liệu mô tả một phiên truy cập được PAM quản lý: ai khởi tạo, đến tài nguyên nào, bằng danh tính hiệu lực nào, dựa trên quyết định gì, qua thành phần nào, vào thời điểm nào và kết quả quan sát được ra sao.
+Session metadata is the dataset describing a PAM-managed access session: who initiated it, to which resource, using which effective identity, based on which decision, through which component, at what time, and with what observed outcome.
 
-Metadata không phải toàn bộ nội dung phiên. Một bản ghi metadata có thể cho biết kỹ sư An mở kết nối SSH tới máy chủ production bằng tài khoản bảo trì nhưng không tự cho biết mọi câu lệnh và tác động bên trong máy chủ. Muốn kiểm tra sâu hơn, cần nối tới sự kiện thao tác, bản ghi phiên hoặc nhật ký hệ thống đích theo khả năng quan sát thực tế.
+Metadata is not the entire session content. A metadata record may show that engineer An opened an SSH connection to a production server using a maintenance account, without by itself showing every command and impact inside the server. To inspect further, it must link to operation events, session recordings, or target system logs depending on actual observability.
 
-Trong Privileged Access Management (PAM), metadata giúp giữ trách nhiệm theo danh tính cá nhân khi truy cập qua tài khoản quản trị hoặc tài khoản dùng chung. Nó cũng là lớp liên kết giữa approval, JIT/JEA, credential trong vault, gateway, bằng chứng phiên và quá trình thu hồi quyền.
+In Privileged Access Management (PAM), metadata preserves individual accountability when accessing via administrative or shared accounts. It also serves as the linkage layer across approvals, JIT/JEA, vault credentials, gateways, session evidence, and privilege revocation.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt metadata, sự kiện, bản ghi nội dung và các loại định danh phiên.
-- Thiết kế những nhóm trường cần thiết để truy vết truy cập đặc quyền.
-- Giữ được danh tính gốc, danh tính hiệu lực và nguồn xác minh của mỗi thuộc tính.
-- Biểu diễn mở phiên, ngắt kết nối, kết nối lại, kết thúc và tình trạng bằng chứng mà không đánh đồng các trạng thái.
-- Xử lý sự kiện trùng, đến muộn, thiếu thời gian hoặc xung đột nguồn dữ liệu.
-- Xây dựng truy vấn kiểm toán và điều tra có tính đến giới hạn của metadata.
+- Distinguish metadata, events, content recordings, and types of session identifiers.
+- Design the field groups needed to trace privileged access.
+- Preserve the originating identity, effective identity, and verification source for each attribute.
+- Represent session opening, disconnection, reconnection, termination, and evidence status without conflating states.
+- Handle duplicate, late-arriving, missing-timestamp, or conflicting-source events.
+- Construct audit and investigation queries while accounting for metadata limitations.
 
-## 2. Metadata khác gì với các dữ liệu liên quan?
+## 2. How does metadata differ from related data?
 
-| Loại dữ liệu | Ví dụ | Nó giúp trả lời điều gì? |
+| Data type | Examples | What does it help answer? |
 | --- | --- | --- |
-| Session metadata | Session ID, người khởi tạo, target, giao thức, thời gian, trạng thái | Phiên nào, ai tham gia, ở đâu và trong bối cảnh nào? |
-| Session event | Bắt đầu kết nối, xác thực đích thành công, ngắt kết nối, yêu cầu chấm dứt | Những thay đổi hoặc mốc quan sát nào đã xảy ra? |
-| Session recording | Luồng terminal, video hoặc nội dung giao thức được thu thập | Trong phần quan sát được, phiên đã diễn ra như thế nào? |
-| Nhật ký đích | Sự kiện đăng nhập, thay đổi vai trò hoặc thao tác do hệ thống đích ghi | Đích đã nhìn thấy và thực thi điều gì? |
-| Telemetry vận hành | Heartbeat, độ trễ, lỗi tải bản ghi | Hệ thống quản lý và ghi nhận phiên có khỏe không? |
+| Session metadata | Session ID, initiator, target, protocol, timestamps, state | Which session, who participated, where, and in what context? |
+| Session event | Connection started, target authentication succeeded, disconnected, termination requested | What changes or observed milestones occurred? |
+| Session recording | Captured terminal stream, video, or protocol content | Within the observed portion, how did the session unfold? |
+| Target logs | Logins, role changes, or actions logged by the target system | What did the target observe and execute? |
+| Operational telemetry | Heartbeats, latency, recording upload failures | Are the session management and capture systems healthy? |
 
-Một giao diện danh sách phiên thường là bản tổng hợp từ các sự kiện. Trạng thái trên giao diện có thể chậm hơn gateway hoặc target. Cần biết nguồn dữ liệu và thời điểm cập nhật trước khi dùng nó để kết luận.
+A session list UI is usually an aggregation built from events. State in the UI may lag behind the gateway or target. Know the data source and update timestamp before using it to draw conclusions.
 
-Metadata nên giữ tham chiếu tới các bằng chứng liên quan. Không nhét toàn bộ video hoặc output terminal vào cùng một bản ghi tổng hợp chỉ vì chúng thuộc một phiên.
+Metadata should hold references to related evidence. Do not stuff entire videos or terminal output into a single summary record merely because they belong to the same session.
 
-## 3. Xác định “một phiên” trước khi thiết kế schema
+## 3. Defining "one session" before designing the schema
 
-### 3.1. Nhiều lớp phiên có thể cùng tồn tại
+### 3.1. Multiple session layers can coexist
 
-| Lớp | Định danh minh họa | Phạm vi |
+| Layer | Illustrative identifier | Scope |
 | --- | --- | --- |
-| Phiên xác thực với IdP hoặc cổng PAM | `authn_context_ref` | Người dùng đã xác thực với hệ thống cấp quyền |
-| Phiên truy cập logic trong PAM | `session_id` | Đơn vị quản lý truy cập theo thiết kế PAM |
-| Kết nối qua gateway | `connection_id` | Một lần thiết lập kết nối hoặc một nhánh truyền cụ thể |
-| Phiên hoặc kết nối tại đích | `target_session_ref` | Đối tượng mà hệ điều hành, cơ sở dữ liệu hoặc ứng dụng đích nhận diện |
-| Bản ghi nội dung | `recording_id` | Tập bằng chứng thu được, có thể gồm nhiều đoạn |
+| Authentication session with IdP or PAM portal | `authn_context_ref` | User authenticated with the authorization system |
+| Logical access session in PAM | `session_id` | Unit of access management per PAM design |
+| Connection through gateway | `connection_id` | One connection setup or a specific transport branch |
+| Session or connection on target | `target_session_ref` | Object recognized by the target OS, database, or application |
+| Content recording | `recording_id` | Captured evidence set, potentially spanning multiple segments |
 
-Các quan hệ không bắt buộc là một-một. Một phiên PAM có thể có nhiều lần kết nối lại; một giao thức có thể mở nhiều kênh; một session recording có thể bị chia thành nhiều đoạn.
+Relationships are not necessarily one-to-one. One PAM session may have multiple reconnects; one protocol may open multiple channels; one session recording may be split into multiple segments.
 
-Với một số môi trường đồ họa, ngắt kết nối client không nhất thiết đăng xuất phiên tại đích. Với terminal, tiến trình hoặc tác vụ được khởi chạy cũng có thể tiếp tục sau khi kênh truy cập đóng. Mô hình metadata phải giữ được những khác biệt mà kiến trúc có khả năng quan sát.
+In some graphical environments, client disconnection does not necessarily log off the session at the target. In terminals, launched processes or tasks may also continue after the access channel closes. The metadata model must preserve the distinctions that the architecture can observe.
 
-### 3.2. Quy tắc định danh
+### 3.2. Identification rules
 
-Dùng định danh ổn định, có phạm vi rõ và tránh trùng giữa tenant, môi trường hoặc nguồn phát. Không dùng duy nhất username, IP hoặc cặp thời gian bắt đầu và kết thúc để xác định phiên.
+Use stable identifiers with clear scope that avoid collisions across tenants, environments, or emitters. Never rely solely on username, IP, or a start/end timestamp pair to identify a session.
 
-Định nghĩa rõ khi nào reconnect giữ `session_id`, khi nào tạo phiên logic mới và cách biểu diễn quan hệ cha-con. Nếu một phiên chuyển qua gateway khác, cần ghi nhận lịch sử hoặc kết nối mới thay vì âm thầm thay mọi nguồn cũ.
+Define clearly when reconnect keeps the `session_id`, when it creates a new logical session, and how parent-child relationships are represented. If a session moves through another gateway, record the history or new connection rather than silently overwriting all old sources.
 
-Phân biệt mã dùng để đối chiếu với token dùng để tiếp tục hoặc chiếm quyền phiên. Một `session_id` chỉ nên được dùng như định danh khi thiết kế coi nó là định danh. Resume token, cookie hoặc bearer capability phải được bảo vệ như thông tin xác thực, không đưa vào audit chỉ vì cũng có chữ “session”.
+Distinguish reference IDs from tokens used to resume or take over a session. A `session_id` should only be used as an identifier when the design treats it as an identifier. Resume tokens, cookies, or bearer capabilities must be protected as authentication material, never written to audit logs merely because they also contain the word "session".
 
-### 3.3. Nhiều người tham gia
+### 3.3. Multiple participants
 
-Nếu có giám sát trực tiếp, hỗ trợ hoặc tiếp quản phiên, cần giữ danh tính từng người cùng vai trò và khoảng thời gian tham gia. Không biến người quan sát thành người thực hiện mọi thao tác.
+If there is live monitoring, assistance, or session takeover, retain each person's identity along with their role and participation interval. Do not turn an observer into the actor of every operation.
 
-Khi quyền điều khiển được chuyển, ghi sự kiện chuyển quyền và đối tượng điều khiển mới theo khả năng sản phẩm. Một trường `owner` duy nhất bị ghi đè có thể làm mất trách nhiệm của người trước đó.
+When control is transferred, record the handover event and new controller per product capability. A single overwritten `owner` field can erase the accountability of the prior controller.
 
-## 4. Các nhóm trường cốt lõi
+## 4. Core field groups
 
-### 4.1. Danh tính gốc và danh tính hiệu lực
+### 4.1. Originating identity and effective identity
 
-| Nhóm | Trường minh họa | Cách hiểu |
+| Group | Illustrative fields | Interpretation |
 | --- | --- | --- |
-| Chủ thể khởi tạo | `actor.subject_id`, `identity_source`, `actor.type` | Người hoặc workload khởi tạo yêu cầu |
-| Xác thực | `authn_context_ref`, `authenticated_at` | Tham chiếu tới bằng chứng xác thực và thời điểm liên quan |
-| Thành phần thực hiện | `gateway_id`, `broker_id`, `agent_id` | Dịch vụ thực hiện một phần luồng thay người dùng |
-| Danh tính được yêu cầu | `requested_principal_ref` | Tài khoản hoặc vai trò mà người dùng muốn sử dụng |
-| Danh tính hiệu lực quan sát được | `effective_principal_ref` | Danh tính mà nguồn có thẩm quyền báo đang được dùng tại đích |
-| Người tham gia khác | `participant_ref`, `participant_role` | Người giám sát, hỗ trợ hoặc điều khiển khi có |
+| Initiating subject | `actor.subject_id`, `identity_source`, `actor.type` | Human or workload initiating the request |
+| Authentication | `authn_context_ref`, `authenticated_at` | Reference to authentication evidence and related timestamp |
+| Executing component | `gateway_id`, `broker_id`, `agent_id` | Service executing part of the flow on behalf of the user |
+| Requested identity | `requested_principal_ref` | Account or role the user wants to use |
+| Observed effective identity | `effective_principal_ref` | Identity that an authoritative source reports is in use at the target |
+| Other participants | `participant_ref`, `participant_role` | Supervisor, helper, or controller when present |
 
-Giả sử An xác thực bằng tài khoản cá nhân nhưng gateway đăng nhập target dưới tài khoản dùng chung `ops-maint`. Nếu chỉ ghi `ops-maint`, điều tra viên không biết người nào khởi tạo. Nếu chỉ ghi An, lại không biết quyền nào đã được dùng tại target.
+Suppose An authenticates with an individual account, but the gateway logs into the target under the shared account `ops-maint`. If only `ops-maint` is logged, investigators do not know who initiated it. If only An is logged, they do not know what privileges were used at the target.
 
-Giữ cả hai và ghi nguồn xác minh. Tên tài khoản người dùng nhập vào không tương đương danh tính đích đã được xác thực. Có thể cần tách `requested_principal` khỏi `observed_principal` nếu hai bước chưa hoàn tất.
+Keep both and record the verification source. An account name entered by the user does not equal an authenticated target identity. Separating `requested_principal` from `observed_principal` may be necessary if those two steps have not completed.
 
-Khi có nâng quyền hoặc chuyển vai trò, không ghi đè lịch sử thành một danh tính duy nhất. Ghi sự kiện thay đổi, thời gian và nguồn quan sát. Khả năng thấy việc nâng quyền phụ thuộc gateway, agent và nhật ký đích; không giả định mọi lệnh chuyển vai trò đều được phân tích chính xác.
+When privilege elevation or role switching occurs, do not overwrite history into a single identity. Log the change event, timestamp, and observation source. Visibility into elevation depends on the gateway, agent, and target logs; do not assume every role-switching command is parsed accurately.
 
-### 4.2. Target và đường truy cập
+### 4.2. Target and access path
 
-| Trường minh họa | Mục đích |
+| Illustrative field | Purpose |
 | --- | --- |
-| `target_id` | Liên kết tới tài sản ổn định trong kiểm kê |
-| `tenant_ref`, `environment` | Phân biệt tổ chức, tài khoản hoặc môi trường |
-| `endpoint_observed`, `protocol`, `port` | Ghi đường kết nối thực tế phù hợp với mức nhạy cảm |
-| `gateway_id`, `connection_id` | Xác định thành phần và lần kết nối |
-| `source_address`, `device_ref` | Cung cấp ngữ cảnh nguồn, không thay thế danh tính |
-| `target_trust_ref` | Tham chiếu tới kiểm tra danh tính đích nếu kiến trúc cung cấp |
+| `target_id` | Links to a stable asset in the inventory |
+| `tenant_ref`, `environment` | Distinguishes organization, account, or environment |
+| `endpoint_observed`, `protocol`, `port` | Records the actual connection path appropriate to sensitivity |
+| `gateway_id`, `connection_id` | Identifies the component and connection attempt |
+| `source_address`, `device_ref` | Provides source context, without replacing identity |
+| `target_trust_ref` | Reference to target identity verification if provided by the architecture |
 
-IP có thể được dùng chung qua NAT, thay đổi theo thời gian hoặc đại diện cho proxy. Nó là dữ liệu hỗ trợ, không tự chứng minh một cá nhân đã thao tác.
+IPs can be shared behind NAT, change over time, or represent a proxy. They are supporting data, not standalone proof that a specific individual acted.
 
-Nếu có reverse proxy, chỉ tin thông tin địa chỉ chuyển tiếp từ các thành phần đã được cấu hình tin cậy. Không để header tự khai của client trở thành “IP gốc đã xác minh”.
+If a reverse proxy is present, trust forwarded address information only from explicitly trusted components. Do not let a client-asserted header become a "verified origin IP".
 
-Target ID cần đi cùng ngữ cảnh kiểm kê và thời gian. Một IP cũ có thể được tái sử dụng cho máy khác; một tên DNS có thể trỏ tới nút khác sau chuyển vai trò.
+Target IDs must carry inventory and time context. An old IP may be reassigned to another machine; a DNS name may point to a different node after failover.
 
-### 4.3. Thẩm quyền và phạm vi được cấp
+### 4.3. Authority and granted scope
 
-Các tham chiếu hữu ích gồm `request_id`, `approval_ref`, `decision_id`, `policy_id`, `policy_version`, `grant_id` và `credential_version_ref` khi phù hợp.
+Useful references include `request_id`, `approval_ref`, `decision_id`, `policy_id`, `policy_version`, `grant_id`, and `credential_version_ref` where applicable.
 
-Mục tiêu là dựng lại cơ sở truy cập tại thời điểm mở phiên, không chỉ đọc policy hiện tại. Nếu phiên bản policy không còn lưu hoặc không thể tra cứu, một chuỗi version ID có thể chưa đủ giải thích quyết định; cần thiết kế lưu bằng chứng tương ứng.
+The goal is to reconstruct the access basis at session start time, not merely read current policy. If the policy version is no longer stored or retrievable, a version ID string alone may not suffice to explain the decision; corresponding evidence retention must be designed.
 
-Giữ phạm vi được chấp thuận riêng với hành động đã quan sát. Metadata có nhãn JEA hoặc “chỉ bảo trì” không chứng minh cơ chế đích thực sự ngăn tác vụ ngoài phạm vi.
+Keep approved scope separate from observed actions. Metadata tagged JEA or "maintenance only" does not prove the target mechanism actually prevented out-of-scope tasks.
 
-Không lưu giá trị password, private key, token hoặc credential bundle trong trường metadata. Dùng tham chiếu phiên bản để nối tới vòng đời credential mà không tiết lộ bí mật.
+Do not store password values, private keys, tokens, or credential bundles in metadata fields. Use version references to link to credential lifecycles without exposing secrets.
 
-## 5. Thời gian và trạng thái vòng đời
+## 5. Timestamps and lifecycle states
 
-### 5.1. Các mốc thời gian
+### 5.1. Timestamp milestones
 
-| Mốc | Ý nghĩa có thể dùng |
+| Milestone | Usable meaning |
 | --- | --- |
-| `requested_at` | Yêu cầu được tạo |
-| `authorized_at` | Quyết định cho phép được ghi nhận |
-| `connection_started_at` | Gateway bắt đầu thiết lập kết nối |
-| `target_authenticated_at` | Có bằng chứng xác thực đích thành công |
-| `last_observed_at` | Lần gần nhất một nguồn quan sát được trạng thái |
-| `disconnected_at` | Một kết nối đã ngắt theo nguồn quan sát |
-| `ended_at` | Phiên logic kết thúc theo định nghĩa đã chọn |
-| `recording_finalized_at` | Tập bản ghi được hoàn tất theo tiêu chí riêng |
-| `received_at` | Sự kiện hoặc cập nhật được hệ thống tiếp nhận |
+| `requested_at` | Request was created |
+| `authorized_at` | Allow decision was recorded |
+| `connection_started_at` | Gateway began establishing connection |
+| `target_authenticated_at` | Evidence of successful target authentication |
+| `last_observed_at` | Most recent time a source observed state |
+| `disconnected_at` | A connection dropped per the observing source |
+| `ended_at` | Logical session ended per chosen definition |
+| `recording_finalized_at` | Recording set finalized per separate criteria |
+| `received_at` | Event or update was ingested by the system |
 
-Không dùng các mốc này thay thế lẫn nhau. Thời gian gateway nhận yêu cầu khác với thời gian target chấp nhận xác thực; bản ghi có thể hoàn tất sau khi kết nối đã kết thúc.
+Do not use these milestones interchangeably. When the gateway receives a request differs from when the target accepts authentication; recordings may finalize after the connection has ended.
 
-Dùng định dạng có múi giờ rõ và chuẩn hóa phục vụ đối chiếu. Giữ cả thời điểm xảy ra và tiếp nhận khi cần xử lý dữ liệu đến muộn.
+Use explicit timezone formats and normalize for correlation. Keep both occurrence time and ingestion time when late-arriving data must be handled.
 
-Đồng bộ thời gian giúp điều tra nhưng không tạo thứ tự tuyệt đối giữa các máy. Khi nguồn lệch giờ hoặc không có thời gian đáng tin, cần ghi chất lượng hoặc độ không chắc chắn phù hợp.
+Time synchronization aids investigation but does not establish an absolute total order across hosts. When a source has clock skew or lacks trusted time, record appropriate quality or uncertainty.
 
-### 5.2. Trạng thái phải có nguồn và ý nghĩa
+### 5.2. States must have source and meaning
 
-Một mô hình có thể dùng `requested`, `connecting`, `active`, `disconnected`, `reconnecting`, `terminated`, `ended`, `failed` và `unknown`. Tên trạng thái phụ thuộc sản phẩm, nhưng điều kiện chuyển cần rõ.
+A model may use `requested`, `connecting`, `active`, `disconnected`, `reconnecting`, `terminated`, `ended`, `failed`, and `unknown`. State names depend on the product, but transition conditions must be clear.
 
-Không gán `active` chỉ vì policy đã cho phép. Cũng không gán `ended` tại target chỉ vì gateway không còn heartbeat. Trường hợp không còn quan sát được cần có trạng thái chưa rõ hoặc độ tin cậy tương ứng.
+Do not assign `active` solely because policy allowed it. Nor assign `ended` at the target solely because the gateway stopped heartbeating. Cases that are no longer observable need an unknown state or corresponding confidence indicator.
 
-Nếu yêu cầu bị từ chối trước khi có kết nối, nó vẫn cần bằng chứng truy cập bị từ chối, nhưng không nên bị đếm như một phiên target đã hoạt động.
+If a request is denied prior to connection, it still needs denied-access evidence, but should not be counted as an active target session.
 
-### 5.3. Những kết quả cần theo dõi riêng
+### 5.3. Outcomes to track separately
 
-| Chiều trạng thái | Ví dụ |
+| State dimension | Examples |
 | --- | --- |
-| Truy cập | Được phép, bị từ chối, chưa đánh giá xong |
-| Kết nối | Đang kết nối, đang hoạt động, đã ngắt, chưa rõ |
-| Phiên logic | Đang mở, được kết thúc, bị chấm dứt theo chính sách |
-| Bằng chứng | Đang thu thập, chờ tải lên, đầy đủ, thiếu đoạn, lỗi |
-| Quyền đích | Còn hiệu lực, thu hồi thành công, thu hồi thất bại, chưa xác minh |
-| Credential | Chưa cần xử lý, chờ luân chuyển, đã luân chuyển, lỗi |
+| Access | Allowed, denied, evaluation incomplete |
+| Connection | Connecting, active, disconnected, unknown |
+| Logical session | Open, closed, policy-terminated |
+| Evidence | Capturing, awaiting upload, complete, missing segments, failed |
+| Target privilege | Active, revocation succeeded, revocation failed, unverified |
+| Credential | No action needed, pending rotation, rotated, failed |
 
-Giữ các chiều này riêng giúp tránh một nhãn xanh “completed” che khuất việc quyền JIT chưa thu hồi hoặc bản ghi thiếu đoạn.
+Keeping these dimensions separate prevents a single green "completed" label from masking unrevoked JIT privileges or missing recording segments.
 
-## 6. Mô hình liên kết dữ liệu
+## 6. Data correlation model
 
 ```mermaid
 flowchart LR
-    ACTOR[Người hoặc workload] --> REQ[Yêu cầu và approval]
-    REQ --> DEC[Quyết định và grant]
-    DEC --> SESSION[Phiên logic PAM]
+    ACTOR[Human or workload] --> REQ[Request and approval]
+    REQ --> DEC[Decision and grant]
+    DEC --> SESSION[PAM logical session]
     ACTOR --> SESSION
-    SESSION --> CONN[Các lần kết nối]
-    CONN --> TARGET[Phiên hoặc bằng chứng từ target]
-    SESSION --> EVENTS[Sự kiện vòng đời]
-    SESSION --> RECORD[Manifest và các đoạn bản ghi]
-    SESSION --> CRED[Tham chiếu credential]
-    EVENTS --> VIEW[Bản tổng hợp metadata]
+    SESSION --> CONN[Connection attempts]
+    CONN --> TARGET[Target session or evidence]
+    SESSION --> EVENTS[Lifecycle events]
+    SESSION --> RECORD[Manifest and recording segments]
+    SESSION --> CRED[Credential reference]
+    EVENTS --> VIEW[Metadata projection]
     RECORD --> VIEW
     TARGET --> VIEW
 ```
 
-Phiên logic là điểm nối, không phải nơi chứa mọi payload. Một bản tổng hợp phục vụ tìm kiếm có thể được xây từ sự kiện và tham chiếu; bằng chứng gốc cần được giữ theo thiết kế lưu trữ.
+The logical session is the join point, not a container for every payload. A search-friendly projection can be built from events and references; primary evidence should be preserved per storage design.
 
-Không dùng chỉ mục tìm kiếm làm nguồn duy nhất nếu không có khả năng bảo vệ hoặc xây dựng lại phù hợp. Khi chỉ mục chậm hoặc lỗi, cần phân biệt dữ liệu chưa tìm được với dữ liệu không tồn tại.
+Do not use a search index as the sole source of truth without appropriate protection or rebuild capability. When the index is slow or failing, distinguish unindexed/unfound data from non-existent data.
 
-## 7. Schema metadata minh họa
+## 7. Illustrative metadata schema
 
-Ví dụ sau là bản tổng hợp đang hoạt động, không phải chuẩn hoặc định dạng API bắt buộc:
+The following example is an active summary projection, not a mandatory standard or API format:
 
 ```json
 {
@@ -237,115 +237,115 @@ Ví dụ sau là bản tổng hợp đang hoạt động, không phải chuẩn 
 }
 ```
 
-Địa chỉ và tên đích trong ví dụ là dữ liệu minh họa. Không có password, token, cookie hay vật liệu khóa trong bản ghi.
+Target addresses and names in the example are illustrative data. No passwords, tokens, cookies, or key material appear in the record.
 
-Trường `ended_at=null` ở đây nghĩa là chưa có mốc kết thúc trong bản tổng hợp, không phải bảo đảm phiên vẫn tồn tại mãi. Cần xem `last_observed_at`, nguồn và chất lượng cập nhật trước khi kết luận hiện trạng.
+Here `ended_at=null` means no end timestamp exists yet in the projection, not a guarantee the session still lives indefinitely. Check `last_observed_at`, source, and update quality before concluding current status.
 
-`recording=collecting` chưa chứng minh tập bằng chứng cuối sẽ đầy đủ. `access_until` là giới hạn được cấp; nó chưa chứng minh quyền tại target thực sự được thu hồi đúng mốc đó.
+`recording=collecting` does not prove the final evidence set will be complete. `access_until` is the granted limit; it does not prove privileges on the target were actually revoked at that exact timestamp.
 
-`target_session_ref` không có vì tích hợp minh họa chưa thu thập được, không phải vì target chắc chắn không có phiên. Giữ lý do thiếu giúp người điều tra tránh suy luận sai.
+`target_session_ref` is absent because the illustrative integration did not collect it, not because the target definitely lacks a session. Retaining missing reasons helps investigators avoid false inferences.
 
-## 8. Nguồn dữ liệu và chất lượng từng thuộc tính
+## 8. Data sources and per-attribute quality
 
-### 8.1. Phân biệt khai báo, quan sát và xác minh
+### 8.1. Distinguishing declared, observed, and verified
 
-Một giá trị có thể do người dùng nhập, do gateway quan sát hoặc do hệ thống có thẩm quyền xác nhận. Các mức này cần được phân biệt khi chúng ảnh hưởng kết luận.
+A value may be user-entered, gateway-observed, or confirmed by an authoritative system. These levels must be distinguished whenever they affect conclusions.
 
-| Thuộc tính | Nguồn có thể có | Giới hạn cần nêu |
+| Attribute | Possible source | Limitations to state |
 | --- | --- | --- |
-| Mục đích truy cập | Người yêu cầu khai báo | Không tự chứng minh mọi thao tác phù hợp mục đích |
-| Danh tính người dùng | IdP và bước ánh xạ danh tính | Cần đúng nguồn, subject và ngữ cảnh xác thực |
-| Source IP | Gateway hoặc proxy được tin cậy | Có thể đại diện NAT hoặc trung gian |
-| Tài khoản hiệu lực | Gateway, agent hoặc log target | Phải biết nguồn đang báo tài khoản yêu cầu hay tài khoản đã xác thực |
-| Kết thúc phiên target | Agent hoặc nhật ký đích nếu có | Đóng kênh gateway không luôn tương đương kết thúc phiên đích |
-| Bản ghi đầy đủ | Manifest, bộ thu thập và kiểm tra tải lên | Cần tiêu chí về các đoạn, khoảng trống và toàn vẹn |
+| Access purpose | Declared by requester | Does not prove all actions matched the purpose |
+| User identity | IdP and identity mapping step | Requires right source, subject, and authentication context |
+| Source IP | Trusted gateway or proxy | May represent NAT or an intermediary |
+| Effective account | Gateway, agent, or target logs | Must know whether source reports requested account or authenticated account |
+| Target session end | Agent or target logs if available | Closing gateway channel does not always equal target session end |
+| Recording completeness | Manifest, collector, and upload checks | Needs criteria for segments, gaps, and integrity |
 
-Không cần gắn một cờ tin cậy chung cho cả bản ghi nếu các trường đến từ nguồn khác nhau. Có thể lưu provenance ở mức nhóm hoặc thuộc tính, tùy nhu cầu và khả năng hệ thống.
+There is no need to attach a single global trust flag to the entire record if fields come from different sources. Provenance can be stored at the group or attribute level depending on needs and system capability.
 
-### 8.2. Missing, unknown và not applicable
+### 8.2. Missing, unknown, and not applicable
 
-Thiếu dữ liệu, chưa biết và không áp dụng là các trạng thái khác nhau. Ví dụ, một workload không có người phê duyệt thủ công có thể là luồng hợp lệ theo policy; một phiên bắt buộc approval nhưng không nối được approval lại cần điều tra.
+Missing data, unknown, and not applicable are distinct states. For example, a workload lacking a human approver may be a valid flow under policy; a session requiring approval that lacks an approval link requires investigation.
 
-Không thay timestamp thiếu bằng thời điểm hiện tại chỉ để dữ liệu hợp lệ. Không dùng chuỗi rỗng cho mọi trường hợp nếu điều đó làm mất lý do và ý nghĩa.
+Do not replace missing timestamps with the current time just to satisfy validation. Do not use empty strings for all cases if doing so loses reason and meaning.
 
-Nếu dữ liệu được suy ra, ghi rõ đó là suy luận, cách suy ra và nguồn liên quan khi cần. Không biểu diễn kết thúc ước lượng như một sự kiện đích đã xác nhận.
+If data is inferred, explicitly record that it is inferred, how it was inferred, and the related source when needed. Never represent an estimated end time as a confirmed target event.
 
-### 8.3. Xử lý thay đổi và sửa dữ liệu
+### 8.3. Handling changes and data corrections
 
-Thông tin kiểm kê có thể thay đổi sau phiên. Giữ đủ định danh và ngữ cảnh tại thời điểm truy cập để không gán một phiên cũ cho owner hoặc tài sản mới chỉ vì tên hiện tại đã đổi.
+Inventory details can change after a session. Retain enough identifiers and context from access time so an old session is not attributed to a new owner or asset merely because current names changed.
 
-Khi sửa metadata sai, cần có dấu vết ai sửa, lý do, giá trị hoặc tham chiếu trước đó và nguồn xác nhận. Không âm thầm sửa bằng chứng gốc để báo cáo trông nhất quán.
+When correcting erroneous metadata, maintain an audit trail of who edited it, the reason, previous value or reference, and confirming source. Never silently alter primary evidence to make reports look consistent.
 
-## 9. Sự kiện trùng, đến muộn và xung đột
+## 9. Duplicate, late-arriving, and conflicting events
 
-### 9.1. Phân biệt sự kiện với bản tổng hợp
+### 9.1. Distinguishing events from projections
 
-Mỗi sự kiện nên có định danh, loại, nguồn, thời điểm và dữ liệu liên quan theo schema. Bản tổng hợp metadata có thể có revision để consumer biết nó đang đọc phiên bản nào.
+Each event should have an identifier, type, source, timestamp, and relevant payload per schema. Metadata projections can carry a revision so consumers know which version they are reading.
 
-Không bắt buộc mọi kiến trúc dùng event sourcing. Tuy nhiên, cần có phương pháp bảo toàn các mốc quan trọng và cập nhật bản tổng hợp mà không làm mất lịch sử cần kiểm toán.
+Not every architecture requires event sourcing. However, a method is needed to preserve key milestones and update projections without losing auditable history.
 
-### 9.2. Sự kiện trùng
+### 9.2. Duplicate events
 
-Nguồn gửi lại sau khi mất xác nhận có thể tạo duplicate. Dùng định danh sự kiện ổn định và xử lý idempotent trong phạm vi được định nghĩa.
+Sources resending after dropped acknowledgments can produce duplicates. Use stable event identifiers and idempotent processing within a defined scope.
 
-Nếu cùng một event ID xuất hiện với nội dung khác, không mặc định bản đến sau được ghi đè. Cần phát hiện xung đột, giữ bằng chứng phù hợp và điều tra nguồn.
+If the same event ID appears with different content, do not assume the later arrival overwrites the earlier one. Detect the conflict, preserve appropriate evidence, and investigate the source.
 
-### 9.3. Sự kiện đến muộn
+### 9.3. Late-arriving events
 
-Giả sử gateway đã báo kết thúc kết nối, sau đó heartbeat `active` cũ mới tới kho tập trung. Nếu chỉ lấy bản nhận sau cùng, phiên có thể bị mở lại sai trên giao diện.
+Suppose the gateway already reported connection termination, and an old `active` heartbeat arrives at the central store later. Taking only the last-received record could falsely reopen the session in the UI.
 
-Cần dùng quy tắc chuyển trạng thái, định danh kết nối, thời điểm phát sinh và thông tin thứ tự trong phạm vi nguồn. Reconnect thật phải có ngữ cảnh tương ứng, không được suy ra chỉ từ một heartbeat trễ.
+Use state transition rules, connection identifiers, occurrence timestamps, and per-source ordering information. A real reconnect must have matching context, never inferred solely from a delayed heartbeat.
 
-Số thứ tự nguồn cần có phạm vi và hành vi sau khởi động lại, chẳng hạn gắn với producer epoch khi cần. Không giả định số thứ tự của hai gateway khác nhau tạo thành một trật tự toàn cục.
+Source sequence numbers need scope and restart behavior, such as pairing with a producer epoch when needed. Do not assume sequence numbers from two different gateways form a global order.
 
-### 9.4. Nguồn mâu thuẫn hoặc ngừng gửi
+### 9.4. Conflicting or silent sources
 
-Gateway có thể thấy kênh đã đóng trong khi target báo phiên còn tồn tại. Đây có thể là khác biệt lớp quan sát, không nhất thiết một bên sai. Giữ cả hai và diễn giải đúng loại phiên.
+The gateway may see a closed channel while the target reports the session still exists. This can be a difference in observation layer rather than one side being wrong. Retain both and interpret each session type accurately.
 
-Nếu nguồn ngừng heartbeat, chuyển chất lượng quan sát hoặc trạng thái phù hợp. Không tự kết luận phiên đã an toàn kết thúc chỉ vì không còn dữ liệu mới.
+If a source stops heartbeating, transition observation quality or state appropriately. Do not automatically conclude the session ended safely just because new data stopped arriving.
 
-Đối soát cần có giới hạn thời gian, owner và trạng thái xử lý. Sau khi khôi phục nguồn, dữ liệu gửi bù phải được nhận diện để báo cáo lịch sử và hiện trạng không bị trộn.
+Reconciliation needs time bounds, an owner, and processing status. Once a source recovers, backfilled data must be identifiable so historical reporting and current status are not mixed up.
 
-## 10. Metadata phục vụ các quyết định kiểm soát
+## 10. Metadata supporting control decisions
 
-### 10.1. Least privilege, JIT và JEA
+### 10.1. Least privilege, JIT, and JEA
 
-Metadata có thể liên kết phiên với vai trò, grant và phạm vi đã cấp. Nhờ đó, đội vận hành tìm được phiên mở sau hạn hoặc quyền chưa có bằng chứng thu hồi.
+Metadata can link a session to granted roles, grants, and scope. Operations teams can thereby find sessions still open past limits or privileges lacking revocation evidence.
 
-Tuy nhiên, một trường `access_until` không tự chấm dứt phiên. Hành động chặn mở mới, kết thúc kết nối và thu hồi quyền cần được thực thi ở thành phần có khả năng tương ứng.
+However, an `access_until` field does not terminate a session on its own. Blocking new opens, closing connections, and revoking privileges must be enforced in the respective capable components.
 
-Với JEA, giữ tham chiếu tập tác vụ được phép và nguồn thực thi ràng buộc. Nếu chỉ có metadata mục đích mà không có cơ chế giới hạn, không được kết luận phiên đã bị giới hạn đúng tác vụ.
+For JEA, retain references to the permitted task set and the constraint enforcement source. If only purpose metadata exists without a restriction mechanism, one cannot conclude the session was constrained to the exact tasks.
 
-### 10.2. Chấm dứt phiên có chủ thể chịu trách nhiệm
+### 10.2. Session termination with accountable actors
 
-Nếu người giám sát yêu cầu terminate, ghi người yêu cầu, lý do, thời điểm, thành phần nhận lệnh và kết quả quan sát. Lệnh đã gửi khác với kênh đã đóng hoặc target session đã kết thúc.
+If a supervisor requests termination, record the requester, reason, timestamp, receiving component, and observed outcome. A sent command differs from a closed channel or terminated target session.
 
-Tránh dùng một trường `terminated=true` để thể hiện cả yêu cầu và kết quả. Khi chưa có xác nhận, cần trạng thái chờ hoặc chưa rõ để tiếp tục xử lý.
+Avoid using a single `terminated=true` field to represent both request and outcome. When confirmation is absent, a pending or unknown state is needed for follow-up.
 
-### 10.3. Credential và bằng chứng sau phiên
+### 10.3. Post-session credentials and evidence
 
-Metadata có thể nối tới kết quả check-in, luân chuyển credential và xử lý quyền. Các trạng thái này nên có nguồn riêng thay vì được suy ra từ việc người dùng đóng cửa sổ.
+Metadata can link to check-in outcomes, credential rotation, and privilege cleanup. These states should have separate sources rather than being inferred from the user closing a window.
 
-Tương tự, recording ID tồn tại không có nghĩa video hoặc luồng terminal đã đầy đủ. Liên kết manifest, tình trạng tải lên và thông tin toàn vẹn khi cần.
+Similarly, an existing recording ID does not mean the video or terminal stream is complete. Link manifests, upload status, and integrity details where needed.
 
-## 11. Truy vấn kiểm toán và điều tra
+## 11. Audit and investigation queries
 
-### 11.1. Những câu hỏi metadata có thể hỗ trợ
+### 11.1. Questions metadata can support
 
-- Người hoặc workload nào đã truy cập target production trong một khoảng thời gian?
-- Phiên nào dùng một tài khoản đặc quyền chung và danh tính gốc tương ứng là ai?
-- Phiên nào thiếu liên kết approval trong khi policy áp dụng yêu cầu approval?
-- Kết nối nào được báo ngắt nhưng target vẫn có bằng chứng phiên tồn tại?
-- Phiên nào đã kết thúc nhưng recording còn thiếu đoạn hoặc quyền JIT chưa được xác nhận thu hồi?
-- Ai đã giám sát, tiếp quản, yêu cầu chấm dứt hoặc xem bằng chứng của một phiên?
+- Which humans or workloads accessed production targets during a given window?
+- Which sessions used a shared privileged account and who were the corresponding originating identities?
+- Which sessions lack approval links while applicable policy required approval?
+- Which connections reported disconnection while the target still showed evidence of an active session?
+- Which sessions ended while recordings still miss segments or JIT rights lack revocation confirmation?
+- Who monitored, took over, requested termination, or viewed evidence of a session?
 
-Kết quả cần có provenance và chất lượng dữ liệu để người đọc hiểu điều gì đã được chứng minh.
+Results need provenance and data quality so readers understand what has been proven.
 
-### 11.2. Truy vấn theo khoảng thời gian
+### 11.2. Time-range queries
 
-Tìm phiên “bắt đầu trong khoảng” khác với tìm phiên “hoạt động trong khoảng”. Một phiên mở trước 09:00 và tiếp tục tới 10:00 vẫn liên quan tới điều tra lúc 09:30.
+Finding sessions "started in range" differs from finding sessions "active during range". A session opened before 09:00 and continuing until 10:00 remains relevant to an investigation at 09:30.
 
-Mã giả dưới đây mô tả ý định truy vấn:
+The pseudocode below expresses query intent:
 
 ```text
 find sessions for target_id
@@ -354,96 +354,96 @@ include connection history, unresolved states and evidence references
 report source freshness and missing fields
 ```
 
-Phiên không có `ended_at` có thể đang hoạt động hoặc đang thiếu dữ liệu kết thúc. Không tự thay mọi giá trị thiếu bằng vô hạn hoặc coi tất cả đã kết thúc tại lần thấy cuối mà không ghi giả định.
+A session lacking `ended_at` may still be active or may be missing end data. Do not blindly replace all missing values with infinity or treat all of them as ended at last-seen without recording assumptions.
 
-Nếu tính thời lượng, định nghĩa rõ là thời gian từ mở đến đóng, tổng thời gian kết nối hay thời gian hoạt động được quan sát. Cộng các kết nối chồng lấn có thể tính trùng; khoảng mất quan sát không nên được mô tả như thời lượng xác minh chắc chắn.
+When calculating duration, define explicitly whether it is open-to-close time, total connection time, or observed active time. Summing overlapping connections can double-count; unobserved intervals should not be presented as verified active duration.
 
-### 11.3. Không kết luận vượt quá dữ liệu
+### 11.3. Do not conclude beyond the data
 
-Source IP không tự chứng minh một người; `effective_principal=root` không tự chứng minh một hành động cụ thể; `recording_complete` không tự chứng minh không có đường truy cập ngoài PAM.
+A source IP does not by itself prove a person; `effective_principal=root` does not by itself prove a specific action; `recording_complete` does not by itself prove no access paths exist outside PAM.
 
-Không tìm thấy phiên có thể do sai phạm vi, chậm chỉ mục, nguồn không gửi hoặc đường truy cập không được tích hợp. Kết quả rỗng cần được đọc trong bối cảnh độ bao phủ.
+Finding no sessions may result from wrong scope, index lag, silent sources, or unintegrated access paths. Empty results must be read in the context of coverage.
 
-Metadata cung cấp điểm bắt đầu để nối bằng chứng. Muốn kết luận về tác động bên trong target, cần thêm dữ liệu phù hợp như log hệ điều hành, ứng dụng, cơ sở dữ liệu hoặc tài nguyên cloud.
+Metadata provides a starting point to link evidence. To draw conclusions about impact inside a target, additional appropriate data such as OS, application, database, or cloud resource logs is required.
 
-## 12. Bảo vệ metadata và vòng đời lưu trữ
+## 12. Protecting metadata and retention lifecycle
 
-Metadata có thể tiết lộ tên người dùng, lịch làm việc, địa chỉ nguồn, cấu trúc hạ tầng và các tài nguyên nhạy cảm. Không coi nó là dữ liệu công khai chỉ vì không chứa password.
+Metadata can expose usernames, work schedules, source addresses, infrastructure topology, and sensitive resources. Do not treat it as public data simply because it lacks passwords.
 
-Áp dụng phân quyền theo tenant, môi trường, phạm vi tài sản và vai trò công việc khi phù hợp. Người được xem danh sách phiên không mặc nhiên được xem toàn bộ bản ghi nội dung hoặc xuất dữ liệu hàng loạt.
+Apply authorization by tenant, environment, asset scope, and job role as appropriate. Someone allowed to view session lists should not automatically see full content recordings or bulk-export data.
 
-Ghi nhận các lần xem, xuất, chỉnh sửa và thay đổi policy lưu giữ theo yêu cầu quản trị. Bảo vệ đường ingest để một nguồn không được phép không thể tự ghi metadata thay cho gateway khác.
+Log views, exports, edits, and retention policy changes per governance requirements. Protect ingest paths so an unauthorized source cannot spoof metadata on behalf of another gateway.
 
-Kiểm tra schema, độ dài, định dạng và dữ liệu do client khai báo để tránh làm hỏng log hoặc giao diện. Việc hiển thị nhãn target, lý do và tên hiển thị cần xử lý như dữ liệu đầu vào, không tin nó là mã hoặc nội dung an toàn sẵn có.
+Validate schema, length, format, and client-supplied data to prevent corrupting logs or UIs. Displaying target labels, justifications, and display names must treat them as untrusted input, never trusting them as safe code or pre-sanitized content.
 
-Lưu giữ phải xét quan hệ giữa metadata, recording, audit và trạng thái thu hồi. Một tham chiếu được giữ lâu không bảo đảm đối tượng liên quan còn tồn tại.
+Retention must account for relationships across metadata, recordings, audits, and revocation status. A long-retained reference does not guarantee the referenced artifact still exists.
 
-Nếu recording đã hết thời hạn lưu, biểu diễn tình trạng đó rõ ràng thay vì để lỗi truy xuất trông giống bằng chứng bị mất không rõ nguyên nhân. Nếu có khóa bảo toàn cho hồ sơ điều tra, áp dụng theo phạm vi và quy trình tổ chức.
+If a recording has expired past retention, represent that state clearly rather than making retrieval errors look like unexplained missing evidence. If an investigative hold exists, apply it per organizational scope and procedure.
 
-## 13. Tình huống: điều tra phiên bảo trì Orders
+## 13. Scenario: investigating the Orders maintenance session
 
-An được duyệt một phiên tới `asset:orders-prod-02` bằng tài khoản bảo trì dùng chung. PAM tạo `sess-orders-003`; gateway mở kết nối đầu tiên và ghi nhận xác thực đích thành công.
+An receives approval for a session to `asset:orders-prod-02` using a shared maintenance account. PAM creates `sess-orders-003`; the gateway opens the first connection and records successful target authentication.
 
-### Bước 1: Giữ hai danh tính
+### Step 1: Preserving both identities
 
-Metadata giữ subject của An từ nguồn định danh, tài khoản hiệu lực `ops-maint`, request, approval và quyết định quyền. Tài khoản dùng chung không làm mất người khởi tạo.
+Metadata retains An's subject from the identity source, the effective account `ops-maint`, request, approval, and authorization decision. The shared account does not obscure the initiator.
 
-Trong phiên có yêu cầu nâng quyền. Nếu tích hợp quan sát được kết quả, nó ghi sự kiện chuyển danh tính hiệu lực kèm nguồn; nếu không, hồ sơ không tự khẳng định quyền hiệu lực đã đổi chỉ từ một nhãn tác vụ.
+Mid-session, an elevation request occurs. If the integration observes the outcome, it logs an effective-identity transition event with source; if not, the record does not assert the effective privilege changed based solely on a task label.
 
-### Bước 2: Ngắt rồi kết nối lại
+### Step 2: Disconnecting and reconnecting
 
-Kết nối đầu ngắt do lỗi mạng. Theo quy tắc của kiến trúc minh họa, reconnect tạo `connection_id` mới dưới cùng phiên logic sau khi kiểm tra điều kiện cần thiết.
+The first connection drops due to a network error. Under the illustrative architecture's rules, reconnect creates a new `connection_id` under the same logical session after passing required checks.
 
-Metadata giữ cả hai kết nối. Không ghi đè thời điểm bắt đầu của phiên bằng thời điểm reconnect, cũng không đếm thành hai phiên logic khi báo cáo số yêu cầu đã được chấp thuận.
+Metadata keeps both connections. Do not overwrite the session start time with the reconnect time, nor count it as two logical sessions when reporting the number of approved requests.
 
-### Bước 3: Sự kiện tới sai thứ tự
+### Step 3: Out-of-order events
 
-Gateway đã gửi kết thúc kết nối thứ nhất, nhưng heartbeat cũ đến kho tập trung sau đó. Bộ tổng hợp dùng ngữ cảnh và thứ tự nguồn để không mở lại kết nối đã đóng.
+The gateway already sent termination for the first connection, but an old heartbeat reaches the central store afterward. The aggregator uses context and per-source ordering to avoid reopening the closed connection.
 
-Nếu nguồn target cho thấy một tác vụ còn chạy, thông tin đó được giữ riêng. Kết thúc kênh không bị mô tả như bằng chứng mọi tiến trình đã dừng.
+If the target source shows a task still running, that information is kept separately. Channel closure is not described as proof that all processes stopped.
 
-### Bước 4: Kết thúc với bằng chứng chưa hoàn chỉnh
+### Step 4: Ending with incomplete evidence
 
-Phiên logic kết thúc, nhưng một đoạn recording còn chờ tải và thu hồi grant JIT gặp lỗi. Metadata thể hiện phiên đã kết thúc, recording chưa đầy đủ và quyền chưa được xác nhận thu hồi.
+The logical session ends, but a recording segment is still pending upload and JIT grant revocation fails. Metadata reflects that the session ended, recording is incomplete, and privileges have not been confirmed revoked.
 
-Đội vận hành xử lý hai phần còn lại rồi ghi kết quả tương ứng. Không thay một trạng thái duy nhất thành “thành công” để che các bước đang chờ.
+Operations resolves the two remaining items and records corresponding outcomes. Do not replace everything with a single "success" status that hides pending steps.
 
-### Bước 5: Điều tra
+### Step 5: Investigation
 
-Điều tra viên tìm theo target và khoảng hoạt động, nối actor, tài khoản hiệu lực, lịch sử kết nối, approval và bằng chứng đích. Kết luận nêu rõ phần quan sát được và phần cần thêm log, thay vì suy từ metadata sang mọi hành động trong máy chủ.
+Investigators search by target and active window, correlating actor, effective account, connection history, approval, and target evidence. Conclusions explicitly separate what was observed from what needs additional logs, rather than extrapolating from metadata to every action inside the server.
 
-## 14. Kiểm thử chấp nhận và lỗi thường gặp
+## 14. Acceptance testing and common mistakes
 
-| Trường hợp kiểm tra | Điều kiện đạt |
+| Test case | Pass condition |
 | --- | --- |
-| Người dùng qua tài khoản chung | Giữ được danh tính gốc và tài khoản hiệu lực riêng |
-| Reconnect hoặc nhiều kênh | Quan hệ phiên-kết nối đúng định nghĩa, không mất lịch sử |
-| Người giám sát hoặc tiếp quản | Có vai trò, thời điểm và trách nhiệm phù hợp |
-| Sự kiện trùng | Không nhân đôi trạng thái hoặc số phiên |
-| Heartbeat cũ đến sau kết thúc | Không mở lại phiên sai từ dữ liệu cũ |
-| Nguồn mất heartbeat | Trạng thái quan sát chưa rõ, không tự coi an toàn kết thúc |
-| Thời gian lệch hoặc thiếu | Có nguồn, chất lượng và giả định rõ |
-| Phiên kết thúc nhưng recording thiếu | Hai trạng thái được biểu diễn riêng |
-| Grant chưa thu hồi | Không bị suy thành đã thu hồi từ trạng thái phiên |
-| Metadata sai hoặc bị chỉnh sửa | Có kiểm soát và dấu vết hiệu chỉnh |
-| Truy vấn qua tenant hoặc môi trường khác | Bị giới hạn theo quyền đọc |
-| Log và export | Không chứa token tiếp tục phiên, cookie hoặc credential |
+| User via shared account | Original identity and effective account preserved separately |
+| Reconnect or multiple channels | Session-connection relationship matches definition, history preserved |
+| Supervisor or takeover | Appropriate role, timestamps, and accountability recorded |
+| Duplicate events | No duplicate states or session counts |
+| Stale heartbeat arrives after termination | Closed session not erroneously reopened from old data |
+| Source loses heartbeat | Observation state unknown, not assumed safely closed |
+| Skewed or missing timestamps | Clear source, quality, and assumptions |
+| Session ends while recording incomplete | Both states represented separately |
+| Unrevoked grant | Not inferred as revoked from session state |
+| Incorrect or edited metadata | Controlled with modification audit trail |
+| Queries across tenants or environments | Restricted per read permissions |
+| Logs and exports | Contain no session resume tokens, cookies, or credentials |
 
-Các lỗi thường gặp là chỉ ghi username dùng chung, coi IP là danh tính, dùng thời điểm nhận thay thời điểm xảy ra, ghi đè danh tính sau nâng quyền và gộp trạng thái kết nối với trạng thái quyền đích.
+Common mistakes include logging only the shared username, treating IP as identity, using ingestion time instead of occurrence time, overwriting identity after elevation, and conflating connection state with target privilege state.
 
-Một lỗi khác là chỉ kiểm tra giao diện hiện tại mà không thử dữ liệu đến muộn hoặc mất nguồn. Bản tổng hợp hoạt động tốt ở luồng bình thường vẫn có thể gây kết luận sai khi sự cố xảy ra.
+Another mistake is testing only the live happy-path UI without testing late-arriving data or silent sources. Projections that work well in normal flows can still produce false conclusions when incidents occur.
 
-## 15. Bài thực hành thiết kế
+## 15. Design exercise
 
-Thiết kế metadata cho một phiên SSH qua gateway và một phiên đồ họa có thể ngắt kết nối rồi tiếp tục:
+Design metadata for a gateway SSH session and a graphical session that can disconnect and resume:
 
-1. Định nghĩa phiên logic, kết nối và phiên đích; xác định các quan hệ một-nhiều.
-2. Chọn nhóm trường cho danh tính gốc, danh tính hiệu lực, target và thẩm quyền.
-3. Ghi nguồn của từng thuộc tính quan trọng, phân biệt giá trị khai báo và đã quan sát.
-4. Viết các trạng thái riêng cho kết nối, recording, quyền JIT và xử lý credential.
-5. Mô phỏng sự kiện trùng, heartbeat tới muộn và gateway mất quan sát.
-6. Tạo truy vấn tìm phiên hoạt động trong một khoảng, gồm cả phiên bắt đầu trước khoảng đó.
-7. Chỉ ra dữ liệu không được đưa vào metadata và cách phân quyền xem hoặc xuất.
-8. Mô tả bằng chứng cần bổ sung trước khi kết luận về một hành động tại target.
+1. Define logical session, connection, and target session; identify one-to-many relationships.
+2. Select field groups for originating identity, effective identity, target, and authority.
+3. Record the source of each critical attribute, distinguishing declared and observed values.
+4. Define separate states for connection, recording, JIT privileges, and credential handling.
+5. Simulate duplicate events, late heartbeats, and gateway loss of observability.
+6. Write a query finding sessions active during an interval, including sessions started beforehand.
+7. Identify data excluded from metadata and read/export authorization rules.
+8. Describe supplemental evidence needed before concluding an action occurred at the target.
 
-Bản thiết kế đạt yêu cầu khi một điều tra viên có thể nối đúng chủ thể, quyền, tài nguyên và bằng chứng mà vẫn thấy rõ giới hạn quan sát. Trong PAM, session metadata có giá trị khi nó mô tả trung thực điều đã biết, điều chưa biết và nguồn của từng kết luận.
+The design meets requirements when an investigator can accurately link subject, privileges, resource, and evidence while clearly seeing observation limits. In PAM, session metadata has value when it faithfully describes what is known, what is unknown, and the source of each conclusion.

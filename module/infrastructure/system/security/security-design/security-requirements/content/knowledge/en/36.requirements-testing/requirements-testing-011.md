@@ -1,141 +1,141 @@
-# Logging test
+# Logging testing
 
-## 1. Kiểm thử logging cần chứng minh điều gì?
+## 1. What must logging testing prove?
 
-**Logging test** là kiểm thử việc hệ thống tạo, vận chuyển, lưu trữ, bảo vệ và cung cấp nhật ký theo các yêu cầu đã xác định. Với yêu cầu bảo mật, mục tiêu không chỉ là “có một dòng log”, mà là có bằng chứng đúng, đủ và có thể sử dụng để phát hiện, truy cứu hoặc kiểm chứng hành vi.
+**Logging testing** checks how the system generates, transports, stores, protects, and provides logs according to defined requirements. For security requirements, the goal is not merely "a log line exists," but having accurate, sufficient, and usable evidence to detect, investigate, or verify behavior.
 
-Một dòng log xuất hiện chưa trả lời được:
+Seeing a log line appear does not yet answer:
 
-- Đó có phải sự kiện cần ghi không?
-- Chủ thể, tenant, đối tượng và kết quả có đúng không?
-- Sự kiện có phản ánh giao dịch đã hoàn tất hay chỉ một bước trung gian?
-- Có thể nối các bước của cùng một luồng không?
-- Có làm lộ mật khẩu, token hoặc dữ liệu nghiệp vụ không?
-- Có mất sự kiện khi tiến trình hoặc nơi nhận gặp lỗi không?
-- Ai được xem, sửa, xóa hoặc thay đổi cấu hình logging?
-- Nhật ký có được giữ và xóa đúng phạm vi, thời hạn không?
+- Is this an event that was required to be logged?
+- Are the subject, tenant, object, and outcome accurate?
+- Does the event reflect a completed transaction or merely an intermediate step?
+- Can steps of the same flow be correlated?
+- Does it expose passwords, tokens, or business data?
+- Are events lost when a process or destination fails?
+- Who can view, modify, delete, or alter logging configuration?
+- Are logs retained and deleted within the right scope and deadline?
 
-Chuỗi truy vết cần giữ là:
+The traceability chain to maintain is:
 
-> Yêu cầu logging có phiên bản → hành động cần ghi nhận → sự kiện kỳ vọng → các điểm quan sát → kết quả và bằng chứng.
+> Versioned logging requirement → action to record → expected event → observation points → results and evidence.
 
-Bài học dùng một dịch vụ xử lý hồ sơ thanh toán nhiều tenant làm ví dụ. Các mã, thời hạn, tải thử và chính sách bên dưới đều là **giả định phục vụ học tập**, không phải ngưỡng mặc định hoặc nghĩa vụ của một tiêu chuẩn thực tế.
+This lesson uses a multi-tenant payment-record processing service as an example. All IDs, deadlines, test loads, and policies below are **hypothetical for learning purposes**, not default thresholds or obligations of a real standard.
 
-### Phân biệt mục đích của các loại thông tin
+### Distinguishing the purposes of different info types
 
-| Loại | Mục đích thường gặp | Điều cần kiểm chứng |
+| Type | Common purpose | What must be verified |
 | --- | --- | --- |
-| Audit log | Truy cứu hành động và quyết định quan trọng | Chủ thể, đối tượng, kết quả, toàn vẹn, phạm vi truy cập |
-| Application log | Chẩn đoán hoạt động và lỗi | Đúng ngữ cảnh, mức ghi, không lộ dữ liệu, không mất thông tin cần thiết |
-| Access log | Ghi nhận truy cập ở một điểm tiếp nhận | Nguồn, tuyến, kết quả và giới hạn ý nghĩa của bản ghi |
-| Metric | Theo dõi số lượng, độ trễ hoặc trạng thái tổng hợp | Phép đo, nhãn, thời gian và cơ chế cảnh báo |
-| Trace | Liên kết các bước trong luồng xử lý | Ngữ cảnh truyền qua các thành phần và dữ liệu được phép thu |
+| Audit log | Accountability for key actions and decisions | Subject, object, outcome, integrity, access scope |
+| Application log | Diagnosing operations and errors | Right context, log level, no data leaks, no loss of needed info |
+| Access log | Recording access at an ingress point | Source, route, outcome, and meaning limits of the record |
+| Metric | Tracking counts, latency, or aggregate state | Measurement, labels, timing, and alerting mechanism |
+| Trace | Correlating steps across a processing flow | Context propagated across components and permitted collected data |
 
-Một access log trả 200 không tự chứng minh tác vụ xuất đã hoàn tất. Một metric đếm tổng số lỗi không thay thế được bằng chứng ai đã thay đổi quyền. Test case phải xuất phát từ mục đích của từng yêu cầu.
+An access log returning 200 does not by itself prove an export job completed. A metric counting total errors does not replace evidence of who changed permissions. Test cases must derive from each requirement's purpose.
 
-## 2. Xác lập yêu cầu và danh mục sự kiện
+## 2. Establishing requirements and an event catalog
 
-Trước khi viết test, cần có danh mục sự kiện và định nghĩa ý nghĩa. Cụm từ “ghi đầy đủ hoạt động” chưa đủ để làm oracle.
+Before writing tests, an event catalog and semantic definitions are needed. Phrases like "log all activities thoroughly" are insufficient to serve as an oracle.
 
-### Bộ yêu cầu giả định
+### Hypothetical requirement set
 
-| Mã | Nội dung dùng làm căn cứ |
+| ID | Content used as baseline |
 | --- | --- |
-| LOG-COV-01@1 | Ghi các kết quả xác thực, truy cập bị từ chối, thay đổi quyền, yêu cầu xuất, kết quả xuất, truy cập kho audit và thay đổi cấu hình audit trong phạm vi |
-| LOG-SCHEMA-02@1 | Mỗi sự kiện có định danh logic ổn định, phiên bản schema, thời điểm, nguồn, chủ thể nếu xác định được, tenant liên quan, hành động, đối tượng, kết quả và mã liên kết |
-| LOG-DATA-03@1 | Chỉ ghi các trường được phép; không ghi nguyên vẹn mật khẩu, OTP, token, khóa bí mật hoặc nội dung hồ sơ thanh toán ở các đích logging thuộc phạm vi |
-| LOG-DELIVERY-04@1 | Trong điều kiện bình thường, sự kiện phải truy vấn được tại kho tập trung trong tối đa 60 giây từ lúc phát sinh; áp dụng cơ chế phục hồi đã xác định khi có lỗi |
-| LOG-ACCESS-05@1 | Danh tính ứng dụng không được sửa hoặc xóa sự kiện đã lưu ở kho trung tâm; người đọc chỉ xem phạm vi được cấp; quản trị và thay đổi cấu hình phải có dấu vết |
-| LOG-RETENTION-06@1 | Nhật ký phải còn tra cứu được trước khi đủ 30 ngày; hoàn tất xóa khỏi các nơi lưu thuộc phạm vi trong tối đa 35 ngày từ thời điểm sự kiện, trừ ngoại lệ giữ lại hợp lệ |
-| LOG-MONITOR-07@1 | Khi độ tuổi sự kiện chưa xử lý vượt 120 giây, phải có cảnh báo tới đích giám sát thử trong tối đa 60 giây từ lúc đủ điều kiện, bằng đường không phụ thuộc hoàn toàn vào kho log đang lỗi |
+| LOG-COV-01@1 | Record authentication outcomes, access denials, permission changes, export requests, export outcomes, audit store accesses, and in-scope audit config changes |
+| LOG-SCHEMA-02@1 | Each event has a stable logical ID, schema version, timestamp, source, subject if determinable, related tenant, action, object, outcome, and correlation ID |
+| LOG-DATA-03@1 | Record only allowed fields; never log raw passwords, OTPs, tokens, secret keys, or payment record contents in in-scope logging sinks |
+| LOG-DELIVERY-04@1 | Under normal conditions, events must be queryable in the central store within at most 60 seconds from occurrence; apply defined recovery mechanisms on failure |
+| LOG-ACCESS-05@1 | Application identities must not modify or delete events stored centrally; readers view only granted scope; admin and config changes must leave traces |
+| LOG-RETENTION-06@1 | Logs must remain queryable before reaching 30 days; complete deletion from in-scope stores within at most 35 days from event time, barring valid retention holds |
+| LOG-MONITOR-07@1 | When unprocessed event age exceeds 120 seconds, an alert must reach the test monitoring sink within at most 60 seconds of meeting the condition, via a path not wholly dependent on the failing log store |
 
-### Danh mục sự kiện mẫu
+### Sample event catalog
 
-| Sự kiện | Khi nào được tạo | Ý nghĩa kết quả |
+| Event | When created | Meaning of outcome |
 | --- | --- | --- |
-| authn.result | Khi có quyết định xác thực | Thành công, thất bại hoặc bị hạn chế theo hợp đồng |
-| access.denied | Khi từ chối một hành động thuộc phạm vi audit | Không cấp quyền thực hiện hành động đó |
-| privilege.changed | Khi thay đổi quyền đã được xác nhận lưu thành công | Ghi nhận thay đổi thực tế, không chỉ việc mở màn hình |
-| export.requested | Khi tiếp nhận hợp lệ yêu cầu xuất | Yêu cầu đã được nhận, chưa chứng minh tệp hoàn tất |
-| export.completed | Khi tệp đã được lưu bền vững và trạng thái hoàn tất được xác nhận | Kết quả xuất đã sẵn sàng theo định nghĩa nghiệp vụ |
-| export.failed | Khi tác vụ kết thúc không thành công theo hợp đồng | Không ghi thành công chỉ vì request ban đầu đã được nhận |
-| audit.access | Khi thực hiện truy cập kho audit thuộc phạm vi ghi nhận | Ai đã truy cập, phạm vi nào, được phép hay bị từ chối |
-| audit.config.changed | Khi cấu hình audit được thay đổi hợp lệ | Giá trị hoặc phiên bản thay đổi được truy vết, không chứa bí mật |
+| authn.result | When an authentication decision occurs | Success, failure, or rate-limited per contract |
+| access.denied | When an audit-scoped action is denied | No permission granted to execute that action |
+| privilege.changed | When a permission change is confirmed persisted successfully | Records actual change, not merely opening a screen |
+| export.requested | When an export request is validly accepted | Request accepted; does not yet prove file completion |
+| export.completed | When the file is durably saved and completion status confirmed | Export result ready per business definition |
+| export.failed | When the job terminates unsuccessfully per contract | Do not record success merely because the initial request was accepted |
+| audit.access | When performing recordable access to the audit store | Who accessed, which scope, allowed or denied |
+| audit.config.changed | When audit configuration is validly changed | Changed value or version traceable, containing no secrets |
 
-Các thao tác tạo log bổ sung, như truy vấn kho audit của chính bộ thử, có thể sinh sự kiện mới. Khi đếm sự kiện, cần lọc theo loại, hành động và mã liên kết để không nhầm chúng với luồng đang kiểm tra.
+Additional log-generating operations, such as the test suite itself querying the audit store, may generate new events. When counting events, filter by type, action, and correlation ID so they are not confused with the flow under test.
 
-### Định nghĩa điều kiện lỗi của ví dụ
+### Defining the example's failure conditions
 
-LOG-DELIVERY-04 còn có các điều kiện phục hồi giả định:
+LOG-DELIVERY-04 also has hypothetical recovery conditions:
 
-- Tải thử không vượt 100 sự kiện logic mỗi giây.
-- Kho nhận tập trung ngừng hoạt động trong tối đa 10 phút.
-- Các sự kiện đã được chấp nhận bền vững ở phía phát không được mất do lỗi tiến trình và khởi động lại nằm trong kịch bản.
-- Sau khi kho nhận phục hồi, tồn đọng phải được xử lý trong tối đa 300 giây, kể cả khi tải bình thường tiếp tục.
-- Cho phép gửi lặp vật lý, nhưng phải giữ định danh sự kiện để truy vấn logic không tính một sự kiện thành nhiều hành động.
-- Với công bố kết quả xuất, trạng thái hoàn tất và bản ghi chờ gửi audit phải được ghi nhận bền vững nhất quán trước khi báo hoàn tất.
+- Test load does not exceed 100 logical events per second.
+- Central collector goes unavailable for up to 10 minutes.
+- Events durably accepted on the producer side must not be lost due to process failures and restarts within the scenario.
+- After the collector recovers, backlog must drain within at most 300 seconds, even while normal load continues.
+- Physical redelivery is allowed, yet event IDs must be preserved so logical queries do not count one event as multiple actions.
+- For publishing export results, completion status and pending audit record must be durably persisted consistently before reporting completion.
 
-Phép thử lỗi phải nêu rõ những thành phần hỏng và những nơi lưu còn tồn tại. Các điều kiện này không phải tuyên bố “không mất log trong mọi thảm họa”.
+Failure tests must state which components fail and which stores survive. These conditions are not claims of "zero log loss in every disaster."
 
-## 3. Mô hình hóa đường đi của sự kiện
+## 3. Modeling the event pipeline
 
-Cần biết dữ liệu đi qua đâu để chọn điểm quan sát và điểm gây lỗi.
+You must know where data travels to choose observation points and fault-injection points.
 
 ```mermaid
 flowchart TD
-    A[Hành động và quyết định nghiệp vụ] --> B[Tạo sự kiện theo schema]
-    B --> C[Chọn trường và loại dữ liệu không được ghi]
-    C --> D[Outbox hoặc vùng đệm bền vững]
-    D --> E[Tiến trình gửi và cơ chế thử lại]
-    E --> F[Điểm tiếp nhận tập trung]
-    F --> G[Kho lưu và chỉ mục]
-    G --> H[Truy vấn được phân quyền]
-    G --> I[Lưu giữ, lưu trữ và xóa]
-    D --> J[Theo dõi tồn đọng]
-    J --> K[Kênh cảnh báo độc lập]
+    A[Action and business decision] --> B[Create event per schema]
+    B --> C[Select fields and exclude prohibited data]
+    C --> D[Outbox or durable buffer]
+    D --> E[Sender process and retry mechanism]
+    E --> F[Central ingestion endpoint]
+    F --> G[Store and index]
+    G --> H[Authorized querying]
+    G --> I[Retention, archival, and deletion]
+    D --> J[Backlog monitoring]
+    J --> K[Independent alerting channel]
 ```
 
-Đây là một mô hình minh họa. Một hệ thống thực có thể có nhiều đích: console, tệp cục bộ, agent, hàng đợi lỗi, kho lưu trữ, trace và hệ thống chẩn đoán.
+This is an illustrative model. A real system may have many sinks: console, local files, agents, dead-letter queues, archives, traces, and diagnostic tools.
 
-Nếu log được gửi tới nhiều đích, kiểm tra bản đã làm sạch ở kho tập trung chưa đủ. Bí mật có thể đã nằm trong tệp cục bộ hoặc vùng đệm trước khi một bộ lọc ở cuối pipeline che nó.
+If logs go to multiple sinks, checking only sanitized records in the central store is insufficient. Secrets may already sit in local files or buffers before a downstream pipeline filter redacts them.
 
-Khi yêu cầu cho phép dùng outbox, cần kiểm chứng hành vi nhất quán giữa trạng thái nghiệp vụ và sự kiện chờ gửi. Không bắt buộc mọi hệ thống phải dùng cùng một kỹ thuật; oracle là kết quả bền vững được yêu cầu, trong mô hình lỗi đã nêu.
+When requirements permit using an outbox, verify consistent behavior between business state and pending events. Not every system must use the exact same technique; the oracle is the required durable outcome under the stated failure model.
 
-### Các điểm quan sát cần xác định
+### Observation points to identify
 
-1. Quyết định hoặc trạng thái nghiệp vụ thực tế.
-2. Sự kiện được tạo ở phía phát.
-3. Dữ liệu trong vùng đệm hoặc hàng đợi.
-4. Sự kiện được điểm tiếp nhận xác nhận.
-5. Bản ghi có thể truy vấn.
-6. Những bản sao và đích phụ thuộc phạm vi.
-7. Số đo tồn đọng và kết quả cảnh báo.
+1. Actual business decision or state.
+2. Event generated on the producer side.
+3. Data in buffers or queues.
+4. Event acknowledged by the ingestion endpoint.
+5. Queryable record.
+6. In-scope copies and secondary sinks.
+7. Backlog metrics and alerting outcomes.
 
-Bộ sự kiện kỳ vọng nên được suy ra từ hành động và kết quả nghiệp vụ mà bộ thử điều khiển, không chỉ lấy số dòng do chính logger báo đã tạo. Nếu logger bỏ sót cả sự kiện lẫn bộ đếm nội bộ, hai con số bằng nhau vẫn có thể sai.
+The expected event set should be derived from actions and business outcomes controlled by the test suite, not solely from line counts reported as emitted by the logger itself. If the logger drops both the event and its internal counter, matching numbers can still be wrong.
 
-## 4. Thiết kế độ bao phủ sự kiện
+## 4. Designing event coverage
 
-Một ma trận giúp tránh chỉ kiểm tra luồng thành công.
+A matrix helps avoid testing only happy paths.
 
-| Luồng | Tình huống cần có | Oracle chính |
+| Flow | Scenarios needed | Primary oracle |
 | --- | --- | --- |
-| Xác thực | Thành công, sai thông tin, bị hạn chế | Kết quả audit khớp quyết định thực tế |
-| Phân quyền | Được phép theo luồng yêu cầu, bị từ chối, sai tenant | Chủ thể, đối tượng và kết quả không bị tráo |
-| Thay đổi quyền | Thành công, thất bại, giao dịch bị hủy | Không ghi quyền đã đổi khi dữ liệu chưa commit |
-| Xuất dữ liệu | Được nhận, hoàn tất, lỗi, thử lại | Phân biệt yêu cầu được nhận với kết quả đã sẵn sàng |
-| Truy cập audit | Đúng quyền, thiếu quyền, vượt tenant | Có kiểm soát truy cập và bằng chứng tương ứng |
-| Cấu hình audit | Thay mức ghi, đích gửi, lưu giữ hoặc bộ lọc | Có thẩm quyền và truy vết thay đổi |
-| Xử lý nền | Tác vụ do người dùng khởi tạo, tác vụ hệ thống | Phân biệt người khởi tạo và dịch vụ thực hiện |
+| Authentication | Success, wrong credentials, rate-limited | Audit outcome matches actual decision |
+| Authorization | Allowed per request flow, denied, wrong tenant | Subject, object, and outcome are not swapped |
+| Permission changes | Success, failure, rolled-back transaction | Do not record changed permissions when data did not commit |
+| Data export | Accepted, completed, failed, retried | Distinguish accepted request from ready output |
+| Audit access | Right permission, lacking permission, cross-tenant | Access control and corresponding evidence exist |
+| Audit configuration | Changing log level, destination, retention, or filters | Authorized and change-traceable |
+| Background processing | User-initiated jobs, system jobs | Distinguish initiator from executing service |
 
-Với worker, không nên gán mọi sự kiện cho một tài khoản hệ thống rồi mất người khởi tạo. Có thể cần hai trường khác nhau theo schema: chủ thể yêu cầu và danh tính thực thi.
+For workers, do not attribute all events to one system account and lose the initiator. Two distinct schema fields may be needed: requesting subject and executing identity.
 
-Ngược lại, không gán một chủ thể người dùng cho thao tác tự động nếu không có nguồn đáng tin cậy. Một giá trị null được schema cho phép có thể đúng hơn một danh tính được bịa ra để trường luôn có dữ liệu.
+Conversely, do not attribute a human subject to automated operations without a trusted source. A schema-permitted `null` may be truer than fabricating an identity just to populate a field.
 
-Nếu hệ thống có sampling, cần xác định nhóm sự kiện nào được phép sampling. Một chính sách lấy mẫu log chẩn đoán không tự cho phép bỏ các sự kiện audit mà yêu cầu bắt buộc ghi đầy đủ.
+If sampling exists, define which event groups may be sampled. A sampling policy for diagnostic logs does not automatically allow dropping audit events that requirements mandate recording completely.
 
-## 5. Kiểm thử schema, nội dung và nguồn tin cậy
+## 5. Testing schema, contents, and trusted sources
 
-Một sự kiện mẫu sau khi tập trung có thể có dạng:
+A centralized sample event might look like:
 
 ```json
 {
@@ -157,106 +157,106 @@ Một sự kiện mẫu sau khi tập trung có thể có dạng:
 }
 ```
 
-Đây là dữ liệu giả. eventTime là thời điểm sự kiện theo định nghĩa nguồn; ingestTime do phía tiếp nhận ghi. Có ingestTime chưa đồng nghĩa bản ghi đã truy vấn được.
+This is synthetic data. `eventTime` is the event timestamp as defined by the source; `ingestTime` is recorded by ingestion. Having `ingestTime` does not yet mean the record is queryable.
 
-### Những phép kiểm tra cần có
+### Checks to include
 
-- Trường bắt buộc tồn tại và có kiểu đúng.
-- Giá trị thuộc tập được schema cho phép.
-- Sự kiện cùng luồng giữ được mã liên kết.
-- Hai sự kiện logic khác nhau không bị dùng chung eventId.
-- Các lần gửi lại cùng một sự kiện giữ nguyên định danh logic.
-- actorRef, tenantId và targetRef khớp ngữ cảnh thực tế.
-- Dữ liệu từ request không được tự thay thế các trường nhận diện đáng tin cậy.
-- Phiên bản schema có thể được xử lý hoặc được cách ly theo chính sách lỗi đã xác nhận.
+- Required fields exist and have right types.
+- Values belong to schema-permitted sets.
+- Events in the same flow preserve the correlation ID.
+- Two distinct logical events do not share an `eventId`.
+- Redeliveries of the same event preserve the logical ID.
+- `actorRef`, `tenantId`, and `targetRef` match real context.
+- Request data cannot overwrite trusted identification fields.
+- Schema versions can be handled or quarantined per confirmed failure policy.
 
-Ví dụ, gửi một trường hoặc header tự nhận mình là quản trị viên không được làm audit ghi người gửi là quản trị viên nếu danh tính máy chủ đã xác định khác.
+For example, sending a field or header claiming to be an admin must not make audit record the sender as admin when server-side identity determined otherwise.
 
-Tương tự, một trường thời gian do người dùng nhập vào hồ sơ không được tự trở thành eventTime của sự kiện audit. Nếu nguồn thời gian phía phát bất thường, cách xử lý cần được đặc tả, không âm thầm dùng timestamp có thể làm sai thời hạn lưu giữ.
+Likewise, a user-entered timestamp field in a record must not become the audit event's `eventTime`. If producer clocks behave abnormally, handling must be specified rather than silently using timestamps that skew retention limits.
 
-### Kết quả phải khớp giao dịch
+### Outcomes must match transactions
 
-Với privilege.changed, gây lỗi trước commit và xác nhận không có sự kiện khẳng định thay đổi thành công. Nếu có sự kiện ghi nỗ lực thất bại, nó phải có loại và kết quả đúng.
+For `privilege.changed`, induce a pre-commit failure and confirm no event claims the change succeeded. If an event records failed attempts, it must carry the right type and outcome.
 
-Với export.completed, kiểm tra tệp và trạng thái thực tế. Một dòng SUCCESS xuất hiện trước khi tệp được lưu xong có thể khiến điều tra hiểu sai điều đã xảy ra.
+For `export.completed`, check the actual file and state. A `SUCCESS` line appearing before the file finishes saving can mislead investigations into what occurred.
 
-## 6. Test case hoàn tất xuất và liên kết audit
+## 6. Test case: export completion and audit correlation
 
-**Mã:** TC-LOG-COMPLETE-001.  
-**Yêu cầu:** LOG-COV-01@1, LOG-SCHEMA-02@1 và LOG-DELIVERY-04@1.
+**ID:** TC-LOG-COMPLETE-001.  
+**Requirements:** LOG-COV-01@1, LOG-SCHEMA-02@1, and LOG-DELIVERY-04@1.
 
-**Điều kiện đầu:**
+**Preconditions:**
 
-- Một người dùng thử có quyền xuất dữ liệu của tenant A.
-- Có dữ liệu giả lập riêng cho lần chạy.
-- Pipeline ở điều kiện vận hành bình thường đã xác định.
-- Bộ thử biết cách quan sát trạng thái tác vụ và truy vấn audit.
-- Mốc thời gian và sai số phép đo được kiểm soát.
+- A test user has permission to export tenant A's data.
+- Dedicated synthetic data exists for the run.
+- The pipeline is under defined normal operating conditions.
+- The test suite knows how to observe job status and query audit.
+- Timestamps and measurement error bounds are controlled.
 
-**Các bước:**
+**Steps:**
 
-1. Tạo định danh lần chạy và mã yêu cầu có thể liên kết.
-2. Gửi yêu cầu xuất hợp lệ.
-3. Xác nhận tác vụ được tiếp nhận.
-4. Chờ kết quả nghiệp vụ hoàn tất theo cơ chế quan sát.
-5. Kiểm tra tệp đã sẵn sàng trong phạm vi được phép.
-6. Truy vấn sự kiện liên quan với deadline của yêu cầu.
-7. Đối chiếu từng trường và mốc phát sinh.
+1. Generate a run ID and linkable request ID.
+2. Send a valid export request.
+3. Confirm the job is accepted.
+4. Wait for business completion via the observation mechanism.
+5. Verify the file is ready within permitted scope.
+6. Query related events against the requirement deadline.
+7. Verify individual fields and emission milestones.
 
-**Kết quả kỳ vọng:**
+**Expected results:**
 
-- Có export.requested phản ánh việc tiếp nhận.
-- Có export.completed chỉ khi thỏa định nghĩa hoàn tất.
-- Hai sự kiện khác nhau có eventId khác nhau và liên kết cùng luồng.
-- Chủ thể, tenant và đối tượng đúng.
-- Trạng thái thành công không mâu thuẫn với dữ liệu thực.
-- Từng sự kiện truy vấn được trong giới hạn 60 giây của điều kiện bình thường.
-- Không có nội dung hồ sơ hoặc bí mật trong các trường log.
+- `export.requested` reflects acceptance.
+- `export.completed` appears only when the completion definition is met.
+- The two distinct events have different `eventId`s and link to the same flow.
+- Subject, tenant, and object are accurate.
+- Success status does not contradict actual data.
+- Each event is queryable within the 60-second limit under normal conditions.
+- No record contents or secrets appear in log fields.
 
-Thời gian chờ tác vụ hoàn tất và độ trễ logging là hai phép đo khác nhau. Không lấy thời gian từ lúc người dùng bấm xuất đến lúc thấy log để kết luận độ trễ của một sự kiện phát sinh ở cuối tác vụ.
+Waiting for job completion and logging latency are two different measurements. Do not measure from when the user clicked export to when the log appeared to conclude the latency of an event emitted at the end of the job.
 
-Khi truy vấn audit cũng tạo audit.access, chỉ đối chiếu các sự kiện thuộc mục tiêu test. Không khẳng định toàn kho chỉ có đúng hai dòng.
+When querying audit also generates `audit.access`, check only events matching the test target. Do not assert the entire store holds exactly two lines.
 
-## 7. Test case loại bỏ bí mật và dữ liệu nhạy cảm
+## 7. Test case: removing secrets and sensitive data
 
-**Mã:** TC-LOG-REDACT-002.  
-**Yêu cầu:** LOG-DATA-03@1.
+**ID:** TC-LOG-REDACT-002.  
+**Requirement:** LOG-DATA-03@1.
 
-Tạo dữ liệu thử có dấu nhận diện cho từng loại: mật khẩu, token phiên, OTP thử, token khôi phục và nội dung hồ sơ. Dấu nhận diện phải đủ riêng để giảm nhầm với dữ liệu hệ thống thông thường.
+Create test data with markers for each category: password, session token, test OTP, recovery token, and record contents. Markers must be distinct enough to avoid false matches with normal system data.
 
-Kích hoạt các đường:
+Trigger paths:
 
-- Thành công và thất bại.
-- Lỗi kiểm tra đầu vào.
-- Exception từ thành phần phụ thuộc.
-- Gửi lại tác vụ.
-- Chế độ chẩn đoán được phép trong cấu hình thử.
-- Đường request, response và trường lồng nhau có liên quan.
+- Successes and failures.
+- Input validation errors.
+- Exceptions from dependent components.
+- Job retries.
+- Diagnostic modes permitted in test configuration.
+- Related request, response, and nested field paths.
 
-**Các điểm cần kiểm tra theo danh mục đích thực tế:**
+**Points to check per real destination inventory:**
 
-| Điểm | Nguy cơ cần xét |
+| Point | Risk to examine |
 | --- | --- |
-| Console hoặc tệp ứng dụng | Log thô xuất hiện trước bộ lọc tập trung |
-| Agent hoặc vùng đệm | Bí mật đã được ghi bền vững trước khi làm sạch |
-| Kho tập trung | Trường, thông báo hoặc exception chứa dữ liệu bị cấm |
-| Hàng đợi lỗi | Payload gốc được giữ khi parse thất bại |
-| Trace hoặc công cụ chẩn đoán | Header, tham số hoặc nội dung được thu tự động |
-| Hiện vật của bộ thử | Bộ kiểm thử tự ghi nguyên request để báo lỗi |
+| Console or application files | Raw logs appearing before central filtering |
+| Agents or buffers | Secrets durably written before sanitization |
+| Central store | Fields, messages, or exceptions containing prohibited data |
+| Dead-letter queues | Original payload retained when parsing fails |
+| Traces or diagnostic tools | Headers, parameters, or bodies captured automatically |
+| Test-suite artifacts | Test suite itself logging raw requests on error reporting |
 
-**Kết quả kỳ vọng:** không có giá trị bị cấm ở các đích thuộc phạm vi; những trường cần thiết được bỏ, thay hoặc biểu diễn theo chính sách đã xác nhận.
+**Expected result:** no prohibited values in in-scope sinks; required fields are dropped, replaced, or represented per confirmed policy.
 
-Che ở màn hình truy vấn không chứng minh dữ liệu gốc đã được loại bỏ. Dữ liệu mã hóa hoặc chuyển sang base64 cũng không tự trở thành dữ liệu được phép ghi.
+Masking in the query UI does not prove original data was removed. Encrypting or base64-encoding data also does not automatically make it permitted to log.
 
-Nếu dùng băm hoặc giả danh hóa cho một trường, cần có yêu cầu riêng về mục đích và khả năng liên kết. Băm một OTP có ít khả năng có thể vẫn cho phép dò ra giá trị; không mặc định mọi giá trị băm đều an toàn để lưu.
+If hashing or pseudonymizing a field, separate requirements are needed on purpose and linkability. Hashing a low-entropy OTP may still allow guessing the value; do not assume every hashed value is safe to store.
 
-Một phép tìm chuỗi đơn thuần chỉ hỗ trợ phạm vi đã kiểm tra. Có thể cần phân tích cấu trúc, định dạng tệp và các biểu diễn được pipeline tạo ra để đánh giá đúng việc dữ liệu có bị ghi hay không.
+A simple string search supports only the searched scope. Structural parsing, file-format decoding, and checking pipeline-generated representations may be needed to properly evaluate whether data was logged.
 
-## 8. Kiểm thử log injection và cách hiển thị
+## 8. Testing log injection and display behavior
 
-Dữ liệu do người dùng kiểm soát có thể làm bản ghi bị hiểu sai nếu bị nối thẳng vào dòng log hoặc được hiển thị như nội dung tin cậy.
+User-controlled data can cause records to be misinterpreted if concatenated directly into log lines or rendered as trusted content.
 
-Một đầu vào thử có thể chứa chuỗi xuống dòng và nội dung trông giống trường hệ thống:
+A test input might contain newline sequences and text resembling system fields:
 
 ```json
 {
@@ -264,210 +264,210 @@ Một đầu vào thử có thể chứa chuỗi xuống dòng và nội dung tr
 }
 ```
 
-Khi dùng đầu vào này, cần xác nhận:
+When using this input, verify:
 
-- Không sinh một sự kiện logic giả khẳng định người dùng là quản trị viên.
-- actorRef và outcome vẫn lấy từ ngữ cảnh, quyết định đáng tin cậy.
-- Bộ phân tích không tách dữ liệu thành các bản ghi audit độc lập ngoài ý nghĩa thực.
-- Nếu trường được phép ghi, ký tự điều khiển được biểu diễn theo định dạng an toàn đã chọn.
-- Giao diện truy vấn hiển thị dữ liệu như nội dung, không diễn giải thành thành phần chủ động.
-- Nếu trường không thuộc danh sách được ghi, nó bị loại bỏ theo chính sách.
+- No fake logical event claiming the user is an admin is generated.
+- `actorRef` and `outcome` still come from trusted context and decisions.
+- Parsers do not split the data into independent audit records contradicting real meaning.
+- If the field is permitted to be logged, control characters are represented in the chosen safe format.
+- Query UIs display the data as content rather than interpreting it as active components.
+- If the field is not on the loggable list, it is dropped per policy.
 
-Có thể mở rộng dữ liệu thử với dấu phân cách, dấu nháy, ký tự Unicode, chuỗi giống markup và đầu vào gần giới hạn độ dài.
+Expand test data with delimiters, quotes, Unicode characters, markup-like strings, and near-limit inputs.
 
-Không coi “ghi JSON” là bằng chứng tự động chống mọi injection. Cần kiểm tra thư viện ghi, vận chuyển, parser, các đích phụ và giao diện xem log.
+Do not treat "writing JSON" as automatic proof against all injection. Inspect logging libraries, transport, parsers, secondary sinks, and log-viewing UIs.
 
-Nếu cắt ngắn thông báo, phải biết trường nào được phép cắt và metadata nào vẫn bắt buộc. Bản ghi bị cắt mất chủ thể hoặc kết quả có thể không còn đáp ứng yêu cầu. Chính sách xử lý bản ghi quá lớn cần được xác nhận trước khi kết luận test.
+If truncating messages, know which fields may be truncated and which metadata remains mandatory. Records truncated past the subject or outcome may no longer satisfy requirements. Policies for oversized records must be confirmed before concluding tests.
 
-## 9. Kiểm thử mất kết nối, crash, gửi lại và tồn đọng
+## 9. Testing disconnects, crashes, retries, and backlogs
 
-### 9.1. Kho nhận tập trung gián đoạn
+### 9.1. Central collector outage
 
-**Mã:** TC-LOG-OUTAGE-003.  
-**Yêu cầu:** LOG-DELIVERY-04@1 và LOG-MONITOR-07@1.
+**ID:** TC-LOG-OUTAGE-003.  
+**Requirements:** LOG-DELIVERY-04@1 and LOG-MONITOR-07@1.
 
-**Điều kiện đầu:**
+**Preconditions:**
 
-- Môi trường thử có thể điều khiển điểm lỗi.
-- Tải và kích thước sự kiện được mô tả rõ.
-- Có danh sách sự kiện kỳ vọng từ các hành động thử.
-- Vùng đệm có cấu hình phù hợp với kịch bản.
-- Kênh cảnh báo thử không phụ thuộc hoàn toàn vào đường bị ngắt.
+- Test environment can control fault points.
+- Load and event sizes are clearly described.
+- Expected event list from test actions exists.
+- Buffers are configured appropriately for the scenario.
+- Test alerting channel does not wholly depend on the severed path.
 
-**Các bước:**
+**Steps:**
 
-1. Chạy một luồng chuẩn và xác nhận pipeline hoạt động.
-2. Làm điểm nhận tập trung không khả dụng trong phạm vi kịch bản.
-3. Phát các hành động thử với tải không vượt 100 sự kiện logic mỗi giây.
-4. Ghi lại tập sự kiện kỳ vọng và trạng thái chấp nhận bền vững.
-5. Quan sát hàng đợi, lỗi gửi, thử lại và độ tuổi tồn đọng.
-6. Kiểm tra cảnh báo khi đủ điều kiện.
-7. Sau tối đa 10 phút, khôi phục điểm nhận.
-8. Tiếp tục tải bình thường theo kịch bản.
-9. Chờ có giới hạn để đối chiếu sự kiện và việc xử lý tồn đọng.
+1. Run a baseline flow and confirm the pipeline works.
+2. Make the central collector unavailable within scenario scope.
+3. Emit test actions at load not exceeding 100 logical events per second.
+4. Record the expected event set and durable acceptance state.
+5. Observe queues, send errors, retries, and backlog age.
+6. Check alerts once conditions are met.
+7. After at most 10 minutes, restore the collector.
+8. Continue normal load per scenario.
+9. Wait within bounds to reconcile events and backlog draining.
 
-**Kết quả kỳ vọng:**
+**Expected results:**
 
-- Không mất sự kiện đã được chấp nhận bền vững trong mô hình lỗi.
-- Không có hành vi ghi bí mật vào đường lỗi hoặc hàng đợi lỗi.
-- Cảnh báo đạt nội dung, đích thử và giới hạn thời gian được yêu cầu.
-- Tồn đọng được xử lý trong tối đa 300 giây sau phục hồi.
-- Các sự kiện còn liên kết đúng và không bị tính thành nhiều hành động logic do gửi lại.
+- Zero loss of durably accepted events within the failure model.
+- No logging of secrets into error paths or dead-letter queues.
+- Alerts meet required content, test destination, and time limits.
+- Backlog drains within at most 300 seconds post-recovery.
+- Events remain correlated properly and are not counted as multiple logical actions due to retries.
 
-Ngưỡng 60 giây của vận hành bình thường không được dùng để tuyên bố phép thử gián đoạn đạt cùng SLA. Cần báo cáo riêng kết quả ở chế độ bình thường và chế độ phục hồi đã đặc tả.
+The 60-second normal-operation threshold must not be used to claim outage tests meet the same SLA. Report results separately for normal mode and specified recovery mode.
 
-### 9.2. Đối chiếu theo tập định danh
+### 9.2. Reconciling by identifier sets
 
-Gọi E là tập sự kiện logic kỳ vọng, O là tập sự kiện logic quan sát được:
+Let E be the expected logical event set, and O be the observed logical event set:
 
-- E thiếu trong O cho biết có sự kiện chưa được quan sát trong phạm vi thử.
-- Phần O ngoài E cần được phân loại: sự kiện hợp lệ ngoài mục tiêu, sự kiện giả hoặc lỗi liên kết.
-- Các bản gửi lặp cùng eventId cần được đánh giá theo chính sách gửi lại.
-- Hai hành động khác nhau dùng trùng eventId có thể khiến hệ thống gộp nhầm và mất bằng chứng.
+- E missing from O shows events not yet observed within test scope.
+- O outside E must be classified: valid out-of-target events, spurious events, or correlation bugs.
+- Redeliveries sharing the same `eventId` must be evaluated per retry policy.
+- Two distinct actions sharing an `eventId` can cause the system to merge wrongly and lose evidence.
 
-Chỉ so tổng số dòng là không đủ. Mất một sự kiện nhưng nhân đôi một sự kiện khác vẫn có thể cho tổng bằng nhau.
+Comparing total line counts alone is insufficient. Losing one event while duplicating another can still yield equal totals.
 
-### 9.3. Lỗi sau khi gửi nhưng trước xác nhận
+### 9.3. Failure after sending yet before acknowledgment
 
-Tạo tình huống bên nhận đã nhận sự kiện nhưng bên gửi chưa ghi nhận được xác nhận, rồi thử lại.
+Create a scenario where the receiver ingested the event yet the sender failed to record the acknowledgment, then retries.
 
-Theo yêu cầu ví dụ, có thể có nhiều bản gửi vật lý, nhưng chúng giữ cùng định danh logic và không tạo nhiều hành động trong kết quả truy vấn logic.
+Under the example requirement, multiple physical deliveries may exist, yet they preserve the same logical ID and do not create multiple actions in logical query results.
 
-Không yêu cầu mọi tầng mạng và lưu trữ chỉ có đúng một lần ghi vật lý nếu đặc tả cho phép gửi lại. Cũng không bỏ qua việc trùng eventId giữa các hành động thực khác nhau.
+Do not require every network and storage layer to execute literally one physical write if specifications allow retries. Nor ignore duplicate `eventId`s across distinct real actions.
 
-### 9.4. Crash quanh điểm bền vững
+### 9.4. Crashes around durability boundaries
 
-Với export.completed, thử các mốc được thiết kế cho phép điều khiển:
+For `export.completed`, test controllable designed checkpoints:
 
-| Điểm lỗi | Kết quả cần đối chiếu |
+| Failure point | Outcome to verify |
 | --- | --- |
-| Trước commit trạng thái hoàn tất | Không có tuyên bố sai rằng giao dịch đã hoàn tất |
-| Sau commit trạng thái và sự kiện chờ gửi | Khởi động lại không làm mất sự kiện đã ghi bền vững |
-| Sau gửi, trước đánh dấu đã gửi | Thử lại giữ định danh và không nhân đôi hành động logic |
-| Trong lúc xây chỉ mục | Bản ghi không biến mất ngoài cơ chế phục hồi đã xác nhận |
+| Before committing completion status | No false claim that the transaction completed |
+| After committing status and pending event | Restart does not lose durably written events |
+| After sending, before marking sent | Retry preserves identifier and does not duplicate logical action |
+| During index building | Records do not vanish outside confirmed recovery mechanisms |
 
-Không chỉ dừng tiến trình rồi thấy có vài dòng log trở lại. Cần đối chiếu chính xác những giao dịch đã được chấp nhận và tập sự kiện tương ứng.
+Do not simply kill the process and see a few log lines return. Reconcile exact accepted transactions against corresponding event sets.
 
-### 9.5. Dung lượng và giới hạn của mô hình lỗi
+### 9.5. Capacity and limits of the failure model
 
-Ở 100 sự kiện mỗi giây trong 10 phút, riêng phần tồn đọng có thể đạt 60.000 sự kiện logic. Cần tính thêm kích thước bản ghi, overhead, gửi lại và lượng phát sinh trong khi phục hồi.
+At 100 events per second for 10 minutes, backlog alone can reach 60,000 logical events. Account for record size, overhead, retries, and new arrivals during recovery.
 
-Một bộ đệm chứa được số lượng sự kiện danh nghĩa chưa chứng minh đủ dung lượng byte. Một nơi nhận có tốc độ đúng bằng tốc độ phát cũng không có năng lực xử lý hết tồn đọng khi tải tiếp tục.
+A buffer holding a nominal event count does not prove sufficient byte capacity. A receiver matching producer speed also lacks headroom to drain backlogs while load continues.
 
-Kịch bản vượt dung lượng cần chính sách rõ về backpressure, từ chối thao tác hoặc chế độ suy giảm. Với thao tác yêu cầu audit bền vững trước khi báo hoàn tất, không được âm thầm báo thành công khi điều kiện đó chưa đáp ứng.
+Over-capacity scenarios need explicit policies on backpressure, operation rejection, or degraded modes. For operations requiring durable audit before reporting completion, never silently report success when that condition is unmet.
 
-## 10. Kiểm thử thời gian và khả năng tra cứu
+## 10. Testing timing and queryability
 
-Cần phân biệt các mốc:
+Distinguish milestones:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| eventTime | Thời điểm sự kiện theo định nghĩa nguồn |
-| enqueueTime | Thời điểm được đưa vào vùng đệm, nếu có |
-| sendTime | Thời điểm gửi một lần |
-| ingestTime | Thời điểm điểm nhận chấp nhận |
-| queryableTime | Thời điểm dữ liệu có thể truy vấn theo điều kiện yêu cầu |
-| queryTime | Thời điểm bộ thử thực hiện truy vấn |
+| `eventTime` | Event timestamp as defined by source |
+| `enqueueTime` | Time placed into buffer, if any |
+| `sendTime` | Time of a send attempt |
+| `ingestTime` | Time ingestion endpoint accepted |
+| `queryableTime` | Time data becomes queryable under required conditions |
+| `queryTime` | Time test suite executed the query |
 
-Sự kiện đã được tiếp nhận có thể chưa vào chỉ mục. Do đó, ingestTime − eventTime không tự chứng minh yêu cầu “truy vấn được trong 60 giây”.
+An ingested event may not yet be indexed. Therefore, `ingestTime − eventTime` does not by itself prove the requirement "queryable within 60 seconds."
 
-### Chờ theo điều kiện và deadline
+### Conditional waits and deadlines
 
-Bộ thử nên truy vấn theo mã liên kết hoặc eventId với deadline xác định, đồng thời lưu lần chưa thấy cuối cùng và lần thấy đầu tiên.
+The test suite should query by correlation ID or `eventId` with a defined deadline, recording both the last unseen attempt and the first seen attempt.
 
-Nếu lần đầu nhìn thấy nằm sau hạn, cần đánh giá khoảng quan sát: sự kiện có thể đã tra cứu được giữa hai lần truy vấn. Khi khoảng đó cắt qua deadline và không có bằng chứng khác, kết luận tại ranh giới có thể chưa đủ chắc chắn.
+If first seen lies after the deadline, evaluate the observation interval: the event may have become queryable between two polls. When that interval crosses the deadline without other evidence, conclusions at the boundary may lack sufficient certainty.
 
-Không tự cộng chu kỳ polling vào ngưỡng nghiệp vụ. Có thể tăng độ phân giải quan sát, dùng điểm đo phù hợp hơn hoặc ghi giới hạn kết luận.
+Do not add polling intervals to business thresholds yourself. Increase observation resolution, use better measurement points, or record conclusion boundaries.
 
-### Đồng hồ và thứ tự sự kiện
+### Clocks and event ordering
 
-UTC thống nhất cách biểu diễn nhưng không tự bảo đảm đồng hồ các máy khớp nhau. Phép đo nhiều thành phần cần biết sai lệch và độ chính xác phù hợp.
+UTC standardizes representation yet does not guarantee machine clocks align. Multi-component measurements need known skew and appropriate precision.
 
-Đồng hồ điều khiển được hỗ trợ thử logic hết hạn và cảnh báo. Nó không thay thế hoàn toàn phép thử độ trễ thực của mạng, hàng đợi và chỉ mục.
+Controllable clocks assist testing expiration and alerting logic. They do not fully replace testing real latencies of networks, queues, and indexing.
 
-Với nhiều thành phần, không mặc định sắp xếp timestamp sẽ cho đúng thứ tự nhân quả. Dùng mã liên kết và các quan hệ được schema hỗ trợ. Nếu cần bảo đảm thứ tự cho một đối tượng, phải có yêu cầu rõ về phạm vi và cách diễn giải thứ tự đó.
+Across multiple components, do not assume sorting timestamps yields exact causal order. Use correlation IDs and schema-supported relationships. If ordering guarantees are needed for an object, explicit requirements on scope and interpretation are required.
 
-## 11. Kiểm thử quyền truy cập và tính toàn vẹn
+## 11. Testing access permissions and integrity
 
-**Mã:** TC-LOG-ACCESS-004.  
-**Yêu cầu:** LOG-ACCESS-05@1.
+**ID:** TC-LOG-ACCESS-004.  
+**Requirement:** LOG-ACCESS-05@1.
 
-Chuẩn bị các danh tính thử có vai trò khác nhau:
+Prepare test identities with distinct roles:
 
-| Danh tính | Phạm vi được dùng trong phép thử |
+| Identity | Scope used in test |
 | --- | --- |
-| Ứng dụng phát sự kiện | Gửi sự kiện theo quyền đã cấp, không sửa hoặc xóa bản ghi trung tâm |
-| Người đọc audit tenant A | Chỉ truy vấn phạm vi A được cho phép |
-| Người đọc audit tenant B | Chỉ truy vấn phạm vi B được cho phép |
-| Người vận hành ứng dụng | Không mặc nhiên có quyền quản trị kho audit |
-| Người quản trị audit | Thực hiện thao tác được phê duyệt và phải có dấu vết tương ứng |
+| Event-emitting application | Sends events per granted rights; cannot modify or delete central records |
+| Tenant A audit reader | Queries only permitted scope A |
+| Tenant B audit reader | Queries only permitted scope B |
+| Application operator | Does not implicitly hold audit-store admin rights |
+| Audit administrator | Performs approved operations and must leave corresponding traces |
 
-Kiểm tra:
+Check:
 
-1. Người đọc A không lấy được sự kiện B bằng sửa bộ lọc, định danh hoặc dùng đường xuất.
-2. Thông báo lỗi hoặc kết quả tổng hợp không cung cấp thông tin vượt quyền theo chính sách.
-3. Danh tính ứng dụng không sửa hoặc xóa được bản ghi trung tâm trong fixture.
-4. Sau một lần thử sửa hoặc xóa bị từ chối, bản ghi thực vẫn giữ nguyên.
-5. Người không có quyền không thay được mức ghi, đích gửi, bộ lọc hoặc thời gian lưu.
-6. Thay đổi quản trị hợp lệ có thể truy vết tới người thực hiện và phiên bản cấu hình.
-7. Audit của các thao tác quản trị được bảo vệ theo kiến trúc đã xác nhận.
+1. Reader A cannot obtain B's events by altering filters, IDs, or using export paths.
+2. Error messages or aggregate results disclose no out-of-permission info per policy.
+3. Application identity cannot modify or delete central records in the fixture.
+4. After a denied edit or delete attempt, actual records remain intact.
+5. Unauthorized users cannot alter log levels, destinations, filters, or retention periods.
+6. Valid administrative changes trace back to the actor and configuration version.
+7. Audits of administrative actions are protected per confirmed architecture.
 
-Không kết luận “không ai sửa được log” chỉ vì người vận hành ứng dụng bị từ chối. Cần chỉ rõ chủ thể tấn công trong mô hình đe dọa và quyền của quản trị kho, hạ tầng hoặc khóa liên quan.
+Do not conclude "nobody can alter logs" merely because application operators were denied. Specify attackers in the threat model and permissions of store, infrastructure, or key administrators.
 
-Nếu dùng chữ ký hoặc chuỗi băm, kiểm thử cần đối chiếu cách xác minh và bảo vệ căn cứ tin cậy. Một chuỗi băm có thể bị tính lại bởi người kiểm soát toàn bộ dữ liệu và căn cứ không độc lập; tên biện pháp không đủ chứng minh khả năng phát hiện giả mạo.
+If using signatures or hash chains, tests must check verification methods and protection of trust anchors. A hash chain can be recomputed by someone controlling all data and non-independent anchors; mechanism names alone do not prove tamper detection.
 
-Các phép sửa dữ liệu để kiểm tra phát hiện phải dùng fixture và phạm vi được kiểm soát. Bằng chứng cần ghi rõ đang đánh giá ngăn chặn, phát hiện hay cả hai.
+Data-modification tests checking detection must use controlled fixtures and scope. Evidence must clarify whether prevention, detection, or both are being evaluated.
 
-## 12. Kiểm thử lưu giữ, xóa và ngoại lệ
+## 12. Testing retention, deletion, and holds
 
-**Mã:** TC-LOG-RETENTION-005.  
-**Yêu cầu:** LOG-RETENTION-06@1.
+**ID:** TC-LOG-RETENTION-005.  
+**Requirement:** LOG-RETENTION-06@1.
 
-Với sự kiện không có ngoại lệ giữ lại, gọi te là eventTime:
+For events without retention holds, let `te` be `eventTime`:
 
-| Mốc | Kỳ vọng |
+| Milestone | Expectation |
 | --- | --- |
-| Trước te cộng 30 ngày | Còn tra cứu được theo yêu cầu |
-| Từ đủ 30 ngày đến trước hạn 35 ngày | Có thể đã bị xóa hoặc còn tồn tại trong khoảng được phép |
-| Tại và sau hạn 35 ngày | Hoàn tất xóa trong các nơi lưu thuộc phạm vi |
+| Before `te` + 30 days | Still queryable per requirement |
+| From 30 days until before 35-day limit | May already be deleted or still exist within allowed window |
+| At and after 35-day limit | Deletion complete across in-scope stores |
 
-Không viết test bắt buộc sự kiện phải bị xóa đúng ngày 30 nếu đặc tả cho phép hoàn tất trong khoảng đến ngày 35.
+Do not write tests forcing deletion right on day 30 if the specification permits completion through day 35.
 
-### Danh mục nơi lưu cần xét
+### Store inventory to consider
 
-- Chỉ mục và kho dữ liệu nóng.
-- Kho thô, kho lưu trữ và các bản sao.
-- Cache truy vấn, tệp xuất và vùng tạm.
-- Vùng đệm hoặc hàng đợi lỗi còn chứa sự kiện.
-- Bản sao lưu thuộc phạm vi nghĩa vụ xóa của ví dụ.
+- Hot indexes and data stores.
+- Raw stores, archives, and replicas.
+- Query caches, export files, and scratch areas.
+- Buffers or dead-letter queues still holding events.
+- Backups within this example's deletion-obligation scope.
 
-Bản ghi không còn xuất hiện trên màn hình không chứng minh dữ liệu đã được xóa ở mọi nơi. Xóa chỉ mục hoặc đặt tombstone có thể chưa xóa nội dung gốc.
+Records disappearing from the UI do not prove data was deleted everywhere. Clearing indexes or placing tombstones may not yet erase original contents.
 
-Thử phục hồi ở vùng cách ly để xác nhận dữ liệu quá hạn không được đưa trở lại phục vụ truy vấn ngoài chính sách. Cơ chế chặn tái xuất hiện bổ sung cho việc xóa, không tự thay thế việc hoàn tất xóa.
+Test restoration in an isolated area to confirm expired data is not brought back to serve queries out of policy. Blocking reappearance complements deletion; it does not substitute for completing deletion.
 
-### Ngoại lệ giữ lại
+### Retention holds
 
-Tạo một ngoại lệ thử đã được phê duyệt cho một tập sự kiện cụ thể, đồng thời có một tập tương tự không thuộc ngoại lệ.
+Create an approved test hold for a specific event set alongside a similar non-held set.
 
-Xác nhận:
+Confirm:
 
-- Ngoại lệ chỉ giữ đúng phạm vi được phép.
-- Có căn cứ, người phê duyệt và điều kiện kết thúc.
-- Không mở rộng thành giữ mọi dữ liệu của mọi tenant.
-- Khi ngoại lệ kết thúc, xử lý tiếp theo tuân theo quyết định và lịch được xác nhận.
-- Quyền xem dữ liệu được giữ lại vẫn bị kiểm soát.
+- Holds retain only the exact permitted scope.
+- Justification, approver, and end conditions exist.
+- Does not expand into retaining all data across all tenants.
+- When the hold ends, subsequent handling obeys confirmed decisions and schedules.
+- Viewing rights for retained data remain controlled.
 
-### Giới hạn của đồng hồ ảo
+### Limits of virtual clocks
 
-Tăng thời gian giúp kiểm tra logic chọn bản ghi hết hạn, nhưng không tự chứng minh vận hành thật đã giữ đủ 30 ngày hoặc đã xóa mọi bản sao.
+Advancing time helps test expired-record selection logic, yet does not prove real operations retain for full 30 days or delete every copy.
 
-Kết luận rộng hơn cần kết hợp kiểm tra cấu hình, quyền, danh mục nơi lưu, cơ chế hết hạn và bằng chứng vận hành. Nếu một loại backup không hỗ trợ lịch xóa đã cam kết, đó là khoảng thiếu hụt cần xử lý, không phải lý do để đánh dấu test đạt.
+Broader conclusions require combining configuration checks, permissions, store inventories, expiration mechanisms, and operational evidence. If a backup type cannot support the committed deletion schedule, that is a gap to address, not a reason to mark tests passing.
 
-## 13. Tổ chức tự động hóa và quan sát
+## 13. Organizing automation and observability
 
-Một test tự động nên dùng runId riêng, fixture riêng và tập kỳ vọng có nguồn độc lập.
+An automated test should use a dedicated `runId`, dedicated fixtures, and independently sourced expectations.
 
-Mã giả dưới đây minh họa kiểm tra một luồng hoàn tất, không phải API của thư viện cụ thể:
+The pseudocode below illustrates checking a completion flow, not a specific library's API:
 
 ```text
 fixture = create_isolated_logging_fixture()
@@ -495,92 +495,92 @@ finally:
     cleanup_logging_fixture(fixture)
 ```
 
-Các sự kiện có thời điểm phát sinh khác nhau có deadline riêng. Không lấy thời điểm sự kiện cuối làm mốc cho tất cả rồi vô tình cho phép sự kiện đầu đến muộn.
+Events with different occurrence times have separate deadlines. Do not take the last event's timestamp as baseline for all and accidentally allow the first event to arrive late.
 
-Khi dọn fixture, cần giữ lại hiện vật cần cho đánh giá nhưng loại bỏ dữ liệu thử theo quy trình của môi trường. Quyền dọn fixture riêng không nên trở thành quyền xóa toàn kho audit.
+During fixture cleanup, retain artifacts needed for assessment while removing test data per environment procedure. Dedicated fixture-cleanup rights must not become permissions to wipe the entire audit store.
 
-Nên kết hợp:
+Combine:
 
-- Kiểm thử thành phần cho schema, chọn trường và xử lý dữ liệu.
-- Kiểm thử tích hợp cho vận chuyển, retry, đích gửi và quyền.
-- Kiểm thử toàn luồng cho liên kết với kết quả nghiệp vụ.
-- Kiểm thử lỗi có kiểm soát cho crash, mất kết nối và đầy bộ đệm.
-- Kiểm tra cấu hình và bằng chứng vận hành cho lưu giữ, truy cập và cảnh báo.
+- Component tests for schema, field selection, and data handling.
+- Integration tests for transport, retries, sinks, and permissions.
+- End-to-end tests for correlation with business outcomes.
+- Controlled fault tests for crashes, disconnects, and full buffers.
+- Configuration checks and operational evidence for retention, access, and alerting.
 
-Mock logger xác nhận một hàm đã được gọi không chứng minh sự kiện đã đến kho, còn tra cứu được hoặc không lộ bí mật ở đích khác.
+A mock logger confirming a function was called does not prove the event reached the store, remains queryable, or did not leak secrets to other sinks.
 
-## 14. Kết quả và bằng chứng
+## 14. Results and evidence
 
-Có thể dùng các trạng thái sau với định nghĩa thống nhất:
+The following statuses may be used with agreed definitions:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| PASS | Quan sát cần thiết đáp ứng yêu cầu trong phạm vi và điều kiện thử |
-| FAIL | Có bằng chứng đáng tin cậy trái yêu cầu |
-| BLOCKED | Không thực hiện được vì thiếu điều kiện đầu |
-| INCONCLUSIVE | Đã có quan sát nhưng chưa đủ tin cậy hoặc chưa đủ phạm vi để kết luận |
-| NOT_RUN | Chưa thực hiện |
+| PASS | Required observations satisfy requirements within test scope and conditions |
+| FAIL | Reliable evidence contradicts requirements |
+| BLOCKED | Cannot execute due to missing preconditions |
+| INCONCLUSIVE | Observations occurred yet lack sufficient reliability or scope to conclude |
+| NOT_RUN | Not yet executed |
 
-Ví dụ, kho log bị ngắt có chủ đích trong test phục hồi không tự là FAIL. Cần đối chiếu hành vi tồn đọng, cảnh báo và phục hồi với yêu cầu của chính kịch bản.
+For example, intentionally severing the log store in a recovery test is not automatically FAIL. Compare backlog, alerting, and recovery behavior against the scenario's own requirements.
 
-Ngược lại, trong điều kiện vận hành bình thường hợp lệ, sự kiện bắt buộc không truy vấn được theo hạn có thể là FAIL nếu phép đo đủ căn cứ.
+Conversely, under valid normal operating conditions, mandatory events not queryable on time can be FAIL if measurements have sound basis.
 
-Nếu tài khoản quan sát của bộ thử mất quyền, việc không thấy sự kiện có thể chưa chứng minh sự kiện bị mất. Phải phân biệt lỗi sản phẩm với lỗi quan sát.
+If the test suite's observation account loses permissions, not seeing events may not prove events were lost. Distinguish product bugs from observation bugs.
 
-Gói bằng chứng nên ghi:
+An evidence package should record:
 
-- Mã test case, yêu cầu và phiên bản.
-- Bản dựng, cấu hình, môi trường và sơ đồ pipeline liên quan.
-- RunId, hành động, tenant và tập sự kiện kỳ vọng.
-- Mốc thời gian, cách đo, sai số và deadline.
-- Kết quả theo từng lớp: phát sinh, lưu bền vững, nhận, truy vấn.
-- Những đích đã kiểm tra về dữ liệu nhạy cảm.
-- Kịch bản lỗi, phạm vi mất thành phần và kết quả phục hồi.
-- Bằng chứng đã che bí mật, giới hạn và lỗi được liên kết.
+- Test case ID, requirement, and version.
+- Build, configuration, environment, and relevant pipeline diagrams.
+- `runId`, action, tenant, and expected event set.
+- Timestamps, measurement methods, error margins, and deadlines.
+- Per-layer outcomes: emission, durable persistence, ingestion, querying.
+- Sinks inspected for sensitive data.
+- Failure scenarios, component-loss scope, and recovery results.
+- Secret-redacted evidence, limitations, and linked defects.
 
-Không để báo cáo test chứa lại mật khẩu hoặc token mà chính test vừa chứng minh không được ghi vào log.
+Do not let test reports re-expose the very passwords or tokens the tests just proved must not be logged.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ tìm một dòng trong console | Chưa kiểm chứng pipeline và truy vấn | Theo dõi các điểm thuộc phạm vi yêu cầu |
-| Ghi SUCCESS ngay khi nhận request | Sai ý nghĩa kết quả nghiệp vụ | Định nghĩa rõ từng sự kiện và mốc hoàn tất |
-| Tin trường actor do client gửi | Có thể giả mạo danh tính trong audit | Lấy từ ngữ cảnh đáng tin cậy và kiểm tra chống ghi đè |
-| Chỉ kiểm tra luồng thành công | Bỏ sót từ chối, rollback và retry | Có ma trận kết quả và trạng thái |
-| Chỉ che dữ liệu ở giao diện | Bí mật vẫn tồn tại trong bản gốc | Kiểm tra các đích và thời điểm làm sạch |
-| So số dòng thay vì tập sự kiện | Mất và trùng có thể bù số lượng | Đối chiếu định danh logic và ý nghĩa |
-| Bắt mọi lần gửi vật lý phải duy nhất | Mâu thuẫn cơ chế gửi lại cho phép | Phân biệt bản gửi với sự kiện logic |
-| Dùng ingestTime thay queryableTime | Kết luận sai về độ trễ tra cứu | Quan sát đúng kết quả có thể truy vấn |
-| Sắp timestamp rồi coi là thứ tự nhân quả tuyệt đối | Sai khi đồng hồ lệch hoặc xử lý bất đồng bộ | Dùng liên kết và quy tắc thứ tự đã đặc tả |
-| Xóa chỉ mục rồi kết luận đã xóa log | Bỏ sót dữ liệu thô, bản sao và backup | Kiểm tra danh mục nơi lưu |
-| Cảnh báo chỉ đi qua pipeline đang lỗi | Không nhận biết sự cố khi cần | Kiểm tra kênh giám sát theo yêu cầu |
-| Gắn kết quả một môi trường cho toàn hệ thống | Kết luận vượt bằng chứng | Ghi cấu hình, phạm vi và những phần chưa thử |
+| Looking for one line in console | Does not verify pipeline and querying | Track points within requirement scope |
+| Logging SUCCESS right on request intake | Misrepresents business outcome | Define each event and completion milestone clearly |
+| Trusting client-supplied actor fields | Allows spoofing identity in audit | Source from trusted context and test overwrite resistance |
+| Testing only happy paths | Misses denials, rollbacks, and retries | Maintain an outcome and state matrix |
+| Masking data only in the UI | Secrets still exist in raw records | Check sinks and sanitization points |
+| Comparing line counts instead of event sets | Drops and duplicates can cancel out in counts | Match logical identifiers and meanings |
+| Requiring every physical delivery to be unique | Conflicts with permitted retry mechanisms | Distinguish deliveries from logical events |
+| Using `ingestTime` instead of `queryableTime` | Wrong conclusions on query latency | Observe actual queryable results |
+| Sorting timestamps as absolute causal order | Fails under clock skew or async processing | Use correlation IDs and specified ordering rules |
+| Deleting index and concluding logs are deleted | Misses raw data, replicas, and backups | Check the store inventory |
+| Routing alerts solely through the failing pipeline | Fails to notice outages when needed | Test monitoring channels per requirements |
+| Applying one environment's result system-wide | Concludes beyond evidence | Record config, scope, and untested parts |
 
-## 16. Độ bao phủ và điều kiện hoàn tất
+## 16. Coverage and completion criteria
 
-Một ma trận truy vết tối thiểu cần nối:
+A minimum traceability matrix should connect:
 
-| Yêu cầu | Nhóm phép kiểm chứng |
+| Requirement | Verification group |
 | --- | --- |
-| LOG-COV-01@1 | Danh mục sự kiện, thành công, thất bại, từ chối, rollback và xử lý nền |
-| LOG-SCHEMA-02@1 | Trường, kiểu, nguồn tin cậy, liên kết và định danh |
-| LOG-DATA-03@1 | Dữ liệu bị cấm, đường lỗi, các đích và biểu diễn |
-| LOG-DELIVERY-04@1 | Độ trễ bình thường, gián đoạn, crash, gửi lại và xử lý tồn đọng |
-| LOG-ACCESS-05@1 | Đọc theo phạm vi, chống sửa hoặc xóa, quản trị và dấu vết |
-| LOG-RETENTION-06@1 | Ranh giới thời gian, nơi lưu, backup và ngoại lệ |
-| LOG-MONITOR-07@1 | Điều kiện kích hoạt, thời gian, đích thử và độc lập của đường cảnh báo |
+| LOG-COV-01@1 | Event catalog, success, failure, denial, rollback, and background jobs |
+| LOG-SCHEMA-02@1 | Fields, types, trusted sources, correlation, and identifiers |
+| LOG-DATA-03@1 | Prohibited data, error paths, sinks, and representations |
+| LOG-DELIVERY-04@1 | Normal latency, outages, crashes, retries, and backlog draining |
+| LOG-ACCESS-05@1 | Scoped reading, tamper/delete resistance, admin, and traces |
+| LOG-RETENTION-06@1 | Time boundaries, stores, backups, and holds |
+| LOG-MONITOR-07@1 | Trigger conditions, timing, test sinks, and alerting path independence |
 
-Trước khi chốt kết quả, xác nhận:
+Before finalizing results, confirm:
 
-- Mỗi oracle xuất phát từ một yêu cầu và phiên bản rõ ràng.
-- Ý nghĩa sự kiện khớp trạng thái nghiệp vụ thực.
-- Đã xét các luồng từ chối, lỗi và tác vụ nền liên quan.
-- Đã kiểm tra nguồn trường, log injection và dữ liệu nhạy cảm.
-- Mô hình lỗi, tải và năng lực quan sát được mô tả.
-- Đã phân biệt gửi lặp với nhân đôi hành động logic.
-- Các mốc độ trễ và lưu giữ có cách đo phù hợp.
-- Quyền, bản sao và điều kiện xóa được kiểm tra theo phạm vi.
-- Giới hạn bằng chứng được giữ nguyên, không chuyển thành PASS.
+- Each oracle derives from an explicit requirement and version.
+- Event semantics match real business states.
+- Relevant denial, failure, and background-job flows are considered.
+- Field provenance, log injection, and sensitive data are tested.
+- Failure models, load, and observation capabilities are described.
+- Redeliveries are distinguished from duplicating logical actions.
+- Latency and retention milestones have appropriate measurement methods.
+- Permissions, replicas, and deletion conditions are checked within scope.
+- Evidence limitations are preserved rather than turned into PASS.
 
-Một hệ thống logging đáp ứng yêu cầu bảo mật phải cung cấp được bằng chứng đáng tin cậy mà không trở thành nơi phát tán bí mật hoặc tạo kết luận sai. Logging test cần kiểm chứng cả nội dung sự kiện, vòng đời dữ liệu và khả năng sử dụng của bằng chứng trong những điều kiện đã xác định.
+A logging system meeting security requirements must deliver trustworthy evidence without becoming a secret-distribution channel or producing misleading conclusions. Logging testing must verify event content, data lifecycle, and evidence usability under defined conditions.

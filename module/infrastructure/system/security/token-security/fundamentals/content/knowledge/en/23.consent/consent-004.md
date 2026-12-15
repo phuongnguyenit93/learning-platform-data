@@ -1,45 +1,45 @@
-# First-party consent — Sự chấp thuận với ứng dụng nội bộ/chính chủ
+# First-Party Consent — Approval for Internal/First-Party Applications
 
-## 1. First-party consent là gì và tại sao dễ hiểu sai?
+## 1. What Is First-Party Consent and Why Is It Easily Misunderstood?
 
-Trong chương **Consent** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`, bài **First-party consent** xem xét việc một tổ chức phát hành access token cho **client do chính tổ chức đó sở hữu hoặc kiểm soát**. Ví dụ, công ty vận hành cả ứng dụng `employee-portal`, authorization server `https://auth.example.test` và resource server `hr-api`. Khi nhân viên Alice đăng nhập vào portal, tổ chức có thể xem đây là luồng **first-party** và cho phép AS xử lý authorization theo chính sách đã phê duyệt, không nhất thiết hiện màn hình “Bạn có cho phép ứng dụng truy cập dữ liệu của mình?” ở **mọi** lần đăng nhập.
+In the **Consent** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module, the **First-party consent** lesson examines issuing access tokens for **clients owned or controlled by the same organization**. For example, a company operates the `employee-portal` app, authorization server `https://auth.example.test`, and resource server `hr-api`. When employee Alice logs in to the portal, the organization may treat this as a **first-party** flow and allow the AS to process authorization under approved policy, without necessarily showing a "Do you allow this app to access your data?" screen on **every** login.
 
-Tuy nhiên, ba mệnh đề sau **không tương đương**:
+However, the following three statements **are not equivalent**:
 
-1. **First-party client:** một ứng dụng thuộc hoặc được bên quản trị tài nguyên/AS kiểm soát trong ngữ cảnh tin cậy cụ thể.
-2. **Pre-authorized client:** AS có quyết định chính sách đã thiết lập, cho phép client xin **một bộ quyền được giới hạn** mà không cần một consent screen tương tác mới.
-3. **Consent của end-user:** người dùng hoặc resource owner chấp thuận một phạm vi truy cập theo một cơ chế hợp lệ; có thể được thu thập từ trước, hoặc không cần màn hình OAuth consent riêng vì cơ sở cấp quyền/chính sách khác được áp dụng.
+1. **First-party client:** an application owned or controlled by the resource/AS operator within a specific trust context.
+2. **Pre-authorized client:** the AS holds an established policy decision allowing the client to request **a bounded set of permissions** without a fresh interactive consent screen.
+3. **End-user consent:** the user or resource owner approves an access scope through a valid mechanism; it may be collected beforehand, or require no separate OAuth consent screen because another authorization/policy basis applies.
 
-Một ứng dụng được dán nhãn `first-party` **không tự động có quyền** lấy tất cả scopes, thay mặt mọi user, truy cập mọi tenant hoặc nhận refresh token vô hạn. Việc không hiện OAuth consent screen **không chứng minh** đã đáp ứng mọi yêu cầu về quyền riêng tư, thông báo xử lý dữ liệu hoặc sự chấp thuận theo pháp luật áp dụng.
+An app labeled `first-party` **does not automatically gain rights** to obtain all scopes, act on behalf of every user, access every tenant, or receive unlimited refresh tokens. Omitting an OAuth consent screen **does not prove** compliance with privacy requirements, data-processing notices, or consent under applicable laws.
 
-> **Nguyên tắc trung tâm:** First-party là một thuộc tính **của quan hệ tin cậy/quản trị**, không phải OAuth 2.0 grant type, scope đặc biệt hay quyền vượt mọi chính sách. AS có thể bỏ bước xin lại consent qua UI cho **client đã được phê duyệt, scopes đã được phép và ngữ cảnh phù hợp**, nhưng vẫn phải xác thực principal và thực thi client/resource/tenant policy; RS phải phân quyền độc lập.
+> **Core Principle:** First-party is an attribute **of a trust/governance relationship**, not an OAuth 2.0 grant type, special scope, or blanket override over policies. The AS may skip the UI re-consent step for **approved clients, permitted scopes, and appropriate contexts**, yet still must authenticate the principal and enforce client/resource/tenant policies; the RS must enforce authorization independently.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định **ai được phép gọi client là first-party** và cách quản trị registered client.
-- Phân biệt **user authentication**, **OAuth authorization/consent**, **consent UI**, **admin pre-authorization** và **quyền riêng tư**.
-- Thiết kế flow **Authorization Code + PKCE** cho portal/BFF/native first-party mà không biến “trusted client” thành quyền admin.
-- Đánh giá khi nào nên cho **silent/pre-authorized scope**, khi nào cần **consent mới, step-up hoặc explicit approval**.
-- Tách OIDC `openid`/`profile`/`offline_access`, OAuth API scopes và audience của resource server.
-- Quản lý consent lifecycle, refresh-token rotation, revocation và quyền của user thay đổi.
-- Triển khai chính sách trong Java/Spring Authorization Server và kiểm thử các đường privilege escalation.
+- Identify **who is authorized to designate a client as first-party** and how to govern registered clients.
+- Distinguish **user authentication**, **OAuth authorization/consent**, **consent UI**, **admin pre-authorization**, and **privacy rights**.
+- Design **Authorization Code + PKCE** flows for first-party portals/BFFs/native apps without turning "trusted client" into admin authority.
+- Evaluate when to allow **silent/pre-authorized scopes**, and when **fresh consent, step-up, or explicit approval** is needed.
+- Separate OIDC `openid`/`profile`/`offline_access`, OAuth API scopes, and resource server audiences.
+- Manage consent lifecycles, refresh-token rotation, revocation, and changing user permissions.
+- Implement policies in Java/Spring Authorization Server and test privilege escalation paths.
 
-Các tên miền `example.test`, scope, client ID và token trong bài đều là **dữ liệu giả định**. Không sử dụng chúng làm production endpoint/credential.
+All `example.test` domains, scopes, client IDs, and tokens in this lesson are **fictitious data**. Never use them as production endpoints or credentials.
 
-## 2. Các vai trò OAuth và ý nghĩa “chính chủ”
+## 2. OAuth Roles and the Meaning of "First-Party"
 
-OAuth 2.0 xác định **resource owner**, **client**, **authorization server (AS)** và **resource server (RS)**. First-party nói về mối quan hệ quản trị các thành phần này, **không hợp nhất** chúng thành một vai trò.
+OAuth 2.0 defines **resource owner**, **client**, **authorization server (AS)**, and **resource server (RS)**. First-party describes the governance relationship among these components; **it does not merge** them into a single role.
 
-| Vai trò | Ví dụ | Trách nhiệm |
+| Role | Example | Responsibility |
 | --- | --- | --- |
-| **Resource Owner (RO)** | Alice — người có quyền đối với dữ liệu nhân sự của mình | Cho phép ủy quyền trong những trường hợp cần, không thể tự cấp quyền vượt chính sách |
-| **Client** | `employee-portal` — web app của công ty | Yêu cầu scopes, dẫn user đi xác thực, nhận token theo grant đã đăng ký |
-| **AS / OP** | `https://auth.example.test` | Xác thực user khi cần; kiểm tra client registration, grant, scope, audience, consent/policy; cấp token |
-| **RS** | `hr-api` | Xác minh access token, audience, scope và quyền đọc/sửa từng bản ghi |
+| **Resource Owner (RO)** | Alice — authorized over her own HR data | Grants authorization where required; cannot self-grant permissions beyond policy |
+| **Client** | `employee-portal` — company web app | Requests scopes, directs user to authenticate, receives tokens per registered grant |
+| **AS / OP** | `https://auth.example.test` | Authenticates user when needed; checks client registration, grant, scope, audience, consent/policy; issues tokens |
+| **RS** | `hr-api` | Verifies access tokens, audience, scope, and per-record read/write permissions |
 
-Ví dụ:
+Example:
 
 ~~~text
 Client:          employee-portal
@@ -53,23 +53,23 @@ Granted scope:   profile.read
 Audience:        hr-api
 ~~~
 
-Nhân viên Alice có thể sử dụng portal để xem **hồ sơ của chính mình** mà không gặp thêm consent screen mỗi lần. Điều này không cho Alice xem hồ sơ Bob, cũng không cho portal scope `payroll.admin` chỉ vì portal thuộc cùng công ty.
+Employee Alice can use the portal to view **her own profile** without seeing another consent screen every time. This neither lets Alice view Bob's profile, nor gives the portal scope `payroll.admin` just because the portal belongs to the same company.
 
-### 2.1. First-party là mối quan hệ, không là biến `trusted=true` do client gửi
+### 2.1. First-Party Is a Relationship, Not a `trusted=true` Parameter Sent by the Client
 
-Một AS có thể nhận nhiều OAuth clients: ứng dụng nội bộ, ứng dụng do đối tác phát triển, plugin của người dùng, mobile app phát hành ra công chúng. Để tin một client là first-party, cần có **client registration và nguồn quản trị đáng tin**:
+An AS may serve many OAuth clients: internal apps, partner-built apps, user plugins, and publicly distributed mobile apps. Trusting a client as first-party requires **client registration and a trusted governance source**:
 
-- Chủ sở hữu kỹ thuật/nghiệp vụ được phê duyệt.
-- Đúng môi trường và tổ chức/tenant được phép hoạt động.
-- Redirect URIs, origins, client authentication và grant types được quản lý.
-- Scope/resource allowlist và mức quyền nhạy cảm được duyệt.
-- Quy trình kiểm tra bản phát hành, secret/key lifecycle, access reviews và audit.
+- Approved technical and business owners.
+- Exact environment and authorized organizations/tenants.
+- Managed redirect URIs, origins, client authentication, and grant types.
+- Approved scope/resource allowlists and sensitive-permission limits.
+- Release review processes, secret/key lifecycles, access reviews, and audits.
 
-**Không** tin `first_party=true` từ query parameter, HTTP header, `client_id` dễ đoán hay `Referer`. Cùng sở hữu một domain không đủ nếu attacker có thể self-register client, chiếm subdomain hoặc lạm dụng redirect.
+**Never** trust `first_party=true` from query parameters, HTTP headers, guessable `client_id` values, or `Referer`. Sharing a domain is also insufficient if attackers can self-register clients, hijack subdomains, or abuse redirects.
 
-### 2.2. Cùng công ty chưa chắc cùng ranh giới tin cậy
+### 2.2. Same Company Does Not Mean Same Trust Boundary
 
-Đặc biệt trong hệ thống multi-tenant hoặc tập đoàn:
+Especially in multi-tenant or enterprise conglomerate systems:
 
 ~~~text
 Company owns:
@@ -78,96 +78,96 @@ Company owns:
   sales-dashboard  → CRM sales data
 ~~~
 
-Cả ba là “first-party” theo pháp nhân, nhưng **không có cùng quyền**. Portal chỉ cần `hr.profile.read`; không có lý do cấp sẵn `payroll.export` hoặc `crm.customers.write`. User thuộc tenant A cũng không được truy cập tenant B chỉ vì cùng nền tảng AS.
+All three are "first-party" by legal entity, yet **do not share the same permissions**. The portal only needs `hr.profile.read`; there is no reason to pre-grant `payroll.export` or `crm.customers.write`. Likewise, a user in tenant A must not access tenant B solely because both share the AS platform.
 
-Hệ thống nên đánh giá **first-party theo client registration + resource + scope + tenant + mục đích**, thay vì một cờ tin cậy toàn cục.
+Systems should evaluate **first-party per client registration + resource + scope + tenant + purpose**, rather than a global trust flag.
 
-### 2.3. First-party cũng có thể là public client
+### 2.3. A First-Party Client Can Still Be a Public Client
 
-Ứng dụng mobile chính thức của công ty là **first-party về quyền sở hữu**, nhưng thường vẫn là **public OAuth client** vì secret nhúng trong binary có thể bị trích xuất. Public vs confidential liên quan **khả năng giữ credential**, không liên quan việc tổ chức tự viết app.
+A company's official mobile app is **first-party in ownership**, yet is typically still a **public OAuth client** because secrets embedded in binaries can be extracted. Public vs. confidential concerns **ability to keep credentials confidential**, not whether the organization wrote the app itself.
 
-| Client | First-party? | OAuth client type | Hàm ý |
+| Client | First-Party? | OAuth Client Type | Implication |
 | --- | --- | --- | --- |
-| BFF nội bộ do công ty vận hành | Có theo chính sách | Confidential nếu thực sự giữ secret/private key | Authorization Code + PKCE, client auth và server-side token store |
-| Mobile app chính thức | Có theo chính sách | Thường public | Authorization Code + PKCE qua external browser, không tin secret nhúng |
-| SPA chính thức | Có theo chính sách | Public ở phần JS/browser | PKCE, chống XSS, RT policy; cân nhắc BFF |
-| App đối tác đã được phê duyệt | Không nhất thiết first-party | Public hoặc confidential | Consent/admin policy tùy registration, quyền hẹp |
-| Batch job nội bộ | Có theo chính sách | Confidential workload identity | Client Credentials cho quyền **service**, không giả làm user |
+| Company-operated internal BFF | Yes per policy | Confidential if genuinely protecting secret/private key | Authorization Code + PKCE, client auth, and server-side token store |
+| Official mobile app | Yes per policy | Typically public | Authorization Code + PKCE via external browser; distrust embedded secrets |
+| Official SPA | Yes per policy | Public in JS/browser layer | PKCE, XSS defense, RT policy; consider BFF |
+| Approved partner app | Not necessarily first-party | Public or confidential | Consent/admin policy per registration, narrow rights |
+| Internal batch job | Yes per policy | Confidential workload identity | Client Credentials for **service** rights, never impersonating users |
 
-First-party **không phải** cách xác thực client; nó cũng không tự chứng minh một public app trên thiết bị là bản phân phối chính hãng.
+First-party **is not** a client authentication method; nor does it prove a public app on a device is an authentic unmodified binary.
 
-## 3. Phân biệt bốn loại “đồng ý” và cơ sở cấp quyền
+## 3. Distinguishing Four Types of "Consent" and Authorization Bases
 
-Trong trao đổi kỹ thuật, từ *consent* thường bị dùng cho nhiều sự kiện khác nhau.
+In engineering discussions, the word *consent* is often overloaded for distinct events.
 
-| Khái niệm | Câu hỏi thực sự | Ai đánh giá? | Có nhất thiết là OAuth consent screen? |
+| Concept | Actual Question | Who Evaluates? | Always an OAuth Consent Screen? |
 | --- | --- | --- | --- |
-| **User authentication** | Ai vừa đăng nhập, với mức bảo đảm nào? | AS/OP và RP xác minh kết quả OIDC | **Không** |
-| **OAuth authorization/consent** | Client được phép truy cập phạm vi tài nguyên nào thay RO? | AS, RO/admin và chính sách đã phê duyệt | **Không bắt buộc hiển thị mỗi lần** |
-| **Admin pre-authorization** | Tổ chức đã cho client dùng những scopes nào trong tenant nào? | Administrator/IAM policy | Không nhất thiết, tùy mô hình |
-| **Privacy/legal consent hoặc notice** | Xử lý dữ liệu cá nhân với mục đích nào, trên cơ sở nào, có rút được không? | Chính sách tổ chức và nghĩa vụ pháp luật áp dụng | **Không thể suy ra từ việc ẩn hoặc hiện OAuth screen** |
+| **User authentication** | Who just logged in, at what assurance level? | AS/OP and RP verifying OIDC result | **No** |
+| **OAuth authorization/consent** | Which resource scopes may the client access on the RO's behalf? | AS, RO/admin, and approved policies | **Not mandatory to show every time** |
+| **Admin pre-authorization** | Which scopes has the org enabled for the client in which tenant? | Administrator/IAM policy | Not necessarily, depends on model |
+| **Privacy/legal consent or notice** | For what purpose, on what legal basis, and how can personal data processing be withdrawn? | Organizational policy and applicable legal obligations | **Cannot be inferred from hiding or showing an OAuth screen** |
 
-RFC 6749 quy định quá trình AS có thể cần resource owner approval, nhưng **không chuẩn hóa** một consent UI phải hiện mỗi lần. AS có thể áp chính sách cấp quyền cho client nội bộ, lưu approval đã có hoặc cho phép admin quyết định theo thẩm quyền. Dù vậy, không được suy “bỏ màn hình OAuth consent = được phép bỏ thông báo/đồng ý xử lý dữ liệu theo pháp luật”.
+RFC 6749 specifies that the AS may require resource owner approval, yet **does not standardize** showing a consent UI every time. An AS can enforce authorization policies for internal clients, retain prior approvals, or let authorized admins decide. Even so, never conclude "skipping the OAuth consent screen = skipping legal data-processing notices or consent".
 
-### 3.1. “Skip consent” có nghĩa hẹp
+### 3.1. "Skip Consent" Has a Narrow Meaning
 
-Trong một AS product, cờ `requireAuthorizationConsent(false)` thường diễn giải là **không buộc user xác nhận màn hình OAuth consent** cho authorization request phù hợp. Nó **không** có nghĩa:
+In an AS product, a flag like `requireAuthorizationConsent(false)` typically means **do not force the user to confirm an OAuth consent UI** for qualifying authorization requests. It **does not** mean:
 
-- Bỏ user authentication và OIDC ID-token validation.
-- Bỏ client registration, `redirect_uri` hoặc PKCE.
-- Cấp mọi scope client tự xin, kể cả quyền chưa được duyệt.
-- Bỏ expected audience khi phát token.
-- Bỏ yêu cầu quyền sở hữu object/tenant ở RS.
-- Bỏ các quy tắc `offline_access` hoặc rủi ro dữ liệu nhạy cảm.
+- Skipping user authentication and OIDC ID-token validation.
+- Skipping client registration, `redirect_uri`, or PKCE.
+- Granting every client-requested scope, including unapproved rights.
+- Omitting expected audience when issuing tokens.
+- Skipping object/tenant ownership checks at the RS.
+- Ignoring `offline_access` rules or sensitive data risks.
 
-### 3.2. User đã sử dụng app cũng không phải bằng chứng bất biến
+### 3.2. Already Using the App Is Not Immutable Proof
 
-Một ứng dụng first-party có thể không cần hỏi “Cho phép app truy cập dữ liệu của chính nó?” cho tác vụ self-service rất rõ. Nhưng khi app **đổi mục đích sử dụng dữ liệu**, xin scope mới, truy cập ứng dụng/bên nhận khác, thực hiện chia sẻ nhạy cảm hoặc mở offline access, cần **đánh giá lại** thông báo, consent và bảo vệ tương xứng.
+A first-party app may not need to ask "Allow the app to access its own data?" for obvious self-service tasks. However, when the app **changes data-processing purpose**, requests new scopes, reaches other apps/recipients, performs sensitive sharing, or enables offline access, it needs **re-evaluation** of notices, consent, and commensurate protections.
 
-Không biến thao tác đăng nhập `openid` thành chấp thuận vĩnh viễn đối với mọi xử lý dữ liệu không liên quan đến login.
+Never turn an `openid` login action into permanent approval for unrelated data processing.
 
-## 4. Mô hình tin cậy: AS quyết định grant, RS quyết định quyền tài nguyên
+## 4. Trust Model: AS Decides Grants, RS Decides Resource Permissions
 
-Luồng first-party an toàn vẫn giữ ranh giới:
+A secure first-party flow still preserves boundaries:
 
 ~~~mermaid
 flowchart LR
-    U["Alice / Resource Owner"] -->|"Authentication tại OP; policy/consent khi cần"| AS["AS / OpenID Provider"]
+    U["Alice / Resource Owner"] -->|"Auth at OP; policy/consent when needed"| AS["AS / OpenID Provider"]
     C["employee-portal / First-party client"] -->|"Scope + resource + PKCE"| AS
     P["Client registration + approved policy"] -->|"Allowlist"| AS
     AS -->|"Access token aud=hr-api; scope=hr.profile.read"| C
     C -->|"Bearer AT"| RS["hr-api / Resource Server"]
-    RS -->|"Scope + object/tenant ACL"| D["Hồ sơ Alice được phép xem"]
-    RS -.->|"JWKS/introspection tin cậy"| AS
+    RS -->|"Scope + object/tenant ACL"| D["Alice's permitted profile"]
+    RS -.->|"Trusted JWKS/introspection"| AS
 ~~~
 
-Client first-party có thể được **pre-authorized cho `hr.profile.read`**, nhưng AS vẫn phải kiểm tra Alice là subject hợp lệ và có thể dùng grant đó. RS tiếp tục xác minh Alice có quyền đọc **record cụ thể**.
+A first-party client may be **pre-authorized for `hr.profile.read`**, yet the AS still must verify Alice is a valid subject eligible for that grant. The RS continues verifying Alice has permission to read the **specific record**.
 
-### 4.1. Các tập quyền không được xem là đồng nhất
+### 4.1. Permission Sets Must Not Be Treated as Identical
 
-Gọi:
+Let:
 
-- \(R_c\): scopes/resource mà **client registration** cho phép.
-- \(R_u\): quyền của **resource owner/principal** theo tenant/domain policy.
-- \(R_p\): phạm vi mà **AS policy hoặc approval** cho phép trong giao dịch.
-- \(R_q\): phạm vi client **yêu cầu**.
-- \(R_g\): granted scope/resource hợp lệ trong token.
+- \(R_c\): scopes/resources permitted by **client registration**.
+- \(R_u\): permissions of the **resource owner/principal** under tenant/domain policy.
+- \(R_p\): range permitted by **AS policy or approval** in the transaction.
+- \(R_q\): scope **requested** by the client.
+- \(R_g\): valid granted scope/resource in the token.
 
-Một phép chặn trên tư duy:
+A conceptual upper bound:
 
 \[
 R_g \subseteq R_q \cap R_c \cap R_p
 \]
 
-và quyền ứng dụng thực hiện ở RS còn phải nằm trong \(R_u\) cùng các chính sách đối tượng/thao tác. Đây là **mô hình tư duy**, không phải công thức RFC buộc tất cả AS xử lý scope giống nhau; AS có thể từ chối toàn bộ yêu cầu thay vì cấp phần giao. Quan trọng là **không có đường nào chỉ từ requested scope hoặc cờ first-party sang quyền cao hơn chính sách**.
+and actions performed at the RS must further lie within \(R_u\) and object/operation policies. This is a **mental model**, not an RFC formula forcing every AS to process scopes identically; an AS may deny the entire request instead of issuing the intersection. Crucially, **there is no path from requested scopes or a first-party flag to rights above policy**.
 
-### 4.2. Consent screen không làm thay authorization
+### 4.2. A Consent Screen Does Not Replace Authorization
 
-Giả sử Alice chấp thuận `hr.profile.read` và `payroll.read` qua UI, nhưng client chỉ được đăng ký `hr.profile.read`. AS không được cấp `payroll.read` chỉ vì có click “Allow”. Ngược lại, một AS bỏ UI cho portal vẫn phải giới hạn đúng scope allowlist; **có/không có màn hình** không phải yếu tố duy nhất quyết định token được cấp.
+Suppose Alice approves `hr.profile.read` and `payroll.read` in the UI, yet the client is registered only for `hr.profile.read`. The AS must not grant `payroll.read` simply because "Allow" was clicked. Conversely, an AS skipping UI for the portal still must enforce the scope allowlist; **presence or absence of a screen** is never the sole determinant of issued tokens.
 
-### 4.3. Cần ràng buộc audience/resource
+### 4.3. Binding Audience/Resource Is Required
 
-Một issuer có thể ký token cho cả `hr-api`, `payroll-api`, `crm-api`. Token first-party:
+One issuer may sign tokens for `hr-api`, `payroll-api`, and `crm-api`. A first-party token:
 
 ~~~json
 {
@@ -180,27 +180,27 @@ Một issuer có thể ký token cho cả `hr-api`, `payroll-api`, `crm-api`. To
 }
 ~~~
 
-không được `payroll-api` chấp nhận. **Chữ ký đúng và client first-party không thay audience validation.** Với opaque access token, RS cần introspection metadata hoặc resource binding đáng tin để biết token dành cho chính nó; `active=true` cũng không phải quyền universal.
+must not be accepted by `payroll-api`. **A valid signature and first-party client do not replace audience validation.** With opaque access tokens, the RS needs introspection metadata or trusted resource binding to confirm the token is meant for it; `active=true` is not universal authority either.
 
-## 5. Khi nào không cần hiện lại consent UI, khi nào phải hỏi?
+## 5. When Can Consent UI Be Skipped vs. When Must It Be Prompted?
 
-First-party consent là **quyết định chính sách tùy ngữ cảnh**, không phải một biểu đồ “first-party = skip, third-party = show” bất biến.
+First-party consent is a **context-dependent policy decision**, not an immutable rule of "first-party = skip, third-party = show".
 
-| Tình huống | Hướng xử lý thường hợp lý | Vì sao |
+| Situation | Usually Sound Handling | Why |
 | --- | --- | --- |
-| Nhân viên dùng portal nội bộ để xem hồ sơ của mình; scope đã được quản trị cho phép | Có thể pre-authorize, **không hiện consent UI mỗi login** | Mục đích rõ, client/scopes/resource/tenant được giới hạn |
-| User đăng nhập OIDC `openid` vào ứng dụng do tổ chức vận hành | Có thể thực hiện login theo SSO policy không có màn hình đồng ý OAuth riêng | Authentication khác API authorization; không tự bỏ privacy notice |
-| Portal xin thêm `payroll.export` lần đầu | Yêu cầu chính sách/approval rõ, có thể tương tác và step-up | Quyền nhạy cảm mới không nằm trong baseline |
-| Client nội bộ yêu cầu `offline_access`/RT dài hạn | Đánh giá OIDC consent/RT policy và cơ sở chấp thuận phù hợp | Offline grant kéo dài khả năng truy cập khi user vắng mặt |
-| Client nhận một resource/audience mới | AS phải duyệt audience/resource và client grant, có thể yêu cầu consent mới | Token không được tự chuyển từ `hr-api` sang `payments-api` |
-| Đối tác bên ngoài xin dữ liệu user | Consent/admin approval theo product, scope và policy | Độc lập với độ tin cậy của client nội bộ |
-| Tổ chức triển khai app mới trong tenant khác | Không kế thừa approval theo tenant A | Tenant boundary và chính sách khác nhau |
-| User đã rút quyền/consent | Không silent re-grant để “đỡ phiền” | Quyền của user/admin đã thay đổi |
-| Workload chạy theo client credentials | **Không có human OAuth consent UI** trong grant đó | App-only authority khác user delegation |
+| Employee uses internal portal to view own profile; scope admin-approved | May pre-authorize, **skipping consent UI per login** | Purpose is clear; client/scopes/resource/tenant are bounded |
+| User logs in via OIDC `openid` to org-operated app | Can log in per SSO policy without a separate OAuth consent screen | Authentication differs from API authorization; does not auto-waive privacy notice |
+| Portal requests `payroll.export` for the first time | Requires explicit policy/approval, possibly interactive and step-up | Sensitive new permission lies outside baseline |
+| Internal client requests `offline_access`/long-lived RT | Evaluate OIDC consent/RT policy and proper approval basis | Offline grants extend access while user is absent |
+| Client adds a new resource/audience | AS must approve audience/resource and client grant, possibly fresh consent | Tokens must not silently jump from `hr-api` to `payments-api` |
+| External partner requests user data | Consent/admin approval per product, scope, and policy | Independent of internal client trust |
+| Organization deploys app in another tenant | Do not inherit approval from tenant A | Tenant boundaries and policies differ |
+| User withdrew permission/consent | Never silent re-grant to "reduce friction" | User/admin permissions changed |
+| Workload runs via client credentials | **No human OAuth consent UI** in that grant | App-only authority differs from user delegation |
 
-### 5.1. Consent lần đầu và những lần sau
+### 5.1. First-Time Consent and Subsequent Logins
 
-Một hệ thống có thể ghi nhận rằng client đã được cấp `orders.read` trong tenant A. Ở lần authorization tiếp theo, AS kiểm tra:
+A system can record that a client was granted `orders.read` in tenant A. On the next authorization, the AS checks:
 
 ~~~text
 same trusted issuer?
@@ -211,17 +211,17 @@ grant/session still active, no revocation?
 no required new interaction or step-up?
 ~~~
 
-Nếu tất cả điều kiện thỏa theo AS policy, việc **không lặp màn hình** có thể là trải nghiệm phù hợp. Nếu app yêu cầu scope mới hoặc principal/tenant khác, không dùng approval cũ không tương ứng.
+If all checks pass under AS policy, **skipping repeated screens** can be appropriate UX. If the app requests new scopes or a different principal/tenant, do not reuse mismatched prior approval.
 
-### 5.2. `prompt=none` không phải lệnh “bỏ consent”
+### 5.2. `prompt=none` Is Not a "Skip Consent" Command
 
-Trong OIDC, `prompt=none` yêu cầu OP xử lý **không có UI tương tác**. Nếu user chưa có session phù hợp, cần consent mới hoặc phải xác thực lại, OP trả lỗi như `login_required`, `consent_required` hoặc `interaction_required` theo ngữ cảnh.
+In OIDC, `prompt=none` tells the OP to process **without interactive UI**. If the user lacks a suitable session, needs fresh consent, or requires reauthentication, the OP returns errors like `login_required`, `consent_required`, or `interaction_required` per context.
 
-**Không** cho client tự gửi `prompt=none` để vượt policy. Silent flow chỉ thành công khi các điều kiện authorization/consent đã được thỏa mãn từ trước; không thành công thì client chuyển sang flow tương tác hợp lệ, không downgrade sang password grant.
+**Never** let clients send `prompt=none` to bypass policy. Silent flows succeed only when authorization/consent prerequisites are already met; on failure, the client transitions to a valid interactive flow, never downgrading to password grants.
 
-## 6. Authorization Code + PKCE cho first-party portal
+## 6. Authorization Code + PKCE for a First-Party Portal
 
-Một ví dụ first-party user-delegated flow: nhân viên Alice truy cập `employee-portal` (backend/BFF), đăng nhập tại OP và nhận quyền đọc hồ sơ của chính mình.
+Example first-party user-delegated flow: employee Alice visits `employee-portal` (backend/BFF), logs in at the OP, and receives permission to read her own profile.
 
 ~~~mermaid
 sequenceDiagram
@@ -230,47 +230,47 @@ sequenceDiagram
     participant BFF as employee-portal / First-party RP
     participant AS as Authorization Server / OP
     participant RS as hr-api / Resource Server
-    U->>BFF: Truy cập trang hồ sơ
-    BFF->>BFF: Sinh state, PKCE verifier/challenge, OIDC nonce khi cần
-    BFF-->>U: 302 tới /authorize (openid + hr.profile.read)
+    U->>BFF: Visit profile page
+    BFF->>BFF: Generate state, PKCE verifier/challenge, OIDC nonce if needed
+    BFF-->>U: 302 to /authorize (openid + hr.profile.read)
     U->>AS: Authorization request
-    AS->>AS: Xác minh client, redirect, scopes, resource, tenant
-    AS->>U: Login/SSO; consent UI nếu chính sách yêu cầu
-    AS->>AS: Quyết định grant theo user + pre-authorized policy
+    AS->>AS: Verify client, redirect, scopes, resource, tenant
+    AS->>U: Login/SSO; consent UI if policy requires
+    AS->>AS: Decide grant per user + pre-authorized policy
     AS-->>U: Redirect code + state
     U->>BFF: Callback code + state
-    BFF->>BFF: Verify state/issuer; lấy đúng PKCE verifier
+    BFF->>BFF: Verify state/issuer; retrieve exact PKCE verifier
     BFF->>AS: POST /token: code + verifier + client authentication
-    AS-->>BFF: ID token + AT (RT chỉ nếu được cấp)
-    BFF->>BFF: Verify ID token, tạo session an toàn
+    AS-->>BFF: ID token + AT (RT only if granted)
+    BFF->>BFF: Verify ID token, establish secure session
     BFF->>RS: GET /profiles/me + AT aud=hr-api
     RS->>RS: Verify token, scope, tenant, ownership
-    RS-->>BFF: Hồ sơ Alice được phép
+    RS-->>BFF: Alice's authorized profile
 ~~~
 
-**Chú ý:** Luồng trên có OIDC RP và API RS. Tùy OP/AS, access token phục vụ `/userinfo` và token dành cho `hr-api` có thể khác nhau. Phải thiết kế **resource/audience issuance** rõ, không mặc định một access token dùng được tại mọi API hoặc UserInfo.
+**Note:** This flow involves both an OIDC RP and an API RS. Depending on the OP/AS, access tokens for `/userinfo` and tokens for `hr-api` may differ. Design **resource/audience issuance** explicitly; never assume one access token works across every API and UserInfo.
 
-### 6.1. Authorization request
+### 6.1. Authorization Request
 
 ~~~http
 GET /oauth2/authorize?response_type=code&client_id=employee-portal&redirect_uri=https%3A%2F%2Fportal.example.test%2Flogin%2Foauth2%2Fcode%2Fcompany&scope=openid%20hr.profile.read&state=<random-state>&nonce=<random-nonce>&code_challenge=<s256-challenge>&code_challenge_method=S256 HTTP/1.1
 Host: auth.example.test
 ~~~
 
-Các tham số là ví dụ:
+Parameters are illustrative:
 
-- `openid`: yêu cầu OIDC authentication; **không** là quyền đọc hồ sơ nhân sự.
-- `hr.profile.read`: OAuth API scope theo policy của `hr-api`.
-- `state`: ràng buộc callback với authorization transaction/CSRF defense.
-- `nonce`: ràng buộc ID token với authentication transaction khi dùng/được yêu cầu.
-- `code_challenge` + `S256`: ràng buộc authorization code redemption với PKCE verifier.
-- `client_id`, `redirect_uri`: phải khớp registered first-party client.
+- `openid`: requests OIDC authentication; **not** permission to read HR profiles.
+- `hr.profile.read`: OAuth API scope per `hr-api` policy.
+- `state`: binds callback to authorization transaction/CSRF defense.
+- `nonce`: binds ID token to authentication transaction when used/required.
+- `code_challenge` + `S256`: binds authorization code redemption to PKCE verifier.
+- `client_id`, `redirect_uri`: must match the registered first-party client.
 
-Nếu AS hỗ trợ Resource Indicators (RFC 8707), RP có thể gửi thêm `resource=https://hr.example.test/`. Resource request vẫn phải qua **client/resource allowlist và user policy**, không tự cấp audience từ URL bất kỳ.
+If the AS supports Resource Indicators (RFC 8707), the RP can add `resource=https://hr.example.test/`. Resource requests still go through the **client/resource allowlist and user policy**, never auto-granting audiences from arbitrary URLs.
 
-### 6.2. AS quyết định có hiện consent UI không
+### 6.2. AS Decides Whether to Show Consent UI
 
-Giả sử AS lưu chính sách:
+Suppose the AS holds the policy:
 
 ~~~text
 registeredClient = employee-portal
@@ -284,9 +284,9 @@ consentUiPolicy  = PREAUTHORIZED_FOR_BASELINE
 stepUpPolicy     = require on sensitive scope/action
 ~~~
 
-Nếu Alice thuộc tenant A và request nằm trong baseline, AS có thể xử lý mà không hiện lại consent UI. Nếu request chứa `payroll.export`, policy phải **từ chối hoặc áp quy trình ủy quyền bổ sung**; không đưa scope đó vào token chỉ vì portal đã được gắn nhãn first-party.
+If Alice belongs to tenant A and the request stays within the baseline, the AS can process without re-showing consent UI. If the request includes `payroll.export`, policy must **deny or invoke an additional authorization workflow**; never place that scope into the token merely because the portal is flagged first-party.
 
-### 6.3. Token request vẫn cần PKCE và client binding
+### 6.3. Token Requests Still Require PKCE and Client Binding
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -297,11 +297,11 @@ Authorization: Basic <registered-confidential-client-auth>
 grant_type=authorization_code&code=<one-time-code>&redirect_uri=https%3A%2F%2Fportal.example.test%2Flogin%2Foauth2%2Fcode%2Fcompany&code_verifier=<original-pkce-verifier>
 ~~~
 
-Header Basic chỉ minh họa client đã được đăng ký dùng `client_secret_basic`; AS cũng có thể hỗ trợ `private_key_jwt` hoặc mTLS. Đối với **public first-party client** (SPA/native), không dùng client secret nhúng làm bí mật; client phải tuân thủ public-client PKCE và redirect requirements.
+The Basic header merely illustrates a client registered for `client_secret_basic`; the AS may also support `private_key_jwt` or mTLS. For **public first-party clients** (SPA/native), do not rely on embedded client secrets; clients must comply with public-client PKCE and redirect rules.
 
-Việc pre-authorize scope **không biến authorization code thành token dùng nhiều lần**, không cho phép bỏ redirect/client binding hay tái sử dụng verifier. Single-use code phải được AS tiêu thụ nguyên tử.
+Pre-authorizing scopes **does not turn an authorization code into a multi-use token**, nor permit skipping redirect/client binding or reusing verifiers. Single-use codes must be atomically consumed by the AS.
 
-### 6.4. Token response không phải phiếu miễn quyền
+### 6.4. Token Responses Are Not Blank Checks
 
 ~~~json
 {
@@ -313,7 +313,7 @@ Việc pre-authorize scope **không biến authorization code thành token dùng
 }
 ~~~
 
-Nếu AT là JWT:
+If the AT is a JWT:
 
 ~~~json
 {
@@ -326,59 +326,59 @@ Nếu AT là JWT:
 }
 ~~~
 
-Đây là payload minh họa, **không phải JWT có chữ ký thật**; những timestamp chỉ để học. `hr-api` phải xác minh token profile, chữ ký/issuer, audience `hr-api`, thời hạn, scope và object/tenant ACL. Một AT đúng `hr.profile.read` cũng không cho Alice xem hồ sơ của Bob.
+This is an illustrative payload, **not a genuinely signed JWT**; timestamps are for study only. `hr-api` must verify token profile, signature/issuer, audience `hr-api`, expiration, scope, and object/tenant ACLs. Even a valid AT with `hr.profile.read` does not let Alice read Bob's profile.
 
-## 7. First-party consent theo loại client
+## 7. First-Party Consent by Client Type
 
-### 7.1. Backend/BFF confidential client
+### 7.1. Backend/BFF Confidential Client
 
-Đây là kiến trúc phù hợp khi ứng dụng first-party có backend đáng tin và muốn **giữ access/refresh token ngoài JavaScript browser**. BFF:
+This architecture fits when a first-party app has a trusted backend and wants to **keep access/refresh tokens out of browser JavaScript**. The BFF:
 
-1. Tạo PKCE transaction và giữ `code_verifier` phía server.
-2. Dẫn browser đến OP/AS và nhận callback đúng redirect.
-3. Đổi code tại token endpoint bằng client authentication đã đăng ký.
-4. Lưu AT/RT trong protected server-side token store, browser dùng application session cookie.
-5. Gọi API bằng AT dành cho đúng audience và scope, kiểm tra domain authorization.
+1. Creates the PKCE transaction and keeps `code_verifier` server-side.
+2. Sends the browser to the OP/AS and receives the callback at the exact redirect.
+3. Exchanges the code at the token endpoint with registered client authentication.
+4. Stores AT/RT in a protected server-side token store while the browser uses an application session cookie.
+5. Calls APIs with ATs carrying the right audience and scope, enforcing domain authorization.
 
-Không mặc định bỏ consent UI chỉ vì BFF có thể giữ secret. Consent là chính sách client/user/resource; confidential authentication chỉ chứng minh **client**.
+Do not automatically skip consent UI just because a BFF can hold a secret. Consent is a client/user/resource policy; confidential authentication proves only the **client**.
 
-### 7.2. SPA first-party vẫn là public client
+### 7.2. First-Party SPAs Remain Public Clients
 
-SPA của cùng công ty có thể được pre-authorized baseline scopes, nhưng:
+A company SPA can be pre-authorized for baseline scopes, yet:
 
-- `client_secret` hardcode trong JS không phải bí mật.
-- Authorization Code + PKCE và kiểm tra `state`/issuer/nonce (OIDC) vẫn cần.
-- JavaScript độc hại do XSS có thể lấy token/verifier hoặc gửi request trong phiên.
-- RT cho browser cần chính sách bảo vệ, rotation/sender constraint, expiry/revocation; cân nhắc BFF nếu rủi ro cao.
-- AS không được chỉ dựa vào `Origin` hay CORS để cấp quyền API: non-browser callers không bị browser CORS enforcement.
+- A hardcoded `client_secret` in JS is not confidential.
+- Authorization Code + PKCE and checking `state`/issuer/nonce (OIDC) remain required.
+- Malicious JS via XSS can steal tokens/verifiers or send in-session requests.
+- Browser RTs require protection, rotation/sender constraints, and expiry/revocation policies; consider BFF if risk is high.
+- The AS must not rely solely on `Origin` or CORS to authorize APIs: non-browser callers ignore browser CORS enforcement.
 
-Consent UI có thể ít xuất hiện, nhưng **security requirements đối với public client không hề giảm**.
+Consent UI may appear less often, yet **security requirements for public clients do not shrink**.
 
-### 7.3. Mobile/native first-party
+### 7.3. First-Party Mobile/Native Apps
 
-Ứng dụng iOS/Android chính thức thường dùng **Authorization Code + PKCE qua external user-agent** theo RFC 8252, không nhúng static secret hoặc embedded webview thu mật khẩu. Vì app chạy trên thiết bị của người dùng, các rủi ro như app giả, redirect URI hijack, backup/token extraction vẫn tồn tại.
+Official iOS/Android apps typically use **Authorization Code + PKCE via an external user-agent** per RFC 8252, avoiding embedded static secrets or embedded webviews that harvest passwords. Because apps run on user devices, risks like spoofed apps, redirect URI hijacking, and backup/token extraction persist.
 
-Nếu AS chọn bỏ consent UI cho `mobile-employee-app`, vẫn phải giới hạn scopes/redirects/issuer, bảo vệ credential và cho user biết quyền truy cập nhạy cảm theo policy. App ownership khác **device attestation**; không suy app luôn là phiên bản chính hãng chỉ từ `client_id`.
+Even if the AS omits consent UI for `mobile-employee-app`, it must still constrain scopes/redirects/issuer, protect credentials, and inform users of sensitive access per policy. App ownership differs from **device attestation**; never assume an app is a genuine release based on `client_id` alone.
 
-### 7.4. Machine-to-machine first-party
+### 7.4. First-Party Machine-to-Machine
 
-Job `inventory-sync` dùng **Client Credentials** để gọi `inventory-api` bằng quyền **của service**. Không có Alice đang consent tại browser trong grant này. AS phải kiểm tra workload/client authentication, scopes và audience; RS kiểm tra service principal/domain policy.
+Job `inventory-sync` uses **Client Credentials** to call `inventory-api` using **service** permissions. No Alice is consenting in a browser during that grant. The AS must verify workload/client authentication, scopes, and audience; the RS checks service principal/domain policy.
 
-**Sai lầm:** scheduler tự lấy `client_credentials` token `users.admin` rồi đọc mọi dữ liệu do một user yêu cầu, với lập luận “service cùng công ty là first-party”. Nếu thao tác **thay mặt user**, phải kiểm tra quyền user/actor hoặc dùng delegation/token exchange theo policy, không nâng quyền bằng app-only token.
+**Mistake:** a scheduler obtains a `client_credentials` token with `users.admin` and reads any user's requested data, arguing "the internal service is first-party". If acting **on behalf of a user**, check user/actor permissions or use policy-governed delegation/token exchange rather than escalating via app-only tokens.
 
-### 7.5. Đối tác tích hợp không trở thành first-party chỉ vì dùng SSO chung
+### 7.5. Integrated Partners Do Not Become First-Party by Sharing SSO
 
-Một partner app có thể đăng nhập qua cùng OP, cùng tenant hoặc cùng tên miền liên kết, nhưng vẫn do pháp nhân khác quản trị và có data handling khác. **Tách client registrations, owners, scopes, consent policies và audit**; không dùng thuộc tính “đăng nhập được bằng SSO công ty” làm tiêu chí duy nhất để bỏ consent cho partner.
+A partner app may log in via the same OP, tenant, or federated domain, yet still be governed by another legal entity with different data handling. **Separate client registrations, owners, scopes, consent policies, and audits**; never use "can log in with corporate SSO" as the sole criterion to skip partner consent.
 
-## 8. Scope, consent, audience và domain permission phải tách lớp
+## 8. Scope, Consent, Audience, and Domain Permissions Must Stay Layered
 
-Xét `employee-portal` yêu cầu:
+Consider `employee-portal` requesting:
 
 ~~~text
 requested: openid hr.profile.read hr.profile.write payroll.export
 ~~~
 
-Trong chính sách:
+Under policy:
 
 ~~~text
 registered client allowed: openid hr.profile.read hr.profile.write
@@ -388,96 +388,96 @@ sensitive operation:       payroll.export requires special admin policy
 resource binding:          hr-api, not payroll-api
 ~~~
 
-AS không được cấp `payroll.export`. Đối với `hr.profile.write`, AS có thể yêu cầu thêm approval/step-up/interaction hoặc từ chối theo policy. Đối với `hr.profile.read`, AS có thể dùng pre-authorization. RS vẫn kiểm tra **profile ID** và **trường được sửa**, không chỉ xem token scope.
+The AS must withhold `payroll.export`. For `hr.profile.write`, the AS may require extra approval/step-up/interaction or deny per policy. For `hr.profile.read`, the AS may apply pre-authorization. The RS still checks **profile ID** and **editable fields**, not merely the token scope.
 
-### 8.1. Bảng quyết định cấp scope
+### 8.1. Scope Issuance Decision Table
 
-| Request | Client allowlist? | Pre-authorized? | User/domain? | Kết luận |
+| Request | Client Allowlist? | Pre-Authorized? | User/Domain? | Conclusion |
 | --- | --- | --- | --- | --- |
-| `openid` | Có | Có thể | User authentication theo OIDC | Login được nếu OP/flow hợp lệ |
-| `hr.profile.read` | Có | Có | Alice chỉ được đọc hồ sơ mình | AT có thể được cấp, RS check object |
-| `hr.profile.write` | Có | Không baseline | User được sửa một số trường | AS có thể cần approval mới, RS chặn fields không được sửa |
-| `payroll.export` | Không | Không | Alice không là payroll admin | Không được cấp |
-| `crm.customers.read` ở audience khác | Không | Không | Không thuộc grant | Không được cấp |
-| `offline_access` không được đăng ký | Không | Không | Consent chưa có | Không được tự cấp RT |
+| `openid` | Yes | Possibly | User auth per OIDC | Login allowed if OP/flow valid |
+| `hr.profile.read` | Yes | Yes | Alice may read only her profile | AT may be issued; RS checks object |
+| `hr.profile.write` | Yes | Not baseline | User may edit certain fields | AS may require fresh approval; RS blocks forbidden fields |
+| `payroll.export` | No | No | Alice is not payroll admin | Not granted |
+| `crm.customers.read` on another audience | No | No | Outside grant | Not granted |
+| Unregistered `offline_access` | No | No | No consent | Must not auto-issue RT |
 
-### 8.2. API scopes không phải OIDC scopes
+### 8.2. API Scopes Are Not OIDC Scopes
 
-`openid` yêu cầu xác thực user; `profile`/`email` xin nhóm claims; `hr.profile.read` là quyền API theo hợp đồng tổ chức. Chỉ vì một first-party RP đã có `openid profile` không có nghĩa nó có scope nghiệp vụ `hr.profile.read`.
+`openid` requests user authentication; `profile`/`email` request claim sets; `hr.profile.read` is an organizational API permission. Just because a first-party RP received `openid profile` does not give it the business scope `hr.profile.read`.
 
-Tương tự `email_verified=true` hoặc claim `groups` trong ID token **không** tự cấp quyền đọc bảng lương. Cần ánh xạ roles/tenant từ nguồn được xác minh và kiểm tra object-level authorization.
+Similarly, `email_verified=true` or a `groups` claim in an ID token **does not** automatically authorize reading payroll. Map roles/tenants from verified sources and enforce object-level authorization.
 
-### 8.3. Audience độc lập với mức độ first-party
+### 8.3. Audience Independence from First-Party Status
 
-Một token `aud=hr-api` không được gửi tới `payroll-api`. Bỏ audience validation trong hệ thống “toàn API nội bộ” có thể gây **cross-resource token substitution/confused deputy**. Nếu backend cần gọi downstream thay user, thiết kế token exchange/OBO (RFC 8693) với subject/actor/resource policy, hoặc app-only grant riêng cho tác vụ hệ thống đã được phép.
+A token with `aud=hr-api` must never be forwarded to `payroll-api`. Skipping audience validation in an "all internal APIs" system risks **cross-resource token substitution/confused deputy** attacks. When a backend calls downstream on a user's behalf, design token exchange/OBO (RFC 8693) with subject/actor/resource policies, or a separate authorized app-only grant for permitted system tasks.
 
-### 8.4. Multi-tenant phải chặn cross-tenant grant inheritance
+### 8.4. Multi-Tenant Systems Must Block Cross-Tenant Grant Inheritance
 
-Một partner vận hành multi-tenant platform có thể đăng ký client cùng ID (hoặc các registrations tương tự) tại tenant A và tenant B. Consent/approval tại A **không tự áp cho B**:
+A partner operating a multi-tenant platform may register clients with the same ID (or similar registrations) in tenant A and tenant B. Consent/approval in A **does not carry over to B**:
 
 ~~~text
 tenant=company-a, principal=alice, client=portal, scope=hr.read
-→ Không tương đương
+→ Not equivalent to
 tenant=company-b, principal=bob, client=portal, scope=hr.read
 ~~~
 
-Khóa approval và policy cần phân biệt tổ chức, client registration, principal hoặc service context, resource, scopes và policy version. Không ghi một cờ `consent=true` toàn cục theo client_id.
+Approval and policy keys must distinguish organization, client registration, principal or service context, resource, scopes, and policy version. Never record a global `consent=true` flag keyed only by `client_id`.
 
-## 9. OpenID Connect `openid`, claims và offline access với first-party
+## 9. OpenID Connect `openid`, Claims, and Offline Access with First-Party
 
-First-party OIDC login có thể yêu cầu:
+First-party OIDC login may request:
 
 ~~~text
 scope=openid profile email
 ~~~
 
-Trong đó:
+Where:
 
-- `openid` là scope bắt buộc của **OIDC Authentication Request**.
-- `profile` và `email` xin những nhóm end-user claims; OP có thể không cung cấp tất cả.
-- `address`, `phone` có thể xin thêm data nhưng cần mục đích/consent/privacy policy phù hợp.
-- `offline_access` xin khả năng truy cập khi end-user không hiện diện, thường có liên hệ với refresh token và quy tắc consent riêng.
+- `openid` is the mandatory scope of an **OIDC Authentication Request**.
+- `profile` and `email` request end-user claim groups; the OP need not supply all of them.
+- `address` and `phone` can request extra data yet require appropriate purpose/consent/privacy policies.
+- `offline_access` requests access when the end user is absent, typically linked to refresh tokens and separate consent rules.
 
-### 9.1. ID token dành cho RP, AT dành cho resource server
+### 9.1. ID Tokens Are for the RP, ATs Are for the Resource Server
 
-ID token thường có `aud=employee-portal`, còn AT phục vụ `hr-api` có `aud=hr-api`. Một RS không được nhận ID token làm API credential chỉ vì cả hai do cùng OP ký.
+ID tokens typically carry `aud=employee-portal`, whereas ATs for `hr-api` carry `aud=hr-api`. An RS must never accept an ID token as an API credential merely because the same OP signed both.
 
-OP có thể trả user claims ở ID token hoặc qua **UserInfo Endpoint** theo flow/policy. Nếu RP lấy UserInfo, nó phải xác minh `sub` trong UserInfo Response **khớp chính xác ID token `sub`**. Không dùng email làm khóa định danh bất biến; nên dùng cặp **`(iss, sub)`** khi mapping external identity.
+The OP may return user claims in the ID token or via the **UserInfo Endpoint** per flow/policy. If the RP calls UserInfo, it must verify that `sub` in the UserInfo Response **matches the ID token `sub` exactly**. Never use email as an immutable identity key; use the **`(iss, sub)`** pair for external identity mapping.
 
-### 9.2. First-party `offline_access` cần đánh giá riêng
+### 9.2. First-Party `offline_access` Needs Independent Evaluation
 
-Trong OIDC Core, `offline_access` không mặc nhiên được cấp chỉ vì app thuộc cùng tổ chức. OP phải có cơ sở consent phù hợp cho offline access và áp quy tắc request/response type của OIDC; trong các điều kiện thông thường, `prompt=consent` được sử dụng khi xin offline access nếu không có điều kiện khác cho phép xử lý yêu cầu. **Không được hiểu pre-authorized baseline scopes là giấy phép chung để cấp RT vô hạn cho mọi first-party client.**
+In OIDC Core, `offline_access` is not implicitly granted just because an app is internal. The OP must hold an appropriate consent basis for offline access and enforce OIDC request/response-type rules; under standard conditions, `prompt=consent` is used when requesting offline access unless other criteria allow processing the request. **Never treat pre-authorized baseline scopes as a blanket license to issue unlimited RTs to every first-party client.**
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /oauth2/authorize?response_type=code&client_id=employee-portal&scope=openid%20offline_access%20hr.profile.read&prompt=consent&state=<random-state>&code_challenge=<s256-challenge>&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fportal.example.test%2Fcallback HTTP/1.1
 Host: auth.example.test
 ~~~
 
-`prompt=consent` là yêu cầu tương tác; **không chứng minh** user đã approve. Client registration, OP policy, consent, RT rotation/sender constraint và TTL còn quyết định RT có được cấp hay không. Hành động offline như đồng bộ hồ sơ phải dừng theo revocation/user disable policy khi yêu cầu.
+`prompt=consent` is an interaction request; **it does not prove** the user approved. Client registration, OP policy, consent, RT rotation/sender constraint, and TTL determine whether an RT is issued. Offline operations like profile syncing must halt upon revocation or user disablement per policy.
 
-### 9.3. Không tự nâng scope khi refresh
+### 9.3. Never Escalate Scopes on Refresh
 
-RT được cấp dưới grant `hr.profile.read` không cho phép client tự gửi refresh request xin `payroll.export`. AS phải giới hạn scope trong grant và client/user policy; refresh-token rotation/reuse detection và sender constraint (khi có) giải quyết **credential replay**, không tự thêm quyền.
+An RT issued under an `hr.profile.read` grant must not allow the client to send a refresh request asking for `payroll.export`. The AS must constrain scopes to the grant and client/user policy; refresh-token rotation/reuse detection and sender constraints (where present) address **credential replay**, never adding permissions.
 
-### 9.4. Consent cho contact claims không thay quyền xử lý PII
+### 9.4. Consent for Contact Claims Does Not Replace PII Processing Rights
 
-Ví dụ RP xin `openid email` để hiển thị địa chỉ email. Việc `email` xuất hiện và `email_verified=true` không tự cho phép công ty chia sẻ nó cho bên thứ ba, gửi quảng cáo hay giữ vô hạn. Cần policy về **mục đích, tối thiểu hóa, retention, thông báo/consent phù hợp và quyền rút lại**, độc lập với kỹ thuật scope issuance.
+Suppose an RP requests `openid email` to display the user's email address. Receiving `email` and `email_verified=true` does not automatically permit sharing it with third parties, sending marketing emails, or retaining it indefinitely. Policies covering **purpose, minimization, retention, and appropriate notices/consent/withdrawal** remain required independently of scope issuance mechanics.
 
-## 10. Mô hình policy và consent record có thể kiểm toán
+## 10. Auditable Policy and Consent Record Models
 
-Không nên lưu duy nhất:
+Never store solely:
 
 ~~~json
 {"client_id":"employee-portal","consent":true}
 ~~~
 
-Record này không cho biết ai đã quyết định, phạm vi nào, tenant và resource nào, có hết hạn hoặc bị rút quyền hay không. Với first-party, **cơ sở pre-authorization** cần có nguồn quản trị và phiên bản; với user consent, dữ liệu approval cần gắn vào principal/grant đúng ngữ cảnh.
+This record fails to show who decided, which scopes, which tenant and resource, or whether it expired or was revoked. For first-party, **pre-authorization bases** need a governance source and version; for user consent, approval records must bind contextually to the principal/grant.
 
-### 10.1. Policy baseline do tổ chức quản trị
+### 10.1. Organizationally Governed Baseline Policy
 
-Ví dụ **policy nội bộ** (không phải định dạng OAuth hoặc Spring chuẩn):
+Example **internal policy** (not a standard OAuth or Spring format):
 
 ~~~yaml
 policy_id: employee-portal-baseline
@@ -496,9 +496,9 @@ offline_access:
 review_status: APPROVED
 ~~~
 
-Đây là dữ liệu minh họa: các quyết định thật phải được thực thi bởi **AS policy engine, client registration và domain authorization**. `classification` chỉ hợp lệ nếu được cập nhật qua luồng quản trị có quyền, không phải từ query parameter hay header do client gửi.
+This is illustrative data: actual decisions must be enforced by the **AS policy engine, client registration, and domain authorization**. `classification` is valid only when updated via an authorized governance workflow, never from query parameters or client headers.
 
-### 10.2. Consent record với user/admin
+### 10.2. User/Admin Consent Record
 
 ~~~json
 {
@@ -517,11 +517,11 @@ review_status: APPROVED
 }
 ~~~
 
-`approval_source` có thể biểu diễn `USER_INTERACTIVE`, `ADMIN_POLICY` hoặc `PREAUTHORIZED_FIRST_PARTY` tùy mô hình IAM, nhưng **không gán nhãn “user consent” giả** cho quyết định do admin hoặc policy đưa ra. Việc giữ audit phải đáp ứng yêu cầu bảo vệ dữ liệu cá nhân.
+`approval_source` can represent `USER_INTERACTIVE`, `ADMIN_POLICY`, or `PREAUTHORIZED_FIRST_PARTY` depending on the IAM model, yet **never falsely label an admin or policy decision as "user consent"**. Audit retention must comply with personal data protection requirements.
 
-### 10.3. Ranh giới cache và version
+### 10.3. Cache Boundaries and Versioning
 
-Khóa logic đánh giá có thể bao gồm:
+Logical evaluation keys can include:
 
 ~~~text
 issuer
@@ -533,9 +533,9 @@ issuer
 + policy_version
 ~~~
 
-Đây là **gợi ý thiết kế**, không phải khóa bảng cố định. Vấn đề cần ngăn là việc một approval của Alice tại tenant A bị dùng cho Bob ở tenant B hoặc cho một API khác. Khi policy version thay đổi, quyết định cache cần được invalidate/đánh giá lại theo quy tắc đã xác định.
+This is a **design suggestion**, not a rigid table key. The goal is preventing Alice's approval in tenant A from applying to Bob in tenant B or a different API. When `policy_version` changes, cached decisions must be invalidated/re-evaluated under defined rules.
 
-### 10.4. Audit không làm lộ credential
+### 10.4. Auditing Without Leaking Credentials
 
 ~~~text
 event=oauth_authorization_decision
@@ -551,30 +551,30 @@ interaction_required=false
 correlation_id=<opaque-correlation-id>
 ~~~
 
-Không log raw access token, refresh token, authorization code, PKCE verifier, client secret, password hoặc toàn bộ UserInfo PII. Audit cần trả lời **vì sao grant được cấp**, không trở thành kho chứa credential.
+Never log raw access tokens, refresh tokens, authorization codes, PKCE verifiers, client secrets, passwords, or full UserInfo PII. Audits should answer **why a grant was issued**, never becoming a credential dump.
 
-## 11. Consent lifecycle: thay đổi policy, rút quyền và thu hồi token
+## 11. Consent Lifecycle: Policy Changes, Withdrawal, and Token Revocation
 
-First-party pre-authorization và user consent là **những quyết định có vòng đời**, không phải cờ `true` vĩnh viễn.
+First-party pre-authorization and user consent are **decisions with lifecycles**, not permanent `true` flags.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PENDING: New client/scope/resource request
-    PENDING --> APPROVED: User/admin/policy authorization hợp lệ
-    PENDING --> DENIED: User từ chối hoặc policy không cho phép
-    APPROVED --> REEVALUATE: Scope/tenant/owner/risk thay đổi
-    REEVALUATE --> APPROVED: Điều kiện vẫn thỏa
-    REEVALUATE --> DENIED: Điều kiện không còn thỏa
-    APPROVED --> REVOKED: Approval bị rút
-    APPROVED --> EXPIRED: Approval hết hạn theo policy
+    PENDING --> APPROVED: Valid user/admin/policy authorization
+    PENDING --> DENIED: User denies or policy forbids
+    APPROVED --> REEVALUATE: Scope/tenant/owner/risk changes
+    REEVALUATE --> APPROVED: Conditions still hold
+    REEVALUATE --> DENIED: Conditions no longer hold
+    APPROVED --> REVOKED: Approval withdrawn
+    APPROVED --> EXPIRED: Approval expires per policy
     DENIED --> [*]
     REVOKED --> [*]
     EXPIRED --> [*]
 ~~~
 
-Sơ đồ chỉ mô tả **application/AS policy state**, không phải cấu trúc trạng thái bắt buộc trong RFC. Nhiều hệ thống lưu registered client policy, OAuth consent, user session, token grant và AT/RT trong các kho dữ liệu khác nhau.
+This diagram shows **application/AS policy states**, not an RFC-mandated state structure. Many systems keep registered client policies, OAuth consents, user sessions, token grants, and ATs/RTs in separate stores.
 
-### 11.1. Trước khi silent/pre-authorized issuance
+### 11.1. Before Silent/Pre-Authorized Issuance
 
 ~~~text
 require trusted issuer and registered client owner
@@ -591,94 +591,94 @@ else:
     DENY or initiate policy-approved interactive authorization
 ~~~
 
-Một cờ UI không thay thế các điều kiện này. Không chuyển yêu cầu `payroll.admin` thành “first-party baseline” vì client tự thêm scope mới.
+No UI flag replaces these checks. Never turn a `payroll.admin` request into "first-party baseline" just because the client added a new scope.
 
-### 11.2. User rút approval
+### 11.2. User Withdraws Approval
 
-Trong những luồng mà user có quyền rút grant:
+In flows where the user may withdraw a grant:
 
-1. Giao diện cho user xem **client, scopes/resources và thời điểm cấp**, phù hợp data privacy policy.
-2. AS/IAM đánh dấu grant/consent bị rút và chặn phát hành token mới từ grant không còn hợp lệ.
-3. Thu hồi RT hoặc toàn bộ grant bằng RFC 7009/AS revocation mechanism theo khả năng.
-4. Xử lý AT đang sống theo SLA; thông báo ý nghĩa thực tế của việc rút quyền.
-5. Invalidate approval/token caches, ghi audit và phát hiện client tiếp tục thử silent re-grant.
+1. The UI shows the user the **client, scopes/resources, and grant timestamp**, consistent with data privacy policy.
+2. AS/IAM marks the grant/consent withdrawn and blocks issuing new tokens from the invalid grant.
+3. Revoke the RT or entire grant via RFC 7009/AS revocation mechanisms where feasible.
+4. Handle live ATs per SLA; disclose the actual effect of withdrawal.
+5. Invalidate approval/token caches, audit, and monitor for clients attempting repeated silent re-grants.
 
-Nếu baseline first-party là **mandatory organizational policy**, user có thể không có một OAuth user-consent grant độc lập để rút. Hệ thống cần mô tả trung thực quyền và cách quản lý/giải quyết khiếu nại theo quy định, **không thiết kế nút “Rút” giả rồi tự cấp lại ngay**.
+If the first-party baseline is a **mandatory organizational policy**, the user might not hold an independent withdrawable OAuth user-consent grant. The system must describe rights and dispute/complaint channels honestly, **never building a fake "Withdraw" button that immediately re-grants silently**.
 
-### 11.3. Logout khác consent withdrawal
+### 11.3. Logout Differs from Consent Withdrawal
 
-| Sự kiện | Tác động thường có | Không tự bảo đảm |
+| Event | Typical Effect | What It Does Not Automatically Guarantee |
 | --- | --- | --- |
-| **RP logout** | Xóa local app session/token cache | OP session/RT/AT đều bị thu hồi |
-| **OP logout** | Kết thúc phiên xác thực OP theo profile | Mọi OAuth consent/grant mất hiệu lực |
-| **Withdraw consent/grant** | AS không cấp token mới theo grant bị rút | JWT AT còn hạn lập tức bị RS chặn |
-| **Revoke RT** | RT không dùng để xin AT mới được | AT đang sống tự động hết hạn |
-| **Disable user/client** | Nguồn principal hoặc registration không còn hợp lệ | RS kiểm tra trạng thái tức thì khi chỉ verify JWT offline |
+| **RP logout** | Clears local app session/token cache | OP session/RT/AT all revoked |
+| **OP logout** | Ends OP authentication session per profile | All OAuth consents/grants invalidated |
+| **Withdraw consent/grant** | AS issues no new tokens under withdrawn grant | Unexpired JWT AT immediately blocked by RS |
+| **Revoke RT** | RT cannot mint new ATs | Live AT expires automatically |
+| **Disable user/client** | Principal or registration invalid | Immediate status check at RS doing offline JWT verification |
 
-### 11.4. JWT và opaque token khi đổi quyền
+### 11.4. JWT vs. Opaque Tokens When Permissions Change
 
-Với **JWT AT** xác minh offline, AS thu hồi consent tại `T1` không nhất thiết làm token đã cấp tại `T0` bị chặn trước `exp`. RS cần denylist/state-check hoặc domain ACL nếu SLA yêu cầu thu hồi tức thì.
+With offline-verified **JWT ATs**, the AS revoking consent at `T1` does not necessarily block tokens issued at `T0` before `exp`. The RS needs a denylist/state-check or domain ACL if the SLA demands immediate revocation.
 
-Với **opaque AT**, RS introspect ở AS có thể nhận `active=false`, nhưng cache `active=true` còn gây trễ. Khi introspection timeout, không được fail open cho token chưa được xác minh. Thiết kế freshness/cache theo mức độ nhạy cảm và SLA.
+With **opaque ATs**, the RS introspecting at the AS receives `active=false`, yet an `active=true` cache can still cause delay. On introspection timeout, never fail open for an unverified token. Design freshness/caching around sensitivity and SLAs.
 
-### 11.5. Refresh token sau first-party consent
+### 11.5. Refresh Tokens After First-Party Consent
 
-Không mặc định cấp RT vô hạn chỉ vì first-party. Nếu AS cấp RT, áp lifetime, rotation/sender constraint, reuse detection, thu hồi, user/client/tenant policy khi refresh và single-flight tránh race đa tab/Pod. **Consent withdrawal hoặc client policy change không được bị bỏ qua chỉ vì RT còn đúng về mặt mã hóa.**
+Never default to unlimited RTs merely for first-party apps. If the AS issues RTs, enforce lifetimes, rotation/sender constraints, reuse detection, revocation, user/client/tenant policy checks on refresh, and single-flight controls preventing multi-tab/pod races. **Consent withdrawal or client policy changes must never be ignored just because an RT remains cryptographically valid.**
 
-## 12. Threat model: khi first-party trở thành lối tắt tăng quyền
+## 12. Threat Model: When First-Party Becomes a Privilege Escalation Shortcut
 
-### 12.1. Giả mạo thuộc tính first-party
+### 12.1. Spoofing the First-Party Attribute
 
 ~~~http
 GET /authorize?client_id=unknown-app&scope=payroll.admin&first_party=true HTTP/1.1
 Host: auth.example.test
 ~~~
 
-Nếu AS tin `first_party=true` do caller cung cấp, attacker có thể bypass UI/approval. Chỉ tin **server-side registered client classification** đã được phê duyệt. Cùng tên hiển thị hoặc email đăng ký không đủ để một client trở thành first-party.
+If the AS trusts caller-supplied `first_party=true`, attackers bypass UI/approvals. Trust only **server-side registered client classifications** that have been formally approved. Matching display names or registration emails are insufficient to designate a client as first-party.
 
-### 12.2. Dynamic client registration và tên gần giống
+### 12.2. Dynamic Client Registration and Lookalike Names
 
-Attacker self-register client tên `Employee Portal` với redirect URL attacker. Nếu policy first-party khớp theo display name thay vì immutable registration/owner, AS có thể preapprove scopes cho client giả.
+An attacker self-registers a client named `Employee Portal` with an attacker redirect URL. If first-party policy matches on display name rather than immutable registration/owner, the AS may pre-approve scopes for the fake client.
 
-Phòng vệ: tách **quyền tạo trusted first-party registrations** khỏi self-service registrations, xác minh domain/owner, exact redirect allowlist, client authentication, scopes, resource grants và review theo phiên bản.
+Defenses: separate **authority to create trusted first-party registrations** from self-service registrations, verify domain/owner, enforce exact redirect allowlists, client authentication, scopes, resource grants, and versioned reviews.
 
-### 12.3. Redirect URI takeover và code interception
+### 12.3. Redirect URI Takeover and Code Interception
 
-Một first-party client dùng wildcard redirect `https://*.example.test/callback`; attacker chiếm subdomain cũ và lấy code. Nếu vì trusted client mà tắt PKCE, nguy cơ càng tăng. Dùng strict redirect registration, Authorization Code + PKCE S256, `state`/issuer binding, client auth khi confidential và TLS.
+A first-party client uses a wildcard redirect `https://*.example.test/callback`; an attacker claims a dangling subdomain and captures the code. If PKCE was disabled because "it's a trusted client", the risk escalates. Enforce strict redirect registration, Authorization Code + PKCE S256, `state`/issuer binding, client auth for confidential clients, and TLS.
 
-### 12.4. Silent consent laundering
+### 12.4. Silent Consent Laundering
 
-Ứng dụng baseline `hr.profile.read` trong bản cập nhật âm thầm xin `payroll.export`. Nếu AS chỉ thấy “client first-party” rồi cấp, user đã bị mở rộng quyền mà không có review hay approval. Phòng vệ: allowlist theo **scope/resource/policy version**, sensitive scopes yêu cầu review/interaction hoặc bị từ chối.
+An app with baseline `hr.profile.read` silently requests `payroll.export` in a new release. If the AS simply checks "first-party client" and issues it, user rights expand without review or approval. Defenses: allowlists by **scope/resource/policy version**, requiring review/interaction or denial for sensitive scopes.
 
-### 12.5. Cross-tenant grant reuse
+### 12.5. Cross-Tenant Grant Reuse
 
-Approval tại tenant A không được dùng cho tenant B, kể cả client dùng cùng `client_id`. Consent cache phải phân biệt tenant, principal, issuer, resource, scopes và registration; RS phải kiểm tra object tenant từ dữ liệu đáng tin.
+Approval in tenant A must not apply in tenant B, even if the client shares the same `client_id`. Consent caches must distinguish tenant, principal, issuer, resource, scopes, and registration; the RS must enforce object tenant from trusted data.
 
-### 12.6. Cross-resource confused deputy
+### 12.6. Cross-Resource Confused Deputy
 
-Token `aud=hr-api` được chuyển sang `payroll-api` vì cả hai dùng cùng issuer/JWKS. Nếu payroll chỉ verify signature, token substitution có thể dẫn đến truy cập trái quyền. Mỗi RS kiểm tra expected `aud` và domain policy. Khi cần downstream delegation, dùng token exchange/OBO với actor/subject policy được AS phê duyệt.
+A token with `aud=hr-api` is forwarded to `payroll-api` because both share the same issuer/JWKS. If payroll verifies only signature, token substitution enables unauthorized access. Every RS checks expected `aud` and domain policy. For downstream delegation, use AS-approved token exchange/OBO with actor/subject policies.
 
-### 12.7. App-only token thay user authorization
+### 12.7. App-Only Tokens Replacing User Authorization
 
-Backend có `payments.admin` từ Client Credentials và dùng nó để refund do Alice yêu cầu, bất kể Alice không có quyền. Đây là **confused deputy**: app-only authority bị dùng thay delegated user permission. Phải kiểm tra domain rights của Alice hoặc dùng grant delegation phù hợp, không fallback sang service token quyền cao.
+A backend obtains `payments.admin` via Client Credentials and uses it to process a refund requested by Alice, regardless of whether Alice has permission. This is a **confused deputy**: app-only authority substituting for delegated user permissions. Verify Alice's domain rights or use appropriate delegation grants, never falling back to privileged service tokens.
 
-### 12.8. Consent UI giả và quyền riêng tư
+### 12.8. Fake Consent UI Bypass and Privacy Violations
 
-Một ứng dụng quảng bá “first-party nên không cần consent” nhưng chia sẻ PII với đối tác không được nêu trong mục đích ban đầu. OAuth UI suppression **không thay** privacy assessment, notice, data minimization, retention và quyền user theo pháp luật áp dụng. Không tự tuyên bố legal compliance từ một cờ OAuth.
+An app claims "we're first-party so consent isn't needed" yet shares PII with partners undisclosed in the original purpose. Suppressing OAuth UI **does not replace** privacy assessments, notices, data minimization, retention, and user rights under applicable laws. Never claim legal compliance from an OAuth flag.
 
-### 12.9. Bearer token theft dù consent đã đúng
+### 12.9. Bearer Token Theft Despite Valid Consent
 
-Token có thể lộ qua XSS/browser storage, APM, proxy logs hoặc redirect; attacker có thể replay AT còn hạn. Dùng TLS, hạn chế log, server-side token store/BFF khi thích hợp, AT TTL, RT rotation/revocation và DPoP/mTLS binding khi risk yêu cầu. PKCE bảo vệ **code redemption**, không chặn mọi replay sau issuance.
+Tokens can leak via XSS/browser storage, APM, proxy logs, or redirects; attackers can replay unexpired ATs. Use TLS, log redaction, server-side token stores/BFFs where suitable, short AT TTLs, RT rotation/revocation, and DPoP/mTLS binding when risk warrants. PKCE protects **code redemption**, not all post-issuance replay.
 
-### 12.10. Denied consent không được đổi grant để lách
+### 12.10. Switching Grants to Circumvent Denied Consent
 
-AS trả `access_denied` hoặc `consent_required`; client chuyển sang `client_credentials` quyền admin để vẫn đọc dữ liệu user. Đây là việc **đổi nguồn quyền để bypass quyết định**, không phải error recovery hợp lệ. Client phải từ chối hoặc bắt đầu authorization flow được phê duyệt.
+The AS returns `access_denied` or `consent_required`; the client falls back to an admin-privileged `client_credentials` flow to read user data anyway. This is **grant switching to bypass a decision**, not valid error recovery. The client must accept denial or initiate an approved authorization flow.
 
-## 13. Java/Spring Authorization Server: giới hạn của `requireAuthorizationConsent(false)`
+## 13. Java/Spring Authorization Server: Limits of `requireAuthorizationConsent(false)`
 
-Spring Authorization Server cung cấp registered client settings để kiểm soát có yêu cầu **authorization consent UI** hay không. Ví dụ sau minh họa **web backend first-party** đã được IAM owner phê duyệt với baseline `openid` + `hr.profile.read`. Không sử dụng nó như một cơ chế gắn trusted flag cho mọi client hoặc mọi resource.
+Spring Authorization Server exposes registered client settings controlling whether **authorization consent UI** is required. The following example illustrates a **first-party web backend** approved by the IAM owner with baseline `openid` + `hr.profile.read`. Never use it as a mechanism to attach a blanket trusted flag to arbitrary clients or resources.
 
-### 13.1. RegisteredClient first-party
+### 13.1. First-Party `RegisteredClient`
 
 ~~~java
 import java.time.Duration;
@@ -724,24 +724,24 @@ class EmployeePortalClientRegistration {
 }
 ~~~
 
-Đây là snippet minh họa API **Spring Authorization Server các phiên bản hỗ trợ**; để chạy cần dependency/import và AS configuration thực tế. Những TTL 5 phút/8 giờ là **giá trị giả định để giảng giải**, không phải khuyến nghị cố định cho mọi tổ chức. `secretFromProtectedStore` là secret runtime được inject từ secret manager; **không hardcode hoặc in vào log**.
+This snippet illustrates the **Spring Authorization Server API in supporting versions**; running it requires dependencies/imports and real AS configuration. The 5-minute/8-hour TTLs are **illustrative teaching values**, not fixed recommendations for every organization. `secretFromProtectedStore` is a runtime secret injected from a secret manager; **never hardcode or print it to logs**.
 
-**Đọc đúng ý nghĩa các settings:**
+**Reading the settings accurately:**
 
-| Cấu hình | Tác dụng | Không có nghĩa |
+| Setting | Effect | What It Does Not Mean |
 | --- | --- | --- |
-| `requireProofKey(true)` | Yêu cầu PKCE trong Authorization Code flow theo hỗ trợ của AS | Bỏ client authentication hoặc redirect validation |
-| `requireAuthorizationConsent(false)` | Không ép UI user consent cho registered client này trong cơ chế chuẩn tương ứng | Client có mọi scope/resource/tenant quyền |
-| `scope(OidcScopes.OPENID)` | Cho đăng ký xin OIDC authentication scope | Có thể dùng ID token làm AT tại `hr-api` |
-| `scope("hr.profile.read")` | Registration cho phép scope này theo policy | Alice được đọc hồ sơ mọi nhân viên |
-| `accessTokenTimeToLive(...)` | TTL AT do AS policy áp vào token phát hành | AT bị revoke ngay khi user logout |
-| `reuseRefreshTokens(false)` | Bật rotation behavior trên refresh token settings tương ứng | Không còn nguy cơ RT replay hay race |
+| `requireProofKey(true)` | Requires PKCE in Authorization Code flow per AS support | Skips client authentication or redirect validation |
+| `requireAuthorizationConsent(false)` | Does not force user consent UI for this registered client under the standard mechanism | Client gets all scopes/resources/tenants |
+| `scope(OidcScopes.OPENID)` | Permits requesting OIDC authentication scope | ID tokens can be used as ATs at `hr-api` |
+| `scope("hr.profile.read")` | Registration allows this scope per policy | Alice can read every employee's profile |
+| `accessTokenTimeToLive(...)` | AT TTL applied by AS policy to issued tokens | AT is immediately revoked upon user logout |
+| `reuseRefreshTokens(false)` | Enables rotation behavior on corresponding refresh token settings | Eliminates RT replay risks or races |
 
-**Quan trọng:** Spring `RegisteredClient` scope allowlist hạn chế những scope client được đăng ký, nhưng **không thay** user entitlement/tenant policy, audience issuance hay pháp lý data consent. Với quyền nhạy cảm, hãy triển khai authorization policy riêng, không chỉ dựa vào `requireAuthorizationConsent(false)`.
+**Important:** Spring `RegisteredClient` scope allowlists constrain which scopes the client is registered for, yet **do not replace** user entitlements/tenant policies, audience issuance, or legal data consent. For sensitive permissions, implement dedicated authorization policies rather than relying solely on `requireAuthorizationConsent(false)`.
 
-### 13.2. Client nhạy cảm hoặc bên thứ ba
+### 13.2. Sensitive or Third-Party Clients
 
-Một registration khác có thể yêu cầu UI:
+Another registration can require UI:
 
 ~~~java
 RegisteredClient thirdParty = RegisteredClient
@@ -761,11 +761,11 @@ RegisteredClient thirdParty = RegisteredClient
         .build();
 ~~~
 
-Đây chỉ minh họa **hai registrations khác chính sách**; không mặc định mọi third-party bắt buộc có popup hoặc mọi first-party được skip. Quyết định phải căn cứ client owner, cấp quyền, loại dữ liệu, user/admin consent, luật áp dụng và risk policy.
+This merely illustrates **two registrations with different policies**; never assume all third-party clients must show a popup or all first-party clients can skip. Decisions must rest on client owner, privilege level, data category, user/admin consent, applicable law, and risk policy.
 
-### 13.3. Consent service là dữ liệu khác client classification
+### 13.3. Consent Service Is Data, Not Client Classification
 
-Spring Authorization Server có abstraction `OAuth2AuthorizationConsentService` để quản lý consent khi cần:
+Spring Authorization Server offers `OAuth2AuthorizationConsentService` to manage consent when needed:
 
 ~~~java
 OAuth2AuthorizationConsent existingConsent =
@@ -778,15 +778,15 @@ if (existingConsent != null) {
             existingConsent.getAuthorities().contains(
                     new SimpleGrantedAuthority(
                             "SCOPE_hr.profile.read"));
-    // Chỉ là một dữ kiện phục vụ policy; không thay tenant/aud/ACL.
+    // Merely one input for policy; does not replace tenant/aud/ACL.
 }
 ~~~
 
-Snippet minh họa các object đã được inject vào cùng context. **Không** hiểu rằng mọi first-party pre-authorized request buộc phải có một bản ghi `OAuth2AuthorizationConsent`: khi UI consent không được yêu cầu, AS có thể dựa trên registration/policy mà không tạo persisted user consent như trong ví dụ. Ngược lại, bản ghi consent tồn tại **không tự** cho phép request sau này vượt scope/audience/policy phiên bản mới.
+This snippet assumes objects are injected in the same context. **Do not** assume every first-party pre-authorized request must have an `OAuth2AuthorizationConsent` record: when consent UI is not required, the AS can rely on registration/policy without creating persisted user consent as above. Conversely, an existing consent record **does not automatically** permit future requests exceeding scopes/audiences/new policy versions.
 
-### 13.4. Policy engine hẹp theo tenant, scope, resource
+### 13.4. Narrow Policy Engine by Tenant, Scope, and Resource
 
-Một evaluator domain Java 17 độc lập, đặt **sau bước AS đã xác minh client/transaction**:
+An independent Java 17 domain evaluator, invoked **after the AS has verified client/transaction**:
 
 ~~~java
 import java.util.Set;
@@ -836,23 +836,23 @@ final class FirstPartyConsentPolicy {
 }
 ~~~
 
-**Giới hạn có chủ đích:** Code trên chỉ là **quyết định khả năng bỏ UI**, không phải complete OAuth authorization provider. Trước khi gọi evaluator, AS vẫn phải xác thực user/client, kiểm tra registration, redirect, PKCE, grant, resource owner/session, requested scope syntax và risk. Sau khi trả `REQUIRE_APPROVAL`, AS phải triển khai luồng approval **thực sự có thẩm quyền**; approval UI không được cho phép những hành động user vốn không thể cấp.
+**Intentional limits:** The code above only **decides whether UI can be skipped**, not a complete OAuth authorization provider. Before invoking the evaluator, the AS still must authenticate user/client and verify registration, redirect, PKCE, grant, resource owner/session, requested scope syntax, and risk. After returning `REQUIRE_APPROVAL`, the AS must run an **authoritative** approval flow; approval UI must not allow actions the user could not otherwise grant.
 
-`registeredClientId` trong context phải đến từ **client registration đã được AS giải quyết**, không phải request field `first_party`. Policy version/owner/revocation state cần được kiểm tra ngoài snippet. Với app chỉ có một user-specific resource, quyền object phải do RS kiểm tra trên dữ liệu thật.
+`registeredClientId` in `context` must come from the **AS-resolved client registration**, not a request field `first_party`. Policy version/owner/revocation state must be verified outside this snippet. Even for apps with one user-specific resource, object permissions must be enforced by the RS against real data.
 
-### 13.5. Khi cần consent UI động, không chỉ một cờ boolean
+### 13.5. When Dynamic Consent UI Is Needed, Don't Rely on a Single Boolean
 
-`requireAuthorizationConsent(false)` là setting **theo registered client** và không tự biểu diễn rule “chỉ skip cho scope A, hỏi lại scope B”. Nếu nhu cầu thay đổi theo scope/tenant/risk, có các lựa chọn kiến trúc cần đánh giá:
+`requireAuthorizationConsent(false)` is a **per-registered-client** setting and cannot natively express rules like "skip for scope A, prompt for scope B". When requirements vary by scope/tenant/risk, evaluate these architectural options:
 
-1. **Tách client registrations** theo tính nhạy cảm, resource và consent policy.
-2. Dùng **policy-driven custom authorization/consent flow** trong AS, gắn với client registration và transaction đã verify.
-3. Từ chối grant vượt baseline và yêu cầu client dùng một luồng/registration được duyệt cho quyền nhạy cảm.
+1. **Separate client registrations** by sensitivity, resource, and consent policy.
+2. Implement a **policy-driven custom authorization/consent flow** inside the AS, bound to verified client registration and transaction.
+3. Reject grants exceeding the baseline and require clients to use an approved flow/registration for sensitive rights.
 
-Không chỉnh `RegisteredClient` trong database theo ý user chỉ để tắt UI, không override các authentication providers mà bỏ qua scope/client checks. Với Spring Authorization Server, customization phải tích hợp đúng extension point **của phiên bản framework** và có test bảo mật.
+Never mutate `RegisteredClient` in the database on user whim just to suppress UI, and never override authentication providers in ways that bypass scope/client checks. In Spring Authorization Server, customizations must integrate with the **framework version's** proper extension points and have security tests.
 
-## 14. Spring OAuth2 Login và Resource Server vẫn phải bảo vệ token
+## 14. Spring OAuth2 Login and Resource Server Still Must Protect Tokens
 
-### 14.1. Ứng dụng first-party là OIDC client
+### 14.1. First-Party App as an OIDC Client
 
 ~~~yaml
 spring:
@@ -875,11 +875,11 @@ spring:
               - hr.profile.read
 ~~~
 
-`INJECT_FROM_SECRET_MANAGER` là placeholder, không được commit secret thật. Nếu app thực hiện OIDC login, Spring Security phải verify ID token (expected issuer, audience/client ID, signature/time/nonce theo profile), dùng `(iss, sub)` cho external identity mapping và không dùng ID token làm bearer AT gọi API.
+`INJECT_FROM_SECRET_MANAGER` is a placeholder; never commit real secrets. When performing OIDC login, Spring Security must verify the ID token (expected issuer, audience/client ID, signature/time/nonce per profile), use `(iss, sub)` for external identity mapping, and never send ID tokens as bearer ATs to APIs.
 
-Một BFF có thể giữ OAuth tokens phía server; browser chỉ dùng application session cookie `HttpOnly`/`Secure` và CSRF/XSS defenses. **Consent policy của AS không quyết định token storage** ở client.
+A BFF can keep OAuth tokens server-side; browsers use only `HttpOnly`/`Secure` application session cookies with CSRF/XSS defenses. **AS consent policy does not dictate client token storage.**
 
-### 14.2. Resource Server kiểm tra audience độc lập
+### 14.2. Resource Server Checks Audience Independently
 
 ~~~java
 @Bean
@@ -908,9 +908,9 @@ JwtDecoder hrJwtDecoder() {
 }
 ~~~
 
-Ví dụ dùng Spring Security 6.x và cần imports/bean wiring phù hợp phiên bản. Production phải bổ sung access-token type/profile, JWS algorithm allowlist, issuer/JWKS trust, tenant/principal policy và kiểm soát key rotation. Không cho RS tự lấy JWKS URL từ token header `jku` không tin cậy.
+This example uses Spring Security 6.x and requires version-appropriate imports/bean wiring. Production requires access-token type/profile validation, a JWS algorithm allowlist, issuer/JWKS trust, tenant/principal policies, and key rotation handling. Never let the RS fetch a JWKS URL from an untrusted token header `jku`.
 
-### 14.3. Quyền nghiệp vụ phải được kiểm tra tại API
+### 14.3. Business Permissions Must Be Enforced at the API
 
 ~~~java
 @PreAuthorize(
@@ -923,114 +923,114 @@ public EmployeeProfile getEmployeeProfile(String employeeId) {
 }
 ~~~
 
-`employeePolicy`, `employeeRepository` và `EmployeeProfile` là domain abstractions, cần triển khai riêng. `@EnableMethodSecurity`, tên method parameter và Spring Security expression setup phải được cấu hình đúng phiên bản. `employeePolicy.canRead(...)` phải kiểm tra authenticated subject, tenant, owner/HR role và record được tra từ nguồn đáng tin; không chỉ dùng `employeeId` từ URL làm bằng chứng quyền.
+`employeePolicy`, `employeeRepository`, and `EmployeeProfile` are domain abstractions requiring your implementation. `@EnableMethodSecurity`, method parameter naming, and Spring Security expression setup must match your version. `employeePolicy.canRead(...)` must verify authenticated subject, tenant, owner/HR role, and record loaded from a trusted store; never treat URL `employeeId` as permission proof.
 
-Nếu access token thuộc **Client Credentials** service principal, không ép `sub` làm end-user; ứng dụng cần service-specific policy tách user-delegated access.
+If an access token belongs to a **Client Credentials** service principal, never coerce `sub` into an end user; apps need service-specific policies distinct from user-delegated access.
 
-### 14.4. Tại sao không nên dựa vào `hasAuthority("SCOPE_openid")` ở API?
+### 14.4. Why Should APIs Never Rely on `hasAuthority("SCOPE_openid")`?
 
-`openid` chỉ yêu cầu OIDC authentication. Nếu route payroll dùng:
+`openid` merely requests OIDC authentication. If a payroll route uses:
 
 ~~~java
-// SAI VỀ NGỮ NGHĨA CHO API PAYROLL
+// SEMANTICALLY WRONG FOR THE PAYROLL API
 .requestMatchers("/payroll/**")
     .hasAuthority("SCOPE_openid")
 ~~~
 
-thì bất kỳ AT được mapping `openid` có thể qua một điều kiện không đại diện quyền payroll. Phải yêu cầu **API-specific scope** được cấp thật như `payroll.read`, expected audience `payroll-api` và quyền theo nhân viên/tenant/record.
+then any AT mapped with `openid` passes a check that does not represent payroll rights. Require **API-specific scopes** actually granted such as `payroll.read`, expected audience `payroll-api`, and employee/tenant/record authorization.
 
-### 14.5. 401/403 và tương tác lại
+### 14.5. 401/403 and Re-Interaction
 
-| Phản hồi | Khả năng lỗi | Cách xử lý |
+| Response | Likely Cause | Handling |
 | --- | --- | --- |
-| `login_required`/`interaction_required` tại OP | Silent SSO không đủ điều kiện | Chuyển sang interactive OIDC flow hợp lệ |
-| `consent_required` tại OP | Cần approval mới | Hiển thị UX/consent theo chính sách, không tự skip |
-| `access_denied` | User/policy từ chối grant | Dừng hành động hoặc xin quyền theo quy trình hợp lệ |
-| `401 invalid_token` tại RS | AT sai/hết hạn/không xác minh được | Dùng grant hợp lệ để lấy AT khác nếu được phép |
-| `403 insufficient_scope` tại RS | AT hợp lệ nhưng không đủ scope | Không refresh mù quáng cùng scope; xin quyền mới khi policy cho |
-| `403/404` từ object ACL | User không có quyền record | Không dùng first-party flag hoặc admin token để vượt quyền |
+| `login_required`/`interaction_required` at OP | Silent SSO prerequisites unmet | Switch to valid interactive OIDC flow |
+| `consent_required` at OP | Fresh approval required | Display consent UX per policy, never auto-skip |
+| `access_denied` | User/policy denied grant | Halt action or request permission via valid workflow |
+| `401 invalid_token` at RS | Missing/wrong/expired/unverifiable AT | Use valid grant to acquire another AT if allowed |
+| `403 insufficient_scope` at RS | Valid AT lacking required scope | Do not blindly refresh same scope; request new permission when policy allows |
+| `403/404` from object ACL | User lacks record permission | Never use first-party flags or admin tokens to bypass |
 
-**Không** biến lỗi consent thành lý do downgrade sang password grant hay client credentials quyền rộng hơn. Phục hồi phải tuân theo grant, principal và policy đã đăng ký.
+**Never** treat consent errors as a reason to downgrade to password grants or broader client credentials. Recovery must respect registered grants, principals, and policies.
 
-## 15. Ma trận kiểm thử first-party consent (50 ca)
+## 15. First-Party Consent Test Matrix (50 Cases)
 
-Môi trường test nên có một AS/OP với **ít nhất hai first-party registrations**, một partner registration, nhiều tenants, user scopes, session/consent repository và hai resource servers. Token test phải sử dụng issuer/keys **chỉ cho môi trường test**. Mỗi negative test cần một positive control tương ứng để không báo đạt chỉ vì AS/RS luôn từ chối do sai JWKS, network hoặc registration.
+The test environment should include an AS/OP with **at least two first-party registrations**, one partner registration, multiple tenants, user scopes, session/consent repositories, and two resource servers. Test tokens must use **test-only issuers/keys**. Every negative test needs a matching positive control so tests don't pass merely because the AS/RS always rejects due to broken JWKS, networking, or registration.
 
-| ID | Tình huống kiểm thử | Kết quả mong đợi |
+| ID | Test Scenario | Expected Outcome |
 | --- | --- | --- |
-| C01 | Registered first-party portal xin `openid hr.profile.read` đúng baseline | AS có thể cấp grant mà không hiện consent UI mới |
-| C02 | Client first-party chưa đăng nhập user nhưng gọi user-delegated flow | AS yêu cầu authentication hợp lệ; không mint token mù |
-| C03 | Client tự gửi `first_party=true` nhưng registration không tin cậy | AS không thay classification theo request |
-| C04 | Unknown client dùng display name giống portal chính thức | Không hưởng preauthorized policy |
-| C05 | Dynamic registration self-service cố gắn nhãn trusted | IAM policy chặn nâng quyền classification |
-| C06 | Portal xin scope ngoài allowed registration | AS từ chối hoặc thu hẹp grant theo policy |
-| C07 | Portal xin `hr.profile.read` đúng scope nhưng resource `payroll-api` | AS từ chối audience trái allowlist |
-| C08 | Client đổi redirect sang attacker-owned domain | AS từ chối authorization request |
-| C09 | Callback `state` sai transaction | RP từ chối, không đổi code |
-| C10 | PKCE `code_verifier` sai | AS từ chối code redemption |
-| C11 | Authorization code đã được dùng một lần | AS không đổi code lần hai |
-| C12 | Confidential first-party client có client secret/private-key assertion sai | AS từ chối dù policy baseline cho phép scope |
-| C13 | Mobile first-party không có client secret nhưng đăng ký public, dùng PKCE đúng | Không đòi secret nhúng, tuân public-client policy |
-| C14 | Public SPA nhúng secret rồi xin client_credentials user data | AS không cho app-only grant vượt policy |
-| C15 | Partner client đăng nhập qua cùng OP và xin baseline của portal | Không được kế thừa quyền first-party |
-| C16 | Existing approval chỉ có `hr.profile.read`, client xin `hr.profile.write` | Cần approval/step-up theo policy hoặc bị từ chối |
-| C17 | Sensitive `payroll.export` bị đánh dấu blocked dù user nhấn Allow | Không cấp quyền trái client/domain policy |
-| C18 | Browser request `prompt=none` khi chưa có OP session | OP trả `login_required`/interaction error phù hợp |
-| C19 | `prompt=none` khi scope mới cần consent | OP trả `consent_required` hoặc lỗi interaction phù hợp |
-| C20 | Scope vẫn baseline, OP session và policy hợp lệ | Silent grant có thể thành công mà không bypass validation |
-| C21 | Request `openid`, Code + PKCE thành công | RP nhận và verify ID token theo OIDC |
-| C22 | Request không chứa `openid` nhưng app coi như OIDC login | RP không tự đòi/nhận ID token theo OIDC |
-| C23 | ID token `aud=employee-portal` được gửi tới `hr-api` | RS từ chối token purpose/audience |
-| C24 | ID token có `iss` khác OP được tin | RP từ chối |
-| C25 | UserInfo `sub` khác ID token `sub` | RP từ chối sử dụng UserInfo |
-| C26 | Scope `email` được xin nhưng user không cho disclosure | OP tuân consent/policy, RP xử lý claim thiếu |
-| C27 | Client xin `offline_access` nhưng policy baseline không cho | Không tự cấp RT |
-| C28 | Client xin offline access hợp lệ, consent/OP policy phù hợp | RT chỉ được cấp khi grant/profile cho phép |
-| C29 | RT bị revoke rồi client refresh | AS từ chối token issuance mới |
-| C30 | RT rotation xảy ra, RT cũ bị dùng lại | AS xử lý reuse theo policy, không mint AT tùy tiện |
-| C31 | User rút consent nhưng client cố silent re-grant qua cùng grant | Không tự cấp lại trái withdrawal policy |
-| C32 | Admin giảm quyền baseline tại policy version mới | Token issuance mới theo version/approval mới |
-| C33 | JWT AT cũ còn hạn sau đổi policy | RS thực thi revocation/domain ACL theo SLA, không giả định mất hiệu lực tự động |
-| C34 | Opaque AT introspection `active=false` | RS từ chối |
-| C35 | Introspection timeout hoặc TLS certificate sai | RS không fail open khi không xác minh được |
-| C36 | User Alice tenant A dùng approval trên tenant B | AS/RS từ chối cross-tenant |
-| C37 | Bob cùng tenant dùng persisted user consent của Alice | Không được cấp quyền từ approval sai principal |
-| C38 | Cùng client nhưng đổi audience từ HR sang payroll | Token cache/AS policy không tái sử dụng approval sai resource |
-| C39 | Client mới trùng tên nhưng registration ID khác | Không được mượn policy/consent của client cũ |
-| C40 | Access token ký đúng nhưng sai `aud` | RS từ chối |
-| C41 | AT đúng issuer/audience/scope, nhưng hồ sơ thuộc nhân viên khác | RS từ chối object-level ACL |
-| C42 | AT có `scope=openid` nhưng không có `hr.profile.read` | RS từ chối API authorization |
-| C43 | User/admin từ chối scope nhạy cảm, backend fallback service token admin | Test phát hiện và cấm confused deputy |
-| C44 | Token `aud=hr-api` forward sang `payroll-api` | Payroll từ chối cross-resource token substitution |
-| C45 | First-party app giữ RT trong browser local storage, bị mô phỏng XSS | Threat test phát hiện exposure; yêu cầu mitigation/BFF/rotation |
-| C46 | Token issuer/JWKS được client cung cấp qua `jku` attacker | RP/RS chỉ tin configured issuer/JWKS |
-| C47 | User logout RP nhưng OP session còn | Test phân biệt RP logout/OP logout, không khẳng định tất cả grants bị revoke |
-| C48 | Privacy data xuất ra APM logs dù OAuth scopes đúng | Data minimization/log redaction tests thất bại |
-| C49 | Consent UI ẩn nhưng audit bị gắn nhãn `USER_INTERACTIVE` sai | Audit ghi nguồn `PREAUTHORIZED_FIRST_PARTY` trung thực |
-| C50 | Policy rollback từ version mới về version cũ có scope rộng hơn | Không tự phục hồi approval nhạy cảm nếu review/revocation policy không cho |
+| C01 | Registered first-party portal requests baseline `openid hr.profile.read` | AS may issue grant without displaying a new consent UI |
+| C02 | First-party client invokes user-delegated flow without user login | AS requires valid authentication; never blindly mints tokens |
+| C03 | Untrusted client sends `first_party=true` | AS ignores classification override in request |
+| C04 | Unknown client uses display name matching official portal | Does not inherit preauthorized policy |
+| C05 | Self-service dynamic registration attempts to set trusted label | IAM policy blocks classification escalation |
+| C06 | Portal requests scope outside allowed registration | AS denies or narrows grant per policy |
+| C07 | Portal requests valid `hr.profile.read` for resource `payroll-api` | AS rejects audience outside allowlist |
+| C08 | Client swaps redirect to attacker-owned domain | AS rejects authorization request |
+| C09 | Callback `state` mismatches transaction | RP rejects, does not exchange code |
+| C10 | Wrong PKCE `code_verifier` | AS rejects code redemption |
+| C11 | Authorization code already consumed once | AS refuses second exchange |
+| C12 | Confidential first-party client sends wrong client secret/private-key assertion | AS rejects even if baseline policy allows scope |
+| C13 | First-party mobile app without secret, registered public, valid PKCE | Does not demand embedded secret; enforces public-client policy |
+| C14 | Public SPA embeds secret and requests client_credentials user data | AS blocks app-only grant exceeding policy |
+| C15 | Partner client authenticates via same OP and requests portal baseline | Does not inherit first-party rights |
+| C16 | Existing approval covers only `hr.profile.read`, client asks `hr.profile.write` | Requires approval/step-up per policy or is denied |
+| C17 | Sensitive `payroll.export` marked blocked even if user clicks Allow | Never grants permission violating client/domain policy |
+| C18 | Browser sends `prompt=none` without OP session | OP returns `login_required`/appropriate interaction error |
+| C19 | `prompt=none` when new scope needs consent | OP returns `consent_required` or appropriate interaction error |
+| C20 | Scope stays baseline, OP session and policy valid | Silent grant succeeds without bypassing validation |
+| C21 | Requests `openid`, Code + PKCE succeeds | RP receives and validates ID token per OIDC |
+| C22 | Request omits `openid` yet app treats as OIDC login | RP does not demand/expect OIDC ID token |
+| C23 | ID token `aud=employee-portal` sent to `hr-api` | RS rejects token purpose/audience |
+| C24 | ID token has `iss` differing from trusted OP | RP rejects |
+| C25 | UserInfo `sub` differs from ID token `sub` | RP refuses to use UserInfo |
+| C26 | `email` scope requested yet user declines disclosure | OP respects consent/policy; RP handles missing claim |
+| C27 | Client requests `offline_access` disallowed by baseline policy | Never auto-issues RT |
+| C28 | Client validly requests offline access under matching consent/OP policy | RT issued only when grant/profile permits |
+| C29 | RT revoked then client attempts refresh | AS denies new token issuance |
+| C30 | RT rotation occurs, old RT replayed | AS applies reuse policy, never blindly mints AT |
+| C31 | User withdraws consent yet client tries silent re-grant on same grant | Never silently re-issues violating withdrawal policy |
+| C32 | Admin narrows baseline scopes in new policy version | Subsequent token issuance follows new version/approval |
+| C33 | Old JWT AT still unexpired after policy change | RS enforces revocation/domain ACL per SLA, without assuming auto-invalidation |
+| C34 | Opaque AT introspection returns `active=false` | RS rejects |
+| C35 | Introspection timeout or invalid TLS cert | RS never fails open when unable to verify |
+| C36 | Alice in tenant A applies approval to tenant B | AS/RS rejects cross-tenant |
+| C37 | Bob in same tenant uses Alice's persisted user consent | Never grants rights from wrong principal's approval |
+| C38 | Same client switches audience from HR to payroll | Token cache/AS policy refuses cross-resource reuse |
+| C39 | New client has identical display name but different registration ID | Cannot borrow old client's policy/consent |
+| C40 | Validly signed access token has wrong `aud` | RS rejects |
+| C41 | AT has valid issuer/audience/scope, yet profile belongs to another employee | RS rejects via object-level ACL |
+| C42 | AT has `scope=openid` lacking `hr.profile.read` | RS denies API authorization |
+| C43 | User/admin denies sensitive scope; backend falls back to admin service token | Test catches and forbids confused deputy |
+| C44 | Token `aud=hr-api` forwarded to `payroll-api` | Payroll rejects cross-resource token substitution |
+| C45 | First-party app keeps RT in browser local storage, simulated XSS | Threat test detects exposure; demands mitigation/BFF/rotation |
+| C46 | Token issuer/JWKS supplied by client via attacker `jku` | RP/RS trusts only configured issuer/JWKS |
+| C47 | User logs out of RP while OP session stays live | Test distinguishes RP vs. OP logout; never claims all grants revoked |
+| C48 | Privacy data leaks into APM logs despite valid OAuth scopes | Data minimization/log redaction tests fail |
+| C49 | Consent UI skipped yet audit falsely logs `USER_INTERACTIVE` | Audit truthfully logs `PREAUTHORIZED_FIRST_PARTY` |
+| C50 | Policy rolls back from newer version to older broader version | Never resurrects sensitive approvals if review/revocation policy forbids |
 
-### 15.1. Test cô lập đúng ranh giới bảo mật
+### 15.1. Isolating the Exact Security Boundary in Tests
 
-Để chứng minh **scope policy** hoạt động, giữ client, user, redirect, PKCE, issuer, resource và session đều hợp lệ:
+To prove **scope policy** works, keep client, user, redirect, PKCE, issuer, resource, and session all valid:
 
 ~~~text
-Test dương:
+Positive test:
   client=employee-portal
   scope=openid hr.profile.read
   resource=hr-api
   tenant=company-a
-  result=ALLOW theo baseline
+  result=ALLOW per baseline
 
-Test âm:
-  giống hệt test dương, chỉ thêm payroll.export
-  result=DENY hoặc approval policy không thể cấp ngoài allowlist
+Negative test:
+  identical to positive test, only adding payroll.export
+  result=DENY or approval policy cannot grant outside allowlist
 ~~~
 
-Nếu cả hai đều thất bại vì client secret sai, test không chứng minh pre-authorization scope check. Tương tự, test audience cần một AT đúng audience được RS chấp nhận và AT sai audience bị RS từ chối khi mọi claims/keys khác đều hợp lệ.
+If both fail due to a wrong client secret, the test fails to prove the pre-authorization scope check. Similarly, audience tests require an AT with the right audience accepted by the RS and an AT with the wrong audience rejected while all other claims/keys are valid.
 
-### 15.2. Test consent state theo hai chiều
+### 15.2. Testing Consent State in Both Directions
 
-Một first-party baseline policy không nhất thiết tạo persisted **user consent record**; trong khi partner flow có thể yêu cầu một record explicit approval. Test phải kiểm tra theo **nguồn authorization thực tế**:
+A first-party baseline policy does not necessarily create a persisted **user consent record**; whereas a partner flow may require an explicit approval record. Tests must verify according to the **actual authorization source**:
 
 ~~~text
 First-party baseline:
@@ -1047,11 +1047,11 @@ Partner app:
   → later requests still check policy and resource
 ~~~
 
-Không dùng một test “không có consent DB row = thất bại” cho mọi first-party scenario. Ngược lại, không cho partner self-registration mặc định hưởng trusted policy.
+Never assert "missing consent DB row = failure" across every first-party scenario. Conversely, never let partner self-registrations default into trusted policies.
 
-### 15.3. Kiểm thử đồng thời khi thu hồi
+### 15.3. Concurrency Testing During Revocation
 
-Chạy các request đồng thời:
+Run concurrent requests:
 
 ~~~text
 Thread A: admin revokes approval / disables client.
@@ -1060,240 +1060,240 @@ Thread C: client attempts new code authorization.
 Thread D: RS handles a still-valid JWT AT.
 ~~~
 
-Kết quả phải phù hợp với **linearization/transaction policy** của AS và SLA thu hồi ở RS:
+Results must comply with the AS **linearization/transaction policy** and RS revocation SLA:
 
-- New grants/RT refresh sau thời điểm revoke có hiệu lực không được cấp trái policy.
-- Không để cache approval stale tự cấp quyền lại.
-- AT đang sống được RS chặn theo TTL/denylist/status-check và policy đã cam kết.
-- Audit ghi quyết định dựa trên policy version và thời điểm rõ; không ghi token raw.
+- New grants/RT refreshes after revocation takes effect must never be issued in violation of policy.
+- Never let stale approval caches auto-regrant permissions.
+- Live ATs are blocked by the RS per TTL/denylist/status-check and committed policy.
+- Audits record decisions clearly with policy version and timestamp; never log raw tokens.
 
-Đừng dùng một `synchronized` lock trong một JVM làm bằng chứng concurrency an toàn cho AS nhiều node. Cần test database/CAS/transaction và cache invalidation thật.
+Never cite a single-JVM `synchronized` lock as proof of concurrency safety for multi-node AS clusters. Test real database/CAS/transactions and cache invalidation.
 
-### 15.4. Kiểm thử UI và khả năng hiểu của người dùng
+### 15.4. Testing UI and User Comprehension
 
-Consent UX không chỉ là thử nút Allow/Deny:
+Consent UX is more than clicking Allow/Deny buttons:
 
-1. Tên client/owner đáng tin và resource được yêu cầu hiển thị rõ.
-2. Scopes được diễn giải bằng hành động user có thể hiểu, không chỉ technical names.
-3. Quyền nhạy cảm/RT offline có giải thích phạm vi và thời hạn.
-4. Không có dark pattern “Allow” là lựa chọn duy nhất khi user được phép từ chối.
-5. Có cách xem/rút quyền khi policy cho phép, cùng thông tin hiệu lực thu hồi.
-6. Mobile/SPA/BFF hiển thị consent đúng ngữ cảnh, không đánh tráo user bằng session mix-up.
+1. Trusted client/owner name and requested resource are clearly visible.
+2. Scopes are explained in user-intelligible actions, not merely technical names.
+3. Sensitive permissions/offline RTs explain scope and lifetime.
+4. No dark patterns making "Allow" the sole visible option when users may decline.
+5. Paths to inspect/withdraw rights exist where policy permits, with truthful revocation-effect info.
+6. Mobile/SPA/BFF display consent in the right context without user-swapping via session mix-up.
 
-Nếu policy là organizational mandatory access, UX phải **nói rõ** chứ không giả vờ đó là lựa chọn có thể rút.
+If policy is mandatory organizational access, UX must **state that plainly** rather than pretending it is a withdrawable choice.
 
-## 16. Bốn tình huống thực tế
+## 16. Four Practical Scenarios
 
-### Tình huống A: Employee portal không hỏi consent mỗi lần login
+### Scenario A: Employee Portal Skips Consent on Every Login
 
-Tổ chức sở hữu portal/AS/HR API, đã đánh giá scope `hr.profile.read` là baseline cho nhân viên xem hồ sơ của chính họ. AS không hiển thị OAuth consent screen lặp lại ở mỗi lần SSO.
+The organization owns portal/AS/HR API and approved `hr.profile.read` as baseline for employees viewing their own profiles. The AS skips repeating the OAuth consent screen at every SSO login.
 
-**Kết luận:** Đây có thể là first-party pre-authorization hợp lý nếu client registration, tenant, scope, audience, user authentication và policy được thực thi. AT vẫn phải bị `hr-api` giới hạn theo hồ sơ của user. Privacy notice/data retention vẫn là việc riêng, không được “coi là hoàn tất” chỉ do bỏ UI.
+**Conclusion:** This can be sound first-party pre-authorization provided client registration, tenant, scope, audience, user authentication, and policies are enforced. ATs still must be restricted by `hr-api` to the user's own profile. Privacy notices/data retention remain separate obligations, never "completed" just by skipping UI.
 
-### Tình huống B: Ứng dụng nội bộ tự xin thêm payroll scope
+### Scenario B: Internal App Silently Requests an Added Payroll Scope
 
-Bản cập nhật portal muốn xuất bảng lương và thêm `payroll.export` vào authorization request. Developer nghĩ cùng công ty nên tự động cấp, không cần approval.
+A portal update adds payroll export and appends `payroll.export` to the authorization request. Developers assume "same company means auto-grant without approval".
 
-**Vấn đề:** First-party đã bị biến thành blanket trust. Scope mới nhạy cảm, có thể dành cho API khác và role khác.
+**Problem:** First-party was turned into blanket trust. The new scope is sensitive, likely targeting another API and role.
 
-**Giải pháp:** AS so request với registered scopes/resource/approval version. Từ chối hoặc yêu cầu admin review/explicit user interaction nếu user có khả năng cấp quyền; RS kiểm tra role/tenant/record. Không phát token payroll chỉ vì client display name là Portal.
+**Solution:** AS matches the request against registered scopes/resources/approval versions. Reject or require admin review/explicit user interaction if the user holds authority; RS enforces role/tenant/record checks. Never issue payroll tokens just because the client's display name is Portal.
 
-### Tình huống C: First-party mobile app không có secret
+### Scenario C: First-Party Mobile App Without a Secret
 
-Mobile app chính thức là public client và dùng `client_id` chung trong binary. Developer muốn AS bỏ PKCE vì công ty tự phát triển app và không hiển consent.
+The official mobile app is a public client sharing a `client_id` inside its binary. Developers want the AS to disable PKCE since the company built the app and skips consent.
 
-**Vấn đề:** Sở hữu ứng dụng không chứng minh client instance hay khả năng giữ secret. Attacker có thể extract client ID/redirect scheme và can thiệp authorization code.
+**Problem:** App ownership proves neither client instance authenticity nor secret confidentiality. Attackers can extract the client ID/redirect scheme and intercept authorization codes.
 
-**Giải pháp:** Authorization Code + PKCE S256 qua system browser/external user-agent, state/issuer binding, redirect URI native theo RFC 8252, secure token storage và registration policy. Có thể áp baseline preauth **riêng**, không bỏ client/security controls.
+**Solution:** Authorization Code + PKCE S256 via system browser/external user-agent, state/issuer binding, native redirect URIs per RFC 8252, secure token storage, and registration policy. Baseline preauth may be applied **separately**, never dropping client/security controls.
 
-### Tình huống D: User rút quyền nhưng JWT vẫn được chấp nhận
+### Scenario D: User Withdraws Permission Yet JWT Remains Accepted
 
-Alice rút quyền `hr.profile.read` của một ứng dụng, AS revoke RT và consent record. Tuy nhiên một JWT AT đã cấp trước đó vẫn còn `exp` sau 4 phút; `hr-api` chỉ verify chữ ký offline và vẫn cho truy cập.
+Alice revokes `hr.profile.read` for an app, and the AS revokes RTs and consent records. However, a previously issued JWT AT has 4 minutes left before `exp`; `hr-api` checks signatures offline only and still allows access.
 
-**Vấn đề:** Revocation của grant/RT không nhất thiết thu hồi ngay JWT AT. Nếu product hứa “rút quyền có hiệu lực tức thì”, triển khai đang vi phạm SLA.
+**Problem:** Grant/RT revocation does not necessarily revoke JWT ATs immediately. If the product promised "revocation takes effect immediately", the implementation violates its SLA.
 
-**Giải pháp:** Chọn revocation model từ đầu: TTL ngắn phù hợp, state/denylist hoặc domain ACL check khi yêu cầu chặn ngay, opaque introspection freshness/cache giới hạn, và thông báo rõ hiệu lực cho user. Không dùng sự hiện diện của consent screen làm bằng chứng mọi AT được thu hồi.
+**Solution:** Pick a revocation model upfront: appropriately short TTLs, state/denylists or domain ACL checks when immediate blocking is required, bounded opaque introspection freshness/caches, and accurate user disclosures. Never treat consent screen presence/absence as proof all ATs were revoked.
 
-## 17. Vận hành: đo lường sự an toàn của first-party policy
+## 17. Operations: Measuring First-Party Policy Safety
 
-Một hệ thống dùng pre-authorized first-party consent thường cải thiện UX nhưng tăng trách nhiệm quản trị AS. Không nên đánh giá thành công chỉ bằng việc “giảm số lần popup”. Cần đo cả **tính phù hợp grant** và **khả năng phát hiện quyền bị mở rộng**.
+Pre-authorized first-party consent improves UX yet raises AS governance responsibility. Success must never be measured solely by "fewer popups". Track both **grant appropriateness** and **ability to detect privilege expansion**.
 
-### 17.1. Metrics có ích
+### 17.1. Useful Metrics
 
-| Tín hiệu | Ý nghĩa | Cách diễn giải |
+| Signal | Meaning | Interpretation |
 | --- | --- | --- |
-| `oauth_authorize_allowed_total` theo client/scope/resource/policy decision | Số grant được cấp | Theo dõi scopes mới hoặc tăng đột biến ở client |
-| `oauth_authorize_denied_total` theo reason | Grant bị từ chối | Tăng do policy rollout, attack hay lỗi client cần phân tích riêng |
-| `consent_interaction_required_total` | Số request đòi approval mới | Giúp thấy luồng sensitive scopes có hiện UI đúng |
-| `consent_withdrawal_total` | Số approvals/grants bị rút | Đánh giá hành vi client tiếp tục xin token sau withdrawal |
-| `refresh_token_reuse_detected_total` | Tín hiệu RT replay/rotation race | Phân biệt tấn công và concurrency bug; không log RT |
-| `resource_audience_rejected_total` | AT sai API | Phát hiện cross-resource forwarding hoặc token substitution |
-| `authorization_policy_version_mismatch_total` | Cache/approval bị stale | Xác minh rollout/invalidation hiệu quả |
-| `revocation_propagation_latency` | Độ trễ từ revoke đến RS từ chối | Đối chiếu SLA cho API nhạy cảm |
+| `oauth_authorize_allowed_total` by client/scope/resource/policy decision | Grants issued | Spot new scopes or sudden spikes per client |
+| `oauth_authorize_denied_total` by reason | Denied grants | Distinguish policy rollouts, attacks, and client bugs |
+| `consent_interaction_required_total` | Requests requiring new approval | Verify sensitive scope flows trigger UI properly |
+| `consent_withdrawal_total` | Approvals/grants withdrawn | Track clients continuing to request tokens post-withdrawal |
+| `refresh_token_reuse_detected_total` | RT replay/rotation race signal | Separate attacks from concurrency bugs; never log RTs |
+| `resource_audience_rejected_total` | AT sent to wrong API | Detect cross-resource forwarding or token substitution |
+| `authorization_policy_version_mismatch_total` | Stale cache/approval | Verify rollout/invalidation effectiveness |
+| `revocation_propagation_latency` | Delay from revocation to RS rejection | Compare against SLAs for sensitive APIs |
 
-Tên metrics mang tính **minh họa**, không phải metric chuẩn Spring/OAuth. Phân chia nhãn theo tenant/subject cần tránh PII hoặc cardinality quá cao; dùng correlation IDs an toàn và sampling phù hợp.
+Metric names are **illustrative**, not Spring/OAuth standards. Avoid PII or excessive cardinality on tenant/subject labels; use safe correlation IDs and appropriate sampling.
 
-### 17.2. Alert khi có thay đổi bất thường
+### 17.2. Alerts for Anomalous Changes
 
-Một số alert đáng cân nhắc:
+Worthwhile alerts to consider:
 
-- First-party client bắt đầu xin **scope/resource mới** không thuộc allowlist.
-- Một registration bị đổi redirect URI, owner, client auth method hoặc grant type ngoài change window.
-- Tỉ lệ `prompt=none` thất bại do `consent_required` tăng mạnh sau rollout.
-- Refresh requests tiếp tục dù grant đã bị revoke.
-- Một service token app-only dùng ở endpoint user-delegated thường xuyên.
-- RS báo nhiều `invalid_token` do sai audience hoặc tăng cross-tenant 403.
-- Policy rollback đưa scope nhạy cảm quay lại mà không có approval/version review.
+- A first-party client starts requesting **new scopes/resources** outside its allowlist.
+- A registration changes redirect URIs, owner, client auth method, or grant type outside change windows.
+- `prompt=none` failure rates due to `consent_required` spike after a rollout.
+- Refresh requests persist after a grant was revoked.
+- An app-only service token hits user-delegated endpoints frequently.
+- RS reports rising `invalid_token` audience mismatches or cross-tenant 403s.
+- A policy rollback reintroduces sensitive scopes without approval/version review.
 
-Tập trung vào **sự kiện có thể hành động**, không dùng dashboard thu thập raw JWT, email, telephone hay credential.
+Focus on **actionable events**; never build dashboards collecting raw JWTs, emails, phone numbers, or credentials.
 
-### 17.3. Quy trình thay đổi baseline
+### 17.3. Process for Changing Baseline Policies
 
-Trước khi thêm `hr.profile.write` vào pre-authorized scopes:
+Before adding `hr.profile.write` to pre-authorized scopes:
 
-1. Xác nhận **mục đích nghiệp vụ và người có quyền** đề xuất.
-2. Phân tích dữ liệu/tác vụ nhạy cảm và giới hạn tenant/resource.
-3. Xác định user/domain rights và liệu có cần step-up hoặc consent mới.
-4. Review registered client, redirect, scope, grants, public/confidential type.
-5. Đánh giá privacy notice/consent, retention và cách rút quyền theo luật/chính sách áp dụng.
-6. Thử negative tests với scope cũ/mới, user có/không có quyền và các API khác.
-7. Tăng policy version, rollout có giám sát, invalidate cache khi cần.
-8. Có rollback an toàn **không tự khôi phục quyền đã bị revoke**.
+1. Confirm the **business purpose and authorized proposers**.
+2. Analyze sensitive data/actions and tenant/resource limits.
+3. Determine user/domain rights and whether step-up or fresh consent is required.
+4. Review registered client, redirects, scopes, grants, and public/confidential type.
+5. Assess privacy notices/consent, retention, and withdrawal mechanisms under applicable law/policy.
+6. Run negative tests with old/new scopes, authorized/unauthorized users, and other APIs.
+7. Bump policy version, roll out with monitoring, and invalidate caches as needed.
+8. Ensure safe rollbacks **never restore previously revoked permissions**.
 
-### 17.4. Quy trình xử lý sự cố token bị lộ
+### 17.4. Token Compromise Incident Response
 
-Nếu phát hiện first-party AT/RT bị rò:
+If a first-party AT/RT leaks:
 
-- Cô lập nguồn rò (logs, XSS, proxy, secret store), ngăn phát tán thêm.
-- Revoke RT/grants hoặc credentials theo scope incident; đổi client keys/secrets khi cần.
-- Xác định AT còn sống, affected audiences/scopes/tenants và chặn bằng denylist/domain policy nếu SLA yêu cầu.
-- Điều tra audit theo token fingerprint/correlation metadata **không ghi raw token**.
-- Kiểm tra liệu “trusted first-party” đã bị lạm dụng để xin scopes rộng, chuyển token sang resource sai hay không.
-- Thông báo và khắc phục theo incident/privacy obligations của tổ chức; cập nhật baseline risk model.
+- Isolate the leak source (logs, XSS, proxies, secret stores) and stop further exposure.
+- Revoke RTs/grants or credentials per incident scope; rotate client keys/secrets if needed.
+- Identify live ATs, affected audiences/scopes/tenants, and block via denylists/domain policies if SLA requires.
+- Investigate audits via token fingerprints/correlation metadata **without logging raw tokens**.
+- Check whether "trusted first-party" was abused to request broad scopes or forward tokens to wrong resources.
+- Notify and remediate per organizational incident/privacy obligations; update baseline risk models.
 
-Việc tắt consent popup sau sự cố **không giải quyết** token theft; cần giải quyết credential, trust boundary và revocation.
+Disabling consent popups after an incident **solves zero token theft**; fix credential handling, trust boundaries, and revocation.
 
-## 18. Checklist production cho first-party consent
+## 18. Production Checklist for First-Party Consent
 
-### 18.1. Registration và nguồn quyền
+### 18.1. Registration and Permission Sources
 
-1. **Ownership:** Có bằng chứng client thuộc tổ chức và owner được phê duyệt, không chỉ display name/domain?
-2. **Client type:** Đã phân biệt first-party ownership với public/confidential credential capability?
-3. **Grant types:** User-delegated Authorization Code + PKCE có được sử dụng đúng; app-only Client Credentials có scope riêng?
-4. **Redirects:** Exact registered redirects, HTTPS/native profile, state/issuer/PKCE và client auth đúng?
-5. **Tenant/resource:** Preauthorized policy có allowlist tenant/audience và scope theo từng client registration?
-6. **Scope baseline:** Có approved version, change-control và sensitive-scope exclusions?
-7. **Source:** Policy/approval được ghi trung thực là admin, user interactive hay pre-authorized first-party?
+1. **Ownership:** Is there proof the client belongs to the organization with an approved owner, beyond display name/domain?
+2. **Client type:** Is first-party ownership separated from public/confidential credential capability?
+3. **Grant types:** Are user-delegated flows using Authorization Code + PKCE, and app-only Client Credentials scoped separately?
+4. **Redirects:** Exact registered redirects, HTTPS/native profiles, valid state/issuer/PKCE, and client auth?
+5. **Tenant/resource:** Does preauthorized policy enforce tenant/audience and scope allowlists per client registration?
+6. **Scope baseline:** Are approved versions, change controls, and sensitive-scope exclusions in place?
+7. **Source:** Are policies/approvals truthfully audited as admin, interactive user, or pre-authorized first-party?
 
-### 18.2. User interaction và quyền riêng tư
+### 18.2. User Interaction and Privacy
 
-8. **Skip consent UI:** Chỉ bỏ khi client/subject/resource/scope/tenant/risks đã được policy cho phép?
-9. **New permissions:** Scope mới, audience mới hoặc sử dụng dữ liệu với mục đích mới có quy trình xem xét?
-10. **Silent OIDC:** `prompt=none` chỉ thành công khi đủ điều kiện; `consent_required`/`login_required` được xử lý đúng?
-11. **OIDC:** `openid` phục vụ authentication, `profile`/`email` phục vụ claim disclosure, không thay API scopes?
-12. **Offline access:** `offline_access`/RT có consent/policy riêng và thời hạn/rotation hợp lý?
-13. **Privacy:** Có notice, mục đích, minimization, retention và withdrawal theo nghĩa vụ phù hợp, tách khỏi OAuth UI?
-14. **UX:** Consent screen khi có hiện đúng app owner, scopes, resource, data recipients và lựa chọn hợp lệ?
+8. **Skip consent UI:** Skipped only when client/subject/resource/scope/tenant/risks are policy-permitted?
+9. **New permissions:** Do new scopes, new audiences, or new data-processing purposes undergo review?
+10. **Silent OIDC:** Does `prompt=none` succeed only when eligible, properly handling `consent_required`/`login_required`?
+11. **OIDC:** Does `openid` serve authentication and `profile`/`email` serve claim disclosure without replacing API scopes?
+12. **Offline access:** Do `offline_access`/RTs have dedicated consent/policies and sound lifetimes/rotation?
+13. **Privacy:** Are notices, purposes, minimization, retention, and withdrawal handled per obligations separately from OAuth UI?
+14. **UX:** When shown, does consent UI accurately display app owner, scopes, resource, data recipients, and valid choices?
 
-### 18.3. Token issuance và validation
+### 18.3. Token Issuance and Validation
 
-15. **AS issuance:** Không cấp scope/resource vượt registration, user/admin policy và grant thực tế?
-16. **ID token:** RP xác minh OIDC issuer/audience/nonce/time; không gửi ID token tới API?
-17. **AT audience:** RS kiểm tra đúng `aud` của chính API kể cả issuer chung?
-18. **JWT/opaque:** Chữ ký/JWKS hoặc trusted introspection, `exp`, token type/status đúng profile?
-19. **Domain ACL:** Tenant/owner/role và quyền từng object được RS kiểm tra?
-20. **RT lifecycle:** Rotation/sender constraint, replay detection, expiry và single-flight phù hợp?
-21. **Revocation:** Withdrawal/logout/user disable có SLA và cơ chế chặn AT còn hạn rõ?
-22. **Token exchange:** Không forward sai audience hoặc fallback app-only admin khi user bị từ chối?
+15. **AS issuance:** Never issues scopes/resources exceeding registration, user/admin policy, and actual grants?
+16. **ID token:** Does the RP verify OIDC issuer/audience/nonce/time and never send ID tokens to APIs?
+17. **AT audience:** Does every RS check its exact expected `aud` even under a shared issuer?
+18. **JWT/opaque:** Signatures/JWKS or trusted introspection, `exp`, and token type/status enforced per profile?
+19. **Domain ACL:** Are tenant/owner/role and per-object permissions enforced by the RS?
+20. **RT lifecycle:** Proper rotation/sender constraint, replay detection, expiry, and single-flight controls?
+21. **Revocation:** Clear SLAs and blocking mechanisms for active ATs upon withdrawal/logout/user disablement?
+22. **Token exchange:** Never forwards tokens to wrong audiences or falls back to app-only admin when users decline?
 
-### 18.4. Vận hành/QA
+### 18.4. Operations/QA
 
-23. **Monitoring:** Có metrics theo registration/scope/audience/decision source và alert policy drift?
-24. **Audit:** Policy version, approved actor, principal, tenant, resource được lưu an toàn; không ghi raw credential/PII?
-25. **Regression:** Test first-party UI skip, third-party consent, scope escalation, tenant reuse, revoke/refresh và RS ACL?
-26. **Key/config lifecycle:** Client secret/private keys, signing keys, redirects, ownership được rotation/review?
-27. **Fail closed:** Consent cache/AS policy/issuer discovery/introspection lỗi không tạo quyền chưa được xác minh?
-28. **Change control:** Thay đổi baseline yêu cầu review, canary, negative tests và rollback không tái cấp quyền cũ trái phép?
+23. **Monitoring:** Metrics by registration/scope/audience/decision source and alerts for policy drift?
+24. **Audit:** Policy version, approved actor, principal, tenant, and resource logged safely without raw credentials/PII?
+25. **Regression:** Tests for first-party UI skip, third-party consent, scope escalation, tenant reuse, revoke/refresh, and RS ACL?
+26. **Key/config lifecycle:** Client secrets/private keys, signing keys, redirects, and ownership rotated/reviewed?
+27. **Fail closed:** Consent cache/AS policy/issuer discovery/introspection failures never grant unverified rights?
+28. **Change control:** Baseline updates require reviews, canaries, negative tests, and rollbacks that never reinstate revoked permissions?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1. First-party client có nghĩa AS phải bỏ OAuth consent screen không?**
+**Q1. Does a first-party client mean the AS must skip the OAuth consent screen?**
 
-Không. First-party mô tả quan hệ tin cậy/ownership. AS **có thể** pre-authorize baseline scopes theo policy và bỏ UI, nhưng không có quy tắc OAuth bắt buộc “first-party = skip”.
+No. First-party describes an ownership/trust relationship. The AS **may** pre-authorize baseline scopes per policy and skip UI, yet OAuth imposes no rule saying "first-party = skip".
 
-**Câu 2. Nếu `requireAuthorizationConsent(false)`, có được bỏ kiểm tra client, PKCE và scope không?**
+**Q2. With `requireAuthorizationConsent(false)`, can client, PKCE, and scope checks be skipped?**
 
-Không. Setting chỉ liên quan bước UI consent trong Spring Authorization Server; client registration, redirect URI, grant, client authentication, PKCE, user, audience và domain permissions vẫn phải được kiểm tra.
+No. That setting governs only the consent UI step in Spring Authorization Server; client registration, redirect URIs, grants, client authentication, PKCE, user, audience, and domain permissions still must be checked.
 
-**Câu 3. Một SPA chính thức có thể coi secret nhúng trong JavaScript là bí mật không?**
+**Q3. Can an official SPA treat a secret embedded in JavaScript as confidential?**
 
-Không. SPA/browser là public client ở phần JS. First-party ownership không làm nó thành confidential; phải dùng Authorization Code + PKCE, XSS controls và policy token storage phù hợp.
+No. The SPA/browser JS layer is a public client. First-party ownership does not make it confidential; use Authorization Code + PKCE, XSS controls, and appropriate token storage policies.
 
-**Câu 4. Người dùng đã đăng nhập OIDC `openid` có mặc nhiên chấp thuận `payroll.export` không?**
+**Q4. Does an OIDC `openid` login implicitly approve `payroll.export`?**
 
-Không. `openid` xin OIDC authentication, không phải quyền bảng lương. Scope nhạy cảm cần đúng AS client/user/admin policy, audience và RS authorization.
+No. `openid` requests OIDC authentication, not payroll permissions. Sensitive scopes require appropriate AS client/user/admin policy, audience, and RS authorization.
 
-**Câu 5. Có cần lưu persisted `OAuth2AuthorizationConsent` cho mọi first-party baseline grant không?**
+**Q5. Must a persisted `OAuth2AuthorizationConsent` record exist for every first-party baseline grant?**
 
-Không mặc định. Một AS có thể sử dụng registered client pre-authorization/organizational policy mà không có user interactive consent record. Nguồn quyết định phải được audit trung thực, không tạo user-consent giả.
+Not by default. An AS may rely on registered client pre-authorization/organizational policies without a user interactive consent record. The decision source must be truthfully audited without fabricating user consent.
 
-**Câu 6. User consent đã có `hr.profile.read`, client có thể tự thêm `hr.profile.write` ở lần sau không?**
+**Q6. If user consent already exists for `hr.profile.read`, can the client automatically add `hr.profile.write` next time?**
 
-Không. Scope mới phải được AS đánh giá với registration, policy và quyền resource owner. Có thể cần approval/step-up hoặc bị từ chối.
+No. New scopes must be evaluated by the AS against registration, policy, and resource owner rights. They may require approval/step-up or be denied.
 
-**Câu 7. Client first-party có được dùng AT `aud=hr-api` tại `payroll-api` vì cùng issuer không?**
+**Q7. Can a first-party client use an AT with `aud=hr-api` at `payroll-api` because they share an issuer?**
 
-Không. Mỗi RS xác minh expected audience, token type và scope/ACL. Chữ ký chung không biến token thành credential phổ quát.
+No. Every RS validates expected audience, token type, and scope/ACL. A shared signature does not make a token universally valid.
 
-**Câu 8. `prompt=none` có ép OP thực hiện silent consent không?**
+**Q8. Does `prompt=none` force the OP to perform silent consent?**
 
-Không. Khi thiếu session/consent hoặc cần tương tác, OP trả lỗi phù hợp; client phải xử lý interactive flow, không tắt policy.
+No. When a session/consent is missing or interaction is needed, the OP returns an appropriate error; the client must handle an interactive flow rather than disabling policy.
 
-**Câu 9. Tại sao `offline_access` phải được xem xét riêng cho app nội bộ?**
+**Q9. Why must `offline_access` be reviewed separately for internal apps?**
 
-Vì RT/offline grant có thể kéo dài quyền truy cập khi user không hiện diện. OIDC quy định consent/offline access semantics; first-party không tự cho RT vô hạn hay bỏ rotation/revocation.
+Because RTs/offline grants extend access when the user is absent. OIDC mandates specific consent/offline-access semantics; first-party status neither grants unlimited RTs nor waives rotation/revocation.
 
-**Câu 10. Sau khi user rút approval, JWT AT đang sống có lập tức hết hiệu lực không?**
+**Q10. After a user withdraws approval, do live JWT ATs expire immediately?**
 
-Không nhất thiết. Nếu RS chỉ verify JWT offline, nó có thể chấp nhận đến `exp`. Cần TTL/denylist/status check/domain policy theo SLA.
+Not necessarily. If the RS validates JWTs offline only, it may accept them until `exp`. TTLs/denylists/status checks/domain policies are needed per SLA.
 
-**Câu 11. Nếu không có consent screen, công ty tự động đã đáp ứng yêu cầu privacy consent chưa?**
+**Q11. If there is no consent screen, has the company automatically met privacy consent obligations?**
 
-Không. OAuth consent UI và nghĩa vụ data privacy/legal notice là vấn đề riêng. Cần policy/thẩm định phù hợp mục đích xử lý dữ liệu, không suy từ cờ AS.
+No. OAuth consent UI and data privacy/legal notice obligations are separate issues. Appropriate policies/assessments for data-processing purposes are required rather than inferring compliance from AS flags.
 
-**Câu 12. Một app của cùng tập đoàn có thể dùng consent ở tenant A để đọc tenant B không?**
+**Q12. Can an app within the same conglomerate reuse consent from tenant A to read tenant B?**
 
-Không. Policy/consent phải phân vùng theo tenant/principal/client/resource/scope; RS vẫn xác minh object-level tenant quyền.
+No. Policies/consents must partition by tenant/principal/client/resource/scope; the RS still enforces object-level tenant permissions.
 
-**Câu 13. Backend có service token admin có được dùng để xử lý request của Alice khi Alice từ chối consent không?**
+**Q13. Can a backend use an admin service token to fulfill Alice's request after Alice denied consent?**
 
-Không. Dùng quyền service mạnh thay delegated user permission là confused deputy/authorization bypass, trừ khi tác vụ hệ thống có policy độc lập và được phép riêng.
+No. Using privileged service rights in place of delegated user permissions is confused deputy/authorization bypass, unless a separate authorized system policy applies independently.
 
-**Câu 14. Một first-party client dùng `client_credentials` có cần user consent UI không?**
+**Q14. Does a first-party client using `client_credentials` require user consent UI?**
 
-Không có user tương tác trong Client Credentials grant. Quyền app-only do service registration/IAM policy, và **không được hiểu** là user-delegated access.
+There is no interactive user in a Client Credentials grant. App-only permissions derive from service registration/IAM policy and **must never be treated** as user-delegated access.
 
-**Câu 15. Điều gì cần log khi AS bỏ qua consent UI?**
+**Q15. What should be logged when the AS skips consent UI?**
 
-Ghi policy/client ID, decision source, principal/tenant/resource/scope, policy version, timestamp/correlation ID an toàn; **không** ghi token raw hoặc giả vờ user vừa click Allow.
+Log policy/client ID, decision source, principal/tenant/resource/scope, policy version, and safe timestamp/correlation ID; **never** log raw tokens or pretend the user just clicked Allow.
 
-## 20. Tài liệu chuẩn và nguồn học tiếp
+## 20. Standards and Further Reading
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): vai trò, authorization grant, client registration, scopes và resource-owner approval.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ OAuth, tránh ROPC/implicit, refresh token replay và sender constraint.
-- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): ràng buộc authorization code và client transaction.
-- [RFC 8252 — OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252): public native clients, external browser và redirect security.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): yêu cầu token cho resource/audience và tránh cross-resource substitution.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): delegation và actor/subject trust trong multi-hop services.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền bearer AT, token theft/replay và HTTP error semantics.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access-token profile và claims issuer/audience/client/scope.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque token status, `active` và introspection trust.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token, giới hạn đối với issued AT và grant lifecycle.
-- [RFC 8705 — OAuth 2.0 Mutual TLS](https://www.rfc-editor.org/rfc/rfc8705), [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens giảm token replay.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `openid`, user authentication, `prompt=none`, `offline_access`, ID token, UserInfo và consent.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles, authorization grants, client registration, scopes, and resource-owner approval.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): securing OAuth, avoiding ROPC/implicit, refresh token replay, and sender constraints.
+- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): binding authorization codes and client transactions.
+- [RFC 8252 — OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252): public native clients, external browsers, and redirect security.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): requesting tokens for resources/audiences and preventing cross-resource substitution.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): delegation and actor/subject trust in multi-hop services.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): passing bearer ATs, token theft/replay, and HTTP error semantics.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access-token profile and issuer/audience/client/scope claims.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque token status, `active`, and introspection trust.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation, limits on issued ATs, and grant lifecycles.
+- [RFC 8705 — OAuth 2.0 Mutual TLS](https://www.rfc-editor.org/rfc/rfc8705), [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens mitigating token replay.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `openid`, user authentication, `prompt=none`, `offline_access`, ID tokens, UserInfo, and consent.
 - [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): issuer/OP metadata.
 - [Spring Authorization Server — Core Model Components](https://docs.spring.io/spring-authorization-server/reference/core-model-components.html): RegisteredClient, ClientSettings, OAuth2AuthorizationConsent/ConsentService, TokenSettings.
-- [Spring Authorization Server — Protocol Endpoints](https://docs.spring.io/spring-authorization-server/reference/protocol-endpoints.html): authorization endpoint, consent handling và extension points.
-- [Spring Security — OAuth2 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html) và [Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html): OIDC client login và API token validation.
+- [Spring Authorization Server — Protocol Endpoints](https://docs.spring.io/spring-authorization-server/reference/protocol-endpoints.html): authorization endpoint, consent handling, and extension points.
+- [Spring Security — OAuth2 Login](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html) and [Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/index.html): OIDC client login and API token validation.
 
-**Điểm cần ghi nhớ:** **First-party consent không phải grant type hay quyền tự động bỏ mọi bước ủy quyền.** Với client do tổ chức kiểm soát, AS **có thể** không hiện lại OAuth consent UI cho các **scopes/resources/tenants đã được phê duyệt** khi user/session/policy hợp lệ. Tuy nhiên, `requireAuthorizationConsent(false)` không loại bỏ client authentication, PKCE, issuer/audience checks, user entitlement hoặc object ACL. **Scope mới, offline access, quyền nhạy cảm và thay đổi mục đích xử lý dữ liệu** cần được đánh giá theo đúng consent/admin/privacy policy. Revocation, token TTL, refresh rotation, issuer trust và audit quyết định liệu quyền đã rút có thực sự ngừng được sử dụng hay không.
+**Key Takeaway:** **First-party consent is neither a grant type nor blanket license to skip authorization steps.** For organizationally controlled clients, the AS **may** omit repeating the OAuth consent UI for **approved scopes/resources/tenants** when user/session/policy are valid. However, `requireAuthorizationConsent(false)` does not eliminate client authentication, PKCE, issuer/audience checks, user entitlements, or object ACLs. **New scopes, offline access, sensitive permissions, and changes in data-processing purpose** must be evaluated under proper consent/admin/privacy policies. Revocation, token TTLs, refresh rotation, issuer trust, and audits determine whether withdrawn rights truly cease to be usable.

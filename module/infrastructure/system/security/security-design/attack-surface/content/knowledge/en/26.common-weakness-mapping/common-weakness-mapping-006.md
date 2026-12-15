@@ -1,307 +1,307 @@
-# Security misconfiguration (cấu hình bảo mật sai)
+# Security misconfiguration
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích security misconfiguration và phân biệt lỗi cấu hình với lỗi thiết kế hoặc lỗi lập trình.
-- Nhận diện cấu hình làm lộ điểm vào, mở rộng quyền, giảm khả năng phát hiện hoặc phá vỡ ranh giới tin cậy.
-- Đánh giá cấu hình trên ứng dụng, máy chủ, cloud, mạng, danh tính, container, database và dịch vụ bên thứ ba.
-- Xây dựng baseline an toàn, quản lý thay đổi và phát hiện configuration drift.
-- Ưu tiên khắc phục theo khả năng tiếp cận, quyền, dữ liệu và đường tấn công có thể hình thành.
-- Thiết kế kiểm tra liên tục để ngăn cấu hình yếu quay trở lại.
+- Explain security misconfiguration and distinguish configuration errors from design flaws or programming bugs.
+- Identify configurations that expose entry points, broaden permissions, reduce detectability, or break trust boundaries.
+- Evaluate configurations across applications, servers, cloud, networks, identities, containers, databases, and third-party services.
+- Establish secure baselines, manage changes, and detect configuration drift.
+- Prioritize remediation based on reachability, privileges, data, and attack paths that may form.
+- Design continuous checks to prevent weak configurations from returning.
 
-## 1. Security misconfiguration là gì?
+## 1. What is security misconfiguration?
 
-Security misconfiguration (cấu hình bảo mật sai) xảy ra khi một thành phần được triển khai với thiết lập không đáp ứng yêu cầu bảo mật của hệ thống. Cấu hình có thể quá rộng, thiếu kiểm soát, dùng giá trị mặc định, bật tính năng không cần thiết, để lộ giao diện quản trị, tắt ghi log hoặc cho phép giao thức yếu.
+Security misconfiguration occurs when a component is deployed with settings that fail to meet the system's security requirements. Configurations may be overly permissive, lack controls, rely on defaults, enable unnecessary features, expose administrative interfaces, disable logging, or permit weak protocols.
 
-Lỗi cấu hình có thể nằm trong ứng dụng, web server, reverse proxy, hệ điều hành, cloud account, IAM, network policy, database, container, Kubernetes, CI/CD, secret store hoặc dịch vụ SaaS. Một thiết lập riêng lẻ đôi khi ít nguy hiểm, nhưng khi kết hợp với tài sản có thể truy cập từ bên ngoài và danh tính có quyền cao, nó có thể tạo thành đường tấn công nghiêm trọng.
+Configuration errors can reside in applications, web servers, reverse proxies, operating systems, cloud accounts, IAM, network policies, databases, containers, Kubernetes, CI/CD, secret stores, or SaaS services. A single setting may pose low risk on its own, but when combined with externally reachable assets and high-privilege identities, it can form a severe attack path.
 
-Ví dụ, một object storage bucket được cấu hình public có thể làm lộ dữ liệu. Một security group mở cổng quản trị ra Internet có thể đưa giao diện đăng nhập vào bề mặt tấn công. Một service account có quyền quản trị rộng có thể biến lỗi ở một workload thành quyền kiểm soát nhiều tài nguyên. Một môi trường production bật debug có thể tiết lộ biến môi trường, đường dẫn nội bộ hoặc thông tin nhạy cảm trong lỗi.
+For example, an object storage bucket configured as public can expose data. A security group opening an administrative port to the Internet brings the login interface into the attack surface. A service account with broad administrative permissions can turn a flaw in one workload into control over many resources. A production environment with debugging enabled can leak environment variables, internal paths, or sensitive information in errors.
 
-Trong module SECURITY_SECURITY_DESIGN_ATTACK_SURFACE, cần xem cấu hình là một phần của bề mặt tấn công có thể thay đổi theo thời gian. Kiểm kê tài sản và điểm vào phải đi cùng kiểm tra cấu hình, quyền, luồng dữ liệu, ranh giới tin cậy và các đường đi mà cấu hình yếu có thể mở ra.
+In the module `SECURITY_SECURITY_DESIGN_ATTACK_SURFACE`, configuration must be treated as a part of the attack surface that changes over time. Asset and entry-point inventory must go hand in hand with inspecting configurations, permissions, data flows, trust boundaries, and the paths that weak settings may open.
 
-## 2. Vì sao cấu hình sai tạo ra rủi ro?
+## 2. Why do misconfigurations create risk?
 
-Cấu hình quyết định thành phần nào có thể được truy cập, ai được phép làm gì, dữ liệu đi qua đâu, lỗi được hiển thị ra sao và hệ thống ghi nhận hoạt động nào. Một cấu hình sai có thể:
+Configuration determines which components are reachable, who is allowed to do what, where data flows, how errors are displayed, and which activities the system records. A misconfiguration can:
 
-- **Mở thêm điểm vào:** bật cổng, endpoint, giao diện quản trị hoặc dịch vụ không cần thiết.
-- **Mở rộng quyền:** cấp quyền wildcard, role quản trị, quyền ghi hoặc quyền truy cập chéo tenant.
-- **Làm yếu xác thực:** dùng mật khẩu mặc định, cho phép anonymous access hoặc bỏ kiểm tra chứng thư.
-- **Làm lộ dữ liệu:** bật public access, directory listing, debug output hoặc log chứa secret.
-- **Phá vỡ bảo vệ dữ liệu:** tắt mã hóa, dùng giao thức yếu hoặc đặt quyền file quá rộng.
-- **Làm giảm khả năng phát hiện:** tắt audit, thiếu log, retention ngắn hoặc đồng bộ thời gian sai.
-- **Tạo đường pivot:** cho phép workload truy cập metadata service, mạng nội bộ hoặc secret không liên quan.
+- **Open additional entry points:** enable unnecessary ports, endpoints, administrative interfaces, or services.
+- **Expand privileges:** grant wildcard permissions, admin roles, write access, or cross-tenant access.
+- **Weaken authentication:** use default passwords, allow anonymous access, or skip certificate validation.
+- **Expose data:** enable public access, directory listing, debug output, or logs containing secrets.
+- **Break data protection:** disable encryption, use weak protocols, or set overly broad file permissions.
+- **Reduce detectability:** turn off auditing, lack logs, have short retention, or misconfigure time synchronization.
+- **Create pivot paths:** allow workloads to access metadata services, internal networks, or unrelated secrets.
 
-Rủi ro không chỉ đến từ một giá trị “không an toàn”. Nó phụ thuộc vào vị trí tài sản, khả năng tiếp cận, dữ liệu được bảo vệ, quyền của thành phần và các kiểm soát khác. Cùng một cấu hình có thể chấp nhận được trong môi trường thử nghiệm cô lập nhưng nguy hiểm trong production có dữ liệu thật.
+Risk does not come merely from an "insecure" value. It depends on asset placement, reachability, protected data, component privileges, and other controls. The same setting may be acceptable in an isolated test environment yet dangerous in production with real data.
 
-## 3. Các nhóm cấu hình sai thường gặp
+## 3. Common misconfiguration categories
 
-| Nhóm | Ví dụ cấu hình sai | Rủi ro chính |
+| Category | Misconfiguration examples | Primary risk |
 |---|---|---|
-| Giá trị mặc định | Tài khoản/mật khẩu mặc định, sample app, key mẫu, secret dùng chung. | Truy cập trái phép hoặc chiếm quyền ban đầu. |
-| Exposed services | Cổng quản trị, debug endpoint, database hoặc dashboard mở công khai. | Tăng điểm vào và khả năng dò quét. |
-| Access control | IAM wildcard, bucket public, quyền đọc/ghi quá rộng, thiếu phân tách tenant. | Lộ dữ liệu hoặc leo thang quyền. |
-| Authentication | Anonymous access, session yếu, MFA không bắt buộc cho tài khoản đặc quyền. | Mạo danh hoặc chiếm tài khoản. |
-| Transport security | TLS yếu, chứng thư không được xác minh, HTTP nội bộ không bảo vệ dữ liệu nhạy cảm. | Nghe lén, sửa đổi hoặc giả mạo kênh. |
-| Security headers và browser policy | Thiếu CSP, HSTS hoặc cookie flags phù hợp; CORS quá rộng. | Tăng nguy cơ tấn công phía trình duyệt hoặc lộ dữ liệu qua origin khác. |
-| Error handling và debug | Stack trace, debug console, verbose error hoặc source map nhạy cảm ở production. | Lộ cấu trúc nội bộ, secret hoặc chi tiết triển khai. |
-| File và storage | Directory listing, quyền file rộng, backup public, log chứa dữ liệu nhạy cảm. | Lộ cấu hình, dữ liệu và thông tin xác thực. |
-| Network segmentation | Flat network, ingress/egress rộng, không giới hạn east-west traffic. | Pivot giữa workload và tài sản quan trọng. |
-| Container và orchestration | Privileged container, hostPath rộng, service account token không cần thiết, dashboard mở. | Thoát ranh giới container hoặc chiếm quyền cluster. |
-| Database và cache | Tài khoản admin dùng chung, bind public, không bật authentication hoặc encryption. | Truy cập và thay đổi dữ liệu. |
-| Logging và monitoring | Audit bị tắt, log không có correlation ID, retention thiếu hoặc quyền log quá rộng. | Khó phát hiện và điều tra sự cố. |
+| Default values | Default accounts/passwords, sample apps, sample keys, shared secrets. | Unauthorized access or initial takeover. |
+| Exposed services | Publicly exposed admin ports, debug endpoints, databases, or dashboards. | Increased entry points and scanning exposure. |
+| Access control | IAM wildcards, public buckets, overly broad read/write permissions, lack of tenant isolation. | Data exposure or privilege escalation. |
+| Authentication | Anonymous access, weak sessions, MFA not required for privileged accounts. | Impersonation or account takeover. |
+| Transport security | Weak TLS, unverified certificates, internal HTTP failing to protect sensitive data. | Eavesdropping, tampering, or channel spoofing. |
+| Security headers and browser policies | Missing CSP, HSTS, or proper cookie flags; overly permissive CORS. | Increased browser-side attack risk or cross-origin data exposure. |
+| Error handling and debugging | Stack traces, debug consoles, verbose errors, or sensitive source maps in production. | Exposure of internal structure, secrets, or implementation details. |
+| Files and storage | Directory listing, broad file permissions, public backups, logs containing sensitive data. | Exposure of configuration, data, and credentials. |
+| Network segmentation | Flat networks, broad ingress/egress, unrestricted east-west traffic. | Pivoting between workloads and high-value assets. |
+| Containers and orchestration | Privileged containers, broad `hostPath` mounts, unnecessary service account tokens, open dashboards. | Container escape or cluster takeover. |
+| Databases and caches | Shared admin accounts, public bindings, authentication or encryption disabled. | Unauthorized data access and modification. |
+| Logging and monitoring | Auditing disabled, missing correlation IDs, insufficient retention, or overly broad log permissions. | Difficulty detecting and investigating incidents. |
 
-Các nhóm trên có thể chồng lấn. Ví dụ, database public là lỗi network exposure, nhưng nếu database dùng tài khoản admin mặc định thì đồng thời có lỗi authentication và privilege management.
+These categories can overlap. For instance, a public database is a network exposure flaw, but if it uses a default admin account, it simultaneously has authentication and privilege management flaws.
 
-## 4. Cấu hình sai và attack path
+## 4. Misconfigurations and attack paths
 
-Không nên đánh giá một finding chỉ bằng tên thiết lập. Hãy nối cấu hình sai với tài sản và đường đi cụ thể:
+Do not evaluate a finding solely by setting name. Connect the misconfiguration to specific assets and paths:
 
-1. Xác định tài sản và chức năng của nó.
-2. Ghi giá trị cấu hình hiện tại, trạng thái mong muốn và bằng chứng quan sát.
-3. Xác định chủ thể có thể tiếp cận thành phần từ đâu.
-4. Xác định quyền hoặc dữ liệu mà thành phần cung cấp.
-5. Lần theo bước pivot sang tài sản tiếp theo.
-6. Xác định kiểm soát hiện có và nơi có thể cắt đường đi.
+1. Identify the asset and its function.
+2. Record the current configuration value, desired state, and observed evidence.
+3. Identify where subjects can reach the component from.
+4. Identify the permissions or data the component provides.
+5. Trace pivot steps to subsequent assets.
+6. Identify existing controls and where the path can be severed.
 
 ```mermaid
 flowchart LR
-    A[Internet / nguồn ngoài] --> B[Load balancer hoặc API]
-    B --> C{Admin endpoint bị expose?}
-    C -- Có --> D[Quản trị hoặc dịch vụ nội bộ]
-    D --> E{IAM role quá rộng?}
-    E -- Có --> F[Cloud API / secret store]
-    F --> G[Database hoặc object storage]
-    C -- Không --> X[Điểm vào bị giới hạn]
-    E -- Không --> Y[Quyền pivot bị giới hạn]
+    A[Internet / external source] --> B[Load balancer or API]
+    B --> C{Admin endpoint exposed?}
+    C -- Yes --> D[Administration or internal service]
+    D --> E{IAM role overly broad?}
+    E -- Yes --> F[Cloud API / secret store]
+    F --> G[Database or object storage]
+    C -- No --> X[Entry point restricted]
+    E -- No --> Y[Pivot permissions limited]
 ```
 
-Sơ đồ là ví dụ về một đường có điều kiện. Khi đánh giá hệ thống thật, phải xác minh từng cạnh bằng network rule, route, IAM policy, log truy cập và cấu hình đang chạy. Không suy luận rằng một endpoint có thể truy cập chỉ vì nó tồn tại trong source code.
+This diagram illustrates a conditional path. When assessing a real system, verify each edge using network rules, routes, IAM policies, access logs, and running configurations. Do not infer that an endpoint is reachable just because it exists in source code.
 
-### Ví dụ: bucket public kết hợp dữ liệu nhạy cảm
+### Example: public bucket combined with sensitive data
 
-Một bucket lưu bản export khách hàng được cấu hình public-read. Đường rủi ro gồm: Internet → bucket endpoint → object dữ liệu → thông tin cá nhân hoặc token trong file. Điểm vào là quyền public; tài sản đích là object; tác động là lộ dữ liệu. Kiểm soát cần có gồm chặn public access ở cấp account và bucket, policy chỉ cho principal cụ thể, mã hóa phù hợp, rà soát object hiện có và audit việc thay đổi policy.
+A bucket storing customer exports is configured as `public-read`. The risk path is: Internet → bucket endpoint → data objects → personal information or tokens in files. The entry point is public access; the target asset is the objects; the impact is data exposure. Required controls include blocking public access at the account and bucket levels, restricting policies to specific principals, appropriate encryption, reviewing existing objects, and auditing policy changes.
 
-### Ví dụ: workload với service account quá quyền
+### Example: workload with an over-privileged service account
 
-Một ứng dụng web bị khai thác qua lỗ hổng ứng dụng. Pod chạy với service account có quyền đọc secret của nhiều namespace và sửa deployment. Đường đi có thể là: điểm yếu ứng dụng → thực thi trong pod → lấy token workload → gọi Kubernetes API → đọc secret hoặc sửa workload khác. Cấu hình sai không phải lỗ hổng ứng dụng ban đầu, nhưng làm tăng tác động và mở rộng phạm vi xâm nhập.
+A web application is exploited through an application vulnerability. The pod runs with a service account permitted to read secrets across multiple namespaces and modify deployments. The path may be: application weakness → execution inside pod → retrieve workload token → call Kubernetes API → read secrets or modify other workloads. The misconfiguration is not the initial application bug, but it amplifies the impact and expands the intrusion scope.
 
-## 5. Phân tích cấu hình theo lớp kiến trúc
+## 5. Analyzing configurations by architectural layer
 
-### 5.1 Ứng dụng và API
+### 5.1 Applications and APIs
 
-- Tắt debug mode, debug toolbar, test route, sample endpoint và stack trace chi tiết trong production.
-- Bảo vệ endpoint quản trị bằng xác thực mạnh, phân quyền riêng, giới hạn mạng khi phù hợp và audit.
-- Xác định CORS theo danh sách origin cần thiết; không phản chiếu origin tùy ý hoặc kết hợp wildcard với credential.
-- Thiết lập cookie `Secure`, `HttpOnly` và `SameSite` theo luồng xác thực.
-- Áp dụng security headers phù hợp với ứng dụng, chẳng hạn Content Security Policy và HSTS khi điều kiện triển khai cho phép.
-- Giới hạn request size, timeout, upload type, rate và concurrency.
-- Đảm bảo lỗi không trả token, secret, connection string, query nhạy cảm hoặc thông tin nội bộ.
-- Kiểm tra cấu hình proxy để bảo vệ header danh tính và địa chỉ client; chỉ tin forwarded headers từ proxy được xác thực.
+- Disable debug mode, debug toolbars, test routes, sample endpoints, and detailed stack traces in production.
+- Protect administrative endpoints with strong authentication, dedicated authorization, network restrictions where appropriate, and auditing.
+- Define CORS based on required origins; do not reflect arbitrary origins or combine wildcards with credentials.
+- Set cookie flags `Secure`, `HttpOnly`, and `SameSite` according to authentication flows.
+- Apply security headers appropriate to the application, such as Content Security Policy and HSTS when deployment conditions allow.
+- Limit request size, timeouts, upload types, rate, and concurrency.
+- Ensure errors do not return tokens, secrets, connection strings, sensitive queries, or internal details.
+- Check proxy configurations to protect identity headers and client addresses; trust forwarded headers only from authenticated proxies.
 
-### 5.2 Máy chủ và hệ điều hành
+### 5.2 Servers and operating systems
 
-- Tắt service, module, protocol và port không cần thiết.
-- Xóa tài khoản mẫu, sample content, compiler hoặc công cụ quản trị không cần trên máy production.
-- Áp dụng bản vá theo mức độ phơi bày và khả năng khai thác.
-- Dùng quyền file/thư mục tối thiểu; bảo vệ private key, cấu hình và log.
-- Hạn chế đăng nhập quản trị từ mạng công cộng; dùng bastion hoặc cơ chế truy cập quản trị có kiểm soát.
-- Đồng bộ thời gian để log và chứng cứ có thể đối chiếu.
-- Thiết lập audit, process monitoring và log forwarding tới nơi lưu trữ được bảo vệ.
+- Disable unnecessary services, modules, protocols, and ports.
+- Remove sample accounts, sample content, compilers, or unnecessary admin tools on production hosts.
+- Apply patches based on exposure and exploitability.
+- Use least-privilege file/directory permissions; protect private keys, configs, and logs.
+- Restrict administrative logins from public networks; use a bastion or controlled administrative access mechanism.
+- Synchronize time so logs and evidence can be correlated.
+- Set up auditing, process monitoring, and log forwarding to protected storage.
 
-### 5.3 Cloud và IAM
+### 5.3 Cloud and IAM
 
-- Chặn public access mặc định cho storage và dịch vụ dữ liệu; tạo ngoại lệ có owner và thời hạn.
-- Tránh policy wildcard như `*` khi có thể giới hạn action, resource và condition.
-- Tách quyền quản trị, deploy, đọc log và vận hành dữ liệu.
-- Dùng role/workload identity thay cho access key dài hạn; giới hạn audience, scope và thời hạn.
-- Bảo vệ root hoặc break-glass account, yêu cầu MFA mạnh và giám sát mọi lần sử dụng.
-- Kiểm soát trust policy giữa account, project, subscription và tenant.
-- Bật audit control-plane và cảnh báo khi policy, network, key hoặc public access thay đổi.
-- Xem xét metadata service và giới hạn khả năng workload lấy credential của node hoặc instance.
+- Block public access by default for storage and data services; grant exceptions with an owner and expiration.
+- Avoid wildcard policies like `*` where actions, resources, and conditions can be scoped.
+- Separate permissions for administration, deployment, log reading, and data operations.
+- Use roles/workload identities instead of long-lived access keys; limit audience, scope, and lifetime.
+- Protect root or break-glass accounts, require strong MFA, and monitor every use.
+- Control trust policies between accounts, projects, subscriptions, and tenants.
+- Enable control-plane auditing and alert when policies, networks, keys, or public access change.
+- Review metadata services and restrict workloads from obtaining node or instance credentials.
 
-### 5.4 Mạng và dịch vụ
+### 5.4 Networks and services
 
-- Chỉ mở ingress từ nguồn và port cần thiết; không dùng `0.0.0.0/0` cho cổng quản trị nếu không có lý do được phê duyệt.
-- Thiết lập egress theo nhu cầu để giảm khả năng callback hoặc pivot.
-- Tách public subnet, private workload, data tier và management plane.
-- Áp dụng network policy giữa workload; không mặc định mọi dịch vụ nội bộ đều đáng tin.
-- Bảo vệ DNS, service discovery, load balancer và control plane.
-- Dùng TLS phù hợp giữa các ranh giới có dữ liệu hoặc danh tính nhạy cảm; xác minh chứng thư và tên máy chủ.
-- Kiểm tra cấu hình reverse proxy, firewall, WAF và API gateway đồng bộ với chính sách ở dịch vụ phía sau.
+- Open ingress only from required sources and ports; do not use `0.0.0.0/0` for administrative ports without approved justification.
+- Configure egress based on need to reduce callback or pivot capabilities.
+- Separate public subnets, private workloads, the data tier, and the management plane.
+- Apply network policies between workloads; do not assume all internal services are trustworthy.
+- Protect DNS, service discovery, load balancers, and the control plane.
+- Use appropriate TLS across boundaries carrying sensitive data or identities; verify certificates and hostnames.
+- Verify reverse proxy, firewall, WAF, and API gateway configurations align with backend service policies.
 
-### 5.5 Container và Kubernetes
+### 5.5 Containers and Kubernetes
 
-- Chạy container bằng non-root user khi có thể; tránh privileged mode và host namespace.
-- Bỏ Linux capabilities không cần thiết; dùng seccomp, AppArmor hoặc cơ chế tương đương phù hợp nền tảng.
-- Dùng read-only root filesystem khi ứng dụng hỗ trợ; mount volume chỉ vào đường dẫn cần thiết.
-- Không mount Docker/container runtime socket vào workload thông thường.
-- Tắt service account token automount nếu workload không cần gọi Kubernetes API.
-- Tạo Role/RoleBinding theo namespace và resource/action cần thiết; hạn chế ClusterRole rộng.
-- Dùng Pod Security controls, network policy, resource limits và admission policy.
-- Pin image bằng digest và kiểm tra nguồn gốc trước khi triển khai.
-- Tách secret khỏi image và manifest công khai; kiểm soát ai có thể đọc Secret và audit truy cập.
+- Run containers as non-root users where possible; avoid privileged mode and host namespaces.
+- Drop unnecessary Linux capabilities; use seccomp, AppArmor, or platform-equivalent mechanisms.
+- Use a read-only root filesystem when supported by the application; mount volumes only to required paths.
+- Do not mount the Docker/container runtime socket into regular workloads.
+- Disable service account token automounting if the workload does not need to call the Kubernetes API.
+- Create Role/RoleBinding scoped to the required namespace, resources, and actions; restrict broad ClusterRoles.
+- Use Pod Security controls, network policies, resource limits, and admission policies.
+- Pin images by digest and verify provenance before deployment.
+- Separate secrets from images and public manifests; control who can read Secrets and audit access.
 
-### 5.6 Database, cache và hệ thống lưu trữ
+### 5.6 Databases, caches, and storage systems
 
-- Không expose trực tiếp database hoặc cache ra Internet nếu không có nhu cầu được phê duyệt.
-- Bật authentication, TLS và quyền theo database/schema/table hoặc collection cần thiết.
-- Tránh dùng tài khoản admin chung cho ứng dụng; tách migration, runtime và read-only reporting.
-- Giới hạn network source và egress của database; không cho ứng dụng không liên quan kết nối.
-- Mã hóa backup và snapshot; giới hạn quyền export, restore và chia sẻ.
-- Bảo vệ log truy vấn và dữ liệu cache khỏi lộ secret hoặc thông tin cá nhân.
-- Định nghĩa retention và xóa dữ liệu theo yêu cầu; kiểm tra bản sao và bản backup.
+- Do not expose databases or caches directly to the Internet without approved business justification.
+- Enable authentication, TLS, and permissions scoped to required databases, schemas, tables, or collections.
+- Avoid using a shared admin account for applications; separate migration, runtime, and read-only reporting identities.
+- Restrict database network sources and egress; do not allow unrelated applications to connect.
+- Encrypt backups and snapshots; restrict export, restore, and sharing permissions.
+- Protect query logs and cached data from leaking secrets or personal information.
+- Define retention and data deletion per requirements; verify replicas and backups.
 
-## 6. Baseline bảo mật và cấu hình theo môi trường
+## 6. Security baselines and environment-specific configuration
 
-Baseline bảo mật là tập hợp cấu hình tối thiểu được tổ chức phê duyệt cho một loại tài sản hoặc workload. Baseline giúp đội ngũ biết trạng thái mong muốn và phát hiện thiết lập lệch chuẩn.
+A security baseline is the minimum set of configurations approved by an organization for a given asset or workload type. Baselines help teams know the desired state and detect non-compliant settings.
 
-Một baseline có chất lượng nên nêu:
+A quality baseline should state:
 
-- Phạm vi áp dụng: loại máy chủ, ứng dụng, cloud account, cluster, database hoặc môi trường.
-- Giá trị mong muốn và lý do bảo mật cho từng thiết lập.
-- Thiết lập bắt buộc, thiết lập khuyến nghị và ngoại lệ được phép.
-- Chủ sở hữu, phiên bản baseline, ngày hiệu lực và quy trình cập nhật.
-- Cách đo trạng thái thực tế và bằng chứng kiểm tra.
-- Cách xử lý khi không thể áp dụng vì ràng buộc kỹ thuật.
+- Applicable scope: server type, application, cloud account, cluster, database, or environment.
+- Desired values and security rationale for each setting.
+- Mandatory settings, recommended settings, and permitted exceptions.
+- Owner, baseline version, effective date, and update procedure.
+- How actual state is measured and verification evidence.
+- How to handle cases where settings cannot be applied due to technical constraints.
 
-Không nên dùng một cấu hình giống hệt cho mọi môi trường. Development có thể cần debug hoặc công cụ thử nghiệm, nhưng phải giới hạn mạng, dữ liệu giả và quyền. Production phải tắt debug, dùng dữ liệu thật theo chính sách, có audit, backup và quyền quản trị được kiểm soát. Staging cần đủ tương đồng để kiểm tra policy trước production nhưng không nên chia sẻ secret production.
+Do not use identical configurations across all environments. Development may need debugging or testing tools, but must restrict networks, use synthetic data, and limit permissions. Production must disable debugging, protect real data per policy, and have auditing, backups, and controlled administrative access. Staging should be similar enough to validate policies before production, but must not share production secrets.
 
-Ngoại lệ cần có lý do, phạm vi, owner, biện pháp bù trừ và thời hạn hết hiệu lực. Ngoại lệ vô thời hạn dễ trở thành cấu hình mặc định ngoài quy trình.
+Exceptions require justification, scope, an owner, compensating controls, and an expiration date. Indefinite exceptions easily become unreviewed default configurations.
 
-## 7. Infrastructure as Code và ngăn configuration drift
+## 7. Infrastructure as Code and preventing configuration drift
 
-Infrastructure as Code (IaC) cho phép mô tả cấu hình bằng file có thể review, version control và kiểm tra tự động. Đây là cơ chế hữu ích để chuẩn hóa baseline, nhưng IaC không tự bảo đảm cấu hình an toàn.
+Infrastructure as Code (IaC) describes configurations as files that can be reviewed, version-controlled, and automatically checked. It is useful for standardizing baselines, though IaC alone does not guarantee secure configurations.
 
-- Review thay đổi Terraform, CloudFormation, Helm, Kubernetes manifest, policy và file cấu hình như thay đổi mã nguồn.
-- Dùng module/template chuẩn đã được kiểm tra; giới hạn quyền sửa module dùng chung.
-- Chạy policy-as-code và security checks trong pull request trước khi áp dụng.
-- Không lưu secret dạng plaintext trong repository hoặc state file; bảo vệ backend/state và log plan.
-- Pin provider, module và action; kiểm soát nguồn và phiên bản.
-- Dùng môi trường triển khai có phê duyệt và danh tính ngắn hạn.
-- So sánh trạng thái thực tế với trạng thái mong muốn để phát hiện drift.
-- Phân biệt drift hợp lệ do thay đổi khẩn cấp với drift trái phép; yêu cầu cập nhật IaC hoặc hoàn nguyên theo quy trình.
+- Review changes to Terraform, CloudFormation, Helm, Kubernetes manifests, policies, and config files like source code changes.
+- Use vetted standard modules/templates; restrict write access to shared modules.
+- Run policy-as-code and security checks on pull requests before applying.
+- Do not store plaintext secrets in repositories or state files; protect backends/state and plan logs.
+- Pin providers, modules, and actions; control sources and versions.
+- Use approved deployment environments and short-lived identities.
+- Compare actual state with desired state to detect drift.
+- Distinguish legitimate drift from emergency changes from unauthorized drift; require updating IaC or reverting per process.
 
-Configuration drift xảy ra khi trạng thái đang chạy khác baseline hoặc cấu hình khai báo. Drift có thể do thao tác thủ công, thay đổi console, tự động hóa khác, lỗi triển khai hoặc kẻ tấn công. Cần ghi nhận nguồn thay đổi, thời điểm, principal và tài sản bị ảnh hưởng để điều tra.
+Configuration drift occurs when running state diverges from the baseline or declared configuration. Drift can result from manual actions, console edits, other automation, deployment errors, or attackers. Record the source of change, timestamp, principal, and affected assets for investigation.
 
-## 8. Kiểm tra cấu hình và bằng chứng
+## 8. Configuration verification and evidence
 
-Kết quả kiểm tra phải đủ để người khác xác minh. Một finding cấu hình nên chứa:
+Verification results must be sufficient for others to validate. A configuration finding should include:
 
-| Trường | Nội dung cần ghi |
+| Field | Details to record |
 |---|---|
-| Asset | ID hoặc tên tài sản, môi trường và owner. |
-| Configuration item | Tên thiết lập, policy, port, role hoặc feature liên quan. |
-| Expected state | Baseline hoặc chính sách mong muốn. |
-| Observed state | Giá trị thực tế, thời điểm và nguồn thu thập. |
-| Exposure | Có thể truy cập từ Internet, mạng nội bộ, tenant khác hay principal nào? |
-| Attack path | Điểm vào, bước pivot, quyền và tài sản cuối đường đi. |
-| Impact | Dữ liệu, tính toàn vẹn, tính sẵn sàng hoặc quyền bị ảnh hưởng. |
-| Evidence | Snapshot cấu hình, policy evaluation, log, scan hoặc API response đã khử nhạy cảm. |
-| Remediation | Thay đổi cần thực hiện, owner, deadline và kế hoạch rollback. |
-| Exception | Lý do, biện pháp bù trừ, người phê duyệt và thời hạn nếu có. |
+| Asset | Asset ID or name, environment, and owner. |
+| Configuration item | Setting name, policy, port, role, or related feature. |
+| Expected state | Baseline or desired policy. |
+| Observed state | Actual value, timestamp, and collection source. |
+| Exposure | Accessible from the Internet, internal network, another tenant, or which principal? |
+| Attack path | Entry point, pivot steps, privileges, and end-of-path asset. |
+| Impact | Affected data, integrity, availability, or privileges. |
+| Evidence | Redacted configuration snapshot, policy evaluation, logs, scans, or API responses. |
+| Remediation | Required change, owner, deadline, and rollback plan. |
+| Exception | Justification, compensating controls, approver, and expiration if applicable. |
 
-Ưu tiên nguồn bằng chứng trực tiếp từ control plane, API cấu hình hoặc agent có xác thực. Kết quả scan mạng có thể phát hiện cổng mở nhưng không luôn cho biết rule nào tạo ra exposure. Ảnh chụp màn hình đơn lẻ có thể thiếu thời điểm, account và ngữ cảnh. Kết hợp nhiều nguồn khi cần.
+Prefer direct evidence from the control plane, configuration APIs, or authenticated agents. Network scans can find open ports but do not always reveal which rule caused the exposure. Standalone screenshots may lack timestamp, account, and context. Combine multiple sources when needed.
 
-## 9. Quy trình xử lý một finding cấu hình sai
+## 9. Process for handling a misconfiguration finding
 
-1. **Xác nhận tài sản:** kiểm tra đúng account, region, cluster, namespace, hostname và môi trường.
-2. **Thu thập trạng thái:** lấy cấu hình hiện tại, principal thay đổi gần nhất và bằng chứng truy cập.
-3. **So với baseline:** xác định thiết lập nào lệch, mức độ lệch và lý do ngoại lệ nếu có.
-4. **Lập đường tấn công:** xác định entry point, khả năng tiếp cận, quyền, dữ liệu và bước pivot.
-5. **Đánh giá tác động:** xét confidentiality, integrity, availability, tenant và phạm vi lan rộng.
-6. **Chọn biện pháp:** đóng điểm vào, thu hẹp quyền, tắt tính năng, bảo vệ dữ liệu hoặc tăng phát hiện.
-7. **Thay đổi có kiểm soát:** review, phê duyệt, triển khai theo môi trường và chuẩn bị rollback.
-8. **Xác minh sau thay đổi:** kiểm tra cấu hình thực tế, thử truy cập được phép và bị từ chối, xác nhận ứng dụng vẫn hoạt động.
-9. **Theo dõi tái phát:** thêm kiểm tra tự động, cảnh báo drift và owner cho baseline.
+1. **Confirm the asset:** verify exact account, region, cluster, namespace, hostname, and environment.
+2. **Collect state:** capture current configuration, the principal that made the most recent change, and access evidence.
+3. **Compare against baseline:** identify which settings deviate, the degree of deviation, and any exception rationale.
+4. **Map the attack path:** identify entry point, reachability, privileges, data, and pivot steps.
+5. **Assess impact:** evaluate confidentiality, integrity, availability, tenants, and blast radius.
+6. **Select remediation:** close the entry point, narrow permissions, disable features, protect data, or increase detection.
+7. **Controlled change:** review, approve, roll out across environments, and prepare rollback.
+8. **Post-change verification:** verify live configuration, test both allowed and denied access, and confirm the application still works.
+9. **Monitor recurrence:** add automated checks, drift alerts, and baseline ownership.
 
-Nếu cấu hình đang tạo exposure nghiêm trọng, có thể cần containment nhanh như tạm đóng endpoint, chặn public access hoặc thu hồi credential. Ghi lại trạng thái trước thay đổi và đánh giá tác động tới dịch vụ để không làm mất bằng chứng hoặc gây gián đoạn ngoài dự kiến.
+If a configuration causes severe exposure, rapid containment may be required, such as temporarily closing an endpoint, blocking public access, or revoking credentials. Record the state before changes and assess service impact to avoid losing evidence or causing unexpected outages.
 
-## 10. Ưu tiên theo rủi ro
+## 10. Risk prioritization
 
-Một cấu hình sai nên được ưu tiên dựa trên tổ hợp yếu tố:
+A misconfiguration should be prioritized based on a combination of factors:
 
-- **Exposure:** tài sản có thể truy cập công khai hay chỉ từ mạng quản trị?
-- **Exploitability:** có cần tài khoản, điều kiện đặc biệt hoặc thao tác người dùng không?
-- **Privilege:** cấu hình trao quyền đọc, ghi, quản trị hay impersonation nào?
-- **Data sensitivity:** tài sản chứa dữ liệu công khai, nội bộ, cá nhân, tài chính hay bí mật?
-- **Attack path:** finding có mở đường tới identity, secret, control plane hoặc production không?
-- **Blast radius:** một cấu hình ảnh hưởng một workload hay nhiều account/tenant?
-- **Detection:** có audit và cảnh báo đủ nhanh để phát hiện lạm dụng không?
-- **Compensating controls:** có biện pháp độc lập nào giảm khả năng hoặc tác động không?
+- **Exposure:** is the asset publicly reachable or only from a management network?
+- **Exploitability:** does it require an account, special conditions, or user interaction?
+- **Privilege:** does the configuration grant read, write, admin, or impersonation rights?
+- **Data sensitivity:** does the asset hold public, internal, personal, financial, or confidential data?
+- **Attack path:** does the finding open a path to identities, secrets, the control plane, or production?
+- **Blast radius:** does one configuration affect a single workload or multiple accounts/tenants?
+- **Detection:** are auditing and alerting fast enough to catch abuse?
+- **Compensating controls:** are there independent controls reducing likelihood or impact?
 
-Ví dụ, một cổng quản trị mở Internet trên hệ thống không có MFA và chứa quyền quản trị có thể ưu tiên cao. Một header không tối ưu trên trang thông tin công khai có thể có tác động thấp hơn, tùy chức năng và các kiểm soát khác. Không dùng một bảng điểm duy nhất mà bỏ qua bối cảnh đường tấn công.
+For example, an Internet-exposed admin port on a system without MFA and holding administrative rights would be high priority. A suboptimal header on a public informational page may have lower impact, depending on functionality and other controls. Do not rely on a single static score while ignoring attack-path context.
 
-## 11. Kiểm thử và giám sát liên tục
+## 11. Continuous testing and monitoring
 
-Kiểm tra cấu hình nên được thực hiện ở nhiều thời điểm:
+Configuration checks should run at multiple stages:
 
-- **Trước merge:** lint IaC, policy-as-code, secret scan và review thay đổi nhạy cảm.
-- **Trước deploy:** xác minh image, manifest, IAM, network, secret reference và môi trường đích.
-- **Sau deploy:** kiểm tra trạng thái thực tế, endpoint, security headers, TLS, quyền và audit.
-- **Định kỳ:** quét cloud posture, host baseline, container, database và external exposure.
-- **Khi có thay đổi:** rà soát account mới, service mới, vendor, region, role, port hoặc public endpoint.
-- **Sau sự cố:** xác minh cấu hình không bị thay đổi trái phép và kiểm tra các tài sản có cùng template.
+- **Pre-merge:** IaC linting, policy-as-code, secret scanning, and review of sensitive changes.
+- **Pre-deploy:** verify images, manifests, IAM, networks, secret references, and target environment.
+- **Post-deploy:** verify live state, endpoints, security headers, TLS, permissions, and auditing.
+- **Periodic:** scan cloud posture, host baselines, containers, databases, and external exposure.
+- **On change:** review new accounts, new services, vendors, regions, roles, ports, or public endpoints.
+- **Post-incident:** verify configurations were not altered without authorization and inspect assets sharing the same template.
 
-Các ca kiểm thử nên có cả positive và negative test:
+Test cases should include both positive and negative tests:
 
-- Người dùng không đăng nhập không thể truy cập endpoint quản trị.
-- Principal của ứng dụng không thể đọc bucket hoặc secret ngoài phạm vi.
-- Workload ở namespace này không thể gọi API quản trị cluster nếu không cần.
-- Cổng quản trị không thể truy cập từ Internet; chỉ jump host hoặc mạng quản trị được phép.
-- CORS từ origin không được phê duyệt không nhận credential hoặc dữ liệu nhạy cảm.
-- Production không trả stack trace hoặc debug metadata.
-- Thay đổi public access, IAM wildcard hoặc audit disable tạo cảnh báo và bị policy chặn nếu thuộc nhóm cấm.
-- Một thay đổi thủ công ngoài IaC được phát hiện như drift và gắn với principal thực hiện.
+- Unauthenticated users cannot access administrative endpoints.
+- An application principal cannot read out-of-scope buckets or secrets.
+- A workload in one namespace cannot call cluster admin APIs unless required.
+- Administrative ports are unreachable from the Internet; only jump hosts or management networks are allowed.
+- CORS from unapproved origins does not receive credentials or sensitive data.
+- Production does not return stack traces or debug metadata.
+- Enabling public access, IAM wildcards, or disabling auditing triggers alerts and is blocked by policy if prohibited.
+- A manual change outside IaC is detected as drift and attributed to the acting principal.
 
-Giám sát nên ghi nhận thay đổi cấu hình, không chỉ trạng thái cuối. Một bucket có thể trở lại private sau vài phút nhưng dữ liệu đã bị tải xuống trong khoảng thời gian public. Audit trail giúp xác định ai thay đổi, lúc nào và exposure kéo dài bao lâu.
+Monitoring should record configuration changes, not just the final state. A bucket may revert to private after a few minutes, yet data may have been downloaded during the public window. Audit trails reveal who made the change, when, and how long the exposure lasted.
 
-## 12. Sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why it is dangerous | How to improve |
 |---|---|---|
-| Chỉ kiểm tra khi triển khai lần đầu | Cấu hình có thể thay đổi thủ công hoặc qua automation khác. | Theo dõi drift và audit liên tục. |
-| Dùng chung baseline cho mọi môi trường | Test có thể cần quyền khác production; secret và dữ liệu bị dùng lẫn. | Tạo baseline theo loại tài sản và môi trường, có kiểm soát ngoại lệ. |
-| Chỉ dựa vào scanner | Scanner có thể thiếu ngữ cảnh, không biết quyền thực tế hoặc đường pivot. | Kết hợp inventory, policy, runtime evidence và attack path. |
-| Sửa nhanh trên console nhưng không cập nhật IaC | Drift quay lại ở lần deploy sau và không có review. | Đồng bộ thay đổi vào source of truth và thêm kiểm tra. |
-| Tắt tính năng mà không xác minh phụ thuộc | Có thể gây lỗi vận hành hoặc khiến đội ngũ bật lại ngoài quy trình. | Xác định owner, kiểm thử, rollout và rollback. |
-| Coi private network là đủ | Workload nội bộ vẫn có thể bị xâm nhập hoặc truy cập chéo. | Xác thực từng workload, phân đoạn mạng và least privilege. |
-| Ghi exception không thời hạn | Thiết lập tạm thời trở thành mặc định. | Gắn owner, biện pháp bù trừ và ngày hết hạn. |
-| Chỉ đóng finding mà không kiểm tra đường đi | Một cấu hình tương tự có thể tồn tại ở tài sản khác. | Tìm các tài sản dùng cùng template, role, module hoặc policy. |
+| Checking only at initial deployment | Settings can change manually or via other automation. | Monitor drift and audit continuously. |
+| Sharing one baseline across all environments | Test environments may need different rights than production; secrets and data get mixed. | Build baselines per asset type and environment with controlled exceptions. |
+| Relying solely on scanners | Scanners may lack context and miss effective permissions or pivot paths. | Combine inventory, policies, runtime evidence, and attack paths. |
+| Quick console fixes without updating IaC | Drift returns on the next deploy and lacks review. | Sync changes into the source of truth and add checks. |
+| Disabling features without verifying dependencies | Can cause operational outages or lead teams to re-enable them outside process. | Identify owners, test, roll out, and plan rollback. |
+| Assuming a private network is sufficient | Internal workloads can still be compromised or accessed laterally. | Authenticate each workload, segment networks, and apply least privilege. |
+| Recording indefinite exceptions | Temporary settings become permanent defaults. | Attach owner, compensating controls, and expiration date. |
+| Closing one finding without checking similar paths | Similar configurations may exist across other assets. | Search assets using the same templates, roles, modules, or policies. |
 
-## 13. Checklist rà soát security misconfiguration
+## 13. Security misconfiguration review checklist
 
-- [ ] Tài sản, môi trường, owner và cấu hình hiện tại đã được xác định.
-- [ ] Baseline bảo mật phù hợp với loại tài sản và môi trường đã được phê duyệt.
-- [ ] Giá trị mặc định, sample service, debug và endpoint không cần thiết đã được loại bỏ hoặc giới hạn.
-- [ ] Ingress, egress, port và giao diện quản trị chỉ mở cho nguồn cần thiết.
-- [ ] IAM, service account, bucket, database và secret store tuân theo least privilege.
-- [ ] Authentication, MFA, session, TLS và browser policy được cấu hình theo yêu cầu.
-- [ ] File, backup, log và storage không bị public hoặc cấp quyền quá rộng.
-- [ ] Container và workload không chạy privileged hoặc mount tài nguyên host không cần thiết.
-- [ ] Audit, monitoring, retention và cảnh báo thay đổi cấu hình đã hoạt động.
-- [ ] IaC, policy-as-code và quy trình review bao phủ thay đổi bảo mật quan trọng.
-- [ ] Configuration drift được phát hiện, phân loại và gắn với principal/owner.
-- [ ] Ngoại lệ có lý do, biện pháp bù trừ, phê duyệt và thời hạn.
-- [ ] Finding được nối với attack path, tác động và kiểm thử xác minh sau khắc phục.
+- [ ] Assets, environments, owners, and current configurations are identified.
+- [ ] Security baselines suited to asset types and environments are approved.
+- [ ] Defaults, sample services, debug features, and unnecessary endpoints are removed or restricted.
+- [ ] Ingress, egress, ports, and administrative interfaces are open only to required sources.
+- [ ] IAM, service accounts, buckets, databases, and secret stores follow least privilege.
+- [ ] Authentication, MFA, sessions, TLS, and browser policies are configured per requirements.
+- [ ] Files, backups, logs, and storage are not public or overly permissive.
+- [ ] Containers and workloads do not run privileged or mount unnecessary host resources.
+- [ ] Auditing, monitoring, retention, and configuration change alerts are active.
+- [ ] IaC, policy-as-code, and review processes cover critical security changes.
+- [ ] Configuration drift is detected, triaged, and linked to a principal/owner.
+- [ ] Exceptions have justification, compensating controls, approval, and expiration.
+- [ ] Findings are linked to attack paths, impact, and post-remediation verification tests.
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-**Tình huống 1:** Một API quản trị không có lỗ hổng code đã biết nhưng được mở công khai và chỉ dùng mật khẩu. Đây có phải vấn đề thuộc bề mặt tấn công không?
+**Scenario 1:** An administrative API has no known code vulnerabilities, yet it is exposed publicly and protected only by a password. Is this an attack surface issue?
 
-**Gợi ý trả lời:** Có. Cấu hình làm endpoint quản trị có thể tiếp cận từ Internet và giảm bảo vệ danh tính. Cần xác định nhu cầu truy cập, giới hạn mạng, yêu cầu MFA, phân quyền và audit.
+**Suggested answer:** Yes. The configuration makes the administrative endpoint reachable from the Internet and weakens identity protection. Assess access needs, restrict network access, require MFA, enforce authorization, and enable auditing.
 
-**Tình huống 2:** Một service account có quyền `*` nhưng hiện chỉ được dùng để đọc một bucket. Có thể coi rủi ro thấp vì hành vi hiện tại ít không?
+**Scenario 2:** A service account has `*` permissions, but is currently only used to read one bucket. Can the risk be considered low because current behavior is minimal?
 
-**Gợi ý trả lời:** Không nên. Policy cho phép nhiều hành động hơn nhu cầu, nên khi workload hoặc credential bị xâm phạm, phạm vi tác động có thể lớn. Hãy giới hạn action/resource/condition và xác minh quyền thực tế.
+**Suggested answer:** No. The policy permits far more actions than needed, so if the workload or credential is compromised, the blast radius can be huge. Restrict actions, resources, and conditions, and verify effective permissions.
 
-**Tình huống 3:** Scanner xác nhận cấu hình bucket đã private. Có thể đóng sự cố public exposure ngay không?
+**Scenario 3:** A scanner confirms a bucket's configuration is now private. Can the public exposure incident be closed immediately?
 
-**Gợi ý trả lời:** Cần kiểm tra thêm thời gian public, object nào có thể truy cập, audit/download log, principal đã đổi policy và dữ liệu có bị truy cập hay không. Trạng thái hiện tại không chứng minh exposure trước đó không gây rò rỉ.
+**Suggested answer:** No. Check how long it was public, which objects were accessible, audit/download logs, which principal altered the policy, and whether data was accessed. Current state does not prove prior exposure caused no leakage.
 
-**Bài tập áp dụng:** Chọn một ứng dụng hoặc workload cloud. Lập danh sách tối thiểu mười cấu hình liên quan tới điểm vào, danh tính, mạng, dữ liệu, logging và runtime. So sánh từng cấu hình với baseline, ghi bằng chứng và vẽ hai attack path có thể hình thành từ các finding. Ưu tiên khắc phục theo exposure, quyền và tác động; xác định kiểm tra tự động để ngăn drift tái diễn.
+**Applied exercise:** Pick an application or cloud workload. List at least ten configurations related to entry points, identity, network, data, logging, and runtime. Compare each configuration against the baseline, record evidence, and draw two attack paths that could form from the findings. Prioritize fixes by exposure, privilege, and impact; define automated checks to prevent drift from recurring.
 
-## Kết luận
+## Conclusion
 
-Security misconfiguration làm thay đổi cách tài sản được tiếp cận, cách quyền được cấp và cách dữ liệu được bảo vệ. Đánh giá hiệu quả cần nối trạng thái cấu hình với điểm vào, danh tính, luồng dữ liệu và attack path có thể hình thành. Baseline, IaC, least privilege, kiểm tra trước/sau deploy và phát hiện drift giúp duy trì trạng thái an toàn theo thời gian; mọi ngoại lệ cần có owner, biện pháp bù trừ và thời hạn rõ ràng.
+Security misconfiguration alters how assets are reached, how privileges are granted, and how data is protected. Effective evaluation connects configuration state to entry points, identities, data flows, and potential attack paths. Baselines, IaC, least privilege, pre/post-deploy checks, and drift detection help maintain a secure state over time; every exception must have an owner, compensating controls, and an explicit expiration date.

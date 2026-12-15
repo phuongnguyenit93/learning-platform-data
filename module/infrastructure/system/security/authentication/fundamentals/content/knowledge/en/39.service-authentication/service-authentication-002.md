@@ -1,79 +1,79 @@
-# Danh tính workload — Xác thực an toàn giữa các dịch vụ và tiến trình
+# Workload identity — Secure authentication between services and processes
 
-Một dịch vụ xử lý đơn hàng cần gọi dịch vụ thanh toán. Dịch vụ thanh toán phải biết request đến từ workload nào, request có được phát ra từ môi trường triển khai đáng tin cậy không và workload đó được phép thực hiện hành động gì. Nếu hai dịch vụ dùng chung một API key cố định được chép vào biến môi trường, bất kỳ ai lấy được key đều có thể giả làm một trong hai dịch vụ. Khi key bị lộ, nhóm vận hành phải tìm mọi bản sao, thay key ở nhiều nơi và hy vọng không bỏ sót một worker cũ.
+An order processing service needs to call a payment service. The payment service must know which workload sent the request, whether the request originated from a trusted deployment environment, and what actions that workload is allowed to perform. If both services share a static API key copied into environment variables, anyone who obtains the key can impersonate either service. When the key leaks, the operations team has to hunt down every copy, replace the key in many places, and hope no old worker was missed.
 
-**Danh tính workload (workload identity)** là định danh được gán cho một ứng dụng, service, job, container, VM hoặc tiến trình đang chạy để các hệ thống khác có thể xác minh bên gọi là workload nào. Danh tính này có vòng đời, phạm vi và nguồn tin cậy; nó được cấp dựa trên bằng chứng về workload/môi trường chạy và thường được dùng để nhận credential ngắn hạn như certificate hoặc token. Workload identity giúp dịch vụ xác thực lẫn nhau mà không cần nhúng một bí mật dài hạn dùng chung vào từng ứng dụng.
+**Workload identity** is an identifier assigned to an application, service, job, container, VM, or running process so that other systems can verify which workload is calling. This identity has a lifecycle, scope, and trust source; it is issued based on evidence about the workload and its execution environment and is typically used to obtain short-lived credentials such as certificates or tokens. Workload identity enables services to authenticate mutually without embedding a shared long-lived secret in each application.
 
-Bài học thuộc chương **Service authentication** của học phần **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Nội dung kết nối danh tính workload với credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản. Người học sẽ biết mô hình hóa ranh giới tin cậy, phòng chống giả mạo service, replay và lạm dụng quyền giữa các dịch vụ; đồng thời thiết kế luồng xác thực workload an toàn, có thể xoay vòng và thu hồi.
+This lesson belongs to the **Service authentication** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. It connects workload identity with credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity federation, and account recovery. Learners will understand how to model trust boundaries, prevent service spoofing, replay, and privilege abuse between services, and design secure, rotatable, and revocable workload authentication flows.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích workload identity và phân biệt principal của con người với principal của máy/dịch vụ.
-- Mô tả vòng đời danh tính cho service, container, VM, serverless function, batch job và CI/CD workload.
-- Thiết kế định danh ổn định, duy nhất trong một trust domain và có thể ánh xạ tới môi trường triển khai.
-- Giải thích cách workload chứng minh danh tính bằng attestation, managed identity, certificate hoặc token federation.
-- Mô hình hóa xác thực service-to-service bằng mTLS và OAuth 2.0 client credentials/workload federation.
-- Hiểu các khái niệm SPIFFE ID, trust domain, SVID và vai trò của SPIRE ở mức kiến trúc.
-- Sử dụng credential ngắn hạn, audience hẹp và quyền tối thiểu thay cho secret tĩnh dùng chung.
-- Phân biệt authentication, authorization và workload attestation.
-- Phòng chống token theft, identity spoofing, confused deputy, metadata service abuse và trust configuration lỗi.
-- Thiết kế rotation, revocation, audit và ứng phó khi workload hoặc môi trường triển khai bị compromise.
-- Viết tiêu chí kiểm thử cho identity issuance, binding, token audience, mTLS, federation và deprovisioning.
+- Explain workload identity and distinguish human principals from machine/service principals.
+- Describe the identity lifecycle for services, containers, VMs, serverless functions, batch jobs, and CI/CD workloads.
+- Design stable identifiers that are unique within a trust domain and map cleanly to deployment environments.
+- Explain how workloads prove identity via attestation, managed identities, certificates, or token federation.
+- Model service-to-service authentication using mTLS and OAuth 2.0 client credentials/workload federation.
+- Understand SPIFFE ID, trust domain, SVID, and the architectural role of SPIRE.
+- Use short-lived credentials, narrow audiences, and least privilege instead of shared static secrets.
+- Distinguish authentication, authorization, and workload attestation.
+- Defend against token theft, identity spoofing, confused deputy, metadata service abuse, and misconfigured trust.
+- Design rotation, revocation, auditing, and incident response when a workload or deployment environment is compromised.
+- Write test criteria for identity issuance, binding, token audience, mTLS, federation, and deprovisioning.
 
-## 2. Workload identity là gì?
+## 2. What is workload identity?
 
-Workload là phần mềm đang thực thi một nhiệm vụ: API service, background worker, container, Kubernetes pod, virtual machine, serverless function, scheduled job, build agent hoặc một tiến trình trên máy chủ. Workload identity là định danh đại diện cho workload đó khi nó tương tác với hệ thống khác.
+A workload is software executing a task: an API service, background worker, container, Kubernetes pod, virtual machine, serverless function, scheduled job, build agent, or host process. A workload identity is the identifier representing that workload when it interacts with other systems.
 
-Một workload identity có thể mô tả:
+A workload identity can describe:
 
-- **Workload nào:** tên service, application, job hoặc component.
-- **Nằm trong phạm vi nào:** organization, tenant, environment, namespace, cluster hoặc cloud account.
-- **Được triển khai bởi ai:** deployment controller, orchestrator, cloud platform hoặc pipeline có thẩm quyền.
-- **Đang chạy ở đâu:** runtime/host/container context ở mức cần thiết để xác minh.
-- **Được phép làm gì:** quyền được gán ở authorization layer, độc lập với việc chứng minh danh tính.
-- **Sống bao lâu:** thời gian hoạt động, credential lifetime và quy tắc thu hồi.
+- **Which workload:** service, application, job, or component name.
+- **Within what scope:** organization, tenant, environment, namespace, cluster, or cloud account.
+- **Deployed by whom:** authorized deployment controller, orchestrator, cloud platform, or pipeline.
+- **Running where:** runtime/host/container context to the degree needed for verification.
+- **Allowed to do what:** permissions assigned at the authorization layer, independent of proving identity.
+- **Valid for how long:** operational lifetime, credential lifetime, and revocation rules.
 
-Ví dụ, checkout service có thể được biểu diễn bằng một định danh có cấu trúc:
+For example, a checkout service can be represented by a structured identifier:
 
 ~~~text
 spiffe://prod.example/ns/commerce/sa/checkout
 ~~~
 
-Đây là một ví dụ SPIFFE ID minh họa. Phần trust domain xác định miền cấp danh tính; phần path biểu diễn workload theo quy ước của tổ chức. Tên cụ thể cần được thiết kế sao cho duy nhất trong miền tin cậy, ổn định qua lần restart nhưng vẫn phân biệt environment, namespace hoặc workload khi cần.
+This is an illustrative SPIFFE ID. The trust domain identifies the identity-issuing domain; the path represents the workload according to organizational conventions. Specific names must be designed to be unique within the trust domain and stable across restarts while still distinguishing environment, namespace, or workload where needed.
 
-### 2.1. Workload identity khác hostname và service name
+### 2.1. Workload identity differs from hostname and service name
 
-Hostname, DNS name, IP address, Kubernetes service name hoặc tên container giúp định tuyến và tìm dịch vụ. Chúng không tự chứng minh request đến từ workload được phép. Một attacker có thể giả header hostname, chạy container cùng tên hoặc chiếm IP đã từng được sử dụng.
+Hostnames, DNS names, IP addresses, Kubernetes service names, or container names help route and locate services. They do not by themselves prove a request comes from an authorized workload. An attacker can spoof a hostname header, run a container with the same name, or hijack an IP that was previously in use.
 
-Workload identity cần được xác minh bằng credential/chứng cứ do authority tin cậy cấp, ví dụ certificate có subject/SAN phù hợp, token có issuer/audience/subject hợp lệ hoặc managed identity được cloud platform chứng thực.
+Workload identity must be verified using credentials/evidence issued by a trusted authority—such as a certificate with an appropriate subject/SAN, a token with valid issuer/audience/subject, or a managed identity attested by the cloud platform.
 
-### 2.2. Workload identity khác API key
+### 2.2. Workload identity differs from API keys
 
-API key tĩnh thường là bearer secret: bên nào lấy được key có thể sử dụng key theo quyền gắn với nó. Workload identity hướng tới việc cấp credential theo danh tính và trạng thái workload, có thời hạn ngắn, có thể ràng buộc với khóa hoặc môi trường, đồng thời thu hồi qua authority tập trung.
+Static API keys are typically bearer secrets: whoever obtains the key can use it with the permissions attached to it. Workload identity aims to issue credentials based on workload identity and state, with short lifetimes, optional binding to keys or environments, and centralized revocation through an authority.
 
-API key vẫn có thể xuất hiện trong hệ thống legacy hoặc tích hợp bên ngoài. Nếu buộc phải dùng, cần key riêng theo workload, scope hẹp, lưu trong secret manager, rotation và owner rõ ràng. Không dùng một key chung cho mọi service.
+API keys may still appear in legacy systems or external integrations. If their use is unavoidable, enforce per-workload keys, narrow scopes, storage in a secret manager, rotation, and clear ownership. Never share a single key across all services.
 
-## 3. Human identity và workload identity
+## 3. Human identity vs. workload identity
 
-Con người và workload đều là principal, nhưng cách chứng minh và vòng đời khác nhau:
+Humans and workloads are both principals, but their proof mechanisms and lifecycles differ:
 
-| Thuộc tính | Human identity | Workload identity |
+| Attribute | Human identity | Workload identity |
 | --- | --- | --- |
-| Chủ thể | Người dùng, nhân viên, quản trị viên | Service, pod, VM, job, function, agent |
-| Bằng chứng | Password, passkey, MFA, certificate, identity proofing | Runtime attestation, managed identity, certificate, federated token |
-| Tương tác | Có thể thực hiện challenge, consent hoặc recovery | Thường tự động, không có người nhập OTP mỗi lần |
-| Vòng đời | Onboarding, đổi vai trò, nghỉ việc, recovery | Deploy, scale, restart, rotate, migrate, decommission |
-| Credential | Có thể gắn với authenticator cá nhân | Thường được cấp tự động, ngắn hạn và ràng buộc workload |
-| Authorization | Vai trò/nhóm/quyền của người dùng | Service role, audience, scope, resource policy |
-| Recovery | Proofing, recovery code, hỗ trợ tài khoản | Re-attestation, redeploy, cấp identity mới hoặc thu hồi workload |
+| Subject | Users, employees, administrators | Service, pod, VM, job, function, agent |
+| Evidence | Password, passkey, MFA, certificate, identity proofing | Runtime attestation, managed identity, certificate, federated token |
+| Interaction | Can perform challenges, consent, or recovery | Typically automated; no human entering an OTP each time |
+| Lifecycle | User onboarding, role change, offboarding, recovery | Deploy, scale, restart, rotate, migrate, decommission |
+| Credentials | May be bound to a personal authenticator | Typically issued automatically, short-lived, and workload-bound |
+| Authorization | User roles/groups/permissions | Service roles, audiences, scopes, resource policies |
+| Recovery | Proofing, recovery codes, account support | Re-attestation, redeploy, re-issue identity, or revoke workload |
 
-Không dùng tài khoản nhân viên hoặc mật khẩu của một kỹ sư làm danh tính lâu dài cho service. Khi nhân viên nghỉ việc, service cần tiếp tục hoạt động dưới workload identity do tổ chức quản lý; quyền sở hữu và quản trị workload phải được bàn giao riêng.
+Do not use an employee's account or engineer's password as a long-term identity for a service. When an employee leaves, services must continue running under organization-managed workload identities; workload ownership and administration must be handed over separately.
 
-## 4. Vòng đời của workload identity
+## 4. Lifecycle of a workload identity
 
-Một danh tính workload có thể đi qua các trạng thái:
+A workload identity can transition through these states:
 
 ~~~text
 DEFINED -> ATTESTED -> ACTIVE -> ROTATING -> ACTIVE
@@ -84,61 +84,61 @@ DEFINED -> ATTESTED -> ACTIVE -> ROTATING -> ACTIVE
 
 ### 4.1. Define
 
-Tổ chức định nghĩa:
+The organization defines:
 
-- Tên/ID duy nhất và trust domain.
-- Owner/team chịu trách nhiệm.
-- Environment, tenant, namespace hoặc cloud account.
-- Mục đích nghiệp vụ và dependency cần gọi.
-- Credential type, issuer và thời hạn.
-- Quyền tối thiểu cần có.
-- Quy trình deploy, rotate, revoke và decommission.
+- Unique name/ID and trust domain.
+- Responsible owner/team.
+- Environment, tenant, namespace, or cloud account.
+- Business purpose and required dependencies.
+- Credential type, issuer, and lifetime.
+- Minimum required permissions.
+- Deploy, rotate, revoke, and decommission procedures.
 
-Danh tính nên được tạo qua quy trình có kiểm soát (IaC, deployment controller hoặc identity platform). Không cho workload tự chọn một principal tùy ý rồi yêu cầu authority cấp quyền rộng.
+Identities should be created through controlled workflows (IaC, deployment controller, or identity platform). Do not let workloads choose an arbitrary principal and ask the authority for broad permissions.
 
 ### 4.2. Attest
 
-Identity authority cần có bằng chứng rằng workload đang chạy trong môi trường được phép và request cấp danh tính xuất phát từ workload đó. Bằng chứng có thể là:
+The identity authority needs evidence that the workload is running in an authorized environment and that the identity request originates from that workload. Evidence may include:
 
-- Kubernetes service account token hoặc pod metadata được xác minh qua API server có thẩm quyền.
-- Cloud instance identity document hoặc managed identity assertion.
-- VM/host attestation, node identity hoặc TPM-backed key khi threat model yêu cầu.
-- CI/CD workload token có issuer và claims được kiểm tra.
-- Runtime agent/attestor kiểm tra namespace, service account, image, node hoặc deployment policy.
+- A Kubernetes service account token or pod metadata verified through an authoritative API server.
+- A cloud instance identity document or managed identity assertion.
+- VM/host attestation, node identity, or TPM-backed key when required by the threat model.
+- A CI/CD workload token whose issuer and claims are checked.
+- A runtime agent/attestor checking namespace, service account, image, node, or deployment policy.
 
-Attestation không phải một header tự khai. Authority cần xác minh chữ ký, issuer, audience, freshness, subject và các thuộc tính môi trường cần thiết. Nếu attacker chiếm node/control plane hoặc workload runtime, attestation có thể bị ảnh hưởng; ranh giới tin cậy phải phản ánh điều đó.
+Attestation is not a self-declared header. The authority must verify signatures, issuer, audience, freshness, subject, and necessary environmental attributes. If an attacker compromises a node/control plane or workload runtime, attestation can be affected; trust boundaries must reflect this.
 
 ### 4.3. Issue
 
-Sau khi attestation và policy thành công, authority cấp identity credential, thường là:
+After attestation and policy checks succeed, the authority issues identity credentials, typically:
 
-- X.509 certificate ngắn hạn để dùng mTLS.
-- JWT/SVID hoặc token federation có audience hẹp.
-- Cloud access token từ managed identity endpoint.
-- Credential tham chiếu tới khóa không xuất được trong HSM/TPM hoặc secure enclave nếu nền tảng hỗ trợ.
+- Short-lived X.509 certificates for mTLS.
+- JWT/SVID or federated tokens with a narrow audience.
+- Cloud access tokens from a managed identity endpoint.
+- Credentials referencing non-exportable keys in an HSM/TPM or secure enclave if supported by the platform.
 
-Không cấp secret vĩnh viễn nếu có thể cấp credential ngắn hạn. Credential cần gắn đúng workload principal và thời hạn phù hợp.
+Do not issue permanent secrets when short-lived credentials can be issued. Credentials must bind to the exact workload principal and appropriate lifetime.
 
-### 4.4. Use, rotate và revoke
+### 4.4. Use, rotate, and revoke
 
-Workload dùng credential để xác thực với service khác. Khi credential gần hết hạn, agent hoặc client lấy credential mới và chuyển đổi an toàn. Khi workload bị compromise, owner đổi, deployment bị xóa hoặc policy thay đổi, authority cần ngừng cấp mới và thu hồi credential hiện tại theo SLA.
+Workloads use credentials to authenticate to other services. As a credential nears expiration, an agent or client fetches a new credential and transitions safely. When a workload is compromised, its owner changes, a deployment is deleted, or policy changes, the authority must stop issuing new credentials and revoke existing ones within SLA.
 
 ### 4.5. Decommission
 
-Khi service/job không còn tồn tại:
+When a service/job no longer exists:
 
-- Disable identity issuance cho workload đó.
-- Revoke certificate/token/grant còn hiệu lực theo policy.
-- Xóa role binding, trust mapping, secret và cấu hình không còn cần.
-- Gỡ workload khỏi allowlist/attestation policy.
-- Giữ audit/tombstone tối thiểu để credential cũ không được tái kích hoạt.
-- Xác nhận resource server từ chối credential cũ.
+- Disable identity issuance for that workload.
+- Revoke any still-valid certificates/tokens/grants per policy.
+- Remove role bindings, trust mappings, secrets, and obsolete configurations.
+- Remove the workload from allowlists/attestation policies.
+- Keep minimal audit/tombstone records so old credentials cannot be reactivated.
+- Confirm resource servers reject old credentials.
 
-Xóa deployment không tự động xóa API key đã sao chép vào CI/CD, secret store hoặc máy chủ khác. Cần inventory và cleanup theo vòng đời.
+Deleting a deployment does not automatically delete API keys copied into CI/CD, secret stores, or other hosts. Lifecycle inventory and cleanup are required.
 
-## 5. Kiến trúc cấp workload identity
+## 5. Workload identity issuance architecture
 
-Một kiến trúc điển hình gồm workload, runtime/orchestrator, attestation authority, identity issuer và resource server:
+A typical architecture comprises the workload, runtime/orchestrator, attestation authority, identity issuer, and resource server:
 
 ~~~mermaid
 flowchart TD
@@ -158,308 +158,308 @@ flowchart TD
     Z -->|Denied| Y[Reject request]
 ~~~
 
-### Các thành phần
+### Components
 
-- **Workload:** ứng dụng/tiến trình cần danh tính.
-- **Runtime/orchestrator:** nền tảng triển khai và quản lý workload.
-- **Attestor:** thành phần lấy/xác minh bằng chứng môi trường chạy.
-- **Identity authority/issuer:** quyết định workload có được cấp identity không và phát credential.
-- **Agent/SDK:** lấy credential, theo dõi thời hạn và cung cấp cho client.
-- **Resource server:** xác minh credential, principal và request context.
-- **Authorization engine:** kiểm tra principal được phép làm gì trên resource nào.
-- **Audit/monitoring:** ghi issuance, validation, rotation, revoke và policy decision.
+- **Workload:** application/process needing an identity.
+- **Runtime/orchestrator:** platform deploying and managing the workload.
+- **Attestor:** component gathering/verifying runtime environment evidence.
+- **Identity authority/issuer:** decides whether a workload qualifies for an identity and issues credentials.
+- **Agent/SDK:** fetches credentials, tracks expiration, and provides them to clients.
+- **Resource server:** validates credentials, principal, and request context.
+- **Authorization engine:** checks what actions a principal may perform on which resources.
+- **Audit/monitoring:** records issuance, validation, rotation, revocation, and policy decisions.
 
-Không để client tự gửi tên service qua header rồi resource server tin đó là identity. Resource server phải xác minh credential hoặc assertion được cấp bởi authority đáng tin.
+Do not let a client send a service name in a header and have the resource server trust it as an identity. The resource server must validate credentials or assertions issued by a trusted authority.
 
-## 6. SPIFFE và SPIRE ở mức khái niệm
+## 6. SPIFFE and SPIRE conceptually
 
-SPIFFE (Secure Production Identity Framework For Everyone) định nghĩa cách đặt tên và cung cấp identity cho workload trong các hệ thống phân tán. SPIRE là một implementation/runtime system có thể xác minh workload và cấp SPIFFE Verifiable Identity Document (SVID).
+SPIFFE (Secure Production Identity Framework For Everyone) defines how to name and provision identities for workloads in distributed systems. SPIRE is an implementation/runtime system that verifies workloads and issues SPIFFE Verifiable Identity Documents (SVIDs).
 
 ### 6.1. SPIFFE ID
 
-SPIFFE ID là URI có dạng:
+A SPIFFE ID is a URI of the form:
 
 ~~~text
 spiffe://trust-domain/path
 ~~~
 
-- **Trust domain:** miền chịu trách nhiệm cấp và quản lý identity.
-- **Path:** cấu trúc định danh workload theo policy của tổ chức.
+- **Trust domain:** the domain responsible for issuing and managing identities.
+- **Path:** workload identification structure per organizational policy.
 
-Ví dụ:
+Examples:
 
 ~~~text
 spiffe://prod.example/ns/payments/sa/ledger
 spiffe://staging.example/ns/payments/sa/ledger
 ~~~
 
-Hai ID trên biểu diễn hai workload cùng tên logic nhưng ở hai trust domain khác nhau. Tách environment giúp tránh việc staging credential được chấp nhận trong production.
+These two IDs represent two workloads with the same logical name in different trust domains. Separating environments prevents staging credentials from being accepted in production.
 
 ### 6.2. SVID
 
-SPIFFE có hai dạng SVID thường gặp:
+SPIFFE has two common SVID forms:
 
-- **X.509-SVID:** certificate dùng trong TLS/mTLS để chứng minh workload identity.
-- **JWT-SVID:** JWT mang SPIFFE ID, dùng trong các giao thức cần assertion dạng token.
+- **X.509-SVID:** a certificate used in TLS/mTLS to prove workload identity.
+- **JWT-SVID:** a JWT carrying a SPIFFE ID, used in protocols requiring token-based assertions.
 
-X.509-SVID thường phù hợp khi service-to-service giao tiếp qua TLS. JWT-SVID có thể phù hợp cho một số API hoặc môi trường không dùng mTLS trực tiếp, nhưng cần audience, expiry và chống replay phù hợp. JWT-SVID là bearer token trừ khi có ràng buộc bổ sung; không được coi chữ ký JWT tự nó ngăn replay.
+X.509-SVID is typically well-suited when service-to-service communication runs over TLS. JWT-SVID may suit certain APIs or environments without direct mTLS, but requires proper audience, expiry, and replay protection. JWT-SVID is a bearer token unless additionally constrained; a JWT signature alone must not be assumed to prevent replay.
 
-### 6.3. SPIRE và workload attestation
+### 6.3. SPIRE and workload attestation
 
-Ở mức kiến trúc, SPIRE có thể:
+Conceptually, SPIRE can:
 
-1. Xác thực node/agent đang đăng ký với server.
-2. Nhận bằng chứng về workload từ runtime/plugin attestor.
-3. Đối chiếu bằng chứng với registration entry và policy.
-4. Cấp SVID cho workload được phép.
-5. Làm mới identity/credential theo thời hạn.
+1. Authenticate nodes/agents registering with the server.
+2. Receive evidence about workloads from runtime/plugin attestors.
+3. Match evidence against registration entries and policies.
+4. Issue SVIDs to authorized workloads.
+5. Renew identities/credentials based on lifetime.
 
-Chi tiết attestor và cách triển khai phụ thuộc nền tảng. Các thuộc tính như namespace, service account, image digest, node identity hoặc process selectors cần được chọn theo threat model; không dùng một thuộc tính dễ giả mạo làm bằng chứng duy nhất.
+Specific attestor details and deployments depend on the platform. Attributes such as namespace, service account, image digest, node identity, or process selectors must be chosen according to the threat model; do not rely on a single easily spoofable attribute as sole proof.
 
-## 7. Cloud managed identity và workload federation
+## 7. Cloud managed identity and workload federation
 
-Các cloud platform cung cấp cơ chế identity cho workload để ứng dụng lấy credential mà không phải nhúng access key dài hạn trong source/config. Tên và chi tiết triển khai khác nhau theo nhà cung cấp, nhưng nguyên lý chung là:
+Cloud platforms provide workload identity mechanisms so applications can obtain credentials without embedding long-lived access keys in source/config. Names and implementation details vary by provider, but the general principle is:
 
-1. Workload chạy trong môi trường cloud hoặc môi trường ngoài đã được trust.
-2. Workload chứng minh identity của runtime bằng metadata/credential/assertion có chữ ký.
-3. Identity service kiểm tra issuer, subject, audience, tenant/account, condition và policy.
-4. Workload nhận access token ngắn hạn hoặc credential tạm thời.
-5. Resource server kiểm tra token và authorization.
+1. The workload runs in a cloud environment or trusted external environment.
+2. The workload proves its runtime identity using signed metadata/credentials/assertions.
+3. The identity service validates issuer, subject, audience, tenant/account, conditions, and policy.
+4. The workload receives a short-lived access token or temporary credential.
+5. The resource server validates the token and authorization.
 
 ### 7.1. Managed identity
 
-Managed identity là danh tính do nền tảng quản lý cho VM, app service, function, container hoặc workload. Platform xử lý một phần việc cấp/rotate credential; ứng dụng lấy token qua endpoint/SDK được hỗ trợ.
+A managed identity is a platform-managed identity for a VM, app service, function, container, or workload. The platform handles part of credential issuance/rotation; the application retrieves tokens through a supported endpoint/SDK.
 
-Ưu điểm:
+Advantages:
 
-- Giảm nhu cầu lưu client secret/API key trong ứng dụng.
-- Credential có thời hạn và được platform quản lý.
-- Có thể gán role/policy trực tiếp cho workload identity.
-- Có audit trail tại identity provider/resource platform.
+- Reduces the need to store client secrets/API keys in applications.
+- Credentials have lifetimes and are platform-managed.
+- Roles/policies can be assigned directly to the workload identity.
+- Audit trails exist at the identity provider/resource platform.
 
-Giới hạn:
+Limitations:
 
-- Cấu hình role quá rộng vẫn gây hậu quả lớn.
-- Nếu attacker chiếm workload runtime, họ có thể gọi managed identity endpoint bằng quyền của workload.
-- Metadata endpoint cần được bảo vệ khỏi SSRF và truy cập từ workload không được phép.
-- Cần phân biệt identity theo environment/resource; không dùng một identity chung cho mọi service.
+- Overly broad role configurations still cause major impact.
+- If an attacker compromises the workload runtime, they can call the managed identity endpoint with the workload's permissions.
+- Metadata endpoints must be protected from SSRF and unauthorized workload access.
+- Identities must be separated by environment/resource; do not share one identity across all services.
 
 ### 7.2. Workload identity federation
 
-Federation cho phép một identity provider tin cậy token từ một issuer khác, ví dụ CI/CD platform hoặc Kubernetes cluster, rồi đổi assertion ngắn hạn lấy cloud access token. Trust policy cần ràng buộc:
+Federation allows an identity provider to trust tokens from another issuer—such as a CI/CD platform or Kubernetes cluster—and exchange short-lived assertions for cloud access tokens. Trust policies must constrain:
 
-- Issuer chính xác và TLS/JWKS trust phù hợp.
-- Subject claim cụ thể (repository, workflow, namespace, service account hoặc workload identity).
-- Audience đúng với token exchange endpoint.
-- Tenant/account/project và environment phù hợp.
-- Conditions về branch, deployment environment hoặc workload context khi cần.
+- Exact issuer and proper TLS/JWKS trust.
+- Specific subject claims (repository, workflow, namespace, service account, or workload identity).
+- Audience matching the token exchange endpoint.
+- Appropriate tenant/account/project and environment.
+- Conditions on branch, deployment environment, or workload context when needed.
 
-Không tin toàn bộ token chỉ vì issuer là một nhà cung cấp quen thuộc. Nếu trust policy chấp nhận mọi repository, mọi branch hoặc mọi service account, attacker có thể chạy workload ở nơi khác và lấy credential production.
+Do not trust all tokens just because the issuer is a well-known provider. If a trust policy accepts any repository, branch, or service account, an attacker can run a workload elsewhere and obtain production credentials.
 
-### 7.3. Ví dụ federation trong CI/CD
+### 7.3. Federation example in CI/CD
 
-Một pipeline deploy production cần truy cập cloud registry và cluster:
+A production deployment pipeline needs to access a cloud registry and cluster:
 
-1. CI platform phát OIDC assertion ngắn hạn cho job.
-2. Cloud identity provider xác minh issuer, signature, audience, subject và điều kiện workflow.
-3. Token exchange cấp access token ngắn hạn cho role deploy.
-4. Role chỉ được phép cập nhật đúng cluster/namespace hoặc registry cần thiết.
-5. Token hết hạn sau job; không lưu service account key dài hạn trong repository.
+1. The CI platform issues a short-lived OIDC assertion for the job.
+2. The cloud identity provider verifies issuer, signature, audience, subject, and workflow conditions.
+3. Token exchange issues a short-lived access token for the deploy role.
+4. The role is only allowed to update the required cluster/namespace or registry.
+5. The token expires after the job; no long-lived service account key is stored in the repository.
 
-Nếu attacker sửa workflow, chiếm repository hoặc thay branch protection, trust policy có thể bị lợi dụng. Bảo vệ source control, workflow permissions, environment approval và deployment identity là một phần của workload authentication.
+If an attacker modifies the workflow, compromises the repository, or alters branch protection, the trust policy can be abused. Protecting source control, workflow permissions, environment approvals, and deployment identities is part of workload authentication.
 
-## 8. Service-to-service authentication bằng mTLS
+## 8. Service-to-service authentication with mTLS
 
-mTLS là TLS trong đó cả client và server đều xác thực certificate của phía bên kia. Với workload identity, client certificate chứng minh workload gọi; server certificate chứng minh service đích.
+mTLS is TLS in which both client and server authenticate the other party's certificate. With workload identity, the client certificate proves the calling workload; the server certificate proves the target service.
 
-### Luồng khái niệm
+### Conceptual flow
 
-1. Workload A nhận X.509 certificate ngắn hạn từ identity authority.
-2. Workload A mở TLS connection tới service B.
-3. Service B trình server certificate; A kiểm tra trust chain, SAN/hostname và validity.
-4. A trình client certificate; B xác minh chain, issuer, thời hạn và workload identity.
-5. B ánh xạ identity sang principal và áp dụng authorization policy.
-6. Hai bên bảo vệ traffic trong TLS session.
+1. Workload A receives a short-lived X.509 certificate from an identity authority.
+2. Workload A opens a TLS connection to service B.
+3. Service B presents its server certificate; A checks the trust chain, SAN/hostname, and validity.
+4. A presents its client certificate; B verifies the chain, issuer, validity period, and workload identity.
+5. B maps the identity to a principal and applies authorization policy.
+6. Both sides protect traffic within the TLS session.
 
-### 8.1. Xác minh đúng identity
+### 8.1. Verifying the right identity
 
-Không chỉ kiểm tra certificate có chữ ký hợp lệ. Cần kiểm tra:
+Do not just check that a certificate has a valid signature. Verify:
 
-- Chain tới CA/trust bundle được cấu hình.
-- Thời hạn notBefore/notAfter.
-- Subject Alternative Name (SAN) hoặc URI SAN chứa workload identity theo policy.
-- Key usage/extended key usage phù hợp client/server authentication.
-- Certificate status/revocation theo khả năng của PKI.
-- Trust domain và mapping tới principal được mong đợi.
+- Chain to a configured CA/trust bundle.
+- Validity period (`notBefore`/`notAfter`).
+- Subject Alternative Name (SAN) or URI SAN containing the workload identity per policy.
+- Key usage/extended key usage matching client/server authentication.
+- Certificate status/revocation per PKI capabilities.
+- Trust domain and mapping to the expected principal.
 
-Không dùng Common Name như định danh duy nhất nếu profile hiện đại yêu cầu SAN. Không chấp nhận certificate từ CA tin cậy rộng hơn dự kiến chỉ vì chain hợp lệ.
+Do not use Common Name as the sole identifier when modern profiles require SAN. Do not accept certificates from a CA trusted more broadly than intended merely because the chain validates.
 
-### 8.2. TLS termination và proxy
+### 8.2. TLS termination and proxies
 
-Nếu mTLS kết thúc ở service mesh sidecar hoặc gateway, backend có thể không trực tiếp thấy client certificate. Proxy phải truyền identity qua kênh nội bộ được bảo vệ, có xác thực proxy và không cho client ngoài tự đặt header identity. Cần xác định rõ proxy đang đại diện cho client nào và backend tin proxy dựa trên cơ chế gì.
+If mTLS terminates at a service mesh sidecar or gateway, the backend may not directly observe the client certificate. The proxy must forward the identity over a protected internal channel, with proxy authentication and without allowing external clients to set identity headers. Clearly define which client the proxy represents and on what basis the backend trusts the proxy.
 
 ### 8.3. Certificate rotation
 
-Credential ngắn hạn giảm thời gian lộ key, nhưng rotation cần overlap hợp lý:
+Short-lived credentials reduce key exposure time, but rotation needs sensible overlap:
 
-- Agent lấy certificate mới trước khi certificate cũ hết hạn.
-- Client/server reload certificate mà không làm mất kết nối đang hoạt động ngoài policy.
-- Trust bundle được phân phối và cập nhật an toàn.
-- Certificate cũ bị từ chối sau expiry/revocation theo SLA.
-- Private key không xuất khỏi nơi lưu được bảo vệ nếu nền tảng hỗ trợ.
+- The agent fetches a new certificate before the old one expires.
+- Clients/servers reload certificates without dropping active connections outside policy.
+- Trust bundles are distributed and updated securely.
+- Old certificates are rejected after expiry/revocation within SLA.
+- Private keys remain non-exportable from protected storage if supported by the platform.
 
-## 9. Service-to-service authentication bằng token
+## 9. Service-to-service authentication with tokens
 
-OAuth 2.0 client credentials hoặc workload identity federation thường được dùng khi workload cần access token cho API.
+OAuth 2.0 client credentials or workload identity federation are commonly used when workloads need access tokens for APIs.
 
 ### 9.1. Client credentials
 
-Trong mô hình truyền thống, confidential client xác thực với authorization server bằng client secret hoặc private key và yêu cầu access token. Client secret tĩnh có thể bị sao chép; nên ưu tiên private-key authentication, mTLS hoặc federation nếu nền tảng hỗ trợ.
+In the traditional model, a confidential client authenticates with the authorization server using a client secret or private key and requests an access token. Static client secrets can be copied; prefer private-key authentication, mTLS, or federation if supported by the platform.
 
-Token cần:
+Tokens need:
 
-- Issuer được tin cậy.
-- Audience là API/resource server cụ thể.
-- Scope/permission tối thiểu.
-- Expiry ngắn phù hợp.
-- Client/subject identity rõ.
-- Sender constraint khi threat model yêu cầu.
+- Trusted issuer.
+- Specific target API/resource server audience.
+- Minimum scopes/permissions.
+- Appropriately short expiry.
+- Clear client/subject identity.
+- Sender constraint when required by the threat model.
 
-### 9.2. Audience và confused deputy
+### 9.2. Audience and confused deputy
 
-Audience giúp token chỉ được chấp nhận bởi resource server dự kiến. Nếu API A chấp nhận token dành cho API B, attacker có thể dùng một token hợp lệ ở sai nơi. Mỗi resource server cần kiểm tra audience của chính nó, không chỉ kiểm tra chữ ký.
+Audience ensures a token is only accepted by the intended resource server. If API A accepts a token meant for API B, an attacker can use a valid token in the wrong place. Every resource server must validate its own audience, not just the signature.
 
-Confused deputy xảy ra khi một service có quyền rộng bị thuyết phục thực hiện hành động thay cho caller không đủ quyền. Service phải phân biệt identity của caller và identity của chính workload; khi gọi downstream, cần quyết định rõ dùng workload authority hay delegated user authority, không trộn hai principal.
+A confused deputy occurs when a broadly privileged service is persuaded to act on behalf of an insufficiently privileged caller. Services must distinguish the caller's identity from the workload's own identity; when calling downstream, explicitly decide whether to use workload authority or delegated user authority—never conflate the two principals.
 
-### 9.3. Delegated user context và workload context
+### 9.3. Delegated user context vs. workload context
 
-Một backend có thể gọi API thay mặt người dùng hoặc bằng quyền riêng của service:
+A backend may call an API on behalf of a user or under the service's own authority:
 
-- **Workload identity:** “Đây là service báo cáo đang gọi.”
-- **User/delegated identity:** “Service đang hành động thay mặt người dùng X.”
+- **Workload identity:** "This is the reporting service calling."
+- **User/delegated identity:** "The service is acting on behalf of user X."
 
-Khi cần cả hai, token/authorization context phải thể hiện rõ caller, subject và delegation. Không nâng quyền người dùng chỉ vì backend có quyền rộng; áp dụng policy theo cả user và workload.
+When both are needed, tokens/authorization contexts must explicitly express caller, subject, and delegation. Do not elevate a user's permissions just because the backend holds broad privileges; enforce policies on both the user and the workload.
 
-## 10. Secretless authentication và credential ngắn hạn
+## 10. Secretless authentication and short-lived credentials
 
-Secretless không có nghĩa là không có credential. Nó có nghĩa ứng dụng không phải giữ một secret tĩnh dài hạn trong source code/config; runtime nhận credential tạm thời từ identity platform dựa trên bằng chứng đáng tin cậy.
+Secretless does not mean credential-less. It means the application does not have to keep a long-lived static secret in source code/config; the runtime obtains temporary credentials from an identity platform based on trusted evidence.
 
-### Lợi ích
+### Benefits
 
-- Giảm secret sprawl trong repository, container image, CI/CD và file cấu hình.
-- Credential tự hết hạn, giảm cửa sổ lạm dụng khi bị lấy cắp.
-- Centralized issuance, policy, audit và revocation.
-- Có thể gắn identity với workload/environment thay vì chỉ một chuỗi API key.
+- Reduces secret sprawl across repositories, container images, CI/CD, and config files.
+- Credentials expire automatically, narrowing the abuse window if stolen.
+- Centralized issuance, policy, auditing, and revocation.
+- Can bind identities to workloads/environments rather than just an API key string.
 
-### Giới hạn
+### Limitations
 
-- Runtime bị chiếm vẫn có thể sử dụng credential hiện tại.
-- Identity authority hoặc trust policy bị cấu hình sai có thể cấp credential cho workload attacker.
-- Token ngắn hạn không tự ngăn replay trong thời hạn còn hiệu lực.
-- Availability của identity provider ảnh hưởng khả năng cấp/làm mới credential.
-- Cần kiểm soát cache, clock skew, rotation và outage.
+- A compromised runtime can still use its current credentials.
+- Misconfigured identity authorities or trust policies can issue credentials to an attacker's workload.
+- Short-lived tokens do not automatically prevent replay within their validity window.
+- Identity provider availability affects credential issuance/renewal.
+- Caching, clock skew, rotation, and outages must be controlled.
 
-Không đặt credential ngắn hạn vào log hoặc truyền qua nhiều service không cần thiết. Cũng không tạo một bootstrap secret dài hạn để lấy credential ngắn hạn nếu có thể dùng node attestation, managed identity hoặc federation an toàn hơn.
+Do not write short-lived credentials into logs or pass them unnecessarily through multiple services. Also avoid creating a long-lived bootstrap secret to fetch short-lived credentials if safer node attestation, managed identity, or federation can be used.
 
-## 11. Authorization: identity không đồng nghĩa quyền
+## 11. Authorization: identity does not imply permission
 
-Authentication trả lời “workload nào đang gọi?” Authorization trả lời “workload đó được phép làm gì trên resource này?”. Attestation trả lời “bằng chứng về môi trường chạy có đáp ứng điều kiện cấp identity không?”.
+Authentication answers "which workload is calling?" Authorization answers "what is that workload allowed to do on this resource?" Attestation answers "does runtime environment evidence meet the conditions to issue an identity?"
 
-Ví dụ:
+For example:
 
-- Identity: checkout service trong production namespace.
-- Authentication: certificate/token chứng minh workload sở hữu identity đó.
-- Authorization: checkout được phép gọi payment authorization endpoint với scope cụ thể.
-- Attestation: workload chạy trong namespace/image/node đáp ứng policy được phê duyệt.
+- Identity: checkout service in the production namespace.
+- Authentication: certificate/token proves the workload owns that identity.
+- Authorization: checkout is allowed to call the payment authorization endpoint with a specific scope.
+- Attestation: the workload is running in a namespace/image/node meeting approved policy.
 
-Không cấp quyền admin chỉ vì workload có identity hợp lệ. Áp dụng least privilege, resource-specific scope, environment separation và policy theo hành động. Đánh giá quyền định kỳ khi service thay đổi nhiệm vụ hoặc dependency.
+Do not grant admin privileges just because a workload has a valid identity. Apply least privilege, resource-specific scopes, environment separation, and action-level policies. Review permissions periodically as services change responsibilities or dependencies.
 
 ### 11.1. Principal mapping
 
-Resource server nên ánh xạ identity từ claim/SAN đã xác minh sang principal nội bộ. Không dùng display name, DNS alias hoặc header tùy ý làm principal. Mapping cần có namespace/trust domain để tránh hai workload cùng tên ở hai tổ chức bị coi là một.
+The resource server should map the identity from verified claims/SANs to an internal principal. Do not use display names, DNS aliases, or arbitrary headers as principals. Mappings must include namespace/trust domain so two workloads with the same name in different organizations are not conflated.
 
 ### 11.2. Tenant isolation
 
-Với SaaS multi-tenant, workload identity cần phân biệt service của platform với service do tenant quản lý. Token phải ràng buộc tenant/audience và authorization phải kiểm tra tenant context. Không để service identity toàn cục vô tình có quyền đọc dữ liệu của mọi tenant.
+In multi-tenant SaaS, workload identities must distinguish platform services from tenant-managed services. Tokens must bind tenant/audience and authorization must enforce tenant context. Prevent a global service identity from inadvertently gaining read access to every tenant's data.
 
-## 12. Các kiểu tấn công và biện pháp phòng chống
+## 12. Attack patterns and countermeasures
 
-| Mối đe dọa | Cách xảy ra | Kiểm soát |
+| Threat | How it happens | Controls |
 | --- | --- | --- |
-| Static secret theft | API key/client secret bị lấy từ repo, image hoặc env | Managed identity/federation, secret manager, scan, rotation |
-| Workload impersonation | Attacker giả service name/namespace/header | Credential có chữ ký, attestation, principal mapping |
-| Token theft/replay | Token bị sao chép và dùng lại | TTL ngắn, audience, sender constraint, replay detection, revoke |
-| Metadata SSRF | Workload bị dụ gọi cloud metadata endpoint và lấy credential | Metadata protection, egress controls, IMDS hardening, workload isolation |
-| Overbroad federation | Trust policy chấp nhận quá nhiều issuer/subject/branch | Exact issuer/subject/audience, conditions, review và audit |
-| Confused deputy | Service dùng quyền riêng rộng thay cho caller không đủ quyền | Caller/subject separation, delegation policy, least privilege |
-| Trust bundle compromise | CA/root hoặc JWKS trust bị thay | Protected distribution, pinning/policy, rotation, audit |
-| Node/control-plane compromise | Attacker tạo workload hoặc lấy attestation context | Harden orchestrator, admission control, node identity, segmentation |
-| Credential leakage in logs | Token/certificate/private key bị ghi vào telemetry | Redaction, secret scanning, access control, retention |
-| Stale identity after decommission | Workload bị xóa nhưng token/key vẫn active | Identity inventory, revoke, short TTL, validator confirmation |
-| Cross-environment confusion | Staging credential được chấp nhận ở production | Trust domain/audience/environment separation |
-| Supply-chain compromise | Image hoặc build pipeline bị thay | Image signing/verification, provenance, protected CI/CD, attestation |
+| Static secret theft | API key/client secret extracted from repo, image, or env | Managed identity/federation, secret manager, scanning, rotation |
+| Workload impersonation | Attacker spoofs service name/namespace/header | Signed credentials, attestation, principal mapping |
+| Token theft/replay | Token copied and reused | Short TTL, audience, sender constraint, replay detection, revocation |
+| Metadata SSRF | Workload tricked into calling cloud metadata endpoint for credentials | Metadata protection, egress controls, IMDS hardening, workload isolation |
+| Overbroad federation | Trust policy accepts too many issuers/subjects/branches | Exact issuer/subject/audience, conditions, review and audit |
+| Confused deputy | Service uses its own broad permissions for an unprivileged caller | Caller/subject separation, delegation policy, least privilege |
+| Trust bundle compromise | CA/root or JWKS trust replaced | Protected distribution, pinning/policy, rotation, audit |
+| Node/control-plane compromise | Attacker spawns workloads or steals attestation context | Harden orchestrator, admission control, node identity, segmentation |
+| Credential leakage in logs | Token/certificate/private key written to telemetry | Redaction, secret scanning, access control, retention |
+| Stale identity after decommission | Workload deleted but token/key remains active | Identity inventory, revocation, short TTL, validator confirmation |
+| Cross-environment confusion | Staging credentials accepted in production | Trust domain/audience/environment separation |
+| Supply-chain compromise | Image or build pipeline tampered with | Image signing/verification, provenance, protected CI/CD, attestation |
 
 ### 12.1. Metadata service abuse
 
-Một số cloud platform cung cấp credential tạm thời qua metadata/identity endpoint. Nếu ứng dụng có SSRF hoặc attacker kiểm soát request routing, họ có thể tìm cách truy cập endpoint đó từ workload. Biện pháp gồm:
+Some cloud platforms serve temporary credentials over a metadata/identity endpoint. If an application has SSRF or an attacker controls request routing, they may try to reach that endpoint from the workload. Countermeasures include:
 
-- Dùng cơ chế metadata session/token bắt buộc nếu nền tảng hỗ trợ.
-- Chặn SSRF tới link-local/metadata address và kiểm soát redirect/DNS resolution.
-- Giới hạn egress và chỉ cho workload được phép gọi endpoint.
-- Không để proxy forward metadata response tới client bên ngoài.
-- Giới hạn role của workload và theo dõi request bất thường.
+- Enforcing session/token-based metadata protocols if supported by the platform.
+- Blocking SSRF to link-local/metadata addresses and controlling redirects/DNS resolution.
+- Restricting egress and allowing only authorized workloads to call the endpoint.
+- Preventing proxies from forwarding metadata responses to external clients.
+- Scoping workload roles narrowly and monitoring anomalous requests.
 
-Chỉ chặn địa chỉ metadata ở một lớp không đủ nếu ứng dụng có proxy hoặc đường mạng khác; cần defense in depth.
+Blocking the metadata address at a single layer is insufficient if the application has a proxy or alternative network path; defense in depth is required.
 
-### 12.2. Supply chain và image identity
+### 12.2. Supply chain and image identity
 
-Nếu identity issuance dựa trên image name hoặc tag dễ thay đổi, attacker có thể đẩy image độc hại cùng tag để được cấp identity production. Dùng image digest, signature/provenance và policy deployment; kiểm soát ai được sửa pipeline, registry và admission rule. Attestation cần chứng minh nguồn gốc triển khai phù hợp, không chỉ tên container.
+If identity issuance relies on mutable image names or tags, an attacker can push a malicious image under the same tag to receive production identity. Use image digests, signatures/provenance, and deployment policies; control who can edit pipelines, registries, and admission rules. Attestation must verify legitimate deployment provenance, not just a container name.
 
-## 13. Rotation, revocation và incident response
+## 13. Rotation, revocation, and incident response
 
-Workload credential thường ngắn hạn, nhưng identity và quyền có thể tồn tại lâu hơn. Khi có sự cố, cần thu hồi cả credential và binding/permission liên quan.
+Workload credentials are typically short-lived, yet identities and permissions may persist longer. During an incident, both credentials and related bindings/permissions must be revoked.
 
-### Khi workload bị compromise
+### When a workload is compromised
 
-1. Xác định workload identity, trust domain, environment và credential family.
-2. Ngăn workload tạo credential mới bằng cách suspend/revoke identity issuance.
-3. Revoke certificate/token hiện tại và thu hồi session/grant liên quan.
-4. Cô lập pod/VM/node hoặc pipeline bị ảnh hưởng.
-5. Kiểm tra quyền workload đã dùng và các downstream resource bị truy cập.
-6. Rotate key/secret nếu có dấu hiệu bị lộ.
-7. Redeploy từ image/provenance đã xác minh hoặc tạo workload identity mới.
-8. Khôi phục quyền tối thiểu, theo dõi hoạt động và ghi audit.
+1. Identify the workload identity, trust domain, environment, and credential family.
+2. Prevent the workload from minting new credentials by suspending/revoking identity issuance.
+3. Revoke active certificates/tokens and associated sessions/grants.
+4. Isolate affected pods/VMs/nodes or pipelines.
+5. Audit permissions used by the workload and downstream resources accessed.
+6. Rotate keys/secrets if there are signs of exposure.
+7. Redeploy from verified images/provenance or provision a fresh workload identity.
+8. Restore minimum permissions, monitor activity, and record audit trails.
 
 ### Revocation propagation
 
-Certificate, JWT và cloud access token có cơ chế thu hồi khác nhau. Certificate có thể dựa vào CRL/OCSP hoặc trust bundle; opaque token có thể introspect; JWT tự xác minh có thể còn hợp lệ tới expiry nếu resource server không kiểm tra revoke state. Cần xác định SLA cho từng validator và không tuyên bố thu hồi tức thời nếu chưa có cơ chế thực tế.
+Certificates, JWTs, and cloud access tokens have different revocation mechanics. Certificates may rely on CRL/OCSP or trust bundles; opaque tokens can be introspected; self-verifying JWTs may remain valid until expiry if resource servers do not check revocation state. Define SLAs for each validator and never claim instant revocation without an actual mechanism.
 
-### Decommission và orphan cleanup
+### Decommissioning and orphan cleanup
 
-Khi service bị xóa, tìm API key, certificate, federation subject, role binding, cloud service account, secret, token grant, mesh registration và CI/CD variable liên quan. Thu hồi ở issuer, truyền tới validator, kiểm tra từ chối credential cũ rồi xóa bản sao theo retention. Giữ tombstone/reference tối thiểu để event cũ không tạo lại identity đã decommission.
+When a service is deleted, locate related API keys, certificates, federation subjects, role bindings, cloud service accounts, secrets, token grants, mesh registrations, and CI/CD variables. Revoke at the issuer, propagate to validators, verify rejection of old credentials, and then delete copies per retention rules. Keep minimal tombstones/references so stale events do not recreate decommissioned identities.
 
-## 14. Ví dụ luồng: checkout gọi payment service
+## 14. Example flow: checkout calling payment service
 
-Một kiến trúc thương mại điện tử có checkout service và payment service. Checkout cần gọi endpoint authorize của payment nhưng không được truy cập trực tiếp dữ liệu thẻ hoặc thao tác quản trị.
+An e-commerce architecture has a checkout service and a payment service. Checkout needs to call payment's authorize endpoint, but must not directly access card data or administrative operations.
 
-### Thiết kế
+### Design
 
-1. Checkout được khai báo identity trong production trust domain.
-2. Runtime attestor xác minh pod/VM chạy trong namespace và service account được phê duyệt.
-3. Identity issuer cấp X.509-SVID ngắn hạn hoặc access token có audience là payment API.
-4. Checkout mở mTLS connection hoặc gửi token theo giao thức đã chọn.
-5. Payment xác minh issuer/trust chain, workload identity, audience, expiry và scope.
-6. Authorization policy chỉ cho checkout gọi endpoint authorize với các giới hạn nghiệp vụ đã định.
-7. Payment ghi audit principal của caller và transaction reference; không ghi credential.
-8. Credential tự rotate; nếu checkout bị compromise, authority revoke identity/certificate và payment từ chối theo SLA.
+1. Checkout is declared with an identity in the production trust domain.
+2. The runtime attestor verifies the pod/VM runs in the approved namespace and service account.
+3. The identity issuer mints a short-lived X.509-SVID or an access token with audience set to payment API.
+4. Checkout opens an mTLS connection or sends the token per the chosen protocol.
+5. Payment validates the issuer/trust chain, workload identity, audience, expiry, and scope.
+6. Authorization policy allows checkout to call only the authorize endpoint within defined business limits.
+7. Payment audits the caller principal and transaction reference; it does not log credentials.
+8. Credentials rotate automatically; if checkout is compromised, the authority revokes its identity/certificate and payment rejects requests within SLA.
 
-### Phân biệt caller và quyền service
+### Separating caller from service permissions
 
-Nếu checkout xử lý đơn hàng của user Alice, payment cần biết cả workload checkout và user/transaction context phù hợp. Không dùng quyền riêng của checkout để bỏ qua giới hạn của Alice. Có thể dùng delegated token hoặc transaction authorization riêng để giữ rõ hai principal.
+If checkout processes an order for user Alice, payment needs to know both the checkout workload and the relevant user/transaction context. Never use checkout's own permissions to bypass Alice's limits. Use delegated tokens or separate transaction authorization to keep both principals distinct.
 
-## 15. Pseudocode: xác minh workload token
+## 15. Pseudocode: validating workload tokens
 
-Ví dụ khái niệm cho resource server. Trong production, dùng thư viện OAuth/JWT hoặc SPIFFE/TLS đã được duy trì; không tự viết xác minh chữ ký:
+Conceptual example for a resource server. In production, use well-maintained OAuth/JWT or SPIFFE/TLS libraries; never hand-roll signature verification:
 
 ~~~ts
 async function authorizeWorkloadRequest(request) {
@@ -493,55 +493,55 @@ async function authorizeWorkloadRequest(request) {
 }
 ~~~
 
-Đây là pseudocode, không phải API cụ thể. Cần xác minh signature, issuer, audience, expiry, not-before, key rotation/JWKS trust và claim semantics. Nếu token có sender constraint, phải xác minh DPoP/mTLS binding ở request thực tế. Không tin trust_domain hoặc subject do client gửi riêng ngoài token đã xác minh. Authorization phải kiểm tra tenant/resource/action và không suy ra quyền từ việc token hợp lệ.
+This is pseudocode, not a specific API. Signatures, issuer, audience, expiry, not-before, key rotation/JWKS trust, and claim semantics must be validated. If a token is sender-constrained, verify the DPoP/mTLS binding on the actual request. Never trust `trust_domain` or `subject` sent separately by a client outside the verified token. Authorization must check tenant/resource/action and never infer permission solely from a valid token.
 
-## 16. Tiêu chí chấp nhận và kiểm thử
+## 16. Acceptance and testing criteria
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Workload được attestation hợp lệ | Issuer cấp identity credential ngắn hạn theo policy |
-| Client tự gửi service name trong header | Resource server không coi header đó là identity |
-| Token có chữ ký hợp lệ nhưng sai audience | Resource server từ chối |
-| Token từ issuer không được tin cậy | Từ chối |
-| Staging workload gọi production API | Bị từ chối do trust domain/audience/policy không khớp |
-| Workload identity hợp lệ nhưng thiếu scope | Authentication thành công; authorization từ chối |
-| Token hết hạn | Từ chối; workload lấy credential mới qua authority |
-| Credential bị revoke | Validator từ chối trong SLA đã định nghĩa |
-| Workload bị decommission | Không thể lấy credential mới; credential cũ bị từ chối |
-| Federation subject quá rộng | Policy review phát hiện; chỉ subject/workflow đã phê duyệt được exchange |
-| CI job từ branch không được phép | Không được cấp production role/token |
-| Metadata endpoint bị SSRF | Network/runtime controls ngăn workload ngoài phạm vi lấy credential |
-| Workload token bị replay từ client khác | Sender constraint hoặc risk/replay controls phát hiện/giảm thiểu theo thiết kế |
-| mTLS certificate có SAN không đúng workload | Từ chối dù chain tới CA tin cậy |
-| TLS terminate tại proxy | Backend chỉ tin identity assertion từ proxy đã xác thực |
-| Trust bundle rotation | Credential hợp lệ tiếp tục hoạt động trong overlap được kiểm soát; CA cũ bị retire đúng lịch |
-| Identity authority tạm outage | Workload hiện tại xử lý theo credential TTL/cache policy; không fallback sang secret tĩnh không kiểm soát |
-| Attestation evidence stale hoặc replay | Issuer từ chối theo freshness/nonce/policy |
-| Hai workload cùng display name nhưng khác trust domain | Được ánh xạ thành principal khác nhau |
-| Workload gọi tenant khác | Authorization từ chối theo tenant boundary |
-| Audit log được ghi | Có principal/action/resource/result; không có token/private key/secret |
+| Validly attested workload | Issuer mints short-lived identity credential per policy |
+| Client sends service name in header | Resource server does not treat that header as identity |
+| Token has valid signature but wrong audience | Resource server rejects |
+| Token from untrusted issuer | Rejected |
+| Staging workload calls production API | Rejected due to trust domain/audience/policy mismatch |
+| Valid workload identity but missing scope | Authentication succeeds; authorization denied |
+| Expired token | Rejected; workload fetches fresh credential via authority |
+| Revoked credential | Validator rejects within defined SLA |
+| Decommissioned workload | Cannot obtain new credentials; old credentials rejected |
+| Overly broad federation subject | Caught in policy review; only approved subjects/workflows can exchange |
+| CI job from disallowed branch | Not granted production role/token |
+| SSRF targeting metadata endpoint | Network/runtime controls prevent out-of-scope workloads from obtaining credentials |
+| Workload token replayed from another client | Sender constraint or risk/replay controls detect/mitigate as designed |
+| mTLS certificate has wrong workload SAN | Rejected even if chain leads to trusted CA |
+| TLS terminates at proxy | Backend only trusts identity assertions from an authenticated proxy |
+| Trust bundle rotation | Valid credentials keep working during controlled overlap; old CA retired on schedule |
+| Temporary identity authority outage | Active workloads follow credential TTL/cache policy; no fallback to uncontrolled static secrets |
+| Stale or replayed attestation evidence | Issuer rejects per freshness/nonce/policy |
+| Two workloads with same display name in different trust domains | Mapped to distinct principals |
+| Workload calls another tenant | Authorization denies at tenant boundary |
+| Audit log recorded | Contains principal/action/resource/result; no tokens/private keys/secrets |
 
-### Chỉ số vận hành
+### Operational metrics
 
-Theo dõi số workload identity active/orphaned, tỷ lệ credential ngắn hạn, thời gian cấp identity, issuance/attestation failure, certificate expiry/revocation lag, token audience rejection, federation exchange theo issuer/subject, quyền service quá rộng, secret scan findings và thời gian decommission. Phân tích theo service/environment để phát hiện identity dùng chung bất thường.
+Track active/orphaned workload identities, short-lived credential ratio, identity issuance latency, issuance/attestation failures, certificate expiry/revocation lag, token audience rejections, federation exchanges by issuer/subject, overly broad service permissions, secret scan findings, and decommissioning time. Slice by service/environment to spot unusual shared identities.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-check exercise
 
-Một nền tảng có ba workload: checkout, payment và reporting. Checkout gọi payment để authorize giao dịch; reporting chỉ được đọc dữ liệu tổng hợp. Cả ba chạy trên Kubernetes ở staging và production. CI/CD pipeline cũng cần credential để deploy.
+A platform has three workloads: checkout, payment, and reporting. Checkout calls payment to authorize transactions; reporting is only allowed to read aggregated data. All three run on Kubernetes in staging and production. A CI/CD pipeline also needs credentials to deploy.
 
-Hãy:
+Tasks:
 
-1. Thiết kế workload ID cho từng service theo trust domain, namespace và service account.
-2. Xác định bằng chứng attestation cần kiểm tra trước khi cấp credential.
-3. Chọn khi nào dùng X.509-SVID/mTLS, khi nào dùng federated access token.
-4. Định nghĩa issuer, audience, subject và scope cho payment/reporting API.
-5. Giải thích cách tách staging khỏi production và giới hạn trust của CI/CD workflow.
-6. Mô tả rủi ro metadata SSRF, token theft, confused deputy và image supply-chain compromise.
-7. Thiết kế rotation/revocation khi checkout bị compromise.
-8. Viết test case chứng minh token hợp lệ nhưng sai audience/tenant/scope vẫn bị từ chối.
+1. Design workload IDs for each service by trust domain, namespace, and service account.
+2. Identify the attestation evidence to verify before issuing credentials.
+3. Choose when to use X.509-SVID/mTLS versus federated access tokens.
+4. Define issuer, audience, subject, and scopes for the payment/reporting APIs.
+5. Explain how to isolate staging from production and constrain CI/CD workflow trust.
+6. Describe the risks of metadata SSRF, token theft, confused deputy, and image supply-chain compromise.
+7. Design rotation/revocation when checkout is compromised.
+8. Write test cases proving valid tokens with wrong audience/tenant/scope are still rejected.
 
-**Gợi ý đánh giá:** lời giải tốt phải có principal riêng cho từng workload/environment, attestation từ nguồn tin cậy, credential ngắn hạn, audience hẹp, authorization least privilege, quy trình rotation/revoke và audit. Không dùng service name hoặc network location như bằng chứng danh tính độc lập.
+**Evaluation hint:** a strong solution assigns distinct principals per workload/environment, attestation from trusted sources, short-lived credentials, narrow audiences, least-privilege authorization, rotation/revocation procedures, and auditing. Never rely on service names or network location as standalone proof of identity.
 
 ---
 
-**Ghi nhớ:** workload identity cho biết **dịch vụ/tiến trình nào đang gọi** dựa trên credential được cấp từ một authority và bằng chứng runtime đáng tin cậy. Hãy tạo principal riêng theo workload và environment, dùng attestation/federation/managed identity để cấp credential ngắn hạn, xác minh issuer–subject–audience và ràng buộc mTLS/DPoP khi cần. Authentication chỉ xác nhận workload; authorization vẫn phải giới hạn action, resource và tenant. Khi workload bị compromise hoặc decommission, ngừng issuance, revoke credential, truyền trạng thái tới mọi validator và xác minh credential cũ bị từ chối.
+**Remember:** workload identity tells you **which service/process is calling** based on credentials issued by an authority and trusted runtime evidence. Create distinct principals per workload and environment, use attestation/federation/managed identity to issue short-lived credentials, verify issuer–subject–audience, and bind mTLS/DPoP when needed. Authentication only confirms the workload; authorization must still restrict actions, resources, and tenants. When a workload is compromised or decommissioned, halt issuance, revoke credentials, propagate state to all validators, and verify old credentials are rejected.

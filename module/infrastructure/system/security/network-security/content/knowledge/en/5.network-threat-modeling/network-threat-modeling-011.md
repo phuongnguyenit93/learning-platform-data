@@ -1,53 +1,53 @@
-# Abuse case và misuse case trong threat modeling mạng
+# Abuse Cases and Misuse Cases in Network Threat Modeling
 
-**Abuse case** và **misuse case** giúp đội thiết kế mạng nhìn một hệ thống từ góc độ các hành vi có thể gây hại, thay vì chỉ nhìn các chức năng hoạt động đúng. Ví dụ, yêu cầu nghiệp vụ “nhân viên kết nối VPN để truy cập ứng dụng nội bộ” mô tả điều mong muốn. Câu hỏi an ninh là: *Nếu tài khoản VPN bị chiếm đoạt, hoặc người dùng hợp lệ cố truy cập mạng quản trị ngoài nhiệm vụ của mình, điều gì sẽ xảy ra?*
+**Abuse cases** and **misuse cases** help network design teams view a system from the standpoint of potentially harmful behaviors rather than solely proper operation. For example, the business requirement "employees connect over VPN to access internal applications" describes intended behavior. The security question is: *If a VPN account is hijacked, or a legitimate user tries to reach the management network outside their duties, what happens?*
 
-Trong kiến trúc mạng an toàn, các kịch bản này chỉ ra điểm yếu ở phân đoạn VLAN, ACL/firewall, VPN, DNS, DHCP, Wi-Fi, IDS/IPS và cả đường kết nối lên đám mây. Kết quả quan trọng nhất không phải một câu chuyện về tấn công, mà là **yêu cầu bảo vệ có thể kiểm chứng**: ai được làm gì, qua ranh giới nào, điều gì bị từ chối, dấu hiệu nào được giám sát và hệ thống phải phản ứng ra sao.
+In secure network architecture, these scenarios expose weaknesses in VLAN segmentation, ACLs/firewalls, VPNs, DNS, DHCP, Wi-Fi, IDS/IPS, and cloud connectivity paths. The most valuable outcome is not a story about an attack, but **verifiable protection requirements**: who can do what, across which boundary, what gets denied, which signals are monitored, and how the system must respond.
 
-## 1. Từ use case bình thường đến hành vi không mong muốn
+## 1. From Normal Use Cases to Unwanted Behaviors
 
-### 1.1. Use case, misuse case và abuse case
+### 1.1. Use Case, Misuse Case, and Abuse Case
 
-| Khái niệm | Câu hỏi trọng tâm | Ví dụ liên quan mạng |
+| Concept | Core question | Network-related example |
 | --- | --- | --- |
-| **Use case** | Người dùng hoặc thành phần hợp lệ cần hoàn thành việc gì? | Nhân viên đăng nhập VPN để truy cập ứng dụng nhân sự theo phân quyền. |
-| **Misuse case** | Chức năng, quyền hoặc luồng được phép có thể bị sử dụng sai cách nào? | Người dùng VPN hợp lệ tìm cách truy cập dải quản trị mà công việc không yêu cầu. |
-| **Abuse case** | Tác nhân có ý đồ xấu có thể lợi dụng hệ thống nhằm đạt mục tiêu gây hại nào? | Kẻ tấn công kiểm soát một thiết bị trong VLAN khách, phát phản hồi DHCP trái phép để dẫn thiết bị khác tới DNS do chúng kiểm soát. |
+| **Use case** | What does a legitimate user or component need to accomplish? | Employee logs into VPN to access HR app per assigned permissions. |
+| **Misuse case** | How might a permitted function, privilege, or flow be misused? | Legitimate VPN user attempts to access management range unneeded for their job. |
+| **Abuse case** | How might a malicious actor exploit the system for harm? | Attacker controlling a guest-VLAN device emits rogue DHCP replies steering others to attacker-controlled DNS. |
 
-Trong tài liệu và các nhóm thực hành bảo mật, **misuse case** và **abuse case** có thể được dùng gần như đồng nghĩa. Một quy ước hữu ích cho bài này là:
+In security literature and practitioner teams, **misuse case** and **abuse case** are sometimes used almost interchangeably. A helpful working convention for this lesson is:
 
-- *Misuse case* nhấn mạnh **cách một chức năng hoặc quyền hợp lệ bị dùng sai**, có thể do cố ý, sơ suất hoặc tài khoản bị chiếm đoạt.
-- *Abuse case* nhấn mạnh **mục tiêu gây hại và hành vi đối kháng**, thường được kể từ góc nhìn của kẻ tấn công.
+- *Misuse case* emphasizes **how a legitimate feature or privilege is used improperly**, whether deliberately, negligently, or via a compromised account.
+- *Abuse case* emphasizes **harmful objectives and adversarial behavior**, typically framed from an attacker's perspective.
 
-Đây là **quy ước làm việc**, không phải ranh giới thuật ngữ được mọi tổ chức áp dụng giống nhau. Một sự kiện có thể được mô tả theo cả hai cách; hãy chọn góc nhìn giúp làm rõ yêu cầu bảo mật. Không nên xem mọi lỗi người dùng là hành vi tấn công, và không nên suy ý đồ độc hại chỉ từ một cảnh báo mạng.
+This is a **working convention**, not a terminology boundary enforced uniformly across all organizations. An event can be described either way; pick the framing that clarifies security requirements. Do not treat every user mistake as an attack, and do not infer malicious intent from a single network alert alone.
 
-### 1.2. Tại sao cần thêm “luồng xấu”?
+### 1.2. Why Add "Bad Flows"?
 
-Tài liệu thiết kế chức năng thường nói “VPN cho phép kết nối từ xa”, “DHCP tự cấp IP”, “DNS phân giải tên”, “tường lửa kiểm soát luồng”. Các câu đó chưa trả lời:
+Functional design documents typically state "VPN enables remote access," "DHCP auto-assigns IPs," "DNS resolves names," and "firewalls control flows." Those statements leave key questions unanswered:
 
-- Ai không được phép sử dụng chức năng này và làm sao hệ thống nhận biết?
-- Quyền hợp lệ có vượt quá phạm vi công việc, mạng hoặc thời điểm cần thiết không?
-- Nếu đầu vào sai, danh tính bị đánh cắp hoặc một thành phần mạng bị giả mạo thì hệ thống từ chối thế nào?
-- Liệu IDS/IPS, nhật ký và đội vận hành có phát hiện được sự kiện đáng chú ý?
-- Một kiểm soát thất bại có dẫn thẳng tới tài sản quan trọng hay còn lớp phòng vệ khác?
+- Who is barred from using the function, and how does the system recognize them?
+- Do granted privileges exceed required job scope, network scope, or time windows?
+- If inputs are malformed, identities stolen, or network components spoofed, how does the system reject them?
+- Will IDS/IPS, logs, and operations detect noteworthy events?
+- Does a single control failure lead straight to critical assets, or do additional defense layers remain?
 
-Misuse/abuse case làm lộ **đường đi từ hành vi đến tác động**, giúp thiết kế phòng vệ nhiều lớp thay vì đặt một thiết bị bảo mật rồi coi như đủ an toàn.
+Misuse/abuse cases expose **paths from behavior to impact**, guiding defense in depth rather than placing one security appliance and assuming everything is safe.
 
-## 2. Bối cảnh để mô hình hóa: mạng doanh nghiệp mẫu
+## 2. Modeling Context: Sample Enterprise Network
 
-Giả sử một doanh nghiệp có nhân viên làm việc tại văn phòng, Wi-Fi khách, quản trị viên truy cập từ xa và dịch vụ ứng dụng triển khai trên đám mây.
+Suppose an enterprise has office employees, guest Wi-Fi, remote administrators, and cloud-hosted application services.
 
 ```mermaid
 flowchart LR
-    Guest["Thiết bị khách\nWi-Fi / VLAN 30"]
-    Staff["Máy nhân viên\nVLAN 10"]
-    VPN["Người dùng từ xa\nVPN"]
-    FW["Firewall / ACL\nKiểm soát luồng"]
-    App["Ứng dụng nội bộ\nVLAN 20"]
-    Mgmt["Mạng quản trị\nVLAN 99"]
-    DNS["DNS / DHCP\nNội bộ"]
-    Cloud["Ứng dụng đám mây\nqua kết nối bảo vệ"]
-    Monitor["Log, NetFlow,\nIDS/IPS, SIEM"]
+    Guest["Guest devices\nWi-Fi / VLAN 30"]
+    Staff["Employee machines\nVLAN 10"]
+    VPN["Remote users\nVPN"]
+    FW["Firewall / ACL\nFlow control"]
+    App["Internal apps\nVLAN 20"]
+    Mgmt["Management net\nVLAN 99"]
+    DNS["Internal\nDNS / DHCP"]
+    Cloud["Cloud apps\nover protected link"]
+    Monitor["Logs, NetFlow,\nIDS/IPS, SIEM"]
     Guest --> FW
     Staff --> FW
     VPN --> FW
@@ -55,217 +55,217 @@ flowchart LR
     FW --> Mgmt
     FW --> DNS
     FW --> Cloud
-    FW -. sự kiện .-> Monitor
-    DNS -. sự kiện .-> Monitor
-    VPN -. sự kiện .-> Monitor
+    FW -. events .-> Monitor
+    DNS -. events .-> Monitor
+    VPN -. events .-> Monitor
 ```
 
-*Sơ đồ là mô hình logic. Vị trí thực tế của DHCP relay, AP, switch L2/L3, thiết bị VPN và IDS phụ thuộc hạ tầng; không phải mọi lưu lượng cùng VLAN đều nhất thiết đi qua firewall.*
+*This diagram is a logical model. Actual placement of DHCP relays, APs, L2/L3 switches, VPN appliances, and IDS depends on infrastructure; not all intra-VLAN traffic necessarily traverses a firewall.*
 
-Ta giả định các chính sách mong muốn sau:
+Assume the following intended policies:
 
-| Luồng | Chính sách dự kiến |
+| Flow | Intended policy |
 | --- | --- |
-| Nhân viên → ứng dụng nội bộ | Cho phép các dịch vụ ứng dụng cần thiết sau xác thực và phân quyền. |
-| Người dùng VPN → ứng dụng công việc | Chỉ cho phép mạng và cổng đúng vai trò, có xác thực mạnh. |
-| Wi-Fi khách → Internet | Cho phép theo chính sách; cô lập khỏi mạng nhân viên, máy chủ và quản trị. |
-| Thiết bị IoT → máy chủ điều khiển | Chỉ cho phép luồng cần thiết, chặn truy cập ngang không được phê duyệt. |
-| Quản trị viên → VLAN 99 | Chỉ từ nguồn quản trị đã phê duyệt, có xác thực và ghi log. |
-| Máy khách → DNS/DHCP hợp lệ | Sử dụng hạ tầng được chỉ định; phát hiện nguồn phản hồi trái phép. |
-| Mạng nội bộ → dịch vụ đám mây | Có kiểm soát định tuyến, nhận dạng dịch vụ, mã hóa và giám sát. |
+| Employees → internal apps | Permit required application services after authentication and authorization. |
+| VPN users → work apps | Permit only role-aligned networks and ports, with strong authentication. |
+| Guest Wi-Fi → Internet | Permit per policy; isolate from employee, server, and management networks. |
+| IoT devices → control servers | Permit only essential flows; block unapproved lateral access. |
+| Administrators → VLAN 99 | Only from approved admin sources, with authentication and logging. |
+| Clients → valid DNS/DHCP | Use designated infrastructure; detect unauthorized reply sources. |
+| Internal network → cloud services | Enforce routing controls, service identity, encryption, and monitoring. |
 
-**Ranh giới tin cậy** là nơi mức độ tin cậy thay đổi: Internet → VPN gateway, Wi-Fi khách → mạng nội bộ, cổng máy trạm → hạ tầng DHCP, mạng ứng dụng → mạng quản trị, mạng doanh nghiệp → tài nguyên đám mây. Ranh giới không chỉ là đường nối trên hình; nó là nơi phải có quy tắc xác thực, phân quyền, lọc lưu lượng và quan sát.
+**Trust boundaries** mark where trust levels shift: Internet → VPN gateway, guest Wi-Fi → internal network, workstation port → DHCP infrastructure, application network → management network, corporate network → cloud resources. A boundary is not merely a line on a drawing; it is where authentication, authorization, traffic filtering, and visibility rules must apply.
 
-Để bắt đầu, lập danh sách tài sản cần bảo vệ: thông tin đăng nhập, máy chủ ứng dụng, hệ thống quản trị, bí mật cấu hình, DNS/DHCP, thông tin khách hàng, bảng định tuyến và khả năng cung cấp dịch vụ. Xác định chủ sở hữu từng tài sản, các luồng hợp lệ và mức ảnh hưởng nếu tính bí mật, toàn vẹn hoặc sẵn sàng bị phá vỡ.
+To start, list assets to protect: credentials, application servers, management systems, configuration secrets, DNS/DHCP, customer data, routing tables, and service availability. Identify each asset's owner, valid flows, and impact if confidentiality, integrity, or availability is violated.
 
-## 3. Cách xây dựng một misuse/abuse case
+## 3. How to Build a Misuse/Abuse Case
 
-Một kịch bản tốt phải **cụ thể, có thể lần theo trên sơ đồ mạng và chuyển thành bài kiểm tra**. Mỗi case nên có các trường sau:
+A strong scenario must be **specific, traceable on the network diagram, and convertible into tests**. Each case should cover these fields:
 
-| Trường | Cần trả lời |
+| Field | What to answer |
 | --- | --- |
-| **ID và tên** | Case nào, tên hành vi không mong muốn là gì? |
-| **Use case liên quan** | Chức năng hoặc luồng hợp lệ nào bị sử dụng sai/lợi dụng? |
-| **Tác nhân và năng lực** | Tác nhân nội bộ, thiết bị khách, tài khoản bị chiếm đoạt hay bên thứ ba? Có quyền gì? |
-| **Tài sản/mục tiêu** | Tác nhân muốn đạt kết quả nào; tài sản nào bị ảnh hưởng? |
-| **Điều kiện tiên quyết** | Cần đứng ở VLAN nào, có tài khoản hay có kết nối mạng nào? |
-| **Điểm vào và ranh giới tin cậy** | Giao thức/cổng/đường truyền nào bị lợi dụng; vượt từ vùng tin cậy nào sang vùng nào? |
-| **Luồng chính và biến thể** | Chuỗi sự kiện cấp cao dẫn đến tác động; nếu kiểm soát hoạt động thì chuỗi dừng ở đâu? |
-| **Tác động** | Mất bí mật, sai lệch dữ liệu, gián đoạn, chiếm quyền hay vi phạm phân đoạn? |
-| **Kiểm soát ngăn chặn** | Chính sách truy cập, MFA, phân đoạn, lọc, bảo vệ giao thức nào ngắt được đường đi? |
-| **Dấu hiệu phát hiện** | Log, flow, cảnh báo, metric hoặc mối tương quan nào có thể quan sát? |
-| **Ứng phó và phục hồi** | Ai xử lý, cô lập gì, khôi phục dịch vụ thế nào? |
-| **Phép thử chấp nhận** | Cần đo hoặc quan sát điều gì để xác nhận kiểm soát đạt yêu cầu? |
-| **Giả định, chủ sở hữu, rủi ro còn lại** | Phạm vi mô hình, người chịu trách nhiệm và những khoảng trống chưa giải quyết. |
+| **ID and name** | Case identifier and title of the unwanted behavior? |
+| **Related use case** | Which legitimate function or flow is being misused/abused? |
+| **Actor and capability** | Insider, guest device, hijacked account, or third party? What privileges do they hold? |
+| **Target asset / goal** | What outcome does the actor seek; which asset is impacted? |
+| **Preconditions** | Which VLAN, account, or network connectivity is required? |
+| **Entry point and trust boundary** | Which protocol/port/path is used; which trust zones are crossed? |
+| **Main flow and variants** | High-level event sequence to impact; where does the chain stop if controls work? |
+| **Impact** | Confidentiality loss, data corruption, disruption, takeover, or segmentation breach? |
+| **Preventive controls** | Which access policy, MFA, segmentation, filter, or protocol safeguard cuts the path? |
+| **Detection signals** | Which logs, flows, alerts, metrics, or correlations can be observed? |
+| **Response and recovery** | Who handles it, what gets isolated, and how is service restored? |
+| **Acceptance test** | What must be measured or observed to confirm controls meet requirements? |
+| **Assumptions, owner, residual risk** | Model scope, accountable owner, and unresolved gaps. |
 
-Có thể dùng cấu trúc ngắn để viết một case:
+A concise pattern for writing a case:
 
-> **Khi** [tác nhân có năng lực/điều kiện cụ thể] **thử** [hành vi qua điểm vào], **thì** [một hoặc nhiều ranh giới tin cậy có nguy cơ bị vượt qua], **dẫn tới** [tác động đối với tài sản]. **Hệ thống phải** [chặn/giới hạn hành vi], **ghi nhận** [bằng chứng] và **cho phép kiểm thử** [kết quả quan sát được].
+> **When** [actor with specific capability/precondition] **attempts** [action via entry point], **then** [one or more trust boundaries risk being crossed], **leading to** [impact on asset]. **The system must** [block/limit behavior], **record** [evidence], **and enable testing** [observable outcome].
 
-Tránh mô tả như “hacker phá mạng”, “mạng bị tấn công” hoặc “dùng firewall để an toàn”. Các mô tả này thiếu điều kiện, luồng, tài sản và tiêu chí kiểm chứng.
+Avoid vague statements like "hacker breaks into network," "network gets attacked," or "use firewall to stay safe." Those lack conditions, flows, assets, and verification criteria.
 
-### 3.1. Quy trình nhóm thực hiện
+### 3.1. Team Workflow
 
-1. **Chọn use case bình thường.** Ví dụ “nhân viên kết nối VPN đến ứng dụng nội bộ”.
-2. **Vẽ luồng dữ liệu.** Ghi vị trí client, gateway, VPN concentrator, firewall, ứng dụng, DNS và nguồn log.
-3. **Đánh dấu ranh giới tin cậy.** Đặc biệt chú ý điểm kết thúc VPN, đường giữa VLAN và kết nối đến cloud.
-4. **Xác định tác nhân và giả định.** Chỉ gán khả năng có cơ sở: tài khoản hợp lệ, thiết bị trên Wi-Fi khách, quyền quản trị được cấp, v.v.
-5. **Đặt mục tiêu không mong muốn.** Ví dụ “truy cập mạng quản trị từ VPN người dùng”.
-6. **Mô tả đường dẫn ở mức hành vi.** Xác định cơ chế/điểm yếu, kết quả mong muốn của tác nhân, các kiểm soát trên đường.
-7. **Đề xuất kiểm soát + tín hiệu phát hiện.** Liên kết các yêu cầu với điểm có khả năng thực thi và nguồn quan sát.
-8. **Đặt ưu tiên, viết phép kiểm thử và giao chủ sở hữu.** Ghi lại giả định/rủi ro còn lại; rà soát khi thiết kế thay đổi.
+1. **Pick a normal use case.** E.g., "employee connects over VPN to internal apps."
+2. **Trace data flows.** Record client location, gateways, VPN concentrators, firewalls, apps, DNS, and log sources.
+3. **Mark trust boundaries.** Pay special attention to VPN termination, inter-VLAN paths, and cloud links.
+4. **Define actors and assumptions.** Assign only evidence-backed capabilities: valid account, device on guest Wi-Fi, granted admin rights, etc.
+5. **State the unwanted goal.** E.g., "reach management network from user VPN."
+6. **Describe the behavioral path.** Identify mechanisms/weaknesses, actor's desired outcome, and controls along the path.
+7. **Propose controls + detection signals.** Link requirements to enforceable points and observation sources.
+8. **Prioritize, write tests, and assign owners.** Record assumptions/residual risk; review whenever designs change.
 
-### 3.2. Một luồng xấu có nhiều điểm dừng
+### 3.2. A Bad Flow Has Multiple Stop Points
 
 ```mermaid
 flowchart TD
-    A["Tác nhân có tài khoản VPN hợp lệ"]
-    B["Đăng nhập qua VPN gateway"]
-    C{"Xác thực và MFA hợp lệ?"}
-    D["Từ chối, ghi nhận sự kiện"]
-    E["Có phiên VPN"]
-    F{"ACL theo vai trò cho phép\ntruy cập mạng quản trị?"}
-    G["Chặn tại ranh giới VLAN/zone\nvà ghi log deny"]
-    H["Truy cập hệ thống quản trị\nnếu được cấp quyền"]
-    I["Giám sát và đối chiếu\nnguồn, danh tính, thời điểm"]
+    A["Actor with valid VPN account"]
+    B["Logs in via VPN gateway"]
+    C{"Auth and MFA valid?"}
+    D["Deny, log event"]
+    E["Holds VPN session"]
+    F{"Role-based ACL permits\nmanagement network access?"}
+    G["Block at VLAN/zone boundary\nand write deny log"]
+    H["Access management system\nif authorized"]
+    I["Monitor and correlate\nsource, identity, timestamp"]
     A --> B --> C
-    C -- Không --> D
-    C -- Có --> E --> F
-    F -- Không --> G --> I
-    F -- Có --> H --> I
+    C -- No --> D
+    C -- Yes --> E --> F
+    F -- No --> G --> I
+    F -- Yes --> H --> I
 ```
 
-Một tài khoản đăng nhập thành công **không đủ** để chứng minh mọi luồng sau đăng nhập được phép. Quyết định quan trọng nằm ở **ủy quyền theo vai trò và phân đoạn tại điểm truy cập**, cùng với log chứng minh việc từ chối/cho phép.
+A successful account login **does not** prove every post-login flow is permitted. The critical gate lies in **role-based authorization and segmentation at access boundaries**, paired with logs proving denies/allows.
 
-## 4. Misuse case mẫu: quyền VPN bị sử dụng vượt phạm vi
+## 4. Sample Misuse Case: VPN Privileges Used Beyond Scope
 
-### MC-01 — Người dùng VPN truy cập mạng quản trị ngoài nhiệm vụ
+### MC-01 — VPN User Accesses Management Network Outside Role
 
-**Use case hợp lệ:** nhân viên hỗ trợ khách hàng kết nối VPN để dùng hệ thống hỗ trợ tại VLAN 20.
+**Legitimate use case:** customer support staff connect to VPN to use the support system in VLAN 20.
 
-**Tác nhân:** người dùng có tài khoản và MFA hợp lệ; cũng có thể là phiên đăng nhập bị kẻ khác chiếm quyền sau xác thực. **Không mặc định** rằng đăng nhập hợp lệ đồng nghĩa người dùng có ý đồ xấu.
+**Actor:** user with valid credentials and MFA; could also be a session hijacked post-authentication. **Do not assume** a valid login implies malicious user intent.
 
-**Tiền điều kiện:** VPN đã thiết lập; firewall có chính sách quá rộng hoặc VPN cấp tuyến đi đến VLAN 99; thiết bị đích có dịch vụ quản trị đang lắng nghe.
+**Preconditions:** VPN is established; firewall has overly broad rules or VPN pushes routes to VLAN 99; target devices have management services listening.
 
-**Luồng không mong muốn:**
+**Unwanted flow:**
 
-1. Người dùng tạo phiên VPN đúng quy trình để vào hệ thống công việc.
-2. Người dùng hoặc phần mềm trên thiết bị sử dụng tuyến mạng sẵn có để thử liên lạc với dịch vụ quản trị ở VLAN 99.
-3. Nếu ACL cho phép mọi lưu lượng VPN vào nội bộ, phiên có thể đến được điểm quản trị ngoài phạm vi vai trò.
-4. Nếu điểm đích còn phân quyền yếu, rủi ro có thể tăng lên thành can thiệp cấu hình hoặc tiếp cận dữ liệu nhạy cảm.
+1. User establishes a VPN session normally to reach work systems.
+2. User or software on the device uses available network routes to contact management services in VLAN 99.
+3. If ACLs allow all VPN traffic into internal networks, the session reaches management endpoints outside the user's role.
+4. If the target endpoint also has weak authorization, risk escalates to configuration tampering or sensitive data access.
 
-**Tác động:** vượt giới hạn phân quyền mạng, tăng bề mặt tấn công, nguy cơ thay đổi cấu hình thiết bị quan trọng.
+**Impact:** bypasses network privilege boundaries, expands attack surface, risks config alteration on critical gear.
 
-**Yêu cầu bảo mật:**
+**Security requirements:**
 
-- Quyền VPN áp dụng theo nhóm vai trò, danh tính thiết bị và ứng dụng được phép; chính sách mặc định **deny** giữa zone VPN người dùng và VLAN 99.
-- Chỉ jump host/bastion hoặc mạng quản trị chuyên dụng có quyền truy cập dịch vụ quản trị theo cơ chế được phê duyệt.
-- Hệ thống quản trị có xác thực độc lập, ghi log tài khoản và tác vụ; không dựa vào ACL như lớp bảo vệ duy nhất.
-- Log firewall/VPN phải liên kết được nguồn phiên, thời điểm, đích và quyết định allow/deny; SIEM phát hiện truy cập không mong đợi.
+- Enforce VPN access by role group, device identity, and permitted applications; default **deny** policy between user VPN zone and VLAN 99.
+- Only approved jump hosts/bastions or dedicated management networks may reach management services.
+- Management systems enforce independent authentication and log accounts and actions; never rely on ACLs as the sole layer.
+- Firewall/VPN logs must correlate session source, timestamp, destination, and allow/deny decisions; SIEM detects unexpected access attempts.
 
-**Kiểm thử chấp nhận:** dùng tài khoản thử nghiệm có vai trò nhân viên thông thường, đăng nhập VPN và thực hiện kiểm tra kết nối **được phê duyệt** đến cổng quản trị thử nghiệm. Kết quả mong đợi là **deny có log**, trong khi kết nối đến ứng dụng công việc vẫn thành công. Dùng tài khoản quản trị thử nghiệm từ nguồn quản trị hợp lệ để xác nhận luồng được phép không bị ảnh hưởng.
+**Acceptance test:** using a standard-employee test account, log into VPN and run an **authorized** connectivity check to a test management port. Expected outcome is **deny with log**, while work app access succeeds. Using a test admin account from an approved admin source, confirm authorized paths remain unaffected.
 
-**Rủi ro còn lại:** thiết bị đầu cuối bị nhiễm mã độc, đặc quyền sai trong ứng dụng hoặc tài khoản quản trị bị lộ vẫn cần kiểm soát riêng (quản lý endpoint, PAM, giám sát phiên).
+**Residual risk:** malware on endpoints, misconfigured in-app privileges, or stolen admin accounts still require separate controls (endpoint management, PAM, session monitoring).
 
-## 5. Abuse case mẫu: giả mạo nguồn DHCP và DNS
+## 5. Sample Abuse Case: Spoofing DHCP and DNS Sources
 
-### AC-01 — Thiết bị trong VLAN khách cố phát thông số mạng trái phép
+### AC-01 — Device on Guest VLAN Attempts Unauthorized Network Parameter Injection
 
-**Use case hợp lệ:** thiết bị khách kết nối Wi-Fi, nhận địa chỉ IP/DNS/gateway từ hệ thống DHCP được doanh nghiệp quản lý và truy cập Internet trong vùng cách ly.
+**Legitimate use case:** guest devices join Wi-Fi, receive IP/DNS/gateway settings from enterprise-managed DHCP, and reach the Internet inside an isolated zone.
 
-**Tác nhân:** một thiết bị không tin cậy đang ở cùng miền quảng bá thích hợp với máy khách. **Giả định rõ:** thiết bị có thể phát lưu lượng DHCP ở lớp 2; nếu cơ chế client isolation và chính sách switch đã cô lập các máy, đường tấn công này có thể bị chặn từ sớm.
+**Actor:** an untrusted device sharing the relevant broadcast domain with clients. **Explicit assumption:** the device can emit Layer 2 DHCP traffic; if client isolation and switch policies already separate hosts, this path may be blocked early.
 
-**Tiền điều kiện:** access switch/AP cho phép phản hồi DHCP từ cổng máy khách hoặc không có kiểm soát tin cậy phù hợp; có máy mới tham gia mạng hoặc cần gia hạn địa chỉ.
+**Preconditions:** access switch/AP allows DHCP server replies from client ports or lacks appropriate trust enforcement; new hosts join or renew leases.
 
-**Luồng đối kháng ở mức khái niệm:**
+**Conceptual adversarial flow:**
 
-1. Thiết bị khách yêu cầu cấu hình DHCP.
-2. Một thiết bị không được ủy quyền cố đưa phản hồi mang thông số DNS hoặc gateway sai lệch.
-3. Nếu máy khách chấp nhận cấu hình không đáng tin cậy, các yêu cầu phân giải tên hoặc một phần lưu lượng có thể đi qua hạ tầng không được phê duyệt.
-4. Người dùng gặp lỗi, bị dẫn đến dịch vụ giả hoặc lưu lượng nhạy cảm có nguy cơ bị quan sát/chuyển hướng tùy các biện pháp mã hóa và xác thực đầu cuối.
+1. Client device broadcasts a DHCP configuration request.
+2. An unauthorized device attempts to inject a reply carrying bogus DNS or gateway parameters.
+3. If the client accepts the untrusted configuration, name resolution or portions of traffic can flow through unapproved infrastructure.
+4. Users experience errors, land on fake services, or risk traffic observation/redirection depending on end-to-end encryption and authentication.
 
-**Tác động:** vi phạm tính toàn vẹn cấu hình mạng, gián đoạn truy cập, rủi ro chuyển hướng DNS/lưu lượng.
+**Impact:** violates network configuration integrity, disrupts access, risks DNS/traffic redirection.
 
-**Kiểm soát phòng ngừa và giảm thiểu:**
+**Preventive and mitigating controls:**
 
-- Bật **DHCP snooping** trên hạ tầng có hỗ trợ; cổng máy khách là *untrusted*, chỉ cho phép phản hồi server từ các cổng/đường đi đã phê duyệt.
-- Cấu hình đúng cổng trusted đối với DHCP server/relay; rà soát việc sử dụng Option 82 và hành vi của DHCP relay theo sản phẩm.
-- Bật client isolation, phân đoạn VLAN khách và ACL chặn truy cập nội bộ không cần thiết; quản lý thiết bị được phép kết nối.
-- Theo dõi DHCP server identifier, địa chỉ IP/DNS/gateway thực nhận và phát hiện các phản hồi ngoài danh sách.
-- Với DNS, sử dụng resolver tin cậy và cơ chế bảo vệ phù hợp cho ứng dụng; bảo vệ đầu cuối bằng TLS với xác thực chứng chỉ khi có thể.
+- Enable **DHCP snooping** on supporting infrastructure; client ports are *untrusted*, allowing server replies only from approved ports/paths.
+- Properly configure trusted ports for DHCP servers/relays; verify Option 82 handling and DHCP relay behavior per product.
+- Enable client isolation, isolate guest VLANs, and add ACLs blocking unneeded internal access; govern allowed devices.
+- Monitor DHCP server identifiers, client-received IP/DNS/gateway parameters, and detect unlisted responders.
+- For DNS, use trusted resolvers and app-appropriate protections; protect endpoints with certificate-validating TLS wherever possible.
 
-**Phát hiện:** nhiều phản hồi DHCP từ nguồn lạ, client nhận DNS/gateway bất thường, cảnh báo DHCP snooping, thay đổi bất ngờ ở DHCP option, sự gia tăng lỗi phân giải tên hoặc kết nối đến resolver trái chính sách.
+**Detection:** multiple DHCP offers from unfamiliar sources, clients receiving unusual DNS/gateways, DHCP snooping alerts, unexpected DHCP options, spikes in resolution errors, or connections to off-policy resolvers.
 
-**Kiểm thử chấp nhận:** trong VLAN lab tách biệt, sử dụng nguồn DHCP thử nghiệm **được phê duyệt** trên cổng untrusted để xác minh phản hồi trái phép bị chặn, log thể hiện sự kiện, trong khi DHCP server hợp lệ tiếp tục cấp địa chỉ chính xác. Không làm thử trên phân đoạn sản xuất khi chưa lập phạm vi kiểm thử và kế hoạch khôi phục.
+**Acceptance test:** in an isolated lab VLAN, run an **authorized** test DHCP responder on an untrusted port to verify rogue replies are dropped and logged while legitimate DHCP continues leasing correctly. Do not test on production segments without defined test scope and rollback plans.
 
-**Rủi ro còn lại:** switch/AP không hỗ trợ DHCP snooping, cấu hình trust sai, máy dùng IP/DNS tĩnh hoặc đường tấn công khác không đi qua DHCP cần được kiểm soát bằng các biện pháp bổ sung.
+**Residual risk:** switches/APs lacking DHCP snooping, wrong trust configs, hosts using static IP/DNS, or non-DHCP attack vectors require complementary controls.
 
-## 6. Abuse case mẫu: lạm dụng đăng nhập VPN
+## 6. Sample Abuse Case: Abusing VPN Login
 
-### AC-02 — Tài khoản bị dò đoán hoặc thông tin đăng nhập bị tái sử dụng
+### AC-02 — Account Brute-Force or Reused Leaked Credentials
 
-**Use case hợp lệ:** người dùng từ xa xác thực vào VPN để truy cập ứng dụng theo vai trò.
+**Legitimate use case:** remote users authenticate to VPN to access role-appropriate apps.
 
-**Tác nhân:** bên ngoài Internet không có quyền truy cập ban đầu; có thể sở hữu danh sách tài khoản, mật khẩu bị lộ từ dịch vụ khác hoặc thông tin định danh công khai.
+**Actor:** external Internet actor with no initial access; may hold username lists, passwords leaked from other services, or public identity data.
 
-**Tiền điều kiện:** VPN gateway công khai dịch vụ đăng nhập; cơ chế chống thử đăng nhập lặp lại, phát hiện bất thường hoặc MFA chưa hiệu quả.
+**Preconditions:** VPN gateway exposes login publicly; brute-force controls, anomaly detection, or MFA are ineffective.
 
-**Luồng đối kháng:** tác nhân cố xác thực bằng các thông tin không được cấp cho mình; nếu đăng nhập thành công, phiên có thể tiếp cận những mạng được chính sách VPN cho phép. Rủi ro gia tăng nếu tài khoản có quyền quá rộng và không có kiểm tra tính an toàn thiết bị.
+**Adversarial flow:** actor attempts authentication using unauthorized credentials; if login succeeds, the session accesses networks allowed by VPN policy. Risk grows if accounts hold broad rights and device posture is unchecked.
 
-**Tác động:** truy cập trái phép qua cổng từ xa, nguy cơ lộ dữ liệu và di chuyển ngang đến các hệ thống nội bộ.
+**Impact:** unauthorized remote portal entry, data exposure risk, and lateral movement to internal systems.
 
-**Yêu cầu bảo vệ:**
+**Protection requirements:**
 
-- Áp dụng MFA phù hợp mức rủi ro, ưu tiên phương thức chống lừa đảo khi có thể; bảo vệ khóa/phiên và quy trình khôi phục tài khoản.
-- Giới hạn tốc độ và chính sách giảm thiểu thử đăng nhập hàng loạt; tránh cơ chế khóa làm gián đoạn hàng loạt tài khoản hợp lệ.
-- Tách vùng VPN với mạng quản trị; thực thi least privilege theo vai trò/thiết bị, timeout và kiểm soát phiên.
-- Tương quan log VPN/IdP: số lần thất bại, phân bố tài khoản, nguồn truy cập, bất thường về thời gian/thiết bị/địa lý và đăng nhập thành công sau chuỗi thất bại.
-- Có quy trình khóa phiên và thu hồi token, xác minh người dùng, điều tra endpoint nếu có chỉ dấu chiếm tài khoản.
+- Enforce risk-appropriate MFA, preferring phishing-resistant methods where feasible; protect keys/sessions and account recovery flows.
+- Rate-limit and mitigate bulk login attempts; avoid lockout policies that disrupt masses of legitimate accounts.
+- Separate VPN zone from management network; enforce least privilege per role/device, timeouts, and session controls.
+- Correlate VPN/IdP logs: failure counts, account spread, access sources, time/device/geo anomalies, and success following failure bursts.
+- Maintain procedures to lock sessions, revoke tokens, verify users, and investigate endpoints on takeover indicators.
 
-**Kiểm thử chấp nhận:** dùng tài khoản kiểm thử để xác minh chính sách chống thử xác thực lặp lại, thử thiếu MFA, thu hồi phiên và kiểm tra cảnh báo. Cần giới hạn tốc độ/thời điểm kiểm tra để không ảnh hưởng người dùng thật. Kết quả phải được ghi thành bằng chứng: log, timestamp, trạng thái truy cập và ID cảnh báo tương ứng.
+**Acceptance test:** use test accounts to confirm brute-force throttling, rejection when missing MFA, session revocation, and alert generation. Bound test rates/windows to avoid affecting real users. Record evidence: logs, timestamps, access statuses, and alert IDs.
 
-## 7. Misuse/abuse case mở rộng trong phòng vệ mạng
+## 7. Extended Misuse/Abuse Cases in Network Defense
 
-Các tình huống sau có thể được đưa vào backlog phân tích, mỗi tình huống cần điều chỉnh theo sơ đồ thực tế.
+These scenarios can enter the analysis backlog, tailored to your actual diagram:
 
-| ID | Case | Tài sản và ranh giới | Kiểm soát ưu tiên | Dấu hiệu đo lường |
+| ID | Case | Asset and boundary | Priority controls | Measurable indicators |
 | --- | --- | --- | --- | --- |
-| MC-02 | Quản trị viên sửa rule firewall vượt phạm vi thay đổi được duyệt | Tính toàn vẹn chính sách, mạng quản trị → vùng ứng dụng | RBAC, phê duyệt thay đổi, cấu hình dạng mã, audit log, kiểm tra sai lệch | Thay đổi rule không có ticket, policy drift, mở rộng bất thường đích/cổng |
-| AC-03 | Thiết bị trong mạng khách cố truy cập dịch vụ nội bộ | Wi-Fi khách → VLAN ứng dụng/quản trị | Client isolation, ACL deny, phân đoạn zone, NAC theo khả năng | Flow bị chặn, truy cập liên VLAN ngoài baseline |
-| AC-04 | Thiết bị bị xâm nhập cố sử dụng DNS cho trao đổi không phù hợp chính sách | Endpoint → resolver/DNS ngoài | Egress DNS policy, resolver nội bộ, phân tích truy vấn, phân quyền endpoint | Tên miền bất thường, nhịp truy vấn khác baseline, số lượng lỗi NXDOMAIN tăng; cần điều tra trước khi kết luận |
-| AC-05 | Thiết bị giả mạo điểm truy cập Wi-Fi khiến người dùng kết nối nhầm | Thiết bị người dùng → mạng không tin cậy | WPA2/3-Enterprise khi phù hợp, xác thực chứng chỉ RADIUS, MDM, hướng dẫn nhận diện mạng | BSSID/SSID trái danh sách, sự kiện đổi mạng, xác thực chứng chỉ lỗi |
-| AC-06 | Tài nguyên cloud vô tình mở cổng quản trị ra Internet | Internet → VM/bastion/service cloud | Security group/NSG tối thiểu, CSPM, IaC review, private endpoint, kiểm tra định kỳ | Phát hiện rule công khai, cloud configuration drift, cloud flow logs |
-| AC-07 | Thiết bị trong VLAN phát lượng lớn yêu cầu DHCP nhằm chiếm pool | Cổng access → hạ tầng DHCP | DHCP snooping rate limit nếu hỗ trợ, giám sát pool, NAC, chia subnet hợp lý | Pool utilization tăng đột ngột, số yêu cầu/cổng tăng, nhiều client identifier mới |
+| MC-02 | Admin alters firewall rule beyond approved change scope | Policy integrity, management net → app zone | RBAC, change approval, config-as-code, audit logs, drift detection | Rule edit without ticket, policy drift, unusual destination/port widening |
+| AC-03 | Guest network device tries reaching internal services | Guest Wi-Fi → app/management VLANs | Client isolation, deny ACLs, zone segmentation, NAC where feasible | Blocked flows, cross-VLAN access outside baseline |
+| AC-04 | Compromised device uses DNS for off-policy exchanges | Endpoint → external resolver/DNS | DNS egress policy, internal resolvers, query analytics, endpoint least privilege | Unusual domains, off-baseline query cadence, NXDOMAIN spikes; investigate before concluding |
+| AC-05 | Rogue Wi-Fi AP lures users into connecting | User device → untrusted network | WPA2/3-Enterprise where suitable, RADIUS cert verification, MDM, network guidance | Unlisted BSSID/SSID, network switch events, cert validation failures |
+| AC-06 | Cloud resource accidentally opens admin port to Internet | Internet → cloud VM/bastion/service | Minimal security groups/NSGs, CSPM, IaC review, private endpoints, periodic checks | Public rule detected, cloud configuration drift, cloud flow logs |
+| AC-07 | VLAN device floods DHCP requests to exhaust pool | Access port → DHCP infrastructure | DHCP snooping rate limits if supported, pool monitoring, NAC, sensible subnetting | Sudden pool utilization spike, per-port request surge, many new client identifiers |
 
-**Chú ý khi đánh giá log:** một chỉ dấu như NXDOMAIN tăng hoặc nhiều lượt đăng nhập thất bại có thể đến từ lỗi vận hành. Một case chỉ được xác nhận sau khi đối chiếu thêm nguồn, danh tính, thời gian và bối cảnh.
+**Log evaluation note:** an indicator like rising NXDOMAIN or failed logins can stem from operational bugs. Confirm a case only after corroborating additional sources, identities, timing, and context.
 
-## 8. Kết nối với STRIDE, attack tree và các lớp phòng vệ
+## 8. Connecting to STRIDE, Attack Trees, and Defense Layers
 
-Misuse/abuse case kể **kịch bản cụ thể**. STRIDE là bộ câu hỏi để tìm nhóm mối đe dọa; attack tree mô tả các điều kiện hoặc đường đi dẫn đến một mục tiêu. Ba công cụ hỗ trợ nhau và không thay thế hoàn toàn nhau.
+Misuse/abuse cases tell **concrete scenarios**. STRIDE provides prompting questions to discover threat categories; attack trees map conditions or paths toward an objective. The three tools complement rather than replace each other.
 
-| STRIDE | Câu hỏi áp vào môi trường mạng | Case liên quan |
+| STRIDE | Network environment question | Related cases |
 | --- | --- | --- |
-| **S — Spoofing** (giả mạo) | Một điểm cuối, DHCP/DNS, AP hoặc danh tính VPN có thể bị giả mạo? | AC-01, AC-02, AC-05 |
-| **T — Tampering** (sửa đổi) | Có thể thay đổi ACL, route hoặc cấu hình máy chủ trái phép? | MC-02, AC-01 |
-| **R — Repudiation** (phủ nhận hành vi) | Có truy được người và thay đổi khi xảy ra sự cố? | MC-02, MC-01 |
-| **I — Information Disclosure** (lộ thông tin) | Luồng nào vượt vùng tin cậy hoặc làm lộ dữ liệu? | MC-01, AC-03, AC-04 |
-| **D — Denial of Service** (từ chối dịch vụ) | Có thể làm cạn pool, quá tải VPN hoặc mất đường dịch vụ? | AC-07 |
-| **E — Elevation of Privilege** (leo thang đặc quyền) | Quyền mạng hoặc hệ thống có thể bị mở rộng vượt vai trò? | MC-01, MC-02 |
+| **S — Spoofing** | Can an endpoint, DHCP/DNS, AP, or VPN identity be impersonated? | AC-01, AC-02, AC-05 |
+| **T — Tampering** | Can ACLs, routes, or server configs be modified without authorization? | MC-02, AC-01 |
+| **R — Repudiation** | Can the actor and changes be traced during an incident? | MC-02, MC-01 |
+| **I — Information Disclosure** | Which flows cross trust zones or leak data? | MC-01, AC-03, AC-04 |
+| **D — Denial of Service** | Can pools be exhausted, VPNs overloaded, or service paths severed? | AC-07 |
+| **E — Elevation of Privilege** | Can network or system privileges expand beyond role? | MC-01, MC-02 |
 
-Một ví dụ attack tree ở mức mục tiêu:
+Example goal-oriented attack tree:
 
 ```mermaid
 flowchart TD
-    G["Mục tiêu xấu:\nTiếp cận mạng quản trị từ vùng không tin cậy"]
-    A["Đường A: quyền VPN quá rộng"]
-    B["Đường B: ACL giữa VLAN sai"]
-    C["Đường C: đường quản trị cloud bị mở"]
-    A1["Tài khoản/phiên VPN có thể truy cập"]
-    A2["Rule VPN → quản trị cho phép"]
-    B1["Client ở VLAN không tin cậy"]
-    B2["Thiếu deny tại ranh giới"]
-    C1["Endpoint quản trị được phơi ra"]
-    C2["Chính sách danh tính/nguồn yếu"]
+    G["Undesired goal:\nReach management net from untrusted zone"]
+    A["Path A: overly broad VPN rights"]
+    B["Path B: wrong inter-VLAN ACL"]
+    C["Path C: exposed cloud admin path"]
+    A1["VPN account/session reachable"]
+    A2["VPN → management rule permits"]
+    B1["Client on untrusted VLAN"]
+    B2["Missing deny at boundary"]
+    C1["Management endpoint exposed"]
+    C2["Weak identity/source policy"]
     G --> A
     G --> B
     G --> C
@@ -277,136 +277,136 @@ flowchart TD
     C --> C2
 ```
 
-Các nhánh trên mang ý nghĩa **các con đường có thể xảy ra**, và điều kiện bên trong từng nhánh cần được đánh giá cùng nhau. Một sơ đồ đầy đủ hơn có thể biểu diễn quan hệ AND/OR, xác suất, phụ thuộc và các kiểm soát tương ứng. Khi ghi nhận case, luôn chỉ ra **điều kiện tiên quyết**, tránh khẳng định đường tấn công khả thi khi chưa xác minh hạ tầng.
+These branches denote **potential paths**, and conditions within each branch must be evaluated together. More complete trees can represent AND/OR gates, probabilities, dependencies, and corresponding controls. When logging a case, always state **preconditions** and avoid claiming a path is feasible without verifying infrastructure.
 
-Từ STRIDE và attack tree, đội thiết kế phải chuyển sang lớp phòng vệ thực thi được: phân đoạn và least privilege, firewall/ACL, VPN/IdP, bảo vệ DNS/DHCP/Wi-Fi, IDS/IPS, quan sát flow/log, quản lý cấu hình và ứng phó sự cố.
+From STRIDE and attack trees, designers must move to enforceable defense layers: segmentation and least privilege, firewalls/ACLs, VPN/IdP, DNS/DHCP/Wi-Fi protection, IDS/IPS, flow/log observability, configuration governance, and incident response.
 
-## 9. Ưu tiên case theo rủi ro, không theo độ hấp dẫn của câu chuyện
+## 9. Prioritizing Cases by Risk, Not Story Appeal
 
-Không phải mọi kịch bản có thể tưởng tượng đều xứng đáng triển khai cùng lúc. Chấm điểm đơn giản có thể dùng để **sắp thứ tự thảo luận**, không nên coi là xác suất tấn công tuyệt đối.
+Not every imaginable scenario warrants simultaneous engineering work. Simple scoring helps **order discussions**, without treating scores as absolute attack probabilities.
 
-| Thành phần | Mức thấp (1) | Mức trung bình (3) | Mức cao (5) |
+| Factor | Low (1) | Medium (3) | High (5) |
 | --- | --- | --- | --- |
-| **Khả năng xảy ra (L)** | Tiền điều kiện khó đạt, nhiều lớp kiểm soát đã xác minh | Có một số đường khả thi nhưng chưa phổ biến | Điểm vào phơi bày, điều kiện dễ gặp, kiểm soát yếu/thiếu |
-| **Ảnh hưởng (I)** | Ảnh hưởng cục bộ, phục hồi đơn giản | Gián đoạn một dịch vụ hoặc nhóm người dùng | Hệ thống trọng yếu, dữ liệu nhạy cảm, lan rộng/khó phục hồi |
+| **Likelihood (L)** | Preconditions hard to meet; multiple verified controls | Some feasible paths, though uncommon | Exposed entry point, easy conditions, weak/missing controls |
+| **Impact (I)** | Localized impact, simple recovery | Disrupts one service or user group | Critical system, sensitive data, widespread/hard recovery |
 
-Ví dụ quy ước tính **R = L × I**, từ 1 đến 25:
+Example convention **R = L × I**, from 1 to 25:
 
-- **1–5:** thấp, ghi nhận và xem xét theo chu kỳ.
-- **6–12:** trung bình, xếp lịch cải thiện có chủ sở hữu.
-- **13–25:** cao, ưu tiên xử lý và kiểm chứng sớm.
+- **1–5:** low; log and review periodically.
+- **6–12:** medium; schedule remediation with an owner.
+- **13–25:** high; prioritize early remediation and verification.
 
-Ngưỡng trên chỉ là **ví dụ minh họa**. Tổ chức có thể có ma trận rủi ro riêng, thang điểm khác hoặc yêu cầu tuân thủ bắt buộc ngay cả khi điểm thấp.
+These thresholds are **illustrative examples**. Organizations may use custom risk matrices, different scales, or mandatory compliance rules regardless of low scores.
 
-| Case mẫu | L | I | R | Giả định làm căn cứ |
+| Sample case | L | I | R | Supporting assumptions |
 | --- | ---: | ---: | ---: | --- |
-| MC-01: VPN người dùng đến VLAN 99 | 3 | 5 | **15** | Đã thấy rule rộng nhưng quản trị đích vẫn yêu cầu xác thực |
-| AC-01: DHCP giả trong VLAN khách | 3 | 4 | **12** | Một nhóm switch chưa bật DHCP snooping |
-| AC-02: lạm dụng đăng nhập VPN | 4 | 5 | **20** | Cổng VPN công khai, một nhóm tài khoản chưa dùng MFA mạnh |
-| AC-06: cổng quản trị cloud công khai | 2 | 5 | **10** | Quét cấu hình định kỳ, chưa thấy phơi bày hiện tại |
+| MC-01: User VPN to VLAN 99 | 3 | 5 | **15** | Broad rules seen, though target management still requires auth |
+| AC-01: Rogue DHCP in guest VLAN | 3 | 4 | **12** | Some switches lack DHCP snooping enabled |
+| AC-02: VPN login abuse | 4 | 5 | **20** | Public VPN portal; some accounts lack strong MFA |
+| AC-06: Public cloud admin port | 2 | 5 | **10** | Periodic config scans; no current exposure observed |
 
-Các điểm này **không phản ánh một doanh nghiệp có thật**. Chúng minh họa cách gắn giả định vào đánh giá để người khác có thể phản biện. Sau khi triển khai kiểm soát, đánh giá lại **rủi ro còn lại (residual risk)** cùng bằng chứng cấu hình/kiểm thử.
+These scores **do not reflect any real enterprise**. They show how to bind assumptions to ratings so peers can challenge them. After deploying controls, re-assess **residual risk** with config/test evidence.
 
-## 10. Chuyển case thành yêu cầu an ninh và phép kiểm thử
+## 10. Turning Cases into Security Requirements and Tests
 
-Một case chỉ tạo giá trị khi kết nối được với thay đổi thiết kế và kết quả chấp nhận. Hãy theo dõi cả **prevention**, **detection** và **response**:
+A case only delivers value when tied to design changes and acceptance outcomes. Track **prevention**, **detection**, and **response**:
 
-| Case | Yêu cầu bảo vệ | Phép kiểm thử/tiêu chí đạt | Bằng chứng vận hành |
+| Case | Security requirement | Acceptance test / pass criterion | Operational evidence |
 | --- | --- | --- | --- |
-| MC-01 | VPN người dùng không truy cập được VLAN quản trị; chỉ nhóm quản trị qua bastion được cấp quyền | Tài khoản thử thông thường bị deny đến đích quản trị; tài khoản chuyên trách qua bastion hoạt động đúng | Rule version, VPN session, firewall deny/allow log |
-| AC-01 | Chặn phản hồi DHCP từ cổng không tin cậy | DHCP giả từ cổng lab untrusted bị loại; client vẫn nhận cấu hình đúng từ server hợp lệ | DHCP snooping counter/log, thông số lease trên client |
-| AC-02 | MFA và giới hạn thử xác thực bất thường | Phiên thiếu MFA bị từ chối; thử nghiệm có kiểm soát kích hoạt tín hiệu giám sát; phiên bị thu hồi hết hiệu lực | IdP/VPN authentication log, alert ID, audit phiên |
-| AC-03 | Wi-Fi khách không truy cập hệ thống nội bộ | Client khách chỉ đến được các đích đúng chính sách, bị deny với VLAN nội bộ | ACL/firewall log, kết quả reachability |
-| AC-06 | Không có cổng quản trị cloud công khai ngoài danh mục ngoại lệ | Quét policy phát hiện rule không phù hợp; sửa cấu hình rồi kiểm tra lại | IaC diff, CSPM finding, cloud audit/flow log |
+| MC-01 | User VPN cannot reach management VLAN; only admin group via bastion authorized | Regular test account denied at admin target; dedicated admin via bastion works | Rule version, VPN session, firewall deny/allow logs |
+| AC-01 | Drop DHCP replies from untrusted ports | Rogue DHCP from lab untrusted port blocked; client still leases from valid server | DHCP snooping counters/logs, client lease details |
+| AC-02 | MFA and anomalous auth attempt throttling | Session lacking MFA denied; controlled test triggers monitoring signal; revoked session invalidated | IdP/VPN auth logs, alert ID, session audit |
+| AC-03 | Guest Wi-Fi cannot reach internal systems | Guest client reaches only policy-approved targets; denied on internal VLANs | ACL/firewall logs, reachability results |
+| AC-06 | No public cloud admin ports outside exception list | Policy scan catches non-compliant rule; fix config and re-verify | IaC diff, CSPM finding, cloud audit/flow logs |
 
-**Trình tự kiểm chứng hợp lý:**
+**Sound verification sequence:**
 
-1. Xác nhận **thiết kế và phạm vi phép thử**: subnet, tài khoản kiểm thử, tài sản đích, thời gian, ai phê duyệt.
-2. Kiểm tra **chặn đúng**: chức năng bị cấm không thực hiện được.
-3. Kiểm tra **cho phép đúng**: use case bình thường vẫn hoạt động; tránh kết luận an toàn khi thực tế mọi kết nối đều bị cắt.
-4. Kiểm tra **phát hiện đúng**: dấu hiệu xuất hiện tại nguồn log, có độ trễ chấp nhận được, chứa đủ thông tin điều tra.
-5. Kiểm tra **xử lý và phục hồi**: người trực vận hành biết làm gì, có runbook và khả năng hoàn tác.
-6. Lưu **bằng chứng và rủi ro tồn tại**: phiên bản chính sách, kết quả thử, chủ sở hữu, thời điểm tái kiểm tra.
+1. Confirm **design and test scope**: subnets, test accounts, target assets, timing, approver.
+2. Verify **proper blocking**: prohibited actions fail.
+3. Verify **proper allowing**: normal use cases still work; avoid declaring safety when everything was accidentally severed.
+4. Verify **proper detection**: signals appear in logs within acceptable latency and carry sufficient investigative detail.
+5. Verify **handling and recovery**: on-call staff know what to do, with runbooks and rollback capability.
+6. Archive **evidence and residual risk**: policy version, test results, owner, next re-test date.
 
-Không cần thực hiện hành vi gây gián đoạn hoặc truy cập ngoài quyền để xác minh kịch bản. Có thể dựng lab, dùng tài khoản và thiết bị thử nghiệm, kiểm tra rule, cấu hình hoặc mô phỏng sự kiện cho SIEM theo quy trình được cho phép.
+You do not need disruptive acts or unauthorized access to verify scenarios. Use isolated labs, test accounts/devices, rule/config checks, or authorized SIEM event simulations.
 
-### 10.1. Ví dụ bản ghi case theo cấu trúc dữ liệu
+### 10.1. Structured Case Record Example
 
-Cấu trúc sau dùng để lưu vào backlog hoặc tài liệu kiểm soát; **không phải cấu hình thiết bị mạng có thể chạy trực tiếp**.
+This structure fits backlogs or control docs; **it is not directly runnable network device configuration**.
 
 ```yaml
 id: MC-01
-title: "VPN user truy cập mạng quản trị ngoài vai trò"
+title: "VPN user accesses management network outside role"
 type: misuse_case
-related_use_case: "Nhân viên truy cập ứng dụng nội bộ qua VPN"
-actor: "Người dùng VPN hợp lệ hoặc phiên bị chiếm đoạt"
+related_use_case: "Employee accesses internal apps over VPN"
+actor: "Valid VPN user or hijacked session"
 entry_point: "VPN gateway"
 trust_boundary: "User-VPN zone -> Management VLAN"
-target_asset: "Giao diện quản trị thiết bị mạng"
+target_asset: "Network device management interface"
 preconditions:
-  - "Phiên VPN đã xác thực"
-  - "Thiếu hoặc sai ACL theo vai trò"
-undesired_outcome: "Truy cập dịch vụ quản trị trái phân quyền"
+  - "Authenticated VPN session"
+  - "Missing or misconfigured role-based ACL"
+undesired_outcome: "Unauthorized access to management service"
 controls:
   preventive:
-    - "ACL deny mặc định giữa VPN người dùng và VLAN quản trị"
-    - "Bastion và xác thực riêng cho quản trị"
+    - "Default-deny ACL between user VPN and management VLAN"
+    - "Bastion and separate authentication for management"
   detective:
-    - "Firewall deny log kèm danh tính phiên VPN"
+    - "Firewall deny logs with VPN session identity"
   response:
-    - "Rà soát quyền, cô lập phiên nếu có chỉ dấu lạm dụng"
+    - "Review permissions, isolate session on abuse indicators"
 acceptance_test:
-  input: "Tài khoản VPN kiểm thử không có vai trò quản trị"
-  expected: "Deny và có audit log; ứng dụng được phép vẫn truy cập được"
-owner: "Nhóm mạng và an ninh"
-status: "Cần xác minh trong môi trường kiểm thử"
+  input: "Test VPN account without management role"
+  expected: "Denied with audit log; authorized apps remain reachable"
+owner: "Network and security team"
+status: "Needs verification in test environment"
 ```
 
-Bản ghi nên liên kết được với **ID rủi ro**, yêu cầu thiết kế, thay đổi firewall/IaC, phép thử, kết quả và cảnh báo. Nếu quản trị bằng ticket, chỉ nên lưu dữ liệu cần thiết; không đưa mật khẩu, token hay bí mật hạ tầng vào tài liệu.
+Records should link to **risk IDs**, design requirements, firewall/IaC changes, tests, results, and alerts. In ticketing systems, store only necessary details—never paste passwords, tokens, or infrastructure secrets into docs.
 
-## 11. Thực hành thiết kế theo tình huống
+## 11. Scenario-Based Design Practice
 
-**Tình huống:** Doanh nghiệp bổ sung mạng IoT cho camera và cảm biến, đặt ở VLAN 50. Các thiết bị này cần gửi dữ liệu đến máy chủ xử lý trong VLAN 20, còn quản trị viên cấu hình qua bastion. Mạng khách ở VLAN 30 và người dùng VPN thông thường không cần truy cập trực tiếp vào IoT.
+**Scenario:** An enterprise adds an IoT network for cameras and sensors on VLAN 50. These devices need to send data to a processing server in VLAN 20, while admins configure them via a bastion. Guest Wi-Fi is on VLAN 30, and standard VPN users do not need direct access to IoT.
 
-Đội thiết kế có thể tạo ba case:
+The design team can create three cases:
 
-**Case A — Misuse:** tài khoản vận hành có quyền cấu hình camera sử dụng quyền đó để thay đổi tham số ngoài quy trình. Nguồn rủi ro là **phạm vi đặc quyền và khả năng truy vết thao tác**. Kiểm soát gồm RBAC, phê duyệt thay đổi, cấu hình chuẩn, nhật ký quản trị và đối chiếu định kỳ.
+**Case A — Misuse:** an operator account authorized to configure cameras uses its rights to change parameters outside approved process. Risk originates from **privilege scope and action traceability**. Controls include RBAC, change approval, baseline configs, admin audit logs, and periodic reconciliation.
 
-**Case B — Abuse:** thiết bị không tin cậy trong VLAN khách cố liên hệ trực tiếp đến camera hoặc cổng quản lý IoT. Ranh giới chính là **VLAN 30 → VLAN 50**. Yêu cầu là deny mặc định và ghi lại các nỗ lực đến dịch vụ bị cấm; phép thử dùng một máy khách kiểm thử và một đích IoT mô phỏng.
+**Case B — Abuse:** an untrusted device on the guest VLAN tries contacting cameras or IoT management ports directly. Primary boundary is **VLAN 30 → VLAN 50**. Requirements are default deny and logging attempts to prohibited services; tests use a test client and a simulated IoT target.
 
-**Case C — Abuse:** camera bị xâm nhập cố sử dụng quyền mạng của chính nó để liên hệ đến các dịch vụ ngoài danh sách được phép. Ranh giới là **IoT → các mạng nội bộ khác/Internet**. Kiểm soát nên gồm egress allowlist, DNS có chính sách, quản lý firmware, phân đoạn, giám sát luồng và kế hoạch cô lập thiết bị.
+**Case C — Abuse:** a compromised camera tries using its own network privileges to contact services off the approved list. Boundary is **IoT → other internal networks/Internet**. Controls should include egress allowlists, policy-enforced DNS, firmware governance, segmentation, flow monitoring, and device isolation plans.
 
-**Điểm mấu chốt:** “Chặn Wi-Fi khách vào IoT” chưa bảo vệ đủ khi chính IoT bị xâm nhập hoặc tài khoản quản trị bị sử dụng sai. Một mô hình mối đe dọa hữu ích bao phủ nhiều tác nhân và nhiều chiều lưu lượng, rồi xác định lớp bảo vệ tương ứng.
+**Key point:** "Blocking guest Wi-Fi from IoT" is insufficient when IoT devices themselves are compromised or admin accounts are misused. A useful threat model spans multiple actors and traffic directions, mapping defense layers to each.
 
-## 12. Sai sót thường gặp khi viết misuse/abuse case
+## 12. Common Mistakes When Writing Misuse/Abuse Cases
 
-| Sai sót | Vì sao gây khó cho việc bảo vệ | Cách sửa |
+| Mistake | Why it hinders protection | How to fix |
 | --- | --- | --- |
-| Ghi chung “bị hacker tấn công” | Không xác định tài sản, điểm vào hay điều kiện | Nêu tác nhân, năng lực, giao thức/vùng mạng và kết quả không mong muốn |
-| Coi mọi misuse đều có chủ ý | Dễ gán nhầm lỗi thao tác thành tấn công | Phân biệt hành vi, tác động và mức độ chắc chắn về ý đồ |
-| Chỉ xét Internet → mạng nội bộ | Bỏ qua thiết bị cùng VLAN, quản trị viên và đường VPN/cloud | Xét các ranh giới nội bộ, north–south, east–west và cloud |
-| Chỉ viết biện pháp chặn, không có phát hiện | Khi kiểm soát thất bại sẽ thiếu tín hiệu điều tra | Chỉ định log, flow, metric, điều kiện cảnh báo và owner |
-| Chỉ thử luồng bị chặn | Dễ vô tình gây gián đoạn use case hợp lệ | Có kiểm thử dương tính cho chức năng được phép |
-| Xem IDS/IPS là bằng chứng đủ | IDS có thể bỏ sót, báo nhầm hoặc không nhìn thấy lưu lượng mã hóa | Kết hợp log định danh, endpoint, firewall, DNS và flow khi khả thi |
-| Lập rất nhiều case nhưng không ưu tiên | Đội vận hành khó xác định cần làm gì trước | Đánh giá rủi ro, chốt phạm vi, người phụ trách và hạn xử lý |
-| Không cập nhật khi kiến trúc đổi | Case cũ bỏ sót kết nối mới, dịch vụ cloud hoặc thay đổi quyền | Gắn rà soát với thay đổi VPN, firewall, VLAN, DNS, SaaS/IaC |
+| Writing vague "hacked by attacker" | Fails to specify asset, entry point, or conditions | State actor, capability, protocol/zone, and unwanted outcome |
+| Treating every misuse as malicious | Easily mislabels operator errors as attacks | Distinguish behavior, impact, and certainty about intent |
+| Modeling only Internet → internal | Misses same-VLAN devices, admins, and VPN/cloud paths | Examine internal, north–south, east–west, and cloud boundaries |
+| Specifying blocks without detection | When controls fail, investigation signals are missing | Specify logs, flows, metrics, alert conditions, and owners |
+| Testing only blocked flows | Risks breaking legitimate use cases unnoticed | Include positive tests for authorized functionality |
+| Treating IDS/IPS as sufficient proof | IDS can miss, false-alarm, or fail to inspect encrypted traffic | Corroborate with identity, endpoint, firewall, DNS, and flow logs |
+| Writing dozens of cases unprioritized | Operations struggles to decide what to fix first | Assess risk, lock scope, assign owners, and set due dates |
+| Failing to update on architecture shifts | Old cases miss new links, cloud services, or permission edits | Tie reviews to VPN, firewall, VLAN, DNS, and SaaS/IaC changes |
 
-## 13. Danh sách kiểm tra để một case sẵn sàng đưa vào triển khai
+## 13. Checklist for Marking a Case Ready for Implementation
 
-Trước khi đóng case ở vòng thiết kế, người rà soát cần trả lời được:
+Before closing a case during design, reviewers should be able to confirm:
 
-- [ ] Tài sản, use case hợp lệ, tác nhân và mục tiêu không mong muốn đã rõ.
-- [ ] Điều kiện tiên quyết và giả định được ghi lại, tránh khẳng định khả năng chưa kiểm chứng.
-- [ ] Điểm vào, VLAN/zone và ranh giới tin cậy được chỉ ra trên sơ đồ.
-- [ ] Các tác động lên **bí mật, toàn vẹn và sẵn sàng** được xem xét.
-- [ ] Có ít nhất một kiểm soát phòng ngừa và phương án phát hiện khả thi.
-- [ ] Xác định thiết bị/hệ thống thực thi kiểm soát và nguồn log để đối chiếu.
-- [ ] Phép thử gồm luồng bị cấm và luồng hợp lệ, với tiêu chí đo cụ thể.
-- [ ] Có người phụ trách, ưu tiên dựa trên giả định, rủi ro còn lại và thời điểm rà soát.
-- [ ] Phần kiểm thử được giới hạn trong môi trường hoặc phạm vi có quyền vận hành.
+- [ ] Asset, legitimate use case, actor, and unwanted goal are clear.
+- [ ] Preconditions and assumptions are documented without asserting unverified capabilities.
+- [ ] Entry points, VLANs/zones, and trust boundaries appear on the diagram.
+- [ ] Impacts on **confidentiality, integrity, and availability** are evaluated.
+- [ ] At least one preventive control and a feasible detection method exist.
+- [ ] Enforcing devices/systems and corroborating log sources are identified.
+- [ ] Tests cover both prohibited and legitimate flows with concrete measurement criteria.
+- [ ] Owner, assumption-based priority, residual risk, and review trigger/date are assigned.
+- [ ] Testing is bounded to authorized environments and operational scopes.
 
-## 14. Tổng kết
+## 14. Summary
 
-**Use case** nói điều hệ thống cần cho phép; **misuse/abuse case** phơi bày hành vi cần ngăn chặn hoặc giới hạn. Trong threat modeling mạng, mỗi kịch bản nên nối được **tác nhân → điểm vào → ranh giới tin cậy → tài sản → tác động → kiểm soát → phép kiểm thử**.
+**Use cases** state what the system must permit; **misuse/abuse cases** expose behaviors needing prevention or containment. In network threat modeling, each scenario should connect **actor → entry point → trust boundary → asset → impact → controls → acceptance tests**.
 
-Việc phân biệt hai nhãn có ích cho cách viết, nhưng độ chính xác của điều kiện, luồng mạng và bằng chứng quan trọng hơn thuật ngữ. Khi một case cho ra được chính sách ACL/VPN/DNS/DHCP/Wi-Fi rõ ràng, tín hiệu giám sát được và tiêu chí chấp nhận kiểm chứng được, nó đã trở thành đầu vào thiết thực để xây dựng kiến trúc mạng an toàn.
+While distinguishing the two labels helps structure writing, precision around preconditions, network flows, and evidence matters far more than terminology. When a case yields clear ACL/VPN/DNS/DHCP/Wi-Fi policies, monitorable signals, and verifiable acceptance criteria, it becomes practical input for building secure network architecture.

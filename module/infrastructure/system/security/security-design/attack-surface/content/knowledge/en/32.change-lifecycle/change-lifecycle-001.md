@@ -1,74 +1,74 @@
 # Attack surface baseline
 
-Attack surface baseline là trạng thái tham chiếu đã được xác minh của tài sản, điểm vào, identity, cấu hình, network path, data flow, trust boundary và các kiểm soát bảo mật của một hệ thống tại một thời điểm. Baseline cho biết tổ chức đang quản lý những gì, tài sản nào được phép tồn tại, exposure nào là chủ ý, ai chịu trách nhiệm, cấu hình nào được chấp nhận và bằng chứng nào xác nhận trạng thái đó.
+An attack surface baseline is the verified reference state of a system's assets, entry points, identities, configurations, network paths, data flows, trust boundaries, and security controls at a point in time. The baseline shows what the organization manages, which assets are permitted to exist, which exposures are intentional, who is responsible, which configurations are accepted, and what evidence confirms that state.
 
-Baseline là cơ sở để nhận biết thay đổi. Khi một domain mới xuất hiện, listener được mở, role được gán, certificate thay đổi, service account được tạo hoặc data flow chuyển sang một trust domain khác, hệ thống có thể so sánh với baseline để xác định đó là thay đổi được phê duyệt, drift cần điều tra hay một exposure mới.
+A baseline is the foundation for recognizing change. When a new domain appears, a listener is opened, a role is assigned, a certificate changes, a service account is created, or a data flow moves to another trust domain, the system can compare against the baseline to determine whether it is an approved change, drift that requires investigation, or a new exposure.
 
-Mục tiêu là tạo baseline có scope rõ, nguồn dữ liệu đáng tin, owner, version, approval, evidence và lịch review; sau đó duy trì nó qua change lifecycle. Baseline không phải danh sách cấu hình tĩnh được lập một lần rồi bỏ quên. Nó cần phản ánh runtime state, desired state và những exception còn hiệu lực.
+The goal is to create a baseline with a clear scope, trusted data sources, owner, version, approval, evidence, and review schedule; then maintain it across the change lifecycle. A baseline is not a static configuration list created once and forgotten. It must reflect the runtime state, the desired state, and active exceptions.
 
-## 1. Attack surface baseline là gì?
+## 1. What is an attack surface baseline?
 
-Attack surface baseline là tập hợp thông tin chuẩn được tổ chức chấp nhận làm điểm tham chiếu cho việc quản lý bề mặt tấn công. Nó có thể bao gồm:
+An attack surface baseline is a standardized set of information accepted by the organization as a reference point for managing the attack surface. It can include:
 
-- Asset inventory và owner.
-- Domain, endpoint, public IP, port và protocol.
-- Identity, role, group, service account và external trust.
-- Network zone, route, firewall và management access.
-- Application/API, version, feature và configuration.
-- Data flow, trust boundary, storage và retention.
-- Certificate, key reference và encryption policy.
-- CI/CD, repository, artifact và dependency.
-- Logging, monitoring, alert và response path.
-- Exception, risk acceptance, review date và evidence.
+- Asset inventory and owner.
+- Domain, endpoint, public IP, port, and protocol.
+- Identity, role, group, service account, and external trust.
+- Network zone, route, firewall, and management access.
+- Application/API, version, feature, and configuration.
+- Data flow, trust boundary, storage, and retention.
+- Certificate, key reference, and encryption policy.
+- CI/CD, repository, artifact, and dependency.
+- Logging, monitoring, alert, and response path.
+- Exception, risk acceptance, review date, and evidence.
 
-Baseline cần phân biệt trạng thái mong muốn với trạng thái đang quan sát. Desired state là cấu hình đã được phê duyệt; observed state là những gì nguồn discovery hoặc runtime telemetry ghi nhận. Chênh lệch giữa hai trạng thái có thể là drift hợp lệ, thay đổi chưa cập nhật baseline hoặc dấu hiệu compromise.
+The baseline must distinguish the desired state from the observed state. The desired state is the approved configuration; the observed state is what discovery sources or runtime telemetry record. A discrepancy between the two states may be legitimate drift, a change not yet updated in the baseline, or an indicator of compromise.
 
-## 2. Vì sao cần baseline?
+## 2. Why is a baseline needed?
 
-Không có baseline, tổ chức khó trả lời:
+Without a baseline, an organization struggles to answer:
 
-- Asset mới có được phê duyệt không?
-- Endpoint public nào là chủ ý?
-- Quyền IAM hoặc firewall rule nào vừa thay đổi?
-- Certificate hoặc service account nào đã bị thêm?
-- Một service có bị mở thêm data flow không?
-- Cấu hình hiện tại có khác trạng thái đã review không?
-- Tài sản nào không còn owner hoặc không còn mục đích?
-- Incident đã làm thay đổi những gì so với trạng thái trước đó?
+- Is a new asset approved?
+- Which public endpoints are intentional?
+- Which IAM permissions or firewall rules just changed?
+- Which certificates or service accounts were added?
+- Did a service open an additional data flow?
+- Does the current configuration differ from the reviewed state?
+- Which assets no longer have an owner or purpose?
+- What did an incident change compared to the prior state?
 
-Baseline tạo điểm so sánh để phát hiện thay đổi, hỗ trợ điều tra, đánh giá impact, lập kế hoạch remediation và chứng minh coverage. Nó cũng giúp phân biệt thay đổi được phê duyệt với drift không rõ nguồn.
+A baseline provides a comparison point to detect changes, support investigation, assess impact, plan remediation, and prove coverage. It also helps distinguish approved changes from drift of unknown origin.
 
-## 3. Baseline, inventory, policy và runtime state
+## 3. Baseline, inventory, policy, and runtime state
 
-| Khái niệm | Vai trò | Câu hỏi |
+| Concept | Role | Question |
 |---|---|---|
-| Inventory | Danh sách tài sản và quan hệ | Những gì tồn tại? |
-| Baseline | Trạng thái tham chiếu đã xác minh | Trạng thái nào được chấp nhận? |
-| Policy | Quy tắc và tiêu chuẩn | Điều gì được phép? |
-| Desired state | Cấu hình dự kiến/được phê duyệt | Hệ thống nên ở trạng thái nào? |
-| Observed state | Trạng thái được quan sát | Hệ thống đang ở trạng thái nào? |
-| Drift | Khác biệt giữa observed và baseline/desired | Điều gì đã thay đổi? |
+| Inventory | List of assets and relationships | What exists? |
+| Baseline | Verified reference state | Which state is accepted? |
+| Policy | Rules and standards | What is permitted? |
+| Desired state | Expected/approved configuration | What state should the system be in? |
+| Observed state | Observed state | What state is the system currently in? |
+| Drift | Difference between observed and baseline/desired | What changed? |
 
-Inventory có thể chứa asset chưa được phê duyệt; baseline cần phân loại trạng thái và quyết định xử lý. Policy mô tả quy tắc chung; baseline ghi nhận cách quy tắc được áp dụng cho một scope cụ thể.
+An inventory may contain unapproved assets; the baseline must classify their state and decide how to handle them. Policy describes general rules; the baseline records how rules are applied to a specific scope.
 
-## 4. Scope và boundary của baseline
+## 4. Baseline scope and boundary
 
-Một baseline phải nêu rõ:
+A baseline must clearly state:
 
-- Module/application/service và business process.
+- Module/application/service and business process.
 - Environment: development, test, staging, production.
-- Cloud account, subscription, project, region và cluster.
-- Domain, IP range, network zone và external connection.
-- Tenant, identity provider và SaaS integration.
-- Data class, crown jewel và resource quan trọng.
-- Thành phần do vendor quản lý và phạm vi ủy quyền.
-- Nguồn dữ liệu, thời điểm snapshot và limitation.
+- Cloud account, subscription, project, region, and cluster.
+- Domain, IP range, network zone, and external connection.
+- Tenant, identity provider, and SaaS integration.
+- Data class, crown jewels, and critical resources.
+- Vendor-managed components and scope of delegation.
+- Data sources, snapshot timestamp, and limitations.
 
-Không gộp production và development vào một baseline nếu chúng có trust boundary hoặc policy khác nhau. Ghi rõ phần ngoài scope và dependency liên quan để tránh hiểu nhầm coverage.
+Do not merge production and development into one baseline if they have different trust boundaries or policies. Explicitly document out-of-scope parts and related dependencies to avoid misunderstanding coverage.
 
-## 5. Các lớp cần có trong attack surface baseline
+## 5. Layers required in an attack surface baseline
 
-| Lớp | Nội dung tham chiếu |
+| Layer | Reference content |
 |---|---|
 | Asset | ID, type, owner, purpose, lifecycle |
 | Exposure | Endpoint, port, protocol, public/internal |
@@ -81,478 +81,478 @@ Không gộp production và development vào một baseline nếu chúng có tru
 | Operations | Logging, monitoring, backup, recovery |
 | Governance | Approval, exception, risk owner, review |
 
-Không phải mọi trường đều áp dụng cho mọi asset. Schema baseline nên hỗ trợ thuộc tính theo loại asset nhưng vẫn giữ các trường chung để correlate.
+Not every field applies to every asset. The baseline schema should support asset-type-specific attributes while keeping common fields for correlation.
 
-## 6. Asset inventory và ownership baseline
+## 6. Asset inventory and ownership baseline
 
-Mỗi asset cần:
+Each asset needs:
 
 - Unique asset ID.
-- Asset type, product/model và version.
-- Environment, region, account hoặc tenant.
-- Business purpose và data classification.
-- Technical owner, business owner và support contact.
+- Asset type, product/model, and version.
+- Environment, region, account, or tenant.
+- Business purpose and data classification.
+- Technical owner, business owner, and support contact.
 - Lifecycle state: planned, active, deprecated, retired.
-- Dependencies và consumer/provider relationships.
-- Exposure và last verified timestamp.
-- Source of truth và evidence reference.
+- Dependencies and consumer/provider relationships.
+- Exposure and last verified timestamp.
+- Source of truth and evidence reference.
 
-Asset không owner, không purpose hoặc không có nguồn xác minh cần được đánh dấu là unknown/orphaned. Không tự gán owner chỉ dựa vào hostname hoặc tên project.
+Assets without an owner, purpose, or verification source must be marked as unknown/orphaned. Do not automatically assign an owner based solely on hostname or project name.
 
-## 7. External và internal exposure baseline
+## 7. External and internal exposure baseline
 
-Baseline exposure cần ghi:
+The exposure baseline must record:
 
-- Domain, subdomain, DNS record và certificate.
-- Public IP, listener, port và protocol.
-- API, web app, admin portal và webhook.
-- VPN, bastion, remote access và management endpoint.
-- Private service có thể truy cập từ subnet/cluster nào.
-- Partner route, peering, private link và external integration.
-- Public storage, snapshot, registry và artifact.
+- Domain, subdomain, DNS record, and certificate.
+- Public IP, listener, port, and protocol.
+- API, web app, admin portal, and webhook.
+- VPN, bastion, remote access, and management endpoint.
+- Which subnets/clusters can access a private service.
+- Partner route, peering, private link, and external integration.
+- Public storage, snapshot, registry, and artifact.
 
-Exposure phải gắn với business purpose, owner, authentication, authorization, network restriction và monitoring. Một endpoint public có thể hợp lệ nếu được phê duyệt và bảo vệ đúng policy.
+Exposure must be tied to business purpose, owner, authentication, authorization, network restriction, and monitoring. A public endpoint can be valid if it is approved and protected according to policy.
 
-## 8. Identity và access baseline
+## 8. Identity and access baseline
 
-Ghi nhận:
+Record:
 
-- Human user, group, service account và workload identity.
-- Role, permission, scope và assignment source.
-- Direct, nested group, inherited và federated access.
-- Privileged, JIT/PIM và break-glass identity.
-- MFA, session policy, token lifetime và credential type.
-- External trust, vendor account và SaaS integration.
-- Owner, justification, expiry và access review date.
+- Human user, group, service account, and workload identity.
+- Role, permission, scope, and assignment source.
+- Direct, nested group, inherited, and federated access.
+- Privileged, JIT/PIM, and break-glass identity.
+- MFA, session policy, token lifetime, and credential type.
+- External trust, vendor account, and SaaS integration.
+- Owner, justification, expiry, and access review date.
 
-Baseline cần phản ánh effective access, không chỉ direct assignment. Ghi các principal có khả năng tạo role, thay trust policy hoặc cấp credential mới.
+The baseline must reflect effective access, not just direct assignments. Record principals that have the ability to create roles, modify trust policies, or issue new credentials.
 
-## 9. Configuration và hardening baseline
+## 9. Configuration and hardening baseline
 
-Theo loại asset, ghi:
+By asset type, record:
 
-- OS/runtime/product version và patch level.
-- Enabled feature, module, plugin và service.
-- Default/demo account và trạng thái.
-- Admin interface, debug endpoint và management port.
-- TLS version, certificate validation và protocol policy.
-- Authentication, authorization, session và rate limit.
-- File permission, secret reference và key storage.
-- Logging, audit, backup và recovery setting.
+- OS/runtime/product version and patch level.
+- Enabled feature, module, plugin, and service.
+- Default/demo account and status.
+- Admin interface, debug endpoint, and management port.
+- TLS version, certificate validation, and protocol policy.
+- Authentication, authorization, session, and rate limit.
+- File permission, secret reference, and key storage.
+- Logging, audit, backup, and recovery setting.
 
-Baseline cần gắn với version cụ thể và môi trường. Một hardening profile phù hợp web server không nhất thiết phù hợp database, IoT hoặc legacy appliance.
+The baseline must be tied to a specific version and environment. A hardening profile suitable for a web server is not necessarily suitable for a database, IoT device, or legacy appliance.
 
-## 10. Network và trust boundary baseline
+## 10. Network and trust boundary baseline
 
-Ghi:
+Record:
 
-- Network zone, subnet, route và peering.
+- Network zone, subnet, route, and peering.
 - Firewall/security group/network policy.
 - Ingress/egress allowlist.
-- Management network và workload network.
-- DNS resolver, zone ownership và record policy.
-- VPN, bastion, private endpoint và transit gateway.
-- Trust boundary giữa tenant, account, region và vendor.
+- Management network and workload network.
+- DNS resolver, zone ownership, and record policy.
+- VPN, bastion, private endpoint, and transit gateway.
+- Trust boundaries between tenant, account, region, and vendor.
 
-Với mỗi rule, ghi owner, purpose, source, destination, protocol, port, approval và expiry nếu tạm thời. Rule rộng hoặc không owner cần được review.
+For each rule, record owner, purpose, source, destination, protocol, port, approval, and expiry if temporary. Broad rules or rules without an owner must be reviewed.
 
-## 11. Data flow và data handling baseline
+## 11. Data flow and data handling baseline
 
-Ghi:
+Record:
 
-- Producer, consumer, API, broker và storage.
-- Payload/data classification và purpose.
-- Source/destination, region và tenant.
+- Producer, consumer, API, broker, and storage.
+- Payload/data classification and purpose.
+- Source/destination, region, and tenant.
 - Encryption in transit/at rest.
-- Data retention, deletion, archive và backup.
-- Retry queue, DLQ, cache và replication.
-- Trust boundary và điểm plaintext.
-- Owner và legal/business requirement.
+- Data retention, deletion, archive, and backup.
+- Retry queue, DLQ, cache, and replication.
+- Trust boundaries and plaintext points.
+- Owner and legal/business requirements.
 
-Baseline phải bao gồm đường phụ. Một event có thể được copy sang analytics, DLQ, archive hoặc vendor connector ngoài data path chính.
+The baseline must include secondary paths. An event may be copied to analytics, a DLQ, an archive, or a vendor connector outside the primary data path.
 
-## 12. Certificate, key và encryption baseline
+## 12. Certificate, key, and encryption baseline
 
-Theo dõi:
+Track:
 
-- Certificate issuer, SAN, expiry và key usage.
-- Private key reference, owner và storage.
+- Certificate issuer, SAN, expiry, and key usage.
+- Private key reference, owner, and storage.
 - Trust store/CA bundle.
-- TLS version, cipher profile và hostname verification.
-- mTLS identity và trust domain.
-- IPsec/VPN policy và peer identity.
-- Key rotation, revocation và renewal.
+- TLS version, cipher profile, and hostname verification.
+- mTLS identity and trust domain.
+- IPsec/VPN policy and peer identity.
+- Key rotation, revocation, and renewal.
 - Legacy protocol exception.
 
-Không lưu private key hoặc secret value trong baseline. Dùng reference và metadata đủ để xác định owner, consumer và lifecycle.
+Do not store private keys or secret values in the baseline. Use references and metadata sufficient to identify the owner, consumers, and lifecycle.
 
-## 13. Supply chain và deployment baseline
+## 13. Supply chain and deployment baseline
 
-Ghi:
+Record:
 
-- Repository, branch protection và code owner.
-- CI/CD workflow, runner và identity.
+- Repository, branch protection, and code owner.
+- CI/CD workflow, runner, and identity.
 - Dependency/package/container image.
-- Artifact signing, provenance và digest.
-- Registry ACL và deployment source.
-- IaC module, state backend và policy gate.
-- Production approval và rollback.
+- Artifact signing, provenance, and digest.
+- Registry ACL and deployment source.
+- IaC module, state backend, and policy gate.
+- Production approval and rollback.
 - Third-party action/plugin/connector.
 
-Baseline phải mô tả nguồn nào được tin để đưa code vào production và identity nào có quyền publish, sign hoặc deploy.
+The baseline must describe which sources are trusted to push code to production and which identities have permission to publish, sign, or deploy.
 
-## 14. Logging, monitoring và recovery baseline
+## 14. Logging, monitoring, and recovery baseline
 
-Ghi:
+Record:
 
-- Audit source và event coverage.
-- Log destination, retention và integrity control.
-- Alert rule, owner và escalation path.
+- Audit source and event coverage.
+- Log destination, retention, and integrity control.
+- Alert rule, owner, and escalation path.
 - Asset/configuration drift detection.
-- Backup, replication và restore test.
-- Incident response contact và runbook.
-- Recovery identity và break-glass process.
-- Evidence location và review date.
+- Backup, replication, and restore test.
+- Incident response contact and runbook.
+- Recovery identity and break-glass process.
+- Evidence location and review date.
 
-Không chỉ ghi “logging enabled”. Cần xác minh event có được gửi tới nơi lưu độc lập và có thể truy xuất khi incident hay không.
+Do not only record "logging enabled". Verify whether events are sent to an independent storage location and can be retrieved during an incident.
 
-## 15. Nguồn dữ liệu và source of truth
+## 15. Data sources and source of truth
 
-Baseline có thể lấy dữ liệu từ:
+A baseline can pull data from:
 
 - CMDB/service catalog.
-- Cloud resource API và tag.
-- DNS, certificate và network inventory.
+- Cloud resource API and tags.
+- DNS, certificate, and network inventory.
 - Identity provider/IAM export.
-- IaC, repository và deployment pipeline.
+- IaC, repository, and deployment pipeline.
 - Container/Kubernetes inventory.
-- Vulnerability scanner và endpoint management.
-- Monitoring, flow log và audit log.
-- Owner attestation và vendor inventory.
+- Vulnerability scanner and endpoint management.
+- Monitoring, flow logs, and audit logs.
+- Owner attestation and vendor inventory.
 
-Mỗi trường cần xác định source of truth. Ví dụ owner có thể lấy từ service catalog, runtime version từ agent, role assignment từ IAM API và approval từ change system. Khi nguồn mâu thuẫn, ghi conflict thay vì chọn giá trị tùy ý.
+Each field must define a source of truth. For example, owner may come from the service catalog, runtime version from an agent, role assignment from the IAM API, and approval from the change system. When sources disagree, record the conflict rather than picking an arbitrary value.
 
-## 16. Data quality và normalization
+## 16. Data quality and normalization
 
-Baseline cần chuẩn hóa:
+The baseline must normalize:
 
-- Asset ID và resource identifier.
-- Domain, hostname, IP và certificate fingerprint.
-- Principal, issuer, subject và tenant.
-- Environment, region và data classification.
-- Timestamp và time zone.
-- Lifecycle status và owner reference.
-- Protocol, port và configuration field.
+- Asset ID and resource identifier.
+- Domain, hostname, IP, and certificate fingerprint.
+- Principal, issuer, subject, and tenant.
+- Environment, region, and data classification.
+- Timestamp and time zone.
+- Lifecycle status and owner reference.
+- Protocol, port, and configuration field.
 
-Deduplicate dựa trên identifier có ý nghĩa, không chỉ hostname hoặc IP. Shared IP, alias, CNAME và autoscaling resource có thể làm nhiều record trông giống nhau.
+Deduplicate based on meaningful identifiers, not just hostname or IP. Shared IPs, aliases, CNAMEs, and autoscaling resources can make multiple records look similar.
 
-## 17. Baseline versioning và evidence
+## 17. Baseline versioning and evidence
 
-Mỗi baseline snapshot cần:
+Each baseline snapshot needs:
 
 - Baseline ID/version.
-- Scope và environment.
-- Snapshot time và source timestamps.
+- Scope and environment.
+- Snapshot time and source timestamps.
 - Creator/reviewer/approver.
-- Source references và collection method.
-- Known limitation và confidence.
-- Change reference so với version trước.
+- Source references and collection method.
+- Known limitations and confidence.
+- Change reference compared to the previous version.
 - Next review date.
 
-Giữ version history để biết asset, role, endpoint hoặc data flow thay đổi khi nào. Evidence cần có integrity và access control; không ghi secret hoặc payload nhạy cảm.
+Keep version history to know when an asset, role, endpoint, or data flow changed. Evidence must have integrity and access controls; do not record secrets or sensitive payloads.
 
-## 18. Ownership và approval
+## 18. Ownership and approval
 
-Baseline cần được xác nhận bởi:
+A baseline must be confirmed by:
 
-- Technical owner xác nhận cấu hình và dependency.
-- Business owner xác nhận purpose, criticality và exposure.
-- Security/IAM/network owner xác nhận control theo domain.
-- Data owner xác nhận classification và data flow.
-- Risk owner phê duyệt exception còn lại.
+- Technical owner confirming configuration and dependencies.
+- Business owner confirming purpose, criticality, and exposure.
+- Security/IAM/network owner confirming controls by domain.
+- Data owner confirming classification and data flows.
+- Risk owner approving remaining exceptions.
 
-Approval không nên chỉ là một chữ ký chung. Ghi rõ ai xác nhận trường nào và phạm vi trách nhiệm. Thay đổi quan trọng cần approval độc lập với người tạo thay đổi.
+Approval should not be just a generic signature. Clearly record who confirms which fields and the scope of responsibility. Significant changes require approval independent from the change creator.
 
-## 19. Tạo baseline ban đầu
+## 19. Creating an initial baseline
 
-Quy trình:
+Process:
 
-1. Xác định scope, crown jewel và trust boundary.
-2. Thu thập asset từ nguồn authoritative.
-3. Correlate và deduplicate.
-4. Gán owner, purpose, environment và classification.
-5. Thu thập endpoint, identity, network, config và data flow.
-6. So sánh với policy/baseline hardening.
-7. Xác minh runtime state và các điểm chưa rõ.
-8. Ghi finding, exception và coverage gap.
-9. Review với owner và phê duyệt.
-10. Lưu version, evidence và ngày review tiếp theo.
+1. Define scope, crown jewels, and trust boundaries.
+2. Collect assets from authoritative sources.
+3. Correlate and deduplicate.
+4. Assign owner, purpose, environment, and classification.
+5. Collect endpoints, identities, network, config, and data flows.
+6. Compare against policy/hardening baselines.
+7. Verify runtime state and unclear items.
+8. Record findings, exceptions, and coverage gaps.
+9. Review with owners and approve.
+10. Store version, evidence, and next review date.
 
-Không đánh dấu baseline hoàn chỉnh khi còn asset critical chưa owner hoặc chưa có bằng chứng. Dùng trạng thái partial/under-review và ghi rõ gap.
+Do not mark a baseline complete while critical assets still lack an owner or evidence. Use a partial/under-review status and explicitly record gaps.
 
-## 20. Desired state và observed state
+## 20. Desired state and observed state
 
-Desired state là cấu hình được phê duyệt hoặc khai báo trong IaC/policy. Observed state là trạng thái thu được từ API, agent, scanner hoặc runtime telemetry.
+Desired state is the approved configuration or that declared in IaC/policy. Observed state is the state collected from APIs, agents, scanners, or runtime telemetry.
 
-So sánh:
+Compare:
 
-- Resource tồn tại trong desired nhưng không có trong runtime.
-- Runtime có asset không được khai báo.
-- Role/permission khác policy.
-- Listener hoặc DNS record mới.
-- Certificate/key/secret reference thay đổi.
-- Data flow hoặc consumer mới.
-- Logging/monitoring bị tắt hoặc đổi destination.
+- Resources existing in desired state but absent in runtime.
+- Runtime having undeclared assets.
+- Roles/permissions differing from policy.
+- New listeners or DNS records.
+- Changed certificate/key/secret references.
+- New data flows or consumers.
+- Logging/monitoring disabled or destination changed.
 
-Không tự động overwrite drift trước khi xác định nguồn thay đổi. Nếu source of truth bị compromise, reconcile mù quáng có thể duy trì trạng thái độc hại.
+Do not automatically overwrite drift before identifying the source of the change. If the source of truth is compromised, blind reconciliation can persist a malicious state.
 
-## 21. Lifecycle state của baseline
+## 21. Baseline lifecycle states
 
-Baseline và asset có lifecycle:
+Baselines and assets have a lifecycle:
 
-- Draft: đang thu thập dữ liệu.
-- Under review: chờ owner xác minh.
-- Approved: đã được chấp nhận làm reference.
-- Active: được dùng để so sánh drift.
-- Superseded: có version mới thay thế.
-- Exception: có deviation được chấp nhận tạm thời.
-- Retired: asset hoặc baseline không còn sử dụng.
+- Draft: collecting data.
+- Under review: awaiting owner verification.
+- Approved: accepted as a reference.
+- Active: used for drift comparison.
+- Superseded: replaced by a new version.
+- Exception: has a temporarily accepted deviation.
+- Retired: asset or baseline is no longer in use.
 
-Giữ liên kết giữa version cũ và mới để audit. Không xóa baseline cũ khi asset đã retired; giữ evidence theo retention policy.
+Maintain links between old and new versions for auditing. Do not delete old baselines when an asset is retired; retain evidence according to retention policy.
 
-## 22. Change trigger và change record
+## 22. Change triggers and change records
 
-Baseline cần được cập nhật khi:
+The baseline must be updated when:
 
-- Thêm/xóa domain, endpoint, service hoặc cloud resource.
-- Mở listener, route, public access hoặc partner connection.
-- Thay IdP, role, group, federation hoặc service account.
-- Thay data flow, schema, broker hoặc storage.
-- Thêm repository, pipeline, registry hoặc dependency.
-- Nâng cấp firmware/runtime hoặc thay image.
-- Thay certificate, key, TLS policy hoặc trust store.
-- Incident, acquisition, vendor onboarding hoặc decommission.
+- Adding/removing domains, endpoints, services, or cloud resources.
+- Opening listeners, routes, public access, or partner connections.
+- Changing IdPs, roles, groups, federation, or service accounts.
+- Changing data flows, schemas, brokers, or storage.
+- Adding repositories, pipelines, registries, or dependencies.
+- Upgrading firmware/runtime or changing images.
+- Changing certificates, keys, TLS policies, or trust stores.
+- Incidents, acquisitions, vendor onboarding, or decommissioning.
 
-Change record cần actor, resource, before/after, purpose, approval, test, rollback và monitoring. Baseline update phải theo sau change approval nhưng cũng cần đối chiếu runtime để phát hiện thay đổi ngoài workflow.
+A change record needs actor, resource, before/after, purpose, approval, test, rollback, and monitoring. Baseline updates must follow change approval, while also reconciling runtime to detect out-of-workflow changes.
 
-## 23. Drift detection và reconciliation
+## 23. Drift detection and reconciliation
 
-Drift detection so sánh observed state với approved baseline. Phân loại:
+Drift detection compares the observed state with the approved baseline. Classify:
 
-- Approved change: có change record và evidence.
-- Expected transient: autoscaling, ephemeral resource hoặc rollout.
-- Unapproved drift: thay đổi chưa được phê duyệt.
-- Unknown: thiếu dữ liệu để kết luận.
-- Potential compromise: thay đổi bất thường có dấu hiệu attacker.
+- Approved change: has a change record and evidence.
+- Expected transient: autoscaling, ephemeral resources, or rollouts.
+- Unapproved drift: unapproved changes.
+- Unknown: insufficient data to conclude.
+- Potential compromise: anomalous changes showing attacker indicators.
 
-Reconciliation cần owner và decision. Một số drift có thể được tự động sửa; thay đổi identity, network, audit hoặc production access cần kiểm tra tác động trước khi revert.
+Reconciliation requires an owner and a decision. Some drift can be auto-remediated; changes to identity, network, audit, or production access require impact checks before reverting.
 
-## 24. Impact analysis trước change
+## 24. Impact analysis before a change
 
-Trước khi thay đổi, xác định:
+Before making a change, determine:
 
-- Asset, service và tenant bị ảnh hưởng.
-- Entry point và attack path thay đổi.
-- Permission, identity và trust boundary bị mở rộng/thu hẹp.
-- Data flow, classification và retention thay đổi.
-- Certificate, key và encryption dependency.
-- Monitoring, audit và recovery.
-- Downstream consumer và vendor integration.
+- Affected assets, services, and tenants.
+- Changed entry points and attack paths.
+- Expanded/narrowed permissions, identities, and trust boundaries.
+- Changed data flows, classification, and retention.
+- Certificate, key, and encryption dependencies.
+- Monitoring, audit, and recovery.
+- Downstream consumers and vendor integrations.
 
-Change có thể giảm attack surface nhưng đồng thời làm hỏng availability hoặc tạo bypass mới. Impact analysis cần xét security và vận hành cùng lúc.
+A change can reduce attack surface while simultaneously breaking availability or creating a new bypass. Impact analysis must evaluate security and operations together.
 
-## 25. Baseline cho external attack surface
+## 25. Baseline for the external attack surface
 
-Ghi:
+Record:
 
-- Domain/subdomain, DNS, certificate và public IP.
+- Domain/subdomain, DNS, certificate, and public IP.
 - Public web/API/admin endpoint.
-- Cloud resource và public storage.
-- VPN/remote access và partner gateway.
-- SaaS tenant, OAuth app và vendor integration.
-- Owner, authorization và active monitoring.
+- Cloud resource and public storage.
+- VPN/remote access and partner gateway.
+- SaaS tenant, OAuth app, and vendor integration.
+- Owner, authorization, and active monitoring.
 
-Đối chiếu passive discovery, DNS zone, certificate transparency và cloud inventory. Tài sản mới chưa rõ owner phải được xác minh; không active scan ngoài scope.
+Cross-check passive discovery, DNS zones, certificate transparency, and cloud inventory. New assets with unknown owners must be verified; do not run active scans outside scope.
 
-## 26. Baseline cho internal attack surface
+## 26. Baseline for the internal attack surface
 
-Ghi:
+Record:
 
-- Internal service, listener, port và network path.
-- Shared cluster, namespace và service mesh policy.
-- Database, broker, cache và storage.
-- Management API, metadata endpoint và admin network.
-- Service account, workload identity và secret access.
-- Internal DNS, peering và egress.
+- Internal service, listener, port, and network path.
+- Shared cluster, namespace, and service mesh policy.
+- Database, broker, cache, and storage.
+- Management API, metadata endpoint, and admin network.
+- Service account, workload identity, and secret access.
+- Internal DNS, peering, and egress.
 
-Internal baseline giúp phát hiện lateral movement path và service mới mà external scan không thấy.
+The internal baseline helps detect lateral movement paths and new services that external scans cannot see.
 
-## 27. Baseline cho identity và control plane
+## 27. Baseline for identity and control plane
 
-Ghi:
+Record:
 
-- IdP, federation, tenant và issuer.
+- IdP, federation, tenant, and issuer.
 - User/group/service account/workload identity.
-- Role assignment, effective access và privileged role.
-- Management API, controller, operator và automation.
-- CI/CD trust, runner và deployment identity.
-- Secret manager, KMS, CA và audit administration.
+- Role assignment, effective access, and privileged roles.
+- Management API, controller, operator, and automation.
+- CI/CD trust, runner, and deployment identity.
+- Secret manager, KMS, CA, and audit administration.
 
-Đặc biệt theo dõi principal có thể tạo role, thay trust, cấp credential hoặc tắt audit. Quyền quản trị control plane cần owner, MFA/JIT và review cadence.
+Closely monitor principals capable of creating roles, changing trust, issuing credentials, or disabling auditing. Control plane administrative permissions require an owner, MFA/JIT, and a review cadence.
 
-## 28. Exception và risk acceptance
+## 28. Exceptions and risk acceptance
 
-Exception cần:
+An exception requires:
 
-- Asset/field/deviation cụ thể.
-- Lý do kỹ thuật/nghiệp vụ.
-- Risk owner và approver.
-- Compensating control.
+- Specific asset/field/deviation.
+- Technical/business justification.
+- Risk owner and approver.
+- Compensating controls.
 - Exposure/data scope.
-- Expiry và review date.
+- Expiry and review date.
 - Remediation roadmap.
-- Trigger thu hồi exception.
+- Triggers for revoking the exception.
 
-Exception không được làm mờ baseline. Lưu trạng thái desired/observed và deviation được chấp nhận để có thể phát hiện khi scope hoặc điều kiện thay đổi.
+Exceptions must not obscure the baseline. Store the desired/observed state and the accepted deviation so changes in scope or conditions can be detected.
 
-## 29. Baseline cho legacy và unmanaged asset
+## 29. Baseline for legacy and unmanaged assets
 
-Với asset legacy:
+For legacy assets:
 
-- Ghi version, owner và support status.
-- Xác định protocol/config không thể harden.
-- Hạn chế network và data scope.
-- Thêm monitoring và compensating control.
-- Có exception expiry và replacement plan.
-- Theo dõi firmware/patch support.
+- Record version, owner, and support status.
+- Identify protocols/configs that cannot be hardened.
+- Restrict network and data scope.
+- Add monitoring and compensating controls.
+- Set an exception expiry and replacement plan.
+- Track firmware/patch support.
 
-Với unmanaged asset, ưu tiên xác minh owner và business purpose. Không tự gỡ asset chưa biết dependency; escalate để owner nhận hoặc decommission theo quy trình.
+For unmanaged assets, prioritize verifying the owner and business purpose. Do not unilaterally remove assets with unknown dependencies; escalate for an owner to claim or decommission following the process.
 
-## 30. Continuous baseline và monitoring
+## 30. Continuous baseline and monitoring
 
-Một mô hình duy trì:
+A maintenance model:
 
-- Event-driven update từ cloud/IAM/DNS/change system.
-- Scheduled discovery và reconciliation.
-- Daily/weekly drift detection theo criticality.
-- Review owner/exception theo lịch.
-- Trigger review khi deployment, acquisition hoặc incident.
-- Snapshot định kỳ và version control.
+- Event-driven updates from cloud/IAM/DNS/change systems.
+- Scheduled discovery and reconciliation.
+- Daily/weekly drift detection by criticality.
+- Scheduled owner/exception reviews.
+- Triggered reviews on deployment, acquisition, or incident.
+- Periodic snapshots and version control.
 
-Không cần cập nhật mọi trường cùng tần suất. Critical exposure, identity và public endpoint cần freshness cao hơn metadata ít thay đổi.
+Not every field needs updating at the same frequency. Critical exposures, identities, and public endpoints require higher freshness than rarely changing metadata.
 
-## 31. Kiểm thử baseline có phạm vi
+## 31. Scoped baseline testing
 
-Kiểm thử cần xác định asset, source, desired state, observed state và quyền được phép.
+Testing must define the assets, sources, desired state, observed state, and permitted actions.
 
-Kế hoạch nên ghi:
+The plan should record:
 
-- Scope, environment và owner.
-- Baseline version và source of truth.
-- Field/configuration cần so sánh.
-- Read-only inspection hay test có thay đổi.
-- Không sửa production state hoặc revert drift khi chưa phê duyệt.
-- Giới hạn query/rate và thời gian.
-- Điều kiện dừng, rollback và contact.
-- Evidence và cách mask dữ liệu.
+- Scope, environment, and owner.
+- Baseline version and source of truth.
+- Fields/configurations to compare.
+- Read-only inspection or mutating test.
+- No modifying production state or reverting drift without approval.
+- Query/rate limits and timeframe.
+- Stop conditions, rollback, and contacts.
+- Evidence and data masking methods.
 
-Các bước:
+Steps:
 
-1. Chọn baseline snapshot đã được phê duyệt.
-2. Thu thập observed state từ nguồn được phép.
-3. Normalize và correlate identifier.
-4. So sánh desired/observed.
-5. Phân loại approved, transient, unapproved hoặc unknown drift.
-6. Xác minh owner/change record.
-7. Kiểm tra control và attack path bị ảnh hưởng.
-8. Tạo finding/exception hoặc cập nhật baseline sau approval.
-9. Retest và lưu evidence.
+1. Select an approved baseline snapshot.
+2. Collect observed state from permitted sources.
+3. Normalize and correlate identifiers.
+4. Compare desired/observed.
+5. Classify approved, transient, unapproved, or unknown drift.
+6. Verify owner/change record.
+7. Check affected controls and attack paths.
+8. Create findings/exceptions or update the baseline after approval.
+9. Retest and store evidence.
 
-Không tự động sửa mọi drift hoặc active scan ngoài scope.
+Do not auto-fix every drift or run active scans outside scope.
 
-## 32. Incident response và baseline snapshot
+## 32. Incident response and baseline snapshots
 
-Baseline là bằng chứng quan trọng khi điều tra:
+Baselines are critical evidence during investigations:
 
-1. Lấy baseline version trước thời điểm incident.
-2. So sánh asset, identity, policy, route và data flow hiện tại.
-3. Xác định asset/permission mới và thay đổi ngoài workflow.
-4. Bảo toàn audit, change record và observed state.
-5. Xác định attacker đã thay đổi source of truth hoặc automation không.
-6. Khôi phục từ baseline đã xác minh, không từ snapshot có thể đã bị compromise.
-7. Cập nhật baseline sau containment và review.
+1. Retrieve the baseline version prior to the incident timestamp.
+2. Compare current assets, identities, policies, routes, and data flows.
+3. Identify new assets/permissions and out-of-workflow changes.
+4. Preserve audit logs, change records, and observed state.
+5. Determine whether the attacker modified the source of truth or automation.
+6. Recover from a verified baseline, not from a snapshot that may have been compromised.
+7. Update the baseline after containment and review.
 
-Baseline không thay backup hoặc forensic evidence. Giữ cả snapshot trước incident và trạng thái sau remediation.
+A baseline does not replace backups or forensic evidence. Keep both the pre-incident snapshot and the post-remediation state.
 
-## 33. Metrics và quality
+## 33. Metrics and quality
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ asset có owner và last verified | Đo coverage |
-| Tỷ lệ critical asset có approved baseline | Đo completeness |
-| Tỷ lệ field có source of truth | Đo data quality |
-| Số unknown/unapproved drift | Đo configuration risk |
-| Thời gian từ change tới baseline update | Đo freshness |
-| Số exception quá hạn | Đo governance |
-| Tỷ lệ baseline được review đúng hạn | Đo lifecycle |
-| Tỷ lệ finding có evidence và retest | Đo verification |
-| Số asset ngoài inventory | Đo discovery gap |
-| Tỷ lệ change có impact analysis | Đo change control |
+| Percentage of assets with owner and last verified | Measures coverage |
+| Percentage of critical assets with approved baseline | Measures completeness |
+| Percentage of fields with source of truth | Measures data quality |
+| Count of unknown/unapproved drift | Measures configuration risk |
+| Time from change to baseline update | Measures freshness |
+| Count of overdue exceptions | Measures governance |
+| Percentage of baselines reviewed on time | Measures lifecycle |
+| Percentage of findings with evidence and retest | Measures verification |
+| Count of out-of-inventory assets | Measures discovery gap |
+| Percentage of changes with impact analysis | Measures change control |
 
-Mỗi metric cần mẫu số, source, owner và cadence. Baseline nhiều trường nhưng không có source/evidence không phải baseline đáng tin.
+Every metric requires a denominator, source, owner, and cadence. A baseline with many fields but no source/evidence is not a trustworthy baseline.
 
-## 34. Ví dụ thực hành: baseline cho API platform production
+## 34. Practical example: baseline for a production API platform
 
-Một API platform có gateway, backend service, database, message broker, CI/CD pipeline và cloud IAM. Baseline ban đầu chỉ ghi hostname gateway và database. Sau review, nhóm phát hiện service account, broker consumer, deployment role, backend hop và retry queue chưa được ghi.
+An API platform has a gateway, backend service, database, message broker, CI/CD pipeline, and cloud IAM. The initial baseline only recorded the gateway and database hostnames. After a review, the team discovered unrecorded service accounts, broker consumers, deployment roles, backend hops, and retry queues.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation |
 |---|---|---|
-| Backend service không có owner | Không ai review exposure | Bổ sung owner và purpose |
-| Deployment role có quyền đọc Secret | Pipeline compromise có thể lấy credential | Tách deploy permission |
-| Backend hop plaintext | Data flow không đúng baseline | Bật TLS re-encryption |
-| Retry queue không inventory | Payload nhạy cảm tồn tại ngoài retention chính | Thêm DLQ/retention policy |
-| Drift không gắn change record | Không phân biệt change hợp lệ | Gắn event với change workflow |
+| Backend service has no owner | Nobody reviews exposure | Add owner and purpose |
+| Deployment role has Secret read permission | Pipeline compromise can steal credentials | Separate deploy permissions |
+| Plaintext backend hop | Data flow violates baseline | Enable TLS re-encryption |
+| Uninventoried retry queue | Sensitive payloads persist beyond primary retention | Add DLQ/retention policy |
+| Drift not linked to change record | Cannot distinguish legitimate changes | Link events to change workflow |
 
-Nhóm lập baseline version mới, gắn owner cho từng asset, ghi identity và data flow, thu hẹp deploy role, mã hóa backend hop và thêm monitoring cho retry/DLQ. Snapshot được phê duyệt và dùng làm reference cho drift detection. Retest xác nhận observed state khớp desired state trong scope.
+The team created a new baseline version, assigned owners to each asset, documented identities and data flows, narrowed the deploy role, encrypted the backend hop, and added monitoring for retry/DLQ. The snapshot was approved and used as the reference for drift detection. Retesting confirmed the observed state matched the desired state in scope.
 
-Ví dụ cho thấy baseline cần bao gồm các thành phần trung gian và quyền điều khiển, không chỉ các endpoint chính.
+This example shows that a baseline must include intermediate components and control permissions, not just primary endpoints.
 
-## 35. Sai lầm thường gặp
+## 35. Common mistakes
 
-- **Coi baseline là inventory tĩnh:** không phát hiện drift và thay đổi.
-- **Chỉ lưu desired state:** không biết runtime thực tế khác gì.
-- **Không có source of truth:** dữ liệu mâu thuẫn và khó xác minh.
-- **Không version baseline:** mất lịch sử trước/sau change.
-- **Gộp mọi environment:** che giấu trust boundary và policy khác nhau.
-- **Không có owner:** không ai chịu trách nhiệm xác nhận.
-- **Exception không expiry:** deviation trở thành vĩnh viễn.
-- **Tự động revert mọi drift:** có thể gây outage hoặc che dấu compromise.
-- **Không lưu evidence:** không thể tái kiểm tra.
-- **Chỉ baselining public endpoint:** bỏ qua internal/control plane.
-- **Không gắn baseline với change workflow:** snapshot nhanh lỗi thời.
-- **Coi coverage cao là an toàn:** bỏ qua chất lượng và control effectiveness.
+- **Treating the baseline as a static inventory:** fails to detect drift and changes.
+- **Storing only desired state:** misses how actual runtime differs.
+- **No source of truth:** conflicting data and hard to verify.
+- **Not versioning the baseline:** loses pre/post-change history.
+- **Merging all environments:** hides differing trust boundaries and policies.
+- **No owner:** nobody is accountable for verification.
+- **Exceptions without expiry:** deviations become permanent.
+- **Auto-reverting all drift:** can cause outages or mask compromises.
+- **Not storing evidence:** unable to re-verify.
+- **Baselining only public endpoints:** overlooks internal/control planes.
+- **Not linking the baseline to the change workflow:** snapshots quickly become stale.
+- **Equating high coverage with safety:** ignores quality and control effectiveness.
 
-## 36. Checklist quản lý attack surface baseline
+## 36. Attack surface baseline management checklist
 
-- [ ] Scope, environment, trust boundary và crown jewel được xác định.
-- [ ] Asset inventory có unique ID, owner, purpose và lifecycle.
-- [ ] External/internal exposure và entry point được ghi.
-- [ ] Identity, role, effective access và external trust được inventory.
-- [ ] Network, route, firewall và management access được ghi.
-- [ ] Data flow, classification, retention và trust boundary được mô tả.
-- [ ] Certificate, key reference và encryption policy có lifecycle.
-- [ ] Repository, pipeline, artifact và dependency được đưa vào baseline.
-- [ ] Logging, monitoring, backup và recovery được xác minh.
-- [ ] Source of truth, timestamp và confidence được lưu.
-- [ ] Baseline có version, approval, evidence và next review date.
-- [ ] Desired state và observed state được phân biệt.
-- [ ] Change trigger và impact analysis được tích hợp.
-- [ ] Drift được phân loại và xử lý theo owner.
-- [ ] Exception có approver, compensating control và expiry.
-- [ ] Legacy/unmanaged asset có owner và replacement plan.
-- [ ] Continuous discovery và reconciliation có cadence.
-- [ ] Kiểm thử baseline có scope và không tự ý sửa production.
-- [ ] Incident response dùng snapshot đã xác minh.
-- [ ] Metrics có source, mẫu số, owner và chu kỳ.
+- [ ] Scope, environment, trust boundaries, and crown jewels are defined.
+- [ ] Asset inventory has unique ID, owner, purpose, and lifecycle.
+- [ ] External/internal exposures and entry points are recorded.
+- [ ] Identities, roles, effective access, and external trusts are inventoried.
+- [ ] Networks, routes, firewalls, and management access are recorded.
+- [ ] Data flows, classification, retention, and trust boundaries are described.
+- [ ] Certificates, key references, and encryption policies have lifecycles.
+- [ ] Repositories, pipelines, artifacts, and dependencies are included in the baseline.
+- [ ] Logging, monitoring, backup, and recovery are verified.
+- [ ] Source of truth, timestamp, and confidence are stored.
+- [ ] The baseline has a version, approval, evidence, and next review date.
+- [ ] Desired state and observed state are distinguished.
+- [ ] Change triggers and impact analysis are integrated.
+- [ ] Drift is classified and handled by owners.
+- [ ] Exceptions have an approver, compensating control, and expiry.
+- [ ] Legacy/unmanaged assets have owners and replacement plans.
+- [ ] Continuous discovery and reconciliation have a cadence.
+- [ ] Baseline testing is scoped and does not arbitrarily modify production.
+- [ ] Incident response uses verified snapshots.
+- [ ] Metrics have a source, denominator, owner, and cadence.
 
-Attack surface baseline tạo trạng thái tham chiếu có thể kiểm chứng cho tài sản, exposure, identity, data flow và kiểm soát bảo mật. Khi baseline được version hóa, gắn owner, evidence và change lifecycle, tổ chức có thể nhận biết drift, đánh giá impact trước thay đổi, điều tra incident và giữ bề mặt tấn công trong trạng thái đã được review thay vì dựa vào một snapshot lỗi thời.
+An attack surface baseline establishes a verifiable reference state for assets, exposures, identities, data flows, and security controls. When a baseline is versioned and linked to owners, evidence, and the change lifecycle, an organization can recognize drift, assess impact before changes, investigate incidents, and keep the attack surface in a reviewed state rather than relying on an outdated snapshot.

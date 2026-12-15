@@ -1,115 +1,115 @@
-# Distributed identity (Danh tính trong hệ thống phân tán)
+# Distributed Identity
 
-> **Chương:** Authentication trong distributed system  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** Authentication in Distributed Systems  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. Learners will understand how to model trust boundaries, prevent phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Trọng tâm:** Mô hình hóa danh tính người dùng, workload và dịch vụ khi request đi qua nhiều thành phần, trust domain hoặc tổ chức; thiết kế cách xác minh, liên kết, truyền và thu hồi identity context; bảo đảm subject, actor, issuer, audience, tenant và quyền không bị nhầm lẫn trong hệ thống phân tán.
+> **Focus:** Modeling user, workload, and service identities when requests traverse multiple components, trust domains, or organizations; designing how identity context is verified, linked, propagated, and revoked; ensuring subject, actor, issuer, audience, tenant, and permissions are never confused in distributed systems.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích distributed identity và phân biệt identity, authentication, federation, delegation và authorization.
-2. Mô hình hóa principal cho người dùng, workload, service account, client và hệ thống bên ngoài.
-3. Thiết kế trust domain, issuer, subject identifier và quy tắc liên kết danh tính ổn định.
-4. Phân tích cách identity context đi qua gateway, service mesh, API và message broker.
-5. Chọn cơ chế truyền danh tính phù hợp: access token, token exchange, mTLS, workload identity hoặc signed assertion.
-6. Xác minh issuer, audience, subject, actor, tenant, scope, thời hạn và token profile.
-7. Ngăn confused deputy, identity spoofing, cross-tenant access và privilege escalation khi delegation.
-8. Quản lý identity lifecycle, provisioning, deprovisioning, credential rotation và revocation trên nhiều service.
-9. Đánh giá consistency, cache, event propagation, clock skew và failure mode của identity state.
-10. Xây dựng test matrix cho federation, propagation, revocation, tenant isolation và sự cố phân tán.
+1. Explain distributed identity and distinguish between identity, authentication, federation, delegation, and authorization.
+2. Model principals for users, workloads, service accounts, clients, and external systems.
+3. Design trust domains, issuers, subject identifiers, and stable identity linking rules.
+4. Analyze how identity context flows through gateways, service meshes, APIs, and message brokers.
+5. Choose appropriate identity propagation mechanisms: access tokens, token exchange, mTLS, workload identity, or signed assertions.
+6. Verify issuer, audience, subject, actor, tenant, scope, expiration, and token profile.
+7. Prevent confused deputy, identity spoofing, cross-tenant access, and privilege escalation during delegation.
+8. Manage identity lifecycle, provisioning, deprovisioning, credential rotation, and revocation across multiple services.
+9. Evaluate consistency, caching, event propagation, clock skew, and failure modes of identity state.
+10. Build a test matrix for federation, propagation, revocation, tenant isolation, and distributed failures.
 
-## 1. Distributed identity là gì?
+## 1. What is Distributed Identity?
 
-**Distributed identity (danh tính trong hệ thống phân tán)** là cách biểu diễn, xác minh và sử dụng danh tính của một chủ thể khi request hoặc hoạt động đi qua nhiều service, ứng dụng, nền tảng và trust domain.
+**Distributed identity** is the way an entity's identity is represented, verified, and used when requests or operations traverse multiple services, applications, platforms, and trust domains.
 
-Trong một ứng dụng đơn giản, một server có thể vừa xác thực người dùng vừa kiểm tra quyền trong cùng một tiến trình. Trong hệ thống phân tán, request có thể đi qua:
+In a simple application, a single server can both authenticate users and check permissions within the same process. In a distributed system, a request may pass through:
 
-- Browser hoặc mobile application.
-- Identity Provider (IdP) và Authorization Server.
-- API Gateway hoặc edge proxy.
-- Backend service và service mesh.
-- Message broker, worker và scheduled job.
-- Database hoặc resource server.
-- Hệ thống đối tác thuộc tổ chức khác.
+- A browser or mobile application.
+- An Identity Provider (IdP) and Authorization Server.
+- An API Gateway or edge proxy.
+- Backend services and a service mesh.
+- Message brokers, workers, and scheduled jobs.
+- Databases or resource servers.
+- Partner systems belonging to other organizations.
 
-Mỗi thành phần có thể có cách biểu diễn principal riêng, cache trạng thái riêng và thời điểm nhận thông tin khác nhau. Nếu không có mô hình identity thống nhất, một service có thể hiểu user ID là danh tính đã xác minh trong khi service khác coi đó chỉ là dữ liệu do caller khai báo.
+Each component may have its own principal representation, its own state cache, and different timing for receiving information. Without a unified identity model, one service might treat a user ID as a verified identity while another treats it merely as caller-asserted data.
 
-### Ví dụ
+### Example
 
-Một học viên đăng nhập vào Learning Portal bằng IdP của trường. Portal gọi Enrollment Service để ghi danh khóa học. Enrollment Service lại gọi Billing Service để kiểm tra nghĩa vụ thanh toán.
+A learner logs into the Learning Portal using their school's IdP. The Portal calls the Enrollment Service to enroll in a course. The Enrollment Service then calls the Billing Service to check payment obligations.
 
-Trong chuỗi này cần phân biệt:
+In this chain, it is necessary to distinguish:
 
-- Học viên là subject của nghiệp vụ.
-- Learning Portal là workload thực hiện request.
-- IdP là issuer xác thực người dùng.
-- Enrollment Service là service nhận request.
-- Billing Service là downstream resource server.
-- Tenant của trường xác định phạm vi dữ liệu và policy.
+- The learner is the business subject.
+- The Learning Portal is the workload making the request.
+- The IdP is the issuer that authenticates the user.
+- The Enrollment Service is the service receiving the request.
+- The Billing Service is the downstream resource server.
+- The school's tenant defines the data scope and policy.
 
-Billing Service cần biết request đến từ Enrollment Service có danh tính hợp lệ, đồng thời biết request đang thay mặt học viên nào và có được phép truy vấn khoản phí thuộc tenant tương ứng hay không.
+The Billing Service needs to know that the request from the Enrollment Service has a valid identity, while also knowing which learner the request is acting on behalf of and whether querying fees for the corresponding tenant is permitted.
 
-### Identity không chỉ là username
+### Identity is Not Just a Username
 
-Username, email hoặc tên hiển thị có thể thay đổi, trùng lặp hoặc được tái sử dụng. Một identity model cần identifier ổn định trong đúng namespace, cùng issuer/trust domain và quy tắc liên kết rõ ràng.
+Usernames, emails, or display names can change, collide, or be reused. An identity model requires a stable identifier within the proper namespace, along with an issuer/trust domain and clear linking rules.
 
-## 2. Phân biệt identity, authentication, federation, delegation và authorization
+## 2. Distinguishing Identity, Authentication, Federation, Delegation, and Authorization
 
-Các khái niệm liên quan nhưng không thể thay thế nhau:
+These concepts are related but not interchangeable:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Identity** | Chủ thể nào đang được biểu diễn? | User ID, workload ID, service principal. |
-| **Authentication** | Bằng chứng nào xác minh chủ thể? | Password, passkey, certificate, signed token. |
-| **Federation** | Vì sao hệ thống này tin danh tính do hệ thống khác xác minh? | RP tin assertion/token từ IdP đối tác. |
-| **Identity linking** | Hai định danh ở các hệ thống có thuộc cùng một chủ thể không? | Tài khoản trường học được liên kết với tài khoản Learning Platform. |
-| **Delegation** | Một actor được phép hành động thay mặt subject nào? | Learning API gọi Enrollment API thay mặt học viên. |
-| **Authorization** | Principal được làm gì trên resource nào? | Chỉ đọc enrollment thuộc tenant đã cấp. |
-| **Provisioning** | Identity và quyền được tạo, cập nhật hoặc thu hồi ra sao? | Đồng bộ thành viên từ directory/HR. |
+| **Identity** | Which entity is being represented? | User ID, workload ID, service principal. |
+| **Authentication** | What evidence verifies the entity? | Password, passkey, certificate, signed token. |
+| **Federation** | Why does this system trust an identity verified by another system? | RP trusts an assertion/token from a partner IdP. |
+| **Identity linking** | Do two identifiers across systems belong to the same entity? | A school account is linked to a Learning Platform account. |
+| **Delegation** | Which actor is permitted to act on behalf of which subject? | Learning API calls Enrollment API on behalf of a learner. |
+| **Authorization** | What can the principal do on which resource? | Read-only access to enrollments belonging to the granted tenant. |
+| **Provisioning** | How are identities and permissions created, updated, or revoked? | Synchronizing memberships from a directory/HR system. |
 
-Một token hợp lệ không tự chứng minh mọi claim bên trong có ý nghĩa giống nhau ở mọi hệ thống. Resource server phải hiểu issuer, subject namespace, audience, actor và policy của mình.
+A valid token does not automatically prove that every claim inside has the same meaning across every system. Resource servers must understand their own issuer, subject namespace, audience, actor, and policies.
 
-### Authentication thành công không đồng nghĩa quyền được cấp
+### Successful Authentication Does Not Mean Permission is Granted
 
-Người dùng có thể được IdP xác thực thành công nhưng không còn membership trong tenant. Service có thể có certificate hợp lệ nhưng không có quyền gọi endpoint refund. Federation chỉ thiết lập quan hệ tin cậy về bằng chứng và issuer; authorization vẫn do resource owner quyết định.
+A user may be successfully authenticated by an IdP yet no longer hold membership in a tenant. A service may hold a valid certificate yet lack permission to call a refund endpoint. Federation only establishes a trust relationship regarding evidence and issuer; authorization is still decided by the resource owner.
 
-## 3. Các loại principal trong hệ thống phân tán
+## 3. Types of Principals in Distributed Systems
 
-Một hệ thống thường có nhiều loại principal:
+A system typically has multiple types of principals:
 
-| Principal | Đại diện cho | Ví dụ định danh |
+| Principal | Represents | Identifier Example |
 | --- | --- | --- |
-| Human user | Người dùng cuối. | Subject ID do IdP phát hành. |
-| Workload | Process, pod, VM hoặc service đang chạy. | SPIFFE ID hoặc cloud workload identity. |
-| OAuth client | Ứng dụng đã đăng ký tại Authorization Server. | Client ID. |
-| Service account | Danh tính máy được cấp trong một nền tảng. | Namespace/service-account pair. |
-| Organization/tenant | Phạm vi tổ chức hoặc khách hàng. | Tenant ID trong namespace của platform. |
-| External partner | Hệ thống hoặc tổ chức liên kết. | Partner principal được map từ issuer ngoài. |
-| Device | Thiết bị có danh tính được quản lý. | Device certificate hoặc managed device ID. |
+| Human user | End user. | Subject ID issued by an IdP. |
+| Workload | Running process, pod, VM, or service. | SPIFFE ID or cloud workload identity. |
+| OAuth client | Application registered at an Authorization Server. | Client ID. |
+| Service account | Machine identity provisioned within a platform. | Namespace/service-account pair. |
+| Organization/tenant | Organizational or customer scope. | Tenant ID within the platform's namespace. |
+| External partner | Federated system or organization. | Partner principal mapped from an external issuer. |
+| Device | Device with a managed identity. | Device certificate or managed device ID. |
 
-Không nên dùng cùng một trường generic principal ID mà bỏ qua loại principal và issuer. Giá trị user-123 từ IdP A không nhất thiết là cùng chủ thể với user-123 từ IdP B.
+Do not use a single generic principal ID field while ignoring principal type and issuer. The value `user-123` from IdP A does not necessarily represent the same entity as `user-123` from IdP B.
 
-### Principal cần namespace
+### Principals Need Namespaces
 
-Một định danh an toàn về mặt ngữ nghĩa thường cần ít nhất:
+A semantically safe identifier usually requires at least:
 
-- Loại principal.
-- Issuer hoặc trust domain.
+- Principal type.
+- Issuer or trust domain.
 - Subject identifier.
-- Environment hoặc tenant context khi cần.
-- Trạng thái và thời điểm hiệu lực.
+- Environment or tenant context when required.
+- Status and validity period.
 
-Ví dụ, cặp issuer + subject thường ổn định hơn email. Trong OIDC, subject được định nghĩa trong phạm vi issuer; không nên so sánh sub từ hai issuer khác nhau như thể chúng cùng namespace.
+For example, an issuer + subject pair is typically more stable than an email. In OIDC, the subject is defined within the scope of the issuer; `sub` values from two different issuers should never be compared as if they shared the same namespace.
 
-## 4. Mô hình trust domain và issuer
+## 4. Trust Domain and Issuer Models
 
-**Trust domain** là phạm vi mà trong đó một hệ thống xác định nguồn danh tính, issuer và policy tin cậy. Một tổ chức có thể có nhiều trust domain cho production, staging, đối tác hoặc môi trường có mức bảo đảm khác nhau.
+A **trust domain** is the scope within which a system defines its identity sources, issuers, and trust policies. An organization may have multiple trust domains for production, staging, partners, or environments with different assurance levels.
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng"] --> IDP["IdP của trường"]
+    U["User"] --> IDP["School IdP"]
     W["Workload identity provider"] --> AS["Authorization Server"]
     IDP --> AS
     AS --> T["Token / assertion"]
@@ -120,45 +120,45 @@ flowchart TD
     F --> AS
 ~~~
 
-### Trust không được suy ra từ tên gọi
+### Trust Must Not Be Inferred From Names
 
-Một issuer chỉ được tin khi được cấu hình và quản lý rõ. Không tin issuer chỉ vì hostname có chứa tên thương hiệu hoặc certificate chain đi tới một public CA.
+An issuer should only be trusted when explicitly configured and managed. Never trust an issuer simply because its hostname contains a brand name or its certificate chain leads to a public CA.
 
-Trust configuration cần xác định:
+Trust configuration must specify:
 
-- Issuer identifier chính xác.
-- Metadata/JWKS hoặc signing key source.
-- Audience/resource server được phép nhận token.
-- Loại token/assertion và profile.
-- Subject namespace và mapping rule.
-- Thuộc tính được phép dùng cho authorization.
-- Thời hạn, key rotation và cách thu hồi trust.
+- Exact issuer identifier.
+- Metadata/JWKS or signing key source.
+- Allowed audience/resource servers for the token.
+- Token/assertion type and profile.
+- Subject namespace and mapping rules.
+- Attributes permitted for use in authorization.
+- Lifetime, key rotation, and trust revocation mechanisms.
 
-### Tách trust theo môi trường
+### Separating Trust by Environment
 
-Không nên để token staging được chấp nhận ở production chỉ vì cùng một CA hoặc issuer family. Tách issuer, audience, key và trust bundle theo environment giúp giảm nhầm lẫn và blast radius.
+Staging tokens should never be accepted in production just because they share a CA or issuer family. Separating issuers, audiences, keys, and trust bundles by environment reduces confusion and blast radius.
 
-## 5. Định danh ổn định và identity linking
+## 5. Stable Identifiers and Identity Linking
 
-Identity linking liên kết hai tài khoản hoặc định danh đã được xác minh. Ví dụ, một học viên liên kết tài khoản IdP trường với tài khoản Learning Platform đã tồn tại.
+Identity linking connects two verified accounts or identifiers. For example, a learner links their school IdP account to an existing Learning Platform account.
 
-### Nguyên tắc liên kết
+### Linking Principles
 
-- Dùng định danh ổn định có issuer rõ ràng, không chỉ email hoặc display name.
-- Yêu cầu chứng minh quyền kiểm soát cả hai tài khoản theo policy.
-- Không tự động merge chỉ vì email giống nhau.
-- Ghi nhận ai khởi tạo, thời điểm, nguồn và phương thức xác minh.
-- Có notification và quy trình unlink/recovery.
-- Chống account takeover trong lúc link hoặc unlink.
-- Xử lý trường hợp một external subject được link nhầm với nhiều local account.
+- Use stable identifiers with an explicit issuer, not just email or display name.
+- Require proof of control over both accounts according to policy.
+- Do not automatically merge solely because email addresses match.
+- Record who initiated the link, timestamp, source, and verification method.
+- Provide notifications and unlink/recovery workflows.
+- Protect against account takeover during linking or unlinking.
+- Handle cases where an external subject is mistakenly linked to multiple local accounts.
 
-### Vì sao email không đủ?
+### Why Email is Not Enough
 
-Email có thể thay đổi, được tái cấp cho người khác hoặc có quy tắc alias khác nhau giữa nhà cung cấp. Nếu hệ thống dùng email làm khóa identity vĩnh viễn, việc đổi email hoặc tái sử dụng địa chỉ có thể dẫn đến account takeover hoặc liên kết nhầm.
+Emails can change, be reassigned to someone else, or follow different aliasing rules across providers. If a system uses email as a permanent identity key, changing an email or reusing an address can lead to account takeover or mislinking.
 
-### Mô hình liên kết
+### Linking Model
 
-Một bảng identity link có thể lưu:
+An identity link table might store:
 
 ~~~sql
 CREATE TABLE external_identity_link (
@@ -172,211 +172,211 @@ CREATE TABLE external_identity_link (
 );
 ~~~
 
-Schema chỉ minh họa. Hệ thống thực tế cần chính sách cho nhiều external identity cùng issuer, tenant-scoped linking, audit, encryption, deletion và unique constraint phù hợp. Không lưu token hoặc credential trong bảng link.
+This schema is illustrative only. Production systems need policies for multiple external identities per issuer, tenant-scoped linking, auditing, encryption, deletion, and appropriate unique constraints. Do not store tokens or credentials in the link table.
 
-## 6. Identity context và propagation qua nhiều service
+## 6. Identity Context and Propagation Across Multiple Services
 
-Khi một request đi qua nhiều service, mỗi hop phải biết danh tính nào được giữ lại, danh tính nào được tạo mới và ai chịu trách nhiệm xác minh.
+When a request traverses multiple services, each hop must know which identity is preserved, which identity is newly created, and who is responsible for verification.
 
-### Context tối thiểu
+### Minimal Context
 
-Tùy kiến trúc, context có thể chứa:
+Depending on the architecture, context may include:
 
 - Issuer.
 - Subject/principal.
-- Actor hoặc client đã thực hiện request.
+- Actor or client making the request.
 - Audience/resource.
 - Tenant.
 - Scope/permission.
-- Authentication context/assurance khi cần.
-- Token ID hoặc correlation reference.
-- Thời điểm phát hành và hết hạn.
-- Delegation chain hoặc actor context.
+- Authentication context/assurance when required.
+- Token ID or correlation reference.
+- Issued-at and expiration timestamps.
+- Delegation chain or actor context.
 
-Không truyền tất cả thông tin người dùng cho mọi service. Chỉ chia sẻ thuộc tính cần cho quyết định ở downstream và theo nguyên tắc data minimization.
+Do not pass all user information to every service. Share only the attributes needed for downstream decisions, following the principle of data minimization.
 
-### Luồng qua nhiều hop
+### Multi-Hop Flow
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Học viên
+    actor U as Learner
     participant P as Learning Portal
     participant AS as Authorization Server
     participant E as Enrollment Service
     participant B as Billing Service
-    U->>P: Request với phiên đã xác thực
-    P->>AS: Yêu cầu token cho Enrollment API
+    U->>P: Request with authenticated session
+    P->>AS: Request token for Enrollment API
     AS-->>P: Access token audience Enrollment
     P->>E: Request + access token
-    E->>E: Xác minh issuer, audience, subject, actor
-    E->>AS: Token exchange cho Billing API nếu cần
-    AS-->>E: Token audience Billing, quyền hẹp
-    E->>B: Request + token mới
-    B->>B: Xác minh token và tenant/resource
-    B-->>E: Kết quả
-    E-->>P: Kết quả nghiệp vụ
+    E->>E: Verify issuer, audience, subject, actor
+    E->>AS: Token exchange for Billing API if needed
+    AS-->>E: Token audience Billing, narrow permissions
+    E->>B: Request + new token
+    B->>B: Verify token and tenant/resource
+    B-->>E: Result
+    E-->>P: Business result
 ~~~
 
-### Không forward mọi token
+### Do Not Forward Every Token
 
-Một token có audience Enrollment API không nên được gửi nguyên vẹn tới Billing API. Token exchange hoặc cơ chế delegation phù hợp tạo token mới cho đúng downstream audience và scope.
+A token with the Enrollment API audience should not be sent verbatim to the Billing API. Token exchange or an appropriate delegation mechanism creates a new token for the exact downstream audience and scope.
 
-Nếu không cần user delegation, service có thể dùng workload identity riêng. Quyết định phụ thuộc việc downstream cần biết actor cuối hay chỉ cần biết service caller.
+If user delegation is not needed, a service can use its own workload identity. The decision depends on whether the downstream service needs to know the end actor or only the calling service.
 
-## 7. Subject, actor và delegation chain
+## 7. Subject, Actor, and Delegation Chain
 
-Một trong những lỗi nghiêm trọng là nhầm service đang gọi với người dùng mà service đại diện.
+One of the most serious mistakes is confusing the calling service with the user the service represents.
 
-- **Subject:** chủ thể mà quyền hoặc dữ liệu đang nói tới.
-- **Actor:** principal thực hiện hành động.
-- **Client/workload:** ứng dụng hoặc service gửi request.
-- **Issuer:** bên phát hành bằng chứng.
-- **Audience:** resource server dự định nhận token.
+- **Subject:** the entity to whom the permissions or data pertain.
+- **Actor:** the principal performing the action.
+- **Client/workload:** the application or service sending the request.
+- **Issuer:** the party issuing the evidence.
+- **Audience:** the resource server intended to receive the token.
 
-Ví dụ, một học viên yêu cầu xuất bảng điểm. Learning API là actor thực hiện request tới Transcript Service; học viên là subject. Transcript Service cần kiểm tra Learning API được phép thực hiện loại export này và học viên có quyền với hồ sơ đó.
+For example, a learner requests a transcript export. The Learning API is the actor making the request to the Transcript Service; the learner is the subject. The Transcript Service needs to verify that the Learning API is allowed to perform this type of export and that the learner has rights to that record.
 
-### Delegation cần giới hạn
+### Delegation Must Be Bounded
 
-- Subject phải được xác minh từ token hoặc context tin cậy.
-- Actor phải được xác thực độc lập.
-- Audience phải là downstream API cụ thể.
-- Scope không được rộng hơn quyền subject/actor được phép ủy quyền.
-- Delegation không tự động truyền quyền admin của service.
-- Chain cần giới hạn độ sâu và thời hạn.
-- Resource server phải kiểm tra tenant và ownership.
+- The subject must be verified from a trusted token or context.
+- The actor must be authenticated independently.
+- The audience must be the specific downstream API.
+- The scope must not exceed the permissions the subject/actor is allowed to delegate.
+- Delegation must not automatically pass on the service's admin privileges.
+- The chain must limit depth and lifetime.
+- The resource server must check tenant and ownership.
 
-### Confused deputy
+### Confused Deputy
 
-Confused deputy xảy ra khi service có quyền rộng bị lừa sử dụng quyền của nó cho một caller không đủ quyền. Ví dụ, Reporting Service có quyền đọc mọi tenant nhưng nhận tenant ID tùy ý từ request. Nếu không ràng buộc tenant với token/policy, caller có thể yêu cầu service đọc dữ liệu tenant khác.
+A confused deputy occurs when a service with broad privileges is tricked into using its privileges for an insufficiently privileged caller. For example, a Reporting Service has permission to read all tenants but accepts an arbitrary tenant ID from the request. Without binding the tenant to the token/policy, a caller could instruct the service to read another tenant's data.
 
-Biện pháp là kiểm tra actor, subject, tenant và resource ở server-side; không tin tenant ID hoặc role do client tự gửi.
+The mitigation is to check actor, subject, tenant, and resource server-side; never trust client-supplied tenant IDs or roles.
 
-## 8. Token như một phương tiện mang identity context
+## 8. Tokens as a Vehicle for Identity Context
 
-Access token có thể mang identity context và quyền truy cập. Token không phải identity gốc; nó là bằng chứng do issuer phát hành theo một profile và mục đích cụ thể.
+An access token can carry identity context and access permissions. A token is not the original identity; it is evidence issued by an issuer according to a specific profile and purpose.
 
-### Các claim quan trọng
+### Important Claims
 
-- iss: issuer.
-- sub: subject trong namespace của issuer.
-- aud: audience/resource server.
-- exp, nbf, iat: giới hạn thời gian.
-- client_id hoặc azp: client/application theo profile.
-- scope hoặc permission: quyền được cấp.
-- tenant/org claim: phạm vi tổ chức nếu issuer có thẩm quyền phát hành.
-- act hoặc actor-related claim: thông tin delegation theo profile.
-- jti: token identifier nếu được sử dụng.
-- cnf: confirmation/binding claim trong một số sender-constrained token.
+- `iss`: issuer.
+- `sub`: subject within the issuer's namespace.
+- `aud`: audience/resource server.
+- `exp`, `nbf`, `iat`: time bounds.
+- `client_id` or `azp`: client/application depending on profile.
+- `scope` or `permission`: granted permissions.
+- `tenant`/`org` claim: organizational scope if the issuer is authoritative to issue it.
+- `act` or actor-related claim: delegation information depending on profile.
+- `jti`: token identifier if used.
+- `cnf`: confirmation/binding claim in certain sender-constrained tokens.
 
-Không phải mọi token có mọi claim trên. Resource server phải tuân theo token contract và profile đã thống nhất.
+Not every token contains all of these claims. Resource servers must adhere to the agreed token contract and profile.
 
-### Kiểm tra token tại mỗi trust boundary
+### Token Checks at Each Trust Boundary
 
-1. Xác minh chữ ký hoặc introspection qua issuer tin cậy.
-2. Kiểm tra issuer chính xác.
-3. Kiểm tra audience đúng API.
-4. Kiểm tra thời hạn và clock skew.
-5. Kiểm tra token type/profile.
-6. Xác định subject và client/actor theo schema.
-7. Kiểm tra scope/permission cho action.
-8. Kiểm tra tenant và resource ownership.
-9. Kiểm tra revocation hoặc sender binding nếu yêu cầu.
-10. Tạo request principal bất biến cho phần xử lý tiếp theo.
+1. Verify the signature or introspect via a trusted issuer.
+2. Check the exact issuer.
+3. Check that the audience matches the API.
+4. Check expiration and clock skew.
+5. Check the token type/profile.
+6. Identify the subject and client/actor according to the schema.
+7. Check scope/permission for the action.
+8. Check tenant and resource ownership.
+9. Check revocation or sender binding if required.
+10. Construct an immutable request principal for downstream processing.
 
-Không decode JWT rồi tin claim mà chưa xác minh chữ ký và issuer. Không chấp nhận ID token như access token chỉ vì cả hai có định dạng JWT.
+Never decode a JWT and trust its claims without verifying the signature and issuer. Never accept an ID token as an access token merely because both use the JWT format.
 
-## 9. Federation giữa nhiều IdP và tổ chức
+## 9. Federation Across Multiple IdPs and Organizations
 
-Federation cho phép một hệ thống tin cậy kết quả xác thực hoặc thuộc tính do một IdP khác phát hành theo thỏa thuận.
+Federation allows a system to trust authentication results or attributes issued by another IdP under an agreement.
 
-Ví dụ, Learning Platform chấp nhận login từ IdP của nhiều trường đại học. Mỗi IdP có issuer, subject namespace, signing keys và thuộc tính khác nhau.
+For example, the Learning Platform accepts logins from multiple university IdPs. Each IdP has a different issuer, subject namespace, signing keys, and attributes.
 
-### Federation trust cần xác định
+### Federation Trust Must Define
 
-- Issuer được chấp nhận.
-- Metadata/signing key được phân phối và cập nhật thế nào.
-- Audience và recipient.
+- Accepted issuers.
+- How metadata/signing keys are distributed and updated.
+- Audience and recipient.
 - Subject mapping.
-- Authentication context và assurance.
+- Authentication context and assurance.
 - Attribute release policy.
-- Tenant mapping và membership source.
-- Key rotation, incident response và trust termination.
+- Tenant mapping and membership source.
+- Key rotation, incident response, and trust termination.
 
-### Không đồng nhất assertion giữa các IdP
+### Do Not Treat Assertions Identically Across IdPs
 
-Một claim role=student từ IdP A không nhất thiết có cùng ý nghĩa với role=student từ IdP B. Cần mapping theo issuer, tenant, attribute semantics và contract. Không tin thuộc tính tùy ý chỉ vì nó nằm trong assertion có chữ ký hợp lệ.
+A `role=student` claim from IdP A does not necessarily have the same meaning as `role=student` from IdP B. Mapping must be done by issuer, tenant, attribute semantics, and contract. Do not trust arbitrary attributes simply because they appear in a validly signed assertion.
 
-### OIDC và SAML
+### OIDC and SAML
 
-- OIDC thường dùng ID token cho authentication result tại client và access token cho resource API.
-- SAML assertion mang subject, conditions, audience và attributes theo protocol.
-- Cả hai cần xác minh issuer, signature, audience, time và transaction binding.
-- State/nonce/InResponseTo và replay detection giúp gắn response với đúng flow.
-- Federation không thay thế authorization nội bộ của resource owner.
+- OIDC typically uses an ID token for authentication results at the client and an access token for resource APIs.
+- A SAML assertion carries subject, conditions, audience, and attributes per the protocol.
+- Both require verifying issuer, signature, audience, time, and transaction binding.
+- State/nonce/InResponseTo and replay detection help bind responses to the right flow.
+- Federation does not replace internal authorization by the resource owner.
 
-## 10. Workload identity trong hệ thống phân tán
+## 10. Workload Identity in Distributed Systems
 
-Workload identity biểu diễn process, pod, VM, job hoặc service account. Nó giúp service xác thực lẫn nhau mà không phụ thuộc IP động hoặc shared secret dài hạn.
+Workload identity represents a process, pod, VM, job, or service account. It enables services to authenticate one another without relying on dynamic IPs or long-lived shared secrets.
 
-Các nguồn có thể gồm:
+Sources may include:
 
-- Kubernetes service account và projected identity token.
-- Cloud workload identity hoặc managed identity.
+- Kubernetes service accounts and projected identity tokens.
+- Cloud workload identity or managed identity.
 - SPIFFE/SPIRE.
-- Certificate do internal CA cấp.
-- OAuth client registration kết hợp private_key_jwt hoặc mTLS.
+- Certificates issued by an internal CA.
+- OAuth client registration combined with `private_key_jwt` or mTLS.
 
-### Định danh workload
+### Identifying Workloads
 
-Một workload identity có thể biểu diễn bằng URI SAN/SPIFFE ID hoặc subject do cloud identity provider phát hành. Cần ánh xạ identity tới service principal và policy rõ.
+A workload identity can be represented by a URI SAN/SPIFFE ID or a subject issued by a cloud identity provider. The identity must be mapped to a clear service principal and policy.
 
-Không cấp cùng một workload identity cho tất cả pod chỉ vì chúng nằm trong một namespace. Nếu workload bị compromise, identity dùng chung làm tăng blast radius và khó quy trách nhiệm.
+Do not issue the same workload identity to all pods merely because they share a namespace. If one workload is compromised, a shared identity increases the blast radius and obscures accountability.
 
-### Authentication và authorization
+### Authentication and Authorization
 
-mTLS xác minh peer trên connection. Access token có thể mang audience/scope cho API. Policy engine hoặc resource server quyết định service được gọi action nào. Các lớp này bổ trợ nhau, không thay thế nhau.
+mTLS verifies the peer on the connection. An access token can carry audience/scope for the API. A policy engine or resource server decides which actions the service may invoke. These layers complement each other; they do not replace one another.
 
-## 11. Gateway, service mesh và identity propagation
+## 11. Gateways, Service Meshes, and Identity Propagation
 
-Gateway và service mesh có thể xác minh identity ở một hop rồi truyền context tới downstream. Đây là trust boundary quan trọng.
+Gateways and service meshes can verify identity at one hop and then propagate context downstream. This is a critical trust boundary.
 
-### Gateway pattern
+### Gateway Pattern
 
-- Gateway xác minh token từ client.
-- Gateway xác thực backend qua mTLS.
-- Backend xác thực gateway ở hop nội bộ.
-- Identity context được truyền qua token exchange hoặc metadata có integrity.
-- Backend không tin header từ Internet hoặc request không đi qua gateway đã xác thực.
+- The gateway verifies the token from the client.
+- The gateway authenticates to the backend via mTLS.
+- The backend authenticates the gateway on the internal hop.
+- Identity context is propagated via token exchange or integrity-protected metadata.
+- The backend does not trust headers from the Internet or requests that do not pass through an authenticated gateway.
 
-### Header forwarding
+### Header Forwarding
 
-Các header như X-User, X-Principal hoặc X-Client-Cert có thể bị giả mạo nếu backend tin trực tiếp từ caller. Nếu sử dụng header:
+Headers such as `X-User`, `X-Principal`, or `X-Client-Cert` can be spoofed if the backend trusts them directly from the caller. If using headers:
 
-- Proxy xóa header đầu vào cùng tên.
-- Proxy tạo lại giá trị từ identity đã xác minh.
-- Backend chỉ nhận traffic từ proxy được xác thực.
-- Có integrity protection và quy ước version/schema.
-- Backend không có đường bypass không được kiểm soát.
+- The proxy strips inbound headers of the same name.
+- The proxy regenerates the values from the verified identity.
+- The backend accepts traffic only from the authenticated proxy.
+- Integrity protection and versioning/schema conventions are enforced.
+- The backend has no uncontrolled bypass paths.
 
-### Service mesh
+### Service Mesh
 
-Service mesh thường dùng mTLS để xác thực workload giữa sidecar/ambient proxy. Authorization policy có thể dựa trên service identity, namespace và service account. Tuy nhiên, mesh identity không tự chứng minh user subject hoặc delegation. Ứng dụng cần một cơ chế riêng để truyền user context khi nghiệp vụ yêu cầu.
+A service mesh typically uses mTLS to authenticate workloads between sidecar/ambient proxies. Authorization policies can be based on service identity, namespace, and service account. However, mesh identity does not automatically prove the user subject or delegation. Applications need a separate mechanism to propagate user context when required by business logic.
 
-## 12. Identity propagation qua message broker và event
+## 12. Identity Propagation via Message Brokers and Events
 
-Không phải mọi request đều đồng bộ. Một service có thể phát event vào Kafka, RabbitMQ hoặc queue; worker xử lý sau đó.
+Not every request is synchronous. A service may publish an event to Kafka, RabbitMQ, or a queue, with a worker processing it later.
 
-### Những câu hỏi cần trả lời
+### Questions to Answer
 
-- Event được phát bởi workload nào?
-- Event đại diện cho actor/subject nào?
-- Issuer nào xác minh danh tính?
-- Consumer có được phép thực hiện hành động từ event không?
-- Event có thể bị phát lại hoặc sửa đổi không?
-- Identity context còn hiệu lực khi consumer xử lý sau vài phút/giờ không?
+- Which workload published the event?
+- Which actor/subject does the event represent?
+- Which issuer verified the identity?
+- Is the consumer authorized to execute the action from the event?
+- Could the event be replayed or tampered with?
+- Is the identity context still valid when the consumer processes it minutes or hours later?
 
-### Event envelope minh họa
+### Illustrative Event Envelope
 
 ~~~json
 {
@@ -394,19 +394,19 @@ Không phải mọi request đều đồng bộ. Một service có thể phát e
 }
 ~~~
 
-Đây là envelope minh họa. Event không nên chứa bearer token, session cookie, password, OTP hoặc recovery secret. Consumer cần xác minh nguồn message qua broker ACL, signature hoặc transport identity theo kiến trúc; sau đó kiểm tra schema, event ID, tenant và quyền nghiệp vụ.
+This is an illustrative envelope. Events should not contain bearer tokens, session cookies, passwords, OTPs, or recovery secrets. Consumers must verify the message source via broker ACLs, signatures, or transport identity per the architecture, then validate the schema, event ID, tenant, and business permissions.
 
-### Identity context trong event không phải credential vô hạn
+### Identity Context in Events is Not an Infinite Credential
 
-Nếu event lưu subject và actor, đó là dữ liệu mô tả context tại thời điểm phát. Consumer phải quyết định policy dùng snapshot hay kiểm tra lại membership/account status tại thời điểm xử lý. Với thao tác nhạy cảm, có thể cần re-authorize hoặc xác minh trạng thái hiện tại.
+If an event stores subject and actor, that is descriptive context from the time of emission. The consumer must decide by policy whether to use that snapshot or re-check membership/account status at processing time. For sensitive operations, re-authorization or current state verification may be required.
 
-## 13. Identity lifecycle và provisioning phân tán
+## 13. Identity Lifecycle and Distributed Provisioning
 
-Identity lifecycle bao gồm tạo, kích hoạt, cập nhật, đình chỉ, khôi phục và xóa danh tính cũng như quyền liên quan.
+The identity lifecycle encompasses creating, activating, updating, suspending, restoring, and deleting identities as well as their associated permissions.
 
-Trong hệ thống nhiều service, trạng thái có thể được đồng bộ qua provisioning protocol, event bus hoặc API.
+In a multi-service system, state can be synchronized via provisioning protocols, event buses, or APIs.
 
-### Vòng đời thường gặp
+### Common Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
@@ -419,261 +419,261 @@ stateDiagram-v2
     Deprovisioned --> [*]
 ~~~
 
-### SCIM và provisioning
+### SCIM and Provisioning
 
-SCIM có thể hỗ trợ đồng bộ user/group lifecycle giữa identity system và ứng dụng. Tuy nhiên, mỗi consumer cần xác minh nguồn provisioning và xử lý version/order của event. Không coi một request SCIM hợp lệ là quyền truy cập runtime cho mọi API.
+SCIM can help synchronize user/group lifecycles between an identity system and an application. However, each consumer must verify the provisioning source and handle event versions/ordering. Do not treat a valid SCIM request as runtime access permission for arbitrary APIs.
 
 ### Deprovisioning
 
-Khi user rời tổ chức:
+When a user leaves an organization:
 
-- Thu hồi membership/role theo tenant.
-- Vô hiệu hóa session và refresh token theo policy.
-- Xử lý API key, passkey, device và external identity link.
-- Đồng bộ tới RP và downstream service.
-- Giữ audit và dữ liệu theo retention policy.
-- Không xóa lịch sử nghiệp vụ nếu cần giữ theo quy định.
-- Xác minh không còn account shadow hoặc service credential bị bỏ quên.
+- Revoke tenant-level memberships/roles.
+- Invalidate sessions and refresh tokens according to policy.
+- Handle API keys, passkeys, devices, and external identity links.
+- Synchronize to RPs and downstream services.
+- Retain audit logs and data per retention policy.
+- Do not delete business history if regulatory retention requires keeping it.
+- Verify no shadow accounts or forgotten service credentials remain.
 
-### Partial failure
+### Partial Failure
 
-Một service có thể nhận deprovision event trong khi service khác chưa nhận. Cần propagation SLA, retry, dead-letter queue, reconciliation và cơ chế deny nhanh cho thao tác nhạy cảm. Không giả định event bus đảm bảo mọi service cập nhật đồng thời.
+One service may receive a deprovision event while another has not yet received it. Systems need propagation SLAs, retries, dead-letter queues, reconciliation, and fast deny mechanisms for sensitive operations. Never assume an event bus guarantees all services update simultaneously.
 
-## 14. Consistency, cache và revocation
+## 14. Consistency, Caching, and Revocation
 
-Distributed identity có thể sai lệch tạm thời nếu token, membership hoặc account state được cache ở nhiều node.
+Distributed identity can experience temporary inconsistency if tokens, memberships, or account states are cached across multiple nodes.
 
-### Các loại trạng thái
+### Types of State
 
-- Token validity và revocation.
-- Account active/suspended/deprovisioned.
-- Tenant membership và role.
-- Workload identity và certificate status.
-- Federation metadata và signing key.
-- Delegation grant và consent.
+- Token validity and revocation.
+- Account active/suspended/deprovisioned status.
+- Tenant membership and roles.
+- Workload identity and certificate status.
+- Federation metadata and signing keys.
+- Delegation grants and consent.
 
-### Cache trade-off
+### Cache Trade-offs
 
-Cache giảm latency và dependency, nhưng làm chậm hiệu lực thay đổi. Cần định nghĩa:
+Caching reduces latency and dependencies, but delays the effect of changes. Systems must define:
 
-- TTL theo loại dữ liệu và mức nhạy cảm.
-- Event invalidation khi có thay đổi.
-- Version hoặc epoch để nhận diện state mới.
-- Fail-open/fail-closed khi identity provider không khả dụng.
-- Reconciliation để phát hiện consumer bị lệch.
-- Cơ chế deny khẩn cấp khi account hoặc workload bị compromise.
+- TTL by data type and sensitivity level.
+- Event invalidation upon changes.
+- Version or epoch to recognize newer state.
+- Fail-open/fail-closed behavior when the identity provider is unavailable.
+- Reconciliation to detect drifted consumers.
+- Emergency deny mechanisms when an account or workload is compromised.
 
-Không dùng một TTL chung cho mọi identity data. Membership có thể thay đổi ít thường xuyên hơn session revocation; certificate compromise cần containment nhanh hơn cache thông thường.
+Do not use a single uniform TTL for all identity data. Memberships may change less frequently than session revocations; certificate compromise requires faster containment than routine caching.
 
-### Token đã phát hành
+### Already-Issued Tokens
 
-JWT access token có thể được xác minh offline tới exp nếu API không kiểm tra trạng thái online. Deprovisioning user hoặc revoke grant không tự động làm JWT đã phát hành mất hiệu lực ở mọi resource server.
+JWT access tokens can be verified offline until `exp` if APIs do not check online status. Deprovisioning a user or revoking a grant does not automatically invalidate already-issued JWTs at every resource server.
 
-Các lựa chọn:
+Options include:
 
-- Access token TTL ngắn.
-- Introspection hoặc online status check.
-- Denylist theo jti/session reference.
+- Short access token TTLs.
+- Introspection or online status checks.
+- Denylists by `jti`/session reference.
 - Subject/client version.
 - Event-driven cache invalidation.
-- Sender-constrained token.
-- Revoke refresh token family để ngăn cấp token mới.
+- Sender-constrained tokens.
+- Revoking the refresh token family to prevent issuing new tokens.
 
-Phải mô tả rõ revocation SLA thực tế. Không tuyên bố revoke tức thời nếu API chỉ xác minh chữ ký cục bộ.
+The actual revocation SLA must be clearly stated. Never claim immediate revocation if APIs only verify signatures locally.
 
-## 15. Tenant isolation và cross-domain mapping
+## 15. Tenant Isolation and Cross-Domain Mapping
 
-Trong SaaS hoặc hệ thống nhiều tổ chức, cùng một người có thể có membership ở nhiều tenant. Một external identity có thể map tới local subject nhưng quyền và dữ liệu vẫn phải phân tách.
+In SaaS or multi-organization systems, the same person may hold memberships in multiple tenants. One external identity may map to a local subject, yet permissions and data must still remain isolated.
 
-### Nguyên tắc
+### Principles
 
-- Tenant là namespace/policy boundary, không chỉ là filter do client gửi.
-- Token phải có tenant context được issuer tin cậy phát hành hoặc server xác định từ membership.
-- API kiểm tra resource thuộc tenant được phép.
-- Không dùng email domain để tự động cấp quyền tenant.
-- Identity linking phải xác định tenant scope.
-- Federation mapping không tự cấp membership.
-- Admin của tenant A không được thay đổi identity/role ở tenant B nếu không có quyền cross-tenant riêng.
-- Audit cần ghi tenant và principal context.
+- A tenant is a namespace/policy boundary, not merely a client-supplied filter.
+- Tokens must carry tenant context issued by a trusted issuer or determined server-side from membership.
+- APIs verify that resources belong to the permitted tenant.
+- Do not use email domains to automatically grant tenant permissions.
+- Identity linking must specify tenant scope.
+- Federation mapping does not automatically grant membership.
+- An admin of tenant A must not modify identities/roles in tenant B without explicit cross-tenant permissions.
+- Audit logs must record tenant and principal context.
 
-### Ví dụ
+### Example
 
-Một giảng viên có tài khoản tại hai trường. Subject của IdP có thể giống nhau hoặc khác nhau tùy hệ thống, nhưng Learning Platform cần biểu diễn membership riêng cho University A và University B. Quyền xem bảng điểm ở tenant A không tự mở quyền xem bảng điểm ở tenant B.
+An instructor has accounts at two universities. The IdP subject may be identical or different depending on the system, but the Learning Platform must represent separate memberships for University A and University B. Permission to view transcripts in tenant A does not automatically grant permission to view transcripts in tenant B.
 
-## 16. Threat model và lỗi phổ biến
+## 16. Threat Model and Common Pitfalls
 
-| Rủi ro | Cách xảy ra | Biện pháp |
+| Risk | How It Happens | Mitigation |
 | --- | --- | --- |
-| **Issuer confusion** | Token từ issuer không mong đợi được chấp nhận. | Allowlist issuer chính xác và trust configuration theo environment. |
-| **Subject collision** | Cùng sub/email từ hai IdP bị coi là cùng user. | Namespace subject theo issuer và linking có xác minh. |
-| **Audience confusion** | Token dành cho API A được dùng ở API B. | Audience validation tại mỗi resource server. |
-| **Identity spoofing header** | Caller tự gửi X-User/X-Principal để mạo danh. | Header sanitization và authenticated proxy hop. |
-| **Confused deputy** | Service có quyền rộng hành động thay caller thiếu quyền. | Actor/subject separation, delegation và resource authorization. |
-| **Tenant confusion** | Tenant ID do client khai được tin trực tiếp. | Tenant mapping server-side và resource ownership checks. |
-| **Privilege escalation** | Claim role/group từ issuer ngoài được map quá rộng. | Attribute mapping theo issuer và least privilege. |
-| **Stale identity cache** | User đã bị suspend nhưng node vẫn dùng state cũ. | Versioning, invalidation, TTL và emergency deny. |
-| **Token replay/theft** | Bearer token bị dùng lại từ nơi khác. | TTL, audience, revocation, mTLS/DPoP binding khi phù hợp. |
-| **Delegation chain abuse** | Actor truyền tiếp quyền vượt quá phạm vi ban đầu. | Giới hạn scope, audience, depth và expiry. |
-| **Event spoofing** | Consumer tin event không xác thực. | Broker ACL, producer identity, signature và schema validation. |
-| **Out-of-order provisioning** | Event cũ ghi đè trạng thái mới. | Version monotonic, idempotency và reconciliation. |
-| **Over-sharing attributes** | Identity context chứa dữ liệu cá nhân không cần thiết. | Data minimization, claim allowlist và privacy policy. |
-| **Federation key compromise** | Signing key IdP bị lộ. | Key rotation, trust suspension, token/session response và incident runbook. |
-| **Shadow identity** | Account hoặc credential còn tồn tại sau deprovisioning. | Inventory, periodic reconciliation và deprovision checks. |
+| **Issuer confusion** | A token from an unexpected issuer is accepted. | Exact issuer allowlist and per-environment trust configuration. |
+| **Subject collision** | Identical `sub`/email from two IdPs treated as the same user. | Namespace subjects by issuer and use verified linking. |
+| **Audience confusion** | A token intended for API A is used at API B. | Audience validation at every resource server. |
+| **Identity spoofing header** | Caller sends `X-User`/`X-Principal` to impersonate. | Header sanitization and authenticated proxy hops. |
+| **Confused deputy** | Broadly privileged service acts on behalf of an under-privileged caller. | Actor/subject separation, delegation, and resource authorization. |
+| **Tenant confusion** | Client-asserted tenant ID is trusted directly. | Server-side tenant mapping and resource ownership checks. |
+| **Privilege escalation** | Role/group claims from an external issuer are mapped too broadly. | Per-issuer attribute mapping and least privilege. |
+| **Stale identity cache** | User is suspended but node still uses old state. | Versioning, invalidation, TTLs, and emergency deny. |
+| **Token replay/theft** | Bearer token is reused from elsewhere. | TTL, audience, revocation, and mTLS/DPoP binding when appropriate. |
+| **Delegation chain abuse** | Actor forwards permissions beyond the initial scope. | Limit scope, audience, depth, and expiry. |
+| **Event spoofing** | Consumer trusts unauthenticated events. | Broker ACLs, producer identity, signatures, and schema validation. |
+| **Out-of-order provisioning** | Old event overwrites newer state. | Monotonic versions, idempotency, and reconciliation. |
+| **Over-sharing attributes** | Identity context contains unnecessary personal data. | Data minimization, claim allowlists, and privacy policies. |
+| **Federation key compromise** | IdP signing key is leaked. | Key rotation, trust suspension, token/session response, and incident runbook. |
+| **Shadow identity** | Account or credential persists after deprovisioning. | Inventory, periodic reconciliation, and deprovision checks. |
 
-## 17. Privacy và data minimization trong identity propagation
+## 17. Privacy and Data Minimization in Identity Propagation
 
-Identity context có thể chứa dữ liệu cá nhân như email, tên, nhóm, vai trò, tổ chức, thiết bị hoặc authentication history. Truyền toàn bộ dữ liệu tới mọi service làm tăng rủi ro và khó kiểm soát.
+Identity context can contain personal data such as email, name, groups, roles, organization, device, or authentication history. Propagating all data to every service increases risk and complicates control.
 
-### Nguyên tắc
+### Principles
 
-- Chỉ truyền claim cần cho downstream decision.
-- Ưu tiên opaque subject reference thay vì email khi service không cần email.
-- Dùng audience hẹp để token không bị chia sẻ rộng.
-- Không đưa credential, OTP, session cookie hoặc private key vào event.
-- Đặt retention cho identity logs và event.
-- Pseudonymize identifier trong analytics khi phù hợp.
-- Giới hạn quyền đọc audit và telemetry.
-- Có quy trình xử lý access request, correction và deletion theo policy.
+- Propagate only claims required for downstream decisions.
+- Prefer opaque subject references over email when the service does not need email.
+- Use narrow audiences so tokens are not shared broadly.
+- Do not place credentials, OTPs, session cookies, or private keys in events.
+- Set retention policies for identity logs and events.
+- Pseudonymize identifiers in analytics where appropriate.
+- Restrict read access to audit logs and telemetry.
+- Maintain workflows for access requests, correction, and deletion per policy.
 
-### Token không phải profile người dùng
+### A Token is Not a User Profile
 
-Access token nên chứa context cần cho authorization, không phải bản sao toàn bộ user profile. Nếu service cần thêm dữ liệu, dùng API phù hợp với authorization riêng thay vì nhồi thêm claim nhạy cảm vào token.
+Access tokens should carry the context needed for authorization, not a copy of the entire user profile. If a service needs additional data, use an appropriate API with separate authorization instead of stuffing sensitive claims into the token.
 
-## 18. Ví dụ thực tế: Learning Platform
+## 18. Real-World Example: Learning Platform
 
-Learning Platform phục vụ nhiều trường đại học và có các service Portal, Enrollment, Billing, Transcript và Notification.
+The Learning Platform serves multiple universities and includes Portal, Enrollment, Billing, Transcript, and Notification services.
 
-### Đăng nhập và liên kết identity
+### Login and Identity Linking
 
-1. Học viên đăng nhập qua IdP của trường.
-2. Learning Portal xác minh issuer, signature, audience, nonce và thời hạn.
-3. Portal liên kết external subject với local subject bằng quy trình đã xác minh.
-4. Tenant membership được lấy từ nguồn provisioning tin cậy.
-5. Portal tạo session và lưu authentication context phù hợp.
+1. The learner logs in via their school's IdP.
+2. The Learning Portal verifies issuer, signature, audience, nonce, and expiration.
+3. The Portal links the external subject to a local subject using a verified workflow.
+4. Tenant membership is obtained from a trusted provisioning source.
+5. The Portal creates a session and stores the appropriate authentication context.
 
-### Ghi danh khóa học
+### Course Enrollment
 
-1. Portal nhận request của học viên và xác định subject/tenant.
-2. Portal gọi Enrollment API với token audience đúng service.
-3. Enrollment API xác minh token, actor, subject, scope và tenant.
-4. Enrollment API kiểm tra membership và trạng thái khóa học.
-5. Nếu cần kiểm tra Billing, Enrollment đổi token hoặc dùng service identity theo policy.
-6. Billing API kiểm tra quyền truy vấn khoản phí thuộc đúng tenant.
-7. Kết quả được trả về; correlation ID liên kết audit qua các hop.
+1. The Portal receives the learner's request and identifies the subject/tenant.
+2. The Portal calls the Enrollment API with a token whose audience matches that service.
+3. The Enrollment API verifies the token, actor, subject, scope, and tenant.
+4. The Enrollment API checks membership and course status.
+5. If Billing needs to be checked, Enrollment exchanges the token or uses its service identity according to policy.
+6. The Billing API verifies permission to query fees for the exact tenant.
+7. The result is returned; correlation IDs link audit logs across hops.
 
-### Học viên rời trường
+### Learner Leaves the School
 
-1. Directory/SCIM source phát deprovision event có version.
-2. Identity service cập nhật membership và trạng thái theo policy.
-3. Session/refresh token được revoke hoặc giới hạn.
-4. Enrollment và Transcript nhận event; cache được invalidate.
-5. Billing giữ dữ liệu giao dịch theo retention nhưng từ chối truy cập mới không còn quyền.
-6. Reconciliation phát hiện service nào chưa nhận event.
-7. Audit ghi actor, source, version và kết quả từng consumer.
+1. The Directory/SCIM source emits a versioned deprovision event.
+2. The Identity service updates membership and status per policy.
+3. Sessions/refresh tokens are revoked or restricted.
+4. Enrollment and Transcript receive the event; caches are invalidated.
+5. Billing retains transaction records per retention policy but denies new unauthorized access.
+6. Reconciliation detects any service that missed the event.
+7. Audit logs record actor, source, version, and per-consumer results.
 
-### Một service bị compromise
+### A Service is Compromised
 
-Nếu Notification Worker bị compromise, workload identity của nó bị revoke. Các service khác từ chối kết nối/token của principal đó. Notification Worker không thể dùng identity này để đọc Transcript hoặc thực hiện Billing action vì authorization policy phân tách theo service/action/resource.
+If the Notification Worker is compromised, its workload identity is revoked. Other services reject connections/tokens from that principal. The Notification Worker cannot use this identity to read Transcripts or perform Billing actions because authorization policies isolate permissions by service, action, and resource.
 
-## 19. Kiểm thử distributed identity
+## 19. Testing Distributed Identity
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 | --- | --- | --- |
-| Issuer đúng | Dùng token từ issuer được cấu hình. | Token được xác minh theo profile. |
-| Issuer giả | Dùng token ký bởi key ngoài trust set. | Resource server từ chối. |
-| Subject collision | Dùng cùng sub từ hai issuer. | Hai identity được phân biệt theo issuer namespace. |
-| Identity link trùng | Link external subject đã thuộc local account khác. | Bị từ chối hoặc yêu cầu quy trình merge có xác minh. |
-| Email thay đổi | Đổi email nhưng giữ external subject. | Identity link không bị chuyển sang người khác. |
-| Audience sai | Dùng token của API A ở API B. | API B từ chối. |
-| Actor/subject mismatch | Actor service hợp lệ nhưng subject không được phép. | Authorization từ chối. |
-| Confused deputy | Caller yêu cầu service có quyền rộng đọc tenant khác. | Tenant/resource policy từ chối. |
-| Header spoofing | Gửi X-User/X-Principal giả tới gateway/backend. | Header bị xóa/ghi đè; principal không bị giả mạo. |
-| Gateway bypass | Gọi backend trực tiếp bỏ qua gateway. | Network/authentication policy chặn nếu kiến trúc yêu cầu. |
-| Federation attribute abuse | IdP gửi role/group ngoài mapping. | Claim không được nâng thành quyền nội bộ. |
-| Token exchange audience | Đổi token cho downstream API được phép. | Token mới có audience và scope đúng. |
-| Token exchange escalation | Yêu cầu scope vượt quyền subject/actor. | Authorization Server từ chối hoặc cấp quyền hẹp. |
-| Delegation chain depth | Tạo chuỗi actor vượt giới hạn. | Request bị từ chối theo policy. |
-| Workload identity mismatch | Pod/service account ngoài allowlist xin token. | Broker/AS không cấp token. |
-| mTLS peer identity | Kết nối bằng workload certificate hợp lệ và không hợp lệ. | Chỉ principal được tin cậy hoàn tất handshake. |
-| Event producer spoofing | Gửi event từ producer không được phép. | Consumer từ chối hoặc cách ly event. |
-| Duplicate event | Gửi cùng event ID nhiều lần. | Consumer idempotent; side effect chỉ xảy ra một lần. |
-| Out-of-order event | Gửi version cũ sau version mới. | State mới không bị ghi đè. |
-| Deprovision propagation | Suspend user rồi gọi API ở nhiều node. | Quyền bị thu hồi trong SLA đã định nghĩa. |
-| Stale cache | Giữ cache membership cũ trong test. | Invalidation/version/TTL đưa state về đúng trong SLA. |
-| IdP outage | Ngắt IdP khi request mới đến. | Không tạo identity mới thiếu bằng chứng; hành vi với session hiện có theo policy. |
-| Revocation outage | Làm introspection/status service không khả dụng. | Fail policy rõ theo risk; không âm thầm bỏ kiểm tra. |
-| Multi-tenant access | User thuộc tenant A truy cập resource tenant B. | API từ chối nếu không có membership/quyền riêng. |
-| Privacy review | Kiểm tra token/event/log. | Không có secret hoặc claim cá nhân không cần thiết. |
-| Key rotation | Thay signing key hoặc federation metadata. | Key mới được chấp nhận đúng lúc; key cũ retire theo overlap policy. |
+| Valid issuer | Use a token from a configured issuer. | Token is verified per profile. |
+| Fake issuer | Use a token signed by a key outside the trust set. | Resource server rejects it. |
+| Subject collision | Use the same `sub` from two issuers. | Both identities are distinguished by issuer namespace. |
+| Duplicate identity link | Link an external subject already belonging to another local account. | Rejected or requires a verified merge workflow. |
+| Email changed | Change email while keeping the external subject. | Identity link is not transferred to someone else. |
+| Wrong audience | Use API A's token at API B. | API B rejects it. |
+| Actor/subject mismatch | Valid actor service but unauthorized subject. | Authorization denies it. |
+| Confused deputy | Caller asks a broadly privileged service to read another tenant. | Tenant/resource policy denies it. |
+| Header spoofing | Send fake `X-User`/`X-Principal` to gateway/backend. | Headers are stripped/overwritten; principal is not spoofed. |
+| Gateway bypass | Call backend directly bypassing gateway. | Network/authentication policy blocks it if architecture requires. |
+| Federation attribute abuse | IdP sends unmapped role/group. | Claim is not elevated into internal permissions. |
+| Token exchange audience | Exchange token for an allowed downstream API. | New token has the exact audience and scope. |
+| Token exchange escalation | Request scope exceeding subject/actor permissions. | Authorization Server denies or issues narrowed permissions. |
+| Delegation chain depth | Create an actor chain exceeding limits. | Request is denied per policy. |
+| Workload identity mismatch | Pod/service account outside allowlist requests token. | Broker/AS does not issue token. |
+| mTLS peer identity | Connect with valid and invalid workload certificates. | Only trusted principals complete the handshake. |
+| Event producer spoofing | Send event from an unauthorized producer. | Consumer rejects or quarantines the event. |
+| Duplicate event | Send the same event ID multiple times. | Consumer is idempotent; side effects happen only once. |
+| Out-of-order event | Send an older version after a newer version. | Newer state is not overwritten. |
+| Deprovision propagation | Suspend user then call APIs across multiple nodes. | Permissions are revoked within the defined SLA. |
+| Stale cache | Retain old membership cache in test. | Invalidation/version/TTL brings state to correct value within SLA. |
+| IdP outage | Disconnect IdP while new requests arrive. | No new identities created without evidence; existing sessions behave per policy. |
+| Revocation outage | Make introspection/status service unavailable. | Clear risk-based fail policy; checks are not silently skipped. |
+| Multi-tenant access | User in tenant A accesses tenant B resources. | API denies unless separate membership/permission exists. |
+| Privacy review | Inspect tokens/events/logs. | No secrets or unnecessary personal claims present. |
+| Key rotation | Rotate signing keys or federation metadata. | New key accepted on time; old key retired per overlap policy. |
 
-## 20. Checklist thiết kế distributed identity
+## 20. Distributed Identity Design Checklist
 
-- [ ] Đã định nghĩa principal types: user, workload, client, tenant và partner.
-- [ ] Subject được namespace theo issuer/trust domain.
-- [ ] Không dùng email hoặc display name làm identity key duy nhất.
-- [ ] Trust domain, issuer, audience và token profile được cấu hình rõ.
-- [ ] Identity linking yêu cầu proof phù hợp và có audit.
-- [ ] Tách subject, actor, client/workload và issuer.
-- [ ] Delegation có audience, scope, expiry và chain depth giới hạn.
-- [ ] Mỗi resource server xác minh token tại trust boundary của mình.
-- [ ] Không forward bearer token tới downstream API sai audience.
-- [ ] Gateway header được sanitize và chỉ tin từ proxy đã xác thực.
-- [ ] Workload identity riêng theo service/environment khi cần.
-- [ ] Event envelope không chứa credential hoặc token; producer được xác minh.
-- [ ] Provisioning có version, idempotency, retry và reconciliation.
-- [ ] Deprovisioning xử lý session, refresh token, membership, API key và external links.
-- [ ] Cache có TTL/invalidation theo mức nhạy cảm.
-- [ ] Revocation SLA và fail-open/fail-closed được định nghĩa.
-- [ ] Tenant/resource authorization được kiểm tra server-side.
-- [ ] Claim được tối thiểu hóa theo privacy policy.
-- [ ] Audit correlation qua nhiều hop nhưng không log secret.
-- [ ] Có runbook khi IdP, CA, signing key, broker hoặc workload identity bị compromise.
-- [ ] Có test issuer/subject collision, audience, delegation, tenant isolation, event ordering và outage.
+- [ ] Principal types defined: user, workload, client, tenant, and partner.
+- [ ] Subjects namespaced by issuer/trust domain.
+- [ ] Email or display name never used as the sole identity key.
+- [ ] Trust domains, issuers, audiences, and token profiles explicitly configured.
+- [ ] Identity linking requires appropriate proof and is audited.
+- [ ] Subject, actor, client/workload, and issuer separated.
+- [ ] Delegation has bounded audience, scope, expiry, and chain depth.
+- [ ] Each resource server verifies tokens at its own trust boundary.
+- [ ] Bearer tokens are not forwarded to downstream APIs with the wrong audience.
+- [ ] Gateway headers are sanitized and trusted only from authenticated proxies.
+- [ ] Separate workload identities per service/environment where needed.
+- [ ] Event envelopes contain no credentials or tokens; producers are verified.
+- [ ] Provisioning includes versioning, idempotency, retries, and reconciliation.
+- [ ] Deprovisioning handles sessions, refresh tokens, memberships, API keys, and external links.
+- [ ] Caches have TTLs/invalidation aligned with sensitivity.
+- [ ] Revocation SLA and fail-open/fail-closed behavior are defined.
+- [ ] Tenant/resource authorization is enforced server-side.
+- [ ] Claims are minimized according to privacy policy.
+- [ ] Audit correlation spans hops without logging secrets.
+- [ ] Runbooks exist for compromised IdP, CA, signing keys, brokers, or workload identities.
+- [ ] Tests cover issuer/subject collision, audience, delegation, tenant isolation, event ordering, and outages.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-**Câu 1.** Distributed identity là gì?
+**Question 1.** What is distributed identity?
 
-**Đáp án:** Là cách biểu diễn, xác minh, liên kết và truyền danh tính qua nhiều service, ứng dụng, trust domain và tổ chức trong hệ thống phân tán.
+**Answer:** It is the way identity is represented, verified, linked, and propagated across multiple services, applications, trust domains, and organizations in a distributed system.
 
-**Câu 2.** Vì sao subject cần được namespace theo issuer?
+**Question 2.** Why must subjects be namespaced by issuer?
 
-**Đáp án:** Vì cùng một subject string từ hai IdP có thể đại diện cho hai người khác nhau. Issuer xác định namespace mà subject thuộc về.
+**Answer:** Because the same subject string from two IdPs can represent two different people. The issuer defines the namespace to which the subject belongs.
 
-**Câu 3.** Federation có tự cấp quyền nội bộ cho user không?
+**Question 3.** Does federation automatically grant internal permissions to a user?
 
-**Đáp án:** Không. Federation thiết lập trust về issuer và bằng chứng/thuộc tính; resource owner vẫn phải ánh xạ claim và quyết định authorization.
+**Answer:** No. Federation establishes trust in the issuer and evidence/attributes; the resource owner must still map claims and make authorization decisions.
 
-**Câu 4.** Vì sao không nên dùng email làm khóa identity duy nhất?
+**Question 4.** Why should email not be used as the sole identity key?
 
-**Đáp án:** Email có thể đổi, tái sử dụng hoặc có alias. Dùng issuer + subject ổn định và identity-linking có xác minh giúp tránh liên kết nhầm.
+**Answer:** Emails can change, be reused, or have aliases. Using a stable issuer + subject and verified identity linking prevents mislinking.
 
-**Câu 5.** Subject và actor khác nhau thế nào?
+**Question 5.** How do subject and actor differ?
 
-**Đáp án:** Subject là chủ thể mà request hoặc quyền đang đại diện; actor là principal thực hiện hành động. Service có thể là actor thay mặt một user subject.
+**Answer:** The subject is the entity the request or permissions represent; the actor is the principal performing the action. A service can act as an actor on behalf of a user subject.
 
-**Câu 6.** Vì sao token cần audience?
+**Question 6.** Why do tokens need an audience?
 
-**Đáp án:** Audience giới hạn resource server được phép nhận token, ngăn token dành cho API này bị dùng ở API khác.
+**Answer:** Audience restricts which resource servers are permitted to accept the token, preventing a token meant for one API from being used at another API.
 
-**Câu 7.** Khi gateway terminate mTLS, backend có tự biết client gốc không?
+**Question 7.** When a gateway terminates mTLS, does the backend automatically know the original client?
 
-**Đáp án:** Không. Backend xác thực gateway ở hop nội bộ. Client gốc chỉ được tin nếu gateway truyền identity đã xác minh qua cơ chế integrity-protected và backend chặn bypass.
+**Answer:** No. The backend authenticates the gateway on the internal hop. The original client should only be trusted if the gateway propagates the verified identity via an integrity-protected mechanism and the backend blocks bypasses.
 
-**Câu 8.** Làm sao ngăn confused deputy trong service có quyền rộng?
+**Question 8.** How do you prevent confused deputy in a broadly privileged service?
 
-**Đáp án:** Giữ actor/subject rõ, ràng buộc tenant/resource, giới hạn scope/audience và kiểm tra authorization theo caller thay vì dùng quyền service một cách mù quáng.
+**Answer:** Keep actor/subject distinct, bind tenant/resource, limit scope/audience, and enforce authorization based on the caller rather than blindly using the service's own privileges.
 
-**Câu 9.** Vì sao deprovision event cần version và reconciliation?
+**Question 9.** Why do deprovision events need versioning and reconciliation?
 
-**Đáp án:** Event có thể trùng hoặc tới sai thứ tự, consumer có thể lỗi hoặc offline. Version/idempotency ngăn state cũ ghi đè; reconciliation tìm service chưa đồng bộ.
+**Answer:** Events can be duplicated or arrive out of order, and consumers can fail or go offline. Versioning/idempotency prevents old state from overwriting new state; reconciliation finds unsynchronized services.
 
-**Câu 10.** Nếu JWT đã phát hành còn hạn nhưng user vừa bị deprovision, mọi API có tự từ chối ngay không?
+**Question 10.** If an issued JWT is still unexpired when a user is deprovisioned, will every API reject it immediately?
 
-**Đáp án:** Không nhất thiết. API chỉ xác minh chữ ký offline có thể tiếp tục chấp nhận tới exp. Cần TTL ngắn, introspection, denylist, version hoặc event invalidation và công bố revocation SLA.
+**Answer:** Not necessarily. APIs that verify signatures offline may continue accepting it until `exp`. Short TTLs, introspection, denylists, versioning, or event invalidation are needed, along with publishing the revocation SLA.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Distributed identity** là mô hình danh tính xuyên suốt nhiều service và trust domain. Hệ thống cần phân biệt user subject, workload/client actor, issuer, audience, tenant và delegation; không coi username/email hoặc một header do caller gửi là bằng chứng danh tính. Federation và identity linking cần namespace, trust configuration và quy trình xác minh rõ ràng.
+**Distributed identity** is the identity model spanning multiple services and trust domains. Systems must distinguish user subject, workload/client actor, issuer, audience, tenant, and delegation; never treat usernames/emails or caller-sent headers as identity proof. Federation and identity linking require clear namespaces, trust configurations, and verification workflows.
 
-Identity context phải được truyền tối thiểu, đúng audience và có integrity qua gateway, service mesh và message broker. Provisioning, deprovisioning, token revocation và cache cần version, retry, reconciliation cùng SLA thực tế. Mỗi resource server vẫn phải kiểm tra authorization theo action, resource và tenant. **Một danh tính chỉ có ý nghĩa khi issuer, subject, actor, trust boundary và quyền được hiểu nhất quán ở mọi nơi sử dụng nó.**
+Identity context must be propagated minimally, with the right audience and integrity across gateways, service meshes, and message brokers. Provisioning, deprovisioning, token revocation, and caching require versioning, retries, reconciliation, and realistic SLAs. Every resource server must still enforce authorization by action, resource, and tenant. **An identity is meaningful only when issuer, subject, actor, trust boundaries, and permissions are understood consistently everywhere it is used.**

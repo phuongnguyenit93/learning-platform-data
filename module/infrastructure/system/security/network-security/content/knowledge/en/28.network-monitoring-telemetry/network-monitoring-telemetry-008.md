@@ -1,37 +1,37 @@
-# Correlation ID xuyên qua nhiều lớp proxy
+# Correlation ID Across Multiple Proxy Layers
 
-## 1. Bài toán: một request, nhiều điểm quan sát
+## 1. The Problem: One Request, Many Observation Points
 
-Trong hệ thống mạng hiện đại, một yêu cầu HTTP có thể đi qua CDN, WAF, load balancer, reverse proxy, ingress controller, API gateway, service mesh rồi mới tới ứng dụng. Mỗi thành phần thường tạo access log riêng và có thể tự sinh một mã định danh cho request. Khi người dùng báo lỗi 504, việc tìm các dòng log thuộc **cùng một luồng xử lý** trở nên khó khăn nếu mỗi lớp sử dụng mã khác nhau.
+In modern network architectures, a single HTTP request can traverse a CDN, WAF, load balancer, reverse proxy, ingress controller, API gateway, and service mesh before reaching the application. Each component typically emits its own access log and may generate its own internal identifier for the request. When a user reports a 504 error, locating the log lines belonging to **the same execution flow** becomes difficult if every layer uses a different identifier.
 
-**Correlation ID** là mã dùng để liên kết các sự kiện, bản ghi log và thao tác phát sinh từ cùng một request hoặc cùng một chuỗi công việc đã được xác định phạm vi. Ví dụ, mọi lớp cùng ghi:
+A **Correlation ID** is an identifier used to link events, log records, and operations originating from the same request or a defined unit of work. For example, every layer logs:
 
 ~~~text
 correlation_id=6f9c3a128ef24cfca6a92fdbe30571ab
 ~~~
 
-Kỹ sư vận hành có thể tìm mã này ở edge proxy, ingress, gateway và các dịch vụ phía sau để biết request dừng ở đâu, lớp nào trả lỗi, upstream nào bị chậm và có retry hay không. Đây là một kỹ thuật cơ bản trong **giám sát mạng và telemetry**, hỗ trợ phân tích lưu lượng, phát hiện bất thường, điều tra sự cố bảo mật và xác định nguyên nhân lỗi xuyên nhiều lớp phòng vệ.
+Operations engineers can search for this ID across the edge proxy, ingress, gateway, and downstream services to see where the request stalled, which layer returned an error, which upstream slowed down, and whether retries occurred. This is a foundational technique in **network monitoring and telemetry**, supporting traffic analysis, anomaly detection, security incident investigation, and root-cause isolation across multiple defense layers.
 
-Sau bài này, người học cần phân biệt correlation ID với trace ID, thiết lập chính sách cấp phát và truyền mã qua các proxy, gắn mã vào log ứng dụng, kiểm tra tính liên tục của mã và xử lý đúng các ranh giới tin cậy.
+After this lesson, learners should be able to distinguish correlation IDs from trace IDs, establish issuance and propagation policies across proxies, attach the ID to application logs, verify ID continuity end to end, and enforce trust boundaries properly.
 
-## 2. Phân biệt các mã định danh thường gặp
+## 2. Distinguishing Common Identifiers
 
-| Mã | Phạm vi thường dùng | Có giữ nguyên qua nhiều hop không? | Mục đích |
+| Identifier | Typical Scope | Preserved Across Hops? | Purpose |
 | --- | --- | --- | --- |
-| **Correlation ID / X-Request-ID** | Một request hoặc giao dịch được quy ước | Có, trong phạm vi đã chọn | Tìm tất cả log có liên quan |
-| **Trace ID** | Một distributed trace | Có, xuyên các span thuộc trace | Nối các span và xem đường đi, độ trễ |
-| **Span ID** | Một thao tác/span | Không; mỗi span có ID riêng | Phân biệt từng bước trong trace |
-| **Proxy request ID** | Một request do một proxy nhìn thấy | Chưa chắc; có proxy tự sinh ID mới | Tra cứu log nội bộ của proxy |
-| **Business/Workflow ID** | Đơn hàng, job hoặc workflow dài hạn | Có thể tồn tại qua nhiều request | Liên kết vòng đời nghiệp vụ |
-| **Connection ID / địa chỉ IP** | Kết nối mạng hoặc điểm cuối | Không ổn định giữa các proxy | Chẩn đoán kết nối, định tuyến |
+| **Correlation ID / X-Request-ID** | One defined request or transaction | Yes, within chosen scope | Locate all related logs |
+| **Trace ID** | One distributed trace | Yes, across spans in the trace | Connect spans and inspect path/latency |
+| **Span ID** | One operation/span | No; each span gets its own ID | Distinguish individual steps inside a trace |
+| **Proxy request ID** | One request as seen by a single proxy | Not guaranteed; proxies often generate fresh IDs | Search that proxy's local logs |
+| **Business/Workflow ID** | Order, job, or long-running workflow | Can span multiple requests | Correlate business lifecycle events |
+| **Connection ID / IP address** | Network connection or endpoint | Unstable across proxies | Network connectivity diagnostics, routing |
 
-**X-Request-ID** là tên header phổ biến để mang correlation ID, nhưng không có chuẩn duy nhất bắt buộc mọi proxy phải tự động truyền header này. Ngược lại, **traceparent** và **tracestate** thuộc chuẩn W3C Trace Context, phục vụ distributed tracing. Một hệ thống có thể sử dụng cả hai, miễn là mô tả rõ vai trò của từng mã.
+**X-Request-ID** is a widely used header name for carrying a correlation ID, though no universal standard forces every proxy to forward it automatically. By contrast, **traceparent** and **tracestate** belong to the W3C Trace Context specification for distributed tracing. A system can use both, provided each identifier's role is explicitly documented.
 
-Đặc biệt, một client connection có thể chứa nhiều HTTP/2 stream, proxy có thể mở kết nối mới đến upstream, và NAT thay đổi địa chỉ quan sát được. Vì vậy, IP, port hoặc TCP connection không thể thay thế correlation ID.
+In particular, one client connection may carry many HTTP/2 streams, proxies open separate connections to upstreams, and NAT rewrites observed addresses. Consequently, IPs, ports, or TCP connections cannot substitute for a correlation ID.
 
-## 3. Đường đi của một request qua nhiều proxy
+## 3. Path of a Request Through Multiple Proxies
 
-Giả sử hệ thống tiếp nhận yêu cầu tạo đơn hàng:
+Suppose the system receives an order creation request:
 
 ~~~mermaid
 sequenceDiagram
@@ -43,33 +43,33 @@ sequenceDiagram
     participant A as Order Service
     participant B as Payment Service
     U->>E: POST /orders
-    Note over E: Cấp correlation ID C
+    Note over E: Assign correlation ID C
     E->>I: X-Request-ID: C
     I->>G: X-Request-ID: C
     G->>A: X-Request-ID: C
     A->>B: X-Request-ID: C
-    B-->>A: Kết quả thanh toán
-    A-->>G: Kết quả tạo đơn
+    B-->>A: Payment result
+    A-->>G: Order creation result
     G-->>I: HTTP 201
     I-->>E: HTTP 201
     E-->>U: HTTP 201, X-Request-ID: C
 ~~~
 
-Quy ước ở ví dụ này:
+Conventions in this example:
 
-1. **Edge được tin cậy** tạo một mã C mới cho request từ Internet. Header do client tự gửi không được mặc nhiên xem là đáng tin.
-2. Ingress và gateway **giữ nguyên C** trong khi chuyển tiếp, thay vì thay bằng request ID cục bộ của chính mình.
-3. Ứng dụng ghi C trong log và đưa C vào những lời gọi downstream thuộc cùng request.
-4. Mỗi hop vẫn ghi các dữ liệu riêng như thời gian xử lý, trạng thái upstream, địa chỉ upstream, route và số lần retry.
-5. Edge có thể trả C về client để đội hỗ trợ tra cứu. Nếu yêu cầu bị WAF chặn trước khi tới ingress, chỉ các lớp đã xử lý request mới có log.
+1. **The trusted edge** generates a fresh ID C for requests arriving from the Internet. Headers sent by the client must not be trusted by default.
+2. Ingress and gateway **preserve C** while forwarding, rather than overwriting it with their own local request IDs.
+3. The application logs C and forwards C on downstream calls belonging to the same request.
+4. Each hop still logs its own telemetry such as processing duration, upstream status, upstream address, route, and retry count.
+5. The edge may return C to the client so support teams can look it up. If a request is blocked by the WAF before reaching ingress, only the layers that processed the request will contain logs.
 
-Một lớp proxy có quyền tạo **local_request_id** riêng để quản lý vòng đời request tại lớp đó. Khi ấy, cần log cả local ID lẫn correlation ID chung; không được âm thầm thay mã chung bằng local ID.
+Any proxy layer may still generate its own **local_request_id** to manage local request lifecycle. In that case, log both the local ID and the shared correlation ID; never silently replace the shared ID with the local ID.
 
-## 4. Hợp đồng propagation và ranh giới tin cậy
+## 4. Propagation Contract and Trust Boundaries
 
-### 4.1. Quy ước một header nhất quán
+### 4.1. Standardizing a Canonical Header
 
-Với hệ thống HTTP nội bộ, có thể chọn **X-Request-ID** làm header canonical:
+For internal HTTP services, **X-Request-ID** can serve as the canonical header:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -77,32 +77,32 @@ Host: api.example.com
 X-Request-ID: 6f9c3a128ef24cfca6a92fdbe30571ab
 ~~~
 
-Header HTTP không phân biệt chữ hoa/chữ thường theo tên. Khi HTTP/2 hoặc HTTP/3 biểu diễn tên header dạng chữ thường, **x-request-id** và **X-Request-ID** vẫn có cùng ý nghĩa. Tuy vậy, các sản phẩm proxy có thể dùng tên riêng, ví dụ header request ID do nhà cung cấp CDN tạo. Cần cấu hình ánh xạ rõ ràng tại biên thay vì giả định các tên đó tự động đồng nghĩa.
+HTTP header names are case-insensitive. When HTTP/2 or HTTP/3 lowercases header names, **x-request-id** and **X-Request-ID** retain identical meaning. However, proxy products may use proprietary header names, such as a CDN-generated request ID header. Configure explicit mapping at the boundary rather than assuming different names align automatically.
 
-Một hợp đồng tối thiểu nên xác định: nơi sinh mã, tên header nội bộ, định dạng tối đa, cách xử lý header sai hoặc trùng lặp, proxy nào được phép tin tưởng mã đến, việc chuyển tiếp qua HTTP/gRPC, cách đặt field trong log và chính sách trả mã trong response.
+A minimal propagation contract should specify: where generation happens, the internal header name, format and maximum length, handling of malformed or duplicate headers, which proxies are trusted to supply incoming IDs, HTTP/gRPC forwarding rules, log field naming, and response header policy.
 
-### 4.2. Cấp phát ở điểm vào tin cậy đầu tiên
+### 4.2. Assigning at the First Trusted Entry Point
 
-Một chính sách dễ kiểm soát cho traffic công khai là **tạo correlation ID mới tại edge do tổ chức quản lý** rồi ghi đè X-Request-ID từ Internet. Điều này ngăn client cố tình dùng chung một ID với request khác để làm nhiễu việc truy vết. Có thể sinh ID bằng UUID v4 hoặc 16 byte ngẫu nhiên đủ mạnh; giá trị nên ngắn, không chứa dữ liệu cá nhân và có xác suất trùng rất thấp.
+A straightforward policy for public traffic is **generating a new correlation ID at the organization-managed edge** and overwriting any X-Request-ID arriving from the Internet. This prevents clients from reusing the same ID across requests to confuse tracing. IDs can use UUID v4 or 16 bytes of strong randomness; values should be concise, free of personal data, and have negligible collision probability.
 
-Nếu business yêu cầu nhận mã đối soát do đối tác gửi, hãy giữ giá trị đó trong field riêng, ví dụ **external_correlation_id**, và quy định danh sách nguồn đáng tin trước khi có thể dùng làm mã chung. **Kiểm tra định dạng chỉ giúp giảm rủi ro dữ liệu bẩn, không chứng minh header đến từ nguồn tin cậy.**
+If business requirements call for preserving a partner-supplied reconciliation ID, store it in a separate field such as **external_correlation_id**, and enforce an allowlist of trusted sources before allowing any external value as the internal shared ID. **Format validation only reduces malformed-input risk; it does not prove a header came from a trusted source.**
 
-Ở mỗi điểm biên, cần:
+At every boundary:
 
-- Chỉ chấp nhận một giá trị hợp lệ, giới hạn độ dài và bộ ký tự; xử lý header lặp hoặc quá dài theo chính sách gateway.
-- Ghi đè giá trị không tin cậy trước khi chuyển vào miền nội bộ; không đưa trực tiếp giá trị chưa kiểm tra vào log.
-- Không dùng correlation ID làm token đăng nhập, bằng chứng sở hữu request hay quyền truy cập log.
-- Không nhúng email, số điện thoại, access token, địa chỉ IP hoặc dữ liệu bí mật vào ID.
+- Accept only a single valid value, enforcing length and character-set limits; handle duplicate or oversized headers per gateway policy.
+- Overwrite untrusted incoming values before crossing into the internal domain; never log unvalidated header values verbatim.
+- Never use a correlation ID as a login token, proof of request ownership, or authorization to read logs.
+- Never embed emails, phone numbers, access tokens, IP addresses, or secrets inside an ID.
 
-### 4.3. Truyền xuyên các lớp proxy
+### 4.3. Propagating Across Proxy Layers
 
-Trên đường request đi vào, mỗi reverse proxy phải lấy **correlation ID canonical** từ phía upstream đáng tin cậy, ghi vào access log và truyền cùng giá trị cho hop tiếp theo. Trong đường response, việc trả mã về client cần được xử lý tại gateway/edge theo chính sách; không có bảo đảm client luôn nhận được response header khi kết nối bị hủy.
+Along the inbound path, each reverse proxy extracts the **canonical correlation ID** from its trusted upstream, writes it to its access log, and forwards the exact value to the next hop. On the response path, returning the ID to clients should be controlled at the gateway/edge per policy; clients are not guaranteed to receive response headers if the connection aborts early.
 
-Cần kiểm tra cấu hình thực tế của CDN, WAF, proxy, ingress và mesh vì các lớp này có thể xóa header không được allowlist, đổi tên, ghi đè request ID hoặc không chuyển header khi retry. Header như **X-Forwarded-For**, **Forwarded** và **X-Real-IP** có tác dụng khác: mô tả nguồn kết nối/chuỗi proxy, không dùng để định danh một request.
+Inspect the actual behavior of CDNs, WAFs, proxies, ingresses, and meshes because intermediate layers may strip non-allowlisted headers, rename them, overwrite request IDs, or drop headers during retries. Headers such as **X-Forwarded-For**, **Forwarded**, and **X-Real-IP** serve a different role: describing connection origin/proxy chains, not identifying an individual request.
 
-## 5. Cấu hình NGINX ở hai vai trò khác nhau
+## 5. Configuring NGINX in Two Different Roles
 
-Ví dụ sau minh họa một edge NGINX sở hữu việc cấp phát mã mới. Biến **$request_id** là ID do NGINX sinh cho request tại chính instance đó; vì thế chỉ dùng trực tiếp nó để cấp phát ở edge:
+The example below illustrates an edge NGINX responsible for issuing new IDs. The **$request_id** variable is generated by NGINX for each request at that specific instance; therefore, use it directly for generation only at the edge:
 
 ~~~nginx
 http {
@@ -124,12 +124,12 @@ http {
         access_log /var/log/nginx/edge-access.log edge_json;
 
         location / {
-            # Ghi đè mọi X-Request-ID do client cung cấp.
+            # Overwrite any client-supplied X-Request-ID.
             proxy_set_header X-Request-ID $request_id;
             proxy_set_header Host $host;
             proxy_pass http://trusted_ingress;
 
-            # Tránh trùng header trả về từ upstream.
+            # Avoid duplicate response headers from upstream.
             proxy_hide_header X-Request-ID;
             add_header X-Request-ID $request_id always;
         }
@@ -137,7 +137,7 @@ http {
 }
 ~~~
 
-Ở **proxy nội bộ chỉ nhận traffic từ edge đáng tin cậy**, lấy header đã được cấp phát thay vì sinh lại. Nếu header vắng mặt, ví dụ cấu hình chuyển tiếp bị lỗi, proxy tạo ID dự phòng và phát tín hiệu cảnh báo vì đường propagation đã bị đứt:
+On an **internal proxy receiving traffic only from the trusted edge**, preserve the incoming header instead of regenerating it. If the header is missing—for example due to a misconfigured forwarding hop—the proxy generates a fallback ID and metrics/alerts should highlight the broken propagation path:
 
 ~~~nginx
 http {
@@ -166,13 +166,13 @@ http {
 }
 ~~~
 
-**Điều kiện áp dụng:** snippet nội bộ giả định đường đến ingress đã bị giới hạn ở lớp mạng và edge đã chuẩn hóa header. Cơ chế map chỉ xử lý trường hợp rỗng; nó không xác thực giá trị tùy ý từ một nguồn có thể bypass edge. Với nhiều ingress hoặc nguồn truy cập khác, phải xác minh trust boundary và lọc giá trị trước khi log/chuyển tiếp. Ví dụ cũng chỉ trình bày đường HTTP proxy; một hệ thống production cần bổ sung TLS, timeout, health check và cấu hình phù hợp hạ tầng thực tế.
+**Applicability constraints:** the internal snippet assumes network-level restrictions guarantee traffic reaches ingress only from the edge where headers were already normalized. The map block handles only empty values; it does not sanitize arbitrary input if a source can bypass the edge. With multiple ingresses or entry points, verify trust boundaries and validate values before logging/forwarding. These snippets also illustrate HTTP proxying only; production deployments must add TLS, timeouts, health checks, and infrastructure-appropriate settings.
 
-Đừng dùng **$request_id** riêng của từng NGINX làm correlation ID chung trong mọi access log: như vậy mỗi hop sẽ hiển thị một ID khác nhau dù request vẫn đi qua đầy đủ.
+Never use each NGINX instance's own **$request_id** as the shared correlation ID across all access logs: every hop would log a different ID even for the exact same request.
 
-## 6. Đưa correlation ID vào ứng dụng Java
+## 6. Integrating Correlation IDs into Java Applications
 
-Ở ứng dụng Spring Boot chạy phía sau trusted proxy, một servlet filter có thể lấy mã từ header, kiểm tra định dạng, lưu vào **SLF4J MDC** cho log và dọn sạch sau khi xử lý:
+In a Spring Boot service running behind a trusted proxy, a servlet filter can read the header, validate its format, store it in **SLF4J MDC** for logging, and clear it after request completion:
 
 ~~~java
 import java.io.IOException;
@@ -213,16 +213,16 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
         try {
             filterChain.doFilter(request, response);
         } finally {
-            // Tránh rò MDC sang request khác dùng lại worker thread.
+            // Prevent leaking MDC into another request reusing the worker thread.
             MDC.remove(MDC_KEY);
         }
     }
 }
 ~~~
 
-Filter trên kiểm tra cú pháp và tạo fallback; **chỉ được tin tưởng header đầu vào nếu kết nối đến ứng dụng thực sự đi qua proxy đã xác thực/chuẩn hóa nó**. Nếu ứng dụng bị truy cập trực tiếp từ Internet, chính sách phải đổi sang tự tạo ID mới hoặc dùng biện pháp xác thực nguồn. Cần xử lý header trùng lặp ngay tại gateway thay vì dựa vào hành vi lấy header đầu tiên của servlet container.
+This filter checks syntax and supplies a fallback; **trust the incoming header only if connections to the application genuinely pass through a proxy that authenticated and normalized it**. If the application is reachable directly from the Internet, change policy to always generate a fresh ID or authenticate trusted callers. Duplicate headers should be handled at the gateway rather than relying on servlet-container behavior returning the first header.
 
-Khi ứng dụng gọi service khác qua Spring **RestClient**, interceptor có thể tiếp tục gửi ID đang nằm trong MDC:
+When the application calls downstream services via Spring **RestClient**, an interceptor can propagate the ID held in MDC:
 
 ~~~java
 import org.slf4j.MDC;
@@ -245,27 +245,27 @@ public class HttpClientConfig {
 }
 ~~~
 
-Định dạng log cần xuất MDC key này thành một field có cấu trúc. Ví dụ, trong Logback có thể dùng pattern **%X{correlationId}**; đối với log JSON, nên ghi field **correlation_id** độc lập để công cụ tìm kiếm log lọc chính xác. **MDC không tự truyền qua thread pool, callback bất đồng bộ hay message queue**: các môi trường đó cần cơ chế truyền context phù hợp và dọn context sau khi xử lý. Với WebFlux/reactive, dùng Reactor Context và cơ chế tích hợp tracing thay cho giả định một request luôn chạy trong một thread.
+Log formatting must emit this MDC key as a structured field. For example, Logback patterns can use **%X{correlationId}**; for JSON logging, emit an independent **correlation_id** field so log search tools filter accurately. **MDC does not automatically propagate across thread pools, async callbacks, or message queues**: those contexts require explicit context propagation and cleanup. In WebFlux/reactive stacks, use Reactor Context and native tracing integration rather than assuming one thread per request.
 
-## 7. Kết hợp với W3C Trace Context và OpenTelemetry
+## 7. Combining with W3C Trace Context and OpenTelemetry
 
-Distributed tracing cho phép biết request mất thời gian ở đâu. Với W3C Trace Context, một request có thể mang:
+Distributed tracing reveals where time is spent across a request. Under W3C Trace Context, a request may carry:
 
 ~~~http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~
 
-Trong ví dụ này, chuỗi 32 ký tự hex là **trace ID**, chuỗi 16 ký tự hex là **parent span ID**, còn hai ký tự cuối chứa **trace flags**. Các hop thuộc cùng trace thông thường giữ trace ID và tạo span ID mới khi sinh span; parent span ID trong header thay đổi theo quan hệ cha-con. **tracestate** có thể mang thông tin bổ sung của hệ thống tracing theo đúng đặc tả.
+Here, the 32-hex-character segment is the **trace ID**, the 16-hex-character segment is the **parent span ID**, and the final two characters represent **trace flags**. Hops in the same trace normally preserve the trace ID while generating new span IDs for their own spans; parent span IDs in forwarded headers reflect parent–child relationships. **tracestate** can carry vendor-specific tracing state per specification.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- Correlation ID thường giữ nguyên qua proxy theo hợp đồng logging, ngay cả khi chưa triển khai tracing.
-- Trace ID liên kết các span, có thể nối nhiều công đoạn; các span và sampling được tracing SDK điều phối.
-- Không tùy tiện tự sửa chuỗi **traceparent** bằng phép thay text. Hãy dùng OpenTelemetry SDK, instrumentation và propagator tương thích W3C.
-- Một **correlation_id** và **trace_id** có thể khác nhau; ghi **cả hai** vào log giúp truy vấn từ access log sang trace.
-- Trace context từ nguồn công khai cũng chịu chính sách tin cậy và giới hạn dữ liệu. Không truyền dữ liệu cá nhân hoặc secret qua **baggage**.
+- Correlation IDs typically remain unchanged across proxies per logging contracts, even without distributed tracing deployed.
+- Trace IDs link spans across operations; spans and sampling are orchestrated by tracing SDKs.
+- Never manually rewrite **traceparent** via ad-hoc string manipulation. Use OpenTelemetry SDKs, instrumentation, and W3C-compliant propagators.
+- **correlation_id** and **trace_id** may hold different values; logging **both** enables pivoting seamlessly from access logs to traces.
+- Trace context arriving from public clients is also subject to trust and size policies. Never pass personal data or secrets via **baggage**.
 
-Ví dụ log có cấu trúc từ ba lớp cùng xử lý một request:
+Example structured logs from three layers handling the same request:
 
 ~~~json
 {"service":"edge","correlation_id":"6f9c3a128ef24cfca6a92fdbe30571ab","http_status":504,"upstream":"ingress:8080","duration_ms":30002}
@@ -273,40 +273,40 @@ Ví dụ log có cấu trúc từ ba lớp cùng xử lý một request:
 {"service":"order-service","correlation_id":"6f9c3a128ef24cfca6a92fdbe30571ab","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","operation":"charge-payment","duration_ms":29940,"error":"upstream_timeout"}
 ~~~
 
-Từ đây có thể kết luận giả thuyết ban đầu là request đi qua edge và gateway đến order-service, rồi chờ thanh toán quá lâu. Muốn xác định chính xác nguyên nhân sâu hơn cần log hoặc span từ payment-service và kiểm tra timeout tương ứng; chỉ cùng ID chưa đủ chứng minh thành phần nào là nguyên nhân gốc.
+From these logs, an initial hypothesis is that the request traversed the edge and gateway to order-service, then waited too long for payment processing. Pinpointing the deeper root cause still requires logs or spans from payment-service and checking timeout settings; sharing an ID alone does not prove which component caused the failure.
 
-## 8. Tình huống làm đứt hoặc làm rối correlation
+## 8. Scenarios That Break or Muddle Correlation
 
-| Tình huống | Biểu hiện khi tìm log | Cách xử lý |
+| Scenario | Symptom When Searching Logs | Handling |
 | --- | --- | --- |
-| Proxy tự sinh ID mới | Mỗi lớp có một mã khác nhau | Giữ header canonical; ghi riêng local ID |
-| WAF/CDN chặn sớm | Không có log ở ứng dụng | Tra access/security log tại edge theo thời gian và ID tại edge |
-| Proxy bỏ header | Mất ID sau một hop | Kiểm tra allowlist, request header forwarding, mapping và cấu hình ingress |
-| Retry hoặc failover | Một ID xuất hiện nhiều lần tại một lớp | Ghi **attempt**, upstream, status, timestamp và span cho từng thử lại |
-| HTTP/2 multiplexing | Nhiều request dùng chung kết nối | Liên kết theo request/stream context, không dựa vào connection |
-| CDN cache hit | Edge có log, origin không có | Kiểm tra **cache_status** và phân biệt cache hit với lỗi propagation |
-| Gọi service qua queue | Worker không nhận HTTP header | Gửi correlation ID trong message attributes/metadata |
-| Callback tạo request mới | ID request ban đầu không còn hợp lý | Tạo ID cho request mới, liên kết bằng trace/workflow/causation ID |
-| Client ngắt kết nối | Không nhận response header; có thể thấy 499 tại NGINX | Tra log edge theo thời điểm, route và ID đã cấp phát |
-| Thread pool làm mất MDC | Log ứng dụng thiếu correlation_id | Truyền context qua executor/reactive context và dọn context đúng cách |
+| Proxy generates fresh ID | Every layer logs a different identifier | Preserve canonical header; log local ID separately |
+| WAF/CDN blocks early | No logs in application | Inspect edge access/security logs by timestamp and edge ID |
+| Proxy strips header | ID vanishes after one hop | Inspect allowlists, header forwarding, mappings, ingress configs |
+| Retries or failover | Same ID appears multiple times at one layer | Log **attempt**, upstream, status, timestamp, and per-attempt span |
+| HTTP/2 multiplexing | Multiple requests share one connection | Correlate by request/stream context, not connection |
+| CDN cache hit | Edge logs present, origin has none | Inspect **cache_status** to distinguish cache hits from broken propagation |
+| Service invocation via queue | Worker receives no HTTP headers | Pass correlation ID inside message attributes/metadata |
+| Callback triggers new request | Original request ID no longer fits scope | Generate new request ID; link via trace/workflow/causation ID |
+| Client disconnects early | Client gets no response header; NGINX may log 499 | Search edge logs by time, route, and assigned ID |
+| Thread pool loses MDC | App logs omit correlation_id | Propagate context across executors/reactive contexts and clean up |
 
-**Retry:** giữ ID của request logic gốc để điều tra xuyên suốt; bổ sung số lần thử và ID/span của từng attempt nếu cần phân biệt các lần gọi upstream. Không nên dùng cùng một correlation ID làm khóa duy nhất của từng bản ghi log.
+**Retries:** keep the original logical request's ID for end-to-end tracing; add attempt number and per-attempt ID/span when distinguishing upstream calls. Never rely on correlation ID as a unique primary key for individual log rows.
 
-**Bất đồng bộ:** khi HTTP request đặt một message vào queue, hãy ghi correlation ID vào metadata của message và copy sang log của consumer. Nếu một job chạy nhiều giờ và phát sinh nhiều request mới, hãy quy ước thêm **workflow_id** bền vững và **causation_id** chỉ thông điệp gây ra thông điệp kế tiếp; không ép mọi tác vụ về một request ID không còn đúng phạm vi.
+**Asynchronous workflows:** when an HTTP request enqueues a message, write the correlation ID into message metadata and copy it into consumer logs. If a job runs for hours spawning multiple follow-on requests, also adopt a durable **workflow_id** and **causation_id** pointing to the triggering message rather than stretching one request ID past its meaningful scope.
 
-**Các miền độc lập:** nếu gọi hệ thống bên thứ ba, không được giả định họ giữ X-Request-ID. Ghi mapping giữa mã nội bộ và mã phản hồi của nhà cung cấp trong log, kèm chính sách giới hạn dữ liệu chia sẻ.
+**External domains:** when calling third-party APIs, never assume they preserve X-Request-ID. Log mappings between your internal ID and vendor response IDs while respecting data-sharing boundaries.
 
-## 9. Quy trình điều tra sự cố bằng correlation ID
+## 9. Incident Investigation Workflow Using Correlation ID
 
-Giả sử client nhận lỗi 504 với **X-Request-ID** là **6f9c3a128ef24cfca6a92fdbe30571ab**:
+Suppose a client receives a 504 with **X-Request-ID** equal to **6f9c3a128ef24cfca6a92fdbe30571ab**:
 
-1. **Tìm tại edge:** lọc theo correlation_id, thời điểm, host và route. Đọc HTTP status, upstream address, request time, upstream response time, WAF action và cache status (nếu có).
-2. **Tìm tại ingress/gateway:** kiểm tra cùng ID có xuất hiện không, request được route vào service nào, có retry/failover không và kết quả từng upstream.
-3. **Tìm tại ứng dụng:** dùng correlation_id cùng trace_id để xem operation nào chậm hoặc lỗi; mở distributed trace để xem quan hệ các span.
-4. **Đối chiếu timeline:** dùng timestamp với timezone rõ ràng và độ lệch đồng hồ giữa các node; xác định sự kiện trước/sau, timeout ở hop nào và điểm log cuối cùng.
-5. **Khoanh vùng mất mã:** nếu edge có mã nhưng ingress không có, kiểm tra cấu hình giữa hai lớp trước; nếu gateway có mã nhưng service không có, kiểm tra client interceptor/mesh và các hop tiếp theo.
+1. **Search at the edge:** filter by correlation_id, time window, host, and route. Read HTTP status, upstream address, request time, upstream response time, WAF action, and cache status (if present).
+2. **Search at ingress/gateway:** check whether the same ID appears, which service route was chosen, whether retries/failovers occurred, and each upstream's outcome.
+3. **Search at the application:** use correlation_id alongside trace_id to locate slow or failing operations; open distributed traces to inspect span hierarchy.
+4. **Reconcile timeline:** use timestamps with explicit timezones accounting for node clock skew; determine event ordering, which hop timed out, and the last recorded log.
+5. **Isolate dropped IDs:** if the edge has the ID but ingress lacks it, check config between those two layers first; if the gateway has it but the service lacks it, inspect client interceptors/mesh and downstream hops.
 
-Đối với log JSON, truy vấn khái niệm có thể là:
+For JSON logs, a conceptual query looks like:
 
 ~~~text
 correlation_id = "6f9c3a128ef24cfca6a92fdbe30571ab"
@@ -314,34 +314,34 @@ correlation_id = "6f9c3a128ef24cfca6a92fdbe30571ab"
 ORDER BY timestamp ASC
 ~~~
 
-Ngôn ngữ truy vấn thực tế phụ thuộc hệ thống lưu log. Cần bổ sung **service**, **environment**, **route**, **upstream**, **status**, **duration_ms**, **trace_id** và **attempt** để phân tích. Một correlation ID chỉ giúp nối bằng chứng; kết luận về nguyên nhân phải dựa thêm vào các tín hiệu mạng, log lỗi, metric và trace.
+Actual query syntax depends on the log store. Include **service**, **environment**, **route**, **upstream**, **status**, **duration_ms**, **trace_id**, and **attempt** in analysis. A correlation ID links evidence together; root-cause conclusions must still incorporate network signals, error logs, metrics, and traces.
 
-## 10. Kiểm thử propagation từ đầu đến cuối
+## 10. End-to-End Propagation Testing
 
-Sau khi triển khai, có thể gửi request có header cố ý giả mạo vào endpoint thử nghiệm:
+After deployment, send a request carrying a deliberately spoofed header to a test endpoint:
 
 ~~~bash
 curl -i https://api.example.com/health \
   -H 'X-Request-ID: client-controlled-id'
 ~~~
 
-Với chính sách edge tự cấp phát, response nên chứa X-Request-ID mới do edge tạo. Dùng giá trị đó tìm lại log và xác minh các tầng được đi qua ghi **đúng cùng một mã**. Lặp thử nghiệm cho HTTP/2 (nếu hỗ trợ), request lỗi 4xx/5xx, backend timeout, retry, WAF block, cache hit và luồng gọi service nối tiếp; các trường hợp dừng ở edge sẽ không có log downstream.
+Under an edge-issuing policy, the response should return a new X-Request-ID created by the edge. Search logs for that returned ID and verify that every traversed tier recorded **the exact same value**. Repeat across HTTP/2 (if supported), 4xx/5xx error paths, backend timeouts, retries, WAF blocks, cache hits, and multi-service call chains; requests stopped at the edge should naturally leave no downstream logs.
 
-Checklist chấp nhận triển khai:
+Deployment acceptance checklist:
 
-- Request từ Internet được cấp mã ở đúng trust boundary; header đầu vào sai, quá dài hoặc trùng được xử lý theo chính sách.
-- Mã canonical tồn tại nhất quán trong các log và downstream request của cùng luồng; local proxy ID được giữ riêng khi cần.
-- Access log cho biết route, upstream, response status, duration, retry/attempt để phân biệt nguyên nhân.
-- Ứng dụng Java ghi correlation_id trong log, chuyển mã qua HTTP/gRPC/message metadata tương ứng và dọn context.
-- Có liên kết tới trace_id nếu sử dụng OpenTelemetry; không tự sửa traceparent trong proxy hoặc ứng dụng.
-- Kiểm thử lỗi và request bị chặn cho thấy rõ lớp nào xử lý request cuối cùng.
+- Internet requests receive IDs at the proper trust boundary; invalid, oversized, or duplicate inbound headers follow policy.
+- Canonical ID appears consistently across logs and downstream calls of the same flow; local proxy IDs remain separate when needed.
+- Access logs record route, upstream, response status, duration, and retry/attempt to isolate causes.
+- Java services log correlation_id, forward it across HTTP/gRPC/message metadata, and clean up context.
+- Linkage to trace_id exists if using OpenTelemetry; proxies and apps never manually corrupt traceparent.
+- Error and blocked-request tests clearly reveal the final layer that handled the request.
 
-## 11. Yêu cầu bảo mật và vận hành telemetry
+## 11. Security and Telemetry Operations Requirements
 
-Correlation ID cần đủ ngẫu nhiên để tránh đụng độ và có thể được lộ cho client khi hỗ trợ xử lý sự cố, nhưng **không phải bí mật hay chứng thực**. Tuyệt đối không dùng ID để cho phép truy cập vào nội dung log hoặc dữ liệu đơn hàng. Nếu cho phép người dùng gửi ID để tra cứu, hệ thống hỗ trợ vẫn phải xác minh quyền truy cập dữ liệu theo cơ chế riêng.
+Correlation IDs must be sufficiently random to avoid collisions and may be exposed to clients for troubleshooting support, yet **they are not secrets or authentication credentials**. Never grant access to log contents or order data solely based on presenting an ID. If users submit an ID to a support portal, verify data-access authorization independently.
 
-Chuẩn hóa giá trị trước khi ghi log nhằm chống giả mạo bản ghi qua ký tự xuống dòng hoặc control characters; giới hạn độ dài để tránh tiêu hao tài nguyên. Trong hệ thống nhiều tenant, nên ghi thêm tenant identifier được cấp sau xác thực vào **field riêng có kiểm soát truy cập**, không ghép vào ID.
+Sanitize values before logging to prevent log forging via newlines or control characters; cap maximum length to prevent resource abuse. In multi-tenant systems, write the post-authentication tenant identifier into a **separate access-controlled field**, never concatenated into the correlation ID.
 
-Không đưa **correlation_id** hoặc **trace_id** làm label cho mọi time series Prometheus vì số lượng giá trị gần như tăng theo mỗi request, gây **high cardinality**. Các mã này phù hợp hơn với structured logs và tracing; metric nên dùng nhãn có số giá trị hữu hạn như service, route chuẩn hóa, status class. Điều chỉnh retention, chỉ mục log, sampling và quyền truy vấn theo nhu cầu điều tra thực tế.
+Never attach **correlation_id** or **trace_id** as labels on Prometheus time series, as cardinality grows roughly per request causing **high cardinality**. Keep these identifiers in structured logs and traces; metrics should use bounded-cardinality labels such as service, normalized route, and status class. Tune retention, log indexing, sampling, and query RBAC according to operational investigative needs.
 
-Một thiết kế tốt tạo được sợi dây liên kết đáng tin cậy từ edge qua từng proxy tới ứng dụng, đồng thời giữ đủ dữ liệu tại từng hop để biết request được định tuyến và xử lý ra sao. Chính sách cấp phát ở biên, propagation rõ ràng, logging nhất quán và trace context đúng chuẩn giúp công tác giám sát mạng chuyển từ việc dò từng file log sang điều tra một chuỗi sự kiện có thể kiểm chứng.
+A sound design builds a dependable thread from the edge through every proxy to the application while preserving per-hop detail on how requests were routed and processed. Edge issuance policies, clear propagation contracts, consistent structured logging, and standards-compliant trace context turn network monitoring from ad-hoc file grepping into verifiable event-chain investigation.

@@ -1,107 +1,107 @@
-# Key management: quản lý vòng đời khóa mật mã có thể kiểm chứng
+# Key Management: Verifiable Cryptographic Key Lifecycle Governance
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **key management** và vai trò của khóa mật mã trong bảo vệ tính bí mật, toàn vẹn, xác thực và khả năng khôi phục dữ liệu.
-2. Phân biệt khóa đối xứng/bất đối xứng, **Data Encryption Key (DEK), Key Encryption Key (KEK), root key, wrapping key, signing key, TLS private key** và credential liên quan.
-3. Mô tả vòng đời khóa: thiết kế, tạo, đăng ký, lưu trữ, phân phối, sử dụng, giám sát, luân chuyển, thu hồi, lưu trữ, khôi phục và hủy.
-4. Thiết kế kiến trúc quản lý khóa với **KMS/HSM, envelope encryption, key hierarchy, access policy, separation of duties và backup/recovery**.
-5. Đánh giá rủi ro lộ khóa, quyền giải mã quá rộng, key reuse, hard-coded secrets, mất khóa, rotation không hoàn tất và xóa nhầm khóa.
-6. Chuyển mục tiêu bảo mật thành **key inventory, requirements, security controls, test cases và audit evidence** có thể truy vết.
-7. Đo hiệu quả vận hành, xử lý key compromise và duy trì **crypto agility, continuous assurance** khi hệ thống hoặc yêu cầu mật mã thay đổi.
+1. Explain **key management** and the role of cryptographic keys in protecting confidentiality, integrity, authentication, and data recoverability.
+2. Distinguish symmetric/asymmetric keys, **Data Encryption Keys (DEK), Key Encryption Keys (KEK), root keys, wrapping keys, signing keys, TLS private keys**, and related credentials.
+3. Describe the key lifecycle: design, generation, registration, storage, distribution, usage, monitoring, rotation, revocation, archival, recovery, and destruction.
+4. Design key management architectures using **KMS/HSM, envelope encryption, key hierarchies, access policies, separation of duties, and backup/recovery**.
+5. Assess risks of key exposure, overbroad decryption rights, key reuse, hard-coded secrets, key loss, incomplete rotations, and accidental key deletion.
+6. Translate security objectives into traceable **key inventories, requirements, security controls, test cases, and audit evidence**.
+7. Measure operational effectiveness, handle key compromises, and maintain **crypto agility and continuous assurance** as systems or cryptographic requirements evolve.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, việc bật encryption không đủ để chứng minh dữ liệu được bảo vệ. Tổ chức cần chứng minh **khóa được tạo đúng, lưu đúng nơi, chỉ đúng chủ thể được sử dụng, được theo dõi và thay đổi theo chính sách, có thể khôi phục khi cần và bị thu hồi/hủy đúng cách khi hết vòng đời**. Key management là một chuỗi kiểm soát xuyên suốt, liên kết risk assessment, kiến trúc, vận hành, kiểm thử, audit và khắc phục.
+In the **SECURITY_SECURITY_ASSURANCE** module, simply turning on encryption does not prove data is protected. Organizations must demonstrate that **keys are generated properly, stored safely, used solely by authorized principals, tracked and changed per policy, recoverable when needed, and properly revoked/destroyed at end-of-life**. Key management is an end-to-end control chain linking risk assessment, architecture, operations, testing, auditing, and remediation.
 
-## 1. Key management là gì?
+## 1. What Is Key Management?
 
-**Key management (quản lý khóa mật mã)** là tập hợp chính sách, quy trình, vai trò, công nghệ và bằng chứng quản lý **toàn bộ vòng đời của khóa mật mã**. Mục tiêu là bảo đảm khóa có nguồn gốc đáng tin, được bảo vệ phù hợp, chỉ được sử dụng cho mục đích được phép và vẫn đáp ứng yêu cầu khi cần luân chuyển, khôi phục hoặc hủy.
+**Key management** is the set of policies, processes, roles, technologies, and evidence governing **the entire lifecycle of cryptographic keys**. The objective is to ensure keys originate from trusted sources, are adequately protected, are used solely for authorized purposes, and continue meeting requirements when rotation, recovery, or destruction is needed.
 
-Một hệ thống có thể dùng thuật toán mã hóa mạnh nhưng vẫn thất bại nếu:
+A system may use strong encryption algorithms yet still fail if:
 
-- Khóa được lưu trong source code, file cấu hình hoặc log.
-- Nhiều ứng dụng dùng chung một khóa không có owner.
-- Tài khoản ứng dụng có thể đọc plaintext hoặc yêu cầu giải mã không giới hạn.
-- Nhân viên vừa cấp quyền dùng khóa vừa tự phê duyệt/xóa audit evidence.
-- Rotation chỉ đổi alias trong KMS nhưng dữ liệu cũ vẫn phụ thuộc khóa cũ.
-- Khóa bị xóa trước khi backup cần khôi phục đã được xử lý.
-- Không biết khóa nào bảo vệ dữ liệu nào, ở môi trường/account/region nào.
+- Keys are stored in source code, config files, or logs.
+- Multiple applications share an ownerless key.
+- Application accounts can read plaintext or request unlimited decryptions.
+- Personnel can both grant key usage rights and self-approve/delete audit evidence.
+- Rotation swaps only a KMS alias while legacy data remains dependent on the old key.
+- A key is deleted before backups needing restoration are handled.
+- Nobody knows which key protects which data, in which environment/account/region.
 
-**Nguyên tắc:** Bảo mật khóa không chỉ là giữ bí mật byte của khóa. Nó còn là **kiểm soát ai có thể yêu cầu cryptographic operation, trong ngữ cảnh nào, trên dữ liệu nào, với mục đích nào và có bằng chứng gì**.
+**Principle:** Key security is not just keeping key bytes secret. It also means **controlling who can request cryptographic operations, in what context, on which data, for what purpose, and with what evidence**.
 
-### 1.1. Khóa, mật khẩu, token và certificate
+### 1.1. Keys, Passwords, Tokens, and Certificates
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| **Cryptographic key** | Tham số bí mật hoặc công khai dùng trong thuật toán mật mã | AES key, private/public key pair |
-| **Password/PIN** | Bí mật người dùng biết, thường dùng xác thực hoặc mở khóa authenticator | Password đăng nhập |
-| **API token/credential** | Bằng chứng cấp quyền truy cập dịch vụ | Access token, client secret |
-| **Certificate** | Gắn public key với danh tính/thuộc tính theo hệ thống chứng thực | TLS certificate |
-| **Secret** | Giá trị cần bảo vệ, có thể là key, token, password hoặc credential khác | Database password |
-| **KMS/HSM** | Dịch vụ/phần cứng hỗ trợ tạo, lưu, kiểm soát và sử dụng khóa | Cloud KMS, Hardware Security Module |
+| **Cryptographic key** | Secret or public parameter used in cryptographic algorithms | AES key, private/public key pair |
+| **Password/PIN** | User-known secret, often used for authentication or unlocking authenticators | Login password |
+| **API token/credential** | Evidence granting access to a service | Access token, client secret |
+| **Certificate** | Binds a public key to an identity/attributes under a certification system | TLS certificate |
+| **Secret** | Sensitive value needing protection—could be a key, token, password, or other credential | Database password |
+| **KMS/HSM** | Service/hardware supporting key creation, storage, control, and usage | Cloud KMS, Hardware Security Module |
 
-Một **certificate không phải private key**. Certificate thường chứa public key và thông tin xác thực; private key tương ứng phải được bảo vệ riêng. KMS cũng không tự động quản lý mọi loại secret hoặc token của ứng dụng nếu tổ chức chưa tích hợp và thiết kế vòng đời cho chúng.
+A **certificate is not a private key**. Certificates generally carry public keys and verification info; the corresponding private key must be protected separately. Nor does KMS automatically manage all application secrets or tokens unless the organization integrates them and designs their lifecycles.
 
-### 1.2. Key management bảo vệ những mục tiêu nào?
+### 1.2. Which Objectives Does Key Management Protect?
 
-| Mục tiêu | Kịch bản nếu quản lý khóa kém | Yêu cầu cần xem xét |
+| Objective | Scenario Under Poor Key Management | Requirements to Consider |
 |---|---|---|
-| **Confidentiality** | Attacker có khóa hoặc quyền decrypt dữ liệu | Giới hạn quyền sử dụng/giải mã, bảo vệ key material |
-| **Integrity** | Khóa ký bị lộ hoặc thuật toán dùng sai | Bảo vệ signing key, xác minh chữ ký và rotation |
-| **Authentication** | Private key chứng thực dịch vụ bị chiếm | Kiểm soát certificate/private-key lifecycle |
-| **Availability** | Khóa mất/hủy sai khiến dữ liệu không đọc được | Backup, recovery, key dependency inventory |
-| **Accountability** | Không biết ai dùng khóa hoặc xóa audit log | Audit events, identity, policy version, SoD |
-| **Resilience** | Một key compromise ảnh hưởng mọi tenant/dataset | Phân vùng khóa, giới hạn blast radius, crypto agility |
+| **Confidentiality** | Attacker obtains key or permission to decrypt data | Limit usage/decryption rights, protect key material |
+| **Integrity** | Signing key leaked or wrong algorithm used | Protect signing keys, verify signatures, and rotate |
+| **Authentication** | Service authentication private key compromised | Control certificate/private-key lifecycle |
+| **Availability** | Key lost/wrongly destroyed renders data unreadable | Backups, recovery, key dependency inventory |
+| **Accountability** | Unknown who used keys or audit logs deleted | Audit events, identities, policy versions, SoD |
+| **Resilience** | Single key compromise affects all tenants/datasets | Key partitioning, blast radius limits, crypto agility |
 
-### 1.3. Key management không đồng nghĩa encryption
+### 1.3. Key Management Is Not Synonymous with Encryption
 
-- **Encryption** bảo vệ dữ liệu bằng thuật toán và khóa.
-- **Key management** quản lý khả năng tạo, giữ, sử dụng, thay đổi và hủy khóa.
-- **Access control** quyết định chủ thể nào được yêu cầu thao tác với khóa.
-- **Secret management** quản lý nhiều loại bí mật; có thể tích hợp KMS nhưng phạm vi rộng hơn.
-- **Certificate management/PKI** quản lý danh tính, chứng thư, cấp phát và thu hồi.
-- **Data protection** còn gồm phân loại, tối thiểu hóa, backup, audit, retention và xóa dữ liệu.
+- **Encryption** protects data using algorithms and keys.
+- **Key management** governs the ability to create, retain, use, alter, and destroy keys.
+- **Access control** decides which principals can request key operations.
+- **Secret management** governs diverse secrets; it may integrate with KMS yet carries a broader scope.
+- **Certificate management/PKI** handles identities, certificates, issuance, and revocation.
+- **Data protection** further encompasses classification, minimization, backups, audits, retention, and data erasure.
 
-Một control mã hóa chỉ hiệu quả khi **thuật toán, mode, implementation, key management, quyền truy cập và cách kiểm thử** đều phù hợp với mục tiêu.
+An encryption control is effective only when **algorithms, modes, implementations, key management, access rights, and testing methods** all align with the objective.
 
-## 2. Các loại khóa và cấu trúc phân cấp
+## 2. Key Types and Hierarchical Structures
 
-### 2.1. Khóa đối xứng và bất đối xứng
+### 2.1. Symmetric and Asymmetric Keys
 
-**Mật mã đối xứng (symmetric cryptography)** sử dụng cùng một khóa bí mật cho các phép toán mã hóa/giải mã hoặc bảo vệ dữ liệu theo thuật toán tương ứng. Nó thường phù hợp với lượng dữ liệu lớn, nhưng cần quản lý việc phân phối và quyền sử dụng khóa.
+**Symmetric cryptography** uses the same secret key for encryption/decryption or data protection operations under the corresponding algorithm. It generally suits large data volumes, though key distribution and usage permissions require careful governance.
 
-**Mật mã bất đối xứng (asymmetric cryptography)** sử dụng cặp khóa có quan hệ toán học:
+**Asymmetric cryptography** uses a mathematically linked key pair:
 
-- **Public key** có thể được phân phối để xác minh chữ ký hoặc mã hóa theo giao thức phù hợp.
-- **Private key** cần được bảo vệ; việc lộ khóa có thể làm mất khả năng xác thực, ký hoặc giải mã theo mục đích thiết kế.
+- **Public key** can be distributed to verify signatures or encrypt under appropriate protocols.
+- **Private key** requires strict protection; key leakage can compromise authentication, signing, or decryption capabilities per design.
 
-Không phải mọi public-key operation đều là “mã hóa bằng private key”; **ký số và mã hóa** là những mục đích khác nhau, cần thuật toán và giao thức đúng.
+Not every public-key operation is "encrypting with a private key"; **digital signing and encryption** are distinct purposes requiring proper algorithms and protocols.
 
-### 2.2. Các vai trò khóa thường gặp
+### 2.2. Common Key Roles
 
-| Loại khóa | Vai trò | Điều cần quản lý |
+| Key Type | Role | What Needs Governance |
 |---|---|---|
-| **DEK (Data Encryption Key)** | Mã hóa dữ liệu hoặc một phạm vi dữ liệu | Scope, key version, bản sao dữ liệu, quyền dùng và rotation |
-| **KEK (Key Encryption Key)** | Bọc/mã hóa DEK để bảo vệ DEK | Quyền unwrap, policy, key hierarchy và recovery |
-| **Root/master key** | Gốc tin cậy của một phân cấp khóa | Bảo vệ nghiêm ngặt, backup, quorum/dual control và disaster recovery |
-| **Wrapping key** | Bảo vệ khóa khác khi lưu hoặc chuyển | Thuật toán wrapping, quyền unwrap và phiên bản |
-| **Signing key** | Tạo chữ ký số cho artifact, token hoặc thông điệp | Ai được ký, key custody, timestamp, verification và compromise response |
-| **TLS private key** | Chứng minh danh tính endpoint trong TLS | Certificate binding, renewal, deployment, revocation và quyền export |
-| **Key agreement key** | Tham gia thiết lập bí mật chung theo giao thức | Parameter, protocol, validation và key derivation |
-| **HMAC key** | Tạo/xác minh message authentication code | Phân tách mục đích, key scope và khả năng rotation |
+| **DEK (Data Encryption Key)** | Encrypts data or a defined data scope | Scope, key version, data copies, usage rights, and rotation |
+| **KEK (Key Encryption Key)** | Wraps/encrypts DEKs to protect them | Unwrap permissions, policies, key hierarchy, and recovery |
+| **Root/master key** | Trust root of a key hierarchy | Strict protection, backups, quorum/dual control, and disaster recovery |
+| **Wrapping key** | Protects other keys in storage or transit | Wrapping algorithms, unwrap rights, and versioning |
+| **Signing key** | Generates digital signatures for artifacts, tokens, or messages | Authorized signers, key custody, timestamps, verification, compromise response |
+| **TLS private key** | Proves endpoint identity during TLS | Certificate binding, renewal, deployment, revocation, export rights |
+| **Key agreement key** | Participates in deriving shared secrets per protocol | Parameters, protocol, validation, and key derivation |
+| **HMAC key** | Generates/verifies message authentication codes | Purpose separation, key scope, and rotation capability |
 
-**Không tái sử dụng một khóa cho nhiều mục đích không tương thích.** Một khóa dùng cho encryption không nên mặc định dùng luôn cho signing, HMAC hoặc key wrapping. Việc tách mục đích giảm rủi ro từ một lỗi hoặc compromise lan sang nhiều cơ chế.
+**Do not reuse a single key across incompatible purposes.** An encryption key should not by default double for signing, HMAC, or key wrapping. Purpose separation limits risks from a flaw or compromise spilling across multiple mechanisms.
 
-### 2.3. Key hierarchy và envelope encryption
+### 2.3. Key Hierarchy and Envelope Encryption
 
-Một kiến trúc phổ biến là **envelope encryption**:
+A common architecture is **envelope encryption**:
 
-1. Hệ thống tạo một DEK cho dữ liệu hoặc phạm vi được thiết kế.
-2. DEK mã hóa dữ liệu bằng thuật toán/mode đã được phê duyệt.
-3. KMS/HSM dùng KEK để **wrap (bọc) DEK**.
-4. Ứng dụng lưu ciphertext và wrapped DEK cùng metadata cần thiết.
-5. Khi đọc, ứng dụng có quyền yêu cầu KMS unwrap DEK, sau đó giải mã trong phạm vi cần thiết.
+1. The system generates a DEK for data or a designated scope.
+2. The DEK encrypts data using an approved algorithm/mode.
+3. KMS/HSM uses a KEK to **wrap the DEK**.
+4. The application stores ciphertext and the wrapped DEK alongside necessary metadata.
+5. On read, an authorized app asks KMS to unwrap the DEK, then decrypts within an appropriate scope.
 
 ~~~mermaid
 flowchart TD
@@ -116,56 +116,56 @@ flowchart TD
     D --> J
 ~~~
 
-Envelope encryption giúp tách **mã hóa dữ liệu lớn** khỏi **quản lý khóa gốc**, hỗ trợ rotation KEK mà không nhất thiết mã hóa lại toàn bộ ciphertext trong mọi thiết kế. Tuy nhiên:
+Envelope encryption decouples **bulk data encryption** from **root key governance**, supporting KEK rotation without necessarily re-encrypting all ciphertext in every design. However:
 
-- Ai có quyền yêu cầu KMS unwrap DEK có thể có khả năng đọc dữ liệu.
-- Nếu ứng dụng ghi plaintext ra log hoặc memory dump, envelope encryption không ngăn lộ ở những nơi đó.
-- Wrapped DEK phải lưu cùng metadata **algorithm, key ID/version, context/AAD** phù hợp.
-- Rotation KEK có thể yêu cầu **rewrap DEK**, nhưng không tự động thay DEK hoặc mã hóa lại dữ liệu.
-- Cần kiểm tra backup, replicas, cache, export và các bản copy dùng wrapped DEK cũ.
+- Anyone authorized to ask KMS to unwrap a DEK may gain the ability to read data.
+- If the app writes plaintext to logs or memory dumps, envelope encryption does not prevent exposure there.
+- Wrapped DEKs must be stored with appropriate **algorithm, key ID/version, and context/AAD** metadata.
+- KEK rotation may require **rewrapping DEKs**, yet does not automatically swap DEKs or re-encrypt data.
+- Check backups, replicas, caches, exports, and copies holding old wrapped DEKs.
 
-### 2.4. DEK và KEK khác nhau thế nào?
+### 2.4. How Do DEKs and KEKs Differ?
 
-| Thuộc tính | DEK | KEK |
+| Attribute | DEK | KEK |
 |---|---|---|
-| Mục đích | Mã hóa/giải mã dữ liệu | Bọc/giải bọc DEK hoặc khóa khác |
-| Nơi dùng | Data service hoặc cryptographic boundary | KMS/HSM hoặc dịch vụ quản lý khóa |
-| Phạm vi ảnh hưởng | Dataset/object/record tùy thiết kế | Tất cả DEK phụ thuộc KEK |
-| Rotation | Có thể yêu cầu re-encryption hoặc chuyển đổi dữ liệu | Có thể rewrap DEK, nhưng cần kiểm tra metadata và bản sao |
-| Rủi ro | Lộ có thể làm lộ dữ liệu tương ứng | Lộ có thể mở rộng ảnh hưởng tới nhiều DEK |
+| Purpose | Encrypts/decrypts data | Wraps/unwraps DEKs or other keys |
+| Where used | Data service or cryptographic boundary | KMS/HSM or key management service |
+| Impact scope | Dataset/object/record per design | All dependent DEKs |
+| Rotation | May require re-encryption or data migration | Can rewrap DEKs, yet requires checking metadata and copies |
+| Risk | Exposure can leak corresponding data | Exposure can widen impact across numerous DEKs |
 
-Một KEK có quá nhiều DEK phụ thuộc sẽ tạo **blast radius** lớn. Tổ chức cần phân vùng theo ứng dụng, môi trường, tenant hoặc mức nhạy cảm khi phù hợp, cân bằng giữa vận hành và giới hạn tác động.
+One KEK supporting too many dependent DEKs creates a large **blast radius**. Organizations should partition by application, environment, tenant, or sensitivity level where fitting, balancing operations against impact containment.
 
-## 3. Threat modeling cho key management
+## 3. Threat Modeling for Key Management
 
-### 3.1. Kịch bản rủi ro chính
+### 3.1. Primary Risk Scenarios
 
-| Risk scenario | Hậu quả | Câu hỏi assurance |
+| Risk Scenario | Consequence | Assurance Question |
 |---|---|---|
-| Private key/DEK bị lộ | Dữ liệu giải mã được hoặc chữ ký giả mạo | Key material có thể export? Ai có thể đọc/unwrap? |
-| Quyền KMS quá rộng | Dịch vụ hoặc người dùng decrypt dữ liệu không cần thiết | Policy có scope theo principal, action, resource và context? |
-| Hard-coded key trong repo | Key tồn tại trong lịch sử Git, artifact và fork | Có secret scanning, revocation và evidence xử lý toàn bộ copies? |
-| Key dùng chung giữa môi trường | Dev/test compromise ảnh hưởng production | Có phân tách key và policy theo môi trường? |
-| Key không được rotation | Khóa cũ tồn tại lâu, không phù hợp cryptoperiod | Có trigger, lịch, theo dõi và tiêu chí hoàn tất? |
-| Rotation không hoàn tất | Một phần dữ liệu vẫn phụ thuộc key cũ | Có inventory dependency và reconciliation sau rotation? |
-| Xóa nhầm KEK | Dữ liệu không thể giải mã/khôi phục | Có approval, backup và restore test trước hủy? |
-| Key backup bị mất hoặc lộ | Mất availability hoặc compromise mở rộng | Backup được bảo vệ, tách quyền và kiểm thử phục hồi? |
-| KMS/HSM admin sửa policy | Tự mở quyền hoặc làm gián đoạn sử dụng | SoD, change control, audit và independent review? |
-| Signing key bị chiếm | Artifact/token/chứng thư giả mạo | Có revoke, trust update, key replacement và incident playbook? |
-| Log không ghi key operation | Không truy vết được hành động nhạy cảm | Audit coverage và telemetry health có được kiểm tra? |
-| Vendor giữ quyền quản lý khóa | Không rõ trách nhiệm và khả năng kiểm tra | Shared responsibility, contract và evidence scope? |
+| Private key/DEK leaked | Data decrypted or signatures forged | Is key material exportable? Who can read/unwrap? |
+| Overbroad KMS permissions | Services or users decrypt unnecessary data | Is policy scoped by principal, action, resource, and context? |
+| Hard-coded key in repo | Key persists in Git history, artifacts, and forks | Is there secret scanning, revocation, and cleanup evidence for all copies? |
+| Shared key across environments | Dev/test compromise affects production | Are keys and policies separated by environment? |
+| Unrotated keys | Old keys persist excessively beyond cryptoperiod | Are there triggers, schedules, tracking, and completion criteria? |
+| Incomplete rotation | Portion of data still depends on legacy key | Is there dependency inventory and post-rotation reconciliation? |
+| Accidental KEK deletion | Data becomes undecryptable/unrecoverable | Are approvals, backups, and restore tests enforced before deletion? |
+| Key backup lost or exposed | Availability loss or widened compromise | Are backups protected, privilege-separated, and recovery-tested? |
+| KMS/HSM admin alters policy | Self-grants rights or disrupts operations | SoD, change control, audit, and independent review? |
+| Signing key compromised | Forged artifacts/tokens/certificates | Are revocation, trust updates, key replacement, and incident playbooks ready? |
+| Logs miss key operations | Sensitive actions untraceable | Are audit coverage and telemetry health verified? |
+| Vendor retains key management rights | Unclear accountability and auditability | Shared responsibility, contracts, and evidence scope? |
 
-### 3.2. Tài sản và trust boundaries
+### 3.2. Assets and Trust Boundaries
 
-Khi threat model, đừng chỉ vẽ KMS. Xác định:
+When threat modeling, do not draw only KMS. Identify:
 
-- **Key material:** khóa gốc, DEK, KEK, private keys, backup copies và wrapped keys.
-- **Key metadata:** key IDs, aliases, versions, algorithm, purpose, state, dependency và owner.
+- **Key material:** root keys, DEKs, KEKs, private keys, backup copies, and wrapped keys.
+- **Key metadata:** key IDs, aliases, versions, algorithms, purposes, states, dependencies, and owners.
 - **Principals:** application identities, operators, administrators, service accounts, vendor support.
 - **Cryptographic operations:** generate, encrypt, decrypt, wrap, unwrap, sign, verify, import, export, disable, schedule deletion.
-- **Data stores:** DB, object storage, backup, queue, cache, logs, artifacts và local volumes.
-- **Control planes:** KMS policy, HSM admin, cloud IAM, CI/CD, secrets manager và approval workflow.
-- **Recovery boundaries:** vùng dự phòng, account khác, offline backup, quorum custodians và quy trình disaster recovery.
+- **Data stores:** DBs, object storage, backups, queues, caches, logs, artifacts, and local volumes.
+- **Control planes:** KMS policies, HSM admins, cloud IAM, CI/CD, secrets managers, and approval workflows.
+- **Recovery boundaries:** standby regions, separate accounts, offline backups, quorum custodians, and disaster recovery processes.
 
 ~~~mermaid
 flowchart LR
@@ -179,25 +179,25 @@ flowchart LR
     C["CI/CD and secrets workflow"] --> A
 ~~~
 
-**Control plane và data plane** cần được đánh giá riêng. KMS có thể bảo vệ key material tốt nhưng một administrator có thể sửa policy cho phép một application identity decrypt quá rộng; hoặc pipeline deploy nhầm identity có quyền unwrap. Bảo vệ phần cứng không thay thế kiểm soát quyền và thay đổi.
+**Control planes and data planes** must be assessed separately. KMS might protect key material securely, yet an administrator can alter a policy allowing an application identity overly broad unwrap rights; or a pipeline might deploy an identity mistakenly granted unwrap privileges. Hardware protection does not replace permission and change controls.
 
-### 3.3. Xác định blast radius
+### 3.3. Determining Blast Radius
 
-Với mỗi key, trả lời:
+For every key, answer:
 
-1. Khóa bảo vệ **dataset, tenant, service, environment hoặc artifact** nào?
-2. Có bao nhiêu DEK/key objects phụ thuộc?
-3. Những ứng dụng và principal nào có thể yêu cầu cryptographic operations?
-4. Nếu bị lộ, attacker có thể **giải mã dữ liệu đã lưu**, dữ liệu tương lai hay giả mạo chữ ký?
-5. Nếu bị xóa hoặc disable, dịch vụ nào mất khả năng đọc/ghi hoặc xác minh?
-6. Backup/replica nào phụ thuộc phiên bản đó?
-7. Có thể **cô lập, revoke, rotate và recover** trong thời gian chấp nhận được không?
+1. Which **datasets, tenants, services, environments, or artifacts** does the key protect?
+2. How many DEKs/key objects depend on it?
+3. Which applications and principals can invoke cryptographic operations?
+4. If leaked, can an attacker **decrypt historical stored data**, future data, or forge signatures?
+5. If deleted or disabled, which services lose read/write or verification capability?
+6. Which backups/replicas depend on that version?
+7. Can it be **isolated, revoked, rotated, and recovered** within an acceptable timeframe?
 
-Một key ID không có dependency mapping khiến incident response khó xác định phạm vi. Key inventory phải liên kết **khóa → dữ liệu/ứng dụng → quyền → bản sao → owner → evidence**.
+A key ID lacking dependency mapping stalls incident response scoping. Key inventories must connect **key → data/applications → permissions → copies → owner → evidence**.
 
-## 4. Vòng đời khóa mật mã
+## 4. Cryptographic Key Lifecycle
 
-Quản lý khóa là một vòng đời, không phải một thao tác “tạo key trong KMS”.
+Key management is a lifecycle, not a single "create key in KMS" action.
 
 ~~~mermaid
 stateDiagram-v2
@@ -217,317 +217,317 @@ stateDiagram-v2
     DESTROYED --> [*]
 ~~~
 
-Sơ đồ là mô hình khái niệm. Thực tế có thể có trạng thái **pending import, pending deletion, compromised, recovery-only, decrypt-only, expired, quarantined**. Trạng thái phải có nghĩa rõ trong hệ thống và được phản ánh vào inventory.
+This diagram is a conceptual model. Real systems may include states like **pending import, pending deletion, compromised, recovery-only, decrypt-only, expired, quarantined**. States must hold clear operational meaning in the system and reflect accurately in the inventory.
 
-### 4.1. Thiết kế trước khi tạo
+### 4.1. Design Before Creation
 
-Mỗi key cần có **mục đích và phạm vi**:
+Every key needs a defined **purpose and scope**:
 
-- Dùng để encrypt, decrypt, sign, verify, wrap, unwrap hay key agreement?
-- Ai là owner nghiệp vụ, system owner và control owner?
-- Thuật toán/mode/độ dài/parameter nào được baseline phê duyệt?
-- Key có được export hay phải non-exportable trong HSM/KMS?
-- Dữ liệu và bản sao nào phụ thuộc?
-- Cryptoperiod, rotation trigger, expiry và revocation conditions là gì?
-- Có cần backup/recovery, dual control hoặc quorum?
-- Khi compromise hoặc mất khóa, ai quyết định và ứng phó?
+- Used for encrypt, decrypt, sign, verify, wrap, unwrap, or key agreement?
+- Who are the business owner, system owner, and control owner?
+- Which algorithm/mode/length/parameters meet the approved baseline?
+- Is the key exportable or strictly non-exportable inside HSM/KMS?
+- Which data and copies depend on it?
+- What are the cryptoperiod, rotation triggers, expiry, and revocation conditions?
+- Are backup/recovery, dual control, or quorum required?
+- Upon compromise or key loss, who decides and responds?
 
-Không tạo một key “dùng chung cho toàn nền tảng” nếu không có phân tích blast radius và phê duyệt phù hợp.
+Do not create a "platform-wide shared key" without blast radius analysis and proper approval.
 
-### 4.2. Generation — tạo khóa an toàn
+### 4.2. Generation — Creating Keys Securely
 
-Khóa cần được tạo bằng **cryptographically secure random number generator (CSPRNG)** hoặc cơ chế sinh khóa đáng tin trong cryptographic module phù hợp.
+Keys must be generated using a **cryptographically secure random number generator (CSPRNG)** or trusted key generation mechanism inside an appropriate cryptographic module.
 
-Kiểm tra:
+Verify:
 
-- Nguồn entropy và CSPRNG được hỗ trợ/kiểm định theo yêu cầu của tổ chức.
-- Key size, algorithm, mode và parameters đáp ứng baseline hiện hành.
-- Không dùng **random thường, timestamp, UUID hoặc giá trị dễ đoán** thay cho key generation.
-- Không tự chế thuật toán hoặc quy trình “trộn thêm hash” nếu không có thiết kế được đánh giá.
-- Key material không xuất hiện trong console output, log, crash dump, source code hoặc ticket.
-- Metadata generation ghi được **key ID, algorithm, purpose, owner, thời điểm, version và trạng thái**, không ghi byte bí mật.
+- Entropy sources and CSPRNG are supported/validated per organizational requirements.
+- Key size, algorithm, mode, and parameters meet the current baseline.
+- Never substitute **standard random, timestamps, UUIDs, or predictable values** for key generation.
+- Never invent custom algorithms or "extra hash mixing" without an evaluated design.
+- Key material never appears in console output, logs, crash dumps, source code, or tickets.
+- Generation metadata records **key ID, algorithm, purpose, owner, timestamp, version, and status**, without recording secret bytes.
 
-Nếu phải import key được tạo ngoài KMS, cần quản lý **nguồn gốc, key ceremony, secure transfer/wrapping, người tham gia và bằng chứng kiểm tra**. Import thành công không tự chứng minh quá trình tạo và chuyển khóa trước đó an toàn.
+If importing keys generated outside KMS, govern **origin, key ceremonies, secure transfer/wrapping, participants, and test evidence**. A successful import does not by itself prove prior generation and transit were safe.
 
-### 4.3. Registration và inventory
+### 4.3. Registration and Inventory
 
-Sau khi tạo/import, đăng ký:
+After creation/import, register:
 
-- Key ID/alias, version, purpose và thuật toán.
-- Key type, owner, application/system, environment và tenant scope.
-- KMS/HSM/account/region, nơi giữ và trạng thái exportability.
-- DEK/KEK relationship, data dependencies và wrapped-key metadata.
-- Principal được phép thực hiện từng operation.
-- Ngày tạo, activation, cryptoperiod, rotation due, expiry và destruction schedule.
-- Backup/recovery reference, exception, incident và evidence IDs.
+- Key ID/alias, version, purpose, and algorithm.
+- Key type, owner, application/system, environment, and tenant scope.
+- KMS/HSM/account/region, custody location, and exportability state.
+- DEK/KEK relationships, data dependencies, and wrapped-key metadata.
+- Principals allowed to execute each operation.
+- Creation, activation, cryptoperiod, rotation due, expiry, and destruction schedule dates.
+- Backup/recovery references, exceptions, incidents, and evidence IDs.
 
-**Key inventory không được lưu raw key material.** Nó là danh mục metadata và quan hệ phụ thuộc; quyền xem inventory cũng cần được quản lý vì nó có thể tiết lộ kiến trúc và phạm vi tài sản.
+**A key inventory must never store raw key material.** It is a catalog of metadata and dependency relationships; access to view the inventory must also be governed because it reveals architecture and asset scope.
 
-### 4.4. Storage — bảo vệ khi lưu
+### 4.4. Storage — Protecting at Rest
 
-Khóa cần được lưu trong boundary phù hợp, ví dụ **KMS/HSM hoặc secrets/key vault** được tổ chức phê duyệt. Tránh:
+Keys must be stored within an approved boundary, such as **KMS/HSM or an approved secrets/key vault**. Avoid:
 
-- Hard-code trong source, Docker image, build artifact hoặc IaC state không được bảo vệ.
-- Để private key/DEK trong file chia sẻ, ổ đĩa cá nhân hoặc ticket.
-- Đặt key trong cùng vùng quyền với dữ liệu mà không có kiểm soát phân tách phù hợp.
-- Dùng key giống nhau cho dev/test/prod mà không có quyết định rủi ro.
-- Sao chép raw key qua email/chat hoặc biến log thành nơi lưu key.
+- Hard-coding in source, Docker images, build artifacts, or unprotected IaC state.
+- Placing private keys/DEKs in shared drives, personal disks, or tickets.
+- Storing keys in the same privilege domain as data without proper separation controls.
+- Reusing identical keys across dev/test/prod without a documented risk decision.
+- Copying raw keys via email/chat or turning logs into key stores.
 
-Nếu key material phải nằm ngoài HSM/KMS vì kiến trúc, cần **encryption-at-rest, access control, process isolation, memory protection, backup protection và audit** theo threat model; ngoại lệ phải có owner và giới hạn.
+If key material must live outside HSM/KMS due to architecture, enforce **encryption-at-rest, access control, process isolation, memory protection, backup protection, and audits** per threat model; exceptions require owners and boundaries.
 
-### 4.5. Distribution và import/export
+### 4.5. Distribution and Import/Export
 
-Khi phân phối key hoặc wrapped key:
+When distributing keys or wrapped keys:
 
-1. Xác minh **bên gửi, bên nhận, mục đích và quyền**.
-2. Dùng cơ chế key wrapping hoặc protocol đã được phê duyệt; bảo vệ tính toàn vẹn và chống thay thế.
-3. Không truyền raw key qua kênh thông thường hoặc đưa vào client nếu không có kiến trúc phù hợp.
-4. Xác minh key ID/version và context tại nơi nhận.
-5. Ghi event, người/machine identity, thời điểm và kết quả.
-6. Nếu export được phép, ghi **căn cứ, thời hạn, người phê duyệt, nơi nhận và cách xóa bản tạm**.
+1. Verify **sender, recipient, purpose, and permissions**.
+2. Use approved key wrapping mechanisms or protocols; protect integrity and prevent substitution.
+3. Never transmit raw keys over ordinary channels or push them to clients absent a fitting architecture.
+4. Verify key ID/version and context at the receiver.
+5. Log events, human/machine identities, timestamps, and outcomes.
+6. If export is permitted, record **justification, duration, approver, destination, and temporary-copy erasure**.
 
-Đối với private keys cần non-exportable, test phải chứng minh **đường export bị chặn** theo policy, không chỉ dựa vào một checkbox cấu hình.
+For private keys requiring non-exportability, testing must prove **export paths are blocked** by policy, rather than relying solely on a config checkbox.
 
-### 4.6. Usage — sử dụng khóa
+### 4.6. Usage — Controlling Key Operations
 
-Một request encrypt/decrypt/sign cần được đánh giá theo:
+An encrypt/decrypt/sign request must be evaluated on:
 
-- Principal nào yêu cầu, có xác thực đáng tin không?
-- Operation có đúng **key purpose, resource, environment và context**?
-- Có giới hạn tenant/object/field hoặc phạm vi dữ liệu không?
-- Có cần approval hoặc step-up cho thao tác nhạy cảm?
-- Có audit event và correlation ID không?
-- Kết quả có được xử lý trong vùng tin cậy; plaintext có đi vào log, memory dump hoặc export không?
-- Có rate limit, anomaly detection và failure handling phù hợp không?
+- Which principal requests it, and are they reliably authenticated?
+- Does the operation match the **key purpose, resource, environment, and context**?
+- Are there limits by tenant/object/field or data scope?
+- Is approval or step-up needed for sensitive operations?
+- Are audit events and correlation IDs generated?
+- Are results handled inside a trusted zone; does plaintext escape into logs, memory dumps, or exports?
+- Are rate limiting, anomaly detection, and proper failure handling active?
 
-**Quyền dùng khóa khác quyền đọc raw key material.** Một ứng dụng có thể gọi KMS decrypt mà không bao giờ nhận được KEK. Tuy nhiên, nếu ứng dụng có thể gửi ciphertext tùy ý và nhận plaintext, nó vẫn có khả năng trở thành **decryption oracle**. Cần giới hạn operation theo context và authorization nghiệp vụ.
+**Permission to use a key differs from reading raw key material.** An application can call KMS decrypt without ever seeing the KEK. However, if the app can feed arbitrary ciphertext and receive plaintext, it effectively becomes a **decryption oracle**. Restrict operations by context and business authorization.
 
-### 4.7. Rotation — luân chuyển khóa
+### 4.7. Rotation — Transitioning Keys
 
-Rotation là chuyển hoạt động sang **key version mới** theo chính sách hoặc trigger. Không nên coi mọi loại key rotation giống nhau.
+Rotation is moving operations to a **new key version** per policy or trigger. Do not treat all key rotation types identically.
 
-Các câu hỏi:
+Questions to answer:
 
-- Rotation **KEK** có thể rewrap DEK hay cần quy trình khác?
-- Rotation **DEK** có yêu cầu re-encrypt dữ liệu cũ hay chỉ dùng key mới cho dữ liệu mới?
-- Signing key mới có cần cập nhật trust stores, verifier và token validation?
-- TLS private key/certificate mới đã được triển khai trên mọi endpoint?
-- Backup/replica/export và consumer cũ còn phụ thuộc version nào?
-- Có giai đoạn **decrypt old / encrypt new** được phê duyệt không? Khi nào old key ngừng dùng?
-- Làm sao chứng minh **không còn workload dùng key cũ** trước khi retire/destroy?
+- Can rotating a **KEK** rewrap DEKs or does it require another process?
+- Does rotating a **DEK** require re-encrypting legacy data or merely using the new key for new data?
+- Do new signing keys require updating trust stores, verifiers, and token validation?
+- Are new TLS private keys/certificates deployed across every endpoint?
+- Which versions do backups/replicas/exports and legacy consumers still require?
+- Is there an approved **decrypt old / encrypt new** phase? When does the old key stop being used?
+- How do you prove **no workload still relies on the old key** before retiring/destroying it?
 
-Rotation phải có **migration plan, rollback, monitoring và reconciliation**. Đổi alias sang version mới không tự chuyển dữ liệu hoặc client sang khóa mới.
+Rotation must include a **migration plan, rollback, monitoring, and reconciliation**. Pointing an alias to a new version does not automatically migrate data or clients to the new key.
 
-### 4.8. Disable, revoke và compromise
+### 4.8. Disabling, Revocation, and Compromise
 
-**Disable** có thể tạm dừng sử dụng; **revoke** làm mất hiệu lực tin cậy/ủy quyền theo ngữ cảnh, ví dụ certificate hoặc signing key; **destroy** loại bỏ key material theo quy trình. Các hành động có ý nghĩa khác nhau.
+**Disabling** temporarily halts usage; **revoking** invalidates trust/authorization in context, such as certificates or signing keys; **destroying** removes key material per procedure. These actions carry distinct meanings.
 
-Khi nghi khóa bị compromise:
+When key compromise is suspected:
 
-1. Xác định key ID/version, mục đích, thời điểm và dấu hiệu.
-2. Đánh giá **data/tenant/service/signature** có thể bị ảnh hưởng.
-3. Theo playbook được phê duyệt, hạn chế operation, revoke/disable hoặc thay khóa; cân nhắc availability.
-4. Phát hành key version mới và cập nhật dependent systems.
-5. Đánh giá dữ liệu đã mã hóa có cần re-encrypt, chứng thư/token có cần revoke, chữ ký cũ có cần xem xét không.
-6. Kiểm tra audit logs, backup, replicas, exports và các nơi có thể chứa raw/wrapped key.
-7. Bảo vệ evidence điều tra, thông báo bên liên quan và ghi finding.
-8. Retest, đánh giá residual risk và cập nhật inventory/policy.
+1. Identify key ID/version, purpose, timeframe, and indicators.
+2. Assess potentially impacted **data/tenants/services/signatures**.
+3. Per approved playbooks, restrict operations, revoke/disable, or replace the key, weighing availability.
+4. Issue and deploy a new key version and update dependent systems.
+5. Assess whether encrypted data needs re-encryption, certs/tokens need revocation, and past signatures need review.
+6. Inspect audit logs, backups, replicas, exports, and places potentially holding raw/wrapped keys.
+7. Preserve investigation evidence, notify stakeholders, and log findings.
+8. Retest, assess residual risk, and update inventory/policies.
 
-Không nên xóa ngay key bị nghi compromise nếu việc đó **phá bằng chứng hoặc làm mất khả năng khôi phục dữ liệu** mà chưa có quyết định incident owner. Nhưng cũng không tiếp tục dùng key bị nghi lộ như bình thường; cần containment theo kế hoạch.
+Do not immediately delete a suspected compromised key if doing so **destroys forensic evidence or breaks data recovery** without an incident owner decision. Nor should you continue using it normally; execute planned containment.
 
-### 4.9. Archive, backup, recovery và destruction
+### 4.9. Archival, Backup, Recovery, and Destruction
 
-Một key có thể không còn dùng để encrypt dữ liệu mới nhưng vẫn cần **decrypt dữ liệu lưu trữ** trong thời gian được phép. Trạng thái đó cần được giới hạn thành **decrypt-only/archive** theo policy, không giữ quyền sử dụng rộng.
+A key may stop encrypting new data while still needed to **decrypt archived data** for an authorized retention period. That state must be restricted to **decrypt-only/archive** per policy rather than leaving broad usage rights intact.
 
-Trước khi hủy:
+Before destruction:
 
-- Xác minh không còn dataset, backup, replica, archive hoặc artifact cần key.
-- Xác minh migration/rewrap/re-encryption đã hoàn tất và được kiểm tra.
-- Đánh giá nghĩa vụ giữ, legal hold và khả năng phục hồi.
-- Có approval phù hợp, separation of duties và **destruction evidence**.
-- Kiểm tra mọi bản backup/escrow hoặc replica có liên quan tới key material.
-- Sau hủy, test không còn operation hợp lệ với key và không phá dữ liệu phải giữ.
+- Verify no dataset, backup, replica, archive, or artifact still requires the key.
+- Verify migration/rewrap/re-encryption completed and passed checks.
+- Assess retention obligations, legal holds, and recovery needs.
+- Obtain proper approvals, separation of duties, and **destruction evidence**.
+- Check all key backups/escrows or replicas holding key material.
+- Post-destruction, test that no valid operations succeed with the key and that retained data remains intact.
 
-**Mất khóa** có thể đồng nghĩa mất dữ liệu vĩnh viễn. Vì vậy backup/recovery cần bảo vệ ngang hoặc cao hơn khóa chính, có tách quyền và thử phục hồi thực tế; không coi “backup job succeeded” là bằng chứng có thể khôi phục.
+**Losing a key** can mean permanent data loss. Backup/recovery must therefore be protected at or above the primary key's level, with privilege separation and realistic recovery tests; never accept "backup job succeeded" as proof of recoverability.
 
-## 5. Cryptoperiod, rotation policy và crypto agility
+## 5. Cryptoperiod, Rotation Policies, and Crypto Agility
 
-### 5.1. Cryptoperiod là gì?
+### 5.1. What Is a Cryptoperiod?
 
-**Cryptoperiod** là khoảng thời gian khóa được phép sử dụng theo chính sách và mục đích cụ thể. Nó có thể gồm thời gian được phép **tạo chữ ký/mã hóa** và thời gian được phép **xác minh/giải mã dữ liệu cũ**.
+A **cryptoperiod** is the time span a key is permitted for a specific cryptographic purpose under policy. It may divide into a window allowed for **signing/encrypting** and a window allowed for **verifying/decrypting old data**.
 
-Không có một thời hạn duy nhất đúng cho mọi key. Quyết định phụ thuộc:
+No single timeframe fits all keys. Decisions depend on:
 
-- Thuật toán, key size, use case và chuẩn nội bộ/được áp dụng.
-- Lượng dữ liệu/operations và khả năng lộ khóa.
-- Mức nhạy cảm, phạm vi phụ thuộc và hậu quả compromise.
-- Cơ chế bảo vệ, audit, non-exportability và access scope.
-- Khả năng chuyển đổi dữ liệu, thiết bị, certificate và consumer.
-- Yêu cầu pháp lý, hợp đồng, tiêu chuẩn và khả năng vận hành.
+- Algorithm, key size, use case, and internal/applicable standards.
+- Data/operation volumes and exposure likelihood.
+- Sensitivity, dependency scope, and compromise consequences.
+- Protection mechanisms, audits, non-exportability, and access scope.
+- Ability to transition data, devices, certificates, and consumers.
+- Legal, contractual, standard, and operational requirements.
 
-Không tự đặt một con số rotation chung cho tất cả khóa. **Security/crypto owner** cần phê duyệt cryptoperiod theo baseline và risk assessment, rồi có bằng chứng theo dõi.
+Do not hardcode one universal rotation number across all keys. The **security/crypto owner** must approve cryptoperiods per baseline and risk assessment, backed by tracking evidence.
 
-### 5.2. Trigger rotation
+### 5.2. Rotation Triggers
 
-Rotation có thể được kích hoạt bởi:
+Rotation may be triggered by:
 
-- Đến hạn cryptoperiod đã phê duyệt.
-- Có nghi vấn hoặc xác nhận **key compromise**.
-- Nhân sự/vendor có quyền quản lý rời vai trò hoặc quyền bị thay đổi.
-- Thay đổi thuật toán, key size, protocol hoặc baseline.
-- Thay đổi kiến trúc, tenant, môi trường hoặc mức nhạy cảm dữ liệu.
-- Sự cố vận hành, lỗi HSM/KMS hoặc mất tính toàn vẹn của key inventory.
-- Yêu cầu từ auditor, khách hàng, hợp đồng hoặc quy định áp dụng.
+- Reaching the approved cryptoperiod deadline.
+- Suspected or confirmed **key compromise**.
+- Staff/vendors with management rights departing roles or changing permissions.
+- Changes to algorithms, key sizes, protocols, or baselines.
+- Architecture, tenant, environment, or data sensitivity shifts.
+- Operational incidents, HSM/KMS errors, or loss of key inventory integrity.
+- Requests from auditors, customers, contracts, or applicable regulations.
 
-### 5.3. Rotation không phải re-encryption
+### 5.3. Rotation Is Not Re-encryption
 
-| Hoạt động | Ý nghĩa | Kết quả cần xác minh |
+| Activity | Meaning | Outcome to Verify |
 |---|---|---|
-| **KEK rotation** | Thay key bọc DEK | DEK được rewrap hoặc xử lý theo thiết kế; old KEK hết dependency |
-| **DEK rotation** | Thay khóa mã hóa dữ liệu | Dữ liệu cần chuyển được re-encrypt hoặc quản lý version đúng |
-| **Signing key rotation** | Chuyển sang key ký mới | Verifier/trust chain nhận key mới; token/artifact cũ xử lý theo policy |
-| **TLS key/certificate renewal** | Thay private key/certificate endpoint | Tất cả endpoint/consumer dùng cert mới; old cert xử lý/revoke phù hợp |
-| **Credential rotation** | Thay password/token/secret của service | Workload dùng credential mới; old credential revoke; không còn nơi lưu cũ |
+| **KEK rotation** | Replaces key wrapping DEKs | DEKs rewrapped or handled by design; old KEK has zero dependencies |
+| **DEK rotation** | Replaces data encryption key | In-scope data re-encrypted or properly version-managed |
+| **Signing key rotation** | Transitions to new signing key | Verifiers/trust chains receive new key; old tokens/artifacts handled per policy |
+| **TLS key/certificate renewal** | Replaces endpoint private key/certificate | All endpoints/consumers use new cert; old cert handled/revoked properly |
+| **Credential rotation** | Replaces service password/token/secret | Workloads use new credential; old credential revoked; no old copies left |
 
-**Ví dụ:** KMS tự động tạo version KEK mới nhưng DEK vẫn được wrap bằng version cũ. Nếu policy cho phép decrypt old key, dữ liệu có thể vẫn đọc được; nhưng chưa thể nói **mọi DEK đã được rewrap** hoặc old key có thể hủy.
+**Example:** KMS automatically creates a new KEK version while DEKs remain wrapped under the old version. If policy allows decrypting with the old key, data remains readable; yet one cannot claim **all DEKs were rewrapped** or that the old key can be destroyed.
 
-### 5.4. Crypto agility
+### 5.4. Crypto Agility
 
-**Crypto agility** là khả năng chuyển đổi thuật toán, tham số, khóa và protocol có kiểm soát khi baseline hoặc rủi ro thay đổi, không phải thay thuật toán tùy ý trong một lần deploy.
+**Crypto agility** is the capability to swap algorithms, parameters, keys, and protocols in a controlled manner when baselines or risks shift, rather than arbitrarily changing algorithms in a single deploy.
 
-Thiết kế hỗ trợ agility:
+Designs supporting agility:
 
-- Lưu metadata **algorithm/version/key ID** cùng ciphertext hoặc artifact.
-- Không hard-code giả định về một key alias hoặc algorithm duy nhất khắp ứng dụng.
-- Có inventory những hệ thống và dữ liệu phụ thuộc thuật toán.
-- Test khả năng **đọc dữ liệu cũ, ghi dữ liệu mới và migrate** trong giai đoạn chuyển đổi.
-- Có plan cho legacy clients, backup, certificate trust và vendor.
-- Có thời điểm dừng algorithm/key version cũ và evidence chứng minh không còn sử dụng.
+- Store **algorithm/version/key ID** metadata alongside ciphertext or artifacts.
+- Never hard-code assumptions of a single key alias or algorithm across the app.
+- Inventory systems and data relying on specific algorithms.
+- Test **reading old data, writing new data, and migrating** during transitions.
+- Plan for legacy clients, backups, certificate trusts, and vendors.
+- Set retirement dates for old algorithms/key versions and gather evidence proving zero remaining usage.
 
-Khi một thuật toán bị suy yếu, tổ chức phải xác định **dữ liệu lưu dài hạn và nguy cơ harvest-now-decrypt-later** nếu phù hợp; việc đổi key hôm nay không tự bảo vệ ciphertext đã bị sao chép trước đó nếu thuật toán hoặc key đã bị lộ.
+When an algorithm weakens, organizations must evaluate **long-lived stored data and harvest-now-decrypt-later risks** if applicable; rotating keys today does not retroactively protect previously exfiltrated ciphertext if the algorithm or old key was compromised.
 
-## 6. KMS và HSM: trách nhiệm và giới hạn
+## 6. KMS and HSM: Responsibilities and Limitations
 
 ### 6.1. Key Management Service (KMS)
 
-KMS thường cung cấp API/quản lý metadata, policy, version, cryptographic operations và audit integration. Tùy dịch vụ, key material có thể được bảo vệ trong phần cứng chuyên dụng hoặc kiến trúc provider.
+KMS typically provides APIs/management for metadata, policies, versions, cryptographic operations, and audit integration. Depending on the service, key material may reside inside dedicated hardware or provider architectures.
 
-Điểm cần kiểm chứng:
+Points to verify:
 
-- **Key origin:** tạo trong KMS, import hay external key store?
-- **Key custody/exportability:** ai kiểm soát material và có thể export không?
-- **Policy:** principal, action, resource, context và điều kiện nào được phép?
-- **Version/rotation:** tự động hay thủ công; consumer dùng version nào?
-- **Audit:** event nào được ghi, retention và nơi lưu?
-- **Availability/region:** dependency, failover và giới hạn hoạt động khi dịch vụ lỗi?
-- **Recovery/deletion:** backup, key disable/deletion schedule và khả năng khôi phục?
-- **Provider responsibility:** phần nào do provider vận hành, phần nào khách hàng cấu hình?
+- **Key origin:** generated inside KMS, imported, or external key store?
+- **Key custody/exportability:** who controls material and can it be exported?
+- **Policy:** which principals, actions, resources, contexts, and conditions are allowed?
+- **Version/rotation:** automatic or manual; which versions do consumers use?
+- **Audit:** which events are logged, retention, and storage location?
+- **Availability/region:** dependencies, failover, and operational limits during service outages?
+- **Recovery/deletion:** backups, key disable/deletion schedules, and recoverability?
+- **Provider responsibility:** what the provider operates vs. what the customer configures?
 
 ### 6.2. Hardware Security Module (HSM)
 
-**HSM** là thiết bị/phần cứng chuyên dụng bảo vệ key material và thực hiện một số cryptographic operations trong boundary được thiết kế. Nó có thể hỗ trợ non-exportable keys, access controls, audit và quy trình quản trị đặc biệt.
+An **HSM** is dedicated hardware protecting key material and executing certain cryptographic operations within a designed boundary. It can support non-exportable keys, access controls, audits, and specialized administration workflows.
 
-HSM không tự động giải quyết:
+An HSM does not automatically solve:
 
-- Ai được gọi API để yêu cầu ký/giải mã.
-- Ứng dụng có dùng operation cho dữ liệu trái phép không.
-- Policy, backup, quorum, operator separation và recovery được vận hành thế nào.
-- Log có được gửi và bảo vệ độc lập không.
-- Hệ thống tích hợp có lưu plaintext/secret ở nơi khác không.
+- Who can call APIs requesting signatures/decryptions.
+- Whether apps apply operations to unauthorized data.
+- How policies, backups, quorums, operator separation, and recovery are operated.
+- Whether logs are shipped and protected independently.
+- Whether integrated systems store plaintext/secrets elsewhere.
 
-### 6.3. So sánh KMS và HSM
+### 6.3. Comparing KMS and HSM
 
-| Tiêu chí | KMS managed service | HSM |
+| Criterion | Managed KMS Service | HSM |
 |---|---|---|
-| Mục đích | Quản lý khóa và cryptographic operations qua dịch vụ | Bảo vệ key material và xử lý mật mã trong phần cứng |
-| Tích hợp | API, IAM, cloud services | PKCS#11/JCE/provider hoặc giao diện được hỗ trợ |
-| Quản trị | Thường có policy, lifecycle và audit do dịch vụ hỗ trợ | Có thể yêu cầu key ceremony, partition, operator/quorum |
-| Trách nhiệm | Shared responsibility với provider | Phụ thuộc triển khai, vận hành, vật lý và quản trị |
-| Rủi ro | Policy quá rộng, misconfiguration, dependency provider | Quản trị thiết bị, backup, quorum, availability và tích hợp |
-| Assurance | Kiểm tra config, identity, operation logs, provider evidence | Kiểm tra firmware/config, ceremony, roles, logs và recovery |
+| Purpose | Key management and cryptographic operations via service | Protecting key material and crypto processing in hardware |
+| Integration | APIs, IAM, cloud services | PKCS#11/JCE/providers or supported interfaces |
+| Governance | Often features service-supported policies, lifecycles, and audits | May require key ceremonies, partitions, operators/quorums |
+| Responsibility | Shared responsibility with provider | Depends on deployment, operations, physical, and governance setup |
+| Risks | Overbroad policies, misconfiguration, provider dependency | Device administration, backups, quorum, availability, integration |
+| Assurance | Inspect configs, identities, operation logs, provider evidence | Inspect firmware/configs, ceremonies, roles, logs, recovery |
 
-Không có câu trả lời “HSM luôn an toàn hơn KMS” trong mọi kiến trúc. Chọn theo **mục tiêu, threat model, yêu cầu chứng nhận, custody, availability, vận hành và khả năng kiểm chứng**.
+There is no blanket rule that "HSM is always safer than KMS" across all architectures. Choose based on **objectives, threat models, certification needs, custody, availability, operations, and verifiability**.
 
-## 7. Access control và separation of duties cho khóa
+## 7. Access Control and Separation of Duties for Keys
 
-### 7.1. Tách các quyền
+### 7.1. Separating Privileges
 
-Đừng gộp mọi thao tác thành một role KeyAdmin. Cân nhắc phân biệt:
+Do not bundle all operations into a single `KeyAdmin` role. Consider separating:
 
-- **Key creator/provisioner:** tạo hoặc import khóa theo workflow.
-- **Key administrator:** quản lý metadata, policy và lifecycle.
-- **Key user/consumer:** gọi encrypt/decrypt/sign trong scope được phép.
-- **Security approver:** phê duyệt thay đổi quyền, rotation hoặc exception theo thẩm quyền.
-- **Auditor/assurance reviewer:** đọc evidence và kiểm tra độc lập.
-- **Backup/recovery custodian:** tham gia phục hồi theo cơ chế tách quyền/quorum.
-- **Incident responder:** có quyền khẩn cấp theo playbook và phải được audit.
+- **Key creator/provisioner:** generates or imports keys per workflow.
+- **Key administrator:** manages metadata, policies, and lifecycle.
+- **Key user/consumer:** invokes encrypt/decrypt/sign within allowed scope.
+- **Security approver:** approves permission changes, rotations, or exceptions per authority.
+- **Auditor/assurance reviewer:** reads evidence and runs independent checks.
+- **Backup/recovery custodian:** participates in recovery under privilege-separation/quorum mechanisms.
+- **Incident responder:** holds emergency permissions per playbook, subject to strict auditing.
 
-Một người có thể kiêm nhiệm khi quy mô hạn chế, nhưng cần đánh giá **toxic combinations**: tự tạo key, tự cấp quyền decrypt, tự sửa policy, tự xóa log và tự xác nhận control đạt.
+One person may hold multiple duties in smaller teams, yet evaluate **toxic combinations**: creating keys, self-granting decrypt, modifying policies, deleting logs, and self-certifying control compliance.
 
-### 7.2. Least privilege theo cryptographic operation
+### 7.2. Least Privilege by Cryptographic Operation
 
-Quyền nên giới hạn theo:
+Permissions should be constrained along:
 
-| Chiều | Ví dụ |
+| Dimension | Example |
 |---|---|
-| **Principal** | Application identity cụ thể, không phải mọi account |
-| **Operation** | Encrypt được phép nhưng decrypt chỉ ở một service |
-| **Key/resource** | Chỉ key ID/version thuộc ứng dụng hoặc tenant |
-| **Context** | Environment, encryption context/AAD hoặc request attributes phù hợp |
-| **Data scope** | Dataset, object hoặc purpose theo thiết kế |
-| **Time** | JIT access, hạn quyền và reapproval |
-| **Network/workload** | Trusted workload identity, endpoint và execution context |
+| **Principal** | Specific application identity, not all accounts |
+| **Operation** | Encrypt allowed, while decrypt is restricted to one service |
+| **Key/resource** | Only key IDs/versions belonging to the app or tenant |
+| **Context** | Environment, encryption context/AAD, or valid request attributes |
+| **Data scope** | Dataset, object, or purpose by design |
+| **Time** | JIT access, permission expiry, and re-approval |
+| **Network/workload** | Trusted workload identity, endpoint, and execution context |
 
-Encryption context/AAD có thể ràng buộc ciphertext với metadata như tenant/object ID trong một thiết kế phù hợp; tuy nhiên **không thay authorization**. Attacker có thể lợi dụng ứng dụng có quyền unwrap nhưng không kiểm tra quyền người dùng trên object.
+Encryption context/AAD can bind ciphertext to metadata such as tenant/object IDs in a sound design; however, it **does not replace authorization**. An attacker can exploit an app authorized to unwrap if it omits user-level object permission checks.
 
-### 7.3. Dual control và M-of-N
+### 7.3. Dual Control and M-of-N
 
-Với root key hoặc thao tác ảnh hưởng rộng, tổ chức có thể yêu cầu **hai người độc lập hoặc quorum M-of-N** cho một số bước quản trị/khôi phục.
+For root keys or high-impact operations, organizations may require **two independent people or an M-of-N quorum** for certain administrative/recovery steps.
 
-Kiểm chứng:
+Verify:
 
-- Custodians có danh tính riêng, quyền và trách nhiệm được ghi.
-- Quy trình chia sẻ/giữ phần bí mật không làm một người tự khôi phục toàn bộ.
-- Điều kiện đủ người, phê duyệt và audit được kiểm tra.
-- Backup/custodian thay đổi có quy trình rotation và thu hồi.
-- Emergency process có thời hạn và hậu kiểm.
+- Custodians hold separate identities, permissions, and documented responsibilities.
+- Secret sharing/custody procedures prevent one person from unilaterally recovering the full key.
+- Quorum thresholds, approvals, and audits are tested.
+- Backup/custodian changes trigger rotation and revocation processes.
+- Emergency processes carry time limits and post-action reviews.
 
-Không nên nhầm **hai tài khoản** với hai người độc lập; một cá nhân có thể kiểm soát nhiều account. SoD cần dựa trên danh tính và miền trách nhiệm theo chính sách.
+Do not confuse **two accounts** with two independent people; one individual might control multiple accounts. SoD must rest on verified identities and responsibility domains per policy.
 
-### 7.4. Kiểm soát KMS policy changes
+### 7.4. Controlling KMS Policy Changes
 
-Thay policy có thể tạo hiệu ứng tương đương cấp quyền giải mã. Một quy trình thay đổi nên:
+Altering a policy can effectively grant decryption rights. A change workflow should:
 
-1. Có change request gắn key ID, mục đích, principal và operations cần thêm/bớt.
-2. Phân tích blast radius và quyền hiện tại/kế thừa.
-3. Review bởi người có thẩm quyền, độc lập phù hợp.
-4. Test policy trong môi trường an toàn hoặc theo phương pháp được phê duyệt.
-5. Triển khai theo version/change ID, xác minh effective policy.
-6. Test positive/negative cryptographic operations.
-7. Theo dõi audit events và rollback khi policy gây lỗi.
+1. Require a change request naming key ID, purpose, principals, and operations to add/remove.
+2. Analyze blast radius and current/inherited permissions.
+3. Undergo review by an appropriately independent, authorized party.
+4. Test policies in a safe environment or via an approved method.
+5. Deploy with version/change ID and verify effective policy.
+6. Run positive/negative cryptographic operation tests.
+7. Monitor audit events and roll back if policies cause failures.
 
-## 8. Key inventory và policy có cấu trúc
+## 8. Key Inventory and Structured Policies
 
-### 8.1. Key inventory nên chứa gì?
+### 8.1. What Should a Key Inventory Contain?
 
-| Nhóm | Metadata cần thiết | Giá trị assurance |
+| Category | Required Metadata | Assurance Value |
 |---|---|---|
-| **Identity** | Key ID, alias, version, status | Định danh và tránh nhầm phiên bản |
-| **Purpose** | Encrypt/decrypt/sign/wrap/TLS | Ngăn reuse sai mục đích |
-| **Cryptography** | Algorithm, mode, size/parameters, module | Kiểm tra baseline |
-| **Ownership** | Business/system/control owner | Có người chịu trách nhiệm |
-| **Location** | KMS/HSM, account, region, partition | Xác định boundary |
-| **Dependencies** | DEKs, datasets, applications, certificates, backups | Blast radius và migration |
-| **Access** | Principals, operations, context, approvals | Least privilege và SoD |
-| **Lifecycle** | Created, active, rotation due, expiry, retire/destroy | Theo dõi trạng thái |
-| **Recovery** | Backup/escrow reference, quorum, restore test | Availability |
-| **Assurance** | Policy version, test/evidence IDs, findings | Truy vết và audit |
+| **Identity** | Key ID, alias, version, status | Identifies key and prevents version mix-ups |
+| **Purpose** | Encrypt/decrypt/sign/wrap/TLS | Prevents cross-purpose misuse |
+| **Cryptography** | Algorithm, mode, size/parameters, module | Baseline verification |
+| **Ownership** | Business/system/control owners | Clear accountability |
+| **Location** | KMS/HSM, account, region, partition | Defines protection boundaries |
+| **Dependencies** | DEKs, datasets, applications, certificates, backups | Blast radius and migration planning |
+| **Access** | Principals, operations, context, approvals | Least privilege and SoD |
+| **Lifecycle** | Created, active, rotation due, expiry, retire/destroy | Tracks lifecycle state |
+| **Recovery** | Backup/escrow reference, quorum, restore tests | Availability |
+| **Assurance** | Policy version, test/evidence IDs, findings | Traceability and auditability |
 
-Không lưu **raw key, seed, private key, recovery share hoặc secret** trong inventory. Dùng tham chiếu có phân quyền và metadata không tiết lộ material.
+Never store **raw keys, seeds, private keys, recovery shares, or secrets** in the inventory. Use access-controlled references and non-sensitive metadata.
 
-### 8.2. Ví dụ YAML
+### 8.2. YAML Example
 
-Đây là **mẫu giáo dục**, không phải schema chuẩn của một KMS:
+This is an **educational sample**, not a standard schema for a specific KMS:
 
 ~~~yaml
 keyRecord:
@@ -604,54 +604,54 @@ keyRecord:
       - FIND-LEGACY-DEK-DEPENDENCY
 ~~~
 
-Các trường tham chiếu như TEST-KEY-RECOVERY-04 không chứng minh test đã chạy. Muốn dùng làm assurance evidence phải có **kết quả, ngày, môi trường, key version, người thực hiện, expected/actual và giới hạn**.
+Reference fields like `TEST-KEY-RECOVERY-04` do not prove a test actually ran. To serve as assurance evidence, records must show **results, date, environment, key version, executor, expected/actual, and limitations**.
 
-### 8.3. Trạng thái key phải có nghĩa vận hành
+### 8.3. Key States Must Hold Operational Meaning
 
-| Trạng thái | Diễn giải | Điều cần kiểm tra |
+| State | Interpretation | What to Verify |
 |---|---|---|
-| **PLANNED** | Đã thiết kế nhưng chưa tạo | Owner, purpose, approval và baseline |
-| **ACTIVE** | Được phép dùng theo policy | Effective access, operations và audit |
-| **ROTATING** | Đang chuyển sang version mới | Dependency coverage, rollback và progress |
-| **DISABLED** | Tạm không cho sử dụng | Lý do, tác động và quyền bật lại |
-| **REVOKED** | Không còn được tin cậy/cho phép theo mục đích | Verifier/consumer và dependent systems đã cập nhật? |
-| **DECRYPT_ONLY / ARCHIVED** | Chỉ còn cần đọc dữ liệu cũ trong scope | Giới hạn principal/operation và ngày kết thúc |
-| **COMPROMISED** | Có bằng chứng hoặc nghi vấn key bị lộ | Incident owner, containment và replacement |
-| **PENDING_DESTRUCTION** | Đang chờ hủy theo quy trình | Dependency scan, approval, retention và recovery |
-| **DESTROYED** | Material đã được hủy theo bằng chứng | Destruction record và xác minh bản sao |
+| **PLANNED** | Designed but not yet created | Owner, purpose, approval, and baseline |
+| **ACTIVE** | Authorized for use per policy | Effective access, operations, and audit |
+| **ROTATING** | Transitioning to a new version | Dependency coverage, rollback, and progress |
+| **DISABLED** | Temporarily suspended from use | Reason, impact, and re-enablement rights |
+| **REVOKED** | No longer trusted/authorized for purpose | Have verifiers/consumers and dependent systems updated? |
+| **DECRYPT_ONLY / ARCHIVED** | Needed solely to read old in-scope data | Restricted principals/operations and end date |
+| **COMPROMISED** | Evidence or suspicion of key exposure | Incident owner, containment, and replacement |
+| **PENDING_DESTRUCTION** | Awaiting destruction per workflow | Dependency scan, approvals, retention, and recovery |
+| **DESTROYED** | Material destroyed with evidence | Destruction record and copy verification |
 
-Không tự chuyển DISABLED thành DESTROYED. Một key đã disable có thể vẫn tồn tại và có thể khôi phục; destruction phải có **bằng chứng và hậu quả được đánh giá**.
+Never treat `DISABLED` as equivalent to `DESTROYED`. A disabled key may still exist and be re-enabled; destruction requires **evidence and impact assessment**.
 
-## 9. Kiểm thử key management
+## 9. Testing Key Management
 
-### 9.1. Ba lớp assurance
+### 9.1. Three Assurance Layers
 
-| Lớp | Câu hỏi | Bằng chứng |
+| Layer | Question | Evidence |
 |---|---|---|
-| **Design effectiveness** | Lifecycle, quyền, cryptoperiod, backup, rotation và incident process có xử lý đúng risk scenarios? | Policy, threat model, key hierarchy, RACI, recovery design |
-| **Implementation** | KMS/HSM, IAM, application và backup có cấu hình như thiết kế? | Key inventory, policy snapshot, IaC/config, deployment/change records |
-| **Operating effectiveness** | Khóa có được dùng/rotation/thu hồi/khôi phục đúng trong kỳ? | Operation logs, rotation runs, access reviews, recovery drills, findings/retests |
+| **Design effectiveness** | Do lifecycle, permissions, cryptoperiods, backups, rotation, and incident processes address risk scenarios? | Policies, threat models, key hierarchy, RACI, recovery design |
+| **Implementation** | Are KMS/HSM, IAM, apps, and backups configured per design? | Key inventory, policy snapshots, IaC/configs, deployment/change records |
+| **Operating effectiveness** | Were keys used/rotated/revoked/recovered properly during the period? | Operation logs, rotation runs, access reviews, recovery drills, findings/retests |
 
-### 9.2. Ma trận test
+### 9.2. Test Matrix
 
-| Test | Expected behavior | Evidence |
+| Test | Expected Behavior | Evidence |
 |---|---|---|
-| Principal ngoài quyền yêu cầu decrypt | Bị từ chối | Negative KMS/API test, audit event |
-| App chỉ có encrypt nhưng thử decrypt | Bị từ chối nếu policy tách quyền | Effective policy và operation test |
-| Workload ở dev dùng key prod | Bị chặn | Cross-environment negative test |
-| Export raw key không được phép | Không thể export | HSM/KMS config và test theo phương pháp được phép |
-| KMS policy thay đổi không phê duyệt | Bị chặn hoặc phát hiện/escalate | Change workflow, audit log, alert test |
-| Rotation KEK | DEKs phụ thuộc được rewrap hoặc có disposition rõ | Dependency inventory, rewrap report, decrypt tests |
-| Rotation DEK | Dữ liệu trong scope được migrate/đọc đúng theo version | Data migration results, version coverage, integrity tests |
-| Key cũ bị disable | Workload không còn phụ thuộc ngoài exception | Usage logs, dependency scan, negative test |
-| Recovery key | Có thể phục hồi theo quorum và không lộ material | Recovery drill, participants, evidence |
-| Destroy key | Không còn dependency hợp lệ; destruction được duyệt | Approval, dependency scan, provider destruction record |
-| Signing key rotation | Consumer xác minh đúng version mới và xử lý key cũ | Signature verification tests, trust metadata |
-| Audit pipeline mất log | Coverage degraded và owner được báo | Synthetic failure, monitoring/alert evidence |
+| Unauthorized principal calls decrypt | Denied | Negative KMS/API test, audit event |
+| Encrypt-only app tries to decrypt | Denied if policy separates rights | Effective policy and operation test |
+| Dev workload tries prod key | Blocked | Cross-environment negative test |
+| Unauthorized raw key export | Export impossible | HSM/KMS config and authorized-method test |
+| Unapproved KMS policy change | Blocked or detected/escalated | Change workflow, audit log, alert test |
+| KEK rotation | Dependent DEKs rewrapped or clearly dispositioned | Dependency inventory, rewrap report, decrypt tests |
+| DEK rotation | In-scope data migrated/read accurately by version | Data migration results, version coverage, integrity tests |
+| Old key disabled | No workloads still depend on it outside exceptions | Usage logs, dependency scan, negative test |
+| Key recovery | Recoverable via quorum without exposing material | Recovery drill, participants, evidence |
+| Key destruction | Zero valid dependencies; destruction approved | Approvals, dependency scan, provider destruction record |
+| Signing key rotation | Consumers verify new version and handle old key | Signature verification tests, trust metadata |
+| Audit pipeline drops logs | Coverage marked degraded and owner alerted | Synthetic failure, monitoring/alert evidence |
 
-Không chạy test destructive trên production key nếu chưa có quy trình được phê duyệt và phương án phục hồi. Có thể dùng **test key, sandbox, non-production data và controlled simulation**; kết luận phải nêu giới hạn so với production.
+Never run destructive tests against production keys without approved procedures and recovery plans. Use **test keys, sandboxes, non-production data, and controlled simulations**; conclusions must note deviations from production.
 
-### 9.3. Gherkin minh họa
+### 9.3. Illustrative Gherkin
 
 ~~~gherkin
 Feature: Key management assurance
@@ -696,21 +696,21 @@ Feature: Key management assurance
     And the designated control owner must be notified
 ~~~
 
-### 9.4. Test phải kiểm tra cả hiệu ứng nghiệp vụ
+### 9.4. Tests Must Verify Business Side Effects
 
-Một KMS API trả AccessDenied là kết quả hữu ích, nhưng assurance cần xác minh:
+A KMS API returning `AccessDenied` is useful, yet assurance must confirm:
 
-- Không có **plaintext, wrapped DEK hoặc trạng thái nghiệp vụ** bị ghi ra ngoài.
-- Không có retry hoặc fallback sang key khác trái policy.
-- Không có workload/credential khác thực hiện cùng operation.
-- Log có đủ **principal, key ID/version, operation, context, time, outcome** nhưng không chứa secret.
-- Alert/ticket đến đúng owner khi có hành vi bất thường.
+- No **plaintext, wrapped DEKs, or business state** leaked externally.
+- No silent retries or policy-violating fallbacks to another key occurred.
+- No alternative workload/credential executed the same operation.
+- Logs capture **principal, key ID/version, operation, context, time, outcome** without secrets.
+- Alerts/tickets route to the right owner upon anomalies.
 
-Với rotation, test giải mã được một sample sau rewrap chưa đủ nếu **population DEK** có hàng triệu bản ghi. Cần reconciliation theo inventory và thống kê **tổng số, thành công, lỗi, chưa xử lý, exception**.
+For rotation, verifying decryption on one sample post-rewrap is insufficient if the **DEK population** spans millions of records. Reconcile against inventory and tabulate **total, succeeded, failed, pending, and exceptions**.
 
-## 10. Audit evidence và kết luận có giới hạn
+## 10. Audit Evidence and Bounded Conclusions
 
-### 10.1. Chuỗi truy vết
+### 10.1. Traceability Chain
 
 ~~~mermaid
 flowchart TD
@@ -728,66 +728,66 @@ flowchart TD
     M --> R
 ~~~
 
-### 10.2. Evidence package cho một key
+### 10.2. Evidence Package for a Key
 
-Một hồ sơ kiểm chứng nên chứa:
+A verification dossier should include:
 
-1. **Key ID/version, purpose, algorithm reference, owner và trạng thái**.
-2. System/environment/account/region và **dependency inventory**: dataset, DEK, app, backup, certificate/artifact.
-3. KMS/HSM effective policy, allowed operations, principals, context và change history.
-4. Key generation/import metadata, key ceremony/approval reference khi có.
-5. Cryptoperiod, rotation plan, trigger và trạng thái migration.
-6. Audit events cho generate/use/unwrap/sign/disable/rotation/export/admin changes.
-7. Backup/recovery procedure, custodians, restore drill và kết quả.
-8. Negative/positive test, expected/actual, version và environment.
-9. Exception, compromise incident, finding, action owner và retest.
-10. Destruction/retirement record và dependency reconciliation khi kết thúc.
+1. **Key ID/version, purpose, algorithm reference, owner, and status**.
+2. System/environment/account/region and **dependency inventory**: datasets, DEKs, apps, backups, certificates/artifacts.
+3. KMS/HSM effective policy, allowed operations, principals, contexts, and change history.
+4. Key generation/import metadata, key ceremony/approval references where applicable.
+5. Cryptoperiod, rotation plan, triggers, and migration status.
+6. Audit events for generate/use/unwrap/sign/disable/rotation/export/admin changes.
+7. Backup/recovery procedures, custodians, restore drills, and results.
+8. Negative/positive tests, expected/actual, version, and environment.
+9. Exceptions, compromise incidents, findings, action owners, and retests.
+10. Destruction/retirement records and dependency reconciliation upon closure.
 
-**Không đưa key bytes, private key, DEK, KEK, seed hoặc recovery shares vào evidence package.** Lưu metadata và tham chiếu có kiểm soát tới bằng chứng được bảo vệ.
+**Never place key bytes, private keys, DEKs, KEKs, seeds, or recovery shares inside evidence packages.** Store metadata and controlled pointers to protected evidence stores.
 
 ### 10.3. Claim–Argument–Evidence–Limitations
 
-Ví dụ:
+Example:
 
-> **Claim:** KEK KEY-PAYMENTS-KEK-PROD được sử dụng để wrap DEKs của các dataset thanh toán trong phạm vi production đã kiểm tra; quyền unwrap giới hạn ở những workload được liệt kê trong policy hiện hành.
+> **Claim:** KEK `KEY-PAYMENTS-KEK-PROD` is used to wrap DEKs for payment datasets within the inspected production scope; unwrap permissions are restricted to the workloads listed in the current policy.
 >
-> **Argument:** Key nằm trong KMS boundary; policy gắn principal/operation; inventory liên kết DEKs và dataset; audit events ghi nhận operation; kiểm thử âm xác minh principal ngoài scope bị từ chối.
+> **Argument:** The key resides inside the KMS boundary; policies bind principals/operations; the inventory maps DEKs and datasets; audit events log operations; negative tests confirm out-of-scope principals are denied.
 >
-> **Evidence:** Key inventory version, effective policy snapshot, IAM principal list, KMS operation logs, negative tests, deployment IDs và access review.
+> **Evidence:** Key inventory version, effective policy snapshot, IAM principal list, KMS operation logs, negative tests, deployment IDs, and access reviews.
 >
-> **Limitations:** Một nhóm export legacy và bản backup ở account vendor chưa có dependency/recovery evidence đầy đủ; không mở rộng kết luận sang các bản sao này cho đến khi có xác minh.
+> **Limitations:** A set of legacy exports and backups in a vendor account lack complete dependency/recovery evidence; conclusions do not extend to those copies until verified.
 
-Kết luận cần nói rõ **key version, dữ liệu, môi trường, kỳ đánh giá và dependency coverage**. “Dùng KMS” hoặc “key không exportable” chỉ là một phần thiết kế/triển khai, không tự chứng minh quyền decrypt đã giới hạn hoặc backup có thể phục hồi.
+Conclusions must state **key versions, data, environments, assessment period, and dependency coverage**. "Uses KMS" or "key is non-exportable" are only parts of design/implementation, not proof that decryption permissions are constrained or backups can restore.
 
-## 11. Rotation và migration có thể kiểm chứng
+## 11. Verifiable Rotation and Migration
 
-### 11.1. Quy trình rotation an toàn
+### 11.1. Safe Rotation Process
 
-1. **Khởi tạo change:** Key ID, lý do, loại rotation, phạm vi, owner, cryptoperiod và risk.
-2. **Lập dependency inventory:** Dataset/DEK, application, backup, replicas, vendor, certificate và consumer.
-3. **Tạo version mới:** Theo baseline, kiểm tra key metadata, state và policy.
-4. **Triển khai consumer:** Update key reference/config theo change plan; không chuyển alias tùy tiện.
-5. **Migrate/rewrap/re-encrypt:** Thực hiện theo đúng loại khóa, idempotent và có trạng thái từng dependency.
-6. **Verify:** Kiểm tra encrypt/decrypt/sign/verify đúng theo version; kiểm tra integrity và access scope.
-7. **Reconcile:** Đối chiếu population và tất cả trạng thái dependency; theo dõi lỗi và ngoại lệ.
-8. **Retire old version:** Chuyển sang decrypt-only/disabled/revoked theo policy khi đủ điều kiện.
-9. **Destroy khi được phép:** Xác minh không còn dependency cần giữ, approval và recovery/retention đã giải quyết.
-10. **Close evidence:** Change record, test, log, findings, người kiểm tra và residual risk.
+1. **Initiate change:** Key ID, reason, rotation type, scope, owner, cryptoperiod, and risk.
+2. **Build dependency inventory:** Datasets/DEKs, applications, backups, replicas, vendors, certificates, and consumers.
+3. **Create new version:** Per baseline; verify key metadata, state, and policies.
+4. **Update consumers:** Update key references/configs per change plan; never swap aliases casually.
+5. **Migrate/rewrap/re-encrypt:** Execute per exact key type, idempotently, tracking per-dependency state.
+6. **Verify:** Test encrypt/decrypt/sign/verify by version; check integrity and access scope.
+7. **Reconcile:** Cross-check the population and all dependency states; monitor errors and exceptions.
+8. **Retire old version:** Transition to decrypt-only/disabled/revoked per policy once conditions are met.
+9. **Destroy when authorized:** Confirm no required dependencies remain, approvals are signed, and recovery/retention needs are satisfied.
+10. **Close evidence:** Change records, tests, logs, findings, assessors, and residual risk.
 
-### 11.2. Failure modes cần thiết kế trước
+### 11.2. Failure Modes to Design For Upfront
 
-| Failure | Hậu quả | Control cần có |
+| Failure | Consequence | Required Control |
 |---|---|---|
-| Version mới tạo nhưng app chưa dùng | Dữ liệu mới vẫn mã hóa bằng key cũ | Runtime key usage monitoring và rollout evidence |
-| Một worker cũ chưa cập nhật | Rotation không đầy đủ | Dependency inventory, version usage scan |
-| Rewrap thất bại giữa chừng | Một số DEK dùng KEK cũ | Idempotent workflow, checkpoint, reconciliation |
-| Alias đổi nhưng metadata ciphertext không đổi | Consumer không biết key version | Explicit key ID/version metadata |
-| Key cũ disable quá sớm | Không đọc được backup hoặc dữ liệu còn phụ thuộc | Pre-retirement dependency test |
-| Rollback dùng lại key compromise | Rủi ro quay lại | Incident-aware rollback policy, không rollback mù |
-| Audit pipeline mất event | Không biết migration đã làm gì | Local job evidence + telemetry health |
-| Restore từ snapshot cũ | Wrapped DEK cũ quay lại | Restore compatibility và lifecycle reconciliation |
+| New version created yet apps don't use it | New data still encrypted with old key | Runtime key usage monitoring and rollout evidence |
+| Legacy worker left un-updated | Incomplete rotation | Dependency inventory, version usage scans |
+| Rewrap fails mid-run | Some DEKs remain on old KEK | Idempotent workflows, checkpoints, reconciliation |
+| Alias changed yet ciphertext metadata unchanged | Consumers don't know key version | Explicit key ID/version metadata |
+| Old key disabled too early | Backups or dependent data unreadable | Pre-retirement dependency tests |
+| Rollback reuses compromised key | Risk re-introduced | Incident-aware rollback policy, no blind rollbacks |
+| Audit pipeline loses events | Unknown what migration processed | Local job evidence + telemetry health |
+| Restore from old snapshot | Old wrapped DEKs return | Restore compatibility and lifecycle reconciliation |
 
-### 11.3. Pseudocode reconciliation
+### 11.3. Reconciliation Pseudocode
 
 ~~~text
 rotation = createRotationRun(oldKeyVersion, newKeyVersion, approvedScope)
@@ -813,275 +813,275 @@ else:
     retireOldKeyAccordingToApprovedPolicy()
 ~~~
 
-Đây là logic minh họa. Không hủy key cũ chỉ dựa trên số lượng job thành công; phải xác định **mẫu số dependency đáng tin và những bản sao ngoài luồng**.
+This is illustrative logic. Never destroy an old key based solely on successful job counts; determine a **reliable dependency denominator and out-of-band copies**.
 
-## 12. Backup và disaster recovery cho khóa
+## 12. Key Backup and Disaster Recovery
 
-### 12.1. Vì sao backup key là bài toán riêng?
+### 12.1. Why Is Key Backup a Distinct Problem?
 
-Mất database có thể phục hồi từ backup nếu key còn. Nhưng nếu mất **KEK duy nhất** bảo vệ toàn bộ DEK, backup dữ liệu vẫn có thể không sử dụng được. Ngược lại, backup key material không được bảo vệ có thể trở thành **đường compromise lớn hơn key chính**.
+Database loss can be recovered from backups if keys survive. Yet losing the **sole KEK** protecting all DEKs can render data backups useless. Conversely, unprotected backup key material can become a **wider compromise vector than the primary key**.
 
-### 12.2. Các nguyên tắc cần đánh giá
+### 12.2. Principles to Evaluate
 
-- Backup/recovery có policy được duyệt, **scope, owner, custodians và retention** rõ.
-- Backup key được bảo vệ bằng cơ chế phù hợp; quyền truy cập **tách khỏi operator dữ liệu**.
-- M-of-N/quorum hoặc dual control áp dụng khi threat model yêu cầu.
-- Có bản sao vùng/account/physical boundary khác theo mục tiêu phục hồi.
-- Recovery không cho một người tự lấy toàn bộ key material ngoài quy trình.
-- Restore test dùng **dữ liệu kiểm tra, key version và quy trình thực tế**; kiểm tra khả năng decrypt và integrity.
-- Thay đổi key hierarchy hoặc provider phải cập nhật backup/recovery dependencies.
-- Nếu recovery shares hoặc escrow tồn tại, phải quản lý vòng đời, thay custodians và hủy theo policy.
+- Backup/recovery has an approved policy with clear **scope, owner, custodians, and retention**.
+- Key backups are suitably protected; access permissions are **separated from data operators**.
+- M-of-N/quorum or dual control applies where threat models require it.
+- Cross-region/account/physical boundary copies exist per recovery objectives.
+- Recovery prevents any single individual from extracting full key material outside procedures.
+- Restore tests use **test data, actual key versions, and real procedures**; verify decryption and integrity.
+- Key hierarchy or provider changes update backup/recovery dependencies.
+- If recovery shares or escrow exist, manage their lifecycles, custodian changes, and destruction per policy.
 
-### 12.3. Recovery drill
+### 12.3. Recovery Drill
 
-Một cuộc thử nên xác minh:
+A drill should verify:
 
-1. Tình huống kích hoạt và người phê duyệt.
-2. Custodians đủ điều kiện và độc lập tham gia.
-3. Key/version được khôi phục đúng phạm vi, không lộ raw material.
-4. Ứng dụng có thể unwrap DEK và giải mã dữ liệu test.
-5. Dữ liệu khôi phục có **integrity và completeness** theo tiêu chí.
-6. RPO/RTO đạt mục tiêu đã duyệt nếu áp dụng.
-7. Audit logs, evidence, cleanup và trạng thái quyền sau drill.
+1. Triggering scenario and authorized approvers.
+2. Qualified, independent custodians participating.
+3. Keys/versions restored accurately within scope without leaking raw material.
+4. Applications can unwrap DEKs and decrypt test data.
+5. Restored data passes **integrity and completeness** criteria.
+6. RPO/RTO targets are met where applicable.
+7. Audit logs, evidence, cleanup, and post-drill permission revocation.
 
-Không chỉ ghi “đã phục hồi key thành công”. Cần chứng minh **workload hợp lệ thực sự sử dụng được khóa** và những quyền tạm thời đã được thu hồi sau bài thử.
+Do not merely record "key recovered successfully." Prove **legitimate workloads actually used the key** and that temporary permissions were revoked post-drill.
 
-## 13. Key compromise và incident response
+## 13. Key Compromise and Incident Response
 
-### 13.1. Dấu hiệu cần điều tra
+### 13.1. Indicators to Investigate
 
-- Decrypt/sign requests bất thường theo principal, key hoặc khung thời gian.
-- Thay đổi policy, exportability, key state hoặc rotation không có change ID.
-- Nhiều lỗi authentication/authorization trên KMS/HSM.
-- Key material xuất hiện trong repository, image, log, ticket hoặc máy trạm.
-- Private key/certificate bị lộ, bất thường trong signature hoặc TLS deployment.
-- Backup/escrow access ngoài quy trình hoặc custodians thay đổi bất thường.
-- Key operation logs thiếu, ngắt quãng hoặc không đối chiếu được với workload.
+- Anomalous decrypt/sign requests by principal, key, or timeframe.
+- Policy, exportability, key state, or rotation changes lacking change IDs.
+- Spikes in authentication/authorization errors against KMS/HSM.
+- Key material appearing in repositories, images, logs, tickets, or workstations.
+- Exposed private keys/certificates, anomalies in signatures or TLS deployments.
+- Out-of-process backup/escrow access or unexpected custodian changes.
+- Missing, interrupted, or unreconcilable key operation logs vs. workloads.
 
-Một alert không tự chứng minh compromise. Cần xác minh **actor, operation, resource, context, thời gian, hiệu ứng và nguồn telemetry**.
+A single alert does not prove compromise. Verify **actor, operation, resource, context, timestamp, effect, and telemetry source**.
 
-### 13.2. Quy trình ứng phó
+### 13.2. Response Workflow
 
-| Giai đoạn | Hành động | Bằng chứng |
+| Phase | Action | Evidence |
 |---|---|---|
-| **Triage** | Xác định key ID/version, loại khóa, dấu hiệu và độ tin cậy | Alert, KMS/HSM logs, incident ID |
-| **Scope** | Xác định data, app, tenant, certificate, backup và consumer phụ thuộc | Dependency inventory, key usage history |
-| **Containment** | Giới hạn/revoke/disable hoặc cô lập principal theo playbook | Decision/approval, state change, timestamps |
-| **Replacement** | Tạo key mới, cập nhật consumer và trust | New key metadata, deployment/config, test |
-| **Data remediation** | Re-encrypt/rewrap, đánh giá plaintext exposure, rotate credentials liên quan | Migration/reconciliation và integrity results |
-| **Recovery** | Đảm bảo dữ liệu và dịch vụ cần thiết có thể hoạt động | Recovery test, RPO/RTO nếu áp dụng |
-| **Investigation** | Bảo vệ logs, xác định nguyên nhân, bản sao và hành động đã xảy ra | Evidence chain, findings |
-| **Closure** | Retest, cập nhật inventory/policy, residual risk và thông báo theo nghĩa vụ | Incident report, owner sign-off, follow-up |
+| **Triage** | Identify key ID/version, key type, indicators, and confidence | Alerts, KMS/HSM logs, incident ID |
+| **Scope** | Identify dependent data, apps, tenants, certs, backups, and consumers | Dependency inventory, key usage history |
+| **Containment** | Restrict/revoke/disable or isolate principals per playbook | Decisions/approvals, state changes, timestamps |
+| **Replacement** | Generate new keys, update consumers and trust | New key metadata, deployments/configs, tests |
+| **Data remediation** | Re-encrypt/rewrap, assess plaintext exposure, rotate linked credentials | Migration/reconciliation and integrity outcomes |
+| **Recovery** | Ensure essential data and services remain operational | Recovery tests, RPO/RTO if applicable |
+| **Investigation** | Preserve logs, determine root cause, copies, and actions taken | Evidence chain, findings |
+| **Closure** | Retest, update inventory/policies, residual risk, notify per obligations | Incident report, owner sign-off, follow-ups |
 
-Không phải mọi key compromise đều có cùng cách xử lý. **Signing key** có thể yêu cầu cập nhật trust và đánh giá chữ ký đã phát hành; **DEK** có thể yêu cầu đánh giá ciphertext và re-encryption; **KEK** có thể yêu cầu rewrap hàng loạt DEKs. Playbook phải phản ánh đúng mục đích khóa.
+Not every key compromise shares the same handling. A **signing key** may require trust updates and assessing issued signatures; a **DEK** may require ciphertext review and re-encryption; a **KEK** may require bulk DEK rewrapping. Playbooks must mirror exact key purposes.
 
-## 14. Cloud và third-party shared responsibility
+## 14. Cloud and Third-Party Shared Responsibility
 
-### 14.1. Bản đồ trách nhiệm
+### 14.1. Responsibility Map
 
-| Thành phần | Provider có thể quản lý | Khách hàng/tổ chức vẫn cần kiểm chứng |
+| Component | What Provider May Manage | What Customer/Organization Must Still Verify |
 |---|---|---|
-| KMS service availability | Hạ tầng dịch vụ theo cam kết | Dependency, failover, error handling và business recovery |
-| HSM boundary | Phần cứng/firmware theo phạm vi provider | Key policy, principal, operation, import/export và admin separation |
-| Default encryption | Cơ chế mã hóa nền tảng | Key choice, access, customer-managed keys và các bản export |
-| Key rotation feature | Tạo version/rotation theo dịch vụ | Consumer migration, dependency coverage, old key retirement |
-| Audit events | Phát sự kiện dịch vụ | Thu nhận, retention, alert routing và independent evidence |
-| Backup/key recovery | Một số khả năng backup/replication | Recovery design, quyền, quorum, restore tests và nghĩa vụ |
-| Managed database | Tích hợp KMS ở lớp dịch vụ | DB users, application plaintext, exports, snapshots và logs |
+| KMS service availability | Service infrastructure per SLA | Dependencies, failover, error handling, and business recovery |
+| HSM boundary | Hardware/firmware within provider scope | Key policies, principals, operations, import/export, admin separation |
+| Default encryption | Platform encryption mechanism | Key choice, access, customer-managed keys, and exports |
+| Key rotation feature | Service-level version creation/rotation | Consumer migration, dependency coverage, old key retirement |
+| Audit events | Emitting service events | Ingestion, retention, alert routing, and independent evidence |
+| Backup/key recovery | Certain backup/replication features | Recovery design, permissions, quorums, restore tests, obligations |
+| Managed database | Service-layer KMS integration | DB users, app plaintext, exports, snapshots, and logs |
 
-### 14.2. Câu hỏi với vendor
+### 14.2. Questions for Vendors
 
-- Ai có quyền **administrative access** tới key management?
-- Provider có thể truy cập hoặc khôi phục key material theo trường hợp nào?
-- Key được bảo vệ trong **KMS/HSM boundary** nào và evidence/certification có scope gì?
-- Rotation/disable/deletion hoạt động ra sao; khách hàng có chủ động kiểm soát?
-- Có thể export, import hoặc di chuyển key sang provider khác không?
-- Log nào được cung cấp; khách hàng có nhận đủ principal/operation/outcome?
-- Khi chấm dứt dịch vụ, dữ liệu và key được trả/xóa thế nào?
-- Nếu provider outage, key không truy cập được hoặc provider ngừng dịch vụ, kế hoạch khôi phục?
+- Who holds **administrative access** to key management?
+- Under what circumstances can the provider access or recover key material?
+- Inside which **KMS/HSM boundary** are keys protected, and what is the scope of evidence/certifications?
+- How do rotation/disabling/deletion work; does the customer hold active control?
+- Can keys be exported, imported, or migrated to another provider?
+- Which logs are provided; does the customer receive full principal/operation/outcome fields?
+- Upon service termination, how are data and keys returned/deleted?
+- If the provider suffers an outage, key inaccessibility, or discontinuation, what is the recovery plan?
 
-Chứng nhận của nhà cung cấp chỉ hỗ trợ kết luận trong **dịch vụ, phiên bản, thời kỳ và phạm vi được đánh giá**. Nó không chứng minh tenant policy, app authorization hoặc key dependencies của khách hàng đã đúng.
+Provider certifications only support conclusions within the **assessed service, version, period, and scope**. They do not prove customer tenant policies, app authorizations, or key dependencies are accurate.
 
-## 15. Đo hiệu quả key management
+## 15. Measuring Key Management Effectiveness
 
-### 15.1. Các chỉ số cần theo dõi
+### 15.1. Metrics to Track
 
-| Metric | Ý nghĩa | Cảnh báo khi diễn giải |
+| Metric | Meaning | Interpretation Caveat |
 |---|---|---|
-| **Key inventory coverage** | Tỷ lệ key resources đã được ghi nhận trong scope | Nguồn KMS/account chưa quét không được tính là rỗng |
-| **Owner coverage** | Key có owner/control owner phù hợp | Có tên owner chưa chứng minh họ có trách nhiệm thực tế |
-| **Policy review coverage** | Key policy được rà soát đúng kỳ | Review không kiểm tra effective permissions có thể hời hợt |
-| **Rotation compliance** | Key tới hạn đã xử lý theo policy | Alias đổi chưa chứng minh dependency migration |
-| **Outstanding dependencies** | Dataset/workload còn dùng old key | Phải biết mẫu số và nguồn discovery |
-| **Unauthorized operation attempts** | Tín hiệu quyền sai hoặc hành vi bất thường | Không có alert có thể do log thiếu |
-| **Recovery test success** | Khả năng phục hồi key và dữ liệu | Một lần test không đại diện mọi version/region |
-| **Key compromise response time** | Thời gian containment/replacement theo playbook | Cần tách phát hiện, quyết định và hoàn tất |
-| **Keys past cryptoperiod** | Khóa quá hạn hoặc chưa được đánh giá | Ngoại lệ không được gộp vào compliant |
-| **Destruction evidence coverage** | Hủy khóa có approval và dependency check | Disable không đồng nghĩa destroy |
-| **Audit pipeline health** | Key events được thu nhận đầy đủ | Job lỗi phải đánh dấu degraded |
+| **Key inventory coverage** | % of in-scope key resources recorded | Unscanned KMS/accounts cannot count as empty |
+| **Owner coverage** | Keys with valid owners/control owners | Named owner does not prove active accountability |
+| **Policy review coverage** | Key policies reviewed on schedule | Reviews skipping effective permissions may be superficial |
+| **Rotation compliance** | Due keys processed per policy | Alias changes do not prove dependency migration |
+| **Outstanding dependencies** | Datasets/workloads still using old keys | Must know denominator and discovery sources |
+| **Unauthorized operation attempts** | Signals of bad permissions or anomalies | Zero alerts may reflect missing logs |
+| **Recovery test success** | Ability to recover keys and data | One test does not represent every version/region |
+| **Key compromise response time** | Time from containment/replacement per playbook | Separate detection, decision, and completion |
+| **Keys past cryptoperiod** | Overdue or unassessed keys | Exceptions must not be lumped into compliant |
+| **Destruction evidence coverage** | Key destructions with approvals and dependency checks | Disable does not equal destroy |
+| **Audit pipeline health** | Key events ingested completely | Failing jobs must flag degraded |
 
-### 15.2. Ví dụ tính rotation coverage
+### 15.2. Example Rotation Coverage Calculation
 
-Giả sử một KEK cũ có **500 DEK phụ thuộc** trong inventory đã xác minh. Rotation run đã rewrap 470 DEK thành công, 20 lỗi và 10 chưa xác minh:
+Suppose an old KEK has **500 dependent DEKs** in a verified inventory. A rotation run rewraps 470 DEKs successfully, 20 fail, and 10 remain unverified:
 
 ~~~text
 Verified rewrap coverage = 470 / 500 = 94%
 Outstanding dependencies = 20 + 10 = 30
 ~~~
 
-Không thể báo rotation hoàn tất 100% chỉ vì KMS đã tạo version mới. 30 dependency còn lại cần **owner, trạng thái, rủi ro, hành động và tiêu chí retest**. Nếu inventory thiếu một backup account, mẫu số 500 vẫn chưa chắc đầy đủ.
+You cannot report rotation 100% complete merely because KMS generated a new version. The 30 outstanding dependencies need **owners, states, risks, actions, and retest criteria**. If the inventory omitted a backup account, the 500 denominator itself remains uncertain.
 
-### 15.3. Không tối ưu số lượng khóa đơn thuần
+### 15.3. Do Not Optimize Key Count Alone
 
-Ít khóa có thể dễ vận hành nhưng tạo **blast radius lớn**; nhiều khóa có thể cô lập tốt nhưng làm tăng gánh nặng inventory, rotation, backup và audit. Chọn granularity dựa trên:
+Fewer keys simplify operations yet create a **large blast radius**; more keys improve isolation yet raise inventory, rotation, backup, and audit overhead. Choose granularity based on:
 
-- Tenant isolation và phân vùng dữ liệu.
-- Mức nhạy cảm, quy mô và mục đích.
-- Khả năng giới hạn principal và operation.
-- Khả năng rotate/rewrap/recover trong thời gian yêu cầu.
-- Chi phí, quota, latency và operational resilience.
-- Khả năng chứng minh coverage, không chỉ số lượng key objects.
+- Tenant isolation and data partitioning.
+- Sensitivity, scale, and purpose.
+- Ability to constrain principals and operations.
+- Ability to rotate/rewrap/recover within required timeframes.
+- Cost, quotas, latency, and operational resilience.
+- Ability to prove coverage, not just key object counts.
 
-## 16. Tình huống tổng hợp: KMS có key version mới nhưng dữ liệu vẫn phụ thuộc khóa cũ
+## 16. Synthesis Scenario: KMS Has a New Key Version Yet Data Still Relies on the Old Key
 
-Một nền tảng thanh toán lưu dữ liệu giao dịch trong database và object storage. Nhóm cloud bật **automatic KEK rotation** và dashboard cho thấy key đã chuyển từ version 4 sang version 5. Báo cáo assurance ghi “rotation hoàn tất”.
+A payment platform stores transaction data in databases and object storage. The cloud team enables **automatic KEK rotation**, and dashboards show the key advancing from version 4 to version 5. Assurance reports state "rotation complete."
 
-Kiểm tra sâu hơn phát hiện:
+Deeper inspection reveals:
 
-1. Ứng dụng mới dùng KEK version 5, nhưng một **batch worker legacy** vẫn giữ alias/version cũ.
-2. Một phần DEK đã được wrap bằng version 4; chưa có **dependency reconciliation** để biết số lượng chính xác.
-3. Backup DR ở account khác có wrapped DEKs cũ, nhưng team chưa thực hiện restore test sau rotation.
-4. Một service identity có quyền **Decrypt** trên KEK cho cả môi trường staging và production.
-5. Operator có thể sửa policy và xóa log ở cùng một account; không có review độc lập.
-6. Một CSV export chứa plaintext trong bucket phụ, nên rotation KEK không ảnh hưởng bản sao đó.
+1. New apps use KEK version 5, yet a **legacy batch worker** retains the old alias/version.
+2. Some DEKs remain wrapped by version 4; no **dependency reconciliation** exists to report exact counts.
+3. DR backups in another account hold old wrapped DEKs, yet no restore test ran post-rotation.
+4. One service identity holds **Decrypt** rights on KEKs across both staging and production.
+5. An operator can edit policies and delete logs in the same account without independent review.
+6. A CSV export sits in plaintext inside a secondary bucket, untouched by KEK rotation.
 
-### 16.1. Vì sao kết luận ban đầu không đúng?
+### 16.1. Why Was the Initial Conclusion Wrong?
 
-| Nhận định | Thực tế |
+| Assumption | Reality |
 |---|---|
-| Version 5 active nghĩa mọi DEK đã chuyển | Version mới có thể chỉ áp dụng cho operation mới |
-| Rotation KMS thành công nghĩa dữ liệu cũ đã rewrap | Cần biết cơ chế rotation và trạng thái từng dependency |
-| Backup được mã hóa nên khôi phục được | Chưa kiểm tra key version, quyền và restore |
-| Một service account dùng chung thuận tiện | Có thể tạo quyền decrypt quá rộng giữa môi trường |
-| KMS giữ key nên log đã an toàn | Operator có thể xóa evidence nếu quyền không tách |
-| Dữ liệu đều được mã hóa bởi KEK | CSV plaintext nằm ngoài key hierarchy |
+| Version 5 active means all DEKs migrated | New version may apply only to new operations |
+| KMS rotation succeeded means old data rewrapped | Must verify rotation mechanics and per-dependency state |
+| Encrypted backups are restorable | Key versions, permissions, and restores weren't tested |
+| Shared service account is convenient | Can create overly broad cross-environment decrypt rights |
+| KMS protects keys so logs are safe | Operators could delete evidence lacking separation |
+| All data is encrypted by the KEK | Plaintext CSV sits outside the key hierarchy |
 
-### 16.2. Kế hoạch khắc phục
+### 16.2. Remediation Plan
 
-**Inventory:** Lập danh sách DEK, wrapped key version, dataset, batch worker, backup, export, tenant và principal. Đối chiếu với nguồn KMS và storage độc lập.
+**Inventory:** List DEKs, wrapped key versions, datasets, batch workers, backups, exports, tenants, and principals. Reconcile independently against KMS and storage sources.
 
-**Access control:** Tách service identities theo môi trường và purpose; thu hẹp quyền decrypt/unwrap; tách quản trị policy khỏi quyền sửa/xóa audit evidence.
+**Access control:** Split service identities by environment and purpose; narrow decrypt/unwrap privileges; separate policy administration from editing/deleting audit evidence.
 
-**Migration:** Xác định rewrap hay re-encryption phù hợp cho từng dependency; thực hiện theo batch có checkpoint và retry an toàn.
+**Migration:** Determine whether rewrap or re-encryption suits each dependency; execute in checkpointed batches with safe retries.
 
-**Backup/recovery:** Restore thử backup có wrapped DEK version cũ và xác minh dữ liệu; chỉ retire old KEK khi đủ căn cứ và có quyết định.
+**Backup/recovery:** Test restoring backups holding old wrapped DEKs and verify data; retire the old KEK only with sufficient basis and formal decisions.
 
-**Plaintext exports:** Đánh giá quyền bucket, retention, download path và cách loại bỏ/di chuyển bản sao theo policy; không cho rằng rotation đã bảo vệ chúng.
+**Plaintext exports:** Assess bucket permissions, retention, download paths, and eliminating/migrating copies per policy; never assume rotation protected them.
 
-**Audit:** Kiểm tra KMS operation events, policy changes, pipeline health và alert routing; bảo vệ log độc lập.
+**Audit:** Verify KMS operation events, policy changes, pipeline health, and alert routing; protect logs independently.
 
-**Assurance retest:** Kiểm thử workload ngoài scope, cross-environment, batch legacy, DEK rewrap coverage, restore và old-key disable; lưu expected/actual và residual gaps.
+**Assurance retest:** Test out-of-scope workloads, cross-environment access, legacy batches, DEK rewrap coverage, restores, and old-key disabling; save expected/actual and residual gaps.
 
-### 16.3. Kết luận assurance có giới hạn
+### 16.3. Bounded Assurance Conclusion
 
-> **Claim:** KMS đã tạo và kích hoạt KEK version 5 cho các operation được ghi nhận trong production tại thời điểm kiểm tra.
+> **Claim:** KMS generated and activated KEK version 5 for recorded operations in production at inspection time.
 >
-> **Evidence:** Key metadata, rotation configuration và KMS key-version event.
+> **Evidence:** Key metadata, rotation config, and KMS key-version events.
 >
-> **Limitations:** Chưa chứng minh mọi DEK đã rewrap, batch legacy đã chuyển, backup cũ có thể phục hồi, quyền decrypt được phân tách theo môi trường hoặc plaintext export được bảo vệ.
+> **Limitations:** Not yet proven that all DEKs were rewrapped, legacy batches migrated, old backups remain restorable, decrypt rights are separated by environment, or plaintext exports are protected.
 >
-> **Follow-up:** Ghi findings cho dependency coverage, cross-environment access, backup recovery, audit SoD và export protection; chỉ kết luận rotation hoàn tất sau reconciliation và retest.
+> **Follow-up:** Log findings for dependency coverage, cross-environment access, backup recovery, audit SoD, and export protection; mark rotation complete only after reconciliation and retests.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Vì sao chưa đủ? | Cách cải thiện |
+| Mistake | Why Insufficient? | Improvement |
 |---|---|---|
-| Coi encryption enabled là key management đạt | Không chứng minh lifecycle, quyền và recovery | Kiểm tra vòng đời và evidence |
-| Lưu raw key trong repo/config | Lịch sử commit và artifact có thể giữ bản sao | KMS/secret manager, rotate và revoke key đã lộ |
-| Một key dùng cho nhiều mục đích | Tăng blast radius và rủi ro protocol misuse | Tách key theo purpose |
-| Dùng chung key giữa dev/staging/prod | Môi trường yếu có thể ảnh hưởng production | Tách key/policy theo environment |
-| Gộp encrypt/decrypt/admin vào một role | Quyền quá rộng, khó audit | Tách principal và operation |
-| Cho rằng non-exportable đồng nghĩa không thể lạm dụng | App vẫn có thể gọi decrypt/sign | Authorization theo context và monitoring |
-| Đổi alias rồi tuyên bố rotation xong | Dependency vẫn dùng old version | Version inventory, reconciliation và retest |
-| Rewrap và re-encryption bị coi là một | Khác phạm vi dữ liệu và operation | Xác định đúng loại rotation |
-| Xóa old key ngay sau rotation | Backup/replica có thể còn phụ thuộc | Dependency check, restore test và approval |
-| Backup key nhưng không thử recovery | Có thể thiếu quorum hoặc không giải mã được | Recovery drill với dữ liệu kiểm tra |
-| HSM/KMS được xem là tự giải quyết mọi vấn đề | Policy/app/operation/log vẫn có thể sai | Shared responsibility và control testing |
-| KMS admin có thể xóa log | Mất bằng chứng độc lập | SoD, log integrity và external audit store |
-| Key inventory lưu secret material | Inventory trở thành kho lộ khóa | Chỉ lưu metadata/reference có phân quyền |
-| Disable bị hiểu là destroy | Key vẫn tồn tại hoặc có thể bật lại | Trạng thái và destruction evidence riêng |
-| Không có key dependency map | Incident/rotation không biết phạm vi | Liên kết key–dataset–workload–backup |
-| Không kiểm tra export plaintext | Rotation không bảo vệ bản sao ngoài encryption boundary | Data inventory, export controls và lifecycle |
-| Báo cáo 100% theo nguồn KMS duy nhất | Bỏ sót keys ngoài scope, imported hoặc legacy | Reconcile nhiều nguồn và ghi unknown |
+| Treating encryption enabled as passing key management | Does not prove lifecycle, permissions, or recovery | Inspect lifecycle and evidence |
+| Storing raw keys in repos/configs | Commit history and artifacts retain copies | KMS/secret manager, rotate and revoke leaked keys |
+| One key used for multiple purposes | Increases blast radius and protocol misuse risks | Separate keys by purpose |
+| Sharing keys across dev/staging/prod | Weaker environments can compromise production | Separate keys/policies by environment |
+| Bundling encrypt/decrypt/admin into one role | Overbroad privileges, hard to audit | Separate principals and operations |
+| Assuming non-exportable prevents abuse | Apps can still invoke decrypt/sign | Context-based authorization and monitoring |
+| Swapping aliases and calling rotation done | Dependencies still use old versions | Version inventory, reconciliation, and retests |
+| Treating rewrap and re-encryption as identical | Different data scope and operations | Specify exact rotation type |
+| Deleting old keys right after activating new ones | Backups/replicas may still depend on them | Dependency checks, restore tests, and approvals |
+| Backing up keys without testing recovery | Quorum may fail or data fail to decrypt | Recovery drills with test data |
+| Assuming HSM/KMS solves everything automatically | Policies/apps/operations/logs can still fail | Shared responsibility and control testing |
+| Allowing KMS admins to delete logs | Destroys independent evidence | SoD, log integrity, and external audit stores |
+| Storing secret material in key inventory | Turns inventory into a key-leak target | Store only access-controlled metadata/references |
+| Equating Disable with Destroy | Keys still exist and may be re-enabled | Distinct states and destruction evidence |
+| Lacking a key dependency map | Incidents/rotations lack known scope | Link key–dataset–workload–backup |
+| Ignoring plaintext exports | Rotation never protects copies outside the boundary | Data inventory, export controls, and lifecycle |
+| Reporting 100% from a single KMS source | Misses out-of-scope, imported, or legacy keys | Reconcile multiple sources and mark unknowns |
 
-## 18. Bài tập thực hành
+## 18. Practical Exercises
 
-### Bài tập 1 — Thiết kế key hierarchy
+### Exercise 1 — Designing a Key Hierarchy
 
-Một hệ thống lưu **hồ sơ khách hàng, chỉ thị thanh toán và audit logs** trong database, object storage và backup. Có ba môi trường dev/staging/prod.
+A system stores **customer profiles, payment instructions, and audit logs** across databases, object storage, and backups across dev/staging/prod environments.
 
-**Yêu cầu:** Thiết kế key hierarchy gồm DEK/KEK hoặc cấu trúc phù hợp, phân vùng theo purpose/environment/tenant, owner, principal và recovery dependency. Giải thích tại sao không nên dùng chung một khóa cho cả ba nhóm dữ liệu.
+**Task:** Design a key hierarchy including DEKs/KEKs or suitable structures partitioned by purpose/environment/tenant, with owners, principals, and recovery dependencies. Explain why a single shared key should not cover all three data groups.
 
-### Bài tập 2 — Phân tích quyền KMS
+### Exercise 2 — Analyzing KMS Permissions
 
-Một application identity có quyền encrypt/decrypt trên mọi key trong production account. Một operator có quyền sửa policy, tạo key và xóa audit log.
+One application identity holds encrypt/decrypt permissions across every key in a production account. One operator can modify policies, create keys, and delete audit logs.
 
-**Yêu cầu:** Nhận diện ít nhất **sáu rủi ro**, đề xuất policy theo principal/operation/resource/context, phân tách vai trò và test âm. Xác định bằng chứng cho thấy policy có hiệu lực thực tế.
+**Task:** Identify at least **six risks**, propose policies scoped by principal/operation/resource/context, role separation, and negative tests. Define evidence demonstrating the policy works in practice.
 
-### Bài tập 3 — Phân biệt rotation
+### Exercise 3 — Distinguishing Rotation Types
 
-Một KEK được tự động đổi version. 1.000 DEK vẫn đang lưu wrapped bởi version cũ; một số ciphertext nằm trong backup.
+A KEK automatically rotates its version. 1,000 DEKs remain wrapped under the old version; some ciphertexts reside in backups.
 
-**Yêu cầu:** Viết kế hoạch **KEK rewrap**, tiêu chí coverage, xử lý lỗi, kiểm tra backup và điều kiện disable/destroy version cũ. Giải thích tại sao không thể báo hoàn tất chỉ từ event “new key version created”.
+**Task:** Write a **KEK rewrap** plan detailing coverage criteria, error handling, backup checks, and criteria to disable/destroy the old version. Explain why completion cannot be claimed solely from a "new key version created" event.
 
-### Bài tập 4 — Xử lý key compromise
+### Exercise 4 — Handling Key Compromise
 
-Private signing key của một service có dấu hiệu bị lộ trong CI artifact. Token và artifact đã được ký trong một khoảng thời gian chưa xác định.
+A service's private signing key shows signs of exposure inside a CI artifact. Tokens and artifacts were signed over an unknown timeframe.
 
-**Yêu cầu:** Lập incident plan từ triage/scope tới revoke, phát hành key mới, cập nhật verifier/trust, đánh giá chữ ký cũ, audit và thông báo. Nêu những bằng chứng cần bảo toàn và cách kiểm tra consumer đã ngừng tin khóa cũ.
+**Task:** Build an incident plan from triage/scope through revocation, issuing a new key, updating verifiers/trust, evaluating old signatures, auditing, and notifications. Specify evidence to preserve and how to test that consumers stopped trusting the old key.
 
-### Bài tập 5 — Kiểm tra backup/recovery
+### Exercise 5 — Verifying Backup/Recovery
 
-Một tổ chức có KMS-managed key, backup ở account khác và quy trình khôi phục cần ba custodians. Lần diễn tập trước chỉ có một operator chạy được lệnh restore.
+An organization holds a KMS-managed key, cross-account backups, and a recovery process requiring three custodians. In the last drill, a single operator ran the restore command alone.
 
-**Yêu cầu:** Xác định design/implementation/operating gaps, thiết kế recovery drill đúng quorum, test dữ liệu giải mã và thu hồi quyền tạm. Viết acceptance criteria cho kết luận “có thể phục hồi”.
+**Task:** Identify design/implementation/operating gaps, design a quorum-enforced recovery drill, test data decryption, and revoke temporary rights. Write acceptance criteria for a "recoverable" conclusion.
 
-### Bài tập 6 — Audit evidence
+### Exercise 6 — Audit Evidence
 
-Nhóm bảo mật cung cấp screenshot “key is enabled”, dashboard encryption và một file CSV liệt kê key aliases. Không có principal list, key dependency map, rotation test hoặc operation logs.
+A security team provides a "key is enabled" screenshot, an encryption dashboard, and a CSV listing key aliases. No principal lists, key dependency maps, rotation tests, or operation logs are present.
 
-**Yêu cầu:** Viết **Claim–Argument–Evidence–Limitations**, xác định điều có thể kết luận và liệt kê ít nhất sáu bằng chứng/test bổ sung trước khi khẳng định key management hiệu quả.
+**Task:** Write **Claim–Argument–Evidence–Limitations**, specify what can be concluded, and list at least six additional pieces of evidence/tests needed before declaring key management effective.
 
-### Bài tập 7 — Crypto agility
+### Exercise 7 — Crypto Agility
 
-Một hệ thống dùng algorithm baseline cũ; dữ liệu phải lưu dài hạn và có nhiều bản sao ở analytics/vendor. Một thay đổi baseline yêu cầu chuyển sang thuật toán được tổ chức phê duyệt.
+A system relies on a legacy algorithm baseline; data requires long-term retention with multiple copies across analytics/vendors. A baseline update requires migrating to an organization-approved algorithm.
 
-**Yêu cầu:** Lập inventory dependency, migration plan, dual-read/new-write strategy nếu phù hợp, backup/restore, consumer compatibility, test integrity và tiêu chí ngừng thuật toán cũ. Nêu cách quản lý dữ liệu cũ chưa thể chuyển.
+**Task:** Build a dependency inventory, migration plan, dual-read/new-write strategy if fitting, backup/restore plan, consumer compatibility, integrity tests, and criteria to sunset the old algorithm. Explain how to manage legacy data that cannot yet migrate.
 
-### Bài tập 8 — Kiểm tra key destruction
+### Exercise 8 — Validating Key Destruction
 
-Một KEK sắp đến ngày hủy. KMS không còn ghi nhận operation trong 90 ngày, nhưng chưa có đối chiếu backup cũ và vendor archive.
+A KEK nears its scheduled destruction date. KMS logs zero operations for 90 days, yet old backups and vendor archives haven't been reconciled.
 
-**Yêu cầu:** Giải thích tại sao “không có operation gần đây” không chứng minh không còn dependency. Xây dependency reconciliation, retention/legal review, independent approval, restore test và destruction evidence.
+**Task:** Explain why "no recent operations" does not prove zero dependencies remain. Construct dependency reconciliation, retention/legal reviews, independent approvals, restore tests, and destruction evidence.
 
-## 19. Checklist đánh giá Key management
+## 19. Key Management Assessment Checklist
 
-- **Purpose:** Mỗi key có mục đích, scope, owner và thuật toán/baseline được duyệt không?
-- **Generation:** Khóa được tạo bằng nguồn/CSPRNG phù hợp; có metadata và không lộ material không?
-- **Hierarchy:** DEK, KEK, root/signing/TLS keys có vai trò và quan hệ rõ không?
-- **Inventory:** Có key ID/version, dependencies, workload, data copies, environment và trạng thái không?
-- **Storage:** Key nằm trong boundary phù hợp; raw material không ở repo, image, log hoặc ticket không?
-- **Access:** Principal/operation/resource/context có least privilege; encrypt/decrypt/admin có được tách không?
-- **SoD:** Người tạo/cấp quyền/sử dụng/duyệt/hủy/log review có phân tách phù hợp không?
-- **Usage:** KMS requests có authorization, context, audit và chống decryption oracle không?
-- **Rotation:** Cryptoperiod và trigger có được phê duyệt; migration/reconciliation chứng minh mọi dependency chưa?
-- **Revocation:** Khi compromise, có playbook scope/containment/replacement/retest không?
-- **Backup:** Key recovery có bảo vệ, quorum/custodian và restore drill thực tế không?
-- **Destruction:** Có dependency check, retention/hold review, approval và destruction evidence không?
-- **Crypto agility:** Có algorithm/key version inventory, migration và ngừng hỗ trợ an toàn không?
-- **Third party:** Provider/vendor responsibility, key custody, logs, recovery và contract scope có được xác minh không?
-- **Testing:** Có negative tests, rotation, backup/recovery, access review, telemetry health và failure paths không?
-- **Evidence:** Có policy version, key metadata, effective permissions, operation logs, expected/actual và limitations không?
-- **Continuous assurance:** Thay workload, data flow, KMS policy, vendor hoặc incident có trigger review và retest không?
+- **Purpose:** Does every key have an approved purpose, scope, owner, and algorithm/baseline?
+- **Generation:** Are keys generated via appropriate sources/CSPRNG with metadata and no leaked material?
+- **Hierarchy:** Do DEK, KEK, root/signing/TLS keys have clear roles and relationships?
+- **Inventory:** Are key ID/version, dependencies, workloads, data copies, environments, and statuses recorded?
+- **Storage:** Do keys reside in fitting boundaries; is raw material absent from repos, images, logs, and tickets?
+- **Access:** Do principal/operation/resource/context enforce least privilege; are encrypt/decrypt/admin separated?
+- **SoD:** Are creators, permission granters, users, approvers, destroyers, and log reviewers properly segregated?
+- **Usage:** Do KMS requests enforce authorization, context, audits, and decryption-oracle defenses?
+- **Rotation:** Are cryptoperiods and triggers approved; do migration/reconciliation cover all dependencies?
+- **Revocation:** Upon compromise, is there a playbook for scope/containment/replacement/retests?
+- **Backup:** Does key recovery feature protection, quorum/custodians, and realistic restore drills?
+- **Destruction:** Are dependency checks, retention/hold reviews, approvals, and destruction evidence enforced?
+- **Crypto agility:** Is there an algorithm/key version inventory, migration plan, and safe deprecation path?
+- **Third party:** Are provider/vendor responsibilities, key custody, logs, recovery, and contract scopes verified?
+- **Testing:** Are negative tests, rotation, backup/recovery, access reviews, telemetry health, and failure paths tested?
+- **Evidence:** Are policy versions, key metadata, effective permissions, operation logs, expected/actual, and limitations recorded?
+- **Continuous assurance:** Do workload, data flow, KMS policy, vendor changes, or incidents trigger reviews and retests?
 
-**Điều cần ghi nhớ:** Key management không dừng ở việc tạo khóa trong KMS hay bật mã hóa cho database. Nó là **quản lý có kiểm soát toàn bộ vòng đời và mọi phụ thuộc của khóa**: ai tạo, ai dùng, dùng cho dữ liệu nào, ai được thay đổi, rotation đã chuyển hết chưa, backup có phục hồi được không và khi nào có thể hủy. Trong **security assurance**, chỉ nên kết luận khóa được quản lý hiệu quả khi **inventory đủ tin cậy, quyền thực tế được kiểm thử, vòng đời có bằng chứng, recovery được diễn tập và các ngoại lệ/điểm yếu được theo dõi tới khi xử lý**.
+**Key takeaway:** Key management does not end at creating keys in KMS or enabling database encryption. It is **the controlled governance of the entire lifecycle and every dependency of a key**: who generates it, who uses it, which data it protects, who can alter it, whether rotations migrated everything, whether backups remain restorable, and when it can safely be destroyed. In **security assurance**, only conclude keys are managed effectively when **inventories are reliable, effective permissions are tested, lifecycles are evidenced, recoveries are rehearsed, and exceptions/weaknesses are tracked through resolution**.

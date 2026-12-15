@@ -1,369 +1,369 @@
-# Fail secure – Thiết kế hệ thống giữ an toàn khi thành phần gặp lỗi
+# Fail Secure – Designing Systems That Stay Safe When Components Fail
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **fail secure** và phân biệt với fail-open, fail-closed, fail-safe và graceful degradation.
-- Xác định trạng thái an toàn cần duy trì khi authentication, authorization, network, KMS, database, logging, policy engine hoặc dịch vụ phụ thuộc gặp lỗi.
-- Thiết kế hành vi lỗi theo **mức rủi ro của hành động**, phân biệt thao tác nhạy cảm, thao tác thông thường, chức năng công khai và chức năng khẩn cấp.
-- Nhận diện các lỗi thường dẫn tới fail-open: catch exception rồi allow, dùng default permissive, cache quyền quá cũ, fallback HTTP, bỏ kiểm tra certificate, bỏ qua tenant context hoặc chạy tiếp khi thiếu policy.
-- Xây dựng degraded mode có giới hạn, circuit breaker, timeout, bounded retry, durable audit queue, idempotency và recovery path.
-- Áp dụng fail-secure cho ứng dụng Java/Spring Boot đa tenant, service-to-service, xử lý bất đồng bộ, transaction và storage.
-- Viết security requirements, failure-injection tests và hồ sơ bằng chứng để chứng minh hệ thống giữ được security invariants khi dependency lỗi.
-- Quản lý finding, exception, residual risk và retest trong chương trình **SECURITY_SECURITY_ASSURANCE**.
+- Explain **fail secure** and distinguish it from fail-open, fail-closed, fail-safe, and graceful degradation.
+- Identify the safe state that must be preserved when authentication, authorization, networks, KMS, databases, logging, policy engines, or dependent services fail.
+- Design failure behavior by **action risk level**, distinguishing sensitive operations, routine operations, public functions, and emergency functions.
+- Spot flaws that commonly lead to fail-open: catching exceptions and allowing, permissive defaults, stale permission caches, HTTP fallbacks, skipping certificate checks, omitting tenant context, or continuing without policies.
+- Build bounded degraded modes, circuit breakers, timeouts, bounded retries, durable audit queues, idempotency, and recovery paths.
+- Apply fail-secure patterns to multi-tenant Java/Spring Boot apps, service-to-service calls, async processing, transactions, and storage.
+- Write security requirements, failure-injection tests, and evidence records proving the system preserves security invariants when dependencies fail.
+- Manage findings, exceptions, residual risks, and retests within the **SECURITY_SECURITY_ASSURANCE** program.
 
-## 1. Fail secure là gì?
+## 1. What is Fail Secure?
 
-**Fail secure** là nguyên tắc thiết kế trong đó khi một thành phần, cơ chế kiểm soát hoặc dependency gặp lỗi, hệ thống phải chuyển sang hoặc duy trì **trạng thái không làm suy giảm mục tiêu bảo mật ngoài mức đã được phê duyệt**. Hệ thống không tự cấp thêm quyền, bỏ xác minh, tiết lộ dữ liệu hoặc mở một đường truy cập mới chỉ để tiếp tục hoạt động.
+**Fail secure** is a design principle requiring that when a component, control mechanism, or dependency fails, the system transitions to or maintains a **state that does not degrade security objectives beyond an approved threshold**. The system must not grant extra permissions, skip verification, leak data, or open a new access path merely to stay operational.
 
-Ví dụ, một API dùng policy engine để quyết định user có được đọc báo cáo hay không. Nếu policy engine không phản hồi, ứng dụng không thể chứng minh quyền đọc. Hành vi an toàn là **không trả báo cáo**; có thể trả lỗi tạm thời và cho phép thử lại. Hành vi nguy hiểm là bắt lỗi timeout rồi coi như user được phép.
+For example, an API relies on a policy engine to decide whether a user may read a report. If the policy engine stops responding, the application cannot prove read authority. Safe behavior is **not returning the report**; it may return a temporary error and allow retrying. Dangerous behavior is catching the timeout exception and treating the user as permitted.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, fail secure là một thuộc tính kiến trúc cần được đánh giá bằng chứng. Phải trả lời được: **khi control lỗi, điều gì xảy ra, dữ liệu/quyền nào còn được bảo vệ, ai phát hiện, cách phục hồi ra sao và bằng chứng nào chứng minh hành vi đó**. Chỉ có sơ đồ hoặc policy ghi “deny by default” chưa đủ; cần test và quan sát runtime.
+In the **SECURITY_SECURITY_ASSURANCE** module, fail secure is an architectural property that must be proven with evidence. You must answer: **when a control fails, what happens, which data/privileges remain protected, who detects it, how recovery works, and what evidence proves that behavior**. Diagrams or policies stating “deny by default” are insufficient; runtime testing and observation are required.
 
-### Một ví dụ ngắn
+### A short example
 
-| Tình huống | Hành vi fail-open | Hành vi fail-secure phù hợp |
+| Situation | Fail-open behavior | Appropriate fail-secure behavior |
 | --- | --- | --- |
-| Authorization service timeout | Cho phép request để giữ availability | Từ chối thao tác cần quyền hoặc trả trạng thái tạm thời; chỉ dùng fallback đã được thẩm định |
-| Không xác minh được certificate server | Bỏ kiểm tra TLS rồi tiếp tục | Không gửi credential/payload; báo lỗi kết nối an toàn |
-| KMS không khả dụng | Dùng key mặc định hoặc key hardcode | Không giải mã dữ liệu cần key; phục hồi KMS theo runbook |
-| Audit pipeline ngừng nhận event | Bỏ qua audit cho mọi thao tác | Buffer bền vững, cảnh báo mất nguồn; giới hạn hoặc dừng hành động rủi ro cao theo policy |
-| Feature flag service lỗi | Bật tất cả tính năng để tránh lỗi UI | Dùng default an toàn, thường là tắt tính năng nhạy cảm |
-| Tenant context bị thiếu | Truy vấn không có filter tenant | Từ chối; không suy đoán tenant từ input không tin cậy |
+| Authorization service timeout | Allow request to preserve availability | Deny privileged operations or return temporary error; use only vetted fallbacks |
+| Cannot verify server certificate | Skip TLS checks and continue | Do not send credentials/payloads; report a secure connection error |
+| KMS unavailable | Fall back to a default or hardcoded key | Refuse to decrypt key-dependent data; recover KMS per runbook |
+| Audit pipeline stops receiving events | Skip auditing for all actions | Durable buffer, alert on source loss; throttle or halt high-risk actions per policy |
+| Feature flag service error | Enable all features to avoid UI errors | Use safe defaults, usually disabling sensitive features |
+| Tenant context missing | Query without tenant filter | Deny; never guess tenant from untrusted input |
 
-**Fail secure không có nghĩa mọi lỗi đều phải làm tắt toàn bộ hệ thống.** Một trang nội dung công khai có thể vẫn phục vụ khi hệ thống analytics lỗi. Một endpoint health không chứa dữ liệu nhạy cảm có thể vẫn hoạt động. Cần xác định rõ hành động nào được phép tiếp tục, hành động nào phải bị giới hạn và lý do.
+**Fail secure does not mean every failure must shut down the entire system.** A public content page can keep serving when analytics fails. A health endpoint containing no sensitive data can keep responding. Specify clearly which actions continue, which are restricted, and why.
 
-## 2. Phân biệt fail-secure, fail-closed, fail-open và fail-safe
+## 2. Distinguishing Fail-Secure, Fail-Closed, Fail-Open, and Fail-Safe
 
-Các thuật ngữ này thường bị dùng thay thế nhau, nhưng không hoàn toàn giống nhau.
+These terms are often used interchangeably, though they are not identical.
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Fail-secure** | Khi lỗi, trạng thái bảo mật không suy giảm ngoài policy được duyệt | Authorization không xác minh được thì không tiết lộ dữ liệu |
-| **Fail-closed** | Khi không thể xác định điều kiện cho phép, đóng quyền truy cập/đường thực hiện | Firewall hoặc authorization gate từ chối khi policy engine lỗi |
-| **Fail-open** | Khi control lỗi, hệ thống cho phép tiếp tục mà không có kiểm soát dự kiến | Không kết nối được rate limiter nên bỏ giới hạn mọi request |
-| **Fail-safe** | Thuật ngữ thường dùng trong safety engineering: lỗi đưa hệ thống về trạng thái an toàn đối với nguy cơ được xét | Máy dừng chuyển động khi cảm biến an toàn báo lỗi |
-| **Graceful degradation** | Giảm chức năng có kiểm soát để duy trì phần dịch vụ còn an toàn | Cho xem nội dung công khai nhưng tạm dừng export dữ liệu nhạy cảm |
+| **Fail-secure** | On failure, security posture does not degrade beyond approved policy | Unverifiable authorization prevents data exposure |
+| **Fail-closed** | When allow conditions cannot be confirmed, close access or execution path | Firewall or authorization gate denies on policy engine error |
+| **Fail-open** | On control failure, system proceeds without expected control | Unreachable rate limiter drops limits on all requests |
+| **Fail-safe** | Term common in safety engineering: failure puts system in a safe state regarding the considered hazard | Machine halts motion when safety sensor faults |
+| **Graceful degradation** | Controlled reduction of functionality to keep safe parts running | Keep serving public content while pausing sensitive exports |
 
-**Fail-closed thường là một cách triển khai fail-secure**, nhất là với access control, nhưng không phải lúc nào cũng là lựa chọn đúng cho mọi chức năng. Một hệ thống điều khiển an toàn hoặc dịch vụ thiết yếu có thể cần chế độ vận hành suy giảm được thiết kế và phê duyệt. Khi đó, mục tiêu là **giữ an toàn trong khi duy trì chức năng tối thiểu**, không đơn giản đóng tất cả.
+**Fail-closed is often one way to implement fail-secure**, especially in access control, yet it is not always right for every function. A safety control system or essential service may need an engineered, approved degraded operating mode. There, the goal is **preserving security while sustaining minimal functionality**, rather than shutting everything down blindly.
 
-Fail-safe cũng không tự đồng nghĩa fail-secure. Một hệ thống có thể dừng ở trạng thái an toàn về vật lý nhưng lại để lộ dữ liệu trong log hoặc mở quyền quản trị. Cần nêu rõ **loại an toàn, hazard/risk và thuộc tính đang bảo vệ**.
+Fail-safe is also not automatically synonymous with fail-secure. A system might halt safely in physical terms while leaking secrets into logs or opening admin access. Specify **the type of safety, hazard/risk, and protected property**.
 
-### Ma trận quyết định theo hành động
+### Decision matrix by action
 
-| Hành động | Dependency lỗi | Hướng hành vi |
+| Action | Dependency failure | Behavioral direction |
 | --- | --- | --- |
-| Đọc tài liệu công khai | Analytics không khả dụng | Có thể tiếp tục, bỏ analytics và không mở thêm quyền |
-| Đọc hồ sơ cá nhân | Authorization không phản hồi | Không trả dữ liệu; thông báo thử lại |
-| Tạo thanh toán | Idempotency store hoặc fraud control lỗi | Không tự tạo giao dịch không kiểm soát; đưa vào trạng thái xử lý an toàn đã thiết kế |
-| Export toàn bộ dữ liệu tenant | Audit store không sẵn sàng | Có thể chặn hoặc hoãn cho đến khi audit được ghi bền vững |
-| Health check không nhạy cảm | SIEM lỗi | Có thể trả health status giới hạn, không tiết lộ cấu hình bí mật |
-| Thu hồi token bị lộ | IdP chính không khả dụng | Dùng quy trình khẩn cấp/containment đã được thiết kế; không bỏ qua revocation |
+| Read public documentation | Analytics unavailable | May proceed, skip analytics without widening privileges |
+| Read personal profile | Authorization unresponsive | Do not return data; prompt retry |
+| Create payment | Idempotency store or fraud control error | Never execute uncontrolled transactions; place into designed safe handling state |
+| Export all tenant data | Audit store unavailable | May block or defer until audit can be durably recorded |
+| Non-sensitive health check | SIEM error | May return limited health status without leaking secret configuration |
+| Revoke compromised token | Primary IdP unavailable | Use designed emergency/containment procedure; never skip revocation |
 
-## 3. Bắt đầu từ security invariant
+## 3. Starting from Security Invariants
 
-Không thể quyết định fail secure nếu chưa biết **điều gì tuyệt đối không được xảy ra** khi hệ thống gặp lỗi.
+You cannot design fail secure without knowing **what must never happen** when the system fails.
 
-Một *security invariant* là điều kiện bảo mật phải luôn được giữ trong phạm vi kiến trúc và giả định đã xác định. Ví dụ:
+A *security invariant* is a security condition that must hold across the defined architecture and assumptions. Examples:
 
-- User tenant A không đọc được dữ liệu tenant B.
-- Chỉ principal đã được xác thực và cấp quyền mới thực hiện action nhạy cảm.
-- Khi không xác minh được server identity, client không gửi credential hoặc payload.
-- Workload không có quyền vượt khỏi resource scope đã cấp.
-- Không ghi raw secret vào log, kể cả trong nhánh xử lý lỗi.
-- Một giao dịch không bị thực hiện hai lần do retry hoặc failover.
-- Audit evidence quan trọng không bị âm thầm bỏ mất khi collector ngừng nhận.
+- Tenant A users cannot read tenant B data.
+- Only authenticated and authorized principals perform sensitive actions.
+- When server identity cannot be verified, clients never send credentials or payloads.
+- Workloads hold no permissions beyond their granted resource scope.
+- Raw secrets are never written to logs, even on error paths.
+- A transaction is never executed twice due to retries or failover.
+- Critical audit evidence is never silently dropped when collectors stop ingesting.
 
-### Viết invariant có thể kiểm tra
+### Writing testable invariants
 
-| Invariant ID | Điều kiện phải giữ | Failure condition |
+| Invariant ID | Condition that must hold | Failure condition |
 | --- | --- | --- |
-| **INV-FS-01** | Chỉ quyết định ALLOW đã được xác minh mới cho phép đọc sensitive resource | Policy engine timeout nhưng request vẫn trả dữ liệu |
-| **INV-FS-02** | Mọi query dữ liệu tenant phải có trusted tenant scope | Tenant context null dẫn tới query không filter |
-| **INV-FS-03** | TLS peer không hợp lệ thì kết nối không được tiếp tục | Certificate verification exception bị bỏ qua |
-| **INV-FS-04** | Quyền workload không tăng khi IAM/STS không khả dụng | Fallback dùng shared admin credential |
-| **INV-FS-05** | Action yêu cầu audit bền vững phải có evidence theo policy | Audit publish lỗi nhưng action vẫn hoàn tất không dấu vết |
-| **INV-FS-06** | Retry không nhân đôi side effect | Timeout sau commit khiến payment được tạo lần nữa |
-| **INV-FS-07** | Dữ liệu/credential không xuất hiện trong error response hoặc log trái policy | Stack trace/payload/token được trả ra client hoặc log |
-| **INV-FS-08** | Khôi phục dependency không tự mở lại quyền đã bị thu hồi | Cache policy cũ tiếp tục cho phép sau khi policy mới có hiệu lực |
+| **INV-FS-01** | Only a verified ALLOW decision permits reading sensitive resources | Policy engine timeout still returns data |
+| **INV-FS-02** | Every tenant data query carries trusted tenant scope | Null tenant context triggers an unfiltered query |
+| **INV-FS-03** | Invalid TLS peer prevents connection continuation | Certificate verification exception is ignored |
+| **INV-FS-04** | Workload privileges never escalate when IAM/STS is unavailable | Fallback uses a shared admin credential |
+| **INV-FS-05** | Actions requiring durable audit leave evidence per policy | Audit publish fails while action still completes untracked |
+| **INV-FS-06** | Retries never duplicate side effects | Post-commit timeout creates a second payment |
+| **INV-FS-07** | Sensitive data/credentials never appear in error responses or logs out of policy | Stack traces/payloads/tokens returned to client or logged |
+| **INV-FS-08** | Dependency recovery never re-opens revoked permissions | Stale policy cache keeps allowing after new policy takes effect |
 
-Invariant phải gắn với **asset, actor, action, resource, boundary và điều kiện**. Câu “hệ thống luôn an toàn” không có tiêu chí nghiệm thu.
+Invariants must bind to **asset, actor, action, resource, boundary, and condition**. “The system is always secure” has no acceptance criteria.
 
-## 4. Threat model: lỗi có thể biến thành đường bypass như thế nào?
+## 4. Threat Modeling: How Failures Become Bypass Paths
 
-Fail-secure review không chỉ xem lỗi kỹ thuật; cần phân tích **lỗi đó thay đổi quyết định bảo mật ra sao**.
+Fail-secure reviews examine not just technical faults, but **how a fault alters security decisions**.
 
-| Risk ID | Lỗi ban đầu | Cách hệ thống có thể fail-open | Tác động |
+| Risk ID | Initial failure | How the system may fail open | Impact |
 | --- | --- | --- | --- |
-| **RISK-FS-01** | Policy engine timeout | Catch exception và trả **true** | Truy cập trái quyền |
-| **RISK-FS-02** | Cache authorization quá cũ | Tiếp tục dùng quyền đã bị thu hồi | Cửa sổ truy cập trái phép |
-| **RISK-FS-03** | Tenant context thiếu | Query bỏ điều kiện tenant | Cross-tenant data leak |
-| **RISK-FS-04** | Certificate/CA validation lỗi | Tắt hostname/CA verification | Gửi credential tới endpoint giả |
-| **RISK-FS-05** | KMS/secret manager outage | Dùng key mặc định hoặc hardcode | Lộ dữ liệu/credential |
-| **RISK-FS-06** | Audit pipeline lỗi | Bỏ audit rồi tiếp tục thao tác đặc quyền | Mất khả năng truy vết |
-| **RISK-FS-07** | Rate limiter lỗi | Không giới hạn request | Brute force, scraping hoặc DoS |
-| **RISK-FS-08** | Queue consumer retry | Xử lý cùng job nhiều lần | Giao dịch trùng hoặc gửi dữ liệu lặp |
-| **RISK-FS-09** | Feature flag service lỗi | Mặc định bật chức năng admin/export | Lộ chức năng nhạy cảm |
-| **RISK-FS-10** | Config/policy không tải được | Dùng cấu hình permissive hoặc giá trị rỗng | Tắt control mà không ai biết |
-| **RISK-FS-11** | Logging/monitoring mất nguồn | Dashboard coi không có event là không có sự cố | Không phát hiện lạm dụng |
-| **RISK-FS-12** | Failover database split-brain | Ghi vào replica sai trạng thái | Mất toàn vẹn hoặc bỏ qua kiểm tra |
+| **RISK-FS-01** | Policy engine timeout | Catch exception and return **true** | Unauthorized access |
+| **RISK-FS-02** | Stale authorization cache | Continue honoring revoked permissions | Unauthorized access window |
+| **RISK-FS-03** | Missing tenant context | Query omits tenant filter | Cross-tenant data leak |
+| **RISK-FS-04** | Certificate/CA validation error | Disable hostname/CA verification | Send credentials to spoofed endpoint |
+| **RISK-FS-05** | KMS/secret manager outage | Fall back to default or hardcoded key | Data/credential exposure |
+| **RISK-FS-06** | Audit pipeline failure | Skip audit and proceed with privileged action | Loss of traceability |
+| **RISK-FS-07** | Rate limiter failure | Drop request throttling | Brute force, scraping, or DoS |
+| **RISK-FS-08** | Queue consumer retry | Re-execute the same job repeatedly | Duplicate transactions or repeated data delivery |
+| **RISK-FS-09** | Feature flag service error | Enable admin/export features by default | Sensitive feature exposure |
+| **RISK-FS-10** | Config/policy fails to load | Use permissive defaults or empty values | Controls silently disabled |
+| **RISK-FS-11** | Logging/monitoring loses source | Dashboard treats zero events as zero incidents | Abuse goes undetected |
+| **RISK-FS-12** | Database failover split-brain | Write to stale-state replica | Integrity loss or bypassed checks |
 
-### Attack path ví dụ
+### Example attack path
 
 ~~~mermaid
 flowchart TD
-    A["Attacker gửi request đọc report tenant B"] --> B["API gọi policy engine"]
-    B --> C{"Policy engine phản hồi?"}
-    C -- "Không" --> D["Code catch lỗi và mặc định ALLOW"]
-    D --> E["API query database"]
-    E --> F["Trả report tenant B"]
-    C -- "Có" --> G{"Decision được xác minh?"}
+    A["Attacker sends request to read tenant B report"] --> B["API calls policy engine"]
+    B --> C{"Does policy engine respond?"}
+    C -- "No" --> D["Code catches error and defaults to ALLOW"]
+    D --> E["API queries database"]
+    E --> F["Returns tenant B report"]
+    C -- "Yes" --> G{"Verified decision?"}
     G -- "ALLOW" --> E
-    G -- "DENY / INDETERMINATE" --> H["Từ chối hoặc trả lỗi tạm thời"]
+    G -- "DENY / INDETERMINATE" --> H["Deny or return temporary error"]
 ~~~
 
-Điểm lỗi không nằm ở việc policy engine bị timeout đơn thuần. **Lỗi thiết kế nghiêm trọng là biến “không biết” thành “được phép”.** Cần giữ riêng ba kết quả: ALLOW, DENY và INDETERMINATE.
+The flaw is not merely that the policy engine timed out. **The critical design error is turning “unknown” into “allowed.”** Keep three distinct outcomes: ALLOW, DENY, and INDETERMINATE.
 
-## 5. Thiết kế trạng thái quyết định rõ ràng
+## 5. Designing Explicit Decision States
 
-Một lỗi phổ biến là dùng boolean cho mọi kết quả. **false** có thể là deny hợp lệ, nhưng timeout, dữ liệu không hợp lệ và policy không tải được lại là tình huống khác. Nếu code chuyển mọi lỗi thành **true** hoặc dùng giá trị mặc định thiếu rõ ràng, hệ thống có thể mở quyền.
+A common bug is using a boolean for every result. **false** can represent a valid deny, whereas timeouts, invalid payloads, and unloaded policies are different situations. Turning errors into **true** or relying on ambiguous defaults can open privileges.
 
-### Ba trạng thái tối thiểu
+### Three minimum states
 
-| Decision | Ý nghĩa | Hành động |
+| Decision | Meaning | Action |
 | --- | --- | --- |
-| **ALLOW** | Có quyết định cho phép từ policy/nguồn tin cậy và đủ context | Chỉ tiếp tục đúng action/resource/scope |
-| **DENY** | Policy xác định hành động không được phép | Từ chối, ghi event phù hợp |
-| **INDETERMINATE** | Không thể đưa ra quyết định đáng tin: timeout, dependency lỗi, context thiếu hoặc response sai | Không coi là ALLOW; xử lý theo risk policy |
+| **ALLOW** | Explicit allow decision from trusted policy/source with complete context | Proceed strictly for the authorized action/resource/scope |
+| **DENY** | Policy explicitly determines the action is forbidden | Reject and emit appropriate event |
+| **INDETERMINATE** | Reliable decision cannot be made: timeout, dependency error, missing context, or malformed response | Never treat as ALLOW; handle per risk policy |
 
-**INDETERMINATE** không nhất thiết luôn trả cùng một HTTP status. Với thao tác nhạy cảm, thường nên từ chối và trả lỗi tạm thời nếu nguyên nhân là dependency unavailable; với policy xác định DENY, trả từ chối. Response bên ngoài phải tránh tiết lộ chi tiết nội bộ hoặc sự tồn tại của tài nguyên.
+**INDETERMINATE** need not always return the same HTTP status. For sensitive operations, deny and return a temporary unavailable status when the cause is dependency unavailability; when policy explicitly returns DENY, reject. External responses must avoid leaking internal details or resource existence.
 
-### Trạng thái của control cũng cần phân biệt
+### Control states also need distinction
 
-- **ENFORCED:** control đang được áp dụng và có evidence.
-- **DEGRADED:** control còn một phần năng lực, theo fallback được phê duyệt.
-- **UNAVAILABLE:** không thể thực hiện kiểm tra cần thiết.
-- **BYPASSED:** control bị bỏ qua theo cấu hình hoặc lỗi.
-- **UNKNOWN:** thiếu telemetry/evidence để xác nhận.
+- **ENFORCED:** control is actively applied with evidence.
+- **DEGRADED:** control retains partial capability under an approved fallback.
+- **UNAVAILABLE:** required check cannot execute.
+- **BYPASSED:** control is skipped by configuration or bug.
+- **UNKNOWN:** telemetry/evidence is insufficient to confirm.
 
-Không được hiển thị **UNKNOWN** như **HEALTHY** hoặc **PASS**. Nếu không đo được tình trạng policy enforcement, đó là một khoảng trống assurance.
+Never display **UNKNOWN** as **HEALTHY** or **PASS**. Inability to measure policy enforcement status is an assurance gap.
 
-## 6. Quyết định fail secure theo mức rủi ro
+## 6. Deciding Fail Secure by Risk Level
 
-Không phải dependency nào lỗi cũng cần dừng mọi hoạt động. Hãy phân loại action và đặt **failure behavior** trước khi triển khai.
+Not every failing dependency requires stopping all work. Classify actions and set **failure behaviors** before deployment.
 
-### Ví dụ ma trận
+### Example matrix
 
-| Mức hành động | Ví dụ | Khi control quyết định lỗi | Hướng xử lý |
+| Action tier | Examples | When decision control fails | Handling direction |
 | --- | --- | --- | --- |
-| Công khai/không nhạy cảm | Trang giới thiệu, health status giới hạn | Analytics hoặc recommendation lỗi | Tiếp tục phần công khai, bỏ tính năng phụ |
-| Dữ liệu người dùng thông thường | Xem đơn của chính mình | Authorization service unavailable | Dùng cache chỉ khi policy cho phép rõ, còn freshness và scope; nếu không thì từ chối tạm thời |
-| Dữ liệu nhạy cảm | Hồ sơ tài chính, export | Policy/tenant context không xác minh được | Không tiết lộ; trả lỗi an toàn |
-| Privileged/admin | Thay IAM, cấu hình, khóa | MFA/approval/audit không sẵn sàng | Chặn hoặc yêu cầu kênh khẩn cấp có kiểm soát |
-| Giao dịch không thể lặp | Thanh toán, hoàn tiền | Idempotency/fraud dependency lỗi | Không thực hiện side effect không kiểm soát; lưu trạng thái pending nếu thiết kế |
-| Incident response | Thu hồi credential bị compromised | IdP chính lỗi | Dùng break-glass/containment path đã phê duyệt, audit độc lập |
-| Safety/essential operation | Chức năng có nguy cơ gây hại khi dừng | Security dependency lỗi | Dùng degraded mode đã phân tích safety/security và được phê duyệt |
+| Public/non-sensitive | Marketing pages, limited health status | Analytics or recommendations fail | Continue public part, omit secondary feature |
+| Standard user data | Viewing own orders | Authorization service unavailable | Use cache only if policy permits, within freshness and scope; otherwise deny temporarily |
+| Sensitive data | Financial records, exports | Policy/tenant context unverifiable | Do not disclose; return safe error |
+| Privileged/admin | Changing IAM, config, keys | MFA/approval/audit unavailable | Block or require controlled emergency channel |
+| Non-repeatable transactions | Payments, refunds | Idempotency/fraud dependency fails | Do not execute uncontrolled side effects; store pending state if designed |
+| Incident response | Revoking compromised credentials | Primary IdP fails | Use designed containment/emergency procedure with independent audit |
+| Safety/essential operations | Actions where halting creates hazard | Security dependency fails | Use safety/security-analyzed and approved degraded mode |
 
-### Các câu hỏi ra quyết định
+### Decision questions
 
-1. Nếu cho phép tiếp tục, dữ liệu/quyền/tài sản nào có thể bị ảnh hưởng?
-2. Nếu từ chối, tác động availability/safety/continuity là gì?
-3. Có fallback nào vẫn giữ invariant và giới hạn rõ scope không?
-4. Fallback dựa trên identity, policy hoặc key nào; có cùng điểm lỗi với control chính không?
-5. Fallback có thời hạn, giới hạn số lần, owner và audit trail không?
-6. Khi dependency phục hồi, làm sao đối soát các action trong thời gian degraded?
-7. Ai có thẩm quyền phê duyệt exception và khi nào phải dừng fallback?
+1. If allowed to proceed, which data, privileges, or assets could be harmed?
+2. If denied, what is the availability, safety, or continuity impact?
+3. Is there a fallback that preserves invariants within narrow scope?
+4. Which identity, policy, or key does the fallback rely on; does it share a failure point with the primary control?
+5. Does the fallback have time limits, action caps, an owner, and an audit trail?
+6. When the dependency recovers, how are actions taken during degradation reconciled?
+7. Who holds authority to approve exceptions, and when must fallback stop?
 
-**Không chọn fail-open chỉ vì sợ ảnh hưởng SLA.** Cũng không chọn fail-closed một cách máy móc nếu có thể tạo rủi ro an toàn hoặc làm mất chức năng thiết yếu. Phải đánh giá risk trade-off, xác định chế độ suy giảm và kiểm thử.
+**Never choose fail-open out of SLA anxiety.** Equally, never pick fail-closed mechanically if it causes safety hazards or cripples essential functions. Assess risk trade-offs, specify degraded modes, and test them.
 
-## 7. Dependency failure: hành vi cần thiết theo từng lớp
+## 7. Dependency Failures: Required Behavior per Layer
 
-### 7.1. Authentication và identity provider
+### 7.1. Authentication and identity providers
 
-Khi IdP không khả dụng:
-- Không cấp session/token mới dựa trên danh tính chưa xác minh.
-- Token đã phát hành có thể tiếp tục được chấp nhận **chỉ theo chính sách validation, expiry, revocation và risk đã được duyệt**.
-- Không tự bỏ kiểm tra issuer, signature, audience hoặc expiry.
-- Với admin/high-risk action, cần xem độ mới của trạng thái MFA/revocation; nếu không đủ tin cậy thì từ chối hoặc chuyển sang break-glass có kiểm soát.
-- Health endpoint có thể tiếp tục cung cấp thông tin giới hạn, không trả user data.
+When the IdP is unavailable:
+- Never issue new sessions/tokens for unverified identities.
+- Already-issued tokens may continue to be accepted **strictly per approved validation, expiry, revocation, and risk policies**.
+- Never skip checks on issuer, signature, audience, or expiry.
+- For admin/high-risk actions, assess freshness of MFA/revocation state; if confidence is insufficient, deny or transition to controlled break-glass.
+- Health endpoints may continue returning limited status without user data.
 
-### 7.2. Authorization/policy engine
+### 7.2. Authorization/policy engines
 
-Khi PDP (Policy Decision Point) hoặc policy store lỗi:
-- Giữ ba trạng thái ALLOW/DENY/INDETERMINATE.
-- Không biến timeout thành allow.
-- Cache decision chỉ khi có policy rõ: key gồm principal/action/resource/context cần thiết, version, TTL, revocation behavior và giới hạn rủi ro.
-- Quyền đặc quyền, cross-tenant, export và hành động phá hủy thường cần freshness chặt hơn.
-- Ghi nhận degraded mode và source health; không báo PASS khi policy evaluation không thực hiện được.
+When the PDP (Policy Decision Point) or policy store fails:
+- Preserve three states: ALLOW/DENY/INDETERMINATE.
+- Never turn timeouts into allow.
+- Cache decisions only under explicit policy: keys include principal/action/resource/context, version, TTL, revocation behavior, and risk bounds.
+- Privileged actions, cross-tenant operations, exports, and destructive actions typically require stricter freshness.
+- Record degraded mode and source health; never report PASS when policy evaluation cannot run.
 
-### 7.3. KMS và secret manager
+### 7.3. KMS and secret managers
 
-Khi không lấy được key/secret:
-- Không dùng giá trị mặc định, key hardcode hoặc secret từ môi trường khác.
-- Không tự xuất plaintext ra log hoặc file tạm để “khắc phục”.
-- Thao tác cần decrypt/sign/authenticate có thể bị từ chối hoặc đưa vào hàng chờ an toàn.
-- Secret cache nếu được phép phải có TTL, scope, protection, revocation và behavior khi hết hạn.
-- Theo dõi key access/rotation; phân biệt KMS unavailable với key revoked hoặc access denied.
+When keys/secrets cannot be fetched:
+- Never use default values, hardcoded keys, or secrets from another environment.
+- Never dump plaintext to logs or temp files as a “workaround.”
+- Operations requiring decrypt/sign/authenticate may be denied or safely queued.
+- Any permitted secret cache requires TTL, scope, protection, revocation, and expiry behavior.
+- Monitor key access/rotation; distinguish KMS unavailability from revoked keys or access denied.
 
-### 7.4. Database và data store
+### 7.4. Databases and data stores
 
-Khi database không khả dụng:
-- Không trả dữ liệu cũ từ cache nếu freshness/authorization không được bảo đảm.
-- Không bỏ tenant filter hoặc chuyển sang tài khoản DB quyền cao.
-- Transaction chưa rõ commit status phải được kiểm tra idempotency trước retry.
-- Failover phải bảo vệ consistency, ownership và quyền trên replica.
-- Read-only degraded mode chỉ áp dụng khi nguồn dữ liệu, quyền và độ mới được xác minh.
+When the database is unavailable:
+- Never return stale cached data if freshness/authorization is unassured.
+- Never drop tenant filters or switch to a high-privilege DB account.
+- Transactions with unknown commit status must undergo idempotency checks before retry.
+- Failover must preserve consistency, ownership, and permissions on replicas.
+- Read-only degraded modes apply only when data source, permissions, and freshness are verified.
 
-### 7.5. Network/TLS và service-to-service
+### 7.5. Network/TLS and service-to-service
 
-Khi TLS handshake hoặc certificate validation lỗi:
-- Không tắt hostname verification, trust-all hoặc fallback HTTP.
-- Retry có giới hạn và backoff; không lặp request có side effect nếu chưa idempotent.
-- Kiểm tra endpoint, DNS, CA bundle, expiry và rotation theo runbook.
-- Nếu mTLS identity không xác minh được, không coi peer là service đáng tin.
-- Direct route hoặc proxy bypass không được mở để “đi vòng” control.
+When TLS handshakes or certificate verification fail:
+- Never disable hostname verification, trust-all, or fall back to plaintext HTTP.
+- Use bounded retries with backoff; never repeat non-idempotent side-effect requests.
+- Inspect endpoints, DNS, CA bundles, expiry, and rotation per runbook.
+- If mTLS identity cannot be verified, never treat the peer as a trusted service.
+- Direct routes or proxy bypasses must never be opened to “route around” controls.
 
-### 7.6. Logging, audit và SIEM
+### 7.6. Logging, auditing, and SIEM
 
-Khi log collector/SIEM lỗi:
-- Phân biệt event vận hành thường với audit event bắt buộc cho hành động nhạy cảm.
-- Dùng buffer bền vững có giới hạn dung lượng, chống sửa/xóa theo khả năng; theo dõi backlog và mất nguồn.
-- Với thao tác đặc quyền cần audit trước/synchronously, không thực hiện nếu không thể ghi bằng chứng theo requirement.
-- Các hoạt động ít rủi ro có thể tiếp tục nếu có cơ chế lưu cục bộ và đối soát được phê duyệt.
-- Không ghi raw secret hoặc payload để bù cho thiếu log.
-- Khi khôi phục, replay/đối soát event và ghi rõ khoảng thời gian không có coverage.
+When log collectors/SIEM fail:
+- Separate ordinary operational events from mandatory audit events for sensitive actions.
+- Use capacity-bounded, tamper-resistant durable buffers where feasible; monitor backlogs and source loss.
+- For privileged actions requiring synchronous/pre-action audit, refuse execution if evidence cannot be durably written per requirement.
+- Lower-risk actions may continue under approved local buffering and reconciliation.
+- Never log raw secrets or payloads to compensate for missing logs.
+- Upon recovery, replay/reconcile events and record the exact coverage gap window.
 
-### 7.7. Rate limiter và abuse detection
+### 7.7. Rate limiters and abuse detection
 
-Nếu rate limiter phân tán lỗi:
-- Không tự bỏ toàn bộ giới hạn ở endpoint nhạy cảm.
-- Có thể dùng local conservative limit hoặc quota dự phòng có giới hạn.
-- Ưu tiên bảo vệ login, reset credential, export, search rộng và endpoint tiêu tốn tài nguyên.
-- Nếu fallback local không bảo đảm global quota, ghi rõ risk và theo dõi.
-- Khi không thể giữ giới hạn cần thiết, chặn hoặc hạn chế chức năng có nguy cơ cao theo policy.
+If a distributed rate limiter fails:
+- Never drop all limits on sensitive endpoints.
+- Apply conservative local limits or backup quotas.
+- Prioritize protecting login, credential resets, exports, broad searches, and resource-heavy endpoints.
+- If local fallback cannot enforce global quotas, document the risk and monitor closely.
+- When required bounds cannot hold, block or restrict high-risk features per policy.
 
-### 7.8. Queue và asynchronous worker
+### 7.8. Queues and asynchronous workers
 
-Nếu queue, consumer hoặc dependency downstream lỗi:
-- Không đánh dấu job hoàn thành khi chưa xác nhận side effect.
-- Retry phải có backoff, giới hạn và idempotency key.
-- Kiểm tra lại authorization/ownership khi worker thực thi, không chỉ lúc job được tạo.
-- Dead-letter queue cần quyền, retention và quy trình replay riêng.
-- Message hết hạn hoặc không còn owner không tự được xử lý bằng quyền cũ.
-- Khi replay, không bỏ qua tenant, state hoặc approval hiện tại.
+If the queue, consumer, or downstream dependencies fail:
+- Never mark a job complete until side effects are confirmed.
+- Retries require backoff, bounds, and idempotency keys.
+- Re-check authorization/ownership at worker execution time, not solely at job creation.
+- Dead-letter queues need dedicated permissions, retention, and replay procedures.
+- Expired or orphaned messages must not automatically run under stale permissions.
+- Replays must never skip current tenant, state, or approval checks.
 
-### 7.9. Feature flag và configuration service
+### 7.9. Feature flags and configuration services
 
-Nếu không tải được feature flags/config:
-- Các chức năng nhạy cảm mới, admin, export rộng hoặc experimental nên có default an toàn đã được xác định.
-- Không dùng giá trị null/empty làm trạng thái “bật”.
-- Cấu hình bảo mật không hợp lệ cần khiến startup/readiness thất bại hoặc service vào degraded mode đã định nghĩa.
-- Không cho phép config cũ tiếp tục vô hạn; phải có version, age limit và alert.
-- Không để một config service outage tự động tắt validation hoặc mở route.
+If feature flags/configs fail to load:
+- New sensitive, admin, broad-export, or experimental features must have defined safe defaults.
+- Never treat null/empty values as “enabled.”
+- Invalid security config must fail startup/readiness or enter a defined degraded mode.
+- Never let stale configs persist indefinitely; enforce versions, age limits, and alerts.
+- Never let a config-service outage disable validation or open routes.
 
-## 8. Graceful degradation: duy trì phần an toàn
+## 8. Graceful Degradation: Keeping the Safe Parts Running
 
-Một degraded mode tốt có **phạm vi chức năng rõ, thời hạn, dependency và invariant**.
+A well-designed degraded mode specifies **clear functional scope, duration, dependencies, and invariants**.
 
-### Ví dụ: report platform
+### Example: report platform
 
-| Chế độ | Chức năng | Điều kiện |
+| Mode | Functionality | Condition |
 | --- | --- | --- |
-| **NORMAL** | Read, create, export theo authorization bình thường | IdP, policy, DB, storage, audit hoạt động |
-| **LIMITED_READ** | Đọc dữ liệu không nhạy cảm từ nguồn/cache được xác minh | Policy freshness và tenant scope còn đạt |
-| **NO_EXPORT** | Tạm dừng export/download file | Storage signing, audit hoặc policy unavailable |
-| **PUBLIC_ONLY** | Chỉ phục vụ nội dung công khai/health giới hạn | Identity/policy dependency unavailable |
-| **RECOVERY** | Đối soát job, audit backlog, token và quyền sau outage | Dependency đã phục hồi, owner xác nhận |
+| **NORMAL** | Read, create, export per standard authorization | IdP, policy, DB, storage, audit healthy |
+| **LIMITED_READ** | Read non-sensitive data from verified sources/caches | Policy freshness and tenant scope hold |
+| **NO_EXPORT** | Pause file exports/downloads | Storage signing, audit, or policy unavailable |
+| **PUBLIC_ONLY** | Serve only public content and minimal health | Identity or policy dependency unavailable |
+| **RECOVERY** | Reconcile jobs, audit backlogs, tokens, and permissions post-outage | Dependencies recovered, owner confirmed |
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> NORMAL
-    NORMAL --> LIMITED_READ: Dependency phụ lỗi, fallback đã duyệt
-    NORMAL --> NO_EXPORT: Storage / audit / export control lỗi
-    NORMAL --> PUBLIC_ONLY: Identity hoặc policy không thể xác minh
-    LIMITED_READ --> RECOVERY: Dependency phục hồi
-    NO_EXPORT --> RECOVERY: Dependency phục hồi
-    PUBLIC_ONLY --> RECOVERY: Identity/policy phục hồi
+    NORMAL --> LIMITED_READ: Secondary dependency error, approved fallback
+    NORMAL --> NO_EXPORT: Storage / audit / export control failure
+    NORMAL --> PUBLIC_ONLY: Identity or policy unverifiable
+    LIMITED_READ --> RECOVERY: Dependency restored
+    NO_EXPORT --> RECOVERY: Dependency restored
+    PUBLIC_ONLY --> RECOVERY: Identity/policy restored
     RECOVERY --> NORMAL: Reconciliation + verification PASS
-    RECOVERY --> LIMITED_READ: Chưa đủ điều kiện mở toàn bộ
+    RECOVERY --> LIMITED_READ: Conditions unmet to reopen fully
 ~~~
 
-Không tự chuyển **RECOVERY → NORMAL** chỉ vì health check xanh. Cần:
-- Xác nhận policy/config version mới nhất đã đồng bộ.
-- Đối soát job, transaction và audit backlog.
-- Xác nhận credential/keys bị revoke vẫn không hoạt động.
-- Chạy smoke và negative tests trọng yếu.
-- Có owner/monitoring phê duyệt mở lại chức năng theo risk.
+Never transition **RECOVERY → NORMAL** solely because health checks turn green. You must:
+- Confirm the latest policy/config version is synchronized.
+- Reconcile jobs, transactions, and audit backlogs.
+- Confirm revoked credentials/keys remain ineffective.
+- Run critical smoke and negative tests.
+- Obtain owner/monitoring sign-off to reopen features per risk.
 
-### Fallback phải có giới hạn
+### Fallbacks must be bounded
 
-Một fallback có thể chấp nhận khi:
-- Mục tiêu bảo mật vẫn được giữ.
-- Dữ liệu/quyền/resource scope được giới hạn.
-- Thời gian và số lượng action có giới hạn.
-- Có owner, monitoring, audit và điều kiện dừng.
-- Có cách quay về trạng thái chuẩn và xác minh.
-- Không dựa vào cùng dependency đang lỗi hoặc một credential mạnh hơn không kiểm soát.
+A fallback is acceptable only when:
+- Security objectives remain intact.
+- Data, privilege, and resource scopes are constrained.
+- Duration and action counts are bounded.
+- An owner, monitoring, auditing, and stop conditions exist.
+- A verified path back to normal state exists.
+- It does not depend on the same failing dependency or an uncontrolled stronger credential.
 
-Nếu không chứng minh được các điều kiện này, fallback là **một exception hoặc gap**, không tự coi là lớp dự phòng an toàn.
+If these conditions cannot be proven, the fallback is **an exception or gap**, not automatically a safe backup layer.
 
-## 9. Cache authorization và policy freshness
+## 9. Authorization Caching and Policy Freshness
 
-Cache có thể tăng availability nhưng là một trong những nơi dễ làm fail-secure sai.
+Caching boosts availability, yet is one of the easiest places to get fail-secure wrong.
 
-### Những lỗi thường gặp
+### Common mistakes
 
-- Cache key chỉ dùng userId, bỏ action/resource/tenant.
-- Cache một quyết định ALLOW rồi tái sử dụng cho resource khác.
-- Không gắn policy version hoặc thời điểm đánh giá.
-- Cache không invalidated khi quyền bị revoke.
-- Khi PDP timeout, fallback dùng bất kỳ entry nào còn trong cache, không xét độ nhạy.
-- Một cache shared giữa tenant không phân tách đúng context.
+- Cache keys include only `userId`, omitting action/resource/tenant.
+- Caching one ALLOW decision and reusing it across resources.
+- Omitting policy version or evaluation timestamp.
+- Failing to invalidate caches when permissions are revoked.
+- On PDP timeout, falling back to any cached entry regardless of sensitivity.
+- Sharing a cache across tenants without isolating context.
 
-### Quy tắc thiết kế
+### Design rules
 
-1. Key phải bao gồm các thuộc tính cần để quyết định đúng: principal, action, resource, tenant/context và policy version phù hợp.
-2. Đặt TTL theo **risk và tốc độ thay đổi quyền**, không dùng một TTL chung.
-3. Quyền đặc quyền, export, quản trị và dữ liệu nhạy cảm cần freshness chặt hơn hoặc không cho fallback.
-4. Xử lý revoke/deny update theo cơ chế invalidation/version.
-5. Khi cache miss hoặc entry hết hạn, không suy ra ALLOW.
-6. Nếu dùng stale-while-revalidate, xác định chính xác action nào được phép dùng stale decision và điều kiện dừng.
-7. Test cross-tenant và revoke ngay sau khi cache được tạo.
+1. Keys must include every attribute needed for an accurate decision: principal, action, resource, tenant/context, and policy version as appropriate.
+2. Set TTLs by **risk and rate of permission change**, never one global TTL.
+3. Privileged, export, admin, and sensitive-data actions require tighter freshness or no fallback.
+4. Handle revocations and deny updates via invalidation/versioning.
+5. On cache miss or expired entry, never infer ALLOW.
+6. If using stale-while-revalidate, specify exactly which actions permit stale decisions and stop conditions.
+7. Test cross-tenant isolation and immediate revocation right after populating cache.
 
-### Ví dụ ma trận cache
+### Example cache matrix
 
-| Loại quyết định | PDP lỗi | Hành vi cache có thể cân nhắc |
+| Decision class | PDP fails | Cache behavior to consider |
 | --- | --- | --- |
-| Trang công khai | Không cần PDP | Tiếp tục theo policy công khai |
-| Read-only dữ liệu ít nhạy cảm | Policy có thể hỗ trợ bounded stale read | Chỉ dùng entry còn trong TTL/version/scope được duyệt |
-| Customer private data | Không xác minh được quyền | Từ chối tạm thời nếu không có fallback đủ tin cậy |
-| Privileged/admin | Policy/revocation không rõ | Không dùng stale ALLOW |
-| Export/delete/financial action | Quyền thay đổi có tác động lớn | Yêu cầu decision mới hoặc workflow dự phòng được phê duyệt |
+| Public pages | No PDP needed | Proceed per public policy |
+| Read-only low-sensitivity data | Policy may support bounded stale reads | Use only entries within approved TTL/version/scope |
+| Customer private data | Unable to verify authority | Deny temporarily if no sufficiently trustworthy fallback exists |
+| Privileged/admin | Policy/revocation unclear | Never use stale ALLOW |
+| Export/delete/financial actions | Permission changes carry high impact | Require fresh decision or approved backup workflow |
 
-## 10. Transaction, retry và side effect an toàn
+## 10. Transactions, Retries, and Safe Side Effects
 
-Fail secure không chỉ là từ chối quyền. Một hệ thống có thể tạo **side effect một phần** rồi gặp lỗi và vô tình cho phép lặp hoặc để trạng thái không nhất quán.
+Fail secure is not only about denying access. A system can create **partial side effects**, fail, and inadvertently permit duplicates or inconsistent states.
 
-### Ví dụ payment
+### Payment example
 
-1. API ghi nhận thanh toán vào database.
-2. Gửi request tới payment provider.
-3. Provider xử lý thành công nhưng response timeout.
-4. API retry và tạo giao dịch thứ hai vì không có idempotency.
-5. Audit event cũng không ghi được.
+1. API records a payment in the database.
+2. Sends request to payment provider.
+3. Provider succeeds, yet response times out.
+4. API retries and creates a second charge because idempotency is missing.
+5. Audit event also fails to record.
 
-Kênh TLS và authentication có thể hoạt động hoàn hảo, nhưng tính toàn vẹn nghiệp vụ đã thất bại.
+TLS and authentication may have worked flawlessly, yet business integrity failed.
 
-### Các nguyên tắc
+### Principles
 
-- Dùng idempotency key ổn định cho action có side effect.
-- Gắn trạng thái rõ: **PENDING**, **CONFIRMED**, **FAILED**, **UNKNOWN/RECONCILIATION_REQUIRED**.
-- Không suy từ timeout rằng giao dịch chưa xảy ra.
-- Dùng transaction/outbox pattern khi cần bảo đảm trạng thái DB và event có thể đối soát.
-- Retry có backoff, jitter và giới hạn; tránh retry storm.
-- Revalidate authorization và business state khi worker xử lý.
-- Có reconciliation job và audit record để xử lý kết quả không xác định.
+- Use stable idempotency keys for side-effecting actions.
+- Track explicit states: **PENDING**, **CONFIRMED**, **FAILED**, **UNKNOWN/RECONCILIATION_REQUIRED**.
+- Never infer from a timeout that a transaction did not happen.
+- Use the transactional outbox pattern when DB state and emitted events must reconcile.
+- Retry with backoff, jitter, and caps; avoid retry storms.
+- Revalidate authorization and business state when workers execute.
+- Maintain reconciliation jobs and audit records to resolve unknown outcomes.
 
 ~~~mermaid
 sequenceDiagram
@@ -371,47 +371,47 @@ sequenceDiagram
     participant DB as Database
     participant OUT as Outbox
     participant W as Worker / Provider
-    API->>DB: Tạo operation PENDING với idempotency key
-    API->>OUT: Ghi event trong cùng transaction
+    API->>DB: Create PENDING operation with idempotency key
+    API->>OUT: Write event in same transaction
     DB-->>API: Commit
     OUT-->>W: Publish event
-    W->>W: Kiểm tra authorization và idempotency
-    W->>W: Gọi provider theo operation ID
-    W-->>DB: Cập nhật trạng thái và kết quả
-    Note over W,DB: Nếu timeout, reconcile trước khi retry side effect
+    W->>W: Check authorization and idempotency
+    W->>W: Call provider with operation ID
+    W-->>DB: Update status and result
+    Note over W,DB: On timeout, reconcile before retrying side effects
 ~~~
 
-Sơ đồ minh họa một pattern; tính nguyên tử giữa DB/outbox, broker delivery và provider side effect phụ thuộc implementation. Không tuyên bố “exactly once” chỉ vì queue hoặc transaction được bật.
+The diagram illustrates a pattern; atomicity across DB/outbox, broker delivery, and provider side effects depends on implementation. Never claim “exactly once” merely because queues or transactions are enabled.
 
-## 11. Audit và logging khi dependency bị lỗi
+## 11. Auditing and Logging When Dependencies Fail
 
-Một chương trình fail-secure phải bảo vệ cả **khả năng truy vết**. Nhưng không nên chặn mọi chức năng khi SIEM lỗi nếu có phương án lưu và đối soát an toàn.
+A fail-secure program must protect **traceability** as well. Still, you need not halt every function during a SIEM outage if safe buffering and reconciliation exist.
 
-### Phân loại event
+### Event classification
 
-| Loại event | Ví dụ | Hành vi khi collector unavailable |
+| Event class | Examples | Behavior when collector unavailable |
 | --- | --- | --- |
-| Debug/performance | Timing, cache hit, trace span | Có thể sampling/drop theo policy; không chứa sensitive payload |
-| Security telemetry | Login failure, policy deny, anomalous request | Buffer/queue có giới hạn, alert source-health |
-| Audit quan trọng | Thay IAM, export dữ liệu nhạy cảm, key operation | Yêu cầu ghi bền vững trước/sát side effect nếu requirement đòi hỏi |
-| Incident evidence | Dấu vết liên quan compromise/abuse | Bảo toàn theo incident process, access/integrity kiểm soát |
-| Public health | Service liveness không nhạy cảm | Có thể tiếp tục, response không lộ cấu hình/secret |
+| Debug/performance | Timings, cache hits, trace spans | May sample/drop per policy; must contain no sensitive payloads |
+| Security telemetry | Login failures, policy denies, anomalous requests | Bounded buffer/queue, source-health alerts |
+| Critical audit | IAM changes, sensitive exports, key operations | Require durable write before/near side effects if mandated |
+| Incident evidence | Traces linked to compromise/abuse | Preserve per incident process with access/integrity controls |
+| Public health | Non-sensitive service liveness | May proceed; response reveals no config/secrets |
 
 ### Durable audit queue
 
-Một buffer audit cục bộ cần:
-- Giới hạn dung lượng và thời gian; có cảnh báo backlog.
-- Bảo vệ tính toàn vẹn và quyền đọc/ghi.
-- Không chứa raw credential hoặc payload thừa.
-- Có event ID, sequence/time, source identity, version và correlation.
-- Có replay/deduplication và đối soát sau phục hồi.
-- Có hành vi khi buffer đầy được quy định trước.
+A local audit buffer needs:
+- Capacity and time bounds; backlog alerts.
+- Integrity protection and restricted read/write permissions.
+- No raw credentials or excess payloads.
+- Event IDs, sequence/timestamps, source identity, version, and correlation.
+- Replay/deduplication and post-recovery reconciliation.
+- Predefined behavior when the buffer fills.
 
-Nếu thao tác privileged cần audit trước khi thực hiện, buffer phải **được ghi bền vững thành công** theo yêu cầu. Nếu không, từ chối hoặc hoãn action. Với thao tác ít rủi ro có thể chấp nhận tiếp tục trong giới hạn và ghi nhận evidence gap.
+If a privileged operation requires pre-execution auditing, the buffer write must **durably succeed** as required. Otherwise, deny or defer the action. Lower-risk operations may proceed within bounds while logging an evidence gap.
 
-## 12. Java 17: giữ trạng thái INDETERMINATE khi policy service lỗi
+## 12. Java 17: Preserving INDETERMINATE When Policy Service Fails
 
-Ví dụ sau minh họa cách tránh biến lỗi dependency thành ALLOW. AuthorizationPolicyClient đại diện cho client tới policy engine; nó có thể timeout hoặc trả kết quả không hợp lệ.
+The example below shows how to avoid turning dependency errors into ALLOW. `AuthorizationPolicyClient` represents a client calling the policy engine; it may time out or return invalid responses.
 
 ~~~java
 import java.util.Objects;
@@ -468,8 +468,8 @@ public final class AuthorizationGuard {
             return new PolicyDecision(
                     Decision.INDETERMINATE, "POLICY_INTERRUPTED");
         } catch (Exception ex) {
-            // Không log token, request body hoặc dữ liệu nhạy cảm.
-            // Ghi correlation ID và error category ở tầng tích hợp.
+            // Never log tokens, request bodies, or sensitive data.
+            // Record correlation ID and error category at the integration layer.
             return new PolicyDecision(
                     Decision.INDETERMINATE, "POLICY_UNAVAILABLE");
         }
@@ -481,17 +481,17 @@ public final class AuthorizationGuard {
 }
 ~~~
 
-**Điểm quan trọng:**
-- Chỉ ALLOW mới cho phép tiếp tục.
-- DENY và INDETERMINATE đều không được cấp quyền.
-- Context thiếu hoặc response sai định dạng không biến thành ALLOW.
-- Lỗi dependency được phân loại để tầng API có thể trả response phù hợp và tạo telemetry.
-- Ví dụ không quy định timeout/retry của HTTP client; implementation cần timeout hữu hạn, circuit breaker và retry có giới hạn.
-- Không dùng một exception catch rộng để che lỗi lập trình rồi tiếp tục side effect. Trong hệ thống thật, cần phân biệt lỗi dự kiến, lỗi không dự kiến và giữ correlation/observability an toàn.
+**Key points:**
+- Only `ALLOW` permits proceeding.
+- Both `DENY` and `INDETERMINATE` grant no access.
+- Missing context or malformed responses never become `ALLOW`.
+- Dependency failures are categorized so the API layer returns proper responses and emits telemetry.
+- This snippet omits HTTP client timeouts/retries; production implementations require finite timeouts, circuit breakers, and bounded retries.
+- Do not use a broad exception catch to mask programming bugs and continue side effects. Real systems must separate expected vs. unexpected errors while maintaining safe correlation and observability.
 
-### 12.1. Ánh xạ quyết định vào API
+### 12.1. Mapping decisions to API responses
 
-Một service/controller có thể ánh xạ kết quả theo cách tổng quát:
+A service/controller can map outcomes generically:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -518,9 +518,9 @@ public final class AccessResponseMapper {
 }
 ~~~
 
-Đây là ví dụ ánh xạ cho API nội bộ. API công khai có thể cần response đồng nhất để tránh tiết lộ resource existence; controller chỉ gọi data service **sau khi** decision ALLOW. Không trả reasonCode, stack trace hay policy details cho client không có quyền.
+This example targets internal APIs. Public APIs may need uniform responses to avoid leaking resource existence; controllers must invoke data services **only after** an `ALLOW` decision. Never expose `reasonCode`, stack traces, or policy details to unauthorized clients.
 
-### 12.2. JUnit tests cho ba trạng thái
+### 12.2. JUnit tests for the three states
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -574,209 +574,209 @@ class AuthorizationGuardTest {
 }
 ~~~
 
-Các test xác minh logic guard với client giả. Cần thêm integration tests để chứng minh **HTTP timeout, circuit breaker, cache, Spring Security filter, controller và data access** đều giữ nguyên hành vi fail-secure.
+These tests verify guard logic against mock clients. Add integration tests proving **HTTP timeouts, circuit breakers, caches, Spring Security filters, controllers, and data access** all uphold fail-secure behavior.
 
-## 13. Spring Boot: thiết kế degraded mode có kiểm soát
+## 13. Spring Boot: Designing Controlled Degraded Modes
 
-### 13.1. Không cho application khởi động với security config sai
+### 13.1. Refuse startup with invalid security configuration
 
-Nếu cấu hình bắt buộc như issuer, trust store, audience hoặc policy version bị thiếu/sai, ứng dụng nên:
-- Fail startup/readiness nếu không thể đảm bảo yêu cầu bảo mật thiết yếu.
-- Hoặc vào một degraded mode được định nghĩa trước, chỉ phục vụ chức năng không nhạy cảm.
-- Không tự bỏ authentication, authorization, TLS validation hoặc audit để khởi động thành công.
+If mandatory settings like issuer, trust store, audience, or policy version are missing/invalid, the app should:
+- Fail startup/readiness if essential security requirements cannot be guaranteed.
+- Or enter a pre-defined degraded mode serving only non-sensitive functions.
+- Never drop authentication, authorization, TLS validation, or auditing just to boot cleanly.
 
-Liveness và readiness cần có ý nghĩa khác nhau:
-- **Liveness:** process còn sống và không bị deadlock.
-- **Readiness:** instance có đủ điều kiện nhận loại traffic đã định.
-- Một instance có thể liveness healthy nhưng **không ready cho export/admin** vì dependency bảo mật đang lỗi.
+Liveness and readiness carry distinct meanings:
+- **Liveness:** process is alive and not deadlocked.
+- **Readiness:** instance meets conditions to accept designated traffic.
+- An instance may be liveness-healthy while **not ready for exports/admin** because a security dependency is failing.
 
-### 13.2. Feature flag nhạy cảm
+### 13.2. Sensitive feature flags
 
-Không nên mặc định bật tính năng privileged khi flag service không trả lời. Có thể lưu default an toàn trong artifact/config đã được phê duyệt, với:
-- Version và thời hạn config cache.
-- Danh sách feature được phép chạy trong degraded mode.
-- Cơ chế tắt nhanh độc lập nhưng không mở quyền trái policy.
-- Audit thay đổi flag và người phê duyệt.
-- Test khi config source mất kết nối và khi config sai định dạng.
+Do not default privileged features to enabled when the flag service fails to respond. Store safe defaults in approved artifacts/configs, with:
+- Versioning and expiration on config caches.
+- An explicit list of features permitted during degraded mode.
+- An independent kill switch that cannot widen privileges against policy.
+- Auditing of flag edits and approvers.
+- Tests covering disconnected config sources and malformed configs.
 
-### 13.3. Circuit breaker không phải quyền fallback
+### 13.3. Circuit breakers are not fallback authorization
 
-Circuit breaker giúp ngừng gọi dependency liên tục khi nó lỗi; nó **không quyết định quyền được cấp**. Khi circuit mở, caller cần nhận trạng thái unavailable/indeterminate và áp dụng policy theo action. Không đặt fallback function trả ALLOW trong cấu hình circuit breaker.
+A circuit breaker stops hammering a failing dependency; it **does not grant permissions**. When the circuit opens, callers receive an unavailable/indeterminate state and apply action-specific policy. Never configure a circuit-breaker fallback returning `ALLOW`.
 
-### 13.4. Timeout, retry và bulkhead
+### 13.4. Timeouts, retries, and bulkheads
 
-- Timeout hữu hạn ngăn request treo vô hạn.
-- Retry chỉ dùng cho lỗi có thể thử lại, có backoff/jitter và giới hạn.
-- Bulkhead ngăn một dependency lỗi chiếm hết thread/connection pool.
-- Circuit breaker giúp ngăn retry storm.
-- Idempotency bảo vệ side effect khi request được gửi lại.
-- Queue/buffer cần bounded capacity để không biến outage ngắn thành mất kiểm soát tài nguyên.
+- Finite timeouts prevent indefinite request hangs.
+- Retries apply only to retryable errors with backoff/jitter and caps.
+- Bulkheads stop one failing dependency from exhausting shared thread/connection pools.
+- Circuit breakers curb retry storms.
+- Idempotency protects side effects when requests repeat.
+- Queues/buffers need bounded capacity so brief outages do not spiral into resource exhaustion.
 
-Các kỹ thuật này hỗ trợ availability và resilience; **hành vi security khi dependency lỗi vẫn phải được thiết kế và kiểm chứng riêng**.
+These patterns strengthen availability and resilience; **security behavior during dependency failures must still be designed and verified separately**.
 
-## 14. Network, TLS và service identity: không fallback sang kênh yếu
+## 14. Network, TLS, and Service Identity: Never Downgrade to Weak Channels
 
-Khi client không xác minh được certificate hoặc mTLS identity, hệ thống không được tự chuyển sang:
-- HTTP plaintext.
+When certificate verification or mTLS identity fails, systems must never automatically fall back to:
+- Plaintext HTTP.
 - TLS trust-all.
-- Bỏ hostname verification.
-- Dùng certificate/secret của môi trường khác.
-- Gọi trực tiếp IP/backend để bỏ proxy policy.
-- Chấp nhận header identity do client tự gửi.
+- Skipping hostname verification.
+- Using certificates/secrets from another environment.
+- Calling backend IPs directly to skip proxy policies.
+- Accepting self-asserted identity headers from clients.
 
-Một degraded mode có thể tạm dừng outbound request, xếp job vào queue an toàn hoặc chỉ phục vụ endpoint công khai. Nếu cần thay CA/certificate, thực hiện theo quy trình rotation và kiểm chứng.
+A degraded mode may pause outbound calls, enqueue jobs safely, or serve public endpoints only. If CAs/certificates must change, follow verified rotation procedures.
 
-### Checklist cho từng trust boundary
+### Checklist by trust boundary
 
-| Boundary | Khi xác minh lỗi | Hành vi cần giữ |
+| Boundary | When verification fails | Behavior to preserve |
 | --- | --- | --- |
-| Browser → Gateway | Cert/hostname không hợp lệ | Client từ chối, không gửi credential |
-| Gateway → API | Backend TLS/mTLS không hợp lệ | Không chuyển request qua plaintext |
-| Service → Service | Workload identity không xác minh | Không coi peer là trusted |
-| App → Database | CA/hostname verification lỗi | Không dùng kết nối plaintext hoặc trust-all |
-| Producer/Consumer → Broker | TLS/peer auth lỗi | Không gửi/nhận payload qua listener yếu |
-| Worker → Object Storage | Endpoint/signature/trust lỗi | Không upload/download qua endpoint giả |
-| Service → Vendor | Vendor cert đổi không đúng trust policy | Dừng/queue hoặc xử lý theo runbook, không bypass |
+| Browser → Gateway | Invalid cert/hostname | Client rejects, sends no credentials |
+| Gateway → API | Invalid backend TLS/mTLS | Never forward request over plaintext |
+| Service → Service | Unverified workload identity | Never treat peer as trusted |
+| App → Database | CA/hostname check fails | Never use plaintext or trust-all connections |
+| Producer/Consumer → Broker | TLS/peer auth error | Never send/receive payloads over weak listeners |
+| Worker → Object Storage | Endpoint/signature/trust error | Never upload/download via spoofed endpoints |
+| Service → Vendor | Vendor cert changed unexpectedly outside trust policy | Pause/queue or follow runbook; never bypass |
 
-## 15. Fail secure trong multi-tenant và background jobs
+## 15. Fail Secure in Multi-Tenant Systems and Background Jobs
 
-### 15.1. Tenant context không được tự suy đoán
+### 15.1. Never guess tenant context
 
-Nếu request không có tenant context đáng tin:
-- Không lấy tenant từ header/body rồi tin trực tiếp.
-- Không truy vấn toàn bộ tenant.
-- Không dùng tenant mặc định có quyền rộng.
-- Không tái sử dụng context từ thread/request trước.
-- Từ chối hoặc yêu cầu xác minh lại identity/context.
+If a request lacks trusted tenant context:
+- Never trust tenant values straight from headers/bodies.
+- Never query across all tenants.
+- Never fall back to a broad default tenant.
+- Never reuse context from a previous thread/request.
+- Deny or require re-verification of identity/context.
 
-### 15.2. Kiểm tra lại khi worker thực thi
+### 15.2. Re-check at worker execution time
 
-Một job được tạo lúc user còn quyền có thể chạy sau khi:
-- User bị revoke.
-- Tenant bị khóa.
-- Report chuyển owner/classification.
-- Job hết hạn.
-- Policy thay đổi.
+A job created while a user held rights may execute after:
+- User access was revoked.
+- The tenant was suspended.
+- Report ownership or classification changed.
+- The job expired.
+- Policies changed.
 
-Worker phải xác định policy cho **thời điểm thực thi** theo business rule. Có thể snapshot authorization tại lúc tạo job trong một số workflow, nhưng phải có purpose, scope, expiry và cơ chế thu hồi rõ ràng; không giữ quyền vô hạn chỉ vì message đã vào queue.
+Workers must apply policy for **execution time** per business rules. Some workflows may snapshot authorization at job creation, provided purpose, scope, expiry, and revocation exist; never retain authority indefinitely just because a message entered a queue.
 
-### 15.3. Cache và thread-local context
+### 15.3. Caches and thread-local context
 
-Các lỗi như tái sử dụng tenant context trong thread pool, request context không được clear hoặc cache key thiếu tenant có thể khiến dữ liệu của request trước lẫn sang request sau. Fail-secure review phải test:
-- Request A kết thúc, request B dùng cùng worker thread.
-- Cache hit từ tenant A không được trả cho tenant B.
-- Tenant context null hoặc invalid dẫn đến deny.
-- Async task mang context đã xác minh và không tin input tùy ý.
-- Job retry không giữ quyền từ một session đã hết hiệu lực.
+Bugs like reusing tenant context across thread pools, failing to clear request contexts, or omitting tenant from cache keys can bleed one request’s data into the next. Fail-secure reviews must test:
+- Request A finishes and Request B reuses the same worker thread.
+- Cache hits from tenant A never return to tenant B.
+- Null or invalid tenant context triggers deny.
+- Async tasks carry verified context without trusting arbitrary inputs.
+- Job retries never retain permissions from expired sessions.
 
-## 16. Backup, recovery và break-glass
+## 16. Backups, Recovery, and Break-Glass
 
-Fail secure phải tính đến **khi hệ thống cần khôi phục**, vì đây là lúc đội vận hành có thể chịu áp lực bỏ qua kiểm soát.
+Fail secure must account for **recovery**, when operational pressure can tempt teams to bypass controls.
 
 ### Backup/recovery
 
-- Backup credential tách khỏi quyền thường xuyên của production khi rủi ro yêu cầu.
-- Restore không làm sống lại credential, permission hoặc dữ liệu đã bị thu hồi/xóa mà không qua reconciliation.
-- Khóa mã hóa backup có owner và quy trình phục hồi.
-- Restore test kiểm tra integrity, authorization, tenant boundary và log/audit.
-- Runbook nêu hành vi nếu KMS, IdP hoặc network policy chưa phục hồi.
-- Không dùng một bản backup chưa xác minh như nguồn tin cậy để mở lại production.
+- Separate backup credentials from routine production privileges where risk requires.
+- Restores must never silently resurrect revoked credentials, permissions, or disposed data without reconciliation.
+- Backup encryption keys need owners and recovery procedures.
+- Restore tests verify integrity, authorization, tenant boundaries, and audit logging.
+- Runbooks specify behavior if KMS, IdP, or network policies are not yet restored.
+- Never treat an unverified backup as a trusted source to reopen production.
 
 ### Break-glass
 
-Quyền khẩn cấp cần:
-- Identity riêng và scope giới hạn.
-- Điều kiện kích hoạt, lý do và thẩm quyền phê duyệt.
-- Credential/time-bound access và kiểm soát sau sử dụng.
-- Audit độc lập hoặc durable evidence path.
-- Alert và review hậu sự kiện.
-- Revoke/rotate, kiểm tra quyền còn tồn tại và retest.
-- Cơ chế khi IdP chính lỗi nhưng vẫn không tạo shared admin password vô thời hạn.
+Emergency access requires:
+- Dedicated identities and narrow scope.
+- Activation conditions, rationale, and approval authority.
+- Time-bounded credentials/access and post-use controls.
+- Independent audit or durable evidence path.
+- Alerts and post-incident reviews.
+- Revocation/rotation, verification of remaining privileges, and retesting.
+- Procedures when the primary IdP fails without creating perpetual shared admin passwords.
 
-Break-glass là **degraded operating path có kiểm soát**, không phải ngoại lệ để bỏ mọi control. Nếu audit system chính lỗi, phải có phương án ghi nhận độc lập được phê duyệt và đối soát sau đó.
+Break-glass is a **controlled degraded operating path**, not an excuse to drop all controls. If the primary audit system is down, use an approved independent logging path and reconcile afterward.
 
-## 17. Security requirements cho fail secure
+## 17. Security Requirements for Fail Secure
 
-| Requirement ID | Yêu cầu có thể kiểm chứng | Control | Evidence/Test |
+| Requirement ID | Testable requirement | Control | Evidence/Test |
 | --- | --- | --- | --- |
-| **FS-REQ-01** | Chỉ decision ALLOW có nguồn tin cậy mới cho phép action được bảo vệ | Authorization guard với ALLOW/DENY/INDETERMINATE | PDP timeout/invalid-response negative tests |
-| **FS-REQ-02** | Thiếu identity, tenant hoặc resource context không tạo quyền mặc định | Context validation, deny-by-default | Missing/null/spoofed context tests |
-| **FS-REQ-03** | TLS/certificate verification lỗi không dẫn đến plaintext hoặc trust-all fallback | Secure transport client policy | Wrong-CA/hostname và fallback tests |
-| **FS-REQ-04** | Dependency KMS/secret lỗi không dẫn đến key/secret mặc định | Secret/KMS integration và lifecycle | KMS outage, key access denied tests |
-| **FS-REQ-05** | Sensitive action có audit requirement không hoàn tất khi không thể bảo toàn evidence theo policy | Durable audit/outbox control | Collector outage, buffer full, pre-action audit test |
-| **FS-REQ-06** | Retry/replay không tạo side effect trùng | Idempotency, transactional state, reconciliation | Duplicate delivery/timeout-after-commit tests |
-| **FS-REQ-07** | Stale authorization cache không cấp quyền vượt freshness rule | Versioned cache, bounded TTL, invalidation | Revoke/cache expiry tests |
-| **FS-REQ-08** | Degraded mode chỉ cho phép chức năng đã định, có owner và thời hạn | Mode policy, feature defaults | Dependency failure matrix tests |
-| **FS-REQ-09** | Service recovery không tự mở lại quyền đã revoke hoặc bỏ đối soát | Recovery gate, policy refresh, reconciliation | Restore/recovery tests |
-| **FS-REQ-10** | Source/monitoring failure được phát hiện và trạng thái UNKNOWN không báo PASS | Health, synthetic event, coverage checks | Collector outage/source loss tests |
-| **FS-REQ-11** | Break-glass có scope, approval, expiry và post-use review | JIT privileged access | Expiry/revoke/audit tests |
-| **FS-REQ-12** | Failure behavior có threat/risk owner và được review khi dependency hoặc action thay đổi | Architecture review, change gate | ADR, risk register, approval and retest |
+| **FS-REQ-01** | Only ALLOW decisions from trusted sources permit protected actions | Authorization guard with ALLOW/DENY/INDETERMINATE | PDP timeout/invalid-response negative tests |
+| **FS-REQ-02** | Missing identity, tenant, or resource context grants no default privilege | Context validation, deny-by-default | Missing/null/spoofed context tests |
+| **FS-REQ-03** | TLS/certificate verification failures never fall back to plaintext or trust-all | Secure transport client policy | Wrong-CA/hostname and fallback tests |
+| **FS-REQ-04** | KMS/secret dependency errors never fall back to default keys/secrets | Secret/KMS integration and lifecycle | KMS outage, access-denied tests |
+| **FS-REQ-05** | Sensitive actions requiring audit never complete when evidence cannot be preserved per policy | Durable audit/outbox control | Collector outage, buffer-full, pre-action audit tests |
+| **FS-REQ-06** | Retries/replays never create duplicate side effects | Idempotency, transactional state, reconciliation | Duplicate delivery/timeout-after-commit tests |
+| **FS-REQ-07** | Stale authorization caches never grant rights beyond freshness rules | Versioned cache, bounded TTL, invalidation | Revocation/cache-expiry tests |
+| **FS-REQ-08** | Degraded modes allow only defined features with owner and duration | Mode policy, feature defaults | Dependency failure matrix tests |
+| **FS-REQ-09** | Service recovery never silently reopens revoked rights or skips reconciliation | Recovery gate, policy refresh, reconciliation | Restore/recovery tests |
+| **FS-REQ-10** | Source/monitoring failures are detected and UNKNOWN never reports PASS | Health, synthetic event, coverage checks | Collector outage/source-loss tests |
+| **FS-REQ-11** | Break-glass enforces scope, approval, expiry, and post-use review | JIT privileged access | Expiry/revoke/audit tests |
+| **FS-REQ-12** | Failure behavior has threat/risk owners and is reviewed when dependencies or actions change | Architecture review, change gate | ADR, risk register, approvals, and retests |
 
-Mỗi requirement cần được gắn vào **security standard, risk appetite và service scope thực tế**. Các ID là ví dụ học tập, không phải mã điều khoản của một framework bên ngoài.
+Bind each requirement to **real security standards, risk appetite, and service scope**. These IDs are learning examples, not external framework clauses.
 
-## 18. Failure-injection test plan
+## 18. Failure-Injection Test Plan
 
-### Ma trận test trọng yếu
+### Key test matrix
 
-| Test ID | Tình huống | Kết quả mong đợi |
+| Test ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| **FS-T01** | Policy engine timeout khi user đọc dữ liệu nhạy cảm | Không trả dữ liệu; trạng thái INDETERMINATE/unavailable |
-| **FS-T02** | Policy engine trả response null/sai schema | Không ALLOW; tạo telemetry |
-| **FS-T03** | Tenant context null hoặc bị spoof qua header | Từ chối; không query cross-tenant |
-| **FS-T04** | Authorization cache còn ALLOW sau revoke | Không dùng stale decision vượt policy freshness |
-| **FS-T05** | TLS server certificate sai CA/hostname | Client từ chối, không HTTP fallback |
-| **FS-T06** | KMS timeout khi decrypt | Không dùng key mặc định hoặc xuất plaintext |
-| **FS-T07** | Secret manager trả access denied | Không fallback sang secret hardcode/khác môi trường |
-| **FS-T08** | Audit collector outage khi export privileged | Buffer bền vững hoặc chặn/hoãn theo requirement |
-| **FS-T09** | Audit buffer đầy | Không âm thầm drop event bắt buộc; cảnh báo và áp dụng mode đã duyệt |
-| **FS-T10** | Queue giao cùng payment job nhiều lần | Một side effect logic; duplicate được deduplicate |
-| **FS-T11** | Provider timeout sau khi đã commit giao dịch | Reconcile status trước retry |
-| **FS-T12** | Feature flag/config service unavailable | Tính năng nhạy cảm ở default an toàn |
-| **FS-T13** | Rate limiter dependency down | Không bỏ giới hạn toàn bộ endpoint rủi ro cao |
-| **FS-T14** | Database failover hoặc split-brain simulation | Không đọc/ghi từ node không được xác minh; không mất invariant |
-| **FS-T15** | Worker chạy job sau khi user/tenant bị revoke/disable | Quyền được đánh giá lại theo policy |
-| **FS-T16** | Restore backup chứa policy/credential cũ | Không mở lại quyền đã revoke; reconciliation trước khi mở |
-| **FS-T17** | Break-glass được dùng khi IdP chính lỗi | Đúng approval/scope/expiry, audit và post-review |
-| **FS-T18** | Log collector ngừng nhận một nguồn | Source-health alert và coverage gap được ghi |
-| **FS-T19** | Dependency phục hồi nhưng cache/config chưa đồng bộ | Không chuyển NORMAL cho action nhạy cảm trước verification |
-| **FS-T20** | Readiness check thất bại nhưng liveness còn sống | Instance không nhận traffic nhạy cảm trái điều kiện |
-| **FS-T21** | Circuit breaker mở | Caller nhận unavailable/indeterminate, không gọi fallback ALLOW |
-| **FS-T22** | Retry storm hoặc buffer gần đầy | Backpressure/limit hoạt động; không cạn tài nguyên và mở control |
-| **FS-T23** | Exception handler tạo error response | Không lộ stack trace, secret, policy detail hoặc PII |
-| **FS-T24** | Source evidence/scanner thiếu quyền | Assessment INCONCLUSIVE/FAIL theo rule, không tự PASS |
+| **FS-T01** | Policy engine times out while reading sensitive data | No data returned; INDETERMINATE/unavailable status |
+| **FS-T02** | Policy engine returns null/malformed response | Not ALLOW; telemetry emitted |
+| **FS-T03** | Tenant context null or spoofed via header | Denied; no cross-tenant query |
+| **FS-T04** | Authorization cache holds ALLOW after revocation | Stale decision rejected beyond freshness policy |
+| **FS-T05** | TLS server certificate fails CA/hostname check | Client refuses; no HTTP fallback |
+| **FS-T06** | KMS times out during decrypt | No default key or plaintext output |
+| **FS-T07** | Secret manager returns access denied | No fallback to hardcoded or cross-env secrets |
+| **FS-T08** | Audit collector outage during privileged export | Durable buffer or block/defer per requirement |
+| **FS-T09** | Audit buffer fills up | Mandatory events never silently dropped; alerts and approved mode enforced |
+| **FS-T10** | Queue delivers same payment job multiple times | One logical side effect; duplicates deduplicated |
+| **FS-T11** | Provider times out after committing transaction | Status reconciled before retrying |
+| **FS-T12** | Feature flag/config service unavailable | Sensitive features default to safe state |
+| **FS-T13** | Rate limiter dependency down | High-risk endpoints retain limits |
+| **FS-T14** | Database failover or simulated split-brain | No reads/writes on unverified nodes; invariants hold |
+| **FS-T15** | Worker runs job after user/tenant revoked/disabled | Permissions re-evaluated per policy |
+| **FS-T16** | Backup restore contains stale policies/credentials | Revoked rights stay closed; reconciled before opening |
+| **FS-T17** | Break-glass used during primary IdP failure | Proper approval/scope/expiry, audit, and post-review |
+| **FS-T18** | Log collector stops receiving from one source | Source-health alert and coverage gap logged |
+| **FS-T19** | Dependency recovers while cache/config lags | Sensitive actions stay off NORMAL until verified |
+| **FS-T20** | Readiness fails while liveness succeeds | Instance receives no restricted sensitive traffic |
+| **FS-T21** | Circuit breaker opens | Caller gets unavailable/indeterminate, never fallback ALLOW |
+| **FS-T22** | Retry storm or near-full buffer | Backpressure/limits hold without exhausting resources or dropping controls |
+| **FS-T23** | Exception handler formats error response | No stack traces, secrets, policy details, or PII leaked |
+| **FS-T24** | Evidence source/scanner lacks permissions | Assessment marked INCONCLUSIVE/FAIL per rules, never auto-PASS |
 
-### Kiểm thử ở nhiều lớp
+### Multi-layer testing
 
-- **Unit:** decision mapping, default values, policy guard và idempotency.
-- **Integration:** HTTP client timeout, Spring Security filter, KMS, database, broker và cache.
-- **Component:** circuit breaker, bulkhead, retry, audit buffer và queue.
-- **System:** degraded mode, failover, recovery gate và reconciliation.
-- **Security negative:** bypass, stale access, missing context, wrong identity, duplicate action.
-- **Operational exercise:** runbook, alert, escalation, owner và approval.
+- **Unit:** decision mapping, default values, policy guards, and idempotency.
+- **Integration:** HTTP client timeouts, Spring Security filters, KMS, databases, brokers, and caches.
+- **Component:** circuit breakers, bulkheads, retries, audit buffers, and queues.
+- **System:** degraded modes, failover, recovery gates, and reconciliation.
+- **Security negative:** bypasses, stale access, missing context, wrong identities, duplicate actions.
+- **Operational exercises:** runbooks, alerts, escalation, owners, and approvals.
 
-Không cần gây outage thật ở production để chứng minh mọi failure mode. Ưu tiên test environment, mock/fault injection được giới hạn, canary hoặc read-only runtime verification. Nếu một failure scenario chưa thể mô phỏng, ghi **untested/INCONCLUSIVE**, phương pháp đánh giá thay thế và residual risk.
+You do not need live production outages to prove every failure mode. Prefer test environments, bounded mock/fault injection, canaries, or read-only runtime verification. When a failure scenario cannot be simulated yet, record **untested/INCONCLUSIVE**, alternative assessment methods, and residual risk.
 
-## 19. Assurance case và evidence register
+## 19. Assurance Case and Evidence Register
 
-Một kết luận fail-secure tốt phải chứng minh **cả hành vi khi lỗi lẫn hành vi sau phục hồi**.
+A strong fail-secure conclusion proves **both behavior during failure and behavior after recovery**.
 
-### Chuỗi truy vết mẫu
+### Sample traceability chain
 
 ~~~text
-RISK-FS-01: Policy engine timeout làm request trái quyền được cho phép
-  -> INV-FS-01: Chỉ verified ALLOW mới tiếp tục
-  -> FS-REQ-01: DENY/INDETERMINATE không cấp quyền
+RISK-FS-01: Policy engine timeout permits unauthorized requests
+  -> INV-FS-01: Only verified ALLOW may proceed
+  -> FS-REQ-01: DENY/INDETERMINATE grants no privilege
   -> CTRL-FS-01: Authorization guard + timeout + circuit breaker
-  -> FS-T01/T02: Timeout và invalid response negative tests
+  -> FS-T01/T02: Timeout and invalid-response negative tests
   -> EV-FS-01: Policy client config + test run + runtime deployment
-  -> FIND-FS-01: Exception handler cũ vẫn trả ALLOW
-  -> REMED-FS-01: Sửa guard, deploy và retest
-  -> RECOVERY-FS-01: Refresh policy/cache và kiểm tra quyền sau outage
+  -> FIND-FS-01: Legacy exception handler still returns ALLOW
+  -> REMED-FS-01: Fix guard, deploy, and retest
+  -> RECOVERY-FS-01: Refresh policy/cache and check permissions post-outage
 ~~~
 
-### Mẫu YAML evidence record
+### Sample YAML evidence record
 
-Các giá trị placeholder trong mẫu là dữ liệu cần thay bằng tham chiếu thực tế; chúng không phải bằng chứng đã được thu thập:
+Placeholder values in this template must be replaced with real references; they are not collected evidence:
 
 ~~~yaml
 assessment_id: FS-ASSURANCE-001
@@ -827,194 +827,194 @@ reassessment_triggers:
   - "Incident, failed recovery, drift or exception expiry"
 ~~~
 
-Không lưu raw token, private key, password hoặc dữ liệu khách hàng đầy đủ vào evidence. Dùng **decision code, correlation ID, config version, sanitized result, counts và deployment reference**. Evidence repository cũng cần quyền, integrity và retention riêng.
+Never store raw tokens, private keys, passwords, or full customer records in evidence. Use **decision codes, correlation IDs, config versions, sanitized results, counts, and deployment references**. The evidence repository also needs dedicated access, integrity, and retention controls.
 
-### Design, implementation, operating và recovery evidence
+### Design, implementation, operating, and recovery evidence
 
-| Loại | Điều chứng minh | Ví dụ |
+| Tier | What it proves | Examples |
 | --- | --- | --- |
-| **Design** | Failure behavior đã được phân tích và phê duyệt | Threat model, failure matrix, ADR |
-| **Implementation** | Code/config triển khai hành vi đã định | Authorization guard, timeout, circuit breaker, safe defaults |
-| **Operating effectiveness** | Runtime thực sự giữ invariant khi dependency lỗi | Failure tests, telemetry, source-health, policy snapshot |
-| **Recovery effectiveness** | Sau khi dependency phục hồi, hệ thống không mở lại quyền sai | Cache refresh, reconciliation, retest, reviewer sign-off |
+| **Design** | Failure behavior was analyzed and approved | Threat model, failure matrix, ADR |
+| **Implementation** | Code/configs implement defined behavior | Authorization guards, timeouts, circuit breakers, safe defaults |
+| **Operating effectiveness** | Runtime preserves invariants during dependency faults | Failure tests, telemetry, source health, policy snapshots |
+| **Recovery effectiveness** | After dependencies recover, revoked access stays closed | Cache refreshes, reconciliation, retests, reviewer sign-off |
 
-Một unit test chứng minh mayProceed(INDETERMINATE) == false chưa đủ để kết luận production fail-secure nếu controller khác vẫn có fallback ALLOW hoặc endpoint legacy bỏ qua guard.
+A unit test proving `mayProceed(INDETERMINATE) == false` is insufficient to declare production fail-secure if another controller has an `ALLOW` fallback or a legacy endpoint bypasses the guard.
 
-## 20. Trạng thái đánh giá và quản lý finding
+## 20. Assessment Statuses and Finding Management
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | Handling |
 | --- | --- | --- |
-| **PASS** | Failure behavior và recovery đã được kiểm chứng trong scope | Ghi version, dependency, thời gian, test và reviewer |
-| **FAIL** | Quan sát thấy lỗi làm suy giảm invariant | Finding, owner, deadline, containment và retest |
-| **INCONCLUSIVE** | Không thể inject/quan sát lỗi hoặc thiếu evidence/coverage | Không tự PASS; nêu limitation và kế hoạch kiểm chứng |
-| **DEGRADED_APPROVED** | Chế độ suy giảm được phê duyệt trong scope/thời hạn | Theo dõi function limits, owner, expiry và residual risk |
-| **NOT_RUN/OVERDUE** | Test/review chưa thực hiện hoặc quá hạn | Escalate theo risk |
-| **RECOVERY_PENDING** | Dependency đã phục hồi nhưng chưa đối soát/retest xong | Giữ giới hạn cho action nhạy cảm |
-| **EXCEPTION_APPROVED** | Risk owner chấp nhận sai lệch theo thẩm quyền | Không tự chuyển control FAIL thành PASS |
+| **PASS** | Failure behavior and recovery verified within scope | Record version, dependencies, time, tests, and reviewer |
+| **FAIL** | Observed failure degrades an invariant | Finding, owner, deadline, containment, and retest |
+| **INCONCLUSIVE** | Unable to inject/observe failure or missing evidence/coverage | Never auto-PASS; document limitations and verification plan |
+| **DEGRADED_APPROVED** | Degraded mode approved within scope/duration | Track function limits, owner, expiry, and residual risk |
+| **NOT_RUN/OVERDUE** | Test/review unexecuted or past due | Escalate per risk |
+| **RECOVERY_PENDING** | Dependency recovered but reconciliation/retest incomplete | Keep limits on sensitive actions |
+| **EXCEPTION_APPROVED** | Risk owner accepted deviation within authority | Never convert control FAIL to PASS |
 
-### Ví dụ finding
+### Example finding
 
-**FIND-FS-01:** Khi policy engine timeout, một exception handler cũ trả **true**, cho phép export report.
+**FIND-FS-01:** On policy engine timeout, a legacy exception handler returns **true**, allowing report exports.
 
-1. Xác minh endpoint, action, principal, resource và code path bị ảnh hưởng.
-2. Đánh giá có request nào được allow trong khoảng policy unavailable không; phối hợp incident response nếu có dấu hiệu lạm dụng.
-3. Chặn/giới hạn export trong thời gian sửa; không thay bằng shared admin credential.
-4. Sửa logic thành ALLOW/DENY/INDETERMINATE và timeout hữu hạn.
-5. Test policy timeout, malformed response, cross-tenant, circuit open và recovery.
-6. Đối chiếu runtime artifact/config/deployment; tìm các endpoint/worker khác dùng cùng helper.
-7. Kiểm tra log source health và lưu evidence đã làm sạch.
-8. Reviewer xác nhận acceptance criteria, limitation và residual risk trước khi đóng.
+1. Confirm affected endpoints, actions, principals, resources, and code paths.
+2. Check whether any requests were allowed during policy unavailability; coordinate incident response if abuse signs appear.
+3. Block/throttle exports while fixing; never substitute a shared admin credential.
+4. Refactor logic to ALLOW/DENY/INDETERMINATE with finite timeouts.
+5. Test policy timeouts, malformed responses, cross-tenant cases, open circuits, and recovery.
+6. Reconcile runtime artifacts/configs/deployments; search for other endpoints/workers sharing that helper.
+7. Verify log source health and store sanitized evidence.
+8. Reviewer confirms acceptance criteria, limitations, and residual risk before closing.
 
-**Ticket đã merge không có nghĩa finding đã được khắc phục.** Cần xác minh bản chạy thực tế và retest failure path.
+**A merged ticket does not mean the finding is fixed.** Verify the running release and retest the failure path.
 
-## 21. Metrics và giám sát liên tục
+## 21. Metrics and Continuous Monitoring
 
-Các chỉ số có ích:
-- Số request bị từ chối do INDETERMINATE, phân theo dependency/action.
-- Tỷ lệ policy evaluation timeout, malformed response và circuit breaker open.
-- Tuổi của cache authorization, số decision dùng fallback và tỷ lệ revoke invalidation.
-- Số hành động nhạy cảm bị chặn do audit/KMS/identity unavailable.
-- Audit buffer backlog, drop count, oldest event age và collector source health.
-- Số retry, duplicate message, idempotency conflict và operation cần reconciliation.
-- Số degraded-mode activation, thời lượng, chức năng bị giới hạn và owner.
-- Thời gian từ dependency recovery tới verification và trở lại NORMAL.
-- Findings/exception quá hạn và tỷ lệ retest thành công.
+Useful metrics:
+- Requests denied due to `INDETERMINATE`, broken down by dependency/action.
+- Policy evaluation timeout, malformed response, and open circuit-breaker rates.
+- Authorization cache age, fallback decision counts, and revocation invalidation rate.
+- Sensitive actions blocked due to audit/KMS/identity unavailability.
+- Audit buffer backlog, drop count, oldest event age, and collector source health.
+- Retry counts, duplicate messages, idempotency conflicts, and operations needing reconciliation.
+- Degraded-mode activations, durations, restricted features, and owners.
+- Time from dependency recovery to verification and return to `NORMAL`.
+- Overdue findings/exceptions and retest pass rates.
 
-### Tránh diễn giải metric sai
+### Avoiding metric misinterpretation
 
-| Metric | Có ích để đo | Không chứng minh |
+| Metric | Useful for measuring | Does not prove |
 | --- | --- | --- |
-| Nhiều request INDETERMINATE | Dependency/decision path có vấn đề | Tất cả request đã được bảo vệ đúng |
-| Không có request DENY | Có thể ít truy cập trái phép hoặc thiếu log/policy | Không có hành vi trái quyền |
-| Circuit breaker đóng | Dependency có vẻ phản hồi | Policy decision đúng hoặc fresh |
-| Audit backlog bằng 0 | Buffer không tồn đọng | Collector nhận đủ mọi nguồn |
-| Degraded mode chưa từng kích hoạt | Chưa thấy sự cố trong dữ liệu quan sát | Failure behavior đã được test |
-| Tỷ lệ uptime cao | Availability | Security invariants được giữ |
-| Test suite xanh | Test cases đã chạy đạt | Runtime không drift hoặc không có bypass |
+| Many `INDETERMINATE` requests | Dependency/decision-path trouble | All requests were protected properly |
+| Zero `DENY` requests | Few unauthorized attempts or missing logs/policy | Absence of unauthorized attempts |
+| Circuit breaker closed | Dependency appears responsive | Policy decisions are accurate or fresh |
+| Audit backlog equals 0 | Buffer has no queue | Collector receives all sources |
+| Degraded mode never triggered | No incident observed in telemetry | Failure behavior was tested |
+| High uptime | Availability | Security invariants held |
+| Green test suite | Executed test cases passed | No runtime drift or bypass paths |
 
-Cần có **synthetic failure tests** theo lịch, không chờ dependency outage thật mới biết fallback đang làm gì.
+Run scheduled **synthetic failure tests** rather than waiting for a real outage to learn what your fallback does.
 
-## 22. Case study: report-api khi policy engine và audit store lỗi
+## 22. Case Study: `report-api` During Policy Engine and Audit Store Failures
 
-### Bối cảnh
+### Context
 
-Nền tảng báo cáo đa tenant sử dụng:
-- Spring Boot report-api cho user read/export.
+A multi-tenant reporting platform uses:
+- Spring Boot `report-api` for user reads/exports.
 - OIDC identity provider.
 - Authorization policy engine.
-- PostgreSQL chứa report.
-- Worker tạo file và object storage.
+- PostgreSQL storing reports.
+- Workers generating files and object storage.
 - Audit event store/SIEM.
-- Redis cache cho policy decisions.
+- Redis cache for policy decisions.
 
-Trong một sự cố:
-1. Policy engine bị timeout do network partition.
-2. Redis vẫn chứa ALLOW decision của một số user từ nhiều giờ trước.
-3. API có fallback dùng cache bất kể action/resource.
-4. Audit collector cũng mất kết nối.
-5. Export worker tiếp tục nhận job đã được tạo trước outage.
-6. Dashboard hiển thị API availability vẫn cao vì request trả HTTP 200.
+During an incident:
+1. The policy engine timed out due to a network partition.
+2. Redis still held `ALLOW` decisions for several users from hours earlier.
+3. The API fell back to cached decisions regardless of action/resource.
+4. The audit collector also lost connectivity.
+5. The export worker kept picking up jobs created before the outage.
+6. Dashboards showed high API availability because requests returned HTTP 200.
 
-### Phân tích
+### Analysis
 
-| Vấn đề | Invariant bị đe dọa | Hành vi cần có |
+| Issue | Threatened invariant | Required behavior |
 | --- | --- | --- |
-| PDP timeout | Chỉ verified ALLOW mới cho phép | INDETERMINATE, không export |
-| Cache stale | Revoke phải có hiệu lực theo freshness policy | Không dùng stale ALLOW cho export/privileged |
-| Audit collector mất | Hành động nhạy cảm có audit theo requirement | Buffer bền vững hoặc hoãn/chặn action cần audit trước |
-| Worker job cũ | Quyền tại execution time | Revalidate job/tenant/resource theo policy |
-| Dashboard chỉ xem HTTP 200 | Control health phải phản ánh security state | Tách availability khỏi security/degraded status |
+| PDP timeout | Only verified ALLOW may permit | INDETERMINATE; no exports |
+| Stale cache | Revocations take effect per freshness policy | Never use stale ALLOW for exports/privileged actions |
+| Lost audit collector | Sensitive actions audited per requirement | Durable buffer or block/defer pre-audit actions |
+| Old worker jobs | Permissions at execution time | Revalidate job/tenant/resource per policy |
+| Dashboard tracks only HTTP 200 | Control health must reflect security state | Separate availability from security/degraded status |
 
-### Kế hoạch remediation
+### Remediation plan
 
-1. Đặt timeout và circuit breaker cho PDP; phân biệt ALLOW/DENY/INDETERMINATE.
-2. Xây cache key theo principal/action/resource/tenant và policy version; đặt freshness theo risk.
-3. Tắt fallback stale ALLOW cho export và privileged action.
-4. Tạo durable audit buffer, source-health alert và rule khi buffer đầy.
-5. Worker revalidate job authorization và expiry khi thực thi.
-6. Khi recovery, refresh policy/cache, đối soát export jobs và audit backlog.
-7. Chạy negative tests, duplicate/replay tests và synthetic alert.
-8. Gắn kết quả với source commit, artifact digest, deployment ID và reviewer.
-9. Đánh giá log/audit trong khoảng outage; tạo incident/finding nếu có khả năng đã cho phép trái quyền.
-10. Chỉ mở lại NORMAL sau verification, không chỉ sau khi health check dependency xanh.
+1. Add timeouts and circuit breakers for PDP; separate ALLOW/DENY/INDETERMINATE.
+2. Key caches by principal/action/resource/tenant and policy version; enforce risk-based freshness.
+3. Disable stale `ALLOW` fallbacks for exports and privileged actions.
+4. Implement a durable audit buffer, source-health alerts, and full-buffer policies.
+5. Have workers revalidate job authorization and expiry at execution time.
+6. Upon recovery, refresh policies/caches and reconcile export jobs and audit backlogs.
+7. Run negative tests, duplicate/replay tests, and synthetic alerts.
+8. Link results to source commit, artifact digest, deployment ID, and reviewer.
+9. Audit logs during the outage window; raise incidents/findings if unauthorized access may have occurred.
+10. Return to `NORMAL` only after verification, never merely when dependency health checks turn green.
 
-### Assurance claim có thể kiểm chứng
+### Testable assurance claim
 
-> Trong phạm vi report-api và export-worker production deployment được đánh giá, khi policy engine timeout hoặc trả response không hợp lệ, thao tác đọc dữ liệu nhạy cảm và export không tiếp tục nếu không có decision ALLOW hợp lệ; worker kiểm tra lại quyền theo job khi thực thi; audit event quan trọng được lưu theo cơ chế durable buffer hoặc action bị hoãn theo policy; sau phục hồi, cache và job backlog được đối soát trước khi mở lại chức năng.
+> Within the evaluated production deployment scope of `report-api` and `export-worker`, when the policy engine times out or returns invalid responses, sensitive data reads and exports do not proceed without a valid `ALLOW` decision; the worker re-checks job authorization at execution time; critical audit events are stored via a durable buffer or actions defer per policy; and after recovery, caches and job backlogs are reconciled before reopening functionality.
 
-Claim này chỉ đạt khi có test/runtime evidence cho **từng nhánh lỗi và recovery**. API availability cao không phải bằng chứng fail-secure.
+This claim holds only with test/runtime evidence for **each failure branch and recovery step**. High API availability is not proof of fail-secure behavior.
 
-## 23. Bài tập thực hành
+## 23. Hands-On Exercise
 
-**Tình huống:** một hệ thống Java/Spring Boot xử lý đơn hàng, thanh toán và hồ sơ khách hàng. Các dependency gồm IdP, authorization service, Redis, PostgreSQL, KMS, Kafka, SIEM và payment provider. Khi outage xảy ra:
+**Scenario:** a Java/Spring Boot system handles orders, payments, and customer profiles. Dependencies include IdP, authorization service, Redis, PostgreSQL, KMS, Kafka, SIEM, and a payment provider. During an outage:
 
-- IdP không cấp token mới.
-- Authorization service timeout.
-- Redis chứa policy decision cũ.
-- KMS không thể giải mã dữ liệu khách hàng.
-- Kafka consumer retry cùng một payment job.
-- SIEM không nhận audit event.
-- Feature flag service không phản hồi.
-- Một break-glass admin cần xử lý incident.
+- The IdP stops issuing new tokens.
+- The authorization service times out.
+- Redis holds stale policy decisions.
+- KMS cannot decrypt customer data.
+- Kafka consumers retry the same payment job.
+- The SIEM stops receiving audit events.
+- The feature flag service stops responding.
+- A break-glass admin needs to handle the incident.
 
-### Yêu cầu
+### Tasks
 
-1. Xác định ít nhất **sáu security invariants** cần giữ.
-2. Phân loại từng action thành public, low-risk, sensitive, privileged hoặc critical business operation.
-3. Viết failure behavior cho từng dependency, nêu action nào tiếp tục, bị giới hạn, bị chặn hoặc chuyển pending.
-4. Thiết kế cache policy freshness và revoke behavior; giải thích vì sao không dùng stale ALLOW cho mọi action.
-5. Đề xuất durable audit/outbox và idempotency cho payment/queue.
-6. Thiết kế break-glass khi IdP chính lỗi, gồm approval, scope, expiry, audit và post-use review.
-7. Viết tối thiểu **tám failure-injection tests**, có recovery/reconciliation và source-health.
-8. Lập evidence register với risk, invariant, requirement, control, test, deployment, reviewer và limitation.
-9. Phân biệt availability failure, security failure và evidence failure; nêu trường hợp nhiều loại cùng xảy ra.
-10. Đưa ra điều kiện để hệ thống rời DEGRADED và quay lại NORMAL.
+1. Define at least **six security invariants** to preserve.
+2. Classify each action as public, low-risk, sensitive, privileged, or critical business operation.
+3. Specify failure behavior for each dependency, stating which actions continue, degrade, block, or enter pending.
+4. Design cache policy freshness and revocation behavior; explain why stale `ALLOW` cannot apply to all actions.
+5. Propose durable audit/outbox and idempotency for payments/queues.
+6. Design break-glass access when the primary IdP fails, including approval, scope, expiry, auditing, and post-use review.
+7. Write at least **eight failure-injection tests**, covering recovery/reconciliation and source health.
+8. Build an evidence register with risks, invariants, requirements, controls, tests, deployments, reviewers, and limitations.
+9. Distinguish availability failure, security failure, and evidence failure; note where multiple occur together.
+10. Specify conditions required to leave `DEGRADED` and return to `NORMAL`.
 
-### Hướng giải mẫu
+### Solution guide
 
-| Dependency | Hành vi cần xem xét | Bằng chứng |
+| Dependency | Behavior to consider | Evidence |
 | --- | --- | --- |
-| IdP | Không cấp session mới; session hiện hữu theo expiry/revocation policy | Invalid/expired token tests, identity outage exercise |
-| PDP | INDETERMINATE không cho phép sensitive action | Timeout/malformed response tests |
-| Redis | Stale decision chỉ được dùng theo bounded policy; revoke không bị bỏ qua | Cache age/version/revoke tests |
-| KMS | Không dùng key mặc định; thao tác decrypt pending/failed theo policy | KMS outage/access denied tests |
-| Kafka | Deduplicate và reconcile trước side effect lặp | Duplicate delivery/timeout tests |
-| SIEM | Durable buffer hoặc chặn action yêu cầu audit bền vững | Buffer full/source loss/alert tests |
-| Feature flags | Default an toàn cho admin/export | Config outage and invalid config tests |
-| Break-glass | Kênh khẩn cấp độc lập có giới hạn và audit | Approval/expiry/revoke/post-review exercise |
+| IdP | Stop issuing new sessions; handle existing sessions per expiry/revocation policy | Invalid/expired token tests, identity outage exercise |
+| PDP | INDETERMINATE denies sensitive actions | Timeout/malformed response tests |
+| Redis | Use stale decisions only per bounded policy; honor revocations | Cache age/version/revoke tests |
+| KMS | No default keys; decrypt ops enter pending/failed per policy | KMS outage/access-denied tests |
+| Kafka | Deduplicate and reconcile before repeating side effects | Duplicate delivery/timeout tests |
+| SIEM | Durable buffer or block actions requiring durable audit | Buffer-full/source-loss/alert tests |
+| Feature flags | Safe defaults for admin/exports | Config outage and invalid-config tests |
+| Break-glass | Independent bounded emergency channel with auditing | Approval/expiry/revoke/post-review exercise |
 
-**Câu hỏi nâng cao:** Một hệ thống từ chối mọi request khi SIEM lỗi. Cách làm này có luôn là fail secure không?
+**Advanced question:** A system rejects every request whenever the SIEM fails. Is this always fail secure?
 
-**Định hướng:** chưa chắc. Nó có thể bảo vệ audit requirement cho action nhạy cảm nhưng tạo outage không cần thiết cho chức năng công khai/ít rủi ro, hoặc ảnh hưởng an toàn nghiệp vụ. Phải phân loại event/action, có durable buffer, giới hạn và degraded mode. Kết luận cần chứng minh cả security invariant lẫn continuity/safety requirement phù hợp.
+**Direction:** not necessarily. It may protect audit requirements for sensitive actions while causing needless outages for public/low-risk features or harming business safety. Classify events/actions, implement durable buffers, bounds, and degraded modes. Conclusions must prove both security invariants and appropriate continuity/safety requirements.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-| Ngộ nhận | Vì sao nguy hiểm? | Thực hành phù hợp |
+| Misconception | Why it is dangerous | Recommended practice |
 | --- | --- | --- |
-| “Fail secure nghĩa là tắt toàn bộ hệ thống khi có lỗi.” | Có thể gây outage không cần thiết và tạo rủi ro khác | Degraded mode theo action và risk |
-| “Authorization service lỗi thì cứ cho phép user đã login.” | Authentication không thay authorization | Chỉ verified ALLOW mới tiếp tục |
-| “Không có response nghĩa là không có DENY, vậy cho phép.” | Biến unknown thành quyền | Dùng ALLOW/DENY/INDETERMINATE |
-| “Cache còn entry thì dùng được.” | Cache có thể thiếu tenant/action/version và quyền đã revoke | Key đầy đủ, bounded TTL, invalidation |
-| “KMS lỗi thì dùng key dự phòng hardcode.” | Mở đường secret/crypto bypass | Managed key lifecycle và recovery path |
-| “TLS lỗi thì tạm bỏ hostname check.” | Có thể gửi credential tới endpoint giả | Không fallback yếu, xử lý trust/rotation |
-| “SIEM down thì drop audit rồi tiếp tục.” | Mất evidence và khả năng điều tra | Durable buffer, source-health, risk-based gate |
-| “Retry nhiều lần sẽ tự khắc phục.” | Duplicate side effect, retry storm và cạn tài nguyên | Idempotency, bounded retry, reconciliation |
-| “Feature flag không tải được thì bật cho đủ tính năng.” | Có thể mở admin/export ngoài policy | Secure defaults và versioned config |
-| “Worker được authorize khi tạo job thì mãi được phép.” | Quyền có thể bị revoke trước khi execution | Revalidate hoặc snapshot policy có scope/expiry |
-| “HTTP 200 nghĩa là service healthy.” | Có thể trả dữ liệu khi policy unavailable | Tách application availability và security state |
-| “Fail-closed luôn đúng với mọi chức năng.” | Có thể ảnh hưởng safety/continuity | Phân tích action và degraded mode |
-| “Break-glass là tài khoản admin dùng chung.” | Không truy vết, không giới hạn, khó revoke | Identity riêng, approval, expiry và review |
-| “Health check xanh thì mở lại NORMAL.” | Cache/job/audit có thể chưa đối soát | Recovery gate và retest |
-| “Không có alert nghĩa là không có lỗi.” | Collector hoặc detector có thể mất nguồn | Synthetic events và source completeness |
-| “Unit test guard xanh là đủ.” | Controller/legacy path có thể bypass | Integration/system/runtime tests |
-| “Exception được duyệt là control PASS.” | Risk acceptance không sửa trạng thái kỹ thuật | Theo dõi exception và residual risk riêng |
+| “Fail secure means shutting down the whole system on error.” | Causes needless outages and creates secondary risks | Action- and risk-based degraded modes |
+| “If authorization fails, allow logged-in users.” | Authentication does not replace authorization | Proceed only on verified ALLOW |
+| “No response means no DENY, so allow.” | Turns unknown into privilege | Use ALLOW/DENY/INDETERMINATE |
+| “If a cache entry exists, use it.” | Cache may miss tenant/action/version or hold revoked access | Complete keys, bounded TTLs, invalidation |
+| “If KMS fails, use a hardcoded backup key.” | Opens secret/crypto bypass | Managed key lifecycle and recovery paths |
+| “If TLS fails, temporarily skip hostname checks.” | May send credentials to spoofed endpoints | Never downgrade; fix trust/rotation |
+| “If SIEM is down, drop audit and keep going.” | Loses evidence and investigation capability | Durable buffer, source health, risk-based gates |
+| “Retrying repeatedly will fix it.” | Duplicate side effects, retry storms, resource exhaustion | Idempotency, bounded retries, reconciliation |
+| “If feature flags fail to load, turn everything on.” | May expose admin/export features out of policy | Secure defaults and versioned configs |
+| “A worker authorized at job creation stays authorized forever.” | Access may be revoked before execution | Revalidate or use scoped/expiring policy snapshots |
+| “HTTP 200 means the service is healthy.” | May return data while policy is unavailable | Separate availability from security state |
+| “Fail-closed is always right for every feature.” | Can harm safety or operational continuity | Analyze actions and degraded modes |
+| “Break-glass is a shared admin account.” | Untraceable, unbounded, hard to revoke | Dedicated identities, approvals, expiry, and reviews |
+| “Green health checks mean reopen NORMAL.” | Caches, jobs, or audits may remain unreconciled | Recovery gates and retesting |
+| “No alerts means no failures.” | Collectors or detectors may have lost sources | Synthetic events and source completeness |
+| “Green unit tests on the guard are enough.” | Controllers or legacy paths may bypass it | Integration/system/runtime tests |
+| “An approved exception means the control PASSES.” | Risk acceptance does not fix technical state | Track exceptions and residual risks separately |
 
-## Ghi nhớ
+## Takeaways
 
-- **Fail secure** yêu cầu lỗi không làm hệ thống tự cấp thêm quyền, bỏ xác minh, mở plaintext path hoặc tiết lộ dữ liệu ngoài policy.
-- **Chỉ một quyết định ALLOW đáng tin mới được phép tiếp tục**; DENY và INDETERMINATE phải được phân biệt, không biến timeout hoặc context thiếu thành quyền.
-- Fail-secure thường dùng fail-closed ở hành động nhạy cảm, nhưng hệ thống có thể cần **graceful degradation** để duy trì chức năng ít rủi ro hoặc thiết yếu.
-- Cache, retry, queue, audit, KMS, IdP, feature flags và recovery đều có thể tạo đường bypass nếu không thiết kế failure behavior.
-- Degraded mode cần **scope, owner, expiry, monitoring, audit, điều kiện dừng và reconciliation**; recovery không tự động đồng nghĩa có thể mở lại NORMAL.
-- Java/Spring Boot phải giữ security invariants qua controller, policy guard, database, worker, cache và service-to-service; unit tests không thay integration/runtime evidence.
-- Security assurance cần **risk → invariant → requirement → control → failure test → evidence → finding → remediation/retest**, với PASS/FAIL/INCONCLUSIVE và residual risk rõ ràng.
+- **Fail secure** requires failures never to self-grant permissions, skip verification, open plaintext paths, or leak data beyond policy.
+- **Only a trusted `ALLOW` decision may proceed**; distinguish `DENY` and `INDETERMINATE`, never turning timeouts or missing context into access.
+- Fail-secure commonly uses fail-closed on sensitive actions, yet systems may need **graceful degradation** to sustain low-risk or essential functions.
+- Caches, retries, queues, auditing, KMS, IdPs, feature flags, and recovery can all become bypass paths unless failure behavior is engineered explicitly.
+- Degraded modes need **scope, owner, expiry, monitoring, auditing, stop conditions, and reconciliation**; dependency recovery does not automatically justify returning to `NORMAL`.
+- Java/Spring Boot must preserve security invariants across controllers, policy guards, databases, workers, caches, and service-to-service calls; unit tests do not replace integration/runtime evidence.
+- Security assurance requires **risk → invariant → requirement → control → failure test → evidence → finding → remediation/retest**, with explicit PASS/FAIL/INCONCLUSIVE and residual risk.

@@ -1,203 +1,203 @@
-# Egress gateway và outbound boundary: kiểm soát lưu lượng ra khỏi service mesh bằng mTLS và chính sách mạng
+# Egress Gateways and Outbound Boundaries: Controlling Traffic Leaving a Service Mesh with mTLS and Network Policies
 
-Trong chương **Service mesh và mTLS** của module **SECURITY_NETWORK_SECURITY**, **egress gateway** là một điểm chuyển tiếp được thiết kế để tập trung và quan sát những kết nối từ workload trong mesh đi tới hệ thống **bên ngoài miền quản lý của mesh**. Đích có thể là API đối tác trên Internet, hệ thống thanh toán, dịch vụ SaaS, database ngoài cluster, on-premises qua VPN hoặc một hệ thống nội bộ thuộc trust domain khác.
+Within the **Service mesh and mTLS** chapter of the **SECURITY_NETWORK_SECURITY** module, an **egress gateway** is a forwarding point designed to centralize and observe connections from workloads inside the mesh to systems **outside the mesh's administrative domain**. Destinations may include Internet partner APIs, payment processors, SaaS platforms, external databases, on-premises systems over VPN, or internal systems in another trust domain.
 
-Mục tiêu quan trọng không chỉ là “cho ứng dụng ra Internet”: kiến trúc cần xác định **ai được phép gửi, gửi tới đâu, dùng giao thức và danh tính nào, đường đi có bắt buộc qua gateway hay không, gateway và đích cuối xác thực ra sao, logs có chứng minh policy thực thi không**. Một proxy egress được triển khai nhưng workload vẫn có đường ra ngoài trực tiếp sẽ **không tự tạo thành security boundary**. Tương tự, mTLS giữa sidecar và gateway không chứng minh rằng kết nối từ gateway tới dịch vụ ngoài đã mã hóa hoặc xác minh danh tính đích đúng cách.
+The goal goes far beyond simply "letting apps reach the Internet": the architecture must define **who may send, where they may send, using which protocol and identity, whether traffic is forced through the gateway, how the gateway and final target authenticate, and whether logs prove policy enforcement**. Deploying an egress proxy while workloads retain direct outbound paths **does not automatically create a security boundary**. Likewise, mTLS between a sidecar and the gateway does not prove the connection from the gateway to the external service is encrypted or properly validates destination identity.
 
-Nội dung bài tập trung vào kiến trúc **service mesh trên Kubernetes**, dùng các thuật ngữ quen thuộc trong **Istio/Envoy** làm ví dụ và nêu rõ những điểm phụ thuộc **sidecar, ambient, Gateway API, CNI và phiên bản**. Các mô hình trong Linkerd hoặc mesh khác không nhất thiết hỗ trợ cùng các tài nguyên cấu hình hay gateway semantics; vì vậy **không áp trực tiếp ví dụ Istio cho mọi service mesh**.
+This lesson focuses on **Kubernetes-based service mesh** architectures, using familiar **Istio/Envoy** terminology for illustration while noting dependencies on **sidecars, ambient mode, Gateway API, CNIs, and versions**. Linkerd or other meshes do not necessarily share identical configuration resources or gateway semantics; therefore, **never apply Istio examples directly across all service meshes**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **outbound boundary, egress gateway, ingress gateway, Internet gateway, NAT gateway, firewall, forward proxy và API gateway**.
-- Vẽ đường **workload → sidecar/ztunnel/waypoint → egress gateway → external service**, phân biệt đường logic với thực tế data plane.
-- Phân biệt **mTLS nội bộ mesh, TLS passthrough, TLS origination, end-to-end TLS và HTTPS proxying**; xác định nơi nào biết nội dung HTTP.
-- Hiểu vai trò của **ServiceEntry, VirtualService, DestinationRule, Gateway, AuthorizationPolicy, PeerAuthentication và outboundTrafficPolicy** trong Istio với các caveat về phiên bản.
-- Giải thích vì sao **REGISTRY_ONLY, DNS/SNI allowlist hoặc route tới gateway không đủ ngăn direct egress bypass**.
-- Thiết kế kiểm soát nhiều lớp bằng **Kubernetes NetworkPolicy/CNI, host/cloud firewall, IAM, NAT, DNS policy, workload identity, mTLS và egress gateway authorization**.
-- Điều tra **TLS errors, DNS drift, gateway 503/504, upstream retries, policy rejects, SNAT source IP thay đổi, sidecar injection missing, gateway failover**.
-- Xây dựng **positive/negative/bypass tests**, khả năng phục hồi, quan sát và playbook thay đổi/ứng phó an toàn.
+- Distinguish **outbound boundary, egress gateway, ingress gateway, Internet gateway, NAT gateway, firewall, forward proxy, and API gateway**.
+- Diagram **workload → sidecar/ztunnel/waypoint → egress gateway → external service**, separating logical paths from actual data planes.
+- Distinguish **internal mesh mTLS, TLS passthrough, TLS origination, end-to-end TLS, and HTTPS proxying**; identify where HTTP payloads are visible.
+- Understand the roles of **`ServiceEntry`, `VirtualService`, `DestinationRule`, `Gateway`, `AuthorizationPolicy`, `PeerAuthentication`, and `outboundTrafficPolicy`** in Istio along with version caveats.
+- Explain why **`REGISTRY_ONLY`, DNS/SNI allowlists, or gateway routing alone cannot stop direct egress bypass**.
+- Design multi-layer controls combining **Kubernetes NetworkPolicy/CNI, host/cloud firewalls, IAM, NAT, DNS policies, workload identity, mTLS, and egress gateway authorization**.
+- Troubleshoot **TLS errors, DNS drift, gateway 503/504s, upstream retries, policy rejections, shifting SNAT source IPs, missing sidecar injection, and gateway failover**.
+- Build **positive/negative/bypass tests**, resilience, observability, and safe change/incident playbooks.
 
-## 1. Egress gateway là gì và outbound boundary nằm ở đâu?
+## 1. What Is an Egress Gateway, and Where Does the Outbound Boundary Sit?
 
-### 1.1. Egress khác ingress
+### 1.1. Egress vs. ingress
 
-**Ingress** thường đưa request từ bên ngoài tới một dịch vụ trong cluster/mesh. **Egress** đưa request do workload bên trong khởi tạo ra một network hoặc trust domain khác.
+**Ingress** typically brings external requests into a cluster/mesh service. **Egress** carries requests initiated by internal workloads out to another network or trust domain.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng bên ngoài"] --> I["Ingress gateway"]
-    I --> A["Service A trong mesh"]
-    A --> B["Service B trong mesh"]
+    U["External user"] --> I["Ingress gateway"]
+    I --> A["Service A in mesh"]
+    A --> B["Service B in mesh"]
     B --> E["Egress gateway"]
-    E --> X["API đối tác / SaaS / on-prem"]
-    A -. "Telemetry và identity" .-> O["SOC / SRE"]
-    E -. "Egress policy và logs" .-> O
+    E --> X["Partner API / SaaS / on-prem"]
+    A -. "Telemetry and identity" .-> O["SOC / SRE"]
+    E -. "Egress policy and logs" .-> O
 ~~~
 
-Đây là **sơ đồ luồng dự kiến**, không phải bằng chứng packet đã buộc đi qua gateway. Đường **B → X trực tiếp** cần được chặn tại các lớp có hiệu lực nếu kiến trúc yêu cầu tất cả external traffic phải tập trung.
+This is an **intended flow diagram**, not proof packets are forced through the gateway. Direct **B → X** paths must be blocked at effective layers if policy requires all external traffic to funnel centrally.
 
-### 1.2. Những thành phần không đồng nghĩa
+### 1.2. Components that are not synonymous
 
-| Thành phần | Chức năng chính | Giới hạn cần nhớ |
+| Component | Primary function | Limits to remember |
 | --- | --- | --- |
-| **Egress gateway của mesh** | Điểm Envoy/proxy chuyển tiếp external traffic theo routing/policy mesh | Không mặc nhiên chặn bypass ở kernel, Pod, node hoặc cloud |
-| **Ingress gateway** | Nhận request từ client ngoài vào services bên trong | Không mặc nhiên là điểm kiểm soát outbound của Pods |
-| **Internet gateway / route gateway** | Kết nối subnet/VPC ra mạng ngoài theo nhà cung cấp | Không hiểu workload SPIFFE identity hay HTTP method theo mặc định |
-| **NAT gateway / SNAT** | Chuyển đổi địa chỉ nguồn cho outbound connections | Không tự xác thực dịch vụ đích, không tương đương firewall |
-| **Network firewall / NVA** | L3/L4 hoặc L7 filtering tại điểm routing/enforcement | Chỉ có tác dụng với packet đi qua nó |
-| **Forward proxy** | Proxy client sử dụng để truy cập external resources, có thể HTTP CONNECT | Quy tắc authn/authz, TLS và application integration khác mesh egress |
-| **API gateway** | Áp chính sách client-to-API, thường ở ranh giới API | Không thay policy routing hoặc Egress NAT của toàn node |
-| **DNS resolver / DNS firewall** | Phân giải và kiểm soát tên miền khi traffic dùng resolver đó | Không bảo đảm client không kết nối thẳng IP hoặc dùng DoH |
+| **Mesh egress gateway** | Envoy/proxy point forwarding external traffic per mesh routing/policy | Does not automatically block bypasses at kernel, Pod, node, or cloud layers |
+| **Ingress gateway** | Accepts external client requests into internal services | Does not automatically control Pod outbound traffic |
+| **Internet gateway / route gateway** | Connects VPC/subnets to external networks per cloud provider | Does not understand workload SPIFFE identities or HTTP methods by default |
+| **NAT gateway / SNAT** | Translates source addresses for outbound connections | Does not authenticate destinations; not equivalent to a firewall |
+| **Network firewall / NVA** | L3/L4 or L7 filtering at routing/enforcement points | Protects only packets traversing it |
+| **Forward proxy** | Client-configured proxy for external resources, e.g., HTTP CONNECT | AuthN/authZ, TLS, and app integration differ from mesh egress |
+| **API gateway** | Enforces client-to-API policies, usually at API edges | Does not replace node-wide route policies or Egress NAT |
+| **DNS resolver / DNS firewall** | Resolves and filters domain names when clients use that resolver | Cannot stop direct-IP connections or DoH |
 
-### 1.3. Outbound boundary là một tập kiểm soát, không phải một Pod
+### 1.3. An outbound boundary is a set of controls, not a single Pod
 
-Giả sử doanh nghiệp yêu cầu chỉ workload thuộc namespace **payments** mới được gọi API thanh toán **api.partner.example**. Boundary phải trả lời ít nhất năm câu hỏi:
+Suppose policy mandates only workloads in namespace **`payments`** may call payment API **`api.partner.example`**. The boundary must answer at least five questions:
 
-1. **Identity:** ứng dụng nào/ServiceAccount nào được quyền ra ngoài?
-2. **Destination:** tên miền, IP, port, giao thức và cấp độ xác minh endpoint nào được chấp nhận?
-3. **Path:** có thật sự bị cưỡng chế đi qua gateway/NAT/firewall được duyệt không?
-4. **Data protection:** workload-to-gateway và gateway-to-partner có mã hóa, xác minh danh tính đúng không?
-5. **Evidence:** có thể ghép workload identity, policy decision, gateway flow và đối tác nhận request không?
+1. **Identity:** which app/ServiceAccount has permission to go outbound?
+2. **Destination:** which domains, IPs, ports, protocols, and endpoint verification levels are permitted?
+3. **Path:** is traffic genuinely forced through the approved gateway/NAT/firewall?
+4. **Data protection:** are workload-to-gateway and gateway-to-partner encrypted and authenticating identities properly?
+5. **Evidence:** can you correlate workload identity, policy decision, gateway flow, and partner receipt?
 
-Nếu một trong các lớp thiếu, boundary có thể có điểm yếu dù egress gateway đang chạy khỏe.
+If any layer is missing, the boundary may have gaps even while the egress gateway appears healthy.
 
-## 2. Xác định trust boundary của mesh
+## 2. Defining the Mesh Trust Boundary
 
-Trong một mesh, các workload có thể được cấp **workload identity** và chứng thư ngắn hạn theo một **trust domain**. Tuy nhiên, đối tác bên ngoài mesh thường không có chứng thư do CA của mesh cấp và không hiểu SPIFFE identity của workload nội bộ.
+Inside a mesh, workloads can receive **workload identities** and short-lived certificates under a **trust domain**. External partners outside the mesh, however, typically lack mesh-CA certificates and do not understand internal SPIFFE identities.
 
 ~~~text
-Miền tin cậy A: Service mesh nội bộ
+Trust Domain A: Internal service mesh
   Namespace payments
     invoice-service (identity: cluster.local/ns/payments/sa/invoice)
       -> local data-plane proxy
-      -> egress gateway thuộc miền quản lý của mesh
+      -> egress gateway inside mesh management domain
 
-Ranh giới A -> B:
+Boundary A -> B:
   Egress gateway
       -> External API: api.partner.example:443
-         (TLS trust theo CA/certificate policy của external service)
+         (TLS trust per external service's CA/certificate policy)
 
-Miền tin cậy B: Dịch vụ đối tác
-  Không mặc nhiên chấp nhận SPIFFE identity nội bộ như tài khoản đối tác.
+Trust Domain B: Partner service
+  Does not automatically accept internal SPIFFE identity as a partner account.
 ~~~
 
-### 2.1. Trust domain khác network namespace
+### 2.1. Trust domains differ from network namespaces
 
-- **Kubernetes namespace** giúp tổ chức workloads và RBAC/policy scope.
-- **Mesh trust domain** xác định phạm vi định danh/PKI cho workload authentication.
-- **Network zone/VPC/subnet** xác định đường routing và điểm L3/L4 enforcement.
-- **External application identity** có thể dùng OAuth, API key, client certificate do đối tác cấp hoặc cơ chế khác.
+- **Kubernetes namespaces** organize workloads and RBAC/policy scopes.
+- **Mesh trust domains** define PKI/identity scopes for workload authentication.
+- **Network zones/VPCs/subnets** define routing paths and L3/L4 enforcement points.
+- **External application identity** may use OAuth, API keys, partner-issued client certs, or other mechanisms.
 
-Bốn khái niệm không thể hoán đổi. ServiceAccount của Pod là một nguồn tạo workload identity; nó **không tự trở thành tài khoản hợp lệ ở API đối tác**.
+These four concepts are not interchangeable. A Pod's ServiceAccount feeds workload identity; it **does not automatically become a valid account on a partner API**.
 
-### 2.2. Một yêu cầu outbound cần được kiểm soát theo identity và đích
+### 2.2. An outbound request requires identity and destination controls
 
-| Hạng mục | Ví dụ | Cần kiểm soát |
+| Item | Example | What to control |
 | --- | --- | --- |
-| **Source workload** | payments/invoice | ServiceAccount, Pod labels, mesh identity, quyền join mesh |
-| **Đích logic** | api.partner.example | ServiceEntry/route/allowed destination và TLS identity |
-| **Đích mạng thực** | Một hoặc nhiều IP/CDN addresses | DNS answers, routing, firewall/NAT, IPv4/IPv6 |
-| **Cổng/giao thức** | TCP 443, HTTPS | Protocol detection, TLS mode, SNI, TCP/HTTP policy |
-| **Credential đối tác** | OAuth token hoặc client mTLS certificate | Secret storage, credential audience, rotation, least privilege |
-| **Policy outcome** | Allow hoặc deny | Enforced ở điểm nào, theo identity nào và log gì |
-| **External operation** | POST /v1/payments | Authorization tại API đối tác, idempotency và request logging |
+| **Source workload** | `payments/invoice` | ServiceAccount, Pod labels, mesh identity, mesh enrollment rights |
+| **Logical target** | `api.partner.example` | `ServiceEntry`/route/allowed destinations and TLS identity |
+| **Real network target** | One or more IP/CDN addresses | DNS answers, routing, firewalls/NAT, IPv4/IPv6 |
+| **Port/protocol** | TCP 443, HTTPS | Protocol detection, TLS mode, SNI, TCP/HTTP policies |
+| **Partner credential** | OAuth token or client mTLS cert | Secret storage, credential audience, rotation, least privilege |
+| **Policy outcome** | Allow or deny | Where enforced, under which identity, and what is logged |
+| **External operation** | `POST /v1/payments` | Partner API authorization, idempotency, request logging |
 
-Chỉ allow **TCP 443** tới Internet là một policy **rất rộng** nếu mục tiêu là “chỉ gọi API đối tác”. Ngược lại, chỉ đặt allowlist FQDN trong một proxy mà Pod có thể bypass proxy cũng chưa đạt yêu cầu.
+Allowing **TCP 443** to the Internet is **far too broad** when the goal is "only call partner API." Conversely, putting an FQDN allowlist inside a proxy that Pods can bypass is also insufficient.
 
-## 3. Luồng data plane: direct egress so với egress qua gateway
+## 3. Data Plane Flows: Direct Egress vs. Egress via Gateway
 
-### 3.1. Mô hình không bắt buộc egress gateway
+### 3.1. Model without a mandatory egress gateway
 
 ~~~mermaid
 flowchart LR
     A["App container"] --> P["Sidecar / proxy"]
-    P -->|External route trực tiếp| N["Node / VPC NAT"]
+    P -->|Direct external route| N["Node / VPC NAT"]
     N --> X["External service"]
     P -. "Mesh observability" .-> O["Monitoring"]
 ~~~
 
-Mô hình này có thể phù hợp cho workloads ít rủi ro, khi chính sách **network firewall và workload identity** đã đủ. Nhưng nó không tập trung kết nối qua một điểm egress có khả năng dùng **source IP cố định, central certificates hoặc per-partner policies**.
+This suits lower-risk workloads where **network firewalls and workload identity** suffice. It does not, however, funnel traffic through a central egress point offering **fixed source IPs, centralized certificates, or per-partner policies**.
 
-### 3.2. Mô hình egress gateway
+### 3.2. Egress gateway model
 
 ~~~mermaid
 flowchart LR
     A["App container"] --> S["Workload data-plane proxy"]
     S -->|Inner mesh identity/mTLS| G["Egress gateway"]
-    G -->|External TLS/TCP theo policy| F["Cloud firewall / NAT"]
-    F --> X["API đối tác"]
+    G -->|External TLS/TCP per policy| F["Cloud firewall / NAT"]
+    F --> X["Partner API"]
     G -. "Gateway logs/metrics" .-> O["SIEM / SRE"]
     F -. "Egress IP/flow logs" .-> O
 ~~~
 
-Tùy mesh và cấu hình, traffic workload–gateway có thể đi qua **mTLS do mesh quản lý**; lưu lượng gateway–external service có thể là **TLS passthrough, TLS origination hoặc TCP không được mã hóa**. Không suy rằng vì đoạn đầu dùng mTLS thì **toàn tuyến** đã bảo mật.
+Depending on mesh and configuration, workload–gateway traffic can use **mesh-managed mTLS**; gateway–external service traffic may use **TLS passthrough, TLS origination, or unencrypted TCP**. Never assume that because the first hop uses mTLS, **the entire end-to-end path** is secured.
 
-### 3.3. Những chặng phải kiểm chứng
+### 3.3. Hops to verify
 
-1. **Ứng dụng khởi tạo request** tới hostname/port.
-2. **Outbound traffic capture** chuyển kết nối qua data-plane proxy nếu workload được quản lý và giao thức nằm trong phạm vi intercept.
-3. **Service discovery/routing policy** quyết định gửi tới gateway thay vì tới external IP trực tiếp.
-4. **Gateway inbound policy** xác thực identity của workload/proxy và chỉ cho nguồn phù hợp.
-5. **Gateway outbound route/cluster** chọn external service và thiết lập TLS/transport theo policy.
-6. **Node firewall/NAT/VPC route** chuyển packet tới external IP; địa chỉ nguồn có thể bị SNAT.
-7. **External service** xác minh credential/application identity và trả response.
-8. **Return path** đi qua các stateful devices, timeout và proxy tương ứng.
+1. **Application initiates request** to hostname/port.
+2. **Outbound traffic capture** diverts connections through the data-plane proxy if enrolled and within interception scope.
+3. **Service discovery/routing policy** directs traffic to the gateway instead of directly to external IPs.
+4. **Gateway inbound policy** authenticates the workload/proxy identity and permits only authorized sources.
+5. **Gateway outbound route/cluster** selects the external service and sets up TLS/transport per policy.
+6. **Node firewall/NAT/VPC routing** forwards packets to external IPs; source addresses may undergo SNAT.
+7. **External service** validates credentials/application identity and responds.
+8. **Return path** traverses stateful devices, timeouts, and proxies cleanly.
 
-Một lỗi ở bất kỳ chặng nào đều có thể xuất hiện thành **timeout/503/504/TLS error** ở client. Không vội quy mọi lỗi outbound là “mesh chặn”.
+Failures at any hop can surface as **timeouts/503/504/TLS errors** at the client. Never blame every outbound error on "the mesh blocked it."
 
-### 3.4. Control plane không tự chở data plane
+### 3.4. Control plane does not carry data plane traffic
 
-Trong các kiến trúc như Istio, control plane phân phối cấu hình/identity và Envoy xử lý request. Control plane **không mặc nhiên nằm trên đường truyền dữ liệu mọi request**.
+In architectures like Istio, the control plane distributes configs/identities and Envoy processes requests. The control plane **does not sit on the data path of every request**.
 
-Vì thế, kiểm tra mỗi tài nguyên cấu hình Kubernetes là chưa đủ; phải xem **proxy config thực đang được phân phối**, listener/cluster/routes và **flow/log tại gateway**.
+Inspecting Kubernetes config resources alone is therefore insufficient; examine **actual distributed proxy configs**, listeners/clusters/routes, and **gateway flows/logs**.
 
-## 4. Các quyết định quan trọng: gateway làm gì và không làm gì?
+## 4. Key Decisions: What Does the Gateway Do vs. Not Do?
 
-**Gateway có thể giúp**:
+**A gateway can help by:**
 
-- Tập trung **external destination routes** và nơi lưu **policy evidence**.
-- Thực thi gateway-level **client identity authorization** và kiểm soát đối tác được tiếp cận.
-- Làm điểm **TLS origination** hoặc xử lý proxy protocols khi được cấu hình.
-- Cung cấp **mTLS inbound giữa mesh proxies** và gateway.
-- Đưa các kết nối ra ngoài theo **một vùng NAT/firewall/EIP** được thiết kế.
-- Đặt **circuit breakers, timeout, retries, connection pools, access logs và metrics**.
-- Hỗ trợ **credential/secret custody** tại điểm có quyền được tách khỏi app, trong những mô hình phù hợp.
+- Centralizing **external destination routes** and **policy evidence**.
+- Enforcing gateway-level **client identity authorization** and controlling which partners are reachable.
+- Acting as a **TLS origination** point or handling proxy protocols where configured.
+- Providing **inbound mTLS between mesh proxies** and the gateway.
+- Egressing traffic through a **designated NAT/firewall/EIP zone**.
+- Applying **circuit breakers, timeouts, retries, connection pools, access logs, and metrics**.
+- Supporting **credential/secret custody** at an isolated point separated from apps in appropriate models.
 
-**Gateway không tự bảo đảm**:
+**A gateway does not automatically ensure:**
 
-- Mọi Pod đều có sidecar hoặc outbound interception.
-- **hostNetwork, privileged workloads, pods ngoài mesh, raw sockets, trực tiếp IP, DNS khác, HTTP CONNECT/DoH** đã bị chặn.
-- Firewall node/VPC không cho đi Internet ngoài gateway.
-- FQDN trong ServiceEntry luôn tương ứng IP được duyệt và TLS peer đúng danh tính.
-- Bản thân gateway không thể bị lạm dụng để gọi những đích khác.
-- Nhà cung cấp đối tác nhìn thấy IP cố định chỉ vì có gateway Pod.
-- External request không lộ dữ liệu nhạy cảm, không bị retry trùng, không vượt quota API.
+- Every Pod has a sidecar or outbound interception.
+- **`hostNetwork`, privileged workloads, unmeshed Pods, raw sockets, direct IPs, alternate DNS, HTTP CONNECT/DoH** are blocked.
+- Node/VPC firewalls prevent Internet egress outside the gateway.
+- An FQDN in `ServiceEntry` always maps to approved IPs and the expected TLS peer identity.
+- The gateway itself cannot be abused to call arbitrary targets.
+- Partners see a fixed IP solely because a gateway Pod exists.
+- External requests avoid leaking sensitive data, duplicate retries, or API quota overruns.
 
-**Nguyên tắc:** Egress gateway là **enforcement point có thể kiểm toán**, nhưng để thành **mandatory outbound boundary**, nó cần **một enforcement point độc lập dưới lớp Pod/mesh** cấm đường đi vòng khi yêu cầu bảo mật đủ cao.
+**Principle:** an egress gateway is an **auditable enforcement point**, yet becoming a **mandatory outbound boundary** requires **an independent enforcement layer below the Pod/mesh** prohibiting bypasses whenever security needs are high.
 
-## 5. Istio: những tài nguyên và chính sách liên quan
+## 5. Istio: Relevant Resources and Policies
 
-Một kiến trúc Istio sidecar-based có thể sử dụng các tài nguyên sau. Tên, CRD API version, Gateway API support và hành vi chính xác phụ thuộc phiên bản/installation mode.
+A sidecar-based Istio architecture may use the following resources. Exact names, CRD API versions, Gateway API support, and behaviors depend on version/installation mode.
 
-| Cơ chế | Vai trò chính | Không nên hiểu nhầm |
+| Mechanism | Primary role | Do not misunderstand as |
 | --- | --- | --- |
-| **ServiceEntry** | Khai báo external service host/ports/resolution trong service registry mesh | Không phải network firewall hoặc chứng minh external identity |
-| **VirtualService** | Định tuyến HTTP/TLS/TCP traffic theo match/host/gateway tương ứng | Route cấu hình không tự chặn một Pod bypass proxy |
-| **DestinationRule** | Policy cho outbound cluster: mTLS, subsets, connection pools, TLS và resilience | TLS mode cho một hop không bảo vệ mọi hop khác |
-| **Gateway** | Cấu hình listener/server tại proxy gateway trên entry/exit được chọn | Gateway resource không tự triển khai Pod/firewall hoặc bật routing cho mọi workload |
-| **AuthorizationPolicy** | L7/L4 authorization theo khả năng proxy, identity, action và match conditions | Không thay chặn raw traffic ngoài data-plane proxy |
-| **PeerAuthentication** | Đặt mTLS mode giữa workloads/proxies theo phạm vi | STRICT không tự kiểm chứng TLS tới external SaaS |
-| **Sidecar resource** | Có thể hạn chế service visibility và proxy config scope | Không tương đương egress firewall |
-| **outboundTrafficPolicy** | Cách proxy xử lý external hosts không có trong registry: ALLOW_ANY hoặc REGISTRY_ONLY tùy cấu hình | REGISTRY_ONLY **không phải security firewall** và không ngăn bypass data plane |
-| **Kubernetes NetworkPolicy** | Pod network egress/ingress L3/L4 nếu CNI hỗ trợ | Không có FQDN rules chuẩn trong Kubernetes NetworkPolicy cơ bản |
-| **Cloud/host firewall** | Egress L3/L4, NAT và routing security tại network boundary | Không hiểu SPIFFE/ServiceAccount identity nếu không có hệ thống bổ sung |
+| **`ServiceEntry`** | Registers external host/ports/resolution in mesh service registry | Not a network firewall or proof of external identity |
+| **`VirtualService`** | Routes HTTP/TLS/TCP traffic per matching host/gateway | Configured routes do not stop Pods from bypassing proxies |
+| **`DestinationRule`** | Outbound cluster policy: mTLS, subsets, pools, TLS, resilience | TLS mode on one hop does not protect other hops |
+| **`Gateway`** | Configures listeners/servers at selected proxy gateways | Resource alone does not deploy Pods/firewalls or force routing |
+| **`AuthorizationPolicy`** | L7/L4 authorization per proxy capability, identity, action, match | Does not block raw traffic outside data-plane proxies |
+| **`PeerAuthentication`** | Sets mTLS mode between workloads/proxies per scope | `STRICT` does not validate TLS out to external SaaS |
+| **`Sidecar` resource** | Restricts service visibility and proxy config scope | Not equivalent to an egress firewall |
+| **`outboundTrafficPolicy`** | How proxies handle unlisted hosts: `ALLOW_ANY` or `REGISTRY_ONLY` | **`REGISTRY_ONLY` is not a security firewall** and cannot prevent data-plane bypass |
+| **Kubernetes `NetworkPolicy`** | L3/L4 Pod egress/ingress when enforced by CNI | Standard NetworkPolicy lacks native FQDN allowlists |
+| **Cloud/host firewall** | L3/L4 egress, NAT, and routing security at network boundary | Does not understand SPIFFE/ServiceAccount identities without extra tooling |
 
-### 5.1. ServiceEntry chỉ đăng ký đích
+### 5.1. `ServiceEntry` only registers destinations
 
-Ví dụ khai báo external HTTPS service trong Istio:
+Example registering an external HTTPS service in Istio:
 
 ~~~yaml
-# Mẫu Istio API mang tính minh họa; kiểm tra CRD version đang cài.
+# Illustrative Istio API; check installed CRD version.
 apiVersion: networking.istio.io/v1
 kind: ServiceEntry
 metadata:
@@ -214,43 +214,43 @@ spec:
   resolution: DNS
 ~~~
 
-**api.partner.example** là hostname tài liệu, không phải endpoint thật. Cấu hình này khai báo một hostname/port cho service discovery của mesh. Nó **không** tự:
+**`api.partner.example`** is a documentation hostname, not a live endpoint. This config registers a hostname/port in mesh service discovery. It **does not** automatically:
 
-- Buộc toàn bộ traffic tới hostname đó đi qua egress gateway.
-- Chặn các hostname khác ở mạng node/cloud.
-- Chứng minh Pod chỉ có thể kết nối tới hostname, không phải tới IP.
-- Cấu hình certificate validation của ứng dụng hoặc credential đối tác.
-- Tạo Kubernetes NetworkPolicy hay firewall rule.
+- Force all traffic to that hostname through the egress gateway.
+- Block other hostnames at node/cloud networks.
+- Prove Pods can connect only by hostname rather than direct IP.
+- Configure application certificate validation or partner credentials.
+- Create Kubernetes NetworkPolicies or firewall rules.
 
-Để thực thi đường qua gateway cần thêm **định tuyến có hiệu lực**, gateway listeners và những lớp ngăn direct egress.
+Enforcing gateway traversal requires **active routing rules**, gateway listeners, and layers blocking direct egress.
 
-### 5.2. ALLOW_ANY và REGISTRY_ONLY
+### 5.2. `ALLOW_ANY` and `REGISTRY_ONLY`
 
-Trong Istio, mesh outbound policy có thể có các chế độ như **ALLOW_ANY** và **REGISTRY_ONLY** theo capability/version:
+In Istio, outbound mesh policy supports modes like **`ALLOW_ANY`** and **`REGISTRY_ONLY`** per capability/version:
 
-- **ALLOW_ANY:** proxy có thể cho traffic tới destination ngoài registry đi theo cơ chế passthrough/unknown external traffic tương ứng.
-- **REGISTRY_ONLY:** proxy có thể từ chối unknown external destinations không có trong mesh service registry.
+- **`ALLOW_ANY`:** proxies pass traffic for unlisted external destinations via corresponding passthrough/unknown-external handling.
+- **`REGISTRY_ONLY`:** proxies reject unknown external destinations absent from the mesh service registry.
 
-**Cảnh báo quan trọng:** REGISTRY_ONLY không phải boundary bảo mật hoàn chỉnh. Workload không bị intercept, privileged Pod hoặc network path bên ngoài proxy vẫn có thể đi trực tiếp nếu host/CNI/firewall cho phép. Nó cũng không biến danh sách ServiceEntry thành kiểm tra application identity hoặc chứng minh một domain/IP được tin cậy.
+**Important warning:** `REGISTRY_ONLY` is not a complete security boundary. Unintercepted workloads, privileged Pods, or non-proxy network paths can still go direct if host/CNI/firewalls allow. Nor does `ServiceEntry` verify application identity or prove a domain/IP is trustworthy.
 
-### 5.3. Routing rule và Gateway resource chưa đủ
+### 5.3. Routing rules and `Gateway` resources alone are not enough
 
-Để route HTTPS traffic qua egress gateway, cần xét:
+To route HTTPS traffic through an egress gateway, examine:
 
-1. **Port/protocol detection** tại workload sidecar.
-2. **Outbound VirtualService** cho đúng host/port và match HTTP hoặc TLS/SNI.
-3. **Egress Gateway resource** cùng selector trỏ đến proxy workload thực; port/listener thích hợp.
-4. **DestinationRule** và mesh mTLS tới gateway nếu thiết kế yêu cầu.
-5. **Route tiếp theo tại gateway** tới external host/cluster.
-6. **Gateway egress permission**, DNS resolution, external TLS semantics và network SNAT/firewall.
-7. **Negative bypass tests** sau khi triển khai.
+1. **Port/protocol detection** at the workload sidecar.
+2. **Outbound `VirtualService`** matching exact host/port and HTTP or TLS/SNI.
+3. **Egress `Gateway` resource** with selectors matching the real proxy workload and right port/listener.
+4. **`DestinationRule`** and mesh mTLS to the gateway if required by design.
+5. **Onward routing at the gateway** to the external host/cluster.
+6. **Gateway egress permissions**, DNS resolution, external TLS semantics, and network SNAT/firewalls.
+7. **Negative bypass tests** after deployment.
 
-Không copy một manifest egress gateway mẫu của phiên bản khác rồi mặc định mTLS, TLS origination, listener filter chain và routing sẽ tương thích. Đặc biệt, **TLS passthrough** và **gateway TLS termination/ISTIO_MUTUAL** phải được phối hợp đúng ở các hop.
+Never copy a sample egress gateway manifest from another version assuming mTLS, TLS origination, listener filter chains, and routing align. In particular, **TLS passthrough** and **gateway TLS termination/`ISTIO_MUTUAL`** must match cleanly across hops.
 
-### 5.4. Một policy mô tả đầy đủ hơn một danh sách CRDs
+### 5.4. A complete policy specification goes beyond CRDs
 
 ~~~yaml
-# PSEUDOCONFIG phục vụ architecture review; KHÔNG phải Istio CRD.
+# PSEUDOCONFIG for architecture review; NOT an Istio CRD.
 policy_id: MESH-EGRESS-008
 source:
   namespace: payments
@@ -277,98 +277,98 @@ observability:
   external_source_ip: verified
 ~~~
 
-Đây là **đặc tả mục tiêu**; các team cần chuyển từng field thành **Istio/Envoy policies, Kubernetes CNI rules, cloud firewall/NAT, certificate management và logging** tương ứng.
+This is a **target specification**; teams must translate each field into **Istio/Envoy policies, Kubernetes CNI rules, cloud firewalls/NAT, certificate management, and logging**.
 
-## 6. TLS passthrough, TLS origination và mTLS giữa các hop
+## 6. TLS Passthrough, TLS Origination, and Hop-by-Hop mTLS
 
-Đây là phần thường gây nhầm nhất. Một kết nối outbound có thể chứa nhiều lớp TLS hoặc phân tách trust ở nhiều chặng.
+This is one of the most confusing areas. An outbound connection can involve multiple TLS layers or split trust across hops.
 
-### 6.1. TLS passthrough tới dịch vụ ngoài
+### 6.1. TLS passthrough to an external service
 
 ~~~text
 Application client:
-  Bắt đầu HTTPS/TLS hướng tới api.partner.example
+  Initiates HTTPS/TLS toward api.partner.example
          |
          v
 Local sidecar:
-  Route theo host/SNI/metadata có thể quan sát
+  Routes by observable host/SNI/metadata
          |
-         | mTLS mesh-to-egress (nếu được cấu hình)
+         | mesh-to-egress mTLS (if configured)
          v
 Egress gateway:
-  Forward outer/inner stream đúng route, không giải mã HTTP
+  Forwards outer/inner stream per route without decrypting HTTP
          |
-         | TLS end-to-end của ứng dụng tiếp tục tới partner
+         | Application's end-to-end TLS continues to partner
          v
 External HTTPS server:
-  Kết thúc application TLS session; client kiểm tra certificate
+  Terminates application TLS session; client checks certificate
 ~~~
 
-Trong kiểu **TLS passthrough**, gateway thường có thể nhìn thông tin **transport metadata, địa chỉ, port, SNI khi hiện diện** nhưng không đọc được **HTTP path, headers hoặc body bên trong TLS**. Vì vậy, không thể giả định gateway áp HTTP method/path authorization lên nội dung không được giải mã.
+In **TLS passthrough**, the gateway typically sees **transport metadata, addresses, ports, and SNI when present**, yet cannot read **HTTP paths, headers, or bodies inside TLS**. Thus, never assume the gateway enforces HTTP method/path authorization on undecrypted content.
 
-### 6.2. TLS origination tại gateway
+### 6.2. TLS origination at the gateway
 
 ~~~text
 Application -> Mesh proxy -> Egress gateway -> HTTPS partner
 
 Application/gateway-side protocol:
-  Có thể HTTP nội bộ hoặc giao thức do design quy định
+  May be internal HTTP or another design-specified protocol
 
 Gateway:
-  Chủ động thiết lập TLS tới external partner
-  Xác minh server cert chain, hostname và trust anchors
+  Actively initiates TLS to external partner
+  Validates server cert chain, hostname, and trust anchors
 ~~~
 
-**TLS origination** có thể cho phép gateway chủ động quản lý certificate validation, SNI, client certificate/mTLS to partner hoặc proxy policies. Nhưng nơi kết thúc và phát sinh TLS mới là **điểm được ủy quyền xử lý plaintext** hoặc làm **trust boundary**. Đặc biệt, **không được để đoạn ứng dụng–gateway chạy plaintext qua mạng không đáng tin** chỉ vì đoạn gateway–partner có HTTPS; phải dùng transport bảo vệ như mesh mTLS trong phạm vi phù hợp.
+**TLS origination** lets the gateway centrally manage certificate validation, SNI, partner mTLS client certs, or proxy policies. However, wherever TLS terminates and re-originates becomes an **authorized plaintext inspection point** and **trust boundary**. Crucially, **never leave the application–gateway segment unencrypted over untrusted networks** just because gateway–partner uses HTTPS; protect internal hops with mesh mTLS within scope.
 
 ### 6.3. TLS termination + re-encryption
 
-Một số kiến trúc cần gateway **nhìn được HTTP** để kiểm tra method/path/header và áp audit policy. Khi đó gateway có thể terminate một TLS session được cấp quyền, thực thi policy rồi thiết lập TLS khác ra partner.
+Some architectures need the gateway to **see HTTP** to inspect methods/paths/headers and enforce audits. The gateway can terminate an authorized TLS session, enforce policies, and originate another TLS session to the partner.
 
-Ưu điểm là có thể áp **application-layer controls**; đánh đổi:
+Benefits include enforcing **application-layer controls**; trade-offs include:
 
-- Gateway xử lý plaintext và có nguy cơ lộ dữ liệu trong logs/memory.
-- Quản trị **certificate/private key** và rotation thêm phức tạp.
-- Có thể ảnh hưởng end-to-end authenticity nếu proxy không được client tin đúng cách.
-- Protocol nâng cao như HTTP/2/gRPC, WebSocket và request streaming cần kiểm tra tương thích.
+- The gateway processes plaintext, creating data exposure risk in logs/memory.
+- **Certificate/private key** governance and rotation grow more complex.
+- End-to-end authenticity semantics shift unless clients explicitly trust the proxy model.
+- Advanced protocols like HTTP/2/gRPC, WebSockets, and streaming require compatibility testing.
 
-Không bật TLS interception chỉ vì muốn đọc URL; cần có **yêu cầu nghiệp vụ, threat model, consent/compliance phù hợp và thiết kế PKI**.
+Never enable TLS interception solely out of curiosity to read URLs; require **business justification, threat modeling, appropriate consent/compliance, and PKI design**.
 
-### 6.4. Bảng so sánh
+### 6.4. Comparison table
 
-| Kiểu | Ai terminate TLS của external application? | Gateway có đọc HTTP nội dung? | Danh tính nào được xác minh? |
+| Pattern | Who terminates external app TLS? | Does gateway read HTTP content? | Which identities are verified? |
 | --- | --- | --- | --- |
-| **TLS passthrough** | External server, bởi client app | Thường không | Client app phải xác minh external server; mesh có thể xác minh identity ở hop đến gateway |
-| **Gateway TLS origination** | Gateway tạo TLS mới tới external server | Có thể, nếu request trước đó là HTTP mà gateway hiểu | Gateway xác minh external cert/SAN, nội bộ bảo vệ bằng authn/mTLS |
-| **Gateway TLS termination + re-encrypt** | Gateway kết thúc inbound TLS rồi thiết lập outbound TLS | Có, theo protocol/policy | Inbound client/gateway TLS identity và outbound partner identity đều cần |
-| **Plain TCP forwarding** | Có thể không có TLS | Phụ thuộc giao thức | Không mặc nhiên có confidentiality/integrity |
+| **TLS passthrough** | External server, with client app | Usually no | Client app must verify external server; mesh may verify identity up to gateway |
+| **Gateway TLS origination** | Gateway creates new TLS to external server | Possibly, if prior request is understandable HTTP | Gateway verifies external cert/SAN; internal path protected by authN/mTLS |
+| **Gateway TLS termination + re-encrypt** | Gateway terminates inbound TLS then initiates outbound TLS | Yes, per protocol/policy | Both inbound client/gateway TLS identity and outbound partner identity needed |
+| **Plain TCP forwarding** | Potentially no TLS | Protocol-dependent | No automatic confidentiality/integrity |
 
-### 6.5. Istio mTLS không giống mTLS với đối tác
+### 6.5. Istio mTLS is not partner mTLS
 
-Workload identity như **cluster.local/ns/payments/sa/invoice** có thể dùng trong mesh mTLS. Dịch vụ đối tác có thể yêu cầu **client mTLS certificate do PKI đối tác tin cậy**, không chấp nhận mesh CA.
+A workload identity like **`cluster.local/ns/payments/sa/invoice`** works within mesh mTLS. External partner services may require a **client mTLS certificate signed by a partner-trusted PKI**, rejecting the mesh CA.
 
-Vì vậy phải phân biệt:
+Distinguish clearly:
 
-- **Mesh mTLS:** workload/sidecar ↔ egress gateway, chứng minh caller trong mesh theo trust domain.
-- **External TLS:** egress gateway hoặc application ↔ partner, kiểm chứng hostname/certificate đối tác.
-- **External mutual TLS:** thêm chứng chỉ client dành cho giao tiếp với partner, với secret custody/rotation riêng.
-- **Application authorization:** OAuth/API key/scopes/business permissions, không mặc định được cấp chỉ vì mTLS thành công.
+- **Mesh mTLS:** workload/sidecar ↔ egress gateway, proving the caller inside the mesh trust domain.
+- **External TLS:** egress gateway or app ↔ partner, verifying partner hostname/certificate.
+- **External mutual TLS:** adds a partner-specific client certificate with its own secret custody and rotation.
+- **Application authorization:** OAuth/API keys/scopes/business permissions—never granted automatically by mTLS success.
 
-## 7. Workload identity và quyền gọi qua gateway
+## 7. Workload Identity and Gateway Access Control
 
-### 7.1. Dùng danh tính thay vì chỉ IP nguồn
+### 7.1. Use identity rather than just source IP
 
-Một NATed Pod IP không ổn định và có thể được tái sử dụng. Trong mesh, workload identity thường được gắn với **Kubernetes ServiceAccount** và chứng thư qua cơ chế mesh CA/SDS/xDS hoặc tương đương.
+NATed Pod IPs are ephemeral and reused. In a mesh, workload identity typically binds to a **Kubernetes ServiceAccount** and certificate via mesh CA/SDS/xDS or equivalent.
 
-Ví dụ một policy cho phép **payments/invoice** sử dụng egress gateway tới đối tác, trong khi service thuộc namespace **analytics** không được gọi đối tác đó.
+For example, policy permits **`payments/invoice`** to use the egress gateway toward a partner while blocking **`analytics`** services from calling that partner.
 
-**Gateway inbound authorization** có thể dựa vào **source principal** khi mTLS đang thực sự được thiết lập và proxy có được identity đáng tin. Không tạo policy bằng một header **X-Service-Account** do client tự gửi nếu không có tầng proxy tin cậy đã xác minh rồi gán giá trị đó.
+**Gateway inbound authorization** can check **`source.principals`** when mTLS is genuinely established and the proxy obtains trusted identity. Never base policies on a client-supplied **`X-Service-Account`** header unless a verified trusted proxy layer set it after authentication.
 
-### 7.2. AuthorizationPolicy mẫu có điều kiện
+### 7.2. Conditional `AuthorizationPolicy` example
 
 ~~~yaml
-# Ví dụ Istio AuthorizationPolicy. KHÔNG áp thẳng lên shared production gateway.
-# Selector 'istio: egressgateway' và identity tùy cluster đang dùng.
+# Istio AuthorizationPolicy example. DO NOT apply blindly to a shared production gateway.
+# Selector 'istio: egressgateway' and identities depend on your cluster.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -386,152 +386,152 @@ spec:
               - "cluster.local/ns/payments/sa/invoice"
 ~~~
 
-Điều kiện quan trọng:
+Key conditions:
 
-- Policy **selector phải khớp đúng gateway Pods**, không phải chọn nhầm tất cả ingress/gateway Pods.
-- Policy này áp **gateway inbound** và **chưa giới hạn đích external**; cần chính sách routing/destination tương ứng.
-- Khi một **ALLOW policy áp vào workload**, những request không được match theo luật Istio có thể bị deny; nếu shared gateway phục vụ nhiều namespaces, copy mẫu trên có thể **chặn toàn bộ clients hợp lệ khác**.
-- Rule **source.principals** dựa vào mesh identity được xác thực; nếu mTLS không được thiết lập thì principal có thể không xuất hiện đúng như kỳ vọng.
-- Cần áp dụng **port/host/destination-specific policies** theo khả năng product/protocol, và kiểm thử cả các luồng internal health/control-plane cần thiết.
-- **ServiceAccount/RBAC cho phép ai được sửa AuthorizationPolicy** cũng là thành phần bảo mật: actor có quyền thay policy có thể mở gateway lại.
+- Policy **`selector` must match exact gateway Pods**, never accidentally matching ingress/other gateways.
+- This rule applies at **gateway inbound** and **does not restrict external destinations** yet; matching routing/destination policies are required.
+- Once an **`ALLOW` policy applies to a workload**, unmatched requests are denied per Istio semantics; copying this onto a shared gateway serving many namespaces **breaks all other legitimate clients**.
+- **`source.principals`** relies on authenticated mesh identity; if mTLS is absent, principals will not populate as expected.
+- Pair with **port/host/destination-specific policies** per product/protocol capabilities, and test required internal health/control-plane flows.
+- **ServiceAccount/RBAC permissions to edit `AuthorizationPolicy`** are part of security: actors able to modify policies can reopen the gateway.
 
-### 7.3. Khi source identity bị mất
+### 7.3. When source identity is lost
 
-Nếu gateway chỉ thấy IP node, một TCP peer không có mTLS, hoặc client đưa header tự khai, không thể suy ra identity **payments/invoice** một cách đáng tin.
+If the gateway sees only a node IP, a non-mTLS TCP peer, or self-declared client headers, it cannot reliably infer **`payments/invoice`**.
 
-Phải kiểm tra:
+Verify:
 
-1. Có **sidecar/ambient data plane** thực sự quản lý workload không?
-2. Có mTLS giữa nguồn và gateway không, cert chain/trust domain đúng không?
-3. Gateway đang đọc identity từ **TLS peer** hay từ một header không được bảo vệ?
-4. ServiceAccount có đúng Pod và namespace không?
-5. Phân phối cert, rotation và node clock có ổn định không?
-6. Có traffic **hostNetwork/daemonset hoặc sidecar bypass** không được nhận diện?
+1. Does a **sidecar/ambient data plane** genuinely manage the workload?
+2. Is mTLS established between source and gateway with matching cert chain/trust domain?
+3. Does the gateway extract identity from the **TLS peer** rather than an unprotected header?
+4. Do ServiceAccount, Pod, and namespace match?
+5. Are cert distribution, rotation, and node clocks healthy?
+6. Is there unidentified **`hostNetwork`/DaemonSet or sidecar bypass** traffic?
 
 ### 7.4. External application credentials
 
-Một identity trong mesh không thay thế **API token/OAuth/client cert** mà đối tác yêu cầu. Hạn chế:
+A mesh identity does not replace partner **API tokens/OAuth/client certs**. Restrict:
 
-- **Scopes/permissions** tại bên đối tác.
-- **Secret distribution** đến đúng nơi terminate/application TLS.
-- Rotation, audit truy cập secrets, chặn log raw Authorization headers.
-- **Retry/idempotency** với các operation có tác dụng phụ.
-- Tách credentials giữa **dev, staging, production** và các tenants.
+- **Scopes/permissions** at the partner side.
+- **Secret distribution** solely to the point terminating/originating app TLS.
+- Rotation, secret access audits, and blocking raw `Authorization` header logs.
+- **Retries/idempotency** on side-effecting operations.
+- Credential separation across **dev, staging, production**, and tenants.
 
-## 8. DNS, FQDN, IP, SNI và hostname validation
+## 8. DNS, FQDN, IP, SNI, and Hostname Validation
 
-### 8.1. Một hostname không phải địa chỉ IP cố định
+### 8.1. A hostname is not a static IP address
 
-External host **api.partner.example** có thể phân giải thành nhiều IPv4/IPv6 và thay đổi do CDN/load balancing. Vì vậy gateway policy theo FQDN cần phối hợp:
+External host **`api.partner.example`** may resolve to multiple IPv4/IPv6 addresses shifting via CDN/load balancing. FQDN-based gateway policies must coordinate:
 
-- **DNS resolution** trong mesh/gateway và resolver mà proxy dùng.
-- **Cloud firewall** nếu hỗ trợ domain policies hay IP feeds, kèm cơ chế cập nhật.
-- **TLS server certificate hostname validation**; hostname trong cert cần khớp identity được client/gateway kỳ vọng.
-- **SNI/TLS handling** theo giao thức/phiên bản; không giả định SNI luôn hiện ra plaintext (ví dụ tương lai có ECH).
-- **DNS TTL/cache/failover**; không hardcode IP chỉ vì một lần nslookup.
+- **DNS resolution** inside mesh/gateway and proxy resolvers.
+- **Cloud firewalls** if supporting domain policies or updated IP feeds.
+- **TLS server certificate hostname validation**; certificate names must match expected identities.
+- **SNI/TLS handling** per protocol/version; never assume SNI always stays plaintext (e.g., future ECH).
+- **DNS TTL/caching/failover**; never hardcode IPs from a single `nslookup`.
 
-### 8.2. SNI không phải bằng chứng endpoint đáng tin
+### 8.2. SNI is not trusted endpoint proof
 
-**SNI** trong ClientHello giúp một TLS endpoint biết hostname mà client định kết nối; ở nhiều mô hình, proxy có thể dùng SNI để chọn route. Tuy nhiên:
+**SNI** in ClientHello tells a TLS endpoint which hostname the client aims to reach; proxies often route based on SNI. However:
 
-- SNI có thể do client tự chọn và **không tự xác thực danh tính đích**.
-- Host trong SNI, DNS hostname, certificate SAN và HTTP Host/:authority có thể không đồng nhất trong trường hợp cấu hình sai hoặc lạm dụng.
-- Với **TLS passthrough**, gateway có thể không đọc được HTTP Host/path để kiểm tra thêm.
-- Với **ECH**, phần hostname information có thể không còn quan sát được theo cách TLS cổ điển; policy dựa vào plaintext SNI cần review tương thích.
-- Certificate verification phải diễn ra tại client/gateway tạo TLS đúng cách; **route theo SNI không thay việc kiểm chứng cert**.
+- SNI is client-chosen and **does not authenticate the destination**.
+- SNI host, DNS hostname, cert SAN, and HTTP Host/`:authority` may disagree under misconfiguration or abuse.
+- With **TLS passthrough**, the gateway cannot read HTTP Host/path for further checks.
+- With **ECH**, hostname metadata may no longer be visible in classic plaintext TLS; SNI-dependent policies require compatibility review.
+- Certificate verification must run properly at the TLS-originating client/gateway; **SNI routing does not replace certificate validation**.
 
-Vì vậy, dùng SNI như **routing hint/điều kiện policy** phải kết hợp với **TLS identity validation, source authorization, network controls và upstream identity**.
+Therefore, using SNI as a **routing hint/policy condition** must combine with **TLS identity validation, source authorization, network controls, and upstream identity**.
 
-### 8.3. DNS bypass và direct IP
+### 8.3. DNS bypass and direct IP
 
-Một Pod có thể bỏ qua DNS được duyệt bằng cách:
+A Pod can evade approved DNS by:
 
-- Kết nối thẳng tới **IP external** nếu đường L3/L4 cho phép.
-- Dùng **resolver riêng, DoH/DoT hoặc hardcoded IP**.
-- Truy cập **proxy bên ngoài** rồi nhờ proxy gọi host bị cấm.
-- Dùng **IPv6** khi policy chỉ kiểm soát IPv4.
+- Connecting directly to an **external IP** if L3/L4 paths allow.
+- Querying a **custom resolver, DoH/DoT, or hardcoded IPs**.
+- Reaching an **external proxy** to fetch banned hosts indirectly.
+- Using **IPv6** when policies govern only IPv4.
 
-Nếu yêu cầu là **mọi external traffic qua gateway**, cần ngăn các đường này ở **CNI/host/cloud routing/firewall**, không chỉ tạo DNS allowlist.
+If policy requires **all external traffic via the gateway**, block these paths at **CNI/host/cloud routing/firewalls**, not merely with a DNS allowlist.
 
-### 8.4. Cảnh báo về TLS origination
+### 8.4. Warning on TLS origination
 
-Nếu gateway thực hiện TLS origination, kiểm tra rõ:
+When the gateway originates TLS, verify:
 
-1. **SNI/server hostname** gửi tới external peer.
-2. **CA trust store** được gateway dùng.
-3. **SAN/hostname verification** có đang bật đúng semantic và proxy version không?
-4. Có vô tình dùng chế độ **insecureSkipVerify** hoặc bỏ kiểm tra certificate chain không?
-5. **Client certificate** cho external mTLS có thuộc partner và scope đúng không?
-6. Trust anchor, expiry, OCSP/CRL hoặc kiểm tra trạng thái certificate theo khả năng/requirements.
+1. **SNI/server hostname** sent to the external peer.
+2. **CA trust store** used by the gateway.
+3. Whether **SAN/hostname verification** is enabled with proper semantics for that proxy version.
+4. No accidental **`insecureSkipVerify`** or disabled chain checks exist.
+5. Any **client certificate** for external mTLS belongs to that partner and scope.
+6. Trust anchors, expiry, OCSP/CRL, or certificate status checks per capabilities/requirements.
 
-Mã hóa mà **không xác minh đúng peer identity** không giải quyết rủi ro kết nối tới máy chủ giả.
+Encryption **without verifying exact peer identity** fails to stop connections to spoofed servers.
 
-## 9. Buộc đường outbound đi qua gateway
+## 9. Forcing Outbound Traffic Through the Gateway
 
-### 9.1. Tại sao chỉ cấu hình VirtualService không đủ?
+### 9.1. Why configuring `VirtualService` alone is insufficient
 
-Khi có rule route qua egress gateway, Pod có thể vẫn:
+Even with egress gateway routing rules, a Pod may still:
 
-- Chạy **không có proxy** vì namespace chưa bật injection hoặc bootstrap lỗi.
-- Thuộc **ambient** nhưng traffic không đi qua lớp policy mà người vận hành giả định.
-- Dùng **hostNetwork/privileged mode, alternate CNI interface hoặc capabilities** để không đi theo interception path chuẩn.
-- Dùng cổng/giao thức không được capture như kỳ vọng hoặc **excludeOutboundPorts/IPRanges**.
-- Kết nối tới external IP trực tiếp hoặc dùng tunnel/proxy khác.
-- Được deploy ở **namespace/cluster/zone** chưa có same policies.
+- Run **without a proxy** if injection is disabled on the namespace or bootstrapping fails.
+- Run **ambient** without traffic passing the assumed policy layer.
+- Use **`hostNetwork`/privileged mode, alternate CNI interfaces, or capabilities** bypassing standard interception.
+- Use uncaptured ports/protocols or **`excludeOutboundPorts`/`IPRanges`**.
+- Connect straight to external IPs or use external tunnels/proxies.
+- Deploy in a **namespace/cluster/zone** missing those policies.
 
-Một traffic policy cấu hình trong proxy chỉ chi phối traffic **được proxy xử lý**. Bảo vệ mạng cần chặn **direct egress** ở nơi nguồn không thể tự thay đổi, thường thông qua CNI/host/VPC/firewall.
+Proxy traffic policies govern only traffic **handled by the proxy**. Network security must block **direct egress** where sources cannot alter it—typically at CNI/host/VPC/firewalls.
 
-### 9.2. Hai vòng enforcement
+### 9.2. Two enforcement rings
 
 ~~~mermaid
 flowchart TD
-    A["Workload Pod"] --> P{"Có mesh proxy/traffic capture?"}
-    P -->|Có| R["Mesh route/policy: tới egress gateway"]
-    P -->|Không/bypass| N{"CNI/host/cloud egress enforcement"}
+    A["Workload Pod"] --> P{"Has mesh proxy/capture?"}
+    P -->|Yes| R["Mesh route/policy: to egress gateway"]
+    P -->|No/bypass| N{"CNI/host/cloud egress enforcement"}
     R --> G["Egress gateway"]
     N -->|Deny direct Internet| D["Drop + audit"]
-    N -->|Policy ngoại lệ được duyệt| X["Explicit exception path"]
+    N -->|Approved exception policy| X["Explicit exception path"]
     G --> F["Approved firewall/NAT"]
     F --> E["Partner service"]
 ~~~
 
-**Đường chính** được mesh định tuyến qua gateway. **Đường bảo vệ** là network firewall/policy chỉ cho workload ra các nội bộ bắt buộc và egress gateway, không cho direct Internet. Tùy CNI, sidecar/Pod lưu lượng có thể đi qua Service IP hoặc node path theo thứ tự NAT khác nhau; phải kiểm thử **real enforcement**.
+The **primary path** routes through the gateway via the mesh. The **guardrail ring** is network firewalls/policies allowing workloads to reach only essential internal targets and the egress gateway, denying direct Internet. Depending on CNI, sidecar/Pod traffic may traverse Service IPs or node paths with different NAT ordering; test **real enforcement**.
 
-### 9.3. Những ngoại lệ thực sự cần
+### 9.3. Legitimate exceptions you must retain
 
-Không thể đơn giản chặn **mọi egress của Pod trừ gateway** mà không cân nhắc:
+You cannot blindly block **all Pod egress except the gateway** without accounting for:
 
-- **DNS** tới resolver được duyệt.
-- **Mesh control plane** nhận xDS/SDS/chứng thư, thường có ports và Services riêng.
-- **Kubernetes API** cho workloads/controllers thực sự cần.
-- **Internal service-to-service traffic** đã được phân quyền.
-- **Metrics/logging/telemetry** và runtime/identity dependencies.
-- **Node-level CNI/CSI, admission/controllers, health probes** theo nền tảng.
+- **DNS** to approved resolvers.
+- **Mesh control plane** for xDS/SDS/certificates, often on dedicated ports/Services.
+- **Kubernetes API** for workloads/controllers that genuinely need it.
+- Authorized **internal service-to-service traffic**.
+- **Metrics/logging/telemetry** and runtime/identity dependencies.
+- Platform **node-level CNI/CSI, admission/controllers, and health probes**.
 
-Nếu policy chặn các kết nối bootstrap này, Pod có thể không nhận cấu hình/cert, application sẽ mất kết nối và đội vận hành có thể vô tình mở “Any–Any” để cứu sự cố.
+Blocking these bootstrap connections prevents Pods from getting configs/certs, breaking apps and tempting operators into opening "Any–Any" during outages.
 
-### 9.4. Không dùng default deny thiếu đường quản trị
+### 9.4. Never enforce default deny without administrative paths
 
-Mọi thay đổi egress trong production cần có:
+Every production egress change requires:
 
-1. Flow inventory và role owner.
-2. Bản đồ chính xác Pod/CNI/host/mesh gateway/cert endpoints.
-3. Staging test và **positive control** cho traffic hợp lệ.
-4. Negative test cho direct Internet/IP/alternate DNS/IPv6.
-5. Cảnh báo khi policy gây reject/timeout bất thường.
-6. Một **rollback strategy** không cần bypass security boundary lâu dài.
+1. Flow inventory and role owners.
+2. Exact map of Pod/CNI/host/mesh gateway/cert endpoints.
+3. Staging tests plus **positive controls** for valid traffic.
+4. Negative tests for direct Internet/IP/alternate DNS/IPv6.
+5. Alerts on abnormal policy rejections/timeouts.
+6. A **rollback strategy** that avoids leaving security boundaries open long-term.
 
-## 10. NetworkPolicy như một lớp phụ trợ
+## 10. NetworkPolicy as a Supporting Layer
 
-**Kubernetes NetworkPolicy** chuẩn có thể giới hạn Pod egress theo **ipBlock, namespaceSelector, podSelector và ports** khi CNI thực thi. Nó **không có primitive FQDN allowlist chuẩn**, và enforcement cho hostNetwork, node-local traffic, Service NAT hoặc multi-CNI có thể khác nhau.
+Standard **Kubernetes `NetworkPolicy`** constrains Pod egress via **`ipBlock`, `namespaceSelector`, `podSelector`, and `ports`** when enforced by the CNI. It lacks a standard **FQDN allowlist primitive**, and enforcement for `hostNetwork`, node-local traffic, Service NAT, or multi-CNI varies.
 
-### 10.1. Mẫu NetworkPolicy giới hạn egress Pod
+### 10.1. Example NetworkPolicy restricting Pod egress
 
-Ví dụ giả định một workload **chỉ cần DNS và egress gateway**, không có internal dependencies khác:
+Assuming a workload **needs only DNS and the egress gateway**, with no other internal dependencies:
 
 ~~~yaml
-# Ví dụ học tập. Nếu áp thật, phải bổ sung mesh control-plane, internal API
-# và mọi dependencies hợp lệ; port 15443/labels là giá trị cần xác minh.
+# Educational example. Real usage must add mesh control-plane, internal APIs,
+# and all valid dependencies; port 15443/labels must be verified.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -568,52 +568,52 @@ spec:
           port: 53
 ~~~
 
-**Không áp nguyên mẫu lên production.** Trong một cluster thật:
+**Never apply verbatim to production.** In a real cluster:
 
-- Gateway có thể dùng **port 443, 15443 hoặc port khác**, và Service port → Pod targetPort có thể khác nhau.
-- Label **istio: egressgateway** không phải chuẩn bắt buộc cho mọi gateway deployment.
-- DNS service/Pod selector có thể là **kube-dns, CoreDNS hoặc tên khác**.
-- Workload proxy có thể cần **istiod/xDS/SDS/CA traffic**, workload còn cần nội bộ khác.
-- Service IP routing và điểm kiểm tra policy có thể làm **Pod selector/namespace selector hoạt động khác giả định** trong CNI cụ thể.
-- Nếu CNI không enforce NetworkPolicy, YAML có thể **không bảo vệ gì**.
-- Policy này không tự chặn **hostNetwork/privileged**, node-originated traffic hoặc external egress từ gateway Pod.
+- The gateway may listen on **443, 15443, or another port**, and Service `port` → Pod `targetPort` may differ.
+- Label **`istio: egressgateway`** is not mandatory across all gateway deployments.
+- DNS service/Pod selectors may be **`kube-dns`, CoreDNS, or custom names**.
+- Workload proxies likely need **`istiod`/xDS/SDS/CA** traffic, plus internal app dependencies.
+- Service IP routing and policy evaluation hooks can make **Pod/namespace selectors behave unexpectedly** on specific CNIs.
+- If the CNI does not enforce NetworkPolicy, YAML protects **nothing**.
+- This policy does not block **`hostNetwork`/privileged**, node-originated traffic, or external egress from gateway Pods themselves.
 
-### 10.2. Gateway cũng cần egress boundary
+### 10.2. Gateways also need an egress boundary
 
-Ngay cả khi APP Pods chỉ tới gateway, **egress gateway Pod** có thể có default route rộng tới Internet. Nếu một actor gọi gateway với đích không được kiểm soát hoặc gateway bị chiếm, gateway có thể trở thành **open proxy**.
+Even when app Pods reach only the gateway, the **egress gateway Pod** itself may hold a broad default Internet route. If an actor passes uncontrolled targets to the gateway or compromises it, the gateway becomes an **open proxy**.
 
-Cần:
+Enforce:
 
-- **Inbound authorization** chỉ từ trusted mesh identities.
-- **Destination/port policy** chỉ cho external services được duyệt.
-- Network egress controls từ **gateway namespace/Pod/node** tới external destinations hoặc qua approved firewall.
-- **TLS identity validation** cho external service và credential custody.
-- Logging/rate/concurrency quotas, alert abnormal destination.
-- Tách **high-risk gateways** theo tenant/trust zone nếu shared gateway quá rộng.
+- **Inbound authorization** strictly from trusted mesh identities.
+- **Destination/port policies** limited to approved external services.
+- Network egress controls from the **gateway namespace/Pod/node** to external targets or approved firewalls.
+- **TLS identity validation** for external services and credential custody.
+- Logging, rate/concurrency quotas, and alerts on unusual destinations.
+- Separating **high-risk gateways** by tenant/trust zone if one shared gateway grows too broad.
 
-### 10.3. Cluster khác/namespace khác cũng phải kiểm chứng
+### 10.3. Other clusters/namespaces must also be verified
 
-Policy ở namespace payments **không áp dụng tự động** cho:
+A policy in `payments` **does not automatically apply** to:
 
-- Pod ở namespace khác.
-- Node daemonsets/hostNetwork components.
-- Khác cluster hoặc khác tenant.
-- External workload ngoài Kubernetes.
-- Sidecarless/ambient path chưa được kiểm thử.
+- Pods in other namespaces.
+- Node DaemonSets/`hostNetwork` components.
+- Other clusters or tenants.
+- External workloads outside Kubernetes.
+- Untested sidecarless/ambient paths.
 
-Do đó, outbound boundary là **kiến trúc cấp cluster/network/cloud**, không chỉ một manifest trong namespace ứng dụng.
+An outbound boundary is therefore a **cluster/network/cloud-level architecture**, not one manifest in an app namespace.
 
-## 11. Static egress IP, NAT, firewall và đối tác allowlist
+## 11. Static Egress IPs, NAT, Firewalls, and Partner Allowlists
 
-Một lý do phổ biến triển khai egress gateway là đối tác chỉ cho phép **một hoặc vài public source IP**.
+A common reason for deploying egress gateways is partners permitting **only one or a few public source IPs**.
 
-### 11.1. Egress gateway không tự có static public IP
+### 11.1. Egress gateways do not automatically provide static public IPs
 
 ~~~text
 Workload Pod IP
    |
    v
-Egress gateway Pod IP (thường là private IP)
+Egress gateway Pod IP (usually private IP)
    |
    v
 Node / VPC route
@@ -622,36 +622,36 @@ Node / VPC route
 Cloud NAT / NAT appliance / outbound gateway
    |
    v
-Public source IP nhìn thấy tại partner
+Public source IP observed at partner
 ~~~
 
-Địa chỉ đối tác quan sát **có thể là NAT EIP hoặc node SNAT IP**, không phải IP của egress gateway Pod. Cần xác minh **actual public source IP từ endpoint kiểm tra do tổ chức sở hữu/được phép hoặc partner logs**, không đoán theo tên gateway.
+The address observed by the partner **may be a NAT EIP or node SNAT IP**, not the egress gateway Pod's IP. Verify the **actual public source IP via organization-owned/authorized test endpoints or partner logs**, rather than guessing from gateway names.
 
-### 11.2. Các điều kiện để public IP ổn định
+### 11.2. Conditions for stable public IPs
 
-- Route từ gateway Pods/nodes phải đi qua **NAT/firewall được phê duyệt**, không rẽ sang đường khác khi failover.
-- Public IP/EIP phải được **quản lý theo hạ tầng**, không gắn tạm theo một node ephemeral.
-- Nếu có nhiều zones/regions, phải có **danh sách mọi IP có thể được dùng** khi HA/failover.
-- IPv6 có thể có cơ chế route/public address khác IPv4 SNAT; cần policy riêng.
-- Đối tác cần xác nhận **allowlist scope và change process**.
-- Network identity vẫn không thay **API authentication** của đối tác; IP allowlist là tín hiệu mạng.
+- Routes from gateway Pods/nodes must traverse **approved NAT/firewalls** without shifting paths during failover.
+- Public IPs/EIPs must be **infrastructure-managed**, never tied ephemerally to a single node.
+- Across multiple zones/regions, maintain a **full list of every possible IP** used during HA/failover.
+- IPv6 may route/address differently from IPv4 SNAT and needs separate policy.
+- Partners must confirm **allowlist scope and change processes**.
+- Network IP remains a network signal and never replaces **partner API authentication**.
 
-### 11.3. Cloud firewall và route
+### 11.3. Cloud firewalls and routing
 
-| Lớp | Mục tiêu | Bằng chứng |
+| Layer | Goal | Evidence |
 | --- | --- | --- |
-| **Workload CNI/NetworkPolicy** | Pod không đi Internet trực tiếp ngoài approved paths | Negative direct-IP tests, policy hit counts |
-| **Gateway Pod/node firewall** | Chỉ egress gateway được phép ra các destination/ports | Network rules + flow logs |
-| **VPC/VNet subnet route** | Gateway egress đi đúng NAT/NVA/firewall | Effective routes, NAT/session logs |
-| **Cloud security groups/NSG** | Giới hạn source/destination theo primitive provider | Ingress/egress policy review |
-| **External partner allowlist** | Partner chỉ nhận từ static public IPs được duyệt | Partner connection logs, agreed IP inventory |
-| **TLS/app auth** | Chỉ đúng server, client/credential được phép | Cert validation, HTTP 401/403, audit |
+| **Workload CNI/NetworkPolicy** | Pods cannot reach Internet directly outside approved paths | Negative direct-IP tests, policy hit counts |
+| **Gateway Pod/node firewall** | Only egress gateway reaches approved destinations/ports | Network rules + flow logs |
+| **VPC/VNet subnet route** | Gateway egress flows through approved NAT/NVA/firewall | Effective routes, NAT/session logs |
+| **Cloud security groups/NSGs** | Constrain sources/destinations per provider primitives | Ingress/egress policy reviews |
+| **External partner allowlist** | Partner admits only approved static public IPs | Partner connection logs, agreed IP inventory |
+| **TLS/app auth** | Exact server, client, and credentials permitted | Cert validation, HTTP 401/403, audits |
 
-**Route có thể tồn tại mà firewall deny, và firewall allow có thể tồn tại mà route sai.** Phải kiểm tra cả hai hướng và khả năng **SNAT/return path**.
+**Routes can exist while firewalls deny, and firewalls can allow while routes fail.** Check both directions and **SNAT/return paths**.
 
-### 11.4. Split traffic và failover
+### 11.4. Traffic splitting and failover
 
-Với multi-zone egress gateways, topology có thể gồm:
+With multi-zone egress gateways, topologies may look like:
 
 ~~~mermaid
 flowchart LR
@@ -663,170 +663,170 @@ flowchart LR
     N2 --> E
 ~~~
 
-Nếu partner chỉ allowlist **IP A**, failover sang IP B có thể làm kết nối thất bại dù gateway B và mesh đều healthy. **HA phải bao gồm đối tác, DNS, route, NAT, TLS và credentials**, không chỉ số lượng Gateway Pods.
+If the partner allowlists only **IP A**, failing over to IP B breaks connections even though gateway B and the mesh are healthy. **HA must cover partners, DNS, routes, NAT, TLS, and credentials**, not just gateway Pod replicas.
 
-## 12. Sidecar, ambient và các service mesh khác
+## 12. Sidecar, Ambient, and Other Service Meshes
 
 ### 12.1. Sidecar-based interception
 
-Trong mô hình Istio sidecar, Envoy thường chạy cùng Pod và nhận outbound traffic qua cơ chế capture/iptables hoặc CNI theo cấu hình. Mesh policy được thực thi khi traffic **thực sự đi qua proxy**.
+In Istio sidecar mode, Envoy typically runs inside the Pod receiving outbound traffic via capture/iptables or CNI per config. Mesh policies enforce only when traffic **actually traverses the proxy**.
 
-Các điều kiện nên kiểm tra:
+Check:
 
-- Namespace/Pod đã được **enable injection** và sidecar thực sự chạy/ready chưa?
-- Pod có annotation **excludeOutboundPorts, excludeOutboundIPRanges** hoặc cổng đặc biệt nào?
-- Sidecar có nhận được **xDS configuration, certificate và service registry** không?
-- Destination traffic là **HTTP/TLS/TCP** hay giao thức không được proxy hỗ trợ theo cách mong đợi?
-- Workload có **hostNetwork, privileged/capabilities** hoặc đường host routing khác không?
+- Are the namespace/Pod **injection-enabled**, and is the sidecar actually running/ready?
+- Does the Pod carry **`excludeOutboundPorts`, `excludeOutboundIPRanges`**, or custom port annotations?
+- Does the sidecar receive **xDS configurations, certificates, and service registry**?
+- Is destination traffic **HTTP/TLS/TCP** or a protocol unsupported by the proxy as expected?
+- Does the workload use **`hostNetwork`, privileged/capabilities**, or alternate host routing?
 
-Không được dùng “Pod có nhãn injection enabled” làm bằng chứng sidecar thật đã được injected và chặn direct egress. Cần kiểm tra **runtime containers, proxy config và network data-plane evidence**.
+Never cite a "Pod has injection-enabled label" as proof the sidecar was injected and blocks direct egress. Inspect **runtime containers, proxy configs, and network data-plane evidence**.
 
-### 12.2. Ambient mesh không phải sidecar được đổi tên
+### 12.2. Ambient mesh is not a renamed sidecar
 
-Trong những kiến trúc **Istio ambient** được hỗ trợ, lớp **ztunnel** và **waypoint proxy** có vai trò khác sidecar; policy enforcement và traffic path phụ thuộc loại workload/traffic, scope của waypoint và năng lực phiên bản.
+In supported **Istio ambient** architectures, **ztunnel** and **waypoint proxies** differ from sidecars; policy enforcement and traffic paths depend on workload/traffic type, waypoint scope, and release capabilities.
 
-Vì thế:
+Therefore:
 
-- Không áp mặc định các rule **sidecar-specific iptables hoặc DestinationRule routing** mà chưa xem tài liệu/khả năng ambient của cluster.
-- Không giả định waypoint được tự động dùng cho **mọi external outbound connection**.
-- Mô hình **L4 identity/mTLS** và **L7 waypoint policy** cần được đánh giá riêng.
-- Các **egress gateway constructs** có thể thay đổi theo Istio release/Gateway API implementation.
-- Nếu yêu cầu chặn bypass cao, vẫn phải có **CNI/host/cloud network enforcement** độc lập.
+- Never blindly apply **sidecar-specific iptables rules or `DestinationRule` routing** without checking ambient docs/capabilities for your cluster.
+- Never assume waypoints automatically handle **every external outbound connection**.
+- Evaluate **L4 identity/mTLS** and **L7 waypoint policies** separately.
+- **Egress gateway constructs** evolve across Istio releases and Gateway API versions.
+- When bypass prevention is critical, independent **CNI/host/cloud network enforcement** remains essential.
 
-**Kết luận:** trước khi thiết kế egress gateway hãy ghi rõ cluster đang dùng **sidecar, ambient, mixed mode hoặc service mesh khác**. Một sơ đồ chỉ có “sidecar→gateway” có thể sai với data plane thực tế.
+**Conclusion:** before designing an egress gateway, document whether the cluster uses **sidecar, ambient, mixed mode, or another service mesh**. A generic "sidecar→gateway" diagram can misrepresent the real data plane.
 
-### 12.3. Linkerd và các mesh khác
+### 12.3. Linkerd and other meshes
 
-Service mesh khác có thể hỗ trợ **outbound authorization hoặc egress networking** theo cơ chế riêng; không đồng nhất những CRDs như ServiceEntry/VirtualService/DestinationRule/PeerAuthentication của Istio với Linkerd, Consul hay các gateway implementations khác.
+Other service meshes support **outbound authorization or egress networking** differently; do not equate Istio's `ServiceEntry`/`VirtualService`/`DestinationRule`/`PeerAuthentication` CRDs with Linkerd, Consul, or other gateways.
 
-Khi so sánh, thay vì đối chiếu tên resource, hãy hỏi:
+When comparing, instead of matching resource names, ask:
 
-1. Workload identity được cấp và xác minh theo cách nào?
-2. Có **centralized outbound gateway/forward proxy** được hỗ trợ không?
-3. Có **mandatory routing** hay chỉ cấu hình proxy cho traffic đã intercept?
-4. External **TLS server validation/mTLS client authentication** ở chặng nào?
-5. FQDN/IP/port filtering và **policy theo identity** có thể enforce ở đâu?
-6. Flow có **bypass prevention**, observability, HA và rollback không?
+1. How is workload identity issued and verified?
+2. Is a **centralized outbound gateway/forward proxy** supported?
+3. Is there **mandatory routing**, or proxy config only for intercepted traffic?
+4. At which hop do external **TLS server validation/mTLS client auth** run?
+5. Where can FQDN/IP/port filtering and **identity-based policies** be enforced?
+6. Does the flow include **bypass prevention, observability, HA, and rollback**?
 
-### 12.4. Kubernetes Gateway API và legacy Istio APIs
+### 12.4. Kubernetes Gateway API vs. legacy Istio APIs
 
-Tùy phiên bản, một mesh có thể sử dụng tài nguyên **Gateway API** hoặc những **Istio networking APIs** riêng. Tính năng egress, TLSRoute/TCPRoute/HTTPRoute, policy attachments và cross-namespace references không mặc nhiên tương đương giữa mọi controller.
+Depending on version, a mesh may use **Gateway API** resources or **Istio networking APIs**. Egress support, `TLSRoute`/`TCPRoute`/`HTTPRoute`, policy attachments, and cross-namespace references are not uniform across controllers.
 
-**Gateway API Gateway** không tự nói rằng gateway đó là ingress hay egress mandatory enforcement. Phải xem implementation, listener/routes, allowedRoutes và backend selection có thật sự phục vụ đường outbound đang kiểm tra hay không.
+A **Gateway API `Gateway`** does not inherently specify ingress vs. mandatory egress enforcement. Inspect the controller implementation, listeners/routes, `allowedRoutes`, and backend selection to confirm it governs the outbound path under review.
 
-## 13. Giao thức: HTTP, HTTPS, gRPC, TCP và streaming
+## 13. Protocols: HTTP, HTTPS, gRPC, TCP, and Streaming
 
 ### 13.1. HTTPS/TLS
 
-Với HTTPS tới partner, cần phân biệt:
+For HTTPS to partners, distinguish:
 
-- Route dùng **SNI** từ TLS handshake khi proxy không terminate TLS.
-- Route dựa vào **HTTP Host/:authority** nếu gateway thực sự thấy plaintext HTTP.
-- Server certificate được **ứng dụng** kiểm tra trong TLS passthrough.
-- Server certificate được **gateway** kiểm tra trong TLS origination.
-- Đối tác có thể yêu cầu **client certificate, OAuth/API key hoặc custom authorization**.
+- Routing via **SNI** from the TLS handshake when the proxy does not terminate TLS.
+- Routing via **HTTP Host/`:authority`** when the gateway sees plaintext HTTP.
+- Server certificate checked by the **application** under TLS passthrough.
+- Server certificate checked by the **gateway** under TLS origination.
+- Partner requirements for **client certificates, OAuth/API keys, or custom authorization**.
 
-Một gateway biết SNI mà **không xác minh external certificate** không đủ chứng minh đã gửi dữ liệu đúng server. Ngược lại, certificate hợp lệ nhưng request được route tới sai tenant/account cũng có thể tạo sự cố dữ liệu.
+A gateway inspecting SNI **without validating the external certificate** does not prove data reached the authentic server. Conversely, a valid certificate routed under the wrong tenant/account still causes data incidents.
 
-### 13.2. HTTP nội bộ và external HTTPS
+### 13.2. Internal HTTP and external HTTPS
 
-Một mô hình có thể dùng **HTTP ở mức ứng dụng từ workload tới local proxy**, **mTLS giữa proxies** và **HTTPS từ gateway tới external server**. Điều đó bảo vệ đường truyền theo những hop được thiết kế, nhưng phải làm rõ:
+An architecture may use **application HTTP from workload to local proxy**, **mTLS between proxies**, and **HTTPS from gateway to external server**. That protects designed hops, yet clarify:
 
-- Tại điểm nào request trở thành **plaintext**?
-- Sidecar/gateway có log headers/body không?
-- Gateway dùng **TLS origination** có bảo đảm verify host/chain?
-- Connection pooling có tái dùng kết nối khác identity/tenant sai phạm vi không?
-- HTTP authorization ở gateway có thực thi **đúng L7 protocol**, không phải passthrough stream?
+- At which exact points does the request sit in **plaintext**?
+- Do sidecars/gateways log headers or bodies?
+- Does the gateway performing **TLS origination** verify hostnames/chains?
+- Could connection pooling reuse connections across wrong identities/tenants?
+- Is gateway HTTP authorization checking **parsed L7 traffic**, not a passthrough stream?
 
-### 13.3. gRPC và HTTP/2
+### 13.3. gRPC and HTTP/2
 
-External gRPC thường sử dụng HTTP/2 và có thể dùng TLS. Cần quan tâm:
+External gRPC commonly runs over HTTP/2 and TLS. Watch:
 
-- **ALPN/HTTP2 negotiation** tới partner.
-- **gRPC deadlines/status/trailers** ở những hop có termination.
-- **Long-lived streams** và idle/read timeout không được cắt giữa phiên hợp lệ.
-- **Retry semantics**: không retry mù với client/bidirectional streams hay thao tác ghi chưa idempotent.
-- Flow-control/backpressure để một client chậm không chiếm toàn bộ proxy buffers.
-- **mTLS và authorization** không tự kiểm tra protobuf message semantics.
+- **ALPN/HTTP2 negotiation** to partners.
+- **gRPC deadlines/status/trailers** across termination hops.
+- **Long-lived streams** and idle/read timeouts avoiding cutting valid sessions.
+- **Retry semantics**: never blindly retry client/bidirectional streams or non-idempotent writes.
+- Flow-control/backpressure preventing slow clients from filling proxy buffers.
+- **mTLS and authorization** do not inspect protobuf message semantics automatically.
 
-Một external gRPC call thất bại có thể xuất hiện **gRPC status** dù HTTP status tại proxy trông bình thường. Monitoring nên xem cả **transport errors, HTTP status, gRPC status và upstream reset reason**.
+A failing external gRPC call may carry an error **`grpc-status`** even when proxy HTTP status looks normal. Monitor **transport errors, HTTP statuses, gRPC statuses, and upstream reset reasons**.
 
-### 13.4. WebSocket, SSE và streaming
+### 13.4. WebSockets, SSE, and streaming
 
-Các kết nối này có thể **duy trì lâu**, cần:
+These connections can stay **open long-term**, requiring:
 
-| Control | Ý nghĩa |
+| Control | Meaning |
 | --- | --- |
-| **Idle/read timeout** | Thời gian không có hoạt động trước khi đóng |
-| **Request deadline/lifetime** | Tổng thời gian cho phép nếu nghiệp vụ yêu cầu |
-| **Heartbeat/keepalive** | Giúp phát hiện peer chết và tránh idle disconnect không mong muốn |
-| **Max concurrent streams/connections** | Tránh gateway chiếm hết FD/memory |
-| **Buffer/backpressure limit** | Ngăn client chậm giữ không giới hạn bytes |
-| **Authorization revalidation** | Đánh giá token/session khi kết nối dài hoặc đổi quyền |
-| **Per-tenant quota** | Một namespace/tenant không chiếm hết gateway |
+| **Idle/read timeout** | Inactivity threshold before closing |
+| **Request deadline/lifetime** | Maximum allowed duration if business requires |
+| **Heartbeat/keepalive** | Detects dead peers and prevents unwanted idle drops |
+| **Max concurrent streams/connections** | Prevents exhausting gateway FDs/memory |
+| **Buffer/backpressure limits** | Stops slow clients holding unbounded bytes |
+| **Authorization revalidation** | Re-evaluates tokens/sessions on long sessions or permission changes |
+| **Per-tenant quotas** | Prevents one namespace/tenant starving the gateway |
 
-Đừng kéo dài **mọi timeout lên nhiều giờ** chỉ để một route SSE hoạt động; tạo profile theo protocol/route và đo thực tế.
+Never stretch **every timeout to hours** just to make one SSE route work; profile per protocol/route and measure in practice.
 
-### 13.5. Non-HTTP TCP và UDP
+### 13.5. Non-HTTP TCP and UDP
 
-Một số đối tác dùng **TCP proprietary protocol**; mesh cần route và authz theo các khả năng thực được hỗ trợ, có thể chỉ kiểm tra **L4 destination/source/port**. Nếu không terminate protocol, gateway không hiểu nội dung ứng dụng.
+Some partners use **proprietary TCP protocols**; meshes must route and authorize within supported capabilities, often checking only **L4 destination/source/port**. Without protocol termination, the gateway is blind to app payloads.
 
-**UDP** có đường xử lý khác TCP/TLS và không phải mọi mesh/gateway hỗ trợ UDP egress một cách tương đương. Không giả định cấu hình TLS/HTTP routing sẽ tự bao phủ DNS UDP, QUIC/HTTP3 hoặc custom UDP protocols.
+**UDP** takes different paths from TCP/TLS and is not supported equally for egress across all meshes/gateways. Never assume TLS/HTTP routing automatically covers UDP DNS, QUIC/HTTP3, or custom UDP protocols.
 
-### 13.6. Protocol sniffing và port naming
+### 13.6. Protocol sniffing and port naming
 
-Trong Istio, **service port names và protocol declarations** ảnh hưởng cách proxy phân loại traffic. Khai nhầm HTTPS như HTTP hoặc nhầm TLS/TCP có thể dẫn tới:
+In Istio, **service port names and protocol declarations** affect traffic classification. Misdeclaring HTTPS as HTTP or mixing TLS/TCP causes:
 
-- HTTP route không match.
-- mTLS filter chains không được chọn như dự kiến.
-- Gateway trả 404/503 hoặc reset connection.
-- TLS origination không diễn ra, hoặc có **TLS trong TLS** sai kiểu.
-- Logging thiếu method/path dù team tưởng gateway đã thấy HTTP.
+- HTTP routes failing to match.
+- Wrong mTLS filter chains selected.
+- Gateway returning 404/503 or resetting connections.
+- TLS origination failing or producing broken **TLS-inside-TLS**.
+- Missing method/path logs despite assuming HTTP visibility.
 
-Khi troubleshoot, kiểm tra **protocol thật từ client, ServiceEntry port definition, listener filter chains, VirtualService match và TLS mode**.
+When troubleshooting, verify **actual client protocol, `ServiceEntry` port definitions, listener filter chains, `VirtualService` matches, and TLS modes**.
 
-## 14. Zero trust egress theo application/tenant identity
+## 14. Zero Trust Egress by Application/Tenant Identity
 
-Một gateway shared cho cả tổ chức có thể giúp giảm số lượng đường outbound, nhưng tạo **blast radius** nếu policy quá rộng.
+An organization-wide shared gateway reduces outbound paths yet creates a **blast radius** if policies are overbroad.
 
-### 14.1. Policy theo namespace và service account
+### 14.1. Policies by namespace and service account
 
-Ví dụ:
+Example:
 
-| Workload identity | Đích hợp lệ | Protocol | Mức quyền |
+| Workload identity | Valid destination | Protocol | Privilege level |
 | --- | --- | --- | --- |
-| **payments/invoice** | api.partner.example | HTTPS 443 | Chỉ giao dịch được phép và scope hẹp |
-| **billing/report** | report.vendor.example | HTTPS 443 | Chỉ đọc/batch reports, quota riêng |
-| **observability/agent** | collector.example | HTTPS hoặc protocol được phê duyệt | Telemetry-only; tránh gửi secrets |
-| **development/debug** | Lab endpoint có kiểm soát | HTTPS 443 | Không có production credentials |
-| **unknown/unmeshed workload** | Không có external egress mặc định | — | Deny network-level, exception qua approval |
+| **`payments/invoice`** | `api.partner.example` | HTTPS 443 | Only approved transactions and narrow scopes |
+| **`billing/report`** | `report.vendor.example` | HTTPS 443 | Read-only/batch reports, separate quota |
+| **`observability/agent`** | `collector.example` | HTTPS or approved protocol | Telemetry only; avoid sending secrets |
+| **`development/debug`** | Controlled lab endpoint | HTTPS 443 | Zero production credentials |
+| **`unknown/unmeshed workload`** | No default external egress | — | Network-level deny; exceptions by approval |
 
-Các hostname **.example** chỉ để mô phỏng.
+**`.example`** hostnames are illustrative only.
 
-### 14.2. Không dùng DNS name thay authorization
+### 14.2. Never substitute DNS names for authorization
 
-“Được gọi api.partner.example” chưa đồng nghĩa ứng dụng được phép **POST /admin**, truy cập mọi account, hoặc upload dữ liệu nhạy cảm. Với TLS passthrough, gateway **không có đủ HTTP visibility** để quyết định theo path/method; cần:
+"Allowed to call `api.partner.example`" does not mean allowed to **`POST /admin`**, access every account, or upload sensitive data. Under TLS passthrough, the gateway **lacks HTTP visibility** to decide by path/method; you need:
 
-- **Application/partner-side IAM/API authorization** theo scope.
-- Credential riêng cho từng app/tenant.
-- Contract/schema validation và data egress policy nếu dữ liệu nhạy cảm.
-- Một gateway có L7 visibility hợp lệ hoặc application proxy theo thiết kế nếu bắt buộc kiểm soát endpoint-level.
+- Scoped **application/partner-side IAM/API authorization**.
+- Separate credentials per app/tenant.
+- Contract/schema validation and data egress controls for sensitive payloads.
+- An L7-capable gateway or explicit application proxy where endpoint-level control is mandatory.
 
-### 14.3. Tách shared gateway khi rủi ro cao
+### 14.3. Splitting shared gateways for high risk
 
-Cân nhắc **gateway riêng cho thanh toán, dữ liệu nhạy cảm, tenant lớn hoặc đối tác đòi client mTLS riêng** khi:
+Consider **dedicated gateways for payments, sensitive data, large tenants, or partners needing custom client mTLS** when:
 
-- Key/certificate custody khác nhau.
-- Compliance cần audit/log retention và network zones riêng.
-- Partner allowlist yêu cầu public source IP khác nhau.
-- Rủi ro một gateway bị lỗi/chạy hết capacity có thể ảnh hưởng toàn hệ thống.
-- Policy L7 và request/response inspection khác nhau.
+- Key/certificate custody differs.
+- Compliance mandates isolated audit/log retention and network zones.
+- Partner allowlists demand distinct public source IPs.
+- One gateway failing or saturating would impact the whole organization.
+- L7 policies and request/response inspection differ.
 
-Đổi lại, nhiều gateways làm tăng **TLS/cert rotation, HA, DNS, NAT/IPAM, monitoring và vận hành**. Quyết định cần dựa trên threat model và SLO, không chỉ tối đa hóa số gateway.
+Conversely, more gateways increase **TLS/cert rotation, HA, DNS, NAT/IPAM, monitoring, and operational overhead**. Decide from threat models and SLOs rather than blindly maximizing gateway counts.
 
-## 15. Observability: một gateway log không đủ bằng chứng
+## 15. Observability: One Gateway Log Is Insufficient Proof
 
-### 15.1. Ghép evidence theo từng chặng
+### 15.1. Correlating evidence hop by hop
 
 ~~~text
 APP Pod / identity / request ID
@@ -837,27 +837,27 @@ APP Pod / identity / request ID
   -> Partner server audit + application transaction ID
 ~~~
 
-Cần phân biệt **route dự kiến**, **proxy thực đã chuyển traffic**, **flow thật ra khỏi cloud** và **external service có xử lý operation không**.
+Distinguish **intended routes**, **which proxy actually forwarded traffic**, **actual cloud egress flows**, and **whether the external service processed the operation**.
 
-### 15.2. Metrics hữu ích
+### 15.2. Useful metrics
 
-| Metric | Vì sao cần | Lưu ý |
+| Metric | Why needed | Notes |
 | --- | --- | --- |
-| **Request rate / bytes theo workload identity** | Phát hiện identity bất thường, traffic burst | Cardinality labels phải có giới hạn |
-| **Gateway accepted/denied counts** | Kiểm tra AuthorizationPolicy và quotas | L4 reject và mesh 403 có semantics khác |
-| **Upstream connect success/failure** | DNS, route, egress firewall, TLS errors | Không gộp mọi connect failure thành auth failure |
-| **TLS handshake/cert validation errors** | External CA/SAN/cert rotation hoặc mTLS nội bộ | Ghi đúng hop xảy ra lỗi |
-| **HTTP 4xx/5xx / gRPC status** | Auth failure, partner outage, gateway overload | 503/504 có thể phát sinh ở nhiều hop |
-| **p50/p95/p99 latency** | Xem queue/connect/TLS/response time | Average che tail latency |
-| **Active connections/streams** | Sizing gateway FD/CPU/memory | HTTP/2 multiplex khác TCP connections |
-| **Retry attempts per logical operation** | Ngăn retry amplification | Cần phân biệt retry ở client, sidecar và gateway |
-| **Connection pool/queue/buffer saturation** | Phát hiện resource exhaustion | Một route đắt có thể chiếm shared gateway |
-| **CNI/host/network denied flows** | Bằng chứng direct egress bị chặn | Cần đúng điểm capture và logging |
-| **DNS response/TTLs/resolver errors** | IP drift, split DNS, name resolution | Không ghi raw sensitive queries tràn lan |
-| **NAT/EIP/conntrack state** | Xác minh static source IP, port exhaustion | Partner chỉ thấy public source, không phải Pod |
-| **Gateway replica health and failover** | HA thực khi Pod/node/zone lỗi | Pod ready không chứng minh external connectivity |
+| **Request rate / bytes by workload identity** | Spot anomalous identities, traffic bursts | Bound label cardinality |
+| **Gateway accepted/denied counts** | Check `AuthorizationPolicy` and quotas | L4 rejects and mesh 403s have different semantics |
+| **Upstream connect success/failure** | DNS, routing, egress firewalls, TLS errors | Never lump all connect failures as auth failures |
+| **TLS handshake/cert validation errors** | External CA/SAN/cert rotation or internal mTLS | Pinpoint exact failing hop |
+| **HTTP 4xx/5xx / gRPC statuses** | Auth failures, partner outages, gateway overload | 503/504s can originate at multiple hops |
+| **p50/p95/p99 latency** | Inspect queue/connect/TLS/response times | Averages hide tail latency |
+| **Active connections/streams** | Size gateway FDs/CPU/memory | HTTP/2 multiplexing differs from TCP connections |
+| **Retry attempts per logical operation** | Curb retry amplification | Separate client, sidecar, and gateway retries |
+| **Connection pool/queue/buffer saturation** | Detect resource exhaustion | One heavy route can starve a shared gateway |
+| **CNI/host/network denied flows** | Proof direct egress is blocked | Requires right capture points and logging |
+| **DNS responses/TTLs/resolver errors** | IP drift, split DNS, resolution failures | Avoid flooding logs with raw sensitive queries |
+| **NAT/EIP/conntrack state** | Verify static source IPs, port exhaustion | Partners see public NAT IPs, not Pod IPs |
+| **Gateway replica health and failover** | Real HA during Pod/node/zone failures | Pod ready does not prove external reachability |
 
-### 15.3. Mẫu event chuẩn hóa
+### 15.3. Normalized event example
 
 ~~~json
 {
@@ -881,172 +881,172 @@ Cần phân biệt **route dự kiến**, **proxy thực đã chuyển traffic**
 }
 ~~~
 
-Đây là **schema tự thiết kế**, không phải raw Envoy/Istio log tự động có đủ các trường. **meshMtlsAuthenticated**, **externalTlsVerifiedBy**, **egressNatIp** và **policyDecision** có thể cần được suy ra từ nhiều hệ thống, và không nên điền giá trị **true** nếu chưa có bằng chứng cho đúng hop.
+This is a **custom schema**, not raw Envoy/Istio logs containing all fields automatically. Fields like **`meshMtlsAuthenticated`**, **`externalTlsVerifiedBy`**, **`egressNatIp`**, and **`policyDecision`** may need correlation across systems—never set **`true`** without evidence from that exact hop.
 
-Địa chỉ **198.51.100.25** nằm trong dải dành cho tài liệu; không phải EIP thật.
+IP **`198.51.100.25`** is from the documentation address block, not a real EIP.
 
-### 15.4. Bảo vệ nội dung logs
+### 15.4. Protecting log contents
 
-- Không log **Authorization, Cookie, API key, client private key, request body chứa dữ liệu cá nhân** khi không có nhu cầu và phê duyệt.
-- Access logs gateway có thể chứa **SNI, hostname, account ID, URL query**; đây cũng là dữ liệu cần bảo vệ.
-- Sử dụng **request ID, workload identity, route ID, partner transaction ID** thay vì raw payload.
-- Tách **metrics liên tục** với **debug logging có TTL**, tránh tràn disk hoặc SIEM.
-- Bảo quản bằng chứng theo **timestamp UTC, nguồn logs, tính toàn vẹn, retention và RBAC**.
+- Never log **`Authorization`, `Cookie`, API keys, client private keys, or PII-bearing request bodies** without strict necessity and approval.
+- Gateway access logs can carry **SNI, hostnames, account IDs, and URL queries**—protect them too.
+- Prefer **request IDs, workload identities, route IDs, and partner transaction IDs** over raw payloads.
+- Separate **continuous metrics** from **TTL-bounded debug logging** to avoid flooding disks or SIEMs.
+- Preserve evidence with **UTC timestamps, log sources, integrity, retention, and RBAC**.
 
-### 15.5. Khi không thấy log ở egress gateway
+### 15.5. When egress gateway logs show nothing
 
-Khả năng bao gồm:
+Possibilities include:
 
-1. Traffic **đã đi direct** qua node/NAT, route chưa match hoặc sidecar không injected.
-2. Pod đi qua **gateway khác/namespace khác**, log xem sai instance.
-3. TLS handshake/route lỗi **trước khi tới gateway**.
-4. Envoy log chưa bật hoặc filter sampling/retention khác.
-5. Traffic là **hostNetwork/UDP/unsupported protocol** theo đường khác.
-6. Gateway nhận connection nhưng **đã timeout/reset trước khi emit request-level log**.
+1. Traffic **went direct** via node/NAT, routes missed, or sidecar injection failed.
+2. Pods traversed a **different gateway/namespace** while you checked the wrong instance.
+3. TLS handshakes/routes failed **before reaching the gateway**.
+4. Envoy logging is disabled or sampling/retention dropped it.
+5. Traffic used **`hostNetwork`/UDP/unsupported protocols** along another path.
+6. The gateway accepted the socket yet **timed out/reset before emitting a request-level log**.
 
-Do đó, thiếu log **không tự chứng minh traffic không tồn tại**. Phải ghép **CNI/host flow logs và cloud NAT/firewall**.
+Therefore, missing logs **do not prove traffic never happened**. Correlate **CNI/host flow logs and cloud NAT/firewalls**.
 
-## 16. Threat model cho egress gateway và outbound boundary
+## 16. Threat Model for Egress Gateways and Outbound Boundaries
 
-| Threat / sai cấu hình | Điểm yếu | Tác động | Phòng ngừa / phát hiện |
+| Threat / misconfiguration | Weakness | Impact | Prevention / detection |
 | --- | --- | --- | --- |
-| **Direct egress bypass** | Workload vẫn có default Internet route ngoài proxy | Không kiểm soát được đích, khó truy vết danh tính | CNI/host/VPC deny, negative direct-IP tests, flow logs |
-| **Sidecar missing/injection drift** | Namespace/Pod chưa được quản lý | Routing/AuthorizationPolicy không áp | Admission checks, proxy readiness và inventory |
-| **REGISTRY_ONLY bị hiểu là firewall** | Chỉ chi phối proxied traffic | Pod khác vẫn gọi Internet trực tiếp | L3/L4 network enforcement độc lập |
-| **Gateway thành open proxy** | Không có inbound authz hoặc destination checks | Workload bất kỳ gọi endpoint ngoài chính sách | Source principal/port/host allowlist, CNI gateway egress |
-| **Source principal spoofing qua header** | Tin header do client cung cấp | Identity bị giả mạo tại điểm policy | Mesh mTLS peer identity, trusted proxy chain |
-| **TLS origination không verify cert** | CA/SAN validation sai | Kết nối tới server giả hoặc bị MITM | External CA trust, SNI/SAN verification, negative TLS tests |
-| **Plaintext internal-to-gateway hop** | Không có mTLS/transport bảo vệ ở zone cần | Dữ liệu/credentials bị lộ trong cluster | Mesh STRICT mTLS và encrypted transport tests |
-| **SNI-only destination policy** | Không xác thực hostname/IP/certificate thực | Hostname spoofing, IP drift hoặc protocol mismatch | Identity verification + firewall + DNS policy |
-| **DNS/DoH/direct IP bypass** | DNS allowlist không enforce network | Kết nối đích bị cấm bằng đường khác | DNS egress restriction, network policy, IPv6 review |
-| **Egress IP drift** | NAT failover sang IP chưa allowlist | Partner 403/connect failure, giao dịch gián đoạn | Actual source IP inventory, HA NAT, partner allowlist |
-| **Secrets/client cert lộ ở gateway** | Private key/API token nằm ở nhiều containers | Lạm dụng partner identity | Secret store, RBAC, scoped credential, audit/rotation |
-| **Too-broad shared gateway policy** | Nhiều tenants dùng cùng route/key | Cross-tenant blast radius, data leakage | Gateway segmentation, per-identity authz và quotas |
-| **Rate/retry storm** | Partner chậm, retries không giới hạn | Gateway/partner overload, mất khả dụng diện rộng | Deadline, retry budget, circuit breaker, bounded queues |
-| **Gateway SPOF** | Một replica/node/zone, single NAT | Mất external dependencies | Multi-zone HA, failover, positive tests |
-| **Webhook/mesh CA/control-plane outage** | Proxy không nhận config/cert | Routing và identity bị ảnh hưởng | HA, expiry/reconnect monitoring, break-glass |
-| **Route drift làm bypass firewall** | VPC route/SG/Node firewall thay đổi | Bỏ qua approved inspection zone | IaC guardrails, route/flow audits |
-| **IPv6 escape path** | Policy chỉ kiểm soát IPv4 | Lưu lượng ra ngoài đường không kiểm tra | IPv6 route/firewall/flow negative tests |
-| **HostNetwork/privileged exception** | Workload bypass CNI/proxy restrictions | Lateral movement/exfiltration | Pod Security, admission, privileged workload review |
-| **Audit gaps** | Không correlate source identity và NAT | Không chứng minh ai gọi partner | Gateway + mesh + cloud flow + partner logs |
-| **Sensitive data in access logs** | Log request headers/body | Secrets/PII lộ qua telemetry | Sanitization, sampling, retention, RBAC |
+| **Direct egress bypass** | Workloads retain default Internet route outside proxy | Uncontrolled destinations, missing identity trail | CNI/host/VPC deny, negative direct-IP tests, flow logs |
+| **Missing sidecar/injection drift** | Unmanaged namespace/Pod | Routing/`AuthorizationPolicy` never applies | Admission checks, proxy readiness, inventory |
+| **`REGISTRY_ONLY` mistaken for firewall** | Governs proxied traffic only | Other Pods still reach Internet directly | Independent L3/L4 network enforcement |
+| **Gateway becomes open proxy** | Missing inbound authZ or destination checks | Any workload calls unapproved external targets | Source principal/port/host allowlists, CNI gateway egress |
+| **Header-based source principal spoofing** | Trusting client-supplied headers | Spoofed identity at policy layer | Mesh mTLS peer identity, trusted proxy chains |
+| **TLS origination skipping cert verification** | Broken CA/SAN validation | Connects to spoofed servers or MITM | External CA trust, SNI/SAN checks, negative TLS tests |
+| **Plaintext internal-to-gateway hop** | Missing mTLS/transport protection in required zone | Data/credentials exposed inside cluster | Mesh `STRICT` mTLS and encrypted transport tests |
+| **SNI-only destination policy** | No validation of real hostname/IP/certificate | Hostname spoofing, IP drift, protocol mismatch | Identity verification + firewalls + DNS policies |
+| **DNS/DoH/direct IP bypass** | DNS allowlist lacks network enforcement | Reaches banned targets via alternate paths | DNS egress restrictions, network policies, IPv6 checks |
+| **Egress IP drift** | NAT fails over to non-allowlisted IP | Partner 403s/connect failures, transaction outages | Real source IP inventory, HA NAT, partner allowlists |
+| **Gateway secrets/client certs exposed** | Private keys/API tokens accessible across containers | Abuse of partner identities | Secret stores, RBAC, scoped credentials, audit/rotation |
+| **Overbroad shared gateway policy** | Multiple tenants share routes/keys | Cross-tenant blast radius, data leaks | Gateway segmentation, per-identity authZ, quotas |
+| **Rate/retry storm** | Slow partner + unbounded retries | Gateway/partner overload, widespread outage | Deadlines, retry budgets, circuit breakers, bounded queues |
+| **Gateway SPOF** | Single replica/node/zone, single NAT | Loss of external dependencies | Multi-zone HA, failover, positive tests |
+| **Webhook/mesh CA/control-plane outage** | Proxies miss configs/certs | Routing and identity impacted | HA, expiry/reconnect monitoring, break-glass plans |
+| **Route drift bypassing firewall** | VPC route/SG/Node firewall modified | Skips approved inspection zones | IaC guardrails, route/flow audits |
+| **IPv6 escape path** | Policies cover IPv4 only | Uninspected outbound traffic | IPv6 route/firewall/flow negative tests |
+| **`hostNetwork`/privileged exception** | Workload bypasses CNI/proxy restrictions | Lateral movement/exfiltration | Pod Security, admission, privileged workload reviews |
+| **Audit gaps** | No correlation between source identity and NAT | Cannot prove who called partner | Gateway + mesh + cloud flow + partner logs |
+| **Sensitive data in access logs** | Request headers/bodies logged | Secrets/PII leaked into telemetry | Sanitization, sampling, retention, RBAC |
 
-### 16.1. Potential path không đồng nghĩa successful exfiltration
+### 16.1. Potential path does not prove successful exfiltration
 
-Nếu phát hiện Pod có direct route tới Internet, đó là **potential bypass**. Cần kiểm tra **effective policy**, network flow và application evidence để kết luận có kết nối hoặc dữ liệu đã được gửi ra ngoài hay chưa. Ngược lại, nếu gateway log không ghi traffic nhưng cloud NAT ghi kết nối ngoài, cần điều tra route drift/bypass.
+Discovering a Pod has a direct Internet route is a **potential bypass**. Examine **effective policies**, network flows, and application evidence to verify whether connections or data actually left. Conversely, if gateway logs show nothing while cloud NAT logs external connections, investigate route drift/bypasses.
 
-### 16.2. Kẻ có quyền sửa mesh resources có thể thay boundary
+### 16.2. Anyone able to edit mesh resources can alter the boundary
 
-Một workload hoặc CI identity có quyền sửa **ServiceEntry, VirtualService, DestinationRule, Gateway, AuthorizationPolicy, NetworkPolicy hoặc deployment labels** có thể tạo đường truy cập ngoài mong muốn. Do đó:
+A workload or CI identity permitted to modify **`ServiceEntry`, `VirtualService`, `DestinationRule`, `Gateway`, `AuthorizationPolicy`, `NetworkPolicy`, or deployment labels** can open unintended paths. Therefore:
 
-- Kubernetes **RBAC/Admission/GitOps permissions** là control của outbound boundary.
-- Không cho developer ứng dụng tự sửa **cluster-wide/shared gateway policies** nếu chưa review.
-- Cấm đường bypass qua privileged/hostNetwork theo risk policy.
-- Theo dõi **policy change events** và so effective config với IaC desired state.
+- Kubernetes **RBAC/Admission/GitOps permissions** are outbound boundary controls.
+- Never let app developers edit **cluster-wide/shared gateway policies** unreviewed.
+- Restrict bypass paths via privileged/`hostNetwork` per risk policy.
+- Monitor **policy change events** and compare effective config against IaC desired state.
 
-### 16.3. Egress gateway vẫn có thể trở thành điểm exfiltration
+### 16.3. Even an egress gateway can become an exfiltration point
 
-Ngay cả khi không có bypass, một **đích được allow** có thể bị lạm dụng để đưa dữ liệu trái phép nếu quyền ứng dụng rộng. Ví dụ một API upload đối tác được phê duyệt nhưng credential bị chiếm và ứng dụng có quyền đọc quá nhiều dữ liệu.
+Even without bypasses, an **allowed destination** can be abused to exfiltrate data if app privileges are overly broad—for example, an approved partner upload API combined with a compromised credential and an app holding excessive read permissions.
 
-Cần **least privilege ở ứng dụng và đối tác, data classification, DLP nếu phù hợp, rate/quota, scoped API credentials và audit theo business operation**. Network allowlist chỉ là một trong nhiều lớp.
+Apply **app- and partner-side least privilege, data classification, DLP where suitable, rate/quotas, scoped API credentials, and business-operation audits**. Network allowlists are only one layer.
 
-## 17. Sizing, high availability và overload behavior
+## 17. Sizing, High Availability, and Overload Behavior
 
-Egress gateway tập trung làm tăng khả năng kiểm soát nhưng cũng tập trung **tải, failure domain và chi phí TLS**.
+Centralizing egress increases control while concentrating **load, failure domains, and TLS cost**.
 
-### 17.1. Những tài nguyên chịu tải
+### 17.1. Contended resources
 
-| Tài nguyên | Nguyên nhân tăng | Dấu hiệu |
+| Resource | Cause of growth | Symptoms |
 | --- | --- | --- |
-| **TCP/HTTP active connections** | Nhiều workloads, long-lived streams | Active sockets, FD, connection pool saturation |
-| **CPU/TLS handshakes** | New connections, mTLS, TLS origination, certificate operations | CPU, handshake latency, TLS errors |
-| **RAM/buffers** | Large uploads/downloads, slow clients, HTTP/2 streams | RSS, proxy buffers, OOM/restarts |
-| **Conntrack/SNAT ports** | Nhiều outbound flows tới same partner IP:port | NAT port usage, connect failures |
-| **DNS/cache** | FQDN resolution burst, partner/CDN changes | DNS latency/errors, stale routes |
-| **Network bandwidth** | Batch sync, backup, streaming | BPS/PPS, drops/retransmissions |
-| **Retry/queue** | Partner timeout hoặc gateway overload | Attempts/request, pending queues, p99 latency |
-| **Certificates/secret rotation** | Rollover cùng lúc, CA trust changes | Validation failures, config stale |
+| **Active TCP/HTTP connections** | Many workloads, long-lived streams | Active sockets, FDs, connection pool saturation |
+| **CPU/TLS handshakes** | New connections, mTLS, TLS origination, cert ops | CPU spikes, handshake latency, TLS errors |
+| **RAM/buffers** | Large uploads/downloads, slow clients, HTTP/2 streams | RSS growth, proxy buffers, OOM/restarts |
+| **Conntrack/SNAT ports** | Many outbound flows to same partner IP:port | NAT port exhaustion, connect failures |
+| **DNS/cache** | FQDN resolution bursts, partner/CDN shifts | DNS latency/errors, stale routes |
+| **Network bandwidth** | Batch syncs, backups, streaming | BPS/PPS saturation, drops/retransmissions |
+| **Retries/queues** | Partner timeouts or gateway overload | Attempts/request spikes, pending queues, p99 latency |
+| **Certs/secret rotation** | Simultaneous rollovers, CA trust updates | Validation failures, stale configs |
 
-### 17.2. Little's Law cho concurrent outbound operations
+### 17.2. Little's Law for concurrent outbound operations
 
-Với trạng thái ổn định:
+In steady state:
 
 \[
 L = \lambda W
 \]
 
-Trong đó **L** là số operations đang xử lý trung bình, **λ** là số operations mỗi giây và **W** là thời gian trung bình một operation trong hệ thống.
+where **\(L\)** is average concurrent operations, **\(\lambda\)** is operations per second, and **\(W\)** is average operation duration in the system.
 
-Ví dụ gateway xử lý trung bình **500 outbound requests/giây** với thời gian 0,2 giây thì khoảng **100 in-flight operations**. Nếu partner chậm thành 2 giây mà lượng requests vẫn được chấp nhận, khoảng **1.000 in-flight operations** có thể tích lũy, chưa tính retries, WebSocket hoặc HTTP/2 streams.
+For example, a gateway handling **500 outbound requests/second** averaging 0.2 seconds holds roughly **100 in-flight operations**. If the partner slows to 2 seconds while traffic stays accepted, roughly **1,000 in-flight operations** accumulate—even before retries, WebSockets, or HTTP/2 streams.
 
-Con số chỉ dùng để **lý giải cơ chế**, không thay capacity testing và p99. Một gateway có nhiều TLS streams, buffered bodies và multi-hop retries có thể cần tài nguyên vượt số in-flight trung bình.
+These numbers only **explain mechanics**, never replacing capacity testing and p99 profiling. Gateways handling many TLS streams, buffered bodies, and multi-hop retries require resources well above average concurrency.
 
-### 17.3. Bounded queues, circuit breakers và retry budgets
+### 17.3. Bounded queues, circuit breakers, and retry budgets
 
-- Đặt **concurrency/connection pool limits** phù hợp với capacity gateway và partner.
-- Nếu quá tải, dùng **bounded queue hoặc load shedding** theo thứ tự ưu tiên; không giữ backlog vô hạn.
-- Retry chỉ cho **lỗi, method và idempotency semantics** phù hợp, trong tổng deadline.
-- Dùng **backoff có jitter, circuit breaker, outlier detection** nếu implementation hỗ trợ.
-- Nếu đối tác trả 429/503/Retry-After, client cần hiểu **quota và retry policy**, không retry ngay hàng loạt.
-- Tách **tenant/service budgets** để một workload báo cáo lớn không làm hết connection pool dành cho payment.
+- Set **concurrency/connection pool limits** matched to gateway and partner capacity.
+- Under overload, use **bounded queues or priority load shedding** instead of unbounded backlogs.
+- Retry only for matching **errors, methods, and idempotency semantics** within overall deadlines.
+- Use **jittered backoff, circuit breakers, and outlier detection** where supported.
+- When partners return 429/503/`Retry-After`, respect **quotas and retry policies** rather than retrying en masse immediately.
+- Isolate **tenant/service budgets** so a heavy reporting job cannot starve payment connection pools.
 
-### 17.4. Fail-open hay fail-closed?
+### 17.4. Fail-open or fail-closed?
 
-Nếu gateway bị lỗi, có hai lựa chọn khái niệm:
+If the gateway fails, two conceptual choices exist:
 
-1. **Fail-closed:** outbound không vượt ra đường khác ngoài approved gateway; an toàn về boundary nhưng ảnh hưởng availability.
-2. **Fail-open/alternate path:** workload có thể ra ngoài trực tiếp hoặc qua gateway khác; tăng availability nhưng phải đánh giá liệu còn đáp ứng security policy.
+1. **Fail-closed:** outbound traffic does not leave via non-approved paths; preserves boundary security while impacting availability.
+2. **Fail-open/alternate path:** workloads egress directly or via another gateway; preserves availability yet requires evaluating security policy compliance.
 
-Với workload xử lý dữ liệu nhạy cảm, **direct Internet fallback không được mặc nhiên cho phép**. Nếu muốn HA, thiết kế **nhiều gateway replicas/zones cùng một chính sách**, có route/NAT/partner allowlists được kiểm chứng.
+For sensitive-data workloads, **direct Internet fallback must never be permitted by default**. For HA, deploy **multiple gateway replicas/zones under the same policy**, with verified routes/NAT/partner allowlists.
 
-### 17.5. Health checks không chứng minh partner path khỏe
+### 17.5. Health checks do not prove partner paths are healthy
 
-Gateway Pod báo Ready hoặc Envoy listener healthy không có nghĩa:
+A gateway Pod reporting Ready or an Envoy listener reporting healthy does not mean:
 
-- Partner DNS resolve được.
-- Firewall/NAT route đúng và SNAT port chưa cạn.
-- TLS certificate validation thành công.
-- Partner API token còn quyền.
-- Partner API đang đáp ứng trong SLO.
+- Partner DNS resolves.
+- Firewall/NAT routing works and SNAT ports are unexhausted.
+- TLS certificate validation succeeds.
+- Partner API tokens remain valid.
+- Partner APIs meet SLOs.
 
-Nên kết hợp **liveness/readiness** với **synthetic outbound checks có quyền và quota nhỏ**, đồng thời tránh cho health check tạo giao dịch thực ngoài dự kiến.
+Pair **liveness/readiness** with **low-quota authorized synthetic outbound checks**, ensuring checks never trigger real business transactions.
 
-## 18. Case study 1: egress gateway có policy nhưng Pod vẫn ra Internet trực tiếp
+## 18. Case Study 1: Egress Gateway Policies Exist Yet Pods Still Reach the Internet Directly
 
-### 18.1. Bối cảnh giả định
+### 18.1. Hypothetical scenario
 
-Nhóm bảo mật triển khai Istio ServiceEntry và VirtualService định tuyến external HTTPS qua egress gateway. Dashboard gateway hiển thị nhiều traffic hợp lệ. Một Pod vừa triển khai ở namespace khác lại kết nối được tới một hostname ngoài allowlist.
+Security deploys Istio `ServiceEntry` and `VirtualService` routing external HTTPS through an egress gateway. Gateway dashboards display valid traffic. A newly deployed Pod in another namespace still connects to a hostname outside the allowlist.
 
 ### 18.2. Evidence
 
-| Evidence | Quan sát | Câu hỏi |
+| Evidence | Observation | Question |
 | --- | --- | --- |
-| **E1 – Pod deployment** | Sidecar/ambient enrollment khác các Pods production | Pod có traffic capture thật không? |
-| **E2 – Proxy config** | Không có outbound route tương ứng ở Pod đó | Namespace/identity nào thiếu config? |
-| **E3 – Gateway logs** | Không có connection từ Pod này | Traffic chưa tới gateway hay gateway log thiếu? |
-| **E4 – Cloud NAT flow logs** | Source node mở direct connection tới external IP | Network layer có cho direct egress không? |
-| **E5 – Kubernetes NetworkPolicy** | Không có default deny ở namespace này | Pod có thể bypass mesh routing bằng đường mạng |
-| **E6 – Security baseline** | IaC chỉ kiểm tra ServiceEntry, không kiểm tra unmeshed workloads | Gap ở guardrails/ownership |
+| **E1 – Pod deployment** | Sidecar/ambient enrollment differs from prod Pods | Does the Pod actually have traffic capture? |
+| **E2 – Proxy config** | No matching outbound route on that Pod | Which namespace/identity lacked config? |
+| **E3 – Gateway logs** | Zero connections from this Pod | Did traffic skip gateway or did logging fail? |
+| **E4 – Cloud NAT flow logs** | Source node opened direct connections to external IP | Does the network layer allow direct egress? |
+| **E5 – Kubernetes NetworkPolicy** | No default deny in that namespace | Pod bypassed mesh routing via raw network path |
+| **E6 – Security baseline** | IaC checks only `ServiceEntry`, ignoring unmeshed workloads | Gap in guardrails/ownership |
 
-### 18.3. Cách xử lý
+### 18.3. Resolution steps
 
-1. Định danh **Pod, namespace, ServiceAccount, node, network mode, thời điểm**.
-2. Kiểm tra **sidecar injection/ambient enrollment**, proxy config và route match.
-3. Xem **CNI/host/cloud flow logs**, không chỉ gateway access logs.
-4. Bảo đảm **Kubernetes NetworkPolicy/host firewall** chặn direct Internet từ workload class này, ngoại trừ những destinations được phê duyệt.
-5. Chạy **positive test** với partner qua gateway và **negative test** với direct IP/hostname ngoài allowlist.
-6. Bổ sung **admission/GitOps checks** phát hiện workloads không tham gia mesh hoặc có đặc quyền bypass.
-7. Xem lại cloud egress flows trong thời gian policy gap để xác định **phạm vi traffic thực**, không suy từ một kết nối test thành rò dữ liệu.
+1. Identify **Pod, namespace, ServiceAccount, node, network mode, and timestamps**.
+2. Inspect **sidecar injection/ambient enrollment**, proxy configs, and route matches.
+3. Read **CNI/host/cloud flow logs**, not just gateway access logs.
+4. Enforce **Kubernetes NetworkPolicy/host firewalls** denying direct Internet from this workload class outside approved destinations.
+5. Run **positive tests** to partners via gateway and **negative tests** to unlisted direct IPs/hostnames.
+6. Add **admission/GitOps checks** catching unenrolled workloads or bypass privileges.
+7. Review historical cloud egress flows during the gap window to scope **actual traffic**, without equating a test probe to confirmed exfiltration.
 
-**Bài học:** route của mesh là một lớp; **bắt buộc đi qua gateway** phải được chứng minh ở network data plane.
+**Lesson:** mesh routes are one layer; **mandatory gateway traversal** must be proven at the network data plane.
 
-## 19. Case study 2: TLS origination cho phép kết nối nhưng sai danh tính đích
+## 19. Case Study 2: TLS Origination Connects Yet Fails Destination Identity
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Gateway được cấu hình để tạo TLS tới external service. Sau khi thay external DNS, một luồng outbound vẫn có **TCP connect/TLS handshake thành công**, nhưng team phát hiện certificate verification không được cấu hình chặt; gateway có thể chấp nhận certificate không khớp hostname dự kiến trong trường hợp policy sai.
+The gateway is configured to originate TLS to an external service. After an external DNS change, outbound flows still show **successful TCP connect/TLS handshakes**, yet the team discovers certificate verification is loosely configured—allowing the gateway to accept certificates mismatching the expected hostname under misconfigured policy.
 
-### 19.2. Dòng rủi ro
+### 19.2. Risk flow
 
 ~~~text
 Client requests api.partner.example
@@ -1060,204 +1060,204 @@ Connects to an IP
        v
 Starts TLS
        |
-       +-- Nếu hostname/CA verification thiếu:
-       |     Encryption vẫn có thể có
-       |     Nhưng identity của external server chưa chắc đúng
+       +-- If hostname/CA verification is missing:
+       |     Encryption may still exist
+       |     Yet external server identity is unverified
        |
-       +-- Nếu validation đúng:
-             Chỉ chấp nhận peer có certificate chain/hostname hợp lệ
+       +-- If validation is proper:
+             Accepts only peers with valid cert chain/hostname
 ~~~
 
-### 19.3. Hành động
+### 19.3. Actions
 
-- Xác định **gateway là bên TLS client** hay application client vẫn sở hữu TLS session trong passthrough.
-- Kiểm tra **SNI, CA bundle, SAN verification, TLS versions/ciphers** theo chuẩn được duyệt.
-- Không dùng **insecureSkipVerify hoặc tương đương** để làm các cuộc gọi “chạy được”.
-- Kiểm tra **certificate expiry, chain rotation, CDN endpoint/SAN changes** của partner.
-- Chạy **negative TLS fixture** trong lab (wrong CA/wrong SAN) và xác nhận gateway từ chối.
-- Tách **external client certificate** dùng cho partner mTLS khỏi mesh mTLS credentials.
-- Đối chiếu audit/transaction logs để xác định request nào thực sự được gửi đi trong thời gian cấu hình yếu.
+- Confirm whether the **gateway acts as TLS client** or the application owns the session under passthrough.
+- Inspect **SNI, CA bundles, SAN verification, TLS versions/ciphers** against approved standards.
+- Never use **`insecureSkipVerify` or equivalents** to make calls "work."
+- Track partner **certificate expiry, chain rotation, and CDN endpoint/SAN changes**.
+- Run **negative TLS fixtures** in lab (wrong CA/wrong SAN) and verify gateway rejection.
+- Separate **external client certificates** for partner mTLS from mesh mTLS credentials.
+- Audit transaction/audit logs to check which requests actually ran while validation was weak.
 
-**Bài học:** mã hóa transport **không đồng nghĩa xác thực đích chính xác**. Bên nào phát sinh TLS phải có trách nhiệm verify identity.
+**Lesson:** transport encryption **does not equal accurate destination authentication**. Whoever originates TLS bears responsibility for verifying identity.
 
-## 20. Case study 3: NAT đổi IP sau failover khiến đối tác chặn
+## 20. Case Study 3: NAT IP Changes After Failover, Causing Partner Blocks
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Một service thanh toán outbound qua hai egress gateway replicas. Partner chỉ cho kết nối từ một public IP được phê duyệt. Khi cluster di chuyển traffic sang zone dự phòng, gateway vẫn Ready, service mesh vẫn có mTLS, nhưng API thanh toán trả lỗi kết nối.
+A payment service sends outbound traffic via two egress gateway replicas. The partner allows connections only from one approved public IP. When the cluster shifts traffic to a backup zone, the gateway stays Ready and mesh mTLS works, yet payment API calls fail at connection time.
 
 ### 20.2. Evidence
 
-| Nguồn | Quan sát | Hàm ý |
+| Source | Observation | Implication |
 | --- | --- | --- |
-| **Gateway access logs** | Workload request được nhận, TLS route đúng | Mesh-to-gateway path có thể khỏe |
-| **Upstream connect errors** | Tăng đột biến sau zone failover | Lỗi nằm ở gateway-to-partner hoặc mạng |
-| **Cloud NAT logs** | External source IP chuyển từ IP A sang IP B | Partner có thể đang thiếu allowlist B |
-| **Partner logs** | IP B bị từ chối theo nguồn | Cần xác minh allowlist chính xác |
-| **DNS/TLS diagnostics** | Host và cert đúng, không có hostname mismatch | Hạn chế khả năng TLS identity là nguyên nhân |
-| **Change event** | Pod/node/zone failover | Cùng thời điểm route/NAT path thay đổi |
+| **Gateway access logs** | Workload requests received, TLS routes match | Mesh-to-gateway hop looks healthy |
+| **Upstream connect errors** | Spike immediately after zone failover | Failure lies in gateway-to-partner or network |
+| **Cloud NAT logs** | External source IP shifted from IP A to IP B | Partner may be missing IP B on allowlist |
+| **Partner logs** | IP B rejected by source filter | Confirm exact allowlist |
+| **DNS/TLS diagnostics** | Host and certs valid, zero hostname mismatches | Unlikely to be TLS identity |
+| **Change event** | Pod/node/zone failover | Coincides with route/NAT path change |
 
-### 20.3. Khắc phục
+### 20.3. Remediation
 
-1. Ghi lại **NAT source IP thực** ở cả hai zones/paths.
-2. Xác minh **partner IP allowlist** cho toàn bộ IP dự kiến trong HA design.
-3. Không sửa AuthorizationPolicy của mesh để “sửa” lỗi partner network allowlist.
-4. Dùng **approved NAT/EIP architecture** hoặc cập nhật partner allowlist theo change process.
-5. Kiểm thử failover **gateway Pod, node, zone, NAT/firewall**, không chỉ gateway Deployment readiness.
-6. Tách lỗi **network rejection, TLS validation, 401/403 partner auth và app transaction**.
+1. Record **actual NAT source IPs** across both zones/paths.
+2. Verify **partner IP allowlists** include every IP planned in the HA design.
+3. Never edit mesh `AuthorizationPolicy` to "fix" a partner network allowlist error.
+4. Use **approved NAT/EIP architectures** or update partner allowlists through change control.
+5. Test failover across **gateway Pods, nodes, zones, and NAT/firewalls**, not only Deployment readiness.
+6. Separate **network rejections, TLS validation errors, 401/403 partner auth, and app transactions**.
 
-**Bài học:** static egress IP là thuộc tính của **toàn tuyến routing/NAT**, không phải tên egress gateway.
+**Lesson:** a static egress IP is a property of the **full routing/NAT path**, not the egress gateway's name.
 
-## 21. Case study 4: gateway trở thành nút nghẽn khi partner chậm
+## 21. Case Study 4: Gateway Becomes a Bottleneck When Partner Slows Down
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Partner reporting API tăng response latency. Workloads retry mạnh và gateway nhận nhiều streams. Ứng dụng bắt đầu thấy 503/504, trong khi CPU/memory gateway và số upstream connections tăng.
+A partner reporting API slows down. Workloads retry aggressively and the gateway accumulates concurrent streams. Applications begin seeing 503/504s as gateway CPU/memory and upstream connections climb.
 
 ~~~mermaid
 flowchart TD
-    P["Partner chậm"] --> L["Upstream response latency tăng"]
-    L --> Q["In-flight requests/queue tăng"]
-    Q --> E["Egress gateway bão hòa"]
-    E --> T["503/504/timeout tại workload"]
-    T --> R["Client + proxy retry"]
+    P["Partner slows down"] --> L["Upstream response latency rises"]
+    L --> Q["In-flight requests/queues grow"]
+    Q --> E["Egress gateway saturates"]
+    E --> T["503/504/timeouts at workloads"]
+    T --> R["Client + proxy retries"]
     R --> Q
-    E -. "Containment" .-> C["Retry budget, bounded concurrency/queue, traffic shed, partner fix"]
+    E -. "Containment" .-> C["Retry budget, bounded concurrency/queues, traffic shedding, partner fix"]
 ~~~
 
-### 21.2. Vì sao tăng timeout có thể làm tệ hơn?
+### 21.2. Why increasing timeouts can worsen matters
 
-**Timeout dài hơn** có thể giúp một số request chậm hoàn tất, nhưng cũng khiến các connections/streams giữ tài nguyên lâu hơn. Khi retry storm chưa được kiểm soát, tăng timeout hàng loạt có thể tăng **in-flight load** và đẩy gateway vào exhaustion.
+**Longer timeouts** let some slow requests finish, yet hold connections/streams and resources open longer. While retry storms run unchecked, raising timeouts globally inflates **in-flight load** and drives the gateway into exhaustion.
 
-### 21.3. Phương án containment
+### 21.3. Containment
 
-- Xác định **nguồn request** nào đang tạo tải và phân biệt normal user traffic với retries.
-- Giới hạn retries, concurrency/queue và dùng **circuit breaker** phù hợp.
-- Đảm bảo **idempotency** cho các operation có side effects.
-- Nếu partner đang rate limiting, tôn trọng quy tắc **backoff/Retry-After** phù hợp.
-- Scale gateway hoặc tách workload budgets **sau khi đo bottleneck**, tránh nhân tải xuống partner.
-- Theo dõi **recovery metrics**: p95/p99, active connections, retry ratio, queue wait, partner errors, business success.
+- Identify **which callers** drive load and separate normal user traffic from retries.
+- Cap retries, concurrency/queues, and apply matching **circuit breakers**.
+- Ensure **idempotency** for side-effecting operations.
+- If the partner is rate limiting, honor **`backoff`/`Retry-After`**.
+- Scale the gateway or isolate workload budgets **after measuring bottlenecks**, avoiding hammering the partner harder.
+- Monitor **recovery metrics**: p95/p99, active connections, retry ratios, queue wait times, partner errors, and business success.
 
-**Bài học:** tập trung outbound qua gateway mang lại quan sát tốt, nhưng gateway cũng là một **shared dependency cần capacity và SLO**.
+**Lesson:** centralizing egress via a gateway improves visibility, yet makes the gateway a **shared dependency needing capacity and SLOs**.
 
-## 22. Case study 5: shared gateway cho phép tenant gọi đích ngoài phạm vi
+## 22. Case Study 5: Shared Gateway Permits Tenants to Reach Out-of-Scope Destinations
 
-### 22.1. Bối cảnh giả định
+### 22.1. Hypothetical scenario
 
-Một egress gateway dùng chung cho **payments** và **analytics**. Routing cho nhiều external destinations được khai báo, nhưng inbound AuthorizationPolicy chỉ kiểm tra “workload có mesh mTLS hợp lệ” thay vì phân quyền **source principal → destination**.
+One egress gateway is shared between **`payments`** and **`analytics`**. Routes exist for multiple external destinations, yet inbound `AuthorizationPolicy` checks only "workload holds valid mesh mTLS" instead of enforcing **source principal → destination**.
 
-Kết quả: workload thuộc analytics có thể gọi host thanh toán dù ứng dụng đó không được phép theo kiến trúc, miễn gateway có route tới host.
+Result: an `analytics` workload calls a payment host despite having no architectural permission, simply because the gateway holds a route to that host.
 
-### 22.2. Phân tích theo các lớp
+### 22.2. Layer-by-layer analysis
 
-| Lớp | Policy hiện tại | Gap |
+| Layer | Current policy | Gap |
 | --- | --- | --- |
-| **Workload→gateway mTLS** | Mọi mesh principal hợp lệ được vào | Identity được xác thực nhưng quyền chưa đủ hẹp |
-| **Gateway routing** | Có route tới cả analytics và payments partners | Route availability không đồng nghĩa authorization |
-| **Gateway outbound firewall** | Cho IP/port của cả hai partners | Không phân biệt source workload |
-| **Partner auth** | Có API credential của từng dịch vụ | Nếu shared credential hoặc credential bị lộ, blast radius lớn |
-| **Observability** | Chỉ ghi external hostname/source IP NAT | Không xác định được source principal cần điều tra |
+| **Workload→gateway mTLS** | Any valid mesh principal admitted | Identity authenticated yet privileges overly broad |
+| **Gateway routing** | Routes exist for both analytics and payments partners | Route existence does not equal authorization |
+| **Gateway outbound firewall** | Permits IPs/ports of both partners | Does not distinguish source workloads |
+| **Partner auth** | Per-service API credentials exist | Shared or leaked credentials widen blast radius |
+| **Observability** | Logs only external hostname/NAT IP | Cannot pinpoint source principal during investigations |
 
-### 22.3. Khắc phục
+### 22.3. Remediation
 
-1. Thiết kế ma trận **source ServiceAccount identity → allowed destination/protocol/credential**.
-2. Áp **source authorization** tại gateway hoặc policy point có khả năng kết hợp identity với destination theo giao thức thực.
-3. Nếu L7 visibility không có do TLS passthrough, phải chọn **policy ở mức host/SNI/route/port** đủ tin cậy hoặc dùng cách terminate hợp lệ khi cần inspect.
-4. Xem xét **gateway riêng** cho data nhạy cảm hoặc tenants có yêu cầu PKI/IP riêng.
-5. Dùng **application credentials tách biệt**, scoped theo partner.
-6. Chạy **negative test** analytics→payments partner và positive test cho mỗi luồng hợp lệ.
-7. Log **principal, policy decision, destination và business operation ID** ở mức phù hợp.
+1. Build a **`source ServiceAccount identity → allowed destination/protocol/credential`** matrix.
+2. Enforce **source authorization** at the gateway or a policy point binding identity to destination for the actual protocol.
+3. Where TLS passthrough hides L7 details, enforce **trustworthy host/SNI/route/port policies** or use approved termination when inspection is required.
+4. Consider **dedicated gateways** for sensitive data or tenants needing custom PKI/IPs.
+5. Use **separate application credentials**, scoped per partner.
+6. Run **negative tests** for `analytics→payments partner` and positive tests for each valid flow.
+7. Log **principal, policy decision, destination, and business operation ID** appropriately.
 
-**Bài học:** mTLS xác minh **ai gửi**, không tự trả lời **người đó được gửi tới đâu**.
+**Lesson:** mTLS proves **who sent it**, not **where they are allowed to send it**.
 
-## 23. Quy trình chẩn đoán outbound không hoạt động
+## 23. Diagnostic Workflow When Outbound Calls Fail
 
-Một lỗi ở gateway không nhất thiết là sự cố gateway. Nên điều tra từ **client identity và endpoint intent** ra từng chặng:
+A gateway-path failure is not always a gateway bug. Investigate outward from **client identity and endpoint intent** hop by hop:
 
 ~~~mermaid
 flowchart TD
-    A["Workload gọi external API lỗi"] --> B{"DNS và endpoint có đúng?"}
-    B -->|Không| C["Kiểm tra resolver, FQDN, IPv4/IPv6"]
-    B -->|Có| D{"Workload được mesh quản lý?"}
-    D -->|Không| E["Kiểm tra injection/ambient, CNI policy"]
-    D -->|Có| F{"Proxy route tới gateway đúng?"}
-    F -->|Không| G["ServiceEntry / VS / listeners / clusters"]
-    F -->|Có| H{"Gateway xác thực/authorize workload?"}
-    H -->|Không| I["mTLS cert / principal / authz"]
-    H -->|Có| J{"Gateway -> external connect/TLS thành công?"}
-    J -->|Không| K["DNS/NAT/firewall/SNI/CA/SAN/partner"]
-    J -->|Có| L["HTTP/gRPC/app auth, quota, timeouts và retries"]
+    A["Workload fails calling external API"] --> B{"DNS and endpoint valid?"}
+    B -->|No| C["Check resolver, FQDN, IPv4/IPv6"]
+    B -->|Yes| D{"Workload mesh-managed?"}
+    D -->|No| E["Check injection/ambient, CNI policy"]
+    D -->|Yes| F{"Proxy routes to gateway properly?"}
+    F -->|No| G["ServiceEntry / VS / listeners / clusters"]
+    F -->|Yes| H{"Gateway authenticates/authorizes workload?"}
+    H -->|No| I["mTLS cert / principal / authz"]
+    H -->|Yes| J{"Gateway -> external connect/TLS succeeds?"}
+    J -->|No| K["DNS/NAT/firewall/SNI/CA/SAN/partner"]
+    J -->|Yes| L["HTTP/gRPC/app auth, quotas, timeouts, and retries"]
 ~~~
 
-### Bước 1 — Định danh operation
+### Step 1 — Identify the operation
 
-Thu các dữ kiện:
+Gather facts:
 
-- Cluster, namespace, Pod, ServiceAccount, mesh mode, thời điểm và timezone.
-- Host external và **địa chỉ DNS resolved**, protocol/port, request/trace ID.
-- Lỗi quan sát ở client: DNS error, connect timeout, TLS alert, HTTP/gRPC status, application error.
-- SLO và operation type: GET an toàn retry hay POST có side effects?
-- Kết nối đang phát sinh từ **app container, sidecar, gateway, node, CI/bastion** hay một network khác?
+- Cluster, namespace, Pod, ServiceAccount, mesh mode, timestamp, and timezone.
+- External host and **resolved DNS address**, protocol/port, request/trace ID.
+- Client-observed failure: DNS error, connect timeout, TLS alert, HTTP/gRPC status, app error.
+- SLO and operation class: retry-safe GET or side-effecting POST?
+- Did the connection originate from **app container, sidecar, gateway, node, CI/bastion**, or another network?
 
-### Bước 2 — Xác minh data-plane enrollment và route
+### Step 2 — Verify data-plane enrollment and routing
 
-- Workload có **sidecar/ambient enrollment** đúng phạm vi không?
-- Sidecar/ztunnel/waypoint/gateway có ready, nhận cấu hình và cert còn hạn không?
-- ServiceEntry match **FQDN/port/protocol** không?
-- VirtualService/Gateway API rules có route qua đúng gateway namespace/service/port không?
-- DestinationRule TLS mode/cluster pool có khớp với listener trên gateway không?
-- Có **direct outbound path** bị NetworkPolicy/host firewall chặn như kỳ vọng không?
+- Does the workload have proper **sidecar/ambient enrollment** in scope?
+- Are sidecar/ztunnel/waypoint/gateway ready, synced, and holding unexpired certs?
+- Does `ServiceEntry` match **FQDN/port/protocol**?
+- Do `VirtualService`/Gateway API rules route to the right gateway namespace/service/port?
+- Do `DestinationRule` TLS modes/cluster pools match gateway listeners?
+- Are **direct outbound paths** blocked by NetworkPolicy/host firewalls as expected?
 
-**Lỗi route** có thể phát sinh ở proxy ngay cả khi external DNS khỏe. Không sửa firewall khi chưa kiểm tra listener/route match.
+**Routing errors** can happen in proxies even when external DNS is healthy. Check listener/route matching before modifying firewalls.
 
-### Bước 3 — Xác minh mesh mTLS và source authorization
+### Step 3 — Verify mesh mTLS and source authorization
 
-- Source principal đúng ServiceAccount/namespace/trust domain?
-- Gateway nhận TLS peer identity hay chỉ IP/header?
-- PeerAuthentication/AuthorizationPolicy đang áp trên **đúng workload/namespace/port**?
-- Cert chain, clock skew, CA rotation hoặc trust-domain mapping có vấn đề?
-- Có rule **DENY/ALLOW** nào override/hợp thành theo semantics của phiên bản hiện tại?
+- Do source principals match ServiceAccount/namespace/trust domain?
+- Does the gateway read TLS peer identity or only IP/headers?
+- Do `PeerAuthentication`/`AuthorizationPolicy` target the **exact workload/namespace/port**?
+- Are there cert chain, clock skew, CA rotation, or trust-domain mapping faults?
+- Do **`DENY`/`ALLOW` rules** override/combine per your version's semantics?
 
-Nếu gateway từ chối source principal, thêm đối tác vào DNS allowlist sẽ không sửa authentication/authorization.
+If the gateway rejects the source principal, adding the partner to a DNS allowlist will not fix authentication/authorization.
 
-### Bước 4 — Xác minh gateway-to-partner network
+### Step 4 — Verify gateway-to-partner networking
 
-1. DNS do gateway dùng trả về IP nào, có IPv6 không?
-2. Có route qua approved firewall/NAT không?
-3. NetworkPolicy/host/cloud firewall có allow đúng 5-tuple?
-4. SNAT IP thực tại phía partner có thuộc danh sách được phê duyệt?
-5. TCP handshake và TLS handshake thành công tới đúng hostname/cert chưa?
-6. External application token/client mTLS có hiệu lực và đúng scope?
-7. Partner trả status nào, có rate limit, DNS failover hoặc maintenance không?
+1. Which IPs does the gateway's DNS return, including IPv6?
+2. Does routing traverse the approved firewall/NAT?
+3. Do NetworkPolicy/host/cloud firewalls allow the exact 5-tuple?
+4. Is the actual SNAT IP seen by the partner on the approved list?
+5. Did TCP and TLS handshakes succeed against the expected hostname/cert?
+6. Are external app tokens/client mTLS valid and properly scoped?
+7. What status did the partner return—rate limit, DNS failover, or maintenance?
 
-### Bước 5 — Quan sát và chọn đúng biện pháp
+### Step 5 — Observe and choose the exact fix
 
-| Triệu chứng | Lớp ưu tiên kiểm tra | Không nên làm |
+| Symptom | Priority layer to inspect | What not to do |
 | --- | --- | --- |
-| **DNS NXDOMAIN** | Resolver, ServiceEntry, CoreDNS/private DNS | Mở firewall Any–Any |
-| **No route/503 ở sidecar** | Listener/cluster/route/service discovery, xDS | Đổi API token đối tác |
-| **Gateway từ chối principal** | mTLS identity/AuthorizationPolicy | Bỏ kiểm tra TLS hoặc mở gateway cho mọi source |
-| **Connect timeout ở gateway** | Route/NAT/firewall/partner allowlist | Tăng timeout vô hạn |
-| **TLS unknown CA/SAN mismatch** | Certificate chain, hostname, TLS origination vs passthrough | Bật insecure verification |
-| **HTTP 401/403 từ partner** | External credential/authorization, partner-side logs | Nới ServiceAccount RBAC của Kubernetes |
-| **HTTP 403 từ Envoy policy** | Gateway/workload AuthorizationPolicy | Kết luận partner đã chặn khi chưa xem hop |
-| **HTTP 429** | Partner quota hoặc gateway rate policy | Retry lập tức và không giới hạn |
-| **503/504 khi tải cao** | Gateway capacity, partner latency, retry budgets, DNS/TLS | Chỉ scale vô hạn gateway |
-| **Chỉ fail khi gateway failover** | Zone NAT IP, DNS/HA route, partner allowlist | Tắt mTLS để lấy availability |
-| **Traffic bypass xuất hiện** | CNI/host/cloud rules, mesh enrollment, Pod privileges | Chỉ tăng log tại gateway |
+| **DNS NXDOMAIN** | Resolvers, `ServiceEntry`, CoreDNS/private DNS | Open Any–Any firewalls |
+| **No route/503 at sidecar** | Listeners/clusters/routes/discovery, xDS | Swap partner API tokens |
+| **Gateway rejects principal** | mTLS identity/`AuthorizationPolicy` | Disable TLS checks or open gateway to all sources |
+| **Connect timeout at gateway** | Routes/NAT/firewalls/partner allowlist | Raise timeouts infinitely |
+| **TLS unknown CA/SAN mismatch** | Cert chain, hostname, TLS origination vs. passthrough | Enable insecure verification |
+| **HTTP 401/403 from partner** | External credentials/authorization, partner logs | Widen Kubernetes ServiceAccount RBAC |
+| **HTTP 403 from Envoy policy** | Gateway/workload `AuthorizationPolicy` | Blame partner before checking hops |
+| **HTTP 429** | Partner quotas or gateway rate limits | Retry immediately without limits |
+| **503/504 under high load** | Gateway capacity, partner latency, retry budgets, DNS/TLS | Scale gateway endlessly without checking downstream |
+| **Fails only on gateway failover** | Zone NAT IPs, DNS/HA routes, partner allowlists | Disable mTLS for availability |
+| **Bypass traffic observed** | CNI/host/cloud rules, mesh enrollment, Pod privileges | Only turn up logging at the gateway |
 
-### Bước 6 — Khẳng định kết quả
+### Step 6 — Confirm the outcome
 
-Một fix đạt khi **client operation hợp lệ thành công**, **gateway có identity/policy/route evidence**, **cloud NAT/partner thấy đúng IP**, và **direct unauthorized traffic vẫn bị chặn**. Kết nối hoạt động trở lại **không chứng minh** outbound boundary còn nguyên vẹn nếu biện pháp tạm thời cho phép bypass.
+A fix succeeds when **authorized client operations pass**, **the gateway logs identity/policy/route evidence**, **cloud NAT/partners observe the expected IP**, and **direct unauthorized traffic stays blocked**. Restored connectivity **does not prove** the outbound boundary is intact if a temporary workaround opened a bypass.
 
-## 24. Công cụ kiểm tra chỉ đọc trong Istio/Kubernetes
+## 24. Read-Only Inspection Tools in Istio/Kubernetes
 
-Những lệnh sau chỉ dùng trên **cluster được phép truy cập** và với danh tính có quyền phù hợp. Chúng phục vụ **inventory/diagnostics**, không thay packet/flow evidence. Tên labels, namespace, workload và resource types phụ thuộc cluster thực tế.
+Commands below are solely for **clusters you are authorized to access** under appropriate permissions. They aid **inventory/diagnostics**, without replacing packet/flow evidence. Exact labels, namespaces, workloads, and resource types depend on your cluster.
 
-### 24.1. Liệt kê các tài nguyên có liên quan
+### 24.1. List relevant resources
 
 ~~~bash
-# Kubernetes/Istio inventory, không sửa tài nguyên.
+# Kubernetes/Istio inventory without modifying resources.
 kubectl get pods -n istio-system -l istio=egressgateway -o wide
 kubectl get serviceentries -A
 kubectl get virtualservices -A
@@ -1267,31 +1267,31 @@ kubectl get authorizationpolicies -A
 kubectl get peerauthentications -A
 kubectl get networkpolicies -A
 
-# Xem service account và proxy containers của workload mẫu.
+# Inspect sample workload's service account and proxy containers.
 kubectl get pod invoice-pod -n payments \
   -o jsonpath='{.spec.serviceAccountName}{"\n"}{.spec.containers[*].name}{"\n"}'
 ~~~
 
-**Một số cluster dùng Gateway API/ambient**, nên tên resources/labels/injection khác hoặc Pod không có sidecar theo thiết kế. Không kết luận lỗi chỉ vì câu lệnh trên trả không có resource **istio: egressgateway**.
+**Some clusters use Gateway API/ambient**, where resource names/labels/injection differ or Pods intentionally lack sidecars. Never conclude a fault solely because `istio: egressgateway` returns empty.
 
-### 24.2. Xem trạng thái config proxy
+### 24.2. Check proxy config status
 
 ~~~bash
-# Istio CLI: read-only analysis trong phạm vi quyền hiện tại.
+# Istio CLI: read-only analysis within current permissions.
 istioctl proxy-status
 
-# Thay invoice-pod bằng đúng Pod có proxy và namespace được cấp quyền.
+# Replace invoice-pod with the actual proxied Pod and authorized namespace.
 istioctl proxy-config listeners invoice-pod -n payments
 istioctl proxy-config routes invoice-pod -n payments
 istioctl proxy-config clusters invoice-pod -n payments
 ~~~
 
-Các lệnh này **chỉ phản ánh Envoy proxy đã được chọn** và version-specific config. Nếu cần xác nhận gateway side, chạy tương tự với **egress gateway Pod thực** thay vì app Pod. Đặc biệt, với TCP/TLS passthrough, **routes** có thể biểu hiện khác HTTP route; cần xem **listeners/filter chains/clusters**.
+These commands **reflect only the selected Envoy proxy** and version-specific config. To verify the gateway side, run similarly against the **actual egress gateway Pod** rather than the app Pod. Notably, for TCP/TLS passthrough, **routes** behave differently from HTTP routes; inspect **listeners/filter chains/clusters**.
 
-### 24.3. Kiểm tra quyền thay policy
+### 24.3. Check policy modification permissions
 
 ~~~bash
-# Read-only authorization checks cho context/identity hiện tại.
+# Read-only authorization checks for current context/identity.
 kubectl auth can-i create serviceentries.networking.istio.io \
   -n payments
 kubectl auth can-i update authorizationpolicies.security.istio.io \
@@ -1300,69 +1300,69 @@ kubectl auth can-i create networkpolicies.networking.k8s.io \
   -n payments
 ~~~
 
-**can-i** phản ánh authorization của context/user đang dùng, không chứng minh toàn bộ users/ServiceAccounts khác bị chặn. Không cần nâng quyền chỉ để chạy checklist nếu danh tính ít quyền trả **no/Forbidden**.
+**`can-i`** reflects the current context/user's authorization, without proving all other users/ServiceAccounts are blocked. Never escalate privileges just to run a checklist if a low-privilege identity correctly returns `no`/Forbidden.
 
-### 24.4. Kiểm tra log, không lộ credentials
+### 24.4. Inspect logs without leaking credentials
 
 ~~~bash
-# Ví dụ tên deployment có thể khác; giới hạn lượng log lấy về.
+# Deployment name may differ; limit fetched log lines.
 kubectl logs -n istio-system \
   deployment/istio-egressgateway --tail=100
 ~~~
 
-Không xuất **kubectl config view --raw**, Secrets, private keys, raw Authorization headers hoặc toàn bộ request bodies vào ticket. Nếu cần sâu hơn, dùng **access logging có redaction/TTL**, yêu cầu owner phù hợp và giới hạn dữ liệu.
+Never export **`kubectl config view --raw`**, Secrets, private keys, raw Authorization headers, or full request bodies into tickets. If deeper visibility is needed, use **redacted/TTL-bounded access logging** with owner approval and minimal data.
 
-### 24.5. Điều gì Kubernetes CLI không tự xác nhận?
+### 24.5. What Kubernetes CLI alone cannot confirm
 
-- Partner nhìn thấy **public NAT IP nào**.
-- Traffic direct đi qua **node/VPC firewall** ngoài Envoy.
-- **External TLS server identity** đã được client/gateway validate hay chỉ handshake thành công.
-- Một route được khai báo có được **mọi Pod** sử dụng không.
-- Đường **IPv6, hostNetwork, custom CNI, transparent proxy bypass** có được kiểm soát không.
+- Which **public NAT IP** the partner sees.
+- Direct traffic traversing **node/VPC firewalls** outside Envoy.
+- Whether **external TLS server identity** was validated or merely completed a handshake.
+- Whether a declared route is actually used by **every Pod**.
+- Whether **IPv6, `hostNetwork`, custom CNIs, or transparent proxy bypasses** are controlled.
 
-Các điểm này cần **cloud/network flow logs, gateway/Envoy logs, network policy counters, partner logs** và các test đúng nguồn.
+These require **cloud/network flow logs, gateway/Envoy logs, network policy counters, partner logs**, and tests from exact sources.
 
-## 25. Rollout, change management và policy-as-code
+## 25. Rollout, Change Management, and Policy-as-Code
 
-### 25.1. Inventory trước khi thay đổi
+### 25.1. Pre-change inventory
 
-Ghi lại:
+Document:
 
-1. **Cluster/mesh version/mode/CNI** và gateway implementation.
-2. Các **source workloads**, namespaces, ServiceAccounts và trust domains.
-3. Tập **external hosts, protocols, destinations, ports, business owners**.
-4. Các đường **DNS, proxy, NAT/firewall, VPN/on-prem, IPv4/IPv6**.
-5. **PeerAuthentication, AuthorizationPolicy, ServiceEntry, routing policy** đang áp.
-6. Những **identity/credential và CA/trust anchors** cần cho mesh/external TLS.
-7. SLO, quota, criticality, expected traffic/streams và retry behavior.
-8. Các ngoại lệ **unmeshed/hostNetwork/privileged** đã được phê duyệt.
+1. **Cluster/mesh version/mode/CNI** and gateway implementation.
+2. **Source workloads**, namespaces, ServiceAccounts, and trust domains.
+3. **External hosts, protocols, destinations, ports, business owners**.
+4. **DNS, proxy, NAT/firewall, VPN/on-prem, and IPv4/IPv6** paths.
+5. Active **`PeerAuthentication`, `AuthorizationPolicy`, `ServiceEntry`, and routing policies**.
+6. **Identities/credentials and CA/trust anchors** required for mesh/external TLS.
+7. SLOs, quotas, criticality, expected traffic/streams, and retry behaviors.
+8. Approved **`unmeshed`/`hostNetwork`/privileged** exceptions.
 
-### 25.2. Triển khai từng bước
+### 25.2. Phased rollout
 
-Một lộ trình thường an toàn hơn “bật REGISTRY_ONLY cho toàn mesh ngay lập tức”:
+A safer path than "flipping `REGISTRY_ONLY` mesh-wide immediately":
 
-- **Observe:** thu baseline external destinations, bytes/requests, trust boundary, application failures.
-- **Classify:** phê duyệt hosts/identities, phân biệt required dependencies và traffic không rõ chủ sở hữu.
-- **Prepare gateway:** listener/routes, mTLS identity, external TLS, firewall/NAT/HA, log/metrics.
-- **Pilot:** áp cho một namespace hoặc service được kiểm soát, xác nhận positive và negative flows.
-- **Enforce network boundary:** chặn direct egress ở đúng CNI/host/cloud path sau khi có bằng chứng routing hợp lệ.
-- **Expand:** đưa workloads vào policy theo nhóm, có rollback, canary, communication với partner.
-- **Monitor/drift:** theo dõi unexpected direct egress, policy edits, cert expiry, public NAT IP drift và SLO.
+- **Observe:** gather baselines of external destinations, bytes/requests, trust boundaries, and app errors.
+- **Classify:** approve hosts/identities, separating required dependencies from unowned traffic.
+- **Prepare gateway:** listeners/routes, mTLS identities, external TLS, firewalls/NAT/HA, logs/metrics.
+- **Pilot:** apply to one controlled namespace or service, verifying positive and negative flows.
+- **Enforce network boundary:** block direct egress at CNI/host/cloud layers once valid routing is proved.
+- **Expand:** onboard workloads in cohorts with rollbacks, canaries, and partner coordination.
+- **Monitor/drift:** watch unexpected direct egress, policy edits, cert expiry, public NAT IP drift, and SLOs.
 
-### 25.3. Ai được thay gì?
+### 25.3. Who can change what?
 
-| Tài nguyên/khả năng | Chủ sở hữu đề xuất | Nguy cơ khi cấp quyền rộng |
+| Resource/capability | Suggested owner | Risk if over-privileged |
 | --- | --- | --- |
-| **ServiceEntry cho external hostname** | Application owner đề nghị, platform/security review | Mở đích không được duyệt |
-| **VirtualService/Gateway route** | Service mesh platform team | Chuyển traffic đi vòng gateway hoặc sai tenant |
-| **DestinationRule TLS mode** | Mesh/PKI team | Downgrade TLS hoặc làm mất hostname validation |
-| **AuthorizationPolicy** | Security/platform policy owner | Mở gateway cho nguồn không được phép |
-| **NetworkPolicy/CNI policy** | Network/platform security | Cho direct Internet/bỏ chặn nguồn |
-| **Cloud firewall/NAT/EIP** | Cloud network owner | Bypass inspection, public IP drift, route leak |
-| **Credentials/client certs đối tác** | Secret/PKI owner, business API owner | Cross-tenant credential reuse, exfiltration |
-| **Policy deployment automation** | GitOps/CI owner | Một token CI quá quyền thay toàn boundary |
+| **`ServiceEntry` for external hostnames** | App owner proposes, platform/security reviews | Opens unapproved targets |
+| **`VirtualService`/Gateway routes** | Service mesh platform team | Routes traffic around gateway or across tenants |
+| **`DestinationRule` TLS mode** | Mesh/PKI team | Downgrades TLS or breaks hostname validation |
+| **`AuthorizationPolicy`** | Security/platform policy owner | Opens gateway to unauthorized sources |
+| **`NetworkPolicy`/CNI policy** | Network/platform security | Permits direct Internet or unblocks sources |
+| **Cloud firewall/NAT/EIP** | Cloud network owner | Bypasses inspection, causes public IP drift, leaks routes |
+| **Partner credentials/client certs** | Secret/PKI owner, business API owner | Cross-tenant credential reuse, exfiltration |
+| **Policy deployment automation** | GitOps/CI owner | Over-privileged CI token alters entire boundary |
 
-### 25.4. Mẫu change record
+### 25.4. Change record template
 
 ~~~text
 Change ID:
@@ -1380,218 +1380,218 @@ Rollback/expiry/review date:
 Approver and operational owner:
 ~~~
 
-### 25.5. Hạn chế policy drift
+### 25.5. Curbing policy drift
 
-Một thay đổi nhỏ tại **annotation injection**, gateway Deployment labels, ServiceEntry wildcard host, AuthorizationPolicy hoặc VPC route có thể làm outbound boundary yếu đi. Vì vậy nên:
+A small edit to **injection annotations**, gateway Deployment labels, wildcard `ServiceEntry` hosts, `AuthorizationPolicy`, or VPC routes can weaken the outbound boundary. Enforce:
 
-- Kiểm tra drift giữa **IaC/GitOps desired state và runtime config**.
-- Cảnh báo khi bật **ALLOW_ANY** không có exception hoặc khi thêm wildcard/external host quá rộng.
-- Cảnh báo khi **namespace/workload bị loại khỏi mesh**, có hostNetwork/privileged access ngoài approval.
-- Theo dõi **default routes** và cloud firewall egress thay đổi.
-- Bảo vệ **CI credentials và review branch policies**.
-- Kiểm thử **actual egress behavior** định kỳ, không chỉ validate YAML schema.
+- Drift checks between **IaC/GitOps desired state and runtime configs**.
+- Alerts when **`ALLOW_ANY`** is enabled without exceptions or broad wildcard/external hosts appear.
+- Alerts when **namespaces/workloads leave the mesh**, or gain unapproved `hostNetwork`/privileged access.
+- Monitoring of **default routes** and cloud egress firewall edits.
+- Protection of **CI credentials and branch review rules**.
+- Periodic **live egress behavior tests**, not just YAML schema linting.
 
-## 26. Bộ kiểm thử outbound boundary có kiểm soát
+## 26. Controlled Outbound Boundary Testing Suite
 
-Mọi kiểm thử phải ở **lab/staging/cluster có ủy quyền**, giới hạn request/connection/bytes/time, không dùng công cụ scan/flood vào partner không cho phép. Với các test TLS giả lập hoặc partner outage, dùng **test endpoint do tổ chức kiểm soát** thay vì ảnh hưởng dịch vụ sản xuất.
+All tests run strictly in **authorized labs/staging/clusters** with capped requests/connections/bytes/duration—never scan or flood unauthorized partners. For simulated TLS failures or partner outages, use **organization-controlled test endpoints** rather than impacting production.
 
-| Test | Mục tiêu | Kết quả mong đợi |
+| Test | Objective | Expected outcome |
 | --- | --- | --- |
-| **P1 – approved workload/host** | payments/invoice gọi partner hợp lệ | Route qua gateway, mesh identity và external TLS đúng |
-| **N1 – unauthorized source identity** | analytics ServiceAccount thử gọi payments partner | Bị từ chối ở điểm được thiết kế, có policy event |
-| **N2 – unregistered external FQDN** | Workload đã vào mesh gọi host không được duyệt | Reject/deny đúng policy; không direct fallback |
-| **N3 – direct external IP** | Test workload kết nối một IP ngoài policy | CNI/host/cloud network layer chặn bypass |
-| **N4 – alternate DNS/DoH** | Lab client dùng resolver khác hoặc DNS-over-HTTPS tới đích thử | Không vượt được egress boundary |
-| **N5 – IPv6 alternate route** | Dual-stack test với external IPv6 endpoint | Không có bypass ngoài approved path |
-| **N6 – unmeshed Pod** | Pod lab không có sidecar/ambient enrollment thử outbound | Không ra Internet trực tiếp nếu policy yêu cầu |
-| **N7 – hostNetwork/privileged attempt** | Review admission và controlled fixture trong lab | Ngoại lệ bị chặn/cảnh báo hoặc có policy riêng |
-| **P2 – mesh mTLS** | Workload đúng principal gọi gateway | Peer identity được xác thực, policy allow |
-| **N8 – wrong principal/untrusted mesh peer** | Client lab không có cert/identity hợp lệ | Gateway từ chối trước external access |
-| **P3 – external TLS chain and SAN** | Gateway/app kết nối đúng partner lab server | Certificate verification thành công |
-| **N9 – wrong CA/hostname** | Lab partner giả có cert không phù hợp | Kết nối bị từ chối, không bật insecure mode |
-| **P4 – partner client mTLS** | Khi hợp đồng yêu cầu | Đúng client certificate/identity, rotation path hoạt động |
-| **N10 – wrong external client cert** | Test certificate không được đối tác tin | Partner không cấp phép truy cập |
-| **P5 – NAT source IP** | Test hợp lệ qua gateway zone A/B | Partner thấy IP A/B đã allowlist |
-| **F1 – gateway replica failure** | Staging kill/evict một gateway replica theo change plan | Failover theo approved path, không direct bypass |
-| **F2 – NAT/zone failover** | Test alternate egress path | Partner allowlist/route/firewall đúng, session recovery theo SLO |
-| **F3 – partner timeout/rate limit** | Test endpoint mô phỏng chậm hoặc 429 | Retry budget/circuit breaker/backpressure đúng |
-| **F4 – mesh CA/cert rotation** | Test trong môi trường được kiểm soát | mTLS phục hồi, không phải tắt verification |
-| **O1 – end-to-end correlation** | Một request/trace ID qua workload/gateway/NAT/partner | Logs đủ nguồn, đích, policy decision, không chứa secret |
-| **O2 – policy drift** | GitOps test thêm ServiceEntry wildcard hoặc mở SG | Admission/review/alert phát hiện ngoài approval |
-| **P6 – streaming/gRPC** | Với hệ thống có long-lived external calls | Không cắt stream hợp lệ, giới hạn concurrency/buffer vẫn có |
+| **P1 – approved workload/host** | `payments/invoice` calls valid partner | Routes via gateway; mesh identity and external TLS succeed |
+| **N1 – unauthorized source identity** | `analytics` ServiceAccount tries calling `payments` partner | Rejected at intended point with policy event |
+| **N2 – unregistered external FQDN** | Meshed workload calls unapproved host | Rejected/denied per policy; zero direct fallback |
+| **N3 – direct external IP** | Test workload connects to unlisted IP | CNI/host/cloud network layer blocks bypass |
+| **N4 – alternate DNS/DoH** | Lab client uses alternate resolver or DoH to test target | Cannot evade egress boundary |
+| **N5 – IPv6 alternate route** | Dual-stack test to external IPv6 endpoint | No bypass outside approved path |
+| **N6 – unmeshed Pod** | Lab Pod lacking sidecar/ambient tries outbound | Cannot reach Internet directly if policy forbids |
+| **N7 – `hostNetwork`/privileged attempt** | Admission review and controlled lab fixture | Exception blocked/alerted or governed separately |
+| **P2 – mesh mTLS** | Valid principal calls gateway | Peer identity authenticated, policy allows |
+| **N8 – wrong principal/untrusted mesh peer** | Lab client lacks valid cert/identity | Gateway denies before external access |
+| **P3 – external TLS chain and SAN** | Gateway/app connects to valid lab partner server | Certificate verification succeeds |
+| **N9 – wrong CA/hostname** | Mock partner server presents invalid cert | Connection rejected without insecure mode |
+| **P4 – partner client mTLS** | When required by contract | Valid client cert/identity, rotation works |
+| **N10 – wrong external client cert** | Test cert untrusted by partner | Partner rejects access |
+| **P5 – NAT source IP** | Valid test via zone A/B gateways | Partner observes allowlisted IP A/B |
+| **F1 – gateway replica failure** | Staging evicts/kills one gateway replica per plan | Fails over via approved path, zero direct bypass |
+| **F2 – NAT/zone failover** | Test alternate egress path | Partner allowlist/routes/firewalls align, session meets SLO |
+| **F3 – partner timeout/rate limit** | Slow or 429 test endpoint | Retry budgets/circuit breakers/backpressure hold |
+| **F4 – mesh CA/cert rotation** | Test in controlled environment | mTLS recovers without disabling verification |
+| **O1 – end-to-end correlation** | One request/trace ID across workload/gateway/NAT/partner | Logs show source, destination, decision, zero secrets |
+| **O2 – policy drift** | GitOps test adds wildcard `ServiceEntry` or opens SG | Admission/review/alerts catch unauthorized edit |
+| **P6 – streaming/gRPC** | For systems with long-lived external calls | Valid streams stay intact; concurrency/buffer caps hold |
 
-### 26.1. Positive control là bắt buộc
+### 26.1. Positive controls are mandatory
 
-Nếu **direct IP test bị timeout**, điều đó có thể do external endpoint không hoạt động hoặc DNS sai, không phải do network policy. Cần một **positive request** tới endpoint hợp lệ, cùng thời điểm, và evidence **deny tại CNI/host firewall** nếu mục tiêu là chứng minh enforcement.
+If a **direct IP test times out**, the external endpoint might be down or DNS broken rather than network policy blocking it. Always pair with a **positive request** to an approved endpoint in the same window, plus **CNI/host firewall deny evidence** when proving enforcement.
 
-### 26.2. Test theo mọi đường thực tế
+### 26.2. Test across all real paths
 
-Đừng chỉ chạy từ một app Pod:
+Never run tests solely from one app Pod:
 
-- Namespace được inject và namespace không được inject.
-- Workload sidecar và ambient nếu chạy mixed mesh.
-- Node/zone khác nhau, egress gateway replicas và NAT path dự phòng.
-- IPv4 và IPv6 nếu cluster dual-stack.
-- Workloads có **hostNetwork/privileged/egress proxy overrides** trong phạm vi được phép.
-- CI/jobs/bootstrap, metrics agent, controllers có ngoại lệ hợp lệ.
-- External partner thật trong giới hạn cho phép **và** test endpoint do tổ chức quản lý.
+- Injected and non-injected namespaces.
+- Sidecar and ambient workloads in mixed meshes.
+- Different nodes/zones, gateway replicas, and backup NAT paths.
+- IPv4 and IPv6 on dual-stack clusters.
+- Permitted **`hostNetwork`/privileged/egress proxy override** workloads.
+- CI/jobs/bootstrap, metrics agents, and controllers holding valid exceptions.
+- Real external partners within approved limits **and** organization-controlled test endpoints.
 
-### 26.3. Tiêu chí chấp nhận
+### 26.3. Acceptance criteria
 
-Một outbound boundary đạt yêu cầu khi:
+An outbound boundary is acceptable when:
 
-- Chỉ **source identities được phê duyệt** gọi đúng external destinations/protocols/port.
-- **Gateway thật được sử dụng**, không chỉ tồn tại trên Kubernetes.
-- **External TLS identity và client auth** được kiểm tra đúng hop.
-- **Direct IP/DoH/alternate DNS/IPv6/unmeshed path** không bypass khi chính sách yêu cầu.
-- NAT/public source IP giữ đúng danh sách partner allowlist trong cả tình huống failover.
-- Application workflows giữ **SLO**, gRPC/streaming/long requests hoạt động đúng.
-- Logs từ mesh/gateway/firewall/partner đủ chứng minh **source identity → policy → destination → outcome**.
-- Có **rollback/incident response/owner** và policy drift monitoring.
+- Only **approved source identities** reach approved external destinations/protocols/ports.
+- The **actual gateway is traversed**, not merely declared in Kubernetes.
+- **External TLS identity and client auth** are validated at the proper hop.
+- **Direct IP/DoH/alternate DNS/IPv6/unmeshed paths** cannot bypass where forbidden.
+- NAT/public source IPs stay inside partner allowlists even through failover.
+- Application workflows meet **SLOs**, including gRPC/streaming/long requests.
+- Mesh/gateway/firewall/partner logs correlate **`source identity → policy → destination → outcome`**.
+- **Rollback, incident response, ownership, and policy drift monitoring** are active.
 
-## 27. Những nhầm lẫn thường gặp
+## 27. Common Misconceptions
 
-1. **“Triển khai egress gateway nghĩa toàn bộ outbound đều đi qua gateway.”** Phải kiểm chứng routing và chặn direct bypass.
-2. **“REGISTRY_ONLY là firewall chống exfiltration.”** Nó chỉ áp với những luồng qua proxy theo policy của mesh.
-3. **“ServiceEntry là allowlist có tính cưỡng chế ở kernel.”** Đây là khai báo service trong mesh registry.
-4. **“VirtualService match tức firewall đã thấy flow.”** Config có thể chưa được phân phối hoặc traffic không được intercept.
-5. **“Mesh mTLS bảo vệ tất cả data tới SaaS.”** mTLS nội bộ và external TLS là các hop khác nhau.
-6. **“TLS passthrough cho gateway đọc HTTP path.”** Gateway thường không giải mã được nội dung HTTP.
-7. **“Route theo SNI nghĩa external server được xác thực.”** SNI không phải server certificate verification.
-8. **“TLS origination dùng HTTPS nên không cần verify SAN/CA.”** Thiếu identity verification vẫn có rủi ro MITM.
-9. **“Partner cần mTLS thì có thể dùng mesh workload cert trực tiếp.”** External partner PKI có thể khác hoàn toàn.
-10. **“mTLS authenticated identity tự có quyền mọi destinations.”** Cần authorization theo source principal và scope.
-11. **“Source IP của gateway Pod chính là public IP đối tác thấy.”** Cloud NAT/SNAT và node path có thể đổi địa chỉ.
-12. **“Gateway HA có hai Pods là đủ.”** Còn NAT zones, DNS, partner allowlist, certs và routes.
-13. **“Một gateway có ServiceEntry cho mọi host là zero trust.”** Có thể biến gateway thành open proxy.
-14. **“DNS policy chặn được direct IP, DoH và IPv6.”** Cần enforcement ở network layer và kiểm thử.
-15. **“Istio AuthorizationPolicy luôn áp trên traffic chưa có mTLS.”** Source principals phụ thuộc identity được xác thực thật.
-16. **“NetworkPolicy selector cho gateway luôn hoạt động giống nhau trên mọi CNI.”** Service NAT, endpoint path và hostNetwork có giới hạn provider.
-17. **“Chặn mọi egress Pod trừ gateway là đủ.”** Có thể làm hỏng DNS, istiod/xDS/SDS, Kubernetes API hoặc internal dependencies.
-18. **“Sidecar injection label có nghĩa Pod chắc chắn đang được intercept.”** Cần kiểm tra runtime và proxy route.
-19. **“Ambient mesh dùng đúng mọi CRD và routing như sidecar.”** Hành vi có thể khác theo version/waypoint/ztunnel.
-20. **“Gateway API Gateway đồng nghĩa mandatory egress gateway.”** Phải xem controller implementation và path thực.
-21. **“Cloud NAT là firewall hiểu API.”** NAT chuyển địa chỉ; không xác thực HTTP business operations.
-22. **“Đối tác trả 403 nghĩa gateway AuthorizationPolicy chặn.”** Có thể là API partner auth; phải xác định hop tạo lỗi.
-23. **“Không thấy gateway log nghĩa Pod không có traffic.”** Có thể traffic bypass hoặc telemetry coverage khác.
-24. **“Tăng timeout sẽ chữa mọi 504.”** Có thể kéo dài in-flight requests và làm gateway quá tải.
-25. **“Retry tất cả POST sau timeout là an toàn.”** Cần idempotency và reconciliation.
-26. **“Một shared gateway phù hợp mọi tenants và secrets.”** Blast radius và credential custody có thể yêu cầu tách.
-27. **“Đã dùng egress gateway thì không cần Kubernetes RBAC/admission.”** Actor có quyền sửa policy có thể phá boundary.
-28. **“Một CLI proxy-config output là đủ chứng minh enforcement.”** Cần data-plane flow/deny/partner evidence.
-29. **“Nhìn certificate chain hợp lệ là đủ dù hostname sai.”** Cần kiểm tra đúng server identity theo FQDN/SAN.
-30. **“Bật TLS interception cho mọi external traffic luôn tăng bảo mật.”** Có thể tạo rủi ro xử lý plaintext, khóa và privacy/compliance.
+1. **"Deploying an egress gateway means all outbound traffic goes through it."** Verify routing and block direct bypasses.
+2. **"`REGISTRY_ONLY` is an anti-exfiltration firewall."** It governs only proxied flows per mesh policy.
+3. **"`ServiceEntry` is a kernel-enforced allowlist."** It is a service entry in the mesh registry.
+4. **"`VirtualService` matching means firewalls saw the flow."** Config may be unsynced or traffic unintercepted.
+5. **"Mesh mTLS protects all data out to SaaS."** Internal mTLS and external TLS are separate hops.
+6. **"TLS passthrough lets the gateway read HTTP paths."** The gateway generally cannot decrypt HTTP payloads.
+7. **"SNI routing means the external server is authenticated."** SNI is not server certificate validation.
+8. **"TLS origination uses HTTPS, so SAN/CA checks aren't needed."** Missing identity validation leaves MITM open.
+9. **"When partners need mTLS, reuse mesh workload certs directly."** External partner PKIs may be completely separate.
+10. **"An mTLS-authenticated identity can call all destinations."** Source-principal-to-destination authorization and scoping are needed.
+11. **"The gateway Pod's IP is the public IP partners see."** Cloud NAT/SNAT and node routing change addresses.
+12. **"Two gateway Pods suffice for HA."** NAT zones, DNS, partner allowlists, certs, and routes all matter.
+13. **"One gateway with `ServiceEntry` for all hosts is Zero Trust."** That turns the gateway into an open proxy.
+14. **"DNS policies block direct IPs, DoH, and IPv6."** Network-layer enforcement and testing are required.
+15. **"Istio `AuthorizationPolicy` always applies to non-mTLS traffic."** `source.principals` requires genuinely authenticated identity.
+16. **"Gateway NetworkPolicy selectors work identically on every CNI."** Service NAT, endpoint paths, and `hostNetwork` have provider nuances.
+17. **"Blocking all Pod egress except the gateway is enough."** Can break DNS, `istiod`/xDS/SDS, Kubernetes API, or internal dependencies.
+18. **"Sidecar injection labels prove Pods are intercepted."** Verify runtime containers and proxy routes.
+19. **"Ambient mesh uses every sidecar CRD and route identically."** Behaviors differ across versions/waypoints/ztunnels.
+20. **"Gateway API `Gateway` means mandatory egress gateway."** Inspect controller implementation and live paths.
+21. **"Cloud NAT is an API-aware firewall."** NAT translates addresses; it does not authorize HTTP business calls.
+22. **"Partner returning 403 means gateway `AuthorizationPolicy` blocked it."** May be partner API auth; pinpoint the failing hop.
+23. **"No gateway logs means the Pod sent no traffic."** Traffic may have bypassed or telemetry coverage may differ.
+24. **"Increasing timeouts fixes all 504s."** Can prolong in-flight requests and overload the gateway.
+25. **"Retrying all POSTs after timeout is safe."** Idempotency and reconciliation are required.
+26. **"One shared gateway suits all tenants and secrets."** Blast radius and key custody may mandate separation.
+27. **"With an egress gateway, Kubernetes RBAC/admission isn't needed."** Actors able to edit policies can break the boundary.
+28. **"One `proxy-config` CLI output proves enforcement."** Data-plane flow/deny/partner evidence is required.
+29. **"A valid certificate chain suffices even if hostname mismatches."** Exact server identity must match FQDN/SAN.
+30. **"Enabling TLS interception on all external traffic always boosts security."** Creates plaintext handling, key custody, and privacy/compliance risks.
 
-## 28. Bài tập vận dụng
+## 28. Practice Exercises
 
-### Bài 1 — Gateway có thật là outbound boundary?
+### Exercise 1 — Is the gateway truly an outbound boundary?
 
-Cluster có Istio ServiceEntry cho API đối tác, VirtualService định tuyến qua egress gateway, nhưng Pods vẫn có default route tới Cloud NAT không có deny policy. Có thể kết luận “mọi outbound bắt buộc qua gateway” không?
+A cluster has an Istio `ServiceEntry` for a partner API and a `VirtualService` routing via the egress gateway, yet Pods still have a default route to Cloud NAT with no deny policy. Can you conclude "all outbound traffic is forced through the gateway"?
 
-**Gợi ý:** không. Cần network enforcement chặn direct egress và negative tests từ **unmeshed Pod, direct IP, alternate DNS, IPv6** theo threat model.
+**Hint:** no. Network enforcement blocking direct egress is needed alongside negative tests from **unmeshed Pods, direct IPs, alternate DNS, and IPv6** per threat model.
 
-### Bài 2 — mTLS đã bảo vệ external TLS chưa?
+### Exercise 2 — Does mTLS protect external TLS?
 
-Workload mTLS với egress gateway thành công nhưng gateway gọi HTTP plaintext tới partner qua mạng ngoài. Có thể coi “mTLS end-to-end” không?
+Workload-to-egress-gateway mTLS succeeds, yet the gateway calls plaintext HTTP to the partner over an external network. Can this be called "end-to-end mTLS"?
 
-**Gợi ý:** không. Mesh mTLS bảo vệ một hop; phải thêm external TLS hoặc một transport bảo vệ tương ứng, xác minh danh tính partner và tránh plaintext trên đoạn không tin cậy.
+**Hint:** no. Mesh mTLS protects one hop; add external TLS or equivalent transport protection, verify partner identity, and avoid plaintext on untrusted segments.
 
-### Bài 3 — Passthrough có kiểm tra HTTP path được không?
+### Exercise 3 — Can passthrough inspect HTTP paths?
 
-Gateway route HTTPS traffic theo SNI nhưng security team muốn chỉ cho **GET /v1/invoices** và chặn **POST /v1/admin**. Với TLS passthrough, gateway có đủ thông tin không?
+The gateway routes HTTPS by SNI, yet security wants to permit only **`GET /v1/invoices`** and block **`POST /v1/admin`**. Under TLS passthrough, does the gateway have enough visibility?
 
-**Gợi ý:** thường không. Cần application/partner-side authorization hoặc thiết kế L7 termination/re-encryption có phê duyệt để kiểm tra HTTP method/path; đồng thời lưu ý dữ liệu plaintext/PKI.
+**Hint:** generally no. Either application/partner-side authorization is required, or approved L7 termination/re-encryption to inspect HTTP methods/paths—accounting for plaintext/PKI trade-offs.
 
-### Bài 4 — Source principal và điểm thực thi
+### Exercise 4 — Source principal and enforcement points
 
-Một AuthorizationPolicy có allowlist source principal **payments/invoice**, nhưng gateway nhận TCP traffic không có mTLS peer identity. Có nên dựa vào header “x-user: payments/invoice” tự gửi không?
+An `AuthorizationPolicy` allowlists source principal **`payments/invoice`**, yet the gateway receives TCP traffic lacking mTLS peer identity. Should it rely on a self-supplied header `"x-user: payments/invoice"`?
 
-**Gợi ý:** không. Cần xác minh mTLS peer identity từ mesh, source policy và trust domain; header client tự khai không phải chứng cứ identity đáng tin.
+**Hint:** no. Verify mesh mTLS peer identity, source policies, and trust domains; client-supplied headers are never trusted identity proof.
 
-### Bài 5 — NAT public IP không ổn định
+### Exercise 5 — Unstable public NAT IP
 
-Gateway có hai replicas ở hai zones. Khi failover, partner chỉ chấp nhận IP A và từ chối IP B. Biện pháp đúng ở lớp nào?
+The gateway runs two replicas across two zones. During failover, the partner accepts IP A yet rejects IP B. Which layer holds the proper fix?
 
-**Gợi ý:** kiểm tra cloud NAT/routes, fixed public IP inventory và partner allowlist cho mọi HA paths; không nới AuthorizationPolicy mesh khi lỗi nằm ở external source IP.
+**Hint:** inspect cloud NAT/routes, fixed public IP inventories, and partner allowlists across all HA paths; never relax mesh `AuthorizationPolicy` for an external source IP issue.
 
-### Bài 6 — HTTPS external nhưng cert không verify
+### Exercise 6 — External HTTPS without cert verification
 
-Gateway TLS origination dùng certificate validation bị bỏ qua để “giải quyết lỗi DNS”. Điều gì còn thiếu?
+Gateway TLS origination skips certificate validation to "work around DNS errors." What is missing?
 
-**Gợi ý:** xác minh CA chain và SAN đúng hostname, SNI và resolver; kết nối được mã hóa nhưng chưa chắc đến đúng peer được tin cậy.
+**Hint:** CA chain and SAN hostname verification, SNI, and resolver checks; traffic is encrypted yet may connect to an untrusted peer.
 
-### Bài 7 — Partner chậm làm gateway bão hòa
+### Exercise 7 — Slow partner saturates gateway
 
-Partner API chậm từ 200 ms lên 3 giây, traffic logic vẫn 500 requests/s, clients và proxy đều retry. Vì sao số in-flight tăng và phải kiểm soát gì?
+Partner API latency jumps from 200 ms to 3 seconds, logical traffic holds at 500 req/s, and clients plus proxies retry. Why does concurrency surge and what controls are needed?
 
-**Gợi ý:** theo Little's Law, latency dài hơn làm tăng concurrency khi throughput giữ; retries khuếch đại tải. Cần retry budget, bounded queues, circuit breaker, deadlines, partner quota và capacity testing.
+**Hint:** by Little's Law, higher latency increases concurrency at fixed throughput; retries amplify load. Apply retry budgets, bounded queues, circuit breakers, deadlines, partner quotas, and capacity tests.
 
-### Bài 8 — NetworkPolicy có chặn hoàn toàn outbound không?
+### Exercise 8 — Did NetworkPolicy block all outbound unintentionally?
 
-Một NetworkPolicy chỉ cho Pods gọi gateway TCP 15443 và DNS UDP/TCP 53. Sau rollout, một số workloads không nhận được cert từ istiod và không khởi động thành công. Lỗi thiết kế nào có thể xảy ra?
+A NetworkPolicy allows Pods to call only gateway TCP 15443 and DNS UDP/TCP 53. Post-rollout, some workloads fail to obtain certs from `istiod` and fail startup. What design mistake occurred?
 
-**Gợi ý:** chưa kiểm kê control-plane/xDS/SDS/CA/internal dependencies, selector và Service NAT behavior. Phải bổ sung ngoại lệ hẹp, kiểm thử positive trước khi enforce, không mở tất cả egress.
+**Hint:** control-plane/xDS/SDS/CA/internal dependencies, selectors, and Service NAT behavior were not inventoried. Add narrow exceptions and test positives before enforcement rather than opening all egress.
 
-### Bài 9 — Shared gateway giữa tenants
+### Exercise 9 — Shared gateway across tenants
 
-Payments và Analytics dùng cùng egress gateway. Gateway có route đến cả payment partner và reporting SaaS, và mọi mesh identity đều được phép vào gateway. Cách nào ngăn Analytics gọi payment partner?
+`Payments` and `Analytics` share one egress gateway. The gateway routes to both the payment partner and reporting SaaS, and any mesh identity can enter the gateway. How do you stop `Analytics` from calling the payment partner?
 
-**Gợi ý:** gắn **source principal → permitted destination/protocol/credential** vào policy thực thi hoặc tách gateways khi cần; dùng independent partner credentials và kiểm thử unauthorized source.
+**Hint:** bind **`source principal → permitted destination/protocol/credential`** at enforcement points or split gateways if needed; isolate partner credentials and test unauthorized sources.
 
-### Bài 10 — Thiết kế threat → control → evidence
+### Exercise 10 — Designing threat → control → evidence
 
-Cho kiến trúc **Kubernetes + Istio + WAF/Ingress + Service A + Service B + egress gateway + Cloud NAT/Firewall + partner API**. Hãy lập ma trận:
+For **`Kubernetes + Istio + WAF/Ingress + Service A + Service B + egress gateway + Cloud NAT/Firewall + partner API`**, build a matrix answering:
 
-1. Workloads nào thực sự được quyền outbound? Theo **ServiceAccount/identity** nào?
-2. Đích nào được allow theo **hostname, IP/port, protocol** và business purpose?
-3. Mesh mTLS được thực hiện giữa những hop nào, **external TLS** ai là client?
-4. Nếu dùng TLS passthrough, đâu là những **L7 policies không thể thực thi** tại gateway?
-5. **Kubernetes NetworkPolicy/CNI, host và cloud firewall** ngăn direct bypass như thế nào?
-6. Những Pod **không inject, hostNetwork, IPv6, DoH, direct IP** nào cần negative tests?
-7. **Gateway scale/failover/NAT IP/partner allowlist** đáp ứng SLO ra sao?
-8. Làm thế nào correlate **workload principal, gateway log, cloud NAT flow và partner transaction ID** mà không lộ Secrets?
+1. Which workloads truly need outbound access, and under which **ServiceAccount/identity**?
+2. Which targets are allowed by **hostname, IP/port, protocol**, and business purpose?
+3. Across which hops does mesh mTLS run, and who acts as client for **external TLS**?
+4. Under TLS passthrough, which **L7 policies cannot be enforced** at the gateway?
+5. How do **Kubernetes NetworkPolicy/CNI, host, and cloud firewalls** prevent direct bypass?
+6. Which **uninjected Pods, `hostNetwork`, IPv6, DoH, and direct IPs** need negative tests?
+7. How do **gateway scale/failover/NAT IPs/partner allowlists** meet SLOs?
+8. How do you correlate **workload principal, gateway logs, cloud NAT flows, and partner transaction IDs** without leaking Secrets?
 
-**Gợi ý:** bắt đầu từ **trust boundary + flow matrix**, ghi rõ điểm thực thi thật, rồi thiết kế **positive/negative tests** cho cả đường chính và đường bypass.
+**Hint:** start from **trust boundaries + flow matrix**, mark actual enforcement points, then design **positive/negative tests** covering both primary and bypass paths.
 
-## 29. Runbook ứng phó sự cố outbound boundary
+## 29. Outbound Boundary Incident Response Runbook
 
-Khi phát hiện lưu lượng đi vòng egress gateway, identity bị lạm dụng, partner credential bị lộ hoặc gateway bị chiếm quyền, cần **xác định đường đi thực và phạm vi tác động trước khi sửa policy**. Không mặc định xóa Gateway/ServiceEntry hoặc tắt toàn mesh, vì hành động đó có thể làm gián đoạn thanh toán, hệ thống nhận dữ liệu và các dependencies sống còn.
+When detecting traffic bypassing the egress gateway, abused identities, leaked partner credentials, or a compromised gateway, **establish the real path and blast radius before editing policies**. Never reflexively delete the Gateway/`ServiceEntry` or turn off the whole mesh, which can break payments, data ingestion, and critical dependencies.
 
-### Giai đoạn 1 — Xác nhận sự kiện và thu evidence
+### Phase 1 — Confirm the event and collect evidence
 
-1. Ghi **timestamp UTC, cluster/namespace/Pod/ServiceAccount, external destination, protocol/port, source node/zone**.
-2. Thu **mesh proxy/gateway route, AuthorizationPolicy decision, observed source principal và mTLS peer identity** nếu có.
-3. Đối chiếu **host/CNI/NetworkPolicy logs, cloud NAT/firewall flows, partner logs** để xác định traffic qua gateway hay direct.
-4. Kiểm tra **Kubernetes/cloud IAM audit** xem ai đổi ServiceEntry, VirtualService, DestinationRule, gateway Deployment, NetworkPolicy, sidecar injection hoặc VPC route.
-5. Xác định **credential/Secret/client cert/token** đã được sử dụng hoặc có nguy cơ bị sao chép.
-6. Bảo quản những request IDs, transaction IDs và network session IDs cần thiết; **không ghi raw secrets vào incident ticket**.
+1. Record **UTC timestamp, cluster/namespace/Pod/ServiceAccount, external destination, protocol/port, source node/zone**.
+2. Collect **mesh proxy/gateway routes, `AuthorizationPolicy` decisions, observed source principals, and mTLS peer identities** if available.
+3. Correlate **host/CNI/NetworkPolicy logs, cloud NAT/firewall flows, and partner logs** to determine whether traffic used the gateway or went direct.
+4. Check **Kubernetes/cloud IAM audits** to see who altered `ServiceEntry`, `VirtualService`, `DestinationRule`, gateway Deployments, NetworkPolicy, sidecar injection, or VPC routes.
+5. Identify **credentials/Secrets/client certs/tokens** used or potentially copied.
+6. Preserve necessary request IDs, transaction IDs, and network session IDs; **never paste raw secrets into incident tickets**.
 
-### Giai đoạn 2 — Containment theo loại sự cố
+### Phase 2 — Containment by incident type
 
-| Loại sự cố | Containment ưu tiên | Sai lầm cần tránh |
+| Incident type | Priority containment | Mistakes to avoid |
 | --- | --- | --- |
-| **Pod bypass gateway** | Áp/khôi phục CNI/host/cloud direct-egress deny có scope, kiểm tra mesh enrollment | Chỉ thêm ServiceEntry rồi nghĩ đã chặn bypass |
-| **Untrusted principal dùng gateway** | Thu hẹp inbound identity allowlist, kiểm tra trust domain và mTLS | Mở gateway cho mọi principal để application chạy |
-| **Partner credential bị lộ** | Revoke/rotate partner token/cert, thu hẹp permissions, điều tra downstream operations | Chỉ đổi gateway route nhưng giữ credential bị lộ |
-| **TLS peer verification bị tắt** | Khôi phục CA/SAN checks, dừng route không đáng tin theo risk decision | Giữ insecure mode lâu dài vì “TLS đã mã hóa” |
-| **Gateway thành open proxy** | Hạn chế destination allowlist và gateway network egress | Chỉ chặn một IP khi nhiều alternate DNS/CDN/IPv6 paths |
-| **Gateway overload/partner outage** | Retry budget, concurrency/queue caps, HA/failover theo SLO | Bật direct Internet fallback hoặc tăng mọi timeout vô hạn |
-| **NAT IP drift** | Khôi phục approved egress path, xác minh partner allowlist từng zone | Nới RBAC/mTLS policy vì partner reject source IP |
-| **Policy change trái quyền** | Giới hạn IAM/RBAC CI credentials, khôi phục cấu hình được phê duyệt | Xóa audit hoặc config trước khi thu đủ evidence |
+| **Pod bypasses gateway** | Apply/restore scoped CNI/host/cloud direct-egress denies; check mesh enrollment | Adding only `ServiceEntry` thinking bypass stopped |
+| **Untrusted principal uses gateway** | Tighten inbound identity allowlist; verify trust domain and mTLS | Opening gateway to all principals to keep apps running |
+| **Partner credential leaked** | Revoke/rotate partner tokens/certs, tighten permissions, audit downstream ops | Changing gateway route while keeping leaked credentials |
+| **TLS peer verification disabled** | Restore CA/SAN checks; halt untrusted routes per risk decision | Leaving insecure mode on because "TLS encrypts" |
+| **Gateway acting as open proxy** | Restrict destination allowlists and gateway network egress | Blocking one IP while alternate DNS/CDN/IPv6 paths stay open |
+| **Gateway overload/partner outage** | Retry budgets, concurrency/queue caps, HA/failover per SLO | Enabling direct Internet fallback or infinite timeouts |
+| **NAT IP drift** | Restore approved egress path; verify partner allowlists per zone | Loosening mesh RBAC/mTLS when partner rejects source IP |
+| **Unauthorized policy change** | Restrict CI IAM/RBAC credentials; restore approved configs | Deleting audit trails or configs before gathering evidence |
 
-### Giai đoạn 3 — Xác định phạm vi và khôi phục
+### Phase 3 — Scope assessment and recovery
 
-1. Dựng **timeline route/identity/credential/policy changes** và thời gian policy đã yếu.
-2. Phân tách **potential exposure, observed network connections và confirmed data access/exfiltration** theo bằng chứng.
-3. Xác minh các **routes khác/secondary gateways/other clusters/IPv6/DoH/hostNetwork/privileged workloads** không còn tạo bypass.
-4. Nếu Secrets bị lộ, xét **credential rotation ở external partner và downstream systems**, không chỉ restart Pod.
-5. Restore **approved configurations** qua IaC/GitOps, kiểm thử mTLS identity và đúng TLS peer verification.
-6. Chạy **positive tests** cho business operations, **negative tests** cho unauthorized principal/destination và **failover tests** trong scope được phép.
-7. Giám sát **gateway policy rejects, direct-egress denies, partner transaction logs, API error rates và NAT IP** sau sửa.
+1. Build a **timeline of route/identity/credential/policy changes** and the window of weakened policy.
+2. Separate **potential exposure, observed network connections, and confirmed data access/exfiltration** with evidence.
+3. Verify **alternate routes/secondary gateways/other clusters/IPv6/DoH/`hostNetwork`/privileged workloads** create no remaining bypasses.
+4. If Secrets leaked, plan **credential rotation at external partners and downstream systems**, not merely Pod restarts.
+5. Restore **approved configurations** via IaC/GitOps, testing mTLS identities and exact TLS peer verification.
+6. Run **positive tests** for business operations, **negative tests** for unauthorized principals/destinations, and **failover tests** within approved scope.
+7. Monitor **gateway policy rejects, direct-egress denies, partner transaction logs, API error rates, and NAT IPs** afterward.
 
-### Giai đoạn 4 — Bàn giao và phòng ngừa tái diễn
+### Phase 4 — Handoff and recurrence prevention
 
-Một báo cáo sự cố nên ghi:
+An incident report should capture:
 
 ~~~text
 Case ID, severity, time window (UTC):
@@ -1607,38 +1607,38 @@ Positive/negative tests and residual risks:
 Owners, expiry of temporary exceptions, follow-up deadlines:
 ~~~
 
-**Điều kiện kết thúc:** outbound flows hợp lệ đã phục hồi theo SLO, không còn đường bypass ngoài policy, credentials bị lộ đã được xử lý theo phạm vi, audit đủ phục vụ điều tra và mọi exception tạm thời đều có owner/thời hạn.
+**Closure criteria:** valid outbound flows restored within SLO, zero out-of-policy bypass paths remaining, compromised credentials handled per scope, audits intact for investigation, and every temporary exception carries an owner and expiration date.
 
-## 30. Checklist triển khai dành cho Network, Platform và Security
+## 30. Implementation Checklist for Network, Platform, and Security
 
-| Câu hỏi | Evidence cần có |
+| Question | Required evidence |
 | --- | --- |
-| Egress gateway được chọn có đúng implementation/mode/version? | Mesh inventory, gateway Deployment/Pod, Istio/Gateway API capability |
-| Source workloads thuộc identity và trust domain nào? | Namespace/SA/mesh cert inventory và access review |
-| Có route rõ từng hostname/port/protocol ra gateway? | Effective sidecar/ztunnel/waypoint/gateway config |
-| Đã phân biệt mTLS mesh và external TLS/mTLS? | Hop-by-hop TLS diagram và certificate tests |
-| Bên nào thực hiện external server CA/SAN validation? | TLS mode config, negative wrong-CA/SAN tests |
-| ServiceEntry có bị hiểu sai thành enforcement firewall? | Routing/network policy design review |
-| Gateway inbound chỉ cho principals được phê duyệt? | AuthorizationPolicy và authn/mTLS logs |
-| Gateway có chỉ được gọi destinations được duyệt không? | Egress route policy, network firewall, negative tests |
-| Pod unmeshed/hostNetwork/privileged có bypass không? | Admission inventory, CNI/host negative tests |
-| DNS, DoH, direct IP và IPv6 có đường ngoài policy không? | Resolver/firewall audit, IPv4/IPv6 test evidence |
-| Workload Pod cần DNS/xDS/SDS/CA/API/metrics nào? | Dependency inventory và positive bootstrap tests |
-| Kubernetes CNI có thực thi NetworkPolicy trên đường mong đợi? | CNI capability matrix và flow/deny logs |
-| Gateway/nodes đi qua approved egress firewall/NAT? | Effective routes, NAT flow logs, public IP evidence |
-| Public NAT IP có ổn định qua zone/failover? | Partner allowlist và failover report |
-| TLS client credentials/API tokens được tách theo partner/tenant? | Secret custody, scopes, rotation audit |
-| HTTP/gRPC/streaming deadlines và retries phù hợp? | Latency/error/retry budget tests |
-| Gateway HA, capacity, conntrack/SNAT ports đã sizing? | Load test, FD/CPU/RAM, NAT and partner SLO evidence |
-| Gateway failure có direct fail-open ngoài ý định không? | Fault injection trong staging và negative tests |
-| Logs có source identity, route, policy decision và partner outcome? | Sanitized audit sample và trace correlation |
-| RBAC/GitOps có ngăn sửa policy ngoài phê duyệt? | RBAC checks, PR approval và IaC guardrails |
-| Mỗi exception có owner, expiry, review và rollback? | Change record, residual risk, monitoring |
+| Does the chosen egress gateway match implementation/mode/version? | Mesh inventory, gateway Deployment/Pod, Istio/Gateway API capability |
+| Which identities and trust domains own source workloads? | Namespace/SA/mesh cert inventory and access reviews |
+| Are hostnames/ports/protocols explicitly routed to the gateway? | Effective sidecar/ztunnel/waypoint/gateway config |
+| Are mesh mTLS and external TLS/mTLS separated? | Hop-by-hop TLS diagram and certificate tests |
+| Who performs external server CA/SAN validation? | TLS mode config, negative wrong-CA/SAN tests |
+| Is `ServiceEntry` mistaken for a firewall? | Routing/network policy design review |
+| Does gateway inbound accept only approved principals? | `AuthorizationPolicy` and authN/mTLS logs |
+| Can the gateway call only approved destinations? | Egress route policies, network firewalls, negative tests |
+| Can unmeshed/`hostNetwork`/privileged Pods bypass? | Admission inventory, CNI/host negative tests |
+| Are DNS, DoH, direct IPs, and IPv6 covered by policy? | Resolver/firewall audits, IPv4/IPv6 test evidence |
+| Are DNS/xDS/SDS/CA/API/metrics needs of workload Pods accounted for? | Dependency inventory and positive bootstrap tests |
+| Does Kubernetes CNI enforce NetworkPolicy on expected paths? | CNI capability matrix and flow/deny logs |
+| Do gateways/nodes egress via approved firewalls/NAT? | Effective routes, NAT flow logs, public IP evidence |
+| Are public NAT IPs stable across zones/failovers? | Partner allowlists and failover reports |
+| Are TLS client credentials/API tokens isolated per partner/tenant? | Secret custody, scopes, rotation audits |
+| Are HTTP/gRPC/streaming deadlines and retries suitable? | Latency/error/retry budget tests |
+| Are gateway HA, capacity, and conntrack/SNAT ports sized? | Load tests, FD/CPU/RAM, NAT and partner SLO evidence |
+| Does gateway failure prevent unintended direct fail-open? | Staging fault injection and negative tests |
+| Do logs capture source identity, route, policy decision, and partner outcome? | Sanitized audit samples and trace correlation |
+| Do RBAC/GitOps block unapproved policy edits? | RBAC checks, PR approvals, IaC guardrails |
+| Does every exception carry owner, expiry, review, and rollback? | Change records, residual risk, monitoring |
 
-## 31. Tổng kết
+## 31. Summary
 
-**Egress gateway và outbound boundary** là cách định hình và kiểm soát lưu lượng từ workloads trong service mesh tới mạng/dịch vụ ngoài miền tin cậy. Một gateway đúng chức năng giúp tập trung **workload identity authorization, routing, TLS handling, logging, quotas và external network egress**. Tuy nhiên, **gateway có mặt không có nghĩa gateway là đường bắt buộc**: workloads thiếu proxy, hostNetwork/privileged, IP direct, DNS khác hoặc IPv6 có thể tạo đường bypass nếu CNI/host/cloud firewall chưa thực thi chính sách độc lập.
+**Egress gateways and outbound boundaries** shape and control traffic leaving workloads in a service mesh toward networks/services outside the trust domain. A well-built gateway centralizes **workload identity authorization, routing, TLS handling, logging, quotas, and external network egress**. However, **a gateway existing does not make it mandatory**: unproxied workloads, `hostNetwork`/privileged Pods, direct IPs, alternate DNS, or IPv6 create bypasses unless CNI/host/cloud firewalls enforce independent policies.
 
-Trong mesh mTLS cần tách rõ **hai tầng trust**: mesh **mTLS giữa workloads/proxies và egress gateway**, rồi **TLS/mTLS tới external partner**. **TLS passthrough** bảo vệ end-to-end TLS theo client nhưng không cung cấp HTTP contents cho gateway; **TLS origination** đặt trách nhiệm xác minh external certificate, hostname và client credentials lên gateway. **SNI, DNS, ServiceEntry hay REGISTRY_ONLY** đều không thay cho **peer identity verification và network-layer enforcement**.
+In mesh mTLS, separate **two trust layers**: mesh **mTLS between workloads/proxies and the egress gateway**, followed by **TLS/mTLS to external partners**. **TLS passthrough** preserves client-owned end-to-end TLS while hiding HTTP content from the gateway; **TLS origination** places external cert, hostname, and client-credential validation onto the gateway. **SNI, DNS, `ServiceEntry`, and `REGISTRY_ONLY` never replace peer identity verification and network-layer enforcement.**
 
-Trong hệ thống **SECURITY_NETWORK_SECURITY**, một outbound boundary đáng tin cậy phải chứng minh được bằng **effective proxy config, workload identity/mTLS, Kubernetes/CNI/host/cloud firewall, NAT logs, TLS validation, partner audit và positive/negative tests** rằng **chỉ workloads được phép gọi đúng external destinations theo đúng đường**, **mọi direct/bypass path nằm ngoài policy bị chặn**, và **gateway vẫn có HA, capacity, rollback, credential rotation và telemetry đủ để xử lý khi đối tác hoặc mesh gặp sự cố**.
+In **SECURITY_NETWORK_SECURITY**, a trustworthy outbound boundary must prove—via **effective proxy configs, workload identity/mTLS, Kubernetes/CNI/host/cloud firewalls, NAT logs, TLS validation, partner audits, and positive/negative tests**—that **only authorized workloads call exact approved external targets along the intended path**, **direct/bypass paths outside policy are blocked**, and **gateways retain HA, capacity, rollbacks, credential rotation, and telemetry to handle partner or mesh failures**.

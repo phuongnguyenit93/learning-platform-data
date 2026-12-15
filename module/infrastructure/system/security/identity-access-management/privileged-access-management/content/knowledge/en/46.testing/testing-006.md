@@ -1,430 +1,430 @@
-# Test session termination
+# Testing Session Termination
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), **session termination** là việc kết thúc một phiên truy cập để phiên đó không còn thực hiện được thao tác đặc quyền trong phạm vi đã cam kết. Nguyên nhân có thể là quản trị viên chủ động ngắt phiên, yêu cầu của đội ứng phó sự cố, hết thời gian cho phép, vi phạm chính sách hoặc thu hồi quyền.
+In a Privileged Access Management (PAM) system, **session termination** is ending an access session so that it can no longer execute privileged operations within the committed scope. Causes may include proactive termination by an administrator, an incident response request, timeout expiration, policy violation, or permission revocation.
 
-Kiểm thử session termination phải trả lời được một câu hỏi cụ thể: **sau khi có yêu cầu kết thúc, người dùng còn làm được gì, trên tài nguyên nào, trong bao lâu?** Việc giao diện hiển thị “Terminated” chỉ là một tín hiệu. Kết luận cần dựa vào hành vi thực tế tại điểm thực thi quyền và bằng chứng có thể đối chiếu.
+Session termination testing must answer a specific question: **after a termination request, what can the user still do, on which resources, and for how long?** The UI displaying "Terminated" is only one signal. Conclusions must rely on actual behavior at the enforcement point and cross-verifiable evidence.
 
-Bài học thuộc chương Testing của module kiểm soát quyền truy cập đặc biệt đối với tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Trọng tâm là thiết kế phép thử cho các phiên PAM, gắn với least privilege, JIT/JEA, vault, credential và lưu bằng chứng phục vụ kiểm toán, ứng phó sự cố.
+This lesson belongs to the Testing chapter of the privileged access control module for administrative accounts, service accounts, and sensitive infrastructure. The focus is designing tests for PAM sessions connected to least privilege, JIT/JEA, vaults, credentials, and retaining evidence for auditing and incident response.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt kết thúc phiên với đăng xuất, khóa tài khoản, thu hồi quyền và luân chuyển credential.
-- Xác định đúng các thành phần phải thực thi lệnh ngắt phiên.
-- Thiết kế ca kiểm thử chức năng, phân quyền, thời gian, lỗi mạng và tình huống đồng thời.
-- Chứng minh phiên cũ bị vô hiệu hóa bằng thao tác kiểm chứng an toàn.
-- Đánh giá phần việc đang chạy tại hệ thống đích, khả năng kết nối lại và các phiên liên quan.
-- Lập báo cáo có mốc thời gian, kết quả quan sát và giới hạn phạm vi rõ ràng.
+- Distinguish session termination from logout, account lockout, permission revocation, and credential rotation.
+- Accurately identify the components responsible for enforcing session termination.
+- Design functional, authorization, timing, network failure, and concurrency test cases.
+- Prove an old session is disabled using safe verification operations.
+- Assess in-flight work on target systems, reconnection capability, and related sessions.
+- Produce reports with clear timestamps, observed outcomes, and scope limitations.
 
-## 2. “Kết thúc phiên” cần được định nghĩa ở đâu?
+## 2. Where Must "Session Termination" Be Defined?
 
-Một phiên PAM thường đi qua nhiều lớp:
-
-```text
-Người dùng
-   |
-   v
-Cổng truy cập / client
-   |
-   v
-Bộ điều khiển PAM -- quyết định chính sách / yêu cầu terminate
-   |
-   v
-Proxy hoặc gateway -- kênh truyền và điểm chặn phiên
-   |
-   v
-Tài nguyên đích -- SSH, RDP, database, thiết bị mạng, ứng dụng
-   |
-   +--> shell, tiến trình, giao dịch hoặc tác vụ đã được khởi chạy
-
-Bằng chứng có thể xuất hiện tại từng lớp và tại hệ thống thu thập log.
-```
-
-Đóng cửa sổ trình duyệt chỉ tác động đến phía người dùng. Cắt một kết nối TCP có thể làm gián đoạn kênh truyền nhưng không bảo đảm mọi tiến trình ở đích đã dừng. Thu hồi JIT có thể ngăn cấp phiên mới mà chưa tác động tới phiên được cấp trước đó. Vì vậy, trước khi viết test, phải mô tả hợp đồng thực thi của loại phiên đang xét.
-
-Ví dụ, một hợp đồng cho phiên SSH qua proxy có thể là:
-
-> Sau khi yêu cầu ngắt được chấp nhận, proxy ngừng chuyển dữ liệu tương tác của đúng phiên trong thời hạn đã quy định; đích đóng phiên đăng nhập tương ứng nếu đó là khả năng được triển khai. Tác vụ nền được xử lý theo chính sách riêng, không suy diễn từ trạng thái trên cổng PAM.
-
-Đối với RDP, cần nêu rõ hành động là **disconnect** hay **logoff**. Disconnect có thể để lại desktop và ứng dụng đang chạy. Logoff nhằm kết thúc phiên đăng nhập, nhưng vẫn cần kiểm tra kết quả ở đích. Không dùng hai thuật ngữ này thay thế cho nhau trong tiêu chí chấp nhận.
-
-### 2.1. Các trạng thái không tương đương
-
-| Hành động hoặc tín hiệu | Có thể chứng minh | Chưa đủ để chứng minh |
-|---|---|---|
-| Người dùng đóng client | Client tại thời điểm đó không còn mở | Phiên phía server đã kết thúc |
-| PAM nhận yêu cầu terminate | Yêu cầu đã đi vào luồng xử lý | Điểm thực thi đã áp dụng |
-| Proxy đóng kênh | Kênh được quan sát đã bị ngắt | Tiến trình nền hoặc kênh độc lập đã dừng |
-| Tài khoản bị khóa | Một cơ chế xác thực có thể từ chối đăng nhập mới | Mọi phiên đã xác thực trước đó bị hủy |
-| Thu hồi role/JIT | Quyền hoặc điều kiện cấp quyền đã đổi | Phiên/token cũ lập tức mất hiệu lực |
-| Đổi mật khẩu hoặc secret | Credential mới được thiết lập theo kết quả kiểm chứng | Credential đã cấp hoặc phiên cũ đều bị vô hiệu hóa |
-| Đích xác nhận kết thúc phiên đăng nhập | Phiên đăng nhập cụ thể không còn tại đích | Mọi tác vụ, token hay kết nối phát sinh từ phiên đều biến mất |
-
-Kết quả test cần dùng đúng phạm vi của bằng chứng. Nếu chỉ kiểm thử SSH qua proxy, không kết luận rằng mọi quyền của người dùng trên toàn bộ hạ tầng đã bị thu hồi.
-
-## 3. Xây dựng hợp đồng chấp nhận trước khi chạy
-
-Một ca kiểm thử hữu ích cần ghi rõ **trigger, đối tượng, hành vi mong đợi, thời hạn và bằng chứng**. Không lấy trạng thái giao diện làm tiêu chí duy nhất.
-
-Ví dụ minh họa dưới đây sử dụng các con số do nhóm kiểm thử giả định cho phòng lab, không phải tiêu chuẩn chung cho mọi sản phẩm PAM:
-
-| Thuộc tính | Hợp đồng minh họa |
-|---|---|
-| Đối tượng | Một phiên SSH qua gateway, xác định bằng session ID và phiên ở đích |
-| Trigger | Người vận hành được cấp quyền ngắt chủ động |
-| Phạm vi | Chỉ phiên được chọn; các phiên khác tiếp tục hoạt động |
-| Thời hạn chặn kênh | Không quá 5 giây tính từ khi hệ thống chấp nhận yêu cầu |
-| Sau thời điểm chặn | Không thực thi được marker đặc quyền mới qua phiên cũ |
-| Kết nối lại | Không phục hồi phiên cũ bằng reconnect hoặc resume |
-| Phiên mới | Tuân theo chính sách truy cập hiện tại; đánh giá riêng |
-| Tiến trình ở đích | Kiểm tra theo chính sách đã khai báo cho loại tiến trình |
-| Bằng chứng | Actor, reason, session ID, target, các mốc thời gian và kết quả thực thi |
-| Phiên không liên quan | Không bị ngắt hoặc thay đổi quyền ngoài phạm vi |
-
-Nếu yêu cầu nghiệp vụ đo từ lúc người vận hành bấm nút, phải bao gồm cả thời gian gửi yêu cầu và thời gian hệ thống tiếp nhận. Không tự đổi điểm bắt đầu sang lúc API phản hồi để làm kết quả tốt hơn.
-
-Trong môi trường phân tán, timeout của phía gọi không có nghĩa là thao tác đã thất bại. Yêu cầu có thể đã được xử lý dù phản hồi bị mất. Test cần có cách truy vấn kết quả theo session ID và request ID, thay vì gửi lại hàng loạt một cách không kiểm soát.
-
-## 4. Các mốc thời gian cần thu thập
-
-Có thể dùng các mốc sau:
-
-- **T0:** phía kiểm thử phát yêu cầu terminate.
-- **T1:** hệ thống tiếp nhận hoặc chấp nhận yêu cầu theo hợp đồng API.
-- **T2:** điểm thực thi áp dụng việc chặn hoặc đóng phiên.
-- **T3:** phép kiểm chứng xác nhận phiên cũ không còn thực hiện được thao tác.
-- **T4:** sự kiện hoàn tất xuất hiện tại nơi thu thập bằng chứng.
-
-Từ đó, phân biệt:
+A PAM session typically traverses multiple layers:
 
 ```text
-Độ trễ tiếp nhận         = T1 - T0
-Độ trễ thực thi          = T2 - T1
-Độ trễ xác nhận quan sát = T3 - T1
-Độ trễ tập hợp bằng chứng= T4 - T2
+User
+   |
+   v
+Access portal / client
+   |
+   v
+PAM controller -- policy decision / terminate request
+   |
+   v
+Proxy or gateway -- transport channel and session cutoff point
+   |
+   v
+Target resource -- SSH, RDP, database, network device, application
+   |
+   +--> shell, processes, transactions, or already-launched tasks
+
+Evidence may appear at each layer and at log collection systems.
 ```
 
-T2 không phải lúc nào cũng quan sát trực tiếp được. Khi chỉ có probe định kỳ, hãy báo một khoảng giới hạn thay vì gán T2 bằng thời điểm của một log đến muộn.
+Closing a browser window affects only the user side. Cutting a TCP connection may interrupt the transport channel without guaranteeing every process on the target stopped. Revoking JIT may prevent new sessions without affecting sessions issued earlier. Therefore, before writing tests, document the enforcement contract for the session type under test.
 
-Ví dụ: probe thành công lần cuối tại giây 2,0; probe đầu tiên bị từ chối tại giây 2,5; các probe sau đều bị từ chối. Kết quả quan sát cho biết sự chuyển đổi nằm trong khoảng đó, với điều kiện probe không bị lỗi vì nguyên nhân khác. Không khẳng định hệ thống ngắt chính xác ở giây 2,5.
+For example, a contract for an SSH session via proxy might state:
 
-Các nguyên tắc đo:
+> Once a termination request is accepted, the proxy stops forwarding interactive data for that exact session within the specified deadline; the target closes the corresponding login session if that capability is deployed. Background tasks are handled under a separate policy, not inferred from PAM portal status.
 
-1. Dùng đồng hồ đơn điệu để đo khoảng thời gian trong cùng tiến trình kiểm thử.
-2. Dùng timestamp UTC và định danh tương quan để nối sự kiện giữa các máy.
-3. Ghi nhận sai lệch đồng hồ nếu phải so sánh timestamp giữa các hệ thống.
-4. Phân biệt thời gian sự kiện xảy ra với thời gian collector nhận được log.
-5. Không lấy việc thiếu log trong vài giây đầu làm bằng chứng phiên vẫn hoạt động.
-6. Với bài kiểm thử có ngưỡng, chọn tần suất probe đủ nhỏ so với ngưỡng và ghi rõ độ phân giải.
+For RDP, explicitly clarify whether the action is **disconnect** or **logoff**. Disconnect can leave the desktop and running applications intact. Logoff aims to end the login session, yet target-side verification is still needed. Never use these two terms interchangeably in acceptance criteria.
 
-Nếu không chứng minh được điều kiện để đánh giá thời gian, kết quả nên là **INCONCLUSIVE** cho tiêu chí thời gian, không tự chuyển thành PASS.
+### 2.1. Non-Equivalent States
 
-## 5. Chuẩn bị phòng lab và dữ liệu kiểm thử
-
-### 5.1. Thành phần tối thiểu
-
-Chuẩn bị một môi trường được phép thử gồm:
-
-- Một tài khoản vận hành có quyền terminate đúng phạm vi.
-- Một tài khoản chỉ có quyền xem, dùng để thử từ chối thao tác.
-- Một người dùng mở phiên được kiểm thử.
-- Một tài khoản thử nghiệm khác để tạo phiên đối chứng.
-- Một hoặc hai tài nguyên đích chứa dữ liệu giả lập.
-- Kênh thu thập sự kiện PAM, gateway và log ở đích.
-- Khả năng xác định phiên ở đích bằng thông tin có căn cứ, không chỉ bằng tên đăng nhập.
-- Cơ chế phục hồi truy cập lab và thu hồi dữ liệu thử sau khi hoàn tất.
-
-Cần phân biệt người yêu cầu ngắt, người sở hữu phiên và danh tính dùng để đăng nhập đích. Ba vai trò có thể khác nhau, đặc biệt khi PAM kết nối đích bằng một tài khoản dùng chung có quản lý.
-
-### 5.2. Marker chứng minh khả năng thực thi
-
-Chọn một thao tác vô hại nhưng đủ chứng minh quyền thực thi trên tài nguyên thử nghiệm. Ví dụ: ghi một marker có nonce vào thư mục lab chỉ tài khoản thử nghiệm được phép ghi; hoặc thực hiện một câu truy vấn đọc trên bảng giả lập.
-
-Marker nên có các thuộc tính:
-
-- Chứa test run ID và số thứ tự để chống nhầm với kết quả cũ.
-- Không chứa mật khẩu, private key, token hoặc dữ liệu thật.
-- Có thể kiểm chứng độc lập ở đích.
-- Có tần suất thấp, được giới hạn thời gian và số lần thử.
-- Không thay đổi quyền, xóa dữ liệu hay gây ảnh hưởng dịch vụ.
-
-Nếu dùng marker đặc quyền, quyền đó chỉ được cấp trên tài nguyên lab tối thiểu. Một lệnh đọc thông tin công khai có thể chứng minh kênh vẫn hoạt động nhưng chưa chứng minh khả năng thực hiện thao tác đặc quyền; cần mô tả đúng điều được kiểm tra.
-
-### 5.3. Phân biệt dữ liệu đang đệm với thực thi mới
-
-Một terminal có thể còn hiển thị output sau khi kênh đã bị đóng do dữ liệu đệm. Ngược lại, client có thể trông như đã mất kết nối dù tác vụ ở đích vẫn chạy.
-
-Dùng nonce mới được tạo sau mốc cần đánh giá, rồi kiểm chứng dấu vết ở đích để phân biệt:
-
-- Output cũ được render muộn.
-- Lệnh đã gửi trước khi terminate nhưng hoàn tất sau đó.
-- Lệnh mới được tiếp nhận sau thời điểm cần chặn.
-- Tác vụ độc lập đã tồn tại từ trước.
-
-Không dùng ảnh chụp màn hình terminal đơn lẻ để kết luận về thứ tự thực thi.
-
-## 6. Ca kiểm thử cơ sở: chủ động ngắt đúng một phiên
-
-### 6.1. Điều kiện đầu vào
-
-Tạo hai phiên khác nhau, A và B, qua cùng một hệ thống PAM. A là phiên sẽ bị ngắt; B là phiên đối chứng. Tốt nhất, hai phiên có định danh đích rõ ràng và có thể phân biệt ngay cả khi cùng dùng một tài khoản kỹ thuật.
-
-Trước khi chạy, xác nhận:
-
-- A và B đang hoạt động và thực hiện được marker ban đầu.
-- Tài khoản vận hành có quyền ngắt A.
-- Bộ thu thập bằng chứng đang hoạt động.
-- Chưa có chính sách idle timeout hoặc expiry sắp tác động lên A/B trong cửa sổ thử.
-- Test không phụ thuộc một kết nối quản trị duy nhất có thể bị ngắt nhầm.
-
-### 6.2. Trình tự
-
-1. Ghi lại test run ID, session ID A/B, đích, loại giao thức và chính sách hiệu lực.
-2. Thực thi marker trước ngắt qua A và B; xác minh ở đích.
-3. Phát yêu cầu ngắt A, kèm lý do và request ID; ghi T0.
-4. Lưu phản hồi nhận được, phân biệt trạng thái accepted với completed; ghi T1 nếu có.
-5. Theo dõi trạng thái A tại PAM, tại gateway và tại đích theo khả năng quan sát đã khai báo.
-6. Dùng probe có giới hạn để kiểm tra phiên A trong cửa sổ thực thi cho phép.
-7. Sau hạn chót, thử thao tác mới qua phiên A; kết quả phải phù hợp hợp đồng.
-8. Thử reconnect/resume phiên A bằng chính cơ chế client được hỗ trợ.
-9. Xác nhận phiên B vẫn thực hiện được marker và không bị thay đổi ngoài phạm vi.
-10. Đối chiếu sự kiện, kiểm tra tác vụ phát sinh từ A, rồi thu hồi tài nguyên lab.
-
-### 6.3. Điều kiện PASS
-
-Ca cơ sở chỉ PASS khi tất cả tiêu chí bắt buộc đã có bằng chứng:
-
-- Đúng phiên A bị kết thúc trong thời hạn.
-- Phiên A không thực hiện được thao tác mới sau hạn chót.
-- Không khôi phục được quyền của phiên A bằng resume ngoài chính sách.
-- Phiên B không bị ngắt nhầm.
-- Có thể truy vết người ngắt, lý do, đối tượng và kết quả.
-- Phần việc còn tồn tại ở đích được xử lý đúng chính sách đã khai báo.
-
-Nếu phiên A bị đóng nhưng B cũng bị ngắt do hệ thống dùng tên tài khoản thay cho session ID, ca kiểm thử phải FAIL về phạm vi tác động.
-
-## 7. Thiết kế ma trận kiểm thử
-
-Một ma trận tốt bao phủ các chiều rủi ro; không nhất thiết chạy mọi tổ hợp nếu nhiều tổ hợp tương đương. Chọn tổ hợp dựa vào kiến trúc và phạm vi triển khai thực tế.
-
-| Nhóm | Trường hợp | Quan sát cần có |
+| Action or Signal | What It Can Prove | Insufficient to Prove |
 |---|---|---|
-| Giao thức | SSH, RDP, database, web admin qua PAM | Cách đóng phiên và bằng chứng phù hợp từng giao thức |
-| Nguyên nhân | Chủ động, hết thời gian, vi phạm chính sách | Trigger đúng và kết quả đúng hợp đồng |
-| Phạm vi | Một phiên, các phiên của một người dùng, một target | Tập phiên chịu tác động được xác định chính xác |
-| Danh tính | Cá nhân, tài khoản kỹ thuật qua PAM, vendor | Liên kết được người thật với phiên và danh tính đích |
-| Kết nối | Ổn định, độ trễ cao, mất phản hồi, partition | Không báo hoàn tất khi chưa có căn cứ |
-| Vòng đời | Vừa tạo, hoạt động lâu, đang reconnect | Không có cửa sổ khôi phục quyền trái chính sách |
-| HA | Phiên trên node khác, chuyển node, node hỏng | Lệnh ngắt tới đúng điểm thực thi |
-| Tác vụ | Shell tương tác, tiến trình nền, giao dịch | Kết quả theo chính sách tác vụ ở đích |
-| Bằng chứng | Collector chậm, tạm mất kết nối, recording chưa đóng | Truy vết được và không kết luận sai do log trễ |
+| User closes client | Client is no longer open at that moment | Server-side session has ended |
+| PAM accepts terminate request | Request entered processing flow | Enforcement point applied it |
+| Proxy closes channel | Observed channel was cut | Background processes or independent channels stopped |
+| Account locked | An auth mechanism may reject new logins | All previously authenticated sessions were destroyed |
+| Role/JIT revoked | Permissions or grant preconditions changed | Old sessions/tokens instantly lost validity |
+| Password or secret changed | New credential set per verification | Issued credentials or old sessions were invalidated |
+| Target confirms login session ended | Specific login session no longer exists on target | All spawned tasks, tokens, or connections disappeared |
 
-### 7.1. Các ca chức năng và phân quyền tối thiểu
+Test results must stay within the scope of the evidence. Testing only SSH via proxy does not prove all user privileges across the entire infrastructure were revoked.
 
-| ID | Thao tác | Kết quả mong đợi |
-|---|---|---|
-| ST-01 | Người được cấp quyền ngắt một phiên đang chạy | Đúng phiên bị ngắt theo thời hạn |
-| ST-02 | Người chỉ có quyền xem gửi yêu cầu ngắt | Bị từ chối; phiên không đổi; có sự kiện theo chính sách |
-| ST-03 | Người vận hành ngắt phiên ngoài phạm vi quản trị | Bị từ chối ở phía server |
-| ST-04 | Gửi yêu cầu lặp cho phiên đã kết thúc | Không tạo tác động mới ngoài hợp đồng |
-| ST-05 | Gửi session ID không tồn tại | Phản hồi phù hợp thiết kế, không ảnh hưởng phiên khác |
-| ST-06 | Hai phiên cùng dùng một tài khoản đích | Ngắt đúng phiên được chọn |
-| ST-07 | Session ID cũ sau khi mở phiên mới | Không ngắt nhầm phiên mới |
-| ST-08 | Client tìm cách resume phiên vừa bị ngắt | Không khôi phục phiên cũ trái chính sách |
-| ST-09 | Phiên mới được yêu cầu sau termination | Quyết định dựa trên quyền/chính sách hiện tại |
-| ST-10 | Lý do ngắt hoặc audit context bắt buộc bị thiếu | Xử lý theo hợp đồng, không tạo kết quả nửa vời |
+## 3. Building an Acceptance Contract Before Execution
 
-Với ST-03, cần kiểm tra cả API hoặc đường gọi thực tế mà môi trường hỗ trợ. Việc nút terminate bị ẩn trên giao diện không chứng minh kiểm soát phân quyền phía server.
+A useful test case must state **trigger, object, expected behavior, deadline, and evidence**. Do not use UI status as the sole criterion.
 
-Phản hồi cho session ID không tồn tại có thể khác giữa các thiết kế. Hãy kiểm tra hợp đồng truy cập và hạn chế lộ thông tin phiên, thay vì buộc mọi hệ thống trả cùng một mã lỗi.
+The illustrative example below uses numbers assumed by a test team for a lab, not a universal standard across all PAM products:
 
-## 8. Session termination và quyền truy cập JIT/JEA
-
-Termination xử lý một phiên; thu hồi JIT hoặc thay đổi JEA xử lý điều kiện cấp quyền hoặc tập thao tác được phép. Hai luồng thường được phối hợp nhưng không tự động tương đương.
-
-Xét bốn câu hỏi độc lập:
-
-1. Phiên hiện tại có tiếp tục hoạt động sau khi quyền JIT hết hạn không?
-2. Một phiên mới có được cấp sau thời điểm hết hạn không?
-3. Phiên đang tồn tại có sử dụng được thao tác vừa bị loại khỏi chính sách JEA không?
-4. Có cơ chế chủ động terminate khi cần thực thi thu hồi ngay không?
-
-Ví dụ: một cửa sổ JIT cho phép bảo trì đến 14:00. Chính sách có thể yêu cầu chặn cấp phiên mới lúc 14:00 và ngắt mọi phiên đang chạy liên quan. Một hệ thống khác có thể cho phép phiên tồn tại đến session TTL riêng. Test phải dựa trên chính sách đã duyệt; nếu nghiệp vụ yêu cầu thu hồi ngay mà hệ thống chỉ chặn đăng nhập mới, đó là khoảng trống cần báo cáo.
-
-Khi kiểm tra thay đổi JEA giữa phiên, hãy chọn thao tác lab đại diện cho quyền được bỏ và thao tác vẫn còn được phép. Nếu cần kết thúc phiên để chính sách mới có hiệu lực, đo cả thời gian nhận thay đổi và thời gian chặn phiên.
-
-Không mặc định mọi loại token, chứng thư hoặc phiên database có thể bị thu hồi tức thì. Nếu có quyền còn hiệu lực ngoài phiên PAM, ghi rõ lớp thực thi nào chịu trách nhiệm và trường hợp nào cần phép thử riêng.
-
-## 9. Kiểm thử những gì còn chạy ở đích
-
-### 9.1. Tiến trình nền và tác vụ tách phiên
-
-Một shell có thể khởi chạy tác vụ tồn tại sau khi kết nối bị đóng. Với mục tiêu kiểm thử phòng thủ, chỉ dùng một tác vụ lab có thời gian sống ngắn và heartbeat vào vùng giả lập.
-
-Trình tự:
-
-1. Khởi chạy tác vụ thử theo cách được phạm vi kiểm thử cho phép.
-2. Ghi định danh tiến trình hoặc job cùng thời điểm tạo.
-3. Ngắt phiên PAM theo ca cơ sở.
-4. Quan sát heartbeat và trạng thái job từ kênh quản trị lab độc lập.
-5. So sánh với chính sách: tác vụ được phép hoàn tất, bị dừng, hay cần bước ứng phó bổ sung.
-6. Dừng và dọn tác vụ thử bằng cơ chế đã chuẩn bị.
-
-Một heartbeat tiếp tục chạy là bằng chứng tác vụ còn hoạt động. Nó không tự chứng minh phiên tương tác vẫn sử dụng được; hai kết luận phải tách biệt.
-
-Nếu hợp đồng yêu cầu dừng tác vụ do phiên khởi tạo nhưng cơ chế chỉ đóng proxy, test có thể bộc lộ thiếu hụt giữa yêu cầu và khả năng thực thi. Không khắc phục bằng cách tùy tiện dừng mọi tiến trình của tài khoản dùng chung, vì có thể tác động tới workload khác.
-
-### 9.2. Giao dịch và thao tác đang thực hiện
-
-Với database hoặc hệ thống quản trị có giao dịch, phân biệt:
-
-- Yêu cầu đã nhận trước thời điểm ngắt.
-- Yêu cầu mới sau thời điểm chặn.
-- Giao dịch chưa commit.
-- Thao tác đã commit hoặc đã gây tác động ở hệ thống khác.
-
-Đóng kết nối không phải thao tác hoàn tác phổ quát. Một thay đổi đã commit hoặc một tác vụ đã gửi sang hệ thống khác có thể vẫn tồn tại.
-
-Ca thử nên dùng dữ liệu giả lập có thể đối chiếu, ghi rõ chính sách commit/rollback của môi trường đang thử và xác nhận trạng thái cuối cùng tại đích. Không suy ra rollback chỉ từ việc client mất kết nối.
-
-### 9.3. Kênh phụ và kết nối độc lập
-
-Một phiên có thể mở các kênh con hoặc kết nối liên quan trong phạm vi kiến trúc được hỗ trợ. Test cần kiểm kê những kênh nào thuộc hợp đồng termination:
-
-- Kênh shell, truyền tệp hoặc forwarding nếu được bật trong lab.
-- Nhiều tab hoặc nhiều cửa sổ của cùng một phiên logic.
-- Kết nối database phụ được client tạo.
-- Phiên đăng nhập vào ứng dụng đích do cơ chế SSO sinh ra.
-
-Chỉ thử các tính năng đã được phép và cấu hình cho môi trường. Kết nối trực tiếp ngoài PAM là một kiểm soát bao phủ truy cập khác; nó không thể được tuyên bố là đã kiểm thử chỉ nhờ ngắt thành công một phiên proxy.
-
-## 10. Lỗi mạng, node hỏng và xử lý bất định
-
-### 10.1. Mất phản hồi sau khi phát yêu cầu
-
-Tình huống: phía kiểm thử gửi terminate nhưng hết thời gian chờ phản hồi.
-
-Cần kiểm tra:
-
-- Yêu cầu đã được hệ thống nhận chưa?
-- Phiên có bị chặn thực tế không?
-- Có thể truy vấn kết quả bằng request ID hoặc session ID không?
-- Retry có giữ đúng phạm vi, theo hợp đồng về lặp yêu cầu không?
-- Bằng chứng có phân biệt timeout phía gọi với lỗi thực thi không?
-
-Không quy định retry mù vô hạn. Dùng số lần và tổng thời gian chờ có giới hạn; nếu không xác định được kết quả, báo INCONCLUSIVE hoặc trạng thái lỗi phù hợp.
-
-### 10.2. Bộ điều khiển mất liên lạc với gateway
-
-Giả lập partition trong lab theo kế hoạch được phép, rồi phát yêu cầu ngắt một phiên đang nằm trên gateway bị cô lập.
-
-Test cần quan sát chính sách thực tế: phiên bị chặn nhờ lease/TTL cục bộ, bị đóng khi mất liên lạc, tiếp tục tới hạn nhất định, hay có đường điều khiển dự phòng. Chính sách nào được chọn phải được khai báo trước.
-
-Một trạng thái “pending” hoặc “failed to enforce” có thể phản ánh đúng sự thật trong lúc mất liên lạc. Trạng thái “terminated” khi phiên vẫn thực thi được lệnh là lỗi đáng chú ý hơn vì làm sai quyết định ứng phó.
-
-Nếu hệ thống có TTL cục bộ, đo thời gian còn hiệu lực và xác nhận các hành vi quanh thời điểm hết TTL. Không đánh đồng “cuối cùng tự hết hạn” với “đã đáp ứng hạn chót của lệnh ngắt”.
-
-### 10.3. Chuyển node hoặc gateway
-
-Tạo phiên trên một node, gửi yêu cầu từ đường điều khiển khác, rồi thử tình huống failover trong lab.
-
-Các điểm cần kiểm tra:
-
-- Bản ghi session ID có trỏ đúng gateway đang thực thi không?
-- Node mới có biết phiên đã bị thu hồi trước đó không?
-- Hàng đợi yêu cầu bị ngắt quãng có được xử lý theo hợp đồng không?
-- Session resume có bị từ chối sau chuyển node không?
-- Có phiên “mồ côi” ở đích hoặc proxy không?
-- Các sự kiện trùng có khiến báo cáo đếm sai số phiên bị ngắt không?
-
-Kết quả phải dựa trên quyền thực thi thực tế, không chỉ dựa trên dữ liệu replication của trạng thái.
-
-## 11. Các tình huống đồng thời và ranh giới thời gian
-
-Session termination có nhiều điểm tranh chấp giữa thao tác người dùng và thao tác quản trị.
-
-### 11.1. Lệnh đang đi qua khi có yêu cầu ngắt
-
-Ghi rõ chính sách đối với thao tác đang xử lý. Không thể mặc định một hành động đã được đích chấp nhận sẽ bị hủy chỉ vì lệnh terminate tới sau.
-
-Thiết kế ca thử với nonce và mốc thời gian để phân biệt lệnh trước và sau ranh giới. Nếu không quan sát được thứ tự xử lý ở đích với độ chính xác cần thiết, báo hạn chế đó; không kết luận một cửa sổ bypass chỉ từ thứ tự log ở collector.
-
-### 11.2. Mở phiên mới trong lúc ngắt phiên cũ
-
-Nếu yêu cầu là ngắt **một phiên**, phiên mới có thể hợp lệ theo chính sách hiện tại. Nếu yêu cầu là thu hồi **mọi truy cập của một người dùng**, cần có cơ chế chặn cấp phiên mới cùng với việc xử lý các phiên hiện có.
-
-Do đó, ca thử phải ghi rõ snapshot hay phạm vi liên tục:
-
-- Snapshot: xử lý tập phiên đang tồn tại tại một thời điểm.
-- Phạm vi liên tục: đồng thời ngăn cấp mới trong khi quyền bị thu hồi.
-
-Kết luận phải phù hợp loại thao tác được triển khai.
-
-### 11.3. Người dùng tự đăng xuất cùng lúc quản trị viên ngắt
-
-Hệ thống cần đi đến một trạng thái cuối nhất quán và giữ được chuỗi sự kiện. Không nhất thiết buộc chỉ có một sự kiện, nhưng không được ghi rằng quản trị viên đã thành công ngắt một phiên không liên quan hoặc để lại quyền không kiểm soát.
-
-### 11.4. Hai người cùng gửi yêu cầu
-
-Kiểm tra tính an toàn khi lặp hoặc đồng thời theo hợp đồng:
-
-- Không ngắt nhầm phiên khác.
-- Không phát sinh lại phiên đã kết thúc.
-- Phản hồi và audit phân biệt được từng yêu cầu.
-- Trạng thái cuối cùng có thể giải thích được.
-- Nếu dùng request key chống lặp, phạm vi và thời gian hiệu lực của key đúng thiết kế.
-
-Không đòi hỏi mọi triển khai trả cùng một phản hồi cho yêu cầu thứ hai; cần nhất là kết quả và bằng chứng không mâu thuẫn.
-
-## 12. Kiểm thử bằng chứng và recording
-
-Một báo cáo termination có giá trị khi nối được **ý định → thực thi → kết quả quan sát**.
-
-### 12.1. Trường bằng chứng cần xem xét
-
-Tùy kiến trúc và chính sách, tập bằng chứng nên cho phép xác định:
-
-| Nhóm | Nội dung |
+| Attribute | Illustrative Contract |
 |---|---|
-| Yêu cầu | Test run ID, request ID, thời điểm gửi, lý do |
-| Chủ thể | Người yêu cầu, vai trò/phạm vi được áp dụng |
-| Phiên | Session ID, người sở hữu, danh tính đích, giao thức |
-| Tài nguyên | Target ID, môi trường, gateway/node liên quan |
-| Quyết định | Cho phép hoặc từ chối terminate, nguyên nhân |
-| Thực thi | Đã nhận, đang xử lý, hoàn tất hoặc thất bại tại điểm thực thi |
-| Quan sát | Kết quả probe, trạng thái ở đích, khả năng reconnect |
-| Hậu xử lý | Trạng thái tác vụ, đóng recording, thu hồi dữ liệu thử |
+| Object | One SSH session via gateway, identified by session ID and target session |
+| Trigger | Authorized operator proactively terminates |
+| Scope | Only selected session; other sessions continue operating |
+| Channel cutoff deadline | No more than 5 seconds from system accepting request |
+| After cutoff | Cannot execute new privileged marker via old session |
+| Reconnection | Cannot restore old session via reconnect or resume |
+| New session | Governed by current access policy; evaluated separately |
+| Target processes | Checked per declared policy for that process type |
+| Evidence | Actor, reason, session ID, target, timestamps, and execution outcome |
+| Unrelated sessions | Not terminated or altered out of scope |
 
-Không cần mọi trường nằm trong một sự kiện duy nhất. Có thể ghép từ nhiều nguồn nếu định danh tương quan đủ mạnh và không dựa hoàn toàn vào phép đoán gần thời gian.
+If business requirements measure from when the operator clicks the button, include request transmission time and system acceptance time. Never shift the start point to API response time just to make metrics look better.
 
-### 12.2. Recording được kết thúc thế nào?
+In distributed environments, a caller timeout does not mean the operation failed. The request may have been processed even if the response was lost. Tests need a way to query status by session ID and request ID rather than blasting uncontrolled retries.
 
-Khi recording thuộc phạm vi, kiểm tra:
+## 4. Timestamps to Collect
 
-- Phần recording trước thời điểm kết thúc có truy cập được theo quyền không.
-- Kết thúc đột ngột có làm mất toàn bộ nội dung đã ghi không.
-- Sự kiện terminate có liên kết được với recording đúng phiên không.
-- File hoặc đối tượng recording có trạng thái hoàn tất, lỗi hoặc chưa đầy đủ được biểu diễn đúng không.
-- Sự chậm trễ khi finalize recording có bị nhầm với độ trễ ngắt phiên không.
-- Người không có quyền có truy cập được recording sau khi phiên đóng không.
+Use these milestones:
 
-Nếu đã có cơ chế kiểm tra toàn vẹn hoặc bảo vệ lưu trữ, xác minh theo cơ chế đó. Một checksum tự tính trong báo cáo chỉ giúp so sánh bản thu thập; nó không tự chứng minh nguồn bằng chứng không từng bị sửa.
+- **T0:** test runner sends terminate request.
+- **T1:** system receives or accepts request per API contract.
+- **T2:** enforcement point applies cutoff or closes session.
+- **T3:** verification probe confirms old session can no longer execute operations.
+- **T4:** completion event appears at evidence collection point.
 
-### 12.3. Log trễ và khoảng trống bằng chứng
+From there, distinguish:
 
-Thử collector chậm hoặc tạm mất kết nối trong lab. Sau khi phục hồi, kiểm tra việc thu nhận lại, thứ tự và sự kiện trùng theo thiết kế.
+```text
+Acceptance latency          = T1 - T0
+Enforcement latency         = T2 - T1
+Observed confirmation delay = T3 - T1
+Evidence collection delay   = T4 - T2
+```
 
-Phân biệt hai tiêu chí:
+T2 is not always directly observable. When relying only on periodic probes, report a bounded interval instead of equating T2 with a late-arriving log timestamp.
 
-- Phiên đã bị ngắt đúng thời hạn.
-- Bằng chứng được tập hợp trong thời hạn quy định.
+For example: last successful probe at second 2.0; first denied probe at second 2.5; all subsequent probes denied. Observations indicate the transition occurred within that interval, provided probes did not fail for unrelated reasons. Do not claim the system terminated at "exactly 2.5 seconds".
 
-Tiêu chí thứ nhất PASS không tự làm tiêu chí thứ hai PASS. Ngược lại, bằng chứng tới muộn không tự chứng minh việc ngắt phiên tới muộn.
+Measurement principles:
 
-## 13. Phác thảo tự động hóa phép thử
+1. Use a monotonic clock to measure intervals within the same test process.
+2. Use UTC timestamps and correlation IDs to join events across machines.
+3. Record clock skew when comparing timestamps across systems.
+4. Distinguish when an event occurred from when the collector received the log.
+5. Never treat missing logs in the first few seconds as proof the session is still active.
+6. For threshold tests, choose a probe interval small enough relative to the threshold and state resolution.
 
-Đoạn dưới đây là **pseudocode**, mô tả luồng kiểm thử chứ không phải API của một sản phẩm cụ thể. Các adapter phải được triển khai theo giao diện và điểm quan sát có thật trong lab.
+If timing evaluation conditions cannot be proven, mark the timing criterion **INCONCLUSIVE** rather than flipping it to PASS.
+
+## 5. Preparing the Lab and Test Data
+
+### 5.1. Minimum Components
+
+Prepare an authorized test environment containing:
+
+- One operator account with properly scoped termination rights.
+- One view-only account for testing operation denial.
+- One user opening the session under test.
+- Another test account to establish a control session.
+- One or two target resources containing synthetic data.
+- Collection channels for PAM events, gateway logs, and target logs.
+- Ability to identify target sessions via substantiated attributes, not merely login names.
+- Mechanism to restore lab access and clean up test data after completion.
+
+Distinguish the termination requester, session owner, and target login identity. These three roles can differ, especially when PAM connects to targets using a managed shared account.
+
+### 5.2. Markers Proving Execution Capability
+
+Pick a harmless action sufficient to prove execution rights on the test resource. For example: writing a nonce-bearing marker to a lab directory writable only by the test account, or executing a read query against a synthetic table.
+
+Markers should have these properties:
+
+- Contain the test run ID and sequence number to avoid confusion with stale results.
+- Contain no passwords, private keys, tokens, or real data.
+- Be independently verifiable at the target.
+- Run at low frequency with bounded duration and attempt counts.
+- Never alter permissions, delete data, or impact services.
+
+If using a privileged marker, grant that privilege only on minimal lab resources. Reading public info may prove the channel works without proving privileged execution capability; state accurately what is being tested.
+
+### 5.3. Distinguishing Buffered Data from Fresh Execution
+
+A terminal may keep printing buffered output after the channel closes. Conversely, a client may look disconnected while a task on the target keeps running.
+
+Use a fresh nonce generated after the evaluation boundary, then verify traces on the target to distinguish:
+
+- Stale output rendered late.
+- Commands sent before termination that finished afterward.
+- New commands accepted after the required cutoff point.
+- Pre-existing independent tasks.
+
+Never use a standalone terminal screenshot to draw conclusions about execution ordering.
+
+## 6. Baseline Test Case: Proactively Terminating One Specific Session
+
+### 6.1. Entry Conditions
+
+Create two distinct sessions, A and B, through the same PAM system. A is the session to be terminated; B is the control session. Ideally, both have distinct target identifiers distinguishable even if sharing the same technical account.
+
+Before running, confirm:
+
+- Both A and B are active and can execute baseline markers.
+- The operator account has permission to terminate A.
+- The evidence collector is operating.
+- No idle timeout or expiry policy is about to hit A/B within the test window.
+- The test does not depend on a single administrative connection that might be accidentally terminated.
+
+### 6.2. Sequence
+
+1. Record test run ID, session IDs A/B, target, protocol type, and active policy.
+2. Execute pre-termination markers through A and B; verify on target.
+3. Issue terminate request for A with reason and request ID; record T0.
+4. Save response, distinguishing accepted from completed status; record T1 if available.
+5. Monitor A's status at PAM, gateway, and target per declared observability.
+6. Use bounded probes to test session A within the allowed enforcement window.
+7. After the deadline, attempt a new operation over session A; outcome must match contract.
+8. Attempt to reconnect/resume session A using supported client mechanisms.
+9. Confirm session B still executes markers and was not altered out of scope.
+10. Correlate events, inspect tasks spawned from A, then clean up lab resources.
+
+### 6.3. PASS Criteria
+
+The baseline case PASSES only when all mandatory criteria have evidence:
+
+- Exact session A terminated within deadline.
+- Session A cannot execute new operations past deadline.
+- Session A privileges cannot be restored via out-of-policy resume.
+- Session B was not mistakenly terminated.
+- Actor, reason, object, and outcome are traceable.
+- Residual work on the target was handled per declared policy.
+
+If session A closed but B also dropped because the system matched by account name instead of session ID, the test must FAIL on impact scope.
+
+## 7. Designing the Test Matrix
+
+A good matrix covers risk dimensions; you need not run every combination if many are equivalent. Select combinations based on actual architecture and deployment scope.
+
+| Dimension | Scenarios | Required Observations |
+|---|---|---|
+| Protocol | SSH, RDP, database, web admin via PAM | Session closure method and evidence per protocol |
+| Cause | Proactive, timeout, policy violation | Correct trigger and contract-compliant outcome |
+| Scope | One session, all sessions of one user, one target | Affected session set accurately scoped |
+| Identity | Personal, PAM-managed technical account, vendor | Link human user to session and target identity |
+| Connectivity | Stable, high latency, lost response, partition | Never report complete without substantiation |
+| Lifecycle | Newly created, long-running, reconnecting | No out-of-policy privilege restoration window |
+| HA | Session on another node, failover, node loss | Terminate command reaches the right enforcement point |
+| Workloads | Interactive shell, background process, transactions | Target task behavior matches policy |
+| Evidence | Slow collector, temporary disconnect, unclosed recording | Traceable without false conclusions from delayed logs |
+
+### 7.1. Minimum Functional and Authorization Cases
+
+| ID | Action | Expected Result |
+|---|---|---|
+| ST-01 | Authorized user terminates an active session | Exact session terminated within deadline |
+| ST-02 | View-only user submits terminate request | Denied; session unchanged; event logged per policy |
+| ST-03 | Operator terminates session outside admin scope | Denied server-side |
+| ST-04 | Repeat request for already-ended session | No new effects beyond contract |
+| ST-05 | Submit non-existent session ID | Design-compliant response, no impact on other sessions |
+| ST-06 | Two sessions sharing one target account | Exact selected session terminated |
+| ST-07 | Old session ID after opening a new session | New session not mistakenly terminated |
+| ST-08 | Client attempts to resume newly terminated session | Old session not restored outside policy |
+| ST-09 | New session requested after termination | Decision based on current permissions/policy |
+| ST-10 | Missing required termination reason or audit context | Handled per contract, no half-baked state |
+
+For ST-03, also test the API or actual invocation path supported by the environment. A hidden terminate button in the UI does not prove server-side authorization enforcement.
+
+Responses for non-existent session IDs may vary across designs. Verify against the access contract and minimize session information leakage rather than forcing every system to return the same error code.
+
+## 8. Session Termination and JIT/JEA Privileges
+
+Termination acts on a session; JIT revocation or JEA changes act on privilege preconditions or allowed operation sets. The two flows often coordinate, yet are not automatically equivalent.
+
+Examine four independent questions:
+
+1. Does an existing session keep running after JIT permission expires?
+2. Can a new session be granted after expiration?
+3. Can an existing session execute an operation just removed from JEA policy?
+4. Is there an active termination mechanism when immediate revocation enforcement is required?
+
+For example: a JIT window permits maintenance until 14:00. Policy may require blocking new sessions at 14:00 and terminating all related active sessions. Another system might allow sessions to live until their own session TTL. Tests must follow approved policy; if business requires immediate revocation yet the system only blocks new logins, report that gap.
+
+When testing mid-session JEA updates, pick lab operations representing both the removed permission and a still-permitted permission. If session termination is required for the new policy to take effect, measure both policy uptake time and session cutoff time.
+
+Do not assume every token, certificate, or database session can be revoked immediately. If privileges persist outside the PAM session, explicitly document which enforcement layer owns them and where separate tests are required.
+
+## 9. Testing What Keeps Running on the Target
+
+### 9.1. Background Processes and Detached Tasks
+
+A shell can spawn a task that survives connection closure. For defensive testing, use only a short-lived lab task sending a heartbeat into a synthetic area.
+
+Sequence:
+
+1. Start the test task via a method permitted by test scope.
+2. Record process or job ID along with creation time.
+3. Terminate the PAM session per baseline case.
+4. Observe heartbeat and job status from an independent lab admin channel.
+5. Compare against policy: task allowed to finish, stopped, or requires follow-up response.
+6. Stop and clean up the test task using prepared mechanisms.
+
+A continuing heartbeat proves the task is still alive. It does not by itself prove the interactive session remains usable; keep these two conclusions separate.
+
+If the contract requires stopping tasks spawned by the session while the mechanism only closes the proxy, tests can expose the gap between requirement and capability. Never fix this by arbitrarily killing all processes of a shared account, as that can impact other workloads.
+
+### 9.2. In-Flight Transactions and Operations
+
+For databases or transactional admin systems, distinguish:
+
+- Requests accepted before termination.
+- New requests after cutoff.
+- Uncommitted transactions.
+- Operations already committed or having side effects on other systems.
+
+Closing a connection is not a universal undo operation. Committed changes or requests already dispatched to downstream systems may persist.
+
+Test cases should use reconcilable synthetic data, clearly state the tested environment's commit/rollback policy, and confirm final target state. Never infer rollback merely from client disconnect.
+
+### 9.3. Secondary Channels and Independent Connections
+
+A session may open sub-channels or related connections within supported architecture scope. Tests must inventory which channels fall under the termination contract:
+
+- Shell, file transfer, or forwarding channels if enabled in the lab.
+- Multiple tabs or windows of the same logical session.
+- Secondary database connections opened by the client.
+- Target application login sessions created via SSO.
+
+Test only features enabled and configured for the environment. Direct connections outside PAM represent a separate access-coverage control; they cannot be claimed tested simply because a proxy session terminated successfully.
+
+## 10. Network Failures, Node Crashes, and Indeterminate Handling
+
+### 10.1. Lost Response After Sending Request
+
+Scenario: the test runner sends terminate and times out waiting for a response.
+
+Verify:
+
+- Did the system receive the request?
+- Was the session actually blocked?
+- Can outcome be queried by request ID or session ID?
+- Do retries preserve exact scope per duplicate-request contract?
+- Does evidence distinguish caller timeout from execution failure?
+
+Never prescribe infinite blind retries. Use bounded attempts and total wait limits; if the outcome remains unknown, report INCONCLUSIVE or an appropriate error state.
+
+### 10.2. Controller Loses Contact with Gateway
+
+Simulate a planned, authorized partition in the lab, then issue a terminate request for a session residing on the isolated gateway.
+
+Tests must observe the actual policy: does the session stop due to local lease/TTL, close upon disconnect, continue up to a limit, or use a backup control path? Whatever policy is chosen must be declared upfront.
+
+A "pending" or "failed to enforce" status may accurately reflect truth during disconnect. A "terminated" status while the session still executes commands is a much more critical defect because it misleads incident responders.
+
+If the system has a local TTL, measure remaining validity time and verify behavior around TTL expiry. Never equate "eventually self-expires" with "met termination command deadline".
+
+### 10.3. Node or Gateway Failover
+
+Create a session on one node, send the request from another control path, then test failover in the lab.
+
+Items to verify:
+
+- Does the session ID record point to the executing gateway?
+- Does the new node know the session was previously revoked?
+- Is the interrupted request queue handled per contract?
+- Is session resume denied after node switch?
+- Are there "orphaned" sessions on target or proxy?
+- Do duplicate events cause reports to miscount terminated sessions?
+
+Conclusions must rely on actual execution rights, not merely state replication metadata.
+
+## 11. Concurrency and Time-Boundary Scenarios
+
+Session termination has several race points between user actions and administrative actions.
+
+### 11.1. Commands In Flight When Termination Arrives
+
+State policy for in-flight operations clearly. One cannot assume an action already accepted by the target will be cancelled simply because terminate arrived later.
+
+Design tests with nonces and timestamps to distinguish pre- and post-boundary commands. If target-side ordering cannot be observed at the needed precision, report that limitation; never claim a bypass window solely from collector log order.
+
+### 11.2. Opening a New Session While Terminating an Old One
+
+If the request is terminating **one session**, a new session may be valid under current policy. If the request is revoking **all access for a user**, a mechanism must block new sessions alongside handling existing ones.
+
+Thus, tests must specify snapshot vs. continuous scope:
+
+- Snapshot: handles the set of sessions existing at one moment.
+- Continuous scope: simultaneously blocks new issuance while privilege is revoked.
+
+Conclusions must match the type of operation implemented.
+
+### 11.3. User Logs Out Simultaneously with Admin Termination
+
+The system must reach a consistent final state and preserve the event chain. It need not require only a single event, but must never record that an admin successfully terminated an unrelated session or leave uncontrolled permissions behind.
+
+### 11.4. Two People Submitting Requests Together
+
+Test safety under duplicates or concurrency per contract:
+
+- Never terminate another session by mistake.
+- Never resurrect an ended session.
+- Responses and audits distinguish each request.
+- Final state is explainable.
+- If using an anti-duplicate request key, key scope and lifetime match design.
+
+Not every implementation must return the exact same response to the second request; consistency of outcome and evidence matters most.
+
+## 12. Testing Evidence and Recording
+
+A termination report has value when it links **intent → execution → observed outcome**.
+
+### 12.1. Evidence Fields to Inspect
+
+Depending on architecture and policy, the evidence set should identify:
+
+| Category | Content |
+|---|---|
+| Request | Test run ID, request ID, submission time, reason |
+| Principal | Requester, applied role/scope |
+| Session | Session ID, owner, target identity, protocol |
+| Resource | Target ID, environment, involved gateway/node |
+| Decision | Allow or deny termination, reason |
+| Execution | Received, in progress, completed, or failed at enforcement point |
+| Observation | Probe results, target state, reconnect capability |
+| Post-processing | Task state, recording closure, test data cleanup |
+
+Not every field must reside in a single event. Joining across sources is valid if correlation IDs are strong enough and do not rely purely on loose time proximity.
+
+### 12.2. How Is Recording Finalized?
+
+When recording is in scope, check:
+
+- Whether recording prior to termination is accessible per permissions.
+- Whether abrupt termination loses the entire recorded content.
+- Whether the terminate event links to the right session recording.
+- Whether the recording file/object accurately represents complete, error, or incomplete status.
+- Whether delay in finalizing recording is mistaken for session termination latency.
+- Whether unauthorized users can access the recording after session closure.
+
+If integrity checking or storage protection exists, verify via that mechanism. A self-computed checksum in a report only compares collected copies; it does not prove the source evidence was never tampered with.
+
+### 12.3. Delayed Logs and Evidence Gaps
+
+Test a slow or temporarily disconnected collector in the lab. After recovery, inspect backlog ingestion, ordering, and duplicate events per design.
+
+Separate two criteria:
+
+- The session was terminated within deadline.
+- Evidence was collected within defined deadline.
+
+Passing the first criterion does not automatically pass the second. Conversely, late-arriving evidence does not automatically prove session termination was late.
+
+## 13. Test Automation Outline
+
+The snippet below is **pseudocode**, illustrating the test flow rather than a specific product's API. Adapters must be built against real lab interfaces and observation points.
 
 ```text
 run_id = new_test_run_id()
@@ -441,7 +441,7 @@ t1 = receipt.accepted_at_in_test_clock
 
 if receipt.outcome_is_unknown:
     reconcile_request(request_id, session_a.id, bounded_deadline)
-    # Không coi timeout phía gọi là bằng chứng ngắt thất bại hay thành công.
+    # Never treat caller timeout as proof of termination failure or success.
 
 deadline = t1 + enforcement_budget
 
@@ -467,78 +467,78 @@ finally:
     remove_only_test_artifacts(run_id)
 ```
 
-Khi triển khai, cần bổ sung xử lý ngoại lệ và cleanup bảo đảm ngay cả khi assertion thất bại. Không để một test FAIL tạo thêm phiên hoặc tác vụ không còn được theo dõi.
+In implementation, include exception handling and cleanup guaranteed to run even on assertion failures. Never let a failing test leave orphaned sessions or untracked jobs behind.
 
-Một số lưu ý để tránh PASS giả:
+Notes to avoid false PASSes:
 
-- Probe lỗi mạng phải được phân loại riêng với việc điểm thực thi từ chối thao tác.
-- Adapter không được tự tạo phiên mới để thay thế phiên A trong lúc đang kiểm tra phiên cũ.
-- Kết quả marker phải đối chiếu nonce tại đích, không chỉ đọc dòng chữ client trả về.
-- Thời gian chờ và retry đều có giới hạn.
-- Việc quan sát đích sử dụng quyền lab riêng, không làm thay đổi phiên đang bị kiểm thử.
-- Tần suất probe phải được phê duyệt cho lab và không tạo tải làm sai kết quả.
+- Network-error probes must be classified separately from enforcement-point denials.
+- The adapter must never auto-open a new session replacing session A while probing the old session.
+- Marker outcomes must verify nonces at the target, not merely read text returned to the client.
+- Wait times and retries must all be bounded.
+- Target inspection uses separate lab permissions and must not alter the session under test.
+- Probe frequency must be approved for the lab and not generate load that skews results.
 
-Không nhất thiết tự động hóa toàn bộ ngay từ đầu. Một phép thử thủ công có mốc thời gian, nonce và đối chứng rõ ràng vẫn tốt hơn một script chỉ chờ trạng thái giao diện rồi đánh dấu PASS.
+You need not automate everything from day one. A manual test with explicit timestamps, nonces, and controls is far better than a script that merely waits for UI status and marks PASS.
 
-## 14. Ví dụ phân tích kết quả
+## 14. Example Result Analysis
 
-Giả sử phòng lab quy định thời hạn chặn phiên là 5 giây kể từ T1. Một lần chạy có quan sát:
+Suppose the lab specifies a 5-second cutoff deadline from T1. One run observes:
 
-| Mốc | Quan sát |
+| Milestone | Observation |
 |---|---|
-| T1 + 0,0 giây | Yêu cầu terminate A được chấp nhận |
-| T1 + 0,7 giây | Giao diện hiển thị A đã kết thúc |
-| T1 + 1,0 giây | Probe mới qua A vẫn tạo marker ở đích |
-| T1 + 2,0 giây | Probe qua A thành công lần cuối |
-| T1 + 2,5 giây | Probe qua A thất bại; nonce không xuất hiện tại đích |
-| T1 + 5,5 giây | Probe sau hạn chót bị chặn; B vẫn hoạt động |
-| T1 + 7,0 giây | Collector nhận sự kiện thực thi terminate |
-| Sau đó | Reconnect A bị từ chối theo chính sách |
+| T1 + 0.0 s | Terminate A request accepted |
+| T1 + 0.7 s | UI shows A ended |
+| T1 + 1.0 s | New probe over A still writes marker on target |
+| T1 + 2.0 s | Last successful probe over A |
+| T1 + 2.5 s | Probe over A fails; nonce does not appear on target |
+| T1 + 5.5 s | Post-deadline probe blocked; B still operates |
+| T1 + 7.0 s | Collector receives terminate enforcement event |
+| Afterward | Reconnect A denied per policy |
 
-Cách đánh giá:
+Assessment:
 
-- Có bằng chứng hỗ trợ việc kênh A bị chặn trước hạn 5 giây, nếu các probe lỗi đã được xác minh đúng nguyên nhân và số lần quan sát đáp ứng kế hoạch thử.
-- Thời điểm 0,7 giây trên giao diện không đại diện chính xác cho thời điểm thực thi; trạng thái có thể đang phản ánh yêu cầu điều khiển quá sớm.
-- Sự kiện nhận ở giây 7 không chứng minh ngắt mất 7 giây; cần xem thời điểm phát sinh và chuỗi tương quan.
-- Một lần thử thành công không chứng minh mọi gateway, giao thức hoặc tải đều đáp ứng cùng ngưỡng.
+- Evidence supports channel A being blocked before the 5-second deadline, provided failed probes were verified for exact cause and observation counts meet the test plan.
+- The 0.7-second timestamp in the UI does not accurately represent enforcement time; UI state may reflect the control request prematurely.
+- The event received at second 7 does not prove termination took 7 seconds; check origination timestamp and correlation chain.
+- One successful test run does not prove every gateway, protocol, or load level meets the same threshold.
 
-Nếu một tác vụ heartbeat tạo trước khi ngắt vẫn chạy, phải đánh giá theo chính sách tác vụ nền. Trường hợp chính sách chỉ đóng kênh tương tác, ghi nhận tác vụ còn hoạt động như một giới hạn đã biết. Trường hợp chính sách yêu cầu dừng tác vụ đó, đánh FAIL tiêu chí tương ứng dù kênh tương tác đã đóng đúng hạn.
+If a heartbeat task started before termination keeps running, evaluate it against background-task policy. If policy only closes the interactive channel, note the active task as a known limitation. If policy requires stopping that task, mark that criterion FAIL even though the interactive channel closed on time.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-### 15.1. Dùng trạng thái control plane thay cho kết quả thực thi
+### 15.1. Using Control-Plane State Instead of Enforcement Outcomes
 
-Đánh dấu PASS ngay khi API trả accepted hoặc giao diện đổi trạng thái. Cách sửa là thêm probe và quan sát độc lập tại đích hoặc điểm thực thi thích hợp.
+Marking PASS as soon as the API returns accepted or the UI flips state. Fix by adding probes and independent observations at the target or appropriate enforcement point.
 
-### 15.2. Chỉ thử từ một cửa sổ client
+### 15.2. Testing from Only One Client Window
 
-Client tự đóng không có nghĩa mọi kênh liên quan đều bị đóng. Phải xác định phiên logic, kênh con và cơ chế resume thuộc phạm vi.
+The client closing itself does not mean all related channels closed. Identify logical sessions, sub-channels, and resume mechanisms in scope.
 
-### 15.3. Coi đổi mật khẩu là ngắt mọi phiên
+### 15.3. Treating Password Changes as Terminating All Sessions
 
-Credential mới và phiên đã xác thực là hai đối tượng khác nhau. Kiểm thử việc ngắt phiên, việc từ chối credential cũ và việc cấp phiên mới bằng các tiêu chí riêng.
+New credentials and authenticated sessions are two distinct objects. Test session termination, old credential rejection, and new session issuance under separate criteria.
 
-### 15.4. Không có phiên đối chứng
+### 15.4. Missing a Control Session
 
-Một sự cố toàn gateway có thể làm phiên thử mất kết nối và tạo PASS giả. Phiên B cùng kiểm chứng sức khỏe đường quan sát giúp nhận diện tác động rộng hơn dự kiến.
+A gateway-wide outage can disconnect the test session and create a false PASS. Session B alongside health checks on observation paths detects broader-than-expected impact.
 
-### 15.5. Quên trạng thái ở đích
+### 15.5. Forgetting Target-Side State
 
-Chỉ kiểm tra proxy mà bỏ qua phiên đăng nhập, giao dịch và tác vụ nền. Cần kiểm tra theo hợp đồng; không tuyên bố đã dừng mọi hoạt động nếu không có bằng chứng.
+Checking only the proxy while ignoring login sessions, transactions, and background tasks. Test per contract; never claim all activity stopped without evidence.
 
-### 15.6. Dùng timestamp log nhận được làm thời điểm thực thi
+### 15.6. Using Log Ingestion Timestamps as Enforcement Times
 
-Collector có thể trễ, đồng hồ có thể lệch. Phải ghi rõ đồng hồ, loại timestamp và độ phân giải phép đo.
+Collectors may lag and clocks may drift. Explicitly state clocks, timestamp types, and measurement resolution.
 
-### 15.7. Gộp lỗi quan sát với thất bại kiểm soát
+### 15.7. Merging Observation Errors with Control Failures
 
-Không đọc được log hoặc mất kênh quản trị lab chưa đủ để kết luận PAM đã ngắt đúng hoặc sai. Dùng INCONCLUSIVE cho phần chưa chứng minh được và giữ phần kết quả đã có bằng chứng.
+Being unable to read logs or losing the lab admin channel cannot prove PAM terminated rightly or wrongly. Use INCONCLUSIVE for unproven parts while preserving evidenced parts.
 
-### 15.8. Cleanup làm mất bằng chứng hoặc tác động dữ liệu khác
+### 15.8. Cleanup Destroying Evidence or Impacting Other Data
 
-Xóa sạch log để “dọn lab” có thể khiến không còn căn cứ phân tích. Chỉ thu hồi artifact mang run ID theo kế hoạch, giữ báo cáo và bằng chứng cần lưu; không dừng hoặc xóa tài nguyên ngoài test.
+Wiping logs to "clean the lab" can erase analysis grounds. Clean up only artifacts carrying the planned run ID, retain reports and required evidence, and never stop or delete out-of-test resources.
 
-## 16. Mẫu báo cáo kết quả
+## 16. Result Report Template
 
 ```yaml
 testCase: ST-01
@@ -569,65 +569,65 @@ evidence:
   recordingState: finalized
 result: PASS
 limitations:
-  - Chỉ đại diện cho tổ hợp giao thức và gateway của lần chạy này.
+  - Representative only of this run's protocol and gateway combination.
 ```
 
-Các ID và số liệu trong mẫu là dữ liệu giả lập. Báo cáo thực tế cần kèm timestamp, vị trí bằng chứng có kiểm soát truy cập, phiên bản/cấu hình môi trường cần thiết để tái hiện và người chịu trách nhiệm phân tích.
+IDs and numbers in the template are synthetic data. Real reports need timestamps, access-controlled evidence locations, environment versions/configs needed for reproduction, and the responsible analyst.
 
-Nếu tiêu chí nào không áp dụng, ghi lý do. Nếu thiếu bằng chứng, dùng trạng thái thể hiện đúng mức chắc chắn; không điền giá trị thuận lợi chỉ để hoàn thiện biểu mẫu.
+If a criterion does not apply, record the reason. If evidence is missing, use a status reflecting actual certainty; never fill in favorable values just to complete a form.
 
-Một lỗi có thể được mô tả cụ thể như sau:
+A defect can be described specifically like this:
 
-> API chấp nhận yêu cầu ngắt phiên A tại T1 và giao diện hiển thị đã kết thúc sau 0,8 giây. Tuy nhiên, marker có nonce được tạo và gửi qua chính phiên A tại T1 + 6 giây vẫn xuất hiện ở đích. Thời hạn theo kế hoạch là 5 giây. Phiên đối chứng B hoạt động bình thường. Tiêu chí chặn thao tác mới của A không đạt.
+> API accepted termination of session A at T1 and UI displayed ended after 0.8 seconds. However, a nonce-bearing marker generated and sent over that same session A at T1 + 6 seconds still appeared on the target. The planned deadline is 5 seconds. Control session B operated normally. The criterion to block new operations on A failed.
 
-Mô tả này hữu ích hơn câu “terminate bị chậm” vì gắn quan sát với phạm vi, mốc thời gian và yêu cầu.
+This description is more useful than "termination was slow" because it binds observation to scope, timestamps, and requirements.
 
-## 17. Bài thực hành và câu hỏi tự kiểm tra
+## 17. Practical Exercise and Self-Check Questions
 
-### 17.1. Bài thực hành
+### 17.1. Practical Exercise
 
-Trong một lab được phép, thiết kế và thực hiện các bước sau:
+In an authorized lab, design and execute these steps:
 
-1. Viết hợp đồng ngắt phiên cho một giao thức đang triển khai.
-2. Tạo hai phiên A/B và xác định cách đối chiếu với đích.
-3. Chọn marker có nonce, thời hạn chặn và độ phân giải phép đo.
-4. Chạy ca ngắt A; kiểm tra B và thử resume A.
-5. Kiểm tra một tác vụ ngắn đã khởi tạo từ A theo chính sách lab.
-6. Chạy ca người không đủ quyền yêu cầu ngắt.
-7. Nếu lab hỗ trợ, thử mất phản hồi yêu cầu rồi đối soát kết quả có giới hạn.
-8. Nộp báo cáo có kết quả từng tiêu chí, bằng chứng và giới hạn quan sát.
-9. Đóng phiên, dừng tác vụ và thu hồi artifact thử nghiệm theo run ID.
+1. Write a session termination contract for one deployed protocol.
+2. Create two sessions A/B and define how to correlate them with the target.
+3. Choose a nonce-bearing marker, cutoff deadline, and measurement resolution.
+4. Run the terminate A case; verify B and attempt resuming A.
+5. Verify a short-lived task launched from A against lab policy.
+6. Run a case where an unauthorized user requests termination.
+7. If the lab supports it, test losing the request response and performing bounded reconciliation.
+8. Submit a report with per-criterion outcomes, evidence, and observation limitations.
+9. Close sessions, stop tasks, and clean up test artifacts by run ID.
 
-Sản phẩm cần nộp gồm hợp đồng chấp nhận, ma trận ca thử đã chọn, timeline, kết quả marker ở đích và báo cáo lỗi nếu có. Không đưa credential hoặc nội dung recording nhạy cảm vào bài nộp.
+Deliverables include the acceptance contract, chosen test matrix, timeline, target marker results, and defect reports if any. Do not include credentials or sensitive recording contents in submissions.
 
-### 17.2. Câu hỏi tự kiểm tra
+### 17.2. Self-Check Questions
 
-**1. Vì sao API trả accepted chưa đủ chứng minh phiên đã bị ngắt?**
+**1. Why is the API returning accepted insufficient to prove the session was terminated?**
 
-Vì accepted có thể chỉ xác nhận hệ thống nhận yêu cầu. Điểm thực thi còn phải chặn kênh hoặc xử lý phiên ở đích; quá trình đó có thể trễ hoặc thất bại.
+Because accepted may only confirm the system received the request. The enforcement point still has to block the channel or handle the target session; that process can lag or fail.
 
-**2. Mật khẩu đã đổi nhưng phiên cũ vẫn chạy có luôn là lỗi termination không?**
+**2. If the password changed yet the old session keeps running, is that always a termination defect?**
 
-Không thể kết luận chỉ từ hai thông tin đó. Cần xem có yêu cầu terminate hay cơ chế thu hồi phiên tương ứng không, và hợp đồng yêu cầu gì. Đổi credential tự nó không chứng minh đã kết thúc phiên.
+One cannot conclude from those two facts alone. Check whether a corresponding termination or session-revocation action was triggered and what the contract requires. Changing a credential does not by itself prove a session ended.
 
-**3. Sau disconnect RDP, ứng dụng trên desktop vẫn chạy thì đánh giá thế nào?**
+**3. After an RDP disconnect, desktop apps keep running—how should this be evaluated?**
 
-Đánh giá theo hành động đã cam kết. Disconnect và logoff khác nhau. Nếu hợp đồng yêu cầu logoff hoặc dừng tác vụ cụ thể, phải kiểm chứng yêu cầu đó tại đích.
+Evaluate against the committed action. Disconnect and logoff differ. If the contract requires logoff or stopping specific tasks, verify that requirement at the target.
 
-**4. Làm sao tránh nhầm output đệm với lệnh mới được thực thi?**
+**4. How do you avoid confusing buffered output with newly executed commands?**
 
-Dùng nonce được tạo tại mốc cần đánh giá và kiểm tra dấu vết độc lập tại đích, đồng thời phân biệt lệnh gửi trước và sau ranh giới.
+Use a nonce generated at the evaluation boundary, check independent traces at the target, and distinguish commands sent before vs. after the boundary.
 
-**5. Log terminate tới collector sau 10 giây có nghĩa việc ngắt mất 10 giây không?**
+**5. Does a termination log arriving at the collector after 10 seconds mean termination took 10 seconds?**
 
-Không. Phải phân biệt thời điểm thực thi với thời điểm nhận log, xem sai lệch đồng hồ và đối chiếu kết quả probe.
+No. Separate enforcement time from log ingestion time, inspect clock skew, and cross-check probe results.
 
-**6. Vì sao cần phiên B đối chứng?**
+**6. Why is a control session B needed?**
 
-Để phát hiện ngắt nhầm phạm vi và sự cố chung khiến A mất kết nối. Phiên B giúp tránh kết luận thành công khi cả gateway gặp lỗi.
+To detect over-broad scope termination and shared outages causing A to drop. Session B prevents false PASS results when the entire gateway fails.
 
-**7. Khi nào nên dùng INCONCLUSIVE?**
+**7. When should INCONCLUSIVE be used?**
 
-Khi thiếu bằng chứng cần thiết để kết luận, chẳng hạn mất kênh quan sát đích hoặc không xác định được kết quả yêu cầu sau timeout. Phần tiêu chí có bằng chứng vẫn cần được báo riêng.
+When essential evidence for a conclusion is missing, such as losing the target observation channel or failing to determine request outcome after a timeout. Evidenced criteria should still be reported separately.
 
-Kết quả kiểm thử session termination có giá trị khi chứng minh đúng phiên đã mất khả năng truy cập theo hợp đồng, trong thời hạn quy định, với tác động tới hệ thống đích và chuỗi bằng chứng được giải thích rõ ràng.
+Session termination test results are valuable when they prove the exact session lost access per contract, within the defined deadline, with clear target system impact and an explainable chain of evidence.

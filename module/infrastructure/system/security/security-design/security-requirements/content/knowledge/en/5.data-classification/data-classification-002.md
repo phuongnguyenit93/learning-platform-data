@@ -1,129 +1,129 @@
-# Dữ liệu nội bộ
+# Internal Data
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Dữ liệu nội bộ là thông tin phục vụ hoạt động của tổ chức, được cung cấp cho những đối tượng đã được xác định và chưa được phê duyệt để công bố rộng rãi. Ví dụ có thể là hướng dẫn sử dụng công cụ nội bộ, lịch bảo trì thông thường hoặc tài liệu phối hợp công việc không chứa thông tin nhạy cảm hơn.
+Internal data is information that supports organizational operations, is provided to identified audiences, and has not been approved for broad public release. Examples include guides for internal tools, routine maintenance schedules, or work coordination documents that do not contain more sensitive information.
 
-Trong chương **Phân loại dữ liệu** của module yêu cầu bảo mật, điều cần học không chỉ là gắn nhãn “nội bộ”. Nhãn phải dẫn đến quyết định cụ thể: ai được đọc, ai được sửa, có được chuyển ra ngoài hay không, hệ thống phải ghi lại điều gì và dữ liệu được phục hồi như thế nào.
+In the **Data Classification** chapter of the security requirements module, the goal is not merely applying an "internal" label. The label must lead to concrete decisions: who may read, who may modify, whether it may leave the organization, what the system must log, and how the data is recovered.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt dữ liệu nội bộ với dữ liệu công khai và dữ liệu cần bảo vệ ở mức cao hơn.
-- Xác định chủ sở hữu, đối tượng được phép sử dụng và ranh giới chia sẻ.
-- Đặc tả yêu cầu về xác thực, phân quyền, lưu trữ, truyền tải, ghi nhật ký và phục hồi.
-- Liên kết yêu cầu với rủi ro, thành phần kiến trúc và tiêu chí kiểm thử.
-- Xử lý bản sao, bản xuất, thông tin tổng hợp và thay đổi phân loại trong vòng đời dữ liệu.
+- Distinguish internal data from public data and data requiring higher protection.
+- Identify owners, authorized audiences, and sharing boundaries.
+- Specify requirements for authentication, authorization, storage, transmission, logging, and recovery.
+- Link requirements to risks, architectural components, and test criteria.
+- Handle copies, exports, aggregated information, and classification changes across the data lifecycle.
 
-Tên mức phân loại và các ngưỡng thời gian trong bài là **quy ước minh họa**. Tổ chức cần xác nhận chúng theo mục tiêu nghiệp vụ, tác động và mô hình đe dọa của mình.
+Classification tier names and time thresholds in this lesson are **illustrative conventions**. Organizations must confirm them against their business goals, impact, and threat model.
 
-## 2. Hiểu đúng nhãn “nội bộ”
+## 2. Understanding the "internal" label properly
 
-### 2.1. Nội bộ không có nghĩa là mọi nhân viên đều được truy cập
+### 2.1. Internal does not mean every employee has access
 
-“Nội bộ” mô tả một mức phân loại và phạm vi sử dụng dự kiến. Nó chưa trả lời đầy đủ câu hỏi ai có quyền trên từng tài liệu.
+"Internal" describes a classification level and intended usage scope. It does not fully answer who has permissions on each specific document.
 
-Một tổ chức có thể cho toàn bộ nhân viên đang làm việc đọc hướng dẫn đặt phòng họp, nhưng chỉ cho nhóm vận hành đọc tài liệu xử lý công việc của nhóm. Cả hai có thể được phân loại nội bộ nếu nội dung và tác động phù hợp, trong khi tập người được đọc khác nhau.
+An organization might allow all active employees to read a meeting room booking guide, while allowing only the operations team to read the team's runbook. Both may be classified as internal if their content and impact fit, while their permitted reader sets differ.
 
-Cần tách hai thông tin:
+Two pieces of information must be separated:
 
-- **Mức phân loại:** dữ liệu thuộc mức nào, cần nhóm biện pháp bảo vệ nào.
-- **Phạm vi truy cập:** người, nhóm hoặc danh tính dịch vụ nào được thực hiện hành động nào trên dữ liệu cụ thể.
+- **Classification level:** which tier the data belongs to and which group of protections it needs.
+- **Access scope:** which specific users, groups, or service identities may perform which actions on specific data.
 
-Nhân viên đã đăng nhập nhưng không thuộc nhóm được cấp quyền vẫn phải bị từ chối. Mạng văn phòng, địa chỉ email cùng miền hoặc một đường dẫn khó đoán không tự chứng minh quyền truy cập.
+Logged-in employees who do not belong to the authorized group must still be denied. Office networks, same-domain email addresses, or hard-to-guess URL paths do not by themselves prove access authorization.
 
-### 2.2. Nội bộ không phải nhãn cho mọi thứ chưa công khai
+### 2.2. Internal is not a catch-all label for everything non-public
 
-Thông tin chưa công bố có thể cần bảo vệ rất khác nhau. Một bản nháp thông báo bảo trì thông thường khác với thông tin xác thực quản trị, báo cáo lỗ hổng chưa xử lý hay hồ sơ đánh giá cá nhân.
+Unpublished information can require vastly different protections. A draft of a routine maintenance notice differs from administrative credentials, an unresolved vulnerability report, or individual performance evaluations.
 
-Ví dụ về một hệ phân loại đơn giản:
+Example of a simple classification scheme:
 
-| Mức minh họa | Phạm vi sử dụng | Ví dụ có điều kiện |
+| Illustrative tier | Usage scope | Conditional examples |
 | --- | --- | --- |
-| Công khai | Đã được phê duyệt để cung cấp rộng rãi | Hướng dẫn sử dụng sản phẩm đã công bố |
-| Nội bộ | Phục vụ hoạt động tổ chức, giới hạn theo đối tượng được phép | Hướng dẫn dùng công cụ nội bộ không chứa bí mật hoặc dữ liệu cá nhân nhạy cảm |
-| Bảo mật | Chỉ một phạm vi cần biết, hậu quả tiết lộ đáng kể | Kế hoạch thương mại chưa công bố, báo cáo sự cố có chi tiết nhạy cảm |
-| Hạn chế nghiêm ngặt | Phạm vi rất hẹp và yêu cầu kiểm soát mạnh | Khóa bí mật, thông tin xác thực có quyền cao |
+| Public | Approved for broad distribution | Published product user guide |
+| Internal | Supports organizational operations, restricted to authorized audiences | Internal tool guide containing no secrets or sensitive personal data |
+| Confidential | Strict need-to-know scope; significant disclosure impact | Unpublished commercial plans, incident reports with sensitive details |
+| Strictly Restricted | Very narrow scope requiring strong controls | Secret keys, high-privilege credentials |
 
-Đây không phải hệ phân loại bắt buộc cho mọi tổ chức. Quyết định thực tế phải dựa trên nội dung, mục đích, hậu quả và chính sách đã được xác nhận.
+This is not a mandatory classification scheme for every organization. Actual decisions must be based on content, purpose, consequences, and approved policy.
 
-Không tự xếp toàn bộ thư điện tử, mã nguồn, danh sách nhân sự hoặc tài liệu họp vào mức nội bộ. Mỗi nhóm có thể chứa dữ liệu cần mức bảo vệ cao hơn.
+Do not automatically place all emails, source code, personnel lists, or meeting documents into the internal tier. Each group may contain data requiring higher protection.
 
-### 2.3. Phân loại không chỉ xét hậu quả bị đọc trộm
+### 2.3. Classification considers more than theft-by-reading impact
 
-Dữ liệu nội bộ thường được nhận diện trước tiên qua giới hạn công bố, nhưng tính toàn vẹn và sẵn sàng cũng quan trọng.
+Internal data is often identified first through disclosure restrictions, but integrity and availability also matter.
 
-Ví dụ, hướng dẫn thao tác vận hành không chứa bí mật có thể được xếp nội bộ về phạm vi tiết lộ. Tuy nhiên, nếu bị sửa sai, nó có thể khiến người vận hành thực hiện thao tác gây gián đoạn. Tài liệu đó cần kiểm soát sửa đổi mạnh hơn một lịch họp thông thường.
+For instance, an operations runbook containing no secrets may be classified internal regarding disclosure scope. However, if altered erroneously, it could cause operators to run disruptive procedures. That document requires stronger modification controls than an ordinary meeting schedule.
 
-Cần ghi riêng:
+Record separately:
 
-- Tác động khi người không có quyền đọc được nội dung.
-- Tác động khi nội dung hoặc phiên bản bị sửa trái phép.
-- Tác động khi người có quyền không tìm được hoặc không truy cập được thông tin đúng lúc.
+- Impact when unauthorized parties read the content.
+- Impact when content or versions are modified without authorization.
+- Impact when authorized parties cannot find or access the information in time.
 
-Một nhãn “INTERNAL” không nên làm mất các khác biệt này.
+A single "INTERNAL" label must not erase these distinctions.
 
-## 3. Nhận diện dữ liệu phù hợp với mức nội bộ
+## 3. Identifying data appropriate for the internal tier
 
-### 3.1. Các câu hỏi phân loại
+### 3.1. Classification questions
 
-Khi tiếp nhận một tập dữ liệu hoặc tài liệu, chủ sở hữu cần trả lời:
+When onboarding a dataset or document, the owner must answer:
 
-1. Dữ liệu phục vụ hoạt động gì?
-2. Những đối tượng nào cần sử dụng, với hành động nào?
-3. Nội dung đã được phê duyệt công bố rộng rãi hay chưa?
-4. Có thông tin xác thực, dữ liệu cá nhân, chi tiết an ninh hoặc bí mật kinh doanh không?
-5. Nếu người ngoài nhận được, hậu quả cụ thể là gì?
-6. Nếu bị sửa hoặc không còn truy cập được, quy trình nào bị ảnh hưởng?
-7. Dữ liệu có nguồn gốc từ tài liệu được phân loại cao hơn không?
-8. Khi kết hợp nhiều phần, thông tin tổng hợp có nhạy cảm hơn từng phần không?
+1. What activity does the data support?
+2. Which parties need to use it, and with what actions?
+3. Has the content been approved for broad public release?
+4. Does it contain credentials, personal data, security details, or trade secrets?
+5. If an outsider obtains it, what are the specific consequences?
+6. If it is altered or becomes unavailable, which processes are affected?
+7. Does the data originate from higher-classified documents?
+8. When parts are combined, is the aggregated information more sensitive than each part?
 
-Chỉ lựa chọn mức nội bộ khi có đủ căn cứ rằng mức này phù hợp. Nếu chưa rõ nội dung hoặc tác động, cần ghi nhận trạng thái chờ xác minh và giới hạn xử lý theo chính sách tạm thời đã xác định; không tự coi dữ liệu chưa có nhãn là nội bộ.
+Select the internal tier only when there is sufficient basis that it fits. If content or impact is unclear, record a pending-verification state and restrict handling per a defined interim policy; never treat unlabeled data as internal by default.
 
-### 3.2. Ví dụ và trường hợp cần đánh giá lại
+### 3.2. Examples and cases requiring re-evaluation
 
-| Nội dung | Khi nào có thể là nội bộ? | Điều gì có thể làm thay đổi phân loại? |
+| Content | When can it be internal? | What can change the classification? |
 | --- | --- | --- |
-| Hướng dẫn dùng hệ thống đặt phòng | Chỉ mô tả thao tác thông thường | Có tài khoản dùng chung, mã truy cập hoặc dữ liệu nhân viên không cần thiết |
-| Lịch bảo trì | Chỉ nêu thời gian và kênh hỗ trợ | Bổ sung chi tiết điểm yếu hoặc kế hoạch vô hiệu hóa kiểm soát |
-| Biên bản họp phối hợp | Chỉ chứa phân công công việc thông thường | Có đánh giá nhân sự, giao dịch hoặc sự cố nhạy cảm |
-| Mẫu báo cáo nội bộ | Dùng dữ liệu giả hoặc thông tin ít nhạy cảm | Chèn dữ liệu thật có phạm vi sử dụng hẹp hơn |
-| Tài liệu hướng dẫn xử lý yêu cầu | Mô tả quy trình, không chứa dữ liệu khách hàng | Đính kèm hồ sơ thật, ảnh màn hình hoặc log có dữ liệu riêng tư |
-| Thống kê sử dụng công cụ | Đã đánh giá mức chi tiết và nhóm người nhận | Có khả năng suy ra hành vi của cá nhân hoặc kế hoạch chưa công bố |
+| Room booking system guide | Describes routine operations only | Includes shared accounts, access codes, or unnecessary employee data |
+| Maintenance schedule | States only times and support channels | Adds vulnerability details or plans to disable controls |
+| Coordination meeting minutes | Contains routine task assignments only | Includes personnel evaluations, sensitive transactions, or incidents |
+| Internal report template | Uses dummy data or low-sensitivity info | Inserts real data with a narrower usage scope |
+| Request handling guide | Describes process without customer data | Attaches real records, screenshots, or logs with private data |
+| Tool usage statistics | Granularity and recipient group evaluated | Capable of inferring individual behavior or unpublished plans |
 
-Tên tài liệu chỉ là gợi ý. Một tệp có tên “huong-dan-noi-bo.pdf” vẫn có thể chứa nội dung không phù hợp với mức nội bộ.
+A filename is only a hint. A file named `huong-dan-noi-bo.pdf` can still contain content unsuitable for the internal tier.
 
-### 3.3. Chủ sở hữu và người quản trị có vai trò khác nhau
+### 3.3. Data owners and administrators have different roles
 
-**Chủ sở hữu dữ liệu** chịu trách nhiệm về mục đích, phân loại, đối tượng sử dụng và quyết định công bố. **Người quản trị hệ thống** triển khai quyền truy cập, lưu trữ, nhật ký và phục hồi theo yêu cầu đã được xác nhận.
+**Data owners** are responsible for purpose, classification, authorized audience, and publication decisions. **System administrators** implement access controls, storage, logging, and recovery according to confirmed requirements.
 
-Quyền quản trị kỹ thuật không tự đồng nghĩa với quyền sử dụng dữ liệu cho mọi mục đích. Những trường hợp người quản trị cần đọc nội dung để hỗ trợ phải có phạm vi và dấu vết phù hợp.
+Technical administrative privilege does not automatically equate to permission to use data for arbitrary purposes. Cases where administrators must read content for support require defined scope and audit trails.
 
-Người tạo tài liệu có thể đề xuất phân loại, nhưng quyết định hạ mức hoặc công bố cần tuân theo thẩm quyền đã xác định.
+Document authors may propose a classification, but decisions to downgrade or publish must follow defined authority.
 
-## 4. Hồ sơ phân loại đủ để tạo yêu cầu
+## 4. A classification record sufficient to derive requirements
 
-Một hồ sơ ngắn nhưng rõ giúp tránh việc các nhóm hiểu nhãn nội bộ theo cách khác nhau.
+A concise yet clear record prevents teams from interpreting the internal label differently.
 
-| Trường | Ví dụ minh họa | Mục đích |
+| Field | Illustrative example | Purpose |
 | --- | --- | --- |
-| Mã tập dữ liệu | DATA-INT-01 | Liên kết với rủi ro, yêu cầu và kiểm thử |
-| Tên và mục đích | Thư viện hướng dẫn vận hành công cụ học tập | Xác định nhu cầu sử dụng |
-| Chủ sở hữu | Nhóm vận hành đào tạo | Xác định người phê duyệt phạm vi và thay đổi |
-| Mức phân loại | INTERNAL | Chọn quy tắc xử lý nền tảng |
-| Phạm vi nội dung | Hướng dẫn thao tác; loại trừ khóa, mật khẩu và hồ sơ học viên | Tránh đưa dữ liệu ngoài phạm vi vào cùng mức |
-| Đối tượng đọc | Nhóm cộng tác viên vận hành đang có hiệu lực | Xác định tập người được cấp quyền |
-| Đối tượng sửa | Nhóm biên tập được chỉ định | Tách quyền đọc và thay đổi |
-| Đối tượng duyệt | Chủ sở hữu hoặc người được ủy quyền | Kiểm soát nội dung có tác động nghiệp vụ |
-| Chia sẻ bên ngoài | Không bật trong luồng thông thường | Xác định hành vi cần từ chối |
-| Hệ thống xử lý | Cổng tài liệu, kho tệp, chỉ mục tìm kiếm | Bao phủ các nơi lưu và cung cấp nội dung |
-| Tác động toàn vẹn | Cao với hướng dẫn thao tác quan trọng | Chọn yêu cầu phiên bản và phê duyệt |
-| Mục tiêu phục hồi | Theo mục tiêu đã xác nhận cho dịch vụ tài liệu | Gắn dữ liệu với nhu cầu sẵn sàng |
-| Chính sách lưu giữ | Theo loại tài liệu và phiên bản | Xác định khi nào giữ, lưu trữ hoặc xóa |
-| Điều kiện rà soát | Thay đổi nội dung, nhóm nhận hoặc mục đích sử dụng | Kích hoạt đánh giá lại |
+| Dataset ID | DATA-INT-01 | Links to risks, requirements, and tests |
+| Name and purpose | Learning tool operations guide library | Identifies usage need |
+| Owner | Training operations team | Identifies who approves scope and changes |
+| Classification level | INTERNAL | Selects baseline handling rules |
+| Content scope | Operational guides; excludes keys, passwords, and learner records | Prevents out-of-scope data from entering the same tier |
+| Reader audience | Active members of operations collaborator group | Defines authorized user set |
+| Editor audience | Designated editorial group | Separates read and modification rights |
+| Approver audience | Owner or delegated authority | Controls content with business impact |
+| External sharing | Disabled in normal flows | Defines behavior to reject |
+| Processing systems | Document portal, file store, search index | Covers locations where content is stored and served |
+| Integrity impact | High for critical operational runbooks | Selects versioning and approval requirements |
+| Recovery targets | Per confirmed targets for the document service | Ties data to availability needs |
+| Retention policy | By document type and version | Defines when to keep, archive, or delete |
+| Review triggers | Changes in content, recipient group, or usage purpose | Triggers reassessment |
 
-Thời hạn lưu giữ không tự suy ra từ nhãn nội bộ. Hướng dẫn còn hiệu lực và thông báo hết giá trị có thể cùng mức phân loại nhưng cần thời gian giữ khác nhau.
+Retention period is not automatically derived from the internal label. An active guide and an obsolete announcement may share the same classification level yet require different retention durations.
 
-Một nhãn và phạm vi truy cập có thể được biểu diễn bằng siêu dữ liệu như sau:
+A label and access scope can be represented via metadata as follows:
 
 ```json
 {
@@ -137,385 +137,385 @@ Một nhãn và phạm vi truy cập có thể được biểu diễn bằng si�
 }
 ```
 
-Đây là ví dụ mô tả dữ liệu chính sách. Nhãn không tự ngăn truy cập. Hệ thống phải xác thực người dùng, lấy nhóm quyền từ nguồn đáng tin cậy và kiểm tra quyền tại điểm cung cấp nội dung. Không tin các trường do trình duyệt tự gửi lên để quyết định quyền.
+This is an example of policy metadata. The label does not prevent access on its own. The system must authenticate users, retrieve permission groups from a trusted source, and enforce authorization at the point content is served. Never trust browser-supplied fields to make authorization decisions.
 
-## 5. Quy tắc xử lý trong vòng đời dữ liệu
+## 5. Handling rules across the data lifecycle
 
-### 5.1. Tạo mới và tiếp nhận
+### 5.1. Creation and ingestion
 
-Người tạo cần chọn loại dữ liệu, chủ sở hữu và phạm vi sử dụng. Nếu tài liệu được sao chép từ nguồn có phân loại cao hơn, không tự hạ mức chỉ vì chuyển sang thư mục nội bộ.
+Creators must select data type, owner, and usage scope. If a document is copied from a higher-classified source, do not automatically downgrade it simply because it was moved to an internal folder.
 
-Đối với dữ liệu nhập từ bên ngoài, cần xác định nguồn gốc và quyền sử dụng trước khi chia sẻ lại. Nếu thiếu thông tin phân loại, hệ thống phải có luồng xử lý rõ: ví dụ lưu vào vùng chờ chỉ người gửi và người phân loại được chỉ định truy cập.
+For externally imported data, identify origin and usage rights before re-sharing. If classification metadata is missing, the system must have a clear handling flow: for instance, storing in a staging area accessible only to the uploader and designated classifiers.
 
-Một giá trị mặc định có thể hỗ trợ thao tác, nhưng không thay thế đánh giá nội dung.
+A default value can assist workflow, but does not replace content evaluation.
 
-### 5.2. Lưu trữ và truy cập
+### 5.2. Storage and access
 
-Dữ liệu nội bộ nên nằm trong hệ thống mà tổ chức quản lý được danh tính, quyền truy cập và vòng đời. Yêu cầu có thể bao gồm:
+Internal data should reside in systems where the organization can manage identity, access rights, and lifecycle. Requirements may include:
 
-- Chặn truy cập ẩn danh trên API, kho tệp và đường tải xuống.
-- Phân quyền theo nhóm và hành động; giới hạn quyền sửa, xóa, xuất dữ liệu.
-- Bảo vệ đường truyền và dữ liệu lưu trữ theo chính sách đã xác nhận.
-- Quản lý khóa và bí mật tách khỏi nội dung tài liệu.
-- Kiểm soát bản sao lưu, tệp tạm, bản xem trước và chỉ mục tìm kiếm.
+- Block anonymous access on APIs, file stores, and download paths.
+- Authorize by group and action; restrict edit, delete, and export permissions.
+- Protect data in transit and at rest according to approved policy.
+- Manage keys and secrets separately from document content.
+- Control backups, temporary files, previews, and search indexes.
 
-Mã hóa không thay thế phân quyền. Người dùng không có quyền vẫn phải bị từ chối dù dữ liệu được lưu trên ổ đĩa đã mã hóa.
+Encryption does not replace authorization. Unauthorized users must still be denied even when data resides on an encrypted disk.
 
-### 5.3. Chia sẻ và cộng tác
+### 5.3. Sharing and collaboration
 
-Một yêu cầu chia sẻ phải xác định được người nhận, mục đích, phạm vi dữ liệu và thời hạn nếu cần. Có thể có cộng tác viên bên ngoài được ủy quyền, nhưng họ cần danh tính và quyền phù hợp với chính sách; địa chỉ email của đối tác không tự tạo quyền.
+A sharing request must specify recipient, purpose, data scope, and expiration if needed. Authorized external collaborators may exist, but they need identities and permissions compliant with policy; a partner email address does not grant access automatically.
 
-Trước khi bật một đường chia sẻ mới, cần quyết định:
+Before enabling a new sharing path, decide:
 
-- Cho phép gửi bản sao hay chỉ cho phép truy cập qua cổng tài liệu?
-- Người nhận có quyền tải xuống hoặc xuất hàng loạt không?
-- Liên kết có kiểm tra lại danh tính và quyền tại mỗi lần sử dụng không?
-- Khi quyền bị thu hồi, các liên kết, phiên và bản cache chịu kiểm soát của hệ thống xử lý ra sao?
-- Có dấu vết ai cấp quyền và dữ liệu nào đã được chia sẻ không?
+- Are copies allowed to be sent, or only access via the document portal?
+- Do recipients have download or bulk export rights?
+- Does the link re-verify identity and permissions on every use?
+- When permissions are revoked, how are links, sessions, and system-controlled caches handled?
+- Is there a trail of who granted access and which data was shared?
 
-Sau khi người dùng đã tải một bản sao ra thiết bị, hệ thống nguồn thường không thể bảo đảm thu hồi bản sao đó chỉ bằng cách xóa quyền trên máy chủ. Yêu cầu phải nêu đúng phạm vi kiểm soát và xem xét giới hạn tải xuống khi rủi ro đòi hỏi.
+Once a user has downloaded a copy to a device, the source system generally cannot guarantee revocation of that copy merely by deleting server permissions. Requirements must accurately state the scope of control and consider download restrictions when risk warrants it.
 
-### 5.4. Sử dụng trong công cụ khác
+### 5.4. Use in external tools
 
-Dữ liệu có thể rời hệ thống qua nhiều thao tác thông thường: gửi email, dán vào công cụ hỗ trợ, đính kèm phiếu hỗ trợ, tải lên công cụ AI hoặc đồng bộ đến ứng dụng cá nhân.
+Data can leave the system through routine actions: sending email, pasting into support tools, attaching to support tickets, uploading to AI tools, or syncing to personal apps.
 
-Đối với mỗi công cụ, cần xác định:
+For each tool, determine:
 
-- Công cụ có được phép xử lý mức dữ liệu này không?
-- Ai có thể truy cập dữ liệu sau khi gửi?
-- Dữ liệu được giữ và xóa như thế nào?
-- Có tạo thêm bản sao, chỉ mục hoặc dữ liệu dùng cho mục đích khác không?
-- Chủ sở hữu có cho phép phạm vi sử dụng đó không?
+- Is the tool approved to process this data tier?
+- Who can access the data after submission?
+- How is the data retained and deleted?
+- Are additional copies, indexes, or data for other purposes created?
+- Does the owner authorize that scope of use?
 
-Không suy ra công cụ được phép chỉ từ việc người dùng có thể đăng nhập bằng tài khoản công ty.
+Do not infer a tool is approved merely because users can sign in with a corporate account.
 
-### 5.5. Lưu giữ, xóa và phục hồi
+### 5.5. Retention, deletion, and recovery
 
-Yêu cầu lưu giữ phải gắn với loại tài liệu, mục đích và phiên bản. Khi xóa, cần xem xét cả nội dung chính, tệp đính kèm, bản xem trước, chỉ mục và các bản sao do hệ thống quản lý.
+Retention requirements must align with document type, purpose, and version. Deletion must consider primary content, attachments, previews, indexes, and system-managed copies.
 
-Backup có thể có lịch hết hạn riêng. Không tuyên bố xóa tức thời khỏi mọi backup nếu hệ thống không hỗ trợ. Thay vào đó, phải đặc tả cách hạn chế sử dụng, thời điểm hết hạn và cách xử lý dữ liệu đã xóa nếu phục hồi bản sao cũ.
+Backups may have separate expiration schedules. Do not claim instant deletion from all backups if the system does not support it. Instead, specify access restrictions, expiration timing, and how deleted data is handled if an older backup is restored.
 
-Phục hồi phải áp dụng lại quyền hiện hành. Không để việc khôi phục phiên bản cũ làm sống lại tài khoản đã nghỉ việc, liên kết đã thu hồi hoặc quyền đã bị loại bỏ.
+Recovery must reapply current permissions. Do not allow restoring an old version to resurrect terminated accounts, revoked links, or removed permissions.
 
-## 6. Các nơi dễ bị bỏ sót
+## 6. Places commonly overlooked
 
-### 6.1. Tìm kiếm, tiêu đề và bản xem trước
+### 6.1. Search, titles, and previews
 
-Không chỉ nội dung đầy đủ mới có giá trị. Tiêu đề, đoạn trích, tên tệp, danh sách kết quả và tổng số tài liệu cũng có thể tiết lộ thông tin.
+Full content is not the only thing with value. Titles, snippets, filenames, result lists, and total document counts can also disclose information.
 
-Nếu một người không có quyền đọc tài liệu, yêu cầu phải xác định họ có được biết tài liệu tồn tại hay không. Với thư viện trong ví dụ, người ngoài phạm vi không được thấy tiêu đề hoặc đoạn trích của tài liệu đó.
+If someone lacks permission to read a document, requirements must define whether they may know the document exists. In the example library, out-of-scope users must not see the title or snippet of that document.
 
-Việc ẩn kết quả trong giao diện là chưa đủ. API tìm kiếm, API xem trước và đường tải tệp phải thực thi cùng chính sách.
+Hiding results in the UI is insufficient. Search APIs, preview APIs, and file download paths must enforce the exact same policy.
 
-### 6.2. Cache và bản sao tạm
+### 6.2. Caches and temporary copies
 
-Một tài liệu được bảo vệ ở máy chủ gốc vẫn có thể bị cung cấp sai qua cache dùng chung. Cần xác định cache nào được phép giữ nội dung, khóa phân biệt quyền truy cập và cách hết hạn hoặc vô hiệu hóa khi quyền thay đổi.
+A document protected at the origin server can still be served erroneously via a shared cache. Identify which caches may hold content, keys distinguishing access permissions, and how entries expire or invalidate when permissions change.
 
-Không dùng chỉ tên tệp làm khóa cache nếu nhiều người dùng có quyền khác nhau đối với cùng đường dẫn. Chính sách cache phải phù hợp với khả năng kiểm tra quyền và mục tiêu thu hồi đã đặt.
+Do not use filename alone as a cache key if multiple users have different permissions for the same path. Cache policies must align with authorization checks and set revocation targets.
 
-### 6.3. Bản xuất và dữ liệu tổng hợp
+### 6.3. Exports and aggregated data
 
-Bản xuất là một đối tượng dữ liệu mới cần được kiểm soát. Tệp xuất chứa nhiều tài liệu nội bộ có thể tạo tác động lớn hơn từng tài liệu riêng lẻ.
+An export is a new data object requiring control. An export file containing many internal documents can carry higher impact than each individual document.
 
-Quy tắc phù hợp là:
+Appropriate rules include:
 
-- Giữ phân loại và giới hạn sử dụng tương ứng với nội dung nguồn.
-- Khi trộn nhiều mức, mặc định bảo vệ theo mức cần thiết cao nhất của các phần được chứa, trừ khi đã có quy trình đánh giá và tạo bản giảm nhạy cảm được phê duyệt.
-- Đánh giá lại khi việc tổng hợp làm tăng khả năng suy luận hoặc phạm vi ảnh hưởng.
-- Phân quyền riêng cho thao tác xuất hàng loạt nếu hậu quả khác với đọc từng tài liệu.
+- Preserve classification and usage restrictions matching the source content.
+- When mixing tiers, protect by default at the highest required tier of included items, unless an approved assessment and sensitivity-reduction process has occurred.
+- Re-evaluate when aggregation increases inference potential or blast radius.
+- Authorize bulk export operations separately if consequences differ from reading single documents.
 
-Loại bỏ nhãn khỏi tệp không làm nội dung trở thành công khai. Ngược lại, chỉ xóa một vài trường cũng chưa chứng minh một bản tổng hợp đã đủ an toàn để công bố.
+Removing a label from a file does not make the content public. Conversely, removing just a few fields does not prove an aggregate is safe to publish.
 
-### 6.4. Nhật ký và dữ liệu giám sát
+### 6.4. Logs and monitoring data
 
-Log có thể vô tình trở thành bản sao của dữ liệu nội bộ. Không mặc định ghi toàn bộ nội dung tài liệu, truy vấn, tiêu đề nhạy cảm hoặc tham số chứa token.
+Logs can inadvertently become copies of internal data. Do not log full document contents, queries, sensitive titles, or parameters containing tokens by default.
 
-Nên ưu tiên mã tài liệu, mã sự kiện, danh tính, hành động và kết quả đủ cho điều tra. Nếu cần ghi thêm trường, phải xác định mục đích, phạm vi truy cập và thời hạn lưu.
+Prefer document IDs, event IDs, identities, actions, and results sufficient for investigation. If extra fields must be logged, define the purpose, access scope, and retention period.
 
-## 7. Ví dụ xuyên suốt: cổng tài liệu vận hành đào tạo
+## 7. End-to-end example: training operations document portal
 
-### 7.1. Bối cảnh và giả định
+### 7.1. Context and assumptions
 
-Một nền tảng học tập có cổng tài liệu phục vụ nhân viên và cộng tác viên vận hành được cấp quyền. Cổng chứa hướng dẫn sử dụng công cụ, phân công vận hành thông thường và lịch bảo trì. Nội dung này chưa được phê duyệt công bố.
+A learning platform operates a document portal serving employees and authorized operations collaborators. The portal holds tool usage guides, routine operational assignments, and maintenance schedules. This content is not approved for publication.
 
-Tổ chức xác định:
+The organization defines:
 
-- Mã dữ liệu: **DATA-INT-01**.
-- Phân loại: **INTERNAL**.
-- Nhóm được đọc: thành viên đang có hiệu lực trong nhóm vận hành tương ứng.
-- Nhóm được sửa: biên tập viên được chỉ định.
-- Các hướng dẫn thao tác quan trọng cần người duyệt trước khi có hiệu lực.
-- Khóa, mật khẩu, hồ sơ học viên và báo cáo sự cố nhạy cảm không thuộc phạm vi tập dữ liệu này.
-- Hệ thống không bật chia sẻ ẩn danh hoặc chia sẻ cho bên ngoài trong luồng thông thường.
+- Data ID: **DATA-INT-01**.
+- Classification: **INTERNAL**.
+- Permitted readers: active members of the corresponding operations group.
+- Permitted editors: designated editors.
+- Critical operational guides require an approver before taking effect.
+- Keys, passwords, learner records, and sensitive incident reports are outside this dataset's scope.
+- The system does not enable anonymous or external sharing in routine flows.
 
-Các ngưỡng minh họa được xác nhận cho tình huống này:
+Illustrative thresholds confirmed for this scenario:
 
-| Nội dung | Mục tiêu minh họa |
+| Item | Illustrative target |
 | --- | --- |
-| Thu hồi quyền | Chậm nhất 15 phút từ khi thay đổi có hiệu lực ở nguồn danh tính và quyền được chỉ định |
-| Chuyển sự kiện audit về kho trung tâm | Chậm nhất 5 phút sau thao tác |
-| Phục hồi dữ liệu | RPO không quá 24 giờ |
-| Phục hồi dịch vụ tài liệu | RTO không quá 4 giờ trong kịch bản diễn tập đã xác định |
+| Permission revocation | Within 15 minutes of the change taking effect in the designated identity and authorization source |
+| Audit event delivery to central store | Within 5 minutes after the operation |
+| Data recovery | RPO no greater than 24 hours |
+| Document service recovery | RTO no greater than 4 hours in the defined drill scenario |
 
-**RPO** thể hiện mục tiêu về khoảng dữ liệu có thể mất trước sự cố. **RTO** thể hiện mục tiêu về thời gian khôi phục dịch vụ theo mốc bắt đầu và kết thúc đã thống nhất. Đây là các mục tiêu riêng biệt, không phải cam kết tự động suy ra từ việc đã bật backup.
+**RPO** expresses the target for the time window of data that could be lost prior to an incident. **RTO** expresses the target duration to restore service between agreed start and end milestones. These are distinct targets, not commitments automatically implied by enabling backups.
 
-### 7.2. Kiến trúc liên quan
+### 7.2. Related architecture
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> P[Cổng tài liệu]
-    P --> I[Dịch vụ danh tính]
-    P --> A[API tài liệu]
-    A --> Z[Kiểm tra quyền]
-    A --> D[Kho nội dung và phiên bản]
-    A --> S[Tìm kiếm và bản xem trước]
-    A --> E[Bộ xuất tài liệu]
-    A --> L[Kho audit]
+    U[User] --> P[Document portal]
+    P --> I[Identity service]
+    P --> A[Document API]
+    A --> Z[Authorization check]
+    A --> D[Content and version store]
+    A --> S[Search and preview]
+    A --> E[Document exporter]
+    A --> L[Audit store]
     D --> B[Backup]
-    B --> R[Môi trường phục hồi]
+    B --> R[Recovery environment]
     R --> Z
 ```
 
-Trong kiến trúc này, nội dung, tìm kiếm, xuất dữ liệu và phục hồi đều phải dùng cùng ý nghĩa của phân loại và quyền. Đường tải tệp trực tiếp cũng phải được kiểm soát, dù sơ đồ không vẽ từng endpoint.
+In this architecture, content, search, export, and recovery must all share the same meaning of classification and permissions. Direct file download paths must also be controlled, even if the diagram does not draw every endpoint.
 
-## 8. Liên kết với mô hình đe dọa
+## 8. Linking to the threat model
 
-Những rủi ro cần nêu bằng hành động và hậu quả cụ thể:
+Risks must be stated with concrete actions and consequences:
 
-| Mã | Kịch bản đe dọa | Hậu quả |
+| ID | Threat scenario | Consequence |
 | --- | --- | --- |
-| R-INT-01 | Người ngoài có liên kết và gọi trực tiếp API hoặc kho tệp | Đọc tài liệu chưa được phép công bố |
-| R-INT-02 | Nhân viên dùng mã tài liệu của nhóm khác để truy cập | Vượt phạm vi công việc được giao |
-| R-INT-03 | Người đã bị thu hồi quyền tiếp tục dùng phiên cũ hoặc bản cache của hệ thống | Truy cập kéo dài sau khi quyền không còn hiệu lực |
-| R-INT-04 | Người chỉ có quyền đọc sửa hướng dẫn hoặc phát hành phiên bản chưa duyệt | Nội dung sai được dùng trong vận hành |
-| R-INT-05 | Bộ tìm kiếm hoặc bản xem trước không kiểm tra quyền như API chính | Lộ nội dung qua tiêu đề, đoạn trích hoặc ảnh xem trước |
-| R-INT-06 | Chức năng xuất cho phép gom dữ liệu ngoài phạm vi quyền của người gọi | Lộ nhiều tài liệu trong một thao tác |
-| R-INT-07 | Thao tác thay quyền không có bằng chứng hoặc log chứa toàn bộ nội dung | Khó điều tra hoặc tạo thêm nơi rò rỉ dữ liệu |
-| R-INT-08 | Phục hồi bản sao cũ khôi phục cả quyền đã thu hồi | Tái mở truy cập ngoài phạm vi hiện hành |
-| R-INT-09 | Dữ liệu cần bảo vệ cao hơn bị lưu dưới nhãn nội bộ | Áp dụng kiểm soát thấp hơn mức cần thiết |
+| R-INT-01 | Outsider obtains a link and calls the API or file store directly | Reads documents not approved for publication |
+| R-INT-02 | Employee uses another group's document ID to access content | Exceeds assigned job scope |
+| R-INT-03 | User with revoked permissions continues using old sessions or system caches | Access persists after permissions expire |
+| R-INT-04 | Read-only user edits guides or publishes an unapproved version | Incorrect content is used in operations |
+| R-INT-05 | Search or preview components fail to enforce authorization like the main API | Leaks content via titles, snippets, or preview images |
+| R-INT-06 | Export function allows bundling data outside the caller's permission scope | Exposes many documents in a single operation |
+| R-INT-07 | Permission changes lack evidence or logs contain full content | Hard to investigate or creates additional data-leak locations |
+| R-INT-08 | Restoring an old backup restores revoked permissions | Re-opens access outside current scope |
+| R-INT-09 | Data needing higher protection is stored under the internal label | Applies weaker controls than required |
 
-Nhãn nội bộ là đầu vào để đặt quy tắc. Rủi ro phụ thuộc vào các đường tiếp cận, hành động và khả năng thực thi quy tắc trong kiến trúc thực tế.
+The internal label is an input for setting rules. Risk depends on access paths, actions, and enforcement capability in the actual architecture.
 
-## 9. Đặc tả yêu cầu bảo mật có thể kiểm chứng
+## 9. Specifying testable security requirements
 
-### 9.1. Mẫu yêu cầu
+### 9.1. Requirement template
 
-Một yêu cầu nên chứa:
+A requirement should contain:
 
-> Với [phạm vi dữ liệu], [thành phần hoặc chủ thể] phải [hành vi] khi [điều kiện], đạt [kết quả hoặc ngưỡng]. Kiểm chứng bằng [phép thử] và lưu [bằng chứng].
+> For [data scope], [component or actor] must [behavior] when [condition], achieving [outcome or threshold]. Verify via [test] and retain [evidence].
 
-Cần bổ sung mã yêu cầu, lý do, rủi ro liên quan, nhóm thực hiện và người chấp nhận kết quả.
+Add requirement ID, rationale, related risks, implementing team, and acceptance owner.
 
-“Chỉ người nội bộ được xem” chưa đủ rõ vì không định nghĩa danh tính hợp lệ, nhóm quyền, đường truy cập hoặc thời gian thu hồi.
+"Only internal people can view" is insufficiently clear because it does not define valid identities, permission groups, access paths, or revocation latency.
 
-### 9.2. SEC-INT-01 — Xác thực và quyền đọc
+### 9.2. SEC-INT-01 — Authentication and read permissions
 
-Mọi yêu cầu đọc DATA-INT-01 qua giao diện, API, tìm kiếm, xem trước, xuất hoặc tải tệp phải có danh tính đã được xác thực và quyền đọc còn hiệu lực đối với tài liệu đích. Nhóm quyền phải lấy từ nguồn có thẩm quyền; hệ thống không sử dụng nhãn hoặc danh sách nhóm do máy khách tự khai làm bằng chứng cấp quyền.
+Every request to read DATA-INT-01 via UI, API, search, preview, export, or file download must carry an authenticated identity and valid read permission for the target document. Permission groups must come from an authoritative source; the system must not use client-supplied labels or group lists as authorization evidence.
 
-- Rủi ro: R-INT-01, R-INT-02, R-INT-05.
-- Thực hiện: dịch vụ danh tính, lớp kiểm tra quyền và mọi điểm cung cấp nội dung.
-- Kiểm thử: người chưa đăng nhập, người thuộc nhóm khác và người giả mạo trường nhóm trong yêu cầu đều không nhận được nội dung, tiêu đề hoặc đoạn trích bị bảo vệ.
-- Kiểm thử chiều hợp lệ: người có quyền đọc nhận đúng tài liệu, không bị cấp thêm quyền sửa.
-- Bằng chứng: ma trận vai trò, cấu hình tích hợp danh tính và kết quả thử trên từng đường truy cập.
+- Risks: R-INT-01, R-INT-02, R-INT-05.
+- Implementation: identity service, authorization layer, and all content-serving endpoints.
+- Testing: unauthenticated users, users from other groups, and users spoofing group fields in requests must receive no protected content, titles, or snippets.
+- Positive testing: authorized readers receive the correct document without being granted extra edit permissions.
+- Evidence: role matrix, identity integration configuration, and test results across every access path.
 
-Chính sách xác thực cần nêu thêm điều kiện MFA nếu áp dụng, thời hạn phiên và cách kiểm tra trạng thái tài khoản. Những điều kiện này phải được quyết định rõ theo bối cảnh, không suy ra chỉ từ chữ “nội bộ”.
+Authentication policy must additionally specify MFA conditions if applicable, session lifetime, and account status checks. These conditions must be decided explicitly from context, not inferred solely from the word "internal."
 
-### 9.3. SEC-INT-02 — Thu hồi quyền trong giới hạn thời gian
+### 9.3. SEC-INT-02 — Time-bounded permission revocation
 
-Sau khi một người bị loại khỏi nhóm được đọc DATA-INT-01 tại nguồn danh tính và quyền được chỉ định, mọi đường truy cập do hệ thống quản lý phải ngừng cung cấp dữ liệu cho người đó trong tối đa 15 phút.
+After a person is removed from a DATA-INT-01 reader group at the designated identity and authorization source, all system-managed access paths must stop serving data to that person within at most 15 minutes.
 
-Yêu cầu bao phủ phiên đang hoạt động, token còn thời hạn, cache quyền, tìm kiếm, xem trước, xuất dữ liệu và liên kết tải xuống. Nếu có công việc xuất đang chạy, hệ thống phải kiểm tra lại quyền trước khi cung cấp kết quả.
+The requirement covers active sessions, valid tokens, permission caches, search, previews, exports, and download links. If an export job is in progress, the system must re-check permissions before delivering the result.
 
-- Rủi ro: R-INT-03.
-- Thực hiện: cơ chế kiểm tra quyền hiện hành, quản lý phiên, cache và cấp liên kết.
-- Kiểm thử: đăng nhập, truy cập thành công, ghi mốc thu hồi tại nguồn có thẩm quyền rồi thử lại qua tất cả các đường truy cập bằng phiên cũ.
-- Kết quả đạt: không đường nào còn cung cấp dữ liệu sau giới hạn 15 phút.
-- Bằng chứng: mốc thời gian, kết quả truy cập và cấu hình thời hạn liên quan.
+- Risk: R-INT-03.
+- Implementation: current authorization check mechanism, session management, caches, and link issuance.
+- Testing: log in, access successfully, record revocation timestamp at the authoritative source, then retry across all access paths using the old session.
+- Pass criteria: no path serves data after the 15-minute limit.
+- Evidence: timestamps, access results, and relevant lifetime configurations.
 
-Thời hạn token 15 phút tự nó chưa chứng minh đạt yêu cầu. Cần tính cả độ trễ đồng bộ, cache và cách kiểm tra quyền ở các thành phần. Yêu cầu này không cam kết xóa được tệp mà người dùng đã tải về trước khi bị thu hồi.
+A 15-minute token lifetime alone does not prove compliance. Synchronization lag, caching, and per-component permission checks must all be accounted for. This requirement does not promise deletion of files a user already downloaded before revocation.
 
-### 9.4. SEC-INT-03 — Ngăn công khai và chia sẻ sai phạm vi
+### 9.4. SEC-INT-03 — Preventing unintended publication and out-of-scope sharing
 
-DATA-INT-01 không được cung cấp qua truy cập ẩn danh, kho tệp công khai hoặc liên kết chỉ dựa vào việc sở hữu URL. Trong luồng thông thường, người dùng không được cấp quyền cho danh tính nằm ngoài tập đối tượng đã phê duyệt.
+DATA-INT-01 must not be served via anonymous access, public file buckets, or links relying solely on URL possession. In normal workflows, users must not grant permissions to identities outside the approved audience set.
 
-- Rủi ro: R-INT-01, R-INT-06.
-- Thực hiện: chính sách chia sẻ, kho tệp, API xuất và cơ chế tải xuống.
-- Kiểm thử: sao chép URL sang phiên không có quyền; gọi thẳng đường tải; thử cấp quyền cho một danh tính ngoài tập được phép.
-- Kết quả đạt: không đọc được dữ liệu và thao tác cấp quyền không được phép bị từ chối.
-- Bằng chứng: chính sách chia sẻ, cấu hình kho và kết quả kiểm thử.
-- Nếu có nhu cầu chia sẻ ngoài phạm vi, phải đi qua luồng ngoại lệ hoặc tạo bản được phê duyệt công bố; không tự đổi nhãn để bỏ qua kiểm soát.
+- Risks: R-INT-01, R-INT-06.
+- Implementation: sharing policy, file store, export API, and download mechanism.
+- Testing: copy URL into an unauthorized session; call download path directly; attempt to grant permission to an out-of-scope identity.
+- Pass criteria: data cannot be read and unauthorized permission grants are rejected.
+- Evidence: sharing policy, store configuration, and test results.
+- If out-of-scope sharing is needed, it must go through an exception workflow or generate an approved public release; never change labels unilaterally to bypass controls.
 
-### 9.5. SEC-INT-04 — Bảo vệ dữ liệu khi lưu và truyền
+### 9.5. SEC-INT-04 — Protecting data at rest and in transit
 
-Nội dung chính, tệp đính kèm, bản xuất và bản sao lưu của DATA-INT-01 phải được lưu trong hệ thống được phê duyệt, bật cơ chế mã hóa theo chính sách mật mã của tổ chức. Các kết nối truyền dữ liệu trong phạm vi phải được bảo vệ theo cùng chính sách và xác thực đúng đầu nhận.
+Primary content, attachments, exports, and backups of DATA-INT-01 must be stored in approved systems with encryption enabled per organizational cryptographic policy. In-scope data transmission connections must be protected under the same policy and properly authenticate the receiving endpoint.
 
-- Rủi ro: lộ dữ liệu từ phương tiện lưu trữ hoặc đường truyền.
-- Thực hiện: cấu hình lưu trữ, kết nối, chứng thư và quản lý khóa.
-- Kiểm thử: kiểm tra trạng thái mã hóa của từng nơi lưu; thử đường truy cập không đáp ứng chính sách truyền tải; xác minh ứng dụng không chấp nhận đầu nhận không hợp lệ.
-- Bằng chứng: danh sách nơi lưu, cấu hình hiệu lực và kết quả thử.
-- Chỉ có ảnh chụp tùy chọn “bật mã hóa” ở kho chính chưa đủ nếu bản xuất hoặc backup nằm ngoài phạm vi kiểm tra.
+- Risk: data exposure from storage media or transmission paths.
+- Implementation: storage configuration, connections, certificates, and key management.
+- Testing: verify encryption state of every storage location; test access paths failing transport policy; verify applications reject invalid endpoints.
+- Evidence: inventory of storage locations, effective configuration, and test results.
+- A screenshot of an "encryption enabled" toggle on the primary store is insufficient if exports or backups sit outside the verification scope.
 
-### 9.6. SEC-INT-05 — Kiểm soát sửa và phát hành phiên bản
+### 9.6. SEC-INT-05 — Controlling edits and version publication
 
-Chỉ biên tập viên được chỉ định mới được sửa DATA-INT-01. Với tài liệu được đánh dấu cần duyệt, bản sửa không được trở thành phiên bản có hiệu lực trước khi có quyết định duyệt của vai trò có thẩm quyền. Mỗi phiên bản phải có định danh, người thực hiện và thời điểm thay đổi.
+Only designated editors may modify DATA-INT-01. For documents marked as requiring approval, edits must not become the active effective version prior to an approval decision by an authorized role. Every version must record an identifier, actor, and modification timestamp.
 
-- Rủi ro: R-INT-04.
-- Thực hiện: API sửa nội dung, kho phiên bản và luồng duyệt.
-- Kiểm thử: người chỉ có quyền đọc thử sửa; biên tập viên thử đưa bản cần duyệt thành có hiệu lực mà chưa được duyệt.
-- Kết quả đạt: các thao tác đó bị từ chối; phiên bản hợp lệ vẫn được truy cập theo quyền.
-- Bằng chứng: lịch sử phiên bản, quyết định duyệt và kết quả thử quyền.
-- Tổ chức phải xác định trường hợp nào cần người duyệt khác người sửa nếu rủi ro đòi hỏi tách nhiệm vụ.
+- Risk: R-INT-04.
+- Implementation: content-editing API, version store, and approval workflow.
+- Testing: read-only user attempts edit; editor attempts to make an approval-required draft effective without approval.
+- Pass criteria: such operations are rejected; valid versions remain accessible per permissions.
+- Evidence: version history, approval decisions, and permission test results.
+- The organization must define when an approver distinct from the editor is required if risk demands separation of duties.
 
-### 9.7. SEC-INT-06 — Audit đủ dùng và hạn chế dữ liệu ghi log
+### 9.7. SEC-INT-06 — Adequate auditing with log data minimization
 
-Các thao tác tạo, sửa, xóa, xuất, đổi phân loại và đổi quyền của DATA-INT-01 phải tạo sự kiện audit chứa danh tính, mã tài liệu hoặc tác vụ xuất, hành động, thời điểm và kết quả. Sự kiện phải có tại kho audit trung tâm trong tối đa 5 phút.
+Create, edit, delete, export, classification-change, and permission-change operations on DATA-INT-01 must produce audit events containing identity, document ID or export job, action, timestamp, and result. Events must reach the central audit store within at most 5 minutes.
 
-Không ghi toàn bộ nội dung, token hoặc bí mật vào sự kiện audit. Người biên tập tài liệu không được sửa hoặc xóa log đã thu thập. Khi không thể chuyển tiếp sự kiện, phải có cơ chế đệm và cảnh báo được đặc tả phù hợp.
+Do not record full content, tokens, or secrets in audit events. Document editors must not be able to alter or delete collected logs. When events cannot be forwarded, appropriate buffering and alerting mechanisms must be specified.
 
-- Rủi ro: R-INT-07.
-- Thực hiện: nguồn sự kiện, bộ chuyển tiếp và kho audit.
-- Kiểm thử: thực hiện thao tác thành công và bị từ chối; đối chiếu sự kiện, đo độ trễ và thử sửa log bằng tài khoản biên tập.
-- Kiểm tra dữ liệu log: dùng nội dung tổng hợp có chuỗi đánh dấu để xác nhận nội dung tài liệu không bị sao chép vào các trường không được phép.
-- Bằng chứng: sự kiện đã che thông tin cần thiết, kết quả đo và chính sách truy cập kho log.
+- Risk: R-INT-07.
+- Implementation: event sources, forwarders, and audit store.
+- Testing: execute allowed and denied operations; reconcile events, measure latency, and attempt to modify logs using an editor account.
+- Log data check: use synthetic content containing marker strings to confirm document content is not copied into disallowed fields.
+- Evidence: sanitized event samples, latency measurements, and log store access policies.
 
-Đối với sự kiện đọc tài liệu, tổ chức cần xác định rõ mức ghi nhận cần thiết theo rủi ro và năng lực vận hành. Không mặc định ghi mọi nội dung đọc hoặc truy vấn chỉ vì dữ liệu được gắn nhãn nội bộ.
+For document read events, the organization must explicitly define the logging granularity needed based on risk and operational capacity. Do not log every read payload or query by default simply because data is labeled internal.
 
-### 9.8. SEC-INT-07 — Phục hồi có dữ liệu và quyền đúng
+### 9.8. SEC-INT-07 — Recovery with accurate data and permissions
 
-Trong kịch bản diễn tập đã thống nhất, DATA-INT-01 phải được phục hồi với RPO không quá 24 giờ và dịch vụ tài liệu phải đạt RTO không quá 4 giờ. Trong ví dụ, RTO được đo từ lúc công bố sự cố đến khi người có quyền đọc được phiên bản phục hồi đã kiểm tra và quyền truy cập hiện hành được áp dụng.
+In the agreed drill scenario, DATA-INT-01 must be recovered with an RPO of at most 24 hours and the document service must achieve an RTO of at most 4 hours. In the example, RTO is measured from incident declaration until authorized users can read verified recovered versions and current access permissions are enforced.
 
-Trước khi mở lại dịch vụ, phải đối chiếu quyền với nguồn hiện hành và xử lý danh sách tài liệu đã xóa hoặc bị giới hạn lại. Không dùng nguyên trạng quyền trong backup làm quyền có hiệu lực nếu chúng đã thay đổi.
+Before reopening the service, permissions must be reconciled against the current source and deleted or re-restricted documents must be processed. Do not apply permissions stored inside backups as-is if they have changed.
 
-- Rủi ro: R-INT-08 và mất khả năng sử dụng tài liệu.
-- Thực hiện: backup, môi trường phục hồi, đồng bộ quyền và quy trình mở dịch vụ.
-- Kiểm thử: tạo tài liệu mẫu có mốc thời gian; thay đổi quyền và xóa một tài liệu theo quy trình; phục hồi từ bản sao trước các thay đổi.
-- Kết quả đạt: khoảng dữ liệu mất và thời gian phục hồi nằm trong giới hạn; tài khoản đã bị thu hồi không đọc được; tài liệu đã xóa được xử lý đúng quy tắc trước khi phục vụ.
-- Bằng chứng: biên bản diễn tập, mốc thời gian, kết quả kiểm tra nội dung và ma trận quyền sau phục hồi.
+- Risk: R-INT-08 and loss of document availability.
+- Implementation: backups, recovery environment, permission synchronization, and service-reopening procedures.
+- Testing: create timestamped sample documents; change permissions and delete a document per procedure; restore from a backup taken before those changes.
+- Pass criteria: data loss window and recovery time are within limits; revoked accounts cannot read; deleted documents are handled per rule before serving.
+- Evidence: drill report, timestamps, content check results, and post-recovery permission matrix.
 
-### 9.9. SEC-INT-08 — Kiểm soát đổi phân loại và tạo bản công khai
+### 9.9. SEC-INT-08 — Controlling reclassification and creating public versions
 
-Mọi thay đổi làm giảm mức bảo vệ hoặc mở rộng đối tượng của DATA-INT-01 phải có quyết định của chủ sở hữu hoặc vai trò được ủy quyền, ghi nhận phiên bản được xét và lý do. Bản công khai phải được tạo qua luồng duyệt công bố, có kiểm tra nội dung và điểm phân phối riêng được quản lý.
+Any change reducing protection or expanding the audience of DATA-INT-01 requires a decision from the owner or delegated role, recording the reviewed version and rationale. Public versions must be generated through a publication approval workflow with content checks and a separately managed distribution point.
 
-- Rủi ro: R-INT-09 và công bố trái phép.
-- Thực hiện: quản lý siêu dữ liệu, quy trình phê duyệt và điểm phát hành.
-- Kiểm thử: người không có thẩm quyền thử hạ mức; người có thẩm quyền thử phát hành khi chưa đủ điều kiện duyệt.
-- Kết quả đạt: không phát hành được ngoài quy trình; quyết định hợp lệ gắn được với đúng phiên bản.
-- Bằng chứng: sự kiện đổi mức, bản duyệt và phiên bản đã công bố.
+- Risk: R-INT-09 and unauthorized publication.
+- Implementation: metadata management, approval workflow, and release point.
+- Testing: unauthorized user attempts downgrade; authorized user attempts publication without meeting approval conditions.
+- Pass criteria: publication cannot occur outside the workflow; valid decisions bind to the exact version.
+- Evidence: tier-change events, approval records, and published versions.
 
-## 10. Bảng truy vết yêu cầu
+## 10. Requirements traceability matrix
 
-Bảng truy vết giúp một yêu cầu không bị tách rời khỏi lý do và nơi thực thi.
+A traceability matrix prevents a requirement from becoming detached from its rationale and enforcement location.
 
-| Yêu cầu | Rủi ro chính | Điểm kiến trúc | Bằng chứng chấp nhận |
+| Requirement | Primary risks | Architectural points | Acceptance evidence |
 | --- | --- | --- | --- |
-| SEC-INT-01 | R-INT-01, R-INT-02, R-INT-05 | Danh tính, kiểm tra quyền, các API cung cấp dữ liệu | Ma trận thử quyền theo vai trò, tài liệu và đường truy cập |
-| SEC-INT-02 | R-INT-03 | Phiên, cache quyền, liên kết, tác vụ xuất | Kết quả đo thu hồi đầu cuối trong 15 phút |
-| SEC-INT-03 | R-INT-01, R-INT-06 | Chia sẻ, kho tệp, tải và xuất | Truy cập ẩn danh và cấp quyền sai phạm vi bị từ chối |
-| SEC-INT-04 | Lộ dữ liệu lưu trữ hoặc truyền tải | Các kho, backup, kết nối và khóa | Cấu hình hiệu lực và thử kết nối không hợp lệ |
-| SEC-INT-05 | R-INT-04 | Kho phiên bản và luồng duyệt | Người đọc không sửa được, bản chưa duyệt không có hiệu lực |
-| SEC-INT-06 | R-INT-07 | Thu thập và lưu audit | Sự kiện đủ trường, đúng độ trễ, không chứa nội dung ngoài phạm vi |
-| SEC-INT-07 | R-INT-08, mất dữ liệu | Backup và môi trường phục hồi | Diễn tập đạt RPO/RTO và áp dụng quyền hiện hành |
-| SEC-INT-08 | R-INT-09 | Phân loại và công bố | Quyết định gắn phiên bản, thử hạ mức trái phép bị từ chối |
+| SEC-INT-01 | R-INT-01, R-INT-02, R-INT-05 | Identity, authorization checks, data-serving APIs | Permission test matrix by role, document, and access path |
+| SEC-INT-02 | R-INT-03 | Sessions, permission caches, links, export jobs | End-to-end revocation measurements within 15 minutes |
+| SEC-INT-03 | R-INT-01, R-INT-06 | Sharing, file store, download, and export | Anonymous access and out-of-scope grants rejected |
+| SEC-INT-04 | Storage or transit exposure | Stores, backups, connections, and keys | Effective configuration and invalid-connection tests |
+| SEC-INT-05 | R-INT-04 | Version store and approval workflow | Readers cannot edit; unapproved versions are not active |
+| SEC-INT-06 | R-INT-07 | Audit collection and storage | Events have required fields, meet latency, exclude out-of-scope content |
+| SEC-INT-07 | R-INT-08, data loss | Backups and recovery environment | Drill meets RPO/RTO and enforces current permissions |
+| SEC-INT-08 | R-INT-09 | Classification and publication | Decisions bound to versions; unauthorized downgrades rejected |
 
-Tùy hệ thống, một yêu cầu có thể được chia thành nhiều yêu cầu nhỏ để giao cho các nhóm. Khi chia, vẫn phải giữ điều kiện đạt ở cấp đầu cuối, chẳng hạn thời gian thu hồi qua toàn bộ đường đọc.
+Depending on the system, a requirement may be split into smaller requirements for different teams. When splitting, end-to-end pass criteria—such as revocation time across all read paths—must be preserved.
 
-## 11. Kiểm thử theo đối tượng và đường truy cập
+## 11. Testing by subject and access path
 
-Không chỉ kiểm tra nút hiển thị trên giao diện. Một ma trận kiểm thử tối thiểu cho ví dụ có thể như sau:
+Do not test only the visible buttons in the UI. A minimal test matrix for the example could look like this:
 
-| Đối tượng | Đọc tài liệu được giao | Đọc tài liệu ngoài phạm vi | Sửa nội dung | Thay đổi quyền |
+| Subject | Read assigned document | Read out-of-scope document | Edit content | Change permissions |
 | --- | --- | --- | --- | --- |
-| Chưa xác thực | Từ chối | Từ chối | Từ chối | Từ chối |
-| Người đọc đúng nhóm | Cho phép | Từ chối | Từ chối | Từ chối |
-| Biên tập viên được chỉ định | Theo phạm vi được cấp | Từ chối nếu không được cấp | Cho phép trong phạm vi | Từ chối nếu không có vai trò riêng |
-| Người đã bị thu hồi quyền | Từ chối sau giới hạn thu hồi | Từ chối | Từ chối | Từ chối |
-| Chủ sở hữu hoặc người quản lý quyền | Theo phạm vi được cấp | Theo phạm vi được cấp | Theo quyền riêng | Cho phép trong thẩm quyền |
+| Unauthenticated | Deny | Deny | Deny | Deny |
+| Authorized group reader | Allow | Deny | Deny | Deny |
+| Designated editor | Per granted scope | Deny unless granted | Allow within scope | Deny without separate role |
+| Revoked user | Deny after revocation window | Deny | Deny | Deny |
+| Owner or permission manager | Per granted scope | Per granted scope | Per separate permission | Allow within authority |
 
-Áp dụng ma trận này cho:
+Apply this matrix to:
 
-- Trang chi tiết và API đọc.
-- Tệp đính kèm và đường tải trực tiếp.
-- Kết quả tìm kiếm, đoạn trích và bản xem trước.
-- Chức năng xuất và liên kết tải kết quả.
-- Phiên cũ sau khi thay đổi quyền.
-- Môi trường sau phục hồi.
+- Detail pages and read APIs.
+- Attachments and direct download paths.
+- Search results, snippets, and previews.
+- Export functions and result download links.
+- Old sessions after permission changes.
+- Post-recovery environments.
 
-Phép thử phải dùng dữ liệu tổng hợp, có cả thao tác hợp lệ và không hợp lệ. Kết quả bị từ chối cần được kiểm tra cả phản hồi lẫn việc không rò rỉ nội dung qua trường phụ.
+Tests must use synthetic data and cover both valid and invalid operations. Denied results must be checked for both response behavior and absence of content leakage via secondary fields.
 
-## 12. Duy trì phân loại trong vòng đời phát triển
+## 12. Maintaining classification across the development lifecycle
 
-### 12.1. Trong giai đoạn thiết kế
+### 12.1. During design
 
-Xác định nơi lưu, nơi biến đổi, ai nhận dữ liệu và các đường xuất. Chọn phương án kiến trúc có thể kiểm tra quyền nhất quán, đồng bộ thu hồi và áp dụng lại chính sách khi phục hồi.
+Identify storage locations, transformation points, recipients, and export paths. Choose an architecture capable of consistent authorization checks, synchronized revocation, and policy reapplication during recovery.
 
-Nếu hệ thống tạo liên kết tải không kiểm tra danh tính, cần giải quyết sự không phù hợp đó ngay khi thiết kế yêu cầu chia sẻ.
+If the system generates download links without checking identity, resolve that mismatch while designing sharing requirements.
 
-### 12.2. Trong giai đoạn xây dựng
+### 12.2. During implementation
 
-Gắn mã yêu cầu với chức năng cung cấp dữ liệu. Thay đổi thêm endpoint, chỉ mục tìm kiếm, cache hoặc công cụ xuất cần được xem là thay đổi bề mặt truy cập.
+Link requirement IDs to data-serving features. Adding an endpoint, search index, cache, or export tool must be treated as a change to the access surface.
 
-Siêu dữ liệu phân loại phải được bảo vệ khỏi sửa trái phép. Không chỉ hiển thị nhãn ở giao diện rồi cho phép API bỏ qua.
+Classification metadata must be protected against unauthorized modification. Do not merely display the label in the UI while allowing the API to ignore it.
 
-### 12.3. Trong giai đoạn vận hành
+### 12.3. During operations
 
-Rà soát khi có thay đổi về:
+Review whenever changes occur in:
 
-- Nội dung hoặc nguồn dữ liệu.
-- Chủ sở hữu và nhóm người nhận.
-- Tích hợp với dịch vụ hoặc công cụ mới.
-- Quyền tải xuống, xuất hoặc chia sẻ.
-- Mục đích sử dụng và mức độ tổng hợp.
-- Kết quả điều tra sự cố cho thấy thông tin nhạy cảm hơn dự kiến.
+- Content or data sources.
+- Owners and recipient groups.
+- Integrations with new services or tools.
+- Download, export, or sharing permissions.
+- Usage purpose and aggregation level.
+- Incident investigation findings showing information is more sensitive than expected.
 
-Cần có quy trình xử lý tài liệu bị gắn nhãn sai: giới hạn chia sẻ, đánh giá lại, cập nhật quyền, xử lý bản sao trong phạm vi quản lý và ghi nhận quyết định.
+There must be a process to handle mislabeled documents: restrict sharing, re-evaluate, update permissions, handle copies within managed scope, and record the decision.
 
-### 12.4. Ngoại lệ có kiểm soát
+### 12.4. Controlled exceptions
 
-Một ngoại lệ cần ghi rõ dữ liệu, người nhận, lý do, rủi ro, biện pháp bổ sung, người phê duyệt và thời hạn. Hết hạn phải có quyết định gia hạn hoặc thu hồi.
+An exception must specify the data, recipients, reason, risk, compensating controls, approver, and expiration date. Upon expiration, a renewal or revocation decision is required.
 
-Ngoại lệ cho một nhóm tài liệu không tự mở rộng sang toàn bộ kho nội bộ. Nhãn phân loại và bằng chứng quyết định cần tiếp tục được giữ để truy vết.
+An exception for one group of documents does not automatically extend to the entire internal repository. Classification labels and decision evidence must continue to be retained for traceability.
 
-## 13. Sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Vấn đề phát sinh | Cách sửa |
+| Mistake | Resulting problem | Fix |
 | --- | --- | --- |
-| Đồng nhất “đã đăng nhập” với “được phép đọc” | Nhân viên xem được dữ liệu ngoài nhiệm vụ | Kiểm tra quyền theo tài liệu và hành động |
-| Coi mọi thứ trong mạng công ty là nội bộ an toàn | Bỏ qua danh tính bị chiếm và thiết bị không đáng tin | Xác thực và phân quyền tại điểm cung cấp dữ liệu |
-| Mặc định mọi dữ liệu chưa công khai là nội bộ | Thông tin nhạy cảm bị bảo vệ dưới mức cần thiết | Đánh giá nội dung và hậu quả trước khi gán mức |
-| Chỉ bảo vệ tệp chính | Tìm kiếm, preview, export hoặc cache làm lộ dữ liệu | Kiểm tra toàn bộ bản sao và đường truy cập |
-| Dùng đường dẫn khó đoán thay cho quyền | Người nhận được URL có thể đọc | Kiểm tra danh tính và quyền khi cung cấp dữ liệu |
-| Cho rằng mã hóa đã giải quyết phân quyền | Người có phiên sai phạm vi vẫn đọc được | Kiểm tra riêng mã hóa và quyền |
-| Xóa quyền nhưng quên phiên cũ và liên kết | Thu hồi không có hiệu lực đầu cuối | Đo thời gian trên tất cả đường truy cập |
-| Ghi toàn bộ nội dung vào log để dễ điều tra | Tạo kho dữ liệu phụ khó kiểm soát | Chỉ ghi trường có mục đích và phạm vi rõ |
-| Phục hồi nguyên trạng quyền cũ | Tái cấp quyền cho người không còn được phép | Đối chiếu quyền hiện hành trước khi mở dịch vụ |
-| Đổi nhãn thành công khai để gửi nhanh | Bỏ qua đánh giá và thẩm quyền công bố | Dùng luồng công bố gắn đúng phiên bản |
+| Equating "logged in" with "allowed to read" | Employees view data outside their duties | Check permissions per document and action |
+| Treating everything on the corporate network as safely internal | Ignores compromised identities and untrusted devices | Authenticate and authorize at the data-serving point |
+| Defaulting all non-public data to internal | Sensitive information receives weaker protection than needed | Assess content and impact before assigning a tier |
+| Protecting only the primary file | Search, preview, export, or cache leaks data | Inspect all copies and access paths |
+| Using hard-to-guess paths instead of permissions | Anyone receiving the URL can read | Verify identity and permissions when serving data |
+| Assuming encryption solves authorization | Sessions with wrong scope can still read | Test encryption and permissions separately |
+| Deleting permissions while forgetting old sessions and links | Revocation is ineffective end-to-end | Measure timing across all access paths |
+| Logging full content for easier debugging | Creates an uncontrolled secondary data store | Log only fields with clear purpose and scope |
+| Restoring old permissions as-is | Re-grants access to people no longer authorized | Reconcile current permissions before reopening service |
+| Changing label to public for quick sending | Bypasses evaluation and publication authority | Use the publication workflow bound to the proper version |
 
-## 14. Bài tập thực hành
+## 14. Practice exercise
 
-Một nhóm có 200 hướng dẫn làm việc. Toàn bộ được đặt trong một thư mục có tên “Nội bộ”. Trong đó có hướng dẫn dùng công cụ, bảng phân ca, ảnh chụp lỗi và tài liệu xử lý sự cố. Một chức năng mới cho phép xuất toàn bộ thư mục thành tệp nén.
+A team has 200 work guides. All of them are placed in a folder named "Internal." Inside are tool guides, shift schedules, error screenshots, and incident handling documents. A new feature allows exporting the entire folder as a compressed archive.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Chọn những thông tin cần biết trước khi kết luận cả thư mục thuộc mức nội bộ.
-2. Xác định tài liệu có thể cần mức bảo vệ cao hơn và giải thích bằng hậu quả.
-3. Lập hồ sơ cho nhóm hướng dẫn thông thường, nêu rõ chủ sở hữu và đối tượng đọc.
-4. Viết yêu cầu ngăn bản xuất chứa tài liệu ngoài quyền của người gọi.
-5. Viết yêu cầu thu hồi quyền, bao gồm phiên cũ và kết quả xuất đang chờ tải.
-6. Viết yêu cầu audit không sao chép nội dung tài liệu vào log.
-7. Thiết kế một phép thử phục hồi từ backup cũ mà không tái cấp quyền đã thu hồi.
-8. Mô tả điều kiện tạo bản công khai từ một hướng dẫn nội bộ.
+1. Select what information is needed before concluding the entire folder belongs to the internal tier.
+2. Identify documents that may need higher protection and explain using consequences.
+3. Create a record for the routine guides group, clearly stating owner and reader audience.
+4. Write a requirement preventing exports from including documents outside the caller's permissions.
+5. Write a permission revocation requirement covering old sessions and pending export downloads.
+6. Write an audit requirement that does not copy document content into logs.
+7. Design a test for restoring from an old backup without re-granting revoked permissions.
+8. Describe the conditions for creating a public version from an internal guide.
 
-Tự kiểm tra bằng các câu hỏi:
+Self-check with these questions:
 
-- Mỗi yêu cầu đã chỉ rõ dữ liệu, đối tượng và hành động chưa?
-- Các ngưỡng đo là quyết định đã xác nhận hay giả định còn chờ làm rõ?
-- Phép thử có gọi API và đường tải trực tiếp không?
-- Đã kiểm tra cả quyền đọc lẫn quyền sửa, xuất và chia sẻ chưa?
-- Có phân biệt bản sao do hệ thống quản lý với bản đã tải xuống thiết bị không?
-- Bằng chứng có thể gắn với đúng phiên bản dữ liệu và chính sách không?
+- Does each requirement clearly state data, actor, and action?
+- Are measurement thresholds confirmed decisions or assumptions awaiting clarification?
+- Do tests call APIs and direct download paths?
+- Were edit, export, and sharing rights checked in addition to read rights?
+- Does it distinguish system-managed copies from copies already downloaded to devices?
+- Can evidence be tied to the exact data and policy version?
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key takeaways
 
-Dữ liệu nội bộ phục vụ một phạm vi sử dụng đã xác định và chưa được phê duyệt công bố rộng rãi. Nhãn nội bộ phải đi kèm chủ sở hữu, đối tượng được phép, hành động được phép và quy tắc vòng đời.
+Internal data serves a defined usage scope and has not been approved for broad public release. An internal label must be accompanied by an owner, authorized audience, permitted actions, and lifecycle rules.
 
-Yêu cầu bảo mật cần bao phủ nội dung chính, siêu dữ liệu, tìm kiếm, bản xuất, cache, log và backup. Giá trị của phân loại được thể hiện khi nhóm phát triển có thể triển khai kiểm soát, nhóm kiểm thử có thể xác nhận hành vi và nhóm vận hành có thể duy trì quyền cùng dữ liệu đúng sau thay đổi hoặc sự cố.
+Security requirements must cover primary content, metadata, search, exports, caches, logs, and backups. The value of classification is realized when developers can implement controls, testers can verify behavior, and operations can maintain accurate permissions and data across changes or incidents.

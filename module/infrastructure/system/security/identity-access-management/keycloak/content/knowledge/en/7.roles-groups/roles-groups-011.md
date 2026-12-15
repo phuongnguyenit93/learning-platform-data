@@ -1,66 +1,66 @@
-# Tránh biến cấu trúc nhóm thành mô hình phân quyền khó kiểm soát
+# Avoiding Turning Group Structure into an Unmanageable Authorization Model
 
-Group giúp Keycloak quản lý người dùng, role mappings và thuộc tính dùng chung. Nhưng một cây nhóm dễ nhìn không tự tạo ra một mô hình phân quyền dễ kiểm soát. Khi cấu trúc tổ chức, tenant, môi trường, ứng dụng và ngoại lệ cá nhân cùng bị nhét vào cây, quyền có thể lan qua nhiều đường mà người quản trị không còn giải thích được.
+Groups help Keycloak manage users, role mappings, and shared attributes. Yet a tidy-looking group tree does not automatically produce a manageable authorization model. When organizational structure, tenants, environments, applications, and individual exceptions are all crammed into one tree, permissions can propagate along paths administrators can no longer explain.
 
-Dấu hiệu nguy hiểm không chỉ là có nhiều group. Đó là khi đội vận hành không trả lời được những câu hỏi cơ bản: **vì sao người này có quyền này, ai có thể cấp quyền đó, một thay đổi ở đây ảnh hưởng đến ai và thu hồi bằng cách nào**.
+The warning sign is not merely having many groups. It is when operations teams cannot answer basic questions: **why does this person have this permission, who can grant that permission, who is affected by a change here, and how is it revoked**.
 
-Bài này hướng dẫn cách giữ group đúng vai trò trong nền tảng danh tính tập trung, nhận diện các phản mẫu và cải tổ một mô hình đang phức tạp. Ví dụ áp dụng chung cho ứng dụng web, API, luồng OIDC/SAML và hệ thống nhiều tenant.
+This lesson guides you on keeping groups in their proper role in a centralized identity platform, recognizing anti-patterns, and refactoring an overly complex model. Examples apply generally to web applications, APIs, OIDC/SAML flows, and multi-tenant systems.
 
-## 1. Group là công cụ tổ chức và cấp quyền, không phải toàn bộ bộ máy phân quyền
+## 1. Groups Are an Organization and Assignment Tool, Not the Entire Authorization Engine
 
-Có bốn khái niệm cần tách rõ:
+Four concepts must be kept separate:
 
-| Khái niệm | Trách nhiệm | Ví dụ |
+| Concept | Responsibility | Example |
 |---|---|---|
-| Group | Gom người dùng và tập trung một số cấu hình chung | Nhóm kế toán hoặc nhóm người duyệt |
-| Role | Biểu diễn một khả năng hoặc trách nhiệm đã định nghĩa | `billing-api:invoice.approve` |
-| Phạm vi dữ liệu | Xác định tập tài nguyên được phép tác động | Hóa đơn của tenant A |
-| Điều kiện nghiệp vụ | Quyết định có được thực hiện hành động trong hoàn cảnh hiện tại không | Không duyệt hóa đơn do chính mình lập |
+| Group | Collect users and centralize shared settings | Accounting group or approvers group |
+| Role | Represent a defined capability or responsibility | `billing-api:invoice.approve` |
+| Data scope | Identify the set of resources permitted to act on | Tenant A's invoices |
+| Business condition | Decide whether the action may run under current circumstances | Do not approve an invoice created by oneself |
 
-Một người nằm trong nhóm người duyệt có thể nhận role duyệt. Backend vẫn phải kiểm tra hóa đơn thuộc tenant được phép, đang chờ duyệt và không do chính người đó tạo.
+Someone in an approvers group can receive the approval role. The backend still must check that the invoice belongs to an allowed tenant, is awaiting approval, and was not created by that same person.
 
-Nếu mọi điều kiện đều được mã hóa thành tên group, mô hình có thể biến thành:
+If every condition is encoded into group names, the model can turn into:
 
 ```text
 /tenant-a/finance/senior/approvers/not-own-invoice/below-limit/prod
 ```
 
-Tên này không thực thi được việc người dùng có đang duyệt hóa đơn do mình lập hay số tiền hiện tại có vượt hạn mức hay không. Những điều kiện phụ thuộc tài nguyên và thời điểm cần được kiểm tra tại nơi ra quyết định.
+This name cannot enforce whether the user is approving their own invoice or whether the current amount exceeds a limit. Conditions depending on resources and request-time state must be checked at the decision point.
 
-Một kiến trúc dễ kiểm soát thường có dòng trách nhiệm:
-
-```text
-Nguồn tổ chức / quy trình cấp quyền
-    -> membership được quản trị
-    -> role hiệu lực của danh tính
-    -> quyền được phát hành cho client phù hợp
-    -> API kiểm tra quyền, tenant và điều kiện nghiệp vụ
-```
-
-Mỗi lớp cần có nguồn dữ liệu và chủ sở hữu rõ ràng. Không để một cái tên group trở thành lời giải thích thay cho cả chuỗi.
-
-## 2. Hiểu hậu quả của kế thừa và nhiều membership
-
-Trong Keycloak, người dùng có thể nhận role từ group mình tham gia và các group cha, đồng thời nhận quyền qua những group khác, composite hoặc gán trực tiếp.
-
-Mô hình tư duy là phép hợp:
+A manageable architecture usually has a clear chain of responsibility:
 
 ```text
-role hiệu lực
-  = role trực tiếp
-    ∪ role từ các membership
-    ∪ role từ ancestor của các group đó
-    ∪ role thành phần của composite liên quan
+Organizational source / access request workflow
+    -> governed membership
+    -> effective roles of identity
+    -> permissions emitted for appropriate client
+    -> API checks permissions, tenant, and business conditions
 ```
 
-Vì vậy:
+Each layer needs a clear data source and owner. Do not let a single group name serve as an explanation for the entire chain.
 
-- Thêm quyền vào group cha có thể ảnh hưởng toàn bộ nhánh bên dưới.
-- Người dùng thuộc nhiều nhánh có thể nhận tổng quyền của các nhánh.
-- Rời một group không bảo đảm mất quyền nếu nguồn khác vẫn cấp cùng role.
-- Tên group như `read-only` hoặc `blocked` không mặc định phủ định quyền đã nhận.
+## 2. Understand the Consequences of Inheritance and Multiple Memberships
 
-### Ví dụ một cây có tên hợp lý nhưng quyền sai
+In Keycloak, a user can receive roles from groups they join and parent groups, while also receiving permissions through other groups, composites, or direct assignments.
+
+The mental model is set union:
+
+```text
+effective roles
+  = direct roles
+    ∪ roles from memberships
+    ∪ roles from ancestors of those groups
+    ∪ component roles of relevant composites
+```
+
+Therefore:
+
+- Adding a permission to a parent group can affect the entire subtree below.
+- Users belonging to multiple branches can receive the union of permissions across branches.
+- Leaving one group does not guarantee losing a permission if another source still grants the same role.
+- Group names like `read-only` or `blocked` do not by default negate received permissions.
+
+### Example of a Reasonably Named Tree with Wrong Permissions
 
 ```text
 /finance
@@ -69,56 +69,56 @@ Vì vậy:
   └── read-only
 ```
 
-Người dùng thuộc `read-only` vẫn có thể thừa hưởng `invoice.approve` từ `finance`. Không gán role duyệt ở nhóm con không phải là một lệnh deny.
+Users in `read-only` can still inherit `invoice.approve` from `finance`. Omitting the approval role on the subgroup is not a deny command.
 
-Cách sửa không phải đổi tên nhóm con thành `really-read-only`. Phải đưa quyền nhạy cảm xuống đúng nhóm cấp quyền hoặc thay đổi chính sách thực thi cho phù hợp.
+The fix is not renaming the subgroup to `really-read-only`. Sensitive permissions must be moved down to the right permission-granting group or enforcement policies adjusted accordingly.
 
-## 3. Phản mẫu thứ nhất: lấy sơ đồ tổ chức làm hợp đồng của API
+## 3. First Anti-Pattern: Treating the Org Chart as the API Contract
 
-Sơ đồ tổ chức thay đổi theo sáp nhập, chia phòng ban và điều chỉnh chức danh. Trách nhiệm của API thường ổn định theo nghiệp vụ hơn.
+Organizational charts change with mergers, department splits, and title adjustments. API responsibilities are usually much more stable around business domains.
 
-Nếu backend kiểm tra trực tiếp:
+If a backend checks directly:
 
 ```text
-user thuộc /company/region-south/finance/team-2
+user belongs to /company/region-south/finance/team-2
 ```
 
-thì một lần đổi tên hoặc chuyển parent có thể làm mất quyền, cấp sai quyền hoặc buộc sửa nhiều ứng dụng. Đội ứng dụng cũng phải biết chi tiết cơ cấu tổ chức vốn không thuộc trách nhiệm của mình.
+then a single rename or parent move can drop permissions, grant wrong permissions, or force edits across multiple applications. Application teams also have to know organizational details outside their responsibility.
 
-Một hướng thiết kế là:
+A cleaner design approach is:
 
 ```text
-Group tổ chức hoặc group cấp quyền
+Organizational group or permission group
   -> billing-api:invoice.approve
 
-API Billing
-  -> kiểm tra invoice.approve trong namespace billing-api
+Billing API
+  -> checks invoice.approve in billing-api namespace
 ```
 
-Nhờ vậy, tổ chức có thể thay đổi cách quản lý membership mà giữ hợp đồng quyền của API ổn định.
+That way, the organization can change how memberships are managed while keeping the API's permission contract stable.
 
-Không phải mọi trường hợp đọc group trực tiếp đều sai. Một ứng dụng có thể chủ động chọn membership làm hợp đồng phân quyền nếu ngữ nghĩa ổn định, chủ sở hữu rõ ràng, dữ liệu được xác minh và thay đổi được quản trị. Vấn đề là không để sự phụ thuộc đó hình thành vô tình qua một chuỗi path tiện sử dụng.
+Not every case of reading groups directly is wrong. An application can deliberately choose membership as an authorization contract if semantics are stable, ownership is clear, data is verified, and changes are governed. The problem is letting that dependency form accidentally via a convenient path string.
 
-## 4. Phản mẫu thứ hai: tạo group cho mọi tổ hợp
+## 4. Second Anti-Pattern: Creating a Group for Every Combination
 
-Giả sử một tổ chức có:
+Suppose an organization has:
 
-- Nhiều tenant.
-- Nhiều ứng dụng.
-- Nhiều vùng hoạt động.
-- Nhiều mức trách nhiệm.
-- Nhiều môi trường.
+- Multiple tenants.
+- Multiple applications.
+- Multiple operating regions.
+- Multiple responsibility tiers.
+- Multiple environments.
 
-Nếu tạo một group riêng cho mỗi tổ hợp, số lượng có thể tăng theo tích của các chiều:
+If a separate group is created for each combination, group counts can grow as the product of dimensions:
 
 ```text
-số tổ hợp tiềm năng
-  = số tenant × số ứng dụng × số vùng × số trách nhiệm × số môi trường
+potential combinations
+  = tenants × applications × regions × responsibilities × environments
 ```
 
-Không phải mọi tổ hợp đều cần tồn tại, nhưng cách thiết kế vẫn dễ sinh hàng loạt group gần giống nhau, khó tìm chủ sở hữu và khó thu hồi.
+Not every combination needs to exist, yet this design still easily spawns floods of near-identical groups with unclear owners and difficult revocation.
 
-Ví dụ:
+Example:
 
 ```text
 /tenant-a/billing/apac/prod/readers
@@ -128,21 +128,21 @@ Ví dụ:
 ...
 ```
 
-Cần xem mỗi chiều có thật sự là một quan hệ membership cần quản trị hay không. Có thể:
+Examine whether each dimension is genuinely a membership relationship requiring administration. You can:
 
-- Dùng role cho khả năng ứng dụng.
-- Dùng dữ liệu tenant được quản trị riêng cho phạm vi truy cập.
-- Dùng thuộc tính hoặc nguồn dữ liệu nghiệp vụ cho vùng.
-- Tách môi trường bằng realm/deployment và cấu hình phù hợp.
-- Chỉ tạo nhóm cấp quyền khi có một tập người và một quy trình quản trị rõ ràng.
+- Use roles for application capabilities.
+- Use separately governed tenant data for access scope.
+- Use attributes or business data sources for regions.
+- Separate environments with realms/deployments and appropriate configuration.
+- Create permission groups only when there is a clear set of people and a clear governance workflow.
 
-Không thay một vụ bùng nổ group bằng một vụ bùng nổ role. Nếu chỉ chuyển toàn bộ tên tổ hợp sang role mà không phân tích ngữ nghĩa, độ phức tạp vẫn còn.
+Do not replace a group explosion with a role explosion. If you merely move all combination names into roles without analyzing semantics, the complexity remains.
 
-## 5. Phản mẫu thứ ba: đặt quyền rộng ở node cao
+## 5. Third Anti-Pattern: Placing Broad Permissions on High-Level Nodes
 
-Các node như `/company`, `/employees` hoặc `/tenants` thường có số lượng thành viên lớn qua những nhánh bên dưới. Đặt role nhạy cảm ở đây tạo phạm vi ảnh hưởng rộng.
+Nodes such as `/company`, `/employees`, or `/tenants` usually have large member counts through branches below them. Placing sensitive roles here creates a wide blast radius.
 
-Ví dụ:
+Example:
 
 ```text
 /company
@@ -152,23 +152,23 @@ Ví dụ:
   └── interns
 ```
 
-Quyền xuất dữ liệu có thể lan sang những người không có nhu cầu nghiệp vụ. Đặc biệt nguy hiểm khi node cao được dùng làm default group hoặc nhận thành viên từ đồng bộ nhân sự.
+Export permission can spread to people with no business need. This is especially dangerous when a high-level node is used as a default group or receives members from HR sync.
 
-Nguyên tắc cần áp dụng là: **chỉ gán ở cha những quyền thật sự phù hợp với mọi đối tượng thuộc toàn bộ nhánh**. Những node chỉ dùng để tổ chức có thể không mang role nào.
+The principle to follow is: **assign at a parent only permissions genuinely appropriate for every principal across the entire subtree**. Nodes used solely for organization may carry no roles at all.
 
-Trước khi thêm role vào cha, cần biết:
+Before adding a role to a parent, know:
 
-1. Toàn bộ nhóm con bị ảnh hưởng.
-2. Những người dùng nhận quyền qua từng nhánh.
-3. Các role thành phần nếu role được thêm là composite.
-4. Các client có thể phát hành quyền đó trong token.
-5. Quy trình hoàn tác và thu hồi khi phát hiện cấp nhầm.
+1. All affected subgroups.
+2. Users receiving permissions through each branch.
+3. Component roles if the added role is a composite.
+4. Clients that can emit that permission in tokens.
+5. Rollback and revocation procedures if misprovisioning is discovered.
 
-Không dựa vào số người hiển thị trên một màn hình membership nếu màn hình đó chỉ phản ánh thành viên trực tiếp. Tập người bị ảnh hưởng còn có thể bao gồm thành viên của các nhóm con.
+Do not rely on member counts displayed on a membership screen if that screen reflects only direct members. Affected people can also include members of subgroups.
 
-## 6. Phản mẫu thứ tư: dùng group như lệnh deny hoặc trạng thái tạm thời
+## 6. Fourth Anti-Pattern: Using Groups as Deny Rules or Temporary States
 
-Những tên như sau dễ tạo cảm giác an toàn sai:
+Names like the following create a false sense of security:
 
 ```text
 /no-admin
@@ -177,39 +177,39 @@ Những tên như sau dễ tạo cảm giác an toàn sai:
 /no-export
 ```
 
-Membership trong các group này không tự loại bỏ role được cấp ở nơi khác. Nếu ứng dụng không có chính sách deny rõ ràng, tên group chỉ là metadata.
+Membership in these groups does not automatically strip roles granted elsewhere. Unless applications have explicit deny policies, group names are mere metadata.
 
-Trạng thái tài khoản, quyền truy cập và ngoại lệ tạm thời cần cơ chế phù hợp:
+Account states, access permissions, and temporary exceptions need proper mechanisms:
 
-| Nhu cầu | Cần thiết kế |
+| Need | What must be designed |
 |---|---|
-| Chặn đăng nhập của tài khoản | Trạng thái tài khoản và chính sách xác thực phù hợp |
-| Thu hồi một khả năng | Loại bỏ mọi nguồn cấp quyền liên quan |
-| Chặn hành động trong một hoàn cảnh | Policy tại nơi thực thi, với thứ tự ưu tiên rõ |
-| Quyền có thời hạn | Quy trình cấp, hết hạn và xác nhận thu hồi |
-| Cô lập sự cố | Xử lý tài khoản, phiên, token và ứng dụng liên quan |
+| Block account login | Account state and appropriate authentication policies |
+| Revoke a capability | Remove all relevant permission grant sources |
+| Block an action in a situation | Policy at the enforcement point, with clear precedence |
+| Time-bound permission | Grant, expiration, and verified revocation workflow |
+| Contain an incident | Handle affected accounts, sessions, tokens, and applications |
 
-Ngay cả khi tài khoản bị vô hiệu hóa hoặc membership đã bị xóa, một API xác minh JWT cục bộ vẫn có thể chấp nhận token cũ chưa hết hạn nếu không có cơ chế thu hồi bổ sung phù hợp. Không dùng một group `blocked` để thay thế thiết kế thu hồi.
+Even when an account is disabled or membership removed, an API verifying JWTs locally can still accept unexpired old tokens without an appropriate supplementary revocation mechanism. Do not use a `blocked` group to replace revocation design.
 
-## 7. Phản mẫu thứ năm: sửa thuộc tính nhóm là thay đổi vô hại
+## 7. Fifth Anti-Pattern: Treating Group Attribute Edits as Harmless
 
-Các thuộc tính như `department_code` có thể chỉ phục vụ hiển thị. Nhưng `tenant_id`, `data_region` hoặc `approval_limit` có thể trở thành đầu vào của quyết định phân quyền.
+Attributes like `department_code` may be purely for display. Yet `tenant_id`, `data_region`, or `approval_limit` can become inputs to authorization decisions.
 
-Nếu ứng dụng tin những giá trị này, người được sửa thuộc tính có thể gián tiếp thay đổi quyền. Việc cấp quyền quản trị group vì thế cần xét cả:
+If applications trust these values, anyone permitted to edit attributes can indirectly alter permissions. Granting group administration permissions must therefore account for:
 
-- Thêm hoặc bỏ thành viên.
-- Gán và bỏ role mappings.
-- Tạo nhóm con dưới một cha có quyền.
-- Sửa những thuộc tính được mapper hoặc policy sử dụng.
-- Đổi tên hoặc chuyển parent làm thay đổi đường dẫn và kế thừa.
+- Adding or removing members.
+- Assigning and removing role mappings.
+- Creating subgroups under a parent holding permissions.
+- Editing attributes consumed by mappers or policies.
+- Renaming or moving parents, changing paths and inheritance.
 
-Không đánh giá quyền quản trị chỉ theo câu hỏi “người này có sửa được role không?”. Người thêm thành viên vào một group đặc quyền cũng có thể cấp các quyền mà group cung cấp.
+Do not assess administrative permissions solely by asking "can this person edit roles?". Someone adding members to a privileged group can also grant the permissions that group provides.
 
-Thuộc tính cần có hợp đồng về nguồn dữ liệu, số lượng giá trị, kiểm tra hợp lệ và hành vi khi xung đột. Một user thuộc nhiều group có `tenant_id` khác nhau không được xử lý bằng cách chọn ngẫu nhiên phần tử đầu tiên.
+Attributes need a contract covering data source, cardinality, validation, and conflict behavior. A user belonging to multiple groups with different `tenant_id` values must not be handled by picking the first element at random.
 
-## 8. Một mô hình dễ giải thích hơn
+## 8. A More Explainable Model
 
-Với tổ chức thường xuyên thay đổi cơ cấu, có thể tách group tổ chức và group cấp quyền:
+For organizations whose structure changes frequently, organizational groups and permission-granting groups can be separated:
 
 ```text
 /org
@@ -223,200 +223,200 @@ Với tổ chức thường xuyên thay đổi cơ cấu, có thể tách group 
     └── invoice-approvers
 ```
 
-Ví dụ role mappings:
+Example role mappings:
 
-| Group cấp quyền | Role được cấp |
+| Permission group | Granted roles |
 |---|---|
 | `/access/billing/invoice-readers` | `invoice.read` |
 | `/access/billing/invoice-creators` | `invoice.read`, `invoice.create` |
 | `/access/billing/invoice-approvers` | `invoice.read`, `invoice.approve` |
 
-Các role ở bảng thuộc client `billing-api`. Node `/access` và `/access/billing` chỉ tổ chức, không mặc định có quyền rộng.
+Roles in the table belong to client `billing-api`. Nodes `/access` and `/access/billing` are strictly organizational and carry no broad default permissions.
 
-Nguồn nhân sự có thể quyết định một người thuộc `/org/finance`. Quy trình cấp quyền quyết định người đó có thuộc nhóm người duyệt hay không. Quan hệ giữa hai việc có thể được tự động hóa bằng quy tắc rõ ràng, nhưng không nên mặc định mọi người thuộc Tài chính đều có quyền duyệt.
+HR sources may determine someone belongs to `/org/finance`. Access request workflows determine whether that person belongs to the approvers group. The link between the two can be automated via explicit rules, rather than assuming everyone in Finance holds approval rights.
 
 ```mermaid
 flowchart LR
-    HR[Nguồn tổ chức] --> O[Group tổ chức]
-    P[Yêu cầu và phê duyệt quyền] --> G[Group cấp quyền]
-    O --> R[Quy tắc cấp quyền được quản trị]
+    HR[Organizational source] --> O[Organizational groups]
+    P[Access request and approval] --> G[Permission groups]
+    O --> R[Governed provisioning rules]
     R --> G
-    G --> K[Role của ứng dụng]
-    K --> T[Token phù hợp client]
-    T --> A[API kiểm tra quyền và dữ liệu]
-    D[Nguồn phạm vi tenant đáng tin cậy] --> A
+    G --> K[Application roles]
+    K --> T[Client-scoped tokens]
+    T --> A[API checks permissions and data]
+    D[Trusted tenant scope source] --> A
 ```
 
-Đây là một lựa chọn kiến trúc, không phải yêu cầu phải nhân đôi group trong mọi hệ thống. Nếu cây tổ chức nhỏ, ổn định và trùng khớp thực sự với trách nhiệm, một cấu trúc đơn giản hơn có thể phù hợp. Tiêu chí là khả năng giải thích và kiểm soát thay đổi.
+This is an architectural option, not a mandate to duplicate groups in every system. If an organizational tree is small, stable, and aligns genuinely with responsibilities, a simpler structure may fit. The criterion is explainability and change control.
 
-## 9. Giữ tenant là ranh giới có thể kiểm chứng
+## 9. Keep Tenants a Verifiable Boundary
 
-Một cây như:
+A tree like:
 
 ```text
 /tenants/tenant-a
 /tenants/tenant-b
 ```
 
-không tự tạo hai vùng quản trị hoặc hai kho dữ liệu cách ly. Cần kiểm tra:
+does not by itself create two isolated admin zones or two isolated data stores. Verify:
 
-- Ai có quyền thêm người dùng vào mỗi nhánh.
-- Người dùng có được thuộc nhiều tenant không.
-- Thuộc tính tenant được lấy từ nguồn nào.
-- Client nào nhận thông tin tenant.
-- API lọc tài nguyên bằng cơ chế nào.
-- Quản trị viên có đường gọi API trực tiếp để đi vòng kiểm soát ở giao diện không.
+- Who may add users to each branch.
+- Whether users may belong to multiple tenants.
+- From which source tenant attributes originate.
+- Which clients receive tenant information.
+- By what mechanism the API filters resources.
+- Whether administrators have direct API paths bypassing UI controls.
 
-Nếu dùng group path trong policy, so khớp phải đúng cấu trúc. Tiền tố `/tenant-a` không được vô tình khớp `/tenant-ab`. Đổi tên hoặc chuyển parent phải được coi là thay đổi hợp đồng tích hợp.
+If using group paths in policies, matching must respect exact structure. Prefix `/tenant-a` must not accidentally match `/tenant-ab`. Renaming or moving parents must be treated as an integration contract change.
 
-Nếu cần cách ly quản trị mạnh, phải đánh giá mô hình realm hoặc mô hình quản trị tenant phù hợp. Không dùng một nhánh group như lời đảm bảo cách ly khi quyền quản trị thực tế vẫn bao phủ toàn realm.
+If strong administrative isolation is needed, evaluate a separate-realm model or appropriate tenant governance model. Do not use a group branch as an isolation guarantee when actual administrative permissions span the entire realm.
 
-Thông tin tenant do trình duyệt gửi chỉ là lựa chọn hoặc dữ liệu đầu vào, không tự là bằng chứng được phép truy cập. API phải kiểm tra nó với phạm vi được cấp từ nguồn đáng tin cậy.
+Tenant information sent by a browser is merely a selection or input data, not proof of authorized access by itself. The API must validate it against scopes granted from a trusted source.
 
-## 10. Phải truy được nguồn của từng quyền
+## 10. Every Permission's Source Must Be Traceable
 
-Một báo cáo chỉ liệt kê role cuối cùng chưa đủ để quản trị. Với mỗi role nhạy cảm, nên xác định được đường dẫn cấp quyền.
+A report listing only final roles is insufficient for governance. For each sensitive role, the grant path should be identifiable.
 
-Ví dụ báo cáo nội bộ:
+Example internal report:
 
-| Người dùng | Quyền hiệu lực | Nguồn cấp | Chủ sở hữu | Tham chiếu |
+| User | Effective permission | Grant source | Owner | Reference |
 |---|---|---|---|---|
-| Lan | `billing-api:invoice.approve` | Group người duyệt | Bộ phận Tài chính | Yêu cầu đã duyệt |
-| Minh | `billing-api:invoice.export` | Gán trực tiếp | Chủ dữ liệu | Ngoại lệ có thời hạn |
-| Hoa | `billing-api:invoice.read` | Group con, kế thừa từ cha | Đội Billing | Chính sách quyền nền |
+| Lan | `billing-api:invoice.approve` | Approvers group | Finance Department | Approved request |
+| Minh | `billing-api:invoice.export` | Direct assignment | Data owner | Time-bound exception |
+| Hoa | `billing-api:invoice.read` | Subgroup, inherited from parent | Billing Team | Baseline permission policy |
 
-Nguồn cần xét bao gồm:
+Sources to consider include:
 
-- Role gán trực tiếp.
-- Group thành viên trực tiếp.
-- Role tại các ancestor.
-- Composite role và các thành phần của nó.
-- Nguồn đồng bộ bên ngoài.
-- Mapper gán cứng hoặc extension có thể phát hành quyền ngoài đường assignment thông thường.
+- Directly assigned roles.
+- Direct group memberships.
+- Roles on ancestors.
+- Composite roles and their components.
+- External synchronization sources.
+- Hardcoded mappers or extensions able to emit permissions outside normal assignments.
 
-Một công cụ phân tích có thể mô hình hóa quan hệ như đồ thị:
+Analysis tooling can model relationships as a graph:
 
 ```text
 user -> membership -> group -> parent group -> role -> composite member
 ```
 
-Khi cần giải thích quyền trong token, phải nối thêm client scope, role scope mappings và mapper. Quyền hiệu lực trong Keycloak và quyền hiện diện trong một token cụ thể là hai kết quả khác nhau.
+When explaining permissions in tokens, append client scopes, role scope mappings, and mappers. Effective permissions in Keycloak and permissions present in a specific token are two distinct outcomes.
 
-Không suy ra một người không có quyền chỉ vì token của một client không chứa role đó. Người này có thể nhận role trong một luồng khác hoặc qua client khác.
+Do not infer someone lacks a permission merely because one client's token omits that role. The person may receive the role in another flow or through another client.
 
-## 11. Tổ chức quản trị theo chủ sở hữu và đường cấp quyền
+## 11. Organize Governance by Owner and Grant Path
 
-Mỗi nhóm cấp quyền cần có chủ sở hữu chịu trách nhiệm về ý nghĩa và thành viên. Tối thiểu cần biết:
+Each permission group needs an owner accountable for its meaning and membership. At minimum know:
 
 ```text
-Group dùng để làm gì?
-Những role nào được cấp trực tiếp hoặc qua kế thừa?
-Ai được đề nghị thêm thành viên?
-Ai phê duyệt?
-Nguồn nào là nơi quản lý chính thức?
-Có thời hạn và chu kỳ rà soát không?
-Khi chủ sở hữu rời tổ chức thì chuyển trách nhiệm ra sao?
+What is the group for?
+Which roles are granted directly or through inheritance?
+Who may request adding members?
+Who approves?
+Which source is authoritative?
+Are there expiration and review cycles?
+When the owner leaves the organization, how is responsibility transferred?
 ```
 
-Không cần biến tất cả câu trả lời thành thuộc tính group. Có thể quản lý trong danh mục quyền hoặc quy trình vận hành tương ứng, miễn là liên kết bằng định danh ổn định và kiểm tra được.
+There is no need to turn every answer into a group attribute. These can be managed in a permission catalog or corresponding operational workflow, provided they link via stable, auditable identifiers.
 
-### Phân tách trách nhiệm quản trị
+### Separating Administrative Responsibilities
 
-Một người sửa thông tin tổ chức không nhất thiết phải có quyền cấp quyền tài chính. Người kiểm toán không cần khả năng thêm chính mình vào group đặc quyền.
+Someone editing organizational info does not necessarily need permission to grant financial permissions. Auditors do not need the ability to add themselves to privileged groups.
 
-Nếu sử dụng fine-grained admin permissions, phải kiểm chứng phạm vi thực tế trên phiên bản và cấu hình triển khai. Không suy ra tên group hoặc vị trí trong cây tự giới hạn quyền của quản trị viên.
+If using fine-grained admin permissions, verify actual scope on the deployed version and configuration. Do not assume group names or tree position automatically limit an administrator's privileges.
 
-Kiểm tra cả các quyền rộng được thừa hưởng từ composite hoặc group khác. Một chính sách quản trị hẹp không có nhiều ý nghĩa nếu cùng tài khoản vẫn giữ quyền quản trị tổng quát ở đường khác.
+Also check broad permissions inherited from composites or other groups. A narrow administrative policy means little if the same account holds broad administrative permissions along another path.
 
-### Nguồn đồng bộ cần được coi là đường cấp quyền
+### Sync Sources Must Be Treated as Permission Grant Paths
 
-Nếu group đến từ LDAP hoặc hệ thống nhân sự, người quản trị nguồn đó có thể gián tiếp ảnh hưởng quyền ứng dụng. Cần xác định chế độ đồng bộ, độ trễ, quyền sửa và cách xử lý dữ liệu bị xóa.
+If groups come from LDAP or an HR system, administrators of that source can indirectly affect application permissions. Determine sync mode, latency, edit permissions, and how deleted data is handled.
 
-Một sửa đổi thủ công trong Keycloak có thể bị ghi đè ở lần đồng bộ sau. Khi nguồn chính thức sai, phải sửa quy tắc hoặc dữ liệu nguồn theo quy trình, thay vì liên tục vá membership tại đích.
+A manual edit in Keycloak may be overwritten on the next sync. When the authoritative source is wrong, fix rules or source data via workflow rather than repeatedly patching memberships at the destination.
 
-## 12. Dấu hiệu mô hình đang mất kiểm soát
+## 12. Signs a Model Is Losing Control
 
-Các dấu hiệu đáng điều tra gồm:
+Warning signs worth investigating include:
 
-- Nhiều group gần giống nhau nhưng không ai biết khác biệt.
-- Các node cha có quyền mà chủ sở hữu không dự đoán được phạm vi ảnh hưởng.
-- Thường xuyên sửa group để chữa một lỗi quyền mà không xác định nguyên nhân.
-- Người chuyển bộ phận giữ đồng thời các nhóm cũ và mới ngoài kế hoạch.
-- Có ngoại lệ mang tên cá nhân hoặc `temp` nhưng không có thời hạn.
-- API phân tích nhiều tiền tố path để suy ra hành vi nghiệp vụ.
-- Group mặc định nhận thêm quyền nhạy cảm qua thời gian.
-- Token mang toàn bộ cây tổ chức dù client chỉ cần vài khả năng.
-- Người quản trị xóa một mapping nhưng không giải thích được vì sao quyền vẫn còn.
+- Many near-identical groups while nobody knows the difference.
+- Parent nodes carrying permissions whose blast radius owners cannot predict.
+- Frequent group edits to fix permission bugs without identifying root causes.
+- People transferring departments retain both old and new groups unexpectedly.
+- Exceptions named after individuals or `temp` with no expiration.
+- APIs parsing multiple path prefixes to infer business behavior.
+- Default groups accumulating sensitive permissions over time.
+- Tokens carrying the entire org tree even though the client needs only a few capabilities.
+- Administrators removing a mapping yet being unable to explain why the permission persists.
 
-Có thể theo dõi các chỉ số sau, nhưng cần đánh giá trong ngữ cảnh:
+You can track the following metrics, evaluated in context:
 
-| Chỉ số | Giá trị sử dụng |
+| Metric | Operational value |
 |---|---|
-| Group không có chủ sở hữu hoặc không rõ mục đích | Tìm đối tượng cần phân loại và rà soát |
-| Ngoại lệ trực tiếp quá hạn | Phát hiện quyền tạm thời chưa thu hồi |
-| Số nguồn cấp cho một quyền nhạy cảm | Đánh giá độ khó khi giải thích và thu hồi |
-| Quyền được thêm ở node cao | Theo dõi thay đổi có phạm vi rộng |
-| Chênh lệch giữa nguồn chính thức và trạng thái thực | Phát hiện drift |
-| Kích thước token và số claim group | Phát hiện dữ liệu không cần thiết hoặc giới hạn vận chuyển |
-| Thời gian thu hồi thực tế | Đánh giá từ nguồn dữ liệu đến API nhận |
+| Groups with no owner or unclear purpose | Find objects needing classification and review |
+| Overdue direct exceptions | Detect unrevoked temporary permissions |
+| Number of grant sources for a sensitive permission | Assess difficulty of explanation and revocation |
+| Permissions added at high-level nodes | Track broad-impact changes |
+| Drift between authoritative source and actual state | Detect configuration drift |
+| Token size and group claim count | Detect unnecessary data or transport limits |
+| Actual revocation latency | Measure end-to-end from data source to receiving API |
 
-Không đặt mục tiêu “ít group nhất có thể”. Gộp mọi thứ vào một group `all-staff` có thể giảm số lượng nhưng tăng rủi ro. Mục tiêu là mỗi group có ý nghĩa, nguồn quản lý và hậu quả dự đoán được.
+Do not aim for "as few groups as possible." Dumping everything into one `all-staff` group reduces group count while increasing risk. The goal is that every group has clear meaning, a managed source, and predictable consequences.
 
-## 13. Cải tổ cây nhóm mà không cấp quyền rộng hơn
+## 13. Refactoring the Group Tree Without Broadening Permissions
 
-Cải tổ phải dựa trên quyền hiệu lực, không chỉ dựa trên sơ đồ mới đẹp hơn.
+Refactoring must be based on effective permissions, not merely on a prettier new diagram.
 
-### Bước 1: Chụp trạng thái và xác định nguồn
+### Step 1: Snapshot State and Identify Sources
 
-Thu thập cấu trúc group, membership, role mappings, composite, thuộc tính liên quan, nguồn đồng bộ và cấu hình phát hành quyền. Bản chụp cần đủ để so sánh và hoàn tác trong phạm vi thay đổi.
+Collect group structure, memberships, role mappings, composites, relevant attributes, sync sources, and permission-issuance configuration. The snapshot must suffice for comparison and rollback within the change scope.
 
-Không lưu token hoặc dữ liệu cá nhân không cần thiết vào gói bằng chứng. Quyền đọc thông tin quản trị cũng cần phù hợp với nhiệm vụ.
+Do not store tokens or unnecessary personal data in evidence packages. Read permissions for administrative info should also match the task.
 
-### Bước 2: Xây dựng mô hình đích và ma trận quyền
+### Step 2: Build Target Model and Permission Matrix
 
-Định nghĩa các role ứng dụng, nhóm cấp quyền và phạm vi dữ liệu. Với mỗi nhóm cũ, xác định nó được thay thế bởi gì hoặc có cần giữ vì mục đích tổ chức không.
+Define application roles, permission groups, and data scopes. For each old group, determine what replaces it or whether it remains for organizational purposes.
 
-Nếu một nhóm cũ đang cấp quyền sai, ghi rõ đó là quyền cần thu hồi. Không mặc định bảo toàn mọi quyền hiện tại vì có thể đang bảo toàn lỗi.
+If an old group currently grants erroneous permissions, explicitly mark those permissions for revocation. Do not assume all current permissions should be preserved, as you might preserve bugs.
 
-### Bước 3: So sánh theo người dùng và hành động
+### Step 3: Compare by User and Action
 
-Ví dụ:
+Example:
 
-| Người dùng | Trước chuyển đổi | Sau dự kiến | Đánh giá |
+| User | Before migration | Expected after | Assessment |
 |---|---|---|---|
-| Lan | Read, approve | Read, approve | Tương đương theo yêu cầu |
-| Minh | Read, export do kế thừa sai | Read | Thu hồi có chủ đích |
-| Hoa | Read | Read, approve | Mở rộng ngoài dự kiến, cần sửa |
+| Lan | Read, approve | Read, approve | Equivalent per requirements |
+| Minh | Read, export due to bad inheritance | Read | Intentional revocation |
+| Hoa | Read | Read, approve | Unintended expansion, must fix |
 
-So sánh cả trường hợp không được phép: khác tenant, tự duyệt, xuất dữ liệu, quyền quản trị và tài khoản máy.
+Compare deny cases as well: different tenant, self-approval, data export, admin permissions, and machine accounts.
 
-### Bước 4: Đánh giá cấu hình mới trước khi dùng để cho phép
+### Step 4: Evaluate the New Configuration Before Using It to Allow Access
 
-Có thể chạy công cụ so sánh hoặc ghi nhận quyết định của mô hình mới bên cạnh mô hình đang dùng. Kết quả mới chỉ phục vụ đánh giá cho đến khi được chấp nhận theo quy trình triển khai.
+You can run comparison tooling or log decisions of the new model alongside the active one. New results serve only for evaluation until accepted under deployment procedures.
 
-Không triển khai một phép OR đơn giản “mô hình cũ cho phép hoặc mô hình mới cho phép” rồi xem đó là chuyển đổi an toàn. Cách này có thể mở rộng quyền thành hợp của hai mô hình.
+Do not deploy a naive OR ("old model allows or new model allows") and treat it as a safe migration. That turns effective permissions into the union of both models.
 
-### Bước 5: Chuyển đổi theo phạm vi nhỏ
+### Step 5: Migrate in Narrow Scopes
 
-Triển khai một nhóm người dùng hoặc một ứng dụng trước, có khả năng hoàn tác. Nếu tạm thời giữ cả membership cũ và mới để duy trì truy cập, phải tính quyền hợp trong giai đoạn chuyển tiếp và giới hạn thời gian tồn tại.
+Roll out to one user group or one application first, with rollback capability. If temporarily keeping both old and new memberships to preserve access, calculate the combined permissions during transition and bound its duration.
 
-Kiểm soát những thay đổi đồng thời tại các group đang di chuyển để dữ liệu không lệch so với bản so sánh. Các ngoại lệ khẩn cấp vẫn cần được ghi lại và đưa vào đối chiếu.
+Control concurrent changes on groups undergoing migration so data does not drift from comparison baselines. Emergency exceptions must still be logged and reconciled.
 
-### Bước 6: Kiểm chứng token và ứng dụng
+### Step 6: Verify Tokens and Applications
 
-Phát hành token mới và kiểm tra hành động tại API. Xem xét token cũ, phiên riêng và cache; không coi thay đổi group là thu hồi tức thời.
+Issue fresh tokens and test actions at the API. Account for old tokens, application sessions, and caches; do not treat group changes as instant revocation.
 
-Nếu dùng cả OIDC và SAML, kiểm tra mỗi hợp đồng tích hợp. Một ứng dụng có thể đọc role, ứng dụng khác đọc group path hoặc attribute nên chịu ảnh hưởng khác nhau.
+If using both OIDC and SAML, test each integration contract. One application may read roles while another reads group paths or attributes, experiencing different impacts.
 
-### Bước 7: Ngừng mô hình cũ
+### Step 7: Retire the Old Model
 
-Chỉ bỏ mapping hoặc group cũ khi đã xác định không còn phụ thuộc cần thiết. Group còn phục vụ tổ chức có thể được giữ nhưng bỏ nhiệm vụ cấp quyền nếu đó là thiết kế đích.
+Remove old mappings or groups only after confirming no needed dependencies remain. Groups still serving organizational purposes can be kept with their permission-granting duties removed if that is the target design.
 
-Xóa group cha có thể ảnh hưởng cả cấu trúc bên dưới. Cần biết phạm vi thực tế của thao tác xóa trước khi thực hiện, thay vì dùng xóa–tạo lại như cách đổi tên hoặc dọn cấu hình.
+Deleting parent groups can affect the entire subtree underneath. Know the actual scope of a delete operation before executing it, rather than using delete-and-recreate to rename or clean up configurations.
 
-## 14. Tình huống áp dụng
+## 14. Applied Scenario
 
-Một doanh nghiệp dùng cây tổ chức để quản lý mọi quyền Billing:
+An enterprise uses its organizational tree to manage all Billing permissions:
 
 ```text
 /company/finance
@@ -427,31 +427,31 @@ Một doanh nghiệp dùng cây tổ chức để quản lý mọi quyền Billi
   └── temporary-read-only
 ```
 
-Sau một lần mở rộng nhân sự, nhà thầu và nhân viên chỉ đọc đều nhận quyền duyệt từ cha. Đội hỗ trợ tạo thêm nhóm `no-approve`, nhưng ứng dụng không có logic deny nên quyền không bị hủy. Một số người còn được gán role duyệt trực tiếp để sửa lỗi trước đây.
+After a staffing expansion, contractors and read-only staff all inherit approval permissions from the parent. The support team adds a `no-approve` group, yet the application has no deny logic so the permission is not cancelled. Several people were also directly assigned the approval role to patch earlier issues.
 
-Phân tích cần làm rõ ba nguồn vấn đề:
+Analysis must clarify three root issues:
 
-1. Quyền nhạy cảm được đặt ở node quá rộng.
-2. Tên group được dùng như chính sách phủ định chưa tồn tại.
-3. Ngoại lệ trực tiếp làm nguồn quyền không còn thống nhất.
+1. Sensitive permissions were placed on an overly broad node.
+2. Group names were used as a non-existent negation policy.
+3. Direct exceptions fractured permission sources.
 
-Mô hình đích có thể giữ `/company/finance` cho tổ chức, chuyển quyền sang các nhóm `/access/billing/...` có chủ sở hữu và yêu cầu cấp quyền rõ ràng. API dùng `invoice.approve`, kiểm tra tenant và chặn tự duyệt. Những role trực tiếp được kiểm kê để giữ hoặc thu hồi có chủ đích.
+The target model can keep `/company/finance` for organization and move permissions to `/access/billing/...` groups with clear owners and access-request workflows. The API uses `invoice.approve`, verifies tenant, and blocks self-approval. Direct roles are inventoried to retain or revoke intentionally.
 
-Trong quá trình chuyển, bỏ role ở cha trước khi nhóm mới sẵn sàng có thể gây mất truy cập. Ngược lại, thêm nhóm mới nhưng giữ toàn bộ quyền cũ vô thời hạn không sửa được rủi ro. Kế hoạch phải so sánh quyền của từng đối tượng, xử lý token/phiên và kết thúc rõ giai đoạn chuyển tiếp.
+During migration, removing parent roles before new groups are ready can cause outages. Conversely, adding new groups while leaving old permissions indefinitely fails to fix the risk. The plan must compare per-principal permissions, handle tokens/sessions, and clearly close the transition phase.
 
-Kết quả cần chứng minh là nhà thầu chỉ đọc không duyệt được, người duyệt hợp lệ vẫn làm việc được, không ai truy cập sai tenant và đội vận hành giải thích được nguồn của mỗi quyền nhạy cảm.
+The outcome to prove is that read-only contractors cannot approve, valid approvers continue working, nobody accesses the wrong tenant, and operations teams can explain the source of every sensitive permission.
 
-## 15. Tiêu chí của mô hình có thể kiểm soát
+## 15. Criteria of a Manageable Model
 
-Một mô hình group tốt không cần phải nhỏ tuyệt đối hoặc phẳng hoàn toàn. Nó cần đáp ứng các tiêu chí:
+A good group model does not need to be tiny or completely flat. It must satisfy these criteria:
 
-- Mỗi group có một mục đích và chủ sở hữu rõ ràng.
-- Quyền kế thừa ở node cha phù hợp với toàn bộ nhánh.
-- Nhiều membership không vô tình phá vỡ tách nhiệm vụ.
-- Thuộc tính dùng cho bảo mật có nguồn quản lý và quy tắc xử lý xung đột.
-- Ứng dụng có hợp đồng quyền ổn định, không vô tình phụ thuộc mọi biến động tổ chức.
-- Ranh giới tenant và điều kiện tài nguyên được thực thi tại nơi phù hợp.
-- Có thể truy nguồn quyền, thu hồi và kiểm tra hiệu lực sau thay đổi.
-- Cải tổ cấu trúc dựa trên so sánh quyền và hành vi thực tế.
+- Every group has a clear purpose and owner.
+- Permissions inherited at parent nodes fit the entire subtree.
+- Multiple memberships do not accidentally break separation of duties.
+- Security-relevant attributes have governed sources and conflict-resolution rules.
+- Applications have stable permission contracts rather than accidentally depending on every organizational change.
+- Tenant boundaries and resource conditions are enforced at appropriate points.
+- Permission sources can be traced, revoked, and verified after changes.
+- Structural refactoring relies on comparing actual permissions and behavior.
 
-Group nên giúp con người hiểu và quản lý quyền. Khi cây nhóm trở thành một ngôn ngữ bí mật chỉ vài người nhớ được, cần đưa ý nghĩa quyền, phạm vi dữ liệu và điều kiện nghiệp vụ trở lại các hợp đồng rõ ràng, có thể kiểm chứng.
+Groups should help humans understand and manage permissions. When a group tree turns into a secret language remembered by only a few people, bring permission semantics, data scope, and business conditions back into clear, verifiable contracts.

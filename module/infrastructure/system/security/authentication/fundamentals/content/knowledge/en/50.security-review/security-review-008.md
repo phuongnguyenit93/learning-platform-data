@@ -1,85 +1,85 @@
 # Security sign-off
 
-> **Chương:** Security review  
+> **Chapter:** Security review  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Đưa ra quyết định phê duyệt bảo mật có căn cứ cho một hệ thống hoặc thay đổi liên quan đến xác thực danh tính, dựa trên phạm vi, threat model, bằng chứng kiểm thử, cấu hình vận hành và rủi ro còn lại.
+> **Focus:** Making an evidence-based security approval decision for an authentication-related system or change, grounded in scope, threat models, test evidence, operational configurations, and residual risk.
 
-## 1. Security sign-off là gì?
+## 1. What is a security sign-off?
 
-**Security sign-off** là quyết định được ghi nhận bởi người hoặc nhóm có thẩm quyền rằng một hệ thống, tính năng hoặc thay đổi đã được xem xét theo các tiêu chí bảo mật đã thống nhất và có thể chuyển sang giai đoạn tiếp theo trong những điều kiện được nêu rõ. Sign-off cần dựa trên bằng chứng có thể kiểm tra, phạm vi cụ thể, findings, residual risk và trách nhiệm của các owner.
+**Security sign-off** is a documented decision by an authorized person or group that a system, feature, or change has been reviewed against agreed security criteria and may proceed to the next stage under explicitly stated conditions. Sign-off must rest on verifiable evidence, concrete scope, findings, residual risk, and accountable owners.
 
-Trong hệ thống xác thực, sign-off có thể áp dụng khi ra mắt login flow mới, chuyển từ password sang passkey, tích hợp OpenID Connect, thay signing key, triển khai mTLS cho workload, thay đổi session policy hoặc đưa quy trình account recovery vào sử dụng.
+In authentication systems, sign-off can apply when launching a new login flow, migrating from passwords to passkeys, integrating OpenID Connect, rotating signing keys, deploying mTLS for workloads, altering session policies, or introducing account recovery workflows.
 
-Ví dụ, một ứng dụng chuẩn bị dùng IdP doanh nghiệp. Nhóm phát triển đã triển khai OIDC Authorization Code Flow với PKCE, session cookie, MFA và logout. Security sign-off xem xét liệu callback có xác minh state/nonce/issuer/audience, session có rotate sau login, token có được bảo vệ, role có được kiểm tra ở backend, recovery có an toàn và đội vận hành có thể revoke access khi xảy ra compromise hay không. Một bản demo login thành công chưa đủ để kết luận hệ thống sẵn sàng.
+For example, an application prepares to adopt an enterprise IdP. The engineering team implemented OIDC Authorization Code Flow with PKCE, session cookies, MFA, and logout. Security sign-off inspects whether callbacks validate `state`/nonce/issuer/audience, whether sessions rotate after login, whether tokens are protected, whether roles are checked server-side, whether recovery is safe, and whether operations can revoke access upon compromise. A successful login demo alone does not prove readiness.
 
-Security sign-off không phải lời bảo đảm rằng hệ thống không có lỗ hổng. Nó là quyết định có giới hạn theo phạm vi, thời điểm, phiên bản, môi trường và bằng chứng đã xem xét. Khi kiến trúc, threat, dependency hoặc cấu hình thay đổi đáng kể, sign-off cũ có thể không còn phù hợp.
+Security sign-off is not a guarantee that a system is vulnerability-free. It is a decision bounded by the scope, point in time, version, environment, and evidence reviewed. When architecture, threats, dependencies, or configurations change significantly, a prior sign-off may no longer hold.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Xác định phạm vi, owner và thẩm quyền của security sign-off.
-- Xây dựng tiêu chí phê duyệt dựa trên threat model và trust boundary.
-- Đánh giá bằng chứng cho password, MFA, passkey, certificate, token, session và federation.
-- Kiểm tra authorization boundary, recovery, logging, privacy và vận hành.
-- Phân loại finding theo mức độ, khả năng khai thác và tác động.
-- Đánh giá residual risk và quản lý security exception.
-- Đưa ra quyết định approve, conditional approval hoặc reject.
-- Ghi nhận quyết định, điều kiện, người chịu trách nhiệm và thời hạn review.
+- Define the scope, owners, and authority for a security sign-off.
+- Establish approval criteria grounded in threat models and trust boundaries.
+- Evaluate evidence for passwords, MFA, passkeys, certificates, tokens, sessions, and federation.
+- Inspect authorization boundaries, recovery, logging, privacy, and operations.
+- Classify findings by severity, exploitability, and impact.
+- Assess residual risk and manage security exceptions.
+- Issue decisions of approve, conditional approval, or reject.
+- Record decisions, conditions, accountable owners, and review expiration dates.
 
-## 2. Mục đích và phạm vi của sign-off
+## 2. Purpose and Scope of Sign-Off
 
-Trước khi review, cần xác định chính xác đối tượng được phê duyệt. “Đã review authentication” là phạm vi quá rộng và không thể kiểm chứng.
+Before reviewing, specify the exact target being approved. “Authentication reviewed” is far too broad and unverifiable.
 
-### Phạm vi cần ghi rõ
+### Scope Details to Document
 
-- Hệ thống, service, ứng dụng hoặc tính năng.
-- Môi trường: development, staging, production hoặc tenant cụ thể.
-- Phiên bản build, commit, release hoặc configuration baseline.
-- Authentication flow được xem xét.
-- Loại principal: end user, administrator, partner, service hoặc workload.
-- Credential và factor được hỗ trợ.
-- IdP, directory, gateway, session store, KMS/HSM và dependency liên quan.
-- Dữ liệu và resource được bảo vệ.
-- Region, tenant, client và relying party nằm trong phạm vi.
-- Những phần không được review và lý do loại trừ.
+- System, service, application, or feature.
+- Environment: development, staging, production, or specific tenant.
+- Build version, commit, release, or configuration baseline.
+- Authentication flows reviewed.
+- Principal types: end users, administrators, partners, services, or workloads.
+- Supported credentials and factors.
+- Related IdPs, directories, gateways, session stores, KMS/HSMs, and dependencies.
+- Protected data and resources.
+- In-scope regions, tenants, clients, and relying parties.
+- Excluded components and rationale for exclusion.
 
-### Ví dụ phạm vi
+### Example Scope
 
-Một sign-off có thể phê duyệt:
+A sign-off might approve:
 
-> Web portal phiên bản 4.2 trong production, dùng OIDC Authorization Code Flow với PKCE từ IdP doanh nghiệp, session cookie server-side, MFA bắt buộc cho privileged action, và quyền truy cập được kiểm tra theo tenant ở backend.
+> Web portal version 4.2 in production, using OIDC Authorization Code Flow with PKCE from the enterprise IdP, server-side session cookies, mandatory MFA for privileged actions, and backend per-tenant access enforcement.
 
-Phạm vi đó không tự động phê duyệt mobile client, API key của workload, quy trình helpdesk recovery hoặc một IdP khác. Nếu các thành phần này có thể tạo hoặc duy trì access vào cùng dữ liệu, cần đưa chúng vào review hoặc ghi rõ residual risk và dependency.
+That scope does not automatically approve mobile clients, workload API keys, helpdesk recovery workflows, or another IdP. If those components can create or sustain access to the same data, include them in the review or explicitly record residual risks and dependencies.
 
-## 3. Ai chịu trách nhiệm?
+## 3. Who is accountable?
 
-Security sign-off là quyết định có trách nhiệm, không phải checkbox của một cá nhân không có quyền.
+Security sign-off is an accountable decision, not a checkbox ticked by someone without authority.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Product/system owner | Chịu trách nhiệm về mục đích, phạm vi và quyết định phát hành |
-| Engineering owner | Cung cấp kiến trúc, cấu hình, implementation và bằng chứng kỹ thuật |
-| Security reviewer | Đánh giá threat, control, findings và residual risk |
-| Identity/IAM owner | Xác nhận IdP, credential lifecycle, federation và access governance |
-| Operations/SRE | Xác nhận monitoring, incident response, recovery và vận hành |
-| Privacy/data owner | Xác nhận dữ liệu cá nhân, logging, retention và mục đích xử lý |
-| Risk owner/approver | Chấp nhận residual risk trong thẩm quyền được giao |
-| Incident commander/on-call owner | Xác nhận khả năng phát hiện, khoanh vùng và ứng cứu |
+| Product/system owner | Accountable for business purpose, scope, and release decision |
+| Engineering owner | Provides architecture, configuration, implementation, and technical evidence |
+| Security reviewer | Evaluates threats, controls, findings, and residual risk |
+| Identity/IAM owner | Confirms IdP, credential lifecycle, federation, and access governance |
+| Operations/SRE | Confirms monitoring, incident response, recovery, and operability |
+| Privacy/data owner | Confirms personal data, logging, retention, and processing purpose |
+| Risk owner/approver | Accepts residual risk within delegated authority |
+| Incident commander/on-call owner | Confirms detection, containment, and response readiness |
 
-Một người có thể đảm nhiệm nhiều vai trò trong tổ chức nhỏ, nhưng cần tránh để người triển khai tự phê duyệt mọi rủi ro của chính thay đổi đó mà không có review độc lập phù hợp.
+One person may wear multiple hats in smaller organizations, yet the implementer must not self-approve every risk of their own change without appropriate independent review.
 
-### Quyền phê duyệt
+### Approval Authority
 
-- Người review có thể đưa ra khuyến nghị kỹ thuật.
-- Risk owner có thẩm quyền chấp nhận rủi ro còn lại.
-- Product/system owner quyết định phát hành theo governance của tổ chức.
-- Finding vượt thẩm quyền phải được chuyển lên cấp có quyền quyết định.
-- Không dùng sự im lặng hoặc việc ticket đã đóng làm bằng chứng chấp thuận.
+- Reviewers provide technical recommendations.
+- Risk owners hold authority to accept residual risk.
+- Product/system owners make release decisions under organizational governance.
+- Findings exceeding delegated authority must escalate to authorized decision-makers.
+- Never treat silence or closed tickets as evidence of approval.
 
-## 4. Security sign-off trong vòng đời phát triển
+## 4. Security Sign-Off in the Development Lifecycle
 
-Sign-off thường là một checkpoint trước release hoặc trước khi thay đổi trust boundary. Nó cần được chuẩn bị từ sớm để findings có thể được xử lý trước thời điểm phát hành.
+Sign-off typically serves as a pre-release checkpoint or gate before modifying a trust boundary. Prepare early so findings can be resolved ahead of launch.
 
 ~~~mermaid
 flowchart TD
@@ -97,545 +97,545 @@ flowchart TD
     J --> B
 ~~~
 
-Sign-off không thay thế secure design review, code review, penetration test, privacy review hoặc production readiness review. Nó tổng hợp kết quả liên quan và xác nhận các điều kiện bắt buộc đã được đáp ứng hoặc có người đủ thẩm quyền chấp nhận rủi ro còn lại.
+Sign-off does not replace secure design review, code review, penetration testing, privacy review, or production readiness review. It synthesizes relevant outputs and confirms mandatory criteria are met or residual risks are explicitly accepted by an authorized owner.
 
-## 5. Chuẩn bị evidence package
+## 5. Preparing the Evidence Package
 
-Review hiệu quả cần evidence package có thể truy xuất tới đúng phiên bản được đánh giá.
+Effective review requires an evidence package traceable to the exact version under assessment.
 
-### Tài liệu và bằng chứng thường cần
+### Typically Required Documents and Evidence
 
-- System context diagram và data flow.
-- Trust boundary và danh sách principal.
-- Threat model và abuse cases.
-- Authentication/authorization sequence diagram.
-- Credential, token, session và recovery design.
-- IdP/federation configuration có loại bỏ secret.
-- Cookie, TLS, CORS, redirect URI và gateway policy.
-- Test plan, test report, test data version và kết quả regression.
-- Security test hoặc penetration test findings nếu thuộc phạm vi.
-- Dependency inventory và owner.
-- Logging, monitoring, alert và audit design.
-- Incident response, containment, revoke và recovery runbook.
-- Privacy assessment, data inventory và retention policy.
-- Change record, build/commit và configuration version.
+- System context and data-flow diagrams.
+- Trust boundaries and list of principals.
+- Threat model and abuse cases.
+- Authentication/authorization sequence diagrams.
+- Credential, token, session, and recovery designs.
+- Sanitized IdP/federation configurations (secrets removed).
+- Cookie, TLS, CORS, redirect URI, and gateway policies.
+- Test plans, test reports, test data versions, and regression results.
+- Security test or penetration test findings if in scope.
+- Dependency inventory and owners.
+- Logging, monitoring, alerting, and audit design.
+- Incident response, containment, revocation, and recovery runbooks.
+- Privacy assessment, data inventory, and retention policies.
+- Change records, build/commit IDs, and configuration versions.
 
-### Evidence phải có thể kiểm chứng
+### Evidence Must Be Verifiable
 
-Mỗi bằng chứng nên nêu:
+Each artifact should state:
 
-- Tên và mục đích.
-- Hệ thống/phiên bản/môi trường.
-- Người hoặc công cụ tạo.
-- Thời điểm tạo.
-- Kết quả và giới hạn.
-- Liên kết tới requirement hoặc finding.
+- Name and purpose.
+- System/version/environment.
+- Author or generating tool.
+- Timestamp of creation.
+- Results and limitations.
+- Link to requirements or findings.
 
-Ảnh chụp màn hình login thành công chỉ chứng minh một trường hợp giao diện. Nó không chứng minh chữ ký token được xác minh, session bị revoke trên nhiều node hay account recovery không thể bị lạm dụng. Dùng test report, cấu hình đã review, log mẫu đã redacted và kiểm tra độc lập cho các control tương ứng.
+A screenshot of a successful login proves only one UI case. It does not prove token signatures are verified, sessions revoke across multiple nodes, or account recovery resists abuse. Use test reports, reviewed configs, redacted log samples, and independent verification for the corresponding controls.
 
-### Bảo vệ evidence
+### Protecting Evidence
 
-- Không đính kèm password, OTP, recovery code, access token, refresh token, session cookie hoặc private key.
-- Redact dữ liệu cá nhân không cần thiết.
-- Giữ bản gốc và checksum khi yêu cầu evidence integrity.
-- Lưu ở hệ thống có access control và audit.
-- Không dùng production secret trong test report.
+- Never attach passwords, OTPs, recovery codes, access tokens, refresh tokens, session cookies, or private keys.
+- Redact unnecessary personal data.
+- Retain originals and checksums when evidence integrity is required.
+- Store in access-controlled, audited systems.
+- Never use production secrets in test reports.
 
-## 6. Threat model và trust boundary
+## 6. Threat Model and Trust Boundaries
 
-Sign-off cần xác nhận threat model phản ánh kiến trúc thực tế, không chỉ một sơ đồ login đơn giản.
+Sign-off must confirm the threat model reflects the real architecture rather than a simplified login sketch.
 
-### Câu hỏi threat model
+### Threat Model Questions
 
-- Attacker có thể kiểm soát browser, thiết bị, network hoặc email recovery ở mức nào?
-- Credential nào có thể bị phishing, replay, stuffing hoặc đánh cắp?
-- Ai có thể phát hành token, ký assertion hoặc thay đổi IdP configuration?
-- Gateway/proxy nào có quyền thêm identity header?
-- Session/token có thể bị dùng lại ở application hoặc tenant khác không?
-- Có đường recovery hoặc helpdesk bypass MFA không?
-- Workload có thể giả mạo principal hoặc audience không?
-- Signing key, KMS/HSM và directory được bảo vệ ra sao?
-- Khi một dependency bị compromise, trust nào khác bị ảnh hưởng?
-- Hệ thống phát hiện và giới hạn credential abuse bằng cách nào?
+- To what degree can an attacker control browsers, devices, networks, or recovery emails?
+- Which credentials can be phished, replayed, stuffed, or stolen?
+- Who can issue tokens, sign assertions, or modify IdP configurations?
+- Which gateways/proxies are allowed to inject identity headers?
+- Can sessions/tokens be reused across other applications or tenants?
+- Can recovery or helpdesk paths bypass MFA?
+- Can workloads spoof principals or audiences?
+- How are signing keys, KMS/HSM, and directories protected?
+- If a dependency is compromised, what other trust relationships are affected?
+- How does the system detect and rate-limit credential abuse?
 
-### Threats cần cân nhắc
+### Threats to Consider
 
-- Phishing và credential theft.
-- Credential stuffing, password spraying và brute force.
-- MFA fatigue và factor replacement abuse.
-- Passkey/recovery abuse và thiết bị bị chiếm.
-- Token theft, replay, substitution và audience confusion.
-- Session fixation, hijacking, CSRF và XSS.
-- OIDC state/nonce/redirect URI lỗi.
+- Phishing and credential theft.
+- Credential stuffing, password spraying, and brute force.
+- MFA fatigue and factor replacement abuse.
+- Passkey/recovery abuse and compromised devices.
+- Token theft, replay, substitution, and audience confusion.
+- Session fixation, hijacking, CSRF, and XSS.
+- OIDC state/nonce/redirect URI flaws.
 - Certificate/private key compromise.
-- API key leakage và workload impersonation.
-- Clock skew làm token/certificate hết hạn sai.
-- Account enumeration và privacy leakage.
-- Privilege escalation qua group/role mapping.
-- IdP, federation partner hoặc signing key compromise.
+- API key leakage and workload impersonation.
+- Clock skew causing premature/delayed token/certificate expiration.
+- Account enumeration and privacy leakage.
+- Privilege escalation via group/role mappings.
+- Compromise of IdPs, federation partners, or signing keys.
 
-### Tiêu chí sign-off
+### Sign-Off Criteria
 
-- Threat model có owner và ngày review.
-- Trust boundary được thể hiện cho browser, gateway, backend, IdP, directory và resource server.
-- Data flow bao gồm credential, token, session và recovery.
-- Các threat có control, test hoặc lý do chấp nhận rủi ro.
-- Dependency và assumption được ghi rõ.
-- Thay đổi kiến trúc có quy trình cập nhật threat model.
+- Threat model has an owner and review date.
+- Trust boundaries cover browsers, gateways, backends, IdPs, directories, and resource servers.
+- Data flows cover credentials, tokens, sessions, and recovery.
+- Threats have controls, tests, or documented risk acceptance rationales.
+- Dependencies and assumptions are clearly recorded.
+- Architectural changes trigger threat model updates.
 
-## 7. Credential và password controls
+## 7. Credential and Password Controls
 
-Nếu password được hỗ trợ, sign-off cần xác nhận cả xác minh lẫn vòng đời credential.
+If passwords are supported, sign-off must verify both authentication checks and credential lifecycles.
 
-### Kiểm tra
+### Checks
 
-- Password được truyền qua TLS.
-- Password verifier dùng password hashing scheme chuyên dụng với salt riêng và tham số phù hợp.
-- Không lưu password dạng rõ hoặc mã hóa có thể giải mã để thay thế password hashing.
-- Không log password hoặc request body nhạy cảm.
-- Password policy hỗ trợ password manager, paste và độ dài phù hợp.
-- Có kiểm tra password phổ biến/bị lộ theo policy.
-- Rate limit chống brute force, stuffing và spraying.
-- Phản hồi công khai giảm account enumeration.
-- Password reset token có entropy, one-time use và expiry.
-- Thay password sau compromise có xử lý session/token liên quan.
+- Passwords travel over TLS.
+- Password verifiers use dedicated password hashing schemes with unique salts and proper parameters.
+- Passwords are never stored in plaintext or reversible encryption instead of hashing.
+- Passwords and sensitive request bodies are never logged.
+- Password policies support password managers, pasting, and adequate lengths.
+- Common/breached passwords are screened per policy.
+- Rate limits mitigate brute force, stuffing, and spraying.
+- Public responses minimize account enumeration.
+- Password reset tokens have sufficient entropy, single-use semantics, and expiry.
+- Password changes after compromise handle related sessions/tokens properly.
 
 ### Evidence
 
-- Cấu hình/thư viện password verifier đã review.
-- Test case password đúng/sai, account không tồn tại và policy boundary.
-- Test rate limit và enumeration.
-- Log sample đã xác nhận không có password.
-- Recovery flow test và session revocation result.
+- Reviewed password verifier configuration/library.
+- Test cases for valid/invalid passwords, non-existent accounts, and policy boundaries.
+- Rate-limit and enumeration tests.
+- Log samples confirmed free of passwords.
+- Recovery flow tests and session revocation results.
 
-Không yêu cầu đưa password thật hoặc password hash của người dùng vào evidence package.
+Never demand real user passwords or hashes inside the evidence package.
 
-## 8. MFA, passkey và phishing resistance
+## 8. MFA, Passkeys, and Phishing Resistance
 
-MFA policy phải gắn với loại tài khoản và hành động được bảo vệ. “Có MFA” không đủ để sign-off nếu phương thức dễ bị phishing hoặc recovery có thể bypass.
+MFA policies must align with account types and protected actions. “MFA enabled” is insufficient for sign-off if methods are easily phished or recovery bypasses MFA.
 
 ### MFA
 
-- Challenge được ràng buộc với principal, session và login attempt.
-- Challenge có expiry, retry limit và one-time semantics theo policy.
-- Password đúng nhưng MFA chưa hoàn tất không tạo full session.
-- Push có context/number matching khi phù hợp và chống fatigue.
-- TOTP có rate limit và cửa sổ clock skew giới hạn.
-- Recovery code một lần, không log và có cơ chế rotate.
-- Factor add/remove yêu cầu proof/step-up và tạo audit event.
+- Challenges bind to principal, session, and login attempt.
+- Challenges enforce expiry, retry limits, and single-use semantics per policy.
+- Correct password without completed MFA does not establish a full session.
+- Push prompts include context/number matching where appropriate and resist fatigue.
+- TOTP enforces rate limits and bounded clock-skew windows.
+- Recovery codes are single-use, unlogged, and rotatable.
+- Factor additions/removals require proof/step-up and emit audit events.
 
-### Passkey/WebAuthn
+### Passkeys/WebAuthn
 
-- Server challenge đủ ngẫu nhiên và được kiểm tra.
-- Origin và RP ID được xác minh.
-- Chữ ký, credential ID và user verification được kiểm tra theo policy.
-- Private key không được gửi lên server.
-- Credential lifecycle, revoke và lost-device recovery có quy trình.
-- Synced passkey và security key được đánh giá theo assurance phù hợp.
+- Server challenges are sufficiently random and validated.
+- Origin and RP ID are verified.
+- Signatures, credential IDs, and user verification are checked per policy.
+- Private keys are never sent to the server.
+- Credential lifecycles, revocation, and lost-device recovery have defined workflows.
+- Synced passkeys and security keys are evaluated against appropriate assurance levels.
 
-### Phishing resistance
+### Phishing Resistance
 
-- Ưu tiên phishing-resistant authenticator cho privileged user và hành động rủi ro cao khi khả thi.
-- Không xem SMS/TOTP là tương đương passkey/security key về khả năng chống phishing.
-- Login page, redirect và recovery channel không tạo đường phishing phụ.
-- Test xác minh authenticator không chấp nhận origin/RP ID giả.
-
-### Evidence
-
-- MFA policy matrix theo user class/action.
-- Passkey registration/assertion test.
-- MFA challenge expiry/replay/rate-limit test.
-- Factor enrollment/removal audit.
-- Recovery test và quy trình xử lý mất thiết bị.
-
-## 9. Certificate, API key và workload identity
-
-Với certificate hoặc credential máy-máy, sign-off cần xác minh cả danh tính peer lẫn scope được cấp.
-
-### Certificate/mTLS
-
-- Trust anchor và certificate chain đúng.
-- Hostname/SAN, validity, EKU và key usage được kiểm tra.
-- Revocation và rotation có quy trình.
-- Private key được bảo vệ bằng KMS/HSM hoặc secret store phù hợp.
-- TLS termination/proxy không cho phép client giả mạo identity header.
-- Backend xác minh nguồn identity header qua trusted connection.
-
-### API key/client secret
-
-- Key có owner, scope, environment và expiry/review.
-- Secret không nằm trong source, URL, log hoặc client-side bundle.
-- Rotation có overlap được kiểm soát và revoke key cũ có xác minh.
-- Rate limit và audit gắn với key/application reference.
-- Key compromise có runbook và khả năng xác định consumer.
-
-### Workload identity
-
-- Workload có identity riêng, không dùng shared human account.
-- Token/certificate có audience và lifetime phù hợp.
-- Service chỉ nhận quyền cần thiết.
-- Credential được cấp qua trust path xác minh được.
-- Offboarding/redeployment thu hồi identity cũ.
-- Network segmentation và service authorization bổ sung cho authentication.
-
-## 10. Token, federation và OpenID Connect
-
-Sign-off phải xác minh token được dùng đúng mục đích và federation trust được cấu hình chặt.
-
-### Token validation
-
-- Signature và algorithm được xác minh theo allowlist.
-- Issuer, audience, expiry và required claims được kiểm tra.
-- nbf/iat và clock tolerance có semantics rõ.
-- Key rotation không làm verifier tin key chưa xác minh.
-- Token không chứa dữ liệu nhạy cảm không cần thiết.
-- Access token và ID token được phân biệt đúng.
-- Refresh token rotation/reuse detection/revocation được kiểm thử.
-- Bearer token exposure và replay risk được đánh giá.
-
-### OIDC/federation
-
-- Authorization Code Flow và PKCE được dùng theo client profile.
-- state, nonce và redirect URI được kiểm tra.
-- Authorization code có lifetime ngắn và one-time use.
-- Issuer được allowlist; discovery/JWKS không lấy từ URL tùy ý do client điều khiển.
-- Account linking dựa trên issuer + subject ổn định.
-- Email không tự động là bằng chứng để hợp nhất hai identity.
-- Logout tại RP và IdP được phân biệt.
-- Federation metadata/key rotation và partner outage có xử lý.
+- Prefer phishing-resistant authenticators for privileged users and high-risk actions when feasible.
+- Do not treat SMS/TOTP as equivalent to passkeys/security keys for phishing resistance.
+- Login pages, redirects, and recovery channels must not open secondary phishing vectors.
+- Tests verify authenticators reject spoofed origins/RP IDs.
 
 ### Evidence
 
-- OIDC integration test và negative callback test.
-- JWT validation test với issuer/audience/signature/time sai.
-- JWKS rotation test.
-- Token revoke/refresh reuse test.
-- Federation configuration review.
+- MFA policy matrix by user class/action.
+- Passkey registration/assertion tests.
+- MFA challenge expiry/replay/rate-limit tests.
+- Factor enrollment/removal audits.
+- Recovery tests and lost-device handling procedures.
 
-## 11. Session lifecycle và browser security
+## 9. Certificates, API Keys, and Workload Identity
 
-Session là bearer credential và có thể tiếp tục truy cập sau khi credential ban đầu đã bị đổi.
+For machine-to-machine certificates or credentials, sign-off must confirm both peer identity and granted scope.
 
-### Kiểm tra
+### Certificates/mTLS
 
-- Session ID đủ ngẫu nhiên và không chứa dữ liệu đoán được.
-- Session ID rotate sau login và step-up.
-- Session cũ bị invalidate phía server.
-- Cookie có Secure, HttpOnly, SameSite và scope phù hợp.
-- Không đưa session ID vào URL hoặc log.
-- Idle timeout và absolute timeout được áp dụng.
-- Logout revoke session phía server.
-- Password reset, account compromise và admin disable có xử lý revoke.
-- CSRF/login CSRF, XSS, clickjacking và open redirect được đánh giá.
-- Session revocation propagation được kiểm tra trên mọi node/region.
+- Trust anchors and certificate chains are valid.
+- Hostnames/SANs, validity, EKU, and key usage are checked.
+- Revocation and rotation procedures exist.
+- Private keys are protected in KMS/HSM or suitable secret stores.
+- TLS termination/proxies prevent clients from spoofing identity headers.
+- Backends verify identity header origin via trusted connections.
 
-### Evidence
+### API Keys/Client Secrets
 
-- Cookie/configuration review.
-- Session fixation và logout test.
-- Multi-node revoke propagation test.
-- Browser security headers/CSP review.
-- Session timeout and reauthentication test.
+- Keys have owners, scopes, environments, and expirations/reviews.
+- Secrets are absent from source code, URLs, logs, or client-side bundles.
+- Rotation includes controlled overlap and verified revocation of old keys.
+- Rate limits and audits tie to key/application references.
+- Key compromise has a runbook and consumer identification capability.
 
-## 12. Account recovery và identity lifecycle
+### Workload Identity
 
-Recovery thường là đường có assurance thấp hơn login chính. Một thiết kế login tốt vẫn có thể bị vô hiệu nếu helpdesk hoặc recovery link dễ bị lạm dụng.
+- Workloads hold dedicated identities rather than shared human accounts.
+- Tokens/certificates have appropriate audiences and lifetimes.
+- Services receive only required privileges.
+- Credentials are issued via verifiable trust paths.
+- Offboarding/redeployment revokes old identities.
+- Network segmentation and service authorization complement authentication.
 
-### Kiểm tra
+## 10. Tokens, Federation, and OpenID Connect
 
-- Recovery proof phù hợp mức rủi ro và loại tài khoản.
-- Public response không tiết lộ account existence.
-- Recovery token một lần, có expiry và scope hẹp.
-- Token không tự tạo full session nếu policy yêu cầu đăng nhập lại.
-- Recovery method change yêu cầu step-up/approval phù hợp.
-- Helpdesk không reset MFA chỉ dựa trên thông tin dễ đoán.
-- Notification tới kênh đã xác minh.
-- Session, refresh token và factor đáng ngờ bị revoke.
-- Joiner/mover/leaver và offboarding cập nhật principal, group và credential.
-- Identity linking/unlinking có xác minh và audit.
+Sign-off must verify tokens are used solely for intended purposes and federation trust is tightly configured.
 
-### Evidence
+### Token Validation
 
-- Recovery positive/negative test.
-- Helpdesk procedure và training record.
-- Account lifecycle workflow.
-- Factor replacement/revocation audit sample.
-- Session/token invalidation test sau recovery.
+- Signatures and algorithms are verified against an allowlist.
+- Issuer, audience, expiry, and required claims are checked.
+- `nbf`/`iat` and clock tolerance have clear semantics.
+- Key rotation does not lead verifiers to trust unverified keys.
+- Tokens omit unnecessary sensitive data.
+- Access tokens and ID tokens are properly distinguished.
+- Refresh token rotation/reuse detection/revocation are tested.
+- Bearer token exposure and replay risks are evaluated.
 
-## 13. Authorization boundary sau authentication
+### OIDC/Federation
 
-Authentication xác minh principal; authorization quyết định principal được làm gì. Sign-off cần xác nhận hai lớp không bị nhập làm một.
-
-### Kiểm tra
-
-- Principal được lấy từ credential đã xác minh, không từ user ID do client tự gửi.
-- Role/group mapping dùng issuer, subject và identifier nguồn ổn định.
-- Tenant và resource scope được kiểm tra ở backend.
-- Default deny áp dụng cho quyền không được cấp.
-- Role claim từ browser/header không thể tự nâng quyền.
-- Service identity không thể giả làm user hoặc tenant khác.
-- Step-up context gắn với action và resource cụ thể.
-- Separation of duties được kiểm tra cho workflow nhạy cảm.
-- Admin role có approval, review, expiry hoặc just-in-time elevation khi phù hợp.
+- Authorization Code Flow and PKCE match the client profile.
+- `state`, `nonce`, and redirect URIs are validated.
+- Authorization codes are short-lived and single-use.
+- Issuers are allowlisted; discovery/JWKS never load from arbitrary client-controlled URLs.
+- Account linking relies on stable `issuer + subject`.
+- Emails do not automatically merge two identities.
+- RP logout and IdP logout are distinguished.
+- Federation metadata/key rotation and partner outages are handled.
 
 ### Evidence
 
-- Authorization test matrix theo role/tenant/resource.
-- Negative cross-tenant test.
-- Role mapping configuration và approval.
-- Privileged access review.
-- Audit event cho role/permission changes.
+- OIDC integration tests and negative callback tests.
+- JWT validation tests with wrong issuer/audience/signature/timestamps.
+- JWKS rotation tests.
+- Token revocation/refresh reuse tests.
+- Federation configuration reviews.
 
-Một login thành công và request trả 403 có thể là kết quả đúng nếu principal thiếu permission. Không coi mọi 403 là lỗi authentication.
+## 11. Session Lifecycle and Browser Security
 
-## 14. Error handling, logging và privacy
+Sessions are bearer credentials that can remain valid after initial credentials change.
 
-Sign-off cần xác nhận hệ thống vừa điều tra được sự cố vừa hạn chế dữ liệu bị lộ.
+### Checks
 
-### Error response
+- Session IDs are sufficiently random and contain no predictable data.
+- Session IDs rotate after login and step-up.
+- Old sessions are invalidated server-side.
+- Cookies have appropriate `Secure`, `HttpOnly`, `SameSite`, and scope attributes.
+- Session IDs never appear in URLs or logs.
+- Idle timeouts and absolute timeouts are enforced.
+- Logout revokes sessions server-side.
+- Password resets, account compromises, and admin disables trigger revocation.
+- CSRF/login CSRF, XSS, clickjacking, and open redirects are evaluated.
+- Session revocation propagation is tested across all nodes/regions.
 
-- 401, 403, 429 và 5xx dùng đúng semantics.
-- Login/recovery response giảm account enumeration.
-- Dependency timeout không bị báo thành password sai.
-- Không trả stack trace, SQL detail, hostname hoặc file path nội bộ.
-- Retry có backoff và deadline.
+### Evidence
 
-### Logging và monitoring
+- Cookie/configuration reviews.
+- Session fixation and logout tests.
+- Multi-node revocation propagation tests.
+- Browser security header/CSP reviews.
+- Session timeout and reauthentication tests.
 
-- Không log password, OTP, recovery code, raw token, cookie, authorization code hoặc private key.
-- Metric labels có cardinality hữu hạn và không chứa PII/secret.
-- Audit event ghi principal reference, actor, method, outcome và timestamp cần thiết.
-- Log access có role, MFA, audit và retention.
-- Alert có owner, severity, runbook và ngưỡng đã kiểm thử.
-- Có tín hiệu cho credential stuffing, MFA fatigue, token replay và recovery abuse.
+## 12. Account Recovery and Identity Lifecycle
+
+Recovery often carries lower assurance than primary login. A strong login design can be negated if helpdesk or recovery links are easily abused.
+
+### Checks
+
+- Recovery proofs match risk level and account type.
+- Public responses do not disclose account existence.
+- Recovery tokens are single-use, time-limited, and narrowly scoped.
+- Tokens do not automatically grant full sessions if policy requires re-login.
+- Recovery method changes require appropriate step-up/approval.
+- Helpdesks never reset MFA based solely on easily guessed details.
+- Notifications are sent to verified channels.
+- Suspicious sessions, refresh tokens, and factors are revoked.
+- Joiner/mover/leaver and offboarding processes update principals, groups, and credentials.
+- Identity linking/unlinking enforces verification and auditing.
+
+### Evidence
+
+- Recovery positive/negative tests.
+- Helpdesk procedures and training records.
+- Account lifecycle workflows.
+- Factor replacement/revocation audit samples.
+- Session/token invalidation tests post-recovery.
+
+## 13. Post-Authentication Authorization Boundaries
+
+Authentication verifies the principal; authorization determines what the principal may do. Sign-off must ensure the two layers are not conflated.
+
+### Checks
+
+- Principals come from verified credentials, not client-supplied user IDs.
+- Role/group mappings use stable issuers, subjects, and source identifiers.
+- Tenant and resource scopes are enforced on the backend.
+- Default deny applies to ungranted privileges.
+- Role claims from browsers/headers cannot self-elevate permissions.
+- Service identities cannot impersonate arbitrary users or other tenants.
+- Step-up context binds to specific actions and resources.
+- Separation of duties is checked for sensitive workflows.
+- Admin roles enforce approvals, reviews, expiry, or just-in-time elevation where appropriate.
+
+### Evidence
+
+- Authorization test matrices across roles/tenants/resources.
+- Negative cross-tenant tests.
+- Role mapping configurations and approvals.
+- Privileged access reviews.
+- Audit events for role/permission changes.
+
+A successful login followed by an HTTP 403 response can be the right behavior when a principal lacks permissions. Never treat every 403 as an authentication bug.
+
+## 14. Error Handling, Logging, and Privacy
+
+Sign-off must verify the system can both investigate incidents and minimize data exposure.
+
+### Error Responses
+
+- `401`, `403`, `429`, and `5xx` follow proper semantics.
+- Login/recovery responses minimize account enumeration.
+- Dependency timeouts are not reported as wrong passwords.
+- Never return stack traces, SQL details, internal hostnames, or file paths.
+- Retries use backoff and deadlines.
+
+### Logging and Monitoring
+
+- Never log passwords, OTPs, recovery codes, raw tokens, cookies, authorization codes, or private keys.
+- Metric labels have bounded cardinality and contain no PII/secrets.
+- Audit events record required principal references, actors, methods, outcomes, and timestamps.
+- Log access enforces roles, MFA, auditing, and retention.
+- Alerts have owners, severities, runbooks, and tested thresholds.
+- Signals exist for credential stuffing, MFA fatigue, token replay, and recovery abuse.
 
 ### Privacy
 
-- Dữ liệu được thu thập có purpose và owner.
-- Pseudonymization được áp dụng khi cần correlation.
-- Retention/deletion được định nghĩa theo loại log.
-- Không gửi authentication data tới analytics/advertising ngoài mục đích được phép.
-- Dashboard mặc định hiển thị dữ liệu tổng hợp.
+- Collected data has documented purpose and owners.
+- Pseudonymization is applied where needed for correlation.
+- Retention/deletion policies exist per log type.
+- Authentication data is never sent to analytics/advertising outside authorized purposes.
+- Dashboards default to aggregated views.
 
-## 15. Secure configuration và dependency review
+## 15. Secure Configuration and Dependency Review
 
-Một số lỗi không nằm trong code login mà nằm ở cấu hình và dependency.
+Many flaws reside not in login code, but in configurations and dependencies.
 
-### Cấu hình cần xem xét
+### Configurations to Inspect
 
-- HTTPS/TLS và HSTS theo deployment model.
-- CORS allowlist và credential mode.
-- Redirect URI và allowed return URL.
-- Cookie domain/path/attributes.
-- Trusted proxy và header forwarding.
-- CSP và third-party script trên trang login.
-- NTP/time source và clock tolerance.
-- Rate limit, bot protection và lockout policy.
-- Token lifetime, key rotation và cache TTL.
-- Session store access, encryption và availability.
-- KMS/HSM access policy và signing key custody.
-- IdP tenant, app registration, scopes và consent policy.
+- HTTPS/TLS and HSTS per deployment model.
+- CORS allowlists and credential modes.
+- Redirect URIs and allowed return URLs.
+- Cookie domains/paths/attributes.
+- Trusted proxies and header forwarding.
+- CSP and third-party scripts on login pages.
+- NTP/time sources and clock tolerances.
+- Rate limits, bot protection, and lockout policies.
+- Token lifetimes, key rotations, and cache TTLs.
+- Session store access, encryption, and availability.
+- KMS/HSM access policies and signing key custody.
+- IdP tenants, app registrations, scopes, and consent policies.
 
-### Dependency
+### Dependencies
 
-Với mỗi dependency, xác định owner, data exchanged, authentication method, failure mode, version, update process và trust assumption. Không phê duyệt một integration chỉ dựa vào tên nhà cung cấp hoặc chứng nhận chung; cần xem cách dịch vụ được cấu hình và sử dụng trong hệ thống cụ thể.
+For each dependency, document owner, exchanged data, authentication method, failure modes, versions, update workflows, and trust assumptions. Never approve an integration solely on vendor reputation or generic certifications; inspect how the service is configured and used in the specific system.
 
-## 16. Security testing evidence
+## 16. Security Testing Evidence
 
-Test report phải gắn với đúng build/configuration và chứng minh các invariant quan trọng.
+Test reports must correspond to the exact build/configuration and prove critical invariants.
 
-### Nhóm test tối thiểu theo phạm vi
+### Minimum Test Groups by Scope
 
-- Happy path và negative path cho từng authentication method.
-- Credential expiry, revoke, rotation và replay.
-- Session fixation, cookie, timeout, logout và multi-node revocation.
-- MFA challenge, factor enrollment/removal và recovery.
-- OIDC state/nonce/PKCE/issuer/audience/redirect URI.
-- Certificate validity, trust chain và mTLS identity.
-- API key scope, rotation và secret exposure.
-- Account enumeration, rate limit và error contract.
-- Cross-tenant authorization và role spoofing.
-- Dependency outage, clock skew và retry behavior.
-- Logging/metric/trace secret scan và privacy checks.
+- Happy paths and negative paths for each authentication method.
+- Credential expiry, revocation, rotation, and replay.
+- Session fixation, cookies, timeouts, logout, and multi-node revocation.
+- MFA challenges, factor enrollment/removal, and recovery.
+- OIDC state/nonce/PKCE/issuer/audience/redirect URIs.
+- Certificate validity, trust chains, and mTLS identities.
+- API key scopes, rotation, and secret exposure.
+- Account enumeration, rate limits, and error contracts.
+- Cross-tenant authorization and role spoofing.
+- Dependency outages, clock skew, and retry behavior.
+- Logging/metric/trace secret scans and privacy checks.
 
-### Đọc kết quả đúng cách
+### Interpreting Results Correctly
 
-- Test pass chứng minh hành vi cụ thể trong điều kiện cụ thể.
-- Test skipped không được tính là pass.
-- Flaky test cần phân loại và điều tra, không retry vô hạn.
-- Test không chạy được do dependency phải được ghi là blocked.
-- Penetration test có phạm vi và giới hạn; không thay thế mọi functional test.
-- Không kết luận an toàn chỉ từ coverage percentage.
+- Passing tests prove specific behaviors under specific conditions.
+- Skipped tests do not count as passes.
+- Flaky tests must be triaged and investigated, not endlessly retried.
+- Tests blocked by dependencies must be recorded as `blocked`.
+- Penetration tests have scope and limitations; they do not replace all functional tests.
+- Never infer security purely from code coverage percentages.
 
-## 17. Findings và severity
+## 17. Findings and Severity
 
-Mỗi finding cần mô tả vấn đề, điều kiện khai thác, tác động và biện pháp khắc phục.
+Each finding must document the issue, exploit preconditions, impact, and remediation.
 
-### Finding record
+### Finding Record
 
-- ID và title.
-- Component, version và environment.
+- ID and title.
+- Component, version, and environment.
 - Evidence/reference.
-- Preconditions và attack path.
-- Affected principal/data/trust boundary.
-- Likelihood và impact.
-- Severity theo rubric của tổ chức.
+- Preconditions and attack path.
+- Affected principals/data/trust boundaries.
+- Likelihood and impact.
+- Severity per organizational rubric.
 - Recommended remediation.
-- Owner và due date.
+- Owner and due date.
 - Retest result.
 
-### Ví dụ nhóm severity
+### Example Severity Tiers
 
-| Mức | Ví dụ trong authentication |
+| Level | Authentication Examples |
 |---|---|
-| Critical | Attacker có thể giả mạo issuer/signing key và truy cập diện rộng |
-| High | Session/token bị chiếm có thể truy cập dữ liệu nhạy cảm; MFA có thể bị bypass |
-| Medium | Rate limit hoặc recovery control yếu trong điều kiện khai thác cụ thể |
-| Low | Thiếu audit detail hoặc cấu hình hardening có tác động hạn chế |
-| Informational | Cải tiến quan sát hoặc tài liệu, chưa chứng minh được exploit |
+| Critical | Attacker can spoof issuers/signing keys for widespread access |
+| High | Hijacked sessions/tokens access sensitive data; MFA can be bypassed |
+| Medium | Weak rate limits or recovery controls under specific exploit preconditions |
+| Low | Missing audit details or hardening settings with limited impact |
+| Informational | Observability or documentation improvements without proven exploit |
 
-Rubric thực tế phải theo chính sách tổ chức và context tài sản. Không hạ severity chỉ vì việc sửa khó hoặc release sắp tới.
+Actual rubrics must follow organizational policy and asset context. Never downgrade severity merely because fixes are hard or a release is imminent.
 
-### Retest
+### Retesting
 
-Finding chỉ được đóng khi có bằng chứng fix đã triển khai trong phiên bản/phạm vi liên quan và test xác nhận attack path không còn hoạt động. Một commit sửa code nhưng chưa deploy hoặc chưa kiểm tra cấu hình production chưa đủ để đóng finding vận hành.
+A finding can be closed only when evidence shows the fix is deployed in the relevant version/scope and tests confirm the attack path no longer works. A merged code commit not yet deployed or verified against production configs is insufficient to close an operational finding.
 
-## 18. Residual risk và security exception
+## 18. Residual Risk and Security Exceptions
 
-Không phải mọi rủi ro đều có thể được loại bỏ trước release. Rủi ro còn lại cần được mô tả và chấp nhận bởi người có thẩm quyền.
+Not every risk can be eliminated before release. Remaining risks must be documented and accepted by an authorized approver.
 
-### Nội dung residual risk
+### Residual Risk Contents
 
-- Threat và attack path còn tồn tại.
-- Asset/principal/data bị ảnh hưởng.
-- Khả năng và tác động dự kiến.
-- Control hiện có và giới hạn.
-- Lý do chưa khắc phục.
-- Phương án giảm thiểu tạm thời.
-- Owner chịu trách nhiệm.
-- Risk approver có thẩm quyền.
-- Expiry/review date.
-- Trigger bắt buộc xem xét lại.
+- Remaining threats and attack paths.
+- Affected assets/principals/data.
+- Expected likelihood and impact.
+- Existing controls and their limitations.
+- Rationale for not remediating now.
+- Temporary mitigating controls.
+- Accountable owner.
+- Authorized risk approver.
+- Expiration/review date.
+- Mandatory re-review triggers.
 
-### Security exception
+### Security Exceptions
 
-Exception phải có phạm vi hẹp, thời hạn, owner và điều kiện kết thúc. Không tạo exception vô thời hạn hoặc áp dụng cho toàn bộ module chỉ vì một integration chưa hoàn tất.
+Exceptions must be narrowly scoped, time-bound, owned, and have exit criteria. Never issue indefinite exceptions or apply one across an entire module just because a single integration is incomplete.
 
-Các trigger xem xét lại:
+Re-review triggers:
 
-- Thay đổi authentication method hoặc IdP.
-- Thay signing key, certificate hoặc token lifetime.
-- Thay đổi tenant model, role mapping hoặc recovery.
-- Tăng mức nhạy cảm của dữ liệu.
-- Xuất hiện exploit mới hoặc incident liên quan.
-- Hết hạn exception.
-- Control bù không còn hiệu lực.
+- Changes to authentication methods or IdPs.
+- Changes to signing keys, certificates, or token lifetimes.
+- Changes to tenant models, role mappings, or recovery.
+- Increased data sensitivity.
+- Emergence of new exploits or related incidents.
+- Exception expiration.
+- Compensating controls becoming ineffective.
 
-Risk acceptance không biến một control thiếu thành control đã đạt. Báo cáo cần giữ nguyên finding và thể hiện rõ ai đã chấp nhận rủi ro.
+Risk acceptance does not turn a missing control into a passing control. Reports must retain the finding and clearly show who accepted the risk.
 
-## 19. Quyết định approve, conditional approval hoặc reject
+## 19. Approve, Conditional Approval, or Reject Decisions
 
-Quyết định nên dùng các trạng thái có ý nghĩa rõ.
+Decisions should use states with clear meaning.
 
-| Quyết định | Khi nào dùng | Điều kiện |
+| Decision | When to Use | Conditions |
 |---|---|---|
-| Approve | Tiêu chí bắt buộc đạt, evidence đủ, residual risk trong ngưỡng | Phạm vi và version được ghi rõ |
-| Conditional approval | Còn điều kiện có thể kiểm soát trước hoặc sau release theo policy | Owner, deadline, compensating control và release gate cụ thể |
-| Reject / No-go | Có rủi ro không chấp nhận, evidence thiếu trọng yếu hoặc control cốt lõi thất bại | Sửa, retest và trình lại |
-| Deferred | Chưa đủ thông tin để ra quyết định | Ghi rõ evidence còn thiếu và ngày xem xét lại |
+| Approve | Mandatory criteria met, evidence sufficient, residual risk within thresholds | Scope and version explicitly recorded |
+| Conditional approval | Outstanding items controllable pre- or post-release per policy | Specific owner, deadline, compensating controls, and release gates |
+| Reject / No-go | Unacceptable risk, critical missing evidence, or core control failures | Fix, retest, and resubmit |
+| Deferred | Insufficient information to decide | Specify missing evidence and review date |
 
-### Không dùng conditional approval mơ hồ
+### Avoid Vague Conditional Approvals
 
-Một điều kiện như “bổ sung security sau” không thể kiểm chứng. Viết rõ:
+A condition like “add security later” is unverifiable. Specify:
 
-- Điều gì phải hoàn tất?
-- Ai chịu trách nhiệm?
-- Hạn chót?
-- Có được release trước khi hoàn tất không?
-- Compensating control nào đang bảo vệ?
-- Ai xác minh và đóng điều kiện?
+- What must be completed?
+- Who is accountable?
+- What is the deadline?
+- Is release allowed before completion?
+- Which compensating controls protect the system meanwhile?
+- Who verifies and closes the condition?
 
-Nếu thiếu một control cốt lõi như xác minh issuer/signature, revoke session sau account takeover hoặc bảo vệ signing key, không nên biến nó thành điều kiện hậu release nếu không có biện pháp thay thế đủ mạnh và người có thẩm quyền chấp nhận rõ ràng.
+If a core control is missing—such as issuer/signature validation, session revocation after account takeover, or signing key protection—do not turn it into a post-release condition without strong compensating controls and explicit sign-off from an authorized approver.
 
-## 20. Go/no-go checklist cho authentication
+## 20. Authentication Go/No-Go Checklist
 
-### Danh tính và credential
+### Identity and Credentials
 
-- [ ] Principal được định danh ổn định và có nguồn xác minh.
-- [ ] Credential được lưu, truyền và xác minh an toàn.
-- [ ] Password verifier và policy đáp ứng yêu cầu.
-- [ ] MFA/passkey/certificate được kiểm tra theo assurance cần thiết.
-- [ ] Factor enrollment, removal và recovery được bảo vệ.
-- [ ] Credential expiry, rotation và revocation có hiệu lực.
+- [ ] Principals have stable identifiers and verified sources.
+- [ ] Credentials are stored, transmitted, and verified securely.
+- [ ] Password verifiers and policies meet requirements.
+- [ ] MFA/passkeys/certificates are verified to required assurance.
+- [ ] Factor enrollment, removal, and recovery are protected.
+- [ ] Credential expiry, rotation, and revocation are effective.
 
-### Token, session và federation
+### Tokens, Sessions, and Federation
 
-- [ ] Issuer, audience, signature, algorithm và thời hạn được xác minh.
-- [ ] OIDC state, nonce, PKCE và redirect URI được kiểm tra.
-- [ ] Access token và ID token được dùng đúng mục đích.
-- [ ] Session ID rotate sau login/step-up.
-- [ ] Cookie attributes, timeout, logout và revoke được kiểm tra.
-- [ ] Multi-node/cache propagation có bằng chứng.
+- [ ] Issuer, audience, signature, algorithm, and lifetimes are verified.
+- [ ] OIDC `state`, `nonce`, PKCE, and redirect URIs are checked.
+- [ ] Access tokens and ID tokens are used strictly for intended purposes.
+- [ ] Session IDs rotate after login/step-up.
+- [ ] Cookie attributes, timeouts, logout, and revocation are verified.
+- [ ] Multi-node/cache propagation has evidence.
 
-### Authorization và trust boundary
+### Authorization and Trust Boundaries
 
-- [ ] Role/permission không lấy từ client input không tin cậy.
-- [ ] Tenant/resource ownership được kiểm tra ở backend.
-- [ ] Default deny và least privilege được áp dụng.
-- [ ] Privileged action có step-up/approval phù hợp.
-- [ ] Gateway/proxy header và service identity có trust boundary rõ.
+- [ ] Roles/permissions do not derive from untrusted client inputs.
+- [ ] Tenant/resource ownership is enforced on the backend.
+- [ ] Default deny and least privilege are enforced.
+- [ ] Privileged actions require appropriate step-up/approvals.
+- [ ] Gateway/proxy headers and service identities have clear trust boundaries.
 
-### Vận hành và privacy
+### Operations and Privacy
 
-- [ ] Logging không chứa credential hoặc secret.
-- [ ] Monitoring/alert có owner và runbook.
-- [ ] Incident containment và recovery đã được diễn tập hoặc kiểm tra.
-- [ ] Dependency outage không fail-open.
-- [ ] Time synchronization và key rotation có giám sát.
-- [ ] Data minimization, retention và log access được phê duyệt.
+- [ ] Logs contain no credentials or secrets.
+- [ ] Monitoring/alerts have owners and runbooks.
+- [ ] Incident containment and recovery have been rehearsed or tested.
+- [ ] Dependency outages do not fail open.
+- [ ] Time synchronization and key rotation are monitored.
+- [ ] Data minimization, retention, and log access are approved.
 
 ### Governance
 
-- [ ] Scope, build/configuration và evidence package được ghi nhận.
-- [ ] Findings có severity, owner, due date và retest.
-- [ ] Residual risk có approver và expiry.
-- [ ] Conditional approval có release gate cụ thể.
-- [ ] Có trigger và lịch review lại sau thay đổi.
+- [ ] Scope, build/configuration, and evidence package are recorded.
+- [ ] Findings have severity, owner, due date, and retest.
+- [ ] Residual risks have approvers and expiration dates.
+- [ ] Conditional approvals define concrete release gates.
+- [ ] Post-change re-review triggers and schedules exist.
 
-## 21. Tình huống thực hành: sign-off cho cổng nhân viên
+## 21. Practical Scenario: Sign-Off for an Employee Portal
 
-**Bối cảnh:** Một doanh nghiệp chuẩn bị đưa portal nhân viên vào production. Portal dùng OIDC với IdP doanh nghiệp, passkey cho nhóm quản trị, MFA cho hành động nhạy cảm và session cookie server-side. Portal xử lý dữ liệu nhân sự và cho phép một số thao tác quản trị.
+**Context:** An enterprise prepares to launch an employee portal into production. The portal uses OIDC with the enterprise IdP, passkeys for admins, MFA for sensitive actions, and server-side session cookies. The portal handles HR data and allows certain administrative actions.
 
-### Evidence được yêu cầu
+### Required Evidence
 
-1. Architecture diagram cho browser, portal backend, IdP, directory, session store và HR API.
-2. Threat model bao gồm phishing, token theft, session hijacking, recovery abuse và privileged account compromise.
-3. OIDC integration tests cho state, nonce, PKCE, issuer, audience, signature và redirect URI.
-4. Passkey tests cho origin, RP ID, challenge và user verification.
-5. Session tests cho rotation, cookie attributes, timeout, logout và multi-node revoke.
-6. Authorization tests cho tenant isolation, role mapping và privileged action.
-7. Recovery tests cho lost device, factor replacement và helpdesk process.
-8. Logging/privacy review và secret scan.
-9. Incident runbook cho account takeover, IdP compromise và signing key rotation.
-10. Production configuration baseline và dependency owner.
+1. Architecture diagrams covering browser, portal backend, IdP, directory, session store, and HR API.
+2. Threat model covering phishing, token theft, session hijacking, recovery abuse, and privileged account compromise.
+3. OIDC integration tests for `state`, `nonce`, PKCE, issuer, audience, signature, and redirect URIs.
+4. Passkey tests for origin, RP ID, challenge, and user verification.
+5. Session tests for rotation, cookie attributes, timeouts, logout, and multi-node revocation.
+6. Authorization tests for tenant isolation, role mapping, and privileged actions.
+7. Recovery tests for lost devices, factor replacement, and helpdesk processes.
+8. Logging/privacy review and secret scans.
+9. Incident runbooks for account takeover, IdP compromise, and signing key rotation.
+10. Production configuration baseline and dependency owners.
 
-### Finding trong review
+### Review Finding
 
-Review phát hiện session cookie được rotate ở browser nhưng session ID cũ chưa bị invalidate tại một node cache. Đây là đường session fixation/hijacking có tác động cao hơn một vấn đề giao diện.
+The review finds that the session cookie rotates in the browser, yet the old session ID is not invalidated in one node cache. This creates a session fixation/hijacking path with far greater impact than a UI defect.
 
-### Quyết định
+### Decision
 
-- Không approve release cho đến khi session revoke được xác minh trên mọi node.
-- Engineering owner sửa cache invalidation và thêm integration test.
-- Security reviewer retest với session cũ qua từng region.
-- Operations owner xác nhận dashboard phát hiện revoke propagation failure.
-- Khi evidence đạt, approver ghi quyết định cùng build/configuration cụ thể.
+- Do not approve release until session revocation is verified across all nodes.
+- Engineering owner fixes cache invalidation and adds integration tests.
+- Security reviewer retests using the old session across every region.
+- Operations owner confirms dashboards detect revocation propagation failures.
+- Once evidence passes, the approver records the decision against the specific build/configuration.
 
-Ví dụ này cho thấy sign-off dựa trên control có thể kiểm chứng và điều kiện phát hành, không dựa trên việc nhóm đã hoàn thành một danh sách tài liệu.
+This example shows sign-off rests on verifiable controls and release conditions, not merely ticking off a document list.
 
-## 22. Mẫu security sign-off record
+## 22. Sample Security Sign-Off Record
 
-Ví dụ JSON minh họa record quyết định. Dữ liệu thực tế cần tuân theo hệ thống governance của tổ chức.
+Illustrative JSON decision record. Actual data must conform to the organization's governance system.
 
 ~~~json
 {
@@ -679,68 +679,68 @@ Ví dụ JSON minh họa record quyết định. Dữ liệu thực tế cần t
 }
 ~~~
 
-Không đưa password, token, key, raw user identifier hoặc dữ liệu cá nhân không cần thiết vào sign-off record. Evidence reference nên trỏ tới kho tài liệu được kiểm soát quyền.
+Never put passwords, tokens, keys, raw user identifiers, or unnecessary personal data into sign-off records. Evidence references should point to access-controlled document stores.
 
-## 23. Kiểm thử quy trình sign-off
+## 23. Testing the Sign-Off Process
 
-Sign-off process cũng cần được kiểm tra để tránh phê duyệt nhầm phiên bản, bỏ sót finding hoặc chấp nhận rủi ro không đúng thẩm quyền.
+The sign-off process itself should be tested to avoid approving the wrong version, missing findings, or accepting risks without authority.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| Scope không ghi release/build | Không thể approve |
-| Evidence thuộc build cũ | Phải cập nhật hoặc đánh giá tác động |
-| Threat model thiếu trust boundary quan trọng | Review bị block hoặc ghi rõ gap |
-| Test critical flow bị skip | Không tính là pass |
-| Open critical finding | No-go theo policy |
-| Open high finding không có risk acceptance hợp lệ | No-go |
-| Conditional approval thiếu owner/deadline | Không hợp lệ |
-| Risk approver không đủ thẩm quyền | Chuyển cấp phê duyệt |
-| Finding đã fix nhưng chưa retest | Chưa được đóng |
-| Release config khác config đã review | Cần đánh giá lại |
-| IdP/signing key thay đổi sau sign-off | Kích hoạt re-review |
-| Exception hết hạn | Yêu cầu review/renewal có phê duyệt |
-| Evidence chứa secret | Từ chối lưu và xử lý theo incident/data policy |
-| Sign-off record bị sửa | Có version history/audit |
-| Không có owner cho monitoring/runbook | Điều kiện vận hành chưa đạt |
+| Scope omits release/build | Cannot approve |
+| Evidence belongs to an older build | Must update or assess impact |
+| Threat model missing key trust boundary | Review blocked or gap explicitly recorded |
+| Critical flow tests skipped | Does not count as pass |
+| Open critical finding | No-go per policy |
+| Open high finding without valid risk acceptance | No-go |
+| Conditional approval missing owner/deadline | Invalid |
+| Risk approver lacks authority | Escalate to higher approval level |
+| Fixed finding not yet retested | Remains open |
+| Release config differs from reviewed config | Requires re-evaluation |
+| IdP/signing key changed post-sign-off | Triggers re-review |
+| Exception expired | Requires approved review/renewal |
+| Evidence contains secrets | Reject storage and handle per incident/data policy |
+| Sign-off record modified | Version history/audit exists |
+| Monitoring/runbook lacks owner | Operational criteria not met |
 
-## 24. Khi nào phải review lại?
+## 24. When must you re-review?
 
-Sign-off không phải phê duyệt vĩnh viễn. Cần review lại khi có thay đổi làm biến đổi threat, trust hoặc control:
+Sign-off is not a permanent approval. Re-review when changes alter threats, trust, or controls:
 
-- Thêm hoặc thay IdP, federation partner hay authentication method.
-- Thay đổi password/MFA/passkey/recovery policy.
-- Thay issuer, signing key, certificate authority hoặc token validation.
-- Thay session lifetime, cookie, logout hoặc revocation architecture.
-- Thay gateway, reverse proxy, trusted header hoặc network boundary.
-- Thay role mapping, tenant model hoặc quyền privileged.
-- Thêm dữ liệu nhạy cảm hoặc mở rộng audience.
-- Thay đổi dependency quan trọng hoặc chuyển cloud/region.
-- Xuất hiện incident, exploit hoặc finding nghiêm trọng.
-- Hết hạn residual risk/exception.
+- Adding or changing IdPs, federation partners, or authentication methods.
+- Changing password/MFA/passkey/recovery policies.
+- Changing issuers, signing keys, certificate authorities, or token validation.
+- Changing session lifetimes, cookies, logout, or revocation architectures.
+- Changing gateways, reverse proxies, trusted headers, or network boundaries.
+- Changing role mappings, tenant models, or privileged access.
+- Adding sensitive data or broadening token audiences.
+- Changing major dependencies or migrating clouds/regions.
+- Incidents, exploits, or critical findings emerging.
+- Expiration of residual risks/exceptions.
 
-Thay đổi nhỏ không nhất thiết cần lặp toàn bộ review. Dùng impact analysis để xác định phần nào cần retest và ai có thẩm quyền chấp thuận.
+Minor changes may not require repeating the entire review. Use impact analysis to identify what needs retesting and who has authority to approve.
 
-## 25. Checklist hoàn tất security sign-off
+## 25. Security Sign-Off Completion Checklist
 
-- [ ] Scope, build, environment và authentication flow được xác định.
-- [ ] Owner, reviewer và approver có trách nhiệm rõ.
-- [ ] Architecture/data flow và trust boundary được cập nhật.
-- [ ] Threat model bao phủ credential theft, phishing, replay và recovery abuse.
-- [ ] Password, MFA, passkey, certificate và workload credential được review theo phạm vi.
-- [ ] Token, OIDC/federation, session và revocation được kiểm tra.
-- [ ] Authorization boundary, role mapping và tenant isolation được kiểm tra.
-- [ ] Recovery, helpdesk và factor replacement được đánh giá.
-- [ ] Error handling, logging, monitoring và privacy được review.
-- [ ] Dependency, secure configuration và key management có owner.
-- [ ] Test evidence gắn đúng build/configuration và không chứa secret.
-- [ ] Findings có severity, remediation, owner, deadline và retest.
-- [ ] Residual risk được ghi nhận và chấp nhận đúng thẩm quyền.
-- [ ] Conditional approval có điều kiện, release gate và deadline cụ thể.
-- [ ] Incident containment, recovery và operational runbook sẵn sàng.
-- [ ] Decision record có version, approver, scope và review trigger.
+- [ ] Scope, build, environment, and authentication flows are defined.
+- [ ] Owners, reviewers, and approvers have clear accountability.
+- [ ] Architecture/data flows and trust boundaries are up to date.
+- [ ] Threat model covers credential theft, phishing, replay, and recovery abuse.
+- [ ] Passwords, MFA, passkeys, certificates, and workload credentials are reviewed per scope.
+- [ ] Tokens, OIDC/federation, sessions, and revocation are verified.
+- [ ] Authorization boundaries, role mappings, and tenant isolation are verified.
+- [ ] Recovery, helpdesk, and factor replacement are evaluated.
+- [ ] Error handling, logging, monitoring, and privacy are reviewed.
+- [ ] Dependencies, secure configurations, and key management have owners.
+- [ ] Test evidence ties to the right build/configuration and contains no secrets.
+- [ ] Findings include severity, remediation, owner, deadline, and retest.
+- [ ] Residual risks are recorded and accepted by authorized owners.
+- [ ] Conditional approvals specify concrete conditions, release gates, and deadlines.
+- [ ] Incident containment, recovery, and operational runbooks are ready.
+- [ ] Decision record includes version, approver, scope, and review triggers.
 
-## Ghi nhớ
+## Key Takeaways
 
-Security sign-off là quyết định có phạm vi và thời hạn, dựa trên evidence về threat model, credential, MFA/passkey, certificate, token, session, federation, recovery, authorization, privacy và vận hành. Một login thành công hoặc một test suite xanh không tự chứng minh toàn bộ hệ thống đã an toàn.
+Security sign-off is a scoped and time-bound decision grounded in evidence across threat models, credentials, MFA/passkeys, certificates, tokens, sessions, federation, recovery, authorization, privacy, and operations. A successful login or a green test suite does not by itself prove an entire system is secure.
 
-Hãy ghi rõ findings, residual risk, owner và thẩm quyền chấp nhận; dùng approve, conditional approval hoặc reject với điều kiện kiểm chứng được. Sign-off phải gắn với đúng build/configuration và được xem xét lại khi trust boundary, IdP, credential, session, recovery hoặc threat thay đổi.
+Explicitly record findings, residual risks, owners, and approval authority; use approve, conditional approval, or reject with verifiable conditions. Sign-off must bind to the exact build/configuration and be revisited whenever trust boundaries, IdPs, credentials, sessions, recovery, or threats change.

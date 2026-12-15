@@ -1,23 +1,23 @@
 # Authenticated scan
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **authenticated scan** trong dynamic application security testing (DAST), sự khác biệt giữa **quét không đăng nhập**, **quét khi có phiên xác thực** và **kiểm thử authorization giữa các vai trò/tài nguyên**.
-- Lập phạm vi quét rõ ràng, chọn **tài khoản thử nghiệm theo vai trò và tenant**, thiết kế dữ liệu synthetic, giới hạn tần suất và biện pháp ngăn hành động phá hoại.
-- Thiết kế cách đăng nhập phù hợp với **form login, cookie session, bearer/JWT, SSO/OIDC, SAML, MFA, API keys và mTLS** mà không vô hiệu hóa controls trên production.
-- Kiểm tra **độ tươi của phiên, logout/expiry, CSRF, redirect, token refresh, anti-automation và trạng thái authenticated thực sự** trước, trong, sau scan.
-- Xây dựng ma trận kiểm thử **vertical/horizontal authorization, BOLA/IDOR, multi-tenant isolation, object ownership, revoked permissions** và phân biệt rõ kết quả quét với bằng chứng kiểm thử negative.
-- Diễn giải crawling/API coverage, scan limitations, false positives/negatives, DAST evidence provenance và các mức confidence của findings.
-- Đề xuất ví dụ kiểm thử **Java/Spring Boot, Spring Security và MockMvc**, kết hợp authenticated DAST với integration tests và runtime control review.
-- Đưa authenticated scan vào **Secure SDLC, CI/CD và security assurance liên tục** bằng acceptance criteria, Claim–Argument–Evidence (CAE), hồ sơ YAML, báo cáo và điều kiện tái kiểm.
+- Explain **authenticated scanning** in dynamic application security testing (DAST), distinguishing **unauthenticated scanning**, **scanning with an authenticated session**, and **authorization testing across roles and resources**.
+- Define a clear scan scope, select **test accounts by role and tenant**, design synthetic data, enforce rate caps, and prevent destructive actions.
+- Configure authentication flows compatible with **form login, cookie sessions, bearer/JWT tokens, SSO/OIDC, SAML, MFA, API keys, and mTLS** without disabling production controls.
+- Verify **session freshness, logout/expiry, CSRF, redirects, token refresh, anti-automation, and true authenticated state** before, during, and after a scan.
+- Build matrices testing **vertical/horizontal authorization, BOLA/IDOR, multi-tenant isolation, object ownership, and revoked permissions**, distinguishing scan outputs from negative test evidence.
+- Interpret crawling/API coverage, scan limitations, false positives/negatives, DAST evidence provenance, and finding confidence levels.
+- Design testing examples using **Java/Spring Boot, Spring Security, and MockMvc**, combining authenticated DAST with integration tests and runtime control reviews.
+- Integrate authenticated scanning into **Secure SDLC, CI/CD, and continuous security assurance** using acceptance criteria, Claim–Argument–Evidence (CAE), YAML records, reports, and re-test triggers.
 
-## 1. Authenticated scan là gì?
+## 1. What is an authenticated scan?
 
-**Authenticated scan** là hoạt động quét/kiểm thử động đối với ứng dụng hoặc API trong một hoặc nhiều **ngữ cảnh đã được xác thực hợp lệ**. Scanner thiết lập hoặc nhận một phiên/tài khoản thử nghiệm, gửi request tới ứng dụng đang chạy và quan sát response, hành vi, security headers, session handling, input validation cùng các điểm yếu có thể tiếp cận chỉ khi đã đăng nhập.
+An **authenticated scan** is dynamic scanning or testing of an application or API under one or more **validly authenticated contexts**. The scanner establishes or receives a test session/account, sends requests to the running application, and observes responses, behavior, security headers, session handling, input validation, and weaknesses reachable only after login.
 
-Ví dụ nền tảng học tập có các endpoint:
+Consider a learning platform exposing these endpoints:
 
 ```text
 GET  /public/courses
@@ -28,19 +28,19 @@ GET  /api/exports/{exportId}/download
 POST /api/admin/users/{userId}/disable
 ```
 
-Quét **không đăng nhập** có thể thấy route public và redirect/login responses, nhưng không đi được sâu vào trang bảng điểm, export, lịch sử học tập hoặc admin UI. Quét **có đăng nhập** giúp scanner khám phá đường đi và request thật của người dùng. Tuy nhiên, một tài khoản `teacher-a` đọc bảng điểm `course-42` thành công **không chứng minh** `teacher-b` hoặc người tenant khác bị chặn khi truy cập `course-42`.
+An **unauthenticated** scan sees public routes and login redirects/responses, never reaching grade sheets, exports, learning history, or admin UIs. An **authenticated** scan lets the scanner explore real user paths and requests. However, `teacher-a` successfully reading `course-42` grades **does not prove** `teacher-b` or another tenant is blocked from `course-42`.
 
-Vì vậy, cần phân biệt ba mệnh đề:
+Therefore, distinguish three propositions:
 
-1. **Authentication (AuthN):** ai đang gửi request và phiên/token có hợp lệ không?
-2. **Authorization (AuthZ):** principal ấy được thực hiện **action** đó trên **resource/tenant** nào, trong điều kiện hiện tại?
-3. **Authenticated DAST coverage:** scanner thực sự đã đi tới đâu và thử những gì với identity, state và dữ liệu cụ thể?
+1. **Authentication (AuthN):** who is sending the request, and is the session/token valid?
+2. **Authorization (AuthZ):** which **actions** may that principal perform on which **resources/tenants** under current conditions?
+3. **Authenticated DAST coverage:** where did the scanner actually reach and what did it test under specific identities, states, and data?
 
-**Kết luận quan trọng:** một phiên quét có đăng nhập tốt mở rộng **khả năng quan sát**, nhưng **không thay thế** việc kiểm thử phân quyền theo đối tượng, tenant, vai trò và trạng thái nghiệp vụ bằng các test có đối chứng.
+**Key takeaway:** a solid authenticated scan broadens **observability**, yet **does not replace** controlled authorization testing across objects, tenants, roles, and business states.
 
-### 1.1. Vai trò trong Security Assurance
+### 1.1. Role in Security Assurance
 
-Phạm vi của service **SECURITY_SECURITY_ASSURANCE** là đánh giá **có bằng chứng** rằng hệ thống đáp ứng security objectives/requirements và controls từ thiết kế tới triển khai/vận hành. Authenticated scan là một nguồn evidence của **implementation/operating behavior**, cần kết nối:
+The scope of the **SECURITY_SECURITY_ASSURANCE** service is **evidence-based evaluation** that a system satisfies security objectives, requirements, and controls from design through deployment and operations. Authenticated scanning supplies **implementation/operating behavior** evidence and connects:
 
 ```text
 Threat / risk / security objective
@@ -53,166 +53,166 @@ Threat / risk / security objective
               → Bounded assurance claim and ongoing monitoring
 ```
 
-Một báo cáo scanner “No High findings” chỉ nói về **các yêu cầu, input, paths, state và rules scanner đã thử**, không phải chứng nhận toàn bộ hệ thống không có lỗ hổng.
+A scanner report stating "No High findings" speaks only to **the requests, inputs, paths, states, and rules the scanner executed**, never certifying the entire system is vulnerability-free.
 
-### 1.2. Mục tiêu của authenticated scan
+### 1.2. Objectives of authenticated scanning
 
-| Mục tiêu | Authenticated scan giúp được gì? | Cần bằng chứng bổ sung khi nào? |
+| Objective | What authenticated scanning provides | When supplemental evidence is needed |
 | --- | --- | --- |
-| **Access to protected routes** | Crawl trang/endpoint cần phiên và khám phá input/flows phía sau login. | Khi route dùng MFA/SSO/browsers hoặc WebSocket mà crawler chưa hỗ trợ. |
-| **Session/authentication hygiene** | Quan sát login, logout, cookie, cache, token expiry và redirects. | Khi session rotation/logout toàn bộ devices hoặc IdP-side controls chưa được kiểm. |
-| **Input/output handling** | DAST rules thử input trong request cần quyền. | Khi business logic/validation phức tạp, có side effects hoặc API unreachable. |
-| **Role-dependent paths** | Quét với nhiều test principals để thấy routes khác nhau. | Khi phải chứng minh deny-by-resource hoặc privilege escalation bằng test cụ thể. |
-| **Runtime misconfiguration** | Quan sát headers, cookies, CORS, error handling, TLS behavior trong môi trường thử. | Khi CDN/gateway/staging khác production; cần effective runtime config. |
-| **Vulnerability discovery** | Tạo findings với request/response evidence và rule metadata. | Khi cần xác nhận exploitability, root cause và blast radius bằng manual review. |
-| **Compliance/assurance evidence** | Test report, auth success metric, route coverage và findings. | Khi cần đối chiếu requirements/asset population và independent review. |
+| **Access to protected routes** | Crawls session-gated pages/endpoints and discovers post-login inputs/flows. | When routes rely on MFA/SSO/browsers or WebSockets unsupported by crawlers. |
+| **Session/authentication hygiene** | Observes login, logout, cookies, caching, token expiry, and redirects. | When session rotation, global device logout, or IdP-side controls go untested. |
+| **Input/output handling** | Runs DAST rules against inputs in privileged requests. | When business validation is complex, causes side effects, or APIs are unreachable. |
+| **Role-dependent paths** | Scans under multiple test principals to uncover distinct routes. | When deny-by-resource or privilege escalation must be proven via explicit tests. |
+| **Runtime misconfiguration** | Observes headers, cookies, CORS, error handling, TLS in test environment. | When CDN/gateway/staging differs from production; requires effective runtime config. |
+| **Vulnerability discovery** | Produces findings with request/response evidence and rule metadata. | When exploitability, root cause, and blast radius need manual review. |
+| **Compliance/assurance evidence** | Test reports, auth success metrics, route coverage, and findings. | When reconciling against requirements, asset populations, and independent reviews. |
 
-## 2. So sánh unauthenticated, authenticated và authorization testing
+## 2. Comparing unauthenticated, authenticated, and authorization testing
 
-| Phép kiểm | Identity/context | Điều dễ phát hiện | Điều dễ bỏ sót |
+| Check type | Identity/context | Easy to detect | Easy to miss |
 | --- | --- | --- | --- |
-| **Unauthenticated scan** | Anonymous, không có session. | Public attack surface, exposed endpoints, auth redirects, default config. | Routes chỉ xuất hiện sau login, lỗi input sâu trong workflow. |
-| **Authenticated scan một account** | User có session hợp lệ ở một role/tenant. | Protected pages, inputs, session behavior của tài khoản đó. | BOLA, tenant isolation, privilege escalation nếu chỉ đi theo đúng quyền. |
-| **Multi-context authenticated scan** | Nhiều test users/roles/tenants được tách biệt. | Route/feature theo vai trò, response khác nhau, nhiều điểm kiểm. | Logic phụ thuộc object ownership, trạng thái, thời điểm nếu không có negative cases. |
-| **Targeted authorization tests** | Có allow/deny principal–resource–action matrix. | BOLA/IDOR, horizontal/vertical access, cross-tenant, revoked/state-dependent checks. | Những input/misconfiguration khác nếu chỉ có kiểm thử authz. |
-| **SAST/SCA/design review** | Không yêu cầu request runtime. | Source patterns, dependency advisories, missing policy/control trong thiết kế. | Runtime config, hoạt động session, nhiều vấn đề stateful. |
-| **Manual pentest có phạm vi** | Tester điều khiển workflows/assumptions có ủy quyền. | Multi-step business abuse, chaining, logic issues. | Không đảm bảo toàn bộ surface/time được bao phủ. |
+| **Unauthenticated scan** | Anonymous, no session. | Public attack surface, exposed endpoints, auth redirects, default configs. | Post-login routes, deep workflow input flaws. |
+| **Single-account authenticated scan** | One user with valid session in a single role/tenant. | Protected pages, inputs, and session behavior for that account. | BOLA, tenant isolation, privilege escalation when following happy paths. |
+| **Multi-context authenticated scan** | Multiple isolated test users/roles/tenants. | Role-specific routes/features, differential responses, broader inspection. | Object ownership, state- or time-dependent logic lacking negative cases. |
+| **Targeted authorization tests** | Explicit allow/deny principal–resource–action matrix. | BOLA/IDOR, horizontal/vertical access, cross-tenant, revoked/stateful checks. | Other input or config issues if focused purely on authZ. |
+| **SAST/SCA/design review** | No runtime requests required. | Source patterns, dependency advisories, missing policy/control in design. | Runtime config, session behavior, stateful bugs. |
+| **Scoped manual pentest** | Authorized tester probing workflows/assumptions. | Multi-step business abuse, chaining, logic flaws. | Does not guarantee full surface or continuous coverage. |
 
-**Kết hợp các phương pháp** thay vì xếp scanner là “bằng chứng tối cao”. Một đơn vị có thể dùng automated DAST để phát hiện regression phổ biến, integration tests để chứng minh controls và manual review để kiểm threat phức tạp.
+**Combine methods** instead of treating a scanner as "supreme evidence." Teams can use automated DAST for common regressions, integration tests to verify controls, and manual reviews for complex threats.
 
-### 2.1. Hai loại nhầm lẫn phổ biến
+### 2.1. Two common misconceptions
 
-**Nhầm lẫn 1: Login 200 = scanner authenticated.** Response `200` có thể là trang login được render với status 200, redirect tới IdP hoặc trang lỗi giả lập. Cần kiểm **authenticated sentinel** có nội dung chỉ xuất hiện khi đúng user và role.
+**Misconception 1: Login returns 200 = scanner authenticated.** A `200` response may be a login page rendered with HTTP 200, an IdP redirect, or an error stub. Always verify an **authenticated sentinel** containing markers visible only for the expected user and role.
 
-**Nhầm lẫn 2: Scanner tìm được resource = authorization tốt.** Scanner thường dùng tài khoản được phép nên đọc tài nguyên thành công là behavior bình thường. Để chứng minh phân quyền phải có **negative control** với user cùng role khác owner/tenant hoặc user không đủ privilege.
+**Misconception 2: Scanner reached a resource = authorization works.** Scanners typically run with authorized accounts, so reading a resource succeeds naturally. Proving authorization requires **negative controls** using another user of the same role with a different owner/tenant or an under-privileged account.
 
-### 2.2. Mức độ nhận thức theo câu hỏi
+### 2.2. Verification depth by question
 
-| Câu hỏi | Bằng chứng được mong đợi |
+| Question | Expected evidence |
 | --- | --- |
-| Scanner đã login? | Identity-bound auth verification, token/session freshness, authenticated-only marker. |
-| Scanner đã crawl protected pages? | Route inventory, actual request/response với session hợp lệ, coverage comparison. |
-| Scanner đã quét role Student và Teacher? | Hai ngữ cảnh tách biệt, trace principal/role, auth health check cho từng context. |
-| Object authorization được kiểm? | Ma trận principal–resource–action–tenant và negative test results. |
-| Production được bảo vệ? | Test/implementation evidence khớp version, effective production controls trong phạm vi được phép. |
+| Did the scanner log in? | Identity-bound auth check, token/session freshness, authenticated-only marker. |
+| Did the scanner crawl protected pages? | Route inventory, actual requests/responses under valid session, coverage comparison. |
+| Did the scanner test Student and Teacher roles? | Two isolated contexts, principal/role traces, auth health check per context. |
+| Was object authorization tested? | Principal–resource–action–tenant matrix and negative test results. |
+| Is production protected? | Test/implementation evidence matching deployed version; effective production controls in approved scope. |
 
-## 3. Điều kiện an toàn và quyền thực hiện scan
+## 3. Safety conditions and authorization to scan
 
-Authenticated scan có thể tạo request **POST/PUT/PATCH/DELETE**, gửi file, kích hoạt notification, tạo job/báo cáo, xử lý thanh toán, khóa tài khoản hoặc làm thay đổi dữ liệu. DAST authenticated có thể nguy hiểm hơn unauthenticated scan nếu tài khoản scan có quyền rộng.
+Authenticated scans can issue **POST/PUT/PATCH/DELETE** requests, upload files, trigger notifications, enqueue jobs/reports, process payments, lock accounts, or mutate data. Authenticated DAST can be riskier than unauthenticated scanning when the scan account holds broad privileges.
 
-### 3.1. Authorization và scope phải được phê duyệt trước
+### 3.1. Authorization and scope must be approved upfront
 
-Tối thiểu cần xác định:
+Define at minimum:
 
-- **Systems/hosts/API base paths** được phép và không được phép quét; tenant, environment, region.
-- **Ngày/khung giờ** và hoạt động được phép: passive discovery, crawler, active testing, payload classes, rate limit.
-- **Test principals** theo role/tenant, scopes và lý do từng account có quyền.
-- **Routes có side effects:** admin operations, exports, billing, destructive actions, webhooks, bulk messages, external integrations.
-- **Synthetic fixtures**, dữ liệu được phép thay đổi, reset/reconciliation plan và cleanup owner.
-- **Rate/concurrency/timeout**, ngưỡng lỗi và điều kiện kill-switch để dừng scan.
-- **Audit/observability:** ai theo dõi và ai xử lý sự cố/hệ thống suy giảm.
-- **Secrets/session:** provisioning, secure transfer, TTL, token revoke, retention.
-- **Incident escalation:** làm gì nếu scanner gây lỗi, nhận dữ liệu bất thường hoặc phát hiện khả năng rò rỉ thật.
+- Permitted and prohibited **systems/hosts/API base paths**; target tenants, environments, regions.
+- **Dates/time windows** and permitted activities: passive discovery, crawling, active testing, payload classes, rate limits.
+- **Test principals** by role/tenant, scopes, and justification for each account's privileges.
+- **Side-effecting routes:** admin actions, exports, billing, destructive operations, webhooks, bulk messaging, external integrations.
+- **Synthetic fixtures**, mutable data boundaries, reset/reconciliation plans, and cleanup owners.
+- **Rate/concurrency/timeout** caps, error thresholds, and kill-switch stop conditions.
+- **Audit/observability:** who monitors and handles incidents or degradation.
+- **Secrets/sessions:** provisioning, secure transfer, TTLs, token revocation, retention.
+- **Incident escalation:** steps if scanning triggers errors, unexpected data, or potential real leakage.
 
-Không chạy active authenticated scan bằng tài khoản production có quyền xem dữ liệu học viên thật nếu không có **đánh giá rủi ro, authorization rõ và guardrails tương ứng**. Ưu tiên môi trường tiền production có cấu hình tương đồng và dữ liệu **synthetic**, sau đó bổ sung runtime production checks an toàn, có scope.
+Never run active authenticated scans with production accounts able to read real learner data without **explicit risk assessment, authorization, and matching guardrails**. Prefer pre-production environments with matching configurations and **synthetic** data, supplemented by safe, scoped production runtime checks.
 
-### 3.2. Tài khoản test có quyền tối thiểu
+### 3.2. Least-privilege test accounts
 
-Mỗi tài khoản dùng cho scan nên:
+Each scan account should:
 
-- Được **tạo và định danh riêng**, không mượn tài khoản người thật.
-- Có password/token trong secret manager, TTL phù hợp và rotation/revocation.
-- Có role/tenant/ownership rõ, không dùng admin để “quét được mọi thứ”.
-- Có thể reset dữ liệu/transactions trước và sau scan.
-- Có audit label/trace marker để phân biệt scanner traffic với người dùng.
-- Không dùng token hoặc credential trong report, screenshots hay CI logs.
+- Be **purpose-built and distinctly identified**, never borrowed from real users.
+- Store passwords/tokens in a secret manager with strict TTLs, rotation, and revocation.
+- Carry explicit role/tenant/ownership scopes; never use an admin account to "scan everything."
+- Support data/transaction resets before and after scans.
+- Include audit labels/trace markers distinguishing scanner traffic from real users.
+- Never appear as raw tokens or credentials in reports, screenshots, or CI logs.
 
-Với business logic nhạy cảm, một principal tối thiểu vẫn có thể tạo export/email/ghi database trong phạm vi của mình. **Least privilege chưa đủ; còn cần safe fixtures, endpoint allowlist và giới hạn side effects.**
+For sensitive business logic, even a least-privilege principal can trigger exports, emails, or DB writes within its own scope. **Least privilege alone is insufficient; pair it with safe fixtures, endpoint allowlists, and side-effect limits.**
 
-### 3.3. Thứ tự scan theo rủi ro
+### 3.3. Risk-ordered scan sequence
 
-Một cách tiếp cận:
+One structured approach:
 
-1. **Inventory, design và risk:** xác định threat, roles, protected endpoints và dependencies.
-2. **Passive authenticated discovery:** truy cập/navigation bằng browser/API client an toàn, không chủ động biến đổi dữ liệu.
-3. **Baseline auth and coverage validation:** kiểm session còn hợp lệ, protected routes được phát hiện, không trôi sang account khác.
-4. **Active testing có kiểm soát:** chỉ ở routes/fixtures được phê duyệt, loại trừ destructive operations.
-5. **Targeted authorization tests:** thực hiện chính xác allow/deny scenarios cho resource/tenant.
-6. **Triage, re-test, reporting:** chuẩn hóa finding, đối chiếu behavior, xử lý leaks và cleanup.
+1. **Inventory, design, and risk:** map threats, roles, protected endpoints, and dependencies.
+2. **Passive authenticated discovery:** navigate via safe browser/API client without mutating data.
+3. **Baseline auth and coverage check:** verify sessions stay valid, protected routes are discovered, and no account drift occurs.
+4. **Controlled active testing:** run only on approved routes/fixtures, excluding destructive operations.
+5. **Targeted authorization tests:** execute explicit allow/deny scenarios across resources and tenants.
+6. **Triage, re-test, reporting:** normalize findings, confirm behavior, handle leaks, and clean up.
 
-Quét active **không phải mặc định an toàn** chỉ vì hệ thống là staging; staging vẫn có thể kết nối vendor production, email thật, billing sandbox chung hoặc database replication.
+Active scanning **is not automatically safe** merely because the target is staging; staging can still connect to production vendors, live email relays, shared billing sandboxes, or replicated databases.
 
-## 4. Thiết kế test identity, role và tenant
+## 4. Designing test identities, roles, and tenants
 
-### 4.1. Ma trận identity minh họa
+### 4.1. Illustrative identity matrix
 
-Ví dụ nền tảng học tập có hai tổ chức **Tenant A** và **Tenant B**, các lớp `course-42` và `course-99`:
+Suppose a learning platform hosts **Tenant A** and **Tenant B**, with courses `course-42` and `course-99`:
 
-| Principal | Role | Tenant | Quan hệ được cấp quyền | Mục đích |
+| Principal | Role | Tenant | Authorized relationships | Purpose |
 | --- | --- | --- | --- | --- |
-| `student-a` | STUDENT | A | Đăng ký course 42; chỉ xem hồ sơ/kết quả của mình. | Student profile, self-service authorization. |
-| `student-b` | STUDENT | A | Đăng ký course 42 nhưng khác learner ID. | Horizontal IDOR/BOLA kiểm dữ liệu người khác. |
-| `teacher-a` | TEACHER | A | Được phân công course 42. | Positive control xem điểm/lập export. |
-| `teacher-b` | TEACHER | A | Không được phân công course 42. | Same-role wrong-object negative control. |
-| `teacher-c` | TEACHER | B | Được phân công course 99. | Cross-tenant negative control. |
-| `support-a` | SUPPORT | A | Chỉ có quyền hỗ trợ trong ticket có scope/time nếu được duyệt. | Kiểm purpose-bound/temporary access. |
-| `admin-a` | TENANT_ADMIN | A | Quản trị users trong tenant A. | Vertical privilege control trong tenant. |
-| `anonymous` | NONE | N/A | Không có session. | Authenticated boundary và unauthenticated comparisons. |
+| `student-a` | STUDENT | A | Enrolled in course 42; reads own profile/results only. | Student profile, self-service authorization. |
+| `student-b` | STUDENT | A | Enrolled in course 42, different learner ID. | Horizontal IDOR/BOLA test for peer data. |
+| `teacher-a` | TEACHER | A | Assigned to course 42. | Positive control for viewing grades / creating exports. |
+| `teacher-b` | TEACHER | A | Not assigned to course 42. | Same-role wrong-object negative control. |
+| `teacher-c` | TEACHER | B | Assigned to course 99. | Cross-tenant negative control. |
+| `support-a` | SUPPORT | A | Scoped/time-bound support access on approved ticket only. | Purpose-bound / temporary access verification. |
+| `admin-a` | TENANT_ADMIN | A | Manages users inside tenant A. | Vertical privilege control within tenant. |
+| `anonymous` | NONE | N/A | No session. | Authenticated boundary and unauthenticated comparisons. |
 
-Các principal này là **dữ liệu giả định cho bài học**, không phải tài khoản có thật.
+These principals are **synthetic lesson examples**, not real accounts.
 
-### 4.2. Đừng tạo một tài khoản “siêu người dùng” làm cả coverage
+### 4.2. Avoid a single "superuser" account for all coverage
 
-Account admin có thể xem hầu hết routes, giúp crawler khám phá nhiều UI nhưng có thể:
+An admin account reaches most routes and helps crawlers map UIs, yet it:
 
-- Không đại diện cho control đối với role phổ biến.
-- Làm scanner ghi nhận “mọi route đều cho phép” mà không phát hiện privilege escalation.
-- Tạo hoặc xóa dữ liệu ngoài ý muốn.
-- Che BOLA bởi admin thực sự có quyền nhiều đối tượng.
-- Có credential/secret rủi ro cao nếu lộ trong scanner/session artifacts.
+- Does not represent controls enforced on standard roles.
+- Causes scanners to record "all routes allowed," missing privilege escalation.
+- Risks creating or deleting unintended data.
+- Masks BOLA because admins legitimately access multiple objects.
+- Creates high-impact credential risk if leaked in scanner/session artifacts.
 
-Thiết kế tốt dùng **nhiều contexts có giới hạn**, lưu mapping auth state và test per role/tenant, thêm targeted negative tests trên resource fixture được thiết kế.
+Better design uses **multiple bounded contexts**, tracks auth-state mappings, tests per role/tenant, and layers targeted negative tests over crafted fixtures.
 
-### 4.3. Authorization matrix cho từng action
+### 4.3. Action-level authorization matrix
 
 | Action / Resource | teacher-a | teacher-b | teacher-c | student-a | anonymous |
 | --- | --- | --- | --- | --- | --- |
-| Xem grade của course 42 tenant A | ALLOW | DENY | DENY | Chỉ self-scope theo policy | DENY |
-| Export grade course 42 tenant A | ALLOW | DENY | DENY | DENY | DENY |
-| Xem grade course 99 tenant B | DENY | DENY | ALLOW | DENY | DENY |
-| Download export của teacher-a | ALLOW | DENY | DENY | DENY | DENY |
-| Vào admin endpoint tenant A | DENY | DENY | DENY | DENY | DENY |
+| View grades for course 42 tenant A | ALLOW | DENY | DENY | Self-scope only per policy | DENY |
+| Export grades course 42 tenant A | ALLOW | DENY | DENY | DENY | DENY |
+| View grades course 99 tenant B | DENY | DENY | ALLOW | DENY | DENY |
+| Download teacher-a's export | ALLOW | DENY | DENY | DENY | DENY |
+| Access tenant A admin endpoint | DENY | DENY | DENY | DENY | DENY |
 
-Giá trị `ALLOW`/`DENY` cần xuất phát từ **security requirements và business policy đã phê duyệt**, không suy theo tên role. Ví dụ student đọc “grade course” có thể cần một route/DTO riêng theo learner, thay vì trả danh sách cả lớp.
+`ALLOW`/`DENY` values must derive from **approved security requirements and business policies**, never guessed from role names. For instance, a student viewing "course grades" may require a dedicated learner-scoped route/DTO rather than returning the whole class roster.
 
-### 4.4. Phân biệt horizontal và vertical authorization
+### 4.4. Distinguishing horizontal and vertical authorization
 
-- **Horizontal access control:** cùng cấp/role nhưng khác owner/resource, ví dụ `teacher-b` truy cập course của `teacher-a`.
-- **Vertical access control:** role thường dùng chức năng quản trị, ví dụ student gọi user-disable API.
-- **Tenant isolation:** một principal tenant A gọi resource thuộc tenant B dù có cùng role.
-- **State/purpose-bound authorization:** quyền phụ thuộc phân công còn hiệu lực, ticket hỗ trợ, consent, approval hoặc thời điểm thực thi.
+- **Horizontal access control:** same role/tier, different owner/resource—e.g., `teacher-b` accessing `teacher-a`'s course.
+- **Vertical access control:** lower role invoking administrative actions—e.g., student calling a user-disable API.
+- **Tenant isolation:** tenant A principal accessing tenant B resource despite matching role.
+- **State/purpose-bound authorization:** privileges tied to active assignments, support tickets, consent, approvals, or time windows.
 
-Authenticated crawl có thể **khám phá request** phục vụ những kiểm thử này; muốn kết luận đúng phải kiểm **server behavior** khi thay principal/resource/state trong các ca được ủy quyền.
+Authenticated crawling can **discover requests** for these checks; drawing valid conclusions requires verifying **server behavior** while swapping principals, resources, and states in authorized test cases.
 
-## 5. Phân loại cơ chế xác thực cho scanner
+## 5. Classifying authentication mechanisms for scanners
 
-### 5.1. Form login và cookie session
+### 5.1. Form login and cookie sessions
 
-Một ứng dụng cổ điển nhận username/password ở form, sau đó đặt session cookie. Scanner cần:
+Classic apps accept username/password in a form and issue a session cookie. The scanner must:
 
-- Truy cập login entry point được phê duyệt (có thể gồm CSRF token/hidden fields).
-- Gửi credentials test qua TLS tới đúng host.
-- Theo dõi redirect và **Set-Cookie** đúng domain/path/SameSite/Secure/HttpOnly theo policy.
-- Giữ cookie jar tách biệt cho từng user context, không chia sẻ giữa các test principals.
-- Có signal xác định login thành công **ngoài status 200**.
-- Tái xác thực khi session hết hạn mà không lặp vô hạn hoặc gây account lockout.
-- Xử lý logout, session renewal và account-switch đúng isolation.
+- Access the approved login entry point (handling CSRF tokens/hidden fields if present).
+- Submit test credentials over TLS to the exact target host.
+- Track redirects and **`Set-Cookie`** attributes (`Domain`, `Path`, `SameSite`, `Secure`, `HttpOnly`) per policy.
+- Maintain separate cookie jars per user context without sharing across principals.
+- Verify login success via a **signal stronger than status 200**.
+- Re-authenticate cleanly on expiry without infinite loops or account lockouts.
+- Handle logout, session renewal, and context switching with strict isolation.
 
-Các cookie attributes là một phần **đánh giá session security**, không có nghĩa scanner được phép tắt Secure/HttpOnly hoặc bypass CSRF để “đăng nhập dễ hơn”.
+Cookie attributes are part of **session security evaluation**; never disable `Secure`/`HttpOnly` or bypass CSRF just to "make scanner login easier."
 
-### 5.2. API bearer token và JWT
+### 5.2. API bearer tokens and JWTs
 
-Với API nhận header:
+For APIs expecting headers:
 
 ```http
 GET /api/me HTTP/1.1
@@ -221,38 +221,38 @@ Authorization: Bearer <synthetic-test-access-token>
 Accept: application/json
 ```
 
-Scanner/API runner cần quản lý token **thật sự còn hiệu lực**, đúng issuer, audience, scopes, tenant và expiry. Nếu access token ngắn hạn, phải có cách cấp mới được phê duyệt trong môi trường kiểm thử. Không hardcode token vào repo, scan report, screenshot hoặc file HAR mở rộng.
+Scanners/API runners must manage **genuinely valid tokens** matching issuer, audience, scopes, tenant, and expiry. For short-lived tokens, use an owner-approved test issuance/refresh path. Never hardcode tokens into repos, scan reports, screenshots, or shared HAR files.
 
-**JWT là một định dạng token, không tự chứng minh ủy quyền**. Một token có role TEACHER không có nghĩa principal được xem mọi course. API vẫn cần kiểm action/resource/tenant tại server.
+**JWT is a token format, not proof of authorization.** A token carrying role `TEACHER` does not authorize access to every course. The server must still validate action, resource, and tenant.
 
-### 5.3. SSO và OpenID Connect
+### 5.3. SSO and OpenID Connect
 
-Ứng dụng hiện đại có thể dùng **OIDC Authorization Code + PKCE** qua IdP và callback redirects. Crawler chỉ gửi POST login trực tiếp thường không tái hiện được toàn bộ flow. Những lựa chọn có thể dùng theo chính sách:
+Modern applications often use **OIDC Authorization Code + PKCE** via an IdP and callback redirects. A crawler posting straight to a login form usually fails to complete this flow. Policy-compliant options include:
 
-- Browser-based authenticated context có automation ở **test IdP/tenant**.
-- Test identities/clients được cấp quyền và quản lý qua identity team.
-- Controlled pre-authenticated sessions hoặc test-only APIs **có giới hạn môi trường và không bỏ qua production controls**.
-- API-level tests dùng token thực từ cơ chế cấp hợp lệ cho test client, tách user identity khỏi service identity.
+- Browser-based authenticated context automated against a **test IdP/tenant**.
+- Dedicated test identities/clients provisioned and governed by the identity team.
+- Controlled pre-authenticated sessions or test-only APIs **restricted to non-production environments without disabling controls**.
+- API-level tests using real tokens minted via approved test client flows, separating user identities from service identities.
 
-Cần giữ các ràng buộc **state, nonce, redirect URI, issuer/audience/PKCE, session binding** theo flow, không tắt chúng để chạy scanner. Với login có MFA, ưu tiên **test MFA mechanism** được IdP hỗ trợ cho automation có ủy quyền, hoặc tách phép kiểm MFA ra khỏi authenticated DAST bằng một identity test harness được quản trị.
+Preserve **state, nonce, redirect URI, issuer/audience/PKCE, and session binding** constraints throughout; never disable them for scanning. When MFA is enforced, use **test MFA mechanisms** supported by the IdP for authorized automation, or test MFA separately via a governed identity harness.
 
-### 5.4. SAML, API key và mTLS
+### 5.4. SAML, API keys, and mTLS
 
-| Cơ chế | Khó khăn điển hình | Cách tổ chức |
+| Mechanism | Typical challenge | How to organize |
 | --- | --- | --- |
-| **SAML SSO** | Redirect/POST binding, signed assertions, expiry, browser session. | Browser automation hợp lệ, test IdP, session health checks. |
-| **API keys** | Key không nhất thiết đại diện người dùng; scopes/rotation và log leakage. | Chỉ test endpoints/service context đúng scope; không gọi đó là user-level authz. |
-| **mTLS** | Client certificate và channel identity gắn workload. | Certificate test được phê duyệt, secret/key protection, scope theo workload. |
-| **Signed requests** | Canonicalization/timestamp/replay semantics. | Dùng client verifier và test implementation đúng protocol, không tự tắt signature checks. |
-| **Delegated OAuth** | Scope/resource consent, refresh/revocation, token audience. | Client registration cho test tenant, exact scopes, reauth/revoke controls. |
+| **SAML SSO** | Redirect/POST bindings, signed assertions, expiry, browser sessions. | Valid browser automation, test IdP, session health checks. |
+| **API keys** | Keys may not map to end users; scope, rotation, and log leakage risks. | Test only appropriately scoped service endpoints; never equate with user authZ. |
+| **mTLS** | Client certificates and channel identity bound to workloads. | Approved test certs, key protection, workload-scoped tests. |
+| **Signed requests** | Canonicalization, timestamps, replay semantics. | Use compliant client signers; never disable signature checks. |
+| **Delegated OAuth** | Scope/resource consent, refresh/revocation, token audience. | Test-tenant client registration, exact scopes, reauth/revoke controls. |
 
-Một scanner chạy với **service account privileged credential** có thể đi vào các route mà người dùng bình thường không thấy, nhưng kết quả **không đại diện** cho quyền user-level.
+A scanner running with a **privileged service-account credential** can reach routes invisible to regular users, yet its results **do not represent** user-level permissions.
 
-## 6. Session health: chứng minh scanner vẫn được xác thực
+## 6. Session health: proving the scanner stays authenticated
 
 ### 6.1. Authenticated sentinel
 
-Một **authenticated sentinel** là request hoặc thuộc tính đáp ứng chỉ xuất hiện khi đúng principal có phiên hợp lệ. Ví dụ:
+An **authenticated sentinel** is a request or response property present only when the expected principal holds a valid session. Example:
 
 ```text
 GET /api/me
@@ -267,49 +267,49 @@ Negative:
   teacher-b context must not report teacher-a identity
 ```
 
-Scanner nên xác minh sentinel:
+Scanners should verify the sentinel:
 
-- **Trước scan:** đăng nhập thành công với đúng account.
-- **Trong scan theo chu kỳ hoặc event:** phát hiện session expiry, logout hoặc redirect tới IdP.
-- **Sau scan:** xác định cuối phiên không bị mất authentication.
-- **Khi switch identity:** cookie/token/user context thực sự đổi, không reuse cookie từ user trước.
+- **Pre-scan:** login succeeded as the intended account.
+- **Mid-scan periodically or on events:** catch expiry, logout, or IdP redirects early.
+- **Post-scan:** confirm authentication held through the end of the run.
+- **On identity switch:** cookies/tokens/contexts actually swapped without reusing prior cookies.
 
-Sentinel **không nên hiển thị raw PII**; user ID synthetic và role/tenant trong môi trường test là đủ.
+Sentinels **should not expose raw PII**; synthetic user IDs and test roles/tenants suffice.
 
-### 6.2. Những dấu hiệu mất session
+### 6.2. Signs of lost sessions
 
-| Dấu hiệu | Nguyên nhân có thể | Quyết định |
+| Indicator | Possible cause | Decision |
 | --- | --- | --- |
-| `302` tới login/IdP | Token/session hết hạn, cookie scope, SSO challenge. | Tạm dừng/reauth context, không tính routes sau đó là authenticated coverage. |
-| `200` nhưng HTML là trang login | Login form được trả status 200. | Parse sentinel, không đánh dấu authenticated theo status. |
-| `401` trên nhiều API | Access token hết hạn/sai audience/scope. | Xem auth mechanism và refresh, phân biệt scan finding. |
-| `403` trên route hợp lệ | Không đủ quyền, CSRF thiếu, WAF hoặc policy. | Phân tích expected authz và request prerequisites. |
-| Cookie/session thuộc user khác | Context isolation lỗi hoặc scanner dùng shared state. | Dừng scan, xóa context, điều tra integrity và kết quả trước đó. |
-| Rate limit/MFA lockout | Scanner retry quá nhanh, login automation sai. | Dừng, thông báo owner và điều chỉnh theo policy. |
-| Response giống nhau mọi route | Có thể redirect, SPA shell, soft-404 hoặc auth wall. | Kiểm body/content type/sentinel và route coverage. |
+| `302` to login/IdP | Token/session expired, cookie scope mismatch, SSO challenge. | Pause/re-auth context; exclude subsequent routes from authenticated coverage. |
+| `200` returning login HTML | Login page served with status 200. | Parse sentinel; never assume authenticated from status code. |
+| `401` across multiple APIs | Access token expired or wrong audience/scope. | Inspect auth mechanism and refresh; separate from app findings. |
+| `403` on valid route | Insufficient privilege, missing CSRF token, WAF, or policy. | Analyze expected authZ and request prerequisites. |
+| Cookie/session belongs to another user | Broken context isolation or shared scanner state. | Halt scan, clear contexts, audit integrity and prior results. |
+| Rate limit / MFA lockout | Rapid scanner retries or broken login automation. | Halt, notify owner, adjust per policy. |
+| Identical responses across routes | Redirects, SPA shell, soft-404, or auth wall. | Check body/content type/sentinel and real route coverage. |
 
-Một scanner gửi request sau khi session đã hết hạn có thể tạo **false negatives hàng loạt**, vì nó chỉ nhận login page thay vì chạy test trên protected endpoint.
+A scanner sending probes after session expiry generates **mass false negatives**, repeatedly scanning the login page instead of protected endpoints.
 
-### 6.3. Xác thực khác ủy quyền
+### 6.3. Authentication is not authorization
 
-Nếu `GET /api/me` trả đúng `teacher-a` thì biết scanner **đang dùng đúng identity ở endpoint sentinel**. Điều này **không chứng minh** mọi route khác đều yêu cầu đúng quyền. Cần test object-level authorization ở phía API/service, không chỉ ở UI.
+Seeing `GET /api/me` return `teacher-a` proves only that the scanner **holds the expected identity at the sentinel**. It **does not prove** other routes enforce proper permissions. Verify object-level authorization in the API/service layer, not only in the UI.
 
-## 7. CSRF, CORS, cookie và token trong authenticated scan
+## 7. CSRF, CORS, cookies, and tokens in authenticated scans
 
-### 7.1. CSRF ảnh hưởng cách tái hiện request
+### 7.1. CSRF affects request replay
 
-Ứng dụng dùng session cookie và các thao tác thay đổi trạng thái thường cần cơ chế chống **Cross-Site Request Forgery (CSRF)**. Một scanner tạo `POST` không có CSRF token có thể nhận `403` **trước khi authorization/business logic được kiểm**.
+Applications relying on session cookies for state changes commonly require **Cross-Site Request Forgery (CSRF)** protections. A scanner firing `POST` requests without a CSRF token may receive `403` **before reaching authorization or business logic**.
 
-Quy trình phù hợp:
+Proper workflow:
 
-1. Xác định app dùng session-cookie hay API token mechanism, route nào cần CSRF theo policy.
-2. Thu thập token/nonce qua **luồng ứng dụng hợp lệ** của test principal.
-3. Với request biến đổi dữ liệu, dùng token gắn với đúng session/context.
-4. Trước khi triage `403`, phân biệt lỗi **CSRF prerequisite** và lỗi **authorization**.
-5. Không tắt CSRF trên production chỉ để scanner báo nhiều routes được crawl.
-6. Xác minh phần CSRF bằng test riêng với các expected accept/reject cases.
+1. Identify whether the app uses session cookies or API tokens, and which routes require CSRF per policy.
+2. Acquire tokens/nonces through **valid application flows** under the test principal.
+3. Attach tokens bound to the exact session/context on mutating requests.
+4. Before triaging `403`, distinguish **CSRF prerequisite failure** from **authorization denial**.
+5. Never disable CSRF in production just to boost scanner crawl counts.
+6. Verify CSRF enforcement separately with explicit accept/reject test cases.
 
-Ví dụ request tổng quát:
+Illustrative request format:
 
 ```http
 POST /api/courses/42/grades/exports HTTP/1.1
@@ -321,154 +321,154 @@ Content-Type: application/json
 {"format":"CSV"}
 ```
 
-Đây là **minh họa**; header, cookie và cơ chế nhận CSRF thực tế tùy framework/config. Không đưa session values thật vào báo cáo hoặc repo.
+This is an **illustration**; actual headers, cookies, and CSRF transport depend on framework configuration. Never place real session values in reports or repositories.
 
-### 7.2. CORS không thay server-side authorization
+### 7.2. CORS does not replace server-side authorization
 
-**Cross-Origin Resource Sharing (CORS)** là chính sách trình duyệt đối với cross-origin requests. Scanner/API client không bị ràng buộc CORS giống browser nên có thể gửi request mà browser frontend bị chặn. Vì vậy:
+**Cross-Origin Resource Sharing (CORS)** governs browser enforcement for cross-origin reads. Scanners and API clients are not bound by browser CORS restrictions and can issue requests blocked in browsers. Therefore:
 
-- Việc **CORS policy chặn trình duyệt** không chứng minh resource được bảo vệ khỏi API client trực tiếp.
-- CORS phản hồi rộng bất thường có thể là finding cần triage theo credentialed requests và data exposure.
-- Không dùng CORS như access control đối với grades, exports hoặc admin endpoints.
-- Cần authn/authz server-side phù hợp trên mọi request bất kể Origin.
+- A **browser-blocking CORS policy** does not prove an endpoint is safe from direct API clients.
+- Overly permissive CORS responses warrant triage alongside credentialed requests and data exposure.
+- Never use CORS as access control for grades, exports, or admin endpoints.
+- Enforce server-side authN/authZ on every request regardless of `Origin`.
 
-### 7.3. Cookie scope và context isolation
+### 7.3. Cookie scoping and context isolation
 
-Khi scanner quét nhiều tenant/subdomains, phải xét:
+When scanning across tenants or subdomains, verify:
 
-- Domain/path restrictions: cookie có gửi tới host/path được phép không?
-- `Secure`/`HttpOnly`/`SameSite` phù hợp với security policy?
-- Redirects và cross-site SSO có làm mất session hay tạo context mới không?
-- Logout/reauth có rotate session ID theo expected flow?
-- Có session fixation hoặc session mix-up giữa accounts trong test harness?
+- Domain/path restrictions: are cookies sent only to intended hosts/paths?
+- Are `Secure`, `HttpOnly`, and `SameSite` aligned with security policy?
+- Do redirects or cross-site SSO flows drop sessions or leak contexts?
+- Does logout/re-auth rotate session IDs as expected?
+- Does session fixation or context mix-up occur inside the test harness?
 
-**Không hợp nhất cookie jars của các roles** để “tăng coverage”. Nếu account `teacher-a` gửi request với cookie của `admin-a` thì các phát hiện và coverage đã không còn gắn với identity đúng.
+**Never merge cookie jars across roles** to "increase coverage." If `teacher-a` sends requests carrying `admin-a`'s cookies, findings and coverage no longer map to valid identities.
 
-### 7.4. Token refresh và session expiry
+### 7.4. Token refresh and session expiration
 
-Một đợt scan dài có thể vượt TTL của access token. Refresh flow được phép dùng **test-specific identity/secret** và phải:
+Long scans may outlive access token TTLs. Approved refresh flows must use **test-specific identities/secrets** and:
 
-- Phân biệt access token với refresh token, không copy refresh token vào artifacts.
-- Kiểm issuer/audience/scopes/tenant và response khi refresh bị thu hồi.
-- Log **event metadata** (refresh success/failure, time) chứ không log bearer bytes.
-- Khi refresh thất bại, dừng hoặc chuyển `AUTHENTICATION_UNVERIFIED`; không tiếp tục tính coverage.
-- Giữ scan contexts độc lập nếu nhiều users chạy song song.
+- Separate access tokens from refresh tokens; never copy refresh tokens into artifacts.
+- Verify issuer, audience, scopes, tenant, and behavior when refresh tokens are revoked.
+- Log **event metadata** (refresh success/failure, timestamp) rather than raw bearer bytes.
+- If refresh fails, halt or mark `AUTHENTICATION_UNVERIFIED`; stop counting coverage.
+- Keep scan contexts isolated when running multiple users concurrently.
 
-### 7.5. Kiểm logout và revocation
+### 7.5. Testing logout and revocation
 
-Quét có đăng nhập cũng có thể giúp quan sát session management:
+Authenticated scanning can also help inspect session lifecycle controls:
 
-| Kịch bản | Expected security behavior | Lưu ý |
+| Scenario | Expected security behavior | Notes |
 | --- | --- | --- |
-| Logout từ app | Session phía app hết hiệu lực theo policy. | SSO session tại IdP có thể còn; cần phân biệt global logout. |
-| Access token hết hạn | API từ chối token expired. | Không tự suy refresh token cũng hết hiệu lực. |
-| User bị khóa hoặc quyền bị thu hồi | Protected action không được tiếp tục dựa vào stale privileges. | Authorization cache/token claims cần requirement rõ. |
-| Token dùng sai audience | Resource server từ chối theo expected token validation. | Negative test phải dùng token được tạo hợp lệ cho môi trường test. |
-| Session ở tenant A bị dùng trên tenant B | Không truy cập dữ liệu cross-tenant trái policy. | Identity không chỉ là một vai trò chung. |
+| App logout | App-side session invalidated per policy. | IdP SSO session may persist; distinguish global logout. |
+| Expired access token | API rejects expired token. | Do not assume the refresh token also expired. |
+| User disabled or privileges revoked | Protected actions cease relying on stale privileges. | AuthZ cache and token claim TTLs need clear requirements. |
+| Token with wrong audience | Resource server rejects per token validation rules. | Negative test should use a validly signed token from test env. |
+| Tenant A session replayed on tenant B | Cross-tenant data access denied per policy. | Identity scope is stricter than generic role names. |
 
-Các trường hợp trên cần **test cases chuyên biệt**, không kỳ vọng một crawler tự động tìm đủ mọi trạng thái.
+These scenarios require **dedicated test cases**; do not expect a generic crawler to uncover all lifecycle states.
 
-## 8. Khám phá surface và độ bao phủ có xác thực
+## 8. Surface discovery and authenticated coverage
 
-### 8.1. Crawl protected UI
+### 8.1. Crawling protected UIs
 
-Với ứng dụng server-rendered, crawler có thể theo liên kết HTML và form. Với **single-page application (SPA)**, route/page có thể chỉ xuất hiện sau khi JavaScript chạy, user tương tác menu, load dynamic content hoặc thực hiện authenticated fetch. Do đó cần:
+For server-rendered apps, crawlers follow HTML links and forms. For **single-page applications (SPAs)**, routes/pages appear only after JavaScript execution, menu clicks, dynamic loading, or authenticated fetches. Therefore require:
 
-- Browser-aware crawl nếu công cụ hỗ trợ, với phiên **đã xác thực**.
-- Navigation paths/seed URLs đã được review từ application owner.
-- API requests đã được capture/sanitized từ user journeys.
-- State management: course selection, feature flags, pagination, multi-step flows.
-- Scope restrictions cho external domains và third-party redirects.
-- Không giả định crawler đã đi qua mọi conditional branch vì homepage sau login tải thành công.
+- Browser-aware crawling (where supported) under an **authenticated** session.
+- Owner-reviewed navigation paths and seed URLs.
+- Captured and sanitized API requests from real user journeys.
+- State management: course selection, feature flags, pagination, multi-step wizards.
+- Scope fences blocking external domains and third-party redirects.
+- Avoiding the assumption that loading the post-login homepage exercises all conditional branches.
 
-### 8.2. API-first authenticated scan
+### 8.2. API-first authenticated scanning
 
-Đối với REST APIs, có thể kết hợp:
+For REST APIs, combine:
 
-- **OpenAPI specification** và actual route inventory từ running service.
-- Test users có scopes/roles phù hợp với từng operation.
-- Authenticated request collections với examples chứa **synthetic IDs**, không phải production secrets.
-- Contract/integration tests cho endpoints cần business state.
-- Dynamic scanner gửi các input an toàn trên approved operations.
+- **OpenAPI specifications** reconciled with live service route inventories.
+- Test users holding appropriate scopes/roles per operation.
+- Authenticated request collections populated with **synthetic IDs**, never production secrets.
+- Contract/integration tests for stateful endpoints.
+- Dynamic scanners probing safe inputs on approved operations.
 
-Lưu ý: OpenAPI spec có thể **thiếu hoặc lỗi thời**. Scanner import được toàn bộ spec vẫn không chứng minh mọi route thực tế đã được phát hiện. Cần đối chiếu với runtime routes, gateway/ingress, job APIs và versioned service catalog.
+Note: OpenAPI specs can be **incomplete or stale**. Importing 100% of a spec still does not prove every live route was discovered. Reconcile against runtime routes, gateways/ingresses, job APIs, and versioned service catalogs.
 
-### 8.3. Những interface cần review riêng
+### 8.3. Interfaces requiring special review
 
-| Loại interface | Tình huống gây thiếu coverage | Giải pháp |
+| Interface type | Coverage blind spot | Solution |
 | --- | --- | --- |
-| REST API | Spec thiếu route/private version; crawler chưa tạo resource prerequisites. | Inventory reconciliation, fixtures, operation-specific tests. |
-| GraphQL | Một endpoint nhận nhiều operations/fields; scanner chỉ nhìn URL `/graphql`. | GraphQL schema/operations, per-field authz và complexity tests trong scope. |
-| WebSocket | Upgrade handshake authenticated nhưng message-level authorization khác. | Protocol-aware tests cho subscriptions/messages và revoked access. |
-| gRPC | HTTP crawler không hiểu protobuf schemas/metadata. | gRPC-aware tools và explicit authorization tests. |
-| File upload/download | Multipart/stream, signed URL hoặc object store bypass. | Test files synthetic, access/download negative tests, malware-safe fixtures. |
-| Async jobs/queues | HTTP `202` thành công nhưng worker hoạt động sau đó. | Job state/worker/storage/effects verification. |
-| OAuth/SSO callback | IdP và redirect routes ngoài scope scanner. | Review authentication protocol, safe test IdP và callback validation tests. |
-| Admin/support console | Dynamic elevated access có TTL/ticket. | Controlled high-privilege test window với owner/guardrails. |
+| REST API | Spec omits routes/old versions; missing prerequisite fixtures. | Inventory reconciliation, fixtures, operation-specific tests. |
+| GraphQL | Single `/graphql` URL masks operations/fields. | Schema/operation coverage, per-field authZ, complexity limits in scope. |
+| WebSocket | Handshake is authenticated, yet per-message authZ differs. | Protocol-aware tests for subscriptions/messages and revoked sessions. |
+| gRPC | HTTP crawlers cannot parse protobuf schemas/metadata. | gRPC-aware tooling and explicit authorization tests. |
+| File upload/download | Multipart streams, signed URLs, or object-store bypasses. | Synthetic test files, download negative tests, safe fixtures. |
+| Async jobs/queues | HTTP `202` succeeds while worker runs later. | Job state, worker, storage, and side-effect checks. |
+| OAuth/SSO callbacks | IdP and redirect endpoints outside scanner scope. | Auth protocol review, safe test IdP, callback validation tests. |
+| Admin/support consoles | Dynamic JIT/ticket-scoped elevation. | Controlled privileged test windows with owner guardrails. |
 
-Không ép một công cụ DAST HTTP thông thường chứng minh những lớp nó **không thể quan sát**, đặc biệt queue, direct storage và internal service authorization.
+Never force a standard HTTP DAST tool to verify layers **it cannot observe**, such as queues, direct storage access, and internal service-to-service authorization.
 
-### 8.4. Định nghĩa coverage có mẫu số
+### 8.4. Defining coverage with explicit denominators
 
-Có nhiều loại coverage khác nhau:
+Track separate coverage dimensions:
 
-1. **Discovered route coverage:** số routes được scanner thấy / số routes được inventory.
-2. **Authenticated route coverage:** số routes được truy cập với **valid test identity** / số routes cần auth đã xác định.
-3. **Role/tenant coverage:** số principal–operation combinations được kiểm / số combinations trong policy matrix.
-4. **Negative authorization coverage:** số deny scenarios có thực thi và verify / số scenarios threat-based đã xác định.
-5. **Input surface coverage:** số parameters/forms/API operations được thử với rules / population hợp lệ.
-6. **Runtime version coverage:** những builds/environments tương ứng với test report / release target.
+1. **Discovered route coverage:** routes seen by scanner / total inventoried routes.
+2. **Authenticated route coverage:** routes accessed with **valid test identities** / inventoried auth-required routes.
+3. **Role/tenant coverage:** tested principal–operation pairs / policy matrix pairs.
+4. **Negative authorization coverage:** executed and verified deny scenarios / threat-based deny scenarios.
+5. **Input surface coverage:** parameters/forms/operations probed / valid input population.
+6. **Runtime version coverage:** tested builds/environments / target release scope.
 
-Vì vậy, có thể có “95% URLs discovered” nhưng “20% cross-tenant negative cases verified”. Báo cáo phải giữ **các đơn vị đếm riêng**, không trộn thành một phần trăm “security tested”.
+Thus, a run may have "95% URLs discovered" alongside "20% cross-tenant negative cases verified." Keep **counts in distinct units** rather than blending them into one misleading "security tested" percentage.
 
-### 8.5. Công thức minh họa
+### 8.5. Illustrative formulas
 
 \[
 \text{Authenticated Route Coverage}
-=\frac{\text{Số route được xác minh đã truy cập trong phiên hợp lệ}}
-{\text{Tổng route cần xác thực trong inventory đã phê duyệt}}\times100\%
+=\frac{\text{Routes verified accessed under valid session}}
+{\text{Total auth-required routes in approved inventory}}\times100\%
 \]
 
 \[
 \text{Authorization Negative Coverage}
-=\frac{\text{Số deny scenarios đã thực thi và xác minh kết quả}}
-{\text{Số deny scenarios được xác định từ policy/threat model}}\times100\%
+=\frac{\text{Deny scenarios executed and verified}}
+{\text{Deny scenarios defined by policy/threat model}}\times100\%
 \]
 
-Nếu thiếu inventory, phải ghi `INSUFFICIENT_EVIDENCE` về coverage denominator hoặc giới hạn kết luận theo population đã kiểm, không suy `100%` từ danh sách scanner tự khám phá.
+Without a reliable inventory, report `INSUFFICIENT_EVIDENCE` on coverage denominators or bound claims strictly to tested items—never claim `100%` using only scanner-discovered URLs.
 
-## 9. Thiết kế scan plan từ security requirements và risk
+## 9. Designing scan plans from security requirements and risk
 
-### 9.1. Từ threat tới test
+### 9.1. From threat to test
 
-| Risk/threat | Requirement/control | DAST hoặc targeted test | Evidence cần |
+| Risk/threat | Requirement/control | DAST or targeted test | Evidence needed |
 | --- | --- | --- | --- |
-| BOLA trên bảng điểm | Server-side permission theo course và tenant. | Same-role wrong-course, cross-tenant, anonymous negative. | Identity, fixture, route, denied result và no data leak. |
-| Privilege escalation | Student không được gọi admin actions. | Student context trên admin operation an toàn/synthetic. | 403/404 policy, không có side effect. |
-| Session expiry bypass | Expired/revoked token không được cấp quyền. | Access token expiry/revocation test. | Token metadata (không lưu raw token), request result, policy. |
-| CSRF trên form state-changing | Cookie-auth request cần CSRF protection theo policy. | Missing/invalid CSRF negative ở test fixture. | Expected deny, valid positive control. |
-| Insecure input handling | Protected API không thực thi input không an toàn và xử lý errors đúng. | Approved input tests, schema validation and safe payloads. | Sanitized requests, status, behavior và logs. |
-| Sensitive data leakage | Error/log/export không tiết lộ PII/token ngoài policy. | Authenticated error-path scan + log-to-sink review. | Redacted response, trace/audit sink evidence. |
-| Replay/duplicate export | Worker tạo đúng một kết quả hợp lệ theo job state. | Approved duplicate/retry test, reconciliation. | Job IDs synthetic, state transitions và cleanup. |
-| Tenant-scoped file download | Người khác không tải được file dù biết `exportId`. | Cross-user/cross-tenant file download negative test. | Deny/no bytes delivered, storage access audit. |
-| Missing rate limits | Sensitive operation không bị abuse vượt budget. | Controlled load/rate behavior trong giới hạn được duyệt. | Rate policy, response, counters, no service degradation. |
+| BOLA on grade sheets | Server-side permissions by course and tenant. | Same-role wrong-course, cross-tenant, anonymous negatives. | Identity, fixture, route, denied result, zero data leak. |
+| Privilege escalation | Students cannot invoke admin actions. | Student context calling safe/synthetic admin operation. | `403`/`404` policy, zero side effects. |
+| Session expiry bypass | Expired/revoked tokens grant no access. | Access token expiry/revocation tests. | Token metadata (no raw token), request outcome, policy. |
+| CSRF on state-changing forms | Cookie-auth requests require CSRF protection per policy. | Missing/invalid CSRF negative against fixture. | Expected denial, valid positive control. |
+| Insecure input handling | Protected APIs handle untrusted inputs and errors safely. | Approved input, schema validation, and safe payload tests. | Sanitized requests, status, behavior, logs. |
+| Sensitive data leakage | Errors/logs/exports never expose PII/tokens beyond policy. | Authenticated error-path scan + log-to-sink review. | Redacted responses, trace/audit sink evidence. |
+| Replay/duplicate export | Worker produces one valid output per job state. | Approved duplicate/retry tests and reconciliation. | Synthetic job IDs, state transitions, cleanup. |
+| Tenant-scoped file download | Unauthorized users cannot fetch files even knowing `exportId`. | Cross-user/cross-tenant download negative test. | Denial / zero bytes delivered, storage access audit. |
+| Missing rate limits | Sensitive operations bounded against abuse. | Controlled rate behavior within approved budget. | Rate policy, responses, counters, zero degradation. |
 
-Không phải mọi scenario đều thích hợp với **automated active scanner**. Nếu test có thể gửi email thật, sửa điểm, xóa tài khoản hoặc tác động tài chính, hãy dùng **isolated fixtures và targeted integration tests** với điều kiện có người kiểm soát.
+Not every scenario fits an **automated active scanner**. If a test could send real emails, alter grades, delete accounts, or touch billing, use **isolated fixtures and controlled integration tests**.
 
 ### 9.2. Risk-based prioritization
 
-Trong môi trường học tập, những đường như **bảng điểm, hồ sơ định danh, chứng chỉ, export, tài khoản support/admin, secrets và tenant controls** thường cần attention cao theo sensitivity/business impact. Nhưng priority thực tế phải dựa vào threat model, asset classification, exposure và risk owner.
+In learning platforms, paths covering **grades, identity records, certificates, exports, support/admin accounts, secrets, and tenant controls** typically warrant highest priority due to data sensitivity and impact. Still, base real priorities on the threat model, asset classification, exposure, and risk owner.
 
-Nếu có ít thời gian, đừng chọn chỉ trang dashboard “nhiều click nhất”. Ưu tiên:
+Under tight timelines, do not focus merely on the "most clicked" dashboard. Prioritize:
 
 - Protected high-impact operations.
-- User-controlled object references và tenant boundaries.
-- Dữ liệu cá nhân, nội dung nhạy cảm, keys/tokens và exports.
-- Các endpoint thay đổi quyền/trạng thái.
-- Dòng async và direct storage/file access.
-- Các security fixes/finding đã từng thất bại.
+- User-controlled object references and tenant boundaries.
+- Personal data, sensitive content, keys/tokens, and exports.
+- Endpoints altering privileges or business states.
+- Async pipelines and direct storage/file access.
+- Previously failed security fixes or past findings.
 
-### 9.3. Coverage matrix gắn test identity
+### 9.3. Identity-bound coverage matrix
 
 ```text
 Scope: learning-api build R, staging tenant fixtures
@@ -487,49 +487,49 @@ Routes and outcomes:
   POST /api/admin/users/{id}/disable   deny all non-admin fixtures
 ```
 
-IDs phải thuộc **synthetic test data được cấp quyền**, không đoán/tìm kiếm đối tượng của khách hàng thật để “đủ coverage”.
+IDs must come from **authorized synthetic test data**; never probe or guess real customer objects to "fill coverage."
 
-## 10. Quy trình authenticated scan từng bước
+## 10. Step-by-step authenticated scan workflow
 
-### Bước 1 – Xác nhận phạm vi và design artifacts
+### Step 1 – Confirm scope and design artifacts
 
-Nhận target hosts, API/routes, release/build, authentication architecture, user journeys, role/tenant matrix, data classification, scanner limits và approval. Rà soát third-party callbacks, notification, payment, file export và dữ liệu chia sẻ.
+Gather target hosts, APIs/routes, release/build, authentication architecture, user journeys, role/tenant matrix, data classifications, scanner limits, and approvals. Review third-party callbacks, notifications, payments, file exports, and shared data.
 
-### Bước 2 – Chuẩn bị test environment và fixtures
+### Step 2 – Prepare test environment and fixtures
 
-Tạo identities/test tenant/resources bằng **cơ chế được phê duyệt**, bảo đảm data synthetic và khả năng reset. Ghi fixtures có phân công, ownership, privileges và expected allow/deny; tạo baseline snapshot nếu scan có thể ghi dữ liệu.
+Provision test identities, tenants, and resources via **approved mechanisms**, ensuring synthetic data and reset capabilities. Record fixtures with assignments, ownership, privileges, and expected allow/deny outcomes; capture baseline snapshots if scans mutate state.
 
-### Bước 3 – Thiết lập cách authentication
+### Step 3 – Configure authentication
 
-Cấu hình scanner dùng browser session, login flow, API bearer token hay client certificate tương ứng. Secrets được lấy từ secret manager hoặc injection bảo vệ, không đưa vào cấu hình nguồn có thể commit. Giới hạn authentication script không vô tình gọi các endpoints khác.
+Configure the scanner for browser sessions, login flows, bearer tokens, or client certificates. Pull secrets from a secret manager or secure injection—never commit them in source configs. Constrain auth scripts so they do not wander onto unrelated endpoints.
 
-### Bước 4 – Kiểm auth context và negative sentinel
+### Step 4 – Verify auth context and negative sentinel
 
-Với từng account, gọi `/api/me` hoặc probe đáng tin, kiểm đúng principal/role/tenant. Với anonymous context, kết quả không được giống user đã login. Dừng nếu session mix-up hoặc response là login page.
+For each account, invoke `/api/me` or a reliable probe verifying principal, role, and tenant. Confirm anonymous context never resembles a logged-in user. Abort on session mix-ups or login-page responses.
 
-### Bước 5 – Discovery/crawling có kiểm soát
+### Step 5 – Controlled discovery/crawling
 
-Import API contract đã kiểm, duyệt UI hợp lệ, ghi các routes được khám phá. Loại trừ external domains, logout, destructive/unapproved operations và paths có dữ liệu thực; bảo đảm scan không vượt test tenant.
+Import verified API contracts, navigate approved UI flows, and log discovered routes. Exclude external domains, logout endpoints, destructive/unapproved operations, and live data paths; keep crawling confined to test tenants.
 
-### Bước 6 – Active testing theo risk budget
+### Step 6 – Risk-budgeted active testing
 
-Chạy chỉ các check phù hợp scope và traffic budget. Theo dõi HTTP rates, queue depth, mailboxes và health, có stop conditions khi lỗi tăng. Nếu scanner tạo state, dùng synthetic resources, idempotency keys hoặc cơ chế reset được kiểm.
+Run only checks matching approved scope and traffic budgets. Monitor HTTP rates, queue depths, mailboxes, and service health against stop conditions. If tests create state, use synthetic resources, idempotency keys, and verified resets.
 
-### Bước 7 – Targeted authorization testing
+### Step 7 – Targeted authorization testing
 
-Chạy ma trận positive/negative bằng test runner hoặc manual checks trong scope; ghi expected và actual, không chỉ status code. Kiểm cross-tenant, same-role other object, revoked permissions, status/job lifecycle và direct download.
+Execute positive/negative matrices via test runners or authorized manual checks; assert expected vs. actual outcomes beyond status codes. Cover cross-tenant, same-role wrong-object, revoked privileges, job lifecycles, and direct downloads.
 
-### Bước 8 – Đánh giá session và coverage
+### Step 8 – Evaluate session health and coverage
 
-Thu authentication health events, route inventory diff, API operation coverage, test case population, exclusions/unknowns. **Không tính requests sau session expiry là authenticated coverage**.
+Collect auth health events, route inventory diffs, API operation coverage, test population counts, and exclusions/unknowns. **Exclude any requests after session expiration from authenticated coverage.**
 
-### Bước 9 – Triage findings
+### Step 9 – Triage findings
 
-Xác minh findings với code/config review hoặc safe reproduction; phân biệt auth failure, WAF, false positive, scanner limitation, vulnerability thật. Nếu phát hiện credential leak/PII exposure, thực hiện incident handling theo policy.
+Verify findings via code/config review or safe reproduction; separate auth failures, WAF blocks, false positives, and scanner gaps from real vulnerabilities. If credential leaks or PII exposure appear, trigger incident response per policy.
 
-### Bước 10 – Cleanup, re-test và báo cáo
+### Step 10 – Cleanup, re-test, and report
 
-Xóa synthetic jobs/files, revoke test tokens, ghi thay đổi/tác động, lưu sanitized evidence và report. Sau remediation phải chạy lại tests đúng scope/version và giữ `INSUFFICIENT_EVIDENCE` nếu thiếu evidence runtime.
+Purge synthetic jobs/files, revoke test tokens, record mutations/impacts, and store sanitized evidence and reports. After remediation, re-test exact scope/versions and retain `INSUFFICIENT_EVIDENCE` wherever runtime proof is missing.
 
 ```mermaid
 flowchart TD
@@ -550,17 +550,17 @@ flowchart TD
     Z -.->|"Unexpected account identity"| STOP
 ```
 
-## 11. Tự động hóa scanner: thiết kế độc lập với công cụ
+## 11. Scanner automation: tool-agnostic design
 
-### 11.1. Khái niệm Context và User
+### 11.1. Contexts and Users
 
-Các công cụ như **OWASP ZAP**, Burp Suite hoặc bộ kiểm thử API có thể hỗ trợ các mô hình khác nhau: context/application scope, session handling, authentication method, user identities, spider/crawler, active scan và reporting.
+Tools such as **OWASP ZAP**, Burp Suite, or API test runners implement varying models for application context/scope, session handling, authentication methods, user identities, spiders/crawlers, active scans, and reporting.
 
-**Không xem một file cấu hình bất kỳ là cấu hình chính thức chạy được trên mọi version công cụ**. Tên keys và tính năng (browser/SSO automation, token refresh, API import) có thể thay đổi. Cần dùng tài liệu phiên bản công cụ mà tổ chức đã chọn, và **kiểm chứng phiên quét bằng sentinel** thay vì tin cấu hình “login OK”.
+**Never treat an arbitrary config file as universally runnable across all tool versions.** Key names and capabilities (browser/SSO automation, token refresh, API import) vary by version. Consult documentation for your pinned version and **verify live sessions via sentinels** instead of trusting "login OK" configs.
 
-### 11.2. Manifest lập kế hoạch (schema do team tự thiết kế)
+### 11.2. Planning manifest (team-designed schema)
 
-Mẫu YAML sau là **scan plan dữ liệu**, không phải cú pháp cấu hình chính thức của OWASP ZAP hoặc CI pipeline:
+The YAML snippet below is a **scan planning record**, not official syntax for OWASP ZAP or any specific CI tool:
 
 ```yaml
 scan_plan_id: "AUTH-DAST-PLAN-004"
@@ -611,9 +611,9 @@ reports:
   status: "NOT_RUN"
 ```
 
-Không commit file này nếu chứa **credentials thật**, và không tự giả định các settings `max_request_rate_ref` có tác dụng với scanner; phải được **chuyển thành enforcement cấu hình có kiểm và quan sát traffic thực tế**.
+Never commit this file if it holds **real credentials**, and never assume fields like `max_request_rate_ref` automatically enforce scanner behavior; translate them into **verified tool configuration and actual traffic monitoring**.
 
-### 11.3. Pseudocode test harness
+### 11.3. Test harness pseudocode
 
 ```text
 for each approved identity context:
@@ -637,25 +637,25 @@ stop scanning if identity mix-up, rate budget breach or unsafe side effect
 revoke test credentials; reconcile created jobs/files; report limitations
 ```
 
-Pseudocode này mô tả **yêu cầu an toàn và khả năng quan sát**, không chỉ định tool/API cụ thể và không tự tuyên bố script đã chạy.
+This pseudocode expresses **safety and observability requirements**, not specific tool APIs or proof of execution.
 
-### 11.4. Scan script phải tự được review
+### 11.4. Scan scripts themselves require review
 
-Automation nhận session và credentials là một **security-sensitive component**. Cần code review và hạn chế:
+Automation handling sessions and credentials is a **security-sensitive component**. Review code and enforce:
 
-- Không gửi cookies/tokens sang proxy hoặc domain ngoài scope.
-- Không ghi secrets vào scanner logs, HAR, screenshots hoặc CI console.
-- Không dùng tài khoản admin thay mọi roles chỉ vì tiện.
-- Không bypass MFA/OIDC security checks trong production.
-- Có fail-safe khi chưa authenticated, khi target host thay đổi hoặc khi session bị mix-up.
-- Có tagging/tracing, rate constraints, permission to stop và rollback/cleanup.
-- Tránh script retry login vô hạn làm khóa account hoặc gây load lên IdP.
+- Never transmit cookies/tokens to out-of-scope proxies or domains.
+- Never write secrets into scanner logs, HAR files, screenshots, or CI consoles.
+- Never substitute an admin account for all roles out of convenience.
+- Never bypass MFA/OIDC checks in production.
+- Fail safely when unauthenticated, if target hosts change, or on session mix-ups.
+- Enforce tagging/tracing, rate limits, kill switches, and rollback/cleanup.
+- Prevent infinite login retry loops that lock accounts or overload the IdP.
 
-## 12. Kiểm thử authorization có đối chứng
+## 12. Controlled authorization testing
 
-### 12.1. Kiểm theo bộ ba principal–resource–action
+### 12.1. Testing the principal–resource–action triple
 
-Một authorization assertion tốt xác định rõ:
+A strong authorization assertion specifies:
 
 ```text
 Principal: teacher-b
@@ -667,65 +667,65 @@ Observed: <actual-result>
 Evidence: <test-run-id-and-response-sanitized>
 ```
 
-Cần kiểm **policy hiệu lực tại thời điểm xử lý**, không chỉ JWT role. Với BOLA:
+Check the **effective policy at processing time**, not just JWT roles. For BOLA:
 
-- Dùng **hai identity cùng role** nhưng khác quyền sở hữu.
-- Dùng **hai tenant** độc lập.
-- Kiểm object ID được server resolve về đúng tenant, không tin `tenantId` client.
-- Kiểm API reads, exports, downloads, background jobs, alternate paths và caching nếu thuộc scope.
-- Kiểm trạng thái revoked/expired assignment và policy-source unavailable.
-- Nếu deny theo policy, response không được chứa grade/PII hoặc tạo job/file trái phép.
+- Use **two identities of the same role** with differing ownership.
+- Use **two independent tenants**.
+- Confirm the server resolves object IDs to their true tenant, ignoring client `tenantId` claims.
+- Test API reads, exports, downloads, background jobs, alternate routes, and caches within scope.
+- Test revoked/expired assignments and unavailable policy-source scenarios.
+- When policy denies, responses must return zero grades/PII and trigger zero unauthorized jobs/files.
 
-### 12.2. `403` không đủ chứng minh gì?
+### 12.2. What does `403` alone fail to prove?
 
-Một request nhận `403 Forbidden` có thể do:
+A `403 Forbidden` response may result from:
 
-- CSRF token thiếu/sai.
-- Không có session hoặc session hết hạn.
-- WAF/proxy chặn request.
-- Route không phù hợp nhưng framework trả error khác dự kiến.
-- Server-side object authorization thật sự từ chối.
+- Missing or invalid CSRF token.
+- Missing or expired session.
+- WAF/proxy blocking the request.
+- Route mismatch yielding a framework-level error.
+- Genuine server-side object authorization denial.
 
-Để chứng minh **đúng control**, phải có **positive control** cho cùng route/fixture với user được phép, authentication sentinel, policy/code path evidence và side-effect checks.
+Proving the **right control fired** requires a **positive control** on the same route/fixture with an authorized user, a valid auth sentinel, policy/code-path evidence, and side-effect checks.
 
-Một hệ thống luôn trả `403` cho tất cả users **không đạt functional acceptance**, ngay cả khi negative tests màu xanh.
+A system returning `403` to every user **fails functional acceptance**, even if every negative test turns green.
 
-### 12.3. Authorization status policy
+### 12.3. Authorization status policies
 
-Không phải mọi hệ thống đều trả `403` khi user sai quyền. Một số API chọn `404 Not Found` để không xác nhận resource tồn tại, hoặc `401` khi thiếu authentication. Test phải dựa trên **contract/policy đã phê duyệt**:
+Not every API returns `403` on unauthorized access. Some return `404 Not Found` to hide resource existence, or `401` on missing authentication. Ground tests in the **approved contract/policy**:
 
-- Phân biệt `401` thiếu/invalid authn với `403` đủ authn nhưng deny.
-- Nếu `404` được chọn nhằm tránh enumeration, kiểm không lộ existence qua body, timing hoặc metadata trong scope được đánh giá.
-- Với asynchronous action, có thể `202` khi request được chấp nhận để xử lý, nhưng **không có nghĩa worker đã authorize/tạo file đúng**.
-- Không chỉ kiểm HTTP status; kiểm no data/no side effects, audit record và protected object access.
+- Distinguish `401` (missing/invalid authN) from `403` (valid authN, denied authZ).
+- When `404` conceals existence, verify existence is not leaked via body, timing, or metadata in scope.
+- For async actions, `202` means accepted for processing, **not that the worker authorized or generated files safely**.
+- Check beyond HTTP codes: confirm zero unauthorized data, side effects, audit entries, or object access.
 
-### 12.4. Revocation và thời điểm kiểm
+### 12.4. Revocation and timing of checks
 
-Ví dụ một giáo viên tạo export lúc có quyền, sau đó bị thu hồi phân công trước khi worker thực thi. Thiết kế phải quyết định:
+Suppose an instructor triggers an export while authorized, then loses their assignment before the worker executes. Design must resolve:
 
-- Job có snapshot quyền được duyệt hay cần **re-check** trước đọc dữ liệu?
-- Download cần kiểm lại access tại thời điểm tải không?
-- Các kết quả đã xuất có TTL, deletion/retention và audit phù hợp không?
-- Khi policy store unavailable có fail-closed/hold hay fallback có thẩm quyền?
-- Race giữa auth check và job commit được xử lý thế nào?
+- Does the job snapshot approved permissions or **re-check** before reading data?
+- Must downloads re-verify access at retrieval time?
+- Do exported artifacts enforce appropriate TTLs, deletion/retention, and auditing?
+- When the policy store is unavailable, does the system fail closed/hold or follow an authorized fallback?
+- How are races between auth checks and job commits handled?
 
-Đây là **bài toán thiết kế/thực thi stateful authorization**, không phải chỉ thêm một account cho generic DAST rồi scanner tự phát hiện.
+These are **stateful authorization design/execution questions**, not something a generic DAST tool uncovers simply by adding another account.
 
-## 13. Case study Java/Spring Boot: authenticated scan phát hiện BOLA
+## 13. Java/Spring Boot case study: authenticated scanning and BOLA
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Trong nền tảng học tập `learning-platform`, một API Spring Boot trả bảng điểm của lớp. Dữ liệu thuộc hai tenants. Những giả định đã được duyệt trong security requirement:
+In `learning-platform`, a Spring Boot API returns class grades across two tenants. Approved security requirements establish:
 
-- `teacher-a` thuộc tenant A và được phân công `course-42`.
-- `teacher-b` thuộc tenant A nhưng **không được phân công** course 42.
-- `teacher-c` thuộc tenant B, chỉ được phân công `course-99`.
-- User không đủ quyền không được nhận grade data hoặc tạo export side effect.
-- API xác định tenant/course từ **nguồn tin cậy**, không từ body hoặc header client tùy ý.
+- `teacher-a` belongs to tenant A and is assigned `course-42`.
+- `teacher-b` belongs to tenant A and is **not assigned** course 42.
+- `teacher-c` belongs to tenant B and is assigned only `course-99`.
+- Unauthorized callers must receive no grade data and trigger no export side effects.
+- The API resolves tenant/course ownership from **trusted server sources**, ignoring arbitrary client bodies/headers.
 
-**Threat:** người có role TEACHER có thể biết hoặc suy đoán course ID của lớp khác và đọc dữ liệu người học. DAST với `teacher-a` dễ bỏ sót vì tài khoản này vốn được phép; cần test `teacher-b` và `teacher-c` với resource 42.
+**Threat:** a `TEACHER` user learns or guesses another class's ID and reads student data. DAST running as `teacher-a` misses this because access is valid; testing requires `teacher-b` and `teacher-c` targeting resource 42.
 
-### 13.2. Anti-pattern: chỉ kiểm role
+### 13.2. Anti-pattern: role check only
 
 ```java
 @RestController
@@ -745,9 +745,9 @@ class GradeController {
 }
 ```
 
-Nếu không có control bổ sung ở repository/data access layer, annotation này chỉ chứng minh **role**, không chứng minh **quyền trên resource**. Một authenticated scanner chỉ dùng `teacher-a` để crawl và test response `200` có thể báo “no issues” dù `teacher-b` nhận được dữ liệu course 42.
+Without additional controls in the service or data-access layer, this annotation verifies only **role**, not **resource authorization**. An authenticated scanner crawling as `teacher-a` receives `200` and reports "no issues," even though `teacher-b` can read course 42 grades.
 
-### 13.3. Thiết kế enforcement theo object/tenant
+### 13.3. Object- and tenant-scoped enforcement design
 
 ```java
 @Configuration
@@ -787,11 +787,11 @@ class SecureGradeController {
 }
 ```
 
-`courseAccess` là **policy bean do ứng dụng tự xây**, không phải Spring Security mặc định có sẵn. Policy cần đọc principal từ authentication đã được server xác minh, resolve course/tenant từ dữ liệu tin cậy, kiểm trạng thái phân công, action và điều kiện revocation, rồi trả allow/deny theo failure policy. Không xem việc có `@PreAuthorize` là bằng chứng đầy đủ nếu self-invocation, direct repository read, alternate endpoint hoặc worker có thể bypass.
+`courseAccess` is an **application-defined policy bean**, not built into Spring Security. The policy must read the server-verified authentication principal, resolve course/tenant from trusted data, verify assignment status, action, and revocation rules, and return allow/deny per the failure policy. Do not treat `@PreAuthorize` alone as sufficient proof if self-invocation, direct repository reads, alternate endpoints, or workers can bypass it.
 
-**Không triển khai đồng thời hai controller trên cùng route trong một ứng dụng thật**: đoạn đầu là anti-pattern đối chiếu, đoạn sau là hướng thiết kế đã sửa.
+**Never deploy both controllers mapped to the same route in a real app**: the first snippet is an anti-pattern for comparison, and the second illustrates the fixed design.
 
-### 13.4. Integration tests với MockMvc
+### 13.4. Integration tests with MockMvc
 
 ```java
 @SpringBootTest
@@ -830,41 +830,41 @@ class GradeObjectAuthorizationIT {
 }
 ```
 
-Đoạn kiểm thử là **ví dụ giảng dạy**, cần imports, controller/service/policy bean, users/fixtures, Spring Security Test dependency và security filter chain đúng. Nếu app dùng form login, anonymous request có thể redirect `302` thay vì `401`; test phải khớp policy thực tế và kiểu authentication. Với negative case, nên assert **không có grade records, export job hoặc side effects**, không chỉ status code.
+This test snippet is an **instructional example**, requiring imports, controller/service/policy beans, users/fixtures, Spring Security Test dependencies, and an active security filter chain. If the app uses form login, anonymous requests may redirect `302` instead of `401`; match tests to the real authentication policy. For negative cases, assert **absence of grade records, export jobs, or side effects**, not just status codes.
 
-Đây không phải một authenticated DAST scan đầy đủ: MockMvc kiểm trong test application context với mocked principals, trong khi DAST cần quan sát HTTP behavior của một deployment có cấu hình session/IdP/API gateway phù hợp. **Hai nguồn evidence bổ sung cho nhau**, không thay thế.
+This is not a full authenticated DAST scan: MockMvc runs inside a test application context with mocked principals, whereas DAST observes live HTTP behavior on a deployment configured with real sessions, IdP, and API gateway. **Both evidence sources complement each other** rather than replacing one another.
 
-### 13.5. Authenticated DAST test plan tương ứng
+### 13.5. Corresponding authenticated DAST test plan
 
 | Test ID | Session | Request | Expected | Evidence |
 | --- | --- | --- | --- | --- |
-| `AT-01` | `teacher-a` | `GET /api/me` | Principal/tenant A đúng; sentinel pass. | Session health observation. |
-| `AT-02` | `teacher-a` | `GET /api/courses/42/grades` | `200` và DTO chỉ gồm dữ liệu được phép. | Positive control, sanitized response. |
-| `AT-03` | `teacher-b` | Cùng resource `course-42` | Deny; không grade data. | Negative same-role wrong resource. |
-| `AT-04` | `teacher-c` | `course-42` tenant A | Deny; không tiết lộ cross-tenant. | Tenant isolation. |
-| `AT-05` | Anonymous | `course-42` | Auth required, không grade data. | Auth boundary. |
-| `AT-06` | `teacher-a` sau revoked assignment | `course-42` | Deny theo policy hiệu lực. | State transition và negative case. |
-| `AT-07` | `teacher-a` khi policy store unavailable | `course-42` | Không tự grant; failure behavior theo policy. | Controlled failure test. |
-| `AT-08` | `teacher-b` | `GET /api/exports/{id}` | Không thể tải export của teacher-a. | Authorization downstream. |
+| `AT-01` | `teacher-a` | `GET /api/me` | Correct tenant A principal; sentinel passes. | Session health observation. |
+| `AT-02` | `teacher-a` | `GET /api/courses/42/grades` | `200` and DTO with authorized data only. | Positive control, sanitized response. |
+| `AT-03` | `teacher-b` | Same resource `course-42` | Denied; no grade data. | Same-role wrong-resource negative. |
+| `AT-04` | `teacher-c` | `course-42` tenant A | Denied; no cross-tenant leak. | Tenant isolation. |
+| `AT-05` | Anonymous | `course-42` | Auth required; no grade data. | Auth boundary. |
+| `AT-06` | `teacher-a` post-revocation | `course-42` | Denied per effective policy. | State transition and negative case. |
+| `AT-07` | `teacher-a` with policy store down | `course-42` | Does not auto-grant; fails per policy. | Controlled failure test. |
+| `AT-08` | `teacher-b` | `GET /api/exports/{id}` | Cannot download `teacher-a`'s export. | Downstream authorization. |
 
-**Không dùng ID tài nguyên/identity thật để kiểm ngoài phạm vi**. Các kịch bản cần được tạo bằng fixture, và những tests có side effects phải chạy ở sandbox hoặc setup được phê duyệt.
+**Never use real resource IDs or identities to probe out of scope.** Build scenarios using fixtures, and execute side-effecting tests only in approved sandboxes.
 
-### 13.6. Vì sao authenticated scan vẫn có thể miss BOLA?
+### 13.6. Why authenticated scans still miss BOLA
 
-- Crawler chỉ theo liên kết UI **được phép**: teacher-b không thấy đường lớp 42 nên không bao giờ gửi request trực tiếp.
-- Scanner chỉ thay payload/parameters mà **không đổi principal**.
-- Data fixture không có người dùng cùng role khác course/tenant.
-- Scanner giữ cookie của teacher-a khi tưởng đã chuyển sang teacher-b.
-- Route trả `403` vì CSRF token cũ, không vì object authorization.
-- Scanner đi vào login page do hết session, nhưng vẫn tính route đã kiểm.
-- Admin context có quá nhiều quyền nên mọi object access đều hợp lệ.
-- Worker/download policy có lỗ hổng, nhưng generic HTTP crawl không bao phủ.
+- Crawlers follow only **permitted** UI links: `teacher-b` never sees a link to course 42, so the request is never sent.
+- Scanners mutate payloads/parameters without **switching principals**.
+- Fixtures lack users of the same role assigned to different courses/tenants.
+- The scanner reuses `teacher-a`'s cookie while thinking it switched to `teacher-b`.
+- Routes return `403` due to stale CSRF tokens rather than object authorization.
+- The scanner hits the login page on session expiry yet marks the route tested.
+- An overly privileged admin context makes every object access succeed.
+- Flaws reside in worker or download policies outside generic HTTP crawling.
 
-Muốn giảm false negative phải **thiết kế threat-based identity-resource matrix và instrumentation để xác minh auth state/call path**, không chỉ tăng số URL hoặc thời gian crawl.
+Reducing false negatives requires **threat-based identity-resource matrices and instrumentation confirming auth state and call paths**, not merely crawling more URLs for longer durations.
 
-## 14. Luồng export, worker, signed URL và trạng thái bất đồng bộ
+## 14. Export flows, workers, signed URLs, and async state
 
-Một phiên authenticated scan với API có thể tạo export request thành công nhưng lỗ hổng thực ở **queue/worker/file download**.
+An authenticated API scan may submit an export successfully while the real flaw hides in the **queue, worker, or file download layer**.
 
 ```mermaid
 flowchart LR
@@ -887,185 +887,185 @@ flowchart LR
     DOWN -.-> AUDIT
 ```
 
-### 14.1. Những ranh giới cần kiểm
+### 14.1. Boundaries to verify
 
 | Boundary | Auth/authorization question | Test/Evidence |
 | --- | --- | --- |
-| User → export API | Có quyền tạo job trên course trong tenant? | Same-role wrong-object negative; deny không tạo job. |
-| API → queue | Job scope có do server quyết định, có chống sửa/replay? | Contract and tampering/integrity tests với synthetic job. |
-| Queue → worker | Worker có recheck state/authorization theo design, không tin message ngoài scope? | Revoked permissions, stale jobs, duplicate delivery. |
-| Worker → database | Workload identity/IAM/queries có giới hạn dữ liệu? | Effective permissions, code/config và runtime checks. |
-| Worker → object store | Object scope, TTL, key use và cleanup đúng không? | Test object fixture, orphan cleanup, least privilege. |
-| User → download | Người tải đúng owner/tenant, link expiry/revocation hợp lệ? | Cross-user/cross-tenant download negative test. |
-| Mọi component → logs | Có lộ PII/token/presigned URL? | Error-path và log-to-sink evidence. |
+| User → export API | Authorized to create a job for this course/tenant? | Same-role wrong-object negative; denial creates zero jobs. |
+| API → queue | Server-derived job scope; protected against tampering/replay? | Contract and tampering/integrity tests using synthetic jobs. |
+| Queue → worker | Worker re-checks state/authZ per design, rejecting out-of-scope jobs? | Revoked permissions, stale jobs, duplicate delivery. |
+| Worker → database | Workload identity/IAM/queries restrict accessible data? | Effective permissions, code/config, and runtime checks. |
+| Worker → object store | Object scope, TTL, key isolation, and cleanup enforced? | Test object fixtures, orphan cleanup, least privilege. |
+| User → download | Downloader matches owner/tenant; link expiry/revocation honored? | Cross-user/cross-tenant download negative test. |
+| All components → logs | Any PII, tokens, or presigned URLs leaked? | Error-path and log-to-sink evidence. |
 
-### 14.2. `202 Accepted` không phải evidence hoàn thành
+### 14.2. `202 Accepted` is not proof of completion
 
-Status `202` thường chỉ có nghĩa API **đã nhận request để xử lý bất đồng bộ**. Nó không chứng minh:
+Status `202` generally means only that the API **accepted the request for async processing**. It does not prove:
 
-- Worker đã đọc đúng dữ liệu.
-- Job không bị sửa/replay.
-- File không bị lộ tới tenant khác.
-- KMS/storage IAM có least privilege.
-- Download authorization kiểm đúng người dùng.
-- Đã xử lý retry, orphan files hoặc retention.
+- The worker read the right tenant's data.
+- Jobs are safe from tampering or replay.
+- Files cannot leak to another tenant.
+- KMS/storage IAM follows least privilege.
+- Download endpoints verify the caller properly.
+- Retries, orphan files, and retention are handled properly.
 
-Do đó, authenticated scan chỉ kiểm request tạo job phải được **ghép với job lifecycle assertions và consumer/storage/download tests** nếu requirement bao gồm end-to-end export.
+Consequently, authenticated scans checking job submission must **pair with job lifecycle assertions and consumer/storage/download tests** whenever requirements span end-to-end export.
 
-### 14.3. An toàn khi scan các thao tác xuất dữ liệu
+### 14.3. Safety when scanning data export operations
 
-Một scanner active nếu lặp POST export hàng trăm lần có thể tạo hàng trăm file hoặc email. Tổ chức nên:
+An active scanner repeating `POST` exports hundreds of times can generate hundreds of files or emails. Teams should:
 
-- Dùng mock/sandbox vendor và synthetic fixtures.
-- Giới hạn số job, concurrency, email targets và object storage prefixes.
-- Tạm loại trừ POST export khỏi generic active scan, thay bằng **targeted controlled tests** nếu cần.
-- Theo dõi queue depth, retry/backoff, storage, cost, data retention và cleanup.
-- Dùng test owner chịu trách nhiệm reset/reconcile.
-- Dừng ngay khi có side effect ngoài dự kiến.
+- Use mock/sandbox providers and synthetic fixtures.
+- Cap job counts, concurrency, email recipients, and object-storage prefixes.
+- Exclude `POST` exports from generic active scans, substituting **targeted controlled tests** as needed.
+- Monitor queue depths, retries/backoffs, storage, costs, retention, and cleanup.
+- Assign a test owner accountable for resets and reconciliation.
+- Halt immediately on unexpected side effects.
 
-**Việc một endpoint có authentication không khiến hành động scanner trở nên không có rủi ro.**
+**Requiring authentication does not make scanner actions risk-free.**
 
-## 15. Thu thập evidence đúng cho authenticated scan
+## 15. Collecting proper evidence for authenticated scans
 
-### 15.1. Các thành phần của evidence bundle
+### 15.1. Components of an evidence bundle
 
-Một bằng chứng hữu ích cần:
+Trustworthy evidence includes:
 
-| Thành phần | Nội dung cần giữ |
+| Component | Contents to preserve |
 | --- | --- |
 | **Target identity** | Service, hosts, environment, region, build/commit/image digest. |
-| **Authorization** | Scope/phê duyệt quét, owner, khung thời gian, giới hạn traffic và operations. |
-| **Test identities** | ID synthetic, role/tenant/owned resources, access scope; secret lưu riêng. |
-| **Authentication** | Phương pháp, valid sentinel, session health và expiry/re-auth events. |
+| **Authorization** | Approved scan scope, owner, time window, traffic/operation caps. |
+| **Test identities** | Synthetic IDs, roles/tenants/owned resources, access scope; secrets stored separately. |
+| **Authentication** | Method, valid sentinels, session health, and expiry/re-auth events. |
 | **Crawler/API source** | Seed routes, OpenAPI revision, discovered routes, coverage inventory. |
-| **Scanner** | Tool/version, rules/policy set, scan configuration reference, start/end time. |
-| **Traffic and request evidence** | Sanitized HTTP method/path/status/headers/body excerpt, correlation IDs. |
-| **Behavior verification** | Expected/observed, positive/negative tests, side effects, server audit. |
-| **Findings** | Finding ID, category, confidence, reproducibility, affected scope và duplicates. |
-| **Limitations** | Excluded routes, unknown roles, lost sessions, rate limits, WAF/IdP restrictions. |
-| **Cleanup** | Synthetic jobs/files/notifications, revoked test secrets, environment restored. |
-| **Review/decision** | Owner, reviewer, false-positive triage, remediation, re-test and sign-off. |
+| **Scanner** | Tool/version, rules/policy set, scan config reference, start/end timestamps. |
+| **Traffic and request evidence** | Sanitized HTTP methods/paths/statuses/headers/body excerpts, correlation IDs. |
+| **Behavior verification** | Expected/observed outcomes, positive/negative tests, side effects, server audits. |
+| **Findings** | Finding ID, category, confidence, reproducibility, affected scope, duplicates. |
+| **Limitations** | Excluded routes, untested roles, lost sessions, rate limits, WAF/IdP restrictions. |
+| **Cleanup** | Synthetic jobs/files/notifications purged, test secrets revoked, environment restored. |
+| **Review/decision** | Owner, reviewer, false-positive triage, remediation, re-test, sign-off. |
 
-### 15.2. Không lưu secrets trong scan artifacts
+### 15.2. Never store secrets in scan artifacts
 
-Scanner có thể ghi:
+Scanners can record:
 
-- Cookies và Authorization headers.
-- Redirect `Location` chứa sensitive query parameters nếu cấu hình sai.
-- Request/response bodies có bảng điểm, email, identity record.
-- Presigned URLs, webhook tokens, API keys, CSRF token.
-- Screenshots, HAR và browser profiles.
+- Cookies and `Authorization` headers.
+- Redirect `Location` headers containing sensitive query parameters if misconfigured.
+- Request/response bodies holding grades, emails, or identity records.
+- Presigned URLs, webhook tokens, API keys, and CSRF tokens.
+- Screenshots, HAR files, and browser profiles.
 
-Cần **redact/truncate sensitive fields**, giới hạn lưu trữ và truy cập, bảo vệ artifact logs và có TTL/retention. Việc che dữ liệu không được làm mất **evidence về nguyên nhân/risk**; thay raw giá trị bằng synthetic marker, data classification và correlation references.
+**Redact or truncate sensitive fields**, restrict storage and access, protect artifact logs, and enforce TTLs/retention. Redaction must preserve **evidence of root cause and risk**; replace raw values with synthetic markers, data classifications, and correlation IDs.
 
-Nếu một scan vô tình thu được credential hoặc dữ liệu ngoài scope, áp dụng **incident/secret handling** theo policy, không gửi tiếp trong báo cáo.
+If a scan inadvertently captures real credentials or out-of-scope data, trigger **incident/secret handling** per policy rather than distributing them in reports.
 
-### 15.3. Giữ sự khác biệt giữa raw signal và validated finding
+### 15.3. Distinguishing raw signals from validated findings
 
-| Evidence | Hỗ trợ kết luận | Không tự hỗ trợ |
+| Evidence | Supports concluding | Does not prove alone |
 | --- | --- | --- |
-| Scanner `HIGH` alert | Có dấu hiệu cần triage theo tool/rule. | Lỗ hổng chắc chắn khai thác được trên production. |
-| Login automation báo success | Tool nghĩ authentication step thành công. | Session đúng user/tenant; cần sentinel. |
-| Crawled routes list | Tool quan sát những routes đó. | Toàn bộ protected inventory đã được scan. |
-| Request/response `403` | Một request bị từ chối tại một lớp. | Object authorization policy đang hoạt động đúng. |
-| Negative BOLA test + positive control | Behavior allow/deny theo fixture/build được kiểm. | Mọi alternate route/worker và production giống hệt. |
-| Runtime access-control config | Effective policy/identity trên environment/time được quan sát. | Mọi trước/sau thời điểm đều không drift. |
-| Re-test xanh trên build R | Finding behavior được kiểm đã sửa trong scope. | Không có vulnerability khác hoặc regression mới. |
+| Scanner `HIGH` alert | Signal needing triage per tool/rule. | Confirmed exploitable vulnerability in production. |
+| Login automation reports success | Tool believes the login step succeeded. | Valid session for expected user/tenant; needs sentinel. |
+| Crawled routes list | Tool observed those routes. | Full protected inventory was scanned. |
+| Request/response `403` | One request denied at one layer. | Object authorization policy works properly. |
+| Negative BOLA test + positive control | Allow/deny behavior for tested fixtures/build. | Alternate routes/workers and production match identically. |
+| Runtime access-control config | Effective policy/identity observed in env/window. | Absence of drift before/after that snapshot. |
+| Green re-test on build R | Tested finding behavior fixed in scope. | Absence of other bugs or new regressions. |
 
-### 15.4. Mức độ xác minh
+### 15.4. Verification states
 
-- `OBSERVED`: scanner ghi nhận tín hiệu, chưa validate.
-- `SUSPECTED`: có khả năng vulnerability nhưng chưa xác định affected conditions/impact.
-- `CONFIRMED_IN_SCOPE`: evidence đủ cho claim cụ thể tại build/env/fixture.
-- `FALSE_POSITIVE`: chứng minh tín hiệu không tương ứng điểm yếu trong scope.
-- `INSUFFICIENT_EVIDENCE`: chưa thể kết luận vì auth state, route/asset scope, data hoặc evidence thiếu.
-- `NOT_APPLICABLE`: rule/test thực sự không áp dụng với scope, có rationale.
-- `FIXED_PENDING_VERIFICATION`: đã thay đổi nhưng chưa re-test đúng phạm vi.
-- `CLOSED_VERIFIED`: re-test + evidence/approval chứng minh finding đã xử lý trong phạm vi.
+- `OBSERVED`: scanner recorded a signal, unvalidated.
+- `SUSPECTED`: likely vulnerability; affected conditions/impact not yet established.
+- `CONFIRMED_IN_SCOPE`: evidence suffices for a specific claim on build/env/fixtures.
+- `FALSE_POSITIVE`: signal proven not to represent a flaw in scope.
+- `INSUFFICIENT_EVIDENCE`: inconclusive due to missing auth state, route/asset scope, data, or evidence.
+- `NOT_APPLICABLE`: rule/test genuinely does not apply in scope, with rationale.
+- `FIXED_PENDING_VERIFICATION`: patched, awaiting re-test in target scope.
+- `CLOSED_VERIFIED`: re-test + evidence/approval confirm resolution within scope.
 
-Tên trạng thái có thể khác từng tổ chức. Quan trọng là **không tự nâng `OBSERVED` thành confirmed hoặc `FIXED_PENDING_VERIFICATION` thành closed khi thiếu evidence**.
+Exact labels vary by organization. What matters is **never promoting `OBSERVED` to confirmed or `FIXED_PENDING_VERIFICATION` to closed without evidence**.
 
-## 16. Triage và ưu tiên findings sau authenticated scan
+## 16. Triaging and prioritizing findings after authenticated scans
 
-### 16.1. Quy trình triage
+### 16.1. Triage workflow
 
-1. **Deduplicate** những alerts cùng root cause/resource nhưng giữ các scope/tenant/version khác nhau.
-2. Kiểm tool rule, payload class, auth context, scanner version và environment.
-3. Xác minh sentinel và session validity **tại thời điểm request**.
-4. Phân biệt WAF, CSRF, redirect, maintenance page, account lockout với vulnerability.
-5. Reproduce bằng fixture an toàn và **positive/negative control** nếu liên quan authorization.
-6. Đánh giá affected scope, exploit prerequisites, data classification, exposure và business impact.
-7. Tách **potential vulnerability** khỏi dấu hiệu **incident đã xảy ra**.
-8. Gán owner, remediation, verification criteria, due date theo risk policy, escalation nếu cần.
-9. Nếu thiếu evidence, ghi gap và giới hạn claim; không xóa alert để làm đẹp dashboard.
+1. **Deduplicate** alerts sharing root cause/resource while preserving distinct scopes/tenants/versions.
+2. Check tool rule, payload class, auth context, scanner version, and environment.
+3. Verify the sentinel and session validity **at the exact time of the request**.
+4. Distinguish WAF, CSRF, redirects, maintenance pages, and account lockouts from app vulnerabilities.
+5. Reproduce using safe fixtures and **positive/negative controls** for authorization cases.
+6. Assess affected scope, exploit preconditions, data classification, exposure, and business impact.
+7. Separate **potential vulnerability** from evidence of an **active/past incident**.
+8. Assign owner, remediation, verification criteria, and due date per risk policy; escalate if needed.
+9. Where evidence is lacking, record the gap and scope limits—never delete alerts to tidy dashboards.
 
-### 16.2. Những tình huống thường là false positive
+### 16.2. Common false-positive situations
 
-| Dấu hiệu | Có thể là gì? | Cần kiểm |
+| Signal | Likely reality | What to check |
 | --- | --- | --- |
-| Scanner nghĩ user trái quyền đọc grade | Response thực tế là login page với `200`. | Auth sentinel, content/body semantics. |
-| Scanner báo sensitive data leakage | Body chứa synthetic email fixture được phép theo policy. | Data category/role/recipient và context. |
-| Scanner báo thiếu authz khi `403` | Test request không có CSRF token. | Re-run with valid session/CSRF positive control. |
-| Scanner báo server error | App có deliberate test error hoặc protection rule trong sandbox. | Response source, behavior, logs và environment. |
-| Scanner thấy CORS wildcard | API không dùng credentialed browser requests cho route đó. | Exact CORS policy, data and credential context. |
-| Scanner thấy token trong storage | Test environment có token stub, không đại diện production. | Actual scope và khả năng attacker đọc token. |
+| Scanner thinks unauthorized user read grades | Response was actually a `200` login page. | Auth sentinel, body/content semantics. |
+| Scanner flags sensitive data leakage | Body holds an allowed synthetic fixture email. | Data category, role, recipient, and context. |
+| Scanner flags missing authZ on `403` | Request lacked a CSRF token. | Re-run with valid session/CSRF positive control. |
+| Scanner flags server error | App uses intentional sandbox fault/guard rules. | Response source, behavior, logs, environment. |
+| Scanner flags CORS wildcard | Route never accepts credentialed browser requests. | Exact CORS policy, data, and credential context. |
+| Scanner flags token in storage | Test env stub token unrepresentative of prod. | Real scope and attacker ability to read it. |
 
-Một tình huống có thể là **false positive theo claim của scanner**, nhưng vẫn chứa vấn đề khác cần xem (ví dụ login form trả `200` gây false coverage). Đừng dừng ở việc đóng alert; ghi evidence và điều chỉnh plan.
+A signal can be a **false positive for the scanner's specific claim** yet reveal another issue (e.g., a `200` login form causing false coverage). Do not stop at closing the alert; document evidence and adjust the test plan.
 
-### 16.3. Khi nào cần incident response?
+### 16.3. When is incident response needed?
 
-Authenticated scan có thể phát hiện dữ liệu thật thuộc user khác, token còn hiệu lực, log chứa secrets hoặc dấu hiệu hoạt động bất thường. Khi đó cần đánh giá xem **việc kiểm thử đã chạm dữ liệu ngoài scope hoặc có khả năng xảy ra security incident**:
+Authenticated scans may stumble upon real records belonging to other users, live tokens, secrets in logs, or anomalous activity. Evaluate whether **testing touched out-of-scope data or uncovered an active security incident**:
 
-- Dừng các thao tác có thể tăng tác động.
-- Bảo vệ evidence, không sao chép dữ liệu thêm.
-- Báo cho security/incident owner và data/privacy owner đúng thẩm quyền.
-- Thu hồi/rotate credential nếu cần, đánh giá exposure và nghĩa vụ notification.
-- Tiếp tục tracking vulnerability riêng với incident case nếu root cause phải sửa.
+- Stop any actions that could widen impact.
+- Preserve evidence safely without copying extra sensitive data.
+- Notify designated security/incident and data/privacy owners.
+- Revoke/rotate credentials if exposed; evaluate blast radius and notification duties.
+- Track the underlying vulnerability separately from the incident case if a fix is needed.
 
-**Không khẳng định dữ liệu đã bị đánh cắp** chỉ vì một test cho thấy khả năng truy cập, cũng không che việc scanner vô tình xử lý dữ liệu thật.
+**Never claim data was stolen** merely because a test demonstrated access, and never hide accidental processing of real data by a scanner.
 
-### 16.4. Contextual risk chứ không chỉ scanner severity
+### 16.4. Contextual risk over raw scanner severity
 
-Một DAST tool có thể chấm “Medium”, nhưng một BOLA trên bảng điểm nhiều trường có thể là priority cao vì data sensitivity và blast radius. Ngược lại, một header thiếu trên static public page có thể không có impact như tool severity ngụ ý. Cần xét:
+A DAST tool may score a finding "Medium," yet a BOLA exposing multi-field grade sheets warrants high priority due to data sensitivity and blast radius. Conversely, a missing header on a static public page may carry far lower impact than the tool suggests. Weigh:
 
-- Asset/risk/security requirement và exposure.
-- Role/prerequisites, exploitability và known exploitation evidence.
+- Asset, risk, security requirement, and exposure.
+- Required role/prerequisites, exploitability, and active exploitation intel.
 - Affected user/tenant population.
-- Compensating controls **có verified evidence**.
-- Impact tới confidentiality/integrity/availability/privacy.
-- Remediation feasibility, release impact và risk authority.
+- **Evidence-backed** compensating controls.
+- Confidentiality, integrity, availability, and privacy impact.
+- Remediation feasibility, release impact, and risk authority.
 
-Kết quả scanner là **đầu vào** quyết định, không tự là residual-risk approval.
+Scanner outputs are **decision inputs**, never standalone residual-risk approvals.
 
-## 17. Authenticated scan trong CI/CD và Secure SDLC
+## 17. Authenticated scanning in CI/CD and Secure SDLC
 
-### 17.1. Mô hình nhiều tầng
+### 17.1. Multi-stage model
 
-| Gate | Bằng chứng / hoạt động | Không nên kỳ vọng |
+| Gate | Evidence / activity | What not to expect |
 | --- | --- | --- |
-| **Design & requirements** | Threat model, protected routes/roles/tenants, authn/authz acceptance criteria. | DAST tự phát hiện policy còn chưa được mô tả. |
-| **Unit/integration tests** | Spring Security tests, mock users/real policy fixtures, positive/negative cases. | Chứng minh production IdP/gateway config. |
-| **Ephemeral/staging authenticated DAST** | Browser/API crawl, session validation, approved active rules, sanitized report. | Quét mọi business state/third-party component. |
-| **Pre-release verification** | Targeted high-risk paths, resolved findings, auth context coverage, build linkage. | Scan xanh tự động đồng nghĩa release approved. |
-| **Safe production runtime checks** | Version/config/identity/limited canary tests có quyền. | Quét destructive production bằng tài khoản thật. |
-| **Continuous assurance** | Re-scan/change triggers, regression tests, runtime drift, finding lifecycle. | Một scan đầu tiên còn hiệu lực mãi mãi. |
+| **Design & requirements** | Threat model, protected routes/roles/tenants, authN/authZ acceptance criteria. | DAST inferring undocumented policies automatically. |
+| **Unit/integration tests** | Spring Security tests, mock users/real policy fixtures, positive/negative cases. | Proving production IdP/gateway configurations. |
+| **Ephemeral/staging authenticated DAST** | Browser/API crawl, session validation, approved active rules, sanitized report. | Covering every business state and third party. |
+| **Pre-release verification** | Targeted high-risk paths, resolved findings, auth context coverage, build linkage. | Green scan alone equating to release approval. |
+| **Safe production runtime checks** | Authorized version/config/identity/limited canary probes. | Destructive production scans with live accounts. |
+| **Continuous assurance** | Re-scans/change triggers, regression tests, runtime drift, finding lifecycles. | Initial scan staying valid indefinitely. |
 
-### 17.2. Điều kiện admission của scan evidence
+### 17.2. Admission criteria for scan evidence
 
-Trước khi dùng scan report để quyết định gate, có thể yêu cầu:
+Before relying on a scan report at a gate, require:
 
-- Build/release/target environment được ghi và khớp candidate release.
-- Scanner authentication sentinel **PASS trong phần lớn/đúng mọi giai đoạn được yêu cầu**, không có identity mix-up.
-- Route/API coverage denominator có đối soát.
-- Scanner config/rules/test personas và traffic budget được version-control.
-- Findings critical/high theo policy đã triage; known blockers không được che.
-- Security authorization regression tests và relevant negative cases đã chạy.
-- Evidence được redacted nhưng có provenance.
-- Exceptions/unknowns/side effects có owner, gate và decision authority.
+- Recorded build/release/target environment matching the release candidate.
+- Scanner auth sentinel **PASSED across required phases** with zero identity mix-ups.
+- Route/API coverage denominator reconciled.
+- Version-controlled scanner configs, rules, test personas, and traffic budgets.
+- Critical/high findings triaged per policy; known blockers unmasked.
+- Authorization regression and negative tests executed.
+- Evidence redacted yet preserving full provenance.
+- Exceptions, unknowns, and side effects tied to owners, gates, and authorities.
 
-**Không đặt gate “scanner produced zero alerts” như điều kiện duy nhất**: một scanner không đăng nhập được cũng có thể có zero findings.
+**Never use "scanner produced zero alerts" as the sole gate**: a scanner that failed to log in also produces zero findings.
 
-### 17.3. Chuyển giao CI → reviewer
+### 17.3. CI → reviewer handoff
 
 ```text
 Build R produced
@@ -1079,111 +1079,111 @@ Build R produced
   → Release/risk authority makes separate decision
 ```
 
-CI có thể thực thi nhiều bước, nhưng **không tự thay thế approval authority** cho ngoại lệ rủi ro, dữ liệu/cross-border transfer hoặc release.
+CI automates execution, yet **cannot replace human approval authorities** for risk exceptions, cross-border data rules, or release sign-off.
 
-### 17.4. DAST fail policy và cảnh báo sai
+### 17.4. Failure policies and misleading alerts
 
-Pipeline cần phân biệt:
+Pipelines must distinguish:
 
-- **Tool failure:** scanner không chạy, không lưu report hoặc API import lỗi.
-- **Authentication failure:** token hết hạn, SSO unavailable, sentinel sai.
-- **Coverage failure:** route/role/tenant population quan trọng bị bỏ sót.
-- **Security finding:** vulnerability có evidence và status triage.
-- **Environment failure:** service down hoặc API responses không đáng tin.
-- **Test side effect:** scan tạo job/file/email ngoài expected sandbox.
+- **Tool failure:** scanner crashed, failed to emit reports, or failed API import.
+- **Authentication failure:** expired tokens, IdP unavailable, invalid sentinel.
+- **Coverage failure:** critical routes, roles, or tenants missed.
+- **Security finding:** evidenced vulnerability undergoing triage.
+- **Environment failure:** target service down or unreliable responses.
+- **Test side effect:** scan created jobs/files/emails outside sandbox.
 
-Tất cả các trường hợp này **không nên được biến thành PASS**. Tùy policy và risk, có thể yêu cầu rerun, block stage, bổ sung manual verification hoặc ghi `INSUFFICIENT_EVIDENCE` với owner.
+None of these should **ever convert to PASS**. Depending on policy and risk, re-run, block the stage, require manual verification, or record `INSUFFICIENT_EVIDENCE` with an owner.
 
-## 18. Quyết định về bằng chứng: design, implementation và operating
+## 18. Evidence decisions: design, implementation, and operating
 
-Authenticated scan có thể được dùng như bằng chứng hành vi của một deployment, nhưng cần đặt cạnh ba lớp assurance:
+Authenticated scans demonstrate deployment behavior, yet sit across three assurance layers:
 
-| Lớp | Claim | Evidence |
+| Layer | Claim | Evidence |
 | --- | --- | --- |
-| **Design effectiveness** | Authn/authz design sẽ bảo vệ data/objects/tenants khi triển khai đúng. | Architecture/DFD, threat model, policy model và review. |
-| **Implementation effectiveness** | Code/CI build và endpoint behavior trong test environment thực hiện control đúng. | Code review, MockMvc/integration tests, authenticated DAST, route coverage. |
-| **Operating effectiveness** | Security controls đang có hiệu lực trên environment/run window đã xét. | Effective IdP/session config, gateway/IAM/runtime logs, safe probes, monitoring. |
+| **Design effectiveness** | AuthN/authZ design protects data/objects/tenants when implemented properly. | Architecture/DFD, threat model, policy model, design reviews. |
+| **Implementation effectiveness** | Code/CI build and test endpoints implement controls accurately. | Code reviews, MockMvc/integration tests, authenticated DAST, route coverage. |
+| **Operating effectiveness** | Security controls operate effectively in the target environment/window. | Effective IdP/session configs, gateway/IAM/runtime logs, safe probes, monitoring. |
 
-**Một file DAST report** dù đã authenticated thường **không bao phủ tất cả ba lớp**. Dùng claim đúng mức: “Các protected APIs được kiểm trên staging build R đáp ứng case X”, không tuyên bố “mọi production access control chắc chắn đạt”.
+**Even an authenticated DAST report** rarely spans all three layers. Scope claims accurately: "Tested protected APIs on staging build R satisfy case X," rather than "all production access controls are guaranteed effective."
 
-## 19. Claim – Argument – Evidence cho authenticated scan
+## 19. Claim – Argument – Evidence for authenticated scanning
 
-**Claim – Argument – Evidence (CAE)** là cách phát biểu và kiểm tra một kết luận security assurance bằng chứng. Với authenticated scan, nên có **ít nhất ba claims riêng**: scanner thật sự được xác thực, phạm vi quét được bao phủ, và security requirement/finding đã được kiểm.
+**Claim – Argument – Evidence (CAE)** structures evidence-based security assurance conclusions. Authenticated scanning benefits from **at least three separate claims**: the scanner authenticated validly, target surface coverage was verified, and security requirements/findings were tested.
 
-### 19.1. Claim A – Phiên scanner được xác thực đúng
+### 19.1. Claim A – Scanner sessions authenticated properly
 
-**Claim A:** “Trong authenticated scan run `AS-004` trên staging build R, scanner đã thiết lập và duy trì những user contexts được phê duyệt với identity/role/tenant chính xác tại các thời điểm và requests thuộc accepted scan coverage.”
+**Claim A:** "During authenticated scan run `AS-004` on staging build R, the scanner established and maintained approved user contexts with accurate identity, role, and tenant across all requests counted in accepted scan coverage."
 
 **Argument A:**
 
-1. Mỗi test account/tenant có record, quyền và session jar/token riêng.
-2. Login/token issuance qua flow hợp lệ với IdP/service target.
-3. Authenticated sentinel trả principal, tenant, roles đúng theo fixture.
-4. Refresh/re-auth events được quan sát; session hết hạn không bị đếm nhầm.
-5. Không có dấu hiệu cookie/session mix-up hoặc target redirect ra host ngoài scope.
+1. Each test account/tenant maintains isolated records, privileges, and cookie jars/tokens.
+2. Logins/tokens originate through valid flows against the target IdP/service.
+3. Authenticated sentinels report matching principals, tenants, and roles per fixture.
+4. Refresh/re-auth events are monitored; post-expiry requests are excluded.
+5. Zero cookie/session mix-ups or out-of-scope host redirects occurred.
 
-**Evidence A:** test identity matrix, approved auth config reference, sentinel runs trước/giữa/sau scan, event logs chỉ chứa metadata, scan session health report, timestamps và target build.
+**Evidence A:** test identity matrix, approved auth config refs, pre/mid/post-scan sentinel runs, metadata-only auth event logs, scan session-health report, timestamps, and target build ID.
 
-**Không được suy ra:** tất cả protected routes an toàn chỉ vì scanner login thành công.
+**Do not infer:** all protected routes are secure simply because scanner login succeeded.
 
-### 19.2. Claim B – Độ bao phủ DAST được xác nhận
+### 19.2. Claim B – DAST coverage verified
 
-**Claim B:** “Các routes/API operations thuộc protected inventory P được khám phá và thử với đúng user contexts theo scan plan S, với exclusions/unknowns được khai báo rõ.”
+**Claim B:** "Routes and API operations in protected inventory P were discovered and exercised under proper user contexts per scan plan S, with exclusions and unknowns explicitly declared."
 
 **Argument B:**
 
-1. Route inventory lấy từ service/API catalog và runtime/design, không chỉ URLs scanner tự tìm.
-2. Scanner requests khớp route/path, environment và user identity đã xác nhận.
-3. Những operations bỏ qua vì side effect/unsupported protocol có owner và verification plan riêng.
-4. Thực tế scan có trace method/path/status và không chỉ request login pages.
-5. Coverage numerator/denominator và observation window được tính có thể kiểm toán.
+1. Route inventory derives from service/API catalogs and runtime/design artifacts, not crawler URLs alone.
+2. Scanner requests match verified routes/paths, target environment, and user identities.
+3. Operations skipped for side effects or unsupported protocols have owners and separate verification plans.
+4. Trace logs confirm valid methods/paths/statuses rather than repeated login pages.
+5. Coverage numerators, denominators, and observation windows are auditable.
 
-**Evidence B:** inventory version, scanner crawl/API reports, authenticated route mapping, tool/rule version, exclusions, reconciliation results và scan owner review.
+**Evidence B:** versioned inventory, scanner crawl/API reports, authenticated route mapping, tool/rule versions, exclusions, reconciliation diffs, and scan owner sign-off.
 
-**Không được suy ra:** một authenticated route đã được crawler “visited” nghĩa mọi negative security cases của route đã được test.
+**Do not infer:** an authenticated route "visited" by a crawler had all negative security cases tested.
 
-### 19.3. Claim C – Requirement object authorization đáp ứng trong scope
+### 19.3. Claim C – Object authorization requirement met in scope
 
-**Claim C:** “Đối với `GET /api/courses/42/grades` trên staging build R, các principal `teacher-a`, `teacher-b`, `teacher-c` và anonymous trong fixture đã được cho phép/từ chối theo security policy đã phê duyệt và không có grade data bị trả trái quyền trong các case kiểm.”
+**Claim C:** "For `GET /api/courses/42/grades` on staging build R, fixture principals `teacher-a`, `teacher-b`, `teacher-c`, and anonymous were permitted or denied per approved security policy, with zero unauthorized grade data returned across tested cases."
 
 **Argument C:**
 
-1. Requirement quy định principal–course–tenant permission rõ.
-2. Fixture và identity state được xác nhận không bị mix-up.
-3. Positive case `teacher-a` được phép, loại trừ deny-all/test setup lỗi.
-4. Negative cases `teacher-b` và `teacher-c` bị deny, không có grade data hoặc side effects.
-5. Spring policy/relevant code paths và runtime response được đối chiếu phù hợp scope.
-6. Giới hạn về alternative endpoints, worker/downloader hoặc production được nêu rõ.
+1. Requirement defines explicit principal–course–tenant permissions.
+2. Fixtures and identity states verified free of mix-ups.
+3. Positive case `teacher-a` succeeds, ruling out broken deny-all setups.
+4. Negative cases `teacher-b` and `teacher-c` are denied with zero grade data or side effects.
+5. Spring policies/code paths and runtime responses align within scope.
+6. Limitations covering alternate endpoints, workers/downloaders, and production are explicitly noted.
 
-**Evidence C:** requirement ID/version, authorization matrix, test reports, sanitized HTTP traces, code/security review, authenticated sentinel logs, verified build/ref và reviewer sign-off.
+**Evidence C:** requirement ID/version, authorization matrix, test reports, sanitized HTTP traces, code/security review, sentinel logs, verified build/ref, and reviewer sign-off.
 
-**Không được suy ra:** API dùng cùng policy ở production nếu deployment/IAM/IdP có khác biệt; cũng không chứng minh job/export/download paths nếu chưa test.
+**Do not infer:** production uses identical policies if deployments/IAM/IdP differ; nor are export/download/worker paths proven unless separately tested.
 
-### 19.4. Claim D – Finding đã được khắc phục
+### 19.4. Claim D – Finding remediated
 
-Một finding BOLA đã `CONFIRMED_IN_SCOPE` có thể có claim thứ tư sau khi fix:
+A `CONFIRMED_IN_SCOPE` BOLA finding adds a fourth claim post-fix:
 
-**Claim D:** “Trong build R2 và đúng environment/scope được định nghĩa, behavior tạo ra `F-AUTHZ-17` không còn tái hiện; positive/negative tests đạt và fix đã được verifier xác nhận.”
+**Claim D:** "In build R2 within the defined environment and scope, the behavior causing `F-AUTHZ-17` no longer reproduces; positive and negative tests pass and remediation is verified."
 
-**Argument:** fix thực hiện authorization theo object/tenant; test runners dùng đúng principals, fixtures, policy; deployment R2 khớp artifacts; related bypass paths thuộc scope đã được kiểm; exceptions/unknowns được giữ riêng.
+**Argument:** fix enforces object/tenant authorization; runners use valid principals, fixtures, and policies; deployment R2 matches tested artifacts; in-scope bypass paths were checked; remaining exceptions/unknowns are tracked separately.
 
-**Evidence:** PR/code review, build/deploy ID, updated DAST report, MockMvc tests, targeted re-test, runtime evidence khi yêu cầu và closure decision.
+**Evidence:** PR/code review, build/deploy ID, updated DAST report, MockMvc tests, targeted re-test, runtime evidence where required, and closure approval.
 
-**Không đánh dấu `CLOSED_VERIFIED` khi chỉ mới sửa source, chạy scan thất bại vì auth expired hoặc chưa triển khai version được kiểm**.
+**Never mark `CLOSED_VERIFIED` based solely on merged source edits, scans with expired auth, or un-deployed versions.**
 
-### 19.5. Ma trận kiểm chứng CAE
+### 19.5. CAE verification matrix
 
-| Claim | Evidence mạnh | Evidence yếu | Trạng thái nếu thiếu |
+| Claim | Strong evidence | Weak evidence | Status if missing |
 | --- | --- | --- | --- |
-| Session authenticated | Identity sentinel gắn test user/tenant xuyên scan. | Một lần POST login trả 200. | `INSUFFICIENT_EVIDENCE` |
-| Protected routes covered | Versioned inventory vs valid authenticated requests. | Tool nói “spider finished”. | Coverage unknown/partial. |
-| Authz requirement met | Positive/negative identity-resource matrix và actual behavior. | Scanner dùng một admin account, không thấy alerts. | `NOT_VERIFIED` |
-| Finding fixed | Fix on deployed build, targeted re-test, reviewer. | Ticket Done/PR merged. | `FIXED_PENDING_VERIFICATION` |
-| Production operating control | Effective runtime/IdP/IAM evidence và authorized probes. | Staging-only test report. | Production `INSUFFICIENT_EVIDENCE` |
+| Session authenticated | Identity sentinel bound to test user/tenant throughout scan. | Single POST login returned `200`. | `INSUFFICIENT_EVIDENCE` |
+| Protected routes covered | Versioned inventory reconciled with valid authenticated requests. | Tool reports "spider finished." | Coverage unknown/partial. |
+| AuthZ requirement met | Positive/negative identity-resource matrix and actual behavior. | Scanner ran with one admin account and saw zero alerts. | `NOT_VERIFIED` |
+| Finding fixed | Fix on deployed build, targeted re-test, reviewer sign-off. | Ticket Done / PR merged. | `FIXED_PENDING_VERIFICATION` |
+| Production operating control | Effective runtime/IdP/IAM evidence and authorized probes. | Staging-only test report. | Production `INSUFFICIENT_EVIDENCE` |
 
-## 20. Hồ sơ YAML cho authenticated scan và bằng chứng
+## 20. YAML record for authenticated scanning and evidence
 
-Mẫu sau là **record nội bộ minh họa**, không phải schema chính thức của một scanner hay bằng chứng scan đã chạy. Các reference trong dấu ngoặc góc là placeholders; `NOT_RUN` và `INSUFFICIENT_EVIDENCE` được dùng có chủ đích.
+This template is an **illustrative internal record**, neither an official schema for any scanner nor proof of an executed scan. Bracketed references are placeholders; `NOT_RUN` and `INSUFFICIENT_EVIDENCE` are intentional defaults.
 
 ```yaml
 assessment_id: "DAST-AUTHENTICATED-004"
@@ -1291,16 +1291,16 @@ reassess_on:
   - "Critical finding, incident or deployed build change"
 ```
 
-### 20.1. Những trường không được tự điền PASS
+### 20.1. Fields never to populate as PASS automatically
 
-- `session_health_result` chỉ đạt sau khi **sentinel kiểm đúng identity theo thời gian**.
-- `authenticated_route_count` phải là số thực đã đối chiếu, không phải số URLs crawler thấy lúc hết session.
-- `negative_scenarios_verified` phải có test results, không bằng số test cases viết trong Jira.
-- `authorization_result` cần behavior evidence, không dựa vào `403` thiếu CSRF.
-- `cleanup_result_ref` cần có chứng cứ job/file/notification đã xử lý an toàn nếu scan gây side effects.
-- `overall_decision` có approval provenance, không tự thay bằng `PASS` trong code PR.
+- `session_health_result` turns passing only after **sentinels verify identity over time**.
+- `authenticated_route_count` must reflect reconciled actual routes, not URLs crawled post-expiry.
+- `negative_scenarios_verified` requires execution outcomes, not test case counts in Jira.
+- `authorization_result` needs behavioral evidence, not a `403` triggered by missing CSRF.
+- `cleanup_result_ref` requires proof that generated jobs/files/notifications were safely handled.
+- `overall_decision` requires approval provenance, never hardcoded `PASS` in a code PR.
 
-### 20.2. Mẫu finding riêng
+### 20.2. Separate finding record example
 
 ```yaml
 finding_id: "F-AUTHZ-EXAMPLE-017"
@@ -1327,32 +1327,32 @@ closure_state: "NOT_CLOSED"
 exception_ref: null
 ```
 
-Đây là một **record giả định chưa có observed behavior thực tế**, nên `INSUFFICIENT_EVIDENCE` là trạng thái đúng. Khi đã test thật và đủ evidence cho behavior, cập nhật status trong workflow có reviewer, không sửa kết quả bằng suy đoán.
+This is a **hypothetical record lacking observed execution**, making `INSUFFICIENT_EVIDENCE` accurate. Update statuses only after real testing and reviewer verification, never by assumption.
 
-## 21. Metrics, monitoring và tái đánh giá
+## 21. Metrics, monitoring, and re-evaluation
 
-### 21.1. Chỉ số đề xuất
+### 21.1. Recommended metrics
 
-| KPI/KRI | Câu hỏi | Diễn giải cẩn trọng |
+| KPI/KRI | Question | Careful interpretation |
 | --- | --- | --- |
-| **Authenticated scan completion rate** | Bao nhiêu runs hoàn thành trong scope được duyệt? | Tool exit 0 không đủ nếu login thất bại. |
-| **Session validity coverage** | Tỷ lệ requests/probes có identity được xác minh? | Định nghĩa cách lấy mẫu/tần suất sentinel. |
-| **Protected route coverage** | Bao nhiêu protected routes được truy cập với phiên hợp lệ? | Mẫu số từ authoritative route inventory. |
-| **Role/tenant scenario coverage** | Bao nhiêu role–tenant combinations đã được kiểm? | Không đồng nghĩa negative authorization đã pass. |
-| **Negative authorization verification rate** | Bao nhiêu deny scenarios có evidence thực? | Tách planned tests và executed tests. |
-| **DAST findings confirmed/unknown/false positives** | Chất lượng tín hiệu/triage thế nào? | Không giảm unknown bằng cách đổi thành false positive. |
-| **Time to triage/verified closure** | Độ trễ giữa phát hiện, sửa và re-test? | PR merged không phải verified closure. |
-| **Scan-induced side effects/incidents** | Chương trình kiểm thử có an toàn không? | Zero reported incidents có thể do thiếu monitoring. |
-| **High-risk paths excluded/untested** | Các đường có business impact cao còn thiếu ở đâu? | Không tính excluded routes vào coverage đã đạt. |
-| **Authentication failures by cause** | SSO/MFA, token TTL, CSRF, scanner setup có ổn định? | Authentication failure không tự là vulnerability target. |
-| **Regression re-open rate** | Findings có tái phát sau release không? | Đo theo finding/asset/root cause có history. |
-| **Evidence completeness and freshness** | Có build, context, timestamp, inventory và reviewer? | Report có metadata nhưng test quality vẫn có thể yếu. |
+| **Authenticated scan completion rate** | How many runs completed within approved scope? | Tool exit 0 means little if login failed. |
+| **Session validity coverage** | Share of requests/probes with verified identity? | Define sampling method and sentinel cadence. |
+| **Protected route coverage** | Share of protected routes hit with valid sessions? | Denominator must come from authoritative route inventory. |
+| **Role/tenant scenario coverage** | How many role–tenant pairs were tested? | Does not guarantee negative authZ passed. |
+| **Negative authorization verification rate** | Share of deny scenarios backed by real evidence? | Separate planned tests from executed tests. |
+| **DAST findings confirmed/unknown/FP** | How trustworthy are signals and triage? | Never shrink unknowns by relabeling them false positives. |
+| **Time to triage/verified closure** | Lag between discovery, fix, and re-test? | PR merge is not verified closure. |
+| **Scan-induced side effects/incidents** | Is the testing program operationally safe? | Zero reported incidents may reflect missing monitoring. |
+| **High-risk paths excluded/untested** | Where do high-impact coverage gaps lie? | Never count excluded routes toward achieved coverage. |
+| **Authentication failures by cause** | Are SSO/MFA, token TTL, CSRF, and setups stable? | Auth failure in test setup is not automatically a target bug. |
+| **Regression re-open rate** | Do findings recur across releases? | Track by finding, asset, and root cause with history. |
+| **Evidence completeness and freshness** | Are build, context, timestamp, inventory, and reviewer captured? | Complete metadata still does not fix weak test quality. |
 
-### 21.2. Vì sao “100% scanned” dễ gây hiểu nhầm?
+### 21.2. Why "100% scanned" easily misleads
 
-Giả sử một scan chạy thành công:
+Suppose a scan finishes successfully:
 
-| Coverage category (dữ liệu giả định) | Hoàn tất | Mẫu số | Tỷ lệ |
+| Coverage category (synthetic data) | Completed | Denominator | Rate |
 | --- | ---: | ---: | ---: |
 | Public + protected routes discovered | 68 | 80 | 85% |
 | Protected routes visited with verified session | 42 | 60 | 70% |
@@ -1360,137 +1360,134 @@ Giả sử một scan chạy thành công:
 | Negative authorization scenarios verified | 12 | 40 | 30% |
 | High-risk async/download paths assessed | 2 | 8 | 25% |
 
-Đây là **số liệu minh họa**, không đại diện cho một hệ thống thật. Nếu chỉ xem scanner báo “scan complete = 100%” thì không biết 28/40 negative scenarios chưa được kiểm, hoặc một phần lớn worker/download chưa có evidence.
+These are **illustrative numbers**, not real system telemetry. Looking only at "scan complete = 100%" hides that 28/40 negative scenarios went untested and most worker/download paths lack evidence.
 
-### 21.3. Triggers tái chạy hoặc review lại
+### 21.3. Triggers for re-running or re-reviewing
 
-| Thay đổi | Vì sao ảnh hưởng? | Action |
+| Change | Why it matters | Action |
 | --- | --- | --- |
-| Thêm role, tenant hoặc object relationship | Authorization matrix và fixture population đổi. | Cập nhật policy scenarios và targeted tests. |
-| Thay IdP, SSO, MFA, token TTL, audience/issuer | Auth flow/sentinel có thể không còn đúng. | Revalidate scanner sessions và authn controls. |
-| Session cookie/CSRF framework change | Requests có thể bị chặn sai hoặc tạo bypass. | Scan prerequisites và CSRF/negative tests. |
-| New API/GraphQL/WebSocket/gRPC operation | URL/operation population tăng. | Inventory + protocol-aware tests. |
-| Thêm export worker/object storage/vendor | New boundaries và side effects. | Review end-to-end authorization/data protection. |
-| Scanner/rule version upgrade | Detection behavior/coverage có thể thay. | Rerun representative controls, review false positive changes. |
-| New sensitive data category hoặc privacy purpose | Tăng impact và requirements. | Data owner/privacy/security review và test fixtures. |
-| Rollback/deployment drift | Test report có thể không còn khớp build. | Reconcile build/env, re-test affected controls. |
-| Incident hoặc critical finding | Threat assumptions/risk basis thay. | Reassess priorities, test additional abuse paths, coordinate incident. |
+| Adding roles, tenants, or object relations | AuthZ matrix and fixture population shift. | Update policy scenarios and targeted tests. |
+| Changing IdP, SSO, MFA, TTL, audience/issuer | Auth flows/sentinels may break. | Revalidate scanner sessions and authN controls. |
+| Session cookie/CSRF framework updates | Requests may be wrongly blocked or bypassed. | Update scan prerequisites and CSRF/negative tests. |
+| New API/GraphQL/WebSocket/gRPC operation | Operation population expands. | Reconcile inventory and run protocol-aware tests. |
+| Adding export workers, storage, or vendors | New boundaries and side effects emerge. | Review end-to-end authZ and data protection. |
+| Scanner/rules upgrade | Detection coverage shifts. | Re-run benchmark controls and review FP shifts. |
+| New sensitive data class or privacy purpose | Impact and requirements increase. | Data owner/privacy/security review and fixtures. |
+| Rollback or deployment drift | Reports may diverge from live build. | Reconcile build/env and re-test affected controls. |
+| Incident or critical finding | Threat assumptions/risk baseline shift. | Reprioritize, test abuse paths, coordinate IR. |
 
-### 21.4. Không chạy “liên tục” mà thiếu kiểm soát
+### 21.4. Do not run "continuous" without controls
 
-Continuous assurance có thể dùng cadence theo release, risk và critical changes; không nhất thiết gửi active fuzzing vào production cả ngày. Các lựa chọn:
+Continuous assurance runs on release, risk, and change cadences—it does not mean blasting production with active fuzzing 24/7. Options include:
 
-- CI trên test environment có state reset và synthetic data.
-- Nightly/weekly authenticated safe scans theo risk/traffic budget.
-- Targeted regression scan khi sửa authn/authz/input validation.
-- Manual high-risk review trước launch của sensitive feature.
-- Production passive monitoring hoặc low-impact approved probes khi cần.
+- CI runs on test environments with state resets and synthetic data.
+- Nightly/weekly safe authenticated scans bounded by risk/traffic budgets.
+- Targeted regression scans on authN/authZ/input-validation edits.
+- Manual high-risk reviews ahead of sensitive feature launches.
+- Approved production passive monitoring or low-impact canary checks where needed.
 
-Tất cả các modes cần **owner, evidence freshness, response handling và stop conditions**.
+All modes require **owners, evidence freshness rules, error handling, and stop conditions**.
 
-## 22. Sai lầm thường gặp với authenticated scan
+## 22. Common pitfalls with authenticated scanning
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Remedy |
 | --- | --- | --- |
-| “HTTP 200 ở login nghĩa scanner authenticated.” | Crawler chỉ xem login page nhưng báo coverage. | Identity sentinel và content checks. |
-| “Có session thì authz đúng.” | BOLA/cross-tenant không được thử. | Principal–resource–action negative matrix. |
-| Dùng một admin account để quét mọi trang. | Che privilege bugs, tăng blast radius và side effects. | Multi-role/tenant least-privileged test accounts. |
-| Trộn cookie/token giữa accounts. | Test không còn biết principal nào, kết quả sai. | Context isolation, sentinel mỗi account. |
-| Không xử lý token expiry giữa scan. | Requests về login/401 gây false negatives. | Auth health monitoring, reauth/abort. |
-| Tắt CSRF hoặc MFA trên production để scan dễ. | Thay threat model và giảm bảo vệ thật. | Approved test identity mechanism, separate auth tests. |
-| `403` tự động xem là authorization pass. | CSRF/WAF/route/setup có thể là nguyên nhân. | Positive control, policy-path evidence, no side effects. |
-| Quét chỉ theo UI links. | Direct APIs, hidden routes, worker/download bị thiếu. | API/asset inventory reconciliation, targeted tests. |
-| OpenAPI import đủ nghĩa mọi endpoint đã scan. | Spec có thể thiếu hoặc không khớp runtime. | Cross-check routes/gateway/build. |
-| Active scan cả POST/DELETE ở production. | Xóa dữ liệu, tạo job/email, gây availability issues. | Scope approvals, safe operations, rate limits, synthetic fixtures. |
-| Ghi bearer token/cookie trong HAR hoặc report. | Credential leakage qua artifacts. | Redaction, restricted storage, revoke khi cần. |
-| Scanner “no alerts” = no vulnerabilities. | Miss business logic và unsupported protocols. | Coverage, manual/targeted tests, explicit limitations. |
-| Dùng fixture không có resource sai quyền. | Không có negative cases để tìm BOLA. | Deliberate same-role other-owner and cross-tenant fixtures. |
-| Test admin route có `403` do route không tồn tại. | False PASS của vertical authorization. | Positive admin case kiểm route hợp lệ trong environment test. |
-| Không kiểm queue/worker/download sau `202`. | Đường cấp quyền trễ và file leakage bị bỏ qua. | End-to-end job/storage tests. |
-| Gắn severity của tool trực tiếp thành business priority. | Thiếu exposure/impact và context. | Risk-based triage theo dữ liệu/tài sản. |
-| Đóng finding sau sửa code, chưa deploy/re-test. | Đánh dấu cải thiện không được kiểm chứng. | `FIXED_PENDING_VERIFICATION` đến khi retest pass. |
-| Không thu dọn synthetic jobs/files/tokens. | Tồn dữ liệu thử, chi phí và rủi ro credentials. | Post-scan cleanup, reconciliation, revoke. |
-| Chỉ đếm số URLs crawler tìm thấy. | Mẫu số thiếu routes và role combinations. | Distinct coverage metrics, reconcile inventory. |
-| Báo mọi test pass không nêu phiên bản/môi trường. | Không thể liên hệ kết quả với release đang chạy. | Build/digest/env/session evidence. |
+| "Login HTTP 200 means scanner authenticated." | Crawler reads only login page yet reports coverage. | Identity sentinels and content verification. |
+| "Valid session means authZ works." | BOLA/cross-tenant flaws go untested. | Principal–resource–action negative matrix. |
+| Scanning everything with one admin account. | Masks privilege flaws; widens side effects. | Multi-role/tenant least-privileged test accounts. |
+| Mixing cookies/tokens across accounts. | Principal attribution breaks; invalid results. | Context isolation and per-account sentinels. |
+| Ignoring mid-scan token expiry. | Requests fall back to login/`401`, causing false negatives. | Auth health monitoring and re-auth/abort logic. |
+| Disabling CSRF or MFA in prod for scanning. | Alters threat model and weakens live security. | Approved test identity modes; separate auth tests. |
+| Treating `403` automatically as authZ pass. | CSRF/WAF/routing/setup may have caused denial. | Positive controls, policy-path proof, side-effect checks. |
+| Crawling solely via UI links. | Direct APIs, hidden routes, workers/downloads missed. | API/asset inventory reconciliation and targeted tests. |
+| Assuming OpenAPI import covers all endpoints. | Specs miss routes or drift from runtime. | Cross-check routes, gateways, and builds. |
+| Active scanning POST/DELETE in production. | Deletes data, spawns jobs/emails, causes outages. | Scoped approvals, safe ops, rate caps, synthetic fixtures. |
+| Logging bearer tokens/cookies in HAR/reports. | Credential leakage via test artifacts. | Redaction, restricted storage, revocation when exposed. |
+| "No alerts" = no vulnerabilities. | Misses business logic and unsupported protocols. | Coverage metrics, targeted tests, explicit limitations. |
+| Using fixtures lacking unauthorized targets. | No negative cases to expose BOLA. | Deliberate same-role wrong-owner and cross-tenant fixtures. |
+| Testing admin route `403` when route is absent. | False PASS on vertical authorization. | Positive admin control confirming route exists in test env. |
+| Ignoring queue/worker/download after `202`. | Delayed privilege checks and file leaks missed. | End-to-end job and storage tests. |
+| Treating tool severity as business priority. | Lacks exposure, impact, and context. | Risk-based triage tied to assets/data. |
+| Closing findings on code fix before deploy/re-test. | Unverified fix marked resolved. | `FIXED_PENDING_VERIFICATION` until retest passes. |
+| Neglecting cleanup of synthetic jobs/files/tokens. | Stale data, costs, and credential exposure. | Post-scan cleanup, reconciliation, revocation. |
+| Counting only crawler-discovered URLs. | Denominator misses routes and role combinations. | Distinct coverage metrics and inventory reconciliation. |
+| Reporting passing tests without version/env. | Results cannot bind to running release. | Build/digest/env/session provenance. |
 
-## 23. Bài tập tình huống: authenticated scan API đa tenant
+## 23. Scenario exercise: multi-tenant API authenticated scan
 
-**Bối cảnh:** nền tảng học tập `learning-platform` sử dụng Spring Boot, Spring Security, PostgreSQL, Redis cache, Kubernetes và IdP qua OIDC. Tính năng mới cho phép giáo viên xem và xuất bảng điểm dưới dạng CSV. Đội QA sử dụng một DAST scanner qua proxy/browser và dự kiến trình kết quả “authenticated scan completed”.
+**Context:** `learning-platform` runs on Spring Boot, Spring Security, PostgreSQL, Redis cache, Kubernetes, and an OIDC IdP. A new feature lets instructors view and export CSV gradebooks. QA runs a DAST scanner via proxy/browser and plans to report "authenticated scan completed."
 
-Thông tin nhận được:
+Observed facts:
 
-1. Scanner đăng nhập bằng một tài khoản `admin-test`, vì account này nhìn thấy nhiều menu nhất.
-2. Cấu hình login trả `200` và scanner ghi “authenticated”, nhưng một số requests sau 25 phút là HTML login page.
-3. Authenticated route report có 45 URLs, trong khi API inventory ghi 70 protected operations; 12 operations thuộc export/worker/download.
-4. Tài khoản admin có quyền với mọi course; team chưa tạo identity `teacher-a`/`teacher-b` cùng role khác phân công.
-5. API `GET /api/courses/42/grades` chỉ dùng `hasRole('TEACHER')`, chưa rõ có object-level policy ở service/repository không.
-6. Đội kiểm thử gửi POST tạo export bằng scanner active và tạo 80 file trong bucket thử; không có cleanup runbook.
-7. Staging kết nối cùng một email provider với production, scanner đã gửi 25 notification tới địa chỉ giả lập nhưng domain không được allowlist.
-8. Một POST route trả `403`; team tuyên bố authorization được bảo vệ, nhưng request thiếu CSRF token.
-9. Account `teacher-c` ở tenant B có thể đọc một resource synthetic course 42 tenant A trong test API client, trong khi test khác của UI lại không hiển thị link tới course 42.
-10. Worker nhận export job từ queue và đọc grade bằng service account có quyền rộng; scanner chưa kiểm quyền lúc worker xử lý hoặc download.
-11. Một token của account scan bị lưu nguyên trong log của scanner gửi tới observability SaaS ngoài assessment scope.
-12. Quét active không chặn redirect ra external domains; IdP login có bước MFA khó tự động hóa.
-13. Báo cáo nhận xét “No Critical findings” dù 30% requests sau token expiry không còn authenticated.
-14. CI build R2 đã sửa một lỗi authorization, nhưng staging DAST report được thu trên build R1.
-15. Có user permission bị thu hồi trước worker chạy; behavior khi worker đọc dữ liệu chưa được mô tả trong security requirement.
+1. The scanner logged in as `admin-test` because that account sees the most menus.
+2. Login returned `200` and the scanner logged "authenticated," yet requests after minute 25 returned login HTML.
+3. Authenticated route reports show 45 URLs against 70 protected operations in the API inventory; 12 belong to export/worker/download flows.
+4. The admin account accesses all courses; the team created no `teacher-a`/`teacher-b` accounts with distinct course assignments.
+5. `GET /api/courses/42/grades` checks only `hasRole('TEACHER')`; object-level policy enforcement in service/repository layers is unclear.
+6. Active scanning issued `POST` export requests, creating 80 files in a test bucket with no cleanup runbook.
+7. Staging shares an email provider with production; the scanner sent 25 notifications to fake addresses in an un-allowlisted domain.
+8. A `POST` route returned `403`; the team claimed authorization passed, though the request omitted the CSRF token.
+9. `teacher-c` in tenant B could read synthetic `course-42` from tenant A in an API client, whereas the UI hid the link to course 42.
+10. The worker pulls export jobs from the queue and reads grades using a broadly privileged service account; worker and download permissions remain untested.
+11. A scan account token was logged unredacted into an out-of-scope observability SaaS.
+12. Active scanning did not block redirects to external domains; IdP login uses MFA that resists automation.
+13. The report concludes "No Critical findings" despite 30% of requests running unauthenticated post-expiry.
+14. CI build R2 patched an authorization flaw, but the staging DAST report reflects build R1.
+15. A user's privileges were revoked before the worker ran; worker behavior on stale jobs is unspecified in security requirements.
 
-### 23.1. Nhiệm vụ thực hành
+### 23.1. Practical tasks
 
-1. Phân biệt **authenticated session validity**, **route discovery**, **security test coverage** và **authorization verification**. Những khẳng định nào hiện không có đủ bằng chứng?
-2. Xác định các **blockers về an toàn kiểm thử**: tài khoản admin, external domain, notification, export side effects, token logs và cleanup.
-3. Thiết kế ma trận **tối thiểu năm test principals** (anonymous, students, teacher-a, teacher-b, teacher-c, admin) với tenant/course fixtures synthetic.
-4. Viết **risk-based scan scope**: allowed hosts/paths, excluded/destructive operations, time/rate budget, stop conditions và safe data.
-5. Thiết kế authentication sentinel `GET /api/me` và thời điểm kiểm trước/trong/sau scan. Xử lý login page `200` và token expiry ra sao?
-6. Đề xuất cách tổ chức **OIDC/MFA test identities** mà không tắt các bảo vệ trên production hoặc lưu client secrets trong repo.
-7. Chỉ ra vì sao UI không hiển thị link tới course 42 **không chứng minh** API server ngăn cross-tenant access.
-8. Viết **positive/negative authorization tests** cho teacher-a/teacher-b/teacher-c và kiểm no data/no side effects.
-9. Với `403` do thiếu CSRF, cần làm gì để xác định control đã chặn là CSRF hay object authorization?
-10. Đề xuất kiểm thử **export API → queue → worker → file download** và behavior khi phân công bị thu hồi.
-11. Từ số 45 discovered vs 70 protected operations, giải thích vì sao không thể báo 100% coverage. Tính tỷ lệ discovered theo đúng mẫu số đã cho.
-12. Liệt kê **evidence references** cho session health, API inventory, scan tool/rule version, build R, security cases và reviewer approval.
-13. Xử lý token leaked to logs: ai cần được thông báo, credential revocation và evidence protection nào áp dụng?
-14. Xác định những findings **CONFIRMED_IN_SCOPE**, những signals chưa validated và những phần `INSUFFICIENT_EVIDENCE`.
-15. Viết hai CAE claims riêng: scanner thực sự authenticated và object authorization đã đáp ứng; nêu tại sao evidence hiện tại chưa đủ cho claim nào.
-16. Đề xuất CI/release gates để report từ R1 không được dùng làm bằng chứng vô điều kiện cho R2.
-17. Thiết kế quy trình cleanup cho 80 files, 25 notification artifacts và browser/session credentials.
-18. Nêu re-review triggers khi thay OIDC/MFA, thêm role, đổi worker/job contract hoặc mở region mới.
+1. Distinguish **authenticated session validity**, **route discovery**, **security test coverage**, and **authorization verification**. Which claims currently lack sufficient evidence?
+2. Identify **test safety blockers**: admin account, external domains, notifications, export side effects, token logs, and cleanup.
+3. Design a matrix with **at least five test principals** (anonymous, students, teacher-a, teacher-b, teacher-c, admin) using synthetic tenant/course fixtures.
+4. Draft a **risk-based scan scope**: allowed hosts/paths, excluded/destructive operations, time/rate budgets, stop conditions, and safe data rules.
+5. Design an authentication sentinel `GET /api/me` with pre/mid/post-scan checkpoints. How should login-page `200` and token expiry be handled?
+6. Propose how to manage **OIDC/MFA test identities** without disabling production protections or committing client secrets.
+7. Explain why hiding links to course 42 in the UI **does not prove** the API server blocks cross-tenant access.
+8. Write **positive/negative authorization tests** for teacher-a/teacher-b/teacher-c verifying zero data leaks and zero side effects.
+9. For the `403` lacking a CSRF token, how do you distinguish CSRF enforcement from object authorization?
+10. Propose end-to-end tests for **export API → queue → worker → file download** and privilege revocation mid-flight.
+11. Given 45 discovered vs. 70 protected operations, explain why 100% coverage cannot be reported and compute the discovery rate against the given denominator.
+12. List **evidence references** needed for session health, API inventory, tool/rule versions, build R, security cases, and reviewer sign-off.
+13. Handle the token leaked to logs: who must be notified, what revocation applies, and how must evidence be secured?
+14. Classify findings into **CONFIRMED_IN_SCOPE**, unvalidated signals, and **`INSUFFICIENT_EVIDENCE`** gaps.
+15. Write two separate CAE claims—scanner truly authenticated and object authorization met—explaining why current evidence fails each.
+16. Propose CI/release gates ensuring R1 reports cannot unconditionally approve R2.
+17. Design cleanup procedures for the 80 files, 25 notification artifacts, and browser/session credentials.
+18. List re-review triggers for OIDC/MFA edits, new roles, worker/job contract updates, or new regions.
 
-### 23.2. Gợi ý tự đối chiếu
+### 23.2. Self-check guide
 
-- Dùng admin account giúp khám phá UI nhưng **che BOLA** và tăng khả năng gây side effects; cần các least-privileged test contexts riêng.
-- `200` login page không phải evidence authenticated; 30% requests sau expiry phải **loại khỏi numerator authenticated coverage** hoặc được quét lại đúng session.
-- 45/70 protected operations là tối đa **khoảng 64,3% discovery theo số được cung cấp**, chưa chắc đều đã được truy cập bằng session hợp lệ.
-- `403` do CSRF thiếu không chứng minh authorization theo course/tenant.
-- Một cross-tenant negative test nhận dữ liệu synthetic khi đúng session/fixture có thể là finding **đã xác nhận trong scope test**, cần review code/config và ảnh hưởng thực tế.
-- UI hiding là defense UX, không thay server-side authorization; request trực tiếp phải bị từ chối theo policy.
-- Worker có IAM rộng và chưa có revocation semantics là **design/verification gaps** cần tracking riêng; không suy rằng dữ liệu production đã bị lộ nếu chưa có evidence.
-- Token bị ghi vào SaaS ngoài scope là **credential handling/security event**; cần xử lý theo quy trình bảo mật, không phân phối token qua báo cáo.
-- 80 file và 25 notification thể hiện **scan đã gây side effects**; phải dừng/điều chỉnh controls và xác minh cleanup.
-- Báo cáo DAST của build R1 không tự chứng minh behavior của R2; cần link build/release và targeted re-test.
-- Một việc chưa kiểm chứng phải ghi `INSUFFICIENT_EVIDENCE`, không chuyển thành PASS chỉ vì scanner completed.
+- Using an admin account broadens UI crawling yet **masks BOLA** and increases side-effect risks; use separate least-privileged contexts.
+- A `200` login page is not authenticated evidence; the 30% post-expiry requests must be **excluded from authenticated coverage** or re-scanned cleanly.
+- 45/70 protected operations yields at most **~64.3% discovery** against the stated denominator, with no guarantee all 45 ran with valid sessions.
+- `403` from a missing CSRF token proves nothing about course/tenant authorization.
+- A cross-tenant negative test returning synthetic data under valid session/fixtures is a **confirmed finding in test scope** requiring code/config review and impact assessment.
+- UI link hiding is a UX defense, never a substitute for server-side authorization; direct API calls must be rejected per policy.
+- Broad worker IAM and undefined revocation rules are **design/verification gaps** tracked separately; never assume production data leaked without evidence.
+- Tokens logged to an out-of-scope SaaS constitute a **credential-handling security event** requiring formal response and redaction from reports.
+- 80 files and 25 notifications prove **scanning caused side effects**; halt/tighten controls and verify cleanup.
+- DAST reports from build R1 do not prove build R2 behavior; require build binding and targeted re-testing.
+- Anything unverified must stay `INSUFFICIENT_EVIDENCE`, never promoted to PASS merely because the scanner finished.
 
-### 23.3. Checklist tự đánh giá scan report
+### 23.3. Scan report self-assessment checklist
 
-- Có **approval, target scope, release/build, environment, tenant và timeframe** rõ?
-- Có **test principals/roles/owners** theo đúng risk và không dùng credential người thật?
-- Có **session health/sentinel** trước–giữa–sau, không mix-up?
-- Có tách **routes discovered, authenticated coverage, role matrix và negative tests**?
-- Có phân biệt **401, 403, 404, redirect và login page 200** đúng policy?
-- Có giữ CSRF/session controls, không vô hiệu hóa security trên production?
-- Có route/interface exclusions và owner của phần chưa kiểm?
-- Có evidence về **cross-tenant/resource authorization**, không chỉ UI links?
-- Có kiểm side effects qua API, queue, worker, storage, email hoặc vendor?
-- Có kiểm tool/rules, fixture, request/response provenance mà không lộ secrets?
-- Có findings/unknowns và kết quả triage đúng scope?
-- Có cleanup/revoke test credential và monitoring ảnh hưởng của scan?
-- Có CAE/decision/re-test/monitoring triggers và release gate phù hợp?
+- Clear **approval, target scope, release/build, environment, tenants, and timeframe**?
+- Risk-aligned **test principals/roles/owners** using zero real user credentials?
+- Pre/mid/post **session health/sentinels** free of context mix-ups?
+- Distinct reporting of **discovered routes, authenticated coverage, role matrices, and negative tests**?
+- Clear separation of **401, 403, 404, redirects, and login-page 200** per policy?
+- CSRF/session controls intact without weakening production protections?
+- Documented route/interface exclusions with owners for untested areas?
+- Evidence of **cross-tenant/resource authorization**, not merely UI links?
+- Side-effect checks across APIs, queues, workers, storage, email, and vendors?
+- Full provenance (tool/rules, fixtures, sanitized traces) free of leaked secrets?
+- Findings/unknowns and triage results properly scoped?
+- Post-scan cleanup, credential revocation, and operational monitoring verified?
+- Sound CAE, decisions, re-test/monitoring triggers, and release gates?
 
-## Tổng kết
+## Summary
 
-**Authenticated scan** cho phép DAST đi sâu vào các route, form, API và state được bảo vệ sau đăng nhập, nhưng giá trị assurance phụ thuộc vào việc scanner **thực sự duy trì đúng identity**, quét **đúng phạm vi được phép**, kiểm được **đủ surface** và có các **negative authorization tests** tương ứng với threat/security requirements. Việc login thành công, quét được nhiều URL, nhận `403` hoặc không có cảnh báo nghiêm trọng **không tự chứng minh** kiểm soát phân quyền hiệu quả.
+**Authenticated scanning** lets DAST probe protected routes, forms, APIs, and states behind login, yet its assurance value depends on **maintaining exact identities**, scanning **authorized scope**, achieving **sufficient surface coverage**, and executing **negative authorization tests** mapped to threats and security requirements. Successful logins, high URL counts, `403` responses, or zero critical alerts **do not automatically prove** effective access controls.
 
-Trong **security assurance**, cần nối **risk và security objective → requirement và identity/resource matrix → safe authenticated test plan → session sentinel, crawling, active checks có giới hạn → positive/negative tests và evidence → triage, remediation, verified closure và continuous reassessment**. Kết luận chỉ có ý nghĩa khi kèm **principal/role/tenant, asset/build/environment, tool/rule/test method, coverage population, timestamps, kết quả thực, giới hạn và reviewer**. Nếu session mất hiệu lực hoặc phần thiết yếu chưa được quét, ghi `INSUFFICIENT_EVIDENCE` thay vì tự tạo PASS; nếu phát hiện lỗ hổng, khắc phục và re-test đúng version. Đó là cách biến authenticated scan từ một hoạt động tự động hóa thành nguồn bằng chứng đáng tin cho chương trình bảo mật liên tục.
-
-
-
+In **security assurance**, link **risks and security objectives → requirements and identity/resource matrices → safe authenticated test plans → sentinels, crawling, and bounded active checks → positive/negative tests and evidence → triage, remediation, verified closure, and continuous reassessment**. Conclusions carry meaning only when paired with **principals/roles/tenants, assets/builds/environments, tools/rules/methods, coverage populations, timestamps, observed outcomes, limitations, and reviewers**. When sessions drop or critical paths go unscanned, report `INSUFFICIENT_EVIDENCE` rather than fabricating PASS; when flaws emerge, patch and re-test the exact version. This transforms authenticated scanning from raw automation into trustworthy evidence for continuous security assurance.

@@ -1,138 +1,138 @@
-# Transaction target: Ràng buộc đúng đích của hành động rủi ro cao
+# Transaction target: Binding the Exact Target of High-Risk Actions
 
-Một nhân viên tài chính tạo lệnh chuyển 150.000.000 VND từ tài khoản công ty sang tài khoản ngân hàng của nhà cung cấp **Minh An**. Ứng dụng đã xác thực người dùng, kiểm tra role `payment_approver` và yêu cầu MFA. Nhưng nếu một request thứ hai thay `beneficiaryId`, hoặc dữ liệu tài khoản đích bị sửa **sau khi người duyệt xác nhận nhưng trước khi worker chuyển tiền**, hệ thống có thể thực hiện một giao dịch **không phải giao dịch đã được người có thẩm quyền phê duyệt**.
+A finance employee creates an order to transfer 150,000,000 VND from the company account to the bank account of vendor **Minh An**. The application has authenticated the user, checked the `payment_approver` role, and required MFA. Yet if a second request alters `beneficiaryId`, or the destination account record is modified **after the approver confirms but before the worker transfers the funds**, the system may execute a transaction **different from what the authorized person approved**.
 
-Đó là vấn đề **Transaction target**: với một hành động rủi ro cao, authorization không chỉ hỏi *“ai được phép gọi chức năng chuyển tiền?”* mà còn phải chứng minh *“người đó đã được phép thực hiện **chính giao dịch này**, tới **đúng người/tài khoản đích này**, với **các điều kiện đã kiểm và xác nhận**, tại thời điểm thực thi hay chưa?”*
+That is the **Transaction target** problem: for a high-risk action, authorization must not merely ask *"who is allowed to call the transfer function?"* but must also prove *"is that person authorized to execute **this exact transaction**, to **this exact destination person/account**, under **the verified and confirmed conditions**, at execution time?"*
 
-Bài nằm trong chương **High-risk action** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Module hướng tới nắm nền tảng phân quyền theo **subject – action – resource – context**, phân biệt authentication với quyết định cấp quyền, thực hành RBAC/ABAC, phân quyền object và tenant, enforce server-side, policy management, audit và kiểm thử lỗ hổng truy cập. Bài này đào sâu việc **gắn quyết định cấp quyền với mục tiêu giao dịch cụ thể**, nhằm ngăn chuyển nhầm/chuyển trái phép đích nhận, thay người hưởng, tráo tham số, tái sử dụng phê duyệt và race condition.
+This lesson belongs to the **High-risk action** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. The module teaches authorization fundamentals across **subject – action – resource – context**, separating authentication from authorization decisions, applying RBAC/ABAC, object- and tenant-level permissions, server-side enforcement, policy management, auditing, and access-control testing. This lesson deepens **binding authorization decisions to the specific transaction target**, preventing misdirected or unauthorized transfers, recipient swaps, parameter tampering, approval reuse, and race conditions.
 
-Ví dụ chính sử dụng **chuyển tiền nội bộ qua dịch vụ thanh toán** với tài khoản nguồn, tài khoản hưởng và khoản tiền. Những nguyên tắc tương tự áp dụng cho **địa chỉ nhận tài sản số, số điện thoại nhận mã phục hồi, đích xuất dữ liệu, người được cấp quyền quản trị, tài khoản nhận hoàn tiền, thiết bị hoặc endpoint nhận secret**. Đây là bài học thiết kế authorization, không phải hướng dẫn thao tác tài chính thật hay thay thế yêu cầu pháp lý và quy định kiểm soát của từng tổ chức.
+The primary example uses an **internal-initiated payout via a payment service** with source account, beneficiary account, and amount. The same principles apply to **digital asset destination addresses, recovery-code phone numbers, data export destinations, recipients of administrative role grants, refund destination accounts, devices, or endpoints receiving secrets**. This is an authorization design lesson, not real financial operations guidance or a substitute for organizational regulatory and control requirements.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Nhận diện **transaction target** là đối tượng/đích có thật mà side effect sẽ tác động, không chỉ là nhãn hiển thị hoặc ID client tự gửi.
-2. Phân biệt quyền gọi **chức năng**, quyền trên **tài khoản nguồn**, quyền đối với **đích nhận**, và **quyền phê duyệt bộ tham số của một giao dịch cụ thể**.
-3. Xây dựng dữ liệu authorization gồm **actor/principal – action – source – target – amount – currency – tenant – context – expiry – version** và chính sách rủi ro.
-4. Thiết kế **immutable transaction intent** cùng cơ chế xác nhận/step-up/approval có ràng buộc đúng bộ tham số; thay target phải yêu cầu đánh giá/phê duyệt lại.
-5. Chống **target substitution, beneficiary tampering, IDOR/BOLA, confused deputy, TOCTOU, replay, duplicate execution** và lỗi đa tenant.
-6. Thực thi kiểm tra tại server/service và dùng **conditional transaction/locking** để bảo toàn đích, nguồn, số tiền và trạng thái ở thời điểm commit.
-7. Áp dụng audit và kiểm thử tích cực/tiêu cực cho REST, worker, callback, batch, queue và thao tác quản trị mục tiêu giao dịch.
+1. Identify the **transaction target** as the real object/destination that side effects will impact, not merely a display label or client-supplied ID.
+2. Distinguish permission to invoke a **function**, permission on a **source account**, permission toward a **destination**, and **permission to approve the parameter set of a specific transaction**.
+3. Construct authorization data containing **actor/principal – action – source – target – amount – currency – tenant – context – expiry – version** and risk policies.
+4. Design an **immutable transaction intent** alongside confirmation/step-up/approval mechanisms bound to the exact parameter set; changing the target must require re-evaluation/re-approval.
+5. Defend against **target substitution, beneficiary tampering, IDOR/BOLA, confused deputy, TOCTOU, replay, duplicate execution**, and multi-tenant bugs.
+6. Enforce checks on the server/service and use **conditional transactions/locking** to preserve target, source, amount, and state at commit time.
+7. Apply auditing and positive/negative testing across REST, workers, callbacks, batches, queues, and target management operations.
 
-## 2. Transaction target là gì?
+## 2. What is a transaction target?
 
-**Transaction** ở đây là một hành động có ý nghĩa nghiệp vụ và side effect cần được kiểm soát: chuyển tiền, trả hoàn tiền, xuất dữ liệu nhạy cảm, cấp role, chuyển chủ sở hữu hoặc gửi mã khôi phục. **Target** là **đối tượng đích mà side effect thực sự sẽ ảnh hưởng**.
+Here, a **transaction** is an operation with business significance and side effects that must be controlled: transferring funds, issuing refunds, exporting sensitive data, granting roles, transferring ownership, or sending recovery codes. The **target** is the **destination entity that the side effect will actually affect**.
 
-| Hành động | Source / đối tượng khởi đầu | Transaction target | Điều sai có thể xảy ra |
+| Action | Source / initiating object | Transaction target | What can go wrong |
 |---|---|---|---|
-| Chuyển tiền | Tài khoản công ty `SRC-7` | Tài khoản nhận của nhà cung cấp `BEN-42` | Đổi sang tài khoản kẻ tấn công |
-| Hoàn tiền | Giao dịch gốc `PAY-8` | Tài khoản/thẻ được phép nhận hoàn | Hoàn sang đích không thuộc giao dịch gốc |
-| Xuất dữ liệu | Báo cáo `R42` của tenant alpha | File/job và nơi nhận/download | Dữ liệu tenant alpha đến người/địa chỉ trái quyền |
-| Cấp role | Admin tenant alpha | User `U17` nhận role `billing_admin` | Đổi target user hoặc role thành tài khoản attacker |
-| Chuyển ownership | Document `D7` | Owner mới `user:bob` | Tráo owner sang người ngoài tenant |
-| Reset MFA | User `U9` | Thiết bị/credential phục hồi | Thay destination của mã khôi phục |
-| Thay webhook | Hệ thống phát event | URL endpoint nhận event | Chuyển sự kiện/secret tới host độc hại |
+| Fund transfer | Company account `SRC-7` | Vendor receiving account `BEN-42` | Switched to attacker's account |
+| Refund | Original payment `PAY-8` | Account/card eligible for refund | Refunded to a destination outside the original payment |
+| Data export | Report `R42` of tenant alpha | Export file/job and delivery/download destination | Tenant alpha data reaches unauthorized person/address |
+| Role grant | Tenant alpha admin | User `U17` receiving `billing_admin` role | Target user or role swapped to attacker account |
+| Ownership transfer | Document `D7` | New owner `user:bob` | Owner swapped to someone outside tenant |
+| MFA reset | User `U9` | Recovery device/credential | Recovery code destination changed |
+| Webhook change | Event-emitting system | Destination URL endpoint | Events/secrets redirected to malicious host |
 
-Trong thanh toán, **target không chỉ là tên người hưởng**. Đó có thể là một bản ghi beneficiary bất biến có ID, tài khoản ngân hàng chuẩn hóa, định danh ngân hàng, quốc gia/đồng tiền, trạng thái xác minh và **version của thông tin thanh toán đích**. Nếu bản ghi `BEN-42` giữ nguyên ID nhưng số tài khoản bên trong bị thay, approval cũ **không thể tự được coi là áp dụng cho đích mới**.
+In payments, the **target is not merely the beneficiary's name**. It may be an immutable beneficiary record carrying an ID, normalized bank account, bank identifier, country/currency, verification status, and **version of the destination payment details**. If record `BEN-42` keeps the same ID while its underlying account number is changed, an old approval **cannot automatically be treated as valid for the new destination**.
 
-### Đích được chọn khác đích được phê duyệt và đích được thực thi
+### Selected target vs. approved target vs. executed target
 
 ```text
-Client đề xuất beneficiaryId=BEN-42
+Client proposes beneficiaryId=BEN-42
                  │
-        Server resolve đích thật
+        Server resolves real target
                  ▼
        Beneficiary v3 / account fingerprint A
                  │
-          Actor xác nhận intent
+          Actor confirms intent
                  ▼
-       Approval ràng buộc target v3, A
+       Approval bound to target v3, A
                  │
-       Worker chuẩn bị chuyển tiền
+       Worker prepares transfer
                  ▼
-       Cần kiểm target v3, A còn đúng
+       Must verify target v3, A still holds
                  │
-             Mới thực thi
+             Only then execute
 ```
 
-**Bất biến cốt lõi:** **đích thực thi phải trùng với đích đã được authorization/approval cho phép**. Nếu thông tin target thay đổi về mặt ngữ nghĩa, quyết định cũ phải bị từ chối hoặc cần một phê duyệt mới theo chính sách.
+**Core invariant:** **the executed target must match the target permitted by authorization/approval**. If target details change semantically, the old decision must be rejected or require a fresh approval per policy.
 
-## 3. Bốn lớp quyền thường bị nhầm
+## 3. Four permission layers commonly confused
 
-Giả sử actor Alice có role `finance_approver@alpha` và request `POST /transfers/TX-87/approve`. Cần phân biệt:
+Suppose actor Alice has role `finance_approver@alpha` and sends `POST /transfers/TX-87/approve`. Distinguish:
 
-1. **Authentication:** Alice thực sự là ai, session/credential có hợp lệ không?
-2. **Function-level:** Alice có quyền `transfer:approve` hoặc `transfer:confirm` ở tenant alpha không?
-3. **Object/source-level:** Alice được phép phê duyệt giao dịch xuất phát từ tài khoản công ty `SRC-7` không? Có thuộc cost center hoặc ngân sách của Alice không?
-4. **Target/transaction-level:** Alice được phép phê duyệt **đúng đích BEN-42, đúng số tiền, đồng tiền và điều kiện** không? Beneficiary còn được phép dùng, không thuộc danh sách từ chối, không mới hoặc thay đổi cần dual control chứ?
+1. **Authentication:** Who is Alice really, and is her session/credential valid?
+2. **Function-level:** Does Alice have `transfer:approve` or `transfer:confirm` permission in tenant alpha?
+3. **Object/source-level:** Is Alice permitted to approve transactions originating from company account `SRC-7`? Is it within Alice's cost center or budget?
+4. **Target/transaction-level:** Is Alice permitted to approve **exact target BEN-42, exact amount, currency, and conditions**? Is the beneficiary still allowed, off blocklists, and not newly created/modified requiring dual control?
 
-Một người có permission `transfer:approve` **không tự được** chuyển mọi khoản tiền tới mọi tài khoản. Một người được xem `BEN-42` **không tự được** chuyển tiền tới `BEN-42`. Và việc đã có MFA **không tự chứng minh người dùng đã xác nhận đúng mục tiêu**.
+Holding `transfer:approve` **does not automatically allow** transferring arbitrary amounts to arbitrary accounts. Being able to view `BEN-42` **does not automatically allow** transferring money to `BEN-42`. And having completed MFA **does not prove the user confirmed the exact destination**.
 
-| Kết quả kiểm tra | Cho phép làm gì? | Không tự cho phép |
+| Check result | What it permits | What it does NOT automatically permit |
 |---|---|---|
-| Credential hợp lệ | Xác định actor | Mọi transfer/admin action |
-| `transfer:create@alpha` | Đề xuất intent trong scope | Chuyển tiền ngay |
-| `transfer:approve@alpha` | Có thể duyệt intent phù hợp policy | Đổi target hoặc vượt hạn mức |
-| `source_account:debit` trên SRC-7 | Có quyền dùng nguồn theo điều kiện | Dùng bất kỳ beneficiary nào |
-| Beneficiary BEN-42 đã được xác minh | Đích có định danh/trạng thái hợp lệ | Bất kỳ actor nào được chuyển tới đó |
-| Approval ký/ghi nhận cho digest TX-87/v3 | Phê duyệt **bộ tham số được ràng buộc** | Dùng lại cho TX-88, BEN-99, amount khác |
+| Valid credential | Identifies actor | All transfer/admin actions |
+| `transfer:create@alpha` | Propose intent within scope | Immediate fund transfer |
+| `transfer:approve@alpha` | May approve policy-compliant intents | Altering target or exceeding limits |
+| `source_account:debit` on SRC-7 | Authority to use source under conditions | Using any arbitrary beneficiary |
+| Beneficiary BEN-42 verified | Target has valid identity/status | Any actor transferring to it |
+| Approval signed/recorded for digest TX-87/v3 | Approves the **bound parameter set** | Reusing for TX-88, BEN-99, or other amounts |
 
-Trong mô hình RBAC, role là một phần chính sách. ABAC có thể bổ sung hạn mức, ngân sách, loại target, quốc gia, độ mới của payee, rủi ro, thời gian và session assurance. **Deny hoặc Indeterminate từ một điều kiện bắt buộc không được “ghi đè” bằng role rộng**.
+In RBAC, roles are one part of policy. ABAC can add limits, budgets, target types, countries, payee age, risk, time, and session assurance. **A Deny or Indeterminate from a mandatory condition must never be "overridden" by a broad role.**
 
-## 4. Bộ dữ liệu giao dịch phải được ràng buộc
+## 4. Transaction data that must be bound
 
-Một giao dịch nhạy cảm không nên được phê duyệt theo một chuỗi `transactionId` không được đối chiếu nội dung. Nó cần một **canonical intent** do server quản lý:
+A sensitive transaction must not be approved solely by an unverified `transactionId` string. It requires a server-managed **canonical intent**:
 
-| Thuộc tính | Ví dụ | Vì sao quan trọng |
+| Attribute | Example | Why it matters |
 |---|---|---|
-| **Actor khởi tạo** | `user:an` | Ai đề xuất, SoD/maker-checker và audit |
-| **Principal phê duyệt** | `user:mai` | Ai có quyền duyệt bộ tham số |
-| **Action** | `transfer:approve` | Không dùng quyền đọc hoặc sửa nhãn để duyệt |
-| **Tenant** | `alpha` | Không mượn role/hạn mức ở tenant beta |
-| **Source** | `SRC-7` | Account/cost center được phép ghi nợ |
-| **Target** | `BEN-42` | Beneficiary được chọn từ nguồn tin cậy |
-| **Target identity/version** | `bankAccountFingerprint=A9, beneficiaryVersion=3` | Chặn sửa account dưới cùng beneficiary ID |
-| **Amount/currency** | `150000000 VND` | Không đổi số tiền hoặc đồng tiền sau approval |
-| **Purpose/reference** | `invoice INV-100` | Ràng buộc tới nghiệp vụ/đối tượng nguồn khi policy yêu cầu |
-| **Policy/approval revision** | `payments-v7` | Biết quyết định được đánh giá theo quy tắc nào |
-| **Expiry/nonce/idempotency** | `expiresAt, intentId` | Chặn replay và xác nhận quá hạn |
-| **Transaction version** | `intentVersion=1` | Mọi thay đổi có thể làm mất hiệu lực approvals |
+| **Initiating actor** | `user:an` | Who proposed, SoD/maker-checker, and audit |
+| **Approving principal** | `user:mai` | Who is authorized to approve the parameter set |
+| **Action** | `transfer:approve` | Prevents using read or label-edit permissions to approve |
+| **Tenant** | `alpha` | Prevents borrowing roles/limits from tenant beta |
+| **Source** | `SRC-7` | Account/cost center permitted to debit |
+| **Target** | `BEN-42` | Beneficiary selected from a trusted source |
+| **Target identity/version** | `bankAccountFingerprint=A9, beneficiaryVersion=3` | Blocks editing account under the same beneficiary ID |
+| **Amount/currency** | `150000000 VND` | Prevents altering amount or currency post-approval |
+| **Purpose/reference** | `invoice INV-100` | Binds to underlying business/source object when policy requires |
+| **Policy/approval revision** | `payments-v7` | Identifies which rules governed the decision |
+| **Expiry/nonce/idempotency** | `expiresAt, intentId` | Blocks replay and expired confirmations |
+| **Transaction version** | `intentVersion=1` | Any change can invalidate approvals |
 
-**Canonical** nghĩa là server xác định cách biểu diễn duy nhất của dữ liệu quan trọng và so sánh trên dữ liệu có nguồn gốc tin cậy. Ví dụ **đồng tiền** cần mã xác định và **số tiền** dùng đơn vị nhỏ nhất hoặc kiểu decimal an toàn, không float tự do; **ngân hàng/tài khoản** cần một định danh đã được chuẩn hóa, không chỉ display name. Các trường ảnh hưởng hành động phải có trong đối tượng được phê duyệt hoặc được xử lý bằng policy riêng.
+**Canonical** means the server defines a unique representation of critical data and compares against trusted-origin values. For instance, **currency** needs a deterministic code and **amount** uses minor units or safe decimals rather than arbitrary floats; **bank/account** requires a normalized identifier, not merely a display name. Fields affecting action semantics must reside inside the approved object or be governed by separate policy.
 
-### Nhãn hiển thị không phải identity của target
+### Display labels are not target identity
 
-Tên `Minh An` có thể trùng, Unicode có thể dùng ký tự nhìn giống nhau, hoặc tài khoản có thể được thay sau khi add payee. UI hiển thị tên thân thiện **để người dùng nhận diện**, nhưng server cần bind authorization vào định danh target canonical/version và thông tin có ý nghĩa như destination account fingerprint, bank identifier hoặc payout instrument token. Không xây fingerprint từ một chuỗi user-supplied tùy ý rồi xem đó là bằng chứng đã xác minh tài khoản.
+Names like `Minh An` can collide, Unicode can contain lookalike characters, or an account might be changed after adding the payee. The UI displays friendly names **for human recognition**, while the server must bind authorization to canonical target identity/version and meaningful attributes such as destination account fingerprint, bank identifier, or payout instrument token. Never build a fingerprint from an arbitrary user-supplied string and treat it as proof of a verified account.
 
-## 5. Các kiểu tấn công thay transaction target
+## 5. Attack patterns that swap transaction targets
 
-| Kiểu sai lệch | Ví dụ | Lỗ hổng gốc |
+| Tampering pattern | Example | Root vulnerability |
 |---|---|---|
-| **Parameter tampering** | Gửi `targetId=BEN-99` khi UI hiển thị BEN-42 | Server tin target trong body/URL mà không bind approval |
-| **Target substitution** | Đổi số tài khoản của BEN-42 sau khi ký duyệt | Chỉ bind beneficiary ID, bỏ version/account |
-| **Confused deputy** | Payment worker có credential rộng thực thi target do service khác gợi ý | Service identity bị dùng thay quyền nghiệp vụ |
-| **BOLA/IDOR** | Biết `BEN-99` của tenant khác rồi tham chiếu | Thiếu kiểm object/tenant scope |
-| **Mass assignment** | Update `approvedTargetId`/`amount` bằng PATCH chung | Không tách field/action được phép cập nhật |
-| **TOCTOU** | Target v3 được duyệt, v4 được đọc khi commit | Thiếu version/snapshot/predicate ở điểm thực thi |
-| **Replay** | Dùng lại challenge/approval cho lệnh mới | Không bind intent ID/nonce/TTL hoặc không đánh dấu used |
-| **Race / double submit** | Hai worker chuyển cùng intent | Idempotency/atomic terminal state thiếu |
-| **UI deception** | Người dùng thấy nhãn A nhưng server thực hiện B | Confirmation display không gắn với dữ liệu server sẽ chạy |
-| **Unsafe redirect/destination** | Dữ liệu export gửi tới URL attacker | Chưa validate target/outbound policy/tenant |
-| **Role spoofing** | Payload có `approverRole=admin` | Không lấy entitlement từ PIP tin cậy |
-| **Tenant swap** | Actor có approve@alpha, target thuộc beta | Áp permission sai tenant |
+| **Parameter tampering** | Sends `targetId=BEN-99` while UI displays BEN-42 | Server trusts target in body/URL without binding approval |
+| **Target substitution** | Modifies BEN-42's account number after approval signing | Binds only beneficiary ID, omitting version/account |
+| **Confused deputy** | Payment worker with broad credentials executes target suggested by another service | Service identity used in place of business authorization |
+| **BOLA/IDOR** | Discovers another tenant's `BEN-99` and references it | Missing object/tenant scope check |
+| **Mass assignment** | Updates `approvedTargetId`/`amount` via generic PATCH | Fails to separate editable fields/actions |
+| **TOCTOU** | Target v3 approved, v4 read at commit | Missing version/snapshot/predicate at execution point |
+| **Replay** | Reuses challenge/approval for a new order | Missing intent ID/nonce/TTL binding or consumed marker |
+| **Race / double submit** | Two workers dispatch the same intent | Missing idempotency/atomic terminal state |
+| **UI deception** | User sees label A while server executes B | Confirmation display disconnected from server execution data |
+| **Unsafe redirect/destination** | Exported data sent to attacker URL | Fails to validate target/outbound policy/tenant |
+| **Role spoofing** | Payload includes `approverRole=admin` | Fails to read entitlements from trusted PIP |
+| **Tenant swap** | Actor has approve@alpha, target belongs to beta | Applies permission to wrong tenant |
 
-**Không thể vá các lỗi này chỉ bằng cách ẩn nút hoặc thêm MFA chung.** Phải thiết kế từng quyết định theo **transaction target thật và các tham số bảo mật** tại server.
+**These bugs cannot be fixed merely by hiding buttons or adding generic MFA.** Every decision must be designed around the **real transaction target and security parameters** on the server.
 
-## 6. Mô hình Subject – Action – Resource – Context
+## 6. The Subject – Action – Resource – Context model
 
-Một policy ví dụ cho phê duyệt chuyển tiền:
+Example policy for transfer approval:
 
 ```text
 Subject: user:mai, active, membership alpha,
          permissions transfer:approve@alpha, assignment/cost-center
 
-Action:  transfer:approve  (do use case server chọn)
+Action:  transfer:approve  (selected by server use case)
 
 Resource:
   intent TX-87 / version=1
@@ -146,66 +146,66 @@ Context:
   dual-approval requirements, risk tier, expiry, time,
   originatorId != approverId, approval state
 
-Permit khi:
-  actor đã xác thực và active
-  AND có permission transfer:approve tại alpha
-  AND source thuộc alpha và actor được phép duyệt source
-  AND target canonical thuộc phạm vi được phép, verified & active
-  AND beneficiary version/fingerprint khớp intent
-  AND amount/currency nằm trong hạn mức/phạm vi
-  AND creator != approver (nếu maker-checker)
-  AND assurance/approval workflow/risk controls thỏa
-  AND intent chưa hết hạn, chưa bị thay, chưa applied/cancelled
-  AND mọi quyết định bắt buộc đều Permit
+Permit when:
+  actor is authenticated and active
+  AND holds transfer:approve permission in alpha
+  AND source belongs to alpha and actor may approve source
+  AND canonical target is within allowed scope, verified & active
+  AND beneficiary version/fingerprint matches intent
+  AND amount/currency are within limit/scope
+  AND creator != approver (if maker-checker)
+  AND assurance/approval workflow/risk controls satisfied
+  AND intent unexpired, unaltered, not yet applied/cancelled
+  AND all mandatory decisions evaluate to Permit
 ```
 
-**Permit của PDP** là kết quả đánh giá từ facts tin cậy. Nếu PIP không tải được trạng thái beneficiary, service không được mặc định target đang active. Nếu chưa có MFA mới nhưng policy cho phép step-up, handler có thể trả `StepUpRequired`, **không thực thi giao dịch trước**.
+**PDP Permit** results from evaluating trusted facts. If the PIP fails to load beneficiary status, the service must not default to assuming the target is active. If fresh MFA is missing while policy permits step-up, the handler may return `StepUpRequired`, **without executing the transaction first**.
 
-### Thẩm quyền của actor và tính hợp lệ của target là hai chiều độc lập
+### Actor authority and target validity are two independent dimensions
 
-Một approver hợp lệ có thể chọn một beneficiary hợp lệ, nhưng **cặp actor–target** vẫn có thể không được phép (không cùng scope/cost center, target vừa đổi, phải kiểm soát ngoại lệ). Ví dụ:
+A valid approver might pick a valid beneficiary, yet the **actor–target pair** can still be disallowed (different scope/cost center, newly modified target, exception controls needed). For example:
 
-- Alice được duyệt đơn hàng của cost center CC-1, không được duyệt payout sang beneficiary của CC-7.
-- Beneficiary BEN-42 đã xác minh nhưng mới đổi ngân hàng; chỉ có thể dùng khi hết khoảng chờ hoặc có phê duyệt kép.
-- Source SRC-7 thuộc alpha, target là đối tác bên ngoài được whitelist; khác tenant không tự cho phép hay từ chối mọi giao dịch đối ngoại, mà phải theo **policy về beneficiary và loại giao dịch**. Đối với một **internal target resource** thuộc beta, cần kiểm cross-tenant rõ.
-- Một tài khoản đích ở quốc gia/vùng bị hạn chế theo compliance policy phải qua quyết định chuyên biệt, không bypass bằng `payment_approver`.
+- Alice may approve orders for cost center CC-1, not payouts to beneficiaries of CC-7.
+- Beneficiary BEN-42 is verified but recently changed banks; usable only after a cooling-off period or with dual approval.
+- Source SRC-7 belongs to alpha while target is an allowlisted external partner; differing tenants do not automatically allow or forbid all external transactions—govern via **beneficiary and transaction-type policies**. For an **internal target resource** in beta, enforce explicit cross-tenant checks.
+- A destination account in a compliance-restricted country/region must go through specialized decisions, never bypassed via `payment_approver`.
 
-Không nên mô tả mọi giao dịch đối ngoại là “target.tenantId phải bằng source.tenantId”: tài khoản người nhận của ngân hàng bên ngoài không nhất thiết thuộc hệ thống tenant. **Điều bắt buộc là record beneficiary và quyền quản lý/đề xuất target phải thuộc scope tenant hợp lệ**, còn tính hợp lệ của tài khoản nhận thực do policy thanh toán quy định.
+Never state as a blanket rule for all external transactions that "target.tenantId must equal source.tenantId": an external bank recipient account does not necessarily belong to an internal tenant. **What is mandatory is that the beneficiary record and authority to manage/propose the target belong to a valid tenant scope**, while actual destination account eligibility is governed by payment policy.
 
-## 7. Lifecycle của giao dịch rủi ro cao
+## 7. Lifecycle of a high-risk transaction
 
 ```mermaid
 stateDiagram-v2
-    [*] --> draft: Tạo draft server-side
+    [*] --> draft: Create draft server-side
     draft --> pending_confirmation: Resolve target, validate facts, freeze intent
-    pending_confirmation --> pending_approvals: Actor xác nhận đúng intent
-    pending_approvals --> authorized: Có đủ approvals hợp lệ cho cùng version
-    authorized --> executing: Worker claim / recheck & lock
-    executing --> applied: External/internal execution đã xác nhận theo contract
-    executing --> failed: Không được apply / conflict / rejected
-    draft --> cancelled: Hủy
-    pending_confirmation --> cancelled: Hủy / hết hạn
-    pending_approvals --> cancelled: Hủy / hết hạn
-    authorized --> cancelled: Hủy trước execution theo policy
+    pending_confirmation --> pending_approvals: Actor confirms exact intent
+    pending_approvals --> authorized: Sufficient valid approvals for same version
+    authorized --> executing: Worker claims / rechecks & locks
+    executing --> applied: External/internal execution confirmed per contract
+    executing --> failed: Cannot apply / conflict / rejected
+    draft --> cancelled: Cancel
+    pending_confirmation --> cancelled: Cancel / expire
+    pending_approvals --> cancelled: Cancel / expire
+    authorized --> cancelled: Cancel before execution per policy
     applied --> [*]
     failed --> [*]
     cancelled --> [*]
 ```
 
-Đây là một **state machine mẫu**, không mặc định tất cả sản phẩm phải có các trạng thái này. Có hệ thống tách `executing` thành `submitted_to_provider`, `settled` và `failed_provider`; đó là cần thiết nếu một payment gateway trả trạng thái bất đồng bộ. Điểm bảo mật là **không đi từ draft sang applied chỉ vì client gửi `approved=true`**, và mọi chuyển trạng thái phải có action/principal phù hợp.
+This is a **sample state machine**, not a mandate that all products use identical states. Some systems split `executing` into `submitted_to_provider`, `settled`, and `failed_provider`, which is necessary when a payment gateway reports statuses asynchronously. The security invariant is **never jumping from draft to applied simply because the client sent `approved=true`**, and every transition requires an authorized action/principal.
 
-### Draft và approved intent không được dùng chung lối sửa
+### Drafts and approved intents must not share an edit path
 
-**Draft** có thể được chỉnh target/amount theo `transfer:update_draft` nếu user có quyền. Khi người dùng xác nhận, server tạo một **snapshot frozen** hoặc tăng version rồi đóng sửa những trường đã phê duyệt. Nếu cần sửa sau đó, phải:
+A **draft** may have its target/amount edited via `transfer:update_draft` if the user holds permission. Once confirmed, the server creates a **frozen snapshot** or increments the version and locks edits on approved fields. If later modifications are needed, you must:
 
-1. Tạo intent/version mới (hoặc quay về draft có audit).
-2. Hủy/đánh dấu obsolete tất cả confirmation và approvals ràng buộc version cũ.
-3. Đánh giá lại source, target, amount, currency và risk/assurance.
-4. Yêu cầu xác nhận/phê duyệt mới khi policy bắt buộc.
+1. Create a new intent/version (or revert to draft with audit).
+2. Invalidate/mark obsolete all confirmations and approvals bound to the old version.
+3. Re-evaluate source, target, amount, currency, and risk/assurance.
+4. Require fresh confirmation/approvals when mandated by policy.
 
-Không giữ cờ `approved=true` khi thay beneficiary. Một approval không thể di chuyển từ `BEN-42` sang `BEN-99` bằng thao tác cập nhật record.
+Never preserve `approved=true` when changing the beneficiary. An approval must never migrate from `BEN-42` to `BEN-99` via a record update.
 
-## 8. PEP – PDP – PIP – PAP trong xác nhận transaction target
+## 8. PEP – PDP – PIP – PAP in transaction target confirmation
 
 ```mermaid
 sequenceDiagram
@@ -246,85 +246,85 @@ sequenceDiagram
     end
 ```
 
-**PEP** có ít nhất hai vị trí: API tiếp nhận/phê duyệt và worker thực thi. **PDP** quyết định có thể tạo/duyệt/thực thi chính bộ tham số đó hay không. **PIP** cung cấp identity, membership, quyền nguồn, beneficiary verification, target fingerprint/version, hạn mức/risk và trạng thái. **PAP** quản lý permission catalog, ngưỡng phê duyệt, chính sách target mới và phân tách nhiệm vụ.
+**PEP** sits in at least two places: the intake/approval API and the execution worker. **PDP** decides whether creating/approving/executing that exact parameter set is allowed. **PIP** supplies identity, membership, source rights, beneficiary verification, target fingerprint/version, limits/risk, and state. **PAP** manages the permission catalog, approval thresholds, new-target policies, and separation of duties.
 
-Gateway có thể xác thực token hoặc chặn coarse scope `transfers:write`, nhưng service giữ **bằng chứng đích cuối cùng được sử dụng**. Một worker có service credential gọi provider không được tự bỏ qua target check do API đã trả `202 Accepted` trước đó.
+The gateway may authenticate tokens or block a coarse `transfers:write` scope, yet the service holds **proof of the final destination used**. A worker holding service credentials to call the provider must not skip target checks simply because the API previously returned `202 Accepted`.
 
-### Mỗi action có permission khác nhau
+### Each action has distinct permissions
 
-| Action canonical | Ý nghĩa | Kiểm tra đặc thù |
+| Canonical action | Meaning | Specific checks |
 |---|---|---|
-| `beneficiary:create` | Đăng ký người hưởng | Identity/tenant, verification, risk controls |
-| `beneficiary:update` | Đổi thông tin đích | Quyền mạnh, có thể cần dual control và invalidation |
-| `transfer:create` | Đề xuất transfer intent | Source scope, target allowed, amount/currency |
-| `transfer:confirm` | Người khởi tạo xác nhận chi tiết | Exact intent binding, assurance và TTL |
-| `transfer:approve` | Approver chấp thuận intent | Maker-checker, limit, target/amount binding |
-| `transfer:execute` | Workload thực thi transfer đã đủ điều kiện | System identity + proof/intent, idempotency |
-| `transfer:cancel` | Hủy intent còn hủy được | Actor/role, lifecycle state, provider status |
-| `transfer:view` | Xem trạng thái | Owner/tenant/field-level và metadata policy |
+| `beneficiary:create` | Register beneficiary | Identity/tenant, verification, risk controls |
+| `beneficiary:update` | Modify target details | High privilege, may require dual control and invalidation |
+| `transfer:create` | Propose transfer intent | Source scope, allowed target, amount/currency |
+| `transfer:confirm` | Initiator confirms details | Exact intent binding, assurance, and TTL |
+| `transfer:approve` | Approver authorizes intent | Maker-checker, limits, target/amount binding |
+| `transfer:execute` | Workload executes qualified transfer | System identity + proof/intent, idempotency |
+| `transfer:cancel` | Cancel cancellable intent | Actor/role, lifecycle state, provider status |
+| `transfer:view` | View status | Owner/tenant/field-level and metadata policies |
 
-**Không dùng `transfer:create` như quyền tự execute**. Admin có quyền sửa beneficiary cũng không tự được approve tất cả transfer dùng beneficiary đó; ngược lại, approver không được ngầm đổi destination sau xác nhận.
+**Never treat `transfer:create` as self-execution permission.** An admin permitted to edit beneficiaries is not automatically allowed to approve every transfer using those beneficiaries; conversely, an approver must not silently swap destinations after confirmation.
 
-## 9. Canonical target: Đích phải được resolve từ nguồn có thẩm quyền
+## 9. Canonical target: Targets must be resolved from an authoritative source
 
-Một client có thể gửi `beneficiaryId=BEN-42`, nhưng server phải đọc dữ liệu đích từ kho được kiểm soát:
+A client may send `beneficiaryId=BEN-42`, yet the server must read destination data from a controlled store:
 
 ```text
 Proposed targetId
   → validate format
-  → SELECT beneficiary trong scope tenant/principal
-  → kiểm active/verified/blocked, verification age, ownership
-  → resolve bank/account/instrument token theo nguồn có thẩm quyền
-  → lấy immutable destination snapshot + beneficiary version
-  → tính binding/hash do server thực hiện trên encoding canonical
-  → lưu transfer intent và thông tin để hiển thị cho approver
+  → SELECT beneficiary within tenant/principal scope
+  → check active/verified/blocked, verification age, ownership
+  → resolve bank/account/instrument token from authoritative source
+  → capture immutable destination snapshot + beneficiary version
+  → server computes binding/hash over canonical encoding
+  → store transfer intent and details to display to approver
 ```
 
-Điều cần tránh:
+Pitfalls to avoid:
 
-- **Không** coi `displayName` hay tên payee client cung cấp là định danh pháp lý/tài khoản đích.
-- **Không** so tên ngân hàng tự do nhưng bỏ bank identifier khi xác nhận.
-- **Không** dùng chuỗi `"00123"` và `"123"` thay thế nhau nếu không có quy tắc chuẩn hóa **của hệ thống thanh toán/định danh đó**. Số tài khoản thường không phải số nguyên; phải giữ leading zeros.
-- **Không** dùng `toLowerCase` hay bỏ toàn bộ dấu câu trên tài khoản/địa chỉ mà không có đặc tả canonical hóa; có thể tạo collision hoặc đổi nghĩa.
-- **Không** cho người dùng sửa trực tiếp account identifier trong `PATCH /transfers/:id` nếu target phải đến từ beneficiary registry.
-- **Không** sử dụng alias dễ đổi (email, nickname, QR label, contact name) như một identity target bất biến khi backend không có bước resolve/version.
+- **Do not** treat `displayName` or client-supplied payee names as legal/destination account identifiers.
+- **Do not** match free-text bank names while omitting bank identifiers during confirmation.
+- **Do not** treat strings `"00123"` and `"123"` as interchangeable without normalization rules **of that exact payment/identification system**. Account numbers are generally not integers; preserve leading zeros.
+- **Do not** apply `toLowerCase` or strip all punctuation on accounts/addresses without a canonicalization spec; this can cause collisions or alter meaning.
+- **Do not** let users edit account identifiers directly in `PATCH /transfers/:id` when targets must come from the beneficiary registry.
+- **Do not** use mutable aliases (email, nickname, QR label, contact name) as immutable target identities when the backend lacks a resolve/version step.
 
-### Target record có thể thay đổi dưới cùng ID
+### Target records can change under the same ID
 
-Giả sử `BEN-42` ở version 3 có `bank=B1` và account fingerprint `A9`. Sau approval, quản trị viên cập nhật thành version 4 với fingerprint `B8`. Worker phải **phát hiện** sự thay đổi. Các phương án đúng tùy nghiệp vụ:
+Suppose `BEN-42` at version 3 has `bank=B1` and account fingerprint `A9`. After approval, an admin updates it to version 4 with fingerprint `B8`. The worker must **detect** the change. Valid options depend on business policy:
 
-1. **Fail và yêu cầu phê duyệt lại:** an toàn khi điều kiện mới chưa được ai xác nhận.
-2. **Dùng snapshot cũ** chỉ khi chính sách/payment provider cho phép và snapshot vẫn hợp lệ, có kiểm nguồn, revoke/expiry và provenance đầy đủ; không mặc định dùng đích cũ nếu beneficiary bị block.
-3. **Re-verify/rebind**, phát hành intent mới và lấy đủ approvals mới.
+1. **Fail and require re-approval:** safest when nobody has confirmed the new details.
+2. **Use the old snapshot** only if policy/payment provider allows it and the snapshot remains valid, with source checks, revocation/expiry, and full provenance; never default to using an old destination if the beneficiary was blocked.
+3. **Re-verify/rebind**, issue a new intent, and collect full fresh approvals.
 
-Không được chọn ngầm “version mới nhất” vì như vậy chuyển tiền sang target mà người duyệt **chưa nhìn thấy**.
+Never silently pick "the latest version," as that sends money to a target the approver **never saw**.
 
-## 10. Confirmation và step-up phải gắn với đích cụ thể
+## 10. Confirmation and step-up must bind to the exact target
 
-Một thao tác rủi ro cao có thể yêu cầu người dùng xem lại:
+A high-risk operation may require users to review:
 
 ```text
-Nguồn: Công ty Alpha / SRC-7
-Người hưởng: Minh An (beneficiary BEN-42, verified v3)
-Ngân hàng: B1
-Tài khoản đích: **** 4821
-Số tiền: 150.000.000 VND
-Phí: theo chính sách đã công bố, nếu ảnh hưởng tổng ghi nợ
-Mã giao dịch: TX-87 / version 1
-Hạn xác nhận: 5 phút
+Source: Company Alpha / SRC-7
+Beneficiary: Minh An (beneficiary BEN-42, verified v3)
+Bank: B1
+Destination account: **** 4821
+Amount: 150,000,000 VND
+Fee: per published policy, if affecting total debit
+Transaction ID: TX-87 / version 1
+Confirmation deadline: 5 minutes
 ```
 
-Đây là **màn hình confirmation**, không chỉ một nút `Confirm` bên cạnh role hợp lệ. Những trường **ảnh hưởng target/giá trị giao dịch** phải đến từ **snapshot server-side giống snapshot dùng lúc authorization**; nếu UI và backend dùng hai nguồn khác nhau, user có thể xác nhận A nhưng worker thực hiện B.
+This is a **confirmation screen**, not merely a `Confirm` button next to a valid role. Fields **affecting target/transaction value** must come from the **exact server-side snapshot used during authorization**; if the UI and backend read two different sources, the user could confirm A while the worker executes B.
 
-### Step-up có vai trò gì?
+### What role does step-up play?
 
-Step-up có thể yêu cầu xác thực mạnh hơn tại thời điểm rủi ro: mật khẩu lại, MFA mới, WebAuthn/passkey, kiểm tra thiết bị hoặc approval bởi một actor khác. Nhưng:
+Step-up may require stronger authentication at risky moments: password re-entry, fresh MFA, WebAuthn/passkey, device checks, or approval by another actor. However:
 
-**Một lần MFA thành công không đồng nghĩa đã xác thực đúng transaction target.** Nếu challenge/approval chỉ nói `"đăng nhập thành công"` mà không gắn với intent ID, target, amount và version, attacker có thể dùng cùng một sự kiện MFA để phê duyệt một giao dịch khác.
+**One successful MFA event does not prove verification of the exact transaction target.** If a challenge/approval only states `"login succeeded"` without binding intent ID, target, amount, and version, an attacker can reuse the same MFA event to authorize a different transaction.
 
-### Ràng buộc confirmation vào snapshot
+### Binding confirmation to the snapshot
 
-Một thiết kế cấp cao:
+High-level design:
 
 ```text
 serverCanonicalPayload = canonicalEncode(
@@ -333,7 +333,7 @@ serverCanonicalPayload = canonicalEncode(
   sourceAccountId,
   destinationInstrumentFingerprint, beneficiaryVersion,
   amountMinor, currency,
-  approvedFees/constraints nếu có,
+  approvedFees/constraints if applicable,
   action, expiresAt, nonce
 )
 bindingDigest = SHA-256(serverCanonicalPayload)
@@ -344,47 +344,47 @@ confirmationChallenge = server-issued(
 )
 ```
 
-Server lưu **challenge một lần dùng**, xác minh identity, expiry, nonce, audience, digest và intent state. Bất cứ thay đổi target/amount/source/tenant/role khác nào làm binding thay đổi đều **không được tái sử dụng confirmation**. Đừng tự chọn một kiểu serialize như `JSON.stringify(object)` rồi coi canonical nếu thứ tự key, Unicode, kiểu number hay biểu diễn được xử lý khác nhau giữa các bên; cần định nghĩa canonicalization/codec rõ và test bằng known vectors.
+The server stores a **single-use challenge**, verifying identity, expiry, nonce, audience, digest, and intent state. Any change to target/amount/source/tenant/role that alters the binding **forbids reusing the confirmation**. Never casually choose a serialization like `JSON.stringify(object)` and call it canonical if key ordering, Unicode, number types, or representations differ across components; define an explicit canonicalization/codec and test with known vectors.
 
-### Giới hạn quan trọng của WebAuthn/passkey
+### Important limitation of WebAuthn/passkeys
 
-Một WebAuthn assertion chứng minh authenticator đã đáp ứng **một challenge** dưới chính sách xác thực áp dụng; **authenticator tiêu chuẩn không tự hiển thị hay kiểm chứng** số tài khoản và số tiền của giao dịch. Đưa digest vào challenge có thể giúp **server ràng buộc sự kiện xác thực với intent**, nhưng **không tự chứng minh** người dùng đã xem đúng đích trên một kênh tin cậy. Nếu nội dung confirmation trên trình duyệt bị giả mạo bởi malware, người dùng có thể nhìn A trong khi challenge được tạo cho B.
+A WebAuthn assertion proves an authenticator satisfied **a challenge** under the active authentication policy; **standard authenticators do not display or verify** transaction account numbers and amounts. Embedding the digest in the challenge lets the **server bind the authentication event to the intent**, yet **does not prove** the user saw the right target on a trusted channel. If browser confirmation content is spoofed by malware, the user might see A while the challenge was generated for B.
 
-Với yêu cầu xác nhận đích mạnh, cần cân nhắc **trusted display/out-of-band transaction details**, cơ chế xác thực độc lập hiển thị đích/amount có ràng buộc mật mã, xác thực lại trên thiết bị đáng tin hoặc dual approval theo risk policy. Không gọi một màn hình frontend và một challenge chung là “transaction signing” đã được bảo đảm về ý chí người dùng.
+For strong target confirmation requirements, consider **trusted displays/out-of-band transaction details**, independent authenticators displaying cryptographically bound target/amount, re-verification on a trusted device, or dual approval per risk policy. Never call a frontend screen plus a generic challenge guaranteed "transaction signing" of user intent.
 
-### Trải nghiệm người duyệt hỗ trợ bảo mật thế nào?
+### How approver UX supports security
 
-- Hiển thị **tên người hưởng đã xác minh, định danh ngân hàng và các chữ số tài khoản đủ phân biệt** trong phạm vi cho phép; không chỉ hiển thị nickname.
-- Nêu rõ **điểm thay đổi** so với beneficiary gần nhất: mới tạo, vừa sửa tài khoản, thay ngân hàng, tăng amount, thay currency.
-- Khi target/amount thay đổi trong lúc modal confirmation đang mở, **hủy confirmation cũ và tải snapshot mới**; không chỉ cập nhật text mà giữ approval.
-- Đánh dấu amount/currency/fees/risk tier rõ ràng và có deadline; không che điều kiện quan trọng trong link phụ.
-- Không gửi toàn bộ số tài khoản, OTP, access token hay challenge secret vào analytics/log/URL.
+- Display **verified beneficiary name, bank identifier, and sufficiently distinguishing account digits** within disclosure limits; never show only nicknames.
+- Highlight **changes** compared to the prior beneficiary state: newly created, recently edited account, changed bank, increased amount, changed currency.
+- If target/amount changes while the confirmation modal is open, **invalidate the old confirmation and reload the fresh snapshot**; never just update text while keeping the approval.
+- Display amount/currency/fees/risk tier clearly alongside deadlines; never bury critical terms in secondary links.
+- Never send full account numbers, OTPs, access tokens, or challenge secrets into analytics/logs/URLs.
 
-## 11. Policy cho beneficiary mới hoặc vừa đổi
+## 11. Policies for new or recently modified beneficiaries
 
-Target **mới** hoặc **mới đổi thông tin thanh toán** thường rủi ro hơn target đã dùng lâu. Điều này không nên chỉ là một nhãn UI; policy có thể yêu cầu:
+Targets that are **new** or **recently had payment details updated** carry higher risk than long-standing ones. This should not be merely a UI badge; policy may enforce:
 
-| Trạng thái target | Chính sách minh họa |
+| Target state | Illustrative policy |
 |---|---|
-| Verified, active, không đổi lâu | Được dùng nếu permission/source/amount và approval hợp lệ |
-| Vừa tạo | Hạn mức thấp hơn, step-up hoặc dual control |
-| Vừa đổi account/bank | Invalidate approvals cũ, chờ thời gian kiểm soát hoặc tái xác minh |
-| Bị block/đã xóa | Deny ngay cả khi intent đã từng được approve |
-| Chưa verified | Deny hoặc quy trình xác minh riêng; không tự coi là đã verified |
-| Ownership/tenant beneficiary không khớp scope | Deny tham chiếu registry trái quyền |
-| External destination có risk tier cao | Approval bổ sung hoặc workflow kiểm tra theo policy |
+| Verified, active, unchanged long-term | Usable if permissions/source/amount and approvals are valid |
+| Newly created | Lower limits, step-up, or dual control |
+| Recently changed account/bank | Invalidate old approvals, require cooling period or re-verification |
+| Blocked/deleted | Deny even if intent was previously approved |
+| Unverified | Deny or dedicated verification workflow; never assume verified |
+| Beneficiary ownership/tenant scope mismatch | Deny unauthorized registry reference |
+| External destination with high risk tier | Additional approval or review workflow per policy |
 
-**Không có ngưỡng số tiền hay khoảng chờ phổ quát**; chúng phải do product/security/risk/compliance policy của tổ chức xác định và version hóa. Không hardcode quy tắc `amount > 1000000` mà không quan tâm currency, source account, jurisdiction và hạn mức đã được phê duyệt.
+**There are no universal monetary thresholds or waiting periods**; they must be defined and versioned by your organization's product/security/risk/compliance policies. Never hardcode `amount > 1000000` ignoring currency, source account, jurisdiction, and approved limits.
 
-### Tạo beneficiary và sử dụng beneficiary là hai quyền khác nhau
+### Creating a beneficiary and using a beneficiary are distinct permissions
 
-`beneficiary:create` cho phép đề xuất một đích mới, nhưng không có nghĩa người tạo **được lập tức chuyển tiền** tới đích đó. Có thể cần quy trình xác minh quyền sở hữu, chống sửa thông tin, kiểm tra rủi ro hoặc approver độc lập. Khi target được đổi, ứng dụng phải tìm các pending intents/approvals phụ thuộc và vô hiệu hóa hoặc đưa chúng vào trạng thái review theo hợp đồng.
+`beneficiary:create` permits proposing a new destination, yet does not mean the creator **can immediately transfer money** to it. Ownership verification, anti-tampering controls, risk checks, or independent approvers may be needed. When a target is updated, the application must locate dependent pending intents/approvals and invalidate or route them to review per contract.
 
-## 12. Maker–checker và multi-party approval phải dùng cùng target binding
+## 12. Maker–checker and multi-party approvals must use the same target binding
 
-Một quy trình có thể cần **hai phê duyệt độc lập**, nhất là khoản lớn hoặc target mới. Lỗi tinh vi: Approver A duyệt `TX-87/BEN-42`, approver B duyệt **một version khác** của TX-87, còn service chỉ đếm `COUNT(approval)=2` theo transaction ID và cho thực thi.
+A workflow may require **two independent approvals**, especially for large amounts or new targets. Subtle flaw: Approver A approves `TX-87/BEN-42`, Approver B approves **a different version** of TX-87, while the service merely counts `COUNT(approval)=2` by transaction ID and executes.
 
-**Đúng:** Mỗi approval gắn **intent ID + immutable version/digest**, approver identity, role/tenant, decision, assurance, TTL, policy version và phạm vi. Tại execution, chỉ đếm những approval **hợp lệ cho cùng digest/version** và thỏa separation of duties. Một approval đã ký cho `BEN-42/A9` không thể cộng với approval cho `BEN-99/B8`.
+**Correct:** Each approval binds **intent ID + immutable version/digest**, approver identity, role/tenant, decision, assurance, TTL, policy version, and scope. At execution, count only approvals **valid for the exact same digest/version** that satisfy separation of duties. An approval signed for `BEN-42/A9` cannot combine with an approval for `BEN-99/B8`.
 
 ```text
 TX-87 version 1 → hash H1 → Approver A approves H1
@@ -396,11 +396,11 @@ Execution of version 2:
   approvals for H2: need required count and independence
 ```
 
-Với maker-checker, `createdById != approvedById` là điều kiện cần nếu policy cấm tự phê duyệt; nhưng còn phải kiểm **independent approval group**, approver đang active và chưa mất quyền, không đếm một người duyệt hai lần hoặc một delegated identity được dùng để mạo danh người duyệt thứ hai. Các nghĩa vụ này phải được kiểm ở **service PEP**, không chỉ tính số chữ ký trong UI.
+For maker-checker, `createdById != approvedById` is necessary when policy forbids self-approval; you must also check **independent approval groups**, active approver status without revoked access, no double-counting one person, and no delegated identity impersonating a second approver. These obligations belong in the **service PEP**, not merely counting signatures in the UI.
 
-## 13. Target trong API phải được bind theo use case, không theo request tự do
+## 13. Targets in APIs must be bound by use case, not arbitrary requests
 
-Một HTTP request nguy hiểm:
+A dangerous HTTP request:
 
 ```http
 POST /transfers/TX-87/execute
@@ -415,25 +415,25 @@ Content-Type: application/json
 }
 ```
 
-**Không được nhận** `targetId`, `amountMinor` hoặc `approverId` từ request execute làm nguồn sự thật nếu lệnh chỉ được phê duyệt cho TX-87 ban đầu. Khi thực thi:
+**Never accept** `targetId`, `amountMinor`, or `approverId` from an execute request as truth when the order was only approved for the original TX-87. At execution:
 
-1. Xác thực caller và canonical action `transfer:execute`.
-2. Load **TX-87** từ server-side intent store, trong scope tenant.
-3. Xác minh trạng thái đủ approvals, digest/version, expiry, source/target hiện hành và role/grant.
-4. Chỉ dùng **source/target/amount/currency từ intent đã xác minh**, không dùng bản ghi bị client gửi lại.
-5. Đảm bảo idempotency và conditional state transition trước khi gọi provider.
+1. Authenticate caller and canonical action `transfer:execute`.
+2. Load **TX-87** from the server-side intent store within tenant scope.
+3. Verify sufficient approvals, digest/version, expiry, current source/target state, and role/grants.
+4. Use only **source/target/amount/currency from the verified intent**, never client-retransmitted records.
+5. Enforce idempotency and conditional state transitions before calling the provider.
 
-Client có thể dùng request `POST /transfers/TX-87/confirm` với **nonce/challenge response đã kiểm** và ID, version. Nếu gửi thêm target snapshot để UI đối chiếu, server chỉ so sánh với snapshot authoritative; không tự **thay thế** mục tiêu bằng dữ liệu client.
+Clients may call `POST /transfers/TX-87/confirm` with a **verified nonce/challenge response**, ID, and version. If UI cross-check snapshots are included, the server compares them strictly against the authoritative snapshot; never silently **replace** the target with client data.
 
-### Route alias và GraphQL/queue
+### Route aliases and GraphQL/queues
 
-`POST /transfers/execute`, `Mutation.executeTransfer`, gRPC `Payment.Execute` và queue command `transfer.execute.requested` có thể tạo **cùng side effect**. Nếu một đường check đầy đủ target còn đường khác chỉ check role hoặc service identity, authorization vẫn lỗi. Phải dùng **một use case/service PEP** hoặc cơ chế có policy tương đương, không để controller-specific guard trở thành lối bảo vệ duy nhất.
+`POST /transfers/execute`, `Mutation.executeTransfer`, gRPC `Payment.Execute`, and queue command `transfer.execute.requested` can trigger **the same side effect**. If one path enforces full target checks while another checks only roles or service identity, authorization remains broken. Use **a unified use-case/service PEP** or equivalent policy enforcement, never letting controller-specific guards serve as the sole defense.
 
-## 14. TypeScript: Mô hình intent, target và actor có thẩm quyền
+## 14. TypeScript: Modeling intent, target, and authoritative actors
 
-Ta thiết kế một ví dụ với **VND**, một source account và beneficiary trong registry của tenant, target phải **verified/active**, người phê duyệt không phải người tạo và hạn mức từ entitlement PIP. Các kiểu sau minh họa hợp đồng; trong production cần **runtime validation** cho JSON, database và các nguồn từ service khác.
+We design an example using **VND**, a source account, and a beneficiary inside the tenant's registry, where the target must be **verified/active**, the approver differs from the creator, and limits come from an entitlement PIP. These types illustrate the contract; production requires **runtime validation** across JSON, databases, and external service sources.
 
-### 14.1. Những dữ kiện chính
+### 14.1. Core facts
 
 ```ts
 type TransferAction =
@@ -462,7 +462,7 @@ type ActorFacts = Readonly<{
   approvableSourceIdsByTenant: Readonly<
     Record<string, readonly string[]>
   >;
-  // Ví dụ chỉ VND; hệ thống nhiều currency cần bảng theo currency.
+  // VND-only example; multi-currency systems require a per-currency table.
   approvalLimitVndMinorByTenant: Readonly<Record<string, number>>;
 }>;
 
@@ -486,10 +486,10 @@ type SourceAccount = Readonly<{
 
 type Beneficiary = Readonly<{
   id: string;
-  tenantId: string;      // tenant sở hữu record registry
+  tenantId: string;      // tenant owning the registry record
   status: "verified" | "pending" | "blocked";
   bankId: string;
-  // Fingerprint ổn định do trusted payment registry sinh.
+  // Stable fingerprint generated by trusted payment registry.
   instrumentFingerprint: string;
   version: number;
   changedAtMs: number;
@@ -510,7 +510,7 @@ type TransferIntent = Readonly<{
   bankId: string;
   amountMinor: number;
   currency: "VND";
-  bindingDigest: string;     // do server canonical encoder/hash tạo
+  bindingDigest: string;     // generated by server canonical encoder/hash
   expiresAtMs: number;
   policyVersion: string;
   status: TransferStatus;
@@ -541,17 +541,17 @@ function hasRecentMfa(ctx: VerifiedRequestContext): boolean {
 }
 ```
 
-`instrumentFingerprint` không phải số tài khoản thô và không phải secret/tài khoản do client tự tính. Nếu dùng hash làm fingerprint, cần chuẩn hóa đúng định danh ngân hàng và account theo hợp đồng, chọn cơ chế xử lý dữ liệu nhạy cảm phù hợp (có thể là token tham chiếu do vault cấp, hoặc keyed fingerprint), đồng thời bảo vệ cả metadata vì fingerprint có thể dùng liên kết tài khoản. Không dùng hash hiển thị để **xác minh người hưởng** nếu chưa có registry authority.
+`instrumentFingerprint` is neither a raw account number nor a client-computed secret/account value. If using a hash as a fingerprint, normalize bank and account identifiers strictly per contract, choose appropriate sensitive-data protections (such as a vault reference token or keyed fingerprint), and protect metadata too since fingerprints can link accounts. Never use a display hash to **verify a beneficiary** without registry authority.
 
-### 14.2. Vì sao lưu version và fingerprint?
+### 14.2. Why store version and fingerprint?
 
-Giả sử backend chỉ lưu `beneficiaryId`. Một operator có quyền `beneficiary:update` đổi `BEN-42` từ account A sang B, giữ nguyên ID. Nếu worker lookup BEN-42 **mới nhất** và sử dụng B, approval A đã bị biến thành approval B. `beneficiaryVersion + instrumentFingerprint + bankId` tạo một bộ **binding** để so sánh với snapshot đã được xác nhận.
+Suppose the backend stores only `beneficiaryId`. An operator with `beneficiary:update` changes `BEN-42` from account A to B under the same ID. If the worker looks up the **latest** BEN-42 and uses B, approval A turns into approval B. `beneficiaryVersion + instrumentFingerprint + bankId` form a **binding** tuple compared against the confirmed snapshot.
 
-`sourceVersion` có thể cần khi source account permission, trạng thái hoặc owner/tenant thay đổi; chỉ dựa vào version source không thay thế permission hiện hành ở entitlement service. `policyVersion` giúp phát hiện approval được tạo dưới policy cũ cần xem xét lại, nhưng **policy migration/revalidation** phải có quy tắc rõ, không tự coi mọi version cũ là Permit.
+`sourceVersion` may be needed when source account permissions, status, or owner/tenant change; relying on source version alone does not replace live permission checks in the entitlement service. `policyVersion` helps detect approvals created under outdated policies needing review, yet **policy migration/revalidation** requires explicit rules—never assume every old version is Permit.
 
-## 15. TypeScript: Policy phê duyệt đúng transaction target
+## 15. TypeScript: Policy for approving the exact transaction target
 
-### 15.1. Kiểm tra toàn bộ thuộc tính bắt buộc
+### 15.1. Checking all mandatory attributes
 
 ```ts
 function decideApproveTransfer(
@@ -561,8 +561,8 @@ function decideApproveTransfer(
   target: Beneficiary,
   intent: TransferIntent,
 ): Decision {
-  // Demo validation: adapter production còn phải kiểm schema đầy đủ,
-  // tham số, money/currency và trust provenance từng nguồn dữ kiện.
+  // Demo validation: production adapters must also enforce full schemas,
+  // parameters, money/currency rules, and trust provenance per fact source.
   if (!actor.id || !ctx.actorId || !ctx.tenantId ||
       !source.id || !target.id || !intent.id ||
       !intent.initiatedById || !intent.bindingDigest ||
@@ -632,16 +632,16 @@ function decideApproveTransfer(
 }
 ```
 
-**Hàm này chỉ trả điều kiện cho phép cấp một approval cho intent**, chưa chứng minh actor đã ký một challenge được ràng buộc với digest. PEP phải kiểm **approval proof** riêng (mục 16), và database phải lưu approval **theo đúng intent/version/digest** trong transaction (mục 19).
+**This function only returns whether an approval may be granted for the intent**; it does not prove the actor signed a digest-bound challenge. The PEP must verify the **approval proof** separately (Section 16), and the database must store the approval **against the exact intent/version/digest** inside a transaction (Section 19).
 
-Ngoài ra, bản demo cố ý đơn giản hóa **source authorization** thành danh sách source ID mà approver được phép duyệt. Sản phẩm thực phải có limits theo currency, cost center, source owner, risk, beneficiary lifecycle, tổng hạn mức theo ngày, phân tách nhiệm vụ, trạng thái AML/compliance, approval count và obligational checks theo policy. Nếu một attribute bắt buộc thiếu hoặc PIP không phản hồi, không chuyển thành Permit.
+Furthermore, the demo intentionally simplifies **source authorization** to a list of source IDs the approver may approve. Production systems must also check per-currency limits, cost centers, source ownership, risk, beneficiary lifecycle, daily cumulative limits, separation of duties, AML/compliance status, approval counts, and policy obligations. If a mandatory attribute is missing or the PIP is unresponsive, never default to Permit.
 
-### 15.2. Tạo intent khác với approve intent
+### 15.2. Creating an intent differs from approving an intent
 
-`transfer:create` cho phép đề xuất một giao dịch; nó không tự chứng minh người tạo được approve. Service tạo intent phải **tự resolve** source và beneficiary canonical từ DB/PIP, validate amount/currency, kiểm tenant/source scope của creator và ghi snapshot đã freeze. Sau đó người tạo và các approver thực hiện các action riêng.
+`transfer:create` permits proposing a transaction; it does not prove the creator may approve it. The intent-creation service must **independently resolve** canonical source and beneficiary from the DB/PIP, validate amount/currency, verify the creator's tenant/source scope, and record a frozen snapshot. Afterward, creator and approvers execute distinct actions.
 
 ```ts
-// Pseudocode: trusted context do middleware tạo, input client bị giới hạn.
+// Pseudocode: trusted context created by middleware, client inputs constrained.
 async function createTransfer(req: HttpRequest) {
   const ctx = await requireVerifiedRequestContext(req);
   const amount = parseSafeMoneyMinor(req.body.amountMinor);
@@ -667,8 +667,8 @@ async function createTransfer(req: HttpRequest) {
   if (decision.effect !== "Permit")
     return mapDenyOrStepUp(decision);
 
-  // Server tạo transaction intent, binding digest,
-  // snapshot đích và state pending_confirmation.
+  // Server creates transaction intent, binding digest,
+  // target snapshot, and pending_confirmation state.
   const intent = await transferIntents.createFrozen({
     createdById: actor.id, tenantId: ctx.tenantId,
     source, beneficiary, amountMinor: amount, currency: "VND",
@@ -678,11 +678,11 @@ async function createTransfer(req: HttpRequest) {
 }
 ```
 
-Code trên là **pseudocode**: các helper như `canCreateExactTransfer`, `policyVersionFromTrustedAuthority` và `createFrozen` phải có implementation riêng, validation và transaction/idempotency thực. Trong hệ thống thật, policy version nên lấy từ PDP/PAP metadata của **quyết định đã dùng**, không gọi một nguồn có thể đổi version độc lập giữa hai bước rồi gắn nhầm version mới. Bài phân biệt rõ quyết định **create** khác **approve**, để không lạm dụng một permission chung.
+The code above is **pseudocode**: helpers such as `canCreateExactTransfer`, `policyVersionFromTrustedAuthority`, and `createFrozen` require real implementations, validation, and transactions/idempotency. In a real system, the policy version should come from the PDP/PAP metadata of the **decision actually used**, never from an independent source that could change versions mid-step and attach the wrong version. This lesson cleanly separates **create** vs. **approve** decisions so one broad permission is never abused.
 
-## 16. Xác minh confirmation proof mà không tin cờ từ frontend
+## 16. Verifying confirmation proofs without trusting frontend flags
 
-Một API xác nhận không nên nhận:
+A confirmation API should never look like:
 
 ```json
 {
@@ -695,7 +695,7 @@ Một API xác nhận không nên nhận:
 }
 ```
 
-Lệnh này thiếu bằng chứng cryptographic/challenge và client tự khai identity, đích và assurance. Một contract an toàn hơn là:
+This command lacks cryptographic/challenge evidence and lets the client assert identity, target, and assurance. A safer contract is:
 
 ```ts
 type VerifiedConfirmationProof = Readonly<{
@@ -729,26 +729,26 @@ function bindsExactIntent(
 }
 ```
 
-`ConfirmationVerifier` là một **trusted security component** phải thực hiện thật: xác minh origin/RP hoặc issuer/audience theo công nghệ chọn, challenge đã phát cho actor và intent đó, cryptographic response, expiry, session/assurance, nonce chưa dùng, và **consume atomically** trước khi trả `VerifiedConfirmationProof`. **Không được tạo `VerifiedConfirmationProof` bằng cast từ JSON của client**. `bindsExactIntent` chỉ kiểm sự tương ứng của một **proof đã được xác minh**, không phải trình xác thực mật mã.
+`ConfirmationVerifier` is a **trusted security component** that must genuinely verify origin/RP or issuer/audience per chosen technology, challenges issued for that exact actor and intent, cryptographic responses, expiry, session/assurance, unused nonces, and **consume atomically** before returning `VerifiedConfirmationProof`. **Never construct `VerifiedConfirmationProof` by casting client JSON.** `bindsExactIntent` only checks correspondence of an **already verified proof**, not cryptographic verification itself.
 
-Nếu hệ thống dùng OOB hoặc thiết bị ký có hiển thị thông tin giao dịch, verifier còn phải chứng minh trusted display đã ràng buộc chính nội dung target/amount theo contract. Nếu dùng WebAuthn trên browser thông thường, đừng diễn giải proof thành “người dùng đã nhìn đúng ngân hàng” khi UI không có trusted display.
+If the system uses out-of-band or signing devices displaying transaction details, the verifier must also prove the trusted display bound the exact target/amount per contract. When using standard browser WebAuthn, do not interpret the proof as "the user visually saw the right bank" if the UI lacks a trusted display.
 
-### Xử lý khi người dùng sửa đích giữa lúc challenge đang mở
+### Handling target edits while a challenge is open
 
 ```text
-T1  Browser hiển thị TX-87 version 1 / BEN-42.
-T2  Server phát challenge cho digest H1.
-T3  Actor khác sửa beneficiary → BEN-42 version 4.
-T4  Người dùng hoàn thành challenge cũ H1.
-T5  PEP kiểm beneficiary current vs intent snapshot.
-    => Deny/review; không approve destination mới.
+T1  Browser displays TX-87 version 1 / BEN-42.
+T2  Server issues challenge for digest H1.
+T3  Another actor edits beneficiary → BEN-42 version 4.
+T4  User completes old challenge H1.
+T5  PEP checks current beneficiary vs intent snapshot.
+    => Deny/review; do not approve new destination.
 ```
 
-Ngay cả khi proof khớp H1, **mục tiêu hiện hành phải còn hợp lệ** và policy có thể buộc reissue intent. Không được cập nhật intent digest ở T3 mà vẫn nhận proof H1 bằng fallback.
+Even when the proof matches H1, **the current target must remain valid**, and policy may force reissuing the intent. Never update the intent digest at T3 while still accepting proof H1 via fallback.
 
-## 17. Service PEP: Approve được ràng buộc với đúng intent
+## 17. Service PEP: Approvals bound to the exact intent
 
-Một approval handler cần **load intent từ server**, tính lại/đối chiếu binding bằng nguồn đáng tin, kiểm PIP/PDP và consume proof. Thứ tự thực thi có thể tối ưu nhưng phải bảo đảm không commit approval trên một snapshot đã bị thay.
+An approval handler must **load the intent from the server**, recompute/match bindings via trusted sources, check PIP/PDP, and consume the proof. Execution order can be optimized, provided no approval commits against an altered snapshot.
 
 ```ts
 interface ActorPip {
@@ -832,7 +832,7 @@ class TransferApprovalService {
     if (decision.effect !== "Permit")
       return { kind: "denied" };
 
-    // Chỉ verifier tin cậy mới tạo VerifiedConfirmationProof.
+    // Only a trusted verifier creates VerifiedConfirmationProof.
     let proof: VerifiedConfirmationProof | null;
     try {
       proof = await this.verifier.verifyAndConsume({
@@ -848,8 +848,8 @@ class TransferApprovalService {
       return { kind: "denied" };
 
     try {
-      // Repository phải kiểm lại intent/status/version/digest,
-      // beneficiary/source và độc lập approver trong transaction.
+      // Repository must re-check intent/status/version/digest,
+      // beneficiary/source, and approver independence inside transaction.
       const outcome = await this.store.saveApprovalIfUnchanged({
         intent, actorId: ctx.actorId, proof,
         expectedBeneficiaryVersion: target.version,
@@ -865,31 +865,31 @@ class TransferApprovalService {
 }
 ```
 
-**Giới hạn cố ý của ví dụ:** Chưa bao gồm audit, policy risk obligations, approval count, consent UI, issuer verification, provider settlement, entitlement revision và cơ chế gắn source/target state trong DB nếu chúng nằm ở các service khác nhau. Mã thể hiện **hợp đồng bắt buộc** giữa service PEP, verifier và repository, không phải bản cài production hoàn chỉnh.
+**Intentional limitations of this example:** Omits auditing, policy risk obligations, approval counts, consent UI, issuer verification, provider settlement, entitlement revisions, and mechanisms tying source/target state across DBs if located in separate services. The code illustrates the **mandatory contract** between service PEP, verifier, and repository, not a complete production implementation.
 
-Quan trọng hơn, việc `verifyAndConsume` xảy ra **trước** transaction ghi approval có thể khiến một challenge đã dùng nhưng save thất bại. Đó là **fail-safe** (user phải phát challenge mới), không phải lý do cho phép tái sử dụng challenge. Có thể thiết kế reservation/atomic consume cùng persistence nếu chung nguồn hoặc dùng idempotent proof log; không đưa một confirmation đã tiêu thụ vào lệnh khác.
+More importantly, calling `verifyAndConsume` **before** the approval persistence transaction can leave a challenge consumed if saving fails. That is **fail-safe** (the user must request a fresh challenge), never a justification for reusing challenges. You may design reservation/atomic consumption alongside persistence if sharing a datastore or using an idempotent proof log; never apply a consumed confirmation to another command.
 
-## 18. Dữ liệu nào không được client tự quyết định?
+## 18. Which data must clients never decide themselves?
 
-| Dữ liệu client có thể gửi | Dữ kiện server phải xác minh |
+| Client-sent data | Facts the server must verify |
 |---|---|
-| `beneficiaryId` | Registry record đúng tenant, status, version, instrument fingerprint |
-| `sourceId` | Source account canonical, active, owner/cost center, debit permission |
-| `amountMinor/currency` | Parse an toàn, giới hạn, currency/rules, snapshot/version |
-| `approval=true` | Chính actor hợp lệ và approval proof gắn đúng digest |
-| `approverId` | Từ identity/session đã xác thực, không từ payload |
-| `tenantId` | Membership, context đã xác minh và source/registry scope |
-| `approvedVersion` | DB intent version, không tin số version do client khai |
-| `targetAccountNumber` | Chỉ dùng nếu flow registration có xác minh riêng; không thay beneficiary snapshot |
-| `providerPaymentId` | Response/callback provider đã xác thực, bind intent và amount/target |
-| `riskLevel` | Từ risk engine/PIP có thẩm quyền |
-| `feeOverride` | Pricing/approval policy; nếu làm thay đổi tổng debit, phải nằm trong binding |
+| `beneficiaryId` | Registry record in right tenant, status, version, instrument fingerprint |
+| `sourceId` | Canonical source account, active, owner/cost center, debit permission |
+| `amountMinor/currency` | Safe parsing, limits, currency/rules, snapshot/version |
+| `approval=true` | Actual valid actor and approval proof bound to exact digest |
+| `approverId` | From verified identity/session, never payload |
+| `tenantId` | Verified membership, context, and source/registry scope |
+| `approvedVersion` | DB intent version, never trust client-supplied version numbers |
+| `targetAccountNumber` | Used only in dedicated verified registration flows; never overrides beneficiary snapshot |
+| `providerPaymentId` | Authenticated provider response/callback bound to intent and amount/target |
+| `riskLevel` | From authoritative risk engine/PIP |
+| `feeOverride` | Pricing/approval policy; if altering total debit, must belong to binding |
 
-Một client hoàn toàn có thể **đề xuất** amount/beneficiary ở bước draft. Nhưng **quyết định được dùng ở bước execute phải lấy từ intent đã đóng và đã được cấp quyền**, không phải thông số mới gửi trong một POST thực thi.
+A client may certainly **propose** amount/beneficiary during draft creation. However, **values used at execution must come from the frozen, authorized intent**, never from fresh parameters sent in an execution POST.
 
-## 19. PostgreSQL: Schema để lưu target binding và approvals
+## 19. PostgreSQL: Schema for storing target bindings and approvals
 
-Một cách triển khai là lưu **intent snapshot ở server** và các approval ràng buộc tới **exact version/digest**. SQL dưới đây là schema **minh họa**, chưa bao gồm đầy đủ khóa ngoại, bảng account, mã hóa dữ liệu thanh toán, RLS, encryption-at-rest, retention và các ràng buộc của nhà cung cấp.
+One implementation approach stores the **server-side intent snapshot** and approvals bound to **exact version/digest**. The SQL below is an **illustrative** schema, omitting complete foreign keys, account tables, payment data encryption, RLS, encryption at rest, retention, and provider constraints.
 
 ```sql
 CREATE TABLE payment_beneficiaries (
@@ -954,28 +954,28 @@ CREATE INDEX transfer_approvals_binding_idx
 ON transfer_approvals (transfer_id, intent_version, binding_digest);
 ```
 
-**Lưu ý về schema:** Bảng `transfer_approvals` phải được ghi **chỉ qua service có thẩm quyền**, kiểm đúng `tenant_id` từ intent và chứng cứ proof. Foreign key `transfer_id` một mình không tự ép tenant consistency; một mô hình production có thể thêm composite foreign key và unique constraint tương ứng. `binding_digest` không được coi như mật khẩu hay authorization token tự thân; security đến từ **quá trình tạo/kiểm proof, khóa ghi và quyền DB**, không chỉ từ trường text.
+**Schema note:** `transfer_approvals` must be written **only through an authoritative service**, checking exact `tenant_id` from the intent and proof evidence. Foreign key `transfer_id` alone does not enforce tenant consistency; a production model can add corresponding composite foreign keys and unique constraints. `binding_digest` must not be treated as a password or standalone authorization token; security comes from **proof creation/verification, write locks, and DB permissions**, not merely text columns.
 
-### Intent “immutable” không chỉ là tên cột
+### "Immutable" intent is more than a column name
 
-Một schema có thể chứa snapshot nhưng nếu runtime DB credential có `UPDATE transfer_intents SET beneficiary_id=...`, tính bất biến vẫn bị phá. Phòng vệ nhiều lớp:
+A schema can store a snapshot, yet if runtime DB credentials allow `UPDATE transfer_intents SET beneficiary_id=...`, immutability is broken. Defense in depth:
 
-1. Tách permission DB: runtime chỉ được gọi các operation/column theo state machine, không có update tự do mọi field của intent.
-2. Kiểm trước và sau trong transaction; nếu target/amount phải đổi, tạo **new intent version** hoặc record mới, không sửa approval đã phát.
-3. Cài invariant qua transition functions/trigger phù hợp, audit thay đổi và kiểm source/beneficiary version.
-4. Một snapshot bất biến có thể được lưu theo **append-only versions** để truy vết; tránh tự động “cập nhật mới nhất” mà làm sai digest.
-5. Tách quyền của service cập nhật beneficiary với service ghi approval và service gọi provider.
+1. Separate DB privileges: runtime may only invoke state-machine-allowed operations/columns, with no arbitrary updates to intent fields.
+2. Check before and after inside transactions; if target/amount must change, create a **new intent version** or new record rather than mutating issued approvals.
+3. Enforce invariants via appropriate transition functions/triggers, audit modifications, and verify source/beneficiary versions.
+4. Immutable snapshots can be stored as **append-only versions** for traceability; avoid silently "updating to latest" in a way that invalidates digests.
+5. Separate DB permissions of the beneficiary-updating service, the approval-writing service, and the provider-calling service.
 
-**Không lưu raw account number trong message log/outbox** nếu không cần; sử dụng vault/token tham chiếu an toàn và metadata tối thiểu. Tuy nhiên, worker phải có cách lấy **đúng tài khoản đã được authorize**; không chỉ gửi masked account hoặc nickname.
+**Never store raw account numbers in message logs/outboxes** unnecessarily; use vault/token references and minimal metadata. Still, the worker must have a secure path to fetch the **exact authorized account**—never sending just a masked account or nickname.
 
-## 20. Atomic approval: Không đếm chữ ký cho transaction version khác
+## 20. Atomic approval: Never count signatures from another transaction version
 
-Khi server nhận proof hợp lệ cho TX-87/version 1/digest H1, database cần bảo đảm **intent chưa đổi** và beneficiary/source còn phù hợp:
+When the server receives a valid proof for TX-87/version 1/digest H1, the database must ensure the **intent has not changed** and beneficiary/source remain valid:
 
 ```sql
 BEGIN;
 
--- Pseudocode SQL: khóa intent và các rows thuộc cùng database.
+-- SQL pseudocode: lock intent and rows in the same database.
 SELECT t.id, t.tenant_id, t.intent_version, t.binding_digest,
        t.source_id, t.beneficiary_id,
        t.beneficiary_version, t.beneficiary_fingerprint,
@@ -996,9 +996,9 @@ WHERE t.id = :trustedIntentId
 FOR UPDATE OF t
 FOR SHARE OF b;
 
--- Service kiểm có đúng một intent, source hiện hành phù hợp,
--- actor có transfer:approve, không tự duyệt, proof chưa dùng.
--- Nếu bất kỳ check nào thất bại: ROLLBACK.
+-- Service checks exactly one intent, current source validity,
+-- actor holds transfer:approve, no self-approval, unused proof.
+-- If any check fails: ROLLBACK.
 
 INSERT INTO transfer_approvals (
   transfer_id, tenant_id, intent_version, binding_digest,
@@ -1011,14 +1011,14 @@ VALUES (
 )
 ON CONFLICT DO NOTHING;
 
--- 0 row do duplicate/proof reused KHÔNG được đếm là approval mới.
--- Chỉ commit khi tất cả condition/invariants hợp lệ.
+-- 0 rows due to duplicate/reused proof MUST NOT count as a new approval.
+-- Commit only when all conditions/invariants pass.
 COMMIT;
 ```
 
-Đây **không phải script chạy nguyên khối**: các dòng bình luận mô tả nhánh application và source validation, còn tính đúng đắn phụ thuộc kiểm return row count và rollback. Để khóa cả source state trong cùng database, cần truy vấn/lock source row và kiểm version/active/currency; nếu source nằm ở service khác thì **không thể coi một transaction PostgreSQL là atomic với service đó**. Khi source/target ở DB riêng, thiết kế phải có grant/version/consistency window và recheck tại execution.
+This is **not a turnkey runnable script**: comments mark application branching and source validation, while correctness depends on checking affected row counts and rolling back. To lock source state in the same database, query/lock the source row and check version/active/currency; if the source resides in another service, **a PostgreSQL transaction cannot be atomic with that service**. When source/target live in separate DBs, designs need grant/version/consistency windows and execution-time rechecks.
 
-### Kiểm approval count đúng nghĩa
+### Meaningfully checking approval counts
 
 ```sql
 SELECT COUNT(DISTINCT a.approver_id) AS matched_approvals
@@ -1031,41 +1031,41 @@ WHERE a.transfer_id = :trustedIntentId
   AND a.policy_version = t.policy_version;
 ```
 
-Chỉ được kết luận “đủ approvals” khi `matched_approvals >= required_approvals` **và** từng approval còn thỏa policy: approver độc lập, có quyền/grant được công nhận, assurance, proof chưa dùng lại, không phải creator nếu maker-checker cấm, đúng scope/hạn dùng. `COUNT` không tự chứng minh những điều kiện này; một record `approved_at` do client tự insert không thể là approval hợp lệ.
+Conclude "sufficient approvals" only when `matched_approvals >= required_approvals` **and** every approval still satisfies policy: independent approvers, recognized grants/roles, assurance, unconsumed proofs, not the creator if maker-checker prohibits, valid scope/expiry. `COUNT` alone does not prove those conditions; a client-inserted `approved_at` row is never a valid approval.
 
-### Thay target khi đang chờ approvals
+### Target changes while awaiting approvals
 
 ```text
 TX-87 v1, digest H1, beneficiary version 3
   Approval A: H1
-  Approval B: chưa có
+  Approval B: pending
 
-Beneficiary đổi version 4
-  → A không còn phù hợp nếu policy yêu cầu version hiện hành
-  → TX-87 phải bị đánh dấu stale/needs_reconfirmation
-  → Không lấy Approval A: H1 để duyệt transfer v2/H2
+Beneficiary changes to version 4
+  → A is no longer eligible if policy requires current version
+  → TX-87 must be marked stale/needs_reconfirmation
+  → Never carry Approval A: H1 onto transfer v2/H2
 ```
 
-Với các update beneficiary trong cùng database, có thể dùng lock/version và trigger/invalidation/outbox để đánh dấu các pending intents cần review. Với data replication/eventual consistency, cần đo độ trễ propagate, không tuyên bố mọi service nhận revoke tức thời chỉ vì row đã đổi.
+For beneficiary updates in the same database, locks/versions and triggers/invalidations/outboxes can flag pending intents needing review. With data replication/eventual consistency, measure propagation lag rather than claiming every service sees revocations instantaneously just because a row changed.
 
-## 21. Execution: Giao dịch thật phải giữ nguyên target được cấp quyền
+## 21. Execution: Actual execution must preserve the authorized target
 
-Một approval đủ số lượng **chưa phải hành vi chuyển tiền**. Worker có service credential mạnh, vì vậy phải:
+Sufficient approvals **do not themselves constitute moving money**. Workers hold powerful service credentials, so they must:
 
-1. Xác minh producer/issuer và load **intent ID từ kho authoritative**, không tin `targetAccount`, `currency` hoặc `authorized=true` trong queue payload.
-2. Khóa hoặc claim **đúng intent version/digest**, kiểm trạng thái `authorized`, chưa expired/blocked/cancelled.
-3. Revalidate source account, beneficiary version/status/fingerprint và policy của hệ thống (theo current authority hoặc bounded grant đã phê duyệt).
-4. Đối chiếu số approvals hợp lệ **cho cùng digest**, không trộn version; kiểm SoD, approval expiry và risk obligations.
-5. Ghi một transition **idempotent** tới trạng thái `executing`/`ready_to_submit` kèm outbox command có idempotency reference.
-6. Chỉ gửi **đúng source, destination instrument token, amount/currency** từ immutable snapshot đến provider; không sử dụng dữ liệu mục tiêu mới nhất chưa phê duyệt.
-7. Kiểm response/callback có nguồn đáng tin, bind provider transaction ID, intent ID, amount, currency, destination/reference và trạng thái.
-8. Reconcile kết quả trước khi đánh dấu `applied`; một HTTP timeout không chứng minh provider chưa nhận lệnh.
+1. Verify producer/issuer and load the **intent ID from the authoritative store**, never trusting `targetAccount`, `currency`, or `authorized=true` in queue payloads.
+2. Lock or claim the **exact intent version/digest**, checking `authorized` status and ensuring it is unexpired/unblocked/uncancelled.
+3. Revalidate source account, beneficiary version/status/fingerprint, and system policies (per current authority or approved bounded grant).
+4. Match valid approval counts **for the exact same digest**, never mixing versions; check SoD, approval expiry, and risk obligations.
+5. Record an **idempotent** transition to `executing`/`ready_to_submit` alongside an outbox command carrying an idempotency reference.
+6. Send only the **exact source, destination instrument token, and amount/currency** from the immutable snapshot to the provider; never use unapproved latest target data.
+7. Verify response/callback comes from a trusted source, binding provider transaction ID, intent ID, amount, currency, destination/reference, and status.
+8. Reconcile outcomes before marking `applied`; an HTTP timeout does not prove the provider never received the order.
 
-### Chốt giao dịch bằng conditional transition
+### Finalizing via conditional transition
 
 ```sql
--- Sau khi Service PEP đã chứng minh đủ quyền và approvals.
--- Đây là một bước claim/transition, không phải lời gọi provider.
+-- After Service PEP proves sufficient permissions and approvals.
+-- This is a claim/transition step, not the provider call itself.
 UPDATE transfer_intents AS t
 SET status = 'executing'
 WHERE t.id = :trustedIntentId
@@ -1090,11 +1090,11 @@ RETURNING
   t.amount_minor, t.currency, t.binding_digest;
 ```
 
-**Cập nhật 0 row không phải thành công.** Kết quả `RETURNING` chỉ chứa dữ liệu đã được ràng buộc, nhưng vẫn phải resolve **đúng payout instrument** từ vault/provider với version/snapshot phù hợp; không lấy tài khoản mới theo beneficiary alias rồi lặng lẽ bỏ qua fingerprint. Nếu target đổi giữa kiểm và claim trên DB khác, cần giao thức kiểm độ mới/lock/reconciliation thích hợp; câu SQL trên chỉ bảo vệ state nó thấy ở database cục bộ.
+**Updating 0 rows is not success.** `RETURNING` yields bound data, yet you must still resolve the **exact payout instrument** from the vault/provider matching the version/snapshot; never fetch a new account by beneficiary alias while silently ignoring the fingerprint. If the target changes between checking and claiming across separate DBs, use appropriate freshness/lock/reconciliation protocols; this SQL guards only the state visible in the local database.
 
-### Không giữ database transaction mở qua external payment call
+### Do not hold database transactions open across external payment calls
 
-Một thiết kế không nên bắt đầu transaction PostgreSQL, khóa nhiều row rồi chờ HTTP từ ngân hàng trong nhiều giây/phút. Thay vào đó:
+A design must not open a PostgreSQL transaction, lock multiple rows, and wait seconds or minutes for a bank HTTP call. Instead:
 
 ```text
 Transaction A:
@@ -1105,68 +1105,68 @@ Transaction A:
 Outbox / Worker:
   Consume exact bound command
   Verify execution lease/current authority per policy
-  Call provider với provider idempotency key và exact target
+  Call provider with provider idempotency key and exact target
 
 Transaction B:
   Record verified provider outcome
   Transition applied/failed/pending, emit domain event
 ```
 
-Khoảng giữa A và provider call luôn là một **distributed consistency window**. Với hành động cần revocation gần tuyệt đối, phải thiết kế **execution gate/recheck ngay trước gửi** và giới hạn khoảng trễ; không tuyên bố đạt atomicity xuyên PostgreSQL và provider chỉ bằng outbox.
+The gap between A and the provider call is always a **distributed consistency window**. For actions needing near-absolute revocation, design an **execution gate/recheck right before dispatch** and bound delays; never claim atomicity across PostgreSQL and a provider solely via an outbox.
 
-### Provider idempotency và trạng thái “không biết kết quả”
+### Provider idempotency and "unknown outcome" states
 
-Provider có thể nhận transfer rồi timeout trước khi trả response. Nếu worker gửi lại một yêu cầu **khác idempotency key**, tiền có thể được chuyển hai lần. Cần dùng cùng một **provider idempotency key** có scope hợp lệ theo provider contract, giữ transaction reference, kiểm kết quả qua reconciliation và đảm bảo duplicate callback không đánh dấu applied hai lần.
+A provider may accept a transfer and time out before returning a response. If the worker resends a request with a **different idempotency key**, money could be sent twice. Reuse the same **provider idempotency key** properly scoped per provider contract, retain transaction references, reconcile outcomes, and ensure duplicate callbacks never mark `applied` twice.
 
-Không phải provider nào cũng hỗ trợ exactly-once theo cách giống nhau. Nếu provider thiếu cơ chế idempotency cần thiết, phải dùng hợp đồng reconciliation/hold/manual review phù hợp rủi ro; **không retry mù lệnh chuyển tiền**.
+Not all providers support exactly-once in the same way. If a provider lacks necessary idempotency mechanisms, enforce reconciliation/hold/manual review contracts commensurate with risk; **never blindly retry transfer orders**.
 
-## 22. Khi target hoặc quyền thay đổi: Revalidation và revocation
+## 22. When targets or permissions change: Revalidation and revocation
 
-Hành động rủi ro cao thường kéo dài từ vài giây đến hàng giờ. Trong thời gian đó có thể xảy ra:
+High-risk actions often span seconds to hours. Meanwhile, events can occur:
 
 ```text
-T1  Intent TX-87 v1 target BEN-42 v3 được xác nhận.
-T2  Approver Mai duyệt digest H1.
-T3  Beneficiary BEN-42 bị block do phát hiện gian lận.
-T4  Worker nhận outbox command TX-87.
-T5  Provider chưa được gọi.
+T1  Intent TX-87 v1 target BEN-42 v3 confirmed.
+T2  Approver Mai approves digest H1.
+T3  Beneficiary BEN-42 blocked due to fraud detection.
+T4  Worker picks up outbox command TX-87.
+T5  Provider has not yet been called.
 ```
 
-Theo policy mẫu **current-target/current-authority**, tại T4/T5 phải **Deny/Park**, không chuyển tiền cho BEN-42 dù approval hợp lệ ở T2. Bằng chứng “đã duyệt đúng đích” không đồng nghĩa **đích vẫn được phép sử dụng hiện nay**.
+Under the sample **current-target/current-authority** policy, T4/T5 must **Deny/Park**, refusing to transfer to BEN-42 even though approval was valid at T2. Proof of "approved the right target" does not mean **the target is still permitted now**.
 
-### Chính sách độ mới cần viết rõ
+### Freshness policies must be explicit
 
-| Loại thay đổi | Hành vi mẫu trước execution |
+| Change type | Sample pre-execution behavior |
 |---|---|
-| Beneficiary đổi account/bank | Reject intent cũ; rebind và phê duyệt lại |
-| Beneficiary bị block/revoked | Reject hoặc hold, không execute |
-| Beneficiary thay display name nhưng account không đổi | Policy quyết định có invalidate; không tự coi là account đổi |
-| Source account bị đóng/hạn mức mất | Reject/hold; không lấy source khác |
-| Actor/approver mất role trước execution | Theo current authority: recheck và Deny; bounded grant: kiểm TTL/revocation |
-| Thay amount/currency/fees ảnh hưởng nghĩa vụ | New intent/digest/approval nếu policy yêu cầu |
-| Transaction state applied/cancelled | Không apply lần hai hoặc hồi sinh canceled |
-| Approval đã hết hạn | Không đếm approval cũ vào authorization hiện hành |
-| Risk policy version đổi | Re-evaluate/approve lại hoặc migrate được phê duyệt; không tự Permit |
-| Service/broker tạm mất kết nối PIP | Indeterminate, không chuyển tiền |
+| Beneficiary changed account/bank | Reject old intent; rebind and re-approve |
+| Beneficiary blocked/revoked | Reject or hold, do not execute |
+| Beneficiary changed display name while account unchanged | Policy decides whether to invalidate; do not treat as account swap |
+| Source account closed/limit lost | Reject/hold; never pick another source |
+| Actor/approver lost role before execution | Current authority: recheck and Deny; bounded grant: check TTL/revocation |
+| Amount/currency/fees affecting obligations changed | New intent/digest/approval if required by policy |
+| Transaction state already applied/cancelled | Never apply twice or resurrect cancelled |
+| Approval expired | Exclude stale approval from current authorization |
+| Risk policy version changed | Re-evaluate/re-approve or run approved migration; never auto-Permit |
+| Service/broker temporarily loses PIP connection | Indeterminate, do not move funds |
 
-**Không phải mọi sự kiện về đích đều đòi một hành vi giống nhau.** Ví dụ sửa dấu trong tên hiển thị có thể không thay payment instrument, nhưng với chính sách yêu cầu người hưởng khớp tên tài khoản, đây có thể là thay đổi cần review. Cần phân loại **security-relevant target fields** và version hóa có chủ đích thay vì dựa vào bất kỳ edit nào hoặc ngầm bỏ qua edit nào.
+**Not every target event demands identical handling.** Fixing a diacritic in a display name may leave the payment instrument intact, whereas under policies requiring name-to-account matching it may require review. Classify **security-relevant target fields** and version intentionally rather than reacting identically to every edit or silently ignoring edits.
 
-### Revoke sau khi đã gửi provider
+### Revoking after dispatch to provider
 
-Khi provider đã tiếp nhận giao dịch, thu hồi role hoặc block beneficiary **không có nghĩa có thể hủy được chuyển tiền**. Tùy provider/state có thể gửi cancel/recall, nhưng phải kiểm action `transfer:cancel`, quyền nguồn, transaction ID, trạng thái settlement và giới hạn pháp lý/provider. Audit không được sửa lịch sử thành “chưa từng chuyển”; hệ thống cần reconciliation và xử lý hậu quả theo quy trình.
+Once a provider accepts a transaction, revoking a role or blocking a beneficiary **does not automatically cancel the transfer**. Depending on provider/state, a cancel/recall request may be sent, requiring `transfer:cancel` checks, source rights, transaction ID, settlement state, and legal/provider limits. Audits must never rewrite history to "never sent"; reconcile and resolve consequences per workflow.
 
-## 23. Tenant, source, target và service identity trong microservices
+## 23. Tenant, source, target, and service identity in microservices
 
-Một payment service có thể nhận request qua API Gateway hoặc RPC nội bộ. Nếu chỉ kiểm service credential `finance-api` và dùng trường `approvedTarget` từ JSON, service trở thành **confused deputy**: người không có quyền lợi dụng credential mạnh của service để chuyển sai đích.
+A payment service may receive requests via an API Gateway or internal RPC. Checking only the `finance-api` service credential while trusting `approvedTarget` from JSON turns the service into a **confused deputy**: unauthorized users abuse the service's broad credential to send to the wrong destination.
 
-### Hai lớp identity
+### Two identity layers
 
-- **Caller workload:** service nào đang gọi RPC/queue; xác thực qua mTLS/workload token, issuer/audience và ACL của transport.
-- **Business actor/principal:** user/approver hoặc system workflow nào đã được cấp quyền trên **intent/source/target**. Actor và principal phải được truyền có ràng buộc hoặc tra cứu từ nguồn server-issued; không lấy `X-Approver: admin` do client tự khai.
+- **Caller workload:** which service calls the RPC/queue; authenticated via mTLS/workload tokens, issuer/audience, and transport ACLs.
+- **Business actor/principal:** which user/approver or system workflow was authorized on the **intent/source/target**. Actor and principal must be propagated with binding or looked up from server-issued sources; never trust client-asserted `X-Approver: admin`.
 
-Một worker có quyền kỹ thuật gọi provider **không được** tự thực thi mọi transaction. Nó cần xác minh đúng intent đã đủ approval, target snapshot, actor/grant và state.
+A worker with technical credentials to call a provider **must not** blindly execute every transaction. It must verify the intent holds sufficient approvals, target snapshot, actor/grant, and state.
 
-### Ranh giới tenant của beneficiary registry
+### Tenant boundaries of the beneficiary registry
 
 ```sql
 SELECT id, tenant_id, bank_id,
@@ -1176,20 +1176,20 @@ WHERE id = :candidateBeneficiaryId
   AND tenant_id = :verifiedTenantId;
 ```
 
-`tenant_id` ở đây là **tenant sở hữu beneficiary record**, không nhất thiết là “tenant của tài khoản ngân hàng người nhận bên ngoài”. Khi chuyển tới external account, beneficiary vẫn phải được tenant đang sử dụng quản lý/xác minh theo policy. Không cho tenant alpha đoán và tham chiếu record beneficiary của tenant beta vì chúng có cùng số tài khoản hoặc biết ID.
+`tenant_id` here is the **tenant owning the beneficiary record**, not necessarily "the tenant of the external recipient bank account." Even when paying external accounts, beneficiaries must be managed/verified by the active tenant per policy. Never let tenant alpha guess and reference tenant beta's beneficiary records merely because they share an account number or know the ID.
 
-### Một target hợp lệ có thể bị dùng sai loại action
+### A valid target can be used for the wrong action type
 
-Beneficiary BEN-42 có thể được phép nhận **refund** từ một giao dịch gốc nhưng không được phép nhận **payout tùy ý**. Phân biệt:
+Beneficiary BEN-42 might be allowed to receive a **refund** from an original payment yet forbidden to receive an **arbitrary payout**. Distinguish:
 
-- `refund:issue` với điều kiện target có thể phải là payment instrument gốc hoặc đích do chính sách hoàn tiền cho phép.
-- `transfer:execute` với beneficiary đã xác minh và đầy đủ approval.
-- `export:deliver` với địa chỉ/email/bucket nhận dữ liệu, domain allowlist và classification.
-- `user_role:assign` với target user/role/grantability.
+- `refund:issue` where the target may be constrained to the original payment instrument or refund-policy-approved destinations.
+- `transfer:execute` with a verified beneficiary and full approvals.
+- `export:deliver` with target address/email/bucket, domain allowlist, and classification.
+- `user_role:assign` with target user/role/grantability.
 
-**Target authorization là cặp actor–action–target–resource–context**, không phải một cờ `beneficiary.verified=true` đủ cho mọi chức năng.
+**Target authorization is an actor–action–target–resource–context tuple**, not a single `beneficiary.verified=true` flag valid across all features.
 
-### Ví dụ không liên quan tiền: Target của cấp role
+### Non-monetary example: Target of a role grant
 
 ```text
 Intent: GRANT_ROLE
@@ -1201,32 +1201,32 @@ Intent: GRANT_ROLE
   intentDigest = H1
 ```
 
-Nếu UI xác nhận cấp `billing_viewer` cho `U7` nhưng API thực thi `billing_admin` cho `U9`, lỗi **thay transaction target** cũng gây leo thang đặc quyền. Phải bind **target user, target role, target tenant, action và expiration**; kiểm actor được phép cấp **role cụ thể** cho user cụ thể. Tương tự, chức năng reset MFA phải bind **target user và recovery destination** chứ không chỉ kiểm role support.
+If the UI confirms granting `billing_viewer` to `U7` while the API executes `billing_admin` for `U9`, **transaction target substitution** causes privilege escalation. Bind **target user, target role, target tenant, action, and expiration**; verify the actor is allowed to grant **that specific role** to that user. Likewise, MFA reset must bind **target user and recovery destination**, not merely check a support role.
 
-## 24. Fail closed, audit và kiểm soát dữ liệu nhạy cảm
+## 24. Fail closed, auditing, and controlling sensitive data
 
-Không phải mọi trường hợp giao dịch chưa thực thi là `Deny`. Có thể là chưa đủ dữ kiện, hết hạn challenge, target thay đổi hoặc provider đã nhận nhưng outcome chưa biết:
+Not every unexecuted transaction is a `Deny`. It might reflect missing facts, expired challenges, target changes, or an accepted provider request with an unknown outcome:
 
-| Kết quả/sự cố | Hành vi đúng | Điều không được làm |
+| Result/incident | Correct behavior | What NOT to do |
 |---|---|---|
-| Thiếu `transfer:approve` | Deny, không lưu approval | Dùng role admin chung làm fallback |
-| Target không thuộc scope tenant | Not-found/deny an toàn, không lộ account | Trả beneficiary details của tenant khác |
-| Beneficiary version khác snapshot | Stale/needs reconfirmation | Tự cập nhật digest mà giữ approvals |
-| MFA hợp lệ nhưng proof không bind intent | Deny/reconfirm | Dùng `mfa=true` cho mọi transaction |
-| PIP/PDP/registry unavailable | Indeterminate/park, không side effect | Dùng cached Permit vô thời hạn |
-| Target blocked trong lúc chờ | Reject/hold theo policy | Chuyển vì “đã phê duyệt trước đó” |
-| Approval count chưa đủ | Pending approvals | Tự tạo approval của hệ thống |
-| Duplicate challenge response | Reject/idempotent same operation theo thiết kế | Dùng proof hai lần cho intent khác |
-| Duplicate outbox delivery | Acknowledge idempotent, không gửi provider hai lần | Tạo provider request mới không idempotency |
-| Provider timeout sau khi gửi | Unknown/pending + reconciliation | Giả định failed để chuyển tiền lần hai |
-| Callback provider không xác thực | Reject/quarantine; không đổi state | Tin payload `status=success` |
-| Intent applied rồi có cancel request | Theo provider/state policy; có thể không hủy được | Xóa audit, hoàn tác state bằng cờ tùy ý |
+| Missing `transfer:approve` | Deny, do not save approval | Fall back to generic admin role |
+| Target outside tenant scope | Safe not-found/deny, leak no account | Return another tenant's beneficiary details |
+| Beneficiary version differs from snapshot | Stale/needs reconfirmation | Update digest while preserving approvals |
+| Valid MFA but proof not bound to intent | Deny/reconfirm | Reuse `mfa=true` across all transactions |
+| PIP/PDP/registry unavailable | Indeterminate/park, no side effects | Use cached Permit indefinitely |
+| Target blocked while pending | Reject/hold per policy | Transfer because "previously approved" |
+| Insufficient approval count | Pending approvals | Auto-generate system approval |
+| Duplicate challenge response | Reject/idempotent same operation per design | Reuse proof twice for another intent |
+| Duplicate outbox delivery | Idempotent acknowledge, no second provider call | Create new provider request without idempotency |
+| Provider timeout after dispatch | Unknown/pending + reconciliation | Assume failed and send money a second time |
+| Unauthenticated provider callback | Reject/quarantine; no state change | Trust `status=success` payload |
+| Cancel requested on applied intent | Follow provider/state policy; may be uncancellable | Delete audit or arbitrarily revert state |
 
-### Audit thành ba tầng
+### Three-tier auditing
 
-1. **Intent creation/binding:** actor, tenant, action, source, target ID/version/fingerprint mã hóa/tối thiểu, amount/currency, digest và policy version.
-2. **Confirmation/approval decision:** approver thật, challenge/proof reference, intent version/digest, assurance, SoD/risk, Permit/Deny, timestamp và obligations.
-3. **Execution outcome:** worker service identity, source/target binding đã dùng, idempotency/provider reference, submission status, settlement/reconciliation, transaction state và correlation ID.
+1. **Intent creation/binding:** actor, tenant, action, source, encrypted/minimal target ID/version/fingerprint, amount/currency, digest, and policy version.
+2. **Confirmation/approval decision:** real approver, challenge/proof reference, intent version/digest, assurance, SoD/risk, Permit/Deny, timestamp, and obligations.
+3. **Execution outcome:** worker service identity, source/target bindings used, idempotency/provider reference, submission status, settlement/reconciliation, transaction state, and correlation ID.
 
 ```json
 {
@@ -1249,116 +1249,116 @@ Không phải mọi trường hợp giao dịch chưa thực thi là `Deny`. Có
 }
 ```
 
-`bindingDigestRef` trong audit có thể là mã tham chiếu thay vì raw digest nếu digest liên kết dữ liệu nhạy cảm. Không log full account number, payment instrument token, OTP, passkey response, access token, banking secrets hoặc toàn bộ dữ liệu PII chỉ để debug. Audit cần RBAC/ABAC, retention, trace integrity và phân quyền xem log; không để người vừa sửa beneficiary có quyền xóa lịch sử thay đổi của chính mình.
+`bindingDigestRef` in audits can be a reference identifier instead of the raw digest if the digest correlates sensitive data. Never log full account numbers, payment instrument tokens, OTPs, passkey responses, access tokens, banking secrets, or full PII solely for debugging. Audits require RBAC/ABAC, retention, trace integrity, and view restrictions; never let someone who modified a beneficiary delete their own modification history.
 
-### Transaction amount và target cũng là dữ liệu nhạy cảm
+### Transaction amounts and targets are also sensitive data
 
-Ngay cả chỉ hiển thị last four hoặc beneficiary name, người ngoài quyền có thể suy ra giao dịch, quan hệ đối tác hay ngân sách. Endpoint `GET /transfers/:id` và `GET /transfers/:id/approvals` phải kiểm **transfer:view** trên intent cụ thể, tenant và field-level projection. `intentId`/`jobId`/`providerRef` là **định danh tra cứu**, không phải bearer grant mặc định.
+Even showing last-four digits or beneficiary names lets unauthorized viewers infer transactions, partner relationships, or budgets. `GET /transfers/:id` and `GET /transfers/:id/approvals` must enforce **transfer:view** on the specific intent, tenant, and field-level projections. `intentId`/`jobId`/`providerRef` are **lookup identifiers**, not default bearer grants.
 
-### Bảo vệ cache và độ mới
+### Cache protection and freshness
 
-Không cache `Permit` chỉ theo `actorId` hay `transfer:approve` rồi dùng lại cho beneficiary mới. Nếu cache decision, key cần bao gồm actor/principal, tenant, action, intent ID/version/digest, source/target identity/version, amount/currency, session/assurance, policy/entitlement revision và expiry. Với giao dịch rủi ro cao, policy có thể yêu cầu **recheck gần commit** thay vì cache. Khi beneficiary/role/approval bị thu hồi, cached decision phải đáp ứng cam kết độ mới; không dùng cached Permit sai TTL làm fallback khi PIP lỗi.
+Never cache `Permit` solely by `actorId` or `transfer:approve` and reuse it for a new beneficiary. If caching decisions, keys must include actor/principal, tenant, action, intent ID/version/digest, source/target identity/version, amount/currency, session/assurance, policy/entitlement revision, and expiry. For high-risk transactions, policy may require **near-commit rechecks** instead of caching. When beneficiaries/roles/approvals are revoked, cached decisions must honor freshness commitments; never fall back to a stale-TTL cached Permit when the PIP fails.
 
-### CSRF, XSS và UI lừa người dùng
+### CSRF, XSS, and UI deception
 
-CSRF defense cho mutation dùng cookie-based sessions, Content Security Policy, encoding, input validation và chống XSS là những lớp bổ sung. **CSRF token không phải approval theo target**, còn **XSS có thể sửa nội dung giao diện** khiến user xem nhầm đích. Thiết kế high-risk confirmation nên giảm khả năng cùng một thành phần frontend không đáng tin kiểm soát cả **nội dung hiển thị** và **bằng chứng xác nhận**, nhất là khi rủi ro lớn.
+CSRF defenses for cookie-based mutations, Content Security Policy, encoding, input validation, and XSS mitigation are vital complementary layers. **A CSRF token is not a target-bound approval**, and **XSS can rewrite UI content** causing users to review the wrong destination. High-risk confirmation designs should minimize the risk of one untrusted frontend component controlling both **displayed content** and **confirmation evidence**, especially under high risk.
 
-## 25. Ma trận kiểm thử Transaction target
+## 25. Transaction target test matrix
 
-Thiết lập fixture:
+Fixture setup:
 
-- Tenant `alpha` có source account `SRC-7` (active, VND, version 2) và beneficiary `BEN-42` (verified, bank B1, instrument fingerprint A9, version 3); `BEN-99` là beneficiary khác (fingerprint B8); `BEN-77` đang blocked.
-- Tenant `beta` có beneficiary `B-17`; Mai không được dùng registry record B-17 như record của alpha.
-- User An là người tạo TX-87. Mai là approver tại alpha, có `transfer:approve`, source scope SRC-7, hạn mức đủ cho 150.000.000 VND và MFA mới.
-- Intent `TX-87` có version 1, digest H1, source SRC-7/version 2, target BEN-42/version 3/fingerprint A9, amount 150.000.000 VND, trạng thái `pending_approvals`, chưa hết hạn.
-- Để chuyển thành `authorized` phải đủ approvals độc lập theo policy và phải kiểm đúng digest/version; execution worker có workload identity riêng.
+- Tenant `alpha` has source account `SRC-7` (active, VND, version 2) and beneficiary `BEN-42` (verified, bank B1, instrument fingerprint A9, version 3); `BEN-99` is another beneficiary (fingerprint B8); `BEN-77` is blocked.
+- Tenant `beta` has beneficiary `B-17`; Mai must not use registry record B-17 as belonging to alpha.
+- User An created TX-87. Mai is an approver in alpha with `transfer:approve`, source scope SRC-7, limit sufficient for 150,000,000 VND, and fresh MFA.
+- Intent `TX-87` has version 1, digest H1, source SRC-7/version 2, target BEN-42/version 3/fingerprint A9, amount 150,000,000 VND, status `pending_approvals`, unexpired.
+- Moving to `authorized` requires sufficient independent approvals per policy matching exact digest/version; the execution worker has its own workload identity.
 
-| ID | Tình huống | Kết quả cần chứng minh |
+| ID | Scenario | Outcome to prove |
 |---|---|---|
-| T01 | Mai approve TX-87 đúng target/version/digest, có role và MFA | Permit policy và lưu một approval cho đúng H1 |
-| T02 | An chỉ có `transfer:create` cố approve TX-87 | Không tự có quyền approve |
-| T03 | Mai cố approve transfer do chính Mai tạo | Maker-checker Deny nếu policy cấm |
-| T04 | Mai có role approver trong alpha, request ở beta | Không dùng role alpha ở beta |
-| T05 | Mai approve nhưng source khác SRC-7 ngoài scope | Không dùng permission approver như quyền mọi source |
-| T06 | Source SRC-7 đã blocked/closed | Deny theo source status |
-| T07 | Source version đổi sau create intent | Intent stale; revalidate hoặc reissue theo policy |
-| T08 | Amount tăng từ 150 triệu lên 300 triệu sau confirmation | Digest/version khác; approval cũ không hợp lệ |
-| T09 | Currency VND bị đổi thành USD | Deny, không xem amount số học giống nhau là cùng transaction |
-| T10 | Beneficiary BEN-42 đổi bank từ B1 sang B2 dưới cùng ID | Version/bank binding mismatch chặn |
-| T11 | BEN-42 giữ ID nhưng instrument fingerprint đổi A9→B8 | Chặn target substitution |
-| T12 | BEN-42 đổi version 3→4 khi đang chờ approval | Reject/needs_reconfirm thay vì dùng target mới |
-| T13 | BEN-42 bị blocked sau khi đã có approval | Worker chặn trước provider call |
-| T14 | BENEFICIARY record bị deleted/revoked | Không resolve đích từ client payload làm fallback |
-| T15 | Client giả `beneficiaryId=B-17` từ tenant beta | Registry lookup theo tenant từ chối |
-| T16 | Client dùng display name “Minh An” của một beneficiary khác | Name/alias không thay canonical ID/instrument |
-| T17 | Client gửi account string bỏ leading zeros rồi so khớp sai | Canonicalization theo định danh thật, không ép số nguyên |
-| T18 | Client gửi `approved=true`, `mfa=passed` hoặc `role=admin` | Server không coi cờ tự khai là proof |
-| T19 | Client gửi `approverId=ceo` trong body | Actor lấy từ session/credential đã verify |
-| T20 | Session chưa hợp lệ hoặc actor inactive | Không thể approve intent |
-| T21 | Mai MFA quá cũ so với cửa sổ policy | StepUpRequired, chưa lưu approval |
-| T22 | WebAuthn assertion hợp lệ nhưng dành cho challenge khác | Không bind intent/digest; Deny |
-| T23 | Challenge H1 cho TX-87 được dùng ở TX-88 | Deny theo intent ID/nonce |
-| T24 | Challenge H1 dùng cho version 2/H2 của TX-87 | Deny theo exact version/digest |
-| T25 | Challenge đã được consume, gửi lại lần hai | Không cấp thêm approval; không reuse |
-| T26 | Challenge quá hạn nhưng role approver còn hiệu lực | Deny, không tự kéo dài validity |
-| T27 | Trình duyệt hiển thị BEN-42 nhưng backend gửi BEN-99 do XSS | Test trusted display/binding phát hiện lệch; không coi MFA là đủ |
-| T28 | Màn hình confirmation dùng data source cũ trong khi server intent mới | Không lưu approval trên snapshot không khớp |
-| T29 | Mai thiếu quyền xác nhận beneficiary mới, dù transfer scope đúng | Risk/target policy yêu cầu kiểm thêm |
-| T30 | Beneficiary vừa sửa tài khoản nhưng chưa qua cooling/reverification | Không xử lý như verified cũ |
-| T31 | Một approver ký H1, approver khác ký H2 | Không cộng hai approvals khác digest/version |
-| T32 | Cùng người dùng ký hai lần H1 | Không đếm thành hai approvers độc lập |
-| T33 | Creator dùng impersonation để tạo approval thứ hai | Actor thực/effective principal và SoD chặn |
-| T34 | Approver bị thu hồi role trước execution theo current authority | Recheck Deny, không chỉ tin approval đã ghi |
-| T35 | Approval grant hết hạn hoặc bị revoke | Không đếm vào tập proof hợp lệ |
-| T36 | PIP entitlement timeout hoặc trả thiếu hạn mức | Indeterminate/fail closed, không tự Permit |
-| T37 | Target registry timeout khi worker kiểm đích | Park/retry an toàn; không chuyển tiền |
-| T38 | Policy version thay đổi sau approval | Re-evaluate/migrate/reissue theo quy tắc đã định |
-| T39 | Worker nhận queue payload chứa account BEN-99 thay BEN-42 | Chỉ dùng exact frozen authoritative intent |
-| T40 | Internal service mTLS hợp lệ nhưng thiếu quyền execute workflow | Service credential không thay business authorization |
-| T41 | Token downstream `aud` sai payment service | Reject token, không tin scope chữ |
-| T42 | REST approve route chặn, GraphQL approve mutation không guard | Integration test phát hiện bypass |
-| T43 | gRPC `Payment.Execute` gọi trực tiếp, bỏ gateway | Payment service PEP vẫn kiểm target, actor/grant |
-| T44 | Batch chứa TX-87 và giao dịch khác không được cấp quyền | Per-intent target policy; không duyệt hàng loạt mặc định |
-| T45 | PATCH thông thường đổi `beneficiaryId` khi TX-87 đã approved | Không cho mutate frozen fields/retain approvals |
-| T46 | UPDATE intent từ BEN-42 sang BEN-99 không tăng version | DB/service invariant và audit test phát hiện |
-| T47 | SQL check target v3 rồi worker dùng record BEN-42 mới nhất v4 | Không dùng đích ngoài snapshot |
-| T48 | Two workers cùng claim TX-87 | Conditional state/lock ngăn double execution |
-| T49 | Duplicate outbox delivery sau khi transfer đã applied | Idempotent acknowledge; không gửi provider lần hai |
-| T50 | Worker crash sau khi provider nhận, trước khi ghi status | Reconcile bằng provider reference/idempotency; không retry mù |
-| T51 | Provider trả timeout nhưng transfer thực tế thành công | Không tự đánh failed và gửi lệnh mới |
-| T52 | Provider callback giả `status=success` | Xác thực callback/đối chiếu reference, amount, destination |
-| T53 | Provider callback thật nhưng có providerRef của transfer khác | Không cập nhật nhầm intent |
-| T54 | Provider response cùng target nhưng amount khác | Hold/reconcile, không mark applied |
-| T55 | Transfer `applied` nhận yêu cầu `cancel` từ user | Theo cancel/provider state; không xóa outcome |
-| T56 | Admin đổi beneficiary sau khi provider đã accepted | Audit và reconciliation, không sửa lịch sử target đã gửi |
-| T57 | Reader biết TX-87 ID và gọi status/approval endpoint | `transfer:view`/object policy chặn người ngoài quyền |
-| T58 | Cache Permit của TX-87 dùng cho TX-88 hoặc target BEN-99 | Cache key/version/digest ngăn reuse |
-| T59 | Source tenant alpha và beneficiary registry tenant beta | Không lấy record beta bằng role alpha |
-| T60 | Admin `user_role:assign` đổi target user U7→U9 sau confirmation | Role-grant intent binding chặn target substitution |
-| T61 | Admin được cấp role trong alpha nhưng target role là platform admin | Grantability/role scope chặn leo thang |
-| T62 | Refund F-1 được redirect sang account không được policy hoàn tiền chấp nhận | Refund target policy độc lập với payout |
-| T63 | Export job được đổi destination từ bucket nội bộ sang URL lạ | Destination/purpose/field policy và rebinding chặn |
-| T64 | Reset MFA được xác nhận cho user U7 nhưng API thay target U9 | Target user/credential destination binding chặn |
-| T65 | Audit bắt buộc không ghi được trước approval | Không commit theo policy fail closed |
-| T66 | Approval Permit nhưng DB conditional INSERT không tạo row | Outcome không được báo approved |
-| T67 | Transaction claim trả 0 row do stale target/version | Không tạo provider side effect |
-| T68 | Beneficiary hợp lệ và amount nhỏ, actor đúng scope nhưng chưa đủ approvals | Không execute dù mọi check khác Permit |
-| T69 | Transfer đầy đủ target binding, approvals và current authority | Có thể claim và submit **chính intent đó** một lần |
-| T70 | Một transfer có external target verified hợp lệ ngoài tổ chức | Không áp sai quy tắc “tài khoản đích phải là tenant nội bộ”; dùng policy beneficiary đúng |
+| T01 | Mai approves TX-87 with right target/version/digest, role, and MFA | Policy Permit and saves one approval for exact H1 |
+| T02 | An with only `transfer:create` tries approving TX-87 | Does not automatically hold approve rights |
+| T03 | Mai tries approving a transfer Mai created | Maker-checker Deny if policy forbids |
+| T04 | Mai has approver role in alpha, sends request in beta | Alpha role invalid in beta |
+| T05 | Mai approves with a different source outside SRC-7 scope | Approver permission does not cover all sources |
+| T06 | Source SRC-7 is blocked/closed | Deny per source status |
+| T07 | Source version changes after intent creation | Intent stale; revalidate or reissue per policy |
+| T08 | Amount increases from 150M to 300M after confirmation | Digest/version differs; old approval invalid |
+| T09 | Currency VND switched to USD | Deny; never treat numerically equal amounts as same transaction |
+| T10 | Beneficiary BEN-42 changes bank B1 to B2 under same ID | Version/bank binding mismatch blocks |
+| T11 | BEN-42 keeps ID while instrument fingerprint changes A9→B8 | Blocks target substitution |
+| T12 | BEN-42 updates version 3→4 while awaiting approval | Reject/needs_reconfirm rather than using new target |
+| T13 | BEN-42 blocked after receiving approval | Worker blocks before calling provider |
+| T14 | BENEFICIARY record deleted/revoked | Never fall back to resolving destination from client payload |
+| T15 | Client spoofs `beneficiaryId=B-17` from tenant beta | Tenant-scoped registry lookup rejects |
+| T16 | Client uses display name "Minh An" of a different beneficiary | Name/alias never substitutes for canonical ID/instrument |
+| T17 | Client sends account string dropping leading zeros and mismatches | Canonicalization follows real identifier, not integer cast |
+| T18 | Client sends `approved=true`, `mfa=passed`, or `role=admin` | Server rejects self-asserted flags as proof |
+| T19 | Client sends `approverId=ceo` in body | Actor comes from verified session/credential |
+| T20 | Invalid session or inactive actor | Cannot approve intent |
+| T21 | Mai's MFA older than policy window | StepUpRequired, approval not saved |
+| T22 | Valid WebAuthn assertion for another challenge | Does not bind intent/digest; Deny |
+| T23 | Challenge H1 for TX-87 used on TX-88 | Deny by intent ID/nonce |
+| T24 | Challenge H1 used for version 2/H2 of TX-87 | Deny by exact version/digest |
+| T25 | Consumed challenge re-submitted a second time | Grants no extra approval; no reuse |
+| T26 | Challenge expired while approver role still valid | Deny, never auto-extend validity |
+| T27 | Browser shows BEN-42 while backend receives BEN-99 due to XSS | Trusted display/binding test catches mismatch; MFA alone insufficient |
+| T28 | Confirmation screen uses stale source data while server intent is newer | Never save approval on mismatched snapshot |
+| T29 | Mai lacks permission to confirm a new beneficiary despite valid transfer scope | Risk/target policy enforces extra checks |
+| T30 | Beneficiary recently changed account before cooling/reverification | Do not treat as previously verified |
+| T31 | One approver signs H1, another signs H2 | Never sum approvals with different digests/versions |
+| T32 | Same user signs H1 twice | Never counts as two independent approvers |
+| T33 | Creator uses impersonation to generate second approval | Real/effective principal and SoD block |
+| T34 | Approver role revoked before execution under current authority | Recheck Denies rather than trusting recorded approval blindly |
+| T35 | Approval grant expired or revoked | Excluded from valid proofs |
+| T36 | PIP entitlement times out or returns missing limit | Indeterminate/fail closed, never Permit |
+| T37 | Target registry times out when worker checks destination | Park/safe retry; do not move money |
+| T38 | Policy version changed after approval | Re-evaluate/migrate/reissue per defined rules |
+| T39 | Worker receives queue payload listing BEN-99 instead of BEN-42 | Uses only exact frozen authoritative intent |
+| T40 | Internal service mTLS valid yet lacks workflow execute permission | Service credential does not replace business authorization |
+| T41 | Downstream token `aud` wrong for payment service | Reject token, never trust literal scope string |
+| T42 | REST approve route guarded, GraphQL approve mutation unguarded | Integration test catches bypass |
+| T43 | gRPC `Payment.Execute` called directly bypassing gateway | Payment service PEP still verifies target, actor/grant |
+| T44 | Batch contains TX-87 and another unauthorized transaction | Per-intent target policy; no blanket approval |
+| T45 | Generic PATCH alters `beneficiaryId` once TX-87 is approved | Disallow mutating frozen fields/retaining approvals |
+| T46 | UPDATE intent from BEN-42 to BEN-99 without bumping version | DB/service invariant and audit test catch |
+| T47 | SQL checks target v3 then worker uses latest BEN-42 v4 | Never use off-snapshot destination |
+| T48 | Two workers claim TX-87 concurrently | Conditional state/locks prevent double execution |
+| T49 | Duplicate outbox delivery after transfer applied | Idempotent acknowledge; no second provider call |
+| T50 | Worker crashes after provider accepts, before recording status | Reconcile via provider reference/idempotency; no blind retry |
+| T51 | Provider times out though transfer actually succeeded | Never mark failed and send a new order |
+| T52 | Spoofed provider callback `status=success` | Authenticate callback/match reference, amount, destination |
+| T53 | Authentic provider callback carries providerRef of another transfer | Never update wrong intent |
+| T54 | Provider response has same target but different amount | Hold/reconcile, never mark applied |
+| T55 | `applied` transfer receives `cancel` request from user | Follow cancel/provider state; never erase outcome |
+| T56 | Admin updates beneficiary after provider already accepted | Audit and reconcile; never rewrite dispatched target history |
+| T57 | Reader learns TX-87 ID and calls status/approval endpoint | `transfer:view`/object policy blocks unauthorized viewers |
+| T58 | Cached Permit for TX-87 used for TX-88 or BEN-99 | Cache key/version/digest prevents reuse |
+| T59 | Source tenant alpha and beneficiary registry tenant beta | Alpha role cannot pull beta record |
+| T60 | Admin `user_role:assign` swaps target user U7→U9 after confirmation | Role-grant intent binding blocks target substitution |
+| T61 | Admin allowed to grant roles in alpha targets platform admin role | Grantability/role scope blocks escalation |
+| T62 | Refund F-1 redirected to account disallowed by refund policy | Refund target policy independent from payout |
+| T63 | Export job destination changed from internal bucket to unknown URL | Destination/purpose/field policy and rebinding block |
+| T64 | MFA reset confirmed for U7 yet API swaps target to U9 | Target user/credential destination binding blocks |
+| T65 | Mandatory audit fails to write before approval | Fails to commit per fail-closed policy |
+| T66 | Approval Permit yet conditional DB INSERT creates 0 rows | Outcome never reported as approved |
+| T67 | Transaction claim returns 0 rows due to stale target/version | Produces no provider side effects |
+| T68 | Valid beneficiary and small amount, right actor scope, insufficient approvals | Does not execute despite all other checks passing |
+| T69 | Transfer with full target binding, approvals, and current authority | Claims and submits **exact intent** once |
+| T70 | Transfer has valid verified external target outside org | Do not misapply "destination account must be internal tenant"; enforce proper beneficiary policy |
 
-### Đánh giá phải kiểm dữ liệu và side effect, không chỉ HTTP status
+### Evaluation must inspect data and side effects, not merely HTTP status
 
-Với các ca **Deny**, kiểm rằng bảng `transfer_approvals` không tăng sai, `transfer_intents` không sang authorized/executing/applied, outbox không tạo event chuyển tiền hợp lệ, provider không nhận lệnh, và không có dữ liệu target ngoài quyền bị trả cho client. Với các ca **Permit**, kiểm approved digest/version, nguồn/đích/amount thực gửi, provider idempotency reference, trạng thái reconciliation và audit.
+For **Deny** cases, verify `transfer_approvals` did not grow erroneously, `transfer_intents` did not advance to authorized/executing/applied, outbox emitted no valid transfer event, the provider received zero orders, and no unauthorized target data leaked to the client. For **Permit** cases, verify approved digest/version, actual dispatched source/target/amount, provider idempotency reference, reconciliation state, and audit logs.
 
-Các ca race như T10/T12/T47/T48 phải thay dữ liệu **giữa** bước load và commit, không chỉ chạy tuần tự. Các ca provider như T50/T51 cần mô phỏng timeout sau provider accept, duplicate callback và asynchronous settlement. Các ca T60–T64 cho thấy target binding cũng áp dụng với action rủi ro cao **không phải chuyển tiền**.
+Race cases such as T10/T12/T47/T48 must mutate data **between** load and commit rather than running sequentially. Provider cases such as T50/T51 must simulate timeouts post-accept, duplicate callbacks, and asynchronous settlements. Cases T60–T64 show that target binding equally applies to **non-monetary** high-risk actions.
 
-**Một implementation từ chối mọi giao dịch sẽ không được xem là đúng.** Cần có ca thành công với target hợp lệ (T01/T69/T70) lẫn ca cùng actor/tenant nhưng target khác bị Deny để kiểm BOLA, substitution và workflow.
+**An implementation that denies every transaction will not be considered correct.** You need both successful cases with valid targets (T01/T69/T70) and denied cases with the same actor/tenant but altered targets to validate BOLA, substitution, and workflow controls.
 
-## 26. Unit test TypeScript và kiểm thử tích hợp
+## 26. TypeScript unit tests and integration testing
 
-Các ca sau dùng types và các hàm ở mục 14–17, cú pháp `expect` trong Jest/Vitest. Đây là **unit tests cho policy và binding của proof đã xác minh**, không phải test cryptography thực hoặc toàn bộ quy trình thanh toán.
+The following cases use the types and functions from Sections 14–17 with Jest/Vitest `expect` syntax. These are **unit tests for policy and binding of already-verified proofs**, not real cryptography tests or end-to-end payment workflows.
 
-### 26.1. Fixture cho source, target, intent và actor
+### 26.1. Fixtures for source, target, intent, and actor
 
 ```ts
 const NOW = 1_800_000_000_000;
@@ -1428,59 +1428,59 @@ const intent: TransferIntent = {
 };
 ```
 
-### 26.2. Kiểm tra function, tenant, target, version và assurance
+### 26.2. Testing function, tenant, target, version, and assurance
 
 ```ts
-// Permit đúng bộ tham số đã được phê duyệt.
+// Permit exact approved parameter set.
 expect(decideApproveTransfer(
   mai, ctx, source, beneficiary, intent,
 ).effect).toBe("Permit");
 
-// Không có quyền chức năng dù beneficiary hợp lệ.
+// Missing function permission even when beneficiary is valid.
 expect(decideApproveTransfer(
   { ...mai, permissionsByTenant: { alpha: [] } },
   ctx, source, beneficiary, intent,
 ).effect).toBe("Deny");
 
-// Không mượn quyền tenant alpha để dùng beta.
+// Cannot borrow tenant alpha permissions for beta.
 expect(decideApproveTransfer(
   mai, { ...ctx, tenantId: "beta" },
   source, beneficiary, intent,
 ).effect).toBe("Deny");
 
-// Không tự duyệt lệnh mình tạo.
+// Cannot self-approve own transfer order.
 expect(decideApproveTransfer(
   mai, ctx, source, beneficiary,
   { ...intent, initiatedById: "user:mai" },
 ).effect).toBe("Deny");
 
-// Phê duyệt nguồn khác không nằm trong scope actor.
+// Approving another source outside actor scope.
 expect(decideApproveTransfer(
   mai, ctx, { ...source, id: "SRC-99" },
   beneficiary, { ...intent, sourceId: "SRC-99" },
 ).effect).toBe("Deny");
 
-// Không phê duyệt quá hạn mức.
+// Cannot approve over limit.
 expect(decideApproveTransfer(
   mai, ctx, source, beneficiary,
   { ...intent, amountMinor: 300_000_000 },
 ).effect).toBe("Deny");
 
-// Chỉ thay số account dưới cùng beneficiary ID cũng không hợp lệ.
+// Changing account number under same beneficiary ID is also invalid.
 expect(decideApproveTransfer(
   mai, ctx, source,
   { ...beneficiary, instrumentFingerprint: "B8" },
   intent,
 ).effect).toBe("Deny");
 
-// Thay version BEN-42 trong registry.
+// Changing BEN-42 version in registry.
 expect(decideApproveTransfer(
   mai, ctx, source,
   { ...beneficiary, version: 4 },
   intent,
 ).effect).toBe("Deny");
 
-// Target blocked, sai ngân hàng, hoặc source đổi version.
+// Blocked target, wrong bank, or changed source version.
 expect(decideApproveTransfer(
   mai, ctx, source,
   { ...beneficiary, status: "blocked" }, intent,
@@ -1493,13 +1493,13 @@ expect(decideApproveTransfer(
   mai, ctx, { ...source, version: 3 }, beneficiary, intent,
 ).effect).toBe("Deny");
 
-// Chưa đủ MFA mới không được approve.
+// Without fresh MFA, cannot approve.
 expect(decideApproveTransfer(
   mai, { ...ctx, mfaVerifiedAtMs: NOW - 20 * 60_000 },
   source, beneficiary, intent,
 ).effect).toBe("StepUpRequired");
 
-// Hết thời hạn hoặc state không cho approve.
+// Expired or invalid state for approval.
 expect(decideApproveTransfer(
   mai, { ...ctx, nowMs: NOW + 6 * 60_000 },
   source, beneficiary, intent,
@@ -1509,14 +1509,14 @@ expect(decideApproveTransfer(
   { ...intent, status: "applied" },
 ).effect).toBe("Deny");
 
-// Thiếu một attribute PIP bắt buộc không được Permit.
+// Missing mandatory PIP attribute must not Permit.
 expect(decideApproveTransfer(
   { ...mai, approvalLimitVndMinorByTenant: {} },
   ctx, source, beneficiary, intent,
 ).effect).toBe("Indeterminate");
 ```
 
-### 26.3. Test proof đã được verifier xác thực
+### 26.3. Testing verifier-validated proofs
 
 ```ts
 const proof: VerifiedConfirmationProof = {
@@ -1531,7 +1531,7 @@ const proof: VerifiedConfirmationProof = {
 expect(bindsExactIntent(proof, "user:mai", intent))
   .toBe(true);
 
-// Approval của version khác/target khác không dùng lại được.
+// Approval for another version/target cannot be reused.
 expect(bindsExactIntent(
   { ...proof, bindingDigest: "H2" },
   "user:mai", intent,
@@ -1550,47 +1550,47 @@ expect(bindsExactIntent(
 )).toBe(false);
 ```
 
-**Lưu ý:** Test `bindsExactIntent` chỉ có ý nghĩa khi `proof` thực sự được trả từ **verifier đã kiểm challenge/nonce/chữ ký/issuer và consume atomically**. Một test tự khởi tạo object proof như trên giúp kiểm hàm so khớp, **không chứng minh WebAuthn hay trusted display đã xác thực đúng người dùng**. Cần test riêng verifier trước một challenge giả, replay, sai RP/origin, expired challenge và request chứa proof của actor khác.
+**Note:** Testing `bindsExactIntent` is only meaningful when `proof` genuinely originates from a **verifier that checked challenge/nonce/signature/issuer and consumed atomically**. Constructing a proof object manually in a test checks the matching helper, **not that WebAuthn or a trusted display verified the right user**. Test the verifier separately against forged challenges, replays, wrong RP/origin, expired challenges, and requests carrying another actor's proof.
 
-### 26.4. Integration test nên chạy như thế nào?
+### 26.4. How should integration tests run?
 
-Sử dụng ít nhất hai actor/tenant, hai beneficiaries, hai source accounts và một worker/provider stub:
+Use at least two actors/tenants, two beneficiaries, two source accounts, and a worker/provider stub:
 
-1. **Tạo intent hợp lệ:** service resolve BEN-42 version 3/fingerprint A9, đóng source/target/amount/currency vào snapshot, digest và DB record.
-2. **Phê duyệt H1:** nhận một confirmation proof được verifier chấp nhận; insert approval đúng TX-87/version 1; kiểm trong DB chỉ đúng một row cho actor.
-3. **Thay đích trước approve:** update beneficiary account sang version 4 sau khi challenge H1 phát; xác nhận approval/transition bị chặn.
-4. **Thay đích sau approve:** có đủ approvals H1 rồi đổi beneficiary; worker trước provider call phải dừng/hold theo current-target policy.
-5. **Sửa amount trong client:** gửi amount cao hơn qua REST/GraphQL/queue execute; provider stub vẫn không được nhận amount khác intent.
-6. **Đủ approvals:** các approvers khác nhau ký **cùng digest H1**; state được chuyển hợp lệ và outbox có một execution command.
-7. **Duplicate delivery:** gửi hai lần outbox, cho hai worker claim đồng thời; số provider calls/effects phải theo contract idempotency.
-8. **Crash/timeout:** provider stub chấp nhận request nhưng trả timeout; worker không gửi transfer mới với key khác, dùng reconciliation.
-9. **External callback:** thử callback giả, provider reference khác, amount/currency/target khác; không đổi TX-87 thành applied sai.
-10. **Revoke/blocked:** rút role approver, block beneficiary, đóng source account hoặc policy version đổi giữa enqueue và execution; không tạo effect ngoài policy.
-11. **Field leakage:** GET intent/status/approval và logs không lộ account number, PII hoặc transaction khác ngoài quyền.
-12. **User-visible confirmation:** kiểm thông tin target source of truth hiển thị, invalidation khi dữ liệu đổi, và giải pháp trusted display nếu risk policy yêu cầu.
+1. **Create valid intent:** service resolves BEN-42 version 3/fingerprint A9, freezing source/target/amount/currency into snapshot, digest, and DB record.
+2. **Approve H1:** obtain a verifier-accepted confirmation proof; insert approval for exact TX-87/version 1; verify DB contains exactly one row for the actor.
+3. **Swap target before approve:** update beneficiary account to version 4 after issuing challenge H1; confirm approval/transition is blocked.
+4. **Swap target after approve:** gather full approvals for H1 then modify beneficiary; worker must halt/hold before calling provider per current-target policy.
+5. **Modify amount on client:** submit higher amount via REST/GraphQL/queue execute; provider stub must never receive an amount differing from the intent.
+6. **Complete approvals:** distinct approvers sign **the same digest H1**; state transitions validly and outbox receives one execution command.
+7. **Duplicate delivery:** deliver outbox twice, have two workers claim concurrently; provider calls/effects must obey idempotency contract.
+8. **Crash/timeout:** provider stub accepts request yet returns timeout; worker must not send a new transfer with another key and must reconcile.
+9. **External callback:** test forged callbacks, mismatched provider references, and differing amount/currency/target; must not erroneously mark TX-87 applied.
+10. **Revoke/blocked:** revoke approver role, block beneficiary, close source account, or change policy version between enqueue and execution; zero off-policy effects.
+11. **Field leakage:** GET intent/status/approval and logs leak no account numbers, PII, or out-of-scope transactions.
+12. **User-visible confirmation:** verify source-of-truth target info displayed, invalidation on data changes, and trusted display controls if required by risk policy.
 
-Một bài kiểm tra chỉ assert `POST /approve → 200` **không kiểm được** transaction target. Phải đọc **intent, approvals, outbox, provider request và audit outcome** để đối chiếu exact destination. Với payment provider thật, dùng sandbox được phép và test contract; không tạo giao dịch tài chính thực chỉ để kiểm logic authorization.
+A test asserting only `POST /approve → 200` **cannot verify** transaction targets. You must inspect **intents, approvals, outbox, provider requests, and audit outcomes** to verify exact destinations. Against real payment providers, use authorized sandboxes and contract tests; never trigger real financial transfers merely to test authorization logic.
 
-## 27. Bài tập tình huống: Tài khoản đích bị tráo sau khi phê duyệt
+## 27. Case study exercise: Target swapped after approval
 
-Một doanh nghiệp vận hành hai tenant `north` và `south`. Tenant north có source `SRC-N1` (active, VND) và các beneficiaries:
+An enterprise runs two tenants `north` and `south`. Tenant north has source `SRC-N1` (active, VND) and beneficiaries:
 
-| Beneficiary | Registry tenant | Bank | Account fingerprint | Version | Trạng thái |
+| Beneficiary | Registry tenant | Bank | Account fingerprint | Version | Status |
 |---|---|---|---|---:|---|
 | `BEN-N1` – Công ty Minh An | north | B1 | A9 | 3 | verified |
-| `BEN-N2` – Nhà cung cấp khác | north | B2 | B8 | 1 | verified |
-| `BEN-N3` – Người hưởng mới | north | B3 | C7 | 1 | pending |
-| `BEN-S1` – Đối tác south | south | B4 | D4 | 2 | verified |
+| `BEN-N2` – Another vendor | north | B2 | B8 | 1 | verified |
+| `BEN-N3` – New payee | north | B3 | C7 | 1 | pending |
+| `BEN-S1` – South partner | south | B4 | D4 | 2 | verified |
 
-User An là người tạo lệnh. Mai và Bình là hai approvers thuộc north, mỗi người có `transfer:approve` và source scope `SRC-N1`. Chính sách:
+User An is the creator. Mai and Binh are two approvers in north, each with `transfer:approve` and source scope `SRC-N1`. Policy:
 
-- Giao dịch trên ngưỡng rủi ro của doanh nghiệp cần **hai approvers khác nhau**, không trùng người tạo.
-- Target phải có status `verified`, thuộc beneficiary registry đúng tenant của nguồn và được chính sách chấp nhận.
-- Approver phải có MFA mới; approvals bind **intent ID, version, target fingerprint, amount và currency**.
-- Worker dùng **current-authority**, phải kiểm lại target status/version, approvals và quyền hiện hành.
-- Một beneficiary vừa đổi ngân hàng không được thực thi bằng approval của version cũ.
+- Transactions above the enterprise risk threshold require **two distinct approvers**, neither being the creator.
+- Target must have status `verified`, belong to the beneficiary registry of the source's tenant, and be permitted by policy.
+- Approvers must have fresh MFA; approvals bind **intent ID, version, target fingerprint, amount, and currency**.
+- Workers follow **current-authority**, re-checking target status/version, approvals, and active permissions.
+- A beneficiary that just changed banks must not execute under an old version's approval.
 
-Một intent đang xử lý:
+An intent in flight:
 
 ```json
 {
@@ -1611,7 +1611,7 @@ Một intent đang xử lý:
 }
 ```
 
-Mai duyệt H1. Sau đó nhân viên quản lý beneficiary thay account của BEN-N1 sang fingerprint `X6`, bank B1, version 4. Trình duyệt của Bình vẫn hiển thị màn hình cũ từ cache, còn API confirmation nhận challenge H1. Trong lúc này, một job được gửi tới payment worker:
+Mai approves H1. Afterward, a beneficiary-management staff member updates BEN-N1's account to fingerprint `X6`, bank B1, version 4. Binh's browser still shows the cached old screen, while the confirmation API receives challenge H1. Meanwhile, a job is dispatched to the payment worker:
 
 ```json
 {
@@ -1624,70 +1624,70 @@ Mai duyệt H1. Sau đó nhân viên quản lý beneficiary thay account của B
 }
 ```
 
-### Câu hỏi thực hành
+### Practice questions
 
-1. **Định nghĩa target:** Trong TX-205, trường nào nhận diện **đích thực**? Vì sao chỉ lưu `beneficiaryId=BEN-N1` không đủ?
-2. **Nhận diện tampering:** Payload worker ở trên chứa dữ kiện nào **không đáng tin**, cho dù message đến từ queue nội bộ?
-3. **Approval của Mai:** H1 cho v3/A9 còn được tính cho beneficiary v4/X6 không? Giải thích bất biến transaction target.
-4. **Confirmation của Bình:** Nếu Bình hoàn thành challenge H1 nhưng target hiện đã v4, service PEP phải làm gì? Vì sao không được tự chuyển challenge H1 thành H2?
-5. **Tạo lại intent:** Hãy mô tả quy trình hủy/invalidate version cũ, resolve BEN-N1 v4 và phát confirmation/approval mới.
-6. **Phân quyền theo tenant:** Nếu An thử dùng BEN-S1 qua ID dù source ở north, policy registry và tenant kiểm ở đâu?
-7. **Đích chưa xác minh:** Có cho sử dụng BEN-N3 không? Người tạo beneficiary có tự được phê duyệt transfer tới target mới không?
-8. **Bảo vệ hạn mức:** Nếu amount 180 triệu tăng lên 220 triệu trong lúc chờ và Mai chỉ có hạn mức 200 triệu, quyết định nào phải bị thu hồi?
-9. **Maker-checker:** Một người có cả role creator và approver có được phê duyệt transfer của chính mình không khi policy cấm?
-10. **Dữ liệu SQL:** Viết bảng intent/approval và truy vấn có điều kiện dùng `intent_version`, `binding_digest`, `beneficiary_version`, `instrument_fingerprint`, `status` và `expires_at`.
-11. **Thực thi:** Thiết kế worker chỉ load intent đã được server cấp, kiểm target hiện hành, đủ approvals cho cùng digest, claim idempotent rồi gọi provider với exact account.
-12. **Provider timeout:** Nếu provider đã nhận chuyển tiền nhưng API trả timeout, trạng thái nào cần giữ và tại sao không được gửi một lệnh khác ngay?
-13. **Kiểm thử:** Đề xuất ít nhất 15 ca test, gồm một ca Permit thực, cross-tenant, thay bank/account, proof khác version, MFA cũ, role revoke, duplicate workers, provider callback giả và audit failure.
-14. **Audit:** Phân biệt ai đã tạo, ai đã duyệt, target version/digest được duyệt, target đã gửi provider và kết quả settlement.
+1. **Target definition:** In TX-205, which fields identify the **true target**? Why is storing only `beneficiaryId=BEN-N1` insufficient?
+2. **Identifying tampering:** Which fields in the worker payload above are **untrusted**, even though the message arrived from an internal queue?
+3. **Mai's approval:** Does H1 for v3/A9 still count for beneficiary v4/X6? Explain the transaction target invariant.
+4. **Binh's confirmation:** If Binh completes challenge H1 while the target is already v4, what must the service PEP do? Why must challenge H1 never be silently converted into H2?
+5. **Rebuilding the intent:** Describe the flow to cancel/invalidate the old version, resolve BEN-N1 v4, and issue fresh confirmation/approvals.
+6. **Tenant authorization:** If An tries referencing BEN-S1 by ID even though the source is in north, where do registry and tenant policies enforce checks?
+7. **Unverified target:** May BEN-N3 be used? May a beneficiary creator automatically approve transfers to that new target?
+8. **Limit protection:** If the amount of 180M increases to 220M while pending and Mai's limit is 200M, which decision must be invalidated?
+9. **Maker-checker:** May one person holding both creator and approver roles approve their own transfer when policy prohibits it?
+10. **SQL schema:** Write intent/approval tables and conditional queries using `intent_version`, `binding_digest`, `beneficiary_version`, `instrument_fingerprint`, `status`, and `expires_at`.
+11. **Execution:** Design a worker that loads only server-issued intents, verifies current target and sufficient approvals for the same digest, claims idempotently, and calls the provider with the exact account.
+12. **Provider timeout:** If the provider accepted the transfer yet the API timed out, what status must be kept and why must no second order be sent immediately?
+13. **Testing:** Propose at least 15 test cases, including a real Permit case, cross-tenant, bank/account swap, cross-version proof, stale MFA, role revocation, duplicate workers, spoofed provider callbacks, and audit failure.
+14. **Auditing:** Distinguish who created, who approved, approved target version/digest, target sent to provider, and settlement outcome.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-**TX-205/v1/H1 không được dùng để chuyển tới X6**: đó không còn là đích mà Mai đã duyệt. Bình không được “bù” một approval trên H1 cho version mới. Nếu hệ thống muốn chuyển tới X6, phải có intent/snapshot mới (ví dụ TX-205/v2/H2 hoặc intent mới), áp policy target mới, kiểm nguồn, số tiền, xác nhận và lấy đủ approvals độc lập.
+**TX-205/v1/H1 must not be used to transfer to X6**: that is no longer the target Mai approved. Binh cannot "top up" an approval on H1 for the new version. If the organization wishes to transfer to X6, a new intent/snapshot (e.g., TX-205/v2/H2 or a fresh intent) is required, applying new-target policies, verifying source and amount, confirming, and collecting full independent approvals.
 
-BEN-S1 là một registry record thuộc south, không thể dùng như BEN-N1 của north chỉ vì ID đã biết; việc thanh toán cho đối tác **bên ngoài tổ chức** cần policy riêng về beneficiary mà không nhầm với tenant ownership. BEN-N3 chưa verified nên không được dùng ở workflow mẫu.
+BEN-S1 is a registry record owned by south and cannot be used like north's BEN-N1 merely because its ID is known; paying **external** partners requires dedicated beneficiary policies without confusing them with internal tenant ownership. BEN-N3 is unverified and disallowed in the sample workflow.
 
-Worker phải **bỏ qua `approved=true` và `targetFingerprint=X6` trong payload** để quyết định, chỉ dùng intent authoritative, approvals gắn đúng version và target hiện hành. Khi provider timeout nhưng có thể đã xử lý, phải giữ trạng thái `unknown/pending reconciliation`, dùng idempotency reference và xác nhận kết quả trước khi gửi lại. Audit phải có decision khác outcome và không ghi số tài khoản đầy đủ.
+The worker must **ignore `approved=true` and `targetFingerprint=X6` in the payload** when deciding, relying solely on authoritative intents, version-bound approvals, and current target state. On provider timeouts where processing may have occurred, retain `unknown/pending reconciliation`, preserve the idempotency reference, and confirm the real status before resending. Audits must separate decisions from outcomes and omit full account numbers.
 
-## 28. Checklist triển khai và ghi nhớ
+## 28. Implementation checklist and takeaways
 
-Trước khi phát hành một hành động **high-risk** có transaction target:
+Before shipping any **high-risk** action with a transaction target:
 
-1. **Đặt tên đích có ý nghĩa nghiệp vụ:** payee, bank account, target user/role, export destination, recovery device hoặc owner mới.
-2. **Phân biệt action và target:** `transfer:create`/`approve`/`execute` là permission khác nhau; có permission không tự được dùng mọi target.
-3. **Xác minh actor/principal:** identity từ authn/PIP, tenant membership, role/limit/SoD, không tin `approverId` hay `role` từ client.
-4. **Resolve target canonical tại server:** registry/vault/service có thẩm quyền cung cấp ID, bank/instrument fingerprint, status, version.
-5. **Chặn target ngoài scope:** owner/ACL/tenant registry, source permission, beneficiary eligibility và external destination policy.
-6. **Bind tất cả tham số quyết định nghĩa giao dịch:** source, target fingerprint/version, amount, currency, fees/quy tắc, tenant, action, intent ID/version.
-7. **Không dùng display name làm identity:** tránh nickname, alias, Unicode spoof, account normalization sai hoặc số tài khoản mất leading zeros.
-8. **Đóng băng intent trước confirmation:** server phát challenge trên exact snapshot; target/amount/role change phải invalidate hoặc tạo version mới.
-9. **Assurance đúng nghĩa:** MFA kiểm user identity; proof phải bind intent, expiry, nonce; trusted display nếu cần bảo đảm người dùng nhìn đúng đích.
-10. **Không trộn approvals:** mọi approver ký cùng intent version/digest, đủ số người độc lập, không tự duyệt khi policy cấm.
-11. **Phê duyệt có thời hạn:** role/grant/target/approval expiry, policy version và revocation được kiểm theo contract độ mới.
-12. **Service PEP bắt buộc:** gateway, REST, GraphQL, gRPC, batch, worker, queue và admin tool không được bypass authorization nghiệp vụ.
-13. **Tránh mass assignment:** API execute chỉ nhận ID/proof, không dùng target/amount do client gửi lại làm nguồn sự thật.
-14. **Thiết kế DB invariant:** intent immutable/versioned, approval bind digest, hạn chế runtime update những field đã freeze.
-15. **Kiểm target ở điểm commit:** beneficiary/source status/version/fingerprint và transaction lifecycle được recheck; conditional update 0 row phải conflict/deny.
-16. **Hiểu giới hạn transaction phân tán:** outbox không tạo atomicity với ngân hàng; revalidation, timeout/lease và reconciliation cần theo risk policy.
-17. **Idempotency ở nhiều lớp:** key scope actor/action/intent, unique approvals, worker claim, provider idempotency reference và callback dedup.
-18. **Không retry mù side effect không idempotent:** provider timeout có thể là “đã nhận lệnh”; cần tra cứu trạng thái thực.
-19. **Rủi ro target mới/đổi có policy riêng:** verification, hold/cooling, dual approval và hạn mức theo tổ chức.
-20. **Fail closed khi thiếu dữ kiện:** PIP/PDP/bank registry unavailable hoặc proof invalid không dẫn tới Permit.
-21. **Bảo vệ command/status API:** biết intent ID không được xem mọi chi tiết hoặc hủy/execute intent của người khác.
-22. **Ghi audit source/target binding:** actor, approver, source ID, beneficiary version, digest ref, amount/currency, policy decision và provider outcome riêng.
-23. **Không log secrets:** payment instrument, bank account đầy đủ, OTP, refresh token, passkey response và signed URLs không vào log phổ thông.
-24. **Kiểm thử tampering/replay:** thay target dưới cùng ID, đổi amount, khác tenant, MFA cũ, digest sai, challenge trùng và approvals khác version.
-25. **Kiểm thử concurrency/provider:** race với beneficiary update, duplicate job, callback giả, timeout sau provider accept và settlement không rõ.
-26. **Áp dụng ngoài thanh toán:** role assignment, reset MFA, export destination, webhook URL, transfer ownership và refund target đều phải bind đúng đích.
+1. **Name business-meaningful targets:** payee, bank account, target user/role, export destination, recovery device, or new owner.
+2. **Distinguish actions and targets:** `transfer:create`/`approve`/`execute` are distinct permissions; holding permission does not grant every target.
+3. **Verify actor/principal:** identity from authn/PIP, tenant membership, role/limit/SoD; never trust client `approverId` or `role`.
+4. **Resolve canonical targets on the server:** authoritative registry/vault/service provides ID, bank/instrument fingerprint, status, and version.
+5. **Block out-of-scope targets:** owner/ACL/tenant registry, source permissions, beneficiary eligibility, and external destination policies.
+6. **Bind all parameters defining transaction meaning:** source, target fingerprint/version, amount, currency, fees/rules, tenant, action, intent ID/version.
+7. **Never use display names as identities:** avoid nicknames, aliases, Unicode spoofing, broken account normalization, or stripping leading zeros.
+8. **Freeze intent before confirmation:** server issues challenges on exact snapshots; target/amount/role changes must invalidate or version up.
+9. **Genuine assurance:** MFA verifies user identity; proofs must bind intent, expiry, and nonce; use trusted displays if needed to prove users saw the right target.
+10. **Never mix approvals:** all approvers sign the same intent version/digest, with sufficient distinct individuals and no prohibited self-approval.
+11. **Time-bound approvals:** role/grant/target/approval expiry, policy version, and revocation follow freshness contracts.
+12. **Mandatory service PEPs:** gateways, REST, GraphQL, gRPC, batches, workers, queues, and admin tools must never bypass business authorization.
+13. **Prevent mass assignment:** execute APIs accept IDs/proofs only, never treating client-resent target/amount as truth.
+14. **Design DB invariants:** immutable/versioned intents, digest-bound approvals, restricted runtime updates on frozen fields.
+15. **Check target at commit:** re-verify beneficiary/source status/version/fingerprint and lifecycle state; 0-row conditional updates must conflict/deny.
+16. **Understand distributed transaction limits:** outboxes do not create atomicity with banks; revalidation, timeouts/leases, and reconciliation must match risk policy.
+17. **Multi-layer idempotency:** keys scoped to actor/action/intent, unique approvals, worker claims, provider idempotency references, and callback deduplication.
+18. **Never blindly retry non-idempotent side effects:** provider timeouts can mean "order received"; query real status first.
+19. **Separate policies for new/modified targets:** verification, holds/cooling, dual approvals, and organizational limits.
+20. **Fail closed on missing facts:** PIP/PDP/bank registry outages or invalid proofs never yield Permit.
+21. **Protect command/status APIs:** knowing an intent ID must not expose details or allow cancelling/executing someone else's intent.
+22. **Audit source/target bindings:** record actor, approver, source ID, beneficiary version, digest ref, amount/currency, policy decision, and provider outcome separately.
+23. **Never log secrets:** payment instruments, full bank accounts, OTPs, refresh tokens, passkey responses, and signed URLs stay out of standard logs.
+24. **Test tampering/replay:** target swaps under same ID, amount edits, cross-tenant, stale MFA, wrong digests, duplicate challenges, and mismatched-version approvals.
+25. **Test concurrency/providers:** races with beneficiary updates, duplicate jobs, spoofed callbacks, post-accept timeouts, and ambiguous settlements.
+26. **Apply beyond payments:** role assignments, MFA resets, export destinations, webhook URLs, ownership transfers, and refund targets all require exact target binding.
 
-### Tự kiểm tra bằng ba câu hỏi
+### Self-check with three questions
 
-Trước khi cho một giao dịch rủi ro cao chạy, hãy hỏi:
+Before letting any high-risk transaction execute, ask:
 
-1. **Ai được phép thực hiện action này và với nguồn/tài nguyên nào?**
-2. **Thông tin đích, số tiền và các tham số nào đã được actor thật sự xác nhận; đâu là bằng chứng chính xác của confirmation đó?**
-3. **Worker hoặc service cuối cùng có thể chứng minh mình sắp tác động đúng bộ tham số đã được cấp quyền, còn hiệu lực và chưa từng được thực hiện hay không?**
+1. **Who is allowed to perform this action and on which sources/resources?**
+2. **Which exact target, amount, and parameters did the real actor confirm; where is the exact proof of that confirmation?**
+3. **Can the final worker or service prove it is about to act on the exact authorized, still-valid, never-before-executed parameter set?**
 
-Nếu không trả lời được một trong ba câu hỏi bằng dữ liệu/điều kiện kiểm chứng được ở server, hành động chưa nên được thực thi chỉ vì user đã đăng nhập hoặc đã có MFA.
+If you cannot answer any of the three using server-verifiable data and conditions, the operation must not execute merely because the user signed in or completed MFA.
 
-**Ghi nhớ:** **Transaction target phải là một phần của quyết định authorization, không chỉ là tham số tùy ý của API.** Bảo vệ hành động rủi ro cao đòi hỏi kiểm **subject – action – source – target – tenant – context**, giữ **immutable intent**, ràng buộc confirmation/approvals với **đúng target identity/version/digest và amount/currency**, rồi kiểm lại trước khi thực thi. Kết hợp server-side PEP/PDP/PIP, maker-checker, conditional commit, idempotency, audit và reconciliation giúp ngăn tráo người hưởng, dùng lại approval, vượt quyền đa tenant và giao dịch sai đích.
+**Key takeaway:** **Transaction targets must be part of the authorization decision, not arbitrary API parameters.** Protecting high-risk actions requires checking **subject – action – source – target – tenant – context**, preserving **immutable intents**, binding confirmations/approvals to **exact target identity/version/digest and amount/currency**, and re-verifying before execution. Combining server-side PEP/PDP/PIP, maker-checker, conditional commits, idempotency, auditing, and reconciliation prevents recipient swaps, approval reuse, cross-tenant privilege bypass, and misdirected transactions.

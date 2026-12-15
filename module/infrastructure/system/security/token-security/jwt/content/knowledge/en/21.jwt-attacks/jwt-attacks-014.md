@@ -1,56 +1,56 @@
-# Nhầm lẫn giữa xác thực thành công và quyền truy cập đối tượng
+# Confusing Successful Authentication with Object-Level Access Rights
 
-> **Chương:** Tấn công JWT  
-> **Phạm vi:** Security – JSON Web Token (JWT), thuộc module SECURITY_TOKEN_SECURITY_JWT. Nội dung áp dụng cho API và hệ thống quản lý tài nguyên nói chung, độc lập với ngôn ngữ lập trình hoặc framework.
+> **Chapter:** JWT Attacks  
+> **Scope:** Security – JSON Web Token (JWT), belonging to module `SECURITY_TOKEN_SECURITY_JWT`. Applies to APIs and resource management systems generally, independent of programming language or framework.
 
-## 1. Vấn đề: token hợp lệ nhưng đối tượng không thuộc quyền truy cập
+## 1. The Problem: Valid Token Yet Unauthorized Target Object
 
-Một API có thể xác minh JWT hoàn toàn chính xác: chữ ký hợp lệ, issuer được tin cậy, audience dành cho API hiện tại, token chưa hết hạn và có scope cho phép gọi chức năng tương ứng. Tuy nhiên, request vẫn có thể truy cập dữ liệu của người khác nếu API không kiểm tra quyền trên đối tượng cụ thể.
+An API can verify a JWT flawlessly: valid signature, trusted issuer, audience matching the current API, unexpired token, and a scope authorizing the corresponding endpoint. Yet a request can still access another user's data if the API fails to verify permissions on the specific target object.
 
-Ví dụ, Alice có access token hợp lệ với scope `invoice:read`. Cô ấy được phép gọi chức năng đọc hóa đơn. Request sau trả về hóa đơn của Alice:
+For example, Alice holds a valid access token with scope `invoice:read`. She is permitted to invoke invoice reading. The following request returns Alice's invoice:
 
 ~~~http
 GET /api/invoices/inv-1001 HTTP/1.1
 Authorization: Bearer <alice-access-token>
 ~~~
 
-Alice thay ID trong request:
+Alice changes the ID in the request:
 
 ~~~http
 GET /api/invoices/inv-2002 HTTP/1.1
 Authorization: Bearer <alice-access-token>
 ~~~
 
-Nếu `inv-2002` thuộc Bob nhưng API chỉ xác minh JWT rồi truy vấn hóa đơn theo ID, Alice có thể đọc dữ liệu của Bob bằng chính token hợp lệ của mình.
+If `inv-2002` belongs to Bob yet the API merely verifies the JWT and queries the invoice by ID, Alice can read Bob's data using her own completely valid token.
 
-Đây là **Broken Object Level Authorization (BOLA)**. Lỗi nằm ở quyết định cho phép truy cập đối tượng, không nhất thiết nằm ở cơ chế xác minh JWT.
+This is **Broken Object Level Authorization (BOLA)**. The flaw lies in the object-access decision, not necessarily in JWT verification itself.
 
-**Nguyên tắc:** xác thực người gọi và xác minh token là bước xác định principal. Sau đó, với từng thao tác, hệ thống phải quyết định principal đó có quyền thực hiện hành động trên đúng đối tượng được yêu cầu hay không.
+**Principle:** authenticating the caller and verifying the token establishes the principal. Next, for every operation, the system must decide whether that principal is permitted to perform that action on the exact requested object.
 
-## 2. Phân biệt Authentication và Object-Level Authorization
+## 2. Distinguishing Authentication from Object-Level Authorization
 
-Hai bước trả lời hai câu hỏi khác nhau:
+The two steps answer two distinct questions:
 
-| Khía cạnh | Authentication | Object-Level Authorization |
+| Aspect | Authentication | Object-Level Authorization |
 |---|---|---|
-| Câu hỏi | Ai đang gửi request? | Người đó có được thực hiện hành động trên đối tượng này không? |
-| Đầu vào chính | Credential, chữ ký, issuer, thời hạn, audience, sender proof nếu có | Principal, hành động, đối tượng, tenant, quan hệ và ngữ cảnh |
-| Kết quả | Principal đã được xác minh hoặc request không hợp lệ | Cho phép hoặc từ chối thao tác cụ thể |
-| Ví dụ | JWT đại diện cho `user-123` đã được xác minh | `user-123` có được đọc `invoice-2002` không? |
-| Phạm vi | Danh tính và tính hợp lệ của credential | Quyền trên từng tài nguyên và hành động |
+| Question | Who is sending the request? | Is that actor allowed to perform this action on this object? |
+| Primary inputs | Credentials, signature, issuer, expiration, audience, sender proof if any | Principal, action, object, tenant, relationships, and context |
+| Outcome | Verified principal or invalid request | Allow or deny the specific operation |
+| Example | JWT represents verified `user-123` | Is `user-123` allowed to read `invoice-2002`? |
+| Scope | Identity and credential validity | Permissions on specific resources and actions |
 
 ~~~mermaid
 flowchart TD
-    A["Request + JWT"] --> B["Xác minh chữ ký, iss, aud, exp và token type"]
-    B -->|"Không hợp lệ"| X["Từ chối authentication"]
-    B -->|"Hợp lệ"| C["Tạo principal đã xác minh"]
-    C --> D["Xác định object và action được yêu cầu"]
-    D --> E["Đánh giá tenant, ownership, relationship và context"]
-    E -->|"Deny"| Y["Từ chối request"]
-    E -->|"Allow"| Z["Thực hiện thao tác trong phạm vi được phép"]
+    A["Request + JWT"] --> B["Verify signature, iss, aud, exp, and token type"]
+    B -->|"Invalid"| X["Reject authentication"]
+    B -->|"Valid"| C["Establish verified principal"]
+    C --> D["Identify requested object and action"]
+    D --> E["Evaluate tenant, ownership, relationships, and context"]
+    E -->|"Deny"| Y["Reject request"]
+    E -->|"Allow"| Z["Execute operation within permitted scope"]
 ~~~
 
-Một JWT có thể chứa các claims như:
+A JWT may contain claims such as:
 
 ~~~json
 {
@@ -62,31 +62,31 @@ Một JWT có thể chứa các claims như:
 }
 ~~~
 
-Sau khi xác minh token, API có thể kết luận token do issuer được tin cậy phát hành, principal là `user-123`, token dành cho `billing-api`, có scope được khai báo và còn trong thời hạn hiệu lực.
+After verifying the token, the API can conclude it was issued by a trusted issuer, the principal is `user-123`, the token targets `billing-api`, it carries the declared scopes, and it is unexpired.
 
-Nhưng các thông tin đó chưa trả lời:
+Yet those facts still leave unanswered:
 
-- Hóa đơn được yêu cầu có thuộc tenant mà user đang hoạt động không?
-- User có phải chủ sở hữu, người được chia sẻ hoặc người phụ trách hóa đơn không?
-- User có quyền đọc nhưng có được quyền duyệt hoặc xóa hóa đơn không?
-- Quan hệ giữa user và hóa đơn còn hiệu lực tại thời điểm request không?
-- Hóa đơn có đang ở trạng thái cho phép thao tác không?
+- Does the requested invoice belong to the user's active tenant?
+- Is the user the owner, a shared collaborator, or the assigned handler of the invoice?
+- If the user has read access, are they permitted to approve or delete the invoice?
+- Is the relationship between user and invoice still active at request time?
+- Is the invoice currently in a state allowing this operation?
 
-Do đó, xác minh JWT thành công không được dùng thay cho object-level authorization.
+Therefore, successful JWT verification must never substitute for object-level authorization.
 
-## 3. BOLA, IDOR và các lỗi kiểm soát truy cập liên quan
+## 3. BOLA, IDOR, and Related Access Control Flaws
 
-### 3.1. BOLA là gì?
+### 3.1. What Is BOLA?
 
-OWASP API Security Top 10 xếp **API1:2023 – Broken Object Level Authorization** là một rủi ro API riêng. Lỗi xảy ra khi API nhận ID của đối tượng từ request nhưng không xác minh người gọi có quyền thực hiện hành động trên đối tượng đó.
+The OWASP API Security Top 10 ranks **API1:2023 – Broken Object Level Authorization** as a distinct API risk. It occurs when an API accepts an object ID from a request without verifying that the caller is authorized to perform the requested action on that object.
 
-ID có thể là số tuần tự, UUID/GUID, chuỗi ngẫu nhiên, tên tài nguyên, slug, account number, invoice number, VIN hoặc document key. ID có thể nằm trong path, query, header, cookie hoặc request body.
+IDs may be sequential integers, UUIDs/GUIDs, random strings, resource names, slugs, account numbers, invoice numbers, VINs, or document keys. They may appear in paths, queries, headers, cookies, or request bodies.
 
-Không có loại ID nào tự động bảo đảm quyền truy cập. UUID khó đoán có thể làm giảm khả năng phát hiện đối tượng, nhưng không thay thế kiểm tra quyền.
+No ID format inherently guarantees access control. Hard-to-guess UUIDs hinder object enumeration, yet never replace permission checks.
 
-### 3.2. IDOR là gì?
+### 3.2. What Is IDOR?
 
-**Insecure Direct Object Reference (IDOR)** mô tả tình huống ứng dụng cho phép người dùng thay đổi tham chiếu đến đối tượng và truy cập đối tượng không được phép.
+**Insecure Direct Object Reference (IDOR)** describes situations where an application lets users modify an object reference and access unauthorized objects.
 
 ~~~text
 GET /api/documents/1001
@@ -94,48 +94,48 @@ GET /api/documents/1002
 GET /api/documents/1003
 ~~~
 
-Nếu API không ràng buộc document với principal hiện tại, người dùng có thể thay ID để đọc, sửa hoặc xóa tài liệu của người khác.
+If the API fails to bind documents to the current principal, a user can swap IDs to read, modify, or delete someone else's documents.
 
-IDOR thường được dùng để mô tả cách khai thác qua tham chiếu đối tượng trực tiếp. BOLA nhấn mạnh lỗi thiếu kiểm soát quyền ở cấp đối tượng trong API. Hai khái niệm có vùng giao nhau; BOLA không chỉ giới hạn ở IDOR kiểu số tuần tự.
+IDOR typically describes the exploitation pattern via direct object references. BOLA emphasizes the missing object-level access control in APIs. The concepts overlap; BOLA is not restricted to sequential numeric IDORs.
 
-### 3.3. Phân biệt BOLA, BFLA và BOPLA
+### 3.3. Distinguishing BOLA, BFLA, and BOPLA
 
-| Loại lỗi | Kiểm soát bị thiếu | Ví dụ |
+| Flaw type | Missing control | Example |
 |---|---|---|
-| **BOLA – Broken Object Level Authorization** | Không kiểm tra quyền trên đối tượng cụ thể | Alice có thể đọc hóa đơn của Bob bằng cách đổi invoice ID. |
-| **BFLA – Broken Function Level Authorization** | Không kiểm tra quyền gọi chức năng | User thường gọi được endpoint chỉ dành cho quản trị viên. |
-| **BOPLA – Broken Object Property Level Authorization** | Không kiểm tra quyền đọc/sửa từng thuộc tính | User sửa `owner_id`, `tenant_id`, `approved` hoặc đọc trường nội bộ không được phép. |
+| **BOLA – Broken Object Level Authorization** | Missing permission check on specific object | Alice reads Bob's invoice by changing the invoice ID. |
+| **BFLA – Broken Function Level Authorization** | Missing permission check to invoke function | An ordinary user invokes an admin-only endpoint. |
+| **BOPLA – Broken Object Property Level Authorization** | Missing permission check to read/modify specific properties | A user modifies `owner_id`, `tenant_id`, `approved`, or reads restricted internal fields. |
 
-Một request có thể mắc nhiều loại lỗi cùng lúc. Ví dụ, user không được phép duyệt hóa đơn của tenant khác có thể khai thác cả quyền chức năng và quyền đối tượng. Cần xác định chính xác lớp kiểm soát bị thiếu để thiết kế kiểm thử và biện pháp khắc phục.
+A single request can suffer multiple flaws simultaneously. For instance, a user unauthorized to approve invoices in another tenant may exploit both function-level and object-level gaps. Pinpoint the exact missing control layer to design tests and fixes properly.
 
-### 3.4. Horizontal và vertical privilege escalation
+### 3.4. Horizontal and Vertical Privilege Escalation
 
-- **Horizontal privilege escalation:** Alice truy cập hoặc sửa tài nguyên của Bob dù hai người có cùng vai trò.
-- **Vertical privilege escalation:** user thường thực hiện thao tác hoặc truy cập tài nguyên chỉ dành cho vai trò cao hơn.
+- **Horizontal privilege escalation:** Alice accesses or modifies Bob's resources even though both hold the same role.
+- **Vertical privilege escalation:** an ordinary user performs operations or accesses resources restricted to higher-privileged roles.
 
-BOLA thường thể hiện dưới dạng horizontal escalation. Tuy nhiên, nếu ID do người dùng điều khiển ánh xạ đến đối tượng đặc quyền hoặc đối tượng quản trị, hậu quả có thể trở thành vertical escalation.
+BOLA typically manifests as horizontal escalation. However, if a user-controlled ID resolves to a privileged or administrative object, the impact can become vertical escalation.
 
-## 4. Cách khai thác khi API nhầm xác thực thành quyền truy cập đối tượng
+## 4. How Exploits Happen When APIs Confuse Authentication with Object Access
 
-### 4.1. Thay đổi ID trong path
+### 4.1. Swapping IDs in the Path
 
 ~~~http
 GET /api/accounts/acc-1001
 Authorization: Bearer <valid-token>
 ~~~
 
-Kẻ tấn công thay `acc-1001` thành `acc-2002`. Nếu API chỉ xác minh JWT rồi truy vấn theo ID, dữ liệu tài khoản khác có thể bị trả về.
+An attacker swaps `acc-1001` for `acc-2002`. If the API verifies only the JWT and queries by ID, another account's data is returned.
 
-### 4.2. Thay đổi ID trong query
+### 4.2. Swapping IDs in the Query
 
 ~~~http
 GET /api/transactions?account_id=acc-2002
 Authorization: Bearer <valid-token>
 ~~~
 
-API có thể kiểm tra token hợp lệ nhưng không kiểm tra user có quan hệ với `acc-2002`.
+The API validates the token yet skips checking whether the user has a relationship to `acc-2002`.
 
-### 4.3. Thay đổi ID trong request body
+### 4.3. Swapping IDs in the Request Body
 
 ~~~http
 PATCH /api/profile
@@ -148,33 +148,33 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu backend tin `profile_id` do client gửi và không ràng buộc đối tượng với principal đã xác minh, user có thể sửa hồ sơ của người khác.
+If the backend trusts client-supplied `profile_id` without binding the object to the verified principal, a user can overwrite another user's profile.
 
-### 4.4. Lạm dụng endpoint danh sách hoặc tìm kiếm
+### 4.4. Abusing List or Search Endpoints
 
-Không phải BOLA chỉ xuất hiện ở endpoint đọc một bản ghi. Một API có thể kiểm tra quyền ở endpoint chi tiết nhưng bỏ sót ở danh sách hóa đơn, tìm kiếm khách hàng, bộ lọc theo tenant/project, báo cáo tổng hợp, export CSV/PDF, endpoint đếm số lượng, thống kê hoặc tải file.
+BOLA does not happen solely on single-record read endpoints. An API might enforce permissions on detail endpoints while missing them on invoice listings, customer search, tenant/project filters, summary reports, CSV/PDF exports, count endpoints, analytics, or file downloads.
 
-Ví dụ, endpoint `/api/invoices/{id}` đã được bảo vệ nhưng `/api/invoices?customer_id=...` không lọc theo quyền của user. Kẻ tấn công có thể lấy dữ liệu hàng loạt qua endpoint danh sách.
+For example, `/api/invoices/{id}` is protected, yet `/api/invoices?customer_id=...` fails to filter by user access rights. An attacker can harvest records in bulk via the list endpoint.
 
-### 4.5. ID lồng nhau không bảo đảm quan hệ cha-con
+### 4.5. Nested IDs Do Not Guarantee Parent-Child Relationships
 
 ~~~http
 GET /api/teams/team-A/documents/doc-900
 Authorization: Bearer <valid-token>
 ~~~
 
-API cần xác minh cả hai điều kiện:
+The API must verify both conditions:
 
-1. Principal có quyền truy cập `team-A`.
-2. `doc-900` thực sự thuộc `team-A` và principal có quyền thực hiện hành động trên document đó.
+1. The principal has access to `team-A`.
+2. `doc-900` actually belongs to `team-A` and the principal is allowed to perform the action on that document.
 
-Không được chỉ kiểm tra quyền với team rồi tin mọi document ID nằm trong path. Cũng không được chỉ kiểm tra document ID mà bỏ qua quan hệ với team được chỉ định.
+Never check only team membership and blindly accept any document ID in the path. Conversely, never check only the document ID while ignoring its relationship to the specified team.
 
-### 4.6. GraphQL và batch request
+### 4.6. GraphQL and Batch Requests
 
-Một GraphQL API có thể cung cấp object theo ID thông qua query, mutation hoặc danh sách ID. Việc kiểm tra ở một resolver không bảo đảm mọi đường truy cập khác đều an toàn.
+A GraphQL API may expose objects by ID via queries, mutations, or ID lists. Enforcing checks in one resolver does not guarantee other traversal paths are safe.
 
-Tương tự, batch endpoint có thể nhận:
+Similarly, a batch endpoint may receive:
 
 ~~~json
 {
@@ -186,43 +186,43 @@ Tương tự, batch endpoint có thể nhận:
 }
 ~~~
 
-Mỗi đối tượng phải được kiểm tra quyền riêng. Không được giả định cả batch đều thuộc cùng một user chỉ vì request được xác thực một lần.
+Each object must undergo individual permission checks. Never assume an entire batch belongs to the same user simply because the request authenticated once.
 
-## 5. Những claims JWT nào có thể hỗ trợ authorization?
+## 5. Which JWT Claims Can Support Authorization?
 
-JWT cung cấp thông tin về principal và ngữ cảnh cấp token. Một số claims có thể hỗ trợ policy, nhưng không tự tạo quyền trên mọi đối tượng.
+JWTs supply information about the principal and token-issuance context. Some claims assist policy evaluation, yet none grant blanket permissions across all objects.
 
-| Claim | Ý nghĩa | Giới hạn khi kiểm tra object-level authorization |
+| Claim | Meaning | Limitation for object-level authorization |
 |---|---|---|
-| `iss` | Issuer phát hành token | Xác định nguồn tin cậy, không xác định quyền trên đối tượng. |
-| `sub` | Subject được token đại diện | Định danh principal; không chứng minh principal sở hữu mọi object. |
-| `aud` | Recipient/resource server dự kiến | Giới hạn nơi token được sử dụng, không xác định object nào được truy cập. |
-| `scope` | Phạm vi quyền được cấp | Thường biểu diễn quyền ở mức API/action; vẫn cần kiểm tra đối tượng. |
-| `roles` | Vai trò của principal theo profile | Vai trò không tự chứng minh quan hệ với một bản ghi cụ thể. |
-| `tenant_id` | Tenant context theo profile của hệ thống | Không chứng minh user vẫn là thành viên active hoặc object thuộc tenant đó. |
-| `groups` | Nhóm hoặc đơn vị mà principal thuộc về | Cần xác minh ý nghĩa, độ mới và quan hệ với object. |
-| `exp`, `nbf`, `iat` | Thông tin thời gian | Kiểm soát thời hạn token, không kiểm tra quyền trên object. |
-| `jti` | Định danh token | Hỗ trợ nhận diện/revocation token; không phải object permission. |
-| `cnf` | Thông tin sender constraint trong profile phù hợp | Ràng buộc người gửi token, không thay thế authorization trên object. |
+| `iss` | Token issuer | Identifies trust origin, not object permissions. |
+| `sub` | Subject represented by token | Identifies principal; does not prove principal owns every object. |
+| `aud` | Intended recipient/resource server | Limits where token is used, not which objects may be accessed. |
+| `scope` | Granted permission scope | Usually expresses API/action-level rights; object checks still needed. |
+| `roles` | Principal roles per profile | Roles do not prove relationships to specific records. |
+| `tenant_id` | Tenant context per system profile | Does not prove user remains active member or object belongs to that tenant. |
+| `groups` | Groups or units the principal belongs to | Requires validating meaning, freshness, and object relationships. |
+| `exp`, `nbf`, `iat` | Temporal information | Bounds token lifetime, not object permissions. |
+| `jti` | Token identifier | Aids identification/revocation; not an object permission. |
+| `cnf` | Sender-constraint metadata in supporting profiles | Binds the sender, not object authorization. |
 
-### 5.1. `sub` không đồng nghĩa với `owner_id`
+### 5.1. `sub` Is Not Synonymous with `owner_id`
 
-Một lỗi thường gặp là chỉ so sánh subject trong token với owner ID của object:
+A frequent mistake is comparing only the token's subject against the object's owner ID:
 
 ~~~text
 token.sub == object.owner_id
 ~~~
 
-Điều kiện này có thể là một phần của policy, nhưng không đủ cho mọi mô hình chia sẻ hoặc phân quyền. Cần phân biệt hai miền định danh:
+This condition can form part of a policy, yet fails to cover sharing or delegation models. Distinguish two identifier domains:
 
-- `sub` định danh principal.
-- `object_id` định danh tài nguyên.
+- `sub` identifies the principal.
+- `object_id` identifies the resource.
 
-Ngay cả khi object có trường `owner_id`, so sánh owner với subject chỉ giải quyết trường hợp quyền chỉ dành cho chủ sở hữu. Một tài nguyên có thể được chia sẻ cho nhiều người, được quản lý bởi nhóm, được giao cho nhân viên phụ trách hoặc có quyền theo quan hệ tổ chức. OWASP cũng lưu ý rằng chỉ so sánh user ID trong JWT với ID parameter không đủ để khắc phục BOLA.
+Even when an object carries an `owner_id` field, comparing owner to subject covers only direct-owner access. Resources may be shared across users, managed by teams, assigned to staff handlers, or governed by organizational hierarchies. OWASP likewise notes that merely matching a JWT user ID against an ID parameter does not suffice to prevent BOLA.
 
-Policy cần mô tả quan hệ thực tế thay vì giả định mọi quyền đều dựa trên quyền sở hữu trực tiếp.
+Policies must model actual relationships rather than assuming all access reduces to direct ownership.
 
-### 5.2. Scope không phải quyền sở hữu đối tượng
+### 5.2. Scope Is Not Object Ownership
 
 ~~~json
 {
@@ -231,11 +231,11 @@ Policy cần mô tả quan hệ thực tế thay vì giả định mọi quyền
 }
 ~~~
 
-Scope cho biết token có quyền yêu cầu chức năng đọc hóa đơn theo profile. Nó không có nghĩa Alice được đọc tất cả hóa đơn trong hệ thống.
+Scope indicates the token is authorized to request invoice reading functionality per profile. It does not mean Alice may read every invoice in the system.
 
-Quyết định cuối cùng cần kết hợp hành động `invoice:read`, đối tượng hóa đơn cụ thể, tenant và quan hệ của Alice với hóa đơn, policy hiện tại và trạng thái tài nguyên.
+Final access decisions must combine the `invoice:read` action, the specific invoice object, tenant and Alice's relationship to that invoice, current policy, and resource state.
 
-### 5.3. Claim tenant có thể cũ
+### 5.3. Tenant Claims Can Go Stale
 
 ~~~json
 {
@@ -245,37 +245,37 @@ Quyết định cuối cùng cần kết hợp hành động `invoice:read`, đ�
 }
 ~~~
 
-Sau khi token được phát hành, user bị loại khỏi tenant-A nhưng token vẫn còn hạn. Nếu API chỉ tin `tenant_id` trong JWT, user có thể tiếp tục truy cập dữ liệu tenant-A đến khi token hết hạn.
+After token issuance, the user is removed from `tenant-A` while the token remains unexpired. If the API trusts `tenant_id` in the JWT alone, the user can keep accessing `tenant-A` data until expiration.
 
-Với membership hoặc quyền có thể thay đổi nhanh, cần xem xét:
+When memberships or privileges change quickly, consider:
 
-- Tra cứu membership hiện tại.
-- Token version/security version.
-- Introspection hoặc cơ chế revocation.
-- Access token có thời hạn phù hợp.
-- Policy kiểm tra trạng thái hiện tại cho thao tác nhạy cảm.
+- Live membership lookups.
+- Token versions / security versions.
+- Introspection or revocation mechanisms.
+- Appropriately short access token lifetimes.
+- Policies verifying current state for sensitive operations.
 
-Không sử dụng claim tenant như một chứng cứ bất biến nếu membership có thể bị thu hồi trong thời hạn token.
+Never treat a tenant claim as immutable proof if membership can be revoked during the token's lifetime.
 
-### 5.4. Claims phải đến từ nguồn tin cậy
+### 5.4. Claims Must Come from Trusted Sources
 
-Chỉ sử dụng claims sau khi JWT đã được xác minh theo đúng profile. Không lấy `sub`, `tenant_id`, `roles` hoặc `scope` từ request body/header do client tự gửi để thay thế claims đã xác minh.
+Use claims only after the JWT passes profile-compliant verification. Never accept client-supplied `sub`, `tenant_id`, `roles`, or `scope` from request bodies or headers in place of verified claims.
 
-Cũng cần kiểm tra issuer, audience, loại token và quy tắc phân biệt token. Một ID Token, access token hoặc JWT tùy chỉnh có thể có cấu trúc tương tự nhưng mục đích khác nhau.
+Also validate issuer, audience, token type, and token-separation rules. ID Tokens, access tokens, and custom JWTs can look structurally alike while serving different purposes.
 
-## 6. Mô hình quyết định quyền trên một đối tượng
+## 6. Object-Level Access Decision Model
 
-Một quyết định object-level authorization nên xét ít nhất năm thành phần:
+An object-level authorization decision should evaluate at least five components:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| **Subject** | Ai đang yêu cầu? | User Alice, service Orders, administrator của tenant. |
-| **Action** | Đang làm gì? | Read, update, approve, delete, export. |
-| **Object** | Tài nguyên cụ thể nào? | Invoice 2002, document 900, account 12. |
-| **Relationship/Attributes** | Principal có quan hệ hoặc thuộc tính nào với object? | Owner, member, assignee, viewer, tenant membership. |
-| **Context** | Điều kiện môi trường/nghiệp vụ nào áp dụng? | Trạng thái object, thời gian, mức rủi ro, approval state. |
+| **Subject** | Who is making the request? | User Alice, Orders service, tenant administrator. |
+| **Action** | What are they trying to do? | Read, update, approve, delete, export. |
+| **Object** | Which specific resource? | Invoice 2002, document 900, account 12. |
+| **Relationship/Attributes** | What relationship or attributes link principal and object? | Owner, member, assignee, viewer, tenant membership. |
+| **Context** | Which environmental/business conditions apply? | Object state, time, risk level, approval state. |
 
-Có thể biểu diễn quyết định:
+The decision can be expressed as:
 
 ~~~text
 allow(subject, action, object, context) =
@@ -287,69 +287,69 @@ allow(subject, action, object, context) =
     AND context_policy_allows(subject, action, object, context)
 ~~~
 
-Đây là mô hình khái niệm. Mỗi hệ thống cần xác định điều kiện thực tế và thứ tự đánh giá phù hợp.
+This is a conceptual model. Each system must determine its concrete conditions and evaluation order.
 
-### 6.1. RBAC, ABAC và ReBAC
+### 6.1. RBAC, ABAC, and ReBAC
 
-- **RBAC (Role-Based Access Control):** quyết định dựa trên vai trò, ví dụ `invoice-reader` hoặc `tenant-admin`.
-- **ABAC (Attribute-Based Access Control):** quyết định dựa trên thuộc tính của subject, object và môi trường, ví dụ tenant, mức phân loại dữ liệu, trạng thái hóa đơn, thời gian.
-- **ReBAC (Relationship-Based Access Control):** quyết định dựa trên quan hệ giữa principal và object, ví dụ owner, collaborator, project member hoặc assigned reviewer.
+- **RBAC (Role-Based Access Control):** decisions based on roles, e.g., `invoice-reader` or `tenant-admin`.
+- **ABAC (Attribute-Based Access Control):** decisions based on subject, object, and environmental attributes, e.g., tenant, data classification, invoice status, time.
+- **ReBAC (Relationship-Based Access Control):** decisions based on relationships between principals and objects, e.g., owner, collaborator, project member, or assigned reviewer.
 
-RBAC hữu ích cho quyền chức năng và vai trò chung. ABAC/ReBAC thường cần thiết khi quyền phụ thuộc object, tenant, chia sẻ hoặc quan hệ nghiệp vụ. Các mô hình có thể được kết hợp.
+RBAC fits coarse functional permissions and roles. ABAC/ReBAC are generally needed when permissions depend on objects, tenants, sharing, or business relationships. Models can be combined.
 
-### 6.2. Policy Decision Point và Policy Enforcement Point
+### 6.2. Policy Decision Point and Policy Enforcement Point
 
-Trong kiến trúc có policy tập trung:
+In centralized policy architectures:
 
-- **Policy Decision Point (PDP):** đánh giá policy và trả kết quả cho một yêu cầu cụ thể.
-- **Policy Enforcement Point (PEP):** bảo đảm thao tác chỉ tiếp tục khi PDP cho phép.
-- **Policy Information Point (PIP):** cung cấp thuộc tính/quan hệ cần cho quyết định.
-- **Policy Administration Point (PAP):** quản lý policy.
+- **Policy Decision Point (PDP):** evaluates policy and returns a decision for a specific request.
+- **Policy Enforcement Point (PEP):** ensures the operation proceeds only when the PDP allows it.
+- **Policy Information Point (PIP):** supplies attributes/relationships needed for decisions.
+- **Policy Administration Point (PAP):** manages policies.
 
-Dù policy được đánh giá ở một dịch vụ riêng, thành phần thực hiện truy cập dữ liệu vẫn phải bảo đảm kết quả được áp dụng. Không được gọi PDP rồi bỏ qua kết quả hoặc để một đường truy cập khác không đi qua enforcement point.
+Even when policy evaluation happens in a separate service, the data-access component must enforce the decision. Never query a PDP and ignore its answer, or leave an alternate access path bypassing the enforcement point.
 
-## 7. Những thao tác phải kiểm tra object-level authorization
+## 7. Operations Requiring Object-Level Authorization
 
-Bất kỳ thao tác nào truy cập đối tượng theo dữ liệu do client cung cấp đều cần kiểm tra quyền.
+Any operation accessing an object via client-supplied data requires permission checks.
 
-| Thao tác | Ví dụ | Kiểm tra cần thiết |
+| Operation | Example | Required check |
 |---|---|---|
-| Read | `GET /invoices/{id}` | Có được xem invoice cụ thể không? |
-| Update | `PATCH /invoices/{id}` | Có được sửa các trường được yêu cầu không? |
-| Delete | `DELETE /documents/{id}` | Có được xóa document cụ thể không? |
-| Approve | `POST /invoices/{id}/approve` | Có quyền duyệt invoice ở trạng thái hiện tại không? |
-| Download | `GET /files/{id}/download` | Có quyền truy cập file và phiên bản này không? |
-| Share | `POST /documents/{id}/shares` | Có quyền chia sẻ object và cấp quyền cho recipient không? |
-| Export | `POST /reports/{id}/export` | Có quyền xuất dữ liệu trong report không? |
-| List/Search | `GET /invoices?customer_id=...` | Kết quả và metadata có được giới hạn theo quyền không? |
-| Bulk | `POST /documents/bulk-delete` | Mọi object trong danh sách có được phép xử lý không? |
-| Nested resource | `/teams/{teamId}/documents/{docId}` | Cả quan hệ cha-con và quyền trên document có hợp lệ không? |
+| Read | `GET /invoices/{id}` | Allowed to view this specific invoice? |
+| Update | `PATCH /invoices/{id}` | Allowed to modify the requested fields? |
+| Delete | `DELETE /documents/{id}` | Allowed to delete this specific document? |
+| Approve | `POST /invoices/{id}/approve` | Allowed to approve the invoice in its current state? |
+| Download | `GET /files/{id}/download` | Allowed to access this file and version? |
+| Share | `POST /documents/{id}/shares` | Allowed to share this object and grant permissions to recipient? |
+| Export | `POST /reports/{id}/export` | Allowed to export data inside this report? |
+| List/Search | `GET /invoices?customer_id=...` | Are results and metadata filtered by permissions? |
+| Bulk | `POST /documents/bulk-delete` | Is every object in the list authorized? |
+| Nested resource | `/teams/{teamId}/documents/{docId}` | Are both parent-child relation and document permissions valid? |
 
-Không chỉ kiểm tra endpoint chi tiết. Tất cả đường đi đến cùng tài nguyên phải tuân thủ cùng policy.
+Do not check only detail endpoints. Every access path to the same resource must enforce identical policy.
 
-## 8. Phòng chống BOLA trong hệ thống dùng JWT
+## 8. Preventing BOLA in JWT-Based Systems
 
-### 8.1. Xác minh JWT trước, rồi tạo principal đáng tin cậy
+### 8.1. Verify JWT First, Then Build a Trusted Principal
 
-Trước khi kiểm tra quyền đối tượng:
+Before evaluating object permissions:
 
-1. Xác minh chữ ký hoặc cơ chế xác thực token theo profile.
-2. Kiểm tra issuer, audience, thời hạn và token type.
-3. Xác định subject và các claims được tin cậy.
-4. Xác minh sender constraint nếu token yêu cầu.
-5. Tạo principal nội bộ từ dữ liệu đã xác minh.
+1. Verify the signature or token authentication mechanism per profile.
+2. Check issuer, audience, expiration, and token type.
+3. Extract trusted subject and claims.
+4. Verify sender constraints if required by the token.
+5. Construct an internal principal from verified data.
 
-Không dùng principal chưa được xác minh để tra cứu dữ liệu nhạy cảm hoặc thực hiện quyết định authorization.
+Never use an unverified principal to look up sensitive data or make authorization decisions.
 
-### 8.2. Ràng buộc truy vấn với principal và tenant
+### 8.2. Scope Queries by Principal and Tenant
 
-Thay vì truy vấn object chỉ theo ID:
+Instead of fetching an object solely by ID:
 
 ~~~text
 object = repository.find_by_id(request.object_id)
 ~~~
 
-hãy giới hạn việc truy xuất theo ngữ cảnh quyền:
+constrain retrieval by permission context:
 
 ~~~text
 object = repository.find_accessible_object(
@@ -359,55 +359,55 @@ object = repository.find_accessible_object(
 )
 ~~~
 
-Đây là ví dụ khái niệm. Với quan hệ chia sẻ hoặc phân công phức tạp, truy vấn cần xét ACL, membership hoặc policy tương ứng.
+This is a conceptual example. For complex sharing or assignment rules, queries must account for ACLs, memberships, or matching policies.
 
-Có thể kiểm tra quyền ở tầng policy sau khi tìm được object, hoặc đưa điều kiện quyền vào truy vấn dữ liệu. Điều quan trọng là không trả hoặc thay đổi object trước khi quyền đã được xác minh.
+Authorization may be enforced in a policy layer after loading the object or pushed directly into data queries. What matters is never returning or modifying objects before authorization succeeds.
 
-### 8.3. Kiểm tra quyền cho đúng hành động
+### 8.3. Check Permissions for the Exact Action
 
-Quyền đọc không tự động bao gồm quyền sửa, xóa hoặc duyệt.
+Read access does not imply update, delete, or approval rights.
 
-| Quan hệ của user với invoice | Read | Update | Approve | Delete |
-|---|---:|---:|---:|---:|
-| Owner | Có | Có thể | Không mặc định | Theo policy |
-| Viewer được chia sẻ | Có | Không | Không | Không |
-| Assigned approver | Có | Không mặc định | Có khi đúng trạng thái | Không |
-| Tenant administrator | Theo policy tenant | Theo policy tenant | Theo policy tenant | Theo policy tenant |
-| Người ngoài tenant | Không | Không | Không | Không |
+| User's relation to invoice | Read | Update | Approve | Delete |
+|---|---|---|---|---|
+| Owner | Yes | Possibly | Not by default | Per policy |
+| Shared viewer | Yes | No | No | No |
+| Assigned approver | Yes | Not by default | Yes in eligible state | No |
+| Tenant administrator | Per tenant policy | Per tenant policy | Per tenant policy | Per tenant policy |
+| Outside tenant | No | No | No | No |
 
-Ma trận này chỉ là ví dụ. Quyền thực tế phụ thuộc quy tắc nghiệp vụ và phân tách nhiệm vụ của hệ thống.
+This matrix is illustrative only. Actual permissions depend on business rules and separation of duties.
 
-### 8.4. Không tin ID hoặc ownership do client cung cấp
+### 8.4. Never Trust Client-Supplied IDs or Ownership Fields
 
-Các trường như `owner_id`, `user_id`, `tenant_id`, `organization_id`, `created_by`, `approved_by` và `is_admin` không được tự động tin khi nhận từ request body.
+Fields such as `owner_id`, `user_id`, `tenant_id`, `organization_id`, `created_by`, `approved_by`, and `is_admin` must never be blindly trusted from request bodies.
 
-Thông thường, server phải lấy subject và tenant context từ principal đã xác minh, rồi tự xác định object và quan hệ hợp lệ. Nếu nghiệp vụ cho phép chuyển quyền sở hữu hoặc chuyển tenant, đó phải là một thao tác riêng có policy và audit rõ ràng.
+Normally, the server derives subject and tenant context from the verified principal and validates eligible objects and relationships itself. If business workflows permit ownership or tenant transfers, implement them as dedicated operations with explicit policies and auditing.
 
-### 8.5. Deny by default
+### 8.5. Deny by Default
 
-Nếu policy không có quy tắc cho phép rõ ràng, từ chối truy cập.
+If policy has no explicit allow rule, deny access.
 
-Không được coi các trường hợp sau là mặc định cho phép:
+Never treat the following as implicit allow:
 
-- Không tìm thấy ACL.
-- Không xác định được tenant.
-- PDP timeout hoặc không trả kết quả.
-- Object không có owner.
-- Quan hệ chia sẻ đã hết hạn.
-- Trạng thái tài nguyên không rõ.
-- Một claim cần thiết bị thiếu hoặc không hợp lệ.
+- Missing ACL.
+- Unresolved tenant.
+- PDP timeout or missing decision.
+- Object with no owner.
+- Expired sharing link/grant.
+- Unknown resource state.
+- Missing or invalid required claim.
 
-Hành vi khi policy service không khả dụng phải được xác định trước. Với dữ liệu nhạy cảm, không thể kiểm tra quyền thì không nên tiếp tục thao tác.
+Define failure behavior when policy services are unavailable in advance. For sensitive data, inability to evaluate permissions must halt the operation.
 
-### 8.6. ID khó đoán chỉ là lớp bổ sung
+### 8.6. Unpredictable IDs Are Defense-in-Depth Only
 
-Dùng UUID hoặc ID ngẫu nhiên giúp giảm khả năng dò tìm đối tượng. Tuy nhiên, nếu API không kiểm tra quyền, người có được ID qua email, link chia sẻ, log hoặc nguồn khác vẫn có thể truy cập object.
+UUIDs or random IDs reduce object guessability. Yet without authorization checks, anyone obtaining an ID via emails, share links, logs, or other leaks can still access the object.
 
-Không dùng tính bí mật của ID làm authorization. Nếu dùng signed reference hoặc capability URL, cần coi nó là credential có phạm vi và thời hạn rõ ràng, bảo vệ khỏi rò rỉ và replay; nó không tự thay thế policy khi người dùng có danh tính và quyền động.
+Never rely on ID secrecy as authorization. If using signed references or capability URLs, treat them as scoped, time-bounded bearer credentials protected against leakage and replay; they do not replace policy when users have identities and dynamic permissions.
 
-## 9. Ví dụ: API đọc hóa đơn
+## 9. Example: Invoice Reading API
 
-### 9.1. Cách xử lý dễ mắc BOLA
+### 9.1. BOLA-Vulnerable Implementation
 
 ~~~text
 function get_invoice(request):
@@ -423,9 +423,9 @@ function get_invoice(request):
     return invoice
 ~~~
 
-Vấn đề: JWT được xác minh, scope `invoice:read` được kiểm tra, nhưng invoice chỉ được truy vấn theo ID. Không có kiểm tra tenant, ownership, sharing hoặc assignment. Alice có thể đổi ID để truy cập hóa đơn của Bob.
+Flaw: the JWT is verified and `invoice:read` scope is checked, yet the invoice is queried solely by ID. No tenant, ownership, sharing, or assignment check runs. Alice can swap IDs to access Bob's invoice.
 
-### 9.2. Cách xử lý có kiểm soát object-level authorization
+### 9.2. Implementation with Object-Level Authorization
 
 ~~~text
 function get_invoice(request):
@@ -456,22 +456,22 @@ function get_invoice(request):
     return project_invoice_fields(principal, invoice)
 ~~~
 
-Luồng này tách rõ:
+This flow cleanly separates:
 
-1. Xác minh token và principal.
-2. Kiểm tra quyền chức năng/scope.
-3. Tìm object.
-4. Đánh giá quyền trên object cụ thể.
-5. Chỉ trả dữ liệu sau khi quyết định cho phép.
-6. Chỉ trả các trường được phép theo policy.
+1. Verify token and principal.
+2. Check functional/scope permission.
+3. Locate object.
+4. Evaluate permission on the specific object.
+5. Return data only after an allow decision.
+6. Project only fields allowed by policy.
 
-Trong hệ thống lớn, truy vấn có thể được giới hạn ngay từ đầu theo tenant và quan hệ được phép để tránh truy xuất hoặc xử lý dữ liệu ngoài phạm vi. Dù chọn cách nào, quyết định authorization phải được áp dụng trước khi dữ liệu được trả về hoặc thay đổi.
+In large systems, queries may be filtered up front by tenant and permitted relationships to avoid loading out-of-scope data. Regardless of approach, authorization must run before data is returned or mutated.
 
-## 10. Bảo vệ thao tác ghi và tránh TOCTOU
+## 10. Protecting Write Operations and Avoiding TOCTOU
 
-### 10.1. Kiểm tra quyền trước khi cập nhật
+### 10.1. Check Permissions Before Updating
 
-Với thao tác update, không nên chỉ xác minh quyền đọc object rồi mặc định cho phép sửa.
+For updates, never verify read access and assume write access follows.
 
 ~~~text
 function update_invoice(request):
@@ -495,26 +495,26 @@ function update_invoice(request):
     invoice_repository.update(invoice.id, allowed_changes)
 ~~~
 
-`allowed_changes` cần được tạo từ danh sách trường được phép thay đổi. Không bind toàn bộ request body vào object rồi cho client sửa `owner_id`, `tenant_id`, `approval_status` hoặc các thuộc tính kiểm soát bảo mật.
+`allowed_changes` must be constructed from an allowlist of modifiable fields. Never mass-bind entire request bodies onto objects, letting clients alter `owner_id`, `tenant_id`, `approval_status`, or security-control properties.
 
-### 10.2. TOCTOU: quyền có thể thay đổi giữa kiểm tra và sử dụng
+### 10.2. TOCTOU: Permissions Can Change Between Check and Use
 
-TOCTOU (Time-of-Check to Time-of-Use) xảy ra khi hệ thống kiểm tra quyền ở một thời điểm, nhưng object hoặc quan hệ thay đổi trước khi thao tác thực sự hoàn tất.
+TOCTOU (Time-of-Check to Time-of-Use) arises when a system checks permissions at one instant, yet the object or relationship changes before the operation completes.
 
-Ví dụ:
+Example:
 
-1. Alice được chia sẻ quyền sửa tài liệu.
-2. API kiểm tra Alice có quyền.
-3. Quản trị viên thu hồi quyền chia sẻ.
-4. API tiếp tục ghi dữ liệu dựa trên kết quả kiểm tra cũ.
+1. Alice has shared edit permission on a document.
+2. The API checks that Alice is authorized.
+3. An administrator revokes sharing permission.
+4. The API proceeds to write data based on the stale check.
 
-Với thao tác nhạy cảm, cần giảm khoảng cách giữa authorization check và mutation:
+For sensitive mutations, minimize the gap between authorization check and mutation:
 
-- Thực hiện kiểm tra và cập nhật trong cùng transaction khi có thể.
-- Dùng điều kiện version/optimistic concurrency.
-- Kiểm tra lại trạng thái quan hệ hoặc policy khi commit nếu cần.
-- Đưa điều kiện tenant/owner/ACL vào câu lệnh cập nhật có điều kiện.
-- Không dùng quyết định cache quá lâu cho quyền có thể bị thu hồi.
+- Execute checks and updates within the same transaction where possible.
+- Use version/optimistic concurrency conditions.
+- Re-verify relationships or policies at commit time if necessary.
+- Embed tenant/owner/ACL predicates inside conditional update statements.
+- Avoid long-lived caches for revocable permissions.
 
 ~~~text
 UPDATE invoices
@@ -526,25 +526,25 @@ WHERE id = :invoice_id
   AND version = :expected_version
 ~~~
 
-Câu lệnh trên chỉ là minh họa. Policy thực tế có thể phức tạp hơn và cần transaction phù hợp. Mục tiêu là bảo đảm điều kiện authorization và trạng thái nghiệp vụ vẫn đúng tại thời điểm thay đổi.
+This statement is illustrative. Real policies may be more complex and require appropriate transactions. The goal is ensuring authorization and business invariants still hold at mutation time.
 
-## 11. Những tình huống dễ bỏ sót
+## 11. Frequently Overlooked Scenarios
 
-### 11.1. List, search, pagination và aggregation
+### 11.1. List, Search, Pagination, and Aggregations
 
-Với endpoint danh sách, cần giới hạn tập dữ liệu trước khi tính kết quả:
+For list endpoints, constrain the dataset before computing outputs:
 
-- Chỉ trả object mà principal có quyền xem.
-- Tổng số kết quả phải được tính trên tập object được phép.
-- Facet, aggregation và thống kê không được tiết lộ dữ liệu ngoài phạm vi.
-- Cursor pagination phải gắn với ngữ cảnh truy vấn và policy.
-- Export phải sử dụng cùng điều kiện authorization với endpoint đọc.
+- Return only objects the principal is authorized to view.
+- Total counts must reflect only authorized objects.
+- Facets, aggregations, and statistics must not leak out-of-scope data.
+- Cursor pagination must bind to the query context and policy.
+- Exports must enforce identical authorization conditions as read endpoints.
 
-Không chỉ ẩn object khỏi response sau khi lấy toàn bộ dữ liệu. Cách đó có thể làm rò rỉ count, thứ tự, thời gian xử lý hoặc metadata của đối tượng không được phép.
+Never retrieve the full dataset and merely strip unauthorized objects from the response. Doing so can leak counts, sort order, timing, or unauthorized metadata.
 
-### 11.2. Bulk operations
+### 11.2. Bulk Operations
 
-Nếu request có nhiều ID:
+If a request carries multiple IDs:
 
 ~~~json
 {
@@ -553,205 +553,205 @@ Nếu request có nhiều ID:
 }
 ~~~
 
-Hệ thống phải kiểm tra quyền trên từng invoice. Cần xác định rõ semantics:
+The system must verify permission for every invoice. Define explicit semantics:
 
-- **All-or-nothing:** nếu một object không được phép, từ chối toàn bộ batch.
-- **Per-item result:** trả kết quả riêng cho từng object nhưng không tiết lộ quá nhiều thông tin về object không thuộc quyền.
+- **All-or-nothing:** if any object is unauthorized, reject the entire batch.
+- **Per-item result:** return per-object outcomes without leaking excess details about unauthorized items.
 
-Không được xử lý tất cả ID chỉ vì principal có scope chung `invoice:archive`.
+Never process every ID merely because the principal holds the broad `invoice:archive` scope.
 
-### 11.3. Nested resources
+### 11.3. Nested Resources
 
 ~~~text
 /organizations/{orgId}/projects/{projectId}/documents/{documentId}
 ~~~
 
-Cần xác minh principal có quyền trong organization, project có thuộc organization được chỉ định, document có thuộc project đó và principal có quyền trên document cho hành động cụ thể không.
+Verify that the principal has rights in the organization, the project belongs to that organization, the document belongs to that project, and the principal has permission for the specific action on that document.
 
-Không tin quan hệ cha-con chỉ vì client gửi đúng cả ba ID.
+Never assume parent-child relationships merely because the client supplied all three IDs together.
 
-### 11.4. File, ảnh và static resources
+### 11.4. Files, Images, and Static Resources
 
-BOLA có thể xảy ra ngoài API JSON: file download endpoint, object storage key, ảnh riêng tư, tài liệu export, file đính kèm hoặc static resource được phân phối qua CDN.
+BOLA extends beyond JSON APIs: file download endpoints, object storage keys, private images, exported reports, attachments, and CDN-distributed static resources.
 
-Nếu API cấp URL tải file có chữ ký, URL đó hoạt động như một capability/bearer credential trong phạm vi và thời hạn được thiết kế. Cần giới hạn object, quyền, thời hạn, khả năng sử dụng lại và rò rỉ URL. Không để bucket hoặc storage object riêng tư trở thành public chỉ vì API đã xác minh JWT trước đó.
+When an API issues signed download URLs, those URLs act as capability/bearer credentials within their designed scope and lifetime. Constrain target objects, permissions, expiration, reuse, and URL leakage. Never leave private buckets or storage objects public simply because the API verified a JWT earlier.
 
-### 11.5. Background jobs và message queues
+### 11.5. Background Jobs and Message Queues
 
-Một request có thể tạo công việc xử lý bất đồng bộ:
+A request may enqueue asynchronous work:
 
-1. User yêu cầu export report.
-2. API xác minh JWT và tạo job.
-3. Worker xử lý job sau vài phút.
-4. Trong thời gian chờ, quyền của user hoặc quyền truy cập report có thể bị thu hồi.
+1. A user requests a report export.
+2. The API verifies the JWT and creates a job.
+3. A worker runs the job minutes later.
+4. Meanwhile, the user's permissions or report access may have been revoked.
 
-Job cần lưu actor/tenant và authorization context đủ để kiểm toán, nhưng không nên lưu raw bearer token nếu không cần. Khi thực thi, worker cần kiểm tra lại trạng thái quyền theo policy của tác vụ và thời điểm xử lý.
+Jobs should record actor/tenant and authorization context for auditing, without storing raw bearer tokens unnecessarily. At execution time, workers should re-check authorization state according to task policy and execution time.
 
-### 11.6. Multi-tenant
+### 11.6. Multi-Tenancy
 
-Trong hệ thống nhiều tenant, mọi truy vấn object cần ràng buộc tenant theo principal và policy hiện tại.
+In multi-tenant systems, all object queries must bind to the tenant derived from the principal and active policy.
 
 ~~~http
 GET /api/invoices?tenant_id=tenant-B
 Authorization: Bearer <token-for-tenant-A>
 ~~~
 
-API phải xác định tenant context hợp lệ từ principal/session hoặc lựa chọn tenant đã được xác minh, rồi kiểm tra membership và quyền hiện tại.
+The API must establish valid tenant context from verified principal/session or validated tenant selection, then check current membership and permissions.
 
-Không chỉ lọc ở UI. Tenant isolation phải được thực thi ở server và tầng truy cập dữ liệu phù hợp.
+Never filter solely in the UI. Enforce tenant isolation on the server and in the data access layer.
 
-### 11.7. Admin và quyền hỗ trợ
+### 11.7. Admin and Support Privileges
 
-Vai trò `admin` có thể có phạm vi toàn hệ thống, một tenant hoặc một nhóm tài nguyên. Không suy ra mọi admin đều được truy cập mọi object.
+An `admin` role may be scoped globally, to a single tenant, or to a resource group. Never assume every admin can access every object.
 
-Cần xác định global administrator hay tenant administrator, quyền quản trị có giới hạn theo tenant không, có cần lý do hỗ trợ hoặc ticket, có yêu cầu step-up authentication hoặc approval hai người, và có audit riêng cho truy cập đặc quyền không.
+Determine whether the role is global or tenant-scoped, whether admin rights are tenant-bounded, whether support justification or a ticket is needed, whether step-up authentication or dual approval applies, and whether privileged access receives dedicated auditing.
 
-Quyền hỗ trợ/impersonation phải có policy riêng và không được làm mờ danh tính actor thực hiện thao tác.
+Support/impersonation privileges require dedicated policies and must never obscure the true acting actor's identity.
 
-## 12. Cache và các quyết định authorization
+## 12. Caching and Authorization Decisions
 
-Cache có thể vô tình chia sẻ dữ liệu hoặc quyết định quyền giữa các principal.
+Caching can inadvertently leak data or permission decisions across principals.
 
-### 12.1. Cache response
+### 12.1. Response Caching
 
-Nếu cache key chỉ dựa trên URL:
+If a cache key depends solely on URL:
 
 ~~~text
 GET /api/invoices/inv-2002
 ~~~
 
-response được tạo cho Alice có thể bị trả cho Bob nếu cache không phân biệt ngữ cảnh truy cập.
+a response built for Alice can be served to Bob unless the cache isolates access context.
 
-Cần xem xét cache key theo subject/principal, tenant, object và action, policy/version hoặc authorization context khi cần, cùng các thuộc tính ảnh hưởng đến response.
+Include subject/principal, tenant, object and action, policy/version or authorization context where needed, and response-affecting attributes in cache keys.
 
-Không cache response riêng tư trong shared cache nếu không có cơ chế partition và kiểm soát phù hợp. Với dữ liệu nhạy cảm, có thể cần `Cache-Control: private` hoặc `no-store` tùy kiến trúc.
+Never cache private responses in shared caches without strict partitioning and controls. For sensitive data, `Cache-Control: private` or `no-store` may be required depending on architecture.
 
-### 12.2. Cache policy decision
+### 12.2. Policy Decision Caching
 
-Nếu quyền được cache:
+When permissions are cached:
 
-- TTL phải phù hợp với tốc độ thay đổi membership/ACL.
-- Có invalidation khi quyền bị thu hồi.
-- Không dùng decision của user A cho user B.
-- Không dùng quyết định của tenant A cho tenant B.
-- Kiểm tra version của object và policy.
-- Có fallback rõ ràng khi cache hoặc policy service không khả dụng.
+- TTL must match the rate at which memberships/ACLs can change.
+- Invalidate entries on permission revocation.
+- Never serve User A's decision to User B.
+- Never serve Tenant A's decision to Tenant B.
+- Track object and policy versions.
+- Define clear fallback behavior when caches or policy services fail.
 
-Quyền truy cập có thể thay đổi trong thời hạn JWT. Vì vậy, token hợp lệ không bảo đảm một quyết định authorization được cache từ trước vẫn còn đúng.
+Permissions can change while a JWT remains unexpired. Thus a valid token does not guarantee a previously cached authorization decision remains valid.
 
-## 13. Xử lý lỗi và logging
+## 13. Error Handling and Logging
 
-### 13.1. HTTP 403 hay 404?
+### 13.1. HTTP `403` or `404`?
 
-Có thể sử dụng:
+Options include:
 
-- `403 Forbidden` khi muốn thể hiện principal đã được xác thực nhưng không có quyền.
-- `404 Not Found` khi policy yêu cầu che giấu sự tồn tại của object đối với người không được phép.
+- `403 Forbidden` to indicate the principal authenticated yet lacks permission.
+- `404 Not Found` when policy requires concealing whether the object exists from unauthorized callers.
 
-Việc chọn status code phụ thuộc threat model và API contract. Tuy nhiên, dùng `404` không thay thế authorization check. Cả hai trường hợp đều phải bảo đảm không trả dữ liệu hoặc thực hiện side effect trái phép.
+Status-code choice depends on threat model and API contract. Using `404` does not replace authorization checks. Both outcomes must guarantee no unauthorized data returns and no unauthorized side effects occur.
 
-Cần tránh để response body, kích thước, thời gian hoặc metadata tiết lộ object có tồn tại hay không khi chính sách yêu cầu che giấu.
+Ensure response bodies, sizes, timing, and metadata do not reveal whether an object exists when concealment is required.
 
-### 13.2. Log sự kiện authorization
+### 13.2. Logging Authorization Events
 
-Có thể ghi request/correlation ID, principal ID đã xác minh, issuer hoặc client identity cần thiết, action được yêu cầu, object type và định danh nội bộ đã được kiểm soát, tenant context, kết quả allow/deny, reason code nội bộ, policy/version và thời điểm quyết định.
+Log request/correlation ID, verified principal ID, needed issuer or client identity, requested action, object type and controlled internal identifier, tenant context, allow/deny outcome, internal reason code, policy/version, and decision timestamp.
 
-Không ghi raw JWT, refresh token, private data hoặc toàn bộ object vào log chỉ để điều tra BOLA.
+Never log raw JWTs, refresh tokens, private data, or full objects merely to investigate BOLA.
 
-Log cần hỗ trợ phát hiện một principal thử nhiều object ID, user liên tục truy cập object ngoài tenant, nhiều request bị từ chối trên endpoint nhạy cảm, thay đổi ID trong bulk/nested route hoặc hành vi đọc dữ liệu bất thường.
+Logs should help detect a principal probing many object IDs, users repeatedly accessing cross-tenant objects, spikes in rejections on sensitive endpoints, ID tampering in bulk/nested routes, or anomalous data-reading patterns.
 
-Không kết luận tấn công chỉ từ một lỗi 403/404; người dùng có thể truy cập nhầm link hoặc dữ liệu đã bị xóa. Cần kết hợp tần suất, pattern và ngữ cảnh.
+Do not conclude an attack from a single `403`/`404`; users may click broken links or access deleted data. Correlate frequency, patterns, and context.
 
-## 14. Kiểm thử BOLA
+## 14. Testing for BOLA
 
-### 14.1. Kiểm thử với nhiều principal
+### 14.1. Testing Across Multiple Principals
 
-Tối thiểu cần có:
+At minimum, maintain fixtures for:
 
-- Alice: owner của object A.
-- Bob: owner của object B.
-- Carol: viewer được chia sẻ object A.
-- Admin: administrator có phạm vi tenant xác định.
-- User từ tenant khác.
+- Alice: owner of Object A.
+- Bob: owner of Object B.
+- Carol: viewer shared on Object A.
+- Admin: administrator with defined tenant scope.
+- A user from another tenant.
 
-Với mỗi principal, thử truy cập object của chính mình, object được chia sẻ và object không thuộc quyền.
+For each principal, test accessing their own objects, shared objects, and unauthorized objects.
 
-Không thể đánh giá BOLA chỉ bằng một token và một tài khoản. Cần kiểm thử chéo principal để phát hiện lỗi horizontal authorization.
+BOLA cannot be evaluated with a single token and single account. Cross-principal testing is essential to catch horizontal authorization flaws.
 
-### 14.2. Ma trận kiểm thử cơ bản
+### 14.2. Baseline Test Matrix
 
-| Principal | Object | Action | Kết quả mong đợi |
+| Principal | Object | Action | Expected outcome |
 |---|---|---|---|
-| Alice | Invoice A thuộc Alice | Read | Cho phép nếu policy cho phép. |
-| Alice | Invoice B thuộc Bob | Read | Từ chối. |
-| Alice | Invoice A thuộc Alice | Approve | Chỉ cho phép nếu Alice có quyền duyệt và trạng thái phù hợp. |
-| Carol | Invoice A được chia sẻ chỉ đọc | Read | Cho phép. |
-| Carol | Invoice A được chia sẻ chỉ đọc | Update | Từ chối. |
-| Bob | Document A thuộc tenant khác | Download | Từ chối. |
-| Tenant admin A | Object thuộc tenant A | Read | Theo policy tenant admin. |
-| Tenant admin A | Object thuộc tenant B | Delete | Từ chối nếu không có quyền cross-tenant được cấp rõ ràng. |
-| Alice | Batch gồm A và B | Bulk update | Theo semantics batch; không cập nhật B trái phép. |
-| Alice | Nested document không thuộc project được chỉ định | Read | Từ chối. |
+| Alice | Invoice A owned by Alice | Read | Allow if policy permits. |
+| Alice | Invoice B owned by Bob | Read | Deny. |
+| Alice | Invoice A owned by Alice | Approve | Allow only if Alice has approval rights and eligible state. |
+| Carol | Invoice A shared read-only | Read | Allow. |
+| Carol | Invoice A shared read-only | Update | Deny. |
+| Bob | Document A in another tenant | Download | Deny. |
+| Tenant admin A | Object in Tenant A | Read | Per tenant admin policy. |
+| Tenant admin A | Object in Tenant B | Delete | Deny unless explicit cross-tenant authority exists. |
+| Alice | Batch containing A and B | Bulk update | Per batch semantics; never update B without authorization. |
+| Alice | Nested document not belonging to specified project | Read | Deny. |
 
-### 14.3. Kiểm thử các đường truy cập khác nhau
+### 14.3. Testing Diverse Access Paths
 
-- Thay ID trong path, query, header và body.
-- Dùng ID tuần tự, UUID và ID ngẫu nhiên.
-- Thử GET, POST, PATCH, PUT, DELETE và download.
-- Thử list, search, count, aggregation và export.
-- Thử bulk request và GraphQL query/mutation.
-- Thử nested resources và object storage.
-- Thử background job sau khi quyền bị thu hồi.
-- Thử cùng object qua nhiều endpoint và service.
-- Thử cache response sau khi user khác truy cập.
-- Thử token còn hạn sau khi tenant membership hoặc ACL bị thu hồi.
-- Thử thiếu claim, claim sai issuer hoặc tenant context không hợp lệ.
+- Swap IDs in path, query, headers, and body.
+- Test sequential IDs, UUIDs, and random IDs.
+- Test GET, POST, PATCH, PUT, DELETE, and downloads.
+- Test list, search, count, aggregation, and export endpoints.
+- Test bulk requests and GraphQL queries/mutations.
+- Test nested resources and object storage.
+- Test background jobs after permissions are revoked.
+- Test the same object across multiple endpoints and services.
+- Test cached responses after another user accesses the resource.
+- Test unexpired tokens after tenant membership or ACL revocation.
+- Test missing claims, wrong-issuer claims, or invalid tenant contexts.
 
-### 14.4. Kiểm thử không có side effect
+### 14.4. Verifying Zero Side Effects
 
-Khi authorization thất bại, xác minh không có bản ghi bị cập nhật, file bị xóa/tải lên, message được phát đi, job được tạo, email/thanh toán/webhook được kích hoạt, cache chứa dữ liệu trái phép hoặc thông tin nhạy cảm bị trả trong error response.
+When authorization fails, verify no database records were updated, files deleted/uploaded, messages published, jobs queued, emails/payments/webhooks triggered, unauthorized data cached, or sensitive details leaked in error responses.
 
-## 15. Checklist phòng chống BOLA
+## 15. BOLA Prevention Checklist
 
-- [ ] JWT được xác minh đúng issuer, audience, thời hạn và token type.
-- [ ] Principal chỉ được tạo từ claims đã xác minh.
-- [ ] Authentication được tách biệt với object-level authorization.
-- [ ] Mọi endpoint dùng object ID từ client đều kiểm tra quyền trên object.
-- [ ] Kiểm tra riêng từng action: read, update, delete, approve, export, download.
-- [ ] Quyền được ràng buộc theo tenant, ownership, ACL hoặc relationship.
-- [ ] Không tin `owner_id`, `tenant_id` hoặc role do client gửi.
-- [ ] Không dùng UUID hoặc ID khó đoán làm cơ chế authorization.
-- [ ] Có deny-by-default khi policy không cho phép hoặc không xác định được.
-- [ ] List/search/count/export chỉ xử lý object trong phạm vi được phép.
-- [ ] Bulk request kiểm tra từng object.
-- [ ] Nested resource xác minh cả quan hệ cha-con.
-- [ ] GraphQL, file, static resource và background job có kiểm tra riêng.
-- [ ] Cache phân biệt principal/tenant và có invalidation khi policy thay đổi.
-- [ ] Kiểm soát TOCTOU cho thao tác nhạy cảm.
-- [ ] Có audit/log authorization an toàn.
-- [ ] Có kiểm thử chéo nhiều user, tenant, role và relationship.
-- [ ] Có regression test cho mọi lỗi BOLA đã phát hiện.
+- [ ] JWTs are verified for issuer, audience, expiration, and token type.
+- [ ] Principals are built strictly from verified claims.
+- [ ] Authentication is cleanly separated from object-level authorization.
+- [ ] Every endpoint taking client-supplied object IDs enforces object-level checks.
+- [ ] Checks cover each action distinctly: read, update, delete, approve, export, download.
+- [ ] Permissions bind to tenant, ownership, ACLs, or relationships.
+- [ ] Client-supplied `owner_id`, `tenant_id`, and roles are never trusted.
+- [ ] UUIDs or unguessable IDs are never used as authorization substitutes.
+- [ ] Deny-by-default applies whenever policy does not allow or cannot evaluate.
+- [ ] List/search/count/export endpoints filter strictly within authorized scope.
+- [ ] Bulk requests validate every item individually.
+- [ ] Nested resources verify parent-child relationships too.
+- [ ] GraphQL, files, static resources, and background jobs enforce dedicated checks.
+- [ ] Caches isolate principal/tenant and invalidate on policy changes.
+- [ ] TOCTOU controls protect sensitive write operations.
+- [ ] Authorization auditing/logging is safe and free of raw secrets.
+- [ ] Cross-principal tests cover users, tenants, roles, and relationships.
+- [ ] Regression tests guard every discovered BOLA flaw.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao JWT có chữ ký hợp lệ vẫn có thể được dùng để truy cập hóa đơn của người khác?
-2. Authentication khác object-level authorization ở điểm nào?
-3. BOLA và IDOR có quan hệ như thế nào?
-4. BOLA khác BFLA và BOPLA ra sao?
-5. Vì sao so sánh `sub` với `owner_id` không giải quyết được mọi trường hợp?
-6. Scope `invoice:read` có đủ để cho phép đọc mọi invoice không? Vì sao?
-7. Vì sao UUID không thể thay thế authorization?
-8. Một API nested resource cần xác minh những quan hệ nào?
-9. Làm thế nào để bảo vệ list, search, pagination và bulk operation?
-10. TOCTOU có thể làm mất hiệu lực của một quyết định authorization như thế nào?
-11. Cache có thể gây rò rỉ dữ liệu giữa hai principal ra sao?
-12. Cần kiểm thử gì sau khi quyền tenant hoặc ACL bị thu hồi nhưng JWT vẫn còn hạn?
+1. Why can a JWT with a valid signature still be used to access someone else's invoice?
+2. How does authentication differ from object-level authorization?
+3. How are BOLA and IDOR related?
+4. How does BOLA differ from BFLA and BOPLA?
+5. Why does comparing `sub` to `owner_id` fail to cover all cases?
+6. Is `scope` `invoice:read` enough to allow reading every invoice? Why or why not?
+7. Why can UUIDs never replace authorization?
+8. Which relationships must a nested-resource API verify?
+9. How do you protect list, search, pagination, and bulk operations?
+10. How can TOCTOU invalidate an authorization check?
+11. How can caching leak data between two principals?
+12. What should be tested after tenant membership or ACLs are revoked while a JWT remains unexpired?
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [OWASP API Security Top 10 – API1:2023 Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/): BOLA, thay đổi object ID, tác động và biện pháp phòng chống.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny by default, validate permissions on every request, least privilege, ABAC/ReBAC và kiểm tra ID đối tượng.
-- [OWASP Insecure Direct Object Reference Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html): ngăn truy cập đối tượng qua tham chiếu do người dùng kiểm soát.
-- [CWE-639 – Authorization Bypass Through User-Controlled Key](https://cwe.mitre.org/data/definitions/639.html): truy cập dữ liệu của người khác bằng cách thay đổi khóa định danh đối tượng.
-- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519.html): ý nghĩa các registered claims như `iss`, `sub`, `aud`, `exp`, `nbf` và `jti`.
-- [NIST SP 800-162 – Guide to Attribute Based Access Control (ABAC)](https://csrc.nist.gov/pubs/sp/800/162/upd2/final): mô hình authorization dựa trên thuộc tính của subject, object, operation và environment.
+- [OWASP API Security Top 10 – API1:2023 Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/): BOLA, object ID manipulation, impact, and mitigations.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny by default, validate permissions on every request, least privilege, ABAC/ReBAC, and object ID verification.
+- [OWASP Insecure Direct Object Reference Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html): preventing unauthorized object access via user-controlled references.
+- [CWE-639 – Authorization Bypass Through User-Controlled Key](https://cwe.mitre.org/data/definitions/639.html): accessing others' data by altering object key identifiers.
+- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519.html): semantics of registered claims such as `iss`, `sub`, `aud`, `exp`, `nbf`, and `jti`.
+- [NIST SP 800-162 – Guide to Attribute Based Access Control (ABAC)](https://csrc.nist.gov/pubs/sp/800/162/upd2/final): authorization model based on subject, object, operation, and environment attributes.

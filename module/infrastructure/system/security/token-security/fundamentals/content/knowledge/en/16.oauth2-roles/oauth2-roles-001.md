@@ -1,77 +1,77 @@
 # Resource owner
 
-Một ứng dụng quản lý đơn hàng cho phép người dùng đăng nhập bằng OpenID Connect (OIDC), sau đó xem đơn hàng qua API. Khi triển khai OAuth 2.0, lập trình viên có thể nói: “Người dùng đăng nhập chính là **resource owner**, vậy access token của người ấy được đọc mọi đơn hàng”. Vế đầu **có thể đúng trong một ngữ cảnh cụ thể**; vế sau **không đúng**.
+An order management application allows users to sign in with OpenID Connect (OIDC) and then view orders via an API. When implementing OAuth 2.0, a developer might say: "The signed-in user is the **resource owner**, so their access token can read every order." The first part **may be true in a specific context**; the second part is **false**.
 
-Trong OAuth 2.0, **resource owner** là *thực thể có khả năng cho phép truy cập một tài nguyên được bảo vệ*. Nếu thực thể ấy là con người, tiêu chuẩn thường gọi họ là *end user*. Resource owner có thể ủy quyền cho một **OAuth client** yêu cầu quyền truy cập; **Authorization Server (AS)** đánh giá và cấp token; **Resource Server (RS)** bảo vệ dữ liệu và kiểm token lẫn quyền thực tế.
+In OAuth 2.0, the **resource owner** is *an entity capable of granting access to a protected resource*. When that entity is a person, the standard typically refers to them as the *end user*. The resource owner can authorize an **OAuth client** to request access; the **Authorization Server (AS)** evaluates and issues tokens; and the **Resource Server (RS)** protects the data and verifies both the token and actual permissions.
 
-Có ba ý cần tách bạch:
+There are three points to keep separate:
 
-- **Ai có thẩm quyền cho phép truy cập?** Resource owner hoặc chủ thể được tổ chức ủy quyền theo mô hình quyền.
-- **Token cho phép làm gì và gửi đến đâu?** Authorization Server quyết định scope, audience và các ràng buộc của grant.
-- **Có được thao tác trên bản ghi cụ thể không?** Resource Server kiểm policy, tenant, ownership và các quy tắc nghiệp vụ ở thời điểm request.
+- **Who has the authority to grant access?** The resource owner or a principal authorized by the organization under the permission model.
+- **What does the token allow and where can it be sent?** The Authorization Server determines the scope, audience, and grant constraints.
+- **Is an operation permitted on a specific record?** The Resource Server checks policy, tenant, ownership, and business rules at request time.
 
-Bài thuộc chương **OAuth2 roles** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung làm rõ vị trí resource owner trong mô hình tin cậy và vòng đời token, liên hệ JWT, opaque token, access token, refresh token, claims, scope, audience, xác thực, phân quyền, OIDC, thu hồi và bảo vệ chống đánh cắp/phát lại.
+This lesson belongs to the **OAuth2 roles** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It clarifies the resource owner's place in the trust model and token lifecycle, connecting JWT, opaque tokens, access tokens, refresh tokens, claims, scope, audience, authentication, authorization, OIDC, revocation, and protection against theft/replay.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa đúng **resource owner** theo OAuth 2.0 và giải thích khi nào đó là end user, tổ chức hoặc chủ thể được ủy quyền.
-2. Phân biệt resource owner với **OAuth client**, **Authorization Server** và **Resource Server**; nhận diện vai trò của từng bên trong một request.
-3. Phân biệt **authentication**, **authorization**, **consent** và **quyền truy cập tài nguyên cụ thể**.
-4. Mô tả Authorization Code + PKCE/OIDC từ góc nhìn resource owner mà không nhầm ID token với access token.
-5. Giải thích mối quan hệ giữa `sub`, `scope`, `aud`, `client_id`, tenant và chủ sở hữu bản ghi.
-6. Phân tích trường hợp **client credentials** không có end user trực tiếp, cùng giới hạn của delegation/token exchange.
-7. Thiết kế và kiểm thử việc RS áp dụng quyền của resource owner mà không gây IDOR/BOLA, nhầm tenant hoặc token substitution.
-8. Nêu các biện pháp giảm rủi ro khi access/refresh token hoặc phiên đăng nhập bị đánh cắp.
+1. Correctly define **resource owner** according to OAuth 2.0 and explain when it is an end user, an organization, or an authorized principal.
+2. Distinguish the resource owner from the **OAuth client**, **Authorization Server**, and **Resource Server**, and identify each party's role in a request.
+3. Distinguish **authentication**, **authorization**, **consent**, and **access permissions on a specific resource**.
+4. Describe Authorization Code + PKCE/OIDC from the resource owner's perspective without confusing an ID token with an access token.
+5. Explain the relationship between `sub`, `scope`, `aud`, `client_id`, tenant, and record owner.
+6. Analyze the **client credentials** case without a direct end user, along with the limits of delegation/token exchange.
+7. Design and test how the RS enforces the resource owner's permissions without causing IDOR/BOLA, tenant mix-ups, or token substitution.
+8. State measures to reduce risk when an access/refresh token or login session is stolen.
 
-## 2. Resource owner theo định nghĩa OAuth 2.0
+## 2. Resource owner as defined by OAuth 2.0
 
-Theo **RFC 6749**, resource owner là **entity capable of granting access to a protected resource** — thực thể có khả năng cấp phép truy cập tài nguyên được bảo vệ. Khi đó là con người, thực thể ấy được gọi là **end user**.
+According to **RFC 6749**, a resource owner is an **entity capable of granting access to a protected resource**. When that entity is a person, it is referred to as an **end user**.
 
-Trong thực tế, thực thể có khả năng cấp phép có thể xuất hiện ở nhiều dạng:
+In practice, an entity capable of granting access can appear in several forms:
 
-| Bối cảnh | Ai có thể là resource owner/chủ thể có thẩm quyền? | Điểm cần lưu ý |
+| Context | Who can be the resource owner / authorized principal? | Key consideration |
 |---|---|---|
-| Tài khoản cá nhân lưu ảnh | Người dùng sở hữu bộ ảnh | Họ có thể đồng ý cho một client đọc ảnh trong phạm vi được phép. |
-| SaaS quản lý doanh nghiệp | Doanh nghiệp/tổ chức và người quản trị **được ủy quyền** thay mặt tổ chức | Người nhấn nút đồng ý chưa chắc là người sở hữu pháp lý mọi dữ liệu. |
-| Hệ thống y tế/tài chính | Chủ thể dữ liệu, người đại diện hoặc bên có thẩm quyền theo quy tắc nghiệp vụ và pháp luật áp dụng | OAuth không tự giải quyết tất cả yêu cầu về pháp lý, đại diện và phạm vi sử dụng dữ liệu. |
-| Dịch vụ nội bộ dùng service identity | Tổ chức quản lý tài nguyên và policy cho ứng dụng/dịch vụ | Không nhất thiết có end user hiện diện trong mỗi lần xin token. |
-| Kho tài liệu dùng chung | Chủ tài liệu, nhóm hoặc workspace có mô hình chia sẻ | Quyền đọc/chỉnh sửa có thể được cấp cho người không sở hữu bản ghi. |
+| Personal photo storage account | The user who owns the photo collection | They can consent to a client reading photos within permitted boundaries. |
+| Enterprise management SaaS | The enterprise/organization and administrators **authorized** on behalf of the organization | The person clicking consent is not necessarily the legal owner of all data. |
+| Healthcare/financial systems | The data subject, representative, or party with authority under applicable business rules and laws | OAuth does not by itself resolve all legal, representation, and data-usage scope requirements. |
+| Internal service using service identity | The organization managing resources and policy for the application/service | There does not necessarily need to be an end user present for each token request. |
+| Shared document repository | Document owner, group, or workspace with a sharing model | Read/edit permissions may be granted to someone who does not own the record. |
 
-**OAuth không định nghĩa ai là chủ sở hữu pháp lý của tài sản hay dữ liệu trong mọi hệ thống.** Nó định nghĩa các vai trò giao thức và việc một client lấy quyền truy cập từ AS theo chính sách. Tổ chức và ứng dụng phải xác định **ai thực sự có thẩm quyền cấp quyền**.
+**OAuth does not define who legally owns assets or data in every system.** It defines protocol roles and how a client obtains access from the AS under policy. The organization and application must determine **who actually has the authority to grant permissions**.
 
-### 2.1. Resource owner không mặc nhiên là người đang đăng nhập
+### 2.1. The resource owner is not by default the currently signed-in user
 
-Một admin có thể đăng nhập để phê duyệt quyền truy cập dữ liệu thuộc tổ chức. Người đăng nhập là **người thực hiện thao tác authorization**, nhưng dữ liệu có thể thuộc tổ chức. Một người dùng có thể đọc tài liệu được chia sẻ mà không phải là **owner** của tài liệu.
+An administrator might sign in to approve access to organization-owned data. The signed-in user is **the person performing the authorization action**, but the data may belong to the organization. A user might read a shared document without being the **owner** of that document.
 
-Tương tự, nếu `user-742` đăng nhập ở tenant Beta, không có nghĩa người đó được truy cập mọi tài nguyên trong Beta hoặc trong tenant khác. **Một phiên đăng nhập hợp lệ không phải chứng chỉ sở hữu mọi bản ghi.**
+Similarly, if `user-742` signs in to tenant Beta, that does not mean they can access every resource in Beta or in another tenant. **A valid login session is not a certificate of ownership for every record.**
 
-### 2.2. Resource owner có luôn xuất hiện trong access token không?
+### 2.2. Does the resource owner always appear in an access token?
 
-Không. Một access token có thể biểu diễn một principal bằng `sub`, nhưng:
+No. An access token may represent a principal using `sub`, however:
 
-- `sub` là **subject của token theo hợp đồng với issuer**, không phải một claim chuẩn có tên “resource_owner”.
-- Với một grant đại diện cho end user, `sub` thường nói về người dùng liên quan.
-- Với **client credentials**, `sub` có thể đại diện cho ứng dụng/service, tùy token profile, và không có end user trực tiếp.
-- Quyền sở hữu bản ghi thường nằm trong **database hoặc authorization policy**, không thể suy ra chỉ từ `sub`.
+- `sub` is the **subject of the token per the contract with the issuer**, not a standard claim named "resource_owner".
+- For a grant representing an end user, `sub` typically refers to the associated user.
+- For **client credentials**, `sub` may represent the application/service, depending on the token profile, with no direct end user.
+- Record ownership typically resides in the **database or authorization policy** and cannot be inferred from `sub` alone.
 
-Resource Server phải hiểu **token type, issuer, grant/principal model** trước khi diễn giải bất cứ claim nào.
+The Resource Server must understand the **token type, issuer, and grant/principal model** before interpreting any claim.
 
-## 3. Bốn vai trò OAuth 2.0 và ranh giới tin cậy
+## 3. The four OAuth 2.0 roles and trust boundaries
 
-OAuth 2.0 định nghĩa bốn vai trò chính:
+OAuth 2.0 defines four primary roles:
 
-| Vai trò | Trả lời câu hỏi | Ví dụ |
+| Role | Question it answers | Example |
 |---|---|---|
-| **Resource Owner (RO)** | Ai có thẩm quyền cấp phép truy cập tài nguyên được bảo vệ? | Người dùng `user-742` hoặc tổ chức qua admin hợp lệ. |
-| **Client** | Ứng dụng nào muốn truy cập tài nguyên, thay mặt chủ thể hoặc theo quyền của chính nó? | `shop-web`, `analytics-worker`. |
-| **Authorization Server (AS)** | Ai xác thực, đánh giá grant và phát hành access token? | `https://login.example.com`. |
-| **Resource Server (RS)** | Ai lưu/bảo vệ tài nguyên và xác minh access token? | `orders-api`. |
+| **Resource Owner (RO)** | Who has the authority to grant access to the protected resource? | User `user-742` or an organization via an authorized admin. |
+| **Client** | Which application wants to access the resource, on behalf of a principal or under its own permissions? | `shop-web`, `analytics-worker`. |
+| **Authorization Server (AS)** | Who authenticates, evaluates grants, and issues access tokens? | `https://login.example.com`. |
+| **Resource Server (RS)** | Who stores/protects the resource and verifies access tokens? | `orders-api`. |
 
-Những vai trò này **có thể nằm trong một sản phẩm hoặc tổ chức**, nhưng cần giữ tách biệt về **trách nhiệm bảo mật**. Ví dụ AS và RS cùng dùng hạ tầng không có nghĩa RS được bỏ kiểm access token.
+These roles **may reside within the same product or organization**, but their **security responsibilities** must remain separate. For instance, sharing infrastructure between the AS and RS does not mean the RS can skip access token verification.
 
-### 3.1. Ví dụ khái niệm
+### 3.1. Conceptual example
 
 ~~~text
 Resource owner / user: user-742
@@ -81,43 +81,43 @@ Resource Server:        orders-api
 Protected resource:     GET /orders/42
 ~~~
 
-Ứng dụng `shop-web` **không tự trở thành resource owner** chỉ vì nó hiển thị dữ liệu. Nó có thể được cấp quyền để yêu cầu một access token và dùng token gọi API theo scope/audience. Access token lại **không đồng nghĩa API tự cấp quyền trên mọi đơn hàng**.
+The `shop-web` application **does not become the resource owner** merely because it displays data. It may be granted permission to request an access token and use that token to call an API according to scope and audience. Nor does an access token **mean the API automatically grants permission on every order**.
 
-### 3.2. Sơ đồ các mối quan hệ
+### 3.2. Relationship diagram
 
 ~~~mermaid
 flowchart LR
-    RO[Resource Owner / Người dùng hoặc chủ thể có thẩm quyền]
+    RO[Resource Owner / User or authorized principal]
     C[OAuth Client]
     AS[Authorization Server]
     RS[Resource Server]
     D[(Protected Resource)]
 
-    RO -->|Ủy quyền theo giao thức và chính sách| AS
-    C -->|Yêu cầu authorization / token| AS
-    AS -->|Access token được cấp cho client| C
-    C -->|Gọi API với access token| RS
-    RS -->|Kiểm token và quyền trên tài nguyên| D
-    RS -. Không mặc nhiên tin client .-> C
+    RO -->|Authorizes per protocol and policy| AS
+    C -->|Requests authorization / token| AS
+    AS -->|Access token issued to client| C
+    C -->|Calls API with access token| RS
+    RS -->|Verifies token and resource permissions| D
+    RS -. Does not implicitly trust client .-> C
 ~~~
 
-Sơ đồ mô tả logic; ở Authorization Code flow, resource owner tương tác với AS qua trình duyệt và client thường nhận **authorization code** trước khi đổi thành access token. Không nên hiểu sơ đồ là AS gửi raw access token trực tiếp tới browser trong mọi luồng.
+This diagram illustrates the logical flow; in the Authorization Code flow, the resource owner interacts with the AS via the browser, and the client typically receives an **authorization code** before exchanging it for an access token. The diagram should not be interpreted as the AS sending raw access tokens directly to the browser in every flow.
 
-## 4. Resource owner, authenticated user, client và resource owner của bản ghi
+## 4. Resource owner, authenticated user, client, and database record owner
 
-Tên gần nhau nhưng có thể khác hẳn:
+These terms sound similar but can differ completely:
 
-| Khái niệm | Ví dụ | Điều cần phân biệt |
+| Concept | Example | Key distinction |
 |---|---|---|
-| **OAuth Resource Owner** | Người/tổ chức có thẩm quyền cho phép app truy cập dữ liệu | Vai trò trong mô hình ủy quyền OAuth. |
-| **Authenticated user** | `user-742` vừa đăng nhập tại OP | Danh tính đã được xác thực; chưa đủ permission trên mọi resource. |
-| **OAuth client** | `shop-web` | Ứng dụng yêu cầu token; có `client_id`. |
-| **Token subject** | `sub=user-742` | Chủ thể token theo issuer/profile; không tự đồng nghĩa legal/data owner. |
-| **Database record owner** | `order.owner_user_id=user-742` | Thuộc tính nghiệp vụ của bản ghi, có thể chỉ một mô hình authorization. |
-| **Tenant owner/admin** | `tenant-admin-12` | Quản trị viên được ủy quyền của tổ chức, có phạm vi và điều kiện riêng. |
-| **Delegated actor** | `support-agent-8` đang hỗ trợ theo ủy quyền | Có thể hành động thay principal dưới policy kiểm soát; không trở thành owner. |
+| **OAuth Resource Owner** | Person/organization with authority to let an app access data | Role in the OAuth delegation model. |
+| **Authenticated user** | `user-742` just signed in at the OP | Authenticated identity; not sufficient permission for every resource. |
+| **OAuth client** | `shop-web` | Application requesting tokens; identified by `client_id`. |
+| **Token subject** | `sub=user-742` | Token subject per issuer/profile; does not automatically mean legal/data owner. |
+| **Database record owner** | `order.owner_user_id=user-742` | Business attribute of a record, representing only one authorization model. |
+| **Tenant owner/admin** | `tenant-admin-12` | Authorized administrator of an organization, with specific scope and conditions. |
+| **Delegated actor** | `support-agent-8` assisting under delegation | May act on behalf of a principal under controlled policy; does not become owner. |
 
-Ví dụ một đơn hàng có:
+For example, an order contains:
 
 ~~~json
 {
@@ -129,11 +129,11 @@ Ví dụ một đơn hàng có:
 }
 ~~~
 
-Ai được đọc/xóa đơn? **Không thể trả lời chỉ bằng một trường**. Tùy chính sách, người tạo có thể được đọc, support agent được xem nhưng không xóa, admin tổ chức được duyệt, và dữ liệu thuộc tổ chức. Resource Server phải áp dụng policy thực tế, không coi `created_by` hoặc `sub` là toàn bộ authorization.
+Who can read or delete this order? **You cannot answer using a single field.** Depending on policy, the creator may read it, the support agent may view but not delete it, an organization admin may approve it, and the data belongs to the organization. The Resource Server must enforce the actual policy rather than treating `created_by` or `sub` as the entirety of authorization.
 
-## 5. Một luồng điển hình: Authorization Code + PKCE và OIDC
+## 5. A typical flow: Authorization Code + PKCE and OIDC
 
-Giả sử `user-742` có quyền xem đơn của chính mình ở tenant Beta và muốn dùng `shop-web`. Client dùng Authorization Code + PKCE, đồng thời yêu cầu `openid` nếu cần OIDC login.
+Suppose `user-742` is permitted to view their own orders in tenant Beta and wants to use `shop-web`. The client uses Authorization Code + PKCE and also requests `openid` when OIDC login is needed.
 
 ~~~mermaid
 sequenceDiagram
@@ -144,27 +144,27 @@ sequenceDiagram
     participant AS as Authorization Server / OP
     participant API as Orders Resource Server
 
-    U->>B: Chọn đăng nhập và xem đơn
+    U->>B: Chooses to sign in and view orders
     B->>C: GET /login
-    C-->>B: Chuyển đến AS kèm client_id, state, PKCE
+    C-->>B: Redirects to AS with client_id, state, PKCE
     B->>AS: Authorization request
-    AS->>U: Xác thực và hỏi consent khi cần
-    U-->>AS: Hoàn tất authentication/authorization
-    AS-->>B: Redirect kèm authorization code
+    AS->>U: Authenticates and prompts consent when required
+    U-->>AS: Completes authentication/authorization
+    AS-->>B: Redirects with authorization code
     B->>C: Callback code + state
-    C->>AS: Đổi code + code_verifier (+ client authentication nếu áp dụng)
-    AS-->>C: Access token (+ ID/refresh token nếu cấp)
-    C->>C: Xác minh ID token theo OIDC nếu nhận
+    C->>AS: Exchanges code + code_verifier (+ client authentication if applicable)
+    AS-->>C: Access token (+ ID/refresh token if issued)
+    C->>C: Verifies ID token per OIDC if received
     C->>API: GET /orders/42 + Bearer access token
-    API->>API: Kiểm token: issuer, audience, expiry, scope
-    API->>API: Kiểm tenant và quyền với order-42
-    API-->>C: Cho phép hoặc từ chối
-    C-->>B: Hiển thị kết quả an toàn
+    API->>API: Validates token: issuer, audience, expiry, scope
+    API->>API: Checks tenant and permission for order-42
+    API-->>C: Allows or denies
+    C-->>B: Displays result safely
 ~~~
 
-**Vai trò resource owner ở đâu?** Người dùng tương tác với AS để xác thực và thực hiện bước cho phép truy cập nếu giao thức/chính sách yêu cầu. Client **không nên thu thập mật khẩu resource owner** để “đổi lấy token” trong một ứng dụng hiện đại; cách làm đó phá tách biệt giữa client và hệ thống xác thực.
+**Where is the resource owner's role?** The user interacts with the AS to authenticate and perform the access-granting step when required by protocol or policy. In a modern application, the client **should not collect the resource owner's password** to "exchange for a token"; doing so breaks the separation between the client and the authentication system.
 
-### 5.1. Authorization request minh họa
+### 5.1. Illustrative authorization request
 
 ~~~http
 GET /authorize?response_type=code&
@@ -178,69 +178,69 @@ GET /authorize?response_type=code&
 Host: login.example.com
 ~~~
 
-Request xuống dòng để dễ đọc; ứng dụng thực phải tạo URL, `state` và PKCE hợp lệ qua HTTPS. Tham số `resource` thuộc cơ chế **Resource Indicators for OAuth 2.0 (RFC 8707)** khi AS hỗ trợ; AS không nhất thiết dùng nguyên chuỗi `resource` làm `aud`.
+The request is wrapped onto multiple lines for readability; a real application must construct a valid URL, `state`, and PKCE over HTTPS. The `resource` parameter belongs to **Resource Indicators for OAuth 2.0 (RFC 8707)** when supported by the AS; the AS does not necessarily use the literal `resource` string as `aud`.
 
-### 5.2. Resource owner không quyết định token bằng cách sửa request
+### 5.2. The resource owner does not determine the token by modifying the request
 
-Người dùng có thể đồng ý cho `shop-web` đọc đơn, nhưng nếu client gửi thêm `payments:refund` hoặc `resource=payments-api` mà client/grant/principal không có quyền, **AS không được cấp quyền đó**.
+The user may consent to `shop-web` reading orders, but if the client adds `payments:refund` or `resource=payments-api` when the client/grant/principal lacks permission, **the AS must not grant that permission**.
 
-Tại AS, các điều kiện cấp token có thể gồm:
+At the AS, token issuance conditions may include:
 
-1. Client đã đăng ký và grant được phép.
-2. Resource được yêu cầu là tài nguyên hợp lệ client có thể xin.
-3. Resource owner/principal đã được xác thực hoặc đại diện hợp lệ theo luồng.
-4. Có consent/ủy quyền cần thiết, **không vượt quyền chủ thể**.
-5. Scope được cấp nằm trong các giới hạn của client, resource, grant và policy.
-6. Audience, thời hạn, token purpose và các claim do AS quyết định.
+1. The client is registered and the grant is permitted.
+2. The requested resource is a valid resource the client is allowed to request.
+3. The resource owner/principal has been authenticated or validly represented per the flow.
+4. Necessary consent/authorization exists, **without exceeding the principal's permissions**.
+5. Granted scopes fall within the limits of the client, resource, grant, and policy.
+6. Audience, lifetime, token purpose, and claims are determined by the AS.
 
-Resource owner có thể từ chối ủy quyền; AS phải xử lý theo giao thức. **Sự đồng ý không vô hiệu hóa security policy.**
+The resource owner can deny authorization; the AS must handle that according to the protocol. **Consent does not disable security policy.**
 
-### 5.3. PKCE không thay consent hoặc permission
+### 5.3. PKCE does not replace consent or permissions
 
-PKCE giúp ràng buộc việc đổi authorization code với bên đã khởi tạo flow và giảm nguy cơ code interception. Nó **không cấp quyền** cho người dùng, không xác minh ownership của đơn hàng và không làm bearer token chống replay sau phát hành.
+PKCE binds authorization code exchange to the party that initiated the flow and reduces the risk of code interception. It **does not grant permissions** to the user, verify ownership of an order, or make a bearer token replay-proof after issuance.
 
-Tương tự, `state`/OIDC `nonce` giúp bảo vệ luồng đăng nhập theo những mục đích khác nhau; chúng không phải scope hay resource-level permission.
+Similarly, `state` and OIDC `nonce` protect the login flow for distinct purposes; they are neither scopes nor resource-level permissions.
 
-## 6. Authentication, authorization và consent không giống nhau
+## 6. Authentication, authorization, and consent are not the same
 
-### 6.1. Authentication: ai đang đăng nhập?
+### 6.1. Authentication: who is signing in?
 
-OP/AS xác minh danh tính resource owner hoặc người dùng theo phương thức áp dụng: mật khẩu, passkey, MFA, SSO hay phương thức khác. Kết quả xác thực tạo ngữ cảnh như `sub`, `auth_time` hoặc mức assurance.
+The OP/AS verifies the identity of the resource owner or user using the applicable method: password, passkey, MFA, SSO, or another mechanism. Authentication produces context such as `sub`, `auth_time`, or assurance level.
 
-**Đăng nhập thành công chỉ trả lời ai đang được xác thực**, không chứng minh người đó được xem mọi bản ghi hoặc trao mọi scope cho app.
+**Successful login only answers who is authenticated**; it does not prove that the user may view every record or grant every scope to the app.
 
-### 6.2. Authorization: quyền nào được phép?
+### 6.2. Authorization: which permissions are allowed?
 
-Authorization liên quan đến việc client có được cấp quyền truy cập và sau đó request cụ thể có được chấp nhận. Có ít nhất hai tầng:
+Authorization concerns whether the client is granted access and subsequently whether a specific request is accepted. There are at least two layers:
 
-- **AS issuance policy:** quyền nào được đưa vào access token cho một client, principal, resource và grant?
-- **RS access policy:** principal/client/tenant có được thực hiện operation trên bản ghi này ngay bây giờ không?
+- **AS issuance policy:** which permissions are placed into the access token for a client, principal, resource, and grant?
+- **RS access policy:** is the principal/client/tenant allowed to perform this operation on this record right now?
 
-Hai tầng dùng dữ liệu khác nhau. AS có thể biết user thuộc tổ chức và đã đồng ý scope đọc, nhưng RS mới biết đơn hàng `order-42` có bị khóa, thuộc tenant nào và đang do ai xử lý.
+These two layers use different data. The AS may know that the user belongs to an organization and consented to a read scope, while only the RS knows whether `order-42` is locked, which tenant it belongs to, and who is currently handling it.
 
-### 6.3. Consent: người dùng đồng ý cho client làm gì?
+### 6.3. Consent: what did the user agree to let the client do?
 
-**Consent** là sự đồng ý/phê duyệt trong một ngữ cảnh do hệ thống định nghĩa. OAuth authorization có thể gồm màn hình consent, nhưng **không bắt buộc mỗi lần cấp token đều hiển thị consent UI**: các mô hình first-party, consent đã lưu, policy doanh nghiệp hoặc grant máy–máy có thể xử lý khác.
+**Consent** is approval/agreement within a system-defined context. OAuth authorization may include a consent screen, but **displaying a consent UI on every token issuance is not mandatory**: first-party models, remembered consent, enterprise policy, or machine-to-machine grants may behave differently.
 
-Consent có thể đáp ứng một điều kiện authorization, nhưng **không tự vượt**:
+Consent may satisfy one authorization condition, but **never overrides**:
 
-- Giới hạn client registration và grant.
-- Quyền trên resource/tenant của người dùng.
-- Chính sách tổ chức, điều kiện bảo mật và yêu cầu pháp lý liên quan.
-- Audience và scope được AS chấp nhận.
-- Điều kiện resource-level authorization tại API.
+- Client registration and grant restrictions.
+- The user's resource/tenant permissions.
+- Organizational policies, security conditions, and relevant legal requirements.
+- The audience and scopes accepted by the AS.
+- Resource-level authorization conditions at the API.
 
-**Không coi `consent=true` là claim cho phép mọi API và mọi data.**
+**Do not treat `consent=true` as a claim allowing every API and all data.**
 
-### 6.4. Ví dụ user đồng ý nhưng vẫn bị từ chối
+### 6.4. Example where the user consents yet is still denied
 
-Giả sử `user-742` đồng ý `orders:read` cho `shop-web`. Token có `scope=orders:read` và `aud=orders-api`. API vẫn từ chối `GET /orders/99` vì đơn hàng đó thuộc `tenant-anpha`, còn user chỉ là thành viên `tenant-beta`. Đây là hành vi **đúng**, không phải OAuth “bị lỗi”.
+Suppose `user-742` consents to `orders:read` for `shop-web`. The token has `scope=orders:read` and `aud=orders-api`. The API still denies `GET /orders/99` because that order belongs to `tenant-anpha`, while the user is only a member of `tenant-beta`. This is **correct** behavior, not a "broken" OAuth flow.
 
-## 7. Scope, audience và resource owner
+## 7. Scope, audience, and resource owner
 
-**Scope** mô tả phạm vi quyền mà AS cấp cho access token; **audience** mô tả bên nhận token; **resource owner** là chủ thể có thẩm quyền trong mô hình truy cập.
+**Scope** describes the permission boundary the AS grants to an access token; **audience** describes the intended recipient of the token; and **resource owner** is the entity with authority in the access model.
 
-Ví dụ:
+Example:
 
 ~~~text
 Resource owner / principal: user-742
@@ -252,13 +252,13 @@ Access token audience:       orders-api
 Target record:               order-42 (tenant-beta)
 ~~~
 
-Có ba ranh giới riêng:
+There are three separate boundaries:
 
-1. `orders:delete` không được cấp nếu vượt policy/authorization.
-2. `orders-api` nhận token nhưng `payments-api` không được chấp nhận nó.
-3. `orders:read` không mặc định cho phép đọc đơn của tenant khác.
+1. `orders:delete` is not granted if it exceeds policy or authorization.
+2. `orders-api` accepts the token, whereas `payments-api` must reject it.
+3. `orders:read` does not by default permit reading orders of another tenant.
 
-### 7.1. Phạm vi yêu cầu và phạm vi được cấp
+### 7.1. Requested scope vs. granted scope
 
 ~~~text
 requestedScopes = {orders:read, orders:delete}
@@ -271,19 +271,19 @@ possibleGranted = requested ∩ clientAllowed
                 = {orders:read}
 ~~~
 
-Phép giao là **mô hình dễ hiểu**, không phải thuật toán duy nhất của mọi AS. Tùy policy, AS có thể **từ chối `invalid_scope`** thay vì âm thầm giảm scope. Nếu scope thực tế khác phạm vi yêu cầu, token response phải phản ánh scope được cấp theo yêu cầu của OAuth.
+Intersection is an **intuitive model**, not the only algorithm used by every AS. Depending on policy, an AS may **reject with `invalid_scope`** rather than silently narrowing scopes. If the actual scope differs from the requested scope, the token response must reflect the granted scope as required by OAuth.
 
-**Không cấp scope bằng phép hợp quyền giữa client và resource owner.** Việc client được phép một scope và user có quyền một scope khác không tự tạo quyền tổng hợp để làm cả hai việc.
+**Do not grant scopes via the union of client and resource owner permissions.** The fact that a client is allowed one scope and the user is entitled to another does not create combined authority to do both.
 
-### 7.2. Audience phải hướng đến RS được phép
+### 7.2. Audience must target a permitted RS
 
-Một token có `scope=orders:read` nhưng `aud=payments-api` **không được** gửi để đọc Orders API. Kể cả AS cấp token hợp lệ theo mật mã, Resource Server phải từ chối sai audience.
+A token with `scope=orders:read` but `aud=payments-api` **must not** be accepted to read the Orders API. Even if the AS cryptographically signed a valid token, the Resource Server must reject a mismatched audience.
 
-Nếu client dùng `resource` của RFC 8707, đó là **giá trị client yêu cầu**, còn `aud` thực tế là kết quả đánh giá chính sách của AS. Client không tự quyết token được dùng tại API nào.
+If the client uses `resource` from RFC 8707, that is **the value requested by the client**, whereas the actual `aud` is the result of AS policy evaluation. A client does not unilaterally decide which API can accept a token.
 
-### 7.3. Token đa audience cần cân nhắc ranh giới
+### 7.3. Multi-audience tokens require boundary consideration
 
-Nếu JWT có:
+If a JWT contains:
 
 ~~~json
 {
@@ -292,23 +292,23 @@ Nếu JWT có:
 }
 ~~~
 
-token có thể dành cho nhiều API, làm tăng khả năng bearer token bị dùng sau khi lộ ở một nơi. Khi APIs có ranh giới tin cậy khác nhau, thường nên cấp **access token riêng theo audience với scope tối thiểu**, thay vì coi mọi resource của cùng tổ chức là một audience chung. AS và từng RS phải thống nhất profile/permission nếu thật sự cần đa audience.
+the token can target multiple APIs, increasing the impact if the bearer token leaks in one place. When APIs have distinct trust boundaries, it is usually better to issue **separate per-audience access tokens with minimal scope** rather than treating every resource in the organization as a single shared audience. The AS and each RS must agree on the profile/permissions if multi-audience is genuinely required.
 
-## 8. Access token, ID token và refresh token từ góc nhìn resource owner
+## 8. Access token, ID token, and refresh token from the resource owner's perspective
 
-Một lần người dùng đăng nhập/ủy quyền có thể tạo nhiều dữ liệu/token khác mục đích:
+A single user login/authorization event can produce multiple artifacts/tokens for different purposes:
 
-| Thành phần | Ai nhận/kiểm? | Vai trò | Không được làm |
+| Artifact | Who receives/verifies it? | Role | What must not be done |
 |---|---|---|---|
-| **Authorization code** | OAuth client đổi tại AS | Chứng từ trung gian trong code flow, bị ràng buộc với client/redirect/PKCE | Gửi code như bearer token đến API. |
-| **Access token** | Resource Server | Quyền đã cấp để truy cập API theo audience/scope và thời hạn | Dùng tại RS khác hoặc coi là quyền mọi bản ghi. |
-| **Refresh token** | Authorization Server | Xin access token mới trong giới hạn grant/client/policy | Gửi refresh token cho RS hoặc để lộ qua logs/browser storage trong BFF. |
-| **OIDC ID token** | OIDC Client | Thông tin đã xác thực về user theo OIDC | Dùng làm access token gọi API. |
-| **Session cookie của BFF** | Browser ↔ BFF | Tra session đăng nhập phía server | Đưa session ID làm OAuth access token của RS. |
+| **Authorization code** | Exchanged by the OAuth client at the AS | Intermediate credential in the code flow, bound to client/redirect/PKCE | Sending the code as a bearer token to an API. |
+| **Access token** | Resource Server | Granted authority to access an API per audience/scope and lifetime | Using it at another RS or treating it as permission for every record. |
+| **Refresh token** | Authorization Server | Requests new access tokens within grant/client/policy limits | Sending the refresh token to an RS or exposing it in logs/browser storage in a BFF. |
+| **OIDC ID token** | OIDC Client | Authenticated information about the user per OIDC | Using it as an access token to call an API. |
+| **BFF session cookie** | Browser ↔ BFF | Looks up the server-side login session | Passing the session ID as an OAuth access token for an RS. |
 
-### 8.1. JWT access token minh họa
+### 8.1. Illustrative JWT access token
 
-Ví dụ payload của **JWT access token** (không phải JWT đã ký có thể dùng):
+Example payload of a **JWT access token** (not a usable signed JWT):
 
 ~~~json
 {
@@ -324,18 +324,18 @@ Ví dụ payload của **JWT access token** (không phải JWT đã ký có th�
 }
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- `iss` là AS phát token.
-- `sub` biểu diễn subject theo hợp đồng token; trong ví dụ là user.
-- `aud` là Resource Server được cấp.
-- `client_id` là OAuth client liên quan đến việc xin token; không phải resource owner.
-- `scope` là quyền được cấp ở mức token.
-- `exp`/`nbf` giới hạn hiệu lực theo thời gian; `jti` có thể định danh token.
+- `iss` is the AS that issued the token.
+- `sub` represents the subject per the token contract; in this example, the user.
+- `aud` is the intended Resource Server.
+- `client_id` is the OAuth client associated with requesting the token; not the resource owner.
+- `scope` is the token-level granted permission.
+- `exp`/`nbf` bound temporal validity; `jti` can identify the token.
 
-**Không có trường nào tự chứng minh `user-742` là owner của mọi order.** API phải kiểm database/policy. JWT được ký (JWS) thường **không tự được mã hóa**; đừng đặt bí mật hoặc thông tin nhạy cảm không cần thiết trong claims.
+**No single field proves `user-742` is the owner of every order.** The API must check the database/policy. Signed JWTs (JWS) are normally **not encrypted**; do not place secrets or unnecessary sensitive information inside claims.
 
-### 8.2. OIDC ID token minh họa
+### 8.2. Illustrative OIDC ID token
 
 ~~~json
 {
@@ -348,13 +348,13 @@ Diễn giải:
 }
 ~~~
 
-`aud=shop-web` vì ID token **dành cho OIDC Client**. Resource Server `orders-api` không được chấp nhận ID token này như access token. OIDC Client xác minh `iss`, `aud`, chữ ký/thuật toán, expiry và các điều kiện của flow như nonce khi áp dụng.
+`aud=shop-web` because the ID token is **intended for the OIDC Client**. The `orders-api` Resource Server must not accept this ID token as an access token. The OIDC Client verifies `iss`, `aud`, signature/algorithm, expiry, and flow-specific conditions such as `nonce` when applicable.
 
-**`sub` là định danh subject**, không phải email có thể đổi, tên hiển thị hay bằng chứng ownership của đơn hàng. Nhiều OIDC Provider dùng pairwise subject identifiers tùy client/sector; không nối dữ liệu giữa các issuer bằng chuỗi `sub` đơn lẻ. Khi cần khóa định danh trong một nguồn tin cậy, thường xét cặp **`(iss, sub)`** theo policy.
+**`sub` is a subject identifier**, not a mutable email, display name, or proof of order ownership. Many OIDC Providers use pairwise subject identifiers per client/sector; do not join data across issuers using a bare `sub` string alone. When keying an identity within a trusted source, policy typically evaluates the **`(iss, sub)`** pair.
 
-### 8.3. Opaque access token minh họa
+### 8.3. Illustrative opaque access token
 
-Nếu AS cấp chuỗi tham chiếu opaque, RS không tự decode claims. RS có thể dùng **OAuth Token Introspection (RFC 7662)**:
+If the AS issues an opaque reference string, the RS cannot decode claims locally. The RS may use **OAuth Token Introspection (RFC 7662)**:
 
 ~~~json
 {
@@ -368,24 +368,24 @@ Nếu AS cấp chuỗi tham chiếu opaque, RS không tự decode claims. RS có
 }
 ~~~
 
-Phản hồi chỉ minh họa; các trường ngoài `active` tùy AS và thỏa thuận của RS. **`active=true` chưa đủ** nếu audience/scope/permission không phù hợp. RS phải tin đúng endpoint introspection, bảo vệ TLS/xác thực RS theo chính sách và xử lý cache/revocation.
+This response is illustrative; fields beyond `active` depend on the AS and RS contract. **`active=true` is not sufficient** if audience, scope, or permissions do not match. The RS must trust the right introspection endpoint, enforce TLS and RS authentication per policy, and handle caching and revocation.
 
-**Resource owner có thể là chủ thể được ủy quyền, nhưng không vì vậy mà mọi access token phải chứa tên, email hoặc identity claim đầy đủ của họ.** Giảm claims giúp bảo vệ quyền riêng tư và hạn chế rò dữ liệu khi token bị sao chép.
+**The resource owner may be the authorizing principal, yet that does not mean every access token should include their name, email, or full identity claims.** Minimizing claims protects privacy and limits data leakage if a token is copied.
 
-## 9. Quy trình Authorization Server quyết định quyền của resource owner
+## 9. How the Authorization Server decides the resource owner's permissions
 
-AS không chỉ cần biết “người dùng đã login chưa”. Một quyết định cấp token có thể kiểm:
+The AS does not only check "has the user logged in?". A token issuance decision may inspect:
 
-| Nguồn dữ liệu | Ví dụ | Câu hỏi |
+| Data source | Example | Question |
 |---|---|---|
-| Client registration | `shop-web` được authorization code + PKCE, resource `orders-api` | Client này có được xin resource/grant không? |
-| Grant/request | `scope=orders:read`, `resource=orders-api` | Đang yêu cầu gì? |
-| Authentication context | `sub=user-742`, `auth_time`, assurance | Người dùng đã được xác thực phù hợp chưa? |
-| Authorization/consent record | Được phép dùng `orders:read` cho client hiện tại | Có grant phù hợp không? |
-| Organization/tenant policy | User thuộc Beta, không thuộc Anpha | Có đủ thẩm quyền theo tổ chức/resource không? |
-| Resource policy | Orders API chấp nhận scope đọc đơn | Scope có nghĩa đối với resource này không? |
-| Risk/security state | Account bị khóa, client bị thu hồi | Có phải từ chối/step-up/giảm TTL không? |
-| Token policy | TTL, issuer, profile, audience, signing key | Phát token loại gì và hạn đến đâu? |
+| Client registration | `shop-web` allows authorization code + PKCE, resource `orders-api` | Is this client allowed to request this resource/grant? |
+| Grant/request | `scope=orders:read`, `resource=orders-api` | What is being requested? |
+| Authentication context | `sub=user-742`, `auth_time`, assurance | Has the user been authenticated appropriately? |
+| Authorization/consent record | Permitted to use `orders:read` for the current client | Does a valid grant exist? |
+| Organization/tenant policy | User belongs to Beta, not Anpha | Is there sufficient organizational/resource authority? |
+| Resource policy | Orders API accepts read order scope | Is the scope meaningful for this resource? |
+| Risk/security state | Account locked, client revoked | Should we deny, step up, or reduce TTL? |
+| Token policy | TTL, issuer, profile, audience, signing key | What token type and lifetime should be issued? |
 
 Pseudocode:
 
@@ -418,24 +418,24 @@ function approveAccessToken(client, grant, request):
     )
 ~~~
 
-Đây là **pseudocode**; không mô tả mọi mã lỗi và bước tương tác OAuth. Trong client credentials, `principal`/grant không nhất thiết là end user, nên phải áp dụng **service policy** thay cho user consent.
+This is **pseudocode**; it does not cover every OAuth error code or interaction step. In client credentials, the `principal`/grant is not necessarily an end user, so **service policy** must be applied instead of user consent.
 
-**Không lấy `request.userId` hoặc `request.tenantId` làm chủ thể/tenant đã được xác minh** chỉ vì client gửi tham số. Những giá trị đó cần được ràng buộc với grant, phiên xác thực và policy đáng tin.
+**Do not treat `request.userId` or `request.tenantId` as a verified principal or tenant** simply because the client passed those parameters. Such values must be bound to the trusted grant, authentication session, and policy.
 
-## 10. Resource Server: kiểm quyền tài nguyên chứ không chỉ kiểm scope
+## 10. Resource Server: checking resource permissions, not just scope
 
-Resource owner thường được thảo luận trong lúc AS nhận ủy quyền, nhưng **RS mới là nơi bảo vệ bản ghi cụ thể**. Với một access token `scope=orders:read`, Orders API phải kiểm:
+The resource owner is often discussed when the AS receives authorization, yet **the RS is where specific records are protected**. For an access token with `scope=orders:read`, the Orders API must verify:
 
-1. Token đúng định dạng/purpose/profile mà API chấp nhận.
-2. Issuer đáng tin và chữ ký/khóa đúng, hoặc introspection hợp lệ.
-3. `aud` chứa audience của Orders API; không chấp nhận ID token hoặc token API khác.
-4. `exp`, `nbf` và trạng thái cần thiết còn hợp lệ.
-5. Scope/permission đủ cho endpoint.
-6. Chủ thể/client/tenant có quyền trên đơn được yêu cầu theo policy hiện hành.
+1. The token matches the format/purpose/profile accepted by the API.
+2. The issuer is trusted and the signature/key is valid, or introspection succeeds.
+3. `aud` contains the Orders API audience; reject ID tokens or tokens for other APIs.
+4. `exp`, `nbf`, and required state are still valid.
+5. Scopes/permissions are sufficient for the endpoint.
+6. The principal/client/tenant has access to the requested order under current policy.
 
-### 10.1. Ví dụ truy vấn chống BOLA/IDOR
+### 10.1. Query example to prevent BOLA/IDOR
 
-**Không an toàn:**
+**Unsafe:**
 
 ~~~sql
 SELECT *
@@ -443,9 +443,9 @@ FROM orders
 WHERE id = :orderId;
 ~~~
 
-Nếu controller chỉ kiểm “user đã đăng nhập” và token có `orders:read`, một user có thể thay `orderId` để xem đơn của người khác.
+If the controller only checks that "the user is logged in" and the token has `orders:read`, a user can substitute `orderId` to view someone else's order.
 
-**An toàn hơn trong mô hình tenant + ownership:**
+**Safer in a tenant + ownership model:**
 
 ~~~sql
 SELECT o.id, o.total, o.status
@@ -464,13 +464,13 @@ WHERE o.id = :orderId
   );
 ~~~
 
-Đây là **policy minh họa**, không đầy đủ mọi mô hình quyền. `trustedPrincipalId` và `trustedTenantId` phải đến từ context đã xác minh và kiểm membership, không lấy nguyên body/header request chưa tin. Các điều kiện admin/tenant role, trạng thái đơn và dữ liệu chia sẻ có thể yêu cầu policy khác hoặc RLS.
+This is an **illustrative policy**, not exhaustive for every authorization model. `trustedPrincipalId` and `trustedTenantId` must come from verified context and membership checks, not directly from untrusted request headers or bodies. Admin/tenant roles, order status, and shared data may require additional policies or RLS.
 
-**Quan trọng:** người dùng **không phải record owner** vẫn có thể được đọc nếu có quyền chia sẻ hợp lệ. Không biến kiểm ownership thành quy tắc cứng cho mọi ứng dụng, nhưng cũng không bỏ kiểm resource-level authorization.
+**Important:** a user who is **not the record owner** may still be allowed to read if they hold valid shared permissions. Do not turn ownership checks into a rigid rule for every application, nor omit resource-level authorization.
 
-### 10.2. Ví dụ Java/Spring Security Resource Server
+### 10.2. Java/Spring Security Resource Server example
 
-Đoạn service-level minh họa cách tách token validation với quyền của bản ghi. Giả định Spring Security đã cấu hình JWT decoder kiểm issuer, audience, thuật toán, hạn và loại access token.
+This service-level snippet illustrates separating token validation from record-level authorization. It assumes Spring Security has configured a JWT decoder checking issuer, audience, algorithm, expiration, and access token type.
 
 ~~~java
 import java.util.Arrays;
@@ -498,12 +498,12 @@ public final class OrderAccessPolicy {
 
         String subject = verifiedAccessJwt.getSubject();
 
-        // Thiếu claims cần thiết => từ chối.
+        // Missing required claims => deny.
         if (subject == null || targetTenantId == null) {
             return false;
         }
 
-        // Scope chỉ là một điều kiện của authorization.
+        // Scope is only one condition of authorization.
         String scope = verifiedAccessJwt.getClaimAsString("scope");
         if (scope == null ||
                 !Arrays.asList(scope.split(" ")).contains("orders:read")) {
@@ -524,15 +524,15 @@ public final class OrderAccessPolicy {
 }
 ~~~
 
-Các interface repository và record `Order` chưa được cung cấp; code minh họa **định hướng**, không phải file biên dịch độc lập. Production cần chuẩn hóa scope/authority theo profile, xử lý claims null, phân biệt service principal và end user, tối ưu truy vấn, transaction/race policy, tenant isolation và audit.
+Repository interfaces and the `Order` record are omitted; this code is **illustrative**, not a standalone compilable file. Production code must normalize scopes/authorities per profile, handle null claims, distinguish service principals from end users, optimize queries, and address transaction/race policies, tenant isolation, and auditing.
 
-Nếu dùng `@PreAuthorize("hasAuthority('SCOPE_orders:read')")`, biểu thức đó giúp kiểm scope đã ánh xạ nhưng **không tự kiểm owner, tenant hay bản ghi**. Đưa object-level policy vào service/authorization layer và áp dụng nhất quán cho read, update, delete, list, export, download, batch và async jobs.
+If you use `@PreAuthorize("hasAuthority('SCOPE_orders:read')")`, that expression checks the mapped scope but **does not automatically check owner, tenant, or record**. Place object-level policies in the service/authorization layer and enforce them consistently across read, update, delete, list, export, download, batch, and async jobs.
 
-## 11. Khi resource owner là tổ chức hoặc chủ thể được ủy quyền
+## 11. When the resource owner is an organization or authorized principal
 
-Trong SaaS doanh nghiệp, một tổ chức có thể quản lý dữ liệu, trong khi chỉ một số nhân viên được phép đồng ý cho ứng dụng thứ ba truy cập. Người đang thao tác consent screen **không nhất thiết là chủ sở hữu từng bản ghi**.
+In enterprise SaaS, an organization may manage data while only certain employees are permitted to consent to third-party app access. The person operating the consent screen is **not necessarily the owner of each individual record**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Organization: tenant-beta
@@ -544,23 +544,23 @@ Protected API: invoices-api
 Requested scope: invoices:read
 ~~~
 
-Một chính sách có thể cho phép `admin-12` phê duyệt client `reporting-tool` đọc hóa đơn trong tenant Beta, còn `analyst-7` chỉ được sử dụng ứng dụng nhưng **không thể phê duyệt quyền truy cập toàn tổ chức**.
+A policy might allow `admin-12` to approve the `reporting-tool` client to read invoices in tenant Beta, whereas `analyst-7` may use the application but **cannot approve organization-wide access**.
 
-Hệ thống cần phân biệt:
+The system must distinguish:
 
-1. **Organizational authority:** tổ chức có quyền kiểm soát dữ liệu và policy cho tenant.
-2. **Delegated administrator:** người được ủy quyền để duyệt/grant access theo phạm vi cụ thể.
-3. **End user:** người đăng nhập và thực hiện công việc hằng ngày.
-4. **OAuth client:** ứng dụng được phê duyệt để truy cập resource theo quyền đã cấp.
-5. **Resource Server:** API còn phải kiểm tenant, role, scope và record-level permissions khi nhận request.
+1. **Organizational authority:** the organization controlling data and policy for the tenant.
+2. **Delegated administrator:** a person authorized to approve/grant access within a defined scope.
+3. **End user:** a person signing in and performing day-to-day work.
+4. **OAuth client:** the application approved to access resources under granted permissions.
+5. **Resource Server:** the API that must still enforce tenant, role, scope, and record-level permissions upon receiving a request.
 
-### 11.1. User consent không luôn thay admin consent
+### 11.1. User consent does not always substitute for admin consent
 
-Người dùng cá nhân có thể cho phép client đọc **dữ liệu cá nhân trong quyền của họ**. Nhưng yêu cầu như “đọc mọi hóa đơn của tổ chức” có thể cần **admin consent** hoặc enterprise policy. Nếu user không có thẩm quyền, AS không được mặc định nâng cấp quyền chỉ vì consent screen có nút “Đồng ý”.
+An individual user can allow a client to read **personal data within their own permissions**. However, a request such as "read all invoices of the organization" may require **admin consent** or enterprise policy. If a user lacks authority, the AS must not escalate permissions simply because a consent screen has an "Allow" button.
 
-Ngược lại, admin consent không có nghĩa mọi end user được cấp quyền quản trị. Client được tổ chức cho phép tích hợp vẫn có thể cần access token theo subject/grant và RS áp dụng quyền cụ thể.
+Conversely, admin consent does not mean every end user gains administrative privileges. A client integrated under organization approval may still need subject/grant-scoped access tokens, with the RS enforcing specific permissions.
 
-### 11.2. Tenant boundary không phải audience boundary
+### 11.2. Tenant boundaries are not audience boundaries
 
 ~~~text
 Issuer: https://login.example.com
@@ -570,13 +570,13 @@ Subject: analyst-7
 Scope: invoices:read
 ~~~
 
-`aud=invoices-api` chỉ nói token hướng đến Billing/Invoices API, **không nói token dành cho mọi tenant**. Nếu người dùng đổi đường dẫn `/tenants/beta` thành `/tenants/anpha`, Resource Server phải kiểm membership và permission tại tenant Anpha hoặc từ chối.
+`aud=invoices-api` only states that the token targets the Billing/Invoices API; it **does not mean the token applies to every tenant**. If the user changes `/tenants/beta` to `/tenants/anpha`, the Resource Server must verify membership and permissions in tenant Anpha or deny the request.
 
-Nếu issuer phục vụ nhiều tenant, hai user có cùng email hoặc client_id không chắc thuộc cùng authority. Khi kiểm danh tính, phải ràng buộc issuer, subject, tenant và mô hình quyền đúng thiết kế.
+If an issuer serves multiple tenants, two users sharing the same email or `client_id` do not necessarily belong to the same authority. Identity verification must bind issuer, subject, tenant, and the authorization model as designed.
 
-### 11.3. Phê duyệt quyền trên phạm vi hẹp
+### 11.3. Approving permissions with narrow boundaries
 
-Một cách giảm rủi ro:
+One way to reduce risk:
 
 ~~~text
 Consent / grant:
@@ -588,13 +588,13 @@ Consent / grant:
   valid until = policy-defined date
 ~~~
 
-Scope có thể mô tả quyền chung, còn các ràng buộc chi tiết như loại hóa đơn phải được AS/RS biết qua **policy hoặc claims theo hợp đồng**. Không nhất thiết đưa mọi điều kiện vào JWT; với quyền thay đổi thường xuyên, RS có thể truy vấn policy hiện hành.
+Scope can describe general permissions, while fine-grained constraints such as invoice category must be known to the AS/RS via **policy or contracted claims**. You do not have to pack every condition into a JWT; for frequently changing permissions, the RS can query current policy.
 
-## 12. Client Credentials: không có end user trực tiếp
+## 12. Client Credentials: no direct end user
 
-Resource owner thường được giảng bằng ví dụ người dùng nhấn “Allow”. Nhưng OAuth 2.0 còn có **Client Credentials Grant** cho client hành động trong phạm vi quyền của chính nó.
+The resource owner is often taught using examples where a user clicks "Allow". However, OAuth 2.0 also includes the **Client Credentials Grant** for a client acting within its own permissions.
 
-Ví dụ `reporting-worker` tự động lấy dữ liệu tổng hợp:
+For example, `reporting-worker` automatically retrieves aggregated data:
 
 ~~~http
 POST /token HTTP/1.1
@@ -607,7 +607,7 @@ scope=reports%3Aread&
 resource=https%3A%2F%2Fapi.example.com%2Freports
 ~~~
 
-AS xác thực confidential client, kiểm grant/resource/scope và cấp token theo **service policy**.
+The AS authenticates the confidential client, checks grant/resource/scope, and issues a token according to **service policy**.
 
 ~~~json
 {
@@ -621,15 +621,15 @@ AS xác thực confidential client, kiểm grant/resource/scope và cấp token 
 }
 ~~~
 
-Ví dụ trên theo ngữ cảnh token profile minh họa. Trong JWT Profile for OAuth 2.0 Access Tokens, `sub` của client credentials có cách biểu diễn theo profile; hệ thống phải xác định principal là **client/service**, không tự xem nó là end user.
+This example uses an illustrative token profile context. In the JWT Profile for OAuth 2.0 Access Tokens, `sub` for client credentials is represented according to profile rules; the system must identify the principal as a **client/service** rather than assuming it is an end user.
 
-**Không có end-user resource owner trực tiếp tương tác trong yêu cầu client credentials này.** Tài nguyên vẫn thuộc tổ chức/chủ thể có thẩm quyền theo mô hình quản lý và tổ chức đã cấu hình authorization policy cho client. Không được giả vờ rằng service này vừa nhận “user consent” hoặc được phép giả danh một người dùng.
+**There is no direct end-user resource owner interacting in this client credentials request.** Resources still belong to the organization/authorized entity per the governance model, and the organization has configured an authorization policy for the client. Never pretend that this service just received "user consent" or is allowed to impersonate a user.
 
-### 12.1. “Client là resource owner” có đúng không?
+### 12.1. Is "the client is the resource owner" accurate?
 
-Trong một số tình huống, client có quyền trên tài nguyên do chính nó kiểm soát; tài liệu OAuth 2.0 mô tả client credentials dùng khi client hành động **thay mặt chính nó** hoặc cho tài nguyên đã được sắp xếp cấp quyền trước với AS. Tuy nhiên, **đừng mặc định mọi client credentials token đại diện cho một người hoặc owner cụ thể**.
+In some scenarios, a client has authority over resources it controls itself; OAuth 2.0 documentation describes client credentials as being used when a client acts **on its own behalf** or for resources pre-arranged with the AS. However, **never assume every client credentials token represents a specific person or owner**.
 
-Đối với API, cần có phân biệt rõ:
+For APIs, keep a clear distinction:
 
 ~~~text
 principal.type = USER
@@ -641,21 +641,21 @@ principal.type = SERVICE
 principal.id   = reporting-worker
 ~~~
 
-Một Service Token không thể tự gọi endpoint “Đổi mật khẩu cho user-742” chỉ vì `sub` có giá trị phù hợp hoặc client ID nằm trong mạng nội bộ. API phải dùng service-specific permission và policy.
+A Service Token cannot call an endpoint to "Change password for user-742" just because `sub` happens to match or the client ID runs on an internal network. APIs must enforce service-specific permissions and policies.
 
-### 12.2. Không dùng Resource Owner Password Credentials
+### 12.2. Do not use Resource Owner Password Credentials
 
-**Resource Owner Password Credentials (ROPC)** là grant lịch sử cho phép client nhận trực tiếp username/password của resource owner. Nó làm tăng rủi ro lộ mật khẩu, chống lại phân tách vai trò client/AS và không tương thích tốt với MFA, federation, passkey.
+**Resource Owner Password Credentials (ROPC)** is a legacy grant allowing a client to directly collect the resource owner's username and password. It increases password exposure risk, breaks the separation of client and AS roles, and works poorly with MFA, federation, and passkeys.
 
-**OAuth 2.0 Security Best Current Practice (RFC 9700) yêu cầu không sử dụng ROPC grant.** Với ứng dụng hiện đại, ưu tiên Authorization Code + PKCE và luồng xác thực qua AS/OP; cho máy–máy, dùng client credentials hoặc cơ chế phù hợp khi được AS cho phép.
+**OAuth 2.0 Security Best Current Practice (RFC 9700) specifies not using the ROPC grant.** For modern applications, prefer Authorization Code + PKCE and authentication flows via the AS/OP; for machine-to-machine communication, use client credentials or an appropriate mechanism permitted by the AS.
 
-Không xây màn hình đăng nhập của client để thu password của resource owner rồi gửi thẳng đến token endpoint chỉ vì “OAuth có password grant”.
+Do not build a client login screen that collects the resource owner's password and sends it directly to the token endpoint simply because "OAuth has a password grant".
 
-## 13. Delegation, token exchange và actor khác với resource owner
+## 13. Delegation, token exchange, and actor differ from resource owner
 
-Hệ thống nhiều microservice có thể cần một service gọi service khác **thay mặt người dùng**. Đây là delegation; nó không biến service trung gian thành chủ sở hữu tài nguyên.
+Multi-microservice architectures may require one service to call another service **on behalf of a user**. This is delegation; it does not turn the intermediary service into the resource owner.
 
-Ví dụ:
+Example:
 
 ~~~text
 User:           user-742
@@ -672,7 +672,7 @@ Orders service needs to call Billing API:
   cannot simply forward Token 1 to billing-api.
 ~~~
 
-Nếu AS hỗ trợ **OAuth 2.0 Token Exchange (RFC 8693)**, client/service có thể xin token mới hướng tới Billing API, với subject/actor/permission theo grant và chính sách được phê duyệt.
+If the AS supports **OAuth 2.0 Token Exchange (RFC 8693)**, the client/service can request a new token targeting the Billing API, with subject/actor/permissions governed by the approved grant and policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -683,145 +683,145 @@ sequenceDiagram
     participant B as Billing Service
 
     C->>O: Access token aud=orders-api
-    O->>O: Kiểm token và quyền user
-    O->>AS: Token exchange, yêu cầu billing-api
-    AS->>AS: Kiểm subject token, actor/client, delegation và scope
-    AS-->>O: Access token aud=billing-api nếu được phép
-    O->>B: Gọi với token billing-api
-    B->>B: Kiểm iss, aud, scope và quyền tài nguyên
-    B-->>O: Kết quả hoặc từ chối
+    O->>O: Verifies token and user permissions
+    O->>AS: Token exchange, requesting billing-api
+    AS->>AS: Verifies subject token, actor/client, delegation, and scope
+    AS-->>O: Access token aud=billing-api if permitted
+    O->>B: Calls with billing-api token
+    B->>B: Verifies iss, aud, scope, and resource permissions
+    B-->>O: Result or denial
 ~~~
 
-Một delegated token có thể chứa claim `act` theo profile token exchange để mô tả actor. **`act` không đồng nghĩa với `sub`, `client_id` hoặc `azp`**. Những trường này chỉ các vai trò khác nhau; RS phải xác minh chuỗi ủy quyền/actor đúng chính sách.
+A delegated token may include the `act` claim per the token exchange profile to describe the actor. **`act` is not synonymous with `sub`, `client_id`, or `azp`**. These fields denote different roles; the RS must verify the delegation/actor chain according to policy.
 
-**Token exchange không tự cấp quyền rộng hơn**: AS phải kiểm resource đích, scope, quyền của actor và principal. Nếu không đủ quyền, từ chối exchange. Không tắt audience validation ở Billing để “tái sử dụng” access token Orders.
+**Token exchange does not automatically grant broader permissions**: the AS must check the target resource, scope, and permissions of both actor and principal. If insufficient, reject the exchange. Never disable audience validation on Billing to "reuse" an Orders access token.
 
-## 14. Người dùng rút consent hoặc bị thu hồi quyền
+## 14. When the user withdraws consent or loses permissions
 
-Một grant được cấp hôm qua không chắc còn hợp lệ hôm nay. Resource owner hoặc người quản trị có thể rút quyền; user có thể bị khóa, xóa membership tenant, giảm role hoặc thu hồi phiên.
+A grant issued yesterday may no longer be valid today. A resource owner or administrator may withdraw permissions; a user may be locked, removed from tenant membership, demoted in role, or have their session revoked.
 
-### 14.1. Những trạng thái cần phân biệt
+### 14.1. States to distinguish
 
-| Sự kiện | Tác động mong muốn | Không được mặc định |
+| Event | Expected impact | Do not assume |
 |---|---|---|
-| User **rút consent** cho client | Ngăn hoặc giới hạn việc cấp token mới, có thể revoke grant/token theo policy | Mọi JWT access token đã cấp biến mất ngay ở RS không kiểm trạng thái. |
-| User **logout khỏi browser/BFF** | Hủy session ứng dụng phía server; xóa cookie | OP session và mọi access/refresh token cùng hết hiệu lực tức thì. |
-| AS **revoke refresh token** | Không tiếp tục dùng refresh grant để lấy access token mới | Access JWT cũ ở RS tự trở thành invalid ngay. |
-| RS/AS **revoke access token** | Từ chối token theo cơ chế revocation/state của hệ thống | Cache introspection và validator cục bộ không có độ trễ. |
-| User **mất quyền tenant** | Ngăn truy cập dữ liệu tenant theo policy hiện hành | JWT có role/tenant claim cũ sẽ tự cập nhật. |
-| Admin **vô hiệu client** | Không cấp grant/token mới và xử lý token hiện có theo policy | Chỉ thay cấu hình client là đủ vô hiệu mọi token cũ. |
+| User **withdraws consent** for client | Prevents or limits new token issuance; may revoke grants/tokens per policy | All issued JWT access tokens vanish immediately at stateless RSs. |
+| User **logs out of browser/BFF** | Destroys server-side application session; clears cookies | OP session and every access/refresh token expire instantaneously. |
+| AS **revokes refresh token** | Prevents continued use of refresh grant to obtain new access tokens | Old access JWTs at the RS immediately become invalid. |
+| RS/AS **revokes access token** | Rejects token per the system's revocation/state mechanism | Introspection caches and local validators have zero latency. |
+| User **loses tenant permissions** | Blocks tenant data access under current policy | JWTs with old role/tenant claims update themselves. |
+| Admin **disables client** | Stops issuing new grants/tokens and handles existing tokens per policy | Changing client config alone invalidates all existing tokens. |
 
-### 14.2. JWT, opaque token và quyền thay đổi
+### 14.2. JWTs, opaque tokens, and changing permissions
 
-- **JWT access token tự chứa:** RS có thể xác minh offline. Một role/scope cũ vẫn có thể được tin đến `exp` nếu không có denylist, token version hoặc state check.
-- **Opaque access token:** RS có thể introspect để hỏi `active` và metadata hiện tại. Khả năng phát hiện revoke nhanh hơn tùy AS, nhưng cache làm trễ.
-- **Refresh token:** thường sống dài hơn, nên bảo vệ nghiêm ngặt, rotation/reuse detection và ràng buộc grant/client theo policy.
+- **Self-contained JWT access tokens:** the RS can verify offline. Stale roles/scopes may still be trusted until `exp` unless a denylist, token version, or state check exists.
+- **Opaque access tokens:** the RS can introspect to query `active` and current metadata. Revocation detection can be faster depending on the AS, though caching adds latency.
+- **Refresh tokens:** typically longer-lived, requiring strict protection, rotation/reuse detection, and grant/client binding per policy.
 
-**Không coi `exp` còn hạn là bằng chứng quyền hiện tại vẫn phù hợp** với hành động rủi ro cao. API có thể cần kiểm membership/permission mới tại thời điểm request.
+**Do not treat an unexpired `exp` as proof that current permissions still hold** for high-risk actions. APIs may need to check current membership/permissions at request time.
 
-### 14.3. Khi resource owner “xóa quyền truy cập ứng dụng”
+### 14.3. When the resource owner "removes application access"
 
-Ứng dụng nên có đường để user/admin xem và rút quyền client đã cấp, theo tính năng của AS/IdP. Quy trình có thể gồm:
+Applications should provide a way for users/admins to review and revoke granted client permissions, matching AS/IdP capabilities. The workflow may include:
 
-1. Đánh dấu grant/consent không còn active.
-2. Ngăn cấp token mới qua grant đó.
-3. Revoke refresh token liên quan.
-4. Revoke/giới hạn access token hiện có theo khả năng AS/RS.
-5. Invalidate browser session tại BFF khi policy yêu cầu.
-6. Cập nhật authorization cache và audit metadata.
+1. Marking the grant/consent inactive.
+2. Blocking new token issuance via that grant.
+3. Revoking associated refresh tokens.
+4. Revoking/restricting existing access tokens per AS/RS capabilities.
+5. Invalidating browser sessions at the BFF when policy requires.
+6. Updating authorization caches and audit metadata.
 
-**Không log access/refresh token thô** trong audit; ghi mã grant/client/issuer, thời điểm, người thực hiện và kết quả theo chính sách quyền riêng tư.
+**Do not log raw access/refresh tokens** in audits; record grant/client/issuer identifiers, timestamp, actor, and outcome per privacy policy.
 
-## 15. Rủi ro bảo mật liên quan Resource Owner
+## 15. Security risks related to the Resource Owner
 
-| Sai lầm / kiểu tấn công | Ví dụ | Biện pháp |
+| Mistake / attack pattern | Example | Mitigation |
 |---|---|---|
-| **Nhầm authentication với authorization** | User đăng nhập thành công được xem mọi đơn | Kiểm scope, tenant và object-level policy tại RS. |
-| **BOLA/IDOR** | Sửa `/orders/42` thành `/orders/99` để xem bản ghi khác | Truy vấn theo tenant/principal/ACL hoặc policy tương đương. |
-| **Client mạo danh resource owner** | Client tự gửi `userId=admin` rồi AS ký `sub=admin` | Subject phải đến từ grant/authentication đã tin. |
-| **Consent phishing** | Client/màn hình giả yêu cầu quyền rộng hoặc đánh lừa user | Đăng ký redirect URI, hiển thị client/scope rõ ràng, phishing-resistant login và risk checks. |
-| **Scope escalation** | Client xin `payments:refund` ngoài quyền | AS kiểm client/grant/resource/policy; scope tối thiểu. |
-| **Sai audience** | Token `aud=orders-api` được dùng tại `payments-api` | RS kiểm audience và token purpose chính xác. |
-| **Dùng ID token thay access token** | ID token `aud=shop-web` gửi vào API | Tách validator ID token/Access token. |
-| **Nhầm service principal là user** | Client credentials token được áp role user | Phân biệt grant/principal type, service permissions. |
-| **Nhầm tenant** | User admin tenant A dùng quyền đó ở tenant B | Membership/role theo target tenant, policy riêng. |
-| **Token bị đánh cắp/replay** | Access bearer token lộ qua log rồi bị trình lại | Lưu/truyền an toàn, TTL ngắn, DPoP/mTLS khi cần, revocation. |
-| **Refresh token reuse** | Hai bên dùng refresh token đã rotate | Rotation, reuse detection, quản lý concurrency ở client/BFF. |
-| **Session fixation/CSRF** | Attacker ép session đã biết hoặc gửi request cookie-auth | Rotate session ID, CSRF protection, SameSite và Origin checks. |
-| **Claims chưa xác minh** | Backend tự Base64URL-decode JWT rồi tin `sub` | Xác minh chữ ký/issuer/aud/exp và profile trước dùng. |
-| **User rút quyền nhưng cache cũ** | ACL/tenant đã đổi, API vẫn cho phép | Invalidate cache, state check theo mức rủi ro. |
+| **Confusing authentication with authorization** | Any logged-in user can view every order | Enforce scope, tenant, and object-level policy at the RS. |
+| **BOLA/IDOR** | Changing `/orders/42` to `/orders/99` to view another record | Query scoped by tenant/principal/ACL or equivalent policy. |
+| **Client impersonating resource owner** | Client sends `userId=admin` and AS signs `sub=admin` | Subject must come from a trusted grant/authentication. |
+| **Consent phishing** | Spoofed client/screen requests broad permissions or deceives user | Register redirect URIs, display clear client/scope info, phishing-resistant login, and risk checks. |
+| **Scope escalation** | Client requests `payments:refund` beyond permission | AS checks client/grant/resource/policy; least-privilege scope. |
+| **Wrong audience** | Token with `aud=orders-api` used at `payments-api` | RS verifies audience and exact token purpose. |
+| **Using ID token as access token** | ID token `aud=shop-web` sent to API | Separate ID token and access token validators. |
+| **Confusing service principal with user** | Client credentials token treated as user role | Distinguish grant/principal type and enforce service permissions. |
+| **Tenant mix-up** | Tenant A admin exercises privileges in tenant B | Check membership/role for target tenant with dedicated policy. |
+| **Stolen/replayed token** | Bearer access token leaks in logs and is replayed | Secure storage/transit, short TTL, DPoP/mTLS when needed, revocation. |
+| **Refresh token reuse** | Two parties use a rotated refresh token | Rotation, reuse detection, concurrency handling in client/BFF. |
+| **Session fixation/CSRF** | Attacker forces known session or submits cookie-authenticated request | Rotate session ID, CSRF protection, SameSite, and Origin checks. |
+| **Unverified claims** | Backend Base64URL-decodes JWT and trusts `sub` directly | Verify signature/issuer/aud/exp and profile before use. |
+| **User revoked permissions but stale cache** | ACL/tenant changed, API still allows access | Invalidate caches and perform risk-appropriate state checks. |
 
-### 15.1. Vì sao bearer token không chứng minh “resource owner đang hiện diện”?
+### 15.1. Why a bearer token does not prove "the resource owner is present"
 
-Nếu attacker lấy access token còn hạn của `user-742`, attacker có thể gửi token tới đúng Resource Server. Token vẫn chứa `sub=user-742`, `aud=orders-api` và chữ ký hợp lệ. **Nó không chứng minh người dùng thật vừa thao tác request hiện tại**.
+If an attacker obtains an unexpired access token belonging to `user-742`, the attacker can send it to the intended Resource Server. The token still carries `sub=user-742`, `aud=orders-api`, and a valid signature. **It does not prove the real user initiated the current request.**
 
-MFA trong lúc login không tự bảo vệ token đã bị lấy sau đó. Các lớp phòng vệ:
+MFA during login does not protect a token stolen afterward. Defense layers include:
 
-- HTTPS và bảo vệ token khỏi logs, URL, analytics, browser storage không phù hợp.
-- TTL access token ngắn, scope/audience hẹp và quyền resource-level.
-- Refresh token rotation, bảo vệ client và phát hiện reuse.
-- DPoP hoặc mTLS sender-constrained access token khi threat model yêu cầu; RS phải kiểm proof/binding.
-- Reauthentication/step-up trước giao dịch nhạy cảm nếu session assurance không đủ.
-- Revoke/denylist/introspection và giám sát rủi ro khi compromise.
+- HTTPS and protecting tokens from logs, URLs, analytics, and inappropriate browser storage.
+- Short access token TTL, narrow scope/audience, and resource-level authorization.
+- Refresh token rotation, client protection, and reuse detection.
+- DPoP or mTLS sender-constrained access tokens when required by the threat model; RS must verify proof/binding.
+- Reauthentication/step-up before sensitive transactions if session assurance is insufficient.
+- Revocation/denylist/introspection and risk monitoring on compromise.
 
-### 15.2. Kiến trúc BFF và session cookie
+### 15.2. BFF architecture and session cookies
 
-Trong web app dùng **Backend-for-Frontend**, backend là OAuth Client, giữ access/refresh token trong server-side token store; browser chỉ mang cookie `HttpOnly` trỏ đến phiên. Điều này hạn chế JavaScript sao chép OAuth token, nhưng cookie session vẫn là bearer secret có thể bị đánh cắp.
+In a web app using **Backend-for-Frontend**, the backend acts as the OAuth Client, keeping access/refresh tokens in a server-side token store; the browser only holds an `HttpOnly` cookie pointing to the session. This limits JavaScript from copying OAuth tokens, though the session cookie remains a bearer secret that can be stolen.
 
-Cần `Secure`/`HttpOnly`/`SameSite` phù hợp, session fixation protection, idle/absolute expiry, logout invalidation và CSRF/XSS defense. BFF phải kiểm phiên trước khi gọi API; RS vẫn xác minh access token và quyền bản ghi.
+Apply appropriate `Secure`/`HttpOnly`/`SameSite` flags, session fixation protection, idle/absolute expiry, logout invalidation, and CSRF/XSS defenses. The BFF must validate the session before calling APIs; the RS still verifies the access token and record permissions.
 
-### 15.3. Quyền riêng tư và dữ liệu của resource owner
+### 15.3. Resource owner privacy and data
 
-Token hoặc audit logs có thể chứa subject, tenant, scopes và thông tin nhạy cảm. Chỉ phát hành claim cần thiết cho audience; tránh đặt email, số điện thoại, danh sách quyền rộng hoặc dữ liệu nghiệp vụ cá nhân vào JWT nếu không cần.
+Tokens or audit logs may contain subject, tenant, scopes, and sensitive information. Issue only claims needed by the audience; avoid placing emails, phone numbers, broad permission lists, or personal business data in JWTs unnecessarily.
 
-Không lưu raw Authorization header, ID token hoặc refresh token trong exception/trace. Một access token dù hết hạn vẫn có thể bộc lộ dữ liệu; nên redact ngay tại nguồn.
+Never store raw Authorization headers, ID tokens, or refresh tokens in exceptions or traces. Even an expired access token can expose data; redact at the source.
 
-## 16. Bảng quyết định cho tình huống thực tế
+## 16. Decision matrix for practical scenarios
 
-Giả định `orders-api` chỉ nhận access token do `https://login.example.com` cấp, `aud=orders-api`, endpoint đọc yêu cầu `orders:read`.
+Assume `orders-api` only accepts access tokens issued by `https://login.example.com`, with `aud=orders-api`, and the read endpoint requires `orders:read`.
 
-| Tình huống | Kết luận | Vì sao |
+| Scenario | Outcome | Why |
 |---|---|---|
-| `user-742` đăng nhập và xem đơn của chính mình tại tenant Beta, token đúng scope/aud | Có thể cho phép sau các kiểm tra đầy đủ | Authentication, token validation và object-level policy đều phải đạt. |
-| `user-742` đăng nhập và xem đơn `user-999` không được chia sẻ | Từ chối | Đăng nhập/scope không trao quyền sở hữu bản ghi khác. |
-| User được chia sẻ quyền đọc đơn của đồng nghiệp qua ACL hợp lệ | Có thể cho phép theo ACL/policy | Không phải owner vẫn có thể có permission được ủy quyền. |
-| User admin tenant Anpha xem đơn ở Beta không có membership | Từ chối | Quyền tenant Anpha không tự áp cho Beta. |
-| `shop-web` xin `payments:refund` dù resource owner chỉ có quyền đọc đơn | AS không cấp quyền vượt phép | Client request/consent không vượt policy. |
-| ID token đúng `aud=shop-web` được gửi làm bearer cho `orders-api` | RS từ chối | ID token dành cho OIDC Client, sai mục đích/audience. |
-| JWT access token đúng chữ ký, `aud=payments-api` | RS từ chối | Sai audience. |
-| Access token bị lộ, `sub=user-742` không đổi | Có nguy cơ replay nếu bearer còn hiệu lực | Token không chứng minh người gửi hiện tại là user. |
-| Client credentials token của `reporting-worker` gọi endpoint chỉ cho user | Từ chối nếu service không có quyền | Không tự chuyển service principal thành end user. |
-| Client credentials token đúng resource và service permission | Có thể cho phép | Không nhất thiết cần end user tương tác. |
-| Người dùng rút consent, JWT cũ còn hạn | Tùy thiết kế revocation/state; không tự invalid | Cần TTL, RS state check hoặc denylist theo policy. |
-| Opaque token introspect `active=true` nhưng thiếu scope | RS từ chối | Active không bằng được phép endpoint. |
-| Access token có `orders:read` nhưng subject đã bị gỡ khỏi tenant | RS từ chối theo policy hiện hành | Không tin role/tenant stale như quyền vĩnh viễn. |
-| Request thiếu `sub` hoặc principal type cần thiết | Fail closed theo token profile/policy | Không đoán danh tính hay owner từ header client gửi. |
+| `user-742` signs in and views their own order in tenant Beta, valid scope/aud | May allow after full checks | Authentication, token validation, and object-level policy must all pass. |
+| `user-742` signs in and tries to view `user-999`'s unshared order | Deny | Login/scope does not grant ownership of other records. |
+| User has shared read access to a colleague's order via valid ACL | May allow per ACL/policy | Non-owners can still hold delegated permissions. |
+| Admin of tenant Anpha views an order in Beta without membership | Deny | Permissions in tenant Anpha do not apply to Beta. |
+| `shop-web` requests `payments:refund` though resource owner only has read order permission | AS denies excess permission | Client request/consent cannot override policy. |
+| ID token with `aud=shop-web` sent as bearer to `orders-api` | RS denies | ID token is for the OIDC Client, wrong purpose/audience. |
+| Validly signed JWT access token with `aud=payments-api` | RS denies | Audience mismatch. |
+| Leaked access token with unchanged `sub=user-742` | Replay risk while bearer remains valid | Token does not prove the current sender is the user. |
+| Client credentials token of `reporting-worker` calls user-only endpoint | Deny if service lacks permission | Do not turn a service principal into an end user. |
+| Client credentials token with valid resource and service permission | May allow | End-user interaction is not required. |
+| User revokes consent while old JWT remains unexpired | Depends on revocation/state design; not auto-invalidated | Requires TTL, RS state check, or denylist per policy. |
+| Opaque token introspects `active=true` but lacks scope | RS denies | Active does not equate to endpoint authorization. |
+| Access token has `orders:read` but subject was removed from tenant | RS denies under current policy | Do not treat stale role/tenant claims as permanent rights. |
+| Request lacks required `sub` or principal type | Fail closed per token profile/policy | Never guess identity or owner from client-supplied headers. |
 
-## 17. Bài thực hành
+## 17. Practice exercises
 
-### Bài 1 — Xác định bốn vai trò
+### Exercise 1 — Identify the four roles
 
-Hệ thống:
+System:
 
 ~~~text
-Người dùng:       user-742
-Ứng dụng:         shop-web
-Nhà phát token:   login.example.com
-API dữ liệu:      orders-api
-Đơn hàng:         order-42
+User:           user-742
+Application:    shop-web
+Token issuer:   login.example.com
+Data API:       orders-api
+Order:          order-42
 ~~~
 
-Trả lời:
+Answer:
 
-1. **Resource owner là ai?** Nếu user có thẩm quyền cho phép client truy cập dữ liệu của mình, đó là `user-742`; nếu dữ liệu do tổ chức kiểm soát, cần xét authority của tổ chức và đại diện được ủy quyền.
-2. **OAuth Client là ai?** `shop-web`.
-3. **Authorization Server là ai?** `login.example.com`.
-4. **Resource Server là ai?** `orders-api`.
-5. **Tại sao scope đọc đơn chưa đủ?** Vì RS còn phải kiểm tenant, ACL, ownership và trạng thái `order-42`.
+1. **Who is the resource owner?** If the user has authority to let the client access their data, it is `user-742`; if the data is organization-controlled, evaluate the organization's authority and authorized delegates.
+2. **Who is the OAuth Client?** `shop-web`.
+3. **Who is the Authorization Server?** `login.example.com`.
+4. **Who is the Resource Server?** `orders-api`.
+5. **Why is the read-order scope insufficient?** Because the RS must still check tenant, ACL, ownership, and the state of `order-42`.
 
-### Bài 2 — Nhìn vào claims
+### Exercise 2 — Inspecting claims
 
-Cho token minh họa:
+Given an illustrative token:
 
 ~~~json
 {
@@ -834,88 +834,87 @@ Cho token minh họa:
 }
 ~~~
 
-Câu hỏi và đáp án gợi ý:
+Questions and suggested answers:
 
-- `client_id` là resource owner? **Không**, đó là OAuth client ID.
-- `sub` là legal owner của mọi order? **Không**, đó là token subject; quan hệ sở hữu cần policy/dữ liệu riêng.
-- `aud` biểu thị ai? **Resource Server được nhận token**.
-- `scope` có chứng minh quyền đọc order của tenant khác không? **Không**.
-- Nếu token bị sửa `sub` nhưng chữ ký không hợp lệ thì sao? **RS phải từ chối**.
-- Nếu token là JWT hợp lệ nhưng đã hết hạn thì sao? **RS từ chối** bất kể subject/owner.
+- Is `client_id` the resource owner? **No**, it is the OAuth client ID.
+- Is `sub` the legal owner of every order? **No**, it is the token subject; ownership requires separate policy/data checks.
+- Who does `aud` denote? **The Resource Server permitted to receive the token**.
+- Does `scope` prove permission to read orders of another tenant? **No**.
+- What if `sub` is modified in the token and the signature becomes invalid? **The RS must reject it**.
+- What if the token is a valid JWT that has expired? **The RS rejects it** regardless of subject or owner.
 
-### Bài 3 — Kiểm thử âm tính cho API và AS
+### Exercise 3 — Negative testing for API and AS
 
-Tạo test cases:
+Create test cases:
 
-1. Client lạ tự khai `client_id=shop-web` nhưng không qua grant hợp lệ.
-2. Authorization Code callback có `state` sai hoặc PKCE verifier không khớp.
-3. User không được phép resource/tenant nhưng nhấn “Allow”.
-4. Token có scope đúng nhưng audience của API khác.
-5. ID token được dùng làm access token.
-6. Access token đúng audience/scope nhưng `order.owner_user_id` là người khác và không có ACL.
-7. User admin ở tenant A cố thao tác tenant B.
-8. Client credentials token được gán role của end user không tồn tại.
-9. Actor service cố token exchange đến API khác khi chưa được ủy quyền.
-10. Access token đã bị revoke nhưng còn hạn JWT, kiểm theo chính sách trạng thái đã cam kết.
-11. Browser cookie bị đánh cắp và phát lại; kiểm session expiry/revocation/CSRF.
-12. Refresh token cũ bị dùng lại sau rotation.
-13. Resource Server nhận `sub` từ header request thay vì token/context đã xác minh.
-14. Token hợp lệ nhưng quyền người dùng đã bị thay đổi sau phát hành.
+1. Unknown client claims `client_id=shop-web` without a valid grant.
+2. Authorization Code callback has wrong `state` or mismatched PKCE verifier.
+3. User lacks resource/tenant permission yet clicks "Allow".
+4. Token has valid scope but audience of a different API.
+5. ID token is used as an access token.
+6. Access token has valid audience/scope, but `order.owner_user_id` is someone else with no ACL.
+7. Admin user in tenant A attempts an operation in tenant B.
+8. Client credentials token is assigned a nonexistent end-user role.
+9. Service actor attempts token exchange to another API without authorization.
+10. Access token was revoked before JWT expiry; verify per committed state policy.
+11. Browser cookie is stolen and replayed; verify session expiry/revocation/CSRF.
+12. Old refresh token is reused after rotation.
+13. Resource Server accepts `sub` from a request header instead of verified token/context.
+14. Token is valid, but user permissions changed after issuance.
 
-Với mỗi case, hãy nêu **bên phải chặn**: AS, OIDC Client, BFF hoặc RS. Không nên dồn mọi kiểm tra vào một bên.
+For each case, state **which party must block it**: AS, OIDC Client, BFF, or RS. Do not push every check onto a single party.
 
-### Bài 4 — Thiết kế authorization cho tài liệu tổ chức
+### Exercise 4 — Designing authorization for organizational documents
 
-Một workspace chứa tài liệu `doc-73` do tổ chức sở hữu, người tạo là `author-11`, người xem là `analyst-7`, admin là `admin-12`. Client `reporting-tool` yêu cầu `docs:read docs:export`.
+A workspace contains document `doc-73` owned by the organization, created by `author-11`, viewed by `analyst-7`, with admin `admin-12`. Client `reporting-tool` requests `docs:read docs:export`.
 
-Hãy xác định:
+Determine:
 
-- Ai có quyền **duyệt client** theo tổ chức?
-- Có cần consent của user, admin hay chính sách doanh nghiệp?
-- Phạm vi `docs:export` có nhạy cảm hơn `docs:read` không?
-- RS cần kiểm tenant, ACL và policy export thế nào?
-- Khi admin rút quyền client, access/refresh token và cache phải xử lý ra sao?
-- Logs/audit lưu thông tin gì mà không ghi token hay dữ liệu tài liệu?
+- Who has authority to **approve the client** for the organization?
+- Is user consent, admin consent, or enterprise policy needed?
+- Is `docs:export` more sensitive than `docs:read`?
+- How must the RS enforce tenant, ACL, and export policy?
+- When the admin revokes client permissions, how must access/refresh tokens and caches be handled?
+- What should logs/audits record without logging tokens or document contents?
 
-**Gợi ý:** Resource owner trong mô hình này có thể là tổ chức; admin là người có thẩm quyền được ủy quyền; người tạo tài liệu không nhất thiết quyết định việc cấp quyền cho toàn workspace.
+**Hint:** The resource owner in this model may be the organization; the admin is the delegated authority; the document creator does not necessarily decide access for the entire workspace.
 
-## 18. Checklist triển khai
+## 18. Implementation checklist
 
-- [ ] Đã định nghĩa resource owner là chủ thể **có thẩm quyền cho phép truy cập**, không mặc định luôn là người dùng cuối.
-- [ ] Đã phân biệt đủ bốn vai trò OAuth: Resource Owner, Client, Authorization Server và Resource Server.
-- [ ] Đã tách login/authentication, consent, token issuance và resource-level authorization.
-- [ ] AS xác minh client registration, grant, principal/authority, resource, scope và policy trước khi phát token.
-- [ ] Với OIDC, client xác minh ID token đúng issuer, audience, thời hạn và flow-specific checks; không gửi ID token cho API.
-- [ ] Access token chỉ được dùng tại Resource Server đúng issuer, audience và token purpose/profile.
-- [ ] RS kiểm scope **và** tenant/ownership/ACL/ABAC/RBAC theo từng resource và action.
-- [ ] `sub` được diễn giải theo issuer/profile và principal type; không mặc định là email hoặc record owner.
-- [ ] Client credentials được xử lý như service grant, không giả định luôn có end user/consent.
-- [ ] Không dùng Resource Owner Password Credentials trong luồng mới; ưu tiên Authorization Code + PKCE theo BCP.
-- [ ] Admin consent/organizational grants có thẩm quyền và ranh giới tenant rõ ràng.
-- [ ] Token exchange/delegation được kiểm actor, subject, audience và scope theo policy; không forward sai audience.
-- [ ] Có cơ chế rút consent, revoke grant/token, giảm scope và xử lý quyền thay đổi sau phát hành.
-- [ ] Access/refresh token, session cookie và authorization code được bảo vệ khỏi log, browser leak, replay và storage compromise.
-- [ ] Có TTL, refresh token rotation/reuse detection và sender-constrained token khi rủi ro yêu cầu.
-- [ ] Có kiểm thử chống IDOR/BOLA, sai tenant, client impersonation, token substitution, stale claims và wrong grant.
-- [ ] Không cấp quyền chỉ vì người dùng đã đăng nhập, token có chữ ký đúng hoặc consent screen đã được chấp nhận.
-- [ ] Khi không đủ thông tin tin cậy về quyền, hệ thống **fail closed**.
+- [ ] Defined resource owner as the entity **with authority to grant access**, not assuming it is always an end user.
+- [ ] Clearly separated all four OAuth roles: Resource Owner, Client, Authorization Server, and Resource Server.
+- [ ] Separated login/authentication, consent, token issuance, and resource-level authorization.
+- [ ] AS verifies client registration, grant, principal/authority, resource, scope, and policy before issuing tokens.
+- [ ] For OIDC, client verifies ID token issuer, audience, expiry, and flow-specific checks; never sends ID tokens to APIs.
+- [ ] Access tokens are only accepted at Resource Servers matching issuer, audience, and token purpose/profile.
+- [ ] RS checks scope **and** tenant/ownership/ACL/ABAC/RBAC per resource and action.
+- [ ] `sub` is interpreted per issuer/profile and principal type; never assumed to be an email or record owner.
+- [ ] Client credentials are treated as service grants without assuming end-user presence or consent.
+- [ ] Resource Owner Password Credentials is not used in new flows; Authorization Code + PKCE is preferred per BCP.
+- [ ] Admin consent/organizational grants have clear authority and tenant boundaries.
+- [ ] Token exchange/delegation checks actor, subject, audience, and scope per policy; never forwarded across mismatched audiences.
+- [ ] Mechanisms exist to withdraw consent, revoke grants/tokens, narrow scopes, and handle post-issuance permission changes.
+- [ ] Access/refresh tokens, session cookies, and authorization codes are protected against logging, browser leaks, replay, and storage compromise.
+- [ ] TTL, refresh token rotation/reuse detection, and sender-constrained tokens are applied where risk requires.
+- [ ] Negative tests cover IDOR/BOLA, wrong tenant, client impersonation, token substitution, stale claims, and wrong grants.
+- [ ] Permissions are never granted solely because a user signed in, a token has a valid signature, or a consent screen was accepted.
+- [ ] When trusted permission information is insufficient, the system **fails closed**.
 
-**Ghi nhớ:** **Resource owner** trong OAuth 2.0 là thực thể có khả năng cho phép truy cập tài nguyên được bảo vệ. Client xin quyền; Authorization Server kiểm và phát token; Resource Server xác minh token **và** chính sách truy cập bản ghi. Resource owner có thể là end user, tổ chức hoặc được thể hiện qua người có thẩm quyền ủy quyền tùy mô hình, nhưng **không đồng nghĩa tự động với `sub`, `client_id` hay record owner**. Access token đúng audience và scope vẫn chưa đảm bảo có quyền với mọi tài nguyên, và bearer token bị đánh cắp vẫn có thể bị phát lại.
+**Remember:** The **resource owner** in OAuth 2.0 is an entity capable of granting access to a protected resource. The Client requests permission; the Authorization Server checks and issues tokens; the Resource Server verifies tokens **and** enforces record-level access policies. The resource owner may be an end user, an organization, or represented through an authorized delegate depending on the model, but **is not automatically synonymous with `sub`, `client_id`, or record owner**. An access token with valid audience and scope still does not guarantee access to every resource, and a stolen bearer token can still be replayed.
 
-### Tài liệu chuẩn tham khảo
+### Standard references
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** định nghĩa bốn vai trò, grant, client, Resource Owner và access/refresh token.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** gửi access token và các nguy cơ bearer replay.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** bảo vệ authorization code flow.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** resource/audience được yêu cầu trong OAuth.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** access JWT claims và Resource Server validation.
-- **RFC 7519 — JSON Web Token (JWT):** `iss`, `sub`, `aud`, expiry và cấu trúc claim.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** trạng thái và metadata access token opaque.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi token/grant theo khả năng AS.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** delegated actor, subject và audience của token đổi.
-- **RFC 8725 — JSON Web Token Best Current Practices:** kiểm issuer/audience và chống token confusion.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained token.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** bảo vệ authorization flow và không sử dụng ROPC.
-- **OpenID Connect Core 1.0:** ID token, `sub`, `aud`, nonce và xác thực user.
-- **OWASP API Security Top 10:** Broken Object Level Authorization (BOLA), Broken Function Level Authorization và API authorization.
-
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** defines the four roles, grants, clients, Resource Owner, and access/refresh tokens.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** sending access tokens and bearer replay risks.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** protecting the authorization code flow.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** requested resource/audience in OAuth.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** access JWT claims and Resource Server validation.
+- **RFC 7519 — JSON Web Token (JWT):** `iss`, `sub`, `aud`, expiry, and claim structure.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** state and metadata for opaque access tokens.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking tokens/grants per AS capabilities.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** delegated actor, subject, and audience of exchanged tokens.
+- **RFC 8725 — JSON Web Token Best Current Practices:** validating issuer/audience and preventing token confusion.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained tokens.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** protecting authorization flows and deprecating ROPC.
+- **OpenID Connect Core 1.0:** ID tokens, `sub`, `aud`, nonce, and user authentication.
+- **OWASP API Security Top 10:** Broken Object Level Authorization (BOLA), Broken Function Level Authorization, and API authorization.

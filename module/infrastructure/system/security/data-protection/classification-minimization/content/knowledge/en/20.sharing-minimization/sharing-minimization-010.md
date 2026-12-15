@@ -1,242 +1,242 @@
-# Review link và export: rà soát và giới hạn chia sẻ dữ liệu theo đúng mục đích
+# Link and export review: reviewing and bounding data sharing to exact purpose
 
-**Review link và export** là quy trình **kiểm tra, phê duyệt khi cần, thực thi và theo dõi việc tạo đường dẫn chia sẻ hoặc xuất dữ liệu** sao cho chỉ **đúng người nhận, đúng bản dữ liệu, đúng phạm vi trường/bản ghi, đúng mục đích và đúng thời hạn** có thể sử dụng. Một file được gửi bằng link “chỉ hiệu lực 24 giờ” **không tự trở nên an toàn**: đường dẫn có thể bị chuyển tiếp, nội dung có thể chứa thông tin thừa, người nhận có thể tải và tạo bản sao độc lập, còn log hoặc hệ thống preview có thể lưu lại URL.
+**Link and export review** is the process of **inspecting, approving when required, enforcing, and monitoring the creation of share links or data exports** so that only **the right recipient, right dataset, right field/record scope, right purpose, and right timeframe** can be used. Sending a file via a link "valid for only 24 hours" **does not make it safe**: URLs can be forwarded, contents may hold excess data, recipients can download independent copies, and logs or preview tools can store the URL.
 
-Bài thuộc chương **Minimization chia sẻ** trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Trong phạm vi module, người học thiết kế phân loại và tối thiểu hóa dữ liệu từ **kiểm kê, nhãn nhạy cảm, mục đích sử dụng, phạm vi chia sẻ** đến **masking, giới hạn thu thập, retention, xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử**. Vì vậy việc review link/export là **điểm kiểm soát cuối trước khi dữ liệu rời ranh giới tin cậy**, nhưng phải bắt đầu từ thiết kế trường dữ liệu và quyền truy cập, không chỉ từ một nút Share hoặc Export.
+This lesson belongs to the **Sharing Minimization** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. Within the module, learners design data classification and minimization from **inventory, sensitivity labels, usage purpose, and sharing scope** through **masking, collection limits, retention, deletion, and protecting logs, copies, and test data**. Link/export review is therefore **the final checkpoint before data leaves the trust boundary**, yet must start from field-level design and access controls rather than merely a Share or Export button.
 
-> **Nguyên tắc cốt lõi:** **Không xuất nếu không cần; chỉ xuất phần cần nếu có mục đích hợp lệ; chỉ cấp link cho đúng đối tượng với quyền và thời hạn phù hợp; sau đó quản lý cả file, bản sao và quyền thu hồi.** Nhãn `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` được dùng dưới đây như một taxonomy minh họa; yêu cầu pháp lý, hợp đồng và chính sách thực tế phải được đánh giá riêng, không suy ra từ nhãn.
+> **Core principle:** **Do not export if unnecessary; export only what is needed if a valid purpose exists; issue links only to exact recipients with appropriate permissions and lifetimes; then manage files, copies, and revocation.** Labels `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, and `RESTRICTED` are used below as an illustrative taxonomy; actual legal, contractual, and policy requirements must be evaluated separately rather than inferred from labels.
 
-**Kết quả học tập:** Sau bài này, người học có thể phân biệt link truy cập với export và chia sẻ thực tế, xác lập checklist review theo đối tượng/người nhận/nội dung, thiết kế luồng phê duyệt và download gateway, áp dụng row/field minimization, bảo vệ signed URL, xử lý revoke/expire, kiểm soát file CSV/PDF/Excel và kiểm thử việc rò rỉ qua cache, log, queue, backup hoặc đối tác.
+**Learning outcomes:** After this lesson, learners can distinguish link access from exports and actual sharing, establish review checklists by subject/recipient/content, design approval flows and download gateways, apply row/field minimization, protect signed URLs, handle revocation/expiration, inspect CSV/PDF/Excel files, and test for leaks across caches, logs, queues, backups, or partners.
 
-## 1. Định nghĩa ba hành động: xem, chia sẻ link và export
+## 1. Defining three actions: view, share link, and export
 
-Ba hành động liên quan nhưng không tương đương.
+These three actions are related yet non-equivalent.
 
-| Hành động | Điều người nhận có được | Ví dụ | Rủi ro riêng |
-| --- | --- | --- | --- |
-| **View/read** | Xem dữ liệu trong ứng dụng dưới quyền hiện tại. | Support xem trạng thái của đơn được phân công. | Giao diện/API có thể lộ trường không cần. |
-| **Share link** | Một cách truy cập tài sản hoặc một bản dẫn xuất, thường được cấp cho người nhận hoặc ai giữ URL. | Link xem báo cáo đã duyệt. | Chuyển tiếp URL, token rò qua log/referrer, quyền không còn hợp lệ. |
-| **Export/download** | Một bản dữ liệu có thể được lưu và sử dụng độc lập ở bên nhận. | Tải CSV đối soát, bản PDF hợp đồng đã redaction. | File tồn tại ngoài gateway, có thể tiếp tục được nhân bản sau khi link hết hạn. |
+| Action | What the recipient obtains | Example | Distinct risk |
+|---|---|---|---|
+| **View/read** | Views data inside the app under current permissions. | Support views status of an assigned order. | UI/API may expose unneeded fields. |
+| **Share link** | An access method to an asset or derivative, typically granted to a recipient or URL holder. | Link to view an approved report. | URL forwarding, token leaks via logs/referrers, stale permissions. |
+| **Export/download** | A data copy the recipient can store and use independently. | Downloading reconciliation CSV, redacted contract PDF. | File lives outside gateway; replicable after link expires. |
 
-Một link có thể **chỉ cho xem** nhưng trình duyệt vẫn tải nội dung để hiển thị hoặc người dùng có thể chụp màn hình; không thể coi `view_only` là biện pháp ngăn mọi sao chép. Ngược lại, một export có thể được tải trực tiếp qua API mà **không có link chia sẻ tồn tại dài hạn**.
+A link may be **view-only**, yet browsers still download content to render and users can take screenshots; `view_only` cannot prevent all copying. Conversely, an export may be downloaded directly via API **without creating a persistent share link**.
 
-**Phân biệt hai loại tài sản:**
+**Distinguish two asset types:**
 
-- **Source asset:** record, bảng, hợp đồng, hồ sơ hoặc file gốc trong hệ thống.
-- **Derived/shared artifact:** bản export, projection, snapshot báo cáo, PDF đã redaction hay file tổng hợp tạo để chia sẻ.
+- **Source asset:** original records, tables, contracts, profiles, or files in the system.
+- **Derived/shared artifact:** exports, projections, report snapshots, redacted PDFs, or summary files generated for sharing.
 
-Mọi approval phải nêu rõ **đối tượng nào** được xuất/chia sẻ. Việc phê duyệt một bản dẫn xuất không tự hạ nhãn hoặc mở quyền cho source asset.
+Every approval must state **which exact object** is exported/shared. Approving a derivative never lowers labels or widens permissions on the source asset.
 
-## 2. Vì sao link và export là điểm rủi ro cao?
+## 2. Why are links and exports high-risk points?
 
-Một request `GET /orders/{id}` có thể nằm sau authentication, RBAC/ABAC và audit. Nhưng khi một thành viên tạo `orders-export.csv` và gửi link cho đối tác, dữ liệu có thể:
+A `GET /orders/{id}` request may sit behind authentication, RBAC/ABAC, and audits. Yet when a team member generates `orders-export.csv` and sends a link to a partner, data can:
 
-1. Chuyển từ **quyền đọc từng record** sang quyền đọc **cả tập dữ liệu**.
-2. Chuyển từ **trong tenant** sang một người nhận ở tổ chức khác.
-3. Đi từ **backend có masking** sang file tĩnh **không còn policy tại từng field**.
-4. Được lưu tại **object store, CDN, email, chat, máy cá nhân** và những bản copy khác.
-5. Tồn tại **sau khi role, mục đích, consent, nhãn hoặc nội dung thay đổi**.
-6. Chứa **metadata/ẩn nội dung** trong PDF/Office dù màn hình xem trước có vẻ an toàn.
+1. Shift from **per-record read rights** to reading **an entire dataset**.
+2. Cross from **within a tenant** to a recipient in another organization.
+3. Move from a **backend enforcing masking** to a static file **lacking per-field policies**.
+4. Persist in **object stores, CDNs, email, chat, personal devices**, and other copies.
+5. Outlive **changes in roles, purposes, consent, labels, or content**.
+6. Carry **hidden content/metadata** in PDF/Office files despite safe-looking previews.
 
-**Việc người dùng có thể xem một record không mặc nhiên cấp quyền tải, export hàng loạt hoặc chia sẻ record đó cho người khác.** Quyền phải phân biệt **subject, object, action, purpose, destination và lifecycle**.
+**Permission to view a record does not grant permission to download, bulk export, or share that record with others.** Permissions must separate **subject, object, action, purpose, destination, and lifecycle**.
 
-## 3. Bốn hướng giảm chia sẻ: không xuất, xuất tập tối thiểu, tạo bản dẫn xuất, quản lý link
+## 3. Four sharing-reduction paths: no export, minimal set, derivative, link management
 
-Trước khi review cách bảo vệ link, hãy hỏi liệu link/export có thực sự cần.
+Before reviewing link protections, ask whether a link/export is genuinely needed.
 
-| Nhu cầu | Phương án nên cân nhắc trước | Khi nào mới cần file/link? |
-| --- | --- | --- |
-| Xem trạng thái giao hàng | API trả trạng thái cho người được phép. | Khi bên nhận cần bản xác nhận có định dạng và có quyền. |
-| Xem tổng doanh thu | Dashboard/aggregate có kiểm soát. | Khi cần lưu báo cáo tổng hợp theo mục đích. |
-| Đối soát với đơn vị thanh toán | API hoặc tập tối thiểu `invoice_ref`, số tiền, trạng thái. | Khi hợp đồng/quy trình cần file và đã duyệt recipient. |
-| Chia sẻ hợp đồng mẫu | Tạo bản đã loại dữ liệu của khách và metadata nhạy cảm. | Sau review bản đầu ra cùng quyền công bố. |
-| Hỗ trợ xử lý lỗi | Log metadata/ticket ref, synthetic reproduction. | Chỉ khi thực sự cần bằng chứng, dùng kênh bảo vệ và subset. |
-| Giao dữ liệu cho nhà vận chuyển | Projection chỉ có trường cần giao hàng. | Khi là dòng xử lý nghiệp vụ được duyệt, không dùng full order dump. |
+| Need | Option to consider first | When is a file/link needed? |
+|---|---|---|
+| View delivery status | API returning status to authorized party. | When recipient needs a formatted, authorized confirmation copy. |
+| View total revenue | Controlled dashboard/aggregate. | When storing aggregated reports per purpose is required. |
+| Reconcile with payment provider | API or minimal set `invoice_ref`, amount, status. | When contracts/workflows require files and recipient is approved. |
+| Share sample contract | Generate copy stripped of client data and sensitive metadata. | After output review and publication approval. |
+| Troubleshoot bugs | Metadata logs/ticket refs, synthetic reproductions. | Only when evidence is truly required, via protected channels and subsets. |
+| Hand off data to carrier | Projection containing only delivery-needed fields. | Within an approved business flow, never a full order dump. |
 
-**Thứ tự ưu tiên:**
+**Order of priority:**
 
-1. **Không xuất** nếu có thể hoàn thành nhiệm vụ qua truy cập có kiểm soát tại nguồn.
-2. **Giảm row và field** theo đúng mục đích, không export nguyên bảng.
-3. **Tạo derived artifact** đã được kiểm tra, không đưa source asset ra ngoài.
-4. **Giới hạn người nhận/action/time** bằng link hoặc gateway đã được review.
-5. **Theo dõi bản sao, thu hồi và retention** sau khi chia sẻ.
+1. **Do not export** if the task can be completed via controlled access at the source.
+2. **Minimize rows and fields** to exact purpose; never export full tables.
+3. **Create a verified derived artifact** rather than exposing source assets externally.
+4. **Bound recipients/actions/time** via reviewed links or gateways.
+5. **Track copies, revocation, and retention** post-sharing.
 
-Đừng tạo export trước rồi “chọn cột hiển thị” bằng CSS hoặc spreadsheet Hide Column. File tải xuống có thể vẫn chứa mọi field.
+Never generate a full export first and "pick visible columns" using CSS or Excel Hide Column. Downloaded files can still contain every field.
 
-## 4. Data inventory và data map cho một hành động chia sẻ
+## 4. Data inventory and data map for a sharing action
 
-Để review đáng tin, cần biết **dữ liệu nào đi từ đâu đến đâu và biến đổi thế nào**.
+For trustworthy reviews, know **what data travels from where to where and how it transforms**.
 
-| Thuộc tính | Ví dụ minh họa | Vì sao cần? |
-| --- | --- | --- |
-| `source_asset_ref` | `orders_primary` | Xác định nguồn/owner. |
-| `source_content_version` | `record_version=52` | Không áp approval cũ lên nội dung mới. |
-| `source_classification` | `CONFIDENTIAL` | Áp dụng mức review/bảo vệ tương ứng. |
-| `data_categories` | `PERSONAL`, `FINANCIAL` | Kích hoạt rule theo loại dữ liệu. |
-| `purpose` | `PAYMENT_RECONCILIATION` | Quy định điều gì thật sự cần gửi. |
-| `requested_action` | `EXPORT_SUMMARY` | Tách xem, chia sẻ, xuất raw, tải một lần. |
-| `field/row_scope` | Danh sách trường và điều kiện chọn bản ghi. | Chặn export vượt nhu cầu. |
-| `derived_artifact_ref` | `export_18_v2` | Theo dõi đúng file được tạo. |
-| `recipient/destination` | Partner/account/kênh đã duyệt | Ngăn link chuyển sai nơi. |
-| `approval_ref` | `share_review_103` | Chứng minh thẩm quyền và điều kiện. |
-| `link_scope` | `VIEW`, `DOWNLOAD`, một file cụ thể | Định nghĩa quyền thực sự. |
-| `expires_at` | Mốc thời gian được duyệt | Giới hạn thời gian mở link. |
-| `artifact_retention` | Chính sách xóa file đã xuất | Không lưu file lâu hơn nhu cầu. |
-| `lineage/deletion_state` | Bản nguồn, dẫn xuất, bản copy | Đối soát xóa và thu hồi. |
+| Attribute | Illustrative example | Why needed? |
+|---|---|---|
+| `source_asset_ref` | `orders_primary` | Identifies source/owner. |
+| `source_content_version` | `record_version=52` | Prevents applying old approvals to new content. |
+| `source_classification` | `CONFIDENTIAL` | Applies matching review/protection tier. |
+| `data_categories` | `PERSONAL`, `FINANCIAL` | Triggers data-type-specific rules. |
+| `purpose` | `PAYMENT_RECONCILIATION` | Defines what genuinely needs sending. |
+| `requested_action` | `EXPORT_SUMMARY` | Separates view, share, raw export, one-time download. |
+| `field/row_scope` | Field list and record selection rules. | Blocks exports exceeding need. |
+| `derived_artifact_ref` | `export_18_v2` | Tracks exact generated file. |
+| `recipient/destination` | Approved partner/account/channel | Prevents sending links to wrong places. |
+| `approval_ref` | `share_review_103` | Proves authority and conditions. |
+| `link_scope` | `VIEW`, `DOWNLOAD`, one specific file | Defines actual permissions. |
+| `expires_at` | Approved timestamp | Bounds link open window. |
+| `artifact_retention` | Policy for deleting exported files | Avoids retaining files beyond need. |
+| `lineage/deletion_state` | Source, derivative, copies | Reconciles deletion and revocation. |
 
-Nhãn và metadata **không phải nơi lưu bản sao payload**. Ghi tham chiếu, kết quả kiểm tra và bằng chứng tối thiểu; không chép số tài khoản, địa chỉ hoặc token link vào bảng audit.
+Labels and metadata **are not places to store payload copies**. Record references, check results, and minimal evidence; never copy account numbers, addresses, or link tokens into audit tables.
 
-## 5. Mô hình cấp quyền: classification là một đầu vào, không phải kết luận
+## 5. Authorization model: classification is an input, not a conclusion
 
-Một decision cho việc chia sẻ cần xét nhiều chiều.
+A sharing decision must evaluate multiple dimensions.
 
-| Nhóm điều kiện | Câu hỏi reviewer/policy engine phải trả lời |
-| --- | --- |
-| **Subject** | Ai yêu cầu? Người đó có được cấp quyền export/share cụ thể không? |
-| **Object** | Đúng tài sản nào, thuộc tenant nào, nhãn/category và version nào? |
-| **Action** | Xem bản tổng hợp, tạo link, tải CSV, công bố hay chia sẻ cho vendor? |
-| **Purpose** | Mục đích cụ thể đã được đánh giá và còn hiệu lực không? |
-| **Recipient** | Ai nhận, xác thực thế nào, có thể chuyển tiếp hay tải lại không? |
-| **Destination** | Website public, portal đối tác, email, storage, vùng địa lý nào? |
-| **Minimization** | Tập field/row có đáp ứng mục đích mà không dư thừa không? |
-| **Legal/contractual conditions** | Quyền xử lý/chia sẻ và trách nhiệm bên nhận đã được xem xét chưa? |
-| **Lifecycle** | Nội dung có bị hạn chế, xóa, đang chờ review hay đã hết thời hạn không? |
-| **Controls** | Mã hóa truyền/lưu, expiry, audit, revocation, watermark (nếu dùng), cleanup? |
+| Condition group | Questions reviewers/policy engines must answer |
+|---|---|
+| **Subject** | Who is requesting? Do they hold specific export/share permissions? |
+| **Object** | Which exact asset, tenant, label/category, and version? |
+| **Action** | View summary, create link, download CSV, publish, or share with vendor? |
+| **Purpose** | Has the specific purpose been assessed and is it still valid? |
+| **Recipient** | Who receives it, how authenticated, able to forward or re-download? |
+| **Destination** | Public website, partner portal, email, storage, which geographic region? |
+| **Minimization** | Does field/row set satisfy purpose without excess? |
+| **Legal/contractual conditions** | Have processing/sharing rights and recipient duties been reviewed? |
+| **Lifecycle** | Is content restricted, deleted, under review, or expired? |
+| **Controls** | Transit/storage encryption, expiry, audit, revocation, watermark (if used), cleanup? |
 
-Không nên triển khai:
+Never implement:
 
 ```text
 if asset.classification <= caller.clearance:
     allowExportAllColumns()
 ```
 
-Vì phép so nhãn **bỏ qua purpose, tenant, action, recipient và điều kiện chia sẻ**. Một nhân viên đủ quyền xem hợp đồng không nhất thiết được đăng lên Internet hoặc gửi toàn bộ cho nhà cung cấp.
+Because label comparison **ignores purpose, tenant, action, recipient, and sharing conditions**. Staff cleared to view contracts are not automatically allowed to post them online or send full copies to vendors.
 
-## 6. Phân loại các loại link theo cơ chế bảo vệ
+## 6. Classifying link types by protection mechanism
 
-| Loại đường dẫn | Cách hoạt động | Kiểm soát thích hợp |
-| --- | --- | --- |
-| **Public URL** | Ai có URL thường có thể xem, và nội dung có thể được lập chỉ mục/tải lại. | Chỉ dùng cho bản **được duyệt công bố**, kiểm tra bản đầu ra/metadata và quyền sửa. |
-| **Authenticated share page** | Người nhận đăng nhập, server kiểm tra quyền mỗi lần truy cập. | Nên ưu tiên cho tài liệu nhạy cảm cần thu hồi/giới hạn theo danh tính. |
-| **Capability/bearer link** | Ai sở hữu token đủ hợp lệ có thể dùng quyền được biểu diễn bằng token. | Token khó đoán, scope hẹp, ngắn hạn, chống log/leak; thừa nhận rủi ro chuyển tiếp. |
-| **Presigned object URL** | Quyền truy cập một object theo chữ ký/thời hạn của nền tảng lưu trữ. | Giới hạn object, hành động, TTL; không coi hết hạn là xóa file hoặc thu hồi mọi bản copy. |
-| **One-time download link** | Hệ thống dự kiến cho phép một lượt nhận. | Cần semantics rõ với preview bot, redirect, range/resume và race; không chỉ một bộ đếm. |
-| **Shared-folder link** | Một URL dẫn tới nhiều tài liệu, có thể thay đổi theo thời gian. | Rủi ro scope mở rộng; cần policy theo file, version và review khi folder thay đổi. |
-| **Embedded link trong email/ticket** | URL đi qua hệ thống giao tiếp khác. | Người có quyền xem email/ticket hoặc công cụ quét link có thể nhìn thấy URL. |
+| Link type | How it works | Appropriate controls |
+|---|---|---|
+| **Public URL** | Anyone with URL can usually view; content may be indexed/reshared. | Use only for **approved publications**; verify output/metadata and edit rights. |
+| **Authenticated share page** | Recipient logs in; server checks permissions on every access. | Prefer for sensitive docs needing identity-bound revocation/limits. |
+| **Capability/bearer link** | Anyone holding a valid token exercises its represented permissions. | Unguessable token, narrow scope, short TTL, anti-log/leak; acknowledge forwarding risk. |
+| **Presigned object URL** | Storage-signed, time-limited object access. | Scope to object, action, TTL; never treat expiry as file deletion or copy recall. |
+| **One-time download link** | Intended to allow a single download. | Needs clear semantics for preview bots, redirects, range/resume, races; not just a counter. |
+| **Shared-folder link** | One URL pointing to multiple docs changing over time. | Scope-creep risk; enforce per-file/version policy and review on folder changes. |
+| **Embedded link in email/ticket** | URL traverses another messaging system. | Anyone viewing email/ticket or link scanners may see the URL. |
 
-**Bearer link là một credential** trong phạm vi quyền của nó. Không nên truyền nó vào log, analytics, ảnh chụp màn hình hoặc ticket hỗ trợ. Mặc định nên ưu tiên **đường dẫn xác thực với kiểm tra danh tính/authorization tại mỗi lần tải** cho dữ liệu nhạy cảm; bearer link chỉ là lựa chọn có điều kiện.
+**A bearer link is a credential** within its permission scope. Never paste it into logs, analytics, screenshots, or support tickets. Default to **authenticated links with per-download identity/authorization checks** for sensitive data; bearer links are conditional options.
 
-### “Có URL” không phải lúc nào cũng là “được phép xem”
+### "Having a URL" does not always mean "permitted to view"
 
-Với authenticated share page, một URL được forward tới người khác **không cấp quyền** nếu người nhận mới không có authorization. Với capability link, chính URL có thể mang quyền; khi chuyển tiếp có thể trao quyền cho người khác trong thời hạn hiệu lực. Hai cơ chế này khác nhau về mô hình tin cậy; chính sách review phải ghi rõ loại link được chọn.
+With authenticated share pages, forwarding a URL to someone else **grants no access** if the new person lacks authorization. With capability links, the URL itself carries authority; forwarding grants access while valid. These trust models differ; review policies must specify which link type is chosen.
 
-## 7. Checklist review link trước khi cấp
+## 7. Pre-issuance link review checklist
 
-Một review link cần kiểm tra theo thứ tự:
+Review links in order:
 
-1. **Tài sản:** link dẫn tới đúng asset/derived artifact đã được xác minh? Có khóa version không?
-2. **Mức chia sẻ:** thật sự cần link hay chỉ cần API/view có xác thực?
-3. **Người nhận:** một tài khoản, nhóm, đối tác hay “anyone with link”? Trường hợp cuối có được phép không?
-4. **Quyền:** `VIEW`, `DOWNLOAD`, `SHARE_FORWARD`, `EDIT`, `PUBLIC_PUBLISH` khác nhau.
-5. **Nội dung:** bản xuất có field/row/attachment/metadata vượt phạm vi không?
-6. **Mục đích:** đúng task và thời hạn, không dùng lại cho mục đích mới.
-7. **TTL:** thời hạn link có tương xứng với tác vụ không? Có review trigger?
-8. **Revoke:** ai có quyền thu hồi, thao tác có hiệu lực ở gateway/CDN/token nào?
-9. **Destination:** host, storage key, region, tenant, quyền truy cập object có đúng không?
-10. **Audit:** có ghi người tạo, approver khi cần, artifact ID, outcome nhưng không log raw token không?
-11. **Cleanup:** hết hạn link thì file export, preview, cache và bản sao server xử lý thế nào?
-12. **Thông báo:** người nhận hiểu phạm vi dùng/chia sẻ và kênh báo nhầm người nhận không?
+1. **Asset:** does the link point to the exact verified asset/derived artifact? Version-pinned?
+2. **Sharing level:** is a link truly needed, or does an authenticated API/view suffice?
+3. **Recipients:** one account, group, partner, or "anyone with link"? Is the last option permitted?
+4. **Permissions:** `VIEW`, `DOWNLOAD`, `SHARE_FORWARD`, `EDIT`, and `PUBLIC_PUBLISH` differ.
+5. **Content:** does the export hold out-of-scope fields/rows/attachments/metadata?
+6. **Purpose:** matches exact task and duration; not reused for new purposes.
+7. **TTL:** does link lifetime match the task? Are review triggers set?
+8. **Revoke:** who can revoke, and does it take effect at gateway/CDN/tokens?
+9. **Destination:** are host, storage key, region, tenant, and object permissions right?
+10. **Audit:** are creator, approver when needed, artifact ID, and outcome logged without raw tokens?
+11. **Cleanup:** when links expire, how are exports, previews, caches, and server copies handled?
+12. **Notice:** do recipients understand usage/sharing boundaries and misdelivery reporting channels?
 
-**“Link sẽ hết hạn sau 24 giờ” chỉ trả lời câu hỏi số 7**, không thay 11 câu còn lại. Với dữ liệu cần hạn chế cao, expiry ngắn không bù được việc chia sẻ nhầm cho người nhận không có quyền.
+**"The link expires in 24 hours" answers only question 7**, not the other 11. For highly restricted data, short expiry never compensates for sending to an unauthorized recipient.
 
-## 8. Rủi ro URL leakage: nơi token có thể bị lộ
+## 8. URL leakage risks: where tokens can escape
 
-Đặc biệt với signed URL hoặc bearer link, token có thể xuất hiện trong:
+Especially with signed URLs or bearer links, tokens can appear in:
 
-- Trình duyệt: history, clipboard, plugin, đồng bộ profile.
-- **URL query string** được ghi bởi reverse proxy, access log, APM hoặc analytics.
-- Header **Referer** khi trang chứa URL dẫn sang website khác, tùy chính sách trình duyệt/referrer.
-- Hệ thống email, chat, ticket, link preview, malware scanner và chống phishing.
-- Screenshot, video quay màn hình và nhật ký làm việc.
-- Notification, tracing, error message hoặc các dòng debug.
-- Log từ CDN/storage nếu cấu hình ghi nguyên URL.
-- Tài liệu hoặc bảng tính vô tình chứa lại đường dẫn tải.
+- Browsers: history, clipboard, extensions, profile sync.
+- **URL query strings** logged by reverse proxies, access logs, APM, or analytics.
+- **Referer** headers when pages link out to external sites, depending on browser/referrer policies.
+- Email, chat, ticketing, link previews, malware scanners, and anti-phishing tools.
+- Screenshots, screen recordings, and work logs.
+- Notifications, tracing, error messages, or debug lines.
+- CDN/storage logs if configured to log full URLs.
+- Documents or spreadsheets accidentally retaining download links.
 
-Biện pháp nên xem xét:
+Measures to consider:
 
-- Ưu tiên **authenticated portal**; không đưa bearer token vào các URL công khai dài hạn.
-- Dùng **HTTPS**; không gửi link qua kênh không phù hợp với mức nhạy cảm.
-- Cấu hình web/referrer phù hợp, ví dụ chính sách hạn chế truyền referrer và không nhúng resource bên thứ ba trong trang nhạy cảm.
-- **Redact query parameter chứa token** ở CDN, gateway, log và APM; không cần token gốc để audit.
-- Link token được **tạo bằng bộ sinh ngẫu nhiên mật mã**, đủ entropy, không tự ghép từ `user_id + timestamp`.
-- Ràng buộc token với **asset/version/action/recipient/expiry** qua dữ liệu phía server hoặc chữ ký có kiểm chứng, không tin các trường trong request tùy ý.
-- Cơ chế **rotate/revoke** và phản ứng khi nghi rò link.
-- Hạn chế khả năng liệt kê link, rate limit và phát hiện tải hàng loạt; **không dùng bảo vệ bằng URL khó đoán thay cho authorization** nếu chính sách yêu cầu danh tính.
+- Prefer **authenticated portals**; keep bearer tokens out of long-lived public URLs.
+- Use **HTTPS**; avoid sending links over channels mismatched to sensitivity.
+- Configure web/referrer policies appropriately, such as restricting referrer leakage and avoiding third-party embeds on sensitive pages.
+- **Redact token-bearing query parameters** at CDNs, gateways, logs, and APM; raw tokens are unnecessary for audits.
+- Generate link tokens using **cryptographic random generators** with sufficient entropy—never concatenate `user_id + timestamp`.
+- Bind tokens to **asset/version/action/recipient/expiry** via server-side records or verifiable signatures, never trusting arbitrary request fields.
+- Maintain **rotate/revoke** mechanisms and response steps for suspected link leaks.
+- Prevent link enumeration, apply rate limits, and detect bulk downloads; **never substitute unguessable URLs for authorization** when policy requires identity.
 
-Không nên giả định việc đặt token vào **fragment** hoặc cookie tự động giải quyết mọi rủi ro: web app vẫn phải xử lý token, có thể bị lấy bởi script độc hại/XSS hoặc đường lưu khác. Chọn cơ chế theo threat model.
+Do not assume putting tokens in **fragments** or cookies solves all risks: web apps still process tokens, risking theft via malicious scripts/XSS or other storage paths. Choose mechanisms by threat model.
 
-## 9. TTL, thu hồi và xóa: ba khái niệm khác nhau
+## 9. TTL, revocation, and deletion: three distinct concepts
 
-| Khái niệm | Ý nghĩa | Không bảo đảm |
-| --- | --- | --- |
-| **Link expiry** | Link mới không còn hợp lệ sau mốc thời gian. | File đã tải hoặc object server đã bị xóa. |
-| **Revocation** | Chủ sở hữu/policy hủy quyền truy cập link trước khi hết hạn. | Tự thu hồi mọi bản đã xuất sang thiết bị/bên nhận. |
-| **Artifact deletion** | Xóa bản export/derived object tại nơi quản lý. | Những bản copy khác, backup hoặc file đã tải cũng biến mất. |
-| **Authorization revocation** | Người nhận mất quyền đọc/tải, có thể phải vô hiệu hóa session/token. | Một file đã tải trước đó không còn đọc được. |
-| **Retention expiry** | Hết thời hạn giữ file theo purpose/obligation. | Job cleanup đã hoàn thành ở tất cả các bản sao. |
+| Concept | Meaning | Does NOT guarantee |
+|---|---|---|
+| **Link expiry** | New access via link fails past timestamp. | Downloaded files or server objects were deleted. |
+| **Revocation** | Owner/policy cancels link access before expiry. | Recalling copies already exported to devices/recipients. |
+| **Artifact deletion** | Deletes export/derived object from managed store. | Other copies, backups, or downloaded files vanished. |
+| **Authorization revocation** | Recipient loses read/download rights; may disable sessions/tokens. | Earlier downloaded files became unreadable. |
+| **Retention expiry** | File retention period ends per purpose/obligation. | Cleanup jobs finished across all copies. |
 
-Một **presigned URL** được xác minh trực tiếp bởi object storage có thể **không hỗ trợ thu hồi riêng một URL tức thời** trong mọi cấu hình; cơ chế cụ thể tùy nền tảng, key, object version, credential và cache. Nếu cần **revoke per-link có hiệu lực nhanh**, thiết kế tải qua **gateway kiểm tra trạng thái phía server mỗi lần** hoặc mô hình tương đương thay vì chỉ dựa vào URL đã ký với TTL dài.
+A **presigned URL** verified directly by object storage may **not support instant single-URL revocation** in all configs; exact behavior depends on platform, keys, object versions, credentials, and caches. When **fast per-link revocation** is required, serve downloads through **gateways checking server-side state on each request** or equivalent models rather than long-TTL signed URLs alone.
 
-**Không khẳng định đã “thu hồi dữ liệu” chỉ vì bấm Revoke Link.** Báo cáo nên nói rõ **quyền tải mới đã bị chặn ở đâu**, những bản xuất đã gửi/tải nào còn ngoài phạm vi kiểm soát trực tiếp và quy trình thông báo/xử lý bên nhận khi cần.
+**Never claim "data was recalled" merely by clicking Revoke Link.** Reports must clarify **where new downloads were blocked**, which already-sent/downloaded exports remain outside direct control, and recipient notification/remediation workflows where needed.
 
-## 10. One-time link không đơn giản là “lượt tải = 1”
+## 10. One-time links are not simply "download count = 1"
 
-Một link được quảng cáo “chỉ tải một lần” có thể bị dùng bởi:
+A link advertised as "one-time download" can be consumed by:
 
-- Email/chat link preview hoặc bộ quét URL tự động trước khi người nhận mở.
-- Browser gửi `HEAD` trước `GET`.
-- Download manager yêu cầu `Range` để tiếp tục file lớn.
-- Retry do mạng lỗi giữa chừng.
-- Hai client gửi yêu cầu đồng thời.
+- Email/chat link previews or automated URL scanners before the recipient clicks.
+- Browsers sending `HEAD` before `GET`.
+- Download managers sending `Range` requests to resume large files.
+- Retries after mid-transfer network drops.
+- Two concurrent client requests.
 
-Nếu hệ thống **đếm mọi HTTP request như một lần tải**, người nhận hợp lệ có thể bị khóa trước khi nhận file. Nếu chỉ đánh dấu sử dụng sau khi tải xong, nhiều request đồng thời có thể cùng đi qua.
+If a system **counts every HTTP request as one download**, legitimate recipients get locked out before receiving the file. If it marks used only post-completion, concurrent requests slip through simultaneously.
 
-**Thiết kế nên nêu rõ semantics**, chẳng hạn:
+**Designs must define explicit semantics**, such as:
 
-1. Link mở **trang xác thực và xác nhận hành động** trước khi tạo phiên tải.
-2. Server kiểm tra người nhận, asset, version, policy và hạn tại thời điểm bắt đầu.
-3. Đổi token mời sang một **download session** được kiểm soát trong transaction/atomic state transition.
-4. Có quy tắc rõ cho retry/resume/range trên **cùng session**, thời hạn ngắn và scope hẹp.
-5. Không ghi raw token, bảo vệ khỏi reuse ngoài session đã cấp.
-6. Báo cáo **download started/completed/partial** theo khả năng quan sát, không mặc định kết luận bên nhận đã đọc/tiếp nhận đầy đủ.
+1. Link opens an **authentication and confirmation page** before creating a download session.
+2. Server verifies recipient, asset, version, policy, and expiry at start time.
+3. Exchanges invitation token for a controlled **download session** inside an atomic transaction/state transition.
+4. Enforces clear rules for retries/resumes/ranges within **that same session**, short-lived and narrowly scoped.
+5. Never logs raw tokens; prevents reuse outside the issued session.
+6. Reports `download_started`/`completed`/`partial` within observable limits, without assuming recipients fully ingested contents.
 
-Ngay cả one-time link cũng **không ngăn người nhận lưu và chuyển tiếp file đã tải**. Nếu nội dung cần bảo vệ cao, một viewer xác thực có kiểm soát có thể phù hợp hơn; vẫn không thể bảo đảm chống mọi cách chụp/sao chép.
+Even one-time links **cannot prevent recipients from saving and forwarding downloaded files**. For high-protection content, a controlled authenticated viewer may fit better—though still unable to stop all screen captures/copying.
 
-## 11. Export review bắt đầu từ bản dữ liệu tối thiểu
+## 11. Export review begins with the minimal dataset
 
-Trước khi tạo CSV/PDF/XLSX/JSON, reviewer cần xác định:
+Before creating CSV/PDF/XLSX/JSON, reviewers must establish:
 
-| Chiều giảm dữ liệu | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Rows** | Bao nhiêu record, của tenant/đơn vị và khoảng thời gian nào? | Chỉ chứng từ phát sinh trong kỳ đối soát. |
-| **Fields** | Cột nào bên nhận thật sự cần? | `invoice_ref`, `amount_minor`, `currency`, `status`. |
-| **Granularity** | Có thể tổng hợp theo ngày/nhóm thay vì từng người không? | Số đơn và doanh thu tổng theo ngày. |
-| **Format** | Có cần toàn bộ workbook/PDF nguồn hay bản dẫn xuất? | File CSV có schema cố định từ projection. |
-| **Transform** | Cần loại PII, mask, generalize, redact hoặc pseudonymize? | Omit số điện thoại và địa chỉ. |
-| **Recipients** | Một đối tác nào? Có quyền tải và retention được duyệt không? | Partner kế toán đã xác minh. |
-| **Time** | Export một lần hay tự động định kỳ? | Báo cáo mỗi tháng, không full dump tùy ý. |
-| **Version** | Query/schema/source snapshot nào đã được review? | Policy v8, export job 27. |
-| **Destination** | Download portal, managed transfer hay API? | Cổng xác thực của đối tác thay vì public bucket. |
+| Reduction dimension | Question | Example |
+|---|---|---|
+| **Rows** | How many records, which tenant/unit, and which time window? | Only records from the reconciliation period. |
+| **Fields** | Which columns does the recipient genuinely need? | `invoice_ref`, `amount_minor`, `currency`, `status`. |
+| **Granularity** | Can daily/group aggregates replace individuals? | Daily total orders and revenue. |
+| **Format** | Need full source workbook/PDF or derived copy? | Fixed-schema CSV generated from projection. |
+| **Transform** | Omit PII, mask, generalize, redact, or pseudonymize? | Omit phone numbers and addresses. |
+| **Recipients** | Which exact partner? Are download rights and retention approved? | Verified accounting partner. |
+| **Time** | One-time export or scheduled periodic run? | Monthly report, no arbitrary full dumps. |
+| **Version** | Which query/schema/source snapshot was reviewed? | Policy v8, export job 27. |
+| **Destination** | Download portal, managed transfer, or API? | Authenticated partner portal rather than public bucket. |
 
-Thứ tự tốt là **chỉ truy vấn trường/record cần thiết**, không phải `SELECT *` rồi mới cố xóa trường nhạy cảm khi xuất. Mask một phần **không phải giải pháp mặc định** nếu bên nhận không cần trường đó.
+The right order is **querying only needed fields/records**, not `SELECT *` followed by trying to scrub sensitive fields at export. Partial masking **is not a default substitute** if recipients do not need the field at all.
 
-### Ví dụ projection
+### Projection example
 
-Nguồn `orders` có thể chứa `customer_name`, `delivery_phone`, `address`, `payment_ref`, `amount_minor`, `status`. Báo cáo đối soát chỉ cần:
+Source `orders` may hold `customer_name`, `delivery_phone`, `address`, `payment_ref`, `amount_minor`, `status`. Reconciliation reports need only:
 
 ```sql
--- :verified_tenant và khoảng thời gian là context được server xác minh.
--- Quyền EXPORT_RECONCILIATION phải được kiểm tra trước khi query.
+-- :verified_tenant and time range come from server-verified context.
+-- EXPORT_RECONCILIATION permission must be checked before querying.
 SELECT
     invoice_ref,
     amount_minor,
@@ -250,11 +250,11 @@ WHERE tenant_id = :verified_tenant
 ORDER BY occurred_at, invoice_ref;
 ```
 
-Đây là **query minh họa**; chỉ điều kiện `tenant_id` chưa đủ cấp quyền export. Cần kiểm tra **user/recipient/purpose**, giới hạn row count, schema và các yêu cầu nghiệp vụ. Tham số hóa giá trị, không ghép SQL tùy ý từ tên cột người dùng gửi.
+This is an **illustrative query**; `tenant_id` alone does not grant export permission. Check **user/recipient/purpose**, row-count limits, schemas, and business rules. Parameterize values; never interpolate arbitrary user-supplied column names into SQL.
 
-## 12. Kiểm soát export ở nhiều lớp
+## 12. Multi-layer export controls
 
-Một kiến trúc export an toàn cần đặt **PEP** tại cả request và công đoạn phục vụ file.
+A secure export architecture places **PEPs** at both request intake and file delivery.
 
 ```mermaid
 flowchart LR
@@ -275,30 +275,30 @@ flowchart LR
     ART --> CLEAN["Expiry, revoke, delete, reconcile"]
 ```
 
-**Hai thời điểm ra quyết định:**
+**Two decision moments:**
 
-- **Export request time:** người gọi có được tạo job với field/row/recipient và purpose đã xác minh không?
-- **Download/share time:** người nhận có còn quyền với đúng artifact/version, link còn hiệu lực và policy còn cho phép không?
+- **Export request time:** may the caller launch a job with verified fields/rows/recipients and purpose?
+- **Download/share time:** does the recipient still hold rights to that exact artifact/version, is the link valid, and does policy still allow it?
 
-Nếu job chạy hàng giờ, approval/quyền hoặc dữ liệu có thể thay đổi giữa hai thời điểm. Không nên “approve một lần rồi cho tải bất kỳ kết quả nào” mà thiếu kiểm tra **source/content version hoặc snapshot scope**.
+If a job runs for hours, approvals/permissions or data can change between these moments. Never "approve once and let any output download" without checking **source/content versions or snapshot scope**.
 
-### Trường hợp job bất đồng bộ
+### Asynchronous job steps
 
-1. Tiếp nhận request **không gồm raw dataset**.
-2. Kiểm tra identity/tenant, action, purpose, field/row scope, quota và approval nếu có.
-3. Worker chạy với **service identity tối thiểu**, không phải account quản trị có thể SELECT mọi tenant.
-4. Query theo allowlist, có cơ chế đảm bảo tập dữ liệu nhất quán phù hợp.
-5. Kiểm tra schema và nội dung bản xuất, gồm metadata và nguy cơ formula injection.
-6. Ghi output vào **private storage** có quyền, mã hóa và retention đã duyệt.
-7. Chỉ tạo share/download link sau khi artifact đạt điều kiện.
-8. Kiểm tra lại quyền tại download; không phục vụ file nếu đã revoke/expire/stale.
-9. Xóa file tạm, retry artifact và object hết hạn; ghi lineage và trạng thái xác minh.
+1. Accept requests **containing no raw datasets**.
+2. Verify identity/tenant, action, purpose, field/row scope, quotas, and approvals if any.
+3. Run workers under **minimal service identities**, not admin accounts able to `SELECT` every tenant.
+4. Query via allowlists with appropriate dataset consistency mechanisms.
+5. Validate output schema and content, including metadata and formula-injection risks.
+6. Write outputs to **private storage** with approved permissions, encryption, and retention.
+7. Issue share/download links only after artifacts pass checks.
+8. Re-verify permissions at download time; withhold files if revoked/expired/stale.
+9. Clean up temp files, retry artifacts, and expired objects; record lineage and verification status.
 
-**Không cho phép worker ghi thẳng vào public bucket rồi mới định đổi ACL thành private.** Nên tạo private từ đầu.
+**Never let workers write directly to a public bucket intending to flip ACLs to private afterward.** Create private from inception.
 
-## 13. Pseudocode kiểm tra share và export
+## 13. Pseudocode for checking shares and exports
 
-Mẫu dưới đây là **mô hình logic**, không phải code production hoàn chỉnh:
+The sample below is a **logical model**, not complete production code:
 
 ```text
 function requestExport(actor, input):
@@ -336,7 +336,7 @@ function requestExport(actor, input):
     return JOB_ACCEPTED
 ```
 
-Ở download:
+At download time:
 
 ```text
 function downloadExport(request, actor):
@@ -356,11 +356,11 @@ function downloadExport(request, actor):
     return streamThroughControlledGateway(artifact)
 ```
 
-Trong hệ thống thật, cần làm rõ **race condition** giữa revoke và bắt đầu/đang truyền file. Quy tắc có thể là chặn **request mới** ngay, đóng session đang hoạt động nếu kiến trúc cho phép và xác định giới hạn thu hồi với byte đã truyền. Không tuyên bố thu hồi tức thời tuyệt đối khi dữ liệu đã bắt đầu rời server.
+In production, address **race conditions** between revocation and starting/streaming downloads. Rules may block **new requests** immediately, terminate active streams if architecture supports it, and document revocation limits for already-transmitted bytes. Never claim instant absolute recall once bytes have left the server.
 
-## 14. Ví dụ kiến trúc Java/Spring Boot cho download gateway
+## 14. Java/Spring Boot architectural example for a download gateway
 
-Thiết kế ví dụ dưới đây tách **metadata policy** khỏi storage object. Đây là **pseudocode theo phong cách Java**, không phải API Spring Security đã cấu hình hoàn chỉnh:
+This design separates **policy metadata** from storage objects. This is **Java-style pseudocode**, not a fully configured Spring Security API:
 
 ```java
 DownloadResource authorizeDownload(
@@ -397,13 +397,13 @@ DownloadResource authorizeDownload(
 }
 ```
 
-Không được lấy `object_key`, `bucket` hoặc `tenant_id` trực tiếp từ query parameter rồi mở object theo yêu cầu. `shareId` chỉ là khóa tra cứu; muốn bảo vệ link dạng bearer cần xác minh thêm token có đủ entropy và ràng buộc theo chính sách.
+Never take `object_key`, `bucket`, or `tenant_id` directly from query parameters to open objects. `shareId` is solely a lookup key; bearer-style link protection requires verifying sufficient-entropy tokens and policy bindings.
 
-Một số obligation phải được thực hiện **trước khi mở stream**, như recipient authentication, record/field scope, watermark của artifact nếu có và chính sách content-type. Nếu cần **mask nội dung** thì nên thực hiện ngay khi sinh artifact đã kiểm tra; không giả định có thể che raw CSV sau khi đã stream một phần.
+Certain obligations must execute **before opening streams**, such as recipient authentication, record/field scope, artifact watermarking if used, and content-type policies. Required **content masking** should happen when building verified artifacts; never assume raw CSVs can be masked mid-stream easily.
 
-## 15. Schema cho share grant và export artifact
+## 15. Schemas for share grants and export artifacts
 
-Để phân biệt quyền chia sẻ với nội dung file, có thể dùng hai thực thể:
+To separate sharing permissions from file contents, maintain two entities:
 
 ```yaml
 export_artifact:
@@ -437,13 +437,13 @@ share_grant:
   approval_ref: approval_108
   policy_version: 8
   status: ACTIVE
-  expires_at: "Theo thời hạn được phê duyệt"
+  expires_at: "Per approved expiration"
   revoke_on_permission_change: true
 ```
 
-Đây là **mô hình metadata minh họa**, không phải file policy có thể dùng ngay. `expires_at` thực tế cần là mốc thời gian xác định và so theo cùng chuẩn thời gian; lời mô tả trên không đủ cho mã kiểm tra production. **Không đặt raw token/share URL** vào YAML audit hoặc config có quyền đọc rộng.
+This is an **illustrative metadata model**, not ready-to-use policy config. Production `expires_at` must be an exact timestamp compared under a unified clock; prose descriptions cannot drive production checks. **Never put raw tokens/share URLs** in audit YAML or broadly readable configs.
 
-### SQL minh họa trạng thái share grant
+### Illustrative SQL for share-grant states
 
 ```sql
 CREATE TABLE share_grants (
@@ -468,150 +468,150 @@ CREATE INDEX share_grants_lookup_idx
     ON share_grants (tenant_id, artifact_id, status, expires_at);
 ```
 
-Schema trên **chưa có tất cả ràng buộc** của hệ thống thực tế: quyền theo recipient, token hash (nếu dùng bearer), trạng thái artifact, dữ liệu approval version, audit/outbox và uniqueness phải được thiết kế thêm. Không suy `recipient_id IS NULL` nghĩa là public được phép; ngữ nghĩa phải do loại grant/policy xác định.
+This schema **omits some production constraints**: recipient permissions, token hashes (if bearer), artifact statuses, approval version records, audit/outbox tables, and uniqueness constraints must be designed as well. Never infer `recipient_id IS NULL` means public is allowed; semantics must be explicit via grant/policy type.
 
-## 16. Token, chữ ký và ràng buộc với object version
+## 16. Tokens, signatures, and binding to object versions
 
-Nếu tổ chức buộc dùng link capability, cần tối thiểu:
+If capability links are unavoidable, enforce at least:
 
-- Token sinh từ **cryptographic random generator**, không thể đoán/lấy lại từ ID hoặc timestamp.
-- Token được đối chiếu an toàn; ví dụ server lưu **hash/HMAC của token đủ entropy**, không lưu bản rõ trong database/log.
-- Grant map đến **một artifact/version**, một action và phạm vi người nhận (nếu có).
-- Expiry được xác minh tại backend, không dựa vào đồng hồ client.
-- Revoke state được tra tại điểm phục vụ nếu cần thu hồi linh hoạt.
-- Rate limit/throttling và kiểm tra bất thường tải.
-- Storage object không có ACL public ngoài ý muốn; key/path không lấy từ input tự do.
-- HTTPS, audit tối thiểu, xử lý link lộ/rotate.
-- Bản export có checksum hoặc content digest để phát hiện nội dung thay đổi sau approval.
+- Tokens generated by a **cryptographic random generator**, unguessable and underivable from IDs or timestamps.
+- Tokens verified safely; e.g., server stores **a hash/HMAC of high-entropy tokens**, never cleartext in DBs/logs.
+- Grants map to **one artifact/version**, one action, and recipient scope (if any).
+- Expiration verified on the backend, never relying on client clocks.
+- Revocation state checked at serving time if dynamic revocation is needed.
+- Rate limiting/throttling and anomalous-download detection.
+- Storage objects free of unintended public ACLs; keys/paths never taken from arbitrary input.
+- HTTPS, minimal audits, leaked-link handling/rotation.
+- Exports carry checksums or content digests to detect post-approval modification.
 
-**Ví dụ thiết kế:** `shareId` công khai chỉ dùng để định tuyến; một chuỗi bí mật riêng là **bearer credential**. Server dùng token hash để tìm grant và kiểm tra `artifact_id`, `artifact_version`, `status`, `expires_at` và quyền người nhận. Nếu grant được tạo cho **một người cụ thể**, yêu cầu login và kiểm tra đúng danh tính thay vì chỉ token.
+**Design example:** public `shareId` handles routing only; a separate secret string acts as the **bearer credential**. The server hashes the token to locate the grant and checks `artifact_id`, `artifact_version`, `status`, `expires_at`, and recipient rights. If the grant targets **a specific individual**, require login and verify exact identity rather than token alone.
 
-**Không tự chế cơ chế mã hóa/chữ ký** nếu nền tảng đã có primitive đã kiểm chứng. Với presigned URL của object storage, phải xem xét những giới hạn về revocation, caching, response headers và thời hạn của hệ thống thực tế; đừng khẳng định “có chữ ký thì không bị chuyển tiếp”.
+**Never roll custom cryptography/signatures** when verified platform primitives exist. For object-storage presigned URLs, examine actual platform limits on revocation, caching, response headers, and expirations; never claim "it is signed so it cannot be forwarded."
 
-## 17. Đảm bảo review đúng bản file: version, digest và TOCTOU
+## 17. Ensuring the exact reviewed file is served: version, digest, and TOCTOU
 
-Một rủi ro nguy hiểm là **time-of-check to time-of-use (TOCTOU)**:
+A dangerous risk is **time-of-check to time-of-use (TOCTOU)**:
 
-1. Data owner xem `report_v3.pdf` và phê duyệt chia sẻ.
-2. Trước khi link hoạt động, job export ghi đè cùng object key bằng `report_v4.pdf` có thêm PII.
-3. Link cũ trỏ tới key không đổi nhưng thực tế phục vụ bản mới **chưa review**.
+1. Data owner reviews `report_v3.pdf` and approves sharing.
+2. Before the link is used, an export job overwrites the same object key with `report_v4.pdf` containing added PII.
+3. The old link points to the unchanged key yet serves the **unreviewed** new version.
 
-Cách thiết kế an toàn:
+Safe design practices:
 
-- Export artifact là **bản bất biến hoặc versioned** cho từng quyết định.
-- Approval ràng buộc **artifact ID + content version + digest** khi phù hợp.
-- Không sử dụng tên file có thể ghi đè làm bằng chứng định danh duy nhất.
-- Khi source/schema thay đổi, job kiểm tra lại scope và policy trước khi tạo/deliver bản xuất mới.
-- Nếu artifact bị thay đổi hoặc validation không còn phù hợp, chuyển `STALE/REVIEW_REQUIRED`, không tự cấp quyền cho bản mới.
-- Download gateway xác minh **object version thực tế** khớp grant đã duyệt.
-- Quy trình re-export sinh artifact mới với ID/version mới và review tương xứng.
+- Export artifacts are **immutable or versioned** per decision.
+- Approvals bind **artifact ID + content version + digest** when suitable.
+- Never use an overwritable filename as the sole identity proof.
+- When source/schemas change, jobs re-check scope and policy prior to building/delivering new exports.
+- If an artifact changes or validation becomes outdated, transition to `STALE/REVIEW_REQUIRED` rather than auto-authorizing the new version.
+- Download gateways verify the **actual object version** matches the approved grant.
+- Re-exports produce new artifacts with new IDs/versions and matching reviews.
 
-**Checksum không phải thẩm quyền chia sẻ.** Nó giúp nhận ra byte đã thay đổi; việc file có được phép gửi cho người nhận vẫn cần policy và approval.
+**Checksums are not sharing authority.** They detect changed bytes; permitting transmission to recipients still requires policy and approval.
 
-## 18. Review nội dung export: CSV, XLSX, PDF, DOCX, ảnh và archive
+## 18. Reviewing export contents: CSV, XLSX, PDF, DOCX, images, and archives
 
-File export có thể chứa **dữ liệu không hiển thị trên màn hình preview**.
+Exported files can contain **data invisible on preview screens**.
 
-| Định dạng | Nguy cơ phổ biến | Kiểm tra cần thực hiện |
-| --- | --- | --- |
-| **CSV** | Trường vượt allowlist, lỗi escape, cell bắt đầu như công thức. | Schema, row/field scope, encoding, delimiter/quote, **CSV formula injection** khi mở bằng spreadsheet. |
-| **XLSX** | Hidden/very hidden sheet, pivot cache, external links, comments, named range, metadata. | Xuất workbook mới đúng sheet/field, kiểm tra đối tượng ẩn và connection. |
-| **PDF** | Text layer sau vùng che, annotations, form fields, attachment, metadata, OCR. | Redaction thực và kiểm tra bản cuối có thể trích nội dung không được phép hay không. |
-| **DOCX** | Track Changes, comments, hidden text, embedded objects, custom properties. | Tạo bản chia sẻ riêng, loại revision/metadata ngoài phạm vi. |
-| **PPTX** | Notes, hidden slides, biểu đồ có data nhúng, alt text. | Kiểm tra slide/notes/media/metadata. |
-| **Ảnh** | PII trong pixel, EXIF, location và QR code. | Review ảnh, loại metadata không cần, kiểm tra nội dung hiển thị. |
-| **ZIP/archive** | Chứa file bất ngờ, cấu trúc thư mục, filename nhạy cảm, manifest. | Allowlist file, kiểm tra thành viên/metadata, giới hạn kích thước và extraction. |
-| **JSON** | Nested field, null/hidden property, serialized object nguyên vẹn. | DTO schema allowlist, deep inspection và contract tests. |
+| Format | Common hazards | Required checks |
+|---|---|---|
+| **CSV** | Out-of-allowlist fields, escaping bugs, formula-like cell prefixes. | Schema, row/field scope, encoding, delimiters/quotes, **CSV formula injection** when opened in spreadsheets. |
+| **XLSX** | Hidden/very hidden sheets, pivot caches, external links, comments, named ranges, metadata. | Write fresh workbook with exact sheets/fields; inspect hidden objects and connections. |
+| **PDF** | Text layer beneath redaction boxes, annotations, form fields, attachments, metadata, OCR. | True redaction and test final output to confirm disallowed text cannot be extracted. |
+| **DOCX** | Track Changes, comments, hidden text, embedded objects, custom properties. | Build dedicated sharing copy; strip out-of-scope revisions/metadata. |
+| **PPTX** | Speaker notes, hidden slides, embedded chart data, alt text. | Check slides/notes/media/metadata. |
+| **Images** | PII in pixels, EXIF, coordinates, QR codes. | Review image, strip unneeded metadata, inspect visible content. |
+| **ZIP/archives** | Unexpected files, folder trees, sensitive filenames, manifests. | File allowlist, inspect members/metadata, size and extraction limits. |
+| **JSON** | Nested fields, null/hidden properties, full serialized objects. | DTO schema allowlist, deep inspection, and contract tests. |
 
-### CSV formula injection là vấn đề khác với masking
+### CSV formula injection differs from masking
 
-Một giá trị do người dùng kiểm soát bắt đầu bằng `=`, `+`, `-`, `@` (hoặc các chuỗi điều khiển theo ứng dụng spreadsheet) có thể được **diễn giải như công thức** khi mở CSV trong một số công cụ. **Đặt trường trong dấu ngoặc kép theo CSV chưa chắc ngăn thực thi công thức ở ứng dụng nhận.** Exporter cần xử lý theo định dạng và hành vi ứng dụng đích, dùng thư viện phù hợp và **kiểm thử trên các client spreadsheet thực tế**. Không tự khẳng định một mẹo prefix bất kỳ bảo vệ mọi trình đọc.
+User-controlled values starting with `=`, `+`, `-`, `@` (or control characters per spreadsheet apps) can be **interpreted as formulas** when CSVs open in some tools. **Quoting fields per CSV syntax does not guarantee blocking formula execution in receiving apps.** Exporters must handle values per target format and app behavior, using appropriate libraries and **testing on real spreadsheet clients**. Never claim one prefix trick protects every reader.
 
-Việc giảm số field/row **không thay kiểm tra định dạng**; ngược lại, file an toàn về mặt CSV escaping vẫn có thể vi phạm minimization nếu chứa số điện thoại không cần thiết.
+Reducing fields/rows **does not replace format safety checks**; conversely, safe CSV escaping still violates minimization if unneeded phone numbers remain.
 
-### PDF redaction phải là loại bỏ dữ liệu thật
+### PDF redaction must truly remove data
 
-Đặt hình chữ nhật đen đè lên tên khách **không loại văn bản bên dưới** khỏi file. Đối với bản phát hành, cần kiểm tra text layer, OCR, metadata, embedded files, annotation/revision và output cuối. **Giữ nhãn của bản gốc**, phân loại bản dẫn xuất sau kiểm chứng.
+Drawing black rectangles over customer names **leaves underlying text** inside the file. For released versions, inspect text layers, OCR, metadata, embedded files, annotations/revisions, and final outputs. **Keep source labels intact**; classify derived copies post-verification.
 
-## 19. Review người nhận và điều kiện chia sẻ bên ngoài
+## 19. Reviewing recipients and external sharing conditions
 
-Một quyết định “gửi cho đối tác” phải xác định đối tác nào, mục đích nào và **đối tác có thể làm gì với file**.
+A decision to "send to partner" must specify which partner, which purpose, and **what the partner may do with the file**.
 
-Các câu hỏi trọng tâm:
+Key questions:
 
-1. Người nhận là danh tính cá nhân, nhóm hay một tổ chức? Làm sao xác thực đúng?
-2. Có thuộc phạm vi thỏa thuận và điều kiện xử lý/chia sẻ được đánh giá không?
-3. Có cần xử lý ở vùng địa lý/hệ thống đặc biệt không?
-4. Đối tác thật sự cần **raw file**, **projection**, **thống kê tổng hợp** hay API giới hạn trường?
-5. Có cơ chế cập nhật/xóa/thu hồi theo hợp đồng và khả năng kỹ thuật thực tế không?
-6. Dữ liệu có được phép tái chia sẻ sang nhà thầu phụ hoặc hệ thống khác không?
-7. Mức độ bảo vệ của kênh nhận, quyền nội bộ bên nhận và retention đã được thống nhất không?
-8. Có kênh báo nhận nhầm, lộ link hoặc gửi sai dữ liệu không?
+1. Is the recipient an individual identity, group, or organization? How is it authenticated?
+2. Does it fall under evaluated sharing/processing agreements and conditions?
+3. Are specific geographic regions or systems required?
+4. Does the partner truly need a **raw file**, **projection**, **aggregated stats**, or a field-scoped API?
+5. Are update/deletion/revocation mechanisms feasible contractually and technically?
+6. May data be reshared to subcontractors or other systems?
+7. Are receiving-channel protections, partner internal permissions, and retention agreed upon?
+8. Is there a channel to report misdirected sends, leaked links, or wrong data?
 
-**Nhãn Confidential không tự động cấm mọi chia sẻ hợp lệ**, nhưng quyền xem nguồn không tự cấp quyền export sang bất kỳ vendor nào. Một **policy/access exception** có thể cho phép một recipient nhận một dataset tối thiểu mà **không hạ nhãn nguồn thành Public**.
+**A Confidential label does not prohibit all valid sharing**, yet source viewing rights never grant export rights to arbitrary vendors. A **policy/access exception** can let a recipient get a minimal dataset **without downgrading the source label to Public**.
 
-## 20. Review theo rủi ro và phê duyệt thay vì click xác nhận hình thức
+## 20. Risk-based reviews and approvals instead of rubber-stamping
 
-Không phải mọi export phải đi qua cùng số bước duyệt. Có thể tự động chấp thuận **đầu ra đã thiết kế sẵn**, chẳng hạn báo cáo không chứa dữ liệu cá nhân và người nhận trong danh sách đã duyệt. Nhưng hạ mức bảo vệ hoặc export raw số lượng lớn cần mức kiểm soát tương xứng.
+Not every export requires the same approval steps. **Pre-designed outputs**—like personal-data-free reports for approved recipients—can be auto-approved. Yet lowering protections or exporting bulk raw records demands commensurate controls.
 
-| Trường hợp | Gợi ý kiểm soát | Lưu ý |
-| --- | --- | --- |
-| Báo cáo tổng hợp đã duyệt | Rule kiểm tra schema, số liệu và recipient. | Cần kiểm tra nhóm nhỏ/tái nhận diện nếu có. |
-| Download tài liệu của chính khách | Authn/Authz theo record, chính sách tải. | Không cho suy quyền từ ID có thể đoán. |
-| Export đối soát theo contract | Field/row allowlist, recipient registry, audit, TTL. | Không gửi full Orders/Customers. |
-| Share tài liệu Internal sang bên ngoài | Review scope, owner, mục đích và kênh. | Internal không có nghĩa tự được chia sẻ. |
-| Tài liệu có PII/secret | Minimization, redaction, phân loại bản xuất, review theo rủi ro. | Không hạ nhãn chỉ vì scanner trả negative. |
-| Public release | Review **đúng artifact**, quyền công bố và nội dung ẩn. | Công bố có thể khó thu hồi hoàn toàn. |
-| Bulk export hàng nghìn record | Hạn mức, risk review, dry-run, kiểm tra recipient/destination. | Cẩn trọng khi lựa chọn hàng loạt. |
+| Case | Suggested controls | Notes |
+|---|---|---|
+| Approved aggregated report | Rules checking schema, counts, and recipient. | Check small groups/re-identification if applicable. |
+| Customer downloading own doc | Record-scoped authn/authz, download policy. | Never derive permissions from guessable IDs. |
+| Contract reconciliation export | Field/row allowlist, recipient registry, audit, TTL. | Never send full Orders/Customers. |
+| Sharing Internal doc externally | Review scope, owner, purpose, and channel. | Internal never means auto-shareable externally. |
+| Docs with PII/secrets | Minimization, redaction, output labeling, risk review. | Never downgrade labels solely on negative scans. |
+| Public release | Review **exact artifact**, publication rights, hidden content. | Publication can be hard to recall completely. |
+| Bulk export of thousands of rows | Quotas, risk review, dry-runs, recipient/destination checks. | Be cautious with bulk selections. |
 
 ### Separation of duties
 
-- **Requester** nêu nhu cầu và field/row scope.
-- **Data owner** xác nhận dữ liệu, mục đích và độ cần thiết.
-- **Security/Privacy/Compliance reviewer** tham gia theo rủi ro và nghĩa vụ áp dụng.
-- **Approver được ủy quyền** quyết định cho đúng action/recipient/version.
-- **Export service** chỉ thực thi decision hợp lệ.
-- **Auditor/operator** kiểm tra kết quả, expired share, revocation và bản copy.
+- **Requester** states need and field/row scope.
+- **Data owner** confirms data, purpose, and necessity.
+- **Security/Privacy/Compliance reviewer** engages per risk and applicable obligations.
+- **Authorized approver** decides for the exact action/recipient/version.
+- **Export service** executes only valid decisions.
+- **Auditor/operator** checks outcomes, expired shares, revocations, and copies.
 
-Với thay đổi làm **mở rộng quyền chia sẻ dữ liệu nhạy cảm**, người đề xuất không nên tự duyệt nếu policy yêu cầu separation of duties. **Quản trị viên lưu trữ** có khả năng kỹ thuật đọc file cũng không mặc nhiên có thẩm quyền công bố file đó.
+For changes **expanding sensitive data sharing**, requesters should not self-approve where policy requires separation of duties. **Storage admins** able to read files technically do not automatically hold authority to publish them.
 
-## 21. Workflow review link và export hoàn chỉnh
+## 21. Complete link and export review workflow
 
 ```mermaid
 flowchart TD
-    A["Request: cần view/share/export"] --> B["Xác minh requester, purpose, recipient"]
-    B --> C["Kiểm tra asset, label, version, scope và lifecycle"]
-    C --> D{"Có phương án không export/ít dữ liệu hơn?"}
-    D -- "Có" --> E["View/aggregate/projection phù hợp"]
-    D -- "Không" --> F["Phân tầng rủi ro và kiểm tra điều kiện chia sẻ"]
+    A["Request: need view/share/export"] --> B["Verify requester, purpose, recipient"]
+    B --> C["Check asset, label, version, scope, and lifecycle"]
+    C --> D{"Is a non-export/lower-data option available?"}
+    D -- "Yes" --> E["Appropriate view/aggregate/projection"]
+    D -- "No" --> F["Risk-tiering and sharing conditions check"]
     E --> F
     F --> G{"Policy decision"}
-    G -- "DENY" --> H["Từ chối + reason code"]
-    G -- "REQUIRE_REVIEW" --> I["Owner/approver xét bằng chứng, scope, expiry"]
-    I --> J{"Approved đúng phạm vi?"}
-    J -- "Không" --> H
-    J -- "Có" --> K["Sinh derived artifact private có version"]
+    G -- "DENY" --> H["Deny + reason code"]
+    G -- "REQUIRE_REVIEW" --> I["Owner/approver reviews evidence, scope, expiry"]
+    I --> J{"Approved within exact scope?"}
+    J -- "No" --> H
+    J -- "Yes" --> K["Build private versioned derived artifact"]
     G -- "PERMIT_WITH_OBLIGATIONS" --> K
-    K --> L["Validate field/row, metadata, format, content"]
-    L --> M{"Đạt điều kiện xuất?"}
-    M -- "Không" --> H
-    M -- "Có" --> N["Tạo grant/link recipient-scoped"]
-    N --> O["Gateway kiểm tra quyền mỗi lần tải"]
-    O --> P["Audit tối thiểu, monitor, revoke/expire"]
-    P --> Q["Xóa artifact/bản tạm, reconcile lineage"]
+    K --> L["Validate fields/rows, metadata, format, content"]
+    L --> M{"Export checks pass?"}
+    M -- "No" --> H
+    M -- "Yes" --> N["Create recipient-scoped grant/link"]
+    N --> O["Gateway checks permissions on every download"]
+    O --> P["Minimal audit, monitor, revoke/expire"]
+    P --> Q["Delete artifacts/temp copies, reconcile lineage"]
 ```
 
-Điểm cần ghi nhớ là **APPROVED không đồng nghĩa AVAILABLE**. Một export có thể được phê duyệt nhưng job sinh file thất bại, validation không đạt hoặc object storage chưa an toàn. Chỉ mở link sau khi artifact đã đạt kiểm tra và người nhận còn quyền.
+Remember: **APPROVED does not mean AVAILABLE**. An export may be approved yet fail generation, fail validation, or lack secure object storage. Open links only after artifacts pass validation and recipients remain authorized.
 
-## 22. State machine: export job, artifact và share grant không trộn thành một
+## 22. State machines: do not merge export jobs, artifacts, and share grants
 
-Nên quản lý ba trạng thái riêng:
+Manage three separate state lifecycles:
 
-| Đối tượng | Trạng thái minh họa | Mục đích |
-| --- | --- | --- |
-| **Export request/job** | `REQUESTED`, `IN_REVIEW`, `APPROVED`, `GENERATING`, `FAILED`, `COMPLETED`. | Quy trình xét và sinh file. |
-| **Export artifact** | `VALIDATING`, `AVAILABLE_PRIVATE`, `QUARANTINED`, `DELETE_PENDING`, `DELETED_VERIFIED`. | File vật lý/logic có dùng được và còn tồn tại không? |
-| **Share grant** | `PENDING`, `ACTIVE`, `EXPIRED`, `REVOKED`, `STALE`. | Quyền người nhận đối với **đúng artifact/version**. |
+| Object | Illustrative states | Purpose |
+|---|---|---|
+| **Export request/job** | `REQUESTED`, `IN_REVIEW`, `APPROVED`, `GENERATING`, `FAILED`, `COMPLETED`. | Review and file-generation workflow. |
+| **Export artifact** | `VALIDATING`, `AVAILABLE_PRIVATE`, `QUARANTINED`, `DELETE_PENDING`, `DELETED_VERIFIED`. | Is the physical/logical file usable and still present? |
+| **Share grant** | `PENDING`, `ACTIVE`, `EXPIRED`, `REVOKED`, `STALE`. | Recipient permissions for the **exact artifact/version**. |
 
 ```mermaid
 stateDiagram-v2
@@ -627,138 +627,138 @@ stateDiagram-v2
     EXPIRED --> [*]
 ```
 
-Đây là state machine **share grant** minh họa; các chuyển trạng thái phải được kiểm tra ở backend, không chấp nhận `status=ACTIVE` từ payload do client tự ghi. Dù grant đã `EXPIRED`, file export **có thể vẫn đang tồn tại** cho mục đích được phép khác hoặc chưa được dọn; phải đối chiếu retention riêng.
+This illustrates a **share grant** state machine; transitions must be verified server-side, never accepting `status=ACTIVE` from client payloads. Even when a grant is `EXPIRED`, the export file **may still exist** for another permitted purpose or await cleanup; reconcile retention separately.
 
-## 23. Async export, giới hạn khối lượng và tính nhất quán
+## 23. Async exports, volume limits, and consistency
 
-Một export hàng triệu dòng cần kiểm tra nhiều hơn quyền ở nút tải:
+Multi-million-row exports need more checks than download button permissions:
 
-- **Row cap và scope:** người dùng không được chuyển `limit=100` thành `limit=all` nếu chưa có quyền.
-- **Field allowlist:** dùng enum/schema đã duyệt, không ghép trực tiếp SQL từ `fields` client gửi.
-- **Pagination/chunking:** đảm bảo không bỏ sót hoặc trùng record khi dữ liệu đổi giữa các batch; cân nhắc snapshot isolation/cursor ổn định phù hợp.
-- **Time window:** mốc `from/to` và timezone phải được định nghĩa rõ.
-- **Tenant boundary:** filter tenant/ownership phải thực thi ở mỗi query và worker, không chỉ trong giao diện.
-- **Resource quotas:** giới hạn thời gian, số hàng, dung lượng file và số job đồng thời để tránh lạm dụng.
-- **Staleness:** nguồn hoặc policy đổi trong khi đang sinh artifact phải có quy tắc rõ về tiếp tục, hủy hoặc review lại.
-- **Integrity:** kiểm tra số dòng, schema, checksum và lỗi encode.
-- **Retry/idempotency:** một job retry không được tạo hàng loạt file không kiểm soát.
-- **Temporary storage:** file trung gian và chunk phải có phân loại, quyền và cleanup.
+- **Row caps and scope:** users cannot turn `limit=100` into `limit=all` without authorization.
+- **Field allowlists:** use approved enums/schemas; never interpolate SQL directly from client `fields`.
+- **Pagination/chunking:** prevent skipping or duplicating records when data mutates mid-batch; consider snapshot isolation/stable cursors.
+- **Time windows:** `from/to` bounds and timezones must be explicit.
+- **Tenant boundaries:** enforce tenant/ownership filters in every query and worker, not just UI.
+- **Resource quotas:** cap runtime, row counts, file sizes, and concurrent jobs against abuse.
+- **Staleness:** if sources or policies change mid-generation, follow clear rules to continue, abort, or re-review.
+- **Integrity:** verify row counts, schemas, checksums, and encoding errors.
+- **Retries/idempotency:** job retries must not spawn uncontrolled duplicate files.
+- **Temporary storage:** intermediate files and chunks require classification, permissions, and cleanup.
 
-**Đối soát artifact với phạm vi đã phê duyệt**, không chỉ kiểm tra worker trả trạng thái `SUCCESS`. Một file 2 GB có thể sinh thành công nhưng chứa nhiều trường ngoài mục đích.
+**Reconcile artifacts against approved scope**, beyond checking workers returned `SUCCESS`. A 2 GB file can succeed cleanly yet carry out-of-purpose fields.
 
-### Tập dữ liệu nguồn thay đổi khi export
+### Source dataset changes during export
 
-Hai chính sách hợp lệ có thể tồn tại tùy mục đích:
+Two valid policies may exist depending on purpose:
 
-1. **Xuất snapshot tại một mốc:** ghi rõ snapshot/transaction version và kiểm tra tính nhất quán.
-2. **Xuất dữ liệu mới nhất tại download:** cần sinh hoặc đánh giá lại để không cấp link cũ cho nội dung đã thay đổi.
+1. **Point-in-time snapshot export:** record snapshot/transaction version and verify consistency.
+2. **Latest-data-at-download export:** regenerate or re-evaluate so stale links do not serve altered content unreviewed.
 
-Không có lựa chọn nào tự đúng cho mọi mục đích. Bản phục vụ phải có **version và policy scope** được mô tả tường minh cho reviewer lẫn người nhận.
+Neither is universally right. Served copies must have **version and policy scope** explicit to both reviewers and recipients.
 
-## 24. Link preview, bot và hành vi tải ngoài ý muốn
+## 24. Link previews, bots, and unintended download behavior
 
-Khi một link được gửi qua email/chat, hệ thống chống phishing hoặc preview có thể truy cập URL tự động. Hệ quả:
+When a link travels over email/chat, anti-phishing scanners or link previewers may fetch the URL automatically. Consequences:
 
-- Link một lần có thể bị “dùng” trước người nhận.
-- Log có thể ghi truy cập từ bot, gây hiểu nhầm đã download.
-- Dữ liệu trong preview có thể được giữ ở bên thứ ba.
-- Nếu link trực tiếp tải file, bot có thể nhận file ngay khi nhận tin.
-- Metadata như tên file, tiêu đề và thumbnail có thể tiết lộ thông tin dù chưa mở nội dung.
+- One-time links may get "consumed" before the recipient opens them.
+- Logs may record bot hits, falsely suggesting the recipient downloaded.
+- Preview data may be retained by third parties.
+- Direct-download links may deliver the file straight to bots upon message delivery.
+- Metadata like filenames, titles, and thumbnails may leak info even without opening content.
 
-**Biện pháp thiết kế:**
+**Design measures:**
 
-- Với dữ liệu nhạy cảm, link nên mở **landing page xác thực** chứ không truyền bearer credential để tải file ngay qua preview.
-- Dùng **hành động xác nhận rõ** trước khi cấp phiên tải, không coi `HEAD/GET` bất kỳ là chấp thuận của người dùng.
-- Không đặt tên khách, số định danh hoặc nội dung bí mật trong title/path/preview.
-- Tách **link invitation** khỏi **download capability** ngắn hạn được cấp sau khi xác minh.
-- Phân biệt `link_visited`, `download_authorized`, `download_started` và `download_completed` trong audit, với giới hạn quan sát phù hợp.
+- For sensitive data, links should open an **authenticated landing page** rather than handing bearer credentials for instant download on preview.
+- Require **explicit confirmation actions** before issuing download sessions; never treat arbitrary `HEAD/GET` requests as user intent.
+- Keep customer names, ID numbers, or secrets out of titles/paths/previews.
+- Separate **invitation links** from short-lived **download capabilities** issued post-verification.
+- Distinguish `link_visited`, `download_authorized`, `download_started`, and `download_completed` in audits within realistic observability limits.
 
-Không thể kiểm soát mọi hành vi preview ở bên nhận; mục tiêu là **không lộ payload cho truy cập chưa được xác thực/ủy quyền**.
+One cannot control every recipient preview tool; aim to **never expose payloads to unauthenticated/unauthorized fetches**.
 
-## 25. Storage, cache và CDN: nơi link hết hạn vẫn có thể để lại dữ liệu
+## 25. Storage, caches, and CDNs: where expired links can leave data behind
 
-Một file có thể đi qua:
+A file can pass through:
 
 ```mermaid
 flowchart LR
-    SRC[("Nguồn có nhãn")] --> EXP["Export worker"]
+    SRC[("Labeled source")] --> EXP["Export worker"]
     EXP --> OBJ[("Private object storage")]
     OBJ --> GW["Share/download gateway"]
     GW --> REC["Recipient"]
     GW --> CDN[("CDN / reverse proxy cache")]
-    OBJ --> BK[("Backup / object versions")]
+    OBJ --> BK[("Backups / object versions")]
     REC --> COPY[("Recipient-side copy")]
     GW --> AUD[("Minimal audit")]
     OBJ --> DEL["Retention / deletion workflow"]
     DEL --> BK
 ```
 
-Cần xác định rõ **những nhánh thật sự có trong hệ thống**; sơ đồ này chỉ minh họa các điểm có thể tạo bản sao.
+Identify **which branches actually exist in your system**; this diagram only illustrates potential copy points.
 
-### Bảo vệ theo nơi lưu
+### Controls by storage location
 
-| Điểm lưu | Kiểm soát |
-| --- | --- |
-| Object storage | Private từ đầu, IAM tối thiểu, mã hóa, key, ACL/bucket policy và object version. |
-| Download gateway | Authn/Authz, link status, token validation, content version, rate limit và audit. |
-| CDN/reverse proxy | Không cache nội dung nhạy cảm ngoài scope; cấu hình cache header, key, invalidation phù hợp. |
-| Browser/client | Không tuyên bố file đã tải là có thể thu hồi; hướng dẫn xử lý và thời hạn phù hợp. |
-| Temporary files | Dọn file staging/chunk và job retry; không để trong public temp directory. |
-| Object versions | Xử lý version cũ, delete marker, retention lock theo cơ chế sản phẩm. |
-| Backups | Thời hạn giữ, quyền restore và reconciliation sau restore. |
-| Vendor/recipient | Điều kiện dùng tiếp, xóa, tái chia sẻ, thông báo sự cố theo thỏa thuận. |
+| Storage point | Controls |
+|---|---|
+| Object storage | Private by default, least-privilege IAM, encryption, keys, ACL/bucket policies, object versioning. |
+| Download gateway | Authn/Authz, link status, token validation, content version, rate limits, audits. |
+| CDN/reverse proxy | Never cache sensitive content out of scope; set cache headers, keys, invalidation properly. |
+| Browser/client | Never claim downloaded files are recallable; provide appropriate handling guidance and retention terms. |
+| Temporary files | Clean staging/chunk files and retry jobs; keep out of public temp directories. |
+| Object versions | Handle prior versions, delete markers, retention locks per product mechanics. |
+| Backups | Retention periods, restore permissions, post-restore reconciliation. |
+| Vendor/recipient | Onward use, deletion, resharing, incident notification terms per agreement. |
 
-Đối với nội dung nhạy cảm, cân nhắc `Cache-Control: no-store` và chính sách cache tương ứng, nhưng **header HTTP không thể xóa bản đã tải hoặc bảo đảm mọi trung gian tuân thủ**. Nếu cache/CDN đã chứa file, thu hồi cần xử lý cả cơ chế invalidation/purge và xác minh các điểm phục vụ.
+For sensitive content, consider `Cache-Control: no-store` and matching cache policies, yet **HTTP headers cannot delete downloaded copies or guarantee every intermediary obeys**. If caches/CDNs hold files, revocation must cover invalidation/purging and checking serving nodes.
 
-## 26. Tải nhầm và thu hồi: quy trình ứng phó theo thực tế
+## 26. Misdirected downloads and revocation: realistic response workflows
 
-Khi phát hiện link gửi sai người nhận hoặc export sai trường:
+When discovering a link went to the wrong recipient or an export included wrong fields:
 
-1. **Dừng nguồn phát:** revoke grant, đóng endpoint share, ngừng job/export mới.
-2. **Hạn chế truy cập:** cập nhật quyền object/gateway/CDN, khóa download session nếu khả thi.
-3. **Xác định phạm vi:** artifact version, rows/fields, classification, recipients và thời điểm có thể truy cập.
-4. **Kiểm tra đã tải chưa:** dựa trên log/receipt có giới hạn; không khẳng định chắc chắn bên nhận không có file khi thiếu bằng chứng.
-5. **Liên hệ đúng quy trình:** security/privacy/data owner và bên nhận theo trách nhiệm/nghĩa vụ áp dụng.
-6. **Dọn bản điều khiển được:** artifact server, temp, cache, preview, link token, bản sao trong phạm vi quản lý.
-7. **Xử lý bản không kiểm soát trực tiếp:** ghi rõ giới hạn, yêu cầu xử lý từ bên nhận nếu có căn cứ và kênh phù hợp.
-8. **Khắc phục nguyên nhân:** field allowlist, recipient lookup, policy, UI, approval, signed URL, TTL và negative tests.
-9. **Theo dõi tái diễn:** so sánh trạng thái xóa/revoke và báo cáo outcome trung thực.
+1. **Stop emission:** revoke grants, close share endpoints, halt new jobs/exports.
+2. **Restrict access:** update object/gateway/CDN permissions; terminate active download sessions where feasible.
+3. **Scope impact:** artifact version, rows/fields, classification, recipients, and accessibility window.
+4. **Check download history:** within log/receipt limits; never assert the recipient lacks the file without evidence.
+5. **Engage proper channels:** security/privacy/data owners and recipients per applicable duties/responsibilities.
+6. **Clean controllable copies:** server artifacts, temp files, caches, previews, link tokens, and managed copies.
+7. **Address uncontrollable copies:** document limits, request recipient disposition where justified via proper channels.
+8. **Fix root cause:** field allowlists, recipient lookups, policies, UI, approvals, signed URLs, TTLs, and negative tests.
+9. **Track remediation:** reconcile deletion/revocation states and report outcomes honestly.
 
-**Không đưa link nhạy cảm hoặc raw export vào ticket điều tra** chỉ để tiện trao đổi. Sử dụng ID artifact, decision, metadata và kho bằng chứng có quyền.
+**Never paste sensitive links or raw exports into investigation tickets** for convenience. Use artifact IDs, decision IDs, metadata, and authorized evidence vaults.
 
-## 27. Data deletion, retention và xử lý bản xuất tồn lưu
+## 27. Data deletion, retention, and handling leftover exports
 
-Link có thể hết hạn sau vài phút nhưng **file export có thể vẫn tồn tại** hàng tuần hoặc đi vào backup. Do đó phải quản lý retention riêng cho:
+A link may expire in minutes while **the exported file persists** for weeks or enters backups. Govern retention separately for:
 
-- **Source data:** theo mục đích, nghĩa vụ và vòng đời nguồn.
-- **Derived/export artifact:** theo nhu cầu chia sẻ và thời hạn được duyệt.
-- **Share grant/token metadata:** vừa đủ để xác minh, chặn và giải trình.
-- **Audit logs:** metadata tối thiểu theo mục đích kiểm toán/điều tra.
-- **Preview/cache/index:** đồng bộ xóa/thu hồi theo nguồn và artifact.
-- **Object versions/backups:** giữ theo cơ chế và nghĩa vụ thực tế, quản lý restore.
-- **Recipient-side copy:** theo điều kiện tiếp nhận, không thể tự xóa chỉ bằng API nguồn.
+- **Source data:** per source purpose, obligations, and lifecycle.
+- **Derived/export artifacts:** per sharing need and approved duration.
+- **Share grant/token metadata:** only long enough to verify, block, and account.
+- **Audit logs:** minimal metadata per audit/investigation purpose.
+- **Previews/caches/indexes:** sync deletion/revocation with sources and artifacts.
+- **Object versions/backups:** retain per actual mechanisms and duties; govern restores.
+- **Recipient-side copies:** governed by receipt terms; never deletable solely via source APIs.
 
-### Khi người dùng yêu cầu xóa dữ liệu
+### When a user requests data deletion
 
-1. Kiểm tra phạm vi và nghĩa vụ giữ hợp lệ tại nguồn.
-2. Tìm các **export artifact và grant** có lineage liên quan.
-3. Revoke quyền mới phù hợp, xử lý artifact/copy server trong phạm vi.
-4. Cập nhật cache/index, export scheduled, event, preview và nơi nhận có liên quan.
-5. Đối soát bản backup/restore: không phục vụ lại thông tin đã xóa/hạn chế từ snapshot cũ.
-6. Ghi trạng thái **đã xử lý, đang chờ, còn giữ có căn cứ** mà không lưu payload vào audit.
+1. Check scope and valid source retention obligations.
+2. Locate linked **export artifacts and grants** via lineage.
+3. Revoke new access appropriately; process server artifacts/copies within scope.
+4. Update caches/indexes, scheduled exports, events, previews, and relevant destinations.
+5. Reconcile backups/restores: never re-serve deleted/restricted info from old snapshots.
+6. Record statuses (**completed, pending, retained with justification**) without storing payloads in audits.
 
-**Xóa file export không đồng nghĩa xóa source record**, và xóa source không tự xóa mọi file xuất trước đó. Data map phải cho phép tìm cả hai chiều.
+**Deleting an export file does not delete source records**, and deleting sources does not automatically delete earlier exports. Data maps must trace both directions.
 
-## 28. Logging và audit của thao tác share/export
+## 28. Logging and auditing share/export operations
 
-**Nên ghi:**
+**Log:**
 
-- Event type: `SHARE_REQUESTED`, `SHARE_APPROVED`, `EXPORT_CREATED`, `DOWNLOAD_DENIED`, `GRANT_REVOKED`, `CLEANUP_VERIFIED`.
-- Actor/recipient reference ở mức tối thiểu cần thiết.
-- Source/derived asset reference, version, classification hoặc risk tier nếu phù hợp.
-- Policy version, decision ID, purpose code và reason code.
-- Thời điểm, trạng thái và số hàng/field được duyệt (không chứa giá trị).
-- Outcome và lỗi kỹ thuật không mang raw nội dung.
+- Event types: `SHARE_REQUESTED`, `SHARE_APPROVED`, `EXPORT_CREATED`, `DOWNLOAD_DENIED`, `GRANT_REVOKED`, `CLEANUP_VERIFIED`.
+- Minimal necessary actor/recipient references.
+- Source/derived asset reference, version, classification, or risk tier if suitable.
+- Policy version, decision ID, purpose code, and reason code.
+- Timestamp, status, and approved row/field counts (without values).
+- Outcomes and technical errors free of raw content.
 
 ```json
 {
@@ -773,59 +773,59 @@ Link có thể hết hạn sau vài phút nhưng **file export có thể vẫn t
 }
 ```
 
-**Không nên ghi:** nguyên signed URL, bearer token, raw query parameter chứa bí mật, CSV content, file đính kèm, số điện thoại hoặc thông tin thanh toán. Tên file/path cũng có thể chứa PII; dùng opaque asset ID là tốt hơn.
+**Do not log:** full signed URLs, bearer tokens, raw query parameters holding secrets, CSV contents, attachments, phone numbers, or payment details. Filenames/paths can also hold PII; prefer opaque asset IDs.
 
-Audit log cũng có thể chứa dữ liệu liên kết tới người dùng; phải áp **classification, phân quyền, retention và quy trình xóa riêng**. Không tăng dữ liệu thu thập chỉ để chứng minh đã chia sẻ đúng.
+Audit logs can still link back to users; enforce dedicated **classification, permissions, retention, and deletion workflows**. Never increase data collection merely to prove sharing compliance.
 
-## 29. Vận hành theo KPI: không chỉ đếm số link được tạo
+## 29. KPI-driven operations: beyond counting created links
 
-| KPI | Điều cần đo | Tác dụng |
-| --- | --- | --- |
-| **Export volume by category/purpose** | Số lượng và dung lượng export theo loại dữ liệu và mục đích. | Phát hiện copy thừa/bulk export bất thường. |
-| **Field/row minimization compliance** | Tỷ lệ artifact đúng schema và phạm vi đã duyệt. | Kiểm tra minimization thực tế. |
-| **Public-link exposure** | Số grant kiểu anyone-with-link trên dữ liệu không công khai. | Đưa rủi ro tới review và dọn. |
-| **Recipient validation failures** | Số lần recipient không được xác minh/không khớp. | Phát hiện chia sẻ nhầm. |
-| **Expired link still usable** | Link hết hạn nhưng vẫn tải được ở bất kỳ điểm phục vụ nào. | Chỉ tiêu kiểm soát nghiêm trọng. |
-| **Revocation propagation lag** | Từ revoke đến gateway/CDN phản ánh quyền mới. | Đánh giá giới hạn thu hồi. |
-| **Export validation failures** | File có cột thừa, metadata ẩn, format không đạt. | Ngăn phát hành artifact lỗi. |
-| **Stale approval attempts** | Dùng approval cũ cho source/artifact version mới. | Phát hiện TOCTOU và kiểm soát phiên bản. |
-| **Export cleanup verified rate** | Tỷ lệ file hết hạn đã xác minh xóa theo chính sách. | Tránh chỉ đổi trạng thái mà giữ file. |
-| **Shared-copy lineage coverage** | Bao nhiêu file xuất có source, owner, purpose, recipient và TTL. | Tìm bản copy không quản trị. |
-| **Download error/partial rate** | Phát sinh lỗi và tải dở do thiết kế link. | Tránh gây gián đoạn nghiệp vụ không cần. |
-| **External sharing incidents** | Sai người nhận, sai nội dung, link rò hay export vượt scope. | Dẫn tới điều tra và cải tiến policy. |
+| KPI | What to measure | Effect |
+|---|---|---|
+| **Export volume by category/purpose** | Export counts and sizes by data type and purpose. | Detects excess copies/anomalous bulk exports. |
+| **Field/row minimization compliance** | Share of artifacts matching approved schemas and scope. | Verifies actual minimization. |
+| **Public-link exposure** | Anyone-with-link grants on non-public data. | Surfaces risks for review and cleanup. |
+| **Recipient validation failures** | Unverified/mismatched recipient attempts. | Catches misdirected sharing. |
+| **Expired links still usable** | Expired links still downloading from any serving node. | Critical control indicator. |
+| **Revocation propagation lag** | Time from revocation until gateways/CDNs reflect new state. | Assesses revocation limits. |
+| **Export validation failures** | Files with extra columns, hidden metadata, bad formats. | Stops defective artifact release. |
+| **Stale approval attempts** | Using old approvals for newer source/artifact versions. | Detects TOCTOU and version-control gaps. |
+| **Export cleanup verified rate** | Share of expired files verified deleted per policy. | Prevents status-only updates leaving files intact. |
+| **Shared-copy lineage coverage** | Exported files carrying source, owner, purpose, recipient, TTL. | Finds ungoverned copies. |
+| **Download error/partial rate** | Link-design failures and interrupted downloads. | Avoids unnecessary business disruption. |
+| **External sharing incidents** | Wrong recipients, wrong contents, leaked links, over-scoped exports. | Drives investigation and policy improvement. |
 
-Đặt **ngưỡng và SLA theo rủi ro và nhu cầu thực tế**, không gán một thời hạn 24 giờ cho mọi trường hợp. Tỷ lệ tạo link nhanh **không phải thước đo chất lượng** nếu hệ thống phát tán dữ liệu quá mức.
+Set **thresholds and SLAs by risk and real need**, rather than imposing one 24-hour rule everywhere. Fast link-creation throughput **is not a quality metric** if the system overshares data.
 
-## 30. Kiểm thử bảo mật và chức năng link/export
+## 30. Security and functional testing for links/exports
 
-Kiểm thử phải quan sát **HTTP response, payload thực tế, object permissions, cache, log, recipient và lifecycle**, không chỉ kiểm tra giao diện hiển thị “link expired”.
+Tests must observe **HTTP responses, actual payloads, object permissions, caches, logs, recipients, and lifecycles**, not merely a UI displaying "link expired."
 
-| Test case | Điều kiện | Kỳ vọng |
-| --- | --- | --- |
-| **Cross-tenant share** | Tenant A tạo link tới artifact tenant B. | Từ chối ở server, không lộ file/metadata không được phép. |
-| **Forward authenticated link** | Link cho recipient X gửi sang Y. | Y không có quyền nếu policy yêu cầu X. |
-| **Forward bearer link** | Token bị chuyển tiếp. | Hệ thống nhận biết giới hạn mô hình; không tuyên bố identity binding nếu không có. |
-| **Token đoán được** | Thử ID tuần tự, token ngắn. | Token được tạo bằng nguồn mật mã và không suy ra từ ID. |
-| **Expired link** | Sau mốc expiry, thử gateway/CDN. | Không cấp download mới qua các điểm phục vụ có kiểm soát. |
-| **Revoked grant** | Thu hồi trước TTL. | Gateway chặn request mới, cache/URL theo chiến lược thu hồi. |
-| **Wrong artifact version** | File bị thay sau review. | `STALE`, không phục vụ bản mới. |
-| **Share source instead of derivative** | Approval dành cho bản PDF đã redact, URL trỏ file gốc. | Từ chối; version/content identity không khớp. |
-| **Omitted field test** | Export Finance chứa `delivery_phone` giả. | Schema validation fail, không cấp link. |
-| **Hidden content** | XLSX có hidden sheet hoặc PDF text layer. | Review/validation phát hiện nội dung vượt scope. |
-| **CSV formula injection** | Dữ liệu nhập bắt đầu như công thức. | File xuất được xử lý/kiểm tra theo ứng dụng nhận, không thực thi ngoài ý muốn. |
-| **Unauthorized bulk export** | Người chỉ được xem từng record yêu cầu full table. | Deny/review theo policy, không tạo file. |
-| **Row scope escalation** | Client thay `tenant_id` hoặc `limit`. | Server dùng scope đã duyệt, không tin client. |
-| **Job retry** | Worker lỗi và chạy lại. | Không có nhiều public artifact không kiểm soát, idempotent. |
-| **Share link in logs** | Gateway nhận token URL. | Token không xuất hiện trong log/APM/analytics. |
-| **Link preview crawler** | Bot kiểm tra HEAD/GET trước người nhận. | Không cấp raw content trước xác thực; one-time semantics không bị phá bất ngờ. |
-| **CDN cache after revoke** | URL từng được cache. | Không còn phục vụ trái policy hoặc ghi nhận giới hạn nếu không kiểm soát được. |
-| **PDP unavailable** | Policy service timeout. | Không fallback cho tải dữ liệu nhạy cảm. |
-| **Invalid recipient** | Partner/role bị thu hồi quyền. | Không tạo/tải grant mới. |
-| **Object path injection** | Client gửi key hoặc path lạ. | Chỉ truy vấn storage key từ metadata đáng tin. |
-| **Backup restore** | Snapshot chứa export đã bị xóa. | Restore áp lại trạng thái xóa/quyền, không phát link trái policy. |
-| **Cleanup failure** | Job đánh dấu xóa nhưng object còn. | Trạng thái chưa verified, cảnh báo đối soát. |
+| Test case | Condition | Expectation |
+|---|---|---|
+| **Cross-tenant share** | Tenant A creates link to Tenant B artifact. | Denied server-side; leaks no files/metadata. |
+| **Forward authenticated link** | Link for recipient X sent to Y. | Y denied if policy requires X. |
+| **Forward bearer link** | Token forwarded. | System acknowledges model limits; never claims identity binding if absent. |
+| **Guessable token** | Try sequential IDs, short tokens. | Tokens generated cryptographically and uninferable from IDs. |
+| **Expired link** | Past expiry, probe gateway/CDN. | No new downloads served from controlled endpoints. |
+| **Revoked grant** | Revoke prior to TTL. | Gateway blocks new requests; caches/URLs follow revocation strategy. |
+| **Wrong artifact version** | File replaced post-review. | `STALE`; new version withheld. |
+| **Share source instead of derivative** | Approval covers redacted PDF; URL targets source. | Denied; version/content identity mismatch. |
+| **Omitted field test** | Finance export holds synthetic `delivery_phone`. | Schema validation fails; no link issued. |
+| **Hidden content** | XLSX with hidden sheet or PDF text layer. | Review/validation catches out-of-scope content. |
+| **CSV formula injection** | Inputs start like formulas. | Export handled/tested for target app without unintended execution. |
+| **Unauthorized bulk export** | Single-record viewer requests full table. | Denied/routed for review per policy; no file created. |
+| **Row scope escalation** | Client tampers with `tenant_id` or `limit`. | Server uses approved scope, ignores client. |
+| **Job retry** | Worker fails and retries. | Idempotent; no uncontrolled extra public artifacts. |
+| **Share link in logs** | Gateway receives tokenized URL. | Token absent from logs/APM/analytics. |
+| **Link preview crawler** | Bot hits `HEAD`/`GET` before recipient. | No raw content before auth; one-time semantics preserved. |
+| **CDN cache after revoke** | URL previously cached. | No longer served out-of-policy, or limits documented if uncontrollable. |
+| **PDP unavailable** | Policy service times out. | Never falls back to downloading sensitive data. |
+| **Invalid recipient** | Partner/role revoked. | Cannot create/download new grants. |
+| **Object path injection** | Client sends foreign key or path. | Storage keys read exclusively from trusted metadata. |
+| **Backup restore** | Snapshot holds deleted exports. | Restore reapplies deletions/permissions; no out-of-policy links. |
+| **Cleanup failure** | Job marks deleted while object remains. | Status stays unverified; reconciliation alert raised. |
 
-### Bất biến quan trọng
+### Key invariants
 
 ```text
 A. A share grant cannot expand the approved row/field/recipient scope.
@@ -838,122 +838,121 @@ G. Audit, logs and preview do not expose bearer link secrets.
 H. Deletion and policy revocation propagate to controllable derived copies.
 ```
 
-Dùng synthetic marker để test leak; không đưa PII khách thật vào bộ kiểm thử, log hoặc báo cáo lỗi.
+Use synthetic markers to test leaks; keep real customer PII out of test suites, logs, and bug reports.
 
-## 31. Case study: chia sẻ chứng từ đối soát và công bố tài liệu mẫu
+## 31. Case study: sharing reconciliation records and publishing sample templates
 
-**Bối cảnh:** Một nền tảng bán hàng có:
+**Context:** A sales platform operates:
 
-- **Orders DB**: đơn, người nhận, địa chỉ, điện thoại, mã thanh toán, trạng thái.
-- **Invoices DB**: tham chiếu hóa đơn, tổng tiền và trạng thái đối soát.
-- **Contracts**: hợp đồng PDF có thông tin cá nhân và comment nội bộ.
-- **Analytics**: báo cáo tổng hợp từ đơn/hóa đơn.
-- **Export service**: tạo CSV và PDF lưu ở object storage.
-- **Sharing service**: hỗ trợ anyone-with-link, mặc định giữ link 30 ngày, chưa có approval theo field.
-- **Support tickets**: thường đính kèm URL tải và screenshot.
+- **Orders DB:** orders, recipients, addresses, phones, payment codes, statuses.
+- **Invoices DB:** invoice references, totals, reconciliation statuses.
+- **Contracts:** PDF agreements holding personal info and internal comments.
+- **Analytics:** aggregated reports from orders/invoices.
+- **Export service:** builds CSVs and PDFs stored in object storage.
+- **Sharing service:** defaults to anyone-with-link for 30 days, lacking field-level approvals.
+- **Support tickets:** frequently attach download URLs and screenshots.
 
-Một nhóm kinh doanh muốn **gửi toàn bộ Orders CSV** cho đối tác kế toán “để tiện đối soát” và đồng thời **đưa một bản hợp đồng mẫu lên website**. Đội kỹ thuật đề xuất xuất file nguyên bản, tạo presigned URL hiệu lực 30 ngày, gửi qua email và xóa link khi hợp đồng kết thúc.
+A business unit wants to **send the entire Orders CSV** to an accounting partner "for easier reconciliation" and also **publish a sample contract on the website**. Engineering proposes exporting raw files, generating 30-day presigned URLs, emailing them, and deleting links when contracts end.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân biệt nhu cầu **đối soát** với **công bố mẫu hợp đồng**; xác định source và derived artifact.
-2. Đề xuất tập **field/row tối thiểu** cho đối tác kế toán; lý giải vì sao không cần điện thoại, địa chỉ.
-3. Mô tả cách tạo **bản hợp đồng công khai** mà không hạ nhãn file nguồn.
-4. Chọn hình thức **link xác thực/capability/presigned URL**, giải thích trade-off recipient binding, chuyển tiếp và revoke.
-5. Thiết kế metadata **approval, purpose, version, recipient, action, expiry, retention, lineage**.
-6. Nêu các điểm có thể lưu URL/file: email, chat, CDN, object storage, cache, logs, bản tải và backup.
-7. Xác định vì sao **xóa link** không đồng nghĩa **xóa export/bản copy**.
-8. Viết ít nhất **sáu negative tests** cho cross-tenant, stale version, forwarded link, CSV/PDF metadata, revoked link và log token.
-9. Đặt bốn KPI và một quy trình xử lý khi link bị gửi nhầm.
-10. Tình huống mở rộng: khách có yêu cầu xóa dữ liệu hợp lệ sau khi export, hệ thống phải đối soát những bản nào?
+1. Separate **reconciliation** needs from **publishing sample contracts**; identify sources and derived artifacts.
+2. Propose minimal **fields/rows** for the accounting partner; justify excluding phones and addresses.
+3. Describe building a **public contract template** without downgrading source file labels.
+4. Choose between **authenticated links/capability/presigned URLs**, explaining trade-offs in recipient binding, forwarding, and revocation.
+5. Design metadata for **approval, purpose, version, recipient, action, expiry, retention, and lineage**.
+6. List locations storing URLs/files: email, chat, CDN, object storage, caches, logs, downloads, backups.
+7. Explain why **deleting links** does not equal **deleting exports/copies**.
+8. Write at least **six negative tests** covering cross-tenant, stale versions, forwarded links, CSV/PDF metadata, revoked links, and token logging.
+9. Define four KPIs and a response workflow for misdirected links.
+10. Extension scenario: a customer submits a valid data deletion request post-export—which copies must the system reconcile?
 
-### Gợi ý đáp án
+### Suggested solutions
 
-| Hạng mục | Thiết kế phù hợp | Giải thích |
-| --- | --- | --- |
-| **Reconciliation export** | Tập `invoice_ref`, `amount_minor`, `currency`, `payment_status`, khoảng thời gian/tenant đã duyệt. | Không cần full Orders, PII giao nhận hoặc dữ liệu ngoài kỳ. |
-| **Recipient** | Tài khoản đối tác được xác thực ở portal hoặc kênh managed transfer. | Tránh link bearer có thể bị forward khi có thể dùng danh tính. |
-| **Share grant** | Gắn artifact ID/version, `DOWNLOAD`, recipient, mục đích, TTL và trạng thái revoke. | Quyền chia sẻ độc lập với quyền xem nguồn. |
-| **Object** | Private, mã hóa, TTL file riêng, không public ACL. | Hết hạn link không tự xóa file. |
-| **Contract source** | Giữ nhãn theo nội dung gốc. | Bản gốc có dữ liệu riêng cần giữ/quản lý. |
-| **Public contract template** | Tạo bản dẫn xuất, redaction thật, review text/metadata/attachment và quyền công bố. | Chỉ bản được duyệt có thể phát hành. |
-| **Audit** | Ref, decision, outcome, version, không raw token/file. | Giải trình mà không nhân thêm dữ liệu nhạy cảm. |
-| **Deletion** | Quản lý file export, cache, object versions, logs, recipient và restore. | Đảm bảo xử lý đúng phạm vi và ghi giới hạn thực tế. |
+| Item | Appropriate design | Explanation |
+|---|---|---|
+| **Reconciliation export** | `invoice_ref`, `amount_minor`, `currency`, `payment_status`, approved period/tenant. | Excludes full Orders, delivery PII, and out-of-period records. |
+| **Recipient** | Authenticated partner account on portal or managed transfer channel. | Avoids forwardable bearer links where identity is feasible. |
+| **Share grant** | Bound to artifact ID/version, `DOWNLOAD`, recipient, purpose, TTL, revoke state. | Sharing rights independent of source read rights. |
+| **Object** | Private, encrypted, separate file TTL, no public ACLs. | Link expiry does not delete files. |
+| **Contract source** | Preserve label matching original contents. | Originals contain private data requiring retention/governance. |
+| **Public contract template** | Create derived copy, true redaction, verify text/metadata/attachments and publish rights. | Only reviewed copies may be published. |
+| **Audit** | Refs, decisions, outcomes, versions; no raw tokens/files. | Accountability without duplicating sensitive data. |
+| **Deletion** | Govern export files, caches, object versions, logs, recipients, restores. | Ensures scoped handling and documents real limits. |
 
-**Đối với signed URL:** Có thể dùng cho một artifact cụ thể với TTL hợp lý, nhưng nếu yêu cầu thu hồi ngay theo từng người nhận, nên ưu tiên gateway kiểm tra grant; không dựa vào việc đổi UI sang `REVOKED` khi URL đã ký còn được storage chấp nhận.
+**On signed URLs:** Suitable for specific artifacts with sensible TTLs, yet when immediate per-recipient revocation is required, prefer gateways verifying grants; never rely on flipping UI status to `REVOKED` while storage still honors signed URLs.
 
-**Negative tests mẫu:** tenant B không tải file tenant A; recipient khác không tải authenticated grant; artifact version đổi gây stale; PDF đen chữ nhưng text layer còn làm validation fail; XLSX có hidden sheet bị loại; CSV cell dạng công thức được xử lý; token không xuất hiện trong APM; revoke chặn gateway; job cleanup lỗi tạo alert.
+**Sample negative tests:** Tenant B cannot download Tenant A files; another recipient cannot download authenticated grants; artifact version changes mark `STALE`; PDF black-box text layers fail validation; XLSX hidden sheets are rejected; formula-like CSV cells are handled; tokens never appear in APM; revocation blocks gateways; cleanup failures alert.
 
-**Bài học của tình huống:** Chính sách tốt không chỉ làm **URL khó đoán/hết hạn**, mà **giảm dữ liệu được đưa vào file**, xét đúng người nhận và kiểm soát bản sao ở mọi điểm.
+**Case takeaway:** Good policies do more than make **URLs unguessable/expiring**—they **minimize data placed inside files**, verify exact recipients, and govern copies at every point.
 
-## 32. Những anti-pattern thường gặp
+## 32. Common anti-patterns
 
-**“Tôi có quyền xem nên có quyền export toàn bảng.”** Sai; cần quyền hành động, phạm vi và purpose riêng.
+**"I can view it, so I can export the whole table."** False; separate action permissions, scope, and purpose are required.
 
-**“Chỉ người có link mới tải được nên cứ coi là private.”** Nếu link là bearer credential, mọi người có được URL có thể dùng trong phạm vi hiệu lực; rủi ro forward/log vẫn tồn tại.
+**"Only people with the link can download, so it's private."** If bearer credentials, anyone acquiring the URL can access while valid; forwarding/log risks remain.
 
-**“Link hết hạn nghĩa là file đã xóa.”** Hết quyền tải mới khác với xóa object, cache, backup và file bên nhận đã lưu.
+**"Expired link means the file is deleted."** Stopping new downloads differs from deleting objects, caches, backups, and recipient-saved files.
 
-**“Đổi trạng thái REVOKED trong DB là thu hồi presigned URL tức thì.”** Nếu storage xác minh chữ ký trực tiếp mà không tra DB, URL có thể còn hiệu lực theo cơ chế của nền tảng.
+**"Setting `REVOKED` in DB revokes presigned URLs instantly."** If storage validates signatures directly without DB lookups, URLs may stay valid per platform mechanics.
 
-**“File chỉ có vài cột đang hiện trên Excel.”** Sheet ẩn, pivot cache, metadata và cột ẩn vẫn có thể chứa dữ liệu gốc.
+**"The file only shows a few columns in Excel."** Hidden sheets, pivot caches, metadata, and hidden columns can still hold raw data.
 
-**“PDF tô đen đã loại dữ liệu.”** Text layer và file nhúng vẫn có thể trích xuất, cần redaction thật.
+**"Blacked-out PDF removed the data."** Text layers and embedded files remain extractable; true redaction is required.
 
-**“Một time-limited link đủ cho dữ liệu Restricted.”** Độ nhạy cảm cao có thể cần xác thực người nhận, giới hạn scope, approval và kiểm soát nội dung mạnh hơn.
+**"A time-limited link suffices for Restricted data."** High sensitivity may require recipient authentication, narrow scope, approvals, and stronger content controls.
 
-**“Đã approve file v1 thì file v2 dùng cùng link được.”** Nội dung mới chưa được review; cần version binding và review lại.
+**"We approved file v1, so v2 can reuse the same link."** New content is unreviewed; bind versions and re-review.
 
-**“Mã đơn không phải PII vì không có tên.”** Mã có thể liên kết với cá nhân qua dữ liệu khác; phải xét ngữ cảnh.
+**"Order IDs aren't PII because there's no name."** IDs link to individuals through auxiliary data; evaluate context.
 
-**“Chỉ cần mask sau khi tạo export.”** Raw artifact/tạm đã được tạo ở storage hoặc log; nên projection tối thiểu từ query và kiểm tra trước phát hành.
+**"Just mask after generating the export."** Raw artifacts/temp files already entered storage or logs; project minimally at queries and inspect before release.
 
-**“Bỏ cache-control là đủ.”** Cache, CDN, preview, browser và recipient có cách lưu riêng; cần kiến trúc xử lý bản sao và giới hạn thực tế.
+**"Dropping in Cache-Control suffices."** Caches, CDNs, previews, browsers, and recipients store copies differently; design copy handling and real limits.
 
-**“Chỉ xóa các link trong database để tuân retention.”** File export và bản dẫn xuất phải có vòng đời riêng.
+**"Deleting links from the database fulfills retention."** Export files and derivatives need dedicated lifecycles.
 
-**“One-time link luôn là một GET duy nhất.”** Preview bot, HEAD, retry và tải dở có thể phá semantics nếu không thiết kế phiên tải.
+**"One-time links are always a single GET."** Preview bots, `HEAD`, retries, and partial transfers break naive designs without download sessions.
 
-**“Watermark khiến file không thể bị chia sẻ tiếp.”** Watermark có thể hỗ trợ truy vết/nhắc trách nhiệm, không chặn sao chép.
+**"Watermarks prevent files from being reshared."** Watermarks aid traceability/deterrence without blocking copying.
 
-**“Nếu có audit thì nên ghi cả URL và nội dung.”** Audit chứa token/payload sẽ tạo thêm đường rò; ghi metadata tối thiểu.
+**"For audits, log the full URL and contents."** Audits storing tokens/payloads create new leak vectors; log minimal metadata.
 
-## 33. Checklist thực thi review link và export
+## 33. Link and export review implementation checklist
 
-- [ ] Đã xác định **purpose** và xét phương án **không export** trước khi tạo file/link.
-- [ ] Có phân biệt **view, share link, download/export, public publish và vendor transfer**.
-- [ ] Source và derived artifact được định danh, gắn classification/category, tenant, owner, content version và lineage.
-- [ ] Đã kiểm tra quyền **của người yêu cầu lẫn người nhận**, không chỉ quyền xem nguồn.
-- [ ] Quyết định chia sẻ xét subject, object, action, purpose, recipient, destination, lifecycle và nghĩa vụ áp dụng.
-- [ ] Export được giảm **row, field, khoảng thời gian và mức chi tiết**, ưu tiên aggregate/projection.
-- [ ] Không tạo file bằng `SELECT *`/serialize nguyên entity rồi chỉ ẩn cột ở UI.
-- [ ] PDF/Office/CSV/JSON/ảnh/archive được review **nội dung ẩn và metadata** của bản đầu ra.
-- [ ] CSV được kiểm thử nguy cơ **formula injection** ở ứng dụng đích.
-- [ ] Public release chỉ áp cho **artifact đã duyệt** chứ không tự hạ nhãn nguồn.
-- [ ] Có chính sách chọn **authenticated share** hay capability/signed URL dựa trên nguy cơ chuyển tiếp và nhu cầu revoke.
-- [ ] Link có scope hẹp, TTL phù hợp, token khó đoán; không log bearer token/presigned URL.
-- [ ] Nếu cần revoke per-link nhanh, điểm phục vụ kiểm tra **trạng thái hiện hành** thay vì tin mỗi chữ ký lưu trữ.
-- [ ] Grant/approval được ràng buộc **artifact ID/version/digest khi phù hợp**, action và recipient.
-- [ ] Export artifact được lưu **private từ đầu**, có kiểm tra schema/content trước khi cấp link.
-- [ ] API export và download gateway đều là PEP; PDP lỗi/nhãn thiếu/obligation không thực hiện được phải xử lý an toàn.
-- [ ] Có xác thực tenant, object ownership, row-level permission và hạn mức bulk export.
-- [ ] Job async có version/scope, resource quota, retry/idempotency, xử lý dữ liệu tạm và dữ liệu lỗi.
-- [ ] Đã cân nhắc bot preview, HEAD, range/resume và retry khi thiết kế link một lần.
-- [ ] Cache/CDN/storage/object versions có quyền, invalidation và kế hoạch revoke/cleanup.
-- [ ] Link expiry, revocation, artifact deletion và recipient-side copy được báo cáo **tách biệt**.
-- [ ] Có retention và xóa cho source, artifact, cache, logs, backup và bản đã chia sẻ trong phạm vi thực tế.
-- [ ] Restore từ snapshot cũ không tái công bố file hoặc dữ liệu đã phải xóa/hạn chế.
-- [ ] Audit ghi decision, action, ref, outcome; không lưu raw URL/token/file.
-- [ ] Có negative tests cho forwarded/wrong-tenant link, revoked/expired grant, stale artifact, PII/hidden data trong export và token log.
-- [ ] KPI đo mức tối thiểu hóa, quyền người nhận, link còn sử dụng sau revoke và mức hoàn thành cleanup.
-- [ ] Có quy trình phát hiện **gửi nhầm người nhận**, hạn chế truy cập, đánh giá sự cố và xử lý bản copy ngoài hệ thống.
-- [ ] Có review trigger khi schema, label, content, người nhận, purpose, policy, hợp đồng hoặc retention thay đổi.
+- [ ] **Purpose** defined and **no-export** alternatives evaluated prior to creating files/links.
+- [ ] **View, share link, download/export, public publish, and vendor transfer** clearly distinguished.
+- [ ] Sources and derived artifacts identified with classification/category, tenant, owner, content version, and lineage.
+- [ ] Permissions verified for **both requester and recipient**, not just source read rights.
+- [ ] Sharing decisions evaluate subject, object, action, purpose, recipient, destination, lifecycle, and obligations.
+- [ ] Exports minimized across **rows, fields, timeframes, and granularity**, prioritizing aggregates/projections.
+- [ ] Files never built via `SELECT *`/full entity serialization with UI-hidden columns.
+- [ ] PDF/Office/CSV/JSON/images/archives reviewed for **hidden content and metadata** on final outputs.
+- [ ] CSVs tested against **formula injection** in target spreadsheet applications.
+- [ ] Public releases restricted to **approved artifacts** without downgrading source labels.
+- [ ] Policies select **authenticated shares** vs. capability/signed URLs based on forwarding risk and revocation needs.
+- [ ] Links have narrow scope, suitable TTLs, and unguessable tokens; bearer tokens/presigned URLs never logged.
+- [ ] When fast per-link revocation is needed, serving points check **live state** rather than storage signatures alone.
+- [ ] Grants/approvals bound to **artifact ID/version/digest where appropriate**, actions, and recipients.
+- [ ] Export artifacts stored **private from inception**, passing schema/content validation before issuing links.
+- [ ] Export APIs and download gateways act as PEPs; PDP outages, missing labels, or unsupported obligations fail safely.
+- [ ] Tenant isolation, object ownership, row-level permissions, and bulk export quotas enforced.
+- [ ] Async jobs enforce version/scope, resource quotas, retries/idempotency, and temp/error data handling.
+- [ ] Preview bots, `HEAD`, range/resume, and retries addressed in one-time link designs.
+- [ ] Caches/CDNs/storage/object versions have permissions, invalidation, and revocation/cleanup plans.
+- [ ] Link expiry, revocation, artifact deletion, and recipient-side copies reported **separately**.
+- [ ] Retention and deletion cover sources, artifacts, caches, logs, backups, and shared copies within realistic bounds.
+- [ ] Restores from old snapshots never republish deleted/restricted files or data.
+- [ ] Audits record decisions, actions, refs, and outcomes without storing raw URLs/tokens/files.
+- [ ] Negative tests cover forwarded/wrong-tenant links, revoked/expired grants, stale artifacts, PII/hidden export data, and token logs.
+- [ ] KPIs track minimization, recipient permissions, post-revocation link usability, and cleanup completion.
+- [ ] Incident response exists for **wrong-recipient sends**, access containment, impact assessment, and external copy handling.
+- [ ] Review triggers exist when schemas, labels, contents, recipients, purposes, policies, contracts, or retention change.
 
-## 34. Tổng kết
+## 34. Summary
 
-**Review link và export** là một kiểm soát toàn vòng đời của **minimization chia sẻ**. Việc tạo một URL hay file là hành động thay đổi phạm vi dữ liệu có thể được đọc và sao chép; vì thế cần quyết định **có phải chia sẻ không, nội dung nào thực sự cần, ai là người nhận, quyền nào được cấp và trong bao lâu**.
+**Link and export review** is a full-lifecycle control of **sharing minimization**. Creating a URL or file changes the scope of what can be read and copied; systems must therefore determine **whether sharing is needed, what content is genuinely required, who receives it, which rights apply, and for how long**.
 
-Một hệ thống có trách nhiệm sẽ **giảm dữ liệu trước khi xuất**, tạo bản dẫn xuất đúng mục đích, xét quyền của requester lẫn recipient, kiểm tra **nội dung ẩn và version**, bảo vệ token/link, rồi tiếp tục kiểm tra quyền tại điểm tải và quản lý **expire, revoke, retention, deletion, cache, backup và bản sao bên nhận**.
+Responsible systems **minimize data before exporting**, build purpose-fit derived copies, verify permissions of both requesters and recipients, inspect **hidden content and versions**, protect tokens/links, re-verify permissions at download points, and govern **expiration, revocation, retention, deletion, caches, backups, and recipient copies**.
 
-**Mức độ an toàn không được đo bằng số link có password hoặc TTL ngắn**, mà bằng khả năng chứng minh rằng **chỉ dữ liệu cần thiết đến đúng người nhận qua kênh được phê duyệt, không thể dùng link/approval lỗi thời để vượt phạm vi và mọi bản sao kiểm soát được đều có vòng đời rõ ràng**.
-
+**Security is not measured by password-protected links or short TTLs**, but by proving that **only necessary data reaches exact intended recipients via approved channels, stale links/approvals cannot bypass boundaries, and every controllable copy has an explicit lifecycle**.

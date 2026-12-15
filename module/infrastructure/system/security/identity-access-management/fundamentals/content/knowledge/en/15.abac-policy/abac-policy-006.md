@@ -1,29 +1,29 @@
-# Policy condition — Điều kiện trong chính sách ABAC
+# Policy Condition — Conditions in ABAC Policies
 
-## 1. Policy condition trả lời câu hỏi gì?
+## 1. What Question Does a Policy Condition Answer?
 
-Trong kiểm soát truy cập theo thuộc tính, Attribute-Based Access Control hay ABAC, quyết định quyền được hình thành từ thuộc tính của chủ thể, tài nguyên, thao tác và ngữ cảnh môi trường. NIST mô tả ABAC theo các nhóm dữ liệu đó và những chính sách, quy tắc hoặc quan hệ dùng để đánh giá chúng. Nguồn: [NIST SP 800-162 — Guide to ABAC Definition and Considerations](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
+In Attribute-Based Access Control (ABAC), permission decisions are formed from attributes of the subject, resource, action, and environmental context. NIST describes ABAC in terms of these data groups and the policies, rules, or relationships used to evaluate them. Source: [NIST SP 800-162 — Guide to ABAC Definition and Considerations](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-Policy condition là biểu thức điều kiện giúp xác định một rule có thỏa các yêu cầu để đóng góp hiệu lực của nó hay không.
+A policy condition is a conditional expression that determines whether a rule satisfies the requirements to contribute its effect.
 
-Ví dụ, ứng dụng có chính sách tải báo cáo nội bộ:
+For example, an application has a policy for downloading internal reports:
 
-> Cho phép tải báo cáo phòng ban khi người dùng và membership còn hoạt động, người dùng thuộc đúng tenant và phòng ban của báo cáo, báo cáo đã công bố và thời điểm tải nằm trong khoảng được công bố.
+> Allow downloading a department report when the user and membership are active, the user belongs to the report's tenant and department, the report is published, and the download time falls within the publication window.
 
-Trong câu trên:
+In the sentence above:
 
-- Thao tác cần bảo vệ là tải báo cáo.
-- Tài nguyên là báo cáo phòng ban cụ thể.
-- Hiệu lực mong muốn của rule là cho phép.
-- Các yêu cầu về trạng thái, tenant, phòng ban và thời gian tạo thành condition.
+- The operation to protect is downloading a report.
+- The resource is a specific department report.
+- The desired effect of the rule is permit.
+- Requirements on status, tenant, department, and time form the condition.
 
-Một condition có thể viết ngắn nhưng vẫn sai phạm vi, dùng dữ liệu không đáng tin hoặc có ngữ nghĩa khác điều người viết dự định. Vì vậy, cần làm rõ dữ liệu đầu vào, phép toán, cách xử lý lỗi và vị trí condition trong toàn bộ chính sách.
+A condition can be written concisely yet still have the wrong scope, rely on untrusted data, or carry semantics different from what the author intended. Therefore, input data, operators, error handling, and the condition's position in the overall policy must be clarified.
 
-## 2. Phân biệt phạm vi rule, condition, effect và quyết định cuối
+## 2. Distinguishing Rule Scope, Condition, Effect, and Final Decision
 
-### 2.1. Một rule minh họa
+### 2.1. An Illustrative Rule
 
-Cấu trúc dưới đây là pseudocode dạng YAML để diễn đạt ý tưởng, không phải schema chạy trực tiếp của một policy engine:
+The structure below is YAML-like pseudocode to express the idea, not a runnable schema for a specific policy engine:
 
 ```yaml
 ruleId: department-report-download
@@ -43,13 +43,13 @@ condition: |
   AND environment.now < resource.availableUntil
 ```
 
-`target` mô tả nhóm request mà rule hướng tới. `condition` nêu các điều kiện bổ sung. `effect` cho biết rule mang ý định cho phép hay từ chối khi được thỏa mãn.
+`target` describes the group of requests the rule addresses. `condition` specifies additional requirements. `effect` indicates whether the rule intends to permit or deny when satisfied.
 
-Kết quả của rule còn phải được kết hợp với các rule khác theo ngữ nghĩa mà hệ thống lựa chọn. Một condition đúng chưa đủ để kết luận request được phép nếu còn rule cấm hoặc điều kiện bắt buộc khác.
+The rule's outcome must still be combined with other rules under the semantics chosen by the system. A true condition is not enough to conclude the request is allowed if other deny rules or mandatory requirements apply.
 
-### 2.2. Condition sai không tự đảo effect
+### 2.2. A False Condition Does Not Flip the Effect
 
-Xét hai rule:
+Consider two rules:
 
 ```text
 Rule P:
@@ -61,52 +61,52 @@ Rule D:
     condition = documentIsBlocked
 ```
 
-Nếu `documentIsBlocked=false`, Rule D không thỏa điều kiện để cấm. Điều đó không tự tạo ra quyền đọc. Request vẫn cần một nguồn cho phép phù hợp.
+If `documentIsBlocked=false`, Rule D's condition is not satisfied to deny. That does not automatically create read permission. The request still needs an appropriate permitting source.
 
-Tương tự, `sameDepartment=false` không có nghĩa Rule P tự biến thành một rule DENY. Nó chỉ không cung cấp hiệu lực cho phép theo điều kiện đó; quyết định cuối phụ thuộc chính sách tổng thể.
+Similarly, `sameDepartment=false` does not mean Rule P turns into a DENY rule. It merely fails to provide a permit effect under that condition; the final decision depends on the overall policy.
 
-XACML 3.0 phân biệt rõ đánh giá target, condition và rule: khi target khớp, condition true cho ra Effect; condition false cho ra NotApplicable; lỗi condition có thể cho ra Indeterminate. Nguồn: [OASIS XACML 3.0, mục 7.9 và 7.11](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
+XACML 3.0 clearly separates target, condition, and rule evaluation: when the target matches, a true condition yields Effect; a false condition yields NotApplicable; a condition error can yield Indeterminate. Source: [OASIS XACML 3.0, Sections 7.9 and 7.11](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html).
 
-Các tên và kết quả cụ thể trên thuộc XACML. Không mặc định mọi thư viện hoặc ngôn ngữ policy khác đều có cùng bảng đánh giá.
+The exact names and results above belong to XACML. Do not assume every other library or policy language shares the same evaluation table.
 
-### 2.3. Một điều kiện bắt buộc phải được đặt đúng cấu trúc
+### 2.3. A Mandatory Condition Must Be Placed in the Right Structure
 
-Giả sử rule đầu tiên cho phép tải khi cùng tenant và phòng ban. Sau đó một rule mới được thêm:
+Suppose the first rule permits downloading when tenant and department match. Later, a new rule is added:
 
 ```text
-PERMIT nếu subject.role == SUPPORT_ADMIN
+PERMIT if subject.role == SUPPORT_ADMIN
 ```
 
-Nếu cơ chế kết hợp chấp nhận một rule cho phép phù hợp và không có ràng buộc tenant bắt buộc ở nơi khác, rule mới có thể mở rộng quyền vượt điều người viết rule đầu tiên mong muốn.
+If the combining mechanism accepts any matching permit rule and there is no mandatory tenant guardrail elsewhere, the new rule can expand permissions beyond what the author of the first rule intended.
 
-Trong ví dụ bài học, điều kiện cùng tenant là ranh giới bắt buộc. Ngoại lệ về phòng ban không được tự bỏ ranh giới tenant. Cần thể hiện yêu cầu đó trong cấu trúc tổng thể, không chỉ trong một nhánh permit có thể bị nhánh khác thay thế.
+In this lesson's example, the same-tenant condition is a mandatory boundary. Department exceptions must not silently drop the tenant boundary. This requirement must be expressed in the overall structure, not only inside a permit branch that another branch can bypass.
 
-## 3. Xác định hợp đồng thuộc tính trước khi viết biểu thức
+## 3. Defining the Attribute Contract Before Writing Expressions
 
-### 3.1. Tên field chưa chứng minh ý nghĩa hoặc nguồn tin cậy
+### 3.1. Field Names Do Not Prove Meaning or Trusted Sources
 
-Một hợp đồng thuộc tính cho ví dụ:
+An attribute contract for the example:
 
-| Thuộc tính | Kiểu dự kiến | Ý nghĩa và nguồn minh họa |
+| Attribute | Expected type | Illustrative meaning and source |
 | --- | --- | --- |
-| subject.active | Boolean | Trạng thái principal từ nguồn quản lý danh tính được chấp nhận |
-| subject.tenantId | Định danh tenant | Tenant hoạt động đã được xác minh cho request |
-| subject.departmentId | Định danh phòng ban | Phòng ban trong phạm vi tenant từ dữ liệu tổ chức có thẩm quyền |
-| membership.active | Boolean | Membership của đúng chủ thể trong đúng tenant tài nguyên |
-| resource.tenantId | Định danh tenant | Metadata của đúng báo cáo được yêu cầu |
-| resource.departmentId | Định danh phòng ban | Phòng ban được gán cho báo cáo theo workflow quản lý |
-| resource.published | Boolean | Trạng thái công bố đáng tin của báo cáo |
-| resource.availableFrom | Thời điểm | Bắt đầu khoảng được tải |
-| resource.availableUntil | Thời điểm | Kết thúc khoảng được tải, không bao gồm mốc này |
-| environment.now | Thời điểm | Đồng hồ được hệ thống đánh giá kiểm soát |
+| subject.active | Boolean | Principal status from an accepted identity management source |
+| subject.tenantId | Tenant identifier | Active tenant verified for the request |
+| subject.departmentId | Department identifier | Department within tenant scope from authoritative org data |
+| membership.active | Boolean | Membership of the exact subject in the resource's exact tenant |
+| resource.tenantId | Tenant identifier | Metadata of the exact requested report |
+| resource.departmentId | Department identifier | Department assigned to the report per management workflow |
+| resource.published | Boolean | Trustworthy publication state of the report |
+| resource.availableFrom | Timestamp | Start of download window |
+| resource.availableUntil | Timestamp | End of download window, exclusive |
+| environment.now | Timestamp | Clock controlled by the evaluation system |
 
-Các tên field là thiết kế của ví dụ. Trước khi dùng, ứng dụng cần xác định thuộc tính nào bắt buộc, ai được sửa, quy tắc chuẩn hóa và yêu cầu về độ mới.
+The field names are the example's design. Before using them, the application must specify which attributes are required, who may modify them, normalization rules, and freshness requirements.
 
-NIST có tài liệu riêng về việc triển khai thuộc tính trong hệ thống kiểm soát truy cập. Nguồn tham khảo: [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final).
+NIST has a dedicated document on implementing attributes in access control systems. Reference: [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final).
 
-### 3.2. Không lấy thuộc tính tự khai làm bằng chứng
+### 3.2. Do Not Treat Self-Asserted Attributes as Evidence
 
-Request có thể chứa:
+A request might contain:
 
 ```json
 {
@@ -121,23 +121,23 @@ Request có thể chứa:
 }
 ```
 
-Trong ví dụ này, client chỉ được yêu cầu thao tác và cung cấp định danh theo hợp đồng API. Backend không được tin phòng ban, trạng thái hoặc giờ do client tự khai để đánh giá quyền.
+In this example, the client may only request an operation and supply identifiers per the API contract. The backend must not trust client-asserted department, status, or time to evaluate permissions.
 
-Chữ ký token bảo vệ tính toàn vẹn của claim trong phạm vi cơ chế đã xác minh. Nó không tự chứng minh claim còn đủ mới, có đúng tenant hoặc được issuer có thẩm quyền phát hành cho mục đích đang xét.
+Token signatures protect claim integrity within the verified mechanism's scope. They do not prove claims are sufficiently fresh, match the right tenant, or were issued by an authority authorized for the current purpose.
 
-Metadata tài nguyên cũng cần được bảo vệ. Nếu một người không được đọc báo cáo có thể tự đổi nhãn phòng ban của báo cáo sang phòng ban mình, điều kiện so sánh đúng vẫn có thể dẫn đến quyết định không đáp ứng mục tiêu bảo mật.
+Resource metadata must also be protected. If someone not permitted to read a report can change the report's department label to their own department, a properly written comparison can still lead to an outcome failing security goals.
 
-### 3.3. Định danh cần đúng namespace
+### 3.3. Identifiers Need the Right Namespace
 
-Hai tenant có thể cùng đặt tên phòng ban là “Finance”. Nếu policy so sánh tên hiển thị mà không kiểm tra tenant, hai phòng ban khác nhau có thể bị coi là một.
+Two tenants might both name a department "Finance." If a policy compares display names without checking tenant, two different departments could be treated as one.
 
-Trong ví dụ, so sánh tenant là điều kiện riêng, còn phòng ban được biểu diễn bằng ID ổn định trong namespace đã định. Không dùng cách viết hoa hay tên hiển thị như bằng chứng cùng một đơn vị.
+In the example, tenant comparison is a separate condition, and department is represented by a stable ID within a defined namespace. Do not use capitalization or display names as proof of being the same unit.
 
-## 4. Kết hợp điều kiện bằng AND, OR và NOT
+## 4. Combining Conditions with AND, OR, and NOT
 
-### 4.1. AND làm giao các điều kiện
+### 4.1. AND Intersects Conditions
 
-Rule báo cáo yêu cầu đồng thời:
+The report rule simultaneously requires:
 
 ```text
 sameTenant
@@ -147,15 +147,15 @@ AND published
 AND withinAvailabilityWindow
 ```
 
-Một điều kiện không thỏa đủ làm rule permit này không cung cấp quyền. Chẳng hạn, cùng phòng ban không bù được việc membership đã bị thu hồi.
+One unmet condition suffices to stop this permit rule from granting access. For example, matching department does not compensate for a revoked membership.
 
-Không nên hiểu mỗi dòng là một gợi ý độc lập để engine tùy chọn. Trong pseudocode trên, mọi dòng đều là yêu cầu bắt buộc.
+Each line should not be read as an independent hint for the engine to pick optionally. In the pseudocode above, every line is a mandatory requirement.
 
-### 4.2. OR mở thêm một nhánh
+### 4.2. OR Opens an Alternative Branch
 
-Giả sử sản phẩm cho phép một người có trách nhiệm kiểm tra nội bộ xem báo cáo ngoài phòng ban, nhưng vẫn phải cùng tenant và đáp ứng các điều kiện còn lại.
+Suppose the product allows someone with internal audit responsibility to view reports outside their department, while still requiring the same tenant and all remaining conditions.
 
-Một cấu trúc đúng với yêu cầu đó là:
+A structure matching that requirement is:
 
 ```text
 sameTenant
@@ -168,9 +168,9 @@ AND (
 )
 ```
 
-Nhánh audit chỉ thay điều kiện phòng ban. Nó không bỏ kiểm tra tenant, trạng thái thành viên hoặc thời gian.
+The audit branch replaces only the department condition. It does not skip tenant, membership status, or time checks.
 
-So sánh hai biểu thức rút gọn:
+Compare two simplified expressions:
 
 ```text
 A: (sameTenant AND sameDepartment) OR auditResponsibility
@@ -184,157 +184,157 @@ B: sameTenant AND (sameDepartment OR auditResponsibility)
 | false | false | true | true | false |
 | false | true | false | false | false |
 
-Hàng thứ ba thể hiện khác biệt quan trọng về phạm vi. Dùng dấu ngoặc để thể hiện ý định, thay vì yêu cầu người đọc nhớ thứ tự ưu tiên toán tử của ngôn ngữ cụ thể.
+The third row shows the critical scope difference. Use parentheses to express intent, rather than expecting readers to memorize operator precedence in a specific language.
 
-### 4.3. NOT cần phân biệt “không đúng” với “chưa biết”
+### 4.3. NOT Must Distinguish "False" from "Unknown"
 
-Điều kiện sau dễ gây nhầm:
+The following condition is error-prone:
 
 ```text
 NOT subject.suspended
 ```
 
-Nếu thiếu thuộc tính `suspended`, hệ thống thực sự biết chủ thể không bị đình chỉ, hay chỉ không có dữ liệu? Không được tự coi hai tình trạng này giống nhau.
+If the `suspended` attribute is missing, does the system truly know the subject is not suspended, or does it merely lack data? These two situations must not be treated identically.
 
-Với hợp đồng của ví dụ, dùng trạng thái tích cực đã xác minh như `subject.active == true` và từ chối tạo permit khi không có thuộc tính bắt buộc. Điều đó vẫn cần bảo đảm nguồn dữ liệu trạng thái có thẩm quyền.
+Under the example's contract, use a verified positive state like `subject.active == true` and refuse to permit when required attributes are absent. That still requires ensuring the status data source is authoritative.
 
-Không áp dụng một bảng chân trị ba giá trị chung cho mọi engine. Thứ tự đánh giá, short-circuit và cách lan truyền lỗi là một phần của ngữ nghĩa engine cần được xác định.
+Do not apply one generic three-valued truth table to every engine. Evaluation order, short-circuiting, and error propagation are parts of engine semantics that must be verified.
 
-## 5. Kiểu dữ liệu và phép so sánh
+## 5. Data Types and Comparisons
 
-### 5.1. So sánh số không phải so sánh chuỗi
+### 5.1. Numeric Comparison Is Not String Comparison
 
-Một mở rộng policy có thể yêu cầu:
+A policy extension might require:
 
 ```text
 subject.trainingLevel >= resource.requiredTrainingLevel
 ```
 
-Nếu một vế là chuỗi `"10"`, còn vế kia là chuỗi `"2"`, phép so sánh theo thứ tự chuỗi có thể khác so sánh số. Một engine khác có thể báo lỗi kiểu thay vì so sánh.
+If one side is the string `"10"` and the other is `"2"`, string ordering can differ from numeric comparison. Another engine might raise a type error instead of comparing.
 
-Hợp đồng phải quy định kiểu số hoặc một quan hệ thứ bậc có ý nghĩa. Không tự dùng tên nhãn như `"CONFIDENTIAL"` và `"INTERNAL"` để so sánh lớn hơn nhỏ hơn.
+The contract must specify a numeric type or a meaningful ordering relationship. Do not use label names like `"CONFIDENTIAL"` and `"INTERNAL"` for greater-than/less-than comparisons.
 
-Nếu có phân loại tài liệu, hệ thống cần định nghĩa quan hệ mức truy cập, cùng trường hợp không so sánh được. Vị trí enum hoặc thứ tự bảng chữ cái không tự tạo ra chính sách phân loại hợp lệ.
+If document classifications exist, the system must define access-level relationships along with incomparable cases. Enum position or alphabetical order does not automatically create a valid classification policy.
 
-### 5.2. Boolean thật khác chuỗi giống Boolean
+### 5.2. Real Booleans Differ from Boolean-Like Strings
 
 ```json
 { "active": true }
 ```
 
-khác với:
+differs from:
 
 ```json
 { "active": "true" }
 ```
 
-Trong code ứng dụng, ép mọi giá trị không rỗng thành true có thể khiến `"false"` bị hiểu sai. Nên xác minh schema và chỉ chấp nhận dạng Boolean theo hợp đồng.
+In application code, coercing any non-empty value to true can cause `"false"` to be misinterpreted. Validate the schema and accept only Booleans per contract.
 
-Không chữa lỗi kiểu bằng cách mặc định một giá trị mang lại quyền. Nếu dữ liệu là sai định dạng, đó cần là một trạng thái lỗi có thể quan sát và xử lý.
+Do not fix type errors by defaulting to a value that grants permission. If data is malformed, that must be an observable and handled error state.
 
-### 5.3. Equality cần có định danh hợp lệ
+### 5.3. Equality Requires Valid Identifiers
 
-Trong Java:
+In Java:
 
 ```java
 Objects.equals(null, null)
 ```
 
-cho kết quả true. Nếu dùng trực tiếp biểu thức đó làm `sameTenant`, việc cả hai tenant ID đều thiếu có thể bị coi là cùng tenant.
+evaluates to true. If used directly as `sameTenant`, having both tenant IDs missing could be treated as matching tenant.
 
-Với policy ví dụ, các định danh bắt buộc phải có giá trị hợp lệ trước khi so sánh. Một cách triển khai rõ ràng là kiểm tra thiếu hoặc rỗng, sau đó mới thực hiện equality.
+For the example policy, required identifiers must hold valid values before comparison. A clear implementation checks for missing or blank values first, then performs equality.
 
-Không tự chuẩn hóa mọi định danh bằng lowercase hoặc trim nếu hợp đồng của nguồn chưa cho phép. Chuẩn hóa cần nhất quán với hệ thống cấp ID, không phải một phép biến đổi tùy tiện để tăng số lần match.
+Do not blindly lowercase or trim all identifiers unless the source contract permits it. Normalization must match the ID-issuing system, not be an arbitrary transformation to increase matches.
 
-## 6. Điều kiện với thuộc tính nhiều giá trị
+## 6. Conditions with Multi-Valued Attributes
 
-### 6.1. Membership và equality là hai phép toán khác nhau
+### 6.1. Membership and Equality Are Different Operations
 
-Giả sử user tham gia nhiều dự án:
+Suppose a user participates in multiple projects:
 
 ```text
 subject.projectIds = { project-a, project-b }
 resource.projectId = project-b
 ```
 
-Điều kiện cần hỏi là tài nguyên có nằm trong tập project mà user được phép sử dụng hay không:
+The condition to ask is whether the resource belongs to the set of projects the user may access:
 
 ```text
 resource.projectId IN subject.projectIds
 ```
 
-So sánh toàn bộ tập với một chuỗi không có cùng ý nghĩa. Cũng không dùng tìm chuỗi con trên một danh sách ghép bằng dấu phẩy để thay membership theo ID.
+Comparing an entire set to a string does not mean the same thing. Nor should substring matching on a comma-joined list substitute for ID membership.
 
-### 6.2. “Có ít nhất một” và “mọi phần tử” khác nhau
+### 6.2. "At Least One" and "Every Element" Differ
 
-Với tài nguyên cần nhiều chứng nhận:
+For a resource requiring multiple certifications:
 
 ```text
 resource.requiredCertificates = { safety, privacy }
 subject.certificates = { safety }
 ```
 
-Hai yêu cầu có kết quả khác nhau:
+Two requirements yield different results:
 
-- Có ít nhất một chứng nhận được yêu cầu: thỏa trong ví dụ.
-- Có đầy đủ mọi chứng nhận được yêu cầu: không thỏa.
+- Has at least one required certificate: satisfied in the example.
+- Has all required certifications: not satisfied.
 
-Cần chọn phép toán theo nghiệp vụ. Tên như `contains`, `containsAny` hoặc `containsAll` cần được đối chiếu với kiểu dữ liệu và thư viện thực sự dùng.
+Choose the operation matching the business rule. Names like `contains`, `containsAny`, or `containsAll` must be checked against the actual data types and library used.
 
-### 6.3. Tập rỗng không đồng nghĩa dữ liệu bị mất
+### 6.3. An Empty Set Is Not the Same as Lost Data
 
-Trong toán học và nhiều API lập trình, mệnh đề “mọi phần tử của tập rỗng đều thỏa P” có giá trị đúng. Vì vậy:
+In mathematics and many programming APIs, "every element of the empty set satisfies P" evaluates to true. Thus:
 
 ```text
 ALL certificate IN requiredCertificates SATISFIES hasCertificate(certificate)
 ```
 
-có thể đúng khi `requiredCertificates` là tập rỗng.
+can be true when `requiredCertificates` is empty.
 
-Nếu nghiệp vụ yêu cầu ít nhất một chứng nhận bắt buộc, cần thêm điều kiện tập không rỗng. Nếu tập rỗng hợp lệ nghĩa là tài nguyên không đòi chứng nhận, có thể chấp nhận kết quả đó.
+If the business requires at least one mandatory certificate, add a non-empty check. If an empty set validly means the resource requires no certificates, that outcome may be acceptable.
 
-Nhưng nếu không tải được danh sách yêu cầu mà code thay nó bằng `[]`, quyền có thể bị mở rộng ngoài ý định. Phải tách “nguồn trả về một tập rỗng hợp lệ” khỏi “nguồn lỗi hoặc thuộc tính thiếu”.
+However, if loading the required list fails and code substitutes `[]`, permissions could expand unintentionally. Separate "source returned a valid empty set" from "source failed or attribute missing."
 
-## 7. Điều kiện thời gian
+## 7. Time Conditions
 
-### 7.1. Khoảng thời gian cần quy định hai đầu
+### 7.1. Time Intervals Need Both Endpoints Defined
 
-Ví dụ sử dụng khoảng nửa mở:
+The example uses a half-open interval:
 
 ```text
 availableFrom <= now < availableUntil
 ```
 
-Nếu báo cáo được mở từ 08:00 đến 17:00 theo múi giờ đã chọn:
+If a report opens from 08:00 to 17:00 in the chosen time zone:
 
-| Thời điểm | Kết quả của điều kiện thời gian |
+| Timestamp | Time condition result |
 | --- | --- |
-| Ngay trước 08:00 | Không thỏa |
-| Đúng 08:00 | Thỏa |
-| Trong khoảng | Thỏa |
-| Đúng 17:00 | Không thỏa |
+| Immediately before 08:00 | Not satisfied |
+| Exact 08:00 | Satisfied |
+| Within interval | Satisfied |
+| Exact 17:00 | Not satisfied |
 
-Quy ước này giúp xác định chính xác ranh giới. Sản phẩm có thể chọn quy ước khác, nhưng phải thống nhất giữa policy, lưu trữ và kiểm chứng.
+This convention defines exact boundaries. A product may pick another convention, but it must be consistent across policies, storage, and verification.
 
-### 7.2. Thời điểm tuyệt đối và giờ địa phương
+### 7.2. Absolute Instants and Local Wall-Clock Times
 
-Một thời điểm như `2026-11-26T09:00:00+07:00` có offset rõ ràng. Chuỗi `09:00` đơn lẻ không nói ngày hoặc múi giờ.
+A timestamp like `2026-11-26T09:00:00+07:00` has an explicit offset. The standalone string `09:00` specifies neither date nor time zone.
 
-Với mốc công bố cố định, có thể chuyển thành thời điểm tuyệt đối để so sánh. Với lịch lặp như “ngày làm việc từ 08:00 đến 17:00”, cần thêm múi giờ, lịch ngày làm việc và quy tắc qua ngày. Nếu áp dụng ở vùng có thay đổi giờ theo mùa, phải xác định cách xử lý các thời điểm không tồn tại hoặc bị lặp.
+For fixed publication milestones, convert to absolute instants for comparison. For recurring schedules like "business days from 08:00 to 17:00," add time zone, business-day calendar, and day-rollover rules. If applied in regions with seasonal time changes, specify handling for nonexistent or repeated times.
 
-Khoảng qua nửa đêm, chẳng hạn 22:00 đến 06:00, không thể được hiểu đúng bằng `hour >= 22 AND hour < 6`. Cần mô hình hóa lịch hoặc hai phần của khoảng phù hợp với ngày liên quan.
+Overnight ranges, such as 22:00 to 06:00, cannot be expressed correctly as `hour >= 22 AND hour < 6`. Model a schedule or split the interval appropriately against relevant dates.
 
-### 7.3. Đồng hồ và thời điểm đánh giá
+### 7.3. Clocks and Evaluation Time
 
-`environment.now` nên đến từ đồng hồ được bên đánh giá kiểm soát. Nên dùng một thời điểm tham chiếu nhất quán cho một lần đánh giá thay vì gọi đồng hồ rời rạc khiến các điều kiện biên nhìn thấy những thời điểm khác nhau.
+`environment.now` should come from a clock controlled by the evaluating party. Use one consistent reference timestamp per evaluation rather than calling the clock repeatedly so boundary conditions do not observe different times.
 
-Nếu chấp nhận sai lệch đồng hồ, hãy nêu rõ giới hạn và ý nghĩa. Tự cộng thêm thời gian dung sai có thể kéo dài quyền sau hạn kết thúc.
+If clock skew is tolerated, state the bound and meaning explicitly. Blindly adding tolerance time can extend access past the closing deadline.
 
-Một permit tại thời điểm bắt đầu cũng không tự hứa hẹn tác vụ dài sẽ dừng đúng khi hết giờ. Với luồng tải hoặc job dài, cần xác định thời điểm điều kiện phải còn thỏa theo yêu cầu của sản phẩm.
+A permit at start time also does not promise a long-running task stops right when time expires. For downloads or long jobs, specify at which points the condition must continue holding per product requirements.
 
-## 8. Ví dụ Java: phân biệt true, false và không đánh giá được
+## 8. Java Example: Distinguishing True, False, and Indeterminate
 
-Đoạn code sau chỉ đánh giá condition của rule tải báo cáo đã nêu. Caller phải xác định đúng target, gắn dữ liệu với đúng principal và báo cáo, xác minh nguồn cùng độ mới trước khi dùng.
+The code below evaluates only the condition of the stated report-download rule. Callers must identify the right target, bind facts to the right principal and report, and verify sources and freshness before use.
 
 ```java
 import java.time.Instant;
@@ -404,108 +404,108 @@ public final class ReportCondition {
 }
 ```
 
-Code sử dụng record của Java 17. Đây là evaluator nhỏ do ví dụ định nghĩa, không phải implementation của bảng ngữ nghĩa XACML, Cedar hoặc Rego.
+The code uses Java 17 records. This is a small evaluator defined by the example, not an implementation of the semantic tables of XACML, Cedar, or Rego.
 
-### 8.1. Những lựa chọn ngữ nghĩa trong ví dụ
+### 8.1. Semantic Choices in the Example
 
-Evaluator kiểm tra toàn bộ field bắt buộc trước. Do đó, nếu membership là false nhưng department ID bị thiếu, kết quả vẫn là INDETERMINATE do bước xác minh đầu vào của ví dụ.
+The evaluator checks all required fields first. Consequently, if membership is false while department ID is missing, the outcome is still INDETERMINATE due to the example's input validation step.
 
-Một engine có short-circuit hoặc quy tắc lan truyền lỗi khác có thể cho kết quả khác trong trường hợp tổ hợp đó. Không dùng đoạn Java này để suy luận máy móc về engine khác.
+An engine with short-circuiting or different error propagation rules might produce a different result for that combination. Do not use this Java snippet to reason mechanically about other engines.
 
-Khoảng thời gian không hợp lệ, như đầu cuối bằng nhau hoặc đầu sau cuối, được coi là lỗi dữ liệu trong ví dụ. Hệ thống không tự sửa bằng cách đổi chỗ hai mốc.
+Invalid intervals, such as equal endpoints or start after end, are treated as data errors in the example. The system does not auto-fix them by swapping the two timestamps.
 
-### 8.2. Caller cần phân biệt chẩn đoán và enforcement
+### 8.2. Callers Must Separate Diagnostics from Enforcement
 
-Với rule PERMIT của ví dụ:
+For the example's PERMIT rule:
 
 ```text
-Nếu target không thuộc phạm vi:
-    rule này không cung cấp quyền.
+If target is out of scope:
+    this rule provides no permission.
 
-Nếu condition = TRUE:
-    rule này cung cấp một kết quả permit để tiếp tục kết hợp.
+If condition = TRUE:
+    this rule provides one permit result for further combining.
 
-Nếu condition = FALSE:
-    rule này không cung cấp permit.
+If condition = FALSE:
+    this rule provides no permit.
 
-Nếu condition = INDETERMINATE:
-    không dùng rule này làm bằng chứng đủ để cấp quyền;
-    xử lý lỗi theo hợp đồng của hệ thống.
+If condition = INDETERMINATE:
+    do not use this rule as sufficient evidence to grant permission;
+    handle the error per the system contract.
 ```
 
-Quyết định cuối còn phải thỏa các ràng buộc bắt buộc và cách kết hợp của ứng dụng. Không viết `return condition != FALSE`, vì cách đó có thể biến INDETERMINATE thành allow.
+The final decision must still satisfy mandatory constraints and the application's combining method. Do not write `return condition != FALSE`, as that can turn INDETERMINATE into allow.
 
-Bên ngoài có thể cùng từ chối thao tác trong hai trường hợp false và thiếu dữ liệu, nhưng log nội bộ nên phân biệt nguyên nhân. Thiếu quyền đã được đánh giá khác với việc nguồn thuộc tính tạm thời không hoạt động.
+Externally, operations may be denied in both false and missing-data cases, but internal logs should distinguish the causes. Evaluated lack of permission differs from an attribute source being temporarily down.
 
-## 9. Không chuyển ngữ nghĩa giữa các engine một cách máy móc
+## 9. Do Not Mechanically Transfer Semantics Across Engines
 
 ### 9.1. XACML
 
-XACML có mô hình target, condition, effect và các kết quả rule như Permit, Deny, NotApplicable, Indeterminate. Kết quả được kết hợp bằng thuật toán phù hợp của policy hoặc policy set.
+XACML has a model of target, condition, effect, and rule outcomes such as Permit, Deny, NotApplicable, and Indeterminate. Outcomes are combined using the appropriate policy or policy set combining algorithm.
 
-Vì vậy, đọc một condition riêng lẻ chưa đủ để suy ra quyết định cuối. Cần biết cả target, effect và cơ chế kết hợp đang dùng.
+Therefore, reading a single condition alone is insufficient to deduce the final decision. One must know the target, effect, and combining mechanism in use.
 
 ### 9.2. Cedar
 
-Cedar dùng `when` và `unless` cho điều kiện bổ sung. Để policy được thỏa, mọi `when` phải true và mọi `unless` phải false. Nguồn: [Cedar — Basic Policy Construction](https://docs.cedarpolicy.com/policies/syntax-policy.html).
+Cedar uses `when` and `unless` for additional conditions. For a policy to be satisfied, all `when` clauses must be true and all `unless` clauses must be false. Source: [Cedar — Basic Policy Construction](https://docs.cedarpolicy.com/policies/syntax-policy.html).
 
-Cedar có ngữ nghĩa skip-on-error: policy bị lỗi đánh giá không đóng góp vào quyết định, và lỗi được ghi trong diagnostics. Một forbid bị lỗi không tự trở thành một forbid đã thỏa; một permit khác vẫn có thể quyết định allow theo thuật toán của Cedar. Nguồn: [Cedar — How Authorization Works](https://docs.cedarpolicy.com/auth/authorization.html).
+Cedar has skip-on-error semantics: a policy hitting an evaluation error does not contribute to the decision, and the error is recorded in diagnostics. An erroring forbid does not become a satisfied forbid; another permit can still decide allow under Cedar's algorithm. Source: [Cedar — How Authorization Works](https://docs.cedarpolicy.com/auth/authorization.html).
 
-Vì vậy, không khẳng định “cứ có bất kỳ lỗi condition nào là toàn bộ request tự bị engine từ chối”. Nếu thuộc tính là ràng buộc bắt buộc của sản phẩm, cần validation và cách tích hợp bảo đảm ràng buộc đó, cùng hành vi diagnostics được định nghĩa.
+Hence, do not assert "any condition error automatically makes the engine deny the whole request." If an attribute is a mandatory product constraint, validation and integration must enforce that constraint alongside defined diagnostic behavior.
 
-### 9.3. Rego trong OPA
+### 9.3. Rego in OPA
 
-Rego có giá trị undefined cho trường hợp một document hoặc biểu thức không được xác định. Việc tham chiếu giá trị undefined trong so sánh không giống phép so sánh Boolean thông thường; `default` có thể cung cấp giá trị mặc định cho một document quyết định khi các rule tương ứng đều undefined. Nguồn: [OPA — Policy Language](https://www.openpolicyagent.org/docs/policy-language).
+Rego has an undefined value when a document or expression is not defined. Referencing an undefined value in comparisons behaves differently from regular Boolean comparisons; `default` can supply a fallback value for a decision document when corresponding rules are all undefined. Source: [OPA — Policy Language](https://www.openpolicyagent.org/docs/policy-language).
 
-Không coi undefined là false trong mọi biểu thức, rồi tự suy ra rằng phủ định của nó chắc chắn là true theo cách một ngôn ngữ khác xử lý null. Cần đọc đúng ngữ nghĩa toán tử và contract của đầu ra quyết định.
+Do not treat undefined as false in every expression and conclude its negation is definitely true the way another language handles null. Read the exact operator semantics and decision output contract.
 
-Các phần trên nhằm chỉ ra khác biệt cần lưu ý. Chúng không cung cấp cùng một bộ policy có thể sao chép nguyên cú pháp qua ba engine.
+The sections above highlight differences to note. They do not imply one policy can be copied verbatim in syntax across all three engines.
 
-## 10. Điều kiện đúng vẫn cần dữ liệu và điểm thực thi đúng
+## 10. Right Conditions Still Need Right Data and Enforcement Points
 
-### 10.1. Dữ liệu cũ có thể làm condition đúng trên thực tế đã thay đổi
+### 10.1. Stale Data Can Make an Accurate Condition Reflect Outdated Reality
 
-Giả sử Lan thuộc phòng ban Finance lúc 09:00. Đến 10:00, Lan chuyển sang Operations. Một token hoặc cache vẫn chứa Finance có thể khiến `sameDepartment` tiếp tục true khi tải báo cáo Finance.
+Suppose Lan belongs to Finance at 09:00. At 10:00, Lan moves to Operations. A token or cache still holding Finance can keep `sameDepartment` true when downloading Finance reports.
 
-Phép equality không sai; dữ liệu đầu vào không phản ánh thay đổi theo yêu cầu hiệu lực.
+The equality operator is not broken; the input data fails to reflect changes within validity requirements.
 
-Hệ thống cần xác định nguồn chuẩn của thuộc tính, độ mới tối đa được chấp nhận và cơ chế xử lý khi không đáp ứng được. OWASP phân biệt các cách lấy dữ liệu lúc đánh giá, đồng bộ bản sao và nhúng dữ liệu, cùng giới hạn độ trễ của chúng. Nguồn: [Authorization Policy and Data Distribution](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Policy_And_Data_Distribution_Cheat_Sheet.html).
+The system must define authoritative attribute sources, maximum accepted freshness, and handling when requirements are unmet. OWASP distinguishes fetching data at evaluation time, syncing replicas, and embedding data, along with their latency bounds. Source: [Authorization Policy and Data Distribution](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Policy_And_Data_Distribution_Cheat_Sheet.html).
 
-Không chỉ cache permit theo user và report mà quên action, tenant, policy revision hoặc những điều kiện thời gian có liên quan. Một permit dùng lúc 16:59 không được tái sử dụng vượt mốc 17:00 nếu chính sách yêu cầu quyền chấm dứt ở mốc đó.
+Do not cache permits only by user and report while forgetting action, tenant, policy revision, or relevant time conditions. A permit used at 16:59 must not be reused past 17:00 if the policy requires access to end at that boundary.
 
-### 10.2. Quyết định phải được áp dụng trước tác động
+### 10.2. Decisions Must Be Applied Before Side Effects
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu tải đúng báo cáo"] --> B["Xác định principal và thu thập thuộc tính đáng tin"]
-    B --> C["Kiểm tra schema, nguồn và độ mới"]
-    C --> D["Xác định rule áp dụng và đánh giá condition"]
-    D --> E["Kết hợp kết quả theo policy"]
-    E --> F{"Có bằng chứng cho phép đủ điều kiện?"}
-    F -->|Không| G["Dừng và ghi reason code phù hợp"]
-    F -->|Có| H["Thực thi giới hạn dữ liệu và điều kiện bổ sung"]
-    H --> I["Cấp dữ liệu hoặc tạo tác động"]
+    A["Receive request to download exact report"] --> B["Identify principal and collect trusted attributes"]
+    B --> C["Verify schema, source, and freshness"]
+    C --> D["Determine applicable rules and evaluate conditions"]
+    D --> E["Combine outcomes per policy"]
+    E --> F{"Valid permitting evidence?"}
+    F -->|No| G["Stop and log appropriate reason code"]
+    F -->|Yes| H["Enforce data limits and additional conditions"]
+    H --> I["Provide data or produce side effect"]
 ```
 
-Một Policy Decision Point đánh giá quyền; điểm thực thi ở ứng dụng phải dùng kết quả đó để chặn hoặc cho thao tác đi tiếp. Không gửi file cho client rồi mới kiểm tra condition.
+A Policy Decision Point evaluates permissions; the enforcement point in the application must use that decision to block or allow execution. Do not send the file to the client and check the condition afterward.
 
-Nếu quyết định yêu cầu chỉ trả bản đã che dữ liệu hoặc ghi một bằng chứng bắt buộc trước khi phát hành, điểm thực thi phải xử lý được yêu cầu đó. Không bỏ qua phần việc bắt buộc rồi coi chữ permit là đủ.
+If the decision requires returning only masked data or writing mandatory audit evidence before release, the enforcement point must handle that requirement. Do not skip mandatory work while treating the word permit as sufficient.
 
-### 10.3. Thay đổi giữa kiểm tra và sử dụng
+### 10.3. Changes Between Check and Use
 
-Sau khi báo cáo được đánh giá là published, một giao dịch khác có thể thu hồi công bố. Khoảng cách giữa đánh giá và phát hành file cần được xem xét theo yêu cầu nhất quán.
+After a report is evaluated as published, another transaction may unpublish it. The window between evaluation and file release must be handled per consistency requirements.
 
-Có thể cần version, kiểm tra lại tại điểm phát hành hoặc cơ chế thu hồi theo kiến trúc. Một transaction ở database không tự làm snapshot thuộc tính từ IdP hoặc policy service khác luôn mới.
+Versions, re-checks at release time, or revocation mechanisms may be needed depending on architecture. A database transaction does not automatically make an attribute snapshot from an IdP or another policy service always fresh.
 
-Tương tự, một liên kết tải đã cấp có thể còn hiệu lực theo điều kiện của hệ thống lưu trữ. Thay đổi thuộc tính trong ứng dụng không tự sửa mọi bằng chứng quyền đã được cấp trước.
+Similarly, an already-issued download link may remain valid under the storage system's rules. Changing attributes in the application does not automatically revoke every previously issued access artifact.
 
-## 11. Đưa condition vào truy vấn và batch
+## 11. Bringing Conditions into Queries and Batches
 
-### 11.1. Không bỏ ràng buộc bắt buộc khi dịch sang truy vấn
+### 11.1. Do Not Drop Mandatory Constraints When Translating to Queries
 
-Giả sử policy cho phép tải báo cáo cùng tenant, cùng phòng ban và trong khoảng công bố. Khi xây danh sách báo cáo được thấy, bộ lọc cần bảo toàn các điều kiện tương ứng.
+Suppose a policy permits downloading reports in the same tenant, same department, and within the publication window. When building a list of visible reports, filters must preserve the corresponding conditions.
 
 ```text
 tenantRestriction
@@ -513,25 +513,25 @@ AND policyRestriction
 AND applicationSearchCriteria
 ```
 
-Không thay bằng OR giữa tenant restriction và nhánh policy cho phép. Một bộ lọc policy “luôn đúng” cũng không tự loại các điều kiện cách ly tenant khác mà ứng dụng cần giữ.
+Do not use OR between the tenant restriction and a permitting policy branch. An "always true" policy filter also must not remove other tenant-isolation predicates the application must keep.
 
-Đặc biệt, SQL có ngữ nghĩa NULL riêng. Một phép dịch từ policy sang SQL cần bảo toàn ý nghĩa của missing, kiểu dữ liệu và membership; không suy rằng cùng tên toán tử là kết quả luôn giống nhau.
+In particular, SQL has specific NULL semantics. Translating policy to SQL must preserve the meaning of missing values, data types, and membership; do not assume identical operator names always yield identical results.
 
-OWASP hướng dẫn giữ nguyên ngữ nghĩa bộ lọc, kết hợp các predicate phù hợp và không âm thầm bỏ phần không dịch được. Nguồn: [Authorization Decisions and Output Handling](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Decisions_And_Output_Handling_Cheat_Sheet.html).
+OWASP guides preserving filter semantics, combining predicates appropriately, and never silently dropping untranslatable parts. Source: [Authorization Decisions and Output Handling](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Decisions_And_Output_Handling_Cheat_Sheet.html).
 
-### 11.2. Một batch không có chung mọi thuộc tính tài nguyên
+### 11.2. A Batch Does Not Share Every Resource Attribute
 
-Nếu request tải ba báo cáo thuộc ba phòng ban, điều kiện `sameDepartment` phải được áp dụng theo tài nguyên tương ứng. Không lấy metadata báo cáo đầu tiên để đại diện cho cả batch.
+If a request downloads three reports from three departments, the `sameDepartment` condition must apply per corresponding resource. Do not take the first report's metadata as representative of the entire batch.
 
-API cần quy định hành vi khi một phần batch không được phép: từ chối toàn bộ hoặc trả kết quả từng mục theo hợp đồng an toàn về dữ liệu. Cách chọn không thay thế việc kiểm tra quyền đúng trên từng phần tử.
+The API must specify behavior when part of a batch is unauthorized: reject the whole batch or return per-item results under a data-safe contract. Either choice does not replace proper per-item authorization checks.
 
-Danh sách, count, export và đường tải trực tiếp phải có ngữ nghĩa nhất quán theo loại thao tác của chúng. Cho phép nhìn thấy một báo cáo trong danh sách không tự cấp mọi hành động lên báo cáo đó.
+Lists, counts, exports, and direct download paths must maintain consistent semantics for their operation types. Being allowed to see a report in a list does not automatically grant every action on that report.
 
-## 12. Viết condition sao cho có thể kiểm chứng và bảo trì
+## 12. Writing Testable and Maintainable Conditions
 
-### 12.1. Đặt tên cho ý định
+### 12.1. Name the Intent
 
-Thay vì một biểu thức rất dài, có thể dùng các predicate có tên rõ:
+Instead of one very long expression, clearly named predicates can be used:
 
 ```text
 sameTenant
@@ -541,13 +541,13 @@ publishedReport
 withinAvailabilityWindow
 ```
 
-Mỗi predicate cần có hợp đồng dữ liệu và cách xử lý lỗi. Tách tên không được làm mất condition khỏi nơi thực thi hoặc biến một giá trị client gửi thành kết quả đã kiểm chứng.
+Each predicate needs a data contract and error handling. Extracting names must not disconnect conditions from enforcement or turn a client-sent value into a verified result.
 
-Nên dùng biểu thức thuần cho phần quyết định khi có thể. Việc tải thuộc tính hoặc tạo tác động cần có ranh giới rõ; không để một hàm có vẻ chỉ kiểm tra condition âm thầm sửa dữ liệu hoặc gửi thông báo.
+Use pure expressions for decision logic whenever possible. Loading attributes or producing side effects must have clear boundaries; do not let a function appearing only to check conditions silently mutate data or send notifications.
 
-### 12.2. Phiên bản policy và giải thích quyết định
+### 12.2. Policy Versions and Decision Explanations
 
-Một bản ghi chẩn đoán minh họa:
+An illustrative diagnostic record:
 
 ```text
 event_type: POLICY_EVALUATION
@@ -562,58 +562,58 @@ decision: NOT_ALLOWED
 correlation_id: request-reference
 ```
 
-Đây là schema ứng dụng minh họa. Không cần ghi nguyên token, cookie hoặc toàn bộ hồ sơ nhân sự để giải thích thiếu thuộc tính nào. Reason code và các phiên bản dữ liệu thích hợp thường dễ quản lý hơn một dump toàn bộ context.
+This is an illustrative application schema. Full tokens, cookies, or entire HR profiles do not need to be logged to explain which attribute was missing. Reason codes and appropriate data versions are usually easier to govern than dumping full contexts.
 
-Thông báo bên ngoài không nên tiết lộ thông tin tài nguyên mà người gọi chưa được phép biết. Cần phân biệt dữ liệu hỗ trợ vận hành nội bộ với response gửi client.
+External messages should not reveal resource info the caller is not permitted to know. Separate internal operational support data from client-facing responses.
 
-### 12.3. Ma trận tình huống cho ví dụ
+### 12.3. Scenario Matrix for the Example
 
-Bảng dưới đây là tiêu chí kiểm chứng implementation tương lai, không phải báo cáo đã chạy thử một ứng dụng:
+The table below sets verification criteria for a future implementation, not a test report from an actual application:
 
-| Tình huống | Kết quả cần xác định |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Đúng tenant, phòng ban, trạng thái và thời gian | Condition TRUE |
-| Khác tenant dù cùng tên phòng ban | Condition FALSE |
-| Cùng tenant nhưng khác phòng ban | FALSE nếu không có ngoại lệ đã được thiết kế |
-| User hoặc membership không hoạt động | FALSE khi các thuộc tính bắt buộc còn lại hợp lệ |
-| Báo cáo chưa công bố | FALSE khi dữ liệu bắt buộc hợp lệ |
-| Thiếu tenant ID ở một hoặc cả hai phía | Không coi là cùng tenant; ví dụ Java trả INDETERMINATE |
-| Boolean được gửi dưới dạng chuỗi | Bị xử lý theo lỗi schema, không tự ép thành allow |
-| Đúng mốc availableFrom | Thỏa phần điều kiện thời gian |
-| Đúng mốc availableUntil | Không thỏa phần điều kiện thời gian |
-| Khoảng công bố đảo hoặc bằng hai đầu | INDETERMINATE theo evaluator minh họa |
-| Một predicate sai trong khi predicate khác thiếu dữ liệu | Đối chiếu đúng ngữ nghĩa evaluator thực tế |
-| Nhánh OR cho audit nhưng khác tenant | Không vượt ranh giới tenant bắt buộc |
-| Tập chứng nhận bắt buộc rỗng hợp lệ | Theo chính sách tập rỗng đã định |
-| Nguồn chứng nhận lỗi rồi trả rỗng giả | Không biến lỗi thành thỏa đủ chứng nhận |
-| Rule DENY có condition false | Không tự sinh permission |
-| Policy engine báo lỗi một rule | Xử lý đúng ngữ nghĩa engine và hợp đồng tích hợp |
-| Thuộc tính phòng ban đã đổi nhưng cache còn cũ | Đạt yêu cầu hiệu lực đã xác định |
-| Batch có báo cáo của nhiều phòng ban | Không dùng quyết định của một báo cáo cho mọi mục |
-| Bộ lọc không thể dịch đầy đủ sang database | Không âm thầm bỏ condition để trả thêm dữ liệu |
-| Báo cáo bị thu hồi sau lần đánh giá | Hành vi đúng ranh giới nhất quán đã thiết kế |
+| Same tenant, department, active states, and valid window | Condition TRUE |
+| Different tenant despite identical department name | Condition FALSE |
+| Same tenant but different department | FALSE unless a designed exception applies |
+| Inactive user or membership | FALSE when remaining required attributes are valid |
+| Unpublished report | FALSE when required data is valid |
+| Missing tenant ID on one or both sides | Not treated as same tenant; Java example returns INDETERMINATE |
+| Boolean sent as string | Handled as schema error, never coerced to allow |
+| Exact availableFrom timestamp | Satisfies time condition |
+| Exact availableUntil timestamp | Does not satisfy time condition |
+| Reversed or zero-length publication window | INDETERMINATE per illustrative evaluator |
+| One predicate false while another lacks data | Check against exact semantics of actual evaluator |
+| Audit OR branch with mismatched tenant | Does not bypass mandatory tenant boundary |
+| Valid empty required-certificate set | Follows defined empty-set policy |
+| Certificate source errors and returns fake empty | Does not turn error into satisfying certificates |
+| DENY rule has false condition | Does not generate permission |
+| Policy engine reports error in a rule | Handled per exact engine semantics and integration contract |
+| Department attribute changed while cache is stale | Meets defined freshness requirements |
+| Batch with reports from multiple departments | Do not apply one report's decision to every item |
+| Filter cannot translate fully to database | Do not silently drop condition and return extra data |
+| Report unpublished after evaluation | Behaves within designed consistency boundaries |
 
-Cần có trường hợp được phép, bị từ chối, thiếu dữ liệu, sai kiểu và biên thời gian. Chỉ thử một request hợp lệ không cho thấy policy giữ được những ranh giới quan trọng.
+Tests must cover allowed, denied, missing-data, wrong-type, and time-boundary cases. Testing only one valid request does not demonstrate that the policy preserves critical boundaries.
 
-## 13. Bài tập thiết kế
+## 13. Design Exercise
 
-Một ứng dụng có biểu thức:
+An application has the expression:
 
 ```text
 (subject.department == report.department AND report.published)
 OR subject.isAdmin
 ```
 
-Các thuộc tính lấy từ JSON client gửi. Nếu không có department, code mặc định cả hai phía thành chuỗi rỗng. Policy cache permit trong 30 phút mà không xét giờ kết thúc công bố.
+Attributes come from client-sent JSON. When department is absent, code defaults both sides to an empty string. The policy caches permits for 30 minutes without considering publication end time.
 
-Hãy xác định:
+Identify:
 
-1. Nhánh admin đang bỏ qua những điều kiện nào?
-2. Hai giá trị department rỗng có phải bằng chứng cùng phòng ban không?
-3. Thuộc tính nào cần được lấy từ nguồn có thẩm quyền?
-4. Tenant, trạng thái tài khoản và khoảng công bố nên được đưa vào cấu trúc nào?
-5. Thiếu dữ liệu hoặc lỗi đánh giá phải được phân biệt với condition false ra sao?
-6. Kết quả cache có thể tồn tại đến thời điểm nào theo yêu cầu của chính sách?
-7. Làm thế nào chứng minh bộ lọc danh sách và đường tải trực tiếp giữ cùng ngữ nghĩa?
+1. Which conditions is the admin branch bypassing?
+2. Are two empty department values proof of the same department?
+3. Which attributes must be fetched from authoritative sources?
+4. In what structure should tenant, account status, and publication window be placed?
+5. How must missing data or evaluation errors be distinguished from condition false?
+6. Until what point in time can cached results remain valid per policy requirements?
+7. How can you verify that list filters and direct download paths preserve identical semantics?
 
-Một hướng giải phù hợp là mô tả trước hợp đồng thuộc tính và ranh giới bắt buộc, sau đó viết lại condition với dấu ngoặc rõ ràng, kiểu dữ liệu xác định và cơ chế xử lý missing/error của evaluator được chọn. Quyền chỉ được thực thi khi cả quyết định lẫn dữ liệu làm căn cứ đáp ứng yêu cầu của hệ thống.
+A sound approach is to define the attribute contract and mandatory boundaries first, then rewrite the condition with clear parentheses, explicit data types, and the chosen evaluator's missing/error handling. Access is executed only when both the decision and its underlying facts meet system requirements.

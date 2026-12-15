@@ -1,70 +1,70 @@
-# Mã hóa khi truyền và khi lưu
+# Encryption in Transit and at Rest
 
-> **Chương:** Mã hóa và che giấu dữ liệu  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và thực hiện quyền của chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Encryption and Data Masking  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification, collection minimization, transparent notice, and exercising data subject rights to Privacy by Design, sharing management, retention, data deletion, and privacy impact assessment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **mã hóa khi truyền** (encryption in transit), **mã hóa khi lưu** (encryption at rest) và giai đoạn **dữ liệu đang được xử lý** (data in use).
-2. Chọn lớp bảo vệ phù hợp cho API, liên lạc nội bộ, cơ sở dữ liệu, tệp, bản sao lưu và dữ liệu xuất ra ngoài.
-3. Giải thích vai trò của TLS, mã hóa có xác thực (AEAD), KMS/HSM và mô hình mã hóa phong bì (envelope encryption).
-4. Nhận diện các lỗ hổng còn tồn tại dù hệ thống đã bật mã hóa.
-5. Gắn kiểm soát mã hóa với Privacy by Design, giới hạn mục đích, tối thiểu hóa dữ liệu, phân quyền, thời hạn lưu giữ và quyền xóa dữ liệu.
+1. Distinguish between **encryption in transit**, **encryption at rest**, and the **data in use** stage.
+2. Select appropriate protection layers for APIs, internal communications, databases, files, backups, and external data exports.
+3. Explain the roles of TLS, authenticated encryption (AEAD), KMS/HSM, and the envelope encryption model.
+4. Identify vulnerabilities that still exist even when the system has encryption enabled.
+5. Tie encryption controls to Privacy by Design, purpose limitation, data minimization, authorization, retention periods, and the right to erasure.
 
-## 1. Vì sao cần bảo vệ dữ liệu ở cả hai trạng thái?
+## 1. Why Must Data Be Protected in Both States?
 
-Dữ liệu cá nhân có thể đi qua trình duyệt hoặc ứng dụng di động, bộ cân bằng tải, các dịch vụ, hàng đợi, cơ sở dữ liệu, kho tệp và hệ thống sao lưu. Trong hành trình đó, cùng một bản ghi có nhiều trạng thái và nhiều bên có cơ hội tiếp cận.
+Personal data may travel through browsers or mobile apps, load balancers, services, queues, databases, file stores, and backup systems. Along that journey, the same record exists in multiple states and multiple parties have opportunities to access it.
 
-| Trạng thái | Ví dụ | Nguy cơ điển hình | Cách bảo vệ chính |
+| State | Example | Typical threat | Primary protection |
 | --- | --- | --- | --- |
-| **Khi truyền** | Thiết bị gửi thông tin đăng ký tới API; ứng dụng truy vấn cơ sở dữ liệu | Nghe lén, sửa dữ liệu trên đường truyền, giả mạo đầu cuối | Kênh TLS với xác thực danh tính phù hợp; có thể dùng mTLS giữa các dịch vụ |
-| **Khi lưu** | Bản ghi trong cơ sở dữ liệu; ảnh giấy tờ trong object storage; snapshot và backup | Đánh cắp thiết bị lưu trữ, lộ tệp backup, truy cập trực tiếp vào kho dữ liệu | Mã hóa đĩa, mã hóa lớp cơ sở dữ liệu, mã hóa trường, mã hóa bản sao lưu và quản lý khóa |
-| **Khi sử dụng** | Dịch vụ giải mã địa chỉ để giao hàng; nhân viên hỗ trợ xem thông tin được cấp quyền | Tài khoản ứng dụng bị chiếm, lộ dữ liệu qua bộ nhớ, log, màn hình hay API hợp lệ | Phân quyền, xác thực, giảm dữ liệu cần xử lý, hạn chế hiển thị, kiểm toán; mã hóa khi truyền/lưu không tự giải quyết giai đoạn này |
+| **In transit** | Device sends registration info to API; app queries database | Eavesdropping, tampering in transit, endpoint spoofing | TLS channel with appropriate identity verification; mTLS can be used between services |
+| **At rest** | Database records; ID document photos in object storage; snapshots and backups | Storage device theft, exposed backup files, direct access to data stores | Disk encryption, database-layer encryption, field encryption, backup encryption, and key management |
+| **In use** | Service decrypts address for delivery; support agent views authorized info | Compromised app account, data exposure via memory, logs, screens, or legitimate APIs | Authorization, authentication, reducing processed data, restricting display, auditing; encryption in transit/at rest does not solve this stage on its own |
 
-Một mô hình luồng dữ liệu thường gặp:
+A common data flow model:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"HTTPS / TLS"| G["API Gateway"]
-    G -->|"TLS hoặc mTLS"| A["Dịch vụ ứng dụng"]
-    A -->|"TLS + xác minh máy chủ"| D[("Cơ sở dữ liệu")]
-    A -->|"TLS"| O[("Kho tệp / đối tượng")]
-    D -->|"Snapshot / sao lưu mã hóa"| B[("Bản sao lưu")]
-    K["KMS / HSM"] -.->|"Quản lý và cấp quyền dùng khóa"| A
-    K -.->|"Bảo vệ khóa lưu trữ"| D
-    K -.->|"Bảo vệ khóa lưu trữ"| O
+    U["User"] -->|"HTTPS / TLS"| G["API Gateway"]
+    G -->|"TLS or mTLS"| A["Application Service"]
+    A -->|"TLS + server verification"| D[("Database")]
+    A -->|"TLS"| O[("File / Object Store")]
+    D -->|"Encrypted snapshot / backup"| B[("Backups")]
+    K["KMS / HSM"] -.->|"Key management and usage authorization"| A
+    K -.->|"Protects storage keys"| D
+    K -.->|"Protects storage keys"| O
 ~~~
 
-**Cần xác định từng ranh giới tin cậy.** Nếu TLS kết thúc tại gateway nhưng gateway gửi bản rõ qua một mạng nội bộ không được bảo vệ, đường truyền sau gateway vẫn là điểm yếu. Nếu cơ sở dữ liệu được mã hóa nhưng ứng dụng ghi toàn bộ thông tin cá nhân vào log, dữ liệu vẫn có thể bị lộ.
+**Each trust boundary must be identified.** If TLS terminates at the gateway but the gateway sends plaintext over an unprotected internal network, the path behind the gateway remains a weak point. If the database is encrypted but the application writes full personal information into logs, data can still be exposed.
 
-Mã hóa tập trung bảo vệ **tính bí mật** và, khi dùng cơ chế phù hợp, **tính toàn vẹn**. Nó không tự chứng minh dữ liệu được thu thập hợp pháp, được dùng đúng mục đích hay được xóa đúng hạn. Vì vậy, mã hóa là một kiểm soát trong chương trình bảo vệ quyền riêng tư, không thay thế quản trị dữ liệu.
+Encryption focuses on protecting **confidentiality** and, when using an appropriate mechanism, **integrity**. It does not itself prove that data was lawfully collected, used for the intended purpose, or deleted on time. Therefore, encryption is one control within a privacy protection program, not a replacement for data governance.
 
-## 2. Mã hóa khi truyền: bảo vệ các kết nối
+## 2. Encryption in Transit: Protecting Connections
 
-### 2.1. TLS giải quyết điều gì?
+### 2.1. What Does TLS Solve?
 
-**Transport Layer Security (TLS)** thiết lập kênh truyền được mã hóa và bảo vệ tính toàn vẹn giữa hai đầu kết nối. Với HTTPS, trình duyệt hoặc ứng dụng cũng cần **xác minh chứng chỉ và tên máy chủ** để biết mình đang kết nối tới đúng dịch vụ. Nếu bỏ qua xác minh chứng chỉ, kẻ tấn công có thể giả mạo đầu cuối ngay cả khi lưu lượng trông như đã được mã hóa.
+**Transport Layer Security (TLS)** establishes an encrypted channel and protects integrity between two connection endpoints. With HTTPS, the browser or application must also **verify the certificate and hostname** to know it is connecting to the right service. If certificate verification is skipped, an attacker can spoof the endpoint even when traffic appears encrypted.
 
-Với hệ thống mới, ưu tiên **TLS 1.3**; chỉ hỗ trợ **TLS 1.2** khi có yêu cầu tương thích và với cấu hình mật mã an toàn. Không chấp nhận SSL cũ, TLS 1.0/1.1 hay bộ mã yếu. Chứng chỉ phải hợp lệ, đúng tên miền, có chuỗi tin cậy phù hợp và được gia hạn trước khi hết hạn.
+For new systems, prefer **TLS 1.3**; support **TLS 1.2** only when compatibility requires it and with secure cryptographic configuration. Reject legacy SSL, TLS 1.0/1.1, and weak cipher suites. Certificates must be valid, match the domain name, have an appropriate trust chain, and be renewed before expiration.
 
-Trên website, việc chuyển HTTP sang HTTPS và cấu hình **HSTS** giúp trình duyệt sử dụng HTTPS cho các truy cập sau; chỉ bật chính sách HSTS dài hạn khi miền và các dịch vụ liên quan đã sẵn sàng hoạt động hoàn toàn bằng HTTPS. Với cookie phiên, thuộc tính **Secure** giúp tránh gửi cookie qua HTTP; **HttpOnly** và **SameSite** bổ sung các lớp bảo vệ khác.
+On websites, redirecting HTTP to HTTPS and configuring **HSTS** helps browsers use HTTPS for subsequent visits; enable long-term HSTS policies only when the domain and related services are fully ready to operate over HTTPS. For session cookies, the **Secure** attribute prevents sending cookies over HTTP; **HttpOnly** and **SameSite** add further layers of protection.
 
-**mTLS (mutual TLS)** yêu cầu cả hai phía xác thực bằng chứng chỉ. Nó hữu ích cho giao tiếp dịch vụ với dịch vụ hoặc kết nối giữa các hệ thống thuộc các miền quản trị khác nhau. mTLS không thay thế kiểm tra quyền truy cập ở mức người dùng, phương thức API và bản ghi.
+**mTLS (mutual TLS)** requires both sides to authenticate using certificates. It is useful for service-to-service communication or connections between systems across different administrative domains. mTLS does not replace access control checks at the user, API method, and record levels.
 
-### 2.2. Những chặng dễ bị bỏ sót
+### 2.2. Hops Commonly Overlooked
 
-| Chặng dữ liệu | Kiểm soát cần xem xét | Lưu ý |
+| Data hop | Control to review | Note |
 | --- | --- | --- |
-| Trình duyệt/di động → API | HTTPS; kiểm tra chứng chỉ, hostname, chuyển hướng HTTP hợp lý | Không tắt kiểm tra chứng chỉ trong bản phát hành thực tế |
-| Gateway/load balancer → backend | TLS hoặc mTLS trên chặng sau gateway | Chứng chỉ TLS ở phía ngoài không bảo vệ mặc nhiên chặng phía trong |
-| Dịch vụ → cơ sở dữ liệu | Bật TLS **và xác minh danh tính máy chủ** | Chỉ bật cờ “encryption enabled” chưa đảm bảo máy khách kiểm tra đúng máy chủ |
-| Dịch vụ → message broker/cache | Kết nối TLS; xác thực và phân quyền riêng cho từng client | Tránh kết nối nội bộ bằng bản rõ vì cho rằng mạng riêng luôn an toàn |
-| Hệ thống → đối tác/nhà cung cấp | HTTPS/TLS; xác thực đối tác; quản lý bí mật API | Kiểm soát cả bản sao dữ liệu sau khi đối tác nhận |
-| Sao lưu/đồng bộ sang vùng khác | Kênh TLS khi truyền; mã hóa bản sao ở nơi đến | Chuyển dữ liệu bằng TLS không làm cho tệp đích tự được mã hóa |
+| Browser/mobile → API | HTTPS; verify certificate, hostname, proper HTTP redirect | Do not disable certificate verification in production releases |
+| Gateway/load balancer → backend | TLS or mTLS on the hop behind the gateway | External TLS certificates do not inherently protect internal hops |
+| Service → database | Enable TLS **and verify server identity** | Simply enabling an "encryption enabled" flag does not ensure the client verifies the right server |
+| Service → message broker/cache | TLS connections; separate authentication and authorization per client | Avoid plaintext internal connections on the assumption that private networks are always safe |
+| System → partner/vendor | HTTPS/TLS; partner authentication; API secret management | Also control data copies after the partner receives them |
+| Backup/replication across regions | TLS channel in transit; encrypt copies at destination | Transferring data over TLS does not make the destination file encrypted |
 
-Ví dụ cấu hình kết nối PostgreSQL từ một client hỗ trợ libpq:
+Example PostgreSQL connection configuration from a libpq-supporting client:
 
 ~~~text
 host=db.privacy.internal
@@ -74,168 +74,168 @@ sslmode=verify-full
 sslrootcert=/path/to/trusted-ca.pem
 ~~~
 
-Trong ví dụ này, **verify-full** yêu cầu TLS và kiểm tra chứng chỉ của máy chủ so với tên host. Đường dẫn CA và tên máy chủ phải được cấu hình phù hợp môi trường thật. Tránh hạ xuống chế độ bỏ qua xác minh khi gặp lỗi chứng chỉ; hãy xử lý nguyên nhân ở certificate, CA hoặc hostname.
+In this example, **verify-full** requires TLS and checks the server certificate against the hostname. The CA path and hostname must be configured appropriately for the real environment. Avoid downgrading to verification-skipping modes when encountering certificate errors; fix the root cause in the certificate, CA, or hostname instead.
 
-Có thể kiểm tra sơ bộ endpoint HTTPS bằng lệnh sau (thay miền minh họa bằng miền kiểm thử của hệ thống):
+A preliminary check of an HTTPS endpoint can be performed with the following command (replace the illustrative domain with your system's test domain):
 
 ~~~bash
 openssl s_client -connect api.example.test:443 -servername api.example.test -verify_hostname api.example.test -verify_return_error
 ~~~
 
-Kết quả kiểm tra TLS cần đi cùng kiểm thử end-to-end: xác minh từng chặng, kể cả traffic nội bộ, tải tệp, webhook, job nền và đường dẫn dự phòng. Không đưa khóa riêng, access token hay dữ liệu cá nhân thật vào lệnh minh họa hoặc log kiểm thử.
+TLS test results should accompany end-to-end testing: verify every hop, including internal traffic, file uploads, webhooks, background jobs, and fallback paths. Never include private keys, access tokens, or real personal data in example commands or test logs.
 
-### 2.3. TLS bảo vệ tới đâu?
+### 2.3. How Far Does TLS Protect?
 
-TLS bảo vệ dữ liệu **trên chặng kết nối đang được thiết lập**. Sau khi một đầu cuối giải mã, dữ liệu có thể bị truy cập bởi ứng dụng, nhân sự hoặc tiến trình có quyền. TLS cũng không ngăn lỗi phân quyền, lộ token, tấn công vào endpoint, dữ liệu nhạy cảm trong URL được ghi log, hay đối tác sử dụng dữ liệu sai mục đích.
+TLS protects data **over the established connection hop**. Once an endpoint decrypts it, the data can be accessed by authorized applications, personnel, or processes. TLS also does not prevent authorization flaws, token leaks, endpoint attacks, sensitive data logged in URLs, or partners misusing data.
 
-Nếu bài toán yêu cầu chỉ người gửi và người nhận cuối cùng mới có thể đọc nội dung, cần đánh giá thêm **mã hóa đầu cuối (end-to-end encryption)**. Cơ chế đó có chi phí riêng: khó tìm kiếm, phân tích, hỗ trợ khách hàng và khôi phục dữ liệu khi mất khóa.
+If the problem requires that only the sender and final recipient can read the content, **end-to-end encryption (E2EE)** should be evaluated additionally. That mechanism carries its own trade-offs: difficulty searching, analyzing, supporting customers, and recovering data when keys are lost.
 
-## 3. Mã hóa khi lưu: bảo vệ dữ liệu đã được ghi
+## 3. Encryption at Rest: Protecting Stored Data
 
-Không có một cờ mã hóa duy nhất bảo vệ mọi bản sao. Cần lập bản đồ nơi dữ liệu được lưu: ổ đĩa, cơ sở dữ liệu, object storage, cache bền vững, file tạm, báo cáo xuất, log, snapshot, môi trường phân tích và bản sao lưu.
+There is no single encryption flag that protects every copy. It is necessary to map where data is stored: disks, databases, object storage, persistent caches, temporary files, exported reports, logs, snapshots, analytics environments, and backups.
 
-### 3.1. Các lớp mã hóa và giới hạn
+### 3.1. Encryption Layers and Limitations
 
-| Lớp | Cách hoạt động | Hiệu quả chính | Giới hạn cần hiểu |
+| Layer | How it works | Primary effect | Limitations to understand |
 | --- | --- | --- | --- |
-| **Mã hóa toàn bộ đĩa/volume** | Dữ liệu được mã hóa ở lớp thiết bị hoặc volume | Giảm rủi ro mất/đánh cắp ổ đĩa hay bản sao lưu thiết bị thô | Người có quyền vào hệ thống đang chạy vẫn có thể đọc dữ liệu qua ứng dụng hoặc filesystem |
-| **Mã hóa lưu trữ do nhà cung cấp quản lý / TDE** | Dịch vụ cơ sở dữ liệu mã hóa dữ liệu, file và có thể cả log ở lớp lưu trữ | Bảo vệ tệp dữ liệu hoặc media bị sao chép ngoài luồng | Truy vấn hợp lệ của tài khoản có quyền thường trả về dữ liệu đã giải mã |
-| **Mã hóa ở lớp ứng dụng/trường** | Ứng dụng mã hóa trường nhạy cảm trước khi gửi xuống kho | Tăng cách ly nếu file DB, bản sao hoặc một số vai trò quản trị kho bị lộ | Ứng dụng được phép giải mã vẫn là điểm tập trung rủi ro; tìm kiếm và lập chỉ mục khó hơn |
-| **Mã hóa object, snapshot và backup** | Mỗi bản sao/tệp được mã hóa bằng chính sách và khóa phù hợp | Bảo vệ dữ liệu bị sao chép, xuất hoặc phục hồi ở nơi khác | Phải kiểm tra bản sao thực tế, quyền truy cập, vòng đời khóa và môi trường khôi phục |
-| **Mã hóa phía client/đầu cuối** | Dữ liệu được mã hóa trước khi đến máy chủ | Hạn chế quyền đọc nội dung của bên lưu trữ | Phức tạp về khôi phục khóa, chia sẻ và xử lý các yêu cầu nghiệp vụ |
+| **Full-disk / volume encryption** | Data is encrypted at the device or volume layer | Reduces risk from lost/stolen drives or raw device backups | Users with access to the running system can still read data through applications or the filesystem |
+| **Provider-managed storage encryption / TDE** | Database service encrypts data, files, and potentially logs at the storage layer | Protects data files or media copied out-of-band | Legitimate queries by authorized accounts usually return decrypted data |
+| **Application / field-level encryption** | Application encrypts sensitive fields before sending to the store | Increases isolation if DB files, copies, or certain store admin roles are exposed | Applications permitted to decrypt remain a concentration of risk; searching and indexing are harder |
+| **Object, snapshot, and backup encryption** | Each copy/file is encrypted with appropriate policies and keys | Protects data copied, exported, or restored elsewhere | Must verify actual copies, access permissions, key lifecycles, and recovery environments |
+| **Client-side / end-to-end encryption** | Data is encrypted before reaching the server | Restricts the storage provider's ability to read content | Complexities around key recovery, sharing, and handling business requests |
 
-Ví dụ: bật mã hóa volume cho máy chủ chứa dữ liệu khách hàng là cần thiết, nhưng nếu một tài khoản dịch vụ có thể đọc toàn bộ bảng khách hàng thì kẻ tấn công chiếm tài khoản ấy vẫn có thể lấy bản rõ. Với các trường đặc biệt nhạy cảm, có thể bổ sung mã hóa tại ứng dụng và giới hạn quyền giải mã theo chức năng.
+Example: enabling volume encryption for a server holding customer data is necessary, but if a service account can read the entire customer table, an attacker who compromises that account can still obtain plaintext. For particularly sensitive fields, application-level encryption can be added and decryption permissions restricted by function.
 
-### 3.2. Thuật toán và dữ liệu đi kèm bản mã
+### 3.2. Algorithms and Data Accompanying Ciphertext
 
-Đối với dữ liệu ứng dụng, nên dùng thư viện mật mã đã được kiểm chứng và cơ chế **mã hóa có xác thực (AEAD)**, chẳng hạn **AES-GCM** hoặc **ChaCha20-Poly1305**, theo tiêu chuẩn được tổ chức chấp thuận. AEAD bảo vệ cả bí mật lẫn tính toàn vẹn: dữ liệu bị sửa trái phép sẽ không vượt qua kiểm tra xác thực.
+For application data, use vetted cryptographic libraries and **authenticated encryption (AEAD)** mechanisms, such as **AES-GCM** or **ChaCha20-Poly1305**, according to standards approved by the organization. AEAD protects both confidentiality and integrity: unauthorized modifications to data will fail authentication checks.
 
-Một bản ghi mã hóa thường cần các thành phần:
+An encrypted record typically needs these components:
 
-- **Ciphertext**: nội dung đã mã hóa; tùy thư viện, thẻ xác thực (authentication tag) nằm kèm hoặc được lưu riêng.
-- **Nonce/IV**: giá trị dùng cho mỗi lần mã hóa; với AES-GCM, không được tái sử dụng nonce dưới cùng một khóa.
-- **Key ID, phiên bản định dạng và thuật toán**: giúp dịch vụ biết cách giải mã, luân chuyển khóa và di trú dữ liệu.
-- **AAD (additional authenticated data)** nếu phù hợp: có thể ràng buộc bản mã với tenant, loại dữ liệu hoặc mã bản ghi để ngăn tráo ngữ cảnh. **AAD được xác thực nhưng không được mã hóa**, nên không đặt bí mật vào đó.
+- **Ciphertext**: the encrypted content; depending on the library, the authentication tag is appended or stored separately.
+- **Nonce/IV**: a value used for each encryption operation; with AES-GCM, a nonce must never be reused under the same key.
+- **Key ID, format version, and algorithm**: helps the service know how to decrypt, rotate keys, and migrate data.
+- **AAD (additional authenticated data)** where appropriate: can bind the ciphertext to a tenant, data type, or record ID to prevent context swapping. **AAD is authenticated but not encrypted**, so do not put secrets in it.
 
-Không tự thiết kế thuật toán mật mã, không dùng ECB, không dùng khóa/nonce cố định, không tái sử dụng nonce khi dùng AES-GCM và không để khóa ở cùng nơi, cùng quyền truy cập với toàn bộ bản mã mà nó bảo vệ. **Mật khẩu đăng nhập** là bài toán khác: nên lưu dạng dẫn xuất một chiều bằng cơ chế chuyên dụng như **Argon2id** với salt và tham số phù hợp, thay vì mã hóa đối xứng để có thể giải mã lại.
+Do not design your own cryptographic algorithms, do not use ECB, do not use fixed keys/nonces, do not reuse nonces with AES-GCM, and do not store keys in the same place with the same access permissions as all the ciphertexts they protect. **Login passwords** are a different problem: they should be stored as one-way derivations using dedicated mechanisms like **Argon2id** with salt and appropriate parameters, rather than symmetric encryption that allows decryption.
 
-## 4. Quản lý khóa: điều kiện để mã hóa có ý nghĩa
+## 4. Key Management: The Condition for Encryption to Be Meaningful
 
-Nếu kẻ tấn công lấy được cả bản mã và khóa giải mã, lợi ích của mã hóa giảm mạnh. Vì vậy, bảo vệ khóa phải được thiết kế như một phần của hệ thống.
+If an attacker obtains both the ciphertext and the decryption key, the benefit of encryption drops sharply. Therefore, key protection must be designed as part of the system.
 
-**KMS (Key Management Service)** hoặc **HSM (Hardware Security Module)** giúp tập trung việc tạo, quản lý, sử dụng và kiểm toán khóa theo chính sách. Có thể tách:
+A **KMS (Key Management Service)** or **HSM (Hardware Security Module)** helps centralize key generation, management, usage, and auditing according to policy. Keys can be separated into:
 
-- **DEK (Data Encryption Key):** khóa dùng trực tiếp để mã hóa bản ghi/tệp.
-- **KEK (Key Encryption Key):** khóa bảo vệ hoặc bọc DEK; quyền sử dụng thường do KMS/HSM kiểm soát.
+- **DEK (Data Encryption Key):** the key used directly to encrypt records/files.
+- **KEK (Key Encryption Key):** the key that protects or wraps the DEK; usage permissions are typically controlled by the KMS/HSM.
 
-Mô hình **envelope encryption** minh họa quy trình ở cấp khái niệm:
+The **envelope encryption** model illustrates the workflow conceptually:
 
 ~~~text
-KHI GHI DỮ LIỆU
-1. Ứng dụng được cấp một DEK mới và bản DEK đã bọc bởi KEK từ KMS.
-2. Ứng dụng dùng DEK dạng rõ trong bộ nhớ để mã hóa dữ liệu bằng AEAD,
-   với nonce duy nhất và AAD gắn với ngữ cảnh bản ghi.
-3. Lưu ciphertext, nonce, tag, key ID, encrypted DEK và phiên bản định dạng.
-4. Hạn chế thời gian tồn tại của DEK dạng rõ trong bộ nhớ.
+WHEN WRITING DATA
+1. The application receives a new DEK and a version of the DEK wrapped by the KEK from KMS.
+2. The application uses the plaintext DEK in memory to encrypt data with AEAD,
+   using a unique nonce and AAD bound to the record context.
+3. Store ciphertext, nonce, tag, key ID, encrypted DEK, and format version.
+4. Limit the lifetime of the plaintext DEK in memory.
 
-KHI ĐỌC DỮ LIỆU
-1. Xác thực người dùng và kiểm tra quyền truy cập bản ghi.
-2. Chỉ danh tính dịch vụ đã được cấp quyền mới được yêu cầu KMS mở DEK.
-3. Giải mã bằng AEAD; từ chối kết quả nếu xác thực bản mã/AAD thất bại.
-4. Chỉ trả về các trường mà mục đích sử dụng và quyền cho phép.
+WHEN READING DATA
+1. Authenticate the user and check record access permissions.
+2. Only authorized service identities may request KMS to unwrap the DEK.
+3. Decrypt with AEAD; reject the result if ciphertext/AAD authentication fails.
+4. Return only the fields permitted by the usage purpose and permissions.
 ~~~
 
-Đây là sơ đồ khái niệm, không phải API hoặc mã nguồn có thể chạy trực tiếp. Cách lưu DEK, tần suất sinh DEK, phạm vi dùng khóa và cách xóa khóa khỏi bộ nhớ cần tuân thủ SDK KMS và chính sách bảo mật của hệ thống thực tế.
+This is a conceptual diagram, not directly runnable API or source code. How DEKs are stored, DEK generation frequency, key usage scope, and clearing keys from memory must comply with the KMS SDK and the actual system's security policy.
 
-Các nguyên tắc quản lý khóa cần áp dụng:
+Key management principles to apply:
 
-1. **Phân quyền tối thiểu:** tài khoản triển khai, quản trị kho, ứng dụng vận hành và nhân sự hỗ trợ không mặc nhiên có cùng quyền sử dụng khóa; tách quyền quản trị khóa khỏi quyền giải mã khi khả thi.
-2. **Không lưu khóa trong source code, image, log hoặc repository:** lấy secret/khóa qua cơ chế quản lý bí mật và danh tính workload; hạn chế truy cập, sao chép và cache.
-3. **Tách môi trường và phạm vi rủi ro:** tránh dùng chung khóa giữa development và production; cân nhắc khóa riêng theo dữ liệu, tenant hoặc mục đích khi mô hình đe dọa yêu cầu.
-4. **Luân chuyển và ứng phó sự cố:** định nghĩa quy trình khóa bị lộ, thay khóa, thu hồi quyền, kiểm toán thao tác giải mã và xử lý dữ liệu đã mã hóa trước đó. **Rewrap DEK bằng KEK mới** khác với **mã hóa lại dữ liệu bằng DEK mới**; chọn cách phù hợp mục tiêu luân chuyển.
-5. **Khôi phục và sẵn sàng:** thử nghiệm phục hồi dữ liệu cùng khóa cần thiết từ backup; tránh tình huống xóa/khóa vô tình làm mất dữ liệu vẫn có nghĩa vụ lưu giữ.
+1. **Least privilege:** deployment accounts, storage administrators, operational applications, and support personnel should not inherently share the same key usage permissions; separate key administration permissions from decryption permissions when feasible.
+2. **Do not store keys in source code, images, logs, or repositories:** retrieve secrets/keys through secret management mechanisms and workload identities; restrict access, copying, and caching.
+3. **Separate environments and risk scopes:** avoid sharing keys between development and production; consider dedicated keys per data type, tenant, or purpose when the threat model demands it.
+4. **Rotation and incident response:** define procedures for key compromise, key replacement, permission revocation, auditing decryption operations, and handling previously encrypted data. **Rewrapping a DEK with a new KEK** differs from **re-encrypting data with a new DEK**; choose the approach matching the rotation objective.
+5. **Recovery and availability:** test restoring data along with necessary keys from backups; avoid situations where key deletion/locking accidentally causes loss of data under retention obligations.
 
-**Xóa bằng hủy khóa (crypto-erasure)** chỉ đáng tin khi không còn bản sao khóa sử dụng được, khóa có phạm vi tách biệt tương ứng dữ liệu cần xóa, và không tồn tại bản rõ hoặc bản sao dữ liệu dưới khóa khác. Nếu một DEK dùng chung cho hàng triệu bản ghi, hủy nó để xóa một người dùng sẽ phá hủy dữ liệu của những người khác; khi đó phải có cơ chế xóa bản ghi và quản lý bản sao phù hợp.
+**Deletion by key destruction (crypto-erasure)** is only reliable when no usable key copies remain, the key has an isolated scope corresponding to the data to be deleted, and no plaintext or data copies exist under another key. If a single DEK is shared across millions of records, destroying it to delete one user will destroy everyone else's data; in that case, appropriate record-level deletion and copy management mechanisms must be in place.
 
-## 5. Đặt mã hóa trong vòng đời dữ liệu cá nhân
+## 5. Placing Encryption in the Personal Data Lifecycle
 
-Theo hướng tiếp cận **Privacy by Design**, quyết định mã hóa phải xuất phát từ dữ liệu thật sự cần dùng, mục đích được xác định và nguy cơ ở từng giai đoạn:
+Under the **Privacy by Design** approach, encryption decisions must stem from genuinely needed data, defined purposes, and risks at each stage:
 
-| Giai đoạn | Câu hỏi quyền riêng tư | Thực hành bảo vệ |
+| Stage | Privacy question | Protection practice |
 | --- | --- | --- |
-| **Xác định mục đích và thu thập** | Có thực sự cần thông tin này không? Người dùng đã được thông báo minh bạch chưa? | Chỉ thu thập dữ liệu cần thiết; dùng HTTPS ngay từ điểm nhập; không xem mã hóa là lý do để thu thập thêm |
-| **Xử lý và truy cập** | Ai được xem bản rõ, trường nào, cho việc gì? | Phân quyền theo vai trò/mục đích, kiểm tra quyền ở từng API, giải mã tối thiểu, che thông tin khi hiển thị |
-| **Lưu giữ** | Dữ liệu nằm ở bao nhiêu kho/bản sao, trong bao lâu? | Mã hóa các kho, khóa và snapshot; kiểm kê backup, bản xuất, log; thiết lập thời hạn lưu và kiểm tra định kỳ |
-| **Chia sẻ** | Đối tác được nhận những trường nào, có căn cứ và giới hạn sử dụng không? | Chỉ chia sẻ trường cần thiết qua kênh được xác thực; kiểm soát kho, khóa và thời hạn của phía nhận bằng biện pháp tổ chức/kỹ thuật |
-| **Thực hiện quyền chủ thể dữ liệu** | Có tìm được các bản sao khi cần truy cập, sửa, chuyển giao hoặc xóa không? | Thiết kế chỉ mục và quy trình truy xuất có kiểm soát; giải mã theo quyền; cập nhật/xóa các bản sao đủ điều kiện |
-| **Xóa hoặc hết hạn** | Đã xóa khỏi hệ thống chính, tệp xuất, cache và backup theo chính sách chưa? | Xóa bản ghi, áp dụng vòng đời backup và khóa; ngăn dữ liệu đã xóa tái xuất hiện sau khôi phục |
-| **Đánh giá tác động quyền riêng tư** | Rủi ro còn lại nào có thể ảnh hưởng tới chủ thể dữ liệu? | Ghi nhận ranh giới tin cậy, khóa, bên nhận, thời hạn giữ, rủi ro dữ liệu đang xử lý và các biện pháp bù đắp |
+| **Purpose specification and collection** | Is this information truly needed? Has the user been transparently notified? | Collect only necessary data; use HTTPS right from the input point; do not treat encryption as a reason to collect more |
+| **Processing and access** | Who can view plaintext, which fields, and for what task? | Authorize by role/purpose, enforce permissions at every API, decrypt minimally, mask information when displayed |
+| **Retention** | How many stores/copies hold the data, and for how long? | Encrypt stores, keys, and snapshots; inventory backups, exports, and logs; set retention limits and review periodically |
+| **Sharing** | Which fields can partners receive, and are there legal/purpose bases and usage limits? | Share only needed fields over authenticated channels; govern recipient storage, keys, and retention via organizational/technical measures |
+| **Exercising data subject rights** | Can copies be located when access, rectification, portability, or deletion is needed? | Design controlled indexes and retrieval workflows; decrypt per permissions; update/delete eligible copies |
+| **Deletion or expiration** | Has data been deleted from primary systems, exports, caches, and backups per policy? | Delete records, apply backup and key lifecycles; prevent deleted data from reappearing after restoration |
+| **Privacy impact assessment** | What residual risks could affect data subjects? | Document trust boundaries, keys, recipients, retention periods, data-in-use risks, and compensating controls |
 
-**Dữ liệu được mã hóa vẫn có thể là dữ liệu cá nhân** nếu tổ chức có phương tiện liên kết, giải mã hoặc nhận diện cá nhân. Mã hóa không tự làm mất đi yêu cầu thông báo, giới hạn mục đích, phân quyền, lưu giữ, xóa hoặc đánh giá tác động.
+**Encrypted data can still be personal data** if the organization has the means to link, decrypt, or identify individuals. Encryption does not eliminate requirements for notice, purpose limitation, authorization, retention, deletion, or impact assessment.
 
-### Mã hóa, che giấu, băm và token hóa khác nhau thế nào?
+### How Do Encryption, Masking, Hashing, and Tokenization Differ?
 
-| Biện pháp | Đặc tính | Ví dụ dùng đúng |
+| Measure | Characteristic | Proper use example |
 | --- | --- | --- |
-| **Mã hóa** | Có thể khôi phục bản rõ khi có khóa phù hợp | Mã hóa địa chỉ liên hệ hoặc tệp sao lưu |
-| **Che giấu/ẩn bớt (masking)** | Giảm phần thông tin xuất hiện tại một giao diện hoặc bản dữ liệu | Hiển thị số điện thoại dạng 09******21 cho nhân viên hỗ trợ |
-| **Băm mật khẩu** | Dẫn xuất một chiều với cơ chế chuyên dụng, không chủ đích giải mã | Lưu verifier Argon2id thay cho mật khẩu |
-| **Token hóa** | Thay giá trị nhạy cảm bằng token, thông tin ánh xạ nằm ở hệ thống được kiểm soát | Hệ thống nghiệp vụ dùng token thay cho định danh thanh toán gốc |
+| **Encryption** | Plaintext can be recovered with the appropriate key | Encrypting contact addresses or backup files |
+| **Masking** | Reduces the portion of information shown in a UI or dataset | Displaying phone number as `09******21` to support staff |
+| **Password hashing** | One-way derivation with a dedicated mechanism, not intended for decryption | Storing Argon2id verifiers instead of passwords |
+| **Tokenization** | Replaces sensitive values with tokens, with mapping info in a controlled system | Business systems using tokens instead of original payment identifiers |
 
-Che giấu trên màn hình không đảm bảo dữ liệu gốc đã được mã hóa trong cơ sở dữ liệu. Băm thông thường không phù hợp để bảo vệ giá trị có ít khả năng đoán như email/số điện thoại trước tấn công dò từ điển. Từng biện pháp giải quyết một nguy cơ khác nhau và thường cần kết hợp.
+Screen masking does not guarantee the underlying data is encrypted in the database. Standard hashing is unsuitable for protecting low-entropy values like emails/phone numbers against dictionary attacks. Each measure addresses a different threat and often needs to be combined.
 
-## 6. Ví dụ xuyên suốt: địa chỉ giao hàng và thông tin liên hệ
+## 6. End-to-End Example: Shipping Address and Contact Information
 
-Giả sử một nền tảng cần email, số điện thoại và địa chỉ để xử lý đơn hàng. Người dùng cần biết dữ liệu được dùng cho mục đích gì; hệ thống chỉ nên thu thập các trường thực sự cần cho quy trình đó.
+Suppose a platform needs an email, phone number, and address to process an order. Users must know what purposes the data is used for; the system should collect only the fields genuinely required for that process.
 
-**Thiết kế đề xuất:**
+**Recommended design:**
 
-1. **Ở điểm nhập:** ứng dụng gửi biểu mẫu bằng HTTPS/TLS. Không đặt địa chỉ, số điện thoại hoặc token nhạy cảm trong tham số URL có thể bị ghi vào log, lịch sử truy cập và hệ thống giám sát.
-2. **Trên đường nội bộ:** gateway chuyển dữ liệu qua kênh TLS/mTLS; kết nối cơ sở dữ liệu yêu cầu xác minh máy chủ. Mọi dịch vụ nhận bản rõ phải có lý do nghiệp vụ và quyền cụ thể.
-3. **Tại kho lưu:** bật mã hóa volume/cơ sở dữ liệu; cân nhắc mã hóa trường địa chỉ và điện thoại ở lớp ứng dụng theo mức rủi ro. Tệp xuất và backup có mã hóa, quyền truy cập và vòng đời riêng.
-4. **Khi hỗ trợ khách hàng:** giao diện che phần lớn số điện thoại; chỉ vai trò và phiên thao tác đủ điều kiện mới thấy thông tin đầy đủ. Ghi sự kiện truy cập nhưng không ghi nội dung bản rõ vào audit log.
-5. **Khi trao đổi với đơn vị vận chuyển:** gửi đúng trường cần giao hàng qua kênh được xác thực; giới hạn quyền sử dụng, truy cập và lưu giữ của bên nhận theo thỏa thuận/quy trình.
-6. **Sau khi hết thời hạn:** thực hiện chính sách xóa/ẩn danh phù hợp với nghĩa vụ lưu giữ, xử lý cả bản sao, log và cơ chế backup; kiểm tra dữ liệu đã xóa không được hồi sinh ngoài ý muốn khi restore.
+1. **At the entry point:** the application submits forms over HTTPS/TLS. Do not place addresses, phone numbers, or sensitive tokens in URL parameters that could be written to logs, access histories, and monitoring systems.
+2. **On internal paths:** the gateway forwards data over TLS/mTLS channels; database connections require server verification. Every service receiving plaintext must have a business reason and specific permissions.
+3. **In storage:** enable volume/database encryption; consider encrypting address and phone fields at the application layer depending on risk level. Exports and backups have their own encryption, access permissions, and lifecycles.
+4. **In customer support:** the UI masks most of the phone number; only eligible roles and sessions see full information. Log access events without writing plaintext content to audit logs.
+5. **When exchanging with shipping carriers:** send only the exact fields needed for delivery over an authenticated channel; restrict the recipient's usage, access, and retention per agreement/procedure.
+6. **After expiration:** execute deletion/anonymization policies aligned with retention obligations, handling copies, logs, and backup mechanisms; verify that deleted data is not unintentionally resurrected during restore.
 
-Nếu nghiệp vụ cần tìm chính xác email trong tập bản mã, không nên tự giải quyết bằng cách lưu thêm một cột email bản rõ. Có thể đánh giá **chỉ mục tìm kiếm có khóa** (ví dụ HMAC với khóa độc lập) cùng các rủi ro lộ tính lặp lại, phân quyền và vận hành. Tìm kiếm gần đúng, sắp xếp và thống kê trên trường mã hóa có thể đòi hỏi thiết kế khác hoặc giảm chức năng.
+If the business needs exact-match email searches across ciphertexts, do not solve it by storing an extra plaintext email column. A **keyed search index** (e.g., HMAC with an independent key) can be evaluated alongside its risks of revealing duplicates, authorization requirements, and operations. Fuzzy search, sorting, and statistics on encrypted fields may require different designs or reduced functionality.
 
-### Một tình huống cần quyết định
+### A Scenario Requiring a Decision
 
-Đội kỹ thuật nói: “Cơ sở dữ liệu đã bật encryption at rest, nên chỉ cần cấp quyền quản trị cho toàn bộ nhóm hỗ trợ để tra cứu nhanh”. Cách làm này **không đạt mục tiêu quyền riêng tư**: các quyền đọc hợp lệ vẫn có thể trả bản rõ. Giải pháp đúng là giữ mã hóa lưu trữ, đồng thời phân quyền theo công việc, giới hạn trường hiển thị, dùng masking, kiểm toán truy cập và quy trình cấp quyền đặc biệt khi cần.
+The engineering team says: "The database already has encryption at rest enabled, so we just need to grant admin permissions to the whole support team for fast lookups." This approach **fails privacy objectives**: legitimate read permissions can still return plaintext. The right solution is to keep storage encryption while enforcing role-based access control, restricting displayed fields, using masking, auditing access, and using special authorization workflows when needed.
 
-## 7. Kiểm thử, vận hành và những lỗi thường gặp
+## 7. Testing, Operations, and Common Pitfalls
 
-Việc bật mã hóa trong giao diện quản trị mới là một bước cấu hình. Cần có bằng chứng kiểm thử tại các chặng truyền, bản sao lưu và thao tác giải mã.
+Turning on encryption in an admin console is only one configuration step. Testing evidence is needed across transmission hops, backups, and decryption operations.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Có sơ đồ luồng dữ liệu và danh sách những nơi dữ liệu cá nhân được lưu/truyền, kể cả job nền, message broker, cache bền vững, log, báo cáo và backup.
-- [ ] Các kết nối bên ngoài dùng TLS an toàn; máy khách xác minh chứng chỉ, hostname và chuỗi tin cậy; không có ngoại lệ tắt xác minh trong môi trường thật.
-- [ ] Mọi chặng sau gateway, kết nối cơ sở dữ liệu và kênh chia sẻ với đối tác được bảo vệ tương ứng với mô hình đe dọa.
-- [ ] Kho chính, snapshot, object storage, tệp xuất và backup có chính sách mã hóa được kiểm chứng; bản phục hồi được thử nghiệm.
-- [ ] Khóa do KMS/HSM hoặc cơ chế quản lý đã phê duyệt kiểm soát; quyền giải mã và quản trị khóa được giới hạn, kiểm toán được.
-- [ ] Thuật toán/SDK mã hóa được kiểm chứng; nonce không bị tái sử dụng; việc sửa ciphertext hoặc AAD khiến giải mã thất bại.
-- [ ] API, giao diện, log và hệ thống giám sát không tiết lộ bản rõ ngoài mục đích được phép.
-- [ ] Có cơ chế luân chuyển khóa, xử lý khóa nghi lộ và quản lý khóa khi sao lưu/khôi phục.
-- [ ] Có thời hạn lưu, xóa bản sao và cách xử lý dữ liệu sau khi restore; các yêu cầu của chủ thể dữ liệu được thực thi theo quy trình.
-- [ ] Các rủi ro còn lại đã được ghi nhận khi thiết kế và đánh giá tác động quyền riêng tư.
+- [ ] A data flow diagram and inventory exist showing where personal data is stored/transmitted, including background jobs, message brokers, persistent caches, logs, reports, and backups.
+- [ ] External connections use secure TLS; clients verify certificates, hostnames, and trust chains; no verification-bypass exceptions exist in production.
+- [ ] All post-gateway hops, database connections, and partner sharing channels are protected according to the threat model.
+- [ ] Primary stores, snapshots, object storage, exports, and backups have verified encryption policies; restoration has been tested.
+- [ ] Keys are controlled by KMS/HSM or an approved management mechanism; decryption and key admin permissions are restricted and auditable.
+- [ ] Encryption algorithms/SDKs are vetted; nonces are never reused; modifying ciphertext or AAD causes decryption to fail.
+- [ ] APIs, UIs, logs, and monitoring systems do not expose plaintext outside permitted purposes.
+- [ ] Key rotation, handling suspected key compromise, and key management during backup/restore are in place.
+- [ ] Retention limits, copy deletion, and post-restore data handling exist; data subject requests are executed per procedure.
+- [ ] Residual risks have been documented during design and privacy impact assessment.
 
-### Dấu hiệu cấu hình sai
+### Signs of Misconfiguration
 
-| Nhận định sai hoặc lỗi | Vì sao nguy hiểm | Hướng khắc phục |
+| Misconception or error | Why it is dangerous | Remediation |
 | --- | --- | --- |
-| “HTTPS ở gateway là đủ” | Chặng gateway → dịch vụ hoặc dịch vụ → cơ sở dữ liệu có thể truyền bản rõ | Kiểm tra và bảo vệ từng chặng |
-| “TLS được bật nên có thể bỏ qua certificate verification” | Có thể chấp nhận máy chủ giả mạo | Xác thực CA và hostname; sửa đúng lỗi chứng chỉ |
-| “Database encryption bảo vệ trước mọi tài khoản bị lộ” | Tài khoản được cấp quyền đọc vẫn lấy được bản rõ | Giảm quyền, kiểm soát truy cập ứng dụng và mã hóa trường khi phù hợp |
-| “Backup nằm trong mạng riêng nên không cần mã hóa” | Bản sao có thể bị di chuyển, sao chép hoặc cấp nhầm quyền | Mã hóa backup, kiểm soát khóa và kiểm thử restore |
-| “Dữ liệu đã được che trên giao diện nên an toàn” | API, DB hoặc log vẫn có thể chứa dữ liệu đầy đủ | Masking đi kèm quyền truy cập, mã hóa và giới hạn log |
-| “Đổi KEK đồng nghĩa dữ liệu đã dùng DEK mới” | Rewrap có thể chỉ thay cách bảo vệ DEK | Xác định mục tiêu rotation; mã hóa lại dữ liệu khi cần đổi DEK |
-| “Xóa khóa dùng chung là đủ để xóa một người” | Có thể xóa nhầm dữ liệu khác, trong khi bản rõ/bản sao còn tồn tại | Thiết kế phạm vi khóa và quy trình xóa từng bản ghi/bản sao |
+| "HTTPS at the gateway is enough" | Gateway → service or service → database hops may transmit plaintext | Inspect and protect every hop |
+| "TLS is enabled so certificate verification can be skipped" | Could accept a spoofed server | Verify CA and hostname; fix the actual certificate issue |
+| "Database encryption protects against any compromised account" | Accounts with read access still obtain plaintext | Reduce privileges, enforce application access controls, and use field encryption where appropriate |
+| "Backups are inside a private network so they don't need encryption" | Copies can be moved, replicated, or mispermissioned | Encrypt backups, control keys, and test restores |
+| "Data is masked on the UI so it is safe" | APIs, DBs, or logs may still contain full data | Pair masking with access controls, encryption, and log restrictions |
+| "Rotating the KEK means data is using a new DEK" | Rewrapping may only change how the DEK is protected | Define rotation goals; re-encrypt data when a new DEK is needed |
+| "Deleting a shared key is enough to delete one person" | Could inadvertently wipe other data while plaintext/copies still remain | Design key scope and per-record/copy deletion workflows |
 
-Khi vận hành, nên theo dõi độ bao phủ TLS, chứng chỉ sắp hết hạn, tỷ lệ kho/bản sao đã được mã hóa, truy cập KMS bất thường, lỗi xác thực AEAD, ngoại lệ phân quyền và kết quả kiểm thử khôi phục. Những tín hiệu này giúp phát hiện sai lệch cấu hình hoặc rò rỉ dữ liệu trước khi biến thành sự cố lớn.
+In operations, monitor TLS coverage, expiring certificates, percentage of encrypted stores/backups, anomalous KMS access, AEAD authentication failures, authorization exceptions, and restore test results. These signals help detect configuration drift or data leaks before they turn into major incidents.
 
-## 8. Ghi nhớ và áp dụng
+## 8. Takeaways and Application
 
-**Mã hóa khi truyền** bảo vệ từng chặng kết nối bằng TLS và xác minh đầu cuối; **mã hóa khi lưu** bảo vệ các bản sao dữ liệu bằng lớp lưu trữ, mã hóa trường và khóa được quản lý chặt chẽ. Cả hai đều cần thiết nhưng chưa đủ khi dữ liệu đã được giải mã để sử dụng.
+**Encryption in transit** protects each connection hop via TLS and endpoint verification; **encryption at rest** protects stored data copies via storage-layer encryption, field encryption, and tightly managed keys. Both are necessary, yet insufficient once data is decrypted for use.
 
-Khi rà soát một luồng dữ liệu cá nhân, hãy lần lượt hỏi: **Thu thập để làm gì? Dữ liệu đi qua đâu? Nằm ở đâu và trong bao lâu? Ai có thể giải mã? Bên nào được nhận? Xóa thế nào kể cả sau khi phục hồi?** Câu trả lời quyết định phạm vi và mức mã hóa phù hợp, đồng thời bảo đảm các biện pháp kỹ thuật phục vụ trực tiếp mục tiêu bảo vệ quyền riêng tư.
+When reviewing a personal data flow, ask sequentially: **Why is it collected? Where does it travel? Where does it reside and for how long? Who can decrypt it? Which parties receive it? How is it deleted, including after restoration?** The answers determine the appropriate encryption scope and level while ensuring technical measures directly serve privacy protection goals.

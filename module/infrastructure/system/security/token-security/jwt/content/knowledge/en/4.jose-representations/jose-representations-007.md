@@ -1,28 +1,28 @@
-# JWT có chữ ký, JWT được mã hóa và Unsecured JWT
+# Signed JWT, Encrypted JWT, and Unsecured JWT
 
-## 1. Ba cách biểu diễn JWT theo mức bảo vệ
+## 1. Three JWT Representations by Protection Level
 
-**JSON Web Token (JWT)** là định dạng biểu diễn một tập claims (*JWT Claims Set*) dưới dạng JSON. JWT mô tả các phát biểu về một chủ thể, bên phát hành, bên nhận hoặc ngữ cảnh sử dụng. Bản thân việc dữ liệu có hình dạng JWT **không tự bảo đảm tính toàn vẹn, tính xác thực hay tính bí mật**. Những thuộc tính đó phụ thuộc vào cách JWT được bảo vệ.
+**JSON Web Token (JWT)** is a format for representing a set of claims (*JWT Claims Set*) in JSON. A JWT conveys assertions about a subject, issuer, recipient, or usage context. The mere fact that data has the shape of a JWT **does not itself guarantee integrity, authenticity, or confidentiality**. Those properties depend on how the JWT is protected.
 
-Trong module **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, nội dung này tập trung vào các lựa chọn bảo vệ JWT theo tiêu chuẩn JOSE: JWS có chữ ký/MAC, JWE mã hóa và Unsecured JWT không có bảo vệ mật mã. Đây là kiến thức ở mức giao thức bảo mật tổng quát, không phụ thuộc một ngôn ngữ lập trình hoặc framework cụ thể.
+In module **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, this section focuses on JWT protection options under JOSE standards: signed/MACed JWS, encrypted JWE, and Unsecured JWT without cryptographic protection. This is general security-protocol knowledge, independent of any specific programming language or framework.
 
-Theo [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519), JWT có thể được biểu diễn theo ba trường hợp quan trọng:
+Per [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519), a JWT can be represented in three primary cases:
 
-1. **JWT có chữ ký hoặc MAC (JWS):** claims được bảo vệ tính toàn vẹn và có thể xác thực bên sở hữu khóa phù hợp. Nội dung thường vẫn đọc được.
-2. **JWT được mã hóa (JWE):** claims được mã hóa để chỉ bên có khả năng khôi phục khóa nội dung mới đọc được; thuật toán mã hóa có xác thực còn bảo vệ tính toàn vẹn của bản mã.
-3. **Unsecured JWT:** JWT không có chữ ký/MAC, sử dụng thuật toán `alg: none`; nội dung không có bảo vệ mật mã ở cấp JWT.
+1. **Signed or MACed JWT (JWS):** claims are integrity-protected and can authenticate a party holding the appropriate key. The content usually remains readable.
+2. **Encrypted JWT (JWE):** claims are encrypted so only a party able to recover the content encryption key can read them; authenticated encryption also protects ciphertext integrity.
+3. **Unsecured JWT:** a JWT with no signature/MAC, using algorithm `alg: none`; the content has no JWT-level cryptographic protection.
 
-| Loại JWT | Cơ chế | Tính toàn vẹn ở cấp token | Tính bí mật của claims | Biểu diễn Compact |
+| JWT Type | Mechanism | Token-Level Integrity | Claims Confidentiality | Compact Representation |
 | --- | --- | --- | --- | --- |
-| **JWT có chữ ký/MAC** | JWS | Có, nếu xác minh thành công | Không | 3 phần |
-| **JWT được mã hóa** | JWE | Có xác thực bản mã theo thuật toán JWE | Có | 5 phần |
-| **Unsecured JWT** | JWS với `alg: none` | Không | Không | 3 phần, phần chữ ký rỗng |
+| **Signed/MACed JWT** | JWS | Yes, if verification succeeds | No | 3 parts |
+| **Encrypted JWT** | JWE | Ciphertext authenticated per JWE algorithm | Yes | 5 parts |
+| **Unsecured JWT** | JWS with `alg: none` | No | No | 3 parts, empty signature |
 
-Trong thực tế API, JWT có chữ ký/MAC thường được dùng khi bên nhận cần xác minh claims; JWT được mã hóa được dùng khi nội dung cần giữ kín; Unsecured JWT thường không phù hợp cho xác thực hoặc phân quyền nếu không có một cơ chế bảo vệ độc lập được giao thức quy định rõ.
+In API practice, signed/MACed JWTs are commonly used when recipients need to verify claims; encrypted JWTs are used when contents must be kept confidential; Unsecured JWTs are generally unsuitable for authentication or authorization without an independent protection mechanism explicitly defined by the protocol.
 
-## 2. Cùng một Claims Set, cách bảo vệ khác nhau
+## 2. Same Claims Set, Different Protection
 
-Giả sử một bên phát hành tạo claims:
+Suppose an issuer constructs the claims:
 
 ```json
 {
@@ -35,28 +35,28 @@ Giả sử một bên phát hành tạo claims:
 }
 ```
 
-Đây là ví dụ minh họa. Các claim có ý nghĩa:
+This is an illustrative example. The claims mean:
 
-- `iss` (*issuer*): bên phát hành token.
-- `sub` (*subject*): chủ thể được token nói đến.
-- `aud` (*audience*): bên nhận dự kiến.
-- `iat` (*issued at*): thời điểm phát hành.
-- `exp` (*expiration time*): thời điểm hết hạn.
-- `scope`: ví dụ về claim do giao thức/ứng dụng quy ước; không phải claim đăng ký cốt lõi bắt buộc của JWT.
+- `iss` (*issuer*): the party issuing the token.
+- `sub` (*subject*): the subject the token refers to.
+- `aud` (*audience*): the intended recipient.
+- `iat` (*issued at*): time of issuance.
+- `exp` (*expiration time*): time of expiration.
+- `scope`: example of a protocol/application-defined claim; not a mandatory core registered JWT claim.
 
-Cùng một Claims Set có thể được:
+The exact same Claims Set can be:
 
-- Đưa vào payload của JWS Compact và ký/MAC.
-- Dùng làm plaintext của JWE Compact và mã hóa.
-- Đưa vào một JWS với `alg: none`, không tạo chữ ký/MAC.
+- Placed as the payload of a JWS Compact token and signed/MACed.
+- Used as the plaintext of a JWE Compact token and encrypted.
+- Placed into a JWS with `alg: none`, producing no signature/MAC.
 
-Claims không đổi ý nghĩa chỉ vì cách bảo vệ thay đổi. Nhưng khả năng tin cậy và xử lý chúng thay đổi đáng kể: claims chỉ được sử dụng sau khi bên nhận thực hiện đúng cơ chế bảo vệ mà giao thức yêu cầu.
+Claims do not change meaning just because the protection method changes. However, how far they can be trusted and how they are processed change substantially: claims may be used only after the recipient executes the exact protection mechanism required by the protocol.
 
-## 3. JWT có chữ ký hoặc MAC: JWS
+## 3. Signed or MACed JWT: JWS
 
-### 3.1. Cấu trúc
+### 3.1. Structure
 
-JWT có chữ ký/MAC thường dùng **JWS Compact Serialization**, gồm ba phần:
+A signed/MACed JWT typically uses **JWS Compact Serialization**, consisting of three parts:
 
 ```text
 BASE64URL(UTF8(Protected Header))
@@ -66,7 +66,7 @@ BASE64URL(JWT Claims Set)
 BASE64URL(Signature-or-MAC)
 ```
 
-Ví dụ header:
+Example header:
 
 ```json
 {
@@ -76,15 +76,15 @@ Ví dụ header:
 }
 ```
 
-- `alg` chỉ thuật toán JWS được dùng để tạo/xác minh chữ ký hoặc MAC.
-- `typ` có thể xác định loại đối tượng là JWT; giá trị này hữu ích để phân biệt token theo profile.
-- `kid` gợi ý định danh khóa dùng để tìm khóa phù hợp trong nguồn khóa đã tin cậy.
+- `alg` indicates the JWS algorithm used to create/verify the signature or MAC.
+- `typ` can identify the object type as JWT; this value is useful for distinguishing tokens by profile.
+- `kid` hints at the key identifier used to locate the matching key in a trusted key source.
 
-Ví dụ `PS256` là chữ ký RSA-PSS với SHA-256. Một JWS cũng có thể sử dụng MAC đối xứng như `HS256`. Vì vậy, cách gọi phổ biến “JWT có chữ ký” thường bao gồm cả JWT được bảo vệ bằng MAC; xét chính xác về mật mã, HMAC là MAC chứ không phải chữ ký số bất đối xứng.
+For example, `PS256` is an RSA-PSS signature with SHA-256. A JWS can also use a symmetric MAC such as `HS256`. Thus, the common phrase "signed JWT" often encompasses MAC-protected JWTs as well; cryptographically speaking, HMAC is a MAC rather than an asymmetric digital signature.
 
-### 3.2. Dữ liệu được ký/MAC
+### 3.2. What Data Is Signed/MACed
 
-Với JWS Compact thông thường:
+For standard JWS Compact:
 
 ```text
 headerSegment  = BASE64URL(UTF8(protectedHeaderJSON))
@@ -98,35 +98,35 @@ token = headerSegment + "." + payloadSegment
         + "." + BASE64URL(signatureOrMAC)
 ```
 
-Chữ ký/MAC bảo vệ chính xác hai đoạn đầu cùng dấu chấm ở giữa. Khi xác minh, bên nhận phải dùng nguyên hai đoạn gốc trong token. Không parse JSON rồi serialize lại để tạo signing input, vì thứ tự thuộc tính, khoảng trắng hoặc biểu diễn bytes có thể khác.
+The signature/MAC protects the exact first two segments along with the dot between them. During verification, the recipient must use the original two segments from the token verbatim. Do not parse JSON and re-serialize it to construct the signing input, as property order, whitespace, or byte representation may differ.
 
-### 3.3. Mô hình khóa và mức tin cậy
+### 3.3. Key Model and Trust Level
 
-| Cơ chế | Thuật toán ví dụ | Khóa tạo | Khóa xác minh | Ý nghĩa |
+| Mechanism | Example Algorithm | Creation Key | Verification Key | Implication |
 | --- | --- | --- | --- | --- |
-| MAC đối xứng | `HS256` | Khóa bí mật chung | Cùng khóa bí mật | Bên tạo và bên xác minh đều có khả năng tạo MAC |
-| Chữ ký bất đối xứng | `PS256`, `ES256` | Khóa riêng của issuer | Khóa công khai tương ứng | Bên nhận có thể xác minh mà không giữ khóa ký riêng |
+| Symmetric MAC | `HS256` | Shared secret key | Same secret key | Both creator and verifier can produce MACs |
+| Asymmetric signature | `PS256`, `ES256` | Issuer's private key | Corresponding public key | Recipient can verify without holding the private signing key |
 
-Với chữ ký bất đối xứng, khóa công khai có thể được phân phối qua JWK/JWKS từ nguồn đã được cấu hình tin cậy. Với MAC, mọi bên giữ khóa chung đều có khả năng tạo token hợp lệ, vì thế không thể dùng MAC để phân biệt bên nào trong nhóm đã tạo token.
+With asymmetric signatures, public keys can be distributed via JWK/JWKS from a configured trusted source. With MACs, any party holding the shared key can create valid tokens, so a MAC alone cannot distinguish which party within the shared-key group created the token.
 
-### 3.4. JWS không che giấu claims
+### 3.4. JWS Does Not Conceal Claims
 
-Header và payload của JWS Compact chỉ được base64url-encode. Người sở hữu token có thể giải mã hai phần này và đọc claims mà không cần khóa bí mật.
+The header and payload of JWS Compact are only base64url-encoded. Anyone holding the token can decode these two parts and read the claims without a secret key.
 
-Vì vậy:
+Therefore:
 
-- Không đặt mật khẩu, khóa bí mật hoặc dữ liệu cần giữ kín vào payload JWS.
-- Không xem base64url là mã hóa.
-- Nếu chỉ cần bảo vệ tính toàn vẹn và xác thực, JWS có thể phù hợp.
-- Nếu claims cần được giữ kín, cần JWE hoặc cơ chế mã hóa phù hợp.
+- Do not place passwords, secret keys, or confidential data into a JWS payload.
+- Do not treat base64url as encryption.
+- If only integrity and authenticity protection are needed, JWS may be appropriate.
+- If claims must be kept confidential, JWE or an appropriate encryption mechanism is needed.
 
-**Chữ ký hợp lệ không có nghĩa claims hợp lệ về nghiệp vụ.** Bên nhận vẫn phải kiểm tra issuer, audience, thời hạn, loại token và quyền được yêu cầu.
+**A valid signature does not mean the claims are valid for business logic.** The recipient must still validate issuer, audience, timestamps, token type, and required permissions.
 
-## 4. JWT được mã hóa: JWE
+## 4. Encrypted JWT: JWE
 
-### 4.1. Cấu trúc năm phần
+### 4.1. Five-Part Structure
 
-JWT được mã hóa thường dùng **JWE Compact Serialization**, có năm đoạn:
+An encrypted JWT typically uses **JWE Compact Serialization**, which has five segments:
 
 ```text
 BASE64URL(Protected Header)
@@ -140,7 +140,7 @@ BASE64URL(Ciphertext)
 BASE64URL(Authentication Tag)
 ```
 
-Ví dụ Protected Header:
+Example Protected Header:
 
 ```json
 {
@@ -151,53 +151,53 @@ Ví dụ Protected Header:
 }
 ```
 
-Các trường quan trọng:
+Important fields:
 
-- `alg`: thuật toán quản lý/thiết lập Content Encryption Key (CEK), ví dụ `RSA-OAEP-256`.
-- `enc`: thuật toán mã hóa nội dung bằng CEK, ví dụ `A256GCM`.
-- `cty`: loại nội dung bên trong. `cty: JWT` thường được dùng khi JWE chứa một JWT lồng nhau.
-- `kid`: gợi ý khóa recipient dùng để giải mã hoặc khôi phục CEK.
+- `alg`: algorithm for managing/establishing the Content Encryption Key (CEK), e.g., `RSA-OAEP-256`.
+- `enc`: algorithm for encrypting content using the CEK, e.g., `A256GCM`.
+- `cty`: inner content type. `cty: JWT` is commonly used when the JWE contains a nested JWT.
+- `kid`: hint for the recipient key used to decrypt or recover the CEK.
 
-Năm phần của JWE Compact:
+The five parts of JWE Compact:
 
-| Phần | Ý nghĩa |
+| Part | Meaning |
 | --- | --- |
-| Protected Header | Thông tin thuật toán và tham số JOSE, được bảo vệ tính toàn vẹn |
-| Encrypted Key | CEK đã được mã hóa/bọc cho recipient; có thể rỗng với một số thuật toán |
-| IV | Giá trị khởi tạo/nonce của thuật toán mã hóa nội dung |
-| Ciphertext | Plaintext sau khi mã hóa |
-| Authentication Tag | Giá trị xác thực bản mã và dữ liệu AAD |
+| Protected Header | Algorithm metadata and JOSE parameters, integrity-protected |
+| Encrypted Key | CEK encrypted/wrapped for the recipient; may be empty for some algorithms |
+| IV | Initialization value/nonce for the content encryption algorithm |
+| Ciphertext | Encrypted plaintext |
+| Authentication Tag | Value authenticating the ciphertext and AAD |
 
-### 4.2. Hai lớp thuật toán: alg và enc
+### 4.2. Two Algorithm Layers: alg and enc
 
-JWE tách biệt quản lý khóa và mã hóa nội dung:
+JWE separates key management from content encryption:
 
-1. Bên gửi tạo hoặc thiết lập CEK phù hợp với `enc`.
-2. Bên gửi dùng `alg` để mã hóa/bọc CEK cho recipient hoặc thực hiện thỏa thuận khóa.
-3. CEK được dùng cùng IV và AAD để mã hóa plaintext, tạo ciphertext và Authentication Tag.
-4. Bên nhận dùng khóa phù hợp để khôi phục CEK, sau đó giải mã và xác minh tag.
+1. Sender generates or establishes a CEK appropriate for `enc`.
+2. Sender uses `alg` to encrypt/wrap the CEK for the recipient or perform key agreement.
+3. The CEK is used with IV and AAD to encrypt the plaintext, producing ciphertext and Authentication Tag.
+4. Recipient uses the appropriate key to recover the CEK, then decrypts and verifies the tag.
 
-Ví dụ, với `RSA-OAEP-256` và `A256GCM`, CEK được bọc cho khóa công khai của recipient; recipient dùng khóa riêng tương ứng để khôi phục CEK và dùng CEK giải mã ciphertext.
+For example, with `RSA-OAEP-256` and `A256GCM`, the CEK is wrapped for the recipient's public key; the recipient uses its matching private key to recover the CEK and decrypts the ciphertext with the CEK.
 
-### 4.3. JWE bảo vệ điều gì?
+### 4.3. What Does JWE Protect?
 
-JWE cung cấp:
+JWE provides:
 
-- **Tính bí mật:** người không có khả năng khôi phục CEK không thể đọc plaintext theo giả định an toàn của thuật toán và khóa.
-- **Tính toàn vẹn/xác thực bản mã:** thay đổi ciphertext, IV hoặc AAD sẽ khiến kiểm tra Authentication Tag thất bại theo thuật toán được sử dụng.
-- **Bảo vệ Protected Header:** các tham số được bảo vệ được ràng buộc vào AAD.
+- **Confidentiality:** anyone unable to recover the CEK cannot read the plaintext under the security assumptions of the algorithms and keys.
+- **Ciphertext integrity/authenticity:** modifying the ciphertext, IV, or AAD causes Authentication Tag verification to fail under the algorithm used.
+- **Protected Header integrity:** protected parameters are bound into the AAD.
 
-JWE không tự chứng minh ai đã phát hành nội dung. Ví dụ, bất kỳ ai có khóa công khai mã hóa của recipient thường đều có thể tạo một JWE mà recipient giải mã được. Nếu cần xác minh nội dung do issuer cụ thể phát hành, cần chữ ký JWS bên trong hoặc cơ chế xác thực nguồn gốc khác.
+JWE does not independently prove who issued the content. For instance, anyone possessing the recipient's public encryption key can generally create a JWE that the recipient can decrypt. If verifying that the content was issued by a specific issuer is required, an inner JWS signature or another origin-authentication mechanism is needed.
 
-### 4.4. JWE JSON và JWE Compact trong JWT
+### 4.4. JWE JSON vs. JWE Compact in JWT
 
-RFC 7519 quy định JWT được biểu diễn bằng JWS Compact hoặc JWE Compact. JWE JSON General/Flattened là các serialization JWE tổng quát; không nên tự động xem một đối tượng JWE JSON có claims bên trong là JWT Compact.
+RFC 7519 specifies that JWTs are represented using JWS Compact or JWE Compact. JWE JSON General/Flattened are general JWE serializations; a JWE JSON object containing claims inside should not automatically be treated as a Compact JWT.
 
-## 5. Unsecured JWT: JWT không có chữ ký/MAC
+## 5. Unsecured JWT: JWT Without a Signature/MAC
 
-### 5.1. Cấu trúc với alg: none
+### 5.1. Structure with alg: none
 
-RFC 7519 định nghĩa **Unsecured JWT** là JWT được biểu diễn dưới dạng JWS với thuật toán `none`. Header có dạng:
+RFC 7519 defines an **Unsecured JWT** as a JWT represented as a JWS using the `none` algorithm. The header takes the form:
 
 ```json
 {
@@ -206,65 +206,65 @@ RFC 7519 định nghĩa **Unsecured JWT** là JWT được biểu diễn dưới
 }
 ```
 
-Dạng Compact có ba phần, nhưng phần chữ ký rỗng:
+The Compact form has three parts, but the signature part is empty:
 
 ```text
 BASE64URL(Protected Header).BASE64URL(Claims Set).
 ```
 
-Dấu chấm cuối cùng vẫn là dấu phân tách phần thứ ba. Ví dụ hình dạng:
+The trailing dot remains as the delimiter for the third part. Shape example:
 
 ```text
 eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhY2NvdW50LTQyIn0.
 ```
 
-Chuỗi trên chỉ minh họa cấu trúc. Nó không có chữ ký/MAC và không cung cấp bảo đảm toàn vẹn ở cấp JWT.
+The string above only illustrates structure. It has no signature/MAC and provides no JWT-level integrity guarantee.
 
-### 5.2. Hệ quả bảo mật
+### 5.2. Security Consequences
 
-Vì không có chữ ký/MAC:
+Because there is no signature/MAC:
 
-- Bất kỳ ai có thể sửa payload đều có thể thay đổi claims mà không cần khóa ký.
-- Không có bằng chứng mật mã rằng token được tạo bởi issuer đã khai báo trong `iss`.
-- Không có cơ chế phát hiện chỉnh sửa header hoặc payload ở cấp JWT.
-- Claims như `sub`, `aud`, `exp`, `scope` không thể được tin chỉ vì chúng xuất hiện trong token.
+- Anyone able to edit the payload can alter claims without needing a signing key.
+- There is no cryptographic proof that the token was created by the issuer declared in `iss`.
+- There is no JWT-level mechanism to detect header or payload tampering.
+- Claims such as `sub`, `aud`, `exp`, and `scope` cannot be trusted merely because they appear in the token.
 
-TLS có thể bảo vệ dữ liệu trong quá trình truyền giữa hai điểm kết nối, nhưng **không biến một Unsecured JWT thành JWT có chữ ký**. Nếu token bị lộ, lưu trữ sai hoặc được chuyển qua một thành phần không đáng tin, nội dung có thể bị sửa mà không có kiểm tra mật mã ở cấp token.
+TLS can protect data in transit between two endpoints, but **it does not turn an Unsecured JWT into a signed JWT**. If the token is exposed, improperly stored, or forwarded through an untrusted component, its content can be modified with no token-level cryptographic check.
 
-### 5.3. Có nên chấp nhận alg: none?
+### 5.3. Should alg: none Be Accepted?
 
-Trong hệ thống xác thực/phân quyền thông thường, chính sách nên **từ chối Unsecured JWT**. RFC 8725 khuyến nghị tránh các cấu hình thuật toán không an toàn và yêu cầu kiểm soát thuật toán chặt chẽ.
+In ordinary authentication/authorization systems, policy should **reject Unsecured JWTs**. RFC 8725 recommends avoiding insecure algorithm configurations and requires strict algorithm control.
 
-Một giao thức đặc biệt có thể định nghĩa ngữ cảnh sử dụng token không được bảo vệ mật mã nếu nó có cơ chế bảo vệ độc lập và xác định rõ ranh giới tin cậy. Khi đó, việc chấp nhận phải được cấu hình tường minh cho đúng loại token và đúng ngữ cảnh. Không được:
+A specialized protocol might define a context for using cryptographically unprotected tokens if it has an independent protection mechanism and clearly defined trust boundaries. Even then, acceptance must be explicitly configured for that specific token type and context. Never:
 
-- Chấp nhận `none` chỉ vì thư viện có hỗ trợ.
-- Cho token tự chọn `alg` mà không có allowlist.
-- Dùng cùng một luồng xác minh cho token có chữ ký và token không chữ ký.
-- Chấp nhận Unsecured JWT để cấp quyền chỉ dựa trên claims chưa được xác thực.
+- Accept `none` simply because a library supports it.
+- Let the token choose `alg` freely without an allowlist.
+- Share the same verification path for signed tokens and unsigned tokens.
+- Accept an Unsecured JWT to grant access based solely on unverified claims.
 
-## 6. Nested JWT: vừa ký vừa mã hóa
+## 6. Nested JWT: Both Signed and Encrypted
 
-Khi cần cả xác thực nguồn gốc và tính bí mật, có thể kết hợp JWS và JWE theo mô hình **Nested JWT**:
+When both origin authentication and confidentiality are required, JWS and JWE can be combined in a **Nested JWT** pattern:
 
-1. Tạo JWT Claims Set.
-2. Đóng gói claims thành JWS Compact và ký/MAC bằng khóa của issuer.
-3. Dùng toàn bộ JWS Compact làm plaintext của JWE.
-4. Mã hóa JWE cho recipient.
+1. Construct the JWT Claims Set.
+2. Package the claims as JWS Compact and sign/MAC with the issuer's key.
+3. Use the entire JWS Compact string as the plaintext of a JWE.
+4. Encrypt the JWE for the recipient.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    C["JWT Claims Set"] --> S["JWS Compact<br/>Ký/MAC bằng khóa issuer"]
-    S --> P["JWS Compact làm plaintext"]
-    P --> E["JWE Compact<br/>Mã hóa cho recipient"]
-    E --> T["Nested JWT bên ngoài"]
-    T --> D["Recipient giải mã JWE"]
-    D --> V["Xác minh JWS bên trong"]
-    V --> Q["Kiểm tra claims và chính sách"]
+    C["JWT Claims Set"] --> S["JWS Compact<br/>Sign/MAC with issuer key"]
+    S --> P["JWS Compact as plaintext"]
+    P --> E["JWE Compact<br/>Encrypt for recipient"]
+    E --> T["Outer Nested JWT"]
+    T --> D["Recipient decrypts JWE"]
+    D --> V["Verify inner JWS"]
+    V --> Q["Validate claims and policy"]
 ```
 
-Protected Header của JWS bên trong có thể là:
+The inner JWS Protected Header may look like:
 
 ```json
 {
@@ -274,7 +274,7 @@ Protected Header của JWS bên trong có thể là:
 }
 ```
 
-Protected Header của JWE bên ngoài có thể là:
+The outer JWE Protected Header may look like:
 
 ```json
 {
@@ -285,181 +285,181 @@ Protected Header của JWE bên ngoài có thể là:
 }
 ```
 
-Trong trường hợp này:
+In this case:
 
-- Lớp JWE bên ngoài bảo vệ tính bí mật của JWS bên trong.
-- Lớp JWS bên trong bảo vệ tính toàn vẹn và xác thực nội dung theo khóa ký/MAC.
-- `cty: JWT` trên lớp ngoài chỉ ra nội dung bên trong là một JWT lồng nhau.
+- The outer JWE layer protects the confidentiality of the inner JWS.
+- The inner JWS layer protects content integrity and authenticity under the signing/MAC key.
+- `cty: JWT` on the outer layer indicates the inner content is a nested JWT.
 
-Khi nhận, recipient phải giải mã JWE thành công, sau đó xác minh JWS bên trong và kiểm tra claims. **Giải mã JWE thành công không thay thế xác minh chữ ký JWS.**
+Upon receipt, the recipient must successfully decrypt the JWE, then verify the inner JWS and check the claims. **Successful JWE decryption does not replace verifying the JWS signature.**
 
-## 7. So sánh ba loại JWT
+## 7. Comparison of the Three JWT Types
 
-| Tiêu chí | JWT có chữ ký/MAC (JWS) | JWT được mã hóa (JWE) | Unsecured JWT |
+| Criterion | Signed/MACed JWT (JWS) | Encrypted JWT (JWE) | Unsecured JWT |
 | --- | --- | --- | --- |
-| Serialization phổ biến | JWS Compact | JWE Compact | JWS với `alg: none` |
-| Số phần Compact | 3 | 5 | 3, signature rỗng |
-| Bảo vệ toàn vẹn | Có | Có xác thực bản mã | Không |
-| Xác thực nguồn tạo | Có thể, theo mô hình khóa | Không tự có | Không |
-| Giữ kín claims | Không | Có | Không |
-| Có thể đọc payload trực tiếp? | Có | Không nếu không giải mã | Có |
-| Khóa cần thiết ở bên nhận | Khóa xác minh/MAC | Khóa khôi phục CEK/giải mã | Không có khóa xác minh JWT |
-| Dùng phổ biến cho API | Có | Khi cần bí mật nội dung | Không nên dùng cho xác thực/phân quyền |
+| Common serialization | JWS Compact | JWE Compact | JWS with `alg: none` |
+| Compact segment count | 3 | 5 | 3, empty signature |
+| Integrity protection | Yes | Ciphertext authenticated | No |
+| Origin authentication | Possible, depending on key model | Not inherent | No |
+| Keeps claims confidential | No | Yes | No |
+| Payload directly readable? | Yes | Not without decryption | Yes |
+| Key needed at recipient | Verification/MAC key | CEK recovery / decryption key | No JWT verification key |
+| Common in APIs | Yes | When content secrecy is needed | Should not be used for authn/authz |
 
-**Lưu ý:** JWE bảo vệ bản mã bằng thuật toán mã hóa có xác thực, nhưng không đồng nghĩa có chữ ký số của issuer. Nếu yêu cầu cả hai thuộc tính, sử dụng Nested JWT hoặc cơ chế xác thực nguồn gốc tương đương.
+**Note:** JWE protects ciphertext using an authenticated encryption algorithm, which does not equate to having the issuer's digital signature. If both properties are required, use a Nested JWT or an equivalent origin-authentication mechanism.
 
-## 8. Quy trình tiếp nhận và xác minh JWT
+## 8. JWT Acceptance and Verification Flow
 
-Không nên chỉ nhìn số đoạn hoặc decode payload để quyết định token có hợp lệ hay không. Bên nhận phải biết giao thức mong đợi loại JWT nào và thực hiện đúng các bước.
+Never rely solely on segment count or payload decoding to decide whether a token is valid. The recipient must know which JWT type the protocol expects and follow the proper steps.
 
-### 8.1. Kiểm tra cấu trúc và loại token
+### 8.1. Structure and Token Type Checks
 
-1. Xác định endpoint/giao thức đang chờ JWS, JWE hay Nested JWT.
-2. Kiểm tra cấu trúc Compact tương ứng: JWS có ba phần; JWE có năm phần.
-3. Parse header theo quy tắc nghiêm ngặt và giới hạn kích thước token.
-4. Kiểm tra token type/profile theo cấu hình; không để token thuộc loại khác được sử dụng thay thế.
+1. Identify whether the endpoint/protocol expects JWS, JWE, or Nested JWT.
+2. Check the corresponding Compact structure: JWS has three parts; JWE has five parts.
+3. Parse the header strictly and enforce token size limits.
+4. Check token type/profile against configuration; prevent tokens of another type from being substituted.
 
-Số phần chỉ là kiểm tra cấu trúc sơ bộ. Một chuỗi ba phần chưa chắc là JWT hợp lệ; một chuỗi năm phần chưa chắc có thể giải mã hoặc được chấp nhận.
+Segment count is only a preliminary structural check. A three-part string is not necessarily a valid JWT; a five-part string is not necessarily decryptable or acceptable.
 
-### 8.2. Với JWT có chữ ký/MAC
+### 8.2. For Signed/MACed JWT
 
-1. Chỉ chấp nhận `alg` nằm trong allowlist đã cấu hình.
-2. Chọn khóa từ nguồn tin cậy gắn với issuer/ngữ cảnh dự kiến; `kid` chỉ là gợi ý tra cứu.
-3. Xác minh chữ ký/MAC trên signing input tạo từ hai đoạn gốc.
-4. Nếu xác minh thất bại, từ chối token; không tiếp tục sử dụng claims.
-5. Khi thành công, parse Claims Set và kiểm tra các điều kiện nghiệp vụ.
+1. Accept only `alg` values in the configured allowlist.
+2. Select the key from a trusted source bound to the expected issuer/context; `kid` is only a lookup hint.
+3. Verify the signature/MAC over the signing input formed from the original two segments.
+4. If verification fails, reject the token; do not proceed to use claims.
+5. On success, parse the Claims Set and check business conditions.
 
-Không dùng thuật toán do token tự khai báo như một chính sách. Không cho phép thuật toán `none` trong luồng yêu cầu token có bảo vệ mật mã.
+Do not treat a token-declared algorithm as policy. Do not allow `none` in flows requiring cryptographically protected tokens.
 
-### 8.3. Với JWT được mã hóa
+### 8.3. For Encrypted JWT
 
-1. Chỉ chấp nhận `alg` và `enc` được cho phép.
-2. Chọn recipient/key phù hợp từ cấu hình tin cậy.
-3. Khôi phục CEK và giải mã JWE.
-4. Xác minh Authentication Tag trước khi cung cấp plaintext.
-5. Nếu plaintext là JWS lồng nhau, tiếp tục xác minh chữ ký/MAC bên trong.
-6. Parse Claims Set và kiểm tra các điều kiện nghiệp vụ.
+1. Accept only permitted `alg` and `enc` values.
+2. Select the appropriate recipient/key from trusted configuration.
+3. Recover the CEK and decrypt the JWE.
+4. Verify the Authentication Tag before releasing plaintext.
+5. If plaintext is a nested JWS, continue verifying the inner signature/MAC.
+6. Parse the Claims Set and check business conditions.
 
-Không coi JWE giải mã thành công là bằng chứng issuer đã ký claims.
+Do not treat successful JWE decryption as proof that the issuer signed the claims.
 
-### 8.4. Với Unsecured JWT
+### 8.4. For Unsecured JWT
 
-Trong luồng xác thực/phân quyền thông thường, từ chối `alg: none`. Chỉ xử lý nếu một profile đặc biệt đã quy định rõ cách bảo vệ độc lập, loại token, nguồn gửi và giới hạn sử dụng; tuyệt đối không trộn vào luồng xác minh JWS có chữ ký/MAC.
+In ordinary authentication/authorization flows, reject `alg: none`. Process it only if a specialized profile explicitly specifies independent protection, token type, sender source, and usage limits; never mix it into the signed/MACed JWS verification flow.
 
-## 9. Kiểm tra claims sau khi bảo vệ mật mã
+## 9. Claims Validation After Cryptographic Protection
 
-JWS/JWE chỉ giải quyết một phần yêu cầu an ninh. Sau khi hoàn tất các bước mật mã, bên nhận vẫn phải kiểm tra claims theo giao thức và mục đích sử dụng.
+JWS/JWE addresses only part of the security requirements. After completing cryptographic steps, the recipient must still validate claims according to protocol and intended use.
 
-| Claim/điều kiện | Cách kiểm tra |
+| Claim / Condition | How to Validate |
 | --- | --- |
-| `iss` | So khớp chính xác với issuer được cấu hình tin cậy |
-| `aud` | Đảm bảo bên nhận hiện tại nằm trong audience được phép |
-| `exp` | Từ chối khi thời điểm hiện tại bằng hoặc sau thời điểm hết hạn, có thể áp dụng clock skew nhỏ theo chính sách |
-| `nbf` | Không chấp nhận trước thời điểm bắt đầu hiệu lực |
-| `iat` | Kiểm tra thời điểm phát hành và giới hạn tuổi token nếu chính sách yêu cầu |
-| `sub` | Diễn giải chủ thể trong đúng issuer và ngữ cảnh |
-| `jti` | Có thể hỗ trợ nhận diện token/replay nếu hệ thống lưu và kiểm tra trạng thái tương ứng |
-| Token type | Đảm bảo token được dùng đúng mục đích, tránh nhầm access token, ID token hoặc loại JWT khác |
-| Quyền/claims ứng dụng | Kiểm tra quyền cần thiết và phạm vi tài nguyên trước khi thực hiện hành động |
+| `iss` | Exact match against a configured trusted issuer |
+| `aud` | Ensure the current recipient is in the permitted audience |
+| `exp` | Reject when current time is at or after expiration, optionally allowing a small policy-defined clock skew |
+| `nbf` | Do not accept before the not-before time |
+| `iat` | Check issuance time and maximum token age if required by policy |
+| `sub` | Interpret subject within the right issuer and context |
+| `jti` | Can assist token/replay tracking if the system stores and checks state accordingly |
+| Token type | Ensure the token is used for its intended purpose, avoiding confusion among access tokens, ID tokens, or other JWT types |
+| Permissions / application claims | Check required scopes/permissions and resource boundaries before executing actions |
 
-Không phải mọi claim đều bắt buộc cho mọi JWT. Profile/giao thức cụ thể phải xác định claim nào bắt buộc, cách so khớp và chính sách thời gian.
+Not every claim is mandatory for every JWT. Specific profiles/protocols must define required claims, matching rules, and time policies.
 
-## 10. Những lỗi bảo mật thường gặp
+## 10. Common Security Mistakes
 
-### 10.1. Chỉ decode rồi tin claims
+### 10.1. Only decoding and trusting claims
 
-Base64url decoding không xác minh chữ ký/MAC và không giải mã JWE. Kẻ tấn công có thể sửa payload của JWS hoặc Unsecured JWT.
+Base64url decoding neither verifies a signature/MAC nor decrypts a JWE. An attacker can modify the payload of a JWS or Unsecured JWT.
 
-**Cách xử lý:** xác minh mật mã theo loại token trước khi sử dụng claims.
+**Remediation:** perform cryptographic verification appropriate to the token type before using claims.
 
-### 10.2. Nhầm JWS với JWE
+### 10.2. Confusing JWS with JWE
 
-JWS thường để lộ payload; JWE mã hóa plaintext. Dùng JWS khi dữ liệu cần bí mật sẽ làm lộ claims cho bất kỳ ai có token.
+JWS normally exposes its payload; JWE encrypts the plaintext. Using JWS when data needs secrecy exposes claims to anyone holding the token.
 
-**Cách xử lý:** xác định rõ thuộc tính cần bảo vệ: tính toàn vẹn/xác thực, tính bí mật hay cả hai.
+**Remediation:** clearly identify required security properties: integrity/authenticity, confidentiality, or both.
 
-### 10.3. Cho phép alg: none ngoài ý muốn
+### 10.3. Unintentionally allowing alg: none
 
-Một bộ xác minh chấp nhận `none` trong luồng vốn yêu cầu chữ ký/MAC sẽ cho phép token không có bảo vệ mật mã.
+A verifier accepting `none` in a flow expecting a signature/MAC allows tokens with no cryptographic protection.
 
-**Cách xử lý:** allowlist thuật toán rõ ràng; từ chối `none` trong các luồng xác thực/phân quyền thông thường.
+**Remediation:** enforce an explicit algorithm allowlist; reject `none` in standard authentication/authorization flows.
 
-### 10.4. Nhầm JWE với chữ ký issuer
+### 10.4. Confusing JWE with an issuer signature
 
-Mã hóa bằng khóa công khai của recipient không chứng minh ai đã tạo JWE. Bất kỳ ai biết khóa công khai đó có thể tạo bản mã.
+Encrypting with the recipient's public key does not prove who created the JWE. Anyone knowing that public key can create ciphertext.
 
-**Cách xử lý:** thêm chữ ký JWS bên trong nếu cần xác thực nguồn phát hành.
+**Remediation:** add an inner JWS signature if issuer origin authentication is required.
 
-### 10.5. Dùng một loại JWT cho nhiều mục đích
+### 10.5. Using one JWT type for multiple purposes
 
-Một token được phát hành cho một audience hoặc một giao thức không tự động hợp lệ trong ngữ cảnh khác. Việc dùng lẫn loại token có thể tạo ra lỗi nhầm lẫn ngữ cảnh (*cross-JWT confusion*).
+A token issued for one audience or protocol is not automatically valid in another context. Mixing token types can cause *cross-JWT confusion* vulnerabilities.
 
-**Cách xử lý:** kiểm tra `iss`, `aud`, token type và các claim bắt buộc; tách biệt profile xác minh cho các loại JWT khác nhau.
+**Remediation:** validate `iss`, `aud`, token type, and required claims; separate verification profiles for distinct JWT types.
 
-### 10.6. Coi chữ ký hợp lệ là đủ để cấp quyền
+### 10.6. Treating a valid signature as sufficient for authorization
 
-Chữ ký hợp lệ không chứng minh token chưa hết hạn, đúng audience, có quyền phù hợp hoặc chưa bị thu hồi theo chính sách ứng dụng.
+A valid signature does not prove the token is unexpired, targets the right audience, carries appropriate permissions, or remains unrevoked under application policy.
 
-**Cách xử lý:** xác minh mật mã trước, sau đó kiểm tra toàn bộ claims và quyền theo ngữ cảnh.
+**Remediation:** verify cryptography first, then validate all claims and permissions in context.
 
-### 10.7. Phát plaintext JWE trước khi tag hợp lệ
+### 10.7. Releasing JWE plaintext before tag validation
 
-Nếu ứng dụng dùng dữ liệu giải mã một phần trước khi xác minh Authentication Tag, có thể tạo kênh rò rỉ hoặc xử lý nội dung bị chỉnh sửa.
+If an application uses partially decrypted data before verifying the Authentication Tag, it can create leakage channels or process tampered content.
 
-**Cách xử lý:** chỉ sử dụng plaintext sau khi xác thực tag thành công; xử lý lỗi giải mã thống nhất.
+**Remediation:** use plaintext only after tag verification succeeds; handle decryption failures uniformly.
 
-## 11. Checklist lựa chọn và triển khai
+## 11. Selection and Implementation Checklist
 
-- [ ] Xác định claims có cần giữ kín hay chỉ cần bảo vệ tính toàn vẹn/xác thực.
-- [ ] Dùng JWS Compact cho JWT có chữ ký/MAC khi payload có thể được đọc.
-- [ ] Dùng JWE Compact cho JWT cần mã hóa và chỉ có một recipient.
-- [ ] Dùng Nested JWT nếu vừa cần bí mật vừa cần xác minh chữ ký issuer.
-- [ ] Không chấp nhận Unsecured JWT trong luồng xác thực/phân quyền thông thường.
-- [ ] Allowlist `alg` và `enc`; ràng buộc thuật toán với khóa và loại token.
-- [ ] Chọn khóa từ nguồn tin cậy; không tin `kid` hoặc URL khóa do token tự cung cấp.
-- [ ] Xác minh chữ ký/MAC hoặc Authentication Tag trước khi sử dụng claims/plaintext.
-- [ ] Kiểm tra `iss`, `aud`, `exp`, `nbf`, token type và quyền ứng dụng.
-- [ ] Phân biệt các loại token để tránh cross-JWT confusion.
-- [ ] Bảo vệ token khỏi bị đánh cắp, rò rỉ và replay theo yêu cầu của giao thức.
-- [ ] Giới hạn kích thước, thời hạn và phạm vi quyền của token.
+- [ ] Determine whether claims must be kept confidential or only require integrity/authenticity protection.
+- [ ] Use JWS Compact for signed/MACed JWTs when the payload may be read.
+- [ ] Use JWE Compact for JWTs needing encryption with a single recipient.
+- [ ] Use Nested JWT if both confidentiality and issuer signature verification are required.
+- [ ] Reject Unsecured JWTs in ordinary authentication/authorization flows.
+- [ ] Allowlist `alg` and `enc`; bind algorithms to keys and token types.
+- [ ] Select keys from trusted sources; do not trust token-supplied `kid` or key URLs.
+- [ ] Verify the signature/MAC or Authentication Tag before using claims/plaintext.
+- [ ] Validate `iss`, `aud`, `exp`, `nbf`, token type, and application permissions.
+- [ ] Segregate token types to prevent cross-JWT confusion.
+- [ ] Protect tokens against theft, leakage, and replay per protocol requirements.
+- [ ] Limit token size, lifetime, and permission scope.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** JWT có chữ ký/MAC có che giấu payload không?
+**Question 1.** Does a signed/MACed JWT conceal its payload?
 
-**Đáp án:** Không. Payload JWS thường chỉ base64url-encode nên người sở hữu token có thể đọc.
+**Answer:** No. A standard JWS payload is only base64url-encoded, so anyone holding the token can read it.
 
-**Câu 2.** JWS dùng `HS256` có phải chữ ký số bất đối xứng không?
+**Question 2.** Is a JWS using `HS256` an asymmetric digital signature?
 
-**Đáp án:** Không. `HS256` là HMAC-SHA-256, một MAC đối xứng. Bên tạo và bên xác minh cùng giữ khóa bí mật.
+**Answer:** No. `HS256` is HMAC-SHA-256, a symmetric MAC. Both creator and verifier hold the shared secret key.
 
-**Câu 3.** JWE giải mã thành công có chứng minh issuer đã phát hành claims không?
+**Question 3.** Does successful JWE decryption prove the issuer issued the claims?
 
-**Đáp án:** Không. JWE bảo vệ tính bí mật và tính toàn vẹn của bản mã; cần JWS bên trong hoặc cơ chế xác thực nguồn gốc nếu cần chứng minh issuer.
+**Answer:** No. JWE protects confidentiality and ciphertext integrity; an inner JWS or another origin-authentication mechanism is needed to prove issuer identity.
 
-**Câu 4.** Unsecured JWT có cấu trúc Compact thế nào?
+**Question 4.** What is the Compact structure of an Unsecured JWT?
 
-**Đáp án:** Ba phần `header.payload.` với phần signature rỗng và `alg: none`.
+**Answer:** Three parts `header.payload.` with an empty signature segment and `alg: none`.
 
-**Câu 5.** Vì sao không nên chấp nhận `alg: none` trong API thông thường?
+**Question 5.** Why should `alg: none` not be accepted in ordinary APIs?
 
-**Đáp án:** Vì token không có chữ ký/MAC ở cấp JWT, nên claims có thể bị sửa mà không bị phát hiện bằng xác minh mật mã.
+**Answer:** Because the token has no JWT-level signature/MAC, so claims can be altered without detection by cryptographic verification.
 
-**Câu 6.** Khi nào cần Nested JWT?
+**Question 6.** When is a Nested JWT needed?
 
-**Đáp án:** Khi cần cả tính bí mật của JWE và khả năng xác minh chữ ký/MAC của JWS. Thường ký JWT trước, sau đó mã hóa JWS bằng JWE.
+**Answer:** When both JWE confidentiality and JWS signature/MAC verification are required. Typically the JWT is signed first, then the JWS is encrypted with JWE.
 
-**Câu 7.** Sau khi xác minh chữ ký hoặc giải mã JWE, có cần kiểm tra `aud` và `exp` không?
+**Question 7.** After verifying a signature or decrypting a JWE, is it still necessary to check `aud` and `exp`?
 
-**Đáp án:** Có. Xác minh mật mã không thay thế việc kiểm tra audience, thời hạn, issuer, token type và quyền theo ngữ cảnh.
+**Answer:** Yes. Cryptographic verification does not substitute for validating audience, expiration, issuer, token type, and contextual permissions.
 
-## 13. Tài liệu chuẩn tham khảo
+## 13. Normative References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT Claims Set, signed JWT, encrypted JWT, Unsecured JWT và Nested JWT.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS Compact Serialization, chữ ký/MAC và quy trình xác minh.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE Compact Serialization, mã hóa nội dung và Authentication Tag.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): tên thuật toán JWS/JWE, bao gồm thuật toán `none` và thuật toán mã hóa.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): biểu diễn khóa và JWK Set.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành an toàn, kiểm soát thuật toán, phân biệt loại token và xác minh claims.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT Claims Set, signed JWT, encrypted JWT, Unsecured JWT, and Nested JWT.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS Compact Serialization, signatures/MACs, and verification workflow.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE Compact Serialization, content encryption, and Authentication Tag.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JWS/JWE algorithm names, including `none` and encryption algorithms.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key representation and JWK Set.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): security practices, algorithm control, distinguishing token types, and claims validation.
 
-**Ghi nhớ:** JWT có chữ ký/MAC dùng JWS để bảo vệ tính toàn vẹn và xác thực theo khóa, nhưng payload vẫn đọc được. JWT được mã hóa dùng JWE để giữ kín nội dung và xác thực bản mã, nhưng không tự chứng minh issuer đã ký claims. Unsecured JWT với `alg: none` không có bảo vệ mật mã ở cấp token. Khi cần cả bí mật và xác thực nguồn gốc, dùng Nested JWT hoặc cơ chế tương đương; trong mọi trường hợp, phải xác minh mật mã và kiểm tra claims theo đúng ngữ cảnh trước khi cấp quyền.
+**Takeaway:** Signed/MACed JWTs use JWS to protect integrity and key-based authenticity, though their payload remains readable. Encrypted JWTs use JWE to keep content confidential and authenticate the ciphertext, though they do not inherently prove the issuer signed the claims. Unsecured JWTs with `alg: none` have no token-level cryptographic protection. When both confidentiality and origin authentication are needed, use a Nested JWT or equivalent mechanism; in all cases, verify cryptography and validate claims in context before granting access.

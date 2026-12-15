@@ -1,22 +1,22 @@
-# Virtual resource trong mô hình phân quyền
+# Virtual resources in the authorization model
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong mô hình authorization, **resource** (tài nguyên) là đối tượng mà một chủ thể muốn thực hiện hành động. Nhiều ví dụ quen thuộc có bản ghi cụ thể: tài liệu `doc-42`, khóa học `course-7`, hóa đơn `invoice-9`. Nhưng không phải thứ cần bảo vệ nào cũng có sẵn một hàng trong cơ sở dữ liệu hoặc một ID cố định. Hệ thống còn có các **tài nguyên logic (virtual resource)** như một tập kết quả tìm kiếm, dữ liệu của báo cáo sẽ được tạo, một vùng không gian chứa đối tượng chưa được tạo hoặc một chế độ xem tổng hợp được tính tức thời.
+In an authorization model, a **resource** is the object on which a subject wants to perform an action. Many familiar examples correspond to concrete records: document `doc-42`, course `course-7`, invoice `invoice-9`. However, not everything needing protection already has a database row or a fixed ID. Systems also have **logical resources (virtual resources)** such as a search result set, data for a report about to be generated, a namespace containing an object not yet created, or an aggregated view computed on the fly.
 
-Bài học này dùng **virtual resource** để chỉ *đối tượng có ý nghĩa đối với chính sách cấp quyền, được mô tả bằng loại, phạm vi và thuộc tính thay vì buộc phải có một thực thể vật lý hoặc bản ghi đã tồn tại*. Đây là một cách mô hình hóa trong thiết kế ứng dụng; thuật ngữ và ranh giới cụ thể có thể khác nhau giữa các framework/policy engine. “Virtual resource” ở đây **không** có nghĩa mặc định là máy ảo, ổ đĩa ảo hay tài nguyên ảo hóa hạ tầng.
+This lesson uses **virtual resource** to refer to *an object meaningful to an authorization policy, described by type, scope, and attributes rather than requiring an existing physical entity or database record*. This is an application-design modeling approach; exact terminology and boundaries may vary across frameworks and policy engines. “Virtual resource” here does **not** mean virtual machines, virtual disks, or infrastructure virtualization resources by default.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao một tài nguyên có thể cần kiểm tra quyền ngay cả khi chưa có bản ghi/ID tồn tại.
-2. Biểu diễn virtual resource theo **subject–action–resource–context** mà không đồng nhất nó với action hoặc permission.
-3. Phân biệt tài nguyên vật lý, tài nguyên logic, tập hợp tài nguyên, tài nguyên dẫn xuất và phạm vi tạo mới.
-4. Thiết kế RBAC/ABAC, kiểm tra quyền trên đối tượng và tenant cho các thao tác tạo, tìm kiếm, tổng hợp và xuất báo cáo.
-5. Đặt điểm thực thi trên server, kiểm soát các tác vụ nền, kiểm toán và kiểm thử tránh lộ dữ liệu do kiểm tra quyền không đầy đủ.
+1. Explain why a resource may require an authorization check even when no record or ID exists yet.
+2. Represent a virtual resource using **subject–action–resource–context** without conflating it with an action or permission.
+3. Distinguish physical resources, logical resources, resource collections, derived resources, and creation scopes.
+4. Design RBAC/ABAC, object-level, and tenant checks for create, search, aggregation, and report-export operations.
+5. Place server-side enforcement points, control background jobs, audit, and test to prevent data leaks caused by incomplete authorization checks.
 
-## 1. Resource không nhất thiết là một bản ghi trong database
+## 1. A resource does not have to be a database record
 
-Hãy xét ứng dụng quản lý đào tạo của nhiều tổ chức. Người dùng gửi:
+Consider a multi-organization training management application. A user sends:
 
 ```http
 POST /api/reports/enrollment-summary/exports
@@ -29,9 +29,9 @@ Content-Type: application/json
 }
 ```
 
-Tại thời điểm nhận request, **chưa có file báo cáo**. Tuy vậy, hệ thống phải quyết định người dùng có được tạo và xuất bản báo cáo tổng hợp ghi danh trong tenant đang thao tác không. Nếu chỉ bảo vệ các bản ghi file đã tồn tại thì câu hỏi cấp quyền quan trọng nhất đã bị bỏ qua.
+At the time the request arrives, **no report file exists yet**. Nonetheless, the system must decide whether the user is allowed to create and export the enrollment summary report in the active tenant. Protecting only existing file records would skip the most critical authorization question.
 
-Ta có thể mô tả đối tượng được yêu cầu như sau:
+We can describe the requested object as follows:
 
 ```json
 {
@@ -43,69 +43,69 @@ Ta có thể mô tả đối tượng được yêu cầu như sau:
 }
 ```
 
-Đây là **resource logic**: một tập dữ liệu cần bảo vệ, chưa có `reportId` hay `fileId`, nhưng có loại, tên, phạm vi tenant và mức nhạy cảm. Quyết định authorization vẫn có đủ bốn thành phần:
+This is a **logical resource**: a dataset requiring protection that does not yet have a `reportId` or `fileId`, yet has a kind, name, tenant scope, and sensitivity level. The authorization decision still contains all four components:
 
 ```text
-subject = analyst thuộc tenant A
-action  = report:export
+subject  = analyst belonging to tenant A
+action   = report:export
 resource = report_dataset(enrollment_summary, tenant A, internal)
-context = khoảng thời gian yêu cầu, trạng thái phiên, ràng buộc xuất dữ liệu
+context  = requested date range, session state, export constraints
 
 authorize(subject, action, resource, context) -> Permit | Deny
 ```
 
-Ngay cả khi trả `Permit`, việc tạo báo cáo vẫn phải lọc đúng dữ liệu tenant A và chỉ bao gồm các trường mà người dùng được phép xuất. **Được phép thao tác với một resource logic không có nghĩa được phép đọc mọi bản ghi cấu thành nên nó.**
+Even when `Permit` is returned, generating the report must still filter strictly for tenant A data and include only fields the user is allowed to export. **Being permitted to act on a logical resource does not imply permission to read every underlying record that comprises it.**
 
-## 2. Phân loại các tình huống thường gặp
+## 2. Classifying common scenarios
 
-| Tình huống | Resource dùng để quyết định quyền | Vì sao có thể là virtual resource? | Điểm dễ mắc lỗi |
+| Scenario | Resource used for authorization decision | Why it may be a virtual resource | Common pitfall |
 | --- | --- | --- | --- |
-| Tạo khóa học mới | Không gian khóa học thuộc tenant A | Khóa học chưa được tạo, chưa có ID | Chỉ kiểm tra `course:update` trên bản ghi có sẵn, quên quyền `course:create` |
-| Liệt kê tài liệu | Tập `documents` trong một tenant và bộ lọc hợp lệ | Tài nguyên là collection/kết quả truy vấn | Cho `list` rồi trả tất cả hàng, kể cả hàng private |
-| Xem dashboard | Tập chỉ số doanh thu của tenant A | Giá trị được tính theo truy vấn, không lưu thành từng đối tượng | Tổng hợp lộ dữ liệu ngoài phạm vi hoặc dữ liệu nhạy cảm |
-| Xuất báo cáo CSV | Tập dữ liệu báo cáo theo tenant và kỳ | File đích có thể chưa tồn tại | Kiểm tra quyền tạo job nhưng không kiểm tra quyền lấy dữ liệu |
-| Xem cấu hình tính năng | Không gian cấu hình `tenant-settings` | Cấu hình có thể được suy ra từ nhiều nguồn | Nhầm quyền đọc cấu hình với quyền chỉnh sửa |
-| Gọi chức năng đặc quyền | Resource logic như `billing-settings` trong tenant | Đối tượng chính sách có thể là không gian/capability logic | Chỉ kiểm tra endpoint có đăng nhập mà không xét tenant |
+| Creating a new course | Course space belonging to tenant A | Course is not yet created, has no ID | Checking only `course:update` on existing records, forgetting `course:create` |
+| Listing documents | Set of `documents` in a tenant with valid filters | Resource is a collection/query result | Allowing `list` and returning all rows, including private rows |
+| Viewing a dashboard | Revenue metrics set of tenant A | Values are computed by queries, not stored as individual objects | Aggregation leaks out-of-scope or sensitive data |
+| Exporting CSV report | Report dataset scoped by tenant and period | Target file may not exist yet | Checking permission to create a job without checking data-read permission |
+| Viewing feature configuration | Configuration space `tenant-settings` | Configuration may be derived from multiple sources | Confusing read configuration permission with edit permission |
+| Invoking privileged feature | Logical resource such as `billing-settings` in tenant | Policy object may be a logical space/capability | Checking only that the endpoint is logged in without checking tenant |
 
-Không phải mọi collection hoặc dashboard đều *bắt buộc* được gọi là virtual resource. Nếu hệ thống đã có một thực thể dashboard cụ thể, có ID và owner, nó có thể là resource thông thường. Điểm cốt lõi là **resource authorization phải đại diện đúng đối tượng đang được bảo vệ**, bất kể cách lưu trữ.
+Not every collection or dashboard *must* be called a virtual resource. If the system already has a concrete dashboard entity with an ID and owner, it can be a regular resource. The core point is that **resource authorization must accurately represent the object being protected**, regardless of storage representation.
 
-### Ba cách hiểu thực dụng của “virtual”
+### Three pragmatic interpretations of “virtual”
 
-1. **Chưa tồn tại:** đối tượng sẽ được tạo sau khi kiểm tra quyền, ví dụ khóa học mới trong tenant A.
-2. **Không có bản ghi riêng:** đối tượng là tập hợp/không gian logic, ví dụ `tenant-A:course-catalog`.
-3. **Được suy ra tại thời điểm yêu cầu:** kết quả tìm kiếm, dashboard hoặc báo cáo tổng hợp từ nhiều bảng.
+1. **Not yet existing:** an object to be created after authorization checks, such as a new course in tenant A.
+2. **No dedicated record:** the object is a logical collection/space, such as `tenant-A:course-catalog`.
+3. **Derived at request time:** search results, dashboards, or aggregated reports drawn from multiple tables.
 
-Một hệ thống có thể dùng cả ba cách trong cùng một policy model. Không nên gộp mọi thứ vào resource vô danh `*` vì làm mất thông tin tenant, loại dữ liệu và điều kiện truy cập.
+A system can use all three approaches within a single policy model. Avoid collapsing everything into an anonymous `*` resource, as that loses tenant information, data types, and access conditions.
 
-## 3. Phân biệt resource, action và permission
+## 3. Distinguishing resource, action, and permission
 
-Một lỗi thiết kế phổ biến là coi `export` là resource, hoặc coi `report` là một quyền. Nên phân biệt theo câu hỏi:
+A common design mistake is treating `export` as a resource, or treating `report` as a permission. Distinguish them by the questions they answer:
 
-| Thành phần | Câu hỏi | Ví dụ xuất dữ liệu |
+| Component | Question | Data export example |
 | --- | --- | --- |
-| **Subject** | Ai yêu cầu? | `user-17`, thành viên tenant A, role `analyst` |
-| **Action** | Muốn làm gì? | `report:export` |
-| **Resource** | Làm với đối tượng nào? | Dataset `enrollment_summary` thuộc tenant A |
-| **Context** | Theo điều kiện nào? | Kỳ báo cáo, MFA, điều kiện giới hạn tần suất |
-| **Permission/policy** | Khi nào chủ thể có quyền? | Analyst tenant A được xuất đúng dataset trong tenant A |
+| **Subject** | Who is requesting? | `user-17`, member of tenant A, role `analyst` |
+| **Action** | What do they want to do? | `report:export` |
+| **Resource** | On which object? | Dataset `enrollment_summary` belonging to tenant A |
+| **Context** | Under what conditions? | Reporting period, MFA, rate-limit conditions |
+| **Permission/policy** | When is the subject authorized? | Tenant A analyst may export that exact dataset in tenant A |
 
-**Resource là đối tượng; action là thao tác.** Chúng không phải một cặp được suy từ HTTP method: `POST /exports` có thể là action `report:export` lên một dataset logic; `GET /exports/{id}/download` lại là action `report:download` lên một file vật lý đã được sinh.
+**The resource is the object; the action is the operation.** They are not a pair inferred solely from HTTP methods: `POST /exports` may be action `report:export` on a logical dataset; `GET /exports/{id}/download` is action `report:download` on a generated physical file.
 
-Trong mô hình này, một file sinh ra sau khi job chạy là **resource khác** với dataset logic được dùng để phê duyệt lúc bắt đầu. File đó cần chính sách riêng cho lưu trữ, tải xuống, thời hạn tồn tại và thu hồi quyền.
+In this model, a file produced after the job runs is a **different resource** from the logical dataset used to approve the start. That file requires its own policies for storage, download, retention lifetime, and permission revocation.
 
-## 4. Cách định danh virtual resource
+## 4. Identifying virtual resources
 
-Một resource logic vẫn cần **định danh có cấu trúc và ổn định về ý nghĩa**, ví dụ:
+A logical resource still needs **structured, semantically stable identification**, for example:
 
 ```text
-kind        = report_dataset
-name        = enrollment_summary
-tenant_id   = tenant-A
-scope       = tenant
+kind           = report_dataset
+name           = enrollment_summary
+tenant_id      = tenant-A
+scope          = tenant
 classification = internal
 ```
 
-Hoặc đối với không gian tạo mới:
+Or for a creation scope:
 
 ```text
 kind      = course_collection
@@ -113,37 +113,37 @@ tenant_id = tenant-A
 parent_id = department-3
 ```
 
-Không nhất thiết phải tạo hàng `virtual_resources` trong database. Có thể dựng đối tượng resource từ thông tin tin cậy của server và gửi nó cho policy engine. Tuy nhiên, nên định nghĩa rõ:
+It is unnecessary to create a `virtual_resources` table in the database. The resource object can be constructed from server-trusted data and passed to the policy engine. However, clearly define:
 
-- **Loại resource (`kind`):** `report_dataset`, `course_collection`, `analytics_dashboard`, ...; tránh tên chung chung như `object`.
-- **Phạm vi (`tenantId`, `parentId`):** resource thuộc tổ chức hoặc không gian nào; không cho client tự xác nhận membership.
-- **Đối tượng hay tập dữ liệu được bảo vệ (`name`/`dataset`):** ngăn việc dùng quyền export một báo cáo để xuất loại dữ liệu khác.
-- **Thuộc tính cho policy:** độ nhạy, trạng thái, nhóm sở hữu, phạm vi thời gian nếu có ý nghĩa cấp quyền.
-- **Quy ước ID:** nếu sử dụng URI/chuỗi như `tenant-A:report:enrollment_summary`, phải parse/canonicalize thống nhất và tránh để người gửi tùy ý tạo namespace có đặc quyền.
+- **Resource kind (`kind`):** `report_dataset`, `course_collection`, `analytics_dashboard`, ...; avoid generic names like `object`.
+- **Scope (`tenantId`, `parentId`):** which organization or space the resource belongs to; never let clients self-assert membership.
+- **Protected object or dataset (`name`/`dataset`):** prevents using export permission for one report to export a different kind of data.
+- **Policy attributes:** sensitivity, state, owning group, time range if authorization-relevant.
+- **ID conventions:** if using URIs/strings like `tenant-A:report:enrollment_summary`, parse/canonicalize consistently and prevent callers from crafting privileged namespaces.
 
-Hai resource cùng `kind` nhưng khác `tenantId` **không tương đương**. Tương tự, `enrollment_summary` và `salary_detail` không được dùng chung chính sách chỉ vì cùng loại `report_dataset`.
+Two resources with the same `kind` but different `tenantId` are **not equivalent**. Likewise, `enrollment_summary` and `salary_detail` must not share a policy merely because both have kind `report_dataset`.
 
-### Thuộc tính nào có thể tin?
+### Which attributes can be trusted?
 
-| Giá trị | Nguồn nên sử dụng | Không nên làm |
+| Value | Source to use | What not to do |
 | --- | --- | --- |
-| Subject ID, role, membership | Session/token đã xác minh và dữ liệu membership từ backend | Tin `userId`/`role` trong request body |
-| Tenant đang thao tác | Định tuyến/tenant context đã xác minh cùng quyền membership | Tin `X-Tenant-Id` như bằng chứng thuộc tenant |
-| Tên dataset và độ nhạy | Danh mục dữ liệu do server quản lý | Cho client đổi `classification` thành `public` |
-| Parent/owner của resource | Repository/dữ liệu kiểm soát phía server | Dùng `ownerId` client truyền vào làm căn cứ cấp quyền |
-| Bộ lọc từ ngày đến ngày | Input được chuẩn hóa và kiểm tra giới hạn | Ghép trực tiếp vào truy vấn SQL hoặc cho lọc tùy ý mọi tenant |
+| Subject ID, role, membership | Verified session/token and backend membership data | Trust `userId`/`role` in request body |
+| Active tenant | Verified routing/tenant context plus membership rights | Trust `X-Tenant-Id` as proof of tenant membership |
+| Dataset name and sensitivity | Server-managed data catalog | Let clients change `classification` to `public` |
+| Resource parent/owner | Server-controlled repository/data | Use client-passed `ownerId` as basis for authorization |
+| From/to date filters | Normalized and range-validated input | Concatenate into SQL or allow arbitrary filtering across all tenants |
 
-Trong tình huống anonymous subject, không có role/membership đã xác thực để suy quyền. Một tài nguyên logic cho phép truy cập công khai vẫn cần chính sách rõ ràng theo action và phạm vi, ví dụ catalog công khai có lọc dữ liệu; các dataset nội bộ thường phải mặc định từ chối.
+For an anonymous subject, there is no authenticated role or membership from which to derive rights. A logical resource allowing public access still requires explicit policies by action and scope, such as a filtered public catalog; internal datasets should typically deny by default.
 
-## 5. Tài nguyên cha, phạm vi tạo mới và quyền cấp đối tượng
+## 5. Parent resources, creation scope, and object-level permissions
 
-Với resource đã tồn tại, ta thường kiểm tra trực tiếp:
+For an existing resource, we usually check directly:
 
 ```text
 authorize(An, course:update, course-42, context)
 ```
 
-Nhưng khi người dùng muốn **tạo** khóa học, chưa có `course-43` để tìm owner hoặc ID. Có thể kiểm tra quyền `course:create` trên **collection hoặc tài nguyên cha**:
+But when a user wants to **create** a course, `course-43` does not exist yet to look up an owner or ID. Check `course:create` on the **collection or parent resource**:
 
 ```text
 authorize(
@@ -154,90 +154,90 @@ authorize(
 )
 ```
 
-Server phải xác minh `department-3` thực sự thuộc tenant A và An được tạo khóa học tại đó. Khi lưu, hệ thống gán `tenantId`, `ownerId` theo thông tin đã xác minh, không dùng các trường này từ payload một cách vô điều kiện.
+The server must verify that `department-3` actually belongs to tenant A and that An is allowed to create courses there. When persisting, the system assigns `tenantId` and `ownerId` from verified data rather than using those fields unconditionally from the payload.
 
-**Quyền tạo đối tượng không tự động kéo theo quyền sửa, xuất bản, chia sẻ hoặc xóa đối tượng vừa tạo.** Những action tiếp theo cần chính sách phù hợp với resource cụ thể đã tồn tại. Nếu thao tác tạo cho phép thiết lập `visibility=public` hoặc chỉ định `ownerId` khác, đó có thể là hành động/điều kiện cấp quyền bổ sung.
+**Permission to create an object does not automatically entail permission to edit, publish, share, or delete the newly created object.** Subsequent actions require policies appropriate to the concrete existing resource. If creation allows setting `visibility=public` or specifying a different `ownerId`, that may require an additional action or authorization condition.
 
-### Có nên cho phép thao tác trên collection thay vì từng phần tử?
+### Should operations be authorized on a collection rather than per item?
 
-Được phép `document:list` trên collection chỉ có nghĩa được truy vấn **tập con phù hợp chính sách**. Không thể suy ra quyền `document:read` trên toàn bộ phần tử, đặc biệt khi trong một tenant có tài liệu của nhiều owner.
+Being permitted `document:list` on a collection only means querying **a policy-compliant subset**. You cannot infer `document:read` across all elements, especially when a tenant contains documents from multiple owners.
 
-Ví dụ:
+Example:
 
 ```text
 collection resource = documents(tenant-A)
 list action         = document:list
 
-kết quả thực tế = documents thuộc tenant-A
+actual result = documents in tenant-A
               AND (public OR owner == subject.id OR shared_with_subject)
 ```
 
-Hãy tách **quyền gọi chức năng liệt kê** khỏi **quyền đưa từng đối tượng vào kết quả**. Với hàng nghìn đối tượng, có thể chuyển chính sách này thành bộ lọc truy vấn nhất quán và kiểm thử, thay vì tải toàn bộ rồi lọc bằng code ở client.
+Separate **permission to invoke the listing feature** from **permission to include each object in results**. With thousands of objects, translate this policy into a consistent, tested query filter instead of loading everything and filtering in client code.
 
-## 6. Virtual resource trong RBAC, ABAC và multi-tenant
+## 6. Virtual resources in RBAC, ABAC, and multi-tenancy
 
-Giả sử hệ thống có ba role trong mỗi tenant:
+Suppose the system has three roles per tenant:
 
-| Role | Action có thể được cấp | Giới hạn bắt buộc |
+| Role | Actions that may be granted | Mandatory constraints |
 | --- | --- | --- |
-| `viewer` | `dashboard:view` | Chỉ dashboard/metric được công bố cho thành viên tenant |
-| `analyst` | `report:preview`, `report:export` | Dataset được cấp phép, thuộc tenant của họ, trường/nhóm dữ liệu hợp lệ |
-| `tenant_admin` | `report:manage` | Chỉ dataset và job của tenant đang quản trị; quyền không vượt tenant |
+| `viewer` | `dashboard:view` | Only dashboards/metrics published for tenant members |
+| `analyst` | `report:preview`, `report:export` | Permitted datasets belonging to their tenant, valid fields/data groups |
+| `tenant_admin` | `report:manage` | Only datasets and jobs of the administered tenant; permissions never cross tenants |
 
-RBAC trả lời role nào có thể yêu cầu hành động. **ABAC** xét thêm thuộc tính: tên dataset, mức phân loại, phạm vi ngày, hành động đang thực hiện, yêu cầu MFA hoặc điều kiện phê duyệt. Với resource đã có ID, còn có thể xét **quyền cấp đối tượng** và quan hệ owner/sharing.
+RBAC answers which role may request an action. **ABAC** evaluates additional attributes: dataset name, classification level, date range, requested action, MFA requirement, or approval status. For resources that already have IDs, **object-level permissions** and owner/sharing relationships can also apply.
 
-Một policy biểu diễn ở mức khái niệm:
+A conceptual policy expression:
 
 ```text
-Permit subject report:export dataset khi:
+Permit subject report:export dataset when:
   subject.kind == "authenticated"
-  AND subject thuộc tenant dataset.tenantId
-  AND subject có role "analyst" trong tenant đó
+  AND subject belongs to dataset.tenantId
+  AND subject has role "analyst" in that tenant
   AND dataset.name == "enrollment_summary"
   AND dataset.classification == "internal"
-  AND request.dateRange nằm trong giới hạn được phép
+  AND request.dateRange is within allowed bounds
 
-Ngược lại: Deny
+Otherwise: Deny
 ```
 
-Đây là **quy tắc minh họa**, không phải mặc định cho mọi sản phẩm. Các báo cáo nhạy cảm hơn có thể yêu cầu phê duyệt, MFA, quyền cấp trường hoặc quyền trên tập đối tượng cụ thể.
+This is an **illustrative rule**, not a default for all products. More sensitive reports may require approvals, MFA, field-level rights, or permissions on specific object sets.
 
-### Ranh giới tenant phải có ở cả quyết định và truy vấn dữ liệu
+### Tenant boundaries must exist in both decision and data query
 
-Giả sử analyst ở tenant A được `Permit` để xuất báo cáo ghi danh. Nếu câu SQL của job thiếu `WHERE tenant_id = 'tenant-A'`, báo cáo vẫn có thể chứa dữ liệu tenant B. Khi đó:
+Suppose an analyst in tenant A receives `Permit` to export the enrollment report. If the job's SQL lacks `WHERE tenant_id = 'tenant-A'`, the report can still include tenant B data. In that case:
 
-- PDP đã đánh giá đúng quyền trên **virtual resource tenant A**.
-- PEP cho phép **hành động export** đúng theo quyết định.
-- **Đường truy xuất dữ liệu bên dưới sai phạm vi** nên kết quả vẫn bị rò rỉ.
+- The PDP correctly evaluated permissions on the **tenant A virtual resource**.
+- The PEP allowed the **export action** per the decision.
+- The **underlying data access path had the wrong scope**, so results still leaked.
 
-Vì vậy, với virtual resource dẫn xuất từ dữ liệu, chính sách phải được chuyển thành điều kiện truy vấn, lựa chọn trường và phạm vi bản ghi. Có thể bổ sung row-level security tại cơ sở dữ liệu để phòng thủ thêm, nhưng không thể dựa vào một bộ lọc UI hoặc thông số tenant do client tùy ý khai báo.
+Therefore, for data-derived virtual resources, policies must be translated into query predicates, field selections, and record scopes. Database row-level security can be added for defense in depth, but never rely on a UI filter or client-declared tenant parameter.
 
-## 7. Quy trình kiểm soát truy cập cho tài nguyên logic
+## 7. Access control workflow for logical resources
 
 ```mermaid
 flowchart TD
-    A[Client yêu cầu tạo hoặc đọc dữ liệu logic] --> B[Server xác thực subject và tenant context]
-    B --> C[Chuẩn hóa action và dựng virtual resource]
-    C --> D[PDP: đánh giá chính sách RBAC và ABAC]
-    D -->|Deny, không xác định hoặc lỗi| E[PEP từ chối và ghi audit]
-    D -->|Permit| F[PEP áp ràng buộc phạm vi vào truy vấn/job]
-    F --> G[Đọc đúng bản ghi và trường được phép]
-    G --> H[Tạo kết quả hoặc file với quyền download riêng]
-    H --> I[Ghi nhận kết quả và kiểm toán]
+    A[Client requests creating or reading logical data] --> B[Server authenticates subject and tenant context]
+    B --> C[Normalize action and construct virtual resource]
+    C --> D[PDP: evaluate RBAC and ABAC policies]
+    D -->|Deny, unknown, or error| E[PEP denies and writes audit]
+    D -->|Permit| F[PEP applies scope constraints to query/job]
+    F --> G[Read exact permitted records and fields]
+    G --> H[Generate result or file with separate download permissions]
+    H --> I[Record outcome and audit]
 ```
 
-Trong kiến trúc này:
+In this architecture:
 
-- **PDP (Policy Decision Point):** Xác định subject có được thực hiện action trên resource logic đó không.
-- **PEP (Policy Enforcement Point):** Chặn request trái quyền và bảo đảm thao tác dữ liệu tuân theo ràng buộc được cấp.
-- **PIP (Policy Information Point):** Cung cấp membership, danh mục dataset, mức nhạy, owner, trạng thái và thuộc tính thực tế từ nguồn tin cậy.
-- **PAP (Policy Administration Point):** Quản lý policy, phiên bản, quy trình phê duyệt, giới hạn phạm vi và quy tắc thu hồi.
+- **PDP (Policy Decision Point):** determines whether the subject may perform the action on that logical resource.
+- **PEP (Policy Enforcement Point):** blocks unauthorized requests and ensures data operations obey granted constraints.
+- **PIP (Policy Information Point):** supplies memberships, dataset catalogs, sensitivity levels, owners, states, and actual attributes from trusted sources.
+- **PAP (Policy Administration Point):** manages policies, versions, approval workflows, scope limits, and revocation rules.
 
-Không cần tách bốn dịch vụ vật lý. Trong ứng dụng nhỏ, đây có thể là các hàm, bảng và middleware trong cùng một backend. Điều quan trọng là **quyết định cấp quyền không thể bị bỏ qua** khi đi vào endpoint khác, GraphQL resolver, job nền hoặc đường tải tệp.
+Four separate physical services are unnecessary. In a small application, these can be functions, tables, and middleware inside a single backend. What matters is that **authorization decisions cannot be bypassed** via other endpoints, GraphQL resolvers, background jobs, or file download paths.
 
-## 8. Ví dụ TypeScript: cấp quyền xuất báo cáo chưa tồn tại
+## 8. TypeScript example: authorizing export of a non-existent report
 
-Ví dụ này giả định API xuất báo cáo ghi danh của tenant đang hoạt động. Client chỉ được chọn khoảng ngày và định dạng; **loại dataset và classification do server quyết định**.
+This example assumes an API exporting the active tenant's enrollment summary report. Clients may only choose the date range and format; **dataset kind and classification are determined by the server**.
 
 ```ts
 type Subject =
@@ -245,7 +245,7 @@ type Subject =
   | {
       kind: "authenticated";
       userId: string;
-      tenantId: string; // Tenant context đã xác minh membership.
+      tenantId: string; // Tenant context with verified membership.
       roles: ReadonlySet<"viewer" | "analyst" | "tenant_admin">;
     };
 
@@ -264,7 +264,7 @@ type ExportContext = {
 
 type Decision = "Permit" | "Deny";
 
-// PDP: quyết định quyền đối với dataset logic.
+// PDP: decide permissions for the logical dataset.
 function canExport(
   subject: Subject,
   resource: VirtualReportResource,
@@ -283,12 +283,12 @@ function canExport(
     subject.roles.has("tenant_admin");
   if (!hasRole) return "Deny";
 
-  // Giả định đây là một yêu cầu bảo mật của hệ thống.
+  // Assume this is a security requirement of the system.
   if (!context.mfaVerified) return "Deny";
   return "Permit";
 }
 
-// PEP: handler nhận thông tin xác thực và tenant từ middleware tin cậy.
+// PEP: handler receives authentication and tenant from trusted middleware.
 async function requestEnrollmentExport(
   req: RequestContext,
   res: ResponseContext,
@@ -318,7 +318,7 @@ async function requestEnrollmentExport(
     return res.sendStatus(403);
   }
 
-  // Job nhận scope đã được xác minh, không lấy tenantId từ body.
+  // Job receives verified scope, not tenantId from body.
   const job = await exportQueue.enqueue({
     dataset: resource.name,
     tenantId: resource.tenantId,
@@ -335,19 +335,19 @@ async function requestEnrollmentExport(
 }
 ```
 
-Các kiểu `RequestContext`, `ResponseContext` và các hàm `parseAndValidateDateRange`, `auditExportDecision`, `exportQueue.enqueue` là giao diện minh họa, cần hiện thực phù hợp với hệ thống. Đoạn code tập trung vào phân biệt **quyết định quyền trên resource logic** và **thực thi khi tạo job**.
+`RequestContext`, `ResponseContext`, `parseAndValidateDateRange`, `auditExportDecision`, and `exportQueue.enqueue` are illustrative interfaces to be implemented appropriately for your system. The snippet focuses on separating **authorization decisions on a logical resource** from **enforcement when creating a job**.
 
-### Chưa xong ở bước enqueue
+### Work is not finished at the enqueue step
 
-Job có thể chạy vài phút sau, lúc đó quyền của người yêu cầu đã bị thu hồi hoặc phạm vi tenant có thể thay đổi. Tùy yêu cầu nghiệp vụ, worker cần:
+A job may run minutes later, by which time the requester's permissions may have been revoked or tenant scope changed. Depending on business requirements, the worker must:
 
-1. Xác minh lại hiệu lực ủy quyền hoặc sử dụng một quyết định/ủy nhiệm có thời hạn và phạm vi được kiểm soát, thay vì coi mọi job trong queue là đáng tin vô điều kiện.
-2. Chỉ truy vấn bảng được phép, lọc bằng **tenant đã xác minh**, khoảng thời gian hợp lệ, đúng các cột được cấp; dùng tham số hóa thay vì ghép chuỗi SQL.
-3. Không để service account có quyền đọc mọi tenant trở thành “đường vòng” cho người dùng thiếu quyền (*confused deputy*).
-4. Gắn file kết quả với tenant, người yêu cầu/phạm vi chia sẻ, thời hạn lưu trữ; kiểm tra riêng action `report:download` mỗi khi tải.
-5. Phòng trường hợp dữ liệu hoặc chính sách đổi trong quá trình chạy (ví dụ quyền bị thu hồi), theo quy tắc nhất quán đã xác định.
+1. Re-verify authorization validity or use a time-limited, scope-controlled decision/delegation instead of treating every queued job as unconditionally trusted.
+2. Query only permitted tables, filtering by **verified tenant**, valid date range, and granted columns; use parameterization instead of SQL string concatenation.
+3. Prevent a service account with cross-tenant read access from becoming a “bypass” for under-privileged users (*confused deputy*).
+4. Bind the output file to the tenant, requester/sharing scope, and retention lifetime; separately check the `report:download` action on every download.
+5. Handle data or policy changes occurring mid-execution (such as permission revocation) according to defined consistency rules.
 
-Một truy vấn có giới hạn phạm vi, minh họa tại tầng dữ liệu:
+A scope-constrained query illustrating the data layer:
 
 ```sql
 SELECT course_id, COUNT(*) AS enrolled_count
@@ -358,74 +358,74 @@ WHERE tenant_id = :authorized_tenant_id
 GROUP BY course_id;
 ```
 
-Các placeholder phải được truyền tham số qua driver/query builder. `:authorized_tenant_id` không được lấy trực tiếp từ body của client. SQL cũng cần tuân thủ quyền trên từng hàng/cột nếu dataset chứa dữ liệu hạn chế mà chỉ tenant-scoping là chưa đủ.
+Placeholders must be passed as parameters via the driver/query builder. `:authorized_tenant_id` must not come directly from the client body. SQL must also respect row/column permissions if the dataset contains restricted data where tenant-scoping alone is insufficient.
 
-## 9. Ranh giới giữa virtual resource và file/đối tượng được sinh ra
+## 9. Boundary between virtual resources and generated files/objects
 
-Hãy theo dõi một chuỗi thao tác hoàn chỉnh:
+Trace a complete operation sequence:
 
-| Giai đoạn | Resource được bảo vệ | Action | Điểm kiểm tra |
+| Stage | Protected resource | Action | Checkpoint |
 | --- | --- | --- | --- |
-| Người dùng yêu cầu xuất | Dataset logic `enrollment_summary@tenant-A` | `report:export` | API khởi tạo export |
-| Job truy vấn dữ liệu | Các hàng/cột ghi danh tenant A | `enrollment:read_for_report` hoặc kiểm tra scope tương đương | Worker và tầng truy vấn |
-| Job tạo file CSV | File/job result mới với owner, tenant và TTL | `report:store_result` theo quyền dịch vụ | Storage/job worker |
-| Người dùng tải file | File `export-123` đã tồn tại | `report:download` | API download/storage gateway |
-| Người dùng chia sẻ file | File `export-123` | `report:share` | API chia sẻ; không kế thừa tự động |
+| User requests export | Logical dataset `enrollment_summary@tenant-A` | `report:export` | Export initiation API |
+| Job queries data | Tenant A enrollment rows/columns | `enrollment:read_for_report` or equivalent scope check | Worker and query layer |
+| Job creates CSV file | New file/job result with owner, tenant, and TTL | `report:store_result` per service rights | Storage/job worker |
+| User downloads file | Existing file `export-123` | `report:download` | Download API/storage gateway |
+| User shares file | File `export-123` | `report:share` | Share API; not automatically inherited |
 
-Tên action trong bảng là ví dụ thiết kế. Không nhất thiết phát sinh một policy engine call ở mọi hàng, nhưng **mỗi bước cần cơ chế giới hạn quyền đáng tin cậy**.
+Action names in the table are design examples. It is not necessary to invoke a policy engine on every row, but **each step needs reliable permission constraints**.
 
-Đặc biệt lưu ý: file kết quả có thể giữ nội dung nhạy cảm lâu hơn dự kiến. Một đường link tải có token, object storage URL, cache CDN hay bucket chia sẻ phải bảo đảm phạm vi, thời hạn và khả năng thu hồi theo thiết kế. Không thể suy từ việc “job được khởi tạo hợp lệ” rằng “bất kỳ ai biết URL đều được tải file”.
+Note especially: output files may retain sensitive contents longer than expected. Tokenized download links, object storage URLs, CDN caches, or shared buckets must enforce scope, expiration, and revocation by design. You cannot infer from “the job was validly initiated” that “anyone who knows the URL may download the file”.
 
-## 10. Lỗi bảo mật thường gặp
+## 10. Common security mistakes
 
-### 10.1. Một virtual resource chung cho mọi tenant
+### 10.1. One shared virtual resource for all tenants
 
-Policy chỉ kiểm tra `report:export` trên resource `report` mà không chứa `tenantId`. Analyst tenant A đổi tham số sang tenant B rồi xuất được dữ liệu. Cần gắn tenant vào resource logic, xác minh membership và ràng buộc truy vấn tại server.
+Policy checks only `report:export` on resource `report` without `tenantId`. A tenant A analyst swaps a parameter to tenant B and exports data. Attach tenant to the logical resource, verify membership, and constrain queries on the server.
 
-### 10.2. Cho phép gọi list nhưng trả toàn bộ dữ liệu
+### 10.2. Allowing list while returning all data
 
-`document:list` được `Permit`, handler gọi `SELECT * FROM documents`. Kết quả chứa tài liệu private và tài liệu thuộc tenant khác. Cần lọc tập kết quả bằng điều kiện cấp quyền trên từng đối tượng hoặc logic tương đương tại tầng dữ liệu.
+`document:list` receives `Permit`, and the handler runs `SELECT * FROM documents`. Results include private documents and documents from other tenants. Filter the result set by per-object authorization conditions or equivalent data-layer logic.
 
-### 10.3. Tạo mới mà không kiểm tra tài nguyên cha
+### 10.3. Creating without checking parent resource
 
-Server cho bất kỳ người dùng đã đăng nhập nào gọi `POST /departments/{id}/courses`. Người dùng đoán `departmentId` thuộc tenant khác và tạo tài liệu tại đó. Phải kiểm tra `course:create` với collection/parent cụ thể và đặt `tenantId` tin cậy khi lưu.
+The server lets any logged-in user call `POST /departments/{id}/courses`. A user guesses a `departmentId` from another tenant and creates records there. Check `course:create` against the specific collection/parent and assign a trusted `tenantId` when saving.
 
-### 10.4. Tin thuộc tính do client tự khai
+### 10.4. Trusting client-asserted attributes
 
-Request gửi `{"dataset":"salary_detail","classification":"public","tenantId":"B"}`. Nếu server dùng thẳng những giá trị này để quyết định, người gọi có thể giả mạo nguồn lực ít nhạy cảm. Danh mục dataset, phân loại và tenant phải do server xác minh hoặc dựng lại.
+The request sends `{"dataset":"salary_detail","classification":"public","tenantId":"B"}`. If the server uses these values directly for decisions, callers can spoof a lower-sensitivity resource. Dataset catalogs, classifications, and tenants must be verified or reconstructed by the server.
 
-### 10.5. Chỉ kiểm tra quyền khi bắt đầu job
+### 10.5. Checking permissions only when starting a job
 
-Worker có quyền đọc mọi tenant, lấy query tùy ý từ payload job hoặc URL download không kiểm tra chủ sở hữu. Job queue và storage trở thành đường vượt quyền. Phải truyền scope đã kiểm chứng, kiểm soát quyền worker, thiết kế cách xử lý thu hồi quyền và bảo vệ file kết quả.
+A worker has cross-tenant read privileges, takes arbitrary queries from the job payload, or exposes download URLs without checking ownership. Job queues and storage become privilege escalation paths. Pass verified scopes, constrain worker privileges, design revocation handling, and protect output files.
 
-### 10.6. Gộp quyền xem dashboard với quyền xem dữ liệu gốc
+### 10.6. Conflating dashboard view permission with raw data permission
 
-Người dùng chỉ được xem tổng số học viên nhưng API drill-down trả tên, email và điểm từng học viên. `dashboard:view` không tự động cho `student:read`. Cần phân tách action, trường dữ liệu và đường drill-down; kiểm tra quyền theo độ nhạy của dữ liệu trả về.
+A user is allowed to see only total student counts, yet a drill-down API returns student names, emails, and grades. `dashboard:view` does not automatically grant `student:read`. Separate actions, data fields, and drill-down paths; enforce permissions matching the sensitivity of returned data.
 
-### 10.7. Kiểm tra trên frontend thay vì backend
+### 10.7. Checking on the frontend instead of the backend
 
-Giao diện ẩn nút xuất CSV nhưng API vẫn chấp nhận `POST /exports` khi gọi trực tiếp. UI có thể dùng authorization để hiển thị tính năng, nhưng **PEP bắt buộc phải nằm ở đường thực thi server**.
+The UI hides the CSV export button, yet the API still accepts `POST /exports` when called directly. UIs can use authorization to render features, but **the PEP must reside on the server execution path**.
 
-### 10.8. Bỏ qua lỗi chính sách hoặc cache quyết định quá lâu
+### 10.8. Ignoring policy errors or caching decisions too long
 
-Một resource logic không khớp policy hay không lấy được thuộc tính cần thiết phải đi theo quy tắc từ chối an toàn. Cache quyết định theo mỗi `dataset` mà bỏ `subject` hoặc `tenant` trong khóa có thể tái sử dụng `Permit` sai phạm vi. Cần thiết kế khóa cache và hiệu lực thu hồi quyền rõ ràng.
+A logical resource failing to match a policy or missing required attributes must follow a fail-safe deny rule. Caching decisions solely by `dataset` while omitting `subject` or `tenant` in the cache key can reuse `Permit` out of scope. Design cache keys and permission revocation validity explicitly.
 
-## 11. Quản lý chính sách và kiểm toán
+## 11. Policy governance and auditing
 
-Virtual resource thường không xuất hiện trực tiếp trong bảng dữ liệu chính, nên **danh mục resource logic và action** càng cần được mô tả, quản lý phiên bản và rà soát theo người chịu trách nhiệm:
+Because virtual resources often do not appear directly in primary data tables, **the catalog of logical resources and actions** requires explicit documentation, versioning, and owner review:
 
-| Thông tin nên quản lý | Ví dụ |
+| Information to govern | Example |
 | --- | --- |
 | Resource kind | `report_dataset` |
 | Resource name | `enrollment_summary` |
-| Scope | Tenant, department hoặc tập đối tượng được chỉ định |
-| Action hỗ trợ | `report:preview`, `report:export`, `report:download` |
-| Policy | Analyst cùng tenant, đúng dataset, điều kiện MFA |
-| Nguồn thuộc tính | Membership, data catalog, classification |
-| Điểm thực thi | Export API, worker, query builder, download API |
-| Kết quả cần audit | Quyết định, job status, số dòng xuất, file được tạo/tải |
+| Scope | Tenant, department, or designated object set |
+| Supported actions | `report:preview`, `report:export`, `report:download` |
+| Policy | Same-tenant analyst, matching dataset, MFA condition |
+| Attribute sources | Membership, data catalog, classification |
+| Enforcement points | Export API, worker, query builder, download API |
+| Auditable outcomes | Decision, job status, exported row count, created/downloaded files |
 
-Log cho một quyết định có thể có dạng:
+A decision log may look like:
 
 ```json
 {
@@ -442,86 +442,86 @@ Log cho một quyết định có thể có dạng:
 }
 ```
 
-Đây là dữ liệu minh họa. **Quyết định `permit` không đồng nghĩa job hoàn thành**: nên ghi sự kiện thực thi riêng (thành công, lỗi, thu hồi, download), với trace ID để liên kết. Giới hạn dữ liệu nhạy cảm trong audit; tránh ghi token tải, mật khẩu, danh sách cá nhân hoặc toàn bộ nội dung báo cáo.
+This is illustrative data. **A `permit` decision does not equate to job completion**: log execution events separately (success, error, revocation, download), linked by trace ID. Limit sensitive data in audit logs; avoid logging download tokens, passwords, personal lists, or full report contents.
 
-Khi thay đổi policy, cần xem lại nơi dựng virtual resource, quy tắc lọc dữ liệu, job đã xếp hàng, cache kết quả và thời hạn các file cũ. Một chính sách mới không có ích nếu đường tải dữ liệu cũ vẫn mở.
+When policies change, review where virtual resources are constructed, data-filtering rules, queued jobs, result caches, and retention lifetimes of older files. A new policy helps little if old data-download paths remain open.
 
-## 12. Kiểm thử quyết định và khả năng thực thi
+## 12. Testing decisions and enforcement
 
-Với chính sách xuất `enrollment_summary` tenant A ở phần 6:
+For the tenant A `enrollment_summary` export policy in section 6:
 
-| Subject | Action | Virtual resource/context | Kỳ vọng |
+| Subject | Action | Virtual resource/context | Expected |
 | --- | --- | --- | --- |
-| Analyst tenant A, MFA hợp lệ | `report:export` | Dataset `enrollment_summary` tenant A, kỳ 30 ngày | `Permit` |
-| Viewer tenant A | `report:export` | Dataset tenant A, kỳ 30 ngày | `Deny` |
-| Analyst tenant A | `report:export` | Dataset tenant B, kỳ 30 ngày | `Deny` |
-| Analyst tenant A, không MFA | `report:export` | Dataset tenant A, kỳ 30 ngày | `Deny` theo policy ví dụ |
-| Analyst tenant A | `report:export` | Dataset `salary_detail` tenant A | `Deny` |
-| Anonymous | `report:export` | Dataset tenant A | `Deny` |
-| Analyst tenant A | `report:export` | Kỳ vượt giới hạn cho phép | `Deny` |
-| Analyst tenant A | `report:download` | File thuộc người khác hoặc tenant B | `Deny` nếu không có quyền chia sẻ phù hợp |
+| Tenant A analyst, valid MFA | `report:export` | Tenant A `enrollment_summary` dataset, 30-day range | `Permit` |
+| Tenant A viewer | `report:export` | Tenant A dataset, 30-day range | `Deny` |
+| Tenant A analyst | `report:export` | Tenant B dataset, 30-day range | `Deny` |
+| Tenant A analyst, no MFA | `report:export` | Tenant A dataset, 30-day range | `Deny` under example policy |
+| Tenant A analyst | `report:export` | Tenant A `salary_detail` dataset | `Deny` |
+| Anonymous | `report:export` | Tenant A dataset | `Deny` |
+| Tenant A analyst | `report:export` | Date range exceeding allowed limit | `Deny` |
+| Tenant A analyst | `report:download` | File owned by another user or tenant B | `Deny` unless proper share permission exists |
 
-### Kiểm thử lớp quyết định (PDP)
+### Testing the decision layer (PDP)
 
-Gọi hàm `canExport` với nhiều giá trị subject, action/resource và context. Kiểm tra từ chối mặc định khi thuộc tính thiếu, sai tenant, role không phù hợp, dataset nằm ngoài danh mục hoặc policy engine trả lỗi. Thêm ca quyền thay đổi, đặc biệt khi membership bị thu hồi.
+Call `canExport` across varying subjects, actions/resources, and contexts. Test deny-by-default when attributes are missing, tenant mismatches, roles do not qualify, datasets fall outside the catalog, or the policy engine errors. Add cases where permissions change, especially membership revocation.
 
-### Kiểm thử tích hợp ở server (PEP)
+### Integration testing on the server (PEP)
 
-Gửi HTTP thật với session khác vai trò, thử thay `tenantId` trong body/header, đổi `dataset` thành nguồn dữ liệu bí mật, thay khoảng ngày để vượt giới hạn và gọi API bằng anonymous subject. Xác nhận **không có job trái phép được tạo** và không có dữ liệu bị trả về.
+Send real HTTP requests with sessions of different roles, try swapping `tenantId` in body/headers, change `dataset` to a confidential source, exceed date range limits, and call the API as an anonymous subject. Confirm **no unauthorized jobs are created** and no data is returned.
 
-Với job hợp lệ, kiểm tra thêm:
+For valid jobs, additionally verify:
 
-1. Query chỉ chứa hàng tenant A và các cột được phép; không có hàng tenant B.
-2. Quyền tạo export không tự động cho phép tải file của người khác.
-3. Job bị sửa payload hoặc được chạy bằng service account rộng quyền vẫn giữ ràng buộc tenant và dataset.
-4. Quyền bị thu hồi trước khi job chạy hoặc trước khi download được xử lý đúng chính sách.
-5. File tạm, cache và URL tải không làm lộ báo cáo sau khi hết hạn.
+1. Queries contain only tenant A rows and allowed columns; zero tenant B rows.
+2. Permission to create an export does not automatically allow downloading others' files.
+3. Jobs with tampered payloads or run via broad service accounts still preserve tenant and dataset constraints.
+4. Permissions revoked before job execution or before download are handled according to policy.
+5. Temp files, caches, and download URLs do not leak reports after expiration.
 
-Một đặc tả kiểm thử có thể viết:
+A test specification can be written as:
 
 ```text
-Given: analyst u-17 ở tenant A, đã MFA; dataset tenant A có 8 bản ghi
-       và tenant B có 5 bản ghi
-When:  u-17 yêu cầu report:export(enrollment_summary@tenant-A)
-Then:  chỉ tạo job thuộc tenant A
-And:   kết quả chỉ chứa bản ghi và cột được phép của tenant A
+Given: analyst u-17 in tenant A, MFA verified; tenant A dataset has 8 records
+       and tenant B has 5 records
+When:  u-17 requests report:export(enrollment_summary@tenant-A)
+Then:  only a job for tenant A is created
+And:   output contains only permitted records and columns of tenant A
 
-Given: analyst u-17 ở tenant A
-When:  u-17 gửi tenantId=B trong request body
-Then:  API không sử dụng B làm phạm vi được cấp
-And:   không đọc hoặc tạo báo cáo của tenant B
+Given: analyst u-17 in tenant A
+When:  u-17 sends tenantId=B in request body
+Then:  API does not use B as the granted scope
+And:   does not read or generate a report for tenant B
 
-Given: viewer thuộc tenant A
-When:  viewer gọi trực tiếp API tạo export
-Then:  từ chối
-And:   không có job hoặc file báo cáo mới
+Given: viewer belonging to tenant A
+When:  viewer calls the export creation API directly
+Then:  denied
+And:   no new job or report file exists
 
-Given: một file export thuộc tenant B
-When:  u-17 tenant A đoán được exportId và thử download
-Then:  từ chối hoặc che giấu tài nguyên
-And:   không trả byte dữ liệu của file đó
+Given: an export file belonging to tenant B
+When:  u-17 in tenant A guesses exportId and attempts download
+Then:  denied or resource hidden
+And:   zero bytes of that file are returned
 ```
 
-Không nên chỉ kiểm tra mã `403` hoặc `404`; phải xác minh cả **trạng thái job, truy vấn dữ liệu, file đầu ra và tác dụng phụ**. Với collection và dashboard, thêm kiểm thử tổng số/bộ đếm không vô tình tiết lộ dữ liệu ngoài phạm vi.
+Do not test only `403` or `404` status codes; verify **job state, data queries, output files, and side effects**. For collections and dashboards, add tests ensuring totals/counters do not inadvertently disclose out-of-scope data.
 
-## 13. Bài tập thực hành
+## 13. Hands-on exercise
 
-Một nền tảng đào tạo nhiều tenant cần thêm tính năng:
+A multi-tenant training platform needs to add features:
 
-- Giảng viên tạo khóa học mới dưới một khoa.
-- Nhân viên học vụ xem dashboard thống kê tiến độ theo khóa học.
-- Người phân tích xuất danh sách ghi danh dạng CSV.
-- Người quản lý tải lại file báo cáo đã được tạo.
+- Instructors create a new course under a department.
+- Academic staff view a dashboard of progress statistics by course.
+- Analysts export enrollment lists as CSV.
+- Managers re-download previously generated report files.
 
-Hãy thực hiện bốn bước:
+Perform four steps:
 
-1. Với từng tính năng, nêu **subject, action, resource, context**. Chỉ rõ trường hợp nào cần virtual resource (ví dụ collection của khoa, dataset dashboard) và trường hợp nào dùng resource đã tồn tại (file export có ID).
-2. Lập bảng chính sách RBAC/ABAC cùng tenant cho `course:create`, `dashboard:view`, `report:export` và `report:download`. Không gộp bốn action thành một quyền `manage` chung.
-3. Vẽ điểm thực thi trên server và cách truyền scope xuống truy vấn/job nền; xác định ai có thể tải file được sinh ra.
-4. Viết ca kiểm thử đối kháng: đổi `departmentId`, đổi tenant trong body, đổi dataset, đoán file ID, thử download sau khi quyền bị thu hồi. Với mỗi ca, xác minh dữ liệu/tác dụng phụ thực tế.
+1. For each feature, state **subject, action, resource, context**. Specify which cases require a virtual resource (e.g., department collection, dashboard dataset) and which use an existing resource (an export file with an ID).
+2. Build a tenant-scoped RBAC/ABAC policy table for `course:create`, `dashboard:view`, `report:export`, and `report:download`. Do not collapse all four actions into one generic `manage` permission.
+3. Map server-side enforcement points and how scope propagates down to queries/background jobs; define who may download generated files.
+4. Write adversarial test cases: swap `departmentId`, change tenant in body, swap dataset, guess file ID, attempt download after permissions are revoked. For each case, verify actual data and side effects.
 
-**Câu hỏi tự đánh giá:** Một `tenant_admin` A có quyền tạo báo cáo nhưng job vô tình truy vấn cả tenant B. Lỗi nằm ở đâu? Việc cho phép tạo báo cáo trên virtual resource tenant A có thể đúng; **đường thực thi truy vấn chưa áp ràng buộc tenant**, nên access control của hệ thống vẫn không an toàn.
+**Self-assessment question:** A `tenant_admin` of A is authorized to create a report, yet the job accidentally queries tenant B as well. Where is the bug? Permitting report creation on tenant A's virtual resource may be correct; **the query execution path failed to apply the tenant constraint**, leaving the system's access control insecure.
 
-## Ghi nhớ
+## Key takeaways
 
-**Virtual resource là đối tượng logic được dùng trong quyết định authorization dù không có sẵn bản ghi hoặc ID vật lý.** Nó giúp mô hình hóa quyền tạo mới, liệt kê, tổng hợp và xuất dữ liệu. Hãy định nghĩa rõ **loại resource, phạm vi tenant, dataset/parent, thuộc tính tin cậy, action và context**; sau đó thực thi quyết định tại server cùng bộ lọc hàng/cột, quyền của job nền và quyền truy cập tài nguyên được sinh ra. RBAC, ABAC, quyền cấp đối tượng, quản lý chính sách, kiểm toán và kiểm thử phải bảo vệ cả **đối tượng logic** lẫn **dữ liệu thực tế phía sau nó**.
+**A virtual resource is a logical object used in authorization decisions even when no physical record or ID exists beforehand.** It helps model permissions for creation, listing, aggregation, and data export. Explicitly define **resource kind, tenant scope, dataset/parent, trusted attributes, action, and context**; then enforce the decision on the server alongside row/column filters, background job permissions, and access controls for generated resources. RBAC, ABAC, object-level permissions, policy governance, auditing, and testing must protect both the **logical object** and the **actual underlying data**.

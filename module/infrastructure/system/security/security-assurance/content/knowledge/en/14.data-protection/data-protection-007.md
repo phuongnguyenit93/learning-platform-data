@@ -1,78 +1,78 @@
-# Data disposal: loại bỏ và tiêu hủy dữ liệu an toàn trong security assurance
+# Data Disposal: Securely Removing and Destroying Data in Security Assurance
 
-Một khách hàng yêu cầu xóa hồ sơ khỏi nền tảng thương mại điện tử. Đội phát triển chạy lệnh xóa bản ghi trong database và API trả về `200 OK`. Tuy nhiên, dữ liệu đó còn trong **file export ở object storage**, **search index**, **cache**, **bản sao trên hệ thống phân tích**, **database snapshot** và **backup có thể phục hồi**. Khi kiểm toán viên hỏi “Dữ liệu thực sự đã được loại bỏ khỏi những nơi nào, nơi nào còn lưu hợp lệ, khi nào chúng hết hạn và có bằng chứng gì?”, một dòng log “delete succeeded” không đủ để trả lời.
+A customer requests profile deletion from an e-commerce platform. Developers run a database deletion command and the API returns `200 OK`. Yet that data persists in **export files in object storage**, **search indexes**, **caches**, **analytics copies**, **database snapshots**, and **recoverable backups**. When an auditor asks "Where has the data actually been removed, where is it still validly retained, when do those copies expire, and what evidence proves it?", a single log line reading "delete succeeded" cannot answer.
 
-Đây chính là bài toán **data disposal**: xác định dữ liệu nào đến thời điểm không còn cần hoặc không được phép tiếp tục giữ, chọn phương pháp loại bỏ phù hợp với loại dữ liệu và phương tiện lưu trữ, thực hiện trên toàn bộ những bản sao thuộc phạm vi, kiểm chứng hiệu lực, bảo vệ bằng chứng và xử lý các giới hạn như legal hold hay backup chưa tới hạn hết hiệu lực.
+This is the core problem of **data disposal**: determining which data is no longer needed or permitted to be kept, choosing removal methods suited to the data type and storage medium, executing across all in-scope copies, verifying effectiveness, protecting evidence, and handling constraints such as legal holds or un-expired backups.
 
-Trong chương **Data protection** của module `SECURITY_SECURITY_ASSURANCE`, bài học đặt data disposal vào chuỗi **rủi ro → yêu cầu bảo vệ dữ liệu → security controls → kiểm thử/audit → bằng chứng → phát hiện và khắc phục → tái đánh giá liên tục**. Mục tiêu không phải chỉ xóa dữ liệu, mà là **chứng minh có cơ sở rằng dữ liệu được giữ và loại bỏ theo chính sách đã được phê duyệt, đúng phạm vi và đúng thời điểm**.
+Within the **Data protection** chapter of `SECURITY_SECURITY_ASSURANCE`, this lesson places data disposal inside the chain **risk -> data protection requirements -> security controls -> testing/audits -> evidence -> findings and remediation -> continuous reassessment**. The objective is not merely deleting data, but **substantiating with evidence that data is retained and disposed of per approved policy, within the right scope and timeframe**.
 
-> **Điểm trọng tâm:** “Đã chạy `DELETE`”, “người dùng không còn nhìn thấy” và “không còn khả năng khôi phục dữ liệu theo mô hình đe dọa và phạm vi đã xác định” là **ba tuyên bố khác nhau**. Security assurance phải đánh giá đúng loại tuyên bố, không suy diễn từ một thao tác thành kết luận tuyệt đối.
+> **Key Point:** "Executed `DELETE`," "no longer visible to users," and "data is unrecoverable under the defined threat model and scope" are **three distinct assertions**. Security assurance must evaluate the exact assertion type rather than extrapolating one operation into an absolute claim.
 
-## 1. Data disposal là gì?
+## 1. What Is Data Disposal?
 
-**Data disposal** là quá trình quản trị và thực hiện việc **loại bỏ, xóa, khử khả năng truy cập/khôi phục hoặc tiêu hủy dữ liệu và vật mang dữ liệu** khi dữ liệu đến cuối vòng đời, không còn mục đích sử dụng hợp lệ hoặc cần xử lý theo yêu cầu được chấp nhận.
+**Data disposal** is the governance and execution of **removing, deleting, rendering inaccessible/unrecoverable, or destroying data and data-bearing media** when data reaches end of life, lacks a valid usage purpose, or requires action under an approved request.
 
-Disposal có thể diễn ra khi:
+Disposal may occur when:
 
-- Bản ghi hết thời hạn lưu trữ được quy định và không có căn cứ tiếp tục giữ.
-- Người dùng hoặc chủ thể dữ liệu có yêu cầu xóa hợp lệ theo phạm vi và ngoại lệ áp dụng.
-- Dự án, hợp đồng, tenant, môi trường thử nghiệm hoặc workload kết thúc.
-- Thiết bị, ổ đĩa, băng từ hoặc phần cứng lưu trữ được tái sử dụng, trả nhà cung cấp, thanh lý hoặc tiêu hủy.
-- Dữ liệu tạm, cache, file xuất, log hoặc bản sao trung gian đến hạn hết hiệu lực.
-- Đơn vị thay đổi hệ thống và cần loại bỏ bản sao cũ sau migration, rollback window hoặc hết nghĩa vụ bảo quản.
+- Records reach their prescribed retention limit with no grounds for continued retention.
+- Users or data subjects submit valid deletion requests within applicable scope and exceptions.
+- Projects, contracts, tenants, test environments, or workloads conclude.
+- Hardware, drives, tapes, or storage media are repurposed, returned to vendors, decommissioned, or destroyed.
+- Temporary data, caches, export files, logs, or intermediate copies expire.
+- Systems migrate and legacy copies must be removed after rollback windows or preservation duties end.
 
-**Data disposal là một hoạt động vòng đời và risk treatment**, không phải một lệnh cơ sở dữ liệu duy nhất. Nó cần kết hợp:
+**Data disposal is a lifecycle and risk-treatment activity**, not a single database command. It requires combining:
 
-1. **Policy:** dữ liệu nào được giữ, bao lâu, khi nào có ngoại lệ.
-2. **Inventory/lineage:** bản sao nào tồn tại, ai sở hữu, ở đâu.
-3. **Controls:** loại bỏ hoặc làm mất khả năng truy cập theo phương pháp thích hợp.
-4. **Workflow:** ai quyết định, phê duyệt, thực hiện, theo dõi và xác minh.
-5. **Evidence:** chứng minh được những hành động đã diễn ra và giới hạn còn lại.
-6. **Governance:** xử lý legal hold, phát hiện thất bại, nhà cung cấp và đánh giá lại sau thay đổi.
+1. **Policy:** Which data is kept, how long, when exceptions apply.
+2. **Inventory/lineage:** Which copies exist, who owns them, where they live.
+3. **Controls:** Removing or disabling access via appropriate methods.
+4. **Workflow:** Who decides, approves, executes, monitors, and verifies.
+5. **Evidence:** Proving actions occurred and stating remaining limitations.
+6. **Governance:** Handling legal holds, failure detection, vendors, and post-change reassessment.
 
-### Disposal khác gì deletion, retention và destruction?
+### How Disposal Differs from Deletion, Retention, and Destruction
 
-| Thuật ngữ | Ý nghĩa chính | Ví dụ và giới hạn |
+| Term | Primary Meaning | Examples and Limitations |
 |---|---|---|
-| **Retention (lưu giữ)** | Quy định thời gian và lý do duy trì dữ liệu | Hồ sơ giao dịch có lịch lưu giữ theo mục đích/nghĩa vụ đã xác định |
-| **Logical deletion** | Ứng dụng/DB không còn cung cấp bản ghi như dữ liệu đang hoạt động | Xóa hàng trong bảng; WAL/snapshot/backup có thể còn |
-| **Soft deletion** | Đánh dấu bản ghi không hoạt động nhưng vẫn giữ dữ liệu | `deleted_at`; **không phải** sanitization |
-| **Purge** | Loại bỏ dữ liệu khỏi một tầng/lưu trữ cụ thể theo chính sách | Xóa bản ghi, file hoặc phiên bản object; cần biết nơi còn bản sao |
-| **Sanitization** | Áp dụng phương pháp nhằm làm truy cập/khôi phục dữ liệu không còn khả thi theo mô hình đe dọa thích hợp | Clear, purge hoặc destroy trên phương tiện phù hợp |
-| **Cryptographic erase** | Làm dữ liệu mã hóa trở nên không thể giải mã bằng cách loại bỏ vật liệu khóa thích hợp | Chỉ hiệu quả nếu mọi bản sao mục tiêu thực sự được mã hóa đúng khóa và không còn đường giải mã khác |
-| **Media destruction** | Hủy vật mang dữ liệu theo phương pháp phù hợp | Thiết bị vật lý bị tiêu hủy; cần bằng chứng chain of custody |
-| **Anonymization** | Chuyển dữ liệu thành dạng không còn nhận diện cá nhân theo tiêu chí và ngữ cảnh áp dụng | Khó chứng minh nếu còn bảng đối chiếu hoặc dữ liệu có thể liên kết lại |
-| **De-identification/pseudonymization** | Giảm hoặc thay thế yếu tố nhận diện nhưng có thể vẫn liên kết lại | Không mặc nhiên tương đương xóa hoặc ẩn danh không thể đảo ngược |
+| **Retention** | Specifies duration and rationale for keeping data | Transaction records carry retention schedules per defined purpose/obligations |
+| **Logical deletion** | Application/DB no longer serves records as active data | Deleting table rows; WAL/snapshots/backups may persist |
+| **Soft deletion** | Marks records inactive while preserving data | `deleted_at`; **not** sanitization |
+| **Purge** | Removes data from a specific layer/store per policy | Deleting rows, files, or object versions; must know where copies remain |
+| **Sanitization** | Applies methods rendering data access/recovery infeasible under the appropriate threat model | Clear, purge, or destroy on suitable media |
+| **Cryptographic erase** | Renders encrypted data undecipherable by removing appropriate key material | Effective only if all target copies use that encryption key and no alternate decryption path exists |
+| **Media destruction** | Physically destroys data-bearing media via suitable methods | Physical devices destroyed; requires chain-of-custody evidence |
+| **Anonymization** | Transforms data so individuals are no longer identifiable under applicable criteria and context | Hard to prove if lookup tables or linkable data remain |
+| **De-identification/pseudonymization** | Reduces or replaces identifiers while potentially keeping re-linkability | Not automatically equivalent to deletion or irreversible anonymity |
 
-**Xóa ở giao diện** có thể chỉ là soft delete. **Thu hồi quyền truy cập** có thể là biện pháp tạm thời nhưng không tự làm dữ liệu biến mất. **Mã hóa dữ liệu** bảo vệ bí mật, không tự xử lý thời hạn lưu giữ. Cần phân biệt từng cơ chế trước khi viết claim compliance.
+**UI deletion** may be soft delete only. **Revoking access** is a useful interim containment step yet does not erase data. **Encrypting data** protects confidentiality, not retention deadlines. Distinguish each mechanism before writing compliance claims.
 
-## 2. Vì sao disposal là security control quan trọng?
+## 2. Why Disposal Is a Critical Security Control
 
-Dữ liệu được giữ quá lâu hoặc có bản sao không được quản lý sẽ tăng **bề mặt phơi lộ**, chi phí vận hành, nguy cơ truy cập trái phép và độ khó khi ứng phó sự cố.
+Data kept too long or replicated in unmanaged copies expands **exposure surface**, operational cost, unauthorized access risk, and incident response complexity.
 
-| Kịch bản rủi ro | Tài sản bị ảnh hưởng | Điểm yếu thường gặp | Mục tiêu disposal |
+| Risk Scenario | Affected Asset | Common Weakness | Disposal Objective |
 |---|---|---|---|
-| Backup cũ bị lộ | Dữ liệu khách hàng đã ngừng sử dụng | Backup vẫn chứa dữ liệu, quyền truy cập quá rộng | Hạn chế thời gian lưu và quyền truy cập backup; xóa khi hết hạn |
-| Tenant đã đóng còn file xuất | PII hoặc dữ liệu kinh doanh của tenant | Export lưu riêng trên bucket không nằm trong inventory | Tìm và xử lý mọi bản sao theo scope và retention policy |
-| Ổ SSD đem thanh lý | Dữ liệu nội bộ trên thiết bị | Chỉ format/OS delete; remnant có thể còn | Dùng sanitization hoặc destruction phù hợp vật mang |
-| Bản ghi bị đánh dấu `deleted` nhưng vẫn tìm thấy qua API | Dữ liệu người dùng | Một endpoint bỏ điều kiện lọc, cache/search index chưa cập nhật | Chặn truy cập ngay, sau đó purge đúng chính sách |
-| Khóa mã hóa dùng chung quá rộng | Dữ liệu của nhiều khách hàng | Không thể crypto-erase một tenant mà không ảnh hưởng tenant khác | Thiết kế key scope/lifecycle phù hợp từ đầu |
-| Dữ liệu đã “xóa” tái xuất hiện sau restore | Dữ liệu thuộc lệnh disposal trước đó | Backup restore không replay tombstone/deletion ledger | Reconcile xóa sau khôi phục trước khi dữ liệu phục vụ lại |
-| Legal hold bị bỏ qua | Hồ sơ liên quan nghĩa vụ lưu giữ | Job xóa chạy chỉ theo tuổi dữ liệu | Kiểm tra hold/retention tại nguồn có thẩm quyền trước hành động không thể đảo ngược |
+| Old backup exposed | Inactive customer data | Backups retain old data; permissions too broad | Bound backup retention and access; expire on schedule |
+| Closed tenant retains export files | Tenant PII or business data | Exports saved in buckets outside inventory | Locate and handle all copies per scope and retention policy |
+| Disposed SSD resold | Internal device data | Format/OS delete only; remnants remain | Apply media-appropriate sanitization or destruction |
+| Record marked `deleted` still queryable via API | User data | One endpoint omits filter; cache/search index un-updated | Block access immediately, then purge per policy |
+| Encryption key shared too broadly | Multi-customer data | Cannot crypto-erase one tenant without harming others | Design proper key scope/lifecycle upfront |
+| "Deleted" data reappears after restore | Previously disposed data | Backup restore skips replaying tombstones/deletion ledger | Reconcile deletions post-restore before serving traffic |
+| Legal hold bypassed | Obligated records | Cleanup job runs solely on record age | Check holds/retention from authoritative sources before irreversible steps |
 
-Control disposal hỗ trợ **confidentiality**, giảm dữ liệu không cần thiết và giúp chứng minh tuân thủ yêu cầu lưu giữ; đôi khi còn ảnh hưởng đến **integrity, accountability và availability**, bởi xóa nhầm hoặc xóa quá sớm có thể làm mất dữ liệu cần thiết.
+Disposal controls support **confidentiality**, trim unnecessary data, and demonstrate retention compliance; they also impact **integrity, accountability, and availability**, since erroneous or premature deletion destroys needed data.
 
-**Disposal không có nghĩa “xóa càng nhanh càng tốt”.** Xóa khi còn nghĩa vụ bảo quản, đang có legal hold, hoặc thiếu approval có thể là lỗi nghiêm trọng ngang việc giữ dữ liệu trái phép.
+**Disposal does not mean "delete as fast as possible."** Deleting while preservation obligations or legal holds apply—or without approval—can be as severe a failure as unauthorized retention.
 
-## 3. Phạm vi dữ liệu cần bao phủ: một bản ghi, nhiều bản sao
+## 3. Data Scope to Cover: One Record, Many Copies
 
-Một yêu cầu “xóa hồ sơ khách hàng A” có thể liên quan hàng chục nơi lưu dữ liệu, nhiều loại hệ thống và nhà cung cấp.
+A request to "delete customer A's profile" can span dozens of storage spots, system types, and vendors.
 
-### 3.1. Bản đồ tồn tại dữ liệu
+### 3.1. Data Existence Map
 
 ```mermaid
 flowchart LR
-    U["User / API"] --> APP["Ứng dụng"]
+    U["User / API"] --> APP["Application"]
     APP --> DB[("Primary database")]
     APP --> CACHE[("Cache / Redis")]
     APP --> Q[("Queue / retry / DLQ")]
@@ -91,298 +91,298 @@ flowchart LR
     LED -. "Downstream coordination" .-> DWH
 ```
 
-Sơ đồ chỉ biểu diễn các đường phổ biến; hệ thống thực tế có thể có **CDN, email attachments, crash dumps, mobile offline copies, feature store, model-training datasets, monitoring, temporary build artefacts, test fixtures, thiết bị người dùng và hệ lưu trữ của đối tác**.
+This diagram shows common paths only; real systems may include **CDNs, email attachments, crash dumps, mobile offline copies, feature stores, model-training datasets, monitoring, temporary build artifacts, test fixtures, user devices, and partner storage**.
 
-### 3.2. Ma trận inventory và lineage
+### 3.2. Inventory and Lineage Matrix
 
-| Vị trí | Bản sao tồn tại thế nào? | Owner cần xác định | Cách disposal và kiểm chứng |
+| Location | How Copies Exist | Owner to Identify | Disposal and Verification Method |
 |---|---|---|---|
-| **Primary relational DB** | Bản ghi nghiệp vụ, bảng lịch sử, dữ liệu tách theo tenant | Application/data owner | Xóa/ẩn theo policy, kiểm tra foreign keys, query và quyền |
-| **Replicas / read models** | Replication hoặc CDC từ DB chính | Platform + app owner | Xác nhận sự kiện xóa đã được áp dụng, không có bản sao còn phục vụ |
-| **Caches** | Key/value, CDN cache, session cache | App + platform | Invalidate, TTL, verify không phục vụ dữ liệu cũ |
-| **Search indexes** | Bản sao dùng tìm kiếm | Search/data owner | Delete/reindex, kiểm tra truy vấn sau cập nhật |
-| **Queues / DLQ** | Message, retry payload, event lịch sử | Integration owner | Retention/TTL, purge khi được phép, tránh replay tạo dữ liệu lại |
-| **Object storage / exports** | File report, ảnh, hồ sơ, bản export | Storage + product owner | Xóa đúng object và versions, lifecycle/retention lock review |
-| **Backups / snapshots** | Full/incremental backup, PITR, immutable vault | Backup/DR owner | Hết hạn theo chính sách, hạn truy cập, test restore và chống tái xuất hiện |
-| **Analytics / data lake** | Warehouse tables, derived datasets, marts, feature store | Data platform owner | Xóa theo khóa liên kết, recompute/purge derived copies khi cần |
-| **Logs / telemetry** | Request body, IDs, stack traces, traces | Operations/SOC | Data minimization, retention, masking và xử lý theo loại log |
-| **External recipients** | SaaS provider, processor, partner, vendor | Contract/privacy owner | Yêu cầu xử lý theo hợp đồng, xác nhận và bằng chứng trong phạm vi kiểm soát |
-| **Physical media** | SSD/HDD, laptop, tape, removable media | IT asset owner | Sanitize/destroy theo đặc tính thiết bị, custody và chứng từ |
-| **Developer/test copies** | DB dump, debugging export, fixture | Dev/platform owner | Scope, TTL, synthetic data và xóa khi hết nhiệm vụ |
+| **Primary relational DB** | Business records, history tables, tenant-scoped rows | Application/data owner | Delete/hide per policy; verify foreign keys, queries, and permissions |
+| **Replicas / read models** | Replication or CDC from primary DB | Platform + app owner | Confirm delete events applied; no stale copies served |
+| **Caches** | Key/value, CDN caches, session caches | App + platform | Invalidate, TTL, verify stale data is not served |
+| **Search indexes** | Search-indexed copies | Search/data owner | Delete/reindex; test queries post-update |
+| **Queues / DLQs** | Messages, retry payloads, historical events | Integration owner | Retention/TTL, purge where permitted, prevent replays recreating data |
+| **Object storage / exports** | Report files, images, profiles, exports | Storage + product owner | Delete exact objects and versions; review lifecycle/retention locks |
+| **Backups / snapshots** | Full/incremental backups, PITR, immutable vaults | Backup/DR owner | Expire per policy, restrict access, test restores and anti-resurrection |
+| **Analytics / data lake** | Warehouse tables, derived datasets, marts, feature stores | Data platform owner | Delete by linked keys, recompute/purge derived copies when needed |
+| **Logs / telemetry** | Request bodies, IDs, stack traces, traces | Operations/SOC | Data minimization, retention, masking, and log-type handling |
+| **External recipients** | SaaS providers, processors, partners, vendors | Contract/privacy owner | Request processing per contract; obtain confirmations/evidence within control |
+| **Physical media** | SSDs/HDDs, laptops, tapes, removable media | IT asset owner | Sanitize/destroy per device specs; custody and certificates |
+| **Developer/test copies** | DB dumps, debug exports, fixtures | Dev/platform owner | Scope, TTL, synthetic data, delete upon task completion |
 
-**Một data lineage map là điều kiện để tuyên bố phạm vi.** Nếu không biết có bản sao nào, không thể cam kết “mọi bản sao đã bị tiêu hủy”. Nếu dữ liệu đã chia sẻ cho bên ngoài, cần tách rõ **quyền kiểm soát trực tiếp của tổ chức** và **nghĩa vụ/khả năng xác nhận từ bên nhận**.
+**A data lineage map is a prerequisite for stating scope.** Without knowing what copies exist, you cannot claim "all copies destroyed." When data was shared externally, separate **direct organizational control** from **recipient contractual duties/confirmations**.
 
-### 3.3. Dữ liệu dẫn xuất và khả năng nhận diện lại
+### 3.3. Derived Data and Re-Identification Potential
 
-Ảnh thumbnail, báo cáo, vector embedding, tập huấn luyện, tổng hợp thống kê và bản log có thể chứa thông tin nguồn hoặc cho phép suy ra thông tin cá nhân. Tùy phương pháp tạo và mức độ khả năng liên kết lại, có thể cần đưa vào phạm vi disposal.
+Thumbnails, reports, vector embeddings, training sets, statistical summaries, and logs may embed source details or permit inferring personal info. Depending on generation methods and linkability, they may enter disposal scope.
 
-Không nên mặc định:
+Never assume:
 
-- Dữ liệu đã hash thì chắc chắn vô danh; hash ổn định có thể liên kết và dễ dò với không gian đầu vào nhỏ.
-- Dữ liệu đã pseudonymize thì không còn dữ liệu cá nhân.
-- Tập số liệu tổng hợp luôn vô hại nếu có nhóm nhỏ hoặc dữ liệu hiếm.
-- Một embedding hoặc mô hình ML nhất định có hoặc không chứa thông tin có thể phục hồi, khi chưa đánh giá cụ thể.
+- Hashed data is guaranteed anonymous; deterministic hashes allow linking and brute-force guessing on small input spaces.
+- Pseudonymized data is no longer personal data.
+- Aggregated datasets are always harmless when small groups or rare outliers exist.
+- A given embedding or ML model does or does not retain recoverable info without specific evaluation.
 
-Khi không thể xóa một phần dữ liệu dẫn xuất bằng thao tác thông thường, cần **đánh giá rủi ro, nghĩa vụ, phạm vi và phương án xử lý**; không tự tuyên bố dữ liệu đã “biến mất khỏi mọi mô hình”.
+When derived data cannot be selectively deleted via normal operations, **assess risk, obligations, scope, and treatment options** rather than declaring data "vanished from every model."
 
-## 4. Retention policy là đầu vào quyết định disposal
+## 4. Retention Policies Drive Disposal Decisions
 
-Một hệ thống không thể biết *khi nào* xóa nếu không biết **vì sao giữ** dữ liệu và **điều gì ngăn xóa**.
+A system cannot know *when* to delete without knowing **why data is kept** and **what blocks deletion**.
 
-### 4.1. Một retention schedule hữu ích gồm gì?
+### 4.1. What Makes a Useful Retention Schedule?
 
-| Thuộc tính | Ý nghĩa | Ví dụ minh họa |
+| Attribute | Meaning | Illustrative Example |
 |---|---|---|
-| **Data class / record type** | Nhóm bản ghi có cùng mục đích/nghĩa vụ | Hồ sơ hỗ trợ, đơn hàng, audit log, file export |
-| **Business purpose** | Mục đích sử dụng đã xác định | Giao dịch, hỗ trợ, kiểm tra gian lận |
-| **Authority / basis** | Chính sách, hợp đồng, nghĩa vụ pháp lý áp dụng | Văn bản và version được owner tuân thủ xác nhận |
-| **Retention trigger** | Sự kiện bắt đầu đếm thời hạn | Ngày đóng yêu cầu hoặc ngày hợp đồng kết thúc |
-| **Retention end / disposal eligibility** | Điều kiện đến hạn loại bỏ | Mốc được tính từ trigger theo policy |
-| **Exceptions/holds** | Điều kiện cần hoãn hoặc cấm xóa | Legal hold, điều tra được phê duyệt, nghĩa vụ chưa kết thúc |
-| **Systems and copies** | Những nơi dữ liệu tồn tại | DB, index, cache, backup, file export |
-| **Disposal method** | Phương pháp phù hợp từng lớp | Logical purge, version purge, key destruction, media sanitize |
-| **Owner / approver** | Vai trò quyết định và thực hiện | Data owner, Privacy/Legal, Operations |
-| **Evidence / validation** | Bằng chứng cần có | Retention decision, job status, post-delete probes, provider record |
+| **Data class / record type** | Records sharing purpose/obligations | Support records, orders, audit logs, export files |
+| **Business purpose** | Defined usage goal | Transactions, support, fraud checks |
+| **Authority / basis** | Policy, contract, applicable legal obligation | Document and version confirmed by compliance owner |
+| **Retention trigger** | Event starting the duration countdown | Case closure date or contract end date |
+| **Retention end / disposal eligibility** | Eligibility milestone | Calculated from trigger per policy |
+| **Exceptions/holds** | Conditions delaying or barring deletion | Legal hold, approved investigation, unfinished obligations |
+| **Systems and copies** | Where data exists | DB, index, cache, backup, export files |
+| **Disposal method** | Layer-appropriate method | Logical purge, version purge, key destruction, media sanitization |
+| **Owner / approver** | Decision and execution roles | Data owner, Privacy/Legal, Operations |
+| **Evidence / validation** | Required proof | Retention decisions, job statuses, post-delete probes, provider records |
 
-**Thời hạn giữ không phải con số tùy ý**; cần lựa chọn theo mục đích sử dụng, nghĩa vụ và đánh giá rủi ro. Trong ví dụ học tập có thể dùng `disposeAfter` để biểu thị **mốc đã được hệ thống có thẩm quyền tính hợp lệ trước đó**, thay vì hardcode một số ngày và giả định áp dụng toàn tổ chức.
+**Retention periods are not arbitrary numbers**; they reflect purpose, obligations, and risk assessments. Educational examples may use `disposeAfter` to represent **a milestone previously computed by an authoritative system**, rather than hardcoding a day count and assuming organization-wide validity.
 
-### 4.2. Data minimization, retention và disposal liên quan nhau
+### 4.2. How Data Minimization, Retention, and Disposal Connect
 
-- **Data minimization:** ngay từ đầu chỉ thu thập thông tin thực sự cần.
-- **Purpose limitation:** mục đích xử lý giới hạn dữ liệu được dùng vào việc gì.
-- **Retention:** giữ dữ liệu trong thời hạn có cơ sở và quản trị ngoại lệ.
-- **Disposal:** loại bỏ hoặc khử khả năng sử dụng khi không còn căn cứ giữ.
-- **Assurance:** chứng minh từng control hoạt động đúng trong phạm vi.
+- **Data minimization:** Collect only genuinely needed info upfront.
+- **Purpose limitation:** Processing purposes bound how data may be used.
+- **Retention:** Keep data for justified periods and govern exceptions.
+- **Disposal:** Remove or neutralize usability once retention grounds end.
+- **Assurance:** Prove each control operates within scope.
 
-Giảm dữ liệu thu thập sẽ giảm gánh nặng xóa; nhưng vẫn phải có **lifecycle controls** cho bản sao phát sinh từ dữ liệu đã thu thập.
+Collecting less reduces deletion burden, yet **lifecycle controls** remain mandatory for copies spawned from collected data.
 
-### 4.3. Legal hold, preservation và yêu cầu xóa
+### 4.3. Legal Holds, Preservation, and Deletion Requests
 
-Khi có yêu cầu bảo quản hợp lệ hoặc một nghĩa vụ lưu giữ đang có hiệu lực, xóa không đúng thời điểm có thể gây hậu quả pháp lý và làm mất tính toàn vẹn hồ sơ. Ngược lại, giữ toàn bộ dữ liệu vô thời hạn chỉ vì “có thể cần cho kiểm toán” cũng không tự là cơ sở hợp lệ.
+When a valid preservation instruction or ongoing retention obligation exists, mistimed deletion causes legal consequences and breaks record integrity. Conversely, keeping all data forever "just in case of audit" is not a valid basis either.
 
-Quy trình cần:
+Workflow requirements:
 
-1. Xác minh **chủ thể yêu cầu**, thẩm quyền và phạm vi dữ liệu.
-2. Kiểm tra **retention schedule** và căn cứ nghĩa vụ cụ thể.
-3. Kiểm tra **legal hold/preservation flag** từ nguồn do người có thẩm quyền quản lý.
-4. Quyết định **xóa, hoãn, giới hạn xử lý hoặc xử lý từng phần** theo chính sách và nghĩa vụ áp dụng.
-5. Ghi người có thẩm quyền, lý do, mốc đánh giá lại và bằng chứng.
-6. Khi hold được gỡ, kích hoạt đánh giá disposal lại; không để flag tồn tại vô hạn do quên thao tác.
+1. Verify **requester identity**, authority, and data scope.
+2. Check **retention schedules** and concrete obligation grounds.
+3. Check **legal hold/preservation flags** from an authorized source.
+4. Decide to **delete, defer, restrict processing, or partially process** per applicable policies and obligations.
+5. Record approver, rationale, review date, and evidence.
+6. Upon hold release, re-trigger disposal evaluation; never let flags linger forever due to forgotten steps.
 
-Quyền yêu cầu xóa dữ liệu theo pháp luật về quyền riêng tư **có điều kiện và ngoại lệ tùy khu vực pháp lý, loại dữ liệu và nghĩa vụ khác**. Không nên hứa mọi yêu cầu xóa sẽ dẫn đến loại bỏ ngay tất cả hồ sơ và backup; cần tham vấn bộ phận Privacy/Legal khi diễn giải nghĩa vụ cụ thể.
+Privacy-law deletion rights carry **conditions and exceptions by jurisdiction, data type, and competing obligations**. Never promise every request immediately wipes all records and backups; consult Privacy/Legal when interpreting concrete obligations.
 
-## 5. Các cách loại bỏ dữ liệu và giới hạn kỹ thuật
+## 5. Data Removal Techniques and Technical Limitations
 
-Cần chọn phương pháp theo **vật mang, kiến trúc, loại dữ liệu, mô hình đe dọa, khả năng của nhà cung cấp và mục tiêu bảo đảm**.
+Select methods based on **medium, architecture, data type, threat model, vendor capabilities, and assurance objectives**.
 
-### 5.1. Logical delete, soft delete và purge ở ứng dụng
+### 5.1. Logical Delete, Soft Delete, and Application Purge
 
-**Soft delete** thường đặt cờ `isDeleted=true` hoặc `deletedAt`. Nó hữu ích khi cần phục hồi thao tác nhầm, chống replay hoặc quản lý workflow, nhưng dữ liệu gốc **vẫn tồn tại** trong database và có thể bị lộ qua query lỗi, admin, backup hoặc log.
+**Soft delete** typically sets `isDeleted=true` or `deletedAt`. Useful for undoing mistakes, replay prevention, or workflow states, yet source data **remains** in the database and can leak via buggy queries, admin views, backups, or logs.
 
-**Hard/logical delete** thường là thao tác loại bỏ bản ghi khỏi cấu trúc đang hoạt động. Trong relational DB, một `DELETE` đã commit có thể làm record không còn xuất hiện trong query thông thường; tuy nhiên dữ liệu có thể tồn tại trong **WAL/redo, MVCC pages, replicas, snapshots, backup và vùng lưu trữ chưa được ghi đè**.
+**Hard/logical delete** removes records from active structures. In relational DBs, a committed `DELETE` hides rows from standard queries, yet data can linger in **WAL/redo logs, MVCC pages, replicas, snapshots, backups, and unoverwritten storage blocks**.
 
-**Application purge** có thể gồm xóa bảng phụ, file và index; đây là một workflow nhiều bước. Không nên đánh đồng “hàng đã bị xóa logic” với “phương tiện lưu trữ đã được sanitization”.
+**Application purge** spans child tables, files, and indexes as a multi-step workflow. Never equate "row logically deleted" with "storage medium sanitized."
 
-### 5.2. Clear, Purge, Destroy và môi trường lưu trữ
+### 5.2. Clear, Purge, Destroy and Storage Media
 
-Các tài liệu hướng dẫn sanitization, chẳng hạn dòng hướng dẫn NIST về media sanitization, thường phân biệt các khái niệm **Clear, Purge và Destroy**. Cần kiểm tra phiên bản tài liệu và tiêu chí áp dụng của tổ chức khi xây một quy trình thật; bảng sau chỉ giải thích ở mức khái niệm, **không thay thủ tục kỹ thuật theo từng loại media**.
+Sanitization guidance, such as the NIST media sanitization guidelines, distinguishes **Clear, Purge, and Destroy**. Check applicable document versions and organizational criteria when building real procedures; the table below explains concepts only and **does not replace media-specific technical procedures**.
 
-| Khái niệm | Mục tiêu chung | Ví dụ và giới hạn |
+| Concept | General Goal | Examples and Limitations |
 |---|---|---|
-| **Clear** | Giảm khả năng phục hồi dữ liệu bằng những kỹ thuật phù hợp mức bảo vệ đã chọn | Ghi đè khi media/thiết bị hỗ trợ; phải kiểm tra phạm vi vùng dữ liệu |
-| **Purge** | Làm khôi phục dữ liệu trở nên không khả thi theo mục tiêu kỹ thuật khắt khe hơn trên media phù hợp | Thiết bị hỗ trợ sanitize/crypto erase theo điều kiện; cần xác minh năng lực |
-| **Destroy** | Làm vật mang dữ liệu không còn sử dụng được theo phương pháp tiêu hủy thích hợp | Hủy media dưới kiểm soát custody và xác nhận kết quả |
+| **Clear** | Reduce recovery feasibility via techniques suited to chosen protection levels | Overwriting where media/devices support it; verify full data-area coverage |
+| **Purge** | Render data recovery infeasible under stricter technical goals on suitable media | Device-supported sanitize/crypto-erase commands per conditions; verify capability |
+| **Destroy** | Render data-bearing media unusable via appropriate destruction methods | Physical destruction under custody control with confirmed results |
 
-**Không phải mọi “format”, “factory reset”, “TRIM” hoặc lệnh xóa file đều là purge/sanitize đã được xác minh.** Tên nút trong giao diện quản trị cũng không phải kết luận kỹ thuật.
+**Not every "format," "factory reset," "TRIM," or file delete command constitutes verified purge/sanitization.** Admin UI button labels are not technical conclusions.
 
-### 5.3. SSD, HDD, tape và bộ nhớ flash
+### 5.3. SSD, HDD, Tape, and Flash Storage
 
-Đặc tính media ảnh hưởng mạnh tới phương pháp:
+Media physics heavily shape methods:
 
-- **HDD:** ghi đè có thể là một thành phần của clear ở thiết bị phù hợp, nhưng không tự bao phủ lỗi controller, remapped sectors hoặc bản sao nằm ở lớp storage khác.
-- **SSD/flash:** wear leveling, over-provisioning và remapped blocks có thể khiến ghi đè logic không chạm mọi vị trí vật lý; cần xem lệnh sanitize của thiết bị, crypto-erasure hoặc tiêu hủy theo mục tiêu.
-- **Tape/backup media:** cần quản lý cartridge, custody, retention và phương pháp tiêu hủy thích hợp, kể cả những băng không còn được hệ thống quản lý đọc trực tiếp.
-- **Self-encrypting drives:** crypto-erase chỉ có giá trị khi mã hóa và quản lý key/metadata đáp ứng các điều kiện của phương pháp, không phải cứ có nhãn “encrypted” là đủ.
-- **Thiết bị hỏng:** nếu không thể kiểm chứng sanitize bằng phần mềm, có thể cần phương án destruction có kiểm soát.
+- **HDD:** Overwriting may contribute to clearing on suitable drives, yet misses controller defects, remapped sectors, or copies at upper storage layers.
+- **SSD/flash:** Wear leveling, over-provisioning, and remapped blocks can prevent logical overwrites from touching all physical cells; consider device sanitize commands, crypto-erasure, or destruction per goal.
+- **Tape/backup media:** Requires cartridge tracking, custody, retention, and suitable destruction—including tapes no longer directly readable by active management systems.
+- **Self-encrypting drives:** Crypto-erase is valid only when encryption and key/metadata handling satisfy method conditions, not merely because a drive carries an "encrypted" sticker.
+- **Failed devices:** If software sanitization cannot be verified, controlled physical destruction may be required.
 
-Cần tham khảo **hướng dẫn thiết bị và phiên bản media sanitization standard đã chọn**, thực hiện bởi bên có thẩm quyền và lưu bằng chứng. Không đưa các lệnh xóa/ghi đè có thể phá dữ liệu vào một bài demo rồi khuyên chạy trực tiếp trên production.
+Consult **device guidance and the chosen media sanitization standard version**, execute via authorized parties, and preserve evidence. Never drop destructive overwrite commands into demo articles advising direct production execution.
 
-### 5.4. Cryptographic erase — xóa bằng cách phá khả năng giải mã
+### 5.4. Cryptographic Erase — Deleting by Destroying Decryption Capability
 
-**Cryptographic erase** là làm dữ liệu mã hóa không còn khả năng giải mã theo mô hình đe dọa bằng cách **loại bỏ vật liệu khóa đủ cần thiết**. Nó có thể phù hợp với cloud, ổ tự mã hóa và dữ liệu theo tenant nếu kiến trúc key được thiết kế từ đầu.
+**Cryptographic erase** renders encrypted data undecipherable under a threat model by **removing sufficient key material**. It suits cloud storage, self-encrypting drives, and per-tenant data when key architecture is designed for it upfront.
 
-Điều kiện để đưa ra claim mạnh:
+Prerequisites for a strong claim:
 
-1. **Mọi bản sao mục tiêu** đều được mã hóa bằng khóa/chuỗi khóa chịu tác động.
-2. Không có **bản plaintext**, DEK unwrapped, key cache, phiên bản key hoặc backup key nào còn cho phép giải mã.
-3. Khóa được bảo vệ trước đó, không bị sao chép/lộ sang nơi khác.
-4. Phạm vi khóa phù hợp phạm vi disposal; tránh hủy key chung của nhiều tenant nếu sẽ làm mất dữ liệu cần giữ.
-5. KMS/backup/replica/trust architecture có bằng chứng về thao tác và **tính không thể phục hồi** trong phạm vi quy trình.
-6. Mô hình threat và giới hạn về key retention/caching đã được đánh giá.
+1. **Every target copy** is encrypted under the affected key/key hierarchy.
+2. No **plaintext copies**, unwrapped DEKs, key caches, older key versions, or key backups remain to decrypt data.
+3. Keys were previously protected and never copied/leaked elsewhere.
+4. Key scope aligns with disposal scope; never destroy shared multi-tenant keys if other tenants' data must persist.
+5. KMS/backup/replica/trust architectures have operational evidence and **irrecoverability** within process scope.
+6. Threat models and key retention/caching limits are evaluated.
 
-**Ví dụ:** nếu mỗi tenant có một DEK riêng và không còn bản DEK/KEK đường vòng, có thể thiết kế xóa khóa gắn tenant để làm các bản mã hóa của tenant không thể giải mã. Nhưng nếu một KEK chung vẫn có thể giải mã DEK còn lưu trong backup, hoặc có file export plaintext, claim “đã crypto-erase mọi dữ liệu tenant” **không hợp lệ**.
+**Example:** If each tenant has a dedicated DEK with no bypass KEK/DEK copies, deleting the tenant key renders encrypted tenant data unreadable. Yet if a shared KEK can still decrypt a DEK inside backups, or plaintext CSV exports exist, claiming "all tenant data crypto-erased" is **invalid**.
 
-Mất quyền gọi KMS khác với hủy key: **disable access** có thể đảo ngược; **key deletion/irrecoverability** có nghĩa khác. Một số KMS áp dụng thời gian chờ hủy khóa hoặc phục hồi trong cửa sổ chờ; cần kiểm tra trạng thái thực, không đánh dấu xong ngay khi gửi yêu cầu lên lịch xóa.
+Revoking KMS permissions differs from key deletion: **disabling access** is reversible; **key deletion/irrecoverability** carries stricter semantics. Many KMS platforms enforce waiting windows before permanent deletion; verify actual key state rather than marking complete upon scheduling deletion.
 
-## 6. Đặc thù cloud, object storage và hệ thống managed
+## 6. Cloud, Object Storage, and Managed System Nuances
 
-### 6.1. Object versioning và delete marker
+### 6.1. Object Versioning and Delete Markers
 
-Một object store có thể hỗ trợ versioning. Thao tác xóa tên object có thể chỉ tạo **delete marker** hoặc thay đổi phiên bản hiện hành, trong khi **những version trước** còn tồn tại cho người có quyền đọc version.
+Object stores often support versioning. Deleting an object key may only insert a **delete marker** or hide the current version while **prior versions** remain readable to callers holding version-read rights.
 
-Các điểm cần review:
+Points to review:
 
-- Object versioning được bật ở bucket nào?
-- Xóa một object có cần xử lý **non-current versions** không?
-- Có multipart uploads, replica hoặc copy cross-region chưa hoàn tất?
-- Retention lock, Object Lock/WORM hoặc legal hold có ngăn xóa không?
-- Lifecycle policy có xử lý current/non-current versions và các ngoại lệ đúng không?
-- CDN hoặc signed URL có vẫn cho phép tải nội dung trước khi revoke/cache hết hạn?
-- Có bằng chứng sau xóa cho cả quyền đọc thông thường và quyền xem version phù hợp?
+- Which buckets enable object versioning?
+- Must deleting an object also target **non-current versions**?
+- Are there incomplete multipart uploads, replicas, or cross-region copies?
+- Do retention locks, Object Lock/WORM, or legal holds block deletion?
+- Do lifecycle policies handle both current/non-current versions and exceptions properly?
+- Do CDNs or pre-signed URLs still serve content prior to revocation/cache expiry?
+- Is post-deletion evidence collected across both normal reads and versioned reads?
 
-**Không xem `HTTP 404` qua URL hiện hành là bằng chứng mọi phiên bản object đã mất**, đặc biệt khi versioning và privileged APIs có thể truy cập những phiên bản cũ.
+**Never treat `HTTP 404` on the current URL as proof all object versions vanished**, especially when versioning and privileged APIs expose historical versions.
 
-### 6.2. Database managed, replication và PITR
+### 6.2. Managed Databases, Replication, and PITR
 
-Trong managed database, ứng dụng thường không kiểm soát trực tiếp từng sector vật lý. Một câu lệnh SQL có thể được replication và phản ánh sang read replica, nhưng **PITR/WAL/logical backups/snapshots** vẫn giữ lịch sử theo retention.
+In managed databases, apps rarely control physical disk sectors. A SQL `DELETE` replicates to read replicas, yet **PITR/WAL/logical backups/snapshots** retain history per retention settings.
 
-Một mô hình phù hợp có thể là:
+An appropriate model:
 
-- Xóa khỏi **active dataset** và kiểm tra replicas/search/cache.
-- Tách backup ở trạng thái **retained under controlled policy**, hạn chế quyền truy cập và backup expiry.
-- Đảm bảo phục hồi từ backup phải **replay deletion ledger/tombstones** trước khi đưa dữ liệu lên phục vụ nếu yêu cầu đã xóa vẫn có hiệu lực.
-- Đánh giá khả năng crypto erase hay purge chọn lọc theo năng lực nền tảng; không hứa selective physical purge khi provider không hỗ trợ.
-- Lưu provider configuration, retention và các chứng cứ phù hợp, tránh tuyên bố có thể kiểm chứng byte vật lý mà tổ chức không có khả năng truy cập.
+- Delete from the **active dataset** and verify replicas/search/caches.
+- Segregate backups in a **retained under controlled policy** state with restricted access and expiry.
+- Ensure backup restores **replay deletion ledgers/tombstones** before serving traffic if prior deletions remain in effect.
+- Assess crypto-erase or selective purge capabilities against platform features; never promise selective physical purge when providers do not support it.
+- Preserve provider configs, retention rules, and appropriate evidence, avoiding claims of verifying physical bytes the organization cannot access.
 
-### 6.3. Shared responsibility và bằng chứng từ nhà cung cấp
+### 6.3. Shared Responsibility and Provider Evidence
 
-| Hạng mục | Nhà cung cấp có thể chịu trách nhiệm | Khách hàng/ứng dụng vẫn cần làm |
+| Area | What Providers May Own | What Customers/Apps Still Must Do |
 |---|---|---|
-| Physical media retirement | Quy trình sanitize/destruction trong hạ tầng được quản lý | Xác định yêu cầu dịch vụ/hợp đồng, kiểm tra bằng chứng provider phù hợp |
-| Managed storage encryption | Cơ chế nền tảng, HSM/KMS theo dịch vụ | Thiết kế key scope, IAM, retention, copy/backup và disposal policy |
-| Object lifecycle service | Công cụ xóa theo lịch/phiên bản | Cấu hình chính xác, giám sát lỗi và xác minh policy hiệu lực |
-| Snapshot/backup management | Công cụ lưu/restore, thời hạn khả dụng | Chọn retention/hold, quyền truy cập, test không tái tạo dữ liệu đã xóa ngoài policy |
-| Service decommission | Trả lại/hủy tài nguyên theo điều khoản dịch vụ | Kiểm kê tài nguyên, xóa credentials, kiểm chứng không còn tài sản orphan |
-| Data processing by partner | Nghĩa vụ xử lý theo hợp đồng | Giao yêu cầu có thể truy vết và nhận xác nhận, quản lý phần còn lại |
+| Physical media retirement | Sanitization/destruction procedures inside managed infra | Define service/contract requirements; inspect appropriate provider evidence |
+| Managed storage encryption | Platform mechanics, HSM/KMS per service | Design key scope, IAM, retention, copies/backups, and disposal policies |
+| Object lifecycle services | Scheduled/versioned deletion tooling | Configure accurately, monitor errors, and verify active policies |
+| Snapshot/backup management | Storage/restore tooling, availability windows | Set retention/holds, access rights, test against out-of-policy data resurrection |
+| Service decommission | Reclaim/destroy resources per service terms | Inventory resources, purge credentials, verify zero orphaned assets |
+| Partner data processing | Contractual processing duties | Send traceable requests, obtain confirmations, govern remaining gaps |
 
-**Certificate hoặc attestation của nhà cung cấp** có thể là một loại evidence hỗ trợ, nhưng phải xem **scope, dịch vụ, thời kỳ, phương pháp và giới hạn**. Không được suy ra một chứng chỉ trung tâm dữ liệu bao phủ chính xác mọi bản sao dữ liệu ứng dụng đã từng tạo.
+A **provider certificate or attestation** can support evidence, yet review **scope, services, period, methods, and limitations**. Never infer a data-center certificate covers every application data copy your code generated.
 
-## 7. Thiết kế policy disposal theo mục tiêu có thể kiểm chứng
+## 7. Designing Disposal Policies for Verifiable Objectives
 
-Một chính sách nội bộ tốt nên mô tả **khi nào xử lý, cách xử lý, ai chịu trách nhiệm và trạng thái nào cho phép tuyên bố hoàn tất**.
+A solid internal policy states **when to process, how to process, who is accountable, and which criteria permit claiming completion**.
 
-### 7.1. Ví dụ các điều khoản bắt buộc
+### 7.1. Illustrative Mandatory Clauses
 
-| Mã | Yêu cầu minh họa | Tiêu chí chứng minh |
+| ID | Illustrative Requirement | Proof Criteria |
 |---|---|---|
-| `REQ-DISP-01` | Mọi data class trong scope có retention owner và thời điểm đánh giá disposal | Inventory + retention schedule có phê duyệt |
-| `REQ-DISP-02` | Trước hành động không thể đảo ngược, phải kiểm tra hold và nghĩa vụ retention còn hiệu lực | Decision trail từ nguồn authoritative |
-| `REQ-DISP-03` | Dữ liệu active đến hạn phải được loại bỏ theo phương pháp được chỉ định, bao gồm bản sao dẫn xuất trong scope | Run logs, post-delete queries/probes, copy inventory |
-| `REQ-DISP-04` | Backup/snapshot phải có thời hạn, quyền truy cập hạn chế và phương án tránh tái xuất hiện dữ liệu khi restore | Backup policy, expiry evidence, restore reconciliation test |
-| `REQ-DISP-05` | Thiết bị/media nghỉ dùng phải được sanitization hoặc destruction theo loại và mức nhạy cảm | Asset ID, phương pháp, xác nhận, custody/certificate |
-| `REQ-DISP-06` | Hoạt động disposal phải có ID, owner, status, exception và evidence phù hợp | Ledger, reviewer/reconciliation, audit package |
-| `REQ-DISP-07` | Nếu disposal một phần thất bại, phải theo dõi, cảnh báo và khắc phục có kiểm chứng | Retry/dead-letter, ticket, retest, residual risk |
-| `REQ-DISP-08` | Đường xử lý dữ liệu mới phải cập nhật lineage/retention trước khi phát hành | DFD review, data inventory, CI/config tests |
+| `REQ-DISP-01` | Every in-scope data class has a retention owner and disposal review point | Inventory + approved retention schedule |
+| `REQ-DISP-02` | Before irreversible actions, check holds and active retention obligations | Decision trail from authoritative source |
+| `REQ-DISP-03` | Due active data must be removed via designated methods, including in-scope derived copies | Run logs, post-delete queries/probes, copy inventory |
+| `REQ-DISP-04` | Backups/snapshots need durations, restricted access, and anti-resurrection restore mechanisms | Backup policy, expiry evidence, restore reconciliation tests |
+| `REQ-DISP-05` | Retired devices/media undergo sanitization or destruction matching type and sensitivity | Asset ID, method, confirmation, custody/certificate |
+| `REQ-DISP-06` | Disposal activities track ID, owner, status, exceptions, and appropriate evidence | Ledger, reviewer/reconciliation, audit package |
+| `REQ-DISP-07` | Partial disposal failures trigger monitoring, alerting, and verified remediation | Retries/dead-letter, tickets, retests, residual risk |
+| `REQ-DISP-08` | New data paths update lineage/retention prior to release | DFD reviews, data inventory, CI/config tests |
 
-Đây là **các ID tự đặt cho bài học**, không phải điều khoản được trích từ một bộ tiêu chuẩn hay nghĩa vụ luật. Tổ chức cần quyết định **thời hạn, phạm vi, thẩm quyền, chế tài và phương pháp** phù hợp rủi ro và nghĩa vụ thật.
+These are **custom educational IDs**, not clauses extracted from an external standard or statute. Organizations must set **durations, scopes, authorities, enforcement, and methods** matching real risks and obligations.
 
-### 7.2. Ví dụ một phát biểu policy đủ rõ
+### 7.2. Example Clear Policy Statement
 
-> Đối với file export chứa dữ liệu khách hàng, chủ sở hữu hệ thống phải xác định thời điểm hết nhu cầu sử dụng và retention policy áp dụng. Khi đủ điều kiện disposal và không có hold hợp lệ, hệ thống phải thu hồi quyền tải, xử lý object cùng các phiên bản/bản sao thuộc phạm vi, ghi kết quả từ storage authoritative và xác minh không còn truy cập được theo chính sách. Backup và log thuộc lịch lưu giữ riêng phải được bảo vệ, theo dõi hết hạn và ghi rõ giới hạn kết luận.
+> For export files containing customer data, the system owner must define when usage ends and apply the governing retention policy. Once eligible for disposal and free of valid holds, the system must revoke download rights, handle objects and in-scope versions/copies, record authoritative storage outcomes, and verify inaccessibility per policy. Backups and logs under separate retention schedules must be protected, tracked for expiry, and accompanied by explicit conclusion limits.
 
-Trong môi trường thực, cần bổ sung **mốc tối đa, cách xử lý phiên bản cũ, reviewer, SLA remediation, lưu bằng chứng, điều kiện ngoại lệ và mốc reevaluation**. Một policy không nên định nghĩa “xóa hoàn toàn mọi bản sao ngay lập tức” nếu nền tảng/backup model và nghĩa vụ không cho phép đáp ứng.
+In real environments, add **maximum delays, old-version rules, reviewers, remediation SLAs, evidence retention, exception criteria, and re-evaluation triggers**. Policies should never promise "instant erasure of all copies" when platform/backup mechanics and obligations preclude it.
 
-## 8. Vòng đời xử lý yêu cầu disposal và các trạng thái
+## 8. Disposal Request Lifecycle and States
 
-Một quy trình đáng tin nên tách **quyết định đủ điều kiện**, **thao tác ở từng storage** và **xác minh tổng thể**.
+A reliable workflow separates **eligibility decisions**, **per-storage actions**, and **overall verification**.
 
 ```mermaid
 flowchart TD
-    A["Sự kiện hết hạn / yêu cầu xóa / decommission"] --> B["Xác thực yêu cầu + xác định data scope"]
-    B --> C["Load retention, legal hold và inventory"]
-    C --> D{"Đủ điều kiện xử lý?"}
-    D -- "Không: hold / bắt buộc giữ" --> H["HOLD / DEFERRED + owner + reevaluate"]
-    D -- "Thiếu dữ liệu/thẩm quyền" --> U["MANUAL_REVIEW / INCONCLUSIVE"]
-    D -- "Có" --> E["Đóng đường truy cập/đánh dấu purge pending"]
+    A["Expiry event / deletion request / decommission"] --> B["Authenticate request + determine data scope"]
+    B --> C["Load retention, legal holds, and inventory"]
+    C --> D{"Eligible for processing?"}
+    D -- "No: hold / mandatory retain" --> H["HOLD / DEFERRED + owner + reevaluate"]
+    D -- "Missing data/authority" --> U["MANUAL_REVIEW / INCONCLUSIVE"]
+    D -- "Yes" --> E["Close access paths / mark purge pending"]
     E --> F["Purge active DB/index/cache/exports/downstream"]
-    F --> G["Verify kết quả từng storage và bản sao"]
-    G --> I{"Tất cả control obligations đạt?"}
-    I -- "Chưa" --> J["PARTIAL / BACKUP_PENDING / FAILED"]
+    F --> G["Verify outcomes per storage and copy"]
+    G --> I{"All control obligations met?"}
+    I -- "Not yet" --> J["PARTIAL / BACKUP_PENDING / FAILED"]
     J --> K["Retry / incident / remediation / provider follow-up"]
     K --> F
-    I -- "Có theo phạm vi" --> L["VERIFIED + evidence + giới hạn"]
-    H --> M["Trigger khi hold/retention đổi"]
+    I -- "Yes in scope" --> L["VERIFIED + evidence + limitations"]
+    H --> M["Trigger when hold/retention changes"]
     M --> C
 ```
 
-### Các trạng thái nên phân biệt
+### States to Distinguish
 
-| Trạng thái | Ý nghĩa thực tế | Có được kết luận tất cả dữ liệu đã bị xóa không? |
+| Status | Practical Meaning | Can You Conclude All Data Is Deleted? |
 |---|---|---|
-| `REQUESTED` | Yêu cầu được tiếp nhận, chưa đánh giá đủ điều kiện | Không |
-| `HOLD` | Chưa được xóa vì hold hoặc nghĩa vụ còn hiệu lực | Không |
-| `NOT_DUE` | Chưa đến thời điểm disposal theo policy | Không |
-| `AUTHORIZED` | Đã qua bước xác minh yêu cầu và điều kiện | Chưa |
-| `ACTIVE_PURGE_PENDING` | Đang xử lý bản đang sử dụng | Chưa |
-| `ACTIVE_PURGED_BACKUP_RETAINED` | Tầng active đã được xác minh, backup còn lưu dưới chính sách | Chỉ được nói rõ phạm vi active; không nói mọi bản sao |
-| `VERIFY_PENDING` | Đã gửi lệnh nhưng thiếu xác minh | Không |
-| `PARTIAL_FAILED` | Một hoặc nhiều vị trí thất bại | Không |
-| `VERIFIED_IN_SCOPE` | Các nghĩa vụ disposal thuộc phạm vi/tiêu chí đã được kiểm chứng | Được kết luận **trong phạm vi**, phải nêu giới hạn |
-| `EXCEPTION_APPROVED` | Risk/retention exception có thẩm quyền, thời hạn | Không mặc định |
+| `REQUESTED` | Request received; eligibility unassessed | No |
+| `HOLD` | Not deleted due to active hold or obligation | No |
+| `NOT_DUE` | Policy disposal time not yet reached | No |
+| `AUTHORIZED` | Request and eligibility verified | Not yet |
+| `ACTIVE_PURGE_PENDING` | Processing active copies | Not yet |
+| `ACTIVE_PURGED_BACKUP_RETAINED` | Active tier verified; backups retained under policy | State active scope only; never claim all copies |
+| `VERIFY_PENDING` | Commands sent; awaiting verification | No |
+| `PARTIAL_FAILED` | One or more targets failed | No |
+| `VERIFIED_IN_SCOPE` | In-scope disposal obligations verified | May conclude **within scope**, stating limits |
+| `EXCEPTION_APPROVED` | Authorized, time-bound risk/retention exception | Not by default |
 
-**Trạng thái API thành công và trạng thái hoàn tất disposal khác nhau.** Một API thường có thể trả mã nhận request `202 Accepted` cho workflow bất đồng bộ; không nên trả lời “irreversibly erased” trước khi có kiểm chứng phù hợp. Dù sử dụng mã trạng thái HTTP nào, cần tránh phát biểu không đúng độ hoàn thành.
+**API success differs from disposal completion.** An API can commonly return `202 Accepted` for asynchronous workflows; never reply "irreversibly erased" before proper verification. Regardless of HTTP status code, avoid overstating completion.
 
-### 8.1. Idempotency, concurrency và dữ liệu tạo lại
+### 8.1. Idempotency, Concurrency, and Recreated Data
 
-Disposal là tác vụ phân tán, dễ có retry, lỗi mạng hoặc race condition:
+Disposal is a distributed task prone to retries, network glitches, or race conditions:
 
-- Cùng một yêu cầu được gửi hai lần; cần **idempotency key** hoặc ledger để không xử lý nhầm.
-- Người dùng tạo dữ liệu mới khi một yêu cầu purge cũ còn chạy; cần định nghĩa **record/version scope** và sự kiện nào thuộc yêu cầu.
-- Consumer đọc queue cũ rồi **tái tạo bản ghi** sau khi đã xóa; dùng tombstone/version hoặc rule tránh resurrect.
-- Backup restore đưa dữ liệu quay lại; phải replay deletion ledger trước khi mở traffic.
-- Retry khiến file/record bị xóa rồi tạo lại bởi job khác; cần kiểm tra ownership và ordering.
-- Khi disposal xung đột legal hold mới phát sinh, phải có quy tắc **re-check** trước bước không thể đảo ngược.
+- Duplicate submissions of the same request require an **idempotency key** or ledger to avoid misprocessing.
+- A user creates new data while an older purge runs; define **record/version scope** so only targeted events are removed.
+- Queue consumers read old messages and **recreate records** post-deletion; use tombstones/versioning or anti-resurrection rules.
+- Backup restores bring old data back; replay the deletion ledger before opening traffic.
+- Retries delete and another job recreates files/records; enforce ownership and ordering.
+- If a new legal hold conflicts with in-flight disposal, **re-check** prior to irreversible steps.
 
-Một workflow tốt lưu **data identity, deletion intent, policy version, version/time boundary, storage targets và trạng thái từng target** để có thể tiếp tục sau lỗi mà không mất trace.
+A well-designed workflow persists **data identity, deletion intent, policy version, version/time boundaries, storage targets, and per-target status** so failures resume cleanly without losing traceability.
 
-## 9. Tình huống thực hành: xóa dữ liệu tenant đã đóng
+## 9. Practical Scenario: Disposing of a Closed Tenant's Data
 
-Giả sử tenant `tenant-A` kết thúc hợp đồng. Sau khi các nghĩa vụ lưu giữ và yêu cầu bảo quản được xem xét, nhóm quản trị xác định một tập dữ liệu có thể disposal.
+Suppose `tenant-A` ends its contract. After reviewing retention obligations and preservation instructions, governance identifies an eligible dataset for disposal.
 
-### 9.1. Lập data disposal plan
+### 9.1. Building a Data Disposal Plan
 
-| Asset / copy | Dữ liệu thuộc scope | Phương pháp phù hợp | Điều kiện PASS và evidence |
+| Asset / Copy | In-Scope Data | Appropriate Method | PASS Criteria and Evidence |
 |---|---|---|---|
-| `customer-db` | Hồ sơ active của tenant A đến hạn | Application purge và ràng buộc tenant | Query/record count, transaction log, release/job ID |
-| `customer-db-replica` | Replicated records | Xác minh event xóa đã đồng bộ | Replica state hoặc read-after-propagation có kiểm soát |
-| `search-index` | Chỉ mục tenant A | Delete/reindex phù hợp | Index query và sự kiện đồng bộ |
-| `redis-cache` | Key chứa tenant A | Invalidate hoặc chờ TTL đã phê duyệt | Key probe, config TTL, không phục vụ cache cũ |
-| `export-bucket` | CSV/PDF xuất từ tenant A | Revoke access và xử lý mọi object versions cần xóa | Version inventory, lifecycle/deletion confirmations |
-| `analytics-warehouse` | Bản sao/derived rows | Purge/recompute hoặc phương án được phê duyệt | Downstream ack và query theo lineage |
-| `message-queue` | Job/DLQ có payload tenant A | Retention/consume/purge theo mô hình queue | Queue retention, queue health, test replay |
-| `backup-vault` | Backups có dữ liệu lịch sử | Retention được bảo vệ; expiry/restore reconciliation | Backup policy, backup inventory, expire evidence |
-| `audit-log` | Sự kiện kiểm toán có thể chứa IDs | Giữ tối thiểu theo lịch riêng, giảm nhạy cảm | Log field review, retention config, access controls |
-| `partner-processor` | Bản sao theo hợp đồng xử lý | Gửi yêu cầu phù hợp và nhận xác nhận theo thẩm quyền | Contract/reference, request/response evidence |
+| `customer-db` | Due active tenant A profiles | Application purge with tenant constraints | Query/row counts, transaction logs, release/job IDs |
+| `customer-db-replica` | Replicated records | Verify delete events synced | Replica state or controlled post-propagation reads |
+| `search-index` | Tenant A index | Appropriate delete/reindex | Index queries and sync events |
+| `redis-cache` | Tenant A keys | Invalidate or await approved TTL | Key probes, TTL configs, no stale cache hits |
+| `export-bucket` | CSV/PDF exports from tenant A | Revoke access and handle all object versions requiring deletion | Version inventory, lifecycle/deletion confirmations |
+| `analytics-warehouse` | Copies/derived rows | Purge/recompute or approved method | Downstream acks and lineage-based queries |
+| `message-queue` | Jobs/DLQs with tenant A payloads | Queue-appropriate retention/consume/purge | Queue retention, queue health, replay tests |
+| `backup-vault` | Backups holding historical data | Protected retention; expiry/restore reconciliation | Backup policies, backup inventory, expiry evidence |
+| `audit-log` | Audit events possibly holding IDs | Retain minimally on dedicated schedule; reduce sensitivity | Log field reviews, retention configs, access controls |
+| `partner-processor` | Copies under processing agreements | Send proper request and receive authorized confirmation | Contracts/references, request/response evidence |
 
-Không phải mọi dữ liệu của tenant A đều tự có cùng **retention trigger**. Giao dịch, hóa đơn, audit và marketing records có thể có mục đích/chu kỳ khác nhau. Vì vậy plan cần chỉ rõ **data class** và ngoại lệ, không chỉ một `tenantId` toàn cục.
+Not all tenant A data shares the same **retention trigger**. Transactions, invoices, audits, and marketing records may have different purposes/cycles. Plans must specify **data classes** and exceptions, not just a blanket `tenantId`.
 
-### 9.2. Kiểm soát thất bại ở các trust boundary
+### 9.2. Controlling Failures at Trust Boundaries
 
-Một hệ thống có thể cho phép API delete nhưng để `export-worker` hoặc job phân tích tạo lại bản sao. Do đó, cần xác định:
+A system might enforce API deletes while letting `export-worker` or analytics jobs regenerate copies. Establish:
 
-- Workload nào được **ra lệnh disposal** và workload nào chỉ được thực hiện các thao tác kỹ thuật?
-- Ai có thể đặt/gỡ **legal hold**, ai được duyệt override, và có audit?
-- API job có thể xóa dữ liệu tenant khác bằng cách sửa payload không?
-- Consumer có xác minh **deletion intent** và đúng dataset/version trước khi purge?
-- Có bảo vệ chống kẻ tấn công gửi request xóa hàng loạt hoặc dùng quyền quá rộng không?
-- Hệ thống dùng retry/DLQ để **không âm thầm bỏ sót** một target đã lỗi?
-- Khi restore backup, hệ thống có chặn truy cập trước khi kiểm tra lại những deletion intents còn hiệu lực?
+- Which workloads may **order disposal** vs. merely execute technical steps?
+- Who can place/lift **legal holds**, approve overrides, and are actions audited?
+- Can API jobs delete another tenant's data via payload tampering?
+- Do consumers verify **deletion intent** and exact dataset/version before purging?
+- Are defenses in place against attackers submitting mass deletion requests or abusing broad privileges?
+- Do retries/DLQs ensure failed targets are **never silently dropped**?
+- Upon backup restore, does the system block traffic until active deletion intents are re-evaluated?
 
-Data disposal cần bảo vệ **tính bí mật của dữ liệu còn giữ** và **tính toàn vẹn trước yêu cầu xóa trái phép**. Một control xóa tự động quá mạnh nhưng không xác thực/ủy quyền cũng có thể trở thành công cụ tấn công phá hoại.
+Data disposal must protect **confidentiality of retained data** and **integrity against unauthorized deletion**. An overly powerful automated deletion control lacking authentication/authorization can turn into a destructive attack vector.
 
-## 10. Java 17: quyết định đủ điều kiện disposal theo policy
+## 10. Java 17: Policy-Driven Disposal Eligibility Decisions
 
-Ví dụ sau là một lớp **business-policy decision**, không thao tác xóa vật lý. Nó giả định mốc `disposeAfter` đã được tính từ retention schedule có thẩm quyền. Policy từ chối thao tác thiếu thông tin, đang legal hold hoặc chưa đến hạn.
+The following example models **business-policy decisions**, without executing physical deletes. It assumes `disposeAfter` was pre-computed from an authoritative retention schedule. The policy rejects missing metadata, active legal holds, or un-expired records.
 
 ```java
 import java.time.Instant;
@@ -414,12 +414,12 @@ final class DisposalEligibilityPolicy {
             return DisposalDecision.NEEDS_REVIEW;
         }
 
-        // Legal hold được ưu tiên, kể cả khi retention đã hết hạn.
+        // Legal hold takes precedence, even when retention has expired.
         if (record.legalHold()) {
             return DisposalDecision.ON_HOLD;
         }
 
-        // Chỉ disposal sau khi workflow xử lý đã đóng.
+        // Dispose only after the business workflow has closed.
         if (!record.processingClosed()) {
             return DisposalDecision.NEEDS_REVIEW;
         }
@@ -431,11 +431,11 @@ final class DisposalEligibilityPolicy {
 }
 ```
 
-**Cần hiểu đúng phạm vi:** `ELIGIBLE` chỉ là **quyết định theo bộ dữ liệu đầu vào**, chưa chứng minh request đã được người có thẩm quyền duyệt, legal hold được đọc từ nguồn đúng, data class đầy đủ hoặc dữ liệu đã bị xóa. Hệ thống thật còn cần bảo vệ quyền gọi API, kiểm tra nguồn metadata, đối soát giữ dữ liệu theo nghĩa vụ, chống race condition và kiểm tra lại hold trước những bước không thể đảo ngược.
+**Understand the exact scope:** `ELIGIBLE` is strictly a **decision on input data**; it does not prove an authorized person approved the request, legal hold came from the right source, data class is complete, or data was deleted. Production systems still require API authorization, metadata-source checks, obligation reconciliation, race protection, and hold re-verification before irreversible steps.
 
-Mốc `disposeAfter` **không được client tự gửi để ép xóa sớm**. Bộ tính retention phải đọc từ policy/metadata có nguồn gốc, bao gồm loại dữ liệu và sự kiện bắt đầu lưu giữ, với cơ chế version hóa khi chính sách thay đổi.
+`disposeAfter` **must never be client-supplied to force early deletion**. Retention calculators must read from authoritative policies/metadata, including data type and retention start events, with versioning on policy updates.
 
-### JUnit 5: các tình huống cho phép và chặn
+### JUnit 5: Allow and Block Cases
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -497,17 +497,17 @@ class DisposalEligibilityPolicyTest {
 }
 ```
 
-Hàm này cố ý **không thao tác xóa** để tách phần **quyết định policy** khỏi phần **thực thi và verify**. Unit tests chứng minh các nhánh logic giả định, không chứng minh workflow production xử lý được replica, backup hoặc storage và không thể thay assessment về các nghĩa vụ bảo quản cụ thể.
+This function intentionally **performs no deletion** to decouple **policy decisions** from **execution and verification**. Unit tests verify hypothetical logic branches; they do not prove production workflows handle replicas, backups, or storage, nor replace assessments of concrete preservation duties.
 
-### Không quên concurrency và authorization
+### Do Not Forget Concurrency and Authorization
 
-Khi triển khai thật, giữa `evaluate` và `delete` có thể xuất hiện một **legal hold mới**, hoặc record đã bị cập nhật. Vì vậy nên thiết kế thao tác **đối soát có phiên bản hoặc transactional guard** tại nguồn có thẩm quyền, không gọi policy một lần rồi vô điều kiện xóa sau nhiều phút.
+In real implementations, a **new legal hold** may arise or a record may change between `evaluate` and `delete`. Design **versioned reconciliation or transactional guards** at the authoritative source rather than calling policy once and deleting unconditionally minutes later.
 
-Người dùng không được phép tạo request xóa tenant khác chỉ bằng cách gửi `tenantId` hoặc `recordId`. API phải xác thực người yêu cầu và đánh giá **authorization đối với chính hành động disposal**; worker chỉ thực thi intent đã được cấp quyền và xác minh.
+Users must never create deletion requests for other tenants merely by passing `tenantId` or `recordId`. The API must authenticate the requester and evaluate **authorization for the disposal action itself**; workers execute only authorized, verified intents.
 
-## 11. Kiểm soát trạng thái từng target và điều kiện đóng yêu cầu
+## 11. Per-Target State Tracking and Request Closure Criteria
 
-Một yêu cầu disposal thường không thể hoàn thành trong một giao dịch duy nhất. Cần **sổ cái disposal** lưu trạng thái theo từng hệ thống, gồm cả nơi còn retention hợp lệ.
+A disposal request rarely completes in one transaction. Maintain a **disposal ledger** tracking per-system states, including locations under valid retention.
 
 ```text
 Request DISP-2026-0042
@@ -524,186 +524,186 @@ Request DISP-2026-0042
   aggregate     : PARTIAL / INCONCLUSIVE
 ```
 
-Đây là dữ liệu minh họa. Tùy nghĩa vụ, việc đóng yêu cầu với backup còn tồn tại dưới chế độ retention có kiểm soát có thể đòi **trạng thái riêng**, giải thích và follow-up; không ghi đơn giản `ALL_COPIES_IRREVERSIBLY_DESTROYED`.
+This is illustrative data. Depending on obligations, closing a request while backups remain under controlled retention may require a **distinct status**, explanation, and follow-up—never simply writing `ALL_COPIES_IRREVERSIBLY_DESTROYED`.
 
-### Chứng cứ của từng bước
+### Evidence at Each Stage
 
-| Giai đoạn | Evidence phù hợp | Không đủ nếu chỉ có |
+| Stage | Appropriate Evidence | Insufficient Alone |
 |---|---|---|
-| **Authorization** | Yêu cầu hợp lệ, người/role có thẩm quyền, scope | Client gửi `userId` hoặc `tenantId` |
-| **Retention/hold decision** | Policy version, retention trigger, legal hold check, reviewer | Timestamp `created_at` đơn lẻ |
-| **Execution** | Job ID, target system, action, result, timestamp, retry | Một thông báo `DELETE called` |
-| **Verification** | Query/probe không còn truy cập trong active scope, version inventory, callback từ provider | API trả `200` hoặc `404` ở một đường |
-| **Backup handling** | Backup retention config, vault inventory, expiry/restore controls | Câu “backup sẽ tự xóa” không có bằng chứng |
-| **Closure** | Tổng hợp trạng thái, scope, exceptions, approvals, residual risk | Checkbox hoàn thành trong ticket |
+| **Authorization** | Valid request, authorized person/role, scope | Client sending `userId` or `tenantId` |
+| **Retention/hold decision** | Policy version, retention trigger, legal hold check, reviewer | Standalone `created_at` timestamp |
+| **Execution** | Job ID, target system, action, result, timestamp, retries | A single `DELETE called` message |
+| **Verification** | Queries/probes showing absence in active scope, version inventory, provider callbacks | API returning `200` or `404` on one path |
+| **Backup handling** | Backup retention configs, vault inventories, expiry/restore controls | Claiming "backups auto-delete" without proof |
+| **Closure** | Consolidated statuses, scope, exceptions, approvals, residual risk | A completed checkbox inside a ticket |
 
-Có thể sử dụng **hash/commitment hoặc evidence ID** để chứng minh tính toàn vẹn audit record, nhưng không được đưa hash định danh cá nhân dễ liên kết vào kho log phổ biến nếu không có đánh giá riêng. Evidence cần ghi dữ liệu đủ để truy vết mà không biến ledger thành một kho dữ liệu nhạy cảm mới.
+**Hashes/commitments or evidence IDs** can prove audit record integrity, yet avoid logging easily linkable personal hashes into general log stores without separate assessment. Evidence should trace actions without turning the ledger into a new sensitive data store.
 
-## 12. Backup, restore và vấn đề “dữ liệu hồi sinh”
+## 12. Backups, Restores, and the "Data Resurrection" Problem
 
-Một trong những lỗi nguy hiểm nhất là tin rằng xóa khỏi database active đồng nghĩa dữ liệu không thể xuất hiện lại.
+One of the most dangerous mistakes is believing active-DB deletion prevents data from ever resurfacing.
 
-### 12.1. Backup retention có thể khác active deletion
+### 12.1. Backup Retention May Differ from Active Deletion
 
-Một bản backup immutable có thể giữ dữ liệu lịch sử trong thời gian đã phê duyệt để đáp ứng mục tiêu phục hồi hoặc nghĩa vụ lưu trữ. Nếu không hỗ trợ selective deletion, việc sửa trực tiếp backup có thể phá tính toàn vẹn của bản backup và gây ảnh hưởng đến khả năng khôi phục.
+An immutable backup may keep historical data for an approved duration to meet recovery goals or retention obligations. If selective deletion is unsupported, mutating backups directly breaks integrity and compromises recoverability.
 
-Biện pháp hợp lý tùy bối cảnh gồm:
+Reasonable contextual safeguards include:
 
-- Giới hạn **retention window** phù hợp mục đích/điều kiện bảo quản.
-- Bảo vệ backup bằng IAM, encryption và giám sát truy cập đặc quyền.
-- Quản lý danh sách **backup generations/snapshots** và thời điểm hết hạn.
-- Nếu có thể thiết kế crypto-erase theo scope, kiểm chứng key management cẩn trọng.
-- Ghi rõ backup còn lưu **không phục vụ mục đích kinh doanh thường ngày**, với các điều kiện ngoại lệ đã xác định.
-- Xây **restore reconciliation** để dữ liệu đã disposal không tái xuất hiện khi backup được khôi phục.
+- Bounding **retention windows** aligned with purpose/preservation terms.
+- Protecting backups via IAM, encryption, and privileged access monitoring.
+- Tracking **backup generations/snapshots** and expiration dates.
+- Where scoped crypto-erase is feasible, verifying key management carefully.
+- Explicitly documenting that retained backups **do not serve routine business operations**, with defined exception rules.
+- Building **restore reconciliation** so disposed data never reappears upon backup recovery.
 
-### 12.2. Restore reconciliation bằng deletion ledger
+### 12.2. Restore Reconciliation Using a Deletion Ledger
 
 ```mermaid
 flowchart TD
-    A["Khôi phục backup vào môi trường cách ly"] --> B["Đọc deletion ledger/tombstones có thẩm quyền"]
-    B --> C["Đối chiếu record/tenant/version và hold"]
-    C --> D["Re-apply disposal vào restored active dataset"]
-    D --> E["Rebuild index/cache/derived copies trong scope"]
-    E --> F["Negative tests: không thấy dữ liệu đã bị xóa"]
-    F --> G{"Đạt tiêu chí?"}
-    G -- "Không" --> H["Chặn phục vụ + finding + sửa/kiểm tra lại"]
+    A["Restore backup into isolated environment"] --> B["Read authoritative deletion ledger/tombstones"]
+    B --> C["Reconcile record/tenant/version and holds"]
+    C --> D["Re-apply disposal to restored active dataset"]
+    D --> E["Rebuild indexes/caches/derived copies in scope"]
+    E --> F["Negative tests: confirm deleted data absent"]
+    F --> G{"Criteria met?"}
+    G -- "No" --> H["Block serving + finding + fix/retest"]
     H --> C
-    G -- "Có" --> I["Chấp thuận khôi phục vào môi trường sử dụng"]
+    G -- "Yes" --> I["Approve restore into live environment"]
 ```
 
-**Deletion ledger phải được bảo vệ như một control trọng yếu**: mất ledger có thể khiến dữ liệu hồi sinh, còn bị sửa trái phép có thể gây xóa dữ liệu không được phép. Ledger nên chứa **định danh tối thiểu, record/version scope, quyết định, timestamps, policy version và trạng thái**; không cần lưu nguyên hồ sơ đã xóa.
+**The deletion ledger must be protected as a critical control**: losing it risks resurrecting data, while unauthorized edits could trigger unauthorized deletions. The ledger should store **minimal identifiers, record/version scope, decisions, timestamps, policy versions, and statuses**—never full deleted profiles.
 
-### 12.3. Các kiểm thử restore cần có
+### 12.3. Required Restore Tests
 
-1. Restore một bản backup có dữ liệu thuộc request disposal từ trước.
-2. Trước khi mở dịch vụ, chạy reconciliation từ ledger authoritative.
-3. Kiểm tra những record/file/index thuộc scope không còn được phục vụ.
-4. Kiểm tra các bản ghi **không thuộc scope** vẫn toàn vẹn.
-5. Xác nhận xử lý đúng legal hold và những record chưa đến hạn.
-6. Ghi thời gian, bản backup, phiên bản ứng dụng, dữ liệu kiểm thử, kết quả và reviewer.
-7. Xác định những loại backup không thể test trực tiếp và giới hạn kết luận.
+1. Restore a backup containing data from a prior disposal request.
+2. Before opening service traffic, run reconciliation from the authoritative ledger.
+3. Verify in-scope records/files/indexes are not served.
+4. Verify **out-of-scope** records remain intact.
+5. Confirm proper handling of legal holds and un-expired records.
+6. Record timing, backup ID, app version, test data, results, and reviewer.
+7. Identify backup types untestable directly and bound conclusions accordingly.
 
-Không nên thử restore dữ liệu nhạy cảm thật vào môi trường thiếu kiểm soát chỉ để tạo evidence. Có thể dùng dataset thử nghiệm được quản lý, môi trường cô lập và phương pháp đánh giá tương xứng.
+Never restore real sensitive data into poorly controlled environments solely to produce evidence. Use managed test datasets, isolated environments, and commensurate assessment methods.
 
-## 13. Media disposal: custody, sanitization và xác minh
+## 13. Media Disposal: Custody, Sanitization, and Verification
 
-Với thiết bị vật lý, có thể có các rủi ro khác hẳn xóa trong cloud: mất thiết bị, thay linh kiện, thiết bị hỏng không thể chạy lệnh sanitize, third-party recycling.
+Physical media introduces risks quite different from cloud deletion: lost devices, component swaps, broken drives unable to run sanitize commands, third-party recycling.
 
-### Quy trình vật lý minh họa
+### Illustrative Physical Workflow
 
 ```mermaid
 flowchart TD
-    A["Thiết bị hết vòng đời / chuyển sở hữu"] --> B["Xác định asset ID, loại media, phân loại dữ liệu"]
-    B --> C["Chọn phương pháp theo standard/policy đã áp dụng"]
-    C --> D["Bàn giao có chain of custody"]
-    D --> E["Sanitize / crypto erase / destroy bằng kỹ thuật phù hợp"]
-    E --> F["Verify kết quả hoặc xác nhận destruction"]
-    F --> G{"Bằng chứng phù hợp?"}
-    G -- "Chưa" --> H["Cách ly thiết bị, thực hiện lại hoặc nâng phương pháp"]
+    A["Device end-of-life / ownership transfer"] --> B["Identify asset ID, media type, data classification"]
+    B --> C["Select method per applicable standard/policy"]
+    C --> D["Handover with chain of custody"]
+    D --> E["Sanitize / crypto-erase / destroy via suitable technique"]
+    E --> F["Verify results or destruction confirmation"]
+    F --> G{"Evidence sufficient?"}
+    G -- "Not yet" --> H["Quarantine device, rerun or escalate method"]
     H --> E
-    G -- "Đạt" --> I["Lưu hồ sơ, cập nhật asset inventory"]
+    G -- "Pass" --> I["Archive records, update asset inventory"]
 ```
 
-| Trường cần lưu | Ví dụ |
+| Field to Record | Example |
 |---|---|
-| Asset ID, serial và loại media | Mã thiết bị, model, SSD/HDD/tape |
-| Data classification | Nội bộ, nhạy cảm, có dữ liệu khách hàng |
-| Chế độ xử lý | Tái sử dụng nội bộ, trả nhà cung cấp, tiêu hủy |
-| Phương pháp được duyệt | Clear/Purge/Destroy theo standard đã chọn |
-| Operator, reviewer, nhà cung cấp | Người thực hiện và xác minh, vai trò của vendor |
-| Thời điểm và địa điểm | Ngày thao tác, nơi chuyển giao, chain of custody |
-| Kết quả và giới hạn | Thành công/thất bại, thiết bị hỏng, verification method |
-| Evidence/certificate | Record hoặc certificate có scope và định danh phù hợp |
+| Asset ID, serial, and media type | Device code, model, SSD/HDD/tape |
+| Data classification | Internal, sensitive, customer data present |
+| Disposition mode | Internal reuse, vendor return, destruction |
+| Approved method | Clear/Purge/Destroy per chosen standard |
+| Operator, reviewer, vendor | Executor and verifier, vendor role |
+| Timestamp and location | Operation date, transfer site, chain of custody |
+| Outcome and limitations | Success/failure, broken drive, verification method |
+| Evidence/certificate | Record or certificate with matching scope and identifiers |
 
-**Chứng chỉ tiêu hủy không đồng nghĩa bảo đảm tuyệt đối** nếu không thể liên hệ nó với đúng thiết bị/media và quy trình. Kiểm tra vendor scope, custody, điểm bàn giao, tính hợp lệ của chứng từ và sai lệch kiểm kê.
+**Destruction certificates do not guarantee absolute assurance** unless tied to the exact devices/media and process. Inspect vendor scope, custody, handoff points, document validity, and inventory discrepancies.
 
-## 14. Kiểm thử disposal: đánh giá gì để có assurance?
+## 14. Testing Disposal: What to Evaluate for Assurance?
 
-Security assurance cần đánh giá cả **đúng quyết định không xóa** và **đúng khả năng loại bỏ dữ liệu cần xóa**. Chỉ test đường “happy path” là không đủ.
+Security assurance must verify both **correct decisions not to delete** and **ability to remove data requiring deletion**. Happy-path tests alone are insufficient.
 
-### 14.1. Ma trận negative và positive tests
+### 14.1. Positive and Negative Test Matrix
 
-| Test ID | Kịch bản | Kết quả mong đợi | Evidence cần có |
+| Test ID | Scenario | Expected Outcome | Required Evidence |
 |---|---|---|---|
-| `TEST-DISP-01` | Bản ghi đến hạn, không hold, request có quyền | Tạo intent và xử lý đủ các target thuộc scope | Job report, verification theo storage |
-| `TEST-DISP-02` | Chưa đến hạn retention | Không chạy thao tác xóa không được phép | Policy unit/integration test |
-| `TEST-DISP-03` | Legal hold còn hiệu lực | Chặn disposal, ghi owner và reevaluation | Hold source, decision trail |
-| `TEST-DISP-04` | Thiếu retention metadata/owner | `NEEDS_REVIEW` hoặc fail-safe, không tự xóa | Failure-mode test |
-| `TEST-DISP-05` | Caller yêu cầu xóa tenant khác | Từ chối; không enqueue job và không đụng dữ liệu | Authorization negative test |
-| `TEST-DISP-06` | Query chính đã xóa nhưng cache/index chưa cập nhật | Không lộ dữ liệu qua đường phụ sau mốc được quy định | End-to-end probes |
-| `TEST-DISP-07` | Object store có nhiều versions | Không còn truy cập version thuộc scope sau xử lý | Version inventory + provider responses |
-| `TEST-DISP-08` | Một storage adapter lỗi tạm | Retry an toàn, trạng thái PARTIAL, không báo hoàn tất | Failure injection + ledger |
-| `TEST-DISP-09` | Gửi trùng disposal request | Idempotent, không xóa dữ liệu mới ngoài scope | Duplicate request test |
-| `TEST-DISP-10` | Message cũ được replay sau purge | Không tạo lại bản ghi/file đã bị disposition | Queue replay test |
-| `TEST-DISP-11` | Restore backup chứa record đã xóa | Reapply ledger trước serving; không tái xuất hiện | Restore reconciliation test |
-| `TEST-DISP-12` | Crypto erase dùng key chung hoặc còn bản key | Không được kết luận an toàn cho target; cần review | Key topology/backup review |
-| `TEST-DISP-13` | KMS key đang ở pending-deletion state | Trạng thái không báo irreversible trước thời điểm thích hợp | Provider/KMS state evidence |
-| `TEST-DISP-14` | Media không xác minh sanitize được | Giữ thiết bị cách ly/chuyển phương pháp khác | Asset/custody/verification record |
-| `TEST-DISP-15` | Hold phát sinh giữa eligibility check và purge | Re-check theo mô hình và ngăn bước không thể đảo ngược khi cần | Concurrency/transaction test |
-| `TEST-DISP-16` | Downstream processor chưa xác nhận | Tình trạng PENDING và escalation, không báo “mọi bên đã xóa” | Request/response tracking |
-| `TEST-DISP-17` | Xóa một tenant, tenant khác vẫn cần dữ liệu | Không ảnh hưởng dữ liệu ngoài scope | Isolation/regression test |
-| `TEST-DISP-18` | Audit log hoặc tombstone bị sửa/xóa trái quyền | Có kiểm soát/giám sát, bảo vệ tính toàn vẹn và retention | Access test, audit review |
+| `TEST-DISP-01` | Record due, no hold, authorized request | Create intent and process all in-scope targets | Job report, per-storage verification |
+| `TEST-DISP-02` | Retention not yet expired | No unauthorized deletion executed | Policy unit/integration tests |
+| `TEST-DISP-03` | Active legal hold | Block disposal; log owner and re-evaluation | Hold source, decision trail |
+| `TEST-DISP-04` | Missing retention metadata/owner | `NEEDS_REVIEW` or fail-safe; do not auto-delete | Failure-mode test |
+| `TEST-DISP-05` | Caller requests another tenant's deletion | Denied; no job enqueued and no data touched | Authorization negative test |
+| `TEST-DISP-06` | Primary query deleted yet cache/index un-updated | No data exposed via secondary paths past defined window | End-to-end probes |
+| `TEST-DISP-07` | Object store holds multiple versions | No access to in-scope versions post-processing | Version inventory + provider responses |
+| `TEST-DISP-08` | One storage adapter transiently fails | Safe retry, PARTIAL status, never report complete | Failure injection + ledger |
+| `TEST-DISP-09` | Duplicate disposal request submitted | Idempotent; deletes no new out-of-scope data | Duplicate request test |
+| `TEST-DISP-10` | Old message replayed post-purge | Does not recreate disposed record/file | Queue replay test |
+| `TEST-DISP-11` | Restore backup holding deleted records | Reapply ledger before serving; no reappearance | Restore reconciliation test |
+| `TEST-DISP-12` | Crypto-erase using shared key or lingering key copy | Cannot conclude target safety; requires review | Key topology/backup review |
+| `TEST-DISP-13` | KMS key in pending-deletion state | Status never reports irreversible prematurely | Provider/KMS state evidence |
+| `TEST-DISP-14` | Media sanitization unverifiable | Quarantine device/escalate to alternate method | Asset/custody/verification records |
+| `TEST-DISP-15` | Hold placed between eligibility check and purge | Re-check per model and halt irreversible steps when needed | Concurrency/transaction test |
+| `TEST-DISP-16` | Downstream processor unconfirmed | PENDING status and escalation; never claim "all parties deleted" | Request/response tracking |
+| `TEST-DISP-17` | Delete one tenant while another still needs data | Zero impact on out-of-scope data | Isolation/regression test |
+| `TEST-DISP-18` | Unauthorized edit/delete on audit logs or tombstones | Controlled/monitored; integrity and retention protected | Access tests, audit reviews |
 
-**Bằng chứng nên có cả trường hợp được phép và bị chặn.** Nếu chỉ test “sau xóa không còn query được”, có thể không phát hiện hệ thống đang cho phép người thiếu quyền xóa dữ liệu bất kỳ — một rủi ro nghiêm trọng về integrity/availability.
+**Evidence should cover both allowed and blocked cases.** Testing only "unqueryable after deletion" may miss flaws allowing unprivileged callers to wipe arbitrary data—a severe integrity/availability risk.
 
-### 14.2. Phân biệt design, implementation và operating effectiveness
+### 14.2. Distinguishing Design, Implementation, and Operating Effectiveness
 
-| Mức assurance | Câu hỏi | Bằng chứng phù hợp |
+| Assurance Tier | Question | Appropriate Evidence |
 |---|---|---|
-| **Design effectiveness** | Retention/hold/inventory/method/copy scope có đủ để đáp ứng risk scenario không? | Policy, DFD, data map, threat model, design review |
-| **Implementation effectiveness** | Code, workflow, storage lifecycle, backup controls, IAM có thực thi thiết kế? | Config, code review, integration tests, provider settings |
-| **Operating effectiveness** | Trong kỳ, các disposal requests và media disposal có xử lý nhất quán/đúng hạn? | Job population, decisions, exceptions, retries, certificates, audit samples |
-| **Remediation effectiveness** | Sau finding, vấn đề gốc đã được sửa và xác minh trong môi trường thực? | Regression tests, deployment, reconciled state, follow-up review |
+| **Design effectiveness** | Do retention/holds/inventory/methods/copy scope sufficiently address risk scenarios? | Policies, DFDs, data maps, threat models, design reviews |
+| **Implementation effectiveness** | Do code, workflows, storage lifecycles, backup controls, and IAM execute the design? | Configs, code reviews, integration tests, provider settings |
+| **Operating effectiveness** | During the period, were disposal requests and media disposals handled consistently and on time? | Job populations, decisions, exceptions, retries, certificates, audit samples |
+| **Remediation effectiveness** | Post-finding, was the root cause fixed and verified in live environments? | Regression tests, deployments, reconciled states, follow-up reviews |
 
-Một test `DELETE` trên staging không chứng minh **mọi storage production đã purge**. Một certificate từ vendor chứng minh phạm vi xử lý thiết bị có thể hỗ trợ media disposal, nhưng không thay bằng chứng xóa file export từ ứng dụng.
+A `DELETE` test in staging does not prove **all production storage purged**. A vendor certificate covering hardware disposal supports media disposal yet cannot replace evidence of deleting app export files.
 
-### 14.3. Quality attributes của evidence
+### 14.3. Evidence Quality Attributes
 
-Bằng chứng tốt cần:
+Strong evidence requires:
 
-- **Relevance:** hỗ trợ đúng điều khoản, loại dữ liệu và phương pháp disposal.
-- **Completeness:** bao phủ tất cả targets/copies đã xác định hoặc nêu rõ còn thiếu.
-- **Provenance:** biết hệ thống, operator, thời gian, release/job ID, nguồn log/config.
-- **Reliability:** kiểm soát quyền sửa/xóa evidence; có cách phát hiện thiếu record.
-- **Freshness:** phù hợp kỳ đánh giá và chính sách đang có hiệu lực.
-- **Repeatability:** có procedure/criteria để kiểm tra lại khi cần.
-- **Confidentiality:** tránh đưa dữ liệu đã xóa hoặc credential vào chính hồ sơ chứng minh.
-- **Limitations:** nói rõ không thể chứng minh điều gì, nhất là với managed storage và backup.
+- **Relevance:** Directly supports the clause, data type, and disposal method.
+- **Completeness:** Covers all identified targets/copies or explicitly states gaps.
+- **Provenance:** Identifies system, operator, timestamp, release/job ID, log/config source.
+- **Reliability:** Protects evidence against edits/deletion; detects missing records.
+- **Freshness:** Matches the assessment period and active policy.
+- **Repeatability:** Provides procedures/criteria allowing re-verification.
+- **Confidentiality:** Avoids storing deleted data or credentials inside proof records.
+- **Limitations:** Explicitly states what cannot be proven, particularly for managed storage and backups.
 
-## 15. Claim – Argument – Evidence cho data disposal
+## 15. Claim - Argument - Evidence for Data Disposal
 
-Một case bảo đảm có thể diễn đạt theo **phạm vi có thể chứng minh**:
+An assurance case may be framed around **provable scope**:
 
-| Thành phần | Ví dụ |
+| Component | Example |
 |---|---|
-| **Risk** | `RISK-DISP-01`: bản sao dữ liệu tenant đã kết thúc còn có thể bị truy cập trái phép |
-| **Claim** | Với loại dữ liệu và những storage targets được xác định, mọi record đủ điều kiện đã được xử lý theo retention/hold policy, active copies được xác minh purge và backup còn lưu được kiểm soát tới hạn |
-| **Argument** | Inventory đầy đủ trong scope; eligibility lấy từ nguồn authoritative; worker có authorization, các target có executor; verification/backup expiry có evidence |
-| **Controls** | Eligibility gate, copy-specific purge, object lifecycle, backup retention, ledger/restore reconciliation, media sanitization |
-| **Evidence** | Approved policy, data map, job report, post-delete probes, version inventory, KMS/provider logs, restore tests, media certificate |
-| **Assumptions** | Inventory/lineage chính xác, provider thực hiện cam kết, không còn bản sao ngoài tầm kiểm soát chưa được ghi |
-| **Limitations** | Dữ liệu chia sẻ cho một downstream vendor chưa có xác nhận; một loại backup chờ hết hạn |
-| **Conclusion** | Đạt/chưa đạt/chưa đủ bằng chứng **theo hệ thống, dữ liệu, thời kỳ và mức xử lý đã nêu** |
-| **Residual risk** | Bản sao ở đối tác/backup còn lưu, các lỗ hổng workflow hoặc nguồn chứng cứ chưa đầy đủ |
+| **Risk** | `RISK-DISP-01`: Copies of terminated tenant data remain accessible without authorization |
+| **Claim** | For identified data types and storage targets, all eligible records were processed per retention/hold policy, active copies verified purged, and retained backups controlled until expiry |
+| **Argument** | Scoped inventory is complete; eligibility comes from authoritative sources; workers enforce authorization; targets have executors; verification/backup expiry carry evidence |
+| **Controls** | Eligibility gate, copy-specific purge, object lifecycles, backup retention, ledger/restore reconciliation, media sanitization |
+| **Evidence** | Approved policy, data map, job reports, post-delete probes, version inventories, KMS/provider logs, restore tests, media certificates |
+| **Assumptions** | Inventory/lineage are accurate, providers fulfill commitments, no undocumented out-of-control copies remain |
+| **Limitations** | Data shared with one downstream vendor lacks confirmation; one backup tier awaits expiration |
+| **Conclusion** | Pass/fail/insufficient evidence **for the stated systems, data, period, and processing level** |
+| **Residual risk** | Retained copies at partners/backups, workflow gaps, or incomplete evidence sources |
 
 ```mermaid
 flowchart LR
-    R["RISK-DISP-01: lưu dư dữ liệu"] --> Q["REQ-DISP-01..08"]
+    R["RISK-DISP-01: over-retained data"] --> Q["REQ-DISP-01..08"]
     Q --> C["Controls: eligibility, purge, verify, backup"]
     C --> I["Implementation: DB, cache, index, storage"]
     I --> T["Tests + audit / media checks"]
     T --> E["Evidence + residual risk"]
-    E --> A{"Claim được hỗ trợ?"}
-    A -- "Chưa" --> F["Finding + remediation + retest"]
+    E --> A{"Claim supported?"}
+    A -- "No" --> F["Finding + remediation + retest"]
     F --> C
-    A -- "Có trong scope" --> O["Kết luận + reassessment triggers"]
+    A -- "Yes in scope" --> O["Conclusion + reassessment triggers"]
 ```
 
-**Claim “đã xóa toàn bộ dữ liệu và không ai có thể khôi phục bằng bất kỳ công nghệ nào” gần như không thể được biện hộ chỉ từ log ứng dụng.** Thay vào đó, phải ghi điều gì đã được sanitization/removed theo phương pháp, mô hình threat, các bản sao/ngoại lệ và mức tin cậy của evidence.
+**Claims like "all data deleted and unrecoverable by anyone via any technology" are virtually impossible to defend from app logs alone.** Instead, state what was sanitized/removed via which method, threat model, remaining copies/exceptions, and evidence confidence.
 
-## 16. YAML: mẫu disposal register phục vụ audit
+## 16. YAML: Sample Disposal Register for Auditing
 
-Dưới đây là **mẫu dữ liệu minh họa**, không phải hồ sơ đã hoàn tất thực tế:
+Below is an **illustrative data template**, not an actual completed record:
 
 ```yaml
 disposal_case_id: "DISP-2026-0042"
@@ -776,176 +776,176 @@ reassessment_triggers:
   - "Restore, incident, vendor change or purge job failure"
 ```
 
-Tách `execution.status`, kết quả **từng target**, và `assurance.result` giúp tránh việc một job báo `SUCCESS` trong khi một downstream adapter chưa xóa xong. `BACKUP_RETAINED` là thông tin cần được quản lý, không tự chuyển thành `VERIFIED` cho một claim yêu cầu tiêu hủy mọi bản sao.
+Separating `execution.status`, **per-target** results, and `assurance.result` prevents a job reporting `SUCCESS` while a downstream adapter failed to purge. `BACKUP_RETAINED` is status requiring management, never automatically converted to `VERIFIED` for a claim demanding destruction of all copies.
 
-Trong ứng dụng thực tế cần gắn ledger với **đúng record/tenant/version** mà không lưu dữ liệu nhạy cảm đã bị xử lý; chú ý chính sách retention của chính ledger và quyền truy cập của auditor.
+In production apps, bind the ledger to **exact records/tenants/versions** without storing processed sensitive data; govern ledger retention and auditor access carefully.
 
-## 17. Audit chương trình disposal: kiểm tra phạm vi và population
+## 17. Auditing the Disposal Program: Inspecting Scope and Population
 
-Auditor không chỉ chọn một số job thành công để xem log. Phải xác định **population những dữ liệu/yêu cầu cần disposal trong kỳ**, bao gồm cả trường hợp hệ thống lẽ ra phải khởi tạo job nhưng **không có job nào được tạo**.
+Auditors do not merely sample successful job logs. They must determine the **population of data/requests due for disposal during the period**, including cases where jobs should have triggered yet **no job was ever created**.
 
-### 17.1. Các câu hỏi khởi đầu
+### 17.1. Initial Audit Questions
 
-1. Tất cả **data classes** trong scope đã có owner, retention schedule và phương pháp disposal?
-2. Có bao nhiêu bản ghi/hồ sơ **đủ điều kiện hết hạn** trong kỳ?
-3. Bao nhiêu yêu cầu xóa hợp lệ đã nhận, bao nhiêu bị hoãn vì hold/nghĩa vụ, bao nhiêu chưa giải quyết?
-4. Data lineage có bao phủ môi trường và các bản sao mới không?
-5. Job xóa có bao gồm **thất bại, retry, partial và bypass** hay dashboard chỉ tổng hợp successful runs?
-6. Có dữ liệu đã xóa **tái xuất hiện** sau restore hoặc từ DLQ/ETL không?
-7. Các storage providers/partners có bằng chứng phù hợp với phần trách nhiệm của họ?
-8. Ai kiểm tra quyết định hold, ngoại lệ, hoàn tất và residual risk?
+1. Do all in-scope **data classes** have owners, retention schedules, and disposal methods?
+2. How many records/files **became eligible for expiry** during the period?
+3. How many valid deletion requests arrived, how many paused for holds/obligations, and how many remain unresolved?
+4. Does data lineage cover new environments and copies?
+5. Do deletion jobs surface **failures, retries, partials, and bypasses**, or do dashboards aggregate successful runs only?
+6. Did deleted data **resurface** after restores or from DLQs/ETLs?
+7. Do storage providers/partners supply evidence aligned with their responsibilities?
+8. Who verifies hold decisions, exceptions, closures, and residual risk?
 
-### 17.2. Sampling và kết luận
+### 17.2. Sampling and Conclusions
 
-Ví dụ có **150 case disposal thuộc phạm vi** trong kỳ và auditor kiểm tra **20 case**. Nếu phát hiện **3 case** không có chứng cứ xử lý object versions, kết luận chắc chắn trong mẫu là **3/20 case đã kiểm tra thiếu evidence**. Không tự suy ra 15% của toàn bộ 150 case sai nếu mẫu không được thiết kế theo phương pháp thống kê thích hợp.
+Suppose **150 in-scope disposal cases** occurred during a period and an auditor inspects **20 cases**. If **3 cases** lack evidence of object-version handling, the firm sample finding is **3 of 20 inspected cases lacked evidence**. Do not automatically extrapolate that 15% of all 150 cases failed unless the sample followed sound statistical design.
 
-Quan trọng hơn, **population có thể thiếu** những bản ghi đến hạn nhưng không được scheduler phát hiện. Vì vậy cần đối soát **retention schedule + nguồn dữ liệu + deletion queue/ledger** trước khi đánh giá tỷ lệ.
+More importantly, **the population may omit** overdue records never detected by the scheduler. Reconcile **retention schedules + source data + deletion queues/ledgers** before evaluating rates.
 
-### 17.3. Mô tả finding mẫu
+### 17.3. Sample Finding Description
 
-| Mục | Ví dụ `FND-DISP-03` |
+| Item | Example `FND-DISP-03` |
 |---|---|
-| **Criteria** | `REQ-DISP-03`: file export đến hạn phải được loại bỏ khỏi active storage cùng các phiên bản thuộc phạm vi |
-| **Condition** | Job xử lý key hiện hành nhưng một số non-current versions vẫn được đọc bằng quyền version-specific |
-| **Evidence** | Storage version inventory, policy config, test trong môi trường được phép |
-| **Risk** | Dữ liệu đã được coi là xóa vẫn có thể bị truy xuất qua quyền đặc biệt hoặc key cũ |
-| **Root cause cần xác minh** | Disposal adapter chỉ xóa current object; lifecycle versioning không được đưa vào test |
-| **Owner** | Storage/Platform team và application data owner |
-| **Remediation** | Mở rộng scope xử lý versions, cập nhật lifecycle policy và test hồi quy |
-| **Verification** | Kiểm tra các versions thuộc phạm vi, quyền truy cập, config production và các job sau sửa |
-| **Residual risk** | Replica/export copies khác có thể cần review bổ sung |
+| **Criteria** | `REQ-DISP-03`: expired export files must be removed from active storage including in-scope versions |
+| **Condition** | Job deletes current keys yet non-current versions remain readable via version-specific permissions |
+| **Evidence** | Storage version inventory, policy config, test in authorized environment |
+| **Risk** | Data considered deleted remains retrievable via special privileges or legacy keys |
+| **Root cause to verify** | Disposal adapter deletes current objects only; versioning lifecycle omitted from tests |
+| **Owner** | Storage/Platform team and application data owner |
+| **Remediation** | Expand version-handling scope, update lifecycle policies, add regression tests |
+| **Verification** | Inspect in-scope versions, access rights, production configs, and post-fix jobs |
+| **Residual risk** | Other replicas/export copies may require supplementary review |
 
-Đóng finding cần **retest có bằng chứng** sau khi kiểm tra trạng thái triển khai thực tế, không chỉ sửa mô tả policy hoặc merge PR. Nếu phát hiện dữ liệu bị lộ, cần cân nhắc kích hoạt incident/privacy response phù hợp ngoài quy trình finding thông thường.
+Closing a finding requires **evidence-backed retesting** after checking live deployment state—not just editing policy text or merging a PR. If data exposure is discovered, consider triggering incident/privacy response beyond normal finding tracking.
 
-## 18. Chỉ số quản trị và cách tránh tỷ lệ ảo
+## 18. Governance Metrics and Avoiding Illusionary Rates
 
-| Metric | Cách hiểu | Giới hạn |
+| Metric | Interpretation | Limitation |
 |---|---|---|
-| **Retention coverage** | Tỷ lệ data classes trong scope có owner và schedule hợp lệ | Có lịch lưu chưa chứng minh disposal thực thi |
-| **Disposal eligibility detection** | Bản ghi đến hạn được phát hiện / toàn bộ bản ghi đến hạn trong phạm vi đã kiểm tra | Mẫu số dễ thiếu nếu lineage/inventory kém |
-| **Active-copy verified purge rate** | Targets active có xác minh purge / targets active cần xử lý | Không nói gì về backup, versions hoặc vendor nếu ngoài scope |
-| **End-to-end case verification** | Case đáp ứng toàn bộ tiêu chí closure đã định / các case cần đóng trong kỳ | Cần phân loại backup/hold và ngoại lệ |
-| **Partial/failed task count** | Số job chưa hoàn thành, thất bại hoặc chờ chứng cứ | Phải xét mức nhạy cảm và độ trễ |
-| **Time to verified disposal** | Thời gian từ khi đủ điều kiện tới xác minh closure theo policy | Phân biệt do hold, retry, nhà cung cấp và kỳ backup |
-| **Backup expiry compliance** | Bản sao backup hết hạn đúng retention policy | Phụ thuộc inventory, bất biến và provider evidence |
-| **Media destruction traceability** | Media disposal có đủ asset ID, custody, method và proof | Certificate không chứng minh mọi bản sao dịch vụ đã xóa |
-| **Restore resurrection findings** | Số lần dữ liệu đã disposal xuất hiện lại sau restore/replay | Ít sự cố không chứng minh không còn rủi ro |
-| **Unmapped data stores** | Số storage/luồng dữ liệu chưa có disposal owner và phương pháp | Mức rủi ro khác nhau theo tài sản |
+| **Retention coverage** | % in-scope data classes with valid owners and schedules | Having a schedule does not prove disposal executes |
+| **Disposal eligibility detection** | Detected due records / total due records in inspected scope | Denominator misses items if lineage/inventory is weak |
+| **Active-copy verified purge rate** | Active targets verified purged / active targets needing action | Says nothing about backups, versions, or vendors if out of scope |
+| **End-to-end case verification** | Cases meeting all defined closure criteria / cases due for closure | Must stratify backups/holds and exceptions |
+| **Partial/failed task count** | Unfinished, failed, or evidence-pending jobs | Must weigh sensitivity and delay |
+| **Time to verified disposal** | Duration from eligibility to verified closure per policy | Distinguish holds, retries, vendors, and backup cycles |
+| **Backup expiry compliance** | Backup copies expiring per retention policy | Depends on inventory, immutability, and provider evidence |
+| **Media destruction traceability** | Media disposals with asset ID, custody, method, and proof | Certificates do not prove all service copies vanished |
+| **Restore resurrection findings** | Instances where disposed data resurfaced post-restore/replay | Low incident counts do not prove absence of risk |
+| **Unmapped data stores** | Storage/data flows lacking disposal owners and methods | Risk varies by asset |
 
-Ví dụ **giả định**, trong một kỳ có 80 case đến hạn, 68 case đã xác minh toàn bộ active targets và 12 case còn partial. Khi đó **active-case verification coverage = 68/80 = 85%**. Đây **không phải** tỷ lệ “85% dữ liệu đã bị tiêu hủy không thể phục hồi”; cần nêu chính xác **định nghĩa closure, phạm vi target, cách xử lý backup và giới hạn dữ liệu nguồn**.
+**Hypothetical example:** In one period, 80 cases are due; 68 verified all active targets and 12 remain partial. **Active-case verification coverage = 68/80 = 85%**. This is **not** "85% of data irreversibly destroyed"; state exact **closure definitions, target scope, backup handling, and source limitations**.
 
-Một dashboard tốt nên tách: **eligible cases**, **authorized**, **active purged**, **backup retained/expired**, **third-party pending**, **verified**, **held**, **failed** và **unknown**. Gộp tất cả thành `DELETE_SUCCESS` sẽ làm mất khả năng quản lý rủi ro.
+A sound dashboard separates: **eligible cases**, **authorized**, **active purged**, **backup retained/expired**, **third-party pending**, **verified**, **held**, **failed**, and **unknown**. Merging everything into `DELETE_SUCCESS` destroys risk visibility.
 
-## 19. Governance: ai quyết định, ai xóa, ai xác minh?
+## 19. Governance: Who Decides, Who Deletes, Who Verifies?
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 |---|---|
-| **Data/business owner** | Xác định mục đích, data classification, điều kiện giữ và nhu cầu disposal |
-| **Privacy/Legal/Compliance** | Hỗ trợ giải thích nghĩa vụ bảo quản, yêu cầu xóa, legal hold và ngoại lệ pháp lý |
-| **Application owner/developer** | Implement eligibility/authorization, deletion workflows, tombstone, kiểm thử các đường nghiệp vụ |
-| **Data platform/DB owner** | Quản lý replica, warehouse, CDC, search, retention và xác minh logical purge |
-| **Backup/DR owner** | Retention vault, access restrictions, restore reconciliation và expiry evidence |
-| **Cloud/storage/KMS owner** | Object versions, lifecycle, IAM, key hierarchy/rotation/deletion và provider evidence |
-| **IT asset/media custodian** | Thiết bị, chain of custody, sanitization/destruction và chứng từ |
-| **Security/AppSec** | Threat modeling, control design, negative tests, impact và review giải pháp bù đắp |
-| **Risk owner** | Quyết định residual risk/exception theo thẩm quyền, không mặc nhiên là người thực thi xóa |
-| **Auditor/independent assessor** | Đánh giá scope, completeness, reliability của bằng chứng và remediation |
+| **Data/business owner** | Defines purpose, data classification, retention criteria, and disposal needs |
+| **Privacy/Legal/Compliance** | Interprets preservation obligations, deletion requests, legal holds, and statutory exceptions |
+| **Application owner/developer** | Implements eligibility/authorization, deletion workflows, tombstones, tests business paths |
+| **Data platform/DB owner** | Manages replicas, warehouses, CDC, search, retention, and verifies logical purges |
+| **Backup/DR owner** | Retention vaults, access restrictions, restore reconciliation, and expiry evidence |
+| **Cloud/storage/KMS owner** | Object versions, lifecycles, IAM, key hierarchies/rotation/deletion, and provider evidence |
+| **IT asset/media custodian** | Devices, chain of custody, sanitization/destruction, and documentation |
+| **Security/AppSec** | Threat modeling, control design, negative tests, impact, and compensating-control reviews |
+| **Risk owner** | Decides residual risk/exceptions within authority; not automatically the deletion executor |
+| **Auditor/independent assessor** | Evaluates scope, completeness, evidence reliability, and remediation |
 
-Phải có phân tách nhiệm vụ phù hợp rủi ro: người thực thi xóa **không nhất thiết** được tự phê duyệt xóa mọi dữ liệu nhạy cảm, tự giải phóng legal hold và tự kết luận đã hoàn thành. Khi tổ chức nhỏ không thể tách hoàn toàn, cần biện pháp bù đắp và hậu kiểm độc lập theo chính sách.
+Enforce risk-appropriate separation of duties: whoever executes deletion **should not unilaterally** approve deleting all sensitive data, release legal holds, and declare completion. In small teams unable to separate fully, apply compensating controls and independent post-checks per policy.
 
-## 20. Continuous disposal assurance trong SDLC và vận hành
+## 20. Continuous Disposal Assurance in SDLC and Operations
 
-Data disposal cần bắt đầu từ **thiết kế hệ thống**, không chờ đến khi khách hàng yêu cầu xóa. Mỗi đường lưu dữ liệu mới là một trách nhiệm retention/disposal mới.
+Data disposal must begin at **system design**, not wait for a customer deletion request. Every new data store adds a retention/disposal duty.
 
-| Giai đoạn | Hoạt động | Bằng chứng |
+| Phase | Activity | Evidence |
 |---|---|---|
-| **Thiết kế** | Data inventory/lineage, retention triggers, hold rules, disposal methods, trust boundaries | DFD, data classification, risk/requirement mapping |
-| **Coding/PR** | Xác thực/ủy quyền thao tác xóa, idempotency, tombstones, adapter tests | PR review, unit/negative tests |
-| **CI/CD** | Quét hardcoded sensitive data, kiểm tra lifecycle/config, test purge/restore | Build reports, policy/config diffs |
-| **Pre-release** | Xác định new tables/indexes/queues/exports và data processors; cập nhật runbook | Release checklist, new data store mapping |
-| **Production** | Scheduler, job ledger, retries, access restrictions, backup expiry, alerts | Job population, audit events, metrics, provider reports |
-| **Incident/restore** | Kiểm tra dữ liệu tái xuất hiện, khóa/secret, tác động tới retention | Restore tests, incident/finding evidence |
-| **Decommission** | Thu hồi workloads, data copies, backups theo lịch, media/partner obligations | Asset list, destruction records, closure and exceptions |
+| **Design** | Data inventory/lineage, retention triggers, hold rules, disposal methods, trust boundaries | DFDs, data classification, risk/requirement mappings |
+| **Coding/PR** | AuthN/AuthZ on delete operations, idempotency, tombstones, adapter tests | PR reviews, unit/negative tests |
+| **CI/CD** | Hardcoded sensitive-data scans, lifecycle/config checks, purge/restore tests | Build reports, policy/config diffs |
+| **Pre-release** | Identify new tables/indexes/queues/exports and data processors; update runbooks | Release checklists, new data store mappings |
+| **Production** | Schedulers, job ledgers, retries, access limits, backup expiry, alerts | Job populations, audit events, metrics, provider reports |
+| **Incident/restore** | Check resurfaced data, keys/secrets, retention impacts | Restore tests, incident/finding evidence |
+| **Decommission** | Decommission workloads, data copies, scheduled backups, media/partner obligations | Asset lists, destruction records, closure and exceptions |
 
-### Trigger tái đánh giá disposal
+### Disposal Reassessment Triggers
 
-- Thêm DB table, object bucket, queue, search index, feature store hoặc logging field mới.
-- Chia sẻ dữ liệu cho đối tác hoặc tạo export/analytics mới.
-- Đổi retention schedule, data classification, hợp đồng, nghĩa vụ hoặc legal hold.
-- Thay nền tảng DB/backup/cloud provider hoặc bật object versioning.
-- Đổi encryption/key hierarchy có tác động tới crypto erase.
-- Có finding, incident, thất bại job, restore làm dữ liệu tái xuất hiện.
-- Chuyển tenant, hợp đồng hết hạn, service retire hoặc thiết bị sắp thanh lý.
+- Adding new DB tables, object buckets, queues, search indexes, feature stores, or log fields.
+- Sharing data with partners or launching new exports/analytics.
+- Changing retention schedules, data classifications, contracts, obligations, or legal holds.
+- Switching DB/backup/cloud platforms or enabling object versioning.
+- Altering encryption/key hierarchies impacting crypto-erase.
+- Findings, incidents, job failures, or restores resurrecting data.
+- Tenant transitions, expiring contracts, retiring services, or hardware decommissioning.
 
-**Continuous assurance không chỉ là theo dõi job thành công.** Nó cần **đối chiếu population, đánh giá độ tin cậy evidence, test negative/failure cases và kiểm tra lại khi phạm vi/kiến trúc đổi**.
+**Continuous assurance is more than watching jobs succeed.** It requires **population reconciliation, evidence reliability checks, negative/failure testing, and re-verification when scope or architecture shifts**.
 
-## 21. Những ngộ nhận dễ gây sai lệch
+## 21. Common Misconceptions That Skew Conclusions
 
-| Ngộ nhận | Vì sao sai | Cách làm phù hợp |
+| Misconception | Why Is It Wrong? | Better Practice |
 |---|---|---|
-| “API xóa trả `200` nghĩa là mọi bản sao đã tiêu hủy.” | API có thể chỉ nhận job hoặc xóa DB chính | Theo dõi targets, verify và báo kết quả có phạm vi |
-| “Soft delete là data disposal an toàn.” | Bản ghi vẫn tồn tại, có thể truy cập qua đường khác | Phân biệt ẩn khỏi UI và purge/sanitize |
-| “`DELETE FROM` xóa từng byte khỏi ổ.” | MVCC, WAL, backup, snapshot có thể còn | Xác định lớp lưu trữ và phương pháp bảo đảm |
-| “TRIM/format luôn xóa sạch SSD.” | Flash wear leveling và triển khai thiết bị khác nhau | Chọn sanitize/destroy theo media và yêu cầu |
-| “Có mã hóa thì không cần disposal.” | Key có thể vẫn còn, dữ liệu có thể plaintext ở nơi khác | Key/copy inventory và lifecycle disposal |
-| “Xóa KMS key là crypto erase ngay lập tức.” | Key có thể còn trong pending window, cache hoặc backup | Verify key state, topology và phạm vi |
-| “Object key `404` nghĩa là mọi phiên bản không còn.” | Delete marker và non-current versions có thể tồn tại | Kiểm tra version inventory và policies |
-| “Backup không thể chọn xóa nên bỏ qua.” | Dữ liệu còn trong backup tạo residual risk | Retention, bảo vệ, expiry và restore reconciliation |
-| “Giữ dữ liệu vô thời hạn vì có thể cần audit.” | Thiếu mục đích/chu kỳ rõ tạo data hoarding | Retention schedule có căn cứ và kiểm soát hold |
-| “Mọi yêu cầu xóa phải xóa ngay toàn bộ.” | Có thể tồn tại nghĩa vụ/ngoại lệ cần giữ | Verify request, retention và hold theo quy định |
-| “Xóa tenant khỏi DB đủ cho cả analytics và exports.” | Derived copies và downstream vẫn tồn tại | Lineage map, per-target disposal và xác minh |
-| “Khách hàng xóa dữ liệu thì ledger không được lưu.” | Ledger có thể cần để bảo đảm chống tái xuất hiện | Lưu metadata tối thiểu, hạn chế truy cập và retention riêng |
-| “Nhà cung cấp có chứng nhận là mọi bản sao đã xóa.” | Scope/period của certificate có thể khác | Kiểm tra provider evidence theo dịch vụ và target |
-| “Không có tìm thấy dữ liệu qua một API là proof of destruction.” | Các đường privileged/backup/physical có thể còn | Claim theo mô hình threat và evidence nhiều lớp |
-| “Ticket `Done` là finding đã đóng.” | Không chứng minh fix đã chạy và xóa hiệu lực | Deployment-linked retest, kiểm tra root cause |
-| “Có ngoại lệ được duyệt tức đạt control.” | Risk acceptance không biến yêu cầu chưa đạt thành PASS | Ghi trạng thái, thời hạn, residual risk và review |
+| "Delete API returned `200`, so all copies are destroyed." | API may just enqueue a job or delete primary DB only | Track targets, verify, and report scoped outcomes |
+| "Soft delete is secure data disposal." | Records persist and remain readable via alternate paths | Distinguish UI hiding from purge/sanitization |
+| "`DELETE FROM` wipes every byte off disk." | MVCC, WAL, backups, snapshots may persist | Identify storage layers and assurance methods |
+| "TRIM/format always wipes SSDs clean." | Flash wear leveling and drive implementations vary | Select sanitize/destroy per medium and criteria |
+| "Encryption eliminates the need for disposal." | Keys may remain; plaintext copies may exist elsewhere | Key/copy inventories and lifecycle disposal |
+| "Deleting a KMS key equals instant crypto-erase." | Keys may sit in pending windows, caches, or backups | Verify key state, topology, and scope |
+| "Object key `404` means all versions are gone." | Delete markers and non-current versions may remain | Inspect version inventories and policies |
+| "Backups can't selectively delete, so ignore them." | Data inside backups creates residual risk | Retention, protection, expiry, and restore reconciliation |
+| "Keep data forever for potential audits." | Missing clear purpose/cycle causes data hoarding | Justified retention schedules and hold controls |
+| "Every deletion request must erase everything at once." | Preservation obligations/exceptions may apply | Verify request, retention, and holds per rules |
+| "Deleting tenant from DB covers analytics and exports." | Derived copies and downstream persist | Lineage maps, per-target disposal, and verification |
+| "Customer deleted data, so no ledger can be kept." | Ledgers may be required to prevent resurrection | Store minimal metadata, restrict access, dedicated retention |
+| "Provider certification means all copies were deleted." | Certificate scope/period may differ | Inspect provider evidence per service and target |
+| "No data found via one API proves destruction." | Privileged/backup/physical paths may remain | Claim per threat model and layered evidence |
+| "Ticket `Done` means finding closed." | Does not prove fixes ran and deletion worked | Deployment-linked retest, root cause check |
+| "Approved exception means control passes." | Risk acceptance does not turn unmet requirements into PASS | Record status, expiry, residual risk, and review |
 
-## 22. Bài tập tình huống tự kiểm tra
+## 22. Self-Check Scenario Exercise
 
-Một nền tảng học trực tuyến triển khai tính năng “Delete my account”. Yêu cầu đã được xác thực hợp lệ và không có hold theo dữ liệu hiện có. Đội phát triển xóa hồ sơ khỏi bảng `users` và thông báo thành công. Một tuần sau, kiểm toán phát hiện:
+An online learning platform implements "Delete my account." The request is validly authenticated with no active holds per current records. Developers delete the row from `users` and report success. One week later, an audit discovers:
 
-- Search index vẫn chứa email và tên người dùng.
-- Object storage có hai bản PDF export; key hiện hành biến mất nhưng bản cũ vẫn đọc được bằng version ID.
-- Một backup immutable sẽ còn tới ngày hết hạn theo lịch đã phê duyệt.
-- Job phân tích được replay từ dead-letter queue và tạo lại một bản dữ liệu.
-- Log ứng dụng lưu request body chứa email.
-- Đội vận hành đề xuất xóa toàn bộ encryption key của bucket, dù bucket chứa dữ liệu những khách hàng khác.
+- The search index still holds the user's email and name.
+- Object storage contains two PDF exports; the current key is gone, yet old versions remain readable by version ID.
+- An immutable backup will persist until its approved expiry date.
+- An analytics job replayed from a dead-letter queue and recreated a data record.
+- Application logs stored request bodies containing emails.
+- Ops proposes deleting the bucket's entire encryption key, even though the bucket stores data for other customers.
 
-**Hãy giải quyết:**
+**Resolve:**
 
-1. Viết ít nhất **bốn risk scenarios** về confidentiality, integrity, availability và nghĩa vụ retention.
-2. Lập bảng **data copies và owner**, phân loại nơi cần active purge, nơi cần expiry theo policy và nơi cần đối chiếu với bên thứ ba.
-3. Giải thích tại sao `DELETE users` và `404` đối với object key hiện hành **không đủ** cho claim “đã xóa”.
-4. Đề xuất controls để ngăn **data resurrection** từ queue/backup restore.
-5. Khi nào được dùng **cryptographic erase**? Vì sao hủy key chung là lựa chọn nguy hiểm?
-6. Thiết kế ít nhất **sáu tests** gồm negative authorization, legal hold, versioning, search, replay và restore.
-7. Viết một **Claim – Argument – Evidence** có giới hạn, nêu backup còn lưu, audit log và những việc chưa hoàn tất.
-8. Chỉ định owner, finding, phương án xử lý và **bằng chứng đóng** cho từng gap.
+1. Write at least **four risk scenarios** across confidentiality, integrity, availability, and retention obligations.
+2. Build a **data copies and owners** table, distinguishing active purge, policy expiry, and third-party reconciliation.
+3. Explain why `DELETE users` and `404` on the current object key are **insufficient** for a "deleted" claim.
+4. Propose controls preventing **data resurrection** from queues/backup restores.
+5. When is **cryptographic erase** permissible? Why is destroying a shared key dangerous?
+6. Design at least **six tests** covering negative authorization, legal holds, versioning, search, replays, and restores.
+7. Draft a scoped **Claim - Argument - Evidence**, noting retained backups, audit logs, and unfinished tasks.
+8. Assign owners, findings, remediation plans, and **closure evidence** for each gap.
 
-**Gợi ý đối chiếu:** phải xử lý search và các object versions; queue cần tombstone/version guard; backup cần retention/restore reconciliation; log cần giảm dữ liệu nhạy cảm và lịch lưu riêng; không xóa key dùng chung vì có thể làm mất khả năng truy cập dữ liệu của người khác. Claim nên là “active copies đã purge trong những hệ thống đã kiểm tra; backup vẫn được giữ có kiểm soát tới hạn” **chỉ sau khi** có evidence thích hợp, không dùng “đã xóa vĩnh viễn tất cả”.
+**Self-check hints:** Must address search and object versions; queues need tombstones/version guards; backups need retention/restore reconciliation; logs need minimization and dedicated retention; never delete shared keys that break other tenants' availability. Claims should read "active copies purged across inspected systems; backups retained under control until expiry" **only after** gathering appropriate evidence—never "permanently deleted everywhere."
 
-## 23. Checklist đánh giá Data disposal
+## 23. Data Disposal Assessment Checklist
 
-- [ ] **Scope và owner:** data classes, tenants, hệ thống, môi trường, đối tác, media và người chịu trách nhiệm được xác định.
-- [ ] **Retention:** mục đích, lịch lưu, trigger, mốc hết hạn và nguồn có thẩm quyền rõ.
-- [ ] **Legal hold:** kiểm tra trước thao tác xóa không thể đảo ngược; có thẩm quyền và quy trình gỡ hold.
-- [ ] **Data lineage:** bao gồm primary DB, replica, cache, index, queue/DLQ, analytics, export, backup, logs và downstream copies thuộc phạm vi.
-- [ ] **Authorization:** yêu cầu và tác vụ xóa phải được xác thực, phân quyền theo tenant/resource, chống giả request.
-- [ ] **Disposal method:** phân biệt logical delete, secure sanitization, crypto erase và destruction phù hợp medium/threat model.
-- [ ] **Physical media:** đúng thiết bị, chain of custody, phương pháp đã chọn và bằng chứng xác minh/certificate phù hợp.
-- [ ] **Cloud storage:** đánh giá versions, delete marker, object lock/legal hold, replicas và lifecycle config.
-- [ ] **Keys:** nếu dùng crypto erase, xác minh key hierarchy, scope, mọi bản sao/key còn lại và thời điểm không thể phục hồi.
-- [ ] **Backups:** retention, quyền truy cập, backup expiry và restore reconciliation được kiểm tra.
-- [ ] **Logs/ledger:** giảm dữ liệu nhạy cảm, bảo vệ tính toàn vẹn, có retention riêng.
-- [ ] **Workflow:** request ID, idempotency, retry, dead-letter, per-target state và cơ chế chống data resurrection.
-- [ ] **Concurrency:** dữ liệu hoặc hold thay đổi trong quá trình xóa được xử lý an toàn.
-- [ ] **Testing:** cả đủ điều kiện và chưa đến hạn, hold, wrong tenant, copy/versions, storage error, replay, restore và out-of-scope records.
-- [ ] **Evidence:** gắn policy version, data scope, target, actor/job, release, thời gian, kết quả và verification method.
-- [ ] **Assurance:** tách design, implementation, operating effectiveness; nêu rõ limitations và residual risk.
-- [ ] **Findings:** lỗi/thiếu evidence có owner, hạn, plan, trạng thái và deployment-linked retest.
-- [ ] **Exceptions:** có căn cứ, người chấp thuận, biện pháp bù đắp và ngày xem lại.
-- [ ] **Metrics:** denominator đầy đủ; không đánh đồng job success với verified end-to-end disposal.
-- [ ] **Continuous update:** thêm data flow, đổi backup/provider, retention, key scope, incident hay restore đều trigger review.
-- [ ] **Claim đúng phạm vi:** chỉ tuyên bố dữ liệu đã xử lý ở các hệ thống/phiên bản/copies đã kiểm chứng, không nói quá bằng chứng.
+- [ ] **Scope and owners:** Data classes, tenants, systems, environments, partners, media, and accountable owners defined.
+- [ ] **Retention:** Purpose, schedule, triggers, expiration dates, and authoritative sources clear.
+- [ ] **Legal holds:** Checked prior to irreversible deletion; hold authority and release workflows defined.
+- [ ] **Data lineage:** Covers primary DB, replicas, caches, indexes, queues/DLQs, analytics, exports, backups, logs, and in-scope downstream copies.
+- [ ] **Authorization:** Deletion requests and jobs authenticated, tenant/resource-authorized, and anti-spoofing protected.
+- [ ] **Disposal methods:** Distinguish logical delete, secure sanitization, crypto-erase, and destruction aligned with media/threat models.
+- [ ] **Physical media:** Exact devices, chain of custody, chosen methods, and suitable verification/certificates.
+- [ ] **Cloud storage:** Assess versions, delete markers, object locks/legal holds, replicas, and lifecycle configs.
+- [ ] **Keys:** If using crypto-erase, verify key hierarchies, scope, all lingering copies/keys, and irrecoverability timing.
+- [ ] **Backups:** Verify retention, access permissions, backup expiry, and restore reconciliation.
+- [ ] **Logs/ledgers:** Minimize sensitive data, protect integrity, maintain dedicated retention.
+- [ ] **Workflow:** Request IDs, idempotency, retries, dead-letter handling, per-target states, and anti-resurrection safeguards.
+- [ ] **Concurrency:** Safe handling when data or holds change mid-deletion.
+- [ ] **Testing:** Eligible and un-expired, holds, wrong tenants, copies/versions, storage errors, replays, restores, and out-of-scope preservation.
+- [ ] **Evidence:** Linked to policy version, data scope, targets, actors/jobs, releases, timestamps, outcomes, and verification methods.
+- [ ] **Assurance:** Separate design, implementation, and operating effectiveness; state limitations and residual risks.
+- [ ] **Findings:** Failures/missing evidence have owners, deadlines, plans, statuses, and deployment-linked retests.
+- [ ] **Exceptions:** Justified, approved, with compensating controls and review dates.
+- [ ] **Metrics:** Complete denominators; never equate job success with verified end-to-end disposal.
+- [ ] **Continuous updates:** Adding flows, changing backups/providers, retention, key scope, incidents, or restores trigger reviews.
+- [ ] **Scoped claims:** Only claim data handled across verified systems/versions/copies without overstating evidence.
 
-**Ghi nhớ:** **Data disposal** là một security control xuyên suốt vòng đời dữ liệu, kết hợp **retention đúng, quyết định xóa có thẩm quyền, hiểu toàn bộ bản sao, phương pháp xử lý theo media/storage, kiểm chứng hậu xử lý và quản trị ngoại lệ**. Trong `SECURITY_SECURITY_ASSURANCE`, điều quan trọng không phải chỉ biết thao tác “xóa”, mà là **chứng minh được dữ liệu nào đã bị loại bỏ bằng cách nào, nơi nào vẫn còn giữ hợp lệ, rủi ro nào chưa được giải quyết và khi nào phải đánh giá lại**. Chuỗi **risk → requirement → control → disposal execution → test/audit → evidence → finding/remediation → reassessment** biến lời hứa “chúng tôi đã xóa dữ liệu” thành một kết luận assurance có giới hạn và có căn cứ.
+**Remember:** **Data disposal** is a lifecycle-wide data security control uniting **accurate retention, authorized deletion decisions, full copy awareness, media/storage-appropriate methods, post-processing verification, and exception governance**. In `SECURITY_SECURITY_ASSURANCE`, what matters is not merely running a "delete" action, but **proving which data was removed and how, where data remains validly retained, which risks stay unresolved, and when to reassess**. The chain **risk -> requirement -> control -> disposal execution -> testing/audits -> evidence -> findings/remediation -> reassessment** turns the promise "we deleted the data" into a bounded, defensible assurance conclusion.

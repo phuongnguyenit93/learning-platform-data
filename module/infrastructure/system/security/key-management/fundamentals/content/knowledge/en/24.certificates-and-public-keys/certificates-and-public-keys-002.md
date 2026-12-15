@@ -1,207 +1,207 @@
-# Public key certificate
+# Public Key Certificate
 
-Public key certificate (chứng thư khóa công khai) là một cấu trúc dữ liệu được ký số, dùng để liên kết một public key với một danh tính hoặc một phạm vi sử dụng đã được xác định. Trong PKI (Public Key Infrastructure), certificate giúp bên nhận kiểm tra rằng public key đang được sử dụng thuộc về đúng máy chủ, tổ chức, người dùng hoặc dịch vụ mà họ định giao tiếp. Chữ ký của CA (Certificate Authority) cho phép bên xác minh kiểm tra nguồn gốc và tính toàn vẹn của liên kết đó.
+A public key certificate is a digitally signed data structure used to bind a public key to an identity or a defined scope of use. In a PKI (Public Key Infrastructure), a certificate enables a recipient to verify that the public key being used belongs to the exact server, organization, user, or service with which they intend to communicate. The CA's (Certificate Authority) signature allows the verifier to check the origin and integrity of that binding.
 
-Certificate không làm cho public key tự nhiên trở nên đáng tin. Bên xác minh vẫn phải xây dựng và kiểm tra chuỗi chứng thư tới một trust anchor đã được cấu hình, xác minh tên hoặc danh tính cần thiết, thời hạn, mục đích sử dụng, chính sách thuật toán và trạng thái thu hồi. Certificate cũng không chứa private key tương ứng; private key phải được giữ bí mật và quản lý theo vòng đời riêng, thường trong KMS/HSM hoặc kho khóa được bảo vệ.
+A certificate does not make a public key inherently trustworthy. The verifier must still build and validate the certificate chain to a configured trust anchor, verify the required name or identity, validity period, intended usage, algorithm policy, and revocation status. Nor does a certificate contain the corresponding private key; the private key must be kept secret and managed under its own lifecycle, typically in a KMS/HSM or protected key store.
 
-Trong quản lý khóa mật mã, certificate là lớp metadata có chữ ký kết nối danh tính với public key. Nó hỗ trợ TLS, chữ ký số, xác thực thiết bị, xác thực người dùng và các hệ thống PKI nội bộ. Quản lý certificate đúng cách đòi hỏi kiểm soát cả public key, private key, CA key, trust store, quy trình cấp phát, gia hạn, thu hồi và bằng chứng kiểm toán.
+In cryptographic key management, a certificate is a signed metadata layer connecting an identity to a public key. It supports TLS, digital signatures, device authentication, user authentication, and internal PKI systems. Proper certificate management requires controlling the public key, private key, CA keys, trust stores, issuance, renewal, revocation processes, and audit evidence.
 
-## 1. Certificate giải quyết vấn đề gì?
+## 1. What Problem Does a Certificate Solve?
 
-Mật mã khóa công khai cho phép hai bên sử dụng một cặp khóa có quan hệ toán học. Một public key có thể được phân phối rộng rãi, nhưng người nhận cần biết public key đó thuộc về ai và có được phép dùng cho mục đích hiện tại hay không. Nếu kẻ tấn công thay public key của máy chủ bằng public key của họ, kết nối mã hóa vẫn có thể hoạt động về mặt toán học nhưng người dùng có thể đang giao tiếp với sai đối tượng.
+Public-key cryptography allows two parties to use a mathematically related key pair. A public key can be distributed widely, but the recipient needs to know who owns that public key and whether it is permitted for the current purpose. If an attacker replaces a server's public key with their own, encrypted communication may still work mathematically, but the user could be communicating with the wrong party.
 
-Certificate giải quyết phần liên kết danh tính bằng cách để một CA hoặc tổ chức có thẩm quyền ký vào các thông tin như subject, Subject Alternative Name (SAN), public key, thời hạn và các giới hạn sử dụng. Bên xác minh kiểm tra chữ ký CA và các điều kiện liên quan trước khi chấp nhận public key.
+A certificate solves the identity-binding problem by having a CA or authoritative organization sign details such as the subject, Subject Alternative Name (SAN), public key, validity period, and usage constraints. The verifier checks the CA signature and relevant conditions before accepting the public key.
 
-Ví dụ, khi trình duyệt kết nối tới `https://api.example.com`, máy chủ gửi certificate có SAN chứa tên `api.example.com`. Trình duyệt kiểm tra certificate có thể xây dựng chuỗi tin cậy tới một root CA trong trust store, tên máy chủ khớp SAN, thời gian hiện tại nằm trong thời hạn hiệu lực, mục đích cho phép xác thực máy chủ và các kiểm tra chính sách khác đều đạt. Sau đó TLS handshake chứng minh phía máy chủ sở hữu private key tương ứng với public key trong certificate.
+For example, when a browser connects to `https://api.example.com`, the server sends a certificate whose SAN contains `api.example.com`. The browser verifies that the certificate can build a trust chain to a root CA in its trust store, the hostname matches the SAN, the current time falls within the validity period, the purpose permits server authentication, and other policy checks pass. Then the TLS handshake proves that the server possesses the private key corresponding to the public key in the certificate.
 
-Certificate vì vậy hỗ trợ hai câu hỏi khác nhau:
+A certificate therefore supports two distinct questions:
 
-- **Public key này gắn với danh tính nào?** Certificate và quy trình xác minh danh tính của CA cung cấp câu trả lời.
-- **Bên đang kết nối có sở hữu private key tương ứng không?** Giao thức như TLS yêu cầu bằng chứng sở hữu trong handshake; chỉ gửi một certificate chưa chứng minh người gửi đang giữ private key.
+- **Which identity is this public key bound to?** The certificate and the CA's identity verification process provide the answer.
+- **Does the connecting party possess the corresponding private key?** Protocols like TLS require proof of possession during the handshake; merely sending a certificate does not prove the sender holds the private key.
 
-## 2. Phân biệt public key, private key, certificate và CSR
+## 2. Distinguishing Public Key, Private Key, Certificate, and CSR
 
-Các đối tượng thường xuất hiện cùng nhau nhưng có vai trò khác nhau.
+These objects often appear together but serve different roles.
 
-| Đối tượng | Nội dung | Có phải bí mật? | Vai trò |
+| Object | Contents | Is It a Secret? | Role |
 |---|---|---|---|
-| Public key | Thành phần công khai của cặp khóa bất đối xứng | Không | Xác minh chữ ký hoặc mã hóa/thiết lập khóa tùy thuật toán |
-| Private key | Thành phần bí mật tương ứng với public key | Có | Ký, giải mã hoặc thực hiện thao tác riêng tư theo thuật toán |
-| Public key certificate | Public key cùng thông tin danh tính, thời hạn, extension và chữ ký của issuer | Bản thân certificate không phải bí mật | Cho phép xác minh liên kết danh tính-public key và chính sách sử dụng |
-| CSR (Certificate Signing Request) | Yêu cầu cấp certificate, thường gồm public key, subject, extension được đề nghị và chữ ký của người yêu cầu | Thường không, nhưng có thể chứa metadata nội bộ | Gửi public key và yêu cầu tới CA; chứng minh người tạo CSR kiểm soát private key tương ứng tại thời điểm ký |
-| Trust store | Danh sách trust anchor và cấu hình tin cậy của ứng dụng/hệ điều hành | Không phải key material bí mật; cần bảo vệ tính toàn vẹn | Xác định CA nào được chấp nhận làm gốc tin cậy |
+| Public key | Public component of an asymmetric key pair | No | Verifies signatures or encrypts/establishes keys depending on the algorithm |
+| Private key | Secret component corresponding to the public key | Yes | Signs, decrypts, or performs private operations according to the algorithm |
+| Public key certificate | Public key plus identity details, validity, extensions, and issuer signature | The certificate itself is not a secret | Enables verification of identity-to-public-key binding and usage policy |
+| CSR (Certificate Signing Request) | Certificate issuance request, usually containing public key, subject, proposed extensions, and requester signature | Usually no, though it may contain internal metadata | Submits the public key and request to a CA; proves the CSR creator controlled the corresponding private key at signing time |
+| Trust store | List of trust anchors and trust configuration of an application/OS | Not secret key material; requires integrity protection | Defines which CAs are accepted as roots of trust |
 
-CSR không phải certificate. Subject hoặc SAN trong CSR là dữ liệu người yêu cầu đề xuất; CA phải xác minh quyền kiểm soát tên miền, danh tính hoặc quyền cấp phát theo chính sách trước khi đưa chúng vào certificate. Chữ ký CSR chứng minh possession của private key tại thời điểm tạo yêu cầu, nhưng không chứng minh người yêu cầu có quyền sở hữu tên miền hoặc danh tính ghi trong CSR.
+A CSR is not a certificate. The subject or SAN in a CSR is data proposed by the requester; the CA must verify domain control, identity, or issuance authorization according to policy before placing them into a certificate. The CSR signature proves possession of the private key at request creation time, but does not prove the requester owns the domain or identity written in the CSR.
 
-Certificate cũng không phải nơi lưu private key. Một tệp PEM có thể chứa certificate, public key, private key hoặc nhiều khối nối tiếp; phải xem nhãn và nội dung định dạng trước khi phân loại. File có tên `server.pem` không tự cho biết nó có chứa bí mật hay không.
+A certificate is also not a place to store a private key. A PEM file can contain a certificate, a public key, a private key, or multiple concatenated blocks; you must inspect the labels and format contents before classifying it. A file named `server.pem` does not by itself indicate whether it contains secrets.
 
-## 3. Cấu trúc cơ bản của X.509 certificate
+## 3. Basic Structure of an X.509 Certificate
 
-X.509 là định dạng certificate phổ biến trong PKI Internet và nhiều PKI doanh nghiệp. X.509 certificate phiên bản 3 (v3) có phần `TBSCertificate` (to-be-signed certificate), thuật toán chữ ký và chữ ký của issuer. `TBSCertificate` chứa các trường nhận dạng và extension được CA ký.
+X.509 is the common certificate format in Internet PKI and many enterprise PKIs. An X.509 version 3 (v3) certificate consists of a `TBSCertificate` (to-be-signed certificate) section, a signature algorithm, and the issuer's signature. `TBSCertificate` contains the identifying fields and extensions signed by the CA.
 
-| Trường X.509 | Ý nghĩa | Cách sử dụng khi xác minh |
+| X.509 Field | Meaning | How It Is Used During Verification |
 |---|---|---|
-| Version | Phiên bản cấu trúc, thường là v3 khi có extensions | Xác định cách diễn giải các trường và extension |
-| Serial Number | Số định danh certificate do issuer cấp | Kết hợp issuer để tra cứu, thu hồi và audit |
-| Signature Algorithm | Thuật toán CA dùng để ký certificate | Kiểm tra thuật toán và tham số có được chính sách cho phép |
-| Issuer | Danh tính CA phát hành | Xây dựng đường dẫn tới certificate issuer phù hợp |
-| Validity | `notBefore` và `notAfter` | Kiểm tra thời điểm xác minh nằm trong thời hạn |
-| Subject | Danh tính được certificate mô tả | Thông tin định danh; với TLS hiện đại, tên máy chủ cần kiểm tra ở SAN |
-| Subject Public Key Info (SPKI) | Thuật toán và public key | Lấy public key để xác minh hoặc dùng trong giao thức |
-| Extensions | Ràng buộc CA, mục đích, SAN, policy, thông tin thu hồi và quan hệ khóa | Áp dụng các điều kiện sử dụng và xây dựng path |
-| Signature Value | Chữ ký của issuer trên `TBSCertificate` | Xác minh nội dung certificate không bị sửa và được issuer ký |
+| Version | Structure version, usually v3 when extensions are present | Determines how fields and extensions are interpreted |
+| Serial Number | Certificate identifier assigned by the issuer | Combined with issuer for lookup, revocation, and audit |
+| Signature Algorithm | Algorithm used by the CA to sign the certificate | Checks whether the algorithm and parameters are allowed by policy |
+| Issuer | Identity of the issuing CA | Builds the path to the matching issuer certificate |
+| Validity | `notBefore` and `notAfter` | Checks whether the verification time falls within the validity period |
+| Subject | Identity described by the certificate | Identifying info; for modern TLS, hostnames must be checked in SAN |
+| Subject Public Key Info (SPKI) | Algorithm and public key | Extracts the public key for verification or protocol use |
+| Extensions | CA constraints, purpose, SAN, policy, revocation info, and key relationships | Enforces usage conditions and builds paths |
+| Signature Value | Issuer's signature over `TBSCertificate` | Verifies certificate contents were not altered and were signed by the issuer |
 
-Certificate được mã hóa theo ASN.1 DER; PEM thường là DER được Base64 và bao quanh bởi dòng đánh dấu. PEM là cách biểu diễn văn bản, không phải một loại certificate hay thuật toán khác.
+Certificates are encoded using ASN.1 DER; PEM is typically Base64-encoded DER wrapped in delimiter lines. PEM is a text representation, not a different certificate type or algorithm.
 
-### 3.1. Những extension cần biết
+### 3.1. Essential Extensions
 
-Extension trong X.509 v3 cung cấp ràng buộc quan trọng. Một extension có cờ critical mà ứng dụng không hiểu phải khiến certificate bị từ chối theo quy tắc xử lý; bỏ qua một ràng buộc critical có thể làm sai quyết định tin cậy.
+Extensions in X.509 v3 provide critical constraints. An extension marked with the critical flag that an application does not understand must cause the certificate to be rejected under processing rules; ignoring a critical constraint can lead to faulty trust decisions.
 
-| Extension | Ý nghĩa | Ví dụ áp dụng |
+| Extension | Meaning | Usage Example |
 |---|---|---|
-| Basic Constraints | Chỉ ra certificate có phải CA hay không; có thể đặt `pathLenConstraint` | Intermediate CA có `CA:TRUE`; leaf TLS thường `CA:FALSE` |
-| Key Usage (KU) | Giới hạn thao tác mật mã được phép | `digitalSignature`, `keyEncipherment`, `keyCertSign`, `cRLSign` tùy vai trò |
-| Extended Key Usage (EKU) | Mục đích sử dụng ở mức ứng dụng | `serverAuth`, `clientAuth`, `codeSigning`, `emailProtection` |
-| Subject Alternative Name (SAN) | Tên DNS, IP, URI, email hoặc định danh khác | `DNS:api.example.com`, `IP:192.0.2.10` |
-| Subject Key Identifier (SKI) | Định danh public key trong certificate | Hỗ trợ nhận diện khóa và xây dựng path |
-| Authority Key Identifier (AKI) | Gợi ý định danh khóa của issuer | Hỗ trợ chọn đúng issuer khi có nhiều CA cùng tên |
-| Name Constraints | Giới hạn namespace mà CA con được phép cấp | Intermediate chỉ được cấp cho một miền DNS hoặc namespace xác định |
-| Certificate Policies | OID và thông tin chính sách áp dụng | Phân biệt chính sách PKI hoặc mức đảm bảo của certificate |
-| CRL Distribution Points | Vị trí lấy Certificate Revocation List | Tải CRL để kiểm tra trạng thái thu hồi |
-| Authority Information Access (AIA) | Thông tin truy cập issuer hoặc OCSP responder | Tải intermediate hoặc truy vấn OCSP theo cấu hình |
+| Basic Constraints | Indicates whether the certificate is a CA; may set `pathLenConstraint` | Intermediate CA has `CA:TRUE`; TLS leaf is usually `CA:FALSE` |
+| Key Usage (KU) | Restricts permitted cryptographic operations | `digitalSignature`, `keyEncipherment`, `keyCertSign`, `cRLSign` depending on role |
+| Extended Key Usage (EKU) | Application-level usage purpose | `serverAuth`, `clientAuth`, `codeSigning`, `emailProtection` |
+| Subject Alternative Name (SAN) | DNS names, IPs, URIs, emails, or other identifiers | `DNS:api.example.com`, `IP:192.0.2.10` |
+| Subject Key Identifier (SKI) | Identifies the public key in the certificate | Assists with key identification and path building |
+| Authority Key Identifier (AKI) | Hints at the issuer's key identifier | Helps select the right issuer when multiple CAs share a name |
+| Name Constraints | Restricts the namespaces a subordinate CA is allowed to issue for | Intermediate may only issue for a specific DNS domain or namespace |
+| Certificate Policies | OIDs and applicable policy information | Distinguishes PKI policies or certificate assurance levels |
+| CRL Distribution Points | Location to fetch the Certificate Revocation List | Downloads CRL to check revocation status |
+| Authority Information Access (AIA) | Issuer or OCSP responder access information | Fetches intermediate or queries OCSP per configuration |
 
-KU và EKU có thể cùng xuất hiện. Ứng dụng cần kiểm tra cả hai theo chính sách, thay vì chỉ nhìn thấy một EKU phù hợp rồi bỏ qua KU. Ví dụ, certificate dành cho TLS server cần được cấp đúng EKU server authentication và có KU phù hợp với thuật toán/giao thức đang dùng.
+KU and EKU can appear together. Applications must check both according to policy, rather than seeing a matching EKU and ignoring KU. For example, a certificate intended for a TLS server must be issued with the proper server authentication EKU and a KU appropriate for the algorithm/protocol in use.
 
-### 3.2. Subject và SAN
+### 3.2. Subject and SAN
 
-Subject thường biểu diễn danh tính theo Distinguished Name (DN), với các thành phần như Common Name (CN), Organization (O), Organizational Unit (OU), Country (C) và các thuộc tính khác. DN là một cấu trúc định danh; không nên suy ra rằng mọi trường đều đã được CA xác minh ở cùng mức độ.
+Subject typically represents identity as a Distinguished Name (DN), with components such as Common Name (CN), Organization (O), Organizational Unit (OU), Country (C), and other attributes. A DN is an identity structure; one should not infer that every field was verified by the CA to the same assurance level.
 
-Đối với xác minh tên máy chủ TLS, SAN là nơi chứa các định danh DNS hoặc IP cần đối chiếu. Không nên dựa vào CN fallback như một quy tắc chung. Wildcard SAN như `*.example.com` có phạm vi khớp theo quy tắc hostname của ứng dụng và không đại diện cho mọi subdomain nhiều cấp. Địa chỉ IP phải được biểu diễn và xác minh dưới dạng IP SAN; một chuỗi trông giống IP trong DNS SAN không tương đương.
+For TLS hostname verification, SAN is where the DNS or IP identifiers to match reside. One should not rely on CN fallback as a general rule. A wildcard SAN like `*.example.com` has a matching scope according to application hostname rules and does not represent arbitrary multi-level subdomains. IP addresses must be represented and verified as IP SANs; an IP-like string in a DNS SAN is not equivalent.
 
-## 4. Vai trò của CA, intermediate và trust anchor
+## 4. Roles of CA, Intermediate, and Trust Anchor
 
-Certificate Authority (CA) là thực thể chịu trách nhiệm cấp certificate theo chính sách và quy trình xác minh. CA dùng private key của mình để ký certificate. Bên xác minh dùng public key trong CA certificate hoặc trust anchor đã được cấu hình để kiểm tra chữ ký.
+A Certificate Authority (CA) is an entity responsible for issuing certificates according to its policies and verification workflows. The CA uses its private key to sign certificates. The verifier uses the public key in the CA certificate or configured trust anchor to verify the signature.
 
-PKI thường tổ chức thành nhiều tầng:
+PKIs are commonly organized into multiple tiers:
 
-- **Root CA:** trust anchor được phân phối và cấu hình tin cậy độc lập. Root private key thường được bảo vệ rất nghiêm ngặt, có thể chỉ được kích hoạt trong ceremony hoặc HSM.
-- **Intermediate CA:** certificate được CA cấp cao hơn ký; dùng để cấp certificate cho CA thấp hơn hoặc leaf certificate. Intermediate giúp tách root key khỏi hoạt động cấp phát thường xuyên.
-- **Leaf/end-entity certificate:** certificate của máy chủ, người dùng, thiết bị, ứng dụng hoặc dịch vụ; thường không được phép ký certificate khác.
+- **Root CA:** trust anchor distributed and configured independently as trusted. The root private key is typically protected very strictly and may only be activated during ceremonies or inside an HSM.
+- **Intermediate CA:** a certificate signed by a higher-level CA; used to issue certificates to subordinate CAs or leaf certificates. Intermediates isolate the root key from routine issuance operations.
+- **Leaf/end-entity certificate:** certificate of a server, user, device, application, or service; typically not allowed to sign other certificates.
 
 ```mermaid
 flowchart TD
-    R[Root CA certificate - trust anchor] -->|ký| I[Intermediate CA certificate]
-    I -->|ký| L[Leaf certificate: api.example.com]
-    L --> P[Public key của máy chủ]
-    P --> H[TLS handshake chứng minh possession private key]
-    R --> V[Bên xác minh có root trong trust store]
+    R[Root CA certificate - trust anchor] -->|signs| I[Intermediate CA certificate]
+    I -->|signs| L[Leaf certificate: api.example.com]
+    L --> P[Server public key]
+    P --> H[TLS handshake proves private key possession]
+    R --> V[Verifier has root in trust store]
     I --> V
     L --> V
 ```
 
-Trong thực tế, chain được gửi thường gồm leaf và intermediate certificate; root thường không cần gửi vì bên xác minh đã phải có trust anchor độc lập. Việc certificate tự ký (self-signed) không tự làm nó đáng tin. Root CA thường là self-signed, nhưng chỉ được tin vì trust anchor đã được cài đặt hoặc phân phối qua một kênh quản trị đáng tin.
+In practice, the transmitted chain typically includes the leaf and intermediate certificates; the root generally does not need to be sent because the verifier must already have an independent trust anchor. The fact that a certificate is self-signed does not make it trustworthy. A Root CA is usually self-signed, but it is trusted only because the trust anchor was installed or distributed via a trusted administrative channel.
 
-Một issuer name khớp với subject name của certificate trước đó chưa đủ để chứng minh quan hệ ký. Bên xác minh phải kiểm tra chữ ký bằng public key của issuer và áp dụng các ràng buộc path. AKI/SKI hỗ trợ tìm issuer nhưng không thay thế xác minh chữ ký.
+An issuer name matching the subject name of the preceding certificate is not sufficient to prove a signing relationship. The verifier must verify the signature using the issuer's public key and enforce path constraints. AKI/SKI aid in locating the issuer but do not replace signature verification.
 
-## 5. Chuỗi chứng thư và path validation
+## 5. Certificate Chains and Path Validation
 
-Certificate path là đường dẫn từ leaf certificate qua một hoặc nhiều intermediate tới trust anchor được chấp nhận. Path validation là quá trình kiểm tra xem đường dẫn đó có hợp lệ theo tiêu chuẩn và chính sách của ứng dụng hay không.
+A certificate path is the route from a leaf certificate through one or more intermediates to an accepted trust anchor. Path validation is the process of checking whether that path is valid according to applicable standards and application policies.
 
-Một quy trình xác minh thường cần các bước sau:
+A validation flow typically requires the following steps:
 
-1. **Chọn trust anchor:** lấy từ trust store hoặc cấu hình tin cậy đã được quản trị; không tự tin một root chỉ vì máy chủ gửi kèm.
-2. **Xây dựng path:** tìm issuer phù hợp cho từng certificate, xét tên issuer/subject, AKI/SKI, chữ ký và các lựa chọn cross-signing nếu có.
-3. **Xác minh chữ ký:** kiểm tra chữ ký từng certificate bằng public key của issuer tương ứng.
-4. **Kiểm tra thời hạn:** thời điểm xác minh phải phù hợp với `notBefore` và `notAfter`, đồng thời xử lý clock skew theo chính sách.
-5. **Kiểm tra Basic Constraints:** CA trung gian phải có quyền CA; áp dụng path length và các ràng buộc CA.
-6. **Kiểm tra Name Constraints và policy:** bảo đảm certificate nằm trong namespace và chính sách được phép.
-7. **Kiểm tra KU/EKU:** mục đích certificate phải phù hợp thao tác hiện tại.
-8. **Kiểm tra danh tính đích:** với TLS, đối chiếu hostname hoặc IP dự kiến với SAN; với client certificate, đối chiếu identity mapping theo chính sách ứng dụng.
-9. **Kiểm tra thuật toán và tham số:** từ chối thuật toán, kích thước khóa hoặc tham số không còn được cho phép.
-10. **Kiểm tra trạng thái thu hồi:** dùng CRL, OCSP hoặc cơ chế phù hợp với chính sách và loại certificate.
-11. **Áp dụng chính sách ứng dụng:** có thể bao gồm certificate pinning, policy OID, trust domain, tenant hoặc yêu cầu bổ sung.
+1. **Select trust anchor:** retrieve from a governed trust store or trust configuration; do not automatically trust a root merely because the server sent it.
+2. **Build path:** find the matching issuer for each certificate, considering issuer/subject names, AKI/SKI, signatures, and cross-signing options if present.
+3. **Verify signatures:** check each certificate's signature using the corresponding issuer's public key.
+4. **Check validity:** verification time must satisfy `notBefore` and `notAfter`, while handling clock skew according to policy.
+5. **Check Basic Constraints:** intermediate CAs must have CA authority; enforce path length and CA constraints.
+6. **Check Name Constraints and policies:** ensure certificates fall within permitted namespaces and policies.
+7. **Check KU/EKU:** certificate purpose must match the current operation.
+8. **Check target identity:** for TLS, match expected hostname or IP against SAN; for client certificates, check identity mapping per application policy.
+9. **Check algorithms and parameters:** reject disallowed algorithms, key sizes, or parameters.
+10. **Check revocation status:** use CRL, OCSP, or a mechanism appropriate to policy and certificate type.
+11. **Enforce application policies:** may include certificate pinning, policy OIDs, trust domains, tenants, or additional requirements.
 
-Thứ tự chi tiết có thể thay đổi theo thư viện và chuẩn áp dụng, nhưng các điều kiện phải được đánh giá đầy đủ. Một certificate có chữ ký hợp lệ vẫn có thể bị từ chối vì hết hạn, sai SAN, sai EKU, CA constraint không hợp lệ, thuật toán yếu hoặc đã bị thu hồi.
+The exact order may vary by library and applicable standard, but all conditions must be fully evaluated. A certificate with a valid signature can still be rejected due to expiration, mismatched SAN, wrong EKU, invalid CA constraints, weak algorithms, or revocation.
 
-### 5.1. Xác minh TLS server
+### 5.1. TLS Server Verification
 
-Khi client xác minh certificate máy chủ, cần biết chính xác tên mà ứng dụng định kết nối. Các bước quan trọng gồm:
+When a client verifies a server certificate, it needs to know the exact name the application intends to connect to. Key steps include:
 
-- Nhận certificate chain từ TLS handshake.
-- Xây dựng path tới trust anchor được client tin cậy.
-- Kiểm tra chữ ký và các ràng buộc của từng certificate.
-- Kiểm tra thời hạn và trạng thái thu hồi theo policy.
-- So sánh hostname/IP đích với SAN của leaf certificate.
-- Kiểm tra EKU/KU và chính sách thuật toán.
-- Xác minh handshake chứng minh peer kiểm soát private key tương ứng.
+- Receive the certificate chain from the TLS handshake.
+- Build a path to a trust anchor trusted by the client.
+- Verify signatures and constraints for each certificate.
+- Check validity and revocation status per policy.
+- Compare the target hostname/IP against the leaf certificate's SAN.
+- Check EKU/KU and algorithm policies.
+- Verify that the handshake proves the peer controls the corresponding private key.
 
-SNI (Server Name Indication) trong TLS giúp máy chủ chọn certificate phù hợp với tên client yêu cầu. SNI không thay thế hostname verification phía client. Client vẫn phải xác minh certificate khớp với tên đích mà ứng dụng muốn truy cập.
+SNI (Server Name Indication) in TLS helps the server select the certificate matching the name requested by the client. SNI does not replace client-side hostname verification. The client must still verify that the certificate matches the target name the application intended to access.
 
-### 5.2. Intermediate thiếu hoặc chain không đúng
+### 5.2. Missing Intermediates or Incorrect Chains
 
-Một máy chủ có thể gửi leaf certificate nhưng quên gửi intermediate. Một số client có cache hoặc tải intermediate qua AIA nên kết nối vẫn hoạt động, trong khi client khác thất bại. Không nên dựa vào khả năng tải AIA như một giả định phổ quát; máy chủ nên cấu hình chain phù hợp và client cần xử lý path building an toàn.
+A server might send the leaf certificate while forgetting to send intermediates. Some clients have caches or fetch intermediates via AIA so the connection still works, whereas other clients fail. One should not rely on AIA fetching as a universal assumption; servers should configure the proper chain and clients must handle path building safely.
 
-Cross-signed certificate có thể tạo nhiều đường dẫn tới các trust anchor khác nhau. Một path hợp lệ với hệ điều hành này có thể không được chấp nhận bởi trust store khác do khác root, policy, thời gian hoặc thuật toán. Khi điều tra lỗi, cần ghi nhận chain thực tế, trust store và thư viện xác minh của client.
+Cross-signed certificates can create multiple paths to different trust anchors. A path valid on one operating system might be rejected by another trust store due to differences in roots, policies, clocks, or algorithms. When investigating errors, record the actual chain, trust store, and verification library of the client.
 
-## 6. Thu hồi certificate: CRL và OCSP
+## 6. Certificate Revocation: CRL and OCSP
 
-Certificate có thể còn trong thời hạn nhưng không còn được tin cậy trước ngày hết hạn. CA có thể thu hồi certificate do private key bị compromise, cấp sai danh tính, thay đổi quyền, ngừng sử dụng hoặc lý do chính sách khác.
+A certificate may still be within its validity period yet no longer be trusted before its expiration date. A CA may revoke a certificate due to private key compromise, misissued identity, privilege changes, decommissioning, or other policy reasons.
 
 ### 6.1. Certificate Revocation List (CRL)
 
-CRL là danh sách do CA ký, chứa serial number của các certificate đã bị thu hồi cùng thông tin thời gian và lý do theo định dạng. Client tải CRL từ vị trí được công bố, xác minh chữ ký, issuer, thời hạn cập nhật và tra serial của certificate cần kiểm tra.
+A CRL is a CA-signed list containing serial numbers of revoked certificates along with timestamps and formatted reasons. A client downloads the CRL from the published location, verifies its signature, issuer, and update validity window, and looks up the serial number of the certificate being checked.
 
-CRL có thể lớn và không cập nhật tức thời. Delta CRL hoặc cơ chế phân phối phù hợp có thể giảm lượng dữ liệu truyền. Client phải kiểm tra freshness theo chính sách; CRL cũ không chứng minh certificate vẫn hợp lệ.
+CRLs can become large and do not update instantaneously. Delta CRLs or suitable distribution mechanisms can reduce data transfer volume. Clients must check freshness per policy; a stale CRL does not prove a certificate is still valid.
 
 ### 6.2. Online Certificate Status Protocol (OCSP)
 
-OCSP cho phép client hỏi trạng thái của một certificate cụ thể qua responder. Responder thường trả trạng thái `good`, `revoked` hoặc `unknown`, kèm thời gian và chữ ký phản hồi. Client cần xác minh chữ ký responder, quyền responder, thời điểm phản hồi và quan hệ với CA.
+OCSP allows a client to query the status of a specific certificate via a responder. The responder typically returns `good`, `revoked`, or `unknown`, accompanied by timestamps and a response signature. The client must verify the responder's signature, responder authorization, response timestamps, and relationship to the CA.
 
-`good` có nghĩa responder không ghi nhận certificate bị thu hồi trong dữ liệu mà nó có tại thời điểm phản hồi; không phải lời bảo đảm rằng certificate chắc chắn hợp lệ trong mọi khía cạnh. Client vẫn phải kiểm tra path, tên, thời hạn, EKU và policy.
+`good` means the responder has no record of the certificate being revoked in the data it holds at the response time; it is not a guarantee that the certificate is valid in all respects. The client must still check path, name, validity, EKU, and policy.
 
-### 6.3. Soft-fail và hard-fail
+### 6.3. Soft-Fail and Hard-Fail
 
-Khi không thể truy vấn CRL/OCSP, ứng dụng có thể chọn soft-fail (tiếp tục trong một số điều kiện) hoặc hard-fail (từ chối nếu không kiểm tra được). Đây là quyết định cân bằng availability và rủi ro, phải dựa trên loại giao dịch và threat model. Hệ thống xác thực có mức rủi ro cao có thể cần hard-fail hoặc một cơ chế cache/status distribution được kiểm soát. Không nên để timeout mạng tự động biến thành trạng thái `good`.
+When unable to query CRL/OCSP, an application may choose soft-fail (proceed under certain conditions) or hard-fail (reject if status cannot be checked). This is a trade-off between availability and risk, and must be based on transaction type and threat model. High-risk authentication systems may require hard-fail or a controlled caching/status distribution mechanism. A network timeout must not automatically be turned into a `good` status.
 
-OCSP stapling cho phép máy chủ gửi kèm một OCSP response đã được ký trong handshake, giảm việc client phải tự truy vấn responder. Client vẫn phải kiểm tra chữ ký và freshness của response theo policy. Stapling không loại bỏ mọi vấn đề thu hồi, đặc biệt nếu response bị cũ hoặc máy chủ không cập nhật.
+OCSP stapling allows a server to attach a signed OCSP response during the handshake, reducing the need for clients to query the responder themselves. Clients must still verify the signature and freshness of the response per policy. Stapling does not eliminate all revocation issues, especially if the response is stale or the server fails to refresh it.
 
-## 7. Vòng đời public key certificate
+## 7. Public Key Certificate Lifecycle
 
-Certificate có vòng đời riêng nhưng liên kết chặt với vòng đời private key. Các giai đoạn thường gồm:
+A certificate has its own lifecycle, closely linked to the private key lifecycle. Typical stages include:
 
-1. **Key generation:** tạo cặp khóa trong phần cứng hoặc phần mềm phù hợp. Nếu private key cần non-exportable, tạo trực tiếp trong HSM hoặc dịch vụ KMS hỗ trợ.
-2. **CSR creation:** tạo yêu cầu có public key, subject và extension được đề nghị; ký CSR bằng private key tương ứng.
-3. **Identity validation:** CA xác minh quyền kiểm soát domain, tổ chức, người dùng, thiết bị hoặc workload theo chính sách.
-4. **Issuance:** CA cấp certificate, gán serial, thời hạn, extension và ký bằng CA private key.
-5. **Deployment:** cài certificate chain ở đúng endpoint hoặc trust store; liên kết với private key tương ứng mà không export bí mật không cần thiết.
-6. **Monitoring:** theo dõi expiry, trạng thái thu hồi, thay đổi CA, thuật toán và cấu hình endpoint.
-7. **Renewal/rotation:** gia hạn certificate; có thể giữ nguyên key pair hoặc tạo key pair mới tùy policy và rủi ro.
-8. **Revocation:** thu hồi certificate khi cần, cập nhật CRL/OCSP và phân phối trạng thái.
-9. **Key retirement/destruction:** xử lý private key theo vòng đời, dependencies, backup và yêu cầu lưu giữ; certificate metadata có thể vẫn được lưu để xác minh lịch sử.
+1. **Key generation:** generate a key pair in appropriate hardware or software. If the private key must be non-exportable, generate it directly in an HSM or supporting KMS service.
+2. **CSR creation:** create a request containing the public key, subject, and proposed extensions; sign the CSR with the corresponding private key.
+3. **Identity validation:** the CA verifies control of the domain, organization, user, device, or workload per policy.
+4. **Issuance:** the CA issues the certificate, assigning serial, validity, extensions, and signing with the CA private key.
+5. **Deployment:** install the certificate chain at the right endpoint or trust store; link with the corresponding private key without unnecessarily exporting secrets.
+6. **Monitoring:** track expiry, revocation status, CA changes, algorithms, and endpoint configuration.
+7. **Renewal/rotation:** renew the certificate; either keep the same key pair or generate a new key pair depending on policy and risk.
+8. **Revocation:** revoke the certificate when needed, update CRL/OCSP, and distribute status.
+9. **Key retirement/destruction:** handle the private key according to lifecycle, dependencies, backups, and retention requirements; certificate metadata may still be retained for historical verification.
 
-Gia hạn certificate không nhất thiết đồng nghĩa rotation key. Nếu cấp certificate mới cho cùng public key, certificate mới có serial và validity mới nhưng private key vẫn như cũ. Rotation key tạo cặp khóa mới và cần cập nhật certificate, cấu hình, trust mapping và workload. Khi private key bị compromise, chỉ gia hạn certificate trên cùng key pair không giải quyết được compromise; cần tạo key pair mới và thu hồi certificate cũ.
+Certificate renewal does not necessarily imply key rotation. If a new certificate is issued for the same public key, the new certificate has a new serial and validity, while the private key remains unchanged. Key rotation generates a new key pair and requires updating certificates, configurations, trust mappings, and workloads. When a private key is compromised, merely renewing the certificate on the same key pair does not resolve the compromise; a new key pair must be generated and the old certificate revoked.
 
-### 7.1. Trạng thái inventory gợi ý
+### 7.1. Suggested Inventory Statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `REQUESTED` | Đã nhận yêu cầu cấp mới hoặc gia hạn |
-| `PENDING_VALIDATION` | Đang xác minh danh tính/quyền kiểm soát |
-| `ISSUED` | CA đã cấp certificate |
-| `ACTIVE` | Certificate được triển khai và chấp nhận theo policy |
-| `RENEWAL_PENDING` | Đang chuẩn bị certificate thay thế |
-| `EXPIRED` | Đã quá `notAfter` |
-| `REVOKED` | CA đã thu hồi certificate |
-| `RETIRED` | Ngừng dùng theo kế hoạch nhưng không nhất thiết bị thu hồi |
-| `KEY_COMPROMISED` | Private key tương ứng bị lộ hoặc nghi bị lộ; cần containment và đánh giá certificate |
+| `REQUESTED` | New issuance or renewal request received |
+| `PENDING_VALIDATION` | Identity/control validation in progress |
+| `ISSUED` | CA has issued the certificate |
+| `ACTIVE` | Certificate is deployed and accepted per policy |
+| `RENEWAL_PENDING` | Replacement certificate is being prepared |
+| `EXPIRED` | Past `notAfter` |
+| `REVOKED` | CA has revoked the certificate |
+| `RETIRED` | Decommissioned as planned, not necessarily revoked |
+| `KEY_COMPROMISED` | Corresponding private key exposed or suspected exposed; requires containment and certificate evaluation |
 
-Đây là từ vựng tham khảo. Nên tách `certificate_status`, `private_key_status`, `deployment_status` và `revocation_status` thay vì gộp tất cả vào một trường. Một certificate có thể còn hạn nhưng private key đã bị compromise; một certificate đã retired có thể không cần CRL revoke nếu không có yêu cầu và chính sách không bắt buộc, nhưng phải ngừng triển khai.
+This is a reference vocabulary. It is advisable to separate `certificate_status`, `private_key_status`, `deployment_status`, and `revocation_status` instead of collapsing everything into one field. A certificate can be within validity while its private key is compromised; a retired certificate may not need CRL revocation if not required and policy does not mandate it, though deployment must cease.
 
-## 8. Liên hệ certificate với KMS và HSM
+## 8. Relating Certificates to KMS and HSM
 
-Certificate là public metadata có chữ ký; private key tương ứng là bí mật cần được bảo vệ. Trong kiến trúc quản lý khóa, có thể tạo key pair trực tiếp trong HSM, giữ private key non-exportable và chỉ xuất public key để tạo CSR. CA cấp certificate cho public key đó. Ứng dụng hoặc TLS endpoint gọi HSM/KMS để ký handshake hoặc thực hiện thao tác cần private key.
+A certificate is signed public metadata; the corresponding private key is a secret that requires protection. In a key management architecture, a key pair can be generated directly inside an HSM, keeping the private key non-exportable and exporting only the public key to create a CSR. The CA issues a certificate for that public key. The application or TLS endpoint calls the HSM/KMS to sign the handshake or perform operations requiring the private key.
 
-Một quy trình điển hình:
+A typical workflow:
 
 ```mermaid
 sequenceDiagram
@@ -209,67 +209,67 @@ sequenceDiagram
     participant HSM as HSM/KMS
     participant CA as Certificate Authority
     participant Client as Client
-    App->>HSM: Tạo key pair trong security boundary
+    App->>HSM: Generate key pair inside security boundary
     HSM-->>App: Public key / key reference
-    App->>HSM: Ký CSR bằng private key
+    App->>HSM: Sign CSR with private key
     HSM-->>App: CSR signature
-    App->>CA: Gửi CSR và bằng chứng identity
-    CA->>CA: Xác minh domain/identity/policy
-    CA-->>App: Leaf certificate và chain
-    Client->>App: ClientHello với SNI
-    App->>HSM: Ký dữ liệu CertificateVerify
+    App->>CA: Submit CSR and identity proof
+    CA->>CA: Verify domain/identity/policy
+    CA-->>App: Leaf certificate and chain
+    Client->>App: ClientHello with SNI
+    App->>HSM: Sign CertificateVerify data
     HSM-->>App: Signature
-    App->>Client: Certificate chain và CertificateVerify
-    Client->>Client: Xác minh path, SAN, thời hạn, policy và chữ ký
+    App->>Client: Certificate chain and CertificateVerify
+    Client->>Client: Verify path, SAN, validity, policy, and signature
 ```
 
-Không phải mọi KMS đều quản lý certificate hoặc hỗ trợ mọi thuật toán ký trực tiếp. Cần kiểm tra khả năng của provider, HSM interface, TLS library và cơ chế tích hợp. Một số TLS stack yêu cầu private key handle hoặc PKCS#11 provider; một số dịch vụ managed TLS tự quản lý key material trong phạm vi dịch vụ. Không giả định một key reference bất kỳ có thể được mọi ứng dụng dùng như private key file.
+Not all KMS offerings manage certificates or support all signing algorithms directly. You must verify provider capabilities, HSM interfaces, TLS libraries, and integration mechanisms. Some TLS stacks require a private key handle or PKCS#11 provider; some managed TLS services handle key material within the service boundary. Do not assume an arbitrary key reference can be used by every application like a private key file.
 
-### 8.1. Bảo vệ CA private key
+### 8.1. Protecting CA Private Keys
 
-CA private key có quyền ký certificate cho nhiều danh tính, nên compromise có thể ảnh hưởng rộng hơn compromise một leaf key. Root CA thường được giữ offline hoặc chỉ kích hoạt trong ceremony; intermediate CA được bảo vệ bằng HSM, dual control, phân tách nhiệm vụ, audit và giới hạn quyền ký. Việc backup CA key cần có security domain độc lập, quorum và kiểm thử restore theo quy trình.
+A CA private key has authority to sign certificates for many identities, so a compromise can have broader impact than a leaf key compromise. Root CAs are usually kept offline or activated only during ceremonies; intermediate CAs are protected by HSMs, dual control, separation of duties, auditing, and restricted signing permissions. Backing up CA keys requires independent security domains, quorum, and tested restore procedures.
 
-Không dùng CA private key cho ký tài liệu ứng dụng, ký artifact hoặc mục đích khác. Tách key theo vai trò, thuật toán, CA hierarchy và environment. Mỗi CA phải có policy rõ ràng về ai được yêu cầu cấp, ai được duyệt, ai được ký, thời hạn, profile và cách xử lý compromise.
+Do not use a CA private key for signing application documents, artifacts, or other purposes. Separate keys by role, algorithm, CA hierarchy, and environment. Every CA must have a clear policy defining who may request issuance, who may approve, who may sign, validity limits, profiles, and compromise handling.
 
-### 8.2. Private key và certificate trong file store
+### 8.2. Private Keys and Certificates in File Stores
 
-Một số định dạng và cách lưu trữ thường gặp:
+Some common formats and storage mechanisms:
 
-| Định dạng | Nội dung thường gặp | Lưu ý quản lý |
+| Format | Typical Contents | Management Notes |
 |---|---|---|
-| PEM | Văn bản Base64 với marker; có thể chứa certificate, public key hoặc private key | Kiểm tra marker; bảo vệ file nếu có private key |
-| DER | ASN.1 binary encoding của certificate hoặc key structure | Không phải định dạng bí mật tự thân; nội dung quyết định mức nhạy cảm |
-| PKCS#12 (`.p12`, `.pfx`) | Có thể đóng gói certificate chain và private key, thường được bảo vệ bằng password | Coi như secret nếu có private key; bảo vệ password và backup |
-| JKS | Java KeyStore; có thể chứa private key entry và trusted certificate entry | Phân biệt key entry với trusted certificate; quản lý password và access |
-| PKCS#11 object | Key/certificate object được truy cập qua token/HSM interface | Quyền và thuộc tính object do token/HSM quản lý; private key có thể non-extractable |
+| PEM | Base64 text with markers; can contain certificate, public key, or private key | Check markers; protect the file if a private key is present |
+| DER | ASN.1 binary encoding of a certificate or key structure | Not a secret format by itself; contents determine sensitivity |
+| PKCS#12 (`.p12`, `.pfx`) | Can bundle certificate chain and private key, typically password-protected | Treat as secret if containing a private key; protect password and backups |
+| JKS | Java KeyStore; can contain private key entries and trusted certificate entries | Distinguish key entries from trusted certificates; manage passwords and access |
+| PKCS#11 object | Key/certificate object accessed via token/HSM interface | Object permissions and attributes are managed by token/HSM; private key can be non-extractable |
 
-Public certificate thường có thể phân phối công khai. Tuy vậy, tính toàn vẹn và nguồn gốc của nó rất quan trọng: certificate giả hoặc bị thay thế có thể chuyển hướng trust. Keystore có private key phải được bảo vệ như tài sản bí mật; không commit `.p12`, `.pfx`, keystore password hoặc private key vào source control.
+Public certificates can usually be distributed publicly. However, their integrity and provenance are crucial: a forged or substituted certificate can redirect trust. Keystores holding private keys must be protected as secret assets; do not commit `.p12`, `.pfx`, keystore passwords, or private keys into source control.
 
-## 9. Certificate pinning và trust store
+## 9. Certificate Pinning and Trust Stores
 
-Trust store chứa trust anchor được ứng dụng chấp nhận. Trên hệ điều hành và trình duyệt phổ biến, trust store được cập nhật qua cơ chế phân phối phần mềm hoặc quản trị thiết bị. Trong PKI nội bộ, tổ chức có thể phân phối private root CA qua MDM, configuration management hoặc image đã kiểm soát. Thay đổi trust store là thay đổi trust boundary; phải có phê duyệt, kiểm soát tính toàn vẹn và kế hoạch thu hồi root không còn tin cậy.
+A trust store holds the trust anchors accepted by an application. On common operating systems and browsers, trust stores are updated through software distribution or device management mechanisms. In internal PKIs, organizations can distribute private root CAs via MDM, configuration management, or controlled images. Modifying a trust store alters a trust boundary; it requires approval, integrity controls, and a plan to revoke untrusted roots.
 
-Certificate/public key pinning là chính sách yêu cầu certificate hoặc public key của peer khớp một giá trị đã cấu hình. Pinning có thể giảm rủi ro CA issuance sai hoặc trust store bị lạm dụng, nhưng tạo rủi ro availability nếu certificate hoặc key được rotation mà ứng dụng chưa cập nhật pin. Nếu dùng pinning, cần có backup pins, quy trình cập nhật, thời gian overlap và phương án phục hồi. Không triển khai pinning mà không có kế hoạch thay thế khóa và phân phối cấu hình.
+Certificate/public key pinning is a policy requiring a peer's certificate or public key to match a configured value. Pinning can reduce the risk of CA mis-issuance or trust store abuse, but introduces availability risk if certificates or keys rotate before the application updates its pins. If pinning is used, backup pins, update procedures, overlap windows, and recovery plans are mandatory. Do not deploy pinning without a key replacement and configuration distribution plan.
 
-Với dịch vụ công khai, Certificate Transparency (CT) giúp phát hiện certificate được cấp cho tên miền trong các log công khai có thể kiểm tra. CT hỗ trợ giám sát issuance bất thường; nó không thay thế path validation, hostname validation hay revocation. CT cũng không áp dụng theo cùng cách cho mọi private PKI hoặc mọi loại certificate.
+For public services, Certificate Transparency (CT) helps detect certificates issued for domains in publicly auditable logs. CT aids in monitoring anomalous issuance; it does not replace path validation, hostname validation, or revocation. Nor does CT apply in the same way to all private PKIs or all certificate types.
 
-## 10. Công cụ kiểm tra certificate
+## 10. Tools for Inspecting Certificates
 
-OpenSSL có thể giúp đọc thông tin certificate, CSR và kiểm tra chain. Các lệnh dưới đây là ví dụ; option có thể khác giữa phiên bản OpenSSL và môi trường. Chạy trên bản certificate/CSR công khai đã được phép kiểm tra, không in private key hoặc password ra terminal/log.
+OpenSSL can help read certificate details, CSRs, and verify chains. The commands below are examples; options may vary across OpenSSL versions and environments. Run them on public certificates/CSRs authorized for inspection, and do not print private keys or passwords to terminals or logs.
 
-Đọc nội dung certificate:
+Read certificate contents:
 
 ```bash
 openssl x509 -in server.crt -noout -text
 ```
 
-Đọc CSR và kiểm tra public key/extension được đề nghị:
+Read a CSR and check the proposed public key/extensions:
 
 ```bash
 openssl req -in server.csr -noout -text -verify
 ```
 
-Kiểm tra certificate chain với root CA và intermediate được cung cấp riêng:
+Verify a certificate chain against a root CA and separately supplied intermediate:
 
 ```bash
 openssl verify \
@@ -279,13 +279,13 @@ openssl verify \
   server.crt
 ```
 
-Kết quả `OK` từ lệnh verify chỉ có ý nghĩa trong phạm vi trust anchor, intermediate, thời gian và các tùy chọn được lệnh sử dụng. Ứng dụng thực tế còn có thể cần kiểm tra revocation, EKU, policy OID, trust store riêng hoặc cấu hình thuật toán. Không coi một lệnh verify đơn lẻ là kiểm thử đầy đủ mọi hành vi của production client.
+An `OK` result from verify is meaningful only within the scope of the trust anchor, intermediates, clock, and options supplied to the command. Real applications may also need to check revocation, EKU, policy OIDs, custom trust stores, or algorithm configurations. Do not treat a single verify command as full testing of all production client behaviors.
 
-Khi kiểm tra fingerprint, phải xác định fingerprint đang tính trên toàn certificate hay SPKI public key. Hai giá trị có mục đích khác nhau: certificate fingerprint thay đổi khi certificate được cấp lại, còn SPKI fingerprint có thể giữ nguyên nếu public key không đổi.
+When checking fingerprints, clarify whether the fingerprint is computed over the entire certificate or the SPKI public key. The two values serve different purposes: the certificate fingerprint changes when the certificate is reissued, whereas the SPKI fingerprint can remain unchanged if the public key stays the same.
 
-## 11. Ví dụ metadata inventory
+## 11. Inventory Metadata Example
 
-Inventory nên liên kết certificate với key version, CA, deployment, owner và các mốc vòng đời. Không lưu private key trong bản ghi metadata.
+An inventory should link certificates to key versions, CAs, deployments, owners, and lifecycle milestones. Do not store private keys in metadata records.
 
 ```yaml
 certificate:
@@ -323,50 +323,50 @@ certificate:
     ocsp_responder: "https://ocsp.example.com"
 ```
 
-Đây là dữ liệu minh họa. `private_key_reference` là tham chiếu đến key object, không phải key material. Trong hệ thống thực, hạn chế lộ thông tin nội bộ trong inventory nếu người đọc không cần biết; bảo vệ endpoint, resource ID và policy metadata theo phân loại của tổ chức.
+This is illustrative data. `private_key_reference` is a reference to a key object, not key material. In real systems, limit exposure of internal details in the inventory if readers do not need to know; protect endpoints, resource IDs, and policy metadata according to organizational classification.
 
-## 12. Những lỗi thường gặp khi sử dụng certificate
+## 12. Common Mistakes When Using Certificates
 
-- **Chỉ kiểm tra chữ ký CA:** certificate vẫn có thể sai hostname, hết hạn, sai EKU hoặc đã bị thu hồi.
-- **Tin certificate tự ký mặc định:** self-signed không đồng nghĩa trusted; trust phải đến từ cấu hình trust anchor độc lập.
-- **Chỉ kiểm tra CN:** xác minh TLS hostname theo SAN và quy tắc của client hiện đại.
-- **Nhầm CSR với certificate:** CSR chưa được CA cấp và chưa chứng minh danh tính được CA xác minh.
-- **Không kiểm tra KU/EKU:** certificate có thể bị dùng sai mục đích, ví dụ dùng certificate client cho server authentication.
-- **Không gửi intermediate:** một số client không thể xây dựng chain và sẽ từ chối kết nối.
-- **Tin `OCSP good` là mọi thứ hợp lệ:** vẫn phải xác minh path, tên, thời hạn, policy và freshness của response.
-- **Soft-fail không có đánh giá rủi ro:** lỗi truy vấn revocation có thể khiến certificate đã thu hồi vẫn được chấp nhận.
-- **Gia hạn nhưng không rotation key khi bị compromise:** cấp certificate mới trên cùng private key bị lộ không loại bỏ rủi ro.
-- **Xóa private key nhưng quên backup:** bản backup hoặc export cũ có thể vẫn cho phép sử dụng key pair.
-- **Không giám sát expiry:** certificate hết hạn có thể làm gián đoạn TLS, API, mTLS, ký code hoặc xác thực thiết bị.
-- **Cài trust root không kiểm soát:** thêm root CA mới làm thay đổi trust boundary và có thể cho phép CA đó cấp danh tính giả trong phạm vi được tin.
-- **Pinning không có kế hoạch rotation:** thay key/certificate hợp lệ có thể khiến client cũ không kết nối được.
-- **Đưa private key vào PEM/PFX rồi coi file là public:** định dạng không quyết định bí mật; phải kiểm tra chính xác các entry bên trong.
+- **Checking only the CA signature:** the certificate can still have the wrong hostname, be expired, have the wrong EKU, or be revoked.
+- **Trusting self-signed certificates by default:** self-signed does not mean trusted; trust must come from an independent trust anchor configuration.
+- **Checking only the CN:** verify TLS hostnames via SAN and modern client rules.
+- **Confusing a CSR with a certificate:** a CSR has not been issued by a CA and does not prove the CA verified the identity.
+- **Not checking KU/EKU:** a certificate could be misused, e.g., using a client certificate for server authentication.
+- **Not sending intermediates:** some clients cannot build the chain and will reject the connection.
+- **Treating `OCSP good` as everything being valid:** you must still validate path, name, validity, policy, and response freshness.
+- **Soft-fail without risk assessment:** revocation query failures could allow revoked certificates to be accepted.
+- **Renewing without rotating keys on compromise:** issuing a new certificate on the same exposed private key does not eliminate the risk.
+- **Deleting a private key while forgetting backups:** old backups or exports may still allow using the key pair.
+- **Not monitoring expiry:** expired certificates can disrupt TLS, APIs, mTLS, code signing, or device authentication.
+- **Installing root trusts without control:** adding a new root CA alters the trust boundary and can allow that CA to issue forged identities within the trusted scope.
+- **Pinning without a rotation plan:** legitimate key/certificate changes can lock out old clients.
+- **Putting a private key into PEM/PFX and treating the file as public:** file format does not dictate secrecy; you must inspect the exact entries inside.
 
-## 13. Tình huống thực tế: thay certificate TLS khi private key bị compromise
+## 13. Practical Scenario: Replacing a TLS Certificate After Private Key Compromise
 
-Một dịch vụ API dùng certificate `api.example.com` do intermediate CA của tổ chức cấp. Private key của leaf certificate được lưu trong HSM và workload tham chiếu qua key handle. Hệ thống giám sát phát hiện credential của một tài khoản quản trị có thể đã bị lộ, và điều tra cho thấy attacker có khả năng đã truy cập quyền sử dụng private key.
+An API service uses the certificate `api.example.com` issued by the organization's intermediate CA. The leaf certificate's private key is stored in an HSM and the workload references it via a key handle. Monitoring detects that an administrative account's credentials may have been exposed, and investigation indicates the attacker likely gained permission to use the private key.
 
-Nhóm ứng phó sự cố không chỉ gia hạn certificate. Họ xác định chính xác key version và certificate serial, chặn quyền ký/handshake bằng key handle cũ, tạo key pair mới trong HSM, tạo CSR mới và xác minh quyền kiểm soát domain. CA cấp certificate mới cho public key mới; nhóm triển khai chain mới lên các endpoint và kiểm tra hostname, thời hạn, EKU, path và handshake. Certificate cũ được thu hồi theo quy trình CA, trạng thái CRL/OCSP được kiểm tra và các client được theo dõi để xác nhận không còn sử dụng phiên bản cũ.
+The incident response team does not merely renew the certificate. They identify the exact key version and certificate serial, block signing/handshake permissions for the old key handle, generate a new key pair in the HSM, create a new CSR, and verify domain control. The CA issues a new certificate for the new public key; the team deploys the new chain to the endpoints and verifies hostname, validity, EKU, path, and handshake. The old certificate is revoked via the CA workflow, CRL/OCSP status is verified, and clients are monitored to confirm they no longer use the old version.
 
-Inventory liên kết certificate cũ với private key version cũ, certificate mới với key version mới, event incident, provider audit và thời điểm cutover. Backup, replica và export của private key cũ được rà soát; bản sao không được dùng lại. Nếu cần bảo toàn key cũ cho điều tra, phải cách ly theo quyết định incident response và giới hạn quyền truy cập. Sau khi hoàn tất, nhóm giữ public certificate và audit metadata theo chính sách, còn private key cũ đi theo quy trình destruction riêng.
+The inventory links the old certificate to the old private key version, the new certificate to the new key version, the incident event, provider audit logs, and cutover timestamp. Backups, replicas, and exports of the old private key are reviewed; copies must not be reused. If the old key must be preserved for investigation, it must be quarantined per incident response decisions with restricted access. Upon completion, the team retains the public certificate and audit metadata per policy, while the old private key follows a separate destruction workflow.
 
-## 14. Checklist vận hành certificate
+## 14. Certificate Operations Checklist
 
-- [ ] Certificate được đối chiếu với đúng `key_id`, version và public key fingerprint.
-- [ ] CSR được tạo từ key pair đúng và chữ ký CSR hợp lệ.
-- [ ] CA đã xác minh domain/identity và quyền cấp phát theo policy.
-- [ ] Subject và SAN đúng với hostname, IP hoặc identity cần xác thực.
-- [ ] Issuer, serial, validity, signature algorithm và public key parameters được kiểm tra.
-- [ ] Basic Constraints, KU, EKU, Name Constraints và policy extensions phù hợp.
-- [ ] Path xây dựng tới trust anchor đã được cấu hình và bảo vệ.
-- [ ] Intermediate chain được triển khai đầy đủ; root trust không dựa vào certificate gửi từ peer.
-- [ ] Revocation status được kiểm tra theo CRL/OCSP policy; freshness và lỗi truy vấn được xử lý rõ.
-- [ ] TLS client thực hiện hostname verification và handshake proof-of-possession.
-- [ ] Private key được bảo vệ trong KMS/HSM hoặc kho phù hợp; quyền sử dụng được giới hạn.
-- [ ] Certificate expiry, renewal, revocation và CA changes có giám sát/cảnh báo.
-- [ ] Renewal và key rotation được phân biệt; key compromise dẫn tới key pair mới.
-- [ ] Trust store, pinning và CT monitoring (nếu áp dụng) có quy trình thay đổi.
-- [ ] Certificate inventory không chứa private key, password, token hoặc recovery share.
-- [ ] Certificate cũ, private key cũ, backup và audit evidence được xử lý theo lifecycle policy.
+- [ ] Certificates are matched against the correct `key_id`, version, and public key fingerprint.
+- [ ] CSRs are created from the right key pair and CSR signatures are valid.
+- [ ] The CA has verified domain/identity and issuance authorization per policy.
+- [ ] Subject and SAN match the hostname, IP, or identity requiring authentication.
+- [ ] Issuer, serial, validity, signature algorithm, and public key parameters are verified.
+- [ ] Basic Constraints, KU, EKU, Name Constraints, and policy extensions are appropriate.
+- [ ] Path builds to a configured and protected trust anchor.
+- [ ] Intermediate chain is fully deployed; root trust does not rely on certificates sent by peers.
+- [ ] Revocation status is checked per CRL/OCSP policy; freshness and query errors are handled explicitly.
+- [ ] TLS clients perform hostname verification and handshake proof-of-possession.
+- [ ] Private keys are protected in KMS/HSM or an appropriate store; usage permissions are restricted.
+- [ ] Certificate expiry, renewal, revocation, and CA changes have monitoring/alerting.
+- [ ] Renewal and key rotation are distinguished; key compromise leads to a new key pair.
+- [ ] Trust stores, pinning, and CT monitoring (if applicable) have change procedures.
+- [ ] Certificate inventory does not contain private keys, passwords, tokens, or recovery shares.
+- [ ] Old certificates, old private keys, backups, and audit evidence are handled according to lifecycle policy.
 
-Public key certificate tạo ra liên kết có thể kiểm tra giữa public key và danh tính, nhưng mức độ tin cậy cuối cùng phụ thuộc vào CA, trust anchor, path validation, policy và cách private key được bảo vệ. Khi certificate inventory gắn với key version và lifecycle event, tổ chức có thể cấp phát, triển khai, gia hạn, thu hồi và thay thế certificate mà vẫn giữ được khả năng kiểm toán và kiểm soát khóa xuyên suốt.
+A public key certificate creates a verifiable binding between a public key and an identity, yet ultimate trustworthiness depends on the CA, trust anchors, path validation, policies, and how the private key is protected. When certificate inventory is linked to key versions and lifecycle events, an organization can issue, deploy, renew, revoke, and replace certificates while maintaining end-to-end auditability and key control.

@@ -1,12 +1,12 @@
 # Unique identifier
 
-## 1. Định danh duy nhất giải quyết vấn đề gì trong IAM?
+## 1. What problem does a unique identifier solve in IAM?
 
-**Unique identifier** là giá trị giúp hệ thống phân biệt một đối tượng với các đối tượng khác trong **một phạm vi định danh đã được xác định**.
+A **unique identifier** is a value enabling a system to distinguish one object from other objects within **a defined identification scope**.
 
-Trong directory và identity store, đối tượng đó có thể là tài khoản người dùng, nhóm, membership, liên kết danh tính ngoài hoặc credential. Không phải mọi chuỗi trông giống ID đều mang cùng ý nghĩa.
+In directories and identity stores, that object can be a user account, group, membership, external identity link, or credential. Not every string that looks like an ID carries the same meaning.
 
-Ví dụ:
+For example:
 
 ~~~text
 userId = U-81
@@ -14,184 +14,184 @@ displayName = Nguyễn An
 email = an@example.test
 ~~~
 
-`userId` trả lời “đây là tài khoản nào?”. Tên và email phục vụ những mục đích khác. Nếu email đổi, quyền sở hữu dự án và lịch sử thao tác vẫn cần trỏ đến đúng tài khoản.
+`userId` answers "which account is this?" Name and email serve other purposes. If email changes, project ownership and operation history must still point to the right account.
 
-Trong IAM, một lỗi liên kết ID có thể làm:
+In IAM, an ID-linking bug can:
 
-- Gắn người đăng nhập vào tài khoản của người khác.
-- Chuyển quyền cũ sang tài khoản mới nhận lại cùng email hoặc username.
-- Trộn người dùng giữa tenant hoặc directory.
-- Làm audit không còn xác định được chủ thể đã thao tác.
-- Khôi phục quyền đã thu hồi khi dữ liệu được nhập lại.
+- Bind a signing-in person to someone else's account.
+- Transfer old permissions to a new account receiving the same email or username.
+- Mix up users across tenants or directories.
+- Make audits unable to identify which principal performed an action.
+- Restore revoked permissions when data is re-imported.
 
-Vì vậy, thiết kế ID không chỉ là chọn kiểu dữ liệu cho khóa chính. Nó còn bao gồm namespace, vòng đời, cách cấp, quyền thay đổi và cách dùng để tra cứu.
+Therefore, ID design is not just picking a primary key data type. It also encompasses namespace, lifecycle, issuance, modification permissions, and lookup usage.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xác định phạm vi duy nhất của một ID và phân biệt ID với tên đăng nhập.
-2. Giải thích tính bất biến và không tái cấp trong vòng đời tài khoản.
-3. Ánh xạ ID giữa directory, IdP và ứng dụng theo đúng namespace.
-4. So sánh ID tuần tự, UUID và ID sinh từ dữ liệu.
-5. Thiết kế ràng buộc lưu trữ, parse và xử lý xung đột.
-6. Nhận diện những trường hợp ID hợp lệ vẫn không chứng minh quyền truy cập.
+1. Determine an ID's uniqueness scope and distinguish IDs from login names.
+2. Explain immutability and non-reassignment in the account lifecycle.
+3. Map IDs across directories, IdPs, and applications within the proper namespace.
+4. Compare sequential IDs, UUIDs, and data-derived IDs.
+5. Design storage constraints, parsing, and conflict handling.
+6. Identify cases where a valid ID still does not prove access permission.
 
-## 2. Những thuộc tính không được đánh đồng
+## 2. Properties that must not be equated
 
-| Thuộc tính | Câu hỏi | Ví dụ |
+| Property | Question | Example |
 | --- | --- | --- |
-| Duy nhất — unique | Hai đối tượng khác nhau có được cấp cùng giá trị trong cùng namespace không? | Hai account không cùng `userId` |
-| Bất biến — immutable | ID có đổi khi cùng đối tượng đổi hồ sơ không? | Đổi email không đổi `userId` |
-| Không tái cấp — non-reassignable | ID của đối tượng cũ có được trao cho đối tượng mới không? | Account mới không nhận lại ID đã đóng |
-| Opaque | Bên dùng có cần diễn giải cấu trúc bên trong không? | Client chỉ lưu và gửi lại ID |
-| Khó đoán | Người ngoài có dễ suy ra ID tiếp theo không? | ID ngẫu nhiên so với sequence |
-| Có thẩm quyền | Giá trị có đến từ bên được phép cấp/xác nhận không? | Server cấp ID theo hợp đồng |
-| Đủ quyền | Chủ thể có được thao tác với đối tượng được định danh không? | Có ID đơn hàng vẫn phải xét quyền |
+| Unique | Can two different objects be issued the same value in the same namespace? | Two accounts do not share `userId` |
+| Immutable | Does the ID change when the same object updates its profile? | Changing email does not change `userId` |
+| Non-reassignable | Can an old object's ID be handed to a new object? | New account does not reuse a closed ID |
+| Opaque | Does the consumer need to interpret internal structure? | Client only stores and sends the ID back |
+| Unpredictable | Can outsiders easily guess the next ID? | Random IDs versus sequences |
+| Authoritative | Does the value come from a party authorized to issue/confirm it? | Server issues ID per contract |
+| Authorized | Is the principal permitted to operate on the identified object? | Having an order ID still requires permission checks |
 
-Một ID tuần tự có thể duy nhất và bất biến nhưng dễ đoán. Một chuỗi ngẫu nhiên có thể khó đoán nhưng vẫn bị cấp trùng nếu bộ sinh lỗi. Một email duy nhất ở thời điểm hiện tại có thể được tái cấp cho người khác trong tương lai.
+A sequential ID can be unique and immutable yet predictable. A random string can be unpredictable yet still issued twice if the generator fails. An email unique today can be reassigned to someone else in the future.
 
-Không nên dùng một từ “unique” để thay cho tất cả các bảo đảm trên.
+One should not use a single word "unique" as a stand-in for all the guarantees above.
 
-Trong bài, hệ thống minh họa chọn `localUserId` do server cấp, ổn định suốt vòng đời tài khoản và không tái cấp cho tài khoản khác. Đây là hợp đồng của ID nội bộ, không phải lời khẳng định về mọi trường do một provider bất kỳ trả về.
+In this lesson, the illustrative system chooses a server-issued `localUserId` that is stable across the account lifecycle and never reassigned to another account. This is an internal ID contract, not an assertion about every field returned by an arbitrary provider.
 
-## 3. Duy nhất trong namespace nào?
+## 3. Unique within which namespace?
 
-### 3.1. Một giá trị riêng lẻ có thể chưa đủ
+### 3.1. A single value alone may be insufficient
 
-Hai directory có thể có:
+Two directories may both have:
 
 ~~~text
 Directory D-A: userId = 1001
 Directory D-B: userId = 1001
 ~~~
 
-Không có lỗi nếu mỗi bên chỉ bảo đảm ID duy nhất trong directory của mình. Khi ứng dụng dùng chung dữ liệu từ cả hai, cần giữ namespace:
+There is no bug if each party only guarantees ID uniqueness within its own directory. When an application consumes data from both, the namespace must be preserved:
 
 ~~~text
 (D-A, 1001)
 (D-B, 1001)
 ~~~
 
-Tương tự, mã thành viên `42` có thể tồn tại trong nhiều tenant. Tùy hợp đồng, khóa có thể là:
+Similarly, member code `42` can exist across multiple tenants. Depending on the contract, the key may be:
 
 ~~~text
 (tenantId, localMemberId)
 ~~~
 
-Nếu ID nội bộ đã duy nhất toàn ứng dụng thì không nhất thiết cần tenant trong khóa để phân biệt tài khoản. Nhưng tenant vẫn có thể là điều kiện bắt buộc trong policy truy cập.
+If internal IDs are already application-wide unique, the tenant does not necessarily need to be in the key to distinguish accounts. Yet tenant can still be a mandatory condition in access policies.
 
-### 3.2. Phạm vi theo loại đối tượng
+### 3.2. Scope by object type
 
-`userId = X` và `groupId = X` không nhất thiết là va chạm nếu hai loại dùng namespace khác nhau. Tuy nhiên, một cache chỉ dùng khóa `X` có thể nhầm hai đối tượng.
+`userId = X` and `groupId = X` are not necessarily a collision if the two types use different namespaces. However, a cache using only key `X` can confuse the two objects.
 
-Có thể biểu diễn khóa tham chiếu theo:
+Reference keys can be represented by:
 
 ~~~text
 resourceType + namespace + resourceId
 ~~~
 
-Hoặc dùng kiểu dữ liệu riêng trong code, chẳng hạn `UserId` và `GroupId`.
+Or use separate data types in code, such as `UserId` and `GroupId`.
 
-Một prefix như `usr_` hoặc `grp_` hỗ trợ nhận diện định dạng. Nó không tự chứng minh người gọi được phép truy cập loại tài nguyên đó.
+A prefix like `usr_` or `grp_` aids format recognition. It does not by itself prove the caller is allowed to access that resource type.
 
-### 3.3. Phạm vi môi trường và nguồn cấp
+### 3.3. Environment and issuing-source scope
 
-ID từ môi trường thử nghiệm không tự được chấp nhận trong production. Hai hệ thống sao chép dữ liệu có thể mang cùng ID nhưng thuộc miền tin cậy khác nhau.
+An ID from a staging environment is not automatically accepted in production. Two systems replicating data may carry identical IDs while belonging to different trust domains.
 
-Khi nhận ID từ bên ngoài, cần biết:
-
-~~~text
-Bên cấp là ai?
-Phạm vi duy nhất của bên đó là gì?
-ID thuộc loại đối tượng nào?
-ID được dùng trong môi trường nào?
-Hợp đồng so sánh và vòng đời là gì?
-~~~
-
-Một chuỗi UUID đúng cú pháp không trả lời được những câu hỏi này.
-
-## 4. Định danh ổn định khác với alias có thể thay đổi
-
-### 4.1. Email và username
-
-Email có thể đổi khi người dùng đổi tên, chuyển miền hoặc chuyển tổ chức. Username có thể được đổi theo quy trình sản phẩm hoặc được cấp lại sau khi tài khoản cũ đóng.
-
-Một luồng nguy hiểm:
+When receiving an ID from outside, one must know:
 
 ~~~text
-1. Alice có email an@example.test và sở hữu tài nguyên R.
-2. Alice rời tổ chức; account cũ bị đóng.
-3. Bob được cấp lại an@example.test.
-4. Ứng dụng tìm owner của R chỉ bằng email.
-5. Bob bị nhận nhầm thành chủ thể cũ.
+Who is the issuer?
+What is that issuer's uniqueness scope?
+Which object type does the ID belong to?
+In which environment is the ID used?
+What are the comparison and lifecycle contracts?
 ~~~
 
-Nếu R tham chiếu `localUserId` ổn định của Alice, việc email được tái cấp không tự chuyển R cho Bob.
+A syntactically valid UUID string does not answer these questions.
 
-Có thể vẫn dùng email để liên hệ hoặc làm một cách đăng nhập theo chính sách. Điều cần tránh là mặc định nó cũng là khóa liên kết bất biến.
+## 4. Stable identifiers differ from mutable aliases
 
-### 4.2. Mã nhân viên và tên tổ chức
+### 4.1. Email and username
 
-Employee number có thể có ý nghĩa trong một hệ thống nhân sự cụ thể. Khi tích hợp nhiều nguồn, có thể cần:
+Email can change when a user changes names, switches domains, or changes organizations. Username can be changed per product workflow or reassigned after an old account closes.
+
+A dangerous flow:
+
+~~~text
+1. Alice has email an@example.test and owns resource R.
+2. Alice leaves the organization; old account is closed.
+3. Bob is reassigned an@example.test.
+4. Application finds R's owner by email only.
+5. Bob is mistakenly identified as the old principal.
+~~~
+
+If R references Alice's stable `localUserId`, reassigning the email does not automatically transfer R to Bob.
+
+Email can still be used for contact or as a login method per policy. What must be avoided is assuming it is also an immutable link key.
+
+### 4.2. Employee numbers and organization names
+
+An employee number may have meaning within a specific HR system. When integrating multiple sources, it may require:
 
 ~~~text
 (hrSystemId, employeeNumber)
 ~~~
 
-Ngay cả khi mã không trùng trong một nguồn hiện tại, vẫn phải biết nguồn có tái cấp nó hay không và nó định danh con người, hợp đồng lao động hay hồ sơ nhân sự.
+Even if codes do not collide within a current source, one must still know whether the source reassigns them and whether it identifies a human, an employment contract, or an HR record.
 
-Tên công ty, tên tenant và tên nhóm thường là nhãn hiển thị. Không nên dùng việc đổi nhãn làm cách đổi đối tượng được tham chiếu.
+Company names, tenant names, and group names are typically display labels. Renaming a label should not be used to change the referenced object.
 
-### 4.3. Địa chỉ entry trong directory
+### 4.3. Entry addresses in a directory
 
-Trong LDAP, DN không phải định danh ổn định: một đối tượng có thể đổi tên và một DN có thể được dùng cho đối tượng khác sau đó. RFC 4530 mô tả `entryUUID` do server cấp để phân biệt đối tượng và tìm lại sau rename. [Nguồn: RFC 4530, mục 1](https://www.rfc-editor.org/rfc/rfc4530.html#section-1).
+In LDAP, a DN is not a stable identifier: an object can be renamed and a DN can later be reused for another object. RFC 4530 describes server-issued `entryUUID` to distinguish objects and find them again after a rename. [Source: RFC 4530, Section 1](https://www.rfc-editor.org/rfc/rfc4530.html#section-1).
 
-Cần dùng thuộc tính ổn định mà directory thực sự cung cấp theo hợp đồng, không mặc định mọi sản phẩm có cùng thuộc tính hoặc biểu diễn.
+One must use the stable attribute that the directory actually provides per contract, without assuming every product has the same attribute or representation.
 
-Một thay đổi DN của cùng entry khác với việc xóa entry rồi tạo đối tượng mới có cùng DN. Chỉ so sánh chuỗi đường dẫn sẽ không đủ để phân biệt hai tình huống.
+A DN change of the same entry differs from deleting an entry and creating a new object with the same DN. Comparing path strings alone will not suffice to distinguish the two situations.
 
-## 5. Ánh xạ định danh giữa các hệ thống
+## 5. Mapping identifiers across systems
 
-### 5.1. ID nội bộ và ID bên ngoài có vai trò khác nhau
+### 5.1. Internal IDs and external IDs serve different roles
 
-Ứng dụng có thể quản lý:
+An application may manage:
 
 ~~~text
 localUserId:
-    Do ứng dụng cấp, dùng làm tham chiếu nội bộ.
+    Issued by the application, used for internal references.
 
 externalIdentityKey:
-    Định danh tài khoản ở một provider/nguồn cụ thể.
+    Account identifier at a specific provider/source.
 
 sourceRecordKey:
-    Khóa bản ghi của hệ thống cấp phát hoặc nhân sự.
+    Record key of the provisioning or HR system.
 ~~~
 
-Không cần buộc tất cả có cùng giá trị. Một bảng ánh xạ cho phép ứng dụng giữ ID nội bộ trong khi cách đăng nhập hoặc nguồn tích hợp thay đổi có kiểm soát.
+Not all of them need to share the same value. A mapping table lets the application keep internal IDs stable while login methods or integrated sources change in a controlled way.
 
-Ví dụ:
+For example:
 
 ~~~text
 (provider P-1, subject S-81) -> local user U-81
 (provider P-2, subject Z-27) -> local user U-81
 ~~~
 
-Hai liên kết chỉ hợp lệ nếu được tạo qua quy trình có đủ bằng chứng. Không tự gộp chỉ vì hai provider trả cùng email.
+Two links are valid only if created through a process with sufficient evidence. Do not auto-merge merely because two providers return the same email.
 
-### 5.2. Cặp issuer–subject trong OpenID Connect
+### 5.2. Issuer–subject pair in OpenID Connect
 
-OpenID Connect quy định `sub` được diễn giải trong phạm vi `iss`; cặp này là cơ sở định danh ổn định người dùng theo hợp đồng của issuer. Không thay nó bằng email hoặc tên hiển thị. [Nguồn: OpenID Connect Core, mục 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+OpenID Connect specifies that `sub` is interpreted within the scope of `iss`; this pair is the basis for stably identifying users per the issuer's contract. Do not replace it with email or display name. [Source: OpenID Connect Core, Section 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Ứng dụng có thể dùng `providerId` nội bộ đại diện cho một cấu hình issuer/client tin cậy. Cấu hình phải giữ đúng ngữ nghĩa của subject, kể cả khi provider dùng subject pairwise.
+An application may use an internal `providerId` representing a trusted issuer/client configuration. The configuration must preserve subject semantics, including when the provider uses pairwise subjects.
 
-Không tự đổi issuer đứng sau cùng `providerId` rồi coi các chuỗi subject cũ vẫn chỉ đúng đối tượng. Thay đổi miền tin cậy là một migration liên kết, không chỉ thay URL cấu hình.
+Do not swap the issuer behind the same `providerId` and assume old subject strings still point to the exact same objects. Changing trust domains is a link migration, not just swapping a config URL.
 
-Subject đã lấy từ một token chưa xác minh vẫn là dữ liệu chưa được tin cậy. Tính duy nhất của ID không thay thế kiểm tra giao thức xác thực.
+A subject extracted from an unverified token remains untrusted data. ID uniqueness does not replace authentication protocol verification.
 
-### 5.3. `id` và `externalId` trong SCIM
+### 5.3. `id` and `externalId` in SCIM
 
-SCIM phân biệt `id` do service provider cấp với `externalId` do provisioning client quản lý. `id` phải ổn định và không tái cấp; `externalId` được diễn giải trong phạm vi provisioning domain tương ứng. [Nguồn: RFC 7643, mục 3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
+SCIM distinguishes service-provider-issued `id` from `externalId` managed by the provisioning client. `id` must be stable and non-reassigned; `externalId` is interpreted within the corresponding provisioning domain. [Source: RFC 7643, Section 3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
 
-Ví dụ:
+For example:
 
 ~~~text
 HR source:
@@ -202,123 +202,123 @@ SCIM application:
     externalId = EMP-17
 ~~~
 
-Không mặc định `EMP-17` duy nhất trên mọi connector hoặc mọi hệ thống HR. Cũng không để client tự chỉ định `id` của tài khoản đã tồn tại để chiếm liên kết.
+Do not assume `EMP-17` is unique across every connector or HR system. Also do not let clients specify the `id` of an existing account to take over a link.
 
-### 5.4. Khóa ghép cần biểu diễn không nhập nhằng
+### 5.4. Composite keys need unambiguous representation
 
-Nếu ghép các thành phần bằng một dấu phân cách mà chính thành phần cũng có thể chứa, hai bộ giá trị khác nhau có thể tạo cùng chuỗi.
+If combining components with a separator that the components themselves might contain, two distinct sets of values can produce the same string.
 
 ~~~text
 (namespace = a:b, subject = c)
 (namespace = a,   subject = b:c)
 ~~~
 
-Cả hai đều có thể thành `a:b:c` nếu nối tùy ý.
+Both can become `a:b:c` if concatenated arbitrarily.
 
-Nên dùng tuple trong cơ sở dữ liệu hoặc một định dạng encoding có hợp đồng rõ ràng. Không tự nối chuỗi rồi coi kết quả chắc chắn là khóa duy nhất.
+Use database tuples or an encoding format with a clear contract. Do not concatenate strings yourself and assume the result is definitely a unique key.
 
-## 6. Chọn cách cấp ID
+## 6. Choosing an ID issuance strategy
 
-### 6.1. Các chiến lược thường gặp
+### 6.1. Common strategies
 
-| Chiến lược | Điểm hữu ích | Điều phải kiểm soát |
+| Strategy | Useful aspect | What must be controlled |
 | --- | --- | --- |
-| Sequence/số tăng dần | Dễ cấp qua một kho có điều phối | Namespace, nhiều node, restore và tính dễ đoán |
-| UUID ngẫu nhiên | Hỗ trợ cấp phân tán với xác suất va chạm rất thấp khi triển khai đúng | Nguồn ngẫu nhiên, ràng buộc unique và xử lý lỗi |
-| ID có thành phần thời gian | Có thể hỗ trợ bố trí dữ liệu theo thời gian | Đồng hồ, trạng thái bộ sinh và thông tin thời gian bị lộ |
-| ID xác định từ dữ liệu đầu vào | Cùng đầu vào có thể tạo cùng kết quả theo thuật toán | Namespace, dữ liệu thay đổi, va chạm và lộ liên hệ |
-| ID do nguồn bên ngoài cấp | Giữ liên kết với directory/provider | Phạm vi, tính bất biến và độ tin cậy của nguồn |
+| Sequence / incrementing numbers | Easy to issue through a coordinated store | Namespace, multi-node, restore, and predictability |
+| Random UUID | Supports distributed issuance with very low collision probability when implemented properly | Random source, unique constraints, and error handling |
+| Time-ordered ID | Can assist time-based data layout | Clocks, generator state, and exposed timing info |
+| Deterministic ID from input data | Same input can produce same output per algorithm | Namespace, changing data, collisions, and relationship leakage |
+| External-source-issued ID | Keeps link to directory/provider | Scope, immutability, and source trustworthiness |
 
-Không có chiến lược nào tự giải quyết tất cả các yêu cầu IAM. Chọn cách cấp sau khi đã xác định hợp đồng vòng đời và namespace.
+No single strategy automatically satisfies all IAM requirements. Choose an issuance method after defining lifecycle contracts and namespaces.
 
-### 6.2. UUIDv4 và UUIDv7
+### 6.2. UUIDv4 and UUIDv7
 
-UUID là giá trị 128 bit. RFC 9562 mô tả UUIDv4 dựa trên số ngẫu nhiên/giả ngẫu nhiên và UUIDv7 có thành phần thời gian Unix theo millisecond ở phần đầu. [Nguồn: RFC 9562, mục 5.4 và 5.7](https://www.rfc-editor.org/rfc/rfc9562.html#section-5.4).
+A UUID is a 128-bit value. RFC 9562 describes UUIDv4 based on random/pseudorandom numbers and UUIDv7 having a Unix millisecond timestamp prefix. [Source: RFC 9562, Sections 5.4 and 5.7](https://www.rfc-editor.org/rfc/rfc9562.html#section-5.4).
 
-UUIDv4 phù hợp với ví dụ cấp ID nội bộ ngẫu nhiên của bài. UUIDv7 có thể hữu ích khi cần đặc tính sắp xếp theo thời gian, nhưng không nên coi timestamp bên trong nó là thời điểm nghiệp vụ đã được xác minh hoặc một thứ tự commit toàn cục.
+UUIDv4 fits this lesson's random internal ID issuance example. UUIDv7 can be useful when time-sortability is needed, though its embedded timestamp should not be treated as a verified business time or a global commit order.
 
-Với mọi bộ sinh có trạng thái hoặc phụ thuộc đồng hồ, cần kiểm tra hành vi khi nhiều node chạy đồng thời, đồng hồ lùi, tiến trình khởi động lại hoặc dữ liệu được phục hồi. Không chỉ kiểm tra định dạng đầu ra.
+For any stateful or clock-dependent generator, check behavior when multiple nodes run concurrently, clocks jump backward, processes restart, or data is restored. Do not check output syntax alone.
 
-### 6.3. Không sinh ID tài khoản từ tên/email chỉ vì thuận tiện
+### 6.3. Do not derive account IDs from name/email just for convenience
 
-Những cách sau không thể hiện tốt hợp đồng tài khoản bất biến:
+The following approaches do not well represent an immutable account contract:
 
 ~~~text
 userId = lowercase(email)
 userId = hashCode(displayName)
-userId = timestamp hiện tại
+userId = current timestamp
 ~~~
 
-Email và tên có thể thay đổi. Hash hữu hạn có thể va chạm. Timestamp có thể trùng giữa các request hoặc node.
+Emails and names can change. Finite hashes can collide. Timestamps can collide across requests or nodes.
 
-Băm email thành một chuỗi khó đọc cũng không tự làm nó vô danh hoặc thành khóa bất biến. Nếu miền giá trị dễ đoán, người khác có thể thử các đầu vào; thay email vẫn tạo vấn đề liên kết theo cùng hợp đồng sinh đó.
+Hashing an email into an unreadable string also does not automatically make it anonymous or an immutable key. If the input domain is predictable, others can test candidate inputs; changing email still creates linking issues under that same generation contract.
 
-## 7. Xác suất va chạm và ràng buộc thực thi
+## 7. Collision probability and enforcement constraints
 
-UUIDv4 có 122 bit dành cho thành phần ngẫu nhiên sau khi dành bit version/variant theo định dạng. [Nguồn: RFC 9562, mục 5.4](https://www.rfc-editor.org/rfc/rfc9562.html#section-5.4).
+UUIDv4 has 122 bits dedicated to the random component after reserving version/variant bits per format. [Source: RFC 9562, Section 5.4](https://www.rfc-editor.org/rfc/rfc9562.html#section-5.4).
 
-Nếu giả sử các giá trị được sinh độc lập và phân bố đều trên `N = 2^122` khả năng, với `n` nhỏ so với căn bậc hai của `N`, xấp xỉ birthday cho xác suất có va chạm là:
+Assuming values are generated independently and uniformly over `N = 2^122` possibilities, for `n` small relative to the square root of `N`, the birthday approximation gives collision probability:
 
 ~~~text
 p ≈ n(n - 1) / (2N)
 ~~~
 
-Với `n = 1.000.000.000`:
+With `n = 1,000,000,000`:
 
 ~~~text
-N ≈ 5,3169 × 10^36
-p ≈ 9,4 × 10^-20
+N ≈ 5.3169 × 10^36
+p ≈ 9.4 × 10^-20
 ~~~
 
-Đây là tính toán dưới giả thiết lý tưởng, không phải bảo đảm rằng mọi triển khai thực tế đều có xác suất đó. Seed lỗi, bộ sinh bị sao chép sai, cắt ngắn giá trị, lỗi serialize hoặc import trùng có thể làm hỏng giả thiết.
+This is a calculation under ideal assumptions, not a guarantee that every real deployment achieves that probability. Bad seeds, improperly cloned generator state, value truncation, serialization bugs, or duplicate imports can break those assumptions.
 
-Vì vậy, kho dữ liệu vẫn cần primary key/unique constraint theo namespace đã định nghĩa.
+Therefore, the data store still needs primary key/unique constraints per the defined namespace.
 
-Đặc biệt, nếu insert ID mới bị xung đột, không được tự trả về account đang mang ID đó như thể nó là người dùng vừa tạo. Va chạm kỹ thuật và “đây là cùng tài khoản” là hai kết luận khác nhau.
+In particular, if inserting a new ID hits a conflict, do not automatically return the account holding that ID as if it were the newly created user. Technical collision and "this is the same account" are two different conclusions.
 
-## 8. Biết ID không đồng nghĩa có quyền
+## 8. Knowing an ID does not mean having permission
 
-Một API:
+An API:
 
 ~~~http
 GET /api/users/0f8fad5b-d9cb-469f-a165-70867728950e
 ~~~
 
-vẫn phải kiểm tra người gọi được đọc account nào và được đọc trường nào.
+still must verify which accounts the caller may read and which fields they may read.
 
-OWASP mô tả BOLA là lỗi khi API không kiểm tra quyền trên đối tượng được tham chiếu. ID có thể là số, UUID hoặc chuỗi khác; đổi định dạng ID không thay thế kiểm tra quyền. [Nguồn: OWASP — API1:2023](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
+OWASP describes BOLA as the flaw when an API fails to check permissions on the referenced object. IDs can be numbers, UUIDs, or other strings; changing ID formats does not replace permission checks. [Source: OWASP — API1:2023](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
 
-Một ID khó đoán có thể giảm khả năng dò tuần tự. Nó vẫn có thể xuất hiện trong URL, email, log hoặc dữ liệu được chia sẻ.
+An unpredictable ID may reduce sequential enumeration. It can still appear in URLs, emails, logs, or shared data.
 
-Không dùng `userId` làm password, token khôi phục hoặc secret API chỉ vì giá trị trông ngẫu nhiên. Credential/capability cần hợp đồng riêng về người được cấp, quyền, thời hạn, lưu trữ và thu hồi.
+Do not use `userId` as a password, recovery token, or API secret merely because the value looks random. Credentials/capabilities need separate contracts for recipient, permissions, expiration, storage, and revocation.
 
-Trong hệ thống nhiều tenant:
+In a multi-tenant system:
 
 ~~~text
-ID duy nhất toàn ứng dụng
-    không có nghĩa
-được phép bỏ điều kiện tenant hoặc membership.
+Application-wide unique ID
+    does not mean
+permission to skip tenant or membership conditions.
 ~~~
 
-## 9. Ví dụ Java: kiểu ID nội bộ và khóa danh tính ngoài
+## 9. Java example: internal ID type and external identity key
 
-### 9.1. Hợp đồng của ví dụ
+### 9.1. Contract of the example
 
-Ứng dụng minh họa chọn:
+The illustrative application chooses:
 
 ~~~text
 LocalUserId:
-    Server cấp UUIDv4.
-    API nhận dạng văn bản UUID đủ 36 ký tự.
-    Có thể nhận chữ hex hoa hoặc thường.
-    Khi xuất ra, dùng biểu diễn chuẩn từ UUID.toString().
-    Không trim hoặc tự sửa một chuỗi sai cấu trúc.
-    Không dùng kiểu này để parse mọi ID của provider bên ngoài.
+    Server issues UUIDv4.
+    API accepts full 36-character UUID text format.
+    May accept uppercase or lowercase hex letters.
+    On output, uses canonical representation from UUID.toString().
+    Does not trim or auto-correct malformed strings.
+    Does not use this type to parse arbitrary external provider IDs.
 ~~~
 
-Java 17 cung cấp `UUID.randomUUID()` để tạo UUIDv4 bằng bộ sinh giả ngẫu nhiên mạnh về mật mã. [Nguồn: Java SE 17 — UUID.randomUUID](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/UUID.html#randomUUID()).
+Java 17 provides `UUID.randomUUID()` to generate UUIDv4 using a cryptographically strong pseudorandom generator. [Source: Java SE 17 — UUID.randomUUID](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/UUID.html#randomUUID()).
 
-Đây là lựa chọn cho ID nội bộ của ví dụ. Một hệ thống đã dùng UUIDv7 hoặc định dạng khác cần hợp đồng tương ứng; không áp dụng điều kiện version 4 một cách tùy tiện cho dữ liệu hiện có.
+This is a choice for the example's internal ID. A system already using UUIDv7 or another format needs a matching contract; do not arbitrarily impose the version 4 condition on existing data.
 
 ~~~java
 import java.util.Objects;
@@ -381,44 +381,44 @@ final class Identifiers {
 }
 ~~~
 
-`ExternalIdentityKey` giữ nguyên chuỗi subject. Việc xác minh provider, subject và quyền liên kết phải diễn ra trong luồng riêng; constructor không làm nhiệm vụ xác thực.
+`ExternalIdentityKey` preserves the subject string verbatim. Verification of provider, subject, and linking permissions must take place in a separate flow; the constructor does not perform authentication.
 
-### 9.2. Những điều code có và không bảo đảm
+### 9.2. What the code guarantees and does not guarantee
 
-Code hỗ trợ:
+The code supports:
 
-- Giữ ID nội bộ dưới dạng `UUID` thay vì chuỗi tùy ý trong domain.
-- Tách ID tài khoản với khóa danh tính ngoài.
-- Kiểm tra cấu trúc trước khi parse.
-- Áp dụng đúng version/variant do hợp đồng ví dụ chọn.
-- Chuẩn hóa đầu ra của ID nội bộ theo một cách nhất quán.
+- Keeping internal IDs as `UUID` rather than arbitrary strings in the domain.
+- Separating account IDs from external identity keys.
+- Checking syntax before parsing.
+- Applying the exact version/variant chosen by the example contract.
+- Consistently canonicalizing internal ID output.
 
-Code không chứng minh:
+The code does not prove:
 
 ~~~text
-ID đã được cấp cho một user record.
-User record đó còn hoạt động.
-ID thuộc tenant người gọi được truy cập.
-Người gọi kiểm soát danh tính được tham chiếu.
-Nguồn cấp ID bên ngoài là đáng tin cậy.
-Hai hệ thống đang nói về cùng một con người.
+The ID was issued to a user record.
+That user record is active.
+The ID belongs to a tenant the caller can access.
+The caller controls the referenced identity.
+The external ID issuer is trustworthy.
+Two systems are talking about the same human person.
 ~~~
 
-Những điều đó cần tra cứu và policy tương ứng.
+Those require lookups and corresponding policies.
 
-Nếu cần ngăn truyền nhầm ID giữa các loại, có thể tạo thêm các kiểu `TenantId`, `GroupId` hoặc `CredentialId` theo hợp đồng riêng. Không dùng một kiểu UUID chung rồi chỉ dựa vào tên tham số để chống mọi nhầm lẫn.
+If needing to prevent mixing up IDs across types, additional types such as `TenantId`, `GroupId`, or `CredentialId` can be created with separate contracts. Do not use one generic UUID type and rely solely on parameter names to prevent confusion.
 
-### 9.3. `hashCode()` không phải unique identifier
+### 9.3. `hashCode()` is not a unique identifier
 
-Java `hashCode()` phục vụ các cấu trúc như hash table. Hai giá trị khác nhau có thể có cùng hash code mà vẫn không `equals`.
+Java `hashCode()` serves data structures like hash tables. Two distinct values can share the same hash code while not being `equals`.
 
-Không lưu `userId.hashCode()` thay cho ID, không cắt UUID xuống vài ký tự chỉ để tiết kiệm và không suy ra quyền từ một giá trị hash. Nếu rút ngắn không gian giá trị, hợp đồng và xác suất va chạm đã thay đổi.
+Do not store `userId.hashCode()` instead of an ID, do not truncate a UUID to a few characters just to save space, and do not infer permissions from a hash value. Shortening the value space changes both the contract and collision probability.
 
-## 10. Lưu trữ và ràng buộc duy nhất
+## 10. Storage and unique constraints
 
-### 10.1. Ràng buộc theo đúng khóa logic
+### 10.1. Constraining by the exact logical key
 
-Một schema SQL minh họa:
+An illustrative SQL schema:
 
 ~~~sql
 CREATE TABLE local_users (
@@ -444,113 +444,113 @@ CREATE TABLE projects (
 );
 ~~~
 
-Schema chỉ minh họa định danh và tham chiếu. Các bảng tenant/provider, quyền, lifecycle, audit và ràng buộc nghiệp vụ chưa được liệt kê đầy đủ.
+The schema only illustrates identifiers and references. Tenant/provider tables, permissions, lifecycles, audits, and business constraints are not exhaustively listed.
 
-ID nội bộ được lưu bằng biểu diễn chuẩn thống nhất. Với ID bên ngoài, kiểu dữ liệu và collation cần giữ đúng ngữ nghĩa nguồn. Một unique constraint so sánh không phân biệt hoa/thường có thể không phù hợp với subject cần phân biệt.
+Internal IDs are stored in a unified canonical representation. For external IDs, data types and collations must preserve source semantics. A case-insensitive unique constraint may be inappropriate for case-sensitive subjects.
 
-Không để hệ quản trị tự cắt ngắn ID dài vượt cột rồi coi chuỗi đã cắt là hợp lệ. Giới hạn độ dài, cách báo lỗi và khả năng tương thích nguồn cần được kiểm tra trước khi nhận dữ liệu.
+Do not let the DBMS silently truncate IDs exceeding column width and treat the truncated string as valid. Length limits, error reporting, and source compatibility must be checked before accepting data.
 
-### 10.2. Tham chiếu tài nguyên đến ID, không đến email
+### 10.2. Referencing resources to ID, not email
 
-Khi đổi email:
+When changing email:
 
 ~~~text
-local_users.user_id vẫn giữ nguyên.
-projects.owner_user_id vẫn giữ nguyên.
-Thông tin liên hệ được cập nhật theo use case riêng.
+local_users.user_id stays unchanged.
+projects.owner_user_id stays unchanged.
+Contact info is updated in a separate use case.
 ~~~
 
-Việc sửa nhãn không làm thay đổi chủ thể được cấp quyền.
+Editing a label does not alter the principal granted permissions.
 
-Foreign key hỗ trợ toàn vẹn tham chiếu. Nó không kiểm tra người đang gọi có quyền sửa project, không bảo đảm owner có membership phù hợp và không chứng minh account đang hoạt động.
+Foreign keys support referential integrity. They do not verify whether the caller has permission to edit the project, do not ensure the owner has suitable membership, and do not prove the account is active.
 
-### 10.3. Kiểm tra rồi insert chưa đủ chống trùng
+### 10.3. Check-then-insert is insufficient against duplicates
 
-Hai tiến trình có thể cùng chạy:
+Two processes can run concurrently:
 
 ~~~text
-A: kiểm tra external key chưa tồn tại.
-B: kiểm tra external key chưa tồn tại.
-A: tạo tài khoản.
-B: tạo tài khoản.
+A: checks external key does not exist yet.
+B: checks external key does not exist yet.
+A: creates account.
+B: creates account.
 ~~~
 
-Nếu không có ràng buộc atomic tại kho dữ liệu, cả hai có thể tạo kết quả trái hợp đồng.
+Without an atomic constraint at the data store, both can produce results violating the contract.
 
-Cần để primary key/unique constraint hoặc cơ chế tương đương chốt tính duy nhất. Kiểm tra trước có thể hỗ trợ trải nghiệm, nhưng không thay thế ràng buộc trong tình huống đồng thời.
+Primary key/unique constraints or equivalent mechanisms must finalize uniqueness. Pre-checks can aid UX, yet do not replace constraints under concurrency.
 
-## 11. Cấp phát, retry và xử lý xung đột
+## 11. Provisioning, retries, and conflict handling
 
-### 11.1. Một luồng tạo account có kiểm soát
+### 11.1. A controlled account-creation flow
 
-Với một external key đã được xác minh và đủ điều kiện cấp phát:
+Given a verified external key eligible for provisioning:
 
 ~~~text
-1. Tra liên kết hiện tại theo đúng namespace + subject.
-2. Nếu có, xử lý tài khoản đó theo trạng thái và policy.
-3. Nếu chưa có, sinh LocalUserId mới.
-4. Trong transaction:
-       tạo local user;
-       tạo external identity link;
-       tạo những dữ liệu khởi tạo thuộc cùng đơn vị atomic.
+1. Look up existing link by exact namespace + subject.
+2. If present, handle that account per status and policy.
+3. If absent, generate a new LocalUserId.
+4. Within a transaction:
+       create local user;
+       create external identity link;
+       create initial data belonging to the same atomic unit.
 5. Commit.
-6. Chỉ trả kết quả đã commit.
+6. Return only committed results.
 ~~~
 
-Luồng này vẫn cần chính sách quyết định ai được cấp phát account và thuộc tenant nào. Một subject hợp lệ ở một provider không tự có quyền gia nhập mọi tenant.
+This flow still requires policies deciding who gets provisioned an account and into which tenant. A valid subject at a provider does not automatically gain the right to join every tenant.
 
-### 11.2. Phân loại đúng nguyên nhân xung đột
+### 11.2. Properly classifying conflict causes
 
-| Xung đột | Ý nghĩa có thể có | Hướng xử lý theo hợp đồng |
+| Conflict | Possible meaning | Handling per contract |
 | --- | --- | --- |
-| Trùng `localUserId` vừa sinh | Va chạm hoặc lỗi bộ sinh/import | Rollback; kiểm tra và retry có giới hạn khi phù hợp |
-| Trùng external key | Request khác có thể vừa liên kết cùng danh tính | Rollback phần tạo; đọc lại đúng key và kiểm tra kết quả |
-| Email hoặc login name vi phạm policy riêng | Xung đột alias, không chứng minh cùng account | Xử lý theo quy trình alias/liên kết |
-| Sai khóa ngoại hoặc schema | Lỗi dữ liệu/cấu hình/nghiệp vụ | Báo lỗi phù hợp; không retry như va chạm ngẫu nhiên |
+| Duplicate newly generated `localUserId` | Collision or generator/import bug | Rollback; inspect and bounded retry when appropriate |
+| Duplicate external key | Another request just linked the same identity | Rollback creation; reread exact key and inspect outcome |
+| Email or login name violates separate policy | Alias conflict; does not prove same account | Handle via alias/linking workflow |
+| Foreign key or schema failure | Data/config/business error | Report appropriate error; do not retry like a random collision |
 
-Không bắt mọi lỗi unique rồi trả account tìm được bằng bất kỳ trường nào trùng.
+Do not catch every unique violation and return an account found via whichever field collided.
 
-Đặc biệt:
-
-~~~text
-Trùng ID ngẫu nhiên
-    không được tự diễn giải thành
-được quyền dùng account đang giữ ID đó.
-~~~
-
-Nếu retry ID sinh mới, cần giới hạn lượt và theo dõi lỗi. Va chạm lặp lại có thể là dấu hiệu lỗi triển khai, không phải một tình huống nên lặp vô hạn.
-
-### 11.3. Idempotency không đồng nghĩa cùng một con người
-
-Một request cấp phát được gửi lại nên không tạo thêm tài khoản ngoài hợp đồng. Có thể dùng source record key hoặc idempotency key phù hợp.
-
-Nhưng:
+Specifically:
 
 ~~~text
-Cùng email -> cùng con người
-Cùng con người -> cùng tài khoản
-Cùng tài khoản -> có mọi quyền của các lần cấp phát
+Random ID collision
+    must not be interpreted as
+permission to use the account holding that ID.
 ~~~
 
-đều không phải những phép suy diễn tự động hợp lệ.
+If retrying newly generated IDs, cap attempts and monitor errors. Repeated collisions can indicate a deployment bug, not a condition to loop over indefinitely.
 
-Idempotency key cũng cần phạm vi thao tác, bên gọi và dữ liệu yêu cầu tương ứng. Không để một key từ tenant hoặc actor khác làm trả nhầm kết quả ngoài quyền.
+### 11.3. Idempotency does not mean the same human person
 
-## 12. Parse, serialize và so sánh qua API
+A resent provisioning request should not create extra accounts outside the contract. A source record key or appropriate idempotency key can be used.
 
-### 12.1. Một ID phải giữ nguyên ý nghĩa qua mọi tầng
+However:
 
-Đường đi có thể là:
+~~~text
+Same email -> same person
+Same person -> same account
+Same account -> gets all permissions from every provisioning run
+~~~
+
+are none of them valid automatic deductions.
+
+Idempotency keys also need corresponding operation scope, caller, and request data. Do not let a key from another tenant or actor cause returning wrong out-of-scope results.
+
+## 12. Parsing, serialization, and comparison across APIs
+
+### 12.1. An ID must keep its meaning across all layers
+
+The path may be:
 
 ~~~text
 Database -> Java -> JSON -> JavaScript -> URL -> Java -> Database
 ~~~
 
-Nếu một tầng đổi kiểu, cắt ngắn hoặc normalize ngoài hợp đồng, cùng một ID có thể bị biến thành giá trị khác.
+If a layer changes types, truncates, or normalizes outside contract, the same ID can turn into a different value.
 
-Với ID số nguyên lớn, JSON number có thể hợp lệ về cú pháp nhưng một consumer không giữ chính xác giá trị. RFC 8259 nêu khoảng số nguyên có khả năng tương tác chính xác phổ biến là từ `-(2^53)+1` đến `(2^53)-1`. [Nguồn: RFC 8259, mục 6](https://www.rfc-editor.org/rfc/rfc8259.html#section-6).
+For large integer IDs, a JSON number can be syntactically valid while a consumer fails to preserve the exact value. RFC 8259 notes the commonly interoperable exact integer range is `-(2^53)+1` to `(2^53)-1`. [Source: RFC 8259, Section 6](https://www.rfc-editor.org/rfc/rfc8259.html#section-6).
 
-Một lựa chọn cho ID lớn là trao đổi dưới dạng chuỗi theo hợp đồng API:
+An option for large IDs is exchanging them as strings per API contract:
 
 ~~~json
 {
@@ -558,236 +558,236 @@ Một lựa chọn cho ID lớn là trao đổi dưới dạng chuỗi theo hợ
 }
 ~~~
 
-Không chuyển chuỗi đó sang kiểu số trung gian nếu việc chuyển có thể mất chính xác.
+Do not convert that string into an intermediate numeric type if conversion could lose precision.
 
-### 12.2. Canonicalization phải theo loại ID
+### 12.2. Canonicalization must match ID type
 
-Trong ví dụ LocalUserId, hai biểu diễn hex hoa/thường được parse thành cùng giá trị UUID rồi xuất bằng một dạng chuẩn.
+In the `LocalUserId` example, uppercase/lowercase hex representations parse to the same UUID value and serialize to one canonical form.
 
-Với opaque subject, không được tự áp dụng cùng quy tắc. Những thao tác như:
+For opaque subjects, the same rule must not be applied automatically. Operations such as:
 
 ~~~text
 trim
 lowercase
-bỏ dấu
+strip accents
 Unicode normalization
-bỏ số 0 đầu
-bỏ dấu phân cách
+strip leading zeros
+strip delimiters
 ~~~
 
-có thể làm hai ID khác nhau trở thành một hoặc làm ID không còn khớp nguồn.
+can collapse two distinct IDs into one or make the ID stop matching the source.
 
-Tên đăng nhập hướng đến con người có thể có quy tắc chuẩn hóa riêng. Đừng áp dụng quy tắc đó một cách ngầm định cho khóa danh tính máy cấp.
+Human-facing login names may have separate normalization rules. Do not implicitly apply those rules to machine-issued identity keys.
 
-Nếu một giá trị tham gia chữ ký, MAC hoặc một giao thức định dạng cụ thể, cách chuẩn hóa phải tuân theo chính giao thức đó. Không tự thay đổi chuỗi rồi kỳ vọng cơ chế xác minh vẫn giữ nguyên ý nghĩa.
+If a value participates in a signature, MAC, or format-specific protocol, canonicalization must follow that protocol itself. Do not alter the string yourself and expect the verification mechanism to keep the same meaning.
 
-### 12.3. Đừng dùng tính có thứ tự làm bằng chứng nghiệp vụ
+### 12.3. Do not use ordering as business evidence
 
-ID tuần tự hoặc có thành phần thời gian có thể hỗ trợ một số thao tác lưu trữ. Tuy nhiên:
+Sequential or time-ordered IDs can assist certain storage operations. However:
 
 ~~~text
-ID lớn hơn
-    không tự chứng minh
-quyền mới hơn, phiên bản mới hơn hoặc transaction commit sau.
+Larger ID
+    does not automatically prove
+newer permission, newer version, or later committed transaction.
 ~~~
 
-Nếu cần `createdAt`, version, sequence của event stream hoặc thứ tự transaction, hãy có dữ liệu và hợp đồng tương ứng. Không suy ra tất cả từ ID tài khoản.
+If `createdAt`, version, event stream sequence, or transaction order is needed, have corresponding data and contracts. Do not infer all of them from account IDs.
 
-## 13. Không tái cấp ID trong vòng đời tài khoản
+## 13. Non-reassignment of IDs in the account lifecycle
 
-### 13.1. Rename không tạo tài khoản mới
+### 13.1. Renames do not create new accounts
 
-Những thay đổi sau thường không đòi hỏi đổi ID của cùng account:
+The following changes typically do not require changing the ID of the same account:
 
 ~~~text
-Đổi tên hiển thị.
-Đổi email liên hệ.
-Đổi username theo chính sách.
-Chuyển OU trong directory.
-Thêm một phương thức đăng nhập được xác minh.
+Changing display name.
+Changing contact email.
+Changing username per policy.
+Moving OU in directory.
+Adding a verified login method.
 ~~~
 
-Cần cập nhật alias hoặc mapping theo use case, giữ tham chiếu ổn định.
+Aliases or mappings should be updated per use case, keeping references stable.
 
-### 13.2. Delete rồi tạo mới không phải rename
+### 13.2. Delete-then-recreate is not a rename
 
-Nếu account cũ đã kết thúc và account mới được tạo, không cấp lại ID cũ chỉ vì tên hoặc email giống nhau.
+If an old account terminates and a new account is created, do not reassign the old ID merely because name or email matches.
 
-Các hệ thống khác có thể vẫn giữ:
+Other systems may still retain:
 
-- Quyền sở hữu tài nguyên.
-- Grant hoặc group membership.
-- Event lịch sử.
-- Audit.
-- Cache hoặc credential còn tồn tại.
-- Liên kết trong bản sao dữ liệu.
+- Resource ownership.
+- Grants or group memberships.
+- Historical events.
+- Audits.
+- Remaining caches or credentials.
+- Links in data replicas.
 
-Tái cấp ID có thể làm những tham chiếu cũ trỏ sang chủ thể mới.
+Reassigning an ID can point those old references to the new principal.
 
-### 13.3. Tombstone không nhất thiết giữ nguyên toàn bộ hồ sơ
+### 13.3. Tombstones do not necessarily keep the entire profile
 
-Hệ thống có thể giữ thông tin tối thiểu để nhận biết ID đã được cấp và trạng thái kết thúc, theo chính sách dữ liệu của mình.
+The system can retain minimal information to recognize that an ID was issued and its terminated status, according to its data policy.
 
-Mục tiêu là tránh dùng lại ID sai hợp đồng và giữ tính đúng của tham chiếu cần thiết. Không mặc định phải giữ mọi dữ liệu cá nhân vô thời hạn.
+The goal is avoiding improper ID reuse and keeping required references accurate. One does not have to assume all personal data must be kept indefinitely.
 
-Nếu dùng sequence, chỉ dựa vào ID lớn nhất đang còn trong bảng có thể không đủ để biết mọi ID từng được cấp. Bản ghi bị xóa và hệ thống bên ngoài vẫn có thể giữ tham chiếu cũ.
+If using sequences, relying solely on the maximum ID currently in the table may be insufficient to know every ID ever issued. Deleted records and external systems may still hold old references.
 
-### 13.4. Phục hồi backup phải xét miền ID đã phát hành
+### 13.4. Backup restoration must account for issued ID space
 
-Backup cũ có thể không biết những ID đã được cấp sau thời điểm chụp. Phục hồi bộ đếm hoặc trạng thái generator cũng có thể làm xuất hiện giá trị đã dùng.
+An old backup may not know about IDs issued after the snapshot time. Restoring counters or generator state can also re-emit already-used values.
 
-Cần thiết kế việc phục hồi cùng với các hệ thống nhận ID, cơ chế reservation/tombstone và khả năng replay dữ liệu. Không chỉ xác nhận rằng bảng sau restore không có hai hàng trùng.
+Recovery must be designed alongside ID-consuming systems, reservation/tombstone mechanisms, and data replay capabilities. Do not merely verify that the restored table has no two duplicate rows.
 
-Với bộ sinh ngẫu nhiên, vẫn cần kiểm tra quy trình nhân bản trạng thái, import và cấp lại dữ liệu. Không dùng xác suất lý tưởng để bỏ qua toàn bộ quy trình khôi phục.
+Even with random generators, state cloning, imports, and re-issuance workflows must be checked. Do not use ideal probability to skip the entire recovery procedure.
 
-## 14. Migration, liên kết và gộp tài khoản
+## 14. Migration, linking, and merging accounts
 
-### 14.1. Đổi khóa vật lý không bắt buộc đổi định danh công khai
+### 14.1. Changing physical keys does not require changing public identifiers
 
-Một hệ thống có thể đổi kiểu khóa chính trong cơ sở dữ liệu nhưng vẫn giữ public ID hoặc external mapping ổn định qua một lớp ánh xạ.
+A system can change primary key types in the database while keeping public IDs or external mappings stable via a mapping layer.
 
-Cần phân biệt:
+Distinguish:
 
 ~~~text
-Đổi cách lưu ID.
-Đổi ID được công bố.
-Đổi đối tượng mà ID tham chiếu.
+Changing how an ID is stored.
+Changing the published ID.
+Changing the object the ID references.
 ~~~
 
-Ba việc có rủi ro và điều kiện nghiệm thu khác nhau.
+These three tasks carry different risks and acceptance criteria.
 
-### 14.2. Migration cần bảng ánh xạ và kiểm tra toàn vẹn
+### 14.2. Migration needs a mapping table and integrity checks
 
-Một kế hoạch minh họa:
+An illustrative plan:
 
 ~~~text
-1. Xác định namespace và định danh nguồn/đích.
-2. Tạo ánh xạ old key -> new key.
-3. Phát hiện trùng hoặc nhập nhằng trước khi áp dụng.
-4. Chuyển các tham chiếu được cấp quyền migration.
-5. Xác minh foreign key, mapping và trạng thái account.
-6. Xử lý cache, event và consumer theo hợp đồng tương thích.
-7. Giữ đường truy vết hoặc rollback phù hợp trong phạm vi cho phép.
+1. Identify namespaces and source/target identifiers.
+2. Build old key -> new key mappings.
+3. Detect duplicates or ambiguities before applying.
+4. Migrate references authorized for migration.
+5. Verify foreign keys, mappings, and account status.
+6. Handle caches, events, and consumers per compatibility contract.
+7. Retain appropriate audit trails or rollback paths within feasible scope.
 ~~~
 
-Không tự chọn một account làm “đúng” rồi ghi đè account khác khi phát hiện cùng email hoặc khóa bị chuẩn hóa trùng.
+Do not arbitrarily pick one account as "correct" and overwrite another when finding matching emails or colliding normalized keys.
 
-Nếu có ID từ nhiều directory, khóa nguồn trong bảng migration phải bao gồm namespace. `oldId = 1001` riêng lẻ có thể nhập nhằng.
+If IDs come from multiple directories, source keys in the migration table must include namespace. A standalone `oldId = 1001` can be ambiguous.
 
-### 14.3. Gộp account là thay đổi quyền nhạy cảm
+### 14.3. Account merging is a sensitive permission change
 
-Hai account được cho là cùng một người vẫn có thể có các mục đích khác nhau, chẳng hạn account thường và account quản trị.
+Two accounts believed to belong to the same person may still serve different purposes, such as a regular account and an administrative account.
 
-Khi gộp hoặc liên kết, cần xác định:
+When merging or linking, determine:
 
-- Ai có thẩm quyền cho phép?
-- Bằng chứng nào chứng minh quan hệ?
-- Account nào còn là đối tượng hoạt động?
-- Quyền, tài nguyên và phiên cũ được xử lý ra sao?
-- Audit lịch sử được diễn giải thế nào?
-- Có được gộp các grant không, hay phải xét lại từng loại?
+- Who has authority to permit it?
+- What evidence proves the relationship?
+- Which account remains the active object?
+- How are old permissions, resources, and sessions handled?
+- How are historical audits interpreted?
+- May grants be merged, or must each type be re-evaluated?
 
-Không lấy hợp của mọi quyền một cách mặc định. Cũng không sửa audit cũ thành như thể account đích đã thực hiện mọi hành động trước đây.
+Do not take the union of all permissions by default. Also do not rewrite old audits as if the target account performed every past action.
 
-Một alias cho ID cũ có thể hỗ trợ tương thích, nhưng phải có policy rõ ràng. Nó không được vô tình trở thành đường truy cập để account mới kế thừa mọi quyền ngoài ý định migration.
+An alias for an old ID can support compatibility, but must have a clear policy. It must not inadvertently become an access path for the new account to inherit every permission outside migration intent.
 
-## 15. ID, quyền riêng tư và khả năng quan sát
+## 15. IDs, privacy, and observability
 
-### 15.1. ID opaque vẫn có thể liên kết hoạt động
+### 15.1. Opaque IDs can still correlate activity
 
-Một UUID không chứa tên người dùng vẫn có thể giúp liên kết log, request và dữ liệu nếu cùng giá trị được dùng rộng rãi.
+A UUID containing no username can still link logs, requests, and data if the same value is used broadly.
 
-Không nên suy ra “không có tên/email trong ID” nghĩa là mọi việc công khai ID đều không có tác động. Cần xem ID cho phép bên nhận ghép dữ liệu gì.
+One should not infer that "no name/email in the ID" means exposing the ID everywhere has zero impact. Consider what data recipients can correlate using the ID.
 
-Nếu sản phẩm cần giảm liên kết giữa các ứng dụng, có thể cần định danh khác theo miền sử dụng cùng một mapping nội bộ có kiểm soát. Không tự gửi ID nội bộ toàn nền tảng cho mọi bên thứ ba nếu họ chỉ cần một tham chiếu riêng.
+If a product needs to reduce cross-application correlation, different identifiers per usage domain with a controlled internal mapping may be required. Do not send platform-wide internal IDs to every third party if they only need a private reference.
 
-### 15.2. Không nhúng dữ liệu nhạy cảm để dễ đọc
+### 15.2. Do not embed sensitive data for readability
 
-Những dạng như:
+Formats such as:
 
 ~~~text
-ngày-sinh + mã-nhân-viên
-email + tên-công-ty
-mã-tenant + chức-danh-quản-trị
+date-of-birth + employee-code
+email + company-name
+tenant-code + admin-title
 ~~~
 
-có thể làm lộ thông tin hoặc gắn ID vào dữ liệu dễ thay đổi.
+can leak information or tie IDs to mutable data.
 
-Một prefix phục vụ loại tài nguyên có thể hữu ích nếu không chứa dữ liệu không cần công khai. Cần phân biệt nhãn kỹ thuật với thông tin cá nhân hoặc quyền.
+A prefix indicating resource type can be helpful if it contains no data that should stay unexposed. Technical labels must be distinguished from personal information or permissions.
 
-### 15.3. Audit dùng ID ổn định và đúng loại
+### 15.3. Audits use stable, properly typed IDs
 
-Một event có thể ghi:
+An event may record:
 
 ~~~text
 actorUserId
-actorWorkloadId nếu có
+actorWorkloadId if applicable
 targetResourceType
 targetNamespace
 targetResourceId
-tenantId nếu thao tác có phạm vi tenant
+tenantId if operation is tenant-scoped
 action
 outcome
 requestId
 occurredAt
 ~~~
 
-Không ghi `sessionId` vào trường `actorUserId` chỉ vì cả hai trông giống UUID. Một tài khoản có thể có nhiều session và credential; vòng đời của chúng không giống nhau.
+Do not put `sessionId` into `actorUserId` just because both look like UUIDs. An account can have many sessions and credentials; their lifecycles differ.
 
-ID là dữ liệu hỗ trợ truy vết, không phải lý do để log token, password hoặc secret liên quan.
+IDs are traceability data, not a reason to log tokens, passwords, or related secrets.
 
-## 16. Ma trận kiểm thử
+## 16. Test matrix
 
-Theo hợp đồng LocalUserId của ví dụ:
+Per the example's `LocalUserId` contract:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| UUIDv4 đúng cấu trúc và variant | Parse thành LocalUserId |
-| Cùng UUID với hex hoa/thường | Cùng giá trị nội bộ, xuất theo một dạng chuẩn |
-| Chuỗi có khoảng trắng đầu/cuối | Bị từ chối theo profile ví dụ |
-| Chuỗi thiếu ký tự hoặc sai vị trí dấu phân cách | Bị từ chối |
-| UUID version khác với profile v4 nội bộ | Bị từ chối; không áp dụng quy tắc này cho ID nguồn ngoài |
-| ID parse hợp lệ nhưng không có user record | Không coi là account tồn tại |
-| Hai directory trả cùng local source ID | Khóa có namespace vẫn phân biệt |
-| Cùng subject nhưng issuer/provider khác | Không tự ánh xạ cùng account |
-| Hai tuple có thể trùng khi nối bằng dấu hai chấm | Encoding/khóa ghép không được nhập nhằng |
-| Email đổi nhưng account vẫn là cùng đối tượng | LocalUserId và tham chiếu giữ nguyên |
-| Email/DN được cấp cho account mới | Không kế thừa mapping hoặc tài nguyên cũ |
-| Hai request cấp phát đồng thời cùng external key | Ràng buộc unique chốt một mapping theo hợp đồng |
-| Va chạm LocalUserId mới sinh | Không trả account đang mang ID đó như account mới |
-| Retry provisioning sau timeout | Không tạo trùng hoặc chiếm liên kết ngoài quyền |
-| ID số vượt phạm vi chính xác của consumer | Giá trị qua API giữ nguyên theo hợp đồng chuỗi |
-| ID nhóm được truyền vào vị trí ID user | Kiểu/tra cứu/policy phù hợp ngăn nhầm loại |
-| Request có ID hợp lệ nhưng sai tenant/quyền | Bị chặn bởi policy |
-| Restore hoặc migration có khóa cũ trùng | Phát hiện và xử lý trước khi làm sai liên kết |
+| Well-formed UUIDv4 and variant | Parses into `LocalUserId` |
+| Same UUID with upper/lower hex | Same internal value, outputs in one canonical form |
+| String with leading/trailing whitespace | Rejected per example profile |
+| String missing characters or wrong hyphen positions | Rejected |
+| UUID version differing from internal v4 profile | Rejected; do not apply this rule to external source IDs |
+| Syntactically valid ID without a user record | Not treated as an existing account |
+| Two directories return the same local source ID | Namespaced keys still distinguish them |
+| Same subject yet different issuer/provider | Not auto-mapped to the same account |
+| Two tuples colliding when joined by colon | Unambiguous encoding/composite key |
+| Email changes yet account is the same object | `LocalUserId` and references remain intact |
+| Email/DN assigned to a new account | Does not inherit old mappings or resources |
+| Two concurrent provisioning requests with same external key | Unique constraint locks in one mapping per contract |
+| Newly generated `LocalUserId` collision | Does not return the account holding that ID as the new account |
+| Provisioning retry after timeout | Does not create duplicates or hijack out-of-scope links |
+| Numeric ID exceeding consumer precision range | Value over API remains intact per string contract |
+| Group ID passed in place of user ID | Appropriate types/lookups/policies prevent type confusion |
+| Request with valid ID but wrong tenant/permissions | Blocked by policy |
+| Restore or migration with duplicate old keys | Detected and resolved before corrupting links |
 
-Cần kiểm tra cả những thuộc tính khó thấy qua unit test đơn lẻ:
+Properties hard to spot via isolated unit tests must also be checked:
 
-1. Unique constraint có đúng namespace và ngữ nghĩa so sánh không?
-2. Có tầng nào cắt ngắn, lowercase hoặc chuyển kiểu ngoài hợp đồng không?
-3. Cache key có bao gồm loại tài nguyên và namespace cần thiết không?
-4. Luồng xử lý unique violation có phân biệt va chạm ID với idempotency không?
-5. Xóa/tạo mới hoặc nhập lại dữ liệu có tái cấp ID đã phát hành không?
-6. Migration có giữ được owner, membership, identity mapping và audit không?
-7. Endpoint có xét quyền trên đối tượng sau khi parse ID không?
+1. Do unique constraints match exact namespaces and comparison semantics?
+2. Does any layer truncate, lowercase, or cast types outside contract?
+3. Do cache keys include resource type and necessary namespace?
+4. Does unique-violation handling distinguish ID collisions from idempotency?
+5. Do delete/recreate or data imports reassign previously issued IDs?
+6. Does migration preserve owners, memberships, identity mappings, and audits?
+7. Do endpoints check permissions on the object after parsing the ID?
 
-Ma trận là hướng dẫn để xây dựng kiểm thử, không phải báo cáo rằng đoạn Java hoặc schema trong bài đã được chạy trên một hệ thống thật.
+The matrix is a guide for building tests, not a report that the Java snippets or schemas in this lesson were run on a real system.
 
-## 17. Bài tập vận dụng
+## 17. Practice exercise
 
-Một nền tảng dự án đang dùng email làm khóa người dùng. Nó cần tích hợp hai directory, hỗ trợ nhiều tenant và cho phép người dùng đổi email.
+A project platform currently uses email as its user key. It needs to integrate two directories, support multiple tenants, and allow users to change emails.
 
-Hãy thiết kế:
+Design:
 
-- ID nội bộ ổn định của account.
-- Namespace cho mỗi nguồn danh tính.
-- Khóa ánh xạ từ danh tính nguồn sang account.
-- Cách lưu alias email/username mà không dùng chúng thay ID.
-- Foreign key của project owner và group membership.
-- Quy trình tạo mới, retry và xử lý xung đột.
-- Cách phân biệt rename với delete rồi tạo lại.
-- Kế hoạch migration tham chiếu đang lưu bằng email.
-- Kiểm tra quyền khi một request cung cấp ID người dùng khác.
-- Xử lý audit và dữ liệu đã phát hành sau khi account đóng.
+- Stable internal account ID.
+- Namespace for each identity source.
+- Mapping key from source identities to accounts.
+- How to store email/username aliases without using them as IDs.
+- Foreign keys for project owners and group memberships.
+- Creation, retry, and conflict handling workflows.
+- How to distinguish renames from delete-then-recreate.
+- Migration plan for references currently stored by email.
+- Permission checks when a request provides another user's ID.
+- Handling audits and issued data after account closure.
 
-Một thiết kế đủ rõ phải trả lời được: **ID này định danh đối tượng nào, do ai cấp, duy nhất trong phạm vi nào, được giữ ổn định đến khi nào và có được trao lại cho đối tượng khác không?**
+A sufficiently clear design must answer: **which object does this ID identify, who issues it, in which scope is it unique, how long is it kept stable, and can it ever be handed to another object?**

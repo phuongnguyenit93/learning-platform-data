@@ -1,74 +1,74 @@
-# Không công khai realm export có dữ liệu nhạy cảm
+# Never Publish Realm Exports Containing Sensitive Data
 
-Realm export là một bản chụp cấu hình và có thể chứa dữ liệu danh tính, thông tin xác thực hoặc cấu hình kết nối của Keycloak. Một file JSON thuận tiện cho di chuyển môi trường cũng có thể trở thành đường làm lộ bí mật nếu được đưa vào repository công khai, artifact có quyền đọc rộng hoặc bài viết hướng dẫn.
+A realm export is a snapshot of Keycloak configuration and can contain identity data, authentication credentials, or connection configs. A JSON file convenient for migrating environments can also become a secret leak vector if committed to a public repository, placed in broadly readable artifacts, or pasted into tutorials.
 
-Trong chương **Khóa và bí mật**, bài này giải thích cách đánh giá một bản export trước khi chia sẻ, phân biệt các kiểu export và xây dựng quy trình xử lý phù hợp. Phạm vi là nền tảng quản lý danh tính tập trung Keycloak nói chung, từ client, người dùng và realm đến LDAP, SMTP, liên kết nhà cung cấp danh tính và khóa ký; không phụ thuộc vào Java hay Spring.
+In the **Keys and Secrets** chapter, this article explains how to evaluate an export before sharing, distinguish export types, and build appropriate handling workflows. Scope covers the centralized Keycloak identity platform broadly—from clients, users, and realms to LDAP, SMTP, identity provider links, and signing keys—independent of Java or Spring.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao bản export phải được phân loại và bảo vệ ngay từ lúc tạo.
-- Phân biệt export CLI với partial export qua Admin Console.
-- Nhận biết secret, credential người dùng, dữ liệu cá nhân và thông tin kiến trúc trong JSON.
-- Tạo mẫu cấu hình có thể chia sẻ bằng dữ liệu giả và danh sách trường được phép.
-- Tổ chức lưu trữ, kiểm tra và trao đổi bản export có kiểm soát.
-- Xử lý sự cố lộ export theo đúng loại dữ liệu bị lộ.
+- Explain why exports must be classified and protected from the moment of creation.
+- Distinguish CLI exports from partial exports via the Admin Console.
+- Identify secrets, user credentials, personal data, and architectural details in JSON.
+- Build shareable config templates using synthetic data and field allowlists.
+- Organize controlled storage, inspection, and exchange of exports.
+- Respond to export leak incidents according to the specific leaked data types.
 
-Nguyên tắc làm việc là xem bản export thô như dữ liệu nhạy cảm cho đến khi đã xác định nguồn, phạm vi và nội dung của nó. Tên file `realm-export.json`, việc không có trường `password` ở cấp đầu tiên hoặc kết quả quét không phát hiện secret đều chưa đủ để kết luận có thể công khai.
+The working rule is to treat raw exports as sensitive data until source, scope, and contents have been verified. A filename like `realm-export.json`, absence of a top-level `password` field, or a secret scanner finding zero hits is never enough to declare a file safe for publication.
 
-## 2. Một bản export có thể mang theo những gì?
+## 2. What Can an Export Carry?
 
-Tùy phiên bản, phương thức export, tùy chọn xuất người dùng và provider đang cấu hình, dữ liệu có thể khác nhau. Không có một danh sách đường dẫn JSON ngắn áp dụng an toàn cho mọi realm.
+Depending on version, export method, user-export options, and configured providers, exported data varies. No short list of JSON paths applies safely to every realm.
 
-| Nhóm dữ liệu | Ví dụ cần kiểm tra | Tác động khi bị lộ |
+| Data group | Examples to check | Impact if exposed |
 |---|---|---|
-| Secret của client | Client secret của confidential client, cấu hình xác thực client | Có thể bị dùng để xác thực client hoặc gọi các luồng mà client được cấp quyền |
-| Credential kết nối | Mật khẩu SMTP, LDAP bind credential, secret của identity provider | Có thể ảnh hưởng hệ thống bên ngoài Keycloak |
-| Credential người dùng | Dữ liệu credential cục bộ, hash mật khẩu, dữ liệu bí mật của OTP nếu được export | Tạo khả năng tấn công ngoại tuyến hoặc lộ yếu tố xác thực tùy loại credential |
-| Vật liệu khóa và cấu hình provider | Khóa riêng được cấu hình trực tiếp, thông tin mở kho hoặc tham số provider nếu có trong kết quả | Có thể ảnh hưởng khả năng ký hoặc sử dụng khóa |
-| Dữ liệu cá nhân | Username, email, họ tên, số điện thoại, thuộc tính mở rộng, liên kết danh tính | Nhận diện người dùng, liên hệ hoặc suy ra quan hệ tài khoản |
-| Quan hệ phân quyền | Role mapping, group, service account, authorization policy | Tiết lộ tài khoản đặc quyền và cấu trúc phân quyền |
-| Kiến trúc nội bộ | URL LDAP/SMTP, redirect URI, domain nội bộ, issuer liên kết | Hỗ trợ trinh sát hệ thống hoặc tiết lộ tổ chức nội bộ |
-| Dữ liệu do extension thêm | Cấu hình tùy chỉnh và thuộc tính có tên không gợi ý secret | Có thể lọt qua bộ lọc chỉ tìm tên trường phổ biến |
+| Client secrets | Client secrets of confidential clients, client auth configs | Can be used to authenticate clients or invoke flows authorized for the client |
+| Connection credentials | SMTP passwords, LDAP bind credentials, identity provider secrets | Can compromise systems external to Keycloak |
+| User credentials | Local credential data, password hashes, OTP secrets if exported | Enables offline attacks or exposes auth factors depending on credential type |
+| Key material and provider configs | Directly configured private keys, unlock info, or provider parameters if exported | Can affect signing capability or key usage |
+| Personal data | Usernames, emails, full names, phone numbers, custom attributes, federated links | Identifies users, reveals contacts, or leaks account relationships |
+| Authorization relationships | Role mappings, groups, service accounts, authorization policies | Reveals privileged accounts and access-control structure |
+| Internal architecture | LDAP/SMTP URLs, redirect URIs, internal domains, federated issuers | Aids system reconnaissance or leaks internal topology |
+| Extension-added data | Custom configs and attributes whose names do not suggest secrets | Can slip past filters looking only for common field names |
 
-Không khẳng định mọi bản export đều chứa mọi mục trong bảng. Ví dụ, một provider dùng khóa ở hệ thống bên ngoài có thể chỉ xuất cấu hình tham chiếu; private key do bên ngoài giữ không tự xuất hiện chỉ vì realm sử dụng provider đó. Ngược lại, một khóa riêng từng được nhập trực tiếp vào cấu hình cần được kiểm tra đặc biệt khi dữ liệu component được xuất.
+Do not assume every export contains every item in the table. For instance, a provider using keys in an external system may export only reference config; externally held private keys do not automatically appear merely because the realm uses that provider. Conversely, a private key previously imported directly into configuration requires special inspection when component data is exported.
 
-Một public client không có client secret cũng không làm toàn bộ realm trở thành dữ liệu công khai. Realm vẫn có thể có confidential client khác, tài khoản người dùng và các kết nối nhạy cảm.
+Having a public client with no client secret also does not make the entire realm public data. The realm can still contain other confidential clients, user accounts, and sensitive connections.
 
-## 3. Export CLI và partial export có đặc tính khác nhau
+## 3. CLI Exports and Partial Exports Have Different Properties
 
-Keycloak có các đường export phục vụ mục đích khác nhau. CLI hỗ trợ xuất realm và người dùng theo các chiến lược; `--users skip` chỉ bỏ phần người dùng. Partial export qua Admin Console không xuất người dùng và che các giá trị nhạy cảm như mật khẩu hoặc client secret bằng dấu `*`. [Keycloak — Importing and exporting realms](https://www.keycloak.org/server/importExport).
+Keycloak offers export paths serving different purposes. CLI exports support exporting realms and users using various strategies; `--users skip` omits only the user portion. Partial exports via the Admin Console omit users and mask sensitive values like passwords or client secrets with `*`. [Keycloak — Importing and exporting realms](https://www.keycloak.org/server/importExport).
 
-| Phương thức | Điểm cần nhớ khi đánh giá nội dung |
+| Method | Points to remember when assessing contents |
 |---|---|
-| CLI export có người dùng | Cần kiểm tra cả cấu hình realm và những file chứa người dùng/credential |
-| CLI export với `--users skip` | Vẫn có cấu hình realm, client và provider cần đánh giá |
-| Admin Console partial export | Có cơ chế che secret chuẩn; vẫn cần rà soát dữ liệu và cấu hình còn lại |
-| Công cụ tự viết dùng Admin API | Phụ thuộc endpoint, quyền tài khoản và logic ghép dữ liệu của công cụ |
-| File đã qua script biến đổi | Phụ thuộc phạm vi và độ đúng của phép biến đổi; cần xem cả dữ liệu mới được thêm |
+| CLI export with users | Must inspect both realm config and files containing users/credentials |
+| CLI export with `--users skip` | Still contains realm, client, and provider configs needing assessment |
+| Admin Console partial export | Applies standard secret masking; still review remaining data and configs |
+| Custom scripts using Admin API | Depends on endpoints, account permissions, and tool assembly logic |
+| Files processed by transform scripts | Depends on scope and correctness of transforms; inspect newly added data too |
 
-### Bỏ người dùng chưa loại hết bí mật
+### Skipping Users Does Not Remove All Secrets
 
-Một nhóm chỉ cần cấu hình client nên chọn không export người dùng. Đây là cách giảm dữ liệu đầu vào hữu ích, nhưng client secret, identity provider config, SMTP hoặc LDAP vẫn có thể thuộc phần cấu hình realm.
+A team needing only client configuration should choose not to export users. That is a useful input-reduction step, yet client secrets, identity provider configs, SMTP, or LDAP may still remain in realm configuration.
 
-Tương tự, chỉ chọn đúng một realm giúp tránh vô tình xuất thêm realm khác, nhưng không thay thế việc kiểm tra nội dung của realm đã chọn.
+Similarly, exporting only one specific realm avoids accidentally exporting other realms, yet does not replace inspecting the chosen realm's contents.
 
-### Che bằng dấu sao không phải dữ liệu có thể khôi phục
+### Asterisk Masking Is Not Recoverable Data
 
-Một giá trị `**********` trong partial export là dấu hiệu giá trị gốc đã bị che, không phải bản mã có thể giải ngược thành secret. Không nhập một file đã che rồi mặc định mọi tích hợp sẽ có lại credential ban đầu.
+A value of `**********` in a partial export indicates the original value was masked, not encrypted data reversible into a secret. Do not import a masked file assuming every integration regains its original credentials.
 
-Partial export phù hợp để xem hoặc trao đổi một phần cấu hình theo phạm vi chức năng. Nó không cung cấp cùng dữ liệu như export đầy đủ. Khi phục hồi, cần biết secret nào phải được cấp lại từ nguồn có thẩm quyền.
+Partial exports suit viewing or sharing partial config within functional scopes. They do not supply the same data as full exports. During recovery, know which secrets must be re-issued from authoritative sources.
 
-### Export không thay thế toàn bộ kế hoạch sao lưu
+### Exports Do Not Replace a Full Backup Plan
 
-Export realm có giới hạn về tính nhất quán và phạm vi dữ liệu; chẳng hạn không bao gồm persisted sessions hay các nhóm dữ liệu vận hành nhất định. Tài liệu Keycloak khuyến nghị dừng các node trước khi export để tránh thay đổi đồng thời làm dữ liệu không nhất quán. Kế hoạch backup/restore cần được thiết kế riêng cho kiến trúc đang chạy. [Keycloak — Import/export limitations](https://www.keycloak.org/server/importExport).
+Realm exports have consistency and scope limits; for example, they omit persisted sessions and certain operational data groups. Keycloak documentation recommends stopping nodes before exporting to prevent concurrent edits from creating inconsistent data. Backup/restore plans must be designed specifically for the running architecture. [Keycloak — Import/export limitations](https://www.keycloak.org/server/importExport).
 
-## 4. Credential người dùng cần được xem là nhạy cảm
+## 4. User Credentials Must Be Treated as Sensitive
 
-Trong biểu diễn dữ liệu Keycloak, một người dùng có thể có danh sách `credentials`; biểu diễn credential có các trường như `secretData` và `credentialData`. Ý nghĩa phụ thuộc loại credential, không thể đánh giá chỉ từ tên chung `value`. [Keycloak Admin REST API — CredentialRepresentation](https://www.keycloak.org/docs-api/latest/rest-api/index.html#CredentialRepresentation).
+In Keycloak's data representation, a user may carry a `credentials` list; credential representations include fields like `secretData` and `credentialData`. Semantics depend on credential type and cannot be assessed solely from a generic `value` field name. [Keycloak Admin REST API — CredentialRepresentation](https://www.keycloak.org/docs-api/latest/rest-api/index.html#CredentialRepresentation).
 
-Ví dụ sơ đồ sau chỉ minh họa cấu trúc, không chứa credential thật:
+The schematic example below illustrates structure only and holds no real credentials:
 
 ```json
 {
@@ -76,63 +76,63 @@ Ví dụ sơ đồ sau chỉ minh họa cấu trúc, không chứa credential th
   "credentials": [
     {
       "type": "password",
-      "secretData": "<du-lieu-bi-mat-cua-credential>",
-      "credentialData": "<tham-so-cua-loai-credential>"
+      "secretData": "<credential-secret-data>",
+      "credentialData": "<credential-type-parameters>"
     }
   ]
 }
 ```
 
-### Hash mật khẩu không có nghĩa được phép công khai
+### Password Hashes Are Not Safe to Publish
 
-Hash không phải mật khẩu văn bản rõ và thường không được dùng như mật khẩu để đăng nhập. Tuy nhiên, bên có hash cùng tham số liên quan có thể thực hiện các phép đoán mật khẩu ngoại tuyến. Salt và thuật toán có chi phí cao giúp giảm hiệu quả tấn công, không biến hash thành dữ liệu không nhạy cảm. [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+Hashes are not plaintext passwords and normally cannot be submitted as passwords to log in. However, anyone holding hashes and associated parameters can run offline password guessing. Salting and high-cost algorithms reduce attack efficiency without turning hashes into non-sensitive data. [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
 
-Giới hạn thử đăng nhập ở Keycloak không kiểm soát được tốc độ thử của bên đã sao chép dữ liệu để tính toán ngoại tuyến. Vì vậy quyết định xử lý lộ hash phải dựa trên loại dữ liệu, thuật toán, chi phí, thời điểm và phạm vi tài khoản ảnh hưởng.
+Login attempt limits inside Keycloak do not throttle someone who copied data to compute offline. Therefore, responses to exposed hashes must reflect data type, algorithm, cost factor, exposure time, and affected user scope.
 
-### OTP và WebAuthn không có cùng loại bí mật
+### OTP and WebAuthn Do Not Share the Same Secret Type
 
-Với OTP dựa trên shared secret, lộ seed có thể ảnh hưởng khả năng tạo mã. Với WebAuthn, khóa riêng của authenticator không được suy ra là nằm trong realm export chỉ vì có credential WebAuthn trong hệ thống. Cần phân tích đúng loại dữ liệu bị lộ, tránh áp dụng một kết luận cho tất cả credential.
+For shared-secret OTP, leaking the seed can compromise code generation. For WebAuthn, authenticator private keys should not be assumed present in realm exports merely because WebAuthn credentials exist in the system. Analyze the exact exposed data type rather than applying one blanket conclusion to all credentials.
 
-Ngoài credential, việc bỏ tên nhưng giữ nguyên email, định danh liên kết hoặc tập thuộc tính riêng biệt có thể vẫn giúp nhận diện một người. Thay một vài trường bằng mã giả chưa chứng minh bộ dữ liệu đã ẩn danh đủ để công khai.
+Beyond credentials, stripping names while leaving emails, federated IDs, or distinctive attribute sets intact can still identify individuals. Swapping a few fields for pseudonyms does not prove a dataset is anonymized enough for publication.
 
-## 5. Vì sao xử lý bằng tìm và xóa vài trường thường không đủ?
+## 5. Why Find-and-Delete Scripts on a Few Fields Usually Fall Short
 
-Các script đơn giản thường chỉ xóa `users` và `clients[].secret`. Cách đó có thể bỏ sót:
+Simple scripts often delete only `users` and `clients[].secret`. That approach can miss:
 
-- Secret nằm sâu trong `config` của identity provider hoặc component.
-- Giá trị chứa trong một chuỗi JSON lồng bên trong JSON ngoài.
-- Trường cũ, trường mới hoặc kiểu biểu diễn do phiên bản khác sinh ra.
-- Thuộc tính do tổ chức tự đặt, như một tên không chứa từ `secret` hay `password`.
-- File người dùng tách riêng và file export còn nằm ở thư mục khác.
-- Dữ liệu cá nhân và thông tin kiến trúc không khớp mẫu secret.
+- Secrets nested deep inside `config` of identity providers or components.
+- Values embedded inside a JSON string nested within outer JSON.
+- Old fields, new fields, or formats produced by other versions.
+- Custom attributes using names that do not contain `secret` or `password`.
+- Split user files and export files lingering in other directories.
+- Personal data and architectural details not matching secret patterns.
 
-Thay tất cả chuỗi dài cũng không phải cách làm sạch đáng tin cậy. Secret có thể ngắn, còn public key, ID hoặc chuỗi cấu hình không bí mật có thể dài. Hơn nữa, thay nhầm dữ liệu có thể làm mẫu không còn thể hiện được lỗi hoặc hành vi cần chia sẻ.
+Replacing every long string is also unreliable sanitization. Secrets can be short, while public keys, IDs, or non-secret config strings can be long. Worse, replacing the wrong fields can break the sample's ability to demonstrate the bug or behavior you meant to share.
 
-Điều cần xác định là **dữ liệu nào được phép xuất hiện ở bản chia sẻ**, sau đó kiểm tra bản chia sẻ có đúng phạm vi đó hay không.
+What must be defined is **which data is permitted in the shared artifact**, followed by verifying the shared artifact strictly matches that scope.
 
-## 6. Ba loại artifact nên có cách xử lý riêng
+## 6. Three Artifact Types Requiring Separate Handling
 
-| Artifact | Mục đích | Cách quản lý phù hợp |
+| Artifact | Purpose | Appropriate governance |
 |---|---|---|
-| Bản export thô | Di chuyển hoặc phục hồi có kiểm soát | Mã hóa, hạn chế truy cập, retention và audit rõ ràng |
-| Bản chẩn đoán đã giảm dữ liệu | Giúp người có thẩm quyền phân tích một vấn đề cụ thể | Chỉ giữ phần cần thiết, rà soát nội dung, chia sẻ qua kênh được bảo vệ |
-| Mẫu cấu hình công khai | Hướng dẫn, tái hiện bằng dữ liệu giả, ví dụ trong repository | Tạo có chủ đích bằng danh sách trường được phép và dữ liệu tổng hợp |
+| Raw export | Controlled migration or recovery | Encrypted, access-restricted, explicit retention and audit |
+| Reduced diagnostic bundle | Helps authorized staff analyze a specific issue | Keep only needed parts, inspect contents, share via protected channel |
+| Public config sample | Tutorials, synthetic reproductions, repo examples | Purpose-built using field allowlists and synthetic data |
 
-Một bản được chia sẻ nội bộ không nhất thiết được phép đưa lên repository public. Cũng không mặc định mọi người có quyền đọc source code đều có quyền tải bản export production.
+An internally shared copy is not automatically approved for public repositories. Nor should everyone with source-code read access automatically be allowed to download production exports.
 
-Phân loại nên gắn với artifact và vị trí lưu. Nếu chỉ ghi nhãn “confidential” trong tên file nhưng đặt file ở một bucket public, ranh giới truy cập thực tế vẫn bị phá vỡ.
+Classification must attach to both the artifact and its storage location. Labeling a filename "confidential" while placing it in a public bucket still breaks real access boundaries.
 
-## 7. Quy trình xuất và giữ bản thô có kiểm soát
+## 7. Workflow for Controlled Exporting and Holding Raw Files
 
-### 7.1. Giảm dữ liệu trước khi xuất
+### 7.1. Minimize Data Before Exporting
 
-Xác định mục đích trước: cần di chuyển cả người dùng, chỉ cần cấu hình một client hay cần mô tả một authentication flow? Nếu có thể lấy đúng một cấu hình cần thiết qua công cụ quản trị có thẩm quyền, không tạo bản dump lớn chỉ để lấy một phần nhỏ.
+Define the goal first: migrating users too, needing only one client's config, or illustrating an authentication flow? If an authorized admin tool can fetch just the needed single config, do not take a huge dump merely to extract a small piece.
 
-Với CLI export, dùng phạm vi realm và chiến lược người dùng phù hợp. Ví dụ minh họa trong môi trường được quản trị:
+With CLI exports, apply realm scoping and appropriate user strategies. Illustrative example in a managed environment:
 
 ```bash
-# Thư mục đích phải được tạo và cấp quyền phù hợp trước.
-# Dừng hoặc điều phối các node theo kế hoạch export đã kiểm chứng.
+# Target directory must be created and permissioned beforehand.
+# Stop or coordinate nodes per a verified export plan.
 umask 077
 bin/kc.sh export \
   --realm learning \
@@ -140,33 +140,33 @@ bin/kc.sh export \
   --users skip
 ```
 
-Lệnh trên chỉ giảm phần người dùng. Đầu ra vẫn phải được xử lý như dữ liệu nhạy cảm. Các cấu hình kết nối database cho tiến trình export cần được cấp bằng nguồn được quản trị; không thêm mật khẩu thật vào dòng lệnh hoặc log.
+This command skips only users. Output must still be handled as sensitive data. Database connection settings for the export process must come from governed sources; never append real passwords to command lines or logs.
 
-`umask` trong ví dụ là cơ chế của shell Unix. Trên Windows, dùng ACL phù hợp cho thư mục đích và tài khoản thực hiện export. Quyền của thư mục đã tồn tại cũng phải được kiểm tra; thay umask không sửa ngược mọi quyền cũ.
+`umask` in the example is a Unix shell mechanism. On Windows, apply appropriate ACLs to the target directory and exporting account. Check permissions on pre-existing directories too; changing umask does not retroactively fix old permissions.
 
-### 7.2. Tạo file ngay tại nơi được bảo vệ
+### 7.2. Write Files Directly in Protected Locations
 
-Nên chọn thư mục ngoài workspace thường được commit, ngoài web root và ngoài vùng artifact tự động tải lên. Trong container, xác nhận volume đích, quyền đọc/ghi và việc dữ liệu có còn tồn tại sau khi container dừng hay không.
+Choose directories outside frequently committed workspaces, outside web roots, and outside auto-uploaded artifact zones. In containers, verify target volumes, read/write rights, and whether data persists after container exit.
 
-Tránh tạo bản thô trong thư mục public rồi dự định chuyển đi sau. Khoảng thời gian tồn tại tạm cũng đủ để hệ thống đồng bộ hoặc thu thập artifact tạo thêm bản sao.
+Avoid writing raw files into public directories intending to move them later. Even brief temporary existence can let sync agents or artifact collectors duplicate them.
 
-### 7.3. Bảo vệ cả lưu trữ và đường truyền
+### 7.3. Protect Both Storage and Transit
 
-Nếu lưu dài hơn nhu cầu xử lý ngắn hạn, dùng lưu trữ có mã hóa và quản lý quyền truy cập. Tách quyền lấy bản export khỏi quyền quản lý khóa giải mã ở mức tổ chức yêu cầu. Khi truyền, dùng kênh có xác thực và giới hạn người nhận.
+When storing beyond immediate short-term processing, use encrypted storage and access controls. Separate export retrieval rights from decryption key management where required by org policy. In transit, use authenticated channels and limit recipients.
 
-Nén thành `.zip` hoặc đổi phần mở rộng không tự cung cấp tính bí mật. Mật khẩu yếu của file nén và việc gửi mật khẩu cùng kênh với file cũng cần được đánh giá.
+Zipping or renaming extensions does not inherently provide confidentiality. Weak archive passwords and sending passwords over the same channel as files must also be avoided.
 
-### 7.4. Có metadata quản trị nhưng không sao chép secret vào metadata
+### 7.4. Track Governance Metadata Without Copying Secrets into Metadata
 
-Ghi nhận mã artifact, realm/môi trường nguồn theo mức được phép, phiên bản Keycloak, thời điểm, người tạo, mục đích, phạm vi người dùng, vị trí lưu và thời hạn giữ. Có thể ghi checksum để kiểm tra tính toàn vẹn.
+Record artifact ID, source realm/environment at allowed detail level, Keycloak version, timestamp, creator, purpose, user scope, storage location, and retention deadline. Checksums can be recorded for integrity checks.
 
-Checksum không mã hóa nội dung và không làm artifact an toàn để công khai. Metadata cũng không nên chứa credential, đường dẫn có token truy cập hoặc toàn bộ nội dung cấu hình.
+Checksums do not encrypt contents and never make an artifact safe to publish. Metadata must also exclude credentials, access-token URLs, or full config contents.
 
-## 8. Tạo mẫu công khai từ dữ liệu tổng hợp
+## 8. Creating Public Samples from Synthetic Data
 
-Đối với hướng dẫn hoặc bug report công khai, cách kiểm soát tốt là xây một realm thử tối thiểu tái hiện hành vi, dùng tên giả và credential mới không liên quan production. Cấu hình chỉ giữ các trường cần thiết để người khác hiểu hoặc tái hiện vấn đề.
+For tutorials or public bug reports, the best control is building a minimal test realm reproducing the behavior using fake names and fresh credentials unrelated to production. Keep only fields required for others to understand or reproduce the issue.
 
-Ví dụ mẫu cấu hình mô tả role và một public client:
+Example sample config showing roles and a public client:
 
 ```json
 {
@@ -197,21 +197,21 @@ Ví dụ mẫu cấu hình mô tả role và một public client:
 }
 ```
 
-Mẫu dùng domain dành cho ví dụ và không chứa người dùng, secret hay vật liệu khóa. Đây là ví dụ về **phạm vi dữ liệu chia sẻ**; các yêu cầu tích hợp đầy đủ như PKCE, scope, mapper hoặc chính sách client cần được cấu hình theo bài toán riêng.
+The sample uses an example-reserved domain and holds no users, secrets, or key material. This illustrates **shareable data scope**; full integration requirements such as PKCE, scopes, mappers, or client policies should be configured for the specific scenario.
 
-Nếu bài toán cần confidential client, tạo secret mới trong môi trường thử hoặc cấp secret khi triển khai. Không giữ lại secret production chỉ để file mẫu “chạy ngay”. Với hướng dẫn công khai, secret dùng chung trong ví dụ cũng không được dùng cho môi trường có dữ liệu thật.
+If a scenario needs a confidential client, generate a fresh test-only secret or inject secrets at deployment time. Never retain production secrets merely so sample files "work out of the box". For public guides, sample shared secrets must also never be reused in environments holding real data.
 
-### Dùng placeholder có chủ đích
+### Using Placeholders Intentionally
 
-Có thể dùng placeholder cho giá trị được cấp lúc import, nhưng phải biết cơ chế import có phân giải biến môi trường và giá trị đó đi vào trường nào. Tài liệu Keycloak lưu ý việc tham chiếu biến môi trường trong realm import cần tránh làm lộ giá trị nhạy cảm vào vị trí không phù hợp. [Keycloak — Environment variables in realm configuration files](https://www.keycloak.org/server/importExport#_using_environment_variables_within_the_realm_configuration_files).
+Placeholders can represent values injected at import time, yet you must understand how import resolves environment variables and where resolved values land. Keycloak documentation warns that referencing environment variables in realm imports must avoid exposing sensitive values into unintended locations. [Keycloak — Environment variables in realm configuration files](https://www.keycloak.org/server/importExport#_using_environment_variables_within_the_realm_configuration_files).
 
-File chứa `${SOME_SECRET}` chưa chứa giá trị thật, nhưng bước render hoặc import có thể tạo ra giá trị thật trong artifact tiếp theo. Vì vậy phải kiểm tra toàn bộ chuỗi tạo và xuất bản, không chỉ file template ban đầu.
+A file holding `${SOME_SECRET}` does not yet hold real values, yet rendering or importing steps can materialize real values inside downstream artifacts. Inspect the entire build and publication pipeline, not just the initial template file.
 
-## 9. Rà soát nội dung mà không in secret ra log
+## 9. Inspecting Contents Without Printing Secrets to Logs
 
-Các bước kiểm tra nên chạy trong môi trường có quyền truy cập bản thô, với kết quả giới hạn ở đường dẫn hoặc mã lỗi. Không dùng `cat`, dump toàn bộ JSON hoặc lệnh debug in dữ liệu lên CI để chứng minh “đã kiểm tra”.
+Inspection steps should run inside environments authorized to access raw files, limiting output strictly to JSON paths or error codes. Never run `cat`, dump full JSON, or use debug commands printing data in CI just to prove "it was checked".
 
-Ví dụ sau dùng `jq` để liệt kê **đường dẫn có tên gợi ý nhạy cảm**, không in giá trị:
+The following example uses `jq` to list **paths with names suggesting sensitivity** without printing values:
 
 ```bash
 jq -r '
@@ -224,142 +224,142 @@ jq -r '
 ' /secure/keycloak-export/raw/learning-realm.json
 ```
 
-Đây là công cụ hỗ trợ rà soát, không phải bộ xác nhận an toàn. Những giới hạn quan trọng:
+This is a review aid, not a safety certifier. Important limitations:
 
-- Tên trường vô hại có thể chứa giá trị nhạy cảm.
-- Chuỗi JSON lồng không tự được parse thành cây con.
-- Cấu hình tùy chỉnh và thuộc tính người dùng có thể nằm ngoài mẫu tên.
-- Đường dẫn JSON có thể chứa tên hoặc ID nhạy cảm nếu chúng được dùng làm key.
-- Đầu ra rỗng chỉ cho biết không khớp mẫu này.
+- Harmless field names can contain sensitive values.
+- Nested JSON strings are not automatically parsed into subtrees.
+- Custom configs and user attributes can fall outside name patterns.
+- JSON paths themselves can contain sensitive names or IDs if used as keys.
+- Empty output proves only that nothing matched this regex.
 
-Với mẫu công khai có schema cố định, nên kiểm tra danh sách key được phép, kiểu dữ liệu và số lượng phần tử. Một trường mới không nằm trong danh sách cần làm kiểm tra thất bại để người duyệt xem xét, thay vì được đưa ra công khai mặc định.
+For public samples with fixed schemas, enforce key allowlists, data types, and item counts. Any unallowlisted field should fail validation for human review rather than passing publicly by default.
 
-### Kết hợp nhiều lớp kiểm tra
+### Combining Multiple Check Layers
 
-Một quy trình có thể gồm:
+A workflow can combine:
 
-1. Kiểm tra schema và danh sách trường được phép.
-2. Quét các kiểu credential, khóa riêng và secret đã biết.
-3. Kiểm tra email, hostname, URL và định danh có liên quan môi trường thật.
-4. Rà soát những phần có cấu hình tự do hoặc extension.
-5. Xác minh rằng dữ liệu giả đủ để tái hiện mục đích chia sẻ.
-6. Duyệt artifact cuối cùng đúng phiên bản sẽ công bố.
+1. Schema and allowed-field checks.
+2. Scanning for known credential, private-key, and secret patterns.
+3. Checking emails, hostnames, URLs, and IDs linked to real environments.
+4. Reviewing free-form config blocks and extensions.
+5. Verifying synthetic data still reproduces the sharing objective.
+6. Approving the exact final artifact version being published.
 
-Secret scanner có thể không nhận dạng được client secret dạng ngẫu nhiên hoặc một giá trị nội bộ không có định dạng chuẩn. Không dùng kết quả “0 finding” làm chứng nhận rằng toàn bộ dữ liệu được phép công khai.
+Secret scanners can miss random client secrets or non-standard internal values. Never treat a "0 findings" result as certification that all contents are safe to publish.
 
-## 10. Repository, CI/CD và container image
+## 10. Repositories, CI/CD, and Container Images
 
-### Repository
+### Repositories
 
-Một quy tắc ignore có thể giúp tránh commit nhầm thư mục chứa bản thô:
+Ignore rules can help avoid accidentally committing directories holding raw exports:
 
 ```gitignore
-# Ví dụ: thư mục chỉ dùng xử lý export thô cục bộ
+# Example: local-only folder for raw export handling
 private-keycloak-exports/
 ```
 
-Quy tắc này không chặn file đã được Git theo dõi từ trước và không xóa lịch sử commit. Nó cũng không thay thế quyền truy cập hay kiểm tra trước khi push. Nên phân biệt rõ nơi lưu template có thể version control với nơi lưu export vận hành.
+This rule neither blocks files already tracked by Git nor cleans commit history. Nor does it replace access controls or pre-push checks. Separate where version-controlled templates live from where operational exports reside.
 
-Repository private vẫn có nhiều người dùng, token tích hợp, runner và bản clone. Quyền đọc source code không nên mặc định kéo theo quyền đọc dữ liệu danh tính production.
+Private repositories still have many users, integration tokens, runners, and clones. Source-code read access should not implicitly grant read access to production identity data.
 
 ### CI/CD
 
-Những nguồn bản sao thường bị bỏ quên gồm artifact wildcard, cache workspace, log lỗi, file tạm, test report, attachment của job và bản dump phục vụ debug.
+Often-overlooked copy sources include wildcard artifacts, workspace caches, error logs, temp files, test reports, job attachments, and debug dumps.
 
-Một pipeline tạo bản mẫu cần có đường đi rõ:
+A sample-generation pipeline needs a clear path:
 
 ```text
-Bản thô trong vùng hạn chế
-    → bước tạo bản giảm dữ liệu
-    → kiểm tra phạm vi và nội dung
-    → artifact đã duyệt
-    → nơi chia sẻ được chỉ định
+Raw file in restricted zone
+    → data-reduction step
+    → scope and content checks
+    → approved artifact
+    → designated sharing destination
 ```
 
-Mỗi bước chỉ được xuất đúng artifact cần thiết. Không tải cả thư mục làm việc lên vì trong đó có thể còn bản thô hoặc file tạm. Cấu hình log masking cũng không bảo đảm che được mọi secret sau khi bị mã hóa, tách dòng hoặc biến đổi định dạng.
+Each step must emit only the exact required artifact. Never upload an entire working directory that may still hold raw files or scratch data. Log masking also cannot guarantee hiding secrets once encoded, line-wrapped, or reformatted.
 
-### Container image
+### Container Images
 
-Nếu `COPY` export thô vào image rồi xóa ở layer sau, dữ liệu có thể còn trong layer trước. Image dùng để seed môi trường thử cũng có thể bị chia sẻ qua registry, cache build và máy phát triển.
+If a raw export is `COPY`'d into an image and deleted in a later layer, data can survive in the earlier layer. Images used to seed test environments can also spread via registries, build caches, and developer laptops.
 
-Chỉ đóng gói mẫu đã kiểm tra và dữ liệu tổng hợp. Credential của từng môi trường được cấp vào runtime hoặc trong bước triển khai có kiểm soát, không được thừa hưởng từ một realm production export.
+Package only verified samples and synthetic data. Per-environment credentials are injected at runtime or controlled deployment steps, never inherited from a production realm export.
 
-## 11. Bản sao thử nghiệm không được mang theo quyền truy cập production
+## 11. Test Copies Must Not Carry Production Access
 
-Import một bản export production vào môi trường thử có thể tạo rủi ro ngay cả khi file chưa từng được công khai. Cấu hình SMTP, LDAP, identity provider hoặc endpoint bên ngoài có thể vẫn trỏ về hệ thống thật.
+Importing a production export into a test environment creates risk even if the file was never made public. SMTP, LDAP, identity provider, or external endpoint settings can still point to live systems.
 
-Trước khi bật môi trường thử, cần xác nhận:
+Before enabling a test environment, confirm:
 
-- Dữ liệu người dùng và credential đã được xử lý đúng mục đích thử nghiệm.
-- Client secret và tài khoản dịch vụ dùng riêng cho môi trường thử.
-- SMTP không gửi mail ngoài phạm vi thử đã duyệt.
-- LDAP và các nhà cung cấp danh tính không gọi hệ thống thật ngoài chủ đích.
-- Redirect URI, web origin và endpoint liên quan thuộc môi trường thử.
-- Realm key không bị sao chép để dùng chung ngoài kế hoạch quản lý khóa.
+- User data and credentials have been sanitized for testing purposes.
+- Client secrets and service accounts are dedicated to the test environment.
+- SMTP sends no mail outside approved test scope.
+- LDAP and identity providers make no unintended calls to real systems.
+- Redirect URIs, web origins, and related endpoints belong to the test environment.
+- Realm keys were not copied for unintended cross-environment sharing.
 
-Có thể cách ly network hoặc tạm vô hiệu hóa tích hợp trước khi cho môi trường thử hoạt động. Việc đổi hostname của Keycloak không tự sửa mọi hostname, secret và quyền được lưu trong cấu hình realm.
+Network isolation or temporarily disabling integrations can be applied before starting the test environment. Changing Keycloak's own hostname does not rewrite every hostname, secret, and privilege stored inside realm configuration.
 
-## 12. Nếu realm export đã bị lộ
+## 12. If a Realm Export Has Been Exposed
 
-Việc đầu tiên là xác định và giới hạn nơi còn truy cập được, đồng thời đánh giá dữ liệu bị lộ để thu hồi hoặc xoay credential liên quan. Chỉ xóa file mới nhất khỏi repository không loại bỏ các bản đã clone, lịch sử commit hoặc bản sao ở hệ thống khác.
+First, identify and restrict where access remains open, while assessing exposed data to revoke or rotate affected credentials. Merely deleting the latest file from a repository does not remove clones, commit history, or copies in other systems.
 
-GitHub khuyến nghị xử lý secret đã lộ bằng thu hồi hoặc xoay trước; việc xóa dữ liệu khỏi lịch sử cần phối hợp vì có ảnh hưởng đến commit và các bản clone. Làm sạch lịch sử không thu hồi được giá trị mà bên khác đã sao chép. [GitHub Docs — Removing sensitive data from a repository](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository).
+GitHub recommends addressing leaked secrets by revoking or rotating them first; rewriting history requires coordination due to impacts on commits and clones. History cleanup never revokes values someone already copied. [GitHub Docs — Removing sensitive data from a repository](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository).
 
-### 12.1. Khoanh vùng artifact và thời gian
+### 12.1. Scope the Artifact and Exposure Window
 
-Ghi nhận phiên bản file, thời điểm công bố, vị trí, quyền truy cập và các lần tải xuống có thể quan sát. Bảo quản bằng chứng ở nơi có quyền hạn chế. Không tiếp tục phát tán bản export trong quá trình báo sự cố.
+Record file version, publication time, location, access rights, and observable downloads. Preserve evidence in restricted storage. Stop further circulation of the export while reporting the incident.
 
-Kiểm kê những nơi có thể giữ bản sao: branch, tag, pull request, fork, release attachment, CI artifact, container registry, bucket, CDN cache, máy phát triển và hệ thống hỗ trợ đã nhận file.
+Inventory places that may retain copies: branches, tags, pull requests, forks, release attachments, CI artifacts, container registries, buckets, CDN caches, developer machines, and support systems that received the file.
 
-### 12.2. Xử lý theo loại dữ liệu
+### 12.2. Respond by Data Category
 
-| Dữ liệu bị lộ | Hướng xử lý cần xem xét |
+| Exposed data | Remediation direction to evaluate |
 |---|---|
-| Client secret | Tạo giá trị mới, cấp lại cho client, thu hồi giá trị cũ và đánh giá luồng/quyền đã có |
-| SMTP/LDAP/IdP credential | Phối hợp dịch vụ đích, đổi credential, cập nhật mọi nơi dùng và xem lại hoạt động truy cập |
-| Password hash | Đánh giá khả năng đoán ngoại tuyến và phạm vi người dùng; xác định yêu cầu đổi mật khẩu theo ứng phó sự cố |
-| OTP shared secret | Đánh giá thu hồi credential và yêu cầu đăng ký lại yếu tố bị ảnh hưởng |
-| Khóa riêng ký token | Thực hiện quy trình thay khóa khẩn cấp, cập nhật bên xác minh và kiểm soát khóa cũ |
-| Dữ liệu cá nhân | Đánh giá mức độ nhận diện, người bị ảnh hưởng và quy trình thông báo của tổ chức |
-| Endpoint hoặc policy nội bộ | Đánh giá khả năng bị khai thác kết hợp với quyền và dữ liệu khác |
+| Client secrets | Generate new values, redistribute to clients, revoke old values, audit enabled flows/permissions |
+| SMTP/LDAP/IdP credentials | Coordinate with target services, rotate credentials, update all consumers, review access logs |
+| Password hashes | Assess offline guessing feasibility and affected users; enforce password resets per incident response |
+| OTP shared secrets | Assess credential revocation and require re-enrollment of affected factors |
+| Token signing private keys | Execute emergency key rotation, update verifiers, and revoke trust in old keys |
+| Personal data | Assess identifiability, affected individuals, and organizational notification procedures |
+| Internal endpoints or policies | Assess exploitability combined with other permissions and data |
 
-Đổi client secret không tự làm mọi access token đã cấp mất hiệu lực. Tương tự, xóa khóa công khai khỏi nguồn không bảo đảm mọi ứng dụng lập tức xóa khóa đang cache. Phần ứng phó cần bao gồm vòng đời token, phiên và hành vi của hệ thống sử dụng Keycloak.
+Rotating client secrets does not automatically invalidate already-issued access tokens. Likewise, removing public keys from sources does not guarantee applications immediately purge cached keys. Response must cover token lifecycles, sessions, and Keycloak-consuming systems.
 
-### 12.3. Đóng quyền truy cập không kết thúc toàn bộ sự cố
+### 12.3. Closing Access Does Not Close the Entire Incident
 
-Sau khi hạn chế nơi lưu, cần theo dõi việc sử dụng credential cũ, xác nhận các hệ thống đã nhận giá trị mới và kiểm tra không còn đường phát tán tự động. Nếu đã lộ dữ liệu không thể “xoay”, như thông tin cá nhân, xử lý không thể chỉ dựa vào đổi secret.
+After restricting storage locations, monitor for old credential usage, confirm systems picked up new values, and verify no automated re-publication paths remain. For non-rotatable data such as personal information, remediation cannot rest solely on changing secrets.
 
-Việc sửa history, purge cache hoặc xóa artifact phải theo quy trình có kiểm soát của hệ thống lưu trữ. Không kỳ vọng một lệnh xóa tại một nơi có thể thu hồi mọi bản sao trên mạng.
+History rewrites, cache purges, or artifact deletions must follow the storage system's controlled procedures. Never expect one delete command in one place to recall every copy across the network.
 
-## 13. Tiêu chí chấp nhận trước khi chia sẻ
+## 13. Acceptance Criteria Before Sharing
 
-Đối với một bản mẫu dự định công khai, đội thực hiện cần trả lời được:
+For a sample intended for public release, the team must be able to answer:
 
-- Artifact được tạo từ môi trường nào và có cần dùng dữ liệu thật không?
-- Từng nhóm dữ liệu xuất hiện có mục đích cụ thể nào trong ví dụ?
-- Có user, credential, secret, khóa riêng hoặc dữ liệu tự do chưa rà soát không?
-- URL, email, ID và tên tổ chức đã dùng dữ liệu tổng hợp phù hợp chưa?
-- Bước render hoặc import có tạo ra một bản chứa giá trị thật không?
-- File nào chính xác sẽ được tải lên, và có file thô đi kèm không?
-- Kiểm tra có bao phủ schema, dữ liệu lồng và extension đang dùng không?
-- Người nhận có cần artifact này hay chỉ cần một trích đoạn nhỏ hơn?
+- Which environment produced the artifact and was real data needed at all?
+- What specific purpose does each remaining data group serve in the example?
+- Are any users, credentials, secrets, private keys, or unreviewed free-form fields present?
+- Do URLs, emails, IDs, and org names use appropriate synthetic data?
+- Could rendering or importing produce a downstream artifact containing real values?
+- Which exact file is being uploaded, and are any raw files accompanying it?
+- Do checks cover schema, nested strings, and active extensions?
+- Does the recipient need this full artifact or only a smaller excerpt?
 
-Đối với export phục hồi nội bộ, tiêu chí khác là quyền truy cập, mã hóa, tính nhất quán, retention, khả năng phục hồi và tính toàn vẹn. Một file không phù hợp để công khai vẫn có thể cần được giữ nguyên để khôi phục; lúc đó phải bảo vệ bằng cơ chế lưu trữ và vận hành tương ứng.
+For internal recovery exports, criteria instead cover access controls, encryption, consistency, retention, recoverability, and integrity. A file unsuitable for sharing may still need to be retained intact for recovery; protect it with matching storage and operational controls.
 
-## 14. Thực hành với dữ liệu giả
+## 14. Practice with Synthetic Data
 
-Tạo một realm thử có public client, một confidential client dùng secret chỉ dành cho thử nghiệm và một vài tài khoản tổng hợp. Không kết nối SMTP, LDAP hoặc identity provider production.
+Create a test realm with a public client, a confidential client using a test-only secret, and a few synthetic accounts. Do not connect production SMTP, LDAP, or identity providers.
 
-Thực hiện:
+Perform:
 
-1. Export bằng CLI có người dùng, quan sát các nhóm dữ liệu và file được tạo trong vùng hạn chế.
-2. Export cùng realm với `--users skip`, so sánh phạm vi còn lại mà không đưa giá trị secret vào báo cáo.
-3. Partial export qua Admin Console, kiểm tra cách che giá trị và tài nguyên được chọn.
-4. Tạo mẫu tối thiểu chỉ chứa cấu hình cần chia sẻ bằng dữ liệu tổng hợp.
-5. Chạy kiểm tra schema và rà soát tên trường; thêm một trường tùy chỉnh giả lập để thấy giới hạn của tìm kiếm theo từ khóa.
-6. Kiểm tra pipeline chỉ xuất bản mẫu cuối cùng, không xuất bản thô hoặc file tạm.
-7. Mô phỏng việc lộ một secret thử nghiệm, sau đó thay secret và xác nhận giá trị cũ không còn dùng được theo cơ chế liên quan.
+1. Export via CLI with users; observe data groups and generated files in a restricted zone.
+2. Export the same realm with `--users skip`; compare remaining scope without putting secret values into reports.
+3. Perform a partial export via Admin Console; inspect masking behavior and selected resources.
+4. Build a minimal sample containing only needed shareable config with synthetic data.
+5. Run schema validation and field-name inspection; add a mock custom field to observe limits of keyword scanning.
+6. Verify the pipeline publishes only the final sample, never raw or temporary files.
+7. Simulate exposing a test secret, then rotate it and confirm the old value stops working per the relevant mechanism.
 
-Kết quả cần ghi lại phạm vi dữ liệu ở mỗi phương thức export, nơi giữ bản thô, bản mẫu được phép chia sẻ và bằng chứng kiểm tra artifact cuối cùng. Báo cáo chỉ dùng tên trường hoặc định danh không nhạy cảm.
+Document data scope per export method, where raw files reside, the approved shareable sample, and verification evidence on the final artifact. Reports must use only field names or non-sensitive identifiers.
 
-Một quy trình tốt giữ được cả khả năng phục hồi lẫn sự kiểm soát dữ liệu: bản export vận hành được bảo vệ đúng mức, còn nội dung công khai được tạo từ phạm vi tối thiểu và dữ liệu tổng hợp đã kiểm tra.
+A sound workflow preserves both recoverability and data governance: operational exports are properly protected, while published content is built from minimal scope and verified synthetic data.

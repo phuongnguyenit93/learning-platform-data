@@ -1,10 +1,10 @@
-# Cookie là nguồn dữ liệu không tin cậy trong phòng chống injection
+# Cookies as an Untrusted Data Source in Injection Prevention
 
-## 1. Cookie là gì và vì sao phải xem là đầu vào không tin cậy?
+## 1. What Are Cookies and Why Must They Be Treated as Untrusted Input?
 
-**Cookie** là cặp tên–giá trị do trình duyệt lưu và thường gửi kèm các HTTP request phù hợp với phạm vi của cookie. Server thường phát cookie bằng header `Set-Cookie`; ở những request sau, trình duyệt gửi lại tên và giá trị thông qua header `Cookie`.
+**Cookies** are name–value pairs stored by a browser and typically sent along with HTTP requests matching the cookie's scope. A server usually issues cookies via the `Set-Cookie` header; on subsequent requests, the browser sends back the names and values via the `Cookie` header.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```http
 HTTP/1.1 200 OK
@@ -18,110 +18,110 @@ Host: shop.example
 Cookie: productSort=newest; __Host-session=opaque-session-id
 ```
 
-Trong header `Cookie` của request **không có** các thuộc tính như `Secure`, `HttpOnly`, `SameSite`, `Path` hoặc `Domain`; chúng nằm ở `Set-Cookie`, nơi trình duyệt dùng để quyết định cách lưu và gửi cookie. Server chỉ nhận các tên và giá trị (cùng ngữ cảnh request), nên không thể dựa vào việc một giá trị xuất hiện trong header `Cookie` để kết luận nó do server tạo ra hoặc chưa bị thay đổi.
+In a request's `Cookie` header, attributes such as `Secure`, `HttpOnly`, `SameSite`, `Path`, or `Domain` **are absent**; they belong in `Set-Cookie`, which the browser uses to decide how to store and send cookies. The server only receives names and values (along with request context), so it cannot rely on a value appearing in the `Cookie` header to conclude it was created by the server or remains unmodified.
 
-Người dùng có thể sửa cookie bằng công cụ lập trình, tiện ích trình duyệt, proxy hoặc bằng cách gửi một HTTP request tùy ý. Cookie không được đặt `HttpOnly` còn có thể bị mã JavaScript có quyền trên trang truy cập qua `document.cookie`. Ngoài ra còn tồn tại tình huống cookie từ miền con cùng cấp, cookie cũ hoặc cookie trùng tên gây ra cách hiểu khác nhau giữa các thành phần.
+Users can alter cookies using developer tools, browser extensions, proxies, or by sending an arbitrary HTTP request. Cookies without `HttpOnly` can also be accessed by JavaScript running on the page via `document.cookie`. Additionally, sibling-subdomain cookies, stale cookies, or duplicate cookie names can cause differing interpretations across components.
 
-Vì vậy, trong phạm vi phòng chống injection, **mọi giá trị lấy từ cookie phải được xem là dữ liệu do phía client kiểm soát cho đến khi được kiểm tra và xử lý phù hợp**. Những chuỗi đến từ cookie có thể gây SQL/NoSQL injection, OS command injection, LDAP/XPath injection, template injection, XSS hoặc prompt injection nếu ứng dụng diễn giải chúng như cú pháp ở hệ thống đích.
+Therefore, within the scope of injection prevention, **every value read from a cookie must be treated as client-controlled data until properly validated and handled**. Strings originating from cookies can cause SQL/NoSQL injection, OS command injection, LDAP/XPath injection, template injection, XSS, or prompt injection if an application interprets them as syntax in target systems.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Xác định đường đi của một giá trị cookie qua ranh giới tin cậy từ HTTP client đến backend.
-- Phân biệt tác dụng của thuộc tính bảo vệ cookie với kiểm tra tính toàn vẹn, xác thực phiên, phân quyền và chống injection.
-- Xử lý an toàn các cookie mang tùy chọn giao diện hoặc tham số nghiệp vụ trước khi dùng trong truy vấn, lệnh và đầu ra HTML.
-- Thiết kế kiểm thử các tình huống cookie bị sửa, trùng tên, sai kiểu, hết hạn hoặc chứa chuỗi giống payload injection.
+- Trace the path of a cookie value across trust boundaries from the HTTP client to the backend.
+- Distinguish the effects of cookie protection attributes from integrity verification, session authentication, authorization, and injection prevention.
+- Safely handle cookies carrying UI preferences or business parameters before using them in queries, commands, and HTML output.
+- Design tests for modified, duplicate-named, wrong-type, expired cookies, or cookies containing injection-like payloads.
 
-## 2. Ranh giới tin cậy: từ `Cookie` header đến điểm thực thi
+## 2. Trust Boundary: From the `Cookie` Header to the Point of Execution
 
 ```mermaid
 flowchart LR
-    A["Trình duyệt / HTTP client"] -->|"Cookie: name=value"| B["HTTP server / cookie parser"]
-    B --> C["Kiểm tra cấu trúc, kiểu, giới hạn"]
-    C --> D["Xác thực phiên và phân quyền"]
-    D --> E["Logic nghiệp vụ"]
+    A["Browser / HTTP client"] -->|"Cookie: name=value"| B["HTTP server / cookie parser"]
+    B --> C["Validate structure, type, and limits"]
+    C --> D["Session authentication and authorization"]
+    D --> E["Business logic"]
     E --> F["DB / shell / HTML / template / LLM"]
-    B -.->|"Tránh đưa dữ liệu thẳng vào cú pháp"| F
+    B -.->|"Avoid passing data straight into syntax"| F
 ```
 
-Điểm cần phân biệt là **cookie chỉ là phương tiện vận chuyển giá trị**. Một cookie `productSort=newest` chưa trở thành lựa chọn sắp xếp được phép cho đến khi server kiểm tra nó có thuộc tập giá trị cho phép. Một cookie `session=...` chưa đại diện cho một người dùng đã xác thực cho đến khi cơ chế phiên kiểm tra token/ID, hiệu lực, tính toàn vẹn và liên kết nó với trạng thái phiên hợp lệ.
+A key distinction is that **a cookie is merely a transport mechanism for values**. A `productSort=newest` cookie does not become an allowed sort option until the server verifies it belongs to the permitted set of values. A `session=...` cookie does not represent an authenticated user until the session mechanism verifies the token/ID, validity, integrity, and associates it with a valid session state.
 
-Cookie có thể bị tác động theo nhiều cách:
+Cookies can be influenced in many ways:
 
-| Nguồn/tình huống | Ví dụ | Rủi ro |
+| Source/scenario | Example | Risk |
 | --- | --- | --- |
-| Client tự thay đổi | Đổi `productSort=newest` thành chuỗi SQL | Ghép chuỗi không an toàn vào `ORDER BY`. |
-| Giá trị đã qua mã hóa URL | `productSort=price%20DESC` | Parser giải mã; backend dùng giá trị đã giải mã như cú pháp. |
-| Cookie chứa JSON | `filters={...}` hoặc chuỗi JSON đã được encode | Giải mã thành object và chuyển trực tiếp vào NoSQL query. |
-| Cookie trùng tên | `role=user; role=admin` | Gateway và ứng dụng lấy giá trị khác nhau; kiểm soát quyền sai. |
-| Cookie do tên miền con đặt | Cookie có `Domain` cho phép gửi về miền cha | Cookie tossing/shadowing khi trùng tên, đường dẫn hoặc phạm vi. |
-| Cookie cũ hoặc bị giả mạo | `session` không còn hiệu lực | Tin danh tính, vai trò hoặc trạng thái phiên không hợp lệ. |
-| Cookie được phản chiếu | `displayName=<...>` | Reflected/stored XSS nếu chèn thẳng vào HTML. |
+| Client-side modification | Changing `productSort=newest` to an SQL string | Unsafe string concatenation into `ORDER BY`. |
+| URL-encoded values | `productSort=price%20DESC` | Parser decodes it; backend uses the decoded value as syntax. |
+| Cookies containing JSON | `filters={...}` or an encoded JSON string | Decoded into an object and passed directly into a NoSQL query. |
+| Duplicate cookie names | `role=user; role=admin` | Gateway and application pick different values; broken access control. |
+| Cookies set by a subdomain | Cookie with `Domain` allowing delivery to parent domain | Cookie tossing/shadowing on name, path, or scope collisions. |
+| Stale or forged cookies | Invalid `session` | Trusting invalid identity, role, or session state. |
+| Reflected cookies | `displayName=<...>` | Reflected/stored XSS if inserted directly into HTML. |
 
-Không phải ví dụ nào trong bảng cũng là injection; chúng cho thấy **nguồn gốc và tính toàn vẹn của dữ liệu** là một vấn đề, còn **cách sử dụng dữ liệu ở sink** là vấn đề tiếp theo. Validation tại ranh giới giúp loại giá trị sai hợp đồng; cơ chế an toàn ở sink ngăn giá trị còn lại biến thành lệnh hay cú pháp thực thi.
+Not every example in the table is injection; they demonstrate that **data origin and integrity** is one problem, while **how data is used at the sink** is the next problem. Boundary validation eliminates values violating the contract; safety controls at the sink prevent remaining values from turning into commands or execution syntax.
 
-## 3. Cookie gây injection trong những ngữ cảnh nào?
+## 3. In Which Contexts Do Cookies Cause Injection?
 
-| Sink | Anti-pattern thường gặp | Phòng vệ phù hợp |
+| Sink | Common anti-pattern | Appropriate defense |
 | --- | --- | --- |
-| SQL | Nối `req.cookies.sort` vào `ORDER BY`, nối cookie `tenantId` vào `WHERE`. | Bind giá trị bằng parameterized query; dùng mapping/allowlist cho định danh, cột và chiều sắp xếp. |
-| NoSQL | Parse cookie JSON rồi truyền nguyên vào `find()` hoặc `$where`. | Schema nghiêm ngặt, chỉ lấy các field cụ thể, tự dựng filter từ dữ liệu đã kiểm tra. |
-| OS command | Dùng cookie `format`/`filename` để ghép shell command. | Tránh shell, sử dụng API chuyên dụng và mảng đối số; allowlist định dạng, tên file. |
-| LDAP/XPath | Ghép cookie `group` hoặc `filter` vào biểu thức tìm kiếm. | API an toàn/parameterization nếu hỗ trợ; escape theo cú pháp đích và hạn chế cấu trúc truy vấn. |
-| HTML/DOM | Hiển thị cookie `nickname` bằng `innerHTML` hoặc template không escape. | Output encoding đúng ngữ cảnh; `textContent` hoặc template auto-escape khi hiển thị văn bản. |
-| Template engine | Dùng nội dung cookie như chính mã nguồn của template. | Chỉ render template do server quản lý, truyền cookie dưới dạng dữ liệu đã kiểm tra. |
-| LLM/prompt | Ghép cookie `persona` vào phần chỉ dẫn có quyền hoặc cho phép nó điều khiển công cụ. | Coi là dữ liệu mức tin cậy thấp; tách vai trò/chỉ dẫn, hạn chế quyền công cụ, xác minh hành động. |
+| SQL | Concatenating `req.cookies.sort` into `ORDER BY`, concatenating cookie `tenantId` into `WHERE`. | Bind values via parameterized queries; use mapping/allowlist for identifiers, columns, and sort directions. |
+| NoSQL | Parsing cookie JSON and passing it verbatim into `find()` or `$where`. | Strict schema, extract only specific fields, construct filters manually from validated data. |
+| OS command | Using cookie `format`/`filename` to build a shell command. | Avoid shell, use dedicated APIs and argument arrays; allowlist formats and filenames. |
+| LDAP/XPath | Concatenating cookie `group` or `filter` into search expressions. | Safe API/parameterization if supported; escape per target syntax and constrain query structure. |
+| HTML/DOM | Displaying cookie `nickname` via `innerHTML` or unescaped templates. | Context-aware output encoding; `textContent` or auto-escaping templates when rendering text. |
+| Template engine | Using cookie content as the template source code itself. | Render only server-managed templates, pass cookies as validated data. |
+| LLM/prompt | Concatenating cookie `persona` into privileged instructions or letting it steer tools. | Treat as low-trust data; separate roles/instructions, restrict tool permissions, verify actions. |
 
-### Ví dụ sai: cookie điều khiển SQL
+### Bad Example: Cookie Controlling SQL
 
 ```ts
-// KHÔNG AN TOÀN — chỉ để nhận diện lỗ hổng.
+// UNSAFE — shown only to recognize the vulnerability.
 const sort = req.cookies.productSort ?? "created_at DESC";
 const sql = `SELECT id, name, price FROM products ORDER BY ${sort}`;
 const result = await pool.query(sql);
 ```
 
-Giả sử người gọi gửi `productSort=price%20DESC` và middleware giải mã thành `price DESC`: phần giá trị cookie được đưa thẳng vào cấu trúc `ORDER BY`. Kẻ tấn công có thể thay đổi biểu thức SQL tùy theo khả năng của driver và câu truy vấn. Lỗi nằm ở phép **nội suy cú pháp**; kiểm tra xem chuỗi có chứa dấu nháy hoặc từ khóa `SELECT` không là cách phòng vệ mong manh.
+Suppose the caller sends `productSort=price%20DESC` and middleware decodes it into `price DESC`: the cookie value is injected straight into the `ORDER BY` structure. An attacker can alter the SQL expression depending on driver and query capabilities. The flaw lies in **syntax interpolation**; checking whether the string contains quotes or the `SELECT` keyword is a brittle defense.
 
-### Ví dụ sai: phản chiếu cookie sang HTML
+### Bad Example: Reflecting a Cookie into HTML
 
 ```ts
-// KHÔNG AN TOÀN — giá trị lấy từ client đi vào HTML trực tiếp.
-res.type("html").send(`<p>Xin chào ${req.cookies.nickname}</p>`);
+// UNSAFE — client-sourced value enters HTML directly.
+res.type("html").send(`<p>Hello ${req.cookies.nickname}</p>`);
 ```
 
-Một `nickname` chứa thẻ HTML có thể được trình duyệt diễn giải thành markup hoặc mã thực thi. Trường hợp này cần **HTML encoding đúng ngữ cảnh** hoặc sử dụng tính năng escaping của template engine. Nếu chỉ chèn văn bản trong DOM, sử dụng `element.textContent = nickname`, không dùng `innerHTML`.
+A `nickname` containing HTML tags can be interpreted by the browser as markup or executable code. This requires **context-appropriate HTML encoding** or the template engine's escaping features. If inserting only text in the DOM, use `element.textContent = nickname`, never `innerHTML`.
 
-## 4. Phân biệt thuộc tính cookie với cơ chế chống injection
+## 4. Distinguishing Cookie Attributes from Injection Prevention Mechanisms
 
-| Biện pháp | Tác dụng chính | Giới hạn cần hiểu |
+| Control | Primary effect | Limitations to understand |
 | --- | --- | --- |
-| `Secure` | Trình duyệt chỉ gửi cookie qua kết nối bảo mật theo quy tắc của trình duyệt. | Không bảo đảm giá trị đúng schema hoặc an toàn khi dùng làm SQL/HTML. |
-| `HttpOnly` | Ngăn JavaScript trên trang đọc cookie qua `document.cookie`. | Không ngăn client HTTP tự tạo cookie; XSS vẫn có thể tạo request được xác thực trong nhiều tình huống. |
-| `SameSite=Lax/Strict` | Hạn chế việc gửi cookie trong một số request khác site; hỗ trợ giảm CSRF. | Không chống injection hoặc thay thế kiểm soát CSRF khi cần. |
-| `Path` và `Domain` | Điều khiển phạm vi browser gửi cookie. | Không phải phân quyền backend; phải xét nguy cơ cookie trùng tên và miền con. |
-| `__Secure-`, `__Host-` | Prefix có điều kiện được browser hỗ trợ để ràng buộc cách đặt cookie. | Tăng độ tin cậy nguồn gốc trong browser nhưng không chống giả mạo HTTP client hoặc injection. |
-| Cookie ký (MAC/chữ ký) | Phát hiện giá trị thay đổi khi xác minh bằng khóa bí mật an toàn phía server. | Phải xác minh trước khi sử dụng; dữ liệu hợp lệ về chữ ký vẫn có thể chứa giá trị nguy hiểm tại sink. |
-| Cookie mã hóa | Giấu nội dung với client khi giải mã và xác minh đúng cách. | Tính bí mật không thay thế kiểm tra dữ liệu, quyền hạn hoặc xử lý ở sink. |
-| Server-side session | Lưu quyền và trạng thái phiên ở server, client chỉ giữ ID khó đoán. | Phải xác thực ID, hết hạn/thu hồi phiên và kiểm tra quyền với tài nguyên. |
+| `Secure` | Browser only sends cookie over secure connections per browser rules. | Does not guarantee the value fits a schema or is safe for SQL/HTML. |
+| `HttpOnly` | Prevents page JavaScript from reading the cookie via `document.cookie`. | Does not stop HTTP clients from crafting cookies; XSS can still make authenticated requests in many scenarios. |
+| `SameSite=Lax/Strict` | Restricts sending cookies on certain cross-site requests; helps reduce CSRF. | Does not prevent injection or replace CSRF controls where needed. |
+| `Path` and `Domain` | Controls browser scope for sending cookies. | Not backend authorization; must account for duplicate names and subdomains. |
+| `__Secure-`, `__Host-` | Conditional prefixes enforced by browsers to constrain cookie setting. | Increases origin trustworthiness in browsers but does not stop HTTP client spoofing or injection. |
+| Signed cookies (MAC/signature) | Detects value tampering when verified with a secure server-side secret key. | Must be verified before use; validly signed data can still carry dangerous values at sinks. |
+| Encrypted cookies | Hides content from the client when properly decrypted and authenticated. | Confidentiality does not replace data validation, authorization, or sink handling. |
+| Server-side session | Stores roles and session state on the server; client holds only an unguessable ID. | Must validate ID, session expiration/revocation, and resource permissions. |
 
-Với cookie phiên nhạy cảm, cấu hình phổ biến là `Secure; HttpOnly; SameSite=Lax` hoặc `Strict` tùy luồng đăng nhập; cân nhắc cookie có prefix `__Host-` (cần `Secure`, `Path=/`, không khai báo `Domain`). `SameSite=None` dùng trong những luồng khác site phù hợp thường phải kèm `Secure`. Những thiết lập này bảo vệ vòng đời và quá trình truyền cookie, còn khả năng chống injection vẫn phải nằm ở **validation và sử dụng an toàn tại sink**.
+For sensitive session cookies, a common configuration is `Secure; HttpOnly; SameSite=Lax` or `Strict` depending on login flows; consider `__Host-` prefixed cookies (requiring `Secure`, `Path=/`, and no `Domain` attribute). `SameSite=None` used in appropriate cross-site flows generally requires `Secure`. These settings protect cookie lifecycle and transport, while injection resistance must still reside in **validation and safe handling at the sink**.
 
-Riêng session ID: nên dùng giá trị khó đoán do server sinh, xoay vòng ID khi đăng nhập hoặc tăng quyền, kiểm tra hết hạn và trạng thái phiên ở server. Không suy quyền từ các cookie như `role=admin` hoặc `userId=123` chưa được bảo vệ và kiểm chứng. Ngay cả sau khi xác thực phiên, vẫn phải kiểm tra quyền trên từng tài nguyên cụ thể.
+Specifically for session IDs: use unguessable server-generated values, rotate IDs upon login or privilege elevation, and check expiration and session state server-side. Do not infer permissions from unprotected, unverified cookies like `role=admin` or `userId=123`. Even after session authentication, still check permissions on each specific resource.
 
-## 5. Quy trình xử lý an toàn khi API nhận cookie
+## 5. Safe Processing Pipeline When an API Receives Cookies
 
-1. **Parse và giới hạn:** Dùng bộ phân tích cookie đã được duy trì, thiết lập giới hạn kích thước header/request; xử lý lỗi giá trị sai định dạng. Xác định quy tắc đối với cookie trùng tên, kể cả khi proxy, gateway và ứng dụng có cách parse khác nhau; với cookie bảo mật, nên từ chối trường hợp nhập nhằng thay vì dựa vào thứ tự.
-2. **Giải mã có kiểm soát:** Biết middleware có tự giải mã percent-encoding hoặc JSON cookie không. Kiểm tra trên giá trị cuối cùng sau khi giải mã cần thiết; không giải mã lặp tùy tiện hoặc coi encoding là cách khử độc.
-3. **Kiểm tra hợp đồng:** Với cookie tùy chọn, xác minh kiểu chuỗi, giới hạn chiều dài và enum hoặc cấu trúc được phép. Không deserialize một object rồi dùng nguyên object làm điều kiện database.
-4. **Xác minh phiên:** Với cookie xác thực, dùng middleware/phương thức kiểm chứng phù hợp, kiểm tra chữ ký hoặc session store, thời hạn và trạng thái thu hồi. Từ kết quả đã xác thực, lấy identity và quyền theo nguồn có thẩm quyền ở server.
-5. **Bảo vệ sink:** Bind tham số SQL, mapping cho cấu trúc truy vấn, tránh shell, dùng output encoding cho HTML và áp dụng phòng vệ theo ngữ cảnh với LDAP/XPath/template/LLM.
-6. **Giảm thiểu tác động:** Dùng quyền tối thiểu cho DB và tài khoản dịch vụ, kiểm tra phân quyền cấp tài nguyên, timeout, rate limit; log lỗi và chỉ báo bất thường mà không ghi nguyên session token hoặc bí mật.
+1. **Parse and limit:** Use a maintained cookie parser, set header/request size limits; handle malformed values cleanly. Define rules for duplicate cookie names, even when proxies, gateways, and applications parse differently; for security-sensitive cookies, reject ambiguity rather than relying on order.
+2. **Controlled decoding:** Know whether middleware automatically performs percent-decoding or JSON cookie decoding. Validate on the final value after necessary decoding; avoid arbitrary repeated decoding or treating encoding as sanitization.
+3. **Contract validation:** For preference cookies, verify string type, length limits, and allowed enums or structures. Never deserialize an object and use the whole object as a database condition.
+4. **Session verification:** For authentication cookies, use appropriate verification middleware/methods, check signatures or the session store, expiration, and revocation status. From the verified result, derive identity and permissions from an authoritative server source.
+5. **Protect sinks:** Bind SQL parameters, map query structures, avoid shell, use output encoding for HTML, and apply context-specific defenses for LDAP/XPath/templates/LLMs.
+6. **Impact reduction:** Use least privilege for DB and service accounts, enforce resource-level authorization, timeouts, rate limits; log errors and anomaly indicators without recording raw session tokens or secrets.
 
-Đối với cookie chỉ phục vụ giao diện, ứng dụng có thể **bỏ qua cookie sai và quay về mặc định**. Với API có hợp đồng nghiêm ngặt, có thể trả lỗi `400`. Cần định nghĩa một hành vi nhất quán; riêng cookie phiên sai, hết hạn hoặc bị sửa phải được xử lý là phiên không hợp lệ, không được âm thầm nâng quyền.
+For UI-only preference cookies, an application may **ignore an invalid cookie and fall back to a default**. For APIs with strict contracts, it may return `400`. Define consistent behavior; invalid, expired, or tampered session cookies specifically must be treated as invalid sessions, never silently elevating privileges.
 
-## 6. Ví dụ TypeScript: dùng cookie sắp xếp mà không gây SQL injection
+## 6. TypeScript Example: Using a Sort Cookie Without SQL Injection
 
-Đoạn minh họa sau nhận một cookie tùy chọn do HTTP parser cung cấp, kiểm tra bằng Zod và chỉ chọn mảnh `ORDER BY` do server định nghĩa. Ví dụ dùng PostgreSQL thông qua `pg`:
+The following illustration takes an optional cookie provided by an HTTP parser, validates it with Zod, and selects only server-defined `ORDER BY` clauses. Example using PostgreSQL via `pg`:
 
 ```ts
 import { z } from "zod";
@@ -157,50 +157,50 @@ export async function listProducts(
 }
 ```
 
-Trong HTTP handler, `rawSortCookie` có thể được lấy từ `req.cookies?.productSort` sau khi đã chạy cookie parser; **không** lấy `accountIdFromVerifiedSession` từ cookie `accountId` do client cung cấp. Tham số account phải đến từ middleware xác thực phiên và cơ chế kiểm tra quyền đã tin cậy ở phía server.
+In an HTTP handler, `rawSortCookie` can be read from `req.cookies?.productSort` after running the cookie parser; **do not** take `accountIdFromVerifiedSession` from a client-supplied `accountId` cookie. The account parameter must come from trusted server-side session authentication middleware and authorization checks.
 
-Tại sao cách này an toàn hơn?
+Why is this approach safer?
 
-- `unknown` buộc phải kiểm tra runtime. `undefined` nhận giá trị mặc định `newest`; object, số hoặc chuỗi ngoài enum đều bị từ chối.
-- Ba đoạn `ORDER BY` là chuỗi cố định do lập trình viên định nghĩa. Không chèn trực tiếp raw cookie vào SQL và không cố bind tên cột như một giá trị SQL.
-- `accountIdFromVerifiedSession` được bind bằng `$1`, còn `LIMIT` được bind bằng `$2`.
-- Lọc theo tài khoản đã xác thực giảm nguy cơ dữ liệu vượt phạm vi quyền; tùy mô hình dữ liệu, ứng dụng vẫn cần kiểm tra quyền chi tiết hơn.
+- `unknown` forces runtime validation. `undefined` defaults to `newest`; objects, numbers, or out-of-enum strings are rejected.
+- The three `ORDER BY` snippets are fixed developer-defined strings. No raw cookie is injected into SQL, and no attempt is made to bind a column name as an SQL value.
+- `accountIdFromVerifiedSession` is bound with `$1`, and `LIMIT` is bound with `$2`.
+- Filtering by the verified account reduces the risk of out-of-scope data access; depending on the data model, the application still needs finer-grained authorization checks.
 
-Nếu API muốn nhận giá trị cookie chứa ký tự đặc biệt như dấu nháy, việc **parameterization** có thể bảo đảm chúng được xem là giá trị dữ liệu thay vì cú pháp SQL. Trái lại, với những trường mang ý nghĩa tên cột hay hướng sắp xếp, **allowlist/mapping** mới là lựa chọn đúng. Validation và parameterization bổ trợ nhau, không thể thay thế hoàn toàn cho nhau.
+If an API needs to accept cookie values containing special characters such as quotes, **parameterization** ensures they are treated as data values rather than SQL syntax. Conversely, for fields representing column names or sort directions, **allowlist/mapping** is the right choice. Validation and parameterization complement each other; neither fully replaces the other.
 
-## 7. Ma trận kiểm thử cookie như một nguồn dữ liệu không tin cậy
+## 7. Testing Matrix for Cookies as an Untrusted Data Source
 
-| Trường hợp | Input/điều kiện | Hành vi mong đợi |
+| Case | Input/condition | Expected behavior |
 | --- | --- | --- |
-| Cookie sắp xếp hợp lệ | `productSort=price_asc` | Chỉ dùng `ORDER BY price ASC` do server định nghĩa. |
-| Không có cookie | Không có `productSort` | Dùng mặc định `newest`. |
-| Cú pháp SQL được encode | `productSort=price%20DESC%3B...` | Bị từ chối sau khi parser giải mã; không thay đổi cấu trúc SQL. |
-| Cookie sai kiểu khi parser hỗ trợ JSON | Giá trị giải mã thành array hoặc object | Schema từ chối; không chuyển object tùy ý vào SQL/NoSQL filter. |
-| Cookie quá dài hoặc malformed | Header vượt giới hạn; percent-encoding lỗi | Xử lý lỗi theo chính sách ở parser/gateway, không gây crash hoặc lộ stack trace. |
-| Cookie trùng tên | Hai giá trị `productSort` hoặc `session` trong cùng request | Có chính sách thống nhất; từ chối nhập nhằng ở cookie nhạy cảm. |
-| Cookie phiên bị sửa/hết hạn | `session` không được xác minh | Không cấp danh tính/quyền từ cookie đó. |
-| Cookie mang HTML | `nickname` chứa markup | Khi phản chiếu ra trang được escape và hiển thị như văn bản. |
-| Cookie tự khai quyền | `role=admin` hoặc `accountId=other` | Không thay đổi quyền/tài khoản được xác định bởi phiên đã xác thực. |
-| Cookie được tái sử dụng ở sink mới | Lưu `nickname` rồi đưa vào HTML/template | Vẫn encoding hoặc xử lý an toàn theo sink mới; tránh stored XSS/injection. |
+| Valid sort cookie | `productSort=price_asc` | Uses only server-defined `ORDER BY price ASC`. |
+| Missing cookie | No `productSort` | Uses default `newest`. |
+| Encoded SQL syntax | `productSort=price%20DESC%3B...` | Rejected after parser decoding; SQL structure unchanged. |
+| Wrong-type cookie when parser supports JSON | Value decodes to array or object | Rejected by schema; arbitrary objects never passed into SQL/NoSQL filters. |
+| Overly long or malformed cookie | Oversized header; invalid percent-encoding | Handled per parser/gateway error policy, no crash or stack trace leak. |
+| Duplicate cookie names | Two `productSort` or `session` values in the same request | Consistent policy; ambiguity rejected for sensitive cookies. |
+| Tampered/expired session cookie | Unverified `session` | Grants no identity/permissions from that cookie. |
+| Cookie carrying HTML | `nickname` containing markup | Escaped when reflected on page and rendered as text. |
+| Self-asserted privilege cookie | `role=admin` or `accountId=other` | Does not alter role/account determined by verified session. |
+| Cookie reused at a new sink | Store `nickname` then pass to HTML/template | Still encoded or handled safely per the new sink; prevents stored XSS/injection. |
 
-Kiểm thử cần xác nhận **hành vi thực sự ở hệ thống đích**: truy vấn vẫn dùng bind parameters, không lộ dữ liệu tài khoản khác, HTML không thực thi markup từ cookie và các lỗi phiên bị từ chối. Kiểm tra cả request tạo từ trình duyệt lẫn HTTP client tùy chỉnh vì client tùy chỉnh có thể gửi những header mà giao diện thông thường không tạo ra.
+Testing must confirm **actual behavior at the target system**: queries still use bind parameters, no other account's data is exposed, HTML does not execute markup from cookies, and invalid session errors are rejected. Test both browser-generated requests and custom HTTP clients because custom clients can send headers a normal UI would not produce.
 
-## 8. Những ngộ nhận dễ gặp
+## 8. Common Misconceptions
 
-- **“Cookie do server đặt nên luôn đáng tin.”** Client có thể sửa hoặc tự gửi request; kể cả cookie được ký hợp lệ, dữ liệu bên trong vẫn phải phù hợp với ngữ cảnh sử dụng.
-- **“Đặt `HttpOnly` là hết nguy cơ injection.”** Thuộc tính này hạn chế truy cập của JavaScript vào cookie trong trình duyệt; nó không mã hóa, xác minh kiểu hay tham số hóa truy vấn.
-- **“Đã có `SameSite` thì không cần bảo vệ API.”** `SameSite` chủ yếu liên quan việc gửi cookie trong request khác site và không bảo đảm quyền truy cập hay an toàn của SQL, HTML.
-- **“Cookie được URL-encode nên đã sạch.”** Encoding khi truyền dữ liệu không thay cho validation; parser thường giải mã trước khi ứng dụng xử lý.
-- **“Chặn dấu nháy là đủ.”** Injection có nhiều sink và cú pháp; blacklist có thể bỏ sót biến thể và làm hỏng dữ liệu hợp lệ.
-- **“Đã xác thực phiên thì có thể tin mọi cookie còn lại.”** Chỉ phiên đã được kiểm tra mới chứng minh danh tính theo cơ chế của hệ thống; cookie khác vẫn là input riêng cần được kiểm tra.
+- **"Cookies were set by the server, so they are always trustworthy."** Clients can edit them or craft requests directly; even with validly signed cookies, the inner data must still fit the usage context.
+- **"Setting `HttpOnly` eliminates injection risk."** This attribute restricts JavaScript access to the cookie in the browser; it does not encode, validate types, or parameterize queries.
+- **"With `SameSite`, API protection isn't needed."** `SameSite` primarily governs sending cookies on cross-site requests and does not guarantee access control or SQL/HTML safety.
+- **"URL-encoded cookies are clean."** Transport encoding does not replace validation; parsers typically decode before application processing.
+- **"Blocking quotes is enough."** Injection spans many sinks and syntaxes; blacklists miss variants and corrupt legitimate data.
+- **"Once the session is authenticated, all other cookies can be trusted."** Only the verified session proves identity under the system's mechanism; other cookies remain separate inputs requiring validation.
 
-## 9. Câu hỏi tự kiểm tra khi thiết kế endpoint dùng cookie
+## 9. Self-Check Questions When Designing Cookie-Using Endpoints
 
-1. Cookie nào là session token, cookie nào chỉ là dữ liệu cấu hình hay tùy chọn do người dùng kiểm soát?
-2. Hệ thống xử lý thế nào nếu cookie bị sửa, bị trùng tên, sai kiểu, rỗng, quá dài hoặc đến từ middleware có cách giải mã khác nhau?
-3. Giá trị cookie có đi tới SQL, NoSQL, shell, LDAP/XPath, template, HTML hoặc LLM không? Ở từng sink, phương án ngăn diễn giải thành cú pháp là gì?
-4. Những trường xác định identity, role, account/tenant và quyền truy cập có được lấy từ trạng thái đã được server xác minh không?
-5. Các giá trị cookie hiển thị trên trang có được encode theo đúng ngữ cảnh đầu ra không? Cookie lưu lại rồi hiển thị ở bước sau có được xử lý tương tự không?
-6. Kiểm thử đã bao gồm trường hợp người gọi chủ động tạo HTTP header `Cookie` thay vì sử dụng UI chưa?
+1. Which cookies are session tokens, and which are merely configuration data or user-controlled preferences?
+2. How does the system behave if a cookie is modified, duplicated, wrong-type, empty, overly long, or arrives from middleware with differing decoding behavior?
+3. Do cookie values flow to SQL, NoSQL, shell, LDAP/XPath, templates, HTML, or LLMs? At each sink, what mechanism prevents interpretation as syntax?
+4. Are fields determining identity, role, account/tenant, and access permissions taken from server-verified state?
+5. Are cookie values displayed on pages encoded for the exact output context? Are cookies stored and rendered at a later step treated the same way?
+6. Do tests cover cases where the caller actively crafts the HTTP `Cookie` header instead of using the UI?
 
-**Nguyên tắc cốt lõi:** cookie là một kênh đưa dữ liệu từ client vào server. Thuộc tính bảo vệ cookie hỗ trợ an toàn truyền tải và phiên; **schema validation, xác thực/phân quyền và cách xử lý đúng tại từng sink** mới quyết định dữ liệu từ cookie có gây injection hay không.
+**Core principle:** cookies are a channel bringing data from client to server. Cookie security attributes support transport and session safety; **schema validation, authentication/authorization, and proper handling at each sink** determine whether cookie data causes injection.

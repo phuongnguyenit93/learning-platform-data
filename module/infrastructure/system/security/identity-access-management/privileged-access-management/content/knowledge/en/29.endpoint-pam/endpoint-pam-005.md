@@ -1,316 +1,316 @@
-# Elevation by publisher: nâng quyền theo nhà phát hành trên endpoint
+# Elevation by publisher: publisher-based elevation on endpoints
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and goal
 
-Một kỹ thuật viên hỗ trợ cần chạy công cụ chẩn đoán do nhà cung cấp phần cứng phát hành. Công cụ phải đọc một số trạng thái thiết bị và thực hiện một thao tác bảo trì cần quyền quản trị. Nếu cấp local administrator thường trực cho kỹ thuật viên, quyền đó tồn tại cả khi họ dùng trình duyệt, nhận tệp hoặc chạy phần mềm không liên quan. Nếu bắt helpdesk nhập mật khẩu quản trị cho mọi lần chạy, quy trình có thể chậm và tạo thêm cơ hội lộ credential.
+A support technician needs to run a diagnostic tool published by a hardware vendor. The tool must read certain device states and perform a maintenance operation requiring administrative privileges. If standing local administrator privileges are granted to the technician, those privileges exist even when they use a browser, receive files, or run unrelated software. If the help desk must enter an admin password for every run, the workflow can be slow and create additional opportunities for credential exposure.
 
-Endpoint PAM có thể cho phép nâng quyền cho một ứng dụng thỏa mãn chính sách. **Elevation by publisher** dùng danh tính nhà phát hành được xác minh từ chữ ký số của tệp hoặc gói phần mềm làm một điều kiện để quyết định việc nâng quyền.
+Endpoint PAM can allow elevation for an application satisfying policy. **Elevation by publisher** uses the publisher identity verified from a file's or software package's digital signature as a condition for deciding elevation.
 
-Điều quan trọng là chữ ký chỉ trả lời một phần câu hỏi. Một tệp có chữ ký hợp lệ chưa chắc là tệp được phép chạy với quyền cao, và nhà phát hành đáng tin không khiến mọi sản phẩm, phiên bản hay tham số của họ trở nên phù hợp với nhiệm vụ đang xét.
+Crucially, a signature answers only part of the question. A validly signed file is not necessarily authorized to run with high privileges, and a trusted publisher does not make all of their products, versions, or parameters appropriate for the task at hand.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt publisher, thông tin mô tả của tệp và danh tính người yêu cầu nâng quyền.
-- Xây dựng điều kiện nâng quyền kết hợp publisher với sản phẩm, tệp, phiên bản, vị trí và phạm vi người dùng.
-- Nhận diện nguy cơ từ thư mục có quyền ghi, command line, tiến trình con, plug-in và bộ cài.
-- Thiết kế kiểm thử, ghi log, thu hồi và xử lý khi chứng thư hoặc hệ thống kiểm tra gặp sự cố.
+- Distinguish publisher, file descriptive metadata, and the elevation requester's identity.
+- Build elevation conditions combining publisher with product, file, version, location, and user scope.
+- Identify risks from writable directories, command lines, child processes, plug-ins, and installers.
+- Design testing, logging, revocation, and handling when certificates or verification systems encounter errors.
 
-Trong phạm vi PAM, mục tiêu là cho phép hoàn thành một tác vụ cụ thể với đặc quyền tối thiểu, có thời hạn hoặc có phạm vi rõ ràng, đồng thời không phát mật khẩu quản trị cho người dùng.
+Within PAM scope, the goal is enabling completion of a specific task with least privilege, explicit duration or clear scope, without handing administrative passwords to users.
 
-## 2. Publisher là gì và không phải là gì?
+## 2. What is and isn't a publisher?
 
-### 2.1. Ba loại danh tính cần tách biệt
+### 2.1. Three identities to separate
 
-| Danh tính | Câu hỏi được trả lời | Ví dụ |
+| Identity | Question answered | Example |
 |---|---|---|
-| Người yêu cầu | Ai đang xin nâng quyền? | Kỹ thuật viên thuộc nhóm hỗ trợ thiết bị |
-| Nhà phát hành được xác minh | Ai ký thành phần đang được đánh giá? | Pháp nhân sở hữu chứng thư ký mã được chấp nhận |
-| Ứng dụng hoặc tác vụ | Thành phần nào, phiên bản nào, thực hiện việc gì? | Công cụ kiểm tra thiết bị với chế độ chẩn đoán được duyệt |
+| Requester | Who is asking for elevation? | Technician in the device support group |
+| Verified publisher | Who signed the component being evaluated? | Legal entity holding an accepted code-signing certificate |
+| Application or task | Which component, which version, performing what? | Device check tool in an approved diagnostic mode |
 
-Tên công ty trong cửa sổ About, trường mô tả sản phẩm hoặc tên tệp không tự chứng minh publisher. Một chương trình có thể tự ghi tên một nhà cung cấp nổi tiếng trong metadata. Điều kiện publisher phải dựa trên kết quả xác minh chữ ký mà cơ chế kiểm soát thực sự sử dụng, không dựa trên một chuỗi hiển thị do người tạo tệp tự khai báo.
+A company name in an About dialog, product description field, or filename does not prove publisher identity. A program can write a well-known vendor's name into metadata itself. Publisher conditions must rely on signature verification results actually used by the control mechanism, not on a self-declared display string from the file creator.
 
-Ngay cả metadata nằm trong nội dung đã ký cũng chỉ phản ánh điều người ký khai báo. Nó có thể giúp thu hẹp lựa chọn tệp, nhưng không thay thế việc đánh giá chức năng và nguồn gốc của ứng dụng.
+Even metadata inside signed content only reflects what the signer declared. It can help narrow file selection, but does not replace assessing the application's functionality and origin.
 
-### 2.2. Chữ ký số cung cấp điều gì?
+### 2.2. What does a digital signature provide?
 
-Với cơ chế ký mã phù hợp, việc xác minh thường liên quan đến:
+With an appropriate code-signing mechanism, verification typically involves:
 
-1. Kiểm tra nội dung thuộc phạm vi được ký có khớp với chữ ký.
-2. Xác định chứng thư ký và chuỗi tin cậy tương ứng.
-3. Đánh giá mục đích sử dụng chứng thư, hiệu lực và các điều kiện tin cậy.
-4. Áp dụng quy tắc về dấu thời gian, thu hồi và trạng thái xác minh theo nền tảng.
+1. Checking that content within the signed scope matches the signature.
+2. Identifying the signing certificate and corresponding trust chain.
+3. Evaluating certificate usage purpose, validity, and trust conditions.
+4. Applying rules on timestamps, revocation, and platform verification state.
 
-Không nên diễn giải kết quả thành “toàn bộ thứ ứng dụng có thể chạy đều đã được nhà phát hành ký”. Tệp cấu hình, thư viện nạp động, plug-in, script tải về hoặc gói dữ liệu đi kèm có thể nằm ngoài phạm vi chữ ký của tệp thực thi ban đầu.
+Do not interpret the outcome as "everything the application can run has been signed by the publisher." Configuration files, dynamically loaded libraries, plug-ins, downloaded scripts, or bundled data packages can sit outside the initial executable's signature scope.
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
-Chữ ký hợp lệ
-    └── cung cấp bằng chứng về người ký và tính toàn vẹn
-        của nội dung thuộc phạm vi ký
+Valid signature
+    └── provides evidence of the signer and integrity
+        of content within the signed scope
 
-Quyền được nâng
-    └── là quyết định của chính sách PAM
-        dựa trên chữ ký và các điều kiện nghiệp vụ, kỹ thuật khác
+Elevated privilege
+    └── is a PAM policy decision
+        based on signature plus other business and technical conditions
 ```
 
-### 2.3. Signed không đồng nghĩa với safe
+### 2.3. Signed does not mean safe
 
-Một chương trình được ký hợp lệ vẫn có thể:
+A validly signed program can still:
 
-- Chứa lỗ hổng đã biết hoặc lỗi thiết kế.
-- Cho người dùng mở một shell hay chạy một lệnh tùy ý.
-- Nạp thư viện hoặc plug-in từ vị trí người dùng có thể sửa.
-- Cài thành phần do người dùng chọn với quyền hệ thống.
-- Bị sử dụng sai mục đích thông qua tham số.
-- Được phát hành trong một sự cố chuỗi cung ứng.
-- Mang chữ ký tạo bằng khóa ký bị đánh cắp.
+- Contain known vulnerabilities or design flaws.
+- Let users open a shell or run an arbitrary command.
+- Load libraries or plug-ins from user-modifiable locations.
+- Install user-selected components with system privileges.
+- Be misused via parameters.
+- Be released during a supply-chain incident.
+- Carry a signature created with a stolen signing key.
 
-Vì vậy, “cho phép nâng quyền mọi tệp của publisher X” thường rộng hơn nhiều so với nhu cầu thực tế.
+Therefore, "allow elevating any file from Publisher X" is usually far broader than actual need.
 
-## 3. Vì sao dùng publisher thay vì chỉ dùng hash hoặc đường dẫn?
+## 3. Why use publisher instead of only hash or path?
 
-Ba cách nhận diện này giải quyết những vấn đề khác nhau.
+These three identification methods solve different problems.
 
-| Điều kiện | Điểm mạnh | Giới hạn khi đứng một mình |
+| Condition | Strength | Limitation when used alone |
 |---|---|---|
-| Hash của tệp | Xác định một nội dung tệp cụ thể | Bản cập nhật hợp lệ thường có hash mới |
-| Đường dẫn | Gắn với vị trí triển khai dự kiến | Tệp ở vị trí đó có thể bị thay nếu quyền ghi không được bảo vệ |
-| Publisher đã xác minh | Có thể giữ tính liên tục qua nhiều bản phát hành | Một publisher có thể ký rất nhiều công cụ với mức rủi ro khác nhau |
-| Tên sản phẩm, tên tệp, phiên bản | Thu hẹp họ ứng dụng và phiên bản | Metadata cần được đánh giá cùng chữ ký và khả năng so khớp của sản phẩm PAM |
+| File hash | Identifies a specific file content | Legitimate updates usually have new hashes |
+| Path | Ties to expected deployment location | File at that location can be swapped if write access is unprotected |
+| Verified publisher | Can maintain continuity across releases | One publisher may sign many tools with different risk levels |
+| Product name, filename, version | Narrows application family and version | Metadata must be assessed alongside signature and PAM product matching capabilities |
 
-Publisher hữu ích khi công cụ được cập nhật đều đặn và việc duyệt từng hash gây chi phí vận hành lớn. Tuy nhiên, giảm chi phí cập nhật không có nghĩa là bỏ kiểm soát phiên bản hoặc cho phép mọi sản phẩm cùng người ký.
+Publisher is useful when tools update regularly and approving every hash creates high operational overhead. However, reducing update overhead does not mean dropping version control or allowing every product from the same signer.
 
-Một chính sách thực tế có thể kết hợp publisher và đường dẫn triển khai do hệ thống quản lý. Với ứng dụng nhạy cảm hoặc bản phát hành chưa đủ độ tin cậy, tổ chức có thể bổ sung hash hay chỉ định phiên bản đã kiểm thử.
+A practical policy may combine publisher and a centrally managed deployment path. For sensitive applications or releases not yet sufficiently trusted, organizations can add hashes or specify tested versions.
 
-Cần phân biệt **các điều kiện kết hợp trong một rule** với **nhiều rule riêng biệt**. Nếu sản phẩm cho phép nâng quyền khi bất kỳ rule nào khớp, một rule hash rất chặt không thể bù cho một rule publisher khác đang quá rộng.
+Distinguish **combined conditions within a single rule** from **multiple separate rules**. If the product allows elevation whenever any rule matches, one very tight hash rule cannot compensate for another overly broad publisher rule.
 
-## 4. Mô hình quyết định nâng quyền
+## 4. Elevation decision model
 
-### 4.1. Kết hợp điều kiện thay vì chỉ xác nhận người ký
+### 4.1. Combining conditions instead of only checking the signer
 
-Một mô hình tối thiểu có thể được diễn đạt như sau:
+A minimum model can be expressed as:
 
 ```text
 ALLOW_ELEVATION =
-    người dùng và thiết bị thuộc phạm vi
-    AND ứng dụng có nguồn triển khai được chấp nhận
-    AND chữ ký được xác minh theo chính sách tin cậy
-    AND publisher thuộc danh sách được duyệt
-    AND đúng sản phẩm và đúng thành phần thực thi
-    AND phiên bản được phép
-    AND vị trí cùng các thành phần phụ thuộc đáp ứng yêu cầu bảo vệ
-    AND yêu cầu thực thi nằm trong phạm vi chức năng cho phép
-    AND trạng thái agent và chính sách còn đáp ứng điều kiện vận hành
+    user and device are in scope
+    AND application has an accepted deployment source
+    AND signature is verified under trust policy
+    AND publisher is on the approved list
+    AND exact product and exact executable component
+    AND version is permitted
+    AND location and dependencies meet protection requirements
+    AND execution request falls within permitted functional scope
+    AND agent and policy status satisfy operational conditions
 ```
 
-Đây là mô hình tư duy, không phải cú pháp cấu hình dùng chung cho mọi giải pháp Endpoint PAM. Sản phẩm khác nhau có thể dùng cách nhận diện publisher, thuật toán ưu tiên rule, xử lý package và kiểm soát tiến trình con khác nhau.
+This is a conceptual model, not common configuration syntax across all Endpoint PAM solutions. Different products may differ in how they identify publishers, rule precedence algorithms, package handling, and child-process controls.
 
-Trước khi triển khai, phải xác nhận sản phẩm có thể thực thi từng điều kiện hay không. Nếu công cụ không kiểm soát được một thuộc tính quan trọng, điều kiện đó chưa tồn tại chỉ vì nó xuất hiện trong tài liệu thiết kế.
+Before deploying, confirm whether the product can enforce each condition. If the tool cannot control a critical attribute, that condition does not exist merely because it appears in a design document.
 
-### 4.2. Chuỗi xử lý tham khảo
+### 4.2. Reference processing sequence
 
 ```mermaid
 flowchart TD
-    A[Người dùng yêu cầu chạy ứng dụng] --> B[Kiểm tra phạm vi người dùng và thiết bị]
-    B --> C[Xác minh tệp hoặc gói thực sự sẽ chạy]
-    C --> D[Đánh giá chữ ký và publisher]
-    D --> E[So khớp sản phẩm, phiên bản, vị trí và yêu cầu thực thi]
-    E --> F{Đủ điều kiện?}
-    F -->|Có| G[Nâng quyền theo cơ chế được kiểm soát]
-    F -->|Không| H[Không cấp elevation tự động]
-    G --> I[Ghi kết quả, tiến trình và bằng chứng]
+    A[User requests to run application] --> B[Check user and device scope]
+    B --> C[Verify file or package that will actually run]
+    C --> D[Evaluate signature and publisher]
+    D --> E[Match product, version, location, and execution request]
+    E --> F{Conditions met?}
+    F -->|Yes| G[Elevate via controlled mechanism]
+    F -->|No| H[Do not grant automatic elevation]
+    G --> I[Record outcome, process, and evidence]
     H --> I
 ```
 
-“Không cấp elevation tự động” không nhất thiết là cấm chạy ứng dụng ở quyền thường. Trạng thái đó cần được phân biệt với chính sách application control chặn hẳn chương trình.
+"Do not grant automatic elevation" does not necessarily mean blocking the application from running at standard privileges. That state must be distinguished from an application control policy that blocks the program altogether.
 
-Cũng không nên thiết kế fallback tự động cấp toàn bộ quyền administrator khi rule không khớp. Ngoại lệ nghiệp vụ nên đi qua một quy trình riêng có phê duyệt, giới hạn thời gian và bằng chứng sử dụng.
+Nor should you design a fallback that automatically grants full administrator privileges when the rule does not match. Business exceptions should go through a separate workflow with approval, time limits, and usage evidence.
 
-## 5. Thiết kế một rule đủ hẹp
+## 5. Designing a sufficiently narrow rule
 
-### 5.1. Bắt đầu từ tác vụ nghiệp vụ
+### 5.1. Start from the business task
 
-Ví dụ giả định: nhóm hỗ trợ thiết bị cần chạy `DeviceDiag.exe` của nhà phát hành `Example Devices` trên các máy trạm được quản lý. Tác vụ được duyệt là chẩn đoán thiết bị và một thao tác bảo trì đã xác định.
+Hypothetical example: the device support group needs to run `DeviceDiag.exe` published by `Example Devices` on managed workstations. Approved tasks are device diagnostics and a defined maintenance operation.
 
-Những câu hỏi cần trả lời trước khi tạo rule:
+Questions to answer before creating the rule:
 
-- Quyền thường có thực sự không đủ, hay ứng dụng chỉ yêu cầu quyền cao vì thiết kế cũ?
-- Có thể tách phần cần đặc quyền vào một dịch vụ có giao diện hẹp hay không?
-- Thành phần nào cần được nâng: giao diện chính, helper, bộ cài hay updater?
-- Người dùng có chọn được chương trình, thư viện, đường dẫn xuất hoặc gói cài mà ứng dụng sẽ xử lý không?
-- Ứng dụng có thể mở terminal, chạy script hoặc gọi lệnh bên ngoài không?
-- Cơ chế PAM có kiểm soát các hành vi đó hay cần thay đổi cách đóng gói và triển khai?
+- Are standard privileges truly insufficient, or does the app ask for high privileges only due to legacy design?
+- Can the privileged part be split into a service with a narrow interface?
+- Which component needs elevation: main UI, helper, installer, or updater?
+- Can users select programs, libraries, output paths, or packages the app will process?
+- Can the app open a terminal, run scripts, or invoke external commands?
+- Can PAM control those behaviors, or must packaging and deployment change?
 
-Nếu ứng dụng cung cấp khả năng thực thi tùy ý bằng quyền quản trị, chỉ thêm publisher vào rule không biến nó thành công cụ least privilege.
+If the application provides arbitrary execution under administrative privileges, merely adding the publisher to a rule does not make it a least-privilege tool.
 
-### 5.2. Ví dụ chính sách mô tả
+### 5.2. Descriptive policy example
 
-Đoạn dưới là đặc tả để thảo luận và kiểm thử, **không phải schema có thể nhập trực tiếp vào một sản phẩm PAM**.
+The snippet below is a specification for discussion and testing, **not a schema directly importable into a PAM product**.
 
 ```yaml
 policyIntent:
   id: EPM-DEVICE-DIAG-01
-  purpose: "Chẩn đoán thiết bị trên máy trạm do tổ chức quản lý"
-  requesters: "Nhóm hỗ trợ thiết bị"
-  devices: "Nhóm máy trạm đã triển khai gói được duyệt"
+  purpose: "Device diagnostics on organization-managed workstations"
+  requesters: "Device support group"
+  devices: "Workstation group deployed with approved package"
 
 application:
-  signature: "Phải được xác minh thành công theo chính sách tin cậy"
-  publisher: "Danh tính người ký đã được duyệt, so khớp theo cơ chế của sản phẩm"
+  signature: "Must verify successfully under trust policy"
+  publisher: "Approved signer identity, matched per product mechanism"
   product: "Example Device Diagnostics"
   originalFile: "DeviceDiag.exe"
-  versions: "Chỉ các phiên bản nằm trong tập đã duyệt"
-  deployment: "Qua kênh quản lý phần mềm của tổ chức"
-  location: "Thư mục cài đặt được bảo vệ khỏi ghi bởi người dùng thường"
+  versions: "Only versions in approved set"
+  deployment: "Via organization software management channel"
+  location: "Install directory protected from standard-user writes"
 
 execution:
-  function: "Chỉ tác vụ chẩn đoán và bảo trì đã xác định"
-  arbitraryCommandExecution: "Không được tạo đường thực thi tùy ý với quyền cao"
-  childProcesses: "Được đánh giá và kiểm thử theo cơ chế thực tế"
-  dependencies: "Không nạp thành phần có thể bị người dùng thường thay thế"
+  function: "Only defined diagnostic and maintenance tasks"
+  arbitraryCommandExecution: "Must not create arbitrary elevated execution paths"
+  childProcesses: "Evaluated and tested per actual mechanism"
+  dependencies: "Must not load components replaceable by standard users"
 
 operations:
-  onUnverifiableSignature: "Không cấp elevation tự động"
-  onPolicyExpiry: "Áp dụng xử lý đã xác định trước; không mở rộng đặc quyền"
-  audit: "Ghi quyết định, rule, tệp, người yêu cầu và kết quả"
-  review: "Khi phát hành mới, đổi người ký hoặc xuất hiện sự cố"
+  onUnverifiableSignature: "Do not grant automatic elevation"
+  onPolicyExpiry: "Apply predefined handling; do not expand privileges"
+  audit: "Log decision, rule, file, requester, and outcome"
+  review: "On new release, signer change, or incident"
 ```
 
-Những dòng mô tả trên chỉ có hiệu lực nếu được chuyển thành các kiểm soát thực thi hoặc quy trình triển khai cụ thể và đã được kiểm thử. “Không được thực thi tùy ý” là yêu cầu cần chứng minh, không phải một cờ cấu hình có sẵn trong mọi công cụ.
+These descriptive lines take effect only when translated into concrete enforceable controls or deployment procedures and tested. "No arbitrary execution" is a requirement to prove, not a built-in checkbox in every tool.
 
-### 5.3. Nhận diện publisher đủ chính xác
+### 5.3. Identifying the publisher with enough precision
 
-Không xây dựng điều kiện như `publisher contains "Example"` khi sản phẩm có thể so khớp danh tính được xác minh một cách chặt chẽ hơn.
+Do not build conditions like `publisher contains "Example"` when the product can match verified identities more strictly.
 
-Tùy giải pháp, publisher có thể được biểu diễn bằng thuộc tính chứng thư, danh tính người ký đã chuẩn hóa hoặc một tập điều kiện signer. Cần biết:
+Depending on the solution, publisher may be represented by certificate attributes, normalized signer identity, or a set of signer conditions. Determine:
 
-- Trường nào được so khớp và phép so khớp có phân biệt các giá trị gần giống không.
-- Chứng thư nào hoặc chuỗi tin cậy nào được chấp nhận.
-- Có chấp nhận người ký khác chỉ vì họ có tên hiển thị giống nhau không.
-- Khi nhà cung cấp gia hạn chứng thư, rule còn khớp hay cần duyệt lại.
-- Có sự khác biệt giữa chữ ký nhúng, chữ ký catalog và chữ ký package không.
+- Which fields are matched and whether matching distinguishes similar-looking values.
+- Which certificates or trust chains are accepted.
+- Whether another signer is accepted simply for having an identical display name.
+- When a vendor renews a certificate, whether the rule still matches or needs re-approval.
+- Whether there are differences among embedded signatures, catalog signatures, and package signatures.
 
-Khóa vào một thumbprint có thể cho phạm vi hẹp nhưng làm tăng công việc khi đổi chứng thư. Chỉ dựa vào tên subject có thể thuận tiện hơn nhưng chưa chắc đủ chặt. Tổ chức cần chọn thuộc tính phù hợp với cơ chế của sản phẩm và có kế hoạch chuyển đổi chứng thư.
+Locking to one thumbprint can provide narrow scope but increases work when certificates rotate. Relying solely on subject name may be convenient but not necessarily tight enough. Organizations must select attributes matching the product's mechanism and plan for certificate transitions.
 
-## 6. Những ranh giới kỹ thuật thường bị bỏ sót
+## 6. Frequently missed technical boundaries
 
-### 6.1. Tệp hợp lệ nằm trong một thư mục không an toàn
+### 6.1. A valid file sitting in an unsafe folder
 
-Một tệp có chữ ký đúng có thể bị người dùng chép vào thư mục Downloads. Chữ ký có thể vẫn hợp lệ, nhưng môi trường thực thi ở đó có thể chứa DLL, plug-in hoặc cấu hình do người dùng kiểm soát.
+A properly signed file can be copied by a user into Downloads. Its signature may still be valid, yet the execution environment there can contain user-controlled DLLs, plug-ins, or configurations.
 
-Ngay cả thư mục có tên giống vị trí cài đặt chuẩn cũng chưa đủ. Cần xét quyền trên tệp, thư mục cha, đường cập nhật và thành phần được nạp. Chính sách dựa trên đường dẫn chỉ hữu ích khi đường dẫn đó được bảo vệ thực sự.
+Even a folder named like a standard installation location is insufficient. Check permissions on the file, parent directories, update paths, and loaded components. Path-based policies are only useful when that path is genuinely protected.
 
-Một ví dụ cần thử trong môi trường kiểm thử:
+An example to verify in a test environment:
 
 ```text
 C:\Program Files\Example Devices\DeviceDiag\DeviceDiag.exe
-    Người dùng thường: chỉ đọc và thực thi
-    Kênh triển khai: quản lý tập trung
-    Cấu hình và thư viện ảnh hưởng đến thực thi: được bảo vệ
+    Standard user: read and execute only
+    Deployment channel: centrally managed
+    Configs and libraries affecting execution: protected
 
 C:\Users\demo\Downloads\DeviceDiag.exe
-    Tệp chính: có thể vẫn có chữ ký hợp lệ
-    Thư mục xung quanh: người dùng có thể thay đổi
-    Kết luận: không tự động tương đương với bản triển khai đã duyệt
+    Main file: may still have a valid signature
+    Surrounding folder: user can modify
+    Conclusion: not automatically equivalent to approved deployment
 ```
 
-Đường dẫn là một điều kiện bổ sung; không nên giả định ứng dụng luôn nạp mọi phụ thuộc từ thư mục của nó. Cách tìm DLL, plug-in, cấu hình và nội dung tải về phải được khảo sát theo hành vi thật của ứng dụng.
+Path is an additional condition; do not assume an application always loads all dependencies from its own directory. How it searches for DLLs, plug-ins, configs, and downloaded content must be inspected from actual application behavior.
 
-### 6.2. Tham số có thể thay đổi hoàn toàn ý nghĩa nâng quyền
+### 6.2. Parameters can completely change elevation meaning
 
-Hai lần chạy cùng một tệp có thể mang rủi ro khác nhau:
+Two runs of the same file can carry different risks:
 
 ```text
-DeviceDiag.exe <chế độ chẩn đoán đã duyệt>
-DeviceDiag.exe <chức năng chạy thành phần bên ngoài do người dùng chọn>
+DeviceDiag.exe <approved diagnostic mode>
+DeviceDiag.exe <feature running user-selected external component>
 ```
 
-Đây là ký hiệu minh họa, không phải tham số thật của công cụ nào.
+These are illustrative notations, not real parameters of any tool.
 
-Một rule publisher rộng có thể cho phép cả hai nếu không có kiểm soát khác. Với ứng dụng hỗ trợ thực thi lệnh hoặc xử lý gói do người dùng chọn, phải xét:
+A broad publisher rule can allow both without additional controls. For applications supporting command execution or processing user-selected packages, examine:
 
-- Cách ứng dụng phân tích tham số.
-- Khả năng dùng response file hoặc file cấu hình để truyền thêm lựa chọn.
-- Đường dẫn tương đối, liên kết hoặc biến môi trường ảnh hưởng đến mục tiêu.
-- Cách xử lý nhiều dạng biểu diễn tương đương của cùng một yêu cầu.
-- Khả năng chuyển từ giao diện đồ họa sang một chức năng không thể giới hạn bằng command line.
+- How the application parses parameters.
+- Possibility of using response files or config files to pass extra options.
+- Relative paths, links, or environment variables affecting targets.
+- Handling of multiple equivalent representations of the same request.
+- Ability to pivot from the GUI to a function that cannot be restricted via command line.
 
-Chỉ kiểm tra chuỗi tham số ở launcher không đủ nếu ứng dụng sau đó nhận lệnh tùy ý qua giao diện, tệp hoặc IPC.
+Checking only parameter strings in a launcher is insufficient if the application later accepts arbitrary commands via UI, files, or IPC.
 
-### 6.3. Tiến trình con và quyền kế thừa
+### 6.3. Child processes and inherited privileges
 
-Nâng quyền cho một chương trình có thể làm phát sinh tiến trình con với quyền cao tùy cơ chế tạo tiến trình và cách Endpoint PAM can thiệp.
+Elevating a program can spawn child processes with high privileges depending on process creation mechanisms and how Endpoint PAM intervenes.
 
-Cần trả lời bằng kiểm thử:
+Answer through testing:
 
-1. Chương trình có tạo tiến trình con nào trong luồng bình thường?
-2. Tiến trình con có giữ token đặc quyền không?
-3. Quyết định nâng quyền cho tiến trình con có được đánh giá riêng không?
-4. Có thể giới hạn danh tính, chức năng hoặc quyền của tiến trình con bằng giải pháp đang dùng không?
-5. Nếu người dùng mở file dialog, plug-in manager hoặc chức năng hỗ trợ, có tạo thêm đường thực thi quyền cao không?
+1. Does the program spawn any child processes in normal flow?
+2. Do child processes retain privileged tokens?
+3. Are elevation decisions for child processes evaluated separately?
+4. Can identity, features, or privileges of child processes be restricted with the current solution?
+5. If a user opens a file dialog, plug-in manager, or help feature, does it create another elevated execution path?
 
-Không mặc định một nút “elevate application” chỉ nâng đúng một tệp rồi kết thúc. Cũng không mặc định mọi công cụ PAM đều hỗ trợ loại bỏ quyền kế thừa cho tiến trình con. Nếu không thể duy trì ranh giới cần thiết, nên đổi cách cung cấp tác vụ, chẳng hạn một dịch vụ có API hẹp hoặc một quy trình do quản trị viên vận hành.
+Do not assume an "elevate application" toggle elevates strictly one file and stops. Nor assume every PAM tool supports stripping inherited privileges from child processes. If required boundaries cannot be maintained, change how the task is provided, such as a narrowly API-scoped service or an admin-operated workflow.
 
-### 6.4. Bộ cài và trình thông dịch là trường hợp đặc biệt
+### 6.4. Installers and interpreters are special cases
 
-Bộ cài, updater, trình thông dịch và công cụ quản trị tổng quát có thể xử lý nội dung do người khác cung cấp. Người ký chương trình chủ không nhất thiết là người ký nội dung mà nó chạy.
+Installers, updaters, interpreters, and general administrative tools can process content supplied by others. The signer of the host program is not necessarily the signer of the content it runs.
 
-Ví dụ, việc tin tưởng chương trình cài đặt không tự xác minh mọi package nó được yêu cầu cài. Việc tin tưởng một trình thông dịch không tự xác minh mọi script đầu vào. Việc nâng quyền cho công cụ hỗ trợ không đảm bảo mọi module tải bổ sung đều đã được duyệt.
+For example, trusting an installer program does not automatically verify every package it is asked to install. Trusting an interpreter does not automatically verify every input script. Elevating a support tool does not ensure every additional loaded module is approved.
 
-Với các thành phần này, cần xác định đối tượng mà sản phẩm PAM thực sự đánh giá: host executable, package, script, nội dung tải về hay nhiều thành phần cùng lúc. Nếu sản phẩm chỉ kiểm tra host, rule phải được thiết kế với giới hạn đó hoặc không dùng để cấp elevation tự động cho nội dung tùy ý.
+For these components, determine what the PAM product actually evaluates: host executable, package, script, downloaded content, or multiple components together. If the product checks only the host, the rule must be designed with that limitation or not used for automatic elevation of arbitrary content.
 
-### 6.5. Khoảng cách giữa lúc kiểm tra và lúc thực thi
+### 6.5. The gap between check time and execution time
 
-Đọc thuộc tính một tệp, kiểm tra chữ ký rồi sau đó chạy bằng quyền cao là hai hành động khác nhau. Nếu tệp hoặc đường dẫn có thể bị thay trong khoảng giữa, kết quả kiểm tra ban đầu có thể không còn gắn với đối tượng thực thi.
+Reading file attributes, checking signatures, and then running with high privileges are two separate actions. If the file or path can be swapped in between, initial check results may no longer correspond to the executed object.
 
-Đây là một lý do phải dùng cơ chế elevation được thiết kế để đánh giá và thực thi an toàn, kết hợp bảo vệ đường triển khai. Một script tự gọi công cụ kiểm tra chữ ký rồi gọi lệnh chạy administrator không tự trở thành giải pháp PAM an toàn.
+This is one reason to use an elevation mechanism designed to evaluate and execute safely, combined with deployment-path protection. A script that calls a signature-check tool and then invokes an administrator launch command does not automatically become a safe PAM solution.
 
-## 7. Chữ ký, dấu thời gian, thu hồi và trạng thái không xác minh được
+## 7. Signatures, timestamps, revocation, and unverifiable states
 
-### 7.1. Không dùng ngày hết hạn làm quy tắc đơn giản duy nhất
+### 7.1. Do not use expiration date as the sole simple rule
 
-Kết quả xác minh chữ ký có thể phụ thuộc vào dấu thời gian đáng tin, trạng thái chứng thư ở thời điểm ký, chính sách thu hồi và cách nền tảng xây dựng chuỗi tin cậy.
+Signature verification results can depend on trusted timestamps, certificate status at signing time, revocation policies, and how the platform builds trust chains.
 
-Vì vậy, hai suy luận sau đều không đủ:
+Thus, both of the following inferences are insufficient:
 
-- “Chứng thư đã hết hạn hôm nay, nên mọi tệp từng ký bằng nó đều vô hiệu.”
-- “Có dấu thời gian, nên tệp luôn đáng tin bất kể sự cố sau này.”
+- "The certificate expired today, so every file ever signed with it is invalid."
+- "There is a timestamp, so the file is always trustworthy regardless of later incidents."
 
-Cần dựa trên bộ xác minh của nền tảng và chính sách tổ chức, sau đó chuyển kết quả thành quyết định elevation. Dấu thời gian không thay thế danh sách phiên bản bị cấm hoặc lệnh thu hồi quyền chạy do tổ chức ban hành.
+Rely on the platform verifier and organizational policy, then translate results into elevation decisions. Timestamps do not replace blocklists of forbidden versions or execution revocation orders issued by the organization.
 
-### 7.2. Phân biệt invalid với unknown
+### 7.2. Distinguishing invalid from unknown
 
-Các trạng thái không có ý nghĩa như nhau:
+States do not carry identical meaning:
 
-| Tình huống | Ý nghĩa đối với quyết định |
+| Situation | Decision meaning |
 |---|---|
-| Không có chữ ký phù hợp | Không đạt điều kiện publisher yêu cầu chữ ký |
-| Chữ ký không khớp nội dung | Không đạt kiểm tra tính toàn vẹn |
-| Chuỗi không được tin cậy | Không đạt điều kiện tin cậy đang áp dụng |
-| Không đủ dữ liệu để xác minh | Không thể kết luận đạt điều kiện bằng bằng chứng hiện có |
-| Xác minh thành công nhưng phiên bản bị cấm | Vẫn không được nâng theo rule đã duyệt |
+| No appropriate signature | Fails publisher condition requiring signature |
+| Signature mismatches content | Fails integrity check |
+| Chain untrusted | Fails applicable trust condition |
+| Insufficient data to verify | Cannot conclude conditions met with current evidence |
+| Verified successfully but version banned | Still not elevated under approved rule |
 
-Trạng thái không xác minh được có thể xuất hiện do mạng, dữ liệu thu hồi, trust store hoặc môi trường của endpoint. Chính sách phải quy định trước việc xử lý; không biến lỗi xác minh thành một điều kiện cho phép.
+Unverifiable states can arise from network, revocation data, trust stores, or endpoint environment issues. Policy must prescribe handling beforehand; do not turn verification errors into an allow condition.
 
-Nếu có nhu cầu vận hành offline, tổ chức cần xác định dữ liệu tin cậy nào được cache, thời gian sử dụng, cách cập nhật và giới hạn của kết quả cache. Không thể vừa yêu cầu thông tin thu hồi tức thời vừa hứa đảm bảo quyết định đó khi endpoint hoàn toàn không có kênh nhận thông tin mới.
+If offline operation is needed, the organization must determine which trust data is cached, validity duration, update method, and limits of cached results. You cannot simultaneously require real-time revocation information and promise that guarantee when an endpoint has no channel to receive updates.
 
-### 7.3. Đổi chứng thư và sự cố khóa ký
+### 7.3. Certificate rotation and signing key compromise
 
-Gia hạn hoặc đổi chứng thư là sự kiện vận hành bình thường nhưng cần được kiểm soát. Quy trình có thể gồm:
+Certificate renewal or replacement is a normal operational event but must be controlled. A workflow may include:
 
-1. Nhận thông tin thay đổi từ kênh nhà cung cấp đã được xác thực.
-2. Thu thập bản phát hành mới qua kênh phân phối được duyệt.
-3. Xác minh người ký, sản phẩm và hành vi.
-4. Kiểm thử rule cập nhật trên nhóm nhỏ.
-5. Phân phối chính sách và theo dõi kết quả.
-6. Loại bỏ điều kiện cũ theo kế hoạch và nhu cầu hỗ trợ.
+1. Receive change notice from an authenticated vendor channel.
+2. Acquire new release through an approved distribution channel.
+3. Verify signer, product, and behavior.
+4. Test updated rule on a small group.
+5. Distribute policy and monitor results.
+6. Retire old conditions per schedule and support needs.
 
-Nếu nghi ngờ khóa ký bị lộ, không chỉ đợi bộ xác minh hệ điều hành thay đổi kết quả. Tổ chức có thể cần vô hiệu rule, chặn hash hoặc phiên bản cụ thể, thu thập bằng chứng và triển khai bản thay thế. Hiệu lực của biện pháp phụ thuộc việc endpoint đã nhận và áp dụng chính sách mới.
+If a signing key is suspected compromised, do not merely wait for OS verification results to change. The organization may need to disable the rule, block specific hashes or versions, collect evidence, and deploy replacements. Effectiveness depends on endpoints receiving and applying the new policy.
 
-## 8. Khảo sát chữ ký và quyền truy cập một cách chỉ đọc
+## 8. Read-only inspection of signatures and access rights
 
-Trên một máy Windows kiểm thử, có thể dùng PowerShell để quan sát chữ ký của tệp cụ thể:
+On a Windows test machine, PowerShell can be used to observe a specific file's signature:
 
 ```powershell
 $applicationPath = 'C:\Program Files\Example Devices\DeviceDiag\DeviceDiag.exe'
@@ -337,85 +337,85 @@ $installationDirectory = [System.IO.Path]::GetDirectoryName($applicationPath)
     Select-Object IdentityReference, FileSystemRights, AccessControlType, IsInherited
 ```
 
-Đoạn lệnh chỉ đọc, không nâng quyền và không thay đổi chính sách. Cần thay đường dẫn minh họa bằng đúng tệp trong môi trường kiểm thử; nếu tệp không tồn tại, dừng và xác định lại đối tượng.
+This snippet is read-only, does not elevate privileges, and does not alter policies. Replace the illustrative path with the exact file in the test environment; if the file does not exist, stop and re-identify the target.
 
-Giới hạn của kết quả:
+Limitations of the output:
 
-- `Status` là quan sát từ cơ chế xác minh mà lệnh sử dụng trong môi trường đó; không bảo đảm trùng mọi quyết định của agent PAM.
-- Chứng thư hiển thị giúp điều tra, không tự chứng minh ứng dụng được duyệt cho tác vụ.
-- Hash hỗ trợ định danh hiện vật đã quan sát, không bảo đảm nó là đối tượng agent sẽ nâng ở một lần chạy khác.
-- Danh sách ACE không tự là phân tích effective access đầy đủ; còn có nhóm, quyền kế thừa, thư mục cha và các đường ghi khác.
-- Chưa khảo sát toàn bộ phụ thuộc, cập nhật, tiến trình con hay giao diện điều khiển của ứng dụng.
+- `Status` is an observation from the verification mechanism used by that command in that environment; not guaranteed to match every decision of the PAM agent.
+- Displayed certificates aid investigation, but do not automatically prove the application is approved for the task.
+- The hash helps identify the observed artifact, not guarantee it is the object the agent will elevate on another run.
+- The ACE list is not a full effective-access analysis; groups, inherited permissions, parent folders, and other write paths also exist.
+- Dependencies, updaters, child processes, or control interfaces of the application have not yet been inspected.
 
-Không biến đoạn khảo sát này thành launcher có quyền cao. Việc cấp elevation cần do cơ chế kiểm soát được triển khai và kiểm thử đảm nhiệm.
+Do not turn this inspection snippet into a privileged launcher. Elevation must be handled by deployed and tested control mechanisms.
 
-## 9. Kế hoạch triển khai từ thử nghiệm đến vận hành
+## 9. Rollout plan from test to operations
 
-### 9.1. Lập hồ sơ ứng dụng
+### 9.1. Application profiling
 
-Hồ sơ tối thiểu nên có mục đích, owner nghiệp vụ, owner kỹ thuật, nguồn phân phối, thành phần thực thi, người ký được chấp nhận, phiên bản được duyệt và lý do cần elevation.
+A minimum profile should have purpose, business owner, technical owner, distribution source, executable components, accepted signers, approved versions, and justification for elevation.
 
-Cần ghi rõ cả đường tác động: ứng dụng sửa tài nguyên gì, có cài service hoặc driver không, có tác động lâu dài sau khi tiến trình kết thúc không. Một lần chạy ngắn vẫn có thể tạo thay đổi đặc quyền tồn tại lâu.
+Also specify impact paths: which resources the application edits, whether it installs services or drivers, and whether it creates lasting effects after the process exits. Even a brief run can create long-lived privileged changes.
 
-### 9.2. Quan sát và kiểm thử ở nhóm nhỏ
+### 9.2. Observation and small-group testing
 
-Chạy chế độ quan sát nếu sản phẩm hỗ trợ và thu thập luồng sử dụng thật. Quan sát giúp tìm rule phù hợp nhưng không tự chứng minh an toàn; một thời gian không có sự cố không thay cho kiểm thử đường lạm dụng.
+Run observation mode if supported by the product and collect actual usage flows. Observation helps find candidate rules but does not prove safety; an incident-free period does not replace testing abuse paths.
 
-Sau đó áp dụng cho nhóm pilot có khả năng hỗ trợ và rollback. Xác nhận người dùng hoàn thành công việc bằng tài khoản thường, không cần nhận mật khẩu quản trị và không xuất hiện đường thực thi quyền cao ngoài phạm vi.
+Next, apply to a pilot group with support and rollback capability. Confirm users complete work using standard accounts, without receiving admin passwords, and without out-of-scope elevated paths appearing.
 
-### 9.3. Mở rộng có điều kiện
+### 9.3. Conditional expansion
 
-Chỉ mở rộng sau khi các kiểm thử bắt buộc đã có kết quả. Tách vòng triển khai theo nhóm thiết bị, phiên bản hệ điều hành hoặc phiên bản ứng dụng nếu môi trường khác nhau có thể ảnh hưởng đến hành vi.
+Expand only after mandatory tests produce results. Split rollout rings by device group, OS version, or application version if environmental differences could affect behavior.
 
-Với mỗi lần thay đổi rule hoặc cập nhật ứng dụng, ghi phiên bản chính sách, hiện vật kiểm thử và kết quả. Điều này giúp phân biệt một lỗi ứng dụng với một thay đổi signer hoặc một rule được phân phối sai.
+For each rule change or application update, record policy version, test artifacts, and outcomes. This helps distinguish an application bug from a signer change or a misdistributed rule.
 
-### 9.4. Rollback và thu hồi
+### 9.4. Rollback and revocation
 
-Rollback không có nghĩa là cấp local admin cho toàn bộ người dùng. Phương án có thể là tạm dừng tác vụ, quay về gói đã kiểm thử còn được hỗ trợ hoặc chuyển tác vụ sang quy trình hỗ trợ có kiểm soát.
+Rollback does not mean granting local admin to all users. Options include pausing the task, reverting to a still-supported tested package, or shifting the task to a controlled support workflow.
 
-Thu hồi rule thường ảnh hưởng đến yêu cầu elevation mới sau khi endpoint nhận chính sách. Nó không tự đảm bảo đã dừng mọi tiến trình được nâng trước đó, gỡ service vừa cài hoặc đảo ngược thay đổi hệ thống. Cần có các bước riêng cho những tác động đó.
+Revoking a rule usually affects new elevation requests after the endpoint receives the policy. It does not automatically guarantee previously elevated processes have stopped, newly installed services were removed, or system changes were reverted. Separate steps are needed for those effects.
 
-## 10. Ma trận kiểm thử có bằng chứng
+## 10. Evidence-backed test matrix
 
-Mỗi ca thử phải ghi rõ bản tệp, người dùng, endpoint, phiên bản policy, hành động thực hiện, kết quả dự kiến và kết quả quan sát. Không chỉ kiểm tra có xuất hiện hộp thoại hay không; cần xác minh quyền thực tế của tiến trình và tác động lên tài nguyên.
+Each test case must record file version, user, endpoint, policy version, action performed, expected result, and observed result. Do not check only whether a dialog appears; verify actual process privileges and resource impacts.
 
-| Ca thử | Điều kiện chính | Kết quả mong đợi |
+| Test case | Key condition | Expected outcome |
 |---|---|---|
-| Tác vụ hợp lệ | Đúng nhóm, đúng bản triển khai, đúng thành phần | Hoàn thành tác vụ với phạm vi elevation đã thiết kế |
-| Người dùng ngoài phạm vi | Cùng tệp nhưng không thuộc nhóm được duyệt | Không được elevation theo rule này |
-| Thiết bị ngoài phạm vi | Cùng người dùng và tệp | Không được elevation theo rule này |
-| Cùng publisher, sản phẩm khác | Chữ ký hợp lệ nhưng không đúng công cụ | Không được elevation theo rule này |
-| Tên gần giống | Metadata hoặc tên hiển thị giống, signer không đúng | Không khớp danh tính đã duyệt |
-| Tệp bị sửa | Nội dung thuộc phạm vi ký bị thay đổi | Không được elevation dựa trên chữ ký đó |
-| Bản cũ bị cấm | Chữ ký hợp lệ, phiên bản ngoài tập duyệt | Không được elevation theo rule |
-| Bản mới chưa duyệt | Thay đổi chưa qua quy trình phát hành | Đi theo quy trình duyệt, không mặc định được phép |
-| Chép vào Downloads | Tệp chính vẫn hợp lệ, vị trí không đáp ứng | Không được elevation tự động theo đặc tả |
-| Đầu vào thực thi tùy ý | Tác vụ khác ngoài phạm vi được duyệt | Không tạo đường thực thi tùy ý bằng quyền cao |
-| Tiến trình con | Ứng dụng tạo helper hoặc mở công cụ khác | Đáp ứng đúng ranh giới quyền đã được chứng minh |
-| Không xác minh được chữ ký | Thiếu dữ liệu tin cậy cần thiết | Xử lý theo quy tắc đã định, không tự mở rộng quyền |
-| Đổi signer | Gói hợp lệ theo nhà cung cấp nhưng signer mới | Kiểm tra quy trình chuyển đổi và điều kiện rule |
-| Thu hồi policy | Endpoint đã nhận bản thu hồi | Yêu cầu mới không còn được cấp theo rule đã thu hồi |
+| Valid task | Right group, right deployment, right component | Completes task with designed elevation scope |
+| Out-of-scope user | Same file but outside approved group | Not elevated under this rule |
+| Out-of-scope device | Same user and file | Not elevated under this rule |
+| Same publisher, different product | Valid signature but wrong tool | Not elevated under this rule |
+| Lookalike name | Similar metadata or display name, wrong signer | Does not match approved identity |
+| Modified file | Content within signed scope altered | Not elevated based on that signature |
+| Banned old version | Valid signature, version outside approved set | Not elevated under rule |
+| Unapproved new version | Change not yet through release workflow | Goes through approval flow, not allowed by default |
+| Copied to Downloads | Main file still valid, location unmet | Not automatically elevated per spec |
+| Arbitrary execution input | Other task outside approved scope | Does not create arbitrary elevated execution path |
+| Child process | App spawns helper or opens another tool | Meets proven privilege boundaries |
+| Unverifiable signature | Missing required trust data | Handled per defined rule, does not auto-expand privileges |
+| Signer change | Vendor-valid package but new signer | Validates transition workflow and rule conditions |
+| Policy revocation | Endpoint received revocation | New requests are no longer granted under revoked rule |
 
-Các tình huống có thể gây hỏng ứng dụng hoặc thay đổi hệ thống phải thực hiện trong môi trường thử nghiệm phù hợp, bằng bản sao và dữ liệu thử. Không sửa hiện vật sản xuất để tạo ca chữ ký lỗi.
+Scenarios that can break applications or alter system state must run in an appropriate test environment using copies and test data. Do not modify production artifacts to create signature-error test cases.
 
-Một lỗi kiểm thử quan trọng là chỉ thấy thao tác bị chặn nhưng không biết rule nào gây chặn. Cần đối chiếu log quyết định để đảm bảo ca thử đang kiểm tra đúng rule publisher và không bị che bởi một kiểm soát khác.
+An important testing mistake is seeing an action blocked without knowing which rule blocked it. Cross-check decision logs to ensure the test case is testing the publisher rule itself and not being masked by another control.
 
-## 11. Ghi log phục vụ kiểm toán và điều tra
+## 11. Logging for audit and investigation
 
-Một sự kiện elevation nên giúp trả lời được ai đã yêu cầu, đối tượng nào được nâng, vì sao được phép và kết quả ra sao.
+An elevation event should answer who requested, which object was elevated, why it was permitted, and what happened.
 
-Các trường hữu ích gồm:
+Useful fields include:
 
-- Thời điểm, định danh endpoint và phiên bản agent.
-- Định danh người yêu cầu, nhóm hoặc phạm vi đã dùng trong quyết định.
-- Rule ID, phiên bản chính sách và nguồn phân phối.
-- Đường dẫn, hash, sản phẩm và phiên bản tệp được đánh giá.
-- Danh tính người ký cùng kết quả xác minh liên quan.
-- Quyết định cho phép hoặc từ chối và lý do.
-- Tương quan với tiến trình cha, tiến trình con hoặc phiên thực thi nếu sản phẩm hỗ trợ.
-- Kết quả thực thi hoặc mã kết thúc nếu có.
+- Timestamp, endpoint identifier, and agent version.
+- Requester identity, group or scope used in the decision.
+- Rule ID, policy version, and distribution source.
+- Path, hash, product, and version of the evaluated file.
+- Signer identity along with relevant verification result.
+- Allow or deny decision and reason.
+- Correlation with parent process, child processes, or execution session if supported by the product.
+- Execution outcome or exit code if available.
 
-Ví dụ sự kiện mô tả:
+Descriptive event example:
 
 ```json
 {
@@ -436,87 +436,87 @@ Ví dụ sự kiện mô tả:
 }
 ```
 
-Đây là cấu trúc minh họa, không phải cam kết về schema của bất kỳ sản phẩm nào. Trong bằng chứng thực tế, hash và định danh signer phải là giá trị thật hoặc tham chiếu phân giải được.
+This is an illustrative structure, not a guaranteed schema of any product. In real evidence, hashes and signer identifiers must be actual values or resolvable references.
 
-Command line, tên đường dẫn và log ứng dụng có thể chứa dữ liệu cá nhân hoặc bí mật. Chỉ thu thập phần cần thiết, che thông tin nhạy cảm theo chính sách và kiểm soát người được đọc log. Việc che dữ liệu phải giữ đủ khả năng xác định chức năng đã được gọi và liên kết hiện vật liên quan.
+Command lines, path names, and application logs can contain personal data or secrets. Collect only what is needed, mask sensitive details per policy, and restrict log readers. Masking must still preserve the ability to identify which function was invoked and link related artifacts.
 
-Cần cảnh báo khi xuất hiện các mẫu như số lần elevation tăng đột biến, bản mới bất thường, signer thay đổi, ứng dụng chạy từ vị trí lạ hoặc tiến trình con không thuộc hồ sơ đã duyệt. Một sự kiện hợp lệ về chữ ký vẫn có thể là tín hiệu điều tra nếu hành vi khác thường.
+Alert on patterns like elevation count spikes, unusual new builds, signer changes, apps launching from strange locations, or child processes outside the approved profile. Even a signature-valid event can be an investigative signal if behavior is abnormal.
 
-## 12. Tình huống thực hành: công cụ đúng publisher nhưng rule quá rộng
+## 12. Practical scenario: right publisher tool, overly broad rule
 
-### 12.1. Thiết kế ban đầu
+### 12.1. Initial design
 
-Một nhóm triển khai rule:
+A team deploys a rule:
 
 ```text
-Người dùng: nhóm hỗ trợ
-Điều kiện ứng dụng: chữ ký hợp lệ của Example Devices
-Hành động: elevation tự động
+Users: support group
+Application condition: valid signature of Example Devices
+Action: automatic elevation
 ```
 
-Nhà cung cấp này phát hành cả công cụ chẩn đoán, công cụ cài firmware và một tiện ích hỗ trợ có chức năng chạy thành phần bên ngoài. Các tệp đều có cùng danh tính người ký được rule chấp nhận.
+This vendor releases a diagnostic tool, a firmware installer, and a support utility capable of running external components. All files share the same signer identity accepted by the rule.
 
-Trong thử nghiệm, kỹ thuật viên chạy được công cụ chẩn đoán. Kết quả đó chỉ chứng minh luồng hợp lệ hoạt động; chưa chứng minh phạm vi của rule chỉ bao phủ công cụ này.
+In testing, a technician successfully runs the diagnostic tool. That result proves only that the happy path works; it does not prove the rule's scope covers only this tool.
 
-### 12.2. Phát hiện
+### 12.2. Finding
 
-Một thành viên khác chạy tiện ích hỗ trợ cùng publisher và nhận elevation. Rule không có điều kiện về sản phẩm hoặc tệp, nên hành vi này có thể hoàn toàn đúng với cấu hình nhưng sai với yêu cầu nghiệp vụ.
+Another member runs the support utility from the same publisher and receives elevation. The rule lacks product or file conditions, so this behavior may strictly match the configuration while violating business intent.
 
-Khi điều tra cần tách:
+During investigation, separate:
 
-- Lỗi thực thi: agent không làm đúng policy.
-- Lỗi chính sách: policy cho phép rộng hơn tác vụ được duyệt.
-- Lỗi ứng dụng: công cụ được duyệt cung cấp đường tác động vượt phạm vi mong muốn.
+- Enforcement failure: agent failed to follow policy.
+- Policy flaw: policy permits broader scope than approved task.
+- Application flaw: approved tool provides an action path beyond desired scope.
 
-Ở tình huống này, bằng chứng ban đầu chỉ ra lỗi chính sách. Tuy nhiên, vẫn cần đánh giá công cụ chẩn đoán vì thu hẹp tên tệp không loại bỏ mọi rủi ro từ đầu vào và phụ thuộc của chính nó.
+In this scenario, initial evidence points to a policy flaw. Still, evaluate the diagnostic tool too because narrowing filename does not remove all risks from its own inputs and dependencies.
 
-### 12.3. Điều chỉnh
+### 12.3. Adjustment
 
-Nhóm triển khai thu hẹp rule đến đúng thành phần, tập phiên bản được duyệt, vị trí triển khai được bảo vệ và phạm vi thiết bị. Họ đánh giá các tiến trình con, nguồn cấu hình và chức năng nhập dữ liệu của ứng dụng.
+The deployment team narrows the rule to the exact component, approved version set, protected deployment location, and device scope. They evaluate child processes, configuration sources, and input functions of the application.
 
-Nếu một chức năng cần thiết vẫn cho phép thực thi tùy ý và không thể kiểm soát phù hợp bằng sản phẩm hiện có, họ không tuyên bố rule đã đạt least privilege. Tác vụ được chuyển sang một cơ chế hẹp hơn hoặc một quy trình hỗ trợ có phê duyệt.
+If a required feature still allows arbitrary execution and cannot be adequately controlled by the current product, they do not claim the rule achieves least privilege. The task is shifted to a narrower mechanism or an approval-based support workflow.
 
-Sau điều chỉnh, nhóm chạy lại cả ca hợp lệ và ca cùng publisher nhưng khác sản phẩm. Log phải chỉ ra đúng rule, đúng đối tượng và kết quả từ chối phù hợp.
+After adjusting, the team re-runs both the valid case and the same-publisher-different-product case. Logs must pinpoint the exact rule, exact target, and proper denial outcome.
 
-## 13. Bài tập thiết kế
+## 13. Design exercise
 
-Giả sử một nhà cung cấp có hai công cụ ký bằng cùng một chứng thư:
+Suppose a vendor has two tools signed with the same certificate:
 
-- `HardwareCheck.exe` chỉ phục vụ chẩn đoán theo hồ sơ được cung cấp.
-- `SupportRunner.exe` có khả năng chạy module do người dùng chỉ định.
+- `HardwareCheck.exe` serves diagnostics only using a supplied profile.
+- `SupportRunner.exe` can run modules specified by the user.
 
-Tổ chức muốn nhóm hỗ trợ chạy `HardwareCheck.exe` để xử lý sự cố trên một nhóm máy trạm.
+The organization wants the support team to run `HardwareCheck.exe` to troubleshoot incidents on a group of workstations.
 
-Hãy viết một đặc tả ngắn gồm:
+Write a short specification containing:
 
-1. Tác vụ nào thực sự cần quyền cao và bằng chứng cần thu thập để xác nhận.
-2. Danh tính publisher và các điều kiện bổ sung để giới hạn rule.
-3. Yêu cầu với vị trí triển khai, cấu hình và phụ thuộc.
-4. Các ca thử chống việc dùng `SupportRunner.exe` hoặc đầu vào khác để mở rộng quyền.
-5. Cách xử lý khi signer đổi, phiên bản cũ bị cấm hoặc không xác minh được chữ ký.
-6. Cách xác nhận thu hồi đã đến endpoint và cách xử lý tiến trình đã chạy trước khi thu hồi.
+1. Which task genuinely requires high privileges and evidence to collect to confirm.
+2. Publisher identity and additional conditions to restrict the rule.
+3. Requirements for deployment location, configurations, and dependencies.
+4. Test cases preventing use of `SupportRunner.exe` or other inputs to expand privileges.
+5. Handling when signer changes, an old version is banned, or signatures cannot be verified.
+6. How to confirm revocation reached endpoints and handle processes running before revocation.
 
-Một hướng giải phù hợp phải làm rõ rằng cùng chứng thư không đồng nghĩa cùng quyền. Đồng thời, không được chỉ tin lời mô tả rằng `HardwareCheck.exe` “chỉ chẩn đoán”; cần kiểm tra hành vi thực tế, nguồn đầu vào và các thành phần nó có thể gọi.
+An appropriate solution must clarify that the same certificate does not mean the same privileges. Also, do not blindly trust a description saying `HardwareCheck.exe` is "diagnostics only"; verify actual behavior, input sources, and components it can invoke.
 
-Tiêu chí đánh giá thiết kế là ranh giới quyền có thể thực thi và có bằng chứng, chứ không phải số lượng điều kiện được viết trong đặc tả.
+The evaluation criterion for design is enforceable and evidenced privilege boundaries, not the number of conditions written in the spec.
 
-## 14. Các ngộ nhận cần tránh
+## 14. Misconceptions to avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Có chữ ký hợp lệ là được nâng quyền | Chữ ký chỉ là một điều kiện của quyết định PAM |
-| Tên công ty trong metadata là publisher đã xác minh | Cần dùng danh tính người ký từ kết quả xác minh phù hợp |
-| Cùng publisher thì mọi công cụ đều tương đương | Mỗi công cụ có chức năng, đầu vào và mức rủi ro riêng |
-| Đúng đường dẫn là không thể thay thế | Phải xét quyền ghi, cập nhật và các đường tác động khác |
-| Chặn command line là đã chặn mọi chức năng | GUI, file cấu hình, IPC hoặc plug-in vẫn có thể đổi hành vi |
-| Nâng một chương trình chỉ tác động đến một tiến trình | Tiến trình con và thay đổi lâu dài cần được đánh giá |
-| Thu hồi rule lập tức hoàn tác mọi tác động | Cần xác nhận đồng bộ policy và xử lý riêng tiến trình, service, thay đổi hệ thống |
-| Một script kiểm tra chữ ký rồi chạy admin là đủ | Cần bảo vệ cả quyết định, đối tượng thực thi và vòng đời elevation |
+| Valid signature means elevate | Signature is only one condition in the PAM decision |
+| Company name in metadata is verified publisher | Use signer identity from appropriate verification results |
+| Same publisher means all tools are equivalent | Each tool has distinct features, inputs, and risk levels |
+| Right path cannot be replaced | Check write permissions, updates, and other impact paths |
+| Blocking command line blocks all features | GUI, config files, IPC, or plug-ins can still change behavior |
+| Elevating a program affects only one process | Child processes and lasting changes must be assessed |
+| Revoking a rule immediately undoes all effects | Confirm policy sync and handle processes, services, and system changes separately |
+| A script checking signature then running admin suffices | Protect the decision, execution target, and elevation lifecycle |
 
-## 15. Điểm cần ghi nhớ
+## 15. Key takeaways
 
-Elevation by publisher giúp duy trì khả năng nhận diện ứng dụng qua các bản phát hành, giảm phụ thuộc vào việc duyệt từng hash. Giá trị này chỉ hữu ích khi chính sách vẫn bám vào tác vụ cụ thể.
+Elevation by publisher helps maintain application recognition across releases, reducing reliance on approving every hash. This value is only useful when policy stays anchored to a specific task.
 
-Một thiết kế tốt kết hợp người ký được xác minh với đúng thành phần, phiên bản, nguồn triển khai, phạm vi người dùng và hành vi thực thi. Nó cũng kiểm soát hoặc thay thế những đường làm quyền cao lan sang tiến trình con, nội dung đầu vào hay phụ thuộc không được bảo vệ.
+A good design combines a verified signer with the exact component, version, deployment source, user scope, and execution behavior. It also controls or replaces paths where high privileges spill over to child processes, input content, or unprotected dependencies.
 
-Khi vận hành, cần theo dõi thay đổi signer, duy trì bằng chứng kiểm thử và có khả năng thu hồi đã được xác nhận trên endpoint. Kết quả cần đạt là người dùng làm được công việc đã duyệt mà không sở hữu quyền quản trị thường trực hoặc một đường thực thi tùy ý có đặc quyền.
+In operations, monitor signer changes, retain test evidence, and maintain verified revocation capability on endpoints. The desired outcome is that users accomplish approved work without holding standing administrative privileges or an arbitrary privileged execution path.

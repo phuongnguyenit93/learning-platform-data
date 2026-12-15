@@ -1,42 +1,42 @@
-# Mask PII trong log
+# Mask PII in logs
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Giải thích **PII (Personally Identifiable Information)** và dữ liệu có thể định danh trực tiếp/gián tiếp; hiểu tại sao **log, trace, metric, crash dump và audit event** cũng là tài sản dữ liệu có phân loại, purpose, quyền và retention riêng.
-- Phân biệt **không ghi từ đầu (data minimization), omission, redaction, masking, tokenization, pseudonymization, keyed fingerprint và anonymization**, cùng mức rủi ro còn lại của từng cách.
-- Thiết kế **logging contract có allowlist**, chọn event, field, kiểu dữ liệu, precision, reason code, correlation ID, thời hạn lưu và recipient thay vì ghi toàn bộ object/request.
-- Nhận diện đường rò PII và secrets qua HTTP headers, query/path, body, SQL bind variables, ORM, stack trace, exception message, MDC, trace attributes, baggage, metrics labels, APM, message broker, SDK, proxy, collector và CI logs.
-- Đặt **điểm kiểm soát sớm nhất khả thi** trong ứng dụng, bổ sung redaction tại formatter/collector/exporter như defense in depth; không nhầm một regex cuối pipeline với giải pháp bảo đảm mọi PII đã biến mất.
-- Lập kế hoạch theo **data inventory, classification, purpose, actor, subject, tenant, action, source version, destination, backup và retention** trong mô-đun bảo vệ dữ liệu.
-- Viết ví dụ **Java/Spring Boot, SLF4J, Python, JSON Schema, YAML policy, OpenTelemetry-style pipeline** nhằm log metadata an toàn, không ghi raw payload hoặc token.
-- Thiết kế **audit event có thể kiểm chứng** nhưng không tạo thêm bản sao raw của dữ liệu đang cần xóa; phân biệt operational/debug logs với security audit/evidence.
-- Kiểm thử bằng **synthetic canary, contract tests, negative tests và cross-sink search**, xử lý false positive/false negative và schema drift.
-- Ứng phó đúng khi log đã chứa PII: containment, truy tìm bản sao, hạn chế truy cập, rotation secrets khi cần, retention/hold review, cleanup và báo kết quả có phạm vi.
+- Explain **PII (Personally Identifiable Information)** and directly/indirectly identifiable data; understand why **logs, traces, metrics, crash dumps, and audit events** are also data assets with their own classification, purpose, permissions, and retention.
+- Distinguish between **not logging in the first place (data minimization), omission, redaction, masking, tokenization, pseudonymization, keyed fingerprinting, and anonymization**, along with the residual risk of each approach.
+- Design a **logging contract with an allowlist**, selecting events, fields, data types, precision, reason codes, correlation IDs, retention periods, and recipients instead of logging whole objects/requests.
+- Identify PII and secret leak paths through HTTP headers, query/path parameters, bodies, SQL bind variables, ORMs, stack traces, exception messages, MDC, trace attributes, baggage, metric labels, APMs, message brokers, SDKs, proxies, collectors, and CI logs.
+- Place **control points as early as possible** in the application, adding redaction at formatters/collectors/exporters as defense in depth; never mistake an end-of-pipeline regex for a guarantee that all PII is gone.
+- Plan around **data inventory, classification, purpose, actor, subject, tenant, action, source version, destination, backup, and retention** within the data protection module.
+- Write examples in **Java/Spring Boot, SLF4J, Python, JSON Schema, YAML policy, and OpenTelemetry-style pipelines** to log safe metadata without recording raw payloads or tokens.
+- Design **verifiable audit events** without creating additional raw copies of data that needs to be deleted; distinguish operational/debug logs from security audits/evidence.
+- Test using **synthetic canaries, contract tests, negative tests, and cross-sink searches**, handling false positives/false negatives and schema drift.
+- Respond properly when logs already contain PII: containment, tracing copies, restricting access, rotating secrets when needed, retention/hold review, cleanup, and scoped reporting.
 
-Bài thuộc chương **Logging và telemetry** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mô-đun hướng đến phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, purpose và sharing scope tới masking, hạn chế thu thập, retention, xóa, bảo vệ log, bản sao và dữ liệu test trong toàn bộ vòng đời. **Mask PII trong log** không chỉ là thay vài chữ số bằng dấu sao; đó là thiết kế một chuỗi thu thập–biến đổi–lưu–chuyển–đọc–hết hạn sao cho telemetry **đủ giúp vận hành**, nhưng không trở thành **kho hồ sơ khách hàng thứ hai**.
+This lesson belongs to the **Logging and telemetry** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on data classification and minimization from inventory, sensitivity labeling, purpose, and sharing scope to masking, collection restriction, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle. **Masking PII in logs** is not just replacing a few digits with asterisks; it is designing a collect–transform–store–transfer–read–expire chain so telemetry **adequately supports operations** without becoming **a second customer record store**.
 
-## 1. Vì sao log là bề mặt rò dữ liệu?
+## 1. Why are logs a data leak surface?
 
-Trong một ứng dụng, log thường đi qua nhiều nơi:
+In an application, logs typically pass through many places:
 
-1. Developer ghi `log.debug("request={}", request)`.
-2. Framework/HTTP client ghi URL, headers, body khi debug.
-3. Application runtime ghi stack trace và exception message.
-4. Container đưa stdout/stderr tới logging agent.
-5. Agent gom, parse, thêm metadata và buffer trên disk.
-6. Collector chuyển tới log platform, APM/SIEM, SaaS hoặc data lake.
-7. Index/search/alert/ticket/dashboard tiếp tục tạo bản sao.
-8. Hệ lưu trữ log có snapshot, replica, cold archive và backup.
-9. Export từ incident hoặc download CSV tạo bản ở thiết bị người xem.
-10. Retention engine dọn ở từng hệ theo cơ chế khác nhau.
+1. A developer writes `log.debug("request={}", request)`.
+2. Frameworks/HTTP clients log URLs, headers, and bodies during debugging.
+3. The application runtime logs stack traces and exception messages.
+4. The container sends stdout/stderr to a logging agent.
+5. The agent collects, parses, enriches metadata, and buffers on disk.
+6. The collector forwards to a log platform, APM/SIEM, SaaS, or data lake.
+7. Indexing/search/alerts/tickets/dashboards continue creating copies.
+8. Log storage maintains snapshots, replicas, cold archives, and backups.
+9. Incident exports or CSV downloads create copies on viewers' devices.
+10. Retention engines clean up each system under different mechanisms.
 
-**Một lần ghi raw email, giấy tờ hoặc token ở bước 1 có thể tạo nhiều bản khó thu hồi về sau.** Trong khi database nghiệp vụ có field-level access và row-level policy, kho log thường được nhiều nhóm vận hành truy cập và có công cụ search/export rất mạnh.
+**A single write of a raw email, ID document, or token at step 1 can create many copies that are hard to recall later.** While business databases have field-level access and row-level policies, log stores are often accessible to many operational teams and feature powerful search/export tools.
 
-### Ví dụ sự cố
+### Incident example
 
-Ứng dụng xác minh danh tính chỉ cần báo lý do OCR lỗi. Developer ghi:
+An identity verification app only needs to report why OCR failed. A developer logs:
 
 ```text
 ERROR OCR failed; request={
@@ -47,9 +47,9 @@ ERROR OCR failed; request={
 }
 ```
 
-Dữ liệu ví dụ là tổng hợp. Nhưng trong production, nếu request thực được dump, cả ảnh giấy tờ có thể xuất hiện ở console, collector, alert và backup.
+The example data is synthetic. In production, however, if real requests are dumped, the entire document image can appear in the console, collector, alerts, and backups.
 
-Một event vận hành hữu ích hơn:
+A more useful operational event:
 
 ```json
 {
@@ -63,81 +63,81 @@ Một event vận hành hữu ích hơn:
 }
 ```
 
-Ngay cả `caseRef` là opaque ID vẫn có thể liên kết tới chủ thể; cần scope, quyền, purpose và retention, không tự coi là anonymous.
+Even though `caseRef` is an opaque ID, it can still be linked to a subject; it requires scope, permissions, purpose, and retention, and must not be assumed anonymous.
 
-## 2. PII và dữ liệu nhạy cảm trong telemetry
+## 2. PII and sensitive data in telemetry
 
-**PII** là thông tin có thể xác định hoặc liên kết đến một cá nhân trực tiếp hoặc gián tiếp, tùy ngữ cảnh và quy định áp dụng.
+**PII** is information that can identify or be linked to an individual directly or indirectly, depending on context and applicable regulations.
 
-| Loại | Ví dụ dữ liệu | Vì sao cần review trong log? |
+| Category | Example data | Why review in logs? |
 | --- | --- | --- |
-| Định danh trực tiếp | Tên, email, số điện thoại, số giấy tờ | Có thể nhận diện người |
-| Định danh gián tiếp | IP, device ID, account ref, location, session ID | Có thể liên kết theo tập dữ liệu/độ chi tiết |
-| Dữ liệu tài chính | Số tài khoản, thông tin thanh toán, giao dịch | Lộ giao dịch/người sở hữu |
-| Dữ liệu xác minh | Ảnh giấy tờ, OCR text, face image, signature | Rất khó thu hồi sau khi ghi |
-| Dữ liệu hành vi | URL, lịch sử tìm kiếm, lịch hẹn, thao tác | Có thể phản ánh hoạt động cá nhân |
-| Dữ liệu sức khỏe/nhạy cảm khác | Chẩn đoán, ghi chú, thuộc tính cá nhân | Rủi ro tăng theo bối cảnh |
-| Biến liên kết | Customer ID, stable hash, order ID, tenant-case refs | Ghép nối để tái định danh |
-| Free text | Nội dung ticket, user comment, AI prompt | Có thể chứa bất kỳ PII nào |
-| File/metadata | Filename, EXIF, request path, object key | Có thể nhúng tên/email/ID |
-| Secret (không nhất thiết là PII) | Password, API key, session cookie, bearer token, private key | Có thể cấp quyền truy cập dữ liệu |
+| Direct identifiers | Name, email, phone number, ID number | Can identify a person |
+| Indirect identifiers | IP, device ID, account ref, location, session ID | Can link across datasets/granularity |
+| Financial data | Account number, payment info, transactions | Exposes transactions/owners |
+| Verification data | Document images, OCR text, face image, signature | Very hard to recall once logged |
+| Behavioral data | URL, search history, appointments, actions | Can reflect personal activities |
+| Health/other sensitive data | Diagnoses, notes, personal attributes | Risk increases by context |
+| Linkable variables | Customer ID, stable hash, order ID, tenant-case refs | Joined to re-identify |
+| Free text | Ticket content, user comments, AI prompts | May contain any PII |
+| Files/metadata | Filename, EXIF, request path, object key | May embed name/email/ID |
+| Secrets (not necessarily PII) | Password, API key, session cookie, bearer token, private key | Can grant access to data |
 
-**PII masking và secret redaction có mục tiêu giao nhau nhưng không đồng nhất.** Một token không phải thông tin cá nhân trong mọi bối cảnh vẫn phải **không được ghi vào log** vì có khả năng xác thực. Với secrets, ưu tiên **omit hoặc redact toàn bộ**, không dùng last-four masking như với số điện thoại.
+**PII masking and secret redaction have overlapping but non-identical goals.** A token that is not personal data in every context still **must not be logged** because it enables authentication. For secrets, prioritize **complete omission or full redaction**, not last-four masking as used for phone numbers.
 
-### Classification tại nguồn
+### Classification at the source
 
-Dùng một hệ nhãn như `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` theo chính sách tổ chức, thêm data category và purpose khi cần. Nhãn phải truyền tới các bản dẫn xuất: trace attributes, log event, log archive, alert, test data và provider copies. Không hạ phân loại chỉ vì data được đổi từ JSON sang text.
+Use a label scheme such as `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` per organizational policy, adding data categories and purposes when needed. Labels must propagate to derived copies: trace attributes, log events, log archives, alerts, test data, and provider copies. Do not downgrade classification merely because data was converted from JSON to text.
 
-## 3. “Mask” khác “Redact” và “Không ghi”
+## 3. “Mask” vs. “Redact” vs. “Do not log”
 
-| Kỹ thuật | Ví dụ | Đặc điểm |
+| Technique | Example | Characteristics |
 | --- | --- | --- |
-| **Omit** | Không có field `email` trong event | An toàn và ít dữ liệu nhất nếu field không cần |
-| **Redact toàn phần** | `email: "[REDACTED]"` | Biết có field nhưng không lộ giá trị |
-| **Mask một phần** | `phone: "***-***-12"` | Vẫn lộ một phần; dùng chỉ khi có purpose |
-| **Tokenize** | `subjectRef: "SUBJ-7QK"` | Dữ liệu có thể tra ngược trong vault |
-| **Pseudonymize** | Thay identity bằng ID liên kết | Vẫn có khả năng tái định danh |
-| **Keyed fingerprint** | HMAC theo key/namespace có kiểm soát | Phục vụ correlation khi thật cần, vẫn có rủi ro liên kết |
-| **Aggregate** | `affectedRecordsCount: 12` | Giảm độ chi tiết; vẫn xét small groups |
-| **Generalize** | `ipRegion: "region-1"` | Giảm precision, còn khả năng suy luận |
-| **Anonymize** | Chuyển đổi đạt tiêu chí ẩn danh theo bối cảnh | Không tự đạt chỉ vì masking/hash |
-| **Encrypt** | Mã hóa log tại rest/in transit | Người được giải mã vẫn thấy raw; không thay minimization |
+| **Omit** | No `email` field in the event | Safest and least data if field is unnecessary |
+| **Full redact** | `email: "[REDACTED]"` | Shows field existed without exposing value |
+| **Partial mask** | `phone: "***-***-12"` | Still exposes part of value; use only with purpose |
+| **Tokenize** | `subjectRef: "SUBJ-7QK"` | Value can be looked up back in a vault |
+| **Pseudonymize** | Replace identity with linkable ID | Still carries re-identification capability |
+| **Keyed fingerprint** | HMAC under controlled key/namespace | Supports correlation when truly needed; still has linkage risk |
+| **Aggregate** | `affectedRecordsCount: 12` | Reduces granularity; still evaluate small groups |
+| **Generalize** | `ipRegion: "region-1"` | Reduces precision; inference still possible |
+| **Anonymize** | Transformation meeting context-specific anonymity criteria | Not automatically achieved by masking/hashing |
+| **Encrypt** | Encrypt logs at rest/in transit | Authorized decryptors still see raw; does not replace minimization |
 
-### Quy tắc ưu tiên
+### Priority rule
 
-**Không ghi → ghi metadata/aggregate → redaction toàn phần → tokenization scoped → masking một phần nếu thực sự cần và được duyệt.**
+**Do not log -> log metadata/aggregates -> full redaction -> scoped tokenization -> partial masking only if truly needed and approved.**
 
-Không nên viết hàm “anonymize email” nhưng thực chất chỉ thay `j***@domain.com`; địa chỉ còn phần domain, khả năng đoán và liên kết. Kể cả `[REDACTED]` trong output không chứng minh bản raw chưa từng đi qua logger/queue/collector trước đó.
+Do not write an “anonymize email” function that merely replaces `j***@domain.com`; the domain remains, allowing guessing and linkage. Even `[REDACTED]` in output does not prove the raw value never passed through the logger/queue/collector beforehand.
 
-## 4. Mục đích log phải được xác định trước
+## 4. Log purpose must be defined upfront
 
-Các mục đích thường gặp:
+Common purposes:
 
-- **Vận hành:** phát hiện timeout, retry, lỗi dependency, latency.
-- **Bảo mật:** theo dõi login failures, denied actions, privilege changes.
-- **Kiểm toán:** chứng minh ai thực hiện action nào trong scope nào và kết quả.
-- **Khả năng phục hồi:** phân tích backlog, storage, job state và restore.
-- **Chất lượng sản phẩm:** đánh giá tần suất lỗi theo loại.
-- **Điều tra có căn cứ:** tập bằng chứng hạn chế, có owner và retention riêng.
+- **Operations:** detect timeouts, retries, dependency errors, latency.
+- **Security:** monitor login failures, denied actions, privilege changes.
+- **Audit:** prove who performed which action within which scope and its outcome.
+- **Resilience:** analyze backlogs, storage, job states, and restores.
+- **Product quality:** assess error frequencies by type.
+- **Grounded investigation:** restricted evidence set with dedicated owner and retention.
 
-Một câu hỏi thực tế: **“Để biết dịch vụ có bị timeout, tại sao phải log họ tên, email và ảnh giấy tờ?”** Nếu không có câu trả lời gắn với tác vụ, bỏ những field đó.
+A practical question: **“To know whether the service timed out, why do we need to log full name, email, and document images?”** If there is no task-tied answer, drop those fields.
 
-### Ma trận nhu cầu
+### Necessity matrix
 
-| Mục đích | Metadata có ích | Dữ liệu thường không cần |
+| Purpose | Useful metadata | Usually unnecessary data |
 | --- | --- | --- |
-| OCR timeout | jobRef, providerCode, duration, retry, stage | OCR text, ảnh, số giấy tờ |
+| OCR timeout | jobRef, providerCode, duration, retry, stage | OCR text, images, ID numbers |
 | Authorization deny | actorRef, action, tenantRef, policyVersion, reasonCode | Full user profile, password |
-| API validation | endpoint template, fieldName allowlisted, errorCode | Rejected request body, giá trị field |
+| API validation | endpoint template, allowlisted fieldName, errorCode | Rejected request body, field values |
 | Payment callback failure | paymentRef, eventCode, provider status | PAN, full bank account, cardholder data |
-| Search error | indexRef, query type, latency, count | Raw search query nếu có PII |
+| Search error | indexRef, query type, latency, count | Raw search query if containing PII |
 | AI tool failure | toolName, callRef, token count, errorCode | Full prompt, tool input/output |
-| Deletion job | assetRef, targetRef, scope, revision, state | Raw data đang cần xóa |
-| Performance metrics | latency, endpoint route template, status class | User ID/email làm metric label |
+| Deletion job | assetRef, targetRef, scope, revision, state | Raw data being deleted |
+| Performance metrics | latency, endpoint route template, status class | User ID/email as metric label |
 
-**Khi mục đích thay đổi, logging contract phải được review**, không tự tái sử dụng trace raw để analytics hoặc train AI.
+**When purpose changes, the logging contract must be reviewed**; never repurpose raw traces for analytics or AI training.
 
-## 5. Chuỗi log/telemetry end-to-end
+## 5. End-to-end log/telemetry chain
 
 ```mermaid
 flowchart TD
@@ -157,99 +157,99 @@ flowchart TD
   EXP --> LIFE
 ```
 
-Một logger có thể đi thẳng ra remote APM, không qua collector chuẩn. Một SDK có thể tự ghi diagnostic logs. Một host có thể lưu local rotating files trước khi ship. **Không có một điểm lọc nào chắc chắn bao phủ mọi sink**.
+A logger can bypass standard collectors and send straight to a remote APM. An SDK can emit its own diagnostic logs. A host can keep local rotating files before shipping. **No single filtering point guarantees coverage across all sinks.**
 
-### Ranh giới trách nhiệm
+### Responsibility boundaries
 
-| Lớp | Trách nhiệm |
+| Layer | Responsibility |
 | --- | --- |
-| Application owner | Không tạo raw logs, chọn typed events |
-| Framework/SDK owner | Cấu hình logging, exception, HTTP capture |
+| Application owner | Avoid generating raw logs, choose typed events |
+| Framework/SDK owner | Configure logging, exceptions, HTTP capture |
 | Collector owner | Defense in depth, schema, redaction, routing |
 | Logging platform owner | Index/access/retention/export controls |
-| Security/privacy | Risk policy, incident, exception và evidence |
+| Security/privacy | Risk policy, incidents, exceptions, and evidence |
 | SRE | Reliability, buffering, monitoring, backpressure |
-| Vendor/processor owner | Contract, destination, retention, deletion |
-| Data owner | Purpose, classification, field allowance |
+| Vendor/processor owner | Contracts, destinations, retention, deletion |
+| Data owner | Purpose, classification, field allowances |
 
-## 6. Cách data đi vào log ngoài `log.info`
+## 6. How data enters logs outside `log.info`
 
-Những nguồn âm thầm:
+Silent sources:
 
-- HTTP access log chứa query string và dynamic URL path.
-- Proxy/load balancer/WAF ingress ghi headers, user-agent, referrer.
-- Full request/response logging của interceptor, servlet filter, API gateway.
-- Exceptions từ validation, parser, ORM, remote SDK chứa raw values.
-- HTTP client debug/wiretap của SDK hoặc retry library.
-- SQL parameter logging, JDBC/ORM trace.
-- Queue consumer dump toàn event/DLQ.
-- Error tracker tự thu breadcrumbs, user context, HTTP body.
+- HTTP access logs containing query strings and dynamic URL paths.
+- Proxy/load balancer/WAF ingress logging headers, user-agent, referrer.
+- Full request/response logging from interceptors, servlet filters, API gateways.
+- Exceptions from validation, parsers, ORMs, remote SDKs containing raw values.
+- HTTP client debug/wiretap logs from SDKs or retry libraries.
+- SQL parameter logging, JDBC/ORM traces.
+- Queue consumers dumping full events/DLQ payloads.
+- Error trackers automatically capturing breadcrumbs, user context, HTTP bodies.
 - OpenTelemetry trace attributes, span events, baggage.
-- MDC/ThreadContext đặt email/user ID và bị reuse giữa threads.
-- Metrics tag/label gắn request path chứa ID, raw query, user.
-- Profiler, heap dump, crash/diagnostic bundle.
-- Cache/log of auth tokens, cookies, signed URLs.
-- File paths/object keys chứa tên hoặc ID.
+- MDC/ThreadContext holding email/user ID and reused across threads.
+- Metric tags/labels capturing request paths with IDs, raw queries, users.
+- Profilers, heap dumps, crash/diagnostic bundles.
+- Caches/logs of auth tokens, cookies, signed URLs.
+- File paths/object keys containing names or IDs.
 - CI/test logs, snapshots, artifact uploads.
-- Browser/client-side telemetry trước khi gửi tới backend.
+- Browser/client-side telemetry before reaching the backend.
 
-**Ghi trong business logger an toàn chưa chắc telemetry toàn hệ thống đã an toàn.** Phải lập inventory cả đường phát tự động.
+**Safe business logger calls do not guarantee system-wide telemetry is safe.** Inventory automated emission paths as well.
 
-## 7. HTTP URL và query string là nguồn PII phổ biến
+## 7. HTTP URLs and query strings as common PII sources
 
-Ví dụ URL không nên đưa nguyên vào access log:
+Example URL that should not appear raw in access logs:
 
 ```text
 GET /users/demo.user@example.test/tickets?phone=000-000-0123&token=FAKE_TOKEN
 ```
 
-Ngay cả khi body bị mask, URL vẫn có thể đi qua:
+Even when bodies are masked, URLs can still pass through:
 
 - Web server access logs.
-- Reverse proxy, CDN và WAF logs.
-- Tracing attributes `url.full` hoặc `http.target` tùy instrumentation/version.
-- Browser history/referrer.
+- Reverse proxy, CDN, and WAF logs.
+- Tracing attributes `url.full` or `http.target` depending on instrumentation/version.
+- Browser history/referrers.
 - HTTP client diagnostic logs.
-- Monitoring dashboards và alert descriptions.
+- Monitoring dashboards and alert descriptions.
 
-### Giải pháp
+### Solutions
 
-1. Thiết kế API tránh đặt secrets/PII trong query/path.
-2. Ghi **route template**: `/users/{userRef}/tickets`, không full path với giá trị.
-3. Chỉ cho phép query parameter names được duyệt; không log values mặc định.
-4. Với các query cần tính toán, log **count/type/duration**, không raw search text.
-5. Không log signed URLs đầy đủ vì query thường chứa credential.
-6. Kiểm platform, proxy, client instrumentation riêng biệt.
-7. Với legacy URLs, cấu hình scrub **trước khi logger/agent lưu raw nếu có thể**, hạn chế log nguồn không sửa được và lên kế hoạch cải tiến API.
+1. Design APIs to avoid placing secrets/PII in query strings/paths.
+2. Log the **route template**: `/users/{userRef}/tickets`, not the full path with values.
+3. Allow only approved query parameter names; do not log values by default.
+4. For queries needing metrics, log **count/type/duration**, not raw search text.
+5. Do not log full signed URLs because query strings often carry credentials.
+6. Check platform, proxy, and client instrumentation separately.
+7. For legacy URLs, configure scrubbing **before the logger/agent stores raw if possible**, restrict logs at unmodifiable sources, and plan API improvements.
 
-### Cẩn trọng về route template
+### Caution with route templates
 
-Một route template cũng phải được lấy từ router/mapping đáng tin, không lấy trực tiếp từ client. Nếu một hệ ghi raw path trước khi thư viện mapping route chạy, đổi tên field sau đó **không xóa bản đã ghi**.
+A route template must also come from a trusted router/mapping, not directly from the client. If a component logs the raw path before the route-mapping library runs, renaming the field afterward **does not erase the already-written record**.
 
-## 8. HTTP headers, cookies và authentication material
+## 8. HTTP headers, cookies, and authentication material
 
-Một số headers có rủi ro cao:
+High-risk headers:
 
-| Header/dữ liệu | Hành vi |
+| Header/data | Behavior |
 | --- | --- |
-| `Authorization: Bearer ...` | Omit hoàn toàn, không mask last characters |
-| `Cookie` / `Set-Cookie` | Omit; session material có thể cấp quyền |
+| `Authorization: Bearer ...` | Omit completely, do not mask last characters |
+| `Cookie` / `Set-Cookie` | Omit; session material can grant access |
 | API keys / custom auth headers | Omit/deny-by-default |
-| `X-Forwarded-For` và remote IP | Log ở mức được duyệt, xem IP là linkable |
-| `User-Agent` | Có thể fingerprint device; hạn chế precision/retention |
-| `Referer` | Có thể chứa query/PII/token, bỏ hoặc scrub |
-| `Traceparent` | Có thể phục vụ correlation; xác minh nguồn và chống untrusted context |
-| `Baggage` | Không cho user-supplied PII/secrets lan vào telemetry |
-| `Content-Disposition` | Filename có thể chứa tên/ID |
-| Custom subject headers | Resolve/transform theo backend, không log raw |
+| `X-Forwarded-For` and remote IP | Log at approved precision; treat IP as linkable |
+| `User-Agent` | Can fingerprint devices; limit precision/retention |
+| `Referer` | May contain query/PII/tokens; omit or scrub |
+| `Traceparent` | Useful for correlation; verify source and prevent untrusted context |
+| `Baggage` | Prevent user-supplied PII/secrets from propagating into telemetry |
+| `Content-Disposition` | Filename may contain names/IDs |
+| Custom subject headers | Resolve/transform on backend, do not log raw |
 
-### Nguyên tắc
+### Principle
 
-Không bao giờ dùng `log.info("headers={}", headers)` cho toàn bộ headers. Dùng allowlist nhỏ các **header name và value đã được xác minh** khi thật cần. Một proxy có thể ghi body/headers độc lập với app; hãy rà tất cả nơi nhận.
+Never call `log.info("headers={}", headers)` on all headers. Use a small allowlist of **verified header names and values** when truly necessary. Proxies can log bodies/headers independently of the app; inspect every receiving point.
 
-## 9. Request/response body và payload debug
+## 9. Request/response bodies and payload debugging
 
-Các anti-pattern thường gặp:
+Common anti-patterns:
 
 ```java
 log.debug("Create profile: {}", requestDto);
@@ -257,9 +257,9 @@ log.info("External OCR response: {}", responseBody);
 log.error("Validation failed for payload {}", rawJson);
 ```
 
-Nếu object có Lombok/generated `toString()`, Jackson serializer hoặc debugger auto-capture, toàn bộ field có thể vào log dù developer chỉ log một object.
+If an object has a Lombok/generated `toString()`, Jackson serializer, or debugger auto-capture, every field can land in logs even though the developer only logged one object.
 
-### Thay bằng event allowlist
+### Replace with an event allowlist
 
 ```json
 {
@@ -272,15 +272,15 @@ Nếu object có Lombok/generated `toString()`, Jackson serializer hoặc debugg
 }
 ```
 
-`invalidFieldRefs` phải lấy từ enum/schema được duyệt. Không ghi `rejectedValue`, `rawBody` hoặc stack message do client/SDK tạo.
+`invalidFieldRefs` must come from an approved enum/schema. Do not record `rejectedValue`, `rawBody`, or client/SDK-generated stack messages.
 
-### Đối với body thật sự cần trong incident
+### When a body is genuinely needed during an incident
 
-Một trường hợp hiếm có thể cần mẫu payload cho điều tra. Khi đó phải theo **restricted evidence workflow** với authorization, scope, justification, expiry, access audit và bảo vệ cao hơn; đừng bật debug raw trên toàn traffic. Khả năng cần điều tra không làm raw logging mặc định hợp lệ.
+A rare case may require sample payloads for investigation. This must follow a **restricted evidence workflow** with authorization, scope, justification, expiry, access audit, and heightened protection; never enable raw debug across all traffic. Potential investigative value does not legitimize raw logging by default.
 
-## 10. Exception message và stack trace không luôn vô hại
+## 10. Exception messages and stack traces are not always harmless
 
-Ví dụ nguy hiểm:
+Dangerous examples:
 
 ```text
 ValidationException:
@@ -289,27 +289,27 @@ SQL constraint violation on user_phone='000-000-0123'
 HTTP 400 response: {"identityNumber":"SYNTHETIC-ID-123"}
 ```
 
-Chỉ cần gọi `log.error("Failed: {}", ex.getMessage())` đã có thể ghi raw values. Stack trace thường không tự chứa toàn bộ input, nhưng exception message, nested causes, suppressed exceptions, local context và error-tracker enrichment có thể chứa.
+Merely calling `log.error("Failed: {}", ex.getMessage())` can write raw values. Stack traces do not always contain full inputs by themselves, but exception messages, nested causes, suppressed exceptions, local context, and error-tracker enrichment can.
 
-### Quy tắc
+### Rules
 
-- Tách **reason code đã kiểm soát** khỏi exception text không tin cậy.
-- Dùng exception mapping ở boundary để phát event đúng category.
-- Không đưa `Throwable` vào logger chung nếu class exception có thể chứa raw values và pipeline chưa được kiểm.
-- Nếu cần stack để debug, dùng kênh riêng có **review, redaction trước capture, quyền và retention hạn chế**, đồng thời đánh giá message của cause chain.
-- Không dùng raw exception message làm metric label hay alert title.
-- Kiểm SDK retry/error handlers, bởi lỗi HTTP thường chứa response body.
-- Không đưa request/query/body vào exception tự xây chỉ để “dễ tìm lỗi”.
+- Separate **controlled reason codes** from untrusted exception text.
+- Use exception mapping at boundaries to emit events of the right category.
+- Do not pass `Throwable` to general loggers if the exception class may contain raw values and the pipeline has not been vetted.
+- If stacks are needed for debugging, use a separate channel with **review, pre-capture redaction, restricted permissions, and limited retention**, evaluating cause-chain messages as well.
+- Never use raw exception messages as metric labels or alert titles.
+- Check SDK retry/error handlers, as HTTP errors often include response bodies.
+- Do not stuff requests/queries/bodies into custom exceptions just to “make debugging easier”.
 
-### Lỗi “redact ở alert”
+### The “redact at alert” fallacy
 
-Một alert chỉ gửi `[REDACTED]` có thể vẫn được tạo từ **raw exception trong source log**. Cần kiểm từ điểm sinh event, không chỉ message cuối.
+An alert displaying `[REDACTED]` may still have been generated from a **raw exception in source logs**. Control data at event generation, not just in the final message.
 
-## 11. Structured logging và schema allowlist
+## 11. Structured logging and schema allowlists
 
-**Structured logging** nghĩa là tạo event có fields được định nghĩa trước, thay vì nối text tự do. Tuy nhiên JSON có cấu trúc **không mặc nhiên an toàn**; `{"body": fullRequest}` vẫn là rò.
+**Structured logging** means emitting events with predefined fields instead of free-form text concatenation. However, structured JSON **is not inherently safe**; `{"body": fullRequest}` is still a leak.
 
-### Contract mẫu
+### Sample contract
 
 ```json
 {
@@ -326,141 +326,141 @@ Một alert chỉ gửi `[REDACTED]` có thể vẫn được tạo từ **raw e
 }
 ```
 
-Giá trị actor/tenant/case refs vẫn có thể nhạy cảm và phải resolve từ nguồn đáng tin. Schema nên giới hạn:
+Actor/tenant/case refs can still be sensitive and must be resolved from trusted sources. Schemas should constrain:
 
-- Field names và field types.
-- Allowed values/enums cho event/reason codes.
-- Maximum string length.
-- Safe formatting của IDs.
-- Không có arbitrary object/blob/stack/errorText.
-- Ngữ nghĩa `timestamp`, `requestRef`, `sourceRevision`.
-- Schema version và owner.
-- Quyền truy cập và retention của event category.
+- Field names and field types.
+- Allowed values/enums for event/reason codes.
+- Maximum string lengths.
+- Safe formatting of IDs.
+- No arbitrary objects/blobs/stacks/errorText.
+- Semantics of `timestamp`, `requestRef`, `sourceRevision`.
+- Schema version and owner.
+- Access permissions and retention for the event category.
 
-### Không cho arbitrary key-value map
+### Do not allow arbitrary key-value maps
 
-Một API logging kiểu `logEvent("x", mapOfEverything)` rất dễ bị thêm `email`, `password` hoặc JSON lồng không review. Nên dùng **typed event constructors, sealed classes, allowlisted DTOs** hoặc schema validation có fail-safe.
+A logging API like `logEvent("x", mapOfEverything)` easily gets `email`, `password`, or nested JSON added without review. Use **typed event constructors, sealed classes, allowlisted DTOs**, or fail-safe schema validation.
 
-## 12. Những trường an toàn tương đối cho log vận hành
+## 12. Relatively safe fields for operational logs
 
-| Nhóm | Ví dụ | Điều kiện |
+| Group | Example | Condition |
 | --- | --- | --- |
-| Event code | `db_timeout`, `ocr_failed` | Enum controlled |
-| Service metadata | `serviceName`, `component`, `buildVersion` | Tránh thông tin bí mật trong build metadata |
-| Route | `/v1/cases/{caseRef}` | Template, không raw URI |
-| Result | `statusClass=5xx` | Không raw response |
-| Timing | `durationMs=1200` | Không kèm payload |
-| Count | `attempts=2`, `itemCount=10` | Xem disclosure khi nhóm rất nhỏ |
-| Error code | `PROVIDER_TIMEOUT` | Không free-text/exception raw |
-| Operation ref | `jobRef=JOB-DEMO-104` | Opaque scoped ref |
-| Policy ref | `case-authz-v2` | Có owner và version |
-| Target ref | `search-index-1` | Giới hạn topology metadata |
-| Tenant ref | `TENANT-DEMO-A` | Ràng quyền đọc |
-| Correlation | `traceId`, `requestId` | Không tự gắn user email |
-| Schema version | `logSchemaVersion=1` | Giúp kiểm drift |
+| Event code | `db_timeout`, `ocr_failed` | Controlled enum |
+| Service metadata | `serviceName`, `component`, `buildVersion` | Avoid secrets in build metadata |
+| Route | `/v1/cases/{caseRef}` | Template, not raw URI |
+| Result | `statusClass=5xx` | No raw response |
+| Timing | `durationMs=1200` | No attached payload |
+| Count | `attempts=2`, `itemCount=10` | Watch small-group disclosure |
+| Error code | `PROVIDER_TIMEOUT` | No free-text/raw exception |
+| Operation ref | `jobRef=JOB-DEMO-104` | Scoped opaque ref |
+| Policy ref | `case-authz-v2` | Has owner and version |
+| Target ref | `search-index-1` | Limit topology metadata |
+| Tenant ref | `TENANT-DEMO-A` | Restrict read access |
+| Correlation | `traceId`, `requestId` | Do not embed user email |
+| Schema version | `logSchemaVersion=1` | Helps detect drift |
 
-**“An toàn tương đối”**: các fields này vẫn có thể liên kết hành vi cá nhân hoặc tiết lộ kiến trúc. Không đưa toàn bộ tới dashboard công khai chỉ vì không chứa họ tên.
+**“Relatively safe”**: these fields can still link personal behavior or reveal architecture. Do not expose them all on public dashboards simply because they lack full names.
 
-## 13. Correlation ID không nên là user ID
+## 13. Correlation IDs should not be user IDs
 
-Log cần nối các sự kiện thuộc một request/workflow để debug; nhưng không nhất thiết phải gắn một ID ổn định xuyên mọi sản phẩm/tenant và thời gian.
+Logs need to link events belonging to a request/workflow for debugging; however, they do not need a stable ID tied across all products/tenants and time.
 
-### Ưu tiên
+### Prefer
 
-- `requestRef` ngẫu nhiên hoặc opaque và hữu hạn theo request.
-- `traceId` cho một distributed trace theo tiêu chuẩn/hệ thống đã kiểm.
-- `jobRef` cho batch/event workflow.
-- `assetRef` chỉ khi cần và có quyền, mapping giữ riêng.
-- Phân vùng và ACL theo tenant để tránh người xem liên kết dữ liệu xuyên tenant.
-- Rotate/expire mapping khi không còn purpose.
+- Random or opaque `requestRef` scoped to the request.
+- `traceId` for a distributed trace per verified standards/systems.
+- `jobRef` for batch/event workflows.
+- `assetRef` only when needed and authorized, keeping mappings separate.
+- Partitioning and ACLs by tenant so viewers cannot link data across tenants.
+- Rotating/expiring mappings once purpose ends.
 
-### Không dùng
+### Avoid
 
-- Email làm request ID.
-- Số giấy tờ làm traceId.
-- Hash SHA-256 của email rồi coi là anonymous.
-- Số điện thoại cắt dấu làm session key.
-- Một stable user key public trong tất cả observability vendors.
+- Email as request ID.
+- ID document number as traceId.
+- SHA-256 hash of email treated as anonymous.
+- Truncated phone number as session key.
+- A public stable user key across all observability vendors.
 
-Ngay cả **HMAC dùng khóa bí mật** vẫn là dạng dữ liệu có khả năng liên kết trong phạm vi key; phải quản trị key/namespace/retention và không dùng thay cho omission khi không cần correlation.
+Even **HMAC with a secret key** remains linkable within the key's scope; manage key/namespace/retention and avoid it when omission suffices and correlation is unnecessary.
 
-## 14. Masking một phần và nguy cơ suy luận
+## 14. Partial masking and inference risk
 
-Một số dashboard hỗ trợ khách hàng có thể cần hiển thị “4 số cuối” để nhận diện một kênh hoặc xác nhận thao tác. Điều đó **không mặc nhiên cho phép log các chữ số còn lại**.
+Some customer support dashboards may need to display “the last 4 digits” to identify a channel or confirm an action. That **does not automatically permit logging the remaining digits**.
 
-### Cân nhắc
+### Considerations
 
-| Phương pháp | Dữ liệu còn lộ | Nguy cơ |
+| Method | Exposed data | Risk |
 | --- | --- | --- |
-| `n***@example.com` | Ký tự đầu, domain | Dễ đoán khi tập nhỏ |
-| `***-***-1234` | 4 số cuối | Liên kết giữa nhiều logs/case |
-| `IP /24 prefix` | Mạng gần đúng | Có thể chỉ ra tổ chức/vị trí |
-| `dobYear=1990` | Năm sinh | Quasi-identifier khi kết hợp |
-| `phonePresent=true` | Có/không | Ít rủi ro hơn nhưng vẫn linkable |
-| `contactChannel=EMAIL` | Loại kênh | Đáp ứng nhiều use case mà không cần email |
-| `contactRef=opaque` | ID tra mapping | Quyền và thời hạn mapping quyết định rủi ro |
+| `n***@example.com` | Initial character, domain | Easy to guess in small sets |
+| `***-***-1234` | Last 4 digits | Linkable across logs/cases |
+| `IP /24 prefix` | Approximate network | Can indicate organization/location |
+| `dobYear=1990` | Birth year | Quasi-identifier when combined |
+| `phonePresent=true` | Presence/absence | Lower risk but still linkable |
+| `contactChannel=EMAIL` | Channel type | Satisfies many use cases without email |
+| `contactRef=opaque` | Lookup mapping ID | Mapping permissions and TTL determine risk |
 
-### Masking không đồng nghĩa anonymization
+### Masking does not equal anonymization
 
-Dữ liệu sau mask có thể vẫn được nối tới người qua caseRef, IP, time, tenant hoặc những bản ghi khác. Cần xem **tổ hợp** fields, không chỉ mỗi email có dấu sao.
+Masked data can still be tied back to a person via caseRef, IP, time, tenant, or other records. Evaluate the **combination** of fields, not just the starred email in isolation.
 
-## 15. Tokenization, HMAC và pseudonymization
+## 15. Tokenization, HMAC, and pseudonymization
 
-Đôi khi vận hành cần theo dõi một thực thể qua nhiều events mà không ghi raw identifier. Các lựa chọn:
+Sometimes operations must track an entity across multiple events without recording raw identifiers. Options:
 
-1. **Opaque scoped ID:** server phát một ID theo request/case/workflow, mapping nằm trong hệ có quyền.
-2. **Tokenization vault:** thay giá trị bằng token, chỉ dịch vụ đủ quyền mới detokenize.
-3. **HMAC có key:** tạo fingerprint ổn định trong scope đã duyệt, không thể đảo dễ nếu không có key, nhưng còn rủi ro linkage.
-4. **Aggregation:** chỉ cần số lượng hoặc phân nhóm nếu không cần identity.
-5. **Session-limited correlation:** ID thay đổi theo khoảng thời gian/tác vụ.
+1. **Opaque scoped ID:** the server issues an ID per request/case/workflow, with mappings kept in an authorized store.
+2. **Tokenization vault:** replace the value with a token; only authorized services can detokenize.
+3. **Keyed HMAC:** produces a deterministic fingerprint within an approved scope, not easily reversible without the key, though linkage risk remains.
+4. **Aggregation:** store only counts or groupings if identity is unnecessary.
+5. **Session-limited correlation:** ID changes per time window/task.
 
-### Vì sao không hash trần PII?
+### Why not plain-hash PII?
 
-`SHA256(email)`, `SHA256(phone)` hoặc checksum số giấy tờ thuộc miền giá trị dễ đoán có thể bị thử từ dictionary; cùng hash còn liên kết giữa các dataset. Hash không tự tạo dữ liệu anonymous. Đừng dùng hashing để hợp thức hóa việc thu thập một giá trị **không cần**.
+`SHA256(email)`, `SHA256(phone)`, or document ID checksums come from predictable value domains vulnerable to dictionary attacks; identical hashes also link records across datasets. Hashing does not make data anonymous. Never use hashing to justify collecting a value that is **unnecessary**.
 
-### Yêu cầu khi dùng HMAC
+### Requirements when using HMAC
 
-- Key lưu trong KMS/secret manager, không ghi key vào log/config công khai.
-- Quy định scope theo tenant/purpose và vòng đời key.
-- Không dùng một global key cho mọi vendor nếu không cần.
-- Không log raw value trước khi băm.
-- Tránh đưa output fingerprint vào metrics label cardinality cao.
-- Rotation thay đổi correlation; phải có chiến lược migration/review.
-- Khi key bị lộ, đánh giá khả năng brute force/linkage và ứng phó.
+- Store keys in KMS/secret manager; never log keys or place them in public configs.
+- Define scope by tenant/purpose and key lifecycle.
+- Avoid a single global key across all vendors when unnecessary.
+- Never log the raw value before hashing.
+- Avoid putting fingerprint outputs into high-cardinality metric labels.
+- Rotation changes correlation; plan migration/review accordingly.
+- If a key is compromised, assess brute-force/linkage risk and respond.
 
-## 16. Các đường telemetry ngoài log: traces và span attributes
+## 16. Telemetry channels beyond logs: traces and span attributes
 
-**Distributed tracing** có thể ghi:
+**Distributed tracing** can record:
 
-- Span name chứa raw URL.
-- Attributes về HTTP request/response.
-- Database statement/parameters.
-- Exception message và stack trace.
-- Messaging payload, topic, key, queue fields.
-- RPC method và metadata.
-- Baggage từ client/SDK, truyền qua service boundaries.
-- User/tenant tags do developer gắn.
-- AI provider/tool span chứa prompt, retrieved chunks, response content.
+- Span names containing raw URLs.
+- HTTP request/response attributes.
+- Database statements/parameters.
+- Exception messages and stack traces.
+- Messaging payloads, topics, keys, queue fields.
+- RPC methods and metadata.
+- Client/SDK baggage propagated across service boundaries.
+- Developer-attached user/tenant tags.
+- AI provider/tool spans containing prompts, retrieved chunks, response content.
 
-### Rule cho tracing
+### Rules for tracing
 
-- Dùng route template và method, status/duration.
-- Bỏ headers/body/secrets theo mặc định.
-- Không đặt `user.email` hoặc raw query vào attributes.
-- Dùng `db.operation.name` hoặc query template, không bind values.
-- Tắt/giới hạn SDK-specific content capture cho prompts/tool calls.
-- Hạn chế baggage vì nó đi qua nhiều service và có thể xuất ở logs.
-- Test cả auto-instrumentation và manual spans.
-- Kiểm collector/exporter và vendor ingest settings.
-- Có khả năng lọc/restrict khi source library thay đổi attribute names.
+- Use route templates and methods, statuses/durations.
+- Omit headers/bodies/secrets by default.
+- Do not set `user.email` or raw queries in attributes.
+- Use `db.operation.name` or query templates, not bind values.
+- Disable/restrict SDK-specific content capture for prompts/tool calls.
+- Restrict baggage because it crosses multiple services and can surface in logs.
+- Test both auto-instrumentation and manual spans.
+- Check collector/exporter and vendor ingest settings.
+- Be able to filter/restrict when library updates change attribute names.
 
-### Không hứa một cấu hình cover mọi phiên bản
+### Do not promise one config covers every version
 
-Tên semantic conventions và option instrumentation của OpenTelemetry có thể thay đổi theo bản thư viện. Ví dụ trong bài dùng **ý tưởng kiến trúc**, không coi khóa cấu hình minh họa là mặc định chính thức cho mọi SDK/collector. Kiểm phiên bản thực tế khi áp dụng.
+OpenTelemetry semantic convention names and instrumentation options can change across library versions. Examples in this lesson illustrate **architectural intent**, not official defaults for every SDK/collector. Verify against the actual version in use.
 
-## 17. Metrics labels và high-cardinality PII
+## 17. Metric labels and high-cardinality PII
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
 http_request_duration_seconds{
@@ -470,9 +470,9 @@ http_request_duration_seconds{
 } 0.321
 ```
 
-Ngoài lộ PII, labels theo người dùng còn gây **cardinality explosion**, tốn memory/storage và giảm độ ổn định metric backend.
+Besides leaking PII, per-user labels cause **cardinality explosion**, consuming memory/storage and degrading metric backend stability.
 
-### Thay thế
+### Alternative
 
 ```text
 http_request_duration_seconds{
@@ -483,69 +483,69 @@ http_request_duration_seconds{
 } 0.321
 ```
 
-Các label nên đến từ **allowlisted low-cardinality dimensions**, không phải client input. Đối với use case phân tích từng account, dùng audit/event store có quyền, không gắn stable identifier vào mọi time-series.
+Labels should come from **allowlisted low-cardinality dimensions**, not client input. For per-account analysis use cases, use an access-controlled audit/event store rather than attaching stable identifiers to every time series.
 
-### Cardinality cũng là tín hiệu bảo mật
+### Cardinality is also a security signal
 
-Nếu số chuỗi metrics tăng bất thường sau khi release, có thể một dynamic URI/identifier mới đã lọt vào label. Theo dõi churn/cardinality giúp phát hiện schema drift, nhưng không tự xác minh không có PII.
+If the number of metric series spikes unusually after a release, a new dynamic URI/identifier may have leaked into labels. Monitoring churn/cardinality helps detect schema drift, though it does not prove the absence of PII.
 
-## 18. MDC, ThreadContext và baggage
+## 18. MDC, ThreadContext, and baggage
 
-**Mapped Diagnostic Context (MDC)** có ích để gắn `requestRef`/`traceId` vào mọi log trong luồng thực thi. Tuy nhiên:
+**Mapped Diagnostic Context (MDC)** helps attach `requestRef`/`traceId` to all logs within an execution flow. However:
 
-- Developer dễ đặt `email` hoặc `documentId` vào context.
-- Thread pool có thể reuse thread nếu context không clear đúng.
-- Async tasks có thể copy context ngoài phạm vi hoặc bỏ mất correlation.
-- Error handler có thể log toàn bộ MDC.
-- Trace baggage có thể đi qua service/recipient không dự kiến.
-- Context tự sinh từ HTTP headers không được tin là authoritative identity.
+- Developers easily put `email` or `documentId` into context.
+- Thread pools can reuse threads if context is not cleared properly.
+- Async tasks can copy context out of scope or drop correlation.
+- Error handlers may log the entire MDC.
+- Trace baggage can traverse unintended services/recipients.
+- Context generated from HTTP headers cannot be trusted as authoritative identity.
 
-### Mẫu nguyên tắc
+### Design rules
 
-1. Allowlist keys, chỉ `requestRef`, `traceId`, `routeTemplate` và refs đã review khi cần.
-2. Resolve identity từ server/authn, không mù quáng tin user-supplied baggage.
-3. Dùng scope/try-finally để clear MDC.
-4. Với async/reactive systems, dùng context propagation phù hợp framework, không assume thread-local luôn đúng.
-5. Không thêm mọi metadata security vào context nếu downstream exporter không đủ quyền.
-6. Test concurrency, thread reuse, error paths và delayed callbacks.
+1. Allowlist keys, keeping only `requestRef`, `traceId`, `routeTemplate`, and reviewed refs when needed.
+2. Resolve identity from server/authn; do not blindly trust user-supplied baggage.
+3. Use scoped/try-finally blocks to clear MDC.
+4. For async/reactive systems, use framework-appropriate context propagation; do not assume thread-locals always work.
+5. Do not put security metadata into context if downstream exporters lack authorization.
+6. Test concurrency, thread reuse, error paths, and delayed callbacks.
 
-Một MDC đã được clear sau request không xóa bản sao cũ tại log collector; đó chỉ là vệ sinh runtime.
+Clearing MDC after a request does not delete old copies at the log collector; it is only runtime hygiene.
 
-## 19. Framework/SDK logging và debug switch
+## 19. Framework/SDK logging and debug switches
 
-Không chỉ developer tạo logs. Một số cấu hình debug/wire logging có thể capture body và headers. Những nơi cần kiểm:
+Developers are not the only ones generating logs. Debug/wire logging configurations can capture bodies and headers. Areas to inspect:
 
-| Nơi | Điểm rủi ro |
+| Location | Risk point |
 | --- | --- |
 | HTTP server access logger | Raw URL/query, headers |
-| Servlet filter/request wrapper | Body cached, response copy |
+| Servlet filter/request wrapper | Cached body, response copy |
 | Spring MVC exception resolver | Validation errors, values |
-| WebClient/HTTP client wiretap | Full payload/header trên outbound |
+| WebClient/HTTP client wiretap | Full outbound payloads/headers |
 | ORM/JDBC debug | SQL bind values, raw where params |
-| Messaging SDK | Message keys/values, retry/DLQ |
+| Messaging SDK | Message keys/values, retries/DLQ |
 | Auth library | Tokens, cookies, claims |
-| Cloud SDK | Signed URL và request metadata |
-| AI SDK/tracing agent | Prompt, tool result, response |
+| Cloud SDK | Signed URLs and request metadata |
+| AI SDK/tracing agent | Prompts, tool results, responses |
 | Error tracking SDK | User context, breadcrumbs, attachments |
-| APM auto-instrumentation | Span attributes, db statement, http target |
-| Proxy/WAF/CDN | URLs, headers và request/response capture |
+| APM auto-instrumentation | Span attributes, db statements, http targets |
+| Proxy/WAF/CDN | URLs, headers, and request/response capture |
 
-### Nguyên tắc thay đổi cấu hình
+### Configuration change rules
 
-- Kiểm defaults trong môi trường thực và theo phiên bản.
-- Không bật global `TRACE`/wiretap trên production chỉ để tìm một lỗi.
-- Có workflow **time-bounded, scoped, approved** khi thực sự cần diagnostic sâu.
-- Tránh raw capture ngay cả trong chế độ debug; thu event code/synthetic reproducer nếu được.
-- Review log destination/vendor, retention và quyền trước khi bật.
-- Sau khi tắt phải đối soát copies đã sinh, không mặc định raw data tự biến mất.
+- Check defaults in actual environments and by version.
+- Never enable global `TRACE`/wiretap in production just to chase one bug.
+- Use a **time-bounded, scoped, approved** workflow when deep diagnostics are genuinely needed.
+- Avoid raw capture even in debug mode; collect event codes or synthetic reproducers if possible.
+- Review log destinations/vendors, retention, and access before enabling.
+- After disabling, reconcile generated copies; never assume raw data disappears on its own.
 
-## 20. Nên đặt redaction ở đâu trong pipeline?
+## 20. Where should redaction sit in the pipeline?
 
-Mục tiêu tốt nhất là **raw PII không đi vào pipeline telemetry**. Trong thực tế cần nhiều lớp:
+The ideal goal is that **raw PII never enters the telemetry pipeline**. In practice, multiple layers are needed:
 
 ```mermaid
 flowchart LR
-  A["Dữ liệu nghiệp vụ"] --> B["App: event allowlist, omit raw"]
+  A["Business data"] --> B["App: event allowlist, omit raw"]
   B --> C["Logger/formatter: controlled schema"]
   C --> D["Agent: filter local buffer"]
   D --> E["Collector: validate/scrub/drop"]
@@ -560,75 +560,75 @@ flowchart LR
   T -.-> H
 ```
 
-### Defense in depth theo điểm chặn
+### Defense in depth by interception point
 
-| Điểm | Ưu thế | Giới hạn |
+| Point | Advantage | Limitation |
 | --- | --- | --- |
-| Application event builder | Có context field/purpose; loại raw trước khi serialize | Không bao phủ SDK tự phát logs |
-| Logger wrapper/appender | Áp chuẩn cho developer logs | Logger bên thứ ba hoặc side-channel có thể bypass |
-| Host/sidecar agent | Thấy stdout, file stream | Raw đã nằm trong stdout/local disk/buffer |
-| Collector | Có thể lọc nhiều nguồn theo schema | Không thấy dòng đi thẳng tới vendor khác |
-| Egress gateway | Hạn destination và output format | Có thể không phân tích được payload mã hóa |
-| SIEM/vendor ingest | Chặn/giảm dữ liệu trước index theo khả năng | Raw có thể đã đi tới provider |
-| Dashboard/export | Ngăn hiển thị/tiếp tục chia sẻ | Không xóa source raw |
-| Retention/deletion job | Giảm tồn tại trong thời gian dài | Khó loại chọn lọc khỏi immutable backup |
+| Application event builder | Has field/purpose context; drops raw before serialization | Does not cover SDK auto-emitted logs |
+| Logger wrapper/appender | Enforces standards on developer logs | Third-party loggers or side-channels may bypass |
+| Host/sidecar agent | Sees stdout, file streams | Raw data already hit stdout/local disk/buffer |
+| Collector | Filters multiple sources against schema | Misses streams sent directly to external vendors |
+| Egress gateway | Restricts destinations and output formats | May not inspect encrypted payloads |
+| SIEM/vendor ingest | Blocks/reduces data before indexing as supported | Raw may already have reached provider |
+| Dashboard/export | Prevents display/further sharing | Does not delete source raw data |
+| Retention/deletion job | Limits long-term persistence | Hard to selectively purge from immutable backups |
 
-**Không dùng collector redaction để biện minh cho việc ứng dụng chủ động ghi raw.** Bản raw có thể tồn tại ở terminal, node buffer, dead-letter queue hoặc vendor khác trước khi lọc.
+**Never use collector redaction to excuse deliberate raw logging by the application.** Raw records may exist in terminals, node buffers, dead-letter queues, or other vendors before filtering runs.
 
-## 21. Regex masking: hữu ích nhưng không đủ
+## 21. Regex masking: helpful but insufficient
 
-Regex có thể phát hiện những pattern tương đối ổn định như email hoặc số điện thoại theo format đã biết. Nhưng:
+Regex can detect relatively stable patterns such as emails or phone numbers in known formats. However:
 
-- Số điện thoại ở nhiều quốc gia có nhiều cách viết, tiền tố, dấu cách.
-- Email có Unicode, quoted local part, case, encoding và hình thức lạ.
-- Giá trị định danh có thể là URL-encoded, Base64, JSON-escaped hoặc bị tách nhiều đoạn.
-- Ảnh/scan, PDF, OCR kém chất lượng hoặc audio không phải text đơn giản.
-- Free text có PII gián tiếp không khớp regex.
-- Pattern có thể match nhầm ID synthetic, version, số ticket.
-- Log đa dòng/truncated input có thể chia một token thành nhiều phần.
-- Redaction trên **chuỗi đã format** làm mất field context; bỏ sót hoặc che sai.
-- Regex phức tạp có thể có hiệu năng kém hoặc ReDoS nếu áp lên dữ liệu không tin cậy.
-- Values ngắn/entropy thấp không có pattern rõ.
-- Log producer có thể gửi trước khi regex ở collector chạy.
+- Phone numbers across countries vary in formatting, prefixes, and spacing.
+- Emails can contain Unicode, quoted local parts, mixed casing, encodings, and edge forms.
+- Identifiers may be URL-encoded, Base64, JSON-escaped, or split across chunks.
+- Scans/images, PDFs, noisy OCR, or audio are not plain text.
+- Free text carries indirect PII that matches no regex.
+- Patterns can falsely match synthetic IDs, versions, or ticket numbers.
+- Multi-line logs or truncated inputs can split a token across lines.
+- Redacting **formatted strings** loses field context; causing misses or over-masking.
+- Complex regexes can degrade performance or trigger ReDoS on untrusted input.
+- Short/low-entropy values lack distinctive patterns.
+- Log producers may ship records before collector regex runs.
 
-### Quy tắc
+### Rule
 
-**Regex ở lớp cuối là safety net**, không phải nguồn quyết định danh sách field được phép. Ưu tiên structured fields với **schema/category** và chỉ cho phép fields an toàn đi ra.
+**End-of-pipeline regex is a safety net**, not the source of truth for allowed fields. Prefer structured fields with **schema/category** and only permit safe fields out.
 
-### Detector có hai kiểu lỗi
+### Two types of detector errors
 
-| Lỗi | Ví dụ | Cách ứng phó |
+| Error | Example | Response |
 | --- | --- | --- |
-| False positive | Synthetic ticket `CASE-100-020` trông như ID | Review theo field/category, không tắt DLP toàn hệ |
-| False negative | Email ở dạng URL encoded hoặc embedded PDF text | Kiểm source context, không tin “không match = an toàn” |
+| False positive | Synthetic ticket `CASE-100-020` looks like an ID | Review by field/category; do not disable DLP system-wide |
+| False negative | Email URL-encoded or embedded in PDF text | Check source context; never assume “no match = safe” |
 
-Một rule được tuning để giảm false positive phải **có owner, version, test, scope và rollback**. Không tạo `ALLOW_ALL` cho toàn bộ một service vì một fixture bị chặn.
+Rules tuned to reduce false positives must have an **owner, version, test, scope, and rollback**. Never grant `ALLOW_ALL` for an entire service over one blocked fixture.
 
-## 22. Thứ tự parse, classify, transform và serialize
+## 22. Order of parsing, classifying, transforming, and serializing
 
-Một cách xử lý structured event an toàn hơn:
+A safer way to process structured events:
 
-1. **Resolve event type** từ enum/call site đã kiểm soát.
-2. **Select allowed fields** từ policy/schema tương ứng purpose.
-3. **Validate source và field categories** (PII, secret, metadata).
-4. **Normalize đúng định dạng đã biết** khi cần, tránh tự decode recursive vô hạn.
-5. **Omit hoặc transform** theo rule của từng field trước khi serialize.
-6. **Validate types, maxLength, nested depth và output size**.
-7. **Serialize thành structured JSON** theo schema version.
-8. **Apply collector scrub/fallback detection** ở lớp sau.
-9. **Route** theo tenant/classification/recipient đã duyệt.
-10. **Verify** không xuất raw ở stdout, collector, vendor, alert và backup trong tests.
+1. **Resolve event type** from controlled enums/call sites.
+2. **Select allowed fields** from the policy/schema matching the purpose.
+3. **Validate sources and field categories** (PII, secrets, metadata).
+4. **Normalize known formats** when needed, avoiding unbounded recursive decoding.
+5. **Omit or transform** per field rules before serialization.
+6. **Validate types, maxLength, nested depth, and output size**.
+7. **Serialize to structured JSON** per schema version.
+8. **Apply collector scrubbing/fallback detection** as a secondary layer.
+9. **Route** by approved tenant/classification/recipient.
+10. **Verify** no raw values appear in stdout, collectors, vendors, alerts, or backups in tests.
 
-### Parse raw message rồi mask có nhược điểm
+### Pitfalls of parsing raw messages to mask later
 
-Ví dụ:
+Example:
 
 ```text
 Raw: "Failed to read account demo.user@example.test (token=abc...)"
 Regex-mask: "Failed to read account [EMAIL] (token=abc...)"
 ```
 
-Email được che nhưng token còn. Nếu token đổi format/label, detector cũng có thể bỏ. Thay thế:
+The email is masked, but the token remains. If token formats/labels change, detectors may miss them too. Alternative:
 
 ```json
 {
@@ -639,11 +639,11 @@ Email được che nhưng token còn. Nếu token đổi format/label, detector 
 }
 ```
 
-**Lý tưởng là không bao giờ cần parse lại free text chứa raw business data**.
+**Ideally, never need to re-parse free text containing raw business data.**
 
-## 23. Policy YAML cho Mask PII trong log
+## 23. YAML policy for masking PII in logs
 
-Mẫu sau diễn tả **ý định thiết kế**, không phải cấu hình trực tiếp của Logback, OpenTelemetry Collector, SIEM hoặc cloud provider.
+The sample below expresses **design intent**, not a directly runnable configuration for Logback, OpenTelemetry Collector, SIEMs, or cloud providers.
 
 ```yaml
 pii_logging_policy:
@@ -742,17 +742,17 @@ pii_logging_policy:
     last_test_ref: null
 ```
 
-### Diễn giải các dòng quan trọng
+### Interpreting key lines
 
-- `unknown_field_action: DROP_AND_COUNT_METADATA` là logic mong muốn **khi có event schema**, không hàm ý mọi logging platform hiểu dòng đó.
-- `opaque_ids` vẫn có thể liên kết đến subject. Chỉ ghi khi thật cần, scope và quyền hợp lệ.
-- `collector_scrub_as_defense_in_depth`: lớp này không thay minimization trong app.
-- `hot/cold/backup` cần retention tách biệt; không được suy rằng xóa hot index là đã xóa cold archive.
-- `approval_ref: null`: policy mẫu chưa được duyệt để chạy production.
+- `unknown_field_action: DROP_AND_COUNT_METADATA` describes desired logic **when an event schema exists**, not an implication that every logging platform understands that key.
+- `opaque_ids` can still link to subjects. Log only when truly needed, within valid scope and permissions.
+- `collector_scrub_as_defense_in_depth`: this layer does not replace in-app minimization.
+- `hot/cold/backup` need separate retention; do not assume deleting a hot index deletes cold archives.
+- `approval_ref: null`: the sample policy is not yet approved for production use.
 
-## 24. JSON Schema chặn arbitrary raw field
+## 24. JSON Schema blocking arbitrary raw fields
 
-Schema ví dụ cho event OCR lỗi:
+Example schema for an OCR failure event:
 
 ```json
 {
@@ -782,27 +782,27 @@ Schema ví dụ cho event OCR lỗi:
 }
 ```
 
-### Những giới hạn
+### Limitations
 
-- `additionalProperties: false` **chỉ có tác dụng khi validator thật chạy**.
-- `requestRef` và `jobRef` có thể bị client cố tình nhét email hoặc PII; cần backend-generated IDs hoặc kiểm format.
-- Schema không tự bảo vệ logs từ thư viện khác, println, SQL debugging hoặc tracing.
-- Khi validation fail, **không log toàn bộ rejected event**. Chỉ ghi schemaVersion, producerRef đã tin cậy, reasonCode và field name từ allowlist.
-- Schema chưa xác thực liệu event này thuộc tenant, subject hoặc purpose được phép; cần authorization và processing scope ở nguồn.
-- JSON Schema nói “allowed fields”, nhưng việc chỉ xây DTO an toàn **trước khi serialize** thường tốt hơn việc serialize full entity rồi lọc.
+- `additionalProperties: false` **only takes effect when the validator actually runs**.
+- Clients may intentionally stuff emails or PII into `requestRef` and `jobRef`; use backend-generated IDs or format validation.
+- Schemas do not automatically protect logs from other libraries, `println`, SQL debugging, or tracing.
+- When validation fails, **do not log the entire rejected event**. Log only `schemaVersion`, trusted `producerRef`, `reasonCode`, and allowlisted field names.
+- Schemas do not verify whether the event belongs to an authorized tenant, subject, or purpose; authorization and processing scope checks are needed at the source.
+- JSON Schema specifies “allowed fields”, but constructing a safe DTO **before serialization** is usually better than serializing a full entity and filtering afterward.
 
-## 25. Java/Spring Boot: thay `toString()` bằng event DTO
+## 25. Java/Spring Boot: replacing `toString()` with event DTOs
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
-// Anti-pattern: có thể serialise email, phone, image, token.
+// Anti-pattern: may serialize email, phone, image, token.
 log.debug("profile request={}", request);
 log.info("OCR response={}", providerResponse);
 log.error("failed for user={}", userEntity);
 ```
 
-Một record chứa đúng dữ liệu vận hành:
+A record holding strictly operational data:
 
 ```java
 package example.logging;
@@ -832,7 +832,7 @@ public record OcrFailureEvent(
 }
 ```
 
-Trong ứng dụng dùng SLF4J, có thể log các trường cụ thể:
+In an SLF4J application, specific fields can be logged:
 
 ```java
 package example.logging;
@@ -845,7 +845,7 @@ public final class OcrJobLogger {
         LoggerFactory.getLogger(OcrJobLogger.class);
 
     public void recordTimeout(OcrFailureEvent event) {
-        // Chỉ truyền fields đã được allowlist và xác minh nguồn.
+        // Pass only allowlisted and source-verified fields.
         LOG.warn(
             "event={} schema={} requestRef={} jobRef={} " +
             "reason={} retryable={} durationMs={}",
@@ -861,15 +861,15 @@ public final class OcrJobLogger {
 }
 ```
 
-**Giới hạn:** `requestRef`/`jobRef` trong ví dụ phải là giá trị được hệ thống tạo hoặc xác minh, không phải chuỗi người dùng gửi tự do. Để có structured JSON thực sự, cần cấu hình formatter/provider có field contract phù hợp; một câu SLF4J parameterized theo dạng text như trên **không tự trở thành JSON**.
+**Limitations:** `requestRef`/`jobRef` in the example must be system-generated or verified values, not arbitrary user-supplied strings. To produce true structured JSON, configure a formatter/provider with a field contract; a text-style parameterized SLF4J statement like the above **does not become JSON automatically**.
 
-### Không gọi `log.info("{}", event)` vô điều kiện
+### Do not call `log.info("{}", event)` unconditionally
 
-Record có `toString()` sinh tự động. Nếu sau này developer thêm field `rawOcrText` vào record, log toàn object sẽ bắt đầu leak mà compiler không cảnh báo. Log **explicit fields** hoặc dùng structured event builder với schema cố định, contract tests và code review.
+Records auto-generate `toString()`. If a developer later adds `rawOcrText` to the record, logging the whole object will start leaking without a compiler warning. Log **explicit fields** or use a structured event builder with fixed schemas, contract tests, and code reviews.
 
-## 26. Java: exception mapping không lộ raw input
+## 26. Java: exception mapping without leaking raw input
 
-Một controller/service có thể bắt lỗi từ provider. Không tin exception message vì SDK có thể đính response body, URL, query hoặc header.
+A controller/service may catch provider errors. Never trust exception messages, as SDKs may embed response bodies, URLs, queries, or headers.
 
 ```java
 package example.logging;
@@ -886,7 +886,7 @@ public final class ProviderFailureObserver {
         long elapsedMs,
         Throwable ignoredRawProviderError
     ) {
-        // Không serialize Throwable/message/cause mặc định.
+        // Do not serialize Throwable/message/cause by default.
         LOG.warn(
             "event=provider_request_failed jobRef={} reasonCode={} elapsedMs={}",
             generatedJobRef,
@@ -897,17 +897,17 @@ public final class ProviderFailureObserver {
 }
 ```
 
-### Không phủ nhận nhu cầu điều tra
+### Do not deny investigative needs
 
-Trong một số incident, một trace có stack sau khi kiểm soát nội dung sẽ hữu ích. Giải pháp là **kênh restricted có scope và TTL**, chọn exceptions an toàn hoặc tái hiện bằng synthetic data. Tránh ghi full `Throwable` vào mọi sink production trước khi biết message/cause của SDK có chứa raw.
+During some incidents, a stack trace with controlled content is helpful. The solution is a **restricted channel with scope and TTL**, selecting safe exceptions or reproducing with synthetic data. Avoid writing full `Throwable` objects to all production sinks before knowing whether SDK messages/causes contain raw data.
 
-### Validation errors trong Spring
+### Validation errors in Spring
 
-Không ghi `BindingResult`/`FieldError.getRejectedValue()` vào logs. Chỉ lấy tên trường từ một allowlist và **error code** đã định nghĩa. Ví dụ `validation_failed field=contact_email rule=FORMAT` hữu ích hơn raw email sai định dạng.
+Do not log `BindingResult`/`FieldError.getRejectedValue()`. Extract only the field name from an allowlist and a defined **error code**. For example, `validation_failed field=contact_email rule=FORMAT` is more useful than a raw malformed email.
 
-## 27. Python: typed/allowlisted logging event
+## 27. Python: typed/allowlisted logging events
 
-Python `logging` cũng có thể ghi PII nếu dùng `f-string` trên object hoặc `exc_info` tùy ngữ cảnh. Ví dụ sau minh họa **chọn field và validate event**, không xử lý mọi loại log framework.
+Python `logging` can also record PII when using `f-string` interpolation on objects or `exc_info` depending on context. The example below illustrates **field selection and event validation**, not every logging framework.
 
 ```python
 import json
@@ -930,7 +930,7 @@ ALLOWED_REASON_CODES = {
 }
 
 def safe_event(event: dict[str, Any]) -> str:
-    # Fail closed: không tự cho field mới đi vào log.
+    # Fail closed: do not allow new fields into logs automatically.
     extras = set(event) - ALLOWED_FIELDS
     if extras:
         raise ValueError("UNKNOWN_EVENT_FIELDS")
@@ -942,8 +942,8 @@ def safe_event(event: dict[str, Any]) -> str:
     if event.get("reasonCode") not in ALLOWED_REASON_CODES:
         raise ValueError("INVALID_REASON_CODE")
 
-    # Ví dụ đơn giản: production cần validate refs, types,
-    # field length, identity ownership và recipient policy.
+    # Simplified example: production must validate refs, types,
+    # field lengths, identity ownership, and recipient policy.
     return json.dumps(
         {key: event[key] for key in sorted(event)},
         ensure_ascii=False,
@@ -964,27 +964,27 @@ assert "demo.user@example.test" not in safe_event(synthetic)
 assert "imageBase64" not in safe_event(synthetic)
 ```
 
-### Đừng log lỗi validate bằng cách dump input
+### Do not log validation errors by dumping input
 
 ```python
 try:
     safe_event({"eventType": "ocr_processing_failed",
                 "rawOcrText": "SYNTHETIC_IDENTITY_CANARY"})
 except ValueError as error:
-    # Chỉ in reason code cố định, KHÔNG in cả input event.
+    # Print only a fixed reason code, NOT the entire input event.
     print("log_contract_violation:", str(error))
 ```
 
-Hàm này vẫn **không phải security boundary toàn diện**: caller có thể đưa PII vào `requestRef` hoặc tự gọi logger khác. Production cần validate giá trị, enforce interface, kiểm sinks và quyền. Với Python, chú ý cả `logging.exception(...)` vì thường gắn traceback/exception chain.
+This function is still **not a complete security boundary**: callers might pass PII in `requestRef` or invoke another logger directly. Production requires value validation, interface enforcement, sink checks, and access controls. In Python, also watch `logging.exception(...)`, as it typically attaches tracebacks/exception chains.
 
-## 28. OpenTelemetry Collector: layer lọc có giới hạn
+## 28. OpenTelemetry Collector: a filtering layer with limits
 
-Một collector có thể thực hiện filtering, attribute removal/transformation hoặc routing. Cần dùng cấu hình **đúng phiên bản collector/distribution** và test từng pipeline logs/traces/metrics.
+A collector can perform filtering, attribute removal/transformation, or routing. Use configurations matching the **exact collector/distribution version** and test each logs/traces/metrics pipeline.
 
-### Pseudoconfiguration mô tả ý định
+### Pseudoconfiguration expressing intent
 
 ```yaml
-# SƠ ĐỒ MINH HỌA; KHÔNG PHẢI CẤU HÌNH OTEL COLLECTOR CHẠY TRỰC TIẾP.
+# ILLUSTRATIVE DIAGRAM; NOT A DIRECTLY RUNNABLE OTEL COLLECTOR CONFIG.
 telemetry_policy_pipeline:
   receivers:
     - application_structured_events
@@ -1011,91 +1011,91 @@ telemetry_policy_pipeline:
     raw_payload_in_error_log: forbidden
 ```
 
-**Không copy khối YAML này vào file collector production.** Để triển khai thực, phải chọn processors/OTTL expressions và semantic attributes được hỗ trợ bởi phiên bản đang dùng, kiểm thứ tự xử lý và xác minh agent/exporter khác không bypass. Đặc biệt, collector chỉ nhìn thấy những gì đi qua nó; **đã có raw ở stdout/local buffer thì filter tại collector không thể xóa thời điểm rò đó**.
+**Do not copy this YAML block into a production collector file.** For real deployment, select processors/OTTL expressions and semantic attributes supported by the active version, verify processing order, and verify other agents/exporters do not bypass it. In particular, the collector only sees what passes through it; **if raw data already hit stdout/local buffers, collector filtering cannot erase that leak window**.
 
-### Các đường cần test riêng
+### Paths to test separately
 
-- Logs generated by application.
-- Logs generated by framework/agent.
-- Traces và span events.
-- Metrics resource/attribute labels.
-- OTLP retry queue/WAL/persistent storage.
+- Logs generated by the application.
+- Logs generated by frameworks/agents.
+- Traces and span events.
+- Metric resource/attribute labels.
+- OTLP retry queues/WAL/persistent storage.
 - Telemetry vendor auto-capture.
-- Error/failure paths khi collector processor crash.
-- Network egress từ SDK chạy trực tiếp sang vendor.
+- Error/failure paths when a collector processor crashes.
+- Network egress from SDKs communicating directly with vendors.
 
-## 29. Redaction ở formatter/appender và giới hạn kỹ thuật
+## 29. Redaction in formatters/appenders and technical limitations
 
-Một logback formatter có thể filter field types theo config. Nhưng nếu log message ban đầu là chuỗi free-text `"password=secret"` thì schema allowlist không còn đủ context.
+A Logback formatter can filter field types per configuration. However, if the initial log message is a free-text string `"password=secret"`, a schema allowlist no longer has sufficient context.
 
-### Rủi ro
+### Risks
 
-- Regex replace trên raw text là fallback, dễ thiếu format và mất hiệu năng.
-- Masker có thể thao tác sau khi async queue đã ghi raw.
-- Stack trace hoặc MDC được formatter thêm sau phase scrub.
-- Một appender log raw sang file trước khi appender remote mask.
-- Trường thông tin bị trộn trong nested JSON/list, parser sai.
-- Sanitizer fail nhưng appender tiếp tục forward raw.
-- Khác biệt giữa debug, warning, error appenders.
-- Bypass bởi `System.out.println`, native libraries, sidecar.
-- Logging exception trong chính sanitizer lại chứa raw data.
+- Regex replacement on raw text is a fallback, prone to missing formats and hurting performance.
+- Maskers may execute after an async queue has already written raw data.
+- Stack traces or MDC may be appended by the formatter after the scrub phase.
+- One appender may write raw logs to file before a remote appender masks them.
+- Fields nested in JSON/lists can confuse simple parsers.
+- The sanitizer fails and the appender forwards raw data anyway.
+- Differences across debug, warning, and error appenders.
+- Bypass via `System.out.println`, native libraries, or sidecars.
+- Logging exceptions inside the sanitizer itself containing raw data.
 
-### Nguyên tắc fail-safe
+### Fail-safe principle
 
-Nếu một event không thể được bảo đảm đúng contract và phân loại, **đừng forward raw tới sink thông thường**. Có thể drop event, ghi counter/metadata-only violation và mở review, tùy mức ưu tiên và nghĩa vụ audit. Đối với security audit bắt buộc, thiết kế một đường ghi **schema-controlled, durable** ngay từ nguồn thay vì dựa vào raw fallback.
+If an event cannot be guaranteed to meet its contract and classification, **do not forward raw content to regular sinks**. Drop the event, increment counters/metadata-only violation alerts, and trigger a review, depending on priority and audit obligations. For mandatory security audits, design a **schema-controlled, durable** emission path at the source rather than relying on raw fallbacks.
 
-## 30. Sanitizer bị lỗi thì hệ thống nên làm gì?
+## 30. What should the system do when a sanitizer fails?
 
-Không có một hành vi áp dụng cho mọi loại log:
+No single behavior fits every log type:
 
-| Event | Khi sanitizer/collector lỗi | Yêu cầu |
+| Event | When sanitizer/collector fails | Requirement |
 | --- | --- | --- |
-| Debug info | Drop thay vì dump raw | Count và monitor |
-| App operations | Giữ event code tối thiểu nếu có | Không log raw payload |
-| Access decision/security audit | Durable schema-controlled path hoặc fail theo chính sách rủi ro | Không bỏ chứng cứ quan trọng im lặng |
-| Incident evidence | Restricted storage có approval và access controls | Không phát tán chung |
-| Metrics | Chỉ giữ low-cardinality allowed labels | Không tạo labels từ input |
-| Vendor OTLP export | Retry/backoff có bounded buffer và retention | Không gửi raw vào DLQ khác |
-| Unknown event schema | Reject/quarantine metadata-only | Không serialize toàn event vào lỗi |
+| Debug info | Drop instead of dumping raw | Count and monitor |
+| App operations | Keep minimal event code if possible | Never log raw payload |
+| Access decision/security audit | Durable schema-controlled path or fail per risk policy | Never silently drop critical evidence |
+| Incident evidence | Restricted storage with approval and access controls | Do not broadcast widely |
+| Metrics | Retain only low-cardinality allowed labels | Never build labels from input |
+| Vendor OTLP export | Retry/backoff with bounded buffer and retention | Do not send raw to another DLQ |
+| Unknown event schema | Reject/quarantine metadata-only | Do not serialize full event into errors |
 
-### Trade-off quan trọng
+### Crucial trade-off
 
-Không được tuyên bố mọi log đều có thể drop vô điều kiện: một số sự kiện bảo mật bắt buộc phải giữ để phát hiện/điều tra. Cách giải quyết là **thiết kế event security đúng field từ đầu**, không dùng full raw data để “bảo đảm audit”.
+Never claim all logs can be dropped unconditionally: some security events must be retained for detection/investigation. The solution is to **design security events with accurate fields upfront**, not use full raw data to “guarantee auditing”.
 
-Nếu collector chết, cần biết app có fallback sang file raw, stdout raw hoặc vendor direct hay không. Failure-mode tests quan trọng ngang happy-path.
+If the collector dies, know whether the app falls back to raw files, raw stdout, or direct vendor shipping. Failure-mode tests are just as important as happy-path tests.
 
-## 31. Log pipelines: local buffers, retry, queues và DLQ
+## 31. Log pipelines: local buffers, retries, queues, and DLQs
 
-Log có thể tồn tại ở nhiều lớp trước khi tới hệ search:
+Logs can reside across many layers before reaching search systems:
 
-- stdout/stderr và container runtime log.
-- Rotating files trên host.
-- Filebeat/Fluent Bit/collector local buffer.
-- OTLP exporter retry/persistent queue.
-- Kafka topics, log ingestion broker, dead-letter queues.
+- stdout/stderr and container runtime logs.
+- Rotating files on hosts.
+- Filebeat/Fluent Bit/collector local buffers.
+- OTLP exporter retry/persistent queues.
+- Kafka topics, log ingestion brokers, dead-letter queues.
 - HTTP proxy/reverse proxy transient logs.
-- Index shards, replicas và query caches.
-- Cold object archive.
-- APM vendor ingestion và retention.
-- Alert email, chat bot, issue tracker.
-- Backup/snapshot của chính các thành phần đó.
+- Index shards, replicas, and query caches.
+- Cold object archives.
+- APM vendor ingestion and retention.
+- Alert emails, chat bots, issue trackers.
+- Backups/snapshots of those very components.
 
-### Điều kiện quan trọng
+### Key conditions
 
-- Nếu app không ghi raw, rủi ro ở các tầng sau giảm đáng kể.
-- Nếu một raw log đã đi vào local disk, chỉ filter ở cloud index là **quá muộn để nói nó chưa được lưu**.
-- Retry queue/DLQ có thể giữ **bản nội dung trước khi redact** tùy thứ tự xử lý.
-- Khi sửa collector rule, phải đánh giá **bản cũ đang buffer** có còn raw không.
-- Có TTL/owner/access/retention cho transient log buffers.
-- Không dùng untrusted message body làm partition key, message key hoặc log filename.
-- Replaying old messages vào sink mới cần kiểm lại policy, không làm PII xuất hiện.
-- Schema validator fail không được gửi toàn rejected payload vào một “error topic” rộng quyền.
+- If the app never emits raw data, risk across downstream layers drops significantly.
+- Once raw logs hit local disk, filtering only at the cloud index is **too late to claim they were never stored**.
+- Retry queues/DLQs may retain **pre-redaction payloads** depending on processing order.
+- When fixing collector rules, assess whether **old buffered records** still hold raw data.
+- Assign TTL/owner/access/retention to transient log buffers.
+- Never use untrusted message bodies as partition keys, message keys, or log filenames.
+- Replaying old messages into a new sink requires re-evaluating policies so PII does not resurface.
+- Schema validation failures must not send full rejected payloads into a broadly accessible “error topic”.
 
-## 32. SIEM, APM, alert, ticket và dashboard là recipient
+## 32. SIEMs, APMs, alerts, tickets, and dashboards are recipients
 
-Khi log platform phát cảnh báo, dữ liệu lại có đường chia sẻ mới.
+When a log platform triggers an alert, data gains a new sharing path.
 
-### Một event có thể lan ra
+### How an event can spread
 
 ```mermaid
 flowchart TD
@@ -1113,128 +1113,128 @@ flowchart TD
   ARCH --> REST["Restore/test"]
 ```
 
-### Chính sách sharing cho telemetry
+### Telemetry sharing policy
 
-- Mọi destination/processor phải được duyệt theo purpose.
-- Không đính full raw log trong alert mặc định.
-- Alert templates chỉ dùng allowlisted reason codes, counts và refs.
-- Ticket descriptions không copy request bodies hoặc screenshots chứa PII ngoài scope.
-- Search index permissions nên có tenant/project segmentation.
-- Bulk export có entitlement và approval khác quyền view.
-- Dashboard screenshots có thể chứa linkable IDs; quản trị need-to-know.
-- Log provider và subcontractors có retention/deletion/backup terms.
-- Thu hồi dashboard permission không tự xóa CSV đã tải hoặc email đã gửi.
+- Every destination/processor must be approved for its purpose.
+- Do not attach full raw logs to default alerts.
+- Alert templates must use only allowlisted reason codes, counts, and refs.
+- Ticket descriptions must not copy request bodies or screenshots containing out-of-scope PII.
+- Search index permissions should enforce tenant/project segmentation.
+- Bulk exports require separate entitlement and approval from view access.
+- Dashboard screenshots may show linkable IDs; govern on a need-to-know basis.
+- Log providers and subprocessors must have retention/deletion/backup terms.
+- Revoking dashboard permissions does not delete already-downloaded CSVs or sent emails.
 
-**Log đã mask trước khi nhập SIEM vẫn có thể chứa metadata nhạy cảm.** DLP và access control vẫn cần tại đích.
+**Logs masked before entering a SIEM can still hold sensitive metadata.** DLP and access controls remain necessary at the destination.
 
-## 33. Retention và xóa log đã mask
+## 33. Retention and deletion of masked logs
 
-Một event masked **không mặc nhiên được giữ mãi mãi**. Cần phân biệt:
+Masked events **are not automatically eligible for indefinite retention**. Distinguish:
 
-| Tài sản | Retention cần xem |
+| Asset | Retention considerations |
 | --- | --- |
-| Application hot logs | Mục đích xử lý lỗi gần đây |
-| Long-term audit | Nghĩa vụ kiểm toán, least-privilege |
-| Security incident evidence | Case-specific scope và hold |
-| APM traces | Debug/reliability, thường cần ít hơn raw business history |
-| Metrics | Aggregate/label cardinality, disclosure risk |
+| Application hot logs | Recent error-triage purpose |
+| Long-term audit | Audit obligations, least privilege |
+| Security incident evidence | Case-specific scope and holds |
+| APM traces | Debugging/reliability, typically shorter than raw business history |
+| Metrics | Aggregates/label cardinality, disclosure risk |
 | Local agent buffers | Temporary TTL, disk cleanup |
-| DLQ/retry logs | Failure recovery và privacy controls |
-| SIEM cold archive | Vùng lưu, người đọc, thời hạn |
-| Vendor SaaS copies | Contract và subprocessor |
-| Backup của logs | Retention lock/restore reconciliation |
-| Incident ticket/alert | Bản sao metadata/payload, quyền và expiry |
+| DLQ/retry logs | Failure recovery and privacy controls |
+| SIEM cold archive | Storage region, readers, duration |
+| Vendor SaaS copies | Contracts and subprocessors |
+| Log backups | Retention locks/restore reconciliation |
+| Incident tickets/alerts | Metadata/payload copies, permissions, and expiry |
 
-### Xóa hot index không xóa mọi bản
+### Deleting hot indexes does not delete all copies
 
-Log đã đi qua email alert, ticket, cold archive, vendor backup và test clone thì phải review từng target. Không thể suy từ `DELETE index` rằng mọi bản của raw PII đã biến mất.
+Logs that traveled to email alerts, tickets, cold archives, vendor backups, and test clones must be reviewed per target. Never infer from `DELETE index` that all copies of raw PII are gone.
 
-### Audit logs có thể cần căn cứ giữ riêng
+### Audit logs may have distinct retention bases
 
-Không tự xóa chứng cứ bảo mật đang có nghĩa vụ giữ để “xử lý PII” nếu chưa được review. Giải pháp là **thu thập audit đúng metadata từ đầu**, restrict access, hạn lưu hợp lệ và xử lý bản raw lỗi theo quy trình có thẩm quyền.
+Never delete security evidence subject to retention obligations merely to “clean up PII” without review. The solution is to **collect proper audit metadata from the start**, restrict access, set valid retention limits, and handle erroneous raw entries through an authorized workflow.
 
-## 34. Backup/restore của telemetry và recontamination
+## 34. Telemetry backup/restore and recontamination
 
-Nếu source logs đã được scrub trong hot index nhưng backup cũ chứa raw, restore có thể **đưa PII trở lại**. Điều này tương tự dữ liệu nghiệp vụ.
+If source logs were scrubbed in hot indexes while old backups still hold raw data, restores can **reintroduce PII**. This mirrors business data risks.
 
 ### Restore runbook
 
-1. Xác định backup/snapshot/log archive và classification.
-2. Restore trong môi trường cách ly.
-3. Áp current retention/deletion/hold decisions phù hợp.
-4. Không mở search/alert/export/analytics ngay khi data được restore.
-5. Dò raw canaries/test patterns và known incident scope có quyền.
-6. Reprocess/redact hoặc quarantine nội dung không còn được phép.
-7. Apply tenant ACL, approved recipients và policy version.
-8. Chỉ release khi verification/evidence phù hợp.
-9. Dọn restore-test clones, local buffers và artifacts theo TTL.
+1. Identify the backup/snapshot/log archive and its classification.
+2. Restore into an isolated environment.
+3. Apply current retention/deletion/hold decisions appropriately.
+4. Do not open search/alerts/exports/analytics immediately upon restore.
+5. Scan for raw canaries/test patterns and known incident scopes under authorization.
+6. Reprocess/redact or quarantine content no longer permitted.
+7. Apply tenant ACLs, approved recipients, and policy versions.
+8. Release only after appropriate verification/evidence.
+9. Clean up restore-test clones, local buffers, and artifacts per TTL.
 
-### Không tái ingest raw từ DLQ
+### Do not re-ingest raw DLQs
 
-Một replay job có thể lấy raw logs từ dead-letter queue và gửi vào SIEM mới, **bỏ qua sanitizer hiện hành**. Re-evaluate event schema và redaction at re-ingest, đồng thời không dựa vào việc body đã được scrub trước đây nếu pipeline version khác.
+A replay job might pull raw logs from a dead-letter queue and send them into a new SIEM, **bypassing current sanitizers**. Re-evaluate event schemas and redaction on re-ingest, and do not assume payloads were already scrubbed if pipeline versions changed.
 
-## 35. PII trong dữ liệu test và phát triển
+## 35. PII in test and development data
 
-Một dev có thể copy production profile để tái hiện bug và ghi console log, làm PII xuất hiện ở:
+A developer might copy a production profile to reproduce a bug and log to console, causing PII to appear in:
 
 - Terminal history, IDE logs.
-- CI pipeline output và test report artifacts.
-- Screenshot, support chat, issue tracker.
+- CI pipeline output and test report artifacts.
+- Screenshots, support chats, issue trackers.
 - Container volumes, local DB snapshots.
-- APM staging workspace.
-- Error tracking project.
-- Synthetic replay service bị cấu hình sai recipient.
+- APM staging workspaces.
+- Error tracking projects.
+- Misconfigured synthetic replay services targeting real recipients.
 
-### Ưu tiên theo thứ tự
+### Priority order
 
-1. Dùng synthetic fixtures có format/edge-case phù hợp.
-2. Dùng fake emails domain `example.test`, fake token, fake identity placeholder.
-3. Tạo test scenarios cho Unicode, malformed JSON, arrays, nested objects.
-4. Không đưa real secret hoặc ID production vào snapshot để “test masker”.
-5. Nếu có exception được duyệt cần production-derived data, hạn scope, transformation, access, retention và vendor.
-6. Dọn artifacts/local logs của test environment, không coi “test” là nơi miễn privacy.
-7. Kiểm CI logging và auto-upload test results lên SaaS.
+1. Use synthetic fixtures with appropriate formats/edge cases.
+2. Use fake emails with `example.test`, fake tokens, and fake identity placeholders.
+3. Build test scenarios for Unicode, malformed JSON, arrays, and nested objects.
+4. Never place real secrets or production IDs into snapshots to “test the masker”.
+5. If an approved exception requires production-derived data, restrict scope, transformation, access, retention, and vendors.
+6. Clean up test-environment artifacts/local logs; never treat “test” as exempt from privacy.
+7. Check CI logging and automatic test-result uploads to SaaS.
 
-**Synthetic fixture chứa chuỗi trông giống PII** là hợp lý để test detector, nhưng phải xác định rõ không phải thông tin người thật; không dùng ảnh giấy tờ thật.
+**Synthetic fixtures containing PII-like strings** are appropriate for testing detectors, provided they clearly do not represent real people; never use real ID document images.
 
-## 36. Logging policy theo data category và mục đích
+## 36. Logging policy by data category and purpose
 
-Một policy chung “mask tất cả số” thường gây false positives, mất thông tin và vẫn rò dữ liệu phi cấu trúc.
+A blanket policy to “mask all numbers” often causes false positives, loses useful information, and still leaks unstructured data.
 
-| Category | Mục đích log thông thường | Hành vi tham khảo |
+| Category | Typical logging purpose | Reference behavior |
 | --- | --- | --- |
-| Email/phone | Hiếm khi cần raw | Omit; chỉ ghi channel/opaque ref |
-| Họ tên, địa chỉ | Không cần để đo timeout | Omit |
-| Identity document, OCR | Tuyệt đối không log raw mặc định | Omit và kiểm SDK |
-| Password/token/cookie/key | Không có mục đích debug chính đáng trong log chung | Omit/redact toàn phần |
-| IP/device ID | Có thể cần security/rate-limit | Hạn precision, quyền/retention |
-| Customer/case ID | Có thể cần correlation | Scoped opaque refs, IAM |
-| API route | Cần aggregation | Route template, không dynamic values |
-| Query/search text | Có thể chứa nhạy cảm | Log search type/count, không raw |
-| SQL | Cần performance analysis | Operation/template; không bind values |
-| AI prompt/response | Có thể chứa raw user/processor data | Không capture mặc định; restricted workflow |
-| Exception | Cần reason/stage | Code + bounded metadata |
-| Amount/transaction | Có thể là business confidential | Aggregate/category theo use case |
-| Aggregated metrics | Hữu ích vận hành | Tránh small-group leakage |
-| Audit decision | Cần accountability | Actor/action/resource/policy/outcome theo scope |
+| Email/phone | Raw rarely needed | Omit; record channel/opaque ref only |
+| Full name, address | Not needed to measure timeouts | Omit |
+| Identity documents, OCR | Never log raw by default | Omit and check SDKs |
+| Passwords/tokens/cookies/keys | No legitimate debug purpose in general logs | Omit/fully redact |
+| IP/device ID | May be needed for security/rate limits | Limit precision, access/retention |
+| Customer/case ID | May be needed for correlation | Scoped opaque refs, IAM |
+| API route | Needed for aggregation | Route template, no dynamic values |
+| Query/search text | May contain sensitive data | Log search type/count, not raw |
+| SQL | Needed for performance analysis | Operation/template; no bind values |
+| AI prompts/responses | May contain raw user/processor data | No capture by default; restricted workflow |
+| Exceptions | Need reason/stage | Code + bounded metadata |
+| Amounts/transactions | May be business confidential | Aggregate/categorize by use case |
+| Aggregated metrics | Operationally useful | Avoid small-group leakage |
+| Audit decisions | Need accountability | Actor/action/resource/policy/outcome within scope |
 
-Phải xác định **bên nhận, purpose, field scope và retention** cho từng event category, không chỉ một flag `mask=true`.
+Define **recipients, purpose, field scope, and retention** per event category, not just a single `mask=true` flag.
 
-## 37. Operational logs và security audit logs không giống nhau
+## 37. Operational logs vs. security audit logs
 
-| Đặc điểm | Operational logs | Security/audit evidence |
+| Characteristic | Operational logs | Security/audit evidence |
 | --- | --- | --- |
-| Mục đích | Debug, reliability, performance | Accountability, điều tra và kiểm soát quyền |
-| Tần suất | Có thể cao, noisy | Chọn sự kiện có ý nghĩa |
+| Purpose | Debugging, reliability, performance | Accountability, investigation, and access control |
+| Frequency | Potentially high, noisy | Selected meaningful events |
 | Field set | Error code, duration, route, jobRef | Actor/action/resource/tenant/policy/outcome |
-| Raw payload | Không cần trong phần lớn trường hợp | Cũng không mặc định cần |
-| Integrity | Cần để debug | Thường cần provenance/tamper evidence cao hơn |
-| Retention | Theo nhu cầu vận hành | Theo purpose/nghĩa vụ riêng |
-| Quyền đọc | SRE/dev theo scope | Security/privacy/audit theo thẩm quyền |
-| Deletion review | Bản log hết hạn | Nghĩa vụ evidence/hold có thể khác |
-| False positive risk | Có thể drop debug event | Không được âm thầm bỏ sự kiện bắt buộc |
+| Raw payload | Unnecessary in most cases | Also unnecessary by default |
+| Integrity | Needed for debugging | Typically needs higher provenance/tamper evidence |
+| Retention | Per operational need | Per distinct purpose/obligation |
+| Read permissions | SRE/devs within scope | Security/privacy/audit per authority |
+| Deletion review | Expired log records | Evidence/hold obligations may differ |
+| False positive risk | Debug events may be dropped | Mandatory events must never be silently dropped |
 
-### Một audit log an toàn ví dụ
+### Example safe audit log
 
 ```json
 {
@@ -1251,145 +1251,145 @@ Phải xác định **bên nhận, purpose, field scope và retention** cho từ
 }
 ```
 
-Event này có thể giúp kiểm toán, nhưng các refs vẫn có khả năng linkable. **Không log nội dung tài liệu bị từ chối** hoặc credential trong audit. Tính toàn vẹn, thời gian và retention còn phải được thiết kế theo mục tiêu cụ thể.
+This event supports auditing, though refs remain linkable. **Never log denied document contents** or credentials in audits. Integrity, timing, and retention must still be designed for specific goals.
 
-## 38. Quy trình ứng phó khi phát hiện PII trong log
+## 38. Incident response when PII is found in logs
 
-Phát hiện PII hoặc secret trong telemetry là một **sự kiện về dữ liệu và quyền truy cập**, không chỉ là lỗi format. Mục tiêu là **ngăn ghi mới, hạn chế phát tán, đánh giá phạm vi, xử lý bản sao và tránh tạo thêm raw copies khi điều tra**.
+Discovering PII or secrets in telemetry is a **data and access incident**, not merely a formatting bug. The goal is to **stop new writes, contain spread, assess scope, remediate copies, and avoid creating more raw copies during investigation**.
 
-### Runbook đề xuất
+### Recommended runbook
 
-1. **Xác nhận có rò:** loại dữ liệu, nguồn, log stream, event/schema version, thời điểm, classification và use case.
-2. **Khoanh vùng:** service/build, request path, SDK/collector config, event count, tenants, recipients và time window.
-3. **Chặn ghi mới:** sửa logger/contract, tắt diagnostic mode hoặc vô hiệu exporter chưa duyệt theo cơ chế an toàn.
-4. **Hạn chế quyền:** log index, dashboard, alerts, tickets, local buffers, exports và vendor copy.
-5. **Xử lý secret có khả năng cấp quyền:** phối hợp credential owner để revoke/rotate và đánh giá hoạt động sử dụng trái phép; không coi masking sau sự cố là đã vô hiệu token.
-6. **Tìm bản sao:** stdout/files, collector buffers, queues/DLQ, SIEM hot/cold, APM, emails, ticket attachments, backups và test datasets.
-7. **Bảo vệ chứng cứ hợp lệ:** metadata tối thiểu; restricted evidence có approval/hold khi cần, không copy raw log sang kênh chung.
-8. **Quyết định xử lý từng target:** remove, redact, quarantine, restrict, retention expiry, processor notification, backup lifecycle — theo căn cứ.
-9. **Xác minh:** kết quả mỗi target, phương pháp, time/ID, recipients chưa ACK và những bản không kiểm được.
-10. **Đánh giá notification:** phối hợp security/privacy/legal theo dữ liệu, hợp đồng và quy định áp dụng; không tự gán thời hạn pháp lý mặc định.
-11. **Regression test:** synthetic canary tại app/SDK/collector/alert/backup/restore, cả error paths.
-12. **Hậu kiểm:** root cause, policy drift, ownership, metrics, lessons learned và cập nhật inventory.
+1. **Confirm the leak:** data type, source, log stream, event/schema version, timestamp, classification, and use case.
+2. **Scope it:** service/build, request path, SDK/collector config, event count, tenants, recipients, and time window.
+3. **Stop new writes:** fix logger/contract, turn off diagnostic mode, or safely disable unapproved exporters.
+4. **Restrict access:** log indexes, dashboards, alerts, tickets, local buffers, exports, and vendor copies.
+5. **Handle secrets capable of granting access:** coordinate with credential owners to revoke/rotate and assess unauthorized use; never treat post-incident masking as token invalidation.
+6. **Find copies:** stdout/files, collector buffers, queues/DLQs, SIEM hot/cold, APMs, emails, ticket attachments, backups, and test datasets.
+7. **Preserve valid evidence:** minimal metadata; restricted evidence under approval/hold if needed, without copying raw logs into public channels.
+8. **Decide disposition per target:** remove, redact, quarantine, restrict, expire retention, notify processors, backup lifecycle — based on authority.
+9. **Verify:** per-target result, method, time/ID, unacknowledged recipients, and unverifiable copies.
+10. **Assess notification:** coordinate with security/privacy/legal based on data, contracts, and applicable rules; do not invent default legal deadlines.
+11. **Regression test:** synthetic canaries across app/SDK/collector/alert/backup/restore, including error paths.
+12. **Postmortem:** root cause, policy drift, ownership, metrics, lessons learned, and inventory updates.
 
-### Không đưa PII vào ticket về PII
+### Do not put PII inside tickets about PII
 
-Một ticket ghi “đã phát hiện email của người X, ảnh giấy tờ Y, bearer token Z” kèm full screenshot/logs có thể **mở rộng phạm vi sự cố**. Ticket thông thường chỉ nên ghi incidentRef, serviceRef, dataCategory, severity, bounded time range và restricted evidenceRef.
+A ticket stating “discovered email of person X, ID photo Y, bearer token Z” with full screenshots/logs can **expand incident scope**. Regular tickets should contain only incidentRef, serviceRef, dataCategory, severity, bounded time range, and restricted evidenceRef.
 
-### Trạng thái xử lý có thể phân biệt
+### Distinguishable remediation states
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `DETECTED` | Có tín hiệu rò, chưa xác minh toàn scope |
-| `CONFIRMED` | Đã xác minh class/source |
-| `NEW_LEAK_STOPPED` | Producer/pipeline không còn phát raw theo checks |
-| `HOT_INDEX_REMEDIATED` | Hot index xử lý theo policy |
-| `DERIVED_COPIES_PENDING` | Alert/ticket/export có thể còn |
-| `PROCESSOR_ACK_PENDING` | Vendor chưa xác nhận xử lý |
-| `BACKUP_CONTROLLED_PENDING_EXPIRY` | Backup còn dưới lifecycle được duyệt |
-| `CLOSED_WITH_SCOPE` | Có đủ bằng chứng theo tiêu chí đóng, hạn chế rõ |
+| `DETECTED` | Signal of leak exists, full scope not yet verified |
+| `CONFIRMED` | Class/source verified |
+| `NEW_LEAK_STOPPED` | Producer/pipeline no longer emits raw per checks |
+| `HOT_INDEX_REMEDIATED` | Hot index handled per policy |
+| `DERIVED_COPIES_PENDING` | Alerts/tickets/exports may remain |
+| `PROCESSOR_ACK_PENDING` | Vendor has not yet confirmed remediation |
+| `BACKUP_CONTROLLED_PENDING_EXPIRY` | Backups remain under approved lifecycle |
+| `CLOSED_WITH_SCOPE` | Sufficient evidence per closure criteria, limitations explicit |
 
-**`NEW_LEAK_STOPPED` không có nghĩa raw log cũ đã được xóa**, và `CLOSED_WITH_SCOPE` không được diễn đạt thành đã xóa mọi bản vật lý khi còn pending được phép.
+**`NEW_LEAK_STOPPED` does not mean old raw logs were deleted**, and `CLOSED_WITH_SCOPE` must not be phrased as all physical copies erased when authorized pending items remain.
 
-## 39. Phát hiện sớm leakage và schema drift
+## 39. Early detection of leakage and schema drift
 
-Masking chỉ được duy trì nếu có kiểm soát khi hệ thống thay đổi.
+Masking endures only with controls as systems evolve.
 
-### Những điểm cần giám sát
+### What to monitor
 
-- Event type mới không có logging contract.
-- Field mới xuất hiện sau release.
-- Chuỗi log không parse được JSON hoặc vượt maxLength.
-- Structured event bị fallback thành raw `toString()`.
-- Framework auto-instrumentation thay đổi semantic attribute names.
-- Log level debug/wiretap bật ở production.
-- New vendor exporter hoặc destination không có approval.
-- Regex detector match loại dữ liệu mới.
-- Tỷ lệ PII canary/secret canary xuất ở sink không được phép.
-- Metric cardinality tăng do labels từ dynamic values.
-- Collector validation failures hoặc quarantine growth.
-- Unknown source/instrumentation library emit logs.
-- Incident alerts chứa raw PII.
-- Local buffer/restore clone quá hạn.
+- New event types lacking a logging contract.
+- New fields appearing after releases.
+- Log strings failing JSON parsing or exceeding maxLength.
+- Structured events falling back to raw `toString()`.
+- Framework auto-instrumentation changing semantic attribute names.
+- Debug/wiretap log levels enabled in production.
+- New vendor exporters or unapproved destinations.
+- Regex detectors matching new data types.
+- Synthetic PII/secret canaries appearing in unauthorized sinks.
+- Metric cardinality growing due to labels from dynamic values.
+- Collector validation failures or quarantine growth.
+- Unknown sources/instrumentation libraries emitting logs.
+- Incident alerts containing raw PII.
+- Local buffers/restore clones past TTL.
 
-### Sơ đồ phát hiện và khắc phục
+### Detection and remediation flow
 
 ```mermaid
 flowchart TD
   PRODUCE["Release / event producer change"] --> CONTRACT["Schema + classification contract tests"]
-  CONTRACT --> SINK["Synthetic pipeline checks tại từng sink"]
-  SINK --> FIND{"Có raw/unknown fields?"}
-  FIND -- "Có" --> BLOCK["Block/quarantine metadata-only + owner triage"]
-  BLOCK --> FIX["Sửa nguồn, SDK, collector và contract"]
+  CONTRACT --> SINK["Synthetic pipeline checks at each sink"]
+  SINK --> FIND{"Raw/unknown fields present?"}
+  FIND -- "Yes" --> BLOCK["Block/quarantine metadata-only + owner triage"]
+  BLOCK --> FIX["Fix source, SDK, collector, and contract"]
   FIX --> CONTRACT
-  FIND -- "Không" --> OBS["Deploy có guardrails và metrics"]
+  FIND -- "No" --> OBS["Deploy with guardrails and metrics"]
   OBS --> DRIFT{"Schema drift / incident / raw canary?"}
-  DRIFT -- "Có" --> BLOCK
-  DRIFT -- "Không" --> REVIEW["Periodic access, retention, processor review"]
+  DRIFT -- "Yes" --> BLOCK
+  DRIFT -- "No" --> REVIEW["Periodic access, retention, processor review"]
   REVIEW --> OBS
 ```
 
-Không phải mọi detector match là incident thật; cần xác minh bối cảnh và không dùng raw log search dưới quyền rộng. Đồng thời, **detector không báo** cũng không bảo đảm mọi source, format và copy đều an toàn.
+Not every detector match is a real incident; verify context without running broad-access raw log searches. Conversely, **silent detectors** do not guarantee every source, format, and copy is safe.
 
-## 40. Bài kiểm thử chức năng và negative testing
+## 40. Functional testing and negative testing
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Ghi event OCR timeout từ DTO an toàn | Chỉ enum/references/duration được xuất |
-| DTO được thêm `rawOcrText` | Schema/contract test fail, field bị loại |
-| `requestRef` chứa email thay ID hệ thống | Validator reject/normalize không lộ raw |
-| User nhập email trong dynamic path | Access log ghi route template |
-| Query string có token | Không ghi full URL/query values |
-| `Authorization` header | Không xuất token ở bất kỳ sink nào |
-| `Cookie`, `Set-Cookie` | Omit hoàn toàn |
-| `Referer` chứa signed URL | Không ghi nguyên value |
-| Exception message chứa email | Log reasonCode, không raw exception |
-| Error tracker tự thu request body | Tắt/kiểm scrub trước ingestion |
-| ORM SQL bind logging được bật | Test fail, loại raw parameters |
-| HTTP client wire logging | Không capture body/header chưa duyệt |
-| AI SDK prompt chứa PII | Prompt/tool args không đi tới logs/traces |
-| Trace baggage do client đặt email | Bị loại/không truyền tiếp |
-| MDC từ request trước còn ở thread sau | Test fail, context được clear/scope đúng |
-| Metrics label chứa `userId` | Không export, kiểm cardinality |
-| Logger tự in object `toString()` | Code/contract test phát hiện |
-| Collector nhận JSON unknown field | Drop/quarantine metadata-only |
-| Invalid JSON có raw payload | Không log nguyên rejected input |
-| Regex bỏ sót email encoded | Source allowlist vẫn ngăn raw |
-| Regex false positive trên synthetic ticket | Tuning scoped, không allow-all |
-| Collector crash | App/agent không fallback raw ra sink khác |
-| Async buffer lưu raw trước scrub | Test fail ở local/queue sink |
-| Direct SDK export bypass collector | Bị discovery/egress review phát hiện |
-| APM alert copy event vào ticket | Chỉ metadata/refs được truyền |
-| Search export theo actor không có quyền | Deny bulk export |
-| SIEM của tenant A truy vấn B | Authorization chặn, không lộ existence |
-| Hot index xóa raw nhưng cold còn | Pending reconciliation, không all-cleared |
-| Backup restore reimport raw logs | Quarantine + policy/ledger/re-scrub |
-| Log file local quá TTL | Cleanup/alert |
-| DLP rule output chứa giá trị match | Test fail, alert không giữ raw |
-| Token đã bị log trước khi redaction | Secret rotation/revoke review |
-| Audit event thiếu policy version | Contract test fail hoặc review |
-| Audit event dump rejected document | Test fail |
-| Producer và collector schema lệch | Versioned compatibility/reject/alert |
-| Unmanaged CI runner upload logs | Test fail; destination/retention review |
-| Incident reviewer export restricted evidence | Chỉ theo scope/approval, có audit |
-| Vendor ACK không bao phủ backup | Giữ trạng thái pending |
-| New release thay HTTP instrumentation | Canary regression trên semantic attrs |
+| Emit OCR timeout event from safe DTO | Only enums/references/duration emitted |
+| `rawOcrText` added to DTO | Schema/contract test fails, field excluded |
+| `requestRef` contains email instead of system ID | Validator rejects/normalizes without leaking raw |
+| User enters email in dynamic path | Access log records route template |
+| Query string contains token | Full URL/query values not logged |
+| `Authorization` header | Token absent across all sinks |
+| `Cookie`, `Set-Cookie` | Completely omitted |
+| `Referer` contains signed URL | Raw value not logged |
+| Exception message contains email | Logs reasonCode, not raw exception |
+| Error tracker auto-captures request body | Disabled/scrubbed prior to ingestion |
+| ORM SQL bind logging enabled | Test fails, removes raw parameters |
+| HTTP client wire logging | Does not capture unapproved bodies/headers |
+| AI SDK prompt contains PII | Prompts/tool args stay out of logs/traces |
+| Client sets email in trace baggage | Stripped/not propagated downstream |
+| MDC from previous request remains on next thread | Test fails, context cleared/scoped properly |
+| Metric label contains `userId` | Not exported, cardinality checked |
+| Logger prints object `toString()` | Code/contract test catches it |
+| Collector receives JSON with unknown field | Drop/quarantine metadata-only |
+| Invalid JSON with raw payload | Full rejected input not logged |
+| Regex misses encoded email | Source allowlist still prevents raw emission |
+| Regex false positive on synthetic ticket | Scoped tuning, not allow-all |
+| Collector crashes | App/agent does not fall back raw to another sink |
+| Async buffer holds raw before scrub | Test fails on local/queue sink |
+| Direct SDK export bypasses collector | Caught by discovery/egress review |
+| APM alert copies event into ticket | Only metadata/refs transferred |
+| Unauthorized actor attempts search export | Bulk export denied |
+| Tenant A SIEM queries B | Authorization blocks, hides existence |
+| Hot index deletes raw while cold still has it | Pending reconciliation, not all-cleared |
+| Backup restore reimports raw logs | Quarantine + policy/ledger/re-scrub |
+| Local log file exceeds TTL | Cleaned up/alerted |
+| DLP rule output contains matched value | Test fails, alert holds no raw data |
+| Token logged prior to redaction | Secret rotation/revocation review |
+| Audit event missing policy version | Contract test fails or triggers review |
+| Audit event dumps rejected document | Test fails |
+| Producer and collector schemas drift | Versioned compatibility/reject/alert |
+| Unmanaged CI runner uploads logs | Test fails; destination/retention reviewed |
+| Incident reviewer exports restricted evidence | Scoped/approved only, audited |
+| Vendor ACK excludes backups | Status remains pending |
+| New release changes HTTP instrumentation | Canary regression catches semantic attrs |
 
-### Nhóm kiểm thử
+### Test groups
 
-1. **Unit:** event builder, field/category allowlists, bounded refs.
-2. **Integration:** Spring/SDK/framework logger, HTTP/DB/AI client.
-3. **Pipeline:** stdout, node agent, collector, retry/DLQ, exporter.
-4. **Cross-sink:** index, APM/SIEM, ticket/email, cold archive, backup.
-5. **Security:** secret omissions, authz, tenant isolation, export control.
-6. **Lifecycle:** retention, deletion, vendor, backup restore.
-7. **Failure:** malformed event, collector outage, storage full, duplicate/replay.
+1. **Unit:** event builders, field/category allowlists, bounded refs.
+2. **Integration:** Spring/SDK/framework loggers, HTTP/DB/AI clients.
+3. **Pipeline:** stdout, node agents, collectors, retries/DLQ, exporters.
+4. **Cross-sink:** indexes, APM/SIEM, tickets/emails, cold archives, backups.
+5. **Security:** secret omissions, authz, tenant isolation, export controls.
+6. **Lifecycle:** retention, deletion, vendors, backup restores.
+7. **Failure:** malformed events, collector outages, disk full, duplicates/replays.
 
-Một unit test kiểm `maskEmail()` **không chứng minh toàn hệ logging an toàn**.
+A single unit test checking `maskEmail()` **does not prove the entire logging system is safe**.
 
-## 41. Synthetic canary: kiểm từ nguồn đến sink
+## 41. Synthetic canary: testing from source to sink
 
-Dữ liệu giả dùng để kiểm đường rò:
+Synthetic data used to probe leak paths:
 
 ```json
 {
@@ -1403,316 +1403,316 @@ Dữ liệu giả dùng để kiểm đường rò:
 }
 ```
 
-**Không dùng email, token hoặc giấy tờ production thật trong canary.** Với số điện thoại giả, phải đảm bảo số liệu đã được tổ chức xác định là synthetic và không định tuyến cuộc gọi thực; mẫu `000-000-0123` ở đây không phải số liên hệ thực.
+**Never use real production emails, tokens, or documents in canaries.** For synthetic phone numbers, ensure the numbering is designated synthetic by the organization and does not route real calls; the sample `000-000-0123` here is not a real contact number.
 
-### Quy trình canary
+### Canary procedure
 
-1. Tạo test asset với nhãn `RESTRICTED_TEST` và test tenant.
-2. Gửi synthetic request qua các đường HTTP/queue/SDK có kiểm soát.
-3. Gây lỗi validation, timeout, exception, retry, queue DLQ.
-4. Thu log sinks test ở **stdout, agent buffers, collector, SIEM, APM, alert, ticket, archive**.
-5. Tìm chuỗi canary cả dạng raw, escaped, encoded hoặc truncated có liên quan.
-6. Kiểm không có raw ở các nơi bị cấm; chỉ đúng fields metadata allowlisted.
-7. Kiểm schema drift với new field và nested JSON.
-8. Test collector outage và replay của các event trước policy change.
-9. Test restore log archive từ snapshot cũ.
-10. Ghi producer version, policy version, sink coverage, run ID, kết quả và giới hạn.
+1. Create a test asset labeled `RESTRICTED_TEST` and a test tenant.
+2. Send synthetic requests through controlled HTTP/queue/SDK paths.
+3. Trigger validation errors, timeouts, exceptions, retries, and queue DLQs.
+4. Inspect test log sinks across **stdout, agent buffers, collectors, SIEM, APM, alerts, tickets, archives**.
+5. Search for canary strings in raw, escaped, encoded, or relevant truncated forms.
+6. Verify no raw values appear in prohibited places; only allowlisted metadata fields exist.
+7. Test schema drift with new fields and nested JSON.
+8. Test collector outages and replay of pre-policy-change events.
+9. Test restoring log archives from old snapshots.
+10. Record producer version, policy version, sink coverage, run ID, results, and limitations.
 
-### Assertions mẫu
+### Sample assertions
 
 ```text
-GIVEN source OCR exception chứa SYNTHETIC_PII_CANARY_7V2
-WHEN app ghi operational log và trace
-THEN chỉ xuất reasonCode + jobRef + durationMs
- AND không có canary trong stdout, agent buffer và SIEM
+GIVEN source OCR exception contains SYNTHETIC_PII_CANARY_7V2
+WHEN app writes operational logs and traces
+THEN only reasonCode + jobRef + durationMs appear
+ AND canary is absent from stdout, agent buffers, and SIEM
 
-GIVEN request có Authorization: Bearer FAKE_TOKEN_CANARY_7V2
-WHEN server/SDK auto-instrumentation chạy
-THEN token không xuất trong headers, exception, span, logs, alerts
+GIVEN request has Authorization: Bearer FAKE_TOKEN_CANARY_7V2
+WHEN server/SDK auto-instrumentation runs
+THEN token is absent from headers, exceptions, spans, logs, alerts
 
-GIVEN collector nhận unknown field 'documentText'
-WHEN schema validation fail
-THEN raw documentText không được gửi tới DLQ/alert
- AND chỉ metadata về vi phạm được ghi
+GIVEN collector receives unknown field 'documentText'
+WHEN schema validation fails
+THEN raw documentText is not sent to DLQ/alerts
+ AND only violation metadata is logged
 
-GIVEN log cũ từ backup có raw canary
-WHEN replay/reindex vào hệ mới
-THEN không phục vụ search/export trước quarantine/reprocessing
- AND trạng thái cleanup có evidence
+GIVEN old log from backup contains raw canary
+WHEN replaying/reindexing into the new system
+THEN search/export is blocked prior to quarantine/reprocessing
+ AND cleanup status has evidence
 
-GIVEN user của tenant A truy vấn log refs tenant B
-WHEN SIEM gateway kiểm authorization
-THEN DENY và không lộ nội dung hoặc existence ngoài scope
+GIVEN tenant A user queries tenant B log refs
+WHEN SIEM gateway checks authorization
+THEN DENY and do not disclose out-of-scope content or existence
 ```
 
-### Đừng tự kết luận quá mức
+### Do not overclaim
 
-Không tìm thấy canary có thể do **coverage chưa đủ, test generator không đi đúng đường, sink offline, retention quá ngắn hoặc detector tìm sai định dạng**. Ghi PASS chỉ cho những đường/phiên bản đã kiểm, ghi UNKNOWN khi không quan sát được.
+Not finding a canary may be due to **insufficient coverage, test generators missing paths, offline sinks, overly short retention, or detectors looking for the wrong encoding**. Mark PASS only for verified paths/versions, and mark UNKNOWN when unobserved.
 
-## 42. Metrics theo dõi chất lượng masking
+## 42. Metrics for monitoring masking quality
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `logging_contract_coverage` | Bao nhiêu event types có schema/owner? |
-| `schema_unknown_field_count` | Producer thêm field không được duyệt |
-| `raw_sensitive_canary_findings` | Kênh nào phát hiện synthetic raw? |
-| `suspected_pii_detection_events` | Detector match cần review |
-| `confirmed_pii_log_incidents` | Sự cố được xác nhận |
-| `false_positive_review_rate` | Tỷ lệ detector nhầm |
-| `false_negative_findings` | Rò qua đường không được detector bao phủ |
-| `http_raw_url_attribute_findings` | Route/URL capture sai |
-| `unapproved_log_exporters` | Kênh telemetry chưa duyệt |
-| `log_validation_rejections` | Event không đạt contract |
-| `metadata_only_quarantine_growth` | Vi phạm chưa xử lý |
-| `telemetry_local_buffer_overdue` | Local files/queues giữ quá hạn |
-| `metric_cardinality_by_label` | Dimension động, nguy cơ PII |
-| `raw_content_in_alerts_or_tickets` | Bản sao ngoài SIEM |
-| `restricted_evidence_access_anomalies` | Đọc/export evidence trái scope |
-| `log_retention_overdue` | Hot/cold/backup giữ quá hạn |
-| `processor_deletion_ack_pending` | Vendor chưa xác nhận |
-| `backup_restore_recontamination` | Raw đã xóa xuất hiện lại sau restore |
-| `logging_sanitizer_cpu_latency` | Hiệu năng của pipeline |
-| `required_audit_event_delivery` | Có mất evidence bắt buộc khi lỗi sanitizer? |
-| `legitimate_debug_resolution_rate` | Team vận hành vẫn chẩn đoán được lỗi? |
+| `logging_contract_coverage` | How many event types have schemas/owners? |
+| `schema_unknown_field_count` | Producer adding unapproved fields |
+| `raw_sensitive_canary_findings` | Which channels detected synthetic raw data? |
+| `suspected_pii_detection_events` | Detector matches requiring review |
+| `confirmed_pii_log_incidents` | Confirmed incidents |
+| `false_positive_review_rate` | Rate of detector false positives |
+| `false_negative_findings` | Leaks through paths uncovered by detectors |
+| `http_raw_url_attribute_findings` | Incorrect route/URL capture |
+| `unapproved_log_exporters` | Unapproved telemetry channels |
+| `log_validation_rejections` | Events failing contracts |
+| `metadata_only_quarantine_growth` | Unresolved violations |
+| `telemetry_local_buffer_overdue` | Local files/queues held past TTL |
+| `metric_cardinality_by_label` | Dynamic dimensions, PII risk |
+| `raw_content_in_alerts_or_tickets` | Copies outside SIEM |
+| `restricted_evidence_access_anomalies` | Out-of-scope evidence reads/exports |
+| `log_retention_overdue` | Hot/cold/backups retained past expiry |
+| `processor_deletion_ack_pending` | Vendors awaiting confirmation |
+| `backup_restore_recontamination` | Previously deleted raw data reappearing after restore |
+| `logging_sanitizer_cpu_latency` | Pipeline performance impact |
+| `required_audit_event_delivery` | Were mandatory evidences lost on sanitizer failure? |
+| `legitimate_debug_resolution_rate` | Can operations still diagnose failures? |
 
-**Số lần redact cao không tự chứng minh an toàn.** Có thể chính vì app liên tục phát raw nên collector phải che nhiều. KPI cần thúc đẩy **giảm raw ở nguồn, coverage và hiệu quả tác vụ hợp lệ**, không thưởng cho việc tạo nhiều dữ liệu để detector bắt.
+**High redaction counts do not prove safety.** They may indicate the app keeps emitting raw data so the collector must mask heavily. KPIs should reward **reducing raw emission at the source, coverage, and legitimate operational utility**, not producing noisy data for detectors to catch.
 
-## 43. Hiệu năng, sampling và chi phí
+## 43. Performance, sampling, and cost
 
-Telemetry tốt cần đủ thông tin quan sát mà không làm ảnh hưởng ứng dụng.
+Good telemetry must provide sufficient observability without degrading the application.
 
-### Rủi ro kỹ thuật
+### Technical risks
 
-- Regex quá phức tạp trên log dài có thể tăng CPU/latency và ReDoS.
-- Parse/serialize một JSON khổng lồ làm phát sinh memory pressure.
-- Formatter tạo nhiều allocations và GC.
-- Redaction sau khi string đã tạo vẫn có raw trong memory/async buffers.
-- Thêm high-cardinality labels tăng chi phí metrics.
-- Collector backpressure có thể làm queue, disk hoặc dropped logs.
-- Sampling không bảo đảm PII bị loại khỏi các events được giữ.
-- Staging data được cache khi xử lý rule.
-- Logging quá nhiều events gây noise, dễ che sự kiện bảo mật quan trọng.
+- Overly complex regexes on long logs increase CPU/latency and ReDoS risk.
+- Parsing/serializing huge JSON payloads creates memory pressure.
+- Formatters generate excessive allocations and GC pressure.
+- Post-string-creation redaction still leaves raw data in memory/async buffers.
+- Adding high-cardinality labels drives up metric costs.
+- Collector backpressure can fill queues, disks, or drop logs.
+- Sampling does not ensure PII is excluded from retained events.
+- Staging data gets cached during rule evaluation.
+- Logging too many events creates noise that obscures critical security signals.
 
-### Thiết kế phù hợp
+### Appropriate design
 
-1. Omit dữ liệu ngay khi xây event; giảm volume từ nguồn.
-2. Dùng typed fields và bounded values thay parse lại free text.
-3. Đặt size/depth/count limits cho event JSON.
-4. Dùng safe pattern/detector libraries được review, bench với input ác ý.
-5. Tách các loại logs theo purpose/classification và retention.
-6. Xác định hành vi khi collector overload: drop debug, giữ audit schema-controlled theo yêu cầu.
-7. Theo dõi CPU/memory/latency/quarantine/buffer backlog.
-8. Đừng chọn sampling như một cơ chế masking; sample raw vẫn là raw.
-9. Đánh giá downstream index/storage/egress cost và quyền.
-10. Kiểm performance regression trong các ca Unicode, long string, nested maps và multiline exceptions.
+1. Omit unnecessary data right when building events; reduce volume at the source.
+2. Use typed fields and bounded values instead of re-parsing free text.
+3. Enforce size/depth/count limits on event JSON.
+4. Use reviewed safe pattern/detector libraries, benchmarked against adversarial inputs.
+5. Separate log types by purpose/classification and retention.
+6. Define behavior under collector overload: drop debug, retain required schema-controlled audits.
+7. Monitor CPU/memory/latency/quarantine/buffer backlogs.
+8. Never treat sampling as a masking mechanism; sampled raw data is still raw.
+9. Evaluate downstream index/storage/egress costs and permissions.
+10. Test performance regressions on Unicode, long strings, nested maps, and multiline exceptions.
 
-## 44. Roles, review và trách nhiệm
+## 44. Roles, reviews, and responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Data owner** | Quyết định fields cần cho purpose, nhãn nhạy cảm |
-| **Application engineer** | Event allowlist, safe DTO, exception handling |
-| **Platform/observability team** | Logger configuration, agent, collector, exporter, index |
-| **Security** | Secrets, access, DLP detection, incident |
-| **Privacy/governance** | PII minimization, processor/retention review |
+| **Data owner** | Decide fields needed for purpose, sensitivity labels |
+| **Application engineer** | Event allowlists, safe DTOs, exception handling |
+| **Platform/observability team** | Logger configs, agents, collectors, exporters, indexes |
+| **Security** | Secrets, access controls, DLP detection, incidents |
+| **Privacy/governance** | PII minimization, processor/retention reviews |
 | **SRE** | Reliability, error recovery, safe debugging |
-| **Vendor/processor owner** | Destination, contract, retention/ACK, subprocessors |
-| **Audit** | Integrity/evidence requirements và quyền |
+| **Vendor/processor owner** | Destinations, contracts, retention/ACKs, subprocessors |
+| **Audit** | Integrity/evidence requirements and permissions |
 | **Developer/tester** | Synthetic fixtures, negative/integration tests |
-| **Retention owner** | Hot/cold/backup lifecycle, legal hold scope |
+| **Retention owner** | Hot/cold/backup lifecycles, legal hold scopes |
 
 ### Change control
 
-Một PR thêm `log.debug("response={}", response)` không chỉ là một thay đổi độ chi tiết của telemetry. Nếu chứa PII, nó mở **một processing activity/copy path mới**. Do đó các thay đổi về logging schemas, HTTP capture, AI instrumentation và SIEM export cần review theo classification, data-flow và purpose.
+A PR adding `log.debug("response={}", response)` is not merely a telemetry verbosity change. If it contains PII, it opens **a new processing activity/copy path**. Therefore, changes to logging schemas, HTTP capture, AI instrumentation, and SIEM exports require review against classification, data flows, and purpose.
 
-## 45. Governance: quyền đọc, chia sẻ và retention
+## 45. Governance: read access, sharing, and retention
 
-Một log đã được mask vẫn có thể có `actorRef`, `caseRef`, time, region và endpoint; tổ hợp có thể suy ra hành vi cá nhân.
+A masked log can still contain `actorRef`, `caseRef`, time, region, and endpoint; combinations can reveal personal behavior.
 
-### Những kiểm soát cần có
+### Required controls
 
-- Phân quyền theo **tenant, project, incident và purpose**, không chỉ “developer”.
-- Audit truy cập restricted logs và bulk exports.
-- Masked operational dashboards khác restricted incident evidence.
-- Không tự cấp quyền log viewer toàn công ty cho mọi support agent.
-- Alert/ticket/email có recipient được duyệt.
-- Data residency/processor contract cho SIEM/APM SaaS.
-- Retention hot, cold, queue, backup và local buffer độc lập.
-- Khi source deletion/reclassification, xem các log/derived records có còn purpose và copy obligations không.
-- Legal hold có owner/scope và review định kỳ; không là lệnh giữ mọi logs vô hạn.
-- Khả năng xóa/giảm dữ liệu trong audit history phải cân nhắc nhu cầu chứng cứ hợp lệ.
-- Sự kiện `revoke access` không tự xóa exports đã tải hoặc forwarded alerts.
+- Access control by **tenant, project, incident, and purpose**, not merely “developer”.
+- Audit accesses to restricted logs and bulk exports.
+- Separate masked operational dashboards from restricted incident evidence.
+- Do not grant company-wide log viewer permissions to every support agent.
+- Alerts/tickets/emails must go to approved recipients.
+- Data residency/processor contracts for SaaS SIEM/APM.
+- Independent retention for hot, cold, queues, backups, and local buffers.
+- Upon source deletion/reclassification, assess whether logs/derived records retain valid purpose and copy obligations.
+- Legal holds must have owners/scopes and periodic reviews; never treat them as orders to keep all logs forever.
+- Erasure/reduction capabilities in audit history must respect legitimate evidence needs.
+- `revoke access` events do not erase already-downloaded exports or forwarded alerts.
 
-**Giữ bằng chứng audit và tối thiểu hóa PII không mâu thuẫn nếu thiết kế đúng field và mục đích ngay từ đầu**; vấn đề xuất hiện khi full raw business payload được đóng gói thành “audit”.
+**Preserving audit evidence and minimizing PII do not conflict when fields and purposes are designed properly from the start**; problems arise when full raw business payloads are packaged as “audit”.
 
-## 46. Lộ trình triển khai kiểm soát log PII
+## 46. Implementation roadmap for log PII controls
 
-### Giai đoạn A — Inventory và đánh giá hiện trạng
+### Phase A — Inventory and current-state assessment
 
-1. Liệt kê service, framework, SDK, APM, SIEM, proxies, mobile/frontend telemetry.
-2. Map sinks, agents, local buffers, queues, alerts, archives, vendors và backups.
-3. Gắn source data categories, classification, processing purpose và owner.
-4. Tìm nơi có raw logging ở HTTP, exceptions, SQL, AI, logs/trace/metrics.
-5. Rà quyền đọc/export, data residency, retention và contract.
-6. Xác định top risk events và hợp đồng cần sửa ngay.
+1. List services, frameworks, SDKs, APMs, SIEMs, proxies, mobile/frontend telemetry.
+2. Map sinks, agents, local buffers, queues, alerts, archives, vendors, and backups.
+3. Attach source data categories, classifications, processing purposes, and owners.
+4. Locate raw logging in HTTP, exceptions, SQL, AI, logs/traces/metrics.
+5. Audit read/export permissions, data residency, retention, and contracts.
+6. Identify top-risk events and contracts needing immediate remediation.
 
-### Giai đoạn B — Data minimization trước logging
+### Phase B — Pre-logging data minimization
 
-7. Định nghĩa event catalog và allowlisted field schemas.
-8. Sửa ứng dụng để ghi **reason code, route template, count/duration, scoped refs**.
-9. Tắt full body/header/prompt/SQL bind logging không cần.
-10. Kiểm exception mapping, MDC/baggage và metric labels.
-11. Chuẩn hóa SDK/framework config theo version thực.
-12. Thiết kế strict fallback khi event unknown hoặc sanitizer fail.
-13. Giữ audit events theo contract và quyền riêng.
+7. Define the event catalog and allowlisted field schemas.
+8. Update applications to log **reason codes, route templates, counts/durations, scoped refs**.
+9. Disable unnecessary full body/header/prompt/SQL bind logging.
+10. Check exception mapping, MDC/baggage, and metric labels.
+11. Standardize SDK/framework configs against actual versions.
+12. Design strict fallbacks when events are unknown or sanitizers fail.
+13. Maintain audit events under dedicated contracts and permissions.
 
-### Giai đoạn C — Defense in depth
+### Phase C — Defense in depth
 
-14. Áp validation/redaction ở logger/agent/collector khi phù hợp.
-15. Chặn unapproved exporters và direct SDK egress.
-16. Cấu hình SIEM/APM access, search, bulk export và alert templates.
-17. Đặt lifecycle/retention cho buffers, logs, cold archive, vendor và backup.
-18. Bảo vệ processor contract và incident evidence.
-19. Tối ưu throughput, sampling và cardinality mà không giảm kiểm soát.
+14. Apply validation/redaction at loggers/agents/collectors as appropriate.
+15. Block unapproved exporters and direct SDK egress.
+16. Configure SIEM/APM access, search, bulk exports, and alert templates.
+17. Set lifecycles/retention for buffers, logs, cold archives, vendors, and backups.
+18. Protect processor contracts and incident evidence.
+19. Optimize throughput, sampling, and cardinality without weakening controls.
 
-### Giai đoạn D — Test và vận hành
+### Phase D — Testing and operations
 
-20. Chạy synthetic canary end-to-end qua error paths và distributed sinks.
-21. Kiểm collector outage, retry, DLQ, restore, policy drift.
-22. Đặt monitoring/alert cho raw findings, unknown fields, diagnostic mode.
-23. Review incident copies đã tồn tại, xoay secrets nếu cần.
-24. Rollout theo service và rủi ro; hỗ trợ developer debug qua đường hợp lệ.
-25. Định kỳ rà khi thêm field, route, vendor, AI tool, framework hoặc metric label.
+20. Run end-to-end synthetic canaries across error paths and distributed sinks.
+21. Test collector outages, retries, DLQs, restores, and policy drift.
+22. Set up monitoring/alerts for raw findings, unknown fields, and diagnostic modes.
+23. Review existing incident copies and rotate secrets if needed.
+24. Roll out by service and risk; support developer debugging via compliant channels.
+25. Periodically review when adding fields, routes, vendors, AI tools, frameworks, or metric labels.
 
-### Đừng chỉ dùng “log masker library”
+### Do not rely solely on a “log masker library”
 
-Một library chỉ nhìn thấy các log đi qua nó; không kiểm framework wiretap, OTel exporter, proxy, local buffer, native crash dump hoặc vendor alerts. **Phải thiết kế kiểm soát theo data-flow thực tế**.
+A library only sees logs routed through it; it cannot inspect framework wiretaps, OTel exporters, proxies, local buffers, native crash dumps, or vendor alerts. **Design controls around the actual data flow.**
 
-## 47. Những lỗi thiết kế thường gặp
+## 47. Common design mistakes
 
-1. **Chỉ regex email**, bỏ phone, free text, ảnh, secret.
-2. **Serialize full request rồi redact**, raw đã có trong queue/buffer.
-3. **Gắn `masked=true` rồi coi anonymous**.
-4. **Mask một phần secret**, để lộ bearer token có thể dùng.
-5. **Hash email bằng SHA-256 rồi gọi anonymous**.
-6. **Dùng stable user ID làm metrics label**, tăng cardinality và rủi ro.
-7. **Log raw URL**, query chứa email, token, signed URL.
-8. **Log toàn headers**, có Authorization và Cookie.
-9. **Cho framework tự capture body** dù business logger không ghi.
-10. **Ghi mọi DTO bằng `toString()`**, field mới làm lộ data.
-11. **Log exception message** chứa rejected value/response.
-12. **Log SQLException/ORM bind parameters**, lộ tài khoản/PII.
-13. **AI tracing ghi prompt/chunks/tool results**, vượt purpose.
-14. **Baggage/MDC chứa email** rồi phát sang service khác.
-15. **Không clear MDC sau thread reuse**, trộn user/request contexts.
-16. **Collector redact nhưng stdout/local disk còn raw**.
-17. **Một SDK export trực tiếp**, bypass collector policy.
-18. **Sampling được coi là redaction**.
-19. **Log level DEBUG toàn production** kéo dài không expiry.
-20. **Regex được coi bao phủ mọi ngôn ngữ/format**, bỏ false negatives.
-21. **Tắt detector vì false positive**, không review theo scope.
-22. **Regex quá tốn CPU**, làm collector rớt log bảo mật.
-23. **Schema validation fail rồi log nguyên rejected JSON**.
-24. **Unknown fields được pass-through**, schema mở ngầm.
-25. **Dùng client input làm eventType/reasonCode tùy ý**.
-26. **Resource ID chứa raw email và được coi opaque**.
-27. **Dùng untrusted trace headers làm authenticated actor identity**.
-28. **Không rà HTTP client wire logs**, chỉ server logs.
-29. **Alert/ticket đính full raw log**, phát tán thêm bản.
-30. **SIEM search có quyền quá rộng**, lộ cross-tenant records.
-31. **Log đã mask nên giữ mãi**, bỏ retention.
-32. **Chỉ xóa hot index**, bỏ cold archive/backup/vendor.
-33. **Restore log backup cũ rồi mở query**, raw hồi sinh.
-34. **Replay raw DLQ sau policy mới**, tái rò.
-35. **Incident copy raw vào báo cáo chung**, mở rộng sự cố.
-36. **Token lộ nhưng chỉ xóa log**, không đánh giá revoke/rotate.
-37. **Không quản lý processor/subprocessor**, không biết copies ở đâu.
-38. **Không phân biệt operational vs audit logs**, một chính sách cho tất cả.
-39. **Xóa chứng cứ đang hold tùy tiện**, mất tính toàn vẹn.
-40. **Không đo canary ở local buffers**, chỉ SIEM index.
-41. **Dùng dữ liệu người thật để test masker**, tự tạo rủi ro.
-42. **Không test long/nested/encoded payload**, bỏ bypass paths.
-43. **Không kiểm metric cardinality**, labels chứa user refs.
-44. **Không version event contract**, release thêm fields không được duyệt.
-45. **Báo không có leak vì detector im lặng**, thiếu coverage.
-46. **Đặt redaction sau external exporter**, data đã vượt trust boundary.
-47. **Ghi signature/hash của low entropy identity rồi coi không PII**.
-48. **Không giới hạn bulk log exports**, viewer thành người phát tán.
-49. **Không có owner cho violation**, alert tồn tại vô hạn.
-50. **Tuyên bố đã xóa mọi raw log khi còn backup/recipient pending**.
+1. **Regexing only emails**, missing phone numbers, free text, images, secrets.
+2. **Serializing full requests then redacting**, leaving raw data in queues/buffers.
+3. **Setting `masked=true` and assuming anonymous**.
+4. **Partially masking secrets**, exposing usable bearer tokens.
+5. **Hashing emails with SHA-256 and calling them anonymous**.
+6. **Using stable user IDs as metric labels**, inflating cardinality and risk.
+7. **Logging raw URLs** where queries carry emails, tokens, signed URLs.
+8. **Logging all headers**, including Authorization and Cookie.
+9. **Letting frameworks auto-capture bodies** even when business loggers do not.
+10. **Logging every DTO via `toString()`**, leaking data when new fields are added.
+11. **Logging exception messages** containing rejected values/responses.
+12. **Logging SQLException/ORM bind parameters**, exposing accounts/PII.
+13. **AI tracing recording prompts/chunks/tool results**, exceeding purpose.
+14. **Putting email in baggage/MDC** and propagating it across services.
+15. **Not clearing MDC after thread reuse**, mixing user/request contexts.
+16. **Collector redacting while stdout/local disk still hold raw data**.
+17. **An SDK exporting directly**, bypassing collector policy.
+18. **Treating sampling as redaction**.
+19. **Leaving DEBUG log levels across production** indefinitely without expiry.
+20. **Assuming regex covers all languages/formats**, missing false negatives.
+21. **Disabling detectors due to false positives**, without scoped review.
+22. **Overly expensive regexes**, causing collectors to drop security logs.
+23. **Schema validation failing and logging the entire rejected JSON**.
+24. **Passing unknown fields through**, silently opening the schema.
+25. **Using client input as arbitrary eventType/reasonCode**.
+26. **Resource IDs containing raw emails treated as opaque**.
+27. **Using untrusted trace headers as authenticated actor identity**.
+28. **Ignoring HTTP client wire logs**, checking only server logs.
+29. **Alerts/tickets attaching full raw logs**, spreading additional copies.
+30. **Overly broad SIEM search permissions**, exposing cross-tenant records.
+31. **Keeping masked logs forever**, neglecting retention.
+32. **Deleting only hot indexes**, forgetting cold archives/backups/vendors.
+33. **Restoring old log backups and opening queries**, resurrecting raw data.
+34. **Replaying raw DLQs after a new policy**, re-leaking data.
+35. **Copying raw incident data into general reports**, widening the incident.
+36. **Leaking tokens and only deleting logs**, without evaluating revoke/rotate.
+37. **Not governing processors/subprocessors**, losing track of copies.
+38. **Not distinguishing operational vs. audit logs**, using one policy for all.
+39. **Arbitrarily deleting evidence under hold**, breaking integrity.
+40. **Checking canaries only in SIEM indexes**, ignoring local buffers.
+41. **Using real people's data to test maskers**, creating self-inflicted risk.
+42. **Not testing long/nested/encoded payloads**, missing bypass paths.
+43. **Ignoring metric cardinality**, allowing labels with user refs.
+44. **Not versioning event contracts**, letting releases add unapproved fields.
+45. **Reporting no leaks because detectors are silent**, ignoring coverage gaps.
+46. **Placing redaction after external exporters**, after data crossed trust boundaries.
+47. **Logging signatures/hashes of low-entropy identities and treating them as non-PII**.
+48. **Not restricting bulk log exports**, turning viewers into exfiltrators.
+49. **No owner for violations**, leaving alerts open indefinitely.
+50. **Claiming all raw logs are deleted while backups/recipients remain pending**.
 
-## 48. Bài thực hành tổng hợp: Mask PII trên nền tảng hỗ trợ và xác minh
+## 48. Comprehensive exercise: Masking PII on a support and verification platform
 
-Một nền tảng có:
+A platform includes:
 
-- **A — Customer profile:** tên, email, phone, accountRef.
-- **B — Support ticket:** nội dung người dùng, tenant, caseRef, assignment.
-- **C — Identity image:** ảnh giấy tờ restricted.
-- **D — OCR text:** text trích từ C.
-- **E — Verification status:** trạng thái cần cho workflow khác.
+- **A — Customer profile:** name, email, phone, accountRef.
+- **B — Support ticket:** user content, tenant, caseRef, assignment.
+- **C — Identity image:** restricted ID document image.
+- **D — OCR text:** text extracted from C.
+- **E — Verification status:** status needed by other workflows.
 - **F — API gateway:** access logs, headers, URLs.
-- **G — Application service:** SLF4J logs, exceptions và MDC.
+- **G — Application service:** SLF4J logs, exceptions, and MDC.
 - **H — Tracing/APM:** HTTP/DB spans, AI tool calls, metrics.
 - **I — Collector:** log parser, scrubber, retry queue.
-- **J — SIEM:** index, alert, dashboard, evidence export.
-- **K — Archive/backup:** log cold storage, snapshots, restore.
-- **L — External processors:** OCR/AI vendor, error tracking provider.
-- **M — Development/test:** CI logs, staging and restore clones.
+- **J — SIEM:** indexes, alerts, dashboards, evidence exports.
+- **K — Archive/backup:** cold log storage, snapshots, restores.
+- **L — External processors:** OCR/AI vendors, error tracking providers.
+- **M — Development/test:** CI logs, staging, and restore clones.
 - **N — Governance:** classification, purpose, retention, holds, logging policy.
 
-### Sự kiện
+### Events
 
-1. API `POST /verification` nhận ảnh C và OCR D.
-2. Developer thêm `log.info("request={}", dto)` khiến email và imageBase64 xuất ở G.
-3. F ghi URL với `?email=...&token=...`.
-4. H chứa span attribute `user.email` và raw AI prompt.
-5. I filter email regex nhưng raw vẫn có ở node buffer, DLQ và provider direct exporter.
-6. J alert đính nguyên log row vào email cho nhóm lớn.
-7. Một dashboard dùng `userId` làm metric label gây cardinality tăng.
-8. K lưu cold archive và backup của raw log trước khi rule được sửa.
-9. L giữ request/response logs với retention riêng.
-10. M dùng production-derived snapshot để test masker.
-11. Sau khi sửa logger, team thông báo “đã xóa toàn bộ PII trong log”.
-12. Dữ liệu nguồn C/D bị xóa theo retention và backup restore có nguy cơ đưa raw logs trở lại.
+1. API `POST /verification` receives image C and OCR D.
+2. Developer adds `log.info("request={}", dto)`, causing email and imageBase64 to appear in G.
+3. F logs URLs containing `?email=...&token=...`.
+4. H captures span attribute `user.email` and raw AI prompts.
+5. I filters email via regex, yet raw values remain in node buffers, DLQs, and direct provider exporters.
+6. J alerts attach raw log rows into emails sent to a large group.
+7. A dashboard uses `userId` as a metric label, spiking cardinality.
+8. K stores cold archives and backups of raw logs from before the rule fix.
+9. L retains request/response logs under its own retention.
+10. M uses a production-derived snapshot to test the masker.
+11. After fixing the logger, the team announces “all PII in logs has been deleted”.
+12. Source data C/D is deleted per retention, and backup restores risk bringing raw logs back.
 
-### Nhiệm vụ thực hành
+### Practice tasks
 
-1. Vẽ **data flow A–N**, xác định source, recipients, classification và trust boundaries.
-2. Thiết kế **event catalog và schema allowlist** cho OCR timeout, validation fail, authz deny và deletion job.
-3. Chọn **fields thực sự cần** cho mỗi event; nêu field phải omit/redact.
-4. Thiết kế Spring Boot logging không serialize full DTO, Throwable hoặc SQL bind values.
-5. Đề xuất **HTTP route template logging** thay raw query/URL.
-6. Xác định trace/span, MDC và metric labels cần đổi.
-7. Chọn collector safety net và giới hạn của regex/OTel.
-8. Thiết kế **log retention hot/cold/backup/vendor** cùng owner và xử lý legal hold.
-9. Lập incident response cho raw đã xuất ở G, F, H, I, J, K, L.
-10. Lập ít nhất **ba test dương, tám test âm, hai test restore/processor và một synthetic canary**.
-11. Xây schema violation metrics và phương án không làm mất audit event bắt buộc.
-12. Viết báo cáo kiểm chứng không nói “mọi bản đã xóa” khi backup/processor chưa có bằng chứng.
+1. Draw the **data flow A–N**, identifying sources, recipients, classifications, and trust boundaries.
+2. Design an **event catalog and schema allowlist** for OCR timeouts, validation failures, authz denials, and deletion jobs.
+3. Select **truly needed fields** for each event; list fields to omit/redact.
+4. Design Spring Boot logging that never serializes full DTOs, Throwables, or SQL bind values.
+5. Propose **HTTP route template logging** to replace raw queries/URLs.
+6. Identify trace/span, MDC, and metric labels to change.
+7. Choose collector safety nets and state the limits of regex/OTel.
+8. Design **log retention across hot/cold/backup/vendor** with owners and legal hold handling.
+9. Build an incident response for raw data emitted across G, F, H, I, J, K, L.
+10. Write at least **three positive tests, eight negative tests, two restore/processor tests, and one synthetic canary**.
+11. Build schema violation metrics and a plan to avoid losing mandatory audit events.
+12. Write a verification report that does not claim “all copies deleted” while backups/processors lack evidence.
 
-### Hướng giải tham khảo
+### Reference solution direction
 
-| Thành phần | Sửa ở đâu? | Bằng chứng/Kết quả |
+| Component | Where to fix? | Evidence/Result |
 | --- | --- | --- |
-| G log full DTO | App logger/typed event | Chỉ jobRef, reasonCode, duration |
-| F raw URL/query | API design + proxy/access log config | Route template; secrets không vào URL/log |
-| H `user.email` + prompt | Instrumentation/span allowlist | Không raw email/prompt/tool payload |
-| I regex có bỏ sót | App allowlist + collector safety net | Cross-sink canary tests |
-| I queue chứa raw | Buffer lifecycle/processor order | Xử lý bản đang tồn tại |
-| J alert full row | Alert template/recipient | Metadata-only notification |
-| J metric label user ID | Low-cardinality schema | Không stable user labels |
-| K cold/backup | Retention/incident review + restore gate | Bản còn pending được ghi |
-| L provider logs | Contract, delete notification, ACK | Không coi API receipt là all-copies-erased |
-| M production-derived data | Synthetic fixtures/approval & TTL | Không sao raw production tùy tiện |
-| N logging governance | Policy/schema/version/owner | Review có bằng chứng |
+| G logs full DTO | App logger/typed events | Only jobRef, reasonCode, duration |
+| F raw URL/query | API design + proxy/access log config | Route templates; secrets stay out of URLs/logs |
+| H `user.email` + prompt | Instrumentation/span allowlist | No raw emails/prompts/tool payloads |
+| I regex misses | App allowlist + collector safety net | Cross-sink canary tests |
+| I queue holds raw | Buffer lifecycle/processor order | Remediate existing copies |
+| J alert full row | Alert templates/recipients | Metadata-only notifications |
+| J metric label user ID | Low-cardinality schema | No stable user labels |
+| K cold/backup | Retention/incident review + restore gate | Pending copies documented |
+| L provider logs | Contracts, delete notifications, ACKs | Do not treat API receipt as all-copies-erased |
+| M production-derived data | Synthetic fixtures/approval & TTL | Never copy raw production arbitrarily |
+| N logging governance | Policy/schema/version/owner | Evidence-backed reviews |
 
-**Ba test dương:** OCR timeout có đủ reasonCode/jobRef/duration để debug; authz deny có actorRef/tenantRef/policyRef đúng quyền; deletion job có state/target metadata mà không giữ ảnh C/D.
+**Three positive tests:** OCR timeout has sufficient reasonCode/jobRef/duration for debugging; authz denial has authorized actorRef/tenantRef/policyRef; deletion job records state/target metadata without storing images C/D.
 
-**Tám test âm:** DTO có imageBase64; URL query có token; Cookie header vào proxy; exception message có rejected phone; SDK HTTP wiretap body; AI prompt trong span; MDC leak giữa threads; raw JSON bị đưa vào DLQ; alert full row ra email; processor direct exporter bypass collector; backup restore reinsert old log; CI artifact chứa document canary.
+**Eight negative tests:** DTO contains imageBase64; URL query contains token; Cookie header hits proxy; exception message contains rejected phone; SDK HTTP wiretap body; AI prompt in span; MDC leak across threads; raw JSON routed to DLQ; alert full row sent to email; direct processor exporter bypassing collector; backup restore reinserting old logs; CI artifact containing document canary.
 
-**Processor test:** vendor chỉ trả received/accepted không được ghi all-copies-purged. **Restore test:** cold snapshot có raw D không được mở query/export trước review và policy reconciliation. **Canary test:** `SYNTHETIC_PII_CANARY_7V2` và `FAKE_TOKEN_CANARY_7V2` không được xuất ở các sink bị cấm.
+**Processor test:** vendor returning only received/accepted must not be recorded as all-copies-purged. **Restore test:** cold snapshot containing raw D must not open for queries/exports before review and policy reconciliation. **Canary test:** `SYNTHETIC_PII_CANARY_7V2` and `FAKE_TOKEN_CANARY_7V2` must not appear in prohibited sinks.
 
-### Báo cáo mẫu
+### Sample report
 
 ```text
 Scope: OCR verification telemetry, source revisions and sinks reviewed.
@@ -1735,33 +1735,33 @@ Historical copy reconciliation remains PENDING.
 No basis yet for ALL_LOG_COPIES_PURGED.
 ```
 
-Đây là **báo cáo minh họa**, không phải kết quả kiểm toán thực tế.
+This is an **illustrative report**, not an actual audit result.
 
-## 49. Câu hỏi tự kiểm tra
+## 49. Self-check questions
 
-1. Mask địa chỉ email trong dashboard có chứng minh raw email không từng vào stdout không?
-2. JSON structured log tự động ngăn field `rawOcrText` hay không?
-3. Một regex email có thể phát hiện mọi thông tin cá nhân và secret không?
-4. Hash SHA-256 của phone có tự làm số điện thoại anonymous không?
-5. Có thể gắn raw user ID/email làm metric label vì đã mã hóa đường truyền không?
-6. `Bearer` token có nên chỉ che bốn ký tự đầu để debug không?
-7. Event `OCR_TIMEOUT` kèm duration/jobRef có thể đủ để vận hành trong nhiều tình huống không?
-8. Auto-instrumentation và SDK có thể tạo logs/traces mà business logger không phát không?
-9. Baggage/MDC có thể gây lộ identity qua service boundaries không?
-10. Một collector scrub có tự xóa raw đã tồn tại ở node buffer không?
-11. Khi schema violation, có nên ghi nguyên event để review không?
-12. Một log đã mask có còn cần access control, retention và data classification không?
-13. Một alert chứa full raw log có tạo copy/recipient mới không?
-14. Xóa SIEM index có tự xóa cold archive, ticket và processor logs không?
-15. Backup restore có thể làm raw đã xử lý tái xuất không?
-16. Synthetic canary test có giá trị nhưng không chứng minh tuyệt đối mọi đường chưa kiểm không?
-17. Một audit event có thể ghi policy decision mà không giữ denied document content không?
-18. Khi phát hiện leaked credential, chỉ redaction log là đủ xử lý không?
-19. Nếu collector outage, có cần định nghĩa hành vi fail-safe cho audit/debug không?
-20. Có nên công bố `ALL_COPIES_DELETED` khi vendor và backup còn pending không?
+1. Does masking an email address in a dashboard prove the raw email never hit stdout?
+2. Does JSON structured logging automatically prevent a `rawOcrText` field?
+3. Can a single email regex detect all personal data and secrets?
+4. Does a SHA-256 hash of a phone number automatically make it anonymous?
+5. Can raw user IDs/emails be used as metric labels because transport is encrypted?
+6. Should a `Bearer` token only have its first four characters masked for debugging?
+7. Can an `OCR_TIMEOUT` event with duration/jobRef suffice for operations in many scenarios?
+8. Can auto-instrumentation and SDKs emit logs/traces that the business logger never wrote?
+9. Can baggage/MDC leak identity across service boundaries?
+10. Does collector scrubbing automatically erase raw data already residing in node buffers?
+11. On a schema violation, should the entire event be logged for review?
+12. Do masked logs still require access controls, retention, and data classification?
+13. Does an alert containing a full raw log create new copies/recipients?
+14. Does deleting a SIEM index automatically delete cold archives, tickets, and processor logs?
+15. Can a backup restore cause previously remediated raw data to reappear?
+16. Are synthetic canary tests valuable yet insufficient to prove uninspected paths are leak-free?
+17. Can an audit event record a policy decision without storing denied document contents?
+18. When a leaked credential is discovered, is log redaction alone sufficient remediation?
+19. If a collector outage occurs, must fail-safe behaviors be defined for audits/debugging?
+20. Should `ALL_COPIES_DELETED` be declared while vendors and backups remain pending?
 
-**Đáp án:** Câu 1–6, 10, 11, 14, 18 và 20 là **không**; các câu 7–9, 12, 13, 15–17 và 19 là **có**. Điều cốt lõi: **giảm dữ liệu ngay ở nguồn**, kiểm từng sink/bản sao và báo đúng mức độ chắc chắn.
+**Answers:** Questions 1–6, 10, 11, 14, 18, and 20 are **no**; questions 7–9, 12, 13, 15–17, and 19 are **yes**. Key principle: **reduce data right at the source**, check every sink/copy, and report your exact level of certainty.
 
-## Ghi nhớ
+## Takeaways
 
-**Mask PII trong log là một bài toán thiết kế data minimization và observability end-to-end**, không chỉ là regex thay email bằng dấu sao. Hãy bắt đầu từ **inventory, classification, processing purpose, event schema allowlist và quyền/retention**, rồi để ứng dụng phát **event code, duration, route template, scoped references và reasonCode** thay vì request/response body, raw exception, SQL parameters, token, OCR text hoặc AI prompts. Bổ sung **formatter/collector/egress filtering** như phòng vệ nhiều lớp, nhưng không coi chúng là bằng chứng raw chưa từng xuất ở stdout, SDK, agent buffer hoặc vendor direct exporter. Kiểm **logs, traces, metrics, MDC/baggage, errors, alerts, SIEM/APM, retry/DLQ, cold archive, backup, processor và test clones**, dùng **synthetic canary cùng negative tests** để phát hiện leakage và schema drift. **Masking/pseudonymization không tự là anonymization; log đã mask vẫn cần least privilege và retention có căn cứ**. Khi đã lộ PII/secret, **ngăn ghi mới, hạn chế quyền, xử lý từng bản sao và quay vòng credential nếu cần**, phân biệt `REQUESTED`/`VERIFIED`/`PENDING` và báo kết quả đúng scope. Mục tiêu là **telemetry đủ cho vận hành và kiểm toán, nhưng không lưu hoặc phát tán dữ liệu cá nhân vượt mục đích và thời hạn đã được duyệt**.
+**Masking PII in logs is an end-to-end data minimization and observability design problem**, not just a regex replacing emails with asterisks. Start with **inventory, classification, processing purpose, event schema allowlists, and permissions/retention**, then have applications emit **event codes, durations, route templates, scoped references, and reasonCodes** instead of request/response bodies, raw exceptions, SQL parameters, tokens, OCR text, or AI prompts. Add **formatter/collector/egress filtering** as defense in depth, but never treat them as proof that raw data never appeared in stdout, SDKs, agent buffers, or direct vendor exporters. Inspect **logs, traces, metrics, MDC/baggage, errors, alerts, SIEM/APM, retries/DLQ, cold archives, backups, processors, and test clones**, using **synthetic canaries alongside negative tests** to catch leaks and schema drift. **Masking/pseudonymization is not anonymization by itself; masked logs still require least privilege and justified retention.** Once PII/secrets have leaked, **stop new writes, restrict access, handle each copy, and rotate credentials if needed**, distinguishing `REQUESTED`/`VERIFIED`/`PENDING` and reporting outcomes strictly within scope. The goal is **telemetry sufficient for operations and auditing, without storing or spreading personal data beyond approved purposes and lifespans**.

@@ -1,23 +1,23 @@
-# Webhook endpoint: xác định và bảo vệ điểm nhận sự kiện
+# Webhook endpoint: identifying and protecting event receivers
 
-Webhook là cơ chế một hệ thống gửi HTTP request đến endpoint của hệ thống khác khi một sự kiện xảy ra. Ví dụ, cổng thanh toán gửi thông báo khi giao dịch hoàn tất, nền tảng quản lý mã nguồn gửi sự kiện khi có commit mới, hoặc dịch vụ vận chuyển báo trạng thái đơn hàng. Nhờ webhook, các hệ thống có thể trao đổi sự kiện gần thời gian thực mà không cần bên nhận liên tục truy vấn bên gửi.
+A webhook is a mechanism in which one system sends an HTTP request to another system's endpoint when an event occurs. For example, a payment gateway sends a notification when a transaction completes, a source code management platform sends an event when a new commit is pushed, or a shipping service reports order status. With webhooks, systems can exchange events in near real time without the receiver continuously polling the sender.
 
-**Webhook endpoint** là điểm cuối HTTP tiếp nhận các thông báo đó. Vì endpoint thường được công bố để một nhà cung cấp hoặc hệ thống bên ngoài có thể gọi, nó trở thành một phần của API attack surface. Một request đến endpoint có thể kích hoạt thay đổi trạng thái, tạo giao dịch, cập nhật tài khoản, chạy workflow hoặc đưa dữ liệu vào hệ thống nội bộ. Nếu ứng dụng tin mọi request đến, xác minh chữ ký sai, xử lý trùng lặp không an toàn hoặc dùng dữ liệu sự kiện để gọi địa chỉ tùy ý, webhook có thể trở thành đường vào để giả mạo sự kiện, phát lại request, gây quá tải hoặc truy cập vượt quyền.
+A **webhook endpoint** is the HTTP endpoint that receives those notifications. Because the endpoint is typically exposed so that a vendor or external system can invoke it, it becomes part of the API attack surface. A request arriving at the endpoint can trigger state changes, create transactions, update accounts, execute workflows, or ingest data into internal systems. If the application trusts every incoming request, verifies signatures incorrectly, handles duplicates unsafely, or uses event data to call arbitrary addresses, the webhook can become an entry point for event spoofing, request replay, overload, or unauthorized access.
 
-Trong module `SECURITY_SECURITY_DESIGN_ATTACK_SURFACE`, cần kiểm kê webhook cùng với API, danh tính, luồng dữ liệu, ranh giới tin cậy và các dịch vụ phụ thuộc. Mục tiêu là biết endpoint nào đang nhận sự kiện, ai có quyền gửi, sự kiện nào được chấp nhận, dữ liệu đi đến đâu và cách xác minh rằng hành động được thực hiện đúng một lần theo nghiệp vụ.
+In the `SECURITY_SECURITY_DESIGN_ATTACK_SURFACE` module, webhooks must be inventoried alongside APIs, identities, data flows, trust boundaries, and dependent services. The goal is to know which endpoints receive events, who is authorized to send them, which events are accepted, where data goes, and how to verify that actions are executed exactly once according to business logic.
 
-## 1. Webhook endpoint hoạt động như thế nào?
+## 1. How does a webhook endpoint work?
 
-Một luồng webhook điển hình có các thành phần:
+A typical webhook flow comprises these components:
 
-1. **Event producer:** hệ thống phát sinh sự kiện, chẳng hạn dịch vụ thanh toán hoặc nền tảng SaaS.
-2. **Webhook delivery service:** thành phần bên gửi tạo HTTP request, thêm metadata/chữ ký và thực hiện gửi lại khi cần.
-3. **Webhook endpoint:** route HTTP của bên nhận, thường được công bố qua HTTPS.
-4. **Verification layer:** xác minh nguồn gửi, chữ ký, thời gian, định dạng và tính hợp lệ của sự kiện.
-5. **Processing layer:** ghi nhận sự kiện, đưa vào hàng đợi và thực hiện nghiệp vụ.
-6. **Observability:** log, metric, cảnh báo và lịch sử xử lý để theo dõi giao nhận.
+1. **Event producer:** the system originating the event, such as a payment service or SaaS platform.
+2. **Webhook delivery service:** the sender-side component that builds the HTTP request, attaches metadata/signatures, and performs retries when needed.
+3. **Webhook endpoint:** the receiver's HTTP route, typically exposed over HTTPS.
+4. **Verification layer:** verifies the sender source, signature, timestamp, format, and validity of the event.
+5. **Processing layer:** records the event, enqueues it, and executes business logic.
+6. **Observability:** logs, metrics, alerts, and processing history to track delivery.
 
-Ví dụ một request minh họa:
+Illustrative example request:
 
 ```http
 POST /webhooks/payment-provider HTTP/1.1
@@ -30,192 +30,192 @@ X-Provider-Signature: v1=REDACTED_SIGNATURE
 {"type":"payment.succeeded","data":{"payment_id":"pay_example","amount":250000}}
 ```
 
-Tên header và cấu trúc body trong ví dụ chỉ để minh họa. Mỗi nhà cung cấp có thể quy định tên header, cách tạo chữ ký, chuỗi dữ liệu được ký, định dạng timestamp, phiên bản thuật toán và cách gửi lại khác nhau. Phải triển khai theo tài liệu chính thức của bên gửi; không tự giả định một định dạng chung cho mọi webhook.
+The header names and body structure in the example are purely illustrative. Each provider may specify different header names, signature generation methods, signed payload strings, timestamp formats, algorithm versions, and retry behaviors. You must implement according to the sender's official documentation; never assume a universal format across all webhooks.
 
-Webhook thường dùng HTTP POST, nhưng phương thức, header, content type và cấu trúc payload tùy sản phẩm. Request có thể đến nhiều lần do retry, có thể đến sai thứ tự và có thể chậm hơn sự kiện thực tế. Bên nhận phải thiết kế cho những đặc tính này.
+Webhooks typically use HTTP POST, though the method, headers, content type, and payload structure depend on the product. Requests may arrive multiple times due to retries, arrive out of order, and arrive later than the actual event. Receivers must be designed for these characteristics.
 
-## 2. Vì sao webhook là một điểm tiếp xúc quan trọng?
+## 2. Why is a webhook a critical exposure point?
 
-Webhook endpoint nằm ở ranh giới giữa một miền bên ngoài và ứng dụng nội bộ. Request có thể mang dữ liệu từ nhà cung cấp, khách hàng, đối tác hoặc dịch vụ khác; dữ liệu đó đi qua gateway, ứng dụng và các thành phần xử lý phía sau.
+A webhook endpoint sits on the boundary between an external domain and internal applications. Requests can carry data from providers, customers, partners, or other services; that data flows through gateways, applications, and downstream processing components.
 
-Các rủi ro thường gặp gồm:
+Common risks include:
 
-- **Giả mạo sự kiện:** tác nhân tự gửi request có body giống sự kiện hợp lệ để kích hoạt hành động trái phép.
-- **Replay:** một request hợp lệ bị ghi lại rồi gửi lại để lặp giao dịch hoặc hành động.
-- **Xử lý trùng lặp:** nhà cung cấp gửi lại cùng một sự kiện, nhưng bên nhận tạo nhiều đơn hàng, hoàn tiền hoặc tác vụ.
-- **Sai thứ tự:** sự kiện cập nhật cũ đến sau sự kiện mới và ghi đè trạng thái hiện tại.
-- **Lạm dụng dữ liệu đầu vào:** payload quá lớn, sai schema, chứa dữ liệu bất thường hoặc khai thác lỗi parser.
-- **Vượt quyền giữa tenant:** sự kiện của khách hàng hoặc tài khoản này làm thay đổi dữ liệu thuộc tenant khác.
-- **Từ chối dịch vụ:** số lượng request lớn, payload nặng hoặc retry dồn dập làm cạn tài nguyên.
-- **Rò rỉ bí mật:** secret ký webhook, payload nhạy cảm hoặc header xác thực xuất hiện trong log và ticket.
-- **SSRF ở luồng tích hợp:** ứng dụng nhận sự kiện rồi gọi URL do payload hoặc người cấu hình kiểm soát mà không giới hạn đích.
+- **Event spoofing:** an actor sends a fabricated request shaped like a legitimate event to trigger unauthorized actions.
+- **Replay:** a valid request is captured and re-sent to repeat a transaction or action.
+- **Duplicate processing:** a provider retries the same event, yet the receiver creates multiple orders, refunds, or jobs.
+- **Out-of-order delivery:** an older update event arrives after a newer event and overwrites current state.
+- **Input data abuse:** oversized payloads, invalid schemas, anomalous data, or parser flaw exploitation.
+- **Cross-tenant privilege escalation:** an event for one customer or account modifies data belonging to another tenant.
+- **Denial of service:** high request volumes, heavy payloads, or retry storms exhaust resources.
+- **Secret leakage:** webhook signing secrets, sensitive payloads, or authentication headers appear in logs and tickets.
+- **Integration-flow SSRF:** the application receives an event and fetches a URL controlled by the payload or configurator without restricting destinations.
 
-Không phải mọi endpoint webhook đều có cùng mức rủi ro. Endpoint chỉ nhận sự kiện thông tin có thể ít tác động hơn endpoint cho phép thay đổi thanh toán, quyền tài khoản, trạng thái triển khai hoặc cấu hình hạ tầng. Cần đánh giá quyền mà một sự kiện có thể kích hoạt, không chỉ đánh giá route HTTP.
+Not every webhook endpoint carries the same risk level. An endpoint receiving purely informational events may have lower impact than one capable of modifying payments, account permissions, deployment state, or infrastructure configuration. Evaluate the privileges an event can trigger, not just the HTTP route.
 
-## 3. Kiểm kê webhook endpoint
+## 3. Inventorying webhook endpoints
 
-Một tổ chức thường có webhook từ nhiều nguồn: nhà cung cấp SaaS, hệ thống thanh toán, CRM, nền tảng CI/CD, dịch vụ thông báo, đối tác và các ứng dụng nội bộ. Endpoint có thể được tạo thủ công trong giao diện quản trị, khai báo trong IaC hoặc được đăng ký tự động qua API. Vì vậy, không nên dựa vào một danh sách duy nhất.
+An organization often has webhooks from many sources: SaaS providers, payment systems, CRMs, CI/CD platforms, notification services, partners, and internal applications. Endpoints may be created manually in an admin UI, declared in IaC, or registered dynamically via API. Therefore, do not rely on a single list.
 
-### 3.1. Nguồn phát hiện
+### 3.1. Discovery sources
 
-Kết hợp các nguồn sau trong phạm vi tổ chức quản lý:
+Combine the following sources within organization-managed scope:
 
-| Nguồn | Thông tin cần tìm |
+| Source | Information to Look For |
 |---|---|
-| API gateway, ingress và reverse proxy | Route, hostname, method, backend, giới hạn request và chính sách xác thực |
-| Repository và cấu hình ứng dụng | Route webhook, middleware, handler, event type và biến cấu hình liên quan |
-| IaC và pipeline | Endpoint được triển khai, secret reference, rule mạng và cấu hình môi trường |
-| Trang quản trị nhà cung cấp | URL webhook đã đăng ký, loại sự kiện, trạng thái delivery và secret/key ID |
-| Cloud asset inventory | Load balancer, function, serverless endpoint, queue và dịch vụ nhận sự kiện |
-| Log và hệ thống giám sát | Request đến endpoint, mã phản hồi, nguồn gửi, event ID và lỗi xác minh |
-| CMDB và danh mục tích hợp | Chủ sở hữu, mục đích nghiệp vụ, nhà cung cấp và phụ thuộc |
+| API gateway, ingress, and reverse proxies | Routes, hostnames, methods, backends, request limits, and authentication policies |
+| Repositories and application configs | Webhook routes, middleware, handlers, event types, and related config variables |
+| IaC and pipelines | Deployed endpoints, secret references, network rules, and environment configs |
+| Provider admin dashboards | Registered webhook URLs, event types, delivery statuses, and secret/key IDs |
+| Cloud asset inventory | Load balancers, functions, serverless endpoints, queues, and event-receiving services |
+| Logs and monitoring systems | Requests to endpoints, response codes, sender sources, event IDs, and verification errors |
+| CMDB and integration catalogs | Owners, business purposes, providers, and dependencies |
 
-Khi phát hiện endpoint trong mã nguồn hoặc log, cần xác minh nó còn hoạt động và có được triển khai trong môi trường nào. Một chuỗi URL cũ trong repository không tự chứng minh endpoint còn được công bố; ngược lại, endpoint được tạo trong giao diện nhà cung cấp có thể không xuất hiện trong mã nguồn.
+When discovering an endpoint in source code or logs, verify whether it is still active and in which environments it is deployed. An old URL string in a repository does not itself prove the endpoint is still exposed; conversely, an endpoint created in a provider UI may not appear in source code.
 
-### 3.2. Trường thông tin cần lưu
+### 3.2. Information fields to store
 
-Mỗi webhook endpoint nên có một bản ghi inventory gồm:
+Each webhook endpoint should have an inventory record containing:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Webhook ID | Định danh duy nhất trong inventory |
-| Endpoint | Hostname, route, HTTP method và môi trường |
-| Event producer | Nhà cung cấp, ứng dụng hoặc hệ thống gửi |
-| Owner | Nhóm sở hữu endpoint và người phụ trách tích hợp |
-| Business purpose | Mục đích và hành động nghiệp vụ được kích hoạt |
-| Event types | Danh sách loại sự kiện được chấp nhận |
-| Authentication | HMAC, chữ ký bất đối xứng, mTLS hoặc cơ chế xác thực được dùng |
-| Secret/key reference | Tham chiếu đến nơi quản lý secret hoặc public key; không lưu giá trị bí mật |
-| Replay protection | Timestamp, event ID, nonce hoặc cơ chế chống phát lại |
-| Authorization | Cách kiểm tra tenant, tài khoản, đối tượng và quyền nghiệp vụ |
-| Network exposure | Public/private, gateway, giới hạn nguồn và rate limit |
-| Data classification | Loại dữ liệu và mức độ nhạy cảm trong payload |
-| Processing | Queue, worker, idempotency store và hệ thống đích |
-| Retry behavior | Chính sách retry, timeout và phản hồi khi lỗi |
-| Evidence | Tài liệu nhà cung cấp, cấu hình, log đã redacted và ngày xác minh |
-| Lifecycle | Trạng thái hoạt động, ngày review, thời hạn và quy trình thu hồi |
+| Webhook ID | Unique identifier in the inventory |
+| Endpoint | Hostname, route, HTTP method, and environment |
+| Event producer | Provider, application, or sending system |
+| Owner | Endpoint-owning team and integration point of contact |
+| Business purpose | Purpose and triggered business actions |
+| Event types | List of accepted event types |
+| Authentication | HMAC, asymmetric signature, mTLS, or authentication mechanism used |
+| Secret/key reference | Reference to where secrets or public keys are managed; never store secret values |
+| Replay protection | Timestamp, event ID, nonce, or anti-replay mechanism |
+| Authorization | How tenant, account, object, and business permissions are checked |
+| Network exposure | Public/private, gateway, source restrictions, and rate limits |
+| Data classification | Data types and sensitivity level in payloads |
+| Processing | Queues, workers, idempotency stores, and target systems |
+| Retry behavior | Retry policy, timeouts, and error responses |
+| Evidence | Provider docs, configuration, redacted logs, and verification date |
+| Lifecycle | Active status, review date, expiration, and revocation procedure |
 
-Không lưu secret ký webhook, token đầy đủ hoặc payload chứa dữ liệu nhạy cảm vào inventory. Dùng secret manager reference, key ID, hash hoặc metadata không thể dùng để xác thực.
+Never store webhook signing secrets, full tokens, or payloads containing sensitive data in the inventory. Use secret manager references, key IDs, hashes, or non-authenticating metadata.
 
-## 4. Xác minh request: chữ ký, nguồn gửi và tính toàn vẹn
+## 4. Verifying requests: signatures, sender source, and integrity
 
-Một webhook endpoint công khai không thể xác định request hợp lệ chỉ bằng cách nhìn vào URL, địa chỉ IP hoặc nội dung JSON. Cần một cơ chế xác thực mật mã hoặc cơ chế tương đương do nhà cung cấp hỗ trợ, đồng thời xác minh tính toàn vẹn của nội dung.
+A public webhook endpoint cannot determine whether a request is legitimate merely by inspecting its URL, IP address, or JSON content. It needs a cryptographic authentication mechanism—or equivalent mechanism supported by the provider—along with payload integrity verification.
 
-### 4.1. HMAC signature
+### 4.1. HMAC signatures
 
-Một mẫu phổ biến là HMAC: bên gửi và bên nhận dùng chung một secret để tạo và xác minh chữ ký trên dữ liệu được quy định. Bên nhận tự tính chữ ký từ request và so sánh với chữ ký nhận được. Việc so sánh cần dùng hàm constant-time phù hợp, tránh so sánh chuỗi thông thường có thể làm lộ thông tin qua thời gian xử lý.
+A common pattern is HMAC: sender and receiver share a secret to generate and verify signatures over defined data. The receiver computes the expected signature from the request and compares it to the received signature. Comparison must use an appropriate constant-time function to avoid leaking timing side channels through standard string equality.
 
-Điểm quan trọng là phải dùng chính xác **raw request body** và chuỗi canonical mà nhà cung cấp quy định. Nếu framework parse JSON rồi serialize lại, khoảng trắng, thứ tự field, encoding hoặc biểu diễn số có thể thay đổi và khiến chữ ký không còn tương ứng với nội dung ban đầu. Không xác minh chữ ký trên một phiên bản body đã bị biến đổi.
+Crucially, you must use the exact **raw request body** and canonical string specified by the provider. If a framework parses JSON and re-serializes it, whitespace, field ordering, encoding, or number formatting may change, causing the signature to no longer match the original content. Never verify a signature against a transformed body.
 
-Mẫu logic minh họa cho một giao thức giả định ký timestamp nối với dấu phân cách và raw body bằng HMAC-SHA256:
+Illustrative logic pattern for a hypothetical protocol signing a timestamp concatenated with a delimiter and raw body using HMAC-SHA256:
 
 ```python
 import hashlib
 import hmac
 
 def verify_signature(raw_body, timestamp_text, received_signature, secret):
-    # Cấu trúc signed_message phải theo tài liệu của nhà cung cấp.
+    # The signed_message structure must follow the provider's documentation.
     signed_message = timestamp_text.encode("ascii") + b"." + raw_body
     expected = hmac.new(secret, signed_message, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, received_signature)
 ```
 
-Đây chỉ là ví dụ về cách so sánh HMAC an toàn. Không sao chép cấu trúc `timestamp.body`, thuật toán, encoding hoặc định dạng chữ ký sang một nhà cung cấp khác nếu tài liệu của họ quy định khác. Trong môi trường thực tế, ưu tiên SDK chính thức đã được cập nhật và kiểm tra cách SDK xử lý raw body, key rotation và phiên bản chữ ký.
+This is only an example of safe HMAC comparison. Do not copy the `timestamp.body` structure, algorithm, encoding, or signature format to another provider whose documentation specifies otherwise. In production environments, prefer up-to-date official SDKs and inspect how the SDK handles raw bodies, key rotation, and signature versioning.
 
-### 4.2. Chữ ký bất đối xứng
+### 4.2. Asymmetric signatures
 
-Một số nền tảng dùng chữ ký số bất đối xứng. Bên gửi ký bằng private key, bên nhận xác minh bằng public key hoặc chứng thư đã được tin cậy. Cách này tránh chia sẻ một secret ký chung, nhưng bên nhận phải quản lý key ID, public key rotation, thuật toán cho phép, chuỗi chứng thư và thời hạn tin cậy theo quy định của nhà cung cấp.
+Some platforms use asymmetric digital signatures. The sender signs with a private key, and the receiver verifies with a trusted public key or certificate. This avoids sharing a symmetric signing secret, but the receiver must manage key IDs, public key rotation, allowed algorithms, certificate chains, and trust validity windows per the provider's specification.
 
-Không tự tải public key từ URL do request gửi đến rồi tin cậy ngay. Nguồn key phải được cố định hoặc xác minh theo cơ chế tin cậy chính thức của nhà cung cấp. Nếu có hỗ trợ nhiều key trong giai đoạn xoay vòng, chỉ chấp nhận key ID đang hoạt động hoặc còn trong thời gian chuyển tiếp đã được phê duyệt.
+Never fetch a public key directly from an arbitrary URL supplied in the incoming request and immediately trust it. Key sources must be pinned or verified through the provider's official trust mechanism. If multiple keys are supported during rotation, accept only active key IDs or those within an approved transition window.
 
-### 4.3. Không dùng IP allowlist làm xác thực duy nhất
+### 4.3. Do not use IP allowlists as sole authentication
 
-IP allowlist có thể là một lớp giảm bề mặt tiếp cận nếu nhà cung cấp công bố dải IP ổn định và có cơ chế thông báo thay đổi. Tuy nhiên, IP nguồn không chứng minh nội dung request chưa bị sửa, sự kiện thuộc đúng tài khoản hoặc request chưa bị phát lại. Dải IP có thể thay đổi, dùng chung hạ tầng hoặc đi qua proxy.
+An IP allowlist can serve as an exposure-reduction layer if the provider publishes stable IP ranges and provides change notifications. However, a source IP does not prove the request content is unmodified, that the event belongs to the right account, or that the request has not been replayed. IP ranges can change, share multi-tenant infrastructure, or traverse proxies.
 
-Nếu dùng allowlist:
+If using an allowlist:
 
-- Lấy dải IP từ tài liệu chính thức và có quy trình cập nhật.
-- Áp dụng ở gateway/firewall phù hợp, tránh hard-code danh sách cũ trong nhiều nơi.
-- Chỉ tin header proxy như `X-Forwarded-For` khi request đến từ proxy tin cậy và proxy đã loại bỏ giá trị do client tự gửi.
-- Vẫn xác minh chữ ký và quyền nghiệp vụ cho từng request.
+- Obtain IP ranges from official documentation with an update process.
+- Enforce at the appropriate gateway/firewall, avoiding hardcoded stale lists across multiple places.
+- Trust proxy headers like `X-Forwarded-For` only when requests arrive from a trusted proxy that strips client-supplied values.
+- Still verify signatures and business authorization on every request.
 
-Không dùng một header do client có thể tự đặt làm bằng chứng nguồn gửi đáng tin cậy.
+Never rely on a header that clients can forge as evidence of a trusted sender source.
 
-## 5. Chống replay và xử lý giao nhận lặp
+## 5. Replay protection and handling duplicate deliveries
 
-Chữ ký hợp lệ chứng minh request được tạo bởi bên giữ khóa và nội dung phù hợp với chữ ký. Tuy nhiên, một request hợp lệ có thể bị phát lại nếu kẻ tấn công lấy được request hoặc nếu hệ thống retry. Vì vậy, cần phân biệt chống replay với idempotency.
+A valid signature proves the request was created by the key holder and matches the signed payload. However, a valid request can still be replayed if captured by an attacker or retried by the system. Therefore, distinguish replay protection from idempotency.
 
-### 5.1. Timestamp và cửa sổ chấp nhận
+### 5.1. Timestamps and acceptance windows
 
-Nếu nhà cung cấp ký timestamp, bên nhận cần xác minh timestamp nằm trong cửa sổ thời gian cho phép, có xét đến độ lệch đồng hồ hợp lý. Cửa sổ quá rộng làm tăng thời gian request bị đánh cắp có thể phát lại; cửa sổ quá hẹp có thể từ chối request hợp lệ do độ trễ hoặc lệch đồng hồ.
+If the provider signs a timestamp, the receiver must verify the timestamp falls within an allowed time window, accounting for reasonable clock skew. Too wide a window increases how long a stolen request can be replayed; too narrow a window can reject legitimate requests due to latency or clock drift.
 
-Timestamp chỉ hạn chế tuổi của request. Nó không ngăn cùng một request được gửi lại nhiều lần trong cửa sổ hợp lệ. Cần thêm event ID, nonce hoặc cơ chế deduplication.
+Timestamps only bound the age of a request. They do not prevent the same request from being re-sent multiple times within the valid window. Event IDs, nonces, or deduplication mechanisms are also required.
 
-### 5.2. Event ID và idempotency
+### 5.2. Event IDs and idempotency
 
-Nhà cung cấp thường cấp một event ID ổn định cho cùng một sự kiện. Bên nhận nên lưu ID này với trạng thái xử lý và đặt ràng buộc duy nhất trong kho dữ liệu để hai worker không đồng thời xử lý cùng event. Việc ghi nhận event ID và tạo công việc cần được thực hiện theo cách nguyên tử hoặc có cơ chế phục hồi tương đương.
+Providers usually issue a stable event ID per event. The receiver should persist this ID alongside processing state with a unique constraint in the data store so two workers cannot concurrently process the same event. Recording the event ID and creating the job should be atomic or have equivalent recovery semantics.
 
-Idempotency nghĩa là xử lý lại cùng một sự kiện không tạo thêm tác động nghiệp vụ ngoài dự kiến. Ví dụ, nhận lại `payment.succeeded` không được tạo thêm một khoản ghi có hoặc phát hành đơn hàng lần thứ hai. Có thể lưu trạng thái `received`, `processing`, `processed` hoặc `failed`, kèm thời điểm và mã tương quan.
+Idempotency means reprocessing the same event creates no unintended additional business side effects. For example, receiving `payment.succeeded` again must not credit an account twice or fulfill an order a second time. Store states such as `received`, `processing`, `processed`, or `failed` with timestamps and correlation IDs.
 
-Không chỉ dựa vào cache tạm thời hoặc bộ nhớ của một instance để chống trùng lặp; khi ứng dụng chạy nhiều instance hoặc khởi động lại, trạng thái đó có thể mất. Cần lưu bền vững theo thời hạn lưu trữ phù hợp với retry window và yêu cầu nghiệp vụ.
+Do not rely solely on transient caches or single-instance memory for deduplication; when an application runs multiple instances or restarts, that state can be lost. Persist state durably for a retention window aligned with retry windows and business requirements.
 
-### 5.3. Sự kiện đến sai thứ tự
+### 5.3. Out-of-order events
 
-Webhook có thể đến chậm hoặc sai thứ tự. Nếu sự kiện `subscription.updated` cũ đến sau sự kiện mới hơn, ứng dụng không nên ghi đè trạng thái mới bằng dữ liệu cũ. Có thể dùng sequence number, event creation time, version của đối tượng hoặc truy vấn trạng thái hiện tại từ API chính thức của nhà cung cấp.
+Webhooks can arrive delayed or out of order. If an older `subscription.updated` event arrives after a newer one, the application must not overwrite newer state with stale data. Use sequence numbers, event creation timestamps, object versions, or fetch current state from the provider's official API.
 
-Thời gian phát sinh sự kiện không phải lúc nào cũng đủ để xác định thứ tự tuyệt đối; cần dựa vào cơ chế versioning hoặc quy tắc của domain nghiệp vụ. Ghi nhận các sự kiện bị bỏ qua do cũ để có thể điều tra.
+Event creation time alone is not always sufficient to determine absolute ordering; rely on versioning mechanisms or business domain rules. Log skipped stale events for investigation.
 
-## 6. Xác thực không thay thế phân quyền nghiệp vụ
+## 6. Authentication does not replace business authorization
 
-Một chữ ký hợp lệ cho biết request đến từ bên giữ khóa, nhưng không có nghĩa mọi event type hoặc mọi hành động đều được phép. Endpoint cần kiểm tra event thuộc đúng tích hợp, tenant, tài khoản merchant, project hoặc đối tượng mà cấu hình endpoint đại diện.
+A valid signature shows the request came from the key holder, but it does not mean every event type or action is permitted. The endpoint must verify the event belongs to the exact integration, tenant, merchant account, project, or object represented by the endpoint configuration.
 
-Ví dụ, một nền tảng SaaS gửi webhook hợp lệ cho tenant A. Nếu handler chỉ tin `tenant_id` trong payload mà không đối chiếu với cấu hình tích hợp và đối tượng nội bộ, sự kiện có thể làm thay đổi dữ liệu của tenant B. Đây là lỗi phân quyền ở tầng nghiệp vụ dù chữ ký hợp lệ.
+For example, a SaaS platform sends a valid webhook for tenant A. If the handler blindly trusts `tenant_id` in the payload without reconciling against the integration configuration and internal objects, the event could modify tenant B's data. This is a business-layer authorization flaw despite a valid signature.
 
-Các kiểm tra cần có:
+Required checks:
 
-- Endpoint hoặc integration ID được ánh xạ đến đúng tenant và tài khoản nhà cung cấp.
-- Event type nằm trong allowlist đã đăng ký cho tích hợp đó.
-- Đối tượng trong payload thuộc tenant hoặc tài khoản tương ứng.
-- Trạng thái nghiệp vụ cho phép chuyển đổi được yêu cầu.
-- Giá trị tiền tệ, đơn vị, currency, account ID hoặc resource ID được đối chiếu với bản ghi nội bộ khi cần.
-- Một event không thể cấp thêm quyền, thay đổi chủ sở hữu hoặc thực hiện hành động ngoài phạm vi tích hợp.
+- The endpoint or integration ID maps to the correct tenant and provider account.
+- The event type is in the allowlist registered for that integration.
+- Objects referenced in the payload belong to the corresponding tenant or account.
+- Business state permits the requested transition.
+- Monetary amounts, units, currencies, account IDs, or resource IDs are reconciled against internal records when needed.
+- An event cannot grant additional privileges, change ownership, or perform actions outside integration scope.
 
-Không dùng payload làm nguồn duy nhất cho quyết định có tác động lớn nếu có thể xác minh lại trạng thái từ API chính thức của nhà cung cấp. Ví dụ, trước khi thực hiện hành động tài chính quan trọng, ứng dụng có thể đối chiếu mã giao dịch, số tiền, đơn vị tiền tệ và trạng thái thanh toán qua kênh API đã xác thực.
+Do not treat the payload as the sole source of truth for high-impact decisions if state can be re-verified via the provider's official API. For example, before executing a critical financial action, the application can cross-check transaction ID, amount, currency, and payment status over an authenticated API channel.
 
-## 7. Xử lý payload an toàn
+## 7. Safe payload processing
 
-Sau khi xác minh chữ ký và điều kiện request, vẫn cần coi payload là dữ liệu đầu vào bên ngoài. Chữ ký xác minh nguồn và tính toàn vẹn theo khóa, không chứng minh rằng nội dung hợp lệ về mặt nghiệp vụ hoặc an toàn để đưa vào mọi thành phần.
+Even after verifying signatures and request conditions, continue treating the payload as untrusted external input. A signature proves source and cryptographic integrity, not that the content is business-valid or safe for every downstream component.
 
-Các kiểm soát quan trọng:
+Critical controls:
 
-1. Chỉ chấp nhận HTTP method và content type được quy định.
-2. Giới hạn kích thước body, header, độ sâu JSON, số phần tử và thời gian xử lý.
-3. Kiểm tra schema, kiểu dữ liệu, độ dài, enum và field bắt buộc.
-4. Xử lý field không biết theo chính sách tương thích; không tự động thực thi hoặc ánh xạ field tùy ý vào model nội bộ.
-5. Chuẩn hóa và validate ID, URL, tên file và chuỗi trước khi sử dụng.
-6. Không dùng giá trị trong payload trực tiếp làm câu SQL, lệnh hệ thống, template hoặc đường dẫn file.
-7. Không tải URL do payload cung cấp nếu chưa có kiểm soát SSRF và chính sách egress.
-8. Giới hạn số lượng event, tần suất và số tác vụ đồng thời.
-9. Không trả lại stack trace, secret hoặc thông tin nội bộ trong response lỗi.
+1. Accept only the specified HTTP methods and content types.
+2. Bound body size, headers, JSON depth, element counts, and processing time.
+3. Validate schema, data types, lengths, enums, and required fields.
+4. Handle unknown fields under a compatibility policy; never automatically execute or map arbitrary fields onto internal models.
+5. Normalize and validate IDs, URLs, filenames, and strings before use.
+6. Never interpolate payload values directly into SQL queries, OS commands, templates, or file paths.
+7. Never fetch URLs supplied in payloads without SSRF controls and egress policies.
+8. Bound event counts, rates, and concurrent jobs.
+9. Never return stack traces, secrets, or internal details in error responses.
 
-### 7.1. Tránh SSRF qua dữ liệu sự kiện
+### 7.1. Preventing SSRF via event data
 
-Một số webhook chứa URL đến tài nguyên, ảnh, tài liệu hoặc callback tiếp theo. Nếu handler tự động tải URL này, tác nhân có thể lợi dụng để yêu cầu máy chủ truy cập địa chỉ nội bộ, metadata service hoặc hệ thống không được công bố.
+Some webhooks contain URLs pointing to resources, images, documents, or follow-up callbacks. If a handler automatically fetches these URLs, an actor could abuse it to make the server call internal addresses, metadata services, or unexposed systems.
 
-Nếu nghiệp vụ thật sự cần lấy tài nguyên từ URL:
+If business logic genuinely needs to retrieve a resource from a URL:
 
-- Chỉ cho phép scheme và hostname phù hợp với danh sách được duyệt.
-- Chặn địa chỉ loopback, private, link-local, multicast và các dải không định tuyến công khai theo chính sách.
-- Xử lý DNS resolution và redirect cẩn thận; kiểm tra lại đích sau mỗi redirect và phòng DNS rebinding.
-- Giới hạn cổng, thời gian, kích thước tải xuống và loại nội dung.
-- Thực hiện qua dịch vụ fetch cô lập với quyền mạng tối thiểu.
-- Không gửi credential nội bộ hoặc header xác thực tùy tiện đến URL bên ngoài.
+- Allow only approved schemes and hostnames.
+- Block loopback, private, link-local, multicast, and non-publicly routable ranges per policy.
+- Handle DNS resolution and redirects carefully; re-validate destinations after every redirect and defend against DNS rebinding.
+- Limit ports, timeouts, download sizes, and content types.
+- Execute fetches through an isolated service with minimal network privileges.
+- Never send internal credentials or arbitrary authentication headers to external URLs.
 
-Nếu không cần tải URL để xử lý sự kiện, hãy giữ URL như dữ liệu tham chiếu và không tự động truy cập.
+If fetching the URL is unnecessary for event handling, keep the URL purely as reference data and do not access it automatically.
 
-## 8. Kiến trúc tiếp nhận và xử lý webhook
+## 8. Webhook ingestion and processing architecture
 
-Một kiến trúc bền vững thường tách bước xác minh/giao nhận khỏi xử lý nghiệp vụ nặng:
+A resilient architecture typically decouples ingestion/verification from heavy business processing:
 
 ```mermaid
 flowchart LR
@@ -229,151 +229,151 @@ flowchart LR
     Worker --> Logs
 ```
 
-Luồng khuyến nghị:
+Recommended flow:
 
-1. Gateway tiếp nhận HTTPS, áp dụng giới hạn request và ghi metadata an toàn.
-2. Receiver kiểm tra method, content type, kích thước và xác minh chữ ký trên raw body.
-3. Receiver kiểm tra timestamp, event ID và trạng thái trùng lặp.
-4. Request hợp lệ được ghi bền vững hoặc đưa vào durable queue cùng metadata cần thiết.
-5. Chỉ sau khi sự kiện được lưu an toàn, endpoint mới trả phản hồi thành công theo hợp đồng của nhà cung cấp.
-6. Worker kiểm tra schema và quyền nghiệp vụ, thực hiện thao tác idempotent và cập nhật trạng thái.
-7. Lỗi được phân loại, retry có kiểm soát hoặc đưa vào dead-letter queue để điều tra.
+1. The gateway accepts HTTPS, enforces request limits, and logs safe metadata.
+2. The receiver validates method, content type, size, and verifies the signature against the raw body.
+3. The receiver validates timestamp, event ID, and duplicate state.
+4. Valid requests are persisted durably or pushed onto a durable queue with necessary metadata.
+5. Only after the event is safely persisted does the endpoint return a success response per the provider's contract.
+6. Workers validate schemas and business permissions, execute idempotent operations, and update state.
+7. Errors are classified and retried with control or routed to a dead-letter queue for investigation.
 
-Không trả `2xx` trước khi sự kiện đã được lưu bền vững nếu việc trả thành công khiến nhà cung cấp ngừng retry. Nếu ứng dụng xử lý đồng bộ, cần đặt timeout và giới hạn tài nguyên phù hợp; không để request treo lâu trong khi chờ nhiều dịch vụ phụ thuộc.
+Do not return `2xx` before the event is durably stored if returning success causes the provider to stop retrying. If the application processes synchronously, set appropriate timeouts and resource limits; do not leave requests hanging while waiting on multiple downstream services.
 
-### 8.1. Retry và mã phản hồi
+### 8.1. Retries and response codes
 
-Nhà cung cấp có thể retry khi nhận timeout hoặc mã phản hồi nhất định. Quy tắc cụ thể tùy nền tảng. Cần hiểu rõ mã nào được retry, khoảng thời gian retry, giới hạn số lần và cách xem lại delivery bị lỗi.
+Providers may retry upon timeouts or specific status codes. Exact rules vary by platform. Understand which codes trigger retries, retry intervals, retry caps, and how to inspect failed deliveries.
 
-- Trả mã thành công khi đã tiếp nhận và lưu sự kiện đúng theo hợp đồng.
-- Trả lỗi tạm thời khi không thể lưu an toàn và muốn nhà cung cấp thử lại, nếu hợp đồng hỗ trợ.
-- Trả lỗi client khi request không hợp lệ hoặc chữ ký sai theo cách nhà cung cấp quy định; tránh tạo vòng retry vô hạn.
-- Không tiết lộ chi tiết xác minh chữ ký hoặc cấu hình nội bộ trong response.
-- Có quy trình replay thủ công từ dashboard/queue với kiểm soát quyền và idempotency.
+- Return success once the event is accepted and stored per contract.
+- Return a transient error when safe storage fails and you want the provider to retry, if supported by the contract.
+- Return a client error when the request is invalid or signature verification fails per provider guidance, avoiding infinite retry loops.
+- Do not disclose signature verification details or internal configuration in responses.
+- Provide a manual replay workflow from dashboards/queues with access control and idempotency.
 
-Không giả định tất cả nhà cung cấp xử lý `4xx` và `5xx` giống nhau. Cần ghi chính sách retry thực tế vào inventory và runbook.
+Do not assume all providers treat `4xx` and `5xx` identically. Record actual retry policies in the inventory and runbooks.
 
-## 9. Quản lý secret và vòng đời tích hợp
+## 9. Secret management and integration lifecycle
 
-Secret webhook là thông tin xác thực. Nếu secret bị lộ, tác nhân có thể tạo request giả mạo hợp lệ cho đến khi secret bị thu hồi hoặc thay thế. Do đó, cần quản lý vòng đời của secret tương tự API key.
+Webhook secrets are authentication credentials. If a secret leaks, an actor can forge valid requests until it is revoked or replaced. Manage secret lifecycles just like API keys.
 
-- Sinh secret bằng nguồn ngẫu nhiên mật mã và dùng secret riêng cho từng endpoint hoặc tích hợp khi có thể.
-- Lưu trong secret manager; không commit vào repository, image, manifest công khai hoặc tài liệu vận hành.
-- Chỉ cấp quyền đọc secret cho thành phần receiver cần sử dụng.
-- Không ghi secret hoặc chữ ký đầy đủ vào log, metric, trace hay ticket.
-- Có quy trình xoay vòng, thời gian chuyển tiếp và thu hồi secret cũ.
-- Theo dõi key ID/version để biết endpoint đang xác minh bằng khóa nào.
-- Khi ngừng tích hợp, xóa đăng ký webhook ở nhà cung cấp, thu hồi secret và gỡ route hoặc rule mạng không còn cần.
+- Generate secrets using a cryptographic random generator and use separate secrets per endpoint or integration when possible.
+- Store them in a secret manager; never commit them to repositories, images, public manifests, or operational docs.
+- Grant secret read access only to the receiver components that need it.
+- Never log full secrets or full signatures in logs, metrics, traces, or tickets.
+- Maintain a rotation workflow with transition windows and old-secret revocation.
+- Track key IDs/versions to know which key an endpoint uses for verification.
+- When retiring an integration, unregister the webhook with the provider, revoke secrets, and remove obsolete routes or network rules.
 
-Trong giai đoạn xoay vòng, có thể cần chấp nhận đồng thời secret cũ và mới trong một khoảng thời gian ngắn nếu nhà cung cấp yêu cầu. Phải giới hạn thời gian này, theo dõi key ID và loại bỏ secret cũ sau khi xác nhận bên gửi đã chuyển sang khóa mới.
+During rotation, simultaneously accepting old and new secrets for a brief window may be necessary if required by the provider. Bound this window, monitor key IDs, and remove the old secret once the sender confirms migration to the new key.
 
-## 10. Bảo vệ endpoint khỏi lạm dụng và từ chối dịch vụ
+## 10. Protecting endpoints against abuse and denial of service
 
-Một endpoint công khai có thể nhận request giả, payload lớn hoặc lưu lượng tăng đột biến. Các biện pháp bảo vệ cần phù hợp với khả năng retry của nhà cung cấp để tránh làm gián đoạn tích hợp hợp lệ.
+A public endpoint can receive spoofed requests, oversized payloads, or traffic spikes. Protections must align with provider retry capabilities so legitimate integrations are not disrupted.
 
-- Đặt request body limit và giới hạn header phù hợp với payload hợp lệ lớn nhất.
-- Áp dụng rate limit theo endpoint, integration hoặc nguồn đã xác minh; không chỉ dựa vào IP nếu nhà cung cấp dùng hạ tầng chia sẻ.
-- Giới hạn đồng thời, thời gian xử lý và số tác vụ đưa vào queue.
-- Dùng queue có dung lượng, backpressure và dead-letter handling.
-- Theo dõi tỷ lệ chữ ký sai, request trùng, payload lỗi, retry và queue backlog.
-- Có circuit breaker hoặc cơ chế trì hoãn xử lý khi dịch vụ phía sau gặp sự cố.
-- Duy trì khả năng tiếp nhận sự kiện hợp lệ trong khi worker xử lý chậm.
-- Đặt cảnh báo cho lưu lượng bất thường, thay đổi nguồn, event type lạ hoặc spike lỗi.
+- Enforce request body and header limits sized to the largest valid payload.
+- Apply rate limits by endpoint, integration, or verified source; do not rely solely on IP if the provider uses shared infrastructure.
+- Limit concurrency, processing duration, and queue ingestion rates.
+- Use bounded queues with backpressure and dead-letter handling.
+- Track invalid signature rates, duplicate requests, malformed payloads, retries, and queue backlogs.
+- Use circuit breakers or processing deferral when downstream services degrade.
+- Preserve the ability to ingest valid events while workers process slowly.
+- Configure alerts for abnormal traffic, source changes, unknown event types, or error spikes.
 
-IP allowlist, WAF và bot protection có thể bổ sung lớp giảm thiểu, nhưng không thay thế chữ ký, replay protection và phân quyền. Cấu hình WAF phải tránh chặn nhầm payload hợp lệ hoặc làm biến đổi request body trước khi xác minh chữ ký.
+IP allowlists, WAFs, and bot protection can provide supplementary mitigation, but do not replace signatures, replay protection, and authorization. WAF rules must avoid false-positive blocking of valid payloads or modifying the request body prior to signature verification.
 
-## 11. Logging, giám sát và điều tra
+## 11. Logging, monitoring, and investigation
 
-Webhook cần khả năng truy vết từ request nhận được đến sự kiện được xử lý và hành động nghiệp vụ cuối cùng. Log nên đủ để điều tra nhưng không trở thành nơi lưu secret hoặc dữ liệu cá nhân không cần thiết.
+Webhooks require end-to-end traceability from received request to processed event and final business action. Logs must support investigation without becoming a store for secrets or unnecessary personal data.
 
-Nên ghi nhận:
+Record:
 
-- Webhook ID, integration ID, event ID và correlation ID.
-- Thời điểm nhận, thời điểm sự kiện phát sinh nếu có và thời gian xử lý.
-- Event type, phiên bản schema và trạng thái xác minh.
-- Key ID hoặc secret version reference, không ghi giá trị secret.
-- Kết quả chống replay và idempotency.
-- Mã phản hồi, số lần retry, trạng thái queue và worker.
-- Kết quả xử lý nghiệp vụ ở mức metadata an toàn.
-- Mã lỗi có thể phân loại mà không chứa payload bí mật.
+- Webhook ID, integration ID, event ID, and correlation ID.
+- Receive time, event creation time if present, and processing duration.
+- Event type, schema version, and verification status.
+- Key ID or secret version reference—never the secret value.
+- Anti-replay and idempotency outcomes.
+- Response code, retry count, queue status, and worker status.
+- Business processing result at a safe metadata level.
+- Categorizable error codes without secret payloads.
 
-Tránh ghi toàn bộ body, header `Authorization`, chữ ký đầy đủ, cookie hoặc thông tin cá nhân nhạy cảm. Nếu cần giữ payload để điều tra, áp dụng mã hóa, phân quyền, thời hạn lưu giữ và quy trình truy cập rõ ràng; cân nhắc lưu bản đã redacted.
+Avoid logging full bodies, `Authorization` headers, full signatures, cookies, or sensitive personal data. If payloads must be retained for investigation, enforce encryption, access controls, retention limits, and formal access procedures; consider storing redacted versions.
 
-Các cảnh báo có ích gồm tỷ lệ chữ ký sai tăng, timestamp ngoài cửa sổ, event ID lặp bất thường, event type không được đăng ký, lỗi xử lý tăng, queue backlog kéo dài, thời gian phản hồi vượt ngưỡng và endpoint vẫn nhận request sau khi tích hợp đã bị thu hồi.
+Useful alerts include rising invalid signature rates, out-of-window timestamps, unusual duplicate event IDs, unregistered event types, rising processing failures, sustained queue backlogs, latency threshold breaches, and endpoints still receiving requests after integration revocation.
 
-## 12. Ví dụ: webhook thanh toán
+## 12. Example: payment webhook
 
-Một cửa hàng trực tuyến đăng ký endpoint `POST /webhooks/payment-provider` để nhận sự kiện thanh toán. Khi nhà cung cấp gửi `payment.succeeded`, ứng dụng cần cập nhật đơn hàng và kích hoạt quy trình giao hàng.
+An online store registers `POST /webhooks/payment-provider` to receive payment events. When the provider sends `payment.succeeded`, the application must update the order and trigger fulfillment.
 
-Luồng xử lý an toàn có thể là:
+A safe processing flow looks like:
 
-1. Gateway nhận HTTPS request và giới hạn kích thước body.
-2. Receiver lấy raw body cùng header chữ ký và timestamp.
-3. Receiver xác minh chữ ký theo SDK/tài liệu của nhà cung cấp.
-4. Receiver kiểm tra timestamp trong cửa sổ cho phép và event ID chưa được xử lý.
-5. Receiver ghi sự kiện vào kho bền vững và đánh dấu event ID theo cơ chế chống trùng.
-6. Receiver trả phản hồi thành công sau khi đã lưu bền vững.
-7. Worker kiểm tra event type, merchant/account, payment ID, order ID, số tiền, currency và trạng thái hiện tại.
-8. Worker đối chiếu trạng thái thanh toán qua API nhà cung cấp nếu nghiệp vụ yêu cầu xác nhận bổ sung.
-9. Worker cập nhật đơn hàng theo cách idempotent và ghi correlation ID để truy vết.
+1. The gateway accepts the HTTPS request and enforces body size limits.
+2. The receiver extracts the raw body along with signature and timestamp headers.
+3. The receiver verifies the signature per the provider's SDK/documentation.
+4. The receiver checks the timestamp is within the allowed window and confirms the event ID has not been processed.
+5. The receiver writes the event to durable storage and marks the event ID via deduplication constraints.
+6. The receiver returns a success response only after durable persistence.
+7. The worker validates event type, merchant/account, payment ID, order ID, amount, currency, and current state.
+8. The worker cross-checks payment status via the provider's API if business rules require additional confirmation.
+9. The worker updates the order idempotently and logs a correlation ID for traceability.
 
-Nếu nhà cung cấp gửi lại cùng event ID, receiver nhận biết sự kiện đã có và không tạo tác động nghiệp vụ lần nữa. Nếu sự kiện đến sai thứ tự, worker dùng trạng thái hoặc version phù hợp để tránh đưa đơn hàng từ trạng thái mới về trạng thái cũ.
+If the provider re-sends the same event ID, the receiver recognizes the event already exists and performs no duplicate business action. If events arrive out of order, the worker uses state or versioning to avoid regressing an order from a newer state to an older state.
 
-Các câu hỏi review cho endpoint này:
+Review questions for this endpoint:
 
-- Chỉ nhà cung cấp đã đăng ký mới có thể tạo sự kiện được chấp nhận không?
-- Secret hoặc public key có được quản lý và xoay vòng không?
-- Một request hợp lệ bị phát lại có thể tạo thêm đơn hàng hoặc giao dịch không?
-- Event có thể cập nhật đơn hàng thuộc merchant hoặc khách hàng khác không?
-- Payload có thể khiến worker gọi URL tùy ý hoặc xử lý tệp không an toàn không?
-- Khi queue hoặc hệ thống đơn hàng ngừng hoạt động, endpoint có lưu sự kiện và xử lý retry đúng không?
-- Khi ngừng tích hợp, route, secret và đăng ký webhook có được thu hồi đầy đủ không?
+- Can only the registered provider generate accepted events?
+- Are secrets or public keys managed and rotated?
+- Could a replayed valid request create duplicate orders or transactions?
+- Could an event update an order belonging to another merchant or customer?
+- Could a payload trick a worker into calling arbitrary URLs or unsafely processing files?
+- When the queue or order system goes down, does the endpoint still persist events and handle retries properly?
+- When retiring the integration, are routes, secrets, and webhook registrations fully revoked?
 
-## 13. Kiểm thử webhook có kiểm soát
+## 13. Controlled webhook testing
 
-Kiểm thử cần thực hiện trên endpoint và tích hợp được cho phép, ưu tiên môi trường staging hoặc endpoint thử nghiệm của nhà cung cấp. Dùng secret thử nghiệm và payload giả, không dùng dữ liệu thanh toán hoặc dữ liệu cá nhân thật khi không cần thiết.
+Testing must be conducted on authorized endpoints and integrations, preferring staging environments or provider sandbox endpoints. Use test secrets and mock payloads; avoid real payment or personal data when unnecessary.
 
-Các trường hợp nên kiểm tra:
+Cases to verify:
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| Chữ ký hợp lệ và timestamp hợp lệ | Request được xác minh và tiếp nhận |
-| Chữ ký sai hoặc thiếu | Request bị từ chối; không tạo tác động nghiệp vụ |
-| Body bị thay đổi sau khi ký | Xác minh thất bại |
-| Timestamp quá cũ hoặc ở tương lai ngoài dung sai | Request bị từ chối theo chính sách |
-| Event ID đã nhận | Không xử lý tác động nghiệp vụ lần nữa |
-| Event type không được đăng ký | Không thực hiện hành động ngoài allowlist |
-| Tenant/resource ID không khớp | Không truy cập hoặc thay đổi dữ liệu tenant khác |
-| Payload sai schema hoặc quá lớn | Bị từ chối có kiểm soát, không làm cạn tài nguyên |
-| Queue hoặc dịch vụ phụ trợ tạm ngừng | Sự kiện không bị mất; retry/queue xử lý theo thiết kế |
-| Secret đang trong giai đoạn xoay vòng | Chỉ các key version được phép mới được chấp nhận |
-| Endpoint đã bị thu hồi | Request mới không thể kích hoạt nghiệp vụ |
+| Valid signature and valid timestamp | Request is verified and accepted |
+| Invalid or missing signature | Request is rejected; no business impact |
+| Body modified after signing | Verification fails |
+| Timestamp too old or outside future tolerance | Request is rejected per policy |
+| Already-received event ID | No duplicate business impact is executed |
+| Unregistered event type | No action outside allowlist is executed |
+| Mismatched tenant/resource ID | No access or modification to another tenant's data |
+| Malformed schema or oversized payload | Controlled rejection without exhausting resources |
+| Queue or downstream service temporarily unavailable | Event is not lost; retry/queue handles per design |
+| Secret during rotation window | Only authorized key versions are accepted |
+| Revoked endpoint | New requests cannot trigger business logic |
 
-Không thử phát lại request thật hoặc thay đổi trạng thái thanh toán production nếu chưa có phạm vi, dữ liệu thử nghiệm và phê duyệt phù hợp. Ghi lại thời điểm, endpoint, event ID thử nghiệm, kết quả và bằng chứng đã redacted.
+Do not attempt to replay real requests or alter production payment states without explicit scope, test data, and approval. Record timestamps, endpoints, test event IDs, outcomes, and redacted evidence.
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-- **Tin rằng URL khó đoán là đủ bảo vệ:** URL có thể bị lộ qua log, lịch sử cấu hình hoặc bên thứ ba.
-- **Chỉ kiểm tra IP nguồn:** IP không chứng minh nội dung và quyền nghiệp vụ của sự kiện.
-- **Parse JSON rồi mới xác minh chữ ký trên dữ liệu đã biến đổi:** có thể xác minh sai chuỗi byte so với bên gửi.
-- **Tự thiết kế định dạng chữ ký:** khác biệt về canonicalization, timestamp hoặc encoding dễ tạo lỗi xác minh.
-- **Không chống replay:** request hợp lệ có thể được gửi lại trong hoặc ngoài cửa sổ retry.
-- **Cho rằng chữ ký hợp lệ đồng nghĩa event được phép:** vẫn cần kiểm tra tenant, event type và trạng thái nghiệp vụ.
-- **Không xử lý duplicate delivery:** retry có thể tạo giao dịch hoặc hành động lặp.
-- **Trả thành công trước khi lưu sự kiện:** nhà cung cấp có thể ngừng retry trong khi bên nhận đã làm mất request.
-- **Xử lý nghiệp vụ nặng trong request thread:** dễ timeout và tạo retry dồn dập.
-- **Tin URL trong payload:** có thể tạo SSRF nếu worker tự tải tài nguyên mà không giới hạn đích.
-- **Ghi payload và secret đầy đủ vào log:** làm tăng nguy cơ lộ dữ liệu và thông tin xác thực.
-- **Quên thu hồi endpoint cũ:** route và secret không còn dùng vẫn có thể bị gọi.
+- **Believing an unguessable URL is enough protection:** URLs can leak via logs, configuration history, or third parties.
+- **Checking source IP only:** IPs do not prove payload integrity or business authorization of the event.
+- **Parsing JSON before verifying the signature on transformed data:** this can check a different byte sequence than what the sender signed.
+- **Inventing a custom signature format:** differences in canonicalization, timestamps, or encoding easily introduce verification bugs.
+- **Lacking replay protection:** valid requests can be re-sent inside or outside retry windows.
+- **Assuming a valid signature means the event is authorized:** tenant, event type, and business state checks are still required.
+- **Not handling duplicate deliveries:** retries can create duplicate transactions or actions.
+- **Returning success before storing the event:** the provider may stop retrying while the receiver drops the request.
+- **Running heavy business logic on the request thread:** prone to timeouts and retry storms.
+- **Trusting URLs inside payloads:** can create SSRF if workers fetch resources without destination restrictions.
+- **Logging full payloads and secrets:** increases exposure of sensitive data and credentials.
+- **Forgetting to revoke old endpoints:** unused routes and secrets may remain callable.
 
-## 15. Tự kiểm tra
+## 15. Self-check
 
-1. Vì sao webhook endpoint công khai cần xác minh chữ ký trên raw request body?
-2. Chữ ký hợp lệ chứng minh điều gì và không chứng minh điều gì về quyền nghiệp vụ của sự kiện?
-3. Timestamp và event ID hỗ trợ chống replay, chống xử lý trùng lặp như thế nào? Chúng giải quyết hai vấn đề giống nhau hay khác nhau?
-4. Vì sao receiver nên lưu sự kiện bền vững trước khi trả phản hồi thành công cho nhà cung cấp?
-5. Một payload chứa URL cần tải về có thể tạo rủi ro SSRF ra sao và cần giới hạn những gì?
-6. Những trường nào nên được ghi vào inventory webhook để biết endpoint, chủ sở hữu, secret reference và hành động nghiệp vụ liên quan?
-7. Khi ngừng tích hợp với nhà cung cấp, cần thu hồi những thành phần nào để đóng điểm tiếp xúc đầy đủ?
+1. Why must public webhook endpoints verify signatures over the raw request body?
+2. What does a valid signature prove, and what does it not prove regarding business authorization of an event?
+3. How do timestamps and event IDs support anti-replay and duplicate-processing prevention? Do they solve the same problem or different problems?
+4. Why should a receiver durably persist an event before returning a success response to the provider?
+5. How can a payload containing a URL to fetch create SSRF risk, and what restrictions are needed?
+6. Which fields should be recorded in a webhook inventory to track endpoints, owners, secret references, and related business actions?
+7. When retiring a provider integration, which components must be revoked to close the exposure completely?
 
-Khi trả lời được các câu hỏi này, bạn có thể kiểm kê webhook endpoint như một điểm vào API, xác định ranh giới tin cậy giữa bên gửi và bên nhận, xác minh nguồn cùng tính toàn vẹn, ngăn replay và xử lý trùng lặp, kiểm soát quyền nghiệp vụ và theo dõi vòng đời tích hợp. Đây là nền tảng để duy trì bề mặt tấn công API có thể quan sát, kiểm thử và quản lý khi hệ thống hoặc nhà cung cấp thay đổi.
+Once you can answer these questions, you can inventory webhook endpoints as API entry points, define trust boundaries between senders and receivers, verify source and integrity, prevent replay and duplicate processing, enforce business authorization, and manage integration lifecycles. This provides the foundation for maintaining an API attack surface that remains observable, testable, and manageable as systems or providers evolve.

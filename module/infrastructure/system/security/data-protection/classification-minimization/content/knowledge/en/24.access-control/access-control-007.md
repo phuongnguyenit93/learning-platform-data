@@ -1,174 +1,174 @@
 # Privileged access review
 
-## 1. Tình huống mở đầu: tài khoản không mang tên “admin” vẫn có quyền đặc biệt
+## 1. Opening scenario: accounts not named “admin” still hold privileged access
 
-Một nền tảng học trực tuyến vận hành nhiều dịch vụ: Spring Boot, PostgreSQL, object storage, hệ thống log, CI/CD và một cụm Kubernetes. Bảng `learner_profiles` chứa email, thông tin liên hệ; `assessment_results` chứa điểm học viên; `verification_documents` lưu chứng từ; `support_tickets` có nội dung tự do có thể nhạy cảm.
+An online learning platform operates multiple services: Spring Boot, PostgreSQL, object storage, a logging system, CI/CD, and a Kubernetes cluster. The `learner_profiles` table holds emails and contact info; `assessment_results` holds learner grades; `verification_documents` stores verification documents; `support_tickets` has free-text content that can be sensitive.
 
-Đội bảo mật tiến hành rà soát và thấy:
+The security team conducts a review and finds:
 
-- Nhân viên hỗ trợ được thêm vào nhóm `support-operators`; nhóm này lại là thành viên của `platform-maintainers`, vốn có thể tải snapshot dữ liệu production.
-- Một developer đã chuyển đội nhưng tài khoản cloud vẫn có quyền giả định role cho phép tạo database export.
-- Tài khoản `reporting-job` chỉ cần báo cáo tổng hợp nhưng secret của job có quyền đọc toàn bộ hồ sơ và ghi dữ liệu ra bucket bên ngoài.
-- Role `readonly-auditor` nhìn như chỉ đọc, nhưng có thể truy cập bản backup chứa dữ liệu đã bị xóa ở nguồn.
-- Tài khoản `break-glass-admin` hợp lệ cho sự cố nhưng đang đăng nhập lâu dài, không có lần review gần đây.
-- Một token CI được lưu trong hệ thống automation vẫn có quyền thay đổi IAM policy dù pipeline không còn sử dụng.
+- Support staff were added to `support-operators`; that group is in turn a member of `platform-maintainers`, which can download production data snapshots.
+- A developer changed teams, yet their cloud account can still assume a role allowing database exports.
+- The `reporting-job` account only needs aggregated reports, yet the job’s secret has permission to read all records and write to an external bucket.
+- The `readonly-auditor` role looks read-only, yet can access backups containing data deleted at the source.
+- The `break-glass-admin` account is valid for incidents, yet has remained logged in long-term with no recent review.
+- A CI token stored in the automation system still has permission to modify IAM policies even though the pipeline is retired.
 
-Việc tìm kiếm tất cả username chứa chuỗi `admin` sẽ **bỏ sót nhiều đường đặc quyền**. Việc chỉ đếm số người thuộc một nhóm cũng không chứng minh ai có thể **đọc, xuất, sao chép, sửa, xóa hoặc cấp quyền** trên dữ liệu nhạy cảm.
+Searching only for usernames containing `admin` will **miss many privileged paths**. Counting members in a group also fails to prove who can **read, export, copy, modify, delete, or grant permissions** on sensitive data.
 
-**Privileged access review** là hoạt động xác định, đánh giá, xác nhận và xử lý các quyền có khả năng tác động lớn đến hệ thống, tài sản dữ liệu hoặc cơ chế bảo vệ, dựa trên **quyền hiệu lực thực tế, mục đích công việc, phạm vi, thời hạn và trách nhiệm**. Kết quả không chỉ là phê duyệt hay thu hồi một role; còn cần kiểm tra các đường cấp quyền gián tiếp, thông tin xác thực, phiên đang hoạt động, bản sao và bằng chứng hiệu lực sau thay đổi.
+**Privileged access review** is the activity of identifying, evaluating, confirming, and remediating permissions capable of high impact on systems, data assets, or protective controls, based on **actual effective permissions, business purpose, scope, duration, and accountability**. The outcome is not just approving or revoking a role; it also requires checking indirect grant paths, credentials, active sessions, copies, and post-change verification evidence.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, bài **Privileged access review** thuộc chương **Access control**. Nội dung tập trung vào việc kết nối đặc quyền với **kiểm kê, nhãn nhạy cảm, mục đích xử lý, chia sẻ tối thiểu, masking, retention/xóa và bảo vệ log, backup, dữ liệu thử** trong toàn bộ vòng đời dữ liệu.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, the **Privileged access review** lesson belongs to the **Access control** chapter. It focuses on linking privileges with **inventory, sensitivity labels, processing purposes, minimal sharing, masking, retention/deletion, and protecting logs, backups, and test data** across the entire data lifecycle.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **privileged access**, regular access, privileged identity, effective permission và khả năng **escalate hoặc delegate** quyền.
-2. Kiểm kê quyền trực tiếp/gián tiếp qua identity, groups, service accounts, roles, trust policies, resource policies và token.
-3. Gắn quyền với **data classification, purpose, actor, action, row/field scope, destination và thời hạn**.
-4. Thiết kế review có **owner, reviewer độc lập phù hợp, evidence, quyết định, expiry, remediation và verification**.
-5. Áp dụng nguyên tắc **least privilege, separation of duties (SoD), just-in-time (JIT), just-enough administration (JEA), PAM/PIM và break-glass** đúng ngữ cảnh.
-6. Rà soát đặc quyền của **human và non-human identities** trên cloud IAM, database, Kubernetes, CI/CD, SaaS và hệ thống ứng dụng.
-7. Xử lý thay đổi công việc, tài khoản không chủ, quyền dormant, quyền khẩn cấp và sự cố cấp quyền rộng.
-8. Viết ví dụ SQL/Java/YAML, bộ kiểm thử truy cập tích cực và tiêu cực, cùng checklist kiểm chứng.
+1. Distinguish **privileged access**, regular access, privileged identities, effective permissions, and the ability to **escalate or delegate** privileges.
+2. Inventory direct/indirect permissions across identities, groups, service accounts, roles, trust policies, resource policies, and tokens.
+3. Bind permissions to **data classifications, purposes, actors, actions, row/field scope, destinations, and durations**.
+4. Design reviews with **owners, appropriately independent reviewers, evidence, decisions, expirations, remediation, and verification**.
+5. Apply **least privilege, separation of duties (SoD), just-in-time (JIT), just-enough administration (JEA), PAM/PIM, and break-glass** appropriately in context.
+6. Review privileges of **human and non-human identities** across cloud IAM, databases, Kubernetes, CI/CD, SaaS, and applications.
+7. Handle job changes, ownerless accounts, dormant privileges, emergency access, and over-broad grant incidents.
+8. Write SQL/Java/YAML examples, positive and negative access test suites, and verification checklists.
 
-## 2. Privileged access khác access thông thường ở điểm nào?
+## 2. How does privileged access differ from regular access?
 
-### 2.1. Đặc quyền được xác định theo **khả năng và tác động**
+### 2.1. Privilege is defined by **capability and impact**
 
-Một quyền được xem là đặc quyền khi cho phép thao tác có ảnh hưởng đáng kể tới **confidentiality, integrity, availability hoặc cơ chế điều khiển**, ví dụ:
+Access is privileged when it enables operations with significant impact on **confidentiality, integrity, availability, or protective controls**, such as:
 
-- Đọc/tải hàng loạt dữ liệu cá nhân hoặc hồ sơ nhạy cảm.
-- Tạo backup/snapshot/export hay gán đường chia sẻ public.
-- Sửa/xóa điểm số, lịch sử audit, dữ liệu retention hoặc chứng cứ.
-- Thay IAM/ACL, role assignments, trust relationships hoặc kiểm soát bảo mật.
-- Đọc secret, private keys, access tokens hay credentials.
-- Triển khai code vào production, thay pipeline, image hoặc policy.
-- Tắt logging, kiểm soát chống lạm dụng hoặc cấu hình phòng vệ.
-- Impersonate user/service, giả định role hoặc tạo thông tin xác thực mới.
-- Khôi phục dữ liệu từ backup, kể cả dữ liệu đã xóa theo chính sách.
+- Bulk reading/downloading personal data or sensitive records.
+- Creating backups/snapshots/exports or assigning public sharing paths.
+- Modifying/deleting grades, audit history, retention data, or evidence.
+- Altering IAM/ACLs, role assignments, trust relationships, or security controls.
+- Reading secrets, private keys, access tokens, or credentials.
+- Deploying code to production or altering pipelines, images, or policies.
+- Disabling logging, anti-abuse controls, or defensive configurations.
+- Impersonating users/services, assuming roles, or minting new credentials.
+- Restoring data from backups, including data deleted under policy.
 
-Người không có role tên “administrator” vẫn có thể sở hữu quyền đặc biệt. Ngược lại, một role mang tên `admin` trong sandbox giả lập không đương nhiên nguy hiểm ngang quyền điều khiển production.
+Someone without an “administrator” role can still possess privileged rights. Conversely, a role named `admin` inside a synthetic sandbox is not automatically as dangerous as production control permissions.
 
-### 2.2. Quyền đọc cũng có thể là quyền đặc biệt
+### 2.2. Read permission can also be privileged
 
-Một role `READ_ONLY` trên cơ sở dữ liệu chứa bảng `learners`, `grades` và `verification_documents` có thể gây tác động lớn nếu cho phép tải toàn bộ dữ liệu. “Không được UPDATE” chỉ giảm nguy cơ sửa, **không giải quyết nguy cơ lộ dữ liệu**.
+A `READ_ONLY` role on a database holding `learners`, `grades`, and `verification_documents` can cause major impact if it allows downloading all data. “No UPDATE” only lowers modification risk; it **does not address data exposure risk**.
 
-Phải đánh giá thêm:
+Evaluate further:
 
-| Quyền | Rủi ro điển hình | Câu hỏi review |
+| Privilege | Typical risk | Review question |
 | --- | --- | --- |
-| `SELECT` dữ liệu cá nhân | Tập trung/thu thập ngoài mục đích | Cần bảng, cột, hàng nào? |
-| `EXPORT` hoặc backup read | Tạo bản sao ngoài hệ thống chính | File, nơi nhận, TTL, log và quyền? |
-| `UPDATE` điểm | Thay đổi tính đúng kết quả | Ai được sửa và ai phê duyệt? |
-| `DELETE` hồ sơ | Mất dữ liệu/chứng cứ hoặc phá nghĩa vụ lưu | Có policy, hold và audit không? |
-| `GRANT` role | Mở quyền cho người khác, kể cả chính mình | Có separation of duties không? |
-| `IMPERSONATE` | Truy cập dưới danh tính khác | Phạm vi, ticket và ghi nhận chủ thể? |
-| `READ_SECRET` | Có thể dẫn đến truy cập hệ thống khác | Secret thuộc service nào, scope/rotation ra sao? |
-| `MANAGE_LOGGING` | Che dấu hành vi hoặc thay evidence | Có reviewer độc lập và hệ thống audit tách biệt? |
+| `SELECT` personal data | Concentrating/collecting outside purpose | Which tables, columns, and rows are needed? |
+| `EXPORT` or backup read | Creating copies outside primary system | Files, destinations, TTL, logs, and permissions? |
+| `UPDATE` grades | Altering result integrity | Who may edit and who approves? |
+| `DELETE` records | Losing data/evidence or breaking retention duties | Are policies, holds, and audits enforced? |
+| `GRANT` roles | Opening access for others, including oneself | Is separation of duties enforced? |
+| `IMPERSONATE` | Acting under another identity | Scope, ticket, and attribution to real actor? |
+| `READ_SECRET` | Can lead to accessing other systems | Which service owns it, and what is scope/rotation? |
+| `MANAGE_LOGGING` | Hiding actions or altering evidence | Independent reviewer and separated audit store? |
 
-### 2.3. Vai trò khác quyền hiệu lực
+### 2.3. Roles differ from effective permissions
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Identity/principal** | Con người, workload, service hoặc hệ thống có thể được cấp quyền |
-| **Role/group** | Tập danh tính hoặc tập quyền, tùy nền tảng |
-| **Entitlement** | Quyền cụ thể với resource/action |
-| **Direct grant** | Quyền gán trực tiếp |
-| **Inherited grant** | Quyền có do nhóm, parent scope hoặc hệ thống kế thừa |
-| **Assumable/delegated privilege** | Quyền có thể được kích hoạt thông qua trust/delegation |
-| **Effective permission** | Quyền thực tế sau khi xét nhiều policy, deny, điều kiện, context |
-| **Active session/token** | Thông tin xác thực hoặc phiên đang cho phép thực hiện hành động |
-| **Privileged capability** | Khả năng nhạy cảm, kể cả quyền leo thang hoặc sửa policy |
+| **Identity/principal** | Human, workload, service, or system that can be granted access |
+| **Role/group** | Set of identities or permissions, depending on platform |
+| **Entitlement** | Specific permission on a resource/action |
+| **Direct grant** | Permission assigned directly |
+| **Inherited grant** | Permission gained from groups, parent scopes, or inheritance |
+| **Assumable/delegated privilege** | Permission activatable via trust/delegation |
+| **Effective permission** | Actual rights after evaluating multiple policies, denies, conditions, and context |
+| **Active session/token** | Credential or session currently permitting actions |
+| **Privileged capability** | Sensitive ability, including escalation or policy edits |
 
-Một review chỉ nhìn role assignments mà không xét **effective path** có thể bỏ sót role được giả định qua chain, resource policy cho bên ngoài, group lồng nhau hoặc quyền cấp token.
+A review looking only at role assignments without evaluating **effective paths** can miss chained assumed roles, external resource policies, nested groups, or token-minting privileges.
 
-### 2.4. Rà soát “ai có thể làm gì ở đâu” thay vì “ai là admin”
+### 2.4. Review “who can do what where” instead of “who is admin”
 
-Ví dụ câu hỏi:
+Example question:
 
-> “Principal nào, kể cả service và CI runner, có thể đọc toàn bộ điểm trong production hoặc tạo bản export từ nguồn đó, bằng đường quyền trực tiếp hay gián tiếp, trong thời gian nào và với mục đích nào?”
+> “Which principals—including services and CI runners—can read all grades in production or generate exports from that source, via direct or indirect permission paths, for what duration, and for what purpose?”
 
-Câu hỏi này có thể dẫn đến các quyền trên DB, object storage, backup, roles, network access, secret manager và export pipeline — rộng hơn tên một role.
+This question can uncover permissions across databases, object storage, backups, roles, network paths, secret managers, and export pipelines—far broader than one role name.
 
-## 3. Kết nối privileged access review với data minimization
+## 3. Connecting privileged access review with data minimization
 
-### 3.1. Least privilege không chỉ là bớt menu trên UI
+### 3.1. Least privilege is not just hiding UI menus
 
-Một reviewer cần xác minh quyền theo:
+A reviewer must verify permissions by:
 
-- **Subject:** user, service principal, workload, vendor hay third party.
-- **Purpose:** vận hành, hỗ trợ, chấm điểm, điều tra sự cố, thống kê, bảo trì.
+- **Subject:** user, service principal, workload, vendor, or third party.
+- **Purpose:** operations, support, grading, incident investigation, statistics, maintenance.
 - **Action:** read, mutate, export, share, delete, grant, restore, impersonate.
 - **Resource:** dataset, table, bucket, cluster, project, environment, backup, dashboard.
-- **Rows/fields:** tenant, course, learner ownership, nhãn cột.
-- **Destination:** nơi dữ liệu có thể đi, ví dụ export bucket, dashboard, partner.
-- **Context:** thời điểm, ticket, approval, device, network, session.
-- **Duration:** permanent, time-bound, session-bound hay JIT.
+- **Rows/fields:** tenant, course, learner ownership, column labels.
+- **Destination:** where data can go, such as export buckets, dashboards, partners.
+- **Context:** timestamp, ticket, approval, device, network, session.
+- **Duration:** permanent, time-bound, session-bound, or JIT.
 
-Không đủ nếu đặt tất cả vào một biến `isAdmin` rồi bỏ qua purpose, scope và dữ liệu dẫn xuất.
+Putting everything behind an `isAdmin` boolean while ignoring purpose, scope, and derived data is insufficient.
 
-### 3.2. Quyền đọc rộng có thể phá data minimization
+### 3.2. Broad read rights can break data minimization
 
-Một job thống kê chỉ cần `course_id`, `completed`, `learner_ref` để đếm người hoàn thành. Nếu service credential có thể đọc `email`, `phone`, `identity_document_ref` và `support_notes` thì:
+A reporting job only needs `course_id`, `completed`, and `learner_ref` to count completions. If its service credential can read `email`, `phone`, `identity_document_ref`, and `support_notes`:
 
-1. Truy vấn hiện tại có thể chọn ít cột nhưng **khả năng truy cập thừa vẫn tồn tại**.
-2. Một bug, thay đổi query hoặc credential leak có thể mở quyền tới toàn bộ dữ liệu.
-3. Sự cố debug có thể dùng `SELECT *` và sao chép bản ghi thô.
-4. Data export hoặc backup có thể vượt khỏi phạm vi purpose.
+1. Current queries may pick few columns, yet **excess access capability still exists**.
+2. A bug, query change, or credential leak can expose all data.
+3. Incident debugging might run `SELECT *` and copy raw records.
+4. Data exports or backups can exceed purpose scope.
 
-Review phải phối hợp **source IAM/DB grants** với **purpose–field contract**, không chỉ kiểm tra DTO trả về API.
+Reviews must align **source IAM/DB grants** with **purpose–field contracts**, not merely inspect API DTOs.
 
-### 3.3. Phân loại dữ liệu ảnh hưởng mức độ ưu tiên review
+### 3.3. Data classification prioritizes review focus
 
-| Nhãn tham khảo | Dữ liệu ví dụ | Trọng tâm review |
+| Reference label | Example data | Review focus |
 | --- | --- | --- |
-| `PUBLIC` | Catalog khóa đã được duyệt | Integrity, quyền publish/modify và đổi trạng thái |
-| `INTERNAL` | Vận hành, cấu hình nội bộ | Không mở quyền rộng ngoài nhu cầu |
-| `CONFIDENTIAL` | Điểm, liên hệ, nội dung ticket | Read/export theo purpose, tenant, field, thời hạn |
-| `RESTRICTED` | Secret, hồ sơ xác minh nhạy cảm, khóa ký | JIT, tách nhiệm vụ, xác thực mạnh, audit và giới hạn bản sao |
-| `UNKNOWN/UNVERIFIED` | Dataset chưa kiểm kê | Không cấp quyền đặc biệt theo giả định an toàn |
+| `PUBLIC` | Approved course catalog | Integrity, publish/modify rights, and state changes |
+| `INTERNAL` | Operations, internal configs | Avoid broad unneeded access |
+| `CONFIDENTIAL` | Grades, contacts, ticket contents | Read/export by purpose, tenant, fields, and duration |
+| `RESTRICTED` | Secrets, sensitive verification files, signing keys | JIT, SoD, strong auth, audit, and copy limits |
+| `UNKNOWN/UNVERIFIED` | Uninventoried datasets | Never grant special rights assuming safety |
 
-Taxonomy là ví dụ; tổ chức phải dùng nhãn/policy thực tế. Dữ liệu đã masking có thể vẫn có giá trị liên kết; một người được xem bảng masked không tự được cấp quyền xem raw.
+The taxonomy is illustrative; organizations must apply real labels/policies. Masked data can still carry linkable values; permission to view a masked table does not grant permission to view raw data.
 
-### 3.4. Privileged access và retention/xóa
+### 3.4. Privileged access and retention/deletion
 
-Quyền `DELETE` hoặc `RESTORE_BACKUP` có thể ảnh hưởng tới nghĩa vụ giữ/xóa. Reviewer cần xác định:
+`DELETE` or `RESTORE_BACKUP` rights impact retention/deletion obligations. Reviewers must check:
 
-- Ai có thể tạo ngoại lệ giữ dữ liệu hoặc bỏ retention job?
-- Ai có thể xóa dữ liệu thuộc hold?
-- Ai có thể khôi phục backup chứa bản đã xóa?
-- Ai được thay `expires_at`, `retention_policy_ref`, `legal_hold`?
-- Ai có thể truy cập log/audit hoặc vô hiệu hóa audit?
+- Who can create retention exceptions or skip retention jobs?
+- Who can delete data under a hold?
+- Who can restore backups containing deleted records?
+- Who can alter `expires_at`, `retention_policy_ref`, or `legal_hold`?
+- Who can access logs/audits or disable auditing?
 
-**Khả năng thay điều kiện retention chính là đặc quyền cần review**, không chỉ quyền đọc payload.
+**The ability to alter retention conditions is itself a privilege requiring review**, not just reading payloads.
 
-## 4. Phạm vi review: con người, máy và đường quyền gián tiếp
+## 4. Review scope: humans, machines, and indirect paths
 
 ### 4.1. Human identities
 
-- Nhân sự platform/SRE, DBA, security, support, data engineer.
-- Người có quyền phát hành nội dung, thay kết quả học tập hoặc truy cập hồ sơ.
-- Nhà thầu, đối tác, nhân viên tạm thời hoặc tài khoản external guest.
-- Người đang nghỉ/chuyển vai trò, tài khoản dormant hoặc owner đã rời công ty.
-- Tài khoản emergency/break-glass.
+- Platform/SRE, DBA, security, support, and data engineering staff.
+- People authorized to publish content, alter academic results, or access records.
+- Contractors, partners, temporary workers, or external guest accounts.
+- Staff on leave/changing roles, dormant accounts, or departed owners.
+- Emergency/break-glass accounts.
 
-Không cho rằng một người chỉ có một danh tính: có thể có account cá nhân, cloud role, admin account, VPN identity và database principal khác nhau.
+Never assume one person has only one identity: they may have a personal account, cloud role, admin account, VPN identity, and separate database principal.
 
 ### 4.2. Non-human identities
 
-- Service accounts, Kubernetes workloads và CI/CD bots.
+- Service accounts, Kubernetes workloads, and CI/CD bots.
 - Application credentials, OAuth clients, API keys.
-- Cloud workload identities có thể assume roles.
-- Batch ETL, job Scheduler, backup agent, data sync.
-- Monitoring/security scanners, RPA và integration users.
-- Secrets manager readers, deploy keys, automation tokens.
+- Cloud workload identities able to assume roles.
+- Batch ETL, job schedulers, backup agents, data syncs.
+- Monitoring/security scanners, RPA, and integration users.
+- Secret manager readers, deploy keys, automation tokens.
 
-Một bot không nghỉ việc như con người nhưng vẫn **có owner, purpose và lifecycle**. Khi ứng dụng dừng, không để credential còn quyền vô thời hạn.
+A bot does not resign like a human, yet still **has an owner, purpose, and lifecycle**. When an application retires, credentials must not keep indefinite rights.
 
-### 4.3. Quyền qua đường indirect và shadow admin
+### 4.3. Indirect paths and shadow admins
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -186,44 +186,44 @@ flowchart LR
     ROLE --> B
 ```
 
-Developer có thể không thuộc nhóm `DB_ADMIN` nhưng quyền sửa pipeline/role trust cho phép thay code hoặc nhận identity có quyền cao. Reviewer cần phát hiện **đường tạo hoặc leo thang quyền**, không chỉ danh sách grant trực tiếp.
+A developer might not belong to `DB_ADMIN`, yet permission to edit pipelines or role trusts allows changing code or assuming high-privilege identities. Reviews must catch **privilege creation or escalation paths**, not only direct grants.
 
-### 4.4. Các nguồn phát sinh quyền
+### 4.4. Sources of permissions
 
-| Nguồn | Ví dụ | Review thực tế |
+| Source | Examples | Practical review |
 | --- | --- | --- |
-| Identity provider | User, group, nested group, SSO | Membership, group owner, guest, deprovisioning |
-| Cloud IAM | Role/policy/trust/resource policy | Assume path, deny, scope, cross-account access |
-| Database | Grants, roles, owner, superuser | Bảng/schema, inheritance, RLS bypass, export |
-| Kubernetes | Role/ClusterRole, binding, service accounts | Namespace vs cluster, secret read, impersonate |
-| CI/CD | Tokens, runner, deploy identity, protected environments | Ai có thể sửa pipeline, inject secret, deploy |
-| Secret manager | Read/rotate/write keys | Secret cấp khả năng gì ở downstream? |
-| SaaS admin | Workspace owner, export, retention controls | Guest, bulk export, eDiscovery, audit |
-| Object storage | Bucket/object policy, signed URL | Public access, list/read/write, versions/backups |
-| Application | Custom roles, admin endpoints, feature flags | Actor/action/tenant/field kiểm tra server-side |
-| PAM/PIM | Eligible/active assignment, approval | Activation, expiry, session và audit |
+| Identity provider | Users, groups, nested groups, SSO | Memberships, group owners, guests, deprovisioning |
+| Cloud IAM | Roles/policies/trusts/resource policies | Assume paths, denies, scope, cross-account access |
+| Databases | Grants, roles, owners, superusers | Tables/schemas, inheritance, RLS bypasses, exports |
+| Kubernetes | Roles/ClusterRoles, bindings, service accounts | Namespace vs. cluster scope, secret reads, impersonation |
+| CI/CD | Tokens, runners, deploy identities, protected envs | Who can edit pipelines, inject secrets, deploy |
+| Secret managers | Read/rotate/write keys | What downstream capabilities does the secret unlock? |
+| SaaS admins | Workspace owners, exports, retention controls | Guests, bulk exports, eDiscovery, audits |
+| Object storage | Bucket/object policies, signed URLs | Public access, list/read/write, versions/backups |
+| Applications | Custom roles, admin endpoints, feature flags | Server-side actor/action/tenant/field checks |
+| PAM/PIM | Eligible/active assignments, approvals | Activations, expiries, sessions, and audits |
 
-Không một nền tảng IAM duy nhất chứa toàn bộ bề mặt đặc quyền. **Inventory và đối soát nguồn** là phần của review, không phải giả định “đã lấy danh sách IdP là đủ”.
+No single IAM platform captures the entire privilege surface. **Inventorying and reconciling sources** is part of the review, rather than assuming “pulling the IdP list is enough.”
 
-## 5. Hiểu effective access đúng cách
+## 5. Understanding effective access properly
 
-### 5.1. Quyền nhìn thấy trên UI không đủ
+### 5.1. UI-visible roles are insufficient
 
-Một role có thể:
+A role may:
 
-- Được cấp qua nhiều nhóm.
-- Bị giới hạn bởi policy condition, deny hoặc scope.
-- Chỉ kích hoạt khi có approval/JIT.
-- Có khả năng delegate sang role khác.
-- Có quyền trên resource qua policy riêng.
-- Được dùng bởi token tồn tại dù quyền gốc vừa thay.
-- Bị ảnh hưởng bởi resource ownership hoặc administrative bypass.
+- Be granted through multiple groups.
+- Be constrained by policy conditions, denies, or scopes.
+- Activate only upon approval/JIT.
+- Delegate to another role.
+- Grant resource access via dedicated resource policies.
+- Remain usable by existing tokens even after base rights changed.
+- Be affected by resource ownership or administrative bypasses.
 
-Do đó danh sách `roles = ["viewer"]` hoặc `roles = ["admin"]` chỉ là **dữ liệu đầu vào**, không phải toàn bộ effective permission.
+Thus `roles = ["viewer"]` or `roles = ["admin"]` is only **input data**, not full effective permissions.
 
-### 5.2. Mô hình quyền truy cập có điều kiện
+### 5.2. Conditional access model
 
-Đối với một request:
+For a request:
 
 ```text
 principal P
@@ -235,19 +235,19 @@ principal P
   = effective authorization decision
 ```
 
-Thứ tự precedence của allow/deny, permission boundaries, session policies hoặc resource policies **phụ thuộc nền tảng**. Không dùng phép union đơn giản mọi quyền như mô hình thực thi trên tất cả cloud/Kubernetes/DB.
+Evaluation precedence for allows/denies, permission boundaries, session policies, or resource policies **depends on the platform**. Never treat a simple union of permissions as the universal execution model across all clouds, Kubernetes, and databases.
 
-### 5.3. Effective privilege có thể là khả năng chiếm quyền khác
+### 5.3. Effective privilege can mean taking over another identity
 
-Ví dụ actor không đọc được `verification_documents` trực tiếp nhưng có thể:
+For instance, an actor cannot read `verification_documents` directly, yet can:
 
-1. Sửa secret của một service có quyền đọc.
-2. Chạy job dưới service account đó.
-3. Tạo snapshot từ database và tải qua bucket.
+1. Edit a secret used by a service with read access.
+2. Run a job under that service account.
+3. Create a database snapshot and download it via a bucket.
 
-Kết quả: actor có **đường đạt quyền đọc dữ liệu**, dù direct DB ACL không có tên actor. Đây là rủi ro privilege escalation/indirect access cần đưa vào review.
+Result: the actor has a **path to read the data**, even without their name in direct DB ACLs. This is a privilege escalation / indirect access risk that belongs in reviews.
 
-### 5.4. Rà soát theo đồ thị quyền
+### 5.4. Reviewing via permission graphs
 
 ```mermaid
 flowchart TD
@@ -262,26 +262,26 @@ flowchart TD
     A --> R
 ```
 
-Một công cụ có thể tính reachability trong graph để hỗ trợ review nhưng phải xem các điều kiện thực thi (deny, MFA, session policy, time, environment). **Tìm được đường lý thuyết không đồng nghĩa đường đó khả dụng trong mọi ngữ cảnh**, và không tìm thấy đường không bảo đảm chắc chắn không có đường khác ngoài inventory.
+Tools can compute reachability in graphs to assist reviews, yet execution conditions (denies, MFA, session policies, time, environments) must still be evaluated. **Finding a theoretical path does not mean it works in every context**, and finding no path does not guarantee none exists outside the inventory.
 
-### 5.5. Đừng cấp quyền rộng chỉ để xem logs của review
+### 5.5. Avoid granting broad rights just to read review logs
 
-Đội compliance có thể cần xem **ai có quyền gì và đã review ra sao** mà không cần truy cập tất cả email, điểm, hồ sơ hoặc raw secrets. Một data product review với opaque refs, role, scope, decision và evidence đủ cho nhiều tác vụ audit.
+Compliance teams may need to see **who holds what rights and how reviews occurred** without accessing all emails, grades, records, or raw secrets. A review data product with opaque refs, roles, scopes, decisions, and evidence suffices for many audit tasks.
 
-## 6. Thiết kế một chiến dịch privileged access review
+## 6. Designing a privileged access review campaign
 
-### 6.1. Khi nào cần review?
+### 6.1. When is a review needed?
 
-- **Định kỳ:** theo lịch phù hợp rủi ro và quy định của tổ chức.
-- **Joiner/mover/leaver:** onboarding, chuyển bộ phận, kết thúc hợp đồng.
-- **On-demand:** trước/sau nâng quyền, thêm service, thay production scope.
-- **Triggered:** phát hiện role mới, dormant account, public exposure, secret leak, policy drift.
-- **After incident:** rà soát hiệu lực quyền, credentials và nguyên nhân leo thang.
-- **Before sensitive operations:** migration/backup/restore, chấm lại điểm, sửa retention.
+- **Periodic:** scheduled per organizational risk and policy.
+- **Joiner/mover/leaver:** onboarding, team transfers, contract ends.
+- **On-demand:** before/after privilege elevation, adding services, changing production scope.
+- **Triggered:** new roles discovered, dormant accounts, public exposure, secret leaks, policy drift.
+- **Post-incident:** reviewing privilege validity, credentials, and escalation root causes.
+- **Before sensitive operations:** migrations/backups/restores, re-grading, editing retention.
 
-Không mặc định chu kỳ “30/90 ngày” là quy định pháp lý chung; **tần suất theo tác động và nghĩa vụ**, trong khi thay đổi rủi ro cao có thể cần review ngay thay vì chờ chu kỳ.
+Never assume a “30/90-day” cycle is a universal legal rule; **cadence follows impact and obligations**, while high-risk changes may require immediate review rather than waiting for the next cycle.
 
-### 6.2. Các giai đoạn end-to-end
+### 6.2. End-to-end phases
 
 ```mermaid
 flowchart TD
@@ -297,60 +297,60 @@ flowchart TD
     J["Record evidence and residual risks"]
     K["Monitor drift, next trigger and overdue"]
     A --> B --> C --> D --> E
-    E -->|"Có"| F --> J
-    E -->|"Không / chưa rõ"| G --> H --> I --> J
+    E -->|"Yes"| F --> J
+    E -->|"No / unclear"| G --> H --> I --> J
     J --> K
 ```
 
-**Review complete không đồng nghĩa remediation complete.** Một reviewer đánh dấu `REVOKE` nhưng hệ thống vẫn có token/role active thì quyền chưa được thu hồi thực tế.
+**Review complete does not mean remediation complete.** If a reviewer marks `REVOKE` while active tokens/roles remain in the system, permissions have not actually been removed.
 
-### 6.3. P0 — Chốt đối tượng và phạm vi
+### 6.3. P0 — Lock targets and scope
 
-Cần xác định rõ:
+Specify clearly:
 
-- Môi trường: production, staging, backup, disaster recovery.
-- Hệ thống: cloud, database, cluster, CI, secret store, SaaS.
-- Tài sản/nhãn: bảng điểm, hồ sơ nhạy cảm, authentication data, audit logs.
+- Environments: production, staging, backups, disaster recovery.
+- Systems: cloud, databases, clusters, CI, secret stores, SaaS.
+- Assets/labels: grade tables, sensitive records, authentication data, audit logs.
 - Actions: read/export/write/delete/restore/grant/impersonate/disable-control.
 - Actor classes: human, workload, vendor, emergency.
-- Decision deadline và owner của chiến dịch.
+- Decision deadline and campaign owner.
 
-Một campaign “review tất cả admin” quá mơ hồ sẽ bỏ sót cả quyền nguy hiểm không mang tên admin và quyền đã được cấp cho identity chết.
+A vague “review all admins” campaign misses dangerous privileges lacking “admin” in their names and grants on defunct identities.
 
-### 6.4. P1 — Thu thập snapshot quyền và bằng chứng
+### 6.4. P1 — Collect permission snapshots and evidence
 
-Đầu vào nên có:
+Inputs should include:
 
-1. Principal IDs ổn định, trạng thái account và owner.
+1. Stable principal IDs, account states, and owners.
 2. Direct grants, nested groups, active/eligible PIM assignments.
 3. Resource policies, trust/assume/delegation paths.
-4. Secret credentials và token **metadata** (owner, created/last used/expiry), không raw value.
-5. Privileged sessions/activations trong kỳ cần đánh giá.
+4. Secret credential and token **metadata** (owner, created/last used/expiry), never raw values.
+5. Privileged sessions/activations within the review period.
 6. Resource labels, data categories, row/field/export scope.
-7. Ticket/purpose, quyền thực sự cần và căn cứ.
-8. Policy version, snapshot time, nguồn và giới hạn quan sát.
+7. Tickets/purposes, actual needed rights, and justifications.
+8. Policy versions, snapshot timestamps, sources, and observability limits.
 
-Snapshot là bằng chứng tại **một thời điểm**; IAM có thể thay đổi ngay sau đó, nên cần cơ chế delta/drift và revalidate khi hành động.
+A snapshot is **point-in-time** evidence; IAM can change right afterward, so delta/drift mechanisms and action-time revalidation are necessary.
 
-### 6.5. P2 — So sánh với quyền cần có
+### 6.5. P2 — Compare against needed permissions
 
-Ví dụ:
+Example:
 
-| Principal | Quyền hiện tại | Nhu cầu thật | Quyết định minh họa |
+| Principal | Current access | Actual need | Illustrative decision |
 | --- | --- | --- | --- |
-| Giảng viên khóa C-07 | Chỉnh mọi điểm toàn tenant | Chấm/sửa điểm khóa C-07 theo workflow | `REDUCE_SCOPE` |
-| Báo cáo thống kê | Đọc mọi cột `learner_profiles` | Aggregate kết quả theo khóa/kỳ | `REVOKE_WIDE_READ`, dùng projection |
-| SRE trực ca | Admin production vĩnh viễn | Break-fix khi có incident | `JIT_TIME_BOXED` |
-| Security response bot | Đọc log an ninh có kiểm soát | Phát hiện cảnh báo và điều tra có quyền | `APPROVE_SCOPED` |
-| CI deploy token | Sửa IAM và đọc secrets toàn account | Deploy một service ở môi trường xác định | `RESTRICT_DEPLOY_SCOPE` |
-| Tài khoản nhân sự đã nghỉ | Role cloud còn tồn tại | Không còn purpose | `REVOKE_AND_VERIFY` |
-| Backup operator | Tải mọi snapshot prod | Thực hiện backup/restore theo quy trình | `SEPARATE_DUTIES_AND_JIT` |
+| Course C-07 instructor | Edit all grades tenant-wide | Grade/edit course C-07 per workflow | `REDUCE_SCOPE` |
+| Statistical report | Read all `learner_profiles` columns | Aggregate results by course/term | `REVOKE_WIDE_READ`, use projection |
+| On-call SRE | Permanent production admin | Break-fix during incidents | `JIT_TIME_BOXED` |
+| Security response bot | Controlled security log reads | Detect alerts and authorized investigations | `APPROVE_SCOPED` |
+| CI deploy token | Edit IAM and read account-wide secrets | Deploy one service in a defined environment | `RESTRICT_DEPLOY_SCOPE` |
+| Departed employee account | Cloud role still exists | No remaining purpose | `REVOKE_AND_VERIFY` |
+| Backup operator | Download all prod snapshots | Perform backup/restore per workflow | `SEPARATE_DUTIES_AND_JIT` |
 
-Quyết định phải gắn **resource/action cụ thể**, không chỉ ghi “approve user”.
+Decisions must bind to **specific resources/actions**, never just “approve user.”
 
-### 6.6. P3 — Quyết định trên từng entitlement
+### 6.6. P3 — Per-entitlement decisions
 
-Các trạng thái thường cần:
+Common needed states:
 
 ```text
 APPROVE_SCOPED
@@ -363,70 +363,70 @@ REQUIRE_OWNER_REASSIGNMENT
 BLOCKED_BY_POLICY_CONFLICT
 ```
 
-Nếu reviewer không biết owner/purpose, **không tự approve bằng im lặng**. Có thể áp quy tắc hạn chế tạm, điều tra owner, escalate hoặc chặn quyền mới theo mức rủi ro.
+If reviewers lack owner/purpose data, **never silently auto-approve**. Apply temporary restrictions, investigate owners, escalate, or block new access based on risk.
 
-### 6.7. P4 — Remediation và verification
+### 6.7. P4 — Remediation and verification
 
-Khi thu quyền:
+When removing privileges:
 
-- Sửa nguồn quyền có thẩm quyền (IdP/IAM/DB/application).
-- Kiểm tra nested/inherited group và role trust.
-- Vô hiệu hóa hoặc rotate credentials/tokens liên quan nếu cần.
-- Kiểm tra active sessions và quyền cached theo semantics nền tảng.
-- Kiểm tra khả năng assume role hoặc impersonation còn tồn tại không.
-- Kiểm tra backup, export/bucket và bản sao mà quyền cũ đã tạo.
-- Thử các hành động phải bị deny bằng identity/test fixture được phép.
-- Ghi evidence gồm scope, thời gian, phương pháp và phần chưa xác minh.
+- Update authoritative sources (IdP/IAM/DB/application).
+- Check nested/inherited groups and role trusts.
+- Invalidate or rotate associated credentials/tokens as needed.
+- Inspect active sessions and cached permissions per platform semantics.
+- Check whether assume-role or impersonation paths persist.
+- Inspect backups, exports/buckets, and copies created under old rights.
+- Test denied operations using permitted test identities/fixtures.
+- Record evidence including scope, timestamp, method, and unverified gaps.
 
-**Không lấy thao tác “Remove membership succeeded” làm bằng chứng duy nhất** nếu có grants gián tiếp khác.
+**Do not treat “Remove membership succeeded” as sole proof** if indirect grants remain.
 
-## 7. Chủ sở hữu và trách nhiệm review
+## 7. Owners and review responsibilities
 
-### 7.1. Ma trận vai trò
+### 7.1. Role matrix
 
-| Vai trò | Trách nhiệm | Không được tự mặc định |
+| Role | Responsibilities | Must not assume alone |
 | --- | --- | --- |
-| Business/data owner | Xác nhận purpose, scope dữ liệu và nhu cầu thực | Phê duyệt đặc quyền hạ tầng không hiểu tác động |
-| System/IAM owner | Xác minh grant, resource scope, trust và kỹ thuật | Quyết định mục đích xử lý PII thay data owner |
-| Identity governance | Campaign, trạng thái principal, JML, evidence | Dùng bảng IdP thay toàn bộ effective access |
-| Security/PAM team | Risk, JIT/PIM, SoD, break-glass, monitoring | Tự đọc toàn raw PII để làm review |
-| Privacy/compliance theo phạm vi | Kiểm tra nghĩa vụ, labels, chia sẻ và retention | Dùng vai trò để bypass authorization |
-| Manager | Xác nhận công việc và membership còn cần | Approve role không hiểu quyền nó cấp |
-| Privileged operator | Giải trình purpose, ticket, sử dụng quyền | Tự review quyền của mình |
-| Automation owner | Chịu trách nhiệm service account/secret/CI job | Để token “không ai dùng” sống mãi |
-| Reviewer/auditor | Kiểm tra evidence, decision, remediation | Coi click “Approved” là đủ để kết thúc |
+| Business/data owner | Confirm purpose, data scope, and genuine need | Approving infrastructure privileges without knowing impact |
+| System/IAM owner | Verify grants, resource scope, trusts, technical facts | Deciding PII processing purposes instead of data owners |
+| Identity governance | Campaigns, principal states, JML, evidence | Treating IdP tables as complete effective access |
+| Security/PAM team | Risk, JIT/PIM, SoD, break-glass, monitoring | Reading all raw PII just to run reviews |
+| Privacy/compliance per scope | Check obligations, labels, sharing, retention | Using role to bypass authorization |
+| Manager | Confirm job duties and group membership needs | Approving roles without understanding granted rights |
+| Privileged operator | Justify purposes, tickets, usage | Self-reviewing their own privileges |
+| Automation owner | Own service accounts/secrets/CI jobs | Letting “unused” tokens live forever |
+| Reviewer/auditor | Verify evidence, decisions, remediation | Treating an “Approved” click as completion |
 
-### 7.2. Separation of duties cho quyền đặc biệt
+### 7.2. Separation of duties for special privileges
 
-Tách trách nhiệm khi phù hợp:
+Separate duties where appropriate:
 
-- Người **đề nghị** nâng quyền khác người **duyệt**.
-- Người **sửa production score** khác người **phê duyệt thay đổi nhạy cảm**.
-- Người **tạo retention hold** khác người **xóa evidence**.
-- Người **thay IAM policy** không tự vô hiệu hóa toàn hệ thống audit.
-- Người **phát hành public data** không tự gắn nhãn mọi dữ liệu nguồn thành PUBLIC.
+- **Proposer** of elevation differs from **approver**.
+- **Editor of production grades** differs from **approver of sensitive edits**.
+- **Creator of retention holds** differs from **evidence deleter**.
+- **IAM policy editor** cannot disable system-wide auditing.
+- **Public data publisher** cannot arbitrarily label all source data PUBLIC.
 
-SoD không nhất thiết đòi nhiều nhân viên với mọi thao tác nhỏ; tổ chức nhỏ có thể dùng kiểm soát bù trừ, nhưng phải ghi rõ trách nhiệm, dấu vết và review độc lập tương xứng rủi ro.
+SoD does not require multiple staff for every minor task; small teams can apply compensating controls, yet must document accountability, audit trails, and independent review proportional to risk.
 
-### 7.3. Reviewer không được tự chứng nhận đặc quyền của mình
+### 7.3. Reviewers must not self-certify their own privileges
 
-Một DBA có thể hiểu quyền database hơn manager, nhưng không nên chỉ dựa trên tự xác nhận “tôi vẫn cần superuser”. Kết hợp **system owner** (tác động kỹ thuật), **business/data owner** (mục đích), và reviewer độc lập/risk policy khi đặc quyền cao.
+A DBA may understand database rights better than a manager, yet reviews must not rely solely on self-attestation (“I still need superuser”). Combine **system owners** (technical impact), **business/data owners** (purpose), and independent reviewers/risk policies for high privileges.
 
-### 7.4. Trạng thái thiếu owner
+### 7.4. Missing-owner state
 
-Khi một principal hoặc grant không có owner:
+When a principal or grant lacks an owner:
 
-1. Xác minh identity/role còn được sử dụng hợp lệ không.
-2. Tìm owner qua inventory/deploy/CMDB/trusted workflow.
-3. Hạn chế quyền mới hoặc kích hoạt theo rủi ro.
-4. Tạo case `REQUIRES_OWNER_REVIEW`, deadline/escalation.
-5. Không mặc nhiên kéo dài quyền vĩnh viễn chỉ vì thiếu người ký.
+1. Verify whether the identity/role is still validly used.
+2. Locate an owner via inventory/deploy/CMDB/trusted workflows.
+3. Restrict new grants or activations per risk.
+4. Create a `REQUIRES_OWNER_REVIEW` case with deadlines/escalation.
+5. Never extend privileges indefinitely merely because no signer was found.
 
-## 8. IAM review không thay authorization của ứng dụng
+## 8. IAM reviews do not replace application authorization
 
-### 8.1. Hạ tầng và nghiệp vụ có ranh giới khác nhau
+### 8.1. Infrastructure and business boundaries differ
 
-Một user được cấp quyền đăng nhập ứng dụng nhưng chưa chắc được xem học viên của mọi lớp. Một service có quyền đọc bucket có thể vẫn bị cấm dùng dữ liệu ngoài purpose. Các lớp cần phối hợp:
+A user granted permission to log into an app is not automatically allowed to view learners in every class. A service allowed to read a bucket may still be barred from using data outside its purpose. Layers must coordinate:
 
 ```text
 Authentication/identity
@@ -437,55 +437,55 @@ Authentication/identity
   -> audit, retention and revocation
 ```
 
-Review đặc quyền cần kiểm tra **quyền điều khiển lớp enforce**, bởi ai sửa middleware/rules có thể mở quyền dù application RBAC hiện tại chặt.
+Privilege reviews must check **who controls the enforcement layer**, since anyone able to alter middleware/rules can open access even when current app RBAC looks tight.
 
-### 8.2. RBAC, ABAC và ReBAC
+### 8.2. RBAC, ABAC, and ReBAC
 
-| Mô hình | Đặc điểm | Lưu ý khi review |
+| Model | Characteristics | Review notes |
 | --- | --- | --- |
-| **RBAC** | Quyền qua role | Role có quá rộng hoặc thừa nhiệm vụ không? |
-| **ABAC** | Quyết định theo thuộc tính actor/resource/context | Ai có thể sửa thuộc tính như tenant, label, purpose? |
-| **ReBAC** | Quan hệ actor–resource, ví dụ giảng viên được phân công khóa | Quan hệ có đúng, còn hiệu lực, bị giả mạo không? |
-| **Policy-based access** | Quy tắc tập trung/điều kiện động | Version, default deny, policy owner, exceptions |
+| **RBAC** | Permissions via roles | Are roles overly broad or exceeding job duties? |
+| **ABAC** | Decisions by actor/resource/context attributes | Who can alter attributes like tenant, label, purpose? |
+| **ReBAC** | Actor–resource relations, e.g., assigned instructor | Are relations accurate, current, and tamper-proof? |
+| **Policy-based access** | Centralized rules/dynamic conditions | Versions, default deny, policy owners, exceptions |
 
-Một actor sở hữu role `TEACHER` chưa đủ để đọc toàn bộ bảng điểm. Cần kiểm tra `assignedCourseIds` từ nguồn tin cậy và bảo vệ resource scope trong service/query. **Review role membership không thay kiểm thử BOLA/BOPLA** trên API.
+An actor holding `TEACHER` is not enough to read the entire gradebook. Verify `assignedCourseIds` from a trusted source and enforce resource scope in services/queries. **Role membership reviews do not replace API BOLA/BOPLA testing**.
 
-### 8.3. Nguy cơ elevated role với thông tin nhạy cảm
+### 8.3. Risk of elevated roles with sensitive information
 
-Một feature “view as learner” cho nhân viên hỗ trợ có thể hợp lệ khi xử lý ticket nhưng rủi ro khi:
+A “view as learner” feature for support staff may be valid for resolving tickets yet risky when:
 
-- Không cần ticket/purpose.
-- Có thể giả danh bất cứ người học nào.
-- Thay đổi điểm hoặc tải hồ sơ mà không audit.
-- Session impersonation không có timeout.
-- Log ghi tên người bị impersonate nhưng không ghi người thật thực hiện.
+- No ticket/purpose is required.
+- Any learner can be impersonated.
+- Grades can be altered or records downloaded without audits.
+- Impersonation sessions lack timeouts.
+- Logs record only the impersonated person, omitting the real operator.
 
-Reviewer cần quyết định có cần impersonation hay chỉ cần **read-only diagnostic view đã masking**, và buộc người thao tác được ghi nhận chính xác.
+Reviewers must decide whether impersonation is needed or a **masked read-only diagnostic view** suffices, and ensure the real actor is accurately logged.
 
-## 9. PAM, PIM, JIT, JEA và break-glass
+## 9. PAM, PIM, JIT, JEA, and break-glass
 
-### 9.1. PAM và PIM
+### 9.1. PAM and PIM
 
-- **Privileged Access Management (PAM):** nhóm thực hành/công cụ quản lý truy cập đặc biệt như vaulting, checkout credentials, session brokerage, audit/monitoring.
-- **Privileged Identity Management (PIM):** quản lý eligible/active privileged roles, kích hoạt có điều kiện, approval và expiry.
-- **Just-in-time (JIT):** cấp/kích hoạt quyền khi có nhu cầu trong thời gian giới hạn.
-- **Just-enough administration (JEA):** giới hạn khả năng thao tác chỉ đủ cho nhiệm vụ, thay vì admin toàn diện.
+- **Privileged Access Management (PAM):** practices/tools managing privileged access via vaulting, credential checkout, session brokering, and audit/monitoring.
+- **Privileged Identity Management (PIM):** manages eligible/active privileged roles, conditional activation, approvals, and expiries.
+- **Just-in-time (JIT):** grants/activates permissions only when needed for a bounded duration.
+- **Just-enough administration (JEA):** restricts operations to only what the task requires, rather than full admin.
 
-Các thuật ngữ có thể khác theo sản phẩm; **không coi mua một công cụ PAM là hoàn thành governance** nếu chưa kiểm soát các service token, API keys, cloud trusts hoặc dữ liệu thực.
+Terms vary across products; **buying a PAM tool does not complete governance** if service tokens, API keys, cloud trusts, or actual data remain uncontrolled.
 
-### 9.2. Permanent admin và JIT
+### 9.2. Permanent admin vs. JIT
 
-| Cách cấp | Ưu điểm | Rủi ro/điều kiện |
+| Granting mode | Advantages | Risks/conditions |
 | --- | --- | --- |
-| Permanent admin | Có sẵn khi xử lý vận hành | Cửa sổ lạm dụng dài, khó justify nếu ít dùng |
-| Eligible role + JIT activation | Giảm thời gian active privilege | Phải quản lý người duyệt, activation và sessions |
-| Task-specific service identity | Giảm phạm vi automation | Phải có owner, rotation, lifecycle và drift |
-| Delegated operation | Không cho user direct access tới raw data | Service kiểm tra purpose/action và audit |
-| Break-glass | Khả năng phục hồi trong sự cố khẩn cấp | Có bảo quản, kiểm tra, giám sát và review sau sử dụng |
+| Permanent admin | Ready during operations | Long abuse window; hard to justify if rarely used |
+| Eligible role + JIT activation | Reduces active privilege window | Must manage approvers, activations, and sessions |
+| Task-specific service identity | Narrows automation blast radius | Needs owner, rotation, lifecycle, and drift checks |
+| Delegated operation | Keeps users from raw data directly | Service checks purpose/action and audits |
+| Break-glass | Recovery during emergencies | Requires safekeeping, testing, monitoring, and post-review |
 
-JIT giảm thời gian quyền active nhưng không tự loại bỏ rủi ro của **eligible assignment** hoặc khả năng self-activate do policy sai. Reviewer cần xét cả hai.
+JIT reduces active time yet does not eliminate risks of **eligible assignments** or self-activation from misconfigured policies. Reviewers must evaluate both.
 
-### 9.3. Luồng JIT minh họa
+### 9.3. Illustrative JIT flow
 
 ```mermaid
 sequenceDiagram
@@ -506,196 +506,196 @@ sequenceDiagram
     P->>L: Activation and closure evidence
 ```
 
-Đây là luồng khái niệm. Nếu role có quyền truy cập raw dữ liệu, session recording cần bảo vệ khỏi vô tình lưu secret/PII trong video hoặc log của PAM; không lưu full credentials trong ticket approval.
+This is a conceptual flow. If a role accesses raw data, session recordings must avoid capturing secrets/PII in PAM videos or logs; never store full credentials in approval tickets.
 
-### 9.4. Break-glass được quản lý như ngoại lệ đặc biệt
+### 9.4. Break-glass governed as a special exception
 
-Cần kiểm tra:
+Verify:
 
-- Danh tính khẩn cấp có được biết và inventory đầy đủ không?
-- Credential có được bảo vệ và không dùng cho vận hành thường ngày không?
-- Có xác thực/kiểm soát thích hợp, bảo đảm khả dụng theo kế hoạch khẩn cấp?
-- Mọi activation có trigger cảnh báo và audit không?
-- Sau sử dụng có post-incident review, rotation/reseal và khắc phục đường quyền không?
-- Có test định kỳ về khả năng truy cập **trong tình huống hợp lệ** mà không lộ credential ra nơi rộng?
-- Có owner và phương án khi người phụ trách không sẵn sàng?
+- Are emergency identities known and fully inventoried?
+- Are credentials protected and unused in routine daily operations?
+- Are controls adequate to ensure availability under emergency plans?
+- Does every activation trigger alerts and audits?
+- After use, is there post-incident review, rotation/resealing, and privilege remediation?
+- Are access tests run periodically **for valid scenarios** without exposing credentials broadly?
+- Is there an owner and fallback if the primary custodian is unavailable?
 
-Không làm yếu break-glass tới mức **không thể dùng khi cần khôi phục**; cũng không dùng lý do dự phòng để cấp rộng cho nhiều tài khoản thường trực.
+Do not weaken break-glass until it becomes **unusable during recovery**; nor invoke continuity as an excuse to grant broad standing privileges to routine accounts.
 
-### 9.5. Revoke JIT và active sessions
+### 9.5. Revoking JIT and active sessions
 
-Khi quyền hết hạn, có thể cần xử lý:
+When permissions expire, handle as needed:
 
 - Role activation state.
-- Cloud credentials đã phát hành trong phiên.
-- Database sessions và connection pools.
-- Kubeconfig/token, service account token.
-- Cached authorization và signed URLs.
-- Secret đã được đọc/copied trong phiên.
+- Cloud credentials issued during the session.
+- Database sessions and connection pools.
+- Kubeconfigs/tokens, service account tokens.
+- Cached authorizations and signed URLs.
+- Secrets read/copied during the session.
 
-Semantics thu hồi khác nhau theo provider; **hết activation không chứng minh mọi credential và bản export vừa tạo đã vô hiệu**. Cần test và ghi giới hạn.
+Revocation semantics vary by provider; **ending activation does not prove all issued credentials and newly created exports are invalidated**. Test and document limits.
 
-## 10. Non-human identities: service accounts, jobs và CI/CD tokens
+## 10. Non-human identities: service accounts, jobs, and CI/CD tokens
 
-### 10.1. Vì sao đây là vùng review quan trọng?
+### 10.1. Why is this a critical review area?
 
-Một hệ thống có thể có ít nhân viên vận hành nhưng hàng trăm workload identities. Một service account:
+A system may have few human operators yet hundreds of workload identities. A service account:
 
-- Chạy 24/7 với permissions ít được xem lại.
-- Có token/secret ở nhiều môi trường.
-- Được dùng trong background jobs không có user session.
-- Có thể được một CI runner hoặc app khác giả định.
-- Bị bỏ quên sau khi module đã dừng.
-- Được thêm quyền rộng tạm để khắc phục lỗi rồi không thu hồi.
+- Runs 24/7 with rarely reviewed permissions.
+- Holds tokens/secrets across multiple environments.
+- Runs background jobs lacking user sessions.
+- May be assumed by a CI runner or another app.
+- Gets orphaned after a module retires.
+- Receives temporary broad rights during an incident that never get revoked.
 
-Review phải bao gồm **principal ownership, workload purpose, credential scope, grant provenance, rotation/expiry, nơi thực thi và khả năng bị lạm dụng**.
+Reviews must cover **principal ownership, workload purpose, credential scope, grant provenance, rotation/expiry, execution locations, and abuse potential**.
 
-### 10.2. Mẫu câu hỏi cho service account
+### 10.2. Sample questions for service accounts
 
-| Câu hỏi | Mục tiêu |
+| Question | Goal |
 | --- | --- |
-| Service account thuộc owner/team nào? | Tránh orphan principal |
-| Workload hiện đang chạy và ở môi trường nào? | Loại account không còn purpose |
-| Job thực sự cần action và resource gì? | Least privilege |
-| Có thể đọc field nhạy cảm hoặc tạo export không? | Data minimization và egress control |
-| Credential nằm ở đâu và có bản sao không? | Giảm khả năng rò secret |
-| Có thể sửa IAM/role/policy hoặc cấp token mới không? | Ngăn self-escalation |
-| Có cross-account/tenant trust không? | Đánh giá boundary và resource policy |
-| Có dùng shared account cho nhiều app không? | Phân tách trách nhiệm/audit |
-| Có long-lived key không? | Ưu tiên identity ngắn hạn khi nền tảng hỗ trợ |
-| Token có còn trong CI cache/log/artifact không? | Kiểm tra copy và lifecycle |
-| Quyền đã được dùng hợp lệ gần đây? | Tín hiệu hỗ trợ review, không đủ để approve |
+| Which owner/team owns the service account? | Avoid orphaned principals |
+| Is the workload currently running and in which env? | Remove accounts lacking purpose |
+| Which actions and resources does the job genuinely need? | Least privilege |
+| Can it read sensitive fields or create exports? | Data minimization and egress control |
+| Where do credentials live and are there copies? | Reduce secret leak surface |
+| Can it edit IAM/roles/policies or mint new tokens? | Prevent self-escalation |
+| Are there cross-account/tenant trusts? | Assess boundaries and resource policies |
+| Is one account shared across multiple apps? | Accountability/audit separation |
+| Are there long-lived keys? | Prefer short-lived identities where supported |
+| Do tokens remain in CI caches/logs/artifacts? | Check copies and lifecycle |
+| Was the permission validly used recently? | Supporting review signal, insufficient to approve |
 
-**Không dùng “last used = null” như bằng chứng chắc chắn credential an toàn để xóa**: telemetry có thể thiếu, provider log không phủ mọi đường, hoặc job chỉ chạy theo tháng. Cần kiểm chứng owner và cấu hình triển khai.
+**Do not treat `last used = null` as proof a credential is safe to delete**: telemetry may be incomplete, provider logs may miss paths, or a job may run annually. Confirm with owners and deployment configs.
 
-### 10.3. Ví dụ tách quyền báo cáo thống kê
+### 10.3. Example of separating statistical reporting rights
 
-Tài khoản `analytics-reporting-job` chỉ cần:
+The `analytics-reporting-job` account needs only:
 
-- Đọc kết quả học tập trong tenant/kỳ được phép.
-- Sử dụng một tập cột tối thiểu cho thống kê.
-- Ghi báo cáo tổng hợp vào kho đích đã phê duyệt.
-- Ghi audit metadata an toàn về job.
+- Read learning results in permitted tenants/terms.
+- Access a minimal column set for statistics.
+- Write aggregated reports to an approved destination store.
+- Log safe job audit metadata.
 
-Không cần:
+It does not need:
 
-- `SELECT *` hồ sơ cá nhân, authentication secrets hoặc chứng từ.
-- Tạo public bucket hoặc sửa IAM.
-- Đọc backup production không thuộc nhiệm vụ.
-- Xuất payload ra URL do caller tùy ý chỉ định.
-- Giữ raw rows sau khi hoàn tất aggregate.
+- `SELECT *` on personal profiles, authentication secrets, or verification files.
+- Creating public buckets or altering IAM.
+- Reading production backups outside its duty.
+- Exporting payloads to arbitrary caller-supplied URLs.
+- Retaining raw rows after aggregation completes.
 
-Nếu cần debug, triển khai luồng hỗ trợ riêng theo ticket/quyền, **không cấp vĩnh viễn full DB read cho service account**.
+If debugging is needed, use a dedicated ticket/permission support flow—**never grant permanent full DB reads to a service account**.
 
-### 10.4. Workload identity thay vì static credential khi phù hợp
+### 10.4. Workload identities instead of static credentials where appropriate
 
-Các nền tảng có thể cung cấp managed/workload identity và credential ngắn hạn. Đây thường là cách giảm rủi ro key tĩnh, nhưng vẫn phải review:
+Platforms can provide managed/workload identities and short-lived credentials. While reducing static-key risks, still review:
 
-- Trust condition nào cho phép workload giả định identity?
-- Pod/service/runner nào có thể sử dụng principal?
-- Resource policy có mở rộng sang tenant/account khác không?
-- Người sửa deployment có thể đánh cắp hoặc lạm dụng quyền không?
-- Có audit actor/workload tới hành động cuối cùng không?
+- Which trust conditions let a workload assume the identity?
+- Which pods/services/runners can use the principal?
+- Do resource policies extend across tenants/accounts?
+- Can someone editing deployments steal or abuse the rights?
+- Are actions audited back to the actor/workload?
 
-**Credential ngắn hạn không sửa được permission scope sai**. Nếu một workload identity có quyền admin toàn cloud, token ngắn hạn vẫn rất nguy hiểm khi bị dùng sai.
+**Short-lived credentials do not fix wrong permission scopes.** If a workload identity holds cloud-wide admin rights, short-lived tokens remain highly dangerous when misused.
 
-### 10.5. Secret rotation và revoke sau review
+### 10.5. Secret rotation and revocation after review
 
-Khi phát hiện shared/unused secret:
+When discovering shared/unused secrets:
 
-1. Xác minh ứng dụng và owner thực.
-2. Tạo kế hoạch migration/rotation không gián đoạn dịch vụ hợp lệ.
-3. Thu hẹp quyền và thay credential.
-4. Kiểm tra các phiên và copies cũ trong vùng kiểm soát.
-5. Xác minh token cũ không thực hiện được hành động bị cấm.
-6. Ghi việc hoàn thành, kiểm tra log không chứa raw key.
+1. Verify actual applications and owners.
+2. Build a migration/rotation plan without breaking valid services.
+3. Narrow permissions and rotate credentials.
+4. Check active sessions and copies within controlled boundaries.
+5. Verify old tokens fail on forbidden actions.
+6. Record completion, checking logs contain no raw keys.
 
-Không tự rotate credential production tùy tiện khi chưa biết consumer nào dùng; cũng không giữ key lộ vô thời hạn chỉ vì có nguy cơ downtime. Chọn ứng phó theo mức độ sự cố.
+Never rotate production credentials blindly before knowing which consumers rely on them; nor keep leaked keys active indefinitely merely due to downtime risk. Respond proportionally to incident severity.
 
-## 11. Cloud IAM: inventory quyền trực tiếp, trust và resource policies
+## 11. Cloud IAM: inventorying direct grants, trusts, and resource policies
 
-### 11.1. Quyền hiệu lực có nhiều lớp
+### 11.1. Effective permissions span multiple layers
 
-Ở cloud, review cần xét khi phù hợp:
+In the cloud, reviews must examine where applicable:
 
-- Identity-based policies và role assignments.
-- Resource-based policies và ACL.
+- Identity-based policies and role assignments.
+- Resource-based policies and ACLs.
 - Trust/assume-role policies.
-- Organization-level guardrails và explicit denies.
-- Permissions boundaries và session policies.
-- Federation/OIDC workload trust.
-- Nested group membership và inherited folder/project scopes.
-- Service-linked roles hoặc managed identities.
+- Organization-level guardrails and explicit denies.
+- Permissions boundaries and session policies.
+- Federation/OIDC workload trusts.
+- Nested group memberships and inherited folder/project scopes.
+- Service-linked roles or managed identities.
 - Key/secret access.
 - Export/snapshot/bucket/object-level permissions.
 
-Cấu trúc và cách tính permission hiệu lực khác giữa AWS, Azure, GCP và các provider. Không dùng một rule kết hợp duy nhất để kết luận effective access trong mọi nền tảng.
+Structures and effective-permission calculations differ across AWS, Azure, GCP, and other providers. Never apply a single combining rule across all platforms.
 
-### 11.2. Scope phải sát resource thật
+### 11.2. Scope must match actual resources
 
-Một role “storage reader” có thể đọc:
+A “storage reader” role might read:
 
-- Chỉ thư mục `public-course-catalog`.
-- Toàn bucket dữ liệu báo cáo.
-- Bản snapshot chứa hồ sơ đã xóa.
-- Tất cả storage trong một account/project.
+- Only the `public-course-catalog` folder.
+- An entire reporting bucket.
+- Snapshots containing deleted records.
+- All storage in an account/project.
 
-Tên role có thể giống nhau nhưng **resource scope làm thay đổi rủi ro rất lớn**. Review cần cụ thể hóa project, bucket, prefix, dataset, environment và khả năng list/read/export.
+Role names may match while **resource scope drastically alters risk**. Reviews must specify projects, buckets, prefixes, datasets, environments, and list/read/export capabilities.
 
-### 11.3. Quyền tạo resource có thể gián tiếp mở dữ liệu
+### 11.3. Resource creation rights can indirectly expose data
 
-Một actor không có `READ_BUCKET` nhưng có thể:
+An actor lacking `READ_BUCKET` may still be able to:
 
-- Sửa bucket policy thành public.
-- Thay IAM role hoặc gắn role cho workload do mình kiểm soát.
-- Chạy instance/Job với identity có quyền cao.
-- Tạo snapshot/restore vào vùng mình truy cập.
-- Sửa function/CI code đọc và gửi dữ liệu.
+- Edit a bucket policy to public.
+- Alter an IAM role or attach a role to a workload they control.
+- Launch an instance/job using a high-privilege identity.
+- Snapshot/restore into a region they can access.
+- Edit function/CI code that reads and exfiltrates data.
 
-Do đó, review “ai có thể đọc dataset” phải xét **quyền cấu hình và khả năng gán quyền** quanh dataset.
+Therefore, reviewing “who can read a dataset” must examine **configuration and permission-assignment powers** around that dataset.
 
-### 11.4. Cross-account và guest
+### 11.4. Cross-account and guests
 
-Đừng bỏ qua:
+Do not overlook:
 
-- External principals trong trust policies.
+- External principals in trust policies.
 - Vendor/partner accounts.
-- Guest identities còn tồn tại sau dự án.
-- Credentials được chia sẻ qua tổ chức.
-- Multi-tenant boundary và role resource scopes.
+- Guest identities lingering after projects end.
+- Cross-organization shared credentials.
+- Multi-tenant boundaries and role resource scopes.
 
-Một partner được cấp quyền xem số liệu tổng hợp không tự có quyền truy xuất raw table hoặc backup. Cần review các grants theo hợp đồng, audience và expiration.
+A partner granted access to aggregated metrics does not automatically gain access to raw tables or backups. Review grants against contracts, audiences, and expirations.
 
-### 11.5. Kiểm chứng bằng nguồn có thẩm quyền
+### 11.5. Verify against authoritative sources
 
-Đối với cloud IAM, có thể cần kết hợp policy inventory và mô phỏng/kiểm thử authorized actions để kiểm chứng hiệu lực. Một policy linter phát hiện “Action:*” là tín hiệu quan trọng, nhưng không đủ để tính toàn bộ permission nếu tồn tại explicit denies/conditions. Ngược lại, không có wildcard không bảo đảm an toàn vì tập actions nhỏ vẫn có thể cho leo thang đặc quyền.
+In cloud IAM, combine policy inventories with authorized-action simulation/testing to verify effective rights. A linter flagging `Action:*` is a useful signal, yet insufficient to compute full permissions when explicit denies/conditions exist. Conversely, lacking wildcards does not ensure safety because small sets of actions can still enable privilege escalation.
 
-## 12. Database: superuser, grants, owner, RLS và exports
+## 12. Databases: superusers, grants, owners, RLS, and exports
 
-### 12.1. Quyền DB có thể vượt khỏi ứng dụng
+### 12.1. DB permissions can bypass the application
 
-Một Spring Boot service có logic ABAC/row filtering chặt, nhưng DBA hoặc reporting role truy vấn database trực tiếp có thể bỏ qua business authorization nếu không có lớp enforcement tương ứng.
+A Spring Boot service may enforce tight ABAC/row filters, yet a DBA or reporting role querying the database directly can bypass business authorization without corresponding enforcement.
 
-Rà soát:
+Review:
 
-- Superuser/admin và role có thể thay schema/role.
-- Owner quyền trên schema/table/view.
-- Role membership và inheritance.
+- Superusers/admins and roles able to alter schemas/roles.
+- Object ownership on schemas/tables/views.
+- Role memberships and inheritance.
 - `SELECT` / `INSERT` / `UPDATE` / `DELETE` / `TRUNCATE`.
-- Quyền tạo functions/procedures và extensions.
-- Quyền replication, backup, COPY/export.
-- Row-level security và quyền bypass nếu DBMS hỗ trợ.
-- Các view/definer rights hoặc dynamic SQL.
-- Kết nối từ maintenance jobs/BI tools và credential vault.
+- Rights to create functions/procedures and extensions.
+- Replication, backup, COPY/export rights.
+- Row-level security and bypass privileges if supported by the DBMS.
+- Definer-rights views/functions or dynamic SQL.
+- Connections from maintenance jobs/BI tools and credential vaults.
 
-**RLS và ứng dụng authorization là các lớp bảo vệ có thể bổ sung**, không mặc nhiên thay thế nhau; cần xem DBMS, role của owner, bypass và đường kết nối thực tế.
+**RLS and application authorization are complementary layers**, not automatic substitutes; examine the DBMS, owner roles, bypasses, and actual connection paths.
 
-### 12.2. Đếm grants chưa nói hết quyền
+### 12.2. Counting grants does not reveal full permissions
 
-Ví dụ SQL PostgreSQL lấy các grant được hệ thống hiển thị cho role/tables theo schema:
+PostgreSQL example querying visible catalog table grants:
 
 ```sql
--- PostgreSQL minh họa: inventory trực tiếp ở tầng catalog.
+-- Illustrative PostgreSQL: direct inventory at catalog layer.
 SELECT
     grantee,
     table_schema,
@@ -707,30 +707,30 @@ WHERE table_schema = 'learning'
 ORDER BY grantee, table_name, privilege_type;
 ```
 
-**Giới hạn:** view này không phải bộ tính toàn bộ effective permissions. Nó có thể phụ thuộc quyền của người đang chạy truy vấn, không mô tả hết role hierarchy, ownership, superuser, RLS semantics, functions hoặc các đường gián tiếp. Không kết luận “không có dòng => chắc chắn không có quyền”.
+**Limitations:** this view does not compute full effective permissions. Results can depend on the querying user’s privileges, and omit role hierarchies, ownership, superuser flags, RLS semantics, functions, or indirect paths. Never conclude “no rows => definitely no access.”
 
-### 12.3. Quyền owner và bypass có thể nguy hiểm
+### 12.3. Ownership and bypass rights can be dangerous
 
-Một role `course_owner` có thể sở hữu object database dù không có dòng `GRANT SELECT` như cách reviewer mong đợi. Tùy DBMS, quyền ownership và superuser có hành vi đặc biệt với RLS hoặc grants. Cần xem quyền **thực tế của DB version/cấu hình**, không chỉ một bảng báo cáo.
+A `course_owner` role can own database objects without appearing in `GRANT SELECT` rows as reviewers expect. Depending on the DBMS, ownership and superuser roles behave specially with RLS or grants. Check **actual permissions of the DB version/configuration**, not a single report table.
 
-### 12.4. Review quyền theo bảng và cột
+### 12.4. Reviewing permissions by table and column
 
-| Principal | Quyền trên nguồn | Purpose đúng | Hướng giảm |
+| Principal | Source access | Valid purpose | Reduction path |
 | --- | --- | --- | --- |
-| `learning-api` | CRUD một số bảng nghiệp vụ | Phục vụ request hợp lệ | Hạn schema và kiểm tra tenant trong service |
-| `completion-report-job` | Read toàn bộ hồ sơ và điểm | Đếm hoàn thành | View/query aggregate, role read ít cột |
-| `support-agent-db` | Read bảng có chứng từ | Tra cứu ticket | Dùng hỗ trợ API đã masking thay DB |
-| `db-migration-runner` | DDL toàn DB | Migration theo release | JIT/CI deploy, scope và review |
-| `backup-reader` | Read snapshots | DR/restore có kiểm soát | Tách nhiệm vụ, protected restore |
+| `learning-api` | CRUD on selected business tables | Serve valid requests | Narrow schema and enforce tenant checks in service |
+| `completion-report-job` | Read full profiles and grades | Count completions | Aggregate view/query, fewer-column read role |
+| `support-agent-db` | Read table with verification docs | Look up tickets | Use masked support API instead of DB |
+| `db-migration-runner` | DB-wide DDL | Release migrations | JIT/CI deploy, scope, and review |
+| `backup-reader` | Read snapshots | Controlled DR/restore | SoD, protected restore |
 
-Việc chọn cột tại query có thể giảm dữ liệu xử lý, nhưng để **giới hạn khả năng**, cần quyền/view/DB governance phù hợp.
+Selecting columns in queries reduces processed data, while **constraining capability** requires proper DB roles/views/governance.
 
-### 12.5. SQL minh họa kiểm tra cấp quyền đến role
+### 12.5. Illustrative SQL checking role entitlements
 
-Nếu ứng dụng lưu inventory các quyền đã thu thập từ nguồn có thẩm quyền:
+If the organization stores an entitlement inventory collected from authoritative sources:
 
 ```sql
--- Bảng entitlement_inventory là dataset do tổ chức thiết kế.
+-- entitlement_inventory is an organization-designed dataset.
 SELECT
     principal_ref,
     resource_ref,
@@ -751,43 +751,43 @@ WHERE environment = 'production'
 ORDER BY principal_ref, resource_ref, action_name;
 ```
 
-Đây là **schema inventory giả lập**, không phải bảng hệ thống PostgreSQL có sẵn. Các entitlement phải được xây dựng từ nhiều nguồn và được kiểm chứng, không tự điền theo tên role.
+This is a **simulated inventory schema**, not a built-in PostgreSQL system table. Entitlements must be compiled from multiple sources and verified—never populated solely from role names.
 
-## 13. Kubernetes và cluster-level privilege
+## 13. Kubernetes and cluster-level privileges
 
-### 13.1. Namespace và cluster scope
+### 13.1. Namespace and cluster scopes
 
-Trong Kubernetes:
+In Kubernetes:
 
-- `Role` và `RoleBinding` thường áp quyền trong namespace.
-- `ClusterRole` có thể định nghĩa quyền dùng ở cluster scope hoặc được bind vào namespace.
-- `ClusterRoleBinding` có thể cấp quyền rộng hơn.
-- Service accounts là principals cho workload.
-- Quyền đọc `secrets` hoặc tạo privileged pods có thể mở đường chiếm quyền khác.
-- Quyền sửa deployments/daemonsets/exec vào pods có thể truy cập environment variables, volumes hoặc tokens.
+- `Role` and `RoleBinding` typically apply permissions within a namespace.
+- `ClusterRole` can define cluster-scoped rights or be bound into a namespace.
+- `ClusterRoleBinding` can grant broader permissions.
+- Service accounts act as workload principals.
+- Reading `secrets` or creating privileged pods can open paths to take over other privileges.
+- Editing deployments/daemonsets or `exec`-ing into pods exposes environment variables, volumes, or tokens.
 
-Các hệ quả chính xác tùy Kubernetes version, admission policies, workloads và cấu hình runtime.
+Exact consequences depend on Kubernetes version, admission policies, workloads, and runtime config.
 
-### 13.2. Kiểm kê quyền nguy hiểm
+### 13.2. Inventorying dangerous capabilities
 
-| Capability | Vì sao cần review? |
+| Capability | Why review it? |
 | --- | --- |
-| `get/list/watch secrets` | Có thể đọc credentials gắn với workload |
-| `create pods` hoặc sửa pod specs | Có thể chạy code với service account/volumes |
-| `exec` vào pod production | Có thể truy cập dữ liệu và token runtime |
-| `impersonate` | Có thể thực hiện hành động dưới principal khác |
-| `bind/escalate` RBAC | Có thể mở thêm quyền |
-| `update rolebindings` | Cấp quyền cho actors khác |
-| `create clusterrolebindings` | Mở quyền cluster scope |
-| Quyền sửa admission/audit settings | Thay biện pháp bảo vệ |
+| `get/list/watch secrets` | Can read credentials attached to workloads |
+| `create pods` or edit pod specs | Can run code with another service account/volumes |
+| `exec` into production pods | Can access runtime data and tokens |
+| `impersonate` | Can act under another principal |
+| `bind/escalate` RBAC | Can grant additional privileges |
+| `update rolebindings` | Grants permissions to other actors |
+| `create clusterrolebindings` | Opens cluster-wide privileges |
+| Editing admission/audit settings | Alters protective controls |
 
-Không kết luận tất cả quyền trên đều luôn khai thác được đến superuser; cần đánh giá điều kiện thực thi, các policy chặn và nơi secret được sử dụng. Nhưng chúng đáng được đưa vào **risk-based review**.
+Do not assume every capability above always escalates to cluster-admin; assess execution conditions, blocking policies, and where secrets are used. Still, all warrant **risk-based review**.
 
-### 13.3. Role YAML minh họa quyền hẹp
+### 13.3. Illustrative YAML Role with narrow rights
 
 ```yaml
-# Ví dụ mô tả quyền đọc ConfigMap trong namespace,
-# không phải giải pháp đầy đủ cho workload.
+# Example describing reading a single ConfigMap in a namespace;
+# not a complete workload solution.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -800,54 +800,54 @@ rules:
     verbs: ["get"]
 ```
 
-Role này **chưa cấp quyền cho principal** cho đến khi có RoleBinding phù hợp; `configmaps` vẫn có thể chứa dữ liệu nhạy cảm nếu tổ chức dùng sai. Không đưa secrets vào ConfigMap rồi dùng tên “public” để tự hạ nhãn.
+This Role **grants nothing to any principal** until paired with a `RoleBinding`; `configmaps` can still hold sensitive data if misused. Never put secrets into a ConfigMap and call it “public” to downgrade it.
 
-### 13.4. Kiểm chứng RBAC
+### 13.4. Verifying RBAC
 
-Các lệnh quản trị Kubernetes có thể kiểm tra quyền theo actor:
+Kubernetes admin commands can check actor permissions:
 
 ```text
 kubectl auth can-i get secrets -n learning-prod
 kubectl auth can-i create pods -n learning-prod
 ```
 
-Đây là ví dụ lệnh kiểm tra **quyền của current identity/context**; không chạy trực tiếp trên production ngoài phạm vi được phép. Nó không thay kiểm tra điều kiện admission, credential reachability hoặc quyền gián tiếp. Nếu sử dụng tính năng impersonation để kiểm thử user khác, chỉ làm trong môi trường và với danh tính được ủy quyền.
+These commands check **the current identity/context’s rights**; never run directly against production outside authorized scope. They do not replace checking admission rules, credential reachability, or indirect paths. If using impersonation to test another user, do so only in authorized environments and identities.
 
-### 13.5. Kubeconfig và cluster credentials
+### 13.5. Kubeconfigs and cluster credentials
 
-Một file kubeconfig có thể chứa token/certificate hoặc đường dẫn tới credential, và có thể mở quyền rộng dù UI không thể hiện. Review phải xét:
+A kubeconfig file can hold tokens/certificates or paths to credentials, unlocking broad access unseen in a UI. Reviews must examine:
 
-- Người giữ và nơi lưu.
-- Context/cluster mục tiêu.
-- Credential lifetime/rotation.
-- Khả năng truy cập qua CI runner/bastion.
-- User và service account mapping.
+- Custodians and storage locations.
+- Target contexts/clusters.
+- Credential lifetimes/rotation.
+- Accessibility via CI runners/bastions.
+- User and service account mappings.
 
-Không đưa kubeconfig, token hoặc certificate material vào ticket review hay log có nhiều người xem.
+Never paste kubeconfigs, tokens, or certificate material into review tickets or broadly readable logs.
 
-## 14. CI/CD và infrastructure-as-code là đường đặc quyền
+## 14. CI/CD and infrastructure-as-code as privileged paths
 
-### 14.1. Quyền sửa pipeline có thể ngang quyền production
+### 14.1. Editing pipelines can equal production privileges
 
-Một người không có role production admin nhưng có thể sửa workflow triển khai và kích hoạt runner được cấp quyền production. Khi đó họ có thể thực hiện code thay mặt role đặc biệt.
+Someone without a production admin role who can edit deployment workflows and trigger production-privileged runners can execute code on behalf of privileged roles.
 
-Review cần:
+Review:
 
-- Ai sửa main/release branches và pipeline definitions?
-- Có protected environments và approvals phù hợp không?
-- Secrets có được cấp cho untrusted pull requests hoặc forks không?
-- Runner có quyền truy cập network, cluster, storage nào?
-- Deploy role trust có ràng buộc source repository/branch/workflow không?
-- Artifact/image có integrity và provenance phù hợp?
-- Ai có thể thay Terraform/IaC để mở IAM hoặc bucket?
+- Who can edit main/release branches and pipeline definitions?
+- Are protected environments and proper approvals enforced?
+- Are secrets exposed to untrusted pull requests or forks?
+- Which networks, clusters, and storage can runners reach?
+- Do deploy role trusts bind source repository/branch/workflow?
+- Do artifacts/images have appropriate integrity and provenance?
+- Who can modify Terraform/IaC to open IAM or buckets?
 
-### 14.2. Phân biệt build, deploy và IAM administration
+### 14.2. Separating build, deploy, and IAM administration
 
-Một thiết kế có thể tách:
+A design can separate:
 
 ```text
 BUILD_ROLE
-  -> read source / build artifact (không prod secrets)
+  -> read source / build artifact (no prod secrets)
 
 DEPLOY_ROLE
   -> deploy approved image to specified environment
@@ -859,107 +859,107 @@ IAM_ADMIN_ROLE
   -> change identity/policies under separate review
 ```
 
-Không cấp `IAM_ADMIN_ROLE` thường trực cho mọi deploy job nếu pipeline chỉ cần thay một workload cụ thể. Cần cân nhắc quyền thực tế mà deployment cho phép gián tiếp.
+Do not grant permanent `IAM_ADMIN_ROLE` to every deploy job if a pipeline only updates one workload. Evaluate what permissions deployment grants indirectly.
 
-### 14.3. Token CI lưu trong log và artifacts
+### 14.3. CI tokens saved in logs and artifacts
 
-Nếu token có quyền cao lộ trong output CI hoặc file build, review không chỉ thu quyền cho account người tạo token; cần xác định các bản sao credential, xoay/vô hiệu hóa theo sự cố, kiểm tra hoạt động nghi vấn và ngăn tái phát bằng masking/secret management phù hợp.
+If a high-privilege token leaks in CI output or build artifacts, reviews must not stop at revoking the creator’s account; locate credential copies, rotate/invalidate per incident procedures, inspect suspicious activity, and prevent recurrence with proper masking/secret management.
 
-### 14.4. Hạn theo pipeline và môi trường
+### 14.4. Scoping by pipeline and environment
 
-Một CI token chỉ dùng staging không nên mặc nhiên có quyền production. Một repo thử nghiệm không nên có trust policy chấp nhận wildcard subject để assume production role. Reviewer cần xem cả **identity issuer, audience/subject conditions, branch/environment và resource scope** theo semantics provider.
+A staging CI token must not implicitly hold production access. An experimental repo must not have a trust policy accepting wildcard subjects to assume production roles. Reviewers must check **identity issuers, audience/subject conditions, branches/environments, and resource scopes** per provider semantics.
 
-## 15. Quyền trên backup, snapshots, logs và retention
+## 15. Permissions on backups, snapshots, logs, and retention
 
-### 15.1. Read-only backup có thể là quyền truy cập raw data mạnh
+### 15.1. Read-only backup access can be powerful raw data access
 
-Một snapshot có thể chứa:
+A snapshot can contain:
 
-- Dữ liệu trước khi masking hoặc xóa.
-- Cột nhạy cảm không có trong data product báo cáo.
-- Credentials hoặc cấu hình cũ.
-- Dữ liệu của nhiều tenant trong cùng backup.
+- Data prior to masking or deletion.
+- Sensitive columns omitted from reporting data products.
+- Legacy credentials or configurations.
+- Multiple tenants’ data within a single backup.
 
-Người có quyền restore/tải backup có thể đạt quyền dữ liệu rộng hơn người dùng ứng dụng. Review backup access cần chi tiết **who can list/read/restore/export snapshots, where restore goes, who approves and how restore is verified**.
+Someone allowed to restore/download backups can reach broader data than application users. Backup access reviews must specify **who can list/read/restore/export snapshots, where restores land, who approves, and how restores are verified**.
 
-### 15.2. Xóa và hold cần SoD
+### 15.2. Deletion and holds require SoD
 
-Người sửa `retention_policy` và tạo `legal_hold` có thể kéo dài việc giữ dữ liệu hoặc ngăn xóa. Người có quyền xóa audit có thể làm suy yếu khả năng giải trình. Quyền các hành động này phải được review cùng các kiểm soát:
+Someone modifying `retention_policy` and creating `legal_hold` can prolong retention or block deletion. Someone able to delete audits can undermine accountability. Permissions for these actions must be reviewed alongside controls:
 
 - Owner/purpose/approval.
-- Scope theo dataset/record/field.
-- Thời hạn của exception/hold.
-- Event log bất biến tương xứng.
-- Cơ chế xác minh và kiểm tra restore.
+- Scope by dataset/record/field.
+- Expiration of exceptions/holds.
+- Commensurate immutable event logs.
+- Verification mechanisms and restore checks.
 
-### 15.3. Giới hạn quyền đọc log
+### 15.3. Restricting log read access
 
-Nhiều log chứa IP, user references, search terms, tokens lộ nhầm hoặc metadata cá nhân. Reviewer có quyền đọc log không đồng nghĩa phải được đọc raw security evidence của toàn bộ tổ chức. Có thể tách:
+Many logs carry IPs, user references, search terms, accidentally leaked tokens, or personal metadata. Permission to read logs does not mean reading raw security evidence across the entire company. Separate:
 
-- SRE xem chỉ số vận hành.
-- Security responder xem phần audit cần cho điều tra.
-- Audit reviewer xem metadata và quyết định.
-- Domain owner xem kết quả quality/incident của dataset mình.
+- SREs viewing operational metrics.
+- Security responders viewing audit excerpts needed for investigations.
+- Audit reviewers viewing metadata and decisions.
+- Domain owners viewing quality/incident outcomes for their datasets.
 
-Một người chỉ cần báo cáo `privileged_session_count` không nên phải nhận toàn video recording chứa nội dung nhạy cảm.
+Someone needing only `privileged_session_count` should never receive full video recordings containing sensitive contents.
 
-### 15.4. Retention của bằng chứng review
+### 15.4. Retention of review evidence
 
-Review artifact, session recordings và access logs cũng là dữ liệu có lifecycle. Cần:
+Review artifacts, session recordings, and access logs are also data with lifecycles. Require:
 
-- Policy và owner.
-- Phân loại.
-- Quyền xem/export.
-- Retention/preservation hold nếu áp dụng.
-- Hạn chế ghi raw data không cần.
-- Kế hoạch xóa đúng hạn và kiểm tra backup.
+- Policy and owner.
+- Classification.
+- View/export rights.
+- Retention/preservation holds if applicable.
+- Limits on logging unneeded raw data.
+- Timely deletion schedules and backup checks.
 
-Không giữ toàn bộ session recordings mãi mãi chỉ vì mục đích audit chung không giới hạn.
+Never keep full session recordings forever merely for vague general audit purposes.
 
-## 16. Review theo rủi ro thay vì approve hàng loạt
+## 16. Risk-based reviews instead of rubber-stamping
 
-### 16.1. Các yếu tố rủi ro
+### 16.1. Risk factors
 
-| Yếu tố | Tại sao quan trọng? |
+| Factor | Why it matters |
 | --- | --- |
-| **Capability severity** | Quyền có thể thay policy, export all, delete, impersonate? |
-| **Data sensitivity** | Dữ liệu PUBLIC, CONFIDENTIAL hay RESTRICTED? |
-| **Resource breadth** | Một record, một tenant, toàn production hay multi-account? |
-| **Time/exposure** | Permanent, JIT, expired nhưng token còn hiệu lực? |
-| **Identity assurance** | Human MFA/managed identity hay shared password/key? |
-| **Privilege path** | Direct grant hay trust/CI/secret/escalation? |
-| **Environment** | Sandbox synthetic so với production chứa PII |
-| **Delegation capability** | Actor có thể tự gán hoặc tạo role khác? |
-| **Access usage** | Có activity bình thường, bất thường hay không quan sát được? |
-| **Approvals/evidence** | Có owner, purpose, ticket, review trace? |
-| **SoD/conflicts** | Một actor có thể đề nghị, phê duyệt và thực thi cùng hành động? |
-| **Data destinations** | Có export sang bucket/public link/third party? |
+| **Capability severity** | Can it alter policies, export all, delete, or impersonate? |
+| **Data sensitivity** | Is data PUBLIC, CONFIDENTIAL, or RESTRICTED? |
+| **Resource breadth** | One record, one tenant, all production, or multi-account? |
+| **Time/exposure** | Permanent, JIT, or expired yet active tokens? |
+| **Identity assurance** | Human MFA/managed identity vs. shared password/key? |
+| **Privilege path** | Direct grant vs. trust/CI/secret/escalation? |
+| **Environment** | Synthetic sandbox vs. production containing PII |
+| **Delegation capability** | Can the actor grant or create other roles? |
+| **Access usage** | Normal activity, anomalous, or unobservable? |
+| **Approvals/evidence** | Owner, purpose, ticket, review trace present? |
+| **SoD/conflicts** | Can one actor propose, approve, and execute the same action? |
+| **Data destinations** | Can it export to buckets/public links/third parties? |
 
-Không dùng một công thức số điểm đơn giản để tự approve quyền. Có thể tính risk score phục vụ ưu tiên, nhưng policy/authority vẫn phải kiểm tra từng action quan trọng.
+Never use a simplistic numeric score to auto-approve privileges. Risk scores can prioritize queues, yet policies/authorities must still verify critical actions.
 
-### 16.2. Ma trận review ví dụ
+### 16.2. Example review matrix
 
-| Rủi ro | Ví dụ | Tần suất/cách review định hướng |
+| Risk | Examples | Directional cadence/approach |
 | --- | --- | --- |
-| Rất cao | Khả năng đổi IAM, đọc secret, bypass RLS, restore prod | Review khi thay đổi và các chu kỳ phù hợp mức độ, JIT/SoD |
-| Cao | Export raw learner dataset hoặc truy cập nhiều tenant | Owner + security/data policy review, scope rõ |
-| Trung bình | Read-only diagnostic view đã masking cho support | Review theo role/assignment và purpose |
-| Thấp hơn | Read public course catalog có kiểm soát | Quản trị role/identity theo nhu cầu, integrity của nội dung |
+| Very high | Alter IAM, read secrets, bypass RLS, restore prod | Review on change and risk-matched intervals; JIT/SoD |
+| High | Export raw learner datasets or multi-tenant access | Owner + security/data policy review, explicit scope |
+| Medium | Masked read-only diagnostic views for support | Review by role/assignment and purpose |
+| Lower | Controlled reads of public course catalog | Govern roles/identities per need, content integrity |
 
-Các nhãn rủi ro chỉ để minh họa. Thực tế mức tác động còn tùy khả năng khai thác, kiểm soát bù trừ, phạm vi và bối cảnh tổ chức.
+Risk labels are illustrative. Actual impact depends on exploitability, compensating controls, scope, and organizational context.
 
-### 16.3. Dùng activity như tín hiệu, không dùng như quyết định duy nhất
+### 16.3. Use activity as a signal, not the sole decision
 
-- Không dùng quyền lâu → có thể thu hẹp, nhưng cần hỏi owner vì job theo năm.
-- Dùng quyền thường xuyên → chưa chứng minh quyền đó **hợp lệ hoặc cần thiết**.
-- Không thấy log → có thể telemetry thiếu hoặc đường ngoài inventory.
-- Một lần truy cập nhạy cảm → cần xem purpose/approval, không tự suy đoán ác ý.
+- Long-unused rights → candidates to narrow, yet ask owners about annual jobs.
+- Frequently used rights → does not prove the rights are **valid or necessary**.
+- Missing logs → telemetry may be incomplete or paths outside inventory.
+- Single sensitive access → check purpose/approval; never assume malice automatically.
 
-Trọng tâm là **business justification + effective permission + policy + evidence**, không chỉ số lần sử dụng.
+Focus on **business justification + effective permissions + policy + evidence**, not usage counts alone.
 
-## 17. Bộ dữ liệu review và schema minh họa
+## 17. Review datasets and illustrative schemas
 
-### 17.1. Inventory một entitlement
+### 17.1. Entitlement inventory
 
 ```yaml
 privileged_entitlement:
@@ -996,9 +996,9 @@ privileged_entitlement:
   disposition_policy_ref: privileged-access-lifecycle
 ```
 
-Đây là mẫu dữ liệu để học, không phải cấu hình IAM có thể copy/paste triển khai. `current_effective_scope` cần được **kiểm chứng ở hệ thống nguồn**; danh sách cột trong YAML không tự hạn quyền database.
+This is a learning data model, not a copy-pasteable IAM configuration. `current_effective_scope` must be **verified at the source system**; listing columns in YAML does not itself restrict database permissions.
 
-### 17.2. Mẫu phiếu review
+### 17.2. Sample review ticket
 
 ```yaml
 privileged_access_review:
@@ -1033,9 +1033,9 @@ privileged_access_review:
   state: REMEDIATION_PENDING
 ```
 
-Mẫu này tách **finding/decision** khỏi **đã xử lý**. Không tự đổi `state: COMPLETED` lúc reviewer mới ký duyệt; phải có kết quả kỹ thuật sau thay đổi.
+This template separates **finding/decision** from **remediated**. Never mark `state: COMPLETED` when the reviewer merely signs off; require post-change technical results.
 
-### 17.3. Kết quả audit tối thiểu
+### 17.3. Minimal audit outcome
 
 ```json
 {
@@ -1055,14 +1055,14 @@ Mẫu này tách **finding/decision** khỏi **đã xử lý**. Không tự đ�
 }
 ```
 
-Mọi giá trị là minh họa. Audit cần gắn identities, timestamps và bằng chứng đáng tin; không đưa raw credentials, bảng điểm, session tokens hoặc ảnh chụp hồ sơ vào event.
+All values are illustrative. Audits must attach trusted identities, timestamps, and evidence; never place raw credentials, grade tables, session tokens, or record screenshots into events.
 
-## 18. SQL: đối soát inventory, review overdue và quyền không có owner
+## 18. SQL: reconciling inventory, overdue reviews, and ownerless rights
 
-### 18.1. Một lược đồ quản trị tối giản
+### 18.1. Minimal governance schema
 
 ```sql
--- PostgreSQL minh họa cho repository quản trị; không phải IAM engine.
+-- Illustrative PostgreSQL for a governance repository; not an IAM engine.
 CREATE TABLE privileged_entitlement_inventory (
     entitlement_ref     VARCHAR(120) PRIMARY KEY,
     principal_ref       VARCHAR(120) NOT NULL,
@@ -1092,9 +1092,9 @@ CREATE TABLE privileged_access_reviews (
 );
 ```
 
-Schema cố ý đơn giản: nếu một entitlement có nhiều actions/sources hoặc một principal có nhiều review campaign, hệ thống thật nên chuẩn hóa thành bảng riêng, thêm tenant, constraint, indexes, access control và versioned evidence. **Không tự nhập `effective_scope` từ lời khai client**.
+This schema is intentionally simplified: if an entitlement spans multiple actions/sources or a principal undergoes multiple campaigns, real systems should normalize into separate tables, adding tenants, constraints, indexes, access control, and versioned evidence. **Never populate `effective_scope` from client assertions**.
 
-### 18.2. Phát hiện principal thiếu owner
+### 18.2. Detecting ownerless principals
 
 ```sql
 SELECT
@@ -1107,9 +1107,9 @@ GROUP BY principal_ref, principal_type
 ORDER BY entitlement_count DESC;
 ```
 
-Truy vấn chỉ kiểm tra metadata đã inventory, không chứng minh đó là toàn bộ principal thực tế. Cần đối chiếu nguồn IdP/cloud/DB/CI để phát hiện account không được nhập vào registry.
+This query inspects only inventoried metadata and does not prove those are all real principals. Reconcile against IdP/cloud/DB/CI sources to catch accounts omitted from the registry.
 
-### 18.3. Tìm review đã quyết định revoke nhưng chưa verified
+### 18.3. Finding revoke decisions not yet verified
 
 ```sql
 SELECT
@@ -1133,9 +1133,9 @@ WHERE r.decision IN ('REVOKE', 'REDUCE_SCOPE')
 ORDER BY r.remediation_due_at NULLS FIRST;
 ```
 
-Danh sách này hữu ích cho queue/overdue, nhưng không thay kiểm tra quyền hiệu lực bên cloud/DB. Nếu hệ thống IAM đã được sửa ngoài registry, cần **reconciliation** thay vì ghi completed theo cảm giác.
+Useful for queues/overdue tracking, yet it does not replace checking effective permissions in cloud/DB. If IAM was changed outside the registry, perform **reconciliation** instead of marking completed by assumption.
 
-### 18.4. Tìm grants rủi ro cao chưa có review hiện hành
+### 18.4. Finding high-risk grants lacking current reviews
 
 ```sql
 SELECT
@@ -1162,24 +1162,24 @@ WHERE e.resource_label IN ('CONFIDENTIAL', 'RESTRICTED')
   );
 ```
 
-Tham số `approved_review_window_start` là đầu kỳ review được quản trị cho loại quyền này, không phải “mọi quyền đều phải review 90 ngày”. Lệnh này đánh dấu **candidate cần kiểm tra**, không tự kết luận người giữ quyền vi phạm.
+`:approved_review_window_start` is the governed window start for this privilege class, not “every privilege must be reviewed every 90 days.” This flags **candidates to inspect**, without automatically concluding the holder is in violation.
 
-## 19. Spring Boot: phân quyền đúng lớp và review đặc quyền
+## 19. Spring Boot: layering authorization and privilege reviews
 
-### 19.1. Anti-pattern: chỉ dùng biến `isAdmin`
+### 19.1. Anti-pattern: relying on an `isAdmin` boolean
 
 ```java
-// Không dùng làm authorization duy nhất cho dữ liệu nhạy cảm.
+// Do not use as sole authorization for sensitive data.
 if (currentUser.isAdmin()) {
     return learnerRepository.findAll();
 }
 ```
 
-Đoạn này trộn quyền quản trị với quyền đọc mọi hồ sơ. Một người có quyền cấu hình khóa học không nhất thiết có purpose xem email của toàn bộ học viên. Nó cũng không kiểm tra tenant, đối tượng, action, export hay log.
+This mixes administrative rights with reading all records. Someone allowed to configure courses does not necessarily have a purpose to view every learner’s email. Nor does it check tenants, objects, actions, exports, or logs.
 
-### 19.2. Kiểm tra action và scope ở service
+### 19.2. Checking actions and scope in the service
 
-Giả sử một endpoint cho phép giảng viên xem kết quả của khóa được phân công:
+Suppose an endpoint lets instructors view results for an assigned course:
 
 ```java
 package com.example.learning.grades;
@@ -1209,13 +1209,13 @@ public class GradeQueryService {
 }
 ```
 
-Code là **fragment minh họa**, cần `GradeQueryRepository`, `GradeSummaryView` và bean `courseAccess` do dự án triển khai. Giả định Spring Method Security được bật, role/course assignment được xác minh từ nguồn đáng tin và repository còn thực thi tenant/row scope phù hợp.
+This code is an **illustrative fragment**, requiring project implementations of `GradeQueryRepository`, `GradeSummaryView`, and bean `courseAccess`. It assumes Spring Method Security is enabled, role/course assignments are verified from trusted sources, and the repository also enforces tenant/row scope.
 
-Điểm quan trọng: `@PreAuthorize` không tự giải quyết mọi vấn đề nếu repository trả toàn entity hoặc mapper xuất các field bị cấm. Authorization phải đồng bộ giữa **action, record scope, column projection, output và export**.
+Crucially, `@PreAuthorize` does not solve everything if the repository returns full entities or the mapper emits forbidden fields. Authorization must align across **actions, record scope, column projection, outputs, and exports**.
 
-### 19.3. Phê duyệt nâng quyền không phải API update role thông thường
+### 19.3. Privilege elevation approvals are not routine role-update APIs
 
-Ví dụ một request cấp tạm quyền:
+Sample temporary-grant request:
 
 ```java
 package com.example.learning.security;
@@ -1232,9 +1232,9 @@ public record PrivilegedGrantRequest(
 ) {}
 ```
 
-Các trường là **tham số đề nghị**, không phải dữ kiện đã được duyệt. Server phải lấy thông tin identity, approver, owner, role map và chính sách từ nguồn tin cậy; không để caller gửi `approvedBy="admin"` hoặc `policyPassed=true`.
+Fields are **proposed parameters**, not approved facts. The server must resolve identity, approver, owner, role map, and policy from trusted sources; never let callers pass `approvedBy="admin"` or `policyPassed=true`.
 
-### 19.4. Pseudocode review grant
+### 19.4. Grant review pseudocode
 
 ```text
 function requestPrivilegedGrant(actor, request):
@@ -1273,9 +1273,9 @@ function activateApprovedGrant(decisionRef, trustedContext):
     return ACTIVE_TIME_BOUND_GRANT
 ```
 
-Thực thi thực tế phải xử lý concurrency, principal impersonation, activation eligibility, MFA/identity assurance khi phù hợp, callback từ provider, refresh of effective grants, timeouts và compensating actions. **Không coi pseudocode này là authorization engine hoàn chỉnh**.
+Real implementations must handle concurrency, principal impersonation, activation eligibility, MFA/identity assurance when appropriate, provider callbacks, effective grant refreshes, timeouts, and compensating actions. **Never treat this pseudocode as a complete authorization engine**.
 
-### 19.5. Java evaluator dùng metadata và Clock
+### 19.5. Java evaluator using metadata and `Clock`
 
 ```java
 package com.example.learning.security;
@@ -1311,23 +1311,23 @@ public final class PrivilegedGrantEligibility {
 }
 ```
 
-`ApprovedGrant`, `TrustedAuthorizationPolicies` và `EntitlementEvidenceGateway` là **application interfaces/types cần triển khai**. Phương thức này là kiểm tra điều kiện trước activation, không tự cấp quyền hoặc loại bỏ race condition giữa check và grant. Quyết định phải được xác minh/đồng bộ tại ranh giới thực thi thật.
+`ApprovedGrant`, `TrustedAuthorizationPolicies`, and `EntitlementEvidenceGateway` are **application interfaces/types to implement**. This method checks pre-activation eligibility; it does not grant permissions itself or remove race conditions between checking and granting. Decisions must be verified/synchronized at real enforcement boundaries.
 
-### 19.6. Không cấp quyền quá rộng khi xử lý incident
+### 19.6. Do not grant overly broad access during incident handling
 
-Một incident ticket không tự cấp quyền đọc **mọi thông tin người học**. Có thể yêu cầu operator truy cập:
+An incident ticket does not automatically grant access to **all learner data**. Operators can be required to access:
 
-- Logs/anonymized metrics trước.
-- Debug view đã masking.
-- Chỉ record/dataset chịu ảnh hưởng.
-- JIT privileged session theo thời hạn.
-- Raw data khi thật sự cần và có authority phù hợp.
+- Logs/anonymized metrics first.
+- Masked debug views.
+- Only affected records/datasets.
+- Time-bound JIT privileged sessions.
+- Raw data only when genuinely necessary and properly authorized.
 
-Ưu tiên **phép xử lý được ủy quyền** hoặc data product tối thiểu thay truy cập raw DB trực tiếp.
+Prefer **delegated authorized operations** or minimal data products over direct raw DB access.
 
-## 20. Review approval: giải quyết vòng đời từ request tới quyền hiệu lực
+## 20. Review approvals: lifecycle from request to effective permissions
 
-### 20.1. State machine đề xuất
+### 20.1. Proposed state machine
 
 ```mermaid
 flowchart TD
@@ -1349,110 +1349,110 @@ flowchart TD
     V -->|"Fail"| Q --> E
 ```
 
-Không mọi grant cần state `ACTIVE` dài hạn; JIT có thể activation rất ngắn. Trạng thái phải phản ánh provider thực tế: `PENDING_PROPAGATION` nếu quyền chưa có hiệu lực, `PARTIAL_REVOKE` nếu còn token/đường access.
+Not every grant needs a long-lived `ACTIVE` state; JIT activations can be very short. States must reflect real provider state: `PENDING_PROPAGATION` while rights are not yet effective, `PARTIAL_REVOKE` if tokens/paths remain.
 
-### 20.2. Phê duyệt có điều kiện
+### 20.2. Conditional approvals
 
-Ví dụ:
+Examples:
 
-| Quyết định | Điều kiện |
+| Decision | Conditions |
 | --- | --- |
-| Approve scoped read | Chỉ table/view cột được phép, tenant và purpose cụ thể |
-| Approve JIT backup restore | Chỉ snapshot/đích restore, thời hạn và reviewer |
-| Reduce role | Thay permanent admin bằng quyền deploy đúng service |
-| Deny public export | Purpose chỉ cần báo cáo aggregate |
-| Investigate | Chưa biết owner, nested groups hoặc trust path |
-| Revoke orphan account | Đã xác minh không còn dependency hợp lệ |
-| Break-glass retention | Đặc quyền khẩn cấp cần kiểm tra readiness/incident review |
+| Approve scoped read | Specific table/view columns, tenant, and purpose only |
+| Approve JIT backup restore | Exact snapshot/restore target, duration, and reviewer |
+| Reduce role | Replace permanent admin with single-service deploy rights |
+| Deny public export | Purpose only requires aggregated reports |
+| Investigate | Unknown owner, nested groups, or trust paths |
+| Revoke orphan account | Verified no valid dependencies remain |
+| Break-glass retention | Emergency privilege needs readiness checks/incident review |
 
-Không nên ghi `APPROVED_FOREVER` cho quyền rủi ro cao mà không có trigger review; trường hợp được cấp persistent scope vẫn phải có owner và điều kiện đánh giá lại.
+High-risk privileges should not be marked `APPROVED_FOREVER` without review triggers; persistent scoped grants still need owners and re-evaluation conditions.
 
-### 20.3. Không tự chấp thuận bằng “reviewer = requester”
+### 20.3. No self-approval where “reviewer = requester”
 
-Một request có thể được tạo bởi chính operator; cần policy SoD kiểm tra reviewer, người yêu cầu và owner/beneficiary. Trường hợp một người đội nhỏ giữ hai vai trò nên yêu cầu control bù trừ rõ, không lặng lẽ coi việc tự duyệt là đáp ứng kiểm soát.
+Requests may be submitted by operators themselves; SoD policies must check reviewers, requesters, and owners/beneficiaries. Where small teams share roles, require explicit compensating controls rather than quietly treating self-approval as sufficient.
 
-### 20.4. Job bất đồng bộ và race condition
+### 20.4. Asynchronous jobs and race conditions
 
-Tại thời điểm approval, principal còn làm việc; trước activation, HR/IdP đã vô hiệu hóa account. Nếu job cấp role dựa trên approval cũ, có thể tạo orphan grant.
+At approval time, the principal was employed; before activation, HR/IdP disabled the account. If a provisioning job acts on the stale approval, it can create an orphan grant.
 
-Tương tự, nhãn dataset có thể đổi từ `INTERNAL` sang `RESTRICTED` trước khi cấp. Do đó:
+Similarly, a dataset label may change from `INTERNAL` to `RESTRICTED` before provisioning. Therefore:
 
-- Bind approval với principal/resource/version/scope.
-- Revalidate entitlement và account status ngay trước khi grant.
-- Có TTL và action revoke khi JML/policy thay đổi.
-- Phát hiện grant đã được cấp ngoài workflow.
-- Không để job lỗi tự fallback sang role rộng hơn.
+- Bind approvals to principal/resource/version/scope.
+- Revalidate entitlements and account status right before granting.
+- Enforce TTLs and trigger revocations when JML/policies change.
+- Detect out-of-band grants created outside workflows.
+- Never let failed jobs fall back to broader roles.
 
-### 20.5. Gia hạn role
+### 20.5. Role renewals
 
-Gia hạn cần **purpose còn hiệu lực, scope tối thiểu và kiểm tra chính sách hiện tại**. Không chỉ kéo `expires_at` thêm một chu kỳ từ dữ liệu cũ; cần review role trust, owner và thay đổi dữ liệu/đường access kể từ lần cấp trước.
+Renewals require **an active purpose, minimal scope, and checks against current policy**. Never merely bump `expires_at` by another cycle from stale data; review role trusts, owners, and changes to data/access paths since the last grant.
 
-## 21. Revoke và verification: kiểm tra mọi đường còn hiệu lực
+## 21. Revocation and verification: checking every active path
 
-### 21.1. Chỉ xóa direct grant có thể chưa đủ
+### 21.1. Removing direct grants may be insufficient
 
-Ví dụ một nhân viên bị rút khỏi nhóm `support-admin` nhưng:
+Suppose an employee is removed from `support-admin` yet:
 
-- Vẫn thuộc nhóm lồng nhau `platform-maintainers`.
-- Có cloud role được cấp trực tiếp.
-- Token/CLI session đã phát hành vẫn đang dùng trong hạn.
-- Có API key riêng không gắn với account IdP.
-- CI runner hoặc service account chung vẫn do người đó kiểm soát.
-- Có bản export đã tải.
+- Still belongs to nested group `platform-maintainers`.
+- Holds a direct cloud role.
+- Still uses issued tokens/CLI sessions within lifetime.
+- Holds an independent API key unlinked from IdP accounts.
+- Still controls a shared CI runner or service account.
+- Already downloaded exports.
 
-Review chỉ `Remove group membership` thì **chưa chứng minh quyền đọc dữ liệu đã bị loại bỏ**.
+Reviewing only `Remove group membership` **does not prove data read permissions are gone**.
 
-### 21.2. Verification checklist theo lớp
+### 21.2. Layer-by-layer verification checklist
 
-| Lớp | Test hoặc kiểm tra |
+| Layer | Test or check |
 | --- | --- |
-| IdP | User/group/guest/trust relationships đã cập nhật |
-| Cloud IAM | Effective permission deny theo role/policy hiện hành |
-| Database | Grant, role membership, ownership, RLS/bypass/backup path |
-| Kubernetes | Role/ClusterRoleBinding, service account, credential usage |
-| CI/CD | Branch/workflow/runner/token không còn quyền deploy/secret thừa |
-| Secrets | Token/key cũ được disable/revoke/rotate khi cần |
-| Sessions | Active sessions/cached grants được xử lý theo provider |
-| Application | Admin route, export, bulk read và impersonate bị từ chối |
-| Data copies | Snapshot/export/public link đã tạo không bị bỏ quên |
-| Logs/audit | Decision và evidence có scope, không raw token/PII |
+| IdP | Users/groups/guests/trust relationships updated |
+| Cloud IAM | Effective permission denies under active roles/policies |
+| Database | Grants, role memberships, ownership, RLS/bypass/backup paths |
+| Kubernetes | Roles/ClusterRoleBindings, service accounts, credential usage |
+| CI/CD | Branches/workflows/runners/tokens lost excess deploy/secret rights |
+| Secrets | Old tokens/keys disabled/revoked/rotated as needed |
+| Sessions | Active sessions/cached grants handled per provider |
+| Application | Admin routes, exports, bulk reads, and impersonation denied |
+| Data copies | Previously created snapshots/exports/public links not forgotten |
+| Logs/audits | Decisions and evidence scoped; no raw tokens/PII |
 
-### 21.3. Thử cả positive và negative
+### 21.3. Test both positive and negative paths
 
-**Negative:** principal bị thu hồi không đọc `verification_documents`, không tạo export, không assume production role, không sửa IAM policy.
+**Negative:** revoked principals cannot read `verification_documents`, cannot export, cannot assume production roles, and cannot edit IAM policies.
 
-**Positive:** service vẫn thực hiện công việc hợp lệ — ví dụ báo cáo thống kê vẫn tạo được `completed_count` trong scope đã duyệt; giảng viên vẫn chấm lớp được phân công. Nếu chỉ có negative tests mà job hợp lệ bị hỏng, remediation chưa hoàn chỉnh.
+**Positive:** legitimate services still complete valid work—e.g., reporting jobs still generate `completed_count` within approved scope; instructors still grade assigned classes. If negative tests pass while breaking valid jobs, remediation is incomplete.
 
-### 21.4. Chú ý propagation và consistency
+### 21.4. Watch propagation and consistency
 
-Quyền mới có thể cần thời gian lan truyền giữa IdP, IAM, database, cache hoặc token sessions. Review phải ghi:
+New permissions take time to propagate across IdP, IAM, databases, caches, or token sessions. Reviews must record:
 
-- Lúc gửi lệnh revoke.
-- Lúc hệ thống xác nhận state.
-- Lúc kiểm thử deny thực tế.
-- Những loại session/token không thể rút tức thời theo platform.
-- Hạn xử lý rủi ro còn lại và biện pháp bù trừ.
+- When the revoke command was sent.
+- When the system confirmed state.
+- When denial was actually tested.
+- Which sessions/tokens cannot be revoked instantly on the platform.
+- Residual risk deadlines and compensating controls.
 
-Không hứa quyền biến mất ngay ở mọi hệ thống chỉ vì API revoke trả success.
+Never promise instant universal disappearance merely because a revoke API returned success.
 
-### 21.5. Không tước dữ liệu đã tải khỏi người nhận bằng IAM
+### 21.5. IAM cannot pull back already-downloaded data from recipients
 
-Một actor có thể đã tạo bản CSV trước khi bị thu quyền. IAM revoke bảo vệ **truy cập tiếp theo** nhưng không tự xóa bản đã tải, copy ở đối tác hoặc preview/search index. Nếu review phát hiện export ngoài purpose, phải mở **data incident/retention workflow** riêng theo phạm vi kiểm soát.
+An actor may have generated a CSV before revocation. IAM revocations protect **future access**, not automatically erasing downloaded files, partner copies, or preview/search indexes. When reviews uncover out-of-purpose exports, open a dedicated **data incident/retention workflow** within controlled scope.
 
-## 22. Incident response với đặc quyền bị lạm dụng hoặc cấu hình sai
+## 22. Incident response for abused or misconfigured privileges
 
-### 22.1. Dấu hiệu cần ưu tiên
+### 22.1. Priority signals
 
-- Một principal có thể đọc dữ liệu nhạy cảm nhưng không có business owner.
-- Service account xuất dữ liệu tới destination chưa được duyệt.
-- Role hoặc policy được thay ngoài change workflow.
-- Break-glass activation không gắn incident hoặc không có audit.
-- Token CI có quyền production xuất hiện trong public logs/repository.
-- Một account vừa chuyển đội vẫn có quyền sửa IAM hoặc điểm.
-- Grant mới cho phép bypass retention, xóa audit hoặc restore dữ liệu đã xóa.
-- Có dấu hiệu privilege escalation qua trust, pipeline hoặc credential.
+- A principal can read sensitive data with no business owner.
+- A service account exports data to an unapproved destination.
+- Roles or policies were altered outside change workflows.
+- Break-glass activation lacks an incident or audit.
+- Production-privileged CI tokens appear in public logs/repos.
+- An account that transferred teams retains IAM or grade-editing rights.
+- A new grant allows bypassing retention, deleting audits, or restoring deleted data.
+- Signs of privilege escalation via trusts, pipelines, or credentials.
 
-### 22.2. Quy trình response
+### 22.2. Response workflow
 
 ```mermaid
 flowchart TD
@@ -1468,77 +1468,77 @@ flowchart TD
     DETECT --> LIMIT --> EVID --> MAP --> IMPACT --> FIX --> COPY --> TEST --> CLOSE
 ```
 
-Containment và evidence preservation có thể chạy song song. Khi đang có đường rò nghiêm trọng, không trì hoãn việc chặn phát tán chỉ để hoàn tất phiếu review định kỳ. Ngược lại, không xóa dữ liệu có preservation obligation mà không xét thẩm quyền.
+Containment and evidence preservation can run in parallel. When an active severe leak exists, do not delay halting exposure waiting to finish a periodic review ticket. Conversely, never delete data under preservation obligations without checking authority.
 
-### 22.3. Khả năng truy cập khác truy cập đã xảy ra
+### 22.3. Access capability differs from observed access
 
-- **Capability:** principal có thể đọc dataset theo đường nào đó.
-- **Observed use:** có log/traces của hành động được ghi nhận.
-- **Confirmed data transfer:** có chứng cứ nội dung đã được chuyển/tải.
-- **Unknown scope:** log thiếu hoặc bản sao ngoài kiểm soát.
+- **Capability:** the principal could read the dataset via some path.
+- **Observed use:** logs/traces recorded the action.
+- **Confirmed data transfer:** evidence exists that contents were transferred/downloaded.
+- **Unknown scope:** logs are missing or copies sit outside control.
 
-Không suy luận “có quyền” đồng nghĩa “đã tải toàn bộ database”; cũng không suy luận “không thấy log” đồng nghĩa “chưa từng đọc”. Báo cáo phải nêu mức xác minh và lỗ hổng quan sát.
+Never infer “had permission” equals “downloaded the entire database”; nor infer “no logs found” equals “never read.” Reports must state verification levels and observability gaps.
 
-### 22.4. Không tự chia sẻ raw data để điều tra
+### 22.4. Do not share raw data to investigate
 
-Incident responder có thể dùng:
+Incident responders can use:
 
 - Identity refs, role paths, access event timestamps.
 - Query templates, object refs, resource scopes.
-- Aggregated counts, destination names và audit evidence.
-- Truy cập record cụ thể chỉ khi cần và được ủy quyền.
+- Aggregated counts, destination names, and audit evidence.
+- Specific record reads only when necessary and authorized.
 
-Không gửi nguyên bảng học viên, token hoặc session recording chứa PII qua kênh chat/ticket rộng để làm bằng chứng.
+Never paste full learner tables, tokens, or PII-bearing session recordings into broad chat channels or tickets as evidence.
 
 ### 22.5. Post-incident review
 
-Một sự cố quyền phải dẫn tới:
+A privilege incident must result in:
 
-1. Cập nhật inventory/owner/privileged capability graph.
-2. Sửa IAM/resource/trust/data policies.
-3. Thay credential, nâng assurance hoặc tách duty khi phù hợp.
-4. Bổ sung regression tests và drift detection.
-5. Đánh giá bản sao/raw data đã phát tán.
-6. Cập nhật risk-based review cadence/trigger.
-7. Xác minh remediation không phá nghiệp vụ hợp lệ.
+1. Updating inventories/owners/privileged capability graphs.
+2. Fixing IAM/resource/trust/data policies.
+3. Rotating credentials, raising assurance, or separating duties where appropriate.
+4. Adding regression tests and drift detection.
+5. Assessing exposed copies/raw data.
+6. Updating risk-based review cadences/triggers.
+7. Verifying remediation did not break legitimate operations.
 
-Không kết thúc chỉ bằng hành động “reset password” khi nguyên nhân là role/resource policy quá rộng.
+Never close an incident with only a “password reset” when the root cause is overly broad role/resource policies.
 
-## 23. Sự liên hệ với privacy, sharing và retention
+## 23. Relationship to privacy, sharing, and retention
 
-### 23.1. Quyền đặc biệt có thể tạo dữ liệu thừa
+### 23.1. Special privileges can generate excess copies
 
-Một quyền `EXPORT_ALL` trên hệ thống học tập có thể làm phát sinh:
+An `EXPORT_ALL` right on a learning platform can generate:
 
-- CSV chứa email, phone, điểm, hồ sơ xác minh.
-- File tạm trong object storage/desktop.
-- Preview và search index của bản xuất.
-- Logs/telemetry của hành động tải.
-- Backup của data lake chứa bản export.
+- CSVs containing emails, phones, grades, and verification files.
+- Temporary files in object storage/desktops.
+- Previews and search indexes of exported files.
+- Logs/telemetry of download actions.
+- Data lake backups holding exports.
 
-Vì vậy, review nên ưu tiên **giới hạn cả khả năng export lẫn nơi nhận**, không chỉ dựa vào UI masking hoặc nhãn bảo mật.
+Therefore, reviews should prioritize **restricting both export capabilities and destinations**, rather than relying solely on UI masking or security labels.
 
-### 23.2. Phân tách quyền hỗ trợ
+### 23.2. Separating support privileges
 
-Nhân viên hỗ trợ có thể cần:
+Support staff may need to:
 
-- Xem ticket được phân công.
-- Xem trạng thái nộp bài, mã lỗi an toàn.
-- Yêu cầu một luồng điều tra khi case cần raw evidence.
+- View assigned tickets.
+- View submission status and safe error codes.
+- Request an investigation flow when a case requires raw evidence.
 
-Không nhất thiết cần:
+They do not necessarily need to:
 
-- Xem chứng từ của mọi học viên.
-- Đọc password hash, reset token hoặc secrets.
-- Sửa điểm không có phê duyệt.
-- Tải tất cả dữ liệu theo tenant.
-- Bỏ retention hold hoặc audit log.
+- View every learner’s verification documents.
+- Read password hashes, reset tokens, or secrets.
+- Edit grades without approval.
+- Download all tenant data.
+- Remove retention holds or audit logs.
 
-Sự phân tách này vừa bảo vệ dữ liệu vừa hỗ trợ trách nhiệm giải trình.
+This separation both protects data and supports accountability.
 
-### 23.3. Quyền sửa label cũng là đặc quyền
+### 23.3. Permission to edit labels is also a privilege
 
-Nếu một actor có thể đổi nhãn `RESTRICTED` thành `PUBLIC` rồi xuất bản file, việc kiểm tra danh sách ai có `READ_RESTRICTED` là **chưa đầy đủ**. Cần review quyền:
+If an actor can change a label from `RESTRICTED` to `PUBLIC` and publish the file, auditing only who holds `READ_RESTRICTED` is **incomplete**. Review permissions for:
 
 - `CHANGE_CLASSIFICATION`.
 - `APPROVE_PUBLICATION`.
@@ -1548,57 +1548,57 @@ Nếu một actor có thể đổi nhãn `RESTRICTED` thành `PUBLIC` rồi xu�
 - `MODIFY_RETENTION_POLICY`.
 - `BYPASS_APPROVAL`.
 
-Những quyền điều khiển **chính sách bảo vệ dữ liệu** có thể có tác động tương đương đọc raw data.
+Permissions controlling **data protection policies** can have impact equivalent to reading raw data.
 
-### 23.4. Ai có quyền xem dữ liệu sau khi hết purpose?
+### 23.4. Who may view data after purpose ends?
 
-Role phục vụ incident có thể được phép truy cập một bản audit đang preservation hold, nhưng không vì vậy được đọc toàn bộ dữ liệu người học đã hết purpose. Review phải kiểm tra **phạm vi của hold/căn cứ, quyền riêng trên evidence, lịch review và retention**, tránh mở quyền admin rộng do “cần điều tra”.
+An incident-response role may access an audit record under preservation hold without thereby gaining permission to read all learner data whose purpose expired. Reviews must inspect **hold/basis scope, separate evidence permissions, review schedules, and retention**, avoiding broad admin grants under “need to investigate.”
 
-### 23.5. Least privilege không nhất thiết làm giảm mọi copies đã tạo
+### 23.5. Least privilege does not eliminate previously created copies
 
-Giảm quyền hôm nay ngăn việc tạo bản mới, nhưng cần review lifecycle của các bản sao trước đó nếu chứa dữ liệu vượt purpose. **Access review và data inventory/retention review là hai công việc phối hợp**, không thể thay nhau.
+Reducing permissions today prevents creating new copies, yet lifecycles of earlier copies must be reviewed if they hold data beyond purpose. **Access reviews and data inventory/retention reviews are coordinated activities** that cannot substitute for each other.
 
-## 24. Case study: từ một tài khoản báo cáo tới quyền toàn production
+## 24. Case study: from a reporting account to production-wide access
 
-### 24.1. Bối cảnh kỹ thuật
+### 24.1. Technical context
 
-Nền tảng học tập có:
+A learning platform has:
 
-- `learning-api`: Spring Boot service xử lý đăng ký và tài khoản.
-- `assessment-service`: chấm và lưu điểm.
-- `verification-service`: tài liệu xác minh hạn chế.
-- `reporting-job`: tổng hợp tiến độ/hoàn thành theo khóa.
-- PostgreSQL database chứa các bảng nghiệp vụ.
-- Cloud object storage cho attachments/exports/backups.
-- Kubernetes cluster và CI/CD pipelines.
-- Secret manager, IdP và monitoring platform.
+- `learning-api`: Spring Boot service handling registrations and accounts.
+- `assessment-service`: grades and stores scores.
+- `verification-service`: restricted verification documents.
+- `reporting-job`: aggregates progress/completions by course.
+- PostgreSQL database storing business tables.
+- Cloud object storage for attachments/exports/backups.
+- Kubernetes cluster and CI/CD pipelines.
+- Secret manager, IdP, and monitoring platform.
 
 Data classification:
 
-| Dataset | Label minh họa | Nhu cầu truy cập |
+| Dataset | Illustrative label | Access need |
 | --- | --- | --- |
-| `public_course_catalog` | PUBLIC | Công khai nội dung đã duyệt |
-| `learner_profiles` | CONFIDENTIAL | Chỉ service/use case cần |
-| `assessment_results` | CONFIDENTIAL | Điểm theo lớp và thống kê được phép |
-| `verification_documents` | RESTRICTED | Đường xử lý chuyên trách |
-| `authentication_tokens` | RESTRICTED | Không vào reporting hoặc support analytics |
-| `operational_logs` | INTERNAL/CONFIDENTIAL theo nội dung | Vận hành và điều tra có scope |
-| `backup_snapshots` | Theo nội dung nguồn | Restore có quy trình |
+| `public_course_catalog` | PUBLIC | Publicly serve approved content |
+| `learner_profiles` | CONFIDENTIAL | Only services/use cases requiring it |
+| `assessment_results` | CONFIDENTIAL | Per-class grades and permitted stats |
+| `verification_documents` | RESTRICTED | Dedicated processing path |
+| `authentication_tokens` | RESTRICTED | Never into reporting or support analytics |
+| `operational_logs` | INTERNAL/CONFIDENTIAL by content | Scoped operations and investigations |
+| `backup_snapshots` | Inherits source content | Procedural restores |
 
-### 24.2. Nhóm phát hiện quyền thực tế
+### 24.2. Actual privilege findings
 
-Review phát hiện:
+The review finds:
 
-1. `svc-reporting` có quyền database `SELECT` trên toàn `learner_profiles` và `assessment_results`, dù code chỉ dùng cột đếm.
-2. Credential cũ của `svc-reporting` tồn tại trong CI variable và một secret Kubernetes.
-3. Role production deployment cho phép sửa secret của workload khác.
-4. Team `learning-support` có quyền tải backup thông qua group lồng nhau.
-5. User đã chuyển khỏi platform team vẫn có eligible admin role.
-6. `break-glass-admin` không có evidence lần kiểm tra gần đây; không rõ session/token cũ còn hay không.
+1. `svc-reporting` holds database `SELECT` across all of `learner_profiles` and `assessment_results`, even though code only reads count columns.
+2. An old credential for `svc-reporting` exists in a CI variable and a Kubernetes secret.
+3. The production deployment role allows editing secrets of other workloads.
+4. The `learning-support` team can download backups via a nested group.
+5. A user who transferred out of the platform team still holds an eligible admin role.
+6. `break-glass-admin` lacks recent check evidence; unclear whether old sessions/tokens remain.
 
-### 24.3. Quyền cần cho job
+### 24.3. Permissions actually needed by the job
 
-Purpose được phê duyệt: “Tính số học viên hoàn thành theo khóa và kỳ trong tenant được phép”.
+Approved purpose: “Count completed learners by course and term within permitted tenants.”
 
 Contract:
 
@@ -1631,20 +1631,20 @@ reporting_access_contract:
   retention_ref: reporting-intermediate-lifecycle
 ```
 
-Đây là **hợp đồng thiết kế**, không phải policy IAM tự chạy. Bảng source thực tế có thể dùng cấu trúc khác; phải tạo role/view/query và kiểm tra row/tenant scope thật để enforcement.
+This is a **design contract**, not a self-enforcing IAM policy. Actual source tables may differ in structure; create real roles/views/queries and verify row/tenant scoping for enforcement.
 
-### 24.4. Remediation theo từng đường
+### 24.4. Path-by-path remediation
 
-| Finding | Quyết định | Cách xác minh |
+| Finding | Decision | Verification method |
 | --- | --- | --- |
-| `svc-reporting` đọc profile rộng | `REDUCE_TO_SCOPED_QUERY/VIEW` | Raw profile query bị deny, report aggregate vẫn chạy |
-| Long-lived CI credential | `ROTATE_OR_REMOVE` theo migration plan | Key cũ không còn dùng; CI không log secret |
-| Deploy role sửa secrets rộng | `RESTRICT_DEPLOY_AND_SECRET_SCOPE` | Job không đọc secret khác, deploy hợp lệ vẫn pass |
-| Support được tải backup | `REVOKE_INDIRECT_GRANT` | Kiểm tra nested group, trust và test đường backup |
-| Former platform user còn eligible admin | `REVIEW_AND_REVOKE` | PIM eligibility/activation và các principal khác |
-| Break-glass không evidence | `CONTROLLED_READINESS_REVIEW` | Test theo phương án khẩn cấp, audit và owner |
+| `svc-reporting` broad profile reads | `REDUCE_TO_SCOPED_QUERY/VIEW` | Raw profile query denied; aggregate report still runs |
+| Long-lived CI credential | `ROTATE_OR_REMOVE` per migration plan | Old key inactive; CI logs no secrets |
+| Deploy role edits broad secrets | `RESTRICT_DEPLOY_AND_SECRET_SCOPE` | Job cannot read other secrets; valid deploys pass |
+| Support can download backups | `REVOKE_INDIRECT_GRANT` | Check nested groups, trusts, and test backup paths |
+| Former platform user holds eligible admin | `REVIEW_AND_REVOKE` | PIM eligibility/activation and other principals |
+| Break-glass lacks evidence | `CONTROLLED_READINESS_REVIEW` | Test per emergency plan, audit, and owner |
 
-### 24.5. Ví dụ SQL aggregate tối thiểu
+### 24.5. Minimal aggregate SQL example
 
 ```sql
 SELECT r.course_id,
@@ -1658,27 +1658,27 @@ WHERE r.tenant_id = :verified_tenant_id
 GROUP BY r.course_id;
 ```
 
-Khi có nhiều attempts/kết quả hiệu lực, cần định nghĩa rõ “một học viên đã hoàn thành” để không đếm sai. Query minh họa không tự làm DB quyền hẹp; principal phải được cấp quyền phù hợp, có thể thông qua read-only view/service aggregation hoặc cơ chế riêng.
+When multiple attempts/valid results exist, clearly define “one completed learner” to avoid miscounting. The illustrative query does not itself restrict DB privileges; the principal must receive matching grants, such as via read-only views/service aggregations or dedicated mechanisms.
 
-### 24.6. Tách người chấm và người cấp quyền
+### 24.6. Separating graders from permission granters
 
-Một giảng viên có thể cập nhật điểm ở lớp được phân công. Một platform admin không nên tự sửa `score` khi xử lý quyền mà không có workflow nghiệp vụ. Một người có quyền `GRANT_TEACHER_ROLE` không nên tự cấp quyền chấm điểm cho chính mình mà không qua policy.
+An instructor can update scores in an assigned class. A platform admin should not arbitrarily edit `score` during permission work without a business workflow. Someone holding `GRANT_TEACHER_ROLE` should not grant grading rights to themselves outside policy.
 
-Đây là vấn đề **separation of duties**, không chỉ kiểm tra role hay dữ liệu.
+This is a **separation of duties** issue, not just role or data checks.
 
-### 24.7. Kiểm tra output và artifact sau remediation
+### 24.7. Post-remediation output and artifact checks
 
-Đội thực hiện:
+The remediation team:
 
-1. Kiểm tra source query và output fields.
-2. Xác minh không có email/phone/secret trong job logs.
-3. Kiểm tra cache/checkpoint/tables của ETL.
-4. Rà soát bucket đích và quyền export/partner.
-5. Kiểm tra báo cáo vẫn đúng với synthetic data.
-6. Xác minh tokens cũ không còn tác dụng theo semantics.
-7. Review backups/exports đã được tạo trước khi giảm quyền, nếu nằm trong phạm vi có rủi ro.
+1. Checks source queries and output fields.
+2. Verifies no emails/phones/secrets appear in job logs.
+3. Inspects ETL caches/checkpoints/tables.
+4. Audits target buckets and export/partner permissions.
+5. Verifies reports remain accurate using synthetic data.
+6. Confirms old tokens fail per platform semantics.
+7. Reviews backups/exports generated before privilege reduction if within risk scope.
 
-### 24.8. Báo cáo đóng
+### 24.8. Closure report
 
 ```json
 {
@@ -1701,61 +1701,61 @@ Một giảng viên có thể cập nhật điểm ở lớp được phân côn
 }
 ```
 
-Các giá trị giả lập. `VERIFIED_FOR_SCOPED_ITEMS` không chứng minh toàn hệ thống hết mọi quyền thừa; các finding/đường access khác phải có owner và trạng thái riêng.
+Values are simulated. `VERIFIED_FOR_SCOPED_ITEMS` does not prove the entire system is free of excess privileges; other findings/access paths require their own owners and statuses.
 
-## 25. Kiểm thử privileged access review
+## 25. Testing privileged access reviews
 
-### 25.1. Ma trận kiểm thử chấp nhận
+### 25.1. Acceptance test matrix
 
-| Test | Bối cảnh | Kết quả kỳ vọng |
+| Test | Context | Expected result |
 | --- | --- | --- |
-| Human principal đang cần role | Ticket/purpose còn hiệu lực | Scoped permission hoạt động |
-| Người đã chuyển đội | Quyền cũ không còn purpose | Role cũ bị thu hồi và xác minh |
-| Người đã rời tổ chức | Identity và role còn trong cloud | Deprovision, revoke credentials/session khi cần |
-| Nested group grants | User không direct admin nhưng qua group | Review phát hiện đường hiệu lực |
-| Direct grant ngoài IdP | Role gán trực tiếp cloud/database | Không bị bỏ sót khi chỉ xem nhóm IdP |
-| Cross-account trust | Principal ngoài tổ chức assume role | Được review theo scope, owner và trust |
-| Resource policy public | Bucket cho anonymous access | Phát hiện và điều tra, không coi role IAM sạch là đủ |
-| Role có quyền `GRANT` | Có thể cấp role cho chính mình | SoD hoặc control ngăn escalation |
-| Role `READ_ONLY` với full DB | Có thể xuất mọi hồ sơ | Đánh giá risk, giảm scope field/record |
-| Service account không owner | Bot đã dừng | `OWNER_REVIEW_REQUIRED`, xử lý theo phụ thuộc |
-| Long-lived token dormant | Không ghi nhận sử dụng gần đây | Verify dependency và risk trước revoke |
-| Token còn hiệu lực sau role change | Old session đã phát hành | Test deny/expiry theo provider |
-| JIT chưa đến hạn | Authorized activation active | Chỉ đúng action/resource trong thời hạn |
-| JIT hết hạn | `now >= expiresAt` | Không mở activation mới, xử lý active sessions |
-| PIM eligible self-activate sai | Approval/condition bị cấu hình thiếu | Không bypass approval |
-| Break-glass ngoài incident | Emergency account được gọi | Audit/alert và review không hợp lệ |
-| Break-glass dùng đúng quy trình | Sự cố giả lập, có phép | Vẫn khả dụng, audit và rotation/reseal |
-| Tenant scope | Teacher A gọi lớp B | Deny data/action ngoài scope |
-| Field-level access | Support view có email/secret | Không trả field không thuộc contract |
-| GraphQL nested field | Caller thử lấy trường nhạy cảm | Deny/omit theo policy |
-| Raw export | Analytics chỉ cần summary | Deny export hồ sơ, aggregate vẫn chạy |
-| CI runner trust | Pipeline trên nhánh không được phép | Không assume production deploy role |
-| Pipeline secret access | Build role không cần secret prod | Deny, không log raw value |
-| K8s namespace | Operator chỉ phụ trách namespace | Không list secrets cluster-wide |
-| K8s impersonation | Principal không được phép impersonate | Deny |
-| DB owner/RLS bypass | Catalog grants ít nhưng role có bypass | Review phát hiện đường quyền thực |
-| Backup restore | User không có ticket/approval | Deny snapshot restore/export |
-| Retention override | Service không có authority | Không đổi `hold`/`expires_at` |
-| Approver tự duyệt | Requester trùng approver | Chặn hoặc kiểm soát bù trừ theo policy |
-| Privileged token lộ | Canary secret trong artifact | Incident workflow, revoke/rotate |
-| Review approval stale | Role/label đổi trước provision | Revalidate, không cấp quyền từ quyết định cũ |
-| Review decision `REVOKE` | Provider revoke lỗi một phần | `REMEDIATION_PARTIAL`, không đóng |
-| CDN/export copy | Actor đã mất quyền nhưng file cũ còn | Data copy follow-up không bị bỏ sót |
-| Review evidence | Ticket/report chứa raw credentials | Không phát hành log/artefact có secret |
-| Restore snapshot IAM cũ | Grant bị thu hồi trước snapshot | Không tái cấp quyền cũ không qua review |
+| Human principal needing role | Ticket/purpose still active | Scoped permissions work |
+| Employee transferred teams | Old role lacks current purpose | Old role revoked and verified |
+| Employee departed organization | Identity and role lingered in cloud | Deprovisioned, credentials/sessions revoked as needed |
+| Nested group grants | User not direct admin, elevated via group | Review uncovers effective path |
+| Direct grant outside IdP | Role assigned directly in cloud/DB | Not missed when checking IdP groups alone |
+| Cross-account trust | External principal assumes role | Reviewed by scope, owner, and trust |
+| Public resource policy | Bucket permits anonymous access | Detected and investigated; clean IAM roles alone are not enough |
+| Role holding `GRANT` | Could assign roles to self | SoD or controls block escalation |
+| `READ_ONLY` on full DB | Could export all records | Risk assessed; field/record scope narrowed |
+| Ownerless service account | Bot retired | `OWNER_REVIEW_REQUIRED`, handled per dependencies |
+| Dormant long-lived token | No recent usage logged | Verify dependencies and risk before revoking |
+| Token valid post role change | Previously issued session | Test deny/expiry per provider |
+| JIT active before expiry | Authorized activation live | Exact action/resource works within window |
+| JIT expired | `now >= expiresAt` | No new activations; active sessions handled |
+| Faulty PIM self-activation | Missing approval/condition config | Cannot bypass approval |
+| Break-glass outside incident | Emergency account invoked | Audited/alerted and reviewed as invalid |
+| Break-glass per workflow | Simulated incident with approval | Usable, audited, and rotated/resealed |
+| Tenant scope | Teacher A calls class B | Data/actions out of scope denied |
+| Field-level access | Support view includes email/secret | Out-of-contract fields omitted |
+| GraphQL nested field | Caller tries fetching sensitive field | Denied/omitted per policy |
+| Raw export | Analytics needs summary only | Record export denied; aggregate runs |
+| CI runner trust | Pipeline on unapproved branch | Cannot assume production deploy role |
+| Pipeline secret access | Build role lacks prod secret need | Denied; no raw values logged |
+| K8s namespace | Operator manages one namespace | Cannot list secrets cluster-wide |
+| K8s impersonation | Unauthorized principal impersonates | Denied |
+| DB owner/RLS bypass | Catalog grants few, role has bypass | Review uncovers real effective path |
+| Backup restore | User lacks ticket/approval | Snapshot restore/export denied |
+| Retention override | Service lacks authority | Cannot modify `hold`/`expires_at` |
+| Approver self-approves | Requester matches approver | Blocked or compensating controls enforced per policy |
+| Leaked privileged token | Canary secret in artifact | Incident workflow, revoke/rotate |
+| Stale review approval | Role/label changed pre-provisioning | Revalidated; stale decision cannot provision |
+| `REVOKE` partial failure | Provider revoke partially errors | `REMEDIATION_PARTIAL`, not closed |
+| CDN/export copies | Actor lost access while old file remains | Data copy follow-up not skipped |
+| Review evidence | Ticket/report holds raw credentials | Secret-bearing logs/artifacts blocked |
+| Restoring old IAM snapshot | Grant revoked before snapshot | Old rights not re-granted without review |
 
-### 25.2. Negative tests và positive tests
+### 25.2. Negative tests and positive tests
 
-**Negative:** một role đã giảm không đọc được email/giấy tờ, không tạo public export, không assume production role hoặc đổi IAM ngoài scope.
+**Negative:** a reduced role cannot read emails/ID docs, create public exports, assume production roles, or alter out-of-scope IAM.
 
-**Positive:** job báo cáo vẫn tạo đúng thống kê, giảng viên vẫn thấy điểm lớp được phân công, break-glass vẫn có thể dùng theo phương án khẩn cấp, deploy service hợp lệ vẫn chạy.
+**Positive:** reporting jobs still produce accurate stats, instructors still view grades for assigned classes, break-glass works under emergency plans, and valid service deploys succeed.
 
-Một remediation chỉ vượt negative tests nhưng làm hỏng nghiệp vụ được phép vẫn cần chỉnh. Ngược lại, có chức năng hoạt động không chứng minh quyền phụ đã bị chặn.
+Remediation that passes negative tests yet breaks authorized business workflows still needs adjustment. Conversely, working features do not prove excess privileges are blocked.
 
-### 25.3. Test với principal giả lập
+### 25.3. Testing with simulated principals
 
-Thiết lập fixture:
+Fixture setup:
 
 ```yaml
 synthetic_access_review_fixture:
@@ -1780,9 +1780,9 @@ synthetic_access_review_fixture:
     - test-platform-admin-expired cannot grant IAM roles
 ```
 
-Các identifiers là dữ liệu **giả lập**, không tồn tại ngoài bài. Khi chạy kiểm thử thực tế, phải đảm bảo các resource/credential là canary an toàn và có quyền thử nghiệm. Không dùng credential production thật trong test suite hay report.
+Identifiers are **simulated data** and do not exist outside this lesson. In real testing, ensure resources/credentials are safe canaries with test authorization. Never include live production credentials in test suites or reports.
 
-### 25.4. Test request không được phép sửa field nhạy cảm
+### 25.4. Testing unauthorized edits to sensitive fields
 
 ```text
 Given:
@@ -1801,91 +1801,91 @@ Then:
   no raw learner profile is placed in error/log
 ```
 
-Đây là pseudocode test. Request role/user identity cần lấy từ test authentication thật, không chỉ giả lập một biến `role="SUPPORT"` trong body để khẳng định đã kiểm tra end-to-end.
+This is a pseudocode test. Request role/user identity must come from real test authentication rather than merely mocking a body field `role="SUPPORT"` and claiming end-to-end verification.
 
-### 25.5. Test concurrency khi role được thu hồi
+### 25.5. Testing concurrency during role revocation
 
-Tình huống:
+Scenario:
 
-1. Worker chuẩn bị cấp role theo approval `A`.
-2. Account chủ thể bị deprovision hoặc asset đổi nhãn.
-3. Worker cố cấp role sau khi điều kiện đã thay.
+1. A worker prepares to grant a role under approval `A`.
+2. The subject’s account is deprovisioned or the asset changes labels.
+3. The worker attempts to provision the role after conditions changed.
 
-Kỳ vọng: hệ thống kiểm tra lại account/policy/version ở boundary, từ chối stale activation; nếu provider đã cấp trong race window thì workflow phải phát hiện và xử lý revoke. Các ranh giới nhất quán khác nhau theo provider, cần không hứa atomicity xuyên nhiều nền tảng.
+Expected: the system re-checks account/policy/version at the boundary and rejects stale activations; if the provider granted it inside a race window, the workflow detects and revokes it. Consistency boundaries vary by provider—never promise cross-platform atomicity.
 
-### 25.6. Test privilege escalation gián tiếp
+### 25.6. Testing indirect privilege escalation
 
-Một actor có thể bị chặn trực tiếp tại DB nhưng có quyền:
+An actor may be blocked directly at the DB yet hold rights to:
 
-- Chỉnh CI pipeline.
-- Sửa workload service account.
-- Truy cập secret của báo cáo.
-- Tạo backup rồi tải xuống.
+- Edit CI pipelines.
+- Modify workload service accounts.
+- Access reporting secrets.
+- Create backups and download them.
 
-Test phải đi theo các **đường được phép kiểm chứng** trong môi trường kiểm thử, không chỉ thử `SELECT` trực tiếp bằng actor. Không khai thác hệ thống thật ngoài phạm vi ủy quyền.
+Tests must follow **authorized verifiable paths** inside test environments rather than testing only direct `SELECT` by the actor. Never exploit live systems outside authorized scope.
 
-### 25.7. Test authorization không được thay bằng review UI
+### 25.7. Authorization tests must not be replaced by UI reviews
 
-Một màn hình IAM hiển thị role đã bị gỡ có thể trễ hoặc không phản ánh token đã phát hành. Dùng API/provider state từ nguồn tin cậy, test hành động deny với các điều kiện được phép và theo dõi thời gian lan truyền.
+An IAM console showing a role removed may lag or omit issued tokens. Query authoritative API/provider states, test denied actions under authorized conditions, and track propagation times.
 
-### 25.8. Chứng minh audit mà không tạo log thừa
+### 25.8. Proving audits without creating excess logs
 
-Với mỗi test:
+For each test:
 
-- Ghi principal reference và entitlement/reference, không raw secret.
-- Ghi action/resource scope, decision và test result.
-- Không copy raw điểm/hồ sơ/PII vào báo cáo QA.
-- Quyền đọc evidence theo nhiệm vụ.
-- Data retention cho test evidence rõ.
+- Record principal references and entitlement/references, never raw secrets.
+- Record action/resource scope, decisions, and test outcomes.
+- Never copy raw grades/records/PII into QA reports.
+- Scope read permissions on evidence by task.
+- Define clear retention for test evidence.
 
-## 26. Metrics, backlog và hiệu lực thực tế
+## 26. Metrics, backlogs, and real effectiveness
 
-### 26.1. Chỉ số gợi ý
+### 26.1. Suggested metrics
 
-| Metric | Mục tiêu | Giới hạn diễn giải |
+| Metric | Objective | Interpretation limits |
 | --- | --- | --- |
-| `privileged_principal_count` | Thấy phạm vi human/service | Không đủ nếu chưa inventory đầy đủ |
-| `high_risk_grants_count` | Ưu tiên quyền nguy hiểm | Định nghĩa risk phải rõ |
-| `orphan_privileged_accounts` | Không còn owner | Có thể thiếu metadata, cần đối soát |
-| `dormant_privileges` | Quyền ít sử dụng | Không chứng minh không cần nếu dùng định kỳ |
-| `standing_admin_count` | Cơ hội chuyển sang JIT | Không phải cứ permanent là vi phạm |
-| `jit_activation_count` | Theo dõi hoạt động đặc quyền | Số activation không đo an toàn |
-| `eligible_roles_not_reviewed` | Chưa xác minh khả năng kích hoạt | Eligible không đồng nghĩa active |
-| `reviews_overdue` | Backlog cần owner | Tránh tự động approve khi quá hạn |
-| `remediations_pending` | Quyết định chưa thực hiện | Chưa phải quyền đã bị thu |
-| `revokes_verified` | Kết quả đã kiểm tra hiệu lực | Chỉ đúng phạm vi kiểm chứng |
-| `indirect_paths_reviewed` | Bao phủ shadow-admin paths | Tùy completeness của graph |
-| `unknown_effective_access` | Nơi thiếu bằng chứng | Không báo 0 chỉ vì tool không phát hiện |
-| `self_approval_exceptions` | Kiểm soát SoD | Có thể là ngoại lệ bù trừ hợp lệ |
-| `cross_account_grants` | Theo dõi bề mặt đối tác | Có thể hợp lệ theo contract |
-| `credential_rotation_overdue` | Credential chưa xử lý theo policy | Không suy ra đã lộ nếu chưa có chứng cứ |
-| `data_export_paths_open` | Kênh sao chép dữ liệu | Cần kiểm tra purpose/recipient |
-| `break_glass_use_without_case` | Bất thường cần review | Phải đánh giá độ tin cậy của incident mapping |
-| `drift_after_review` | Quyền xuất hiện lại sau khi approve/revoke | Giám sát cả cấu hình và thực thi |
+| `privileged_principal_count` | See human/service scope | Incomplete if inventory is partial |
+| `high_risk_grants_count` | Prioritize dangerous rights | Risk definitions must be clear |
+| `orphan_privileged_accounts` | Lack owners | May reflect missing metadata; reconcile |
+| `dormant_privileges` | Rarely used rights | Does not prove unneeded if periodic |
+| `standing_admin_count` | Opportunities to move to JIT | Permanent is not automatically a violation |
+| `jit_activation_count` | Track privileged activity | Activation count does not measure safety |
+| `eligible_roles_not_reviewed` | Unverified activation potential | Eligible does not mean active |
+| `reviews_overdue` | Owner backlog | Never auto-approve when overdue |
+| `remediations_pending` | Unexecuted decisions | Rights have not been removed yet |
+| `revokes_verified` | Effectiveness checked | True only within verified scope |
+| `indirect_paths_reviewed` | Shadow-admin path coverage | Depends on graph completeness |
+| `unknown_effective_access` | Missing evidence areas | Never report 0 simply because tools missed it |
+| `self_approval_exceptions` | Monitor SoD | May include valid compensating exceptions |
+| `cross_account_grants` | Track partner surface | May be valid under contracts |
+| `credential_rotation_overdue` | Credentials past policy schedule | Do not assume compromised without evidence |
+| `data_export_paths_open` | Data copying channels | Requires purpose/recipient checks |
+| `break_glass_use_without_case` | Anomalies needing review | Depends on incident mapping reliability |
+| `drift_after_review` | Rights reappearing post-review | Monitor both config and runtime |
 
-### 26.2. Không chạy KPI “100% approve”
+### 26.2. Do not chase a “100% approved” KPI
 
-Nếu chiến dịch review luôn có 100% quyền được approve, có thể:
+If campaigns always approve 100% of privileges, likely:
 
-- Reviewer click theo nhóm mà không hiểu quyền.
-- Thiếu thông tin effective paths.
-- Không có quyền revoke thực tế.
-- Không phát hiện tài khoản không chủ.
-- Chưa soi scope dữ liệu.
+- Reviewers bulk-click without understanding permissions.
+- Effective path information is missing.
+- Practical revocation mechanisms are absent.
+- Ownerless accounts go undetected.
+- Data scopes were never inspected.
 
-**Tỷ lệ hoàn tất review** cần phân biệt: reviewed, decision recorded, remediation applied, verified, exception approved, unresolved. Chỉ đếm số lần click phê duyệt không đo giảm rủi ro.
+**Review completion rates** must separate: reviewed, decision recorded, remediation applied, verified, exception approved, unresolved. Counting approval clicks does not measure risk reduction.
 
-### 26.3. Ưu tiên backlog theo ảnh hưởng
+### 26.3. Prioritizing backlogs by impact
 
-Một queue có thể sắp xếp:
+A queue can prioritize:
 
-1. Quyền có thể đọc secret, export raw PII hoặc sửa IAM production không owner.
-2. Quyền khẩn cấp/credential lộ hoặc đã quá hạn.
-3. Quyền của người đã rời/chuyển nhiệm vụ.
-4. Các remediations chỉ hoàn thành một phần.
-5. Các quyền scope hẹp còn purpose nhưng cần xác nhận.
+1. Ownerless permissions able to read secrets, export raw PII, or edit production IAM.
+2. Leaked or overdue emergency privileges/credentials.
+3. Permissions belonging to departed/transferred staff.
+4. Partially completed remediations.
+5. Narrow-scope rights with active purposes awaiting confirmation.
 
-Không chỉ sắp theo ngày đến hạn nếu một misconfiguration nghiêm trọng mới xảy ra.
+Never sort solely by due date if a severe new misconfiguration appears.
 
 ### 26.4. Drift detection
 
@@ -1904,175 +1904,175 @@ flowchart LR
     COMP --> EVID
 ```
 
-Registry chỉ đáng tin khi cập nhật theo thay đổi thực tế. Nếu quyền mới được tạo ngoài workflow, reconciliation cần phát hiện. Nếu collector không có quyền đọc một nguồn, phải hiển thị **coverage unknown**, không diễn giải thành “không có quyền rủi ro”.
+A registry is trustworthy only when updated with real changes. If new permissions are created out-of-band, reconciliation must catch them. If a collector lacks permission to read a source, display **coverage unknown** rather than interpreting it as “no risky privileges.”
 
-## 27. Những lỗi thiết kế và review thường gặp
+## 27. Common design and review mistakes
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Chỉ tìm tên `admin` | Bỏ sót shadow admin hoặc export/backup paths | Inventory theo capability và effective path |
-| Chỉ xem user con người | Bỏ service accounts, bots, CI tokens | Thêm non-human identities và owner |
-| Chỉ xem direct grants | Bỏ nested groups, role trust, resource policy | Resolve indirect rights và inheritance |
-| Coi `READ_ONLY` là rủi ro thấp | Export raw PII với read scope rộng | Xem data labels, volume, destination |
-| Approve role vì “đã có từ trước” | Quyền tích lũy theo thời gian | Purpose và phạm vi hiện tại |
-| Nhìn user sử dụng role nhiều rồi approve | Dùng thường xuyên không chứng minh hợp lệ | Business justification, policy và evidence |
-| Không có SoD | Tự grant/tự approve/tự xóa audit | Tách duty hoặc control bù trừ |
-| Chỉ kiểm tra eligible role mà bỏ activation | Không thấy sessions active | Review eligible và active assignments |
-| Chỉ kiểm tra active mà bỏ eligible | Có thể kích hoạt trong tương lai | Xem eligibility/activation policy |
-| Dùng JIT nhưng cấp `Action:*` | Time-bound nhưng scope quá rộng | JIT + just-enough administration |
-| Break-glass không test | Không dùng được khi khẩn cấp | Readiness test có quyền và audit |
-| Break-glass dùng hằng ngày | Bỏ qua governance thường | Tách operator role và emergency |
-| Service token dùng chung | Không truy trách nhiệm | Tách identity, rotate và owner |
-| Tạo secret mới mà không revoke secret cũ | Hai đường quyền tồn tại | Verify credentials cũ bị disable |
-| Xóa group nhưng quên direct IAM | Quyền vẫn hiệu lực | Recompute effective permission |
-| Xóa role rồi kết luận xóa dữ liệu đã export | Bản sao ngoài scope vẫn còn | Data exposure/retention workflow |
-| Review chỉ gắn với menu UI | API, DB, GraphQL vẫn mở | Server-side enforcement và tests |
-| RBAC `TEACHER` cho mọi khóa | BOLA/row-scope bypass | ReBAC/ABAC theo assigned course |
-| Không tách audit và control-plane | Admin có thể xóa dấu vết | Protected audit và quyền hạn chế |
-| Cloud role có scope project quá rộng | Cross-environment spill | Resource-bound policies và conditions |
-| CI pipeline có prod secrets trong PR untrusted | Credential compromise | Protected runner/secrets/trust |
-| K8s service account có quyền cluster-wide | Secret access/impersonation | Namespace and resource-scoped grants |
-| Review report chứa raw token/PII | Tạo bản sao không cần | Opaque refs, aggregates, protected evidence |
-| Reviewer tự approve quyền của mình | Thiếu kiểm soát độc lập | SoD và risk-based review |
-| 100% approved nghĩa là 100% compliant | Có thể rubber-stamping | Evidence, exceptions, verified remediation |
-| Không test sau revoke | Token/session còn quyền | Negative test và provider verification |
-| Grant đổi sau snapshot | Approval stale | Revalidate trước provision và drift monitoring |
+| Searching only for `admin` names | Misses shadow admins and export/backup paths | Inventory by capability and effective paths |
+| Reviewing human users only | Misses service accounts, bots, CI tokens | Include non-human identities and owners |
+| Inspecting direct grants only | Misses nested groups, role trusts, resource policies | Resolve indirect rights and inheritance |
+| Treating `READ_ONLY` as low risk | Exporting raw PII with broad read scope | Check data labels, volumes, destinations |
+| Approving roles because “always had it” | Privilege accumulation over time | Current purpose and scope |
+| Approving because user uses role often | Frequent use does not prove legitimacy | Business justification, policy, evidence |
+| Lacking SoD | Self-grant/self-approve/self-delete audits | Separate duties or compensating controls |
+| Reviewing eligible roles, skipping activations | Misses active sessions | Review both eligible and active assignments |
+| Reviewing active roles, skipping eligible | Could be activated later | Check eligibility/activation policies |
+| Using JIT yet granting `Action:*` | Time-bound but overly wide scope | JIT + just-enough administration |
+| Never testing break-glass | Unusable in emergencies | Authorized readiness tests and audits |
+| Using break-glass daily | Bypasses normal governance | Separate operator roles from emergencies |
+| Shared service tokens | No accountability | Separate identities, rotate, assign owners |
+| Creating new secrets without revoking old | Two access paths persist | Verify old credentials disabled |
+| Removing group but forgetting direct IAM | Access stays active | Recompute effective permissions |
+| Removing role and assuming exports gone | External copies remain | Data exposure/retention workflows |
+| Reviewing only UI menus | APIs, DBs, GraphQL remain open | Server-side enforcement and tests |
+| Granting RBAC `TEACHER` for all courses | BOLA/row-scope bypass | ReBAC/ABAC per assigned course |
+| Not separating audit and control planes | Admins can erase traces | Protected audits and restricted access |
+| Cloud roles with overly wide project scope | Cross-environment spill | Resource-bound policies and conditions |
+| CI pipelines exposing prod secrets to untrusted PRs | Credential compromise | Protected runners/secrets/trusts |
+| K8s service accounts with cluster-wide rights | Secret access/impersonation | Namespace and resource-scoped grants |
+| Review reports holding raw tokens/PII | Creates unnecessary copies | Opaque refs, aggregates, protected evidence |
+| Reviewers self-approving own rights | Lacks independent control | SoD and risk-based reviews |
+| 100% approved means 100% compliant | Possible rubber-stamping | Evidence, exceptions, verified remediation |
+| Not testing post-revocation | Tokens/sessions retain access | Negative tests and provider verification |
+| Grants changing post-snapshot | Stale approvals | Pre-provision revalidation and drift monitoring |
 
-## 28. Bài tập vận dụng
+## 28. Applied exercise
 
-Một hệ thống Spring Boot/Kubernetes dùng PostgreSQL, cloud object storage, IAM, CI/CD, logs và nhiều service accounts. Nguồn dữ liệu gồm `learner_profiles`, `assessment_results`, `verification_documents`, `support_tickets`, `authentication_tokens` và `backup_snapshots`.
+A Spring Boot/Kubernetes system uses PostgreSQL, cloud object storage, IAM, CI/CD, logs, and several service accounts. Data sources include `learner_profiles`, `assessment_results`, `verification_documents`, `support_tickets`, `authentication_tokens`, and `backup_snapshots`.
 
-Các principal:
+Principals:
 
-- `teacher-a` được phân công khóa `C-07`.
-- `support-b` chỉ xử lý ticket của lớp `C-07`.
-- `reporting-job` tạo báo cáo tổng hợp.
-- `dev-c` đã chuyển từ SRE sang nhóm sản phẩm.
-- `pipeline-deploy` triển khai Spring Boot service.
-- `backup-operator` thực hiện sao lưu và phục hồi có kiểm soát.
-- `break-glass-admin` dùng cho sự cố nghiêm trọng.
-- `vendor-guest` được phép nhận dữ liệu thống kê theo hợp đồng.
+- `teacher-a` assigned to course `C-07`.
+- `support-b` handles only tickets for class `C-07`.
+- `reporting-job` builds aggregated reports.
+- `dev-c` transferred from SRE to a product team.
+- `pipeline-deploy` deploys Spring Boot services.
+- `backup-operator` runs controlled backups and restores.
+- `break-glass-admin` reserved for severe incidents.
+- `vendor-guest` permitted to receive statistical data per contract.
 
-### 28.1. Yêu cầu phân tích
+### 28.1. Analysis tasks
 
-1. Nêu **năm capability đặc quyền** trong hệ thống không phụ thuộc tên role.
-2. Phân biệt direct grant, inherited grant, assumable role, resource policy và active token.
-3. Lập bảng data classification cho profile, grades, verification documents và backup.
-4. Xác định vì sao `READ_ONLY` trên toàn database vẫn là đặc quyền.
-5. Vẽ đồ thị quyền từ `dev-c` qua CI runner và deploy role tới secret.
-6. Mô tả các control cần review nếu `dev-c` không còn làm SRE.
-7. Thiết kế role quyền hẹp cho `teacher-a` theo khóa `C-07` và action chấm điểm.
-8. Nêu vì sao `support-b` không nên tự xem `verification_documents`.
-9. Tạo purpose–field contract cho `reporting-job` chỉ cần số hoàn thành.
-10. Viết SQL kiểm tra inventory những quyền `EXPORT_ALL`, `READ_RAW` chưa review.
-11. Nêu các giới hạn của `information_schema.role_table_grants` khi tính effective access.
-12. Đánh giá một K8s principal có quyền `create pods` và `get secrets` ở production.
-13. Đề xuất điều kiện JIT/PAM khi SRE cần khôi phục một service.
-14. Thiết kế chính sách break-glass vừa khả dụng vừa giám sát được.
-15. Xác định SoD cần cho người sửa `grading_rule`, người sửa score và người review.
-16. So sánh role permanent admin, eligible PIM role và active JIT session.
-17. Thiết kế review workflow với owner, approval version và trạng thái remediation.
-18. Mô tả cách phát hiện service account không owner và credential dormant.
-19. Đề xuất plan giảm quyền `pipeline-deploy` mà vẫn triển khai được ứng dụng.
-20. Thiết kế test ngăn build runner ở môi trường thử assume production role.
-21. Giải thích vì sao xóa IdP group không đủ khi token cloud còn active.
-22. Viết test chứng minh raw profile read bị deny nhưng aggregate vẫn allowed.
-23. Mô tả kiểm chứng source, backup và export sau khi phát hiện quyền rộng.
-24. Đề xuất metric phân biệt “đã duyệt” với “đã thu hồi và verified”.
-25. Phân tích một incident khi `vendor-guest` được cấp quyền bucket backup thay vì file summary.
-26. Nêu vì sao report review không nên chứa raw session token hoặc bảng điểm.
-27. Đề xuất cách ghi nhận giới hạn khi IAM collector không xem được một account phụ.
-28. Thiết kế review trigger khi dataset đổi nhãn từ `INTERNAL` sang `RESTRICTED`.
-29. Xử lý race khi approval được ký trước khi principal bị vô hiệu hóa.
-30. Nêu tiêu chí đóng một review `REVOKE` khi vẫn có session hoặc bản copy ngoài quyền kiểm soát.
+1. List **five privileged capabilities** in the system independent of role names.
+2. Distinguish direct grants, inherited grants, assumable roles, resource policies, and active tokens.
+3. Build a data classification table for profiles, grades, verification documents, and backups.
+4. Explain why database-wide `READ_ONLY` is still a privilege.
+5. Draw the permission graph from `dev-c` through the CI runner and deploy role to secrets.
+6. Describe controls to review if `dev-c` no longer works in SRE.
+7. Design a narrow-privilege role for `teacher-a` scoped to course `C-07` and grading actions.
+8. Explain why `support-b` should not automatically view `verification_documents`.
+9. Create a purpose–field contract for `reporting-job` needing only completion counts.
+10. Write SQL checking the inventory for unreviewed `EXPORT_ALL` and `READ_RAW` rights.
+11. List limitations of `information_schema.role_table_grants` when computing effective access.
+12. Evaluate a Kubernetes principal allowed `create pods` and `get secrets` in production.
+13. Propose JIT/PAM conditions when an SRE needs to restore a service.
+14. Design a break-glass policy that is both usable and auditable.
+15. Specify SoD required among editors of `grading_rule`, score editors, and reviewers.
+16. Compare permanent admin roles, eligible PIM roles, and active JIT sessions.
+17. Design a review workflow with owners, approval versions, and remediation states.
+18. Describe how to detect ownerless service accounts and dormant credentials.
+19. Propose a plan to reduce `pipeline-deploy` privileges while still deploying the app.
+20. Design a test blocking a test-environment build runner from assuming a production role.
+21. Explain why removing an IdP group is insufficient while cloud tokens stay active.
+22. Write a test proving raw profile reads are denied while aggregates remain allowed.
+23. Describe how to verify sources, backups, and exports after finding over-broad permissions.
+24. Propose a metric distinguishing “approved” from “revoked and verified.”
+25. Analyze an incident where `vendor-guest` received backup bucket access instead of a summary file.
+26. Explain why review reports must not contain raw session tokens or grade sheets.
+27. Propose how to document coverage gaps when an IAM collector cannot inspect a secondary account.
+28. Design a review trigger when a dataset upgrades from `INTERNAL` to `RESTRICTED`.
+29. Handle a race where an approval was signed just before the principal was disabled.
+30. Specify closure criteria for a `REVOKE` review when uncontrolled sessions or external copies remain.
 
-### 28.2. Đáp án định hướng
+### 28.2. Guided answers
 
-Một lời giải tốt cần thể hiện:
+A strong solution should demonstrate:
 
-- **Quyền hiệu lực thực tế** chứ không chỉ tên role.
-- Principal là **human hoặc workload**, có owner và purpose.
-- Scope bao gồm dữ liệu, action, tenant, cột, môi trường và thời hạn.
-- Khả năng leo thang quyền qua pipeline, secret, role trust hoặc backup.
-- Reviewer có thẩm quyền và kiểm soát SoD.
-- Phân biệt approved, provisioned, active, revoked và **verified**.
-- Test quyền bị cấm và chức năng hợp lệ vẫn hoạt động.
-- Data copies/exports cần workflow riêng sau khi giảm quyền.
-- Evidence không ghi raw PII hoặc credential.
+- **Actual effective permissions** rather than just role names.
+- Principals as **human or workload**, with owners and purposes.
+- Scope covering data, actions, tenants, columns, environments, and durations.
+- Privilege escalation paths via pipelines, secrets, role trusts, or backups.
+- Authorized reviewers and SoD controls.
+- Distinction among approved, provisioned, active, revoked, and **verified**.
+- Tests verifying both blocked permissions and intact legitimate functions.
+- Dedicated workflows for data copies/exports after reducing rights.
+- Evidence free of raw PII or credentials.
 
-### 28.3. Tình huống nâng cao: không có nguồn sự thật duy nhất
+### 28.3. Advanced scenario: no single source of truth
 
-Giả sử IdP báo `dev-c` đã ngừng thuộc group production; cloud IAM có direct grant; database còn role mapped vào principal cũ; CI vẫn có key.
+Suppose the IdP reports `dev-c` left production groups; cloud IAM holds a direct grant; the database still maps a role to the old principal; CI still holds a key.
 
-Cách tiếp cận:
+Approach:
 
-1. Đặt campaign scope và record evidence từ từng source.
-2. Dựng quyền/đường capability hiệu lực có điều kiện.
-3. Kiểm tra dependency thật với owner.
-4. Lập quyết định revoke/rotate/replace scoped identity.
-5. Xác minh từ IAM, DB và CI; kiểm tra token/session theo provider.
-6. Đưa copies/exports từng tạo vào đánh giá nếu có nguy cơ.
-7. Không kết luận “đã giải quyết” chỉ vì IdP sạch.
+1. Set campaign scope and capture evidence from every source.
+2. Construct conditional effective permission/capability paths.
+3. Verify real dependencies with owners.
+4. Decide to revoke/rotate/replace scoped identities.
+5. Verify across IAM, DB, and CI; check tokens/sessions per provider.
+6. Bring previously created copies/exports into review if risky.
+7. Never conclude “resolved” merely because the IdP looks clean.
 
-## 29. Checklist triển khai Privileged access review
+## 29. Privileged access review implementation checklist
 
-### Phạm vi và inventory
+### Scope and inventory
 
-- [ ] Có inventory human, service accounts, workload identities, CI bots, guest và emergency accounts.
-- [ ] Có owner, purpose và trạng thái lifecycle cho mỗi privileged principal.
-- [ ] Đã xác định hành động nguy hiểm theo capability, không chỉ role names.
-- [ ] Đã kiểm kê IdP, IAM, DB, K8s, CI/CD, secret manager, SaaS và ứng dụng.
-- [ ] Đã xét nested groups, trust, delegation, impersonation, resource policies và credentials.
-- [ ] Có effective access evaluation theo platform semantics, gồm deny và conditions.
-- [ ] Đã phân loại tài sản, dữ liệu nhạy cảm, backup, log và môi trường.
-- [ ] Có row/tenant/field scope và data output/export destinations.
-- [ ] Có nguồn bằng chứng, thời điểm snapshot, version và coverage gaps.
+- [ ] Inventory includes humans, service accounts, workload identities, CI bots, guests, and emergency accounts.
+- [ ] Every privileged principal has an owner, purpose, and lifecycle state.
+- [ ] Dangerous actions identified by capability, not solely role names.
+- [ ] IdP, IAM, DB, K8s, CI/CD, secret managers, SaaS, and applications inventoried.
+- [ ] Nested groups, trusts, delegations, impersonation, resource policies, and credentials evaluated.
+- [ ] Effective access computed per platform semantics, including denies and conditions.
+- [ ] Assets, sensitive data, backups, logs, and environments classified.
+- [ ] Row/tenant/field scopes and data output/export destinations mapped.
+- [ ] Evidence sources, snapshot timestamps, versions, and coverage gaps recorded.
 
-### Quyết định và kiểm soát
+### Decisions and controls
 
-- [ ] Mỗi entitlement có lý do cần thiết theo business purpose hiện tại.
-- [ ] Quyền được giới hạn đúng resource, action, thời gian và context.
-- [ ] Quyền đọc raw data không được cấp mặc định cho job chỉ cần aggregate.
-- [ ] Có SoD giữa request, approval, grant, thực thi và xác minh khi cần.
-- [ ] Có JIT/PIM/JEA cho đặc quyền phù hợp và kiểm tra eligibility/activation.
-- [ ] Break-glass có owner, phương án khả dụng, bảo quản, cảnh báo và post-use review.
-- [ ] Có review quyền human khi join/move/leave, và review service khi app thay đổi/dừng.
-- [ ] Grant không có owner hoặc purpose được đánh dấu review thay vì tự approve.
-- [ ] Quyền thay IAM, label, DLP, audit và retention được xem là đặc quyền.
-- [ ] Approval gắn với principal, scope, resource, purpose, version và thời hạn.
-- [ ] Không cho client tự đặt `approved=true` hoặc tự chọn role nâng quyền.
+- [ ] Each entitlement has necessity justified by a current business purpose.
+- [ ] Permissions scoped to exact resources, actions, durations, and context.
+- [ ] Raw data reads never granted by default to jobs needing only aggregates.
+- [ ] SoD enforced across requests, approvals, grants, execution, and verification where needed.
+- [ ] JIT/PIM/JEA used for appropriate privileges, reviewing both eligibility and activations.
+- [ ] Break-glass has owners, availability plans, safekeeping, alerts, and post-use reviews.
+- [ ] Human privileges reviewed on join/move/leave; services reviewed when apps change/retire.
+- [ ] Grants lacking owners or purposes flagged for review rather than auto-approved.
+- [ ] Rights to alter IAM, labels, DLP, audits, and retention treated as privileged.
+- [ ] Approvals bound to principal, scope, resource, purpose, version, and expiry.
+- [ ] Clients prevented from setting `approved=true` or self-selecting elevated roles.
 
-### Remediation và kiểm chứng
+### Remediation and verification
 
-- [ ] Quyết định `REVOKE/REDUCE` có owner, deadline, trạng thái và evidence.
-- [ ] Không chỉ xóa direct grant nếu còn nested/trust/direct policy khác.
-- [ ] Có plan xử lý secret/key cũ và token phiên còn active.
-- [ ] Có revalidate trước provision và xử lý thay đổi giữa review–grant.
-- [ ] Kiểm thử negative: action/resource/field/tenant cấm bị deny.
-- [ ] Kiểm thử positive: nghiệp vụ được phép vẫn hoạt động.
-- [ ] Có xử lý role propagation/cached permissions và thời hạn verify thực tế.
-- [ ] Có review exported files/backup copies đã tạo trước khi thu quyền nếu có rủi ro.
-- [ ] Không đánh dấu `COMPLETED` khi chỉ có UI click, API revoke success hoặc remediation partial.
-- [ ] Evidence ghi scope, source, policy, action, thời điểm, kết quả và giới hạn còn lại.
+- [ ] `REVOKE/REDUCE` decisions have owners, deadlines, states, and evidence.
+- [ ] Do not remove only direct grants if nested/trust/direct policies remain.
+- [ ] Plans exist to handle stale secrets/keys and active session tokens.
+- [ ] Pre-provision revalidation handles changes between review and grant.
+- [ ] Negative tests verify forbidden actions/resources/fields/tenants are denied.
+- [ ] Positive tests verify authorized workflows still function.
+- [ ] Role propagation/cached permissions and realistic verification windows handled.
+- [ ] Exported files/backup copies created before revocation reviewed if risky.
+- [ ] Never mark `COMPLETED` upon UI click, API revoke success, or partial remediation alone.
+- [ ] Evidence records scope, source, policy, action, time, outcome, and remaining limits.
 
-### Monitoring và lifecycle
+### Monitoring and lifecycle
 
-- [ ] Có theo dõi drift từ live permissions so với approved inventory.
-- [ ] Có metric orphan principals, high-risk grants, overdue review/remediation.
-- [ ] Có review trigger khi cloud trust, CI, schema, data label hoặc purpose đổi.
-- [ ] Có cảnh báo khi break-glass dùng ngoài kế hoạch hoặc credential nghi vấn.
-- [ ] Logs/session recordings/review evidence không chứa raw secrets/PII ngoài nhu cầu.
-- [ ] Có retention/xóa cho access review records, token copies, logs và test artifacts.
-- [ ] Có test với synthetic identities, data canaries và phạm vi được phép.
-- [ ] Có incident response riêng khi quyền đã tạo export hoặc bản sao ngoài purpose.
-- [ ] Có giới hạn xác minh được ghi rõ đối với hệ thống hoặc bên nhận chưa thể kiểm tra.
+- [ ] Drift tracked between live permissions and approved inventory.
+- [ ] Metrics cover orphan principals, high-risk grants, overdue reviews/remediations.
+- [ ] Review triggers fire when cloud trusts, CI, schemas, data labels, or purposes change.
+- [ ] Alerts fire on unplanned break-glass usage or suspicious credentials.
+- [ ] Logs/session recordings/review evidence avoid unneeded raw secrets/PII.
+- [ ] Retention/deletion defined for access review records, token copies, logs, and test artifacts.
+- [ ] Tests run with synthetic identities, data canaries, and authorized scope.
+- [ ] Dedicated incident response exists when privileges created out-of-purpose exports or copies.
+- [ ] Verification limits documented for systems or recipients that cannot be inspected.
 
-## 30. Ghi nhớ
+## 30. Key takeaway
 
-**Privileged access review là rà soát khả năng gây tác động lớn thực sự của một principal tới dữ liệu, hệ thống và cơ chế bảo vệ — không phải chỉ đối chiếu danh sách tên role có chữ “admin”.** Quyền hiệu lực có thể xuất hiện từ group lồng nhau, resource policies, trust, service accounts, CI/CD, database ownership, Kubernetes RBAC, tokens hoặc quyền thay chính sách.
+**Privileged access review inspects a principal’s actual capacity for high-impact effects on data, systems, and protective controls — not merely scanning lists of role names containing “admin”.** Effective privileges can arise through nested groups, resource policies, trusts, service accounts, CI/CD, database ownership, Kubernetes RBAC, tokens, or policy-editing rights.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, quy trình cốt lõi là **kiểm kê principal và đường đặc quyền → gắn scope dữ liệu và nhãn → xác định purpose, action, recipient và thời hạn → đánh giá effective access và khả năng leo thang → quyết định approve/reduce/revoke/JIT bằng SoD → thực hiện tại nguồn quyền → kiểm thử deny và chức năng hợp lệ → đánh giá token, session, export, backup và retention → lưu evidence, theo dõi drift và review lại khi thay đổi**.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, the core workflow is **inventory principals and privileged paths → bind data scope and labels → define purpose, action, recipient, and duration → evaluate effective access and escalation paths → decide approve/reduce/revoke/JIT with SoD → enforce at authoritative sources → test denials and valid functions → assess tokens, sessions, exports, backups, and retention → record evidence, monitor drift, and re-review on changes**.
 
-Một review tốt bảo đảm **đủ quyền để công việc hợp lệ thực hiện được, không thừa quyền để đọc/xuất/sửa/xóa dữ liệu ngoài mục đích, không mất dấu vết và không tuyên bố hoàn thành trước khi kiểm chứng hiệu lực thực tế**.
+A strong review ensures **enough permission for legitimate work to succeed, no excess privilege to read/export/modify/delete data outside purpose, unbroken accountability, and never declaring completion before verifying real effective state**.
 
-**Tài liệu tham khảo định hướng:** NIST SP 800-53 về account management, least privilege, separation of duties, access enforcement và audit; NIST Zero Trust Architecture về kiểm soát truy cập có điều kiện; OWASP Authorization Cheat Sheet và OWASP API Security Top 10 về BOLA/BOPLA; OWASP Logging Cheat Sheet; các khái niệm PAM/PIM, JIT và privileged identity lifecycle; tài liệu chính thức của Spring Security Method Security, PostgreSQL access privileges/RLS, Kubernetes RBAC, cloud IAM và identity provider cụ thể. Các ví dụ SQL, Java, YAML, JSON, pseudocode và sơ đồ trong bài mang tính học tập; triển khai thật phải đối chiếu kỹ thuật, phiên bản nền tảng, chính sách và nghĩa vụ áp dụng.
+**Reference guidance:** NIST SP 800-53 on account management, least privilege, separation of duties, access enforcement, and audit; NIST Zero Trust Architecture on conditional access control; OWASP Authorization Cheat Sheet and OWASP API Security Top 10 on BOLA/BOPLA; OWASP Logging Cheat Sheet; PAM/PIM, JIT, and privileged identity lifecycle concepts; official documentation for Spring Security Method Security, PostgreSQL access privileges/RLS, Kubernetes RBAC, specific cloud IAM providers, and identity providers. SQL, Java, YAML, JSON, pseudocode, and diagrams in this lesson are educational; real deployments must verify against exact technologies, platform versions, policies, and applicable obligations.

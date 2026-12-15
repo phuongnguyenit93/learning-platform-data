@@ -1,39 +1,39 @@
-# Cache PDP response: Bộ nhớ đệm quyết định của Policy Decision Point
+# Cache PDP Response: Policy Decision Point Decision Caching
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Trong chương **Caching** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, chủ đề **Cache PDP response** giải thích cách lưu tạm kết quả đánh giá chính sách phân quyền để giảm độ trễ, tải hệ thống và số lần truy vấn, **nhưng không được làm sai quyết định cấp quyền khi chính sách hoặc dữ liệu quyền thay đổi**.
+In the **Caching** chapter of module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, the topic **Cache PDP response** explains how to temporarily store authorization policy evaluation results to reduce latency, system load, and query counts, **without corrupting authorization decisions when policies or permission data change**.
 
-**Policy Decision Point (PDP)** là thành phần đánh giá xem một **chủ thể (subject)** có được thực hiện **hành động (action)** trên **tài nguyên (resource)** trong **ngữ cảnh (context)** cụ thể hay không. **Policy Enforcement Point (PEP)** là nơi bắt buộc thi hành quyết định, thường nằm trong API, service hoặc data access layer. PDP có thể trả PERMIT, DENY, NOT_APPLICABLE, INDETERMINATE cùng nghĩa vụ và phạm vi dữ liệu tùy hợp đồng.
+The **Policy Decision Point (PDP)** is the component that evaluates whether a **subject** is allowed to perform an **action** on a **resource** in a specific **context**. The **Policy Enforcement Point (PEP)** is where the decision is mandatorily enforced, typically inside the API, service, or data access layer. A PDP may return PERMIT, DENY, NOT_APPLICABLE, or INDETERMINATE along with obligations and data scope depending on the contract.
 
-Ví dụ: Alice đăng nhập thành công vào tenant A, có vai trò Analyst và được ACL chia sẻ báo cáo R17. Mỗi khi Alice chạy báo cáo, API hỏi PDP xem Alice được phép xem những phòng ban nào. Nếu một lần đánh giá tốn 15 ms và report endpoint có lưu lượng cao, cache kết quả giúp giảm thời gian phản hồi. Vấn đề: nếu quyền của Alice vừa bị thu hồi, **có được tiếp tục sử dụng PERMIT cũ trong cache?**
+Example: Alice logs into tenant A, holds the Analyst role, and is granted ACL access to report R17. Every time Alice runs the report, the API asks the PDP which departments Alice is allowed to view. If one evaluation takes 15 ms and the report endpoint has high traffic, caching the result reduces response time. The problem: if Alice's permission was just revoked, **may the old PERMIT in cache continue to be used?**
 
-Đây là một bài toán **tính đúng, tính mới và mức bảo đảm thu hồi quyền**, chứ không chỉ là lựa chọn Redis hay TTL. Cache không phải bằng chứng quyền vĩnh viễn, không thay thế authorization ở server, và không thể làm quyết định xác thực danh tính trở thành quyết định phân quyền. Với **RBAC**, quyền phụ thuộc role và phiên bản grant; với **ABAC**, quyền còn phụ thuộc thuộc tính chủ thể, tài nguyên và ngữ cảnh; với quyền theo **ACL/đối tượng** và **tenant**, quyết định có thể khác nhau ngay cả khi hai người dùng có cùng role.
+This is a problem of **correctness, freshness, and permission revocation guarantees**, not merely picking Redis or a TTL. Caching is not permanent proof of permission, does not replace server-side authorization, and cannot turn an identity authentication result into an authorization decision. With **RBAC**, permissions depend on roles and grant versions; with **ABAC**, permissions also depend on subject, resource, and context attributes; with **ACL/object-level** and **tenant** permissions, decisions can differ even when two users hold the same role.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt cache PDP response, cache chính sách, cache thuộc tính và cache dữ liệu.
-2. Thiết kế cache key theo đúng subject, action, resource, context, tenant, policy và phiên bản dependency.
-3. Tính toán thời hạn hiệu lực, TTL, invalidation và mức chấp nhận stale permission.
-4. Xử lý PERMIT/DENY/NOT_APPLICABLE/INDETERMINATE, scope và obligations đúng cách.
-5. Triển khai cache tại PEP với fail closed, không lộ dữ liệu chéo tenant.
-6. Thiết kế kiểm thử revocation, cache poisoning, concurrency, multi-region và TOCTOU.
+1. Distinguish PDP response caches, policy caches, attribute caches, and data caches.
+2. Design cache keys matching subject, action, resource, context, tenant, policy, and dependency revisions.
+3. Calculate validity periods, TTLs, invalidation, and acceptable stale permission bounds.
+4. Properly handle PERMIT/DENY/NOT_APPLICABLE/INDETERMINATE, scopes, and obligations.
+5. Implement caching at the PEP with fail closed and zero cross-tenant data leakage.
+6. Design tests for revocation, cache poisoning, concurrency, multi-region, and TOCTOU.
 
-## 2. Chính xác thứ gì được cache?
+## 2. What exactly is being cached?
 
-Không phải tất cả thứ có tên authorization cache đều giống nhau:
+Not everything named authorization cache is the same:
 
-| Dạng cache | Lưu gì? | Nguy cơ chính |
+| Cache type | What does it store? | Primary risk |
 | --- | --- | --- |
-| **Policy cache** | Rule/policy đã biên dịch | Dùng rule cũ sau khi policy thay đổi |
-| **Attribute cache** | Roles, group membership, trạng thái thiết bị | Dùng thuộc tính đã lỗi thời |
-| **Relationship/ACL cache** | Quyền trên từng object, owner, nhóm được chia sẻ | Dùng quyền đã thu hồi |
-| **PDP decision cache** | Kết quả đánh giá một tập input cụ thể | PERMIT của subject/tenant/context khác bị dùng lại |
-| **PEP-local cache** | Bản sao decision trong instance API | Các instance có trạng thái không đồng bộ |
-| **HTTP/data response cache** | Nội dung báo cáo hoặc API response | Trả dữ liệu riêng tư cho người không có quyền |
-| **Authentication/session cache** | Principal đã xác thực, session, token metadata | Nhầm kết quả xác thực thành quyền trên resource |
+| **Policy cache** | Compiled rules/policies | Using old rules after policy changes |
+| **Attribute cache** | Roles, group memberships, device posture | Using stale attributes |
+| **Relationship/ACL cache** | Per-object permissions, owners, shared groups | Using revoked permissions |
+| **PDP decision cache** | Evaluation result for a specific set of inputs | Another subject/tenant/context's PERMIT gets reused |
+| **PEP-local cache** | Decision copy inside API instance | Instances have inconsistent state |
+| **HTTP/data response cache** | Report content or API responses | Returning private data to unauthorized users |
+| **Authentication/session cache** | Authenticated principal, session, token metadata | Mistaking authentication results for resource permissions |
 
-**Đối tượng của bài này là PDP decision cache.** Một entry có thể chứa:
+**This lesson focuses on the PDP decision cache.** An entry may contain:
 
 ~~~json
 {
@@ -51,52 +51,52 @@ Không phải tất cả thứ có tên authorization cache đều giống nhau:
 }
 ~~~
 
-**Không được lưu mỗi PERMIT rồi bỏ scope và obligations.** Nếu policy chỉ cho xem D1 và trường summary, nhưng PEP trả cả D2 và email khách hàng khi cache hit, hệ thống có lỗ hổng quyền truy cập dù PDP đã đánh giá đúng.
+**Never store only PERMIT while dropping scope and obligations.** If policy allows viewing only D1 and the summary field, yet the PEP returns D2 and customer emails on a cache hit, the system has an access control vulnerability even though the PDP evaluated correctly.
 
-Một response thể hiện **REQUIRE_STEP_UP** hoặc nghĩa vụ MFA chưa đáp ứng cũng không đồng nghĩa đã có quyền thực thi. Cache chỉ có thể lưu yêu cầu chính sách; trạng thái hoàn thành step-up phải được xác minh cho request hiện tại theo chính sách.
+A response indicating **REQUIRE_STEP_UP** or an unsatisfied MFA obligation also does not mean execution permission has been granted. Caching can only store the policy requirement; step-up completion state must be verified for the current request per policy.
 
-## 3. Threat model và bất biến bảo mật
+## 3. Threat model and security invariants
 
-Những lỗ hổng phổ biến không cần phá mật mã:
+Common vulnerabilities that require breaking no cryptography:
 
-- **Cross-user:** key không có subject, Bob dùng PERMIT của Alice.
-- **Cross-tenant:** key không có active tenant, quyền trong tenant A bị dùng cho B.
-- **Cross-action:** PERMIT report:view được tái sử dụng cho report:export.
-- **Cross-resource:** resource ID trùng giữa loại đối tượng hoặc tenant, key thiếu namespace.
-- **Stale permit:** role hoặc ACL bị thu hồi nhưng cache chưa hết TTL.
-- **Stale policy:** rule mới đã cấm, cache cũ vẫn mang PERMIT.
-- **Stale context:** thời gian, risk score, trạng thái thiết bị hoặc nguồn mạng thay đổi.
-- **Obligation bypass:** cached PERMIT tồn tại trong khi challenge một lần, approval hoặc grant JIT đã hết hạn.
-- **Cache poisoning:** thành phần không đáng tin cậy chèn hoặc đổi decision trong cache.
-- **Multi-instance/multi-region lag:** một node đã invalidated, node khác còn bản cũ.
+- **Cross-user:** key omits subject; Bob uses Alice's PERMIT.
+- **Cross-tenant:** key omits active tenant; permission in tenant A is used in B.
+- **Cross-action:** PERMIT for `report:view` is reused for `report:export`.
+- **Cross-resource:** resource IDs collide across entity types or tenants; key lacks namespace.
+- **Stale permit:** role or ACL revoked while cache TTL hasn't expired.
+- **Stale policy:** new rule denies, old cache still holds PERMIT.
+- **Stale context:** time, risk score, device state, or network origin changed.
+- **Obligation bypass:** cached PERMIT persists while a one-time challenge, approval, or JIT grant has expired.
+- **Cache poisoning:** untrusted component injects or alters decisions in cache.
+- **Multi-instance/multi-region lag:** one node invalidated, another still holds an old copy.
 
-**Bất biến bắt buộc:**
+**Mandatory invariants:**
 
-1. Cache hit chỉ có giá trị khi **mọi đầu vào có ảnh hưởng quyết định** còn tương thích với input lúc tính.
-2. Principal, tenant, action, resource và ngữ cảnh được lấy/kiểm chứng từ nguồn server đáng tin.
-3. Policy, ACL, thuộc tính, quan hệ và resource state đáp ứng độ mới mà chính sách yêu cầu.
-4. PEP vẫn thi hành row/column scope, step-up, approval, audit và mọi nghĩa vụ tương ứng.
-5. Lỗi cache, thiếu revision tin cậy hoặc PDP không xác định quyền không được biến thành PERMIT.
-6. Hành động có yêu cầu thu hồi quyền tức thời không được dựa chỉ vào TTL như bảo đảm cuối cùng.
+1. A cache hit is valid only when **all inputs affecting the decision** remain compatible with the evaluation-time inputs.
+2. Principal, tenant, action, resource, and context are retrieved/verified from trusted server sources.
+3. Policy, ACL, attributes, relationships, and resource state meet the freshness required by the policy.
+4. The PEP still enforces row/column scope, step-up, approvals, auditing, and all corresponding obligations.
+5. Cache errors, missing trusted revisions, or indeterminable PDP decisions must never become PERMIT.
+6. Actions requiring immediate permission revocation must never rely solely on TTL as the final guarantee.
 
-## 4. Kết quả PDP và tác động tới caching
+## 4. PDP outcomes and caching implications
 
-| Quyết định | Ý nghĩa | Hướng cache |
+| Decision | Meaning | Caching approach |
 | --- | --- | --- |
-| **PERMIT** | Có quyền trong phạm vi và điều kiện đã tính | Có thể cache ngắn và gắn version/expiry nếu được policy cho phép |
-| **DENY** | Chính sách khẳng định không được phép | Có thể cache nhưng phải tính đến cấp quyền mới |
-| **NOT_APPLICABLE** | Không có rule áp dụng | Theo default deny thì từ chối; invalidation khi policy thay đổi |
-| **INDETERMINATE** | Không đánh giá được do lỗi, thiếu dữ liệu, PDP timeout | Không trả một PERMIT; thông thường không cache thành quyết định quyền |
+| **PERMIT** | Authorized within computed scope and conditions | Can cache briefly with version/expiry if policy permits |
+| **DENY** | Policy explicitly disallows | Can cache, but must account for newly granted permissions |
+| **NOT_APPLICABLE** | No rule applies | Under default deny, reject; invalidate when policy changes |
+| **INDETERMINATE** | Unable to evaluate due to error, missing data, PDP timeout | Never return a PERMIT; typically do not cache as a permission decision |
 
-Một số PDP trả **CHALLENGE**, **REQUIRE_APPROVAL**, hoặc PERMIT có **obligations**. PEP phải biết rõ trong trường hợp nào kết quả cho phép thực thi và khi nào chỉ cho phép bắt đầu luồng hoàn thành nghĩa vụ.
+Some PDPs return **CHALLENGE**, **REQUIRE_APPROVAL**, or PERMIT with **obligations**. The PEP must know clearly when a result permits execution and when it only permits starting an obligation-fulfillment flow.
 
-**PERMIT khác việc xác thực thành công.** Alice đã đăng nhập hợp lệ vẫn chưa chắc có quyền export báo cáo R17. Không được dùng kết quả cache authentication cho việc đánh giá action/resource.
+**PERMIT differs from successful authentication.** Alice being validly logged in does not ensure she has permission to export report R17. Never use authentication cache results for evaluating actions/resources.
 
-**INDETERMINATE khác DENY có căn cứ.** Cả hai đều không được thực thi, nhưng log và HTTP response có thể khác nhau. PDP timeout không thể được ghi thành policy denial thông thường, càng không được coi là trường hợp “không có rule cấm nên cho phép”.
+**INDETERMINATE differs from grounded DENY.** Both prevent execution, though logs and HTTP responses may differ. A PDP timeout cannot be recorded as an ordinary policy denial, let alone treated as "no forbidding rule so allow."
 
-## 5. Thiết kế cache key: Nơi dễ tạo lỗ hổng nhất
+## 5. Cache key design: Where vulnerabilities arise most easily
 
-Giả sử input PDP gồm:
+Suppose PDP input consists of:
 
 ~~~json
 {
@@ -123,7 +123,7 @@ Giả sử input PDP gồm:
 }
 ~~~
 
-Một cache key logic có thể biểu diễn:
+A logical cache key can be expressed as:
 
 ~~~text
 key = HMAC(cacheKeySecret, canonicalEncode({
@@ -144,39 +144,39 @@ key = HMAC(cacheKeySecret, canonicalEncode({
 }))
 ~~~
 
-HMAC ở đây là lựa chọn thiết kế để tránh lộ trực tiếp dữ liệu dễ đoán trong key; không phải bắt buộc ở mọi hệ thống. Key digest cũng vẫn là metadata nhạy cảm cần kiểm soát quyền truy cập. Không xem hash thường của userId/tenantId là đã ẩn danh.
+HMAC here is a design choice to avoid directly exposing guessable data in keys; it is not mandatory in every system. Key digests are still sensitive metadata needing access control. Never treat plain hashes of `userId`/`tenantId` as anonymized.
 
-| Thành phần | Tại sao quan trọng? | Lỗ hổng nếu thiếu |
+| Component | Why is it important? | Vulnerability if missing |
 | --- | --- | --- |
-| Subject ID | ACL/ownership và quyền riêng từng người | Bob dùng quyền của Alice |
-| Active tenant ID | Một người có thể thuộc nhiều tenant | PERMIT tenant A bị dùng ở B |
-| Action và biến thể | View, export, delete là quyền khác nhau | View thành export |
-| Resource type/ID/tenant | ID có thể trùng giữa entity và tenant | Report 42 nhầm Invoice 42 |
-| ACL/owner/relationship version | Quyền trên object thay đổi | Chấp nhận ACL đã thu hồi |
-| Role/group/grant version | Group membership và role có thể bị thu hồi | Dùng vai trò cũ |
-| Policy version/epoch | Rule bị sửa hoặc thu hồi | Áp dụng kết quả policy cũ |
-| Authentication assurance | MFA có thể là điều kiện policy | Quyền của phiên mạnh bị dùng ở phiên yếu |
-| Thuộc tính ABAC | Time, device, classification, purpose, risk | Bỏ qua điều kiện ngữ cảnh |
-| Delegation/JIT grant | Scope và hạn dùng của quyền tạm thời | Dùng quyền hết hạn |
+| Subject ID | ACL/ownership and per-person permissions | Bob uses Alice's permissions |
+| Active tenant ID | One person may belong to multiple tenants | Tenant A PERMIT used in B |
+| Action and variants | View, export, delete are distinct permissions | View becomes export |
+| Resource type/ID/tenant | IDs may collide across entities and tenants | Report 42 confused with Invoice 42 |
+| ACL/owner/relationship version | Object-level permissions change | Accepts revoked ACL |
+| Role/group/grant version | Group memberships and roles can be revoked | Uses old roles |
+| Policy version/epoch | Rules modified or retired | Applies old policy result |
+| Authentication assurance | MFA may be a policy condition | Strong session's permission used in weak session |
+| ABAC attributes | Time, device, classification, purpose, risk | Skips contextual conditions |
+| Delegation/JIT grant | Scope and expiry of temporary permissions | Uses expired grants |
 
-Key phải phản ánh **đúng tập dependency thực sự ảnh hưởng quyết định**, không chỉ nhồi càng nhiều field càng tốt. Field thừa làm tăng cardinality; field thiếu có thể tạo lỗ hổng. Nếu không thể xác định đầy đủ dependency, cần bypass decision cache hoặc thiết kế lại hợp đồng PDP.
+Keys must reflect **the exact set of dependencies that actually affect the decision**, not merely stuffing as many fields as possible. Extra fields inflate cardinality; missing fields create vulnerabilities. If all dependencies cannot be identified, bypass the decision cache or redesign the PDP contract.
 
-### Không dùng role làm key thay cho subject khi có quyền object
+### Do not use role as key instead of subject when object permissions exist
 
-Alice và Bob đều là Analyst của tenant A. Chỉ Alice được ACL chia sẻ R17. Nếu cache key chỉ là **Analyst:R17**, Bob có thể nhận PERMIT của Alice. Nếu quyết định phụ thuộc chủ thể, phải có subject cùng các quan hệ/phiên bản phù hợp.
+Alice and Bob are both Analysts in tenant A. Only Alice has ACL share access to R17. If the cache key is just **Analyst:R17**, Bob can receive Alice's PERMIT. Whenever decisions depend on the subject, include the subject along with appropriate relationships/versions.
 
-## 6. Canonicalization và ngữ cảnh thay đổi nhanh
+## 6. Canonicalization and rapidly changing context
 
-Fingerprint phải ổn định và không tạo va chạm do định dạng:
+Fingerprints must be deterministic and free of format collisions:
 
-- Phân biệt resourceType, namespace tenant và ID thực.
-- Tôn trọng quy tắc phân biệt chữ hoa/thường của ID; không tự lower-case nếu ID phân biệt.
-- Chuẩn hóa kiểu số, null, field vắng mặt, timestamp/timezone, Unicode và thứ tự tập hợp.
-- Chỉ lấy tenant, principal và phiên bản quyền từ ngữ cảnh đã xác minh tại server.
-- Version hóa key schema, giới hạn kích thước key và field input để tránh DoS.
-- Nếu quyết định dựa trên một tập group, thứ tự danh sách không được thay đổi digest một cách ngẫu nhiên.
+- Distinguish `resourceType`, tenant namespace, and actual ID.
+- Respect ID case-sensitivity rules; do not blindly lowercase case-sensitive IDs.
+- Normalize numeric types, nulls, absent fields, timestamps/timezones, Unicode, and set ordering.
+- Take tenant, principal, and permission revisions solely from server-verified context.
+- Version the key schema, bound key size and input fields to prevent DoS.
+- If decisions rely on a set of groups, list ordering must not arbitrarily change the digest.
 
-**Context động** có thể làm TTL thông thường không đủ:
+**Dynamic context** can render standard TTLs insufficient:
 
 ~~~text
 allow if:
@@ -186,30 +186,30 @@ allow if:
   AND temporaryGrant.expiresAt > now
 ~~~
 
-PERMIT tạo lúc 17:59 với TTL 5 phút **không được dùng đến 18:04** nếu policy hết hiệu lực lúc 18:00. Có ba hướng:
+A PERMIT created at 17:59 with a 5-minute TTL **must not be used until 18:04** if the policy expires at 18:00. Three options exist:
 
-1. **Không cache** quyết định với context biến đổi nhanh hoặc không có cách biết trạng thái mới.
-2. Tính **effective expiry** không vượt mốc có ý nghĩa như grant expiry, policy boundary hoặc credential freshness.
-3. Gắn context/version đáng tin cậy vào key và xác minh sự thay đổi trước khi dùng.
+1. **Do not cache** decisions with rapidly changing context or no way to learn new states.
+2. Compute an **effective expiry** not exceeding meaningful boundaries like grant expiry, policy boundary, or credential freshness.
+3. Bind trusted context/versions into the key and verify changes before use.
 
-Ngữ cảnh gồm location/IP/device/risk có thể thay đổi mà không có sự kiện invalidation rõ ràng. Nếu không chứng minh được tính mới, không được tuyên bố TTL ngắn là thu hồi tức thời.
+Context including location/IP/device/risk can change without explicit invalidation events. Without proving freshness, never claim a short TTL equals immediate revocation.
 
-## 7. TTL, giới hạn thu hồi quyền và phân loại rủi ro
+## 7. TTL, revocation bounds, and risk classification
 
-**TTL (time to live)** giới hạn thời gian một entry có thể tồn tại. TTL phải được chọn theo mức độ nhạy cảm và **revocation SLA** của hệ thống, không có một con số mặc định an toàn cho mọi hành động.
+**TTL (time to live)** bounds how long an entry can exist. TTL must be chosen based on sensitivity and the system's **revocation SLA**, with no single default safe for every action.
 
-| Action | Hậu quả stale decision | Hướng sử dụng cache |
+| Action | Consequence of stale decision | Caching approach |
 | --- | --- | --- |
-| Đọc dữ liệu ít nhạy cảm | Rủi ro thấp hơn nếu độ trễ thu hồi được chấp nhận | TTL có giới hạn và version check theo policy |
-| Đọc dữ liệu nhạy cảm có ACL | Rò rỉ tài nguyên vừa bị thu hồi quyền | Key có ACL version, invalidation và TTL phù hợp |
-| Xuất dữ liệu hàng loạt | Dữ liệu khó thu hồi sau khi phát file | Thường bypass hoặc fresh check khi tạo/thực thi job |
-| Cấp role, sửa policy | Leo thang đặc quyền | Fresh authorization tại thời điểm commit |
-| Xóa tài nguyên, chuyển tiền | Hậu quả khó hoàn tác | Không dùng cached Permit làm bằng chứng cuối cùng |
-| JIT/break-glass/step-up | Grant/proof có thời hạn ngắn và ràng buộc giao dịch | Có thể không cache; tối đa không vượt thời hạn nghĩa vụ |
+| Reading low-sensitivity data | Lower risk if revocation lag is acceptable | Bounded TTL and policy version checks |
+| Reading sensitive data with ACLs | Exposure of resource whose access was just revoked | Keys with ACL version, invalidation, and proper TTL |
+| Bulk data export | Data hard to recall once file is issued | Usually bypass or fresh check at job creation/execution |
+| Granting roles, editing policies | Privilege escalation | Fresh authorization at commit time |
+| Deleting resources, transferring funds | Irreversible consequences | Never use cached Permit as final proof |
+| JIT/break-glass/step-up | Short-lived grant/proof bound to transaction | Can skip caching; at most never exceed obligation lifetime |
 
-Ví dụ TTL 30 giây chỉ minh họa thông số vận hành, không bảo đảm thu hồi trong 30 giây nếu có cache nhiều tầng, replica lag hay thời gian cập nhật metadata. Nếu chính sách yêu cầu thu hồi admin permission ngay lập tức, **dùng Permit cũ trong 30 giây là không phù hợp**.
+For example, a 30-second TTL only illustrates an operational parameter—it does not guarantee 30-second revocation if multi-tier caches, replica lag, or metadata update delays exist. If policy requires revoking admin permissions immediately, **using a 30-second-old Permit is inappropriate**.
 
-Một giới hạn hiệu lực khái niệm:
+A conceptual validity bound:
 
 ~~~text
 effectiveExpiresAt = min(
@@ -221,15 +221,15 @@ effectiveExpiresAt = min(
 )
 ~~~
 
-Chỉ tính những mốc thực sự có dữ liệu đáng tin. Nếu dependency có thể đổi trước các mốc trên, hệ thống cần revision/invalidation hoặc bypass. **Không dùng sliding TTL để tự gia hạn vô hạn cached Permit** chỉ nhờ các request lặp lại.
+Only factor in boundaries with genuinely reliable data. If dependencies can change before those boundaries, the system needs revisions/invalidation or bypassing. **Never use sliding TTL to infinitely extend cached Permits** merely due to repeated requests.
 
 ### Stale-while-revalidate
 
-Trả Permit cũ trước, đánh giá lại sau có thể tạo truy cập sai trong cửa sổ chờ PDP. Chỉ được áp dụng nếu có **chính sách chấp nhận stale Permit rõ ràng**, ranh giới rủi ro và giới hạn thời gian có thể chứng minh; với thao tác đặc quyền, nên fail closed hoặc bypass. Không coi stale-while-revalidate là lựa chọn mặc định an toàn cho authorization.
+Returning an old Permit first and re-evaluating later can allow unauthorized access during the PDP wait window. Only apply if there is an **explicit policy accepting stale Permits**, bounded risk, and provable time limits; for privileged operations, fail closed or bypass. Never treat stale-while-revalidate as a safe default for authorization.
 
-## 8. Invalidation, versioning và điểm nhất quán
+## 8. Invalidation, versioning, and consistency points
 
-Khi quyền thay đổi, cache phải nhận biết được thay đổi đó. Có nhiều phương án bổ sung cho nhau:
+When permissions change, the cache must recognize the change. Complementary approaches exist:
 
 ~~~mermaid
 flowchart LR
@@ -244,27 +244,27 @@ flowchart LR
     C -- No --> D[Fresh PDP evaluation]
 ~~~
 
-**Event-driven invalidation:** Khi admin đổi role, ACL, membership hoặc policy, hệ thống phát sự kiện với subject/tenant/resource và version mới. Cache consumer xóa hoặc đánh dấu entry liên quan không hợp lệ. Hạn chế: bản tin có thể trễ, lặp, mất do sự cố; pub/sub đơn thuần **không chứng minh** mọi instance đã cập nhật.
+**Event-driven invalidation:** When an admin changes roles, ACLs, memberships, or policies, the system emits events with subject/tenant/resource and new version. Cache consumers delete or mark related entries invalid. Limitation: messages can be delayed, duplicated, or lost in outages; pub/sub alone **does not prove** every instance has updated.
 
-**Versioned key:** Đưa policyVersion, entitlementsRevision, resourceAclRevision, tenantPolicyEpoch và dependency revisions vào key. Khi version thay đổi, request dùng key mới nên không truy cập entry cũ. Entry cũ chỉ còn chiếm bộ nhớ cho tới TTL/eviction.
+**Versioned keys:** Include `policyVersion`, `entitlementsRevision`, `resourceAclRevision`, `tenantPolicyEpoch`, and dependency revisions in the key. When versions change, requests use new keys and stop accessing old entries. Old entries merely occupy memory until TTL/eviction.
 
-**Version validation on read:** Trước sử dụng cache, lấy revision hiện hành từ nguồn tin cậy có mức consistency đúng yêu cầu. Nếu mismatch, coi là miss. Nếu không lấy được revision bắt buộc, **không dùng cached Permit** để xử lý hành động nhạy cảm.
+**Version validation on read:** Before using cache, fetch the current revision from a trusted source with required consistency. On mismatch, treat as miss. If mandatory revisions cannot be fetched, **never use a cached Permit** to process sensitive actions.
 
-**Bypass cache:** Đối với thao tác bắt buộc fresh authorization, gọi PDP mới và kiểm tra lại quyền gần thời điểm thực thi/commit, không trông đợi invalidation nhanh.
+**Bypass cache:** For operations requiring fresh authorization, call the PDP freshly and re-check permissions close to execution/commit time, rather than relying on fast invalidation.
 
-### TOCTOU: Từ lúc kiểm tra đến lúc sử dụng
+### TOCTOU: Time-of-check to time-of-use
 
-Kịch bản:
+Scenario:
 
-1. PEP đọc revision=8, thấy PERMIT cache còn hợp lệ.
-2. Admin thu hồi role và ghi revision=9.
-3. PEP thực thi thao tác theo Permit revision=8.
+1. PEP reads revision=8, sees a valid cached PERMIT.
+2. Admin revokes role and writes revision=9.
+3. PEP executes the operation using the revision=8 Permit.
 
-Nếu policy đòi **ngăn tuyệt đối commit sau khi quyền bị thu hồi**, kiểm tra revision trước vài mili-giây vẫn chưa đủ. Cần cơ chế nhất quán với thao tác, như transaction/lock/version CAS hoặc protocol có bảo đảm rõ ràng. Không thể tuyên bố “thu hồi tức thời” nếu dữ liệu quyền chỉ đọc từ replica eventual-consistent.
+If policy demands **strictly preventing commits after permission revocation**, checking revisions a few milliseconds beforehand is insufficient. Mechanisms consistent with the operation are needed, such as transactions/locks/version CAS or protocols with explicit guarantees. You cannot claim "immediate revocation" if permission data is read from eventual-consistent replicas.
 
-## 9. Scope và obligations không được mất khi cache hit
+## 9. Scope and obligations must not be lost on cache hit
 
-Một phản hồi có thể chứa:
+A response may contain:
 
 ~~~json
 {
@@ -281,19 +281,19 @@ Một phản hồi có thể chứa:
 }
 ~~~
 
-PEP vẫn phải:
+The PEP must still:
 
-1. Áp dụng đúng **row/column filters** vào query hoặc serialization.
-2. Xác minh step-up của **request hiện tại**, với subject, session, action, resource, hạn dùng và nội dung được ràng buộc.
-3. Kiểm tra phê duyệt độc lập/grant tạm thời còn hợp lệ nếu policy yêu cầu.
-4. Ghi audit cho **mỗi lần thực thi tương ứng**, không dùng log của lần PDP evaluate cũ như audit thay thế.
-5. Giữ nguyên các giới hạn dữ liệu khi chuyển từ API sang worker, export, search hoặc GraphQL resolver.
+1. Apply exact **row/column filters** to queries or serialization.
+2. Verify step-up for the **current request**, bound to subject, session, action, resource, expiration, and content.
+3. Verify independent approvals/temporary grants remain valid if policy requires.
+4. Write audit records for **each corresponding execution**, never substituting an old PDP evaluation log as an audit record.
+5. Preserve data restrictions when handing off from APIs to workers, exports, search, or GraphQL resolvers.
 
-Một challenge một lần đã CONSUMED không được dùng lại vì cache nhớ PERMIT. Không lưu cờ **mfaPassed=true** từ client như bằng chứng quyền. Nếu obligation chưa thỏa, PEP không được cho phép thực thi dù decision.kind là PERMIT.
+A single-use challenge already CONSUMED must not be reused just because cache remembers PERMIT. Never store client-sent **mfaPassed=true** flags as proof of permission. If an obligation is unmet, the PEP must disallow execution even when `decision.kind` is PERMIT.
 
-**Cache quyết định khác cache dữ liệu.** Khi PDP trả scope D1, nếu report query vẫn lấy cả D2 thì vấn đề nằm ở PEP; cache hit không thể được viện dẫn làm lý do bỏ scope.
+**Decision cache differs from data cache.** When PDP returns scope D1, if the report query still pulls D2, the bug is in the PEP; a cache hit can never excuse dropping scope.
 
-## 10. Kiến trúc nhiều tầng L1, L2 và PDP
+## 10. Multi-tier architecture: L1, L2, and PDP
 
 ~~~mermaid
 flowchart TD
@@ -317,17 +317,17 @@ flowchart TD
     L -- No --> N[Deny or fail closed + audit]
 ~~~
 
-**L1 (in-process)** rất nhanh nhưng mỗi instance có trạng thái riêng. Cần TTL/epoch hợp lý và giám sát việc invalidation lan đến các node.
+**L1 (in-process)** is very fast, but each instance maintains separate state. Appropriate TTLs/epochs and monitoring of invalidation propagation to nodes are required.
 
-**L2 (Redis/cache tập trung)** có thể phục vụ nhiều PEP nhưng trở thành dependency mạng, cần ACL, workload identity và bảo vệ key/value. Một Redis key đã tồn tại không tự chứng minh decision còn hợp lệ.
+**L2 (Redis/centralized cache)** can serve multiple PEPs, yet becomes a network dependency needing ACLs, workload identity, and key/value protection. An existing Redis key does not by itself prove a decision remains valid.
 
-**PDP** vẫn là nguồn đánh giá chính sách khi miss hoặc bypass. Nếu PDP không có quyết định hợp lệ, PEP phải dừng hành động được bảo vệ. Cache hỏng/không khả dụng có thể dẫn tới miss và gọi PDP mới, **không thể dẫn tới Permit mặc định**.
+**PDP** remains the policy evaluation source on miss or bypass. If the PDP lacks a valid decision, the PEP must halt the protected action. Cache failures/unavailability may cause misses and fresh PDP calls, **never a default Permit**.
 
-**HTTP/CDN response caching là mối quan tâm khác.** Dù PDP decision cache đúng, CDN vẫn có thể trả body riêng tư cho người khác nếu cache HTTP thiếu user/tenant/scope. Đối với dữ liệu nhạy cảm, cần Cache-Control thích hợp và response caching được thiết kế độc lập.
+**HTTP/CDN response caching is a separate concern.** Even when PDP decision caching is correct, a CDN can still serve private bodies to others if HTTP caching lacks user/tenant/scope. For sensitive data, configure proper `Cache-Control` and design response caching independently.
 
-## 11. Ví dụ TypeScript: Cache decision với revision và bypass
+## 11. TypeScript example: Decision caching with revisions and bypass
 
-Ví dụ dưới đây minh họa **hợp đồng backend**, không phải thư viện hoàn chỉnh. Nó giả định middleware đã xác thực principal, backend đã tải tài nguyên trong scope tenant và có dịch vụ đọc revision hiện hành đáng tin cậy.
+The example below illustrates a **backend contract**, not a complete library. It assumes middleware already authenticated the principal, backend loaded the resource in tenant scope, and a reliable service reads current revisions.
 
 ~~~typescript
 type Principal = {
@@ -413,12 +413,12 @@ async function evaluateWithPdpCache(
     };
   }
 
-  // Export và context rủi ro cao cần đánh giá mới.
+  // Exports and high-risk contexts require fresh evaluation.
   const bypassCache =
     action === "report:export" || context.riskTier === "high";
 
-  // Snapshot phải đến từ authority có consistency đúng yêu cầu.
-  // Khi không lấy được revision bắt buộc, không dùng Permit cũ.
+  // Snapshot must come from an authority with required consistency.
+  // When mandatory revisions cannot be fetched, do not use old Permits.
   const snapshot = await authzAuthority.getCurrentSnapshot({
     actor,
     action,
@@ -458,7 +458,7 @@ async function evaluateWithPdpCache(
         return cached.decision;
       }
     } catch (cacheError) {
-      // Bỏ cache, chuyển sang PDP thực; KHÔNG cho phép mặc định.
+      // Bypass cache, fall back to real PDP; NEVER default to allow.
       metrics.recordCacheReadFailure(
         classifySafeError(cacheError)
       );
@@ -479,8 +479,8 @@ async function evaluateWithPdpCache(
     };
   }
 
-  // Nếu dependency thay đổi trong lúc PDP chạy, không
-  // ghi một decision cho phiên bản đã lỗi thời vào cache.
+  // If dependencies changed while PDP ran, do not write
+  // a decision for an outdated version into cache.
   const revisionStillMatches =
     await authzAuthority.isSnapshotCurrent(snapshot);
   if (!revisionStillMatches) {
@@ -518,8 +518,8 @@ async function evaluateWithPdpCache(
         metrics.recordCacheWriteFailure(
           classifySafeError(cacheError)
         );
-        // Quyết định PDP vẫn có thể dùng theo policy;
-        // lỗi tối ưu cache không tự cấp thêm quyền.
+        // PDP decision can still be used per policy;
+        // cache optimization error does not grant extra permissions.
       }
     }
   }
@@ -542,7 +542,7 @@ async function runReportEndpoint(
     throw mapDecisionToPublicError(decision);
   }
 
-  // PEP luôn kiểm tra obligations cho request hiện tại.
+  // PEP always checks obligations for the current request.
   await enforceCurrentRequestObligations(
     actor,
     target,
@@ -558,21 +558,21 @@ async function runReportEndpoint(
 }
 ~~~
 
-**Những giới hạn cần hiểu trước khi áp dụng mẫu:**
+**Limitations to understand before applying the pattern:**
 
-1. **getCurrentSnapshot**, **isSnapshotCurrent** và **evaluateFresh** phải dùng nguồn dữ liệu tin cậy có tính nhất quán phù hợp. Hai lần đọc revision không tự bảo đảm permission đứng yên đến cuối request.
-2. Đối với thao tác thay đổi nhạy cảm, phải có **tái kiểm tra quyền/version trong ranh giới commit**. Bypass cache không tự khắc phục TOCTOU.
-3. Cache key có **sessionId** trong mẫu vì một số policy phụ thuộc độ bảo đảm của session; nếu chính sách không phụ thuộc session, có thể chọn input nhỏ hơn nhưng phải chứng minh tính tương đương.
-4. **context** phải được xác minh; purpose hoặc riskTier do client tự khai không được tự quyết định cấp quyền hoặc bỏ qua fresh check.
-5. Trong thực tế cần **validate schema** cả PDP response lẫn entry từ cache, có thể gắn source identity/signature hoặc giới hạn quyền ghi cache.
-6. Snapshot có **validUntilEpochMs** chỉ khi authority biết được giới hạn hiệu lực thực tế. Không tự tạo mốc an toàn giả nếu thời gian hoặc dependency thay đổi theo quy tắc khác.
-7. Cache read/write failure và PDP/authority failure phải được phân loại khác nhau. Nếu PDP không đưa ra quyết định hợp lệ, không có đường cho phép mặc định.
+1. **`getCurrentSnapshot`**, **`isSnapshotCurrent`**, and **`evaluateFresh`** must use trusted data sources with appropriate consistency. Two revision reads do not by themselves guarantee permissions stay still through the end of the request.
+2. For sensitive mutating operations, there must be **permission/version re-checking within the commit boundary**. Bypassing cache does not automatically solve TOCTOU.
+3. Cache key includes **`sessionId`** in the sample because some policies depend on session assurance; if policies do not depend on session, smaller inputs can be chosen once equivalence is proven.
+4. **`context`** must be verified; client-asserted `purpose` or `riskTier` must never dictate granting access or skipping fresh checks.
+5. In practice, **schema validation** is required on both PDP responses and cached entries, potentially attaching source identity/signatures or restricting cache write permissions.
+6. Snapshot has **`validUntilEpochMs`** only when the authority knows the real validity limit. Never fabricate false safety deadlines if time or dependencies change by other rules.
+7. Cache read/write failures and PDP/authority failures must be classified separately. If the PDP produces no valid decision, there is no default-allow path.
 
-Ví dụ minh họa **cách lập trình có điều kiện** chứ không chứng minh tính thu hồi quyền tức thời. Các yêu cầu mạnh hơn như serializable authorization, khóa grant hoặc token gắn phiên bản cần được thiết kế ở cấp hệ thống.
+The example illustrates **conditional coding practices**, not proof of immediate permission revocation. Stronger requirements such as serializable authorization, grant locking, or version-bound tokens must be designed at the system level.
 
-## 12. Quản lý revision trong database
+## 12. Managing revisions in the database
 
-Để tránh phải xóa từng key, một thiết kế có thể dùng revision của subject, object và policy. Các bảng minh họa:
+To avoid deleting individual keys, a design can track revisions of subjects, objects, and policies. Illustrative tables:
 
 ~~~sql
 CREATE TABLE subject_authorization_revision (
@@ -591,12 +591,12 @@ CREATE TABLE resource_acl_revision (
 );
 ~~~
 
-Khi thu hồi vai trò của Alice, cập nhật grant và tăng revision **trong cùng transaction**:
+When revoking Alice's role, update the grant and increment revision **in the same transaction**:
 
 ~~~sql
 BEGIN;
 
--- Đã xác thực và kiểm tra quyền admin thực hiện revoke.
+-- Authenticated and authorized admin performing revoke.
 DELETE FROM subject_role_grants
 WHERE tenant_id = $1
   AND subject_id = $2
@@ -607,112 +607,112 @@ SET entitlements_revision = entitlements_revision + 1
 WHERE tenant_id = $1
   AND subject_id = $2;
 
--- Service phải kiểm tra số dòng cập nhật hoặc dùng UPSERT
--- bảo đảm revision luôn tồn tại và tăng đơn điệu.
--- Ghi audit/outbox trong cùng transaction khi bắt buộc.
+-- Service must check updated row count or use UPSERT
+-- ensuring revision always exists and increases monotonically.
+-- Write audit/outbox in the same transaction when required.
 COMMIT;
 ~~~
 
-Hệ thống dùng **group inheritance**, nhiều cấp tổ chức, quan hệ chia sẻ hoặc delegation phải đảm bảo **toàn bộ dependency ảnh hưởng quyết định** được version hóa. Khi đổi quyền của một group có 10.000 thành viên, có thể dùng group revision hoặc tenant policy epoch thay vì tăng revision từng người; vẫn phải đưa revision nhóm liên quan vào snapshot.
+Systems using **group inheritance**, multiple org levels, sharing relationships, or delegation must ensure **all decision-affecting dependencies** are versioned. When changing permissions of a group with 10,000 members, use a group revision or tenant policy epoch instead of incrementing 10,000 individual revisions; still include the relevant group revision in the snapshot.
 
-**Không dùng timestamp client làm version quyền.** Revision nên tăng đơn điệu và cập nhật cùng dữ liệu nguồn. Khi sự kiện invalidation đến sai thứ tự, version 8 không được ghi đè trạng thái đã thấy version 9.
+**Never use client timestamps as permission versions.** Revisions should increase monotonically and update alongside source data. When invalidation events arrive out of order, version 8 must never overwrite state that already saw version 9.
 
-### Resource version chưa đủ nếu quyền nằm ở nơi khác
+### Resource version is insufficient if permissions live elsewhere
 
-Giữ nguyên report.version không chứng minh report ACL còn như cũ. Nếu ACL nằm ở bảng chia sẻ riêng, phải theo dõi **aclRevision** hoặc relationship revision. Ngược lại, resource state như classification, owner, workflow state có thể ảnh hưởng ABAC mà ACL không đổi; cần thêm dependency tương ứng.
+Keeping `report.version` unchanged does not prove the report ACL remained the same. If ACLs live in a separate sharing table, track **`aclRevision`** or relationship revision. Conversely, resource state like classification, owner, or workflow state can affect ABAC without ACL changing; add corresponding dependencies.
 
-### Cache key cũ được xử lý ra sao?
+### How are old cache keys handled?
 
-Versioned key làm request mới dùng namespace khác, nhưng entry cũ vẫn chiếm bộ nhớ cho tới TTL/eviction. Do đó cần kiểm soát **cardinality, capacity, TTL tối đa và eviction policy**. Việc xóa cache phải chỉ gây cache miss, tuyệt đối không gây cấp quyền rộng hơn.
+Versioned keys move new requests to a different namespace, while old entries occupy memory until TTL/eviction. Thus **cardinality, capacity, max TTL, and eviction policy** must be controlled. Cache deletion must only cause cache misses, never broader permission grants.
 
-## 13. Cache DENY, NOT_APPLICABLE và INDETERMINATE
+## 13. Caching DENY, NOT_APPLICABLE, and INDETERMINATE
 
-### DENY có thể cache nhưng cũng có tính mới
+### DENY can be cached but also requires freshness
 
-Cache DENY giúp giảm tải khi cùng request sai quyền được lặp lại nhiều lần. Tuy nhiên nếu admin vừa cấp quyền cho Bob, **stale DENY** có thể khiến Bob không truy cập được dù policy mới đã cho phép. Vì vậy:
+Caching DENY reduces load when identical unauthorized requests repeat frequently. However, if an admin just granted Bob permission, **stale DENY** can leave Bob unable to access even though the new policy permits it. Therefore:
 
-- Dùng đầy đủ subject/tenant/action/resource/context/dependency revisions như với PERMIT.
-- Có TTL/invalidation khi grant, ACL hoặc policy thay đổi.
-- Ghi reasonCode rõ ràng để không nhầm DENY hợp lệ với sự cố PDP.
-- Không dùng cache DENY thay cho rate limiting hoặc bảo vệ chống DoS.
+- Include full subject/tenant/action/resource/context/dependency revisions just like PERMIT.
+- Have TTL/invalidation when grants, ACLs, or policies change.
+- Record clear `reasonCode` so legitimate DENY is never confused with PDP outages.
+- Never use DENY caching as a substitute for rate limiting or DoS protection.
 
-### NOT_APPLICABLE theo nguyên tắc default deny
+### NOT_APPLICABLE under default-deny principle
 
-Nếu không có rule nào áp dụng, mô hình mặc định từ chối sẽ không thực thi. Cache NOT_APPLICABLE phải bị vô hiệu khi policy mới thêm rule cho trường hợp đó. Không được coi “không có rule cấm” là một Permit.
+If no rules apply, a default-deny model refuses execution. Cached NOT_APPLICABLE must be invalidated when new policies add rules for that case. Never treat "no forbidding rule" as a Permit.
 
-### INDETERMINATE khi PDP hoặc nguồn thuộc tính gặp sự cố
+### INDETERMINATE when PDP or attribute sources fail
 
-PDP timeout, đọc ACL thất bại hoặc response sai schema không phải kết quả cấp quyền. Thông thường cần:
+PDP timeouts, ACL read failures, or malformed schemas are not permission grant results. Typically:
 
-1. Trả lỗi hạ tầng phù hợp và **không thực thi hành động**.
-2. Ghi mã vận hành như POLICY_EVALUATION_UNAVAILABLE, cùng requestId.
-3. Thử lại có giới hạn/circuit breaker nếu thiết kế cho phép, không thực thi trước khi xác định quyền.
-4. Không chuyển về PERMIT chỉ vì cache vừa hết hạn hoặc PDP bị quá tải.
+1. Return an appropriate infrastructure error and **do not execute the action**.
+2. Log an operational code such as `POLICY_EVALUATION_UNAVAILABLE` alongside `requestId`.
+3. Retry with bounds/circuit breaker if design permits; never execute before determining permissions.
+4. Never fall back to PERMIT simply because cache just expired or PDP is overloaded.
 
-Có thể giữ một operational negative cache rất ngắn để hạn chế retry vào dịch vụ đang lỗi, nhưng **không được biến nó thành quyết định chính sách** và không cấp quyền. Với stale Permit, mọi ngoại lệ sử dụng sau lỗi PDP phải là **chính sách rủi ro được chấp thuận rõ ràng**, không phải catch-all fallback mặc định.
+A very short operational negative cache can be kept to limit retries to a failing service, yet **it must never be turned into a policy decision** and must never grant access. For stale Permits, any exception permitting use after PDP failure must be an **explicitly approved risk policy**, never a default catch-all fallback.
 
-## 14. Bảo vệ cache store và cách ly tenant
+## 14. Protecting the cache store and isolating tenants
 
-Một cache PDP có thể tiết lộ metadata nhạy cảm: ai có quyền trên object nào, policy ID, ACL, phạm vi dữ liệu, trạng thái grant nâng quyền hoặc sự tồn tại của tài nguyên.
+A PDP cache can disclose sensitive metadata: who has permission on which object, policy IDs, ACLs, data scopes, elevated grant states, or resource existence.
 
-**Biện pháp bắt buộc theo threat model:**
+**Mandatory mitigations per threat model:**
 
-- Cache key có tenant namespace và resource namespace; không gộp userId và resourceId mơ hồ.
-- Chỉ PEP/PDP tin cậy được đọc/ghi entry; xác thực service identity và giới hạn ACL trên cache.
-- Không chấp nhận một cached decision do browser gửi lên rồi cho phép ngay.
-- Không dùng raw bearer token, OTP, secret hoặc toàn bộ request body làm key/log.
-- Không ghi raw payload cache chứa PII vào telemetry không được bảo vệ.
-- Với cache tập trung, bảo vệ kênh truyền, snapshot/backup và quyền vận hành.
-- Có namespace riêng giữa dev/staging/prod; không chia sẻ môi trường production với test.
-- Khi cần, dùng mã hóa key/value, nhưng mã hóa không thay thế quyền đọc/ghi và isolation.
+- Cache keys have tenant and resource namespaces; never ambiguously combine `userId` and `resourceId`.
+- Only trusted PEPs/PDPs can read/write entries; authenticate service identities and restrict cache ACLs.
+- Never accept a browser-sent cached decision and allow immediately.
+- Never use raw bearer tokens, OTPs, secrets, or entire request bodies as keys/logs.
+- Never log raw cache payloads containing PII into unprotected telemetry.
+- For centralized caches, protect transport channels, snapshots/backups, and operator permissions.
+- Maintain separate namespaces across dev/staging/prod; never share production environments with tests.
+- When needed, encrypt keys/values, though encryption does not replace read/write permissions and isolation.
 
-### Cache poisoning và nhầm khóa
+### Cache poisoning and key confusion
 
-Nếu client khai tenantId trong body rồi server dùng trực tiếp làm key, có thể xảy ra trường hợp **entry của một tenant được ghi vào namespace tenant khác**. Phải xác minh tenant từ principal đã xác thực, resource từ truy vấn theo tenant và PDP input từ service tin cậy.
+If a client declares `tenantId` in the body and the server uses it directly as a key, **one tenant's entry could be written into another tenant's namespace**. Derive tenant from authenticated principal, resource from tenant-scoped queries, and PDP inputs from trusted services.
 
-Nên lưu metadata của entry như schemaVersion, inputDigest, policyVersion, source/authority khi có ích. PEP phải từ chối entry sai định dạng, khác namespace, khác revision hoặc đến từ nguồn không đáng tin.
+Store entry metadata such as `schemaVersion`, `inputDigest`, `policyVersion`, and source/authority where helpful. PEPs must reject entries with invalid schemas, mismatched namespaces, mismatched revisions, or untrusted origins.
 
-### Response cache là đường lộ dữ liệu riêng
+### Response caches are a separate data leak channel
 
-Một API đã kiểm tra PDP đúng ở request đầu nhưng CDN/shared HTTP cache sau đó trả body cho user khác vẫn là lỗ hổng. Đối với dữ liệu cá nhân theo tenant, phải chọn Cache-Control phù hợp như **private/no-store** theo tính chất response, và thiết kế response cache key theo chủ thể/scope nếu cache nội dung.
+An API that checked PDP properly on the first request still has a vulnerability if a CDN/shared HTTP cache subsequently serves the body to another user. For tenant-scoped personal data, pick proper `Cache-Control` like **private/no-store** based on response nature, and key response caches by subject/scope when caching content.
 
-## 15. Concurrency, cache stampede và nhiều vùng
+## 15. Concurrency, cache stampede, and multi-region
 
 ### Cache stampede
 
-Khi entry hết hạn và hàng trăm request cùng miss, PDP có thể quá tải. Có thể dùng:
+When an entry expires and hundreds of requests miss simultaneously, the PDP can overload. Use:
 
-- **Singleflight/request coalescing** chỉ trong phạm vi **cùng key đầy đủ**.
-- **Jitter TTL** để tránh hết hạn đồng loạt.
-- Rate limit và giới hạn concurrency tới PDP, retry có kiểm soát.
-- Circuit breaker cho phụ thuộc hạ tầng nhưng không tạo fallback Permit.
+- **Singleflight/request coalescing** strictly scoped to the **exact same full key**.
+- **TTL jitter** to prevent simultaneous expiration.
+- Rate limits and concurrency caps to PDP, bounded retries.
+- Circuit breakers for infrastructure dependencies without creating Permit fallbacks.
 
-Không gộp evaluation của Alice và Bob chỉ vì cùng role. Các request dùng chung evaluation vẫn phải kiểm tra nghĩa vụ và data scope cho lần thực thi hiện tại.
+Never coalesce Alice's and Bob's evaluations simply because they share a role. Requests sharing an evaluation must still verify obligations and data scope for the current execution.
 
-### Race giữa write cache và revoke
+### Race between cache write and revoke
 
-Kịch bản:
+Scenario:
 
-1. Request A đọc entitlementsRevision=9.
-2. A gọi PDP nhưng response chưa về.
-3. Admin thu hồi quyền và tăng revision lên 10.
-4. A nhận PERMIT của revision 9 và ghi cache.
+1. Request A reads `entitlementsRevision=9`.
+2. A calls PDP while response is still in flight.
+3. Admin revokes permission and increments revision to 10.
+4. A receives revision 9 PERMIT and writes to cache.
 
-Nếu tất cả PEP lấy revision **mới nhất đáng tin** trước khi chấp nhận cache thì entry revision 9 không được dùng ở request mới. Tuy nhiên request A đã bắt đầu trước khi revoke có thể vẫn thực thi nếu không có kiểm tra tại commit. Phải phân biệt **ngăn cache reuse sai** với **bảo đảm giao dịch không commit sau revoke**.
+If all PEPs fetch the **latest trusted** revision before accepting cached entries, the revision 9 entry will not be used by new requests. However, request A (which started before revocation) may still execute unless commit-time checks exist. Distinguish **preventing wrong cache reuse** from **ensuring transactions do not commit post-revocation**.
 
-Các biện pháp có thể phối hợp: versioned key, conditional cache write, invalidation broadcast, kiểm tra revision gần thời điểm thực thi và transaction/lock với thao tác nhạy cảm.
+Measures that can be combined: versioned keys, conditional cache writes, invalidation broadcasts, near-execution revision checks, and transactions/locks for sensitive operations.
 
 ### Multi-region/replica lag
 
-Vùng B có thể chưa thấy revoke đã commit ở vùng A. Việc đọc revision từ replica eventual-consistent có thể vẫn trả 9 dù nguồn đã 10. Nếu action bắt buộc revoke tức thời, không dùng replica đó làm bằng chứng tính mới duy nhất. Đối với action ít rủi ro, tổ chức có thể định nghĩa **cửa sổ stale hữu hạn** và giám sát độ trễ.
+Region B may not yet see a revocation committed in region A. Reading revisions from an eventual-consistent replica can still return 9 even though the source is at 10. If an action mandates immediate revocation, do not use that replica as sole proof of freshness. For low-risk actions, organizations can define a **bounded stale window** and monitor lag.
 
-### Eviction không được ảnh hưởng quyền
+### Eviction must not affect permissions
 
-Entry bị evict chỉ dẫn đến đánh giá mới hoặc lỗi an toàn; không được khiến PEP bỏ qua kiểm tra. Một cache miss chậm thường ít nguy hiểm hơn một cache hit trả quyền sai.
+An evicted entry only triggers a fresh evaluation or safe error; it must never cause the PEP to skip checks. A slow cache miss is far less dangerous than a cache hit granting wrong permissions.
 
-## 16. Logging, audit và quan sát hệ thống cache
+## 16. Logging, auditing, and observing the cache system
 
-Giảm số lần gọi PDP không được làm mất audit về **việc thi hành quyền**. Khi PEP sử dụng cached PERMIT để trả dữ liệu nhạy cảm, vẫn cần một event gắn với request/action/resource hiện tại.
+Reducing PDP calls must not erase audit trails of **permission enforcement**. When a PEP uses a cached PERMIT to return sensitive data, an event tied to the current request/action/resource is still needed.
 
 ~~~json
 {
@@ -734,56 +734,56 @@ Giảm số lần gọi PDP không được làm mất audit về **việc thi h
 }
 ~~~
 
-**cachedDecisionId** liên kết lần đánh giá PDP trước, không phải ID chứng minh PDP vừa đánh giá lại. Nên có enforcement event ID riêng và sự kiện outcome sau khi thao tác nghiệp vụ hoàn tất. Event từ cache vẫn phải tuân thủ redaction, tenant isolation và thời hạn lưu như audit khác.
+**`cachedDecisionId`** links back to the earlier PDP evaluation, not an ID proving the PDP just re-evaluated. Maintain a separate enforcement event ID and an outcome event after the business operation finishes. Cache-sourced events must obey redaction, tenant isolation, and retention rules like any other audit record.
 
-| Metric | Dùng để phát hiện |
+| Metric | Used to detect |
 | --- | --- |
-| Decision cache hit/miss theo action và risk tier | Lợi ích hiệu năng và mức độ bypass |
-| Miss reason: TTL/version/bypass/invalid-schema | Lý do cache không dùng được |
-| PDP latency, error rate, timeout | Sự cố policy evaluation |
-| INDETERMINATE và fail-closed count | Khả năng bảo vệ khi dependency lỗi |
-| Invalidation lag, epoch mismatch | Độ trễ quyền mới/thu hồi đến các PEP |
-| Cache hit nhưng obligation không đáp ứng | Có dấu hiệu lạm dụng/thiếu proof |
-| Cached PERMIT sau revoke | Dấu hiệu cửa sổ stale nguy hiểm |
-| Audit events từ PDP và PEP | Kiểm tra đủ vết và tránh đếm trùng |
+| Decision cache hit/miss by action and risk tier | Performance benefit and bypass rate |
+| Miss reason: TTL/version/bypass/invalid-schema | Why cache could not be used |
+| PDP latency, error rate, timeout | Policy evaluation failures |
+| INDETERMINATE and fail-closed count | Protection behavior during dependency failures |
+| Invalidation lag, epoch mismatch | Delay for new/revoked permissions reaching PEPs |
+| Cache hit yet obligation unmet | Signs of abuse/missing proof |
+| Cached PERMIT after revoke | Signs of dangerous stale windows |
+| Audit events from PDP and PEP | Verifying complete trails and avoiding double-counting |
 
-Không đưa userId/resourceId tự do thành label metric cardinality cao. Có thể dùng log/audit có quyền đọc chặt cho thông tin định danh, còn metric dùng action, decision, riskTier và reasonCode chuẩn hóa.
+Avoid putting unbounded `userId`/`resourceId` in high-cardinality metric labels. Restricted-access logs/audits can hold identifiers, while metrics use normalized action, decision, riskTier, and reasonCode.
 
-**Hit rate cao không chứng minh cache an toàn.** Quan trọng hơn là revocation correctness, scope enforcement, consistency, hiệu lực nghĩa vụ và tỷ lệ hành động nhạy cảm được đánh giá mới khi cần.
+**High hit rate does not prove a cache is safe.** Far more important are revocation correctness, scope enforcement, consistency, obligation validity, and the rate at which sensitive actions are freshly evaluated when needed.
 
-## 17. Ma trận kiểm thử Cache PDP response
+## 17. PDP response cache testing matrix
 
-Kiểm thử nên chạy ở **API/PEP, PDP, cache và source of truth**. Tạo ít nhất hai principal, hai tenant và hai resource có ACL khác nhau; kiểm chứng cả response và tác động thực tế.
+Tests should exercise **API/PEP, PDP, cache, and source of truth**. Create at least two principals, two tenants, and two resources with differing ACLs; verify both responses and real side effects.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Alice có quyền report:run R17 tenant A | Có thể PERMIT và cache hit đúng scope |
-| Bob cùng role nhưng không có ACL R17 | Không nhận PERMIT của Alice |
-| Alice có view nhưng không có export | PERMIT view không cấp export |
-| Alice chuyển active tenant sang B | Không dùng entry tenant A |
-| Resource khác type nhưng trùng ID | Không trùng key giữa resource types |
-| ACL R17 thay đổi từ Permit thành Deny | Revision/invalidation ngăn dùng lại entry cũ |
-| Role của Alice bị thu hồi | Không dùng PERMIT vượt revocation SLA |
-| Bob được cấp quyền mới | Stale DENY được refresh đúng theo chính sách |
-| Policy v17 được cập nhật lên v18 | Key/revision không dùng response v17 |
-| Resource đổi owner/classification/state | Cache miss hoặc evaluation mới |
-| Thời gian vượt mốc policy cấm | Không dùng PERMIT quá validUntil |
-| Device posture hoặc risk thay đổi | Không dùng Permit cho context cũ |
-| Step-up challenge hết hạn/đã dùng | Cache không bỏ qua xác minh mới |
-| Approval bị thu hồi | Không commit nhạy cảm theo quyết định cũ |
-| PDP timeout khi miss | Fail closed, không default PERMIT |
-| Revision authority lỗi | Không dùng cached Permit nếu freshness không xác minh được |
-| Redis trả sai schema/entry bị sửa | Không tin dữ liệu, miss/lỗi an toàn |
-| Client chèn decision hoặc tenant giả | Backend không chấp nhận |
-| Hai request đồng thời sau eviction | Singleflight đúng key, không cross-user/tenant |
-| Invalidation event đến trễ/lặp/sai thứ tự | Không khôi phục revision cũ |
-| Multi-region replica có lag | Hành vi đúng revoke SLA; high-risk fail closed |
-| PERMIT scope D1 | Query không bao giờ trả D2 |
-| Audit obligation trong response | Có audit phù hợp ở mỗi lần thực thi |
-| List/search/export/job background | Có PEP kiểm tra đúng và fresh check khi cần |
-| Cache process restart/eviction | Chỉ ảnh hưởng hiệu năng, không nới quyền |
+| Alice has `report:run` on R17 tenant A | Can PERMIT and cache hit with right scope |
+| Bob has same role but no ACL on R17 | Does not receive Alice's PERMIT |
+| Alice has view but not export | View PERMIT does not grant export |
+| Alice switches active tenant to B | Does not use tenant A entry |
+| Different resource types with colliding ID | No key collision across resource types |
+| ACL on R17 changes from Permit to Deny | Revision/invalidation prevents reusing old entry |
+| Alice's role is revoked | Does not use PERMIT past revocation SLA |
+| Bob is granted new permission | Stale DENY refreshes per policy |
+| Policy v17 updated to v18 | Keys/revisions do not use v17 responses |
+| Resource changes owner/classification/state | Cache miss or fresh evaluation |
+| Time crosses policy disallow threshold | Does not use PERMIT past `validUntil` |
+| Device posture or risk changes | Does not use Permit from old context |
+| Step-up challenge expired/consumed | Cache does not bypass fresh verification |
+| Approval revoked | Sensitive operation does not commit on old decision |
+| PDP times out on miss | Fail closed, never default PERMIT |
+| Revision authority fails | Never use cached Permit if freshness cannot be verified |
+| Redis returns bad schema/tampered entry | Untrusted data rejected; safe miss/error |
+| Client injects spoofed decision or tenant | Backend rejects |
+| Two concurrent requests after eviction | Singleflight on exact key, no cross-user/tenant |
+| Invalidation event arrives late/duplicated/out of order | Never restores old revision |
+| Multi-region replica lags | Behavior meets revoke SLA; high-risk fails closed |
+| PERMIT scope D1 | Query never returns D2 |
+| Audit obligation in response | Proper audit recorded on every execution |
+| List/search/export/background jobs | Proper PEP checks and fresh checks when needed |
+| Cache process restart/eviction | Affects performance only, never widens permissions |
 
-### Integration test minh họa
+### Illustrative integration test
 
 ~~~typescript
 it("does not reuse Alice's permit for Bob", async () => {
@@ -825,65 +825,65 @@ it("enforces scope even after a cache hit", async () => {
 });
 ~~~
 
-Đây là các test giả định helper. Đặc biệt, **waitForRevocationVisibilityRequiredByPolicy** phải phản ánh SLA đã cam kết; nếu cần revoke tức thời, không dùng sleep như một cách chứng minh tính nhất quán. Cần thêm concurrency tests và failure injection trên nhiều PEP instance, replica và Redis thật hoặc môi trường có semantics tương đương.
+These tests use hypothetical helpers. In particular, **`waitForRevocationVisibilityRequiredByPolicy`** must reflect the committed SLA; if immediate revocation is required, never use `sleep` as proof of consistency. Add concurrency tests and failure injection across multiple PEP instances, replicas, and real Redis or an environment with equivalent semantics.
 
-## 18. Tình huống thực hành: Báo cáo SaaS đa tenant
+## 18. Practical scenario: Multi-tenant SaaS reporting
 
-Hệ thống có hai tenant **T-A** và **T-B**:
+A system has two tenants **T-A** and **T-B**:
 
-| Thành phần | Thông tin |
+| Component | Details |
 | --- | --- |
-| Alice | Analyst của T-A, có ACL xem R17 nhưng chỉ dữ liệu D1 |
-| Bob | Analyst của T-A, không có ACL trên R17 |
-| Carol | Finance Manager của T-A, được export R17 sau step-up |
-| Dave | Admin của T-B, không có quyền tài nguyên T-A |
-| Report R17 | Tenant A, ACL version 22, chứa D1 và D2 |
-| Policy | v17, có điều kiện role, ACL, tenant, data scope và assurance |
-| Cache | L1 TTL 30 giây, L2 TTL 2 phút, invalidation theo ACL/policy |
+| Alice | Analyst in T-A, has ACL to view R17 but only D1 data |
+| Bob | Analyst in T-A, has no ACL on R17 |
+| Carol | Finance Manager in T-A, allowed to export R17 after step-up |
+| Dave | Admin in T-B, has no permissions on T-A resources |
+| Report R17 | Tenant A, ACL version 22, contains D1 and D2 |
+| Policy | v17, with role, ACL, tenant, data scope, and assurance conditions |
+| Cache | L1 TTL 30 seconds, L2 TTL 2 minutes, invalidation on ACL/policy |
 
-Tổ chức quy định một SLA thu hồi quyền đọc nhạy cảm; quyền export cần **fresh authorization tại bước khởi tạo và lúc job thực thi nếu chính sách yêu cầu**.
+The organization specifies an SLA for revoking sensitive read permissions; export permissions require **fresh authorization at initiation and at job execution if policy requires**.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Alice chạy R17 lần thứ hai với cùng context. Khi nào được dùng cache?
-2. Bob gọi R17. Nếu key chỉ gồm role=Analyst và reportId=R17, điều gì xảy ra?
-3. Alice chuyển sang tenant B bằng cùng tài khoản. Có dùng kết quả T-A không?
-4. ACL bị thu hồi, L1 chưa nhận sự kiện nhưng nguồn version đã tăng 22 → 23. PEP phải làm gì?
-5. Policy cấm xem sau 18:00. Alice được PERMIT lúc 17:59 với TTL 5 phút: có được hit lúc 18:01 không?
-6. Carol xác thực step-up cho export E1 rồi thử dùng proof đó với E2. Có an toàn không?
-7. PDP timeout khi Carol yêu cầu export rủi ro cao. Có dùng Permit cũ được không?
-8. Cache trả Permit giới hạn D1, API query cả D1 và D2. Lỗi thuộc về thành phần nào?
-9. Alice mất quyền sau khi server đã đọc revision nhưng trước khi commit một thay đổi nhạy cảm. TTL có đủ không?
-10. Sau cập nhật policy v17 thành v18, có phải xóa mọi key ngay không?
+1. Alice runs R17 a second time with the same context. When may the cache be used?
+2. Bob calls R17. If the key only contains `role=Analyst` and `reportId=R17`, what happens?
+3. Alice switches to tenant B with the same account. May T-A's result be used?
+4. ACL is revoked, L1 hasn't received the event yet, but the version source incremented 22 → 23. What must the PEP do?
+5. Policy forbids viewing after 18:00. Alice gets PERMIT at 17:59 with a 5-minute TTL: can she cache-hit at 18:01?
+6. Carol completes step-up for export E1 then tries using that proof for E2. Is that safe?
+7. PDP times out when Carol requests a high-risk export. Can an old Permit be used?
+8. Cache returns Permit restricted to D1, API queries both D1 and D2. Which component is at fault?
+9. Alice loses permission after the server read the revision but before committing a sensitive change. Is TTL sufficient?
+10. After updating policy v17 to v18, must every key be deleted immediately?
 
-**Đáp án:**
+**Answers:**
 
-1. Cache key đúng user/tenant/action/resource/context/revisions, còn hạn; PEP thực thi đúng scope và nghĩa vụ cho request mới.
-2. **Cross-user access:** Bob nhận quyết định của Alice. Cần subject/ACL và version liên quan.
-3. **Không.** Active tenant là input phân quyền; quyết định của T-A không dùng cho T-B.
-4. Bỏ cache version 22, tính lại theo revision 23. Invalidation đến trễ không phải lý do dùng Permit cũ.
-5. **Không.** Effective expiry không được vượt mốc 18:00 nếu rule có giới hạn đó.
-6. **Không** nếu proof được ràng buộc một lần với giao dịch E1; cần proof hợp lệ riêng theo policy E2.
-7. **Không.** Export cần fresh authorization, gặp lỗi thì fail closed.
-8. **PEP enforcement lỗi.** Cached PERMIT không bao giờ cho phép bỏ row/column scope.
-9. **Không.** Cần kiểm tra quyền/version trong ranh giới nhất quán của commit.
-10. Có thể dùng version/epoch tin cậy để không truy cập key v17. Key cũ vẫn cần TTL/eviction, và tính mới của version phải được bảo đảm.
+1. Cache key matches exact user/tenant/action/resource/context/revisions and is unexpired; PEP enforces scope and obligations for the new request.
+2. **Cross-user access:** Bob receives Alice's decision. Subject/ACL and relevant versions are needed.
+3. **No.** Active tenant is an authorization input; T-A's decision must not be used for T-B.
+4. Discard version 22 cache, recompute at revision 23. Late invalidation is never an excuse to use an old Permit.
+5. **No.** Effective expiry must not exceed 18:00 if the rule carries that restriction.
+6. **No** if the proof is single-use bound to transaction E1; a separate valid proof per policy for E2 is required.
+7. **No.** Export requires fresh authorization; fail closed on errors.
+8. **PEP enforcement bug.** Cached PERMIT never permits dropping row/column scope.
+9. **No.** Permissions/versions must be checked inside the commit consistency boundary.
+10. Trusted versions/epochs can be used so v17 keys are no longer accessed. Old keys still need TTL/eviction, and version freshness must be guaranteed.
 
-## 19. Checklist triển khai an toàn
+## 19. Safe implementation checklist
 
-- [ ] Phân biệt rõ policy cache, attribute cache, PDP decision cache và HTTP/data cache.
-- [ ] Xác định hợp đồng PDP theo subject, action, resource, context, tenant và toàn bộ dependency.
-- [ ] Key có namespace, tenant, subject, action, resource, policy và revision liên quan.
-- [ ] Canonicalization/fingerprint có version và không tin context/decision do client tự khai.
-- [ ] Cache entry giữ đầy đủ decision, effective scope, obligations, policy version và thời hạn.
-- [ ] PEP kiểm tra nghĩa vụ cho request hiện tại, áp dụng dữ liệu đúng scope và ghi audit.
-- [ ] Có revocation SLA, TTL/validUntil và invalidation phù hợp mức rủi ro.
-- [ ] Version và dependency đến từ authority đáng tin; xử lý event trễ/trùng/sai thứ tự.
-- [ ] Hành động nhạy cảm fresh-evaluate và recheck ngay trước commit theo consistency phù hợp.
-- [ ] DENY/NOT_APPLICABLE áp dụng default deny; INDETERMINATE không thành Permit.
-- [ ] Cache/revision/PDP lỗi hoặc entry sai schema không tạo fail-open.
-- [ ] Cache key/value được bảo vệ khỏi cross-tenant, poisoning và rò rỉ thông tin.
-- [ ] Có metric hit/miss, PDP lỗi, invalidation lag, stale Permit và audit enforcement.
-- [ ] Test cross-user/cross-tenant, thay role/ACL/policy, context boundary, race/TOCTOU và multi-region.
+- [ ] Clearly distinguish policy cache, attribute cache, PDP decision cache, and HTTP/data cache.
+- [ ] Define the PDP contract by subject, action, resource, context, tenant, and all dependencies.
+- [ ] Keys include namespace, tenant, subject, action, resource, policy, and relevant revisions.
+- [ ] Canonicalization/fingerprinting is versioned and never trusts client-asserted context/decisions.
+- [ ] Cache entries preserve complete decision, effective scope, obligations, policy version, and expiration.
+- [ ] PEP verifies obligations for the current request, applies scoped data, and writes audits.
+- [ ] Have a revocation SLA, TTL/`validUntil`, and invalidation aligned with risk level.
+- [ ] Versions and dependencies come from trusted authorities; handle delayed/duplicate/out-of-order events.
+- [ ] Sensitive actions freshly evaluate and recheck right before commit under appropriate consistency.
+- [ ] DENY/NOT_APPLICABLE apply default deny; INDETERMINATE never becomes Permit.
+- [ ] Cache/revision/PDP errors or malformed entries never cause fail-open.
+- [ ] Cache keys/values are protected from cross-tenant access, poisoning, and info leaks.
+- [ ] Have hit/miss metrics, PDP error counts, invalidation lag, stale Permits, and enforcement audits.
+- [ ] Test cross-user/cross-tenant, role/ACL/policy changes, context boundaries, races/TOCTOU, and multi-region.
 
-**Ghi nhớ:** Cache PDP response chỉ được tái sử dụng khi **quyết định còn đúng với chính chủ thể, hành động, tài nguyên, tenant, ngữ cảnh và các phiên bản quyền/chính sách ảnh hưởng tới nó**, đồng thời PEP thực thi đầy đủ phạm vi và nghĩa vụ. Cache có thể làm authorization nhanh hơn; nó **không được biến quyền đã thu hồi thành quyền còn hiệu lực** hoặc biến sự cố đánh giá chính sách thành quyền truy cập.
+**Key takeaways:** A cached PDP response may only be reused when **the decision remains valid for the exact subject, action, resource, tenant, context, and permission/policy versions affecting it**, while the PEP fully enforces scope and obligations. Caching can make authorization faster; it **must never turn revoked permissions into active permissions** or turn policy evaluation outages into access grants.

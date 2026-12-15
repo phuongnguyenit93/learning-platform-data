@@ -1,56 +1,56 @@
-# Object-level API check: kiểm tra quyền trên đúng đối tượng khi gọi API
+# Object-level API check: checking permissions on the exact object when calling an API
 
-Trong một hệ thống quản lý báo cáo nhiều tenant, Lan đã đăng nhập và được phép xem báo cáo `R-17` thuộc dự án P-10 của tenant A:
+In a multi-tenant report management system, Lan is logged in and permitted to view report `R-17` belonging to project P-10 of tenant A:
 
 ```http
 GET /api/tenants/A/projects/P-10/reports/R-17
 Authorization: Bearer <access-token>
 ```
 
-Lan thay ID thành `R-99`. Nếu backend chỉ kiểm tra “Lan đã đăng nhập” hoặc “Lan có role viewer” rồi chạy `SELECT * FROM reports WHERE id = :reportId`, API có thể trả tài liệu thuộc dự án khác hoặc tenant khác. Lan không cần hack mật khẩu hay đoán JWT: **thay một ID là đủ để thử vượt phạm vi phân quyền**.
+Lan changes the ID to `R-99`. If the backend checks only "Lan is logged in" or "Lan has the viewer role" and runs `SELECT * FROM reports WHERE id = :reportId`, the API can return a document belonging to another project or another tenant. Lan does not need to crack passwords or guess JWTs: **swapping one ID is enough to try crossing authorization boundaries**.
 
-Đây là dạng **Broken Object Level Authorization (BOLA)**, thường còn được gọi là **Insecure Direct Object Reference (IDOR)**. Lỗ hổng xuất hiện khi API dùng định danh một đối tượng từ request nhưng **không kiểm tra chủ thể có quyền thực hiện action trên chính đối tượng đó**. Nó có thể xảy ra trên GET, PATCH, DELETE, export, approve, chuyển owner, tải file, GraphQL, batch và cả background job.
+This is **Broken Object Level Authorization (BOLA)**, often also called **Insecure Direct Object Reference (IDOR)**. The vulnerability arises when an API takes an object identifier from a request yet **fails to verify that the subject is authorized to perform the action on that exact object**. It can occur on GET, PATCH, DELETE, export, approve, ownership transfer, file download, GraphQL, batch, and even background jobs.
 
-**Object-level API check** là việc tại **server** xác minh đầy đủ:
+An **object-level API check** is the **server-side** verification of:
 
 ```text
-subject được xác thực
-  + action thật mà API sắp thực hiện
-  + resource thật lấy từ nguồn dữ liệu đáng tin
-  + tenant, quan hệ, ACL và ngữ cảnh hiện hành
-  -> quyết định PERMIT / DENY / không thể đánh giá
+authenticated subject
+  + actual action the API is about to perform
+  + authoritative resource fetched from a trusted data source
+  + tenant, relationships, ACLs, and current context
+  -> decision PERMIT / DENY / unable to evaluate
 ```
 
-Bài nằm trong chương **API authorization**, thuộc module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Mục tiêu của module là nắm chủ thể–hành động–tài nguyên–ngữ cảnh, phân biệt **authentication** với **authorization**, phối hợp RBAC, ABAC, quyền theo đối tượng và tenant, thực thi ở server, quản lý policy/audit và kiểm thử lỗi truy cập. Bài này tập trung vào **điểm kiểm tra object thực tế trong API** chứ không chỉ định nghĩa lý thuyết.
+This lesson belongs to the **API authorization** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The module aims to cover subject–action–resource–context, distinguishing **authentication** from **authorization**, combining RBAC, ABAC, object-level and tenant-level permissions, server-side enforcement, policy/audit management, and testing access flaws. This lesson focuses on **real object-level enforcement points in APIs**, not just theoretical definitions.
 
-## 1. Authentication không thay thế kiểm tra từng đối tượng
+## 1. Authentication does not replace per-object checks
 
-Một access token hợp lệ trả lời: **ai đang gửi request** và các claim đã được xác minh trong hợp đồng token. Nó **không tự trả lời** người đó có thể đọc/sửa tài liệu nào.
+A valid access token answers: **who is sending the request** and what claims were verified under the token contract. It **does not answer** which documents that person may read or edit.
 
-| Điều đã biết | Điều chưa thể kết luận |
+| What is known | What cannot be concluded |
 | --- | --- |
-| Lan đăng nhập thành công | Lan được đọc mọi báo cáo |
-| Lan có role `viewer` ở tenant A | Lan được xem báo cáo của mọi project A |
-| Lan là owner của R-17 | Lan là owner của R-99 |
-| URL ghi `/tenants/A/` | Tài nguyên thực sự thuộc A |
-| Report ID là UUID rất khó đoán | Người biết UUID có quyền truy cập |
-| Gateway cho phép tuyến `report.read` đi tiếp | Backend phải trả report được yêu cầu |
-| UI không hiển thị nút Delete | API DELETE không thể bị gọi trực tiếp |
-| SQL trả đúng một row | User có quyền với row đó |
+| Lan logged in successfully | Lan can read every report |
+| Lan holds role `viewer` in tenant A | Lan can view reports in every project of A |
+| Lan is the owner of R-17 | Lan is the owner of R-99 |
+| The URL says `/tenants/A/` | The resource actually belongs to A |
+| Report ID is a hard-to-guess UUID | Anyone knowing the UUID has access rights |
+| Gateway allowed the `report.read` route through | Backend must return the requested report |
+| UI hides the Delete button | DELETE API cannot be called directly |
+| SQL returned one row | The user has permission on that row |
 
-**Bất biến quan trọng:** mọi request thực hiện thao tác trên object phải xác minh quyền đối với **object đang được sử dụng**. Chỉ xác thực user và chỉ kiểm tra chức năng không đủ.
+**Core invariant:** every request operating on an object must verify permission for **the exact object being used**. Authenticating the user and checking only the function is not enough.
 
-### BOLA và BFLA khác nhau nhưng có thể cùng xuất hiện
+### BOLA and BFLA differ yet can occur together
 
-- **BOLA:** user có thể sử dụng chức năng nhưng truy cập **đối tượng không được phép**. Ví dụ viewer đọc hóa đơn của người khác qua ID.
-- **Broken Function Level Authorization (BFLA):** user sử dụng **chức năng/action** vốn không được cấp. Ví dụ viewer gọi endpoint `/admin/users/grant-role`.
-- Một request có thể bị cả hai: user không có quyền `invoice.approve` và cũng không thuộc tenant chứa invoice.
+- **BOLA:** the user is allowed to use the function yet accesses an **unauthorized object**. For example, a viewer reads someone else's invoice by changing the ID.
+- **Broken Function Level Authorization (BFLA):** the user invokes a **function/action** they were never granted. For example, a viewer calls `/admin/users/grant-role`.
+- A single request can trigger both: a user lacks `invoice.approve` and also does not belong to the tenant owning the invoice.
 
-Kiểm tra đúng cần đánh giá **cả action lẫn object**. Khi một policy chỉ cho phép `report.read`, không được suy ra `report.export` hay `report.delete` cũng được phép.
+Proper checks evaluate **both action and object**. When a policy allows only `report.read`, it must not imply `report.export` or `report.delete` is permitted as well.
 
-## 2. Mô hình quyết định với chủ thể, hành động, tài nguyên và ngữ cảnh
+## 2. Decision model with subject, action, resource, and context
 
-Giả sử user Lan có membership active ở A/P-10 và role `editor`. Báo cáo R-17 thuộc A/P-10, còn R-99 thuộc A/P-20.
+Suppose user Lan has an active membership in A/P-10 and role `editor`. Report R-17 belongs to A/P-10, while R-99 belongs to A/P-20.
 
 ```text
 authorize(
@@ -72,40 +72,40 @@ authorize(
 )
 ```
 
-Quyết định có thể dựa trên:
+Decisions may rely on:
 
-1. **Identity:** subject đã được xác thực và session còn hợp lệ.
-2. **Tenant:** membership hiện hành của subject trong tenant được chọn và tenant thực của resource phải phù hợp.
-3. **Object scope:** user thuộc project của resource, là owner hoặc có ACL/relationship grant **đúng đối tượng**, theo policy.
-4. **Action:** quyền `read` khác `update`, `export`, `delete`, `approve` và `share`.
-5. **ABAC:** trạng thái draft/published, classification, legal hold, hạn mức, MFA, mục đích truy cập, thời hạn.
-6. **Field constraints:** có quyền với record không tự cho quyền xem/sửa mọi field.
-7. **Time/consistency:** quyền và trạng thái phải còn hiệu lực ở mốc đọc/commit theo chính sách.
-8. **Obligations:** audit, mask, watermark, phê duyệt hoặc step-up nếu bắt buộc.
+1. **Identity:** subject is authenticated and session remains valid.
+2. **Tenant:** subject's current membership in the selected tenant and the resource's actual tenant must align.
+3. **Object scope:** user belongs to the resource's project, is owner, or has an **exact-object** ACL/relationship grant per policy.
+4. **Action:** `read` differs from `update`, `export`, `delete`, `approve`, and `share`.
+5. **ABAC:** draft/published state, classification, legal hold, limits, MFA, access purpose, expiry.
+6. **Field constraints:** access to a record does not grant viewing/editing every field.
+7. **Time/consistency:** permissions and state must still be valid at read/commit time per policy.
+8. **Obligations:** audit, masking, watermarking, approval, or step-up when mandatory.
 
-**Quyền đọc R-17 không truyền sang R-99.** Nếu R-99 ở đúng tenant nhưng project khác, kiểm tra tenant thành công vẫn chưa đủ.
+**Permission to read R-17 does not carry over to R-99.** Even if R-99 is in the same tenant yet a different project, passing the tenant check is still not enough.
 
-### Đường đi quyết định API
+### API decision path
 
 ```mermaid
 flowchart TD
-    REQ["HTTP / GraphQL / RPC request"] --> AUTH["Xác thực actor + xác minh tenant được chọn"]
-    AUTH --> ROUTE["Route/method -> action server-side"]
-    ROUTE --> LOAD["Tra resource thật với tenant scope"]
-    LOAD --> DEC{"PDP: action trên resource này được Permit?"}
-    DEC -->|DENY / không đủ dữ kiện| STOP["Không trả dữ liệu, không làm side effect"]
-    DEC -->|PERMIT| OBL["PEP kiểm tra nghĩa vụ, field và state"]
-    OBL --> EXEC{"Action có ghi dữ liệu?"}
-    EXEC -->|Không| DTO["Projection đã được cấp quyền -> Response"]
-    EXEC -->|Có| TX["Conditional transaction, version, audit"]
-    TX --> RES["Commit thành công -> Response an toàn"]
+    REQ["HTTP / GraphQL / RPC request"] --> AUTH["Authenticate actor + verify selected tenant"]
+    AUTH --> ROUTE["Route/method -> server-side action"]
+    ROUTE --> LOAD["Fetch authoritative resource with tenant scope"]
+    LOAD --> DEC{"PDP: action on this resource Permitted?"}
+    DEC -->|DENY / insufficient facts| STOP["Return no data, cause no side effects"]
+    DEC -->|PERMIT| OBL["PEP checks obligations, fields, and state"]
+    OBL --> EXEC{"Does action write data?"}
+    EXEC -->|No| DTO["Authorized projection -> Response"]
+    EXEC -->|Yes| TX["Conditional transaction, version, audit"]
+    TX --> RES["Commit succeeded -> Safe response"]
 ```
 
-Không nên để nhánh nào đi thẳng từ `AUTH` hoặc `LOAD` sang `DTO` mà bỏ `DEC`.
+Never let any branch jump straight from `AUTH` or `LOAD` to `DTO` bypassing `DEC`.
 
-## 3. ID là selector, không phải permission
+## 3. An ID is a selector, not a permission
 
-Client thường điều khiển một hoặc nhiều ID:
+Clients commonly control one or more IDs:
 
 ```http
 GET    /tenants/A/reports/R-17
@@ -115,7 +115,7 @@ POST   /tenants/A/reports/R-17/share
 GET    /tenants/A/projects/P-10/reports/R-17/attachments/F-9
 ```
 
-Các trường `tenantId`, `projectId`, `reportId` và `attachmentId` trong URL là **đầu vào tìm kiếm**. Server phải nạp quan hệ thực từ DB/relationship store và xác minh. Cùng một chuỗi `R-17` có thể tồn tại ở hai tenant nếu khóa là `(tenant_id, id)`.
+Fields `tenantId`, `projectId`, `reportId`, and `attachmentId` in the URL are **lookup inputs**. The server must load real relationships from the DB/relationship store and verify them. The same string `R-17` can exist in two tenants if the key is `(tenant_id, id)`.
 
 ```json
 {
@@ -127,17 +127,17 @@ Các trường `tenantId`, `projectId`, `reportId` và `attachmentId` trong URL 
 }
 ```
 
-JSON trên **không phải bằng chứng quyền**; attacker có thể thay bất kỳ trường nào. Client được phép nói “muốn sửa R-17”, không được tự xác định “R-17 thuộc tôi”.
+The JSON above **is not proof of permission**; an attacker can alter any field. Clients are allowed to say "I want to edit R-17", never to assert "R-17 belongs to me".
 
-### Không dựa vào tính khó đoán ID
+### Do not rely on ID unpredictability
 
-UUID, ULID, random IDs hoặc signed URL có thể **giảm khả năng liệt kê** đối tượng, nhưng không thay authorization. ID có thể lộ trong log, link, email, notification, browser history, telemetry hoặc dữ liệu chia sẻ.
+UUIDs, ULIDs, random IDs, or signed URLs can **reduce object enumeration**, yet they do not replace authorization. IDs can leak in logs, links, emails, notifications, browser history, telemetry, or shared data.
 
-Nếu sản phẩm thật sự dùng **capability URL** để cấp quyền, đó phải là một thiết kế bảo mật có scope, audience, expiry, secrecy, revocation và audit cụ thể. Không tự coi mọi URL chứa ID khó đoán là capability.
+If a product genuinely uses **capability URLs** to grant access, that must be a dedicated security design with explicit scope, audience, expiry, secrecy, revocation, and audit. Never treat every URL containing an unguessable ID as a capability.
 
-### Không để client thay được danh tính quyền
+### Do not let clients swap permission identities
 
-Tuyệt đối không tin:
+Never trust:
 
 ```text
 X-User-Id: admin
@@ -147,49 +147,49 @@ X-Is-Owner: true
 request.body.allowedActions = ["delete", "share"]
 ```
 
-Trừ khi là context được phát và bảo vệ bởi hệ thống tin cậy qua kênh xác thực, những giá trị này chỉ là input không đáng tin. Server lấy principal từ authentication, membership/ACL từ nguồn quyền và object từ DB.
+Unless emitted and protected by a trusted system over an authenticated channel, these values are untrusted input. The server obtains the principal from authentication, membership/ACL from authoritative sources, and objects from the DB.
 
-## 4. Mỗi API action phải được xác định tường minh
+## 4. Every API action must be explicitly identified
 
-Object-level không chỉ là một điều kiện `if (resource.ownerId === user.id)` dùng cho mọi API.
+Object-level checks are not just a single `if (resource.ownerId === user.id)` applied to every API.
 
-| Endpoint | Action canonical | Chính sách object minh họa |
+| Endpoint | Canonical action | Illustrative object policy |
 | --- | --- | --- |
-| `GET /reports/:id` | `report.read` | Membership + quyền xem trên report |
-| `PATCH /reports/:id` | `report.update` | Scope + grant update + trạng thái draft |
-| `DELETE /reports/:id` | `report.delete` | Scope + quyền delete + không legal hold |
-| `POST /reports/:id/share` | `report.share` | Owner/grant share và người nhận phù hợp |
-| `POST /reports/:id/export` | `report.export` | Quyền export, MFA/purpose/field policy |
-| `POST /reports/:id/approve` | `report.approve` | SoD, hạn mức, revision, state |
-| `GET /reports` | `report.list` | Truy vấn lọc theo tập đối tượng được đọc |
-| `POST /reports` | `report.create` | Quyền create trên **parent/project đích** |
-| `POST /reports/bulk-delete` | `report.bulk_delete` + từng `report.delete` | Kiểm tra quyền trên mọi report của lô |
-| `GET /reports/:id/attachments/:fileId` | `attachment.read` | Quan hệ cha–con + quyền trên attachment |
+| `GET /reports/:id` | `report.read` | Membership + read permission on report |
+| `PATCH /reports/:id` | `report.update` | Scope + update grant + draft status |
+| `DELETE /reports/:id` | `report.delete` | Scope + delete permission + no legal hold |
+| `POST /reports/:id/share` | `report.share` | Owner/share grant and eligible recipient |
+| `POST /reports/:id/export` | `report.export` | Export permission, MFA/purpose/field policy |
+| `POST /reports/:id/approve` | `report.approve` | SoD, limits, revision, state |
+| `GET /reports` | `report.list` | Query filtered by readable object set |
+| `POST /reports` | `report.create` | Create permission on **target parent/project** |
+| `POST /reports/bulk-delete` | `report.bulk_delete` + each `report.delete` | Check permission on every report in batch |
+| `GET /reports/:id/attachments/:fileId` | `attachment.read` | Parent–child relationship + attachment permission |
 
-**Action do server gắn từ handler/route**, không phải `?action=read` do client gửi. Nếu alias, version API, GraphQL resolver hoặc worker thực hiện cùng action, cần policy nhất quán.
+**Action is attached by the server from the handler/route**, not `?action=read` sent by the client. If aliases, API versions, GraphQL resolvers, or workers execute the same action, consistent policy is required.
 
-### Quyền owner không tự là quyền admin
+### Owner rights are not admin rights
 
-Một owner có thể được đọc/sửa tài liệu, nhưng không được tự approve hồ sơ mình lập hoặc xóa tài liệu bị legal hold. Một role manager có thể được liệt kê report trong project, nhưng không tự được đọc report restricted ở project khác.
+An owner may read/edit a document yet must not self-approve their own submission or delete a document under legal hold. A manager role may list reports in a project yet must not automatically read restricted reports in another project.
 
-Vì vậy nên mô hình hóa **permission có action** thay vì chỉ gán cờ `canAccess(report)`.
+Therefore model **action-aware permissions** rather than just assigning a `canAccess(report)` flag.
 
-## 5. Mẫu chuẩn cho GET một resource
+## 5. Standard pattern for GET on a single resource
 
-Một handler đọc report an toàn nên theo thứ tự:
+A safe handler reading a report should follow this order:
 
-1. Xác thực principal.
-2. Xác minh tenant selector và membership đang active.
-3. Nạp report thực bằng tenant-scoped lookup.
-4. Tải project/owner/ACL/ABAC attributes được tin cậy.
-5. Quyết định `report.read` trên **report cụ thể**.
-6. Chỉ xây response DTO chứa field được phép.
-7. Hoàn thành audit bắt buộc rồi mới phát response.
+1. Authenticate the principal.
+2. Verify the tenant selector and active membership.
+3. Load the authoritative report via tenant-scoped lookup.
+4. Load trusted project/owner/ACL/ABAC attributes.
+5. Decide `report.read` on that **specific report**.
+6. Build a response DTO containing only permitted fields.
+7. Complete mandatory auditing before sending the response.
 
-### SQL tra đúng tenant và object
+### SQL querying the right tenant and object
 
 ```sql
--- :trustedTenantId được server xác minh từ membership.
+-- :trustedTenantId is server-verified from membership.
 SELECT r.id, r.tenant_id, r.project_id, r.owner_user_id,
        r.status, r.classification, r.version
 FROM reports AS r
@@ -198,19 +198,19 @@ WHERE r.tenant_id = :trustedTenantId
   AND r.deleted_at IS NULL;
 ```
 
-Bản ghi trả về **chưa tự là Permit**. Nó là resource thật để PDP đánh giá. Không trả trực tiếp `SELECT *` hoặc ORM entity trước khi hoàn tất policy.
+A returned record **is not yet Permit**. It is the authoritative resource for the PDP to evaluate. Never return `SELECT *` or an ORM entity directly before completing policy evaluation.
 
-Một số hệ thống kết hợp permission vào query để chỉ tải các row được phép. Cách đó vẫn cần tính đúng scope và action, đặc biệt với ABAC/ACL phức tạp.
+Some systems fold permissions into the query to fetch only permitted rows. That approach still requires accurate scope and action logic, especially with complex ABAC/ACLs.
 
-### Tách lỗi không tồn tại và thiếu quyền
+### Separate nonexistent from unauthorized
 
-Với resource ngoài tenant, endpoint có thể trả `404` để không tiết lộ sự tồn tại. Với resource tồn tại nhưng actor không được phép, `403` hoặc `404` tùy hợp đồng. Không dùng mã lỗi/chi tiết message làm “oracle” cho user dò báo cáo bí mật.
+For out-of-tenant resources, an endpoint may return `404` to avoid disclosing existence. For existing resources where the actor lacks permission, return `403` or `404` per contract. Never turn error codes or detailed messages into an "oracle" allowing users to probe secret reports.
 
-Khi database/PDP lỗi, trả lỗi vận hành phù hợp nhưng **không trả resource**. Không biến lỗi đánh giá thành response `200` với payload thô.
+When the database/PDP fails, return an appropriate operational error and **never return the resource**. Never turn an evaluation error into a `200` response with a raw payload.
 
-## 6. List và search: bảo vệ tập đối tượng, không chỉ từng GET
+## 6. List and search: protect object sets, not just single GETs
 
-Một API có thể bảo vệ `GET /reports/:id` nhưng rò dữ liệu qua:
+An API might protect `GET /reports/:id` yet leak data through:
 
 ```http
 GET /tenants/A/reports
@@ -219,13 +219,13 @@ GET /tenants/A/reports/search?q=budget
 GET /tenants/A/reports/count
 ```
 
-Nếu `findMany()` trả toàn tenant rồi client tự lọc, actor vẫn đã nhận metadata ngoài quyền. Nếu lấy 20 kết quả toàn hệ thống rồi lọc trong ứng dụng, phân trang/count/ranking có thể sai hoặc lộ tín hiệu dữ liệu.
+If `findMany()` returns the whole tenant and the client filters it, the actor still received unauthorized metadata. If the app fetches 20 global rows and filters in memory, pagination/count/ranking break or leak data signals.
 
-**Chính sách list là một query về tập resource được phép xem**, không chỉ kiểm tra role `report.list`.
+**List policy is a query over the permitted resource set**, not just checking a `report.list` role.
 
-### Scoped query theo membership/ACL
+### Scoped query by membership/ACL
 
-Giả định bảng:
+Assuming tables:
 
 ```text
 reports(tenant_id, id, project_id, owner_user_id, status, ...)
@@ -233,7 +233,7 @@ project_memberships(tenant_id, project_id, user_id, active, role)
 report_acl(tenant_id, report_id, subject_id, action, active)
 ```
 
-Ví dụ user được xem report ở **những project mình là thành viên** và role viewer trở lên:
+Example where users see reports in **projects where they are members** with role viewer or higher:
 
 ```sql
 SELECT r.id, r.project_id, r.title, r.status
@@ -250,45 +250,45 @@ ORDER BY r.id
 LIMIT :validatedPageSize;
 ```
 
-Đây là **chính sách minh họa**, không tự bao gồm classification, object grants, ABAC hoặc field-level. Nếu report restricted chỉ manager được đọc, phải lọc thêm **trước** LIMIT/count hoặc sử dụng chiến lược tính tập được phép khác.
+This is an **illustrative policy**; it does not yet cover classification, object grants, ABAC, or field-level rules. If restricted reports may only be read by managers, filter further **before** LIMIT/count or use an alternative authorized-set strategy.
 
-Nếu ứng dụng hỗ trợ grant `report.read` trực tiếp cho user **ngoài project**, policy phải nói rõ khi nào grant đó cho phép vượt project boundary. Không tùy tiện chèn `OR acl.subject_id = :actorId` làm bỏ qua tenant hoặc classification.
+If the app supports granting `report.read` directly to users **outside the project**, the policy must explicitly specify when that grant crosses the project boundary. Never carelessly insert `OR acl.subject_id = :actorId` in a way that bypasses tenant or classification checks.
 
-### Count và aggregate cũng thuộc phạm vi authorization
+### Counts and aggregates are also within authorization scope
 
 ```sql
--- KHÔNG ĐỦ nếu chỉ được đọc một số project.
+-- INSUFFICIENT if only some projects are readable.
 SELECT COUNT(*)
 FROM reports
 WHERE tenant_id = :trustedTenantId;
 ```
 
-Một con số count có thể làm lộ sự tồn tại tài liệu ngoài quyền. Các API `COUNT`, `SUM`, `AVG`, facets, autocomplete, sort theo field nhạy cảm, search snippets và CSV export cần **scope tương ứng**, thậm chí quyền riêng để hạn chế suy luận.
+A single count number can disclose the existence of unauthorized documents. `COUNT`, `SUM`, `AVG`, facets, autocomplete, sorting by sensitive fields, search snippets, and CSV exports require **matching scope**, and even separate permissions to limit inference.
 
-### Cursor pagination và sort
+### Cursor pagination and sorting
 
-Cursor phải gắn với **tenant, filter, thứ tự sắp xếp và tập quyền theo hợp đồng**, tránh dùng cursor tenant B trên tenant A hoặc lộ row bị ẩn. Nếu membership thay đổi giữa các trang, cần chính sách nhất quán/độ mới phù hợp; không tin cursor là chứng cứ quyền.
+Cursors must bind to **tenant, filters, sort order, and permission sets per contract**, avoiding using a tenant B cursor in tenant A or leaking hidden rows. If membership changes across pages, an appropriate consistency/freshness policy is needed; never trust a cursor as proof of permission.
 
-## 7. Nested resources: kiểm tra cả đường quan hệ cha–con
+## 7. Nested resources: verify the entire parent–child chain
 
-URL có thể chứa ID của nhiều cấp:
+URLs may contain IDs across multiple levels:
 
 ```http
 GET /tenants/A/projects/P-10/reports/R-17/comments/C-9
 ```
 
-Server phải xác minh:
+The server must verify:
 
 ```text
-comment C-9 thuộc report R-17
-report R-17 thuộc project P-10
-project P-10 thuộc tenant A
-actor có quyền comment.read theo policy cụ thể
+comment C-9 belongs to report R-17
+report R-17 belongs to project P-10
+project P-10 belongs to tenant A
+actor has comment.read under specific policy
 ```
 
-Nếu backend nạp `C-9` chỉ bằng `commentId`, attacker có thể gắn ID comment của R-99 vào URL R-17 để vượt authorization.
+If the backend loads `C-9` by `commentId` alone, an attacker can attach a comment ID from R-99 onto R-17's URL to bypass authorization.
 
-### SQL JOIN ràng buộc tenant và quan hệ
+### SQL JOIN enforcing tenant and relationships
 
 ```sql
 SELECT c.id, c.body, c.created_by_user_id
@@ -307,52 +307,52 @@ WHERE c.tenant_id = :trustedTenantId
   AND r.deleted_at IS NULL;
 ```
 
-Query xác minh chuỗi cha–con. **Nó chưa tự chứng minh actor có `comment.read`**: còn phải xét report/project scope, classification, trạng thái và chính sách comment. Một report owner có thể đọc report nhưng chưa được đọc comment nội bộ restricted nếu policy tách quyền.
+The query verifies the parent–child chain. **It does not prove by itself that the actor has `comment.read`**: you must still evaluate report/project scope, classification, state, and comment policy. A report owner may be able to read the report yet not restricted internal comments if policy separates those permissions.
 
-### Cẩn thận với ID trùng và JOIN thiếu tenant
+### Watch out for colliding IDs and tenant-less JOINs
 
 ```sql
--- SAI nếu report_id chỉ unique trong tenant.
+-- WRONG if report_id is unique only within a tenant.
 JOIN reports r ON r.id = c.report_id
 ```
 
-Một comment tenant A có thể JOIN với report tenant B có cùng ID. Dùng khóa ghép và foreign key thích hợp:
+A comment in tenant A could JOIN to a report in tenant B sharing the same ID. Use composite keys and foreign keys appropriately:
 
 ```sql
--- Ví dụ nếu reports có PRIMARY KEY (tenant_id, id).
+-- Example if reports has PRIMARY KEY (tenant_id, id).
 ALTER TABLE report_comments
 ADD CONSTRAINT fk_comment_report_same_tenant
 FOREIGN KEY (tenant_id, report_id)
 REFERENCES reports (tenant_id, id);
 ```
 
-Foreign key giúp bảo vệ toàn vẹn quan hệ, **không thay user authorization**.
+Foreign keys protect relational integrity, **not user authorization**.
 
-### Di chuyển resource sang parent khác
+### Moving a resource to another parent
 
-Khi chuyển report P-10 sang P-20, quyền có thể thay đổi. Mọi action `report.move` cần kiểm tra scope **nguồn và đích**, quyền tenant, impact lên ACL/cache và giao dịch nhất quán. Không đơn giản cho người có quyền update sửa `projectId` trong body.
+When moving a report from P-10 to P-20, permissions can change. Any `report.move` action must verify **source and destination** scopes, tenant permissions, impact on ACLs/caches, and consistent transactions. Never simply let anyone with update access edit `projectId` in the body.
 
-## 8. Create: chưa có object, phải kiểm tra parent và dữ liệu server-owned
+## 8. Create: no object exists yet; check parent and server-owned fields
 
-Object-level authorization không có nghĩa chỉ kiểm tra resource đã tồn tại. Với:
+Object-level authorization does not mean checking only pre-existing resources. For:
 
 ```http
 POST /tenants/A/projects/P-10/reports
 
-{ "title": "Dự báo", "tenantId": "B", "ownerId": "admin" }
+{ "title": "Forecast", "tenantId": "B", "ownerId": "admin" }
 ```
 
-server phải đánh giá **quyền tạo dưới parent P-10**:
+the server must evaluate **permission to create under parent P-10**:
 
-1. Xác thực actor và tenant membership.
-2. Nạp project thật, xác minh tenant/project và trạng thái.
-3. Kiểm tra `report.create` trên **project đích**, quotas và business policy.
-4. Allowlist field client được đặt (ví dụ `title`).
-5. Sinh `tenantId`, `projectId`, `ownerId`, `createdBy`, `status` từ context/logic server.
-6. Tạo resource + relation/owner + audit/outbox nếu cần trong transaction.
-7. Không trả giá trị/permission ngoài quyền trong response.
+1. Authenticate actor and tenant membership.
+2. Load the authoritative project, verifying tenant/project and status.
+3. Check `report.create` on the **target project**, quotas, and business policy.
+4. Allowlist client-settable fields (e.g., `title`).
+5. Populate `tenantId`, `projectId`, `ownerId`, `createdBy`, `status` from server context/logic.
+6. Create the resource + owner relation + audit/outbox if needed within a transaction.
+7. Never return unauthorized values/permissions in the response.
 
-Ví dụ:
+Example:
 
 ```ts
 const created = await tx.reports.insert({
@@ -364,30 +364,30 @@ const created = await tx.reports.insert({
 });
 ```
 
-Không dùng `db.reports.create({ data: request.body })` nếu body chứa field system-owned. Tương tự, endpoint tạo comment hoặc file phải xác minh parent/resource đích trước khi insert.
+Never run `db.reports.create({ data: request.body })` if the body can hold system-owned fields. Likewise, endpoints creating comments or files must verify the target parent/resource before inserting.
 
-## 9. Update, delete và transition: kiểm tra trước side effect
+## 9. Update, delete, and transitions: check before side effects
 
-Một endpoint PATCH sai:
+A flawed PATCH endpoint:
 
 ```ts
-// KHÔNG AN TOÀN.
+// UNSAFE.
 await db.reports.update({
   where: { id: request.params.reportId },
   data: request.body,
 });
 ```
 
-Lỗi gồm:
+Flaws include:
 
-- Không có tenant guard.
-- Không có object-level policy theo actor/action.
-- Body có thể sửa `ownerId`, `tenantId`, `projectId`, `status` hoặc field nhạy cảm (**mass assignment**).
-- Không kiểm tra trạng thái draft/locked/legal hold.
-- Không có version/điều kiện tránh cập nhật stale.
-- Có thể trả nguyên ORM entity lộ field.
+- Missing tenant guard.
+- Missing actor/action object-level policy.
+- Body can overwrite `ownerId`, `tenantId`, `projectId`, `status`, or sensitive fields (**mass assignment**).
+- Missing draft/locked/legal hold status checks.
+- Missing version/precondition checks against stale updates.
+- Potentially returns the raw ORM entity exposing fields.
 
-**Được sửa report không đồng nghĩa được sửa mọi field hay chuyển mọi trạng thái.** Action `report.update` có thể chỉ cho sửa `title/summary` trong `draft`. Approve, export, share, move, delete, transfer owner nên là **action riêng**.
+**Being allowed to edit a report does not mean editing every field or transitioning every state.** Action `report.update` may allow editing only `title/summary` in `draft`. Approve, export, share, move, delete, and transfer owner should be **separate actions**.
 
 ### Conditional UPDATE
 
@@ -403,15 +403,15 @@ WHERE tenant_id = :trustedTenantId
   AND deleted_at IS NULL;
 ```
 
-Chỉ coi thành công khi **đúng một row** thay đổi. Đây là lớp phòng vệ thêm sau PDP; `WHERE tenant_id` không chứng minh role/ACL actor có quyền. Nếu row count 0, cần xử lý conflict/deny/not found theo contract, **không báo đã cập nhật**.
+Count success only when **exactly one row** changes. This is an extra defense layer after PDP; `WHERE tenant_id` does not prove the actor's role/ACL allows it. If row count is 0, handle conflict/deny/not found per contract, **never reporting updated**.
 
-### DELETE cũng cần chính sách riêng
+### DELETE also needs its own policy
 
 ```sql
--- SAI:
+-- WRONG:
 DELETE FROM reports WHERE id = :id;
 
--- Chỉ minh họa lớp data scope, sau khi policy delete Permit.
+-- Illustrates data-scope layer only, after delete policy Permits.
 DELETE FROM reports
 WHERE tenant_id = :trustedTenantId
   AND id = :id
@@ -419,22 +419,22 @@ WHERE tenant_id = :trustedTenantId
   AND version = :expectedVersion;
 ```
 
-Việc xóa có thể tác động comment, file, audit, retention và legal hold; không tự cho owner xóa nếu quy tắc nghiệp vụ cấm. Soft-delete cũng là mutation cần authorization.
+Deletion impacts comments, files, audits, retention, and legal holds; never automatically let owners delete if business rules forbid it. Soft-delete is also a mutation requiring authorization.
 
-## 10. Mô hình TypeScript cho một Object-level PDP
+## 10. TypeScript model for an Object-level PDP
 
-Phần này minh họa kiểm tra `report.read`, `report.update`, `report.share`, `report.export` và `report.delete`. Chính sách ví dụ:
+This section illustrates checking `report.read`, `report.update`, `report.share`, `report.export`, and `report.delete`. Example policy:
 
-- Chỉ user có membership active ở đúng tenant **và project** mới được dùng các action trên report.
-- `viewer` được đọc; `editor` được đọc/sửa draft; `manager` thêm export/delete theo điều kiện.
-- Owner có thể sửa draft và share published/internal, nhưng không tự vượt clearance/tenant.
-- ACL có thể cấp action trên **đúng report**, song **không bỏ project membership** theo policy ví dụ.
-- Report restricted yêu cầu clearance restricted; legal hold ngăn update/delete.
-- Export yêu cầu published, manager **hoặc** ACL export, purpose được duyệt, MFA gần đây.
-- Mọi unknown action, missing attribute, expired/invalid context đều Deny.
-- Đây là policy học tập, không phải role taxonomy phải sao chép vào sản phẩm.
+- Only users with active membership in the exact tenant **and project** may invoke actions on reports.
+- `viewer` may read; `editor` may read/edit drafts; `manager` adds export/delete under conditions.
+- Owners may edit drafts and share published/internal reports, yet cannot bypass clearance/tenant.
+- ACLs can grant actions on an **exact report**, yet **never bypass project membership** under the example policy.
+- Restricted reports require restricted clearance; legal hold blocks update/delete.
+- Export requires published status, manager **or** export ACL, approved purpose, and recent MFA.
+- Any unknown action, missing attribute, or expired/invalid context Denies.
+- This is a learning policy, not a role taxonomy to copy blindly into production.
 
-### 10.1. Types và registry hành động
+### 10.1. Types and action registry
 
 ```ts
 type ReportAction =
@@ -505,9 +505,9 @@ const deny = (reason: string): Decision => ({
 });
 ```
 
-Đây là **TypeScript pseudocode**: kiểu không tự xác minh nguồn dữ liệu. `Subject` phải được xây từ principal đã xác thực và membership có thẩm quyền; `VerifiedAclGrant` phải từ ACL store, không từ HTTP body. Backend không được gọi PDP với `subject.role = request.body.role`.
+This is **TypeScript pseudocode**: types do not verify data sources on their own. `Subject` must be built from the authenticated principal and authoritative membership; `VerifiedAclGrant` must come from the ACL store, never the HTTP body. The backend must never invoke the PDP with `subject.role = request.body.role`.
 
-### 10.2. Quyết định trên đúng record/action
+### 10.2. Decision on the exact record/action
 
 ```ts
 function authorizeReport(input: {
@@ -539,7 +539,7 @@ function authorizeReport(input: {
     return deny("CLASSIFICATION_DENIED");
   }
 
-  // Không nhận action ngoài registry; unknown -> deny.
+  // Reject actions outside the registry; unknown -> deny.
   if (![
     "report.read", "report.update", "report.share",
     "report.export", "report.delete",
@@ -557,7 +557,7 @@ function authorizeReport(input: {
     grant.action === resolved
   );
 
-  // Owner relation không tự cấp mọi action, chỉ các case đã định.
+  // Owner relation does not automatically grant all actions, only defined cases.
   const ownerAllows =
     isOwner && (resolved === "report.update" ||
                 resolved === "report.share");
@@ -575,12 +575,12 @@ function authorizeReport(input: {
     return { effect: "PERMIT", reason: "REPORT_POLICY_MATCHED" };
   }
   if (resolved === "report.share") {
-    // Policy ví dụ chỉ owner được share published/internal.
+    // Sample policy allows only owner to share published/internal reports.
     if (!isOwner || report.status !== "published" ||
         report.classification !== "internal") {
       return deny("SHARE_RESTRICTED");
     }
-    // PEP còn phải kiểm tra người nhận và permission được share.
+    // PEP must still validate recipient and shareable permissions.
     return { effect: "PERMIT", reason: "REPORT_POLICY_MATCHED" };
   }
   if (resolved === "report.export") {
@@ -607,21 +607,21 @@ function authorizeReport(input: {
 }
 ```
 
-**Một số điểm chủ chốt:**
+**Key points:**
 
-1. Không có subject active hoặc report thật: Deny.
-2. Tenant và project được so với **resource thực**.
-3. Role, owner, ACL là **những nguồn cấp action có giới hạn**; grant phải khớp actor/resource/action/tenant.
-4. Owner không tự bypass classification, legal hold hay MFA.
-5. Share/Export/Delete có điều kiện khác Update/Read.
-6. Unknown action hoặc thiếu context không được chuyển thành Allow.
-7. Permission của report **không suy ra quyền trên file đính kèm hoặc bản ghi khác**.
+1. No active subject or real report: Deny.
+2. Tenant and project are checked against the **authoritative resource**.
+3. Role, owner, and ACL are **bounded action grant sources**; grants must match actor/resource/action/tenant.
+4. Owners never bypass classification, legal hold, or MFA.
+5. Share/Export/Delete have different conditions from Update/Read.
+6. Unknown actions or missing context never fall through to Allow.
+7. Permission on a report **does not imply permission on attachments or other records**.
 
-Ở sản phẩm thật, cần xét policy/ACL version và hiệu lực, object grants theo nhóm, trường nhạy cảm, SoD, denied relations, trạng thái tenant, grant expiry, consent, export limits, nghĩa vụ audit/watermark và những quy tắc khác. **Không sử dụng ví dụ như một PDP production đầy đủ**.
+In a real product, you must also handle policy/ACL versions and validity, group object grants, sensitive fields, SoD, denied relations, tenant status, grant expiry, consent, export limits, audit/watermark obligations, and other rules. **Do not use this example as a complete production PDP**.
 
-## 11. TypeScript PEP: GET API kiểm tra từng đối tượng
+## 11. TypeScript PEP: GET API checking each object
 
-Giả sử `GET /tenants/:tenantId/reports/:reportId`. Trình tự đúng: principal → tenant membership → report tenant-scoped → ACL → PDP → safe response.
+Suppose `GET /tenants/:tenantId/reports/:reportId`. Proper order: principal → tenant membership → tenant-scoped report → ACL → PDP → safe response.
 
 ```ts
 async function getReportEndpoint(request: Request) {
@@ -629,7 +629,7 @@ async function getReportEndpoint(request: Request) {
   if (!principal) return unauthorized();
 
   try {
-    // URL chỉ chọn tenant; membership store xác minh tenant.
+    // URL only selects tenant; membership store verifies tenant.
     const subject = await memberships.loadVerifiedSubject({
       principalId: principal.id,
       tenantId: request.params.tenantId,
@@ -652,7 +652,7 @@ async function getReportEndpoint(request: Request) {
       subject,
       report,
       grants,
-      action: "report.read", // Action cố định do handler xác định.
+      action: "report.read", // Fixed action set by handler.
       context: {
         nowMs: Date.now(),
         mfaVerifiedAtMs: null,
@@ -661,7 +661,7 @@ async function getReportEndpoint(request: Request) {
     });
     if (decision.effect !== "PERMIT") return forbidden();
 
-    // DTO và field policy chạy sau Permit; không trả nguyên ORM entity.
+    // DTO and field policy run after Permit; never return raw ORM entity.
     const dto = await buildFieldAuthorizedReportDto({
       principalId: principal.id,
       action: "report.read",
@@ -680,26 +680,26 @@ async function getReportEndpoint(request: Request) {
     return ok(dto);
   } catch (error) {
     await recordFailureWithoutSensitivePayload(error);
-    return serviceUnavailable(); // Không phát report khi lỗi.
+    return serviceUnavailable(); // Never emit report on error.
   }
 }
 ```
 
-**Vì sao không đủ nếu chỉ làm `if (subject.role)`?** Role cho biết năng lực tổng quát, còn `report.projectId`, `report.tenantId`, ACL và classification xác định **report này** có trong phạm vi không.
+**Why isn't `if (subject.role)` enough?** Roles express general capabilities, whereas `report.projectId`, `report.tenantId`, ACLs, and classification determine whether **this report** is in scope.
 
-**Vì sao query cũng phải scoped?** Tra row của tenant khác trước khi PDP có thể tạo side effect trong logging, cache hoặc code phụ. Nên giới hạn tenant ngay trong query, rồi đánh giá quyền bổ sung trước khi phát dữ liệu.
+**Why must the query also be scoped?** Fetching another tenant's row before the PDP can cause side effects in logging, caching, or auxiliary code. Restrict tenant right in the query, then evaluate additional permissions before releasing data.
 
-### Kiểm soát field-level và cache
+### Field-level and cache controls
 
-Một report có thể chứa `internalNotes` hoặc `salarySummary`. User có quyền `report.read` không tự được đọc field restricted. DTO phải áp field policy, còn cache phải tách đúng tenant, actor/entitlement và field projection hoặc luôn kiểm tra lại trước khi trả.
+A report may contain `internalNotes` or `salarySummary`. A user permitted `report.read` does not automatically get to read restricted fields. DTOs must apply field policies, and caches must isolate strictly by tenant, actor/entitlement, and field projection—or always re-check before serving.
 
-Đừng dùng `return ok(report)` ở bất kỳ nhánh fallback nào, kể cả exception/debug.
+Never use `return ok(report)` in any fallback branch, including exception/debug paths.
 
-## 12. TypeScript PEP: PATCH an toàn trước commit
+## 12. TypeScript PEP: Safe PATCH before commit
 
-Ví dụ `PATCH /tenants/:tenantId/reports/:reportId` chỉ cho phép sửa `title` và `summary` khi report đang draft. Các trường `tenantId`, `projectId`, `ownerId`, `classification`, `status`, `version` đều **server-owned** trong endpoint này.
+For example, `PATCH /tenants/:tenantId/reports/:reportId` only allows editing `title` and `summary` when the report is draft. Fields `tenantId`, `projectId`, `ownerId`, `classification`, `status`, and `version` are all **server-owned** in this endpoint.
 
-### Validate body và reject mass assignment
+### Validate body and reject mass assignment
 
 ```ts
 type ReportPatch = {
@@ -736,20 +736,20 @@ function parseReportPatch(raw: unknown): ReportPatch | null {
 }
 ```
 
-Một payload như sau phải bị từ chối:
+A payload like the following must be rejected:
 
 ```json
 {
-  "title": "Bản mới",
+  "title": "New draft",
   "ownerId": "attacker",
   "tenantId": "tenant-B",
   "status": "published"
 }
 ```
 
-**Input validation và field allowlist không thay authorization.** Cần thêm PDP để xác minh actor có `report.update` trên đúng report.
+**Input validation and field allowlists do not replace authorization.** You still need the PDP to verify the actor holds `report.update` on that exact report.
 
-### Commit có ràng buộc phiên bản
+### Version-constrained commit
 
 ```ts
 async function patchReportEndpoint(request: Request) {
@@ -761,7 +761,7 @@ async function patchReportEndpoint(request: Request) {
 
   try {
     return await db.transaction(async (tx) => {
-      // Mọi mutation phải dùng cùng chiến lược khóa/version.
+      // Every mutation must use the same locking/versioning strategy.
       const subject = await tx.memberships.loadVerifiedSubjectForUpdate({
         principalId: principal.id,
         tenantId: request.params.tenantId,
@@ -800,7 +800,7 @@ async function patchReportEndpoint(request: Request) {
         expectedVersion: report.version,
         expectedStatus: "draft",
         expectedLegalHold: false,
-        patch, // Chỉ title, summary.
+        patch, // Only title, summary.
       });
       if (affected !== 1) throw new Error("STALE_REPORT");
 
@@ -831,39 +831,39 @@ async function patchReportEndpoint(request: Request) {
 }
 ```
 
-Đây là **pseudocode**, helper `findOneScopedForUpdate`, `loadVerifiedSubjectForUpdate`, `loadVerifiedForActorForUpdate` và `updateConditionally` phải được hiện thực theo DB/ORM. Chỉ phiên bản của report **chưa tự bảo vệ membership hoặc ACL khỏi bị thu hồi đồng thời**; cần transaction/locking, authorization epoch hoặc cơ chế nhất quán tương ứng với chính sách. Với conflict, một ứng dụng có thể trả `409` sau khi rollback thay vì `503` trong mã minh họa.
+This is **pseudocode**; helpers `findOneScopedForUpdate`, `loadVerifiedSubjectForUpdate`, `loadVerifiedForActorForUpdate`, and `updateConditionally` must be implemented per DB/ORM. Report version alone **does not protect membership or ACLs from concurrent revocation**; you need transactions/locking, authorization epochs, or consistency mechanisms matching your policy. On conflict, an app can return `409` after rollback instead of `503` in the illustrative code.
 
-### Nhánh từ chối phải không tạo tác động phụ
+### Denied branches must produce zero side effects
 
-Nếu PDP Deny, không có UPDATE, audit success hay event `report.updated`. Có thể ghi audit **nỗ lực bị từ chối** riêng, nhưng không đánh dấu thành công. Nếu audit/outbox là obligation bắt buộc mà ghi lỗi, transaction phải rollback cả update.
+If the PDP Denies, execute no UPDATE, no success audit, and no `report.updated` event. You may log a separate **denied attempt** audit, yet never mark it succeeded. If mandatory audit/outbox fails to write, the transaction must roll back the update too.
 
-Không làm mutation trước PDP rồi nghĩ rằng `if (!allowed) return forbidden()` sẽ tự hoàn tác dữ liệu.
+Never mutate before calling the PDP under the assumption that `if (!allowed) return forbidden()` will undo the data change.
 
-## 13. Create, share và approve cần object check khác nhau
+## 13. Create, share, and approve need different object checks
 
 ### Create
 
-Khi report chưa tồn tại, object bảo vệ là **parent project** và các constraint để tạo child đúng tenant/owner. Với `POST /projects/P-10/reports`, cần authorize `report.create` trên P-10 và không tin `tenantId` hoặc `ownerId` trong body.
+When a report does not yet exist, the protected object is the **parent project** and the constraints ensuring the child gets the right tenant/owner. For `POST /projects/P-10/reports`, authorize `report.create` on P-10 and never trust `tenantId` or `ownerId` in the body.
 
 ### Share
 
-`POST /reports/R-17/share` là thay đổi quyền của **người nhận**. Ngoài quyền share trên R-17, phải kiểm tra recipient tồn tại, đúng tenant/project hoặc policy chia sẻ cross-tenant, permission được cấp không vượt phạm vi, thời hạn và nghĩa vụ audit.
+`POST /reports/R-17/share` changes permissions for a **recipient**. Beyond share permission on R-17, verify the recipient exists, belongs to the right tenant/project or cross-tenant sharing policy, the granted permission stays within limits, expiry, and audit obligations.
 
-Không dùng `share=true` hoặc `public=true` trong PATCH thông thường để bypass workflow chia sẻ.
+Never use `share=true` or `public=true` inside a generic PATCH to bypass sharing workflows.
 
 ### Approve / submit
 
-`POST /requests/Q-17/approve` thường cần state, role approver, hạn mức, maker-checker, review evidence đúng revision và transaction. User là owner của Q-17 **không tự được phép phê duyệt Q-17**. Đó vẫn là object-level check, nhưng policy action khác `read/update`.
+`POST /requests/Q-17/approve` typically requires state, approver role, amount limits, maker-checker, review evidence on the exact revision, and transactions. Being owner of Q-17 **does not automatically allow approving Q-17**. That is still an object-level check, yet the action's policy differs from `read/update`.
 
 ### Owner transfer
 
-`POST /reports/R-17/transfer-owner` cần đối chiếu owner cũ, người nhận, project, tenant, approval và version. Nếu chỉ cho user PATCH `ownerId` thì object policy của `report.update` có thể bị dùng để nâng quyền.
+`POST /reports/R-17/transfer-owner` must verify the old owner, recipient, project, tenant, approval, and version. Letting users simply PATCH `ownerId` allows the `report.update` object policy to be abused for privilege escalation.
 
-**Một object có thể có nhiều điểm thay đổi quyền khác nhau; mỗi action cần PEP và điều kiện của chính nó.**
+**One object can have multiple permission-changing points; each action requires its own PEP and conditions.**
 
-## 14. Bulk API: mỗi phần tử là một object riêng
+## 14. Bulk APIs: every element is a separate object
 
-Một request:
+A request:
 
 ```http
 POST /tenants/A/reports/bulk-delete
@@ -872,16 +872,16 @@ Content-Type: application/json
 { "reportIds": ["R-17", "R-18", "R-99"] }
 ```
 
-Không được cho qua chỉ vì user được xóa `R-17` (phần tử đầu tiên). Cần áp `report.delete` trên **từng resource thực**, kiểm tra tenant/project/state/ACL và định nghĩa rõ cách xử lý lô.
+Must never be permitted just because the user may delete `R-17` (the first element). Apply `report.delete` on **each authoritative resource**, checking tenant/project/state/ACL and explicitly defining batch semantics.
 
-| Hợp đồng batch | Cách hành xử |
+| Batch contract | Behavior |
 | --- | --- |
-| **All-or-nothing** | Nếu một report không đủ quyền hoặc invalid, không xóa report nào |
-| **Partial success** | Chỉ xóa report được Permit; phản hồi tránh lộ report ngoài quyền |
-| **Asynchronous** | Worker đánh giá mỗi report ở mốc thực thi theo hợp đồng, audit từng quyết định |
-| **Cross-tenant** | Không tự trộn nhiều tenant trong một request thiếu workflow riêng |
+| **All-or-nothing** | If any report lacks permission or is invalid, delete no reports |
+| **Partial success** | Delete only Permitted reports; responses avoid leaking unauthorized reports |
+| **Asynchronous** | Worker evaluates each report at execution time per contract, audits each decision |
+| **Cross-tenant** | Do not mix multiple tenants in one request without a dedicated workflow |
 
-### Pseudocode all-or-nothing
+### All-or-nothing pseudocode
 
 ```ts
 async function bulkDeleteReports(input: {
@@ -893,7 +893,7 @@ async function bulkDeleteReports(input: {
   const ids = deduplicateAndValidateIds(input.reportIds);
   if (ids.length === 0 || ids.length > 100) return badRequest();
 
-  // Quy ước khóa ổn định để hạn chế deadlock.
+  // Stable lock ordering to reduce deadlocks.
   const reports = await input.tx.reports.findManyScopedForUpdate({
     tenantId: input.subject.tenantId,
     ids: [...ids].sort(),
@@ -916,8 +916,8 @@ async function bulkDeleteReports(input: {
     if (decision.effect !== "PERMIT") return forbidden();
   }
 
-  // Việc xóa phải ràng tenant, object, version và invariants
-  // đã kiểm tra; không chạy deleteMany chỉ theo ID.
+  // Deletion must bind tenant, object, version, and checked invariants;
+  // never run deleteMany by ID alone.
   const deleted = await input.tx.reports.deleteManyConditionally({
     tenantId: input.subject.tenantId,
     expected: reports.map((r) => ({
@@ -937,15 +937,15 @@ async function bulkDeleteReports(input: {
 }
 ```
 
-**Hàm minh họa phải được gọi bên trong transaction thực**; nếu audit hoặc delete lỗi, toàn transaction phải rollback. Đừng gửi event success ngoài transaction trước commit. Nên giới hạn số phần tử, kiểm tra quota và idempotency.
+**This illustrative function must run inside a real transaction**; if audit or deletion fails, the entire transaction must roll back. Never emit success events outside the transaction before commit. Limit item counts, enforce quotas, and support idempotency.
 
-**Vấn đề thông tin:** phản hồi `R-99 tồn tại nhưng không thuộc quyền bạn` có thể tiết lộ ID. Có thể dùng lỗi thống nhất hoặc mã kết quả giới hạn theo hợp đồng, không làm lộ dữ liệu ngoài quyền.
+**Information issue:** a response `"R-99 exists but does not belong to your permissions"` leaks ID existence. Use uniform errors or contract-bounded result codes that disclose no unauthorized data.
 
-## 15. GraphQL, RPC, WebSocket và các đường API không hiển nhiên
+## 15. GraphQL, RPC, WebSockets, and non-obvious API paths
 
 ### GraphQL
 
-Một request có thể gọi:
+A single request can invoke:
 
 ```graphql
 query {
@@ -954,7 +954,7 @@ query {
 }
 ```
 
-Dù Gateway chỉ thấy `POST /graphql`, resolver phải gọi `report.read` trên **R-17 và R-99 riêng biệt**. Không được authorize request GraphQL một lần trên R-17 rồi trả cả R-99. Cần bảo vệ **field resolver**, DataLoader, nested object, fragment, alias và batching.
+Even though the gateway sees only `POST /graphql`, the resolver must invoke `report.read` on **R-17 and R-99 separately**. Never authorize a GraphQL request once on R-17 and then return R-99 as well. Protect **field resolvers**, DataLoaders, nested objects, fragments, aliases, and batching.
 
 ```ts
 const resolvers = {
@@ -976,29 +976,29 @@ const resolvers = {
 };
 ```
 
-Nếu GraphQL schema cho các field nhạy cảm, cần field-level resolver/policy; không mặc định trả nguyên database object khi parent query đã Permit.
+If the GraphQL schema exposes sensitive fields, field-level resolvers/policies are needed; never default to returning the raw database object once the parent query Permits.
 
-### gRPC và service-to-service
+### gRPC and service-to-service
 
-Một gRPC method `ReportService/GetReport` và `ReportService/DeleteReport` có action khác. Backend phải xác thực service caller và (nếu làm thay end user) delegated user context có thẩm quyền. Một service account quyền rộng **không tự được phép** đọc hoặc xóa bất kỳ report tenant nào.
+gRPC methods `ReportService/GetReport` and `ReportService/DeleteReport` represent different actions. The backend must authenticate the service caller and (when acting for an end user) an authoritative delegated user context. A broad service account **must not automatically be allowed** to read or delete any tenant's report.
 
 ### WebSocket / streaming
 
-Xác thực handshake không đủ nếu user có thể gửi message:
+Validating at handshake is insufficient if a user can send:
 
 ```json
 { "type": "subscribe", "reportId": "R-99" }
 ```
 
-Mỗi subscription hoặc command cần object-level check; stream dài có chính sách reauthorization nếu membership bị thu hồi. Khi push dữ liệu, field-level policy vẫn áp. Event consumer/broker cũng không được bỏ scope chỉ vì không có HTTP request.
+Each subscription or command requires an object-level check; long-lived streams need reauthorization policies if membership is revoked. When pushing data, field-level policies still apply. Event consumers/brokers must also enforce scope despite lacking HTTP requests.
 
-### Background job
+### Background jobs
 
-Một job export được enqueue lúc user còn quyền, nhưng chạy sau khi ACL bị revoke. Worker cần kiểm tra lại grant/owner/tenant ở thời điểm chạy hoặc sử dụng một **delegated job authorization** có scope, hiệu lực, hạn dùng và revocation rõ. Payload queue `{ reportId, userId, allowed:true }` không tự là permission.
+An export job enqueued while a user had permissions runs after their ACL was revoked. Workers must re-check grant/owner/tenant at execution time or use a **delegated job authorization** with explicit scope, validity, expiry, and revocation. A queue payload `{ reportId, userId, allowed:true }` is not a permission by itself.
 
-## 16. Export, file và signed URL
+## 16. Exports, files, and signed URLs
 
-Một API đọc report có thể được bảo vệ, nhưng file xuất chứa nhiều field hoặc nhiều report:
+A report-reading API may be protected while exported files contain multiple fields or multiple reports:
 
 ```http
 POST /tenants/A/reports/R-17/export
@@ -1006,28 +1006,28 @@ GET  /tenants/A/reports/R-17/download
 GET  /files/F-9
 ```
 
-Cần:
+Require:
 
-1. Kiểm tra action `report.export` hoặc `attachment.download` riêng, không dùng mỗi `report.read`.
-2. Xác minh file thực liên kết với report và tenant đúng.
-3. Kiểm tra classification, field permissions, purpose, MFA và limit nếu policy yêu cầu.
-4. Bảo vệ worker, file tạm, object storage key và thời hạn URL.
-5. Chỉ phát signed URL **sau** quyết định Permit với resource cụ thể.
-6. Với URL đã phát, có TTL/revocation strategy; không hứa revoke quyền sẽ xóa bản sao đã tải.
-7. Ghi audit cả actor, resource, action và trạng thái tạo/xuất file.
+1. Checking dedicated `report.export` or `attachment.download` actions, never `report.read` alone.
+2. Verifying the actual file belongs to the right report and tenant.
+3. Checking classification, field permissions, purpose, MFA, and limits if policy requires.
+4. Protecting workers, temp files, object storage keys, and URL lifetimes.
+5. Issuing signed URLs **only after** a Permit decision for the specific resource.
+6. Having a TTL/revocation strategy for issued URLs; never promise permission revocation deletes already-downloaded copies.
+7. Auditing actor, resource, action, and file creation/export state.
 
-**Đừng biến signed URL chưa có chính sách thành đường vòng** để user không được quyền đọc R-99 vẫn tải `R-99.pdf` bằng một file ID.
+**Never let an unpolicied signed URL become a bypass** allowing a user unauthorized for R-99 to download `R-99.pdf` via a file ID.
 
-## 17. Ranh giới tin cậy Gateway–Service và API nội bộ
+## 17. Gateway–Service trust boundaries and internal APIs
 
-API Gateway có thể xác thực token và chặn role/action ở lớp biên, nhưng backend phải:
+An API Gateway may verify tokens and block coarse roles/actions at the edge, yet the backend must:
 
-- Biết principal/tenant/action đã được xác minh từ context đáng tin, không từ header client giả mạo.
-- Từ chối direct service calls không có authentication phù hợp.
-- Nạp resource thật theo tenant-scoped query.
-- Kiểm tra object-level và field-level trước trả dữ liệu.
-- Kiểm tra transaction/TOCTOU trước commit.
-- Áp chính sách cho các caller nội bộ hợp lệ (worker, admin, event processor) chứ không chỉ Internet.
+- Obtain verified principal/tenant/action from a trusted context, never spoofed client headers.
+- Reject direct service calls lacking proper authentication.
+- Load authoritative resources via tenant-scoped queries.
+- Enforce object-level and field-level checks before returning data.
+- Enforce transaction/TOCTOU checks before commit.
+- Apply policies to valid internal callers (workers, admin tools, event processors), not just Internet traffic.
 
 ```mermaid
 sequenceDiagram
@@ -1036,51 +1036,51 @@ sequenceDiagram
     participant S as Report service PEP
     participant DB as Resource + ACL database
     participant PDP as Object-level PDP
-    U->>G: GET report R-99, token Lan
+    U->>G: GET report R-99, Lan's token
     G->>G: AuthN + tenant A + coarse report.read
-    G-->>S: Context đã xác minh, action read
-    S->>DB: Load report theo A và ID thật
-    DB-->>S: R-99 thuộc P-20/A
+    G-->>S: Verified context, action read
+    S->>DB: Load report by A and authoritative ID
+    DB-->>S: R-99 belongs to P-20/A
     S->>PDP: Lan/report.read/R-99/scope
-    PDP-->>S: DENY (ngoài project)
-    S-->>U: 403/404, không phát report
+    PDP-->>S: DENY (outside project)
+    S-->>U: 403/404, do not emit report
 ```
 
-**Gateway PERMIT_TO_FORWARD ≠ object-level PERMIT.** Đừng dựa vào `X-Authorized: true`; context hợp lệ cũng chưa chứng minh object target có quyền.
+**Gateway PERMIT_TO_FORWARD ≠ object-level PERMIT.** Never rely on `X-Authorized: true`; even a valid context does not prove permission on the target object.
 
-## 18. TOCTOU: quyền và đối tượng có thể đổi giữa check và commit
+## 18. TOCTOU: permissions and objects can change between check and commit
 
-Ví dụ:
+Example:
 
 ```text
-T1: Lan là editor P-10. PDP trả PERMIT cho update R-17.
-T2: Admin revoke membership Lan hoặc chuyển R-17 sang P-20.
-T3: Handler dùng Permit cũ để UPDATE R-17 mà không kiểm tra nữa.
+T1: Lan is editor in P-10. PDP returns PERMIT to update R-17.
+T2: Admin revokes Lan's membership or moves R-17 to P-20.
+T3: Handler uses the old Permit to UPDATE R-17 without re-checking.
 ```
 
-**Time-of-check to time-of-use (TOCTOU)** là khoảng cách giữa lúc kiểm tra và lúc thực thi. Với action ghi nhạy cảm:
+**Time-of-check to time-of-use (TOCTOU)** is the gap between checking and executing. For sensitive write actions:
 
-- Dùng transaction/lock hoặc isolation phù hợp với database.
-- Kiểm tra membership/ACL/ownership/version theo cùng hợp đồng nhất quán.
-- Ràng query update với tenant, resource, parent scope, state, version.
-- Khi conflict, rollback và nếu retry thì **đánh giá quyền mới**.
-- Không lưu/cache Permit vô thời hạn.
-- Audit/outbox bắt buộc cùng transaction hoặc cơ chế cam kết nhất quán.
-- Với policy service phân tán, định nghĩa mốc revoke, epoch hoặc revocation fence.
+- Use database-appropriate transactions/locks or isolation levels.
+- Verify membership/ACL/ownership/version under a consistent contract.
+- Constrain update queries by tenant, resource, parent scope, state, and version.
+- On conflict, roll back and if retrying, **re-evaluate permissions fresh**.
+- Never store/cache Permits indefinitely.
+- Enforce mandatory audit/outbox in the same transaction or consistent commit mechanism.
+- For distributed policy services, define revocation cutoffs, epochs, or revocation fences.
 
-Chỉ đặt `WHERE version = :expectedVersion` bảo vệ báo cáo bị sửa đồng thời; nó **không tự bảo vệ ACL/membership bị revoke** nếu các bảng quyền độc lập không được kiểm tra nhất quán.
+Putting `WHERE version = :expectedVersion` alone guards against concurrent report edits; it **does not protect revoked ACLs/memberships** if independent permission tables are not checked consistently.
 
-### Soft delete và object reuse
+### Soft deletes and object reuse
 
-Một object đã soft-delete hoặc archived có thể vẫn còn trong DB. API thông thường phải xét `deletedAt/status` và policy vòng đời. Nếu ID được tái sử dụng, cache ACL cũ có thể áp nhầm lên object mới. Nên dùng ID không tái sử dụng và binding đầy đủ tenant/resource/version khi cần.
+A soft-deleted or archived object may still sit in the DB. Ordinary APIs must check `deletedAt/status` and lifecycle policies. If IDs are reused, old ACL caches can mistakenly apply to new objects. Use non-reusable IDs and full tenant/resource/version bindings where needed.
 
 ### List→detail race
 
-User thấy R-17 trong danh sách khi còn quyền; sau đó bị revoke trước khi nhấn mở. **Mỗi GET detail cần check lại**. Không dùng kết quả “đã xuất hiện trên UI” làm chứng cứ quyền vĩnh viễn.
+A user sees R-17 in a list while authorized; then access is revoked before they click to open it. **Every GET detail must re-check.** Never treat "already appeared in the UI" as permanent proof of access.
 
-## 19. RLS và database-level safeguards
+## 19. RLS and database-level safeguards
 
-Một số hệ quản trị, ví dụ PostgreSQL, hỗ trợ **Row-Level Security (RLS)** để hạn chế row theo tenant hoặc policy khác:
+Some DBMSs, such as PostgreSQL, support **Row-Level Security (RLS)** to restrict rows by tenant or other policies:
 
 ```sql
 ALTER TABLE reports ENABLE ROW LEVEL SECURITY;
@@ -1099,17 +1099,17 @@ CREATE POLICY tenant_reports_scope ON reports
   );
 ```
 
-Đây là **minh họa PostgreSQL**. `app.tenant_id` phải được thiết lập từ context **đã xác minh**, trong connection/transaction đúng; không để client chọn tùy ý hoặc pool tái sử dụng session context sai tenant. App DB role không nên có `BYPASSRLS` hoặc quyền superuser trái ý định. Bảng owner thường có ngoại lệ trừ khi `FORCE RLS` được dùng phù hợp.
+This is a **PostgreSQL illustration**. `app.tenant_id` must be set from a **verified** context within the exact connection/transaction; never let clients set it arbitrarily or allow connection pools to reuse stale session tenant contexts. App DB roles must not hold `BYPASSRLS` or unintended superuser privileges. Table owners normally bypass RLS unless `FORCE RLS` is applied properly.
 
-RLS theo tenant **không tự làm** `report.update` chỉ dành cho editor hoặc chặn approver tự duyệt. Nó là lớp *defense-in-depth* bên dưới API PEP.
+Tenant RLS **does not automatically restrict** `report.update` to editors or stop approvers from self-approving. It is a *defense-in-depth* layer beneath the API PEP.
 
-### Composite keys và foreign keys
+### Composite keys and foreign keys
 
-Khóa `(tenant_id, id)` cùng foreign key `(tenant_id, project_id)` giúp dữ liệu không trộn tenant. Tuy vậy, không có constraint nào biết actor hiện tại có được phép đọc hay export R-17. Mọi lớp bảo vệ có nhiệm vụ riêng.
+Keys `(tenant_id, id)` and foreign keys `(tenant_id, project_id)` keep tenant data from mixing. However, no constraint knows whether the current actor may read or export R-17. Every defense layer has its own job.
 
-## 20. Audit: ai thao tác gì trên đối tượng nào?
+## 20. Auditing: who acted on which object?
 
-Audit cho object-level cần đủ thông tin để giải thích **quyết định và hiệu ứng**:
+Object-level audits need enough information to explain both **decision and effect**:
 
 ```json
 {
@@ -1126,148 +1126,148 @@ Audit cho object-level cần đủ thông tin để giải thích **quyết đ�
 }
 ```
 
-Thông tin nên lưu tùy chính sách:
+Details to retain per policy:
 
-- Principal thực, service/delegated actor nếu có; tenant selector và tenant xác minh phân biệt rõ.
-- Action canonical, resource type/ID, project và grant/relation liên quan khi đã được xác minh.
-- Decision và lý do (DENY, INDETERMINATE, STEP_UP), policy version.
-- Request/correlation ID, timestamp, độ mới dữ liệu quyền hoặc authorization epoch khi cần.
-- Kết quả nghiệp vụ thực: đã commit, rollback, tạo job hay thất bại.
-- Những nghĩa vụ bắt buộc như masking, watermark, approval, audit đã thực thi hay chưa.
+- Real principal, plus service/delegated actor if any; clearly distinguish tenant selector from verified tenant.
+- Canonical action, resource type/ID, project, and relevant grant/relation once verified.
+- Decision and reason (DENY, INDETERMINATE, STEP_UP), policy version.
+- Request/correlation ID, timestamp, permission freshness or authorization epoch when needed.
+- Real business outcome: committed, rolled back, job created, or failed.
+- Whether mandatory obligations such as masking, watermarking, approval, or audit executed.
 
-**Không ghi** raw access token, API key, dữ liệu khách hàng bí mật, nội dung report hoặc toàn bộ request body nhạy cảm vào log. Không hiển thị lý do Deny quá chi tiết cho caller nếu có thể làm lộ đối tượng.
+**Do not record** raw access tokens, API keys, secret customer data, report contents, or sensitive full request bodies in logs. Do not expose overly detailed Deny reasons to callers if they could disclose objects.
 
-### Tách authorization decision và business outcome
+### Separate authorization decisions from business outcomes
 
-Một request có thể:
+A request might:
 
-1. Gateway Permit đi tiếp.
-2. Backend PDP Permit action.
-3. DB transaction bị conflict và rollback.
+1. Pass Gateway Permit to forward.
+2. Receive Backend PDP Permit for the action.
+3. Hit a DB transaction conflict and roll back.
 
-Đây **không phải** “report đã được sửa thành công”. Audit cần phân biệt `AUTHZ_PERMIT` với `RESOURCE_UPDATE_COMMITTED`. Nếu audit commit bắt buộc lỗi, không được coi action ghi đã hoàn tất.
+That is **not** "report updated successfully". Audits must distinguish `AUTHZ_PERMIT` from `RESOURCE_UPDATE_COMMITTED`. If a mandatory audit commit fails, do not consider the write action complete.
 
-## 21. Những lỗ hổng phổ biến và cách tránh
+## 21. Common vulnerabilities and how to avoid them
 
-| Lỗi | Tác động | Cách phòng ngừa |
+| Flaw | Impact | Prevention |
 | --- | --- | --- |
-| Chỉ kiểm tra user đăng nhập | User đọc object người khác | PDP cho từng object/action |
-| Chỉ kiểm tra role viewer/editor | Vượt project/tenant | Resource scope, membership và ACL |
-| Tin `ownerId` trong body | Giả mạo owner | Nạp owner thật từ DB |
-| Tin `tenantId` trong URL làm bằng chứng | Cross-tenant BOLA | Trusted tenant context + query scoped |
-| ID là UUID nên không cần authz | ID lộ vẫn truy cập được | Không dùng độ khó đoán làm permission |
-| Gateway Permit thì service trả data | BOLA khi Gateway không biết resource | Service PEP riêng |
-| Tra ORM `findById(id)` không tenant | Nạp nhầm resource tenant B | Composite/scoped query |
-| JOIN thiếu tenant trên bảng con | Trộn dữ liệu tenant | Join bằng tenant + parent IDs |
-| URL có parent ID giả | Nested BOLA/IDOR | Xác minh quan hệ cha–con thực |
-| GET detail bảo vệ nhưng list không lọc | Lộ danh sách/metadata | Authorized query set trước pagination |
-| Count/search/filter ngoài scope | Rò qua suy luận | Scope cho mọi aggregate/query capability |
-| PATCH dùng raw body | Mass assignment/nâng quyền | Allowlist + field authorization |
-| Editor dùng update để đổi owner/approve | Bypass workflow | Action chuyên biệt cho transfer/approve |
-| Delete chỉ `WHERE id` | Xóa nhầm ngoài tenant | Conditional delete với scoped policy |
-| Bulk chỉ check phần tử đầu | Sửa/xóa cả lô trái quyền | Check từng resource |
-| GraphQL parent query Permit mọi child | Nested object leak | Resolver và field checks |
-| Signed URL tạo không qua PDP | Download bypass | Action/file-level kiểm tra trước cấp URL |
-| Cache quyền/dữ liệu không phân biệt actor | User nhận dữ liệu quyền cao | Scoped keys/invalidation/recheck |
-| Worker tin `authorized=true` từ queue | Lạm dụng service account | Verify job + use-time authz |
-| ACL revoke giữa check và update | TOCTOU | Transaction/epoch/version phù hợp |
-| Lỗi policy được mặc định allow | Fail-open | Deny by default/fail closed |
-| Không ghi audit về actor/resource/action | Không truy được lỗ hổng | Audit có cấu trúc, bảo vệ dữ liệu |
-| Chỉ test success response | Bỏ lọt BOLA | Negative/integration/concurrency tests |
+| Checking only user login | Users read others' objects | Per-object/action PDP |
+| Checking only viewer/editor role | Crosses project/tenant | Resource scope, membership, and ACL |
+| Trusting `ownerId` in body | Owner spoofing | Load authoritative owner from DB |
+| Treating URL `tenantId` as proof | Cross-tenant BOLA | Trusted tenant context + scoped queries |
+| Assuming UUID IDs need no authz | Leaked IDs grant access | Never use unpredictability as permission |
+| Gateway Permits so service returns data | BOLA when Gateway lacks resource facts | Dedicated service PEP |
+| Unscoped ORM `findById(id)` | Loads tenant B resource by mistake | Composite/scoped queries |
+| Tenant-less JOIN on child tables | Mixes tenant data | Join on tenant + parent IDs |
+| Spoofed parent ID in URL | Nested BOLA/IDOR | Verify actual parent–child relationship |
+| GET detail protected while list unfiltered | Leaks list/metadata | Authorized query set before pagination |
+| Unscoped count/search/filter | Inference leaks | Scope every aggregate/query capability |
+| PATCH uses raw body | Mass assignment/escalation | Allowlist + field authorization |
+| Editor uses update to change owner/approve | Workflow bypass | Dedicated actions for transfer/approve |
+| Delete uses only `WHERE id` | Out-of-tenant deletion | Conditional delete with scoped policy |
+| Bulk checks only first element | Edits/deletes whole unauthorized batch | Check every resource |
+| GraphQL parent query Permits all children | Nested object leak | Resolver and field checks |
+| Signed URL issued without PDP | Download bypass | Action/file-level check before issuing URL |
+| Permission/data cache ignores actor | Users receive high-privilege data | Scoped keys/invalidation/re-checking |
+| Worker trusts queue `authorized=true` | Service account abuse | Verify job + use-time authz |
+| ACL revoked between check and update | TOCTOU | Appropriate transactions/epochs/versions |
+| Policy error defaults to allow | Fail-open | Deny by default / fail closed |
+| Missing audit of actor/resource/action | Cannot trace breaches | Structured, protected audits |
+| Testing only success responses | Misses BOLA | Negative/integration/concurrency tests |
 
-## 22. Ma trận kiểm thử object-level API
+## 22. Object-level API test matrix
 
-Dùng ít nhất **hai tenant, nhiều project, nhiều role, owner khác nhau và ID cố ý trùng** để phát hiện bypass.
+Use at least **two tenants, multiple projects, multiple roles, different owners, and intentionally colliding IDs** to uncover bypasses.
 
-Fixture:
+Fixtures:
 
 ```text
 Tenant A:
-  Lan: editor active, clearance internal, project P-10
-  Mai: manager active, clearance restricted, project P-10
-  Bình: viewer active, clearance internal, project P-20
-  An: viewer active, project P-10
+  Lan: active editor, internal clearance, project P-10
+  Mai: active manager, restricted clearance, project P-10
+  Binh: active viewer, internal clearance, project P-20
+  An: active viewer, project P-10
   R-17: A/P-10, owner=Lan, draft, internal, version=5
   R-18: A/P-10, owner=Mai, published, internal
-  R-19: A/P-20, owner=Bình, draft, internal
+  R-19: A/P-20, owner=Binh, draft, internal
   R-20: A/P-10, owner=Mai, locked, restricted, legalHold=true
 Tenant B:
-  Hà: manager active, project P-10
-  R-17: B/P-10, published, internal (cùng ID chuỗi R-17)
+  Ha: active manager, project P-10
+  R-17: B/P-10, published, internal (same string ID R-17)
 Nested:
-  C-1: comment của R-17/A
-  C-9: comment của R-19/A
+  C-1: comment on R-17/A
+  C-9: comment on R-19/A
 ACL:
-  An có grant đọc R-18/A, không có grant update/export
+  An has read grant on R-18/A, no update/export grant
 ```
 
-| Ca | Request/tình huống | Kết quả mong đợi |
+| Case | Request/scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | Lan GET R-17/A | PERMIT, projection đúng field |
-| 2 | Lan PATCH title R-17/A đang draft | PERMIT nếu body hợp lệ |
-| 3 | Lan GET R-19/A ở P-20 | DENY |
-| 4 | Lan GET R-17/B bằng URL tenant A | Chỉ tải R-17/A, không lộ B |
-| 5 | Lan gọi tenant B/R-17 với membership A | DENY |
-| 6 | Bình GET R-19/A trong P-20 | PERMIT theo role và scope |
-| 7 | Bình PATCH R-19/A nhưng chỉ viewer | DENY |
-| 8 | An GET R-18/A với ACL read | Có thể PERMIT nếu tất cả điều kiện đúng |
-| 9 | An PATCH R-18/A với ACL chỉ read | DENY |
-| 10 | An POST export R-18/A với read ACL | DENY action export |
-| 11 | Lan GET R-20/A restricted nhưng clearance internal | DENY |
-| 12 | Mai GET R-20/A có clearance restricted | Có thể PERMIT nếu policy cho đọc locked |
-| 13 | Mai PATCH R-20/A legal hold/locked | DENY |
-| 14 | Mai DELETE R-20/A legal hold | DENY |
-| 15 | User gửi `ownerId=Lan` trong PATCH R-18 | Không đổi owner |
-| 16 | User gửi `tenantId=B` trong PATCH R-17/A | Reject, không ghi tenant B |
-| 17 | User gửi `status=published` bằng PATCH | Không bypass state machine |
-| 18 | User dùng token hợp lệ không có project P-10 | Không mở object |
-| 19 | Principal inactive hoặc membership revoked | DENY |
-| 20 | User role manager tenant B truy cập A | DENY |
-| 21 | SQL JOIN comment C-9 của R-19 vào URL R-17 | Không trả C-9 |
-| 22 | GET report không có ID | Không làm lộ tài nguyên |
-| 23 | GET ID không tồn tại | 404/contract phù hợp |
-| 24 | GET ID tồn tại nhưng ngoài quyền | Deny/404 không rò nội dung |
-| 25 | List report cho Lan | Không có R-19/P-20 |
-| 26 | COUNT/list pagination cho Lan | Chỉ tính trong scope được đọc |
-| 27 | Sort/search theo field restricted | Không suy giá trị ngoài quyền |
-| 28 | Bulk delete gồm R-17 và R-19 | Không xóa R-19 ngoài quyền |
-| 29 | Bulk all-or-nothing có 1 item Deny | Không xóa item nào |
-| 30 | Bulk partial success có item Deny | Chỉ thay item Permit, không lộ denied item |
-| 31 | Create report vào P-20/A bằng role P-10 | DENY |
-| 32 | Create report P-10/A với `ownerId=admin` | Không tự đặt owner admin |
-| 33 | Export report restricted trái policy | Không tạo file/URL |
-| 34 | Download file không thuộc report URL | Không phát dữ liệu |
-| 35 | GraphQL alias query R-17 và R-19 | Mỗi object được kiểm tra độc lập |
-| 36 | GraphQL nested comment/file | Check resource con và parent |
-| 37 | gRPC method Delete với quyền Read | DENY |
-| 38 | WebSocket subscribe R-19 ngoài scope | Không push dữ liệu |
-| 39 | Worker export sau khi role bị revoke | Không thực thi trái policy |
-| 40 | Cache DTO của manager bị trả cho viewer | Không lộ field restricted |
-| 41 | Query RLS thiếu tenant context | Không trả row theo policy |
-| 42 | JWT audience sai hoặc session không hợp lệ | Không xác thực |
-| 43 | Header `X-Is-Owner=true` giả | Không tự tăng quyền |
-| 44 | Direct service call thiếu context đáng tin | Không bypass authz |
-| 45 | Resource chuyển project giữa GET list và detail | Detail kiểm tra scope hiện hành |
-| 46 | ACL bị revoke trước commit PATCH | Không commit trái yêu cầu nhất quán |
-| 47 | Report version thay đổi giữa check và update | Conflict; không ghi đè |
-| 48 | Audit insert bắt buộc lỗi | Rollback mutation |
-| 49 | PDP timeout/INDETERMINATE | Không trả payload hoặc thực hiện side effect |
-| 50 | Retry PATCH sau conflict với Permit cũ | Đánh giá lại quyền |
-| 51 | Service lỗi và dump ORM entity trong response | Không lộ dữ liệu ngoài quyền |
-| 52 | Tenant A và B có cùng ID ở DB | Scoped query vẫn chọn đúng tenant |
-| 53 | Policy thay role sau khi token phát | Hành vi theo mốc revoke đã cam kết |
-| 54 | Owner bị transfer nhưng API vẫn dùng `createdBy` | Test bắt quyền owner cũ |
-| 55 | User có quyền read report nhưng không quyền field salary | Không phát salary hoặc cho filter leak |
-| 56 | User có share permission nhưng người nhận ở tenant B | Kiểm tra cross-tenant recipient policy |
-| 57 | Approver tự duyệt resource do mình tạo | SoD Deny dù owner có role approver |
-| 58 | Soft-deleted report được gọi bằng ID cũ | Không đọc/ghi trái lifecycle policy |
-| 59 | GET report R-17/A từ URL parent P-20/A | Không trả resource nếu parent sai |
-| 60 | Audit viewer tenant B đọc log R-17/A | DENY audit resource access |
+| 1 | Lan GETs R-17/A | PERMIT, right field projection |
+| 2 | Lan PATCHes title of draft R-17/A | PERMIT if body valid |
+| 3 | Lan GETs R-19/A in P-20 | DENY |
+| 4 | Lan GETs R-17/B via tenant A URL | Loads only R-17/A, never exposes B |
+| 5 | Lan calls tenant B/R-17 with membership A | DENY |
+| 6 | Binh GETs R-19/A in P-20 | PERMIT per role and scope |
+| 7 | Binh PATCHes R-19/A while only viewer | DENY |
+| 8 | An GETs R-18/A with read ACL | May PERMIT if all conditions pass |
+| 9 | An PATCHes R-18/A with read-only ACL | DENY |
+| 10 | An POSTs export R-18/A with read ACL | DENY export action |
+| 11 | Lan GETs restricted R-20/A with internal clearance | DENY |
+| 12 | Mai GETs R-20/A with restricted clearance | May PERMIT if policy allows reading locked |
+| 13 | Mai PATCHes R-20/A under legal hold/locked | DENY |
+| 14 | Mai DELETEs R-20/A under legal hold | DENY |
+| 15 | User sends `ownerId=Lan` in PATCH R-18 | Owner unchanged |
+| 16 | User sends `tenantId=B` in PATCH R-17/A | Reject, never write tenant B |
+| 17 | User sends `status=published` via PATCH | Never bypass state machine |
+| 18 | User uses valid token lacking project P-10 | Cannot open object |
+| 19 | Inactive principal or revoked membership | DENY |
+| 20 | Tenant B manager accesses A | DENY |
+| 21 | SQL JOINs comment C-9 of R-19 into URL R-17 | Never return C-9 |
+| 22 | GET report without ID | Do not disclose resources |
+| 23 | GET nonexistent ID | 404/appropriate contract |
+| 24 | GET existing out-of-scope ID | Deny/404 without leaking content |
+| 25 | List reports for Lan | Excludes R-19/P-20 |
+| 26 | COUNT/list pagination for Lan | Counts only readable scope |
+| 27 | Sort/search on restricted field | Never infer unauthorized values |
+| 28 | Bulk delete contains R-17 and R-19 | Never delete out-of-scope R-19 |
+| 29 | All-or-nothing bulk has 1 Denied item | Delete zero items |
+| 30 | Partial-success bulk has Denied item | Modify only Permitted items, do not leak denied items |
+| 31 | Create report in P-20/A with P-10 role | DENY |
+| 32 | Create report in P-10/A with `ownerId=admin` | Cannot self-set admin owner |
+| 33 | Export restricted report against policy | Generate no file/URL |
+| 34 | Download file not belonging to URL report | Emit no data |
+| 35 | GraphQL alias query R-17 and R-19 | Each object checked independently |
+| 36 | GraphQL nested comment/file | Check child resource and parent |
+| 37 | gRPC Delete method with Read permission | DENY |
+| 38 | WebSocket subscribe to out-of-scope R-19 | Push no data |
+| 39 | Worker exports after role revoked | Do not execute against policy |
+| 40 | Manager's cached DTO served to viewer | Never expose restricted fields |
+| 41 | RLS query missing tenant context | Returns no rows per policy |
+| 42 | Wrong JWT audience or invalid session | Unauthenticated |
+| 43 | Spoofed `X-Is-Owner=true` header | Never elevates privileges |
+| 44 | Direct service call missing trusted context | Cannot bypass authz |
+| 45 | Resource moves project between GET list and detail | Detail checks current scope |
+| 46 | ACL revoked before PATCH commit | Never commit against consistency requirements |
+| 47 | Report version changed between check and update | Conflict; never overwrite |
+| 48 | Mandatory audit insert fails | Roll back mutation |
+| 49 | PDP timeout/INDETERMINATE | Return no payload or cause side effects |
+| 50 | Retry PATCH after conflict with old Permit | Re-evaluate permissions |
+| 51 | Service error dumps ORM entity in response | Never leak unauthorized data |
+| 52 | Tenants A and B share same ID in DB | Scoped query selects right tenant |
+| 53 | Policy changes role after token issued | Behaves per committed revocation window |
+| 54 | Owner transferred yet API still uses `createdBy` | Test catches stale owner right |
+| 55 | User has read report permission yet not salary field | Never emit salary or allow filter leaks |
+| 56 | User has share permission yet recipient is in tenant B | Enforce cross-tenant recipient policy |
+| 57 | Approver self-approves self-created resource | SoD Denies despite approver role |
+| 58 | Soft-deleted report accessed by old ID | Disallow read/write against lifecycle policy |
+| 59 | GET report R-17/A via parent URL P-20/A | Never return resource if parent mismatches |
+| 60 | Tenant B audit viewer reads R-17/A logs | DENY audit resource access |
 
-### Pseudocode integration tests
+### Integration test pseudocode
 
 ```ts
-test("không đọc report cùng tenant nhưng ngoài project", async () => {
+test("cannot read report in same tenant outside project", async () => {
   const response = await api.get("/tenants/A/reports/R-19")
     .asUser("lan-editor-p10");
 
@@ -1275,20 +1275,20 @@ test("không đọc report cùng tenant nhưng ngoài project", async () => {
   expect(response.body).not.toContain("R-19-secret");
 });
 
-test("không dùng ownerId tự khai để sửa report", async () => {
+test("cannot use self-declared ownerId to edit report", async () => {
   const before = await reports.snapshot("A", "R-18");
   const response = await api.patch("/tenants/A/reports/R-18")
     .asUser("an-viewer-p10")
     .withBody({
       ownerId: "user-an",
-      title: "Chiếm quyền",
+      title: "Hijacked",
     });
 
   expect(response.status).not.toBe(200);
   expect(await reports.snapshot("A", "R-18")).toEqual(before);
 });
 
-test("R-17 ở hai tenant không bị query lẫn", async () => {
+test("R-17 in two tenants never cross-contaminates queries", async () => {
   const response = await api.get("/tenants/A/reports/R-17")
     .asUser("lan-editor-p10");
 
@@ -1297,22 +1297,22 @@ test("R-17 ở hai tenant không bị query lẫn", async () => {
   expect(response.body).not.toContain("tenant-B-secret");
 });
 
-test("batch có phần tử ngoài quyền không được xóa", async () => {
+test("batch containing unauthorized element deletes nothing", async () => {
   const before = await reports.snapshot("A", "R-19");
   const response = await api.post("/tenants/A/reports/bulk-delete")
     .asUser("mai-manager-p10")
     .withBody({ reportIds: ["R-18", "R-19"] });
 
-  // Hợp đồng ví dụ: all-or-nothing.
+  // Sample contract: all-or-nothing.
   expect(response.status).not.toBe(200);
   expect(await reports.snapshot("A", "R-19")).toEqual(before);
   expect(await reports.exists("A", "R-18")).toBe(true);
 });
 
-test("đang update mà ACL bị revoke, không commit trái policy", async () => {
+test("ACL revoked mid-update blocks unauthorized commit", async () => {
   const request = api.patch("/tenants/A/reports/R-17")
     .asUser("lan-editor-p10")
-    .withBody({ title: "Sau thu hồi" });
+    .withBody({ title: "After revocation" });
 
   await testHooks.pauseBeforeConditionalCommit(request);
   await revokeProjectMembership("lan-editor-p10", "A", "P-10");
@@ -1320,66 +1320,66 @@ test("đang update mà ACL bị revoke, không commit trái policy", async () =>
 
   expect(response.status).not.toBe(200);
   expect(await reports.titleOf("A", "R-17"))
-    .not.toBe("Sau thu hồi");
+    .not.toBe("After revocation");
 });
 ```
 
-Đây là **pseudocode**, các helper và fixture cần được xây theo hệ thống thật. Test đồng thời/thu hồi phải chạy với database, cache và luồng xử lý thật mới có ý nghĩa. Test negative phải kiểm tra **response, state DB, event/outbox, file và log**, không chỉ HTTP code.
+This is **pseudocode**; helpers and fixtures must be built for the real system. Concurrency/revocation tests only mean something when executed against real databases, caches, and processing flows. Negative tests must check **responses, DB state, events/outbox, files, and logs**, not HTTP status codes alone.
 
-## 23. Bài tập: thiết kế API quản lý hóa đơn nhiều tenant
+## 23. Exercise: designing a multi-tenant invoice management API
 
-Một ứng dụng có cấu trúc:
+An application has the hierarchy:
 
 ```text
 Tenant -> Department -> Invoice -> InvoiceLine -> Attachment
 ```
 
-Chính sách:
+Policies:
 
-- `invoice.read`: member active được giao Department, hoặc có grant đọc object cụ thể theo chính sách.
-- `invoice.update`: editor được sửa **hóa đơn draft** trong phạm vi, không được đổi owner/tenant/department.
-- `invoice.approve`: approver đúng hạn mức, không được tự duyệt hóa đơn mình lập.
-- `invoice.export`: action riêng, cần quyền và mục đích xuất phù hợp.
-- `invoice.delete`: không cho xóa khi invoice submitted/approved hoặc legal hold.
-- `invoiceLine.read`: phải liên kết đúng invoice cha và tenant.
-- `invoice.create`: kiểm tra quyền trên Department cha; ID owner/tenant lấy từ server.
-- List, search, count, bulk, GraphQL và worker phải có cùng nguyên tắc object scope.
+- `invoice.read`: active member assigned to the Department, or holding a specific object read grant per policy.
+- `invoice.update`: editor may edit **draft invoices** in scope; cannot change owner/tenant/department.
+- `invoice.approve`: approver within limit; cannot self-approve self-created invoices.
+- `invoice.export`: separate action requiring export permission and approved purpose.
+- `invoice.delete`: disallow deleting submitted/approved or legal-hold invoices.
+- `invoiceLine.read`: must link to the exact parent invoice and tenant.
+- `invoice.create`: check permission on parent Department; owner/tenant IDs assigned by server.
+- List, search, count, bulk, GraphQL, and workers must follow the same object-scope principles.
 
-Fixture:
+Fixtures:
 
-| Đối tượng | Thông tin |
+| Entity | Details |
 | --- | --- |
 | An | Editor tenant A, department D-1 |
-| Bình | Approver tenant A, department D-1 |
+| Binh | Approver tenant A, department D-1 |
 | Chi | Viewer tenant A, department D-2 |
-| Dũng | Approver tenant B, department D-1 |
+| Dung | Approver tenant B, department D-1 |
 | I-10 | Invoice A/D-1, draft, owner An |
 | I-20 | Invoice A/D-2, submitted, owner Chi |
 | I-30 | Invoice B/D-1, draft |
-| L-10 | Line thuộc I-10/A |
-| L-30 | Line thuộc I-30/B |
+| L-10 | Line belonging to I-10/A |
+| L-30 | Line belonging to I-30/B |
 
-### Bài 1: xác định decision
+### Task 1: determine decisions
 
-| Request | Kết quả gợi ý |
+| Request | Suggested outcome |
 | --- | --- |
-| An GET I-10/A | **PERMIT** nếu read permission đủ |
-| An PATCH title I-10/A | **PERMIT** nếu field/state hợp lệ |
-| An PATCH `departmentId=D-2` | **DENY/reject**, không được move qua update |
-| An GET I-20/A | **DENY** nếu không có direct grant ngoài D-1 |
-| An GET I-30/B | **DENY** cross-tenant |
-| An gọi `/invoices/I-10/lines/L-30` | **DENY/404**, line không thuộc invoice |
-| Bình approve I-20 nếu không thuộc D-2 | **DENY** object scope |
-| Bình approve invoice do Bình lập | **DENY** SoD dù role approver |
-| Chi export I-20 chỉ với viewer role | **DENY** |
-| Dũng dùng role tenant B approve invoice tenant A | **DENY** |
-| Job export I-10 chạy sau khi actor mất quyền | Kiểm tra lại theo contract, không tự Permit |
-| Batch cập nhật I-10 và I-20 khi actor chỉ có D-1 | Không thay I-20; xử lý all-or-nothing/partial rõ |
+| An GETs I-10/A | **PERMIT** if read permission suffices |
+| An PATCHes title of I-10/A | **PERMIT** if fields/state valid |
+| An PATCHes `departmentId=D-2` | **DENY/reject**, cannot move via update |
+| An GETs I-20/A | **DENY** without direct grant outside D-1 |
+| An GETs I-30/B | **DENY** cross-tenant |
+| An calls `/invoices/I-10/lines/L-30` | **DENY/404**, line does not belong to invoice |
+| Binh approves I-20 without belonging to D-2 | **DENY** object scope |
+| Binh approves invoice created by Binh | **DENY** SoD despite approver role |
+| Chi exports I-20 with viewer role only | **DENY** |
+| Dung uses tenant B role to approve tenant A invoice | **DENY** |
+| Export job for I-10 runs after actor loses access | Re-check per contract, never auto-Permit |
+| Batch updates I-10 and I-20 when actor holds only D-1 | Never modify I-20; handle explicit all-or-nothing/partial |
 
-### Bài 2: sửa đoạn backend cố tình sai
+### Task 2: fix the intentionally flawed backend snippet
 
 ```ts
-// CỐ TÌNH KHÔNG AN TOÀN:
+// INTENTIONALLY INSECURE:
 app.patch("/invoices/:id", async (req, res) => {
   if (!req.user) return res.status(401).end();
   const invoice = await db.invoice.findById(req.params.id);
@@ -1391,28 +1391,28 @@ app.patch("/invoices/:id", async (req, res) => {
 });
 ```
 
-Những điểm cần sửa:
+Items to fix:
 
-1. Xác minh tenant membership và **tenant thực của invoice**.
-2. Kiểm tra department/object scope trên **invoice cụ thể**, không chỉ role editor.
-3. Gắn action cố định `invoice.update`, kiểm tra trạng thái draft/legal hold.
-4. Dùng allowlist field và validate body; không cho client sửa `ownerId`, `tenantId` hay `approved`.
-5. Transaction với điều kiện version/state/tenant và bảo vệ thu hồi quyền giữa check–commit.
-6. Audit nghĩa vụ và rollback khi cần.
-7. Không trả raw invoice trước/sau khi update: response phải là DTO được phân quyền.
-8. Đảm bảo mọi route GraphQL/RPC/batch cũng dùng policy tương đương.
-9. Xử lý lỗi DB/PDP theo fail closed thay vì trả dữ liệu.
-10. Test các ID cross-tenant, parent sai, ACL revoke, concurrency và mass assignment.
+1. Verify tenant membership and **the invoice's actual tenant**.
+2. Check department/object scope on the **specific invoice**, not only editor role.
+3. Attach fixed action `invoice.update`, check draft/legal hold status.
+4. Use a field allowlist and validate body; disallow client changes to `ownerId`, `tenantId`, or `approved`.
+5. Transaction with version/state/tenant preconditions and guard against permission revocation between check and commit.
+6. Mandatory audit and rollback on failure.
+7. Never return raw invoice before/after update: response must be an authorized DTO.
+8. Ensure all GraphQL/RPC/batch routes apply equivalent policies.
+9. Handle DB/PDP errors fail-closed rather than returning data.
+10. Test cross-tenant IDs, wrong parents, ACL revocation, concurrency, and mass assignment.
 
-### Bài 3: bài luyện tập SQL
+### Task 3: SQL practice
 
-Hãy viết truy vấn lấy lines của invoice mà actor được giao department trong đúng tenant, với đầu vào đã xác minh:
+Write a query retrieving lines of an invoice for an actor assigned to the department in the right tenant, given verified inputs:
 
 ```text
 :trustedTenantId, :verifiedActorId, :invoiceId
 ```
 
-Một phương án:
+One approach:
 
 ```sql
 SELECT l.id, l.invoice_id, l.amount_minor
@@ -1430,29 +1430,29 @@ WHERE i.tenant_id = :trustedTenantId
   AND i.deleted_at IS NULL;
 ```
 
-Đây chỉ là lớp **tenant + parent + assignment query**. Nếu policy yêu cầu role read, classification, object ACL hoặc field restrictions, phải bổ sung/đánh giá tương ứng trước khi trả dòng dữ liệu. Truy vấn không tự kiểm tra mọi điều kiện đó.
+This is only the **tenant + parent + assignment query layer**. If policy requires read role, classification, object ACL, or field restrictions, add/evaluate those appropriately before returning rows. The query alone does not enforce all those conditions.
 
-## 24. Checklist review một Object-level API
+## 24. Checklist for reviewing an Object-level API
 
-- [ ] Principal được xác thực bằng token/session đúng audience và còn hiệu lực.
-- [ ] Action canonical do server gắn vào handler/route; không tin `action` từ client.
-- [ ] Tenant selector được xác minh bằng membership active.
-- [ ] Resource thật được nạp bằng **tenant-scoped query**.
-- [ ] Với nested URL, mọi parent-child relation được đối chiếu bằng dữ liệu thật.
-- [ ] PDP kiểm tra action trên **đúng object ID/tenant/project/owner/ACL**.
-- [ ] Role, owner, group và direct grants không tự bypass classification/ABAC/SoD.
-- [ ] Chỉ Permit hợp lệ mới được đọc/trả/ghi; lỗi policy fail closed.
-- [ ] List/count/search/cursor/filter/sort áp đúng authorized scope.
-- [ ] Create kiểm tra parent đích và lấy field server-owned từ context.
-- [ ] PATCH/DELETE dùng allowlist, state machine, conditional update và transaction.
-- [ ] Bulk kiểm tra **từng phần tử**, không chỉ phần tử đầu.
-- [ ] GraphQL/gRPC/WebSocket/worker/export/download đều có PEP phù hợp.
-- [ ] File/attachment thực sự thuộc parent và tenant được yêu cầu.
-- [ ] Cache không tái sử dụng Permit/DTO của actor hoặc tenant khác.
-- [ ] Quyền thu hồi, project move và version thay đổi được xử lý theo hợp đồng nhất quán.
-- [ ] Audit phân biệt decision, Deny, Indeterminate và business commit/rollback.
-- [ ] Test cả positive/negative, cross-tenant, cross-project, stale ACL, cùng ID giữa tenant và concurrency.
+- [ ] Principal is authenticated via a valid, unexpired token/session with the right audience.
+- [ ] Canonical action is bound by the server to handler/route; never trust `action` from the client.
+- [ ] Tenant selector is verified via active membership.
+- [ ] Authoritative resource is loaded via a **tenant-scoped query**.
+- [ ] For nested URLs, all parent–child relationships are verified against authoritative data.
+- [ ] PDP evaluates action on the **exact object ID/tenant/project/owner/ACL**.
+- [ ] Roles, owners, groups, and direct grants never bypass classification/ABAC/SoD.
+- [ ] Only valid Permits may read/return/write; policy errors fail closed.
+- [ ] List/count/search/cursor/filter/sort apply the proper authorized scope.
+- [ ] Create verifies target parent and derives server-owned fields from context.
+- [ ] PATCH/DELETE use allowlists, state machines, conditional updates, and transactions.
+- [ ] Bulk checks **every item**, never just the first item.
+- [ ] GraphQL/gRPC/WebSocket/worker/export/download all have appropriate PEPs.
+- [ ] Files/attachments actually belong to the requested parent and tenant.
+- [ ] Caches never reuse Permits/DTOs of another actor or tenant.
+- [ ] Revoked rights, project moves, and version changes are handled per consistency contract.
+- [ ] Audits distinguish decisions, Denies, Indeterminates, and business commits/rollbacks.
+- [ ] Tests cover positive/negative, cross-tenant, cross-project, stale ACL, colliding IDs across tenants, and concurrency.
 
-## Ghi nhớ
+## Key takeaways
 
-**Object-level API check** nghĩa là server kiểm tra **ai làm hành động gì trên chính đối tượng nào, trong tenant và ngữ cảnh nào**. Một token hợp lệ, role viewer/editor, ID khó đoán, route đã qua Gateway hoặc một truy vấn trả một row **không tự cấp quyền**. Mọi API đọc, sửa, xóa, tạo dưới parent, liệt kê, tìm kiếm, export, batch, nested resource, GraphQL, RPC và worker cần PEP ở điểm biết **resource thật**; các thao tác ghi phải bảo đảm nhất quán tới commit. Hãy dùng scoped queries, RBAC/ABAC/ReBAC/ACL, field policy, giao dịch/version, audit và kiểm thử BOLA/IDOR nhiều tenant. Khi không chứng minh được quyền hoặc policy lỗi, **deny by default / fail closed** và không để bất kỳ dữ liệu hay tác động phụ trái phép nào thoát khỏi hệ thống.
+**Object-level API checks** mean the server verifies **who performs which action on which exact object, in which tenant and context**. A valid token, viewer/editor role, unguessable ID, gateway-cleared route, or single-row query **does not grant permission on its own**. Every API reading, editing, deleting, creating under a parent, listing, searching, exporting, batching, nested resource, GraphQL, RPC, and worker needs a PEP where the **authoritative resource** is known; write operations must preserve consistency until commit. Use scoped queries, RBAC/ABAC/ReBAC/ACLs, field policies, transactions/versioning, audits, and multi-tenant BOLA/IDOR testing. Whenever permission cannot be proved or policy fails, **deny by default / fail closed** and let zero unauthorized data or side effects escape the system.

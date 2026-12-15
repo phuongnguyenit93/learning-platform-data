@@ -1,201 +1,201 @@
-# Token hợp lệ theo từng thuật toán và từng hồ sơ được hỗ trợ
+# Valid Tokens by Each Supported Algorithm and Profile
 
-> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chương:** Kiểm thử bảo mật. Bài viết tập trung vào kiểm thử JWT độc lập với ngôn ngữ lập trình, nền tảng hoặc framework.
+> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chapter:** Security Testing. This article focuses on JWT testing independent of programming language, platform, or framework.
 
-## 1. Mục tiêu: chứng minh đúng tổ hợp thuật toán và token profile được chấp nhận
+## 1. Objective: Proving the Right Algorithm and Token Profile Combinations Are Accepted
 
-Một JWT chỉ được xem là hợp lệ khi đồng thời đáp ứng các điều kiện của thuật toán, khóa, nguồn phát hành, token profile và ngữ cảnh sử dụng. Chữ ký đúng là một điều kiện quan trọng, nhưng chưa đủ để kết luận token có thể được chấp nhận.
+A JWT is only considered valid when it simultaneously satisfies the conditions of the algorithm, key, issuer, token profile, and usage context. A valid signature is an important condition, yet it is insufficient on its own to conclude that the token can be accepted.
 
-Ví dụ, một JWS có chữ ký RS256 hợp lệ vẫn phải bị từ chối nếu issuer không nằm trong danh sách tin cậy, public key không thuộc JWKS đã gắn với issuer, audience không dành cho resource server hiện tại, token hết hạn, typ hoặc claim không phù hợp loại token mà endpoint đang chờ, hoặc thuật toán không nằm trong policy của endpoint.
+For example, a JWS with a valid RS256 signature must still be rejected if the issuer is not in the trusted list, the public key does not belong to the JWKS bound to that issuer, the audience is not intended for the current resource server, the token is expired, the typ or claims do not match the token type expected by the endpoint, or the algorithm is not in the endpoint's policy.
 
-Bài kiểm thử cần trả lời hai câu hỏi:
+The test suite must answer two questions:
 
-1. Với mỗi thuật toán mà hệ thống tuyên bố hỗ trợ, token được ký đúng cách và dùng khóa phù hợp có được xác minh thành công không?
-2. Với mỗi token profile được hỗ trợ, token có đúng thuật toán, header, claim và ngữ cảnh mà profile quy định có được chấp nhận không?
+1. For each algorithm the system claims to support, is a token signed properly with the appropriate key verified successfully?
+2. For each supported token profile, is a token with the exact algorithm, headers, claims, and context specified by that profile accepted?
 
-Phạm vi kiểm thử là **giao điểm giữa thuật toán được bật và profile cho phép thuật toán đó**. Không phải mọi thuật toán đều phù hợp với mọi loại JWT.
+The testing scope is the **intersection between enabled algorithms and the profiles that permit those algorithms**. Not every algorithm is appropriate for every type of JWT.
 
-## 2. Phân biệt thuật toán, định dạng và token profile
+## 2. Distinguishing Algorithms, Formats, and Token Profiles
 
-| Khái niệm | Ví dụ | Điều cần kiểm thử |
+| Concept | Example | What to Test |
 | --- | --- | --- |
-| Serialization | JWS Compact, JWE Compact, JWS JSON Serialization | Số phần, encoding, cấu trúc và cách parse |
-| JWS signing algorithm | HS256, RS256, PS256, ES256, EdDSA | Chữ ký, loại khóa, tham số thuật toán |
-| JWE key management algorithm | RSA-OAEP-256, ECDH-ES, A256KW, dir | Cách tạo hoặc phân phối CEK |
-| JWE content encryption | A128GCM, A256GCM, A128CBC-HS256 | Mã hóa, IV, authentication tag và giải mã |
-| Token profile | OAuth JWT Access Token, OIDC ID Token, DPoP Proof, JWT Client Assertion | Header, claim bắt buộc, audience, issuer và ngữ cảnh |
-| Trust configuration | Issuer allowlist, JWKS, certificate trust, key binding | Khóa có thực sự thuộc nguồn phát hành được tin cậy không |
+| Serialization | JWS Compact, JWE Compact, JWS JSON Serialization | Number of parts, encoding, structure, and parsing behavior |
+| JWS signing algorithm | HS256, RS256, PS256, ES256, EdDSA | Signature, key type, algorithm parameters |
+| JWE key management algorithm | RSA-OAEP-256, ECDH-ES, A256KW, dir | How the CEK is derived or distributed |
+| JWE content encryption | A128GCM, A256GCM, A128CBC-HS256 | Encryption, IV, authentication tag, and decryption |
+| Token profile | OAuth JWT Access Token, OIDC ID Token, DPoP Proof, JWT Client Assertion | Headers, required claims, audience, issuer, and context |
+| Trust configuration | Issuer allowlist, JWKS, certificate trust, key binding | Whether the key truly belongs to a trusted issuer |
 
-Không viết một bài test chung kiểu “JWT signature valid” rồi coi đó là bằng chứng cho mọi profile. Cần test từng profile bằng validator và policy tương ứng.
+Do not write a generic "JWT signature valid" test and treat it as proof for every profile. Each profile must be tested with its corresponding validator and policy.
 
-Một token có thể đúng về JWS nhưng sai profile. Ví dụ, DPoP proof có chữ ký hợp lệ không phải là access token; ID Token hợp lệ không tự động là credential được phép gửi tới API.
+A token may be valid as a JWS yet wrong for the profile. For instance, a DPoP proof with a valid signature is not an access token; a valid ID Token is not automatically an authorized credential to send to an API.
 
-## 3. Lập danh sách thuật toán thực sự được hỗ trợ
+## 3. Inventorying Actually Supported Algorithms
 
-Trước khi viết test, xác định cấu hình đang bật ở từng issuer, endpoint và profile. Danh sách thuật toán trong tiêu chuẩn không đồng nghĩa hệ thống phải triển khai tất cả.
+Before writing tests, identify the active configuration at each issuer, endpoint, and profile. The list of algorithms in a standard does not imply the system must implement all of them.
 
-### 3.1. JWS signing algorithms
+### 3.1. JWS Signing Algorithms
 
-Các nhóm thuật toán JWS phổ biến:
+Common JWS algorithm families:
 
-| Nhóm | Giá trị thường gặp | Loại khóa | Điểm cần kiểm thử |
+| Group | Common Values | Key Type | Key Test Points |
 | --- | --- | --- | --- |
-| HMAC | HS256, HS384, HS512 | Khóa đối xứng, JWK kty là oct | Độ dài khóa, cách biểu diễn bytes và xác minh MAC |
-| RSA PKCS#1 v1.5 | RS256, RS384, RS512 | RSA | Kích thước modulus và đúng hash |
-| RSA-PSS | PS256, PS384, PS512 | RSA | PSS padding, MGF1 và salt length |
-| ECDSA | ES256, ES384, ES512 | EC | Đúng curve và chữ ký JOSE dạng R || S |
-| Edwards-curve | EdDSA | OKP, ví dụ Ed25519/Ed448 nếu thư viện và profile hỗ trợ | Đúng curve, key type và thuật toán |
+| HMAC | HS256, HS384, HS512 | Symmetric key, JWK kty is oct | Key length, byte representation, and MAC verification |
+| RSA PKCS#1 v1.5 | RS256, RS384, RS512 | RSA | Modulus size and matching hash |
+| RSA-PSS | PS256, PS384, PS512 | RSA | PSS padding, MGF1, and salt length |
+| ECDSA | ES256, ES384, ES512 | EC | Matching curve and JOSE R \|\| S signature format |
+| Edwards-curve | EdDSA | OKP, e.g. Ed25519/Ed448 if supported by library and profile | Matching curve, key type, and algorithm |
 
-Một số triển khai có thể hỗ trợ thêm thuật toán được đăng ký hoặc profile chuyên biệt. Chỉ thêm chúng vào ma trận nếu sản phẩm thực sự bật và có chính sách khóa rõ ràng.
+Some implementations may support additional registered algorithms or specialized profiles. Only include them in the matrix if the product actually enables them and has an explicit key policy.
 
-Không đưa thuật toán none vào danh sách thuật toán bảo mật cho access token, ID Token hoặc assertion cần xác thực nguồn. Test phải chứng minh token không chữ ký bị từ chối ở endpoint yêu cầu JWS đã xác thực.
+Do not include the none algorithm in the security allowlist for access tokens, ID Tokens, or assertions requiring source authentication. Tests must prove that unsigned tokens are rejected at endpoints requiring authenticated JWS.
 
-### 3.2. Ràng buộc thuật toán với loại khóa
+### 3.2. Binding Algorithms to Key Types
 
-| Thuật toán | Key type/JWK thường dùng | Ràng buộc quan trọng |
+| Algorithm | Common Key Type/JWK | Critical Constraints |
 | --- | --- | --- |
-| HS256/HS384/HS512 | kty=oct | Khóa bí mật đủ dài theo yêu cầu thuật toán |
-| RS256/RS384/RS512 | kty=RSA | RSA modulus đạt ngưỡng; chỉ dùng public key để verify |
-| PS256/PS384/PS512 | kty=RSA | Đúng RSA-PSS parameters theo JWA |
-| ES256 | kty=EC, crv=P-256 | Không dùng nhầm P-384/P-521 |
-| ES384 | kty=EC, crv=P-384 | Đúng curve và độ dài chữ ký |
-| ES512 | kty=EC, crv=P-521 | Đúng curve P-521, không nhầm với P-512 |
-| EdDSA | kty=OKP, curve được profile hỗ trợ | Key curve và thuật toán phải tương thích |
+| HS256/HS384/HS512 | kty=oct | Secret key has sufficient length per algorithm requirements |
+| RS256/RS384/RS512 | kty=RSA | RSA modulus meets threshold; use public key only for verification |
+| PS256/PS384/PS512 | kty=RSA | Valid RSA-PSS parameters per JWA |
+| ES256 | kty=EC, crv=P-256 | Do not confuse with P-384/P-521 |
+| ES384 | kty=EC, crv=P-384 | Matching curve and signature length |
+| ES512 | kty=EC, crv=P-521 | Matching P-521 curve, do not confuse with P-512 |
+| EdDSA | kty=OKP, profile-supported curve | Key curve and algorithm must be compatible |
 
-Test cả trường hợp đúng và sai loại khóa. Ví dụ, không được xác minh HS256 bằng bytes của RSA public key hoặc dùng một EC key bất kỳ cho ES256.
+Test both matching and mismatched key types. For example, HS256 must not be verified using the raw bytes of an RSA public key, nor should an arbitrary EC key be accepted for ES256.
 
-### 3.3. Các ràng buộc mật mã cần có trong test
+### 3.3. Cryptographic Constraints Required in Tests
 
-- Với HS256/384/512, khóa phải có độ dài tối thiểu theo RFC 7518, tương ứng ít nhất bằng độ dài đầu ra của hàm hash: 256, 384 hoặc 512 bit. Kiểm thử cả khóa đúng ngưỡng và khóa ngắn hơn.
-- Với RS256/384/512 và PS256/384/512, RFC 7518 yêu cầu RSA key có modulus ít nhất 2048 bit. Không dùng khóa yếu trong fixture chấp nhận.
-- Với PS256/384/512, kiểm tra đúng RSA-PSS, hash và MGF1 tương ứng; salt length theo yêu cầu JWA bằng độ dài đầu ra hash.
-- Với ES256/384/512, kiểm tra đúng curve tương ứng P-256/P-384/P-521. JWS biểu diễn chữ ký ECDSA dưới dạng nối hai số nguyên R || S với độ dài cố định; không nhầm với ASN.1 DER signature thường gặp trong một số API mật mã.
-- Với EdDSA, kiểm tra đúng OKP curve và thư viện hỗ trợ. Không suy luận mọi biến thể EdDSA đều được hỗ trợ chỉ vì thuật toán có tên EdDSA.
-- Với mọi nhóm, xác minh chữ ký bằng public key tương ứng và bảo đảm private key không xuất hiện trong JWKS công khai hoặc log.
+- For HS256/384/512, the key must meet the minimum length per RFC 7518, at least equal to the hash output length: 256, 384, or 512 bits respectively. Test both keys at the threshold and shorter keys.
+- For RS256/384/512 and PS256/384/512, RFC 7518 requires an RSA key with at least a 2048-bit modulus. Do not use weak keys in positive acceptance fixtures.
+- For PS256/384/512, verify exact RSA-PSS, hash, and MGF1 pairing; salt length per JWA must equal the hash output length.
+- For ES256/384/512, verify the matching P-256/P-384/P-521 curve. JWS represents ECDSA signatures as the concatenation of two fixed-length integers R || S; do not confuse with the ASN.1 DER signature common in some cryptographic APIs.
+- For EdDSA, verify the exact OKP curve and library support. Do not infer that all EdDSA variants are supported solely because the algorithm is named EdDSA.
+- For all groups, verify signatures with the corresponding public key and ensure private keys never appear in public JWKS or logs.
 
-## 4. Ma trận thuật toán × profile
+## 4. Algorithm × Profile Matrix
 
-Ma trận là trung tâm của bộ kiểm thử. Hãy điền theo cấu hình thực tế, không suy ra chỉ từ khả năng của thư viện.
+The matrix is the centerpiece of the test suite. Populate it from the actual configuration rather than inferring solely from library capabilities.
 
-Ví dụ minh họa:
+Illustrative example:
 
 | Token profile | HS256 | RS256 | PS256 | ES256 | EdDSA |
 | --- | --- | --- | --- | --- | --- |
-| OAuth JWT Access Token | Tùy policy/client | Bật | Bật nếu cấu hình | Bật nếu cấu hình | Bật nếu cấu hình |
-| OIDC ID Token | Theo quy tắc OP/client | Bật theo cấu hình | Theo cấu hình | Theo cấu hình | Theo cấu hình |
-| DPoP Proof | Không dùng HMAC | Theo allowlist bất đối xứng của profile | Theo allowlist bất đối xứng | Có thể hỗ trợ | Có thể hỗ trợ |
-| JWT Client Assertion | Theo loại client và policy | Có thể hỗ trợ | Có thể hỗ trợ | Có thể hỗ trợ | Có thể hỗ trợ |
-| JWT Bearer Assertion | Theo trust agreement | Có thể hỗ trợ | Có thể hỗ trợ | Có thể hỗ trợ | Có thể hỗ trợ |
+| OAuth JWT Access Token | Policy/client dependent | Enabled | Enabled if configured | Enabled if configured | Enabled if configured |
+| OIDC ID Token | Per OP/client rules | Enabled per config | Per config | Per config | Per config |
+| DPoP Proof | Do not use HMAC | Per profile asymmetric allowlist | Per asymmetric allowlist | May be supported | May be supported |
+| JWT Client Assertion | Per client type and policy | May be supported | May be supported | May be supported | May be supported |
+| JWT Bearer Assertion | Per trust agreement | May be supported | May be supported | May be supported | May be supported |
 
-Các ô trong ví dụ không phải tuyên bố rằng mọi profile đều bắt buộc hỗ trợ các thuật toán đó. DPoP yêu cầu proof được ký bằng thuật toán bất đối xứng theo profile; không dùng HS256 để tạo proof DPoP. OAuth JWT Access Token có thể dùng nhiều thuật toán tùy cấu hình issuer/resource server, nhưng verifier phải thống nhất allowlist.
+The cells in this example do not claim that every profile must support those algorithms. DPoP requires proofs to be signed with an asymmetric algorithm per the profile; never use HS256 to create DPoP proofs. OAuth JWT Access Tokens may use multiple algorithms depending on issuer/resource server configuration, but the verifier must enforce an agreed allowlist.
 
-Mỗi ô nên được phân loại rõ:
+Each cell should be explicitly classified:
 
-- SUPPORTED: endpoint và profile chấp nhận thuật toán này;
-- NOT_CONFIGURED: hệ thống không bật thuật toán này;
-- FORBIDDEN_BY_PROFILE: thuật toán có thể được thư viện hiểu nhưng profile cấm;
-- LEGACY_MIGRATION: chỉ chấp nhận trong giai đoạn chuyển đổi có thời hạn và policy riêng.
+- SUPPORTED: the endpoint and profile accept this algorithm;
+- NOT_CONFIGURED: the system does not enable this algorithm;
+- FORBIDDEN_BY_PROFILE: the library may understand the algorithm, but the profile forbids it;
+- LEGACY_MIGRATION: accepted only during a time-bounded transition period with a dedicated policy.
 
-Không để một thuật toán được thư viện hỗ trợ tự động trở thành thuật toán được endpoint chấp nhận.
+Never let an algorithm supported by the library automatically become an algorithm accepted by the endpoint.
 
-## 5. Xác định các token profile phải kiểm thử
+## 5. Identifying Token Profiles to Test
 
 ### 5.1. OAuth JWT Access Token
 
-Nếu hệ thống triển khai JWT Access Token Profile theo RFC 9068, test phải xác minh các yêu cầu của profile, bao gồm:
+If the system implements the JWT Access Token Profile per RFC 9068, tests must verify the profile's requirements, including:
 
-- JOSE header typ phù hợp, thường dùng at+jwt theo profile;
-- iss đúng authorization server;
-- aud chứa resource server dự kiến;
-- exp hợp lệ;
-- iat hợp lệ;
-- sub theo ngữ nghĩa của profile;
-- client_id xác định client;
-- jti định danh token;
-- scope/authorization claims được xử lý theo policy.
+- Appropriate JOSE header typ, typically at+jwt per the profile;
+- iss matching the authorization server;
+- aud containing the intended resource server;
+- valid exp;
+- valid iat;
+- sub matching the profile's semantics;
+- client_id identifying the client;
+- jti identifying the token;
+- scope/authorization claims processed according to policy.
 
-RFC 9068 yêu cầu các claim cốt lõi của profile như iss, exp, aud, sub, client_id, iat và jti. Test phải dùng đúng phiên bản profile và policy mà hệ thống tuyên bố triển khai. Không áp dụng quy tắc access token cho ID Token.
+RFC 9068 requires core profile claims such as iss, exp, aud, sub, client_id, iat, and jti. Tests must use the exact profile version and policy the system claims to implement. Do not apply access token rules to ID Tokens.
 
 ### 5.2. OpenID Connect ID Token
 
-Với ID Token, test theo OIDC Core và Authentication Request tương ứng:
+For ID Tokens, test according to OIDC Core and the corresponding Authentication Request:
 
-- iss phải khớp OpenID Provider đã tin cậy;
-- sub phải có giá trị hợp lệ;
-- aud phải chứa Client ID dự kiến;
-- exp và iat phải hợp lệ;
-- kiểm tra azp theo quy tắc khi có nhiều audience hoặc khi claim xuất hiện;
-- nếu request gửi nonce, ID Token phải chứa và khớp nonce;
-- nếu request gửi max_age, kiểm tra auth_time;
-- kiểm tra at_hash hoặc c_hash khi flow yêu cầu;
-- xác minh chữ ký bằng thuật toán được OP công bố và client cho phép.
+- iss must match the trusted OpenID Provider;
+- sub must have a valid value;
+- aud must contain the expected Client ID;
+- exp and iat must be valid;
+- verify azp per the rules when multiple audiences are present or when the claim appears;
+- if the request sent nonce, the ID Token must contain and match nonce;
+- if the request sent max_age, validate auth_time;
+- verify at_hash or c_hash when required by the flow;
+- verify the signature using an algorithm published by the OP and permitted by the client.
 
-Không chấp nhận ID Token chỉ vì chữ ký hợp lệ. ID Token được phát hành cho client khác hoặc Authentication Request khác phải bị từ chối.
+Do not accept an ID Token solely because its signature is valid. An ID Token issued for another client or another Authentication Request must be rejected.
 
 ### 5.3. DPoP Proof JWT
 
-DPoP proof có profile riêng. Test token hợp lệ phải kiểm tra:
+DPoP proofs have a dedicated profile. Valid-token tests must check:
 
-- JOSE typ phù hợp dpop+jwt;
-- thuật toán bất đối xứng nằm trong allowlist DPoP;
-- header jwk chứa public key phù hợp và không chứa private material;
-- proof signature xác minh bằng public JWK đó;
-- claim htm khớp HTTP method;
-- claim htu khớp target URI theo quy tắc chuẩn hóa của RFC 9449;
-- claim iat nằm trong cửa sổ tuổi cho phép;
-- claim jti có tính duy nhất và được xử lý theo replay policy;
-- ath khớp access token khi quy tắc DPoP yêu cầu;
-- nonce khớp challenge server nếu server đã yêu cầu;
-- access token DPoP-bound có cnf.jkt khớp thumbprint của public key trong proof.
+- JOSE typ matches dpop+jwt;
+- asymmetric algorithm is in the DPoP allowlist;
+- jwk header contains a valid public key and no private material;
+- proof signature verifies with that public JWK;
+- htm claim matches the HTTP method;
+- htu claim matches the target URI per RFC 9449 normalization rules;
+- iat claim falls within the allowed age window;
+- jti claim is unique and processed per replay policy;
+- ath matches the access token when required by DPoP rules;
+- nonce matches the server challenge if the server required one;
+- DPoP-bound access token has cnf.jkt matching the thumbprint of the public key in the proof.
 
-JWK nhúng trong DPoP proof là ngoại lệ có mục đích. Không dùng ngoại lệ này để chấp nhận JWK nhúng làm trust anchor cho access token hoặc ID Token thông thường.
+The embedded JWK in a DPoP proof is an intentional exception. Do not reuse this exception to accept embedded JWKs as a trust anchor for regular access tokens or ID Tokens.
 
-### 5.4. JWT Client Assertion và JWT Bearer Assertion
+### 5.4. JWT Client Assertion and JWT Bearer Assertion
 
-Nếu hỗ trợ RFC 7523, cần phân biệt hai cách sử dụng JWT:
+If RFC 7523 is supported, distinguish two ways JWTs are used:
 
-- Client Authentication bằng JWT Bearer Client Assertion;
+- Client Authentication using JWT Bearer Client Assertion;
 - JWT Bearer Authorization Grant.
 
-Các test phải xác minh iss, sub, aud, exp và các ràng buộc khác theo đúng loại assertion. Với client assertion, iss và sub thường gắn với client theo profile; audience phải dành cho authorization server/token endpoint. Assertion đã dùng cần được xử lý theo replay policy, thường dùng jti và cửa sổ thời gian.
+Tests must verify iss, sub, aud, exp, and other constraints according to the exact assertion type. For a client assertion, iss and sub are typically bound to the client per the profile; audience must target the authorization server/token endpoint. Used assertions should be handled per replay policy, usually using jti and a time window.
 
-Không dùng cùng validator cho client assertion, access token và ID Token chỉ vì tất cả đều là JWT. Cùng một chữ ký có thể hợp lệ về mật mã nhưng sai loại credential.
+Do not share the same validator for client assertions, access tokens, and ID Tokens merely because all of them are JWTs. The same signature may be cryptographically valid yet belong to the wrong credential type.
 
-### 5.5. Profile nội bộ hoặc tùy chỉnh
+### 5.5. Internal or Custom Profiles
 
-Nếu hệ thống có JWT nội bộ, cần tài liệu hóa:
+If the system uses internal JWTs, document:
 
-- issuer và nguồn khóa;
+- issuer and key source;
 - audience/resource;
-- typ hoặc token purpose;
-- thuật toán và key type được phép;
-- claim bắt buộc và claim tùy chọn;
-- thời hạn và clock skew;
-- semantics của subject, client, tenant và scope;
-- quy tắc replay, revocation và key rotation;
-- endpoint nào được phép chấp nhận profile.
+- typ or token purpose;
+- allowed algorithms and key types;
+- required claims and optional claims;
+- lifetime and clock skew;
+- semantics of subject, client, tenant, and scope;
+- replay, revocation, and key rotation rules;
+- which endpoints are allowed to accept the profile.
 
-Test phải thể hiện profile tùy chỉnh như một hợp đồng rõ ràng, không dựa trên “JWT chung” hoặc các giả định ngầm.
+Tests must treat custom profiles as explicit contracts rather than relying on "generic JWT" handling or implicit assumptions.
 
-## 6. Tạo fixture hợp lệ cho từng thuật toán
+## 6. Creating Valid Fixtures for Each Algorithm
 
-### 6.1. Dùng khóa kiểm thử riêng
+### 6.1. Using Dedicated Test Keys
 
-Tạo bộ khóa test dành riêng cho test suite:
+Create a dedicated set of test keys for the test suite:
 
-- khóa HMAC ngẫu nhiên đủ độ dài;
-- RSA key có kích thước tối thiểu theo policy;
-- EC key đúng curve cho ES256/384/512;
-- OKP key đúng curve nếu EdDSA được bật;
-- private key chỉ nằm trong test signer/fixture;
-- public key được đưa vào JWKS test tương ứng;
-- mỗi issuer fixture có namespace và kid riêng.
+- random HMAC keys of sufficient length;
+- RSA keys meeting minimum policy size;
+- EC keys with the exact curve for ES256/384/512;
+- OKP keys with the exact curve if EdDSA is enabled;
+- private keys kept only inside test signers/fixtures;
+- public keys placed in the corresponding test JWKS;
+- each test issuer fixture given its own namespace and kid.
 
-Không dùng private signing key production trong unit test, CI, ví dụ tài liệu hoặc repository. Khóa test phải được tạo và quản lý độc lập với môi trường production.
+Never use production private signing keys in unit tests, CI, documentation examples, or repositories. Test keys must be generated and managed independently of production environments.
 
-### 6.2. Fixture nên có metadata
+### 6.2. Fixtures Should Include Metadata
 
-Một fixture có thể mô tả:
+A fixture can be described as:
 
 ~~~yaml
 fixture_id: access-token-rs256-valid
@@ -217,201 +217,201 @@ claims:
 expected_result: ACCEPT
 ~~~
 
-Metadata này là ví dụ mô tả fixture, không phải token thật. Thời gian trong fixture phải được kiểm tra với test clock cố định hoặc được tạo tương đối theo clock của test; tránh dùng timestamp đã hết hạn khi bộ test chạy trong tương lai.
+This metadata is an illustrative fixture description, not a real token. Timestamps in fixtures must be evaluated against a fixed test clock or generated relative to the test clock; avoid fixed timestamps that expire when the suite runs in the future.
 
-### 6.3. Fixture không nên phụ thuộc một thư viện duy nhất
+### 6.3. Fixtures Should Not Depend on a Single Library
 
-Nếu cùng một thư viện vừa ký token vừa xác minh token, một lỗi chung trong serialization hoặc encoding có thể khiến test vẫn pass.
+If the same library both signs and verifies tokens, a shared bug in serialization or encoding may allow tests to pass anyway.
 
-Nên kết hợp:
+Combine:
 
-- known-answer test vectors từ RFC hoặc bộ kiểm thử đã được tin cậy;
-- token được tạo bởi implementation độc lập;
-- token do test signer tạo và verifier của hệ thống kiểm tra;
-- token do hệ thống phát hành và verifier độc lập kiểm tra;
-- fixture được lưu cùng metadata thuật toán/profile/key ID;
-- test interoperability giữa các implementation có hỗ trợ cùng profile.
+- known-answer test vectors from RFCs or trusted conformance suites;
+- tokens generated by an independent implementation;
+- tokens generated by the test signer and checked by the system's verifier;
+- tokens issued by the system and checked by an independent verifier;
+- fixtures stored with algorithm/profile/key ID metadata;
+- interoperability tests between implementations supporting the same profile.
 
-Không lấy token production hoặc dữ liệu người dùng thật làm fixture.
+Never use production tokens or real user data as fixtures.
 
-## 7. Kiểm thử dương tính cho từng thuật toán JWS
+## 7. Positive Testing for Each JWS Algorithm
 
-Mỗi thuật toán được bật cần ít nhất một test token hợp lệ, với khóa đúng loại và profile cho phép.
+Each enabled algorithm needs at least one valid test token with the proper key type and an authorizing profile.
 
-| Test ID | Token được tạo bằng | Kiểm tra thành công |
+| Test ID | Token Generated With | Success Check |
 | --- | --- | --- |
-| JWS-HS256 | HMAC SHA-256 với secret đủ dài | MAC hợp lệ và profile chấp nhận HS256 |
-| JWS-HS384 | HMAC SHA-384 với secret đủ dài | MAC hợp lệ và profile chấp nhận HS384 |
-| JWS-HS512 | HMAC SHA-512 với secret đủ dài | MAC hợp lệ và profile chấp nhận HS512 |
-| JWS-RS256 | RSA PKCS#1 v1.5 + SHA-256 | Chữ ký hợp lệ với RSA public key tin cậy |
-| JWS-RS384 | RSA PKCS#1 v1.5 + SHA-384 | Chữ ký hợp lệ với RSA public key tin cậy |
-| JWS-RS512 | RSA PKCS#1 v1.5 + SHA-512 | Chữ ký hợp lệ với RSA public key tin cậy |
-| JWS-PS256 | RSA-PSS + SHA-256 | PSS parameters và chữ ký hợp lệ |
-| JWS-PS384 | RSA-PSS + SHA-384 | PSS parameters và chữ ký hợp lệ |
-| JWS-PS512 | RSA-PSS + SHA-512 | PSS parameters và chữ ký hợp lệ |
-| JWS-ES256 | ECDSA P-256 + SHA-256 | Curve đúng và chữ ký JOSE R\|\|S hợp lệ |
-| JWS-ES384 | ECDSA P-384 + SHA-384 | Curve đúng và chữ ký JOSE R\|\|S hợp lệ |
-| JWS-ES512 | ECDSA P-521 + SHA-512 | Curve đúng và chữ ký JOSE R\|\|S hợp lệ |
-| JWS-EdDSA | EdDSA với OKP curve được hỗ trợ | Chữ ký và key curve hợp lệ |
+| JWS-HS256 | HMAC SHA-256 with sufficient-length secret | MAC valid and profile accepts HS256 |
+| JWS-HS384 | HMAC SHA-384 with sufficient-length secret | MAC valid and profile accepts HS384 |
+| JWS-HS512 | HMAC SHA-512 with sufficient-length secret | MAC valid and profile accepts HS512 |
+| JWS-RS256 | RSA PKCS#1 v1.5 + SHA-256 | Signature valid with trusted RSA public key |
+| JWS-RS384 | RSA PKCS#1 v1.5 + SHA-384 | Signature valid with trusted RSA public key |
+| JWS-RS512 | RSA PKCS#1 v1.5 + SHA-512 | Signature valid with trusted RSA public key |
+| JWS-PS256 | RSA-PSS + SHA-256 | PSS parameters and signature valid |
+| JWS-PS384 | RSA-PSS + SHA-384 | PSS parameters and signature valid |
+| JWS-PS512 | RSA-PSS + SHA-512 | PSS parameters and signature valid |
+| JWS-ES256 | ECDSA P-256 + SHA-256 | Curve matches and JOSE R\|\|S signature valid |
+| JWS-ES384 | ECDSA P-384 + SHA-384 | Curve matches and JOSE R\|\|S signature valid |
+| JWS-ES512 | ECDSA P-521 + SHA-512 | Curve matches and JOSE R\|\|S signature valid |
+| JWS-EdDSA | EdDSA with supported OKP curve | Signature and key curve valid |
 
-Chỉ chạy các hàng được cấu hình hỗ trợ. Với hàng không được hỗ trợ, cần test từ chối rõ ràng thay vì bỏ qua mà không có kết quả.
+Run only the rows configured as supported. For unsupported rows, write explicit rejection tests rather than skipping silently without results.
 
-Với mỗi test dương tính, xác minh không chỉ kết quả ACCEPT mà còn kiểm tra đúng issuer/key source, thuật toán được chọn, key ID, token profile, claim type, audience và thời gian. Không có warning hoặc fallback ngoài dự kiến và không có outbound fetch tới URL do token tự cung cấp.
+For each positive test, verify not only the ACCEPT result, but also the exact issuer/key source, selected algorithm, key ID, token profile, claim types, audience, and timestamps. Confirm there are no unexpected warnings or fallbacks and no outbound fetches to URLs supplied by the token.
 
-## 8. Kiểm thử JWE nếu hệ thống hỗ trợ token mã hóa
+## 8. Testing JWE if Encrypted Tokens Are Supported
 
-JWE có hai trục thuật toán:
+JWE has two algorithm axes:
 
-- alg: thuật toán quản lý hoặc phân phối Content Encryption Key (CEK);
-- enc: thuật toán mã hóa nội dung.
+- alg: algorithm for managing or distributing the Content Encryption Key (CEK);
+- enc: algorithm for encrypting the content.
 
-Không gộp alg của JWE với alg ký JWS. Một JWE hợp lệ cần cả tổ hợp key management và content encryption được profile cho phép.
+Do not conflate JWE alg with JWS signing alg. A valid JWE requires both a key management algorithm and a content encryption algorithm permitted by the profile.
 
-| Trục | Ví dụ | Điều cần kiểm thử |
+| Axis | Example | What to Test |
 | --- | --- | --- |
-| Key management | dir | CEK trực tiếp có đúng kích thước và key policy |
-| Key management | RSA-OAEP-256 | RSA key và OAEP hash/parameters đúng |
-| Key management | ECDH-ES | Curve, ephemeral key và derivation context |
-| Key management | A256KW | AES key wrap với key đúng kích thước |
-| Content encryption | A128GCM, A256GCM | Key, IV, authentication tag và decrypt |
-| Content encryption | A128CBC-HS256 | Kích thước key, MAC và padding theo JWA |
+| Key management | dir | Direct CEK has exact required size and meets key policy |
+| Key management | RSA-OAEP-256 | RSA key and OAEP hash/parameters match |
+| Key management | ECDH-ES | Curve, ephemeral key, and derivation context |
+| Key management | A256KW | AES key wrap with exact key size |
+| Content encryption | A128GCM, A256GCM | Key, IV, authentication tag, and decryption |
+| Content encryption | A128CBC-HS256 | Key size, MAC, and padding per JWA |
 
-Test dương tính JWE cần:
+Positive JWE tests should:
 
-1. Tạo JWE bằng tổ hợp alg/enc đã bật.
-2. Dùng key đúng loại, kích thước và nguồn tin cậy.
-3. Giải mã thành công.
-4. Kiểm tra authentication tag và integrity.
-5. Parse plaintext theo token profile bên trong.
-6. Nếu là nested JWT, xác minh lớp JWT bên trong theo policy riêng.
-7. Không coi giải mã thành công là bằng chứng issuer đã xác thực nếu payload bên trong chưa có chữ ký hoặc cơ chế xác thực nguồn phù hợp.
+1. Construct a JWE using an enabled alg/enc combination.
+2. Use a key of the right type, size, and trusted source.
+3. Decrypt successfully.
+4. Verify the authentication tag and integrity.
+5. Parse the plaintext according to the inner token profile.
+6. If it is a nested JWT, verify the inner JWT layer per its dedicated policy.
+7. Never treat successful decryption as proof of issuer authentication if the inner payload lacks a signature or equivalent source authentication mechanism.
 
-Nếu không hỗ trợ JWE, ghi rõ phạm vi test chỉ gồm JWS; không tạo giả định rằng mọi JWT phải được mã hóa.
+If JWE is not supported, state clearly that the test scope covers JWS only; do not assume every JWT must be encrypted.
 
-## 9. Kiểm thử token hợp lệ theo từng profile
+## 9. Testing Valid Tokens by Profile
 
-Bên cạnh thuật toán, mỗi profile cần fixture dương tính riêng.
+Alongside algorithms, each profile needs its own positive fixtures.
 
-| Profile | Fixture hợp lệ phải chứng minh |
+| Profile | Valid Fixture Must Prove |
 | --- | --- |
-| OAuth JWT Access Token | typ, issuer, audience, claims theo RFC 9068 và scope/resource policy |
-| OIDC ID Token | Claim OIDC, audience client, nonce nếu gửi và các ràng buộc flow |
-| DPoP Proof | typ, asymmetric key, htm, htu, iat, jti, nonce/ath khi áp dụng và key binding |
-| JWT Client Assertion | Client identity, audience token endpoint, thời hạn và replay policy |
-| JWT Bearer Assertion | Issuer/subject/audience và authorization grant policy |
-| Internal JWT | Hợp đồng profile nội bộ, token purpose, key source và claims đã đặc tả |
+| OAuth JWT Access Token | typ, issuer, audience, claims per RFC 9068, and scope/resource policy |
+| OIDC ID Token | OIDC claims, client audience, nonce if sent, and flow constraints |
+| DPoP Proof | typ, asymmetric key, htm, htu, iat, jti, nonce/ath when applicable, and key binding |
+| JWT Client Assertion | Client identity, token endpoint audience, lifetime, and replay policy |
+| JWT Bearer Assertion | Issuer/subject/audience and authorization grant policy |
+| Internal JWT | Internal profile contract, token purpose, key source, and specified claims |
 
-Test profile cần chứng minh token đúng loại được chấp nhận tại endpoint đúng. Cùng token đó nên bị từ chối ở endpoint chờ một profile khác nếu profile không tương thích.
+Profile tests must prove that the right token type is accepted at the right endpoint. The same token should be rejected at an endpoint expecting a different profile if the profiles are incompatible.
 
-Ví dụ:
+For example:
 
-- ID Token hợp lệ tại OIDC client không được tự động chấp nhận như access token tại Orders API.
-- Access token hợp lệ không được chấp nhận làm ID Token để tạo phiên đăng nhập.
-- DPoP proof hợp lệ không được chấp nhận thay access token.
-- Client assertion hợp lệ cho token endpoint không được dùng như bearer credential gọi resource server.
+- A valid ID Token at an OIDC client must not be automatically accepted as an access token at the Orders API.
+- A valid access token must not be accepted as an ID Token to establish a login session.
+- A valid DPoP proof must not be accepted in place of an access token.
+- A valid client assertion for the token endpoint must not be usable as a bearer credential to call a resource server.
 
-## 10. Test header và claim của profile
+## 10. Testing Profile Headers and Claims
 
-### 10.1. Protected header
+### 10.1. Protected Header
 
-Với mỗi fixture, xác minh các trường header cần thiết:
+For each fixture, verify the required header fields:
 
-- alg thuộc allowlist của profile/endpoint;
-- kid chọn đúng key trong JWKS của issuer;
-- typ đúng khi profile yêu cầu;
-- crit chỉ chứa extension mà verifier hiểu và hỗ trợ;
-- cty đúng nếu dùng nested JWT;
-- jwk, jku, x5u, x5c được xử lý theo policy của profile;
-- không có thuật toán hoặc key type bị thay thế ngoài dự kiến.
+- alg belongs to the profile/endpoint allowlist;
+- kid selects the right key in the issuer's JWKS;
+- typ matches when required by the profile;
+- crit contains only extensions understood and supported by the verifier;
+- cty matches if nested JWTs are used;
+- jwk, jku, x5u, x5c are handled according to profile policy;
+- no unexpected algorithm or key type substitution occurs.
 
-Không bắt buộc mọi profile phải có kid nếu profile cho phép chọn khóa theo cách khác. Nhưng khi có nhiều khóa hoặc key rotation, test phải chứng minh lựa chọn khóa không mơ hồ.
+Not every profile requires kid if the profile allows another key selection method. However, when multiple keys or key rotation exist, tests must prove that key selection is unambiguous.
 
-### 10.2. Claims và kiểu dữ liệu
+### 10.2. Claims and Data Types
 
-Test claim không chỉ kiểm tra có/không. Cần kiểm tra kiểu dữ liệu, semantics và quan hệ giữa các claim.
+Claim tests must go beyond presence/absence checks. Verify data types, semantics, and relationships between claims.
 
-| Claim | Điều cần kiểm thử |
+| Claim | What to Test |
 | --- | --- |
-| iss | Chuỗi chính xác, khớp issuer tin cậy |
-| sub | Kiểu và semantics đúng profile |
-| aud | Chuỗi hoặc mảng theo JWT, có recipient mong đợi |
-| exp | NumericDate hợp lệ và còn hiệu lực |
-| iat | NumericDate hợp lệ, không nằm ngoài chính sách |
-| nbf | Nếu có, token chưa bị dùng trước thời điểm cho phép |
-| jti | Có khi profile yêu cầu; uniqueness/replay policy |
-| scope / roles | Định dạng và quyền trong phạm vi policy |
-| client_id | Khớp client theo profile |
-| nonce | Khớp transaction nếu request đã gửi |
-| auth_time | Có và đạt max_age khi yêu cầu |
-| acr / amr | Ngữ nghĩa và allowlist theo issuer/policy |
-| cnf | Key binding đúng với sender-constrained token |
+| iss | Exact string matching trusted issuer |
+| sub | Type and semantics matching profile |
+| aud | String or array per JWT containing expected recipient |
+| exp | Valid NumericDate and still within validity period |
+| iat | Valid NumericDate, within policy bounds |
+| nbf | If present, token is not used before allowed time |
+| jti | Present when profile requires; uniqueness/replay policy |
+| scope / roles | Format and permissions within policy scope |
+| client_id | Matches client per profile |
+| nonce | Matches transaction if sent in request |
+| auth_time | Present and satisfies max_age when required |
+| acr / amr | Semantics and allowlist per issuer/policy |
+| cnf | Key binding matches sender-constrained token |
 
-Không chuyển đổi kiểu tùy tiện, ví dụ chấp nhận exp là chuỗi số nếu profile yêu cầu NumericDate dạng number. Không biến claim thiếu thành giá trị mặc định để token vượt validation.
+Do not perform arbitrary type coercion, such as accepting exp as a numeric string if the profile requires NumericDate as a number. Never turn a missing claim into a default value to let a token pass validation.
 
-## 11. Kiểm thử nguồn khóa và key rotation
+## 11. Testing Key Sources and Key Rotation
 
-Một test token hợp lệ phải được xác minh bằng khóa có nguồn gốc tin cậy. Test cần bao phủ:
+A valid test token must be verified with a key from a trusted source. Tests should cover:
 
-- khóa public tương ứng private key ký fixture;
-- kid khớp duy nhất trong JWKS của issuer;
-- JWK kty, use, key_ops, alg, crv và key size phù hợp;
-- cache JWKS được namespace theo issuer;
-- khóa mới đã được công bố trước khi issuer dùng để ký;
-- trong giai đoạn overlap, khóa cũ và mới đều được chấp nhận theo policy;
-- sau khi khóa cũ bị loại bỏ và hết thời gian chuyển tiếp, token dùng khóa cũ bị từ chối;
-- unknown kid có thể kích hoạt refresh có kiểm soát từ JWKS URI đã cấu hình;
-- không fallback sang JWK nhúng hoặc jku tùy ý.
+- the public key corresponding to the private key that signed the fixture;
+- exact unique kid match in the issuer's JWKS;
+- compatible JWK kty, use, key_ops, alg, crv, and key size;
+- JWKS cache namespaced by issuer;
+- new key published before the issuer starts signing with it;
+- during the overlap window, both old and new keys are accepted per policy;
+- after the old key is removed and the transition period ends, tokens using the old key are rejected;
+- unknown kid can trigger a rate-limited refresh from the configured JWKS URI;
+- no fallback to embedded JWK or arbitrary jku.
 
-Một fixture hợp lệ với khóa test A phải bị từ chối khi verifier được cấu hình chỉ tin issuer/key set B, dù thuật toán và chữ ký đều hợp lệ theo khóa A.
+A valid fixture signed with test key A must be rejected when the verifier is configured to trust only issuer/key set B, even though the algorithm and signature are valid for key A.
 
-## 12. Kiểm thử thời gian và ranh giới hiệu lực
+## 12. Testing Time and Validity Boundaries
 
-Dùng clock có thể điều khiển trong test để tránh phụ thuộc thời gian thật. Mỗi profile có thể quy định TTL và leeway khác nhau.
+Use a controllable clock in tests to avoid depending on real wall time. Different profiles may define different TTLs and leeway values.
 
-Các trường hợp dương tính:
+Positive cases:
 
-- exp ở tương lai trong giới hạn TTL profile;
-- iat hợp lệ và không vượt quá giới hạn tuổi;
-- nbf đã tới hoặc không được đặt nếu profile không yêu cầu;
-- thời gian nằm trong clock skew cho phép;
-- auth_time đáp ứng max_age với OIDC;
-- proof DPoP có iat nằm trong cửa sổ cho phép.
+- exp in the future within the profile TTL limit;
+- valid iat not exceeding the age limit;
+- nbf reached or omitted if not required by the profile;
+- timestamps within allowed clock skew;
+- auth_time satisfies max_age for OIDC;
+- DPoP proof has iat within the allowed window.
 
-Các trường hợp biên cần test từ chối:
+Boundary cases to test for rejection:
 
-- token hết hạn ngay trước thời điểm xác minh;
-- iat nằm trong tương lai vượt leeway;
-- nbf ở tương lai;
-- TTL vượt mức profile;
-- exp sai kiểu hoặc không hợp lệ;
-- auth_time quá cũ;
-- proof quá cũ hoặc nonce hết hạn.
+- token expired immediately before verification time;
+- iat in the future beyond leeway;
+- nbf in the future;
+- TTL exceeding profile limit;
+- wrong-type or invalid exp;
+- auth_time too old;
+- proof too old or expired nonce.
 
-Không dùng cùng một leeway rộng cho mọi profile chỉ để giảm lỗi test. Leeway phải là policy rõ ràng và nhất quán giữa các verifier.
+Do not use one wide leeway for every profile simply to reduce test failures. Leeway must be an explicit policy consistent across verifiers.
 
-## 13. Kiểm thử liên thông và known-answer vectors
+## 13. Interoperability Testing and Known-Answer Vectors
 
-Một bộ test tốt không chỉ chứng minh implementation tự tương thích với chính nó.
+A good test suite proves more than self-compatibility within a single implementation.
 
-### 13.1. Known-answer test
+### 13.1. Known-Answer Tests
 
-Dùng vector đã được công bố hoặc bộ test vector đáng tin cậy cho từng thuật toán. Kiểm tra input signing bytes chính xác, protected header và payload bytes, public key/secret fixture, chữ ký mong đợi, kết quả verify và lỗi khi sửa một byte trong signing input hoặc signature.
+Use published vectors or trusted test vector suites for each algorithm. Verify exact signing input bytes, protected header and payload bytes, public key/secret fixture, expected signature, verification result, and failure when flipping a single byte in the signing input or signature.
 
-Đối với thuật toán có randomness như RSA-PSS hoặc ECDSA không deterministic trong implementation, không nhất thiết chữ ký sinh ra phải giống từng byte với vector. Thay vào đó, dùng fixed known-answer signature để verify và kiểm tra signer/verifier tương thích theo chuẩn.
+For randomized algorithms like RSA-PSS or non-deterministic ECDSA implementations, generated signatures do not necessarily match the vector byte-for-byte. Instead, verify using the fixed known-answer signature and test standard signer/verifier compatibility.
 
-### 13.2. Kiểm thử hai implementation độc lập
+### 13.2. Testing Two Independent Implementations
 
-Nếu có thể, tạo fixture từ implementation A và xác minh bằng implementation B. Sau đó tạo token từ implementation B và xác minh bằng implementation A.
+Whenever possible, generate fixtures with implementation A and verify with implementation B. Then generate tokens with implementation B and verify with implementation A.
 
-Điều này giúp phát hiện sai encoding chữ ký, nhầm ECDSA DER với JOSE R||S, sai PSS salt length, sai cách parse Base64URL hoặc NumericDate, khác biệt về typ, aud hay claim semantics và chấp nhận extension không tương thích.
+This uncovers signature encoding bugs, confusion between ECDSA DER and JOSE R||S, wrong PSS salt length, Base64URL or NumericDate parsing issues, differences in typ, aud, or claim semantics, and acceptance of incompatible extensions.
 
-### 13.3. Test vector có version
+### 13.3. Versioned Test Vectors
 
-Mỗi fixture nên có ID và phiên bản, profile, thuật toán, kid và key type, thời gian tạo, nguồn vector, expected result, lý do expected result và hash của file fixture nếu cần bảo đảm tính toàn vẹn.
+Each fixture should include ID and version, profile, algorithm, kid and key type, creation timestamp, vector source, expected result, rationale for the expected result, and a hash of the fixture file if integrity assurance is needed.
 
-Khi tiêu chuẩn hoặc policy thay đổi, tạo phiên bản fixture mới và giữ lịch sử để biết vì sao một test bắt đầu pass/fail.
+When standards or policies change, create a new fixture version and keep history so it is clear why a test began passing or failing.
 
-## 14. Mã giả chạy ma trận test
+## 14. Pseudocode for Running the Test Matrix
 
 ~~~text
 for each profile in configuredProfiles:
@@ -443,9 +443,9 @@ for each profile in configuredProfiles:
         assert result.audience contains fixture.expectedAudience
 ~~~
 
-Đây là pseudocode mô tả cách tổ chức test. configuredProfiles và allowedAlgorithms phải lấy từ policy thực tế hoặc test configuration độc lập; không tự lấy header alg của token làm danh sách thuật toán cần chấp nhận.
+This pseudocode illustrates how to structure the test suite. configuredProfiles and allowedAlgorithms must come from actual policy or independent test configuration; never derive the list of accepted algorithms from the token's header alg.
 
-Một ma trận kết quả có thể lưu:
+A result matrix can store:
 
 ~~~json
 {
@@ -463,138 +463,137 @@ Một ma trận kết quả có thể lưu:
 }
 ~~~
 
-Không đưa raw token, secret hoặc private key vào test report. Fixture ID và metadata đủ để truy vết kết quả.
+Never include raw tokens, secrets, or private keys in test reports. Fixture IDs and metadata are sufficient for traceability.
 
-## 15. Test từ chối để xác nhận ranh giới hỗ trợ
+## 15. Rejection Tests to Confirm Support Boundaries
 
-Bên cạnh positive test, cần các negative test để chứng minh endpoint chỉ chấp nhận đúng tập đã công bố:
+Alongside positive tests, negative tests are required to prove that endpoints accept only the declared set:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Thuật toán không nằm trong allowlist | Từ chối |
-| alg=none tại endpoint yêu cầu chữ ký | Từ chối |
-| HS token được xác minh bằng RSA public key hoặc ngược lại | Từ chối |
-| ECDSA curve không khớp thuật toán | Từ chối |
-| RSA key dưới ngưỡng policy | Từ chối |
-| HMAC secret ngắn hơn yêu cầu | Từ chối |
-| PS256 dùng sai PSS parameters | Từ chối |
-| ECDSA signature dùng sai encoding | Từ chối |
-| Chữ ký bị thay đổi một byte | Từ chối |
-| kid không tồn tại hoặc mơ hồ | Từ chối |
-| Khóa đến từ issuer khác | Từ chối |
-| iss hoặc aud sai | Từ chối |
-| Token đúng chữ ký nhưng sai typ/profile | Từ chối |
-| Claim bắt buộc thiếu hoặc sai kiểu | Từ chối |
-| Token hết hạn hoặc nbf chưa tới | Từ chối |
-| ID Token nonce không khớp | Từ chối |
-| DPoP proof dùng HMAC hoặc key binding sai | Từ chối |
-| Access token bị dùng thay ID Token hoặc assertion | Từ chối |
-| JWE dùng tổ hợp alg/enc không hỗ trợ | Từ chối |
+| Algorithm not in allowlist | Reject |
+| alg=none at an endpoint requiring a signature | Reject |
+| HS token verified with an RSA public key or vice versa | Reject |
+| ECDSA curve does not match algorithm | Reject |
+| RSA key below policy threshold | Reject |
+| HMAC secret shorter than required | Reject |
+| PS256 using wrong PSS parameters | Reject |
+| ECDSA signature using wrong encoding | Reject |
+| Signature modified by a single byte | Reject |
+| Non-existent or ambiguous kid | Reject |
+| Key belonging to a different issuer | Reject |
+| Wrong iss or aud | Reject |
+| Valid signature but wrong typ/profile | Reject |
+| Required claim missing or wrong type | Reject |
+| Token expired or nbf not yet reached | Reject |
+| ID Token nonce mismatch | Reject |
+| DPoP proof using HMAC or wrong key binding | Reject |
+| Access token used in place of ID Token or assertion | Reject |
+| JWE using unsupported alg/enc combination | Reject |
 
-Negative test không thay thế positive test. Một validator từ chối tất cả token sẽ pass mọi negative test nhưng không thực hiện được chức năng. Cần bảo đảm cả hai phía: token hợp lệ được chấp nhận, token ngoài policy bị từ chối.
+Negative tests do not replace positive tests. A validator that rejects every token passes all negative tests yet fails to function. Both sides must be verified: valid tokens are accepted, out-of-policy tokens are rejected.
 
-## 16. Kiểm thử cấu hình và thay đổi policy
+## 16. Testing Configuration and Policy Changes
 
-Thuật toán được hỗ trợ có thể thay đổi theo môi trường hoặc đợt chuyển đổi khóa. Test phải phát hiện cấu hình ngoài dự kiến:
+Supported algorithms may change by environment or key transition phases. Tests must detect unexpected configurations:
 
-- production chỉ bật thuật toán đã được phê duyệt;
-- test/staging có thể dùng fixture riêng nhưng không làm rộng policy production;
-- không có fallback ngầm sang thuật toán yếu hơn;
-- cấu hình profile không bị ghi đè bởi header token;
-- thay đổi allowlist có test review và regression;
-- key rotation không làm validator thử mọi thuật toán hoặc mọi issuer;
-- thư viện được nâng cấp không tự bật thuật toán mới;
-- cấu hình thuật toán của issuer và resource server không lệch nhau.
+- production enables only approved algorithms;
+- test/staging may use separate fixtures without widening production policy;
+- no silent fallback to weaker algorithms;
+- profile configuration cannot be overridden by token headers;
+- allowlist changes undergo test review and regression checks;
+- key rotation does not cause the validator to try every algorithm or every issuer;
+- upgrading libraries does not automatically enable new algorithms;
+- algorithm configurations of issuer and resource server do not drift apart.
 
-Nếu đang chuyển từ thuật toán cũ sang thuật toán mới, xác định thời điểm bắt đầu/kết thúc chấp nhận từng loại token. Test cả giai đoạn overlap và trạng thái sau khi loại bỏ thuật toán cũ. Không để hỗ trợ legacy tồn tại vô thời hạn.
+When migrating from an old algorithm to a new one, define start/end times for accepting each token type. Test both the overlap period and the state after retiring the old algorithm. Never leave legacy support enabled indefinitely.
 
-## 17. Kiểm thử hiệu năng và khả năng chịu lỗi
+## 17. Performance and Fault-Tolerance Testing
 
-Kiểm thử hợp lệ theo thuật toán cũng cần đo chi phí và hành vi khi phụ thuộc bên ngoài gặp lỗi:
+Algorithm-specific validity testing should also measure cost and behavior when external dependencies fail:
 
-- throughput và latency theo từng thuật toán;
-- kích thước khóa và token lớn nhất được phép;
-- cache hit/miss JWKS;
-- nhiều request đầu tiên sau key rotation;
-- unknown kid không gây JWKS refresh storm;
-- JWKS endpoint timeout hoặc trả dữ liệu sai;
-- verifier không dùng khóa stale ngoài policy;
-- memory/CPU khi parse nhiều token hoặc payload lớn;
-- hành vi khi clock source hoặc key store không sẵn sàng.
+- throughput and latency per algorithm;
+- maximum allowed key and token sizes;
+- JWKS cache hit/miss behavior;
+- initial burst of requests right after key rotation;
+- unknown kid does not trigger a JWKS refresh storm;
+- JWKS endpoint timeout or malformed response;
+- verifier does not use stale keys beyond policy;
+- memory/CPU when parsing many tokens or large payloads;
+- behavior when the clock source or key store is unavailable.
 
-Không ghi token vào benchmark log. Dùng fixture tổng hợp, request ID và profile/algorithm label. Tránh dùng kid, jti, subject hoặc token fingerprint làm metric label có cardinality cao.
+Never log tokens in benchmark logs. Use synthetic fixtures, request IDs, and profile/algorithm labels. Avoid high-cardinality metric labels such as kid, jti, subject, or token fingerprints.
 
-## 18. Các lỗi kiểm thử thường gặp
+## 18. Common Testing Mistakes
 
-- Chỉ kiểm tra một thuật toán mặc định và suy ra các thuật toán khác cũng hoạt động.
-- Chỉ kiểm tra thư viện ký và verify cùng một implementation.
-- Tạo token chữ ký đúng nhưng claim/profile sai rồi vẫn coi là positive fixture.
-- Dùng một key cho nhiều thuật toán không tương thích.
-- Không kiểm tra độ dài HMAC key hoặc RSA modulus.
-- Không kiểm tra đúng curve ECDSA.
-- Không kiểm tra JOSE R||S encoding.
-- Không kiểm tra PSS salt length và MGF1.
-- Không phân biệt JWS alg với JWE alg/enc.
-- Dùng cùng validator cho ID Token, access token, DPoP proof và assertion.
-- Không kiểm tra typ, issuer, audience hoặc key source.
-- Chỉ test token mới, bỏ qua key rotation và overlap.
-- Dùng timestamp cố định đã hết hạn khi fixture chạy ở thời điểm khác.
-- Không kiểm tra clock skew ở ranh giới.
-- Cho thuật toán mới tự động được bật sau khi nâng cấp thư viện.
-- Không lưu metadata fixture nên không biết test đã chứng minh điều gì.
+- Testing only one default algorithm and assuming others also work.
+- Testing only with the same library signing and verifying.
+- Creating tokens with valid signatures but wrong claims/profiles and treating them as positive fixtures.
+- Reusing one key across multiple incompatible algorithms.
+- Not checking HMAC key length or RSA modulus size.
+- Not checking the exact ECDSA curve.
+- Not checking JOSE R||S encoding.
+- Not checking PSS salt length and MGF1.
+- Confusing JWS alg with JWE alg/enc.
+- Using the same validator for ID Tokens, access tokens, DPoP proofs, and assertions.
+- Not checking typ, issuer, audience, or key source.
+- Testing only fresh tokens while ignoring key rotation and overlap.
+- Using fixed timestamps that expire when fixtures run at a later date.
+- Not checking clock skew at boundaries.
+- Allowing newly supported algorithms to become enabled automatically after a library upgrade.
+- Not storing fixture metadata, leaving it unclear what the test proved.
 
-## 19. Checklist hoàn tất bộ test
+## 19. Suite Completion Checklist
 
-**Phạm vi và policy:**
+**Scope and policy:**
 
-- [ ] Có inventory thuật toán JWS/JWE thực sự được bật.
-- [ ] Có inventory token profile và endpoint tương ứng.
-- [ ] Có ma trận thuật toán × profile.
-- [ ] Mỗi tổ hợp hỗ trợ có positive fixture.
-- [ ] Tổ hợp không hỗ trợ có negative test.
+- [ ] Inventory of actually enabled JWS/JWE algorithms exists.
+- [ ] Inventory of token profiles and corresponding endpoints exists.
+- [ ] Algorithm × profile matrix exists.
+- [ ] Each supported combination has a positive fixture.
+- [ ] Unsupported combinations have negative tests.
 
-**Thuật toán và khóa:**
+**Algorithms and keys:**
 
-- [ ] HS key đủ độ dài.
-- [ ] RSA key đạt ngưỡng kích thước.
-- [ ] PS parameters đúng JWA.
-- [ ] ES curve và R||S encoding đúng.
-- [ ] EdDSA curve/key type đúng.
-- [ ] JWK kty, use, key_ops, alg, crv được kiểm tra.
-- [ ] Không dùng nhầm khóa giữa thuật toán hoặc issuer.
+- [ ] HS keys have sufficient length.
+- [ ] RSA keys meet size thresholds.
+- [ ] PS parameters conform to JWA.
+- [ ] ES curves and R||S encoding are verified.
+- [ ] EdDSA curve/key type is verified.
+- [ ] JWK kty, use, key_ops, alg, crv are validated.
+- [ ] Keys are not misused across algorithms or issuers.
 
-**Token profile:**
+**Token profiles:**
 
-- [ ] Access Token Profile được kiểm tra theo RFC 9068 nếu triển khai.
-- [ ] ID Token được kiểm tra theo OIDC Core.
-- [ ] DPoP proof được kiểm tra theo RFC 9449.
-- [ ] Client/bearer assertion được kiểm tra theo RFC 7523 nếu hỗ trợ.
-- [ ] Profile nội bộ có hợp đồng header/claim rõ ràng.
-- [ ] Token đúng chữ ký nhưng sai profile bị từ chối.
+- [ ] Access Token Profile tested per RFC 9068 if implemented.
+- [ ] ID Token tested per OIDC Core.
+- [ ] DPoP proof tested per RFC 9449.
+- [ ] Client/bearer assertions tested per RFC 7523 if supported.
+- [ ] Internal profiles have explicit header/claim contracts.
+- [ ] Tokens with valid signatures but wrong profiles are rejected.
 
-**Chất lượng và vận hành:**
+**Quality and operations:**
 
-- [ ] Có known-answer vectors và implementation độc lập.
-- [ ] Có fixed clock cho test thời gian.
-- [ ] Có test key rotation và unknown kid.
-- [ ] Có test hiệu năng, JWKS outage và refresh storm.
-- [ ] Test report không chứa raw token hoặc key material.
-- [ ] Kết quả ghi rõ fixture, profile, thuật toán và reason code.
+- [ ] Known-answer vectors and independent implementations are used.
+- [ ] Fixed clock is used for time-based tests.
+- [ ] Key rotation and unknown kid tests exist.
+- [ ] Performance, JWKS outage, and refresh storm tests exist.
+- [ ] Test reports contain no raw tokens or key material.
+- [ ] Results record fixture, profile, algorithm, and reason code.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cấu trúc JWS và chữ ký.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): cấu trúc JWE và xử lý mã hóa.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS và thuộc tính khóa.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán JWS/JWE, key size và encoding chữ ký.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và registered claims.
-- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): định danh JWK bằng thumbprint.
-- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): thuật toán EdDSA và OKP trong JOSE.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm verification, issuer/audience validation và token profile separation.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID Token và xác minh theo flow.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP proof JWT và key binding.
-- [RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT assertion cho OAuth.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS structure and signatures.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE structure and encryption processing.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS and key attributes.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JWS/JWE algorithms, key sizes, and signature encoding.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and registered claims.
+- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): JWK identification by thumbprint.
+- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037): EdDSA and OKP algorithms in JOSE.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm verification, issuer/audience validation, and token profile separation.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID Token and flow-specific verification.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP proof JWT and key binding.
+- [RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT assertions for OAuth.
 
-**Ghi nhớ:** Một bộ kiểm thử đầy đủ phải chứng minh từng thuật toán đang bật hoạt động với đúng loại khóa và từng token profile được chấp nhận theo đúng header, claim, issuer, audience và thời gian. Hãy test theo ma trận thuật toán × profile, dùng fixture độc lập và known-answer vectors, kiểm tra key rotation cùng các ranh giới mật mã, đồng thời từ chối rõ ràng mọi tổ hợp không được policy hỗ trợ.
-
+**Remember:** a complete test suite must prove that each enabled algorithm works with the right key type and each token profile is accepted with the exact headers, claims, issuer, audience, and timestamps. Test using an algorithm × profile matrix, use independent fixtures and known-answer vectors, verify key rotation and cryptographic boundaries, and explicitly reject any combination not permitted by policy.

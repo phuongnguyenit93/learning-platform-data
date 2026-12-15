@@ -1,24 +1,24 @@
-# Rate limiting: kiểm soát tần suất và chi phí yêu cầu để hạn chế DoS trong phòng chống injection
+# Rate limiting: controlling request frequency and cost to mitigate DoS in injection prevention
 
-## 1. Rate limiting là gì?
+## 1. What is rate limiting?
 
-**Rate limiting** là cơ chế đặt giới hạn về **số lượng yêu cầu hoặc đơn vị công việc** mà một chủ thể được phép thực hiện trong một khoảng thời gian. Chủ thể có thể là người dùng, API key, tenant, IP đã được xác định qua proxy đáng tin, endpoint, loại thao tác hoặc một tài nguyên cụ thể.
+**Rate limiting** is a mechanism that caps the **number of requests or work units** a subject may execute within a time window. The subject may be a user, API key, tenant, IP address verified through trusted proxies, endpoint, operation type, or specific resource.
 
-Ví dụ, dịch vụ báo cáo có thể cho phép một tài khoản thực hiện tối đa một số lượt xuất PDF theo phút, đồng thời giới hạn số export **đang chạy đồng thời**. Nếu vượt ngân sách, hệ thống có thể trả phản hồi có kiểm soát, trì hoãn có giới hạn, hoặc xếp vào hàng đợi phù hợp với sản phẩm.
+For example, a reporting service can limit an account to a set number of PDF exports per minute while simultaneously capping **concurrent active exports**. When over budget, the system can return a controlled rejection, apply bounded delays, or enqueue work appropriately for the product.
 
-Trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, rate limiting có vai trò đặc biệt vì kẻ tấn công có thể lặp lại các đầu vào khai thác SQL/NoSQL, OS command, LDAP, XPath, template, XSS hoặc prompt injection để dò hành vi, gây quá tải hoặc khuếch đại tác động. Tuy nhiên, phải giữ nguyên tắc:
+In the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module, rate limiting plays a distinct role because attackers repeatedly submit exploit payloads targeting SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, or prompt injection to probe behavior, overload backends, or amplify damage. However, hold fast to this rule:
 
-> **Rate limiting là lớp phòng vệ chống lạm dụng và suy giảm tài nguyên; nó không sửa cơ chế injection.** Một yêu cầu độc hại duy nhất vẫn có thể nguy hiểm nếu sink diễn giải input thành lệnh hoặc cú pháp.
+> **Rate limiting is an abuse- and resource-depletion defense; it does not fix injection mechanisms.** A single malicious request remains dangerous if the sink interprets input as commands or syntax.
 
-Ví dụ code chưa an toàn:
+Unsafe code example:
 
 ~~~python
-# Vẫn có SQL injection dù chỉ cho 1 request/phút.
+# Still vulnerable to SQL injection even at 1 request/minute.
 query = "SELECT * FROM invoices WHERE id = '" + user_id + "'"
 cursor.execute(query)
 ~~~
 
-Bản sửa cốt lõi vẫn là binding giá trị và authorization:
+The root fix remains value binding and authorization:
 
 ~~~python
 cursor.execute(
@@ -27,106 +27,106 @@ cursor.execute(
 )
 ~~~
 
-Rate limiting được triển khai **bên cạnh** cách gọi API an toàn để giảm brute force, scanning, repeated high-cost queries và resource exhaustion.
+Rate limiting is deployed **alongside** safe API construction to curb brute force, scanning, repeated expensive queries, and resource exhaustion.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **rate limit**, quota, concurrency limit, timeout, body-size limit và admission control.
-2. Giải thích các thuật toán fixed window, sliding window log/counter, token bucket, leaky bucket và GCRA.
-3. Chọn khóa giới hạn theo actor/API key/tenant/IP/endpoint, tránh việc kẻ tấn công chọn khóa.
-4. Thiết kế limits theo chi phí thực tế của SQL queries, regex, GraphQL, exports, uploads, LLM và background workers.
-5. Hiểu race conditions, atomic counters, clock handling và vấn đề triển khai distributed.
-6. Thiết kế HTTP 429/`Retry-After` và client retry/backoff theo contract.
-7. Tránh bypass qua proxy headers, multiple instances, caching, retries, batching và credentials thay đổi.
-8. Chọn fail-open/fail-closed theo mức rủi ro và khả năng sẵn sàng.
-9. Viết unit/integration/load tests cho burst, boundaries, concurrency và no-side-effects.
-10. Đo tác động với metrics, tránh vô tình chặn người dùng hợp lệ sau NAT hoặc trong môi trường multi-tenant.
+1. Distinguish **rate limits**, quotas, concurrency limits, timeouts, body-size limits, and admission control.
+2. Explain fixed window, sliding window log/counter, token bucket, leaky bucket, and GCRA algorithms.
+3. Choose limiter keys by actor, API key, tenant, IP, and endpoint without letting attackers pick keys.
+4. Design limits around actual costs of SQL queries, regexes, GraphQL, exports, uploads, LLMs, and background workers.
+5. Understand race conditions, atomic counters, clock handling, and distributed deployment pitfalls.
+6. Design HTTP 429/`Retry-After` responses and contract-compliant client retry/backoff.
+7. Prevent bypasses via proxy headers, multiple replicas, caching, retries, batching, and rotating credentials.
+8. Select fail-open vs fail-closed policies based on risk and availability needs.
+9. Write unit, integration, and load tests for bursts, boundaries, concurrency, and zero side effects.
+10. Measure impact with telemetry to avoid accidentally blocking legitimate users behind NAT or in multi-tenant environments.
 
-### 1.2. Phạm vi bài
+### 1.2. Lesson scope
 
-Chương **“Performance và DoS”**, chủ đề **“Rate limiting”**. Nội dung tập trung vào **thiết kế, triển khai, kiểm thử, vận hành và ứng dụng rate limiting tại các injection-prone operations**. Phòng vệ theo sink vẫn cần parameterization, output encoding, typed validators, authorization, least privilege, query complexity guards và sandbox phù hợp.
+Chapter **"Performance and DoS"**, topic **"Rate limiting"**. Focuses on **designing, implementing, testing, operating, and applying rate limiting across injection-prone operations**. Sink-level defenses still require parameterization, output encoding, typed validators, authorization, least privilege, query complexity guards, and sandboxing.
 
-## 2. Vì sao injection và DoS có liên quan?
+## 2. How are injection and DoS connected?
 
-Một lỗ hổng injection có thể tạo hậu quả khác nhau tùy interpreter. Không phải lỗi nào cũng dẫn tới thực thi mã từ xa; một số trường hợp dẫn tới **truy vấn nặng, kết quả quá lớn, vòng lặp tốn CPU hoặc hàng đợi bị chiếm dụng**.
+An injection flaw produces different impacts depending on the interpreter. Not every bug leads to remote code execution; many lead to **expensive queries, oversized results, CPU-burning loops, or queue exhaustion**.
 
-| Ngữ cảnh | Đường lạm dụng | Đặc điểm tài nguyên |
+| Context | Abuse path | Resource characteristics |
 | --- | --- | --- |
-| SQL/NoSQL search | Gửi nhiều queries hoặc điều kiện đắt | DB CPU, I/O, locks, connection pool |
-| Regex/ReDoS | Pattern/input có thời gian xử lý khó lường | CPU, thread/event loop, latency |
+| SQL/NoSQL search | Repeated queries or costly conditions | DB CPU, I/O, locks, connection pool |
+| Regex/ReDoS | Patterns/inputs with unpredictable evaluation time | CPU, threads/event loops, latency |
 | GraphQL | Nested fields, aliases, batching | Resolver calls, downstream DB/N+1 |
-| Template/expression | Biểu thức nặng hoặc template compile lặp | CPU, memory, resource access |
-| OS command | Gọi converter/process nhiều lần | Process slots, memory, FS, egress |
-| Upload/archives | Nhiều file, giải nén hoặc parse quá lớn | Storage, disk, CPU, decompression ratio |
-| Login/reset | Brute force, account enumeration, email flooding | Auth store, messages, external send |
+| Template/expression | Heavy expressions or repeated template compiles | CPU, memory, resource access |
+| OS commands | Repeated converter/process invocations | Process slots, memory, FS, egress |
+| Uploads/archives | Many files, huge decompression/parsing | Storage, disk, CPU, decompression ratio |
+| Login/reset | Brute force, enumeration, email flooding | Auth store, messaging, external sends |
 | RAG/LLM tools | Long prompts, repeated tool calls | Tokens, GPU/API spend, backend requests |
-| Webhook | Retry/flood event ingress | Queue depth, worker slots, DB writes |
-| HTML/PDF export | Render tài liệu phức tạp liên tục | Worker CPU, memory, artifact storage |
+| Webhooks | Retries or flooded event ingress | Queue depth, worker slots, DB writes |
+| HTML/PDF export | Continuous complex document rendering | Worker CPU, memory, artifact storage |
 
-### 2.1. Giảm tần suất khác với giới hạn công việc
+### 2.1. Limiting frequency differs from limiting work
 
-Một limit 10 requests/giây có thể không hiệu quả nếu mỗi request chạy query mất 30 giây và chiếm một connection. Cần thêm **query timeout, complexity budget, concurrency limit và capacity controls**.
+A limit of 10 requests/second fails if each request runs a 30-second query holding a connection. You also need **query timeouts, complexity budgets, concurrency limits, and capacity controls**.
 
-### 2.2. Một request duy nhất vẫn có thể gây thiệt hại
+### 2.2. A single request can still cause damage
 
-Nếu người dùng được phép gọi command không an toàn một lần, rate limiting không giúp ngăn lần gọi đó. Do vậy khi triage một injection report, đừng xem “endpoint đã có limiter” là bằng chứng root cause đã được sửa.
+If users can invoke an unsafe command once, rate limiting never prevents that first call. When triaging an injection report, never treat "the endpoint has a rate limiter" as proof the root cause is fixed.
 
-### 2.3. Availability là thuộc tính hệ thống
+### 2.3. Availability is a system property
 
-Ngay cả khi từng request đúng business schema, lưu lượng tổng có thể làm quá tải shared DB hoặc gây starvation cho tenants khác. Rate limiting cần xem **fairness, blast radius và khả năng phục hồi**, không chỉ chặn bad input.
+Even when every request satisfies business schemas, aggregate traffic can overwhelm shared DBs or starve other tenants. Rate limiting must address **fairness, blast radius, and resilience**, not merely blocking bad inputs.
 
-## 3. Phân biệt năm loại giới hạn quan trọng
+## 3. Distinguishing five core limit types
 
-| Cơ chế | Câu hỏi | Ví dụ | Không bảo vệ điều gì? |
+| Mechanism | Question | Example | What it does not cover |
 | --- | --- | --- | --- |
-| Rate limit | Bao nhiêu request/đơn vị thời gian? | 60 calls/phút | Một request quá đắt |
-| Quota | Tổng mức sử dụng trong kỳ? | 1.000 exports/ngày | Burst tức thời nếu thiếu burst limit |
-| Concurrency limit | Có bao nhiêu công việc cùng lúc? | 4 exports đang chạy/tenant | Nhiều request nhanh nhưng ngắn |
-| Cost/complexity budget | Một request cần bao nhiêu “đơn vị”? | Query cost ≤ 200 | Tổng lưu lượng nếu không có global budget |
-| Timeout/resource limit | Một việc được dùng bao lâu/bao nhiêu? | 10s/query, 64MB/body | Fairness giữa nhiều người dùng |
+| Rate limit | How many requests per unit time? | 60 calls/minute | One overly expensive request |
+| Quota | Total usage over a longer period? | 1,000 exports/day | Instant bursts without burst limits |
+| Concurrency limit | How many tasks running at once? | 4 active exports/tenant | Many fast sequential requests |
+| Cost/complexity budget | How many "units" may one request spend? | Query cost ≤ 200 | Aggregate volume without global budgets |
+| Timeout/resource limit | How long/much may one task use? | 10s/query, 64MB/body | Fairness across multiple users |
 
-**Thực tế nên kết hợp nhiều giới hạn:** per-tenant rate + per-actor burst + per-operation cost + DB concurrency + timeout + server-wide protection.
+**In practice, combine multiple limits:** per-tenant rate + per-actor burst + per-operation cost + DB concurrency + timeouts + server-wide protection.
 
 ### 3.1. Admission control
 
-Admission control quyết định có nhận một công việc **ngay lúc này** hay không dựa trên token/quota/concurrency/load. Quyết định thường xảy ra **trước khi cấp các tài nguyên đắt** như DB connection, file parser hoặc worker process.
+Admission control decides whether to accept work **right now** based on tokens, quotas, concurrency, and load. Decisions should occur **before allocating expensive resources** such as DB connections, file parsers, or worker processes.
 
 ### 3.2. Backpressure
 
-Backpressure giúp upstream biết downstream đã bận, ví dụ trả 429/503 theo contract, giảm đọc thêm data, giới hạn queue depth hoặc điều chỉnh consumer concurrency. Một queue không giới hạn chỉ **dời điểm nghẽn**, không xóa overload.
+Backpressure signals upstream callers that downstream is busy—returning 429/503 per contract, slowing reads, capping queue depths, or throttling consumer concurrency. An unbounded queue merely **shifts the bottleneck**, never curing overload.
 
-### 3.3. Quota theo kỳ dài
+### 3.3. Long-period quotas
 
-Quota ngày/tháng có ích cho fair use hoặc quản lý chi phí. Nó cần chính sách tính kỳ, múi giờ/billing cycle, reset, retries, refunds khi tác vụ fail và sự nhất quán trong multi-region. Quota không thay burst control.
+Daily/monthly quotas govern fair use and spend. They require clear accounting windows, time zones/billing cycles, resets, retry handling, failure refunds, and multi-region consistency. Quotas do not replace burst controls.
 
-## 4. Threat model: ai có thể chiếm tài nguyên nào?
+## 4. Threat model: who can monopolize which resource?
 
-Trước khi chọn “100 requests/minute”, hãy trả lời:
+Before picking "100 requests/minute," answer:
 
-1. **Nguồn:** anonymous client, user đã đăng nhập, API key, compromised integration hay webhook sender?
-2. **Key:** hệ thống xác định actor nào đáng tin? Client có tự đổi IP/tenant header để đổi limit không?
-3. **Operation:** endpoint có thuộc auth, search, export, upload, template render hay LLM tool?
-4. **Cost:** CPU, memory, I/O, network, DB connections, billed tokens, provider quotas?
-5. **Shared resource:** một tenant có thể làm chậm tenant khác không?
-6. **Burst profile:** legitimate clients cần burst bao nhiêu?
-7. **SLA:** throughput/latency/error budgets và giới hạn downstream thực tế?
-8. **Attack surface:** batching, retries, parallel connections, alternative routes, worker consumers?
-9. **Failure mode:** limiter store mất kết nối thì chính sách là gì?
-10. **Evidence:** logs/metrics/load tests nào giúp hiệu chỉnh và phát hiện bypass?
+1. **Source:** anonymous clients, authenticated users, API keys, compromised integrations, or webhook senders?
+2. **Key:** which actor identity is trustworthy? Can clients spoof IP or tenant headers to shift buckets?
+3. **Operation:** is the endpoint auth, search, export, upload, template rendering, or an LLM tool?
+4. **Cost:** CPU, memory, I/O, network, DB connections, billed tokens, or provider quotas?
+5. **Shared resources:** can one tenant slow down other tenants?
+6. **Burst profile:** what bursts do legitimate clients produce?
+7. **SLA:** target throughput, latency, error budgets, and real downstream limits?
+8. **Attack surface:** batching, retries, parallel sockets, alternate routes, and worker consumers?
+9. **Failure mode:** what happens if the limiter datastore goes unreachable?
+10. **Evidence:** which logs, metrics, and load tests calibrate limits and detect bypasses?
 
-### 4.1. Ví dụ threat statement
+### 4.1. Example threat statement
 
-> Một tài khoản tenant A có thể gửi nhiều requests tạo báo cáo PDF. Nếu mỗi request tạo process render nặng mà không giới hạn concurrency, tenant A có thể chiếm worker pool, làm chậm tenants khác. Bảo vệ cần per-actor burst, per-tenant rate, per-tenant active jobs, global worker capacity, bounded queue và process timeout.
+> An account in Tenant A can submit many PDF report requests. If each spawns a heavy rendering process without concurrency limits, Tenant A can saturate the worker pool and degrade other tenants. Mitigations require per-actor bursts, per-tenant rates, per-tenant active-job caps, global worker capacity, bounded queues, and process timeouts.
 
-Đây là bài toán **resource isolation**. Song song, report ID vẫn cần resource authorization và process argv cần được tạo bằng safe API.
+This is a **resource isolation** problem. In parallel, report IDs still require resource authorization and process argv must use safe APIs.
 
-### 4.2. Không suy mọi lưu lượng cao là tấn công
+### 4.2. Not all high traffic is an attack
 
-Mobile reconnect, network outage hồi phục, scheduled batch jobs và hệ thống tích hợp có thể tạo spikes hợp lệ. Đánh giá phải xem pattern, cost, actor và lịch vận hành; không gán nhãn “attacker” cho mọi 429.
+Mobile reconnects, post-outage recovery, scheduled batch jobs, and partner integrations create legitimate spikes. Evaluate patterns, cost, actors, and operational calendars—never label every 429 an "attacker."
 
-## 5. Đặt limiter tại những lớp nào?
+## 5. Where to place limiters
 
 ~~~mermaid
 flowchart TD
@@ -147,149 +147,149 @@ flowchart TD
 
 ### 5.1. Edge/CDN
 
-Giúp cắt traffic trước khi đến app; phù hợp giới hạn request volume, sơ bộ IP/network patterns và volumetric abuse. Không phải lúc nào edge cũng biết actor/tenant đã xác thực, SQL cost hay actual active jobs.
+Sheds traffic before reaching the app; suited for request volumes, coarse IP/network patterns, and volumetric floods. Edge layers often lack authenticated actor/tenant context, SQL cost, or active job counts.
 
 ### 5.2. API gateway
 
-Có thể giới hạn theo API key/route hoặc claims đã được gateway xác minh, đồng thời quản lý client identity và HTTP semantics. Không tin arbitrary `X-User-ID` hoặc client-supplied `X-Forwarded-For` là căn cứ quyền.
+Can limit by API key, route, or gateway-verified claims while managing client identities and HTTP semantics. Never trust raw `X-User-ID` or client-supplied `X-Forwarded-For` headers as authority.
 
 ### 5.3. Application/service
 
-Sau auth, app biết actor, tenant, role, operation và cost, nên áp **policy có ngữ nghĩa nghiệp vụ**. Không chờ đến sau khi đã mở DB connection hay tạo job mới kiểm limit.
+Post-auth, the app knows actor, tenant, role, operation, and cost, enabling **business-semantic policies**. Check limits before acquiring DB connections or enqueueing jobs.
 
 ### 5.4. Worker/database/downstream
 
-Background jobs và downstream services cần concurrency/timeouts/quota riêng, vì internal callers có thể bypass HTTP gateway. Global DB pool và job queue phải có limits để tránh một service/tenant chiếm hết năng lực.
+Background jobs and downstream services need independent concurrency, timeouts, and quotas because internal callers often bypass HTTP gateways. Global DB pools and job queues need limits so no single service or tenant takes over.
 
-### 5.5. Layered không có nghĩa các counters cộng tự do
+### 5.5. Layered does not mean counters compose trivially
 
-Nếu edge cho 100 requests/phút và app cho 60, effective behavior phức tạp khi retry/batching/geo-distribution. Tài liệu policy phải nêu key, unit, layer, burst và thời điểm charge; tránh client không hiểu vì sao bị từ chối.
+If the edge allows 100 req/min and the app allows 60, effective behavior gets subtle under retries, batching, and geo-distribution. Document keys, units, layers, bursts, and charging rules clearly so clients understand rejections.
 
-## 6. Chọn identity và rate-limit key đúng ranh giới
+## 6. Choosing identity and rate-limit keys at the right boundary
 
-Giới hạn được gắn với **key**; nếu key do attacker kiểm soát tùy ý, họ có thể đổi key để bypass hoặc gây collateral damage.
+Limits attach to **keys**; if an attacker controls the key freely, they can rotate keys to bypass or cause collateral damage.
 
-| Candidate key | Khi dùng | Rủi ro cần xử lý |
+| Candidate key | When to use | Risks to manage |
 | --- | --- | --- |
 | Authenticated user ID | Per-user fairness | Multiple accounts, compromised accounts |
-| Tenant ID từ trusted claims | Shared budget tenant | One active user có thể chiếm budget |
-| API key ID đã xác minh | Partner integration | Rotating keys để bypass, key sharing |
-| Trusted client IP | Pre-auth controls | NAT/VPN/proxy, IPv6, botnets |
-| IP prefix/range | Chống phân tán address nhỏ | Collateral damage, IPv6 design |
-| Operation/route ID | Bảo vệ expensive endpoints | Alternate routes/batch calls |
-| Resource ID | Chống spam một resource | Không thay global/actor budget |
-| Destination email/phone hash | Auth reset/notification abuse | Privacy, enumeration, distributed attempts |
-| Global pool | Bảo vệ shared capacity | Một tenant ảnh hưởng người khác |
+| Verified tenant ID | Shared tenant budget | One noisy user consumes whole tenant budget |
+| Verified API key ID | Partner integrations | Key rotation bypasses, shared keys |
+| Trusted client IP | Pre-auth controls | NAT/VPN/proxies, IPv6, botnets |
+| IP prefix/range | Countering small address rotation | Collateral blocks, IPv6 sizing |
+| Operation/route ID | Protecting heavy endpoints | Alternate routes / batch calls |
+| Resource ID | Preventing spam on one resource | Does not replace global/actor budgets |
+| Hashed email/phone | Auth reset/notification abuse | Privacy, enumeration, distributed attempts |
+| Global pool | Protecting shared capacity | One tenant impacts all others |
 
-### 6.1. Actor/tenant key nên lấy từ server authentication
+### 6.1. Actor/tenant keys must come from server authentication
 
 ~~~python
-# ANTI-PATTERN: client tự chọn limiter key.
+# ANTI-PATTERN: client picks its own limiter key.
 key = request.headers["X-Tenant-ID"]
 
 # Conceptually correct:
 key = f"tenant:{trusted_actor.tenant_id}:export"
 ~~~
 
-`trusted_actor` phải đến từ authentication middleware hoặc service-to-service channel đã xác minh; không lấy role/tenant từ body/header do client tự gửi.
+`trusted_actor` must originate from verified authentication middleware or authenticated service-to-service channels—never from client-supplied headers or request bodies.
 
-### 6.2. Anonymous clients cần giới hạn trước authentication
+### 6.2. Anonymous clients need pre-authentication limits
 
-Đối với login, password reset hoặc public search, chưa có user identity đáng tin. Có thể kết hợp trusted IP, endpoint, device/credential signals có chính sách, target account hash và global controls. Không chỉ khóa theo username chưa xác minh vì attacker có thể đổi liên tục.
+Login, password reset, and public search lack authenticated user identities. Combine trusted IPs, endpoints, policy-governed device/credential signals, hashed target identifiers, and global caps. Never lock solely by unverified username, as attackers can cycle usernames endlessly.
 
-### 6.3. NAT và shared networks
+### 6.3. NAT and shared networks
 
-Một IP có thể đại diện hàng nghìn người dùng ở doanh nghiệp/trường học/nhà mạng. Per-IP limit quá thấp sẽ khóa oan. Cần threshold, trusted account identity khi có, adaptive policy và hướng phục hồi có kiểm soát.
+A single IP can represent thousands of users behind corporate, campus, or carrier NATs. Overly tight per-IP caps lock out legitimate users. Tune thresholds, upgrade to trusted account identities post-auth, use adaptive policies, and provide clean recovery paths.
 
-### 6.4. Key cardinality cũng là resource risk
+### 6.4. Key cardinality is also a resource risk
 
-Nếu mỗi path/query value tạo một key mới, attacker có thể làm limiter store tăng bộ nhớ vô hạn. Dùng **route template đã biết**, normalized IDs với bounds, TTL và key namespace; không dùng raw URL/query/header làm key.
+If every URL path or query parameter creates a distinct key, attackers can grow limiter store memory unboundedly. Use **known route templates**, bounded normalized IDs, TTLs, and strict key namespaces—never raw URLs, query strings, or arbitrary headers.
 
-### 6.5. Cẩn thận hash dữ liệu nhạy cảm
+### 6.5. Hashing sensitive data carefully
 
-Nếu rate limit theo email/phone, không log raw values; cân nhắc keyed hash (HMAC) do server quản lý và canonicalization theo contract, cùng privacy/retention controls. Hash đơn giản của email có thể bị dictionary attack; HMAC key rotation cần kế hoạch.
+When limiting by email or phone, never log raw values; consider server-managed keyed hashes (HMAC) with canonicalization per contract plus privacy/retention controls. Plain unsalted hashes of emails are vulnerable to dictionary attacks, and HMAC key rotation requires planning.
 
-## 7. Tổng quan các thuật toán rate limiting
+## 7. Overview of rate-limiting algorithms
 
-| Thuật toán | Ý tưởng | Burst | Chi phí bộ nhớ | Điểm cần lưu ý |
+| Algorithm | Idea | Bursts | Memory cost | Key considerations |
 | --- | --- | --- | --- | --- |
-| Fixed window counter | Đếm trong mỗi khoảng cố định | Có thể burst ở ranh giới | Thấp | Boundary amplification |
-| Sliding log | Giữ timestamps trong cửa sổ trượt | Chính xác theo window | Theo số events | Chi phí lớn ở high traffic |
-| Sliding-window counter | Kết hợp counters khoảng hiện tại/trước | Mượt tương đối | Thấp | Ước lượng, không tuyệt đối |
-| Token bucket | Tokens nạp lại theo thời gian | Burst có kiểm soát | O(1) mỗi key | Đồng bộ refill/atomic consume |
-| Leaky bucket/queue | Phục vụ ở tốc độ cố định, queue hữu hạn | Làm mượt | Theo queue/virtual time | Queue latency/overflow |
-| GCRA | Duy trì thời điểm đến lý thuyết | Burst có thể cấu hình | O(1) mỗi key | Logic time/atomic state cần chuẩn |
-| Concurrency semaphore | Giới hạn active operations | Không trực tiếp | Active state | Lease/cleanup/timeout |
+| Fixed window counter | Counts inside fixed intervals | Can burst across window boundaries | Low | Boundary amplification |
+| Sliding log | Stores timestamps inside moving window | Accurate per window | Scales with event count | High cost under heavy traffic |
+| Sliding-window counter | Combines current and previous window counts | Relatively smooth | Low | Approximate, not exact |
+| Token bucket | Tokens refill over time | Controlled bursts | O(1) per key | Atomic refill and consume |
+| Leaky bucket / queue | Serves at fixed rate from bounded queue | Smooths traffic | Queue/virtual time | Queue latency and overflow |
+| GCRA | Tracks theoretical arrival time | Configurable burst | O(1) per key | Consistent time and atomic state |
+| Concurrency semaphore | Caps active parallel operations | Not rate-based | Active state | Lease cleanup and timeouts |
 
-Không có thuật toán nào luôn tốt nhất. Lựa chọn tùy **độ chính xác yêu cầu, latency, memory, số nodes, cost và hành vi người dùng**.
+No algorithm wins everywhere. Choose based on **required precision, latency, memory, node count, cost model, and user behavior**.
 
-### 7.1. Đơn vị limit phải được ghi rõ
+### 7.1. Document limit units explicitly
 
-“10 requests/second” khác “10 jobs concurrent” và “10 compute units/second”. Mọi threshold cần cả **đơn vị, key scope, khoảng thời gian và burst allowance**.
+"10 requests/second" differs from "10 concurrent jobs" and "10 compute units/second." Every threshold needs an explicit **unit, key scope, time window, and burst allowance**.
 
-### 7.2. Thử giới hạn với clients hợp lệ
+### 7.2. Test limits against legitimate clients
 
-Trước khi khóa PR/deploy, đo peak traffic, fan-out và workflow hợp lệ. Một UI có thể tạo 20 requests khi trang mở; mobile SDK có thể retry song song nếu lỗi mạng.
+Before locking in configs, measure peak traffic, fan-out, and real client workflows. A single UI page load might fire 20 parallel calls; mobile SDKs may retry in parallel after transient network drops.
 
 ## 8. Fixed window counter
 
-Giả sử policy: tối đa `L=100` requests trong mỗi cửa sổ dài `W=60 giây`.
+Suppose policy allows `L=100` requests per `W=60 second` window:
 
 ~~~text
-12:00:00 — 12:00:59: window A, count <=100
-12:01:00 — 12:01:59: window B, count <=100
+12:00:00 — 12:00:59: window A, count <= 100
+12:01:00 — 12:01:59: window B, count <= 100
 ~~~
 
-State có thể là `key + window_id → count`. Khi request đến, tăng atomically và cho qua nếu không vượt limit. Dễ thực thi và bộ nhớ nhỏ khi có TTL.
+State can be `key + window_id → count`. On arrival, atomically increment and admit if under the limit. Simple to implement with low memory when paired with TTLs.
 
-### 8.1. Boundary burst
+### 8.1. Boundary bursts
 
-Một client có thể gửi gần 100 requests vào cuối window A rồi 100 vào đầu window B. Trong vài giây quanh ranh giới, tổng số requests có thể gần `2L` dù mỗi fixed window vẫn hợp policy. Đây là đặc tính **không mượt của fixed windows**, không nhất thiết bug counter.
+A client can send nearly 100 requests at the end of window A and 100 at the start of window B. Across a few seconds straddling the boundary, total throughput approaches `2L` while each fixed window stays compliant. That is a **structural trait of fixed windows**, not necessarily a counter bug.
 
-### 8.2. Cần atomic increment
+### 8.2. Atomic increments are mandatory
 
-Nếu hai instances cùng đọc `count=99` rồi mỗi bên ghi `100`, cả hai có thể được phép dù tổng thực là 101. Dùng atomic counter/transaction hoặc script trong shared store, không read-modify-write ở application.
+If two instances both read `count=99` and each writes `100`, both proceed even though actual count is 101. Use atomic increments, transactions, or scripts inside the shared store—never read-modify-write in application memory.
 
 ### 8.3. Window alignment
 
-Lựa chọn theo UTC timestamp floor hay per-key start có ảnh hưởng burst và distribution. Cần thống nhất mọi node, quản lý clock skew và TTL phù hợp, không để mỗi node tính khác một policy.
+Flooring UTC timestamps vs starting windows per key changes bursts and load distribution. Keep alignment consistent across all nodes, manage clock skew, and align TTLs properly.
 
-### 8.4. Khi nào phù hợp?
+### 8.4. When is it appropriate?
 
-Cho budget thô và chi phí triển khai thấp; không hợp khi một burst đôi sát ranh giới đủ gây quá tải downstream. Có thể kết hợp fixed window daily quota với token bucket per second.
+Good for coarse budgets and low implementation overhead; unsuitable when a 2x boundary burst would overwhelm downstream dependencies. You can pair a fixed-window daily quota with a per-second token bucket.
 
 ## 9. Sliding window log
 
-Ý tưởng là giữ timestamps của **những requests gần nhất** trong khoảng `[now-W, now]`. Mỗi request:
+Stores timestamps of **recent requests** inside `[now-W, now]`. On each request:
 
-1. Bỏ các timestamps đã cũ.
-2. Đếm số còn lại.
-3. Nếu ít hơn limit, thêm timestamp mới và cho qua.
-4. Nếu đã đầy, từ chối/ước tính thời điểm slot được giải phóng.
+1. Prune timestamps older than `now-W`.
+2. Count remaining entries.
+3. If below limit, record the new timestamp and admit.
+4. Otherwise deny and estimate when a slot frees.
 
-### 9.1. Ví dụ
+### 9.1. Example
 
-Giới hạn 3 requests trong 10 giây. Requests đến tại `t=0`, `t=3`, `t=8` được phép; tại `t=9` bị từ chối nếu cửa sổ đang xét vẫn chứa cả ba events.
+Limit 3 requests in 10 seconds. Requests at `t=0`, `t=3`, `t=8` succeed; a request at `t=9` is rejected because the window still holds all three timestamps.
 
-### 9.2. Ưu điểm
+### 9.2. Advantages
 
-Giới hạn số events trong **mọi cửa sổ trượt**, thay vì hai fixed windows sát nhau. Hữu ích cho operations có burst rất nguy hiểm.
+Enforces the limit across **every sliding window**, eliminating double-bursts across fixed boundaries. Valuable where short bursts are dangerous.
 
-### 9.3. Chi phí
+### 9.3. Cost
 
-Lưu timestamps theo từng event khiến memory/write amplification tăng khi traffic lớn hoặc có nhiều keys. Cần TTL, pruning, cap và atomic coordination, đặc biệt khi dùng distributed sorted sets.
+Storing per-event timestamps drives memory and write amplification at high traffic or high key counts. Enforce TTLs, pruning, caps, and atomic coordination—especially with distributed sorted sets.
 
-### 9.4. Race condition
+### 9.4. Race conditions
 
-Đọc count rồi append timestamp ở hai commands rời có thể cho nhiều requests cùng vượt limit. Dùng transaction/script atomic hoặc thiết kế store hỗ trợ tương đương.
+Counting and appending in two separate commands lets concurrent requests slip past the cap. Use atomic scripts/transactions or store primitives.
 
-### 9.5. Biên của cửa sổ
+### 9.5. Window boundary convention
 
-Phải định nghĩa rõ mốc `now-W` được tính trong hay ngoài window, và tests cho event đúng tại ranh giới. Chênh lệch 1ms có thể làm flaky tests nếu không kiểm time source.
+Define clearly whether `now-W` is inclusive or exclusive, and test exact boundary timestamps. Off-by-1ms differences flake tests unless time sources are deterministic.
 
-## 10. Sliding-window counter (ước lượng)
+## 10. Sliding-window counter (approximate)
 
-Một biến thể dùng **counter của window hiện tại và window trước**, rồi tính trọng số theo phần thời gian còn liên quan:
+Combines **counters from the current and previous windows**, weighted by elapsed overlap:
 
 \[
 \operatorname{estimatedCount}
@@ -297,84 +297,83 @@ Một biến thể dùng **counter của window hiện tại và window trước
 + C_{\mathrm{previous}}\left(1-\frac{e}{W}\right)
 \]
 
-Trong đó `e` là thời gian đã qua của window hiện tại, `W` là độ dài window.
+Where `e` is elapsed time into the current window and `W` is window length.
 
-### 10.1. Ví dụ
+### 10.1. Example
 
-Current window vừa qua 15 giây trong cửa sổ 60 giây, previous counter = 40, current counter = 12:
+15 seconds into a 60-second window, `previous = 40`, `current = 12`:
 
 \[
 12+40(1-15/60)=42
 \]
 
-Giá trị ước lượng 42 không đồng nghĩa có **chính xác** 42 events trong 60 giây gần nhất, vì thời điểm phân bố trong window trước không được lưu.
+The estimate 42 does not mean **exactly** 42 events occurred in the trailing 60 seconds, because exact timestamps inside the previous window are unknown.
 
-### 10.2. Ưu điểm và giới hạn
+### 10.2. Pros and cons
 
-Bộ nhớ nhỏ hơn sliding log và đỡ burst sát ranh giới fixed window. Nhưng nó là **approximation**; không dùng khi policy yêu cầu hard exact count cho mọi cửa sổ.
+Uses far less memory than sliding logs while smoothing fixed-window boundary spikes. However, it is an **approximation**; avoid it when policy demands strict exact counts over arbitrary windows.
 
-### 10.3. Atomic updates vẫn cần
+### 10.3. Atomic updates still apply
 
-Nếu current/previous counters được cập nhật hoặc đọc bất nhất giữa nodes, kết quả có thể lệch thêm ngoài sai số vốn có của thuật toán. Cần xác định consistency model và tests dưới concurrency.
+If current and previous counters update or read inconsistently across nodes, accuracy drifts further. Define consistency models and test under concurrency.
 
-### 10.4. Khi kết hợp nhiều tầng
+### 10.4. Combining across layers
 
-Một sliding counter ở gateway và một fixed per-day quota ở app có thể bổ sung nhau, nhưng nên ghi rõ client-visible semantics tránh tạo Retry-After không tương ứng với giới hạn thực.
+A sliding counter at the gateway and a fixed daily quota in the app can complement each other, provided client-visible `Retry-After` semantics accurately match whichever limit rejected.
 
+## 11. Token bucket: controlled bursts
 
-## 11. Token bucket: cho phép burst có kiểm soát
+A **token bucket** has capacity `B` tokens and refill rate `r` tokens/second. A request of "cost" `w` tokens succeeds if at least `w` tokens remain, subtracting `w`.
 
-**Token bucket** có capacity `B` tokens và tốc độ nạp `r` tokens/giây. Một request có “giá” `w` tokens; được phép nếu bucket còn ít nhất `w` tokens, sau đó trừ `w`.
+During idle intervals, tokens refill up to `B`. Clients can spend accumulated bursts without sustaining rates above `r` long-term.
 
-Khi chưa có request, tokens được nạp đến tối đa `B`. Nhờ vậy, client có thể dùng một burst đã tích lũy nhưng không được duy trì tốc độ vượt `r` mãi.
+### 11.1. Formulas
 
-### 11.1. Công thức
-
-Với `T_old` tokens tại thời điểm `t_old` và request đến tại `t`:
+Given `T_old` tokens at `t_old` and a request arriving at `t`:
 
 \[
 T_{\mathrm{refilled}}=\min\left(B,\ T_{\mathrm{old}}+r\max(0,t-t_{\mathrm{old}})\right)
 \]
 
-Nếu `T_refilled >= w` thì allow và lưu `T_new = T_refilled - w`. Nếu không, deny/defer và giữ state phù hợp với policy.
+If `T_refilled >= w`, allow and store `T_new = T_refilled - w`. Otherwise deny/defer and retain state per policy.
 
-Thời gian tối thiểu để tích đủ tokens cho request có cost `w`, khi `r > 0`:
+Minimum wait to accumulate enough tokens for cost `w` (when `r > 0`):
 
 \[
 \operatorname{wait}=\frac{\max(0,w-T_{\mathrm{refilled}})}{r}
 \]
 
-### 11.2. Ví dụ
+### 11.2. Example
 
-Bucket capacity 10, refill 2 tokens/giây. Một client đang có 10 tokens có thể thực hiện 10 requests cost 1 gần như cùng lúc; sau đó nếu không có requests mới, sau 1 giây có khoảng 2 tokens.
+Capacity 10, refill 2 tokens/second. A client holding 10 tokens can burst 10 cost-1 requests immediately; afterward, 1 idle second refills roughly 2 tokens.
 
-Đây không có nghĩa backend chịu được **10 expensive exports cùng lúc**. Token bucket cần đi cùng concurrency/bulkhead khi mỗi request chạy lâu.
+This does not guarantee the backend survives **10 heavy exports simultaneously**. Pair token buckets with concurrency/bulkhead limits whenever requests run long.
 
-### 11.3. Ưu điểm
+### 11.3. Advantages
 
-- Cấu hình burst capacity trực quan.
-- State nhỏ (tokens, last-refill time).
-- Có thể tính wait time.
-- Hỗ trợ **weighted requests** bằng cost `w`.
-- Phù hợp nhiều API có occasional bursts.
+- Intuitive burst capacity tuning.
+- Compact state (`tokens`, `last_refill`).
+- Straightforward wait-time calculation.
+- Natural support for **weighted requests** via cost `w`.
+- Suits APIs with legitimate occasional bursts.
 
-### 11.4. Những điều dễ sai
+### 11.4. Common pitfalls
 
-- Refill hai lần do race giữa instances.
-- Dùng clock nhảy lùi/tiến không kiểm.
-- Khởi tạo bucket đầy cho mọi key mới, tạo bypass bằng nhiều identities.
-- Đặt capacity quá lớn so với downstream concurrency.
-- Tính cost sau khi công việc đã chạy.
-- Giữ key không TTL gây memory exhaustion.
-- Cho cost lớn hơn capacity và retry vô hạn (request không thể bao giờ được phép).
+- Double-refilling due to races across instances.
+- Unchecked backward/forward clock jumps.
+- Initializing every new key with a full bucket, enabling bypasses via identity churn.
+- Setting capacity higher than downstream concurrency tolerance.
+- Charging cost only after expensive work finishes.
+- Retaining keys without TTLs until memory exhausts.
+- Permitting `cost > capacity` with infinite retries (requests can never succeed).
 
-### 11.5. Thời điểm charge
+### 11.5. When to charge
 
-Một policy có thể charge khi **admit**; một policy khác reserve cost rồi điều chỉnh theo actual usage khi hoàn tất. Hai cách cần được ghi rõ, vì refunds cho lỗi có thể bị lợi dụng để tạo rất nhiều công việc “không mất quota”.
+Policies may charge **upon admission** or reserve upfront and settle actual usage upon completion. Define refund rules strictly, as refunding errors carelessly lets attackers trigger costly work for "zero quota."
 
-## 12. Leaky bucket và hàng đợi hữu hạn
+## 12. Leaky bucket and bounded queues
 
-**Leaky bucket** thường được diễn đạt bằng một bộ đệm/queue nhận traffic burst nhưng xử lý ra với tốc độ gần cố định. Một số implementation dùng virtual scheduling thay queue vật lý; thuật ngữ có nhiều biến thể, nên cần kiểm **semantics của thư viện đang dùng**.
+**Leaky bucket** typically models a buffer/queue absorbing bursty arrivals and draining at a steady rate. Some implementations use virtual scheduling instead of a physical queue; terminology varies, so check **your exact library's semantics**.
 
 ~~~text
 Incoming requests -> bounded queue -> constant/controlled service rate
@@ -382,116 +381,116 @@ Incoming requests -> bounded queue -> constant/controlled service rate
                         +-- overflow: reject or backpressure
 ~~~
 
-### 12.1. Ưu điểm
+### 12.1. Advantages
 
-Làm mượt burst trước downstream cần nhịp xử lý ổn định: gửi email, build exports, queue writer hoặc vendor API có QPS contract.
+Smooths bursts before steady-rate downstreams: email senders, export builders, queue writers, or third-party APIs with strict QPS contracts.
 
-### 12.2. Giới hạn
+### 12.2. Limitations
 
-Một queue dài có thể làm tăng **latency** hoặc giữ memory. Nếu incoming rate cao hơn service rate lâu dài, queue cuối cùng phải đầy; nó không thể chữa thiếu capacity vô hạn.
+Deep queues inflate **latency** and consume memory. If sustained arrival rates exceed service rates, any finite queue eventually fills—queues cannot invent missing capacity.
 
-### 12.3. Chính sách overflow
+### 12.3. Overflow policy
 
-Khi queue đầy có thể reject sớm, drop theo priority đã định, hoặc yêu cầu client retry. Không nên âm thầm nhận rồi mất requests, đặc biệt với thao tác có business side effects.
+When full, fail fast, drop by priority, or instruct clients to retry. Never silently accept and discard side-effecting requests.
 
-### 12.4. Queued work vẫn cần authorization
+### 12.4. Queued work still needs authorization
 
-Một webhook/message có thể đến khi token còn hiệu lực nhưng được thực thi nhiều giờ sau. Worker cần schema/resource permission checks tại thời điểm chạy, idempotency và thời hạn công việc; không dùng thông tin “đã nhận vào queue” làm quyền vĩnh viễn.
+A queued webhook or job may arrive while a token is valid yet execute hours later. Re-validate schemas, resource permissions, idempotency, and job expiries at execution time—never treat "already queued" as permanent authorization.
 
-### 12.5. Khi nào nên dùng thay token bucket?
+### 12.5. Choosing between leaky bucket and token bucket
 
-Nếu downstream cần nhịp gần cố định, bounded queue/leaky scheduling hữu ích. Nếu muốn cho phép occasional bursts nhưng giữ average rate, token bucket thường trực quan hơn. Có thể dùng cả hai ở các tầng khác nhau.
+When downstreams demand steady pacing, bounded queues/leaky scheduling fit well. When bursts are desirable within a capped average rate, token buckets are more intuitive. Both can operate at different layers.
 
-## 13. GCRA: giới hạn bằng thời điểm lý thuyết
+## 13. GCRA: limiting via theoretical arrival time
 
-**Generic Cell Rate Algorithm (GCRA)** mô hình hóa lưu lượng theo một **theoretical arrival time (TAT)**. Nó có thể biểu diễn chính sách rate/burst với state nhỏ mỗi key.
+**Generic Cell Rate Algorithm (GCRA)** tracks a **theoretical arrival time (TAT)**, expressing rate and burst policies with compact per-key state.
 
-Với khoảng lý tưởng `I` giữa các requests và một dung sai burst `τ`:
+Given ideal interval `I` between requests and burst tolerance `τ`:
 
-- Một request tại thời điểm `t` được xem xét so với `TAT - τ`.
-- Nếu quá sớm, request bị từ chối.
-- Nếu được nhận, cập nhật thời điểm lý thuyết theo `max(t, TAT) + I` cho request cost 1.
+- A request arriving at `t` is compared against `TAT - τ`.
+- If too early, it is rejected.
+- If admitted, the theoretical time updates to `max(t, TAT) + I` for a cost-1 request.
 
-### 13.1. GCRA có ích khi nào?
+### 13.1. When is GCRA useful?
 
-Khi cần chính sách rate mượt với khả năng nén state thành time value và triển khai atomic operation trong shared store.
+When you want smooth rate enforcement with minimal state (a single timestamp) updated atomically in a shared store.
 
-### 13.2. Cẩn thận tham số burst
+### 13.2. Mind burst parameter conventions
 
-Quan hệ giữa `I`, `τ` và “số requests burst” phụ thuộc quy ước của implementation. Không copy con số threshold từ token bucket sang GCRA mà chưa xác minh mapping bằng tests.
+Exact mapping between `I`, `τ`, and "burst size" depends on implementation convention. Never copy token-bucket thresholds straight into GCRA without verifying via boundary tests.
 
-### 13.3. Đồng hồ và consistency
+### 13.3. Clocks and consistency
 
-Mỗi node tự dùng clock lệch nhau có thể tạo quyết định khác nhau. Shared store/server-side time source và atomic update thường phù hợp hơn khi nhiều nodes cùng charge một key.
+Nodes with skewed local clocks make conflicting decisions. Use server-side time from the shared store with atomic updates whenever multiple nodes share keys.
 
-### 13.4. Không cần chọn thuật toán phức tạp khi policy đơn giản
+### 13.4. Avoid unnecessary complexity
 
-Nếu một API ít lưu lượng chỉ cần limit thô, một fixed window atomic có thể đủ. Sử dụng GCRA/token bucket chỉ vì tên gọi không làm sản phẩm an toàn hơn.
+If a low-traffic API needs only coarse limits, an atomic fixed window may suffice. Choosing GCRA or token buckets purely for sophistication adds no security by itself.
 
-## 14. Concurrency limits: chặn công việc đồng thời
+## 14. Concurrency limits: capping simultaneous in-flight work
 
-Rate limiting hạn chế **arrival rate**, còn concurrency limiting kiểm **số công việc đang hoạt động**. Hai đại lượng liên quan nhưng không thay nhau.
+Rate limiting governs **arrival rate**, while concurrency limiting governs **active in-flight work**. They are related yet non-interchangeable.
 
-Nếu request mỗi giây là `λ` và thời gian xử lý trung bình `W`, số công việc đang thực hiện trung bình có xu hướng liên quan theo **Little's Law**:
+Given average arrival rate `λ` and average processing time `W`, average in-flight work relates via **Little's Law**:
 
 \[
 L=\lambda W
 \]
 
-Đây là quan hệ trung bình trong điều kiện hệ thống ổn định; không dùng nó như bảo đảm cứng cho burst hoặc tail latency.
+This is a steady-state average relation, not a hard guarantee for bursts or tail latency.
 
-### 14.1. Ví dụ
+### 14.1. Example
 
-Một export mất trung bình 10 giây. Ngay cả chỉ 3 requests/giây có thể kéo theo khoảng 30 jobs đang chạy trung bình nếu không có queue/concurrency control phù hợp. Nếu worker pool chỉ có 8 slots, phải giới hạn **active exports** và có backpressure.
+An export averages 10 seconds. Even 3 requests/second averages ~30 concurrent jobs without queues/concurrency caps. If the worker pool holds 8 slots, cap **active exports** and apply backpressure.
 
 ### 14.2. Bulkheads
 
-**Bulkhead** chia nguồn lực theo tenant, operation hoặc priority class. Ví dụ tách pool cho interactive search với PDF export, để những job nặng không chiếm toàn bộ DB connections làm login bị chậm.
+**Bulkheads** partition resources by tenant, operation, or priority class—e.g., separating interactive search pools from PDF export pools so heavy jobs cannot starve login DB connections.
 
-### 14.3. Semaphore in-process
+### 14.3. In-process semaphores
 
-Một semaphore nội bộ có thể giới hạn operations trong **một process**; nếu có 10 replicas, tổng concurrency có thể gấp 10. Cần shared coordination hoặc chính sách capacity đã tính replicas.
+An in-process semaphore bounds concurrency inside **one process**; across 10 replicas, total concurrency multiplies by 10. Use distributed coordination or per-replica budgets sized to cluster capacity.
 
 ### 14.4. Distributed leases
 
-Nếu dùng Redis/DB làm semaphore phân tán, phải xử lý token/lease ownership, TTL, renew, crash cleanup và **late worker** sau lease expiry. Một counter tăng khi start mà không bao giờ giảm khi process crash có thể khóa hệ thống; một TTL quá ngắn có thể cho nhiều workers cùng chạy.
+Using Redis/DB as a distributed semaphore requires managing lease ownership, TTLs, renewals, crash cleanup, and **late workers** after lease expiry. A counter incremented at start and never decremented on crash locks out the service; an overly short TTL lets overlapping workers run concurrently.
 
-### 14.5. Timeout và cancellation
+### 14.5. Timeouts and cancellation
 
-Một job bị client hủy không có nghĩa backend đã dừng query/renderer. Cần propagate cancellation khi có thể và dọn release/lease đúng khi **công việc thực sự ngừng sử dụng tài nguyên**.
+Client cancellation does not guarantee the backend stopped the query or renderer. Propagate cancellation where supported and release leases only when **work genuinely stops holding resources**.
 
-## 15. Quota ngày/tháng và hạn mức chi phí
+## 15. Daily/monthly quotas and spend ceilings
 
-Rate limit ngắn hạn không thay **quota** cho cả kỳ. Ví dụ sản phẩm giới hạn một tenant 5.000 lượt render tài liệu/ngày hoặc 2 triệu tokens LLM/tháng.
+Short-window rate limits do not replace **periodic quotas**, such as 5,000 document renders/day or 2 million LLM tokens/month per tenant.
 
-### 15.1. Các câu hỏi phải định nghĩa
+### 15.1. Policy questions to settle
 
-- Reset theo UTC day, calendar month, rolling 24h hay billing cycle?
-- Operation failed có tính quota không?
-- Retry cùng idempotency key có bị tính hai lần không?
-- Admin/superuser có budget riêng không?
-- Quota global pool và tenant quota có cùng thứ tự ưu tiên?
-- Có giới hạn vượt quota cho critical workflows không?
-- Có grace/rate plan đã được xác minh từ backend billing?
-- Nếu quota store/settlement chậm, policy có giữ không âm budget không?
+- Does reset follow UTC day, calendar month, rolling 24h, or billing cycle?
+- Do failed operations count against quota?
+- Do retries carrying the same idempotency key double-charge?
+- Do admins/superusers have separate budgets?
+- How do global pool caps and tenant quotas interact?
+- Are critical workflows granted bounded grace allowances?
+- Are grace/tier plans verified from trusted billing state?
+- If the quota store lags, does policy keep budgets non-negative?
 
-### 15.2. Tránh tính quota chỉ sau khi kết thúc
+### 15.2. Avoid post-completion-only charging
 
-Với expensive jobs, nếu kiểm quota trước nhưng charge sau mà không reserve atomically, nhiều requests song song có thể vượt quota. Dùng **atomic reservation** hoặc một cơ chế admit/commit/refund theo policy.
+For costly jobs, checking quota upfront and charging only at completion allows parallel requests to overshoot. Use **atomic reservation** or an admit/commit/refund lifecycle.
 
-### 15.3. Refund phải có điều kiện
+### 15.3. Refunds must be conditional
 
-Refund chỉ khi công việc chắc chắn **chưa tiêu tài nguyên hoặc chưa có side effect**, và gắn với idempotency. Một client gây timeout liên tục không nên nhận vô hạn “free retries” nếu backend đã thực hiện phần nặng.
+Refund only when work definitively **consumed negligible resources and produced zero side effects**, tied to idempotency keys. Clients causing repeated timeouts must not gain infinite "free retries" after burning backend capacity.
 
-### 15.4. Cost estimate khác actual cost
+### 15.4. Estimated cost vs actual cost
 
-Pre-admission có thể chỉ ước lượng. Kết hợp upper bounds và runtime quotas; với LLM token usage, có thể reserve theo `max_output_tokens`/estimated prompt cost rồi settle theo actual usage trong phạm vi chính sách.
+Admission often relies on estimates. Combine upper bounds with runtime quotas; for LLMs, reserve based on `max_output_tokens` + prompt estimate, then settle actual usage per policy.
 
-## 16. Giới hạn nhiều chiều để tránh fairness collapse
+## 16. Multi-dimensional limits to prevent fairness collapse
 
-Một policy per-user có thể chưa đủ: một attacker tạo nhiều tài khoản; một partner nhiều API keys; một tenant nhiều nhân viên; một operation rất nặng.
+Per-user limits alone fail when attackers create multiple accounts, partners rotate API keys, a tenant has many users, or one operation is extra heavy.
 
-### 16.1. Mô hình nhiều lớp
+### 16.1. Multi-tier model
 
 ~~~text
 Global service budget
@@ -506,25 +505,25 @@ Per-operation:
   search / report-export / auth / upload / LLM
 ~~~
 
-Một request phải vượt qua các budget liên quan (ví dụ global, tenant, actor, operation cost) trước khi vào expensive execution path.
+Requests must pass all applicable tiers (global, tenant, actor, operation cost) before entering expensive execution paths.
 
-### 16.2. Charge nhiều budgets cần atomic semantics
+### 16.2. Charging multiple budgets needs atomic semantics
 
-Nếu trừ quota actor rồi mới phát hiện tenant đã hết, có thể bị “mất token” cho request cuối cùng không được chạy. Chọn rõ **refund/rollback**, hoặc transaction/script kiểm đủ các quotas trước khi commit reservations.
+If you deduct the actor's quota and then find the tenant quota is empty, the actor loses tokens for a rejected request. Implement explicit **refund/rollback** or an atomic transaction/script checking all tiers before committing reservations.
 
-### 16.3. Avoid “shadow success”
+### 16.3. Avoid "shadow success"
 
-Một limiter trả allow vì kiểm per-user pass nhưng global DB đã hết capacity; cần admission có thứ tự/đồng bộ và safety tại resource pool. Đừng coi một 200 từ limiter là giấy phép bỏ mọi limits khác.
+A limiter passing per-user checks while the global DB is out of capacity still breaks availability; enforce ordered admission and resource-pool guards. Never treat an allow decision from one limiter as waiving all downstream limits.
 
-### 16.4. Quá nhiều keys cũng có thể gây DoS limiter store
+### 16.4. Excessive keys can DoS the limiter store
 
-Nếu lưu state cho mọi tổ hợp user × route × resource × source IP × header, memory cardinality có thể bùng nổ. Thiết kế namespace giới hạn, TTL, eviction policy và aggregation/metrics sampling.
+Tracking every combination of user × route × resource × source IP × header can explode memory cardinality. Use bounded namespaces, TTLs, eviction policies, and sampled metrics.
 
-## 17. Weighted rate limiting theo “cost” của request
+## 17. Weighted rate limiting by request "cost"
 
-Không phải mọi API call sử dụng cùng chi phí. Một `GET /health` khác `POST /reports/export`; một GraphQL query chọn 1 field khác query nested hàng trăm nodes.
+Not all API calls cost the same. `GET /health` differs from `POST /reports/export`; a 1-field GraphQL query differs from a deeply nested fan-out.
 
-Có thể dùng token bucket với cost `w` tính từ **typed request model**:
+Use a token bucket deducting cost `w` computed from a **typed request model**:
 
 ~~~text
 operation = list_reports          -> weight 1
@@ -533,152 +532,151 @@ operation = export_large_archive  -> weight 25
 operation = llm_answer_short      -> estimated weight by tokens/tools
 ~~~
 
-Giá trị minh họa, **không phải khuyến nghị áp chung**. Cần đo capacity, product SLA và cost thực.
+Weights are illustrative, **not universal recommendations**. Measure real capacity, SLAs, and resource costs.
 
-### 17.1. Cost phải do server ước lượng
+### 17.1. Costs must be server-estimated
 
-Không tin client header `X-Request-Cost: 1` để giảm charge. Lấy từ route metadata, validated DTO, query plan/complexity analyzer và server-controlled resource characteristics.
+Never trust client headers like `X-Request-Cost: 1` to lower deductions. Derive weights from route metadata, validated DTOs, query-plan/complexity analyzers, and server-owned resource attributes.
 
-### 17.2. Complexity trước execution
+### 17.2. Pre-execution complexity analysis
 
-Với GraphQL/query builder, phân tích **parse tree/AST theo grammar**, tính depth/fanout/aliases rồi quyết định. Không đợi query nặng chạy xong mới charge.
+For GraphQL and query builders, inspect the **parsed AST against the grammar**, scoring depth, fan-out, and aliases before execution. Never wait for an expensive query to finish before charging.
 
-### 17.3. Runtime cost có thể vượt estimate
+### 17.3. Runtime cost can still exceed estimates
 
-Một filter tưởng rẻ nhưng DB query planner chạy expensive full scan; một CSV ít dòng có cell dữ liệu lớn; một LLM tool call sinh nhiều downstream calls. Cần statement timeout, response-size caps, recursion/fanout limits và concurrency quotas.
+A seemingly cheap filter may trigger a full table scan; a few CSV rows can carry massive cells; an LLM tool call can fan out downstream. Keep statement timeouts, response-size caps, recursion/fan-out caps, and concurrency quotas active.
 
-### 17.4. Chính sách ưu tiên
+### 17.4. Priority classes
 
-Nếu mọi requests đều cạnh tranh một budget, expensive background exports có thể làm nghẽn interactive login. Định nghĩa priority classes và reserved capacity cho critical flows thay vì global limit độc nhất.
+If all traffic shares one bucket, bulk background exports can block interactive logins. Define priority lanes and reserved capacity for critical paths instead of one global shared limit.
 
-## 18. Rate limiting quanh SQL/NoSQL queries
+## 18. Rate limiting around SQL/NoSQL queries
 
-### 18.1. Điều phải sửa ở query sink
+### 18.1. Fix the query sink first
 
-Prepared statements, validated DSL, strict operator/identifier allowlists và tenant predicates vẫn là **điều kiện căn bản**. Rate limiting không làm câu query concat trở nên an toàn.
+Prepared statements, validated DSLs, strict operator/identifier allowlists, and tenant predicates remain **foundational requirements**. Rate limiting never makes concatenated queries safe.
 
-### 18.2. Những dimensions cần cân nhắc
+### 18.2. Dimensions to budget
 
-- Per-actor/tenant calls đến search endpoint.
-- Query complexity/range/date span/page size.
-- Maximum rows và response bytes.
-- DB statement timeout.
-- Connection pool và active query concurrency.
-- Expensive aggregate/report endpoints riêng.
-- Per-tenant quotas cho exports hoặc bulk operations.
-- Cached results đúng ACL/tenant isolation.
+- Per-actor/tenant call rate to search endpoints.
+- Query complexity, ranges, date spans, and page sizes.
+- Max returned rows and response bytes.
+- DB statement timeouts.
+- Connection pool size and active query concurrency.
+- Dedicated caps for heavy aggregate/report endpoints.
+- Per-tenant export/bulk quotas.
+- Cached results strictly scoped by ACL/tenant.
 
 ### 18.3. API pagination
 
-Client có thể yêu cầu page size cực lớn; dù mỗi request được tính là 1 token, DB có thể bị quá tải. Schema đặt maximum page size, cursor/capabilities đúng, limit response bytes và tối ưu query/index.
+Clients requesting giant page sizes overload the DB even if billed 1 rate-limit token. Enforce schema max page sizes, proper cursor/keyset pagination, response byte limits, and indexed queries.
 
-### 18.4. N+1 và fanout
+### 18.4. N+1 and fan-out
 
-Một API gọi 100 SQL queries cho một user request sẽ không được bảo vệ chỉ bằng `100 user requests/minute`. Tối ưu batching ở data layer, cost accounting cho downstream queries và concurrency quotas.
+An endpoint issuing 100 SQL queries per HTTP request is not protected by `100 user requests/minute`. Batch queries at the data layer, account for downstream query counts, and cap concurrency.
 
-### 18.5. Cảnh báo về cache
+### 18.5. Cache warnings
 
-Cache có thể giảm DB load nhưng cache-key injection hoặc thiếu actor/tenant partitioning có thể gây data leaks. Không cho người dùng điều khiển raw cache key/quota namespace theo request text.
+Caching lowers DB load, yet cache-key injection or missing actor/tenant partitioning leaks data. Never let users inject raw strings into cache keys or quota namespaces.
 
-## 19. Regex/ReDoS: rate limit không thay giới hạn thời gian
+## 19. Regex/ReDoS: rate limits do not replace time bounds
 
-ReDoS xảy ra khi regular expression/input khiến engine tốn CPU quá mức, thường do backtracking behavior của pattern và engine.
+ReDoS happens when regex patterns/inputs cause excessive engine work, typically through backtracking.
 
 ~~~javascript
-// Risk candidate: arbitrary user regex được thực thi trên dữ liệu lớn.
+// Risk candidate: arbitrary user regex evaluated on large data.
 const re = new RegExp(req.body.pattern);
 const found = re.test(documentText);
 ~~~
 
-### 19.1. Nếu chỉ cần literal search
+### 19.1. When only literal search is needed
 
-Dùng string search hoặc escape regex theo runtime thay vì cho arbitrary regex syntax. Khi cho user viết regex là feature thực, giới hạn grammar, pattern length, input length, execution time và concurrency theo engine.
+Use plain string search or runtime-escaped literals instead of arbitrary regex syntax. When users must author regexes, bound grammar, pattern length, input length, execution time, and concurrency per engine.
 
-### 19.2. Thứ tự bảo vệ
+### 19.2. Defense ordering
 
-1. Parse/validate input và size bounds.
+1. Parse/validate inputs and size caps.
 2. Cost/complexity admission.
-3. Per-actor/per-tenant rate limit.
-4. Worker isolation/concurrency.
-5. Timeout/cancellation phù hợp runtime.
-6. Giám sát latency/CPU và deny events.
+3. Per-actor/per-tenant rate limits.
+4. Worker isolation and concurrency caps.
+5. Runtime-effective timeouts/cancellation.
+6. Monitor latency, CPU, and denials.
 
-### 19.3. Một request có thể chiếm thread lâu
+### 19.3. A single request can stall a thread long-term
 
-Ngay cả limit 1 request/phút cũng có thể không đủ nếu một regex làm block event loop. Cần **per-request execution bounds** hoặc engine có complexity phù hợp.
+Even 1 request/minute fails if one regex blocks the event loop. Enforce **per-request execution bounds** or linear-time engines.
 
-### 19.4. Đừng tin đo thời gian trong một test duy nhất
+### 19.4. Never trust a single timing benchmark
 
-Performance phụ thuộc engine, input size, CPU và optimization. Dùng bounded benchmark/test fixtures trong môi trường cô lập; không gửi pathological patterns tới production.
+Performance shifts with engine version, input size, CPU, and JIT optimizations. Use bounded test fixtures in isolated environments rather than sending pathological patterns to production.
 
-## 20. Upload, archive extraction và parser workload
+## 20. Uploads, archive extraction, and parser workloads
 
-Đối với upload, limiter theo số requests không phản ánh **bytes và chi phí xử lý**. Một file có thể nhỏ trên wire nhưng sau decompress/OCR/parse tiêu tốn CPU, RAM hoặc storage lớn.
+For uploads, request counts fail to reflect **bytes and processing cost**. Small wire payloads can explode into heavy CPU, RAM, or disk load after decompression, OCR, or parsing.
 
-### 20.1. Các giới hạn độc lập
+### 20.1. Independent limits
 
-- Request body size tại edge và app.
-- Number of files/parts per multipart request.
+- Edge and app request body sizes.
+- File/part counts per multipart request.
 - Per-file compressed bytes.
-- Decompressed bytes/ratio, nesting và archive entry count.
-- Parser time/memory và PDF/OCR page count.
-- Storage quota per actor/tenant.
+- Decompressed bytes/ratios, nesting depth, and archive entry counts.
+- Parser time/memory and PDF/OCR page counts.
+- Storage quotas per actor/tenant.
 - Concurrent upload/parse jobs.
-- Background worker queue depth.
-- Output size và retention/cleanup.
+- Background worker queue depths.
+- Output sizes and retention/cleanup.
 
-### 20.2. Đặt giới hạn càng sớm càng tốt
+### 20.2. Enforce limits as early as possible
 
-Nếu middleware body parser đã đọc 2GB vào memory trước khi rate limiter chạy, limit “10 uploads/phút” không giúp ngăn memory exhaustion. Dùng ingress body limits, streaming parsers hoặc early admission trước expensive parsing khi phù hợp.
+If body-parsing middleware buffers 2 GB into RAM before the rate limiter runs, "10 uploads/minute" will not stop OOM. Enforce ingress byte caps, streaming parsers, and early admission prior to heavy parsing.
 
-### 20.3. Upload identity và resource authorization
+### 20.3. Upload identity and resource authorization
 
-Tên file, MIME header và original path không phải trusted metadata. Kiểm file type/parser policy, tạo server-owned storage keys, giữ tenant ACL; một file cho phép upload không có nghĩa worker có quyền truy xuất host filesystem.
+Filenames, MIME headers, and original paths are untrusted metadata. Validate content types safely, assign server-owned storage keys, enforce tenant ACLs, and deny host filesystem access to upload workers.
 
-### 20.4. Partial uploads/aborted connections
+### 20.4. Partial uploads and aborted connections
 
-Nếu client hủy giữa chừng, hệ thống cần cleanup temporary bytes, release semaphore khi workload thật sự dừng và quota charging policy. Không giữ ghost uploads mãi trong active count.
+When clients abort mid-upload, clean up partial temp bytes, release semaphores only after work truly stops, and apply consistent quota charging rules so ghost uploads do not leak active slots.
 
+## 21. OS commands, renderers, and template compilation
 
-## 21. OS commands, renderers và template compilation
+APIs generating PDFs, invoking converters, compiling expressions, or rendering templates trigger **heavy, privileged work**.
 
-Một API cho phép tạo PDF, chạy converter, compile expression hoặc render template có thể tạo **công việc nặng và có quyền**.
+### 21.1. Root-cause injection protections
 
-### 21.1. Root-cause injection protection
+- Never concatenate raw request strings into shell commands.
+- Use fixed executables and typed `argv`.
+- Restrict CLI flags via enums/allowlists to block argument injection.
+- Keep template sources trusted or inside reviewed restricted DSLs.
+- Validate asset IDs, tenant scopes, and file permissions in the backend.
 
-- Không ghép raw command strings từ request.
-- Chọn fixed executable và typed `argv`.
-- Chỉ cho phép flags theo enum/allowlist; xử lý argument injection.
-- Template source phải trusted hoặc thuộc restricted DSL đã review.
-- Backend tự kiểm asset ID, tenant và file permissions.
-
-Rate limiting chỉ được thêm **sau hoặc song song** các ranh giới trên.
+Add rate limiting **after or alongside** these boundaries.
 
 ### 21.2. Resource policy
 
-| Resource | Kiểm soát |
+| Resource | Control |
 | --- | --- |
-| Spawn count | Per-user/tenant token bucket và global active process cap |
-| CPU/memory | Container/process quotas, timeouts |
+| Spawn count | Per-user/tenant token buckets and global active process cap |
+| CPU/memory | Container/process quotas and timeouts |
 | Open files | Safe temp paths/handles, per-worker limits |
-| Disk usage | Artifact size, tenant storage quota |
-| Network | Egress policy/allowlist |
+| Disk usage | Artifact size caps, tenant storage quotas |
+| Network | Egress policies and allowlists |
 | Queue | Bounded pending jobs, deduplication |
-| Output | Bytes/pages/attachments limits |
+| Output | Byte, page, and attachment limits |
 
-### 21.3. Không giữ HTTP request mở hàng phút nếu không cần
+### 21.3. Avoid keeping HTTP requests open for minutes unnecessarily
 
-Một export dài có thể tạo **asynchronous job** và trả job ID. Sau đó cần bounded polling/status fetch hoặc notification. Tuy vậy, chuyển sang queue không tự tạo rate limiting: job creation và worker concurrency phải có policy.
+Long exports should spawn **asynchronous jobs** returning a job ID, paired with bounded status polling or notifications. Moving to queues does not replace rate limiting: cap both job creation and worker concurrency.
 
-### 21.4. Từ chối trước khi tạo process
+### 21.4. Reject before spawning processes
 
-Điểm admission nên nằm trước `spawn`, tempfile creation và các thao tác đắt. Khi không có budget, phản hồi controlled denial thay vì tạo process rồi kill nó.
+Enforce admission before `spawn`, temp file creation, or costly setup. When out of budget, deny cleanly rather than spawning processes only to kill them.
 
-## 22. GraphQL: query complexity, depth, aliases và batching
+## 22. GraphQL: query complexity, depth, aliases, and batching
 
-Một HTTP request GraphQL có thể chứa nhiều field resolvers, aliases và nested selections. Vì vậy limit `100 HTTP requests/minute` chưa phản ánh backend workload.
+One GraphQL HTTP request can execute dozens of resolvers, aliases, and nested lists, so `100 HTTP requests/minute` poorly reflects backend load.
 
-### 22.1. Ví dụ conceptual
+### 22.1. Conceptual example
 
 ~~~graphql
 query LargeQuery {
@@ -697,167 +695,167 @@ query LargeQuery {
 }
 ~~~
 
-Truy vấn được minh họa để thấy **nested fanout**. Chi phí thực tế phụ thuộc schema, cardinality, pagination, DataLoader/caching và resolver design; không thể kết luận query này luôn gây DoS.
+Shown to illustrate **nested fan-out**. Actual cost depends on schema, cardinality, pagination, DataLoaders, and resolver design; one cannot judge DoS from field names alone.
 
-### 22.2. Controls theo AST
+### 22.2. AST-based controls
 
-- Limit query depth và selection count.
-- Tính cost cho fields/nested lists và multiplicative fanout.
-- Giới hạn `first`/`last`/page size.
-- Giới hạn aliases, operations và query batches.
-- Giới hạn variable counts/bytes và request body.
-- Tách mutation quota và read query quotas.
-- Resolver DB query timeouts, N+1 controls, caching.
-- Per-actor/per-tenant/global cost budgets.
+- Cap query depth and selection counts.
+- Score field weights, nested lists, and multiplicative fan-out.
+- Cap `first`/`last`/page sizes.
+- Cap aliases, operations, and HTTP query batches.
+- Cap variable counts/bytes and request bodies.
+- Separate mutation quotas from read query quotas.
+- Enforce resolver DB timeouts, N+1 batching, and scoped caching.
+- Enforce per-actor, per-tenant, and global cost budgets.
 
-### 22.3. Đừng dùng query string length làm cost duy nhất
+### 22.3. Never rely solely on query string length
 
-Một query ngắn có thể chọn field nặng; một query dài có thể nhiều fields rẻ hoặc fragments lặp. AST-aware complexity analysis tốt hơn raw bytes count; runtime metrics tiếp tục giúp hiệu chỉnh.
+Short queries can hit expensive fields; long queries can repeat cheap fields or fragments. AST-aware complexity analysis beats byte length, calibrated continuously via runtime metrics.
 
-### 22.4. Introspection và schema discovery
+### 22.4. Introspection and schema discovery
 
-Có thể hạn chế introspection theo threat model, nhưng **không thay authorization hoặc complexity controls**. Một query vẫn có thể tốn tài nguyên mà không dùng introspection.
+Restricting introspection may fit your threat model, yet **does not replace authorization or complexity controls**. Costly queries need zero introspection.
 
 ### 22.5. Persisted queries
 
-Persisted/allowlisted operations giảm việc client gửi arbitrary query structure nếu triển khai đúng, nhưng cần policy cho variables, pagination, actor authorization và cost. Không xem hash string từ client là permission.
+Allowlisted persisted operations curb arbitrary query structures when implemented properly, yet still need rules for variables, pagination, actor authz, and cost. Never treat a client-sent query hash as permission.
 
-### 22.6. Gateway bypass
+### 22.6. Gateway bypasses
 
-Batching nhiều operations trong một HTTP request có thể lách limiter chỉ đếm request. Cost policy phải tính **mỗi operation và tổng cost**; mutation fan-out cũng cần giới hạn.
+Batching multiple operations in a single HTTP request bypasses request-counting limiters. Score **every operation and the aggregate batch cost**, including mutation fan-out.
 
-## 23. LLM, RAG và agent tool usage budgets
+## 23. LLM, RAG, and agent tool usage budgets
 
-Một ứng dụng AI có các đơn vị chi phí đặc thù: input/output tokens, model tier, retrieved chunks, vector search, tool calls, embeddings, external API calls và context windows.
+AI applications introduce specialized cost units: input/output tokens, model tiers, retrieved chunks, vector searches, tool calls, embeddings, external API calls, and context windows.
 
-### 23.1. Không chỉ đếm số chat messages
+### 23.1. Do not count only chat messages
 
-Một user gửi một message rất dài có thể tốn hơn nhiều so với 100 messages ngắn. Một agent có thể tự gọi search/tool nhiều lần trong **một user turn**. Cần budgets cho:
+One massive prompt can cost far more than 100 short turns. One agent can fire dozens of search/tool calls in a **single user turn**. Budget:
 
-- Requests/user/tenant.
-- Input tokens và max context.
-- Output tokens và stop conditions.
-- Tool calls per turn và tool-call depth.
-- Parallel agents/tool fanout.
-- Retrieval chunks/bytes.
-- External API requests và spend.
-- Long-running job count.
-- Memory writes/artifact creation.
+- Requests per user/tenant.
+- Input tokens and max context length.
+- Output tokens and stop conditions.
+- Tool calls per turn and tool-call depth.
+- Parallel agent/tool fan-out.
+- Retrieved chunk counts and bytes.
+- External API requests and monetary spend.
+- Concurrent long-running jobs.
+- Memory writes and artifact creation.
 
-### 23.2. Server-owned cost estimate
+### 23.2. Server-owned cost estimates
 
-Model/client không được tự khai `cost=1`. Sử dụng tokenizer/API estimates theo model và route, đặt **max_output_tokens**, reserve capacity trước khi gọi; settle actual usage theo provider result và policy.
+Never let clients or models claim `cost=1`. Use model-specific tokenizers/API estimates, set `max_output_tokens`, reserve capacity upfront, and settle actual usage from provider receipts per policy.
 
-### 23.3. Rate limit không ngăn prompt injection
+### 23.3. Rate limits do not stop prompt injection
 
-Untrusted RAG text có thể đề xuất unauthorized tool call dù mỗi user chỉ có 1 message/phút. Tool executor phải kiểm strict schema, actor/tenant/resource authorization, approval và egress; budgets là lớp bổ sung chống runaway loops.
+Untrusted RAG text can provoke unauthorized tool calls even at 1 message/minute. Tool executors must enforce strict schemas, actor/tenant/resource authorization, approvals, and egress rules; budgets add a secondary guardrail against runaway loops.
 
-### 23.4. Bảo vệ agent vòng lặp
+### 23.4. Bounding agent loops
 
-Một agent có thể liên tục “suy luận → gọi tool → đọc kết quả → gọi tool”. Đặt maximum steps, tool call budgets, deadline, cost cap và circuit breaker. Khi đạt giới hạn, dừng theo policy và báo trạng thái công việc; không tự lặp vô hạn để “thử lại”.
+Agents can loop `reason → call tool → read result → call tool`. Cap max steps, tool-call budgets, deadlines, cost caps, and circuit breakers. Once capped, stop cleanly and report status rather than looping endlessly on "retries."
 
-### 23.5. Fairness giữa tenants
+### 23.5. Fairness across tenants
 
-Trong SaaS, một tenant dùng model đắt không nên chiếm toàn bộ provider quota của những tenants khác. Có thể dùng reserved capacities/weighted budgets theo plan, nhưng phải tránh để client tự sửa subscription claims.
+In SaaS apps, one tenant calling expensive models must not drain shared provider quotas for others. Use reserved capacity or plan-weighted budgets while preventing clients from forging subscription claims.
 
-### 23.6. Không log raw prompt/output vô điều kiện
+### 23.6. Never log raw prompts/outputs unconditionally
 
-Tín hiệu cost nên là token counts, operations, model IDs và denial reasons, không cần lưu toàn bộ dữ liệu nhạy cảm. Tracing có privacy/access/retention controls.
+Emit telemetry for token counts, operations, model IDs, and denial reasons without storing sensitive raw text everywhere. Apply privacy, access, and retention rules to traces.
 
-## 24. Authentication, password reset và enumeration
+## 24. Authentication, password resets, and enumeration
 
-Login, OTP, password reset và invite endpoints thường bị brute force, account enumeration và notification flooding.
+Login, OTP, password reset, and invite endpoints face brute force, account enumeration, and notification flooding.
 
-### 24.1. Một limit duy nhất theo IP là không đủ
+### 24.1. A single IP limit is insufficient
 
-Đối tượng tấn công có thể dùng nhiều IP; người dùng hợp lệ có thể dùng cùng NAT. Thiết kế nhiều tín hiệu:
+Attackers rotate IPs while legitimate users share NATs. Layer signals:
 
-- Trusted client IP/network budgets trước auth.
-- Account/credential-target budgets theo identifier đã chuẩn hóa **theo đúng contract**.
-- Global login/auth service capacity.
-- Per-user session/token budgets sau auth.
-- CAPTCHA/challenge hoặc risk controls khi phù hợp.
-- OTP send limits và resend cooldown.
-- Provider limits cho SMS/email.
-- Monitoring enumeration/failed attempts không lộ account existence.
+- Trusted client IP/network budgets pre-auth.
+- Account/credential-target budgets using contract-canonicalized identifiers.
+- Global login/auth service capacity caps.
+- Post-auth per-user session/token budgets.
+- CAPTCHAs/challenges or risk friction where appropriate.
+- OTP send caps and resend cooldowns.
+- SMS/email provider quotas.
+- Enumeration/failure monitoring without exposing account existence.
 
-### 24.2. Tránh tạo account-existence oracle
+### 24.2. Avoid creating account-existence oracles
 
-Nếu một email tồn tại trả 429 còn email không tồn tại luôn 200 ngay, attacker có thể phân biệt. Chính sách response, timing và target-based limit nên được thiết kế để giảm lộ thông tin; đồng thời không làm impossible recovery cho user hợp lệ.
+If existing emails trigger 429 while non-existent emails immediately return 200, attackers enumerate accounts. Design uniform responses, timing, and target limits to minimize information disclosure without locking out legitimate recovery.
 
-### 24.3. Counter reset khi success?
+### 24.3. Resetting counters on success?
 
-Không có quy tắc đơn giản cho mọi service. Nếu reset toàn bộ failed-attempt counter khi một success xảy ra, attacker có thể tận dụng account/session patterns. Phân biệt per-credential, per-device, per-IP và rolling windows; policy phải dựa vào threat model.
+No single rule fits all services. Resetting all failure counters on one success can let attackers abuse valid sessions to probe around limits. Separate per-credential, per-device, per-IP, and rolling-window tracking per threat model.
 
-### 24.4. Lockout là con dao hai lưỡi
+### 24.4. Account lockout is double-edged
 
-Hard account lockout có thể bị tấn công để **từ chối dịch vụ nhắm vào người khác**. Ưu tiên adaptive friction, challenge, cooldown, alerting và trusted recovery flow khi phù hợp. Đừng cho attacker khóa tenant/account tùy tiện chỉ bằng repeated failed logins.
+Hard lockouts allow attackers to **DoS legitimate users out of their accounts**. Prefer adaptive friction, challenges, progressive cooldowns, alerts, and trusted recovery flows. Never let unauthenticated failed logins permanently lock tenants or accounts.
 
-### 24.5. Rate limit không thay mật khẩu an toàn
+### 24.5. Rate limits do not replace strong authentication
 
-Cần authentication controls đúng, credential hashing, MFA khi phù hợp, secure sessions, CSRF protections và authorization. Throttle chỉ giảm tốc độ dò; không khắc phục password leak hoặc bypass logic.
+Maintain proper credential hashing, MFA where appropriate, secure sessions, CSRF defenses, and authorization. Throttling slows guessing; it never fixes leaked passwords or auth bypasses.
 
-## 25. Webhooks: rate limit, authentication và idempotency
+## 25. Webhooks: rate limiting, authentication, and idempotency
 
-Webhook receiver có thể chịu traffic đột biến từ partner hoặc retries sau outage. Dữ liệu có thể chứa nội dung chưa tin cậy dẫn tới SQL/NoSQL/template/OS sinks ở worker.
+Webhook receivers face traffic bursts from partners and post-outage retry waves, carrying untrusted data toward SQL/NoSQL/template/OS sinks in workers.
 
-### 25.1. Trình tự xử lý khuyến nghị
+### 25.1. Recommended processing order
 
-1. Giới hạn body size/connection tại ingress.
-2. Xác thực sender/signature theo protocol, kiểm replay/timestamp khi áp dụng.
-3. Xác định trusted partner/tenant identity.
-4. Admission/rate quota theo partner/tenant/operation.
-5. Parse/validate typed event schema.
-6. Dedupe bằng event ID/idempotency key đã kiểm.
-7. Bounded queue, worker concurrency và downstream quota.
-8. Safe sink APIs + authorization/resource checks khi xử lý.
+1. Cap body sizes and connections at ingress.
+2. Verify sender signatures per protocol, checking replay/timestamps where applicable.
+3. Resolve trusted partner/tenant identity.
+4. Apply partner/tenant/operation admission quotas.
+5. Parse and validate typed event schemas.
+6. Deduplicate via verified event IDs / idempotency keys.
+7. Enqueue into bounded queues with worker concurrency and downstream quotas.
+8. Enforce safe sink APIs and authorization/resource checks during execution.
 
-Một số bước có thể đổi thứ tự hoặc pre-auth throttling bổ sung để tránh tốn CPU cho signature verification, nhưng **không dùng raw sender header làm trusted limiter identity**.
+Some deployments add lightweight pre-auth throttling to protect signature-verification CPU, while **never using unverified sender headers as trusted limiter identities**.
 
-### 25.2. Tính retry hợp lệ
+### 25.2. Handling legitimate retries
 
-Partner có thể retry một event khi mất response; nếu mỗi retry tạo job mới, rate limiter không sửa data integrity. Dùng idempotency và trạng thái xử lý atomically để tránh duplicated side effects.
+Partners retry when responses drop; if every retry creates a new job, rate limiters will not save data integrity. Use atomic idempotency tracking to prevent duplicate side effects.
 
-### 25.3. Tránh hồi đáp gây retry storm
+### 25.3. Avoid triggering partner retry storms
 
-Nếu provider retry nhanh khi nhận 429/500, response/status và `Retry-After` behavior phải theo **contract của provider**, không giả định mọi partner đều tôn trọng header. Có thể nhận và queue có giới hạn khi hợp lý, nhưng không chấp nhận vô hạn.
+If a partner retries aggressively on 429/500, align status codes and `Retry-After` with the **partner's webhook contract** rather than assuming every sender honors `Retry-After`. Bounded intake queues can smooth spikes safely without infinite acceptance.
 
-### 25.4. Khi bị quá tải
+### 25.4. Under overload
 
-Backpressure tới sender, bounded queue/dead-letter policy, per-tenant fairness, worker autoscaling trong giới hạn và overload protection. Worker phải xử lý cancellation/timeouts/poison messages một cách có kiểm soát.
+Apply sender backpressure, bounded queues/DLQs, per-tenant fairness, bounded worker autoscaling, and overload shedding. Workers must handle cancellations, timeouts, and poison messages safely.
 
-## 26. Background jobs và queue fairness
+## 26. Background jobs and queue fairness
 
-HTTP admission có thể trả 202 cho job export; nếu 100.000 jobs được queue trong 1 phút, hệ thống vẫn có thể bị DoS qua storage/worker backlog.
+Returning HTTP 202 for exports still allows 100,000 enqueued jobs/minute to overwhelm storage and workers.
 
-### 26.1. Bốn giới hạn riêng
+### 26.1. Four separate limits
 
-- Job submissions per tenant/time.
-- Number of queued jobs per tenant/global.
-- Active jobs per tenant/worker class.
-- Per-job CPU/memory/time/output size.
+- Job submissions per tenant/time window.
+- Queued jobs per tenant and globally.
+- Active running jobs per tenant and worker class.
+- Per-job CPU, memory, time, and output size.
 
-### 26.2. Dedupe và idempotency
+### 26.2. Deduplication and idempotency
 
-Không tạo job mới nếu request là retry cùng operation đã có kết quả/đang chạy, theo policy. Idempotency keys phải scoped theo actor/tenant/action và được xác minh, không cho client chọn arbitrary shared key để chiếm quyền các jobs khác.
+Avoid spawning new jobs when retries reference an identical in-flight or completed operation per policy. Scope idempotency keys by actor, tenant, and action so clients cannot guess keys to hijack another tenant's jobs.
 
 ### 26.3. Priority classes
 
-Sự kiện urgent/security không nên bị bulk export queue làm trì hoãn vô hạn. Dùng queue partitioning hoặc weighted fair scheduling, nhưng tránh một tenant tự đánh dấu tất cả jobs là “high priority”.
+Urgent/security workflows must not starve behind bulk exports. Partition queues or use weighted fair scheduling, never letting tenants tag all jobs as "high priority."
 
 ### 26.4. Poison messages
 
-Một message gây exception ở worker không nên bị retry vô hạn rồi chiếm slot. Có bounded attempts, backoff, dead-letter, alert và safe schema/version migration. **Không biến “thử lại với parser không an toàn” thành fallback**.
+Messages crashing workers must not retry forever and tie up slots. Enforce bounded attempts, backoff, DLQs, alerting, and safe schema/version migrations. **Never fall back to an unsafe permissive parser on retries.**
 
 ### 26.5. Worker-side enforcement
 
-Ngay cả khi HTTP limiter pass, worker phải giữ process/concurrency/time quotas. Các jobs có thể được tạo qua internal scheduler/admin tasks mà không qua public gateway.
+Even after passing HTTP limiters, workers must enforce process, concurrency, and time quotas, because internal schedulers and admin tasks enqueue jobs directly.
 
-## 27. Client retry, exponential backoff và jitter
+## 27. Client retries, exponential backoff, and jitter
 
-Một server trả 429 nhưng mọi clients retry cùng thời điểm có thể gây **thundering herd**. Client cần tôn trọng server guidance và dùng backoff có jitter.
+When a server returns 429 and all clients retry at the exact same instant, they cause a **thundering herd**. Clients must follow server hints with jittered backoff.
 
-### 27.1. Exponential backoff cơ bản
+### 27.1. Basic exponential backoff
 
 ~~~text
 attempt 0: backoff base
@@ -869,88 +867,88 @@ add randomized jitter
 stop after retry budget/deadline
 ~~~
 
-Đây là mô tả thuật toán, không phải quy tắc áp cho mọi status. Retry phải phù hợp idempotency của operation.
+This describes the algorithm, not a blanket rule for every status code. Only retry operations safe under idempotency.
 
-### 27.2. Retry-After và backoff
+### 27.2. `Retry-After` and backoff
 
-Nếu server trả `Retry-After` hợp lệ, client có thể chờ ít nhất thời điểm được gợi ý theo contract, kết hợp backoff/jitter khi cần. Không coi header là lệnh tuyệt đối phải gửi request mới nếu user đã hủy hoặc deadline qua.
+When a server returns a valid `Retry-After`, clients should wait at least that duration per contract, adding backoff/jitter as needed. Never treat the header as a mandate to retry if the user canceled or the overall deadline expired.
 
-### 27.3. Những requests không được retry mù
+### 27.3. Operations that must not retry blindly
 
-Non-idempotent mutations như tạo hợp đồng/thanh toán/email send có thể đã có side effect trước khi timeout. Dùng idempotency keys, operation status query và reconciliation; không tự phát lại liên tục chỉ vì thấy lỗi 429/503/timeout.
+Non-idempotent mutations (creating contracts, payments, sending emails) may already have committed before a timeout. Use idempotency keys, status lookups, and reconciliation instead of blindly replaying on 429/503/timeout.
 
-### 27.4. Deadline toàn workflow
+### 27.4. End-to-end client deadlines
 
-Nếu một client có deadline 30 giây, retry nhiều lần mỗi lần timeout 30 giây là sai. Dùng **overall deadline + per-attempt timeout + retry budget** để bảo toàn latency/cost.
+If a client's overall deadline is 30 seconds, retrying 3 times with 30-second timeouts each breaks the budget. Enforce **overall deadline + per-attempt timeout + retry budget**.
 
-## 28. Reverse proxy, Forwarded headers và IP spoofing
+## 28. Reverse proxies, Forwarded headers, and IP spoofing
 
-Một phổ biến bypass rate limiter là chọn limiter key từ `X-Forwarded-For` hoặc `Forwarded` mà không xác minh proxy chain.
+A classic rate-limiter bypass reads `X-Forwarded-For` or `Forwarded` without validating the proxy chain.
 
 ~~~javascript
-// ANTI-PATTERN: client có thể tự gắn header này.
+// ANTI-PATTERN: clients can forge this header directly.
 const ip = req.headers["x-forwarded-for"]?.split(",")[0];
 const key = "ip:" + ip;
 ~~~
 
-Nếu edge không strip/normalize, attacker có thể đổi header để tạo limiter key mới; ngược lại một backend chọn sai IP của CDN có thể gộp mọi người dùng vào một budget.
+If the edge fails to strip/normalize headers, attackers forge a fresh IP key on every call; conversely, picking the CDN's IP lumps all users into one shared bucket.
 
-### 28.1. Trusted proxy chain
+### 28.1. Trusted proxy chains
 
-- Ghi rõ đường client → CDN → load balancer → app.
-- Chỉ tin forwarded metadata từ proxy/cidr được kiểm.
-- Edge xử lý client-supplied forwarded fields theo policy.
-- Không cho direct-to-backend bypass trusted ingress.
-- Dùng framework/server trusted proxy configuration đúng hops.
-- Test IPv4/IPv6, ports, duplicate/malformed headers và CDN changes.
+- Map the exact path: client → CDN → load balancer → app.
+- Trust forwarded headers only from verified proxy CIDRs/identities.
+- Configure the edge to sanitize client-supplied forwarded headers.
+- Block direct-to-origin traffic bypassing trusted ingress.
+- Configure the server/framework's trusted proxy hop count accurately.
+- Test IPv4, IPv6, ports, duplicate/malformed headers, and CDN behavior.
 
-### 28.2. Đừng tự chọn “IP đầu tiên” cho mọi topology
+### 28.2. Never blindly pick the "first IP" across topologies
 
-Cách chọn client IP phụ thuộc trusted chain và cách proxy append/replace fields. Dùng parser/algorithm của stack hỗ trợ, không tự `split(",")[0]` như một công thức bảo mật chung.
+Extracting client IP depends on trusted hops and whether proxies append or replace headers. Use your stack's verified proxy-parsing algorithm rather than `split(",")[0]`.
 
-### 28.3. IPv6 và key normalization
+### 28.3. IPv6 and key normalization
 
-Client có thể có nhiều địa chỉ IPv6 hoặc thay đổi địa chỉ thường xuyên. Nếu dùng prefix grouping, phải cân nhắc fairness/privacy/collateral impact; không tùy tiện gom mọi IPv6 vào một key rất rộng.
+Clients rotate IPv6 addresses frequently within prefixes. If grouping by prefix (e.g., `/64`), weigh fairness, privacy, and collateral impact carefully rather than choosing overly broad masks.
 
-### 28.4. IP không thay identity
+### 28.4. IP is not identity
 
-Một IP đúng vẫn không chứng minh actor/admin/tenant. Post-auth limits nên theo trusted user/tenant/API key, với IP controls như lớp pre-auth/abuse bổ sung.
+Even a real IP does not verify user, admin, or tenant identity. Post-auth limits should key on verified user/tenant/API key identities, keeping IP controls as a pre-auth/anti-abuse layer.
 
-## 29. Distributed rate limiting: shared state và consistency
+## 29. Distributed rate limiting: shared state and consistency
 
-Khi API có nhiều replicas, **in-memory counter mỗi replica** không bảo đảm giới hạn toàn dịch vụ. Nếu 10 pods mỗi pod cho 100 req/phút, attacker có thể đạt tổng cao hơn policy nếu traffic phân tán đều.
+Across multiple API replicas, **per-pod in-memory counters** fail to enforce global limits. With 10 pods each allowing 100 req/min, evenly balanced traffic reaches 1,000 req/min.
 
-### 29.1. State store chung
+### 29.1. Shared state stores
 
-Redis hoặc một store hỗ trợ atomic transactions/scripts thường được dùng cho counters/buckets. Một số gateways cũng có native distributed rate limit services. Điều quan trọng không phải tên sản phẩm, mà là:
+Redis or datastores supporting atomic transactions/scripts commonly host shared counters and buckets, or gateways provide native distributed limiters. Regardless of vendor, verify:
 
-- Atomic check-and-update cho một key.
-- TTL và bounded memory.
-- Consistent time calculation.
+- Atomic check-and-update per key.
+- TTLs and bounded memory.
+- Consistent time calculations.
 - Cross-replica routing.
-- Behavior khi store lag/outage.
-- Per-region vs global policy.
-- Bảo vệ store khỏi hot keys/DoS.
+- Behavior during store lag or outages.
+- Per-region vs global scope policies.
+- Protection against hot keys and store DoS.
 
 ### 29.2. Strong vs eventual consistency
 
-Một counter được replicate eventually có thể tạm vượt limit khi các regions cùng chấp nhận requests. Nếu policy cần **hard upper bound** cho tài nguyên nguy hiểm, phải chọn coordination mạnh hơn hoặc local budgets đã phân vùng, chấp nhận tradeoff latency/availability.
+Eventually consistent cross-region counters allow temporary overshoots when regions admit concurrently. Where dangerous resources demand **hard upper bounds**, use stronger coordination or partitioned regional budgets, accepting the latency/availability tradeoffs.
 
 ### 29.3. Sharding
 
-Sharding state theo keys giúp scale nhưng một global limiter key có thể thành hotspot. Có thể tách global capacity theo region/service partitions và dùng concurrency/resource protection ở downstream; cần phân tích fairness và overshoot.
+Sharding by key scales well, yet a single global key becomes a hotspot. Partition global capacity across regions/shards and reinforce downstream with local concurrency/resource caps, explicitly documenting overshoot tolerances.
 
-### 29.4. Cross-region
+### 29.4. Cross-region traffic
 
-Một tenant dùng cùng API ở nhiều regions có thể tiêu global quota nhanh hơn dự kiến nếu mỗi region tự có bucket đầy. Chọn **quota allocation** per region hoặc coordinator phù hợp; ghi rõ consistency guarantee thay vì hứa limit toàn cầu mà không đạt.
+A tenant hitting multiple regions simultaneously can burn global quotas faster if each region holds a full bucket. Allocate **per-region sub-quotas** or use a central coordinator, documenting exact consistency guarantees instead of claiming strict global limits that do not hold.
 
-### 29.5. Các vấn đề của distributed clocks
+### 29.5. Distributed clock issues
 
-Nếu app nodes tính timestamps khác nhau, refill hoặc expiry có thể sai. Sử dụng server-side time từ shared store khi triển khai cần high consistency, xử lý backward clock jumps, monotonic time trong local process và deterministic tests.
+Skewed app node clocks distort refill and expiry calculations. Prefer shared-store server time for high-consistency limits, guard against backward clock jumps, use monotonic clocks locally, and verify with deterministic tests.
 
-## 30. Atomic Redis counter: tránh check-then-set race
+## 30. Atomic Redis counters: preventing check-then-set races
 
-Một anti-pattern:
+Anti-pattern:
 
 ~~~text
 GET counter
@@ -959,45 +957,44 @@ if counter < limit:
     allow
 ~~~
 
-Hai requests song song có thể cùng thấy counter còn slot. Cần **atomic check-and-increment** hoặc một primitive đã được kiểm.
+Two concurrent requests both read `counter < limit` and both proceed. Use **atomic check-and-increment** or equivalent primitives.
 
-### 30.1. Một thiết kế fixed window cơ bản
+### 30.1. Basic fixed-window design
 
-Chọn key theo `policy_id + trusted identity + window_id`. Trong atomic script:
+Construct keys from `policy_id + trusted_identity + window_id`. Inside an atomic script:
 
-1. Đọc counter.
-2. Nếu đã đạt limit, deny (không tăng nếu policy như vậy).
-3. Nếu còn slot, tăng counter.
-4. Đặt TTL khi key được tạo.
-5. Trả trạng thái allowed/remaining/reset theo contract.
+1. Read current counter.
+2. If already at/above limit, deny (without incrementing, per policy).
+3. If capacity remains, increment counter.
+4. Set TTL when creating the key.
+5. Return `{allowed, remaining, reset}` per contract.
 
-### 30.2. TTL không phải business authorization
+### 30.2. TTL is not business authorization
 
-TTL giúp dọn state; nó không xác định actor có quyền gọi operation. Auth, tenant ACL và schema checks cần riêng.
+TTLs expire state; they never authorize callers to run operations. Enforce auth, tenant ACLs, and schema checks separately.
 
-### 30.3. Hot key và collisions
+### 30.3. Hot keys and collisions
 
-Một key dùng chung cho mọi clients có thể gây contention, còn key do client tự chọn có thể gây memory blow-up. Dùng namespace có version, route template và identity IDs đáng tin.
+Global keys suffer lock/shard contention; client-chosen keys cause memory blow-ups. Use versioned namespaces, route templates, and trusted opaque IDs.
 
-### 30.4. Không reset toàn bộ counters chỉ vì deploy
+### 30.4. Do not wipe all counters on deployment
 
-Nếu rate state ở memory và bị reset mỗi lần rollout, traffic có thể được phép burst lại. Với distributed state, versioning/migration policy phải tránh vừa mất quota vừa gây khóa nhầm.
+If limiter state lives in pod memory and resets on every rollout, attackers regain fresh burst budgets during deployments. Distributed stores must preserve state across rollouts with safe version/key migrations.
 
-### 30.5. Tài khoản đã bị xóa hoặc rotate API key
+### 30.5. Deleted accounts and rotated API keys
 
-Giữ state TTL có giới hạn; policy xử lý reissued identities và key rotation để không vô tình bypass quota global. Một key ID mới có thể nên chia tenant/global budgets với key cũ.
+Keep bounded TTLs and design policies covering reissued identities and API key rotations so rotating keys cannot mint infinite fresh quotas—for example, sharing tenant/global budgets across keys.
 
+## 31. Redis Lua example: atomic check-and-increment
 
-## 31. Ví dụ Redis Lua: kiểm tra và tăng counter atomically
+A Redis script executes **check-and-increment atomically** on a Redis primary. This snippet illustrates a fixed window for **one key**, not a full production limiter.
 
-Một Redis script có thể thực hiện **check-and-increment trong một thao tác atomic** trên một Redis primary. Mẫu sau minh họa fixed window cho **một key**, không phải cấu hình production đầy đủ.
+### 31.1. Script contract
 
-### 31.1. Hợp đồng script
-
-- `KEYS[1]` là key do server tạo từ policy ID, trusted actor identity và window ID.
-- `ARGV[1]` là số nguyên limit dương.
-- `ARGV[2]` là TTL milliseconds tính đến sau window boundary.
-- Kết quả trả `{allowed, remaining, ttl_ms}`.
+- `KEYS[1]`: server-generated key combining policy ID, trusted actor identity, and window ID.
+- `ARGV[1]`: positive integer limit.
+- `ARGV[2]`: TTL in milliseconds extending slightly past the window boundary.
+- Returns `{allowed, remaining, ttl_ms}`.
 
 ~~~lua
 -- Atomic fixed-window admission, with trusted arguments.
@@ -1029,11 +1026,11 @@ return {
 }
 ~~~
 
-### 31.2. Vì sao không có check-then-set race?
+### 31.2. Why there is no check-then-set race
 
-Redis xử lý các commands trong một script như một thao tác atomic theo semantics script execution của nó. Hai requests đồng thời không cùng đọc `count=limit-1` rồi đều được phép khi dùng cùng key/primary. **Failover, replication consistency, timeouts và distributed regions** vẫn cần review riêng.
+Redis executes Lua scripts atomically under its script execution semantics. Two concurrent requests hitting the same key/primary cannot both observe `count = limit - 1` and both get admitted. **Failover, replication consistency, timeouts, and multi-region coordination** still need separate review.
 
-### 31.3. Tạo key theo fixed window
+### 31.3. Constructing fixed-window keys
 
 ~~~text
 window_id = floor(server_now_ms / window_ms)
@@ -1041,23 +1038,23 @@ key = "rl:v1:tenant:<opaque-trusted-id>:export:<window_id>"
 ttl_ms = remaining_window_ms + bounded_cleanup_grace_ms
 ~~~
 
-Đây là pseudocode; tránh đưa raw client user agent, query string hoặc email vào key. TTL phải đủ để giữ count đến hết window. Đồng hồ app nodes không đồng bộ có thể tạo khác window ID; với hard caps cân nhắc cùng time source và distributed design.
+Pseudocode; never embed raw user agents, query strings, or emails in keys. Ensure TTL outlives the window. Clock skew across app nodes can cause mismatched `window_id` values; for strict caps, share a time source or use Redis `TIME` carefully per cluster rules.
 
-### 31.4. Các giới hạn cần ghi trong production review
+### 31.4. Production review notes
 
-- Validation `limit`/`ttl_ms` cũng cần kiểm là integers hữu hạn và trong range được phép, không chỉ lớn hơn 0.
-- Namespace, key length, TTL và cardinality bounded.
-- Key không được bị app khác ghi sai kiểu; Redis errors fail theo policy.
-- `PTTL=-1` (không expire) cần xử lý, `PTTL=-2` (key missing) cho thấy trạng thái khác.
-- Redis Cluster multi-key scripts phải xét hash slots.
-- Failover có thể mất recent writes tùy replication/durability.
-- Counter này đếm **requests**, chưa có weighted cost, quota settlement hay concurrency.
-- Denied events không tăng counter; ghi audit/metrics riêng nếu cần.
-- Phải test overload và store outage, không coi Lua script là full resilience design.
+- Validate `limit` and `ttl_ms` are finite integers within allowed ranges, not merely `> 0`.
+- Bound namespaces, key lengths, TTLs, and total key cardinality.
+- Prevent other apps from overwriting keys with incompatible types; handle Redis errors per fail-policy.
+- Handle `PTTL=-1` (missing expiry) and `PTTL=-2` (missing key) accurately.
+- Multi-key scripts on Redis Cluster must respect hash slots.
+- Failover can lose recent writes depending on replication/durability settings.
+- This script counts **requests**, lacking weighted cost, quota settlement, or concurrency leases.
+- Denied events must not increment the counter; log audits/metrics separately.
+- Test overload and store outages rather than assuming a Lua script solves all resilience.
 
-## 32. Token bucket JavaScript: lớp tính toán thử nghiệm
+## 32. JavaScript Token Bucket: testable core logic
 
-Một token bucket in-memory hữu ích cho unit tests hoặc một process đơn. Nó **không tạo giới hạn toàn hệ thống khi scale replicas**.
+An in-memory token bucket is useful for unit tests or single-process limits, **not cluster-wide enforcement across replicas**.
 
 ~~~javascript
 export class TokenBucket {
@@ -1119,24 +1116,24 @@ export class TokenBucket {
 }
 ~~~
 
-### 32.1. Vì sao inject `clockMs`?
+### 32.1. Why inject `clockMs`?
 
-Test không phụ thuộc wall-clock/timers. Trong runtime thật, nên dùng monotonic time source thích hợp cho process. Với distributed limiter cần time/atomic state ở shared store hoặc một policy có overshoot được ghi rõ.
+Tests avoid depending on wall-clock timers or sleeps. In production runtimes, pass a process monotonic time source. Distributed limiters need shared-store time and atomic updates or explicitly documented overshoot tolerances.
 
-### 32.2. Cost lớn hơn capacity
+### 32.2. Cost exceeding capacity
 
-Mẫu này reject cost vượt capacity thay vì trả retry không bao giờ kết thúc. Production có thể dùng riêng queue/quota cho công việc rất đắt; không để client cung cấp `cost` tùy ý.
+This sample rejects `cost > capacity` instead of returning an impossible wait time. Production may route exceptionally costly tasks to dedicated queues/quotas; never let clients supply arbitrary `cost`.
 
-### 32.3. Hạn chế của ví dụ
+### 32.3. Example limitations
 
-- Không có key registry, TTL hoặc cleanup.
-- Không có cross-thread/process synchronization.
-- Float precision có thể cần handling ở boundary.
-- Không có quota refund/settlement, metrics hoặc store failover.
-- Không thay concurrency/semaphore limit.
-- Capacity/refill phải do server policy sở hữu.
+- No key registry, TTLs, or eviction cleanup.
+- No cross-thread/cross-process synchronization.
+- Floating-point precision may need care near exact boundaries.
+- No quota settlement/refunds, metrics, or store failover.
+- Does not replace concurrency/semaphore caps.
+- Capacity and refill rates must remain server-owned.
 
-## 33. Unit tests cho token bucket với fake clock
+## 33. Token bucket unit tests with fake clocks
 
 ~~~javascript
 import assert from "node:assert/strict";
@@ -1205,17 +1202,17 @@ test("clock moving backwards grants no refill", () => {
 });
 ~~~
 
-### 33.1. Những tests khác cần có
+### 33.1. Additional tests needed
 
-Cost nhiều units, token cap sau idle lâu, boundary chính xác, invalid clock, key TTL và saturation. Với distributed store, test concurrent calls qua nhiều instances, restart/failover và clock variation; unit math chưa đủ.
+Multi-unit costs, token cap after long idle periods, exact boundaries, invalid clocks, key TTLs, and saturation. For distributed stores, test concurrent calls across multiple instances, restarts/failovers, and clock skew; unit math alone is insufficient.
 
-### 33.2. Không tự cho benchmark bằng chứng an toàn
+### 33.2. Never treat microbenchmarks as safety proof
 
-Một microbenchmark của class này không chứng minh app thật chịu được load của SQL/GraphQL/LLM. Cần integration/load tests quan sát downstream resource consumption.
+A fast microbenchmark of this class does not prove the real app survives SQL, GraphQL, or LLM load. Run integration/load tests monitoring downstream resources.
 
-## 34. Express middleware: actor key và reject trước handler
+## 34. Express middleware: actor keys and pre-handler rejection
 
-Giả sử service có `getActor(req)` từ trusted auth middleware và `limiter.take` là một **atomic/shared limiter**:
+Assume `getActor(req)` comes from verified auth middleware and `limiter.take` is an **atomic/shared limiter**:
 
 ~~~javascript
 function limitExports({ getActor, limiter }) {
@@ -1249,7 +1246,7 @@ function limitExports({ getActor, limiter }) {
         return res.status(429).json({
           error: {
             code: "RATE_LIMITED",
-            message: "Yêu cầu quá thường xuyên.",
+            message: "Too many requests.",
           },
         });
       }
@@ -1262,28 +1259,28 @@ function limitExports({ getActor, limiter }) {
 }
 ~~~
 
-### 34.1. Nêu rõ những gì code chưa xử lý
+### 34.1. Note what this code does not yet handle
 
-- Auth context và trusted actor ID phải do server xác minh, không từ client header.
-- `cost=1` chỉ hợp khi policy đã xem request tương đối đồng đều.
-- Missing limiter/store response được chuyển đến error handler, không âm thầm allow.
-- Per-tenant/global budgets và concurrency chưa có trong snippet.
-- Strict schema, resource authorization, idempotency, safe query/process API phải ở downstream.
-- Identity key cần bounded length/namespace; key ở ví dụ chỉ minh họa.
-- Body-size limit tại ingress phải chạy trước expensive body parsing.
-- Nếu nhiều replicas, per-process object limiter không đảm bảo global limit.
+- Auth context and trusted actor IDs must be server-verified, never from client headers.
+- `cost=1` fits only when policy considers requests roughly uniform.
+- Missing limiter/store errors pass to the error handler rather than silently allowing.
+- Per-tenant/global budgets and concurrency are omitted from this snippet.
+- Strict schemas, resource authz, idempotency, and safe query/process APIs belong downstream.
+- Identity keys need bounded length/namespaces; this key format is illustrative.
+- Edge/ingress body-size limits must run before expensive body parsing.
+- Across multiple replicas, an in-process limiter object will not enforce global limits.
 
-### 34.2. Giữ middleware ordering
+### 34.2. Preserve middleware ordering
 
-Pre-auth coarse limiting/size protection ở edge; auth rồi per-actor/per-tenant limiting; cost validation trước khi vào expensive sink. Từng tầng có thể có goals riêng và 429 có thể được tạo bởi gateway.
+Coarse pre-auth limiting and size caps at the edge → authentication → per-actor/per-tenant limiting → cost validation before expensive sinks. Each layer has distinct goals, and gateways may generate 429s earlier.
 
-### 34.3. Không trả 429 thay cho authorization deny
+### 34.3. Never treat 429 checks as resource authorization
 
-Limiter cho phép không cấp quyền resource; quyền user/tenant vẫn phải được kiểm tại repository/service. Một user hết quota không nên được hệ thống cấp quyền tăng sau khi retry.
+Passing the limiter does not authorize access to any resource; repositories and services must still enforce user/tenant permissions. Exhausting quota and retrying later must never elevate privileges.
 
-## 35. HTTP 429 và `Retry-After`
+## 35. HTTP 429 and `Retry-After`
 
-HTTP `429 Too Many Requests` là lựa chọn phổ biến khi request vượt budget theo client/actor/policy. Có thể thêm `Retry-After` biểu diễn **delta-seconds** hoặc một HTTP-date.
+HTTP `429 Too Many Requests` is standard when callers exceed rate policy. Include `Retry-After` as **delta-seconds** or an HTTP-date.
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -1291,85 +1288,84 @@ Content-Type: application/json
 Cache-Control: no-store
 Retry-After: 5
 
-{"error":{"code":"RATE_LIMITED","message":"Yêu cầu quá thường xuyên."}}
+{"error":{"code":"RATE_LIMITED","message":"Too many requests."}}
 ~~~
 
-### 35.1. Phân biệt các status
+### 35.1. Distinguish status codes
 
-| Status | Ý nghĩa thường gặp |
+| Status | Typical meaning |
 | --- | --- |
-| `429` | Một client/actor vượt rate policy |
-| `503` | Service tạm không thể đáp ứng/overload |
-| `413` | Request content vượt size được hỗ trợ |
-| `401/403` | Chưa xác thực/không được phép |
-| `400/422` | Input không hợp contract |
+| `429` | Client/actor exceeded rate policy |
+| `503` | Service temporarily unavailable / overloaded |
+| `413` | Request content exceeds supported size |
+| `401/403` | Unauthenticated / unauthorized |
+| `400/422` | Input violates contract |
 
-Không gộp mọi lỗi thành 429. HTTP parser/proxy có thể tạo errors trước app, cần public error contract cho từng layer.
+Never collapse every failure into 429. HTTP parsers and proxies can emit errors before the app runs; align error contracts across layers.
 
-### 35.2. `Retry-After` không phải reservation
+### 35.2. `Retry-After` is not a reservation
 
-Dù server gợi ý 5 giây, requests khác có thể tiêu quota trước client quay lại. Đây là **hint theo state hiện tại**, không bảo đảm request tiếp theo được chấp nhận.
+Even if the server suggests 5 seconds, other clients may consume capacity before the caller returns. It is a **current-state hint**, not a guarantee the next call succeeds.
 
-### 35.3. Client backoff và jitter
+### 35.3. Client backoff and jitter
 
-Clients nên phối hợp `Retry-After` với bounded retry budget, exponential backoff/jitter và overall deadline. Không retry non-idempotent mutations vô hạn, đặc biệt khi một timeout xảy ra sau commit.
+Clients should combine `Retry-After` with bounded retry budgets, exponential backoff/jitter, and overall deadlines. Never retry non-idempotent mutations blindly, especially on post-commit timeouts.
 
-### 35.4. Cache và privacy
+### 35.4. Caching and privacy
 
-Rate-limit response theo actor có thể cần `Cache-Control: no-store` để tránh shared cache phục vụ 429 của user này cho người khác. Không leak internal limiter key, email/tenant identity, raw counters hoặc account-existence signals ngoài cần thiết.
+Actor-scoped 429 responses may need `Cache-Control: no-store` so shared caches never serve one user's 429 to another. Never leak internal limiter keys, emails/tenants, raw counters, or account-existence signals unnecessarily.
 
-### 35.5. Đồng hồ
+### 35.5. Clocks
 
-`Retry-After` dưới dạng HTTP-date có thể bị ảnh hưởng bởi clock skew; `delta-seconds` thường đơn giản cho short delays. Giá trị phải dựa theo thuật toán/server policy, không tùy tiện lấy từ client input.
+HTTP-date `Retry-After` headers suffer from clock skew; `delta-seconds` is simpler for short delays. Derive values strictly from algorithm/server policy, never client inputs.
 
-## 36. Metadata rate limit cho client
+## 36. Rate-limit metadata for clients
 
-Một số hệ thống công bố thông tin limit/remaining/reset qua response fields hoặc SDK metadata. Cú pháp các fields có thể phụ thuộc standard/provider/version; khi dùng một chuẩn HTTP hiện hành, cần xác minh contract với client stack.
+Some APIs expose limit, remaining, and reset metadata via response headers or SDK payloads. Exact field names vary by standard, provider, and version; align contracts with your client stack when adopting a standard.
 
-### 36.1. Tối thiểu cần rõ
+### 36.1. Minimum clarity needed
 
-- Budget nào áp dụng (per-user, tenant, operation, global).
-- Đơn vị cost (request, job, tokens, complexity units).
-- Window/refill/burst semantics.
-- Retry/reset hint có ý nghĩa gì.
-- Client có được batch hay queue không.
-- Phản hồi khi nhiều policies cùng từ chối.
+- Which budget applies (user, tenant, operation, global).
+- Cost unit (requests, jobs, tokens, complexity units).
+- Window, refill, and burst semantics.
+- Exact meaning of retry/reset hints.
+- Whether clients may batch or queue.
+- Behavior when multiple policies deny simultaneously.
 
-### 36.2. Tránh hiển thị sai khi nhiều limits
+### 36.2. Avoid misleading displays across multiple limits
 
-Nếu actor còn 20 tokens nhưng tenant hết quota, một field “remaining 20” có thể làm client hiểu sai. Nếu công bố, chọn governing budget hoặc ghi metadata đúng semantics mà không lộ nội bộ quá mức.
+If the actor has 20 tokens left while the tenant quota is exhausted, reporting `"remaining: 20"` confuses callers. Surface the governing bottleneck without leaking excessive internal topology.
 
-### 36.3. Không làm lộ chiến lược chống abuse
+### 36.3. Avoid exposing anti-abuse internals
 
-Không cần công bố toàn bộ anti-fraud heuristics, tenant quota allocation, IP reputation hoặc service capacity. Public contract đủ để client hành xử đúng; internal analytics/tracing có thể chi tiết hơn với access controls.
+Do not publish full fraud heuristics, tenant quota allocations, IP reputation scores, or raw cluster capacity. Public contracts give clients enough to behave properly; detailed internals belong in access-controlled telemetry.
 
-### 36.4. SDK parser phải chịu thiếu fields
+### 36.4. SDK parsers must tolerate missing headers
 
-Một response từ gateway có thể không có cùng headers như application. SDK không nên giả định mọi 429 đều chứa một số giây hợp lệ; fallback bounded exponential backoff theo contract.
+Gateway-generated 429s may omit application headers. SDKs must never crash assuming every 429 includes a valid integer delay; fall back to bounded exponential backoff per contract.
 
+## 37. When the limiter store fails: fail-open, fail-closed, and degraded modes
 
-## 37. Khi limiter store lỗi: fail-open, fail-closed và degraded mode
+If Redis or the rate-limit service times out, apps need a **pre-decided failure policy**, never an ad-hoc `catch` waving all traffic through.
 
-Nếu limiter Redis hoặc gateway rate-limit service timeout, ứng dụng cần có **failure policy được quyết định trước**, không để một `catch` tùy tiện mở toàn bộ traffic.
+### 37.1. Policy options
 
-### 37.1. Các lựa chọn
-
-| Chính sách | Hành vi | Lợi ích | Rủi ro |
+| Policy | Behavior | Benefit | Risk |
 | --- | --- | --- | --- |
-| Fail closed | Từ chối khi không kiểm được budget | Ngăn uncontrolled expensive work | Availability giảm |
-| Fail open | Cho tiếp tục | Giữ availability | Dễ bypass protection khi store lỗi |
-| Bounded degraded mode | Dùng emergency local budgets/capacity | Cân bằng availability/risk | Global overshoot, phải định nghĩa mức |
-| Queue pause | Tạm ngừng công việc đắt | Giữ backend ổn định | Backlog/user delay |
-| Disable route | Tạm dừng feature rủi ro | Dễ containment | Gián đoạn nghiệp vụ |
+| Fail closed | Reject when budget cannot be checked | Prevents uncontrolled costly work | Lower availability |
+| Fail open | Allow traffic through | Preserves availability | Easy bypass if attackers overload store |
+| Bounded degraded mode | Apply emergency local caps/capacity | Balances availability and risk | Global overshoot; bounds must be explicit |
+| Queue pause | Pause expensive jobs | Keeps backend stable | Backlog / user delay |
+| Disable route | Shut off risky feature | Simple containment | Feature disruption |
 
-### 37.2. Chọn theo operation, không theo cảm tính
+### 37.2. Decide per operation, not by gut feeling
 
-Login/OTP send, PDF export, expensive LLM tools và payment-like mutations có rủi ro lớn khi bỏ qua limits. Một health endpoint rẻ có thể cần tiếp tục để monitoring. Định nghĩa theo **rủi ro, năng lực downstream và SLA**, không áp một lựa chọn cho toàn bộ hệ thống.
+Login/OTP sending, PDF exports, costly LLM tools, and payment-like mutations carry high risk when limits drop. Cheap health endpoints may stay open for monitoring. Choose by **risk, downstream capacity, and SLA** rather than one blanket rule.
 
 ### 37.3. Anti-pattern
 
 ~~~javascript
-// Nguy hiểm: khi Redis lỗi, mọi request đều được nhận.
+// Dangerous: whenever Redis errors, every request is admitted.
 try {
   return await limiter.take(request);
 } catch (error) {
@@ -1377,33 +1373,33 @@ try {
 }
 ~~~
 
-Nếu attacker có thể góp phần gây quá tải shared limiter store, kiểu fallback này vô hiệu hóa protection đúng lúc traffic nguy hiểm.
+If attackers can help overload the shared limiter store, this fallback disables protection right when traffic is most dangerous.
 
-### 37.4. Degraded policy cần giới hạn riêng
+### 37.4. Degraded policies need explicit bounds
 
-Một local token bucket có thể dùng khi shared store down nhưng mỗi replica sẽ có budget riêng. Nếu có 20 pods, tổng được phép có thể vượt limit toàn cụm; cần tính **upper bound của degraded capacity** và ưu tiên hard concurrency controls ở downstream.
+An in-memory local token bucket works while a shared store is down, yet each replica tracks its own budget. Across 20 pods, total admitted load multiplies; compute the **upper bound of degraded capacity** and keep hard downstream concurrency caps active.
 
-### 37.5. Không cho timeout làm giữ resources mãi
+### 37.5. Never let timeouts hang resources indefinitely
 
-Mọi call tới limiter service cần timeout/connection limits. Circuit breaker có thể giảm cascading failure, nhưng khi mở breaker phải thực thi **operation-specific fallback policy**. Ghi alert, metrics và incident owner để không vô tình hoạt động fail-open nhiều ngày.
+Every call to a limiter store needs timeouts and connection limits. Circuit breakers curb cascading failures, yet when tripped must run an **operation-specific fallback policy** with alerts, metrics, and incident owners so the app never silently runs fail-open for days.
 
-## 38. Distributed fairness: atomicity, reservations và leases
+## 38. Distributed fairness: atomicity, reservations, and leases
 
-Một bộ limiter phân tán phải xử lý nhiều vấn đề ngoài increment:
+Distributed limiters must handle far more than incrementing a number:
 
-- Requests cùng lúc tới nhiều pods/regions.
-- Clock skew và consistent window calculation.
-- Redis failover/replication lag.
-- Counter eviction hoặc key expiration giữa operations.
-- Actor/API key rotation hoặc tenant plan change.
-- Charge nhiều budgets theo actor + tenant + global.
-- Retry/timeout sau khi tokens đã bị trừ.
-- Worker chết sau khi chiếm concurrency slot.
-- Lease hết hạn trong khi worker vẫn chạy.
+- Concurrent arrivals across pods and regions.
+- Clock skew and consistent window math.
+- Redis failovers and replication lag.
+- Counter eviction or premature key expiration.
+- Actor/API key rotations and tenant plan changes.
+- Charging actor + tenant + global budgets atomically.
+- Retries/timeouts after tokens were already deducted.
+- Worker crashes leaving concurrency slots occupied.
+- Leases expiring while slow workers keep running.
 
-### 38.1. Reserve trước, settle sau
+### 38.1. Reserve upfront, settle afterward
 
-Với công việc có chi phí thật không biết chính xác trước khi chạy, có thể:
+For operations whose exact cost is unknown beforehand:
 
 ~~~text
 1. AuthN + validate typed request
@@ -1415,186 +1411,186 @@ Với công việc có chi phí thật không biết chính xác trước khi ch
 7. Audit outcome by idempotency key
 ~~~
 
-Trong flow thật, authorization nên được thực hiện đủ sớm **trước bất kỳ side effect**; nếu resource status có thể thay đổi, kiểm lại at time-of-use. Reservation không tự cấp quyền.
+In real flows, run authorization early **before any side effect**, and re-verify at time-of-use if resource state can change. Reservation never grants authorization.
 
-### 38.2. Refund phải hạn chế abuse
+### 38.2. Restrict refunds to prevent abuse
 
-Nếu mọi request timeout đều được hoàn trả tokens, attacker có thể liên tục khởi động công việc nặng rồi hủy kết nối để tiêu CPU mà không bị tính quota. Định nghĩa rõ when-to-charge/cancel/settle; dùng backend evidence thay client claims.
+If every timed-out request received full token refunds, attackers could repeatedly launch heavy jobs and disconnect to burn free CPU. Define exact charge/cancel/settle rules backed by backend telemetry rather than client claims.
 
-### 38.3. Leases và fencing
+### 38.3. Leases and fencing
 
-Nếu worker A giữ lease, lease hết hạn nhưng A chưa dừng, worker B có thể được cho phép cùng chạy. Với stateful writes, có thể cần **fencing token hoặc version checks ở downstream**. Distributed semaphore không tự bảo đảm “chỉ một worker thực thi”.
+If Worker A's lease expires while A keeps running, Worker B may acquire a concurrent slot. For stateful writes, enforce **fencing tokens or version checks downstream**. Distributed semaphores alone never guarantee "at most one active writer."
 
-### 38.4. Overshoot budget
+### 38.4. Overshoot budgets
 
-Một kiến trúc eventual-consistent regional counters có thể tạm cho nhiều hơn global limit. Hãy công bố tolerance và giữ safety ở DB/worker pools. Nếu cần hard cap, thiết kế coordinator/partitions có consistency phù hợp và chấp nhận latency/availability tradeoffs.
+Eventually consistent regional counters can briefly exceed global limits. Document acceptable overshoot tolerances and backstop with DB/worker pool caps. Where strict caps are mandatory, use tighter coordination or partitioned regional allocations, accepting latency/availability tradeoffs.
 
-### 38.5. Hot keys và cardinality
+### 38.5. Hot keys and cardinality
 
-Một key global bị gọi ở mỗi request có thể thành hotspot. Ngược lại key quá chi tiết tạo bộ nhớ khổng lồ. Dùng early coarse throttling, route normalization, bounded key TTL, sharding/partitioning hợp lý và monitoring limiter store.
+Global keys hit every request become hotspots; overly granular keys blow memory. Combine coarse early throttling, route normalization, bounded key TTLs, sharding/partitioning, and limiter store monitoring.
 
-## 39. Observability: phải đo cả denied và downstream cost
+## 39. Observability: measure both denials and downstream cost
 
-Mục tiêu không phải đơn giản làm số 429 tăng. Một limiter tốt **bảo vệ tài nguyên và fairness** trong khi giảm false positives.
+The goal is not merely driving 429 counts up. Good limiters **protect resources and fairness** while minimizing false positives.
 
-| Metric | Câu hỏi được trả lời | Lưu ý |
+| Metric | Question answered | Notes |
 | --- | --- | --- |
-| Allowed/denied decisions | Bao nhiêu requests được admit? | Phân theo policy/operation, không raw user |
-| Denial reason | Do tenant, actor, global hay cost budget? | Không lộ anti-abuse internals cho client |
-| Retry-After distribution | Clients nhận thông tin chờ thế nào? | Là hint, không guarantee |
-| Limiter store error/latency | Control có đang hoạt động? | Alert fail-mode |
-| Active workers/processes | Concurrency cap có hiệu quả? | Kiểm leaked leases |
-| Queue depth/oldest age | Có backlog starvation? | Đo theo class/tenant tier |
-| DB QPS/latency/timeouts | Heavy queries có bị giảm? | Có query shape/class |
-| GraphQL complexity | Cost estimator có hợp lý? | Version policy |
-| LLM token/tool spend | Chi phí và runaway agents? | Privacy tối thiểu |
-| HTTP 4xx/5xx | UX regression hay overload? | Tách 429 với auth errors |
-| Rate-limit key count | State cardinality có bùng nổ? | TTL/eviction |
-| Idempotency retries | Duplicate attempts/side effects? | Theo trusted event |
-| Per-tenant fairness | Tenant A có ảnh hưởng tenant B? | Avoid high-cardinality public metrics |
+| Allowed/denied decisions | How many requests are admitted? | Slice by policy/operation, not raw users |
+| Denial reason | Tenant, actor, global, or cost budget? | Never expose anti-abuse internals to clients |
+| `Retry-After` distribution | What delays are clients receiving? | Hint only, not a reservation |
+| Limiter store errors/latency | Is the limiter healthy? | Alert on fail-mode triggers |
+| Active workers/processes | Are concurrency caps holding? | Watch for leaked leases |
+| Queue depth / oldest age | Is backlog causing starvation? | Measure by class and tenant tier |
+| DB QPS/latency/timeouts | Did heavy queries drop? | Track by query shape/class |
+| GraphQL complexity | Are cost weights accurate? | Include policy version |
+| LLM token/tool spend | Spend and runaway agents? | Minimal privacy-safe fields |
+| HTTP 4xx/5xx | UX regression vs overload? | Separate 429 from auth errors |
+| Rate-limit key count | Is state cardinality exploding? | Monitor TTLs/evictions |
+| Idempotency retries | Duplicate attempts/side effects? | Track via trusted events |
+| Per-tenant fairness | Is Tenant A degrading Tenant B? | Avoid high-cardinality public labels |
 
-### 39.1. Bảo vệ logs/metrics khỏi DoS
+### 39.1. Protect logs and metrics from DoS
 
-Nếu dùng raw URL path, email, API key hoặc `User-Agent` làm metric label, attacker có thể tạo vô hạn giá trị. Dùng **route template**, policy ID, response class, bounded tenant tier; lưu per-actor details trong audit store có access controls khi cần.
+Using raw URL paths, emails, API keys, or `User-Agent` strings as metric labels lets attackers create infinite time series. Use **route templates**, policy IDs, response classes, and bounded tenant tiers; store per-actor forensics in access-controlled audit logs where needed.
 
-### 39.2. Structured logs và privacy
+### 39.2. Structured logs and privacy
 
-Ghi trusted request ID, operation, policy version, normalized decision, estimated/actual cost và latency. Không lưu raw secrets, Cookies, Authorization, chat prompts hoặc full file content chỉ để xem rate-limit metrics.
+Log trusted request IDs, operations, policy versions, normalized decisions, estimated/actual costs, and latencies. Never dump raw secrets, cookies, `Authorization` headers, chat prompts, or full files into logs just to debug rate limits.
 
-### 39.3. Không có 429 không chứng minh không bị tấn công
+### 39.3. Zero 429s does not prove zero attacks
 
-Một injection có thể hoàn thành trong một request duy nhất. Linter/SAST, authorization tests, DB/OS audit, input validation và injection-safe APIs vẫn cần thiết ngay cả khi limiter không phát hiện traffic bất thường.
+Injection can succeed in a single request. Linters/SAST, authz tests, DB/OS audits, input validation, and injection-safe APIs remain necessary even when rate limiters see normal traffic.
 
-### 39.4. SLO và error budgets
+### 39.4. SLOs and error budgets
 
-Nếu chính sách giới hạn quá thấp khiến legitimate traffic thường xuyên nhận 429, đó là UX/availability vấn đề. Theo dõi denied rate và tail latency ở các service tiers, so với mục tiêu SLO và capacity, không chỉ tổng throughput.
+If tight limits trigger frequent 429s for legitimate traffic, availability and UX suffer. Track denial rates and tail latencies across service tiers against SLOs and capacity rather than total throughput alone.
 
-## 40. Adaptive rate limiting và policy tuning
+## 40. Adaptive rate limiting and policy tuning
 
-Có thể thay threshold theo observed load, risk signals hoặc subscription plan, nhưng policy phải có **bounds và governance**.
+Thresholds can adjust based on observed load, risk signals, or subscription plans, subject to **hard bounds and governance**.
 
-### 40.1. Tín hiệu phù hợp
+### 40.1. Appropriate signals
 
-- Trusted plan/role/tenant classification từ backend.
-- Downstream saturation, CPU, queue depth và latency.
+- Trusted plan/role/tenant tiers from backend state.
+- Downstream saturation, CPU, queue depth, and latency.
 - Measured query/job/token costs.
 - Known scheduled batch windows.
-- Incident state/operator override có audit.
-- Traffic patterns đã kiểm để giảm false positive.
+- Audited incident states and operator overrides.
+- Verified traffic baselines reducing false positives.
 
-Không tin header `X-Priority: high` hoặc `X-Plan: enterprise` do client tự gửi như quyền tăng quota.
+Never trust client-sent `X-Priority: high` or `X-Plan: enterprise` headers to raise quotas.
 
-### 40.2. Adaptive threshold không được bỏ bảo vệ cứng
+### 40.2. Adaptive thresholds must never remove hard caps
 
-Nếu load thấp, một policy có thể cho burst cao hơn nhưng vẫn phải giữ hard max input size, query complexity, active job limit và sink-safe API. Không để adaptive controller nâng budget vô hạn vì một spike metrics ngắn.
+Under low load, policies may permit larger bursts while retaining hard caps on input size, query complexity, active jobs, and sink safety. Never let an adaptive controller inflate budgets unboundedly from short metric dips.
 
-### 40.3. Feedback loop với clients
+### 40.3. Client feedback loops
 
-Nếu 429 làm clients retry ngay, traffic tăng và limiter siết hơn, hình thành retry storm. Cần Retry-After/backoff/jitter guidance, SDK budgets và test cùng traffic generator mô phỏng hành vi thật.
+If 429s cause immediate retries, traffic climbs and adaptive limiters tighten further, creating retry storms. Pair `Retry-After`/backoff/jitter guidance with SDK retry budgets and test against realistic traffic-generating simulators.
 
-### 40.4. Shadow mode trước enforcement
+### 40.4. Shadow mode before enforcement
 
-Chạy policy mới ở **observe-only mode** có thể giúp ước lượng sẽ chặn bao nhiêu legitimate traffic. Nhưng shadow mode không giảm workload thật; không xem nó là containment cho incident đang diễn ra.
+Running a new policy in **observe-only mode** estimates how much legitimate traffic would be denied. Shadow mode does not shed real load—never rely on it as containment during an active outage.
 
-### 40.5. Version/rollback policy
+### 40.5. Policy versioning and rollback
 
-Thay đổi threshold/identity key/algorithm cần versioning, rollout quan sát và safe rollback. Nếu policy cũ có bypass, rollback phải tránh tái mở vấn đề; có thể giữ emergency cap thay vì trở về config không an toàn.
+Changes to thresholds, identity keys, or algorithms need versioning, monitored rollouts, and safe rollbacks. When rolling back, avoid re-opening known bypasses—keep emergency caps active instead of reverting to an unsafe config.
 
-## 41. Test matrix cho rate limiting
+## 41. Rate-limiting test matrix
 
-Một bộ test phải bao phủ math, identity, concurrency, distributed behavior, resource effects và trải nghiệm client.
+Suites must verify math, identity resolution, concurrency, distributed behavior, downstream resource effects, and client behavior.
 
 | Scenario | Expected |
 | --- | --- |
-| Requests dưới budget | Accepted, đúng count |
-| Request đúng limit | Theo rule boundary đã định nghĩa |
-| Request vượt budget | Denied trước expensive sink |
-| Burst trong token bucket | Tối đa capacity ban đầu |
-| Refill sau thời gian | Không vượt capacity |
-| Fixed-window boundary | Có/không boundary burst theo documented semantics |
-| Sliding-window cutoff | Event hết hạn được prune đúng |
-| Weighted cost lớn | Trừ đúng weight |
-| Cost vượt capacity | Reject/route theo policy, không retry vô hạn |
-| Invalid cost/NaN/negative | Policy validation fail |
-| Nhiều requests đồng thời cùng key | Không vượt atomic limit ngoài tolerance |
-| Nhiều replicas | Shared policy được áp tổng |
-| API key/user/tenant key switching | Global/tenant budget vẫn có hiệu lực |
-| Spoof X-Forwarded-For | Không tạo trusted limiter identity mới |
-| Anonymous NAT | Collateral rejection trong ngưỡng chấp nhận |
-| Large body trước limiter | Edge size limit bảo vệ memory |
-| GraphQL aliases/batching | Charge theo total complexity |
+| Requests under budget | Admitted with accurate counts |
+| Request at exact limit | Follows documented boundary rule |
+| Request over budget | Denied before reaching expensive sinks |
+| Token bucket burst | Capped at initial capacity |
+| Refill after elapsed time | Never exceeds capacity |
+| Fixed-window boundary | Matches documented boundary-burst semantics |
+| Sliding-window cutoff | Expired events pruned accurately |
+| Heavy weighted cost | Deducts exact weight |
+| Cost exceeding capacity | Rejected/routed per policy, no infinite retry |
+| Invalid cost / NaN / negative | Policy validation fails |
+| Concurrent requests on same key | Atomic limit respected within tolerance |
+| Multiple replicas | Shared aggregate policy enforced |
+| API key/user/tenant key switching | Tenant/global budgets still hold |
+| Spoofed `X-Forwarded-For` | Fails to mint fresh trusted identity |
+| Anonymous NAT users | Collateral denials stay within tolerance |
+| Oversized body before limiter | Edge size cap protects memory |
+| GraphQL aliases/batching | Charged by total complexity |
 | LLM agent tool loop | Max tool calls/steps enforced |
-| Expensive regex | Timeout/concurrency bound |
-| Export jobs | Bounded queue/active jobs |
-| DB slow query | Statement timeout, no pool starvation |
-| Actor không có quyền | AuthZ deny, no operation |
-| Limiter datastore timeout | Defined fail-policy |
-| Redis failover/restart | Recovery/overshoot policy observed |
-| Clock backward/forward | Không refill sai ngoài policy |
+| Expensive regex | Timeout/concurrency bounds hold |
+| Export jobs | Bounded queue and active jobs |
+| Slow DB query | Statement timeout prevents pool starvation |
+| Unauthorized actor | AuthZ denies with zero operation |
+| Limiter datastore timeout | Configured fail-policy runs |
+| Redis failover/restart | Recovery/overshoot matches policy |
+| Clock moving backward/forward | No invalid token refills |
 | Invalid queue message | No unbounded retry storm |
-| Client retries 429 | Bounded backoff and jitter |
-| Concurrent idempotent mutation | One intended effect |
-| No-side-effect on deny | Zero DB jobs/files/emails |
+| Client retrying 429 | Bounded backoff and jitter |
+| Concurrent idempotent mutation | Single intended side effect |
+| Zero side effects on deny | Zero DB jobs, files, or emails |
 | Metrics cardinality | Bounded labels and keys |
-| Tenant A heavy load | Tenant B protected within objective |
+| Tenant A heavy load | Tenant B protected within SLO |
 
-### 41.1. Dùng fake time cho deterministic algorithm tests
+### 41.1. Use fake clocks for deterministic algorithm tests
 
-Không nên dùng `sleep(1000)` trong từng unit test. Inject clock, chọn time values chính xác và kiểm boundary. Với distributed tests, fake time cần phù hợp shared store/server clock; nếu script dùng Redis `TIME` thì test qua store thật hoặc test-specific time abstraction.
+Never put `sleep(1000)` inside unit tests. Inject clocks, test exact timestamps, and assert boundary behavior. For distributed tests using Redis `TIME`, run against a real test store or test-scoped time abstraction.
 
-### 41.2. Không chỉ assert HTTP 429
+### 41.2. Do not assert only HTTP 429
 
-Nếu rate middleware đã chạy **sau** việc tạo report job, HTTP status 429 không chứng minh no-side-effects. Spy DB, queue, process runner, file storage và outbound HTTP calls ở layer phù hợp.
+If middleware ran **after** enqueueing a report job, HTTP 429 proves nothing about side effects. Spy on DBs, queues, process runners, storage, and outbound HTTP clients at the appropriate boundaries.
 
-### 41.3. Positive test ngăn policy quá chặt
+### 41.3. Positive tests prevent overly aggressive policies
 
-Test legitimate traffic burst, mobile reconnect, batch partner và tenant quotas theo sản phẩm. Một implementation trả 429 cho mọi request technically chặn DoS nhưng không hoàn thành feature.
+Test legitimate bursts, mobile reconnects, partner batches, and tenant quotas. Returning 429 to every request stops DoS technically while breaking the product.
 
-### 41.4. Đừng dùng malicious load ở production
+### 41.4. Never run malicious load against production
 
-Load/concurrency/fuzz tests trên isolated staging hoặc hệ thống do mình quản trị có quota traffic, fake tenants và observers. Đừng gửi pathological regex, massive uploads hoặc requests làm sập dịch vụ thật.
+Run load, concurrency, and fuzz tests in isolated staging or controlled environments with synthetic tenants and observers. Never fire pathological regexes, massive uploads, or floods at live services.
 
-## 42. Integration tests và chaos scenarios
+## 42. Integration tests and chaos scenarios
 
-### 42.1. Nhiều clients một key
+### 42.1. Multiple clients sharing one key
 
-Chạy N concurrent synthetic requests cùng actor/tenant qua nhiều replicas; kiểm actual admitted count không vượt hard policy ngoài tolerance, và **số jobs/processes tạo ra** tương ứng.
+Run N concurrent synthetic requests for one actor/tenant across multiple replicas; verify admitted requests stay within policy tolerance and **created jobs/processes match**.
 
-### 42.2. Nhiều keys cùng tenant
+### 42.2. Multiple keys inside one tenant
 
-Tạo nhiều user/API key hợp lệ cùng tenant và bảo đảm per-tenant cap vẫn hoạt động. Nếu key rotation làm mỗi key có burst riêng, global tenant budget phải giữ.
+Create multiple valid users/API keys under one tenant and verify per-tenant caps hold. Even if key rotation grants per-key bursts, the tenant budget must cap aggregate volume.
 
-### 42.3. Proxy bypass
+### 42.3. Proxy bypass tests
 
-Gửi `X-Forwarded-For` giả và request trực tiếp tới backend trong lab; kiểm app chỉ tin ingress có xác thực, proxy strip/rewrite header và direct origin được chặn theo policy.
+Send spoofed `X-Forwarded-For` headers and direct-to-backend requests in a lab; confirm the app trusts only authenticated ingress, proxies strip/normalize headers, and direct origin traffic is blocked per policy.
 
-### 42.4. Store outage
+### 42.4. Datastore outages
 
-Mô phỏng shared Redis timeout/partition hoặc failover trong staging; đo latency, error response, emergency budget, denied/allowed decisions và downstream overload. Đừng chỉ test code `catch`, cần thử behavior dưới requests đồng thời.
+Simulate Redis timeouts, network partitions, or failovers in staging; observe latency, error responses, emergency budgets, allow/deny ratios, and downstream load under concurrent requests—do not test only a unit `catch` block.
 
-### 42.5. Restart, autoscale và blue/green
+### 42.5. Restarts, autoscaling, and blue/green deployments
 
-Đưa thêm replicas vào khi traffic cao; kiểm in-memory state reset không tạo budget mới ngoài documented policy. Với blue/green, version cũ/mới phải dùng thống nhất namespace/algorithm hoặc có migration an toàn.
+Scale replicas mid-load; verify in-memory resets do not hand out fresh global quotas outside documented policy. During blue/green rollouts, align namespaces/algorithms or migrate state safely.
 
 ### 42.6. Clock skew
 
-Kiểm requests tại ranh giới fixed windows, server clock lệch và time source thay đổi. Nếu dùng distributed Redis `TIME`, tests cần xác minh time handling trong backend scripts, không chỉ local fake clock.
+Test arrivals right on fixed-window boundaries, skewed node clocks, and time-source shifts. If scripts use Redis `TIME`, verify time behavior inside the actual backend scripts rather than local fake clocks alone.
 
-### 42.7. Queue crash/retry
+### 42.7. Queue crashes and retries
 
-Worker chết sau khi job bắt đầu: concurrency slot/lease sẽ được cleanup như thế nào? Retry có duplicate artifact hoặc double-charge không? Test idempotency và orphaned job recovery.
+Kill a worker mid-job: verify concurrency slots/leases clean up, and retries neither duplicate artifacts nor double-charge quotas. Test idempotency and orphaned job recovery.
 
-### 42.8. Client retry storm
+### 42.8. Client retry storms
 
-Một nhóm SDKs nhận 429 và cùng retry. So sánh traffic có/không jitter, nhưng dùng bounded synthetic load. Acceptance criterion nên bao gồm peak load, latency và eventual success theo deadline.
+Simulate SDKs receiving 429s and retrying together, comparing jitter vs no-jitter under bounded synthetic load. Check peak load, latency, and eventual completion before deadlines.
 
-### 42.9. Authorization bất biến
+### 42.9. Authorization invariance
 
-Không hạ authN/authZ khi limiter lỗi; limit bypass không được cấp quyền. Từng request admitted vẫn đi qua resource policy và query-safe API.
+Never weaken authN/authZ when the limiter fails; bypassing limits must never grant permissions. Every admitted request still passes resource policies and safe query APIs.
 
-## 43. Case study: bảo vệ hệ thống xuất báo cáo SaaS nhiều tenant
+## 43. Case study: protecting a multi-tenant SaaS reporting system
 
-Một nền tảng quản lý cho thuê có ba nhóm người dùng: khách hàng gọi API, nhân viên quản lý báo cáo và hệ thống đối tác gửi webhooks. Dịch vụ có:
+A rental-management platform serves three caller groups: API customers, internal report staff, and partner webhooks. Architecture:
 
 ~~~text
 Client/API key
@@ -1607,41 +1603,41 @@ Client/API key
    -> Object storage / download link
 ~~~
 
-Các thao tác gồm danh sách hóa đơn, lọc báo cáo, xuất PDF và tra cứu tình trạng job.
+Operations include invoice listing, report filtering, PDF exports, and job status polling.
 
-### 43.1. Hai vấn đề riêng biệt
+### 43.1. Two separate issues
 
-**Injection risk:** endpoint cho user chọn raw `sort` rồi nối SQL `ORDER BY`. Cần đổi sang **enum-to-identifier mapping** và bound scalar values.
+**Injection risk:** the endpoint lets users choose a raw `sort` field concatenated into SQL `ORDER BY`. Fix by switching to an **enum-to-identifier map** and bound scalar values.
 
-**DoS risk:** nhiều users thuộc cùng tenant có thể gửi hàng nghìn export jobs, chiếm worker pool; mỗi user đều chỉ gửi vài requests/giây nên một per-user limiter không đủ.
+**DoS risk:** multiple users within one tenant submit thousands of export jobs, saturating workers; each user stays under a few requests/second, defeating a per-user limiter.
 
 ### 43.2. Threat model
 
-Attacker control: request body/query, nhiều session/API keys trong một tenant, khả năng gửi song song, retry khi thấy 429. Attacker **không được tự chọn** trusted actor ID/tenant ID hoặc backend worker priority.
+Attacker controls: request bodies/queries, multiple sessions/API keys within a tenant, concurrency, and retry timing on 429. Attacker **cannot choose** trusted actor/tenant IDs or backend worker priorities.
 
-Tài nguyên cần bảo vệ: SQL connection pool, report renderer CPU/memory, queue depth, temporary storage, notification quota và trải nghiệm tenants khác.
+Protected resources: SQL connection pools, renderer CPU/memory, queue depth, temporary storage, notification quotas, and sibling tenants' SLOs.
 
-### 43.3. Policy minh họa
+### 43.3. Illustrative policy
 
-| Tầng | Key/operation | Limit ví dụ | Mục đích |
+| Layer | Key / operation | Example limit | Purpose |
 | --- | --- | --- | --- |
-| Edge | Trusted client IP, public requests | Coarse burst budget | Cắt flood trước auth |
-| API | Actor + `list_reports` | Token bucket | Fairness interactive |
-| API | Tenant + `export_report` | Weighted rate budget | Nhiều users vẫn cùng quota |
-| Service | Global active export admissions | Concurrency cap | Chống worker overload |
-| Queue | Pending jobs per tenant | Finite capacity | Không backlog vô hạn |
-| Worker | Active jobs per tenant | Semaphore/lease | Fairness |
-| SQL | Query timeout/row limit | Hard execution bound | Bảo vệ DB |
-| Storage | Artifact bytes per tenant | Quota | Tránh disk exhaustion |
-| Client | Retry/backoff/deadline | SDK policy | Tránh retry storm |
+| Edge | Trusted client IP, public routes | Coarse burst budget | Shed floods pre-auth |
+| API | Actor + `list_reports` | Token bucket | Interactive fairness |
+| API | Tenant + `export_report` | Weighted rate budget | Shared quota across tenant users |
+| Service | Global active export admissions | Concurrency cap | Prevent worker overload |
+| Queue | Pending jobs per tenant | Finite capacity | Prevent unbounded backlogs |
+| Worker | Active jobs per tenant | Semaphore/lease | Cross-tenant fairness |
+| SQL | Query timeout/row limit | Hard execution bound | Protect database |
+| Storage | Artifact bytes per tenant | Quota | Prevent disk exhaustion |
+| Client | Retry/backoff/deadline | SDK policy | Prevent retry storms |
 
-Các con số cụ thể phải rút ra từ **đo tải của sản phẩm**. Bảng này cố ý không đưa ra con số “chuẩn” áp cho mọi ứng dụng.
+Exact numbers must come from **load testing the real product**. This table intentionally omits universal "magic numbers."
 
-### 43.4. Luồng request xuất PDF
+### 43.4. PDF export request flow
 
 ~~~mermaid
 flowchart TD
-    A["Actor đã xác thực"] --> B["Strict DTO: report ID/format"]
+    A["Authenticated actor"] --> B["Strict DTO: report ID/format"]
     B --> C["Authorize actor + tenant + report"]
     C --> D["Server computes job cost"]
     D --> E["Atomic actor/tenant admission"]
@@ -1654,72 +1650,71 @@ flowchart TD
     J --> K["Job completion + usage settlement"]
 ~~~
 
-Order của idempotency/admission có thể khác theo product semantics: một retry cho **cùng job đã nhận** có thể trả trạng thái cũ mà không tiêu thêm toàn bộ budget, nhưng phải kiểm idempotency key, actor, operation và resource trước khi trả. Đừng cho duplicate key từ tenant khác truy cập job.
+Idempotency vs admission order can vary by product semantics: retrying an **already-accepted job** may return existing status without re-charging full budget, provided idempotency key, actor, operation, and resource match—never let another tenant probe duplicate keys to read foreign jobs.
 
-### 43.5. Anti-pattern thường gặp
+### 43.5. Common anti-pattern
 
 ~~~javascript
-// ANTI-PATTERN: per-user limiter không đủ cho tenant overload.
+// ANTI-PATTERN: per-user limiter fails against tenant-wide overload.
 const key = req.user.id;
 await userLimiter.take(key);
 
-// Tạo job ngay, không global queue/concurrency bound.
+// Enqueues immediately without global queue/concurrency caps.
 await exportQueue.add({
   reportId: req.body.reportId,
-  tenantId: req.body.tenantId, // Dữ liệu client tự khai!
+  tenantId: req.body.tenantId, // Client-supplied!
 });
 ~~~
 
-Ở đây ngoài thiếu tenant admission còn có **lỗi identity trust**: worker không được tin `tenantId` raw.
+Beyond missing tenant admission, this has an **identity trust bug**: workers must never trust a raw client `tenantId`.
 
-### 43.6. Hướng cải thiện
+### 43.6. Remediation steps
 
-1. Authenticated actor xác định trusted tenant.
-2. Schema chỉ nhận `report_id`, `format`, `sort` thuộc enum.
-3. Resource authorization trước tạo job.
-4. Per-actor + per-tenant + global admission phù hợp.
-5. Queue bounded, workers giới hạn active jobs, deadlines.
-6. Worker xác minh tenant/resource tại time-of-use.
-7. Query parameter binding, trusted SQL sort map, fixed executable/argv.
-8. Storage artifact gắn owner, expiry, max bytes và safe download.
-9. Retries có idempotency, cancellation/refund policy.
-10. Metrics latency/error/429/job duration/cross-tenant fairness.
+1. Derive trusted tenant from the authenticated actor.
+2. Restrict schemas to enum `report_id`, `format`, and `sort`.
+3. Enforce resource authorization before enqueueing jobs.
+4. Enforce combined per-actor, per-tenant, and global admission.
+5. Bound queues, active worker jobs, and deadlines.
+6. Re-verify tenant/resource access at worker time-of-use.
+7. Use parameterized queries, trusted SQL sort maps, and fixed executables/argv.
+8. Bind storage artifacts to owners, expiries, byte caps, and authorized downloads.
+9. Enforce idempotency on retries plus cancellation/refund rules.
+10. Track latency, error rates, 429s, job durations, and cross-tenant fairness.
 
 ### 43.7. Acceptance criteria
 
-- Tenant A gửi nhiều users nhưng không vượt per-tenant budget ngoài documented tolerance.
-- Tenant B tiếp tục sử dụng chức năng interactive trong SLO.
-- Unknown sort không tới SQL sink.
-- Invalid format không tạo process/job.
-- Report tenant B không thể xuất bởi actor tenant A.
-- Requests bị 429 không tạo artifacts/emails/DB writes trái phép.
-- Queue/worker count giữ trong bounded capacity.
-- Redis outage theo fail-policy, không unchecked flood.
-- Retry không tạo duplicate job ngoài idempotency semantics.
-- Không log secrets/PII vào limiter keys/metrics.
-- Rollout/rollback không reset quotas ngoài documented policy.
+- Multiple users in Tenant A cannot exceed the per-tenant budget beyond documented tolerance.
+- Tenant B continues running interactive queries within SLO.
+- Unknown `sort` values never reach the SQL sink.
+- Invalid formats never spawn processes or jobs.
+- Tenant A actors cannot export Tenant B reports.
+- 429-rejected requests create zero unauthorized artifacts, emails, or DB writes.
+- Queues and active workers stay within bounded capacity.
+- Redis outages follow the defined fail-policy without unchecked floods.
+- Retries never create duplicate jobs outside idempotency rules.
+- Limiter keys and metrics contain zero secrets or PII.
+- Rollouts and rollbacks never reset quotas outside documented policy.
 
+## 44. Designing and rolling out production policies
 
-## 44. Thiết kế và rollout policy trong production
+A limiter can run the right algorithm yet fail operationally if thresholds are miscalibrated, placed at the wrong layer, or hard to maintain. Rollouts must measure **both resource protection and legitimate-user impact**.
 
-Một limiter có thể đúng thuật toán nhưng cấu hình quá chặt, đặt sai lớp hoặc khó vận hành. Quá trình rollout cần kiểm **tác động đến cả tài nguyên và người dùng hợp lệ**.
+### 44.1. Phase 1 — Inventory and load profiling
 
-### 44.1. Giai đoạn 1 — Inventory và đo tải
+1. Catalog routes, operations, background jobs, and shared resources.
+2. Identify keyable identities: anonymous IP, trusted user, tenant, API key, operation.
+3. Measure QPS, burst distributions, concurrency, tail latency, query costs, and queue depth.
+4. Document hard downstream limits and tenant fairness goals.
+5. Rank operations by abuse impact.
+6. Assign policy owners and runbooks for false positives and denials.
+7. Map bypass paths: internal workers, GraphQL batches, alternate endpoints, long polling.
 
-1. Liệt kê routes, operations, background tasks và shared resources.
-2. Xác định identities: anonymous IP, trusted user, tenant, API key, operation.
-3. Đo QPS, burst distributions, concurrency, tail latency, query cost và queue depth.
-4. Ghi nhận downstream hard limits và tenant fairness requirements.
-5. Phân loại operations theo impact khi bị abuse.
-6. Chọn policy owner, runbook cho false positives và denial handling.
-7. Tìm bypass paths: internal workers, GraphQL batches, alternate endpoints, long polling.
+### 44.2. Phase 2 — Policy design
 
-### 44.2. Giai đoạn 2 — Policy design
-
-Một policy mô tả nội bộ có thể trông như sau:
+An internal declarative policy might look like:
 
 ~~~yaml
-# Ví dụ minh họa, KHÔNG phải config mà mọi gateway đều hiểu.
+# Illustrative example, NOT a config understood by every gateway.
 rate_limit_policies:
   - id: export-per-tenant-v1
     identity: authenticated_tenant_id
@@ -1752,424 +1747,424 @@ rate_limit_policies:
     owner: infrastructure
 ~~~
 
-Các giá trị là **minh họa, không phải khuyến nghị dùng ngay**. Capacity/refill phải dựa trên capacity/SLO/traffic của ứng dụng. Một policy mô tả như trên cần code adapter/compiler, validation, versioning và tests để thực sự có hiệu lực.
+Values are **illustrative, not immediate production defaults**. Derive capacities and refills from measured capacity, SLOs, and traffic, backed by compilers/adapters, validation, versioning, and tests.
 
-### 44.3. Giai đoạn 3 — Shadow mode
+### 44.3. Phase 3 — Shadow mode
 
-Một policy mới có thể **tính quyết định nhưng chưa chặn traffic** để đánh giá:
+Run new policies **deciding without blocking** to evaluate:
 
-- Bao nhiêu legitimate requests sẽ bị deny?
-- Mobile reconnect/batch partner có burst đặc biệt nào?
-- Shared-IP NAT có collateral effects?
-- Cost estimate có tương quan downstream CPU/latency không?
-- Limiter store có chịu key cardinality/hot keys không?
-- Có đường bypass từ queue/GraphQL/internal API không?
+- How many legitimate requests would be denied?
+- Do mobile reconnects or partner batches exhibit special bursts?
+- Does shared-IP NAT suffer collateral rejections?
+- Do cost estimates correlate with downstream CPU and latency?
+- Can the limiter store handle key cardinality and hot keys?
+- Are any queues, GraphQL batches, or internal APIs bypassing?
 
-Shadow mode **không phải containment** khi có overload đang xảy ra; nó không bảo vệ tài nguyên thật.
+Shadow mode **is not containment** during an active overload; it protects zero real resources.
 
-### 44.4. Giai đoạn 4 — Canary enforcement
+### 44.4. Phase 4 — Canary enforcement
 
-Bật policy cho nhóm tenant/regions hợp lệ với metrics có version. Theo dõi 429, 5xx, fairness, retry storm, DB/worker saturation, queue age và limiter-store errors. Khi cần rollback threshold, giữ hard safety caps cho operations đã xác định nguy hiểm.
+Enable enforcement for selected tenant cohorts or regions with versioned metrics. Watch 429s, 5xxs, fairness, retry storms, DB/worker saturation, queue ages, and store errors. On rollback, retain hard safety caps for high-risk operations.
 
-### 44.5. Giai đoạn 5 — Full rollout và hướng dẫn client
+### 44.5. Phase 5 — Full rollout and client guidance
 
-Xác minh mọi replicas/ingress paths/worker routes áp policy tương ứng. Tài liệu hóa HTTP errors, Retry-After, SDK backoff, quotas và cách xem trạng thái operations. Thiết lập monitoring cho key cardinality, denied rate, active jobs và datastore failure policy.
+Verify all replicas, ingress paths, and worker routes enforce matching policies. Document HTTP errors, `Retry-After`, SDK backoff, quotas, and status checking. Monitor key cardinality, denial rates, active jobs, and datastore failure behaviors.
 
-### 44.6. Giai đoạn 6 — Bảo trì định kỳ
+### 44.6. Phase 6 — Periodic maintenance
 
-Review khi thêm routes, đổi model LLM, thay DB/cloud instance, mở plan tiers, thay CDN/proxy hoặc thêm workers. Những thay đổi về topology hoặc cost có thể làm thresholds lỗi thời dù code limiter không đổi.
+Re-review whenever adding routes, switching LLM models, resizing DBs/instances, changing pricing plans, swapping CDNs/proxies, or scaling workers. Topology or cost shifts obsolete thresholds even when limiter code stays untouched.
 
-## 45. Những ngộ nhận thường gặp
+## 45. Common misconceptions
 
-**“Đã có limiter nên injection được sửa.”** Sai. Một request SQL/shell/template injection có thể đủ gây sự cố; safe API mới sửa root cause.
+**"We added a rate limiter, so injection is fixed."** False. One SQL/shell/template injection request can cause a breach; safe sink APIs fix root causes.
 
-**“Cứ giới hạn 100 requests/phút là đủ.”** Không. Cost/concurrency của operations rất khác nhau.
+**"Capping at 100 requests/minute is enough."** No. Request costs and concurrency vary dramatically by operation.
 
-**“Quota và rate limiting là một.”** Không. Quota theo kỳ dài và rate/burst kiểm những dimensions khác.
+**"Quotas and rate limiting are identical."** No. Long-window quotas and short-window rate/burst controls address different dimensions.
 
-**“Giới hạn requests cũng giới hạn active jobs.”** Không. Requests dài có thể tích lũy concurrency.
+**"Limiting request rate also limits active jobs."** No. Slow jobs accumulate concurrency under steady arrivals.
 
-**“Token bucket không cho phép burst.”** Sai. Burst capacity là một tính chất của token bucket.
+**"Token buckets do not allow bursts."** False. Configurable burst capacity is a core property of token buckets.
 
-**“Token bucket luôn tốt hơn fixed window/GCRA.”** Không. Mỗi thuật toán có tradeoffs.
+**"Token bucket is always better than fixed window or GCRA."** No. Each algorithm has memory, accuracy, and operational tradeoffs.
 
-**“Fixed window cho tối đa L requests trong mọi khoảng W giây.”** Không. Boundary bursts có thể làm vượt sliding-window count.
+**"Fixed windows allow at most L requests in any W-second interval."** No. Boundary bursts can nearly double L across consecutive windows.
 
-**“Sliding-window counter weighted chính xác tuyệt đối.”** Không. Đây thường là ước lượng; sliding log lưu events chi tiết hơn.
+**"Weighted sliding-window counters are exact."** No. They approximate counts; sliding logs track exact timestamps.
 
-**“Một GraphQL HTTP request luôn rẻ.”** Không. Nested resolvers, aliases và batching có thể tăng cost.
+**"One GraphQL HTTP request is always cheap."** No. Nested resolvers, aliases, and batching multiply backend work.
 
-**“Một input regex tốn CPU sẽ bị rate limit ngăn tuyệt đối.”** Không. Một request có thể block worker/event loop; cần execution bounds.
+**"Rate limiting stops CPU-heavy regex inputs."** No. One request can stall an event loop or worker; enforce execution bounds.
 
-**“Upload nhỏ trên wire chắc chắn nhẹ.”** Không. Decompression/OCR/parsing có thể khuếch đại công việc.
+**"Small wire uploads are always lightweight."** No. Decompression, OCR, and parsing amplify resource consumption.
 
-**“LLM max tokens cũng tự giới hạn tool loops.”** Không. Cần budgets cho steps, tool calls, cost và deadlines.
+**"LLM max tokens automatically limits tool loops."** No. Enforce dedicated budgets for steps, tool calls, monetary spend, and deadlines.
 
-**“Per-IP limiter xác định được user.”** Không. NAT/VPN/proxy và dynamic IPv6 addresses làm IP không tương đương user identity.
+**"Per-IP limiters identify individual users."** No. NAT, VPNs, proxies, and rotating IPv6 addresses break 1:1 user mapping.
 
-**“X-Forwarded-For luôn đáng tin.”** Không. Chỉ dùng với trusted proxy chain.
+**"`X-Forwarded-For` is always trustworthy."** No. Only trust it across a verified proxy chain that sanitizes client headers.
 
-**“IP đầu tiên trong X-Forwarded-For luôn là client.”** Không. Phụ thuộc topology và cách gateway normalize.
+**"The first IP in `X-Forwarded-For` is always the real client."** No. Depends on proxy topology and append/overwrite behavior.
 
-**“Đổi API key sẽ luôn có quota mới.”** Không nếu policy có tenant/global budget để chống key rotation bypass.
+**"Rotating an API key always grants a fresh quota."** Not if tenant/global budgets prevent key-rotation bypasses.
 
-**“Client được phép gửi X-Tenant-ID để tự chọn quota.”** Không. Key phải dựa vào authenticated claims.
+**"Clients may send `X-Tenant-ID` to select their quota."** No. Keys must derive from verified authentication claims.
 
-**“Lưu limiter keys theo raw URL sẽ chính xác hơn.”** Có thể gây unbounded key cardinality/memory DoS.
+**"Keying limiters by raw URL is more accurate."** It enables unbounded key cardinality and memory DoS.
 
-**“Một Redis INCR đủ bảo vệ read-then-write admission.”** Không nếu logic GET/conditional increment tách commands; cần atomic check-and-update.
+**"One Redis `INCR` protects read-then-write admission."** Not if `GET` and conditional increment are separate commands; use atomic check-and-update.
 
-**“Script Lua bảo đảm global limit xuyên mọi regions.”** Không. Replication, failover và region coordination còn lại.
+**"A Lua script guarantees strict global limits across all regions."** No. Replication lag, failover, and cross-region coordination remain factors.
 
-**“TTL của limiter key thay authorization.”** Không. TTL chỉ quản lý state lifetime.
+**"Limiter key TTLs replace authorization."** No. TTLs only manage state lifetimes.
 
-**“Per-user bucket bảo vệ fairness mọi tenants.”** Không. Một tenant có nhiều user vẫn có thể chiếm shared pool.
+**"Per-user buckets ensure multi-tenant fairness."** No. One tenant with many users can still monopolize shared pools.
 
-**“Limiter in memory trên mỗi pod là giới hạn toàn cụm.”** Không. Replicas có state riêng.
+**"Per-pod in-memory limiters enforce cluster-wide caps."** No. Each replica holds isolated state.
 
-**“Queue nhận vô hạn jobs là cách giải quyết overload.”** Không. Queue sẽ đầy memory/storage hoặc kéo dài latency.
+**"Infinite queues solve overload."** No. Unbounded queues exhaust memory/storage or push latency sky-high.
 
-**“Concurrency semaphore một process áp toàn cluster.”** Không, trừ khi distributed coordination hoặc partitioned budget đã được thiết kế.
+**"An in-process concurrency semaphore limits the entire cluster."** No, unless paired with distributed coordination or partitioned cluster budgets.
 
-**“Lease hết hạn nghĩa worker cũ đã dừng.”** Không. Có thể cần fencing/cancellation.
+**"Lease expiration means the old worker stopped."** No. You may still need fencing and cancellation.
 
-**“HTTP timeout tự kết thúc công việc backend.”** Không. Work có thể tiếp tục nếu chưa cancel downstream.
+**"HTTP timeouts automatically stop backend work."** No. Downstream tasks continue unless explicitly canceled or bounded.
 
-**“Deny bằng 429 bảo đảm không có side effects.”** Không nếu jobs/DB calls diễn ra trước admission.
+**"Returning 429 guarantees zero side effects."** Not if jobs or DB writes ran before admission checks.
 
-**“Retry-After là slot được giữ cho client.”** Không. Đây chỉ là timing hint.
+**"`Retry-After` reserves a slot for the client."** No. It is only a timing hint.
 
-**“SDK sẽ tự retry hợp lý.”** Không. Retry storm và non-idempotent duplicates cần policy.
+**"SDKs will retry sensibly on their own."** No. Retry storms and duplicate non-idempotent writes need explicit contracts.
 
-**“Account lockout cứng luôn ngăn brute force tốt nhất.”** Có thể bị dùng để khóa tài khoản nạn nhân.
+**"Hard account lockouts are always best against brute force."** Attackers can abuse them to lock out legitimate victims.
 
-**“Rate limit email đích có thể lộ thông tin account tồn tại.”** Có. Cần anti-enumeration response policy.
+**"Limiting by target email never leaks account existence."** It can if error codes or timings diverge; design anti-enumeration policies.
 
-**“Một tenant có thể tự chọn high priority flag.”** Không. Priority/plan phải đến từ server state đáng tin.
+**"Tenants can pass a high-priority flag in requests."** No. Priority and plan tiers must come from trusted server state.
 
-**“Redis lỗi thì luôn cho qua để đảm bảo availability.”** Có thể tạo bypass ở thời điểm bị abuse.
+**"Always fail open on Redis errors to preserve availability."** That creates an easy bypass during targeted attacks.
 
-**“Fail closed tất cả routes luôn tốt nhất.”** Không. Nó có thể biến limiter outage thành outage toàn dịch vụ.
+**"Fail closed on every route is always best."** It can turn a limiter outage into a total service outage.
 
-**“Một limiter pass có nghĩa user được phép truy cập report.”** Không. AuthZ/resource checks vẫn cần.
+**"Passing the rate limiter means the user can access the report."** No. AuthZ and object ACLs remain mandatory.
 
-**“Không có 429 thì không thể có DoS.”** Không. Một request nặng có thể gây quá tải.
+**"Zero 429s means no DoS is possible."** No. A single expensive query can saturate resources below rate thresholds.
 
-**“Metrics gắn raw email/API key sẽ không sao.”** Có privacy/cardinality risk.
+**"Putting raw emails or API keys in metric labels is harmless."** It leaks sensitive data and explodes cardinality.
 
-**“Adaptive budget tăng khi latency tăng sẽ luôn giúp.”** Có thể làm quá tải nặng hơn nếu không có guards.
+**"Adaptive budgets raising limits when latency rises always help."** Without guards, that pours load onto a struggling system.
 
-**“Unit tests fake clock chứng minh distributed limiter đúng.”** Không. Cần multi-node/store failure/load tests.
+**"Fake-clock unit tests prove the distributed limiter works."** No. Run multi-replica, store-outage, and bounded load tests.
 
-**“Deploy reset counters là chuyện nhỏ.”** Có thể tạo burst hoặc bypass quota trái ý định.
+**"Resetting counters on deploy is harmless."** It lets attackers bypass quotas or burst repeatedly during rollouts.
 
-**“Rate limiting chỉ thuộc về SRE/network.”** Không. Application nắm actor, tenant, operation cost và business side effects.
+**"Rate limiting belongs only to SRE/networking."** Application teams own actor identities, tenant scopes, operation costs, and business side effects.
 
-## 46. Checklist thiết kế và review rate limiting
+## 46. Rate-limiting design and review checklist
 
-### 46.1. Threat model và placement
+### 46.1. Threat model and placement
 
-1. Có định nghĩa operation và tài nguyên cần bảo vệ?
-2. Có tách DoS mitigation khỏi injection root-cause fix?
-3. Có inventory anonymous/authenticated/webhook/worker sources?
-4. Có biết legitimate burst distribution và SLA?
-5. Có đo DB/CPU/memory/storage/network/LLM cost?
-6. Có nhận diện expensive single-request workloads?
-7. Có max input size, complexity và execution time riêng?
-8. Có admission trước expensive body parsing/process/DB?
-9. Có phân vai edge/gateway/app/worker policy?
-10. Có bảo vệ critical paths khỏi bulk-job starvation?
-11. Có xét alternative routes, batching, queue bypass?
-12. Có per-actor, per-tenant và global capacity budgets?
-13. Có phân biệt per-region và global limits?
-14. Có policy ID/version/owner?
-15. Có incident runbook cho quá tải?
+1. Are target operations and protected resources explicitly defined?
+2. Is DoS mitigation clearly separated from root-cause injection fixes?
+3. Are anonymous, authenticated, webhook, and worker sources inventoried?
+4. Are legitimate burst profiles and SLAs known?
+5. Are DB, CPU, memory, storage, network, and LLM costs measured?
+6. Are costly single-request workloads identified?
+7. Are max input sizes, complexity, and execution times enforced independently?
+8. Does admission run before costly body parsing, spawning, or DB work?
+9. Are responsibilities clearly divided across edge, gateway, app, and worker?
+10. Are critical paths isolated from bulk-job starvation?
+11. Are alternate routes, batching, and queue bypasses audited?
+12. Are per-actor, per-tenant, and global capacity budgets enforced?
+13. Are per-region vs global limits clearly distinguished?
+14. Does every policy have an ID, version, and owner?
+15. Is there an overload incident runbook?
 
-### 46.2. Identity và fairness
+### 46.2. Identity and fairness
 
-16. Actor key lấy từ trusted authentication?
-17. Tenant/API key ID đã được xác minh?
-18. Anonymous requests có pre-auth protection?
-19. Có trusted proxy chain và header normalization?
-20. Có chống direct backend bypass?
-21. Có test IPv4/IPv6, NAT và shared IP effects?
-22. Có giảm false positives cho users hợp lệ?
-23. Có tenant budget ngoài personal budget?
-24. Có global budget cho DB/worker pool?
-25. Client không thể tự khai cost/priority/plan?
-26. Keys dùng route templates/opaque IDs?
-27. Key length/cardinality/TTL được bounded?
-28. Không log raw API keys/PII trong limiter state?
-29. Có handling API key rotation/multi-account usage?
-30. Có tránh lấy header hoặc query tùy ý làm key?
+16. Do actor keys derive from trusted authentication?
+17. Are tenant and API key IDs verified server-side?
+18. Do anonymous endpoints enforce pre-auth protections?
+19. Are proxy chains and header normalization properly configured?
+20. Are direct-to-backend bypass paths blocked?
+21. Are IPv4, IPv6, NAT, and shared-IP impacts tested?
+22. Are legitimate-user false positives monitored and minimized?
+23. Are per-tenant budgets enforced alongside per-user budgets?
+24. Do global budgets protect shared DBs and worker pools?
+25. Are clients blocked from self-reporting cost, priority, or plan tier?
+26. Do keys use route templates and opaque IDs?
+27. Are key lengths, cardinality, and TTLs bounded?
+28. Are raw API keys and PII excluded from limiter state/logs?
+29. Are API key rotation and multi-account abuse addressed?
+30. Are arbitrary headers and raw query strings excluded from keys?
 
-### 46.3. Thuật toán, storage và consistency
+### 46.3. Algorithms, storage, and consistency
 
-31. Thuật toán chọn đúng goals: burst/window/precision?
-32. Có ghi unit, capacity/refill và reset semantics?
-33. Có kiểm cost input nằm trong range hợp lệ?
-34. Có xử lý cost vượt bucket capacity?
-35. Có test sliding/fixed boundary?
-36. Có xử lý clock skew/backwards time?
-37. Shared state có atomic admission?
-38. Có multi-replica concurrent requests test?
-39. Có xác định overshoot tolerance?
-40. Có shared/global coordinator hoặc regional allocation?
-41. Có kiểm failover/replication behavior?
-42. Có TTL/memory cleanup, hot-key controls?
-43. Có xử lý state migration khi đổi policy?
-44. Có quota reservation/settlement/refund?
-45. Có idempotency và duplicate detection?
-46. Multi-budget charge có atomic/refund policy?
-47. Concurrency lease crash cleanup có hoạt động?
-48. Có fencing nếu late worker có thể write?
-49. Queue bounded theo tenant/global?
-50. Có worker/job timeouts, bytes và CPU limits?
+31. Does the chosen algorithm match burst, window, and precision goals?
+32. Are units, capacities, refill rates, and reset semantics documented?
+33. Are cost inputs validated within finite allowed ranges?
+34. Are requests exceeding bucket capacity handled cleanly without infinite retries?
+35. Are sliding/fixed window boundaries tested?
+36. Are clock skew and backward clock jumps handled safely?
+37. Is shared-store admission atomic?
+38. Are concurrent requests tested across multiple replicas?
+39. Is overshoot tolerance explicitly documented?
+40. Is there a shared/global coordinator or partitioned regional allocation?
+41. Are store failover and replication behaviors tested?
+42. Are TTLs, memory cleanup, and hot-key controls implemented?
+43. Is state migration safe across policy updates?
+44. Are quota reservations, settlements, and conditional refunds clear?
+45. Are idempotency and deduplication enforced?
+46. Are multi-budget charges atomic or cleanly rolled back?
+47. Do concurrency leases recover after worker crashes?
+48. Does fencing protect stateful writes against stale workers?
+49. Are queues bounded per tenant and globally?
+50. Are worker/job timeouts, byte caps, and CPU limits enforced?
 
-### 46.4. HTTP, clients và failure modes
+### 46.4. HTTP, clients, and failure modes
 
-51. 429/503/413/auth errors phân biệt đúng?
-52. Có `Retry-After`/client guidance khi phù hợp?
-53. Retry-After tính theo policy state, không raw input?
-54. SDK có bounded backoff, jitter và deadline?
-55. Có ngăn retry storm sau outage?
-56. Non-idempotent operations có replay policy rõ?
-57. Rate-limit responses có cache/privacy controls?
-58. Không leak raw keys/counters/account existence?
-59. Có operation-specific fail-open/closed/degraded policy?
-60. Limiter store có timeouts/circuit breaker?
-61. Có bounded emergency capacity nếu degraded?
-62. Có alerts/metrics khi fallback kích hoạt?
-63. Có positive tests cho legitimate traffic?
-64. Có no-side-effect assertions cho denied requests?
-65. AuthN/AuthZ không bị thay bằng limiter decision?
+51. Are 429, 503, 413, and auth errors cleanly separated?
+52. Are `Retry-After` and client guidance included where appropriate?
+53. Is `Retry-After` derived from policy state rather than raw inputs?
+54. Do SDKs apply bounded backoff, jitter, and overall deadlines?
+55. Are post-outage retry storms prevented?
+56. Do non-idempotent operations have clear replay/reconciliation policies?
+57. Do rate-limit responses enforce cache-control and privacy headers?
+58. Do rejections avoid leaking raw keys, counters, or account existence?
+59. Are fail-open/closed/degraded policies chosen per operation?
+60. Do limiter store calls have timeouts and circuit breakers?
+61. Are degraded local budgets bounded across pods?
+62. Do alerts and metrics fire when fallback modes activate?
+63. Are positive tests verifying legitimate traffic passes?
+64. Do denied-request tests assert zero unintended side effects?
+65. Are AuthN/AuthZ never replaced by limiter checks?
 
 ### 46.5. Injection-prone workloads
 
-66. SQL vẫn parameterized và dynamic identifiers allowlisted?
-67. NoSQL filters có typed schema/operator controls?
-68. GraphQL có depth/fanout/alias/batch budgets?
-69. DB statement timeout/pool/row limits?
-70. Regex có literal/complexity/time safeguards?
-71. Template/expression code/data boundary an toàn?
-72. Shell/process có fixed executable/argv?
-73. CLI có option/path authorization policy?
-74. Upload có compressed/decompressed/parser limits?
-75. RAG/LLM có tokens/tools/steps/spend budgets?
-76. LLM tool executor có auth/approval/egress policy?
-77. Background workers kiểm stored input at time-of-use?
-78. Resource owner/tenant scope trước job creation?
-79. Có safe output encoding và errors?
-80. Cache/artifact storage có tenant isolation?
+66. Are SQL queries parameterized with allowlisted dynamic identifiers?
+67. Do NoSQL filters enforce typed schemas and operator controls?
+68. Does GraphQL enforce depth, fan-out, alias, and batch budgets?
+69. Are DB statement timeouts, pool caps, and row limits active?
+70. Do regexes enforce literal escaping, complexity limits, or execution timeouts?
+71. Are template/expression code-vs-data boundaries enforced?
+72. Do OS commands use fixed executables and structured argv?
+73. Do CLIs enforce option allowlists and path authorization?
+74. Do uploads bound compressed, decompressed, and parser limits?
+75. Do RAG/LLM flows enforce token, tool, step, and spend budgets?
+76. Do LLM tool executors enforce authz, approvals, and egress rules?
+77. Do background workers re-validate stored inputs at time-of-use?
+78. Is resource owner/tenant scope verified before job creation?
+79. Are output encoding and safe error messages enforced?
+80. Are caches and artifact storage tenant-isolated?
 
-### 46.6. Test, rollout và monitoring
+### 46.6. Testing, rollout, and monitoring
 
-81. Có fake-clock unit tests và edge cases?
-82. Có weighted cost/invalid policy tests?
-83. Có distributed race/atomicity tests?
-84. Có Redis/store outage/failover tests ở staging?
-85. Có IP/proxy key spoof tests?
-86. Có bounded load tests trên môi trường được phép?
-87. Có queue crash/backlog/retry/idempotency tests?
-88. Có metrics admitted/denied/store latency/errors?
-89. Có downstream CPU/DB/queue/active-job metrics?
-90. Metric labels/cardinality và retention được kiểm?
-91. Có shadow/canary/full rollout plan?
-92. Có rollback guard tránh reset/bypass?
-93. Có review thresholds sau scale/model/route changes?
-94. Có incident-to-policy feedback?
-95. Có chứng cứ riêng cho “limiter pass” và “injection fixed”?
+81. Are fake-clock unit tests covering edge cases?
+82. Are weighted-cost and invalid-policy tests present?
+83. Are distributed races and atomicity tested?
+84. Are Redis/store outages and failovers tested in staging?
+85. Are IP and proxy-header spoofing tests present?
+86. Are bounded load tests run in authorized environments?
+87. Are queue crashes, backlogs, retries, and idempotency tested?
+88. Do metrics capture admitted, denied, store latency, and error rates?
+89. Do metrics capture downstream CPU, DB load, queues, and active jobs?
+90. Are metric label cardinality and retention governed?
+91. Are shadow, canary, and full rollout plans documented?
+92. Do rollbacks avoid wiping counters or re-opening bypasses?
+93. Are thresholds re-evaluated after scaling, model, or route changes?
+94. Is there an incident-to-policy feedback loop?
+95. Is evidence tracked separately for "limiter works" vs "injection fixed"?
 
-**Nghiệm thu:** mỗi mục quan trọng cần policy, code path, runtime configuration, test assertion, metrics hoặc runbook. Chỉ nhìn một dòng cấu hình `100/min` không đủ để biết key được xác thực, state atomic hay backend đã an toàn.
+**Acceptance:** Every critical item requires policy, code path, runtime configuration, test assertions, metrics, or a runbook. Seeing `100/min` in a config file alone proves nothing about key integrity, atomicity, or backend safety.
 
-## 47. Bài tập thực hành
+## 47. Practice exercises
 
-### Bài 1 — Rate limit khác quota
+### Exercise 1 — Rate limit vs quota
 
-Một tenant được xuất 1.000 reports/ngày nhưng có thể tạo 100 jobs trong cùng giây.
+A tenant may export 1,000 reports/day yet submits 100 jobs in a single second.
 
-**Yêu cầu:** thiết kế daily quota, burst limit, active jobs cap và bounded queue.
+**Task:** design the daily quota, burst limit, active-job cap, and bounded queue.
 
-### Bài 2 — Fixed-window boundary
+### Exercise 2 — Fixed-window boundary
 
-Limit 10 req/60 giây; client gửi 10 requests cuối phút và 10 đầu phút sau.
+Limit is 10 req/60 seconds; a client sends 10 requests at the end of minute 1 and 10 at the start of minute 2.
 
-**Yêu cầu:** giải thích burst và khi nào cần sliding/token bucket.
+**Task:** explain the burst and when sliding windows or token buckets are needed.
 
-### Bài 3 — Token bucket
+### Exercise 3 — Token bucket
 
-Capacity 6, refill 2 tokens/giây, ban đầu đầy; ba calls cost 2 xảy ra tại t=0.
+Capacity 6, refill 2 tokens/second, initially full; three cost-2 calls arrive at `t=0`.
 
-**Yêu cầu:** tính tokens tại t=0 và quyết định request cost 2 tại t=0.5 giây.
+**Task:** calculate remaining tokens at `t=0` and the decision for a cost-2 request at `t=0.5` seconds.
 
-### Bài 4 — Weighted cost
+### Exercise 4 — Weighted cost
 
-`list_reports` cost 1, `export_pdf` cost 8, bucket capacity 12.
+`list_reports` costs 1, `export_pdf` costs 8, bucket capacity 12.
 
-**Yêu cầu:** thử một sequence requests và tính admission; không cho client tự khai cost.
+**Task:** trace a request sequence and admission outcomes without letting clients declare cost.
 
-### Bài 5 — Sliding log
+### Exercise 5 — Sliding log
 
-Limit 3 requests/10 giây, sự kiện t=0,3,8.
+Limit 3 requests/10 seconds; arrivals at `t=0, 3, 8`.
 
-**Yêu cầu:** xét request t=9, t=11 theo cutoff convention.
+**Task:** evaluate requests at `t=9` and `t=11` under explicit cutoff conventions.
 
-### Bài 6 — Sliding counter
+### Exercise 6 — Sliding counter
 
-Previous count=40, current count=12, elapsed=15/60 giây.
+Previous count=40, current count=12, elapsed=15/60 seconds.
 
-**Yêu cầu:** tính estimate và giải thích sai số.
+**Task:** compute the estimate and explain its approximation error.
 
-### Bài 7 — GCRA
+### Exercise 7 — GCRA
 
-Team muốn chuyển từ token bucket sang GCRA.
+A team wants to migrate from token bucket to GCRA.
 
-**Yêu cầu:** xác định arrival interval/tolerance và viết boundary/burst tests trước khi rollout.
+**Task:** define arrival intervals/tolerances and write boundary/burst tests prior to rollout.
 
-### Bài 8 — Little's Law
+### Exercise 8 — Little's Law
 
-Export trung bình 8 giây, arrival 4 request/giây.
+Exports average 8 seconds at 4 requests/second arrival.
 
-**Yêu cầu:** tính average in-flight khi ổn định và thiết kế concurrency/bulkhead policy.
+**Task:** calculate steady-state average in-flight jobs and design concurrency/bulkhead controls.
 
-### Bài 9 — Multi-replica limiter
+### Exercise 9 — Multi-replica limiter
 
-12 pods, mỗi pod limit 100 requests/phút cho cùng user.
+12 pods each limit at 100 requests/minute per user.
 
-**Yêu cầu:** thiết kế atomic shared-store limit và test tải qua nhiều pods.
+**Task:** design an atomic shared-store limit and multi-pod load test.
 
-### Bài 10 — Redis race
+### Exercise 10 — Redis race
 
-Code dùng `GET`, kiểm count rồi `INCR` rời.
+Code executes `GET`, checks count, then issues a separate `INCR`.
 
-**Yêu cầu:** phân tích race, thay bằng atomic script và kiểm TTL/window.
+**Task:** analyze the race, replace with an atomic script, and verify TTL/window handling.
 
-### Bài 11 — Redis failover
+### Exercise 11 — Redis failover
 
-Một số acknowledged updates bị mất khi failover.
+Some acknowledged updates are lost during failover.
 
-**Yêu cầu:** mô tả possible overshoot và các lớp downstream safeguards.
+**Task:** describe possible overshoot and downstream safeguard layers.
 
-### Bài 12 — Forwarded header spoof
+### Exercise 12 — Forwarded header spoofing
 
-Client tự đổi `X-Forwarded-For` mỗi request.
+Clients rotate `X-Forwarded-For` on every request.
 
-**Yêu cầu:** thiết kế trusted proxy chain, direct-origin restriction và NAT fairness test.
+**Task:** design a trusted proxy chain, direct-origin restriction, and NAT fairness test.
 
-### Bài 13 — Tenant fairness
+### Exercise 13 — Tenant fairness
 
-Một tenant tạo 100 users và không user nào vượt personal limit.
+A tenant creates 100 users, none exceeding individual limits.
 
-**Yêu cầu:** thêm per-tenant/global budgets và metrics bảo vệ tenant khác.
+**Task:** add per-tenant/global budgets and cross-tenant fairness metrics.
 
-### Bài 14 — GraphQL cost
+### Exercise 14 — GraphQL cost
 
-Một request dùng aliases và deeply nested lists.
+One request uses aliases and deeply nested lists.
 
-**Yêu cầu:** thiết kế AST complexity/depth/page/alias/batch controls và test N+1 resolvers.
+**Task:** design AST complexity/depth/page/alias/batch controls and N+1 resolver tests.
 
-### Bài 15 — SQL performance
+### Exercise 15 — SQL performance
 
-API đã parameterize SQL nhưng cho page size rất lớn.
+An API parameterizes SQL yet allows huge page sizes.
 
-**Yêu cầu:** bổ sung row/byte/time/query-cost limits và performance regression.
+**Task:** add row/byte/time/query-cost caps and performance regression tests.
 
-### Bài 16 — ReDoS
+### Exercise 16 — ReDoS
 
-Một request regex rất đắt được phép mỗi phút.
+One very expensive regex request is permitted per minute.
 
-**Yêu cầu:** giải thích single-request DoS và đưa ra safe literal/regex engine + timeout/cost policy.
+**Task:** explain single-request DoS and propose safe literal/regex engines plus timeout/cost policies.
 
-### Bài 17 — Decompression bomb
+### Exercise 17 — Decompression bomb
 
-File zip nhỏ mở thành rất nhiều entries.
+A tiny ZIP extracts into massive numbers of entries.
 
-**Yêu cầu:** thiết kế compressed/decompressed/entry/depth/time/storage/concurrency bounds.
+**Task:** design compressed, decompressed, entry, depth, time, storage, and concurrency bounds.
 
-### Bài 18 — Agent runaway
+### Exercise 18 — Agent runaway
 
-Một LLM assistant gọi search và export tool liên tục.
+An LLM assistant invokes search and export tools repeatedly.
 
-**Yêu cầu:** thiết kế step/tool/token/spend limits cùng strict tool auth/approval.
+**Task:** design step/tool/token/spend limits alongside strict tool authz and approvals.
 
-### Bài 19 — Login enumeration
+### Exercise 19 — Login enumeration
 
-Password reset nhận nhiều attempts cho cùng target email.
+Password reset receives bursts targeting the same email.
 
-**Yêu cầu:** thiết kế layered throttling, tránh account-existence oracle/hard lockout DoS.
+**Task:** design layered throttling avoiding account-existence oracles and hard lockout DoS.
 
-### Bài 20 — Webhook retry storm
+### Exercise 20 — Webhook retry storm
 
-Partner retry hàng loạt events sau outage.
+A partner replays bursts of events after an outage.
 
-**Yêu cầu:** signature validation, idempotency, queue cap, partner limit và retry contract.
+**Task:** design signature verification, idempotency, queue caps, partner limits, and retry contracts.
 
-### Bài 21 — Store outage
+### Exercise 21 — Store outage
 
-Redis mất kết nối khi export requests tiếp tục tới.
+Redis drops offline while export requests keep arriving.
 
-**Yêu cầu:** chọn fail-policy, tính emergency budget trên nhiều pods và downstream guards.
+**Task:** choose the fail-policy, calculate multi-pod emergency budgets, and keep downstream guards active.
 
-### Bài 22 — HTTP 429
+### Exercise 22 — HTTP 429
 
-Server trả `Retry-After: 5` cho API mutation.
+Server returns `Retry-After: 5` on a mutating API.
 
-**Yêu cầu:** thiết kế SDK backoff/jitter/deadline và xử lý case mutation đã commit.
+**Task:** design SDK backoff/jitter/deadlines and handle cases where the mutation already committed.
 
-### Bài 23 — No-side-effect admission
+### Exercise 23 — Zero-side-effect admission
 
-Controller gọi `queue.add` trước khi kiểm rate limit.
+Controller calls `queue.add` before checking rate limits.
 
-**Yêu cầu:** sửa ordering và viết spy test xác nhận denied requests tạo zero jobs.
+**Task:** fix the ordering and write a spy test proving denied requests enqueue zero jobs.
 
-### Bài 24 — Concurrent reservations
+### Exercise 24 — Concurrent reservations
 
-Hai requests thấy còn 1 token và đều chạy.
+Two concurrent requests see 1 token left and both run.
 
-**Yêu cầu:** atomic check-and-consume, idempotency/refund/settlement rules.
+**Task:** design atomic check-and-consume plus idempotency/refund/settlement rules.
 
-### Bài 25 — Adaptive limiter
+### Exercise 25 — Adaptive limiter
 
-Threshold tăng khi CPU thấp và giảm khi CPU cao.
+Thresholds scale up on low CPU and tighten on high CPU.
 
-**Yêu cầu:** thiết kế min/max, stability controls, canary và chống feedback loop từ client retries.
+**Task:** design min/max floors/ceilings, stability dampers, canaries, and anti-retry-feedback safeguards.
 
-### Bài 26 — Metrics cardinality
+### Exercise 26 — Metrics cardinality
 
-Team muốn dùng full URL, raw email, API key làm metric labels.
+A team plans to put full URLs, raw emails, and API keys in metric labels.
 
-**Yêu cầu:** thiết kế route template/bounded labels và private audit lookup.
+**Task:** switch to route templates, bounded labels, and private audit lookups.
 
-### Bài 27 — Canary rollout
+### Exercise 27 — Canary rollout
 
-Shadow policy cho thấy 12% mobile users sẽ bị 429 khi mở app.
+Shadow policy shows 12% of mobile users would hit 429 on app launch.
 
-**Yêu cầu:** đánh giá legitimate burst, lựa chọn capacity/refill và SDK guidance.
+**Task:** analyze legitimate bursts, tune capacity/refill, and align SDK guidance.
 
-### Bài 28 — Multi-tenant SaaS
+### Exercise 28 — Multi-tenant SaaS
 
-Thiết kế limits cho search, PDF export, GraphQL và webhook cùng dùng shared DB.
+Design limits for search, PDF export, GraphQL, and webhooks sharing one DB.
 
-**Yêu cầu:** liệt kê edge/app/tenant/global/cost/concurrency/idempotency/queue và authZ controls.
+**Task:** list edge, app, tenant, global, cost, concurrency, idempotency, queue, and authZ controls.
 
-### Bài 29 — Injection incident
+### Exercise 29 — Injection incident
 
-Một public endpoint có SQL injection và bị gọi hàng nghìn lần/phút.
+A public endpoint has SQL injection and is hit thousands of times/minute.
 
-**Yêu cầu:** phân biệt containment bằng limiter với root-cause patch dùng parameter binding và điều kiện đóng sự cố.
+**Task:** distinguish temporary containment via rate limiting from the root-cause parameter-binding patch and closure criteria.
 
-### Bài 30 — Review toàn diện
+### Exercise 30 — Comprehensive review
 
-Hệ thống có token bucket Redis trả 429 đúng, nhưng report worker không timeout, queue vô hạn và API dùng raw SQL sort.
+A system's Redis token bucket returns 429 properly, yet report workers lack timeouts, queues are unbounded, and the API uses raw SQL `ORDER BY`.
 
-**Yêu cầu:** chỉ ra ba ranh giới còn thiếu và xây test plan xác minh.
+**Task:** identify the three missing boundaries and write a verification test plan.
 
-## 48. Tổng kết
+## 48. Summary
 
-**Rate limiting** hạn chế lượng requests hoặc đơn vị công việc mà actor, tenant, API key hoặc endpoint có thể tạo trong một khoảng thời gian. Nó giúp giảm brute force, scraping, lặp lại những queries đắt, notification flooding và resource exhaustion. Tuy nhiên, **không có thuật toán giới hạn tần suất nào tự sửa SQL/NoSQL, shell, template, XSS hoặc prompt injection** nếu input chưa tin cậy vẫn trở thành cú pháp hoặc quyền.
+**Rate limiting** bounds the volume of requests or work units an actor, tenant, API key, or endpoint can trigger over time, curbing brute force, scraping, repeated heavy queries, notification flooding, and resource exhaustion. Yet **no rate-limiting algorithm fixes SQL/NoSQL, shell, template, XSS, or prompt injection** when untrusted input can become syntax or privilege.
 
-Một thiết kế thực tế kết hợp **nhiều lớp, nhiều đơn vị**: edge protection trước auth, budgets theo trusted user/tenant/operation, weighted cost cho SQL/GraphQL/LLM, concurrency/bounded queues cho workers, input-size/time/complexity limits tại interpreters. Fixed window dễ triển khai nhưng có boundary burst; sliding log chính xác hơn theo window nhưng tốn memory; token bucket kiểm burst/refill; leaky bucket và GCRA hữu ích với nhịp phục vụ và policy mượt. Ở quy mô phân tán, atomic counters, consistency, time/TTL, failover và key-cardinality controls là những rủi ro vận hành cần chứng minh.
+Production designs layer **multiple dimensions and units**: pre-auth edge controls, trusted user/tenant/operation budgets, weighted costs for SQL/GraphQL/LLMs, concurrency/bounded queues for workers, and input-size/time/complexity caps at interpreters. Fixed windows are simple yet allow boundary bursts; sliding logs track exact windows at higher memory cost; token buckets model bursts and refills cleanly; leaky buckets and GCRA smooth pacing. At distributed scale, atomic updates, consistency, time/TTLs, failovers, and key-cardinality controls require deliberate engineering.
 
-Rate limiting phải dựa trên **identity và cost do server xác minh**, không dùng client-supplied `X-Forwarded-For`, tenant, plan hay cost làm authority. Admission phải xảy ra trước expensive work; denied requests không được tạo side effects trái phép; clients cần bounded retry/backoff; datastore outage phải có fail-open/closed/degraded policy được review. Các test phải đi từ fake clock đến concurrency, proxy, queue và backend resource measurements.
+Rate limiting must rely on **server-verified identity and cost**, never client-supplied `X-Forwarded-For`, tenant, plan, or cost headers. Admission must run before costly work; denied requests must leave zero unauthorized side effects; clients need bounded jittered retries; datastore outages need reviewed fail-open/closed/degraded policies. Verification spans fake-clock unit tests, concurrency races, proxy headers, queues, and backend resource measurements.
 
-Trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, bài học quan trọng là phân biệt **giới hạn khả năng tiêu thụ tài nguyên** với **kiểm soát cách dữ liệu được diễn giải**. Parameter binding, typed schemas, contextual encoding, authorized tool execution và least privilege bảo vệ injection boundary; rate limiting, quota, timeout, concurrency và backpressure bảo vệ availability/fairness. Kết hợp cả hai nhóm mới giúp chống tấn công lặp lại mà vẫn duy trì trải nghiệm cho người dùng hợp lệ.
+Within `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, the key takeaway is separating **bounding resource consumption** from **controlling how data is interpreted**. Parameter binding, typed schemas, contextual encoding, authorized tool execution, and least privilege defend injection boundaries; rate limits, quotas, timeouts, concurrency, and backpressure defend availability and fairness. Combining both stops repeated abuse while keeping systems responsive for legitimate users.

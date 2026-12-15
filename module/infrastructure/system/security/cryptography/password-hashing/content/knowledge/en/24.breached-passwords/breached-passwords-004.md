@@ -1,185 +1,185 @@
-# Kiểm tra offline mật khẩu bị lộ: tra cứu cục bộ mà không tiết lộ mật khẩu
+# Offline breached-password checking: local lookup without exposing passwords
 
-Khi người dùng đặt mật khẩu mới, một trong những bước kiểm soát quan trọng là kiểm tra xem mật khẩu đó **đã xuất hiện trong tập dữ liệu mật khẩu bị lộ hoặc quá phổ biến** hay chưa. Một mật khẩu bị nhiều đối thủ biết có thể bị thử ngay trong những ứng viên đầu tiên của cuộc tấn công. Ngay cả **Argon2id**, scrypt, bcrypt hay PBKDF2 có salt riêng và work factor cao cũng không thể biến mật khẩu đã lộ thành bí mật mới.
+When a user sets a new password, a key control is checking whether that password **has already appeared in breached-password datasets or is overly common**. A password known to many adversaries may be tried among the very first candidates in an attack. Even **Argon2id**, scrypt, bcrypt, or PBKDF2 with unique salts and high work factors cannot turn an exposed password back into a fresh secret.
 
-**Kiểm tra offline** trong bài này nghĩa là **ứng dụng kiểm tra mật khẩu trên dữ liệu tham chiếu được lưu và tra cứu trong hạ tầng do mình kiểm soát**, không cần gửi mật khẩu hay giá trị tra cứu của từng yêu cầu ra nhà cung cấp bên ngoài. Đây là một cách triển khai *compromised-password screening*. Nó **không có nghĩa** thử bẻ khóa password hash của người dùng, quét mật khẩu từ CSDL, hay thực hiện tấn công dò đoán ngoại tuyến.
+**Offline checking** in this lesson means **the application checks passwords against reference data stored and queried inside infrastructure it controls**, without sending passwords or per-request lookup values to external providers. This is an implementation of *compromised-password screening*. It **does not mean** trying to crack users' password hashes, scanning passwords out of the database, or conducting offline guessing attacks.
 
-Kiểm tra offline giúp giảm sự phụ thuộc vào mạng bên ngoài, kiểm soát tốt hơn đường đi của dữ liệu và có thể đáp ứng yêu cầu riêng tư nghiêm ngặt. Đổi lại, hệ thống phải chịu trách nhiệm **thu thập nguồn dữ liệu hợp lệ, xác thực bản phát hành, xây dựng chỉ mục, cập nhật snapshot, kiểm soát tài nguyên và xử lý lỗi**. Bài học hướng dẫn cách thiết kế trọn vẹn đường xử lý đó, đồng thời phân biệt **digest dùng để tra cứu danh sách bị lộ** với **password verifier được lưu trong CSDL tài khoản**.
+Offline checking reduces dependency on external networks, provides tighter control over data paths, and can meet strict privacy requirements. In return, the system takes responsibility for **acquiring lawful data sources, verifying releases, building indexes, updating snapshots, controlling resources, and handling failures**. This lesson walks through designing that full pipeline while distinguishing **digests used for breached-list lookup** from **password verifiers stored in account databases**.
 
-## 1. Mục tiêu và giới hạn của kiểm tra offline
+## 1. Goals and limitations of offline checking
 
-Giả sử một người đang đăng ký tài khoản và nhập mật khẩu `password`. Ứng dụng có thể kiểm tra giá trị này trong một **blocklist cục bộ**; nếu tìm thấy, người dùng phải chọn mật khẩu khác. Nếu không tìm thấy, ứng dụng tiếp tục kiểm tra các điều kiện còn lại, rồi mới tạo password hash bằng thuật toán chuyên dụng.
+Suppose someone registers an account and enters the password `password`. The application can check this value against a **local blocklist**; if found, the user must pick another password. If absent, the application checks remaining policies before generating a password hash with a dedicated algorithm.
 
-Điều cần hiểu:
+Key points to understand:
 
-| Câu hỏi | Kiểm tra offline trả lời được gì? | Điều không thể kết luận |
+| Question | What can offline checking answer? | What cannot be concluded |
 | --- | --- | --- |
-| Mật khẩu này có nằm trong snapshot bị lộ không? | **Có/không có kết quả khớp trong phiên bản snapshot hiện tại** | Không có nghĩa mật khẩu chắc chắn chưa từng lộ trên thế giới |
-| Ứng dụng có phải gửi mật khẩu tới dịch vụ ngoài lúc đăng ký không? | Có thể **không**, nếu dùng chỉ mục cục bộ thực sự | Không có nghĩa dữ liệu đã hết rủi ro rò rỉ qua log, RAM hoặc bản sao |
-| Có thể dùng dữ liệu offline để kiểm tra lại mật khẩu cũ trong CSDL không? | Chỉ khi hệ thống có **mật khẩu ứng viên hợp lệ do người dùng nhập** hoặc một quy trình phù hợp | Không đảo ngược được Argon2id/scrypt/bcrypt/PBKDF2 để lấy mật khẩu gốc |
-| Một kết quả khớp có chứng minh chính tài khoản này từng bị xâm nhập không? | Không; chỉ cho thấy mật khẩu nằm trong tập cần từ chối | Không biết vụ rò rỉ, người dùng hay nguồn gốc tài khoản từ kết quả tra cứu chung |
-| Một kết quả không khớp có đủ để cấp phiên đăng nhập không? | Không; đây là bước **chọn mật khẩu** | Không thay thế xác minh mật khẩu, MFA, quản lý phiên hoặc rate limiting |
+| Is this password in the breached snapshot? | **Yes/no match against the current snapshot version** | Does not mean the password has definitely never leaked anywhere in the world |
+| Must the app send passwords to an external service during registration? | Potentially **no**, if using a true local index | Does not eliminate leakage risks via logs, RAM, or backups |
+| Can offline data re-check old passwords in the DB? | Only when the system holds a **valid candidate password entered by the user** or an appropriate flow | Cannot reverse Argon2id/scrypt/bcrypt/PBKDF2 to recover original passwords |
+| Does a match prove this specific account was breached? | No; only indicates the password belongs to the disallowed set | Cannot identify the breach, user, or account origin from a generic lookup match |
+| Is a non-match sufficient to issue a login session? | No; this is a **password-selection** step | Does not replace password verification, MFA, session management, or rate limiting |
 
-**Chống mật khẩu bị lộ** và **chống mất CSDL hash** là hai lớp bảo vệ bổ sung. Khi hash bị lấy cắp, đối thủ có thể thử đoán ngoại tuyến. Một mật khẩu đã nằm trong danh sách phổ biến sẽ dễ được ưu tiên dù máy chủ dùng KDF có chi phí cao. Kiểm tra cục bộ giúp ngăn những mật khẩu như vậy được thiết lập từ đầu.
+**Blocking breached passwords** and **defending against hash DB theft** are complementary layers. When hashes are stolen, adversaries can guess offline. Passwords already on common lists are likely prioritized even when the server uses an expensive KDF. Local checking helps block such passwords from being set in the first place.
 
-## 2. Những điểm nên thực hiện screening
+## 2. Where screening should run
 
-Nên sàng lọc mật khẩu **trước khi chấp nhận một mật khẩu mới**:
+Screen passwords **before accepting a new password**:
 
-1. **Đăng ký tài khoản:** kiểm tra mật khẩu trước khi tạo verifier và hoàn tất đăng ký.
-2. **Đổi mật khẩu:** kiểm tra giá trị **mới**; nếu bị từ chối, không ghi đè verifier cũ.
-3. **Đặt lại mật khẩu:** kiểm tra giá trị mới sau khi xác nhận quyền khôi phục; token reset không nên bị tiêu thụ chỉ vì mật khẩu mới không đạt chính sách.
-4. **Thiết lập mật khẩu sau khi hệ thống phát hiện rủi ro:** dùng cùng tiêu chuẩn, không cho đường khôi phục bỏ qua blocklist.
-5. **Đăng nhập hợp lệ của tài khoản cũ, nếu có chính sách riêng:** sau khi password verify thành công, có thể đánh giá mật khẩu người dùng vừa nhập và yêu cầu đổi nếu bị lộ, nhưng phải bảo vệ thông tin này khỏi người chưa xác thực.
+1. **Account registration:** check the password before creating the verifier and completing registration.
+2. **Password change:** check the **new** value; if rejected, do not overwrite the old verifier.
+3. **Password reset:** check the new value after confirming recovery authority; the reset token must not be consumed simply because the new password failed policy.
+4. **Setting a password after risk detection:** apply the same standard; never let recovery paths bypass the blocklist.
+5. **Valid login on legacy accounts, if a specific policy exists:** after password verification succeeds, you may evaluate the just-entered password and prompt rotation if breached, while protecting this signal from unauthenticated callers.
 
-Không cần sàng lọc mọi lần **mật khẩu đăng nhập sai** bằng cách tra cứu danh sách bị lộ: đường đăng nhập phải ưu tiên xác minh đúng verifier, hạn chế thử đoán và tránh biến endpoint thành dịch vụ tra cứu mật khẩu công khai. Việc kiểm tra tại đăng nhập cần có mô hình quyền riêng tư, hiệu năng và phản hồi đã được thiết kế.
+There is no need to screen every **wrong login password** against the breached list: login paths must prioritize verifying the stored verifier, throttling guesses, and avoiding turning the endpoint into a public password-checking oracle. Checking at login requires an explicitly designed privacy, performance, and feedback model.
 
-**Không nên buộc đổi mật khẩu theo lịch vô điều kiện** chỉ để tăng số lần kiểm tra. Cần ưu tiên phát hiện rủi ro thực tế, mật khẩu bị lộ, hành vi đáng ngờ và các sự kiện khôi phục tài khoản.
+**Do not force unconditional periodic password rotations** just to run checks more often. Focus on actual risk signals, breached passwords, suspicious behavior, and account recovery events.
 
-## 3. Kiến trúc offline điển hình
+## 3. Typical offline architecture
 
-Một triển khai tốt tách **quá trình cập nhật dữ liệu nền** khỏi **đường yêu cầu đăng ký/đổi mật khẩu**:
+A sound implementation decouples **background data updates** from **registration/password-change request paths**:
 
 ```mermaid
 flowchart TD
-    A[Nguồn dữ liệu được cấp phép và tin cậy] --> B[Job tải snapshot trong hạ tầng kiểm soát]
-    B --> C[Kiểm tra nguồn, toàn vẹn, định dạng, kích thước]
-    C --> D[Chuẩn hóa digest và xây chỉ mục candidate]
-    D --> E[Kiểm thử candidate và ghi phiên bản]
-    E --> F[Chuyển active index nguyên tử]
-    F --> G[(Snapshot offline đang dùng)]
-    H[Người dùng đặt mật khẩu mới] --> I[Chính sách Unicode và đầu vào]
-    I --> J[Tính digest tra cứu trong bộ nhớ]
-    G --> K[Lookup cục bộ]
+    A[Licensed and trusted data source] --> B[Snapshot download job in controlled infra]
+    B --> C[Verify source, integrity, format, size]
+    C --> D[Normalize digests and build candidate index]
+    D --> E[Test candidate and record version]
+    E --> F[Atomic switch of active index]
+    F --> G[(Active offline snapshot)]
+    H[User sets a new password] --> I[Unicode and input policy]
+    I --> J[Compute lookup digest in memory]
+    G --> K[Local lookup]
     J --> K
-    K --> L{Kết quả}
-    L -->|Có trong blocklist| M[Từ chối mật khẩu]
-    L -->|Không tìm thấy| N[Áp dụng các chính sách khác]
-    L -->|Index lỗi / không sẵn sàng| O[Điều kiện lỗi có kiểm soát]
-    N --> P[Tạo password verifier Argon2id với salt mới]
-    P --> Q[(Lưu verifier trong CSDL tài khoản)]
+    K --> L{Result}
+    L -->|Present in blocklist| M[Reject password]
+    L -->|Not found| N[Apply remaining policies]
+    L -->|Index error / unavailable| O[Controlled error handling]
+    N --> P[Create Argon2id password verifier with fresh salt]
+    P --> Q[(Store verifier in account DB)]
 ```
 
-Hai đường có trách nhiệm khác nhau:
+The two paths have distinct responsibilities:
 
-- **Đường cập nhật snapshot** có thể kết nối tới nguồn dữ liệu, tải file lớn, xác thực bản phát hành và xây index. Nó không nên chạy trong request đăng ký.
-- **Đường kiểm tra mật khẩu** chỉ dùng snapshot đã được duyệt và đang sẵn sàng trong hạ tầng nội bộ; không phát sinh yêu cầu mạng ra nguồn ngoài cho mỗi mật khẩu.
+- **Snapshot update path:** may connect to data sources, download large files, verify releases, and build indexes. It should not run inside registration requests.
+- **Password checking path:** uses only approved snapshots ready in internal infrastructure; generates zero external network calls per password.
 
-Nếu chỉ dùng một **blocklist rất nhỏ** được đóng gói cùng ứng dụng, có thể bỏ hẳn phần tải snapshot động. Tuy nhiên, phải có kế hoạch cập nhật phiên bản và triển khai lại khi dữ liệu thay đổi.
+If using only a **tiny blocklist** packaged with the application, dynamic snapshot downloads can be omitted entirely. However, you still need a versioning and redeployment plan when the list changes.
 
-## 4. Chọn nguồn dữ liệu và cách biểu diễn an toàn
+## 4. Choosing data sources and safe representations
 
-Nguồn dữ liệu có thể cung cấp mật khẩu bị lộ ở dạng **chuỗi gốc** hoặc **digest**. Trong hệ thống production, nên **hạn chế tối đa việc tiếp nhận và lưu trữ mật khẩu bản rõ từ các vụ rò rỉ**. Một bộ dữ liệu digest có thể giúp tra cứu mà không tạo ra một kho chứa hàng triệu mật khẩu ở dạng dễ đọc.
+Data sources may supply breached passwords as **original strings** or **digests**. In production systems, **minimize ingesting and storing plaintext breached passwords**. A digest dataset enables lookups without building an archive of millions of readable passwords.
 
-Các tiêu chí trước khi nhập dữ liệu:
+Criteria before ingesting data:
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Criterion | Questions to answer |
 | --- | --- |
-| **Nguồn gốc và quyền sử dụng** | Dữ liệu có được cấp phép/phát hành hợp lệ? Điều khoản cho phép lưu nội bộ và cập nhật không? |
-| **Độ tin cậy** | Có hướng dẫn định dạng, phiên bản phát hành, checksum hoặc chữ ký từ kênh đáng tin cậy không? |
-| **Phạm vi** | Tập dữ liệu bao phủ loại mật khẩu nào, ngôn ngữ nào và giai đoạn nào? |
-| **Cập nhật** | Có phiên bản mới, thông báo thay đổi và chu kỳ refresh phù hợp không? |
-| **Độ nhạy cảm** | Dữ liệu có chứa plaintext, email, định danh hoặc thông tin cá nhân không cần thiết không? |
-| **Định dạng digest** | SHA-1 hex, SHA-256, hay một scheme khác? Có tần suất xuất hiện hoặc metadata không? |
-| **Vận hành** | Kích thước file, RAM/disk index, thời gian tải, cơ chế rollback và cleanup? |
+| **Provenance and usage rights** | Is the data lawfully licensed/published? Do terms allow internal storage and updates? |
+| **Trustworthiness** | Are format specs, release versions, checksums, or signatures provided via a trusted channel? |
+| **Coverage** | Which password types, languages, and timeframes does the dataset cover? |
+| **Updates** | Are there new versions, change notices, and an appropriate refresh cadence? |
+| **Sensitivity** | Does the data contain plaintext, emails, identifiers, or unnecessary personal data? |
+| **Digest format** | SHA-1 hex, SHA-256, or another scheme? Are occurrence counts or metadata present? |
+| **Operations** | File size, RAM/disk index footprint, load time, rollback, and cleanup mechanisms? |
 
-**Không thu thập dữ liệu bị đánh cắp từ nguồn bất hợp pháp hoặc tự xây kho mật khẩu bản rõ của nạn nhân.** Sử dụng dữ liệu công khai/được cấp phép cho mục tiêu phòng vệ và tuân thủ chính sách quyền riêng tư, lưu giữ dữ liệu của tổ chức.
+**Do not collect stolen data from illegal sources or build a store of victims' plaintext passwords.** Use public/licensed defensive data and comply with organizational privacy and retention policies.
 
-### Digest nhanh trong blocklist vẫn là dữ liệu cần bảo vệ
+### Fast digests in a blocklist still require protection
 
-Một corpus chứa **SHA-1 không salt của các mật khẩu yếu** không phải mật khẩu bản rõ, nhưng đối thủ có thể tính lại digest của nhiều ứng viên phổ biến rất nhanh. Vì thế, **không xem corpus này là “đã mã hóa an toàn”**. Cần giới hạn quyền đọc, bảo vệ bản lưu, kiểm soát xuất dữ liệu và không công khai chỉ mục qua API không cần thiết.
+A corpus holding **unsalted SHA-1 digests of weak passwords** is not plaintext, yet an adversary can recompute digests of common candidates very rapidly. Thus, **do not treat such a corpus as “securely encrypted.”** Restrict read access, protect backups, control exports, and never expose the index via unnecessary APIs.
 
-Không trộn dữ liệu tài khoản, email hoặc mật khẩu của người dùng hiện tại vào corpus tra cứu để “làm giàu dữ liệu” nếu chưa có căn cứ và cơ chế bảo vệ riêng.
+Never mix existing user account data, emails, or passwords into the lookup corpus to “enrich” it without justification and dedicated safeguards.
 
-## 5. Vì sao offline lookup có thể dùng SHA-1 nhưng password storage không được?
+## 5. Why can offline lookups use SHA-1 while password storage must not?
 
-Một số tập dữ liệu mật khẩu bị lộ hỗ trợ tra cứu bằng **40 ký tự hex của SHA-1(password bytes)**. Khi đó ứng dụng cần tính SHA-1 của mật khẩu ứng viên để tạo khóa tra cứu cùng định dạng với corpus.
+Some breached-password datasets support lookups using the **40 hex characters of SHA-1(password bytes)**. In that case, the application must compute the SHA-1 of the candidate password to produce a lookup key matching the corpus format.
 
-Ví dụ luồng:
+Example flow:
 
 ```text
-Mật khẩu đang đặt
+Password being set
     |
-    +--> chuẩn hóa đầu vào theo chính sách của ứng dụng
+    +--> normalize input per application policy
     |
-    +--> encode thành UTF-8 bytes
+    +--> encode as UTF-8 bytes
     |
-    +--> SHA-1(bytes) -> 40 ký tự hex -> tra index offline
+    +--> SHA-1(bytes) -> 40 hex chars -> lookup offline index
     |
-    +--> MATCH? Từ chối.  NOT_FOUND? Tiếp tục kiểm tra chính sách.
+    +--> MATCH? Reject.  NOT_FOUND? Continue policy checks.
     |
-    +--> nếu được chấp nhận:
-           Argon2id.hash(password) -> salt mới + work factor + verifier
-           lưu verifier vào CSDL, KHÔNG lưu SHA-1 lookup
+    +--> if accepted:
+           Argon2id.hash(password) -> fresh salt + work factor + verifier
+           store verifier in DB, DO NOT store SHA-1 lookup
 ```
 
-Điểm phân biệt cốt lõi:
+Core distinction:
 
-| Công việc | Mục đích | Thuật toán hoặc dữ liệu phù hợp |
+| Task | Purpose | Suitable algorithm or data |
 | --- | --- | --- |
-| **Tra cứu trong corpus SHA-1** | Kiểm tra ứng viên có cùng digest với một mục trong danh sách không | SHA-1 **chỉ vì định dạng corpus yêu cầu**, không dùng cho đăng nhập |
-| **Lưu mật khẩu đăng nhập** | Chống thử đoán ngoại tuyến nếu database hash bị lộ | Argon2id/scrypt/bcrypt/PBKDF2 với salt riêng và work factor |
-| **Xác minh mật khẩu đã lưu** | So sánh mật khẩu ứng viên với verifier của chính tài khoản | Hàm `verify` theo thuật toán, tham số và salt trong bản ghi |
-| **Lưu/reset token có entropy cao** | Tra cứu token ngẫu nhiên do máy chủ sinh | Có thể dùng digest nhanh phù hợp khi token thật sự đủ entropy; không đánh đồng với mật khẩu |
+| **Lookup in a SHA-1 corpus** | Check whether candidate shares a digest with a listed entry | SHA-1 **only because corpus format requires it**; never for login |
+| **Storing login passwords** | Resist offline guessing if hash database leaks | Argon2id/scrypt/bcrypt/PBKDF2 with unique salt and work factor |
+| **Verifying stored passwords** | Compare candidate password against that account's verifier | `verify` function using the record's algorithm, parameters, and salt |
+| **Storing/verifying high-entropy tokens** | Look up server-generated random tokens | Appropriate fast digests can fit when tokens truly have high entropy; do not equate with passwords |
 
-SHA-1 có những giới hạn mật mã nổi tiếng, đặc biệt về khả năng chống va chạm; ở đây nó là **chỉ mục tương thích với một tập dữ liệu cụ thể**, không được dùng như tiêu chuẩn an toàn mới cho lưu mật khẩu. Với corpus khác, phải dùng **đúng thuật toán và quy tắc byte của corpus**; không tự chuyển tất cả danh sách sang SHA-1 nếu không có yêu cầu định dạng.
+SHA-1 has well-known cryptographic limitations, notably collision resistance; here it serves as an **index compatible with a specific dataset**, not a new security standard for password storage. For other corpora, use the **exact algorithm and byte rules of that corpus**; never convert every list to SHA-1 without a format requirement.
 
-**Không lưu `sha1(password)` trong bảng người dùng**, không gửi digest đó qua network không cần thiết và không ghi nó vào log. Một digest không salt của mật khẩu do con người chọn có thể bị thử đoán rất nhanh.
+**Never store `sha1(password)` in the users table**, send that digest over the network unnecessarily, or write it to logs. An unsalted digest of a human-chosen password can be guessed rapidly.
 
-## 6. Chuẩn hóa Unicode: tra cứu đúng mật khẩu sẽ được lưu
+## 6. Unicode normalization: look up the exact password that will be stored
 
-Trong hệ thống hỗ trợ passphrase có dấu tiếng Việt và ký tự Unicode, **cùng một chuỗi nhìn thấy** có thể được biểu diễn bằng những dãy codepoint khác nhau. Kiểm tra offline chỉ hữu ích nếu nó tra cứu **chính giá trị mật khẩu mà hệ thống sẽ dùng để tạo/xác minh password hash**.
+In systems supporting passphrases with Vietnamese diacritics and Unicode characters, **the same visible string** can be represented by different codepoint sequences. Offline checking is only effective if it queries **the exact password value the system uses to create/verify the password hash**.
 
-Chọn một chính sách đầu vào và dùng nhất quán:
+Pick one input policy and enforce it consistently:
 
-- **UTF-8 nguyên bản:** bảo toàn chuỗi người dùng nhập và encode UTF-8; không tự trim hay chuẩn hóa.
-- **NFC rồi UTF-8:** nếu ứng dụng quyết định chuẩn hóa NFC, cả sàng lọc, tạo verifier và verify đăng nhập phải dùng cùng quy tắc theo phiên bản.
-- **Giới hạn byte rõ ràng:** kiểm tra kích thước UTF-8, không cắt ngầm để tránh hai mật khẩu khác nhau trở thành một.
-- **Không tự ý casefold, lower-case, xóa dấu hoặc sửa khoảng trắng** chỉ để tăng tỷ lệ khớp; đó là thay đổi bí mật và có thể giảm tập giá trị phân biệt.
+- **Verbatim UTF-8:** preserve the user-entered string and encode as UTF-8; do not silently trim or normalize.
+- **NFC then UTF-8:** if the application normalizes to NFC, screening, verifier creation, and login verification must all apply the same versioned rule.
+- **Explicit byte limits:** check UTF-8 byte length; never silently truncate lest two distinct passwords collapse into one.
+- **Do not arbitrarily casefold, lowercase, strip diacritics, or alter whitespace** just to raise match rates; that mutates the secret and shrinks the distinct value space.
 
-Với tài khoản legacy, chính sách nhập liệu lúc đăng ký có thể khác chính sách mới. Đừng làm mất khả năng xác minh hash cũ bằng việc áp dụng một phép chuẩn hóa mới cho mọi bản ghi mà không phiên bản hóa.
+For legacy accounts, input rules at registration may differ from current policies. Do not break verification of legacy hashes by applying a new normalization rule to all records without versioning.
 
-### Digest không phải lời bảo đảm mật khẩu “đúng”
+### A digest is not a guarantee of a “good” password
 
-Một lookup âm tính có thể đến từ corpus **chưa bao phủ** mật khẩu ấy, từ cách chuẩn hóa khác hoặc từ việc snapshot quá cũ. Nó không chứng minh mật khẩu chưa bị lộ. Mặt khác, nếu corpus chỉ có digest, ứng dụng không thể từ kết quả khớp biết tài khoản nào của người dùng bị lộ.
+A negative lookup can stem from a corpus **lacking coverage** of that password, differing normalization, or a stale snapshot. It does not prove the password has never been breached. Conversely, if a corpus holds only digests, a match cannot tell the application which user account was breached.
 
-Đừng đặt thông báo “Mật khẩu hoàn toàn an toàn” sau kết quả âm tính; nên xem đây là **một điều kiện chặn** trong nhiều lớp kiểm soát.
+Never display “This password is completely safe” after a negative result; treat it as **one blocking gate** among multiple control layers.
 
-## 7. Dữ liệu offline dạng nào thì tìm kiếm hiệu quả?
+## 7. Which offline data structures make searching efficient?
 
-Với vài chục giá trị trong blocklist, một tập `set` trong bộ nhớ là đủ. Với hàng triệu hoặc hàng trăm triệu digest, thiết kế phải xét RAM, disk, thời gian xây dựng và khả năng cập nhật.
+For a few dozen blocklist entries, an in-memory `set` suffices. For millions or hundreds of millions of digests, design must account for RAM, disk, build time, and updatability.
 
-| Cấu trúc chỉ mục | Tra cứu | Bộ nhớ và cập nhật | Khi phù hợp |
+| Index structure | Lookup | Memory and updates | Best fit |
 | --- | --- | --- | --- |
-| **`set` digest trong RAM** | Trung bình gần O(1) | Overhead mỗi phần tử có thể lớn trong Python hoặc runtime tương tự; khi reload có thể cần bộ nhớ gấp đôi tạm thời | Corpus nhỏ/vừa, RAM dư |
-| **Danh sách digest đã sắp xếp** | Tìm nhị phân O(log n) | Có thể lưu thành file đọc bằng memory mapping; cần cập nhật theo batch | Corpus lớn, ưu tiên disk và tải read-only |
-| **Key-value store cục bộ** | Tra cứu khóa theo index được thiết kế | Quản lý file, compaction, snapshot và backup | Corpus lớn, nhiều replica hoặc cần query theo phiên bản |
-| **Bloom filter** | Kiểm tra khả năng tồn tại nhanh và gọn | Có **false positive**, không được mặc định coi là match chính xác | Bộ lọc sơ bộ trước exact lookup |
-| **Sharding theo prefix của digest** | Thu hẹp phân vùng cần đọc | Thêm logic mapping và quản lý nhiều shard | Corpus rất lớn hoặc cần nạp theo nhu cầu |
+| **In-memory `set` of digests** | Near O(1) average | Per-element overhead can be large in Python or similar runtimes; reloads may temporarily double memory | Small/medium corpora with ample RAM |
+| **Sorted digest list** | Binary search O(log n) | Can be stored in files read via memory mapping; updated in batches | Large corpora favoring disk and read-only loading |
+| **Local key-value store** | Key lookup via engineered index | Manage files, compaction, snapshots, and backups | Large corpora, multiple replicas, or versioned queries |
+| **Bloom filter** | Fast, compact existence check | Has **false positives**; must not be assumed an exact match by default | Pre-filter before exact lookup |
+| **Sharding by digest prefix** | Narrows partition to read | Adds mapping logic and multi-shard management | Very large corpora or on-demand loading |
 
-### Ước lượng kích thước, không nhầm với RAM thực
+### Estimating size without confusing it with actual RAM
 
-Một digest SHA-1 được biểu diễn bằng **40 ký tự hex**. Nếu lưu dạng text một digest mỗi dòng có ký tự newline 1 byte, thì **một triệu dòng** cần khoảng **41 triệu byte ≈ 39,1 MiB** cho dữ liệu thô, chưa tính tần suất, index, metadata, cấp phát và bộ nhớ runtime.
+A SHA-1 digest takes **40 hex characters**. Stored as text with one digest per line plus a 1-byte newline, **one million lines** require roughly **41 million bytes ≈ 39.1 MiB** of raw data, excluding counts, indexes, metadata, allocator overhead, and runtime memory.
 
-Một **Python `set` chứa một triệu chuỗi** có thể tốn nhiều RAM hơn đáng kể so với file 39,1 MiB do overhead của object và bảng băm. Đừng lấy kích thước file chia cho RAM container để suy ra có thể nạp toàn bộ.
+A **Python `set` holding one million strings** can consume dramatically more RAM than a 39.1 MiB file due to object and hash-table overhead. Never divide file size by container RAM to assume the whole set fits in memory.
 
-Nếu dữ liệu dạng `SHA1_HEX:COUNT`, mỗi dòng còn dài hơn. Đối với corpus lớn, nên có benchmark xây index và peak RSS, kiểm tra cả thời điểm chuyển phiên bản khi **old snapshot và new snapshot có thể cùng tồn tại**.
+With `SHA1_HEX:COUNT` format, each line is even longer. For large corpora, benchmark index building and peak RSS, including version-switch moments when **old and new snapshots may coexist**.
 
-### Bloom filter: nhanh nhưng không phải quyết định cuối cùng
+### Bloom filter: fast, yet not the final verdict
 
-Bloom filter được thiết kế để trả lời **“chắc chắn không có”** hoặc **“có thể có”**. Khi được xây đúng từ tập dữ liệu hoàn chỉnh:
+A Bloom filter is designed to answer **“definitely not present”** or **“possibly present.”** When built properly from a complete dataset:
 
-- Nếu trả **không có**, mục đó không thuộc tập đã nạp.
-- Nếu trả **có thể có**, kết quả **có thể là false positive**.
-- Ứng dụng có thể kiểm tra lại bằng chỉ mục exact trong hạ tầng nội bộ để xác nhận.
+- If it returns **not present**, the item is not in the loaded set.
+- If it returns **possibly present**, the result **may be a false positive**.
+- The application can confirm against an exact index inside internal infrastructure.
 
-Không nên từ chối một mật khẩu chỉ vì Bloom filter trả “có thể có” mà không đánh giá trải nghiệm false positive theo chính sách. Một lỗi xây chỉ mục, cập nhật snapshot thiếu dữ liệu hoặc hỏng file cũng có thể tạo **false negative vận hành**; thuộc tính lý thuyết của Bloom filter không bảo vệ trước pipeline lỗi.
+Do not reject a password solely on a Bloom filter “possibly present” without evaluating the false-positive UX impact under policy. An indexing bug, incomplete snapshot update, or corrupted file can also cause **operational false negatives**; Bloom filter theory does not protect against broken pipelines.
 
-## 8. Python: tạo index kiểm thử từ digest hợp lệ
+## 8. Python: building a test index from valid digests
 
-Ví dụ dưới đây minh họa **chỉ mục trong bộ nhớ dành cho unit test và prototype nhỏ**. Nó chỉ nhận dòng `SHA1_HEX:COUNT`, giới hạn số dòng để tránh dùng quá nhiều RAM, xác minh định dạng và **không giữ mật khẩu bản rõ trong index**.
+The example below illustrates an **in-memory index for unit tests and small prototypes**. It accepts only `SHA1_HEX:COUNT` lines, caps row count to avoid excessive RAM usage, validates formatting, and **keeps plaintext passwords out of the index**.
 
-Các mật khẩu mẫu chỉ dùng để tạo **fixture tổng hợp**; đây không phải một bộ dữ liệu rò rỉ thực sự. Trong production, nạp snapshot hợp pháp thông qua pipeline cập nhật và storage được tối ưu, không dùng một chuỗi Python khổng lồ làm nguồn dữ liệu.
+Sample passwords are used solely to generate **synthetic fixtures**; this is not an actual breach dataset. In production, load lawful snapshots via an update pipeline and optimized storage rather than embedding a giant Python list as a data source.
 
 ```python
 import hashlib
@@ -191,7 +191,7 @@ from typing import Iterable
 
 
 class SnapshotError(Exception):
-    """Nguồn dữ liệu offline hỏng hoặc chưa sẵn sàng."""
+    """Offline data source is corrupted or not ready."""
 
 
 class ScreeningStatus(str, Enum):
@@ -224,7 +224,7 @@ def parse_snapshot(
         if total_rows > MAX_EXAMPLE_ROWS:
             raise SnapshotError("Example row limit exceeded")
 
-        # Chỉ xử lý chuỗi từ file nhập liệu; KHÔNG sửa password.
+        # Only strip line endings from input file; DO NOT alter password.
         line = raw_line.rstrip("\r\n")
         match = HEX_LINE.fullmatch(line)
         if match is None:
@@ -245,7 +245,7 @@ def prepare_password(raw_password: str) -> str:
     if not isinstance(raw_password, str):
         raise TypeError("Expected Unicode password")
 
-    # Ví dụ chọn NFC; phải áp dụng cùng policy khi hash/verify.
+    # Example picks NFC; must apply the same policy during hash/verify.
     prepared = unicodedata.normalize("NFC", raw_password)
     if len(prepared.encode("utf-8")) > MAX_PASSWORD_BYTES:
         raise ValueError("Password exceeds byte limit")
@@ -253,8 +253,8 @@ def prepare_password(raw_password: str) -> str:
 
 
 def sha1_lookup_hex(prepared_password: str) -> str:
-    # CHỈ dùng để kiểm tra corpus tương thích, KHÔNG lưu
-    # digest này làm password verifier.
+    # ONLY for checking compatible corpora; DO NOT store
+    # this digest as a password verifier.
     return hashlib.sha1(
         prepared_password.encode("utf-8")
     ).hexdigest().upper()
@@ -273,7 +273,7 @@ def check_offline(
 
 
 def fixture_line(password: str, occurrence_count: int = 1) -> str:
-    # Chỉ dùng trong TEST để tạo digest của dữ liệu giả.
+    # For TESTS only, to generate digests from synthetic data.
     digest = sha1_lookup_hex(prepare_password(password))
     return f"{digest}:{occurrence_count}"
 
@@ -297,20 +297,20 @@ assert check_offline(
 ) == ScreeningStatus.UNAVAILABLE
 ```
 
-### Điều gì trong ví dụ là quyết định bảo mật?
+### Which parts of the example are security decisions?
 
-- **`parse_snapshot()` từ chối dòng hỏng** và snapshot rỗng; không âm thầm coi một file trống là “không có mật khẩu bị lộ”.
-- **`COUNT > 0`** nghĩa là digest được đưa vào blocklist. Giá trị count có thể dùng để phân tích bộ dữ liệu, nhưng không cần lưu vào index chỉ để tra cứu membership.
-- **`prepare_password()`** và hàm password hashing thật phải dùng cùng quy tắc NFC/UTF-8; không tự lower-case hoặc trim chuỗi mật khẩu.
-- **`check_offline()` trả ba trạng thái**. `UNAVAILABLE` không được xử lý như `NOT_FOUND`.
-- **`MAX_EXAMPLE_ROWS`** là giới hạn an toàn cho **ví dụ nhỏ**, không phải kích thước tối đa mà một corpus production nên có.
-- Khi chạy kiểm thử, không in password, digest, salt hoặc verifier vào log và không dùng dữ liệu khách hàng thật.
+- **`parse_snapshot()` rejects malformed lines** and empty snapshots; never silently treat an empty file as “no breached passwords.”
+- **`COUNT > 0`** puts the digest into the blocklist. Counts may help analyze datasets, yet need not be stored in the index solely for membership checks.
+- **`prepare_password()`** and the real password hashing function must share the exact same NFC/UTF-8 rule; never silently lowercase or trim password strings.
+- **`check_offline()` returns three states**. `UNAVAILABLE` must never be handled like `NOT_FOUND`.
+- **`MAX_EXAMPLE_ROWS`** is a safety cap for **small examples**, not the maximum size a production corpus should support.
+- During testing, never print passwords, digests, salts, or verifiers to logs, and never use real customer data.
 
-Trong production, một parser có thể cần phát hiện dòng trùng, số lượng bất thường, checksum sai, version mismatch, encoding không hợp lệ và giới hạn dung lượng trước khi xây chỉ mục. Tập index được duyệt cần được xuất bản theo snapshot **bất biến** thay vì để request đăng ký đọc một file đang bị ghi dở.
+In production, a parser may also need to detect duplicate rows, abnormal counts, bad checksums, version mismatches, invalid encodings, and size limits before building the index. Approved indexes must be published as **immutable** snapshots instead of letting registration requests read partially written files.
 
-## 9. Python: nối offline screening với Argon2id password hashing
+## 9. Python: connecting offline screening to Argon2id password hashing
 
-Giả sử dịch vụ đã có một `OfflineSnapshot` hợp lệ, có thể viết luồng xử lý như sau. Đây là **mã minh họa logic chính sách**, chưa bao gồm CSDL, xác minh danh tính, API HTTP hay rate limiting.
+Assuming the service holds a valid `OfflineSnapshot`, the flow can be written as follows. This is **illustrative policy logic**, omitting the DB, identity verification, HTTP API, and rate limiting.
 
 ```python
 from dataclasses import dataclass
@@ -319,11 +319,11 @@ from argon2 import PasswordHasher, Type
 
 
 class PasswordRejected(Exception):
-    """Mật khẩu bị từ chối theo chính sách."""
+    """Password rejected by policy."""
 
 
 class ScreeningUnavailable(Exception):
-    """Không thể xác nhận tình trạng mật khẩu."""
+    """Unable to confirm password status."""
 
 
 @dataclass(frozen=True)
@@ -335,7 +335,7 @@ class NewPasswordVerifier:
 
 hasher = PasswordHasher(
     type=Type.ID,
-    memory_cost=65536,  # KiB, chỉ minh họa; phải benchmark
+    memory_cost=65536,  # KiB, illustrative only; must benchmark
     time_cost=3,
     parallelism=1,
 )
@@ -349,13 +349,13 @@ def create_verifier(
     result = check_offline(prepared, snapshot)
 
     if result is ScreeningStatus.UNAVAILABLE:
-        # Fail-closed cho chính sách bắt buộc screening.
+        # Fail-closed for mandatory screening policy.
         raise ScreeningUnavailable("Password screening unavailable")
     if result is ScreeningStatus.BREACHED:
         raise PasswordRejected("Choose a different password")
 
-    # Các quy tắc khác như độ dài tối thiểu và mật khẩu phổ biến
-    # vẫn cần chạy theo policy sản phẩm.
+    # Other rules like minimum length and common passwords
+    # must still run per product policy.
     assert snapshot is not None
     encoded = hasher.hash(prepared)
 
@@ -377,272 +377,272 @@ assert hasher.verify(
 assert record.screening_version == "synthetic-fixture-v1"
 ```
 
-**Phân biệt rõ:** SHA-1 chỉ tạo khóa tra cứu `digest_hex` trong snapshot offline; **cột mật khẩu trong CSDL phải lưu `encoded_hash` Argon2id** chứa salt ngẫu nhiên và tham số chi phí. Không ghi `digest_hex` vào user record để “sau này tiện tra lại” vì nó là digest nhanh, dễ dùng để thử đoán mật khẩu yếu khi CSDL lộ.
+**Clear distinction:** SHA-1 only produces the lookup key `digest_hex` for the offline snapshot; **the password column in the DB must store the Argon2id `encoded_hash`** containing a random salt and cost parameters. Never write `digest_hex` onto the user record “for convenient re-checking later,” since it is a fast digest easily exploited to crack weak passwords if the DB leaks.
 
-Thông tin `screening_version` có thể hữu ích cho audit khi được thiết kế phù hợp, nhưng không phải bằng chứng rằng mật khẩu **chắc chắn an toàn** và không đủ để tái sàng lọc sau này nếu không có mật khẩu gốc. Tránh đưa version và trạng thái screening thành dữ liệu công khai về mật khẩu của tài khoản.
+`screening_version` can be useful for audits when designed carefully, yet it is neither proof that the password is **guaranteed safe** nor sufficient to re-screen later without the original password. Avoid turning screening versions and statuses into publicly exposed info about an account's password.
 
-### Lưu ý khi thực thi thực tế
+### Practical execution notes
 
-- Kiểm tra **blocklist ngắn** (các mật khẩu quá phổ biến và giá trị theo bối cảnh) có thể chạy trước lookup corpus lớn.
-- Nếu một bước kiểm tra thất bại, không ghi verifier mới rồi coi như đã hoàn tất quy trình bắt buộc.
-- Với **đổi mật khẩu**, giữ nguyên verifier cũ nếu screening bị từ chối hoặc không sẵn sàng.
-- Với **reset**, phải kiểm tra token khôi phục còn hợp lệ và chỉ tiêu thụ token khi thao tác đổi mật khẩu đã commit thành công; đừng coi thành công screening là bằng chứng được quyền reset.
-- Với **đăng ký**, CSDL và luồng kích hoạt tài khoản phải đảm bảo không có tài khoản sử dụng mật khẩu chưa được kiểm tra trong lúc các thao tác khác thất bại.
-- Trong Python, mật khẩu có thể tồn tại tạm thời trong bộ nhớ runtime; tránh nhân bản, ghi log hoặc lưu vào queue bền lâu. Không tuyên bố một chương trình Python có thể chắc chắn xóa toàn bộ bản sao mật khẩu khỏi RAM.
+- A **short blocklist** (very common passwords and context-specific values) can be checked before looking up a huge corpus.
+- If any check fails, do not write a new verifier and consider mandatory screening complete.
+- On **password change**, keep the old verifier if screening rejects the password or is unavailable.
+- On **reset**, verify the recovery token is valid and consume it only after the password change commits successfully; never treat passing screening as proof of authorization to reset.
+- On **registration**, DB and account-activation flows must ensure no account ends up with an unscreened password if other operations fail.
+- In Python, passwords can persist transiently in runtime memory; avoid copying, logging, or putting them into durable queues. Never claim a Python program can reliably scrub all password copies from RAM.
 
-## 10. Snapshot lifecycle: tải, xác thực, xuất bản và rollback
+## 10. Snapshot lifecycle: download, validate, publish, and rollback
 
-Một index offline chỉ có ích khi **đầy đủ theo kỳ vọng, đúng định dạng và đủ mới**. Đường cập nhật là một phần của bảo mật, không chỉ tác vụ dữ liệu.
+An offline index is only useful when it is **expectedly complete, properly formatted, and sufficiently fresh**. The update pipeline is part of security, not merely a data job.
 
-### Quy trình cập nhật đề xuất
+### Recommended update workflow
 
-1. **Lựa chọn nguồn đã được phê duyệt:** xem xét phạm vi sử dụng, giấy phép, provenance và cơ chế công bố phiên bản mới.
-2. **Tải ở job tách biệt:** dùng nguồn mạng được giới hạn, TLS và chính sách outbound. Không tải lại toàn bộ snapshot trong request đăng ký.
-3. **Xác thực artifact:** kiểm tra checksum/chữ ký từ nguồn đáng tin theo quy trình nguồn phát hành, kích thước kỳ vọng, encoding, số dòng, cấu trúc digest và metadata phiên bản.
-4. **Xây candidate index:** tạo file/chỉ mục mới trong vùng staging, không sửa index hiện đang phục vụ request.
-5. **Kiểm thử candidate:** tra một bộ digest fixture tổng hợp, kiểm tra kết quả có/không khớp, dữ liệu không rỗng và giới hạn tài nguyên.
-6. **Xuất bản nguyên tử:** chuyển một con trỏ/manifest/symlink hoặc key phiên bản sang index mới **sau khi** đã hoàn tất; request đang chạy có thể dùng snapshot cũ đã nạp.
-7. **Theo dõi:** ghi version, thời điểm công bố, lỗi parse, tuổi snapshot, số bản ghi và hiệu năng lookup; không ghi digest hoặc mật khẩu của request.
-8. **Rollback có kiểm soát:** nếu index mới hỏng hoặc gây quá tải, quay về **snapshot hợp lệ gần nhất** theo chính sách.
-9. **Dọn dữ liệu cũ:** giới hạn thời gian lưu bản phát hành, loại bỏ file tạm/bản raw không còn cần và bảo vệ backup.
+1. **Select an approved source:** review usage scope, licensing, provenance, and release-publication mechanisms.
+2. **Download in a separate job:** use restricted network egress, TLS, and outbound policies. Never download entire snapshots inside registration requests.
+3. **Validate the artifact:** check checksums/signatures from a trusted source per publisher procedure, expected size, encoding, line count, digest syntax, and version metadata.
+4. **Build candidate index:** write new files/indexes in a staging area without touching the live index serving requests.
+5. **Test candidate:** query a synthetic fixture suite, verify match/non-match results, non-emptiness, and resource bounds.
+6. **Atomic publish:** switch a pointer/manifest/symlink or version key to the new index **after** completion; in-flight requests can finish using the already-loaded old snapshot.
+7. **Monitor:** record version, publish timestamp, parse errors, snapshot age, record count, and lookup latency; never log request digests or passwords.
+8. **Controlled rollback:** if the new index is corrupted or causes overload, revert to the **most recent valid snapshot** per policy.
+9. **Clean up old data:** bound release retention, remove unneeded temp/raw files, and protect backups.
 
-### Các bất biến cần giữ
+### Invariants to uphold
 
 ```text
-ACTIVE_INDEX phải luôn trỏ tới một snapshot đã được kiểm tra.
+ACTIVE_INDEX must always point to a validated snapshot.
 
-Không bao giờ đọc một file đang được import một nửa.
+Never read a file that is half-imported.
 
-Không bao giờ gọi "không tìm thấy" khi index chưa nạp được.
+Never report "not found" when the index failed to load.
 
-Chuyển version là nguyên tử hoặc có protocol nhất quán giữa replica.
+Version switches are atomic or follow a consistent protocol across replicas.
 
-Không ghi password/digest của người dùng vào index cập nhật.
+Never write user passwords/digests into the update index.
 ```
 
-Nếu dịch vụ chạy nhiều pod, phải quyết định **mỗi pod giữ index nào**, cách phân phối artifact, khi nào được chuyển version và cách phát hiện pod còn dùng dữ liệu cũ. Một pod đọc v1 và pod khác đọc v2 có thể chặn cùng mật khẩu khác nhau; trong giai đoạn rollout ngắn phải có cơ chế quan sát, nhưng với chính sách nghiêm ngặt nên quản lý version tập trung và kiểm soát tính nhất quán.
+If the service runs across multiple pods, decide **which index each pod holds**, how artifacts are distributed, when versions switch, and how to detect pods still running stale data. One pod reading v1 while another reads v2 can reject the same password inconsistently; during brief rollouts, provide observability, and for strict policies enforce centralized version governance and consistency checks.
 
-## 11. Benchmark và năng lực vận hành
+## 11. Benchmarks and operational capacity
 
-Kiểm tra offline giảm số network request ra ngoài nhưng không miễn phí. Tải corpus, giữ index trong RAM, đọc disk và tính digest đều có chi phí.
+Offline checking cuts external network calls but is not free. Loading corpora, keeping indexes in RAM, reading disk, and hashing all carry costs.
 
-Những số liệu cần đo:
+Metrics to measure:
 
-| Chỉ số | Giúp trả lời |
+| Metric | Helps answer |
 | --- | --- |
-| **Lookup p50/p95/p99** | Người dùng phải chờ bao lâu ở bước screening? |
-| **Peak RSS và thời gian load index** | Một pod/container có đủ RAM, đặc biệt khi chuyển snapshot không? |
-| **Disk footprint và I/O** | Corpus và chỉ mục có phù hợp tầng lưu trữ, khởi động hoặc autoscale không? |
-| **Snapshot age/version** | Dữ liệu đang phục vụ có quá cũ so với chính sách không? |
-| **Hit rate tổng hợp** | Bao nhiêu mật khẩu mới bị từ chối vì match? |
-| **Unavailable/parse error rate** | Có đang bỏ qua kiểm soát vì dữ liệu hỏng hoặc thiếu không? |
-| **Throughput dưới tải đăng ký/đổi/reset** | Lookup và Argon2id hash có cạnh tranh CPU/RAM vượt ngân sách không? |
+| **Lookup p50/p95/p99** | How long do users wait during screening? |
+| **Peak RSS and index load time** | Does a pod/container have enough RAM, especially during snapshot swaps? |
+| **Disk footprint and I/O** | Do the corpus and index fit storage tiers, startup, and autoscaling? |
+| **Snapshot age/version** | Is active data too stale relative to policy? |
+| **Aggregate hit rate** | How many new passwords are rejected for matching? |
+| **Unavailable/parse error rate** | Are controls being bypassed due to broken or missing data? |
+| **Throughput under reg/change/reset load** | Do lookups and Argon2id hashing contend for CPU/RAM past budget? |
 
-Không log **password, digest SHA-1 đầy đủ, salt, verifier Argon2id hoặc token reset** vào metric để tính hit rate. Chỉ cần đếm kết quả tổng hợp theo khoảng thời gian và version với quyền truy cập phù hợp.
+Never log **passwords, full SHA-1 digests, salts, Argon2id verifiers, or reset tokens** in metrics to calculate hit rates. Only count aggregate outcomes by time bucket and version with appropriate access controls.
 
-### Tách chi phí screening khỏi chi phí password hashing
+### Separating screening cost from password-hashing cost
 
-Ví dụ giả định một lượt đăng ký:
+Hypothetical example of a single registration request:
 
-| Bước | Thời gian minh họa |
+| Step | Illustrative time |
 | --- | ---: |
-| Kiểm tra đầu vào, chuẩn hóa UTF-8 | 1 ms |
-| Lookup index offline đã nạp | 2 ms |
-| Kiểm tra chính sách bổ sung | 3 ms |
-| Argon2id tạo verifier | 145 ms |
-| Ghi CSDL và kết thúc | 20 ms |
-| **Tổng minh họa** | **171 ms** |
+| Input validation, UTF-8 normalization | 1 ms |
+| Loaded offline index lookup | 2 ms |
+| Additional policy checks | 3 ms |
+| Argon2id verifier generation | 145 ms |
+| DB write and completion | 20 ms |
+| **Illustrative total** | **171 ms** |
 
-**Các số trên chỉ là giả định**, không phải kết quả đo hay mục tiêu SLO. Trong thực tế, thời gian load snapshot lúc khởi động, cache miss, I/O hoặc lỗi disk có thể làm lookup chậm bất thường. Dùng trace và benchmark hạ tầng thật để xác định phần nào là nút nghẽn.
+**These numbers are purely hypothetical**, not measured results or SLO targets. In practice, snapshot loading on startup, cache misses, I/O, or disk errors can make lookups unusually slow. Use tracing and real infrastructure benchmarks to pinpoint bottlenecks.
 
-Không kết luận mọi lỗi chậm của đăng ký do screening: Argon2id có chi phí tính toán có chủ đích. Nếu hệ thống chỉ cho phép một số phép KDF đồng thời để giữ RAM an toàn, queue wait cũng có thể làm p99 tăng; cần đo riêng thời gian lookup, thời gian KDF và chờ slot.
+Do not blame every slow registration on screening: Argon2id has deliberate computational cost. If the system caps concurrent KDF executions to keep RAM safe, queue waits can also raise p99; measure lookup time, KDF time, and slot wait time separately.
 
-## 12. Chính sách khi dữ liệu offline không sẵn sàng
+## 12. Policy when offline data is unavailable
 
-Ngay cả một index cục bộ cũng có thể thất bại: file bị hỏng, pod chưa tải xong, disk không đọc được, snapshot quá cũ theo chính sách hoặc quá trình triển khai bị lỗi.
+Even a local index can fail: corrupted files, pod still starting up, unreadable disk, snapshot staler than policy permits, or failed deployments.
 
-Phải phân biệt **ba kết quả**:
+Distinguish **three outcomes**:
 
-| Trạng thái | Ý nghĩa | Hướng xử lý thông thường |
+| Status | Meaning | Typical handling |
 | --- | --- | --- |
-| `BREACHED` | Digest khớp bản ghi trong snapshot được chấp nhận | Từ chối mật khẩu, yêu cầu chọn giá trị khác |
-| `NOT_FOUND` | Snapshot hợp lệ không có digest đó | Tiếp tục các kiểm soát còn lại; không tuyên bố mật khẩu chắc chắn an toàn |
-| `UNAVAILABLE` | Không có kết luận đáng tin vì snapshot/lookup lỗi | Chọn một phương án dự phòng **đã được phê duyệt**; không ngầm đổi thành `NOT_FOUND` |
+| `BREACHED` | Digest matched a record in an accepted snapshot | Reject password; require choosing another value |
+| `NOT_FOUND` | Valid snapshot does not contain that digest | Continue remaining controls; never claim the password is guaranteed safe |
+| `UNAVAILABLE` | No reliable conclusion due to snapshot/lookup error | Use an **approved** fallback; never silently convert to `NOT_FOUND` |
 
-Với chính sách **bắt buộc sàng lọc**, cách đơn giản và dễ kiểm toán là **không hoàn tất đặt mật khẩu khi dữ liệu không sẵn sàng**, thông báo dịch vụ tạm thời có vấn đề và cho người dùng thử lại.
+Under a **mandatory screening** policy, the simplest and most auditable option is **not completing password setup while data is unavailable**, informing the user of a temporary issue and asking them to retry.
 
-Nếu doanh nghiệp thiết kế fallback, có thể dùng **snapshot cũ còn trong giới hạn tuổi** hoặc một **blocklist cục bộ tối thiểu** khi được chính sách cho phép. Phải ghi nhận rõ đang dùng dữ liệu nào, độ phủ giảm ra sao và cơ chế kiểm tra bù. Không âm thầm coi kết quả từ snapshot cũ là tương đương nguồn mới.
+If the business designs a fallback, it can use a **previous snapshot still within age bounds** or a **minimal local blocklist** where policy allows. Record clearly which dataset was used, how coverage degraded, and what retroactive check applies. Never silently treat stale snapshot results as equivalent to fresh sources.
 
-Thông báo phù hợp:
+Appropriate message:
 
-> Hiện chưa thể kiểm tra mật khẩu. Vui lòng thử lại sau.
+> Unable to check password right now. Please try again later.
 
-Tránh nói “Mật khẩu này không bị lộ” khi index lỗi, hoặc hiển thị digest, đường dẫn file, thư viện và stack trace cho người dùng cuối.
+Avoid saying “This password is not breached” when the index fails, and never expose digests, file paths, library names, or stack traces to end users.
 
-## 13. Quyền riêng tư và bảo vệ dữ liệu trong hạ tầng nội bộ
+## 13. Privacy and data protection inside internal infrastructure
 
-**Offline** không tự động có nghĩa **không thể rò rỉ**. Dữ liệu vẫn có thể đi qua request body, web server logs, APM, crash dumps, memory snapshots, disk cache hoặc pipeline ETL.
+**Offline** does not automatically mean **leak-proof**. Data still flows through request bodies, web server logs, APM, crash dumps, memory snapshots, disk caches, and ETL pipelines.
 
-Những quy tắc nên áp dụng:
+Rules to enforce:
 
-- **Không ghi mật khẩu mới, mật khẩu đã chuẩn hóa hoặc digest lookup** vào log, analytics, tracing và hàng đợi sự kiện.
-- Không tạo một endpoint công khai cho phép thử các mật khẩu ứng viên không giới hạn để kiểm tra index; cần rate limiting và chống abuse.
-- Không gửi mật khẩu tới công cụ metrics, dịch vụ bên thứ ba hoặc client-side session replay.
-- **Giới hạn quyền đọc corpus** theo nhu cầu thực tế; service xác thực chỉ cần quyền tra cứu index read-only, không cần quyền sửa dữ liệu.
-- Chỉ job cập nhật mới có quyền publish snapshot; không để request đăng ký tự ghi vào index.
-- Bảo vệ file corpus và bản backup bằng phân quyền, mã hóa lưu trữ khi phù hợp, kiểm soát vòng đời và audit.
-- Không lưu **plaintext corpus** nếu một định dạng digest đã được phê duyệt đáp ứng nhu cầu.
-- Tránh đưa email, tên người dùng hoặc thông tin nhận dạng vào bảng tra cứu digest không cần thiết.
+- **Never write new passwords, normalized passwords, or lookup digests** to logs, analytics, traces, or event queues.
+- Do not expose a public endpoint allowing unlimited candidate password probes against the index; enforce rate limiting and anti-abuse.
+- Never send passwords to metrics tools, third-party services, or client-side session replay.
+- **Restrict corpus read permissions** to operational need; the auth service needs read-only index lookup access, not write privileges.
+- Only the update job should have permission to publish snapshots; never let registration requests write into the index.
+- Protect corpus files and backups with access controls, encryption at rest where appropriate, lifecycle controls, and auditing.
+- Do not store a **plaintext corpus** if an approved digest format meets requirements.
+- Avoid putting emails, usernames, or identifying information into digest lookup tables unnecessarily.
 
-Một corpus băm bằng SHA-1 có thể chứa các mật khẩu dễ đoán. Nó không được xem là bí mật cấp cao như pepper, nhưng vẫn là **dữ liệu phòng vệ nhạy cảm** cần quản trị để tránh phát tán, lạm dụng hoặc rò rỉ thông tin nguồn.
+A SHA-1-hashed corpus can still contain easily guessed passwords. While not a high-tier secret like a pepper, it remains **sensitive defensive data** requiring governance to prevent distribution, misuse, or source leakage.
 
-### Server-side offline lookup hay client-side offline lookup?
+### Server-side or client-side offline lookup?
 
-Kiểm tra trong trình duyệt hoặc ứng dụng di động mà không gọi mạng có thể giúp giảm độ trễ hoặc hỗ trợ offline UX, nhưng **không thể là lớp thực thi chính sách đáng tin duy nhất**: client có thể bị sửa, bỏ qua kiểm tra hoặc sử dụng snapshot cũ.
+Checking inside the browser or mobile app without network calls can reduce latency or help offline UX, yet **cannot act as the sole trusted policy enforcement layer**: clients can be modified, bypass checks, or use stale snapshots.
 
-Nếu server cần chắc chắn mật khẩu mới đạt điều kiện, server phải thực hiện **kiểm tra có thẩm quyền** trước khi lưu verifier. Client-side có thể đưa cảnh báo sớm, nhưng không thay thế validation của backend.
+If the server needs assurance that new passwords meet criteria, the server must perform the **authoritative check** before saving the verifier. Client-side checks can give early warnings, not replace backend validation.
 
-## 14. Kiểm tra mật khẩu của tài khoản cũ mà không biết bản rõ
+## 14. Checking legacy account passwords without knowing plaintext
 
-Hệ thống đang lưu password verifier Argon2id có salt và work factor. Người quản trị muốn quét toàn bộ CSDL xem ai dùng mật khẩu đã lộ trong snapshot mới.
+The system stores salted, cost-configured Argon2id password verifiers. An administrator wants to scan the entire DB to see whose password appears in a new breached snapshot.
 
-**Không thể trực tiếp dùng SHA-1 corpus lookup để làm điều đó.** Argon2id verifier không phải SHA-1 của mật khẩu gốc và không giải mã ra mật khẩu. Salt và tham số riêng càng khiến việc so sánh trực tiếp với corpus không hợp lệ.
+**You cannot directly use a SHA-1 corpus lookup to do that.** An Argon2id verifier is not the SHA-1 of the original password and does not decrypt back to it. Per-record salts and parameters make direct comparison with the corpus invalid as well.
 
-Những phương án hợp lý:
+Valid options:
 
-1. Khi người dùng **đổi hoặc reset** mật khẩu, kiểm tra giá trị mới trước khi lưu.
-2. Khi người dùng **đăng nhập thành công**, nếu chính sách cho phép, kiểm tra mật khẩu họ vừa nhập rồi yêu cầu thay mật khẩu nếu bị lộ, nhưng chỉ sau khi đã xác minh đúng và theo luồng chống enumeration.
-3. Khi có bằng chứng sự cố cụ thể ảnh hưởng nhóm tài khoản, thực hiện **quy trình ứng phó và đặt lại mật khẩu** phù hợp.
-4. Kết hợp MFA, kiểm soát đăng nhập bất thường và bảo vệ CSDL/backup; không coi snapshot là cách duy nhất quản lý rủi ro.
+1. When a user **changes or resets** their password, check the new value before saving.
+2. When a user **logs in successfully**, if policy permits, screen the password they just entered and require a password change if breached—only after valid verification and within an anti-enumeration flow.
+3. When concrete incident evidence implicates a group of accounts, execute an appropriate **incident response and password reset workflow**.
+4. Combine MFA, anomalous-login controls, and DB/backup protection; never treat snapshots as the only risk-management tool.
 
-**Rehash mật khẩu đã lộ không biến nó thành mật khẩu mới.** Nếu bí mật đã được nhiều bên biết, tăng work factor có thể tăng chi phí thử đoán nhưng người dùng vẫn nên chọn mật khẩu **khác và riêng cho dịch vụ**.
+**Rehashing a breached password does not turn it into a new password.** If a secret is already known to multiple parties, raising the work factor increases guessing cost, yet the user should still pick a **different password unique to the service**.
 
-Không đề nghị lưu tạm mật khẩu bản rõ hoặc tạo kho `sha1(password)` cạnh verifier chỉ để tiện chạy quét nền về sau: điều đó mở thêm bề mặt rò rỉ khiến một phần lợi ích của password hashing bị suy giảm.
+Never propose temporarily storing plaintext passwords or keeping a `sha1(password)` column alongside verifiers just to simplify future background scans: doing so opens a new leak surface that undermines part of password hashing's protection.
 
-## 15. Sai lầm triển khai thường gặp
+## 15. Common implementation mistakes
 
-| Sai lầm | Tác động | Cách làm phù hợp |
+| Mistake | Impact | Proper approach |
 | --- | --- | --- |
-| “Offline” được hiểu là dùng danh sách đoán password để bẻ hash người dùng | Sai phạm vi bảo vệ và tăng nguy cơ xử lý dữ liệu nhạy cảm | Chỉ sàng lọc mật khẩu ứng viên đang được người dùng thiết lập |
-| Tải nguyên corpus từ mạng cho mỗi request | Độ trễ lớn, phụ thuộc bên ngoài và dễ quá tải | Cập nhật snapshot qua job tách biệt, lookup tại chỗ |
-| Lưu danh sách mật khẩu lộ ở dạng plaintext không cần thiết | Tạo kho dữ liệu nhạy cảm mới | Dùng corpus digest hợp lệ, giới hạn quyền và vòng đời |
-| Dùng `SHA1(password)` làm password verifier sau khi tra lookup | Khi CSDL lộ, đối thủ kiểm tra ứng viên cực nhanh | Chỉ dùng digest để tra cứu, lưu Argon2id/scrypt/bcrypt/PBKDF2 |
-| Chỉ lưu `SHA1(password)` để “quét lại sau” | Tạo chỉ mục đoán mật khẩu nhanh gắn với từng tài khoản | Không lưu digest tra cứu cạnh account |
-| Corpus bị lỗi nhưng hàm trả `NOT_FOUND` | Bỏ qua chính sách và cho qua mật khẩu có thể đã lộ | Dùng trạng thái `UNAVAILABLE` độc lập |
-| Coi không tìm thấy là “chắc chắn an toàn” | Dữ liệu có giới hạn, có thể thiếu hoặc cũ | Nêu rõ phạm vi kết quả và kết hợp chính sách khác |
-| Làm `lowercase`/`trim` mật khẩu chỉ để tra cứu | Sai lệch với mật khẩu được hash và xác minh | Dùng chính sách byte và Unicode nhất quán |
-| Nạp toàn bộ dữ liệu lớn vào Python `set` mà không đo RAM | OOM khi khởi động hoặc reload | Benchmark RSS, dùng index đĩa/snapshot phù hợp |
-| Dùng Bloom filter positive làm match chắc chắn | Từ chối nhầm mật khẩu vì false positive | Xác nhận lại bằng exact lookup hoặc thiết kế chính sách minh bạch |
-| Đọc file snapshot khi job ETL đang ghi | Kết quả thiếu, false negative và parser lỗi | Publish index bất biến/atomic theo version |
-| Tập dữ liệu không có chữ ký/checksum/validation | Có thể bị sửa, lỗi import hoặc thiếu bản ghi | Xác minh nguồn và artifact theo quy trình phê duyệt |
-| Log password/digest vào telemetry | Rò rỉ thêm bí mật vốn đang được kiểm tra | Chỉ log kết quả tổng hợp và snapshot version |
-| Dựa hoàn toàn vào kiểm tra client-side | Client có thể bỏ qua hoặc sửa kết quả | Backend thực thi kiểm tra trước khi lưu verifier |
-| Chặn password nhưng cho đường reset bỏ qua | Tạo đường đặt mật khẩu yếu hơn | Thống nhất chính sách ở đăng ký/đổi/reset |
+| Interpreting “offline” as running password guessing lists to crack user hashes | Wrong defense scope and elevated sensitive-data risk | Screen only candidate passwords currently being set by users |
+| Downloading the whole corpus over the network per request | High latency, external dependency, and overload risk | Update snapshots via a separate job; query locally |
+| Storing breached-password lists in plaintext unnecessarily | Creates a new sensitive data store | Use valid digest corpora with restricted permissions and lifecycles |
+| Using `SHA1(password)` as the password verifier after lookup | If DB leaks, adversaries test candidates at extreme speed | Use digests only for lookup; store Argon2id/scrypt/bcrypt/PBKDF2 |
+| Storing `SHA1(password)` alongside accounts “to re-scan later” | Creates a fast password-guessing index tied to every user | Never store lookup digests next to accounts |
+| Returning `NOT_FOUND` when the corpus fails | Bypasses policy and lets potentially breached passwords through | Use a separate `UNAVAILABLE` status |
+| Treating absence as “definitely safe” | Data has limits and may be incomplete or stale | State result scope clearly and pair with other policies |
+| Lowercasing/`trim`ming passwords only for lookup | Mismatches the password actually hashed and verified | Apply consistent byte and Unicode policies |
+| Loading massive datasets into a Python `set` without measuring RAM | OOM crashes on startup or reload | Benchmark RSS; use disk indexes/appropriate snapshots |
+| Treating Bloom filter positives as definitive matches | False rejections due to false positives | Confirm with exact lookup or design transparent policy |
+| Reading snapshot files while the ETL job is writing | Incomplete results, false negatives, parser crashes | Publish immutable/atomic versioned indexes |
+| Using datasets without signatures/checksums/validation | Vulnerable to tampering, broken imports, or missing records | Verify sources and artifacts via an approved process |
+| Logging passwords/digests in telemetry | Leaks the very secrets being screened | Log only aggregate outcomes and snapshot version |
+| Relying purely on client-side checks | Clients can skip or tamper with results | Backend enforces checks before saving verifiers |
+| Blocking passwords on registration while letting reset skip checks | Leaves a weaker password-setting path | Unify policy across registration, change, and reset |
 
-## 16. Kiểm thử end-to-end
+## 16. End-to-end testing
 
-### Ma trận tình huống
+### Test scenario matrix
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| Mật khẩu có digest nằm trong snapshot | `BREACHED`, không tạo verifier mới |
-| Mật khẩu không có digest trong snapshot | `NOT_FOUND`, tiếp tục chính sách và KDF |
-| Không có snapshot active | `UNAVAILABLE`, không coi là mật khẩu đã đạt |
-| Snapshot rỗng, sai cú pháp, sai checksum hoặc thiếu dòng | Không publish, giữ snapshot hợp lệ theo chính sách |
-| Snapshot có `COUNT=0` ở một mục padding/giả | Không coi là mục bị lộ nếu schema nguồn có nghĩa đó |
-| Unicode dạng dựng sẵn/kết hợp theo policy NFC | Screening và Argon2id dùng cùng byte đã chuẩn hóa |
-| Mật khẩu có dấu cách đầu hoặc cuối | Không bị trim nếu policy không quy định |
-| Mật khẩu quá lớn | Bị từ chối trước khi cấp phát hoặc hash nặng |
-| Đổi mật khẩu mới bị chặn | Verifier cũ không bị ghi đè |
-| Reset token hợp lệ nhưng screening unavailable | Không commit đổi mật khẩu theo chính sách bắt buộc |
-| Hai tài khoản dùng cùng mật khẩu không bị chặn trong test | Hash Argon2id khác nhau nhờ salt riêng |
-| Cập nhật snapshot trong lúc có request | Mỗi request dùng một version hợp lệ, không đọc chỉ mục nửa chừng |
-| Index mới có lỗi, rollback | Không để tình trạng index trống nhận mọi mật khẩu |
-| Dùng Bloom filter | Positive giả được exact lookup xử lý đúng |
-| Tải lớn cùng nhiều lượt tạo hash | p95/p99, RAM/CPU và queue vẫn được giám sát |
-| Kiểm tra dữ liệu log/metrics | Không có password, digest SHA-1 hay verifier gắn người dùng |
-| Tài khoản legacy có verifier PBKDF2/bcrypt | Không cố suy mật khẩu gốc từ hash để tra offline |
+| Password whose digest is in snapshot | `BREACHED`; no new verifier created |
+| Password whose digest is absent from snapshot | `NOT_FOUND`; continue policy and KDF |
+| No active snapshot | `UNAVAILABLE`; never treated as passing |
+| Empty, malformed, bad-checksum, or truncated snapshot | Not published; retain prior valid snapshot per policy |
+| Snapshot with `COUNT=0` on padding/synthetic entry | Not treated as breached if source schema defines it so |
+| Precomposed/decomposed Unicode under NFC policy | Screening and Argon2id hash the same normalized bytes |
+| Password with leading or trailing spaces | Not trimmed unless policy dictates |
+| Oversized password | Rejected before heavy allocations or hashing |
+| Password change with blocked new password | Old verifier is not overwritten |
+| Valid reset token when screening is unavailable | Password change not committed under mandatory policy |
+| Two accounts with same unblocked password in test | Distinct Argon2id hashes via unique salts |
+| Snapshot updated while requests are active | Each request sees one valid version, never a half-written index |
+| Broken new index rolls back | Empty index never lets every password pass |
+| Using a Bloom filter | False positives resolved properly by exact lookup |
+| Heavy load with concurrent hash generations | p95/p99, RAM/CPU, and queues remain monitored |
+| Logs/metrics inspection | No passwords, SHA-1 digests, or verifiers tied to users |
+| Legacy accounts with PBKDF2/bcrypt verifiers | Never attempt to derive original passwords from hashes for offline checks |
 
-### Kiểm thử hiệu năng có kiểm soát
+### Controlled performance testing
 
-Benchmark thời gian nạp index, RAM đỉnh, thời gian lookup sau warm-up và throughput khi tải tăng. Sau đó kiểm thử **luồng tạo password verifier Argon2id** để biết chi phí thực tế toàn API. Thử một vài mật khẩu tổng hợp đã có trong fixture và không có trong fixture; không sử dụng plaintext từ dump thật hoặc mật khẩu của khách hàng.
+Benchmark index load time, peak RAM, warm lookup latency, and throughput under rising load. Then test the **Argon2id verifier creation path** to understand full API cost. Test several synthetic passwords present in and absent from fixtures; never use plaintext from real leaks or customer passwords.
 
-Đối với hệ thống có nhiều replica, diễn tập rollout snapshot phiên bản mới, mất một file shard, rollback, pod khởi động lại và thiếu RAM trong lúc nạp index. Đó là những trường hợp có thể khiến dữ liệu offline **không khả dụng** ngay cả khi đường truyền mạng vẫn bình thường.
+For multi-replica systems, rehearse rolling out new snapshot versions, losing a shard file, rolling back, pod restarts, and out-of-memory conditions during index loading. These failures can render offline data **unavailable** even when the network works normally.
 
-## 17. Bài tập tự đánh giá
+## 17. Self-assessment exercises
 
-### Tình huống A — Hiểu sai “offline”
+### Scenario A — Misunderstanding “offline”
 
-Một nhóm định tải CSDL Argon2id của người dùng, thử hàng triệu ứng viên để tìm những mật khẩu có trong danh sách bị lộ, rồi gọi đó là “offline password screening”.
+A team plans to download the users' Argon2id database, test millions of candidates to identify passwords on a breached list, and call that “offline password screening.”
 
-**Câu hỏi:** Hướng này có phù hợp với chức năng đăng ký mật khẩu không?
+**Question:** Is this approach suitable for password registration?
 
-**Gợi ý trả lời:** Không. Trong bài này, offline là **tra cứu ứng viên mật khẩu người dùng đang nhập bằng dữ liệu cục bộ**, không phải dò đoán password hash của tài khoản. Hash được thiết kế để không thể đảo ngược; nếu muốn thay mật khẩu có rủi ro, dùng luồng xác thực hợp lệ hoặc đặt lại mật khẩu.
+**Suggested answer:** No. In this lesson, offline means **checking user-entered password candidates against local data**, not cracking account password hashes. Hashes are designed not to be reversed; to rotate risky passwords, use valid authentication or password reset flows.
 
-### Tình huống B — Kết quả âm tính được hiểu là an toàn tuyệt đối
+### Scenario B — Negative result treated as absolute safety
 
-Một người chọn mật khẩu yếu nhưng không có trong snapshot v1. Giao diện hiển thị “Mật khẩu chắc chắn chưa từng bị lộ”.
+Someone chooses a weak password absent from snapshot v1. The UI displays “Password is definitely never breached.”
 
-**Câu hỏi:** Thông báo này có chính xác không?
+**Question:** Is this message accurate?
 
-**Gợi ý trả lời:** Không. Kết quả chỉ cho thấy **không tìm thấy trong snapshot v1**. Có thể có nguồn rò rỉ khác hoặc mật khẩu dễ đoán chưa được ghi nhận. Cần kiểm tra chính sách bổ sung và tránh hứa chắc chắn.
+**Suggested answer:** No. The result only shows it was **not found in snapshot v1**. Other breach sources or unrecorded guessable passwords may exist. Enforce additional policies and avoid absolute guarantees.
 
-### Tình huống C — Index lớn làm hết RAM
+### Scenario C — Large index exhausts RAM
 
-Một service đọc 10 triệu dòng digest vào Python `set`; khi cập nhật snapshot, nó nạp bản mới song song với bản cũ và container bị OOM-kill.
+A service loads 10 million digest lines into a Python `set`; during snapshot updates, it loads the new version alongside the old one and the container gets OOM-killed.
 
-**Câu hỏi:** Cần thay đổi điều gì?
+**Question:** What needs to change?
 
-**Gợi ý trả lời:** Đo peak RSS ở lúc reload, tính cả overhead và hai bản copy. Cân nhắc index đọc từ disk, memory mapping, key-value store hoặc rollout theo node; xây snapshot ngoài đường request và chuyển version nguyên tử.
+**Suggested answer:** Measure peak RSS during reloads, including overhead and dual copies. Consider disk-backed indexes, memory mapping, key-value stores, or rolling node updates; build snapshots off the request path and switch versions atomically.
 
-### Tình huống D — Dùng SHA-1 nhầm mục đích
+### Scenario D — Misusing SHA-1
 
-Ứng dụng dùng SHA-1 để tra corpus rồi lưu chính digest SHA-1 vào `users.password_hash` vì “đã là hash rồi”.
+An app uses SHA-1 to query the corpus and then saves that same SHA-1 digest into `users.password_hash` because “it is already a hash.”
 
-**Câu hỏi:** Vì sao đây là lỗ hổng?
+**Question:** Why is this a vulnerability?
 
-**Gợi ý trả lời:** SHA-1 là hàm hash nhanh và không có salt/work factor chuyên dụng để bảo vệ mật khẩu yếu khỏi dò đoán ngoại tuyến. Digest tra corpus không được lưu làm verifier; phải tạo Argon2id hoặc password KDF phù hợp với salt mới.
+**Suggested answer:** SHA-1 is a fast hash lacking dedicated salts and work factors to protect weak passwords from offline guessing. Corpus lookup digests must never be stored as verifiers; generate Argon2id or an appropriate password KDF with a fresh salt.
 
-### Tình huống E — Snapshot bị lỗi mà vẫn cho qua
+### Scenario E — Corrupted snapshot slips through
 
-Job cập nhật bị gián đoạn, tập digest mới chỉ có nửa số dòng nhưng ứng dụng vẫn nhận `NOT_FOUND` cho những mật khẩu không nằm trong phần đã tải.
+An update job stalls midway; the new digest file has only half the lines, yet the application keeps returning `NOT_FOUND` for passwords missing from the partial download.
 
-**Câu hỏi:** Làm sao ngăn false negative do vận hành?
+**Question:** How do you prevent operational false negatives?
 
-**Gợi ý trả lời:** Xây candidate, kiểm tra integrity/format/số bản ghi, chạy fixture test và chỉ publish snapshot hoàn chỉnh. Nếu dữ liệu đang phục vụ không tin cậy, trả `UNAVAILABLE` hoặc dùng bản hợp lệ trước theo policy; không tự nhận nó đã đạt.
+**Suggested answer:** Build candidates, verify integrity/format/record counts, run fixture tests, and publish only complete snapshots. If served data is untrustworthy, return `UNAVAILABLE` or retain the prior valid version per policy; never falsely pass it.
 
-### Tình huống F — Bloom filter chặn nhầm
+### Scenario F — Bloom filter false rejection
 
-Một mật khẩu mới không nằm trong corpus nhưng Bloom filter trả “có thể tồn tại”. Dịch vụ từ chối ngay mà không có xác nhận.
+A new password is absent from the corpus, yet the Bloom filter returns “possibly present.” The service immediately rejects it without confirmation.
 
-**Câu hỏi:** Rủi ro là gì?
+**Question:** What is the risk?
 
-**Gợi ý trả lời:** Bloom filter có false positive; người dùng có thể bị từ chối không chính xác. Dùng exact lookup để xác nhận hoặc cân nhắc chính sách UX/phòng vệ với sai số được công bố và kiểm thử.
+**Suggested answer:** Bloom filters have false positives; users may be wrongly rejected. Confirm via exact lookup or account for UX/defensive policy trade-offs with documented, tested error bounds.
 
-### Tình huống G — Chính sách Unicode không đồng bộ
+### Scenario G — Inconsistent Unicode policy
 
-Frontend dùng NFC để kiểm tra offline nhưng backend lại hash đúng chuỗi Unicode nguyên bản không chuẩn hóa.
+The frontend uses NFC for offline checks while the backend hashes raw unnormalized Unicode strings.
 
-**Câu hỏi:** Điều gì có thể xảy ra?
+**Question:** What can go wrong?
 
-**Gợi ý trả lời:** Kiểm tra và lưu hai dãy byte khác nhau; người dùng có thể không đăng nhập được từ thiết bị khác hoặc bỏ sót biến thể trong corpus. Quy định một input policy, thực thi ở backend và áp dụng nhất quán khi screening/hash/verify.
+**Suggested answer:** Different byte sequences are checked and stored; users may fail to log in from other devices, or corpus variants may be missed. Define one input policy, enforce it on the backend, and apply it consistently across screening/hashing/verification.
 
-## 18. Checklist triển khai kiểm tra offline
+## 18. Offline checking implementation checklist
 
-1. **Định nghĩa phạm vi:** kiểm tra mật khẩu ứng viên trên snapshot cục bộ, không thử bẻ hash của tài khoản.
-2. **Nguồn dữ liệu hợp lệ:** nguồn đã phê duyệt, điều khoản sử dụng rõ, có quy trình xác minh integrity và cập nhật.
-3. **Tránh giữ plaintext corpus:** ưu tiên digest/index phù hợp, hạn chế quyền đọc và thời hạn lưu.
-4. **Định dạng tra cứu nhất quán:** SHA-1 hay thuật toán khác chỉ theo corpus, Unicode/UTF-8 và quy tắc phiên bản.
-5. **Bảo vệ secret:** không gửi password/digest lookup ra network không cần thiết, không log vào request tracing hoặc analytics.
-6. **Chỉ mục hiệu quả:** chọn cấu trúc theo kích thước và RAM/disk; đo peak RSS, đặc biệt lúc reload.
-7. **Snapshot bất biến:** candidate được kiểm tra, active version chuyển nguyên tử, có rollback và lifecycle cho replica.
-8. **Ba trạng thái rõ ràng:** `BREACHED`, `NOT_FOUND` và `UNAVAILABLE`; không đánh đồng lỗi nguồn với kết quả sạch.
-9. **Bảo vệ đường đặt mật khẩu:** áp dụng screening trong đăng ký/đổi/reset và kiểm tra blocklist phổ biến khác.
-10. **Lưu verifier chuẩn:** Argon2id/scrypt/bcrypt/PBKDF2 có salt riêng, cost benchmark và metadata xác minh/rehash; không lưu SHA-1 tra cứu.
-11. **Không hứa quá mức:** không tìm thấy trong snapshot chỉ là một bằng chứng giới hạn, không bảo đảm mật khẩu chưa từng bị lộ.
-12. **Kiểm soát concurrency:** đo throughput, KDF cost, độ trễ p95/p99, RAM và tránh service bị DoS.
-13. **Vận hành và audit:** theo dõi version/age, lỗi import, unavailable, tỷ lệ bị chặn tổng hợp; không ghi mật khẩu cụ thể.
-14. **Kiểm thử hỏng dữ liệu:** snapshot rỗng/thiếu, parser lỗi, cache cũ, rollback, nhiều replica, Unicode và Bloom false positive.
-15. **Ứng phó với tài khoản cũ:** không đảo ngược hash; screening khi người dùng nhập bí mật hợp lệ hoặc thực hiện reset khi có rủi ro.
+1. **Define scope:** check candidate passwords against local snapshots; never crack account hashes.
+2. **Valid data sources:** approved sources, clear usage terms, integrity verification, and update processes.
+3. **Avoid keeping plaintext corpora:** favor appropriate digests/indexes with restricted read rights and retention limits.
+4. **Consistent lookup format:** SHA-1 or other algorithm solely matching the corpus, plus versioned Unicode/UTF-8 rules.
+5. **Protect secrets:** never send lookup passwords/digests over the network unnecessarily or log them in request traces/analytics.
+6. **Efficient indexing:** choose structures suited to dataset size and RAM/disk; measure peak RSS, especially on reload.
+7. **Immutable snapshots:** test candidates, switch active versions atomically, and maintain rollback and replica lifecycles.
+8. **Three explicit states:** `BREACHED`, `NOT_FOUND`, and `UNAVAILABLE`; never equate source errors with clean results.
+9. **Protect password-setting paths:** screen during registration/change/reset alongside common-password blocklists.
+10. **Standard verifier storage:** Argon2id/scrypt/bcrypt/PBKDF2 with unique salts, benchmarked costs, and verification/rehash metadata; never store lookup SHA-1 digests.
+11. **Avoid over-promising:** absence from a snapshot is limited evidence, not a guarantee the password was never breached.
+12. **Control concurrency:** measure throughput, KDF cost, p95/p99 latency, RAM, and guard against DoS.
+13. **Operations and auditing:** monitor version/age, import failures, unavailability, and aggregate block rates without logging specific passwords.
+14. **Failure testing:** empty/incomplete snapshots, parser errors, stale caches, rollbacks, multi-replica consistency, Unicode, and Bloom false positives.
+15. **Handling legacy accounts:** never reverse hashes; screen when users enter valid secrets or run resets when risks warrant.
 
-**Kiểm tra offline giúp kiểm soát nơi dữ liệu mật khẩu đi qua và làm giảm khả năng người dùng chọn lại một bí mật đã biết là rủi ro cao.** Nhưng nó chỉ đáng tin khi corpus có nguồn hợp lệ, index được kiểm tra và cập nhật nguyên tử, kết quả lỗi không bị coi là âm tính và mật khẩu không bị ghi lại ngoài ý muốn. Quan trọng nhất, **digest tra cứu cục bộ không phải password verifier**: sau khi mật khẩu đạt chính sách, ứng dụng vẫn phải tạo Argon2id hoặc password hash chuyên dụng khác với salt ngẫu nhiên riêng, tham số chi phí phù hợp và các lớp bảo vệ đăng nhập độc lập.
+**Offline checking controls where password data travels and reduces the chance users reuse known high-risk secrets.** Yet it is only trustworthy when the corpus comes from valid sources, indexes are validated and updated atomically, failure outcomes are never treated as negative matches, and passwords are never logged unintentionally. Most importantly, **a local lookup digest is not a password verifier**: once a password passes policy, the application must still generate an Argon2id or other dedicated password hash with a unique random salt, appropriate cost parameters, and independent login defenses.

@@ -1,195 +1,195 @@
-# Phát hiện account thừa trong Account Reconciliation
+# Detecting Excess Accounts in Account Reconciliation
 
-## 1. Khái niệm và mục tiêu
+## 1. Concept and Objective
 
-Trong **Identity and Access Management (IAM)**, **account reconciliation** là quá trình đối chiếu tài khoản và quyền hiện có ở các hệ thống đích với trạng thái danh tính, quan hệ công việc và quyền **đáng lẽ phải có** theo chính sách. **Phát hiện account thừa** là nhận diện những account không có căn cứ hợp lệ để tiếp tục tồn tại hoặc tiếp tục truy cập trong phạm vi được quản lý.
+In **Identity and Access Management (IAM)**, **account reconciliation** is the process of comparing accounts and permissions existing in target systems against the identity state, employment relationship, and permissions that **should exist** per policy. **Detecting excess accounts** means identifying accounts that lack a valid basis to continue existing or retaining access within the managed scope.
 
-Ví dụ, nhân viên A đã nghỉ việc và bị khóa tại Identity Provider (IdP), nhưng một ứng dụng kế toán legacy vẫn có local account hoạt động của A. Nếu tài khoản đó không còn được bảo trợ bởi quan hệ hợp lệ và vẫn có thể đăng nhập, đây là ứng viên account thừa có rủi ro cao. Nhưng không phải mọi account không xuất hiện trong HRIS đều thừa: tài khoản dịch vụ và tài khoản khẩn cấp có thể hợp lệ nếu có nguồn bảo trợ, owner và kiểm soát phù hợp.
+For example, employee A has left the company and was locked in the Identity Provider (IdP), yet a legacy accounting application still has an active local account for A. If that account is no longer sponsored by a valid relationship and can still sign in, it is a high-risk excess account candidate. However, not every account absent from HRIS is excessive: service accounts and emergency accounts can be valid if they have a sponsoring source, an owner, and proper controls.
 
-Bài học thuộc chương **Account reconciliation** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Quy trình kết nối mô hình **Joiner–Mover–Leaver (JML)**, xác minh và ghi danh danh tính, cấp/thu hồi quyền, **IdP/SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và mục tiêu giảm **quyền truy cập tồn dư**.
+This lesson belongs to the **Account reconciliation** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The workflow connects the **Joiner–Mover–Leaver (JML)** model, identity proofing and enrollment, provisioning/deprovisioning, **IdP/SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and the goal of reducing **residual access**.
 
-### Các đối tượng cần phân biệt
+### Objects to Distinguish
 
-| Khái niệm | Dấu hiệu | Kết luận sơ bộ |
+| Concept | Signal | Preliminary conclusion |
 |---|---|---|
-| **Expected account** | Có danh tính/owner, mục đích, quyền và quan hệ hợp lệ | Không thừa |
-| **Orphan account** | Không tìm được owner, danh tính hoặc quan hệ bảo trợ đáng tin | Nghi vấn cao, phải xác minh |
-| **Unauthorized account** | Được tạo ngoài phê duyệt hoặc chính sách | Cần điều tra/thu hồi theo rủi ro |
-| **Residual account** | Vẫn còn sau sự kiện yêu cầu deprovision | Có thể là quyền truy cập tồn dư |
-| **Duplicate account** | Có nhiều tài khoản cùng mục đích ngoài thiết kế | Một hoặc nhiều tài khoản có thể thừa |
-| **Dormant/stale account** | Lâu không có hoạt động được quan sát | Là tín hiệu, **không tự chứng minh thừa** |
-| **Disabled/retained account** | Đã bị khóa, còn bản ghi do lưu giữ hoặc kiểm toán | Có thể hợp lệ nếu không còn đường truy cập |
-| **Service/device/break-glass account** | Principal kỹ thuật hoặc ngoại lệ hợp lệ | Cần nguồn mong muốn riêng, không chỉ HRIS |
-| **Excess entitlement** | Account hợp lệ nhưng có group/role/quyền dư | Thừa quyền, chưa chắc thừa toàn account |
+| **Expected account** | Has valid identity/owner, purpose, permissions, and relationship | Not excessive |
+| **Orphan account** | Cannot find a reliable owner, identity, or sponsoring relationship | High suspicion, must verify |
+| **Unauthorized account** | Created outside approvals or policy | Requires investigation/revocation by risk |
+| **Residual account** | Remains after an event requiring deprovisioning | Potential residual access |
+| **Duplicate account** | Multiple accounts for the same purpose outside design | One or more accounts may be excessive |
+| **Dormant/stale account** | No observed activity for a long period | A signal, **does not prove excess on its own** |
+| **Disabled/retained account** | Locked, record kept for retention or audit | May be valid if no access paths remain |
+| **Service/device/break-glass account** | Technical principal or valid exception | Requires separate desired source, not just HRIS |
+| **Excess entitlement** | Valid account holding extra groups/roles/permissions | Excess access, not necessarily an excess account |
 
-**Điểm mấu chốt:** “không nằm trong HRIS”, “90 ngày không đăng nhập” và “có tài khoản trùng tên” đều **không đủ cơ sở để tự động xóa**. Cần xác định đúng phạm vi, đối tượng, rủi ro và khả năng truy cập thực tế.
+**Key takeaway:** "not in HRIS," "90 days without login," and "duplicate name accounts" are all **insufficient grounds for automated deletion**. You must determine scope, object type, risk, and actual access capability.
 
-## 2. Bài toán Desired state và Observed state
+## 2. The Desired State vs. Observed State Problem
 
-**Desired state** là tài khoản và quyền **đáng có** theo nguồn có thẩm quyền, quan hệ JML, RBAC/ABAC, phê duyệt, ngoại lệ và thời hạn. **Observed state** là tài khoản, quyền và trạng thái **đọc được từ hệ thống đích** như SaaS, directory, cloud hoặc local server.
+**Desired state** consists of the accounts and permissions that **should exist** per authoritative sources, JML relationships, RBAC/ABAC, approvals, exceptions, and expiration dates. **Observed state** consists of the accounts, permissions, and statuses **read from target systems** such as SaaS, directories, cloud, or local servers.
 
-Gọi:
+Let:
 
-- \(D\) là tập tài khoản đáng có tại hệ thống đích.
-- \(O\) là tập tài khoản quan sát được tại hệ thống đích.
-- \(O \setminus D\) là ứng viên account thừa.
-- \(D \setminus O\) là account đáng có nhưng chưa được provision.
-- \(O \cap D\) là account nằm trong hai tập, **vẫn cần đối soát quyền và trạng thái**.
+- \(D\) be the set of accounts that should exist at the target system.
+- \(O\) be the set of accounts observed at the target system.
+- \(O \setminus D\) be the excess account candidates.
+- \(D \setminus O\) be the accounts that should exist but are not yet provisioned.
+- \(O \cap D\) be the accounts in both sets, **still needing permission and status reconciliation**.
 
-Phép so sánh chỉ đáng tin khi record đã được ánh xạ bằng **khóa định danh ổn định**. Nếu dùng email hoặc tên hiển thị làm khóa duy nhất, kết quả có thể sai khi tài khoản đổi tên hoặc địa chỉ được tái sử dụng.
+Comparison is reliable only when records are mapped via **stable identifiers**. Using email or display name as the sole key can produce wrong results when accounts are renamed or addresses are reused.
 
-### Ví dụ đơn giản
+### Simple Example
 
-| Hệ thống | Account | Có căn cứ trong desired state? | Trạng thái thực tế | Kết luận ban đầu |
+| System | Account | Justified in desired state? | Actual state | Initial conclusion |
 |---|---|---|---|---|
-| ERP | erp-a104 | Có | Active, đúng nhóm | Hợp lệ |
-| ERP | erp-b278 | Không | Active | Ứng viên account thừa |
-| CRM | crm-c611 | Có | Disabled dù cần active | Thiếu provisioning, không phải thừa |
-| CRM | crm-d002 | Không | Disabled, giữ theo retention | Kiểm tra lưu giữ hợp lệ |
-| Cloud | svc-data-sync | Không có trong HRIS | Active, có service owner | Có thể là machine identity hợp lệ |
-| Directory | admin-emergency-01 | Không có trong HRIS | Active theo cơ chế break-glass | Cần kiểm soát riêng, không tự xóa |
+| ERP | `erp-a104` | Yes | Active, right groups | Valid |
+| ERP | `erp-b278` | No | Active | Excess account candidate |
+| CRM | `crm-c611` | Yes | Disabled though should be active | Missing provisioning, not excess |
+| CRM | `crm-d002` | No | Disabled, kept under retention | Check valid retention |
+| Cloud | `svc-data-sync` | Not in HRIS | Active, has service owner | Potentially valid machine identity |
+| Directory | `admin-emergency-01` | Not in HRIS | Active under break-glass mechanism | Needs separate control, do not auto-delete |
 
-Có thể tồn tại một account hoàn toàn hợp lệ nhưng **quyền cấp trực tiếp hoặc vai trò kế thừa của nó đã vượt desired state**. Vì vậy, cần tách **account reconciliation** khỏi **entitlement reconciliation**.
+A completely valid account can still hold **direct grants or inherited roles exceeding the desired state**. Hence, **account reconciliation** must be separated from **entitlement reconciliation**.
 
-## 3. Nguồn dữ liệu cho reconciliation
+## 3. Data Sources for Reconciliation
 
-Để kết luận account thừa, cần **nguồn trạng thái mong muốn đáng tin** và **nguồn trạng thái quan sát ở đích**. Với môi trường nhiều hệ thống, không nguồn nào một mình đầy đủ.
+To conclude an account is excessive, you need **reliable desired-state sources** and **target observed-state sources**. In multi-system environments, no single source is sufficient alone.
 
-| Nguồn | Dữ liệu cung cấp | Giới hạn |
+| Source | Data provided | Limitations |
 |---|---|---|
-| **HRIS** | Mã người, quan hệ lao động, Joiner/Mover/Leaver, ngày hiệu lực | Không bao phủ toàn bộ nhà thầu hoặc bot |
-| **Contract/vendor management** | Nhà thầu, đối tác, người bảo trợ, thời hạn | Có thể cập nhật chậm hoặc nhiều quan hệ |
-| **IAM/IGA** | Identity ID, account mapping, policy, phê duyệt, ngoại lệ | Chính sách và dữ liệu đồng bộ có thể chưa hoàn chỉnh |
-| **IdP/AD/LDAP** | User, computer account, trạng thái đăng nhập, nhóm | Không thấy hết local account, session hoặc API key độc lập |
-| **SCIM/API của SaaS** | User/Group, trạng thái và một số entitlement | SCIM không chuẩn hóa mọi quyền hoặc cơ chế thu hồi phiên |
-| **Cloud IAM/PAM** | Principal, role, access key, tài khoản đặc quyền | Có quyền gián tiếp qua policy/federation |
-| **CMDB/service registry** | Owner workload/device/service, vòng đời tài sản | Owner có thể đã nghỉ hoặc metadata lỗi thời |
-| **Logs/telemetry** | Bằng chứng xác thực và hoạt động | Vắng log không chứng minh không thể truy cập |
-| **Exception registry** | Quyền đặc biệt, break-glass, lưu giữ, thời hạn duyệt | Ngoại lệ hết hạn phải rà soát lại |
+| **HRIS** | Person ID, employment relation, Joiner/Mover/Leaver, effective dates | Does not cover all contractors or bots |
+| **Contract/vendor management** | Contractors, partners, sponsors, expiration dates | May update slowly or involve multiple relationships |
+| **IAM/IGA** | Identity ID, account mapping, policies, approvals, exceptions | Policies and sync data may be incomplete |
+| **IdP/AD/LDAP** | Users, computer accounts, login status, groups | Does not see all local accounts, sessions, or independent API keys |
+| **SaaS SCIM/API** | User/Group, status, and some entitlements | SCIM does not standardize all permissions or session revocation |
+| **Cloud IAM/PAM** | Principals, roles, access keys, privileged accounts | Indirect permissions via policies/federation |
+| **CMDB/service registry** | Workload/device/service owners, asset lifecycle | Owner may have left or metadata may be outdated |
+| **Logs/telemetry** | Authentication and activity evidence | Absence of logs does not prove inability to access |
+| **Exception registry** | Special permissions, break-glass, retention, approval expiry | Expired exceptions must be re-reviewed |
 
-### Kiểm tra chất lượng nguồn
+### Source Quality Checks
 
-1. **Scope:** hệ thống, tenant, region, OU, loại account và môi trường nào được đối soát?
-2. **Completeness:** API có trả đủ phân trang, không bị lọc hoặc rate limit làm thiếu account không?
-3. **Freshness:** thời gian snapshot mong muốn và thực tế có đủ gần nhau? Có eventual consistency?
-4. **Authority:** nguồn nào có thẩm quyền cho nhân viên, nhà thầu, thiết bị, workload và emergency account?
-5. **Coverage:** connector có thấy được account local, group, direct grant, token và quyền độc lập với SSO?
-6. **Mapping:** khóa định danh nào dùng để nối; có lịch sử đổi tên, email, rehire và chuyển hệ thống không?
-7. **Evidence:** có lưu thời gian thu thập, phiên bản connector, lỗi và khoảng trống dữ liệu không?
+1. **Scope:** which systems, tenants, regions, OUs, account types, and environments are reconciled?
+2. **Completeness:** did APIs return full pagination without filtering or rate-limit truncation?
+3. **Freshness:** are desired and observed snapshot timestamps close enough? Is there eventual consistency?
+4. **Authority:** which source is authoritative for employees, contractors, devices, workloads, and emergency accounts?
+5. **Coverage:** does the connector see local accounts, groups, direct grants, tokens, and non-SSO access paths?
+6. **Mapping:** which identifiers are used to correlate; is there history of name changes, email changes, rehires, and migrations?
+7. **Evidence:** are collection time, connector version, errors, and data gaps stored?
 
-**Snapshot thiếu phân trang hoặc đọc sai tenant có thể tạo hàng loạt false positive.** Chưa xác minh độ phủ dữ liệu thì chưa nên thực hiện thu hồi hàng loạt.
+**Snapshots missing pagination or querying the wrong tenant can generate massive false positives.** Bulk revocation must not proceed until data coverage is verified.
 
-## 4. Phân loại account thừa và các tín hiệu liên quan
+## 4. Classifying Excess Accounts and Related Signals
 
-### 4.1. Account mồ côi (orphan)
+### 4.1. Orphan Accounts
 
-Tài khoản không liên kết được với danh tính, workload, owner hoặc quan hệ bảo trợ còn hiệu lực. Ví dụ một local admin tồn tại trên máy chủ từ dự án cũ mà không có ticket hay chủ sở hữu. Rủi ro thường cao, nhưng cần kiểm tra khả năng đó là tài khoản khẩn cấp hợp lệ chưa được đưa vào inventory.
+Accounts that cannot be linked to a valid identity, workload, owner, or active sponsoring relationship. For example, a local admin left on a server from an old project without a ticket or owner. Risk is usually high, though you must check whether it is a valid emergency account not yet added to inventory.
 
-### 4.2. Account của Leaver còn truy cập
+### 4.2. Leaver Accounts Retaining Access
 
-Người đã kết thúc quan hệ làm việc nhưng local account, cloud principal, token hoặc phiên ở ứng dụng vẫn hoạt động. Đặc biệt nguy hiểm nếu tài khoản còn quyền quản trị, VPN hoặc truy cập dữ liệu nhạy cảm. Cần xác minh có quan hệ hợp lệ khác và cơ chế chặn thực tế, không suy từ cờ disabled của IdP.
+A person whose working relationship ended still has an active local account, cloud principal, token, or application session. This is especially dangerous if the account holds administrative rights, VPN, or sensitive data access. Verify whether another valid relationship exists and check actual blocking mechanisms rather than inferring from an IdP disabled flag.
 
-### 4.3. Account trùng (duplicate) và shadow account
+### 4.3. Duplicate and Shadow Accounts
 
-Do retry không idempotent, tạo account thủ công, thay email hoặc di trú hệ thống, một người có thể có nhiều account ngoài thiết kế. Phải xác minh **target ID và tài nguyên thuộc account** trước khi hợp nhất hoặc khóa. Một tài khoản admin tách biệt có thể được duy trì hợp lệ theo phân tách đặc quyền.
+Due to non-idempotent retries, manual account creation, email changes, or system migrations, one person may end up with multiple unintended accounts. Verify **target IDs and account-owned resources** before merging or locking. A separate admin account may be legitimately maintained under privilege separation.
 
-### 4.4. Account lâu không hoạt động (dormant)
+### 4.4. Dormant Accounts
 
-Không thấy đăng nhập trong thời gian theo dõi là tín hiệu cần rà soát. Tuy nhiên account break-glass, batch chỉ chạy theo quý, workload dùng chứng chỉ hoặc hệ thống thiếu log có thể khiến chỉ báo này sai. Cần kết hợp mục đích, owner, credential, lifecycle và thời gian đánh giá.
+No sign-ins observed during the monitoring window is a review signal. However, break-glass accounts, quarterly batch jobs, certificate-using workloads, or systems lacking logs can make this indicator misleading. Combine purpose, owner, credentials, lifecycle, and evaluation window.
 
-### 4.5. Account ngoài quy trình IAM
+### 4.5. Out-of-Band Accounts
 
-Một user được tạo trực tiếp trên SaaS hoặc cloud mà không qua IGA và không có ticket. Cần kiểm tra authorization và nhu cầu hiện tại. Nếu hợp lệ, nên đưa vào quản lý; nếu không hợp lệ, cần thu hồi và kiểm chứng.
+A user created directly in SaaS or cloud without going through IGA and without a ticket. Check authorization and current need. If valid, bring it under governance; if invalid, revoke and verify.
 
-### 4.6. Account vô hiệu nhưng còn bản ghi
+### 4.6. Disabled Yet Retained Records
 
-Một user đã disabled có thể cần được giữ theo lưu trữ dữ liệu, kiểm toán hoặc yêu cầu pháp lý. **Tồn tại object không có nghĩa account còn truy cập**. Phải kiểm tra được trạng thái đăng nhập, session/token và đường xác thực độc lập; đồng thời kiểm tra hạn retention.
+A disabled user may need to be kept for data retention, auditing, or legal holds. **Object existence does not mean the account still has access**. Verify sign-in status, sessions/tokens, and independent auth paths; also check the retention expiration date.
 
-## 5. Identity mapping: nối đúng account với chủ thể
+## 5. Identity Mapping: Linking Accounts to the Right Subject
 
-Một hệ thống IAM có thể quản lý những khóa sau:
+An IAM system may manage these keys:
 
-- **personId/subjectId:** định danh bền vững từ nguồn có thẩm quyền.
-- **relationshipId:** mối quan hệ nhân viên/nhà thầu cụ thể.
-- **identityId:** bản ghi định danh trong IAM/IGA.
-- **targetAccountId:** ID bền vững của tài khoản tại hệ thống đích.
-- **externalId** hoặc khóa liên kết do provisioning quản lý.
-- **workloadId/assetId:** định danh dịch vụ hoặc thiết bị phi con người.
+- **`personId`/`subjectId`:** persistent identifier from an authoritative source.
+- **`relationshipId`:** specific employee/contractor relationship.
+- **`identityId`:** identity record inside IAM/IGA.
+- **`targetAccountId`:** persistent account ID at the target system.
+- **`externalId`** or linking key managed by provisioning.
+- **`workloadId`/`assetId`:** identifier for non-human services or devices.
 
-**Không tự động map account chỉ vì username hoặc email giống nhau.** Email có thể được tái sử dụng, đổi tên hoặc trỏ tới hộp thư dùng chung; tên hiển thị có thể trùng giữa hai người.
+**Do not auto-map accounts solely because usernames or emails match.** Emails can be reused, renamed, or point to shared mailboxes; display names can collide between two people.
 
-### Quy tắc liên kết
+### Linking Rules
 
-1. Ưu tiên targetAccountId đã được liên kết đáng tin với identityId.
-2. Với account thiếu mapping, kiểm tra nguồn, owner, lịch sử provisioning, ID nội bộ và bằng chứng hoạt động trước khi nối.
-3. Không tự hợp nhất hai account nếu chưa biết dữ liệu, quyền và phiên của từng account.
-4. Phân biệt một người có **nhiều account hợp lệ** và nhiều account ngoài thiết kế.
-5. Với rehire, liên kết lịch sử danh tính nhưng không khôi phục quyền của quan hệ cũ.
-6. Với service account, dùng workload registry và owner kỹ thuật, không ép gắn với một HR personId như account nhân viên.
+1. Prioritize `targetAccountId` reliably linked to `identityId`.
+2. For accounts missing mappings, verify source, owner, provisioning history, internal ID, and activity evidence before linking.
+3. Do not auto-merge two accounts without knowing each account's data, permissions, and sessions.
+4. Distinguish a person having **multiple valid accounts** from unintended duplicate accounts.
+5. For rehires, link identity history without restoring permissions from the previous relationship.
+6. For service accounts, use the workload registry and technical owner; do not force binding to an HR `personId` like an employee account.
 
-### Ví dụ email được tái sử dụng
+### Email Reuse Example
 
-Nhân viên A nghỉ việc, email support@example.org sau đó được chuyển cho B. Nếu account CRM cũ của A cũng dùng địa chỉ này và reconciliation nối chỉ bằng email, hệ thống có thể coi account cũ hợp lệ của B. Hậu quả là bỏ sót quyền tồn dư. Cần dùng liên kết target ID, source identity, relationship và lịch sử provisioning.
+Employee A leaves, and `support@example.org` is later reassigned to B. If A's old CRM account also used that address and reconciliation links solely by email, the system may treat A's old account as B's valid account. The result is missed residual access. Use target IDs, source identities, relationships, and provisioning history instead.
 
-## 6. Quy trình phát hiện account thừa
+## 6. Excess Account Detection Workflow
 
 ~~~mermaid
 flowchart TD
-    H[HRIS / hợp đồng] --> D[Desired identities + accounts]
-    R[RBAC / ABAC / phê duyệt / ngoại lệ] --> D
+    H[HRIS / contracts] --> D[Desired identities + accounts]
+    R[RBAC / ABAC / approvals / exceptions] --> D
     W[Service / device / break-glass registry] --> D
     I[IdP / Directory] --> O[Observed accounts + rights]
     A[SaaS / SCIM / local accounts] --> O
     C[Cloud IAM / PAM] --> O
-    D --> M[Chuẩn hóa và liên kết ID]
+    D --> M[Normalize and correlate IDs]
     O --> M
-    M --> X[So sánh desired - observed]
-    X --> Q{Có sai lệch?}
-    Q -->|Không| P[Ghi kết quả và coverage]
-    Q -->|Có| F[Finding + risk + evidence]
-    F --> T[Điều tra và quyết định]
-    T --> Z[Thu hồi / chuyển owner / sửa mapping / ngoại lệ]
-    Z --> V[Readback tại đích]
+    M --> X[Compare desired - observed]
+    X --> Q{Discrepancy?}
+    Q -->|No| P[Record result and coverage]
+    Q -->|Yes| F[Finding + risk + evidence]
+    F --> T[Investigate and decide]
+    T --> Z[Revoke / transfer owner / fix mapping / exception]
+    Z --> V[Readback at target]
     V --> Q
 ~~~
 
-### Bước 1 — Định nghĩa scope
+### Step 1 — Define Scope
 
-Chọn tenant, ứng dụng, principal type, dữ liệu cần kiểm tra và những trường hợp ngoại lệ. Nêu rõ account, trạng thái, entitlement, credential và phiên nào có thể quan sát được.
+Select tenants, applications, principal types, data to inspect, and exceptions. Specify which accounts, statuses, entitlements, credentials, and sessions are observable.
 
-### Bước 2 — Tính desired state
+### Step 2 — Compute Desired State
 
-Dùng nguồn có thẩm quyền cùng chính sách RBAC/ABAC, hợp đồng, phê duyệt, vòng đời JML và registry tài khoản đặc biệt để xác định mỗi account **phải tồn tại hay không, có được active không, và được cấp quyền nào**.
+Use authoritative sources along with RBAC/ABAC policies, contracts, approvals, JML lifecycle, and special account registries to determine for each account **whether it must exist, whether it may be active, and which permissions it is granted**.
 
-### Bước 3 — Lấy observed state
+### Step 3 — Collect Observed State
 
-Quét tài khoản ở IdP, directory, ứng dụng, cloud, PAM và các đường local. Lưu target ID, account type, trạng thái, nhóm/quyền, snapshot time và thông tin về độ phủ; không chỉ lấy dữ liệu từ IAM database.
+Scan accounts across IdP, directories, apps, cloud, PAM, and local paths. Store target ID, account type, status, groups/permissions, snapshot time, and coverage info; do not read solely from the IAM database.
 
-### Bước 4 — Chuẩn hóa và đối chiếu
+### Step 4 — Normalize and Reconcile
 
-Chuẩn hóa ID, trạng thái, kiểu tài khoản và thời gian. Nếu chưa chứng minh được mapping, tạo finding **UNMATCHED/NEEDS_REVIEW** thay vì tự gán owner hay tự xóa.
+Normalize IDs, statuses, account types, and timestamps. If a mapping cannot be proven, create an **`UNMATCHED/NEEDS_REVIEW`** finding rather than guessing an owner or auto-deleting.
 
-### Bước 5 — Tạo finding
+### Step 5 — Generate Findings
 
-Tách rõ unexpected active, unexpected disabled, potential duplicate, unknown owner, stale credential, excess entitlement và disabled account có retention. Ghi mức tin cậy của phép đối chiếu.
+Clearly separate unexpected active, unexpected disabled, potential duplicate, unknown owner, stale credential, excess entitlement, and disabled accounts under retention. Record the confidence level of the comparison.
 
-### Bước 6 — Đánh giá tác động
+### Step 6 — Assess Impact
 
-Xác minh tài khoản có mục đích hợp lệ, nằm trong ngoại lệ nào, gắn với workload production hay không, có quyền nhạy cảm và có thể bị lạm dụng không. Chọn biện pháp theo rủi ro.
+Verify whether the account has a valid purpose, falls under an exception, is tied to a production workload, holds sensitive access, and can be abused. Choose remediation according to risk.
 
-### Bước 7 — Khắc phục và xác minh
+### Step 7 — Remediate and Verify
 
-Khóa/thu hồi hoặc bổ sung quản trị theo quyết định được duyệt, sau đó **đọc lại trạng thái tại hệ thống đích**. Nếu chưa đóng được tất cả đường truy cập, workflow tiếp tục mở với owner, deadline và biện pháp bù trừ.
+Lock/revoke or bring under governance per approved decision, then **read back the state at the target system**. If all access paths cannot yet be closed, keep the workflow open with an owner, deadline, and compensating controls.
 
-## 7. Ví dụ SQL: tìm account không nằm trong danh sách mong muốn
+## 7. SQL Example: Finding Accounts Not in the Desired List
 
-Giả sử có các bảng:
+Assume these tables exist:
 
-- **expected_accounts(identity_id, system_id, target_account_id, should_be_active)**: kết quả policy về những account phải tồn tại.
-- **observed_accounts(system_id, target_account_id, is_active, observed_at)**: các account đọc từ hệ thống đích.
-- **retained_accounts(system_id, target_account_id, retention_until)**: bản ghi đã ngừng truy cập nhưng còn được giữ hợp lệ.
+- **`expected_accounts(identity_id, system_id, target_account_id, should_be_active)`**: policy output of accounts that should exist.
+- **`observed_accounts(system_id, target_account_id, is_active, observed_at)`**: accounts read from target systems.
+- **`retained_accounts(system_id, target_account_id, retention_until)`**: records with access stopped yet validly kept.
 
-SQL minh họa sau chỉ **trả về ứng viên**, không thực hiện hành động xóa:
+The illustrative SQL below only **returns candidates**; it performs no deletion:
 
 ~~~sql
 SELECT
@@ -209,9 +209,9 @@ WHERE e.target_account_id IS NULL
   AND r.target_account_id IS NULL;
 ~~~
 
-Kết quả là account **không nằm trong desired list hoặc retention list đã mô hình hóa**. Nó **không phải danh sách xóa tự động**: cần xem xét mapping thiếu, service registry, ngoại lệ hợp lệ, dữ liệu đích chưa đầy đủ và propagation delay.
+The result is accounts **not in the modeled desired list or retention list**. It is **not an automated deletion list**: inspect missing mappings, service registries, valid exceptions, incomplete target data, and propagation delays.
 
-### Kiểm tra account vẫn active dù desired là inactive
+### Checking Accounts Still Active Despite Desired Inactive
 
 ~~~sql
 SELECT
@@ -227,171 +227,171 @@ WHERE e.should_be_active = FALSE
   AND o.is_active = TRUE;
 ~~~
 
-Truy vấn thứ hai tìm **trạng thái active ngoài mong muốn** ngay cả khi account có mapping hợp lệ. Điều này đặc biệt hữu ích khi account của Leaver phải giữ bản ghi nhưng không được đăng nhập.
+The second query finds **unexpected active states** even when the account has a valid mapping. This is especially useful when a Leaver account must retain its record without being allowed to sign in.
 
-**Cảnh báo:** Hai ví dụ chỉ thể hiện logic SQL phổ biến. Triển khai thật cần bổ sung scope, loại principal, exception policy, phiên bản snapshot và khả năng dữ liệu bị null/trùng. Tuyệt đối không dùng chúng để chạy lệnh disable/delete hàng loạt mà thiếu quy trình kiểm soát.
+**Warning:** Both examples show common SQL logic only. Real implementations need scope, principal type, exception policy, snapshot versioning, and handling for null/duplicate data. Never use them to execute bulk disable/delete commands without controlled workflows.
 
-## 8. Account thừa khác với entitlement thừa
+## 8. Excess Account vs. Excess Entitlement
 
-Một nhân viên còn làm việc có account CRM hợp lệ nhưng vẫn giữ vai trò Export Admin từ bộ phận cũ. Account đó **không thừa**; quyền Admin là **excess entitlement**.
+An active employee has a valid CRM account yet still holds the Export Admin role from a previous department. That account is **not excessive**; the Admin role is an **excess entitlement**.
 
-| Tình huống | Phân loại | Xử lý |
+| Scenario | Classification | Handling |
 |---|---|---|
-| Account hợp lệ, dư group Admin | Excess entitlement | Gỡ group/quyền, giữ account |
-| Leaver còn local account active | Residual account/access | Chặn, thu hồi, xác minh |
-| Account disabled theo lưu giữ | Retained record | Kiểm tra không còn quyền truy cập và hạn lưu |
-| Account SaaS không mapping, có phê duyệt và owner | Unmanaged/unlinked | Bổ sung mapping hợp lệ hoặc rà soát |
-| Bot có owner và workload còn chạy | Expected non-human identity | Duy trì kiểm soát và đánh giá định kỳ |
-| Hai user account ngoài thiết kế cho cùng một người | Potential duplicate | Phân tích target ID, dữ liệu và credential trước khi hợp nhất |
+| Valid account, extra Admin group | Excess entitlement | Remove group/permission, keep account |
+| Leaver with active local account | Residual account/access | Block, revoke, verify |
+| Account disabled per retention | Retained record | Verify no access remains and check retention expiry |
+| Unmapped SaaS account with approval and owner | Unmanaged/unlinked | Add valid mapping or review |
+| Bot with owner and running workload | Expected non-human identity | Maintain controls and periodic review |
+| Two unintended user accounts for one person | Potential duplicate | Analyze target IDs, data, and credentials before merging |
 
-Đối soát entitlement cần bao gồm **quyền trực tiếp, quyền thừa hưởng qua nhóm, nested group, vai trò cloud, quyền tạm thời, PAM, khóa API, SSH key và phiên ứng dụng** nếu hệ thống cho phép. Chỉ gỡ account khỏi một nhóm trong IdP không tự động thu hồi mọi phiên hoặc credential độc lập của ứng dụng.
+Entitlement reconciliation must include **direct permissions, group-inherited permissions, nested groups, cloud roles, temporary permissions, PAM, API keys, SSH keys, and application sessions** where supported. Simply removing an account from an IdP group does not automatically revoke all independent app sessions or credentials.
 
-## 9. Phát hiện account thừa theo Joiner–Mover–Leaver
+## 9. Excess Account Detection Across Joiner–Mover–Leaver
 
-### 9.1. Joiner: tránh tạo trùng
+### 9.1. Joiner: Avoid Creating Duplicates
 
-Nếu một lần tạo user thành công tại đích nhưng phản hồi bị mất, retry POST không idempotent có thể tạo account thứ hai. Khi Joiner, phải kiểm tra **account đã tồn tại** theo target ID, mapping và quan hệ trước khi tạo mới. Với nhân viên tái gia nhập, không tự kích hoạt toàn bộ quyền cũ.
+If user creation succeeds at the target but the response is lost, a non-idempotent POST retry can create a second account. On Joiner, verify **existing accounts** by target ID, mapping, and relationship before creating a new one. For rehires, do not automatically re-enable all old permissions.
 
-### 9.2. Mover: xóa quyền cũ và account không còn mục đích
+### 9.2. Mover: Remove Old Permissions and Obsolete Accounts
 
-Khi người dùng chuyển từ Sales sang Finance, quyền CRM Export có thể không còn hợp lệ dù account CRM vẫn cần cho công việc mới. Cần tính **chênh lệch quyền trước/sau** và gỡ quyền dư. Nếu account chỉ dành cho hệ thống Sales và không còn mục đích, đưa account đó vào quy trình offboarding riêng.
+When a user moves from Sales to Finance, CRM Export permissions may become invalid even though the CRM account is still needed for the new job. Compute the **before/after permission diff** and remove excess rights. If an account is exclusively for Sales systems and has no remaining purpose, route that account into a dedicated offboarding workflow.
 
-### 9.3. Leaver: ưu tiên account còn truy cập sau hiệu lực
+### 9.3. Leaver: Prioritize Accounts Retaining Access Past Effective Time
 
-Sự kiện Leaver từ nguồn có thẩm quyền đặt thời điểm cắt quyền. Cần đối soát:
+A Leaver event from an authoritative source sets the access cutoff time. Reconcile:
 
-- User ở IdP đã disabled, nhưng SaaS local account vẫn enabled.
-- Account disabled nhưng token, PAT, API key, SSH key hoặc credential riêng còn dùng được.
-- Quyền qua VPN, cloud, PAM, database hoặc local system còn tồn tại.
-- Account đích bị bỏ khỏi IAM inventory nhưng chưa bị khóa ở hệ thống đích.
-- Cùng một người còn **quan hệ khác hợp lệ**, vì thế chỉ phần quyền gắn với quan hệ chấm dứt phải thu hồi.
+- IdP user is disabled, yet a SaaS local account remains enabled.
+- Account is disabled, yet tokens, PATs, API keys, SSH keys, or separate credentials still work.
+- Permissions via VPN, cloud, PAM, databases, or local systems remain.
+- Target account was removed from IAM inventory without being locked at the target system.
+- The same person holds **another valid relationship**, so only permissions tied to the terminated relationship should be revoked.
 
-**Cắt SSO không đồng nghĩa thu hồi mọi đường truy cập.** Cần xác minh trực tiếp hoặc có bằng chứng thay thế được phê duyệt.
+**Cutting off SSO does not equal revoking all access paths.** Direct verification or approved compensating evidence is required.
 
 ### 9.4. Rejoiner
 
-Người tái gia nhập có thể giữ identity ID để duy trì lịch sử, nhưng phải tạo hoặc xác nhận quan hệ mới, thực hiện proofing/enrollment theo chính sách và cấp quyền hiện hành. Account cũ hoặc dữ liệu lưu giữ không được tự động biến thành quyền truy cập mới.
+A rejoiner may keep their identity ID for historical continuity, yet a new relationship must be created or confirmed, policy proofing/enrollment performed, and current permissions granted. Old accounts or retained records must not automatically convert into active new access.
 
-## 10. Account phi con người và các ngoại lệ hợp lệ
+## 10. Non-Human Accounts and Valid Exceptions
 
-### Service account và workload identity
+### Service Accounts and Workload Identities
 
-Bot, CI/CD identity và connector không xuất hiện trong HRIS. Desired state của chúng dựa trên **service/application registry, workload ID, owner kỹ thuật, mục đích, quyền tối thiểu, credential và môi trường**. Khi owner nghỉ việc, chuyển quyền sở hữu, rà soát secret/role và đánh giá có cần luân chuyển credential; **không xóa bot production chỉ vì owner cá nhân đã Leaver**.
+Bots, CI/CD identities, and connectors do not appear in HRIS. Their desired state relies on the **service/application registry, workload ID, technical owner, purpose, least privilege, credentials, and environment**. When an owner leaves, transfer ownership, review secrets/roles, and evaluate credential rotation; **do not delete a production bot solely because a personal owner became a Leaver**.
 
-### Device account
+### Device Accounts
 
-Máy tính, máy chủ và IoT có thể có object tại IdP, Active Directory, MDM, PKI và asset inventory. Khi thiết bị bị mất, tái cấp hoặc thải loại, cần đối soát device account, chứng chỉ, enrollment và quyền mạng/VPN. Đổi owner không tự chứng minh credential cũ đã bị thu hồi.
+Workstations, servers, and IoT devices may have objects in the IdP, Active Directory, MDM, PKI, and asset inventory. When a device is lost, reissued, or decommissioned, reconcile device accounts, certificates, enrollments, and network/VPN rights. Changing an owner does not prove old credentials were revoked.
 
-### Shared account
+### Shared Accounts
 
-Một số ứng dụng legacy có account dùng chung. Nếu tổ chức cho phép ngoại lệ này, account phải có owner, phương pháp kiểm soát truy cập, lịch sử sử dụng, phương án credential và thời hạn đánh giá. Không thể coi account hợp lệ chỉ vì nhiều người đang dùng; cũng không tự xóa trước khi xác định tác động vận hành.
+Some legacy apps use shared accounts. If the organization permits this exception, the account must have an owner, access control method, usage history, credential plan, and review expiry. An account cannot be deemed valid simply because many people use it; nor should it be deleted before assessing operational impact.
 
-### Break-glass account
+### Break-Glass Accounts
 
-Tài khoản khẩn cấp có thể không được dùng trong nhiều tháng. Nó cần owner, bảo vệ credential, giám sát chặt, thử nghiệm theo chính sách và quy trình sử dụng có kiểm toán. **Không có hoạt động không có nghĩa nó thừa**, nhưng không có hồ sơ/kiểm soát là finding cần xử lý.
+Emergency accounts may go unused for months. They require an owner, credential protection, tight monitoring, policy testing, and audited usage procedures. **Inactivity does not mean it is excessive**, though lacking records or controls is a finding that must be addressed.
 
-## 11. Phân loại rủi ro và độ tin cậy của finding
+## 11. Risk Classification and Finding Confidence
 
-| Finding | Tình huống | Mức ưu tiên gợi ý |
+| Finding | Scenario | Suggested priority |
 |---|---|---|
-| Leaver account active, có quyền admin hoặc API key | Đường truy cập tồn dư có thể khai thác | Khẩn/cao |
-| Cloud account không owner, được cấp quyền rộng | Không có authorization rõ ràng | Cao |
-| Nhiều active account ngoài thiết kế trong ứng dụng nhạy cảm | Có thể bỏ sót khi thu hồi | Cao |
-| Dormant user account vẫn enabled, owner rõ | Cần xác minh nhu cầu và chính sách | Theo rủi ro |
-| Account disabled, lưu giữ có thời hạn và không có đường truy cập | Bản ghi lịch sử hợp lệ | Thấp nếu đúng chính sách |
-| Service account có registry/owner hợp lệ | Không nằm trong HRIS | Không phải finding thừa chỉ vì thiếu HR record |
+| Leaver active account with admin rights or API key | Exploitable residual access path | Urgent/high |
+| Ownerless cloud account granted broad rights | Lacks clear authorization | High |
+| Multiple unintended active accounts in sensitive apps | Risk of missing one during revocation | High |
+| Dormant user account still enabled, clear owner | Must verify business need and policy | Risk-based |
+| Disabled account under time-bound retention with no access path | Valid historical record | Low if compliant with policy |
+| Service account with valid registry/owner | Not in HRIS | Not an excess finding solely for missing HR record |
 
-Mức độ rủi ro phụ thuộc **quyền thực tế, phạm vi tài nguyên, độ nhạy dữ liệu, exposure, credential còn sử dụng, dấu hiệu bất thường và tác động khi chặn**.
+Risk level depends on **actual permissions, resource scope, data sensitivity, exposure, active credentials, anomalous signs, and blocking impact**.
 
-### Độ tin cậy là chiều riêng
+### Confidence Is a Separate Dimension
 
-- **Cao:** target ID đã được map chắc chắn, HRIS/nguồn bảo trợ xác nhận quan hệ đã hết, account vẫn active.
-- **Trung bình:** thiếu mapping hoặc owner nhưng chưa rõ account có hợp lệ với hệ thống khác không.
-- **Thấp:** nguồn đích thiếu dữ liệu, phân trang lỗi, thời điểm snapshot cũ hoặc id mapping yếu.
+- **High:** target ID reliably mapped, HRIS/sponsor confirms relationship ended, account still active.
+- **Medium:** missing mapping or owner, unclear if account is valid for another system.
+- **Low:** target source incomplete, pagination error, stale snapshot timestamp, or weak ID mapping.
 
-Với kết quả rủi ro cao nhưng độ tin cậy thấp, có thể cần **giới hạn truy cập tạm thời theo thẩm quyền** và điều tra nhanh, thay vì tự động xóa hoàn toàn.
+For high-risk findings with low confidence, **temporary access restriction under proper authority** and rapid investigation may be warranted rather than immediate full deletion.
 
-## 12. Từ finding đến hành động an toàn
+## 12. From Finding to Safe Action
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Detected: Phát hiện chênh lệch
-    Detected --> Triaging: Xác minh nguồn, owner, ID, quyền
-    Triaging --> FalsePositive: Sai mapping hoặc snapshot
-    Triaging --> ApprovedException: Ngoại lệ còn hợp lệ
-    Triaging --> Remediation: Không còn căn cứ giữ account/quyền
-    Remediation --> Restricted: Chặn truy cập nếu rủi ro cao
-    Remediation --> Verifying: Thu hồi/chuyển owner/sửa liên kết
-    Restricted --> Verifying: Hoàn tất xử lý
-    Verifying --> Closed: Readback và bằng chứng đạt
-    Verifying --> Remediation: Còn sai lệch
-    FalsePositive --> Closed: Sửa nguồn/mapping và lưu chứng cứ
-    ApprovedException --> Closed: Có owner và hạn review
+    [*] --> Detected: Discrepancy detected
+    Detected --> Triaging: Verify source, owner, ID, permissions
+    Triaging --> FalsePositive: Wrong mapping or snapshot
+    Triaging --> ApprovedException: Valid remaining exception
+    Triaging --> Remediation: No basis to keep account/access
+    Remediation --> Restricted: Restrict access if high risk
+    Remediation --> Verifying: Revoke/transfer owner/fix link
+    Restricted --> Verifying: Handling complete
+    Verifying --> Closed: Readback and evidence pass
+    Verifying --> Remediation: Discrepancy remains
+    FalsePositive --> Closed: Fix source/mapping and store evidence
+    ApprovedException --> Closed: Owner and review date set
     Closed --> [*]
 ~~~
 
-Tùy kết quả phân loại:
+Depending on triage results:
 
-1. **Account hợp lệ nhưng thiếu mapping:** xác minh rồi liên kết vào IAM, gán owner và đưa vào review.
-2. **Account hợp lệ nhưng quyền dư:** chỉ thu hồi entitlement không hợp lệ, tránh xóa account cần dùng.
-3. **Leaver account còn hoạt động:** vô hiệu hóa, thu hồi phiên/token/credential và kiểm chứng.
-4. **Account trùng:** xác định bản chính, dữ liệu, lịch sử và credential rồi khóa/hợp nhất theo kế hoạch.
-5. **Disabled record cần giữ:** duy trì theo retention nhưng chứng minh không thể dùng truy cập.
-6. **Service account thiếu owner:** chuyển owner, xem lại quyền/secret, retire nếu workload không còn.
-7. **Unknown privileged account:** điều tra an ninh, hạn chế quyền theo thẩm quyền, bảo toàn bằng chứng.
-8. **Ngoại lệ hợp lệ:** ghi lý do nghiệp vụ, owner, phạm vi, ngày hết hạn và kiểm soát bù trừ.
+1. **Valid account missing mapping:** verify and link into IAM, assign owner, and place under review.
+2. **Valid account with excess access:** revoke only invalid entitlements; avoid deleting a needed account.
+3. **Active Leaver account:** disable, revoke sessions/tokens/credentials, and verify.
+4. **Duplicate accounts:** identify primary record, data, history, and credentials, then lock/merge per plan.
+5. **Disabled record needing retention:** maintain per retention while proving it cannot be used for access.
+6. **Ownerless service account:** transfer owner, review permissions/secrets, retire if workload is gone.
+7. **Unknown privileged account:** security investigation, restrict access under authority, preserve evidence.
+8. **Valid exception:** document business justification, owner, scope, expiration date, and compensating controls.
 
-**Không xóa account trước khi đánh giá quyền sở hữu dữ liệu, lịch sử kiểm toán và tác động vận hành.** Với quyền truy cập rủi ro cao, thường cần hạn chế truy cập trước, xử lý bàn giao và lưu giữ sau.
+**Do not delete an account before evaluating data ownership, audit history, and operational impact.** For high-risk access, typically restrict access first, then handle handover and retention.
 
-## 13. Đối soát theo sự kiện và định kỳ
+## 13. Event-Driven and Periodic Reconciliation
 
-**Event-driven reconciliation** được kích hoạt khi Joiner/Mover/Leaver có hiệu lực hoặc khi connector trả kết quả provisioning/deprovisioning. Nó giúp phát hiện nhanh trạng thái chưa đạt sau mỗi thay đổi.
+**Event-driven reconciliation** is triggered when Joiner/Mover/Leaver takes effect or when a connector returns provisioning/deprovisioning results. It enables rapid detection of unmet states after each change.
 
-**Periodic reconciliation** là quét định kỳ để phát hiện account tạo thủ công, job bị mất, dữ liệu sync bị lệch, secret tồn dư hoặc quyền đã tích lũy qua thời gian.
+**Periodic reconciliation** runs scheduled scans to catch manually created accounts, missed jobs, drifted sync data, leftover secrets, or privilege accumulation over time.
 
-Hai phương thức bổ sung nhau:
+The two approaches complement each other:
 
-- Event-driven nhanh nhưng có thể bỏ sót **sự kiện không đến** hoặc thay đổi ngoài IAM.
-- Periodic nhìn lại toàn cảnh nhưng có **độ trễ phát hiện** tùy chu kỳ.
-- Với account nhạy cảm, có thể cần kiểm soát mạnh, tần suất cao hơn và giám sát bất thường bổ sung.
-- Snapshot và hệ thống đích có thể **eventually consistent**; cần cửa sổ nhất quán có giới hạn rồi xác minh lại.
-- Không dùng propagation delay làm lý do để quyền Leaver còn hiệu lực kéo dài vô thời hạn.
+- Event-driven is fast but can miss **undelivered events** or out-of-band changes outside IAM.
+- Periodic sees the full picture but has **detection latency** depending on the cycle.
+- Sensitive accounts may require stronger controls, higher frequency, and supplemental anomaly monitoring.
+- Snapshots and targets may be **eventually consistent**; use a bounded consistency window before re-verifying.
+- Never use propagation delay as an excuse to leave Leaver access active indefinitely.
 
-### Cảnh báo về sự kiện cũ
+### Warning About Stale Events
 
-Một job Mover cũ có thể đến sau Leaver mới và cố **kích hoạt lại** account đã thu hồi. Hệ thống phải dùng version hoặc fencing phù hợp, so sánh với trạng thái nguồn hiện hành và cấm thao tác cũ mở lại quyền. Reconciliation chỉ là một hàng rào phát hiện; tốt hơn nữa là chặn sai lệch ngay khi provisioning.
+An old Mover job may arrive after a newer Leaver and attempt to **reactivate** a revoked account. The system must use proper versioning or fencing, compare against current source state, and block stale operations from reopening access. Reconciliation is a detective layer; preventing drift at provisioning time is even better.
 
-## 14. Lỗi kỹ thuật làm phát hiện account thừa sai
+## 14. Technical Errors That Skew Excess Account Detection
 
-| Lỗi thiết kế | Hậu quả | Biện pháp |
+| Design flaw | Consequence | Mitigation |
 |---|---|---|
-| Thiếu phân trang/quyền đọc API | Bỏ sót hoặc báo sai account | Kiểm tra coverage và quyền connector |
-| Dùng email/username duy nhất | Gắn nhầm identity hoặc bỏ sót Leaver | Dùng target ID và identity mapping đã xác minh |
-| Chỉ xem user IdP | Bỏ qua local account, cloud principal và token | Quét các hệ thống/đường truy cập thực tế |
-| Không có registry cho machine account | Xóa nhầm bot hoặc bỏ sót workload không owner | Desired state riêng cho non-human identities |
-| Snapshot không cùng mốc thời gian | Tạo chênh lệch giả trong lúc provisioning | Ghi thời gian, version, cửa sổ xác minh |
-| Không phân biệt disabled/retained | Xóa hồ sơ cần lưu hoặc ghi sai rủi ro | Kiểm tra active, session và retention |
-| Không xét quyền trực tiếp | Account hợp lệ nhưng admin grant không hợp lệ | Reconcile cả account lẫn entitlement |
-| Tin vào HTTP 200/ticket DONE | Đích chưa chắc đã thay đổi | Readback/verification |
-| Tự retry tạo account sau timeout | Duplicate account | Lookup target state, idempotency |
-| Ngoại lệ không hết hạn | Account cũ được hợp thức hóa vô thời hạn | Owner, lý do, review date và policy |
-| Replay event cũ | Mở lại quyền đã thu hồi | Version/fencing và kiểm tra source lifecycle |
-| Chỉ kiểm tra last-login | Nhầm service account hoặc thiếu log với account thừa | Dùng nhiều tín hiệu và phân loại principal |
+| Missing pagination/API read rights | Misses or falsely flags accounts | Verify coverage and connector permissions |
+| Using email/username as sole key | Mis-links identities or misses Leavers | Use target IDs and verified identity mappings |
+| Looking only at IdP users | Misses local accounts, cloud principals, and tokens | Scan actual target systems and access paths |
+| No registry for machine accounts | Accidentally deletes bots or misses ownerless workloads | Separate desired state for non-human identities |
+| Unaligned snapshot timestamps | Creates false discrepancies during provisioning | Record timestamps, versions, verification windows |
+| Not distinguishing disabled/retained | Deletes records needed for retention or misstates risk | Check active state, sessions, and retention |
+| Ignoring direct permissions | Valid account holds invalid admin grants | Reconcile both accounts and entitlements |
+| Trusting HTTP 200/ticket DONE | Target may not actually have changed | Readback/verification |
+| Auto-retrying account creation after timeout | Duplicate accounts | Target state lookup, idempotency |
+| Non-expiring exceptions | Old accounts stay permanently legitimized | Owner, justification, review date, and policy |
+| Replaying old events | Reopens revoked access | Versioning/fencing and checking source lifecycle |
+| Checking only last-login | Confuses service accounts or missing logs with excess accounts | Use multiple signals and classify principals |
 
-**Đừng công bố “0 account thừa” khi có ứng dụng chưa thể quét.** Phải ghi rõ hệ thống nằm ngoài phạm vi, trường không quan sát được và phương pháp kiểm tra thay thế.
+**Never claim "0 excess accounts" when applications could not be scanned.** Explicitly document out-of-scope systems, unobservable fields, and alternative verification methods.
 
-## 15. Kiểm toán và chỉ số vận hành
+## 15. Auditing and Operational Metrics
 
-### Finding cần lưu dữ liệu gì?
+### What Data Should a Finding Store?
 
-- Finding ID, reconciliation run ID, hệ thống đích, target account ID và loại account.
-- Identity/relationship ID hoặc workload/asset ID nếu có; **mapping confidence**.
-- Desired và observed state, thời gian snapshot, coverage và phiên bản policy.
-- Nguồn JML hoặc owner registry, quyết định nghiệp vụ và ngoại lệ liên quan.
-- Risk/severity, trạng thái, người chịu trách nhiệm, thời hạn xử lý.
-- Lệnh thu hồi, trạng thái tại hệ thống đích, readback, bằng chứng đóng và biện pháp bù trừ.
+- Finding ID, reconciliation run ID, target system, target account ID, and account type.
+- Identity/relationship ID or workload/asset ID if present; **mapping confidence**.
+- Desired and observed states, snapshot time, coverage, and policy version.
+- JML source or owner registry, business decision, and related exceptions.
+- Risk/severity, status, assignee, remediation deadline.
+- Revocation commands, target system status, readback, closure evidence, and compensating controls.
 
-Một bản ghi minh họa, **không phải SCIM schema chuẩn**:
+An illustrative record, **not a standard SCIM schema**:
 
 ~~~json
 {
@@ -416,56 +416,56 @@ Một bản ghi minh họa, **không phải SCIM schema chuẩn**:
 }
 ~~~
 
-Không lưu mật khẩu, token thô, private key hoặc dữ liệu nhân sự nhạy cảm không cần thiết vào finding/SIEM.
+Do not store passwords, raw tokens, private keys, or unnecessary sensitive HR data in findings/SIEM.
 
-### Các chỉ số nên theo dõi
+### Metrics to Track
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Unexpected active accounts** | Account không có căn cứ hợp lệ mà vẫn hoạt động |
-| **Orphan accounts** | Account chưa xác định được owner/identity đáng tin |
-| **Duplicate accounts** | Account trùng ngoài mô hình được phép |
-| **Residual access after Leaver** | Đường truy cập còn hiệu lực sau thời điểm phải cắt |
-| **Excess entitlements** | Quyền vượt desired state tại account hợp lệ |
-| **Time to verified remediation** | Độ trễ từ phát hiện đến khi đối soát thành công |
-| **Exception aging** | Ngoại lệ đang mở hoặc quá hạn đánh giá |
-| **Reconciliation coverage** | Tỷ lệ hệ thống, principal, account và quyền quan sát được |
-| **False-positive rate** | Chất lượng identity mapping/snapshot/rule |
-| **Unowned non-human identities** | Device, bot, service account thiếu owner được xác nhận |
+| **Unexpected active accounts** | Accounts lacking valid basis yet remaining active |
+| **Orphan accounts** | Accounts without a reliable identified owner/identity |
+| **Duplicate accounts** | Duplicate accounts outside allowed models |
+| **Residual access after Leaver** | Access paths still valid past cutoff time |
+| **Excess entitlements** | Permissions exceeding desired state on valid accounts |
+| **Time to verified remediation** | Latency from detection to successful reconciliation |
+| **Exception aging** | Open exceptions or those overdue for review |
+| **Reconciliation coverage** | Percentage of observable systems, principals, accounts, and permissions |
+| **False-positive rate** | Quality of identity mappings/snapshots/rules |
+| **Unowned non-human identities** | Devices, bots, and service accounts lacking a confirmed owner |
 
-Nên tách kết quả theo rủi ro và phạm vi; số finding ít không nhất thiết tốt nếu quy trình quét còn thiếu hoặc bỏ qua các ứng dụng nhạy cảm.
+Segment results by risk and scope; a low finding count is not necessarily good if scanning misses or skips sensitive applications.
 
-## 16. Tình huống thực tế: bốn kết quả khác nhau
+## 16. Practical Scenarios: Four Different Outcomes
 
-Giả sử IAM quản lý CRM, cloud, tài khoản kỹ thuật và nguồn HRIS.
+Suppose IAM manages CRM, cloud, technical accounts, and an HRIS source.
 
-**Tình huống A — Leaver vẫn có account CRM:** Minh nghỉ ngày 15/11. IdP đã disabled, nhưng ngày 23/11 CRM vẫn có local account active thuộc target ID đã xác minh của Minh. IAM xác nhận không có quan hệ hợp lệ khác, tạo finding **residual active account** và ưu tiên vô hiệu hóa CRM, thu hồi session/token theo khả năng, đối soát rồi đóng. Nếu không có API, mở ticket có owner và biện pháp giảm thiểu.
+**Scenario A — Leaver Still Has CRM Account:** Minh left on 15/11. The IdP was disabled, yet on 23/11 CRM still has an active local account belonging to Minh's verified target ID. IAM confirms no other valid relationship exists, generates a **residual active account** finding, prioritizes disabling CRM, revokes sessions/tokens as feasible, reconciles, and closes. If no API exists, open an owned ticket with mitigating controls.
 
-**Tình huống B — Mover có quyền dư, không thừa account:** Lan chuyển từ Sales sang Finance. Lan vẫn cần CRM nhưng không cần nhóm SALES_EXPORT_ADMIN. Đối soát phải kết luận **excess entitlement**: gỡ group và kiểm chứng, không xóa account của Lan.
+**Scenario B — Mover Has Excess Access, Not an Excess Account:** Lan moves from Sales to Finance. Lan still needs CRM, not the `SALES_EXPORT_ADMIN` group. Reconciliation must conclude **excess entitlement**: remove the group and verify, without deleting Lan's account.
 
-**Tình huống C — Bot không có trong HRIS nhưng hợp lệ:** Account svc-crm-sync không tương ứng với nhân viên, ít đăng nhập tương tác. Service registry cho biết bot chạy batch và có owner nhóm Integration, credential đang được quản lý. Không được coi thừa chỉ vì HRIS không ghi nhận. Nếu owner trước đã nghỉ, cần cập nhật owner và xoay secret khi cần.
+**Scenario C — Bot Not in HRIS Yet Valid:** Account `svc-crm-sync` corresponds to no employee and rarely logs in interactively. The service registry shows the bot runs batch jobs, is owned by the Integration team, and its credentials are managed. It must not be treated as excessive simply because HRIS lacks a record. If the former owner left, update the owner and rotate secrets as needed.
 
-**Tình huống D — Local admin không rõ nguồn:** Máy chủ cũ còn account backup-admin-old có quyền cao, không thấy ticket/owner/ngoại lệ và không thuộc registry break-glass. Đây là finding cần kiểm tra nhanh và có thể chặn quyền theo quy trình an ninh. Trước khi xóa vĩnh viễn, xác minh ảnh hưởng đến backup/khôi phục, bảo toàn chứng cứ, thay credential phụ thuộc và readback.
+**Scenario D — Local Admin of Unknown Origin:** An old server still has `backup-admin-old` with high privileges, no ticket/owner/exception, and not in the break-glass registry. This finding requires rapid inspection and potential privilege restriction per security workflow. Before permanent deletion, verify impact on backups/recovery, preserve evidence, rotate dependent credentials, and read back.
 
-Bốn tình huống dẫn đến **bốn hành động khác nhau**: chặn account Leaver, gỡ entitlement dư, giữ bot hợp lệ và điều tra account local. Vì vậy, phát hiện account thừa là vấn đề **đối soát có ngữ cảnh**, không phải một câu truy vấn “account không có trong HRIS”.
+Four scenarios lead to **four different actions**: block the Leaver account, remove excess entitlement, keep the valid bot, and investigate the local account. Thus, excess account detection is a **context-aware reconciliation** problem, not a query for "accounts missing from HRIS."
 
-## 17. Checklist thực hành
+## 17. Practical Checklist
 
-1. **Authority:** đã biết nguồn có thẩm quyền cho người, nhà thầu, device, workload và break-glass account chưa?
-2. **Coverage:** đã bao phủ IdP, directory, SaaS, cloud, local account, PAM, VPN và credential độc lập chưa?
-3. **Identity mapping:** dùng ID ổn định và liên kết có bằng chứng thay vì email/name duy nhất chưa?
-4. **Snapshot:** nguồn đã đủ phân trang, tenant, quyền đọc, timestamp và độ mới chưa?
-5. **Desired state:** quan hệ JML, RBAC/ABAC, phê duyệt, hợp đồng và exception đã được áp dụng chưa?
-6. **Phân loại:** có tách orphan, unauthorized, duplicate, dormant, residual, retained và excess entitlement chưa?
-7. **Phi con người:** đã đưa service/device accounts, owner và vòng đời credential vào desired state chưa?
-8. **Ưu tiên:** Leaver còn active, account admin không owner và token truy cập ngoài SSO đã được xử lý theo rủi ro chưa?
-9. **Hành động:** có kiểm tra ảnh hưởng nghiệp vụ, bàn giao, phê duyệt và retention trước khi xóa không?
-10. **Chống stale jobs:** một job Joiner/Mover cũ có thể mở lại account Leaver không?
-11. **Readback:** có xác minh trạng thái đích thay vì chỉ tin response hoặc báo cáo “đã gửi lệnh” không?
-12. **Audit:** mỗi finding có evidence, owner, SLA, decision, ngoại lệ và kết quả xác minh chưa?
-13. **Định kỳ:** có cả event-driven và full-scan periodic reconciliation không?
-14. **Trung thực về giới hạn:** account và quyền chưa truy vấn được có được ghi thành coverage gap không?
+1. **Authority:** are authoritative sources defined for employees, contractors, devices, workloads, and break-glass accounts?
+2. **Coverage:** are IdP, directories, SaaS, cloud, local accounts, PAM, VPN, and independent credentials covered?
+3. **Identity mapping:** are stable IDs and evidence-backed links used instead of solely email/name?
+4. **Snapshots:** do sources have complete pagination, tenant scope, read permissions, timestamps, and freshness?
+5. **Desired state:** are JML relationships, RBAC/ABAC, approvals, contracts, and exceptions applied?
+6. **Classification:** are orphan, unauthorized, duplicate, dormant, residual, retained, and excess entitlement separated?
+7. **Non-human:** are service/device accounts, owners, and credential lifecycles included in desired state?
+8. **Prioritization:** are active Leavers, ownerless admin accounts, and non-SSO access tokens handled by risk?
+9. **Actions:** are business impact, handovers, approvals, and retention checked before deletion?
+10. **Anti-stale jobs:** could an old Joiner/Mover job reopen a Leaver account?
+11. **Readback:** is target state verified rather than trusting responses or "command sent" reports?
+12. **Audit:** does each finding have evidence, owner, SLA, decision, exceptions, and verification results?
+13. **Cadence:** do both event-driven and full-scan periodic reconciliation exist?
+14. **Honesty about limits:** are unqueryable accounts and permissions logged as coverage gaps?
 
-### Ghi nhớ
+### Takeaways
 
-**Account thừa là tài khoản không còn căn cứ hợp lệ để tiếp tục tồn tại hoặc tiếp tục được sử dụng trong phạm vi quản lý; không phải mọi account vắng trong HRIS hoặc ít hoạt động đều cần xóa.** Phát hiện chính xác đòi hỏi **desired state so với observed state**, identity mapping đáng tin cậy, phân loại account và entitlement, chú ý ngoại lệ của principal phi con người và lựa chọn hành động theo rủi ro. Trong vòng đời **Joiner–Mover–Leaver**, chỉ khi quyền không hợp lệ đã được **thu hồi và xác minh ở hệ thống đích** thì sai lệch mới thật sự được đóng, thay vì bị che giấu bởi trạng thái IdP hay phản hồi provisioning thành công.
+**An excess account is an account without a valid basis to continue existing or being used within the managed scope; not every account absent from HRIS or showing low activity needs deletion.** Accurate detection requires **desired state vs. observed state**, reliable identity mapping, separation of accounts and entitlements, attention to non-human principal exceptions, and risk-based action selection. In the **Joiner–Mover–Leaver** lifecycle, a discrepancy is truly closed only when unauthorized access has been **revoked and verified at the target system**, rather than masked by IdP status or successful provisioning responses.

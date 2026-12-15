@@ -1,35 +1,35 @@
-# Proxy: xác định và bảo vệ bề mặt tấn công của hệ thống proxy
+# Proxy: Identifying and Protecting the Attack Surface of Proxy Systems
 
-Proxy là thành phần trung gian chuyển tiếp lưu lượng giữa client và dịch vụ đích. Proxy có thể kiểm soát định tuyến, xác thực, TLS, lọc request, ghi log, cache, giới hạn tốc độ hoặc áp dụng chính sách truy cập. Vì nhiều request đi qua proxy trước khi đến ứng dụng, proxy thường nằm ở ranh giới tin cậy quan trọng của mạng và API. Một cấu hình sai có thể làm lộ dịch vụ nội bộ, cho phép truy cập vượt quyền, giả mạo địa chỉ client, chuyển tiếp request đến đích không mong muốn hoặc làm sai lệch cách proxy và backend diễn giải cùng một request.
+A proxy is an intermediary component that forwards traffic between clients and target services. Proxies can control routing, authentication, TLS, request filtering, logging, caching, rate limiting, or access policy enforcement. Because many requests pass through proxies before reaching applications, proxies often sit at critical network and API trust boundaries. A misconfiguration can expose internal services, permit unauthorized access, spoof client addresses, forward requests to unintended destinations, or cause proxies and backends to interpret the same request differently.
 
-Trong quản lý **network attack surface**, proxy cần được xem là một tài sản có quyền định tuyến và quan sát lưu lượng. Cần biết proxy nào đang hoạt động, nó nhận kết nối từ đâu, được phép chuyển tiếp đến đâu, những header nào nó thêm hoặc tin cậy, TLS kết thúc ở vị trí nào, backend có thể bị truy cập trực tiếp hay không và mặt phẳng quản trị được bảo vệ ra sao. Mục tiêu là giới hạn đường đi của request, bảo đảm các lớp mạng thống nhất cách hiểu giao thức và giữ ranh giới tin cậy rõ ràng từ client đến dịch vụ đích.
+In **network attack surface** management, a proxy must be treated as an asset holding routing and traffic-inspection privileges. Teams must know which proxies are active, where they accept connections from, where they are permitted to forward, which headers they add or trust, where TLS terminates, whether backends can be accessed directly, and how the management plane is secured. The objective is to constrain request paths, ensure network layers interpret protocols consistently, and maintain clear trust boundaries from client to target service.
 
-## 1. Proxy là gì và hoạt động ở đâu?
+## 1. What is a proxy and where does it operate?
 
-Proxy là một điểm trung gian nhận kết nối hoặc request, áp dụng chính sách rồi chuyển tiếp đến một đích khác. Tùy vị trí và mục đích, proxy có thể hoạt động ở tầng mạng/vận chuyển hoặc hiểu giao thức ứng dụng.
+A proxy is an intermediary point that accepts connections or requests, applies policy, and forwards them to another destination. Depending on placement and purpose, a proxy can operate at the network/transport layer or understand application protocols.
 
-| Loại proxy | Vị trí và mục đích | Rủi ro cần quan tâm |
+| Proxy type | Placement and purpose | Risks to watch |
 |---|---|---|
-| **Forward proxy** | Đại diện client để truy cập Internet hoặc mạng khác | Open proxy, lạm dụng CONNECT, rò rỉ danh tính, kiểm soát egress và xác thực người dùng |
-| **Reverse proxy** | Đứng trước một hoặc nhiều server, nhận request từ client rồi chuyển vào backend | Sai định tuyến, giả mạo forwarded headers, origin bypass, request smuggling và cache poisoning |
-| **Load balancer L4** | Chuyển kết nối dựa trên thông tin tầng vận chuyển như IP/port | Phân đoạn mạng, health check, source address và đường truy cập trực tiếp |
-| **Load balancer L7** | Phân phối HTTP/gRPC theo host, path, header hoặc nội dung giao thức | Parsing request, routing rule, header trust và giới hạn request |
-| **SOCKS proxy** | Chuyển tiếp kết nối TCP/UDP theo cơ chế SOCKS | Quyền kết nối đến đích, DNS resolution, xác thực và open relay |
-| **Transparent/intercepting proxy** | Chặn hoặc chuyển hướng lưu lượng mà client có thể không cấu hình proxy trực tiếp | Phạm vi chặn, tính minh bạch, TLS inspection, quyền riêng tư và bypass |
-| **Service mesh sidecar/egress proxy** | Proxy giữa workload hoặc từ workload ra ngoài | Workload identity, mTLS, policy drift, quyền sidecar và đường egress |
-| **API gateway** | Reverse proxy chuyên cho API, thường bổ sung auth, quota và policy | Sai lệch policy giữa gateway và backend, token/header forwarding và quyền route |
+| **Forward proxy** | Acts on behalf of clients to reach the Internet or other networks | Open proxy, CONNECT abuse, identity leakage, egress control, and user authentication |
+| **Reverse proxy** | Sits in front of one or more servers, accepting client requests and forwarding to backends | Misrouting, spoofed forwarded headers, origin bypass, request smuggling, and cache poisoning |
+| **L4 load balancer** | Forwards connections based on transport-layer info such as IP/port | Network segmentation, health checks, source address, and direct-access paths |
+| **L7 load balancer** | Distributes HTTP/gRPC by host, path, header, or protocol content | Request parsing, routing rules, header trust, and request limits |
+| **SOCKS proxy** | Forwards TCP/UDP connections via SOCKS protocol | Destination permissions, DNS resolution, authentication, and open relay |
+| **Transparent/intercepting proxy** | Intercepts or redirects traffic without explicit client proxy config | Interception scope, transparency, TLS inspection, privacy, and bypass |
+| **Service mesh sidecar/egress proxy** | Proxies between workloads or outbound from workloads | Workload identity, mTLS, policy drift, sidecar permissions, and egress paths |
+| **API gateway** | Reverse proxy specialized for APIs, often adding auth, quotas, and policies | Policy drift between gateway and backend, token/header forwarding, and route privileges |
 
-Một sản phẩm có thể đồng thời là reverse proxy, load balancer và API gateway. Khi kiểm kê, hãy ghi chức năng thực tế, vị trí mạng và quyền của nó thay vì chỉ dựa vào tên sản phẩm.
+A single product may simultaneously serve as a reverse proxy, load balancer, and API gateway. When inventorying, record its actual functions, network placement, and privileges rather than relying solely on product names.
 
-### 1.1. Proxy tầng 4 và tầng 7
+### 1.1. Layer 4 and Layer 7 proxies
 
-Proxy tầng 4 (L4) thường chuyển tiếp kết nối TCP/UDP mà không phân tích đầy đủ nội dung HTTP. Proxy tầng 7 (L7) hiểu giao thức ứng dụng, có thể đọc hostname, path, method, header và một phần body để định tuyến hoặc áp dụng policy.
+Layer 4 (L4) proxies typically forward TCP/UDP connections without fully parsing HTTP contents. Layer 7 (L7) proxies understand application protocols and can inspect hostnames, paths, methods, headers, and partial bodies to route or enforce policies.
 
-L7 proxy cung cấp khả năng kiểm soát chi tiết hơn nhưng cũng tạo thêm parser và logic xử lý. Nếu frontend proxy và backend dùng parser hoặc quy tắc khác nhau, request có thể được hiểu khác nhau. L4 proxy ít thao tác nội dung HTTP hơn nhưng vẫn cần kiểm soát cổng, nguồn, đích, TLS passthrough và quyền truy cập mạng.
+L7 proxies provide finer-grained control but introduce additional parsers and processing logic. If a frontend proxy and a backend use different parsers or rules, a request can be interpreted differently. L4 proxies manipulate HTTP content less, yet still require port, source, destination, TLS passthrough, and network access controls.
 
-## 2. Luồng request và ranh giới tin cậy
+## 2. Request flow and trust boundaries
 
-Một kiến trúc reverse proxy phổ biến:
+A common reverse proxy architecture:
 
 ```mermaid
 flowchart LR
@@ -44,419 +44,419 @@ flowchart LR
     Control --> Edge
 ```
 
-Luồng này có nhiều ranh giới:
+This flow spans multiple boundaries:
 
-- Client bên ngoài đến proxy biên: dữ liệu và header do client kiểm soát phải được coi là không tin cậy.
-- Proxy biên đến gateway nội bộ: chỉ chấp nhận kết nối từ nguồn được cho phép và xác minh header do proxy biên tạo.
-- Gateway đến backend: backend cần biết proxy nào được phép gọi và không nên mở cổng công khai ngoài thiết kế.
-- Proxy đến dịch vụ đích: định tuyến phải dựa trên cấu hình được kiểm soát, không dựa vào URL tùy ý từ request.
-- Admin network đến management plane: cấu hình, chứng thư và secret proxy cần được bảo vệ riêng với data plane.
-- Proxy đến hệ thống log/metrics: telemetry không được làm lộ credential hoặc payload nhạy cảm.
+- External client to edge proxy: client-controlled data and headers must be treated as untrusted.
+- Edge proxy to internal gateway: accept connections only from permitted sources and verify headers generated by the edge proxy.
+- Gateway to backend: backends must know which proxies may call them and must not expose unintended public ports.
+- Proxy to target service: routing must rely on controlled configuration, not arbitrary URLs from requests.
+- Admin network to management plane: proxy configurations, certificates, and secrets must be isolated from the data plane.
+- Proxy to logging/metrics systems: telemetry must not leak credentials or sensitive payloads.
 
-Không mặc nhiên tin request chỉ vì nó đến từ địa chỉ private hoặc một subnet nội bộ. Một workload bị xâm phạm có thể gửi request từ mạng nội bộ. Cần kết hợp network policy với workload identity, xác thực dịch vụ và authorization ở backend.
+Never implicitly trust a request simply because it originates from a private IP or internal subnet. A compromised workload can send requests from inside the internal network. Combine network policies with workload identity, service authentication, and backend authorization.
 
-## 3. Kiểm kê proxy trong network attack surface
+## 3. Inventorying proxies in the network attack surface
 
-Proxy có thể được triển khai trong cloud load balancer, Kubernetes ingress, service mesh, máy ảo, appliance mạng, CDN, hệ điều hành client hoặc cấu hình trình duyệt. Một danh sách chỉ lấy từ repository có thể bỏ sót proxy được tạo trực tiếp trong cloud console hoặc cấu hình nhà cung cấp.
+Proxies may be deployed as cloud load balancers, Kubernetes ingresses, service meshes, VMs, network appliances, CDNs, client OS settings, or browser configs. A list compiled solely from repositories can miss proxies created directly in a cloud console or provider setup.
 
-### 3.1. Nguồn phát hiện
+### 3.1. Discovery sources
 
-- Cloud inventory: load balancer, application gateway, API gateway, NAT gateway, private link và managed proxy.
-- DNS và certificate inventory: hostname, CNAME, certificate, SNI và endpoint public/private.
-- Kubernetes và service mesh: ingress controller, gateway, sidecar, egress gateway và policy.
-- IaC và deployment: listener, route, upstream, health check, TLS profile và network rule.
-- Hệ thống vận hành: proxy config, service unit, container image, package version và admin endpoint.
-- Repository và ứng dụng: proxy URL, `HTTP_PROXY`/`HTTPS_PROXY`, `NO_PROXY`, PAC URL và client library.
-- Log/metrics: nguồn request, upstream, status code, latency, byte count và lỗi handshake.
-- Tài liệu mạng: zone, subnet, trust boundary, data flow và owner.
+- Cloud inventories: load balancers, application gateways, API gateways, NAT gateways, private links, and managed proxies.
+- DNS and certificate inventories: hostnames, CNAMEs, certificates, SNI, and public/private endpoints.
+- Kubernetes and service mesh: ingress controllers, gateways, sidecars, egress gateways, and policies.
+- IaC and deployments: listeners, routes, upstreams, health checks, TLS profiles, and network rules.
+- Operational systems: proxy configs, service units, container images, package versions, and admin endpoints.
+- Repositories and applications: proxy URLs, `HTTP_PROXY`/`HTTPS_PROXY`, `NO_PROXY`, PAC URLs, and client libraries.
+- Logs/metrics: request origins, upstreams, status codes, latencies, byte counts, and handshake errors.
+- Network documentation: zones, subnets, trust boundaries, data flows, and owners.
 
-### 3.2. Trường inventory cần lưu
+### 3.2. Inventory fields to store
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Proxy ID | Định danh tài sản duy nhất |
-| Proxy type | Forward, reverse, L4/L7, SOCKS, transparent, mesh hoặc gateway |
-| Owner | Nhóm vận hành và người chịu trách nhiệm |
-| Environment | Production, staging, development hoặc môi trường khác |
-| Listener | IP/hostname, port, protocol và interface bind |
-| Exposure | Public, private, partner-only hoặc restricted network |
-| Client/source scope | Những mạng, workload hoặc danh tính được phép kết nối |
-| Upstream/destination | Backend, hostname, port và loại dịch vụ được phép |
-| Routing policy | Host/path/method/port rule và thứ tự ưu tiên |
-| Header policy | Header được xóa, thêm, giữ hoặc tin cậy |
-| TLS | Termination point, certificate, SNI, mTLS và upstream verification |
-| Authentication/authorization | Cách xác thực client, quản trị viên và workload |
-| Network controls | Firewall, security group, ACL, egress và direct-origin restriction |
-| Cache | Cache key, TTL, private response policy và purge process |
-| Parser/runtime | Phiên bản proxy, HTTP protocol và cấu hình giới hạn |
-| Management plane | Admin endpoint, control API, RBAC và audit |
-| Telemetry | Log, metric, alert và retention |
-| Evidence | IaC, config reference, test result và ngày xác minh |
+| Proxy ID | Unique asset identifier |
+| Proxy type | Forward, reverse, L4/L7, SOCKS, transparent, mesh, or gateway |
+| Owner | Operating team and accountable person |
+| Environment | Production, staging, development, or other |
+| Listener | IP/hostname, port, protocol, and bound interface |
+| Exposure | Public, private, partner-only, or restricted network |
+| Client/source scope | Networks, workloads, or identities permitted to connect |
+| Upstream/destination | Permitted backends, hostnames, ports, and service types |
+| Routing policy | Host/path/method/port rules and precedence |
+| Header policy | Headers stripped, added, preserved, or trusted |
+| TLS | Termination point, certificates, SNI, mTLS, and upstream verification |
+| Authentication/authorization | How clients, admins, and workloads are authenticated |
+| Network controls | Firewalls, security groups, ACLs, egress, and direct-origin restrictions |
+| Cache | Cache keys, TTLs, private response policies, and purge processes |
+| Parser/runtime | Proxy version, HTTP protocols, and limit settings |
+| Management plane | Admin endpoints, control APIs, RBAC, and auditing |
+| Telemetry | Logs, metrics, alerts, and retention |
+| Evidence | IaC, config references, test results, and verification date |
 
-Không ghi private key, token hoặc credential proxy trực tiếp vào inventory. Dùng key ID, certificate fingerprint hoặc secret manager reference.
+Never store private keys, tokens, or proxy credentials directly in the inventory. Use key IDs, certificate fingerprints, or secret manager references.
 
-## 4. Forwarded headers và danh tính địa chỉ client
+## 4. Forwarded headers and client address identity
 
-Reverse proxy thường kết thúc kết nối client rồi mở một kết nối mới đến backend. Backend nhìn thấy địa chỉ của proxy thay vì địa chỉ client ban đầu. Để truyền thông tin nguồn, proxy có thể thêm các header như:
+Reverse proxies typically terminate client connections and open new connections to backends. Backends see the proxy's address rather than the original client address. To pass origin information, proxies may add headers such as:
 
-- `Forwarded` theo chuẩn HTTP.
-- `X-Forwarded-For` để biểu diễn địa chỉ client/proxy trong chuỗi.
-- `X-Forwarded-Proto` để chỉ scheme gốc, ví dụ HTTP hoặc HTTPS.
-- `X-Forwarded-Host` để chỉ host được client yêu cầu.
-- `X-Forwarded-Port` để biểu diễn port gốc.
-- Header riêng do nhà cung cấp hoặc kiến trúc quy định.
+- `Forwarded` per HTTP standards.
+- `X-Forwarded-For` to represent client/proxy addresses in the chain.
+- `X-Forwarded-Proto` to indicate the original scheme, e.g., HTTP or HTTPS.
+- `X-Forwarded-Host` to indicate the host requested by the client.
+- `X-Forwarded-Port` to represent the original port.
+- Custom headers defined by providers or architectures.
 
-Các header này không tự được xác thực bằng HTTP. Client có thể gửi header cùng tên nếu proxy không xóa hoặc ghi đè. Nếu backend tin trực tiếp giá trị do request bên ngoài cung cấp, tác nhân có thể giả mạo IP, scheme hoặc host mà ứng dụng dùng cho quyết định bảo mật.
+These headers are not inherently authenticated by HTTP. Clients can supply headers with the same names if proxies fail to strip or overwrite them. If a backend directly trusts values sent in external requests, actors can spoof IPs, schemes, or hosts used by the application for security decisions.
 
-### 4.1. Xác định proxy nào được tin cậy
+### 4.1. Identifying which proxies are trusted
 
-Trước khi tin forwarded headers, phải xác định topology và danh sách proxy được phép tạo hoặc chuyển tiếp chúng. Một quy trình thường dùng:
+Before trusting forwarded headers, define the topology and the list of proxies permitted to generate or forward them. A typical workflow:
 
-1. Proxy đầu tiên nhận kết nối từ Internet xóa các forwarded header đến từ client, sau đó tự ghi thông tin quan sát được.
-2. Proxy tiếp theo chỉ nhận kết nối từ proxy trước theo network policy và bổ sung thông tin theo quy ước thống nhất.
-3. Backend chỉ tin header từ proxy hoặc subnet đã cấu hình rõ ràng; request đi trực tiếp từ nguồn không tin cậy không được phép tự khai báo danh tính proxy.
-4. Ứng dụng parse chuỗi theo số hop và trust list thực tế, không chọn một phần tử theo giả định chung.
+1. The edge proxy receiving Internet connections strips client-supplied forwarded headers and writes the values it directly observes.
+2. Subsequent proxies accept connections only from prior proxies per network policy and append info according to uniform conventions.
+3. Backends trust headers only from explicitly configured proxies or subnets; direct requests from untrusted sources cannot self-declare proxy metadata.
+4. Applications parse chains using actual hop counts and trust lists rather than guessing an element.
 
-Không có quy tắc “luôn lấy phần tử đầu tiên” hoặc “luôn lấy phần tử cuối cùng” đúng cho mọi kiến trúc. Ý nghĩa phụ thuộc cách từng proxy ghi/append header và số hop tin cậy. Hãy cấu hình theo topology đã xác minh và kiểm thử khi thêm/bớt một proxy.
+There is no universal rule such as "always take the first element" or "always take the last element." Meaning depends on how each proxy writes/appends headers and the number of trusted hops. Configure according to verified topology and retest whenever adding or removing a proxy.
 
-### 4.2. Forwarded header không phải cơ chế xác thực
+### 4.2. Forwarded headers are not an authentication mechanism
 
-Không dùng `X-Forwarded-For` làm bằng chứng duy nhất cho đăng nhập, quyền quản trị hoặc allowlist bảo mật nếu request có thể đến từ đường không tin cậy. IP có thể thay đổi do NAT, VPN, mobile network hoặc proxy trung gian; nhiều người dùng có thể chung một IP. Dùng IP như một tín hiệu policy bổ sung, kết hợp xác thực và authorization ở tầng ứng dụng.
+Do not use `X-Forwarded-For` as sole proof for logins, administrative rights, or security allowlists if requests could arrive via untrusted paths. IPs can change due to NAT, VPNs, mobile networks, or intermediary proxies, and many users can share one IP. Treat IP as a supplemental policy signal combined with application authentication and authorization.
 
-### 4.3. Scheme và host gốc
+### 4.3. Original scheme and host
 
-Nếu TLS kết thúc ở edge proxy, backend có thể nhận HTTP nội bộ. Ứng dụng cần biết request gốc là HTTPS để tạo redirect, cookie và absolute URL đúng. Chỉ tin `X-Forwarded-Proto` hoặc `Forwarded: proto=` từ proxy đã được xác thực. Không cho client tự đặt header này để khiến ứng dụng bỏ qua secure-cookie policy hoặc tạo URL không an toàn.
+If TLS terminates at an edge proxy, the backend may receive internal HTTP. Applications need to know the original request used HTTPS to build accurate redirects, cookies, and absolute URLs. Trust `X-Forwarded-Proto` or `Forwarded: proto=` only from authenticated proxies. Do not let clients supply this header to bypass secure-cookie policies or generate insecure URLs.
 
-Tương tự, không xây dựng password-reset link, callback URL hoặc absolute redirect từ `Host`/`X-Forwarded-Host` tùy ý. Dùng canonical host được cấu hình và kiểm tra host theo allowlist.
+Similarly, never construct password-reset links, callback URLs, or absolute redirects from arbitrary `Host`/`X-Forwarded-Host` values. Use a configured canonical host and validate hosts against an allowlist.
 
-## 5. Host header, routing và upstream selection
+## 5. Host headers, routing, and upstream selection
 
-Reverse proxy thường chọn backend theo hostname, path, method hoặc listener. Các giá trị định tuyến có thể ảnh hưởng đến tenant, ứng dụng hoặc vùng dữ liệu được truy cập. Nếu rule quá rộng hoặc dùng header do client kiểm soát mà không xác thực, proxy có thể chuyển request đến virtual host hoặc upstream ngoài dự kiến.
+Reverse proxies often select backends by hostname, path, method, or listener. Routing values can determine which tenant, application, or data zone is accessed. If rules are overly broad or rely on unvalidated client-controlled headers, the proxy can forward requests to unintended virtual hosts or upstreams.
 
-Kiểm soát cần có:
+Required controls:
 
-- Dùng danh sách hostname hợp lệ cho từng listener; từ chối host không được nhận diện.
-- Phân biệt SNI trong TLS handshake với HTTP `Host`/`:authority`; xác minh mối quan hệ theo cấu hình domain.
-- Không tạo upstream từ URL hoặc hostname tùy ý trong query/body/header.
-- Dùng route tĩnh hoặc service registry được kiểm soát; giới hạn scheme, port và hostname.
-- Tránh wildcard route rộng nếu không cần; xác định default virtual host an toàn.
-- Kiểm tra thứ tự ưu tiên giữa exact match, wildcard, path prefix và fallback route.
-- Không để route quản trị hoặc health endpoint được công bố qua listener public ngoài ý muốn.
-- Kiểm thử hostname lạ, host trùng, port bất thường và host/SNI mismatch trong staging.
+- Enforce valid hostname allowlists per listener; reject unrecognized hosts.
+- Distinguish SNI in the TLS handshake from HTTP `Host`/`:authority`; verify their relationship per domain configuration.
+- Never construct upstreams from arbitrary URLs or hostnames in queries/bodies/headers.
+- Use static routes or controlled service registries; restrict schemes, ports, and hostnames.
+- Avoid broad wildcard routes when unnecessary; define a secure default virtual host.
+- Check precedence among exact matches, wildcards, path prefixes, and fallback routes.
+- Prevent administrative or health routes from being accidentally exposed on public listeners.
+- Test unknown hosts, duplicate hosts, unusual ports, and host/SNI mismatches in staging.
 
-Nếu proxy hỗ trợ dynamic upstream hoặc plugin, cần bảo vệ control API và nguồn cấu hình. Một người có quyền sửa route có thể thay đổi nơi dữ liệu nhạy cảm được gửi đến.
+If a proxy supports dynamic upstreams or plugins, protect its control API and configuration sources. Anyone permitted to modify routes can redirect where sensitive data is sent.
 
-## 6. Open proxy và kiểm soát CONNECT
+## 6. Open proxies and CONNECT controls
 
-Forward proxy được thiết kế để chuyển tiếp lưu lượng từ client đến đích. Nếu proxy cho phép mọi client kết nối và chuyển tiếp đến mọi hostname/port, nó có thể trở thành **open proxy**. Kẻ xấu có thể dùng proxy để ẩn nguồn, truy cập đích không được phép, tiêu thụ băng thông hoặc lợi dụng uy tín IP của tổ chức.
+Forward proxies are designed to relay client traffic to destinations. If a proxy allows arbitrary clients to connect and forward to any hostname/port, it becomes an **open proxy**. Malicious actors can use it to hide origins, reach unauthorized destinations, consume bandwidth, or abuse the organization's IP reputation.
 
-Với HTTP CONNECT, client yêu cầu proxy tạo tunnel TCP đến một host/port. Nếu proxy cho phép CONNECT đến mọi đích, mọi port hoặc cả dịch vụ nội bộ, nó có thể trở thành đường truy cập vòng qua firewall.
+With HTTP CONNECT, a client asks the proxy to create a TCP tunnel to a host/port. If the proxy permits CONNECT to any destination, any port, or internal services, it can become a firewall-bypass path.
 
-Các kiểm soát:
+Controls:
 
-- Yêu cầu xác thực client hoặc workload trước khi cấp quyền proxy.
-- Chỉ cho phép nhóm user, thiết bị hoặc workload đã được quản lý.
-- Allowlist destination hostname, port và protocol theo mục đích nghiệp vụ.
-- Chặn loopback, link-local, metadata endpoint và mạng private trừ khi có nhu cầu nội bộ đã phê duyệt.
-- Nếu cần truy cập mạng private, giới hạn theo subnet, service identity và port cụ thể.
-- Không cho CONNECT đến port quản trị hoặc dịch vụ nhạy cảm theo mặc định.
-- Áp dụng rate limit, connection limit, timeout và quota băng thông.
-- Ghi nhận client identity, destination, port, byte count và lý do từ chối ở mức an toàn.
-- Không để proxy listener bind trên interface public nếu chỉ dùng nội bộ.
+- Require client or workload authentication before granting proxy access.
+- Permit only managed users, devices, or workloads.
+- Allowlist destination hostnames, ports, and protocols by business need.
+- Block loopback, link-local, metadata endpoints, and private networks unless covered by an approved internal requirement.
+- When private network access is needed, scope by specific subnet, service identity, and port.
+- Prohibit CONNECT to administrative ports or sensitive services by default.
+- Enforce rate limits, connection limits, timeouts, and bandwidth quotas.
+- Safely log client identity, destination, port, byte count, and denial reasons.
+- Do not bind proxy listeners on public interfaces when intended for internal use only.
 
-Không coi một allowlist domain dạng chuỗi đơn giản là đủ nếu cần chống DNS rebinding hoặc redirect. Proxy cần xác minh địa chỉ IP đích sau DNS resolution theo policy, xử lý redirect có kiểm soát và tránh để client đổi đích sau khi policy đã được kiểm tra.
+Do not treat a simple string-based domain allowlist as sufficient when defending against DNS rebinding or redirects. Proxies must validate destination IPs post-DNS resolution against policy, handle redirects securely, and prevent clients from switching destinations after policy evaluation.
 
-## 7. Proxy và SSRF/egress control
+## 7. Proxies and SSRF/egress controls
 
-Ứng dụng có thể dùng forward proxy để gọi dịch vụ bên ngoài. Nếu một endpoint nhận URL từ người dùng rồi yêu cầu backend truy cập URL đó qua proxy, proxy trở thành một điểm thực thi của luồng SSRF (Server-Side Request Forgery).
+Applications may use forward proxies to call external services. If an endpoint accepts a user-supplied URL and directs the backend to fetch it via the proxy, the proxy becomes an execution path for SSRF (Server-Side Request Forgery).
 
-Ví dụ nghiệp vụ: người dùng nhập URL để import ảnh hoặc webhook callback; backend dùng HTTP client đã cấu hình proxy để tải URL. Nếu không giới hạn, request có thể hướng đến dịch vụ nội bộ, loopback, metadata service hoặc địa chỉ ngoài phạm vi.
+Business example: a user enters a URL to import an image or configure a webhook callback; the backend uses a proxy-configured HTTP client to fetch it. Without restrictions, requests could target internal services, loopback, metadata services, or out-of-scope addresses.
 
-Thiết kế an toàn:
+Secure design:
 
-- Xác định các dịch vụ thực sự cần outbound network và destination được phép.
-- Dùng egress proxy/gateway với allowlist hostname, port và protocol theo workload.
-- Parse URL bằng thư viện chuẩn; chỉ cho phép scheme cần thiết.
-- Resolve DNS và kiểm tra tất cả địa chỉ IP trả về theo policy; xử lý CNAME, IPv4/IPv6 và DNS rebinding.
-- Từ chối địa chỉ loopback, link-local, multicast, unspecified và private ranges nếu không nằm trong ngoại lệ được phê duyệt.
-- Nếu cần gọi service nội bộ, dùng route/service identity cụ thể thay vì cho phép toàn bộ private address space.
-- Kiểm tra lại đích sau redirect; giới hạn số redirect và không chuyển credential sang host khác.
-- Đặt timeout, response size limit và giới hạn số kết nối.
-- Tách quyền egress theo workload; không dùng một proxy credential chung cho mọi ứng dụng.
+- Identify which services genuinely require outbound access and their permitted destinations.
+- Use egress proxies/gateways with per-workload allowlists for hostnames, ports, and protocols.
+- Parse URLs using standard libraries; permit only required schemes.
+- Resolve DNS and validate all returned IPs against policy; handle CNAMEs, IPv4/IPv6, and DNS rebinding.
+- Reject loopback, link-local, multicast, unspecified, and private ranges unless covered by an approved exception.
+- When calling internal services, use specific routes/service identities rather than allowing the entire private address space.
+- Re-validate destinations after redirects; cap redirect counts and avoid forwarding credentials to other hosts.
+- Set timeouts, response size limits, and connection limits.
+- Separate egress privileges by workload; do not share one proxy credential across all applications.
 
-Proxy egress policy cần nhất quán với firewall và cloud network policy. Nếu ứng dụng có thể bỏ qua proxy và kết nối trực tiếp ra Internet, policy proxy không phải ranh giới cưỡng chế duy nhất. Hãy dùng firewall/security group/route policy để chỉ cho phép egress qua đường được quản lý khi kiến trúc yêu cầu.
+Proxy egress policies must align with firewalls and cloud network policies. If an application can bypass the proxy and connect directly to the Internet, the proxy policy is not an effective enforcement boundary. Use firewall/security group/route policies to force egress through managed paths where architecture requires.
 
-## 8. TLS termination và bảo vệ kết nối upstream
+## 8. TLS termination and protecting upstream connections
 
-Reverse proxy có thể kết thúc TLS từ client rồi chuyển request đến backend qua HTTP hoặc HTTPS. TLS termination giúp quản lý chứng thư tập trung, nhưng tạo thêm một đoạn mạng giữa proxy và backend cần được bảo vệ.
+A reverse proxy can terminate client TLS and forward requests to backends over HTTP or HTTPS. TLS termination centralizes certificate management, yet introduces an internal network hop between proxy and backend that must be secured.
 
 ### 8.1. Client-to-proxy
 
-- Dùng TLS phiên bản và cipher suite được nền tảng hỗ trợ an toàn.
-- Quản lý chứng thư, private key, gia hạn và thu hồi.
-- Bật HTTPS redirect và HSTS cho domain phù hợp sau khi xác minh toàn bộ subdomain/đường truy cập.
-- Không dùng chứng thư mặc định hoặc self-signed không được tin cậy trên listener public.
-- Kiểm soát SNI, hostname và certificate selection.
-- Hạn chế TLS protocol cũ theo chính sách tương thích.
+- Use TLS versions and cipher suites securely supported by the platform.
+- Manage certificates, private keys, renewals, and revocations.
+- Enable HTTPS redirects and HSTS for appropriate domains after verifying all subdomains and access paths.
+- Never use default or untrusted self-signed certificates on public listeners.
+- Control SNI, hostnames, and certificate selection.
+- Restrict legacy TLS protocols per compatibility policy.
 
 ### 8.2. Proxy-to-upstream
 
-Nếu proxy chuyển tiếp qua HTTPS, phải xác minh certificate chain và hostname của upstream. Không tắt certificate verification chỉ để khắc phục lỗi handshake. Dùng CA nội bộ được quản lý hoặc service identity phù hợp khi backend dùng chứng thư nội bộ.
+If the proxy forwards over HTTPS, validate the upstream certificate chain and hostname. Never disable certificate verification just to fix handshake errors. Use a managed internal CA or suitable service identity when backends use internal certificates.
 
-Với dịch vụ nhạy cảm, cân nhắc mTLS để backend xác thực proxy/workload, đồng thời proxy xác minh danh tính backend. Certificate rotation và mapping danh tính cần được tự động hóa, có audit và thời gian chuyển tiếp hợp lý.
+For sensitive services, consider mTLS so backends authenticate proxies/workloads while proxies verify backend identity. Automate certificate rotation and identity mapping with auditing and safe transition windows.
 
-Nếu proxy chuyển tiếp qua HTTP nội bộ, phải đánh giá nguy cơ nghe lén/chỉnh sửa trên mạng giữa hai điểm. Dùng segmentation, private link hoặc tunnel được bảo vệ khi cần. “Cùng VPC” hoặc “cùng cluster” không tự bảo đảm mọi workload đều đáng tin.
+If the proxy forwards over internal HTTP, assess eavesdropping/tampering risks on the intervening network. Use segmentation, private links, or protected tunnels as needed. "Same VPC" or "same cluster" does not guarantee every workload is trustworthy.
 
-## 9. Request smuggling và khác biệt parser
+## 9. Request smuggling and parser discrepancies
 
-HTTP request smuggling có thể xảy ra khi hai thành phần trên cùng đường request, chẳng hạn reverse proxy và backend, diễn giải ranh giới message không giống nhau. Một bên có thể coi request kết thúc ở vị trí này trong khi bên kia coi body hoặc header còn tiếp tục. Điều này có thể làm request bị ghép, tách hoặc chuyển sang người dùng/route khác ngoài dự kiến.
+HTTP request smuggling can occur when two components along the request path—such as a reverse proxy and a backend—interpret message boundaries differently. One component may consider a request finished at a point where the other treats the body or headers as continuing. This can cause requests to merge, split, or route to unintended users/routes.
 
-Những vùng cần review:
+Areas to review:
 
-- Cách xử lý `Content-Length` và `Transfer-Encoding`.
-- Header framing trùng lặp hoặc mâu thuẫn.
-- Whitespace, line ending, header name casing và giá trị header không chuẩn.
-- Chuyển đổi giữa HTTP/2 và HTTP/1.1 tại proxy.
-- Request body streaming, chunked encoding và connection reuse.
-- Parser behavior giữa CDN, WAF, proxy, gateway và backend.
-- Phiên bản proxy/server và bản vá cho các vấn đề parser đã công bố.
+- Handling of `Content-Length` and `Transfer-Encoding`.
+- Duplicate or conflicting framing headers.
+- Whitespace, line endings, header name casing, and non-standard header values.
+- HTTP/2-to-HTTP/1.1 translation at proxies.
+- Request body streaming, chunked encoding, and connection reuse.
+- Parser behaviors across CDNs, WAFs, proxies, gateways, and backends.
+- Proxy/server versions and patches for known parser vulnerabilities.
 
-Biện pháp phòng thủ:
+Defenses:
 
-- Dùng phiên bản proxy/backend được hỗ trợ và cập nhật bản vá.
-- Từ chối request có framing mơ hồ, header trùng hoặc tổ hợp không hợp lệ theo chuẩn.
-- Chuẩn hóa hoặc loại bỏ header hop-by-hop đúng quy tắc khi chuyển tiếp.
-- Bảo đảm frontend và backend thống nhất cách xác định độ dài message.
-- Kiểm soát chuyển đổi HTTP/2 ↔ HTTP/1.1 và không để các lớp parse theo quy tắc khác nhau.
-- Tránh tái sử dụng connection khi parser state có thể bị nhiễm bởi request lỗi.
-- Kiểm thử bằng bộ test protocol an toàn trong staging, quan sát request count và boundary ở cả proxy lẫn backend.
+- Run supported proxy/backend versions with current patches.
+- Reject requests with ambiguous framing, duplicate headers, or invalid protocol combinations.
+- Normalize or strip hop-by-hop headers properly before forwarding.
+- Ensure frontends and backends agree on message length determination.
+- Control HTTP/2 ↔ HTTP/1.1 downgrades so layers do not parse under conflicting rules.
+- Avoid reusing connections when parser state could be poisoned by malformed requests.
+- Test with safe protocol test suites in staging, monitoring request counts and boundaries at both proxy and backend.
 
-Không nên cố “sửa” một request mơ hồ bằng cách tự chọn một trong các cách diễn giải nếu lớp sau có thể chọn cách khác. Từ chối request không hợp lệ là lựa chọn an toàn hơn.
+Do not attempt to "fix" an ambiguous request by picking one interpretation if a downstream layer might choose another. Rejecting malformed requests is the safer choice.
 
-## 10. Proxy cache và cache poisoning
+## 10. Proxy caching and cache poisoning
 
-Reverse proxy hoặc CDN có thể cache response để giảm tải và tăng tốc. Nếu cache key không bao gồm các yếu tố làm thay đổi response, hoặc cache nhầm response cá nhân hóa, người dùng có thể nhận dữ liệu không thuộc họ. Cache poisoning có thể xảy ra khi attacker kiểm soát một phần request ảnh hưởng đến response nhưng phần đó không được đưa vào cache key hoặc bị proxy/backend xử lý khác nhau.
+Reverse proxies or CDNs can cache responses to reduce load and speed delivery. If cache keys omit factors that alter responses, or mistakenly cache personalized responses, users can receive other users' data. Cache poisoning occurs when an attacker controls an unkeyed request input that influences a cached response, or when proxies and backends parse inputs differently.
 
-Các điểm cần kiểm tra:
+Checks:
 
-- Cache key có bao gồm hostname, path, query và các header liên quan theo hợp đồng không?
-- `Vary` có phản ánh đúng các header làm thay đổi representation không?
-- Response có `Authorization`, session cookie hoặc dữ liệu cá nhân có bị cache public không?
-- Proxy có tôn trọng `Cache-Control: private`, `no-store` và policy của ứng dụng không?
-- Header do client kiểm soát như `X-Forwarded-Host` có ảnh hưởng đến nội dung được cache không?
-- Cache có phân biệt tenant, locale, content negotiation và identity khi cần không?
-- Quy trình purge/invalidation có hoạt động khi quyền hoặc nội dung thay đổi không?
+- Do cache keys include hostname, path, query, and relevant headers per contract?
+- Does `Vary` accurately reflect headers that alter the representation?
+- Can responses with `Authorization`, session cookies, or personal data be cached publicly?
+- Does the proxy honor `Cache-Control: private`, `no-store`, and application policies?
+- Do client-controlled headers like `X-Forwarded-Host` affect cached response contents?
+- Does the cache distinguish tenants, locales, content negotiation, and identity when needed?
+- Do purge/invalidation workflows run when permissions or content change?
 
-Không cache response riêng tư hoặc có xác thực trừ khi cache được thiết kế rõ ràng để phân tách theo danh tính và policy. `Vary: Cookie` không tự động là giải pháp tốt cho mọi ứng dụng; cần đánh giá cache key, kích thước, hiệu năng và khả năng rò rỉ.
+Do not cache private or authenticated responses unless the cache is explicitly designed to isolate by identity and policy. `Vary: Cookie` is not automatically a sound solution for every app; evaluate cache keys, size, performance, and leakage risks.
 
-## 11. Xóa header hop-by-hop và kiểm soát header chuyển tiếp
+## 11. Stripping hop-by-hop headers and controlling forwarded headers
 
-HTTP có các header hop-by-hop chỉ áp dụng cho một kết nối cụ thể. Proxy phải xử lý đúng các header này khi chuyển tiếp thay vì chuyển nguyên trạng một cách mù quáng. Một số header liên quan gồm `Connection`, `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`, `Transfer-Encoding` và `Upgrade` theo quy tắc HTTP tương ứng.
+HTTP defines hop-by-hop headers applicable only to a single connection. Proxies must handle these properly rather than blindly forwarding them verbatim. Relevant headers include `Connection`, `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`, `Transfer-Encoding`, and `Upgrade` per applicable HTTP specifications.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng proxy/server đã triển khai đúng quy tắc HTTP và cập nhật bản vá.
-- Không forward `Proxy-Authorization` đến origin trừ khi có thiết kế riêng được xác minh.
-- Loại bỏ header nội bộ do client tự gửi trước khi proxy đặt giá trị tin cậy.
-- Xác định rõ header nào được giữ, xóa, thêm hoặc chuẩn hóa.
-- Với WebSocket hoặc protocol upgrade, chỉ cho phép route và origin cần thiết.
-- Kiểm soát kích thước header và số lượng header để tránh tiêu thụ tài nguyên.
-- Tránh có nhiều lớp tự động thêm cùng header bảo mật hoặc định danh với giá trị mâu thuẫn.
+- Use proxies/servers that implement HTTP rules accurately and stay patched.
+- Never forward `Proxy-Authorization` to origins unless required by an explicit, verified design.
+- Strip client-supplied internal headers before proxies insert trusted values.
+- Explicitly define which headers are kept, removed, added, or normalized.
+- For WebSockets or protocol upgrades, permit only required routes and origins.
+- Restrict header sizes and header counts to prevent resource exhaustion.
+- Avoid multiple layers automatically injecting duplicate security or identity headers with conflicting values.
 
-Không xóa tùy tiện mọi header. Cần dựa vào hợp đồng giao thức, chức năng ứng dụng và cấu hình proxy cụ thể; sau thay đổi phải kiểm tra cả request hợp lệ và hành vi bảo mật.
+Do not strip headers arbitrarily. Base rules on protocol contracts, application needs, and specific proxy configurations; verify both valid requests and security behavior after changes.
 
-## 12. Authentication, authorization và quản trị proxy
+## 12. Authentication, authorization, and proxy administration
 
-Proxy thường có hai mặt phẳng khác nhau:
+Proxies typically separate two planes:
 
-- **Data plane:** listener nhận và chuyển tiếp lưu lượng người dùng/dịch vụ.
-- **Management/control plane:** API hoặc giao diện quản trị cấu hình listener, route, certificate, ACL, plugin và policy.
+- **Data plane:** listeners accepting and forwarding user/service traffic.
+- **Management/control plane:** APIs or admin interfaces managing listeners, routes, certificates, ACLs, plugins, and policies.
 
-Management plane có thể thay đổi toàn bộ đường đi của lưu lượng và thường có quyền cao. Không công bố nó trên Internet nếu không có yêu cầu và kiểm soát đặc biệt.
+The management plane can alter the entire traffic path and usually holds high privileges. Never expose it on the Internet without exceptional requirements and strict controls.
 
-Các kiểm soát:
+Controls:
 
-- Chỉ cho phép admin network, VPN hoặc identity-aware access vào management plane.
-- Dùng MFA và RBAC; tách quyền xem cấu hình, sửa route, quản lý certificate và quản trị hệ thống.
-- Dùng danh tính workload riêng cho proxy khi gọi control API hoặc service registry.
-- Bảo vệ credential và private key trong secret manager/HSM phù hợp.
-- Ghi audit cho thay đổi route, ACL, listener, upstream, certificate và plugin.
-- Có review/approval cho thay đổi ảnh hưởng public exposure hoặc egress.
-- Tắt dashboard, debug endpoint, admin port và sample config không cần thiết.
-- Bảo vệ health/metrics endpoint; chỉ expose thông tin tối thiểu cho hệ thống giám sát được phép.
+- Allow management access only from admin networks, VPNs, or identity-aware access.
+- Enforce MFA and RBAC; separate permissions for viewing configs, editing routes, managing certificates, and system administration.
+- Assign dedicated workload identities to proxies calling control APIs or service registries.
+- Store credentials and private keys in appropriate secret managers/HSMs.
+- Audit changes to routes, ACLs, listeners, upstreams, certificates, and plugins.
+- Require review/approval for changes affecting public exposure or egress.
+- Disable unnecessary dashboards, debug endpoints, admin ports, and sample configs.
+- Protect health/metrics endpoints; expose minimal info only to authorized monitoring systems.
 
-Không dùng chung tài khoản quản trị cho nhiều người hoặc nhiều môi trường. Cần có quy trình khôi phục và break-glass được kiểm soát, ghi nhận và rà soát sau sử dụng.
+Never share admin accounts across individuals or environments. Maintain controlled recovery and break-glass procedures that are logged and reviewed after use.
 
-## 13. Bypass proxy và bảo vệ origin
+## 13. Proxy bypass and origin protection
 
-Nếu backend có thể được truy cập trực tiếp từ Internet hoặc từ mạng không thuộc trust boundary, attacker có thể bỏ qua xác thực, rate limit, WAF, header normalization hoặc logging tại proxy. Điều này làm mất hiệu lực của các kiểm soát tập trung.
+If backends can be reached directly from the Internet or networks outside the trust boundary, attackers can bypass proxy authentication, rate limiting, WAF rules, header normalization, and logging—invalidating centralized controls.
 
-Để giảm bypass:
+To prevent bypass:
 
-- Chỉ bind backend trên private interface hoặc subnet được phép khi kiến trúc hỗ trợ.
-- Dùng firewall/security group/network policy chỉ cho phép proxy/gateway đã định danh kết nối đến origin.
-- Không công bố DNS public cho backend nội bộ nếu không cần.
-- Nếu có public origin do yêu cầu nền tảng, dùng origin authentication/mTLS hoặc cơ chế tương đương và giới hạn nguồn.
-- Kiểm tra IPv4 và IPv6; không để IPv6 listener mở khi chỉ kiểm soát IPv4.
-- Rà soát port phụ, debug server, alternate hostname và endpoint cũ.
-- Kiểm thử truy cập trực tiếp bằng nguồn được phép trong staging và xác nhận bị chặn.
+- Bind backends only to private interfaces or permitted subnets where supported.
+- Use firewalls/security groups/network policies so only identified proxies/gateways can connect to origins.
+- Avoid publishing public DNS records for internal backends unless needed.
+- If a public origin is platform-mandated, enforce origin authentication/mTLS or equivalent controls and source restrictions.
+- Inspect both IPv4 and IPv6; do not leave IPv6 listeners open while restricting IPv4 only.
+- Audit secondary ports, debug servers, alternate hostnames, and legacy endpoints.
+- Test direct access from authorized test sources in staging to confirm it is blocked.
 
-Backend vẫn cần xác thực và authorization. Proxy không phải nơi duy nhất thực thi quyền, vì có thể tồn tại đường nội bộ, job hoặc service-to-service không đi qua cùng listener.
+Backends still require authentication and authorization. A proxy is never the sole enforcer of permissions, as internal paths, jobs, or service-to-service calls may bypass that listener.
 
-## 14. Proxy protocol và thông tin nguồn ở tầng vận chuyển
+## 14. PROXY protocol and transport-layer source metadata
 
-Một số load balancer dùng PROXY protocol để truyền địa chỉ nguồn/đích ban đầu đến backend. Đây là metadata ở tầng kết nối, không phải HTTP header. Backend chỉ được bật PROXY protocol trên listener nhận kết nối từ proxy/load balancer tin cậy.
+Some load balancers use the PROXY protocol to pass original source/destination addresses to backends. This is connection-layer metadata, not an HTTP header. Backends must enable the PROXY protocol only on listeners accepting connections from trusted proxies/load balancers.
 
-Nếu backend chấp nhận PROXY protocol từ mọi nguồn, client có thể giả mạo metadata nguồn. Nếu proxy gửi PROXY protocol nhưng backend không được cấu hình đúng, request có thể lỗi hoặc bị diễn giải sai. Cần:
+If a backend accepts PROXY protocol connections from arbitrary sources, clients can spoof source metadata. Conversely, if a proxy sends PROXY protocol headers to a backend not configured for it, requests may fail or be misparsed. Ensure:
 
-- Giới hạn network source có thể kết nối đến listener PROXY protocol.
-- Chỉ bật trên listener riêng có topology rõ ràng.
-- Không trộn kết nối có/không có PROXY protocol trên cùng listener nếu server không hỗ trợ an toàn.
-- Kiểm tra phiên bản và parser của protocol.
-- Ghi rõ proxy nào tạo metadata và backend nào được phép tin.
+- Network sources allowed to connect to PROXY-protocol listeners are restricted.
+- It is enabled only on dedicated listeners with clear topologies.
+- Connections with and without PROXY protocol are not mixed on the same listener unless safely supported by the server.
+- Protocol versions and parsers are verified.
+- It is clearly documented which proxies generate metadata and which backends are permitted to trust it.
 
-Không coi địa chỉ được truyền trong PROXY protocol là danh tính người dùng. Nó chỉ là thông tin kết nối do proxy tin cậy cung cấp.
+Never treat addresses conveyed via the PROXY protocol as user identity. They are solely connection metadata provided by a trusted proxy.
 
-## 15. DNS, service discovery và thay đổi upstream
+## 15. DNS, service discovery, and upstream changes
 
-Proxy có thể định tuyến đến upstream theo DNS, service registry hoặc cấu hình tĩnh. Nếu DNS hoặc registry bị thay đổi trái phép, request có thể bị gửi đến server ngoài dự kiến. Với egress proxy, DNS resolution còn liên quan đến SSRF và DNS rebinding.
+Proxies can route to upstreams via DNS, service registries, or static configs. Unauthorized changes to DNS or registries can divert requests to unexpected servers. For egress proxies, DNS resolution also ties directly into SSRF and DNS rebinding.
 
-Kiểm soát cần có:
+Required controls:
 
-- Dùng DNS resolver và service registry được quản lý; giới hạn quyền ghi record và service endpoint.
-- Xác minh hostname, certificate và danh tính upstream khi kết nối TLS.
-- Kiểm tra địa chỉ IPv4/IPv6 sau resolution theo policy mạng.
-- Có TTL/cache policy rõ ràng, tránh giữ endpoint đã bị thu hồi quá lâu.
-- Không cho request client tự định nghĩa DNS name của upstream nếu không có chức năng được kiểm soát.
-- Theo dõi thay đổi endpoint, certificate, CNAME và route.
-- Có cơ chế rollback khi service discovery trả kết quả sai.
+- Use managed DNS resolvers and service registries; restrict record and endpoint write access.
+- Verify upstream hostnames, certificates, and identities on TLS connections.
+- Validate resolved IPv4/IPv6 addresses against network policies.
+- Define clear TTL/cache policies to avoid retaining retired endpoints too long.
+- Prevent client requests from specifying arbitrary upstream DNS names without controlled functionality.
+- Monitor endpoint, certificate, CNAME, and route changes.
+- Maintain rollback mechanisms if service discovery returns bad data.
 
-DNS allowlist chỉ theo hostname có thể chưa đủ nếu hostname được resolve sang IP không được phép. Ngược lại, pin IP cứng có thể làm hỏng dịch vụ có hạ tầng thay đổi. Cần kết hợp domain policy, TLS identity và network policy.
+A hostname-only DNS allowlist may fall short if the hostname resolves to disallowed IPs. Conversely, hardcoding IPs can break services whose infrastructure shifts. Combine domain policies, TLS identity verification, and network policies.
 
-## 16. Logging, monitoring và phát hiện bất thường
+## 16. Logging, monitoring, and anomaly detection
 
-Proxy là điểm quan sát hữu ích vì có thể ghi nhận nguồn kết nối, route, upstream, status code và thời gian xử lý. Tuy nhiên, proxy cũng có thể nhìn thấy cookie, Authorization header, query string, body hoặc thông tin cá nhân. Logging cần được thiết kế để phục vụ điều tra mà không tạo thêm nơi rò rỉ.
+Proxies offer valuable visibility because they observe connection origins, routes, upstreams, status codes, and processing durations. However, proxies also see cookies, `Authorization` headers, query strings, bodies, and personal data. Logging must support investigations without creating new leakage points.
 
-Metadata thường hữu ích:
+Useful metadata:
 
-- Proxy ID, listener, route ID và môi trường.
-- Thời điểm, protocol, method, hostname đã chuẩn hóa và upstream ID.
-- Client identity hoặc workload identity đã xác thực.
-- Source IP đã xác định theo trust chain, không phải header tùy ý.
-- Status code, latency, bytes in/out, timeout và retry.
-- TLS version, certificate/key ID và kết quả xác minh upstream.
-- Kết quả auth, ACL, rate limit, egress policy và lý do từ chối.
-- Request ID/correlation ID đã được tạo hoặc xác minh theo policy.
-- Thay đổi cấu hình, người thực hiện, phê duyệt và kết quả deploy.
+- Proxy ID, listener, route ID, and environment.
+- Timestamp, protocol, method, normalized hostname, and upstream ID.
+- Authenticated client identity or workload identity.
+- Client source IP resolved via the trusted proxy chain, not arbitrary headers.
+- Status code, latency, bytes in/out, timeouts, and retries.
+- TLS version, certificate/key ID, and upstream verification results.
+- Auth, ACL, rate limit, and egress policy outcomes with denial reasons.
+- Request ID/correlation ID generated or validated per policy.
+- Config changes, actors, approvals, and deployment results.
 
-Không ghi mặc định `Authorization`, `Proxy-Authorization`, cookie, API key, session token, private key hoặc body nhạy cảm. Redact query parameter có thể chứa secret. Giới hạn quyền truy cập log, retention, export và chia sẻ với nhà cung cấp.
+Do not log `Authorization`, `Proxy-Authorization`, cookies, API keys, session tokens, private keys, or sensitive bodies by default. Redact query parameters that may carry secrets. Restrict log access, retention, exports, and vendor sharing.
 
-Các tín hiệu cảnh báo:
+Alert signals:
 
-- Một client bắt đầu kết nối đến nhiều port/host không thuộc baseline.
-- CONNECT đến destination/port không được phép.
-- Tăng request bị từ chối do ACL, auth hoặc egress policy.
-- Backend nhận request trực tiếp ngoài proxy path.
-- Forwarded header hoặc host/SNI không nhất quán.
-- Tăng lỗi parser, request framing hoặc upstream reset.
-- TLS certificate verification thất bại hoặc certificate sắp hết hạn.
-- Route, listener, ACL hoặc upstream thay đổi ngoài cửa sổ triển khai.
-- Cache hit/miss hoặc response size thay đổi bất thường.
-- Management endpoint được truy cập từ nguồn lạ.
+- A client starts connecting to unusual ports/hosts outside baseline.
+- CONNECT attempts to unauthorized destinations/ports.
+- Spikes in requests rejected by ACLs, auth, or egress policies.
+- Backends receiving direct requests bypassing proxy paths.
+- Inconsistent forwarded headers or host/SNI values.
+- Spikes in parser errors, request framing issues, or upstream resets.
+- TLS certificate verification failures or imminent expirations.
+- Changes to routes, listeners, ACLs, or upstreams outside deployment windows.
+- Unusual shifts in cache hit/miss ratios or response sizes.
+- Management endpoint access from unfamiliar sources.
 
-Một tín hiệu riêng lẻ chưa đủ kết luận xâm nhập. Kết hợp request ID, route, client identity, thay đổi cấu hình và log backend để dựng lại đường đi.
+A single signal rarely proves intrusion. Correlate request IDs, routes, client identities, config changes, and backend logs to reconstruct the path.
 
-## 17. Quy trình review proxy có kiểm soát
+## 17. Controlled proxy review workflow
 
-Một đợt review nên đi từ listener đến backend và management plane:
+A review should trace from listeners down to backends and the management plane:
 
-1. **Chốt phạm vi:** xác định proxy, listener, hostname, môi trường, upstream và mạng được phép rà soát.
-2. **Thu thập cấu hình:** lấy IaC, route, ACL, listener, protocol, TLS, cache, egress và management settings từ nguồn chính thức.
-3. **Vẽ trust boundary:** mô tả client, edge, gateway, backend, admin plane và log pipeline.
-4. **Kiểm tra exposure:** xác minh port/interface, public/private, IPv4/IPv6, DNS và origin bypass.
-5. **Kiểm tra header:** xác minh incoming header bị loại bỏ/ghi đè, proxy chain và cách backend xác định client/scheme/host.
-6. **Kiểm tra routing:** host/SNI, path, method, upstream, default route, CONNECT và redirect.
-7. **Kiểm tra protocol:** phiên bản HTTP, framing, header normalization, upgrade và parser consistency.
-8. **Kiểm tra TLS:** client-to-proxy, proxy-to-upstream, certificate verification, mTLS và rotation.
-9. **Kiểm tra cache/egress:** cache key, private response, destination allowlist, DNS resolution và redirect.
-10. **Kiểm tra quản trị:** MFA, RBAC, admin exposure, audit, secret và change approval.
-11. **Kiểm tra telemetry:** log redaction, alert, retention và khả năng liên kết request với backend.
-12. **Khắc phục và xác minh:** sửa policy/config, kiểm thử hợp lệ và bị từ chối trong staging, cập nhật inventory.
+1. **Lock scope:** identify authorized proxies, listeners, hostnames, environments, upstreams, and networks.
+2. **Gather configuration:** pull IaC, routes, ACLs, listeners, protocols, TLS, caching, egress, and management settings from authoritative sources.
+3. **Map trust boundaries:** diagram clients, edge, gateways, backends, admin plane, and log pipelines.
+4. **Check exposure:** verify ports/interfaces, public/private visibility, IPv4/IPv6, DNS, and origin bypasses.
+5. **Check headers:** verify incoming headers are stripped/overwritten, proxy chains are bounded, and backends accurately determine client/scheme/host.
+6. **Check routing:** host/SNI, paths, methods, upstreams, default routes, CONNECT, and redirects.
+7. **Check protocols:** HTTP versions, framing, header normalization, upgrades, and parser consistency.
+8. **Check TLS:** client-to-proxy, proxy-to-upstream, certificate verification, mTLS, and rotation.
+9. **Check cache/egress:** cache keys, private responses, destination allowlists, DNS resolution, and redirects.
+10. **Check administration:** MFA, RBAC, admin exposure, auditing, secrets, and change approvals.
+11. **Check telemetry:** log redaction, alerts, retention, and request correlation to backends.
+12. **Remediate and verify:** fix policies/configs, verify allowed and denied cases in staging, and update the inventory.
 
-Chỉ thực hiện active testing trên proxy và backend thuộc phạm vi đã được cho phép. Dùng hostname, certificate và service giả trong staging. Không gửi lưu lượng kiểm thử gây tải lớn, không thử truy cập mạng bên thứ ba và không thay đổi route production nếu chưa có phê duyệt.
+Perform active testing only on authorized proxies and backends. Use test hostnames, certificates, and mock services in staging. Avoid high-volume test traffic, do not probe third-party networks, and never alter production routes without approval.
 
-## 18. Ví dụ: reverse proxy cho ứng dụng nhiều tenant
+## 18. Example: reverse proxy for a multi-tenant application
 
-Một ứng dụng dùng reverse proxy public để nhận HTTPS, định tuyến theo hostname đến backend và thêm `X-Forwarded-For`, `X-Forwarded-Proto` để ứng dụng biết thông tin kết nối gốc.
+An application places a public reverse proxy to terminate HTTPS, route by hostname to backends, and inject `X-Forwarded-For` and `X-Forwarded-Proto` so backends see original connection details.
 
-Review xác định ba rủi ro: proxy giữ nguyên forwarded header do client gửi, backend có thể truy cập trực tiếp qua một public listener cũ và route fallback chuyển host không nhận diện đến ứng dụng mặc định. Ngoài ra, backend tạo absolute URL từ `X-Forwarded-Host` mà không kiểm tra canonical host.
+A review identifies three risks: the proxy preserves client-supplied forwarded headers, backends can be accessed directly via a legacy public listener, and a fallback route sends unrecognized hosts to a default application. Additionally, backends generate absolute URLs from `X-Forwarded-Host` without canonical host validation.
 
-Thiết kế cải thiện:
+Improved design:
 
-- Proxy biên xóa forwarded headers do client cung cấp và tạo lại giá trị từ kết nối quan sát được.
-- Backend chỉ chấp nhận kết nối từ proxy/gateway được phép; direct origin bị chặn ở firewall/security group.
-- Backend chỉ tin forwarded metadata từ proxy trong trust list và parse theo số hop đã cấu hình.
-- Hostname được kiểm tra bằng allowlist; host lạ bị từ chối thay vì chuyển đến default app.
-- SNI và HTTP authority được kiểm tra theo cấu hình domain.
-- Absolute URL dùng canonical host cấu hình, không lấy trực tiếp từ request header.
-- TLS giữa proxy và backend được xác minh; với dịch vụ nhạy cảm dùng mTLS.
-- Management plane chỉ truy cập từ admin network, có MFA, RBAC và audit.
-- Log ghi proxy ID, route, upstream, request ID và kết quả policy; không ghi cookie hoặc Authorization.
+- The edge proxy strips client-supplied forwarded headers and regenerates values from observed connections.
+- Backends accept connections only from approved proxies/gateways; direct origin traffic is blocked via firewalls/security groups.
+- Backends trust forwarded metadata only from listed trusted proxies and parse according to configured hop counts.
+- Hostnames are validated against an allowlist; unknown hosts are rejected rather than routed to a default app.
+- SNI and HTTP authority are validated per domain configuration.
+- Absolute URLs use configured canonical hosts rather than raw request headers.
+- Proxy-to-backend TLS is verified; sensitive services use mTLS.
+- Management planes are reachable only from admin networks with MFA, RBAC, and auditing.
+- Logs record proxy ID, route, upstream, request ID, and policy decisions—never cookies or `Authorization`.
 
-Kết quả là backend có một đường vào được kiểm soát, thông tin client được lấy từ trust chain xác định và host không hợp lệ không thể chọn route tùy ý. Ứng dụng vẫn thực hiện authorization theo user/tenant ở backend vì proxy không thể thay thế quyền nghiệp vụ.
+The result is a controlled entry point for backends, client info derived from a deterministic trust chain, and rejection of invalid hosts attempting arbitrary routing. Applications still enforce user/tenant authorization at the backend because proxies cannot replace business-level permissions.
 
-## 19. Checklist kiểm thử
+## 19. Testing checklist
 
-Thực hiện trong staging hoặc môi trường được phép:
+Execute in staging or authorized environments:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Request từ client gửi sẵn `X-Forwarded-For` giả | Proxy biên loại bỏ/ghi đè; backend chỉ tin trust chain |
-| Request đi trực tiếp đến origin | Bị chặn hoặc yêu cầu cơ chế origin authentication được phê duyệt |
-| Hostname không được cấu hình | Bị từ chối, không rơi vào ứng dụng mặc định ngoài ý muốn |
-| Host/SNI không khớp theo policy | Bị từ chối hoặc xử lý theo quy tắc domain rõ ràng |
-| `X-Forwarded-Proto` do client tự đặt | Không làm thay đổi secure scheme mà backend tin cậy |
-| CONNECT đến port/destination ngoài allowlist | Bị từ chối và ghi nhận an toàn |
-| Proxy listener nội bộ được gọi từ mạng không tin cậy | Bị chặn theo ACL/firewall |
-| URL egress resolve đến IP không được phép | Bị từ chối sau DNS resolution |
-| Redirect sang destination không được phép | Không tiếp tục hoặc không chuyển credential sang host khác |
-| Upstream TLS certificate sai/không tin cậy | Proxy từ chối kết nối; không tắt xác minh để fallback |
-| Request framing/header mơ hồ | Bị từ chối nhất quán trước khi chuyển đến backend |
-| Response riêng tư qua cache | Không được cache public hoặc phân phối chéo tenant |
-| Management plane từ mạng public | Không thể truy cập theo policy |
-| Proxy log/trace | Không chứa token, cookie hoặc credential nhạy cảm |
-| IPv6 và port phụ | Có policy tương đương với đường IPv4 chính |
+| Client request with forged `X-Forwarded-For` | Edge proxy strips/overwrites; backend trusts only its trust chain |
+| Direct request to origin | Blocked or requires approved origin authentication |
+| Unconfigured hostname | Rejected rather than falling back to an unintended default app |
+| Host/SNI mismatch per policy | Rejected or handled per explicit domain rules |
+| Client-supplied `X-Forwarded-Proto` | Does not alter the secure scheme trusted by the backend |
+| CONNECT to out-of-allowlist port/destination | Rejected and safely logged |
+| Internal proxy listener called from untrusted network | Blocked by ACL/firewall |
+| Egress URL resolving to disallowed IP | Rejected post-DNS resolution |
+| Redirect to disallowed destination | Blocked or credentials stripped before switching hosts |
+| Invalid/untrusted upstream TLS certificate | Proxy rejects connection; never disables validation to fall back |
+| Ambiguous request framing/headers | Consistently rejected before reaching backend |
+| Private responses through cache | Not cached publicly or leaked across tenants |
+| Management plane from public network | Unreachable per policy |
+| Proxy logs/traces | Contain no tokens, cookies, or sensitive credentials |
+| IPv6 and secondary ports | Enforce policies equivalent to the primary IPv4 path |
 
-Lưu cấu hình đã redacted, request ID, response code, route, thời điểm và kết quả. Không đưa secret hoặc payload thật vào bằng chứng. Kiểm tra cả đường đi hợp lệ để bảo đảm policy không làm gián đoạn dịch vụ cần thiết.
+Store redacted configurations, request IDs, response codes, routes, timestamps, and outcomes. Never include live secrets or payloads in evidence. Also verify valid paths to ensure policies do not disrupt required services.
 
-## 20. Sai lầm thường gặp
+## 20. Common mistakes
 
-- **Tin mọi forwarded header:** client có thể tự gửi header giả nếu proxy không xóa/ghi đè.
-- **Lấy phần tử đầu tiên/cuối cùng của X-Forwarded-For theo thói quen:** không xét trust chain và cách từng proxy append.
-- **Dùng IP làm danh tính người dùng:** NAT, VPN và proxy khiến IP không phải bằng chứng xác thực.
-- **Xây dựng URL từ Host header:** có thể tạo link hoặc redirect đến host do caller kiểm soát.
-- **Cho client chọn upstream:** biến reverse proxy thành đường SSRF hoặc truy cập nội bộ.
-- **Mở CONNECT đến mọi port:** tạo open proxy và đường vòng qua firewall.
-- **Chỉ allowlist hostname mà không kiểm tra DNS/redirect:** bỏ sót DNS rebinding và địa chỉ IP không được phép.
-- **Tắt TLS certificate verification:** làm mất xác minh danh tính upstream.
-- **Cho backend truy cập trực tiếp:** bỏ qua WAF, auth, rate limit và header normalization ở proxy.
-- **Cho rằng mạng nội bộ luôn đáng tin:** workload nội bộ vẫn có thể bị xâm phạm.
-- **Bỏ qua HTTP parser mismatch:** proxy và backend có thể hiểu ranh giới request khác nhau.
-- **Cache response có xác thực thiếu phân tách:** có thể làm lộ dữ liệu giữa user hoặc tenant.
-- **Mở management plane công khai:** cho phép thay đổi route, certificate và ACL từ nguồn không được kiểm soát.
-- **Ghi credential vào access log:** tạo thêm nơi lộ cookie, token và API key.
-- **Chỉ kiểm tra IPv4:** bỏ sót listener IPv6 hoặc đường truy cập phụ.
+- **Trusting all forwarded headers:** clients can forge headers if proxies fail to strip/overwrite them.
+- **Blindly taking the first/last element of `X-Forwarded-For`:** ignores trust chains and how each proxy appends.
+- **Using IP as user identity:** NAT, VPNs, and proxies mean IPs are not authentication proof.
+- **Building URLs from the `Host` header:** can generate links or redirects to caller-controlled hosts.
+- **Letting clients pick upstreams:** turns reverse proxies into SSRF or internal-access vectors.
+- **Allowing CONNECT to every port:** creates an open proxy and firewall bypass.
+- **Allowlisting hostnames without checking DNS/redirects:** misses DNS rebinding and disallowed IPs.
+- **Disabling TLS certificate verification:** breaks upstream identity verification.
+- **Allowing direct backend access:** bypasses WAF, auth, rate limiting, and header normalization at the proxy.
+- **Assuming internal networks are always trustworthy:** internal workloads can still be compromised.
+- **Ignoring HTTP parser mismatches:** proxies and backends may interpret request boundaries differently.
+- **Caching authenticated responses without isolation:** risks leaking data across users or tenants.
+- **Exposing the management plane publicly:** allows unauthorized changes to routes, certificates, and ACLs.
+- **Logging credentials in access logs:** creates leaks for cookies, tokens, and API keys.
+- **Testing IPv4 only:** misses IPv6 listeners or secondary access paths.
 
-## 21. Tự kiểm tra
+## 21. Self-check
 
-1. Forward proxy và reverse proxy khác nhau như thế nào về vị trí và quyền chuyển tiếp?
-2. Vì sao forwarded headers không thể được tin cậy nếu chưa xác định proxy chain?
-3. Host header và SNI có vai trò gì trong định tuyến, và cần xử lý mismatch ra sao?
-4. Open proxy và CONNECT không giới hạn có thể tạo đường truy cập nào?
-5. Proxy egress có thể tham gia vào một cuộc tấn công SSRF như thế nào?
-6. Vì sao cần xác minh TLS từ proxy đến upstream dù client-to-proxy đã dùng HTTPS?
-7. Request smuggling liên quan đến khác biệt parser giữa proxy và backend ra sao?
-8. Cần làm gì để backend không thể bị truy cập trực tiếp ngoài proxy path?
-9. Inventory proxy cần những trường nào để nối listener, trust chain, upstream, management plane và policy?
+1. How do forward proxies and reverse proxies differ in placement and forwarding privileges?
+2. Why can forwarded headers not be trusted before defining the proxy chain?
+3. What roles do the `Host` header and SNI play in routing, and how should mismatches be handled?
+4. What access paths can an open proxy and unrestricted CONNECT create?
+5. How can an egress proxy participate in an SSRF attack?
+6. Why must proxy-to-upstream TLS be verified even when client-to-proxy uses HTTPS?
+7. How does request smuggling relate to parser differences between proxy and backend?
+8. What steps prevent backends from being accessed directly outside the proxy path?
+9. Which fields must a proxy inventory capture to link listeners, trust chains, upstreams, management planes, and policies?
 
-Khi trả lời được các câu hỏi này, bạn có thể kiểm kê proxy như một tài sản mạng có quyền định tuyến, xác định trust boundary, quản lý forwarded metadata, giới hạn upstream và egress, bảo vệ TLS, cache và management plane, đồng thời phát hiện các đường bypass. Proxy an toàn cần được quản lý xuyên suốt vòng đời cấu hình, vận hành và thay đổi topology để giảm network attack surface của toàn hệ thống.
+When you can answer these questions, you can inventory proxies as network assets wielding routing privileges, define trust boundaries, govern forwarded metadata, restrict upstreams and egress, secure TLS, caching, and management planes, and eliminate bypass paths. Secure proxies require lifecycle governance across configuration, operations, and topology changes to reduce the overall system's network attack surface.

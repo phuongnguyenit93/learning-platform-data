@@ -1,280 +1,280 @@
-# Phân loại incident: từ tín hiệu vận hành đến yêu cầu phản ứng
+# Incident triage: from operational signals to response requirements
 
-## 1. Phân loại sự cố để đưa ra quyết định nào?
+## 1. Which decisions does incident triage inform?
 
-Trong vận hành, một cảnh báo có thể chỉ là một lần đăng nhập sai, một lỗi cấu hình hoặc dấu hiệu truy cập dữ liệu trái phép. Nếu mọi cảnh báo đều được gọi là sự cố nghiêm trọng, đội ứng cứu sẽ khó tập trung. Nếu chỉ công nhận sự cố khi đã biết đầy đủ nguyên nhân và tác động, việc ngăn chặn có thể quá muộn.
+In operations, an alert might just be a failed login, a configuration error, or a sign of unauthorized data access. If every alert is labeled a critical incident, the response team will struggle to focus. If incidents are only recognized once root cause and impact are fully known, containment may come too late.
 
-Phân loại incident là quá trình đánh giá và cập nhật cách mô tả sự cố để lựa chọn mức phản ứng phù hợp:
+Incident triage is the process of assessing and updating the incident description to choose an appropriate response level:
 
-- Vấn đề thuộc nhóm nào?
-- Tài sản, dữ liệu, người dùng hoặc tenant nào đã hoặc có thể bị ảnh hưởng?
-- Tác động nghiêm trọng đến đâu?
-- Kết luận đang dựa trên thông tin chắc chắn hay giả thuyết?
-- Ai chịu trách nhiệm, việc gì phải bắt đầu và trong thời hạn nào?
-- Khi nào phải đánh giá lại?
+- Which category does the issue belong to?
+- Which assets, data, users, or tenants have been or could be affected?
+- How severe is the impact?
+- Are conclusions based on confirmed facts or hypotheses?
+- Who is responsible, what work must start, and within what deadline?
+- When must it be re-evaluated?
 
-Trong module yêu cầu bảo mật, mục tiêu là biến những quyết định này thành quy tắc đủ rõ để triển khai, vận hành và kiểm chứng. Một câu “xử lý sự cố kịp thời” chưa cho biết khi nào đồng hồ bắt đầu chạy, ai phải xác nhận và điều gì xảy ra nếu không có người nhận.
+In the security requirements module, the goal is to turn these decisions into rules clear enough to implement, operate, and verify. A statement like "handle incidents promptly" does not tell when the clock starts, who must acknowledge, or what happens if no one responds.
 
-Các mức và mốc thời gian trong bài là quy ước minh họa. Tổ chức cần chọn chính sách phù hợp với dịch vụ, tài sản, rủi ro và nghĩa vụ đã xác định.
+Levels and time milestones in this lesson are illustrative conventions. Organizations need to choose policies suited to their services, assets, risks, and defined obligations.
 
-## 2. Phân biệt event, alert và incident
+## 2. Distinguishing events, alerts, and incidents
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Event | Một sự kiện được ghi nhận trong hệ thống | Một lần đăng nhập thất bại hoặc thay đổi vai trò |
-| Alert | Tín hiệu cần được xem xét theo một quy tắc phát hiện | Nhiều lần đăng nhập thất bại trong một khoảng thời gian |
-| Incident | Tình huống thỏa tiêu chí sự cố của tổ chức và cần quy trình xử lý tương ứng | Tài khoản bị chiếm quyền và thực hiện thao tác trái phép |
-| Finding hoặc điểm yếu | Vấn đề cần xử lý nhưng chưa chắc là sự cố đang xảy ra | Một quyền được cấp quá rộng được phát hiện trong rà soát |
-| Giả thuyết điều tra | Cách giải thích cần được kiểm tra | Worker có thể đã dùng sai tenant khi tạo bản xuất |
+| Event | A recorded occurrence in the system | A failed login or role change |
+| Alert | A signal needing review per a detection rule | Multiple failed logins over a time period |
+| Incident | Situation meeting organizational incident criteria and needing corresponding response flow | Account compromised and performing unauthorized actions |
+| Finding or weakness | Issue needing remediation, not necessarily an active incident | Overly broad permission discovered during review |
+| Investigative hypothesis | An explanation needing verification | Worker may have used the wrong tenant when generating export |
 
-Không phải mọi event đều tạo alert, và không phải mọi alert đều được xác nhận là incident.
+Not every event creates an alert, and not every alert is confirmed as an incident.
 
-Một điểm yếu chưa có bằng chứng khai thác vẫn có thể cần xử lý khẩn. Tuy nhiên, hồ sơ phải phân biệt việc phát hiện điểm yếu với việc đã quan sát một tác động trái phép.
+A weakness without exploitation evidence may still require urgent remediation. However, the record must distinguish discovering a weakness from observing unauthorized impact.
 
-Ngược lại, tổ chức có thể kích hoạt phản ứng sự cố với một nghi ngờ có cơ sở khi tác động tiềm tàng lớn, dù chưa xác nhận đầy đủ. Trạng thái “nghi ngờ” không đồng nghĩa được phép bỏ qua tín hiệu.
+Conversely, an organization can trigger incident response on a well-founded suspicion when potential impact is high, even before full confirmation. "Suspected" status does not mean signals may be ignored.
 
-Một gián đoạn dịch vụ có thể là sự cố vận hành, sự cố bảo mật hoặc đồng thời cả hai tùy tiêu chí và tác động. Không cần biết danh tính kẻ tấn công mới được xem xét ảnh hưởng tới tính sẵn sàng.
+A service disruption can be an operational incident, a security incident, or both depending on criteria and impact. Knowing the attacker's identity is not required before assessing availability impact.
 
-## 3. Không gom mọi quyết định vào một nhãn
+## 3. Do not collapse every decision into one label
 
-Một hồ sơ sự cố nên tách ít nhất các chiều sau:
+An incident record should separate at least the following dimensions:
 
-| Chiều | Câu hỏi | Giá trị minh họa |
+| Dimension | Question | Illustrative values |
 | --- | --- | --- |
-| Loại sự cố | Điều gì đang bị xâm hại hoặc kiểm soát nào gặp vấn đề? | Truy cập trái phép, lộ dữ liệu, sai toàn vẹn, gián đoạn |
-| Phạm vi | Ai và thành phần nào bị ảnh hưởng? | Một tài khoản, một tenant, nhiều tenant, chưa xác định |
-| Tác động | Hậu quả thực tế và tiềm tàng là gì? | Lộ dữ liệu nhạy cảm, thay đổi quyền, dừng nghiệp vụ |
-| Độ chắc chắn | Điều gì đã được chứng minh? | Nghi ngờ, đã xác nhận, đã bác bỏ một giả thuyết |
-| Mức nghiêm trọng | Tác động đáng kể đến đâu theo chính sách? | SEV-1 đến SEV-4 trong ví dụ |
-| Ưu tiên hành động | Việc nào phải làm trước và vì sao? | Ngăn tác động đang tiếp diễn, bảo toàn dữ liệu, điều tra tiếp |
-| Trạng thái xử lý | Công việc đang ở giai đoạn nào? | Đang đánh giá, đang ngăn chặn, phục hồi, theo dõi, đóng |
+| Incident category | What is being harmed or which control failed? | Unauthorized access, data exposure, integrity error, disruption |
+| Scope | Who and which components are affected? | One account, one tenant, multiple tenants, undetermined |
+| Impact | What are actual and potential consequences? | Sensitive data exposed, permission altered, business halted |
+| Certainty | What has been proven? | Suspected, confirmed, hypothesis refuted |
+| Severity | How significant is the impact per policy? | SEV-1 through SEV-4 in the example |
+| Action priority | What must be done first and why? | Stop ongoing impact, preserve data, investigate further |
+| Handling state | Which phase is work in? | Assessing, containing, recovering, monitoring, closed |
 
-Một incident có thể vừa là vấn đề phân quyền, vừa gây lộ dữ liệu và ảnh hưởng quyền riêng tư. Không bắt buộc chỉ chọn một loại nếu điều đó làm mất thông tin.
+An incident can simultaneously be an authorization issue, cause data exposure, and affect privacy. It is not mandatory to pick only one category if doing so loses information.
 
-“Chưa xác nhận lộ dữ liệu” là trạng thái bằng chứng. Nó không phải một mức nghiêm trọng.
+"Data exposure unconfirmed" is an evidence state. It is not a severity level.
 
-“Đã ngăn chặn” là trạng thái kiểm soát tác động. Nó không tự chứng minh dữ liệu chưa từng bị truy cập, hoặc tác động trong quá khứ đã được đảo ngược.
+"Contained" is an impact-control state. It does not by itself prove data was never accessed or that past impact has been reversed.
 
-## 4. Danh mục loại sự cố có thể sử dụng
+## 4. Usable incident category catalog
 
-Danh mục nên đủ ổn định để định tuyến và tổng hợp, nhưng vẫn cho phép cập nhật khi có bằng chứng mới.
+A catalog should be stable enough for routing and aggregation while still allowing updates when new evidence arrives.
 
-| Nhóm | Dấu hiệu hoặc tình huống | Câu hỏi phân loại quan trọng |
+| Category | Signs or situations | Key triage questions |
 | --- | --- | --- |
-| Xác thực và danh tính | Phiên bị dùng trái phép, thông tin xác thực bị lộ | Tài khoản nào, mức quyền nào, phiên còn hiệu lực không? |
-| Phân quyền và ranh giới tenant | Người dùng đọc hoặc sửa đối tượng ngoài phạm vi | Đối tượng nào, đường truy cập nào, có nhiều tenant không? |
-| Bí mật dữ liệu | Nội dung hoặc bí mật xuất hiện ở nơi không được phép | Loại dữ liệu, bên nhận, khả năng tiếp cận và khoảng thời gian? |
-| Toàn vẹn | Dữ liệu, cấu hình hoặc quyết định bị thay đổi trái phép | Có thể xác định trạng thái tin cậy và tác động nghiệp vụ không? |
-| Sẵn sàng và khả năng phục hồi | Dịch vụ trọng yếu gián đoạn, phục hồi không đạt | Chức năng nào mất, phụ thuộc nào bị ảnh hưởng, mức suy giảm? |
-| Quyền riêng tư và mục đích xử lý | Dữ liệu bị thu, chuyển hoặc giữ sai chính sách | Nhóm dữ liệu, mục đích, bên nhận và phạm vi xử lý nào? |
-| Bí mật tích hợp và phụ thuộc | Khóa tích hợp lộ, bên ngoài báo sự cố liên quan | Quyền của khóa, phạm vi phụ thuộc và tác động lan truyền? |
-| Quan sát và kiểm soát vận hành | Audit bị ngắt, cảnh báo không chạy, dấu vết bị sửa | Mất khả năng phát hiện trong phạm vi nào, có tác động kèm theo không? |
+| Authentication and identity | Unauthorized session use, leaked credentials | Which account, what privilege level, are sessions still valid? |
+| Authorization and tenant boundary | User reads or modifies out-of-scope objects | Which objects, which access path, are multiple tenants involved? |
+| Data confidentiality | Content or secrets appear where unauthorized | Data class, recipient, accessibility, and time window? |
+| Integrity | Data, configuration, or decisions altered without authorization | Can trusted state and business impact be determined? |
+| Availability and recoverability | Critical service disrupted, recovery fails | Which functions lost, which dependencies affected, degradation level? |
+| Privacy and processing purpose | Data collected, transferred, or retained contrary to policy | Which data groups, purposes, recipients, and processing scope? |
+| Integration secrets and dependencies | Integration key exposed, external party reports related incident | Key permissions, dependency scope, and propagation impact? |
+| Observability and operational controls | Audit cut off, alerts not running, trails modified | In what scope is detection lost, are there accompanying impacts? |
 
-Không coi tên nhóm là kết luận nguyên nhân gốc. Ví dụ, “lộ dữ liệu” mô tả tác động; nguyên nhân có thể là phân quyền, cấu hình lưu trữ, log hoặc một luồng tích hợp.
+Do not treat category names as root-cause conclusions. For instance, "data exposure" describes impact; the cause might be authorization, storage configuration, logs, or an integration flow.
 
-“Không rõ nguyên nhân” không được dùng thay cho mọi thông tin phân loại đã biết. Có thể biết dữ liệu tenant A đã trả cho tenant B dù chưa biết vì sao truy vấn sai.
+"Unknown cause" must not replace all known triage facts. It is possible to know tenant A's data was returned to tenant B even before knowing why the query erred.
 
-### 4.1. Phân loại chính và nhãn bổ sung
+### 4.1. Primary category and supplementary labels
 
-Có thể dùng:
+The following can be used:
 
-- Loại chính để chọn nhóm điều phối.
-- Nhãn bổ sung để theo dõi tác động hoặc kiểm soát liên quan.
-- Liên kết tới các incident hoặc alert cùng chuỗi.
-- Trường giả thuyết nguyên nhân riêng.
+- Primary category to select the coordination group.
+- Supplementary labels to track related impacts or controls.
+- Links to incidents or alerts in the same chain.
+- A separate field for root-cause hypotheses.
 
-Ví dụ: loại chính là phân quyền, nhãn bổ sung gồm bí mật dữ liệu và quyền riêng tư. Không cần mở ba incident độc lập chỉ để phản ánh ba nhãn nếu chúng thuộc cùng một tình huống cần điều phối chung.
+For example: primary category is authorization, supplementary labels include data confidentiality and privacy. Do not open three independent incidents merely to reflect three labels if they belong to one situation requiring joint coordination.
 
-Ngược lại, không gộp các sự cố độc lập chỉ vì cùng liên quan một nhà cung cấp. Việc gộp phải giữ được phạm vi, bằng chứng và trách nhiệm xử lý.
+Conversely, do not merge independent incidents solely because they involve the same vendor. Merging must preserve scope, evidence, and handling accountability.
 
-## 5. Đánh giá tác động và phạm vi
+## 5. Assessing impact and scope
 
-### 5.1. Những yếu tố cần thu thập
+### 5.1. Factors to gather
 
-Mức nghiêm trọng không nên chỉ dựa trên số request hoặc số tài khoản:
+Severity should not rely solely on request counts or account counts:
 
-| Yếu tố | Nội dung đánh giá |
+| Factor | Assessment content |
 | --- | --- |
-| Độ nhạy cảm và giá trị tài sản | Bí mật tích hợp, quyền quản trị, dữ liệu cá nhân, dữ liệu nghiệp vụ quan trọng |
-| Tác động lên bí mật | Có dữ liệu được trả, công khai hoặc chuyển tới bên không được phép không? |
-| Tác động lên toàn vẹn | Có thay đổi quyền, dữ liệu, cấu hình hoặc quyết định quan trọng không? |
-| Tác động lên sẵn sàng | Chức năng nào dừng, phạm vi người dùng, thời gian và khả năng làm việc thay thế |
-| Độ rộng quyền | Một đối tượng riêng lẻ hay một danh tính có thể tác động nhiều hệ thống |
-| Khả năng tiếp diễn và lan rộng | Đường truy cập còn mở, khóa còn hiệu lực, xử lý nền còn chạy |
-| Khả năng phát hiện và khôi phục | Dấu vết đủ không, trạng thái tin cậy ở đâu, backup có dùng được không |
-| Mức quan trọng nghiệp vụ | Dịch vụ và thời điểm có ý nghĩa gì với hoạt động thực tế |
-| Hệ quả với người liên quan | Có khả năng gây hại đáng kể cho người dùng hoặc bên phụ thuộc không |
-| Nghĩa vụ và cam kết áp dụng | Có yêu cầu đánh giá, phối hợp hoặc thông báo nào cần người có trách nhiệm xem xét không |
+| Sensitivity and asset value | Integration secrets, admin privileges, personal data, critical business data |
+| Confidentiality impact | Was data returned, made public, or transferred to unauthorized parties? |
+| Integrity impact | Were permissions, data, configurations, or critical decisions altered? |
+| Availability impact | Which functions stopped, user scope, duration, and workaround availability |
+| Privilege breadth | A single object vs. an identity able to affect multiple systems |
+| Continuation and spread potential | Access paths still open, keys still valid, background jobs still running |
+| Detectability and recoverability | Sufficient trails, where trusted state resides, whether backups are usable |
+| Business criticality | What the service and timing mean to actual operations |
+| Consequences for stakeholders | Potential for significant harm to users or dependent parties |
+| Applicable obligations and commitments | Are there assessment, coordination, or notification requirements needing review by responsible roles? |
 
-Một khóa quản trị bị lộ có thể đáng lo hơn hàng nghìn request bị từ chối. Một hồ sơ đặc biệt nhạy cảm có thể có tác động lớn dù số lượng nhỏ.
+One exposed admin key can matter more than thousands of denied requests. One highly sensitive record can have major impact despite low volume.
 
-Không dùng trạng thái mã hóa lưu trữ để tự loại bỏ tác động nếu dữ liệu đã được trả qua một API hợp lệ về mặt kỹ thuật cho sai người.
+Do not use encryption-at-rest status to automatically dismiss impact if data was returned through a technically valid API to the wrong person.
 
-### 5.2. Tách đã xác nhận, có thể ảnh hưởng và chưa biết
+### 5.2. Separating confirmed, potentially affected, and unknown
 
-Ví dụ:
+Example:
 
-- **Đã xác nhận:** hai tài liệu tenant A được trả cho một danh tính tenant B.
-- **Có thể ảnh hưởng:** cùng đường xử lý phục vụ nhiều tenant trong phiên bản bị lỗi.
-- **Chưa biết:** có bao nhiêu request trong khoảng thiếu log và dữ liệu đã được bên nhận giữ hay chưa.
+- **Confirmed:** two tenant A documents returned to a tenant B identity.
+- **Potentially affected:** the same processing path serving multiple tenants in the buggy version.
+- **Unknown:** how many requests occurred during the log gap and whether recipients retained the data.
 
-Không ghi “hai tài liệu bị ảnh hưởng” như tổng phạm vi cuối cùng nếu đó mới là số đã quan sát.
+Do not record "two documents affected" as the final total scope if that is merely what has been observed so far.
 
-Không ghi “không có lộ dữ liệu” chỉ vì chưa tìm thấy log tải. Có thể đường ghi log không bao phủ hoặc không còn đủ dữ liệu.
+Do not record "no data exposure" solely because download logs were not found. The logging path may lack coverage or sufficient retention.
 
-Chưa biết không tự động có nghĩa là trường hợp xấu nhất đã xảy ra. Cần dùng các khả năng có cơ sở và giới hạn kiến trúc để chọn mức phản ứng, đồng thời ghi rõ điều chưa được xác nhận.
+Unknown does not automatically mean the worst case happened. Use substantiated possibilities and architectural limits to choose response levels while clearly recording unconfirmed items.
 
-## 6. Một mô hình mức nghiêm trọng minh họa
+## 6. An illustrative severity model
 
-Tổ chức có thể chọn tên và số mức khác. Bảng dưới dùng SEV-1 là cao nhất.
+Organizations may choose different names and tier counts. The table below uses SEV-1 as highest.
 
-| Mức | Tiêu chí tác động minh họa | Cách phản ứng tương ứng |
+| Level | Illustrative impact criteria | Corresponding response |
 | --- | --- | --- |
-| SEV-1 — Khẩn cấp | Tác động rất lớn đang diễn ra hoặc khả năng đáng tin cậy tác động tới phạm vi trọng yếu: quyền điều khiển rộng bị chiếm, dữ liệu rất nhạy cảm có thể bị truy cập rộng, toàn vẹn nghiêm trọng hoặc khả năng phục hồi trọng yếu không còn đáng tin | Điều phối ngay, huy động vai trò cần thiết, ưu tiên ngăn tác động và đánh giá liên tục |
-| SEV-2 — Cao | Tác động đáng kể đã xác nhận hoặc có cơ sở mạnh, phạm vi có thể giới hạn; vẫn cần phản ứng nhanh và phối hợp nhiều bên | Có người phụ trách rõ, ngăn tác động theo kế hoạch và cập nhật thường xuyên |
-| SEV-3 — Trung bình | Tác động hạn chế, phạm vi đã có cơ sở xác định, không có dấu hiệu lan rộng đáng kể và biện pháp bảo vệ còn hiệu lực | Xử lý theo thời hạn đã chốt, điều tra và theo dõi thay đổi |
-| SEV-4 — Thấp | Sự cố tác động nhỏ, có phạm vi và hậu quả thấp theo chính sách, không cần điều phối khẩn | Theo dõi tới khi xử lý, giữ hồ sơ và kiểm tra điều kiện nâng mức |
+| SEV-1 — Critical | Very large ongoing impact or credible likelihood of impacting critical scope: broad control privileges compromised, highly sensitive data broadly accessible, severe integrity loss, or critical recovery capability untrusted | Immediate coordination, mobilize required roles, prioritize stopping impact and continuous assessment |
+| SEV-2 — High | Significant impact confirmed or strongly grounded, scope likely bounded; still requires fast response and multi-party coordination | Clear owner, contain impact per plan, and update regularly |
+| SEV-3 — Medium | Limited impact, scope reasonably bounded, no signs of significant spread, and protective measures remain effective | Handle within agreed deadlines, investigate, and monitor changes |
+| SEV-4 — Low | Minor-impact incident with low scope and consequences per policy, not needing urgent coordination | Track to resolution, retain record, and watch escalation triggers |
 
-Các mô tả định tính cần được cụ thể hóa thêm cho dịch vụ: tài sản trọng yếu là gì, loại dữ liệu nào nhạy cảm, gián đoạn bao lâu hoặc phạm vi nào vượt ngưỡng.
+Qualitative descriptions must be made concrete for the service: what critical assets are, which data classes are sensitive, what outage duration or scope crosses thresholds.
 
-Không được dùng bảng mẫu để tự suy ra một chính sách đầy đủ cho mọi tổ chức.
+Do not use the sample table to infer a complete policy for every organization.
 
-### 6.1. Cách sử dụng bảng
+### 6.1. How to use the table
 
-- Đối chiếu tác động đã biết và tác động tiềm tàng có cơ sở.
-- Nếu nhiều tiêu chí áp dụng, chọn mức phản ứng đáp ứng tiêu chí nghiêm trọng hơn.
-- Ghi lý do, bằng chứng và giả định.
-- Giữ mức tạm thời khi cần, đồng thời đặt thời điểm đánh giá lại.
-- Nâng mức ngay khi có thông tin làm thay đổi yêu cầu phản ứng.
+- Check known impact and grounded potential impact.
+- If multiple criteria apply, select the response level satisfying the more severe criterion.
+- Record rationale, evidence, and assumptions.
+- Keep a provisional level when needed while setting a re-evaluation time.
+- Upgrade immediately when new information changes response requirements.
 
-Một alert vô hại không phải mặc định là SEV-4. Nếu chưa thỏa tiêu chí incident, có thể đóng alert sau đánh giá và giữ lý do theo quy trình.
+A benign alert does not default to SEV-4. If it does not meet incident criteria, close the alert after evaluation and retain rationale per process.
 
-Một nguy cơ rộng chỉ được suy ra từ tưởng tượng chưa đủ cơ sở không nên biến thành sự thật trong hồ sơ. Nhưng khi khóa bị lộ thực sự có quyền trên toàn hệ thống, độ rộng quyền là cơ sở cụ thể để xem xét tác động lớn dù chưa có số đếm đầy đủ.
+A broad threat deduced purely from unsupported speculation should not be turned into fact in the record. Yet when an exposed key genuinely holds system-wide privileges, privilege breadth is concrete grounds to consider major impact even before exact counts exist.
 
-### 6.2. Độ chắc chắn không làm biến mất nhu cầu phản ứng
+### 6.2. Certainty does not remove the need to respond
 
-Có thể ghi:
+Can be recorded as:
 
 ```text
-Trạng thái xác nhận: nghi ngờ có cơ sở
-Loại chính: lộ thông tin xác thực
-Mức tạm thời: SEV-1
-Cơ sở: khóa có quyền điều khiển rộng xuất hiện tại nơi bên ngoài tiếp cận được
-Đã biết: giá trị khóa khớp với khóa đang có hiệu lực
-Chưa biết: có thao tác trái phép nào đã sử dụng khóa hay chưa
+Confirmation status: grounded suspicion
+Primary category: credential exposure
+Provisional severity: SEV-1
+Basis: key with broad control privileges appeared in externally accessible location
+Known: key value matches an active key
+Unknown: whether any unauthorized actions used the key
 ```
 
-Không cần chờ xác định mọi thao tác mới bắt đầu xử lý khóa. Đồng thời, hồ sơ không được khẳng định kẻ tấn công đã chiếm hệ thống nếu chưa có bằng chứng.
+Do not wait to identify every action before beginning to handle the key. At the same time, the record must not assert the attacker took over the system without evidence.
 
-### 6.3. Severity khác ưu tiên công việc
+### 6.3. Severity differs from task priority
 
-Mức nghiêm trọng mô tả tác động theo chính sách. Ưu tiên công việc còn phụ thuộc vào:
+Severity describes impact per policy. Task priority also depends on:
 
-- Tác động có đang tiếp diễn không.
-- Có cửa sổ để ngăn thiệt hại hay bảo toàn dữ liệu không.
-- Phụ thuộc nào cần xử lý trước.
-- Biện pháp tạm thời đã có hiệu lực chưa.
-- Có cam kết hoặc nghĩa vụ cần đánh giá riêng không.
+- Whether impact is ongoing.
+- Whether a window exists to prevent harm or preserve data.
+- Which dependencies must be handled first.
+- Whether temporary measures have taken effect.
+- Whether commitments or obligations require separate assessment.
 
-Sau khi cô lập một đường lỗi, ưu tiên có thể chuyển từ chặn truy cập sang xác định phạm vi. Không cần hạ mức nghiêm trọng chỉ để thể hiện việc ngăn chặn đã hoàn tất.
+After isolating a faulty path, priority may shift from blocking access to determining scope. Do not lower severity solely to show containment is complete.
 
-Nên giữ mức ban đầu, mức hiện tại và mức cao nhất cùng lịch sử thay đổi. Chỉ thay mức khi có cơ sở theo chính sách, không nhằm làm đẹp số liệu.
+Retain initial, current, and highest severity along with change history. Change severity only on policy grounds, not to polish metrics.
 
-## 7. Quy trình phân loại và cập nhật
+## 7. Triage and update workflow
 
-### Bước 1: Tiếp nhận và giữ dấu vết ban đầu
+### Step 1: Intake and preserve initial trail
 
-Ghi nguồn, thời điểm nhận, dịch vụ liên quan, mô tả tín hiệu và người hoặc hệ thống tiếp nhận.
+Record source, receipt time, related service, signal description, and receiving person or system.
 
-Phân biệt:
+Distinguish:
 
-- Thời điểm hành vi có thể đã xảy ra.
-- Thời điểm hệ thống quan sát hoặc phát hiện.
-- Thời điểm tín hiệu đến kênh tiếp nhận sự cố.
-- Thời điểm người phụ trách xác nhận và phân loại.
+- When the behavior may have occurred.
+- When the system observed or detected it.
+- When the signal reached the incident intake channel.
+- When the responsible person acknowledged and triaged it.
 
-Không dùng thời điểm tạo ticket thay cho mọi mốc nếu tín hiệu đã đến kênh chính thức từ trước.
+Do not use ticket creation time for all milestones if the signal reached the official channel earlier.
 
-Chỉ giữ dữ liệu cần thiết. Không sao chép token hoặc nội dung nhạy cảm vào tiêu đề và kênh trao đổi rộng.
+Retain only necessary data. Do not copy tokens or sensitive contents into titles and broad communication channels.
 
-### Bước 2: Xác định có cần luồng incident không
+### Step 2: Determine whether the incident flow is needed
 
-Đối chiếu tiêu chí của tổ chức:
+Check against organizational criteria:
 
-- Có tác động trái phép đã quan sát không?
-- Có nghi ngờ đủ cơ sở và tác động đáng kể cần xử lý không?
-- Có điều kiện phải kích hoạt ứng cứu ngay không?
-- Đây là điểm yếu, sự cố vận hành hay tín hiệu cần theo dõi khác?
+- Has unauthorized impact been observed?
+- Is there grounded suspicion with significant impact needing handling?
+- Does a condition require immediate response activation?
+- Is this a weakness, operational issue, or other signal to monitor?
 
-Ghi kết luận và lý do. Nếu chưa đủ thông tin nhưng hậu quả có thể lớn, chọn mức phản ứng tạm thời và tiếp tục đánh giá thay vì đóng ngay.
+Record conclusion and rationale. If information is insufficient yet consequences could be major, pick a provisional response level and keep evaluating instead of closing immediately.
 
-### Bước 3: Thu thông tin tối thiểu để quyết định
+### Step 3: Gather minimal information for decisions
 
-Ưu tiên các câu hỏi có thể thay đổi phản ứng:
+Prioritize questions that can change the response:
 
-1. Tài sản và mức quyền nào liên quan?
-2. Đường truy cập còn hoạt động không?
-3. Có dữ liệu hoặc trạng thái nào đã bị tác động?
-4. Phạm vi được xác nhận và phạm vi có thể lan rộng là gì?
-5. Những biện pháp hiện có đã giới hạn được tác động chưa?
-6. Có mất dấu vết hoặc mất khả năng phục hồi không?
+1. Which assets and privilege levels are involved?
+2. Is the access path still active?
+3. Has any data or state been affected?
+4. What is the confirmed scope and potential spread scope?
+5. Have existing measures bounded the impact?
+6. Is there loss of audit trails or loss of recoverability?
 
-Không cần hoàn tất điều tra nguyên nhân gốc trước khi phân loại ban đầu.
+Do not wait to complete root-cause investigation before initial triage.
 
-### Bước 4: Gán loại, mức và người phụ trách
+### Step 4: Assign category, severity, and owner
 
-Ghi loại chính, nhãn liên quan, trạng thái xác nhận, phạm vi, mức nghiêm trọng và cơ sở lựa chọn.
+Record primary category, related labels, confirmation status, scope, severity, and selection rationale.
 
-Gán người điều phối hoặc vai trò chịu trách nhiệm phù hợp. Nếu người đó không xác nhận trong hạn, phải có đường dự phòng theo chính sách.
+Assign an appropriate coordinator or accountable role. If that person fails to acknowledge within the limit, there must be a fallback path per policy.
 
-Một nhãn mức độ mà không có người nhận và hành động tiếp theo chưa tạo ra khả năng phản ứng thực tế.
+A severity label without an owner and next action does not produce real response capability.
 
-### Bước 5: Kích hoạt hành động theo phạm vi
+### Step 5: Trigger scoped actions
 
-Phân loại phải liên kết đến playbook và quyền hành động.
+Triage must link to playbooks and action authorities.
 
-Ví dụ:
+Examples:
 
-- Khóa bị lộ: đánh giá phạm vi quyền, thu hồi hoặc thay khóa theo quy trình liên quan.
-- Truy cập chéo tenant: giới hạn đường lỗi và kiểm tra các điểm vào cùng kiểm soát.
-- Toàn vẹn không đáng tin: hạn chế thao tác tiếp theo có thể làm tác động lớn hơn, xác định nguồn trạng thái tin cậy.
-- Phục hồi có nguy cơ đưa dữ liệu hoặc quyền cũ trở lại: giữ cổng mở dịch vụ cho đến khi kiểm tra điều kiện an toàn.
+- Exposed key: assess permission scope, revoke or rotate key per related process.
+- Cross-tenant access: restrict faulty path and check entry points sharing the control.
+- Untrusted integrity: limit further operations that could amplify impact, identify trusted state source.
+- Recovery risking restoration of old data or permissions: hold service reopening gate until safety checks pass.
 
-Biện pháp phải phù hợp phạm vi. Không mặc định mọi incident đều đòi hỏi tắt toàn bộ hệ thống.
+Measures must fit scope. Do not default to shutting down the entire system for every incident.
 
-Bảo toàn bằng chứng cần được phối hợp với ngăn tác động. Không trì hoãn một biện pháp ngăn thiệt hại cần thiết chỉ để tạo hồ sơ hoàn hảo; phải ghi các thay đổi và ảnh hưởng của chúng đến bằng chứng.
+Evidence preservation must coordinate with impact containment. Do not delay a necessary damage-stopping measure solely to build a perfect record; record changes and their effect on evidence.
 
-### Bước 6: Đánh giá lại theo thông tin và thời hạn
+### Step 6: Re-evaluate on new information and deadlines
 
-Các tác nhân cần xem lại gồm:
+Review triggers include:
 
-- Xuất hiện tenant, tài khoản hoặc thành phần mới.
-- Xác nhận dữ liệu nhạy cảm hơn dự kiến.
-- Phát hiện khóa có quyền rộng hoặc tác động lên toàn vẹn.
-- Biện pháp ngăn chặn không đạt.
-- Log thiếu hoặc trạng thái phục hồi không tin cậy.
-- Bằng chứng bác bỏ một giả thuyết quan trọng.
-- Đến mốc cập nhật theo mức độ.
+- New tenants, accounts, or components emerging.
+- Data confirmed more sensitive than expected.
+- Discovery of broad-privilege keys or integrity impact.
+- Containment measures failing.
+- Missing logs or untrusted recovery state.
+- Evidence refuting a major hypothesis.
+- Scheduled update milestone reached per severity.
 
-Không chờ cuộc họp định kỳ nếu thông tin mới cho thấy cần nâng mức ngay.
+Do not wait for a periodic meeting if new information shows immediate escalation is needed.
 
-### Bước 7: Chốt phân loại cuối và bài học yêu cầu
+### Step 7: Finalize triage and requirement lessons
 
-Khi kết thúc, giữ:
+When concluding, preserve:
 
-- Loại và mức ban đầu, thay đổi và kết luận cuối.
-- Tác động được xác nhận cùng phần còn giới hạn.
-- Cơ sở đóng hoặc chuyển sang theo dõi.
-- Những yêu cầu thiếu, sai hoặc chưa được thực thi.
-- Hành động khắc phục và kiểm chứng liên quan.
+- Initial and final category and severity, plus changes.
+- Confirmed impact alongside remaining bounds.
+- Basis for closing or transitioning to monitoring.
+- Missing, wrong, or unexecuted requirements.
+- Remediation actions and related verification.
 
-Phục hồi dịch vụ chưa chắc đủ để đóng incident nếu vẫn chưa giải quyết khả năng tiếp tục truy cập, trạng thái không tin cậy hoặc việc đánh giá tác động còn bắt buộc.
+Service restoration may not suffice to close an incident if continued access, untrusted state, or mandatory impact assessment remains unresolved.
 
-## 8. Ví dụ: nghi ngờ xuất dữ liệu chéo tenant
+## 8. Example: suspected cross-tenant data export
 
-### 8.1. Thông tin ban đầu
+### 8.1. Initial information
 
-Một alert cho thấy:
+An alert shows:
 
 ```text
 actorTenant: B
@@ -283,93 +283,93 @@ action: EXPORT_DOWNLOAD
 outcome: ALLOWED
 ```
 
-Đây là tín hiệu cần xem xét. Có thể có lỗi phân quyền, lỗi ghi trường tenant hoặc một cơ chế truy cập đặc biệt đã được cấp quyền.
+This is a signal needing review. It could be an authorization bug, a tenant-field logging bug, or a specially authorized access mechanism.
 
-Người rà soát phải xác nhận ý nghĩa của các trường và chính sách truy cập. Không coi trường tenant do phía gọi tự khai là bằng chứng chắc chắn về danh tính.
+Reviewers must confirm field semantics and access policy. Do not treat a caller-supplied tenant field as conclusive proof of identity.
 
-Giả sử endpoint không cho phép tải chéo tenant và dữ liệu danh tính từ nguồn có thẩm quyền khớp với alert. Nhóm có cơ sở nghi ngờ sự cố bảo mật.
+Suppose the endpoint prohibits cross-tenant downloads and identity data from the authoritative source matches the alert. The team has grounds to suspect a security incident.
 
-### 8.2. Phân loại theo diễn biến
+### 8.2. Triage as events unfold
 
-| Mốc | Thông tin | Quyết định minh họa |
+| Milestone | Information | Illustrative decision |
 | --- | --- | --- |
-| T0 | Một lượt tải có dấu hiệu sai tenant; chưa biết lỗi log hay truy cập thực | Mở hồ sơ nghi ngờ, loại phân quyền/bí mật dữ liệu; mức tạm thời theo chính sách, gán người phụ trách |
-| T1 | Xác nhận nội dung tenant A thực sự được trả cho danh tính tenant B | Xác nhận incident; trong bối cảnh ban đầu phạm vi hẹp và dữ liệu nhạy cảm đáng kể, xử lý ở SEV-2 |
-| T2 | Cùng worker có quyền đọc nhiều tenant, đường lỗi còn mở và không giới hạn được phạm vi | Nâng SEV-1 theo tiêu chí tác động rộng có cơ sở; triển khai ngăn tác động theo playbook |
-| T3 | Đường xuất đã được giới hạn; tìm thấy thêm dữ liệu của một tenant khác | Ghi đã ngăn đường đã biết, tăng số tenant xác nhận; giữ phạm vi tiềm tàng riêng |
-| T4 | Có khoảng thiếu log trong thời gian phiên bản lỗi hoạt động | Giảm độ chắc chắn của ước lượng phạm vi; không ghi số đã thấy là tổng cuối |
-| T5 | Sửa kiểm soát và kiểm chứng các đường liên quan; đánh giá phạm vi đạt điều kiện chốt | Cập nhật trạng thái phục hồi/kết thúc theo chính sách, giữ mức cao nhất và lịch sử |
+| T0 | One download shows wrong-tenant sign; unknown whether log bug or actual access | Open suspected record, category authorization/data confidentiality; provisional severity per policy, assign owner |
+| T1 | Confirmed tenant A content was actually returned to tenant B identity | Confirm incident; given initially narrow scope and significant sensitive data, handle at SEV-2 |
+| T2 | Same worker has multi-tenant read permissions, faulty path still open, scope unbounded | Upgrade to SEV-1 per grounded broad-impact criteria; execute containment per playbook |
+| T3 | Export path restricted; additional tenant's data found exposed | Record known path blocked, increase confirmed tenant count; keep potential scope separate |
+| T4 | Log gap found during buggy version's runtime | Lower scope estimate certainty; do not record observed count as final total |
+| T5 | Fix controls and verify related paths; scope assessment meets closure criteria | Update recovery/closure state per policy, keep highest severity and history |
 
-Mức T1 và T2 phụ thuộc giả định bối cảnh đã nêu. Nếu ngay T1 là dữ liệu đặc biệt nhạy cảm hoặc tài sản trọng yếu, chính sách có thể yêu cầu SEV-1 từ đầu.
+T1 and T2 levels depend on the stated context assumptions. If T1 already involved highly sensitive data or critical assets, policy might require SEV-1 from the start.
 
-Không hạ SEV-1 chỉ vì T3 đã chặn đường lỗi. Tác động trước đó và việc xác định phạm vi vẫn cần xử lý.
+Do not downgrade SEV-1 merely because T3 blocked the faulty path. Prior impact and scope determination still require handling.
 
-Nếu sau điều tra phát hiện alert xuất phát từ lỗi ánh xạ tenant và không có truy cập trái phép, cập nhật kết luận với bằng chứng, không xóa lịch sử nghi ngờ và phản ứng ban đầu.
+If investigation later finds the alert came from a tenant mapping bug with no unauthorized access, update the conclusion with evidence without erasing suspicion history and initial response.
 
-### 8.3. Yêu cầu bảo mật được làm rõ từ ví dụ
+### 8.3. Security requirements clarified by the example
 
-Qua sự cố, nhóm có thể phát hiện:
+Through the incident, the team may discover:
 
-- API chỉ kiểm tra quyền đầu vào nhưng worker không giữ ranh giới tenant.
-- Đường tải tệp chưa áp dụng cùng chính sách.
-- Audit không đủ để xác định phiên bản và đối tượng.
-- Không có cơ chế giới hạn chức năng xuất theo phạm vi.
-- Không có dữ liệu đủ để phân biệt tenant đã xác nhận và tenant có thể ảnh hưởng.
+- The API checks permissions on entry, but workers do not enforce tenant boundaries.
+- File download paths do not enforce the same policy.
+- Audits are insufficient to identify versions and objects.
+- No mechanism exists to scope-limit the export function.
+- Insufficient data to distinguish confirmed tenants from potentially affected tenants.
 
-Các điểm này cần trở thành yêu cầu, thiết kế và tiêu chí kiểm chứng, không chỉ là câu “tăng cường giám sát” trong báo cáo.
+These points need to become requirements, designs, and verification criteria, not just a line saying "increase monitoring" in a report.
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> Mỗi công việc xuất phải gắn với tenant và phạm vi được cấp từ nguồn đã xác thực; worker không được sử dụng tenant do thông điệp không tin cậy tự quyết định. Kiểm thử phải bao gồm người dùng hợp lệ của tenant khác và đường tải trực tiếp.
+> Every export job must bind to a tenant and scope granted from an authenticated source; workers must not use a tenant self-declared by an untrusted message. Testing must include valid users of other tenants and direct download paths.
 
-Phân loại sự cố cung cấp đầu vào để ưu tiên và xác định tác động. Nó không tự chứng minh thay đổi trên đã được triển khai.
+Incident triage provides input to prioritize and determine impact. It does not by itself prove the changes above have been deployed.
 
-## 9. Đặc tả yêu cầu vận hành từ chính sách phân loại
+## 9. Specifying operational requirements from triage policy
 
-### 9.1. Bộ yêu cầu minh họa
+### 9.1. Illustrative requirement set
 
-| ID | Yêu cầu | Tiêu chí kiểm chứng |
+| ID | Requirement | Verification criteria |
 | --- | --- | --- |
-| IR-CLS-01 | Hồ sơ phải có loại, trạng thái xác nhận, phạm vi đã biết/chưa biết, mức, cơ sở và người phụ trách | Tạo hồ sơ thử, kiểm tra trường bắt buộc và không cho thiếu thông tin quyết định |
-| IR-CLS-02 | Mọi tín hiệu đi vào kênh incident phải có người phụ trách và phân loại sơ bộ trong 15 phút từ lúc kênh nhận | Bơm tín hiệu tổng hợp, đối chiếu mốc tiếp nhận, gán trách nhiệm và phân loại |
-| IR-CLS-03 | Tín hiệu có điều kiện khẩn đã xác định phải được người trực xác nhận trong 5 phút; nếu quá hạn phải chuyển tuyến dự phòng | Mô phỏng có nhận, không nhận và tuyến đầu không sẵn sàng |
-| IR-CLS-04 | Thông tin mới thỏa quy tắc nâng lên SEV-1 phải tạo yêu cầu nâng mức và định tuyến trong tối đa 2 phút từ khi nhận thông tin đó | Phát thông tin bổ sung có dấu thời gian, kiểm tra yêu cầu và bên nhận mô phỏng |
-| IR-CLS-05 | Thay đổi loại, mức hoặc phạm vi phải lưu người thay đổi, thời điểm, giá trị trước/sau và cơ sở | Thử cập nhật, kiểm tra lịch sử và quyền sửa |
-| IR-CLS-06 | Phân loại phải liên kết với playbook, vai trò chịu trách nhiệm và phạm vi hành động | Chạy diễn tập từng nhánh, kiểm tra nhiệm vụ và điều kiện kích hoạt |
-| IR-CLS-07 | Hồ sơ và bằng chứng phải giới hạn quyền, không chứa bí mật trực tiếp trong tiêu đề hoặc kênh rộng | Thử quyền truy cập và marker tổng hợp tại các điểm hiển thị |
-| IR-CLS-08 | Hồ sơ mức cao đang hoạt động phải có mốc đánh giá lại theo chính sách; thay đổi vật chất phải được xử lý ngay theo quy tắc liên quan | Mô phỏng quá hạn cập nhật và thông tin mới, kiểm tra nhắc việc/định tuyến |
+| IR-CLS-01 | Records must have category, confirmation status, known/unknown scope, severity, basis, and owner | Create test record, check mandatory fields and disallow missing decision info |
+| IR-CLS-02 | Every signal entering the incident channel must have an owner and initial triage within 15 minutes of channel receipt | Inject synthetic signal, verify intake timestamp, ownership assignment, and triage |
+| IR-CLS-03 | Signals meeting defined urgent criteria must be acknowledged by on-call within 5 minutes; if overdue, route to fallback | Simulate acknowledged, unacknowledged, and primary-unavailable cases |
+| IR-CLS-04 | New info matching SEV-1 escalation rule must create and route escalation request within at most 2 minutes of receipt | Emit timestamped supplemental info, check request and simulated recipient |
+| IR-CLS-05 | Changes to category, severity, or scope must store actor, timestamp, before/after values, and basis | Test updates, inspect history and edit permissions |
+| IR-CLS-06 | Triage must link to playbooks, accountable roles, and action scope | Drill each branch, inspect tasks and activation conditions |
+| IR-CLS-07 | Records and evidence must restrict permissions, containing no direct secrets in titles or broad channels | Test access rights and synthetic markers across display points |
+| IR-CLS-08 | Active high-severity records must have policy-defined re-evaluation milestones; material changes must trigger immediate rule handling | Simulate overdue review and new info, verify reminders/routing |
 
-Các ngưỡng trên chỉ dùng cho chính sách giả định. Một hệ thống thực tế cần xem xét năng lực trực, mức rủi ro và các cam kết của mình.
+Thresholds above apply only to the hypothetical policy. A real system needs to consider on-call capacity, risk levels, and its own commitments.
 
-“Kênh nhận” phải là điểm được xác định rõ, chẳng hạn hệ thống tiếp nhận incident. Không được dời mốc sang lúc người trực mở ticket để làm thời gian phản ứng có vẻ ngắn hơn.
+"Intake channel" must be a clearly defined point, such as the incident intake system. Do not shift the start milestone to when an on-call responder opens a ticket to make response times appear shorter.
 
-Với IR-CLS-04, tạo và định tuyến yêu cầu nâng mức không đồng nghĩa mọi hoạt động ngăn chặn phải hoàn tất trong 2 phút. Các hoạt động có mục tiêu và bằng chứng riêng.
+For IR-CLS-04, creating and routing an escalation request does not mean all containment work finishes in 2 minutes. Activities have separate targets and evidence.
 
-### 9.2. Quyền nâng, hạ và thay đổi kết luận
+### 9.2. Authority to upgrade, downgrade, and change conclusions
 
-Nên đặc tả rõ:
+Clearly specify:
 
-- Vai trò nào được đặt mức tạm thời.
-- Người trực có thể nâng mức ngay trong phạm vi thẩm quyền nào.
-- Ai được hạ mức và cơ sở nào bắt buộc.
-- Điều gì phải thông báo khi thay đổi.
-- Lịch sử được giữ và bảo vệ ra sao.
+- Which roles may set a provisional severity.
+- Within what authority an on-call responder can escalate immediately.
+- Who may downgrade and what basis is mandatory.
+- What must be notified upon change.
+- How history is retained and protected.
 
-Không để việc nâng mức khẩn bị chặn vì người phê duyệt thường lệ chưa có mặt nếu chính sách đã giao quyền cho người trực.
+Do not let urgent escalation be blocked because a routine approver is unavailable if policy has delegated authority to on-call responders.
 
-Việc hạ mức không được xóa mức cao nhất hoặc lý do phản ứng trước đó. Trường hợp một giả thuyết bị bác bỏ cũng cần lịch sử để người sau hiểu vì sao nhóm đã hành động.
+Downgrading must not erase the highest severity or prior response rationale. Even when a hypothesis is refuted, retain history so later readers understand why the team acted.
 
-### 9.3. Phân loại không tự quyết định mọi nghĩa vụ thông báo
+### 9.3. Triage does not automatically decide all notification obligations
 
-Một mức SEV có thể kích hoạt nhiệm vụ đánh giá nghĩa vụ, hợp đồng hoặc phối hợp bên ngoài. Nó không tự thay thế việc xác định điều kiện áp dụng của từng nghĩa vụ.
+A SEV level can trigger tasks to assess obligations, contracts, or external coordination. It does not substitute for determining each obligation's applicability conditions.
 
-Không mặc định “SEV-1 luôn phải thông báo cho mọi khách hàng” hoặc “SEV-3 không bao giờ cần xem xét quyền riêng tư”.
+Do not assume "SEV-1 always requires notifying every customer" or "SEV-3 never needs privacy review."
 
-Yêu cầu vận hành nên chỉ rõ người phụ trách đánh giá, thông tin cần cung cấp, kênh phối hợp và thời hạn theo nghĩa vụ đã được xác định. Không tự đưa một mốc chung vào mọi incident.
+Operational requirements should specify the assessment owner, required info, coordination channel, and deadlines per confirmed obligations. Do not inject a generic deadline into all incidents.
 
-## 10. Mẫu hồ sơ giữ rõ phạm vi và bằng chứng
+## 10. Record template preserving clear scope and evidence
 
-Ví dụ dưới đây là dữ liệu mô phỏng, không mô tả một sự cố thực tế:
+The example below uses simulated data and does not describe a real incident:
 
 ```yaml
 incidentId: INC-SYNTHETIC-001
@@ -385,71 +385,71 @@ scopeConfidence: MEDIUM
 scope:
   confirmed:
     tenantCount: 2
-    description: "Có bằng chứng dữ liệu của hai tenant bị trả sai phạm vi"
+    description: "Evidence shows data from two tenants returned out of scope"
   potential:
-    description: "Các tenant được phục vụ bởi đường worker trong phiên bản lỗi"
+    description: "Tenants served by the worker path under the faulty version"
   unknown:
-    - "Tổng số lượt trong khoảng thiếu log"
-    - "Bên nhận có giữ lại dữ liệu hay không"
+    - "Total requests during the log gap"
+    - "Whether recipients retained the data"
 
 severity:
   initial: SEV-2
   current: SEV-1
   highest: SEV-1
-  basis: "Đường lỗi còn mở tại lúc nâng mức và worker có quyền trên nhiều tenant"
+  basis: "Faulty path still open at escalation and worker holds multi-tenant permissions"
 
 responseState: CONTAINED
 ownerRole: INCIDENT_COORDINATOR
-playbookRef: "<playbook đã được phê duyệt và phiên bản>"
+playbookRef: "<approved and versioned playbook>"
 evidenceRefs:
-  - "<tham chiếu bằng chứng truy cập đã xác nhận>"
-  - "<tham chiếu cấu hình quyền worker>"
+  - "<confirmed access evidence reference>"
+  - "<worker permission configuration reference>"
 
 timestamps:
-  firstKnownOccurrence: "<thời điểm hoặc khoảng thời gian, nếu biết>"
-  receivedAt: "<mốc kênh tiếp nhận nhận tín hiệu>"
-  acknowledgedAt: "<mốc người trực xác nhận>"
-  initiallyClassifiedAt: "<mốc phân loại sơ bộ>"
-  lastMaterialEvidenceReceivedAt: "<mốc nhận thông tin thay đổi đánh giá>"
-  lastReviewedAt: "<mốc đánh giá gần nhất>"
-  nextReviewAt: "<mốc đánh giá tiếp theo>"
+  firstKnownOccurrence: "<timestamp or time range, if known>"
+  receivedAt: "<intake channel receipt milestone>"
+  acknowledgedAt: "<on-call acknowledgment milestone>"
+  initiallyClassifiedAt: "<initial triage milestone>"
+  lastMaterialEvidenceReceivedAt: "<milestone when assessment-changing info received>"
+  lastReviewedAt: "<most recent review milestone>"
+  nextReviewAt: "<next review milestone>"
 
 openQuestions:
-  - "Giới hạn phạm vi trong khoảng thiếu log"
-  - "Xác nhận các đường tải liên quan đã được kiểm chứng"
+  - "Bound scope during the log gap"
+  - "Confirm related download paths are verified"
 ```
 
-Các mốc thời gian phải có múi giờ và ý nghĩa nhất quán. Nếu chỉ biết một khoảng, giữ khoảng đó thay vì tạo ra một timestamp chính xác giả.
+Timestamps must have consistent timezones and semantics. If only a range is known, keep that range rather than fabricating a precise timestamp.
 
-Hồ sơ trên được ghi nhận đã ngăn đường đã biết nhưng chưa đóng. Trạng thái đó không xóa các câu hỏi về phạm vi.
+The record above notes the known path is blocked, yet is not closed. That state does not erase scope questions.
 
-Tham chiếu bằng chứng cần trỏ đến kho có quyền phù hợp. Không nhúng token, khóa riêng hoặc toàn bộ dữ liệu người dùng vào hồ sơ điều phối.
+Evidence references need to point to appropriately permissioned stores. Do not embed tokens, private keys, or full user data into coordination records.
 
-## 11. Kiểm thử quy tắc phân loại và định tuyến
+## 11. Testing triage and routing rules
 
-### 11.1. Dùng tình huống tổng hợp có kết quả mong đợi
+### 11.1. Using synthetic scenarios with expected outcomes
 
-Các test có thể bao gồm:
+Tests can include:
 
-| Test | Đầu vào | Kết quả cần kiểm tra |
+| Test | Input | Result to verify |
 | --- | --- | --- |
-| Event chưa phải incident | Một lần đăng nhập sai bị chặn bình thường | Không tự gán incident chỉ vì có event; kết quả theo tiêu chí đã chốt |
-| Tín hiệu tác động cao chưa xác nhận | Khóa thử có quyền rộng được phát hiện ở nơi ngoài phạm vi | Có mức phản ứng tạm thời, không đợi đủ nguyên nhân; trạng thái bằng chứng vẫn đúng |
-| Phạm vi tăng | Hồ sơ ban đầu một tenant có thêm bằng chứng nhiều tenant | Yêu cầu nâng mức/định tuyến trong hạn, giữ lịch sử |
-| Phạm vi chưa biết | Thiếu log một khoảng | Không đổi unknown thành 0 hoặc tự tuyên bố không ảnh hưởng |
-| Người trực không nhận | Tín hiệu khẩn không được xác nhận | Tuyến dự phòng hoạt động, không coi gửi thành công là đã có người nhận |
-| Thử hạ mức thiếu thẩm quyền | Danh tính không có quyền thay đổi mức | Bị từ chối, không sửa lịch sử trái phép |
-| Bác bỏ giả thuyết | Bằng chứng chỉ ra lỗi log thay vì truy cập trái phép | Cập nhật kết luận có cơ sở, giữ lịch sử và phân biệt tác động thật |
-| Marker bí mật trong đầu vào | Dữ liệu thử chứa giá trị bị cấm | Không xuất hiện ở tiêu đề hoặc điểm chia sẻ không được phép |
+| Event not yet incident | A normally blocked failed login | Not auto-assigned incident merely from event; outcome per agreed criteria |
+| Unconfirmed high-impact signal | Test key with broad privileges found out of scope | Provisional response level assigned without waiting for full root cause; evidence status remains accurate |
+| Scope grows | Initial single-tenant record receives multi-tenant evidence | Escalation/routing request within limit, history preserved |
+| Unknown scope | Log gap for an interval | Unknown not turned into 0 or claimed unaffected |
+| Responder does not acknowledge | Urgent signal unacknowledged | Backup route activates; delivery success not treated as human receipt |
+| Unauthorized downgrade attempt | Identity lacking severity-change authority | Rejected, history not altered without authorization |
+| Hypothesis refuted | Evidence points to log bug instead of unauthorized access | Conclusion updated with basis, history preserved, real impact distinguished |
+| Secret marker in input | Test data contains forbidden value | Does not appear in titles or unauthorized display points |
 
-Không chỉ kiểm tra một hàm chọn SEV. Cần kiểm chứng đường tiếp nhận, đồng hồ, gán trách nhiệm, kênh dự phòng, quyền và lịch sử.
+Do not test only a SEV selection function. Verify the intake pipeline, clocks, ownership assignment, backup channels, permissions, and history.
 
-### 11.2. Mã giả cho tình huống nâng mức
+### 11.2. Pseudocode for an escalation scenario
 
 ```text
 fixture = createSyntheticIncident(
     severity = "SEV-2",
-    confirmedScope = "Một tenant"
+    confirmedScope = "One tenant"
 )
 
 assert fixture.hasAssignedOwner()
@@ -457,7 +457,7 @@ beforeHistory = readClassificationHistory(fixture.id)
 
 newEvidence = publishSyntheticMaterialEvidence(
     incidentId = fixture.id,
-    condition = "Đường lỗi có quyền trên nhiều tenant và chưa được giới hạn"
+    condition = "Faulty path holds multi-tenant permissions and is not yet restricted"
 )
 
 result = waitForEscalationDecisionPoint(fixture.id)
@@ -472,82 +472,82 @@ assert unknownScopeIsNotRecordedAsZero(fixture.id)
 assert noSecretMarkerInBroadlyVisibleFields(fixture.id)
 ```
 
-Đây là mã giả, không phải API của một thư viện. Kênh nhận trong diễn tập là bên nhận mô phỏng hoặc môi trường thử đã được xác định, không phải gửi thông báo sự cố thật ra ngoài.
+This is pseudocode, not a library API. Receiving channels in drills are simulated recipients or designated test environments, not sending real external incident notifications.
 
-Nếu không quan sát được định tuyến hoặc người nhận, phải ghi lỗi bộ thử hoặc thiếu cơ sở kết luận. Không coi việc gọi hàm gửi không báo lỗi là bằng chứng đã có người tiếp nhận.
+If routing or recipient cannot be observed, record a test harness error or insufficient basis for conclusion. Do not treat a non-failing send call as proof someone received it.
 
-### 11.3. Tabletop và diễn tập kỹ thuật bổ sung cho nhau
+### 11.3. Tabletop and technical drills complement each other
 
-Tabletop là diễn tập thảo luận theo tình huống, phù hợp để kiểm tra:
+Tabletop exercises are scenario-based discussions suitable for checking:
 
-- Tiêu chí có được các vai trò hiểu thống nhất không.
-- Ai quyết định và chuyển tuyến thế nào.
-- Có mâu thuẫn giữa mục tiêu ngăn chặn, bảo toàn và phục hồi không.
-- Có thiếu thông tin để chốt phân loại không.
+- Whether criteria are consistently understood across roles.
+- How decisions and escalations are made.
+- Whether conflicts exist between containment, preservation, and recovery goals.
+- Whether info is missing to finalize triage.
 
-Diễn tập kỹ thuật kiểm tra cơ chế thực tế: tiếp nhận, quyền, thông báo, timestamp, audit và điều kiện chạy playbook.
+Technical drills test real mechanisms: intake, permissions, notifications, timestamps, audits, and playbook execution conditions.
 
-Một tabletop thành công không tự chứng minh công cụ định tuyến đã hoạt động. Một test gửi cảnh báo thành công cũng không chứng minh mọi người hiểu đúng thẩm quyền và quy tắc.
+A successful tabletop does not by itself prove routing tools work. A passing alert-send test also does not prove everyone understands authorities and rules.
 
-## 12. Đo thời gian và đánh giá chất lượng
+## 12. Measuring time and evaluating quality
 
-### 12.1. Chọn mốc đo đúng
+### 12.1. Choosing the right measurement milestones
 
-Ví dụ các đại lượng:
+Example metrics:
 
-- Thời gian xác nhận: mốc người trực xác nhận trừ mốc kênh nhận.
-- Thời gian phân loại sơ bộ: mốc phân loại đầu trừ mốc kênh nhận.
-- Thời gian xử lý thông tin nâng mức: mốc quyết định hoặc định tuyến tương ứng trừ mốc nhận thông tin mới.
-- Số hồ sơ quá hạn đánh giá lại.
-- Số lần thiếu owner, thiếu cơ sở hoặc thiếu trường phạm vi.
+- Time to acknowledge: on-call acknowledgment milestone minus channel receipt milestone.
+- Time to initial triage: initial triage milestone minus channel receipt milestone.
+- Escalation info handling time: corresponding decision or routing milestone minus new-info receipt milestone.
+- Number of records overdue for re-evaluation.
+- Count of missing owner, missing basis, or missing scope fields.
 
-Nếu mốc xảy ra thực tế không biết, không tính thời gian phát hiện như bằng không. Ghi giới hạn hoặc dùng khoảng nếu có cơ sở.
+If the actual occurrence time is unknown, do not compute detection time as zero. State the limit or use a range if grounded.
 
-Khi ghép thời gian từ nhiều nguồn, cần đồng bộ phù hợp và biết sai lệch. Không kết luận đạt một ngưỡng sát biên nếu sai số có thể làm đổi kết quả.
+When combining timestamps across sources, synchronize properly and know clock skew. Do not declare a borderline threshold met if measurement error could flip the outcome.
 
-Chuyển người phụ trách, gộp ticket hoặc mở lại hồ sơ không được âm thầm đặt lại đồng hồ để bỏ qua thời gian đã trôi qua.
+Reassigning owners, merging tickets, or reopening records must not silently reset clocks to hide elapsed time.
 
-### 12.2. Không tối ưu chỉ số bằng cách đổi nhãn
+### 12.2. Do not optimize metrics by changing labels
 
-Các hành vi làm sai chất lượng đo:
+Behaviors that distort measurement quality:
 
-- Để tín hiệu ở ngoài kênh incident cho đến khi sẵn sàng xử lý.
-- Hạ SEV để không vi phạm mục tiêu.
-- Ghi không ảnh hưởng khi mới chưa có đủ dữ liệu.
-- Tạo nhiều incident nhỏ để tránh nhìn thấy tác động chung.
-- Gộp sự cố độc lập làm mất trách nhiệm hoặc phạm vi.
-- Đóng hồ sơ sau khi dịch vụ hoạt động mà chưa đạt điều kiện đóng.
+- Holding signals outside the incident channel until ready to handle.
+- Downgrading SEV to avoid breaching targets.
+- Recording no impact when data is merely insufficient.
+- Creating multiple small incidents to hide combined impact.
+- Merging independent incidents in ways that lose accountability or scope.
+- Closing records once the service works before closure criteria are met.
 
-Số lần đổi mức cao không tự chứng minh phân loại kém. Thông tin mới có thể làm thay đổi đánh giá hợp lý. Cần xem chất lượng quyết định theo thông tin có tại thời điểm đó.
+A high number of severity changes does not by itself prove poor triage. New information can legitimately change an assessment. Judge decision quality against information available at that time.
 
-Kết quả phân tích sau sự cố nên quay lại yêu cầu: bổ sung trường log, điều kiện nâng mức, ranh giới quyền, tiêu chí phục hồi hoặc test còn thiếu.
+Post-incident analysis results should feed back into requirements: adding log fields, escalation conditions, permission boundaries, recovery criteria, or missing tests.
 
-## 13. Sai lầm thường gặp và checklist
+## 13. Common mistakes and checklist
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi alert là incident đã xác nhận | Tạo kết luận sai và nhiễu phản ứng | Tách trạng thái xác nhận và cơ sở |
-| Chờ biết nguyên nhân gốc mới phân loại | Trì hoãn ngăn tác động | Dùng mức tạm thời với thông tin tối thiểu |
-| Dùng một nhãn cho loại, mức và trạng thái | Khó định tuyến và hiểu diễn biến | Tách các chiều và giữ lịch sử |
-| Chỉ đếm số tài khoản | Bỏ qua mức quyền, độ nhạy cảm và tác động | Đánh giá nhiều yếu tố |
-| Không thấy log nên kết luận không lộ | Bỏ qua khoảng trống quan sát | Ghi unknown và giới hạn |
-| Hạ mức ngay khi chặn đường lỗi | Che tác động đã xảy ra và việc còn lại | Tách mức nghiêm trọng với trạng thái ngăn chặn |
-| Không ai nhận trách nhiệm | Hồ sơ có nhãn nhưng không có hành động | Có owner, thời hạn và tuyến dự phòng |
-| Tự quyết nghĩa vụ thông báo bằng SEV | Bỏ sót hoặc áp dụng sai phạm vi | Có bước đánh giá đúng trách nhiệm |
-| Sao chép bí mật vào ticket | Tạo thêm điểm lộ thông tin | Dùng tham chiếu và dữ liệu tối thiểu |
-| Đóng sự cố mà không sửa yêu cầu | Lặp lại khoảng trống kiểm soát | Liên kết phát hiện với yêu cầu và kiểm chứng mới |
+| Treating alerts as confirmed incidents | False conclusions and noisy responses | Separate confirmation status and basis |
+| Waiting for root cause before triaging | Delays stopping impact | Use provisional severity with minimal info |
+| Using one label for category, severity, and state | Hard to route and track progression | Separate dimensions and preserve history |
+| Counting only accounts | Ignores privilege level, sensitivity, and impact | Assess multiple factors |
+| Concluding no exposure from missing logs | Ignores observability gaps | Record unknowns and limits |
+| Downgrading immediately when blocking faulty path | Hides past impact and remaining work | Separate severity from containment state |
+| No one accepts ownership | Record has label but no action | Have owner, deadline, and fallback route |
+| Deciding notification obligations solely by SEV | Misses or misapplies scope | Have responsible evaluation step |
+| Copying secrets into tickets | Creates extra exposure points | Use references and minimal data |
+| Closing incident without fixing requirements | Repeats control gaps | Link findings to new requirements and verification |
 
-Trước khi chốt một lần phân loại:
+Before finalizing a triage pass:
 
-- [ ] Phân biệt event, alert, incident và giả thuyết.
-- [ ] Loại chính và nhãn liên quan phản ánh điều đã biết.
-- [ ] Phạm vi xác nhận, tiềm tàng và chưa biết được tách rõ.
-- [ ] Tác động xét cả dữ liệu, quyền, toàn vẹn, sẵn sàng và phục hồi.
-- [ ] Mức hiện tại có cơ sở theo chính sách, không chỉ cảm tính.
-- [ ] Trạng thái xác nhận và độ chắc chắn không bị nhầm với mức.
-- [ ] Có người phụ trách, hành động tiếp theo và mốc đánh giá lại.
-- [ ] Quyền nâng/hạ mức và lịch sử thay đổi được kiểm soát.
-- [ ] Bằng chứng và kênh điều phối không làm lộ thêm dữ liệu.
-- [ ] Mốc thời gian và giới hạn quan sát được ghi trung thực.
-- [ ] Nghĩa vụ hoặc phối hợp bên ngoài được đánh giá qua trách nhiệm tương ứng.
-- [ ] Bài học được chuyển thành yêu cầu và tiêu chí kiểm chứng khi cần.
+- [ ] Distinguish events, alerts, incidents, and hypotheses.
+- [ ] Primary category and related labels reflect what is known.
+- [ ] Confirmed, potential, and unknown scope are clearly separated.
+- [ ] Impact considers data, permissions, integrity, availability, and recovery.
+- [ ] Current severity has policy basis, not mere intuition.
+- [ ] Confirmation status and certainty are not confused with severity.
+- [ ] Owner, next action, and re-evaluation milestone exist.
+- [ ] Upgrade/downgrade authority and change history are controlled.
+- [ ] Evidence and coordination channels do not leak additional data.
+- [ ] Timestamps and observability limits are recorded honestly.
+- [ ] Obligations or external coordination are evaluated via corresponding responsibilities.
+- [ ] Lessons are converted into requirements and verification criteria when needed.

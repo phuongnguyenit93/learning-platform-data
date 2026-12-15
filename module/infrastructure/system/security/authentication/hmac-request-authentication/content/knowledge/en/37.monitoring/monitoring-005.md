@@ -1,12 +1,12 @@
-# Metric timestamp failure trong xác thực HMAC
+# Timestamp Failure Metrics in HMAC Authentication
 
-## 1. Vì sao phải đo lỗi timestamp?
+## 1. Why Measure Timestamp Failures?
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, client và server dùng **shared secret** để tính và xác minh HMAC trên **canonical request** đã thống nhất. Tùy hợp đồng, canonical request có method, URI, các header được ký và/hoặc digest của body. Cơ chế này xác thực tính toàn vẹn và quyền sử dụng secret; timestamp và nonce bổ sung khả năng chống phát lại, còn quyền truy cập tài nguyên được kiểm tra ở tầng **phân quyền**.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, client and server use a **shared secret** to compute and verify an HMAC over an agreed **canonical request**. Depending on the contract, the canonical request contains the method, URI, signed headers, and/or a body digest. This mechanism authenticates integrity and possession of the secret; timestamp and nonce add anti-replay protection, while resource access permissions are checked at the **authorization** layer.
 
-Ở chương **Monitoring**, bài **Metric timestamp failure** tập trung vào việc biến kết quả kiểm tra timestamp thành số liệu vận hành có thể giải thích và cảnh báo. Một hệ thống có chữ ký HMAC đúng vẫn có thể từ chối request nếu timestamp quá cũ hoặc quá xa trong tương lai. Nguyên nhân có thể là đồng hồ client lệch, request bị giữ quá lâu tại gateway/proxy, client dùng lại request đã ký khi retry, sai định dạng thời gian hoặc lưu lượng giả mạo.
+In the **Monitoring** chapter, the **Timestamp Failure Metrics** lesson focuses on turning timestamp validation results into explainable, alertable operational metrics. A request with a valid HMAC signature can still be rejected if its timestamp is too old or too far in the future. Causes may include client clock skew, requests queued too long at a gateway/proxy, clients reusing previously signed requests on retry, invalid timestamp formats, or forged traffic.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 POST /api/signed/payments HTTP/1.1
@@ -19,81 +19,81 @@ Content-Type: application/json
 {"amount":125000,"currency":"VND"}
 ~~~
 
-Giả sử hợp đồng dùng timestamp UTC và cửa sổ chấp nhận **±5 phút**. Nếu đồng hồ service là `03:30:00Z`, timestamp trong ví dụ sẽ bị từ chối là quá cũ. Con số ±5 phút chỉ là **ví dụ**, không phải mặc định chung của HMAC. Cửa sổ thực tế phải được thỏa thuận, cân đối thời gian mạng, đồng hồ và rủi ro replay.
+Suppose the contract uses UTC timestamps and an accepted window of **±5 minutes**. If the service clock is `03:30:00Z`, the timestamp in the example will be rejected as too old. The ±5-minute figure is an **example only**, not a universal HMAC default. Actual windows must be agreed upon, balancing network latency, clock drift, and replay risk.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Định nghĩa đúng một *timestamp failure* và phân biệt nó với signature failure, nonce replay và lỗi hạ tầng.
-2. Thiết kế các metric **counter**, tỷ lệ lỗi, latency và nhãn có cardinality giới hạn.
-3. Tích hợp Micrometer vào Java/Spring Security mà không log giá trị nhạy cảm hoặc nhãn chưa được xác thực.
-4. Dùng Prometheus/Grafana để phân biệt lỗi client clock, thay đổi gateway và tấn công tạo request sai.
-5. Kiểm thử các ngưỡng thời gian, số lần tăng counter, trạng thái HTTP và phản ứng khi nhiều replica cùng phục vụ traffic.
+1. Precisely define a *timestamp failure* and distinguish it from signature failures, nonce replays, and infrastructure errors.
+2. Design **counter**, error rate, and latency metrics along with bounded-cardinality labels.
+3. Integrate Micrometer into Java/Spring Security without logging sensitive values or unverified labels.
+4. Use Prometheus/Grafana to distinguish client clock errors, gateway changes, and forged request attacks.
+5. Test time boundaries, counter increments, HTTP statuses, and behavior across multiple serving replicas.
 
-## 2. Timestamp failure nằm ở bước nào?
+## 2. Where Does Timestamp Failure Occur?
 
-Một bộ xác thực HMAC thường thực hiện những công việc sau:
+An HMAC authenticator typically performs the following steps:
 
 ~~~mermaid
 flowchart TD
-    A[Request vào API yêu cầu HMAC] --> B[Kiểm tra header bắt buộc, cú pháp và giới hạn]
-    B --> C{Timestamp hợp lệ theo clock server?}
-    C -- Missing/malformed/old/future --> D[Đếm timestamp rejection]
-    D --> E[401 chung; dừng request]
-    C -- Hợp lệ --> F[Tra key đang hiệu lực và verify HMAC canonical]
-    F -- Sai --> G[401 credential failure]
-    F -- Đúng --> H[Atomic claim nonce]
-    H -- Đã dùng --> I[401 replay failure]
-    H -- Kho nonce lỗi --> J[503, fail closed]
-    H -- Chấp nhận --> K[Authenticated principal]
-    K --> L{Đủ authority / đúng resource?}
-    L -- Không --> M[403]
-    L -- Có --> N[Handler nghiệp vụ]
+    A[Request enters HMAC-protected API] --> B[Check required headers, syntax, and limits]
+    B --> C{Timestamp valid per server clock?}
+    C -- Missing/malformed/old/future --> D[Count timestamp rejection]
+    D --> E[Generic 401; stop request]
+    C -- Valid --> F[Look up active key and verify canonical HMAC]
+    F -- Invalid --> G[401 credential failure]
+    F -- Valid --> H[Atomic nonce claim]
+    H -- Already used --> I[401 replay failure]
+    H -- Nonce store error --> J[503, fail closed]
+    H -- Accepted --> K[Authenticated principal]
+    K --> L{Sufficient authority / right resource?}
+    L -- No --> M[403]
+    L -- Yes --> N[Business handler]
 ~~~
 
-Đây là **một thứ tự xử lý minh họa**, trong đó kiểm tra timestamp sớm để loại bỏ request hết hạn và giảm chi phí truy xuất key/HMAC. Hệ thống khác có thể chọn xác minh MAC trước rồi mới đánh giá timestamp để thay đổi đặc tính bảo mật và khả năng quan sát. **Điều bắt buộc là xác định rõ thứ tự, phạm vi metric và giữ phản hồi bên ngoài nhất quán.**
+This is **one illustrative processing order**, where timestamp checks run early to discard expired requests and reduce key-lookup/HMAC cost. Other systems may choose to verify the MAC first and evaluate the timestamp afterward to change security and observability properties. **What is mandatory is defining the order clearly, scoping metrics accordingly, and keeping external responses consistent.**
 
-Nếu timestamp được kiểm tra **trước khi xác minh HMAC**, dữ liệu timestamp và key ID do client tự khai báo vẫn là **không đáng tin**. Một request giả có timestamp sai cũng có thể làm counter tăng. Không coi một lỗi `TOO_OLD` ở giai đoạn này là bằng chứng một đối tác cụ thể bị lệch đồng hồ. Nếu kiểm tra sau MAC, metric có tập request khác: chỉ những request đã vượt qua kiểm tra chữ ký mới tham gia phép đo. Dashboard và cảnh báo phải biết đang đo tập nào.
+If the timestamp is checked **before HMAC verification**, client-supplied timestamp and key ID values are still **untrusted**. A forged request with a bad timestamp will also increment the counter. Do not treat a `TOO_OLD` error at this stage as proof that a specific partner's clock is skewed. If checked after MAC verification, the metric measures a different request set: only requests passing signature checks enter the measurement. Dashboards and alerts must know which set is being measured.
 
-**Chỉ sau khi chữ ký đã xác minh** mới nên claim nonce để tránh request giả chiếm nonce của request thật. Timestamp hợp lệ **không đồng nghĩa** đã xác thực; còn phải kiểm tra canonical signature, key và chống replay. HMAC hợp lệ cũng chưa có nghĩa principal có quyền gọi endpoint.
+**Only after signature verification** should nonces be claimed, preventing forged requests from consuming real requests' nonces. A valid timestamp **does not equal** authenticated; canonical signature, key validity, and anti-replay must still be checked. Nor does a valid HMAC mean the principal has permission to call the endpoint.
 
-## 3. Phân loại lỗi timestamp bằng mã hữu hạn
+## 3. Classifying Timestamp Errors with Finite Codes
 
-Không dùng một message tự do như `"Timestamp 2026-... của merchant-a hết hạn"` làm nhãn. Hãy xác định các outcome cố định:
+Do not use free-form messages like `"Timestamp 2026-... for merchant-a expired"` as a label. Define fixed outcomes:
 
-| Mã nội bộ | Điều kiện | Ý nghĩa vận hành |
+| Internal Code | Condition | Operational Meaning |
 |---|---|---|
-| `valid` | Timestamp parse được, nằm trong cửa sổ cho phép | Bước timestamp đã đạt |
-| `missing` | Header timestamp bắt buộc không có | Client thiếu credential hoặc traffic giả |
-| `malformed` | Timestamp sai format, bị lặp, quá dài hoặc có giá trị không hợp lệ | SDK sai hợp đồng, bất thường tại gateway hoặc input độc hại |
-| `expired` | Timestamp cũ hơn biên dưới | Client clock chậm, retry cũ, request bị queue lâu hoặc phát lại |
-| `future` | Timestamp mới hơn biên trên | Client clock nhanh, sai múi giờ, lỗi serialization hoặc traffic giả |
+| `valid` | Timestamp parsed and within allowed window | Timestamp step passed |
+| `missing` | Required timestamp header absent | Client missing credential or forged traffic |
+| `malformed` | Invalid format, duplicate header, oversized, or invalid value | Client SDK contract bug, gateway anomaly, or malicious input |
+| `expired` | Timestamp older than lower bound | Slow client clock, stale retry, long-queued request, or replay |
+| `future` | Timestamp newer than upper bound | Fast client clock, wrong timezone, serialization bug, or forged traffic |
 
-Đặt tên metric và nhãn sao cho ý nghĩa không thay đổi theo thời gian. Ví dụ một version có thể đổi `expired` thành `too_old`, nhưng khi đó dashboard, alert và thống kê dài hạn phải được cập nhật theo phiên bản; tránh đổi tên âm thầm trong lúc rollout.
+Name metrics and labels so their meanings remain stable over time. For instance, a new version might rename `expired` to `too_old`, in which case dashboards, alerts, and long-term analytics must be updated by version; avoid silent renames during rollouts.
 
-### Phân biệt với các lỗi khác
+### Distinguishing from Other Failures
 
-| Hiện tượng | Có tính vào timestamp failure? | Sự kiện liên quan |
+| Symptom | Counted as Timestamp Failure? | Related Event |
 |---|---|---|
-| Timestamp hết hạn | **Có** | `hmac.timestamp.rejected`, reason `expired` |
-| Timestamp sai cú pháp | **Có** nếu metric định nghĩa bao gồm lỗi format | `malformed` |
-| Chữ ký HMAC sai dù timestamp đúng | **Không** | Signature/credential failure |
-| Nonce từng dùng nhưng timestamp còn hợp lệ | **Không** | Replay failure |
-| Kho nonce không sẵn sàng | **Không** | Verification unavailable |
-| Key cũ đã bị revoke trong key rotation | **Không** | Credential/key failure |
-| HMAC đúng nhưng principal thiếu `payments:write` | **Không** | Authorization denied, 403 |
-| Request bị proxy biến đổi URI/header/body khiến MAC sai | **Không**, trừ khi chính timestamp bị thay và không đạt check | Canonical/signature failure |
+| Expired timestamp | **Yes** | `hmac.timestamp.rejected`, reason `expired` |
+| Malformed timestamp syntax | **Yes** if metric definition includes format errors | `malformed` |
+| Wrong HMAC signature with valid timestamp | **No** | Signature/credential failure |
+| Previously used nonce with valid timestamp | **No** | Replay failure |
+| Nonce store unavailable | **No** | Verification unavailable |
+| Old key revoked during key rotation | **No** | Credential/key failure |
+| Valid HMAC but principal lacks `payments:write` | **No** | Authorization denied, 403 |
+| Proxy alters URI/header/body causing MAC mismatch | **No**, unless timestamp itself was altered and fails check | Canonical/signature failure |
 
-**Không chẩn đoán “timestamp failure” chỉ từ HTTP 401.** API có thể chủ động dùng cùng 401 cho nhiều loại lỗi xác thực để giảm rò rỉ thông tin. Chỉ bộ kiểm tra đã biết kết quả mới được phát một reason nội bộ tương ứng.
+**Never diagnose a "timestamp failure" solely from HTTP 401.** An API may intentionally return the same 401 across multiple authentication failures to minimize information leakage. Only the checker that knows the result may emit the corresponding internal reason.
 
-## 4. Đồng hồ, cửa sổ chấp nhận và biên thời gian
+## 4. Clocks, Acceptance Windows, and Time Boundaries
 
-Giả sử:
+Let:
 
-- `now` là thời gian lấy từ **clock tin cậy của service** tại thời điểm kiểm tra.
-- `ts` là timestamp đã parse của request.
-- `W` là độ lệch cho phép theo hợp đồng.
+- `now` be the time read from the **service's trusted clock** at check time.
+- `ts` be the parsed request timestamp.
+- `W` be the allowed skew per contract.
 
-Quy tắc minh họa:
+Illustrative rule:
 
 ~~~text
 ts < now - W    => expired
@@ -101,23 +101,23 @@ ts > now + W    => future
 otherwise       => valid
 ~~~
 
-Hai biên `now - W` và `now + W` được xem là **hợp lệ** trong ví dụ. Nếu API chọn biên loại trừ, phải nói rõ và kiểm thử thống nhất. Clock nên là nguồn UTC được đồng bộ; không dùng timestamp tự khai của gateway/client để thay thời gian hiện tại của service. Sử dụng nguồn đồng hồ đã inject giúp test cố định thời gian.
+Both boundaries `now - W` and `now + W` are considered **valid** in this example. If an API uses exclusive bounds, document that clearly and test consistently. The clock should be a synchronized UTC source; never substitute client/gateway-claimed timestamps for the service's current time. Injecting the clock enables deterministic time in tests.
 
-### Những lỗi đồng hồ phổ biến
+### Common Clock Issues
 
-**Clock skew của client.** Máy đối tác không đồng bộ thời gian hoặc cấu hình sai timezone. Ví dụ client ghi giờ địa phương nhưng gắn hậu tố `Z` như UTC, tạo chênh lệch nhiều giờ. Server phải parse đúng format đã ký và không “tự đoán” timezone để chữa.
+**Client clock skew.** A partner machine lacks time synchronization or has misconfigured timezones. For example, a client outputs local time with a trailing `Z` as if UTC, creating hours of offset. The server must parse strictly per signed contract and not "guess" timezones to fix it.
 
-**Delay qua gateway/proxy.** Request có thể nằm trong queue, bị retry qua hop trung gian hoặc đi qua nhiều region, khiến timestamp hết hạn trước khi service xác thực. Đo thời gian gateway và service có thể giúp tìm điểm tắc; đừng tự cộng thêm thời gian chờ vào window mà chưa đánh giá replay window.
+**Gateway/proxy delays.** Requests may sit in queues, be retried across intermediate hops, or traverse regions, causing timestamps to expire before service validation. Measuring gateway and service timings helps locate bottlenecks; do not blindly pad the window for queue time without evaluating the replay window.
 
-**Server clock skew giữa replica.** Cùng request có thể được replica A chấp nhận và replica B từ chối nếu đồng hồ khác nhau. Theo dõi sức khỏe đồng bộ thời gian, kiểm thử nhiều replica và dùng cùng chính sách `W`.
+**Server clock skew across replicas.** The same request may be accepted by replica A and rejected by replica B if their clocks differ. Monitor time-sync health, test across multiple replicas, and enforce a uniform policy `W`.
 
-**Cửa sổ thời gian rộng.** Tăng `W` có thể làm giảm từ chối do độ trễ, nhưng kéo dài khoảng thời gian chữ ký có thể được gửi lại; phải điều chỉnh TTL của nonce store tương ứng. Không mở rộng cửa sổ chỉ vì dashboard thấy nhiều lỗi `expired` mà chưa xác định nguyên nhân.
+**Overly wide time windows.** Increasing `W` reduces latency-driven rejections, but extends the duration a signature can be replayed; nonce store TTL must be adjusted accordingly. Never widen the window simply because dashboards show many `expired` errors without finding the root cause.
 
-**Nhầm thời gian wall-clock và elapsed time.** Dùng `Clock.instant()` để xác minh timestamp theo UTC; dùng đồng hồ đơn điệu (ví dụ `System.nanoTime()`) để đo thời lượng xử lý. Không dùng `System.currentTimeMillis()` để suy ra latency qua những lần đồng hồ hệ thống chỉnh giờ.
+**Confusing wall-clock time with elapsed time.** Use `Clock.instant()` to validate UTC timestamps; use a monotonic clock (such as `System.nanoTime()`) to measure processing duration. Never use `System.currentTimeMillis()` to compute latency across system clock adjustments.
 
-## 5. Thiết kế metric an toàn và nhất quán
+## 5. Safe and Consistent Metric Design
 
-Nên có một counter đo **mỗi lần chạy bước kiểm tra timestamp** và kết quả đã phân loại:
+Maintain a counter measuring **each execution of the timestamp check** and its classified result:
 
 ~~~text
 hmac_timestamp_checks_total{
@@ -128,53 +128,53 @@ hmac_timestamp_checks_total{
 }
 ~~~
 
-Đây là dạng tên sau khi xuất sang Prometheus. Trong Micrometer có thể đăng ký counter với tên logic `hmac_timestamp_checks`; Prometheus thường xuất thêm hậu tố `_total` cho counter.
+This shows the exported Prometheus format. In Micrometer, register the counter with logical name `hmac_timestamp_checks`; Prometheus normally appends `_total` for counters.
 
-### 5.1. Định nghĩa tập mẫu
+### 5.1. Defining the Sample Set
 
-Một **timestamp check** là một lần request đi vào hàm kiểm tra timestamp và hàm đó kết luận một outcome (`valid`, `missing`, `malformed`, `expired`, `future`). Nên tăng counter **đúng một lần** cho mỗi lần kiểm tra có kết luận, kể cả khi client ngắt kết nối sau khi check.
+A **timestamp check** is one entry of a request into the timestamp check function where it concludes with an outcome (`valid`, `missing`, `malformed`, `expired`, `future`). Increment the counter **exactly once** per concluded check, even if the client disconnects afterward.
 
-Nếu request bị từ chối do kích thước body hoặc WAF trước khi đến bước timestamp, nó **không thuộc mẫu số** của `hmac_timestamp_checks_total`. Vì vậy có thể cần thêm:
+If a request is rejected for body size or by WAF before reaching the timestamp step, it **does not belong in the denominator** of `hmac_timestamp_checks_total`. Thus, an additional metric may be needed:
 
 ~~~text
 hmac_auth_requests_total{route="payments.create",outcome="accepted|rejected|unavailable"}
 ~~~
 
-Counter này đo attempt ở một ranh giới xác thực được định nghĩa riêng. Không ghép hai mẫu số khác nhau vào một tỷ lệ. Đặc biệt, một request có thể qua timestamp check rồi thất bại MAC; counter timestamp là `valid`, còn counter authn có thể là `rejected`, và điều đó **không mâu thuẫn**.
+This counter measures attempts at a separately defined authentication boundary. Never mix two different denominators into one ratio. In particular, a request can pass the timestamp check and then fail MAC verification; the timestamp counter records `valid` while the authn counter records `rejected`, and that is **not a contradiction**.
 
-Nếu triển khai filter có retry nội bộ để truy vấn khóa hoặc lưu nonce, không tăng timestamp check nhiều lần chỉ vì một HTTP request đang retry dependency. Đếm một attempt tại ranh giới kiểm tra, hoặc ghi riêng số lần gọi dependency nếu cần.
+If a filter performs internal retries to fetch keys or write nonces, do not increment the timestamp check multiple times just because one HTTP request is retrying dependencies. Count one attempt at the check boundary, or record dependency call counts separately if needed.
 
-### 5.2. Nhãn nào nên và không nên dùng?
+### 5.2. Which Labels Should and Should Not Be Used?
 
-| Nhãn | Khuyến nghị | Lý do |
+| Label | Recommendation | Rationale |
 |---|---|---|
-| `service`, `environment` | Có, từ cấu hình server | Tập giá trị hữu hạn |
-| `route` | Có, **route ID/template** của server | So sánh endpoint mà không lộ raw URI |
-| `outcome` | Có, `accepted` hoặc `rejected` | Giới hạn hai giá trị |
-| `reason` | Có, enum `valid/missing/malformed/expired/future` | Đọc được xu hướng lỗi |
-| `deployment_version` | Cân nhắc, nếu số version còn giữ nhỏ | Giúp liên hệ thay đổi release nhưng dễ tăng cardinality |
-| `key_id`, `client_id`, `tenant_id` | Tránh trên counter tổng quát | Dễ lộ định danh và tăng cardinality |
-| `timestamp`, `nonce`, `signature` | **Không** | Giá trị tùy request, có thể nhạy cảm hoặc bị tấn công |
-| `request_id`, `trace_id`, `raw_path`, `raw_query` | **Không** | Cardinality gần như vô hạn và có nguy cơ lộ thông tin |
-| `client_ip`, `user_agent` | Tránh trên metric này | Khó kiểm soát số giá trị, dễ bị giả mạo |
+| `service`, `environment` | Yes, from server config | Finite value set |
+| `route` | Yes, server **route ID/template** | Compare endpoints without leaking raw URIs |
+| `outcome` | Yes, `accepted` or `rejected` | Restricted to two values |
+| `reason` | Yes, enum `valid/missing/malformed/expired/future` | Shows error trends |
+| `deployment_version` | Consider, if version count stays small | Aids release correlation but risks cardinality growth |
+| `key_id`, `client_id`, `tenant_id` | Avoid on general counters | Risks leaking identifiers and raising cardinality |
+| `timestamp`, `nonce`, `signature` | **No** | Per-request values, sensitive or attacker-controlled |
+| `request_id`, `trace_id`, `raw_path`, `raw_query` | **No** | Nearly unbounded cardinality and info-leak risk |
+| `client_ip`, `user_agent` | Avoid on this metric | Hard to bound values, easily spoofed |
 
-Nếu cần điều tra theo đối tác, hãy dùng log bảo vệ quyền truy cập và một định danh đã kiểm chứng sau xác thực, hoặc dashboard chuyên dụng có chính sách dữ liệu và cardinality rõ ràng. **Không dùng `X-Key-Id` từ request chưa xác thực làm metric label.** Attacker có thể tạo hàng triệu giá trị ngẫu nhiên gây bùng bộ nhớ metrics.
+When partner-level investigation is needed, use access-controlled logs with an identifier verified after authentication, or dedicated dashboards with explicit data and cardinality policies. **Never use `X-Key-Id` from unauthenticated requests as a metric label.** Attackers can send millions of random values to exhaust metric memory.
 
-### 5.3. Metric bổ trợ
+### 5.3. Supplementary Metrics
 
-Ngoài counter chính, cân nhắc:
+Beyond the main counter, consider:
 
-- `hmac_auth_verification_duration_seconds` dưới dạng histogram/timer theo route và outcome đã kiểm soát, để phát hiện verifier chậm.
-- Metric về health của NTP/clock synchronization trên server từ hạ tầng đáng tin, tách khỏi timestamp do client gửi.
-- Latency từ ingress đến service nếu có cách đo đáng tin cậy giữa các hop; không trừ trực tiếp hai đồng hồ lệch nhau mà không đồng bộ.
-- Counters riêng cho `replay_rejected`, `signature_invalid` và `verification_unavailable` để so sánh tương quan.
-- Tỷ lệ request bị từ chối do timestamp cùng lượng traffic thực tế; chỉ theo dõi con số tuyệt đối rất dễ hiểu nhầm khi QPS thay đổi.
+- `hmac_auth_verification_duration_seconds` as a histogram/timer by controlled route and outcome, to spot slow verifiers.
+- Server NTP/clock synchronization health metrics from trusted infrastructure, kept separate from client-sent timestamps.
+- Ingress-to-service latency if reliable cross-hop measurement exists; do not directly subtract two unsynchronized clocks.
+- Separate counters for `replay_rejected`, `signature_invalid`, and `verification_unavailable` for correlation.
+- Timestamp rejection rate alongside actual traffic volume; raw counts alone are easily misread when QPS fluctuates.
 
-Đối với clock skew được suy ra từ `ts - now`, đừng đưa chênh lệch chưa xác thực vào metric histogram mặc định nếu không kiểm soát giá trị. Header do attacker gửi có thể làm nhiễu phân phối; chỉ đo ở phạm vi phù hợp, giới hạn giá trị tuyệt đối và ghi rõ có/không yêu cầu MAC hợp lệ.
+For clock skew inferred from `ts - now`, avoid feeding unauthenticated deltas into default histogram metrics without value clamping. Attacker-crafted headers can distort distributions; measure only in appropriate scopes, clamp absolute values, and clearly note whether a valid MAC is required.
 
-## 6. Ví dụ Java 17+ kiểm tra timestamp có thể kiểm thử
+## 6. Testable Java 17+ Timestamp Check Example
 
-Để tránh lỗi do thời gian thực trong unit test, tách validator khỏi HTTP filter và inject `Clock`.
+To avoid real-time flakiness in unit tests, separate the validator from the HTTP filter and inject `Clock`.
 
 ~~~java
 import java.time.Clock;
@@ -209,9 +209,9 @@ public final class HmacTimestampValidator {
 
         final Instant signedAt;
         try {
-            // Ví dụ chấp nhận định dạng Instant.parse (UTC/offset ISO-8601).
-            // Nếu contract yêu cầu duy nhất 'yyyy-MM-ddTHH:mm:ssZ',
-            // phải dùng parser/validation nghiêm ngặt tương ứng.
+            // Example accepts Instant.parse format (UTC/offset ISO-8601).
+            // If contract strictly requires 'yyyy-MM-ddTHH:mm:ssZ' only,
+            // use a corresponding strict parser/validation.
             signedAt = Instant.parse(rawTimestamp);
         } catch (DateTimeParseException invalid) {
             return Result.MALFORMED;
@@ -224,18 +224,18 @@ public final class HmacTimestampValidator {
         if (signedAt.isAfter(now.plus(allowedSkew))) {
             return Result.FUTURE;
         }
-        return Result.VALID; // Hai biên tính cả dấu bằng.
+        return Result.VALID; // Both bounds are inclusive.
     }
 }
 ~~~
 
-**Phạm vi của ví dụ:** hàm chỉ đánh giá thời gian; nó chưa chứng minh header đã được ký bằng HMAC. Adapter HTTP phải xử lý header **trùng**, thiếu, kích thước quá lớn, không đúng charset/format và kiểm tra đúng contract, rồi verifier tiếp tục kiểm tra signature, trạng thái key và nonce.
+**Example scope:** this function only evaluates time; it does not prove the header was HMAC-signed. The HTTP adapter must handle **duplicate**, missing, oversized, wrong-charset/format headers and check the contract, after which the verifier validates the signature, key state, and nonce.
 
-Nếu yêu cầu timestamp bắt buộc dạng `2026-11-28T03:20:00Z` không có phần giây lẻ và offset khác, `Instant.parse` có thể chấp nhận nhiều dạng rộng hơn mong muốn. Cần áp dụng format nghiêm ngặt **trước** khi chấp nhận `VALID`. Đặc biệt, không parse theo múi giờ mặc định của JVM hoặc tự thêm `Z` khi client gửi timestamp không có timezone.
+If timestamps strictly require `2026-11-28T03:20:00Z` with no fractional seconds or non-Z offsets, `Instant.parse` accepts broader formats than desired. Enforce strict formatting **before** returning `VALID`. Specifically, never parse with the JVM's default timezone or append `Z` when a client omits timezone info.
 
-### 6.1. Đếm kết quả bằng Micrometer
+### 6.1. Counting Outcomes with Micrometer
 
-Ví dụ Micrometer tạo sẵn năm `Counter` theo các nhãn hữu hạn. `routeId` phải là giá trị **được chọn từ registry cấu hình server**, không phải nguyên chuỗi URL hoặc header do client gửi:
+This Micrometer example pre-creates five `Counter` instances with finite labels. `routeId` must be a value **selected from the server configuration registry**, never the raw URL string or client-supplied header:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -272,7 +272,7 @@ public final class HmacTimestampMetrics {
 }
 ~~~
 
-Mỗi lần gọi `check` xong, một thành phần điều phối sẽ tăng counter một lần:
+After each `check` call, an orchestrating component increments the counter once:
 
 ~~~java
 HmacTimestampValidator.Result result =
@@ -280,26 +280,26 @@ HmacTimestampValidator.Result result =
 timestampMetrics.record(result);
 
 if (result != HmacTimestampValidator.Result.VALID) {
-    // Một phản hồi 401 chung; không cho request chạy nghiệp vụ.
+    // Generic 401 response; prevent business execution.
     authenticationEntryPoint.commence(request, response, invalidCredentials);
     return;
 }
 
-// Tiếp tục xác minh key/HMAC canonical và atomic nonce claim.
-// Chỉ khi toàn bộ xác thực thành công mới tạo Authentication.
+// Continue with key/canonical HMAC verification and atomic nonce claim.
+// Create Authentication only after full authentication succeeds.
 ~~~
 
-Đây là **pseudocode ở lớp phối hợp** với Servlet/Spring Security; `request`, `response` và `invalidCredentials` được cung cấp bởi filter thực tế. Trong WebFlux, luồng tương đương phải trả `Mono<Void>`, không gọi `block()`, và context bảo mật được truyền qua Reactor Context.
+This is **orchestration-layer pseudocode** for Servlet/Spring Security; `request`, `response`, and `invalidCredentials` come from the actual filter. In WebFlux, the equivalent flow must return `Mono<Void>`, avoid `block()`, and propagate security context via Reactor Context.
 
-Nên gắn metric ở **một nơi duy nhất** sau quyết định của timestamp validator. Không cùng lúc tăng counter trong filter, verifier, entry point và global exception handler; nếu không một request có thể tăng counter nhiều lần. Nếu một filter bỏ qua một route không yêu cầu HMAC, cũng không ghi `MISSING` chỉ vì route không có header.
+Attach the metric at **a single location** right after the timestamp validator decision. Do not simultaneously increment counters in the filter, verifier, entry point, and global exception handler; otherwise one request could increment multiple times. When a filter skips a route that does not require HMAC, do not record `MISSING` simply because the route lacks the header.
 
-**Tùy framework**, có thể truyền kết quả dưới dạng một record/evaluation object chứa `Result` thay vì dùng exception cho mọi nhánh; điều này giúp metric nhận lý do chính xác và response vẫn là 401 chung.
+**Depending on the framework**, you can pass results as a record/evaluation object carrying `Result` instead of throwing exceptions for every branch; this delivers exact reasons to metrics while keeping the external response a generic 401.
 
-## 7. Đọc kết quả trên Prometheus
+## 7. Reading Results in Prometheus
 
-Giả sử exporter tạo metric `hmac_timestamp_checks_total` với các nhãn `service`, `route`, `outcome`, `reason`.
+Assume the exporter emits `hmac_timestamp_checks_total` with labels `service`, `route`, `outcome`, and `reason`.
 
-### 7.1. Lưu lượng timestamp bị từ chối
+### 7.1. Rejected Timestamp Rate
 
 ~~~promql
 sum by (service, route, reason) (
@@ -307,9 +307,9 @@ sum by (service, route, reason) (
 )
 ~~~
 
-Đơn vị là **request check bị từ chối mỗi giây**, tính theo cửa sổ 5 phút. Có thể xem riêng `expired`, `future` và `malformed` để xác định nhóm lỗi trội hơn.
+Units are **rejected request checks per second**, averaged over 5 minutes. Inspect `expired`, `future`, and `malformed` separately to spot the dominant failure mode.
 
-### 7.2. Tỷ lệ timestamp failure
+### 7.2. Timestamp Failure Ratio
 
 ~~~promql
 sum by (service, route) (
@@ -324,9 +324,9 @@ clamp_min(
 )
 ~~~
 
-Kết quả là một **tỷ lệ từ 0 đến 1** theo các series có dữ liệu phù hợp. Nhân 100 khi trình bày dưới dạng phần trăm. `clamp_min` chỉ tránh chia cho 0 khi mẫu số rất nhỏ, **không** bảo đảm tỷ lệ có ý nghĩa thống kê ở lưu lượng thấp; cần theo dõi lượng mẫu và tránh cảnh báo chỉ từ một vài request.
+The result is a **ratio between 0 and 1** across matching series. Multiply by 100 to display as percentages. `clamp_min` only avoids division by zero when the denominator is tiny; it **does not** make ratios statistically meaningful at low traffic—track sample counts and avoid alerting off a handful of requests.
 
-### 7.3. Tổng số request bị timestamp rejection trong cửa sổ
+### 7.3. Total Timestamp Rejections in a Window
 
 ~~~promql
 sum by (service, route, reason) (
@@ -334,54 +334,54 @@ sum by (service, route, reason) (
 )
 ~~~
 
-`increase` trên counter giúp xem lượng sự kiện ước tính qua cửa sổ 15 phút và phù hợp dashboard điều tra. Khi instance restart, counter trong tiến trình trở về 0; Prometheus xử lý reset theo semantics của counter, không dùng raw difference của hai lần scrape để thay.
+`increase` on a counter estimates event counts over a 15-minute window and suits investigative dashboards. When an instance restarts, its in-process counter resets to 0; Prometheus handles resets under counter semantics rather than taking raw differences between two scrapes.
 
-### 7.4. Phân biệt “client clock” và “lỗi gateway”
+### 7.4. Distinguishing "Client Clock" vs "Gateway Bug"
 
-Một dashboard có thể đặt cạnh nhau:
+A dashboard can place side by side:
 
-| Panel | Câu hỏi |
+| Panel | Question |
 |---|---|
-| Timestamp rejection theo `reason` | `expired` hay `future` đang tăng? |
-| Timestamp failure rate theo route | Chỉ một API hay nhiều API cùng bị? |
-| Timestamp checks/giây | Có đủ volume để kết luận không? |
-| Signature/replay rejection | Timestamp tăng có đồng thời tăng lỗi MAC hoặc replay? |
-| Gateway request duration và upstream queue | Delay mới phát sinh ở hop nào? |
-| Clock sync health theo instance | Có replica nào lệch đồng hồ không? |
-| Deployment/config changes | Có đổi format timestamp, window, proxy hay SDK không? |
+| Timestamp rejections by `reason` | Is `expired` or `future` rising? |
+| Timestamp failure rate by route | Is only one API affected or multiple APIs? |
+| Timestamp checks/second | Is volume high enough to draw conclusions? |
+| Signature/replay rejections | Do timestamp errors rise alongside MAC or replay errors? |
+| Gateway request duration and upstream queue | At which hop did the new delay appear? |
+| Clock sync health by instance | Is any replica experiencing clock drift? |
+| Deployment/config changes | Did timestamp format, window, proxy, or SDK change? |
 
-Nếu một route tăng `expired` ngay sau thay đổi proxy, cần kiểm tra queue/retry và cách chuyển tiếp request. Nếu `future` tăng ở một số client đã xác thực, kiểm tra clock và timezone của client qua kênh hỗ trợ an toàn. Nếu `malformed` tăng đột biến toàn hệ thống, kiểm tra version SDK/hợp đồng parse và cả lưu lượng từ chối giả mạo.
+If one route spikes in `expired` right after a proxy change, check queuing/retries and request forwarding. If `future` spikes for certain authenticated clients, check client clocks and timezones through safe support channels. If `malformed` spikes system-wide, check SDK versions/parsing contracts as well as forged rejected traffic.
 
-**Không tự kết luận lỗi của một đối tác chỉ từ key ID chưa xác thực hoặc một biểu đồ 401.** Dữ liệu trước khi MAC hợp lệ có thể bị attacker tạo ra; cần kết hợp request correlation, log nội bộ có quyền và thông tin đã được kiểm chứng.
+**Do not blame a specific partner solely from an unverified key ID or a 401 chart.** Pre-MAC data can be spoofed by attackers; combine request correlation, authorized internal logs, and verified information.
 
-## 8. Cảnh báo có ngữ cảnh
+## 8. Context-Aware Alerting
 
-Một cảnh báo timestamp failure nên dựa trên **tỷ lệ + lượng mẫu + thời gian kéo dài**, thay vì chỉ một request sai. Ví dụ minh họa để đội vận hành điều chỉnh bằng dữ liệu thực:
+A timestamp failure alert should combine **ratio + sample count + sustained duration**, rather than firing on a single bad request. Illustrative example for operations teams to tune with real data:
 
 ~~~text
-Điều kiện ứng viên:
-- Timestamp failure rate > 2% trong 10 phút
-- Ít nhất 200 timestamp checks trong 10 phút
-- Có biến động rõ so với baseline cùng route
-- Kèm nhãn route và reason có cardinality giới hạn
+Candidate conditions:
+- Timestamp failure rate > 2% over 10 minutes
+- At least 200 timestamp checks in 10 minutes
+- Clear deviation from the same route's baseline
+- Labeled with bounded-cardinality route and reason
 
-Không dùng ngưỡng trên như một SLO mặc định cho mọi hệ thống.
+Do not use these thresholds as a default SLO for every system.
 ~~~
 
-Để tránh nhiễu, có thể phân loại:
+To reduce noise, alerts can be categorized:
 
-- **Cảnh báo tích hợp:** `expired` hoặc `future` tăng kéo dài sau thay đổi SDK/gateway, kèm tỷ lệ khách hợp lệ bị ảnh hưởng được xác minh bằng dữ liệu có quyền.
-- **Cảnh báo hạ tầng:** đồng hồ của một replica lệch hoặc NTP không đồng bộ, hoặc latency gateway tăng rõ rệt.
-- **Cảnh báo nghi ngờ lạm dụng:** `malformed`/`missing` tăng nhanh đồng thời nhiều request không vượt qua signature check; cần đối chiếu với rate-limit/WAF, không coi đó là bằng chứng chắc chắn của tấn công.
-- **Cảnh báo chống replay:** `replay_rejected` tăng cần dashboard/metric khác, vì timestamp và nonce là hai cơ chế khác nhau.
+- **Integration alert:** sustained rise in `expired` or `future` after SDK/gateway changes, with legitimate customer impact confirmed via authorized data.
+- **Infrastructure alert:** a replica's clock drifts or NTP loses sync, or gateway latency visibly climbs.
+- **Suspected abuse alert:** rapid jump in `malformed`/`missing` alongside many requests failing signature checks; cross-reference with rate-limit/WAF without treating it as definitive proof of an attack.
+- **Anti-replay alert:** rising `replay_rejected` requires a separate dashboard/metric, as timestamps and nonces are distinct mechanisms.
 
-Một ngưỡng quá nhạy làm on-call mệt mỏi; ngưỡng quá rộng che mất lỗi khách hàng. Điều chỉnh theo baseline, tần suất request, thời gian phục vụ và mức độ ảnh hưởng nghiệp vụ. Tránh đưa client ID/key ID vào alert label; thay bằng route và correlation/trace từ hệ thống log có quyền khi cần điều tra một trường hợp.
+Overly sensitive thresholds cause on-call fatigue; overly broad ones hide customer failures. Tune to baselines, request frequencies, service hours, and business impact. Avoid putting client IDs/key IDs into alert labels; use route and correlation/traces from authorized log systems when investigating individual cases.
 
-## 9. Kiểm thử timestamp metric và HTTP behavior
+## 9. Testing Timestamp Metrics and HTTP Behavior
 
-Kiểm thử được thực hiện ở nhiều mức, nhưng một bài toán phải kiểm tra **cả trạng thái bảo mật lẫn giá trị counter**. Một metric đúng không bù được filter đã lỡ chuyển request sai thời gian vào controller.
+Testing spans multiple layers, but suites must verify **both security enforcement and counter values**. An accurate metric cannot compensate for a filter that mistakenly lets an out-of-window request reach the controller.
 
-### 9.1. Unit test biên thời gian với Clock cố định
+### 9.1. Unit Testing Time Boundaries with a Fixed Clock
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -402,9 +402,9 @@ class HmacTimestampValidatorTest {
     @Test
     void checksBothSkewBoundaries() {
         assertEquals(HmacTimestampValidator.Result.VALID,
-                validator.check("2026-11-28T03:25:00Z")); // Biên dưới
+                validator.check("2026-11-28T03:25:00Z")); // Lower bound
         assertEquals(HmacTimestampValidator.Result.VALID,
-                validator.check("2026-11-28T03:35:00Z")); // Biên trên
+                validator.check("2026-11-28T03:35:00Z")); // Upper bound
         assertEquals(HmacTimestampValidator.Result.EXPIRED,
                 validator.check("2026-11-28T03:24:59Z"));
         assertEquals(HmacTimestampValidator.Result.FUTURE,
@@ -421,7 +421,7 @@ class HmacTimestampValidatorTest {
 }
 ~~~
 
-### 9.2. Test counter không bị nhân đôi
+### 9.2. Testing That Counters Do Not Double-Increment
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -451,71 +451,71 @@ class HmacTimestampMetricsTest {
 }
 ~~~
 
-Đây là test của lớp metric, chưa thay thế integration test HTTP. Khi chạy Spring MVC/Spring WebFlux thật, cần kiểm tra request có timestamp hết hạn **trả 401, không gọi handler**, một event metric đúng và không tiết lộ giá trị timestamp/nonce trong response.
+This tests the metric layer and does not replace HTTP integration tests. In real Spring MVC / Spring WebFlux runs, verify that expired-timestamp requests **return 401, do not invoke the handler**, emit one accurate metric event, and do not disclose timestamp/nonce values in the response.
 
-### 9.3. Ma trận kiểm thử tích hợp
+### 9.3. Integration Test Matrix
 
-| Trường hợp | HTTP/behavior | Metric |
+| Case | HTTP/Behavior | Metric |
 |---|---|---|
-| Timestamp đúng biên dưới/trên | Tiếp tục xác minh MAC; không tự cho qua toàn bộ request | `valid` tăng một lần mỗi check |
-| Timestamp cũ hơn biên | 401; không có side effect | `expired` tăng |
-| Timestamp tương lai quá mức | 401; không có side effect | `future` tăng |
-| Thiếu header, header rỗng/trùng | 401 hoặc 400 theo policy; dừng | `missing` hoặc `malformed` đúng một lần |
-| MAC sai nhưng timestamp hợp lệ | 401; không chạy nghiệp vụ | Timestamp `valid`, MAC failure ở metric khác |
-| Timestamp sai **và** MAC sai | Theo thứ tự kiểm tra đã định nghĩa; bên ngoài vẫn lỗi chung | Không ghi thêm kết luận MAC nếu chưa verify |
-| Nonce replay với timestamp đúng | 401 replay | Timestamp `valid`; replay metric tăng riêng |
-| Key hết hiệu lực trong rotation | 401 credential | Không quy thành timestamp failure |
-| Kho nonce/key lỗi | 503; fail closed | Metric hạ tầng riêng, không ghi giả `expired` |
-| HMAC hợp lệ nhưng không có quyền | 403; không có side effect | Timestamp `valid`; authorization denied riêng |
-| Gateway giữ request quá lâu | 401 `expired` khi vượt window | Tỷ lệ `expired` tăng, đối chiếu gateway latency |
-| Replica lệch clock | Có thể cho kết quả khác nhau theo instance | Phát hiện qua metric health đồng hồ/trace |
-| Client giả tạo key ID ngẫu nhiên | Từ chối nếu sai | **Không sinh label theo key ID** |
-| 2 replica nhận cùng nonce đồng thời | Tối đa một request vượt nonce claim | Timestamp có thể `valid` cho cả hai; replay riêng |
-| Route công khai ngoài HMAC security chain | Theo security policy của route | Không tăng metric timestamp HMAC |
+| Timestamp on exact lower/upper bound | Continues MAC verification; does not auto-pass entire request | `valid` increments once per check |
+| Timestamp older than bound | 401; no side effects | `expired` increments |
+| Timestamp too far in future | 401; no side effects | `future` increments |
+| Missing, empty, or duplicate header | 401 or 400 per policy; stops | `missing` or `malformed` once |
+| Bad MAC with valid timestamp | 401; no business execution | Timestamp `valid`, MAC failure in separate metric |
+| Bad timestamp **and** bad MAC | Per defined check order; external error remains generic | No MAC result recorded if unverified |
+| Nonce replay with valid timestamp | 401 replay | Timestamp `valid`; replay metric increments separately |
+| Revoked key during rotation | 401 credential | Not attributed as timestamp failure |
+| Nonce/key store failure | 503; fail closed | Separate infra metric, no fake `expired` |
+| Valid HMAC without permission | 403; no side effects | Timestamp `valid`; authorization denied separately |
+| Gateway queues request past window | 401 `expired` once past window | `expired` rate rises, correlates with gateway latency |
+| Replica clock skew | May yield different outcomes per instance | Detected via clock-health metrics/traces |
+| Spoofed random key IDs | Rejected if invalid | **Must not generate labels per key ID** |
+| 2 replicas receive same nonce concurrently | At most one passes nonce claim | Timestamp may be `valid` for both; replay separate |
+| Public route outside HMAC security chain | Per route security policy | Does not increment HMAC timestamp metrics |
 
-### 9.4. Kiểm thử qua gateway/proxy
+### 9.4. Testing Through Gateways/Proxies
 
-Ký timestamp và canonical request tại client, gửi qua ingress thật hoặc test gateway tương đương rồi xác minh:
+Sign timestamps and canonical requests on the client, send through real ingress or equivalent test gateways, and verify:
 
-1. Gateway giữ nguyên header timestamp đã ký, kể cả khi rewrite public path; service dùng dữ liệu ký đã được thỏa thuận.
-2. Header timestamp trùng hoặc do hop trung gian thêm được xử lý theo hợp đồng; không chọn giá trị đầu/cuối một cách ngẫu nhiên.
-3. Request bị queue/timeout vượt cửa sổ nhận 401; metric `expired` tăng, handler không thực thi.
-4. Proxy không thể “chữa” timestamp bằng cách ghi lại giá trị mới mà không có chữ ký mới hợp lệ.
-5. Client retry với timestamp/nonce mới và chữ ký tính lại; dùng idempotency key riêng cho thao tác ghi để không tạo giao dịch trùng.
+1. The gateway preserves the signed timestamp header even when rewriting public paths; the service uses agreed signed inputs.
+2. Duplicate timestamp headers or headers added by intermediate hops are handled per contract; never arbitrarily pick first/last values.
+3. Requests delayed/timed out past the window receive 401; `expired` increments and the handler does not execute.
+4. Proxies cannot "fix" timestamps by rewriting a new value without a valid new signature.
+5. Client retries use new timestamps/nonces and recomputed signatures; use separate idempotency keys for writes to avoid duplicate transactions.
 
-## 10. Lỗi triển khai thường gặp
+## 10. Common Implementation Pitfalls
 
-**Gắn reason bằng exception text.** Một message như `"timestamp for merchant-a is 600 seconds old"` không phù hợp làm metric label: nó tăng cardinality và có thể lộ định danh. Dùng enum hữu hạn và log bảo vệ khi cần chi tiết.
+**Setting `reason` from exception text.** A message like `"timestamp for merchant-a is 600 seconds old"` is unfit as a metric label: it increases cardinality and risks leaking identifiers. Use finite enums and protected logs when details are needed.
 
-**Dùng client time làm clock đối chiếu.** Header timestamp là dữ liệu do client gửi, không thể tự đóng vai trò “thời gian hiện tại đáng tin”. Server phải lấy clock của mình; chỉ sử dụng forwarded metadata trong ranh giới đã xác minh.
+**Using client time as the reference clock.** The timestamp header is client-supplied data and cannot act as "trusted current time." The server must read its own clock; only consume forwarded metadata within verified boundaries.
 
-**Gộp mọi lỗi 401 thành timestamp failure.** Chữ ký sai, nonce replay hoặc key bị revoke là nguyên nhân khác. Chỉ recorder của bước timestamp được ghi kết quả timestamp.
+**Lumping all 401s into timestamp failures.** Invalid signatures, nonce replays, or revoked keys are separate causes. Only the timestamp step's recorder should record timestamp outcomes.
 
-**Đếm trùng khi retry/filter nhiều tầng.** Nếu gateway và service cùng xuất metric có tên và nhãn giống nhau nhưng khác tập mẫu, dashboard sẽ cộng những attempt không tương đồng. Tách namespace hoặc nhãn `component` cố định, và xác định rõ một sự kiện được đếm ở đâu.
+**Double counting across retries or multi-layer filters.** If gateway and service emit identically named/labeled metrics over different sample sets, dashboards sum incomparable attempts. Separate namespaces or fixed `component` labels, and clearly define where an event is counted.
 
-**Đưa key ID/nonce/raw path vào label.** Kẻ tấn công kiểm soát đầu vào có thể tạo vô số time series; còn có thể làm lộ thông tin về client/tenant. Chỉ dùng route ID/template đáng tin và reason cố định.
+**Putting key ID/nonce/raw path into labels.** Attackers controlling inputs can create unbounded time series and leak client/tenant details. Only use trusted route IDs/templates and fixed reasons.
 
-**Tăng timestamp window để xóa cảnh báo.** Window rộng giảm `expired` nhưng tăng thời gian replay tiềm năng và yêu cầu nonce TTL dài hơn; cần điều tra clock/proxy trước.
+**Widening the timestamp window to silence alerts.** Wider windows cut `expired` rejections but enlarge replay exposure and demand longer nonce TTLs; investigate clocks/proxies first.
 
-**Lưu nonce trước khi xác minh MAC.** Request giả có thể chiếm nonce của request thật. Nonce phải được claim atomically theo phạm vi client/key đáng tin **sau khi HMAC hợp lệ**.
+**Storing nonces before verifying the MAC.** Forged requests could pre-occupy nonces belonging to legitimate requests. Nonces must be claimed atomically within trusted client/key scope **after HMAC succeeds**.
 
-**Nhầm 403 với lỗi timestamp.** Một principal xác thực thành công nhưng không được quyền gọi API là lỗi authorization; metric timestamp vẫn có thể `valid`.
+**Confusing 403 with timestamp errors.** An authenticated principal lacking API permissions is an authorization failure; the timestamp metric may still be `valid`.
 
-**Không xử lý clock drift của service.** Replica lệch giờ có thể từ chối hàng loạt request hợp lệ. Theo dõi clock health và xác minh ảnh hưởng của NTP/time sync khi deploy nhiều vùng.
+**Ignoring service clock drift.** Skewed replicas can reject batches of legitimate requests. Monitor clock health and verify NTP/time-sync behavior in multi-region deployments.
 
-## 11. Checklist vận hành
+## 11. Operational Checklist
 
-- [ ] Định nghĩa rõ hợp đồng ký HMAC và format timestamp, múi giờ, biên window và quy tắc kiểm tra trước/sau MAC.
-- [ ] Dùng `Clock` phía server để đánh giá timestamp và test được các biên thời gian.
-- [ ] Timestamp validator trả enum cố định: `valid/missing/malformed/expired/future`.
-- [ ] Counter tăng **một lần** mỗi check, có phạm vi/mẫu số được ghi tài liệu.
-- [ ] Route/service/reason/outcome lấy từ server hoặc enum, không đưa header/key ID/nonce/timestamp/raw URL vào metric label.
-- [ ] 401 chung cho credential/timestamp không hợp lệ, 403 cho lỗi quyền, 503 khi không thể xác minh; không rò nội dung secret/canonical.
-- [ ] Timestamp valid không tự tạo Authentication; vẫn kiểm tra HMAC, key còn hiệu lực và nonce chống replay nguyên tử.
-- [ ] Dashboard có số lượng request, tỷ lệ lỗi, phân phối reason và health đồng hồ/gateway.
-- [ ] Alert kết hợp tỷ lệ, volume, baseline và thời gian duy trì; không kết luận nguyên nhân chỉ từ counter.
-- [ ] Test cả 2 biên window, clock skew, qua proxy, nhiều replica, key rotation và fallback khi kho nonce lỗi.
-- [ ] Mọi request bị từ chối đều không chạy nghiệp vụ; tránh đếm trùng qua các filter/layer.
-- [ ] Metric, log và trace tuân thủ chính sách hạn chế cardinality, dữ liệu nhạy cảm và retention.
+- [ ] Clearly define HMAC signing contract, timestamp format, timezone, window bounds, and pre/post-MAC check ordering.
+- [ ] Use server-side `Clock` to evaluate timestamps and unit-test time boundaries.
+- [ ] Timestamp validator returns a fixed enum: `valid/missing/malformed/expired/future`.
+- [ ] Counter increments **once** per check, with documented scope and denominator.
+- [ ] Route/service/reason/outcome come from server config or enums; never put headers/key IDs/nonces/timestamps/raw URLs in metric labels.
+- [ ] Generic 401 for invalid credentials/timestamps, 403 for permission errors, 503 when unable to verify; no secret/canonical leakage.
+- [ ] A valid timestamp never creates an `Authentication` on its own; still verify HMAC, active key, and atomic anti-replay nonce.
+- [ ] Dashboard displays request counts, error ratios, reason breakdowns, and clock/gateway health.
+- [ ] Alerts combine ratio, volume, baseline, and sustained duration; never infer root cause from counters alone.
+- [ ] Tests cover both window edges, clock skew, proxy traversal, multi-replica, key rotation, and nonce-store failure fallbacks.
+- [ ] Every rejected request skips business execution; prevent double counting across filters/layers.
+- [ ] Metrics, logs, and traces comply with cardinality caps, sensitive-data rules, and retention policies.
 
-**Điểm cần nhớ:** metric timestamp failure chỉ hữu ích khi có **định nghĩa chính xác về thời điểm đo và tập request được đo**. Các mã lỗi hữu hạn giúp phát hiện lệch đồng hồ, request trễ hoặc input bất thường; tuy nhiên dữ liệu trước bước HMAC vẫn do client tự khai báo và có thể bị giả mạo. Thiết kế quan sát đúng phải đi cùng kiểm tra canonical request, signature, nonce, key rotation và authorization để vừa chẩn đoán lỗi tích hợp vừa giữ vững ranh giới bảo mật.
+**Key takeaway:** timestamp failure metrics are only useful when there is a **precise definition of when measurement occurs and which request set is measured**. Finite error codes help uncover clock skew, delayed requests, and malformed inputs; however, pre-HMAC data is client-claimed and spoofable. Proper observability must pair with canonical request, signature, nonce, key rotation, and authorization checks to both diagnose integration faults and preserve security boundaries.

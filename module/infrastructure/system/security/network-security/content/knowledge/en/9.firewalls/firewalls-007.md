@@ -1,190 +1,190 @@
-# Internal Segmentation Firewall (ISFW): Kiểm soát lưu lượng giữa các vùng mạng nội bộ
+# Internal Segmentation Firewall (ISFW): Controlling Traffic Between Internal Network Zones
 
-## 1. Internal Segmentation Firewall là gì?
+## 1. What is an Internal Segmentation Firewall?
 
-**Internal Segmentation Firewall (ISFW)** là tường lửa được triển khai tại **ranh giới giữa những vùng mạng hoặc nhóm tài nguyên bên trong tổ chức** để kiểm soát kết nối giữa các vùng đó. Nó thường bảo vệ luồng **east-west**: kết nối từ máy này sang máy khác, từ ứng dụng tới cơ sở dữ liệu, từ mạng văn phòng tới vùng máy chủ hoặc giữa những môi trường sản xuất và thử nghiệm.
+An **Internal Segmentation Firewall (ISFW)** is a firewall deployed at **boundaries between internal network zones or resource groups within an organization** to control connections between those zones. It typically protects **east–west** flows: host-to-host connections, application-to-database traffic, office network-to-server zone connections, or traffic between production and test environments.
 
-Trong chương **Firewall** của học phần **SECURITY_NETWORK_SECURITY**, ISFW là một lớp phòng vệ quan trọng bên cạnh phân đoạn bằng VLAN/VRF, firewall biên, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS và bảo mật đám mây. Mục tiêu là **giới hạn những hệ thống mà một điểm cuối có thể tiếp cận** nếu tài khoản, máy trạm hoặc ứng dụng bị xâm phạm; đồng thời tạo vị trí áp dụng chính sách và quan sát lưu lượng giữa các vùng tin cậy.
+In the **Firewall** chapter of the **SECURITY_NETWORK_SECURITY** module, an ISFW is an important defensive layer alongside VLAN/VRF segmentation, perimeter firewalls, VPNs, IDS/IPS, connection authentication, DNS protection, and cloud security. Its goal is to **limit which systems an endpoint can reach** if an account, workstation, or application is compromised, while providing enforcement and traffic-observation points between trust zones.
 
-Ví dụ: một nhân viên cần truy cập ứng dụng kế toán qua HTTPS, nhưng máy trạm của họ không cần truy cập trực tiếp cổng cơ sở dữ liệu. Nếu malware kiểm soát máy trạm, ISFW đặt giữa mạng người dùng và mạng cơ sở dữ liệu có thể chặn kết nối trực tiếp đó. Tuy nhiên, malware vẫn có thể thử lạm dụng **luồng HTTPS được phép** đến ứng dụng; phân đoạn không thay thế bảo mật ứng dụng và danh tính.
+For example, an employee needs to access an accounting application over HTTPS, but their workstation does not need direct access to the database port. If malware compromises the workstation, an ISFW placed between the user network and the database network can block that direct connection. However, malware may still attempt to abuse **the permitted HTTPS flow** to the application; segmentation does not replace application and identity security.
 
-**Sau bài học, bạn sẽ có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt ISFW với firewall biên, host firewall, VLAN/VRF và microsegmentation.
-2. Xác định vị trí đặt firewall sao cho lưu lượng cần kiểm soát thực sự đi qua nó.
-3. Viết ma trận chính sách theo nguồn, đích, dịch vụ, chiều kết nối và mục đích nghiệp vụ.
-4. Phân tích các vấn đề về định tuyến hai chiều, NAT, kết nối stateful, HA, hiệu năng và khả năng quan sát.
-5. Thiết kế quy trình triển khai, kiểm thử cho phép/từ chối và giám sát mà không làm gián đoạn dịch vụ quan trọng.
+1. Distinguish an ISFW from perimeter firewalls, host firewalls, VLANs/VRFs, and microsegmentation.
+2. Determine firewall placement so traffic requiring control actually traverses it.
+3. Write policy matrices by source, destination, service, connection direction, and business purpose.
+4. Analyze issues related to bidirectional routing, NAT, stateful connections, HA, performance, and visibility.
+5. Design deployment, allow/deny testing, and monitoring workflows without disrupting critical services.
 
-## 2. Vì sao firewall biên chưa đủ?
+## 2. Why is a perimeter firewall insufficient?
 
-Một firewall đặt giữa Internet và mạng doanh nghiệp chủ yếu bảo vệ **north-south traffic**: lưu lượng vào/ra tổ chức. Trong khi đó, khi kẻ tấn công đã vào được một máy hợp lệ, các bước dò tìm nội bộ, truy cập máy chủ, đánh cắp dữ liệu và **di chuyển ngang (lateral movement)** thường sử dụng các kết nối east-west.
+A firewall placed between the Internet and the corporate network primarily protects **north–south traffic**: traffic entering or leaving the organization. Meanwhile, once an attacker has compromised a legitimate host, internal reconnaissance, server access, data theft, and **lateral movement** typically rely on east–west connections.
 
 ~~~mermaid
 flowchart LR
-    NET[Internet] --> EDGE[Firewall biên]
-    EDGE --> USERS[Mạng người dùng]
+    NET[Internet] --> EDGE[Perimeter firewall]
+    EDGE --> USERS[User network]
     USERS --> ISFW[Internal Segmentation Firewall]
-    ISFW --> APPS[Mạng ứng dụng]
-    ISFW --> DATA[Mạng dữ liệu]
+    ISFW --> APPS[Application network]
+    ISFW --> DATA[Data network]
     APPS --> ISFW
     DATA --> ISFW
 ~~~
 
-Sơ đồ chỉ minh họa việc ISFW kiểm soát các kết nối giữa vùng người dùng, ứng dụng và dữ liệu. **Đường truyền thực tế phải được thiết kế** để gói giữa các vùng bắt buộc qua firewall; vẽ firewall giữa hai vùng chưa bảo đảm đường đi mạng sẽ đi qua nó.
+This diagram illustrates only how an ISFW controls connections across user, application, and data zones. **Actual transmission paths must be engineered** so inter-zone packets are forced through the firewall; drawing a firewall between two zones does not guarantee network routing sends traffic through it.
 
-### 2.1. Các trường hợp cần phân đoạn nội bộ
+### 2.1. Cases requiring internal segmentation
 
-| Ranh giới | Rủi ro nếu kết nối quá rộng | Chính sách nên hướng tới |
+| Boundary | Risk if connectivity is overly broad | Target policy |
 | --- | --- | --- |
-| Máy trạm → Máy chủ ứng dụng | Máy trạm bị xâm phạm tiếp cận cổng quản trị/server | Chỉ cho ứng dụng qua cổng dịch vụ công bố |
-| Ứng dụng → Cơ sở dữ liệu | Một ứng dụng truy cập được mọi DB | Chỉ nhóm ứng dụng được phê duyệt gọi đúng DB và cổng |
-| Production ↔ Development | Môi trường thử nghiệm là cầu nối vào production | Chặn mặc định, phê duyệt ngoại lệ rõ ràng |
-| Mạng văn phòng ↔ Mạng quản trị | Thiết bị người dùng gọi SSH/RDP/hypervisor | Chỉ các máy quản trị được kiểm soát mới được truy cập |
-| Server ↔ Backup / Identity / Monitoring | Phạm vi phụ thuộc dịch vụ hạ tầng quá rộng | Quy định chính xác nguồn, đích, giao thức và quyền |
-| Đối tác/VPN ↔ Ứng dụng nội bộ | Có tunnel đồng nghĩa đi được khắp mạng | Chỉ mở ứng dụng và tài nguyên theo mục đích hợp tác |
-| Workload ↔ Workload trong cloud | VPC/VNet lớn cho phép nhiều luồng không cần thiết | Tách security zone và quy tắc ở điểm thực thi phù hợp |
+| Workstations → Application servers | Compromised workstation accesses admin/server ports | Allow only applications via published service ports |
+| Applications → Databases | One application can reach every DB | Only approved app groups call the exact DB and port |
+| Production ↔ Development | Test environments act as a bridge into production | Block by default; approve explicit exceptions |
+| Office network ↔ Management network | User devices reach SSH/RDP/hypervisors | Only controlled management hosts may connect |
+| Servers ↔ Backup / Identity / Monitoring | Infrastructure dependency scope is overly broad | Specify exact sources, destinations, protocols, and privileges |
+| Partners/VPN ↔ Internal apps | Having a tunnel equals reaching the entire network | Open only apps and resources required by the partnership |
+| Workload ↔ Workload in cloud | Large VPCs/VNets allow unnecessary flows | Separate security zones and enforce rules at appropriate points |
 
-## 3. Phân biệt ISFW với các cơ chế liên quan
+## 3. Distinguishing an ISFW from related mechanisms
 
-| Cơ chế | Chức năng chính | Điểm cần nhớ |
+| Mechanism | Primary function | Key point to remember |
 | --- | --- | --- |
-| **Firewall biên (perimeter)** | Kiểm soát Internet ↔ mạng tổ chức | Không mặc định quan sát được kết nối giữa hai subnet nội bộ |
-| **ISFW** | Lọc và giám sát kết nối **qua ranh giới nội bộ** | Phải nằm trên đường lưu lượng cần bảo vệ |
-| **Host firewall** | Lọc kết nối ngay trên VM, server, máy trạm | Bảo vệ từng endpoint, kể cả khi lưu lượng không qua firewall tập trung |
-| **VLAN** | Tách miền quảng bá ở lớp 2 | Không tự định nghĩa chính sách cho phép hay chặn khi router thực hiện inter-VLAN routing |
-| **Subnet / VRF** | Phân chia tiền tố IP hoặc bảng định tuyến | Giúp tạo ranh giới mạng; kiểm soát truy cập cần ACL/firewall/policy tương ứng |
-| **Microsegmentation** | Kiểm soát chi tiết giữa workload hoặc nhóm workload | Có thể thực thi ở host, hypervisor, CNI hoặc cloud; bổ sung cho ISFW |
-| **IDS/IPS** | Phát hiện hoặc ngăn hành vi đáng ngờ trên luồng quan sát được | Khả năng phát hiện phụ thuộc điểm nhìn, quy tắc và dữ liệu được phân tích |
-| **VPN** | Thiết lập kết nối có thể được bảo vệ bằng mật mã | Không tự cấp quyền truy cập tất cả vùng mạng sau khi tunnel thiết lập |
+| **Perimeter firewall** | Controls Internet ↔ corporate network | Does not by default observe connections between two internal subnets |
+| **ISFW** | Filters and monitors connections **across internal boundaries** | Must sit in the path of the traffic to be protected |
+| **Host firewall** | Filters connections directly on VMs, servers, and workstations | Protects individual endpoints even when traffic bypasses a central firewall |
+| **VLAN** | Separates Layer 2 broadcast domains | Does not inherently define allow/block policy when a router performs inter-VLAN routing |
+| **Subnet / VRF** | Separates IP prefixes or routing tables | Helps create network boundaries; access control still requires matching ACLs/firewalls/policies |
+| **Microsegmentation** | Granular control between workloads or workload groups | Can be enforced at host, hypervisor, CNI, or cloud; complements an ISFW |
+| **IDS/IPS** | Detects or blocks suspicious behavior on observed flows | Detection depends on vantage point, rules, and inspectable data |
+| **VPN** | Establishes cryptographically protected connections | Does not automatically grant access to all internal zones once the tunnel is up |
 
-**ISFW không nhất thiết là một thiết bị vật lý riêng.** Chức năng có thể được triển khai bằng appliance, firewall ảo, dịch vụ cloud, hoặc cơ chế phân tán. Điều quyết định là **vùng nguồn và vùng đích được xác định**, lưu lượng đi qua điểm kiểm soát và chính sách được thực thi đúng.
+**An ISFW does not have to be a separate physical appliance.** The function can be deployed via appliances, virtual firewalls, cloud services, or distributed mechanisms. What matters is that **source and destination zones are defined**, traffic passes through the enforcement point, and policy is enforced accurately.
 
-### 3.1. Vai trò của các lớp OSI
+### 3.1. Role of OSI layers
 
-Quy tắc phổ biến đối chiếu **địa chỉ IP ở L3**, **TCP/UDP và port ở L4**. Firewall thế hệ mới có thể bổ sung nhận diện ứng dụng, người dùng và phân tích một phần giao thức ở lớp cao hơn. Không nên mặc định mọi ISFW đều đọc được nội dung HTTPS: TLS được mã hóa và kiểm tra sâu cần khả năng, cấu hình, ủy quyền và chính sách bảo vệ dữ liệu phù hợp.
+Common rules match **IP addresses at L3** and **TCP/UDP ports at L4**. Next-generation firewalls can add application identification, user identity, and partial higher-layer protocol inspection. Never assume every ISFW reads HTTPS content: TLS is encrypted, and deep inspection requires appropriate capability, configuration, authorization, and data-protection policy.
 
-### 3.2. Segmentation không đồng nghĩa xác thực
+### 3.2. Segmentation is not authentication
 
-Cho phép API truy cập DB ở TCP/5432 mới chỉ mở đường mạng. DB vẫn cần TLS khi phù hợp, xác thực client, phân quyền truy vấn và logging. Nếu API bị xâm phạm và được phép kết nối DB, attacker vẫn có thể lạm dụng quyền của API. Vì vậy ISFW là **một lớp hạn chế khả năng tiếp cận**, không phải bảo đảm rằng kết nối được phép thì an toàn.
+Permitting an API to reach a DB on TCP/5432 only opens the network path. The DB still requires TLS where appropriate, client authentication, query authorization, and logging. If the API is compromised while allowed to reach the DB, an attacker can still abuse the API's permissions. Thus, an ISFW is **a reachability-limiting layer**, not a guarantee that an allowed connection is safe.
 
-## 4. Kiến trúc ISFW: Phải đặt đúng trên đường đi gói
+## 4. ISFW architecture: placing it squarely in the packet path
 
-### 4.1. Định tuyến qua firewall giữa các VLAN/subnet
+### 4.1. Routing through the firewall between VLANs/subnets
 
-Một triển khai thường gặp là tách ba vùng:
+A common deployment separates three zones:
 
-- **Users:** máy trạm nhân viên.
-- **Application:** web/API và dịch vụ nghiệp vụ.
-- **Data:** cơ sở dữ liệu và dịch vụ chứa dữ liệu nhạy cảm.
+- **Users:** employee workstations.
+- **Application:** web/API and business services.
+- **Data:** databases and services storing sensitive data.
 
 ~~~mermaid
 flowchart TD
-    U[Users VLAN / subnet] --> FW[ISFW - Điểm kiểm soát liên vùng]
+    U[Users VLAN / subnet] --> FW[ISFW - Inter-zone control point]
     A[Application VLAN / subnet] --> FW
     D[Data VLAN / subnet] --> FW
-    FW --> R[Routing / next hop theo chính sách]
+    FW --> R[Routing / next hop per policy]
 ~~~
 
-Để các vùng thực sự được kiểm soát, gateway hoặc tuyến giữa các vùng phải **buộc traffic đi qua firewall**. Nếu switch L3 định tuyến trực tiếp từ Users tới Data, một ISFW đặt cạnh switch nhưng không được đưa vào đường chuyển tiếp sẽ không nhìn thấy luồng đó.
+For zones to actually be controlled, gateways or inter-zone routes must **force traffic through the firewall**. If an L3 switch routes directly from Users to Data, an ISFW sitting beside the switch outside the forwarding path will never see that flow.
 
-Các lựa chọn kiến trúc có thể gồm:
+Architectural options may include:
 
-1. **Routed firewall:** firewall có interface hoặc subinterface trong các vùng, làm gateway hoặc next hop giữa các mạng.
-2. **Firewall trong suốt (transparent/bridged), nếu nền tảng hỗ trợ:** lọc gói ở đường L2 mà không nhất thiết thay gateway IP; vẫn phải kiểm tra chính xác đường đi và khả năng HA.
-3. **Service insertion / policy-based routing:** hệ thống định tuyến chuyển một số luồng qua firewall. Cần đặc biệt kiểm tra chiều quay về, khi route thay đổi và nguy cơ bypass.
-4. **Phân tán:** thực thi trên hypervisor, host, node hoặc cloud fabric; phù hợp với lưu lượng workload mà firewall tập trung khó bao phủ.
+1. **Routed firewall:** the firewall has interfaces or subinterfaces in each zone, serving as the gateway or next hop between networks.
+2. **Transparent/bridged firewall (if supported by platform):** filters packets along an L2 path without necessarily changing gateway IPs; exact paths and HA behavior still require verification.
+3. **Service insertion / policy-based routing:** routing steers specific flows through the firewall. Return paths, route changes, and bypass risks must be scrutinized closely.
+4. **Distributed:** enforced at hypervisors, hosts, nodes, or cloud fabric; well-suited for workload traffic a central firewall struggles to cover.
 
-**Ranh giới của cùng subnet:** hai máy trên cùng VLAN/subnet có thể trao đổi trực tiếp tại L2, không đi qua gateway L3. Nếu mục tiêu là ngăn kết nối giữa chính các máy đó, cần cơ chế như private VLAN, host firewall, distributed firewall hoặc tách vùng mạng phù hợp.
+**Same-subnet boundary:** two hosts in the same VLAN/subnet can communicate directly at L2 without crossing an L3 gateway. If the goal is preventing connections between those hosts, use private VLANs, host firewalls, distributed firewalls, or finer network separation.
 
-### 4.2. Kiểm soát hai chiều và stateful inspection
+### 4.2. Bidirectional control and stateful inspection
 
-Phần lớn firewall doanh nghiệp có khả năng **stateful inspection**: theo dõi thông tin các phiên/luồng đã được cho phép để xử lý traffic phản hồi. Ví dụ khi API khởi tạo TCP đến DB, chính sách có thể cho phép kết nối **mới** từ API tới cổng DB và cho phép gói phản hồi thuộc phiên đó.
+Most enterprise firewalls support **stateful inspection**: tracking approved session/flow state to handle return traffic. For example, when an API initiates TCP to a DB, policy can allow **new** connections from the API to the DB port and allow reply packets belonging to that session.
 
 ~~~text
-API  -> ISFW -> DB     TCP SYN: nguồn API, đích DB:5432
-API  <- ISFW <- DB     TCP SYN/ACK: lưu lượng phản hồi
-API  -> ISFW -> DB     TCP ACK: thiết lập phiên
-API  <-> ISFW <-> DB   Dữ liệu và phản hồi của phiên được theo dõi
+API  -> ISFW -> DB     TCP SYN: source API, destination DB:5432
+API  <- ISFW <- DB     TCP SYN/ACK: return traffic
+API  -> ISFW -> DB     TCP ACK: session established
+API  <-> ISFW <-> DB   Data and replies of the tracked session
 ~~~
 
-**Định tuyến bất đối xứng (asymmetric routing)** xảy ra khi chiều đi đi qua firewall A nhưng chiều về đi qua đường khác không đồng bộ trạng thái. Một số thiết bị có thể từ chối gói phản hồi vì không có session hợp lệ. Khi thiết kế nhiều đường ECMP, HA hoặc thay đổi gateway, phải kiểm tra đường đi và đường về, cùng cơ chế chia sẻ trạng thái nếu được hỗ trợ.
+**Asymmetric routing** occurs when the forward path traverses firewall A while the return path traverses a different path without state synchronization. Devices may drop return packets lacking a valid session entry. When designing ECMP, HA, or gateway changes, verify forward and return paths along with state-sharing mechanisms if supported.
 
-UDP không có bắt tay TCP; firewall stateful thường theo dõi lưu lượng UDP bằng thông tin tuple và timeout. ICMP/ICMPv6 có thông điệp điều khiển quan trọng cho chẩn đoán và Path MTU Discovery. Chặn toàn bộ ICMP có thể gây lỗi hoạt động, đặc biệt trên IPv6.
+UDP has no TCP handshake; stateful firewalls typically track UDP flows using tuple metadata and timeouts. ICMP/ICMPv6 carries control messages vital for diagnostics and Path MTU Discovery. Blocking all ICMP can break operations, especially over IPv6.
 
-### 4.3. NAT, proxy và load balancer
+### 4.3. NAT, proxies, and load balancers
 
-Trong kết nối nội bộ, không phải lúc nào cần NAT. Tuy nhiên môi trường hybrid, mạng đối tác trùng dải IP hoặc kiến trúc qua proxy có thể dùng SNAT/DNAT.
+Internal connections do not always require NAT. However, hybrid environments, partner networks with overlapping IP ranges, or proxied architectures may use SNAT/DNAT.
 
-Tại mỗi điểm lọc cần biết:
+At each filtering point, know:
 
-- IP nguồn/đích **trước và sau NAT**.
-- Proxy hoặc load balancer có chấm dứt TLS hay mở kết nối mới tới backend hay không.
-- Firewall so khớp rule theo địa chỉ **quan sát tại vị trí của nó**, không phải luôn theo IP client ban đầu.
-- Log giữa gateway, ISFW và ứng dụng có cần ánh xạ session hoặc request ID để điều tra không.
+- Source/destination IPs **pre- and post-NAT**.
+- Whether a proxy or load balancer terminates TLS and opens a new connection to the backend.
+- That a firewall matches rules against the addresses **observed at its location**, not always the original client IP.
+- Whether logs across gateways, ISFWs, and applications require session or request ID correlation for investigations.
 
-Một rule áp dụng cho IP thật của client có thể không khớp nếu ISFW chỉ thấy IP của reverse proxy. Việc dùng header HTTP để ghi nhận client gốc cho log ứng dụng cũng **không tự thay đổi IP nguồn ở L3**.
+A rule referencing the original client IP may fail to match if the ISFW sees only the reverse proxy's IP. Similarly, using HTTP headers to log the original client for the app **does not alter the L3 source IP**.
 
-## 5. Chia security zone dựa trên độ tin cậy và chức năng
+## 5. Defining security zones by trust and function
 
-**Security zone** là tập tài nguyên được quản trị theo một chính sách truy cập chung. Một zone có thể tương ứng với subnet/VRF, nhóm interface hoặc nhóm workload; cách biểu diễn tùy công nghệ.
+A **security zone** is a set of assets governed by a shared access policy. A zone may map to subnets/VRFs, interface groups, or workload groups depending on technology.
 
-Ví dụ:
+Example:
 
-| Zone | Chứa tài nguyên | Mức truy cập dự kiến |
+| Zone | Assets contained | Expected access posture |
 | --- | --- | --- |
-| USER | Máy trạm thường | Chỉ các dịch vụ cần cho công việc |
-| WEB | Web server/reverse proxy | Nhận HTTPS, gọi đúng dịch vụ backend |
-| APP | API và nghiệp vụ | Kết nối có chọn lọc đến DB, DNS, telemetry |
-| DATA | DB, storage nhạy cảm | Không nhận truy cập trực tiếp từ USER |
-| MGMT | Jump host, công cụ quản trị | Chỉ người/thiết bị được phê duyệt, được giám sát |
-| SHARED | DNS, NTP, monitoring, identity | Được sử dụng theo từng nhu cầu cụ thể |
-| DEV | Dịch vụ phát triển và thử nghiệm | Không mặc định truy cập hệ thống production |
+| USER | Standard workstations | Only services required for work |
+| WEB | Web servers/reverse proxies | Accept HTTPS; call exact backend services |
+| APP | APIs and business logic | Selective connections to DB, DNS, telemetry |
+| DATA | DBs, sensitive storage | No direct access from USER |
+| MGMT | Jump hosts, admin tools | Only approved, monitored personnel/devices |
+| SHARED | DNS, NTP, monitoring, identity | Accessed according to specific needs |
+| DEV | Development and test services | No default access to production systems |
 
-**Không nhất thiết mọi zone có một mức tin cậy xếp hạng tuyến tính.** Ví dụ USER và DEV có mục đích khác nhau; quyết định cần dựa trên nhu cầu giao tiếp và rủi ro, không chỉ tên gọi “inside” hay “trusted”.
+**Not all zones form a simple linear trust hierarchy.** For example, USER and DEV serve different purposes; decisions should reflect communication needs and risk rather than labels like "inside" or "trusted."
 
-### 5.1. Ma trận luồng được phép
+### 5.1. Permitted flow matrix
 
-Các địa chỉ **192.0.2.0/24**, **198.51.100.0/24** và **203.0.113.0/24** trong bài là dải dành riêng cho tài liệu theo RFC 5737; không dùng nguyên xi trên mạng Internet thực tế.
+Addresses **192.0.2.0/24**, **198.51.100.0/24**, and **203.0.113.0/24** in this lesson are documentation ranges reserved per RFC 5737; do not use them verbatim on live networks.
 
-Giả sử mạng minh họa có:
+Suppose an illustrative network has:
 
 - USER: 192.0.2.0/24.
 - APP: 198.51.100.0/24.
 - DATA: 203.0.113.0/24.
-- Máy API: 198.51.100.10.
-- Máy DB: 203.0.113.20.
+- API host: 198.51.100.10.
+- DB host: 203.0.113.20.
 
-| Nguồn | Đích | Dịch vụ | Quyết định | Mục đích |
+| Source | Destination | Service | Decision | Purpose |
 | --- | --- | --- | --- | --- |
-| USER | Web/API được công bố | TCP/443 | Allow | Sử dụng ứng dụng qua HTTPS |
-| API 198.51.100.10 | DB 203.0.113.20 | TCP/5432 | Allow | Truy vấn cơ sở dữ liệu theo nghiệp vụ |
-| APP có nhu cầu DNS | Resolver được duyệt | UDP/TCP 53 | Allow có giới hạn | Phân giải tên |
-| APP | Collector được duyệt | Cổng telemetry thực tế | Allow có giới hạn | Gửi log và metrics |
-| MGMT jump host | Máy chủ cần quản trị | TCP/22 hoặc cổng được phê duyệt | Allow có giới hạn | Quản trị, bảo trì |
-| USER | DATA | Mọi cổng không được cấp riêng | Deny | Ngăn truy cập trực tiếp tới dữ liệu |
-| DEV | DATA production | Mọi cổng | Deny, trừ ngoại lệ rõ ràng | Cách ly môi trường |
-| APP khác | DB 203.0.113.20 | TCP/5432 | Deny nếu không được phê duyệt | Giảm lộ DB cho các ứng dụng không liên quan |
+| USER | Published Web/API | TCP/443 | Allow | Use application over HTTPS |
+| API 198.51.100.10 | DB 203.0.113.20 | TCP/5432 | Allow | Business database queries |
+| APP needing DNS | Approved resolver | UDP/TCP 53 | Scoped allow | Name resolution |
+| APP | Approved collector | Actual telemetry port | Scoped allow | Send logs and metrics |
+| MGMT jump host | Managed servers | TCP/22 or approved port | Scoped allow | Administration, maintenance |
+| USER | DATA | Any unapproved port | Deny | Prevent direct data access |
+| DEV | Production DATA | Any port | Deny, absent explicit exception | Environment isolation |
+| Other APP | DB 203.0.113.20 | TCP/5432 | Deny if unapproved | Reduce DB exposure to unrelated apps |
 
-Ma trận trên là **mô hình policy**, không phải trạng thái đo được. Khi triển khai, cần bổ sung đường health check, backup, service discovery, cập nhật hệ thống, identity, kết nối ứng dụng đặc thù và các luồng theo lịch. Không được mặc định tất cả các luồng quan sát thấy đều hợp lệ: traffic thật có thể chứa quét thăm dò hoặc cấu hình sai.
+This matrix is a **policy model**, not observed runtime state. When deploying, add health checks, backups, service discovery, OS updates, identity, specialized app connections, and scheduled jobs. Never assume all observed live traffic is legitimate: real traffic may include probing or misconfigurations.
 
-### 5.2. Từ ma trận sang rule chính sách
+### 5.2. From matrix to policy rules
 
-Một rule tốt thường ghi:
+A well-documented rule typically specifies:
 
-| Trường | Điều cần khai báo |
+| Field | What to declare |
 | --- | --- |
-| ID, owner, ticket | Ai yêu cầu và chịu trách nhiệm |
-| Source / zone nguồn | Subnet hoặc nhóm workload/danh tính được duyệt |
-| Destination / zone đích | Host, VIP, dịch vụ hoặc nhóm đúng phạm vi |
-| Application / protocol / port | Những giao thức và cổng thực sự dùng |
-| Direction, state | Chiều kết nối mới; xử lý phản hồi tùy loại firewall |
-| Action | Allow/Deny và có cần kiểm tra sâu không |
-| Log | Sự kiện nào cần ghi để vận hành và điều tra |
-| Duration | Quy tắc thường trực hay ngoại lệ có hạn |
-| Justification | Phụ thuộc nghiệp vụ và rủi ro chấp nhận |
+| ID, owner, ticket | Who requested and owns it |
+| Source / source zone | Approved subnet or workload/identity group |
+| Destination / destination zone | Scoped host, VIP, service, or group |
+| Application / protocol / port | Exact protocols and ports actually used |
+| Direction, state | New connection direction; return handling per firewall type |
+| Action | Allow/Deny and whether deeper inspection is needed |
+| Log | Which events to log for operations and investigations |
+| Duration | Permanent rule or time-bound exception |
+| Justification | Business dependency and accepted risk |
 
-Ví dụ **quy tắc giả mã để thiết kế**, không phải cú pháp áp dụng được trên thiết bị cụ thể:
+Illustrative **design pseudocode**, not syntax directly usable on a specific device:
 
 ~~~text
 RULE 100: ALLOW new TCP
@@ -199,175 +199,175 @@ RULE 900: DENY new connections
   log=selected-denies-with-rate-limit
 ~~~
 
-Các rule khác, thứ tự ưu tiên, zone matching, object group và hành vi stateful phụ thuộc nhà sản xuất. Đừng áp dụng nguyên mẫu này lên production. Với firewall có **rule đầu tiên khớp được áp dụng**, rule quá rộng ở phía trên có thể làm rule chặn bên dưới không còn tác dụng; nền tảng khác có thể có cơ chế ưu tiên riêng.
+Additional rules, priority order, zone matching, object groups, and stateful behavior depend on the vendor. Never deploy this pseudocode verbatim into production. On **first-match** firewalls, an overly broad rule above can render a deny rule below ineffective; other platforms have different precedence models.
 
-## 6. Những tính năng cần cân nhắc của ISFW
+## 6. ISFW capabilities to weigh
 
-### 6.1. Lọc L3/L4 và kiểm soát theo ứng dụng
+### 6.1. L3/L4 filtering and application-aware controls
 
-Lọc L3/L4 thường dùng IP nguồn/đích, TCP/UDP port và trạng thái. Một số **next-generation firewall (NGFW)** có thể nhận diện ứng dụng, người dùng hoặc dấu hiệu tấn công qua giao thức. Chức năng nào hoạt động thực tế còn phụ thuộc phiên bản, giấy phép, cơ chế định danh, vị trí triển khai, cấu hình TLS và chính sách của tổ chức.
+L3/L4 filtering typically uses source/destination IPs, TCP/UDP ports, and connection state. Some **next-generation firewalls (NGFWs)** can identify applications, users, or attack patterns in protocols. Which capabilities work in practice depends on version, licenses, identity mechanisms, deployment placement, TLS settings, and organizational policy.
 
-Không nhầm **application identification** với xác thực người dùng cuối: một firewall nhận biết có lưu lượng HTTPS hoặc một ứng dụng cụ thể chưa chắc biết người dùng có quyền gọi API hay không.
+Do not confuse **application identification** with end-user authentication: a firewall recognizing HTTPS or a specific application still does not necessarily know whether the user is authorized to call an API.
 
-### 6.2. IDS/IPS và nội dung được mã hóa
+### 6.2. IDS/IPS and encrypted content
 
-ISFW có thể tích hợp phát hiện/chặn một số dấu hiệu xâm nhập, nhưng IPS cần được đặt trên đường luồng phù hợp; nếu chỉ nhận bản sao traffic thì có thể hỗ trợ phát hiện nhưng không nhất thiết chặn trực tiếp.
+An ISFW can integrate detection/prevention for certain intrusion signatures, provided IPS sits inline in the flow path; if it receives only mirrored traffic, it can support detection without necessarily blocking directly.
 
-TLS và IPsec/VPN có thể che nội dung với firewall trung gian. Nếu có nhu cầu giải mã để kiểm tra sâu, cần đánh giá kỹ thuật, quyền truy cập dữ liệu, hiệu năng, quản trị chứng chỉ và quy định bảo mật. **Không giả định** việc bật firewall đồng nghĩa các phiên HTTPS đều bị kiểm tra nội dung.
+TLS and IPsec/VPNs conceal payloads from intermediate firewalls. If decryption is needed for deep inspection, evaluate technical feasibility, data access controls, performance, certificate governance, and security regulations. **Never assume** turning on a firewall means every HTTPS session is inspected inside.
 
-### 6.3. High availability (HA) và độ ổn định
+### 6.3. High availability (HA) and stability
 
-ISFW nằm giữa các hệ thống nội bộ quan trọng. Một lỗi hoặc nâng cấp có thể ảnh hưởng nhiều ứng dụng. Thiết kế HA cần xét:
+An ISFW sits between critical internal systems. A failure or upgrade can affect many applications. HA design must evaluate:
 
-- **Active/passive hoặc active/active:** cách chọn đường, sở hữu IP/gateway, chuyển đổi khi có sự cố.
-- **Session/state synchronization:** liệu phiên hiện có có thể duy trì sau failover không.
-- **Symmetric routing:** đảm bảo hai chiều qua điểm xử lý phù hợp với trạng thái kết nối.
-- **Routing convergence:** khi BGP/OSPF/static route đổi, gói có đi qua đường dự kiến không.
-- **Fail-open/fail-closed:** quyết định khi firewall hoặc agent hỏng cần được xác định theo mức bảo vệ và tính sẵn sàng, không tự động chọn một phương án cho mọi zone.
-- **Capacity:** throughput, số kết nối đồng thời, tốc độ thiết lập phiên mới, SSL/TLS inspection, logging và khả năng quá tải.
+- **Active/passive or active/active:** path selection, IP/gateway ownership, failover behavior.
+- **Session/state synchronization:** whether existing sessions survive failover.
+- **Symmetric routing:** ensuring both directions traverse processing points consistently with connection state.
+- **Routing convergence:** when BGP/OSPF/static routes shift, do packets still follow intended paths?
+- **Fail-open/fail-closed:** behavior when a firewall or agent fails must reflect protection and availability needs per zone, not a blanket choice everywhere.
+- **Capacity:** throughput, concurrent sessions, new sessions per second, SSL/TLS inspection, logging, and overload behavior.
 
-Các thông số công bố bởi nhà sản xuất thường phụ thuộc loại traffic và tính năng bật. Một firewall đạt throughput cao khi chỉ lọc L3/L4 chưa chắc đạt mức đó nếu bật phân tích sâu hoặc ghi log chi tiết.
+Vendor-published figures depend heavily on traffic profiles and enabled features. A firewall achieving high throughput on pure L3/L4 filtering may deliver much less with deep inspection or verbose logging enabled.
 
-## 7. Thiết kế trong data center, cloud và hybrid
+## 7. Design across data centers, cloud, and hybrid environments
 
-### 7.1. Data center truyền thống
+### 7.1. Traditional data centers
 
-ISFW có thể kết nối với switch L3, mạng VLAN/VRF hoặc nằm giữa các vùng máy chủ. Cần kiểm tra:
+An ISFW may connect to L3 switches, VLAN/VRF networks, or sit between server zones. Check:
 
-1. Gateway và bảng route tại mỗi subnet.
-2. Đường đi/đường về, kể cả khi dùng nhiều gateway và ECMP.
-3. Trường hợp hai workload nằm cùng VLAN/subnet.
-4. Cổng vật lý, subinterface, trunk, HA và khả năng tránh vòng lặp L2.
-5. Các dịch vụ quản trị, DNS, NTP, identity, backup, monitoring đi qua firewall.
+1. Gateways and routing tables in every subnet.
+2. Forward and return paths, including multi-gateway and ECMP setups.
+3. Cases where two workloads reside in the same VLAN/subnet.
+4. Physical ports, subinterfaces, trunks, HA, and L2 loop prevention.
+5. Management, DNS, NTP, identity, backup, and monitoring flows traversing the firewall.
 
-Nếu lưu lượng hai máy chủ cùng subnet không vượt qua ISFW, có thể cần đổi cách phân đoạn hoặc bổ sung host/distributed firewall. **Tăng số zone trên sơ đồ không đủ** để tạo phân đoạn hiệu quả.
+If traffic between two servers in the same subnet never crosses the ISFW, adjust segmentation or add host/distributed firewalls. **Adding zones on a diagram is not enough** to achieve effective segmentation.
 
-### 7.2. Mạng đám mây
+### 7.2. Cloud networks
 
-Cloud có thể cung cấp VPC/VNet, subnet, route table, security group, network ACL, cloud firewall hoặc khả năng chèn appliance ảo. Mỗi sản phẩm có mô hình statefulness, ưu tiên rule và phạm vi áp dụng riêng.
+Cloud platforms provide VPCs/VNets, subnets, route tables, security groups, network ACLs, cloud firewalls, or virtual appliance insertion. Each product has distinct statefulness, rule precedence, and attachment semantics.
 
-Ví dụ với workload nằm ở các subnet khác nhau, bạn có thể đặt route buộc luồng đi qua một virtual firewall, đồng thời dùng security group để hạn chế ngay tại giao diện VM. Tuy nhiên, cần xác định cơ chế routing của nền tảng có cho phép service insertion trên đường đi và về không; không thể giả định mọi cloud đều hoạt động giống nhau.
+For instance, across different subnets you can configure routes steering traffic through a virtual firewall while using security groups directly at VM interfaces. However, verify whether platform routing supports symmetric service insertion for forward and return paths; never assume all clouds work alike.
 
-**Quản trị tự động hóa:** khi tạo/hủy workload, nhóm địa chỉ và nhãn có thể thay đổi; hãy quản lý rule bằng cấu hình có kiểm soát, có review và phát hiện drift. Một máy ảo bị gắn sai tag có thể bị đưa vào nhóm cho phép sai mục đích nếu nhóm động dựa trên tag đó.
+**Automation governance:** as workloads spin up and down, IPs and labels change; manage rules via controlled, reviewed config with drift detection. A mis-tagged VM can inherit wrong permissions if dynamic groups rely on tags.
 
-### 7.3. Kubernetes và service mesh
+### 7.3. Kubernetes and service meshes
 
-Trong Kubernetes, traffic pod-to-pod có thể đi qua overlay, CNI, node hoặc service abstraction. **Kubernetes NetworkPolicy** (khi CNI hỗ trợ) có thể áp dụng allow tại cấp pod, giúp phân đoạn chi tiết hơn một ISFW tập trung chỉ nhìn thấy kết nối node/VPC.
+In Kubernetes, pod-to-pod traffic may traverse overlays, CNIs, nodes, or service abstractions. **Kubernetes NetworkPolicy** (when enforced by the CNI) applies pod-level allow rules, providing finer segmentation than a centralized ISFW seeing only node/VPC traffic.
 
-NetworkPolicy chuẩn có giới hạn ở L3/L4 và không định nghĩa policy deny tường minh theo thứ tự ưu tiên. Service mesh có thể thêm mTLS và authorization theo danh tính workload; tuy nhiên không thay thế phân đoạn mạng, route, host firewall và bảo vệ đường kết nối ra ngoài mesh.
+Standard NetworkPolicy is limited to L3/L4 and has no explicit priority-ordered deny rules. A service mesh can add mTLS and workload-identity authorization, yet does not replace network segmentation, routing, host firewalls, or protection of traffic leaving the mesh.
 
-Một thiết kế hybrid thường kết hợp **ISFW giữa các vùng lớn** với **microsegmentation giữa pod/VM trong từng vùng**, cùng chính sách xác thực ở lớp ứng dụng.
+A hybrid design often pairs **an ISFW between macro zones** with **microsegmentation between pods/VMs inside each zone**, alongside application-layer authentication.
 
-### 7.4. VPN và truy cập từ đối tác
+### 7.4. VPNs and partner access
 
-Khi VPN kết nối người dùng từ xa, chi nhánh hoặc đối tác vào mạng nội bộ, ISFW có thể giới hạn những subnet hoặc dịch vụ mà nguồn qua VPN được phép truy cập. Tunnel đã mã hóa **không có nghĩa** máy đối tác được quyền mở mọi cổng nội bộ. Cần quan sát IP nguồn sau tunnel/NAT, xác thực danh tính, phân quyền và log theo phiên.
+When VPNs connect remote users, branches, or partners into internal networks, an ISFW can restrict which subnets or services VPN sources can reach. An encrypted tunnel **does not mean** partner hosts are entitled to open every internal port. Check post-tunnel/NAT source IPs, identity authentication, authorization, and per-session logs.
 
-## 8. Threat modeling: ISFW hạn chế đường di chuyển ngang nào?
+## 8. Threat modeling: which lateral movement paths does an ISFW restrict?
 
-Giả sử attacker đã kiểm soát một máy người dùng. Đường tấn công mong muốn có thể là:
+Suppose an attacker compromises a user workstation. Potential paths include:
 
 ~~~mermaid
 flowchart LR
-    USER[Máy người dùng bị chiếm] -->|HTTPS hợp lệ| WEB[Web/API]
-    USER -. ISFW chặn .-> DB[(Database)]
-    USER -. ISFW chặn .-> MGMT[Máy quản trị]
-    WEB -->|Kết nối được phê duyệt| DB
+    USER[Compromised user host] -->|Valid HTTPS| WEB[Web/API]
+    USER -. Blocked by ISFW .-> DB[(Database)]
+    USER -. Blocked by ISFW .-> MGMT[Admin hosts]
+    WEB -->|Approved connection| DB
 ~~~
 
-**Giảm thiểu rủi ro:** firewall nội bộ ngăn máy người dùng tiếp cận DB và mạng quản trị trực tiếp, qua đó giảm khả năng quét, khai thác dịch vụ nội bộ và di chuyển ngang.
+**Risk reduction:** the internal firewall prevents the user host from reaching the DB and management network directly, reducing scanning, internal service exploitation, and lateral movement.
 
-**Rủi ro còn lại:** nếu attacker lạm dụng tài khoản hợp lệ hoặc khai thác web/API mà người dùng được phép gọi, đường WEB → DB vẫn có thể bị sử dụng sai. Do đó cần phối hợp xác thực mạnh, phân quyền tối thiểu, vá lỗi, giám sát ứng dụng và quyền DB.
+**Residual risk:** if the attacker abuses valid credentials or exploits the web/API that users are allowed to call, the WEB → DB path can still be misused. Combine strong authentication, least-privilege authorization, patching, application monitoring, and DB privileges.
 
-| Tình huống | ISFW hỗ trợ như thế nào? | Biện pháp bổ sung |
+| Scenario | How an ISFW helps | Complementary controls |
 | --- | --- | --- |
-| Malware ở máy trạm quét DB | Chặn USER → DATA trực tiếp | EDR, bản vá endpoint, giới hạn tài khoản |
-| Lộ thông tin đăng nhập quản trị | Giới hạn cổng quản trị vào từ jump host | MFA, PAM, audit, quản trị khóa |
-| Ứng dụng dev tìm đường sang DB production | Chặn DEV → DATA production | IAM, phân vùng môi trường, kiểm soát CI/CD |
-| API bị chiếm muốn gọi DB khác | Chỉ cho phép API đúng DB/cổng | Quyền DB tối thiểu, TLS, xác thực dịch vụ |
-| Firewall bị bypass do route khác | Chưa đủ tác dụng nếu gói không qua ISFW | Thiết kế route, kiểm tra đường đi, telemetry |
-| DoS làm đầy bảng session | Rate limit và một số kiểm soát tại ISFW nếu hỗ trợ | Capacity planning, chống DDoS, bảo vệ ứng dụng |
+| Workstation malware scans DB | Blocks direct USER → DATA | EDR, endpoint patching, account restrictions |
+| Compromised admin credentials | Restricts admin ports to jump hosts only | MFA, PAM, auditing, key management |
+| Dev app tries reaching prod DB | Blocks DEV → prod DATA | IAM, environment separation, CI/CD controls |
+| Compromised API calls another DB | Allows API only to its designated DB/port | Least-privilege DB roles, TLS, service auth |
+| Firewall bypassed via alternate route | Ineffective if packets skip ISFW | Route design, path validation, telemetry |
+| DoS fills session table | Rate limits and controls on ISFW if supported | Capacity planning, DDoS defense, app protection |
 
-**Phân tích threat model cần mô tả chính xác điểm thực thi.** Nếu một cặp workload có thể giao tiếp qua đường khác không qua firewall, chính sách trên firewall không kiểm soát cặp đó.
+**Threat modeling must describe exact enforcement points.** If two workloads can talk over a path bypassing the firewall, policies on that firewall do not control that pair.
 
-## 9. Quy trình xây dựng chính sách ISFW
+## 9. ISFW policy engineering workflow
 
-### Bước 1 — Phân loại tài sản và vùng
+### Step 1 — Classify assets and zones
 
-Lập inventory máy chủ, ứng dụng, DB, mạng người dùng, máy quản trị, thiết bị hạ tầng, DNS/NTP, backup, identity và kết nối đối tác. Với mỗi tài sản, ghi owner, môi trường, mức nhạy cảm dữ liệu, interface và IP thực tế.
+Inventory servers, applications, DBs, user networks, admin hosts, infrastructure devices, DNS/NTP, backups, identity, and partner links. For each asset, record owner, environment, data sensitivity, interfaces, and actual IPs.
 
-### Bước 2 — Thu thập dữ liệu kết nối
+### Step 2 — Collect connection telemetry
 
-Kết hợp flow logs, NetFlow/IPFIX, firewall log, host telemetry, log ứng dụng và tài liệu dependency. Ghi **source, destination, protocol, port, thời điểm, tần suất, trạng thái và mục đích**. Quan sát đủ khoảng thời gian để thấy job cuối ngày, sao lưu theo tuần hoặc tác vụ bảo trì ít diễn ra.
+Combine flow logs, NetFlow/IPFIX, firewall logs, host telemetry, application logs, and dependency docs. Record **source, destination, protocol, port, timing, frequency, state, and purpose**. Observe long enough to capture end-of-day batches, weekly backups, and infrequent maintenance tasks.
 
-**Không tự động đưa mọi lưu lượng quan sát được vào allowlist.** Một số luồng có thể đến từ thử quét, cấu hình nhầm hoặc hệ thống đã ngừng sử dụng.
+**Never auto-allow all observed traffic.** Some flows may stem from scanning, misconfigurations, or decommissioned systems.
 
-### Bước 3 — Xây ma trận allow và rule owner
+### Step 3 — Build the allow matrix and assign rule owners
 
-Mỗi luồng cần một người xác nhận nhu cầu, mức hạn chế nguồn/đích, cổng và thời hạn. Quy tắc cụ thể cho API → DB tốt hơn “mọi server APP được truy cập mọi server DATA”. Với ngoại lệ tạm thời, ghi ticket, owner, expiry và kế hoạch xóa.
+Each flow requires an owner confirming the business need, tightest source/destination scope, ports, and lifetime. Specific rules for API → DB are far better than "all APP servers to all DATA servers." For temporary exceptions, record ticket, owner, expiration, and removal plan.
 
-### Bước 4 — Thiết kế topology buộc đi qua firewall
+### Step 4 — Engineer topology to force traffic through the firewall
 
-Vẽ cả chiều đi và về. Kiểm tra gateway, routing, VRF, NAT, load balancer, overlay, HA, đường dự phòng và kết nối trong cùng subnet. Xác định nơi rule sẽ thực thi; bổ sung host firewall hoặc microsegmentation khi ISFW tập trung không quan sát được luồng.
+Map both forward and return paths. Verify gateways, routing, VRFs, NAT, load balancers, overlays, HA, backup links, and intra-subnet traffic. Determine where rules will enforce; add host firewalls or microsegmentation where a central ISFW lacks visibility.
 
-### Bước 5 — Đánh giá hiệu năng và khả năng phục hồi
+### Step 5 — Assess performance and resilience
 
-Lập baseline throughput, concurrent sessions, new sessions per second, latency, khả năng xử lý sự cố và logging. Thiết kế HA/failover phù hợp với ứng dụng quan trọng. Bảo đảm đường quản trị khẩn cấp và phương án rollback.
+Baseline throughput, concurrent sessions, new sessions per second, latency, failure handling, and logging. Design HA/failover appropriate for critical apps. Maintain emergency admin access and rollback plans.
 
-### Bước 6 — Triển khai theo phạm vi nhỏ
+### Step 6 — Roll out in small increments
 
-Nếu sản phẩm hỗ trợ, dùng chế độ monitor/simulate trước khi bật block. Bắt đầu với vùng không quá phức tạp hoặc nhóm ứng dụng có flow matrix rõ, xác nhận ứng dụng vận hành rồi mới mở rộng. Tránh áp dụng default deny toàn hệ thống trong một lần mà chưa kiểm tra luồng thực tế.
+If supported by the product, use monitor/simulate modes before enabling blocking. Start with a straightforward zone or an app group with a clear flow matrix, confirm application stability, and expand incrementally. Avoid flipping global default deny across the whole network in one shot without checking live flows.
 
-### Bước 7 — Kiểm thử allow và deny
+### Step 7 — Test allow and deny cases
 
-Thử từ **đúng nguồn được phép** và **nguồn nằm ngoài phạm vi**, ghi đường đi và kết quả. Với giao thức có TLS hoặc xác thực ứng dụng, kiểm tra thêm hoạt động ở lớp cao sau khi xác nhận kết nối L3/L4.
+Test from **exact authorized sources** and **out-of-scope sources**, recording paths and outcomes. For protocols using TLS or app authentication, test higher layers after confirming L3/L4 connectivity.
 
-### Bước 8 — Giám sát, rà soát và phát hiện drift
+### Step 8 — Monitor, review, and detect drift
 
-Thu log allow/deny cần thiết, correlation với IDS/IPS và ứng dụng, phát hiện route bypass, nhóm đối tượng thay đổi và các rule quá rộng. Định kỳ xác minh rule còn owner, còn nhu cầu và không kéo dài vô thời hạn.
+Collect required allow/deny logs, correlate with IDS/IPS and apps, and detect route bypasses, changing object groups, and overly broad rules. Periodically verify rules still have owners, business justification, and do not linger indefinitely.
 
-## 10. Thực hành kiểm chứng trong lab được phép
+## 10. Verification lab exercises in an authorized environment
 
-**Mô hình thử:** tạo các máy ảo hoặc namespace lab có ranh giới USER, APP, DATA; cấu hình router/firewall ảo sao cho traffic liên vùng đi qua ISFW. Thay mọi địa chỉ minh họa bằng địa chỉ lab thuộc quyền quản trị trước khi chạy.
+**Test model:** create lab VMs or namespaces representing USER, APP, and DATA boundaries; configure virtual routers/firewalls so inter-zone traffic traverses the ISFW. Replace all illustrative addresses with authorized lab addresses before running.
 
-| Nguồn thử | Đích | Cổng | Kỳ vọng |
+| Test source | Destination | Port | Expectation |
 | --- | --- | --- | --- |
-| Client USER | Web/API được duyệt | TCP/443 | Allow và trả phản hồi HTTPS hợp lệ |
-| Client USER | DB server | TCP/5432 | Deny |
-| API server | DB được duyệt | TCP/5432 | Allow nếu cả dịch vụ và xác thực hợp lệ |
-| APP server khác | DB không thuộc ứng dụng đó | TCP/5432 | Deny |
-| Jump host MGMT | Server được quản trị | TCP/22 | Allow theo danh sách được duyệt |
-| Máy USER | SSH trên DB | TCP/22 | Deny |
+| USER client | Approved Web/API | TCP/443 | Allow and return valid HTTPS response |
+| USER client | DB server | TCP/5432 | Deny |
+| API server | Approved DB | TCP/5432 | Allow when both service and auth are valid |
+| Other APP server | Unrelated DB | TCP/5432 | Deny |
+| MGMT jump host | Managed server | TCP/22 | Allow per approved list |
+| USER host | SSH on DB | TCP/22 | Deny |
 
-Lệnh chẩn đoán trên Linux từ **máy lab có quyền kiểm tra**:
+Diagnostic commands on Linux from an **authorized test host**:
 
 ~~~bash
-# Xem IP và route để biết gói dự kiến đi đâu
+# Inspect IPs and routes to see where packets will go
 ip -br address
 ip route
 ip -6 route
 ip route get 203.0.113.20
 
-# Kiểm tra chỉ khả năng mở kết nối TCP đến cổng đích
+# Check only TCP connectability to destination port
 nc -vz -w 3 203.0.113.20 5432
 
-# Khi ứng dụng lab có endpoint HTTPS, kiểm tra kết nối ứng dụng
+# When a lab app exposes HTTPS, test application connectivity
 curl -I --max-time 5 https://app.lab.test/
 
-# Quan sát các hop nếu công cụ được cài (không bảo đảm mọi hop trả lời)
+# Observe hops if installed (not all hops are guaranteed to reply)
 traceroute -n 203.0.113.20
 ~~~
 
-**Đọc kết quả đúng cách:**
+**Interpreting results accurately:**
 
-- Một phép kết nối TCP thành công chỉ chứng minh có đường tới cổng trong điều kiện đo; chưa chứng minh rằng DB cho phép đăng nhập.
-- Một lần timeout có thể do firewall, route, host down hoặc dịch vụ không phản hồi; phải đối chiếu log và trạng thái điểm cuối.
-- Không nhận được phản hồi từ một hop trên traceroute không chứng minh hop đó không chuyển tiếp gói.
-- Một phép thử từ subnet được phép không chứng minh chính sách đã chặn các subnet khác; cần kiểm tra tiêu cực.
-- Kết quả IP có thể khác kết quả dùng hostname nếu DNS, load balancer, proxy hoặc NAT chọn đường/đích khác.
+- A successful TCP connection proves only reachability to that port during the test; it does not prove DB login succeeds.
+- A timeout can stem from a firewall, route, down host, or unresponsive service; verify against logs and endpoint state.
+- Missing replies from a hop in traceroute do not prove that hop is not forwarding packets.
+- A successful test from an allowed subnet does not prove other subnets are blocked; negative tests are mandatory.
+- IP tests can diverge from hostname tests if DNS, load balancers, proxies, or NAT pick different paths or targets.
 
-### 10.1. Đối chiếu log và đường đi
+### 10.1. Correlating logs and paths
 
-Ví dụ sự kiện **giả lập** ở ISFW:
+Illustrative **simulated** ISFW event:
 
 ~~~text
 time=2026-11-28T09:30:00Z
@@ -378,54 +378,54 @@ protocol=tcp dst_port=5432
 action=DENY rule=deny-user-to-data
 ~~~
 
-Diễn giải: có kết nối mới từ USER đến cổng DB bị từ chối theo chính sách. Điều này là bằng chứng về một **lần thực thi rule**; chưa thể kết luận người dùng đang tấn công. Cần đối chiếu với lịch kiểm thử, chương trình inventory, log endpoint và tần suất để xác định nguyên nhân.
+Interpretation: a new connection from USER to the DB port was denied by policy. This proves **one rule enforcement event**; it does not by itself prove the user is attacking. Correlate with test schedules, asset inventory, endpoint logs, and frequency to determine root cause.
 
-Đối với sự cố “rule allow mà ứng dụng vẫn lỗi”, kiểm tra:
+For "rule allows it, yet the application still fails," check:
 
-1. Dịch vụ có listen đúng IP/cổng không và chính sách host firewall có cho phép không.
-2. DNS, tuyến đi và tuyến về có hợp lệ không; có NAT/proxy làm đổi địa chỉ không.
-3. ISFW có nhìn thấy gói ở cả hai chiều và tạo session hợp lệ không.
-4. Có rule deny ưu tiên cao hơn, application policy hay IPS làm ngắt kết nối không.
-5. MTU/Path MTU Discovery, TLS, chứng chỉ, xác thực, quyền ứng dụng hoặc DB có lỗi không.
+1. Is the service listening on the right IP/port, and does the host firewall allow it?
+2. Are DNS, forward routes, and return routes valid, and does NAT/proxy alter addresses?
+3. Does the ISFW see both directions and build a valid session?
+4. Is a higher-priority deny rule, application policy, or IPS dropping the connection?
+5. Are MTU/Path MTU Discovery, TLS, certificates, authentication, app authorization, or DB throwing errors?
 
-## 11. Vận hành, giám sát và chỉ số đánh giá
+## 11. Operations, monitoring, and evaluation metrics
 
-### 11.1. Giám sát có chủ đích
+### 11.1. Purposeful monitoring
 
-Các nguồn dữ liệu hữu ích gồm firewall session/deny logs, rule hit counters, flow telemetry, routing events, HA failover events, system capacity, IDS/IPS alerts và log của ứng dụng. Cần đồng bộ thời gian để ghép sự kiện giữa nhiều lớp.
+Useful telemetry includes firewall session/deny logs, rule hit counters, flow telemetry, routing events, HA failover events, system capacity, IDS/IPS alerts, and application logs. Synchronize clocks to correlate events across layers.
 
-Log nên cho biết **thời gian, zone/interface, IP nguồn/đích, cổng/giao thức, action, rule ID, byte/packet nếu có và trạng thái phiên**. Chỉ ghi dữ liệu thật sự cần thiết, tuân thủ yêu cầu lưu giữ và giảm lộ thông tin nhạy cảm. Logging toàn bộ phiên ở mức chi tiết cao có thể gây quá tải và tốn lưu trữ.
+Logs should record **timestamp, zone/interface, source/destination IP, port/protocol, action, rule ID, bytes/packets if available, and session state**. Log only genuinely needed data, honor retention policies, and limit sensitive exposure. Logging every packet at full detail on high-volume links can overload capacity and storage.
 
-### 11.2. Các chỉ số có ý nghĩa
+### 11.2. Meaningful metrics
 
-| Chỉ số | Mục đích | Hạn chế khi diễn giải |
+| Metric | Purpose | Interpretation limits |
 | --- | --- | --- |
-| Tỷ lệ luồng được phê duyệt có rule tương ứng | Đo độ bao phủ nghiệp vụ | Rule tồn tại chưa chắc gói đi qua firewall |
-| Tỷ lệ kiểm thử deny thành công | Xác minh luồng ngoài phạm vi bị chặn | Chỉ có giá trị cho nguồn/đích đã thử |
-| Số rule any-to-any hoặc ngoại lệ quá hạn | Tìm điểm cần thu hẹp quyền | Số rule ít không tự động nghĩa là an toàn |
-| Lưu lượng liên vùng không có owner | Tìm dependency hoặc kết nối bất thường | Flow có thể là traffic vận hành hợp lệ chưa được khai báo |
-| Session drops, failover, CPU/memory và throughput | Phát hiện suy giảm khả năng phục vụ | Cần so với baseline và thời điểm đổi cấu hình |
-| Chênh lệch rule và route theo thời gian | Phát hiện drift/bypass | Cần kiểm tra tác động của thay đổi hợp lệ |
+| Share of approved flows with matching rules | Measure business coverage | Rule existence does not prove traffic hits the firewall |
+| Negative/deny test pass rate | Verify out-of-scope flows are blocked | Valid only for tested sources/destinations |
+| Count of any-to-any rules or expired exceptions | Identify privileges to tighten | Few rules do not automatically mean security |
+| Unowned inter-zone traffic | Spot dependencies or anomalous connections | Flows may be legitimate undocumented operations |
+| Session drops, failovers, CPU/memory, throughput | Detect service degradation | Compare against baselines and change timestamps |
+| Rule and route drift over time | Detect drift/bypass | Account for authorized changes |
 
-## 12. Những sai lầm thường gặp
+## 12. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Đã chia VLAN nghĩa là tất cả VLAN đã được bảo vệ bởi ISFW.” | Phải kiểm tra inter-VLAN routing, ACL và nơi gói thực sự đi qua. |
-| “Firewall nội bộ tự bảo vệ được mọi máy trong cùng subnet.” | Traffic cùng subnet có thể đi trực tiếp ở L2 và bỏ qua ISFW tập trung. |
-| “Cho phép APP → DATA là đủ.” | Có thể quá rộng; nên giới hạn đúng nguồn, đích, cổng và mục đích. |
-| “Đã có VPN thì người dùng được truy cập mọi vùng nội bộ.” | VPN tạo kết nối, còn quyền vào từng vùng phải kiểm soát riêng. |
-| “Stateful firewall không cần quan tâm đường về.” | Route bất đối xứng có thể làm phiên thất bại khi state không được chia sẻ. |
-| “Có IPS nghĩa là mọi HTTPS đều được giải mã và phân tích.” | Mã hóa và cấu hình kiểm tra ảnh hưởng trực tiếp khả năng quan sát. |
-| “Mở rule khẩn cấp rồi để nguyên.” | Cần owner, thời hạn, review và thu hồi ngoại lệ. |
-| “Tất cả deny log là tấn công.” | Cần đối chiếu test hợp lệ, lỗi cấu hình và bối cảnh sự kiện. |
-| “Một kết nối được firewall cho phép là đủ an toàn.” | Xác thực, phân quyền, bảo vệ ứng dụng và dữ liệu vẫn cần thiết. |
+| "VLANs are separated, so all VLANs are protected by the ISFW." | Must verify inter-VLAN routing, ACLs, and where packets actually travel. |
+| "An internal firewall protects all hosts in the same subnet." | Same-subnet traffic can flow directly at L2, bypassing a central ISFW. |
+| "Allowing APP → DATA is enough." | May be overly broad; restrict exact sources, destinations, ports, and intent. |
+| "Having VPN means users can access every internal zone." | VPN establishes connectivity; access per zone must be authorized separately. |
+| "Stateful firewalls never care about return paths." | Asymmetric routing breaks sessions when state is not shared. |
+| "Having IPS means all HTTPS is decrypted and inspected." | Encryption and inspection settings directly constrain visibility. |
+| "Open an emergency rule and leave it there." | Requires owner, expiration, review, and exception revocation. |
+| "All deny logs are attacks." | Correlate with valid tests, misconfigurations, and event context. |
+| "A firewall-permitted connection is secure enough." | Authentication, authorization, app hardening, and data security remain essential. |
 
-## 13. Bài tập tình huống: Bảo vệ mạng dữ liệu
+## 13. Case study exercise: protecting the data network
 
-**Bối cảnh:** hệ thống đặt máy người dùng trong vùng USER, hai API trong vùng APP và một DB trong vùng DATA. Chỉ API-A được quyền kết nối DB tại TCP/5432. Nhóm vận hành có jump host ở vùng MGMT để quản trị DB theo cổng và quyền được phê duyệt. Mạng DEV không cần truy cập DB production.
+**Context:** the system places user workstations in USER, two APIs in APP, and one DB in DATA. Only API-A is authorized to connect to the DB on TCP/5432. Operations has a jump host in MGMT to administer the DB on approved ports and privileges. DEV has no need to access the production DB.
 
-Các chính sách hiện tại:
+Current policies:
 
 ~~~text
 ALLOW USER -> APP tcp/443
@@ -435,28 +435,28 @@ DENY  DEV -> DATA all
 DENY  USER -> DATA all
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Quy tắc nào quá rộng nếu chỉ API-A cần dùng DB? Hãy viết lại bằng nhóm/địa chỉ đúng vai trò.
-2. Nếu switch L3 vẫn có route trực tiếp APP → DATA mà không qua ISFW, chính sách trên còn bảo vệ được luồng đó không?
-3. Nếu API-A kết nối DB thành công nhưng sau đó timeout, những nguyên nhân liên quan tới đường về/stateful/MTU cần kiểm tra?
-4. Khi một API mới được autoscaling tạo ra, làm sao bảo đảm chỉ instance của API-A nhận quyền DB?
-5. Nếu một máy USER bị chiếm, ISFW chặn luồng trực tiếp nào và luồng hợp lệ nào attacker vẫn có thể thử lạm dụng?
-6. Vì sao cần kết hợp kết quả kiểm thử từ các nguồn USER, APP, DEV và MGMT thay vì chỉ thử từ máy DB?
+1. Which rule is overly broad if only API-A needs the DB? Rewrite it using role-appropriate groups/addresses.
+2. If an L3 switch still has a direct APP → DATA route bypassing the ISFW, does the policy above still protect that flow?
+3. If API-A connects to the DB successfully and then times out, which return-path/stateful/MTU causes should be checked?
+4. When autoscaling creates a new API instance, how do you ensure only API-A instances receive DB access?
+5. If a USER workstation is compromised, which direct flows does the ISFW block, and which legitimate flow can the attacker still try to abuse?
+6. Why should test results combine USER, APP, DEV, and MGMT sources instead of testing only from the DB host?
 
-**Gợi ý trả lời:** (1) Thu hẹp APP(any) → DATA(any) thành API-A → đúng DB:5432; bổ sung quyền theo owner. (2) Không, nếu gói bypass điểm thực thi. (3) Route bất đối xứng, session timeout, NAT hoặc Path MTU và thông điệp ICMP. (4) Dùng nhóm/tag/danh tính workload được quản trị và kiểm soát quyền gắn nhãn. (5) Chặn USER → DB/management trực tiếp, nhưng HTTPS USER → APP vẫn cần bảo vệ ứng dụng. (6) Quyết định phụ thuộc nguồn, đường đi và rule thực tế.
+**Suggested answers:** (1) Narrow `APP(any) → DATA(any)` to `API-A → exact DB:5432`; add owner metadata. (2) No, if packets bypass the enforcement point. (3) Asymmetric routing, session timeouts, NAT, or Path MTU and ICMP messages. (4) Use managed groups/tags/workload identities and govern labeling permissions. (5) Blocks direct USER → DB/management, while HTTPS USER → APP still requires application security. (6) Decisions depend on source, path, and active rules.
 
-## 14. Tổng kết
+## 14. Summary
 
-**Internal Segmentation Firewall** là lớp kiểm soát được đặt giữa các vùng mạng nội bộ để hạn chế truy cập trái mục đích và giảm khả năng di chuyển ngang. Thiết kế có hiệu quả khi xác định rõ **ranh giới tin cậy, ma trận luồng, đường đi thực tế, chính sách stateful, đường quay về, HA và mức quan sát**.
+An **Internal Segmentation Firewall** is a control layer placed between internal network zones to restrict unintended access and reduce lateral movement. Design is effective when **trust boundaries, flow matrices, actual paths, stateful policies, return paths, HA, and observability** are clearly defined.
 
-Trong **SECURITY_NETWORK_SECURITY**, ISFW phải được phối hợp với VLAN/VRF và routing, host firewall, microsegmentation, xác thực ứng dụng, VPN, IDS/IPS, logging và quy trình thay đổi. Kết quả cần được chứng minh bằng **kiểm thử allow/deny từ đúng vị trí nguồn**, rà soát rule thường xuyên và khả năng phát hiện đường bypass — không chỉ bằng việc đã lắp đặt một thiết bị firewall.
+In **SECURITY_NETWORK_SECURITY**, an ISFW must operate alongside VLANs/VRFs and routing, host firewalls, microsegmentation, application authentication, VPNs, IDS/IPS, logging, and change management. Effectiveness must be demonstrated through **allow/deny testing from exact source positions**, regular rule reviews, and bypass-path detection—not merely by installing a firewall appliance.
 
-### Tài liệu tra cứu
+### Reference materials
 
-- **NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy:** phân loại firewall và quản trị chính sách lọc.
-- **NIST SP 800-207 — Zero Trust Architecture:** mô hình kiểm soát truy cập theo tài nguyên và hạn chế tin cậy ngầm định.
-- **NIST SP 800-125B — Secure Virtual Network Configuration for Virtual Machine (VM) Protection:** phân đoạn, kiểm soát mạng ảo trong môi trường VM.
-- **RFC 1918 — Address Allocation for Private Internets:** dải địa chỉ IPv4 riêng trong triển khai nội bộ.
-- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** dải địa chỉ IPv4 dùng trong ví dụ.
-- **RFC 4890 — Recommendations for Filtering ICMPv6 Messages in Firewalls:** cân nhắc lọc ICMPv6 mà không phá chức năng mạng.
+- **NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy:** firewall taxonomy and filtering policy management.
+- **NIST SP 800-207 — Zero Trust Architecture:** resource-centric access control models minimizing implicit trust.
+- **NIST SP 800-125B — Secure Virtual Network Configuration for Virtual Machine (VM) Protection:** virtual network segmentation and controls in VM environments.
+- **RFC 1918 — Address Allocation for Private Internets:** private IPv4 ranges for internal deployments.
+- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** IPv4 ranges reserved for examples.
+- **RFC 4890 — Recommendations for Filtering ICMPv6 Messages in Firewalls:** filtering ICMPv6 without breaking network functionality.

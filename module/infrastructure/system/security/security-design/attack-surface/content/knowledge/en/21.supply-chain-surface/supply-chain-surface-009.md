@@ -1,27 +1,27 @@
 # Package maintainer
 
-Package maintainer là cá nhân hoặc nhóm chịu trách nhiệm duy trì source code, quản lý issue, review thay đổi, phát hành phiên bản và bảo vệ package được phân phối qua registry. Package có thể là thư viện mã nguồn mở, package nội bộ, plugin, module, container image hoặc thành phần được dùng trong build và runtime. Quyền của maintainer thường cho phép thay đổi code mà nhiều dự án tin cậy; vì vậy, tài khoản, thiết bị, quy trình review và hệ thống phát hành của maintainer trở thành một phần quan trọng của attack surface chuỗi cung ứng.
+A package maintainer is an individual or group responsible for maintaining source code, managing issues, reviewing changes, releasing versions, and protecting a package distributed through a registry. A package can be an open-source library, internal package, plugin, module, container image, or component used in builds and runtimes. Maintainer privileges typically allow modifying code trusted by many projects; therefore, a maintainer's account, devices, review workflows, and release systems become a critical part of the supply chain attack surface.
 
-**Package maintainer** là người hoặc nhóm có trách nhiệm kỹ thuật và/hoặc quyền vận hành đối với vòng đời package. Vai trò này có thể bao gồm quản lý repository, phê duyệt pull request, quản lý contributor, phát hành version, publish artifact, ký release, quản lý advisory và phản hồi sự cố. Không phải mọi maintainer đều cần tất cả quyền này; cần phân biệt người review source, người merge code, người publish package và người quản trị namespace/registry.
+A **package maintainer** is a person or team with technical responsibility and/or operational privileges over a package's lifecycle. This role can include managing repositories, approving pull requests, managing contributors, releasing versions, publishing artifacts, signing releases, managing advisories, and responding to incidents. Not every maintainer needs all of these privileges; distinguish source reviewers, code mergers, package publishers, and namespace/registry administrators.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, kiểm kê package maintainer giúp xác định ai có thể thay đổi package, ai có thể phát hành artifact, credential và thiết bị nào được dùng, quy trình nào bảo vệ release, và package nào phụ thuộc vào quyền của maintainer đó. Mục tiêu là giảm nguy cơ chiếm tài khoản, lạm dụng quyền publish, chèn mã độc qua release, takeover package, social engineering và gián đoạn bảo trì.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, inventorying package maintainers helps identify who can alter a package, who can publish artifacts, which credentials and devices are used, which processes protect releases, and which packages depend on that maintainer's privileges. The goal is to reduce risks of account takeover, publish-permission abuse, malicious code injection via releases, package takeover, social engineering, and maintenance disruption.
 
-## 1. Vì sao maintainer là một trust boundary?
+## 1. Why is a maintainer a trust boundary?
 
-Người dùng package thường không review từng dòng source của mỗi release. Họ dựa vào tên package, namespace, publisher, version, chữ ký, provenance và uy tín của dự án. Khi maintainer phát hành một phiên bản mới, người tiêu thụ có thể tự động tải và thực thi package đó trong build hoặc runtime.
+Package consumers rarely review every line of source code in every release. They rely on package names, namespaces, publishers, versions, signatures, provenance, and project reputation. When a maintainer publishes a new version, consumers may automatically download and execute that package in builds or runtimes.
 
-Điều này tạo ra một chuỗi tin cậy:
+This forms a chain of trust:
 
-1. Maintainer được cấp quyền trên repository hoặc package namespace.
-2. Maintainer review, merge hoặc tạo release.
-3. CI/CD lấy source và tạo artifact.
-4. Registry nhận package hoặc image.
-5. Consumer resolver tải phiên bản theo manifest, lockfile hoặc policy.
-6. Package được cài, nạp hoặc thực thi trong môi trường của consumer.
+1. Maintainers are granted permissions on a repository or package namespace.
+2. Maintainers review, merge, or create releases.
+3. CI/CD fetches source and builds artifacts.
+4. The registry receives the package or image.
+5. Consumer resolvers download versions per manifests, lockfiles, or policies.
+6. The package is installed, loaded, or executed in consumer environments.
 
-Nếu một bước bị chiếm quyền, mã không được mong đợi có thể đi vào nhiều ứng dụng. Tài khoản maintainer có thể là mục tiêu trực tiếp, nhưng pipeline, thiết bị, token, email, domain, registry và quy trình khôi phục tài khoản cũng có thể là điểm xâm nhập.
+If one step is compromised, unexpected code can enter numerous applications. Maintainer accounts can be direct targets, while pipelines, devices, tokens, emails, domains, registries, and account recovery workflows can also serve as entry points.
 
-### Luồng tin cậy của package
+### Package trust flow
 
 ~~~~mermaid
 flowchart LR
@@ -45,856 +45,856 @@ flowchart LR
     class C consumer
 ~~~~
 
-Sơ đồ là mô hình khái niệm. Một maintainer có thể publish trực tiếp từ workstation, CI có thể dùng token của maintainer, hoặc registry có thể tự động nhận artifact từ repository. Inventory phải mô tả luồng thực tế và xác định nơi nào có quyền tạo artifact được consumer tin cậy.
+The diagram is a conceptual model. A maintainer might publish directly from a workstation, CI might use a maintainer's token, or a registry might automatically accept artifacts from a repository. The inventory must describe the actual flow and identify every point holding authority to produce consumer-trusted artifacts.
 
-## 2. Phân biệt vai trò maintainer
+## 2. Distinguishing maintainer roles
 
-Quyền maintainer không nên được xem là một vai trò duy nhất. Nhiều dự án có thể tách trách nhiệm source, review, release và quản trị.
+Maintainer privileges should not be treated as a monolithic role. Many projects can separate responsibilities across source, review, release, and administration.
 
-| Vai trò | Trách nhiệm thường gặp | Quyền cần xem xét |
+| Role | Typical responsibilities | Permissions to examine |
 |---|---|---|
-| Contributor | Đề xuất thay đổi code, tài liệu hoặc test | Tạo branch/PR, không tự publish |
-| Reviewer | Kiểm tra thay đổi và chất lượng | Approve theo khu vực được giao |
-| Code maintainer | Merge thay đổi, quản lý issue và roadmap | Merge protected branch, quản lý repository |
-| Release maintainer | Tạo version và điều phối release | Trigger release workflow, tạo tag |
-| Package publisher | Publish artifact lên registry | Publish đúng namespace/package |
-| Registry owner | Quản lý namespace, team và policy | Thêm publisher, thu hồi quyền, quản lý package |
-| Security contact | Tiếp nhận advisory và phối hợp xử lý | Truy cập báo cáo riêng tư, điều phối disclosure |
-| Backup maintainer | Duy trì hoạt động khi maintainer chính vắng mặt | Quyền dự phòng theo phạm vi và quy trình |
+| Contributor | Proposes code, docs, or test changes | Creates branches/PRs, does not self-publish |
+| Reviewer | Inspects changes and quality | Approves within assigned areas |
+| Code maintainer | Merges changes, manages issues and roadmap | Merges to protected branches, manages repository |
+| Release maintainer | Cuts versions and coordinates releases | Triggers release workflows, creates tags |
+| Package publisher | Publishes artifacts to registries | Publishes to exact namespaces/packages |
+| Registry owner | Manages namespaces, teams, and policies | Adds publishers, revokes access, manages packages |
+| Security contact | Receives advisories and coordinates fixes | Accesses private reports, coordinates disclosure |
+| Backup maintainer | Maintains continuity when primary maintainers are away | Backup permissions bounded by scope and process |
 
-Một người có thể giữ nhiều vai trò trong dự án nhỏ, nhưng cần ghi rõ quyền thực tế. Khi một tài khoản vừa có thể merge code, vừa publish package, vừa quản trị namespace, việc chiếm tài khoản đó có thể vượt qua nhiều lớp kiểm soát cùng lúc.
+One person may hold multiple roles in small projects, yet effective permissions must be clearly documented. When a single account can merge code, publish packages, and administer namespaces, compromising that account bypasses multiple control layers at once.
 
-## 3. Discovery và inventory maintainer
+## 3. Maintainer discovery and inventory
 
-Không chỉ lấy danh sách người được gán nhãn maintainer trên trang repository. Quyền publish có thể nằm trong registry team, token cá nhân, organization role, CI secret, cloud role hoặc quyền quản trị domain.
+Do not gather only the list of people labeled as maintainers on a repository page. Publishing rights can live in registry teams, personal tokens, organization roles, CI secrets, cloud roles, or domain administration rights.
 
-### Nguồn khám phá
+### Discovery sources
 
-- Source control organization, repository, team và branch protection.
-- CODEOWNERS, required reviewer và merge rule.
-- Package registry namespace, publisher/team membership và access token.
-- CI/CD project, release workflow, environment và secret reference.
-- Signing service, KMS/HSM policy và certificate.
-- Identity provider, MFA enrollment, SSO assignment và recovery method.
-- Domain registrar, DNS provider và email administration.
-- Security advisory contact và disclosure mailbox.
-- Repository webhook, bot, GitHub/GitLab App hoặc integration.
-- Release history, package metadata và provenance/attestation.
-- Audit log về login, permission change, tag, release và publish.
-- Tài liệu ownership, succession và continuity plan.
+- Source control organizations, repositories, teams, and branch protections.
+- `CODEOWNERS`, required reviewers, and merge rules.
+- Package registry namespaces, publisher/team memberships, and access tokens.
+- CI/CD projects, release workflows, environments, and secret references.
+- Signing services, KMS/HSM policies, and certificates.
+- Identity providers, MFA enrollments, SSO assignments, and recovery methods.
+- Domain registrars, DNS providers, and email administration.
+- Security advisory contacts and disclosure mailboxes.
+- Repository webhooks, bots, GitHub/GitLab Apps, or integrations.
+- Release history, package metadata, and provenance/attestations.
+- Audit logs for logins, permission changes, tags, releases, and publishes.
+- Ownership, succession, and continuity documentation.
 
-### Trường inventory nên ghi
+### Inventory fields to record
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| Package ID | Tên, ecosystem, namespace và registry |
-| Repository | Source URL, project ID và default branch |
-| Maintainer | Danh tính cá nhân hoặc nhóm |
+| Package ID | Name, ecosystem, namespace, and registry |
+| Repository | Source URL, project ID, and default branch |
+| Maintainer | Individual or group identity |
 | Role | Contributor, reviewer, code maintainer, publisher, registry owner |
-| Scope | Package, repository, namespace, organization hoặc registry |
-| Identity | SSO, account ID, MFA và recovery path |
-| Device | Managed device, security key và endpoint posture |
+| Scope | Package, repository, namespace, organization, or registry |
+| Identity | SSO, account ID, MFA, and recovery path |
+| Device | Managed device, security key, and endpoint posture |
 | Permissions | Read, write, merge, tag, publish, delete, admin |
-| Credential | Token, SSH key, signing key và service identity |
+| Credential | Tokens, SSH keys, signing keys, and service identities |
 | Release path | Manual publish, CI workflow, registry integration |
-| Approval | Required reviewer, release approval và separation of duties |
-| Provenance | Builder identity, attestation và signature policy |
-| Audit | Log source, retention, alert và owner |
-| Continuity | Backup maintainer, succession và emergency contact |
-| Review | Owner, last access review, exception và expiry |
+| Approval | Required reviewers, release approvals, and separation of duties |
+| Provenance | Builder identity, attestation, and signature policy |
+| Audit | Log source, retention, alerts, and owner |
+| Continuity | Backup maintainer, succession, and emergency contact |
+| Review | Owner, last access review, exceptions, and expiry |
 
-Đối chiếu quyền được khai báo với quyền hiệu lực tại repository, registry, IdP và CI. Một maintainer có thể đã rời dự án nhưng token hoặc quyền trong registry vẫn còn hiệu lực.
+Reconcile declared permissions against effective permissions across repositories, registries, IdPs, and CI. A maintainer may have left the project while tokens or registry privileges remain active.
 
-## 4. Account takeover và bảo vệ danh tính maintainer
+## 4. Account takeover and protecting maintainer identities
 
-Tài khoản maintainer thường có giá trị cao vì có thể thay đổi code hoặc phát hành package. Attacker có thể nhắm vào mật khẩu, session, email, thiết bị, token, recovery method hoặc quy trình hỗ trợ tài khoản.
+Maintainer accounts are high-value targets because they can modify code or publish packages. Attackers may target passwords, sessions, emails, devices, tokens, recovery methods, or account support workflows.
 
-### Đường chiếm tài khoản thường gặp
+### Common account takeover vectors
 
-- Phishing trang đăng nhập source control hoặc registry.
-- OAuth consent phishing để cấp quyền cho ứng dụng độc hại.
-- Credential stuffing hoặc password reuse.
-- Chiếm email dùng để reset mật khẩu.
-- Đánh cắp session cookie hoặc refresh token.
-- Malware hoặc extension độc hại trên workstation.
-- Lạm dụng personal access token hoặc SSH key bị lộ.
-- Social engineering với helpdesk hoặc registry support.
-- SIM swap hoặc recovery yếu nếu dùng SMS.
-- Lạm dụng thiết bị dùng chung hoặc máy không được quản lý.
+- Phishing source control or registry login pages.
+- OAuth consent phishing to grant access to malicious apps.
+- Credential stuffing or password reuse.
+- Compromising email accounts used for password resets.
+- Stealing session cookies or refresh tokens.
+- Malware or malicious extensions on workstations.
+- Abusing leaked personal access tokens or SSH keys.
+- Social engineering helpdesks or registry support.
+- SIM swapping or weak recovery when SMS is used.
+- Compromising shared devices or unmanaged machines.
 
-### Biện pháp
+### Mitigations
 
-- Bật MFA cho tất cả account có quyền duy trì hoặc publish package.
-- Ưu tiên passkey hoặc security key chống phishing.
-- Dùng SSO/IdP và conditional access khi nền tảng hỗ trợ.
-- Dùng password manager và mật khẩu riêng cho từng dịch vụ.
-- Bảo vệ email và domain recovery bằng MFA mạnh.
-- Thu hồi session và token khi thiết bị mất hoặc có dấu hiệu compromise.
-- Giới hạn OAuth app và review consent định kỳ.
-- Bảo vệ endpoint bằng disk encryption, EDR và cập nhật bảo mật.
-- Hạn chế đăng nhập tài khoản maintainer trên thiết bị cá nhân không được quản lý.
-- Bật cảnh báo đăng nhập mới, thay đổi MFA và recovery method.
+- Enable MFA on every account holding package maintenance or publishing rights.
+- Prefer phishing-resistant passkeys or security keys.
+- Use SSO/IdP and conditional access where supported by the platform.
+- Use password managers and unique passwords per service.
+- Protect recovery emails and domains with strong MFA.
+- Revoke sessions and tokens when devices are lost or signs of compromise appear.
+- Restrict OAuth apps and periodically review consents.
+- Harden endpoints with disk encryption, EDR, and security patches.
+- Restrict maintainer logins on unmanaged personal devices.
+- Enable alerts for new logins, MFA changes, and recovery method changes.
 
-MFA giúp giảm rủi ro credential theft nhưng không ngăn mọi hình thức session hijacking, token theft hoặc social engineering. Quyền publish và release vẫn cần kiểm soát riêng.
+MFA reduces credential theft risk but does not stop all forms of session hijacking, token theft, or social engineering. Publishing and release rights still require independent controls.
 
-## 5. MFA, passkey và recovery workflow
+## 5. MFA, passkeys, and recovery workflows
 
-Maintainer cần có khả năng khôi phục tài khoản khi mất thiết bị mà không tạo đường bypass dễ bị lạm dụng.
+Maintainers need a way to recover accounts upon losing devices without creating an easily abused bypass path.
 
-Kiểm tra:
+Check:
 
-- Phương thức MFA nào được hỗ trợ và phương thức nào đang được đăng ký?
-- Có bắt buộc MFA cho publish, token creation và quyền admin không?
-- Có cho phép tắt MFA qua email hoặc support ticket không?
-- Recovery code được lưu ở đâu và ai có thể truy cập?
-- Có thể thêm security key mới mà không có xác minh bổ sung không?
-- Có thông báo khi recovery method hoặc MFA device thay đổi không?
-- Có session/token cũ còn hiệu lực sau khi reset không?
+- Which MFA methods are supported and which are enrolled?
+- Is MFA mandatory for publishing, token creation, and admin rights?
+- Can MFA be disabled via email or support tickets?
+- Where are recovery codes stored and who can access them?
+- Can a new security key be added without additional verification?
+- Are notifications sent when recovery methods or MFA devices change?
+- Do old sessions/tokens remain valid after resets?
 
-### Nguyên tắc recovery
+### Recovery principles
 
-- Ưu tiên passkey/security key và recovery code được bảo vệ.
-- Tách recovery identity khỏi email account thông thường khi có thể.
-- Yêu cầu xác minh bổ sung cho việc reset MFA của publisher.
-- Gửi cảnh báo qua kênh độc lập khi thay đổi recovery.
-- Revoke session và token cũ sau sự kiện recovery theo policy.
-- Ghi audit đầy đủ cho helpdesk-assisted recovery.
-- Có quy trình xác minh danh tính maintainer trước khi thay đổi quyền registry.
+- Prefer passkeys/security keys and protected recovery codes.
+- Separate recovery identities from everyday email accounts where possible.
+- Require supplemental verification for publisher MFA resets.
+- Send out-of-band alerts when recovery settings change.
+- Revoke old sessions and tokens post-recovery per policy.
+- Log full audits for helpdesk-assisted recovery.
+- Maintain a process to verify maintainer identity prior to altering registry permissions.
 
-Một quy trình recovery yếu có thể vô hiệu hóa các biện pháp MFA mạnh. Đánh giá cả account, email, domain, IdP và hỗ trợ của nhà cung cấp.
+A weak recovery process can nullify strong MFA. Evaluate the account, email, domain, IdP, and vendor support processes together.
 
-## 6. Least privilege và quyền trên repository
+## 6. Least privilege and repository permissions
 
-Maintainer chỉ nên có quyền cần thiết cho nhiệm vụ. Quyền repository và quyền registry cần được tách riêng vì merge code không nhất thiết phải đồng nghĩa với publish package.
+Maintainers should hold only permissions required for their duties. Repository rights and registry rights should be separated, as merging code need not equate to publishing packages.
 
-### Các quyền cần phân biệt
+### Permissions to distinguish
 
-- Read source và issue.
-- Create branch hoặc pull request.
-- Approve thay đổi.
-- Merge vào protected branch.
-- Tạo hoặc xóa tag/release.
-- Sửa workflow và CI configuration.
-- Quản lý webhook hoặc app integration.
-- Đọc hoặc sửa repository secret.
-- Publish/delete package.
-- Quản lý namespace/team và cấp quyền publisher.
+- Reading source and issues.
+- Creating branches or pull requests.
+- Approving changes.
+- Merging into protected branches.
+- Creating or deleting tags/releases.
+- Modifying workflows and CI configurations.
+- Managing webhooks or app integrations.
+- Reading or modifying repository secrets.
+- Publishing/deleting packages.
+- Managing namespaces/teams and granting publisher rights.
 
-### Kiểm soát
+### Controls
 
-- Dùng team/group theo vai trò thay vì gán quyền cá nhân tùy tiện.
-- Tách quyền review, merge, publish và registry administration khi khả thi.
-- Hạn chế admin role và owner role.
-- Dùng branch protection và required review.
-- Chỉ cho maintainer phù hợp sửa release workflow và signing policy.
-- Review quyền định kỳ và khi người dùng đổi vai trò.
-- Thu hồi quyền ngay khi maintainer rời dự án.
-- Dùng quyền tạm thời cho thao tác quản trị hiếm gặp.
+- Use role-based teams/groups rather than ad-hoc individual permissions.
+- Separate review, merge, publish, and registry admin permissions where feasible.
+- Restrict admin and owner roles.
+- Enforce branch protection and required reviews.
+- Allow only appropriate maintainers to modify release workflows and signing policies.
+- Conduct periodic access reviews and reviews upon role changes.
+- Revoke privileges immediately when maintainers depart the project.
+- Use temporary elevated privileges for rare administrative actions.
 
-Không dùng quyền organization owner cho công việc release thường ngày. Quyền ở cấp organization có thể ảnh hưởng nhiều repository và package hơn phạm vi nhiệm vụ.
+Never use organization owner privileges for routine release tasks. Organization-level rights span far more repositories and packages than required.
 
-## 7. Tách quyền review, merge và publish
+## 7. Separating review, merge, and publish privileges
 
-Một quy trình release mạnh cần giảm khả năng một tài khoản đơn lẻ tự tạo thay đổi, phê duyệt và phát hành mà không có kiểm soát độc lập.
+A strong release workflow reduces the likelihood that a single account can create, approve, and publish changes without independent oversight.
 
-### Mô hình separation of duties
+### Separation of duties model
 
-| Công đoạn | Người/identity | Kiểm soát |
+| Stage | Actor/identity | Control |
 |---|---|---|
-| Đề xuất code | Contributor | PR, issue hoặc change record |
-| Review | Reviewer khác tác giả | Required review, CODEOWNERS |
-| Merge | Maintainer được cấp quyền | Protected branch và status check |
-| Build | CI builder identity | Workflow được bảo vệ, runner cách ly |
-| Sign | Signing service | Policy theo source, workflow và artifact |
-| Publish | Publisher identity | Namespace và package scope cụ thể |
-| Promote/release | Release approver | Approval và provenance verification |
+| Propose code | Contributor | PR, issue, or change record |
+| Review | Reviewer other than author | Required review, `CODEOWNERS` |
+| Merge | Authorized maintainer | Protected branch and status checks |
+| Build | CI builder identity | Protected workflow, isolated runner |
+| Sign | Signing service | Policy bound to source, workflow, and artifact |
+| Publish | Publisher identity | Specific namespace and package scope |
+| Promote/release | Release approver | Approval and provenance verification |
 
-Với dự án nhỏ, một người có thể phải đảm nhận nhiều bước. Khi không thể tách người, nên tăng kiểm soát kỹ thuật: protected workflow, immutable artifact, signing service, audit và approval độc lập cho thao tác nhạy cảm.
+In small projects, one individual may handle multiple stages. When human separation is impossible, strengthen technical controls: protected workflows, immutable artifacts, signing services, auditing, and independent approvals for sensitive actions.
 
-## 8. Branch protection và review integrity
+## 8. Branch protection and review integrity
 
-Branch protection giúp ngăn thay đổi trực tiếp hoặc merge không qua review vào nhánh phát hành. Tuy nhiên, rule chỉ hữu ích nếu maintainer không thể tự ý bỏ qua hoặc thay đổi rule mà không có audit.
+Branch protection helps block direct pushes or unreviewed merges into release branches. However, rules are effective only if maintainers cannot arbitrarily bypass or alter them without auditing.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Force push và branch deletion có bị hạn chế không?
-- Required review có yêu cầu reviewer khác tác giả không?
-- CODEOWNERS có áp dụng cho release workflow, script và signing config không?
-- Required status check có thể bị bỏ qua hoặc giả mạo không?
-- Admin có thể bypass rule không và bypass có được audit không?
-- Review bị stale khi commit mới được push không?
-- Tag/release có được bảo vệ không?
-- Workflow có chạy trên commit đã review hay lấy source mới nhất sau review?
+- Are force pushes and branch deletions restricted?
+- Do required reviews mandate a reviewer other than the author?
+- Does `CODEOWNERS` cover release workflows, scripts, and signing configs?
+- Can required status checks be skipped or spoofed?
+- Can admins bypass rules, and are bypasses audited?
+- Are approvals dismissed when new commits are pushed?
+- Are tags/releases protected?
+- Does the workflow run on the reviewed commit or fetch newer source post-review?
 
-### Biện pháp
+### Mitigations
 
-- Bảo vệ branch phát hành và release tag.
-- Bắt buộc review cho code, dependency manifest, lockfile và CI workflow.
-- Yêu cầu CODEOWNERS phù hợp với file nhạy cảm.
-- Hạn chế bypass và ghi audit mọi lần bypass.
-- Dùng signed commit/tag khi phù hợp với mô hình trust.
-- Xác minh commit digest trong release workflow.
-- Tách quyền quản trị branch rule khỏi contributor thông thường.
+- Protect release branches and release tags.
+- Mandate reviews for code, dependency manifests, lockfiles, and CI workflows.
+- Require appropriate `CODEOWNERS` on sensitive files.
+- Restrict bypasses and audit every bypass event.
+- Use signed commits/tags where aligned with the trust model.
+- Verify commit digests inside release workflows.
+- Separate branch rule administration rights from regular contributors.
 
-Review cần kiểm tra cả thay đổi gián tiếp như script cài đặt, workflow, package manifest, release action và registry configuration.
+Reviews must also inspect indirect changes such as install scripts, workflows, package manifests, release actions, and registry configs.
 
-## 9. Pull request review và contributor trust
+## 9. Pull request reviews and contributor trust
 
-Maintainer nhận code từ contributor bên ngoài, bot, fork và automation. Nội dung PR có thể thay đổi code, test, build script, dependency, workflow hoặc tài liệu hướng dẫn cài đặt.
+Maintainers receive code from external contributors, bots, forks, and automation. PRs can alter code, tests, build scripts, dependencies, workflows, or installation docs.
 
-Rủi ro:
+Risks:
 
-- PR chứa mã độc được giấu trong diff lớn.
-- Reviewer bị social engineering để merge khẩn cấp.
-- Bot hoặc account bị chiếm gửi update độc hại.
-- Test fixture hoặc snapshot chứa dữ liệu/command nguy hiểm.
-- Thay đổi workflow cấp secret cho untrusted code.
-- Dependency update thêm package mới hoặc đổi registry.
+- Malicious code concealed inside large diffs.
+- Reviewers social-engineered into rushing emergency merges.
+- Compromised bots or accounts submitting malicious updates.
+- Test fixtures or snapshots containing dangerous data/commands.
+- Workflow edits exposing secrets to untrusted code.
+- Dependency updates adding new packages or altering registries.
 
-### Quy trình review
+### Review workflow
 
-- Dùng PR nhỏ, có mục đích và mô tả rõ.
-- Review file nhạy cảm và thay đổi dependency riêng.
-- Kiểm tra workflow, script, build config và release automation.
-- Xác minh tác giả và bot identity khi có dấu hiệu bất thường.
-- Chạy test trên runner không có secret cho PR chưa tin cậy.
-- Không chạy script tùy ý trên workstation maintainer chỉ để kiểm tra PR.
-- Yêu cầu review bổ sung cho thay đổi có khả năng thay đổi release.
-- Ghi lý do và bằng chứng khi emergency merge.
+- Keep PRs small, purposeful, and clearly described.
+- Review sensitive files and dependency changes separately.
+- Inspect workflows, scripts, build configs, and release automation.
+- Verify authors and bot identities when anomalies appear.
+- Run tests on secret-free runners for untrusted PRs.
+- Never run arbitrary scripts from PRs on maintainer workstations.
+- Require extra review for changes capable of altering releases.
+- Document justifications and evidence for emergency merges.
 
-Không đánh giá contributor chỉ dựa trên danh tiếng hoặc lịch sử đóng góp. Account lâu năm vẫn có thể bị chiếm quyền.
+Never evaluate contributors solely by reputation or contribution history. Long-standing accounts can still be hijacked.
 
-## 10. Personal access token, API token và SSH key
+## 10. Personal access tokens, API tokens, and SSH keys
 
-Token và SSH key có thể cho phép thay đổi repository, tạo release hoặc publish package mà không cần đăng nhập tương tác. Credential cũ thường bị quên khi maintainer đổi thiết bị hoặc rời dự án.
+Tokens and SSH keys can allow repository edits, release creation, or package publishing without interactive logins. Stale credentials are often forgotten when maintainers swap devices or leave projects.
 
-### Rủi ro
+### Risks
 
-- Personal access token có scope toàn organization.
-- Token không có expiry hoặc không được rotate.
-- Token nằm trong script, dotfile, CI variable hoặc shell history.
-- SSH private key không có passphrase hoặc được dùng ở nhiều dịch vụ.
-- Token publish được chia sẻ giữa nhiều maintainer.
-- Token có quyền delete/overwrite package không cần thiết.
-- Credential không được revoke sau khi account bị compromise.
+- Personal access tokens with organization-wide scopes.
+- Non-expiring or unrotated tokens.
+- Tokens left in scripts, dotfiles, CI variables, or shell histories.
+- SSH private keys lacking passphrases or reused across multiple services.
+- Publish tokens shared among multiple maintainers.
+- Tokens holding unnecessary package delete/overwrite rights.
+- Credentials left unrevoked after account compromise.
 
-### Biện pháp
+### Mitigations
 
-- Ưu tiên token ngắn hạn và fine-grained scope.
-- Dùng OIDC/workload identity cho CI thay token cá nhân nếu có thể.
-- Tạo credential riêng cho từng mục đích và publisher.
-- Giới hạn repository, package, operation và environment.
-- Lưu credential trong vault hoặc secret manager.
-- Không commit token hoặc private key vào source.
-- Theo dõi last-used, owner và expiry.
-- Rotate/revoke credential khi đổi vai trò, mất thiết bị hoặc có incident.
-- Không dùng credential publish trực tiếp trên workstation nếu có release CI an toàn hơn.
+- Prefer short-lived tokens with fine-grained scopes.
+- Use OIDC/workload identity for CI instead of personal tokens where possible.
+- Create dedicated credentials per purpose and publisher.
+- Restrict repositories, packages, operations, and environments.
+- Store credentials in vaults or secret managers.
+- Never commit tokens or private keys to source.
+- Track last-used timestamps, owners, and expiries.
+- Rotate/revoke credentials upon role changes, lost devices, or incidents.
+- Avoid direct publishing credentials on workstations when safer CI release flows exist.
 
-Credential được gọi là fine-grained vẫn cần review effective permission và resource scope. Một token có thể có quyền rộng thông qua team hoặc organization policy.
+Even credentials labeled "fine-grained" require reviewing effective permissions and resource scopes. A token can inherit broad access via team or organization policies.
 
-## 11. Registry account và package namespace
+## 11. Registry accounts and package namespaces
 
-Quyền trên source repository và quyền trên package registry có thể do hai hệ thống quản lý khác nhau. Maintainer có thể mất quyền repository nhưng vẫn giữ quyền publish trên registry, hoặc ngược lại.
+Source repository permissions and package registry permissions may be managed by two separate systems. A maintainer may lose repository access yet retain registry publish rights, or vice versa.
 
-Kiểm tra:
+Check:
 
-- Ai là owner của package namespace?
-- Publisher được gán trực tiếp hay qua team?
-- Có package scope riêng cho organization không?
-- Ai có thể transfer, rename hoặc delete package?
-- Có thể overwrite cùng version không?
-- Có package owner không còn hoạt động không?
-- Có token cũ hoặc robot account không?
-- Có package trùng tên với namespace public không?
-- Registry có audit và notification cho publisher change không?
+- Who owns the package namespace?
+- Are publishers assigned directly or via teams?
+- Is there an organization-specific package scope?
+- Who can transfer, rename, or delete packages?
+- Can the same version be overwritten?
+- Are there inactive package owners?
+- Are there legacy tokens or robot accounts?
+- Are there package names colliding with public namespaces?
+- Does the registry provide auditing and alerts for publisher changes?
 
-### Biện pháp
+### Mitigations
 
-- Dùng organization/team namespace.
-- Tách package publisher khỏi registry administrator.
-- Giới hạn publish theo package name hoặc namespace.
-- Bật MFA và policy mạnh cho registry account.
-- Hạn chế transfer/delete/overwrite.
-- Dùng immutable version nếu nền tảng hỗ trợ.
-- Review publisher membership định kỳ.
-- Theo dõi ownership transfer và package rename.
-- Bảo vệ quy trình reclaim package bị bỏ hoang.
+- Use organization/team namespaces.
+- Separate package publishers from registry administrators.
+- Restrict publishing by package name or namespace.
+- Enable MFA and strong policies on registry accounts.
+- Restrict transfers/deletions/overwrites.
+- Use immutable versions where supported by the platform.
+- Conduct periodic publisher membership reviews.
+- Monitor ownership transfers and package renames.
+- Protect procedures for reclaiming abandoned packages.
 
-Package namespace là một tài sản có giá trị. Việc chiếm quyền một tên package phổ biến có thể tác động tới nhiều consumer hơn việc chiếm một repository riêng lẻ.
+A package namespace is a high-value asset. Hijacking a popular package name can impact far more consumers than compromising a single isolated repository.
 
-## 12. Release workflow và build provenance
+## 12. Release workflows and build provenance
 
-Release workflow biến source thành artifact mà consumer tải. Nếu maintainer có thể sửa workflow hoặc trigger build với source không được review, attacker có thể phát hành package không phản ánh source repository.
+Release workflows convert source into artifacts downloaded by consumers. If a maintainer can alter a workflow or trigger a build from unreviewed source, an attacker can publish packages inconsistent with the source repository.
 
-### Các điểm cần kiểm tra
+### Points to check
 
-- Release có được tạo từ protected branch hoặc signed tag không?
-- Workflow có được pin theo version/commit không?
-- Runner có ephemeral và tách khỏi job không tin cậy không?
-- Job có quyền publish chỉ trong bước release không?
-- Build có lấy dependency từ registry được duyệt không?
-- Artifact digest có được ghi lại không?
-- Provenance/attestation có liên kết source commit và builder identity không?
-- Có thể build lại từ cùng source để so sánh không?
-- Release có thể được tạo thủ công ngoài CI không?
+- Are releases built from protected branches or signed tags?
+- Are workflows pinned by version/commit?
+- Are runners ephemeral and isolated from untrusted jobs?
+- Does the job hold publish rights strictly during the release step?
+- Do builds pull dependencies from approved registries?
+- Are artifact digests recorded?
+- Does provenance/attestation link source commits and builder identities?
+- Can releases be rebuilt from the exact same source for comparison?
+- Can releases be created manually outside CI?
 
-### Biện pháp
+### Mitigations
 
-- Dùng release pipeline được bảo vệ và review.
-- Pin action/plugin/reusable workflow theo immutable reference.
-- Xác minh source commit, tag và trigger.
-- Dùng builder identity riêng.
-- Tạo provenance gắn với artifact digest.
-- Hạn chế publish permission ở đúng job cần thiết.
-- Tách build, sign, publish và promote theo trust boundary.
-- Audit release event, actor, workflow và artifact.
+- Use protected, reviewed release pipelines.
+- Pin actions/plugins/reusable workflows to immutable references.
+- Verify source commits, tags, and triggers.
+- Use dedicated builder identities.
+- Generate provenance bound to artifact digests.
+- Restrict publish permissions strictly to required jobs.
+- Separate build, sign, publish, and promote across trust boundaries.
+- Audit release events, actors, workflows, and artifacts.
 
-Provenance giúp consumer biết artifact được tạo từ đâu và bởi builder nào. Nó không chứng minh source code vô hại; cần kết hợp review, test, policy và bảo vệ maintainer.
+Provenance tells consumers where an artifact came from and which builder produced it. It does not prove source code is benign; combine reviews, tests, policies, and maintainer protections.
 
-## 13. Publish token và credential của release
+## 13. Publish tokens and release credentials
 
-Publish credential cho phép đưa artifact vào registry. Nếu credential bị lộ, attacker có thể publish version độc hại hoặc thay đổi metadata package.
+Publish credentials allow pushing artifacts into registries. If leaked, an attacker can publish malicious versions or alter package metadata.
 
-Kiểm soát:
+Controls:
 
-- Không lưu publish token trong repository hoặc image.
-- Dùng credential ngắn hạn hoặc trusted publishing/OIDC nếu registry hỗ trợ.
-- Giới hạn publisher identity vào package cụ thể.
-- Chỉ cấp token cho protected release workflow.
-- Không cấp token publish cho PR hoặc test job.
-- Tách publish credential khỏi signing key.
-- Có rotation/revocation và incident procedure.
-- Bật notification/audit cho publish event.
-- Dùng immutable release/version nếu hỗ trợ.
-- Kiểm tra artifact digest trước và sau khi upload.
+- Never store publish tokens in repositories or images.
+- Use short-lived credentials or trusted publishing/OIDC where supported by registries.
+- Scope publisher identities to specific packages.
+- Grant tokens only to protected release workflows.
+- Never provide publish tokens to PR or test jobs.
+- Separate publish credentials from signing keys.
+- Maintain rotation/revocation and incident procedures.
+- Enable notifications/audits for publish events.
+- Use immutable releases/versions where supported.
+- Verify artifact digests before and after uploading.
 
-Nếu nền tảng yêu cầu token dài hạn, đặt secret trong vault, hạn chế scope, kiểm tra expiry và xác định owner chịu trách nhiệm.
+If a platform requires long-lived tokens, place secrets in vaults, restrict scopes, enforce expiries, and assign accountable owners.
 
-## 14. Signing key và bảo vệ chữ ký
+## 14. Signing keys and signature protection
 
-Chữ ký package có thể giúp consumer xác minh artifact đến từ một identity được tin cậy và không bị thay đổi sau khi ký. Tuy nhiên, nếu maintainer hoặc runner có thể lấy private key thô, account takeover có thể biến thành việc ký artifact độc hại.
+Package signatures help consumers verify an artifact came from a trusted identity and remained unaltered since signing. However, if a maintainer or runner can extract raw private keys, account takeover turns into signing malicious artifacts.
 
-### Biện pháp
+### Mitigations
 
-- Giữ signing key trong KMS, HSM hoặc signing service khi phù hợp.
-- Hạn chế ai có thể yêu cầu ký và artifact nào được ký.
-- Ràng buộc signer policy với repository, commit, workflow và release context.
-- Không đặt private key trong source, runner image hoặc artifact.
-- Tách quyền quản trị key khỏi quyền publish.
-- Dùng key rotation và revocation plan.
-- Audit signing request, signer identity và digest.
-- Verify chữ ký trước khi promote hoặc deploy.
-- Bảo vệ backup và recovery của key.
+- Keep signing keys in KMS, HSM, or signing services where appropriate.
+- Restrict who can request signing and which artifacts are signed.
+- Bind signer policies to repositories, commits, workflows, and release contexts.
+- Never place private keys in source code, runner images, or artifacts.
+- Separate key administration permissions from publishing permissions.
+- Maintain key rotation and revocation plans.
+- Audit signing requests, signer identities, and digests.
+- Verify signatures prior to promoting or deploying.
+- Protect key backups and recovery.
 
-Chữ ký xác minh key/identity đã ký và nội dung khớp digest. Nếu signing identity bị chiếm hoặc policy cho phép ký mọi nội dung, chữ ký hợp lệ vẫn có thể gắn với package độc hại.
+Signatures verify the signing key/identity and that contents match the digest. If a signing identity is compromised or policy allows signing arbitrary content, valid signatures can still attach to malicious packages.
 
-## 15. Provenance, attestation và trusted publishing
+## 15. Provenance, attestations, and trusted publishing
 
-Provenance ghi lại nguồn và quy trình tạo artifact; attestation là bằng chứng có cấu trúc được ký hoặc phát hành bởi identity có thể xác minh. Trusted publishing cho phép registry tin cậy một CI identity thông qua federation thay vì dùng token publish dài hạn.
+Provenance records artifact origins and creation processes; attestations are structured evidence signed or issued by verifiable identities. Trusted publishing lets registries trust a CI identity via federation instead of long-lived publish tokens.
 
-Các claim nên được xem xét:
+Claims to examine:
 
-- Source repository và immutable commit digest.
-- Release tag và branch protection context.
-- Workflow identity và builder environment.
-- Build materials/dependency digest.
+- Source repository and immutable commit digest.
+- Release tag and branch protection context.
+- Workflow identity and builder environment.
+- Build materials/dependency digests.
 - Artifact digest.
 - Publisher/signer identity.
-- Thời điểm và kết quả policy.
+- Timestamp and policy results.
 
-### Kiểm soát
+### Controls
 
-- Xác minh issuer và trust root của attestation.
-- Kiểm tra source repository, workflow và commit thuộc policy.
-- Giới hạn OIDC trust theo audience và claims cụ thể.
-- Không dùng wildcard trust cho mọi repository nếu không cần.
-- Gắn attestation với digest, không chỉ tên/version.
-- Từ chối hoặc quarantine release thiếu provenance theo policy.
-- Lưu bằng chứng cùng package metadata.
+- Verify attestation issuers and trust roots.
+- Verify source repositories, workflows, and commits comply with policy.
+- Restrict OIDC trust by exact audience and claims.
+- Avoid wildcard trust across all repositories unless needed.
+- Bind attestations to digests, not solely names/versions.
+- Reject or quarantine releases lacking provenance per policy.
+- Store evidence alongside package metadata.
 
-Trusted publishing giảm token dài hạn nhưng không tự bảo vệ workflow. Nếu attacker sửa workflow được phép phát hành, federation vẫn có thể cấp quyền publish.
+Trusted publishing eliminates long-lived tokens but does not secure workflows by itself. If an attacker edits an authorized release workflow, federation can still grant publish rights.
 
-## 16. Domain, email và account recovery của dự án
+## 16. Project domains, emails, and account recovery
 
-Package maintainer có thể phụ thuộc vào domain và email để quản lý tài khoản, xác minh ownership, phát hành advisory hoặc khôi phục quyền. Domain bị chiếm có thể làm gián đoạn dự án hoặc hỗ trợ takeover.
+Package maintainers may rely on domains and emails to manage accounts, verify ownership, issue advisories, or recover access. A hijacked domain can disrupt projects or facilitate takeovers.
 
-Kiểm tra:
+Check:
 
-- Domain registrar có MFA mạnh và account owner rõ không?
-- DNS có được bảo vệ khỏi thay đổi trái phép không?
-- Email admin có recovery path độc lập không?
-- Mailing list và security contact có moderator không?
-- Có domain hết hạn hoặc DNS record không còn owner không?
-- Có thể nhận email reset từ domain alias cũ không?
-- Web site/documentation có link tới registry/repository chính thức không?
+- Do domain registrars enforce strong MFA and clear account owners?
+- Is DNS protected against unauthorized edits?
+- Do email admins have independent recovery paths?
+- Are mailing lists and security contacts moderated?
+- Are there expiring domains or unowned DNS records?
+- Can password reset emails be received via old domain aliases?
+- Do websites/documentation link to official registries/repositories?
 
-Biện pháp:
+Mitigations:
 
-- Bảo vệ registrar và DNS bằng MFA mạnh, role separation và alert.
-- Bật auto-renew và kiểm soát billing.
-- Giới hạn ai có thể sửa MX, TXT và domain delegation.
-- Duy trì email security contact và backup contact.
-- Thu hồi mailbox/alias của maintainer đã rời dự án.
-- Ghi rõ domain chính thức trong package metadata và documentation.
-- Theo dõi domain expiry, DNS change và certificate issuance.
+- Protect registrars and DNS with strong MFA, role separation, and alerts.
+- Enable auto-renew and govern billing.
+- Restrict who can edit MX, TXT, and domain delegations.
+- Maintain security contact emails and backup contacts.
+- Revoke mailboxes/aliases of departed maintainers.
+- Document official domains in package metadata and docs.
+- Monitor domain expiries, DNS changes, and certificate issuances.
 
-## 17. Maintainer succession và bus factor
+## 17. Maintainer succession and bus factor
 
-Dự án phụ thuộc vào một maintainer duy nhất có thể gặp rủi ro cả về availability lẫn bảo mật. Nếu người đó mất quyền truy cập, nghỉ việc hoặc không thể phản hồi sự cố, package có thể không được vá hoặc registry ownership không thể quản lý.
+Projects reliant on a single maintainer face both availability and security risks. If that individual loses access, departs, or cannot respond to incidents, packages may go unpatched or registry ownership may become unmanageable.
 
-### Rủi ro
+### Risks
 
-- Không có backup maintainer.
-- Chỉ một người có quyền publish hoặc quản trị namespace.
-- Recovery code hoặc signing key chỉ một người giữ.
-- Không có tài liệu release process.
-- Ownership transfer không có quy trình xác minh.
-- Maintainer kiệt sức và dễ bị social engineering qua yêu cầu khẩn cấp.
-- Người kế nhiệm không biết dependency graph hoặc incident history.
+- No backup maintainer.
+- Only one person holds publish or namespace admin rights.
+- Only one person holds recovery codes or signing keys.
+- Undocumented release processes.
+- Ownership transfers lacking verification procedures.
+- Burned-out maintainers vulnerable to social engineering via urgent requests.
+- Successors unfamiliar with dependency graphs or incident history.
 
-### Biện pháp
+### Mitigations
 
-- Có ít nhất một backup maintainer phù hợp.
-- Dùng nhóm/team ownership thay cho phụ thuộc một account.
-- Tài liệu hóa release, signing, registry và incident workflow.
-- Kiểm tra định kỳ quyền của backup maintainer.
-- Bảo vệ key recovery và emergency access theo dual control.
-- Có quy trình chuyển giao và thu hồi quyền cũ.
-- Duy trì security contact và lịch trực cho package quan trọng.
+- Maintain at least one appropriate backup maintainer.
+- Use team/group ownership instead of single-account dependence.
+- Document release, signing, registry, and incident workflows.
+- Periodically verify backup maintainer access.
+- Protect key recovery and emergency access with dual control.
+- Maintain handover and legacy access revocation workflows.
+- Maintain security contacts and on-call rotations for critical packages.
 
-Không cấp quyền admin rộng cho nhiều người chỉ để giảm bus factor. Thiết kế backup access có scope và audit rõ ràng.
+Do not grant broad admin rights to many individuals merely to reduce bus factor. Design backup access with explicit scopes and auditing.
 
-## 18. Maintainer social engineering và contributor abuse
+## 18. Maintainer social engineering and contributor abuse
 
-Maintainer thường nhận yêu cầu hỗ trợ, báo lỗi, đề xuất patch, tài trợ, lời mời hợp tác hoặc thông báo bảo mật. Attacker có thể lợi dụng áp lực thời gian, danh tiếng, lòng tin và quy trình cộng đồng.
+Maintainers routinely field support requests, bug reports, patch proposals, sponsorships, collaboration offers, or security notices. Attackers exploit time pressure, reputation, trust, and community norms.
 
-Các tình huống:
+Scenarios:
 
-- Contributor giả danh người dùng hoặc nhà tài trợ.
-- Yêu cầu merge hotfix khẩn cấp không qua review.
-- Gửi file, archive hoặc binary độc hại để maintainer chạy thử.
-- Mời maintainer cài IDE extension hoặc GitHub App không cần thiết.
-- Gửi advisory giả yêu cầu tải proof-of-concept.
-- Mạo danh registry support để yêu cầu token hoặc reset MFA.
-- Chiếm account contributor lâu năm rồi gửi PR có thay đổi nhỏ.
+- Contributors impersonating users or sponsors.
+- Requests to merge urgent hotfixes bypassing review.
+- Sending malicious files, archives, or binaries for maintainers to test locally.
+- Inviting maintainers to install unnecessary IDE extensions or GitHub Apps.
+- Sending fake advisories urging downloads of proof-of-concept files.
+- Impersonating registry support to demand tokens or MFA resets.
+- Hijacking long-standing contributor accounts to submit PRs with subtle changes.
 
-### Biện pháp
+### Mitigations
 
-- Không chạy file hoặc script từ issue/PR trên workstation có credential.
-- Dùng sandbox cho reproduction và test không tin cậy.
-- Xác minh yêu cầu account/recovery qua kênh chính thức.
-- Không chia sẻ token, recovery code hoặc private key qua chat/email.
-- Review app integration và OAuth permission trước khi cấp.
-- Có quy trình security report riêng và người tiếp nhận dự phòng.
-- Yêu cầu review độc lập cho thay đổi release workflow hoặc dependency.
-- Dùng issue template và disclosure channel để giảm áp lực xử lý ngoài quy trình.
+- Never execute files or scripts from issues/PRs on credentialed workstations.
+- Use sandboxes for untrusted reproductions and tests.
+- Verify account/recovery requests through official channels.
+- Never share tokens, recovery codes, or private keys over chat/email.
+- Review app integrations and OAuth permissions before granting.
+- Maintain dedicated security reporting channels and backup recipients.
+- Require independent review for release workflow or dependency changes.
+- Use issue templates and disclosure channels to resist out-of-process urgency pressure.
 
-## 19. Package takeover và ownership transfer
+## 19. Package takeover and ownership transfers
 
-Package takeover có thể xảy ra khi attacker chiếm tài khoản owner, chiếm domain/email, khai thác quy trình reclaim package hoặc nhận chuyển giao quyền publish không được xác minh. Một package bị bỏ hoang cũng có thể được chuyển cho maintainer mới.
+Package takeovers occur when attackers hijack owner accounts, hijack domains/emails, abuse package reclamation workflows, or receive unverified publish transfers. Abandoned packages may also be transferred to new maintainers.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Ai có quyền transfer package/repository?
-- Có thông báo tới owner hiện tại và backup contact không?
-- Có thời gian chờ hoặc xác minh độc lập trước transfer không?
-- Package bị abandoned có quy trình reclaim chính thức không?
-- Namespace có bị giải phóng sau khi xóa package không?
-- Tên package có thể bị đăng ký lại bởi người khác không?
-- Consumer có pin source/namespace rõ không?
+- Who has authority to transfer packages/repositories?
+- Are current owners and backup contacts notified?
+- Is there a waiting period or independent verification prior to transfer?
+- Is there a formal reclamation process for abandoned packages?
+- Is the namespace released after package deletion?
+- Can a package name be re-registered by someone else?
+- Do consumers pin clear sources/namespaces?
 
-Biện pháp:
+Mitigations:
 
-- Hạn chế transfer/delete quyền package.
-- Yêu cầu xác minh nhiều kênh cho ownership transfer.
-- Giữ audit lịch sử owner và publisher.
-- Dùng namespace organization có governance.
-- Không tái sử dụng tên package đã có consumer mà không có kế hoạch chuyển tiếp.
-- Thông báo consumer về thay đổi owner/publisher.
-- Xác minh release mới sau transfer bằng provenance và review độc lập.
+- Restrict package transfer/delete permissions.
+- Require multi-channel verification for ownership transfers.
+- Retain audit histories of owners and publishers.
+- Use governed organization namespaces.
+- Never reuse package names with active consumers without a transition plan.
+- Notify consumers of owner/publisher changes.
+- Verify new post-transfer releases with provenance and independent review.
 
-## 20. Security advisory và coordinated disclosure
+## 20. Security advisories and coordinated disclosure
 
-Maintainer cần có cách tiếp nhận báo cáo lỗ hổng mà không buộc người báo cáo công khai chi tiết khai thác trước khi bản vá sẵn sàng.
+Maintainers need a way to receive vulnerability reports without forcing reporters to disclose exploit details publicly before patches are ready.
 
-### Thành phần quy trình
+### Workflow components
 
-- Security policy hoặc SECURITY.md.
-- Kênh liên hệ bảo mật được giám sát.
-- Backup contact khi maintainer chính vắng mặt.
-- Quy trình xác minh báo cáo và severity.
-- Phương thức chia sẻ reproduction an toàn.
-- Phân công người vá và reviewer.
-- Release bản sửa và advisory.
-- Kế hoạch thông báo consumer.
-- Quy trình CVE/CNA hoặc ecosystem advisory nếu phù hợp.
+- Security policy or `SECURITY.md`.
+- Monitored security contact channel.
+- Backup contact when the primary maintainer is unavailable.
+- Process to validate reports and severity.
+- Secure method for sharing reproductions.
+- Assignment of patch authors and reviewers.
+- Patch release and advisory publication.
+- Consumer notification plan.
+- CVE/CNA or ecosystem advisory process where applicable.
 
-### Kiểm soát
+### Controls
 
-- Không yêu cầu reporter gửi secret hoặc dữ liệu production.
-- Giới hạn quyền truy cập issue bảo mật.
-- Không công khai chi tiết khai thác trước khi có phối hợp phù hợp.
-- Duy trì thời gian phản hồi và escalation.
-- Kiểm tra patch bằng test regression.
-- Phát hành bản sửa và advisory với affected/fixed version rõ.
-- Thông báo registry và downstream consumer khi cần.
-- Lưu audit và quyết định disclosure.
+- Never require reporters to submit secrets or production data.
+- Restrict access to security issues.
+- Do not disclose exploit details publicly prior to appropriate coordination.
+- Maintain response timelines and escalation paths.
+- Validate patches with regression tests.
+- Publish fixes and advisories with clear affected/fixed versions.
+- Notify registries and downstream consumers when needed.
+- Retain audits and disclosure decisions.
 
-Không phải mọi dự án có cùng nguồn lực hoặc nghĩa vụ disclosure. Cần công bố kênh liên hệ và kỳ vọng phản hồi thực tế.
+Not every project shares identical resources or disclosure obligations. Publish realistic contact channels and response expectations.
 
-## 21. Package release và version integrity
+## 21. Package releases and version integrity
 
-Maintainer có thể tạo tag, changelog, package archive, container image hoặc metadata release. Sai khác giữa source tag và artifact có thể khiến consumer không nhận đúng code đã review.
+Maintainers may create tags, changelogs, package archives, container images, or release metadata. Divergence between source tags and artifacts can prevent consumers from receiving the exact reviewed code.
 
-Kiểm tra:
+Check:
 
-- Tag có được tạo từ commit đã review không?
-- Tag có immutable hoặc protected không?
-- Artifact có được build từ tag hay từ branch thay đổi?
-- Có thể publish lại cùng version không?
-- Changelog và package metadata có phản ánh đúng source không?
-- Artifact digest có được lưu và công bố không?
-- Có thể xóa/overwrite release mà không có audit không?
-- Registry có hỗ trợ immutable version hoặc provenance không?
+- Are tags created from reviewed commits?
+- Are tags immutable or protected?
+- Are artifacts built from tags or mutable branches?
+- Can the same version be republished?
+- Do changelogs and package metadata accurately reflect source?
+- Are artifact digests stored and published?
+- Can releases be deleted/overwritten without auditing?
+- Does the registry support immutable versions or provenance?
 
-Biện pháp:
+Mitigations:
 
-- Bảo vệ release tag và version.
-- Gắn artifact với commit digest.
-- Dùng version bất biến và cấm overwrite khi có thể.
-- Lưu checksum và provenance.
-- Tách quyền tạo tag khỏi quyền publish.
-- Kiểm tra package archive sau khi upload.
-- Theo dõi publish/delete event.
-- Có quy trình yanking/quarantine version bị compromise.
+- Protect release tags and versions.
+- Bind artifacts to commit digests.
+- Use immutable versions and prohibit overwrites where possible.
+- Store checksums and provenance.
+- Separate tag creation permissions from publish permissions.
+- Inspect package archives post-upload.
+- Monitor publish/delete events.
+- Maintain workflows to yank/quarantine compromised versions.
 
-Version string giống nhau không đảm bảo nội dung package giống nhau nếu registry cho phép overwrite. Dùng digest để định danh nội dung.
+Identical version strings do not guarantee identical package contents if registries permit overwrites. Use digests to identify content.
 
-## 22. Maintainer của package nội bộ
+## 22. Maintainers of internal packages
 
-Package nội bộ thường được dùng giữa nhiều service hoặc team. Rủi ro có thể đến từ quyền source control, registry private, CI secret, developer workstation và sự phụ thuộc vào một nhóm nhỏ.
+Internal packages are typically shared across multiple services or teams. Risks can stem from source control rights, private registries, CI secrets, developer workstations, and reliance on small teams.
 
-Các điểm cần kiểm tra:
+Points to inspect:
 
-- Ai có quyền publish package nội bộ?
-- Team nào có quyền đọc, ghi hoặc xóa namespace?
-- Có phân tách dev, staging và production package không?
-- Private registry có thể fallback sang public source không?
-- Package có owner và support lifecycle không?
-- Release có required review và provenance không?
-- Service consumer có pin version/digest không?
-- Nhân sự rời nhóm có bị thu hồi quyền ở cả source và registry không?
+- Who holds permission to publish internal packages?
+- Which teams hold read, write, or delete rights on namespaces?
+- Are dev, staging, and production packages separated?
+- Can private registries fall back to public sources?
+- Do packages have owners and support lifecycles?
+- Do releases enforce required reviews and provenance?
+- Do consumer services pin versions/digests?
+- Are departing staff stripped of rights across both source and registries?
 
-Biện pháp:
+Mitigations:
 
-- Quản lý package owner trong service catalog hoặc registry metadata.
-- Dùng team-based permission và scoped publisher.
-- Tách namespace theo domain/environment khi cần.
-- Dùng CI identity thay credential cá nhân.
-- Review package dependency và release workflow.
-- Có deprecation và migration policy.
-- Theo dõi consumer và artifact bị ảnh hưởng khi package nội bộ bị compromise.
+- Track package owners in service catalogs or registry metadata.
+- Use team-based permissions and scoped publishers.
+- Separate namespaces by domain/environment where needed.
+- Use CI identities instead of personal credentials.
+- Review package dependencies and release workflows.
+- Maintain deprecation and migration policies.
+- Track affected consumers and artifacts when internal packages are compromised.
 
-Không xem private registry là đáng tin mặc định. Quyền truy cập, quy trình publish và nguồn gốc artifact vẫn cần kiểm soát.
+Do not treat private registries as implicitly trustworthy. Access controls, publishing processes, and artifact origins still require governance.
 
-## 23. Maintainer và package ecosystem
+## 23. Maintainers and package ecosystems
 
-Mỗi ecosystem có mô hình quyền và phát hành khác nhau. Cần đánh giá theo cơ chế thật của registry và source control.
+Each ecosystem has distinct permission and publishing models. Evaluate according to the actual mechanisms of the registry and source control platform.
 
-| Ecosystem | Tài sản maintainer thường gặp | Điểm cần kiểm tra |
+| Ecosystem | Common maintainer assets | Points to inspect |
 |---|---|---|
-| npm | npm account, organization, package scope, automation token | 2FA, trusted publishing, granular token và package access |
-| PyPI | PyPI account, project owner/maintainer, publisher | 2FA, trusted publisher, project role và release history |
-| RubyGems | RubyGems account, gem owner và API key | MFA, key scope, owner transfer và gem ownership |
-| Maven Central | Namespace, publishing account và signing material | Namespace verification, release staging và signing |
-| NuGet | Package owner, organization và API key | Key scope/expiry, owner permission và package reservation |
-| crates.io | Crate owner/team và API token | Token scope, owner list và publish workflow |
-| Go modules | Repository owner và module path | Tag/source integrity, proxy behavior và module checksum |
-| Container registry | Repository/namespace, robot account và registry role | Push/pull/delete, immutable tag, signing và retention |
+| npm | npm account, organization, package scope, automation tokens | 2FA, trusted publishing, granular tokens, and package access |
+| PyPI | PyPI account, project owner/maintainer, publisher | 2FA, trusted publishers, project roles, and release history |
+| RubyGems | RubyGems account, gem owner, and API keys | MFA, key scopes, owner transfers, and gem ownership |
+| Maven Central | Namespace, publishing account, and signing material | Namespace verification, release staging, and signing |
+| NuGet | Package owner, organization, and API keys | Key scope/expiry, owner permissions, and package reservations |
+| crates.io | Crate owner/team and API tokens | Token scopes, owner lists, and publish workflows |
+| Go modules | Repository owner and module path | Tag/source integrity, proxy behavior, and module checksums |
+| Container registry | Repository/namespace, robot accounts, and registry roles | Push/pull/delete, immutable tags, signing, and retention |
 
-Tên cơ chế và khả năng của provider thay đổi theo thời gian. Xác minh tài liệu hiện hành của registry trước khi thiết kế policy; không suy ra mọi ecosystem có cùng mô hình MFA, trusted publishing hoặc immutable version.
+Provider mechanism names and capabilities evolve over time. Verify current registry documentation before designing policies; do not assume all ecosystems share identical MFA, trusted publishing, or immutable version models.
 
-## 24. Monitoring và phát hiện hành vi maintainer bất thường
+## 24. Monitoring and detecting anomalous maintainer behavior
 
-Theo dõi maintainer cần bao phủ account, repository, registry, release pipeline và signing service. Đăng nhập thành công không phải dấu hiệu duy nhất cần quan sát.
+Monitoring maintainers must cover accounts, repositories, registries, release pipelines, and signing services. Successful logins are not the sole indicator to observe.
 
-### Event nên ghi
+### Events to log
 
-- Login, MFA enrollment/removal, recovery và session revoke.
-- OAuth app consent và token creation.
-- SSH key, deploy key và personal access token change.
-- Team membership, role và repository permission change.
-- Branch protection, CODEOWNERS và workflow change.
-- Tag creation/deletion và release publish.
-- Package owner, publisher hoặc namespace transfer.
-- Publish, overwrite, yank, delete và unpublish event.
-- Signing request, key policy change và attestation issue.
-- Security advisory access và disclosure workflow.
+- Logins, MFA enrollments/removals, recoveries, and session revocations.
+- OAuth app consents and token creations.
+- SSH key, deploy key, and personal access token changes.
+- Team membership, role, and repository permission changes.
+- Branch protection, `CODEOWNERS`, and workflow changes.
+- Tag creations/deletions and release publications.
+- Package owner, publisher, or namespace transfers.
+- Publish, overwrite, yank, delete, and unpublish events.
+- Signing requests, key policy changes, and attestation issuances.
+- Security advisory accesses and disclosure workflows.
 
-### Cảnh báo
+### Alerts
 
-- Maintainer login từ thiết bị hoặc vị trí mới có risk cao.
-- MFA bị tắt hoặc recovery method thay đổi.
-- Token mới có scope rộng hoặc thời hạn dài.
-- Publisher mới được thêm ngoài change process.
-- Release ngoài lịch sử hoặc ngoài workflow được phép.
-- Package version bị overwrite hoặc artifact digest thay đổi.
-- Workflow/branch protection bị nới lỏng.
-- Signing key được sử dụng bởi workflow không dự kiến.
-- Ownership transfer hoặc package delete bất thường.
-- Nhiều package được publish liên tiếp từ cùng identity.
+- Maintainer logins from new high-risk devices or locations.
+- MFA disabled or recovery methods altered.
+- New tokens created with broad scopes or long lifetimes.
+- New publishers added outside change processes.
+- Releases outside historical patterns or authorized workflows.
+- Overwritten package versions or altered artifact digests.
+- Relaxed workflow/branch protections.
+- Signing keys invoked by unexpected workflows.
+- Unusual ownership transfers or package deletions.
+- Multiple packages published sequentially from the same identity.
 
-### Metadata cần giữ
+### Metadata to retain
 
-- Actor và effective identity.
+- Actor and effective identity.
 - Package/repository/namespace.
-- Action và permission scope.
+- Action and permission scope.
 - Source IP/device/session.
-- Commit/tag/version và artifact digest.
+- Commit/tag/version and artifact digest.
 - Workflow/builder/signer identity.
 - Approval/reason/change record.
-- Result, timestamp và correlation ID.
+- Result, timestamp, and correlation ID.
 
-Không log password, token, private key hoặc recovery code. Audit cần được gửi tới hệ thống có quyền truy cập tách biệt khỏi maintainer đang được giám sát.
+Do not log passwords, tokens, private keys, or recovery codes. Audits must ship to systems whose access is segregated from the maintainers being monitored.
 
 ## 25. Maintainer incident response
 
-Khi nghi ngờ tài khoản maintainer, repository hoặc publish pipeline bị compromise, cần xác định cả credential lẫn package artifact có thể bị ảnh hưởng.
+When a maintainer account, repository, or publish pipeline is suspected compromised, identify both potentially exposed credentials and potentially impacted package artifacts.
 
-### Quy trình phản ứng
+### Response workflow
 
-1. Xác định package, namespace, repository, maintainer và khoảng thời gian nghi ngờ.
-2. Revoke session, token, SSH key và OAuth grant có nguy cơ bị lộ.
-3. Tạm dừng publish hoặc chuyển package sang quarantine theo khả năng registry.
-4. Bảo toàn audit log, release metadata, CI log và artifact digest.
-5. Kiểm tra thay đổi source, workflow, branch protection, tag và publisher membership.
-6. Xác định package version nào được publish trong thời gian ảnh hưởng.
-7. Kiểm tra signing request, provenance và builder identity.
-8. Thu hồi signing credential hoặc cập nhật trust policy nếu cần.
-9. Phát hành bản sửa từ môi trường và identity đã xác minh.
-10. Thông báo consumer, registry và ecosystem security contact theo quy trình.
-11. Kiểm tra các package khác dùng chung maintainer, token, runner hoặc namespace.
-12. Khôi phục quyền với least privilege và thêm backup maintainer.
-13. Thực hiện post-incident review và cập nhật detection.
+1. Identify affected packages, namespaces, repositories, maintainers, and suspected timeframe.
+2. Revoke potentially exposed sessions, tokens, SSH keys, and OAuth grants.
+3. Halt publishing or quarantine packages per registry capabilities.
+4. Preserve audit logs, release metadata, CI logs, and artifact digests.
+5. Inspect changes to source, workflows, branch protections, tags, and publisher memberships.
+6. Identify which package versions were published during the affected window.
+7. Inspect signing requests, provenance, and builder identities.
+8. Revoke signing credentials or update trust policies if needed.
+9. Publish clean fixes from verified environments and identities.
+10. Notify consumers, registries, and ecosystem security contacts per process.
+11. Inspect other packages sharing maintainers, tokens, runners, or namespaces.
+12. Restore access with least privilege and add backup maintainers.
+13. Conduct post-incident review and update detections.
 
-Chỉ reset mật khẩu không đủ nếu attacker đã tạo token, SSH key, OAuth app, publisher identity hoặc workflow mới. Cần rà soát mọi đường truy cập bền vững và artifact đã được phát hành.
+Merely resetting passwords is insufficient if attackers created new tokens, SSH keys, OAuth apps, publisher identities, or workflows. Audit all persistence paths and released artifacts.
 
-## 26. Package quarantine, yanking và consumer notification
+## 26. Package quarantine, yanking, and consumer notification
 
-Khi một release bị nghi ngờ, maintainer cần phối hợp với registry và consumer để hạn chế tải mới và xử lý artifact đã được sử dụng.
+When a release is suspected compromised, maintainers must coordinate with registries and consumers to stop new downloads and handle already-used artifacts.
 
-Các hành động có thể gồm:
+Actions may include:
 
-- Mark version deprecated hoặc yanked theo khả năng ecosystem.
-- Block/quarantine package version trong registry proxy.
-- Revoke publisher token và signer trust.
-- Phát hành version sạch với source và provenance mới.
-- Cập nhật advisory nêu affected version và fixed version.
-- Thông báo consumer và cung cấp hướng dẫn nâng cấp.
-- Theo dõi package mirror/cache và artifact repository downstream.
-- Xác định liệu package đã được vendored hoặc đóng gói vào container.
+- Marking versions deprecated or yanked as supported by the ecosystem.
+- Blocking/quarantining package versions in internal registry proxies.
+- Revoking publisher tokens and signer trust.
+- Releasing a clean version with fresh source and provenance.
+- Updating advisories stating affected versions and fixed versions.
+- Notifying consumers and supplying upgrade instructions.
+- Monitoring downstream package mirrors/caches and artifact repositories.
+- Determining whether the package was vendored or packaged into containers.
 
-Yank/unpublish có thể không xóa bản sao đã tải, cache hoặc lockfile. Incident response cần xác định consumer bị ảnh hưởng và yêu cầu rebuild/redeploy nếu cần.
+Yanking/unpublishing may not erase already downloaded copies, caches, or lockfiles. Incident response must locate affected consumers and require rebuilds/redeploys where necessary.
 
-## 27. Succession, continuity và emergency release
+## 27. Succession, continuity, and emergency releases
 
-Maintainer có thể vắng mặt khi xảy ra lỗ hổng nghiêm trọng hoặc outage. Quy trình emergency cần cho phép phát hành bản sửa kịp thời mà vẫn có accountability.
+Maintainers may be unavailable during severe vulnerabilities or outages. Emergency workflows must permit timely fixes while preserving accountability.
 
-Biện pháp:
+Mitigations:
 
-- Có backup maintainer với quyền đã xác minh.
-- Duy trì security contact và escalation path.
-- Tài liệu hóa release process và signer recovery.
-- Có quy trình emergency approval và ghi lý do.
-- Dùng dual control cho key recovery hoặc namespace transfer.
-- Không chia sẻ account cá nhân để thay người vắng mặt.
-- Sau emergency release, thực hiện review độc lập và đối chiếu artifact.
-- Thu hồi quyền tạm và credential được tạo trong sự cố.
+- Maintain backup maintainers with verified privileges.
+- Maintain security contacts and escalation paths.
+- Document release processes and signer recovery.
+- Maintain emergency approval workflows with recorded justifications.
+- Enforce dual control for key recovery or namespace transfers.
+- Never share personal accounts to cover absent maintainers.
+- Following emergency releases, conduct independent reviews and artifact reconciliation.
+- Revoke temporary privileges and credentials created during the incident.
 
-## 28. Maintainer policy và governance
+## 28. Maintainer policies and governance
 
-Chính sách maintainer nên xác định trách nhiệm, điều kiện cấp quyền và cách xử lý thay đổi nhạy cảm. Policy cần đủ rõ để maintainer biết hành động nào cần review hoặc approval.
+Maintainer policies should define responsibilities, eligibility for privileges, and handling of sensitive changes. Policies must be clear enough for maintainers to know which actions require review or approval.
 
-Các nội dung nên có:
+Recommended contents:
 
-- Tiêu chí trở thành maintainer và cách xác minh identity.
-- Vai trò, scope và quyền mặc định.
-- MFA và endpoint requirements.
-- Quy trình review/merge/release.
-- Quy tắc token, signing key và secret handling.
-- Cách quản lý contributor và automation.
-- Security advisory và disclosure.
-- Package transfer, succession và decommission.
-- Incident response và consumer notification.
-- Access review, audit retention và exception.
+- Criteria to become a maintainer and identity verification procedures.
+- Roles, scopes, and default permissions.
+- MFA and endpoint requirements.
+- Review/merge/release processes.
+- Token, signing key, and secret handling rules.
+- Contributor and automation management.
+- Security advisories and disclosure.
+- Package transfers, succession, and decommissioning.
+- Incident response and consumer notification.
+- Access reviews, audit retention, and exceptions.
 
-### Review định kỳ
+### Periodic reviews
 
-- Kiểm tra maintainer còn hoạt động và còn cần quyền không.
-- Xác minh backup contact và succession.
-- Review publisher/token/SSH key và last-used.
-- Kiểm tra branch protection và workflow permission.
-- Đối chiếu package owner ở source control với registry.
-- Kiểm tra signer policy và provenance verification.
-- Đóng ngoại lệ đã hết hạn.
+- Verify maintainers remain active and still require permissions.
+- Verify backup contacts and succession.
+- Review publishers/tokens/SSH keys and last-used timestamps.
+- Inspect branch protections and workflow permissions.
+- Reconcile package owners across source control and registries.
+- Inspect signer policies and provenance verification.
+- Close expired exceptions.
 
-## 29. Controlled validation và kiểm thử
+## 29. Controlled validation and testing
 
-Kiểm thử chỉ thực hiện trên repository, package namespace, registry account, CI workflow và identity được phê duyệt. Dùng package thử nghiệm vô hại và registry sandbox. Không thử chiếm tài khoản maintainer thật, publish package độc hại lên public registry hoặc làm gián đoạn release production.
+Testing is performed only on approved repositories, package namespaces, registry accounts, CI workflows, and identities. Use benign test packages and sandbox registries. Never attempt to compromise real maintainer accounts, publish malicious packages to public registries, or disrupt production releases.
 
-Các bước xác minh:
+Verification steps:
 
-1. Đối chiếu maintainer list với repository, registry và IdP.
-2. Xác minh MFA, recovery và session policy cho account có quyền publish.
-3. Kiểm tra role separation giữa reviewer, merger, publisher và registry admin.
-4. Xác minh branch protection, CODEOWNERS và required review.
-5. Kiểm tra token scope, expiry, owner và last-used.
-6. Xác minh CI publish identity không dùng credential cá nhân nếu có thể.
-7. Kiểm tra release workflow chạy từ protected source và runner phù hợp.
-8. Xác minh signing key nằm ngoài runner và signer policy giới hạn.
-9. Kiểm tra provenance/attestation gắn với artifact digest.
-10. Dùng package thử nghiệm để xác minh publish, immutable version và audit.
-11. Kiểm tra notification khi thêm publisher, đổi MFA hoặc transfer ownership.
-12. Xác minh backup maintainer và emergency release workflow.
-13. Kiểm tra quy trình revoke token/session và quarantine release.
-14. Đối chiếu consumer notification và hướng dẫn xử lý version bị ảnh hưởng.
+1. Reconcile maintainer lists across repositories, registries, and IdPs.
+2. Verify MFA, recovery, and session policies for accounts with publishing rights.
+3. Verify role separation among reviewers, mergers, publishers, and registry admins.
+4. Verify branch protections, `CODEOWNERS`, and required reviews.
+5. Inspect token scopes, expiries, owners, and last-used timestamps.
+6. Verify CI publish identities avoid personal credentials where possible.
+7. Verify release workflows execute from protected sources and appropriate runners.
+8. Verify signing keys reside off runners with constrained signer policies.
+9. Verify provenance/attestations bind to artifact digests.
+10. Use a test package to verify publishing, immutable versions, and audits.
+11. Verify alerts when adding publishers, changing MFA, or transferring ownership.
+12. Verify backup maintainers and emergency release workflows.
+13. Test token/session revocation and release quarantine workflows.
+14. Reconcile consumer notifications and remediation instructions for affected versions.
 
-### Tiêu chí hoàn tất
+### Completion criteria
 
-- Mọi package có owner và backup contact.
-- Maintainer identity được xác minh và bảo vệ bằng MFA mạnh.
-- Quyền source, review, publish và registry admin được phân tách hợp lý.
-- Token và key có scope, owner, expiry và rotation/revoke process.
-- Release chỉ xuất phát từ source và workflow được bảo vệ.
-- Artifact có digest, signature/provenance theo policy.
-- Audit bao phủ account, permission, release và package ownership change.
-- Có quy trình incident response, quarantine và consumer notification.
+- Every package has an owner and backup contact.
+- Maintainer identities are verified and protected by strong MFA.
+- Source, review, publish, and registry admin permissions are appropriately separated.
+- Tokens and keys have scopes, owners, expiries, and rotation/revocation processes.
+- Releases originate solely from protected sources and workflows.
+- Artifacts carry digests, signatures/provenance per policy.
+- Audits cover accounts, permissions, releases, and package ownership changes.
+- Incident response, quarantine, and consumer notification procedures exist.
 
-## 30. Lỗi quản lý thường gặp
+## 30. Common management mistakes
 
-| Lỗi | Rủi ro | Biện pháp |
+| Mistake | Risk | Mitigation |
 |---|---|---|
-| Một account có quyền admin ở repository, registry và signer | Account takeover tạo release độc hại | Tách quyền và dùng signer service |
-| Maintainer không bật MFA mạnh | Phishing/credential theft | Passkey/security key và conditional access |
-| Token publish dài hạn, scope rộng | Credential bị lạm dụng lâu dài | Token ngắn hạn hoặc trusted publishing |
-| Không có backup maintainer | Không thể vá hoặc phản ứng khi owner vắng mặt | Succession và backup role |
-| Review và publish do cùng một identity không có kiểm soát | Thay đổi không được kiểm tra độc lập | Separation of duties hoặc approval bổ sung |
-| Branch protection có thể bypass không audit | Merge trái phép vào release branch | Hạn chế bypass và immutable audit |
-| Registry owner không khớp repository owner | Quyền publish còn sót hoặc bị takeover | Đối chiếu source/registry ownership |
-| Release thủ công từ workstation | Khó tái lập và dễ lộ credential | Protected CI release và provenance |
-| Signing key nằm trong runner | Runner compromise có thể ký package độc hại | KMS/HSM/external signer |
-| Ownership transfer không xác minh | Package takeover | Multi-channel verification và audit |
-| Không theo dõi package version bị compromise | Consumer tiếp tục tải artifact độc hại | Quarantine/yank và notification |
-| Security contact không hoạt động | Lỗ hổng không được xử lý kịp | Backup contact và escalation |
+| Single account holds admin across repo, registry, and signer | Account takeover produces malicious releases | Separate permissions and use signer services |
+| Maintainers lack strong MFA | Phishing/credential theft | Passkeys/security keys and conditional access |
+| Long-lived, broadly scoped publish tokens | Prolonged credential abuse | Short-lived tokens or trusted publishing |
+| No backup maintainer | Unable to patch or respond when owner is unavailable | Succession and backup roles |
+| Review and publish performed by same identity unchecked | Unreviewed changes lack independent oversight | Separation of duties or supplemental approval |
+| Branch protections bypassable without audit | Unauthorized merges to release branches | Restrict bypasses and enforce immutable audits |
+| Registry owner mismatches repository owner | Stale publish rights or takeover risk | Reconcile source/registry ownership |
+| Manual releases from workstations | Hard to reproduce and exposes credentials | Protected CI releases and provenance |
+| Signing keys stored on runners | Runner compromise signs malicious packages | KMS/HSM/external signers |
+| Unverified ownership transfers | Package takeover | Multi-channel verification and auditing |
+| Failing to monitor compromised package versions | Consumers keep pulling malicious artifacts | Quarantine/yank and notifications |
+| Inactive security contact | Vulnerabilities go unhandled | Backup contacts and escalation |
 
-## 31. Ưu tiên rủi ro
+## 31. Risk prioritization
 
-Đánh giá dựa trên quyền của maintainer, mức độ phổ biến/quan trọng của package, khả năng phát hành, độ mạnh của quy trình và số consumer có thể bị ảnh hưởng.
+Evaluate based on maintainer privileges, package popularity/criticality, release capabilities, workflow strength, and number of potentially affected consumers.
 
-| Tình huống | Tác động tiềm tàng | Ưu tiên |
+| Scenario | Potential impact | Priority |
 |---|---|---|
-| Tài khoản publisher của package được dùng rộng bị chiếm | Phát hành mã độc tới nhiều consumer | Rất cao |
-| Token publish dài hạn có quyền toàn namespace | Chiếm quyền phát hành nhiều package | Rất cao |
-| Maintainer có thể sửa source, workflow, ký và publish không review | Bỏ qua nhiều trust boundary | Rất cao |
-| Signing key có thể đọc từ workstation/runner | Ký artifact độc hại sau compromise | Cao |
-| Package không có backup maintainer hoặc security contact | Chậm vá và không xử lý incident | Cao |
-| Ownership transfer hoặc publisher change không có alert | Takeover khó phát hiện | Cao |
-| Maintainer chỉ có quyền review, không có publish | Blast radius thấp hơn nhưng vẫn cần bảo vệ account | Theo dõi |
-| Package ít được dùng, có owner và release process rõ | Rủi ro phụ thuộc exposure và consumer | Theo dõi |
+| Publisher account for a widely used package is compromised | Malicious code shipped to many consumers | Very high |
+| Long-lived publish token with namespace-wide rights | Release hijacking across multiple packages | Very high |
+| Maintainer can edit source, workflow, sign, and publish unreviewed | Bypasses multiple trust boundaries | Very high |
+| Signing key readable from workstations/runners | Signs malicious artifacts post-compromise | High |
+| Package lacks backup maintainer or security contact | Delayed patches and unaddressed incidents | High |
+| Unalerted ownership transfer or publisher change | Hard-to-detect takeover | High |
+| Maintainer holds only review rights, no publish rights | Lower blast radius yet account still needs protection | Monitor |
+| Low-usage package with clear owner and release process | Risk depends on exposure and consumers | Monitor |
 
-Không xếp hạng chỉ dựa trên số maintainer hoặc lượt tải. Cần xem quyền thực tế, package namespace, khả năng ký/phát hành và artifact mà consumer tin cậy.
+Do not rank solely by maintainer count or downloads. Examine effective permissions, package namespaces, signing/publishing capability, and artifacts trusted by consumers.
 
-## 32. Quản lý thay đổi và vòng đời maintainer
+## 32. Change management and maintainer lifecycles
 
-Quyền maintainer thay đổi khi có người mới, người rời dự án, package transfer, đổi registry hoặc thay release workflow. Mỗi thay đổi cần cập nhật inventory và xác minh credential cũ.
+Maintainer privileges change when new members join, depart, packages transfer, registries switch, or release workflows change. Every change must update the inventory and audit legacy credentials.
 
-| Giai đoạn | Việc cần làm |
+| Stage | Required actions |
 |---|---|
-| Onboarding | Xác minh identity, MFA, thiết bị và nhiệm vụ |
-| Cấp quyền | Gán role tối thiểu theo package/repository |
-| Review | Kiểm tra quyền merge, publish, signer và registry |
-| Release | Dùng protected workflow, approval và provenance |
-| Access review | Kiểm tra member, token, key và last-used |
-| Thay đổi vai trò | Thu hẹp hoặc chuyển quyền, rotate credential liên quan |
-| Offboarding | Revoke session, token, SSH key, OAuth grant và registry role |
-| Transfer | Xác minh owner mới, backup maintainer và consumer communication |
-| Incident | Quarantine release, revoke credential và khôi phục trust |
+| Onboarding | Verify identity, MFA, devices, and duties |
+| Provisioning | Assign minimal role per package/repository |
+| Review | Check merge, publish, signer, and registry permissions |
+| Release | Use protected workflows, approvals, and provenance |
+| Access review | Audit members, tokens, keys, and last-used timestamps |
+| Role change | Narrow or transfer rights, rotate related credentials |
+| Offboarding | Revoke sessions, tokens, SSH keys, OAuth grants, and registry roles |
+| Transfer | Verify new owner, backup maintainer, and consumer communication |
+| Incident | Quarantine releases, revoke credentials, and restore trust |
 
-Không chỉ xóa user khỏi repository. Cần kiểm tra registry, organization, IdP, CI secret, signing service, domain/email và integration để thu hồi mọi quyền còn lại.
+Do not merely remove users from the repository. Audit registries, organizations, IdPs, CI secrets, signing services, domains/emails, and integrations to revoke all residual permissions.
 
-## 33. Ví dụ áp dụng: bảo vệ maintainer của package phổ biến
+## 33. Applied example: securing maintainers of a popular package
 
-Một nhóm duy trì thư viện mã nguồn mở được nhiều ứng dụng sử dụng. Ba maintainer có quyền merge; một trong số đó giữ token publish dài hạn trên workstation. Release được tạo thủ công từ máy cá nhân, signing key nằm trong home directory và registry cho phép thêm publisher mà không có approval thứ hai.
+A team maintains an open-source library used across many applications. Three maintainers hold merge rights; one keeps a long-lived publish token on a workstation. Releases are built manually from a personal laptop, signing keys sit in a home directory, and the registry allows adding publishers without a second approval.
 
-Một maintainer nhận email giả danh registry support, đăng nhập vào trang phishing và để lộ session. Attacker thêm publisher mới, tạo release có thay đổi trong install script và publish package. Một số consumer tự động cập nhật phiên bản mới.
+One maintainer receives an email impersonating registry support, logs into a phishing site, and leaks a session. The attacker adds a new publisher, cuts a release modifying an install script, and publishes the package. Several consumers automatically pull the new version.
 
-Nhóm phản ứng:
+The team responds:
 
-1. Tạm dừng publish và quarantine version bị nghi ngờ.
-2. Revoke session, token, SSH key và OAuth grant của account bị chiếm.
-3. Kiểm tra publisher list, release history, workflow và signing event.
-4. Xác định artifact digest, thời điểm publish và consumer có thể bị ảnh hưởng.
-5. Phát hành advisory và thông báo consumer theo quy trình.
-6. Tạo release sạch từ commit đã review trên runner ephemeral.
-7. Chuyển signing sang external signer và publish bằng trusted CI identity.
-8. Thêm backup maintainer và required approval cho publisher change.
+1. Pause publishing and quarantine suspected versions.
+2. Revoke sessions, tokens, SSH keys, and OAuth grants of the compromised account.
+3. Audit publisher lists, release history, workflows, and signing events.
+4. Identify artifact digests, publish timestamps, and potentially affected consumers.
+5. Publish an advisory and notify consumers per process.
+6. Cut a clean release from a reviewed commit on an ephemeral runner.
+7. Migrate signing to an external signer and publish via a trusted CI identity.
+8. Add backup maintainers and required approvals for publisher changes.
 
-Nhóm thiết kế lại:
+The team redesigns controls:
 
-| Thành phần | Trước đây | Sau khi gia cố |
+| Component | Before | After hardening |
 |---|---|---|
-| Maintainer login | Password và MFA chưa đồng nhất | SSO/MFA phishing-resistant |
-| Publisher | Token cá nhân dài hạn | CI identity ngắn hạn, package scope |
-| Release | Manual từ workstation | Protected release workflow |
-| Review | Một maintainer có thể tự merge | Required review độc lập |
-| Signing | Private key trên workstation | External signer với policy |
-| Registry owner | Thay đổi không có approval thứ hai | Dual control và audit |
-| Backup | Không có người dự phòng | Backup maintainer được kiểm tra |
-| Incident | Liên hệ qua email cá nhân | Security contact và escalation rõ |
+| Maintainer login | Passwords and inconsistent MFA | Phishing-resistant SSO/MFA |
+| Publisher | Long-lived personal tokens | Short-lived CI identity, package-scoped |
+| Release | Manual from workstations | Protected release workflow |
+| Review | Single maintainer can self-merge | Independent required reviews |
+| Signing | Private keys on workstations | Policy-enforced external signer |
+| Registry owner | Changes without second approval | Dual control and auditing |
+| Backup | No backup maintainer | Vetted backup maintainer |
+| Incident | Personal email contact | Clear security contact and escalation |
 
-Kiểm thử sau thay đổi xác minh contributor không thể publish, maintainer chỉ publish package được giao, release workflow chỉ chạy từ protected tag, signer từ chối artifact không có provenance hợp lệ và publisher transfer tạo alert. Nhóm cũng diễn tập revoke token và quarantine release bằng package thử nghiệm.
+Post-change testing verifies contributors cannot publish, maintainers publish only assigned packages, release workflows run only from protected tags, the signer rejects artifacts lacking valid provenance, and publisher transfers trigger alerts. The team also drills token revocation and release quarantine using a test package.
 
-Ví dụ cho thấy maintainer không chỉ là người viết code. Họ kiểm soát một phần trust chain từ source tới artifact, nên identity, release process và continuity đều cần được bảo vệ.
+This example illustrates that maintainers are not merely code authors. They govern a critical segment of the trust chain from source to artifact, meaning identities, release workflows, and continuity must all be protected.
 
-## 34. Chỉ số theo dõi
+## 34. Monitoring metrics
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số package có owner và backup maintainer.
-- Tỷ lệ maintainer có MFA phishing-resistant.
-- Số account có quyền owner/admin hoặc publish rộng.
-- Số token publish dài hạn, không owner hoặc quá hạn.
-- Tỷ lệ release qua protected CI workflow.
-- Tỷ lệ artifact release có signature/provenance hợp lệ.
-- Số publisher/owner/registry permission change.
-- Số release ngoài workflow hoặc ngoài lịch sử.
-- Số branch protection bypass và emergency merge.
-- Thời gian revoke credential sau offboarding/incident.
-- Thời gian phản hồi security report.
-- Số package thiếu security contact hoặc succession plan.
-- Số exception và credential sắp hết hạn.
+- Count of packages with owners and backup maintainers.
+- Percentage of maintainers with phishing-resistant MFA.
+- Count of accounts holding owner/admin or broad publish rights.
+- Count of long-lived, unowned, or expired publish tokens.
+- Percentage of releases shipped via protected CI workflows.
+- Percentage of release artifacts carrying valid signatures/provenance.
+- Count of publisher/owner/registry permission changes.
+- Count of out-of-workflow or anomalous historical releases.
+- Count of branch protection bypasses and emergency merges.
+- Time to revoke credentials post-offboarding/incident.
+- Response time for security reports.
+- Count of packages lacking security contacts or succession plans.
+- Count of expiring exceptions and credentials.
 
-Định nghĩa mẫu số và phạm vi package. Tỷ lệ MFA cao không đủ nếu publisher token vẫn dài hạn, signing key nằm trên runner hoặc một account có thể thay đổi mọi bước release.
+Define denominators and package scopes. High MFA adoption is insufficient if publish tokens remain long-lived, signing keys reside on runners, or one account can alter every release stage.
 
-## 35. Danh sách tự kiểm tra
+## 35. Self-check list
 
-Trước khi coi package maintainer đã được quản lý, hãy kiểm tra:
+Before considering package maintainers managed, verify:
 
-1. Mỗi package có owner, maintainer role và backup contact rõ ràng không?
-2. Đã xác định quyền trên repository, registry, namespace, CI và signing service chưa?
-3. Account maintainer có MFA phishing-resistant và recovery an toàn không?
-4. Email, domain, IdP và thiết bị maintainer có được bảo vệ không?
-5. Quyền review, merge, publish và registry admin có được phân tách hợp lý không?
-6. Branch protection, CODEOWNERS và release tag có được bảo vệ không?
-7. Token, SSH key và OAuth grant có owner, scope, expiry và revoke process không?
-8. Release có chạy từ source đã review trên builder identity được tin cậy không?
-9. Publish credential có ngắn hạn và chỉ cấp cho release job không?
-10. Signing key có nằm ngoài workstation/runner và signer policy có giới hạn không?
-11. Artifact có digest, provenance/attestation và signature được xác minh không?
-12. Ownership transfer, publisher change và package delete có dual control/audit không?
-13. Security advisory có contact, backup contact và disclosure workflow không?
-14. Có succession plan và emergency release process không?
-15. Monitoring có phát hiện account takeover, token creation, publisher change và release bất thường không?
-16. Incident response có thể revoke credential, quarantine package và thông báo consumer không?
+1. Does every package have a clear owner, maintainer roles, and backup contact?
+2. Have permissions across repositories, registries, namespaces, CI, and signing services been identified?
+3. Do maintainer accounts enforce phishing-resistant MFA and secure recovery?
+4. Are maintainer emails, domains, IdPs, and devices protected?
+5. Are review, merge, publish, and registry admin permissions properly separated?
+6. Are branch protections, `CODEOWNERS`, and release tags protected?
+7. Do tokens, SSH keys, and OAuth grants have owners, scopes, expiries, and revocation processes?
+8. Do releases run from reviewed source on trusted builder identities?
+9. Are publish credentials short-lived and scoped strictly to release jobs?
+10. Are signing keys kept off workstations/runners with constrained signer policies?
+11. Do artifacts carry verified digests, provenance/attestations, and signatures?
+12. Do ownership transfers, publisher changes, and package deletions enforce dual control/auditing?
+13. Do security advisories have contacts, backup contacts, and disclosure workflows?
+14. Are succession plans and emergency release processes established?
+15. Does monitoring detect account takeovers, token creations, publisher changes, and anomalous releases?
+16. Can incident response revoke credentials, quarantine packages, and notify consumers?
 
-Nếu chưa thể trả lời, hãy ghi rõ package, repository, registry, maintainer, role, credential, release workflow, signer và người chịu trách nhiệm xác minh. Một package-maintainer inventory hữu ích phải cho biết ai có thể thay đổi source, ai có thể phát hành artifact, quyền đó được bảo vệ và kiểm toán ra sao, cũng như cách duy trì dự án và khôi phục niềm tin khi maintainer hoặc release pipeline bị compromise.
+If any answer is no, document the package, repository, registry, maintainer, role, credentials, release workflow, signer, and accountable verifier. A useful package-maintainer inventory must show who can alter source, who can publish artifacts, how those rights are protected and audited, and how to sustain the project and restore trust when a maintainer or release pipeline is compromised.

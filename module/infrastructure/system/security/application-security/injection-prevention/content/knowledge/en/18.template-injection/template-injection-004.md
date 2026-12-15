@@ -1,151 +1,151 @@
-# Không nối template string: tách dữ liệu khỏi cú pháp template để ngăn injection
+# Do not concatenate template strings: separating data from template syntax to prevent injection
 
-## 1. Vì sao không nên nối template string?
+## 1. Why should template strings not be concatenated?
 
-Nhiều ứng dụng dùng **template engine** để tạo trang HTML, email, thông báo, báo cáo hoặc văn bản. Template thường có một phần **cú pháp được thực thi bởi engine** (biến, biểu thức, điều kiện, vòng lặp, helper, include) và một phần **dữ liệu** được chèn vào kết quả.
+Many applications use a **template engine** to generate HTML pages, emails, notifications, reports, or text. A template typically has a portion of **syntax executed by the engine** (variables, expressions, conditionals, loops, helpers, includes) and a portion of **data** inserted into the result.
 
-Rủi ro xuất hiện khi lập trình viên **ghép dữ liệu từ nguồn không tin cậy trực tiếp vào template source**, rồi yêu cầu engine parse/render source vừa tạo. Dữ liệu vốn chỉ là tên khách hàng, tiêu đề hay nội dung ghi chú có thể bị diễn giải như **biểu thức template**. Đây là một dạng **Server-Side Template Injection (SSTI)** nếu quá trình diễn ra trên máy chủ.
+Risk arises when a developer **concatenates data from an untrusted source directly into template source**, and then instructs the engine to parse/render the newly created source. Data meant only to be a customer name, title, or note content can be interpreted as **template expressions**. This is a form of **Server-Side Template Injection (SSTI)** when the process occurs on the server.
 
-Ví dụ với cú pháp Jinja2, đoạn văn bản `{{ display_name }}` là lệnh nội suy một biến, còn chuỗi `"{{ display_name }}"` nằm trong dữ liệu người dùng phải được coi là **giá trị văn bản**, không phải một lời gọi render mới.
+For example, in Jinja2 syntax, `{{ display_name }}` is a variable interpolation directive, whereas the string `"{{ display_name }}"` inside user data must be treated as a **text value**, not a new render instruction.
 
-Chủ đề **“Không nối template string”** thuộc chương **Template injection** của mô-đun **Injection Prevention**. Nó minh họa cùng nguyên tắc bảo mật áp dụng với SQL, NoSQL, OS command, LDAP, XPath, XSS và prompt injection: **không để dữ liệu không tin cậy đi qua ranh giới và trở thành cú pháp/chỉ dẫn được hệ thống đích thực thi**. Tuy nhiên, mỗi sink có ngôn ngữ riêng; SQL parameterization, HTML output encoding và template data binding **không thay thế lẫn nhau**.
+The topic **"Do not concatenate template strings"** belongs to the **Template injection** chapter of the **Injection Prevention** module. It illustrates the same security principle applied to SQL, NoSQL, OS commands, LDAP, XPath, XSS, and prompt injection: **do not let untrusted data cross the boundary and become syntax/instructions executed by the target system**. However, each sink has its own language; SQL parameterization, HTML output encoding, and template data binding **do not replace one another**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader can:
 
-1. Phân biệt *template source* với *render context/data values*.
-2. Nhận diện đường SSTI khi nối raw input với template rồi gọi `renderString`, `render_template_string` hoặc API tương đương.
-3. Giữ template cố định và truyền dữ liệu qua context có schema, quyền và phạm vi rõ ràng.
-4. Hiểu vì sao autoescaping giúp chống một số dạng **XSS**, nhưng **không tự ngăn SSTI** nếu source đã bị người dùng điều khiển.
-5. Kiểm soát lựa chọn template, include, helpers/filters, context objects và template loader.
-6. Thiết kế kiểm thử chứng minh text giống template expression không được engine đánh giá lần thứ hai.
+1. Distinguish *template source* from *render context/data values*.
+2. Identify SSTI paths when concatenating raw input into a template and calling `renderString`, `render_template_string`, or equivalent APIs.
+3. Keep templates fixed and pass data via contexts with clear schemas, permissions, and scope.
+4. Understand why autoescaping helps prevent certain forms of **XSS**, yet **does not by itself prevent SSTI** if source is user-controlled.
+5. Control template selection, includes, helpers/filters, context objects, and template loaders.
+6. Design tests proving that text resembling template expressions is not evaluated by the engine a second time.
 
-## 2. Hai ranh giới: template source và dữ liệu
+## 2. Two boundaries: template source and data
 
-Giả sử ứng dụng gửi email chào mừng. Nó có một template do đội phát triển phát hành:
+Suppose an application sends a welcome email. It has a template released by the development team:
 
 ```jinja2
-<h1>Xin chào {{ display_name }}</h1>
-<p>Chào mừng bạn đến với dịch vụ của chúng tôi.</p>
+<h1>Hello {{ display_name }}</h1>
+<p>Welcome to our service.</p>
 ```
 
-Ứng dụng đưa vào context:
+The application supplies the context:
 
 ```json
 {
-  "display_name": "Nguyễn An"
+  "display_name": "Nguyen An"
 }
 ```
 
-**Nguồn template** do server kiểm soát. **Giá trị `display_name`** đến từ nghiệp vụ, được validate và cung cấp cho engine như data. Khi render, engine chỉ đánh giá biểu thức `{{ display_name }}` mà nhà phát triển đặt trong template; nó **không cần parse lại nội dung của `display_name` như một template mới**.
+**Template source** is controlled by the server. **The `display_name` value** comes from business data, is validated, and is supplied to the engine as data. When rendering, the engine only evaluates the `{{ display_name }}` expression placed in the template by the developer; it **does not need to re-parse the contents of `display_name` as a new template**.
 
-Sơ đồ ranh giới:
+Boundary diagram:
 
 ```mermaid
 flowchart LR
-    A["Template file được phát hành bởi server"] --> C["Template engine: parse/compile"]
-    B["Request / DB / API: dữ liệu không tin cậy"] --> D["Schema + authorization"]
-    D --> E["Context tối thiểu, đúng kiểu"]
-    C --> F["Render với context"]
+    A["Template file released by server"] --> C["Template engine: parse/compile"]
+    B["Request / DB / API: untrusted data"] --> D["Schema + authorization"]
+    D --> E["Minimal, properly typed context"]
+    C --> F["Render with context"]
     E --> F
-    F --> G["Output encoding theo định dạng đích"]
-    G --> H["HTML / email / thông báo"]
-    B -.->|"Không nối dữ liệu vào template source"| C
+    F --> G["Contextual output encoding for target format"]
+    G --> H["HTML / email / notification"]
+    B -.->|"Do not concatenate data into template source"| C
 ```
 
-Một thiết kế không an toàn đảo ngược ranh giới này: lấy input của client, **chèn thẳng vào template text**, rồi mới parse/compile. Khi đó engine không biết phần nào là dữ liệu và phần nào là cú pháp có chủ đích.
+An unsafe design reverses this boundary: taking client input, **inserting it directly into template text**, and only then parsing/compiling. At that point, the engine cannot tell which part is data and which part is intentional syntax.
 
-| Thành phần | Được phép do ai quyết định? | Cách xử lý đúng |
+| Component | Who is allowed to decide it? | Proper handling |
 | --- | --- | --- |
-| Cấu trúc `if`/`for`/biểu thức | Code, template đã duyệt | Giữ cố định hoặc chọn template trusted |
-| Biến hiển thị như `display_name` | Tên biến do server định nghĩa | Bind giá trị qua render context |
-| Văn bản do người dùng nhập | Client/DB/API ngoài | Validate, xem như data, encode lúc xuất |
-| Tên file template | Server/registry | Chọn từ allowlist; không lấy path raw |
-| Helper/filter/function | Server và cấu hình engine đáng tin cậy | Chỉ đăng ký API cần thiết |
-| Thông tin người dùng/tenant | Nguồn đã xác thực | Kiểm tra quyền, truyền DTO tối thiểu |
-| Output HTML/URL/JS | Sink cuối cùng | Escape/validate theo đúng ngữ cảnh |
+| `if`/`for`/expression structures | Code, reviewed templates | Keep fixed or select trusted templates |
+| Display variables like `display_name` | Server-defined variable names | Bind values via render context |
+| User-entered text | Client/external DB/API | Validate, treat as data, encode at output |
+| Template filename | Server/registry | Select from allowlist; do not take raw path |
+| Helpers/filters/functions | Server and trusted engine config | Register only necessary APIs |
+| User/tenant info | Authenticated source | Check permissions, pass minimal DTO |
+| HTML/URL/JS output | Final sink | Escape/validate per exact context |
 
-**Quy tắc ngắn:** biến trong template là **chỗ chứa dữ liệu**. Đừng “đổ” dữ liệu trực tiếp vào **mã template** trước khi đưa mã đó cho engine.
+**Short rule:** variables in a template are **placeholders for data**. Do not "pour" data directly into **template code** before handing that code to the engine.
 
-## 3. Anti-pattern: nối input vào source rồi render
+## 3. Anti-pattern: concatenating input into source then rendering
 
-### 3.1. Ví dụ Flask/Jinja2 không an toàn
+### 3.1. Unsafe Flask/Jinja2 example
 
-Giả sử API nhận một tên hiển thị và dùng nó để tạo trang HTML. Mẫu sau **không an toàn**:
+Suppose an API accepts a display name and uses it to build an HTML page. The following pattern is **unsafe**:
 
 ```python
-# KHÔNG AN TOÀN: chỉ dùng để nhận diện lỗi thiết kế.
+# UNSAFE: used only to recognize design flaws.
 from flask import request, render_template_string
 
 @app.get("/hello")
 def unsafe_hello():
     raw_name = request.args.get("name", "")
-    template_source = "<h1>Xin chào " + raw_name + "</h1>"
+    template_source = "<h1>Hello " + raw_name + "</h1>"
     return render_template_string(template_source)
 ```
 
-Dữ liệu `raw_name` từ HTTP query được nối vào `template_source` **trước khi Jinja2 phân tích template**. Nếu một giá trị chứa cú pháp template, engine có thể diễn giải nó như biểu thức, thay vì in như chữ thường.
+`raw_name` from the HTTP query is concatenated into `template_source` **before Jinja2 parses the template**. If a value contains template syntax, the engine can interpret it as an expression instead of printing it as plain text.
 
-Ví dụ thử nghiệm **không gây tác động phụ**:
+A test example **with no side effects**:
 
 ```text
-Input name:     {{ 7 * 7 }}
-Source mới:     <h1>Xin chào {{ 7 * 7 }}</h1>
-Output dự kiến: <h1>Xin chào 49</h1>
+Input name:      {{ 7 * 7 }}
+New source:      <h1>Hello {{ 7 * 7 }}</h1>
+Expected output: <h1>Hello 49</h1>
 ```
 
-Việc biểu thức số học được tính toán cho thấy **dữ liệu đã được parse như template source**. Trong hệ thống thực, mức độ nguy hiểm còn phụ thuộc engine, helper, object được cung cấp trong context và quyền của process render. Không cần dùng payload truy cập file hoặc thực thi lệnh để chứng minh sai lệch ranh giới.
+That the arithmetic expression was calculated shows **data was parsed as template source**. In a real system, severity also depends on the engine, helpers, objects exposed in the context, and privileges of the rendering process. File-access or command-execution payloads are not needed to prove a boundary violation.
 
-**Lưu ý quan trọng:** API `render_template_string` **không tự nó là lỗ hổng**. Render **một source hằng số, đáng tin** với dữ liệu được truyền riêng qua context có thể an toàn về mặt SSTI. Lỗ hổng ở ví dụ trên là **ghép input không tin cậy vào source**.
+**Important note:** The `render_template_string` API **is not inherently a vulnerability**. Rendering **a constant, trusted source** with data passed separately via context can be SSTI-safe. The flaw in the example above is **concatenating untrusted input into source**.
 
-### 3.2. Ví dụ Node.js/Nunjucks không an toàn
+### 3.2. Unsafe Node.js/Nunjucks example
 
 ```js
-// KHÔNG AN TOÀN: rawMessage đi vào template source.
-const source = "<p>Thông báo: " + rawMessage + "</p>";
+// UNSAFE: rawMessage enters template source.
+const source = "<p>Notice: " + rawMessage + "</p>";
 const html = env.renderString(source, {});
 ```
 
-`env.renderString` parse/render toàn bộ `source`. Nếu source có biểu thức theo cú pháp Nunjucks do user đưa vào, engine có thể đánh giá nó.
+`env.renderString` parses/renders the entire `source`. If `source` contains user-supplied Nunjucks expressions, the engine can evaluate them.
 
-Đừng nghĩ rằng thay phép nối bằng JavaScript template literal sẽ tự an toàn:
+Do not assume replacing concatenation with a JavaScript template literal automatically makes it safe:
 
 ```js
-// VẪN KHÔNG AN TOÀN nếu output được đưa sang template parser:
-const source = `<p>Thông báo: ${rawMessage}</p>`;
+// STILL UNSAFE if output is passed to a template parser:
+const source = `<p>Notice: ${rawMessage}</p>`;
 const html = env.renderString(source, {});
 ```
 
-JavaScript template literal thực hiện nội suy `${rawMessage}` **trước**, sau đó Nunjucks tiếp tục parse chuỗi thu được **như template source**. Vấn đề là **render lần hai bằng ngôn ngữ template**, không phải chỉ là dấu `+` hay dấu backtick.
+The JavaScript template literal interpolates `${rawMessage}` **first**, and then Nunjucks parses the resulting string **as template source**. The issue is **re-rendering with a template language**, not merely the `+` operator or backticks.
 
-### 3.3. Dữ liệu được lưu rồi mới gây injection
+### 3.3. Stored data causing injection later
 
-Một nội dung tùy chỉnh có thể được nhập và lưu trong database ở bước A, sau đó một job nền đọc lại và ghép nó vào template source ở bước B:
+Custom content may be entered and saved to a database in step A, and later a background job reads it back and concatenates it into template source in step B:
 
 ```text
-HTTP/CSV/DB ghi: "message" (dữ liệu không tin cậy)
+HTTP/CSV/DB writes: "message" (untrusted data)
                    |
                    v
-             Bảng notifications
+           notifications table
                    |
                    v
-     Job tạo template source = prefix + message + suffix
+     Job builds template source = prefix + message + suffix
                    |
                    v
-           Engine parse và render source
+          Engine parses and renders source
                    |
                    v
-        Dữ liệu được diễn giải như template code
+       Data is interpreted as template code
 ```
 
-Đây là **second-order template injection**: không thấy payload có hiệu lực ngay khi nhập liệu, nhưng việc lấy dữ liệu ra sử dụng ở một sink về sau tạo lỗi. Việc text đã được lưu trong DB, thông qua queue hoặc API nội bộ **không khiến nó trở thành template source đáng tin**.
+This is **second-order template injection**: the payload shows no immediate effect upon entry, yet retrieving and using the data at a later sink triggers the flaw. Text having been stored in a DB, passed through a queue, or fetched from an internal API **does not make it trusted template source**.
 
-## 4. Giải pháp Flask/Jinja2: template cố định, context riêng
+## 4. Flask/Jinja2 solution: fixed template, separate context
 
-Thay vì ghép `raw_name` vào source, ứng dụng dùng một **template file đáng tin cậy** và chuyển input vào biến render.
+Instead of concatenating `raw_name` into source, the application uses a **trusted template file** and passes input into a render variable.
 
-Ví dụ backend Flask:
+Flask backend example:
 
 ```python
 from flask import Flask, abort, render_template, request
@@ -173,35 +173,35 @@ def safe_hello():
     return render_template("hello.html", display_name=display_name)
 ```
 
-File template `templates/hello.html` do đội phát triển quản lý có nội dung:
+The development-team-managed template file `templates/hello.html` contains:
 
 ```jinja2
 <!doctype html>
 <html lang="vi">
-  <head><meta charset="utf-8"><title>Lời chào</title></head>
+  <head><meta charset="utf-8"><title>Greeting</title></head>
   <body>
-    <h1>Xin chào {{ display_name }}</h1>
+    <h1>Hello {{ display_name }}</h1>
   </body>
 </html>
 ```
 
-Ở đây:
+Here:
 
-1. Tên file template là hằng số `"hello.html"`, không đến từ client.
-2. `display_name` được kiểm tra kiểu và độ dài, nhưng **bảo vệ cốt lõi chống SSTI là không nối nó vào source**.
-3. Biểu thức `{{ display_name }}` thuộc template trusted; giá trị được bind qua keyword argument.
-4. Trong cấu hình Flask thông thường, autoescape được bật cho template `.html`. Những dấu có ý nghĩa HTML trong giá trị được escape khi dùng biểu thức xuất thông thường, góp phần giảm XSS trong HTML text.
-5. Nếu người dùng nhập `{{ 7 * 7 }}`, chuỗi đó là **giá trị được hiển thị**, không phải một vòng template compilation thứ hai. Kết quả không trở thành `49` do phép tính Jinja2.
-6. Template vẫn phải qua review: nếu chính template có biểu thức gọi đối tượng nguy hiểm hoặc dùng filter không an toàn, context binding không sửa được logic template đó.
+1. The template filename is the constant `"hello.html"`, not from the client.
+2. `display_name` is checked for type and length, yet **the core SSTI defense is not concatenating it into source**.
+3. The `{{ display_name }}` expression belongs to the trusted template; the value is bound via a keyword argument.
+4. In typical Flask configuration, autoescape is enabled for `.html` templates. Characters with HTML significance in values are escaped when using ordinary output expressions, helping reduce XSS in HTML text.
+5. If a user enters `{{ 7 * 7 }}`, that string is **a displayed value**, not a second round of template compilation. The output does not become `49` from Jinja2 arithmetic.
+6. The template must still be reviewed: if the template itself contains expressions calling dangerous objects or unsafe filters, context binding cannot fix that template logic.
 
-### Nếu bắt buộc dùng `render_template_string`
+### If `render_template_string` must be used
 
-Một template **hằng số** vẫn có thể được render với context riêng:
+A **constant** template can still be rendered with a separate context:
 
 ```python
 from flask import render_template_string
 
-TRUSTED_SOURCE = "<p>Xin chào {{ display_name }}</p>"
+TRUSTED_SOURCE = "<p>Hello {{ display_name }}</p>"
 
 def safe_render_string(display_name: str) -> str:
     return render_template_string(
@@ -210,17 +210,17 @@ def safe_render_string(display_name: str) -> str:
     )
 ```
 
-Điểm quyết định không phải tên hàm, mà là **`TRUSTED_SOURCE` không bị sửa theo raw input**. Nếu có thể dùng template file, ưu tiên file đã được quản lý và kiểm thử; nó giúp tách rõ source khỏi dữ liệu và tránh việc vô tình mở đường ghép chuỗi sau này.
+The decisive factor is not the function name, but that **`TRUSTED_SOURCE` is not modified by raw input**. If template files can be used, prefer managed and tested files; they clearly separate source from data and prevent accidentally opening a string concatenation path later.
 
-## 5. Giải pháp Node.js/Nunjucks: render template trusted
+## 5. Node.js/Nunjucks solution: rendering trusted templates
 
-Một ví dụ tương đương trong Node.js với Nunjucks:
+An equivalent example in Node.js with Nunjucks:
 
 ```ts
 import nunjucks from "nunjucks";
 import { z } from "zod";
 
-// Thư mục template do ứng dụng quản lý, không phải upload directory.
+// Application-managed template directory, not an upload directory.
 const env = new nunjucks.Environment(
   new nunjucks.FileSystemLoader("/srv/app/views"),
   {
@@ -240,43 +240,43 @@ export function renderHello(rawName: unknown): string {
 }
 ```
 
-Nội dung `views/hello.njk` do server phát hành:
+Server-released `views/hello.njk` content:
 
 ```nunjucks
 <!doctype html>
 <html lang="vi">
-  <head><meta charset="utf-8"><title>Lời chào</title></head>
+  <head><meta charset="utf-8"><title>Greeting</title></head>
   <body>
-    <h1>Xin chào {{ displayName }}</h1>
+    <h1>Hello {{ displayName }}</h1>
   </body>
 </html>
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `env.render("hello.njk", context)` đọc source template **theo tên cố định**, còn context chứa dữ liệu.
-- `nameSchema.parse(rawName)` từ chối object/array khi chỉ chấp nhận chuỗi; frontend type hoặc HTML form không thay thế runtime validation.
-- `autoescape: true` hỗ trợ output escaping cho các giá trị chèn vào HTML text, nhưng **không cấp quyền biên dịch template source không tin cậy**.
-- `throwOnUndefined` giúp phát hiện sai tên biến thay vì âm thầm hiển thị rỗng. Nó không phải biện pháp chính chống SSTI.
-- Thư mục template phải nằm ngoài vùng user có quyền upload/chỉnh sửa. Nếu user có thể thay source file, đây lại là đường kiểm soát template code.
-- Render context chỉ nên chứa các field cần thiết, không truyền toàn bộ `request`, session, process, database client hay service objects vào engine.
+- `env.render("hello.njk", context)` reads template source **by fixed name**, while `context` holds data.
+- `nameSchema.parse(rawName)` rejects objects/arrays when only strings are accepted; frontend types or HTML forms do not replace runtime validation.
+- `autoescape: true` supports output escaping for values inserted into HTML text, yet **does not authorize compiling untrusted template sources**.
+- `throwOnUndefined` helps catch wrong variable names instead of silently rendering blank. It is not the primary anti-SSTI control.
+- The template directory must lie outside areas where users have upload/edit privileges. If users can replace source files, that becomes another way to control template code.
+- Render context should contain only required fields; do not pass the full `request`, session, process, database client, or service objects into the engine.
 
-**Không tự render lần hai.** Nếu chuỗi `displayName` chứa `{{ ... }}`, đừng lấy output đầu tiên rồi gọi `env.renderString(output, ...)` để “xử lý template lồng nhau”. Cách này có thể biến dữ liệu vốn an toàn ở lần render đầu thành template source ở lần sau.
+**Do not re-render a second time.** If `displayName` contains `{{ ... }}`, do not take the first output and call `env.renderString(output, ...)` to "handle nested templates." Doing so can turn data that was safe in the first render into template source in the next pass.
 
-## 6. Chọn template động bằng allowlist, không bằng đường dẫn raw
+## 6. Dynamic template selection via allowlists, not raw paths
 
-Đôi khi sản phẩm phải chọn một trong vài mẫu email hoặc giao diện. “Không nối template string” **không có nghĩa chỉ được có một template duy nhất**; điều cần giữ là **caller không được tự chọn nội dung source hoặc path tùy ý**.
+Sometimes a product must choose among several email or UI templates. "Do not concatenate template strings" **does not mean having only a single template**; what must be preserved is **that callers cannot arbitrarily pick source content or paths**.
 
-Mẫu rủi ro:
+Risky pattern:
 
 ```ts
-// KHÔNG AN TOÀN về quyền chọn template/path.
+// UNSAFE regarding template/path selection permissions.
 const html = env.render(rawTemplateNameFromRequest, context);
 ```
 
-Ngay cả khi `rawTemplateNameFromRequest` không phải biểu thức SSTI, nó có thể tác động tới template loader: đọc template nội bộ, chọn mẫu không được cấp quyền, dùng include ngoài phạm vi hoặc gây lỗi path traversal tùy engine và cấu hình loader.
+Even if `rawTemplateNameFromRequest` is not an SSTI expression, it can affect the template loader: reading internal templates, selecting unauthorized templates, using out-of-scope includes, or causing path traversal depending on the engine and loader config.
 
-Một thiết kế tốt dùng enum nghiệp vụ và registry phía server:
+A good design uses a business enum and server-side registry:
 
 ```ts
 const mailKindSchema = z.enum(["welcome", "reminder"]);
@@ -301,97 +301,97 @@ export function renderMail(
 }
 ```
 
-Đoạn code chỉ minh họa cách **chọn template**. Trong triển khai thật, `recipientName`, `actionUrl` phải được validate theo contract; `actionUrl` cần được tạo từ route/host tin cậy hoặc kiểm tra scheme/host trước khi đặt vào link. Quyền gửi từng loại email cũng phải được xác minh — một enum hợp lệ không tự cấp quyền sử dụng template đó.
+The snippet only illustrates **template selection**. In real implementations, `recipientName` and `actionUrl` must be validated per contract; `actionUrl` must be constructed from trusted routes/hosts or checked for scheme/host before placing into links. Permission to send each email type must also be verified — a valid enum does not by itself authorize using that template.
 
-Với `include`, `extends`, partials hoặc macro, chỉ cho phép các nguồn đã duyệt; không đưa raw template path, module name hay expression vào cú pháp include. Template loader, đường dẫn tìm kiếm, file permissions và các helper được đăng ký đều là một phần của ranh giới tin cậy.
+For `include`, `extends`, partials, or macros, permit only approved sources; do not pass raw template paths, module names, or expressions into include syntax. Template loaders, search paths, file permissions, and registered helpers are all part of the trust boundary.
 
-## 7. Template string JavaScript khác template source của template engine
+## 7. JavaScript template strings differ from template engine source
 
-Tên gọi dễ gây nhầm:
+Similar naming can cause confusion:
 
-- **JavaScript template literal**: biểu thức JavaScript dùng cặp dấu backtick, với phép nội suy như `${name}` ở bên trong chuỗi.
-- **Template source**: chuỗi/file chứa cú pháp riêng của Jinja2, Nunjucks, Twig, FreeMarker, Thymeleaf, EJS hoặc engine khác.
-- **Rendered output**: HTML, text, email, XML hay JSON sau khi engine render.
+- **JavaScript template literal**: a JavaScript expression using backticks, with interpolations like `${name}` inside the string.
+- **Template source**: a string/file containing syntax specific to Jinja2, Nunjucks, Twig, FreeMarker, Thymeleaf, EJS, or another engine.
+- **Rendered output**: HTML, text, email, XML, or JSON produced after engine rendering.
 
-Một JavaScript template literal không mặc nhiên là SSTI:
+A JavaScript template literal is not inherently SSTI:
 
 ```js
-// Đây là JavaScript string interpolation thông thường.
-const message = `Xin chào ${name}`;
+// This is ordinary JavaScript string interpolation.
+const message = `Hello ${name}`;
 ```
 
-Nếu `name` là chuỗi chứa `{{ 7 * 7 }}`, JavaScript chỉ đặt những ký tự đó vào `message`; không tự đánh giá Jinja2/Nunjucks. Nhưng nếu `message` lại được đưa vào `renderString(message)`, thì **template engine ở bước sau** có thể diễn giải cú pháp embedded ấy.
+If `name` is a string containing `{{ 7 * 7 }}`, JavaScript simply puts those characters into `message`; it does not evaluate Jinja2/Nunjucks. However, if `message` is subsequently passed into `renderString(message)`, then **the downstream template engine** can interpret that embedded syntax.
 
-Ngược lại, một message được chèn trực tiếp vào HTML bằng `innerHTML` có thể gây **DOM XSS** nếu chứa HTML không tin cậy, dù không hề có template engine:
+Conversely, a message inserted directly into HTML via `innerHTML` can cause **DOM XSS** if it contains untrusted HTML, even with no template engine involved:
 
 ```js
-// KHÔNG AN TOÀN với dữ liệu hiển thị không tin cậy.
+// UNSAFE with untrusted display data.
 container.innerHTML = message;
 
-// An toàn hơn khi mục tiêu là hiển thị text.
+// Safer when the goal is displaying text.
 container.textContent = message;
 ```
 
-Vì thế cần xem **toàn bộ đường đi dữ liệu**: source của engine, giá trị context, đầu ra HTML và DOM sink. Không phải mọi phép nối chuỗi đều gây SSTI; nguy hiểm khi **chuỗi có input không tin cậy được parse như template code hoặc markup tại sink tiếp theo**.
+Therefore one must inspect **the full data path**: engine source, context values, HTML output, and DOM sinks. Not every string concatenation causes SSTI; danger occurs when **strings containing untrusted input are parsed as template code or markup at a downstream sink**.
 
-## 8. Autoescape giúp chống XSS, không thay thế phòng chống SSTI
+## 8. Autoescape helps prevent XSS, not SSTI
 
-**SSTI** và **XSS** là hai lỗi khác nhau, có thể tồn tại trong cùng đường render.
+**SSTI** and **XSS** are two distinct flaws that can coexist in the same rendering path.
 
-| Tình huống | Loại rủi ro | Phòng vệ chính |
+| Situation | Risk type | Primary defense |
 | --- | --- | --- |
-| Input được ghép vào template source trước khi compile | SSTI | Không nối input vào source; template trusted + context binding |
-| Input là data context, output vào HTML text | XSS nếu output không encode | Autoescape theo HTML text hoặc encode phù hợp |
-| Input ở HTML attribute | XSS/attribute injection | Quote thuộc tính, autoescape đúng context, kiểm tra URL nếu là link |
-| Input trở thành JavaScript source | Code/JS injection | Không nội suy vào JS code; serialize JSON theo cơ chế an toàn |
-| Input được gán vào `innerHTML` | DOM XSS | Dùng `textContent` hoặc sanitizer HTML chuyên dụng khi thật sự cho phép HTML |
-| Tên template/path từ client | Unauthorized template selection/path abuse | Enum/registry và loader permissions |
+| Input concatenated into template source before compiling | SSTI | Do not concatenate input into source; trusted template + context binding |
+| Input is context data, output into HTML text | XSS if output unencoded | Autoescape for HTML text or appropriate encoding |
+| Input in HTML attribute | XSS/attribute injection | Quote attributes, context-correct autoescape, check URLs for links |
+| Input becomes JavaScript source | Code/JS injection | Do not interpolate into JS code; serialize JSON via safe mechanism |
+| Input assigned to `innerHTML` | DOM XSS | Use `textContent` or a dedicated HTML sanitizer when HTML is genuinely allowed |
+| Client-supplied template name/path | Unauthorized template selection/path abuse | Enum/registry and loader permissions |
 
-### 8.1. Tại sao bật autoescape vẫn có thể bị SSTI?
+### 8.1. Why can SSTI still happen with autoescape enabled?
 
-Autoescaping thường bảo vệ **kết quả của các biến được chèn vào output HTML**. Nhưng nếu input đã đi vào **template source**, engine phải parse cú pháp trước khi biết chỗ nào là một biến cần escape. Ký tự `{{ ... }}` từ user có thể trở thành **biểu thức** chứ không được xem như data.
+Autoescaping generally protects **the results of variables inserted into HTML output**. However, if input has entered **template source**, the engine parses syntax before knowing where a variable needing escaping sits. User characters like `{{ ... }}` can become **expressions** rather than being treated as data.
 
-Do đó:
+Consequently:
 
-- `autoescape=true` **không phải một bộ lọc source injection**.
-- `|safe`, `Markup`, `autoescape false` hoặc triple-stash ở một số engine có thể cho phép raw HTML và gây XSS nếu dữ liệu không đáng tin.
-- Không cho người dùng tự lựa chọn filter/helper như `safe` để “chỉnh cách hiển thị”.
-- Nội dung template có quyền gọi các hàm/đối tượng đặc biệt phải được kiểm tra riêng, kể cả khi dữ liệu đã bind đúng.
+- `autoescape=true` **is not a source injection filter**.
+- `|safe`, `Markup`, `autoescape false`, or triple-stash in some engines allow raw HTML and can cause XSS if data is untrusted.
+- Do not let users choose filters/helpers like `safe` to "adjust display formatting."
+- Template content authorized to call special functions/objects must be inspected separately, even when data is bound properly.
 
-### 8.2. Ngữ cảnh output khác nhau
+### 8.2. Different output contexts
 
-Ví dụ tên người dùng trong HTML text:
+Example username in HTML text:
 
 ```jinja2
 <p>{{ display_name }}</p>
 ```
 
-Đây là ngữ cảnh HTML text, thường được hỗ trợ tốt bởi autoescape. Nhưng nếu đầu vào đi vào đường dẫn, URL hoặc JavaScript, cần kiểm soát thêm:
+This is an HTML text context, usually well-handled by autoescaping. Yet if input enters paths, URLs, or JavaScript, additional controls are needed:
 
 ```jinja2
-<!-- Link phải dùng URL hợp lệ/đáng tin, không chỉ HTML escape. -->
-<a href="{{ action_url }}">Tiếp tục</a>
+<!-- Links must use valid/trusted URLs, not only HTML escaping. -->
+<a href="{{ action_url }}">Continue</a>
 ```
 
-HTML escaping không tự cấm các URL scheme nguy hiểm. Với JavaScript trong HTML, không nên dựng mã JS bằng cách nối raw biến; ưu tiên tạo dữ liệu JSON an toàn và đọc từ DOM/data attribute theo quy tắc framework. Với CSS, shell, SQL, LDAP hoặc XPath downstream, phải áp dụng biện pháp của chính ngữ cảnh đó.
+HTML escaping does not automatically forbid dangerous URL schemes. For JavaScript inside HTML, do not build JS code by concatenating raw variables; prefer producing safe JSON data and reading from DOM/data attributes per framework rules. For downstream CSS, shell, SQL, LDAP, or XPath, apply defenses specific to that context.
 
-**Nguyên tắc:** input validation bảo vệ hợp đồng dữ liệu; template context binding bảo vệ ranh giới cú pháp template; output encoding/URL validation bảo vệ sink cuối. Ba lớp có vai trò khác nhau.
+**Principle:** input validation protects the data contract; template context binding protects the template syntax boundary; output encoding/URL validation protects the final sink. All three layers serve distinct roles.
 
-## 9. Bề mặt ít được chú ý: context objects, helpers, loader và dynamic include
+## 9. Overlooked surface: context objects, helpers, loaders, and dynamic includes
 
-### 9.1. Render context tối thiểu
+### 9.1. Minimal render context
 
-Các engine có biểu thức đủ mạnh để truy cập thuộc tính, gọi phương thức hoặc dùng filters. Việc trao **object có nhiều quyền** vào context có thể mở đường khai thác nếu một template bị chiếm quyền điều khiển.
+Engines have expressions powerful enough to access properties, invoke methods, or use filters. Passing **overprivileged objects** into context can open exploitation paths if a template is hijacked.
 
-Đừng đưa toàn bộ những thứ sau vào context chỉ để hiển thị tên người dùng:
+Do not pass all of the following into context merely to display a username:
 
 ```text
-request gốc, session nguyên bản, database client,
-service container, filesystem APIs, env chứa secret,
-đối tượng administrator, token hoặc config nội bộ
+raw request, raw session, database client,
+service container, filesystem APIs, env with secrets,
+administrator objects, tokens, or internal configs
 ```
 
-Thay vào đó, tạo một **DTO/presentation model** chỉ chứa field cần render:
+Instead, build a **DTO/presentation model** containing only the fields needed for rendering:
 
 ```ts
 const viewModel = {
@@ -401,107 +401,107 @@ const viewModel = {
 const html = env.render("profile.njk", viewModel);
 ```
 
-Nếu template bị thay đổi ngoài ý muốn, context tối thiểu có thể giảm phạm vi dữ liệu lộ ra, nhưng không thay thế việc kiểm soát nguồn template và quyền process.
+If a template is altered unintentionally, a minimal context can shrink the exposed data scope, yet does not replace controlling template sources and process privileges.
 
-### 9.2. Helpers/filters có thể tạo quyền mới
+### 9.2. Helpers/filters can create new privileges
 
-Một helper tưởng như tiện lợi — đọc file, gọi HTTP, chạy command, truy vấn database, load module — có thể biến template engine thành một môi trường lập trình có quyền. Chỉ đăng ký helpers đáng tin cậy, bảo đảm chúng nhận đối số có kiểu rõ ràng, kiểm tra quyền và không phơi bày API nhạy cảm nếu không cần.
+Seemingly convenient helpers — reading files, making HTTP calls, running commands, querying databases, loading modules — can turn a template engine into a privileged programming environment. Register only trusted helpers, ensure they accept strictly typed arguments, enforce authorization, and do not expose sensitive APIs unnecessarily.
 
-Không dùng regex blacklist vài tên như `__class__`, `constructor` hay `import` để tuyên bố template untrusted đã được sandbox. Bề mặt và cách truy cập phụ thuộc ngôn ngữ, phiên bản engine, extension, object graph và cấu hình.
+Do not use regex blacklists of a few names like `__class__`, `constructor`, or `import` to claim an untrusted template is sandboxed. Access surfaces and paths depend on the language, engine version, extensions, object graph, and configuration.
 
-### 9.3. Dynamic include và template name
+### 9.3. Dynamic includes and template names
 
-Nếu engine hỗ trợ `include`, `extends`, partials hoặc custom loader, cần kiểm soát **cả tên template và nơi lấy source**. Một user chỉ được xem email thông thường không nhất thiết được phép chọn template nội bộ dành cho quản trị hoặc tài liệu có dữ liệu nhạy cảm.
+If an engine supports `include`, `extends`, partials, or custom loaders, control **both template names and where sources are fetched**. A user permitted only to view ordinary emails must not necessarily be able to choose internal admin templates or documents with sensitive data.
 
-Với nhiều tenant, tách template theo quyền và xác minh tenant/template ID ở phía server. Không suy luận quyền chỉ từ path giống `tenantA/foo.njk`. Đối với template do customer tự sửa, xem chúng là **source ít tin cậy** chứ không phải dữ liệu thuần.
+For multi-tenancy, segregate templates by permissions and verify tenant/template IDs server-side. Do not infer permissions solely from paths like `tenantA/foo.njk`. Treat customer-editable templates as **low-trust sources** rather than pure data.
 
-## 10. Khi người dùng thật sự cần chỉnh sửa mẫu thông báo
+## 10. When users genuinely need to edit notification templates
 
-Một số sản phẩm chủ động cho khách hàng tạo mẫu email/SMS hoặc văn bản quảng cáo. Lúc này yêu cầu “không nối template string” cần chuyển thành một **ngôn ngữ mẫu được kiểm soát**.
+Some products intentionally allow customers to craft email/SMS templates or marketing copy. Here, "do not concatenate template strings" must evolve into a **controlled template language**.
 
-### 10.1. Ưu tiên placeholder data thay cho template engine đầy đủ
+### 10.1. Prefer data placeholders over a full template engine
 
-Nếu chức năng chỉ cho chèn `firstName` và `orderId`, không cần trao quyền dùng Jinja2/Nunjucks đầy đủ. Có thể định nghĩa cấu trúc dữ liệu:
+If a feature only needs inserting `firstName` and `orderId`, there is no need to grant full Jinja2/Nunjucks capabilities. A structured data format can be defined:
 
 ```json
 {
   "templateId": "order-update-v1",
   "parts": [
-    { "type": "text", "value": "Đơn hàng " },
+    { "type": "text", "value": "Order " },
     { "type": "field", "name": "orderId" },
-    { "type": "text", "value": " đang được xử lý." }
+    { "type": "text", "value": " is being processed." }
   ]
 }
 ```
 
-Server kiểm tra:
+The server verifies:
 
-1. `type` chỉ là `text` hoặc `field`.
-2. `name` chỉ thuộc allowlist như `orderId` hoặc `firstName`.
-3. `value` của text có giới hạn độ dài, kích thước và được render như text.
-4. Không cho node `RawTemplate`, `Eval`, `CallFunction` hay raw HTML/script nếu nghiệp vụ không cần.
-5. Mỗi field được lấy từ dữ liệu đã phân quyền; caller không tự chỉ định database path hoặc object tùy ý.
-6. Renderer tạo HTML/text bằng API an toàn và encode theo ngữ cảnh output, không tạo source string rồi đưa sang engine có khả năng thực thi.
+1. `type` is strictly `text` or `field`.
+2. `name` belongs solely to an allowlist like `orderId` or `firstName`.
+3. Text `value` has length/size limits and is rendered as text.
+4. No `RawTemplate`, `Eval`, `CallFunction` nodes, or raw HTML/script unless business requirements demand it.
+5. Each field is fetched from authorized data; callers cannot arbitrarily specify database paths or objects.
+6. The renderer produces HTML/text using safe APIs and encodes per output context, without assembling a source string to feed into an executable engine.
 
-### 10.2. Nếu dùng template engine với source do người dùng soạn
+### 10.2. If using a template engine with user-authored source
 
-Nếu sản phẩm **thật sự** phải cho người dùng viết một phần template source, đó là một tính năng có rủi ro lớn hơn so với chỉ thay text. Cần đánh giá rõ:
+If the product **genuinely** must let users write part of the template source, that feature carries substantially higher risk than plain text substitution. Evaluate carefully:
 
-- Ngôn ngữ template hỗ trợ gì: biểu thức, hàm, filters, vòng lặp, includes, macros, object access, custom extensions.
-- Có thể giới hạn/parse grammar để chỉ cho phép placeholder, conditional đơn giản hoặc vòng lặp có quota không?
-- Template được lưu và được xem xét bởi ai? Có phân quyền tạo, sửa, duyệt, publish và audit theo tenant không?
-- Source được render dưới quyền nào, có quyền truy cập file, mạng, database, environment hay service objects không?
-- Có thể chạy trong môi trường bị giới hạn file/network/process, tài nguyên CPU/RAM, độ sâu đệ quy và thời gian không?
-- Cần hạn chế output size, tốc độ render, số template lồng nhau và khả năng gây vòng lặp/tốn tài nguyên như thế nào?
-- Những template đã duyệt có bị thay thế bởi dữ liệu upload hoặc plugin ngoài luồng phát hành không?
+- What the template language supports: expressions, functions, filters, loops, includes, macros, object access, custom extensions.
+- Can grammar be restricted/parsed to allow only placeholders, simple conditionals, or quota-bounded loops?
+- Who stores and reviews templates? Is there role-based authorization for create, edit, approve, publish, and tenant-scoped audit?
+- Under what privileges is source rendered, and can it access files, networks, databases, environment variables, or service objects?
+- Can it run in an environment with restricted file/network/process access, CPU/RAM limits, recursion depth, and timeouts?
+- How should output size, render rate, nested template counts, and looping/resource exhaustion risks be bounded?
+- Could approved templates be overwritten by uploaded data or plugins outside the release pipeline?
 
-Một **sandbox do template engine cung cấp** có thể giảm bề mặt nhất định nhưng **không phải ranh giới tuyệt đối** cho mọi đối tượng, extension hoặc lỗ hổng engine. Với untrusted template authors ở môi trường đa tenant, cân nhắc cô lập process/container/VM phù hợp, context tối thiểu, quyền thấp và kiểm thử theo threat model. Không giải quyết bài toán này bằng “escape vài ký tự” trong template source.
+An **engine-provided sandbox** can reduce some surface area yet **is not an absolute boundary** across all objects, extensions, or engine bugs. For untrusted template authors in multi-tenant environments, consider appropriate process/container/VM isolation, minimal context, low privileges, and threat-model testing. Do not solve this problem by "escaping a few characters" inside template source.
 
-## 11. Kiểm thử “không nối template string”
+## 11. Testing "do not concatenate template strings"
 
-Kiểm thử cần chứng minh hai đặc tính độc lập:
+Tests must prove two independent properties:
 
-1. **Không SSTI:** input không được compiler/parser xem như template source.
-2. **Không XSS:** sau khi render, output được encode/validate đúng theo vị trí hiển thị.
+1. **No SSTI:** input is not treated as template source by the compiler/parser.
+2. **No XSS:** after rendering, output is encoded/validated properly for the display position.
 
-Một bài test trả HTTP 200 hoặc template không ném exception **không chứng minh** hai đặc tính đó.
+A test returning HTTP 200 or throwing no template exception **does not prove** either property.
 
-### 11.1. Ma trận kiểm thử
+### 11.1. Testing matrix
 
-| Ca kiểm thử | Input / tình huống | Kết quả kỳ vọng |
+| Test case | Input / scenario | Expected result |
 | --- | --- | --- |
-| Tên thông thường | `"Nguyễn An"` | Được hiển thị đúng; template cố định. |
-| Chuỗi giống biểu thức | `"{{ 7 * 7 }}"` | Hiển thị như văn bản literal; không biến thành `49`. |
-| Cú pháp điều kiện | Chuỗi có marker giống `{% if ... %}` | Không thay đổi luồng điều kiện của template. |
-| Dấu ngoặc/nháy | `{ }`, `'`, `"`, dấu `\` | Không làm vỡ parser hoặc thay đổi source. |
-| HTML text | `"<b>demo</b>"` | Trong HTML text, output được escape; không trở thành thẻ mới. |
-| Giá trị chứa cú pháp của engine khác | Text như `<%= ... %>` | Vẫn là text, không kích hoạt engine tiếp theo. |
-| Tên template do client cung cấp | `template=internal/admin` | Schema/allowlist từ chối hoặc không ảnh hưởng lựa chọn template. |
-| Đường dẫn lên thư mục cha | `../private/page.njk` | Không làm loader truy cập file ngoài registry. |
-| Giá trị không phải string | Object/array thay display name | Bị runtime schema từ chối. |
-| Chuỗi rất dài | Text vượt giới hạn | Bị từ chối hoặc giới hạn theo chính sách. |
-| Context có nhiều quyền | Cố đưa request/session/service object vào template | Renderer chỉ nhận DTO tối thiểu, không chứa secret. |
-| Template lưu trong DB | Nội dung từng do client sửa | Không được tự coi là trusted source; có policy duyệt/sandbox riêng. |
-| Render lồng nhau | Output chứa `{{ ... }}` rồi qua vòng render thứ hai | Không có render lần hai trên dữ liệu; marker không được đánh giá. |
-| Link URL | `actionUrl` không nằm trong host/scheme cho phép | Bị URL validation từ chối, dù HTML escaping được bật. |
-| Field khác tenant | Tên/order của tenant khác | Authorization chặn trước khi tạo context. |
-| Template helpers | Template chỉ sử dụng helper đã đăng ký | Không phơi bày I/O, DB, OS hoặc secret ngoài phạm vi. |
-| Render quá nhiều | Nhiều request/template nặng | Deadline, output quota, concurrency và rate limit hoạt động. |
+| Normal name | `"Nguyen An"` | Displayed properly; template remains fixed. |
+| Expression-like string | `"{{ 7 * 7 }}"` | Rendered as literal text; not evaluated to `49`. |
+| Conditional syntax | String containing markers like `{% if ... %}` | Does not alter template control flow. |
+| Braces/quotes | `{ }`, `'`, `"`, `\` | Does not break parser or alter source. |
+| HTML text | `"<b>demo</b>"` | In HTML text, output is escaped; does not become a new tag. |
+| Value with another engine's syntax | Text like `<%= ... %>` | Remains text, does not trigger downstream engines. |
+| Client-supplied template name | `template=internal/admin` | Schema/allowlist rejects or does not affect template selection. |
+| Parent directory path | `../private/page.njk` | Does not make loader access files outside registry. |
+| Non-string value | Object/array instead of display name | Rejected by runtime schema. |
+| Very long string | Text exceeding limit | Rejected or bounded per policy. |
+| Overprivileged context | Attempting to pass request/session/service objects into template | Renderer receives only minimal DTO containing no secrets. |
+| DB-stored template | Content previously edited by client | Not automatically treated as trusted source; separate approval/sandbox policy. |
+| Nested rendering | Output contains `{{ ... }}` and passes to second render | No second-pass render on data; markers are not evaluated. |
+| Link URL | `actionUrl` outside allowed hosts/schemes | Rejected by URL validation, even with HTML escaping enabled. |
+| Cross-tenant field | Name/order of another tenant | Authorization blocks before building context. |
+| Template helpers | Template uses only registered helpers | Does not expose out-of-scope I/O, DB, OS, or secrets. |
+| Excessive rendering | Many requests / heavy templates | Deadlines, output quotas, concurrency, and rate limits engage. |
 
-### 11.2. Unit test ví dụ với Nunjucks
+### 11.2. Unit test example with Nunjucks
 
 ```ts
 import { expect, test } from "vitest";
 
-test("template marker trong dữ liệu không bị đánh giá", () => {
+test("template markers in data are not evaluated", () => {
   const input = "{{ 7 * 7 }}";
   const html = renderHello(input);
 
   expect(html).toContain("{{ 7 * 7 }}");
-  expect(html).not.toContain("Xin chào 49");
+  expect(html).not.toContain("Hello 49");
 });
 
-test("HTML trong dữ liệu được escape tại HTML text", () => {
+test("HTML in data is escaped in HTML text", () => {
   const html = renderHello("<b>demo</b>");
 
   expect(html).toContain("&lt;b&gt;demo&lt;/b&gt;");
@@ -509,53 +509,53 @@ test("HTML trong dữ liệu được escape tại HTML text", () => {
 });
 ```
 
-Ví dụ test giả định `renderHello` sử dụng template cố định, autoescape bật và phần tên được hiển thị dưới dạng HTML text như ở mục 5. Trong thực tế cần import hàm từ module phù hợp. Với ký tự đặc biệt trong URL/attribute/script, cần test riêng theo sink, không suy diễn từ kết quả HTML text.
+The test example assumes `renderHello` uses a fixed template, autoescape enabled, and displays the name as HTML text as in Section 5. In practice, import the function from the appropriate module. For special characters in URLs/attributes/scripts, test separately per sink rather than extrapolating from HTML text results.
 
-### 11.3. Kiểm thử thiết kế và review code
+### 11.3. Design testing and code review
 
-Ngoài test output, nên kiểm tra những điểm gọi engine:
+Beyond output tests, inspect engine call sites:
 
-- `render_template_string` có nhận **hằng số** hay chuỗi ghép từ request/DB?
-- `renderString` có nguồn từ template trusted hay biến do client ảnh hưởng?
-- Có nơi nào dùng `String.replace`/`format` để tạo template source trước khi render?
-- Có vòng render thứ hai hoặc “evaluate nested placeholder” từ output/data không?
-- Có truyền raw template name/path hoặc include path từ client không?
-- Context có chứa object đầy quyền/secret ngoài nhu cầu?
-- Có tắt autoescape, dùng filter `safe`, raw block hoặc string HTML không qua sanitizer đúng ngữ cảnh?
-- Thư mục template có được bảo vệ chống upload, file replacement và dependency/plugin không tin cậy không?
+- Does `render_template_string` receive a **constant** or a string concatenated from request/DB?
+- Does `renderString` come from a trusted template or a client-influenced variable?
+- Is `String.replace`/`format` used anywhere to construct template source before rendering?
+- Is there a second render pass or "evaluate nested placeholders" on output/data?
+- Are raw template names/paths or include paths passed from the client?
+- Does the context hold overly privileged objects or unneeded secrets?
+- Is autoescape disabled, or are `safe` filters, raw blocks, or unsanitized HTML strings used without proper contextual sanitization?
+- Is the template directory protected against uploads, file replacement, and untrusted dependencies/plugins?
 
-Một static analyzer có thể tìm các lời gọi `render_template_string`, `renderString`, `Template(source)` và `compile(source)`, nhưng **không nên kết luận chỉ dựa vào tên API**. Cần truy vết nguồn `source` và điểm dữ liệu được truyền như context.
+A static analyzer can locate calls to `render_template_string`, `renderString`, `Template(source)`, and `compile(source)`, yet **must not draw conclusions solely from API names**. You must trace the origin of `source` and where data is passed as context.
 
-## 12. Những hiểu lầm thường gặp
+## 12. Common misconceptions
 
-- **“Template engine có autoescape nên không có SSTI.”** Autoescape phục vụ output escaping, không ngăn input bị parse như source.
-- **“`render_template_string` luôn nguy hiểm.”** Source hằng số với context riêng có thể an toàn; raw source ghép input mới là điểm lỗi.
-- **“Đã dùng `{{ user }}` thì chắc chắn an toàn.”** Cần bảo đảm `user` được đưa qua context, không bị ghép vào source rồi render lần hai.
-- **“Cấm chuỗi `{{` là đủ.”** Mỗi engine có ngôn ngữ, delimiter, helper và extension riêng; blacklist ký tự không phải giải pháp đáng tin.
-- **“JavaScript template literal đồng nghĩa SSTI.”** Nó là phép nội suy JS; nguy cơ SSTI chỉ phát sinh khi chuỗi kết quả lại đi vào template parser, và XSS có thể phát sinh ở HTML sink.
-- **“Template đã lưu trong database nên đáng tin.”** Nếu người không được tin cậy có thể sửa nó, source vẫn ít tin cậy (*second-order injection*).
-- **“Tên template chỉ là một string nên cho client chọn thoải mái.”** Tên/path có thể quyết định loader đọc file và chọn nguồn logic ngoài quyền.
-- **“Context chỉ chứa dữ liệu nên có thể đưa cả request/service.”** Object có method, token và field nhạy cảm tạo bề mặt lớn khi template bị chiếm quyền.
-- **“Bật sandbox template là đủ.”** Bảo mật còn phụ thuộc engine/extension, quyền, context, I/O và tài nguyên; một sandbox không được xem là bảo đảm tuyệt đối.
-- **“HTML escaping bảo vệ URL scheme.”** Link cần URL validation và policy host/scheme riêng, ngoài HTML attribute encoding.
-- **“Chỉ cần kiểm tra HTTP 200.”** Cần xác nhận text không bị đánh giá thành expression, output được encode và quyền dữ liệu đúng.
-- **“Có thể render lần hai để hỗ trợ placeholder phức tạp.”** Double rendering có thể biến text không tin cậy thành template source; nên thay bằng grammar/AST có giới hạn.
+- **"The template engine has autoescape so SSTI cannot happen."** Autoescape handles output escaping, not preventing input from being parsed as source.
+- **"`render_template_string` is always dangerous."** Constant source with a separate context can be safe; raw source concatenated with input is the bug.
+- **"Using `{{ user }}` makes it definitely safe."** Ensure `user` is passed via context, not concatenated into source and rendered a second time.
+- **"Blocking `{{` is enough."** Each engine has its own language, delimiters, helpers, and extensions; character blacklists are unreliable.
+- **"JavaScript template literals mean SSTI."** They are JS interpolation; SSTI risk arises only if the resulting string enters a template parser, while XSS can arise at HTML sinks.
+- **"Templates stored in the database are trusted."** If untrusted parties can edit them, the source remains low-trust (*second-order injection*).
+- **"Template name is just a string so clients can pick freely."** Names/paths can dictate which file the loader reads and pick logic sources outside authorization.
+- **"Context only holds data so passing full request/service is fine."** Objects with methods, tokens, and sensitive fields create a large exposure surface if a template is hijacked.
+- **"Enabling the template sandbox is enough."** Security also depends on engine/extensions, privileges, context, I/O, and resources; a sandbox is not an absolute guarantee.
+- **"HTML escaping protects URL schemes."** Links require URL validation and dedicated host/scheme policies beyond HTML attribute encoding.
+- **"Only HTTP 200 needs to be checked."** Verify that text is not evaluated as an expression, output is encoded, and data authorization holds.
+- **"Double rendering can be used to support complex placeholders."** Double rendering can turn untrusted text into template source; replace it with a restricted grammar/AST.
 
-## 13. Checklist triển khai và code review
+## 13. Implementation and code review checklist
 
-1. Template source có được giữ cố định/do server phát hành hoặc chọn từ registry đã duyệt không?
-2. Có chỗ nào dùng raw input từ HTTP, API, file, database, queue để nối vào template source không?
-3. Mọi giá trị hiển thị có được truyền qua render context/DTO thay vì chèn trực tiếp vào biểu thức template không?
-4. Có bất kỳ vòng render lần hai, compile source sau phép `replace` hoặc template lồng nhau nhận data chưa tin cậy không?
-5. Runtime validation có kiểm tra kiểu, độ dài, cấu trúc và nguồn gốc của dữ liệu trước khi render không?
-6. Template name, loader path, include/extends và các partials có được allowlist và bảo vệ quyền filesystem không?
-7. Context có chỉ chứa field cần thiết, không có secret, request gốc, service object hoặc quyền I/O ngoài phạm vi không?
-8. Helpers/filters/macros/extension có được kiểm soát; không cho user tự đăng ký hàm có quyền thực thi không?
-9. Autoescape có được bật khi tạo HTML, có tránh `safe`/raw output trên dữ liệu không tin cậy và có URL validation khi dùng liên kết không?
-10. Các sink tiếp theo (HTML attribute, DOM, JS, JSON, SQL, log, email) có biện pháp escaping/binding đúng theo ngữ cảnh không?
-11. Nếu người dùng được phép soạn template, đã hạn chế grammar/AST hoặc dùng isolation, quyền thấp và quota phù hợp chưa?
-12. Có kiểm tra RBAC/tenant cho dữ liệu và loại template, đồng thời giới hạn tốc độ render, độ lớn output và tài nguyên không?
-13. Unit/integration test đã chứng minh marker như `{{ 7 * 7 }}` chỉ là data, không bị thực thi, kể cả sau khi lấy dữ liệu đã lưu ra không?
-14. Error/logging có tránh lộ source, internal paths, context nhạy cảm và thông tin về engine không cần thiết không?
+1. Is template source kept fixed/released by the server or selected from an approved registry?
+2. Is raw input from HTTP, APIs, files, databases, or queues ever concatenated into template source?
+3. Are all display values passed via render context/DTO rather than inserted directly into template expressions?
+4. Are there any second-pass renders, source compilations after `replace`, or nested templates receiving untrusted data?
+5. Does runtime validation verify type, length, structure, and provenance of data prior to rendering?
+6. Are template names, loader paths, includes/extends, and partials allowlisted and protected by filesystem permissions?
+7. Does the context contain only necessary fields, free of secrets, raw requests, service objects, or out-of-scope I/O privileges?
+8. Are helpers/filters/macros/extensions controlled, preventing users from registering executable functions?
+9. Is autoescape enabled when generating HTML, avoiding `safe`/raw output on untrusted data and enforcing URL validation on links?
+10. Do downstream sinks (HTML attributes, DOM, JS, JSON, SQL, logs, emails) have context-appropriate escaping/binding?
+11. If users are allowed to author templates, are grammar/AST restrictions or appropriate isolation, low privileges, and quotas enforced?
+12. Are RBAC/tenant checks enforced on data and template types, alongside limits on render rate, output size, and resources?
+13. Do unit/integration tests prove markers like `{{ 7 * 7 }}` remain data and are not executed, including after retrieving stored data?
+14. Do errors/logging avoid leaking source, internal paths, sensitive contexts, and unnecessary engine details?
 
-**Nguyên tắc cốt lõi:** **template source là code, còn nội dung người dùng là dữ liệu**. Không ghép raw input vào source rồi parse/render; hãy **giữ template trusted, truyền giá trị qua context có schema và quyền rõ ràng**, giới hạn lựa chọn template/helper và encode output theo đúng sink. Đây là cách xử lý bền vững đối với SSTI và các lỗi injection dây chuyền khi một ứng dụng phải tạo nội dung động.
+**Core principle:** **template source is code, while user content is data**. Do not concatenate raw input into source and parse/render it; **keep templates trusted, pass values through schema-validated and authorized contexts**, restrict template/helper choices, and encode output per sink. This is the sustainable approach against SSTI and chained injection flaws when an application must generate dynamic content.

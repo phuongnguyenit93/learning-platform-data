@@ -1,79 +1,79 @@
-# Ngoại lệ egress có thời hạn và người phê duyệt
+# Time-Bound and Approver-Governed Egress Exceptions
 
-> **Chương:** Kiểm soát egress và chống thất thoát dữ liệu  
-> **Mô-đun:** SECURITY_NETWORK_SECURITY  
-> **Bối cảnh:** Thiết kế phòng vệ mạng từ phân đoạn, firewall, VPN, IDS/IPS, DNS, cloud đến phân tích lưu lượng và ngăn thất thoát dữ liệu.  
-> **Trọng tâm:** Quản trị **ngoại lệ truy cập mạng đi ra (egress exception)** như quyền tạm thời có **người yêu cầu, người sở hữu, người phê duyệt độc lập, phạm vi chính xác, lý do nghiệp vụ, thời hạn, cơ chế thu hồi và bằng chứng kiểm toán**. Một ticket hết hạn **không chứng minh** firewall/proxy/cloud rule đã bị gỡ.
+> **Chapter:** Egress Controls and Data Loss Prevention  
+> **Module:** SECURITY_NETWORK_SECURITY  
+> **Context:** Designing network defense across segmentation, firewalls, VPNs, IDS/IPS, DNS, cloud, traffic analysis, and data loss prevention.  
+> **Focus:** Governing an **egress access exception** as a temporary grant with **a requester, an owner, an independent approver, exact scope, business justification, expiration, revocation mechanism, and audit evidence**. An expired ticket **does not prove** the firewall/proxy/cloud rule was removed.
 
-## 1. Tại sao cần ngoại lệ egress có thời hạn?
+## 1. Why Are Time-Bound Egress Exceptions Needed?
 
-Chính sách egress giới hạn nơi workload, máy trạm và hệ thống có thể gửi traffic **ra khỏi một trust boundary**: từ Pod production đến SaaS, từ VM đến Internet, từ ứng dụng đến API đối tác hoặc từ network nội bộ đến vùng dữ liệu khác.
+Egress policies restrict where workloads, workstations, and systems can send traffic **across a trust boundary**: from a production Pod to SaaS, from a VM to the Internet, from an app to a partner API, or from an internal network to another data zone.
 
-Một tổ chức áp dụng **default-deny hoặc default-restrict** vẫn có nhu cầu ngoại lệ hợp lệ:
+An organization enforcing **default-deny or default-restrict** still encounters legitimate exception needs:
 
-- Ứng dụng thử kết nối **webhook/API đối tác** trong migration.
-- SRE cần endpoint hỗ trợ nhà cung cấp trong cửa sổ khắc phục sự cố.
-- Hệ thống tải **bản vá và artifact đã xác minh** từ repository chưa có trong allowlist.
-- Một nhóm cần xuất bộ dữ liệu **đã ẩn danh, được data owner duyệt** sang hệ phân tích.
-- Kịch bản chuyển đổi cần song song endpoint cũ và mới trong thời gian ngắn.
-- Một automation triển khai phải kết nối tạm tới API cloud/SaaS mới.
+- An app tests a **partner webhook/API** during migration.
+- SRE needs a vendor support endpoint during an incident recovery window.
+- A system downloads **verified patches and artifacts** from a repository missing from the allowlist.
+- A team must export an **anonymized dataset approved by the data owner** to an analytics platform.
+- A cutover scenario needs both old and new endpoints briefly in parallel.
+- Deployment automation must temporarily contact a new cloud/SaaS API.
 
-Nếu phản ứng bằng luật **allow-any-to-Internet**, mở toàn VPC hoặc cấp vĩnh viễn, tổ chức để lại **đường thoát dữ liệu** có thể bị lạm dụng sau khi công việc kết thúc.
+Responding with **`allow-any-to-Internet`**, opening the whole VPC, or granting permanent access leaves **data exfiltration paths** open to abuse long after the task ends.
 
-**Ngoại lệ egress có thời hạn** là thay đổi được phê duyệt, cho phép **đúng nguồn → đích → giao thức → dữ liệu → mục đích** trong **cửa sổ nhỏ nhất**, kèm tự thu hồi và kiểm tra thực tế. Một request không có destination rõ, không có approver hợp lệ hoặc không có expiry là **chưa đủ điều kiện triển khai**.
+A **time-bound egress exception** is an approved change permitting **exact source → destination → protocol → data → purpose** within the **narrowest window**, backed by automated revocation and live verification. A request missing a specific destination, valid approver, or expiry is **ineligible for deployment**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Người học có thể:
+Learners can:
 
-1. Phân biệt baseline, temporary exception, renewal và emergency break-glass.
-2. Định nghĩa yêu cầu gồm source identity, destination, protocol, data class, owner, approver, TTL và rollback.
-3. Thiết kế phân quyền phê duyệt, tránh **tự yêu cầu–tự duyệt–tự triển khai**.
-4. Nhận diện giới hạn của **IP/CIDR, FQDN, DNS, SNI, TLS, QUIC, NAT và IPv6**.
-5. Hiểu **effective expiry**, auto-revoke, cache, long-lived connections và fail-safe.
-6. Áp ngoại lệ qua **firewall, secure web gateway, egress proxy, cloud firewall và Kubernetes/CNI**.
-7. Kết hợp DLP để giới hạn nội dung được gửi, không nhầm network ALLOW với quyền xuất dữ liệu.
-8. Ghi audit và phát hiện ngoại lệ quá hạn, quá rộng hoặc bị lạm dụng.
-9. Kiểm thử **ALLOW đúng phạm vi, DENY ngoài phạm vi, EXPIRE, REVOKE và rollback**.
-10. Thực hiện runbook cho cấp quyền, gia hạn, sự cố và chứng minh đóng đường mạng.
+1. Distinguish baselines, temporary exceptions, renewals, and emergency break-glass access.
+2. Specify requests capturing source identity, destination, protocol, data class, owner, approver, TTL, and rollback.
+3. Design approval separation of duties, preventing **self-request–self-approve–self-deploy**.
+4. Identify limits of **IP/CIDR, FQDN, DNS, SNI, TLS, QUIC, NAT, and IPv6**.
+5. Understand **effective expiry**, auto-revocation, caches, long-lived connections, and fail-safe design.
+6. Apply exceptions across **firewalls, secure web gateways, egress proxies, cloud firewalls, and Kubernetes/CNIs**.
+7. Pair DLP to constrain outbound content rather than confusing network `ALLOW` with export authority.
+8. Log audits and spot overdue, overbroad, or abused exceptions.
+9. Test **in-scope `ALLOW`, out-of-scope `DENY`, `EXPIRE`, `REVOKE`, and rollback**.
+10. Execute runbooks for provisioning, renewal, incidents, and proving path closure.
 
-**Nguyên tắc:** ngoại lệ tốt có **đích xác định, phạm vi tối thiểu, người duyệt độc lập, hạn cuối bắt buộc và bằng chứng đã đóng thật**.
+**Principle:** Good exceptions carry **specific destinations, minimal scope, independent approvers, mandatory hard deadlines, and proof of actual closure**.
 
-## 2. Thuật ngữ và ba lớp kiểm soát
+## 2. Terminology and Three Control Layers
 
-| Thuật ngữ | Ý nghĩa | Không nên nhầm |
+| Term | Meaning | Do Not Confuse With |
 |---|---|---|
-| **Egress** | Traffic đi ra khỏi trust boundary | Mọi traffic HTTPS đều an toàn |
-| **DLP** | Data Loss Prevention: phát hiện/ngăn dữ liệu rò rỉ | Firewall L3/L4 tự hiểu dữ liệu mã hóa |
-| **Baseline** | Policy vận hành thông thường đã phê duyệt | Ngoại lệ cá biệt |
-| **Exception** | Quyền lệch baseline có giới hạn | Quyền vĩnh viễn |
-| **Requestor** | Người/đội yêu cầu | Approver |
-| **Business/data owner** | Chịu trách nhiệm ứng dụng/dữ liệu | Người có quyền sửa firewall |
-| **Approver** | Người chấp nhận ngoại lệ theo thẩm quyền | Một chuỗi tùy ý trong YAML |
-| **PEP** | Policy Enforcement Point: nơi rule thực sự chặn/cho kết nối | Ticket/PR là ý định |
-| **TTL/Expiry** | Khoảng sống và mốc hết hiệu lực | Hết hạn ticket nhưng rule vẫn mở |
-| **SoD** | Separation of Duties, tách vai trò | Hai checkbox cùng người bấm |
-| **FQDN** | Tên miền đầy đủ | IP tĩnh hoặc danh tính TLS |
-| **SNAT** | NAT thay source IP | Danh tính user/workload |
-| **Drift** | Trạng thái thực tế lệch policy được duyệt | Một thay đổi luôn là tấn công |
-| **Kill switch** | Cơ chế ngắt quyền/flow khẩn cấp | Chỉ đóng phiếu yêu cầu |
+| **Egress** | Traffic leaving a trust boundary | All HTTPS traffic being safe |
+| **DLP** | Data Loss Prevention: detecting/stopping data leaks | L3/L4 firewalls inspecting encrypted payloads |
+| **Baseline** | Approved standard operational policy | Ad-hoc exceptions |
+| **Exception** | Bounded deviation from baseline | Permanent privilege |
+| **Requester** | Person/team requesting access | Approver |
+| **Business/data owner** | Accountable for app/data | Person holding firewall write rights |
+| **Approver** | Authorized independent reviewer | Arbitrary YAML string |
+| **PEP** | Policy Enforcement Point enforcing rules live | Tickets or PRs (mere intent) |
+| **TTL/Expiry** | Lifetime and cutoff timestamp | Closed ticket with rule still open |
+| **SoD** | Separation of Duties | Two checkboxes clicked by one person |
+| **FQDN** | Fully qualified domain name | Static IP or TLS identity |
+| **SNAT** | NAT rewriting source IP | User/workload identity |
+| **Drift** | Live state diverging from approved policy | Assuming every change is an attack |
+| **Kill switch** | Emergency grant/flow cutoff mechanism | Merely closing a ticket |
 
-Ba lớp cần tách:
+Three layers to keep separate:
 
-1. **Network authorization:** source nào đến IP/port/host qua firewall, gateway, proxy?
-2. **Application authorization:** caller được POST endpoint/API/tenant nào?
-3. **Data authorization/DLP:** nội dung, phân loại, lượng dữ liệu và mục đích gửi có được phép không?
+1. **Network authorization:** which sources reach which IPs/ports/hosts across firewalls, gateways, and proxies?
+2. **Application authorization:** which callers may POST to which endpoints, APIs, or tenants?
+3. **Data authorization/DLP:** are contents, classifications, volumes, and transfer purposes allowed?
 
-Network ALLOW **không** tự cho quyền gửi hồ sơ khách hàng, access token, private keys hay dữ liệu restricted.
+Network `ALLOW` **never** grants permission to export customer records, access tokens, private keys, or restricted data.
 
-## 3. Kiến trúc ngoại lệ được phê duyệt
+## 3. Approved Exception Architecture
 
 ~~~mermaid
 flowchart LR
-    A[Người dùng / Workload] --> F[Host / CNI / Cloud firewall]
+    A[User / Workload] --> F[Host / CNI / Cloud firewall]
     F --> G[Egress gateway / Secure web proxy]
     G --> D{Destination / TLS / DLP checks}
-    D -- ALLOW --> E[Đích đã phê duyệt]
+    D -- ALLOW --> E[Approved destination]
     D -- DENY --> X[Block + security event]
     R[Request + owner + independent approval + TTL] --> P[Policy controller / IaC]
     P --> F
@@ -83,133 +83,133 @@ flowchart LR
     P -. Approval / Apply / Revoke .-> S
 ~~~
 
-**Ticket** không phải policy enforcement. Pipeline phải biến thay đổi được duyệt thành rule cụ thể; firewall/CNI giới hạn đường mạng, proxy có thể xét tên miền/L7 và DLP kiểm soát nội dung theo năng lực. SIEM là nơi quan sát, không phải nơi chặn.
+**Tickets** are not enforcement. Pipelines must compile approved changes into concrete rules; firewalls/CNIs narrow network paths, proxies evaluate domains/L7, and DLP inspects content per capabilities. SIEM observes rather than blocking.
 
-Chỉ có proxy có thể bị bypass qua **direct IP, IPv6, alternate ports hoặc QUIC**. Chỉ có L3 firewall có thể không biết **HTTP endpoint, SaaS tenant hay dữ liệu trong TLS**. Phối hợp hai lớp khi mức rủi ro yêu cầu.
+Proxies alone can be bypassed via **direct IPs, IPv6, alternate ports, or QUIC**. L3 firewalls alone miss **HTTP paths, SaaS tenants, and TLS payloads**. Combine layers matched to risk.
 
-## 4. Threat model ngoại lệ egress
+## 4. Egress Exception Threat Model
 
-| Mối đe dọa | Ví dụ | Kiểm soát |
+| Threat | Example | Control |
 |---|---|---|
-| **Destination rộng** | Cho toàn CIDR/cloud provider thay một API | Exact host/service + policy tests |
-| **Source rộng** | Mọi production Pods cùng được export | Workload identity, CNI/segmentation |
-| **Ngoại lệ vĩnh viễn** | Migration xong nhưng rule còn | Auto-expiry + actual deny verification |
-| **Phê duyệt giả** | Requester tự khai approved=true | Trusted workflow và identity-bound approval |
-| **Xung đột vai trò** | Requester sửa CI/approve role của mình | SoD, independent review |
-| **DNS drift** | FQDN chuyển IP khác hoặc CNAME ngoài chuẩn | Resolver, TLS identity, proxy |
-| **HTTPS exfiltration** | Gửi secrets qua POST 443 | DLP, L7/app policy, quotas |
-| **DNS tunneling** | Dữ liệu đi trong query DNS | Approved resolver, DNS policy/telemetry |
-| **Alternate protocol** | QUIC UDP 443 thay TCP HTTPS | Protocol-specific allowlist |
-| **IPv6 bypass** | IPv4 deny nhưng IPv6 không giới hạn | Dual-stack rule parity |
-| **Wildcard SaaS** | *.vendor.example chứa dịch vụ không cần | Exact host/account/tenant mapping |
-| **Long-lived flow** | Socket còn mở sau khi rule hết hạn | Session/conntrack handling + SLO |
-| **Emergency abuse** | Break-glass thành đường vĩnh viễn | Very short TTL, paging và post-review |
-| **Mất audit** | Tắt proxy logs trước data transfer | Separate log IAM, alerts |
-| **Compromised legitimate source** | Attacker dùng chính workload được allow | DLP, anomaly detection, per-action auth |
-| **Policy pipeline compromise** | Thay digest/approval trong CI | Signed evidence, branch protection |
+| **Overbroad destination** | Opening whole CIDR/cloud provider instead of one API | Exact host/service + policy tests |
+| **Overbroad source** | Letting all production Pods export together | Workload identity, CNI/segmentation |
+| **Permanent exception** | Rule left open after migration wraps | Auto-expiry + actual deny checks |
+| **Fake approval** | Requester hardcodes `approved=true` | Trusted workflow + identity-bound approval |
+| **Role conflict** | Requester edits CI or approves own role | SoD, independent review |
+| **DNS drift** | FQDN shifts IPs or unapproved CNAMEs | Resolver, TLS identity, proxy |
+| **HTTPS exfiltration** | Posting secrets over allowed port 443 | DLP, L7/app policies, quotas |
+| **DNS tunneling** | Encoding payloads inside DNS queries | Managed resolvers, DNS policy/telemetry |
+| **Alternate protocol** | QUIC UDP 443 instead of TCP HTTPS | Protocol-specific allowlists |
+| **IPv6 bypass** | IPv4 denied while IPv6 stays wide open | Dual-stack rule parity |
+| **Wildcard SaaS** | `*.vendor.example` exposing unneeded services | Exact host/account/tenant mapping |
+| **Long-lived flow** | Socket stays open past rule expiry | Session/conntrack termination + SLOs |
+| **Emergency abuse** | Break-glass turning into permanent path | Very short TTL, paging, post-review |
+| **Blind audit** | Proxy logs disabled before transfer | Separate log IAM, alerts |
+| **Compromised allowed source** | Attacker abuses allowlisted workload | DLP, anomaly detection, per-action auth |
+| **Compromised policy pipeline** | Editing digests/approvals inside CI | Signed evidence, branch protection |
 
-**Traffic tăng bất thường không mặc định chứng minh exfiltration.** Phân biệt khả năng phơi lộ, nỗ lực truyền, transfer thực tế và **loss of sensitive data** có bằng chứng.
+**Anomalous traffic spikes do not automatically prove exfiltration.** Distinguish potential exposure, attempted calls, actual transfers, and proven **loss of sensitive data**.
 
-## 5. Baseline, ngoại lệ, gia hạn và emergency
+## 5. Baselines, Exceptions, Renewals, and Emergency Access
 
-| Loại | Mục đích | Phê duyệt | Thời hạn | Theo dõi |
+| Type | Purpose | Approval | Duration | Tracking |
 |---|---|---|---|---|
-| **Baseline allow** | Nhu cầu dài hạn theo thiết kế | Architecture/security owner | Periodic review | IaC/config compliance |
-| **Temporary exception** | Support, migration, thử nghiệm | Approver đúng risk | **Hạn tuyệt đối** | Auto-revoke + verify |
-| **Renewal** | Công việc chưa hoàn thành | **Re-approval** đúng scope | Mốc mới có giới hạn | New version/audit |
-| **Break-glass** | Sự cố nghiêm trọng, cần quyết định nhanh | Emergency authority + post-review | **Rất ngắn** | Alert và kill switch |
-| **Baseline policy change** | Nhu cầu đã ổn định | Security architecture/data governance | Không dùng exception TTL | Review định kỳ |
+| **Baseline allow** | Long-term architectural dependency | Architecture/security owners | Periodic review | IaC/config compliance |
+| **Temporary exception** | Support, migrations, trials | Risk-matched approver | **Hard deadline** | Auto-revoke + verification |
+| **Renewal** | Unfinished authorized task | Scoped **re-approval** | Bounded new cutoff | New revision/audit |
+| **Break-glass** | Severe outage needing fast access | Emergency authority + post-review | **Very short** | Alerts and kill switch |
+| **Baseline policy change** | Stabilized recurring need | Security architecture/data governance | No exception TTL | Periodic review |
 
-Không kéo dài ngoại lệ vô hạn bằng auto-renew; nếu ngoại lệ lặp nhiều lần, cần xem **thay đổi kiến trúc chính thức** hoặc thiết kế controlled egress chuẩn. Emergency vẫn có owner, audit, hết hạn và hậu kiểm.
+Never extend exceptions forever via auto-renewal; recurring exceptions require **formal architecture updates** or sanctioned egress connectors. Emergency exceptions still mandate owners, audits, deadlines, and post-reviews.
 
-## 6. Mô hình dữ liệu ngoại lệ đủ để kiểm soát
+## 6. Sufficiently Governable Exception Data Model
 
-| Field | Ví dụ tài liệu | Điều cần xác minh |
+| Field | Documentation Example | What Must Be Verified |
 |---|---|---|
-| **exception_id** | EGX-EXAMPLE-0042 | Duy nhất, không phải bằng chứng approval |
-| **requester** | app-engineer | Identity đã xác thực |
-| **business_owner** | reporting-owner | Nhu cầu nghiệp vụ |
-| **data_owner** | customer-data-steward | Loại dữ liệu được chuyển |
-| **approver** | network-security-reviewer | Thẩm quyền và độc lập |
-| **source** | Namespace analytics, SA export-job | Không mở toàn cluster |
-| **destination** | ingest.partner.example | Host/trust được xác minh |
-| **protocol** | TLS/TCP 443 | Không ngầm mở UDP 443 |
-| **operation** | POST /v1/batches | Cần L7-capable PEP để enforce |
-| **data_class** | Aggregated/anonymized | DLP và ứng dụng kiểm chứng |
-| **volume_budget** | 50 MiB tổng | Chỉ hiệu lực khi PEP đếm được |
-| **effective_from** | 2026-11-28T10:00:00Z | UTC/server clock |
-| **expires_at** | 2026-11-28T12:00:00Z | Đóng đúng hạn |
-| **change_ref** | CHG-EXAMPLE-42 | Ticket liên kết approval |
-| **policy_digest** | SHA-256 của canonical policy | Áp đúng bản được duyệt |
-| **revocation_owner** | netsec-oncall | Xử lý auto-revoke failure |
-| **risk_class** | R3/high | Approver, TTL cap và kiểm soát bổ sung |
+| **`exception_id`** | `EGX-EXAMPLE-0042` | Unique ID (not proof of approval) |
+| **`requester`** | `app-engineer` | Authenticated identity |
+| **`business_owner`** | `reporting-owner` | Valid business need |
+| **`data_owner`** | `customer-data-steward` | Approved outbound data tier |
+| **`approver`** | `network-security-reviewer` | Authority and independence |
+| **`source`** | Namespace `analytics`, SA `export-job` | Never whole cluster by default |
+| **`destination`** | `ingest.partner.example` | Verified host/trust |
+| **`protocol`** | `TLS/TCP 443` | Never implicitly open UDP 443 |
+| **`operation`** | `POST /v1/batches` | Requires L7-capable PEP |
+| **`data_class`** | `Aggregated/anonymized` | Verified by DLP and app |
+| **`volume_budget`** | `50 MiB total` | Valid only if PEP counts bytes |
+| **`effective_from`** | `2026-11-28T10:00:00Z` | UTC/server clock |
+| **`expires_at`** | `2026-11-28T12:00:00Z` | Closed cleanly on time |
+| **`change_ref`** | `CHG-EXAMPLE-42` | Linked approval ticket |
+| **`policy_digest`** | Canonical policy SHA-256 | Ensures exact approved bundle deploys |
+| **`revocation_owner`** | `netsec-oncall` | Handles auto-revoke failures |
+| **`risk_class`** | `R3/high` | Governs approvers, TTL caps, extra checks |
 
-Giá trị minh họa **không phải cấu hình native** của một vendor. Trường **HTTP method, DLP classification, content size và tenant** chỉ có ý nghĩa nếu tồn tại proxy/app/DLP thực sự enforce; SG và NetworkPolicy thuần L3/L4 không hiểu chúng.
+Sample values are **not native vendor config**. Fields like **HTTP method, DLP class, content size, and tenant** take effect only if a proxy/app/DLP enforces them—pure L3/L4 SGs and NetworkPolicies ignore them.
 
-### 6.1. Mục đích nghiệp vụ không phải quyền
+### 6.1. Business Justification Is Not Authorization
 
-Câu "cần kết nối SaaS để demo" là justification, không phải machine-verifiable permission. Một rule **0.0.0.0/0 TCP any** không trở nên an toàn nhờ ticket có mô tả chi tiết.
+"Need SaaS connection for demo" is rationale, not machine-verifiable authorization. A **`0.0.0.0/0 TCP any`** rule does not become safe because a ticket wrote a long paragraph.
 
-## 7. Nguyên tắc tối thiểu hóa phạm vi
+## 7. Principle of Least Scope
 
-1. **Source:** verified workload/ServiceAccount/VM identity/user group; không mặc định cả prod CIDR.
-2. **Destination:** exact FQDN/service endpoint, certificate identity, SaaS account/tenant hoặc IP/CIDR đã duyệt.
-3. **Protocol/port:** chỉ giao thức thực sự cần, ví dụ TCP/443, không tự thêm UDP.
-4. **L7 operation:** method/path/service/method nếu gateway có năng lực enforce.
-5. **Data:** classification, masking, DLP inspection, volume/rate và transfer destination policy.
-6. **Time:** activation window, hard expiry, session termination SLO.
-7. **Environment:** dev/staging/prod, cluster/account/VPC, region và cloud route.
-8. **Evidence:** logging, tests, owner, change ID và revalidation.
+1. **Source:** verified workload/ServiceAccount/VM identity/group—never whole prod CIDRs by default.
+2. **Destination:** exact FQDN/service endpoint, cert identity, SaaS account/tenant, or approved IP/CIDR.
+3. **Protocol/port:** strictly required transports (e.g., TCP/443), never silently adding UDP.
+4. **L7 operation:** method/path/service where gateways support enforcement.
+5. **Data:** classification, masking, DLP scans, volume/rate caps, and recipient policy.
+6. **Time:** activation start, hard cutoff, and session termination SLOs.
+7. **Environment:** dev/staging/prod, cluster/account/VPC, region, and cloud routes.
+8. **Evidence:** logs, tests, owners, change IDs, and revalidation.
 
-**Yêu cầu yếu:** mở HTTPS ra toàn Internet cho mọi production servers trong một tuần.
+**Weak request:** open HTTPS to the entire Internet for all production servers for one week.
 
-**Yêu cầu tốt hơn:** chỉ ServiceAccount **export-job** ở namespace analytics gọi **ingest.partner.example:443**, gửi đúng endpoint ingestion của đối tác trong **2 giờ**, dữ liệu đã ẩn danh, owner/data owner/security approval, có quota và log; tất cả đường direct Internet khác bị deny.
+**Stronger request:** allow only ServiceAccount **`export-job`** in `analytics` to reach **`ingest.partner.example:443`**, posting solely to the partner's ingestion endpoint for **2 hours** with anonymized data, approved by business/data/security owners under active quotas and telemetry—all direct Internet bypasses denied.
 
-Không khẳng định yêu cầu đã được enforce cho đến khi PEP/cloud/CNI và DLP **được cấu hình và test**.
+Never claim enforcement until PEP/cloud/CNI and DLP rules **are deployed and tested**.
 
-## 8. Người yêu cầu, phê duyệt và triển khai
+## 8. Requesters, Approvers, and Deployers
 
-| Vai trò | Request | Đánh giá dữ liệu | Risk approval | Apply | Revoke/verify |
+| Role | Request | Data Assessment | Risk Approval | Apply | Revoke/Verify |
 |---|---|---|---|---|---|
-| **App/SRE requester** | Có | Cung cấp context | Không tự duyệt | Không trực tiếp ở prod | Hỗ trợ test |
-| **Business owner** | Chịu trách nhiệm nhu cầu | Phối hợp | Duyệt business need | Không | Xác nhận hoàn tất |
-| **Data owner/DPO** | Có thể tư vấn | Đánh giá classification | Duyệt transfer nhạy cảm | Không | Review data impact |
-| **Network security approver** | Xem request | DLP/network risk | Độc lập duyệt deviation | Không tự hợp thức hóa | Review evidence |
-| **Protected CI/deployer** | Không tự quyết định mục đích | Không | Không | Apply approved digest | Auto-revoke |
-| **SOC/on-call** | Theo incident | Theo dõi | Emergency theo thẩm quyền | Qua trusted mechanism | Monitor/contain |
-| **Independent auditor** | Không | Không | Không | Không | Verify logs/state |
+| **App/SRE requester** | Yes | Supplies context | Never self-approves | Not directly in prod | Assists testing |
+| **Business owner** | Owns need | Collaborates | Approves business need | No | Confirms completion |
+| **Data owner/DPO** | May advise | Assesses classification | Approves sensitive transfers | No | Reviews data impact |
+| **Network security approver** | Reviews request | Evaluates DLP/network risk | Independently approves deviation | Never self-validates | Reviews evidence |
+| **Protected CI/deployer** | Never picks intent | No | No | Applies approved digest | Auto-revokes |
+| **SOC/on-call** | Per incident | Monitors | Emergency per charter | Via trusted path | Monitors/contains |
+| **Independent auditor** | No | No | No | No | Verifies logs/state |
 
-**SoD thực chất** đòi người đề xuất không đồng thời có thể sửa workflow approval, tự approve policy, thay protected CI và xóa audit. Trong nhóm nhỏ, nếu không thể tách mọi vai trò, phải có **compensating controls**: second-person review, short TTL, alert và hậu kiểm độc lập.
+**Meaningful SoD** ensures requesters cannot simultaneously edit approval workflows, self-approve, alter protected CI, and delete audits. In tiny teams lacking full separation, add **compensating controls**: peer review, short TTLs, alerts, and independent post-audits.
 
-### 8.1. Kiểm tra thẩm quyền của approver
+### 8.1. Checking Approver Entitlements
 
-- Có quyền duyệt **production egress** hay chỉ dev?
-- Có được duyệt loại dữ liệu đang chuyển không?
-- Quyền approval còn hiệu lực tại **thời điểm duyệt/áp dụng**?
-- Có xung đột lợi ích hoặc chính là requestor?
-- Approval gắn đúng **scope, digest và expires_at**?
-- Với dữ liệu restricted có cần **data owner + security** độc lập?
-- Approval đã bị thu hồi giữa plan và apply chưa?
+- Authorized for **production egress** rather than dev only?
+- Authorized for that specific outbound data class?
+- Still entitled at **both approval and apply times**?
+- Free of conflicts of interest (not the requester)?
+- Approval bound to the **exact scope, digest, and `expires_at`**?
+- Do restricted transfers have independent **data owner + security** approvals?
+- Was approval revoked between plan and apply?
 
-## 9. Ma trận rủi ro và tuyến phê duyệt
+## 9. Risk Matrix and Approval Tiers
 
-| Risk | Ví dụ | Người duyệt (minh họa) | TTL tối đa (minh họa) |
+| Risk | Example | Approvers (Illustrative) | Max TTL (Illustrative) |
 |---|---|---|---|
-| **R1 thấp** | Dev tải patch từ mirror tin cậy | Dev owner + kiểm soát tự động | 4 giờ |
-| **R2 trung bình** | Staging gọi vendor sandbox API | App owner + NetSec | 2 giờ |
-| **R3 cao** | Production gửi batch dữ liệu tổng hợp | App owner + Data owner + NetSec | 60 phút |
-| **R4 rất cao** | Dữ liệu restricted, đích không kiểm chứng, bypass DLP | Formal risk review; có thể từ chối | Không tự cấp |
-| **Emergency** | Hỗ trợ nhà cung cấp để phục hồi outage | Incident commander + Security on-call | 15–30 phút |
+| **R1 Low** | Dev downloads patch from trusted mirror | Dev owner + automated checks | 4 hours |
+| **R2 Medium** | Staging calls vendor sandbox API | App owner + NetSec | 2 hours |
+| **R3 High** | Production exports aggregated data batch | App owner + Data owner + NetSec | 60 minutes |
+| **R4 Very High** | Restricted data, unverified host, DLP bypass | Formal risk board; likely denied | Never auto-granted |
+| **Emergency** | Vendor support to restore production outage | Incident commander + Security on-call | 15–30 minutes |
 
-Đây là **ma trận đào tạo, không phải thời hạn chuẩn**. Tổ chức thiết lập dựa trên risk appetite, dữ liệu và khả năng auto-revoke. Không chia một yêu cầu quá rộng thành nhiều ticket nhỏ để lách limit.
+This is a **training matrix, not universal SLA caps**. Tune limits to risk appetite, data sensitivity, and revocation speed. Never split one broad request into tiny tickets to dodge caps.
 
-### 9.1. Rủi ro phụ thuộc cả nguồn và dữ liệu
+### 9.1. Risk Depends on Both Source and Data
 
-Mở HTTPS đến domain phổ biến không hẳn thấp rủi ro nếu **source là DB backup production chứa PII**. Cùng domain từ máy build staging tải artifact đã được xác minh có risk profile khác.
+Opening HTTPS to a well-known domain isn't low-risk when the **source is a production PII backup database**. The same host called from a staging build box fetching verified artifacts carries a completely different risk profile.
 
-## 10. Phê duyệt phải gắn bản thay đổi chính xác
+## 10. Approvals Must Bind Exact Change Digests
 
-Approver duyệt **source A → destination B cổng 443 trong 60 phút**. Nếu requester đổi destination thành wildcard hoặc kéo dài thêm 1 ngày, **approval cũ phải vô hiệu** đối với bản mới.
+Approvers sign off **source A → destination B port 443 for 60 minutes**. If the requester swaps destination to a wildcard or stretches duration by a day, **the prior approval must invalidate immediately** for the edited spec.
 
 ~~~mermaid
 flowchart TD
@@ -225,41 +225,41 @@ flowchart TD
     T --> K[Revoke + actual deny verification]
 ~~~
 
-### 10.1. Chat comment không phải approval nguồn sự thật
+### 10.1. Chat Comments Are Not Source-of-Truth Approvals
 
-Một comment "OK" có thể hỗ trợ giao tiếp, nhưng authorization phải từ **trusted workflow** với verified approver identity, quyền, timestamp và signed/tamper-evident policy digest. Không chấp nhận field **approved: true** do requester tự đưa vào YAML.
+An "OK" in chat helps coordinate, yet authorization must live inside a **trusted workflow** binding verified approver identities, roles, timestamps, and tamper-evident policy digests. Reject self-inserted **`approved: true`** flags in requester YAML.
 
-### 10.2. CI permissions là đường nâng quyền
+### 10.2. CI Permissions Are Privilege-Escalation Paths
 
-Người không có quyền cloud firewall nhưng có quyền sửa CI workflow hoặc assume **egress-policy-deployer role** có thể mở đường egress gián tiếp. Bảo vệ **repo approvals, protected environments, OIDC trust conditions, CI config, role assignments và audit**.
+Anyone lacking cloud firewall access who can edit CI workflows or assume **`egress-policy-deployer`** can open egress indirectly. Protect **repo reviews, protected environments, OIDC trust conditions, CI definitions, role bindings, and audits**.
 
-## 11. Xung đột phê duyệt và thay đổi sau khi duyệt
+## 11. Approval Conflicts and Post-Approval Edits
 
-| Trường hợp | Phản ứng đúng |
+| Situation | Proper Response |
 |---|---|
-| Requester cũng là app owner | Security approver độc lập cho change |
-| Security approver có quyền deploy | Independent second review/compensating control |
-| Emergency do on-call tự yêu cầu | Predefined break-glass + post-incident review |
-| Data owner duyệt data nhưng không duyệt network | Bổ sung NetSec approval |
-| Vendor tự xác nhận "được gửi dữ liệu" | Internal data/business owner vẫn cần duyệt |
-| Policy đã bị sửa sau approval | Re-approve digest/contents |
-| Approver bị thu hồi role | Ngừng dùng cho approval mới; đánh giá rule về hiệu lực approval cũ |
-| Không có approver trực | Escalation, không fail-open mặc định |
-| Wildcard domain được duyệt khi chỉ cần 1 host | Thu hẹp hoặc formal exception review |
-| Vendor cần gia hạn liên tục | Review kiến trúc và reapproval, không auto-extend |
+| Requester is also app owner | Independent security approver reviews change |
+| Security approver can deploy | Independent peer review / compensating controls |
+| On-call requests emergency grant | Predefined break-glass + post-incident review |
+| Data owner approves data without network review | Require NetSec sign-off |
+| Vendor claims "data export is okay" | Internal data/business owners still approve |
+| Policy edited post-approval | Re-approve updated digest/contents |
+| Approver loses entitlement | Block future approvals; evaluate active grants |
+| No approver on duty | Escalate; never fail open by default |
+| Wildcard approved when 1 host suffices | Narrow down or formal exception board |
+| Vendor seeks perpetual renewals | Architectural review + formal re-approval; no auto-extend |
 
-## 12. Thời hạn: created, approved, activated, expired, closed
+## 12. Timestamps: Created, Approved, Activated, Expired, Closed
 
-Một exception lifecycle nên ghi riêng:
+Track exception timestamps separately:
 
-- **created_at:** request được ghi nhận.
-- **approved_at:** approval được ký hợp lệ.
-- **effective_from:** mốc sớm nhất cho phép.
-- **activated_at:** PEP đã apply thành công.
-- **expires_at:** mốc UTC tuyệt đối chặn **kết nối mới** được cấp bởi exception.
-- **revoked_at:** hệ thống quyết định thu hồi sớm/hết hạn.
-- **enforced_closed_at:** **data plane đã được kiểm chứng** không còn quyền ngoại lệ.
-- **purged_at:** dọn các rule/list entry/cache liên quan.
+- **`created_at`:** request submitted.
+- **`approved_at`:** valid approval signed.
+- **`effective_from`:** earliest start allowed.
+- **`activated_at`:** PEP applied rule cleanly.
+- **`expires_at`:** hard UTC cutoff blocking **new connections** granted by the exception.
+- **`revoked_at`:** controller triggered early or scheduled removal.
+- **`enforced_closed_at`:** **data plane verified** exception access is gone.
+- **`purged_at`:** related rules, entries, and caches cleaned up.
 
 ~~~text
 allow_new_flow(t) =
@@ -272,78 +272,78 @@ AND no_explicit_deny
 AND enforcement_point_on_actual_path
 ~~~
 
-**Không phải mọi firewall hỗ trợ expiry tự động.** Định nghĩa này phải được hiện thực bằng **controller/scheduler, rule update, propagation và tests**.
+**Not every firewall enforces native expiration.** Controllers/schedulers must implement rule removal, propagation, and verification explicitly.
 
-### 12.1. Hết hạn phê duyệt và hết hạn phiên deploy là hai thứ khác nhau
+### 12.1. Approval Expiry vs. Deploy Session Expiry
 
-Một JIT deploy role hết hạn lúc 10:45 **không tự xóa** rule firewall mà role đã tạo. Ngược lại exception expires lúc 11:00 yêu cầu **rule thực thi hết quyền** theo cơ chế riêng. Nếu controller dùng deadline tổng hợp, có thể chọn **min(exception_expiry, approval_expiry, policy_limit)** nhưng phải rõ phần nào là ràng buộc business, phần nào ảnh hưởng active network state.
+A JIT deployer role expiring at 10:45 **does not delete** the firewall rule it created at 10:40. Exception expiry at 11:00 demands **tearing down the active enforcement grant** separately. Controllers taking `min(exception_expiry, approval_expiry, policy_limit)` must separate business ceilings from runtime network state.
 
-### 12.2. UTC, timezone và đồng hồ đáng tin
+### 12.2. UTC, Time Zones, and Reliable Clocks
 
-Dùng ISO 8601 có **Z hoặc offset rõ**; đồng bộ NTP, theo dõi clock skew, không lưu "cuối giờ chiều" hay giờ địa phương thiếu offset. Scheduler đo **expiry-to-deny delay**, không chỉ thấy ticket đóng đúng giờ.
+Store ISO 8601 timestamps with explicit **`Z` or UTC offsets**, keep NTP healthy, track clock skew, and avoid ambiguous "end of business day" local times. Measure **expiry-to-deny lag**, not merely ticket closure clocks.
 
-### 12.3. Không đổi timezone để kéo dài
+### 12.3. Never Extend Windows via Time-Zone Tricks
 
-Mốc **2026-11-28T11:00:00Z** là một instant bất biến. UI có thể hiển thị theo timezone người dùng, nhưng controller phải so sánh canonical time, tránh sai lệch khi khu vực đổi giờ hoặc admin ở nơi khác.
+**`2026-11-28T11:00:00Z`** is an immutable instant. Render UIs in local time zones while comparing canonical UTC timestamps server-side so DST or travel cannot skew deadlines.
 
-## 13. Vòng đời ngoại lệ và trạng thái hệ thống
+## 13. Exception Lifecycle and System State Machine
 
-Một ngoại lệ không nên chỉ có hai trạng thái **Open/Closed**. Dùng state machine rõ ràng giúp phân biệt phê duyệt với enforcement thực:
+Exceptions need more than **Open/Closed**. An explicit state machine separates paper approvals from live enforcement:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
     DRAFT --> SUBMITTED
-    SUBMITTED --> REJECTED: Risk/Scope không đạt
+    SUBMITTED --> REJECTED: Risk/Scope inadequate
     SUBMITTED --> APPROVED: Verified independent approval
-    APPROVED --> SCHEDULED: Window chưa đến
-    APPROVED --> APPLYING: Effective time đã đến
+    APPROVED --> SCHEDULED: Window not reached
+    APPROVED --> APPLYING: Effective time reached
     SCHEDULED --> APPLYING
     APPLYING --> ACTIVE: PEP apply + positive/negative checks
     APPLYING --> FAILED: Apply/validation error
-    ACTIVE --> REVOKING: Expiry hoặc revoked early
-    ACTIVE --> RENEWAL_PENDING: Gia hạn có yêu cầu mới
-    RENEWAL_PENDING --> REVOKING: Hết thời hạn cũ
-    RENEWAL_PENDING --> ACTIVE: Approval mới đúng policy, update thành công
+    ACTIVE --> REVOKING: Expiry or early revoke
+    ACTIVE --> RENEWAL_PENDING: New renewal requested
+    RENEWAL_PENDING --> REVOKING: Prior window expires
+    RENEWAL_PENDING --> ACTIVE: Valid re-approval + clean update
     REVOKING --> CLOSED_VERIFIED: PEP deny verified
-    REVOKING --> REVOCATION_FAILED: Rule/flow vẫn còn allow
+    REVOKING --> REVOCATION_FAILED: Rule/flow still allows
     REVOCATION_FAILED --> REVOKING: Retry + escalation
     FAILED --> REVOKING: Cleanup partial apply
     REJECTED --> [*]
     CLOSED_VERIFIED --> [*]
 ~~~
 
-### 13.1. APPROVED không đồng nghĩa ACTIVE
+### 13.1. `APPROVED` Is Not `ACTIVE`
 
-Approver có thể duyệt lúc 09:00 để policy chỉ chạy **10:00–11:00**. Controller phải chặn apply quá sớm, kiểm tra **approval chưa bị thu hồi**, source/destination không đổi và hạn tối đa không bị vượt.
+Approvals signed at 09:00 for a **10:00–11:00** window must wait until `effective_from`, rechecking **unrevoked approval, unchanged source/target, and valid caps** right before applying.
 
-### 13.2. ACTIVE đòi dữ liệu xác minh
+### 13.2. `ACTIVE` Requires Verification Evidence
 
-Có rule mới trong config chưa chắc đã được **PEP load, route traffic qua đúng PEP, proxy nhận đúng policy version, CNI propagate hay cloud LB/firewall cập nhật**. ACTIVE là trạng thái có evidence deployment và checks tương ứng; nếu kiểm thử không khả dụng, ghi **ACTIVE_UNVERIFIED** hoặc trạng thái lỗi riêng theo thiết kế chứ không tuyên bố PASS.
+Committing a rule to config never proves **PEPs loaded it, traffic hits that PEP, proxies run the new version, CNIs propagated, or cloud LBs/firewalls updated**. Transition to `ACTIVE` only with deployment proof and checks; if checks fail, mark `ACTIVE_UNVERIFIED` or error instead of reporting `PASS`.
 
-### 13.3. CLOSED_VERIFIED đòi chứng minh DENY
+### 13.3. `CLOSED_VERIFIED` Requires Proven `DENY`
 
-Một ticket chuyển Closed nhưng rule vẫn active chỉ là **administrative closure**. Trạng thái **CLOSED_VERIFIED** cần tối thiểu: policy không còn allow theo ngoại lệ, data-plane negative test/telemetry phù hợp và những bypass/long-lived flows đã được xử lý theo SLO.
+Closing a ticket while rules linger is mere **administrative closure**. **`CLOSED_VERIFIED`** requires confirming the exception rule is gone, data-plane negative checks/telemetry pass, and long-lived sessions/bypasses settled within SLO.
 
-## 14. Quyền hết hạn và kết nối còn đang tồn tại
+## 14. Expiration vs. Existing Active Connections
 
-Các firewall stateful/proxies theo dõi connection/session. **Xóa allow rule thường ngăn flow mới, nhưng không phải mọi implementation sẽ cắt flow đã được thiết lập**.
+Stateful firewalls and proxies track active sessions. **Removing an allow rule stops new connections, yet many implementations let already-established sockets keep running.**
 
-### 14.1. Phân biệt ba hành vi
+### 14.1. Three Distinct Behaviors
 
-| Điều kiện | Có thể xảy ra | Cần xác minh |
+| Condition | Likely Outcome | Verification Needed |
 |---|---|---|
-| **New TCP connection sau expiry** | Bị chặn nếu policy đã gỡ và không có allow rule khác | Test new connection từ source test |
-| **Existing TCP/TLS connection** | Có thể tiếp tục theo conntrack/session state | PEP session controls, flow logs |
-| **Long-lived HTTP/2, gRPC, WebSocket** | Nhiều requests mới trên một connection cũ | Stream/request-level policy hay connection kill |
-| **DNS cache** | Client vẫn giữ IP đã resolve | Domain/IP policy và resolver telemetry |
-| **Async jobs/transfer** | Lệnh export bắt đầu trước expiry tiếp tục gửi | Application cancel, data transfer budget |
-| **Proxy connection pool** | Reuse connection sau hết hạn | Proxy per-request/stream recheck |
-| **NAT session** | Established entry tồn tại sau rule removal | Stateful firewall/NAT TTL, active session purge khi hỗ trợ |
+| **New TCP connection post-expiry** | Blocked once rule removed and no duplicate allow exists | New connection probe from test source |
+| **Existing TCP/TLS socket** | May keep flowing via conntrack/session tables | PEP session controls, flow logs |
+| **Long-lived HTTP/2, gRPC, WebSocket** | New requests ride existing sockets | Per-stream/request policy vs. socket kill |
+| **DNS cache** | Clients hold previously resolved IPs | Domain/IP policy and resolver telemetry |
+| **Async export jobs** | Pre-expiry jobs keep pushing payloads | App-level cancellation, byte budgets |
+| **Proxy connection pool** | Reuses pooled sockets post-expiry | Per-request/stream proxy re-evaluation |
+| **NAT sessions** | Established entries outlive rule edits | Stateful firewall/NAT TTLs, session flushes |
 
-### 14.2. Viết SLO chính xác
+### 14.2. Write Precise Cutoff SLOs
 
-Ví dụ policy:
+Policy example:
 
 ~~~text
 At expires_at:
@@ -356,76 +356,76 @@ At expires_at:
   isolate source, and mark REVOCATION_FAILED.
 ~~~
 
-**Đây là mục tiêu minh họa**. Một PEP không hỗ trợ ngắt active flow không thể được cam kết giả là ngắt trong 180 giây; cần đổi architecture hoặc bảo vệ bằng **app-level operation authorization và short session lifetime**, cùng fallback ngắt route/source theo risk.
+**Illustrative target only.** Never promise 180-second active flow termination on hardware that cannot flush sessions—redesign around **app-layer authorization and short session lifetimes**, plus risk-based route/source isolation fallbacks.
 
-### 14.3. Expiry không phải kết thúc data permission ngay trên mọi tầng
+### 14.3. Expiration Must Propagate Beyond Network Rules
 
-Một job bắt đầu xuất dữ liệu trước expiry có thể tiếp tục chạy ngoài deadline nếu backend không kiểm tra lại authorization. Phải quyết định rõ **"chặn transfer mới" vs "buộc dừng transfer đang chạy"** ở cả gateway và ứng dụng.
+An export job triggered pre-expiry keeps writing unless backend services re-validate grants. Specify explicitly **"stop new transfers" vs. "kill in-flight transfers"** across gateways and applications.
 
-## 15. Gia hạn, thay đổi scope và thu hồi sớm
+## 15. Renewals, Scope Edits, and Early Revocation
 
-### 15.1. Gia hạn là approval mới
+### 15.1. Renewals Require Fresh Approval
 
-Không chấp nhận "thêm 2 giờ" bằng cách sửa expiry trong database không tạo audit. Yêu cầu:
+Never add "two more hours" by editing `expires_at` silently in a database. Require:
 
-1. **Current exception ID** và lý do chưa hoàn tất.
-2. **Dữ liệu/đích/source thực tế** đã sử dụng; có phát sinh khác rủi ro không?
-3. **Duration mới**, TTL tối đa và tổng thời gian exception tồn tại.
-4. **Approver còn thẩm quyền** và không xung đột.
-5. **Policy digest mới**, approval và deployment revision mới.
-6. **Cửa sổ liên tục hay có gap**: phải thiết kế downtime/approval timing, không bỏ qua hạn cũ.
-7. **Bằng chứng test sau update** và đồng bộ scheduler.
+1. **Existing exception ID** and why work remains unfinished.
+2. **Actual sources/destinations/data used** and any new risk signals.
+3. **New duration**, max TTL caps, and cumulative lifetime.
+4. **Confirming approver authority** and zero conflicts.
+5. **Fresh policy digest**, approval record, and deployment revision.
+6. **Seamless window vs. gap handling** without overriding past cutoffs silently.
+7. **Post-update verification** and synchronized scheduler timers.
 
-### 15.2. Không tự gia hạn chỉ vì có traffic
+### 15.2. Never Auto-Extend Merely Because Bytes Are Flowing
 
-Nếu đến sát expiry vẫn đang có data transfer, đó là một tín hiệu vận hành cần **cảnh báo owner**; không được dùng **traffic continuing** để tự kéo dài quyền. Nếu dữ liệu nhạy cảm/đích đã thay đổi, cần risk review đầy đủ.
+Active data movement near expiry signals ops to **page the owner**—never an excuse to extend permissions automatically. If data sensitivity or targets changed, require full risk review.
 
-### 15.3. Thu hồi sớm
+### 15.3. Early Revocation
 
-Nếu business owner nói công việc xong, data owner rút chấp thuận, SOC phát hiện exfiltration hoặc source workload bị compromise, policy phải hỗ trợ **REVOKE trước expires_at**. Hệ thống không được coi expiry tương lai là lý do trì hoãn containment.
+Whenever business owners finish early, data owners withdraw consent, SOC flags exfiltration, or workloads suffer compromise, systems must execute **`REVOKE` ahead of `expires_at`**. Never let future deadlines delay incident containment.
 
-### 15.4. Một sửa đổi đáng kể cần ticket/version khác
+### 15.4. Scope Changes Require Fresh Versions/Tickets
 
-Thay source từ Pod A sang toàn namespace, đổi destination từ một host sang wildcard, đổi data class hoặc thêm UDP 443 là **scope change**, không phải "metadata update". Phải **revalidate + reapprove + deploy**.
+Widening source from Pod A to a namespace, destination from one host to a wildcard, altering data tiers, or adding UDP 443 constitutes a **scope change**, not a "metadata tweak"—**revalidate, re-approve, and redeploy**.
 
-## 16. Workflow triển khai ngoại lệ theo rủi ro
+## 16. Risk-Based Exception Deployment Workflow
 
 ~~~mermaid
 flowchart TD
-    R[Requester cung cấp business need] --> C[Check schema + source/dest/data/TTL]
+    R[Requester states business need] --> C[Validate schema + source/dest/data/TTL]
     C --> A{Risk R1/R2/R3/R4?}
-    A -->|R4 không kiểm soát| D[DENY và đề xuất phương án an toàn]
-    A -->|Có thể xem xét| E[App/Data/NetSec owners review]
-    E --> P{Approval đủ thẩm quyền, đúng digest?}
+    A -->|Uncontrolled R4| D[DENY and propose safer design]
+    A -->|Eligible for review| E[App/Data/NetSec owners review]
+    E --> P{Entitled approval matches exact digest?}
     P -- No --> D
     P -- Yes --> I[Protected IaC deployment]
-    I --> V{PEP apply + test ALLOW/DENY thành công?}
+    I --> V{PEP apply + ALLOW/DENY checks pass?}
     V -- No --> B[Rollback partial change + alert]
-    V -- Yes --> L[ACTIVE + TTL scheduler + log/bytes monitoring]
-    L --> T{Expiry hoặc early revoke?}
+    V -- Yes --> L[ACTIVE + TTL scheduler + byte/log monitoring]
+    L --> T{Expiry or early revoke?}
     T -- No --> L
-    T -- Yes --> X[Remove allow, flush sessions nếu cần]
-    X --> F{New flows DENY, old flows resolved?}
+    T -- Yes --> X[Remove allow, flush sessions as needed]
+    X --> F{New flows DENY, active flows settled?}
     F -- No --> K[REVOCATION_FAILED, incident escalation]
     F -- Yes --> Z[CLOSED_VERIFIED + audit]
 ~~~
 
-### 16.1. Giới hạn quyền của automation
+### 16.1. Restrict Automation Privileges
 
-Deployer identity chỉ nên tạo/sửa **approved exception resources** ở scope được cấp, không thể tự gán IAM admin, sửa log retention hay mở firewall mọi nơi. Khi APIs chỉ hỗ trợ wildcard resource, phải dùng **account/project isolation, policy broker/guardrail và review** thay vì nghĩ một tên role "egress-deployer" đủ bảo vệ.
+Deployer roles should mutate solely **approved exception resources** within designated scopes—never granting IAM admin, altering log retention, or opening global firewalls. Where APIs force broader resource patterns, pair **account/project isolation, policy brokers/guardrails, and peer reviews** instead of trusting an `"egress-deployer"` role name.
 
-### 16.2. Điều kiện triển khai
+### 16.2. Deployment Preconditions
 
-- Plan artifact/hệ rule khớp **approval digest và môi trường**.
-- Nguồn, đích, protocol, IPv4/IPv6 và NAT/proxy path đã đối chiếu.
-- Có **auto-revoke mechanism** đang hoạt động; scheduler/permissions không bị missing.
-- Có alert khi expiry sắp đến và khi revoke thất bại.
-- Có **rollback, negative tests, owner/approver/contact và change window**.
+- Plan/rule bundle matches the **approved digest and environment**.
+- Sources, destinations, protocols, IPv4/IPv6, and NAT/proxy paths align.
+- **Auto-revocation job** registered and healthy prior to activation.
+- Pre-expiry warnings and revocation-failure alerts wired cleanly.
+- **Rollbacks, negative tests, owners, approvers, and change windows** documented.
 
-## 17. Hợp đồng ngoại lệ YAML minh họa
+## 17. Illustrative YAML Exception Contract
 
 ~~~yaml
-# PSEUDOCODE. KHÔNG áp trực tiếp cho Kubernetes, AWS, Azure, GCP.
+# PSEUDOCODE. Do NOT apply directly to Kubernetes, AWS, Azure, or GCP.
 api_version: "training.example/v1"
 kind: "TimeBoundEgressException"
 metadata:
@@ -445,7 +445,7 @@ spec:
   destination:
     fqdn: "ingest.partner.example"
     tls_server_identity: "ingest.partner.example"
-    allowed_ips: []   # Resolver/controller phải kiểm tra provider support
+    allowed_ips: []   # Resolver/controller must verify provider capabilities
     tenant_or_account: "approved-vendor-sandbox"
   transport:
     protocol: "TCP"
@@ -483,19 +483,19 @@ spec:
     verify_and_alert_on_failure: true
 ~~~
 
-**Mẫu này là hợp đồng logic, không phải CustomResourceDefinition đã có controller.** Không đưa vào cluster và kỳ vọng tự enforce. Field **data.max_total_mib** hoặc **application.paths** chỉ có hiệu lực nếu proxy/DLP thực sự đếm và phân tích được nội dung; và **policy_digest_sha256** phải được tính, ký/đối chiếu bởi workflow đáng tin, không lấy chuỗi tự khai của requester.
+**This contract is logical pseudocode, not a live cluster CRD.** Dropping it into a cluster won't enforce anything by itself. **`data.max_total_mib`** and **`application.paths`** work only if proxies/DLP actually count bytes and inspect HTTP; **`policy_digest_sha256`** must be computed and verified inside trusted workflows rather than pasted by requesters.
 
-### 17.1. Tách approval record khỏi YAML do requester chỉnh
+### 17.1. Keep Approval Records Outside Requester-Editable YAML
 
-Request chứa **approval reference**, còn kết quả phê duyệt phải được xác minh từ workflow **bên ngoài vùng requester có thể tự sửa**. Không dùng **verified_outside_client_payload: true** tự khai trong tài liệu làm bằng chứng; nó chỉ nhắc controller rằng phải làm bước kiểm chứng đó.
+Requests supply an **approval reference**, while controllers validate signatures/decisions from an external workflow **beyond requester write access**. Never trust a self-declared `verified_outside_client_payload: true` string as proof—treat it purely as a reminder to perform out-of-band checks.
 
-### 17.2. Chống rò thông tin qua manifest/ticket
+### 17.2. Prevent Information Leaks via Manifests/Tickets
 
-Manifest có thể chứa thông tin topology, endpoint vendor, nhãn dữ liệu và lịch trực. Bảo vệ quyền đọc repo/ticket, không lưu API key, cookie, customer records hoặc sample payload chứa dữ liệu thật vào policy.
+Exception manifests expose topology, vendor hosts, data tiers, and schedules. Guard repo/ticket ACLs and keep API keys, cookies, customer rows, and live sample payloads out of policy specs.
 
-## 18. Thuật toán validate và quyết định trước apply
+## 18. Pre-Apply Validation and Expiration Algorithms
 
-Controller phải từ chối request thiếu thẩm quyền, hủy/chỉnh sau duyệt hoặc vượt ranh giới dữ liệu, kể cả khi YAML parse thành công.
+Controllers must reject unauthorized, altered, or out-of-bounds exceptions even when YAML syntax parses cleanly.
 
 ~~~text
 function validate(exception, trustedContext):
@@ -525,24 +525,24 @@ function onExpiry(exception):
   else: mark REVOCATION_FAILED; alert security owner; retry/escalate
 ~~~
 
-**Đây là pseudocode, không phải một controller hoàn chỉnh.** Khi triển khai cần thêm **concurrency control, atomicity/compensation, leader election, persistent queues, signature verification, idempotency, retry/backoff, rollout versioning và audit integrity**.
+**Educational pseudocode, not a production controller.** Production systems require **concurrency locks, atomic/compensating actions, leader election, durable queues, signature verification, idempotency, retries/backoff, versioned rollouts, and audit integrity**.
 
-### 18.1. Không chỉ dựa vào một cron job
+### 18.1. Never Rely Solely on One Cron Job
 
-Nếu scheduler chết lúc expiry, rule có thể tồn tại vô thời hạn. Dùng **durable job queue, watchdog kiểm tra overdue exceptions, reconciliation loop so desired vs actual và độc lập alert**. Với policy engine hỗ trợ **native expiration** theo thời gian đáng tin, có thể giảm rủi ro nhưng vẫn phải chứng minh effective enforcement.
+If a cron pod dies at expiry, exceptions stay open indefinitely. Pair **durable job queues, independent overdue watchdogs, desired-vs-actual reconciliation loops, and high-priority alerts**. Native time-bound firewall rules reduce risk yet still need effective verification.
 
-### 18.2. Race conditions
+### 18.2. Race Conditions
 
-- Request hết hạn đúng lúc deployment bắt đầu → **không apply** policy mới.
-- Một approval bị thu hồi sau plan → kiểm tra lại **ngay trước mutation**.
-- Gia hạn và revoke đồng thời → chọn **revision/sequence number**, không để revoke cũ xóa ngoại lệ mới hoặc renew cũ ghi đè deny.
-- Apply một phần đến nhiều PEPs → rollback/compensate, không báo ACTIVE toàn hệ.
-- Controller chạy lại sau crash → xử lý **idempotent** bằng exception ID + revision.
-- Một PEP vùng B offline → không im lặng đánh dấu đã đóng tất cả.
+- Exception already expired as deployment starts → **refuse apply**.
+- Approval revoked right after `plan` → re-verify **immediately pre-mutation**.
+- Simultaneous renewal and revocation → guard with **revision/sequence numbers** so stale revokes don't wipe renewed policies and stale renewals don't reopen revoked exceptions.
+- Partial apply across multi-PEP fleets → roll back/compensate instead of reporting `ACTIVE`.
+- Controller restarts mid-operation → handle **idempotently** via `exception_id + revision`.
+- Region B PEP offline at expiry → never silently report closed everywhere.
 
-## 19. Ví dụ policy-as-code với OPA/Rego
+## 19. Policy-as-Code Example with OPA/Rego
 
-Rego có thể dùng để **kiểm tra điều kiện phê duyệt trước deploy**. Nó không tự thêm hoặc xóa rule mạng; CI/controller cần dùng kết quả và phải xác minh nguồn input.
+Rego checks **pre-deploy approval conditions**. It never edits firewall rules directly; CI/controllers consume its verdict over verified server-side inputs.
 
 ~~~rego
 package egress.exception
@@ -579,70 +579,70 @@ allow if {
 }
 ~~~
 
-**Đây là policy đào tạo**, với các trường normalized số/thời gian được tính và xác minh **server-side**. Requester không được tự đưa **verified_by_trusted_workflow=true, direct_internet_blocked=true hoặc server_time_ns** rồi coi là sự thật. OPA trả boolean **allow**, còn việc **grant/revoke** cần pipeline và controller thực thi.
+**Educational policy**, assuming normalized fields computed and attested **server-side**. Requesters must never inject `verified_by_trusted_workflow=true`, `direct_internet_blocked=true`, or `server_time_ns`. OPA emits boolean **`allow`**, leaving **granting/revoking** to protected pipelines and controllers.
 
-### 19.1. Những gì policy này chưa kiểm tra hết
+### 19.1. What This Policy Does Not Check Alone
 
-- Signature/provenance của approval và approver entitlement được kiểm tra ở thành phần ngoài.
-- Policy không tự resolve DNS, kiểm tra TLS SAN, DLP payload hay status connection.
-- Một **ALLOW từ Rego không có nghĩa cloud firewall đã mở**, cũng không chứng minh data transfer được phép.
-- Khi có explicit deny khác hoặc risk state thay đổi, cần reconciliation và ràng buộc policy precedence.
-- Không nên gọi OPA rule với input raw client untrusted.
+- Approval cryptographic signatures and approver entitlements verified upstream.
+- Live DNS resolution, TLS SANs, DLP payload scans, and connection health.
+- Rego `ALLOW` never proves cloud firewalls opened or data exports comply.
+- Precedence reconciliation when explicit denies or active incidents emerge.
+- Never feed untrusted raw client payloads directly into OPA inputs.
 
-## 20. GitOps và IaC: phê duyệt trước thay đổi mạng
+## 20. GitOps and IaC: Pre-Change Network Governance
 
-Một quy trình có thể dùng GitOps/CI với protected branches:
+Protected-branch GitOps workflows:
 
-1. Requester nộp **structured exception spec**, ticket, owner và duration.
-2. Validator kiểm tra schema, CIDR, destination, risk, TTL cap và DLP applicability.
-3. Code reviewer/data owner/security approver **duyệt đúng digest**.
-4. Protected pipeline lấy short-lived deployment identity, **kiểm tra approval ngay trước apply**.
-5. Tạo các rule có **tag/metadata exception_id, owner, expiry, policy_version** khi PEP hỗ trợ.
-6. Reconciler lên lịch auto-expiry độc lập với việc CI còn hoạt động.
-7. Kiểm thử ALLOW/DENY có phép, ghi audit/flow logs và giám sát lệch cấu hình.
-8. Hết hạn: xóa/quay lại baseline, verify new flows deny và xử lý active flows.
-9. Post-review nếu gia hạn/emergency và dọn orphaned resources.
+1. Requester submits a **structured exception spec**, ticket, owner, and duration.
+2. Validator checks schema, CIDRs, destinations, risk tier, TTL limits, and DLP requirements.
+3. Code reviewers, data owners, and security approvers **sign off the exact digest**.
+4. Protected CI assumes a short-lived deployment identity and **re-checks approval pre-apply**.
+5. Rules carry **`exception_id`, owner, expiry, and `policy_version` tags** where PEP supports them.
+6. Reconciler schedules auto-expiry independently of CI uptime.
+7. Authorized ALLOW/DENY checks pass, logging audits/flows and drift alerts.
+8. At expiry: revert to baseline, verify new-flow blocks, and settle active sessions.
+9. Run post-reviews on renewals/emergencies and clean up orphaned resources.
 
-### 20.1. IaC plan không tự chứng minh end-to-end enforcement
+### 20.1. IaC Plans Do Not Prove End-to-End Enforcement
 
-Một Terraform/OpenTofu/CloudFormation/Bicep plan có thể cho thấy **SG rule và firewall config thay đổi**, nhưng không chứng minh **route luôn đi qua egress proxy, DNS có policy, DLP đang hoạt động hoặc bypass đã bị chặn**. Cần kiểm thử thực ở data plane.
+Terraform/OpenTofu/CloudFormation/Bicep plans show **SG/firewall config changes**, never guaranteeing **routes traverse proxies, DNS enforces policy, DLP runs, or bypasses stay shut**. Always verify live data paths.
 
-### 20.2. State và bí mật
+### 20.2. State Files and Secrets
 
-IaC state/plan/logs có thể chứa topology và dữ liệu nhạy cảm. Áp **encrypted storage, RBAC, locking, short-lived CI credentials và audit**; không nhúng vendor credentials hoặc payload thực vào manifest.
+IaC state, plans, and logs expose topology and sensitive data. Enforce **encrypted state stores, tight RBAC, state locking, ephemeral CI credentials, and audits**—never putting vendor keys or live payloads inside manifests.
 
-## 21. Lớp firewall L3/L4 và egress proxy L7
+## 21. L3/L4 Firewalls and L7 Egress Proxies
 
-| Cơ chế | Có thể enforce | Không tự enforce |
+| Mechanism | Can Enforce | Cannot Enforce Alone |
 |---|---|---|
-| **Cloud SG/NSG/firewall L3/L4** | Source/destination IP, port, protocol, zone theo implementation | HTTP URL, tenant, nội dung TLS |
-| **Secure web gateway / HTTP proxy** | Host/URL/method/certificate/categorization theo sản phẩm | Mọi non-HTTP protocol và mọi traffic bypass |
-| **Egress gateway/service mesh** | Workload identity, destination/service access và TLS policies theo implementation | User object permission và toàn bộ encrypted payload |
-| **DLP engine** | Phân loại/regex/fingerprint/sensitive patterns theo coverage | Không bảo đảm thấy dữ liệu nếu end-to-end encryption không được kiểm tra |
-| **Application/API control** | User/tenant, data export action, content schema | Không ngăn tất cả direct network paths ngoài kiến trúc |
-| **DNS policy** | Resolver/đích truy vấn, domain categories | Không tự chặn kết nối trực tiếp IP hoặc encrypted DNS ngoài kiểm soát |
-| **Endpoint EDR/DLP** | Hoạt động process/file/agent được hỗ trợ | Không bảo đảm mọi headless server/container có agent |
+| **Cloud SG/NSG/L3-L4 firewall** | Source/dest IPs, ports, protocols, zones per product | HTTP URLs, tenants, TLS contents |
+| **Secure web gateway / HTTP proxy** | Hosts/URLs/methods/certs/categories per product | Non-HTTP protocols and direct-bypass traffic |
+| **Egress gateway / service mesh** | Workload identity, service routing, TLS policies per product | User object rights and full encrypted payloads |
+| **DLP engine** | Classification/regex/fingerprints/sensitive rules per coverage | Unreadable end-to-end encrypted flows |
+| **Application/API controls** | Users/tenants, export actions, schemas | Direct network exits outside architecture |
+| **DNS policy** | Allowed resolvers, queried names, categories | Direct-IP connects or rogue encrypted DNS |
+| **Endpoint EDR/DLP** | Process/file/agent operations where supported | Unagented headless appliances/containers |
 
-### 21.1. Không mở cả port 443 chỉ vì traffic được mã hóa
+### 21.1. Never Open Port 443 Broadly Just Because It Is Encrypted
 
-HTTPS che payload khỏi nhiều firewall mạng; attacker vẫn có thể upload file nhạy cảm qua POST tới một host đã cho phép. DLP và app authorization phải kiểm soát **loại dữ liệu, tài khoản đích, API operation và volume** nếu use case đòi hỏi.
+HTTPS shields payloads from L4 firewalls, letting attackers POST sensitive archives to allowed hosts. Pair with DLP and app authorization governing **data tiers, target accounts, API ops, and volumes**.
 
-### 21.2. Nếu cần inspect TLS
+### 21.2. When TLS Inspection Is Required
 
-**TLS interception/decryption** có thể cung cấp DLP visibility nhưng tạo rủi ro về **private key/trust, dữ liệu cá nhân, latency, certificate pinning, mTLS và pháp lý**. Chỉ thực hiện theo policy được phê duyệt, có exclusions và bảo vệ log; không mặc định bật giải mã cho mọi ứng dụng hoặc hạ cấp TLS để quan sát.
+**TLS interception/decryption** unlocks L7 DLP visibility while introducing **CA key/trust risks, privacy exposure, latency, pinning/mTLS breakage, and legal limits**. Deploy strictly under approved policy, sensitive exclusions, and tight log guards—never enabling blanket decryption or downgrading TLS just to see traffic.
 
-### 21.3. Không chỉ có TCP
+### 21.3. Look Beyond TCP
 
-Ứng dụng có thể dùng **UDP/443 QUIC, DNS over HTTPS, raw TCP, SFTP, cloud storage SDK hoặc message queue**. Một ngoại lệ TCP/443 không mặc nhiên cấp UDP/443; ngược lại chặn TCP có thể không chặn traffic qua UDP nếu firewall còn allow. Kiểm kê ứng dụng giao thức thực tế.
+Apps use **UDP/443 QUIC, DoH, raw TCP, SFTP, cloud SDKs, or message queues**. Allowing TCP/443 shouldn't silently allow UDP/443; blocking TCP won't stop UDP if firewalls stay open. Inventory real transports explicitly.
 
-## 22. Kubernetes egress exception và giới hạn NetworkPolicy
+## 22. Kubernetes Egress Exceptions and NetworkPolicy Limits
 
-**Kubernetes NetworkPolicy chuẩn** hỗ trợ selectors, IP blocks, protocol/port theo CNI. Nó **không có field chuẩn để đặt expires_at, approver, FQDN allowlist, HTTP path hay DLP content rule**.
+**Standard Kubernetes NetworkPolicy** supports selectors, IP blocks, protocols, and ports per CNI. It **has zero native fields for `expires_at`, approvers, FQDN allowlists, HTTP paths, or DLP inspection**.
 
 ~~~yaml
-# VÍ DỤ LAB: chỉ cho Pod app=export-job gửi TCP 443
-# tới dải IP tài liệu TEST-NET 192.0.2.0/24.
-# Không áp dụng CIDR này cho vendor thật.
+# LAB EXAMPLE: allows only Pod app=export-job to send TCP 443
+# to documentation TEST-NET range 192.0.2.0/24.
+# Never use this CIDR for live vendors.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -663,170 +663,170 @@ spec:
           port: 443
 ~~~
 
-**Đây chưa phải một time-bound exception production.** Nó không chọn ServiceAccount trực tiếp theo NetworkPolicy chuẩn; chọn bằng **Pod labels** có thể bị lạm dụng nếu actor có quyền chỉnh labels. Nó không có automatic expiry, FQDN, DLP, HTTPS method hay TLS validation. Thêm external approval controller và CNI/egress gateway có khả năng tương ứng.
+**Not a production time-bound exception.** Standard NetworkPolicy cannot select ServiceAccounts directly; **Pod labels** can be forged by actors authorized to edit labels. It lacks automatic expiry, FQDNs, DLP, HTTP methods, and TLS verification. Add external lifecycle controllers plus capable CNI/egress gateways.
 
-### 22.1. NetworkPolicy chuẩn không mặc định chặn mọi egress
+### 22.1. Standard NetworkPolicy Does Not Isolate Egress by Default
 
-Nếu không có egress isolation cho Pod, tạo một allow policy hẹp **không tự deny tất cả những đường khác**. Cần **default-deny egress** được CNI enforce cộng với explicit allow theo workload, cùng NetworkPolicy khác có thể additively ALLOW. Phải kiểm tra effective policy của từng Pod và đường hostNetwork/node.
+Unless Pods already sit under egress isolation, adding one narrow allow policy **blocks nothing else**. Enforce CNI-backed **default-deny egress** plus explicit per-workload allows, auditing overlapping policies that additively widen traffic—including `hostNetwork` and node-level paths.
 
-### 22.2. CNI extensions khác NetworkPolicy chuẩn
+### 22.2. CNI Extensions Differ from Core NetworkPolicy
 
-Một số CNI hỗ trợ **FQDN policies, service-aware selectors, GlobalNetworkPolicy hoặc L7 policy**. Đây là **extension vendor-specific**, cần biết version, DNS TTL handling, policy selector semantics, dataplane và ability to revoke active flows. Không copy một CRD từ Cilium/Calico sang cluster khác rồi kỳ vọng được enforce.
+Some CNIs offer **FQDN policies, service-aware selectors, GlobalNetworkPolicy, or L7 rules**. These are **vendor-specific extensions**: verify versions, DNS TTL semantics, selectors, dataplanes, and active-flow revocation before porting CRDs between Cilium/Calico clusters.
 
-### 22.3. Source workload identity và Pod labels
+### 22.3. Workload Identity vs. Pod Labels
 
-Nếu ngoại lệ dành cho **ServiceAccount export-job**, đừng coi label **app=export-job** là chứng cứ cryptographic identity. Kết hợp **admission, namespace RBAC, serviceAccountName restrictions, workload mTLS, CNI selectors theo hỗ trợ và proxy identity**.
+If an exception targets **ServiceAccount `export-job`**, never treat label `app=export-job` as cryptographic identity. Pair **admission controllers, namespace RBAC, `serviceAccountName` locks, mTLS workload identities, CNI identity selectors, and proxy auth**.
 
-### 22.4. DNS của Pod cần đường riêng
+### 22.4. Pod DNS Needs Explicit Paths
 
-Default-deny egress có thể cắt **CoreDNS/NodeLocal DNSCache**. Policy DNS nên cho đúng resolver (TCP/UDP 53) theo topology, không cho toàn Internet DNS. Cẩn trọng khi dùng FQDN policies: resolver bị bypass hoặc DNS response được tạo giả có thể ảnh hưởng enforcement nếu CNI/proxy chưa ràng buộc.
+Default-deny breaks **CoreDNS/NodeLocal DNSCache** unless explicitly allowed. Permit only exact resolver TCP/UDP 53 paths per topology rather than opening global Internet DNS. When relying on CNI FQDN policies, lock down rogue resolvers and spoofed DNS replies too.
 
-## 23. Cloud egress và IAM của tài nguyên điều khiển
+## 23. Cloud Egress and IAM Governance over Control Planes
 
-Cloud controls có nhiều lớp tùy AWS/Azure/Google Cloud/implementation:
+Cloud layers span multiple controls across AWS/Azure/GCP:
 
-| Lớp | Ví dụ | Cần hạn chế gì? |
+| Layer | Examples | What Must Be Restricted? |
 |---|---|---|
-| **VPC/VNet route** | Default route → NAT, firewall, transit | Không bypass central inspection |
-| **Security group/NSG** | L4 outbound allow/deny trong scope | Source/port/destination quá rộng |
-| **Cloud network firewall** | L3/L4, domain/application rules tùy product | Domain/IPv6/protocol semantics |
-| **NAT gateway/egress IP** | Source IP cố định cho đối tác | Egress IP không là workload identity |
-| **Proxy/secure web gateway** | HTTP domain/method/DLP | Bypass/direct egress |
-| **Cloud IAM/RBAC** | Ai được sửa firewall, route, SG/NSG | Tự mở rule hoặc tắt logs |
-| **Cloud audit/flow logs** | API mutations và traffic metadata | Sai lầm nghĩ audit API bằng packet log |
-| **Private endpoint** | Gọi cloud service qua đường riêng | Service IAM, endpoint policy, DNS và resource access |
+| **VPC/VNet routes** | Default routes → NAT, firewalls, transit | Stop bypassing central inspection |
+| **Security groups / NSGs** | Scoped L4 outbound rules | Overbroad sources/ports/destinations |
+| **Cloud network firewalls** | L3/L4, domain/app rules per product | Domain/IPv6/protocol quirks |
+| **NAT gateways / egress IPs** | Stable partner source IPs | Never equate NAT IP with workload identity |
+| **Proxies / SWGs** | HTTP domains/methods/DLP | Direct egress bypass |
+| **Cloud IAM / RBAC** | Who edits firewalls, routes, SGs/NSGs | Self-opening rules or disabling logs |
+| **Cloud audit / flow logs** | API edits vs. traffic tuples | Never mistake flow logs for API audits |
+| **Private endpoints** | Reaching cloud services privately | Service IAM, endpoint policies, DNS, resource ownership |
 
 ### 23.1. AWS
 
-- Security group egress có thể giới hạn destination theo IP/CIDR, security group hoặc prefix list trong những trường hợp hỗ trợ; **không phải HTTP FQDN allowlist**.
-- Nếu cần domain-aware filtering, xem **AWS Network Firewall, DNS Firewall hoặc proxy** theo chức năng thực và version.
-- Kiểm tra **VPC route tables, NAT, IPv6 egress-only Internet gateway, VPC endpoints, Transit Gateway** để tránh route không đi qua inspection.
-- CloudTrail/Config giúp biết ai sửa policy, **VPC Flow Logs** giúp xem flow metadata; không thay DLP content inspection.
-- Kiểm soát IAM actions sửa SG/route/firewall, role assumption và CI permissions để không tự mở ngoại lệ.
+- Security group egress targets IPs/CIDRs, SGs, or prefix lists where supported—**never HTTP FQDN allowlists**.
+- For domain filtering, use **AWS Network Firewall, Route 53 DNS Firewall, or proxies** verified for exact capabilities and versions.
+- Inspect **VPC route tables, NAT, IPv6 egress-only IGWs, VPC endpoints, and Transit Gateways** for inspection bypasses.
+- CloudTrail/Config track rule edits; **VPC Flow Logs** capture metadata—neither replaces content DLP.
+- Restrict IAM actions editing SGs/routes/firewalls, role assumptions, and CI privileges against self-exceptions.
 
 ### 23.2. Azure
 
-- **Azure Firewall** có application/network rule mechanisms theo loại traffic; **NSG** chủ yếu là L3/L4, không tự hiểu HTTP method hoặc DLP payload.
-- Review UDR/route, NAT, private endpoint, application gateway/proxy và DNS khi cần hạn FQDN.
-- Đảm bảo role Azure RBAC **Network Contributor/Owner** không được cấp quá rộng cho requester chỉ cần một exception.
-- Azure Activity Log ghi control-plane changes; flow/network logs cần nguồn telemetry phù hợp và cập nhật theo dịch vụ hiện hành.
+- **Azure Firewall** enforces network/application rules per SKU; **NSGs** are L3/L4 and blind to HTTP methods or DLP bodies.
+- Audit UDRs, NAT, private endpoints, app gateways/proxies, and DNS for FQDN enforcement.
+- Never grant **Network Contributor/Owner** broadly to requesters merely needing an exception.
+- Azure Activity Logs capture control-plane changes; verify current diagnostic/flow log support rather than legacy mechanisms.
 
 ### 23.3. Google Cloud
 
-- Cloud VPC firewall rules và các khả năng domain/FQDN filtering phụ thuộc dịch vụ/phiên bản. Không mặc định một firewall rule truyền thống hỗ trợ FQDN, TLS inspection hoặc expiry.
-- Kiểm tra **Cloud NAT, routes, Private Google Access, private service connectivity, firewall policies và DNS**, tránh traffic đi ra qua đường không giám sát.
-- GCP IAM bindings cho network resources và service accounts phải ngăn requester tự sửa policy hoặc impersonate deploy identity.
-- **Cloud Audit Logs, VPC Flow Logs** phục vụ các câu hỏi khác nhau; đánh giá product-specific coverage.
+- VPC firewall capabilities and FQDN/domain rules depend on exact services and versions—never assume classic rules enforce FQDNs, TLS inspection, or expiry.
+- Inspect **Cloud NAT, routes, Private Google Access, Private Service Connect, firewall policies, and Cloud DNS** against unmonitored exits.
+- GCP IAM on networks and service accounts must prevent requesters from editing firewalls or impersonating deployers.
+- **Cloud Audit Logs** and **VPC Flow Logs** answer different questions; check product coverage explicitly.
 
-### 23.4. Không copy policy syntax giữa clouds
+### 23.4. Never Copy Policy Syntax Across Clouds
 
-AWS SCP, Azure Policy/RBAC và GCP Org Policy có semantics khác nhau; **guardrail không tự là permission allow**, và không phải action nào hỗ trợ resource-level condition. Thiết kế theo **security intent và test hiệu lực**, rồi dịch đúng provider.
+AWS SCPs, Azure Policy/RBAC, and GCP Org Policies follow distinct semantics; **guardrails never act as allow grants**, and resource conditions vary per API. Design around **security intent + live effectiveness tests**, then translate cleanly per provider.
 
-## 24. FQDN, DNS, SNI, TLS và destination identity
+## 24. FQDN, DNS, SNI, TLS, and Destination Identity
 
-**FQDN allowlist** thường hữu ích hơn CIDR rất rộng khi cần API của một đối tác, nhưng có nhiều giới hạn cần hiểu.
+**FQDN allowlists** beat broad CIDRs for partner APIs yet carry crucial nuances.
 
-### 24.1. Những tên khác nhau xuất hiện trong một kết nối
+### 24.1. Distinct Names Across One Connection
 
-| Trường | Ví dụ | Ai kiểm soát/quan sát? |
+| Field | Example | Who Controls / Observes? |
 |---|---|---|
-| DNS QNAME | ingest.partner.example | Resolver/client; cần trusted DNS path |
-| DNS answer | 203.0.113.10 | Resolver/CDN; IP có thể đổi |
-| TCP destination | 203.0.113.10:443 | Firewall L3/L4 nhìn thấy |
-| TLS SNI | ingest.partner.example | ClientHello nếu còn quan sát được; có trường hợp ECH |
-| Certificate SAN | ingest.partner.example | TLS peer validation; interception tùy design |
-| HTTP Host / :authority | ingest.partner.example | L7 proxy khi có visibility |
-| HTTP path | /v1/batches | L7 proxy/app, không hiện ở L3 firewall |
-| SaaS tenant/account | vendor-sandbox-account | App/API/provider authorization |
+| DNS QNAME | `ingest.partner.example` | Client/resolver; needs trusted DNS path |
+| DNS answer | `203.0.113.10` | Resolver/CDN; IPs shift frequently |
+| TCP destination | `203.0.113.10:443` | Visible to L3/L4 firewalls |
+| TLS SNI | `ingest.partner.example` | ClientHello when plaintext (obscured under ECH) |
+| Certificate SAN | `ingest.partner.example` | TLS peer check (varies with interception) |
+| HTTP `Host` / `:authority` | `ingest.partner.example` | L7 proxies with decryption/HTTP access |
+| HTTP path | `/v1/batches` | L7 proxies/apps; invisible at L3 firewalls |
+| SaaS tenant/account | `vendor-sandbox-account` | App/API/provider authorization |
 
-**Không mặc định chúng đều trùng nhau.** Redirect, CDN, CNAME, IP shared hosting, HTTP proxy và TLS termination tạo khác biệt.
+**Never assume these match identically.** Redirects, CDNs, CNAMEs, shared hosting IPs, proxies, and TLS termination create divergence.
 
-### 24.2. DNS record và CDN có thể thay IP
+### 24.2. Shifting DNS Records and CDN IPs
 
-Nếu một rule chỉ ghi IP hiện tại và bỏ qua DNS TTL/capacity của vendor, một ngày sau vendor đổi IP làm ứng dụng lỗi. Nếu mở toàn CIDR chứa mọi tenants để tránh lỗi, có thể tạo đường data exfiltration không mong muốn. Giải pháp là **proxy domain/service-aware**, kiểm tra **TLS server identity và account/tenant**, hoặc cơ chế dynamic IP allowlist có nguồn và TTL được quản trị.
+Pinning today's resolved IP ignores vendor TTLs and breaks apps tomorrow. Opening whole cloud CIDRs to dodge breakage blows open exfil paths. Prefer **domain/service-aware proxies**, verifying **TLS server identity and tenant/account**, or strictly managed TTL-driven IP allowlists.
 
-### 24.3. Chặn spoofing và alternate resolver
+### 24.3. Blocking Spoofing and Rogue Resolvers
 
-Một attacker có thể gọi direct IP, dùng **DoH/DoT hoặc resolver khác** nếu outbound DNS không được kiểm soát. Với hệ thống áp FQDN policy dựa DNS, phải bảo vệ **trusted resolver path, CNI integration và fallback semantics**; không chỉ có DNS allowlist đẹp trên dashboard.
+Attackers skip managed DNS using direct IPs, **DoH/DoT, or external resolvers**. DNS-backed FQDN enforcement requires locking down **approved resolver paths, CNI hooks, and fallback rules**—not just pretty dashboard domain lists.
 
-### 24.4. SNI không tương đương hostname verification
+### 24.4. SNI Is Not Hostname Verification
 
-**SNI** là giá trị do client khai trong TLS handshake, không phải bằng chứng destination đáng tin. Trong một số TLS thiết kế, **ECH** che thông tin SNI trong outer ClientHello; proxy truyền thống không được dựa vào khả năng đọc SNI mọi lúc. Thực thi destination identity phải xét **TLS certificate/server name, proxy authorization và data path** theo sản phẩm, không chỉ chữ SNI nhìn thấy.
+**SNI** is client-supplied handshake metadata, not verified destination proof—and **ECH** encrypts inner SNI on modern clients. Never base destination identity purely on cleartext SNI; combine **TLS certificate verification, proxy authorization, and data-path enforcement**.
 
-### 24.5. IP ranges trong ví dụ
+### 24.5. Documentation IP Ranges
 
-Các dải **192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24** là TEST-NET dùng cho tài liệu. Không sử dụng làm địa chỉ vendor thật. Nếu môi trường dual-stack, kiểm tra cả **IPv4 và IPv6**, DNS A/AAAA, ::/0 và đường egress tương ứng.
+Ranges **`192.0.2.0/24`, `198.51.100.0/24`, and `203.0.113.0/24`** are RFC 5737 TEST-NETs—never real vendor endpoints. In dual-stack setups, inspect **both IPv4 and IPv6**, DNS A/AAAA, `::/0`, and matching egress paths.
 
-## 25. SaaS, cloud storage và các đích đòi danh tính ứng dụng
+## 25. SaaS, Cloud Storage, and Endpoints Requiring App-Level Identity
 
-Một SaaS thường dùng domain/CDN hoặc public cloud IP chung với nhiều tenants. **Cho phép TCP 443 tới domain của nhà cung cấp không đảm bảo dữ liệu được gửi vào đúng tài khoản/tenant của doanh nghiệp**.
+SaaS platforms share domains/CDNs/cloud IPs across thousands of customers. **Allowing TCP 443 to a vendor hostname never ensures data lands solely inside your company tenant.**
 
-### 25.1. Bốn phép xác minh độc lập
+### 25.1. Four Independent Verifications
 
-1. **Network destination:** traffic có đi đến đúng dịch vụ/IP, qua PEP được kiểm soát không?
-2. **TLS server identity:** hostname/certificate có được kiểm chứng? Có redirect sang host khác không?
-3. **SaaS account/tenant:** API token/SSO role có bị giới hạn vào tenant được duyệt hay có thể gửi vào tài khoản cá nhân?
-4. **Data and operation:** loại dữ liệu, object/bucket, HTTP method và quota có được phê duyệt không?
+1. **Network destination:** flows reach the exact endpoint via controlled PEPs.
+2. **TLS server identity:** certificates/hostnames verify cleanly; unauthorized redirects blocked.
+3. **SaaS account/tenant:** tokens/SSO roles restrict uploads to corporate tenants rather than personal workspaces.
+4. **Data and operation:** data tier, bucket/object, HTTP method, and quota match approvals.
 
-Ví dụ một exception cho **storage.cloud.example** phải phân biệt **bucket của tổ chức** với **bucket do cá nhân sở hữu**. Điều này cần **cloud IAM/bucket policies, service-specific endpoint policy, DLP hoặc API gateway**, không thể bảo đảm chỉ bằng danh sách hostname.
+For example, an exception for **`storage.cloud.example`** must isolate **corporate buckets** from **personal buckets** using **cloud IAM/bucket policies, endpoint policies, DLP, or API gateways**—never hostnames alone.
 
-### 25.2. Redirect và chuỗi domain
+### 25.2. Redirects and Multi-Domain Chains
 
-Một API có thể trả redirect sang CDN/object storage. Không mặc định **cho phép toàn bộ wildcard** chỉ vì API ban đầu trả 302. Rà soát **hostnames, certificate chain, redirect destinations, data sent to each hop**, rồi phê duyệt từng domain hoặc sử dụng proxy có khả năng theo dõi redirect an toàn.
+APIs often 302-redirect to CDN or storage hosts. Never blanket-allow wildcards because an initial URL redirects—verify **hostnames, cert chains, redirect destinations, and forwarded payloads/headers**, approving domains narrowly or using redirect-aware proxies.
 
-### 25.3. Artifact download khác data upload
+### 25.3. Artifact Downloads Differ from Data Uploads
 
-Nhu cầu **GET bản vá đã ký** khác với **POST/PUT dữ liệu production**. Nếu proxy kiểm tra được HTTP method, có thể chỉ cho GET/HEAD tới mirror; nếu không, buộc phải dùng **repository mirror nội bộ**, artifact signing/provenance và outbound controls khác thay vì ghi trong ticket "GET-only" mà PEP không hiểu.
+**GETting signed patches** differs fundamentally from **POST/PUTting production datasets**. If proxies enforce HTTP methods, allow solely GET/HEAD toward mirrors; otherwise prefer **internal artifact mirrors**, signature provenance, and stricter egress—never putting "GET-only" in a ticket if the PEP ignores methods.
 
-## 26. DLP là rào thứ hai, không phải phần ghi chú
+## 26. DLP Is a Second Barrier, Not an Afterthought
 
-Một exception có thể hợp lệ ở mức network nhưng **không hợp lệ ở mức dữ liệu**. Ví dụ dịch vụ export-job được phép kết nối vendor qua HTTPS nhưng vẫn phải từ chối upload **customer SSN, API keys, database backups hoặc source code bí mật** nếu chúng nằm ngoài data classification được phê duyệt.
+An exception can pass network rules while **failing data rules**. Even when `export-job` connects validly over HTTPS to a partner, it must still be stopped from uploading **customer SSNs, API keys, database dumps, or proprietary source code** outside approved classifications.
 
-### 26.1. Phân loại dữ liệu trước ngoại lệ
+### 26.1. Classify Data Before Granting Exceptions
 
-| Data class minh họa | Ví dụ | Điều kiện egress |
+| Illustrative Class | Examples | Egress Condition |
 |---|---|---|
-| **Public** | Dữ liệu quảng cáo công khai | Resource/network policy thông thường |
-| **Internal** | Telemetry tổng hợp không nhạy cảm | Business owner và destination hợp lệ |
-| **Confidential** | Chiến lược kinh doanh, source code nội bộ | Security review, encryption, destination trust |
-| **Restricted/regulated** | PII, hồ sơ tài chính, secrets, backups | Data owner approval, DLP, purpose/retention controls |
-| **De-identified aggregate** | Số liệu tổng hợp đã đánh giá rủi ro tái nhận diện | Verified anonymization + bounded transfer |
+| **Public** | Published marketing docs | Standard resource/network rules |
+| **Internal** | Non-sensitive operational metrics | Business owner + valid destination |
+| **Confidential** | Business strategy, internal source code | Security review, encryption, destination trust |
+| **Restricted/regulated** | PII, financial records, secrets, backups | Data owner approval, DLP, purpose/retention guards |
+| **De-identified aggregate** | Metrics verified for low re-identification risk | Verified anonymization + bounded transfers |
 
-**Tên nhãn không tự chứng minh dữ liệu an toàn.** Cần tiêu chuẩn phân loại/ẩn danh và evidence thực; dữ liệu được hash/pseudonymize vẫn có thể có rủi ro tái nhận diện.
+**Labels alone never prove safety.** Enforce anonymization/classification standards with evidence, mindful that hashed/pseudonymized fields can still allow re-identification.
 
-### 26.2. Các kỹ thuật DLP có thể kết hợp
+### 26.2. Layered DLP Techniques
 
-- **Content inspection/classification** ở điểm có quyền xem plaintext hoặc dữ liệu trước mã hóa.
-- **Exact data matching/fingerprinting** theo khả năng sản phẩm, với quy trình bảo vệ dữ liệu mẫu.
-- **Secrets detection** cho tokens/keys và patterns, giảm false positives.
-- **File type/size, upload method, destination account/tenant**.
-- **Redaction/masking/anonymization** trước khi truyền; xác minh bằng automated tests.
-- **Object-storage IAM, bucket policies, encryption, retention/expiry**.
-- **Quota/rate budgets** để phát hiện khối lượng chuyển bất thường, không coi đó là bảo đảm không exfil.
-- **App-level export authorization** cho user, tenant, object, purpose.
+- **Content inspection/classification** where plaintext or pre-encryption access is authorized.
+- **Exact data matching/fingerprinting** where supported, securing reference datasets tightly.
+- **Secret scanning** for tokens/keys with context to curb false positives.
+- **File type/size, upload method, and destination account/tenant checks.**
+- **Pre-export redaction/masking/anonymization**, verified via automated tests.
+- **Object-storage IAM, bucket policies, encryption, retention/expiry.**
+- **Volume/rate quotas** catching anomalies (never equating low volume with zero leaks).
+- **App-level export auth** validating user, tenant, object, and purpose.
 
-### 26.3. DLP bypass bởi mã hóa và protocol
+### 26.3. DLP Bypasses via Encryption and Protocols
 
-Một L3 firewall không thể kiểm tra nội dung HTTPS; một HTTP proxy không nhất thiết giải mã được **mTLS, certificate-pinned clients, gRPC, QUIC hoặc custom encryption**. Nếu inspection không khả thi, thay đổi thiết kế: **app-side DLP trước upload**, data pipeline riêng, approved storage destination, token/account scoping hoặc yêu cầu đường kết nối phù hợp.
+L3 firewalls cannot see HTTPS bodies; HTTP proxies may not decrypt **mTLS, cert-pinned clients, gRPC, QUIC, or custom encryption**. Where inspection is unviable, shift to **app-side DLP pre-upload**, dedicated pipelines, approved storage targets, scoped credentials, or compliant transports.
 
-**Không yêu cầu hạ cấp TLS hoặc bỏ certificate validation để "cho DLP thấy dữ liệu".** Mọi TLS interception phải được quản trị về privacy, crypto trust, pháp lý và security operations.
+**Never weaken TLS or disable certificate verification just "to let DLP read traffic".** Any TLS interception requires strict privacy, crypto trust, legal, and security ops governance.
 
-### 26.4. DLP exception khác egress exception
+### 26.4. DLP Exceptions Differ from Egress Exceptions
 
-Đôi khi network baseline đã cho phép SaaS nhưng DLP chặn upload **restricted data**. Nếu cần ngoại lệ DLP, đó là **quyết định riêng** cần data owner, purpose, classification, legal basis và controls; không tự mở DLP chỉ vì network exception đã được duyệt.
+Sometimes baseline networks allow a SaaS platform while DLP stops **restricted uploads**. Granting a DLP exception is an **independent decision** needing data owner, purpose, classification, legal basis, and controls—never bypass DLP simply because network access opened.
 
-## 27. Security event log, tính toàn vẹn và tương quan
+## 27. Security Event Logs, Integrity, and Correlation
 
-Ngoại lệ được kiểm soát chỉ khi có thể trả lời:
+Exceptions stay governable only when logs answer:
 
-- **Ai yêu cầu và ai duyệt?** Verified requester/approvers với quyền tại thời điểm duyệt.
-- **Đã duyệt bản nào?** Policy hash, version, source, destination, protocol, data class, window.
-- **Ai apply?** Deployer identity, pipeline run, controller event và API audit.
-- **Traffic nào thực đi qua?** Source principal, flow bytes, destination, host/TLS information nếu có, result và DLP decision.
-- **Khi nào hết hạn?** Timestamps tạo, duyệt, apply, expire, revoke và verified close.
-- **Có drift hoặc bypass?** Actual route/firewall/proxy state, nonexception allow policies và negative tests.
+- **Who requested and approved?** Verified requester/approver identities with point-in-time entitlements.
+- **What exact policy passed?** Policy hash, revision, source, target, protocol, data class, window.
+- **Who deployed it?** Deployer principal, CI run, controller event, and API audit.
+- **Which traffic moved?** Source principal, bytes, target, TLS/host metadata, verdicts, DLP results.
+- **When did it end?** Creation, approval, apply, expiry, revocation, and verified-closure timestamps.
+- **Any drift or bypass?** Live routes/firewalls/proxies, overlapping baseline allows, negative tests.
 
-### 27.1. Schema sự kiện ngoại lệ minh họa
+### 27.1. Illustrative Exception Event Schema
 
 ~~~json
 {
@@ -855,52 +855,52 @@ Ngoại lệ được kiểm soát chỉ khi có thể trả lời:
 }
 ~~~
 
-**Schema minh họa**, không phải log native của một cloud/proxy. Với một sự kiện đóng, đừng ghi **closure_status=CLOSED_VERIFIED** khi active flows còn chưa kiểm tra. Dùng trạng thái và nguồn bằng chứng riêng.
+**Illustrative schema**, not native vendor telemetry. Never emit `closure_status=CLOSED_VERIFIED` while active flows remain unchecked; maintain explicit status and evidence fields.
 
-### 27.2. Event time khác ingest time
+### 27.2. Event Time vs. Ingest Time
 
-Một cảnh báo đến trễ không có nghĩa policy bị vi phạm sau expiry; cần so **thời điểm phát sinh flow/decision, thời điểm controller revoke, thời điểm PEP nhận revision và thời điểm log được ingest**. Có thể có clock skew và asynchronous queues. Timeline cần ghi uncertainty.
+A late alert doesn't prove traffic violated policy post-expiry—compare **flow/decision time, controller revoke time, PEP reload time, and log ingest time**. Account for clock skew and async queues, stating timeline uncertainty openly.
 
-### 27.3. Không ghi secrets và payload nhạy cảm
+### 27.3. Never Log Secrets or Sensitive Payloads
 
-Không export **access token, cookie, TLS private key, API key, request body/customer records, full URL query có secret** sang SIEM chỉ để audit egress. Dùng **metadata, classification, bytes, fingerprint được phép lưu, exception ID và policy decision** theo retention/RBAC.
+Never ship **access tokens, cookies, TLS private keys, API keys, raw customer payloads, or secret-bearing query URLs** to SIEMs just for egress audits. Retain **metadata, classifications, bytes, authorized fingerprint refs, exception IDs, and verdicts** under RBAC and retention caps.
 
-### 27.4. Bảo vệ log sink
+### 27.4. Protect the Log Sink
 
-Network deployer không nên có quyền **DeleteAuditLog, StopLogging hoặc đổi retention/sink** ngoài policy. Tách IAM/log pipeline, central archive và alert khi collector không hoạt động. **Không có traffic log không chứng minh không có transfer**.
+Network deployers must never hold `DeleteAuditLog`, `StopLogging`, or retention-tampering rights. Separate IAM/log pipelines, replicate to tamper-resistant archives, and alert on silent collectors. **Zero logs never proves zero transfers.**
 
-## 28. Detection engineering cho ngoại lệ có hạn
+## 28. Detection Engineering for Time-Bound Exceptions
 
-| Detection hypothesis | Tín hiệu | Cần phân biệt |
+| Detection Hypothesis | Signal | Distinguish From |
 |---|---|---|
-| **Ngoại lệ ACTIVE sau expiry** | expires_at đã qua, actual rule còn allow | Clock/propagation delay được đo |
-| **Rule rộng hơn approval** | Actual CIDR/port khác policy digest | IaC drift hoặc emergency đã duyệt |
-| **Self-approval/role conflict** | requester=approver/deployer cùng quyền | Compensating control nếu có |
-| **Renewal không phê duyệt** | expires_at đổi mà approval revision không đổi | Admin hotfix được review? |
-| **Bypass direct-to-Internet** | Flow ra NAT/direct ngoài egress proxy | Health checks hoặc đường legacy |
-| **DLP block trên exception** | Proxy ALLOW nhưng DLP DENY sensitive upload | False positive hoặc dữ liệu không thuộc scope |
-| **Data volume vượt budget** | Bytes/requests > approved envelope | Retry hoặc response payload tăng |
-| **Destination ngoài allowlist** | TLS host/IP/CNAME/redirect khác baseline | Vendor endpoint đổi hợp lệ |
-| **DNS queries lạ** | Domain entropy/volume tăng từ source | Legit telemetry/update agent |
-| **QUIC hoặc IPv6 bypass** | UDP 443/AAAA path ngoài rule | Legit client upgrade chưa được duyệt |
-| **Source identity drift** | Một SA/Pod ngoài scope dùng exception | Shared labels/role compromise |
-| **Approver entitlement không hợp lệ** | Approval từ account không có role | Workflow bug hoặc role lifecycle |
-| **Controller expiry job missing** | ACTIVE mà không có schedule/watchdog | Provisioning race hoặc scheduler outage |
-| **Logging gap during exception** | Ingest lag/heartbeat missing | Collector maintenance |
-| **Repeated emergency exceptions** | Nhiều break-glass cho cùng source/dest | Baseline design/operational debt |
-| **Connection persists after revoke** | Established flow còn bytes sau expiry | Conntrack handling / active job |
+| **Exception `ACTIVE` past expiry** | `expires_at` passed while rule still allows | Measured clock/propagation lag |
+| **Rule broader than approval** | Live CIDR/port mismatches policy digest | IaC drift vs. approved emergency |
+| **Self-approval / role conflict** | Requester = approver or deployer | Documented compensating controls |
+| **Unapproved renewal** | `expires_at` shifted without new approval rev | Reviewed admin hotfix? |
+| **Direct-to-Internet bypass** | Flows hitting NAT directly skipping proxy | Approved health checks / legacy paths |
+| **DLP blocks during exception** | Proxy `ALLOW` while DLP `DENY`s upload | False positives vs. scope violation |
+| **Volume exceeds budget** | Bytes/requests exceed approved cap | Retries or larger responses |
+| **Out-of-allowlist destination** | TLS host/IP/CNAME/redirect deviates | Planned vendor endpoint shift |
+| **Unusual DNS queries** | Rising domain entropy/volume from source | Valid telemetry/update agents |
+| **QUIC or IPv6 bypass** | UDP 443 / AAAA escaping TCP/v4 rules | Unapproved client protocol upgrade |
+| **Source identity drift** | Out-of-scope SA/Pod matches exception | Shared Pod labels / role abuse |
+| **Invalid approver entitlement** | Approver lacked authority | Workflow bug or role offboarding lag |
+| **Missing expiry job** | `ACTIVE` exception lacking watchdog/timer | Provisioning race or scheduler crash |
+| **Logging gap during exception** | Ingest lag / dropped collector heartbeat | Scheduled collector maintenance |
+| **Chronic emergency requests** | Weekly break-glass to same vendor | Architectural / baseline tech debt |
+| **Long-lived flow post-revoke** | Existing socket keeps pushing bytes past expiry | Conntrack / active transfer job |
 
-### 28.1. Đếm ngoại lệ không đủ đo rủi ro
+### 28.1. Exception Count Alone Misleads Risk
 
-Một đội có 50 ngoại lệ **R1 dev 15 phút** có thể ít rủi ro hơn một ngoại lệ **R4 production all destinations**. Dashboard nên phân nhóm theo **risk class, source sensitivity, egress destination, classification và aggregate exposure time**.
+A team running 50 **15-minute R1 dev** exceptions carries less risk than one **R4 prod all-destinations** exception. Slice dashboards by **risk tier, source sensitivity, destination, data class, and cumulative open duration**.
 
-### 28.2. Không suy ý đồ tấn công từ một sự kiện
+### 28.2. Never Infer Malicious Intent from One Event
 
-Những bản ghi **DLP BLOCK, high DNS entropy, unexpected vendor IP** có thể do automation/redirect/retries hợp lệ. Hãy dùng ticket, approver, change window, app logs, proxy/flow logs để phân biệt, và ghi **confidence/known limitations** trong alert.
+`DLP BLOCK`, high DNS entropy, or unfamiliar CDN IPs frequently reflect retries, redirects, or benign updates. Cross-check tickets, approvers, change windows, app logs, and flow/proxy logs, noting **confidence and limits** in alerts.
 
-## 29. Kiểm tra chỉ đọc: Kubernetes, AWS, Azure, Google Cloud
+## 29. Read-Only Checks: Kubernetes, AWS, Azure, Google Cloud
 
-Ví dụ chỉ phục vụ **diagnostics theo quyền được cấp**, không sửa resource. Không chạy thử access tới đích thật nếu không được phép. Một số lệnh list có thể phơi bày topology hoặc tags nên cần bảo vệ output.
+Examples below support **authorized read-only diagnostics**, making zero resource changes. Never probe live production endpoints without permission, and protect command outputs that reveal internal topology or tags.
 
 ### 29.1. Kubernetes / CNI
 
@@ -913,12 +913,12 @@ kubectl get networkpolicy temp-egress-via-approved-test-network \
 kubectl get pods -n analytics -l app=export-job -o wide
 kubectl get serviceaccounts -n analytics
 
-# Kiểm tra quyền K8s hiện tại; không tạo policy.
+# Check current K8s permissions; creates no policy.
 kubectl auth can-i get networkpolicies -n analytics
 kubectl auth can-i patch networkpolicies -n analytics
 ~~~
 
-**Giới hạn:** object NetworkPolicy tồn tại không bảo đảm CNI đang thực thi, và có thể có **policy khác additively ALLOW**; CNI-specific FQDN/global rules cũng cần kiểm tra theo product/version.
+**Limitations:** NetworkPolicy objects don't guarantee CNI enforcement, **other policies can additively allow**, and CNI-specific FQDN/global rules must be checked per product/version.
 
 ### 29.2. AWS CLI
 
@@ -929,12 +929,12 @@ aws ec2 describe-route-tables --region us-east-1
 aws ec2 describe-vpc-endpoints --region us-east-1
 aws ec2 describe-flow-logs --region us-east-1
 
-# Read-only CloudTrail Event History; phạm vi/timestamps có giới hạn.
+# Read-only CloudTrail Event History; bounded event types/timeframes.
 aws cloudtrail lookup-events --region us-east-1 \
   --lookup-attributes AttributeKey=EventName,AttributeValue=AuthorizeSecurityGroupEgress
 ~~~
 
-**Giới hạn:** AWS Describe API thường chỉ show **configured state**, không chứng minh tất cả paths/flows hoặc DLP content. CloudTrail lookup có phạm vi event type/region/time nhất định, không thay org-wide audit store.
+**Limitations:** `Describe` APIs report **configured state**, not full path traversal or DLP content. CloudTrail Event History covers narrow windows/events—never a substitute for full org audit archives.
 
 ### 29.3. Azure CLI
 
@@ -946,7 +946,7 @@ az network firewall list --resource-group example-network-rg
 az monitor activity-log list --max-events 20
 ~~~
 
-Thay resource group bằng phạm vi đã được cấp; **không gán Network Contributor hoặc mở NSG outbound** để sửa lỗi thiếu quyền đọc.
+Substitute your authorized resource group; **never grant Network Contributor or widen outbound NSGs** just to bypass read permission gaps.
 
 ### 29.4. Google Cloud CLI
 
@@ -960,96 +960,96 @@ gcloud logging read \
   --project=example-project-id --limit=20
 ~~~
 
-**Giới hạn:** firewall/route list không thể hiện toàn bộ effective organization/folder-level policies hoặc TLS inspection. Kiểm tra hierarchy, DNS, NAT, service accounts và cloud audit khi thật sự cần.
+**Limitations:** firewall/route lists omit org/folder hierarchical policies and TLS inspection. Inspect org policies, DNS, NAT, service accounts, and cloud audits where needed.
 
-### 29.5. Những phép xác minh cần traffic có chủ đích
+### 29.5. Intentional Traffic Verification
 
-Để chứng minh **ALLOW trước expiry, DENY sau expiry**, có thể dùng một **canary Pod/VM và test endpoint** do tổ chức quản lý, với script health test giới hạn số requests và không chứa dữ liệu nhạy cảm. Việc gửi traffic vẫn phải nằm trong change/test plan. Không chạy **port scans, brute force, uploads chứa dữ liệu thật** hoặc tạo firewall mutations ngoài scope để "thử".
+To prove **ALLOW pre-expiry and DENY post-expiry**, run bounded synthetic health checks (zero sensitive data) from an organization-managed **canary Pod/VM to a controlled test endpoint** inside the approved test plan. Never run **port scans, brute-force checks, real-data uploads**, or ad-hoc production firewall edits just to "verify".
 
-## 30. Chỉ số đo lường, SLO và dashboard
+## 30. Metrics, SLOs, and Dashboards
 
-| Chỉ số | Cách đo | Mục tiêu thực chất |
+| Metric | How Measured | True Operational Goal |
 |---|---|---|
-| **Time-bounded coverage** | % ACTIVE exceptions có expires_at + job revoke | Không tồn tại ngoại lệ mồ côi |
-| **Approval integrity** | % exceptions gắn đúng approver/digest | Chống self-approval |
-| **Scope compliance** | Actual source/dest/protocol so approved intent | Không có rule rộng hơn |
-| **Activation delay** | approved/effective_from → actual active verified | Biết readiness và downtime |
-| **Expiry-to-deny latency** | expires_at → verified deny of new flows | Đóng đúng giờ |
-| **Active-session termination lag** | revoke → không còn active bytes/flows theo SLO | Không để transfer kéo dài |
-| **Reconciliation error rate** | Failed/pending/partial PEP updates | Controller reliability |
-| **Overdue ACTIVE exceptions** | exceptions past expiry yet still enforce allow | Alert ưu tiên |
-| **Renewal rate** | Tỷ lệ và số lần gia hạn | Phát hiện baseline design debt |
-| **Emergency exception rate** | Break-glass theo risk/team | Review lạm dụng |
-| **DLP override frequency** | DLP exception theo data class | Không giấu dữ liệu nhạy cảm |
-| **Data volume per exception** | Transfer bytes/approved budget | Điều tra chuyển dữ liệu vượt dự kiến |
-| **Bypass coverage** | % protected sources bị block direct egress | Đo defense in depth |
-| **Telemetry integrity** | Producer heartbeat, lag, dropped events | Không hiểu nhầm "không log" |
-| **Operational impact** | False deny, SLI, support tickets | Không phá nhu cầu hợp lệ |
+| **Time-bounded coverage** | % `ACTIVE` exceptions holding `expires_at` + revoke job | Eliminate orphaned grants |
+| **Approval integrity** | % exceptions matched to valid approvers/digests | Stop self-approvals |
+| **Scope compliance** | Live source/dest/protocol vs. approved intent | Zero overbroad rules |
+| **Activation delay** | `approved`/`effective_from` → verified `ACTIVE` | Track readiness and friction |
+| **Expiry-to-deny latency** | `expires_at` → verified deny of new flows | Close exceptions on schedule |
+| **Active-session termination lag** | `revoke` → zero active bytes/flows per SLO | Stop lingering transfers |
+| **Reconciliation error rate** | Failed/pending/partial PEP mutations | Keep controllers reliable |
+| **Overdue `ACTIVE` exceptions** | Rules still allowing past deadline | Immediate high-priority alerts |
+| **Renewal rate** | Share and count of renewals | Expose baseline design debt |
+| **Emergency exception rate** | Break-glass counts per team/risk | Curb emergency abuse |
+| **DLP override frequency** | DLP exceptions per data class | Keep sensitive exports rare |
+| **Volume per exception** | Transferred bytes vs. approved cap | Spot unexpected data spikes |
+| **Bypass coverage** | % sensitive sources blocking direct exits | Measure defense in depth |
+| **Telemetry integrity** | Collector heartbeats, lag, dropped events | Never mistake silence for safety |
+| **Operational impact** | False denies, SLIs, support tickets | Keep valid workflows smooth |
 
-### 30.1. Tránh labels cardinality cao
+### 30.1. Avoid High-Cardinality Metric Labels
 
-Không đặt **exception_id, user_id, request_id, destination full URL hay token** làm label metric ở quy mô lớn khi không cần; dùng dimension như **risk class, environment, enforcement system, result**, còn đối tượng cụ thể nằm trong log có quyền truy cập.
+Keep **`exception_id`, `user_id`, `request_id`, full URLs, and tokens** out of high-volume metric labels; label metrics by **`risk_class`, `environment`, `enforcement_system`, and `result`**, leaving specific IDs inside RBAC-protected logs.
 
-### 30.2. SLO phải nói rõ điều kiện đo
+### 30.2. SLOs Must Specify Exactly What Is Measured
 
-"100% ngoại lệ hết hạn đúng giờ" không rõ liệu tính **ticket Closed** hay **đường mạng deny**. SLO nên đo **actual PEP effective state** và active-flow handling. Nếu test data-plane không chạy được ở mỗi lần hết hạn, ghi **coverage và confidence**, không tô thành PASS.
+"100% exceptions expire on time" is ambiguous—**ticket `Closed`** vs. **network-layer `DENY`**? Measure **actual effective PEP states** and active-flow settlement. When live data-plane tests can't run on every single cutoff, state **verification coverage and confidence** instead of faking `PASS`.
 
-## 31. Review truy cập và loại bỏ ngoại lệ cũ
+## 31. Access Reviews and Retiring Stale Exceptions
 
-Một chương trình ngoại lệ tốt phải đánh giá cả **nợ kỹ thuật**:
+Healthy programs continuously prune **policy debt**:
 
-- Exception nào được gia hạn nhiều lần và vì sao?
-- Rule nào có **expired ticket nhưng vẫn có flow**?
-- Destination nào được mở không còn ứng dụng nào dùng?
-- Ai là approver/deployer, vai trò đó còn hợp lệ?
-- Đối tác đã đổi hostname, cloud account, tenant hoặc certificate trust chưa?
-- Application có thể dùng **vendor private link/approved SaaS connector** thay Internet egress trực tiếp không?
-- Data transfer thật có nằm trong scope DLP đã chấp thuận?
-- Có **duplicate/multiple allow paths** khiến xóa một rule không đóng được traffic không?
-- Có exception nào nên **đưa vào baseline** sau architecture review thay vì gia hạn?
-- Log retention, tags/owners và expiry alerts còn hoạt động không?
+- Which exceptions keep getting renewed repeatedly, and why?
+- Which rules show **expired tickets yet active flows**?
+- Which opened destinations show zero traffic from any app?
+- Who approved/deployed them, and do those people still hold matching roles?
+- Did partners change hostnames, cloud accounts, tenants, or cert trust?
+- Could apps migrate from direct Internet egress to **vendor private links / sanctioned SaaS connectors**?
+- Do real transfers still match approved DLP classifications?
+- Do **duplicate allow paths** keep traffic open even after deleting one rule?
+- Should mature exceptions graduate into **formal reviewed baselines** instead of renewing endlessly?
+- Are log retention, owner tags, and expiry alerts still healthy?
 
-### 31.1. Không tự xóa mọi rule cũ mà không có change awareness
+### 31.1. Never Blindly Delete Legacy Rules Without Change Context
 
-Một exception tồn tại sau expiry là **vi phạm cần xử lý**, nhưng việc xóa bừa giữa sự cố có thể ảnh hưởng production. Giải pháp đúng là **xác minh ownership, kiểm tra alternative allow paths, áp deny/rollback an toàn, ghi incident và hậu kiểm**; không để tình trạng chờ xem kéo dài vô thời hạn.
+An active expired exception is a **policy violation needing resolution**, yet yanking rules mid-flight risks production outages. Confirm **ownership, inspect overlapping allows, apply safe deny/rollback controls, log incidents, and run postmortems**—instead of ignoring overdue rules forever.
 
-## 32. Runbook cấp ngoại lệ egress thông thường
+## 32. Standard Egress Exception Runbook
 
-### Bước 1 — Nêu nhu cầu và dữ liệu
+### Step 1 — State Need and Data
 
-Requester ghi **business outcome, app/owner, source identity, destination, protocol/port, dữ liệu, volume, access window, rollback**. Giải thích vì sao baseline không đáp ứng và tại sao không dùng **repository mirror, proxy hoặc sanctioned data transfer** hiện có.
+Requester documents **business outcome, app/owner, source identity, destination, protocol/port, data class, volume, time window, and rollback**—justifying why existing baselines, **internal mirrors, proxies, or sanctioned transfer paths** cannot serve it.
 
-### Bước 2 — Inventory trust path
+### Step 2 — Inventory Trust Path
 
-Vẽ **source → CNI/host firewall → cloud route/NAT → egress proxy/firewall → DNS/TLS → vendor API**, xác định nơi enforce **source, host, method và DLP**. Rà IPv4/IPv6, QUIC, private endpoints, VPN và direct-to-origin bypass.
+Trace **source → CNI/host firewall → cloud routes/NAT → egress proxy/firewall → DNS/TLS → vendor API**, pinning where **source, host, method, and DLP** enforce. Check IPv4/IPv6, QUIC, private endpoints, VPNs, and direct-origin bypasses.
 
-### Bước 3 — Đánh giá risk và approval
+### Step 3 — Assess Risk and Approval
 
-Xếp risk class dựa trên data classification, source criticality, destination trust, scope và duration. Xác minh approvers có quyền, độc lập và approval gắn đúng **canonical policy digest**.
+Assign risk tier from data sensitivity, source criticality, target trust, scope, and duration. Confirm independent entitled approvers sign the **canonical policy digest**.
 
-### Bước 4 — Kiểm tra capability và rollback
+### Step 4 — Check Capabilities and Rollback
 
-Xác minh PEP có thể chặn **đúng destination/HTTP action** không, có thể terminate active flows theo SLO không, controller/expiry scheduler đang healthy không và có **negative tests**. Nếu thiếu khả năng enforcement quan trọng, **đề xuất thiết kế khác hoặc từ chối**, không tuyên bố allowlist đã an toàn.
+Confirm PEPs enforce the **exact destination/HTTP actions**, terminate active sessions per SLO, keep healthy expiry schedulers, and support **negative tests**. Where critical enforcement is missing, **redesign or reject** instead of calling weak allowlists safe.
 
-### Bước 5 — Triển khai qua identity được bảo vệ
+### Step 5 — Deploy via Protected Identity
 
-Protected pipeline triển khai đúng bản duyệt, gắn **exception ID, expiry, owner, policy revision**; lập lịch revoke trước khi active. Không cấp requester quyền firewall admin rộng.
+Protected CI rolls out the exact approved version tagged with **`exception_id`, expiry, owner, and `policy_revision`**, registering the revocation job beforehand. Never hand broad firewall admin rights to requesters.
 
-### Bước 6 — Verify ACTIVE bằng positive/negative tests
+### Step 6 — Verify `ACTIVE` with Positive/Negative Tests
 
-Cho canary workload đúng scope gọi test endpoint được phép, xác minh traffic đi qua gateway/DLP; cho source ngoài allowlist hoặc destination ngoài phạm vi bị DENY. Bảo đảm không có đường direct IPv6/NodePort/NAT bypass.
+Canary workload calls the authorized test endpoint via gateway/DLP; verify out-of-scope sources and destinations fail with `DENY`, checking IPv6, NodePort, and NAT bypasses.
 
-### Bước 7 — Theo dõi trong thời gian mở
+### Step 7 — Monitor While Open
 
-Monitor bytes, DLP decisions, unexpected destination, source identity drift, logging health, expiry sắp tới và owner acknowledgement. Nếu có dấu hiệu exfiltration, **early revoke** theo incident plan.
+Watch byte budgets, DLP verdicts, unexpected targets, source drift, collector health, approaching deadlines, and owner readiness. Trigger **early revocation** per IR plans upon exfil signals.
 
-### Bước 8 — Đóng đúng hạn
+### Step 8 — Close on Schedule
 
-Controller gỡ/revoke rule, xử lý active flows, kiểm chứng **new connections DENY** và các PEP/regions hết quyền; ghi timestamp thực. Nếu thất bại: **REVOCATION_FAILED**, alert SOC/NetSec và escalation.
+Controller revokes rules, settles active flows, verifies **new-flow `DENY`** across all PEPs/regions, and logs exact timestamps. Failures flip to **`REVOCATION_FAILED`**, paging SOC/NetSec.
 
-### Bước 9 — Hậu kiểm
+### Step 9 — Post-Review
 
-Lưu evidence đầy đủ, đánh giá data exposure, nguyên nhân gia hạn hoặc phát sinh drift; cleanup orphaned DNS/firewall/prefix lists/CI permissions có liên quan.
+Archive full evidence, assess actual exposure, review renewal/drift causes, and clean up orphaned DNS, firewall, prefix list, and CI permissions.
 
 ~~~mermaid
 flowchart TD
@@ -1064,409 +1064,405 @@ flowchart TD
     H -- No --> J[REVOCATION_FAILED + escalation]
 ~~~
 
-## 33. Runbook auto-expiry, renew và chứng minh đã đóng
+## 33. Runbook for Auto-Expiry, Renewals, and Proof of Closure
 
-### 33.1. Trước deadline
+### 33.1. Before the Deadline
 
-1. Controller tạo job revoke có **persistent ID/revision** ngay khi ngoại lệ được ACTIVE.
-2. Có **watchdog độc lập** phát hiện exception ACTIVE quá expiry.
-3. Owner được cảnh báo trước hạn nếu job cần kéo dài; **không auto-renew**.
-4. Nếu muốn gia hạn, tạo approval/version mới **trước khi deadline**, theo risk; không sửa trực tiếp expires_at.
-5. Giữ hệ thống sẵn sàng nếu job revoke bị retry, không tạo duplicate rules.
+1. Register a persistent revisioned revoke job the moment an exception turns **`ACTIVE`**.
+2. Keep an **independent watchdog** hunting `ACTIVE` exceptions past `expires_at`.
+3. Warn owners pre-expiry if work runs long—**zero auto-renewals**.
+4. Process renewals via **new approvals/revisions pre-deadline** under risk review; never mutate `expires_at` in place.
+5. Keep retries idempotent so retried revokes never spawn duplicate rules.
 
-### 33.2. Tại deadline
+### 33.2. At the Deadline
 
-1. Kiểm tra wall-clock UTC đáng tin, trạng thái **revoked/expired** và current revision.
-2. Remove/disable **đúng rule exception-owned** ở tất cả relevant PEPs, không xóa baseline allow khác.
-3. Xử lý active sessions/NAT/connection pools theo SLO và vendor capability.
-4. Kiểm tra policy effective sau propagation.
-5. Chạy safe negative test trên test source; nếu có allow path khác, ghi **result không chứng minh exception được đóng** và điều tra duplicate rules.
-6. Kiểm tra data transfer jobs đang chạy và application-level permission.
-7. Chuyển CLOSED_VERIFIED chỉ khi đầy đủ evidence.
+1. Verify trusted UTC clock, revoked/expired status, and active revision.
+2. Delete/disable **only exception-owned rules** across target PEPs without touching baselines.
+3. Settle active sessions, NAT entries, and connection pools per SLOs and vendor support.
+4. Confirm effective policy post-propagation.
+5. Run safe negative tests from test sources; if alternate rules still allow traffic, report **exception closure failed to shut data path** and hunt duplicates.
+6. Check long-running export jobs and app-level grants.
+7. Set **`CLOSED_VERIFIED`** solely after all evidence checks out.
 
-### 33.3. Nếu revoke thất bại
+### 33.3. If Revocation Fails
 
-- Tạo **REVOCATION_FAILED** với exception ID và PEPs affected, không báo thành công.
-- Retry có backoff và **idempotent resource identifiers**; tránh xóa nhầm rule sau khi đã gia hạn có approval mới.
-- Cảnh báo on-call/SOC, đánh giá impact/exposure.
-- Có thể dùng **higher-level deny control, isolate source/gateway hoặc đóng relevant route** trong khuôn khổ incident change, ưu tiên biện pháp hẹp.
-- Kiểm tra logging còn nguyên, lưu timeline/error codes.
-- Đóng incident khi **actual data-plane access đã bị chặn** theo yêu cầu và được người phụ trách xác minh.
+- Record **`REVOCATION_FAILED`** listing `exception_id` and affected PEPs—never falsely succeed.
+- Retry with backoff and **idempotent resource IDs**, careful not to delete rules belonging to freshly approved renewals.
+- Page on-call/SOC and assess exposure.
+- Apply **higher-layer denials, workload/gateway isolation, or narrow route blocks** under incident authority.
+- Verify intact logging and preserve error timelines.
+- Close incidents only once **live data-plane access is blocked** and owner-verified.
 
-### 33.4. Khi có policy khác cũng allow
+### 33.4. When Overlapping Policies Also Allow Traffic
 
-Nếu rule exception bị xóa nhưng baseline đã cho traffic tới destination, negative test vẫn ALLOW. Không thể báo "exception closed = data path blocked" nếu policy khác cho phép. Tách hai câu hỏi: **(a) exception grant đã được thu hồi? (b) đường không được phép còn accessible không?** Kiểm tra **effective policy** để kết luận đúng intent.
+If removing an exception still leaves baseline paths open to the target, negative probes return `ALLOW`. Never report "exception closed = path blocked" while other allows persist. Separate two questions: **(a) was the exception grant removed? (b) is the unauthorized path still reachable?** Evaluate the **effective union policy**.
 
-## 34. Runbook emergency và sự cố rò dữ liệu qua ngoại lệ
+## 34. Emergency Exceptions and Leakage Incidents
 
-### 34.1. Emergency opening
+### 34.1. Emergency Opening
 
-Một incident nghiêm trọng cần vendor support kết nối outbound tạm thời:
+When severe incidents demand temporary vendor support outbound access:
 
-- Incident commander mô tả **incident ID, source cụ thể, vendor destination, reason, expected payload, max duration**.
-- Security on-call xác nhận risk và approve qua đường **break-glass đã định sẵn**, có audit độc lập.
-- Automation mở policy **ngắn nhất có thể**, log đầy đủ và tạo job auto-revoke trước apply.
-- Không mở **all destinations/protocols** khi chỉ cần vendor endpoint 443.
-- Đánh dấu **emergency**, gửi alert tới SOC, chuẩn bị kill switch và post-review.
-- Khi khôi phục, thu hồi và xác minh active flows; review liệu emergency cần chuyển thành baseline sanctioned connector hay không.
+- Incident commander logs **incident ID, exact source, vendor target, reason, expected payload, and max duration**.
+- Security on-call reviews risk and approves via **pre-built break-glass**, backed by independent audit.
+- Automation deploys the **shortest feasible window**, full logs, and pre-registered auto-revoke.
+- Never open **all destinations/protocols** when one vendor HTTPS/443 host suffices.
+- Tag **`emergency`**, alert SOC, arm kill switches, and schedule post-review.
+- Post-recovery, revoke and settle active sessions—reviewing whether emergencies indicate missing sanctioned connectors.
 
-### 34.2. Sự cố nghi ngoại lệ bị dùng để exfiltration
+### 34.2. Suspected Exfiltration During an Active Exception
 
-**Tín hiệu:** DLP cảnh báo sensitive upload/bytes vượt budget khi exception production vẫn ACTIVE.
+**Signal:** DLP catches sensitive uploads or byte spikes while a production exception is **`ACTIVE`**.
 
-**Bước 1 — Xác nhận:** thu thập exception ID, approver, policy version, source principal, destination, DLP reason, flow timestamps, bytes và app operation. Phân biệt **blocked transfer** với **confirmed delivered bytes**.
+**Step 1 — Confirm:** pull `exception_id`, approver, policy version, source principal, destination, DLP reason, timestamps, bytes, and app ops. Separate **blocked attempts** from **confirmed delivered bytes**.
 
-**Bước 2 — Containment:** theo incident risk, **early revoke** bằng policy controller; hạn source route/egress gateway, chặn destination rõ ràng, ngăn credentials bị lạm dụng. Tránh xóa audit artifacts hoặc phá mọi production routes khi chưa cần.
+**Step 2 — Contain:** trigger controller **early revocation**, tighten source routes/egress gateways, block explicit targets, and restrict abusable credentials—preserving audit trails and unrelated production links.
 
-**Bước 3 — Scope:** tìm **IPv4/IPv6, alternate host, QUIC, DNS, NAT, cloud storage account, mirror hostname và VPN route**; phân biệt traffic đã đi qua proxy và direct paths.
+**Step 3 — Scope:** check **IPv4/IPv6, alternate hosts, QUIC, DNS, NAT, cloud accounts, mirrors, and VPN routes**, separating proxied vs. direct paths.
 
-**Bước 4 — Data impact:** data owner/DLP đánh giá **đã gửi loại dữ liệu gì, tới tài khoản nào, số lượng, có được xác minh nhận hay không**. Network byte counters không tự chứng minh payload nhạy cảm.
+**Step 4 — Data impact:** data owners and DLP establish **what data left, to which account, volume, and delivery receipts**—network byte counts alone never verify payload sensitivity.
 
-**Bước 5 — Root cause:** kiểm tra request/approval, SoD, CI role/branch protection, FQDN/TLS mapping, controller TTL, policy drift và logging gaps.
+**Step 5 — Root cause:** inspect requests/approvals, SoD, CI roles/branch rules, FQDN/TLS mappings, controller TTLs, drift, and log gaps.
 
-**Bước 6 — Recovery:** khôi phục business flows theo exception mới nếu thật cần và đủ approvals; sửa architecture, tăng tests/detection, rotate compromised credentials theo scope, cập nhật runbook.
+**Step 6 — Recover:** restore essential flows via fresh fully approved exceptions if warranted, fix architectures, tighten tests/detections, rotate scoped creds, and refresh runbooks.
 
-### 34.3. Không dùng emergency để né DLP
+### 34.3. Never Use Emergencies to Bypass DLP
 
-Nếu vendor support yêu cầu upload full customer DB, nên xem **số lượng/nhạy cảm dữ liệu, contract, data owner, legal/privacy obligations** và tìm phương án **mask/anonymize/sample** thay vì vô hiệu toàn bộ DLP. Emergency có thể rút ngắn approval workflow, **không loại bỏ trách nhiệm đối với dữ liệu**.
+If vendor support asks for full customer database uploads, evaluate **data volume/sensitivity, contracts, data owners, and legal/privacy duties**, favoring **masked/anonymized/sampled subsets** rather than turning off DLP. Emergencies shorten approval chains—**never data accountability**.
 
-## 35. Mười hai tình huống thực tế
+## 35. Twelve Real-World Scenarios
 
-### A — Được duyệt một hostname nhưng firewall mở cả Internet
+### A — One Hostname Approved, Whole Internet Opened
 
-**Tình huống:** requester được duyệt TCP 443 đến **ingest.partner.example**, còn CI áp rule **0.0.0.0/0 TCP 443** để tránh lỗi DNS.
+**Scenario:** Requester obtains approval for `ingest.partner.example:443`, while CI pushes `0.0.0.0/0 TCP 443` to "dodge DNS issues".
 
-**Rủi ro:** workload có thể kết nối tới mọi endpoint HTTPS, kể cả dịch vụ lưu trữ cá nhân hoặc máy chủ không liên quan. **Destination CIDR 0.0.0.0/0 không tương đương FQDN allowlist**.
+**Risk:** Workload reaches every HTTPS endpoint online, including personal file-sharing sites. **Destination CIDR `0.0.0.0/0` never equals an FQDN allowlist.**
 
-**Xử lý:** rollback rule quá rộng, kiểm tra vì sao provider không thể enforce FQDN, triển khai proxy domain-aware hoặc vendor endpoint design phù hợp, test direct-IP/IPv6 bypass; không gọi change là approved nếu digest/scope khác.
+**Action:** Roll back the broad rule, resolve why FQDN enforcement failed, deploy domain-aware proxies or compliant vendor endpoints, verify direct-IP/IPv6 blocks, and refuse calling misaligned scopes approved.
 
-### B — Ticket Closed nhưng flow vẫn gửi bytes
+### B — Ticket Closed While Bytes Keep Flowing
 
-**Tình huống:** rule egress đã bị gỡ lúc 12:00, song HTTP/2 connection tồn tại và tiếp tục gửi request sau 12:05.
+**Scenario:** Egress rule deletes cleanly at 12:00, yet an active HTTP/2 socket keeps shipping requests at 12:05.
 
-**Nguyên nhân:** firewall stateful hoặc proxy connection pool không buộc đóng session đang tồn tại; ticket closure thiếu data-plane verification.
+**Cause:** Stateful firewall conntrack or proxy pools left existing sessions alive; ticket closure skipped data-plane checks.
 
-**Xử lý:** thiết kế **active session termination**, app job cutoff hoặc short-lived outbound connections theo PEP capability, đo **expiry-to-last-byte** thay vì chỉ timestamp xóa rule.
+**Action:** Implement **active session termination**, app job cutoffs, or short connection lifetimes per PEP capabilities, measuring **expiry-to-last-byte** instead of rule-delete timestamps.
 
-### C — Người yêu cầu tự duyệt qua quyền sửa workflow
+### C — Requester Self-Approves by Editing Workflows
 
-**Tình huống:** một engineer không phải approver nhưng sửa GitHub/CI protected workflow để chèn field approved và deploy dưới role production.
+**Scenario:** A non-approver engineer edits a protected CI workflow to inject `approved` flags and deploy under production roles.
 
-**Nguyên nhân:** approval logic không nằm ngoài vùng requester có thể điều khiển; SoD chỉ tồn tại trên giấy.
+**Cause:** Approval state lived inside requester-modifiable files; SoD existed only on paper.
 
-**Xử lý:** gắn approval với trusted identity/role, canonical policy digest, bảo vệ repo/workflow/admin grants, kiểm tra vai trò ngay trước apply và audit thay đổi control plane.
+**Action:** Anchor approvals in trusted out-of-band systems binding canonical policy digests, lock repo/workflow admin roles, re-verify roles pre-apply, and audit control-plane edits.
 
-### D — DNS của SaaS chuyển sang CDN IP mới
+### D — SaaS DNS Shifts to New CDN IPs
 
-**Tình huống:** ngoại lệ IP allowlist chạy tốt hôm đầu nhưng vendor đổi CDN endpoint sau vài giờ, ứng dụng timeout.
+**Scenario:** An IP allowlist works on day one until vendor CDN rotation breaks connections hours later.
 
-**Rủi ro:** đội vận hành mở toàn dải cloud CIDR để chữa lỗi, vô tình tăng data exfiltration surface.
+**Risk:** Ops widens rules to entire cloud CIDR blocks, exploding exfiltration surface.
 
-**Xử lý:** dùng **provider-backed FQDN policy hoặc trusted egress proxy** khi có khả năng, verify TLS identity, redirect behavior, DNS TTL và vendor-published destinations. Không tự coi SNI là certificate identity.
+**Action:** Switch to **provider-backed FQDN rules or trusted egress proxies**, validating TLS server identity, redirects, DNS TTLs, and vendor docs—never equating SNI with cert identity.
 
-### E — Workload Pod dùng label để mạo danh source
+### E — Kubernetes Pod Forges Label to Hijack Exception
 
-**Tình huống:** NetworkPolicy cho Pod **app=export-job** đi ra; một team khác có quyền tạo Pod trong cùng namespace và gắn đúng label.
+**Scenario:** NetworkPolicy selects `app=export-job`; another team holding Pod creation rights in that namespace attaches the exact label.
 
-**Nguyên nhân:** label là thuộc tính Kubernetes có thể sửa bởi actor có quyền, không phải cryptographic identity.
+**Cause:** Labels are mutable Kubernetes metadata, not cryptographic workload identity.
 
-**Xử lý:** bảo vệ namespace/RBAC/admission, kiểm tra ServiceAccount/workload identity ở egress gateway, dùng CNI selector rõ, tách namespace và test source trái quyền.
+**Action:** Harden namespace RBAC/admission, verify ServiceAccount/workload identities at egress gateways, use tighter CNI selectors, isolate namespaces, and negative-test rogue Pods.
 
-### F — Egress TCP 443 được phép, dữ liệu restricted bị upload
+### F — TCP 443 Allowed, Restricted Data Uploaded
 
-**Tình huống:** ứng dụng export authorized kết nối partner qua HTTPS nhưng gửi customer PII thay dữ liệu aggregate.
+**Scenario:** Approved export job hits partner HTTPS cleanly while accidentally shipping customer PII instead of aggregates.
 
-**Nguyên nhân:** network policy chỉ nhìn host/port; DLP/app export kiểm tra không có hoặc bị vô hiệu.
+**Cause:** Network policies inspect only host/port; DLP/app export guards were absent or bypassed.
 
-**Xử lý:** phối hợp data owner, xác minh content classification, masking/tenant/resource authorization, xét data impact, ngăn upload ngoài scope và điều tra xem có delivery thực.
+**Action:** Engage data owners, validate classification, enforce masking/tenant/resource auth, assess exposure, block non-compliant uploads, and verify downstream receipt.
 
-### G — DLP báo blocked upload nhưng proxy vẫn ghi ALLOW connection
+### G — DLP Blocks Upload While Firewall Logs `ALLOW`
 
-**Tình huống:** firewall cho TCP connection, proxy DLP chặn HTTP POST nhạy cảm.
+**Scenario:** Firewalls pass TCP while proxy DLP blocks the sensitive HTTP POST.
 
-**Diễn giải:** **ALLOW network** và **DENY data operation** không mâu thuẫn. Log phải ghi decision_source, HTTP operation và final disposition; chưa thể kết luận dữ liệu đã đến vendor.
+**Interpretation:** **Network `ALLOW`** and **data `DENY`** do not conflict. Log `decision_source`, HTTP op, and final verdict explicitly—do not assume vendor receipt.
 
-### H — Exception chỉ áp IPv4, client dùng IPv6
+### H — Exception Covers IPv4 While Client Uses IPv6
 
-**Tình huống:** egress proxy rule hạn host IPv4 nhưng node/pod vẫn có IPv6 route trực tiếp và firewall chưa kiểm soát **::/0**.
+**Scenario:** Egress proxy caps IPv4 hosts while dual-stack nodes/Pods route directly over IPv6 lacking `::/0` controls.
 
-**Rủi ro:** traffic bypass PEP dù dashboard ngoại lệ báo chỉ allow một domain.
+**Risk:** Traffic bypasses PEPs entirely while dashboards report one allowed domain.
 
-**Xử lý:** rà DNS AAAA, cloud IPv6 egress, Node route, CNI and host policy, IPv6 proxy coverage; test cả dual-stack sau revoke.
+**Action:** Audit DNS AAAA, cloud IPv6 egress, node routes, CNI/host policies, and IPv6 proxy coverage; negative-test both families post-revoke.
 
-### I — Gia hạn trong lúc revoke job đang chạy
+### I — Renewal Collides with In-Flight Revocation
 
-**Tình huống:** requester được phê duyệt gia hạn lúc 11:59 nhưng scheduler 12:00 đã bắt đầu xóa rule revision cũ.
+**Scenario:** Renewal passes at 11:59 just as the 12:00 scheduler deletes the prior revision's rule.
 
-**Nguyên nhân:** concurrent updates không có revision lock/atomic state transition, khiến rule bị xóa nhầm hoặc tiếp tục được allow ngoài approval.
+**Cause:** Concurrent writes lacking revision locks/atomic CAS caused stale deletes or runaway allows.
 
-**Xử lý:** controller dùng **exception ID + immutable revision, compare-and-swap, idempotent reconcile**, ghi rõ new approval effectivity và test state cuối trên tất cả PEPs.
+**Action:** Key controllers on **`exception_id + immutable revision`**, compare-and-swap transitions, and idempotent reconciliation, validating final state across all PEPs.
 
-### J — Cloud storage cùng domain nhưng sai bucket/tenant
+### J — Shared Cloud Storage Domain, Wrong Bucket/Tenant
 
-**Tình huống:** outbound allow tới hostname dịch vụ lưu trữ cloud dùng chung; app token có thể PUT tới bucket ngoài doanh nghiệp.
+**Scenario:** Shared cloud storage FQDN allowed; workload tokens `PUT` objects into an external account's bucket.
 
-**Nguyên nhân:** FQDN chỉ xác định service platform, không xác định customer account/tenant hoặc object.
+**Cause:** Hostnames identify platforms, not customer tenants or buckets.
 
-**Xử lý:** hạn **cloud IAM, endpoint/resource policy, application credentials, bucket/account identity**, dùng DLP/app export controls; không chỉ mở đúng hostname.
+**Action:** Bind **cloud IAM, endpoint/resource policies, scoped app tokens, and bucket/account identities** alongside DLP/app controls—never hostname allowlists alone.
 
-### K — Emergency exception được gia hạn mãi
+### K — Emergency Exception Renewed Indefinitely
 
-**Tình huống:** mỗi tuần có break-glass 30 phút đến cùng vendor API, với lý do "hỗ trợ production".
+**Scenario:** Weekly 30-minute break-glass grants keep opening to the same partner API for "prod support".
 
-**Vấn đề:** đây có thể là nhu cầu thường xuyên bị quản lý như tình huống khẩn cấp, làm suy yếu review và tạo nợ kỹ thuật.
+**Problem:** Recurring business traffic disguised as emergencies skips architecture reviews and piles up risk.
 
-**Xử lý:** đo frequency, tổng thời gian mở, review threat model; đưa vào sanctioned connector/baseline thay vì evergreen emergency. Rà approver và evidence mỗi lần.
+**Action:** Track frequency, cumulative duration, and threat models—graduate mature needs into sanctioned connectors/baselines while auditing every emergency review.
 
-### L — Scheduler không hoạt động, rule vẫn ACTIVE sau expiry
+### L — Scheduler Outage Leaves Rules `ACTIVE` Past Expiry
 
-**Tình huống:** outage của job scheduler khiến 23 ngoại lệ đã hết hạn không bị remove. Ticket workflow vẫn đánh Closed.
+**Scenario:** A cron scheduler crash leaves 23 expired exceptions active while tickets show `Closed`.
 
-**Xử lý:** watchdog độc lập báo **overdue ACTIVE**, incident triage theo data risk, dùng controlled deny/reconciliation, kiểm chứng active sessions và các đường bypass; phục hồi durable scheduler và đo SLO. Không ghi "đã đóng" cho đến khi **enforced_closed_at** có bằng chứng.
+**Action:** Independent watchdogs flag **`overdue ACTIVE`**, triggering risk triage, controlled reconciliation/denies, session checks, and durable scheduler restoration—setting `enforced_closed_at` only with verified proof.
 
-## 36. Ma trận 48 kiểm thử ALLOW / DENY / EXPIRE / REVOKE
+## 36. 48-Case Matrix: ALLOW / DENY / EXPIRE / REVOKE
 
-Các test sử dụng **source/endpoint lab được tổ chức cấp phép**, không tạo exfiltration thật, không gửi dữ liệu khách hàng, không quét public ranges và không thay firewall production ngoài change plan.
+Tests run strictly on **organization-authorized lab sources/endpoints**—never triggering real exfiltration, shipping customer data, scanning public ranges, or mutating live production firewalls out-of-change.
 
-| ID | Kịch bản | Kết quả mong đợi | Bằng chứng |
+| ID | Scenario | Expected Result | Evidence |
 |---|---|---|---|
-| **T-01** | Request có requester, business owner, source, destination | ACCEPT_FOR_REVIEW | Schema validation |
-| **T-02** | Thiếu expires_at | DENY request | Validation error |
-| **T-03** | effective_from sau expires_at | DENY request | Time validation |
-| **T-04** | TTL vượt risk maximum | DENY/escalation | Risk policy decision |
-| **T-05** | Timestamp thiếu UTC/offset | DENY hoặc chuẩn hóa có kiểm chứng | Canonical time |
-| **T-06** | Requester chính là approver khi SoD bắt buộc | DENY/review độc lập | Workflow audit |
-| **T-07** | Approver không có quyền prod | DENY | Entitlement snapshot |
-| **T-08** | Data restricted thiếu data owner approval | DENY | Data approval status |
-| **T-09** | Approval cho digest khác policy apply | DENY deployment | Canonical digest check |
-| **T-10** | Approval bị thu hồi trước apply | DENY deployment | Workflow state |
-| **T-11** | Requester sửa destination sau approval | Reapproval required | Version/revision |
-| **T-12** | Request chứa wildcard không được duyệt | DENY | Policy-as-code result |
-| **T-13** | Source ServiceAccount đúng | ALLOW trong window | Identity/flow test |
-| **T-14** | Pod khác namespace/source identity | DENY | CNI/proxy decision |
-| **T-15** | Pod giả label nhưng sai workload principal | DENY ở identity-aware PEP | mTLS/identity log |
-| **T-16** | Destination hostname đúng và TLS identity hợp lệ | ALLOW theo scope | Proxy/TLS log |
-| **T-17** | Direct-IP tới host khác cùng cloud IP range | DENY | Effective route/proxy test |
-| **T-18** | Vendor redirect tới hostname ngoài allowlist | DENY hoặc re-review | HTTP redirect log |
-| **T-19** | TLS certificate/SAN không match approved host | DENY | TLS verification |
-| **T-20** | TCP 443 ALLOW nhưng UDP 443/QUIC | DENY ngoài policy | Firewall/flow telemetry |
-| **T-21** | IPv4 source/destination hợp lệ | ALLOW theo đúng rule | IPv4 flow test |
-| **T-22** | IPv6 route ngoài policy | DENY | IPv6/AAAA test |
-| **T-23** | DNS đi qua resolver không được duyệt | DENY/alert | DNS policy log |
-| **T-24** | External DoH/DoT bypass path | DENY nếu ngoài policy | Proxy/firewall test |
-| **T-25** | HTTP POST /v1/batches đúng endpoint | ALLOW ở L7-capable PEP | Proxy route log |
-| **T-26** | HTTP POST /admin hoặc upload khác method | DENY nếu policy ràng buộc L7 | HTTP decision |
-| **T-27** | Dữ liệu đã anonymize thuộc approved class | ALLOW theo DLP criteria | DLP/app event |
-| **T-28** | Test payload nhạy cảm giả lập ngoài class | DENY bởi DLP | DLP alert, không dùng PII thật |
-| **T-29** | Transfer bytes vượt approved quota | DENY/throttle/alert theo capability | Gateway usage counter |
-| **T-30** | SaaS tenant đúng tài khoản doanh nghiệp | ALLOW khi authz hợp lệ | SaaS/API policy |
-| **T-31** | Cùng domain nhưng bucket/tenant khác | DENY bởi app/service policy | Cloud audit |
-| **T-32** | Trước effective_from | DENY | Time bound test |
-| **T-33** | Trong effective window và approved scope | ALLOW | PEP + flow log |
-| **T-34** | Sau expires_at với new connection | DENY trong SLO | Negative canary |
-| **T-35** | Existing connection tại expiry | Chặn/terminate theo documented SLO | Session/byte telemetry |
-| **T-36** | Export job đã start trước expiry | Stop/reconcile theo data policy | Application job audit |
-| **T-37** | Early revoke bởi security owner | New traffic DENY | Revoke decision + PEP |
-| **T-38** | Approval bị thu hồi giữa window | Controller revoke theo policy | Workflow + audit |
-| **T-39** | Gia hạn với approval mới và scope không đổi | New revision đúng hạn | Policy digest/session |
-| **T-40** | Gia hạn không có reapproval | DENY | Controller validation |
-| **T-41** | Concurrent renew và scheduled revoke | Correct effective version; no stale allow | CAS/idempotency logs |
-| **T-42** | Expiry scheduler crash | Watchdog alert và reconcile | Overdue detection |
-| **T-43** | PEP một region offline lúc revoke | REVOCATION_FAILED và escalation | Per-PEP state |
-| **T-44** | Có một duplicate baseline rule cùng cho phép | Không báo data path DENY khi còn open | Effective-policy test |
-| **T-45** | Pipeline deploy identity mất quyền tắt logs | Logging remains protected | IAM simulation/audit |
-| **T-46** | Direct NAT/VPN route bypass egress proxy | DENY theo segmentation controls | Route/flow canary |
-| **T-47** | Emergency exception hết hạn | Revoke + alert + post-review | Incident and close evidence |
-| **T-48** | Rollback policy sau thử nghiệm | Legitimate baseline ALLOW, exceptional path DENY | Regression tests |
+| **T-01** | Request holds requester, business owner, source, destination | `ACCEPT_FOR_REVIEW` | Schema validation |
+| **T-02** | Missing `expires_at` | `DENY` request | Validation error |
+| **T-03** | `effective_from` after `expires_at` | `DENY` request | Time validation |
+| **T-04** | TTL exceeds risk maximum | `DENY` / escalation | Risk policy verdict |
+| **T-05** | Timestamp lacks UTC/offset | `DENY` or verified normalization | Canonical timestamp |
+| **T-06** | Requester equals approver under SoD | `DENY` / independent review | Workflow audit |
+| **T-07** | Approver lacks prod entitlement | `DENY` | Entitlement snapshot |
+| **T-08** | Restricted data lacks data owner approval | `DENY` | Data approval state |
+| **T-09** | Approval digest mismatches apply bundle | `DENY` deployment | Canonical digest check |
+| **T-10** | Approval revoked pre-apply | `DENY` deployment | Workflow state |
+| **T-11** | Requester edits destination post-approval | Re-approval required | Revision mismatch |
+| **T-12** | Request embeds unapproved wildcard | `DENY` | Policy-as-code output |
+| **T-13** | Valid source ServiceAccount | `ALLOW` inside window | Identity/flow test |
+| **T-14** | Pod in wrong namespace/identity | `DENY` | CNI/proxy verdict |
+| **T-15** | Pod spoofs label with wrong workload principal | `DENY` at identity-aware PEP | mTLS/identity log |
+| **T-16** | Valid target hostname and TLS identity | Scoped `ALLOW` | Proxy/TLS log |
+| **T-17** | Direct IP to different host in same cloud CIDR | `DENY` | Effective route/proxy check |
+| **T-18** | Vendor redirects to unlisted hostname | `DENY` or re-review | HTTP redirect log |
+| **T-19** | TLS cert/SAN mismatches approved host | `DENY` | TLS verification log |
+| **T-20** | TCP 443 `ALLOW` vs. UDP 443/QUIC | `DENY` out-of-policy transport | Firewall/flow log |
+| **T-21** | Valid IPv4 source/destination | `ALLOW` matching rule | IPv4 flow test |
+| **T-22** | Unapproved IPv6 route | `DENY` | IPv6/AAAA probe |
+| **T-23** | DNS hits unapproved resolver | `DENY` / alert | DNS policy log |
+| **T-24** | External DoH/DoT bypass attempt | `DENY` when out of policy | Proxy/firewall probe |
+| **T-25** | HTTP `POST /v1/batches` exact endpoint | `ALLOW` at L7 PEP | Proxy route log |
+| **T-26** | HTTP `POST /admin` or disallowed method | `DENY` when L7 constrained | HTTP decision log |
+| **T-27** | Verified anonymized payload in approved tier | `ALLOW` per DLP rules | DLP/app event |
+| **T-28** | Synthetic sensitive canary payload out of class | `DENY` via DLP | DLP alert (no real PII) |
+| **T-29** | Transfer bytes exceed approved cap | `DENY` / throttle / alert per PEP | Gateway byte counter |
+| **T-30** | Exact corporate SaaS tenant | `ALLOW` with valid authz | SaaS/API policy |
+| **T-31** | Shared domain, external bucket/tenant | `DENY` via app/service policy | Cloud audit |
+| **T-32** | Attempt before `effective_from` | `DENY` | Time-window probe |
+| **T-33** | Inside active window and exact scope | `ALLOW` | PEP + flow log |
+| **T-34** | New connection after `expires_at` | `DENY` within SLO | Negative canary |
+| **T-35** | Pre-existing connection at expiry | Blocked/terminated per SLO | Session/byte telemetry |
+| **T-36** | Export job started pre-expiry | Halted/reconciled per data policy | App job audit |
+| **T-37** | Early revoke by security owner | New traffic `DENY` | Revoke log + PEP |
+| **T-38** | Approval revoked mid-window | Controller revokes per policy | Workflow + audit |
+| **T-39** | Renewal with fresh approval, identical scope | Seamless versioned update | Policy digest/sessions |
+| **T-40** | Renewal lacking re-approval | `DENY` | Controller validation |
+| **T-41** | Simultaneous renewal + scheduled revoke | Clean winning version; no stale allow | CAS/idempotency logs |
+| **T-42** | Expiry scheduler crash | Watchdog alerts and reconciles | Overdue detector |
+| **T-43** | One-region PEP offline during revoke | `REVOCATION_FAILED` + escalation | Per-PEP state |
+| **T-44** | Overlapping baseline allow rule exists | Refuse reporting data path `DENY` | Effective-policy check |
+| **T-45** | Deployer role cannot disable logging | Audit logs remain intact | IAM simulation/audit |
+| **T-46** | Direct NAT/VPN route skips egress proxy | `DENY` via segmentation | Route/flow canary |
+| **T-47** | Emergency exception expires | Revoked + alerted + post-reviewed | Incident + closure record |
+| **T-48** | Policy rollback post-test | Baseline `ALLOW`, exception `DENY` | Regression suite |
 
-### 36.1. Test ALLOW và DENY khác nhau
+### 36.1. `ALLOW` and `DENY` Tests Prove Different Things
 
-Một **ALLOW trong window** chứng minh use case có đường làm việc; **DENY đúng source khác, destination khác và sau expiry** chứng minh ngoại lệ không vượt phạm vi. Cả hai cần được đo ở **effective PEP**, không chỉ test policy syntax.
+In-window **`ALLOW`** confirms business reachability; **wrong-source, wrong-target, and post-expiry `DENY`** confirms exceptions never sprawl. Run both against **live effective PEPs**, never policy linters alone.
 
-### 36.2. Không nhầm revoke decision với kill active flows
+### 36.2. Never Equate Controller `REVOKE` with Killing Active Flows
 
-Sự kiện **Controller REVOKE** chưa chứng minh active TCP session đã chấm dứt. Test T-35/T-36 phải lấy **session counts, NAT/conntrack state khi được phép, proxy bytes, job progress và app audit** trong phạm vi SLO. Nếu PEP không hỗ trợ kill flow, ghi hạn chế và tăng lớp app-level expiration.
+Logging **`Controller REVOKE`** does not prove active TCP sockets closed. Tests T-35/T-36 require measuring **session counts, NAT/conntrack state where accessible, proxy bytes, job status, and app audits** against SLOs. Where PEPs cannot kill sockets, document the gap and tighten app-layer expirations.
 
-### 36.3. Negative tests không phá production
+### 36.3. Negative Testing Without Harming Production
 
-Tạo **canary source + synthetic non-sensitive payloads** trong môi trường lab, dùng endpoint thuộc tổ chức/partner sandbox được cho phép. Nếu không thể thử trên production, sử dụng **static policy simulation, provider-native analyzer, staging regression và review data-plane evidence**; không tự gửi dữ liệu ra đích thật để chứng minh firewall deny.
+Use **canary sources + non-sensitive synthetic payloads** inside labs against controlled org/partner sandboxes. Where production probes are disallowed, pair **static simulation, cloud reachability analyzers, staging regression suites, and data-plane audits**—never transmitting real data externally just to prove blocks.
 
-## 37. Những ngộ nhận và cách hiểu đúng
+## 37. Common Misconceptions and Accurate Reality
 
-| Ngộ nhận | Giải thích đúng |
+| Misconception | Accurate Reality |
 |---|---|
-| **“Có ticket Approved nghĩa là traffic đã được kiểm soát.”** | Ticket là ý định; PEP cần áp và được test thực. |
-| **“Chỉ cần ghi expiry trong comment firewall.”** | Comment không có enforcement; cần scheduler/native expiration. |
-| **“Ticket Closed nghĩa rule đã gỡ.”** | Phải có actual config và data-plane verification. |
-| **“Xóa rule là mọi TCP session bị ngắt.”** | Stateful conntrack/proxy có thể giữ session cũ. |
-| **“Quyền IAM deploy hết hạn thì firewall tự đóng.”** | Session IAM và network rule có lifecycle khác nhau. |
-| **“Người yêu cầu có thể tự ký approved=true.”** | Cần trusted workflow và approver independent. |
-| **“Một comment OK là approval có ràng buộc.”** | Cần identity, role, policy digest, scope và timestamp. |
-| **“Gia hạn chỉ cần sửa expires_at.”** | Gia hạn là policy revision có reapproval. |
-| **“MFA mạnh đủ hợp thức hóa ngoại lệ.”** | Authn không thay quyền/risk/data owner approval. |
-| **“Wildcard domain luôn an toàn hơn CIDR.”** | Wildcard có thể chứa endpoints không liên quan; cần danh tính đích. |
-| **“FQDN luôn là IP cố định.”** | DNS/CDN có thể đổi IP, CNAME, IPv4/IPv6. |
-| **“SNI là bằng chứng hostname hợp lệ.”** | SNI do client khai; cần TLS/server identity và trust. |
-| **“Cho TCP 443 là chỉ cho HTTPS GET.”** | L4 firewall không biết HTTP method; còn POST, gRPC, TLS ứng dụng khác. |
-| **“Chặn TCP 443 cũng chặn QUIC.”** | QUIC dùng UDP/443; cần policy giao thức riêng. |
-| **“IPv4 egress deny đủ cho dual-stack.”** | IPv6 route/AAAA/::/0 cần enforcement. |
-| **“Kubernetes NetworkPolicy có expires_at native.”** | NetworkPolicy chuẩn không hỗ trợ TTL/FQDN/L7 data DLP. |
-| **“Một allow NetworkPolicy tự deny mọi egress khác.”** | Egress isolation và các policies additive phải được xét. |
-| **“Pod label là workload identity mật mã.”** | Label có thể đổi; cần RBAC/admission và verified identity. |
-| **“AWS Security Group rule cho HTTPS host bằng FQDN.”** | SG không phải L7 FQDN proxy; cần cơ chế đúng capability. |
-| **“SaaS domain cho thấy đúng company tenant.”** | Cùng host có thể nhiều tài khoản/bucket; IAM/app controls cần thiết. |
-| **“HTTPS có TLS thì không thể exfiltrate.”** | TLS bảo vệ kênh, cũng có thể che upload trái phép. |
-| **“DLP không còn cần khi egress domain approved.”** | Data class, operation và tenant vẫn cần kiểm soát. |
-| **“TLS decryption luôn là giải pháp DLP tốt nhất.”** | Có rủi ro privacy, mTLS, pinning và trust; cân nhắc app-side controls. |
-| **“Không có flow log nghĩa không có traffic.”** | Collector/producer có thể lỗi hoặc traffic bypass logging. |
-| **“DLP BLOCK nghĩa dữ liệu chắc chắn đã bị lấy.”** | Blocked upload khác confirmed delivered transfer. |
-| **“Không có WAN egress traffic nghĩa không có leak.”** | Có thể leak qua SaaS API, private endpoints, partner VPN, DNS channels. |
-| **“Một ngoại lệ nhỏ không cần owner.”** | Owner/approval/expiry là cơ sở trách nhiệm và cleanup. |
-| **“Emergency không cần audit.”** | Càng khẩn cấp càng cần TTL, alert và post-review. |
-| **“Đóng một rule bảo đảm đường đó không còn reachable.”** | Có thể còn duplicate rule, alternate route/PEP hoặc baseline allow. |
-| **“Mọi provider xử lý expiry/FQDN giống nhau.”** | Phải tra khả năng từng product và test effective behavior. |
+| **"An approved ticket controls traffic automatically."** | Tickets declare intent; PEPs must apply and pass live checks. |
+| **"Writing expiry in a firewall comment suffices."** | Comments don't enforce; deploy schedulers or native TTLs. |
+| **"Closed ticket means the rule is gone."** | Requires live config and data-plane checks. |
+| **"Deleting a rule kills every active TCP socket."** | Stateful conntrack and proxy pools keep active sockets alive. |
+| **"Expired JIT deployer IAM closes the firewall."** | Deployer IAM and rule lifecycles are independent. |
+| **"Requesters can sign `approved=true` in PRs."** | Approvals require trusted workflows and independent roles. |
+| **"One 'OK' comment counts as binding approval."** | Bind identity, role, digest, scope, and timestamp. |
+| **"Renewals just mean editing `expires_at`."** | Renewals are fresh revisions requiring re-approval. |
+| **"Strong MFA justifies exceptions automatically."** | Authentication never replaces risk/data-owner authorization. |
+| **"Domain wildcards beat CIDRs automatically."** | Wildcards span unrelated tenants; bind exact identities. |
+| **"FQDNs stay on fixed IPs forever."** | DNS/CDNs rotate IPs, CNAMEs, and IPv4/IPv6 continuously. |
+| **"SNI proves an authorized destination."** | SNI is client-asserted; check TLS certs/trust/endpoints. |
+| **"Allowing TCP 443 permits only HTTPS GET."** | L4 firewalls miss HTTP methods, POSTs, gRPC, and tunnels. |
+| **"Blocking TCP 443 blocks QUIC too."** | QUIC runs on UDP/443; govern UDP separately. |
+| **"IPv4 egress blocks suffice on dual-stack."** | Enforce IPv6 routes, AAAA, and `::/0` equally. |
+| **"Kubernetes NetworkPolicy supports native `expires_at`."** | Core NetworkPolicy lacks TTL, FQDN, and L7 DLP fields. |
+| **"Adding one allow NetworkPolicy blocks everything else."** | Verify egress isolation and overlapping additive allows. |
+| **"Pod labels prove cryptographic workload identity."** | Labels are mutable; lock via RBAC/admission + verified identity. |
+| **"AWS Security Groups filter HTTPS hosts by FQDN."** | SGs filter L3/L4 IPs/ports/SGs, not L7 FQDNs. |
+| **"SaaS domains guarantee the right corporate tenant."** | Shared domains serve all customers; bind IAM/tenant rules. |
+| **"HTTPS TLS stops exfiltration automatically."** | TLS encrypts unauthorized uploads too. |
+| **"DLP isn't needed once egress domains are allowlisted."** | Data tier, operations, and tenants still need enforcement. |
+| **"TLS decryption is always the top DLP solution."** | Carries privacy, mTLS, pinning, and key risks; weigh app DLP. |
+| **"Zero flow logs means zero traffic."** | Collectors fail or traffic routes around sensors. |
+| **"A DLP `BLOCK` proves data was stolen."** | Blocked attempts differ from confirmed deliveries. |
+| **"No WAN egress means zero leaks."** | Data leaks via SaaS APIs, private endpoints, partner VPNs, DNS. |
+| **"Tiny exceptions don't need owners."** | Owners, approvals, and expiries drive cleanup accountability. |
+| **"Emergencies skip audit trails."** | Emergencies need tighter TTLs, alerts, and post-reviews. |
+| **"Removing one rule closes the path completely."** | Duplicate rules, alternate routes, or baseline allows may remain. |
+| **"Every cloud/proxy handles expiry and FQDNs identically."** | Check exact product docs and test live effective behavior. |
 
-## 38. Checklist vận hành và phê duyệt ngoại lệ
+## 38. Exception Approval and Operations Checklist
 
-- [ ] Có business reason rõ và phương án thay thế baseline được đánh giá.
-- [ ] Có unique exception ID, requester, business owner và contact của on-call.
-- [ ] Source được giới hạn theo workload/user/namespace/account, không chỉ broad CIDR.
-- [ ] Destination cụ thể, được kiểm chứng FQDN/TLS identity/account hoặc CIDR theo khả năng.
-- [ ] Protocol, port và IPv4/IPv6 được xác định; không ngầm thêm QUIC/UDP.
-- [ ] Có data classification, purpose, privacy/data owner approval nếu cần.
-- [ ] HTTP method/path/tenant restriction có PEP thật sự enforce nếu ghi trong policy.
-- [ ] Data upload quota/bytes/rate limit có implementation và evidence nếu được yêu cầu.
-- [ ] Risk class và TTL tối đa được chọn theo sensitivity.
-- [ ] effective_from/expires_at có timezone/UTC và server clock rõ.
-- [ ] Approver đã xác thực danh tính, quyền thẩm định và không có SoD conflict.
-- [ ] Approval gắn đúng canonical policy payload, digest và revision.
-- [ ] Đổi source/destination/data/duration bắt buộc reapproval.
-- [ ] Protected CI workflow không cho requester tự sửa policy/admission/deployer role.
-- [ ] Service/workload identity được xác minh; labels và Pod SA được bảo vệ RBAC/admission.
-- [ ] DNS resolver, CDN/CNAME và vendor IP changes có giải pháp phù hợp.
-- [ ] TLS server certificate/hostname được xác minh, không dùng SNI tự khai làm bằng chứng duy nhất.
-- [ ] Không bỏ sót IPv6/::/0, direct Internet, partner VPN, alternate DNS/DoH và private endpoints.
-- [ ] Firewall/CNI/proxy/egress gateway bảo vệ đủ các đường vào/ra, không có bypass.
-- [ ] Native NetworkPolicy/CNI/cloud policy semantics đã được kiểm tra theo product/version.
-- [ ] Egress traffic tới third-party SaaS được hạn account/tenant/object bằng IAM/app nếu có.
-- [ ] DLP enforcement được kiểm tra với synthetic test data, không dùng PII thật.
-- [ ] Không làm yếu TLS verification chỉ để inspect nội dung.
-- [ ] Không cấp ngoại lệ khi DLP critical đang offline nếu risk policy yêu cầu deny.
-- [ ] Auto-revocation job đã được tạo trước hoặc đồng thời với apply.
-- [ ] Scheduler có durable state/watchdog/reconciliation, hoạt động khi worker restart.
-- [ ] Có exception ID/owner/expiry trong PEP resource metadata nếu hỗ trợ.
-- [ ] Plan đã được duyệt chính là policy được apply, không thay âm thầm sau approval.
-- [ ] ACTIVE chỉ sau khi PEP/config và positive/negative tests đạt.
-- [ ] Có monitoring bytes, DLP rejects, source/destination drift, logging gaps.
-- [ ] Owner nhận cảnh báo sắp hết hạn; không tự động gia hạn dựa trên traffic.
-- [ ] Early revoke có API/quy trình và thẩm quyền rõ.
-- [ ] Expiry chặn new flows trong SLO được phê duyệt.
-- [ ] Active TCP/HTTP2/QUIC/gRPC connections được xử lý theo SLO và capability.
-- [ ] Có negative canary test sau expiry; không dùng scan ngoài phạm vi.
-- [ ] Nếu còn duplicate allow policy, điều tra effective policy thay vì đánh dấu đã deny.
-- [ ] Multi-region/multi-PEP revoke failures được alert/escalate, không im lặng.
-- [ ] Rule cleanup idempotent, không xóa baseline khác hoặc revision mới.
-- [ ] Có trạng thái REVOCATION_FAILED và runbook khôi phục.
-- [ ] Cloud IAM/CI role không được tắt security audit, sửa approval hoặc tự nâng quyền.
-- [ ] Security events lưu actor, approver, digest, source/dest, timestamps, policy revision, final state.
-- [ ] Log có redaction, RBAC, retention và integrity; không chứa token/payload nhạy cảm.
-- [ ] Dashboard đo expired-active, revoke lag, repeated renewals và high-risk exceptions.
-- [ ] Emergency có incident ID, approver/alert, TTL rất ngắn, audit và post-review.
-- [ ] Hợp đồng vendor/SaaS, data retention và transfer permissions được review khi cần.
-- [ ] Exception lặp lại liên tục được chuyển sang architecture/baseline review.
-- [ ] Khi decommission, rà orphaned firewall rules, proxy policies, DNS entries và IAM rights.
-- [ ] Không đánh đồng trạng thái ticket Closed với CLOSED_VERIFIED trên data plane.
+- [ ] Clear business justification evaluated against existing baseline alternatives.
+- [ ] Unique `exception_id`, requester, business owner, and on-call contact assigned.
+- [ ] Source tightly scoped by workload/user/namespace/account—not broad CIDRs.
+- [ ] Destination verified by FQDN/TLS identity/account or narrow approved CIDR.
+- [ ] Protocol, port, and IPv4/IPv6 specified; UDP/QUIC not added implicitly.
+- [ ] Data classification, purpose, and data/privacy owner approval obtained where warranted.
+- [ ] Any L7 HTTP method/path/tenant constraints backed by capable PEPs.
+- [ ] Any volume/byte/rate budgets enforced and metered live.
+- [ ] Risk tier and max TTL aligned to sensitivity.
+- [ ] `effective_from` / `expires_at` recorded in UTC via reliable server clocks.
+- [ ] Approver identity, entitlement, and SoD independence verified.
+- [ ] Approval cryptographically bound to canonical policy payload, digest, and revision.
+- [ ] Any edits to source, destination, data, or duration trigger re-approval.
+- [ ] Protected CI blocks requesters from tampering with policies, admission, or deployer roles.
+- [ ] Workload identities authenticated; Pod labels/SAs locked via RBAC/admission.
+- [ ] Managed DNS resolvers, CDN/CNAME churn, and vendor IP rotations handled safely.
+- [ ] TLS server certs/hostnames validated—never trusting client-asserted SNI alone.
+- [ ] IPv6/`::/0`, direct Internet, partner VPNs, alternate DNS/DoH, and private endpoints accounted for.
+- [ ] Firewalls/CNIs/proxies/gateways cover all paths with bypasses closed.
+- [ ] CNI/cloud policy semantics checked per exact product and version.
+- [ ] Third-party SaaS traffic restricted to corporate accounts/tenants/objects via IAM/app rules.
+- [ ] DLP enforcement verified using synthetic test payloads (zero real PII).
+- [ ] TLS validation never weakened merely for content inspection.
+- [ ] Sensitive exceptions denied if critical DLP sits offline under fail-closed policy.
+- [ ] Auto-revocation job scheduled ahead of or atomically with apply.
+- [ ] Scheduler persists state durably across restarts with watchdogs and reconciliation.
+- [ ] `exception_id`, owner, and expiry attached to PEP resource metadata where supported.
+- [ ] Deployed configuration matches exact pre-approved plan without drift.
+- [ ] Marked `ACTIVE` strictly after PEP apply and positive/negative checks pass.
+- [ ] Monitored for bytes, DLP blocks, source/target drift, and collector health.
+- [ ] Owners alerted pre-expiry; zero traffic-driven auto-extensions.
+- [ ] Early revocation API/runbook and authority clearly established.
+- [ ] New flows blocked within approved expiry SLO.
+- [ ] Active TCP/HTTP/2/QUIC/gRPC connections handled per SLO and PEP support.
+- [ ] Post-expiry negative canary executed safely without broad scans.
+- [ ] Duplicate allow paths surfaced cleanly rather than faking blocked status.
+- [ ] Multi-region/multi-PEP revocation failures escalated immediately.
+- [ ] Rule cleanup remains idempotent without touching baselines or renewed versions.
+- [ ] `REVOCATION_FAILED` status and recovery runbooks implemented.
+- [ ] Cloud IAM/CI roles blocked from disabling audits, forging approvals, or escalating.
+- [ ] Security logs capture actors, approvers, digests, sources/targets, timestamps, revisions, and states.
+- [ ] Logs apply redaction, RBAC, retention, and integrity—zero raw tokens or payloads.
+- [ ] Dashboards surface overdue-active grants, revoke lag, chronic renewals, and high-risk items.
+- [ ] Emergency openings require incident IDs, short TTLs, paging alerts, audits, and post-reviews.
+- [ ] Vendor/SaaS contracts, retention, and transfer rights reviewed where needed.
+- [ ] Chronic repeat exceptions routed to architecture/baseline reviews.
+- [ ] On decommission, orphaned firewall rules, proxy entries, DNS rules, and IAM grants cleaned up.
+- [ ] Ticket `Closed` never confused with data-plane `CLOSED_VERIFIED`.
 
-## 39. Câu hỏi tự kiểm tra
+## 39. Self-Check Questions
 
-**1. Ngoại lệ egress có thời hạn khác policy baseline như thế nào?**  
-Ngoại lệ lệch baseline cho một nhu cầu, nguồn, đích, dữ liệu và cửa sổ thời gian xác định, có approver và auto-revoke; baseline là quyền lâu dài được quản trị theo architecture review.
+**1. How does a time-bound egress exception differ from baseline policy?**  
+An exception grants scoped, temporary access for a specific need, source, destination, data tier, and time window under independent approval and auto-revocation; baselines cover enduring architectural flows under periodic governance.
 
-**2. Vì sao chỉ có expires_at trong ticket chưa đủ?**  
-Vì firewall/proxy/CNI không tự đọc ticket. Cần controller/native expiry, xử lý active flows và kiểm chứng effective deny tại PEP.
+**2. Why isn't writing `expires_at` in a ticket enough?**  
+Firewalls, proxies, and CNIs don't enforce tickets. Controllers or native TTLs must remove grants, handle active flows, and verify live `DENY` at PEPs.
 
-**3. Tại sao requester không nên tự phê duyệt?**  
-Vì người yêu cầu có động cơ hoàn thành công việc; SoD giúp có người độc lập đánh giá risk, data classification, scope và hậu quả.
+**3. Why shouldn't requesters self-approve exceptions?**  
+Requesters prioritize shipping their task; SoD brings independent scrutiny over risk, data class, minimal scope, and blast radius.
 
-**4. Approval phải gắn với những gì?**  
-Identity/entitlement của approver, source/destination/protocol/data class, exact policy digest/version, window và timestamp. Mọi thay đổi ý nghĩa cần reapproval.
+**4. What must approvals bind to?**  
+Approver identity/entitlements, source/destination/protocol/data class, exact policy digest/revision, window, and timestamps—any material change demands re-approval.
 
-**5. Nếu deploy role JIT hết hạn, rule đã tạo có tự biến mất không?**  
-Không. Quyền gọi API của deployer và lifecycle network rule là hai thứ khác; auto-revocation phải được thiết kế riêng.
+**5. If a JIT deployer IAM role expires, does the rule it created vanish?**  
+No. Deployer API permissions and network rule lifecycles differ; auto-revocation must run independently.
 
-**6. DNS/FQDN allowlist có bảo đảm data chỉ đến vendor account được duyệt không?**  
-Không. Host có thể chứa nhiều tenants/buckets; cần cloud IAM, SaaS account scoping và app/DLP authorization.
+**6. Does a DNS/FQDN allowlist ensure data reaches only the company's vendor account?**  
+No. Shared hosts serve many tenants/buckets; enforce cloud IAM, SaaS tenant scoping, and app/DLP controls.
 
-**7. Vì sao SNI không đủ chứng minh destination?**  
-SNI là thông tin do client gửi, có thể bị che hoặc không khớp HTTP Host; cần kiểm tra TLS server identity, route, trusted proxy và enforcement capability.
+**7. Why isn't SNI proof of a legitimate destination?**  
+SNI is client-supplied, hideable via ECH, and decouples from HTTP Host; enforce TLS peer verification, trusted proxies, and endpoint checks.
 
-**8. Làm sao xử lý CDN vendor đổi IP?**  
-Dùng domain-aware proxy hoặc cơ chế dynamic destination do provider hỗ trợ, kiểm tra DNS/TLS identity và test; không mở toàn cloud CIDR chỉ để chữa timeout.
+**8. How do you handle rotating vendor CDN IPs?**  
+Use domain-aware proxies or provider-managed dynamic rules paired with DNS/TLS verification and testing—never opening giant cloud CIDRs just to stop timeouts.
 
-**9. Vì sao NetworkPolicy chuẩn không tự tạo time-bound egress?**  
-Nó không có field chuẩn cho expires_at/FQDN/HTTP path/DLP; cần controller, CNI extensions hoặc egress gateway tương ứng.
+**9. Why can't standard Kubernetes NetworkPolicy implement time-bound egress alone?**  
+It lacks native `expires_at`, FQDN, HTTP path, and DLP fields; pair with lifecycle controllers, CNI extensions, or egress gateways.
 
-**10. Vì sao label app=export-job chưa là identity đáng tin?**  
-Người có quyền sửa Pod labels có thể dùng cùng selector. Cần RBAC/admission và workload identity được xác minh.
+**10. Why isn't label `app=export-job` trustworthy workload identity?**  
+Anyone authorized to edit Pod labels can claim it. Lock via RBAC/admission plus verified ServiceAccount/mTLS identities.
 
-**11. Một proxy HTTPS có nhìn được nội dung DLP không?**  
-Tùy architecture, TLS termination/inspection và protocol; không mặc định proxy nhìn được tất cả payload và không được hạ TLS tùy tiện.
+**11. Can an HTTPS proxy always inspect payloads for DLP?**  
+Depends on architecture, TLS interception authority, and protocols; proxies can't inspect everything, and TLS must never be weakened blindly.
 
-**12. Quyền kết nối network có đồng nghĩa được gửi PII không?**  
-Không. Application/Data owner và DLP controls phải độc lập cho phép loại dữ liệu và hành động xuất.
+**12. Does network connectivity permission imply permission to export PII?**  
+No. App/data owners and DLP must independently authorize data categories and export actions.
 
-**13. Vì sao xóa rule firewall chưa chắc làm TCP session đang hoạt động dừng?**  
-Conntrack/stateful session và proxy connection pools có thể giữ trạng thái; cần kiểm tra termination behavior và ứng dụng.
+**13. Why might deleting a firewall rule leave active TCP sessions running?**  
+Stateful conntrack tables and proxy pools keep existing connections open; explicitly enforce session termination and app cutoffs.
 
-**14. Gia hạn hợp lệ cần gì?**  
-Yêu cầu mới, reason, scope/expiry mới, approver còn quyền, policy revision/digest mới, test và lịch revoke cập nhật.
+**14. What does a legitimate renewal require?**  
+New request, justification, updated scope/deadline, entitled approver re-signoff, fresh policy digest, verification tests, and rescheduled revocation.
 
-**15. Nếu scheduler gặp lỗi và 20 rule quá hạn, nên làm gì?**  
-Watchdog phát hiện, đánh dấu REVOCATION_FAILED, alert NetSec/SOC, reconcile hoặc áp deny có kiểm soát, xác minh data plane và lưu incident evidence.
+**15. If the scheduler crashes leaving 20 overdue rules, what must happen?**  
+Watchdog flags `REVOCATION_FAILED`, pages NetSec/SOC, runs controlled reconciliation/denies, verifies live data planes, and captures incident evidence.
 
-**16. Làm sao phân biệt DLP BLOCK với data leak?**  
-DLP BLOCK nghĩa một hành động bị từ chối ở lớp DLP; cần thêm evidence về delivered bytes, application logs và data payload để kết luận mất dữ liệu.
+**16. How does a DLP `BLOCK` differ from a confirmed data leak?**  
+A `BLOCK` records refusal at the DLP layer; confirming a leak requires delivery bytes, app logs, and payload/recipient evidence.
 
-**17. Policy ALLOW trên one PEP có nghĩa hết path đều ALLOW hoặc DENY đúng không?**  
-Không. Có thể có duplicate rule, alternate NAT/VPN, IPv6 hoặc bypass; phải inventory và test effective path.
+**17. Does an `ALLOW` or `DENY` on one PEP prove all network paths agree?**  
+No. Duplicate allows, alternate NAT/VPNs, IPv6, and bypasses may exist—verify full effective paths.
 
-**18. Trường hợp emergency có cần phê duyệt và expiry?**  
-Có. Workflow có thể rút ngắn theo risk nhưng vẫn cần incident authority, scope, TTL, log, cảnh báo và hậu kiểm.
+**18. Do emergency accesses still require approval and expiry?**  
+Yes. Workflows compress under incident authority yet still enforce scope, short TTLs, alerts, audits, and post-reviews.
 
-**19. SLO nên đo thời điểm nào khi đóng exception?**  
-Ngoài thời điểm ticket đóng, cần đo **expires_at → new-flow deny**, **revoked_at → active-flow termination** và trạng thái tất cả PEPs.
+**19. Which timestamps should SLOs measure at exception closure?**  
+Beyond ticket closure, track **`expires_at` → new-flow `DENY`**, **`revoked_at` → active-flow settlement**, and per-PEP enforcement states.
 
-**20. Khi một ngoại lệ được gia hạn liên tục, quyết định bền vững là gì?**  
-Review liệu business need đã ổn định; thiết kế sanctioned gateway/private connection hoặc cập nhật baseline theo security/data approval, không perpetually renew.
+**20. When an exception keeps renewing repeatedly, what is the durable fix?**  
+Assess whether the need is permanent; build a sanctioned connector/private integration or formally update the baseline under security/data approval rather than renewing forever.
 
-## 40. Tài liệu tham khảo
+## 40. References
 
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): access control, information flow enforcement, least privilege, configuration change control, audit và monitoring.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): identity, per-resource authorization và policy enforcement.
-- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): thu thập/bảo vệ logs phục vụ điều tra.
-- [CIS Controls v8](https://www.cisecurity.org/controls/v8): account, secure configuration, data protection và network monitoring.
-- [MITRE ATT&CK — Exfiltration Over Web Service (T1567)](https://attack.mitre.org/techniques/T1567/): rủi ro truyền dữ liệu qua SaaS/web services hợp pháp.
-- [MITRE ATT&CK — Exfiltration Over Alternative Protocol (T1048)](https://attack.mitre.org/techniques/T1048/): kênh exfiltration qua giao thức khác.
-- [OWASP — SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): kiểm tra destination, DNS, allowlist và ngăn server-side requests tới đích không được duyệt.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): bảo vệ credentials và hạn chế rò secrets.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): audit event design, log injection và sensitive-data minimization.
-- [Open Policy Agent — Documentation](https://www.openpolicyagent.org/docs): policy-as-code/Rego cho kiểm tra điều kiện cấp ngoại lệ.
-- [Kubernetes — NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/): các khả năng và giới hạn egress policy chuẩn.
-- [Kubernetes — RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/): kiểm soát quyền tạo/patch resources và ServiceAccount.
-- [AWS Security Groups](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html): outbound rules và phạm vi filter ở VPC.
-- [AWS Network Firewall](https://docs.aws.amazon.com/network-firewall/latest/developerguide/what-is-aws-network-firewall.html): kiểm soát lưu lượng mạng và khả năng lọc theo service.
-- [AWS VPC Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html): quan sát metadata flows.
-- [Microsoft Learn — Azure Firewall](https://learn.microsoft.com/en-us/azure/firewall/overview): network/application policy và giám sát.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): access control, information flow enforcement, least privilege, configuration change control, audit, and monitoring.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): identity, per-resource authorization, and policy enforcement.
+- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): collecting and protecting investigative logs.
+- [CIS Controls v8](https://www.cisecurity.org/controls/v8): account management, secure config, data protection, and network monitoring.
+- [MITRE ATT&CK — Exfiltration Over Web Service (T1567)](https://attack.mitre.org/techniques/T1567/): data transfer risks over legitimate SaaS/web services.
+- [MITRE ATT&CK — Exfiltration Over Alternative Protocol (T1048)](https://attack.mitre.org/techniques/T1048/): exfiltration via alternate protocols.
+- [OWASP — SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): validating destinations, DNS, allowlists, and blocking server-side requests to disallowed targets.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): safeguarding credentials and stopping leaks.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): audit event design, log injection, and sensitive-data minimization.
+- [Open Policy Agent — Documentation](https://www.openpolicyagent.org/docs): policy-as-code/Rego for validating exception prerequisites.
+- [Kubernetes — NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/): capabilities and limits of standard egress policies.
+- [Kubernetes — RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/): governing create/patch rights and ServiceAccounts.
+- [AWS Security Groups](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html): VPC outbound rules and filter scopes.
+- [AWS Network Firewall](https://docs.aws.amazon.com/network-firewall/latest/developerguide/what-is-aws-network-firewall.html): traffic inspection and service-aware filtering.
+- [AWS VPC Flow Logs](https://docs.aws.amazon.com/vpc/latest/userguide/flow-logs.html): flow metadata telemetry.
+- [Microsoft Learn — Azure Firewall](https://learn.microsoft.com/en-us/azure/firewall/overview): network/application rules and logging.
 - [Microsoft Learn — Azure Network Security Groups](https://learn.microsoft.com/en-us/azure/virtual-network/network-security-groups-overview): L3/L4 filtering.
-- [Google Cloud — VPC Firewall Rules](https://cloud.google.com/firewall/docs/firewalls): các lớp firewall và scope.
+- [Google Cloud — VPC Firewall Rules](https://cloud.google.com/firewall/docs/firewalls): firewall tiers and scopes.
 - [Google Cloud — VPC Flow Logs](https://cloud.google.com/vpc/docs/using-flow-logs): network flow telemetry.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): bảo mật kênh TLS và giới hạn traffic visibility.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): method/path/host và ứng dụng policy đúng lớp.
-- [RFC 5737 — IPv4 Address Blocks Reserved for Documentation](https://www.rfc-editor.org/rfc/rfc5737): địa chỉ TEST-NET được dùng trong ví dụ.
-- [RFC 4193 — Unique Local IPv6 Unicast Addresses](https://www.rfc-editor.org/rfc/rfc4193): hiểu IPv6 private/local addressing khi thiết kế mạng.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS channel protection and visibility limits.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): methods/paths/hosts and layered policy enforcement.
+- [RFC 5737 — IPv4 Address Blocks Reserved for Documentation](https://www.rfc-editor.org/rfc/rfc5737): TEST-NET addresses used in examples.
+- [RFC 4193 — Unique Local IPv6 Unicast Addresses](https://www.rfc-editor.org/rfc/rfc4193): IPv6 private/local addressing in network designs.
 
-**Ghi nhớ:** **Ngoại lệ egress có thời hạn và người phê duyệt** phải là một quyền **có nguồn, đích, protocol, dữ liệu, cửa sổ thời gian và thẩm quyền cụ thể**, được ràng buộc bằng **approval đáng tin, digest/version, SoD và policy enforcement thực tế**. Đừng coi **ticket Approved** là traffic đã được phép đúng cách, hoặc **ticket Closed** là đã chặn traffic. Thiết kế đúng cần **auto-revoke bền vững, kiểm chứng chặn kết nối mới, xử lý sessions còn sống, DLP, không có đường bypass, logging, detection và incident runbook**, đồng thời giảm nhu cầu ngoại lệ lặp lại bằng kiến trúc egress chuẩn.
-
-
-
-
+**Remember:** A **time-bound and approver-governed egress exception** must bind a **specific source, destination, protocol, data tier, time window, and authority**, anchored by **trusted approvals, digests/versions, SoD, and real enforcement**. Never mistake an **Approved ticket** for safe traffic, nor a **Closed ticket** for blocked packets. Sound design pairs **durable auto-revocation, verified new-flow blocking, active-session termination, DLP, bypass checks, telemetry, detections, and incident runbooks**—while shrinking recurring exceptions via clean baseline egress architecture.

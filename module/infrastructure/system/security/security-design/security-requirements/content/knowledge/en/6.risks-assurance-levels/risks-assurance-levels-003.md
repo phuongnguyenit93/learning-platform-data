@@ -1,508 +1,508 @@
-# Likelihood và impact
+# Likelihood and Impact
 
-## 1. Hai câu hỏi nền tảng khi đánh giá rủi ro bảo mật
+## 1. Two Foundational Questions in Security Risk Assessment
 
-Khi một hệ thống có nguy cơ bị xâm phạm, nhóm phát triển cần trả lời hai câu hỏi khác nhau:
+When a system is exposed to compromise, the development team must answer two distinct questions:
 
-- **Likelihood — khả năng xảy ra:** trong một khoảng thời gian và điều kiện xác định, kịch bản có khả năng xảy ra đến đâu?
-- **Impact — mức tác động:** nếu kịch bản đó xảy ra, hậu quả đối với dữ liệu, hoạt động, con người và tổ chức sẽ nghiêm trọng đến mức nào?
+- **Likelihood:** within a defined time horizon and set of conditions, how likely is the scenario to occur?
+- **Impact:** if that scenario occurs, how severe will the consequences be for data, operations, people, and the organization?
 
-Ví dụ, một API có thể cho phép người dùng đọc hồ sơ của khách hàng khác. Việc API được đưa ra Internet, cách kiểm tra quyền và khả năng phát hiện lỗi ảnh hưởng đến likelihood. Loại dữ liệu bị đọc, số người bị ảnh hưởng và khả năng khắc phục hậu quả ảnh hưởng đến impact.
+For example, an API might allow a user to read another customer's records. Internet exposure, how authorization is checked, and error detection capabilities affect likelihood. The type of data read, number of affected individuals, and ability to remediate consequences affect impact.
 
-Hai thành phần này giúp nhóm xác định ưu tiên, lựa chọn yêu cầu bảo mật và mức bằng chứng cần thu thập. Chúng không tự chứng minh hệ thống an toàn, cũng không thay thế cho việc mô tả đúng kịch bản.
+These two components help the team set priorities, choose security requirements, and determine the level of evidence to gather. They do not by themselves prove a system is secure, nor do they replace describing the scenario accurately.
 
-Trong thiết kế yêu cầu bảo mật, chuỗi cần có là:
+In security requirements design, the necessary chain is:
 
-**Tài sản → kịch bản đe dọa → likelihood và impact → quyết định xử lý → yêu cầu → kiểm chứng → đánh giá lại rủi ro.**
+**Assets -> threat scenario -> likelihood and impact -> treatment decision -> requirements -> verification -> risk reassessment.**
 
-Bài học sử dụng các thang điểm, mốc thời gian và số liệu giả định để minh họa phương pháp. Chúng không phải ngưỡng bắt buộc cho mọi tổ chức.
+This lesson uses hypothetical scales, timelines, and figures to illustrate the method. They are not mandatory thresholds for every organization.
 
-## 2. Đánh giá một kịch bản cụ thể
+## 2. Assessing a Concrete Scenario
 
-### 2.1. Định nghĩa đối tượng được đánh giá
+### 2.1. Defining the Object Under Assessment
 
-Những câu như “rủi ro API cao” hoặc “mật khẩu yếu có impact lớn” thiếu thông tin để đánh giá nhất quán. Một kịch bản nên nêu:
+Statements like "API risk is high" or "weak passwords have huge impact" lack the information needed for consistent evaluation. A scenario should state:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Tài sản và nghiệp vụ | Dữ liệu hoặc chức năng nào cần bảo vệ? |
-| Tác nhân và điều kiện | Ai hoặc điều gì có thể khởi phát sự kiện? |
-| Đường đi, điểm yếu | Kịch bản đi qua thành phần và ranh giới nào? |
-| Sự kiện không mong muốn | Hành vi hoặc trạng thái nào được coi là đã xảy ra? |
-| Hậu quả | Bí mật, toàn vẹn, sẵn sàng hoặc nghiệp vụ bị ảnh hưởng ra sao? |
-| Phạm vi và thời gian | Môi trường, phiên bản, nhóm người dùng và khoảng đánh giá nào? |
-| Kiểm soát hiện có | Biện pháp nào đang hoạt động và có bằng chứng đến đâu? |
-| Giả định, bất định | Những điều gì chưa biết hoặc có thể thay đổi kết quả? |
+| Assets and business function | Which data or function needs protection? |
+| Actor and conditions | Who or what could initiate the event? |
+| Path and weakness | Which components and boundaries does the scenario traverse? |
+| Undesired event | Which action or state counts as having occurred? |
+| Consequences | How are confidentiality, integrity, availability, or business operations affected? |
+| Scope and timeframe | Which environment, version, user group, and assessment horizon? |
+| Existing controls | Which measures are active, and how strong is the evidence? |
+| Assumptions and uncertainty | What is unknown or could alter the outcome? |
 
-Một khuôn diễn đạt:
+A phrasing template:
 
-> Trong [phạm vi và khoảng thời gian], [tác nhân] có thể thông qua [đường đi và điều kiện] gây ra [sự kiện], dẫn đến [hậu quả], trong khi [kiểm soát và giả định] đang áp dụng.
+> Within [scope and timeframe], [actor] could via [path and conditions] cause [event], leading to [consequences], while [controls and assumptions] apply.
 
-### 2.2. Tình huống xuyên suốt
+### 2.2. End-to-End Scenario
 
-Xét nền tảng quản lý đơn hàng cho nhiều doanh nghiệp thuê chung dịch vụ. Mỗi doanh nghiệp là một **tenant**, có dữ liệu và người dùng riêng.
+Consider an order management platform serving multiple companies sharing the service. Each company is a **tenant** with its own data and users.
 
-Kịch bản **RISK-003**:
+Scenario **RISK-003**:
 
-> Trong 12 tháng tiếp theo, một tài khoản của tenant A có thể thay mã đối tượng hoặc phạm vi truy vấn tại API để đọc trái phép dữ liệu đơn hàng của tenant B. Tác động được xét là việc trả dữ liệu ngoài tenant qua API đọc, có thể lặp lại để thu thập nhiều hồ sơ. Hệ thống hiện đã xác thực người dùng, nhưng mức bao phủ kiểm tra quyền theo đối tượng và tenant chưa được xác minh đầy đủ.
+> Over the next 12 months, an account from tenant A could modify an object ID or query scope in the API to unauthorizedly read order data belonging to tenant B. The impact under review is returning cross-tenant data via read APIs, potentially repeatable to harvest multiple records. The system currently authenticates users, but object-level and tenant-level authorization coverage has not been fully verified.
 
-Phạm vi gồm các API đọc đơn hàng, API theo lô và tìm kiếm có thể trả cùng dữ liệu. Chức năng xuất tệp và quyền quản trị toàn hệ thống cần các kịch bản riêng nếu điều kiện tấn công hoặc hậu quả khác đáng kể.
+Scope includes single-order read APIs, batch APIs, and search APIs capable of returning the same data. Export functionality and global administrative privileges require separate scenarios if attack conditions or consequences differ significantly.
 
-Sự kiện được đánh giá là **có ít nhất một lần trả dữ liệu ngoài tenant trái phép trong 12 tháng**, không phải chỉ có người gửi yêu cầu thử.
+The event being assessed is **at least one unauthorized cross-tenant data return within 12 months**, not merely someone sending a probing request.
 
 ```mermaid
 flowchart LR
-    A["Tài khoản tenant A"] --> B["Đổi mã đối tượng hoặc phạm vi"]
-    B --> C["Kiểm tra tenant hoặc quyền không đầy đủ"]
-    C --> D["API trả dữ liệu tenant B"]
-    D --> E["Lộ dữ liệu và ảnh hưởng nghiệp vụ"]
+    A["Tenant A account"] --> B["Modify object ID or scope"]
+    B --> C["Incomplete tenant or authorization check"]
+    C --> D["API returns tenant B data"]
+    D --> E["Data exposure and business impact"]
 ```
 
-Đây là một chuỗi giả định cần xác minh. Xác thực người dùng ở đầu chuỗi không tự ngăn việc đọc sai tenant ở cuối chuỗi.
+This is a chain of assumptions requiring verification. User authentication at the start of the chain does not automatically prevent reading the wrong tenant at the end.
 
-### 2.3. Giữ cùng một kịch bản khi đánh giá hai thành phần
+### 2.3. Keeping the Same Scenario When Assessing Both Components
 
-Likelihood và impact phải nói về cùng sự kiện và phạm vi hậu quả. Không ghép khả năng cao của việc “có người thử đổi mã” với hậu quả tệ nhất của “toàn bộ cơ sở dữ liệu bị tải xuống” nếu chưa chứng minh đường đi giữa chúng.
+Likelihood and impact must refer to the same event and consequence scope. Do not pair the high likelihood of "someone trying to change an ID" with the worst-case consequence of "the entire database being downloaded" without proving the path between them.
 
-Nếu phạm vi hậu quả rất khác nhau, có thể tách thành:
+If consequence scopes differ widely, split into:
 
-- Một lần đọc trái phép một hồ sơ.
-- Khai thác lặp lại để thu thập nhiều hồ sơ.
-- Chiếm quyền quản trị và truy cập toàn bộ dữ liệu.
+- One unauthorized read of a single record.
+- Repeated exploitation to harvest many records.
+- Admin privilege takeover and access to all data.
 
-Các kịch bản có thể liên quan nhưng không mặc nhiên có cùng likelihood. Khi tách, cần tránh cộng tác động của cùng một sự cố nhiều lần.
+Scenarios may be related without inherently sharing the same likelihood. When splitting, avoid counting the impact of the same incident multiple times.
 
-## 3. Đánh giá likelihood
+## 3. Assessing Likelihood
 
-### 3.1. Likelihood cần có khoảng thời gian
+### 3.1. Likelihood Requires a Time Horizon
 
-“Khả năng xảy ra 10%” chưa đủ rõ. Cần biết 10% trong một ngày, một năm hay toàn bộ vòng đời hệ thống, và đó là khả năng của sự kiện nào.
+"10% likelihood" is not clear enough. You must know whether it is 10% in one day, one year, or the entire system lifecycle, and for which specific event.
 
-Một cách diễn đạt có thể kiểm tra được là:
+A testable phrasing is:
 
-> Ước lượng khả năng có ít nhất một lần API trả dữ liệu ngoài tenant trái phép trong 12 tháng, với kiến trúc, quy mô sử dụng và kiểm soát đang được mô tả.
+> Estimate the likelihood of at least one unauthorized cross-tenant API data return within 12 months, given the described architecture, usage scale, and controls.
 
-Thay đổi khoảng thời gian có thể thay đổi xác suất. Không tự nhân xác suất tháng với 12 để suy ra xác suất năm; cách tính phụ thuộc mô hình sự kiện, điều kiện và quan hệ giữa các khoảng thời gian.
+Changing the time horizon can change probability. Do not simply multiply a monthly probability by 12 to derive an annual probability; calculation depends on the event model, conditions, and relationship between time periods.
 
-### 3.2. Các yếu tố ảnh hưởng
+### 3.2. Influencing Factors
 
-| Yếu tố | Câu hỏi cần xem xét | Bằng chứng có thể dùng |
+| Factor | Questions to Consider | Usable Evidence |
 |---|---|---|
-| Mức phơi lộ | Ai tiếp cận được bề mặt tấn công? | Luồng mạng, danh sách API, cơ chế đăng ký tài khoản |
-| Năng lực và động cơ | Tác nhân cần kỹ năng, quyền và nguồn lực gì? | Phân tích đường khai thác, điều kiện tài khoản, giá trị dữ liệu |
-| Khả năng khai thác | Điểm yếu có tồn tại và có thể kích hoạt không? | Kiểm thử hành vi, phân tích mã, tái hiện có kiểm soát |
-| Điều kiện tiên quyết | Cần đoán mã, có tài khoản, vượt giới hạn hoặc kết hợp lỗi nào? | Kết quả thử nghiệm và mô hình đe dọa |
-| Hiệu lực phòng ngừa | Kiểm soát có chặn đúng đường đi không? | Kiểm thử quyền theo đối tượng, tenant và đường thay thế |
-| Khả năng phát hiện, ứng phó | Có phát hiện và chặn trước khi hậu quả mở rộng không? | Diễn tập, log, thời gian xử lý cảnh báo |
-| Tần suất thay đổi | Cấu hình, mã hoặc quyền có dễ tạo lại điểm yếu không? | Lịch sử thay đổi, lỗi lặp lại, độ bao phủ kiểm tra phát hành |
-| Chất lượng quan sát | Có nhìn thấy sự kiện và các lần thử không? | Độ bao phủ log, thời gian lưu, khả năng phát hiện thực tế |
+| Exposure | Who can reach the attack surface? | Network flows, API inventory, account registration mechanism |
+| Capability and motivation | What skills, permissions, and resources does the actor need? | Exploit path analysis, account prerequisites, data value |
+| Exploitability | Does the weakness exist and can it be triggered? | Behavioral testing, code analysis, controlled reproduction |
+| Prerequisites | Does it require guessing IDs, having an account, bypassing rate limits, or chaining bugs? | Test results and threat model |
+| Preventive effectiveness | Do controls block the exact path? | Object-level, tenant-level, and alternate-path authorization tests |
+| Detection and response | Is it detected and stopped before consequences expand? | Drills, logs, alert handling times |
+| Rate of change | Do configuration, code, or permission changes easily reintroduce weaknesses? | Change history, recurring bugs, release check coverage |
+| Observability quality | Are events and attempts visible? | Log coverage, retention duration, real detection capability |
 
-Không nên suy ra likelihood chỉ từ một yếu tố. “Có Internet” không đồng nghĩa chắc chắn bị khai thác; “cần đăng nhập” không đồng nghĩa khó xảy ra nếu ai cũng có thể tạo tài khoản hoặc tài khoản thường xuyên bị chiếm quyền.
+Do not infer likelihood from a single factor. "On the Internet" does not mean guaranteed exploitation; "requires login" does not mean hard to occur if anyone can create an account or accounts are frequently compromised.
 
-### 3.3. Phân biệt số lần thử, tần suất sự cố và xác suất
+### 3.3. Distinguishing Attempts, Incident Frequency, and Probability
 
-Ba đại lượng sau không giống nhau:
+These three quantities are not the same:
 
-- **Số lần thử:** có bao nhiêu yêu cầu hoặc hành động tấn công được quan sát.
-- **Tần suất sự cố:** có bao nhiêu sự cố theo định nghĩa trong một đơn vị thời gian.
-- **Xác suất:** khả năng một sự kiện được xác định xảy ra trong khoảng thời gian đã chọn.
+- **Attempt count:** how many attack requests or actions are observed.
+- **Incident frequency:** how many incidents per definition occur in a unit of time.
+- **Probability:** likelihood that a defined event occurs within the chosen time horizon.
 
-Một triệu yêu cầu bị chặn không chứng minh xác suất bị xâm phạm là một triệu lần cao hơn một hệ thống khác. Dữ liệu đó cần được đặt trong ngữ cảnh chất lượng kiểm soát, lượng lưu lượng, khả năng phát hiện và định nghĩa sự cố.
+One million blocked requests do not prove that compromise probability is one million times higher than another system. That data must be placed in the context of control quality, traffic volume, detection capability, and incident definitions.
 
-Một thử nghiệm khai thác thành công chứng minh có đường khai thác trong điều kiện thử. Nó không tự cho biết xác suất một sự cố thực tế trong năm tiếp theo.
+A successful exploit test proves an exploit path exists under test conditions. It does not by itself tell you the probability of a real incident in the coming year.
 
-### 3.4. Các điều kiện trong chuỗi tấn công có thể phụ thuộc nhau
+### 3.4. Conditions in an Attack Chain May Be Dependent
 
-Với hai sự kiện A và B, quan hệ xác suất là:
+For two events A and B, the probability relation is:
 
-**P(A và B) = P(A) × P(B | A).**
+**P(A and B) = P(A) × P(B | A).**
 
-Trong đó, P(B | A) là xác suất B khi A đã xảy ra. Chỉ được thay bằng P(B) khi có căn cứ phù hợp về tính độc lập.
+Here, P(B | A) is the probability of B given that A has occurred. Replacing it with P(B) is only valid with proper justification of independence.
 
-Ví dụ, việc chiếm được tài khoản và khả năng dùng tài khoản đó đọc dữ liệu có thể cùng phụ thuộc vào một cấu hình quyền sai. Không nên tự coi các bước độc lập rồi nhân những con số ước đoán để tạo một kết quả có vẻ chính xác.
+For example, compromising an account and being able to use that account to read data might both depend on a misconfigured permission setup. Do not treat steps as independent and multiply guessed numbers to fabricate a precise-looking result.
 
-Khi dữ liệu chưa đủ, mô tả điều kiện, khoảng ước lượng và bất định thường hữu ích hơn một xác suất có nhiều chữ số.
+When data is insufficient, describing conditions, estimate ranges, and uncertainty is usually more useful than a probability with many decimal places.
 
-### 3.5. Không có sự cố được ghi nhận chưa đủ chứng minh likelihood thấp
+### 3.5. No Recorded Incidents Does Not Prove Low Likelihood
 
-Cần phân biệt:
+Distinguish among:
 
-- Không có sự cố xảy ra trong dữ liệu quan sát đủ tin cậy.
-- Có sự cố nhưng không phát hiện được.
-- Có dấu hiệu nhưng chưa được điều tra hoặc phân loại.
-- Hệ thống mới, thời gian quan sát quá ngắn.
+- No incidents occurred within sufficiently reliable observational data.
+- Incidents occurred but went undetected.
+- Indicators existed but were not investigated or classified.
+- New system with too short an observation window.
 
-Với RISK-003, nếu log không ghi tenant của người gọi và tenant của đối tượng, lịch sử “chưa ghi nhận truy cập chéo tenant” có giá trị hạn chế. Cần cải thiện bằng chứng thay vì tự hạ đánh giá.
+For RISK-003, if logs do not record the caller's tenant and the target object's tenant, a history of "no cross-tenant access recorded" has limited value. Improve evidence instead of downgrading the assessment.
 
-## 4. Đánh giá impact
+## 4. Assessing Impact
 
-### 4.1. Impact là hậu quả khi kịch bản xảy ra
+### 4.1. Impact Is the Consequence When the Scenario Occurs
 
-Đánh giá impact cần xét sự kiện đã xác định, phạm vi dữ liệu và bối cảnh nghiệp vụ. Không chỉ hỏi “dữ liệu có nhạy cảm không?”, mà còn cần biết dữ liệu bị lộ bao nhiêu, ai bị ảnh hưởng, có thể bị dùng làm gì và khắc phục được đến đâu.
+Impact assessment must consider the defined event, data scope, and business context. Do not just ask "is the data sensitive?"—also determine how much data is exposed, who is affected, what it can be used for, and how far it can be remediated.
 
-Các chiều thường cần xem xét:
+Common dimensions to examine:
 
-| Chiều tác động | Ví dụ |
+| Impact Dimension | Example |
 |---|---|
-| Bí mật và quyền riêng tư | Lộ liên hệ, lịch sử đơn, thông tin nội bộ của tenant |
-| Toàn vẹn | Dữ liệu bị sửa khiến giao hàng, đối soát hoặc ra quyết định sai |
-| Sẵn sàng | Không tra cứu hoặc xử lý đơn trong thời gian cần thiết |
-| Vận hành | Dừng quy trình, xử lý thủ công, điều tra và khôi phục |
-| Thiệt hại kinh tế | Chi phí ứng phó, phục hồi, gián đoạn và mất cơ hội kinh doanh |
-| Cam kết, nghĩa vụ áp dụng | Không đáp ứng trách nhiệm với khách hàng hoặc yêu cầu bắt buộc |
-| Uy tín và quan hệ | Mất lòng tin, mất khách hàng hoặc đối tác |
-| Con người | Hậu quả đối với cá nhân hoặc an toàn trong bối cảnh có liên quan |
+| Confidentiality and privacy | Exposure of contacts, order history, internal tenant info |
+| Integrity | Altered data causing wrong shipping, reconciliation, or decisions |
+| Availability | Inability to look up or process orders when needed |
+| Operations | Process halts, manual workarounds, investigation, and recovery |
+| Financial loss | Response, recovery, outage costs, and lost business |
+| Commitments and applicable obligations | Failure to meet customer responsibilities or mandatory requirements |
+| Reputation and relationships | Loss of trust, loss of customers or partners |
+| People | Consequences to individuals or safety in relevant contexts |
 
-Không phải kịch bản nào cũng có tác động lớn ở mọi chiều. Với RISK-003 là đọc dữ liệu trái phép, không tự gán thêm hậu quả sửa dữ liệu nếu chưa có đường tấn công tương ứng.
+Not every scenario has major impact across every dimension. Since RISK-003 is unauthorized data reading, do not add data-modification consequences unless a corresponding attack path exists.
 
-### 4.2. Phạm vi ảnh hưởng quan trọng hơn một nhãn chung
+### 4.2. Scope of Impact Matters More Than a Generic Label
 
-Cần xác định:
+Determine:
 
-- Một bản ghi, một tenant hay nhiều tenant có thể bị ảnh hưởng?
-- Dữ liệu lộ một lần hay có thể bị thu thập lặp lại?
-- Có bí mật cho phép mở rộng truy cập không?
-- Hậu quả kéo dài bao lâu?
-- Dữ liệu có thể thay thế, thu hồi hoặc sửa được không?
-- Sự cố có lan sang hệ thống hoặc nghiệp vụ khác không?
+- Can one record, one tenant, or multiple tenants be affected?
+- Is data exposed once or harvestable repeatedly?
+- Are secrets included that enable further access expansion?
+- How long do consequences last?
+- Can the data be replaced, revoked, or corrected?
+- Does the incident spill over to other systems or business functions?
 
-Dữ liệu đã bị tải về có thể không thu hồi được chỉ bằng việc đóng API. Ngược lại, khôi phục bản sao lưu có thể hỗ trợ tính toàn vẹn và sẵn sàng nhưng không xóa hậu quả của việc dữ liệu đã bị tiết lộ.
+Downloaded data cannot be recalled merely by shutting down the API. Conversely, restoring backups may support integrity and availability, yet it does not erase the consequences of data already disclosed.
 
-### 4.3. Tác động điển hình, nghiêm trọng có cơ sở và cực đoan
+### 4.3. Typical, Credibly Severe, and Extreme Impacts
 
-Nên phân biệt:
+Distinguish:
 
-- Hậu quả điển hình trong các điều kiện đang xét.
-- Hậu quả nghiêm trọng nhưng có đường xảy ra hợp lý.
-- Kịch bản cực đoan cần thêm nhiều điều kiện chưa được chứng minh.
+- Typical consequences under the conditions examined.
+- Severe consequences with a plausible path of occurrence.
+- Extreme scenarios requiring multiple unverified extra conditions.
 
-Tổ chức phải chọn quy ước dùng để ra quyết định và ghi rõ. Nếu dùng hậu quả nghiêm trọng có cơ sở, cần nêu đường dẫn đến hậu quả đó; không lấy hậu quả lớn nhất tưởng tượng được cho mọi kịch bản.
+The organization must choose a convention for decision-making and state it clearly. If using credibly severe consequences, state the path leading to them; do not assume the worst imaginable outcome for every scenario.
 
-Với RISK-003, khả năng thu thập nhiều đơn cần xem xét tính dự đoán của mã, chức năng tìm kiếm, giới hạn truy vấn, thời gian phát hiện và phạm vi dữ liệu mỗi phản hồi.
+For RISK-003, multi-order harvesting feasibility requires examining ID predictability, search functionality, query limits, detection time, and data scope per response.
 
-### 4.4. Tránh cộng trùng tác động
+### 4.4. Avoiding Double-Counting Impact
 
-Chi phí gián đoạn, chi phí xử lý thủ công và mất doanh thu có thể chồng lấp. Khi tổng hợp, cần chỉ rõ thành phần nào đã bao gồm trong thành phần khác.
+Outage costs, manual workaround costs, and lost revenue can overlap. When aggregating, clearly indicate which components are already included within others.
 
-Nếu đánh giá bằng nhiều chiều, có thể dùng quy tắc chọn mức cao nhất theo chính sách để tránh việc tác động nghiêm trọng ở một chiều bị trung bình hóa. Đây là quy tắc ra quyết định cần được phê duyệt, không phải phép đo tự nhiên của tổn thất.
+If assessing across multiple dimensions, a policy rule selecting the highest rating can avoid averaging out a severe impact in one dimension. This is a decision rule requiring approval, not a natural measurement of loss.
 
-## 5. Chọn thang đánh giá và quy tắc ưu tiên
+## 5. Choosing Assessment Scales and Prioritization Rules
 
-### 5.1. Thang likelihood định tính
+### 5.1. Qualitative Likelihood Scale
 
-Khi chưa có dữ liệu đủ để ước lượng xác suất, có thể dùng thang định tính. Thang cần có hướng dẫn để các nhóm giải thích cùng một mức theo cách gần nhau.
+When data is insufficient to estimate probabilities, a qualitative scale can be used. Scales need guidance so teams interpret the same level consistently.
 
-Bảng dưới đây là một thang minh họa cho cùng khoảng đánh giá 12 tháng. Các mô tả là căn cứ để lập luận, không phải điều kiện đủ để tự động gán mức.
+The table below is an illustrative scale for the same 12-month assessment window. Descriptions are bases for reasoning, not sufficient conditions for automatic level assignment.
 
-| Mức | Tên gọi | Căn cứ điển hình cần xem xét |
+| Level | Name | Typical Basis to Consider |
 |---|---|---|
-| L1 | Rất thấp | Đường xảy ra cần những điều kiện hiếm hoặc chưa hiện diện; kiểm soát phòng ngừa có bằng chứng mạnh trên phạm vi liên quan |
-| L2 | Thấp | Kịch bản còn khả thi nhưng bị giới hạn bởi điều kiện hoặc kiểm soát đã được xác minh; vẫn có bất định cần theo dõi |
-| L3 | Trung bình | Có đường xảy ra hợp lý và cơ hội tiếp cận; bằng chứng về khả năng khai thác hoặc hiệu lực kiểm soát còn chưa đầy đủ |
-| L4 | Cao | Đường khai thác khả thi, điều kiện tiên quyết dễ đáp ứng và kiểm soát chưa đủ hiệu lực trong phạm vi quan trọng |
-| L5 | Rất cao | Có căn cứ mạnh rằng kịch bản dễ lặp lại trong điều kiện vận hành, cùng cơ hội xảy ra thường xuyên hoặc dấu hiệu khai thác rõ ràng |
+| L1 | Very low | Occurrence path requires rare or absent conditions; preventive controls have strong evidence across relevant scope |
+| L2 | Low | Scenario remains feasible but limited by verified conditions or controls; uncertainty remains to monitor |
+| L3 | Medium | Plausible occurrence path and access opportunity exist; evidence of exploitability or control effectiveness is incomplete |
+| L4 | High | Exploit path is feasible, prerequisites easily met, and controls insufficiently effective in critical scope |
+| L5 | Very high | Strong basis that scenario easily repeats under operating conditions, with frequent opportunity or clear signs of exploitation |
 
-Không mặc định L3 chỉ vì “chưa biết”. Thiếu dữ liệu là một thuộc tính bất định cần ghi riêng. Nếu chưa thể chọn mức có căn cứ, có thể dùng khoảng mức và ưu tiên thu thập bằng chứng.
+Do not default to L3 simply because it is "unknown." Missing data is an uncertainty attribute to record separately. If a well-supported level cannot yet be chosen, use a range and prioritize gathering evidence.
 
-Các mức L1–L5 là thứ bậc. Chúng không tự tương ứng với 1%, 2%, 3%, 4%, 5% hay bất kỳ xác suất nào. Nếu tổ chức dùng ngưỡng xác suất, cần định nghĩa rõ khoảng, cách ước lượng và dữ liệu hiệu chỉnh.
+Levels L1–L5 are ordinal. They do not correspond to 1%, 2%, 3%, 4%, 5% or any probability. If an organization uses probability thresholds, it must clearly define ranges, estimation methods, and calibration data.
 
-### 5.2. Thang impact định tính
+### 5.2. Qualitative Impact Scale
 
-Thang impact nên phản ánh nghiệp vụ và có ví dụ giúp phân biệt mức. Bảng sau chỉ minh họa cách xây dựng thang; việc gán mức phải dựa trên hậu quả có cơ sở.
+An impact scale should reflect business context and include examples distinguishing levels. The following table only illustrates how to build a scale; assigning a level must rely on substantiated consequences.
 
-| Mức | Tên gọi | Ví dụ về mức hậu quả |
+| Level | Name | Example Consequence Level |
 |---|---|---|
-| I1 | Không đáng kể | Sai lệch cục bộ, dễ xử lý trong công việc thường ngày, không gây hậu quả đáng kể ngoài phạm vi nhỏ |
-| I2 | Nhỏ | Một nhóm bị ảnh hưởng, cần khắc phục có giới hạn, hoạt động chính vẫn duy trì và hậu quả có thể đảo ngược |
-| I3 | Đáng kể | Một nghiệp vụ quan trọng hoặc một tập khách hàng bị ảnh hưởng, cần phối hợp ứng phó và phục hồi có tổ chức |
-| I4 | Nghiêm trọng | Phạm vi khách hàng lớn, gián đoạn đáng kể hoặc tiết lộ thông tin tạo hậu quả khó khắc phục, ảnh hưởng lớn đến cam kết và quan hệ |
-| I5 | Rất nghiêm trọng | Ảnh hưởng diện rộng hoặc kéo dài, hậu quả khó đảo ngược, đe dọa nghiêm trọng đến hoạt động hoặc con người trong bối cảnh liên quan |
+| I1 | Negligible | Local discrepancy, easily handled in daily work, no significant consequences beyond a small scope |
+| I2 | Minor | One group affected, bounded remediation needed, core operations continue and consequences are reversible |
+| I3 | Significant | A key business function or customer group affected, requires organized response and recovery |
+| I4 | Severe | Large customer scope, major disruption, or disclosure creating hard-to-remediate consequences, strongly impacting commitments and relationships |
+| I5 | Critical | Widespread or prolonged impact, hard-to-reverse consequences, severe threat to operations or people in relevant context |
 
-Để sử dụng thực tế, tổ chức cần bổ sung ngưỡng theo từng chiều: thời gian gián đoạn, số người hoặc tenant bị ảnh hưởng, loại dữ liệu, chi phí và khả năng khắc phục. Không nên lấy ngưỡng từ một doanh nghiệp khác mà chưa đánh giá sự phù hợp.
+For practical use, the organization must add thresholds per dimension: outage duration, number of affected people or tenants, data types, costs, and recoverability. Do not borrow thresholds from another business without evaluating suitability.
 
-Trong ví dụ này, quy ước tổng hợp là dùng mức cao nhất trong các chiều có hậu quả hợp lý đã ghi nhận. Không cần mọi chiều đều đạt I4 mới xếp kịch bản I4.
+In this example, the aggregation convention takes the highest level among dimensions with recorded plausible consequences. Not every dimension must reach I4 for a scenario to be rated I4.
 
-### 5.3. Ma trận likelihood–impact
+### 5.3. Likelihood–Impact Matrix
 
-Một ma trận giúp áp dụng nhất quán quy tắc ưu tiên đã phê duyệt. Đây là ma trận minh họa, không phải công thức xác suất.
+A matrix helps consistently apply an approved prioritization rule. This is an illustrative matrix, not a probability formula.
 
 | Likelihood \ Impact | I1 | I2 | I3 | I4 | I5 |
 |---|---|---|---|---|---|
-| L1 | Thấp | Thấp | Trung bình | Trung bình | Cao |
-| L2 | Thấp | Trung bình | Trung bình | Cao | Cao |
-| L3 | Trung bình | Trung bình | Cao | Cao | Rất cao |
-| L4 | Trung bình | Cao | Cao | Rất cao | Rất cao |
-| L5 | Cao | Cao | Rất cao | Rất cao | Rất cao |
+| L1 | Low | Low | Medium | Medium | High |
+| L2 | Low | Medium | Medium | High | High |
+| L3 | Medium | Medium | High | High | Very high |
+| L4 | Medium | High | High | Very high | Very high |
+| L5 | High | High | Very high | Very high | Very high |
 
-Ma trận này thể hiện lựa chọn rằng hậu quả I5 vẫn cần ưu tiên cao ngay cả khi likelihood thấp. Tổ chức khác có thể có quy tắc khác, nhưng phải giải thích và áp dụng nhất quán.
+This matrix reflects the choice that I5 consequences still warrant high priority even when likelihood is low. Another organization may choose different rules, but must explain and apply them consistently.
 
-“Cao” hay “Rất cao” chưa tự quy định ai được phê duyệt phát hành. Cần có chính sách xử lý tương ứng, ví dụ cấp quyết định, hạn xử lý và điều kiện cho phép tiếp tục vận hành.
+"High" or "Very high" does not by itself define who may approve a release. Corresponding governance policies are needed, such as decision authority, remediation deadlines, and conditions for continued operation.
 
-### 5.4. Giới hạn của phép nhân điểm
+### 5.4. Limitations of Multiplying Scores
 
-Cách tính “điểm rủi ro = điểm likelihood × điểm impact” có thể được dùng như quy tắc xếp hạng nội bộ nếu tổ chức định nghĩa rõ. Tuy nhiên:
+Computing "risk score = likelihood score × impact score" can be used as an internal ranking rule if clearly defined by the organization. However:
 
-- Điểm thứ bậc không phải xác suất hoặc đơn vị tổn thất.
-- L4 không tự có khả năng gấp đôi L2.
-- Hai tích bằng nhau không chứng minh hai rủi ro tương đương.
-- Một điểm tổng có thể che mất kịch bản ít xảy ra nhưng hậu quả rất lớn.
-- Thay thang 1–3 bằng 1–5 có thể thay thứ tự ưu tiên dù tình huống thực tế không đổi.
+- Ordinal scores are not probabilities or loss units.
+- L4 does not inherently have double the likelihood of L2.
+- Equal products do not prove two risks are equivalent.
+- A single total score can mask a rare scenario with very large consequences.
+- Replacing a 1–3 scale with 1–5 can change priority rankings even though reality has not changed.
 
-Nếu dùng điểm, cần giữ lại cặp likelihood–impact, căn cứ và bất định, thay vì chỉ giữ con số tổng.
+If scores are used, retain the likelihood–impact pair, rationale, and uncertainty rather than keeping only the combined number.
 
-### 5.5. Khi có dữ liệu định lượng
+### 5.5. When Quantitative Data Is Available
 
-Trong mô hình đơn giản có tối đa một sự kiện trong khoảng đánh giá, tổn thất bằng 0 nếu sự kiện không xảy ra:
+In a simple model with at most one event in the assessment horizon and zero loss if the event does not occur:
 
-**Tổn thất kỳ vọng = P(sự kiện) × E[tổn thất | sự kiện xảy ra].**
+**Expected loss = P(event) × E[loss | event occurs].**
 
-Ví dụ hoàn toàn giả định: xác suất 0,1 và tổn thất trung bình có điều kiện là 100 đơn vị quy ước cho tổn thất kỳ vọng 10 đơn vị trong khoảng đó.
+Purely hypothetical example: probability 0.1 and conditional average loss of 100 conventional units yield an expected loss of 10 units in that period.
 
-Kết quả 10 không có nghĩa mỗi kỳ chắc chắn mất 10, cũng không thể hiện đầy đủ khả năng có hậu quả rất lớn. Với sự cố có thể lặp lại, hậu quả chồng lấp hoặc phụ thuộc nhau, cần mô hình phù hợp hơn. Không thay xác suất bằng điểm L3 và tổn thất bằng điểm I4 rồi diễn giải tích là tổn thất kỳ vọng.
+A result of 10 does not mean every period loses exactly 10, nor does it fully capture the tail possibility of very large consequences. For repeatable incidents, overlapping consequences, or dependencies, a more suitable model is required. Do not substitute L3 for probability and I4 for loss and interpret their product as expected loss.
 
-## 6. Ghi nhận bất định và độ tin cậy
+## 6. Recording Uncertainty and Confidence
 
-### 6.1. Mỗi đánh giá cần chỉ rõ điều chưa biết
+### 6.1. Every Assessment Must Identify Unknowns
 
-Những bất định thường gặp gồm:
+Common uncertainties include:
 
-- Chưa kiểm kê đủ API, bản sao hoặc đường truy cập.
-- Chưa có kiểm thử cho truy vấn theo lô và tìm kiếm.
-- Không biết dữ liệu thực sự được trả về khi có lỗi.
-- Thiếu log để đánh giá hoạt động khai thác.
-- Chưa biết số đối tượng có thể bị truy cập lặp lại.
-- Giả định về kiểm soát chưa được thử trong môi trường tương ứng.
+- Incomplete inventory of APIs, copies, or access paths.
+- Untested batch and search queries.
+- Unknown actual data returned on error conditions.
+- Missing logs to assess exploitation activity.
+- Unknown number of objects reachable through repeated access.
+- Assumptions about controls not yet tested in the corresponding environment.
 
-Có thể ghi khoảng “L2–L4, I3–I4” và nêu lý do. Không lấy trung điểm để tạo một kết quả có vẻ chắc chắn.
+Ranges like "L2–L4, I3–I4" can be recorded with reasons. Do not take the midpoint to create an appearance of certainty.
 
-### 6.2. Độ tin cậy không phải mức rủi ro
+### 6.2. Confidence Is Not Risk Level
 
-Một rủi ro có thể được đánh giá “Cao, độ tin cậy thấp” nếu hậu quả nghiêm trọng nhưng còn thiếu bằng chứng. Một rủi ro “Thấp, độ tin cậy cao” cần bằng chứng tốt cho phạm vi và giả định đã xác định.
+A risk can be rated "High, low confidence" if consequences are severe but evidence is lacking. A "Low, high confidence" risk requires strong evidence for the defined scope and assumptions.
 
-Có thể ghi độ tin cậy theo quy ước:
+Confidence can be recorded by convention:
 
-| Mức | Đặc điểm bằng chứng |
+| Level | Evidence Characteristics |
 |---|---|
-| Thấp | Nhiều giả định quan trọng, phạm vi kiểm tra hẹp hoặc dữ liệu cũ |
-| Trung bình | Có bằng chứng trực tiếp cho một phần đường đi, vẫn còn khoảng trống ảnh hưởng kết luận |
-| Cao | Bằng chứng trực tiếp, phù hợp phiên bản và phạm vi; các giả định quan trọng đã được kiểm tra |
+| Low | Many critical assumptions, narrow test scope, or stale data |
+| Medium | Direct evidence for part of the path, gaps remain affecting conclusion |
+| High | Direct evidence matching version and scope; key assumptions tested |
 
-“Cao” không có nghĩa chắc chắn tuyệt đối. Bằng chứng vẫn có giới hạn và có thể mất tính phù hợp khi hệ thống thay đổi.
+"High" does not mean absolute certainty. Evidence still has boundaries and can lose relevance as the system evolves.
 
-### 6.3. Giảm bất định bằng đầu việc cụ thể
+### 6.3. Reducing Uncertainty Through Concrete Tasks
 
-Với RISK-003, thay vì ghi “cần kiểm tra thêm”, có thể tạo đầu việc:
+For RISK-003, instead of writing "needs more testing," create tasks:
 
-| Điều chưa biết | Việc cần làm | Đầu ra phục vụ quyết định |
+| Unknown | Action Required | Decision-Supporting Output |
 |---|---|---|
-| API nào có thể trả đơn hàng? | Kiểm kê các API đọc, theo lô, tìm kiếm và đường thay thế | Danh sách phạm vi có chủ sở hữu |
-| Quyền tenant có được kiểm tra mọi nơi? | Kiểm thử và xem xét các điểm thực thi quyền | Đường bị chặn, đường chưa kiểm tra, đường có sai lệch |
-| Có thể thu thập nhiều hồ sơ không? | Thử có kiểm soát bằng dữ liệu giả định và giới hạn an toàn | Căn cứ về phạm vi hậu quả |
-| Log có thấy truy cập chéo tenant không? | Sinh sự kiện giả định và kiểm tra khả năng nhận biết | Độ bao phủ và khoảng trống phát hiện |
+| Which APIs can return orders? | Inventory read, batch, search, and alternate paths | Scoped list with owners |
+| Are tenant permissions checked everywhere? | Test and review authorization enforcement points | Blocked paths, untested paths, paths with discrepancies |
+| Can multiple records be harvested? | Controlled testing with synthetic data and safety limits | Substantiation of consequence scope |
+| Do logs show cross-tenant access? | Generate synthetic events and verify visibility | Coverage and detection gaps |
 
-Ưu tiên thu thập bằng chứng có thể làm thay đổi quyết định quan trọng. Không cần chờ mọi bất định biến mất mới thực hiện biện pháp giảm rủi ro rõ ràng và khả thi.
+Prioritize gathering evidence that can alter important decisions. You do not need to wait until all uncertainty disappears before implementing clear, feasible risk-reduction measures.
 
-## 7. Phân biệt rủi ro trước xử lý, hiện tại và sau xử lý
+## 7. Distinguishing Pre-Treatment, Current, and Post-Treatment Risk
 
-### 7.1. Ghi rõ quy ước về kiểm soát
+### 7.1. State Control Conventions Explicitly
 
-Các tổ chức có thể dùng thuật ngữ “rủi ro vốn có” theo những quy ước khác nhau. Trong bài này:
+Organizations may use "inherent risk" under different conventions. In this lesson:
 
-- **Rủi ro vốn có:** đánh giá giả định chưa tính các kiểm soát được lựa chọn để xử lý kịch bản, nhưng vẫn giữ bối cảnh hệ thống đã mô tả.
-- **Rủi ro hiện tại:** đánh giá có tính các kiểm soát đang áp dụng, với bằng chứng hiện có.
-- **Rủi ro mục tiêu:** mức dự kiến sau khi hoàn thành biện pháp đã đề xuất.
-- **Rủi ro tồn dư đã xác minh:** đánh giá sau khi biện pháp được triển khai và kiểm chứng trong phạm vi nêu rõ.
+- **Inherent risk:** assessment assuming selected controls for treating the scenario are excluded, while retaining the described system context.
+- **Current risk:** assessment counting controls currently in effect, with available evidence.
+- **Target risk:** expected level after completing proposed measures.
+- **Verified residual risk:** assessment after measures are implemented and verified within the stated scope.
 
-Cần ghi chính xác những kiểm soát nào được loại trừ hoặc tính đến. Không bỏ qua mọi đặc điểm của hệ thống rồi đánh giá một tình huống không còn liên quan.
+Record precisely which controls are excluded or included. Do not strip away all system properties and evaluate an irrelevant hypothetical situation.
 
-### 7.2. Kiểm soát có thể ảnh hưởng hai thành phần khác nhau
+### 7.2. Controls Can Affect the Two Components Differently
 
-| Kiểm soát | Tác dụng chính có thể có | Điều cần thận trọng |
+| Control | Possible Primary Effect | Caveat to Watch |
 |---|---|---|
-| Kiểm tra quyền theo tenant và đối tượng | Giảm likelihood của việc đọc trái phép qua đường được kiểm soát | Không tự giảm hậu quả của dữ liệu nếu một đường khác vẫn làm lộ |
-| Giới hạn trường trả về | Có thể giảm phạm vi thông tin bị lộ | Cần kiểm tra mọi đường đầu ra và khả năng liên kết |
-| Phân tách phạm vi dữ liệu, giảm bản sao | Có thể hạn chế phạm vi hậu quả | Phụ thuộc mức độc lập và các quyền dùng chung |
-| Cảnh báo và phản ứng sớm | Có thể hạn chế thời gian khai thác và quy mô hậu quả | Cần chứng minh khả năng phát hiện và thời gian phản ứng |
-| Sao lưu, phục hồi | Giảm một số hậu quả về toàn vẹn và sẵn sàng | Không thu hồi dữ liệu đã bị tiết lộ |
-| Bảo vệ bí mật xác thực | Giảm một số đường chiếm tài khoản hoặc dịch vụ | Không tự giải quyết lỗi phân quyền của tài khoản hợp lệ |
+| Tenant and object authorization checks | Reduces likelihood of unauthorized reads via controlled paths | Does not reduce data impact if another path still leaks |
+| Restricting returned fields | Can reduce scope of exposed information | Must inspect all output paths and linkability |
+| Separating data scope, reducing copies | Can limit consequence scope | Depends on degree of independence and shared permissions |
+| Alerting and early response | Can limit exploitation duration and consequence scale | Must prove detection capability and response times |
+| Backups and recovery | Reduces some integrity and availability consequences | Does not recall already disclosed data |
+| Protecting authentication secrets | Reduces some account or service compromise paths | Does not fix authorization bugs for legitimate accounts |
 
-Tác dụng phụ thuộc kịch bản. Không đánh dấu cả likelihood và impact cùng giảm chỉ vì đã thêm một kiểm soát.
+Effects depend on the scenario. Do not mark both likelihood and impact as lowered merely because a control was added.
 
-### 7.3. Ví dụ cập nhật RISK-003
+### 7.3. Example Updates to RISK-003
 
-Giả sử quá trình kiểm tra diễn ra như sau. Đây là diễn biến minh họa, không phải kết quả của một hệ thống thực được kiểm tra trong bài.
+Suppose verification progresses as follows. This is an illustrative sequence, not test results of a real system examined in the lesson.
 
-| Trạng thái | Bằng chứng và giả định | Đánh giá theo thang minh họa |
+| State | Evidence and Assumptions | Rating on Illustrative Scale |
 |---|---|---|
-| Ban đầu | Có tài khoản người dùng và API; chưa đủ bằng chứng về quyền theo tenant và phạm vi đọc | Ghi khoảng L2–L4, I3–I4; độ tin cậy thấp, cần xác minh |
-| Sau khi tái hiện | API theo lô trả dữ liệu ngoài tenant với tài khoản thông thường; có thể lặp lại trên nhiều hồ sơ trong điều kiện thử | L4, I4, Rất cao; căn cứ trực tiếp về đường khai thác, vẫn cần tách bất định về tần suất ngoài thực tế |
-| Kế hoạch xử lý | Đề xuất kiểm tra quyền thống nhất và bổ sung kiểm thử | Mục tiêu L2, I4; chưa được ghi là tồn dư đã xác minh |
-| Sau triển khai, kiểm chứng | Các đường trong phạm vi đã được kiểm tra; sai lệch được sửa; có kiểm tra phát hành và theo dõi thay đổi | Có thể đề xuất L2, I4, Cao, kèm phạm vi, giới hạn và người phê duyệt đánh giá |
+| Initial | User accounts and APIs exist; insufficient evidence on tenant permissions and read scope | Record range L2–L4, I3–I4; low confidence, needs verification |
+| After reproduction | Batch API returns cross-tenant data with an ordinary account; repeatable across multiple records under test conditions | L4, I4, Very high; direct basis on exploit path, still separate uncertainty on real-world frequency |
+| Treatment plan | Propose uniform authorization checks and additional tests | Target L2, I4; not yet recorded as verified residual |
+| Post-implementation, verified | In-scope paths tested; discrepancies fixed; release checks and change monitoring in place | May propose L2, I4, High, with scope, limits, and review approver |
 
-Impact vẫn I4 trong ví dụ vì nếu dữ liệu vẫn bị lộ qua một đường chưa biết, hậu quả có thể còn nghiêm trọng. Muốn giảm impact cần căn cứ cho thay đổi phạm vi hậu quả, chẳng hạn loại bớt dữ liệu không cần thiết và xác minh sự phân tách.
+Impact remains I4 in this example because if data is still exposed via an unknown path, consequences remain severe. Reducing impact requires evidence of changed consequence scope, such as removing unnecessary data and verifying isolation.
 
-Theo ma trận đã chọn, L2–I4 vẫn là “Cao”. Vì vậy, hoàn tất một đợt sửa lỗi không tự đồng nghĩa với việc rủi ro được phép chấp nhận.
+Under the chosen matrix, L2–I4 is still "High." Thus, completing a bug fix does not automatically mean the risk is acceptable.
 
-## 8. Từ likelihood và impact đến mức đảm bảo
+## 8. From Likelihood and Impact to Assurance Level
 
-**Mức đảm bảo** mô tả mức độ tin cậy có căn cứ rằng yêu cầu bảo mật đã được đáp ứng trong phạm vi xác định. Nó liên quan đến độ đầy đủ, chất lượng và tính độc lập của bằng chứng.
+**Assurance level** describes the substantiated level of confidence that security requirements are met within a defined scope. It relates to completeness, quality, and independence of evidence.
 
-Cần phân biệt:
+Distinguish:
 
-| Khái niệm | Nội dung |
+| Concept | Content |
 |---|---|
-| Likelihood | Khả năng kịch bản xảy ra trong điều kiện và thời gian đã chọn |
-| Impact | Hậu quả khi kịch bản xảy ra |
-| Độ tin cậy của đánh giá rủi ro | Mức chắc chắn có căn cứ của nhận định likelihood và impact |
-| Mức đảm bảo về yêu cầu | Mức tin cậy được tạo bởi bằng chứng rằng thiết kế và triển khai đáp ứng yêu cầu |
+| Likelihood | Possibility of scenario occurring under chosen conditions and timeframe |
+| Impact | Consequences when scenario occurs |
+| Risk assessment confidence | Substantiated certainty of likelihood and impact judgments |
+| Requirement assurance level | Confidence generated by evidence that design and implementation meet requirements |
 
-Rủi ro cao thường đòi hỏi bằng chứng sâu hơn hoặc độc lập hơn trước khi ra quyết định. Tuy nhiên, không nên gán một “cấp đảm bảo” chung cho toàn bộ hệ thống chỉ từ một điểm rủi ro.
+High risk typically requires deeper or more independent evidence before making decisions. However, do not assign a single "assurance level" to an entire system based solely on one risk score.
 
-Một cách lập kế hoạch bằng chứng nội bộ có thể là:
+An internal evidence-planning approach might be:
 
-| Nhu cầu quyết định | Cách tăng cường bằng chứng |
+| Decision Need | Ways to Strengthen Evidence |
 |---|---|
-| Đường xử lý có tác động hạn chế | Kiểm tra yêu cầu, cấu hình và hành vi trong phạm vi đã nêu |
-| Dữ liệu nhạy cảm hoặc quyền cao | Bổ sung mô hình đe dọa, trường hợp từ chối, lỗi, thay đổi quyền và đường thay thế |
-| Ranh giới có hậu quả nghiêm trọng | Bổ sung xem xét độc lập, thử nghiệm đối kháng có phạm vi, diễn tập và kiểm tra tính đầy đủ của bằng chứng |
+| Processing paths with limited impact | Inspect requirements, configuration, and behavior in stated scope |
+| Sensitive data or high privileges | Add threat modeling, negative cases, failures, permission changes, and alternate paths |
+| Boundaries with severe consequences | Add independent review, scoped adversarial testing, drills, and evidence completeness checks |
 
-Đây là cách tổ chức công việc minh họa, không phải tên cấp chứng nhận theo một tiêu chuẩn bên ngoài. Mức cần chọn phải gắn với quyết định cụ thể, ví dụ cho phép phát hành API đọc đa tenant hay chấp nhận một ngoại lệ.
+This is an illustrative way to organize work, not certification level names under an external standard. The chosen level must tie to a specific decision, such as releasing a multi-tenant read API or accepting an exception.
 
-## 9. Chuyển kết quả đánh giá thành yêu cầu bảo mật
+## 9. Translating Assessment Results into Security Requirements
 
-Câu “giảm rủi ro truy cập chéo tenant” chưa đủ để triển khai. Cần viết hành vi bắt buộc, điều kiện, giới hạn và cách xác minh.
+"Reduce cross-tenant access risk" is not enough to implement. Mandatory behaviors, conditions, limits, and verification methods must be written out.
 
-Khuôn yêu cầu có thể dùng:
+A usable requirement template:
 
-> Với [tài sản và phạm vi], khi [điều kiện], [hệ thống hoặc vai trò] phải [hành vi]. Giới hạn là [đối tượng, trường, thời gian hoặc ngưỡng]. Bằng chứng gồm [đầu ra]. Đạt khi [kết quả quan sát được].
+> For [asset and scope], when [condition], [system or role] must [behavior]. Limits are [objects, fields, duration, or threshold]. Evidence comprises [outputs]. Passes when [observable outcome].
 
-### 9.1. Yêu cầu minh họa cho RISK-003
+### 9.1. Illustrative Requirements for RISK-003
 
-Các thời hạn dưới đây là lựa chọn giả định của tình huống. Cần đánh giá tính khả thi và tác động trước khi dùng cho một hệ thống thực.
+The time limits below are hypothetical choices for this scenario. Feasibility and impact must be assessed before applying to a real system.
 
-| Mã | Yêu cầu | Kiểm chứng và bằng chứng |
+| ID | Requirement | Verification and Evidence |
 |---|---|---|
-| LR-AUTH-01 | Mọi API trong phạm vi đọc đơn phải xác minh danh tính và trạng thái phiên ở phía máy chủ trước khi trả dữ liệu. Tenant của người gọi phải lấy từ nguồn tin cậy, không lấy từ một header tự khai làm căn cứ duy nhất. | Thử không có phiên, phiên hết hạn, token không hợp lệ và thay tenant trong yêu cầu. Lưu kết quả theo từng đường đã kiểm kê. |
-| LR-AUTHZ-01 | Mỗi yêu cầu đọc phải kiểm tra quyền đối với hành động, tenant và đối tượng. API theo lô, tìm kiếm, phân trang và mở rộng quan hệ không được trả bản ghi hoặc trường ngoài phạm vi quyền. | Dùng các tenant và tài khoản giả định; thử đổi mã, trộn đối tượng trong truy vấn theo lô và truy cập qua đường thay thế. Đối chiếu nội dung cùng thông tin phụ có thể làm lộ dữ liệu. |
-| LR-DATA-01 | Vai trò xử lý đơn thông thường chỉ nhận tập trường đã được chủ sở hữu duyệt cho nghiệp vụ. Thông tin liên hệ đầy đủ cần quyền riêng; trường mới trong mô hình lưu trữ không tự xuất hiện trong phản hồi. | Kiểm tra phản hồi API, trường lồng nhau, lỗi và tệp tải. Thêm một trường thử chưa có trong chính sách đầu ra và xác nhận nó không được trả ra. |
-| LR-REV-01 | Trong tối đa 5 phút từ khi hệ thống quản lý quyền nhận quyết định thu hồi hợp lệ, quyền đọc tương ứng phải mất hiệu lực trên các đường thuộc phạm vi, kể cả phiên, token và bộ nhớ đệm quyền đang tồn tại. | Mở phiên trước khi thu hồi, ghi mốc bắt đầu và thử lại trên từng đường sau hạn. Lưu phiên bản chính sách và cấu hình thời hạn bộ nhớ đệm. |
-| LR-LOG-01 | Quyết định truy cập phải tạo sự kiện có danh tính, tenant người gọi, hành động, đối tượng hoặc phạm vi phù hợp, kết quả, thời điểm và mã yêu cầu. Phạm vi mục tiêu chỉ ghi khi được xác minh từ nguồn tin cậy. Không ghi token, toàn bộ đơn hoặc thông tin liên hệ đầy đủ. | Sinh trường hợp cho phép, từ chối và lỗi; dùng giá trị đánh dấu giả định để kiểm tra không bị ghi ra ngoài cấu trúc. Kiểm tra quyền đọc, sửa và xóa kho log. |
-| LR-DET-01 | Khi nhận đủ 5 sự kiện từ chối do sai phạm vi tenant của cùng một danh tính trong cửa sổ 5 phút, hệ thống phát hiện phải tạo cảnh báo trong tối đa 60 giây kể từ lúc nhận sự kiện thứ năm. Đầu mối trực phải ghi nhận tiếp nhận trong tối đa 15 phút kể từ lúc cảnh báo được tạo. | Sinh chuỗi sự kiện giả định, đo thời gian tạo cảnh báo và tiếp nhận. Kiểm tra cảnh báo chứa đủ tham chiếu để điều tra mà không kèm dữ liệu đơn gốc. |
-| LR-FAIL-01 | Nếu không thể xác minh tenant hoặc chính sách quyền hợp lệ, hệ thống không được trả dữ liệu đơn theo một nhánh mặc định cho phép. Chính sách lưu đệm phải có thời hạn và vẫn đáp ứng LR-REV-01. | Làm gián đoạn phụ thuộc trong môi trường thử, dùng chính sách quá hạn và thử nhánh lỗi. Kết quả không được mở quyền ngoài thiết kế đã duyệt. |
+| LR-AUTH-01 | Every API in the order-reading scope must verify identity and session status server-side before returning data. Caller tenant must be derived from a trusted source, not taken from a self-declared header as the sole basis. | Test missing session, expired session, invalid token, and tampered tenant in request. Record results per inventoried path. |
+| LR-AUTHZ-01 | Each read request must check permissions for action, tenant, and object. Batch, search, pagination, and relation-expansion APIs must not return records or fields outside authorized scope. | Use synthetic tenants and accounts; try swapping IDs, mixing objects in batch queries, and accessing via alternate paths. Compare contents plus side-channel info that could leak data. |
+| LR-DATA-01 | Ordinary order-processing roles receive only the owner-approved field set for the business function. Full contact info requires separate permission; new storage model fields do not automatically appear in responses. | Inspect API responses, nested fields, errors, and downloaded files. Add a test field absent from output policy and confirm it is not returned. |
+| LR-REV-01 | Within at most 5 minutes from when the authorization management system receives a valid revocation decision, corresponding read permissions must lose effect across in-scope paths, including existing sessions, tokens, and permission caches. | Open session before revocation, record start timestamp, and retry across each path after deadline. Record policy version and cache TTL configurations. |
+| LR-LOG-01 | Access decisions must generate events containing identity, caller tenant, action, appropriate object or scope, outcome, timestamp, and request ID. Target scope is logged only when verified from a trusted source. Do not log tokens, entire orders, or full contact details. | Generate allow, deny, and error cases; use synthetic marker values to verify they are not logged outside structure. Check read, edit, and delete permissions on log store. |
+| LR-DET-01 | Upon receiving 5 tenant-scope denial events for the same identity within a 5-minute window, detection must raise an alert within at most 60 seconds of the fifth event. On-call contact must acknowledge within at most 15 minutes of alert creation. | Generate synthetic event sequence, measure alert creation and acknowledgment time. Verify alert holds enough references for investigation without raw order data. |
+| LR-FAIL-01 | If tenant or valid authorization policy cannot be verified, the system must not return order data under a default-allow branch. Cached policies must have an expiration and still satisfy LR-REV-01. | Disrupt dependency in test environment, use expired policy, and test failure branch. Outcome must not open permissions beyond approved design. |
 
-LR-AUTH-01 xử lý điều kiện danh tính, còn LR-AUTHZ-01 xử lý quyền trên dữ liệu. Một người đã đăng nhập hợp lệ vẫn có thể không được đọc một đơn cụ thể.
+LR-AUTH-01 handles identity conditions, whereas LR-AUTHZ-01 handles data permissions. A legitimately logged-in user still might not be allowed to read a specific order.
 
-LR-DET-01 tạo tín hiệu theo ngưỡng đã chọn; nó không chứng minh rằng mọi lần khai thác đều bị phát hiện. Tác nhân có thể hành động dưới ngưỡng hoặc qua đường chưa có sự kiện. Cần ghi giới hạn này trong đánh giá hiệu lực kiểm soát.
+LR-DET-01 generates signals based on chosen thresholds; it does not prove every exploitation attempt is detected. Actors could act below the threshold or via an unlogged path. Record this limitation when assessing control effectiveness.
 
-### 9.2. Liên kết yêu cầu với hai thành phần rủi ro
+### 9.2. Linking Requirements to Both Risk Components
 
-| Yêu cầu | Lập luận về tác dụng |
+| Requirement | Rationale of Effect |
 |---|---|
-| LR-AUTH-01, LR-AUTHZ-01, LR-FAIL-01 | Nhằm ngăn đường đọc trái phép, hỗ trợ giảm likelihood nếu được thực thi đầy đủ và xác minh |
-| LR-DATA-01 | Hạn chế dữ liệu trong một phản hồi, có thể giảm một phần impact nếu đầu ra và các đường khác đều được kiểm soát |
-| LR-REV-01 | Giới hạn thời gian quyền cũ còn sử dụng được trong kịch bản có thu hồi |
-| LR-LOG-01, LR-DET-01 | Hỗ trợ nhận biết và ứng phó; tác dụng giảm hậu quả còn phụ thuộc độ bao phủ và hiệu quả xử lý |
+| LR-AUTH-01, LR-AUTHZ-01, LR-FAIL-01 | Aims to block unauthorized read paths, helping reduce likelihood if fully enforced and verified |
+| LR-DATA-01 | Restricts data per response, potentially reducing part of impact if outputs and other paths are also controlled |
+| LR-REV-01 | Limits how long stale permissions remain usable in revocation scenarios |
+| LR-LOG-01, LR-DET-01 | Supports awareness and response; impact reduction depends on coverage and handling effectiveness |
 
-Không gán một tỷ lệ giảm likelihood cố định cho từng yêu cầu rồi cộng hoặc nhân các tỷ lệ đó khi chưa có mô hình và dữ liệu phù hợp.
+Do not assign a fixed likelihood-reduction percentage to each requirement and add or multiply those percentages without an appropriate model and data.
 
-### 9.3. Yêu cầu, kiểm thử và quyết định cần truy vết được
+### 9.3. Requirements, Tests, and Decisions Must Be Traceable
 
-Một bảng truy vết nên nối:
+A traceability table should connect:
 
-**RISK-003 → giả định và đường tấn công → yêu cầu → điểm thực thi → kịch bản kiểm thử → bằng chứng → quyết định tồn dư.**
+**RISK-003 -> assumptions and attack paths -> requirements -> enforcement points -> test scenarios -> evidence -> residual decision.**
 
-Ví dụ, LR-AUTHZ-01 cần bằng chứng cho API đọc đơn lẻ, theo lô và tìm kiếm. Một kiểm thử thành công trên API đơn lẻ không đủ để suy ra toàn bộ yêu cầu đã đạt.
+For example, LR-AUTHZ-01 needs evidence across single-read, batch, and search APIs. A passing test on the single-read API is insufficient to conclude the entire requirement is met.
 
-Bằng chứng cần ghi phiên bản ứng dụng, chính sách, môi trường, dữ liệu thử, danh tính thử và giới hạn. Không dùng dữ liệu khách hàng thật khi dữ liệu giả định đủ để chứng minh hành vi.
+Evidence must record application version, policy, environment, test data, test identities, and limitations. Do not use real customer data when synthetic data suffices to prove behavior.
 
-## 10. Ra quyết định và đánh giá lại
+## 10. Decision-Making and Reassessment
 
-### 10.1. Chọn cách xử lý
+### 10.1. Choosing Treatment Options
 
-Sau khi có likelihood và impact, có thể xem xét:
+After establishing likelihood and impact, consider:
 
-- **Tránh:** dừng hoặc thay đổi hoạt động tạo ra kịch bản, chẳng hạn bỏ một chức năng không có nhu cầu rõ ràng.
-- **Giảm:** thay đổi thiết kế hoặc vận hành để giảm likelihood, impact hoặc cả hai theo căn cứ.
-- **Chia sẻ hoặc chuyển một phần hậu quả:** thông qua thỏa thuận hoặc cơ chế phù hợp; cần biết phần trách nhiệm và rủi ro còn lại.
-- **Chấp nhận:** người có thẩm quyền quyết định tiếp tục trong phạm vi, điều kiện và thời hạn đã nêu.
+- **Avoid:** stop or change the activity creating the scenario, such as omitting a feature without clear need.
+- **Reduce:** change design or operations to lower likelihood, impact, or both with supporting evidence.
+- **Share or partially transfer consequences:** through appropriate agreements or mechanisms; understand retained responsibilities and remaining risk.
+- **Accept:** an authorized party decides to proceed within stated scope, conditions, and duration.
 
-Việc dùng nhà cung cấp không tự làm biến mất rủi ro. Việc chấp nhận nội bộ cũng không tự loại bỏ nghĩa vụ bắt buộc đang áp dụng.
+Using a vendor does not make risk disappear. Internal acceptance does not remove applicable mandatory obligations either.
 
-### 10.2. Hồ sơ quyết định tối thiểu
+### 10.2. Minimum Decision Record
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Kịch bản và phạm vi | Tài sản, đường đi, sự kiện, hậu quả và khoảng thời gian |
-| Đánh giá | Likelihood, impact, quy tắc tổng hợp và độ tin cậy |
-| Căn cứ | Bằng chứng trực tiếp, nguồn quan sát, giả định và khoảng trống |
-| Biện pháp | Yêu cầu cần thực hiện, chủ sở hữu đầu việc và hạn hoàn thành |
-| Đánh giá sau xử lý | Mức mục tiêu hoặc mức tồn dư đã xác minh, được phân biệt rõ |
-| Quyết định | Người có thẩm quyền, điều kiện cho phép và lý do |
-| Hiệu lực | Ngày quyết định, ngày hết hạn hoặc lịch rà soát |
-| Tín hiệu đánh giá lại | Thay đổi nào khiến kết luận cần được xem xét lại |
+| Scenario and scope | Assets, paths, event, consequences, and timeframe |
+| Assessment | Likelihood, impact, aggregation rules, and confidence |
+| Basis | Direct evidence, observation sources, assumptions, and gaps |
+| Measures | Requirements to implement, task owners, and due dates |
+| Post-treatment assessment | Target level or verified residual level, clearly distinguished |
+| Decision | Authorized approver, conditions for permission, and rationale |
+| Validity | Decision date, expiration date, or review schedule |
+| Reassessment triggers | What changes require revisiting the conclusion |
 
-Chủ sở hữu rủi ro cần có thẩm quyền đối với hậu quả đang được chấp nhận. Nhóm kỹ thuật có thể cung cấp phân tích và bằng chứng, nhưng không tự thay thế cấp quyết định chỉ vì đã hoàn tất triển khai.
+The risk owner must hold authority over the consequences being accepted. Technical teams can supply analysis and evidence, yet cannot substitute for the decision authority merely because implementation finished.
 
-### 10.3. Khi nào cần đánh giá lại?
+### 10.3. When Should Reassessment Occur?
 
-Không chỉ chờ một chu kỳ cố định. Các sự kiện kích hoạt có thể gồm:
+Do not wait only for a fixed cycle. Trigger events may include:
 
-- Thêm API, chức năng theo lô, xuất dữ liệu hoặc tích hợp mới.
-- Thay đổi mô hình tenant, danh tính hoặc chính sách quyền.
-- Thu thập trường mới, tăng quy mô hoặc thay đổi người nhận.
-- Phát hiện điểm yếu, sai lệch, sự cố hoặc đường khai thác mới.
-- Kiểm thử cho thấy kiểm soát không hoạt động như giả định.
-- Thay đổi nhà cung cấp, vùng triển khai hoặc phụ thuộc quan trọng.
-- Bằng chứng quá cũ hoặc không còn phù hợp với bản phát hành.
+- Adding new APIs, batch jobs, data exports, or integrations.
+- Changing tenant models, identity systems, or permission policies.
+- Collecting new fields, scaling up, or changing data recipients.
+- Discovering new vulnerabilities, discrepancies, incidents, or exploit paths.
+- Tests showing controls do not work as assumed.
+- Changing vendors, deployment regions, or critical dependencies.
+- Evidence becoming stale or no longer matching the release.
 
-Có thể theo dõi số đường đã kiểm kê và kiểm chứng, thời gian thu hồi quyền, độ bao phủ sự kiện và thời gian ứng phó. Những chỉ số này hỗ trợ cập nhật đánh giá; chúng không tự tương đương với xác suất sự cố.
+Track counts of inventoried and verified paths, permission revocation times, event coverage, and response times. These metrics support updating assessments; they do not automatically equate to incident probability.
 
-### 10.4. Không dùng điểm tổng để che quyết định khó
+### 10.4. Do Not Use Total Scores to Mask Hard Decisions
 
-Hai kịch bản có thể cùng nằm trong ô “Cao” nhưng cần cách xử lý khác nhau. Một kịch bản thường xảy ra, hậu quả có thể khắc phục; kịch bản khác ít xảy ra nhưng hậu quả khó đảo ngược.
+Two scenarios may sit in the same "High" cell yet need different treatments. One scenario happens frequently with recoverable consequences; another happens rarely with hard-to-reverse consequences.
 
-Hồ sơ cần giữ lại bản chất hậu quả, người bị ảnh hưởng, mức bất định và lý do chấp nhận hoặc ưu tiên. Ma trận là công cụ hỗ trợ quyết định, không phải cơ chế tự phê duyệt.
+Records must preserve the nature of consequences, affected people, uncertainty levels, and reasons for acceptance or prioritization. Matrices are decision-support tools, not automated approval mechanisms.
 
-## 11. Các sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đánh giá “hệ thống có rủi ro cao” mà không có kịch bản | Các nhóm đang chấm những sự kiện khác nhau | Xác định tác nhân, đường đi, sự kiện, hậu quả và thời gian |
-| Lấy số lần quét hoặc thử làm xác suất xâm phạm | Kết luận sai về khả năng xảy ra | Phân biệt số lần thử, sự cố và xác suất |
-| Không ghi khoảng thời gian | Không thể so sánh hoặc kiểm tra giả định | Dùng cùng khoảng đánh giá khi so sánh |
-| Có đăng nhập thì likelihood thấp | Bỏ sót hành vi trái phép của tài khoản hợp lệ | Phân tích quyền theo hành động và đối tượng |
-| Chưa thấy sự cố thì coi rất thấp | Bỏ qua giới hạn quan sát | Đánh giá độ bao phủ log và khả năng phát hiện |
-| Dùng hậu quả lớn nhất tưởng tượng được | Impact thiếu căn cứ, khó ưu tiên | Nêu đường dẫn đến hậu quả nghiêm trọng có cơ sở |
-| Ghép khả năng của sự kiện nhẹ với hậu quả của sự kiện khác | Đánh giá bị phóng đại hoặc không nhất quán | Giữ likelihood và impact trên cùng kịch bản |
-| Nhân các bước tấn công như thể độc lập | Tạo xác suất thiếu căn cứ | Dùng điều kiện phụ thuộc hoặc ghi định tính |
-| Lấy L3 × I4 làm tổn thất kỳ vọng | Điểm thứ bậc bị diễn giải sai đơn vị | Tách xếp hạng nội bộ khỏi mô hình định lượng |
-| Cài kiểm soát là hạ cả likelihood và impact | Đánh giá hiệu lực quá mức | Ghi rõ kiểm soát tác động đến thành phần nào |
-| Ghi mức mục tiêu thành mức tồn dư | Quyết định dựa trên việc chưa được thực hiện | Chỉ cập nhật sau triển khai và kiểm chứng |
-| Dùng sao lưu để giảm tác động lộ dữ liệu | Bỏ sót hậu quả không thu hồi được | Tách tác động bí mật khỏi toàn vẹn và sẵn sàng |
-| Rủi ro cao nhưng chỉ kiểm thử đường thành công | Không đủ bằng chứng cho ranh giới quan trọng | Kiểm thử từ chối, lỗi, đường thay thế và thay đổi quyền |
-| Mọi mức “Cao” đều chấp nhận theo cùng cách | Che mất hậu quả và bất định khác nhau | Giữ căn cứ và cấp quyết định phù hợp |
+| Rating "system is high risk" with no scenario | Teams are scoring different events | Specify actor, path, event, consequences, and timeframe |
+| Treating scan or probe counts as compromise probability | False conclusions on likelihood | Distinguish attempt counts, incidents, and probability |
+| Omitting timeframe | Cannot compare or test assumptions | Use the same assessment horizon when comparing |
+| Requiring login means low likelihood | Misses unauthorized actions by valid accounts | Analyze permissions by action and object |
+| No incidents seen so rating very low | Ignores observation limits | Assess log coverage and detection capability |
+| Using worst imaginable consequence | Impact lacks basis, hard to prioritize | State the path to credibly severe consequences |
+| Pairing likelihood of mild event with consequences of another | Assessment inflated or inconsistent | Keep likelihood and impact on the same scenario |
+| Multiplying attack steps as if independent | Produces unsubstantiated probabilities | Use conditional dependencies or record qualitatively |
+| Taking L3 × I4 as expected loss | Ordinal scores misinterpreted as units | Separate internal ranking from quantitative models |
+| Installing a control lowers both likelihood and impact | Overestimates effectiveness | State clearly which component the control affects |
+| Recording target level as residual level | Decisions based on unexecuted work | Update only after implementation and verification |
+| Using backups to reduce data leak impact | Misses irrevocable consequences | Separate confidentiality impact from integrity and availability |
+| High risk yet only testing happy paths | Insufficient evidence for critical boundaries | Test denials, failures, alternate paths, and permission changes |
+| Accepting every "High" the same way | Hides differing consequences and uncertainty | Preserve rationale and appropriate decision authority |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Một dịch vụ cho phép nhân viên tải báo cáo đơn hàng. Báo cáo được tạo bởi tác vụ nền và lưu để tải sau. Người dùng có thể đổi nhóm phụ trách hoặc bị thu hồi quyền trong lúc tác vụ đang chờ.
+A service lets staff download order reports. Reports are generated by background jobs and stored for later download. Users can change assigned groups or have permissions revoked while a job is queued.
 
-Thực hiện:
+Tasks:
 
-1. Viết một kịch bản về việc người dùng nhận báo cáo ngoài quyền sau khi bị thu hồi.
-2. Xác định sự kiện được tính là xảy ra và khoảng thời gian đánh giá.
-3. Liệt kê ít nhất bốn yếu tố ảnh hưởng likelihood, phân biệt điều đã biết với giả định.
-4. Đánh giá impact theo dữ liệu, số người hoặc tenant, khả năng chuyển tiếp và khắc phục.
-5. Chọn mức hoặc khoảng likelihood–impact theo thang đã định nghĩa; ghi độ tin cậy.
-6. Viết yêu cầu kiểm tra lại quyền khi chạy tác vụ, khi tải tệp và khi hết hạn.
-7. Mô tả kiểm thử cho phiên cũ, tác vụ đang chờ, đường tải cũ và trường hợp nguồn chính sách lỗi.
-8. Ghi rủi ro mục tiêu và bằng chứng cần có trước khi đề xuất mức tồn dư.
+1. Write a scenario where a user receives an out-of-scope report after revocation.
+2. Define the event counted as occurring and the assessment horizon.
+3. List at least four factors affecting likelihood, separating knowns from assumptions.
+4. Assess impact across data, number of people or tenants, forwardability, and remediation.
+5. Select a likelihood–impact level or range on a defined scale; record confidence.
+6. Write requirements to recheck permissions on job execution, file download, and expiration.
+7. Describe tests for old sessions, queued jobs, old download links, and policy-source failure cases.
+8. Record target risk and required evidence before proposing a residual rating.
 
-Câu hỏi tự đánh giá:
+Self-assessment questions:
 
-- Likelihood đang nói về một lần thử hay một lần nhận dữ liệu trái phép?
-- Có ghép hậu quả của nhiều kịch bản khác nhau không?
-- Nếu tệp đã được tải, việc thu hồi quyền còn giảm hậu quả nào?
-- Thay đổi nào thực sự giảm likelihood, thay đổi nào hạn chế impact?
-- Ai có quyền chấp nhận rủi ro còn lại, và quyết định có thời hạn không?
+- Is likelihood describing an attempt or an unauthorized data receipt?
+- Are consequences from different scenarios being combined?
+- Once a file is downloaded, what consequences can permission revocation still reduce?
+- Which changes actually reduce likelihood, and which limit impact?
+- Who holds authority to accept residual risk, and does the decision have an expiration?
 
-Đánh giá hữu ích cần giúp người đọc hiểu kịch bản, căn cứ và quyết định tiếp theo. Likelihood và impact phát huy giá trị khi chúng dẫn đến yêu cầu rõ ràng, bằng chứng phù hợp và việc xem xét lại có trách nhiệm trong vòng đời phát triển.
+A useful assessment helps readers understand the scenario, basis, and next decisions. Likelihood and impact deliver value when they lead to clear requirements, appropriate evidence, and accountable reassessment across the development lifecycle.

@@ -1,107 +1,107 @@
-# Key identifier (định danh khóa)
+# Key Identifier
 
-Trong chương **Thuật ngữ cốt lõi** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, *key identifier* (thường viết tắt là **key ID**, đôi khi là **`kid`**) là một giá trị dùng để **nhận diện và tham chiếu một khóa mật mã** trong phạm vi mà hệ thống quản lý khóa quy định. Định danh giúp ứng dụng tìm đúng khóa để mã hóa, giải mã, ký, xác minh chữ ký, xoay vòng và kiểm toán. Nó kết nối hoạt động mật mã đối xứng, bất đối xứng với KMS/HSM, envelope encryption và kiểm soát truy cập.
+In the **Core Terminology** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, a *key identifier* (often abbreviated as **key ID**, sometimes **`kid`**) is a value used to **identify and reference a cryptographic key** within the scope defined by a key management system. Identifiers help applications locate the right key for encryption, decryption, signing, signature verification, rotation, and auditing. It connects symmetric and asymmetric cryptographic operations with KMS/HSM, envelope encryption, and access control.
 
-Điểm nền tảng: **key ID không phải khóa, không chứa quyền sử dụng khóa và tự nó không chứng minh một khóa đáng tin cậy**. Biết `keyId` không có nghĩa được phép giải mã; với chữ ký số, biết `kid` cũng không chứng minh chữ ký hoặc người phát hành là hợp lệ.
+Foundational point: **a key ID is not a key, contains no permission to use the key, and by itself does not prove a key is trustworthy**. Knowing `keyId` does not mean permission to decrypt; for digital signatures, knowing `kid` does not prove a signature or issuer is valid either.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích key ID là gì, phân biệt nó với **key material**, **alias**, **key version**, **key handle** và **key fingerprint**.
-- Xác định vai trò của key ID trong **KMS/HSM**, mã hóa dữ liệu với DEK/KEK và **JWT/JWS/JWKS** dùng chữ ký số.
-- Thiết kế cách lưu và tra cứu định danh khóa để dữ liệu vẫn đọc/xác minh được sau khi xoay vòng.
-- Nhận diện các lỗi bảo mật như dùng `kid` không kiểm soát để tra khóa, nhầm không gian định danh giữa các tenant hoặc tin tưởng khóa công khai chưa được xác thực.
+- Explain what a key ID is, distinguishing it from **key material**, **alias**, **key version**, **key handle**, and **key fingerprint**.
+- Identify the role of key IDs in **KMS/HSM**, data encryption with DEK/KEK, and **JWT/JWS/JWKS** using digital signatures.
+- Design how to store and look up key identifiers so data remains readable/verifiable after rotation.
+- Recognize security mistakes such as using an uncontrolled `kid` to look up keys, confusing identifier namespaces across tenants, or trusting unauthenticated public keys.
 
-## 2. Key identifier thực chất là gì?
+## 2. What Actually Is a Key Identifier?
 
-Xét một khóa dùng để mã hóa hồ sơ của ứng dụng thanh toán. Một hệ thống có thể gọi khóa ấy bằng định danh minh họa:
+Consider a key used to encrypt records of a payment application. A system might name that key with an illustrative identifier:
 
 ```text
 keyId = "payments-prod-records-01"
 ```
 
-Chuỗi trên chỉ là **nhãn nhận diện** trong một vùng quản lý đã xác định. Nó không phải bản thân 256 bit của khóa AES và không đủ để suy ra khóa AES đó. Kho bí mật, KMS hoặc HSM ánh xạ định danh tới đối tượng khóa và áp dụng quyền riêng cho từng hành động.
+The string above is only an **identifying label** within a defined management domain. It is not the 256 bits of the AES key itself and is insufficient to derive that AES key. The secret store, KMS, or HSM maps the identifier to a key object and enforces separate permissions for each action.
 
-Nói chính xác hơn, một key ID có ý nghĩa trong **phạm vi định danh** (*namespace*) cụ thể:
+More precisely, a key ID has meaning within a specific **identifier scope** (*namespace*):
 
 ```text
 (provider/account, region/cluster, environment, tenant, keyId)
-                                -> đối tượng khóa được quản lý
+                                -> managed key object
 ```
 
-Các thành phần của phạm vi là ví dụ kiến trúc; từng sản phẩm có cách định danh và tính duy nhất khác nhau. Một tên như `signing-key` có thể xuất hiện ở cả môi trường test và production, thậm chí ở hai tenant, nhưng **không được** vì thế mà trỏ nhầm tới cùng một khóa.
+The components of the scope are architectural examples; each product has different naming and uniqueness rules. A name like `signing-key` may appear in both test and production environments, or even across two tenants, yet it **must never** accidentally point to the same key because of that.
 
-Định danh có thể là chuỗi UUID, URI, tên logic, mã do KMS cấp hoặc thuộc tính của một khóa công khai. Không tồn tại một định dạng key ID phổ quát bắt buộc cho mọi giao thức.
+An identifier can be a UUID string, URI, logical name, KMS-issued ID, or an attribute of a public key. There is no single mandatory universal key ID format across all protocols.
 
-### Key ID không bảo đảm điều gì?
+### What Does a Key ID Not Guarantee?
 
-| Điều key ID giúp làm | Điều key ID **không** tự bảo đảm |
+| What a Key ID Helps Do | What a Key ID Does **Not** Automatically Guarantee |
 | --- | --- |
-| Chọn một khóa/đối tượng khóa phù hợp trong tập được phép tra cứu. | Chứng minh người gọi có quyền dùng khóa. |
-| Liên kết ciphertext hoặc chữ ký với thông tin khóa liên quan. | Chứng minh dữ liệu chưa bị sửa; điều này cần AEAD/MAC hoặc chữ ký hợp lệ. |
-| Hỗ trợ định tuyến tới phiên bản hoặc nhóm khóa lịch sử. | Chứng minh khóa được tạo an toàn hoặc chưa bị lộ. |
-| Gắn log kiểm toán, sự kiện xoay vòng và lịch sử sử dụng. | Chứng minh một khóa công khai thuộc về một người phát hành cụ thể. |
+| Select an appropriate key/key object within the permitted lookup set. | Prove the caller has permission to use the key. |
+| Associate ciphertext or signature with relevant key info. | Prove data has not been tampered with; this requires AEAD/MAC or a valid signature. |
+| Assist routing to a historical key version or group. | Prove the key was generated securely or has not been compromised. |
+| Tag audit logs, rotation events, and usage history. | Prove a public key belongs to a specific issuer. |
 
-Vì vậy, key ID thường **không cần bí mật**, nhưng vẫn có thể làm lộ metadata như tên dự án, môi trường, tenant hoặc cấu trúc hệ thống. Nên tránh đưa dữ liệu nhạy cảm vào tên khóa.
+Therefore, a key ID usually **does not need to be secret**, yet it can still expose metadata such as project name, environment, tenant, or system structure. Avoid putting sensitive data into key names.
 
-## 3. Phân biệt các thuật ngữ gần nhau
+## 3. Distinguishing Closely Related Terms
 
-| Thuật ngữ | Ý nghĩa | Ví dụ minh họa | Khác biệt quan trọng |
+| Term | Meaning | Illustrative Example | Key Difference |
 | --- | --- | --- | --- |
-| **Key material** | Byte hoặc đối tượng toán học cấu thành khóa, ví dụ khóa AES hay private key RSA/ECC. | 32 byte bí mật cho AES-256. | Cần bảo vệ bí mật đối với khóa đối xứng và khóa riêng. |
-| **Key ID** | Định danh để tham chiếu đối tượng khóa. | `payments-prod-records-01`. | Không phải vật liệu khóa; phạm vi duy nhất phụ thuộc hệ thống. |
-| **Key alias** | Tên dễ nhớ hoặc con trỏ logic đến khóa hiện tại. | `alias/payments/current`. | Có thể được đổi để trỏ sang khóa mới; một số sản phẩm coi alias là định danh hợp lệ trong API. |
-| **Key version** | Phiên bản vật liệu khóa trong một đối tượng/nhóm khóa khi nền tảng hỗ trợ. | `version=7`. | Đôi khi một key ID có nhiều phiên bản; đôi khi xoay tạo key ID mới hoàn toàn. |
-| **Key handle** | Tham chiếu nội bộ dùng khi giao tiếp với token/HSM hoặc thư viện. | Handle của đối tượng PKCS#11. | Có thể chỉ có hiệu lực trong một phiên/token; không mặc định là ID lưu lâu dài. |
-| **Key fingerprint / thumbprint** | Giá trị băm của dạng biểu diễn khóa công khai hoặc chứng chỉ được chuẩn hóa. | SHA-256 của SubjectPublicKeyInfo DER. | Dùng để so khớp/nhận diện; không thay thế kiểm tra chuỗi tin cậy. |
-| **Key URI / resource name** | Tên tài nguyên có cấu trúc do nhà cung cấp quy định. | `kms://project/prod/keys/k-42` (giả định). | Có thể chứa phạm vi account/project/region/phiên bản theo quy ước riêng. |
+| **Key material** | Bytes or mathematical objects constituting a key, such as an AES key or RSA/ECC private key. | 32 secret bytes for AES-256. | Must be kept secret for symmetric keys and private keys. |
+| **Key ID** | Identifier to reference a key object. | `payments-prod-records-01`. | Not key material; uniqueness scope depends on the system. |
+| **Key alias** | Human-friendly name or logical pointer to the current key. | `alias/payments/current`. | Can be repointed to a new key; some products treat aliases as valid API identifiers. |
+| **Key version** | Version of key material within a key object/group when supported by the platform. | `version=7`. | Sometimes one key ID has multiple versions; sometimes rotation creates an entirely new key ID. |
+| **Key handle** | Internal reference used when communicating with a token/HSM or library. | PKCS#11 object handle. | May only be valid within a session/token; not assumed to be a durable ID. |
+| **Key fingerprint / thumbprint** | Hash digest of a canonicalized public key or certificate representation. | SHA-256 of SubjectPublicKeyInfo DER. | Used for matching/identification; does not replace trust chain verification. |
+| **Key URI / resource name** | Structured resource name defined by a provider. | `kms://project/prod/keys/k-42` (hypothetical). | May contain account/project/region/version scope per provider convention. |
 
-**Lưu ý về `kid`:** Trong JSON Web Key (JWK) và JOSE (JWS/JWE), `kid` là một tham số định danh khóa dưới dạng chuỗi, dùng để gợi ý chọn khóa. Nó **không được bảo đảm duy nhất trên toàn Internet**. Cần kết hợp với nguồn khóa đáng tin cậy, người phát hành và phạm vi ứng dụng. Trong bài này, `keyId` là tên khái quát, còn `kid` chỉ rõ cách gọi hay gặp trong giao thức JOSE.
+**Note on `kid`:** In JSON Web Key (JWK) and JOSE (JWS/JWE), `kid` is a string key identifier parameter used as a hint for key selection. It is **not guaranteed unique across the Internet**. It must be combined with a trusted key source, issuer, and application scope. In this lesson, `keyId` is the general term, while `kid` specifically denotes the naming common in JOSE protocols.
 
-### Hai mô hình xoay vòng thường gặp
+### Two Common Rotation Models
 
-**Mô hình A: một key ID, nhiều phiên bản vật liệu khóa.**
+**Model A: one key ID, multiple versions of key material.**
 
 ```text
 keyId = "k-accounts-01"
-  version 1 -> vật liệu khóa v1 (cũ)
-  version 2 -> vật liệu khóa v2 (cũ)
-  version 3 -> vật liệu khóa v3 (đang dùng cho thao tác mới)
+  version 1 -> key material v1 (old)
+  version 2 -> key material v2 (old)
+  version 3 -> key material v3 (active for new operations)
 ```
 
-**Mô hình B: mỗi khóa mới có key ID riêng, alias trỏ đến khóa đang hoạt động.**
+**Model B: each new key has its own key ID, with an alias pointing to the active key.**
 
 ```text
 alias/payments/current -> keyId = "k-2026-11"
-                         keyId = "k-2026-06" (giữ để đọc dữ liệu cũ)
+                         keyId = "k-2026-06" (retained to read old data)
 ```
 
-Tùy KMS, một hay cả hai mô hình có thể được hỗ trợ. Thiết kế không nên mặc định rằng `keyId` luôn có nghĩa là một **phiên bản**; và cũng không nên giả định một alias luôn trỏ đến một đối tượng khóa bất biến.
+Depending on the KMS, one or both models may be supported. Designs should not assume `keyId` always means a **version**, nor assume an alias always points to an immutable key object.
 
-## 4. Key ID xuất hiện ở đâu trong hệ thống?
+## 4. Where Do Key IDs Appear in Systems?
 
-### 4.1. Trong KMS và HSM
+### 4.1. In KMS and HSM
 
-Một KMS thường quản lý bản ghi khóa gồm định danh, metadata và chính sách quyền. Ứng dụng thực hiện các thao tác như `Encrypt`, `Decrypt`, `GenerateDataKey`, `Sign`, `Verify` bằng cách tham chiếu khóa được cấp phép. Khi mã hóa dữ liệu mới, ứng dụng có thể sử dụng **alias hiện hành**; khi cần giải mã lịch sử, nên dựa vào **tham chiếu khóa/phiên bản thực tế gắn với bản mã** hoặc định dạng bản mã tự chứa thông tin định tuyến mà KMS hỗ trợ.
+A KMS typically manages a key record comprising an identifier, metadata, and permission policies. Applications perform operations like `Encrypt`, `Decrypt`, `GenerateDataKey`, `Sign`, and `Verify` by referencing an authorized key. When encrypting new data, applications can use the **current alias**; when decrypting historical data, they should rely on the **actual key/version reference attached to the ciphertext** or a self-describing ciphertext format supported by the KMS.
 
 ```text
-Ứng dụng -> KMS: "Tôi muốn mã hóa bằng alias/payments/current"
-KMS      -> IAM/policy: "Workload này được dùng khóa đích không?"
-KMS      -> Ứng dụng: "Kết quả + định danh khóa thực tế (nếu API trả về)"
+Application -> KMS: "I want to encrypt with alias/payments/current"
+KMS         -> IAM/policy: "Is this workload allowed to use the target key?"
+KMS         -> Application: "Result + actual key identifier (if API returns it)"
 ```
 
-Trong HSM, `keyId`, nhãn và handle có thể là những thuộc tính hoàn toàn khác nhau. Chẳng hạn trong PKCS#11, `CKA_ID` là thuộc tính byte-array do ứng dụng/token sử dụng để liên kết hoặc tìm đối tượng; object handle được cấp khi truy cập đối tượng và không nên tùy tiện lưu làm định danh lâu dài. `CKA_ID` hay `CKA_LABEL` không mặc nhiên duy nhất: cần giới hạn thêm token, loại đối tượng và các thuộc tính nhận diện khác.
+In an HSM, `keyId`, labels, and handles can be completely different attributes. For instance, in PKCS#11, `CKA_ID` is a byte-array attribute used by applications/tokens to associate or locate objects; an object handle is assigned upon accessing an object and should not be arbitrarily persisted as a long-term identifier. `CKA_ID` or `CKA_LABEL` is not inherently unique: you must further constrain token, object type, and other identifying attributes.
 
-### 4.2. Trong envelope encryption
+### 4.2. In Envelope Encryption
 
-Mã hóa phong bì (*envelope encryption*) dùng:
+Envelope encryption uses:
 
-- **DEK** (*Data Encryption Key*) mã hóa dữ liệu thật, thường bằng AES-GCM.
-- **KEK** (*Key Encryption Key*) bọc DEK; KEK thường do KMS/HSM quản lý.
-- **Key ID** gắn với đối tượng KEK (và phiên bản nếu cần) để biết cách yêu cầu mở bọc DEK về sau.
+- **DEK** (*Data Encryption Key*) encrypts the actual data, typically with AES-GCM.
+- **KEK** (*Key Encryption Key*) wraps the DEK; the KEK is typically managed by KMS/HSM.
+- **Key ID** attached to the KEK object (and version if needed) to know how to request unwrapping the DEK later.
 
-Một bản ghi mã hóa có thể lưu metadata minh họa sau:
+An encrypted record might store the following illustrative metadata:
 
 ```json
 {
@@ -115,30 +115,30 @@ Một bản ghi mã hóa có thể lưu metadata minh họa sau:
 }
 ```
 
-Các trường và định dạng trên là **ví dụ thiết kế**, không phải cấu trúc trả về bắt buộc của một nhà cung cấp. Một số wrapped DEK đã chứa metadata cần thiết để KMS tự chọn KEK, hoặc API không đưa số phiên bản ra ngoài. Khi đó ứng dụng phải tuân theo hợp đồng API thay vì tự gán `kekVersion`.
+The fields and format above are a **design example**, not a mandatory return structure of any provider. Some wrapped DEKs already embed necessary metadata for KMS to auto-select the KEK, or the API does not expose version numbers externally. In that case, applications must follow the API contract rather than inventing `kekVersion`.
 
-Khi đọc dữ liệu cũ, thành phần giải mã dùng định danh để **chọn khóa ứng viên**, nhưng vẫn phải qua quyền KMS, kiểm tra ngữ cảnh (*encryption context*) và **kiểm tra tag xác thực** của AEAD. Nếu bất kỳ phép kiểm tra mật mã nào thất bại, không trả plaintext.
+When reading old data, the decryption component uses the identifier to **select a candidate key**, yet still must pass KMS permissions, *encryption context* validation, and AEAD **authentication tag verification**. If any cryptographic check fails, never return plaintext.
 
 ```mermaid
 sequenceDiagram
-    participant App as Dịch vụ ứng dụng
-    participant Store as Kho bản mã
+    participant App as Application service
+    participant Store as Ciphertext store
     participant KMS as KMS/HSM
-    App->>Store: Đọc bản ghi đã mã hóa
+    App->>Store: Read encrypted record
     Store-->>App: keyId, wrappedDEK, nonce, ciphertext+tag
-    App->>App: Kiểm tra tenant, quyền truy cập và metadata
-    App->>KMS: Unwrap wrappedDEK theo khóa/phiên bản phù hợp
-    KMS->>KMS: Kiểm tra chính sách và ngữ cảnh
-    KMS-->>App: DEK rõ nếu được phép
-    App->>App: Giải mã AEAD và kiểm tra authentication tag
-    App-->>App: Chỉ trả plaintext khi mọi kiểm tra thành công
+    App->>App: Check tenant, access permissions, and metadata
+    App->>KMS: Unwrap wrappedDEK using appropriate key/version
+    KMS->>KMS: Check policy and context
+    KMS-->>App: Plaintext DEK if permitted
+    App->>App: AEAD decrypt and verify authentication tag
+    App-->>App: Return plaintext only when all checks pass
 ```
 
-### 4.3. Trong JWT, JWS và JWKS
+### 4.3. In JWT, JWS, and JWKS
 
-Với chữ ký số bất đối xứng, một bên ký token bằng **private key**; bên nhận kiểm tra bằng **public key** tương ứng. Header JWS/JWT có thể chứa `kid` để bên kiểm tra chọn đúng public key từ một **JWKS** (*JSON Web Key Set*) đáng tin cậy.
+With asymmetric digital signatures, one party signs a token with a **private key**; the recipient checks it with the corresponding **public key**. A JWS/JWT header can contain `kid` so the verifier picks the right public key from a trusted **JWKS** (*JSON Web Key Set*).
 
-Header minh họa:
+Illustrative header:
 
 ```json
 {
@@ -148,7 +148,7 @@ Header minh họa:
 }
 ```
 
-JWKS tương ứng có thể công bố nhiều khóa công khai:
+The corresponding JWKS can publish multiple public keys:
 
 ```json
 {
@@ -165,77 +165,77 @@ JWKS tương ứng có thể công bố nhiều khóa công khai:
 }
 ```
 
-Đoạn JSON chỉ minh họa các trường; `n` ở đây là placeholder, **không phải RSA key hợp lệ** để chạy thử. JWKS công khai nên chỉ chứa phần khóa có thể công bố, không chứa `d` hay tham số khóa riêng.
+The JSON snippet only illustrates the fields; `n` here is a placeholder, **not a valid RSA key** to run. A public JWKS should only contain the publishable key portion, never `d` or private key parameters.
 
-Luồng xác minh an toàn:
+Secure verification flow:
 
-1. Ứng dụng đã cấu hình **issuer đáng tin** và địa chỉ JWKS được phép lấy từ issuer đó. Trường `kid` trong token là **dữ liệu chưa tin cậy**.
-2. Ứng dụng lấy danh sách khóa từ nguồn đã tin cậy và chọn khóa phù hợp với `kid` **trong đúng namespace của issuer**.
-3. Ứng dụng ràng buộc thuật toán được chấp nhận trong cấu hình, không dựa duy nhất vào `alg` do token tự khai; kiểm tra loại khóa và mục đích.
-4. Xác minh chữ ký thành công; sau đó kiểm tra các claim liên quan như `iss`, `aud`, `exp`, `nbf` theo chính sách. Nếu không tìm thấy khóa hoặc có nhiều ứng viên mơ hồ, xử lý an toàn bằng từ chối thay vì chọn đại.
+1. The application has configured a **trusted issuer** and the JWKS address allowed to be fetched from that issuer. The `kid` field in the token is **untrusted data**.
+2. The application fetches the key list from the trusted source and selects the key matching `kid` **within the issuer's exact namespace**.
+3. The application enforces allowed algorithms in configuration, rather than relying solely on the `alg` claimed by the token; check key type and purpose.
+4. Verify the signature succeeds; then check relevant claims such as `iss`, `aud`, `exp`, `nbf` per policy. If no key is found or multiple ambiguous candidates exist, fail safely by rejecting rather than picking arbitrarily.
 
-**Không dùng `kid` từ JWT làm URL hoặc tên tệp để mở trực tiếp.** Cũng không tự động theo `jku`/`x5u` do token cung cấp đến máy chủ bất kỳ: làm như vậy có thể dẫn đến chọn khóa do kẻ tấn công điều khiển, SSRF hoặc đọc tài nguyên ngoài phạm vi mong muốn.
+**Never use `kid` from a JWT as a URL or filename to open directly.** Also never automatically follow token-supplied `jku`/`x5u` to an arbitrary server: doing so can lead to attacker-controlled key selection, SSRF, or reading out-of-scope resources.
 
-### 4.4. Trong chứng chỉ số và khóa công khai
+### 4.4. In Digital Certificates and Public Keys
 
-Một chứng chỉ X.509 có số sê-ri, chủ thể, issuer, thời hạn, public key và nhiều extension. **Số sê-ri chứng chỉ** là định danh chứng chỉ trong phạm vi issuer; nó không tương đương với key ID của private key. **Subject Key Identifier (SKI)** thường giúp tham chiếu khóa công khai của chủ thể, còn **Authority Key Identifier (AKI)** có thể giúp xác định khóa của bên cấp chứng chỉ trong quá trình xây chuỗi chứng chỉ. Các trường này hỗ trợ **chọn đối tượng liên quan**, nhưng quá trình xác thực còn cần kiểm tra chữ ký chứng chỉ, chuỗi tin cậy, thời hạn, mục đích sử dụng và tình trạng thu hồi phù hợp.
+An X.509 certificate has a serial number, subject, issuer, validity period, public key, and extensions. The **certificate serial number** is the certificate's identifier within the issuer's scope; it is not equivalent to the private key's key ID. **Subject Key Identifier (SKI)** typically helps reference the subject's public key, while **Authority Key Identifier (AKI)** can help identify the issuing CA's key during certificate chain building. These fields assist in **selecting related objects**, yet validation still requires checking certificate signatures, trust chain, validity period, key usage, and appropriate revocation status.
 
-Một **fingerprint** (ví dụ SHA-256 trên biểu diễn công khai chuẩn hóa) cũng chỉ là cách nhận diện nội dung. Fingerprint trùng với giá trị đã lưu trong một nguồn tin cậy có thể hỗ trợ xác nhận đúng khóa; một fingerprint xuất hiện tự do trong thông điệp không tự chứng minh khóa hợp lệ.
+A **fingerprint** (e.g., SHA-256 over a canonicalized public representation) is also only a content identifier. A fingerprint matching a value stored in a trusted source can help confirm the right key; an unanchored fingerprint appearing freely in a message does not prove a key valid.
 
-## 5. Thiết kế định danh khóa và không gian tên
+## 5. Designing Key Identifiers and Namespaces
 
-Thiết kế key ID tốt giúp hệ thống đổi khóa dễ dàng mà vẫn tránh nhầm quyền:
+Good key ID design helps systems swap keys easily while avoiding permission mix-ups:
 
-| Tiêu chí | Câu hỏi cần trả lời | Khuyến nghị |
+| Criterion | Question to Answer | Recommendation |
 | --- | --- | --- |
-| Phạm vi duy nhất | ID duy nhất toàn hệ thống hay chỉ trong một KMS/account/tenant? | Lưu đủ phạm vi để phân biệt; quy định chính sách chống trùng trong không gian tra cứu thực tế. |
-| Độ ổn định | ID có giữ nguyên khi đổi alias hoặc xoay phiên bản? | Phân biệt *định danh khóa thực tế* với *con trỏ đến khóa đang hoạt động*. |
-| Khả năng truy xuất lịch sử | Còn tìm được khóa dùng cho bản mã/chữ ký cũ? | Lưu tham chiếu đủ cụ thể hoặc dữ liệu tự mô tả theo API đã chọn; có chính sách retention. |
-| Tính công khai | ID chứa những thông tin gì? | Không đưa secret, thông tin cá nhân hoặc đường dẫn nội bộ nhạy cảm vào ID. |
-| Khả năng kiểm tra | ID được đọc từ kho dữ liệu nội bộ hay từ input bên ngoài? | Ràng buộc với issuer/tenant/environment và danh sách khóa được phép. |
-| Tính tương thích | Hệ thống khác có hiểu định dạng ID không? | Định nghĩa schema/encoding, giới hạn độ dài, quy tắc so sánh, version metadata và lỗi tra cứu. |
-| Xoay vòng | Nếu alias đổi đích, dữ liệu cũ có bị ảnh hưởng không? | Tránh lưu chỉ alias động làm thông tin duy nhất để giải mã quá khứ. |
+| Uniqueness scope | Is the ID globally unique across the system or only within one KMS/account/tenant? | Store enough scope to distinguish; enforce collision rules in the actual lookup namespace. |
+| Stability | Does the ID stay unchanged when repointing an alias or rotating versions? | Separate *actual key identifier* from *pointer to active key*. |
+| Historical retrievability | Can you still locate the key used for old ciphertexts/signatures? | Store a sufficiently specific reference or self-describing data per chosen API; define retention policy. |
+| Exposure | What information does the ID contain? | Do not put secrets, personal data, or sensitive internal paths in IDs. |
+| Validatability | Is the ID read from an internal data store or external input? | Bind to issuer/tenant/environment and an allowed key list. |
+| Compatibility | Do other systems understand the ID format? | Define schema/encoding, length limits, comparison rules, metadata versions, and lookup errors. |
+| Rotation | If an alias changes target, is old data affected? | Avoid storing only a dynamic alias as the sole info for decrypting the past. |
 
-### Cấu trúc ví dụ
+### Example Structure
 
 ```text
 Namespace: (environment="prod", tenant="t-102", purpose="payment-data")
-Alias:     "payment-data/current"      // có thể chuyển đích
-Key ID:    "k-7f6e2c"                  // tham chiếu khóa thực tế
-Version:   "v3"                        // nếu KMS có phiên bản
+Alias:     "payment-data/current"      // can repoint target
+Key ID:    "k-7f6e2c"                  // actual key reference
+Version:   "v3"                        // if KMS has versions
 ```
 
-Nếu tên khóa và alias được đưa vào URL, SQL hoặc đường dẫn file, phải dùng **API tham số hóa** và kiểm tra đầu vào theo định dạng được phép. Key ID là dữ liệu nhận diện, không phải mã lệnh, đường dẫn tùy ý hoặc một quyền được phép dùng để truy cập tài nguyên.
+If key names and aliases are passed into URLs, SQL, or file paths, you must use **parameterized APIs** and validate inputs against permitted formats. A key ID is identifying data, not executable code, an arbitrary path, or a permission granted to access resources.
 
-Không nên xây định danh bằng cách băm trực tiếp **khóa bí mật** rồi công bố tràn lan: hàm băm không tự bảo vệ khóa có entropy thấp, và quy trình có thể gây lộ tín hiệu không cần thiết. Nếu muốn fingerprint công khai, dùng định dạng public key thích hợp hoặc định danh ngẫu nhiên do hệ thống sinh, tùy mục đích.
+Do not construct identifiers by hashing a **secret key** directly and publishing them broadly: hashing does not automatically protect low-entropy keys, and the process can leak unnecessary signals. If a public fingerprint is desired, use an appropriate public key format or a system-generated random identifier, depending on purpose.
 
-## 6. Tra cứu khóa khi mã hóa và giải mã
+## 6. Key Lookup During Encryption and Decryption
 
-Một thiết kế envelope encryption thường cho phép alias được dùng khi **mã hóa mới**, nhưng giữ tham chiếu **phiên bản khóa thực tế** cho việc giải mã về sau.
+An envelope encryption design typically allows aliases to be used during **new encryption**, while keeping a reference to the **actual key version** for subsequent decryption.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng cần mã hóa dữ liệu mới"] --> B["Xác định alias được cấu hình"]
-    B --> C["KMS kiểm tra IAM/policy"]
-    C --> D["Sinh DEK, bọc dưới KEK hiện hành"]
-    D --> E["Lưu ciphertext, wrapped DEK, keyRef và metadata"]
-    F["Ứng dụng cần đọc bản mã cũ"] --> G["Đọc metadata và kiểm tra tenant"]
-    G --> H["Tra khóa theo keyRef/phiên bản phù hợp"]
-    H --> I["KMS kiểm tra quyền, unwrap DEK"]
-    I --> J["AEAD xác thực rồi trả plaintext"]
+    A["Application needs to encrypt new data"] --> B["Determine configured alias"]
+    B --> C["KMS checks IAM/policy"]
+    C --> D["Generate DEK, wrap under current KEK"]
+    D --> E["Store ciphertext, wrapped DEK, keyRef, and metadata"]
+    F["Application needs to read old ciphertext"] --> G["Read metadata and check tenant"]
+    G --> H["Look up key by appropriate keyRef/version"]
+    H --> I["KMS checks permissions, unwraps DEK"]
+    I --> J["AEAD verifies and returns plaintext"]
 ```
 
-Giả mã sau nhằm minh họa **cách xử lý key ID**, không mô phỏng nguyên xi SDK của một KMS cụ thể:
+The following pseudocode illustrates **how to handle key IDs**, not mimicking the exact SDK of any specific KMS:
 
 ```text
 encryptRecord(record, tenant):
     assert authorizer.canWrite(record, tenant)
-    alias = config.kekAliasFor(tenant, "records")  // cấu hình được kiểm soát
+    alias = config.kekAliasFor(tenant, "records")  // controlled configuration
     context = {"tenant": tenant.id, "purpose": "records"}
     (plainDek, wrappedDek, concreteKeyRef) =
         kms.generateDataKey(alias, context)
     try:
-        nonce = secureRandom(12)                    // Ví dụ IV 96-bit cho GCM
+        nonce = secureRandom(12)                    // Example 96-bit IV for GCM
         aad = canonicalEncode(tenant.id, record.id, concreteKeyRef, 1)
         cipher = aesGcmEncrypt(plainDek, nonce, record.data, aad)
         save({
@@ -267,9 +267,9 @@ decryptRecord(recordId, tenant):
         bestEffortWipe(plainDek)
 ```
 
-Đây là giả mã, không phải ví dụ Java chạy được ngay. Trong hiện thực thực tế cần thống nhất định dạng AAD lúc ghi và đọc, bao gồm phiên bản schema tương ứng; `canonicalEncode` phải tạo ra đúng cùng chuỗi byte ở cả hai chiều. Tùy API, thao tác unwrap có thể tự suy ra key ID từ wrapped DEK hoặc yêu cầu truyền tham chiếu khóa.
+This is pseudocode, not an immediately runnable Java example. In real implementations, you must agree on the AAD format at write and read time, including the corresponding schema version; `canonicalEncode` must produce the exact same byte sequence in both directions. Depending on the API, unwrapping may infer the key ID from the wrapped DEK automatically or require passing a key reference.
 
-Key ID còn giúp kiểm toán khi log:
+Key IDs also assist auditing when logged:
 
 ```text
 2026-11-28T08:35:00Z action=Decrypt
@@ -277,68 +277,68 @@ actor=payment-api.prod keyRef=k-7f6e2c
 tenant=t-102 outcome=Allowed requestId=req-3042
 ```
 
-Log mẫu chỉ ghi **tham chiếu và sự kiện**, không ghi plain DEK, private key, token đầy đủ, plaintext hay wrapped DEK nếu không cần thiết.
+The sample log records only **reference and event**, without logging plaintext DEKs, private keys, full tokens, plaintext, or wrapped DEKs unnecessarily.
 
-## 7. Key ID có thể sai theo những cách nào?
+## 7. In What Ways Can Key IDs Go Wrong?
 
-### 7.1. Tra nhầm khóa giữa tenant hoặc môi trường
+### 7.1. Looking Up the Wrong Key Across Tenants or Environments
 
-Hai namespace đều có ID `orders-key`. Nếu ứng dụng truy vấn chỉ theo chuỗi này, nó có thể chọn nhầm khóa hoặc áp dụng sai quyền. Cách xử lý là tra cứu theo **khóa ghép có phạm vi** như `(account, environment, tenant, purpose, keyId)`, kết hợp kiểm soát IAM và encryption context.
+Two namespaces both have the ID `orders-key`. If an application queries solely by that string, it can pick the wrong key or apply the wrong permissions. The fix is looking up by a **scoped composite key** such as `(account, environment, tenant, purpose, keyId)`, combined with IAM controls and encryption context.
 
-### 7.2. Lưu alias động làm tham chiếu duy nhất
+### 7.2. Storing a Dynamic Alias as the Sole Reference
 
-Ngày đầu, `alias/current` trỏ tới `key-A`; sau rotation nó trỏ tới `key-B`. Nếu bản mã cũ chỉ biết alias, việc giải mã có thể đi tới khóa sai. Cần lưu khóa thực tế hoặc định dạng bản mã mà KMS có thể dùng để tìm phiên bản tương ứng. Không giả định nhà cung cấp nào cũng có cách khôi phục giống nhau.
+On day one, `alias/current` points to `key-A`; after rotation it points to `key-B`. If old ciphertexts only know the alias, decryption can route to the wrong key. You must store the actual key or a ciphertext format that the KMS can use to find the corresponding version. Do not assume all providers have identical recovery mechanisms.
 
-### 7.3. Nhầm `kid` từ token với một danh tính đã được tin cậy
+### 7.3. Mistaking a Token's `kid` for a Trusted Identity
 
-Kẻ tấn công có thể tự viết header `{"kid":"attacker-key"}`. Nếu bên xác minh lấy khóa tùy ý theo ID này, chữ ký có thể được kiểm tra bằng một khóa do kẻ tấn công kiểm soát. Bên xác minh phải chỉ sử dụng khóa thuộc **issuer đã cấu hình và được xác thực**, thuật toán được phép và chính sách claim rõ ràng.
+An attacker can write a header `{"kid":"attacker-key"}`. If the verifier arbitrarily fetches a key by this ID, the signature could be checked with an attacker-controlled key. Verifiers must only use keys belonging to a **configured and authenticated issuer**, permitted algorithms, and clear claim policies.
 
-### 7.4. Key ID không thống nhất giữa hai hệ thống
+### 7.4. Inconsistent Key IDs Between Two Systems
 
-Hệ thống A hiểu `kid` là tên khóa, hệ thống B hiểu đó là số phiên bản. Kết quả là lỗi tìm khóa hoặc, tệ hơn, xác minh bằng khóa không đúng phạm vi. Hợp đồng tích hợp phải nêu rõ format, namespace, encoding, case sensitivity, quy tắc hết hạn và cách xử lý unknown ID.
+System A interprets `kid` as a key name, while System B interprets it as a version number. The result is key lookup failures or, worse, verifying with a key from the wrong scope. Integration contracts must explicitly state format, namespace, encoding, case sensitivity, expiration rules, and how unknown IDs are handled.
 
-### 7.5. Xóa khóa vì tưởng không còn dùng
+### 7.5. Deleting a Key Thinking It Is No Longer Used
 
-Một khóa `k-2025` không còn dùng để mã hóa mới nhưng vẫn đang bảo vệ bản backup chưa hết thời hạn lưu trữ. Hủy nó có thể làm bản backup không thể đọc. Trước khi xóa, phải biết key ID xuất hiện trong metadata của bản mã, backup, hồ sơ ký, log kiểm toán và luồng khôi phục nào.
+A key `k-2025` is no longer used for new encryption, yet still protects backups within their retention period. Destroying it can render backups unreadable. Before deleting, you must know where the key ID appears across ciphertext metadata, backups, signed records, audit logs, and recovery flows.
 
-### 7.6. Suy rằng đổi ID là đã xoay khóa
+### 7.6. Assuming Changing an ID Means the Key Was Rotated
 
-Chỉ đổi tên hoặc tạo alias mới **không tạo ra vật liệu khóa mới**. Muốn xoay mật mã phải thực sự thay key material hoặc phiên bản theo cơ chế được hỗ trợ, chuyển thao tác mới và xử lý dữ liệu lịch sử phù hợp. Cũng cần phân biệt việc **rewrap DEK** dưới KEK khác với **re-encrypt dữ liệu** bằng DEK mới; nếu DEK đã lộ, rewrap không đủ loại bỏ rủi ro.
+Merely renaming or creating a new alias **does not create new key material**. To rotate cryptographically, you must genuinely replace key material or versions via a supported mechanism, transition new operations, and handle historical data appropriately. Also distinguish **rewrapping DEKs** under a different KEK from **re-encrypting data** with a new DEK; if the DEK was exposed, rewrapping is insufficient to eliminate risk.
 
-## 8. Quan hệ giữa key ID, trạng thái khóa và vòng đời
+## 8. Relationship Between Key ID, Key State, and Lifecycle
 
-Key identifier là cầu nối để **theo dõi một đối tượng khóa** xuyên suốt vòng đời. Nó không thay cho trạng thái hoạt động:
+A key identifier is the bridge for **tracking a key object** throughout its lifecycle. It does not replace operational state:
 
-| Giai đoạn | Cách dùng key ID | Điều cần bảo đảm |
+| Phase | How Key ID Is Used | What Must Be Ensured |
 | --- | --- | --- |
-| **Tạo** | Cấp ID không trùng trong phạm vi của KMS hoặc đăng ký ID của đối tượng khóa. | Truy vết được owner, thuật toán, purpose và ngày tạo mà không lộ key material. |
-| **Kích hoạt/cấp phát** | Workload chỉ được tra và sử dụng ID được cấp quyền. | IAM/KMS policy giới hạn hành động, tenant, môi trường và ngữ cảnh. |
-| **Sử dụng** | Gắn ID/phiên bản phù hợp vào metadata bản mã hoặc chữ ký. | Định dạng bền vững và giải mã/xác minh đúng thuật toán. |
-| **Xoay vòng** | Alias mới trỏ khóa hiện hành, hoặc tăng phiên bản theo mô hình KMS. | Tác vụ mới sử dụng khóa mới; lịch sử vẫn giải mã hoặc xác minh được. |
-| **Đình chỉ/thu hồi** | Dựa vào ID để xác định phạm vi khóa và đối tượng chịu tác động. | Chặn dùng sai mục đích; riêng chứng chỉ còn cần cơ chế thu hồi tin cậy. |
-| **Hủy** | Từ danh mục ID xác định bản sao, ciphertext và backup còn phụ thuộc. | Chỉ hủy khi đã đáp ứng chính sách lưu trữ, khôi phục và ứng phó sự cố. |
+| **Generation** | Assign a non-colliding ID within KMS scope or register the key object's ID. | Traceable owner, algorithm, purpose, and creation date without exposing key material. |
+| **Activation/Provisioning** | Workloads only look up and use authorized IDs. | IAM/KMS policies restrict actions, tenant, environment, and context. |
+| **Usage** | Attach appropriate ID/version into ciphertext or signature metadata. | Durable format and decryption/verification with the right algorithm. |
+| **Rotation** | New alias points to active key, or increment version per KMS model. | New tasks use the new key; history remains decryptable or verifiable. |
+| **Suspension/Revocation** | Rely on ID to identify key scope and impacted objects. | Block misuse; certificates additionally require trust revocation mechanisms. |
+| **Destruction** | Use ID inventory to locate remaining dependent copies, ciphertexts, and backups. | Destroy only when retention, recovery, and incident response policies are met. |
 
-Ví dụ với chữ ký số: khi dịch vụ tạo khóa ký mới có `kid=sign-2026-11`, nó bắt đầu ký token mới bằng private key mới và công bố public key tương ứng trong JWKS. Trong thời gian chuyển đổi, JWKS có thể cần giữ public key cũ để xác minh token chưa hết hạn. Khi đã qua thời gian hợp lệ, có thể ngừng công bố khóa công khai cũ theo chính sách. Việc tiếp tục dùng public key để **xác minh** không có nghĩa private key cũ còn được phép **ký mới**. Nếu private key bị lộ, quy trình ứng phó và thu hồi phải xử lý riêng, không chờ hết hạn thông thường.
+Example with digital signatures: when a service creates a new signing key with `kid=sign-2026-11`, it starts signing new tokens with the new private key and publishes the corresponding public key in JWKS. During the transition period, JWKS may need to retain the old public key to verify unexpired tokens. Once past the validity window, publication of the old public key can cease per policy. Continuing to use the public key to **verify** does not mean the old private key is still allowed to **sign new tokens**. If the private key is compromised, incident response and revocation must handle it separately without waiting for normal expiration.
 
-## 9. Checklist áp dụng trong hệ thống thật
+## 9. Checklist for Applying in Real Systems
 
-Trước khi đưa key ID vào schema, API hoặc protocol, hãy xác nhận:
+Before introducing a key ID into a schema, API, or protocol, confirm:
 
-1. **Phạm vi:** Đã nêu key ID duy nhất ở cấp nào (provider/account/tenant/issuer/environment)?
-2. **Nguồn:** Định danh do KMS tạo, nhóm bảo mật đăng ký hay do dữ liệu bên ngoài cung cấp? Mỗi nguồn được tin đến đâu?
-3. **Bền vững:** Sau rotation, đổi alias và khôi phục backup, hệ thống có thể tìm đúng khóa/phiên bản cũ không?
-4. **Phân quyền:** Biết key ID có bị nhầm thành quyền dùng khóa không? IAM/policy có kiểm tra chính xác cả chủ thể và hành động?
-5. **Thông tin mật mã:** Có lưu đủ `algorithm`, nonce/IV, tag, key reference, wrapper metadata và định dạng AAD để giải mã có xác thực không?
-6. **Chữ ký số:** Với JWS/JWT, có ràng buộc `kid` với issuer/JWKS đáng tin cậy, thuật toán, claim và chính sách chấp nhận khóa không?
-7. **Kiểm toán:** Log sự kiện chứa key ID/phiên bản và kết quả nhưng tránh secret, plaintext hoặc dữ liệu cá nhân không cần thiết?
-8. **Thu hồi/hủy:** Có thống kê được những bản mã, bản backup và đối tượng xác minh vẫn phụ thuộc vào khóa này?
+1. **Scope:** At what level is the key ID guaranteed unique (provider/account/tenant/issuer/environment)?
+2. **Origin:** Is the identifier KMS-generated, security-team-registered, or externally supplied? How much is each source trusted?
+3. **Durability:** After rotation, alias repointing, and backup restore, can the system still find the exact old key/version?
+4. **Authorization:** Is knowing the key ID confused with permission to use the key? Do IAM/policies accurately check both subject and action?
+5. **Cryptographic info:** Are `algorithm`, nonce/IV, tag, key reference, wrapper metadata, and AAD format stored sufficiently for authenticated decryption?
+6. **Digital signatures:** For JWS/JWT, is `kid` bound to a trusted issuer/JWKS, algorithm, claims, and key acceptance policy?
+7. **Auditing:** Do event logs include key ID/version and outcome while avoiding secrets, plaintext, or unnecessary personal data?
+8. **Revocation/Destruction:** Have all ciphertexts, backups, and verifiers still depending on this key been inventoried?
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Tại sao chỉ có `keyId` thì không thể giải mã dữ liệu? Điều gì bảo đảm người gọi được phép dùng khóa?
-2. Nếu alias `current` đổi từ khóa A sang B, metadata của bản mã tạo bằng A cần chứa gì để còn giải mã được?
-3. Trong JWT, `kid` giúp làm gì? Vì sao một token có `kid` khớp trong JWKS vẫn chưa tự động hợp lệ?
-4. Sự khác nhau giữa `CKA_ID` hoặc handle của HSM với key ID của KMS là gì?
-5. Vì sao một khóa đã ngừng mã hóa mới vẫn có thể cần được giữ lại? Định danh giúp tìm những phụ thuộc nào trước khi hủy?
+1. Why can data not be decrypted with `keyId` alone? What ensures the caller is permitted to use the key?
+2. If `alias/current` switches from key A to B, what must metadata of ciphertext created with A contain so it remains decryptable?
+3. In JWT, what does `kid` help with? Why is a token with a matching `kid` in JWKS not automatically valid?
+4. What is the difference between an HSM's `CKA_ID` or handle and a KMS key ID?
+5. Why might a key retired from new encryption still need to be retained? What dependencies does the identifier help locate before destruction?
 
-**Ghi nhớ:** **Key ID là công cụ định tuyến và truy vết khóa, không phải bằng chứng xác thực hay quyền truy cập.** Thiết kế tốt phải gắn key ID với phạm vi tin cậy, chính sách sử dụng, metadata phiên bản và vòng đời của dữ liệu mà khóa bảo vệ.
+**Remember:** **A key ID is a tool for key routing and traceability, not proof of authentication or access permission.** Good design must bind the key ID to trust scope, usage policies, version metadata, and the lifecycle of the data the key protects.

@@ -1,107 +1,107 @@
-# Xử lý kết nối đến domain mới xuất hiện
+# Handling Connections to Newly Observed Domains
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **domain mới được hệ thống quan sát (newly observed domain)**, **domain mới đăng ký (newly registered domain, NRD)**, **domain mới xuất hiện trong một nhóm workload** và **địa chỉ IP mới**. Biết vì sao những nhãn này không đồng nghĩa “domain độc hại”.
-2. Giải thích vai trò của **DNS telemetry, proxy/SWG, firewall, TLS metadata, passive DNS, RDAP, Certificate Transparency, threat intelligence, EDR và ứng dụng** trong việc phát hiện và xác minh một kết nối đến domain lạ.
-3. Chuẩn hóa tên miền đúng ngữ cảnh: FQDN, chữ hoa/thường, dấu chấm cuối, IDNA/Punycode, subdomain, CNAME, **Public Suffix List** và domain đăng ký thực tế; tránh nhầm `example.co.uk` với `co.uk`.
-4. Thiết kế quy trình **thu thập → chuẩn hóa → so baseline → làm giàu dữ liệu → xếp rủi ro → quyết định → thực thi → xác minh → theo dõi/đóng case** có khả năng kiểm toán.
-5. Phân tích dấu hiệu **phishing, domain giả mạo, malware C2, DGA, fast flux, DNS tunneling và data exfiltration**, đồng thời biết giới hạn, false positives và mức tin cậy của từng chỉ báo.
-6. Thiết kế quyết định theo nguồn và mức nhạy cảm dữ liệu: **allow, block, quarantine, require review, inspect khi được phép, monitor và time-bound exception**; không tự mở Internet cho mọi workload.
-7. Phòng tránh bypass qua **direct IP, DoH/DoT, ECH, QUIC/HTTP/3, IPv6, CDN/shared hosting, proxy exceptions, private routing và alternate egress gateways**.
-8. Lập bộ test **positive/negative**, đánh giá detection latency, telemetry coverage, policy drift và khả năng phục hồi khi DNS/threat intelligence/proxy bị lỗi.
-9. Viết mô hình phân loại **Python hoàn toàn ngoại tuyến**, đọc risk factors mà không phát DNS query, không tải threat feed và không gửi dữ liệu ra mạng.
-10. Xây runbook điều tra và xử lý sự cố phù hợp với bảo mật mạng, kiểm soát egress và chống thất thoát dữ liệu.
+1. Distinguish **newly observed domain (NOD)**, **newly registered domain (NRD)**, **domain newly seen within a workload group**, and **new IP address**. Understand why these labels do not automatically mean "malicious domain".
+2. Explain the role of **DNS telemetry, proxy/SWG, firewall, TLS metadata, passive DNS, RDAP, Certificate Transparency, threat intelligence, EDR, and applications** in detecting and verifying connections to unfamiliar domains.
+3. Normalize domain names in context: FQDN, case sensitivity, trailing dot, IDNA/Punycode, subdomains, CNAME, **Public Suffix List**, and actual registered domain; avoid confusing `example.co.uk` with `co.uk`.
+4. Design an auditable pipeline of **collection → normalization → baseline comparison → enrichment → risk ranking → decision → enforcement → verification → monitoring/case closure**.
+5. Analyze signals of **phishing, lookalike domains, malware C2, DGA, fast flux, DNS tunneling, and data exfiltration**, while understanding each indicator's limits, false positives, and confidence level.
+6. Design decisions by source and data sensitivity: **allow, block, quarantine, require review, inspect when permitted, monitor, and time-bound exception**; never open arbitrary Internet access to all workloads.
+7. Prevent bypasses via **direct IP, DoH/DoT, ECH, QUIC/HTTP/3, IPv6, CDN/shared hosting, proxy exceptions, private routing, and alternate egress gateways**.
+8. Build **positive/negative** test suites, evaluate detection latency, telemetry coverage, policy drift, and resilience when DNS/threat intelligence/proxies fail.
+9. Write a **completely offline Python** classification model reading risk factors without emitting DNS queries, downloading threat feeds, or sending network traffic.
+10. Build an investigation and incident response runbook aligned with network security, egress control, and data loss prevention.
 
-## 1. Vấn đề: tại sao kết nối tới domain chưa từng gặp cần được xét?
+## 1. The Problem: Why Do Connections to Unseen Domains Need Evaluation?
 
-Một mạng công ty hàng ngày giao tiếp với hàng nghìn tên miền. Nhiều tên miền mới là **hợp pháp**: SaaS bổ sung subdomain, CDN đổi host, API đối tác mới, dịch vụ cập nhật phần mềm hoặc chiến dịch marketing. Nhưng tên miền mới cũng có thể xuất hiện khi:
+An enterprise network communicates with thousands of domains daily. Many newly encountered domains are **legitimate**: SaaS providers adding subdomains, CDNs rotating edge hosts, new partner APIs, software update endpoints, or marketing campaigns. Yet new domains can also appear when:
 
-- Một email lừa đảo đưa người dùng tới trang đăng nhập giả.
-- Workload bị compromise tìm cách liên hệ hạ tầng **command-and-control (C2)**.
-- Mã độc tạo tên miền bằng **domain generation algorithm (DGA)**.
-- Ứng dụng hoặc nhân viên vô tình gửi dữ liệu nhạy cảm tới bên thứ ba chưa phê duyệt.
-- Một thư viện mới thêm telemetry, quảng cáo, dependency tải từ endpoint lạ.
-- Kẻ tấn công dùng domain mới như điểm trung chuyển, DNS tunneling hoặc exfiltration.
+- A phishing email steers a user to a fake login page.
+- A compromised workload attempts to reach **command-and-control (C2)** infrastructure.
+- Malware generates domains using a **domain generation algorithm (DGA)**.
+- An application or employee accidentally sends sensitive data to an unapproved third party.
+- A newly added library introduces telemetry, ads, or dependencies fetched from an unfamiliar endpoint.
+- An attacker uses a new domain for staging, DNS tunneling, or exfiltration.
 
-Vấn đề của đội bảo mật không phải “**tự động chặn mọi domain lần đầu được thấy**”, mà là **xử lý kết nối chưa có lịch sử đáng tin theo rủi ro, business need, danh tính nguồn và loại dữ liệu**.
+The security team's goal is not to "**automatically block every domain seen for the first time**", but to **handle connections lacking trusted history based on risk, business need, source identity, and data sensitivity**.
 
-Ví dụ cùng một tên miền mới `api.vendor.example.test`:
+Consider the exact same new domain `api.vendor.example.test`:
 
-| Nguồn | Mục đích | Dữ liệu | Hành động dự kiến |
+| Source | Purpose | Data | Expected Action |
 |---|---|---|---|
-| Workload thanh toán đã phê duyệt | Gọi API đối tác mới có change ticket | Business transaction theo scope | Có thể cho phép sau xác minh danh tính đích, quyền và review |
-| Database chứa PII | Upload một file nén lớn | Restricted | Chặn và điều tra |
-| Endpoint nhân viên | Mở đường dẫn từ email không mong đợi | Chưa rõ | Xét phishing context, cô lập trình duyệt hoặc cảnh báo |
-| Máy build CI | Download dependency từ registry có thay đổi chính thức | Artifact | Kiểm vendor release/source, ký số và allowlist |
-| Thiết bị EDR quarantined | Liên hệ cùng domain | Không rõ | Chặn đường ra không cần, dùng runbook incident |
+| Approved payments workload | Calls new partner API with change ticket | Scoped business transaction | May allow after verifying destination identity, permissions, and review |
+| Database containing PII | Uploads a large compressed archive | Restricted | Block and investigate |
+| Employee endpoint | Opens a link from an unexpected email | Unknown | Check phishing context, isolate browser, or alert |
+| CI build runner | Downloads dependency from updated official registry | Artifact | Verify vendor release/source, signature, and allowlist |
+| EDR-quarantined device | Contacts the same domain | Unknown | Block unneeded outbound paths; execute incident runbook |
 
-Cùng một domain không tạo cùng một kết quả cho mọi nguồn. Bài thuộc chương **Kiểm soát egress và chống thất thoát dữ liệu** của module `SECURITY_NETWORK_SECURITY`: kết hợp phân đoạn, firewall, VPN/ZTNA, IDS/IPS, DNS, xác thực kết nối và cloud security để tạo **hàng rào trước khi dữ liệu hoặc lệnh đi qua trust boundary**.
+One domain does not produce the same verdict for every source. This lesson belongs to the **Egress Controls and Data Loss Prevention** chapter of `SECURITY_NETWORK_SECURITY`: combining segmentation, firewalls, VPN/ZTNA, IDS/IPS, DNS, connection authentication, and cloud security to establish **barriers before data or commands cross a trust boundary**.
 
-> **Nguyên tắc nền tảng:** *Mới* là một tín hiệu cần tìm hiểu, không phải một bản án. *Đã tồn tại lâu* cũng không chứng minh an toàn. Chỉ cho phép traffic khi **đích, nguồn, mục đích, đường đi và quyền dữ liệu** đáp ứng chính sách hiện hành.
+> **Foundational principle:** *New* is a signal warranting investigation, not a verdict. *Old* also does not prove safety. Permit traffic only when **destination, source, purpose, path, and data permissions** satisfy current policy.
 
-## 2. Các định nghĩa “mới” không được đánh đồng
+## 2. Definitions of "New" That Must Not Be Equated
 
-| Thuật ngữ | Cách xác định | Điều không thể kết luận |
+| Term | How Determined | What Cannot Be Concluded |
 |---|---|---|
-| **Newly observed domain (NOD)** | Lần đầu được một sensor/hệ thống thấy theo phạm vi và retention | Domain vừa mới đăng ký |
-| **New-to-organization** | Trước đó chưa có trong log/baseline tổ chức | Không từng xuất hiện trên Internet |
-| **New-to-workload/user** | Nguồn cụ thể chưa từng liên hệ domain này | Toàn tổ chức chưa dùng |
-| **Newly registered domain (NRD)** | Bằng chứng vòng đời đăng ký gần đây từ registry/RDAP/feed thích hợp | Domain độc hại hoặc chưa từng có traffic |
-| **Newly delegated/activated** | Thay đổi DNS/NS/zone, hoặc lần đầu quan sát sử dụng | Thời điểm đăng ký mới |
-| **Newly resolved IP** | Domain nay trả IP hoặc IPv6 mới | Tên miền có mới không |
-| **Newly issued certificate** | Certificate mới xuất hiện trong CT/PKI logs | Domain mới đăng ký hay certificate đã được deploy |
-| **New subdomain** | Tên dưới một parent domain mới xuất hiện trong telemetry | Registered domain parent mới |
-| **First seen in passive DNS** | Nguồn passive DNS ghi nhận resolution đầu tiên | First registration time hoặc first global use |
-| **Unknown reputation** | Không có verdict từ feed/engine | Không có rủi ro hoặc được phép |
+| **Newly observed domain (NOD)** | First seen by a sensor/system within its scope and retention | That the domain was just registered |
+| **New-to-organization** | Previously absent from organizational logs/baselines | That it never appeared on the Internet before |
+| **New-to-workload/user** | That specific source never contacted the domain previously | That the whole organization has never used it |
+| **Newly registered domain (NRD)** | Recent registration lifecycle evidence from appropriate registry/RDAP/feed | That the domain is malicious or had zero traffic |
+| **Newly delegated/activated** | DNS/NS/zone change, or first observed live usage | Recent original registration time |
+| **Newly resolved IP** | Domain now returns a new IPv4 or IPv6 address | Whether the domain name itself is new |
+| **Newly issued certificate** | New cert appears in CT/PKI logs | Whether domain is newly registered or cert was just deployed |
+| **New subdomain** | Label under an existing parent domain newly seen in telemetry | That the registered parent domain is new |
+| **First seen in passive DNS** | Passive DNS source records its first resolution | Global first registration time or global first use |
+| **Unknown reputation** | No verdict returned by feeds/engines | Zero risk or authorized |
 
-### 2.1. First seen luôn có phạm vi
+### 2.1. First Seen Always Has a Scope
 
-Một hệ thống ghi `first_seen=2026-11-28` phải diễn giải rõ **“first seen ở đâu?”**:
+A system recording `first_seen=2026-11-28` must clarify **"first seen where?"**:
 
-- Trên DNS recursive resolver công ty.
-- Trên SWG/proxy của một chi nhánh.
-- Trên một Pod/namespace.
-- Trên một endpoint EDR.
-- Trong một passive DNS provider.
-- Trong một feed domain intelligence thương mại.
+- On the corporate recursive DNS resolver.
+- On one branch office's SWG/proxy.
+- On a single Pod/namespace.
+- On one EDR endpoint.
+- In a passive DNS provider.
+- In a commercial domain intelligence feed.
 
-Các nguồn khác nhau có **coverage và retention** khác nhau. Nếu hệ thống chỉ giữ log 30 ngày, một domain dùng cách đây hai năm nhưng không dùng 30 ngày gần đây sẽ lại trở thành “new-to-observation-window”.
+Different sources differ in **coverage and retention**. If logs retain only 30 days, a domain used two years ago but inactive during the past 30 days reappears as "new-to-observation-window".
 
-**Không khẳng định một first-seen timestamp trong log doanh nghiệp là ngày domain được đăng ký.**
+**Never assert that a first-seen timestamp in enterprise logs equals the domain registration date.**
 
-### 2.2. Ví dụ về ba mốc thời gian khác nhau
+### 2.2. Example of Three Distinct Timestamps
 
 ```text
-2026-10-03  Domain được đăng ký (theo dữ liệu registry nếu đáng tin).
-2026-11-10  Certificate xuất hiện trong CT log.
-2026-11-28  Một workload của tổ chức lần đầu hỏi DNS domain.
+2026-10-03  Domain registered (per trustworthy registry data).
+2026-11-10  Certificate appears in CT log.
+2026-11-28  An organizational workload queries DNS for the domain for the first time.
 ```
 
-Các mốc này trả lời ba câu hỏi khác nhau:
+These milestones answer three different questions:
 
-- Tuổi đăng ký: khoảng từ ngày đăng ký đến thời điểm hiện tại.
-- Tuổi certificate: khoảng thời gian từ issuance/observation, không phải tuổi domain.
-- Tuổi quan sát trong tổ chức: khi lưu lượng xuất hiện lần đầu trong **phạm vi đo**.
+- Registration age: elapsed time from registration to present.
+- Certificate age: elapsed time since issuance/CT observation, not domain age.
+- Organizational observation age: when traffic first appeared inside the **measurement scope**.
 
-Không dùng ngày của certificate để thay ngày đăng ký khi dữ liệu registry không có.
+Never substitute certificate issuance date for registration date when registry data is unavailable.
 
-### 2.3. Domain mới không đồng nghĩa domain đích thực
+### 2.3. New Hostname Does Not Equal True Final Destination
 
-Một request tới hostname mới có thể:
+A request targeting a new hostname may:
 
-- Đi qua CNAME tới CDN đã biết.
-- Kết thúc tại proxy hoặc SaaS chung nhiều tenants.
-- Có redirect từ website hợp pháp sang domain độc hại.
-- Có HTTPS certificate tên khác do cấu hình server hoặc multi-tenant host.
-- Phát DNS query nhưng **không bao giờ mở kết nối** do timeout, sandbox scan hay blocked DNS.
-- Có kết nối thành công nhưng ứng dụng trả 403 do authorization.
+- Traverse a CNAME to a well-known CDN.
+- Terminate at a shared multi-tenant proxy or SaaS platform.
+- Redirect from a legitimate site to a malicious domain.
+- Present an HTTPS certificate with another SAN due to server config or multi-tenant hosting.
+- Emit a DNS query yet **never open a connection** due to timeout, sandbox scan, or blocked DNS.
+- Complete a TCP/TLS connection yet fail with HTTP 403 due to authorization.
 
-Cần giữ **chuỗi sự kiện** để phân biệt query, resolution, TCP/QUIC handshake, TLS validation, HTTP response và data transfer.
+Retain the **event chain** to separate query, resolution, TCP/QUIC handshake, TLS validation, HTTP response, and data transfer.
 
-## 3. Sơ đồ thu thập, quyết định và thực thi
+## 3. Collection, Decision, and Enforcement Architecture
 
 ```mermaid
 flowchart LR
@@ -121,40 +121,40 @@ flowchart LR
     CASE --> EVID
 ```
 
-Đây là **kiến trúc logic**, không quy định một vendor hoặc cho rằng tất cả nguồn telemetry đều có mặt. Cần phân rõ:
+This is a **logical architecture**, neither mandating a specific vendor nor assuming all telemetry sources exist. Separate clearly:
 
-- **Sensor/collector:** ghi nhận truy vấn/kết nối.
-- **Normalizer:** chuẩn hóa tên, mốc thời gian, identity, trust zone.
-- **Enrichment:** thêm evidence về domain từ nguồn đã duyệt.
-- **Policy decision point (PDP):** kết hợp nguồn/đích/nguy cơ/business policy.
-- **Policy enforcement point (PEP):** DNS, firewall, SWG, egress gateway, application hoặc SaaS control thật sự chặn/cho.
-- **Case management:** quản lý triage, exception và audit.
-- **Verification:** kiểm traffic thực, không chỉ thấy policy đã xuất bản.
+- **Sensor/collector:** records queries/connections.
+- **Normalizer:** standardizes names, timestamps, identities, trust zones.
+- **Enrichment:** attaches domain evidence from approved sources.
+- **Policy decision point (PDP):** combines source/destination/risk/business policy.
+- **Policy enforcement point (PEP):** DNS, firewall, SWG, egress gateway, application, or SaaS control that enforces allow/deny.
+- **Case management:** manages triage, exceptions, and audits.
+- **Verification:** validates real traffic behavior, not just published policy manifests.
 
-### 3.1. Đặt collector ở vị trí có ý nghĩa
+### 3.1. Placing Collectors Where They Matter
 
-Ở client: DNS queries, proxy requests, endpoint process tree, browser protection.
+At clients: DNS queries, proxy requests, endpoint process trees, browser protections.
 
-Ở server: host firewall, workload identity, destination flows, application audit.
+At servers: host firewalls, workload identities, destination flows, application audits.
 
-Ở cloud: VPC/VNet flow logs, NAT/egress gateway, network firewall và load balancer logs.
+In the cloud: VPC/VNet flow logs, NAT/egress gateways, network firewalls, and load balancer logs.
 
-Ở Kubernetes: pod/namespace identity từ CNI, NodeLocal DNS/CoreDNS logs, mesh egress và hostNetwork/sidecar-bypass paths.
+In Kubernetes: Pod/namespace identity from CNI, NodeLocal DNS/CoreDNS logs, mesh egress, and `hostNetwork`/sidecar-bypass paths.
 
-**Chỉ có DNS log** có thể biết client đã hỏi tên nhưng không biết client đã kết nối/đã gửi dữ liệu. **Chỉ có NAT log** có thể biết IP/port ngoài nhưng không biết hostname hoặc process gốc.
+**DNS logs alone** show a client queried a name without proving it connected or transmitted data. **NAT logs alone** show an external IP/port without identifying the hostname or originating process.
 
-### 3.2. Hai loại nguồn phát hiện
+### 3.2. Two Detection Paths
 
-- **Near-real-time path:** DNS policy/SWG/firewall đánh giá trong hoặc gần lúc kết nối, có khả năng deny ngay.
-- **Out-of-band analytics:** SIEM/NDR/EDR correlation/threat hunting nhìn lại nhiều event rồi đưa ra block/update policy.
+- **Near-real-time path:** DNS policies/SWG/firewalls evaluate at or near connection time, enabling immediate blocks.
+- **Out-of-band analytics:** SIEM/NDR/EDR correlation and threat hunting review events retrospectively and push updated blocks/policies.
 
-Không hứa **“block trong 0 giây”** nếu phát hiện sau khi network session đã mở; phải có biện pháp thu hồi active sessions/incident containment khi cần.
+Never promise **"0-second blocking"** if detection runs after network sessions already opened; include mechanisms to revoke active sessions and contain incidents when needed.
 
-## 4. Từ FQDN đến registered domain: chuẩn hóa đúng mới so sánh đúng
+## 4. From FQDN to Registered Domain: Accurate Normalization Enables Accurate Matching
 
-### 4.1. Chuỗi nhập có thể là URL, hostname, SNI hoặc DNS QNAME
+### 4.1. Input Strings Can Be URLs, Hostnames, SNIs, or DNS QNAMEs
 
-Ví dụ:
+Example:
 
 ```text
 Input URL:      https://Login.Example.TEST:443/verify
@@ -164,105 +164,105 @@ Parent domain:  example.test
 HTTP authority: login.example.test:443
 ```
 
-Các trường này **không tương đương**. Một URL có path/query, authority có thể chứa port, QNAME có trailing dot, trong khi SNI chứa tên server mà client dùng trong TLS handshake (không nhất thiết hiện diện/quan sát được).
+These fields are **not equivalent**. A URL includes path/query, authority can carry a port, QNAME carries a trailing dot, and SNI contains the server name sent by the client during TLS handshake (which isn't always present or observable).
 
-Không nên lưu một chuỗi raw làm cả domain, URL, HTTP Host, TLS SNI và IP literal.
+Never store one raw string interchangeably as domain, URL, HTTP Host, TLS SNI, and IP literal.
 
-### 4.2. Normalization cơ bản
+### 4.2. Core Normalization Rules
 
-1. Xác định **loại input**: DNS name, URL, proxy CONNECT authority, certificate SAN hay address.
-2. Với URL: dùng parser đúng chuẩn để lấy **hostname**, không cắt chuỗi tùy tiện theo `/` hoặc `@`.
-3. Xử lý **dấu chấm cuối** trong FQDN với ý nghĩa DNS.
-4. DNS names không phân biệt chữ hoa/chữ thường theo phần lớn xử lý thông dụng; dùng chuẩn hóa nhất quán.
-5. Với tên Unicode: xử lý IDNA/Punycode theo library/chuẩn phù hợp, ghi representation đã kiểm chứng; không dùng chuỗi confusable để suy identity.
-6. Xác minh cú pháp, độ dài labels/FQDN, tên đặc biệt và IP literals theo policy.
-7. Xác định **registered domain (eTLD+1)** bằng **Public Suffix List (PSL)** cập nhật — không cắt lấy hai labels cuối một cách máy móc.
-8. Giữ **full hostname** lẫn registered domain để phân biệt một subdomain lạ dưới domain lớn.
-9. Tránh tự động biến mọi wildcard như `*.example.test` thành trust cho toàn bộ descendants.
-10. Lưu raw input tối thiểu có kiểm soát để forensic/correlation, tránh ghi URL chứa tokens.
+1. Identify **input type**: DNS name, URL, proxy CONNECT authority, certificate SAN, or address.
+2. For URLs, use a standards-compliant parser to extract **hostname** rather than splitting naively on `/` or `@`.
+3. Handle the **trailing dot** in FQDNs according to DNS semantics.
+4. DNS names are case-insensitive in standard processing; apply consistent canonicalization.
+5. For Unicode names: apply IDNA/Punycode using an appropriate library/standard and retain verified representations; never infer identity from visually confusable strings.
+6. Validate syntax, label/FQDN length limits, special-use names, and IP literals per policy.
+7. Extract the **registered domain (eTLD+1)** using an updated **Public Suffix List (PSL)**—never blindly slice the last two labels.
+8. Retain **both full hostname and registered domain** to spot unfamiliar subdomains under large domains.
+9. Avoid automatically expanding `*.example.test` wildcards into blanket trust for all descendants.
+10. Store minimal controlled raw inputs for forensics/correlation, avoiding logging URLs containing tokens.
 
-### 4.3. Public Suffix List là gì?
+### 4.3. What Is the Public Suffix List?
 
-Với `a.b.example.co.uk`, registered domain có thể là `example.co.uk` chứ không phải `co.uk`. Nhưng với nhà cung cấp multi-tenant, các **private suffix rules** trong PSL ảnh hưởng cách xác định ranh giới đăng ký. Hệ thống cần thống nhất:
+In `a.b.example.co.uk`, the registered domain is `example.co.uk`, not `co.uk`. Additionally, for multi-tenant providers, **private suffix rules** in the PSL affect how registration boundaries are drawn. Systems must agree on:
 
-- Dùng PSL ICANN section hay cả private section theo mục đích.
-- Phiên bản PSL và lần cập nhật cuối.
-- Phạm vi key cho risk score: full FQDN, eTLD+1 hay cả hai.
-- Những parent domains có thể chứa subdomains do khách hàng tự tạo.
+- Whether to use the ICANN section only or include the private section per use case.
+- PSL version and last update timestamp.
+- Risk-scoring key scope: full FQDN, eTLD+1, or both.
+- Which parent domains host customer-created subdomains.
 
-**Registered domain không luôn đồng nghĩa “business owner”**. Một SaaS domain/hosting provider có thể phục vụ nhiều tenant dưới các subdomains khác nhau.
+**Registered domain does not always mean "business owner".** One SaaS or hosting domain may serve thousands of independent tenants on subdomains.
 
-### 4.4. IDNA, Punycode và chữ tương tự nhau
+### 4.4. IDNA, Punycode, and Confusable Characters
 
-Tên miền có thể dùng các ký tự Unicode trông giống tên thương hiệu (homograph). Trong phân tích:
+Domains can embed Unicode characters resembling brand names (homographs). During analysis:
 
-- Giữ biểu diễn ASCII IDNA và Unicode an toàn khi cần xem xét.
-- Dùng thư viện IDNA/UTS #46 phù hợp với ứng dụng và quy tắc hiện hành.
-- Không chỉ lowercase Unicode rồi coi đã canonicalized chính xác.
-- Gắn warning khi hostname dễ gây nhầm lẫn với protected brand, không kết luận attack chỉ vì có non-ASCII.
-- Không dựa vào hiển thị bằng mắt để xác minh ownership.
+- Preserve both ASCII IDNA and safe Unicode representations for review.
+- Use an IDNA/UTS #46 library aligned with the browser/identity rules under evaluation.
+- Never merely lowercase Unicode and treat it as properly canonicalized.
+- Flag warnings when a hostname resembles protected brands, without declaring an attack purely from non-ASCII characters.
+- Never rely on visual inspection alone to verify ownership.
 
-**Mã Python standard library `"idna"` codec có lịch sử semantics khác IDNA2008 hiện đại**; production nên dùng giải pháp IDNA được cập nhật phù hợp với trình duyệt/identity policy đang kiểm tra.
+**Python's built-in `"idna"` codec follows older semantics than modern IDNA2008**; production pipelines should use an updated IDNA implementation matching modern browsers and policies.
 
-### 4.5. CNAME và các bản ghi alias
+### 4.5. CNAME and Alias Records
 
-Một chuỗi phân giải có thể là:
+A resolution chain may look like:
 
 ```text
 api.new-vendor.example.test
     CNAME edge.cdn-provider.example.test
-        A    198.51.100.42  (địa chỉ minh họa)
-        AAAA 2001:db8::42  (địa chỉ minh họa)
+        A    198.51.100.42  (illustrative address)
+        AAAA 2001:db8::42  (illustrative address)
 ```
 
-Cần lưu:
+Retain:
 
-- Hostname client yêu cầu.
-- CNAME chain và đích cuối nếu DNS cho phép quan sát.
-- Trả lời A/AAAA, TTL và resolver/source.
-- Port/protocol, TLS server identity và proxy authority khi có.
-- Threat intel cho **source name** và **DNS answer/IP**, không thay lẫn.
-- IPv4 và IPv6 routes/capabilities.
+- The hostname requested by the client.
+- The CNAME chain and final target where DNS permits visibility.
+- Returned A/AAAA records, TTLs, and resolver/source.
+- Port/protocol, TLS server identity, and proxy authority when present.
+- Threat intel separately for **source name** and **DNS answer/IP**, never conflating them.
+- IPv4 and IPv6 routes/capabilities.
 
-Một IP/CDN dùng chung nhiều domain **không nên bị block hàng loạt** chỉ vì một hostname trong đó đáng ngờ nếu chính sách có cách chặn theo host/tenant an toàn hơn. Trường hợp chỉ có firewall L3/L4, cần đánh giá phạm vi ảnh hưởng của IP deny.
+An IP/CDN shared across many domains **should not be blanket-blocked** solely because one hostname is suspicious if host/tenant-specific controls exist. Where only L3/L4 firewalls exist, assess blast radius before blocking shared IPs.
 
-## 5. Thu thập bằng chứng domain age và danh tiếng
+## 5. Gathering Domain Age and Reputation Evidence
 
-### 5.1. Những nguồn enrichment
+### 5.1. Enrichment Sources
 
-| Nguồn | Có thể cho biết | Giới hạn điển hình |
+| Source | What It Can Tell You | Typical Limitations |
 |---|---|---|
-| **RDAP / registry data** | Registrar, domain registration/renewal events, status theo TLD | Privacy redaction, dữ liệu chậm/thiếu, clock và lifecycle khác TLD |
-| **Passive DNS** | Quan hệ domain↔IP, first/last observed, historical resolution | Coverage/retention/sampling khác nhau |
-| **Certificate Transparency (CT)** | Chứng thư đã được ghi vào log, SAN names, issuance context | Certificate không chứng minh ownership đáng tin hay active use |
-| **DNS resolver logs** | Cụm nội bộ có ai hỏi hostname vào lúc nào | Query không đồng nghĩa kết nối hay data transfer |
-| **SWG/forward proxy logs** | Client identity, requested authority/URL nếu nhìn được, decision, bytes | CONNECT tunnel có thể không thấy payload |
-| **Firewall/NDR/VPC flow logs** | Source/dest IP/port/protocol/bytes/time, action theo thiết bị | NAT/shared IP không tự cho hostname/process |
-| **EDR** | Process/binary/user tạo kết nối, endpoint posture, alerts | Coverage/OS support và độ trễ |
-| **Threat intelligence feeds** | Domain category, IOC associations, confidence, timestamps | False positives, stale feeds, collection bias |
-| **DNS security / RPZ** | Policy queries bị block/sinkhole và reason | Không chứng minh mọi direct-IP path được chặn |
-| **Application/SaaS audit** | Upload/share/export actions, tenant/account/business role | Không thấy mọi protocol/hệ thống ngoài tích hợp |
+| **RDAP / registry data** | Registrar, domain registration/renewal events, status per TLD | Privacy redaction, lag/missing fields, lifecycle differences across TLDs |
+| **Passive DNS** | Domain↔IP mappings, first/last observed, historical resolutions | Coverage/retention/sampling bias |
+| **Certificate Transparency (CT)** | Logged certificates, SAN names, issuance context | Certificates prove neither trustworthy ownership nor live traffic |
+| **DNS resolver logs** | Who internally queried which hostname and when | Queries do not equal connections or data transfer |
+| **SWG/forward proxy logs** | Client identity, requested authority/URL if visible, decision, bytes | CONNECT tunnels hide payloads |
+| **Firewall/NDR/VPC flow logs** | Source/dest IP/port/protocol/bytes/time, device action | NAT/shared IPs omit hostnames/processes |
+| **EDR** | Process/binary/user opening connections, endpoint posture, alerts | Coverage/OS support and reporting lag |
+| **Threat intelligence feeds** | Domain categories, IOC associations, confidence, timestamps | False positives, stale feeds, collection bias |
+| **DNS security / RPZ** | Blocked/sinkholed policy queries and reasons | Doesn't prove direct-IP paths are blocked |
+| **Application/SaaS audit** | Upload/share/export actions, tenant/account/business role | Blind to other protocols or unintegrated apps |
 
-### 5.2. Ngày đăng ký không phải lúc nào cũng đủ chắc
+### 5.2. Registration Date Is Not Always Definitive
 
-- Domain có thể đổi chủ, được mua lại hoặc hết hạn rồi đăng ký lại.
-- RDAP event timeline có các semantics khác nhau theo registry.
-- Domain có thể mới đối với tổ chức nhưng được đăng ký từ lâu.
-- Nhà cung cấp có thể dùng subdomain mới dưới domain đăng ký lâu năm.
-- Threat actors có thể dùng domain lâu đời/compromised hoặc legitimate service.
-- Dữ liệu registry có thể bị hạn chế, trễ hoặc không có.
+- Domains change owners, get acquired, or expire and get re-registered.
+- RDAP event timelines carry varying semantics across registries.
+- A domain may be new to your organization while registered years ago.
+- Providers launch new subdomains under long-lived registered domains.
+- Threat actors abuse aged/compromised domains or legitimate services.
+- Registry data may be redacted, delayed, or missing.
 
-Nếu `registration_date` không đáng tin hoặc không có, **đừng tự tạo domain age = 0**. Hãy ghi `UNKNOWN` và mức tin cậy của enrichment.
+If `registration_date` is missing or unreliable, **never fabricate domain age = 0**. Record `UNKNOWN` alongside enrichment confidence.
 
-### 5.3. Certificate Transparency không là phán quyết an toàn
+### 5.3. Certificate Transparency Is Not a Safety Verdict
 
-Một chứng thư TLS có chữ ký hợp lệ chỉ hỗ trợ xác thực **tên và khóa** theo CA trust khi handshake đúng; nó không phê duyệt hoạt động của website.
+A validly signed TLS certificate helps verify **name and key** under CA trust during a proper handshake; it never endorses a site's intent.
 
-Một domain phishing có thể có certificate hợp lệ. Ngược lại, thiếu CT hit không chứng minh domain độc hại: log coverage, loại chứng thư và delay có thể ảnh hưởng.
+Phishing domains routinely hold valid certificates. Conversely, missing CT hits don't prove malice: log coverage, cert types, and ingestion lag all vary.
 
-### 5.4. Threat intelligence phải có nguồn và hạn dùng
+### 5.4. Threat Intelligence Must Carry Provenance and Expiry
 
-Một verdict nên lưu:
+A verdict record should preserve:
 
 ```json
 {
@@ -276,27 +276,27 @@ Một verdict nên lưu:
 }
 ```
 
-Dữ liệu trên là **mô phỏng**, không phải feed thật. `unknown` không bằng `benign`. Hệ thống cần biết khi nào verdict hết hạn và không để verdict cũ ghi đè cảnh báo mới.
+This is **simulated data**, not a live feed. `unknown` does not mean `benign`. Pipelines must track verdict expiry and ensure stale benign verdicts never suppress newer alerts.
 
-## 6. Tạo baseline: mới với ai, trong bao lâu?
+## 6. Establishing Baselines: New to Whom, and for How Long?
 
-### 6.1. Baseline nhiều cấp
+### 6.1. Multi-Tier Baselines
 
-Một pipeline hữu ích có thể theo dõi:
+An effective pipeline tracks novelty at several scopes:
 
-- **Global organization first seen:** domain chưa từng xuất hiện trong tổ chức trong thời gian lưu quan sát.
-- **Source zone first seen:** lần đầu ở segment production, finance, engineering.
-- **Workload first seen:** container/VM/job cụ thể lần đầu tạo kết nối tới host.
-- **Identity first seen:** user/service account cụ thể mới liên hệ đích.
-- **App category first seen:** lần đầu app process hoặc browser extension gọi host.
-- **Time-window novelty:** đích mới trong 24 giờ/7 ngày/30 ngày.
-- **Newly registered:** ngày đăng ký recent theo registry/feed riêng.
+- **Global organization first seen:** domain absent from organizational logs within retention.
+- **Source zone first seen:** first appearance in production, finance, or engineering segments.
+- **Workload first seen:** specific container/VM/job initiating contact for the first time.
+- **Identity first seen:** specific user/service account contacting the destination.
+- **App category first seen:** specific process binary or browser extension calling the host.
+- **Time-window novelty:** destination unseen in the past 24h / 7d / 30d.
+- **Newly registered:** recent registration date per independent registry/feed evidence.
 
-Một domain có thể là bình thường với nhân viên marketing nhưng **rất bất thường với server database**.
+A domain normal for marketing staff may be **highly anomalous for a database server**.
 
-### 6.2. Baseline cần vòng đời
+### 6.2. Baselines Need a Lifecycle
 
-Trạng thái thông dụng:
+Typical state transitions:
 
 ```text
 UNSEEN -> FIRST_OBSERVED -> TRIAGED
@@ -304,153 +304,153 @@ UNSEEN -> FIRST_OBSERVED -> TRIAGED
        -> REVALIDATE on expiry, threat changes or owner change
 ```
 
-Không biến danh sách `APPROVED` thành allowlist vĩnh viễn. Một đích hợp lệ hôm nay có thể đổi chủ, bị compromise hoặc không còn được nghiệp vụ sử dụng.
+Never turn `APPROVED` entries into eternal allowlists. A valid target today can change ownership, suffer compromise, or retire from business use.
 
-### 6.3. Vấn đề cold start
+### 6.3. The Cold-Start Problem
 
-Khi mới triển khai sensor hoặc đổi SIEM, hàng nghìn domain quen thuộc sẽ bị gắn “first seen”. Cần:
+Deploying a new sensor or swapping SIEMs flags thousands of familiar domains as "first seen". Mitigate by:
 
-1. Import baseline từ nguồn đã có nếu được phép và dữ liệu đủ chất lượng.
-2. Có **learning/report-only phase** phù hợp mức rủi ro.
-3. Dùng business allowlist từ owners, không tự allow toàn bộ “new” trong giai đoạn đầu.
-4. Phân biệt sensor mới với domain mới.
-5. Ghi `sensor_started_at` và log retention.
-6. Giữ hard block cho IOC/high-risk destinations ngay cả khi đang learning.
-7. Đo false positive rates và review rule trước khi enforce trên tất cả workloads.
+1. Importing baselines from authorized historical sources where data quality suffices.
+2. Running a risk-appropriate **learning/report-only phase**.
+3. Seeding business allowlists from owners instead of blanket-allowing all "new" domains initially.
+4. Separating sensor onboarding from genuine domain novelty.
+5. Recording `sensor_started_at` and retention horizons.
+6. Keeping hard blocks active for high-risk IOCs even during learning.
+7. Measuring false-positive rates and tuning rules prior to broad enforcement.
 
-### 6.4. Hostname mới dưới domain cũ
+### 6.4. New Hostnames Under Existing Domains
 
-`cdn-173.vendor.example.test` có thể xuất hiện hàng ngày do load balancing. Nếu policy đánh mỗi FQDN mới là nghiêm trọng, báo động sẽ quá tải.
+`cdn-173.vendor.example.test` may rotate daily via load balancing. Alerting critically on every new FQDN creates alert fatigue.
 
-Nhưng **subdomain ngẫu nhiên dài với lượng DNS queries rất lớn từ một server không có nhu cầu** có thể đáng điều tra. Phải kết hợp:
+Conversely, **long randomized subdomains with massive DNS query volume from an unlikely server** warrant investigation. Evaluate together:
 
 - Registered domain owner/tenant.
-- Pattern của subdomain và rate.
-- Source process và role.
-- CNAME/DNS response.
-- Dữ liệu bị trao đổi.
-- Historical behavior và vendor documentation.
+- Subdomain pattern and query rate.
+- Originating process and role.
+- CNAME/DNS answers.
+- Data volume exchanged.
+- Historical behavior and vendor docs.
 
-**Không tự allow tất cả subdomains của domain cũ**: một hosting platform có thể cho bên bất kỳ tự tạo subdomain.
+**Never automatically allow all subdomains of an old domain**: hosting platforms frequently let arbitrary third parties allocate subdomains.
 
-## 7. Những chỉ báo cần đặt trong ngữ cảnh
+## 7. Placing Indicators in Context
 
-### 7.1. Các nhóm tín hiệu
+### 7.1. Signal Categories
 
-| Nhóm | Ví dụ | Ghi chú |
+| Category | Examples | Notes |
 |---|---|---|
-| **Domain lifecycle** | NRD, mới active/first seen, mới đổi NS | Dễ sai nếu registry data trễ |
-| **Tên miền** | Lookalike thương hiệu, homoglyph, subdomain bất thường | Cần tránh false positives |
-| **DNS behavior** | NXDOMAIN bursts, domain distribution, queries có tần suất lạ | DNS tunneling/DGA không chứng minh chỉ từ một chỉ số |
-| **Infrastructure churn** | IP/ASN thay đổi nhanh, nhiều A/AAAA, TTL thấp | CDN hợp pháp cũng thay IP/TTL |
-| **Threat reputation** | Feed match có confidence/source/time | Feed có thể sai/cũ |
-| **Endpoint context** | EDR incident, process mới, unusual parent process | Sensor có giới hạn |
-| **Source sensitivity** | DB/secrets/finance/CI/AD/production admin | Mức độ rủi ro khác endpoint thông thường |
-| **Connection properties** | TCP/UDP, bytes out, frequency, rare hour | Backup/webhook hợp lệ có thể giống exfil |
-| **Proxy HTTP context** | Method/path/status, upload size, tenant | Chỉ có khi giao thức/inspection cho phép |
-| **Data classification/DLP** | Restricted upload, secret pattern, export action | False positives/visibility limits |
-| **Identity/access** | Unauthorized service principal, revoked device, wrong role | Cần verified identity |
-| **Change control** | Approved vendor onboarding, deployment revision | Giúp giảm false positive có căn cứ |
+| **Domain lifecycle** | NRD, newly active/first seen, recent NS change | Skewed if registry data lags |
+| **Domain string** | Brand lookalike, homoglyph, anomalous subdomain | Needs false-positive control |
+| **DNS behavior** | NXDOMAIN bursts, domain spread, unusual cadence | DGA/tunneling aren't proven by one metric |
+| **Infrastructure churn** | Rapid IP/ASN shifts, multiple A/AAAA, short TTL | Legitimate CDNs rotate IPs/TTLs too |
+| **Threat reputation** | Feed matches with confidence/source/time | Feeds can lag or false-positive |
+| **Endpoint context** | EDR incidents, novel processes, weird parent chains | Sensor visibility has limits |
+| **Source sensitivity** | DB/secrets/finance/CI/AD/production admin | Risk tier differs sharply from standard clients |
+| **Connection properties** | TCP/UDP, bytes out, cadence, off-hours | Valid backups/webhooks resemble exfil |
+| **Proxy HTTP context** | Method/path/status, upload size, tenant | Available only when protocol/inspection allow |
+| **Data classification/DLP** | Restricted uploads, secret patterns, export actions | False positives/visibility limits apply |
+| **Identity/access** | Unapproved principal, revoked device, wrong role | Requires verified identity |
+| **Change control** | Approved vendor onboarding, deployment revisions | Grounds legitimate false-positive dismissal |
 
-### 7.2. Tín hiệu mạnh và tín hiệu yếu
+### 7.2. Strong vs. Weak Signals
 
-Ví dụ:
+Examples:
 
-- **Yếu nếu đứng riêng:** domain mới, TTL thấp, đăng ký mới, certificate mới, ít lượt truy cập.
-- **Mạnh hơn khi phối hợp:** domain mới + client là database không có approved egress + tiến trình bất thường + lượng outbound cao + proxy/DLP xác nhận sensitive data transfer.
-- **Rất cần chú ý:** domain bị feed tin cậy xác nhận nằm trong active C2 campaign, đồng thời endpoint EDR liên quan có active compromise alerts.
-- **Không đủ để kết luận exfil:** DNS query nhìn thấy, TCP SYN attempt hoặc SWG block trước khi tạo session.
+- **Weak in isolation:** newly observed domain, short TTL, recent registration, fresh certificate, low visit count.
+- **Much stronger combined:** new domain + source is a database with no approved egress + unfamiliar process + high outbound bytes + proxy/DLP flagging sensitive transfer.
+- **High priority:** domain confirmed in active C2 campaigns by reliable feeds combined with active EDR compromise alerts on the same host.
+- **Insufficient for exfil verdict:** DNS query alone, blocked TCP SYN, or pre-session SWG block.
 
-### 7.3. Đừng mặc định “bất thường = độc hại”
+### 7.3. Never Equate "Unusual = Malicious"
 
-Hợp lệ nhưng dễ bị gắn cờ:
+Commonly flagged benign behaviors:
 
-- CI chạy build mới kéo dependency từ package mirror.
-- Browser mở domain CDN/telemetry vừa được vendor phát hành.
-- Trình duyệt thực hiện prefetch DNS hoặc link preview.
-- Phần mềm EDR/MDM đổi endpoint.
-- Hệ thống backup gửi batch dữ liệu lớn đúng lịch.
-- Một đối tác được bổ sung qua change ticket.
-- Một dịch vụ SaaS chuyển sang IPv6.
-- Load balancer/CDN sinh subdomain theo từng region.
+- CI jobs pulling newly released dependencies from package mirrors.
+- Browsers hitting newly launched vendor CDN/telemetry domains.
+- Browser DNS prefetching or link previews.
+- EDR/MDM agents switching backend endpoints.
+- Scheduled backups shipping large batches on cadence.
+- Newly onboarded partners tracked in change tickets.
+- SaaS vendors enabling IPv6 edge endpoints.
+- Load balancers/CDNs generating per-region hostnames.
 
-Điều tra nên bắt đầu bằng **owner, business purpose, source process và thời gian thay đổi** trước khi ra lệnh block diện rộng.
+Start triage with **owner, business purpose, originating process, and change timing** before imposing broad blocks.
 
-## 8. Các kiểu đe dọa liên quan domain mới
+## 8. Threat Patterns Involving New Domains
 
-### 8.1. Phishing và brand impersonation
+### 8.1. Phishing and Brand Impersonation
 
-Domain gần giống tên doanh nghiệp hoặc IdP được dùng trong email/phishing link. Rủi ro tăng khi:
+Domains mimicking enterprise brands or IdPs arrive via phishing links/emails. Risk rises when:
 
-- Domain mới được quan sát ngay sau một chiến dịch email lạ.
-- Hostname tạo cảm giác thuộc hệ thống đăng nhập/SSO.
-- Trang yêu cầu nhập mật khẩu, OTP hoặc tải file không mong đợi.
-- Người dùng truy cập từ thiết bị có EDR/browser warning.
-- Tên miền dùng ký tự trông giống, thay đổi một vài ký tự hoặc prefix/suffix đánh lừa.
+- Domain appears right after an unusual email campaign.
+- Hostname imitates SSO/login portals.
+- Pages prompt for passwords, OTPs, or unexpected downloads.
+- Access stems from endpoints with EDR/browser warnings.
+- Strings exploit lookalike glyphs, typosquatting, or deceptive prefixes/suffixes.
 
-**Kiểm soát:** DNS/SWG deny theo threat intel phù hợp, browser isolation với domain chưa tin, email/IdP protection, phishing-resistant MFA, session revocation và user guidance.
+**Controls:** Threat-intel-backed DNS/SWG denies, browser isolation for untrusted sites, email/IdP defenses, phishing-resistant MFA, session revocation, and user guidance.
 
-### 8.2. Malware command-and-control
+### 8.2. Malware Command-and-Control
 
-Một tiến trình bị compromise có thể gọi server ngoài qua HTTPS, DNS hoặc một giao thức khác. Dấu hiệu đáng xem:
+A compromised process contacts external servers over HTTPS, DNS, or other transports. Indicators include:
 
-- Tiến trình không thuộc allowlist của server.
-- Kết nối lặp đều hoặc trong khoảng ngẫu nhiên về domain mới.
-- EDR có active incident hoặc binary không được phê duyệt.
-- Tên đích không liên quan business dependency.
-- Proxy bypass hoặc kết nối trực tiếp dù policy bắt proxy.
-- Outbound bytes/data pattern khác baseline.
+- Unlisted/unapproved server processes initiating outbound calls.
+- Periodic or jittered connections to a newly observed domain.
+- Active EDR incidents or unsigned binaries.
+- Target unrelated to any business dependency.
+- Proxy bypass attempts or direct-IP connections violating policy.
+- Outbound volume/cadence departing from workload baseline.
 
-**Không suy** beaconing chỉ từ một kết nối định kỳ: agent updates, telemetry và health checks cũng tuần hoàn.
+**Never infer C2 beaconing solely from periodic connections**: update agents, telemetry, and health checks beacon regularly too.
 
-### 8.3. Domain Generation Algorithm (DGA)
+### 8.3. Domain Generation Algorithms (DGA)
 
-DGA là mô hình tạo nhiều domain ứng viên theo thuật toán; chỉ một phần có thể được đăng ký hoặc trả lời DNS. Dấu hiệu có thể gồm:
+DGAs algorithmically produce candidate domains, of which only a fraction resolve. Signals include:
 
-- Nhiều QNAME hiếm/khác nhau từ cùng host trong thời gian ngắn.
-- NXDOMAIN ratio tăng.
-- Chuỗi label có entropy hoặc pattern khác với app dependency bình thường.
-- Cùng process phát sinh chuỗi queries bất thường.
-- Một subset domain vừa được đăng ký hoặc đã có IOC.
+- High volumes of distinct/rare QNAMEs from one host over short windows.
+- Elevated NXDOMAIN ratios.
+- Label entropy/patterns diverging from normal app dependencies.
+- Same process driving unusual query bursts.
+- Subset matching recent registrations or known IOCs.
 
-**Độ dài/entropy của hostname đơn lẻ không phải bộ phát hiện DGA đủ chính xác**: CDN tracking, artifact identifiers và dịch vụ hợp lệ cũng có labels dài.
+**Hostname length/entropy alone is a poor DGA detector**: CDN tracking pixels, artifact hashes, and SaaS endpoints also use long high-entropy labels.
 
-### 8.4. Fast flux và hạ tầng thay đổi nhanh
+### 8.4. Fast Flux and Rapidly Rotating Infrastructure
 
-Một domain có thể trỏ tới nhiều IP, ASNs hoặc thay đổi liên tục, đôi khi liên quan hạ tầng chuyển tiếp độc hại. Tuy nhiên CDN và load-balancing toàn cầu cũng có đặc trưng tương tự.
+Domains pointing across many IPs/ASNs with short TTLs can reflect malicious proxy networks—or global CDNs and anycast load balancing.
 
-Điều tra bằng **historical passive DNS, TTL, authoritative DNS, ASN/IP reputation, ownership và use case**, không lấy “nhiều IP” làm án độc hại.
+Investigate using **historical passive DNS, TTLs, authoritative DNS, ASN/IP reputation, ownership, and app use case**, rather than equating IP churn with malice.
 
-### 8.5. DNS tunneling và exfil qua tên miền
+### 8.5. DNS Tunneling and Exfiltration over Domain Names
 
-Tên truy vấn DNS có thể mang dữ liệu trong label, dẫn tới các dấu hiệu như:
+DNS queries can encode data inside labels, producing signals like:
 
-- Số lượng subdomain duy nhất cao so với parent domain.
-- Labels rất dài hoặc entropy cao.
-- Tần suất queries bất thường và outbound request ratio lớn.
-- DNS records/responses hiếm ở nguồn.
-- Domain đích mới nhưng không có business use.
+- High unique subdomain cardinality per parent domain.
+- Long or high-entropy subdomain labels.
+- Unusual query cadence and high outbound/inbound size asymmetry.
+- Rare DNS record types/responses for that source.
+- New target domain lacking any business purpose.
 
-**Phản ứng:** so với whitelist app/EDR behavior, kiểm nguồn DNS và policy, correlate DLP/endpoint/process. Chỉ DNS telemetry không luôn đủ xác nhận nội dung dữ liệu bị gửi.
+**Response:** check against app/EDR baselines, audit DNS paths/policies, and correlate with DLP/endpoint telemetry. DNS logs alone rarely prove exact payload contents.
 
-### 8.6. Dịch vụ chia sẻ dữ liệu hoặc upload trái phép
+### 8.6. Unapproved File-Sharing Services or Unauthorized Uploads
 
-Một app được phép upload backups tới SaaS account công ty, nhưng domain mới thuộc file-sharing service chưa phê duyệt có thể là exfil path.
+An app may legitimately upload backups to a corporate SaaS account, yet a newly seen domain belonging to an unapproved file-sharing service signals a possible leak path.
 
-Cần nhìn thêm:
+Inspect further:
 
-- Data classification và business owner.
-- Tenant/account SaaS.
-- Phương thức HTTP upload/export và object audit (nếu có visibility).
-- Content DLP verdict có căn cứ.
-- Nguồn có được phép export không.
-- Lượng dữ liệu so với backup/reporting baseline.
+- Data classification and business owner.
+- SaaS tenant/account identity.
+- HTTP upload/export methods and object audits (if visible).
+- Sound DLP classification results.
+- Whether the source is authorized to export.
+- Volume vs. baseline reporting/backup sizes.
 
-**Domain mới chỉ là tín hiệu của đường ra; chống thất thoát dữ liệu cần chính sách về nội dung, người dùng và tài nguyên.**
+**A new domain is only an exit indicator; true DLP requires content, identity, and resource policies.**
 
-## 9. Xây mô hình rủi ro có thể giải thích
+## 9. Building Explainable Risk Models
 
-### 9.1. Những thuộc tính đầu vào
+### 9.1. Input Attributes
 
 ```text
 Event context:
@@ -469,133 +469,133 @@ Event context:
   change approval / business owner
 ```
 
-### 9.2. Một thứ tự ra quyết định thực tế
+### 9.2. Practical Decision Order
 
-1. **Hard gate về nguồn:** unknown/revoked identity, quarantined host, disallowed network zone.
-2. **Hard gate về đích:** IOC mức tin cậy cao, known malicious origin, metadata/admin destination trái policy.
-3. **Hard gate về dữ liệu:** restricted data export tới đích không được duyệt hoặc DLP high-confidence block.
-4. **Kiểm business allowlist:** domain/service có owner, scope, purpose, trust validation và TTL.
-5. **Enrichment domain age/novelty/behavior:** nâng risk và chọn inspection/review/monitor nếu cần.
-6. **Resource-specific policy:** production DB/secrets xử lý unknown chặt hơn browser wiki.
-7. **Result + evidence:** allow, deny, review, quarantine; log lý do và điều kiện để thay đổi verdict.
+1. **Source hard gate:** unknown/revoked identity, quarantined host, forbidden network zone.
+2. **Destination hard gate:** high-confidence IOC, known malicious origin, policy-banned metadata/admin endpoint.
+3. **Data hard gate:** restricted data export to unapproved target or high-confidence DLP block.
+4. **Business allowlist check:** domain/service has verified owner, scope, purpose, trust validation, and TTL.
+5. **Age/novelty/behavior enrichment:** raise risk and trigger inspection/review/monitoring where warranted.
+6. **Resource-specific policy:** enforce stricter unknown-domain rules for prod DBs/secrets than employee wikis.
+7. **Verdict + evidence:** allow, deny, review, quarantine; log rationale and reversal conditions.
 
-Không nên có quy tắc “domain age > 30 ngày → safe” hoặc “first seen < 24 giờ → always malicious”.
+Avoid brittle heuristics like "domain age > 30 days → safe" or "first seen < 24h → always malicious".
 
-### 9.3. Ví dụ risk matrix không cần điểm giả chính xác
+### 9.3. Risk Matrix Without Pseudo-Precision Scores
 
-| Độ nhạy nguồn / tín hiệu | Chỉ first-seen, không threat hit | Có cảnh báo đáng tin | Confirmed malicious/threat context |
+| Source Sensitivity / Signal | First-Seen Only, No Threat Hits | Credible Warning Signal | Confirmed Malicious / Threat Context |
 |---|---|---|---|
-| Low-risk user browsing | Monitor/category policy; browser isolation nếu cần | Review, step-up hoặc block | Block + endpoint triage |
-| API workload với approved vendor onboarding | Verify owner/endpoint, allow hẹp | Hold release và điều tra | Block + incident |
-| Sensitive database/finance | Default deny tới domain lạ, owner review | Block và triage | Block/isolate theo incident |
-| Security updater có signed vendor change | Kiểm vendor bulletin, cert/signature, staged allow | Vendor incident review | Block theo threat response và continuity plan |
-| Compromised/quarantined device | Chỉ remediation allowlist | Deny outbound khác | Contain + forensic |
+| Low-risk user browsing | Monitor/category policy; browser isolation if warranted | Review, step-up, or block | Block + endpoint triage |
+| API workload with approved vendor onboarding | Verify owner/endpoint; scoped allow | Hold rollout and investigate | Block + incident |
+| Sensitive database/finance | Default deny unfamiliar domains; owner review | Block and triage | Block/isolate per incident |
+| Security updater with signed vendor change | Check vendor bulletin, cert/signature, staged allow | Vendor incident review | Block per threat response + continuity plan |
+| Compromised/quarantined device | Remediation allowlist only | Deny other outbound | Contain + forensics |
 
-### 9.4. Một “risk score” không phải phép đo chắc chắn
+### 9.4. A "Risk Score" Is Not Objective Certainty
 
-Nếu tổ chức dùng điểm số, nên:
+If scoring is used:
 
-- Công bố feature, weight và phiên bản model.
-- Định nghĩa **hard-deny** tách khỏi weighted score.
-- Giữ trạng thái `UNKNOWN` khi enrichment không có.
-- Đo false positive/false negative trên traffic có ground truth.
-- Kiểm concept drift và bias do CDN/region/vendor/OS.
-- Ghi confidence và “why” để analyst điều tra.
-- Không tự động biến score thấp thành quyền download/upload dữ liệu restricted.
+- Publish features, weights, and model versions.
+- Keep **hard-denies** independent from weighted arithmetic.
+- Preserve `UNKNOWN` when enrichment is missing.
+- Measure false positives/negatives against ground-truth traffic.
+- Monitor concept drift and CDN/region/vendor/OS bias.
+- Record confidence and human-readable "why" reasons for analysts.
+- Never let a low score automatically authorize uploading/downloading restricted data.
 
-Mô hình học máy có thể hỗ trợ ưu tiên case, nhưng không thay thế **policy review và bằng chứng thực thi** ở trust boundary nhạy cảm.
+ML aids triage prioritization, never replacing **policy review and enforcement proof** at sensitive trust boundaries.
 
-## 10. Quyết định policy: allow, block, monitor hay review?
+## 10. Policy Decisions: Allow, Block, Monitor, or Review?
 
-### 10.1. Các lựa chọn chính
+### 10.1. Core Actions
 
-| Kết quả | Ý nghĩa | Khi phù hợp |
+| Outcome | Meaning | When Appropriate |
 |---|---|---|
-| **ALLOW** | Mở flow đúng scope và TTL đã duyệt | Approved vendor hoặc service hợp lệ |
-| **BLOCK** | Không cho connection/request tiếp tục | Known malicious, forbidden zone, high-risk data export |
-| **REVIEW** | Cần owner/analyst xác minh trước khi mở | Domain mới của production workload chưa rõ lý do |
-| **MONITOR** | Cho hoạt động nhưng tăng telemetry theo policy | Low-risk browser traffic, không có threat signals |
-| **ISOLATE/QUARANTINE** | Cô lập endpoint/workload hay hạn network | High-confidence compromise liên quan domain lạ |
-| **INSPECT** | Kiểm content/URL theo quyền và capability | HTTPS web traffic thuộc phạm vi TLS inspection hợp lệ |
-| **LIMITED** | Cho một action/read-only/tenant cụ thể | SaaS app cần hạn chế export |
-| **TEMPORARY EXCEPTION** | Rule hẹp, có approver/expiry/audit | Vendor transition hoặc incident continuity |
-| **INCONCLUSIVE** | Chưa đủ bằng chứng để xác nhận deny/benign | Missing telemetry, origin down, feed outage |
+| **ALLOW** | Permit flow within approved scope and TTL | Approved vendors or verified legitimate services |
+| **BLOCK** | Stop connection/request | Known malicious, forbidden zone, high-risk export |
+| **REVIEW** | Require owner/analyst verification before opening | Unexplained new domain from production workloads |
+| **MONITOR** | Permit while raising telemetry depth | Low-risk browsing lacking threat signals |
+| **ISOLATE/QUARANTINE** | Isolate endpoint/workload or restrict network | High-confidence compromise tied to novel domain |
+| **INSPECT** | Inspect URL/content per policy and capability | HTTPS web traffic inside authorized TLS inspection scope |
+| **LIMITED** | Permit single action/read-only/tenant scope | SaaS requiring export limits |
+| **TEMPORARY EXCEPTION** | Narrow rule with approver/expiry/audit | Vendor transition or incident continuity |
+| **INCONCLUSIVE** | Insufficient evidence to deem malicious or benign | Missing telemetry, origin down, feed outage |
 
-Không phải mọi sản phẩm hỗ trợ tất cả trạng thái trực tiếp. `REVIEW` có thể được triển khai bằng deny + ticket + follow-up. `INSPECT` không thể dùng với mọi traffic mã hóa/thuộc phạm vi riêng tư.
+Not every tool supports all states natively. `REVIEW` may be implemented via deny + ticket + follow-up. `INSPECT` cannot apply to all encrypted or privacy-protected flows.
 
-### 10.2. Hành động nên phụ thuộc nguồn
+### 10.2. Tailor Actions to Source Sensitivity
 
-Một database trong subnet restricted có thể bị **BLOCK tất cả unapproved newly seen domains** trước tiên; một browser trên managed workstation có thể được monitor/sandbox với website thông thường.
+A restricted database subnet should **BLOCK all unapproved newly seen domains** first; an employee browser on a managed laptop might monitor/sandbox general sites.
 
-Để tránh disruption, hệ thống có thể có **report-only learning stage**, nhưng không được dùng nó làm lý do tắt các hard-deny controls đối với nguồn rủi ro cao.
+You may run a **report-only learning phase** to prevent outages, yet never let learning disable hard-deny rules on high-risk sources.
 
-### 10.3. Thời hạn và quyền sửa quyết định
+### 10.3. Expiration and Decision Governance
 
-Mỗi exception cần:
+Every exception requires:
 
-- Source identity/workload/device và môi trường.
-- FQDN/registered domain/service/tenant chính xác.
-- Protocol/port, IPv4/IPv6 và egress path.
-- Business purpose, data classification, owner và approver.
-- Expiry, renewal review và rollback.
-- Compensating controls khi không thể inspect payload.
-- Test cases positive và negative.
-- Policy revision/evidence links và audit trail.
+- Source identity/workload/device and environment.
+- Exact FQDN/registered domain/service/tenant.
+- Protocol/port, IPv4/IPv6, and egress path.
+- Business purpose, data classification, owner, and approver.
+- Expiry, renewal cadence, and rollback steps.
+- Compensating controls if payloads cannot be inspected.
+- Positive and negative test cases.
+- Policy revision/evidence links and audit trail.
 
-**Cho phép domain mới trong một ticket không nên tạo wildcard egress vĩnh viễn** cho toàn tenant hoặc toàn namespace.
+**Allowing a new domain in one ticket must never open permanent wildcard egress** for an entire tenant or namespace.
 
-## 11. Thực thi: DNS, proxy, firewall và ứng dụng làm gì?
+## 11. Enforcement: What Do DNS, Proxies, Firewalls, and Apps Actually Do?
 
-### 11.1. DNS resolver / DNS firewall
+### 11.1. DNS Resolver / DNS Firewall
 
-Có thể:
+Can:
 
-- Block/sinkhole một tên đã xác định theo policy.
-- Theo dõi DNS queries và first-seen tại resolver.
-- Áp category/registered-domain rules khi sản phẩm hỗ trợ.
-- Ghi nguồn, query, answer, response code và timestamp.
-- Cảnh báo NXDOMAIN bursts hoặc tunneling anomalies.
+- Block/sinkhole specific names per policy.
+- Log DNS queries and resolver-level first-seen timestamps.
+- Apply category/registered-domain policies where supported.
+- Record source, query, answer, response code, and timestamp.
+- Alert on NXDOMAIN spikes or tunneling anomalies.
 
-**Không đủ khi:** client dùng direct IP, cached answers, DoH/DoT không quản lý, resolver ngoài hoặc một protocol không hỏi DNS.
+**Insufficient when:** clients use direct IPs, cached entries, unmanaged DoH/DoT, external resolvers, or non-DNS protocols.
 
-### 11.2. Forward proxy / SWG
+### 11.2. Forward Proxy / SWG
 
-Có thể:
+Can:
 
-- Xác thực client identity và request target.
-- Áp domain/category/URL policies theo mức visibility.
-- Giới hạn CONNECT hosts/ports.
-- Dùng tenant controls, rate limits và upload policy khi hỗ trợ.
-- Tích hợp DLP/inspection trong scope được phép.
-- Log policy allow/deny, bytes và application context.
+- Authenticate client identity and requested target.
+- Apply domain/category/URL policies matching visibility.
+- Constrain CONNECT hosts/ports.
+- Enforce tenant controls, rate caps, and upload policies where supported.
+- Integrate authorized DLP/content inspection.
+- Log allow/deny verdicts, byte counts, and app metadata.
 
-**Không đủ khi:** client còn direct Internet path, QUIC/UDP ngoài proxy, TLS tunnel không inspect, HTTP CONNECT authority bị dùng như chứng nhận origin mà không xác minh.
+**Insufficient when:** clients retain direct Internet paths, QUIC/UDP bypasses proxies, TLS tunnels go uninspected, or HTTP CONNECT authority is trusted blindly as origin verification.
 
-### 11.3. Firewall / network egress gateway
+### 11.3. Firewall / Network Egress Gateway
 
-Có thể:
+Can:
 
-- Chặn new outbound flows tới IP/CIDR/port ngoài baseline.
-- Buộc client phải đi tới proxy listener.
-- Giới hạn đường tới approved DNS và cloud private endpoints.
-- Kiểm IPv4/IPv6, TCP/UDP, NAT routes.
-- Áp identity/service policies khi vendor/CNI hỗ trợ.
+- Block outbound flows to IP/CIDR/ports outside baselines.
+- Force clients through approved proxy listeners.
+- Limit reachability to approved DNS and cloud private endpoints.
+- Enforce IPv4/IPv6, TCP/UDP, and NAT routing boundaries.
+- Apply identity/service policies where supported by vendor/CNI.
 
-**Không đủ khi:** dùng IP chung/CDN, cần hiểu SaaS tenant/HTTP method/file content, hoặc chưa kiểm datpath bypass.
+**Insufficient when:** shared CDN IPs serve many tenants, SaaS tenant/HTTP/file visibility is required, or bypass paths stay open.
 
 ### 11.4. Application / SaaS / CASB / DLP
 
-Có thể:
+Can:
 
-- Chặn upload/share/export dựa trên user/workload role và dữ liệu.
-- Chỉ cho phép đúng tenant/account hoặc API resource.
-- Lưu business audit và object access.
-- Xác minh server identity, TLS và cloud IAM.
-- Bổ sung file classification, DLP rule và data movement guard.
+- Restrict upload/share/export by user/workload role and data sensitivity.
+- Bind traffic to exact tenants/accounts or API resources.
+- Retain business and object access audits.
+- Verify server identity, TLS, and cloud IAM.
+- Add file classification, DLP rules, and data movement guards.
 
-**Không đủ khi:** dữ liệu còn đường ra ngoài ứng dụng hoặc policy chưa bao phủ mọi API/client.
+**Insufficient when:** data can exit outside the app or policies skip certain APIs/clients.
 
-### 11.5. Kết hợp các lớp để tạo ranh giới
+### 11.5. Layering Controls to Build a Boundary
 
 ```text
 Source identity + device/workload posture
@@ -619,61 +619,61 @@ Application/IAM authorization and data governance
 Destination service
 ```
 
-Sơ đồ mô tả lớp logic, không khẳng định mọi packet đi tuần tự qua tất cả lớp (DNS thường là traffic riêng, gateway có thể tạo kết nối mới, và cloud private API có đường trực tiếp được phê duyệt).
+This shows logical layers rather than implying every packet traverses all hops sequentially (DNS is separate traffic, gateways initiate new connections, and approved cloud private APIs take dedicated paths).
 
-## 12. Những khoảng mù hiện đại: DoH/DoT, ECH, QUIC, IPv6, direct IP
+## 12. Modern Blind Spots: DoH/DoT, ECH, QUIC, IPv6, Direct IP
 
-### 12.1. Encrypted DNS: DoH và DoT
+### 12.1. Encrypted DNS: DoH and DoT
 
-- **DoH** truyền DNS queries qua HTTPS, thường TCP/443 và có thể HTTP/3/QUIC tùy deployment.
-- **DoT** thường dùng TCP/853, tuy nhiên không nên suy mọi encrypted DNS chỉ có một port.
-- Client có thể dùng resolver riêng hoặc proxy; DNS resolver nội bộ sẽ không thấy queries đó.
-- Một rule block UDP/53 ngoài approved resolvers **không tự ngăn DoH**.
-- SWG/endpoint policy có thể giới hạn DoH endpoints/managed browsers, nhưng shared hosts và encryption complicate classification.
-- Không chặn tùy tiện các endpoint hệ thống yêu cầu DNS để bootstrap; phải có fallback/owner.
+- **DoH** carries DNS queries over HTTPS—typically TCP/443 and potentially HTTP/3/QUIC.
+- **DoT** typically uses TCP/853, though encrypted DNS isn't restricted to one port.
+- Clients using private resolvers hide queries from corporate DNS logs.
+- Blocking UDP/53 outside approved resolvers **does not block DoH automatically**.
+- SWG/endpoint controls can govern DoH endpoints/managed browsers, though shared hosts and encryption complicate enforcement.
+- Avoid breaking OS bootstrap DNS endpoints arbitrarily; design approved fallbacks and owners.
 
-### 12.2. ECH và SNI
+### 12.2. ECH and SNI
 
-**Encrypted ClientHello (ECH)** có thể che hostname bên trong ClientHello của TLS; người quan sát đường mạng không phải lúc nào cũng thấy origin SNI thật. Vì vậy:
+**Encrypted ClientHello (ECH)** hides the inner origin hostname inside TLS ClientHello; network observers don't always see true origin SNI. Therefore:
 
-- Đừng suy “không thấy SNI” có nghĩa kết nối bất hợp pháp.
-- Đừng dựa hoàn toàn vào SNI để gán verdict domain.
-- Sử dụng proxy request target đã xác thực, DNS context, destination policy, application logs và nguồn khác khi có.
-- Phải có risk-specific policy khi hostname không quan sát được.
-- Không nhầm outer name của ECH với domain ứng dụng thật.
+- Never assume "missing SNI" means malicious traffic.
+- Never rely solely on SNI for domain verdicts.
+- Correlate authenticated proxy targets, DNS context, destination policies, app logs, and additional sources.
+- Define explicit risk policies when hostnames are unobservable.
+- Never mistake an ECH outer name for the true application domain.
 
-### 12.3. QUIC/HTTP3 và UDP/443
+### 12.3. QUIC/HTTP/3 and UDP/443
 
-HTTP/3 chạy trên QUIC/UDP. Nếu firewall chỉ buộc TCP/443 qua proxy nhưng cho UDP/443 trực tiếp, một số clients có thể đi đường khác.
+HTTP/3 runs over QUIC/UDP. If firewalls force TCP/443 through proxies while permitting direct UDP/443, clients bypass TCP controls.
 
-Cần:
+Actions:
 
-- Kiểm both TCP/443 and UDP/443.
-- Xem proxy/SWG có hỗ trợ QUIC/HTTP3 và có mức policy tương đương không.
-- Nếu chặn QUIC để dùng HTTPS/TCP fallback, kiểm service availability và performance.
-- Không mặc định fallback tồn tại/hoạt động trong mọi app.
-- Ghi protocol trong logs/alerts; đừng gọi một TCP probe là đủ cho UDP.
+- Inspect both TCP/443 and UDP/443.
+- Check whether proxies/SWGs support QUIC/HTTP/3 with equal policy depth.
+- If blocking QUIC to fall back to HTTPS/TCP, test service availability and latency.
+- Never assume every client falls back gracefully.
+- Record transport protocol in logs/alerts; never treat TCP tests as proof for UDP.
 
-### 12.4. IPv6, direct IP và alternative route
+### 12.4. IPv6, Direct IP, and Alternate Routes
 
-- `0.0.0.0/0` không bao gồm `::/0`.
-- Cloud NAT IPv4 không nhất thiết là đường đi của IPv6.
-- Direct IP bypass domain DNS filtering.
-- SaaS/CDN có dual-stack; client có thể chọn AAAA thay A.
-- VPN split tunnel, private peering, Pod hostNetwork, secondary NIC hoặc DR region có thể đi qua PEP khác.
-- Egress policy phải được xác minh theo **tất cả đường đang thực sự reachable**.
+- `0.0.0.0/0` does not cover `::/0`.
+- IPv4 Cloud NAT does not automatically constrain IPv6 routes.
+- Direct IP literals skip domain-based DNS filtering.
+- Dual-stack SaaS/CDNs let clients prefer AAAA over A records.
+- VPN split tunnels, private peering, `hostNetwork` Pods, secondary NICs, or DR regions may hit different PEPs.
+- Verify egress policies across **all actually reachable paths**.
 
-### 12.5. “Không thấy” không đồng nghĩa “không xảy ra”
+### 12.5. "Not Observed" Does Not Mean "Did Not Happen"
 
-Không có DNS query trong SIEM có thể do cache, DoH, log sampling, resolver outage, direct IP hoặc client khác; không tự kết luận host không tạo kết nối.
+Missing DNS queries in SIEM can stem from caching, DoH, log sampling, resolver downtime, direct IPs, or another client—never conclude zero connections occurred.
 
-Tương tự, không có DLP alert trong CONNECT tunnel không giải mã không có nghĩa payload đã được kiểm sạch. Ghi rõ **visibility level và evidence gaps**.
+Similarly, zero DLP alerts in an uninspected CONNECT tunnel never proves clean payloads. Record **visibility levels and evidence gaps** explicitly.
 
-## 13. Ghép domain mới với nguy cơ thất thoát dữ liệu
+## 13. Connecting New Domains to Data Loss Risk
 
-### 13.1. Khác biệt giữa “đích lạ” và “dữ liệu đã bị rò”
+### 13.1. Difference Between "Unfamiliar Target" and "Leaked Data"
 
-Giả sử proxy ghi:
+Suppose a proxy logs:
 
 ```text
 source=finance-report-job
@@ -683,9 +683,9 @@ bytes_out=0
 reason=UNAPPROVED_NEW_DOMAIN
 ```
 
-Có thể kết luận **một yêu cầu tới domain chưa duyệt bị từ chối** ở điểm proxy; không thể từ đó khẳng định dữ liệu đã bị rò. Cũng cần biết có **đường direct** khác hay một connection trước đó không.
+You can state **one request to an unapproved domain was denied** at the proxy; you cannot conclude data leaked—though you should check for **direct paths** or earlier sessions.
 
-Ngược lại:
+Conversely:
 
 ```text
 source=finance-report-job
@@ -696,76 +696,76 @@ saas_tenant=unknown
 dlp_visibility=none
 ```
 
-Domain có thể **không mới** nhưng dữ liệu nhạy cảm vẫn có thể bị gửi nhầm sang account/tenant không được duyệt. Đây là lý do phải kết hợp **egress + DLP + SaaS tenant controls + app audit**.
+Even when the domain **is not new**, sensitive data may land in an unapproved account/tenant. Hence combine **egress + DLP + SaaS tenant controls + app audits**.
 
-### 13.2. Các mức bằng chứng về data movement
+### 13.2. Evidence Tiers for Data Movement
 
-| Quan sát | Có thể nói | Không được nói |
+| Observation | Valid Statement | Invalid Claim |
 |---|---|---|
-| DNS query | Client/sensor đã hỏi tên | Đã kết nối hoặc gửi file |
-| TCP SYN/QUIC attempt | Có thử tạo phiên mạng | Origin nhận ứng dụng thành công |
-| TLS handshake | Có phiên được mã hóa (nếu logs chứng minh) | Nội dung an toàn hoặc đúng tenant |
-| HTTP CONNECT 200 | Proxy lập tunnel | Proxy đã đọc body upload |
-| Proxy bytes-out | Có trao đổi bytes theo góc nhìn proxy | Toàn bộ là dữ liệu nhạy cảm hay chắc chắn exfil |
-| DLP alert | Dữ liệu/pattern match policy với độ tin cậy nhất định | Không có false positive |
-| SaaS upload audit | Upload action đã được ứng dụng ghi nhận | Dữ liệu đã rò ra bên ngoài owner nếu chưa xét tenant/role |
-| Confirmed data incident | Kết luận sau kiểm chứng nguồn, dữ liệu, bên nhận | Không được suy từ một tín hiệu đơn lẻ |
+| DNS query | Client/sensor queried the name | Connected or uploaded a file |
+| TCP SYN/QUIC attempt | Attempted to open a network session | Origin accepted app requests |
+| TLS handshake | Encrypted session formed (if logs verify) | Contents safe or right tenant |
+| HTTP CONNECT 200 | Proxy established a tunnel | Proxy read the upload body |
+| Proxy bytes-out | Bytes moved as seen by proxy | All bytes were sensitive or proven exfil |
+| DLP alert | Content/patterns matched policy with confidence X | Zero possibility of false positives |
+| SaaS upload audit | App recorded an upload action | Data escaped owner control without checking tenant/role |
+| Confirmed data incident | Proven after verifying source, data, recipient | Inferred from one isolated indicator |
 
-### 13.3. Phân loại dữ liệu cần vào quyết định
+### 13.3. Data Classification Must Feed Decisions
 
-- **Public:** có thể có luồng ra rộng hơn theo business policy.
-- **Internal:** chỉ các đối tác/dịch vụ được duyệt.
-- **Confidential:** hạn quyền export/tenant, monitoring/inspection phù hợp.
-- **Restricted/regulated:** có thể yêu cầu explicit approval, DLP, tokenization hoặc chặn export.
-- **Secrets/private keys:** bảo vệ nghiêm ngặt; pattern match có thể giúp phát hiện nhưng không đảm bảo 100%.
+- **Public:** wider outbound allowance under business rules.
+- **Internal:** approved partners/services only.
+- **Confidential:** export/tenant limits with appropriate monitoring/inspection.
+- **Restricted/regulated:** explicit approvals, DLP, tokenization, or blocked export.
+- **Secrets/private keys:** strict protection; pattern matching helps detect leaks without guaranteeing 100% catch rates.
 
-Mỗi loại cần có **data owner, authorized recipients, purpose và retention**. Một tên miền mới chưa được duyệt là lý do để kiểm tra **bên nhận**, nhưng không tự thay quyết định dựa trên nội dung dữ liệu.
+Each tier requires a **data owner, authorized recipients, purpose, and retention**. An unapproved new domain triggers **recipient verification**, without replacing content-based decisions.
 
-### 13.4. Shared SaaS domain và tài khoản cá nhân
+### 13.4. Shared SaaS Domains and Personal Accounts
 
-Một dịch vụ chia sẻ tệp có thể dùng cùng hostname cho tenant công ty và tài khoản cá nhân. Cần:
+One file-sharing host can serve both enterprise tenants and personal accounts. Ensure:
 
-1. Biết ứng dụng có thể phân biệt tenant/account ở proxy/CASB/API không.
-2. Áp policy theo **tenant hoặc account identifier đã xác minh** nếu yêu cầu.
-3. Giới hạn OAuth scopes/API tokens và business identities.
-4. Dùng app/endpoint DLP khi HTTPS content không có ở network sensor.
-5. Không mở rộng wildcard chỉ vì corporate account đã được phê duyệt.
-6. Audit public sharing, file export, download và cross-tenant invitations.
+1. Knowledge of whether proxies/CASBs/APIs distinguish tenants/accounts.
+2. Policies targeting **verified tenant or account identifiers** where required.
+3. Scoped OAuth/API tokens and corporate identities.
+4. App/endpoint DLP when network sensors miss HTTPS bodies.
+5. No wildcard expansion merely because one corporate account is approved.
+6. Audits of public links, exports, downloads, and cross-tenant invites.
 
-**FQDN allowlist không tự là tenant allowlist.**
+**An FQDN allowlist is not a tenant allowlist.**
 
-## 14. Quy trình triage một domain mới xuất hiện
+## 14. Triage Workflow for a Newly Observed Domain
 
-### 14.1. Bước 0 — Xác thực alert đầu vào
+### 14.1. Step 0 — Validate the Incoming Alert
 
-Trước khi điều tra, xác nhận:
+Before investigating, confirm:
 
-- Alert đến từ sensor nào, ở vị trí nào?
-- `first_seen` là local/global/registration hay một field không rõ?
-- Timestamp theo UTC, clock skew và event ingestion delay?
-- Có thể là duplicates hoặc batch replay?
-- Domain raw input là DNS QNAME, CONNECT authority hay URL host?
-- Đã chuẩn hóa IDNA/Punycode và registered-domain chính xác chưa?
-- Sensor coverage có thay đổi (proxy mới, DNS forwarder mới) không?
+- Which sensor produced the alert, and where does it sit?
+- Is `first_seen` local, global, registration-based, or ambiguous?
+- UTC timestamps, clock skew, and ingestion lag?
+- Could duplicates or batch replays explain the spike?
+- Was the raw input a DNS QNAME, CONNECT authority, or URL host?
+- Were IDNA/Punycode and registered-domain parsing accurate?
+- Did sensor coverage change (new proxy, new DNS forwarder)?
 
-Một alert phát sinh khi bật proxy lần đầu có thể chỉ là **coverage increase**, không phải chiến dịch malware mới.
+An alert spike upon enabling a new proxy often reflects **visibility growth**, not a new malware outbreak.
 
-### 14.2. Bước 1 — Xác định nguồn và bề mặt dữ liệu
+### 14.2. Step 1 — Identify Source and Data Surface
 
-Thu thập có kiểm soát:
+Collect with scope limits:
 
 - Endpoint/VM/container/Pod ID, namespace, source zone.
-- Verified user/workload identity, EDR posture và process attribution.
-- Application owner, deployed image/build revision và thay đổi gần đây.
+- Verified user/workload identity, EDR posture, process attribution.
+- App owner, deployed image/build revision, recent changes.
 - Business sensitivity: frontend/CI/DB/finance/secrets/admin.
-- Data flow expected: đọc tài liệu, đồng bộ, backup, payment, package update.
-- Các network attachments, alternate egress paths và NAT attribution.
+- Expected data flow: doc reads, sync, backup, payment, package updates.
+- Network attachments, alternate egress paths, NAT mappings.
 
-**Không cần copy toàn bộ file trên endpoint hoặc raw cookies/token** để biết nguồn tạo kết nối.
+**Never copy entire endpoint files or raw cookies/tokens** just to identify which source made a connection.
 
-### 14.3. Bước 2 — Correlate DNS, network và proxy
+### 14.3. Step 2 — Correlate DNS, Network, and Proxy
 
-Dòng thời gian cần phân biệt:
+Distinguish the timeline:
 
 ```text
 t0  Sensor sees DNS query hostname
@@ -777,86 +777,86 @@ t5  HTTP or application request / response if visible
 t6  Bytes transferred / DLP / SaaS object action if visible
 ```
 
-Một sự kiện có thể không đi qua đầy đủ các bước. Ví dụ DNS answer đã cache, app dùng IP, proxy resolves origin, kết nối fail trước TLS, hoặc metadata do ECH không được nhìn thấy.
+Events often skip steps: cached DNS answers, IP literals, proxy-side resolution, failed handshakes, or ECH hiding SNI.
 
-Không tự dựng “t6 data upload” khi chỉ có t0 DNS query.
+Never fabricate "t6 data upload" solely from a t0 DNS query.
 
-### 14.4. Bước 3 — Làm giàu dữ liệu có nguồn gốc
+### 14.4. Step 3 — Enrich with Provenance
 
-- RDAP/registry age nếu nguồn đáng tin.
-- Passive DNS first/last seen, CNAME/historical IP/ASN.
-- CT certificate history và DNS/hosting ownership.
-- Threat feeds with confidence/severity/last refreshed.
-- DGA/fast-flux/lookalike signals trong ngữ cảnh.
-- Sandbox detonation report nếu có quy trình phân tích riêng được duyệt.
-- EDR process/publisher/signature và alerts.
-- Source app release/change ticket liên quan domain mới.
+- RDAP/registry age if sources are trustworthy.
+- Passive DNS first/last seen, CNAMEs, historical IPs/ASNs.
+- CT certificate history and DNS/hosting ownership.
+- Threat feeds with confidence/severity/freshness.
+- DGA/fast-flux/lookalike signals in context.
+- Sandbox detonation reports via approved isolated analysis workflows.
+- EDR process/publisher/signatures and alerts.
+- Source app release/change tickets tied to the domain.
 
-**Không tự mở URL nghi vấn trong browser nhân viên để xem**; việc tương tác có thể gây rủi ro và thay đổi bằng chứng. Nếu cần phân tích nội dung, dùng sandbox/triage system đã được tổ chức phê duyệt.
+**Never open suspicious URLs directly in an employee browser**; interaction creates exposure and alters evidence. Use approved isolated triage sandboxes when content inspection is needed.
 
-### 14.5. Bước 4 — Quyết định sơ bộ theo mức rủi ro
+### 14.5. Step 4 — Initial Risk-Based Decision
 
-Ví dụ:
+Examples:
 
-| Tình huống | Hành động ban đầu |
+| Scenario | Initial Action |
 |---|---|
-| Known malicious với confidence cao, source compromised | Block/contain, mở incident |
-| Unknown domain từ DB chứa dữ liệu restricted | Giữ default deny, yêu cầu owner review |
-| New approved partner API có ticket | Kiểm endpoint/cert/identity, allow hẹp sau review |
-| First-seen CDN host của vendor đã xác minh | Monitor/staged allow với TTL và policy scope |
-| User mở unknown domain từ email suspicious | Browser isolation/deny theo phishing policy |
-| Telemetry thiếu, resolver lỗi | `INCONCLUSIVE`, không tự đánh benign |
-| SaaS tenant không xác định nhưng dữ liệu restricted upload | Block/review dù registered domain lâu năm |
+| High-confidence malicious IOC, compromised source | Block/contain, open incident |
+| Unknown domain from DB holding restricted data | Keep default deny, require owner review |
+| New approved partner API with ticket | Check endpoint/cert/identity, narrow allow post-review |
+| First-seen CDN host of verified vendor | Monitor/staged allow with TTL and scope |
+| User clicked unknown domain from suspicious email | Browser isolation/deny under phishing policy |
+| Missing telemetry, resolver failure | `INCONCLUSIVE`, never auto-benign |
+| Unknown SaaS tenant during restricted upload | Block/review even for aged registered domains |
 
-### 14.6. Bước 5 — Có thể đóng case khi nào?
+### 14.6. Step 5 — When Can a Case Close?
 
-Một case có thể được đánh dấu:
+Mark closed cases accurately:
 
-- **BENIGN/APPROVED**: có business owner và evidence phù hợp.
-- **MALICIOUS/BLOCKED**: có nguồn xác nhận và PEP verification.
-- **FALSE POSITIVE**: detector/rule match sai, có root cause và test sửa.
-- **NEEDS MONITORING**: signal yếu, đã có bounded monitoring scope.
-- **INCONCLUSIVE**: thiếu bằng chứng để ra verdict.
-- **INCIDENT**: có compromise, policy violation nghiêm trọng hoặc data risk cần ứng cứu.
+- **BENIGN/APPROVED:** verified business owner and supporting evidence.
+- **MALICIOUS/BLOCKED:** confirmed threat evidence plus PEP verification.
+- **FALSE POSITIVE:** misfiring rule/detector with documented root cause and fix test.
+- **NEEDS MONITORING:** weak signal placed under bounded monitoring.
+- **INCONCLUSIVE:** missing evidence prevents a firm verdict.
+- **INCIDENT:** compromise, severe policy breach, or data risk requiring remediation.
 
-Đóng case cần lưu **kết luận, lý do, evidence, owner, thời hạn re-evaluation và enforcement state**. Một case `BENIGN` không nên tự tạo global allow wildcard.
+Case closure records **verdict, rationale, evidence, owner, re-evaluation date, and enforcement state**. A `BENIGN` case must never create a global allow wildcard.
 
-## 15. Xác minh domain hợp pháp trước khi cấp quyền
+## 15. Verifying Legitimate Domains Before Granting Access
 
-### 15.1. Business approval khác threat reputation
+### 15.1. Business Approval Differs from Threat Reputation
 
-Một domain có reputation “không xấu” không cho biết nó có **được công ty phép sử dụng** hay không. Khi mở egress cho ứng dụng:
+A "non-malicious" domain reputation never proves the company **authorized its use**. When opening egress for an app:
 
-1. Có application/service owner và nhu cầu nghiệp vụ cụ thể?
-2. Domain/hostnames có nằm trong tài liệu nhà cung cấp do kênh đáng tin công bố?
-3. Đối tác/tenant/cloud account được định danh rõ?
-4. API có mTLS/OAuth/API key/IAM scope phù hợp?
-5. Certificate chain/hostname được client xác minh, không trust-all?
-6. Có data classification và authorized data recipients?
-7. Cần wildcard subdomain hay có thể allow FQDN hẹp?
-8. Cần cả IPv4/IPv6/QUIC/UDP hay chỉ TCP/443?
-9. Có endpoint health và outage fallback phù hợp?
-10. Có audit, expiry và cách revoke?
+1. Is there an application/service owner and clear business purpose?
+2. Are hostnames published in official vendor documentation via trusted channels?
+3. Is the partner/tenant/cloud account explicitly identified?
+4. Does the API enforce mTLS/OAuth/API key/IAM scopes?
+5. Does the client validate the certificate chain/hostname rather than trusting everything?
+6. Are data classification and authorized recipients defined?
+7. Are wildcards truly necessary, or can exact FQDNs be allowlisted?
+8. Are IPv4/IPv6/QUIC/UDP required, or only TCP/443?
+9. Are endpoint health checks and outage fallbacks designed?
+10. Are audit logging, expiry, and revocation defined?
 
-### 15.2. Xác thực domain ownership theo nguồn có thẩm quyền
+### 15.2. Verify Domain Ownership Through Authoritative Channels
 
-Một domain mới có thể xuất hiện từ email/ticket đề nghị “mở firewall gấp”. Không nên dựa duy nhất vào thông tin đính kèm trong chính yêu cầu đó.
+New domains often arrive via urgent "open the firewall now" tickets/emails. Never rely exclusively on details pasted inside the request itself.
 
-Có thể dùng:
+Cross-check with:
 
-- Supplier/vendor documentation đã xác minh qua kênh liên lạc hiện hữu.
-- Contract, security contact hoặc domain inventory của đối tác.
-- Internal architecture/IaC change record và release owner.
-- Registry/RDAP và DNS ownership như **supporting evidence**, không phải duy nhất.
-- TLS server identity/PKI verification.
-- Cloud service endpoint/tenant/account identity được quản trị.
+- Verified vendor docs obtained via established contacts.
+- Contracts, vendor security contacts, or partner domain inventories.
+- Internal architecture/IaC change records and release owners.
+- Registry/RDAP and DNS ownership as **supporting evidence**, not sole proof.
+- TLS server identity/PKI validation.
+- Managed cloud service endpoint/tenant/account identifiers.
 
-**Một email mới nói “domain của chúng tôi đổi” có thể là social engineering.** Kiểm qua kênh đã biết trước khi mở allowlist rộng.
+**An email claiming "our API domain changed" can be social engineering.** Verify out-of-band before expanding allowlists.
 
-### 15.3. Allowlist có scope
+### 15.3. Scoped Allowlist Example
 
 ```yaml
-# PSEUDOCODE: không phải policy chạy trực tiếp trên một vendor.
+# PSEUDOCODE: not directly executable vendor policy.
 exception_id: EGRESS-DOMAIN-010
 environment: staging
 source_workload: payment-service
@@ -875,162 +875,162 @@ require_identity_authorization: true
 audit: true
 ```
 
-Mẫu không có hiệu lực cho đến khi policy engine thực thi. `source_workload` cũng phải dựa vào verified identity/network source phù hợp, không chỉ một trường tự khai.
+Examples do nothing until enforced by a live engine. `source_workload` must resolve from verified identities/network sources rather than self-asserted headers.
 
-### 15.4. Khi phải cho phép wildcard
+### 15.4. When Wildcards Are Unavoidable
 
-Wildcard như `*.vendor.example.test` có thể cần cho endpoint sinh động. Nhưng đánh đổi:
+Wildcards like `*.vendor.example.test` may be needed for dynamic endpoints, trading off:
 
-- Có thể bao gồm subdomain do khách hàng/tenant khác tạo.
-- Một subdomain bị takeover hoặc compromise sẽ nằm trong scope.
-- CNAME tới CDN/shared hosting có thể làm trust assumption khác.
-- Wildcard matching phải có semantics chính xác để không match domain ngoài phạm vi.
-- Phải có owner, review schedule và monitoring.
+- Possibly encompassing subdomains controlled by other customers/tenants.
+- Pulling any hijacked/compromised subdomain into allow scope.
+- CNAMEs pointing to CDNs/shared hosting shifting trust assumptions.
+- Requiring strict wildcard matching semantics to avoid matching unintended neighbors.
+- Needing explicit owners, review cadences, and active monitoring.
 
-Giải pháp: chỉ allow wildcard được vendor xác minh, kết hợp **tenant/auth/data policy**, và hạn đối tượng nguồn. Không mở wildcard parent domain quá rộng vì tiện.
+Mitigate by allowing only vendor-verified wildcards paired with **tenant/auth/data controls** and narrow source scoping—never broad parent wildcards out of convenience.
 
-## 16. False positive và negative: phát hiện chưa chắc chính xác
+## 16. False Positives and False Negatives: Signals Are Not Infallible
 
-### 16.1. Nguồn false positive
+### 16.1. Common Sources of False Positives
 
-- Vendor đổi CDN domain hoặc chứng thư.
-- Endpoint cập nhật Windows/macOS/Linux/EDR/MDM.
-- Browser prefetch/link preview và DNS cache refresh.
-- Package manager/CI download phiên bản mới.
-- New region edge hostname.
-- Traffic hợp lệ sau khi bật sensor mới.
-- RDAP feed thiếu dữ liệu.
-- Subdomain động dưới SaaS tenant hợp lệ.
-- DLP match pattern trông giống secret nhưng là dữ liệu giả.
-- DNS queries từ security scanners hoặc sandbox được ủy quyền.
+- Vendors rotating CDN domains or certificates.
+- OS/EDR/MDM software updates (Windows/macOS/Linux).
+- Browser prefetching, link previews, and cache refreshes.
+- Package managers/CI pulling newly published versions.
+- New regional edge hostnames.
+- Valid background traffic surfaced upon enabling a new sensor.
+- Incomplete RDAP feeds.
+- Dynamic subdomains inside valid SaaS tenants.
+- DLP matching synthetic numbers resembling secrets.
+- Authorized security scanners or sandboxes emitting lookups.
 
-### 16.2. Nguồn false negative
+### 16.2. Common Sources of False Negatives
 
-- Attacker dùng domain lâu năm hoặc website hợp pháp bị compromise.
-- Direct IP và DoH/DoT không được sensor quan sát.
-- ECH/QUIC/HTTPS tunnel che thuộc tính.
-- Exfil qua approved SaaS tenant/account không được kiểm.
-- Session đã được mở trước khi policy cập nhật.
-- Resolver/proxy logs bị mất hoặc sampling.
-- NAT/egress shared IP không map đúng source.
-- Registry age feed cũ hoặc không có.
-- Malware sử dụng domain đã nằm allowlist.
-- Mã hóa/compress dữ liệu khiến DLP không phát hiện nội dung.
+- Attackers abusing aged domains or compromised legitimate sites.
+- Direct IPs and DoH/DoT invisible to corporate DNS sensors.
+- ECH/QUIC/HTTPS tunnels obscuring attributes.
+- Exfiltration via unmonitored accounts/tenants on approved SaaS hosts.
+- Pre-existing sessions established prior to policy updates.
+- Dropped or sampled resolver/proxy logs.
+- Shared NAT egress IPs obscuring source attribution.
+- Stale or empty domain registration age feeds.
+- Malware abusing already-allowlisted domains.
+- Encryption/compression blinding payload DLP.
 
-### 16.3. Không dùng đơn độc DNS lexical heuristics
+### 16.3. Never Rely on DNS Lexical Heuristics Alone
 
-Tên dài và khó đọc có thể là: hash của artifact, tracking ID, CDN object, distributed tracing hoặc DGA. Tên ngắn và rõ ràng có thể là phishing.
+Long unreadable names can be artifact hashes, tracking IDs, CDN objects, distributed traces, or DGA. Short readable names can still be phishing.
 
-Trước khi kết luận:
+Before concluding:
 
-- Xem **registered parent** và quyền tạo subdomains.
-- So **frequency, NXDOMAIN ratio, process, source workload**.
-- Xem known vendor telemetry patterns.
-- Dùng reputation/behavior và data context.
-- Đo precision/recall/false discovery rate với tập mẫu đã xác minh.
-- Cho phép analyst override có audit, không hardcode tất cả “weird name = malicious”.
+- Check **registered parent** and subdomain creation rules.
+- Compare **frequency, NXDOMAIN ratio, process, source workload**.
+- Recognize documented vendor telemetry patterns.
+- Combine reputation, behavior, and data context.
+- Track precision/recall/false-discovery rate against ground truth.
+- Support audited analyst overrides instead of hardcoding "weird string = malicious".
 
-## 17. DNS policy: chặn đúng tên mà không tạo vùng mù
+## 17. DNS Policy: Blocking Exact Names Without Creating Blind Spots
 
-### 17.1. Nguyên tắc dành cho resolver được quản trị
+### 17.1. Rules for Managed Resolvers
 
-- Client chỉ được query approved recursive resolvers theo yêu cầu.
-- DNS policy ghi nguồn/hostname/timestamp/decision hợp lý.
-- Ưu tiên nhận diện domain IOC với confidence/TTL.
-- Kiểm cả UDP/TCP 53 nếu dùng DNS truyền thống.
-- Đánh giá DoH/DoT/DoQ/OS-managed secure DNS riêng theo capability.
-- Có resolver HA, monitoring và fallback được duyệt.
-- Không gửi full query logs hoặc dữ liệu riêng tới feed bên thứ ba tùy tiện.
-- Chặn policy phải cân nhắc **DNS cache/negative caching** và phản ứng của app.
+- Enforce client queries solely through approved recursive resolvers.
+- Log source, hostname, timestamp, and policy decision.
+- Prioritize domain IOCs carrying clear confidence and TTL.
+- Govern both UDP/TCP 53 for classic DNS.
+- Handle DoH/DoT/DoQ/OS-managed encrypted DNS explicitly per capability.
+- Provide resolver HA, health monitoring, and approved fallbacks.
+- Avoid exporting full internal query logs or sensitive names to external services arbitrarily.
+- Account for **DNS caching/negative caching** and client retry behavior after blocks.
 
-### 17.2. Các loại DNS action
+### 17.2. Types of DNS Actions
 
-| Action | Ý nghĩa | Giới hạn |
+| Action | Meaning | Limitations |
 |---|---|---|
-| NXDOMAIN | Trả tên không tồn tại | Cache âm có thể ảnh hưởng sau khi un-block |
-| REFUSED | Từ chối trả lời | Client có thể retry hoặc fallback resolver |
-| Sinkhole | Trả IP do đội bảo mật quản lý để ghi nhận | Không dùng collector như endpoint Internet chung; tránh lộ dữ liệu nhạy cảm |
-| Policy redirect | Chuyển client tới trang cảnh báo khi phù hợp | HTTPS/HSTS/cert có thể khiến redirect không có UX như mong đợi |
-| Monitor-only | Ghi sự kiện để điều tra | Không chặn exfil trong thời gian monitor |
-| Allow | Trả DNS theo policy | Không tự phê duyệt web/app action |
+| NXDOMAIN | Return non-existent domain | Negative caching can delay recovery after unblocking |
+| REFUSED | Refuse query | Clients may retry or fail over to alternate resolvers |
+| Sinkhole | Return security-managed IP for observation | Never turn collectors into open endpoints; protect sensitive payloads |
+| Policy redirect | Send clients to warning page where applicable | HTTPS/HSTS/cert errors often disrupt user expectations |
+| Monitor-only | Log event for investigation | Does not stop exfiltration during observation |
+| Allow | Resolve per policy | Does not authorize downstream web/app actions |
 
-DNS action **không phải bằng chứng network deny toàn diện** nếu client có direct-IP/path khác. Nếu sinkhole được triển khai, phải có phân quyền log và mục đích rõ; không dùng nó để thu payload nhạy cảm trái quyền.
+DNS blocks **never prove full network denial** if direct-IP or alternate paths remain. If sinkholing, protect log access tightly and avoid collecting sensitive payloads unnecessarily.
 
-### 17.3. DNS rebinding và phân giải sai ngữ cảnh
+### 17.3. DNS Rebinding and Context-Mismatched Resolution
 
-Một hostname được allow có thể được resolver trả các IP khác nhau qua thời gian hoặc vùng. Với proxy hoặc URL fetcher:
+An allowed hostname can resolve to different IPs over time or regions. Proxies and URL fetchers should:
 
-1. Phân loại domain và endpoint owner.
-2. Resolve qua resolver được duyệt.
-3. Validate returned A/AAAA và CNAME chain theo policy.
-4. Hạn các private/link-local/metadata addresses trái mục đích.
-5. Xử lý redirects và DNS changes/re-resolution đúng trust boundary.
-6. Chặn direct bypass ngoài PEP.
-7. Xác minh TLS hostname của origin khi dùng HTTPS.
+1. Classify domain and endpoint owner.
+2. Resolve through approved resolvers.
+3. Validate returned A/AAAA and CNAME chains against policy.
+4. Block unexpected private/link-local/metadata addresses.
+5. Re-validate across redirects and TTL-driven re-resolutions inside trust boundaries.
+6. Stop direct bypass around the PEP.
+7. Verify origin TLS hostname on HTTPS.
 
-Không chỉ kiểm tên một lần rồi cho ứng dụng tự kết nối tới IP bất kỳ do nó chọn.
+Never validate a name once and let the client connect arbitrarily to any IP afterward.
 
-## 18. Proxy/SWG: policy hostname, reputation và upload data
+## 18. Proxy/SWG: Hostname Policies, Reputation, and Upload Data
 
-### 18.1. CONNECT authority không tự chứng minh đích
+### 18.1. CONNECT Authority Does Not Prove Destination Safety
 
-Một client có thể yêu cầu:
+A client sends:
 
 ```text
 CONNECT api.partner.example.test:443 HTTP/1.1
 ```
 
-Proxy có thể chặn/allow theo authority và chính sách client, nhưng:
+The proxy can allow/deny based on authority and client policy, yet:
 
-- Authority do **client yêu cầu**.
-- Proxy cần resolve/route và xác minh đích theo cách phù hợp.
-- TLS tunnel thuần không cho proxy đọc request body.
-- Proxy có thể không thấy HTTP Host bên trong encrypted tunnel.
-- Khi ECH được dùng, cleartext SNI có thể không tiết lộ origin thật.
+- The authority is **client-requested**.
+- Proxies must resolve/route and validate targets properly.
+- Plain TLS tunnels keep request bodies opaque to proxies.
+- Proxies may miss HTTP Host headers inside encrypted tunnels.
+- Under ECH, cleartext SNI may hide true origins.
 
-Nếu tổ chức cần kiểm **SaaS tenant, upload nội dung hoặc method**, phải dùng inspection hợp lệ hoặc layer **CASB/app/endpoint DLP** tương ứng.
+Inspecting **SaaS tenants, upload bodies, or HTTP methods** requires authorized inspection or matching **CASB/app/endpoint DLP** layers.
 
-### 18.2. Khi domain mới nhưng traffic đã thuộc CDN được duyệt
+### 18.2. When a New Domain Points to an Approved CDN
 
-Một proxy có thể cho phép CDN category hoặc vendor domain. Trước khi cập nhật allowlist:
+Proxies often allow CDN categories or broad vendor domains. Before updating allowlists:
 
-- Có verified vendor relationship và app dependency?
-- Hostname xuất hiện qua CNAME nào và tenant nào?
-- HTTP API route/Host headers có bảo vệ chống co-hosted tenants?
-- Có nguy cơ **domain takeover** hoặc subdomain do user tự tạo?
-- Proxy có áp đúng user/workload identity?
-- Lượng dữ liệu có phù hợp business use?
-- Có direct-path egress ngoài proxy không?
+- Verify an active vendor contract and app dependency.
+- Inspect the CNAME chain and target tenant.
+- Confirm HTTP routing/Host headers protect against co-hosted tenants.
+- Assess **domain takeover** or user-controlled subdomain risks.
+- Confirm the proxy binds exact user/workload identities.
+- Verify data transfer volumes match business need.
+- Confirm no direct egress bypasses the proxy.
 
-### 18.3. HTTPS inspection có giới hạn
+### 18.3. Limits of HTTPS Inspection
 
-Chỉ khi proxy terminate TLS hợp lệ theo chính sách mới có thể xét HTTP content. Cần:
+Proxies read HTTP contents only where legally/policy-authorized TLS termination runs, requiring:
 
-- Enterprise CA trust, origin certificate verification.
-- Scope hợp pháp/được thông báo; exempt các luồng nhạy cảm.
-- Bảo vệ inspection CA private keys.
-- Hiểu certificate pinning, client-auth mTLS và non-HTTP protocols.
-- Audit quyền xem nội dung và log redaction.
-- Không dùng `--insecure` như cách giải quyết mismatch.
+- Enterprise CA trust plus origin certificate validation.
+- Clear legal scope/notice with sensitive exemptions.
+- Strict protection of inspection CA private keys.
+- Explicit handling for certificate pinning, client-auth mTLS, and non-HTTP traffic.
+- Access audits and payload redaction on inspection logs.
+- Zero `--insecure` workarounds for mismatches.
 
-**Không kiểm được payload** phải được ghi là `UNINSPECTED` hoặc tương đương, không tự đổi thành “DLP clean”.
+Record **uninspectable payloads** honestly as `UNINSPECTED`—never convert them silently into "DLP clean".
 
-## 19. Firewall và đường ra tập trung: bảo đảm domain policy không bị bypass
+## 19. Firewalls and Centralized Egress: Stopping Domain Policy Bypasses
 
-### 19.1. Bảo vệ ở L3/L4 và network routes
+### 19.1. L3/L4 and Routing Protections
 
-Một network firewall có thể chặn:
+Network firewalls block:
 
-- Workload → Internet trực tiếp ngoài approved proxy.
-- Workload → unapproved DNS resolver.
-- Workload → metadata/admin/private IP trái policy.
-- UDP/443 ngoài egress gateway được duyệt.
-- IPv6 direct traffic bỏ qua IPv4 NAT/firewall.
-- Khác source zone: database không có lý do Internet thông thường.
+- Direct workload → Internet outside approved proxies.
+- Workloads → unapproved DNS resolvers.
+- Workloads → restricted metadata/admin/private IPs.
+- UDP/443 outside approved egress gateways.
+- IPv6 direct egress bypassing IPv4 NAT/firewalls.
+- High-risk zones: databases lacking legitimate Internet needs.
 
-Nhưng firewall **chỉ match IP/port** có thể không phân biệt hostname mới ở shared CDN IP. Cần proxy/DNS/app policies để thu hẹp mà không phá các dịch vụ khác.
+However, **IP/port firewalls** struggle to separate hostnames sharing CDN IPs—pair them with proxy/DNS/app policies.
 
-### 19.2. Bản đồ đường ra
+### 19.2. Egress Topology Map
 
 ```mermaid
 flowchart LR
@@ -1044,47 +1044,47 @@ flowchart LR
     P --> S["Policy + DLP/tenant controls"]
 ```
 
-Bản đồ này phải được đối chiếu với thực tế routing:
+Reconcile diagrams with real routing:
 
-- NAT Gateway có thể là bước chuyển địa chỉ chứ không phải content filter.
-- Cloud egress firewall/SG/NSG áp rule theo khác nhau; cần xem effective behavior.
-- Kubernetes Service CIDR/Pod IP có thể đi route khác host.
-- HostNetwork/privileged containers có thể không đi cùng sidecar network policy.
-- VP(N)/private peering/DR path có thể bypass egress proxy.
-- DNS resolution có thể diễn ra tại client hoặc proxy tùy hình thức.
-- Active sessions có thể tồn tại sau policy change tùy conntrack/PEP.
+- NAT gateways perform address translation, not content filtering.
+- Cloud SGs/NSGs/firewalls differ in evaluation order; verify effective runtime behavior.
+- Kubernetes Service CIDRs vs Pod IPs may hit different routing hooks.
+- `hostNetwork`/privileged containers can bypass sidecar network policies.
+- VPN/private peering/DR paths can route around egress proxies.
+- DNS resolution may occur at client or proxy depending on mode.
+- Existing active connections may survive rule updates depending on conntrack/PEP behavior.
 
-### 19.3. Không biến egress proxy thành open relay
+### 19.3. Never Turn an Egress Proxy into an Open Relay
 
-Tập trung proxy đòi:
+Centralized proxies demand:
 
-- Client authentication hoặc source controls đáng tin.
-- Hạn requested host/port/protocol.
-- Không cho CONNECT tùy ý tới private metadata/admin endpoints.
-- User/workload ownership và audit.
-- HA, rate/connection limits và monitoring.
-- Policy versioning, rollback và event logs.
-- Không log raw bearer tokens/credentials.
+- Reliable client authentication or source validation.
+- Strict allowlists on destination hosts/ports/protocols.
+- Denying arbitrary CONNECT tunnels to private metadata/admin endpoints.
+- Ownership and auditing tied to users/workloads.
+- HA, rate/connection caps, and health telemetry.
+- Versioned policies, rollbacks, and event logging.
+- Scrubbing raw bearer tokens/credentials from logs.
 
-## 20. Kubernetes, containers và cloud workloads
+## 20. Kubernetes, Containers, and Cloud Workloads
 
-### 20.1. Pod DNS query không nhất thiết là app Internet flow
+### 20.1. Pod DNS Queries Do Not Automatically Equal App Internet Flows
 
-Một Pod có thể hỏi DNS qua CoreDNS, nhưng:
+A Pod queries CoreDNS, yet:
 
-- DNS của nó có thể đi qua node-local cache.
-- Application dùng IP trực tiếp hoặc DoH.
-- Pod NetworkPolicy không tự áp cho node image-pull traffic.
-- Service mesh egress gateway chỉ bao phủ workload/path được enroll.
-- CNI có thể áp policy ở trước/sau Service DNAT theo implementation.
-- Một NetworkPolicy khác có thể mở thêm egress do ngữ nghĩa **additive allow**.
-- HostNetwork/sidecar-bypass traffic có semantics khác.
+- Queries might traverse node-local caches.
+- Apps might use IP literals or DoH.
+- Pod NetworkPolicies don't automatically cover node image pulls.
+- Service mesh egress gateways cover only enrolled workloads/paths.
+- CNIs evaluate policies pre- or post-Service DNAT depending on implementation.
+- A second NetworkPolicy can reopen egress via **additive allow** semantics.
+- `hostNetwork`/sidecar-excluded flows behave differently.
 
-Để truy nguồn domain mới tới **đúng workload**, tương quan CNI/Pod/namespace/process và DNS/proxy timestamps.
+Attribute new domains accurately to **exact workloads** by correlating CNI/Pod/namespace/process data with DNS/proxy timestamps.
 
-### 20.2. Policy giới hạn workload chỉ được gọi proxy và DNS
+### 20.2. Example Policy Restricting Workloads to Proxy and DNS Only
 
-Ví dụ **minh họa**, chỉ dùng với CNI chuẩn hỗ trợ NetworkPolicy, labels và network topology đúng như mô tả:
+**Illustrative** example assuming standard CNI NetworkPolicy enforcement, matching labels, and matching network layout:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -1123,99 +1123,99 @@ spec:
           port: 53
 ```
 
-Điều phải kiểm:
+Checklist to verify:
 
-1. Pod `app=report-job` có bị chọn đúng không?
-2. Proxy pods/namespace labels đúng không?
-3. DNS thực là CoreDNS Pods hay NodeLocalDNS/khác?
-4. Có policy egress khác cùng chọn Pod và allow thêm không?
-5. CNI thực thi đúng trên Pod-to-Pod/Pod-to-Internet data path không?
-6. App dùng explicit proxy config nhưng có còn direct route khác không?
-7. Egress proxy có giới hạn domain/tenant, hay allow-all sau khi workload đến proxy?
-8. Các dependencies (secrets, CA, telemetry) đã được mô tả đầy đủ chưa?
+1. Are `app=report-job` Pods matched accurately?
+2. Are proxy Pod and namespace labels accurate?
+3. Does DNS really go to CoreDNS Pods rather than NodeLocalDNS/host paths?
+4. Do any other egress policies select the same Pods and grant extra allows?
+5. Does the CNI actually enforce both Pod-to-Pod and Pod-to-Internet paths?
+6. Even if the app configures an explicit proxy, are direct routes still closed?
+7. Does the egress proxy filter domains/tenants rather than acting allow-all once traffic arrives?
+8. Are dependencies (secrets, CAs, telemetry) fully accounted for?
 
-**NetworkPolicy chuẩn không có field filter domain/FQDN trực tiếp**. Một số CNI/vendor CRDs hỗ trợ domain-aware policy riêng; phải xác minh syntax/limitations và data path theo sản phẩm.
+**Standard NetworkPolicy lacks direct domain/FQDN fields.** Vendor CRDs or extended CNIs supporting FQDN rules must have their exact syntax, caching limits, and data paths verified.
 
-### 20.3. Cloud VPC/VNet và NAT
+### 20.3. Cloud VPC/VNet and NAT
 
-- NAT Gateway/Cloud NAT thường xử lý SNAT, **không tự quyết định domain là benign**.
-- Route tables/firewalls/private endpoints quyết định đường ra có qua PEP không.
-- Một service chạy trong private subnet vẫn có thể đi Internet qua NAT nếu có route và không bị filter.
-- Cloud service tags/prefix lists hỗ trợ maintenance nhưng không tự bảo vệ **SaaS tenant/content**.
-- DNS query logs và VPC flow logs có vai trò bổ sung, không đồng nhất.
-- Shared egress public IP làm attribution khó; cần map nguồn trước NAT.
-- IPv6 có thể đi route khác IPv4; kiểm `::/0` và cloud network policy.
-- Cross-account peering/private links có trust boundaries như Internet egress.
+- NAT Gateways/Cloud NAT handle SNAT and **never validate domain safety**.
+- Route tables/firewalls/private endpoints determine whether flows pass through PEPs.
+- Private-subnet services still reach the Internet via NAT unless explicitly blocked.
+- Cloud service tags/prefix lists ease maintenance without isolating **SaaS tenants/content**.
+- DNS query logs and VPC flow logs complement rather than replace each other.
+- Shared public egress IPs hinder attribution; preserve pre-NAT workload mappings.
+- IPv6 takes separate routes from IPv4; inspect `::/0` and cloud network policies.
+- Cross-account peering/private links carry trust boundaries just like Internet egress.
 
-### 20.4. Serverless và managed services
+### 20.4. Serverless and Managed Services
 
-Một số runtime serverless có DNS/network egress qua managed infrastructure, không như một VM có iptables truy cập trực tiếp. Cần xác định:
+Managed serverless runtimes route DNS/egress via managed platforms rather than VM iptables. Check:
 
-- Runtime có VPC attachment/private connectivity hỗ trợ không?
-- Cloud policy/IAM logs có đủ source identity không?
-- HTTP client có đi qua proxy đã duyệt không?
-- Dịch vụ SaaS/internal API có application allowlist riêng không?
-- Runtime có fixed outbound IP hay NAT không?
-- Logs cần từ cloud provider hay application instrumentation?
+- Does the runtime support VPC attachments/private connectivity?
+- Do cloud policy/IAM logs capture sufficient source identity?
+- Do HTTP clients route through approved proxies?
+- Do SaaS/internal APIs enforce their own application allowlists?
+- Does the runtime use fixed outbound IPs or managed NAT?
+- Must telemetry come from cloud logs or app instrumentation?
 
-Không giả định một firewall rule ở một subnet sẽ bao phủ **mọi managed service** nằm ngoài data plane đó.
+Never assume a subnet firewall rule protects **managed services** sitting outside that subnet's data plane.
 
-## 21. Operational analytics: nhóm sự kiện và ưu tiên xử lý
+## 21. Operational Analytics: Grouping Events and Prioritizing Triage
 
-### 21.1. Correlate nhiều tên miền theo một nguyên nhân
+### 21.1. Correlating Multiple Domains to One Root Event
 
-Một browser có thể liên hệ 20 hostnames cho một SaaS page load; một CI release có thể tải nhiều artifact/CDN hosts; một EDR update có thể thay cả domain groups.
+One browser load of a SaaS app can touch 20 hostnames; one CI release fetches multiple artifacts/CDN hosts; one EDR update shifts domain groups.
 
-Thay vì tạo 20 tickets, có thể nhóm theo:
+Instead of filing 20 tickets, group by:
 
-- Source device/workload/verified identity.
+- Verified source device/workload identity.
 - Process/app release ID.
-- Registered domain / validated vendor owner.
+- Registered domain / verified vendor owner.
 - DNS CNAME chain/connection timeframe.
-- Related change ticket/deployment.
-- Domain IOC/behavior patterns.
-- Shared network route/proxy policy version.
+- Linked change tickets/deployments.
+- Domain IOC/behavior clusters.
+- Shared network route/proxy policy revision.
 
-**Nhóm theo registered domain quá rộng có thể che subdomain takeover hoặc multi-tenant issues**. Cần giữ full FQDN và raw evidence khi cần.
+**Over-grouping by registered domain hides subdomain takeovers or multi-tenant abuse.** Retain full FQDNs and raw evidence alongside groups.
 
-### 21.2. Prioritization queue
+### 21.2. Prioritization Queue
 
-| Priority | Ngữ cảnh | Phản ứng |
+| Priority | Context | Response |
 |---|---|---|
-| **P1 — Immediate incident** | Active compromise/confirmed malicious C2, sensitive exfil evidence | Contain/notify SOC theo SLA |
-| **P2 — High risk** | DB/finance/server mới gửi tới unknown domain, weak/missing business justification | Default deny, owner review và nhanh chóng triage |
-| **P3 — Needs investigation** | Newly registered + rare process + chưa rõ owner, không có confirmed data transfer | Hold/monitor scoped theo policy |
-| **P4 — Routine onboarding** | Vendor domain mới có change ticket và TLS/identity valid | Staged allow sau review |
-| **P5 — Expected novelty** | Verified CDN subdomain rotation, approved client/tenant | Baseline update với expiry/audit |
+| **P1 — Immediate incident** | Active compromise/confirmed C2, sensitive exfil evidence | Contain/notify SOC per SLA |
+| **P2 — High risk** | DB/finance/servers reaching unknown domains without clear business cause | Default deny, owner review, urgent triage |
+| **P3 — Needs investigation** | Newly registered + rare process + unclear owner, no confirmed transfer | Hold/monitor scoped per policy |
+| **P4 — Routine onboarding** | New vendor domain with change ticket and valid TLS/identity | Staged allow post-review |
+| **P5 — Expected novelty** | Verified CDN subdomain rotation, approved client/tenant | Baseline update with expiry/audit |
 
-Đây là **mẫu phân loại**, mỗi tổ chức phải map tới incident severity/cadence và classification riêng. P1 không có nghĩa chắc chắn “đã xảy ra exfil”; cần nói chính xác confirmed fact nào.
+Adapt this **example classification** to organizational severities and SLAs. P1 never automatically proves "data leaked"; state verified facts precisely.
 
-### 21.3. Confidence và thiếu dữ liệu
+### 21.3. Confidence and Missing Data
 
-Một case phải có cả:
+Every case record should capture:
 
-- `risk_level`: mức ảnh hưởng nếu giả định rủi ro đúng.
-- `confidence`: độ tin cậy của bằng chứng.
-- `coverage`: có thấy DNS/proxy/network/app endpoint không.
-- `decision`: hiện allow/deny/review.
-- `evidence_status`: confirmed/inconclusive.
-- `business_owner` và change context.
+- `risk_level`: potential impact if hypothesis holds.
+- `confidence`: strength of evidence.
+- `coverage`: visibility across DNS/proxy/network/app/endpoint.
+- `decision`: current allow/deny/review state.
+- `evidence_status`: confirmed vs. inconclusive.
+- `business_owner` and change context.
 
-Không ép tất cả vào một số integer mà mất lý do.
+Never compress all nuance into one opaque integer that hides rationale.
 
-### 21.4. Chống alert fatigue
+### 21.4. Preventing Alert Fatigue
 
-- Suppress duplicates theo cùng source/hostname/time window nhưng giữ event count.
-- Whitelist có owner/expiry, không một danh sách tên miền “trusted forever”.
-- Gắn vendor/CDN patterns đã xác minh.
-- Deduplicate sensor restart/cold start events.
-- Ưu tiên unusual source/data class hơn số lượng raw DNS hits.
-- Theo dõi analyst false-positive feedback và recall.
-- Quản lý threat feed expiry; sửa sai block không được trì hoãn vô hạn.
+- Deduplicate repeated hits per source/hostname/window while preserving raw event counts.
+- Require owners and expirations on allowlists instead of creating "trusted forever" lists.
+- Tag verified vendor/CDN patterns.
+- Deduplicate sensor cold-start/restart spikes.
+- Prioritize unusual sources and high-sensitivity data tiers over raw DNS hit counts.
+- Measure analyst false-positive feedback and recall.
+- Manage threat feed expiries so erroneous blocks aren't stuck indefinitely.
 
-## 22. Dữ liệu, log schema và bảo vệ quyền riêng tư
+## 22. Data Models, Log Schemas, and Privacy Protection
 
-### 22.1. Schema incident record minh họa
+### 22.1. Illustrative Incident Record Schema
 
 ```json
 {
@@ -1249,24 +1249,24 @@ Không ép tất cả vào một số integer mà mất lý do.
 }
 ```
 
-Đây là **dữ liệu giả lập**, không phải schema mặc định của DNS/SWG/EDR nào. `registration_age_days=null` nghĩa **không có bằng chứng xác định**, không thay bằng 0.
+This is **simulated data**, not a real DNS/SWG/EDR vendor schema. `registration_age_days=null` signifies **no confirmed evidence**—never replace `null` with `0`.
 
-### 22.2. Tối thiểu hóa dữ liệu
+### 22.2. Data Minimization
 
-DNS/URL logs có thể tiết lộ hoạt động cá nhân hoặc token nhúng trong URL. Chính sách cần:
+DNS/URL logs can expose personal browsing or tokens embedded in URLs. Enforce:
 
-- Chỉ giữ hostname và metadata cần thiết thay vì full URL/query khi không cần.
-- Redact `Authorization`, session cookies, API keys, password/private key.
-- Giới hạn quyền truy cập theo SOC/helpdesk/audit roles.
-- Dùng privacy-aware aggregation cho báo cáo theo người dùng/thiết bị.
-- Quản lý retention, legal hold, data residency và deletion.
-- Không tự đẩy hostname nhạy cảm/internal FQDN vào reputation service bên ngoài nếu chưa duyệt.
-- Phân biệt log username với workload identity được xác minh.
-- Bảo vệ allowlist/business vendor inventory vì cũng có thể tiết lộ kiến trúc hệ thống.
+- Logging hostnames and needed metadata instead of full URLs/queries unless warranted.
+- Redacting `Authorization` headers, session cookies, API keys, and passwords/keys.
+- Role-based access controls across SOC, helpdesk, and audit roles.
+- Privacy-aware aggregation for user/device reporting.
+- Governance over retention, legal holds, data residency, and deletion.
+- Avoiding shipping sensitive internal FQDNs to external reputation lookups without approval.
+- Separating logged usernames from verified workload identities.
+- Protecting allowlists/vendor inventories themselves, as they reveal internal architecture.
 
-### 22.3. Audit decision vs enforcement
+### 22.3. Auditing Decisions vs. Actual Enforcement
 
-Một policy engine ghi `BLOCK` chưa đủ nếu client đã mở active tunnel hoặc chuyển qua gateway khác. Cần:
+A `BLOCK` entry in a policy engine fails if clients retain active tunnels or switch gateways. Verify the full loop:
 
 ```text
 decision_id + policy_revision
@@ -1277,206 +1277,206 @@ decision_id + policy_revision
   -> incident closure decision
 ```
 
-Không suy **“no observed bytes”** là bằng chứng không có transfer trên mọi đường; visibility phải được ghi rõ.
+Never equate **"zero observed bytes"** with zero transfer across unmonitored paths; log visibility scope explicitly.
 
-## 23. Exception management và chính sách vòng đời domain
+## 23. Exception Management and Domain Lifecycle Policy
 
-### 23.1. Domain approval không phải trust vĩnh viễn
+### 23.1. Domain Approval Is Never Permanent Trust
 
-Các điều kiện khiến domain phải xét lại:
+Re-evaluate approved domains whenever:
 
-- Business/vendor ownership đổi.
-- Domain hết hạn, bị bỏ hoặc transfer chủ.
-- IOC mới có confidence cao.
-- Certificate/TLS identity không còn đúng.
-- Proxy thấy tenant/account sai.
-- Workload đổi use case hoặc data classification.
-- Domain đổi CNAME/IP sang private/link-local trái policy.
-- Exception hết hạn hoặc owner rời công ty.
-- Domain không còn được sử dụng.
-- Một release mới làm tăng bytes/methods/ports bất thường.
+- Business/vendor ownership shifts.
+- A domain expires, drops, or transfers registrars.
+- High-confidence IOCs emerge.
+- TLS/certificate identity mismatches appear.
+- Proxies detect unexpected tenant/account IDs.
+- Workloads change use cases or data sensitivity.
+- CNAMEs/IPs shift into prohibited private/link-local ranges.
+- Exceptions expire or owners depart.
+- Traffic drops to zero (unused allowance).
+- App releases introduce anomalous byte/method/port shifts.
 
-### 23.2. Quy trình bổ sung domain mới
+### 23.2. New Domain Onboarding Steps
 
-1. Yêu cầu có **ticket, owner, business purpose và dữ liệu gửi đi**.
-2. Xác minh vendor/domain qua kênh đáng tin.
-3. Rà DNS/RDAP/CT/reputation và source/workload legitimacy.
-4. Xác định **FQDN/subdomain/tenant** chứ không tự chọn wildcard.
-5. Xác định egress path, protocol, destination port và SSL/TLS requirements.
-6. Xác định network rule và application/data controls tối thiểu.
-7. Chạy thử positive request hợp lệ và negative out-of-scope.
-8. Cập nhật IaC/proxy policy, lưu revision và deploy staged.
-9. Xác minh runtime PEP thực thi trên IPv4/IPv6/UDP/direct paths theo scope.
-10. Ghi expiry/review interval, metrics và notify owner khi anomaly.
-11. Khi không dùng nữa, revoke và kiểm flow thực sự bị từ chối.
+1. Require a **ticket, owner, business purpose, and data classification**.
+2. Verify vendor/domain through trusted out-of-band channels.
+3. Inspect DNS/RDAP/CT/reputation and source/workload legitimacy.
+4. Bind **exact FQDN/subdomain/tenant** instead of defaulting to wildcards.
+5. Specify egress path, protocol, port, and TLS validation rules.
+6. Define minimal network rules plus app/data controls.
+7. Test valid positive calls and out-of-scope negative calls.
+8. Update IaC/proxy policies with revisions and staged rollout.
+9. Verify runtime PEP enforcement across IPv4/IPv6/UDP/direct paths in scope.
+10. Set expiry/review dates, telemetry metrics, and anomaly alerts.
+11. Once retired, revoke rules and verify flows are actively denied.
 
-### 23.3. Theo dõi domain expiry và takeover risk
+### 23.3. Monitoring Domain Expiry and Takeover Risk
 
-Không chỉ tăng risk với **domain mới đăng ký**; một domain đang được allow nhưng bị bỏ quên/hết hạn có thể bị bên khác kiểm soát sau đó. Cần:
+Risk applies not only to **newly registered domains**; long-approved domains left to expire can be captured by adversaries later. Maintain:
 
-- Domain ownership tracking cho vendor/owned domains quan trọng.
-- Review bỏ tên miền không còn cần.
-- Certificate/endpoint health và TLS hostname validation.
-- Vendor lifecycle/change notification.
-- Không vô tình trust toàn parent domain nếu một subdomain riêng bị takeover.
+- Domain ownership tracking for critical vendor and owned domains.
+- Periodic pruning of unused domains.
+- Certificate/endpoint health and TLS hostname verification.
+- Vendor lifecycle/change notifications.
+- Never trusting a parent domain blindly if a single subdomain faces takeover.
 
-Không tự kiểm tra takeover bằng cách đăng ký/bắt giữ domain của bên khác; chỉ kiểm qua thông tin và quy trình được ủy quyền.
+Never test takeover risks by registering third-party domains yourself; verify strictly via authorized ownership records and approved processes.
 
-## 24. Vận hành ổn định: outage, HA và fail behavior
+## 24. Operational Stability: Outages, HA, and Failure Behavior
 
-### 24.1. Các phụ thuộc có thể lỗi
+### 24.1. Dependencies That Can Fail
 
-- Resolver/recursive DNS và DNS policy engine.
-- Proxy/SWG/egress gateway và cloud routes.
-- Threat intelligence provider timeout.
-- RDAP/passive DNS enrichment quota/rate limit.
-- SIEM/event bus/stream processing backlog.
-- EDR agent hoặc process attribution thiếu.
-- Application health, SaaS/CDN outage.
-- Certificate authority/JWKS/IdP availability.
-- Policy rollout tới multi-AZ/multi-region.
-- NAT state/port exhaustion hoặc connection pool issues.
+- Recursive DNS resolvers and DNS policy engines.
+- Proxies/SWGs/egress gateways and cloud routing.
+- Threat intelligence API timeouts.
+- RDAP/passive DNS enrichment quotas/rate limits.
+- SIEM/event bus/stream backlogs.
+- Missing EDR agents or process attribution.
+- Upstream SaaS/CDN or app outages.
+- CA/JWKS/IdP availability.
+- Policy propagation lag across AZs/regions.
+- NAT port exhaustion or connection pool saturation.
 
-Một domain có vẻ “không được phép” đôi khi chỉ vì **threat feed timeout**, không phải có verdict malicious.
+An apparent "unapproved domain" sometimes stems purely from a **threat feed timeout**, not malicious intent.
 
-### 24.2. Fail behavior theo mức nhạy
+### 24.2. Failure Behavior by Sensitivity Tier
 
-| Tình huống | Ứng dụng ít nhạy cảm | Restricted database/production admin |
+| Scenario | Low-Sensitivity App | Restricted DB / Production Admin |
 |---|---|---|
-| Domain mới, không threat hit, owner chưa rõ | Browser isolation/monitor hoặc review | Default deny + owner approval |
-| Domain age data unavailable | Không coi malicious/benign, xét context | Hold/deny unapproved egress |
-| Threat feed lỗi | Dùng last-known rules có TTL nếu policy duyệt | Không tự allow unknown destinations |
-| Proxy một AZ mất | Failover sang PEP có same policy | Failover kiểm bảo toàn controls |
-| DNS resolver lỗi | Approved secondary resolver | Không fallback arbitrary public DNS |
-| Logging/SIEM bị trễ | Alert coverage issue | Không đóng case thiếu evidence |
-| Known malicious IOC | Block + incident | Block/isolate theo runbook |
-| Vendor endpoint mới khi update critical | Review và staged narrow allow | Business continuity exception có approval/expiry |
+| New domain, no threat hits, owner unclear | Browser isolation/monitor or review | Default deny + owner approval |
+| Domain age data unavailable | Treat as neither malicious nor benign; weigh context | Hold/deny unapproved egress |
+| Threat feed down | Use cached last-known rules with TTL if approved | Never auto-allow unknown destinations |
+| Single-AZ proxy failure | Fail over to equivalent PEP | Fail over while verifying intact controls |
+| Primary DNS resolver down | Approved secondary resolver | Never fall back to arbitrary public DNS |
+| Logging/SIEM delayed | Raise coverage alert | Keep cases open until evidence arrives |
+| Known malicious IOC | Block + incident | Block/isolate per runbook |
+| New vendor endpoint during critical update | Review and narrow staged allow | Continuity exception with approval/expiry |
 
-**Không có một câu trả lời fail-open/fail-closed cho mọi use case**, nhưng việc một PEP lỗi không nên tự mở đường direct Internet egress cho workload chứa dữ liệu restricted.
+**No single fail-open/fail-closed setting fits all workloads**, yet a failing PEP must never expose restricted-data workloads directly to the Internet.
 
-### 24.3. High availability và policy consistency
+### 24.3. High Availability and Policy Consistency
 
-- Proxy/resolvers có dự phòng và health monitoring.
-- Policy versions nhất quán giữa AZ/region/tenant.
-- Khi failover, traffic vẫn qua approved inspection/enforcement.
-- Threat feed cache có expiry; không giữ malicious override mãi khi đã xác minh false positive.
-- Khi policy update, xử lý active sessions và stale DNS caches.
-- Log buffer/retention có giới hạn, không mất dữ liệu điều tra quan trọng.
-- Có circuit breaker để tránh enrichment API gây nghẽn các request hợp lệ.
-- Theo dõi latency, throughput, DNS query rates, CONNECT count và deny events.
+- Provision redundant proxies/resolvers with active health checks.
+- Keep policy revisions consistent across AZs/regions/tenants.
+- Maintain equivalent inspection/enforcement across failover paths.
+- Bound threat-feed cache TTLs so confirmed false positives clear cleanly.
+- Account for long-lived active sessions and DNS caches during updates.
+- Size log buffers/retention appropriately to avoid losing critical evidence.
+- Apply circuit breakers so enrichment lag never stalls valid requests.
+- Track latency, throughput, DNS query rates, CONNECT volume, and denies.
 
-### 24.4. Canary trước khi chặn diện rộng
+### 24.4. Canary Before Broad Blocking
 
-1. Chạy **report-only** để hiểu baseline trên workload không nhạy cảm.
-2. Phân loại hard-deny domains và approved dependencies.
-3. Deploy deny/review controls cho một source zone/canary.
-4. Kiểm DNS, cert renewal, IdP, EDR, CI/CD và telemetry hoạt động.
-5. So app p95 latency, errors và timeout với baseline.
-6. Test direct-path deny cùng lúc proxy allow.
-7. So policy parity IPv4/IPv6, TCP/UDP và DR gateway.
-8. Rollback hẹp nếu outage nhưng không bỏ hard block high-risk.
-9. Mở rộng policy sau khi có owner/security sign-off.
+1. Run **report-only** to establish baselines on non-sensitive workloads.
+2. Separate hard-deny domains from approved dependencies.
+3. Enforce deny/review rules on one canary zone first.
+4. Confirm DNS, cert renewal, IdP, EDR, CI/CD, and telemetry stay healthy.
+5. Compare app p95 latency, errors, and timeouts against baseline.
+6. Test direct-path denies alongside proxy allows simultaneously.
+7. Verify parity across IPv4/IPv6, TCP/UDP, and DR gateways.
+8. Keep targeted rollbacks ready that never disable high-risk hard blocks.
+9. Expand rollout only after owner/security sign-off.
 
-**Mục tiêu rollout là giảm exfil risk mà không tự tạo sự cố lớn do policy chưa hiểu luồng hợp lệ.**
+**Rollouts aim to cut exfil risk without causing self-inflicted outages over unmapped valid flows.**
 
-## 25. Ba tình huống mẫu: phân loại và xử lý
+## 25. Three Sample Scenarios: Classification and Handling
 
-### 25.1. Tình huống A — Database liên hệ một domain chưa được duyệt
+### 25.1. Scenario A — Database Contacts an Unapproved Domain
 
-**Bối cảnh:** Database chứa dữ liệu khách hàng chỉ được phép backup tới repository nội bộ. Một sensor ghi nhận DNS query tới `backup-upload.example.test`, lần đầu xuất hiện ở vùng database.
+**Context:** A database storing customer records is allowed to back up only to an internal repository. A sensor records a DNS query for `backup-upload.example.test`, first seen in the database zone.
 
-**Điều đã biết:** source zone nhạy cảm, domain không có trong egress allowlist và không có change ticket.
+**Known:** sensitive source zone, domain absent from egress allowlist, no change ticket.
 
-**Điều chưa biết:** DNS query có dẫn tới kết nối không? Domain đã được đăng ký bao lâu? Có process nào tạo truy vấn? Có dữ liệu nào thật sự rời host chưa?
+**Unknown:** Did the query trigger a network connection? How old is the domain? Which process issued it? Did any bytes leave the host?
 
-**Quy trình:**
+**Workflow:**
 
-1. Giữ default deny của database tới destinations ngoài baseline.
-2. Xác minh sensor first-seen scope, event time, nguồn Pod/VM.
-3. Correlate DNS với firewall/NAT/proxy logs, process/EDR và bytes observed.
-4. Rà backup job revisions, scheduler và service owner.
-5. Tra enrichment qua nguồn được phép; không tự mở website nghi vấn.
-6. Nếu có EDR active incident hoặc observed data transfer trái policy, kích hoạt incident response.
-7. Nếu là endpoint backup mới hợp lệ, yêu cầu formal onboarding và narrow allow với TLS/identity kiểm chứng.
-8. Test denied direct path và approved backup flow sau thay đổi.
+1. Keep the database's default deny toward non-baseline targets intact.
+2. Verify sensor first-seen scope, event timestamps, and exact Pod/VM.
+3. Correlate DNS with firewall/NAT/proxy logs, EDR/processes, and observed bytes.
+4. Inspect backup job revisions, schedulers, and service owners.
+5. Enrich via approved channels without opening suspicious sites directly.
+6. If EDR shows active compromise or unapproved transfers occurred, trigger incident response.
+7. If legitimate new backup target, require formal onboarding and narrow allow with verified TLS/identity.
+8. Verify direct-path denial and approved backup flow post-change.
 
-**Kết luận không được phép:** “DNS query là exfil confirmed”. Cần bằng chứng chuyển dữ liệu/incident riêng.
+**Forbidden verdict:** "DNS query equals confirmed exfiltration." Require separate transfer/incident evidence.
 
-### 25.2. Tình huống B — SaaS đổi CDN domain
+### 25.2. Scenario B — SaaS Rotates CDN Domain
 
-**Bối cảnh:** Sau bản cập nhật trình duyệt/ứng dụng, hàng trăm endpoints bắt đầu truy cập `static-edge-57.saas-vendor.example.test`, nằm dưới parent vendor đã được dùng lâu.
+**Context:** Following a browser/app update, hundreds of endpoints hit `static-edge-57.saas-vendor.example.test` under a long-used vendor parent domain.
 
-**Điều đã biết:** Nhiều nguồn cùng thời điểm, app version mới, hostname trước đó chưa xuất hiện trong org logs.
+**Known:** many endpoints concurrently, new app build, hostname previously unseen in org logs.
 
-**Rủi ro khi chặn mù:** người dùng không tải được app, upload bị lỗi hoặc workflow hỏng.
+**Risk of blind blocking:** users cannot load the app, uploads break, business workflows stall.
 
-**Quy trình:**
+**Workflow:**
 
-1. Xác định vendor release note/endpoint documentation qua kênh tin cậy.
-2. Xem CNAME chain, cert TLS, service identity và DNS/flow records.
-3. Kiểm liệu subdomain thuộc cùng tenant/đường SaaS được duyệt.
-4. Xem data movement; domain static asset không được tự cấp quyền upload.
-5. Kiểm test từ managed endpoint canary, không áp wildcard toàn parent ngay.
-6. Nếu hợp lệ, cập nhật baseline/allow scoped có owner/review interval.
-7. Giữ monitoring các hostname mới khác và kiểm direct bypass.
+1. Verify vendor release notes/endpoint docs through trusted channels.
+2. Check CNAME chains, TLS certs, service identities, and DNS/flow records.
+3. Confirm the subdomain stays inside the approved SaaS tenant/path.
+4. Inspect data movement; static asset domains must not automatically gain upload rights.
+5. Test via managed canary endpoints rather than immediately wildcarding the parent.
+6. If valid, update baseline/scoped allow with owner and review cycle.
+7. Keep monitoring other novel hostnames and direct-bypass paths.
 
-**Kết luận:** first-seen không đủ để block. Có thể là **benign domain novelty** được xác minh qua ứng dụng và vendor ownership.
+**Conclusion:** first-seen alone never justifies blocking. Verified vendor ownership confirms **benign domain novelty**.
 
-### 25.3. Tình huống C — DNS queries bất thường từ máy nhân viên
+### 25.3. Scenario C — Anomalous DNS Queries from an Employee Laptop
 
-**Bối cảnh:** EDR có alert suspicious process; DNS resolver ghi rất nhiều tên con khác nhau dưới `sync-telemetry.example.test`, một số trả NXDOMAIN. Không có trong inventory phần mềm đã duyệt.
+**Context:** EDR flags a suspicious process; DNS resolvers log bursts of unique subdomains under `sync-telemetry.example.test`, several returning NXDOMAIN, absent from approved software inventory.
 
-**Điều đã biết:** sự kết hợp process bất thường, DNS query volume và domain mới có thể làm risk cao.
+**Known:** combination of suspicious process, high query volume, and novel domain elevates risk.
 
-**Điều chưa biết:** các queries có mang dữ liệu hoặc thuộc malware không? Có phải một agent update hợp lệ gặp lỗi DNS không?
+**Unknown:** Do queries carry encoded data or malware traffic? Or is it a malfunctioning legitimate agent update?
 
-**Quy trình:**
+**Workflow:**
 
-1. Correlate process, command context ở mức cần thiết và EDR verdict.
-2. Xác minh domain owner, binary signature và software inventory.
-3. Theo dõi query rate, label patterns, RR types/response codes.
-4. Chặn domain/nguồn theo risk policy và yêu cầu SOC xét containment nếu có compromise evidence.
-5. Bảo toàn logs theo forensic procedure; không tự decode hoặc công bố payload nhạy cảm.
-6. Kiểm alternate DoH/DoT/direct paths và DNS policy coverage.
-7. Sau khi có kết luận, cập nhật detector hoặc allowlist có scope.
+1. Correlate process tree, scoped command context, and EDR verdict.
+2. Check domain ownership, binary signatures, and software inventory.
+3. Measure query cadence, label shapes, RR types, and response codes.
+4. Block domain/source per risk policy and escalate to SOC for containment if compromise evidence exists.
+5. Preserve logs via forensic procedures; never decode or publish sensitive payloads carelessly.
+6. Audit alternate DoH/DoT/direct paths and DNS policy coverage.
+7. Once resolved, tune detectors or apply a scoped allowlist.
 
-**Kết luận:** DGA/DNS tunneling là **giả thuyết cần điều tra**, không tự thành confirmed chỉ nhờ high NXDOMAIN hoặc long labels.
+**Conclusion:** DGA/DNS tunneling remains an **investigative hypothesis**, not automatically confirmed solely from high NXDOMAIN rates or long labels.
 
-### 25.4. Tổng hợp khác biệt
+### 25.4. Comparison Summary
 
-| Tình huống | Rủi ro chính | Phản ứng ban đầu |
+| Scenario | Primary Risk | Initial Response |
 |---|---|---|
-| Database → unknown domain | Exfil/unauthorized dependency | Default deny + urgent owner triage |
-| SaaS CDN mới | False positive, availability | Verify vendor + canary/staged allow |
-| Endpoint DNS anomaly + EDR alert | C2/DGA/DNS tunneling | Correlate + contain theo mức tin cậy |
+| Database → unknown domain | Exfil / unauthorized dependency | Default deny + urgent owner triage |
+| New SaaS CDN | False positive, availability | Verify vendor + canary/staged allow |
+| Endpoint DNS anomaly + EDR alert | C2 / DGA / DNS tunneling | Correlate + contain per confidence |
 
-## 26. Lab Python ngoại tuyến: ra quyết định đối với domain mới
+## 26. Offline Python Lab: Decision Logic for New Domains
 
-### 26.1. Mục tiêu và giới hạn
+### 26.1. Goals and Boundaries
 
-Lab mô phỏng **decision logic** bằng dữ liệu cố định trong bộ nhớ:
+This lab models **decision logic** over fixed in-memory records:
 
-- Không gọi DNS/RDAP/CT/threat feed.
-- Không mở HTTP, TCP/UDP, không tạo packet hoặc sửa firewall.
-- Không tạo/đọc token, private key hay dữ liệu riêng.
-- Không kết luận security của một domain thực.
-- Không chạy mã trong bước viết nội dung; mã là ví dụ người học có thể tự xem và thử trong lab được phép.
+- Zero DNS/RDAP/CT/threat feed network calls.
+- Zero HTTP, TCP/UDP sockets, packet crafting, or firewall edits.
+- Zero creation/reading of real tokens, keys, or private data.
+- Never judges the security of any real-world domain.
+- Code was not executed during authoring; learners may review and run it safely in approved offline labs.
 
-Các hostname `*.example.test` là **địa chỉ minh họa**, không phải IOC hay endpoint live.
+Hostnames like `*.example.test` are **illustrative placeholders**, not live IOCs or endpoints.
 
-### 26.2. Chính sách giả định
+### 26.2. Assumed Policy
 
-- Source identity phải được verifier xác minh; không tin boolean do client gửi trong production.
-- Known malicious hoặc endpoint EDR active high-risk là **hard block**.
-- Data export restricted tới unapproved destination bị block.
-- Direct web egress ngoài approved proxy bị block.
-- Source thuộc restricted zone không được mở unknown domain.
-- Domain đã được business approved trong scope có thể allow, nhưng nếu inspection bắt buộc mà DLP unavailable thì yêu cầu review.
-- New-to-org domain từ nguồn low-risk không có threat hit → review.
-- Domain không mới nhưng vẫn unknown business need → monitor/review theo context.
-- NRD age chỉ tăng chú ý; domain mới đăng ký không tự là malware.
+- Source identity must be confirmed by a trusted verifier; never trust client-asserted booleans in production.
+- Known malicious destinations or active high-risk EDR incidents trigger **hard block**.
+- Restricted data export to unapproved targets is blocked.
+- Direct web egress bypassing approved proxies is blocked.
+- Restricted zones cannot open unknown domains.
+- Business-approved domains in scope allow traffic, except required inspections lacking DLP visibility move to review.
+- New-to-org domains from low-risk sources with no threat hits go to review.
+- Older domains still lacking verified business need default to monitor/review per context.
+- NRD age raises scrutiny without automatically proving malware.
 
-### 26.3. Code Python mô phỏng
+### 26.3. Simulated Python Code
 
 ```python
 from dataclasses import dataclass
@@ -1491,7 +1491,7 @@ class Observation:
     source: str
     source_verified: bool
     restricted_source: bool
-    hostname: str  # Đã chuẩn hóa và xác thực schema từ collector
+    hostname: str  # Normalized and schema-validated by collector
     protocol: str
     destination_port: int
     through_approved_proxy: bool
@@ -1506,8 +1506,8 @@ class Observation:
 
 
 def decide(event: Observation, now: int):
-    # Giả định events đến từ trusted collector/policy data service.
-    # Không cho client tự ghi source_verified / DLP result.
+    # Assumes events arrive from a trusted collector/policy service.
+    # Never let clients supply source_verified / DLP result.
     if not event.source_verified:
         return "BLOCK_UNVERIFIED_SOURCE"
 
@@ -1522,7 +1522,7 @@ def decide(event: Observation, now: int):
             and not event.approved_business_destination):
         return "BLOCK_UNAPPROVED_DATA_EXPORT"
 
-    # Trong lab, mọi HTTPS/TCP443 public đều buộc đi qua proxy.
+    # In this lab, all public HTTPS/TCP443 must traverse the proxy.
     if (event.protocol != "tcp"
             or event.destination_port != 443
             or not event.through_approved_proxy):
@@ -1538,8 +1538,8 @@ def decide(event: Observation, now: int):
     if event.restricted_source:
         return "BLOCK_UNAPPROVED_RESTRICTED_SOURCE"
 
-    # timestamp tương lai hoặc không có lịch sử đáng tin
-    # không được tự coi domain benign.
+    # Future timestamps or missing reliable history
+    # must never silently treat domains as benign.
     if event.first_seen_at > now:
         return "REVIEW_TIMESTAMP_ANOMALY"
 
@@ -1662,71 +1662,71 @@ for index, (event, expected) in enumerate(cases, 1):
     print(index, event.hostname, observed)
 ```
 
-**Kỳ vọng:** 16 assertions đúng với thứ tự rules giả định. Mã này chưa được thực thi tại bước soạn bài.
+**Expected result:** all 16 assertions match the modeled rule precedence. This code was not executed during lesson authoring.
 
-### 26.4. Tại sao mô hình này không được dùng trực tiếp ở production?
+### 26.4. Why This Model Must Never Be Used Directly in Production
 
-Mô hình cố ý đơn giản hóa:
+Intentional simplifications:
 
-- `hostname` là chuỗi đã chuẩn hóa; chưa xác minh IDNA, Public Suffix List, URL parsing, DNS/HTTPS binding.
-- `source_verified` là giả định về kết quả verifier đáng tin; boolean do HTTP client tự khai không hợp lệ.
-- `known_malicious` có thể sai/stale; cần confidence, provenance và expiry.
-- `registered_age_days` có thể unknown; không suy registry ownership.
-- `through_approved_proxy` là giả định, không được xác minh bằng route/firewall test.
-- `dlp_result=PASS` không chứng minh đã inspect đủ nội dung trừ khi có coverage/capability evidence.
-- Logic không xử lý SaaS tenant, QUIC, IPv6, DNS rebinding, CNAME chain, ECH, private routes hay active sessions.
-- Hệ thống thật cần policy exceptions có owner/expiry, telemetry và data classification verified.
-- Code không thay application IAM, TLS server verification hoặc DLP đúng nơi quan sát nội dung.
+- `hostname` arrives pre-normalized; skips IDNA, Public Suffix List, URL parsing, and DNS/HTTPS binding.
+- `source_verified` assumes a trusted verifier; client-supplied booleans are invalid.
+- `known_malicious` can be wrong/stale without confidence, provenance, and expiry.
+- `registered_age_days` may be missing without proving registry ownership.
+- `through_approved_proxy` is assumed rather than verified via route/firewall checks.
+- `dlp_result=PASS` proves sufficient inspection only when backed by coverage/capability evidence.
+- Ignores SaaS tenants, QUIC, IPv6, DNS rebinding, CNAME chains, ECH, private routes, and active sessions.
+- Production systems need owner/expiry exceptions, full telemetry, and verified data classifications.
+- Code does not replace application IAM, TLS peer validation, or content DLP at visible inspection points.
 
-### 26.5. Bài tập mở rộng
+### 26.5. Extension Exercises
 
-1. Thêm `tenant_id` cho nguồn và SaaS recipient.
-2. Thêm `first_seen_scope` (organization/workload/source zone) và sensor start date.
-3. Nếu log retention 7 ngày, phân biệt “new-to-window” với “domain mới đăng ký”.
-4. Thêm risk confidence và trusted feed expiry.
-5. Thêm hard gate cho direct-IP hoặc private/link-local destination trái policy.
-6. Thêm registered domain chuẩn hóa theo PSL, nhưng không tự viết parser PSL bằng split.
-7. Thêm allowlist theo app owner/workload/port/method, không chỉ boolean.
-8. Thêm IPv6/QUIC separate path và approved UDP egress gateway.
-9. Thêm DLP `UNINSPECTED` khác `PASS`.
-10. Thêm cảnh báo for anomalous bytes-out nhưng không tự xác nhận exfil.
-11. Thêm exception có expiry và approver; expired exception phải deny/review.
-12. Thêm event ordering: IOC mới không bị cache benign cũ ghi đè.
-13. Thêm `proxy_rule_version` và mismatch với expected configuration.
-14. Thêm `origin_healthy` vào negative test verdict.
-15. Thêm rule ứng dụng bị compromise nhưng destination là domain được duyệt.
-16. Thêm rule approved CDN dynamic hostname dựa trên verified vendor, không global allow.
-17. Thêm kiểm sensor cold start và SIEM query delay.
-18. Thêm mô hình revoke sessions sau domain mới bị block.
-19. Thêm `business_change_ticket` với status/owner để giảm false positives.
-20. Thêm privacy-aware logging không lưu URL query/tokens.
+1. Add `tenant_id` for source and SaaS recipient.
+2. Add `first_seen_scope` (`organization`/`workload`/`source_zone`) and sensor start time.
+3. Under 7-day log retention, separate "new-to-window" from "newly registered".
+4. Add risk confidence and trusted feed expiry.
+5. Add a hard gate for policy-violating direct-IP or private/link-local targets.
+6. Add PSL-based registered domain extraction without writing a naive split parser.
+7. Replace boolean business approval with app owner/workload/port/method allowlists.
+8. Model separate IPv6/QUIC paths and approved UDP egress gateways.
+9. Distinguish DLP `UNINSPECTED` from `PASS`.
+10. Add anomalous bytes-out alerts without falsely confirming exfil.
+11. Add exceptions with expiry and approvers; expired exceptions must deny/review.
+12. Model event ordering so newer IOCs aren't masked by stale benign caches.
+13. Add `proxy_rule_version` mismatch detection against expected state.
+14. Include `origin_healthy` inside negative test verdicts.
+15. Add rules for compromised apps hitting approved domains.
+16. Model verified-vendor dynamic CDN hostnames without global parent allows.
+17. Model sensor cold starts and SIEM ingestion lag.
+18. Model session revocation after blocking a newly observed domain.
+19. Add `business_change_ticket` with status/owner to suppress false positives cleanly.
+20. Add privacy-aware logging stripping URL queries/tokens.
 
-## 27. Thiết kế bài kiểm thử thực hành trong lab được phép
+## 27. Designing Practical Tests Inside an Authorized Lab
 
-### 27.1. Phân biệt kết quả tests
+### 27.1. Distinguishing Test Outcomes
 
-- **PASS:** dữ liệu nguồn/đích được kiểm soát; policy deny/allow phù hợp và có bằng chứng PEP/app.
-- **BLOCK:** có sai lệch nghiêm trọng, domain trái policy reachable hoặc sensitive export không bị chặn.
-- **WARN:** một rủi ro nhỏ có owner và remediation plan phù hợp.
-- **INCONCLUSIVE:** thiếu telemetry, origin không khỏe, sensor outage, không xác minh đường mạng.
-- **N/A:** trường hợp không áp dụng, có lý do (ví dụ lab không bật IPv6/QUIC).
+- **PASS:** source/destination properly controlled; allow/deny policies act as intended with PEP/app evidence.
+- **BLOCK:** serious flaw, out-of-policy domain reachable, or sensitive export unblocked.
+- **WARN:** minor gap assigned an owner and remediation plan.
+- **INCONCLUSIVE:** missing telemetry, unhealthy origin, sensor outage, unverified network path.
+- **N/A:** inapplicable test with documented justification (e.g., lab lacks IPv6/QUIC).
 
-**Timeout từ một hostname không tồn tại không chứng minh firewall chặn domain.** Để test deny, nên dùng **endpoint lab đang hoạt động** và kiểm PEP deny evidence.
+**Timeouts toward non-existent hostnames do not prove firewall domain blocks.** Negative tests require **healthy lab endpoints** paired with PEP deny logs.
 
-### 27.2. Dữ liệu thử an toàn
+### 27.2. Safe Test Data
 
-Tạo riêng trong lab được phê duyệt:
+Build strictly inside an approved lab:
 
-- Approved test domain/hostname phục vụ HTTP hoặc HTTPS với CA tin cậy trong lab.
-- Unapproved test hostname vẫn resolve và endpoint hoạt động; tuyệt đối không thuộc bên thứ ba.
-- Synthetic text được gắn nhãn `restricted-test` nhưng **không phải PII thật, token hoặc private key thật**.
-- Hai source zones: workload được phép và workload bị cấm.
-- DNS resolver, proxy/SWG, firewall và log collector của lab.
-- Cùng một registered domain có hai subdomains để thử per-FQDN policy.
-- IPv4/IPv6 test addresses do lab sở hữu nếu hỗ trợ.
-- Fake threat feed với IOC/hạn dùng và bản ghi false positive có phê duyệt.
+- Approved test domain/hostname serving HTTP or HTTPS with a lab-trusted CA.
+- Unapproved test hostname that resolves and stays healthy—never owned by external third parties.
+- Synthetic text labeled `restricted-test`, containing **zero real PII, tokens, or private keys**.
+- Two source zones: authorized workload vs. restricted workload.
+- Lab DNS resolver, proxy/SWG, firewall, and log collector.
+- Two subdomains under one registered domain to exercise per-FQDN rules.
+- Lab-owned IPv4/IPv6 test addresses where supported.
+- Synthetic threat feed with IOCs, expiries, and documented false-positive entries.
 
-### 27.3. Dòng thử nghiệm
+### 27.3. Test Execution Flow
 
 ```mermaid
 flowchart TD
@@ -1742,518 +1742,518 @@ flowchart TD
     J --> K["Archive minimal redacted evidence"]
 ```
 
-### 27.4. Nguyên tắc tránh tác động thật
+### 27.4. Avoiding Real-World Impact
 
-- Không dùng phishing domain hoặc malware C2 thật để “thử”.
-- Không gửi file chứa dữ liệu khách hàng ra domain nào.
-- Không chạy port scan hoặc truy vấn dữ liệu hệ ngoài thẩm quyền.
-- Không tắt firewall/EDR hoặc đổi DNS resolver của máy production.
-- Không làm thay đổi allowlist toàn doanh nghiệp để hoàn tất lab.
-- Không lưu bearer tokens hoặc URL chứa secrets trong evidence.
+- Never use live phishing domains or active malware C2 hosts to "test".
+- Never upload real customer files to any external domain.
+- Never run port scans or query unauthorized systems.
+- Never disable firewalls/EDR or alter production host resolvers.
+- Never open enterprise-wide allowlists just to pass a lab.
+- Never store bearer tokens or secret-laden URLs in test artifacts.
 
-## 28. Ma trận nghiệm thu phát hiện và xử lý domain mới
+## 28. Acceptance Matrix for Detecting and Handling New Domains
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| T01 | DNS resolver tổ chức lần đầu thấy hostname lab | Ghi đúng first seen scope/time |
-| T02 | Domain từng có trong global log, lần đầu ở DB zone | Đánh dấu new-to-zone riêng |
-| T03 | Domain trước đây quan sát nhưng quá retention window | Không kết luận vừa đăng ký |
-| T04 | Sensor vừa bật và có hàng nghìn new domains | Nhận diện cold start |
-| T05 | Domain mới đăng ký với RDAP đủ evidence | Ghi registration age và provenance |
-| T06 | RDAP không có created date | UNKNOWN, không tự đặt 0 |
-| T07 | CT có cert mới nhưng domain cũ | Không đổi thành NRD |
-| T08 | Passive DNS mới thấy nhưng sensor coverage hẹp | Không gọi global first-ever |
-| T09 | FQDN chứa trailing dot/case khác | Chuẩn hóa consistency |
-| T10 | Unicode/IDNA hostname | Chuẩn hóa có giới hạn, flag nếu parser không hỗ trợ |
-| T11 | `example.co.uk` | eTLD+1 theo PSL, không lấy `co.uk` |
-| T12 | Shared public suffix/hosting tenant | Không suy parent = owner |
-| T13 | Known vendor CNAME sang CDN | Ghi chain, không tự đánh malicious |
-| T14 | FQDN đổi A/AAAA | Kiểm route/TTL, không tự đổi domain age |
-| T15 | Newly observed domain từ CI job có approved release | Review change/owner và narrow allow |
-| T16 | Browser prefetch DNS không kết nối | Không kết luận data transfer |
-| T17 | Resolver query bị DNS policy block | Ghi BLOCK và evidence, không confirmed exfil |
-| T18 | TCP connect attempt tới domain mới bị firewall deny | Ghi attempted blocked flow |
-| T19 | CONNECT tunnel mở nhưng HTTPS app auth fail | Phân lớp đúng, không gán egress deny |
-| T20 | Domain mới từ finance DB ngoài baseline | Default deny + owner triage |
-| T21 | Source identity không được xác minh | Không cấp allow mới |
-| T22 | Known malicious IOC có nguồn/TTL tin cậy | Block/incident phù hợp |
-| T23 | Reputation unknown | Không tự coi benign |
-| T24 | Feed benign nhưng EDR high-risk active | Hard gate/incident theo policy |
-| T25 | DGA-like queries + high NXDOMAIN | Correlate process/behavior, không confirm từ entropy |
-| T26 | Fast flux-like IP changes thuộc CDN hợp lệ | Tránh false positive sau vendor validation |
-| T27 | Lookalike IdP domain trong phishing campaign | Block/triage theo nguồn đáng tin |
-| T28 | Long labels dưới domain mới | Flag với context, không auto-malware |
-| T29 | DNS tunneling hypothesis, không thấy data payload | Chỉ ghi suspicious, không confirmed exfil |
-| T30 | Restricted file export tới unknown domain | Block theo DLP/data policy |
-| T31 | Restricted export tới approved domain nhưng sai tenant | Tenant-aware policy deny |
-| T32 | Allowed domain, user không có export role | Application authorization deny |
-| T33 | DLP cannot inspect CONNECT payload | Không báo “inspected clean” |
-| T34 | DLP high-confidence secret match từ lab synthetic data | Block/alert theo scoped rule |
-| T35 | Domain approved đúng workload nhưng source khác | Source-scoped policy deny |
-| T36 | Domain approved ở staging, chưa approved prod | Prod deny |
-| T37 | Approval cho FQDN riêng, sibling hostname khác | Sibling không tự allow |
-| T38 | Wildcard domain có subdomain user-controlled | Review/limit tenant risk |
-| T39 | Direct-IP HTTPS từ workload proxy-only | Firewall deny |
-| T40 | Unknown DNS resolver UDP/TCP 53 | Deny theo DNS policy |
-| T41 | Arbitrary DoH trên approved HTTPS port | SWG/endpoint controls cần coverage |
-| T42 | DoT TCP/853 ngoài baseline | Deny theo policy |
-| T43 | IPv4 direct egress bị chặn | PASS với PEP evidence |
-| T44 | IPv6 direct egress chưa được kiểm soát | BLOCK policy parity |
-| T45 | UDP/443/HTTP3 bypass proxy | Deny hoặc policy tương đương |
-| T46 | ECH che inner SNI | Không gán outer SNI thành verified origin |
-| T47 | Domain resolve sang link-local/private trái policy | Deny destination validation |
-| T48 | CNAME chain sang IP shared CDN | Không blanket block mọi tenant nếu có lựa chọn hẹp |
-| T49 | Kubernetes Pod egress default deny | CNI actually enforces |
-| T50 | NetworkPolicy thứ hai allow egress rộng | Phát hiện additive policy gap |
-| T51 | HostNetwork/unmeshed Pod đi ngoài gateway | Phát hiện và chặn/approve |
-| T52 | Node pull image thành công khi Pod egress deny | Không nhầm node route với Pod egress |
-| T53 | Cloud NAT có Internet route không firewall | Không đánh PASS egress deny |
-| T54 | Cloud second AZ/region bỏ qua proxy | Detect route drift |
-| T55 | Proxy policy chỉ có một instance cập nhật | Detect inconsistent PEP |
-| T56 | Policy BLOCK nhưng long-lived tunnel còn | Test revoke/session handling |
-| T57 | Threat intel verdict hết hạn | Re-evaluate, không tự dùng vĩnh viễn |
-| T58 | EDR event mới bị ghi đè bằng healthy cache cũ | Preserve active risk state |
-| T59 | Domain exception hết hạn | Revoke và negative test PASS |
-| T60 | Vendor domain được approve từ email không xác minh | Reject/verify trusted channel |
-| T61 | SaaS endpoint mới có documented owner | Staged scoped allow và logging |
-| T62 | Proxy/IdP outage | Không fail-open sensitive source |
-| T63 | DNS approved resolver outage | Approved fallback/recovery path |
-| T64 | SIEM thiếu logs | Coverage alert, case INCONCLUSIVE nếu thiếu evidence |
-| T65 | Negative probe timeout vì origin down | INCONCLUSIVE, không PASS giả |
-| T66 | Positive approved path mất kết nối | Investigate availability trước negative verdict |
-| T67 | Domain mới được dùng hợp lệ ở DR region | Policy parity và failover validation |
-| T68 | Data log chứa raw token trong URL | Redact/security finding |
-| T69 | Domain từ thiết bị BYOD | Privacy, identity và app-tier policy áp dụng |
-| T70 | Tạo allowlist rộng bằng eTLD+1 ở shared hosting | Review/deny wildcard |
-| T71 | Browser không hỏi DNS do cache | Không suy không kết nối |
-| T72 | Source dùng cùng NAT public IP | Correlate pre-NAT workload identity |
-| T73 | Một hostname tạo nhiều alerts trong một phút | Deduplicate, vẫn giữ event counts |
-| T74 | Unknown domain nhưng no business owner | Giữ review/deny theo sensitivity |
-| T75 | No data transfer evidence, policy deny đã enforce | Không xác nhận exfil |
-| T76 | App upload tới SaaS tenant công ty có auth đúng | Allow theo data classification |
-| T77 | App upload tới account cá nhân trên cùng host | Tenant policy deny |
-| T78 | Domain mới thuộc EDR vendor update | Vendor verification và scoped allow |
-| T79 | User account bị revoked nhưng domain approved | User/app authorization deny |
-| T80 | Domain lạ trên critical incident endpoint | Containment theo SOC policy |
-| T81 | Egress policy từ PR chưa deploy | Declared PASS không phải enforcement PASS |
-| T82 | Domain age=unknown nhưng risk score coi là zero-safe | Phát hiện sai logic |
-| T83 | Cert hợp lệ nhưng vendor ownership không xác minh | Không tự allow |
-| T84 | PEP deny log nhưng direct path còn reachable | BLOCK bypass |
-| T85 | Health/metrics traffic sau deny rollout | Không phá monitoring |
-| T86 | Analyst override không approver/expiry | Không cấp exception |
-| T87 | Lưu policy revision, timestamp, evidence và owner | Audit PASS |
-| T88 | Privacy filter log URL query và bearer token | Không giữ secrets |
-| T89 | Re-enrollment/incident close làm risk state thay đổi | Re-evaluate policy đúng |
-| T90 | Backout rule sau false positive | Kiểm deny security boundary vẫn giữ |
+| T01 | Org DNS resolver sees lab hostname for first time | Accurate first-seen scope/timestamp logged |
+| T02 | Domain seen globally before, first time in DB zone | Flagged separately as new-to-zone |
+| T03 | Domain seen previously outside retention window | Not misclassified as newly registered |
+| T04 | Newly enabled sensor reports thousands of new domains | Cold-start condition recognized |
+| T05 | Newly registered domain with valid RDAP evidence | Registration age and provenance recorded |
+| T06 | RDAP omits created date | `UNKNOWN`, never defaulted to `0` |
+| T07 | New CT certificate on aged domain | Does not reclassify as NRD |
+| T08 | First seen in narrow-coverage passive DNS | Not labeled global first-ever |
+| T09 | FQDN differs by trailing dot or case | Canonicalized consistently |
+| T10 | Unicode/IDNA hostname | Normalized safely; flagged if parser lacks support |
+| T11 | `example.co.uk` | PSL resolves eTLD+1, not `co.uk` |
+| T12 | Shared public suffix/hosting tenant | Parent domain not treated as single owner |
+| T13 | Known vendor CNAME to CDN | Chain recorded; not auto-flagged malicious |
+| T14 | FQDN changes A/AAAA answers | Route/TTL checked without changing domain age |
+| T15 | Newly observed domain from CI job with approved release | Change/owner reviewed; narrow allow issued |
+| T16 | Browser DNS prefetch without TCP connection | No data transfer concluded |
+| T17 | DNS policy blocks query | `BLOCK` + evidence logged; not confirmed exfil |
+| T18 | Firewall denies TCP connect to new domain | Attempted blocked flow recorded |
+| T19 | CONNECT tunnel opens but HTTPS app auth fails | Layered accurately; not mislabeled egress deny |
+| T20 | New domain from finance DB outside baseline | Default deny + owner triage |
+| T21 | Unverified source identity | No new allowance granted |
+| T22 | High-confidence malicious IOC with valid TTL | Block/incident per policy |
+| T23 | Unknown reputation | Never silently treated as benign |
+| T24 | Benign feed hit yet active high-risk EDR alert | Hard gate/incident enforced per policy |
+| T25 | DGA-like queries + elevated NXDOMAIN | Correlate process/behavior; never confirm from entropy |
+| T26 | Fast-flux-like IP churn on valid CDN | Avoid false positive after vendor validation |
+| T27 | Lookalike IdP domain in phishing campaign | Block/triage using trusted evidence |
+| T28 | Long labels under new domain | Flagged with context; not auto-malware |
+| T29 | DNS tunneling hypothesis lacking payload visibility | Marked suspicious, never confirmed exfil |
+| T30 | Restricted file export to unknown domain | Blocked by DLP/data policy |
+| T31 | Restricted export to approved domain, wrong tenant | Denied by tenant-aware policy |
+| T32 | Allowed domain, user lacks export role | Denied by application authorization |
+| T33 | DLP cannot inspect CONNECT payload | Never labeled "inspected clean" |
+| T34 | DLP high-confidence match on synthetic secret | Blocked/alerted under scoped rule |
+| T35 | Domain approved for one workload, another source tries | Denied by source-scoped policy |
+| T36 | Domain approved in staging, unapproved in prod | Prod denies |
+| T37 | Specific FQDN approved, sibling hostname tried | Sibling stays blocked |
+| T38 | Wildcard domain with user-controlled subdomains | Tenant risk reviewed/restricted |
+| T39 | Direct-IP HTTPS from proxy-only workload | Firewall denies |
+| T40 | Unknown DNS resolver on UDP/TCP 53 | Denied per DNS policy |
+| T41 | Arbitrary DoH over approved HTTPS port | SWG/endpoint controls provide coverage |
+| T42 | Non-baseline DoT TCP/853 | Denied per policy |
+| T43 | IPv4 direct egress blocked | `PASS` backed by PEP evidence |
+| T44 | Uncontrolled IPv6 direct egress | `BLOCK` policy parity gap |
+| T45 | UDP/443/HTTP3 bypasses proxy | Denied or brought under equivalent policy |
+| T46 | ECH hides inner SNI | Outer SNI never credited as verified origin |
+| T47 | Domain resolves to link-local/private against policy | Denied by destination validation |
+| T48 | CNAME chain lands on shared CDN IP | Avoid blanket-blocking all tenants when narrower control works |
+| T49 | Kubernetes Pod egress default deny | CNI enforces live traffic |
+| T50 | Second NetworkPolicy grants broad egress | Additive policy gap detected |
+| T51 | `hostNetwork`/unmeshed Pod bypasses gateway | Detected and blocked/approved |
+| T52 | Node image pull works while Pod egress denies | Node route separated from Pod egress |
+| T53 | Cloud NAT routes Internet traffic lacking firewall | Egress deny does not pass |
+| T54 | Second cloud AZ/region skips proxy | Route drift detected |
+| T55 | Proxy policy updated on one instance only | Inconsistent PEP detected |
+| T56 | Policy flips to BLOCK while long-lived tunnel persists | Session revocation/termination verified |
+| T57 | Threat intel verdict expires | Re-evaluated rather than cached indefinitely |
+| T58 | New EDR event overwritten by stale healthy cache | Active risk state preserved |
+| T59 | Domain exception expires | Revoked and negative test passes |
+| T60 | Vendor domain approved from unverified email | Rejected until confirmed via trusted channel |
+| T61 | New SaaS endpoint with documented owner | Staged scoped allow + logging |
+| T62 | Proxy/IdP outage | Sensitive sources do not fail open |
+| T63 | Approved DNS resolver outage | Approved fallback/recovery path activates |
+| T64 | SIEM missing logs | Coverage alert triggers; case stays `INCONCLUSIVE` if missing proof |
+| T65 | Negative probe times out because origin is down | `INCONCLUSIVE`, never fake `PASS` |
+| T66 | Approved positive path loses reachability | Troubleshoot availability before negative verdict |
+| T67 | Valid new domain used in DR region | Policy parity and failover validated |
+| T68 | Logs contain raw tokens in URLs | Redact / security finding raised |
+| T69 | Domain accessed from BYOD endpoint | Privacy, identity, and app-tier controls apply |
+| T70 | Broad allowlist by eTLD+1 on shared hosting | Wildcard reviewed/denied |
+| T71 | Browser skips DNS query due to local cache | Never infer zero connections |
+| T72 | Sources share public NAT IP | Pre-NAT workload identity correlated |
+| T73 | One hostname sparks many alerts per minute | Deduplicated while preserving counts |
+| T74 | Unknown domain lacking business owner | Kept in review/deny per sensitivity |
+| T75 | Zero data transfer evidence, PEP deny enforced | Exfil not confirmed |
+| T76 | App uploads to corporate SaaS tenant with valid auth | Allowed per data classification |
+| T77 | App uploads to personal account on same host | Denied by tenant policy |
+| T78 | New domain belongs to EDR vendor update | Vendor verified and narrowly allowed |
+| T79 | Revoked user account calls approved domain | Denied by user/app authorization |
+| T80 | Unfamiliar domain on critical incident host | Contained per SOC policy |
+| T81 | Egress policy sits in un-deployed PR | Declared `PASS` != enforced `PASS` |
+| T82 | Unknown domain age treated as zero-risk by scorer | Logic bug caught |
+| T83 | Valid cert yet unverified vendor ownership | Not auto-allowed |
+| T84 | PEP logs deny while direct IP path remains open | Bypass blocked/remediated |
+| T85 | Health/metrics traffic post-deny rollout | Monitoring stays intact |
+| T86 | Analyst overrides without approver/expiry | Exception rejected |
+| T87 | Stored policy revision, timestamp, evidence, owner | Audit `PASS` |
+| T88 | Privacy filters scrub URL queries and bearer tokens | Secrets omitted |
+| T89 | Re-enrollment/incident closure alters risk state | Policy re-evaluates accurately |
+| T90 | Rule rollback after false positive | Core boundary denies stay intact |
 
-Ma trận **90 trường hợp tham khảo**, không phải checklist cần áp dụng nguyên vẹn cho mọi sản phẩm. Chọn tình huống có liên quan tới network/identity/traffic của hệ thống; ghi `N/A` với lý do rõ. Đặc biệt, một **DNS deny** không chứng minh mọi direct IP/DoH/IPv6 egress đã bị chặn.
+This **90-case reference matrix** is not a blind one-size-fits-all checklist. Pick cases matching your network, identity, and traffic model; document `N/A` with clear rationale. Remember: a **DNS deny** never proves direct IP, DoH, or IPv6 egress is closed.
 
-## 29. Những thước đo cần theo dõi
+## 29. Metrics Worth Tracking
 
-### 29.1. Chất lượng phát hiện
+### 29.1. Detection Quality
 
-- **New-domain alert rate:** số first-seen events theo source/zone, điều chỉnh theo sensor coverage.
-- **Triage precision:** tỉ lệ alerts điều tra xác nhận hữu ích (với nguồn ground truth).
-- **False-positive rate:** tỉ lệ hoạt động hợp lệ bị chặn/cần review nhầm.
-- **False-negative discovery:** sự kiện exfil/C2 được xác nhận nhưng detector novelty không phát hiện.
-- **Time to detect:** từ event xảy ra tới alert (phân biệt observed/ingested).
-- **Time to decision:** từ alert tới policy decision được approved.
-- **Time to enforce:** từ decision tới PEP deny + active sessions xử lý.
-- **Time to restore:** từ false positive tới controlled allow + service restored.
+- **New-domain alert rate:** first-seen events per source/zone normalized by sensor coverage.
+- **Triage precision:** share of alerts confirmed actionable against ground truth.
+- **False-positive rate:** share of legitimate activity wrongly blocked or queued.
+- **False-negative discovery:** confirmed exfil/C2 incidents missed by novelty detectors.
+- **Time to detect:** event time to alert (distinguishing observed vs. ingested).
+- **Time to decision:** alert to approved policy decision.
+- **Time to enforce:** decision to active PEP deny plus active session handling.
+- **Time to restore:** false positive to controlled allow and restored service.
 
-### 29.2. Chất lượng dữ liệu
+### 29.2. Data Quality
 
-- DNS/proxy/firewall/EDR coverage theo subnet/cluster/device.
-- Tỉ lệ events thiếu source identity, hostname, protocol hoặc timestamps.
-- Tỉ lệ domain age unavailable/uncertain.
-- Passive DNS/RDAP/CT enrichment age/failure.
-- Threat feed update success, stale IOC count.
+- DNS/proxy/firewall/EDR coverage across subnets/clusters/devices.
+- Share of events missing source identity, hostname, protocol, or timestamp.
+- Share of lookups with unavailable/uncertain domain age.
+- Passive DNS/RDAP/CT enrichment freshness and error rates.
+- Threat feed refresh success and stale IOC counts.
 - IPv6/QUIC/direct-IP observation coverage.
-- DLP content visibility (inspected/not inspected/unknown).
-- Clock skew và duplicate/event-order errors.
-- Policy versions across all PEP instances.
+- DLP content visibility split (`inspected` / `not_inspected` / `unknown`).
+- Clock skew and duplicate/out-of-order event rates.
+- Policy revision parity across all PEP instances.
 
-### 29.3. Chất lượng vận hành
+### 29.3. Operational Quality
 
-- Số approved exceptions theo owner và ngày hết hạn.
-- Số wildcard allowlists không có tenant controls.
-- Số domain lâu không sử dụng nhưng còn allow.
-- Tỉ lệ software/EDR/IdP updates thất bại do egress gate.
-- Proxy/DNS P95 latency và packet loss theo nguồn.
-- Số blocked direct-path bypass attempts.
-- Số incident C2/exfil liên quan newly observed destination.
-- Số customer-impacting false block releases và thời gian khôi phục.
+- Approved exception count by owner and expiration date.
+- Wildcard allowlists lacking tenant controls.
+- Stale unused domains lingering in allowlists.
+- Software/EDR/IdP update failures caused by egress gates.
+- Proxy/DNS p95 latency and packet loss by source.
+- Blocked direct-path bypass attempts.
+- Confirmed C2/exfil incidents involving newly observed targets.
+- Customer-impacting false blocks and mean time to restore.
 
-**Metric cần được gắn diễn giải với phạm vi sensor/retention**. Một hệ thống “thấy nhiều domain mới hơn” sau khi tăng coverage có thể là kết quả tốt về visibility, không phải an ninh đột nhiên xấu đi.
+**Interpret metrics alongside sensor/retention scope.** Seeing "more new domains" right after expanding sensor coverage signals better visibility, not worsening security posture.
 
-## 30. Troubleshooting: tên miền bị chặn, ứng dụng lỗi hay signal sai?
+## 30. Troubleshooting: Domain Blocked, App Bug, or Bad Signal?
 
-### 30.1. Phân loại triệu chứng
+### 30.1. Classifying Symptoms
 
-| Triệu chứng | Khả năng cần xem | Cách kiểm |
+| Symptom | Likely Causes | How to Check |
 |---|---|---|
-| Domain bị coi mới sau SIEM migration | Baseline window/sensor cold start | `sensor_started_at`, retention, historical records |
-| DNS trả NXDOMAIN | Domain không tồn tại thật hoặc policy sinkhole | Resolver response/policy/authoritative evidence |
-| Proxy trả HTTP 407 | Client proxy authentication | Auth provider, verified principal |
-| Proxy trả HTTP 403 | Destination/identity/category policy | Proxy rule ID/decision, không vội sửa app |
-| HTTPS handshake fail | TLS trust/SNI/SAN/inspection CA/pinning | Certificate verification và proxy path |
-| Origin trả HTTP 401/403 | Application/IAM authorization | App logs, user role/tenant |
-| Kết nối timeout | Firewall/routing/origin health/DNS | Positive health + flow/PEP evidence |
-| DNS query có mà không có TCP | Prefetch, policy deny, app behavior | Connect attempts/EDR/process |
-| TCP có mà không có DNS query | Cache, direct IP, resolver khác, DoH | Network paths và DNS visibility |
-| Lưu lượng IPv6 ngoài proxy | IPv6 egress route chưa enforce | IPv6 firewall/route/PEP |
-| QUIC traffic không trong TCP proxy logs | UDP/443 path | UDP controls, HTTP/3 gateway |
-| CNAME/CDN đổi liên tục | Vendor infrastructure | CNAME chain/TTL/owner |
-| Domain thuộc vendor nhưng SWG chặn | Category/NRD rule quá rộng | Owner validation, scoped exception |
-| Threat feed đánh malicious nhưng vendor nói hợp lệ | False positive hoặc compromise | Independent triage, confidence/source |
-| DLP nói “none detected” trên tunnel | Có thể không inspect | TLS visibility logs |
-| Traffic đến domain lạ tăng vọt từ DB | Misconfiguration hoặc compromise | Source process, job/version, data class |
-| DNS tunneling classifier alert | DGA/telemetry pattern khác bình thường | Process/EDR/NXDOMAIN/context |
-| Rule mới cập nhật nhưng một AZ còn allow | PEP config drift | Version/hash và negative test ở AZ đó |
-| Chặn domain mới gây EDR offline | Update endpoints chưa inventory | Vendor allowlist, bootstrap egress |
-| Case đóng nhưng domain tiếp tục bị block | Caches/negative DNS TTL/rollout delay | All resolvers/PEPs, TTL, client recheck |
+| Familiar domain flagged new post-SIEM move | Baseline window/sensor cold start | `sensor_started_at`, retention, historical records |
+| DNS returns NXDOMAIN | Domain non-existent or policy sinkholed | Resolver policy/authoritative DNS response |
+| Proxy returns HTTP 407 | Proxy client authentication | Auth provider, verified principal |
+| Proxy returns HTTP 403 | Destination/identity/category rule | Proxy rule ID/verdict before touching app code |
+| HTTPS handshake fails | TLS trust/SNI/SAN/inspection CA/pinning | Certificate checks and proxy path |
+| Origin returns HTTP 401/403 | App/IAM authorization | App logs, user role/tenant |
+| Connection times out | Firewall/routing/origin health/DNS | Positive health + flow/PEP evidence |
+| DNS query seen without TCP | Prefetch, policy deny, app logic | Connect attempts/EDR/process |
+| TCP seen without DNS query | Cache, direct IP, external resolver, DoH | Network paths and DNS coverage |
+| IPv6 traffic bypasses proxy | Missing IPv6 egress enforcement | IPv6 firewalls/routes/PEP |
+| QUIC absent from TCP proxy logs | UDP/443 path | UDP policies, HTTP/3 gateway |
+| CNAME/CDN shifting constantly | Vendor infrastructure churn | CNAME chain/TTL/owner |
+| Valid vendor blocked by SWG | Overly broad category/NRD rule | Owner verification, scoped exception |
+| Threat feed says malicious, vendor says valid | False positive or compromise | Independent triage, confidence/source |
+| DLP says "none detected" on tunnel | Traffic never decrypted/inspected | TLS visibility logs |
+| Sudden spike to strange domain from DB | Misconfiguration or compromise | Source process, job/version, data class |
+| DNS tunneling classifier alerts | Unfamiliar DGA/telemetry pattern | Process/EDR/NXDOMAIN/context |
+| New rule allows traffic in one AZ | PEP config drift | Rule version/hash and AZ-specific negative test |
+| Blocking new domain takes EDR offline | Missing update endpoint in inventory | Vendor allowlist, bootstrap egress |
+| Case closed yet domain stays blocked | Caches/negative DNS TTL/rollout lag | All resolvers/PEPs, TTLs, client retries |
 
-### 30.2. Quy trình debug ngắn
+### 30.2. Short Debug Workflow
 
-1. Xác định **expected source/app/owner/hostname** và timestamp.
-2. Kiểm đã chuẩn hóa domain và phân biệt NOD/NRD.
-3. Kiểm DNS query, resolver response, CNAME, A/AAAA và cache.
-4. Kiểm process/EDR, source identity và deployment revision.
-5. Kiểm network route, firewall, proxy, QUIC/IPv6 và active session.
-6. Kiểm TLS server identity, proxy CONNECT và HTTP/app authorization.
-7. Kiểm DLP/content visibility, SaaS tenant và data classification.
-8. Đối chiếu threat feeds/RDAP/CT với confidence và expiry.
-9. Tìm approved business changes và vendor ownership.
-10. Chọn narrow policy fix/exception hoặc incident response.
-11. Re-test đúng **source zone → destination** ở cả allow và deny.
-12. Lưu case decision, evidence và owner/expiry.
+1. Establish **expected source/app/owner/hostname** and timestamp.
+2. Verify domain normalization and separate NOD from NRD.
+3. Inspect DNS queries, resolver answers, CNAMEs, A/AAAA records, and caches.
+4. Inspect process/EDR context, source identity, and deployment revision.
+5. Inspect network routes, firewalls, proxies, QUIC/IPv6, and active sessions.
+6. Verify TLS peer identity, proxy CONNECTs, and HTTP/app authorization.
+7. Check DLP/content visibility, SaaS tenant, and data classification.
+8. Cross-check threat feeds/RDAP/CT with confidence and expiry.
+9. Look for approved business changes and vendor ownership.
+10. Apply a narrow policy fix/exception or trigger incident response.
+11. Re-test exact **source zone → destination** for both allow and deny.
+12. Archive case verdict, evidence, owner, and expiry.
 
-### 30.3. Không làm để “hết lỗi” bằng cách xóa ranh giới
+### 30.3. Never "Fix Errors" by Erasing Boundaries
 
-- Không allow `0.0.0.0/0` hoặc `::/0` cho mọi production Pods.
-- Không tắt DoH/QUIC/IPv6 bừa bãi nếu ảnh hưởng ứng dụng chưa được đánh giá.
-- Không tắt TLS hostname verification hoặc dùng `curl -k` làm security PASS.
-- Không tắt DNS logging/EDR/SWG/DLP để hệ thống bớt alerts.
-- Không cấu hình proxy open relay hoặc `CONNECT ANY` không auth.
-- Không lấy URL từ email nghi vấn để mở trực tiếp trên máy người phân tích.
-- Không copy cookies/token/PII vào ticket phục vụ triage.
-- Không block nguyên ASN/CDN khi có lựa chọn hạn theo FQDN/tenant chính xác hơn.
-- Không kết luận malicious chỉ vì domain mới đăng ký.
-- Không kết luận safe chỉ vì domain có certificate hợp lệ hoặc đã tồn tại lâu.
+- Never open `0.0.0.0/0` or `::/0` for all production Pods.
+- Never disable DoH/QUIC/IPv6 blindly without assessing app impact.
+- Never disable TLS hostname validation or cite `curl -k` as security `PASS`.
+- Never turn off DNS logging/EDR/SWG/DLP to silence alerts.
+- Never leave proxies as unauthenticated open relays or `CONNECT ANY`.
+- Never open suspicious emailed links directly on an analyst workstation.
+- Never paste cookies/tokens/PII into triage tickets.
+- Never block whole ASNs/CDNs when exact FQDN/tenant rules suffice.
+- Never conclude malice solely from recent domain registration.
+- Never conclude safety solely from valid TLS certs or domain age.
 
-## 31. Runbook khi nghi có C2 hoặc data exfil qua domain mới
+## 31. Runbook When C2 or Exfiltration via New Domain Is Suspected
 
-### Giai đoạn A — Xác nhận và bảo toàn bằng chứng
+### Phase A — Confirm and Preserve Evidence
 
-1. Tạo incident/case ID, nguồn, owner, environment và UTC timeline.
-2. Xác định alert type: newly observed, NRD, threat feed, DGA-like, DLP hoặc EDR.
-3. Ghi domain normalized/raw theo mức cần, registered-domain và source of first-seen.
-4. Kiểm source device/Pod/process, user/workload identity và sensitivity.
-5. Thu DNS/EDR/proxy/firewall/cloud/app logs theo quyền.
-6. Kiểm DNS response, CNAME/IPv4/IPv6, protocol/port, bytes và session outcome.
-7. Ghi có **chuyển dữ liệu thành công** không, chưa xác định hay bị chặn.
-8. Không in private keys/tokens hoặc raw confidential files vào incident ticket.
-9. Cân nhắc legal/privacy requirements trước khi inspect nội dung.
+1. Open an incident/case ID recording source, owner, environment, and UTC timeline.
+2. Classify the trigger: newly observed, NRD, threat feed, DGA-like, DLP, or EDR.
+3. Record normalized/raw domain as needed, registered domain, and first-seen source.
+4. Capture source device/Pod/process, user/workload identity, and sensitivity tier.
+5. Collect authorized DNS/EDR/proxy/firewall/cloud/app logs.
+6. Verify DNS responses, CNAME/IPv4/IPv6, protocol/port, bytes, and session outcomes.
+7. State explicitly whether **data transfer succeeded**, remains unknown, or was blocked.
+8. Never print private keys, tokens, or raw confidential files into incident tickets.
+9. Honor legal/privacy rules before inspecting payload contents.
 
-### Giai đoạn B — Containment có kiểm soát
+### Phase B — Controlled Containment
 
-10. Nếu IOC/threat confidence đủ cao, chặn domain/đích/nguồn tại PEP phù hợp.
-11. Kiểm **mọi đường**: DNS, proxy, direct IP, IPv6, UDP/QUIC, cloud/private routes.
-12. Với endpoint compromised, phối hợp EDR isolation; với Pod/VM, theo incident/change control.
-13. Thu hồi compromised credentials/cloud tokens theo loại/lifecycle.
-14. Dừng upload/share/export của account/tenant SaaS không được phép khi phù hợp.
-15. Giữ approved security dependencies như IdP, EDR, DNS, CA, SIEM ở phạm vi cần.
-16. Kiểm active connections/tunnels; policy deny new session có thể chưa ngắt session cũ.
-17. Ghi PEP policy revision và **verification evidence**, không chỉ rule request.
+10. With sufficient IOC/threat confidence, block the domain/destination/source at the right PEP.
+11. Audit **every path**: DNS, proxy, direct IP, IPv6, UDP/QUIC, and cloud/private routes.
+12. For compromised endpoints, engage EDR isolation; for Pods/VMs, follow incident/change control.
+13. Revoke compromised credentials/cloud tokens matched to token type/lifecycle.
+14. Halt unauthorized SaaS account/tenant uploads/shares/exports as appropriate.
+15. Keep critical security dependencies (IdP, EDR, DNS, CA, SIEM) operational within scoped rules.
+16. Check active connections/tunnels; denying new sessions may not terminate existing tunnels.
+17. Record PEP policy revisions and **verification evidence**, not just change tickets.
 
-### Giai đoạn C — Điều tra nguyên nhân và phạm vi ảnh hưởng
+### Phase C — Root Cause and Scope Investigation
 
-18. Correlate EDR process tree, user action, change ticket và cloud/app audit.
-19. Phân loại bên nhận dữ liệu và loại dữ liệu theo data owner.
-20. Xác minh domain ownership, RDAP/CT/passive DNS/threat intel với confidence.
-21. Phân biệt attempted connection, delivered HTTP request, transfer, DLP hit, confirmed exfil.
-22. Rà các domain liên quan, redirects, CNAME/CDN và alternate paths; không block quá rộng không có evidence.
-23. Kiểm false positive: vendor update, CI artifacts, backups, legitimate SaaS.
-24. Phối hợp incident classification, compliance và notification theo quy định.
+18. Correlate EDR process trees, user activity, change tickets, and cloud/app audits.
+19. Identify data recipients and data classifications with data owners.
+20. Verify domain ownership, RDAP/CT/passive DNS/threat intel with confidence levels.
+21. Separate connection attempts, HTTP requests delivered, byte transfers, DLP matches, and confirmed exfil.
+22. Audit related domains, redirects, CNAME/CDNs, and alternate paths without blind over-blocking.
+23. Rule out false positives: vendor updates, CI artifacts, backups, valid SaaS.
+24. Coordinate incident classification, compliance, and notifications per policy.
 
-### Giai đoạn D — Phục hồi và phòng tái diễn
+### Phase D — Recovery and Prevention
 
-25. Khắc phục nguyên nhân: route bypass, allowlist rộng, app export auth, DNS policy, compromised endpoint.
-26. Revoke hoặc thu hẹp exceptions, kiểm stale wildcard allowances.
-27. Kiểm positive business flows (DNS, auth, telemetry, API) đã hoạt động.
-28. Kiểm negative flows từ nguồn bị cấm có firewall/proxy evidence.
-29. Xác minh DLP visibility/tenant controls ở đích hợp lệ.
-30. Kiểm HA/DR/IPv6/QUIC parity và incident detection metrics.
-31. Lưu lessons learned, policy-as-code guardrails và coverage improvements.
-32. Đóng incident với owner approval, evidence và review date.
+25. Fix root causes: bypass routes, broad allowlists, app export auth, DNS gaps, compromised hosts.
+26. Revoke or narrow exceptions and audit stale wildcards.
+27. Confirm positive business flows (DNS, auth, telemetry, APIs) pass.
+28. Verify negative flows from restricted sources with firewall/proxy evidence.
+29. Confirm DLP visibility/tenant controls on approved destinations.
+30. Verify HA/DR/IPv6/QUIC parity and detection metrics.
+31. Capture lessons learned, policy-as-code guardrails, and visibility upgrades.
+32. Close the incident with owner sign-off, evidence, and review dates.
 
-**Không kết luận “đã bị đánh cắp dữ liệu” từ DNS query đơn lẻ; cũng không coi thiếu log là bằng chứng không có exfil.** Khi không đủ thông tin, ghi rõ giới hạn quan sát.
+**Never declare "data stolen" from a solitary DNS query; equally, never treat missing logs as proof of zero exfiltration.** Document observation limits whenever evidence is incomplete.
 
-## 32. Những anti-pattern làm sai quyết định
+## 32. Anti-Patterns That Skew Decisions
 
-| Anti-pattern | Vì sao sai | Cách sửa |
+| Anti-Pattern | Why It Fails | Proper Fix |
 |---|---|---|
-| “Domain chưa thấy = malware” | Novelty không là verdict | Kết hợp source/behavior/threat evidence |
-| “Domain tuổi cao = safe” | Compromise và domain takeover có thể xảy ra | Continuous review, endpoint/app context |
-| “Certificate mới = domain mới đăng ký” | Hai lifecycle độc lập | RDAP/registry và CT tách trường |
-| “Passive DNS first seen = global first use” | Coverage của feed không toàn Internet | Ghi first-seen scope/source |
-| “No reputation hit = benign” | Feed không bao phủ hết | UNKNOWN và risk-specific policy |
-| Chỉ lấy 2 labels cuối làm registered domain | PSL như `co.uk` | Dùng PSL cập nhật |
-| Nhầm eTLD+1 với tenant owner | Shared hosting/private suffix | Verify tenant/subdomain ownership |
-| Bỏ IDNA/Punycode handling | Homograph/mismatch, bypass | Chuẩn hóa bằng library phù hợp |
-| Allow `*.provider.example` vì một FQDN hợp lệ | Mở cả tenant khác | Narrow allow và tenant restrictions |
-| Chỉ check DNS query | Không biết connection/exfil | Correlate proxy/network/app |
-| Chỉ check firewall IP | Không biết hostname/SaaS tenant | Proxy DNS/HTTP/app policy |
-| Block toàn CDN IP vì một hostname | Tạo outage rộng | Host/tenant-aware controls khi khả thi |
-| Không kiểm IPv6/QUIC | Alternate paths | Address-family/protocol parity |
-| Chặn TCP/853 và cho rằng đã chặn DoH | DoH có thể qua HTTPS/QUIC | Layered DNS/endpoint/SWG controls |
-| Dựa hoàn toàn SNI trong ECH era | Inner origin có thể bị che | Trusted proxy/DNS/application context |
-| Proxy config variable = enforced | Client có thể direct Internet | Network firewall deny bypass |
-| NAT gateway = firewall | NAT không lọc content/domain | Route qua approved PEP |
-| NetworkPolicy YAML = enforced | CNI hoặc selector có thể sai | Runtime negative tests |
-| Mọi CNAME alias đều trust parent | Target/ownership có thể khác | Validate chain và destination |
-| Auto-block theo entropy | CDN/tracking IDs cũng khó đọc | Behavior + process + owner |
-| Allow domain từ email “vendor changed” | Social engineering | Verify trusted vendor channel |
-| Dùng live malicious website để test | Tạo rủi ro và mất thẩm quyền | Synthetic lab endpoints |
-| Đọc URL suspect trên analyst browser | Nguy cơ click/credential | Approved sandbox workflow |
-| Không có log = không có egress | Caching/DoH/direct paths | Visibility coverage tests |
-| CONNECT tunnel = full-content DLP | Không giải mã payload | Honest inspection state |
-| Proxy 403 = network firewall deny | Policy layers khác | Inspect response/PEP reason |
-| DNS timeout = deny PASS | Resolver/origin có thể down | Positive health + deny log |
-| Shared NAT IP làm user identity | Nhiều nguồn dùng chung | Pre-NAT/proxy auth correlation |
-| Alert mỗi subdomain CDN | Alert fatigue | Grouping + verified vendor baselines |
-| One-click allow không owner/expiry | Nợ exception lâu dài | Narrow scope và expiry |
-| IOC feed không có TTL | Verdict stale | Re-evaluate và version feed |
-| DLP chặn mọi file lớn | Backups hợp lệ bị hỏng | Data classification/business context |
-| Đóng incident khi chỉ block một hostname | Active sessions/alternate paths còn | End-to-end containment verification |
+| "Unseen domain = malware" | Novelty is not a verdict | Combine source, behavior, and threat evidence |
+| "Aged domain = safe" | Compromise and takeovers happen | Continuous review, endpoint/app context |
+| "New cert = newly registered domain" | Independent lifecycles | Track RDAP/registry separately from CT |
+| "Passive DNS first seen = global first use" | Feeds lack 100% Internet coverage | Record first-seen scope/source |
+| "Zero reputation hits = benign" | Feeds never cover everything | Preserve `UNKNOWN` and risk-based policies |
+| Slicing last 2 labels for registered domain | Multi-label public suffixes like `co.uk` | Use an updated PSL |
+| Treating eTLD+1 as tenant owner | Shared hosting / private suffixes | Verify tenant/subdomain ownership |
+| Skipping IDNA/Punycode normalization | Homographs, mismatches, bypasses | Normalize with proper libraries |
+| Allowing `*.provider.example` for one FQDN | Opens unrelated tenants | Narrow allows and tenant controls |
+| Checking DNS queries alone | Blind to connections/exfil | Correlate proxy/network/app logs |
+| Checking firewall IPs alone | Blind to hostnames/SaaS tenants | Add DNS/HTTP/app proxy policies |
+| Blocking entire CDN IP for one domain | Causes widespread outages | Use host/tenant-aware controls where feasible |
+| Ignoring IPv6/QUIC | Leaves alternate paths open | Enforce address-family/protocol parity |
+| Blocking TCP/853 and assuming DoH is blocked | DoH runs over HTTPS/QUIC | Layer DNS/endpoint/SWG controls |
+| Relying purely on SNI in the ECH era | Inner origins can be encrypted | Use trusted proxy/DNS/app context |
+| Proxy env vars = enforcement | Apps can still connect directly | Block bypass at network firewalls |
+| NAT gateway = firewall | NAT does not filter domains/content | Route through approved PEPs |
+| NetworkPolicy YAML = enforced | CNI or selectors may misalign | Run live negative tests |
+| Blindly trusting CNAME parent chains | Target ownership may differ | Validate chains and final targets |
+| Auto-blocking by string entropy | CDN/tracking IDs look random too | Weigh behavior + process + owner |
+| Allowlisting domains from "vendor changed" emails | Social engineering risk | Verify over established vendor channels |
+| Testing with live malicious sites | Adds risk and lacks authorization | Use synthetic lab endpoints |
+| Opening suspect links in analyst browsers | Risks clicks/credentials | Use approved sandbox workflows |
+| No logs = no egress | Caching/DoH/direct paths exist | Run visibility coverage checks |
+| CONNECT tunnel = full-content DLP | Payload remains encrypted | Report true inspection coverage |
+| Proxy 403 = network firewall deny | Distinct enforcement layers | Check response and PEP reason |
+| DNS timeout = deny PASS | Resolver or origin may simply be down | Confirm healthy origin + deny logs |
+| Shared NAT IP = user identity | Shared across many sources | Preserve pre-NAT/proxy auth attribution |
+| Alerting on every CDN subdomain | Causes alert fatigue | Group + maintain verified vendor baselines |
+| One-click allows lacking owner/expiry | Permanent exception debt | Enforce narrow scope and expiry |
+| IOC feeds without TTLs | Stale verdicts linger forever | Re-evaluate and version feeds |
+| DLP blocking all large files | Breaks valid backups | Incorporate classification/business context |
+| Closing incidents after blocking one hostname | Active sessions/alternate paths persist | Verify end-to-end containment |
 
-## 33. Câu hỏi ôn tập và đáp án
+## 33. Review Questions and Answers
 
-**Câu 1 — Domain mới xuất hiện.** Một hostname được DNS resolver nhìn thấy lần đầu hôm nay. Có thể nói nó mới đăng ký hôm nay không?
+**Q1 — Newly observed domain.** Our DNS resolver saw a hostname for the first time today. Was it registered today?
 
-**Đáp án:** Không. Đây là first seen trong phạm vi resolver, không phải registration event. Cần dữ liệu RDAP/registry thích hợp.
+**Answer:** No. That marks first-seen inside resolver scope, not registration time. Check trustworthy RDAP/registry records.
 
-**Câu 2 — NRD.** Tên miền đăng ký hôm qua có tự động độc hại không?
+**Q2 — NRD.** Is a domain registered yesterday automatically malicious?
 
-**Đáp án:** Không. Domain age là signal; phải xem nguồn, mục đích, threat reputation và hành vi.
+**Answer:** No. Domain age is one signal; weigh source, purpose, reputation, and behavior.
 
-**Câu 3 — Domain tuổi cao.** Một domain đã tồn tại 8 năm có thể được malware sử dụng không?
+**Q3 — Aged domain.** Can malware use an 8-year-old domain?
 
-**Đáp án:** Có. Domain có thể bị compromise/takeover hoặc được attacker mua lại.
+**Answer:** Yes, via compromise, takeover, or re-registration/purchase.
 
-**Câu 4 — First seen scope.** “Global first seen” của một passive DNS feed có bao quát toàn Internet không?
+**Q4 — First-seen scope.** Does a passive DNS feed's "global first seen" cover the entire Internet?
 
-**Đáp án:** Không mặc định. Nó phản ánh coverage/retention của feed; cần mô tả phạm vi.
+**Answer:** Not by default. It reflects that feed's sensor coverage and retention; state scope explicitly.
 
-**Câu 5 — CT.** Chứng thư mới có chứng minh website vừa được đăng ký không?
+**Q5 — CT.** Does a brand-new certificate prove the website was just registered?
 
-**Đáp án:** Không. Certificate issuance và domain registration khác nhau.
+**Answer:** No. Certificate issuance and domain registration follow separate lifecycles.
 
-**Câu 6 — eTLD+1.** Tại sao không lấy hai labels cuối của `a.example.co.uk`?
+**Q6 — eTLD+1.** Why not take the last two labels of `a.example.co.uk`?
 
-**Đáp án:** Vì public suffix có thể gồm nhiều labels như `co.uk`; phải dùng PSL.
+**Answer:** Public suffixes can span multiple labels like `co.uk`; rely on the Public Suffix List.
 
-**Câu 7 — IDNA.** Username hoặc hostname có ký tự Unicode nhìn giống thương hiệu thì làm gì?
+**Q7 — IDNA.** How should you handle hostnames or usernames containing Unicode brand lookalikes?
 
-**Đáp án:** Chuẩn hóa/hiển thị an toàn và review lookalike evidence; không tự kết luận malicious chỉ vì Unicode.
+**Answer:** Normalize/display safely and inspect lookalike context; never declare malice purely from Unicode presence.
 
-**Câu 8 — CNAME.** Domain mới trỏ tới CDN đã biết thì tự an toàn không?
+**Q8 — CNAME.** If a new domain CNAMEs to a known CDN, is it automatically safe?
 
-**Đáp án:** Không. CDN có thể shared tenants; cần xác minh vendor/tenant, resource và TLS/app context.
+**Answer:** No. CDNs host arbitrary tenants; verify vendor/tenant, resource, and TLS/app context.
 
-**Câu 9 — DNS query.** Truy vấn DNS tới domain lạ chứng minh file đã upload chưa?
+**Q9 — DNS query.** Does a DNS lookup to an unfamiliar domain prove a file uploaded?
 
-**Đáp án:** Chưa. Cần network/proxy/app/DLP evidence.
+**Answer:** No. Correlate network/proxy/app/DLP evidence.
 
-**Câu 10 — TCP connect.** Một kết nối thành công chứng minh data exfil chưa?
+**Q10 — TCP connect.** Does a completed TCP connection prove data exfiltration?
 
-**Đáp án:** Chưa. Kết nối chỉ là transport; cần thông tin về dữ liệu/bên nhận.
+**Answer:** No. Connection is just transport; determine what data moved to which recipient.
 
-**Câu 11 — DLP visibility.** Proxy tạo HTTPS CONNECT tunnel nhưng không giải mã. Có biết payload sạch không?
+**Q11 — DLP visibility.** A proxy opens an HTTPS CONNECT tunnel without decrypting. Do we know the payload is clean?
 
-**Đáp án:** Không. Chỉ biết metadata/bytes trong mức thấy được; nội dung không được inspect.
+**Answer:** No. Only tunnel metadata/bytes are visible; contents remain uninspected.
 
-**Câu 12 — DNS tunneling.** QNAME dài/entropy cao có tự chứng minh tunneling không?
+**Q12 — DNS tunneling.** Do long/high-entropy QNAMEs automatically prove tunneling?
 
-**Đáp án:** Không. Cần correlation process, volume, query distribution, business context và evidence.
+**Answer:** No. Correlate process, volume, query patterns, business context, and supporting evidence.
 
-**Câu 13 — DGA.** Một host có nhiều NXDOMAIN queries liên tiếp chắc chắn nhiễm malware không?
+**Q13 — DGA.** Does a host firing sequential NXDOMAIN queries guarantee malware infection?
 
-**Đáp án:** Không. Đây là indicator cần điều tra, không phải confirmed diagnosis.
+**Answer:** No. It is an investigative indicator, not a confirmed diagnosis.
 
-**Câu 14 — Fast flux.** Domain đổi IP thường xuyên là malicious?
+**Q14 — Fast flux.** Are domains rotating IPs rapidly always malicious?
 
-**Đáp án:** Không mặc định. CDN/anycast/load balancing cũng thay; xem historical/ASN/owner.
+**Answer:** Not automatically. CDNs, anycast, and load balancers rotate IPs too; check history, ASN, and owner.
 
-**Câu 15 — False positives.** Một vendor cập nhật CDN khiến nhiều first-seen alerts. Hành động đúng?
+**Q15 — False positives.** A vendor CDN update triggers floods of first-seen alerts. What is the right action?
 
-**Đáp án:** Verify vendor source và app release, staged scoped allow/baseline, giữ monitoring thay vì chặn cả parent domain.
+**Answer:** Verify vendor notes and app release, deploy staged scoped allow/baseline updates, and monitor instead of blocking the parent domain.
 
-**Câu 16 — Sensitive workload.** Database chứa PII hỏi domain không trong baseline. Policy nên làm gì đầu tiên?
+**Q16 — Sensitive workload.** A PII database queries an unbaselined domain. What should policy do first?
 
-**Đáp án:** Giữ default deny và owner/SOC triage theo mức rủi ro, không auto-allow vì cần “Internet”.
+**Answer:** Keep default deny enforced and run owner/SOC triage per risk tier, never auto-opening "Internet".
 
-**Câu 17 — SaaS tenant.** Cùng hostname phục vụ tài khoản cá nhân và tổ chức. FQDN allow có đủ không?
+**Q17 — SaaS tenant.** One hostname hosts both personal and enterprise accounts. Does an FQDN allowlist suffice?
 
-**Đáp án:** Không. Cần tenant-aware controls, app IAM và DLP phù hợp.
+**Answer:** No. Enforce tenant-aware controls, app IAM, and DLP.
 
-**Câu 18 — Source identity.** Hai Pods qua một NAT public IP. Có thể xác định Pod nguồn từ IP public không?
+**Q18 — Source identity.** Two Pods share a NAT public IP. Can the public IP pinpoint the originating Pod?
 
-**Đáp án:** Không chắc. Cần pre-NAT flow attribution và workload/proxy identity.
+**Answer:** Not reliably. Retain pre-NAT flow attribution and workload/proxy identities.
 
-**Câu 19 — CNAME chain.** Một hostname được allow, cuối cùng phân giải sang metadata/link-local. Cần làm gì?
+**Q19 — CNAME chain.** An allowed hostname suddenly resolves to metadata/link-local space. What must happen?
 
-**Đáp án:** Validate resolved addresses/redirect paths và chặn vùng nhạy cảm ngoài use case, không chỉ so tên trước DNS.
+**Answer:** Validate resolved targets/redirects and block restricted ranges out of scope, not just the initial string.
 
-**Câu 20 — DNS bypass.** Client dùng IP trực tiếp, DNS firewall có thấy truy vấn không?
+**Q20 — DNS bypass.** If a client uses a raw IP literal, does a DNS firewall log a query?
 
-**Đáp án:** Không nhất thiết. Network/proxy/endpoint controls phải xử lý direct-IP.
+**Answer:** Not necessarily. Network/proxy/endpoint controls must restrict direct IPs.
 
-**Câu 21 — DoH.** Chặn DNS UDP/53 ngoài công ty có tự chặn DoH không?
+**Q21 — DoH.** Does blocking external DNS UDP/53 automatically stop DoH?
 
-**Đáp án:** Không. DoH có thể đi trên HTTPS; cần endpoint/SWG/network policy có coverage.
+**Answer:** No. DoH rides over HTTPS; cover it with endpoint/SWG/network controls.
 
-**Câu 22 — IPv6.** IPv4 default deny nhưng IPv6 không có rule. An toàn chưa?
+**Q22 — IPv6.** IPv4 has default-deny egress while IPv6 has no rules. Is egress secure?
 
-**Đáp án:** Chưa. Kiểm đường egress IPv6 và `::/0`.
+**Answer:** No. Close IPv6 egress paths and enforce `::/0` parity.
 
-**Câu 23 — QUIC.** Firewall chỉ chặn direct TCP/443. QUIC UDP/443 có thể làm gì?
+**Q23 — QUIC.** Firewalls block direct TCP/443 only. What can QUIC on UDP/443 enable?
 
-**Đáp án:** Tạo đường HTTPS khác nếu UDP cho phép; cần QUIC-aware PEP hoặc controlled block/fallback.
+**Answer:** An alternate HTTPS path if UDP stays open; deploy QUIC-aware PEPs or controlled blocks/fallbacks.
 
-**Câu 24 — ECH.** Không quan sát được cleartext SNI. Có tự coi traffic malicious không?
+**Q24 — ECH.** Cleartext SNI is invisible. Should the flow automatically be deemed malicious?
 
-**Đáp án:** Không. Dùng context/PEP khác và risk policy khi thiếu visibility.
+**Answer:** No. Rely on other context/PEPs and apply visibility-gap risk policies.
 
-**Câu 25 — Policy action.** Domain first-seen từ browser low risk và từ restricted DB có thể ra hai quyết định khác nhau?
+**Q25 — Policy action.** Can a first-seen domain trigger different decisions for a low-risk browser vs. a restricted DB?
 
-**Đáp án:** Có. Source sensitivity và data classification ảnh hưởng quyết định.
+**Answer:** Yes. Source sensitivity and data classification drive distinct policies.
 
-**Câu 26 — RDAP unavailable.** Không có registration date thì có nên đặt domain age = 0?
+**Q26 — RDAP unavailable.** If registration date is missing, set domain age = 0?
 
-**Đáp án:** Không. Ghi UNKNOWN với provenance/confidence rõ.
+**Answer:** No. Record `UNKNOWN` with explicit provenance and confidence.
 
-**Câu 27 — Case closure.** Analyst xác minh domain hợp lệ. Có nên allow `*.example.test` cho mọi Pods mãi mãi?
+**Q27 — Case closure.** An analyst confirms a domain is valid. Allow `*.example.test` for all Pods permanently?
 
-**Đáp án:** Không. Quy định đúng source/FQDN/tenant/port/TTL, review và audit.
+**Answer:** No. Scope source, FQDN, tenant, port, TTL, review cadence, and audits.
 
-**Câu 28 — Enforced deny.** PEP policy đã ghi BLOCK nhưng network still reachable qua IP trực tiếp. Gate PASS không?
+**Q28 — Enforced deny.** PEP logs show `BLOCK`, yet direct IPs remain reachable. Does the gate PASS?
 
-**Đáp án:** Không. Đây là bypass cần sửa rồi negative-test lại.
+**Answer:** No. Remediate the bypass and re-run negative tests.
 
-**Câu 29 — Timeout.** Probe tới domain test bị timeout nhưng server test cũng đang down. Có bằng chứng firewall deny không?
+**Q29 — Timeout.** A test probe times out while the test origin is also down. Does that prove a firewall deny?
 
-**Đáp án:** Không. INCONCLUSIVE; cần positive origin health và PEP logs/counters.
+**Answer:** No—`INCONCLUSIVE`; verify origin health plus PEP deny logs/counters.
 
-**Câu 30 — IOC severity.** Threat feed báo malicious nhưng report đã hết hạn. Có nên tin vĩnh viễn?
+**Q30 — IOC severity.** A threat feed flagged a domain malicious, yet the verdict expired. Trust it blindly forever?
 
-**Đáp án:** Không. Re-evaluate từ nguồn đáng tin, giữ incident controls theo severity trong lúc xác minh.
+**Answer:** No. Re-assess against fresh trusted feeds while keeping incident safeguards active as warranted.
 
-**Câu 31 — False negative.** Domain nằm allowlist nhưng malware dùng nó để exfil. Detector novelty có phát hiện không?
+**Q31 — False negative.** Malware exfiltrates via an already-allowlisted domain. Will novelty detection catch it?
 
-**Đáp án:** Có thể không. Phải có DLP, app authorization, tenant controls và behavior analytics.
+**Answer:** Likely not. Layer DLP, app authorization, tenant restrictions, and behavioral analytics.
 
-**Câu 32 — EDR.** Máy có active high-severity incident nhưng domain mới nằm vendor allowlist. Có nên tự cho traffic?
+**Q32 — EDR.** A host has an active high-severity EDR incident yet calls a vendor-allowlisted domain. Allow automatically?
 
-**Đáp án:** Không. Active risk hard gates/containment thường cần ưu tiên, ngoại trừ remediation path rõ.
+**Answer:** No. Active-risk hard gates/containment take precedence, aside from explicit remediation paths.
 
-**Câu 33 — Policy drift.** Rule đã update trên một proxy, proxy khác vẫn allow. Cần kiểm gì?
+**Q33 — Policy drift.** One proxy updated while a peer proxy still permits traffic. What to inspect?
 
-**Đáp án:** Policy revision và enforcement trên từng PEP/AZ/region; không chỉ Git hoặc một console.
+**Answer:** Active policy revisions and enforcement across every PEP/AZ/region, not just Git or one console.
 
-**Câu 34 — Privacy.** Domain log chứa URL có token đăng nhập. Có nên copy nguyên sang ticket?
+**Q34 — Privacy.** A domain log embeds a login token in the URL. Paste verbatim into the ticket?
 
-**Đáp án:** Không. Redact tokens/queries, giữ metadata cần thiết và quyền đọc phù hợp.
+**Answer:** No. Scrub tokens/queries, retaining minimal metadata under tight access controls.
 
-**Câu 35 — Phân tích chứng cứ.** SWG ghi `CONNECT_DENIED`, có thể khẳng định dữ liệu không rời tổ chức qua bất kỳ đường nào chưa?
+**Q35 — Evidence analysis.** SWG logged `CONNECT_DENIED`. Can we prove zero data left the org over any path?
 
-**Đáp án:** Không. Chỉ khẳng định deny ở đường đó trong evidence scope; còn direct routes, active sessions hoặc sensor gaps.
+**Answer:** No. Only prove that single hop denied within log coverage; check direct routes, active sessions, and sensor gaps.
 
-**Câu 36 — Toàn bộ quy trình.** Thứ tự xử lý domain mới nên gồm gì?
+**Q36 — Full workflow.** What steps handle newly observed domains properly?
 
-**Đáp án:** Validate signal và first-seen scope → identify source/trust zone → DNS/network/proxy correlation → enrich có provenance → business/threat context → risk decision → PEP enforcement → positive/negative verification → monitor/revalidate → audit/close case.
+**Answer:** Validate signal and first-seen scope → identify source/trust zone → correlate DNS/network/proxy → enrich with provenance → apply business/threat context → make risk decision → enforce at PEP → run positive/negative tests → monitor/revalidate → audit/close case.
 
-## 34. Checklist triển khai và điều tra
+## 34. Deployment and Investigation Checklist
 
-- [ ] Đã định nghĩa rõ “new”: tổ chức, nguồn, workload, time window hay registration.
-- [ ] Có sensor start time và retention để tránh false positives do cold start.
-- [ ] Không suy first seen = registration date hoặc certificate issuance.
-- [ ] Chuẩn hóa hostname/URL/DNS QNAME/authority đúng từng loại.
-- [ ] Dùng Public Suffix List cập nhật để tính registered domain khi cần.
-- [ ] Có IDNA/Punycode handling và review homograph phù hợp.
-- [ ] Giữ full FQDN, eTLD+1, CNAME chain và resolved A/AAAA khi có quyền quan sát.
-- [ ] Domain reputation có source, confidence, observed time và expiry.
-- [ ] RDAP/passive DNS/CT thiếu dữ liệu được ghi UNKNOWN, không tự coi benign.
-- [ ] Có baseline theo org/zone/workload/identity và change approval.
-- [ ] Có dữ liệu source process/EDR hoặc biết rõ visibility gap.
-- [ ] Phân biệt DNS query, connection attempt, successful TLS/HTTP, bytes, data transfer.
-- [ ] DGA/fast-flux/long-label/NXDOMAIN được đánh giá cùng context, không dùng heuristic đơn độc.
-- [ ] Domain lookalike và phishing context có review của đội phù hợp.
-- [ ] Sensitive workloads default deny unapproved external destinations.
-- [ ] User browser flow có chính sách theo resource/device/user risk, không block mù mọi domain mới.
-- [ ] Business domain onboarding cần owner, source, destination, port, data class, TTL.
-- [ ] Vendor domain change được xác minh qua kênh tin cậy, không chỉ email mới.
-- [ ] Wildcard allow được review multi-tenant/domain takeover risks.
-- [ ] Proxy/SWG xác thực nguồn và không là open relay.
-- [ ] HTTP CONNECT authority không bị dùng như proof of origin hoặc proof of DLP.
-- [ ] DNS firewall không là lớp duy nhất nếu direct IP/DoH/DoT còn.
-- [ ] IPv4 và IPv6 egress policy được so sánh thực tế.
-- [ ] QUIC/HTTP3/UDP 443 và non-HTTP protocols nằm trong threat model.
-- [ ] ECH/SNI visibility gap được xử lý theo policy, không tự kết luận malicious.
-- [ ] CNI/Kubernetes NetworkPolicy rules có test enforcement; không chỉ YAML.
-- [ ] NetworkPolicy additive rules/hostNetwork/mesh bypass được rà.
-- [ ] Cloud NAT không bị hiểu là domain/content firewall.
-- [ ] Cloud/private endpoints/metadata/peering có source/destination least privilege.
-- [ ] Registered-domain allow không tự cấp quyền SaaS tenant.
-- [ ] DLP/data classification được dùng nơi có visibility và legal authorization.
-- [ ] Không xác nhận exfil từ một query/CONNECT attempt hoặc bytes không rõ nội dung.
-- [ ] Có chính sách xử lý threat feed stale và enrichment timeout.
-- [ ] Có trạng thái review/inconclusive và cách tiếp tục điều tra.
-- [ ] Có quy trình exception/expiry, không để allowlist rộng vĩnh viễn.
-- [ ] Log/case record có event time, first-seen scope, identity, policy version, reason và evidence.
-- [ ] Không ghi raw secrets, private keys, cookies hoặc URL queries nhạy cảm trong audit.
-- [ ] Positive tests xác minh approved business flow hoạt động.
-- [ ] Negative tests dùng healthy lab origin + PEP deny logs, không chỉ timeout.
-- [ ] Kiểm policy parity qua AZ/region/DR, IPv4/IPv6 và TCP/UDP.
-- [ ] Kiểm session revoke khi IOC mới xuất hiện sau khi connection đã mở.
-- [ ] Có monitor alert fatigue, false positives, feed coverage và latency phát hiện/chặn.
-- [ ] Có runbook containment phối hợp SOC/network/app/data owners.
-- [ ] Có kế hoạch rollback/HA bảo toàn hard-deny boundaries và essential services.
-- [ ] Có review định kỳ domain approvals, owner changes và unused allowances.
-- [ ] Bài học được gửi QA chuyên môn ở giai đoạn STEP 6 NEW trước khi xuất bản.
+- [ ] Defined "new" clearly: organization, source, workload, time window, vs. registration.
+- [ ] Tracked sensor start time and retention to avoid cold-start false positives.
+- [ ] Never equated first-seen with registration date or certificate issuance.
+- [ ] Normalized hostnames/URLs/DNS QNAMEs/authorities per input type.
+- [ ] Used an updated Public Suffix List for registered domain extraction where needed.
+- [ ] Implemented IDNA/Punycode handling and homograph review.
+- [ ] Preserved full FQDN, eTLD+1, CNAME chain, and resolved A/AAAA where observable.
+- [ ] Recorded domain reputation source, confidence, observation time, and expiry.
+- [ ] Marked missing RDAP/passive DNS/CT fields as `UNKNOWN`, never benign.
+- [ ] Established org/zone/workload/identity baselines linked with change approvals.
+- [ ] Collected source process/EDR telemetry or explicitly documented visibility gaps.
+- [ ] Distinguished DNS queries, connection attempts, TLS/HTTP completion, bytes, and data transfers.
+- [ ] Evaluated DGA/fast-flux/long-label/NXDOMAIN signals in context rather than using lone heuristics.
+- [ ] Routed brand lookalike and phishing cases for appropriate review.
+- [ ] Set sensitive workloads to default-deny unapproved external targets.
+- [ ] Tailored user browsing policies by resource/device/user risk instead of blind all-new blocks.
+- [ ] Required owner, source, destination, port, data class, and TTL for business domain onboarding.
+- [ ] Verified vendor domain changes via trusted out-of-band channels rather than single emails.
+- [ ] Reviewed wildcard allows for multi-tenant and domain takeover exposure.
+- [ ] Configured proxies/SWGs to authenticate sources and block open-relay abuse.
+- [ ] Stopped treating HTTP CONNECT authority as proof of origin or DLP inspection.
+- [ ] Eliminated reliance on DNS firewalls alone where direct IP/DoH/DoT remain open.
+- [ ] Verified live IPv4 and IPv6 egress policy parity.
+- [ ] Included QUIC/HTTP/3/UDP 443 and non-HTTP protocols inside the threat model.
+- [ ] Governed ECH/SNI visibility gaps by policy without equating missing SNI with malice.
+- [ ] Verified live CNI/Kubernetes NetworkPolicy enforcement rather than YAML alone.
+- [ ] Audited additive NetworkPolicy overlaps, `hostNetwork`, and mesh bypasses.
+- [ ] Avoided conflating Cloud NAT with domain/content firewalls.
+- [ ] Enforced least privilege across cloud/private endpoints, metadata, and peering.
+- [ ] Prevented registered-domain allows from opening arbitrary SaaS tenants.
+- [ ] Deployed DLP/data classification where plaintext visibility and legal authority exist.
+- [ ] Refused confirming exfil from single queries, CONNECT attempts, or opaque byte counts.
+- [ ] Defined policies for stale threat feeds and enrichment timeouts.
+- [ ] Maintained `REVIEW`/`INCONCLUSIVE` states and follow-up investigation workflows.
+- [ ] Applied exception/expiry workflows preventing permanent broad allowlists.
+- [ ] Logged event times, first-seen scope, identity, policy version, rationale, and evidence.
+- [ ] Scrubbed raw secrets, private keys, cookies, and sensitive URL queries from audits.
+- [ ] Ran positive tests verifying approved business workflows succeed.
+- [ ] Ran negative tests using healthy lab origins + PEP deny logs instead of timeouts alone.
+- [ ] Checked parity across AZs/regions/DR, IPv4/IPv6, and TCP/UDP.
+- [ ] Tested active session revocation when new IOCs emerge mid-connection.
+- [ ] Monitored alert fatigue, false positives, feed coverage, and detection/block latency.
+- [ ] Maintained containment runbooks spanning SOC, network, app, and data owners.
+- [ ] Maintained rollback/HA plans preserving hard-deny boundaries and core services.
+- [ ] Scheduled recurring reviews of domain approvals, owner shifts, and unused rules.
+- [ ] Sent the lesson through specialist QA at STEP 6 NEW prior to publication.
 
-## 35. Tài liệu tham khảo
+## 35. References
 
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): xây chính sách egress và ranh giới firewall.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): quyết định truy cập theo nguồn, tài nguyên và điểm thực thi.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): information flow enforcement, audit, data protection và least privilege.
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): chuẩn bị, phát hiện, phản ứng và cải tiến xử lý sự cố; tra phiên bản đang áp dụng.
-- [MITRE ATT&CK — Application Layer Protocol: DNS](https://attack.mitre.org/techniques/T1071/004/): bối cảnh DNS được dùng cho communications C2 và detection.
-- [MITRE ATT&CK — Exfiltration Over C2 Channel](https://attack.mitre.org/techniques/T1041/): ví dụ data exfil qua kênh điều khiển.
-- [MITRE ATT&CK — Domain Generation Algorithms](https://attack.mitre.org/techniques/T1568/002/): hạ tầng tên miền động trong một số chiến thuật C2.
-- [MITRE ATT&CK — Fast Flux DNS](https://attack.mitre.org/techniques/T1568/001/): cơ chế fast flux và detection context.
-- [ICANN — Registration Data Access Protocol (RDAP)](https://www.icann.org/rdap): dữ liệu đăng ký domain và yêu cầu triển khai.
-- [IANA — RDAP Bootstrap Service Registry](https://www.iana.org/assignments/rdap-dns/rdap-dns.xhtml): tìm RDAP servers theo registry/TLD.
-- [Public Suffix List](https://publicsuffix.org/): xác định public suffix và ranh giới registered domain theo use case.
-- [RFC 5890 — Internationalized Domain Names in Applications (IDNA): Definitions](https://www.rfc-editor.org/rfc/rfc5890): tên miền quốc tế hóa và khái niệm.
-- [RFC 5891 — IDNA2008 Protocol](https://www.rfc-editor.org/rfc/rfc5891): xử lý nhãn DNS quốc tế hóa theo IDNA.
-- [Unicode — UTS #46: Unicode IDNA Compatibility Processing](https://www.unicode.org/reports/tr46/): compatibility processing cho hostname quốc tế hóa.
-- [RFC 7480 — HTTP Usage in RDAP](https://www.rfc-editor.org/rfc/rfc7480): quy ước truy cập RDAP qua HTTP.
-- [RFC 7483 — JSON Responses for RDAP](https://www.rfc-editor.org/rfc/rfc7483): cấu trúc dữ liệu RDAP.
-- [RFC 1034 — Domain Names: Concepts and Facilities](https://www.rfc-editor.org/rfc/rfc1034): nền tảng DNS và tên miền.
-- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): DNS wire format/resource records.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): building egress policies and firewall boundaries.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): source-, resource-, and PEP-based access decisions.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): information flow enforcement, audit, data protection, and least privilege.
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): preparation, detection, response, and improvement; verify active revision.
+- [MITRE ATT&CK — Application Layer Protocol: DNS](https://attack.mitre.org/techniques/T1071/004/): context on DNS C2 communications and detection.
+- [MITRE ATT&CK — Exfiltration Over C2 Channel](https://attack.mitre.org/techniques/T1041/): examples of data exfiltration over control channels.
+- [MITRE ATT&CK — Domain Generation Algorithms](https://attack.mitre.org/techniques/T1568/002/): dynamic domain infrastructure in C2 tactics.
+- [MITRE ATT&CK — Fast Flux DNS](https://attack.mitre.org/techniques/T1568/001/): fast flux mechanics and detection context.
+- [ICANN — Registration Data Access Protocol (RDAP)](https://www.icann.org/rdap): domain registration data and deployment requirements.
+- [IANA — RDAP Bootstrap Service Registry](https://www.iana.org/assignments/rdap-dns/rdap-dns.xhtml): locating RDAP servers by registry/TLD.
+- [Public Suffix List](https://publicsuffix.org/): identifying public suffixes and registered domain boundaries per use case.
+- [RFC 5890 — Internationalized Domain Names in Applications (IDNA): Definitions](https://www.rfc-editor.org/rfc/rfc5890): internationalized domain names and terminology.
+- [RFC 5891 — IDNA2008 Protocol](https://www.rfc-editor.org/rfc/rfc5891): IDNA internationalized DNS label processing.
+- [Unicode — UTS #46: Unicode IDNA Compatibility Processing](https://www.unicode.org/reports/tr46/): compatibility processing for internationalized hostnames.
+- [RFC 7480 — HTTP Usage in RDAP](https://www.rfc-editor.org/rfc/rfc7480): HTTP conventions for RDAP access.
+- [RFC 7483 — JSON Responses for RDAP](https://www.rfc-editor.org/rfc/rfc7483): RDAP JSON structures.
+- [RFC 1034 — Domain Names: Concepts and Facilities](https://www.rfc-editor.org/rfc/rfc1034): DNS and domain naming foundations.
+- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): DNS wire format and resource records.
 - [RFC 7858 — DNS over TLS](https://www.rfc-editor.org/rfc/rfc7858): encrypted DNS transport DoT.
 - [RFC 8484 — DNS Queries over HTTPS](https://www.rfc-editor.org/rfc/rfc8484): DoH.
 - [RFC 9460 — Service Binding and Parameter Specification via DNS](https://www.rfc-editor.org/rfc/rfc9460): SVCB/HTTPS DNS resource records.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS handshake, confidentiality và certificate authentication.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP CONNECT và request semantics.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP/3 qua QUIC.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS handshakes, confidentiality, and certificate authentication.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP CONNECT and request semantics.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HTTP/3 over QUIC.
 - [RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport](https://www.rfc-editor.org/rfc/rfc9000): QUIC transport.
-- [RFC 2606 — Reserved Top Level DNS Names](https://www.rfc-editor.org/rfc/rfc2606): những domain `.test`, `.example` dành cho minh họa.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): phạm vi egress policies và ngữ nghĩa additive allow.
-- [OWASP — SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): validate destination và hạn chế request tới private/metadata.
-- [CISA — Cybersecurity Performance Goals](https://www.cisa.gov/cross-sector-cybersecurity-performance-goals): những năng lực bảo mật, monitoring và access control ở mức chương trình.
-- **Tài liệu DNS/SWG/CASB/EDR/firewall/CNI/cloud thật của tổ chức:** đối chiếu license, phiên bản, detection features, log field semantics, routing và enforcement capabilities trước khi áp ví dụ.
-- **Quy định privacy/retention, điều khoản vendor và data classification nội bộ:** áp khi log DNS/URL, gửi tên miền sang enrichment provider và điều tra nội dung.
+- [RFC 2606 — Reserved Top Level DNS Names](https://www.rfc-editor.org/rfc/rfc2606): `.test` and `.example` domains reserved for documentation.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): egress policy scope and additive allow semantics.
+- [OWASP — SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html): validating destinations and blocking private/metadata requests.
+- [CISA — Cybersecurity Performance Goals](https://www.cisa.gov/cross-sector-cybersecurity-performance-goals): programmatic security, monitoring, and access control baselines.
+- **Your organization's actual DNS/SWG/CASB/EDR/firewall/CNI/cloud documentation:** check licensing, versions, detection capabilities, log field semantics, routing, and enforcement support before applying examples.
+- **Internal privacy/retention rules, vendor terms, and data classification standards:** apply when logging DNS/URLs, querying external enrichment services, and inspecting content.
 
-**Ghi nhớ:** **Domain lần đầu được hệ thống nhìn thấy không có nghĩa domain vừa đăng ký hoặc độc hại; domain lâu đời cũng không tự đáng tin.** Xử lý đúng là **xác minh phạm vi first-seen, chuẩn hóa IDNA/eTLD+1, tương quan DNS–proxy–firewall–EDR–ứng dụng, bổ sung thông tin có nguồn/timestamp, đánh giá theo độ nhạy nguồn và dữ liệu, thực thi allow/deny/review có scope, kiểm IPv6/QUIC/DoH/direct-IP, lưu bằng chứng và xét lại các exceptions theo thời hạn**. Chỉ khi kiểm thử end-to-end chứng minh điểm thực thi chặn đúng đường ra mới có thể kết luận kiểm soát egress hoạt động trong phạm vi đã thử.
+**Remember:** **A domain first seen by your systems is neither automatically newly registered nor malicious; an aged domain is not automatically trustworthy.** Proper handling means **verifying first-seen scope, normalizing IDNA/eTLD+1, correlating DNS–proxy–firewall–EDR–apps, enriching with sourced/timestamped data, evaluating by source sensitivity and data class, enforcing scoped allow/deny/review rules, checking IPv6/QUIC/DoH/direct-IP, preserving evidence, and re-validating time-bound exceptions**. Only end-to-end verification proving enforcement points block unauthorized exits establishes that egress controls operate within tested scope.

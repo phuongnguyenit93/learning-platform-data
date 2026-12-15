@@ -1,273 +1,273 @@
-# Yêu cầu truy cập đặc quyền
+# Privileged Access Requests
 
-## 1. Yêu cầu truy cập là điểm bắt đầu của một quyền có kiểm soát
+## 1. Access Requests Are the Starting Point of Controlled Privilege
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), yêu cầu truy cập là đề nghị sử dụng một quyền nhạy cảm để hoàn thành một công việc cụ thể. Yêu cầu cần làm rõ ai sẽ thao tác, trên tài nguyên nào, bằng quyền gì, trong khoảng thời gian nào và vì lý do gì.
+In Privileged Access Management (PAM), an access request is a proposal to use a sensitive privilege to complete a specific task. The request must clarify who will perform the action, on which resources, using what privileges, during which time window, and for what reason.
 
-Ví dụ, “cần quyền admin production” chưa đủ để ra quyết định. Một yêu cầu có thể kiểm tra được sẽ mô tả: kỹ sư trực vận hành cần đọc trạng thái dịch vụ thanh toán trên hai máy production đã đăng ký, trong cửa sổ xử lý sự cố, qua session broker và bằng vai trò chẩn đoán không cho sửa cấu hình.
+For example, "need production admin access" is not sufficient to make a decision. An auditable request describes: an on-call engineer needs to read payment service status on two registered production hosts, within an incident-handling window, through a session broker, using a diagnostic role that does not allow configuration changes.
 
-Trong chương Approval workflow, yêu cầu là đầu vào cho quy trình xem xét, không phải quyền được thực thi. Nó kết nối nhu cầu nghiệp vụ với kiểm kê tài sản, least privilege, cấp quyền vừa đúng lúc (JIT), giới hạn khả năng thao tác (JEA), vault, quản lý credential và giám sát phiên.
+In the Approval workflow chapter, a request is the input to the review process, not an executable grant of access. It connects business need with asset inventory, least privilege, Just-in-Time (JIT) provisioning, Just Enough Administration (JEA), vaulting, credential management, and session monitoring.
 
-Cần phân biệt bốn đối tượng:
+Four distinct objects must be differentiated:
 
-| Đối tượng | Ý nghĩa | Điều chưa được suy ra |
+| Object | Meaning | What cannot yet be inferred |
 |---|---|---|
-| Yêu cầu — request | Chủ thể đề nghị một phạm vi truy cập | Đã được phép truy cập |
-| Quyết định — decision | Người hoặc chính sách có thẩm quyền chấp thuận hay từ chối một phiên bản yêu cầu | Credential đã được cấp hoặc phiên đã mở |
-| Quyền được cấp — grant | Hệ thống ghi nhận quyền cụ thể cùng điều kiện và thời hạn thực thi | Mọi phiên có thể tiếp tục vô hạn |
-| Phiên hoặc lần sử dụng — session/use | Một lần thực sự dùng quyền tại điểm thực thi | Toàn bộ hoạt động ngoài phiên đều đã được kiểm soát |
+| Request | A subject proposes an access scope | Access has been permitted |
+| Decision | An authorized person or policy approves or rejects a specific request revision | A credential has been issued or a session has been opened |
+| Grant | The system records a specific privilege along with enforcement conditions and expiration | Every session can continue indefinitely |
+| Session/use | An actual use of the privilege at an enforcement point | All activity outside the session is controlled |
 
-Một quy trình tốt không chỉ thu thập lời giải thích. Nó chuyển một nhu cầu thành phạm vi có thể đánh giá, thực thi, thu hồi và đối soát bằng chứng.
+A good workflow does not merely collect explanations. It translates a need into a scope that can be evaluated, enforced, revoked, and reconciled with evidence.
 
-## 2. Ai yêu cầu, ai sử dụng và ai chịu trách nhiệm?
+## 2. Who Requests, Who Uses, and Who Is Accountable?
 
-Ba vai trò này có thể khác nhau:
+These three roles may belong to different parties:
 
-- **Người gửi yêu cầu:** người hoặc dịch vụ tạo request.
-- **Chủ thể sử dụng quyền:** danh tính sẽ được phép kích hoạt và thực hiện công việc.
-- **Người chịu trách nhiệm nghiệp vụ hoặc tài nguyên:** bên xác nhận mục đích và phạm vi thuộc trách nhiệm của mình.
+- **Requester:** the person or service creating the request.
+- **Privilege beneficiary (acting subject):** the identity that will be permitted to activate and perform the work.
+- **Business or resource owner (accountable party):** the party confirming that the purpose and scope fall within their responsibility.
 
-Khi một quản lý gửi yêu cầu cho kỹ sư nhà cung cấp, việc quản lý đăng nhập không chứng minh kỹ sư được phép dùng quyền. Hệ thống cần nhận diện riêng người gửi, kỹ sư thụ hưởng, tổ chức liên quan và căn cứ ủy quyền để gửi thay. Nếu có chuỗi người gọi và dịch vụ trung gian, audit cần giữ quan hệ giữa các bên thay vì gộp tất cả thành một tài khoản kỹ thuật.
+When a manager submits a request on behalf of a vendor engineer, the manager logging in does not prove the engineer is permitted to use the privilege. The system must separately identify the requester, the beneficiary engineer, the relevant organization, and the authorization basis for submitting on someone's behalf. If there is a chain of callers and intermediary services, the audit trail must preserve the relationship among the parties instead of collapsing everything into a single technical account.
 
-Người dùng thông thường không được tự chọn danh tính của người khác để nhận quyền. Chức năng yêu cầu thay mặt phải có quyền riêng, giới hạn đối tượng và dấu vết tương ứng.
+Regular users must not be allowed to arbitrarily pick another person's identity to receive privileges. On-behalf-of request capabilities must have dedicated permissions, target restrictions, and corresponding audit trails.
 
-Với tài khoản dịch vụ và workload, chủ thể sử dụng có thể là một job bảo trì, pipeline hoặc dịch vụ tự động. Người tạo request vẫn có thể là con người, nhưng grant phải ràng buộc với danh tính workload và phạm vi chạy phù hợp. Không đưa credential của một quản trị viên vào pipeline chỉ để mô phỏng danh tính workload.
+For service accounts and workloads, the using subject may be a maintenance job, pipeline, or automated service. The request creator may still be human, but the grant must be bound to the workload identity and an appropriate execution scope. Do not place an administrator's credential into a pipeline merely to simulate a workload identity.
 
-Danh tính được chấp nhận phải đến từ nguồn xác thực có thẩm quyền. Trường tên hiển thị, email hoặc nhãn do client nhập chỉ là dữ liệu mô tả cho tới khi được xác minh. Mã request ngẫu nhiên cũng không thay thế kiểm tra quyền xem và thao tác trên request.
+Accepted identities must come from an authoritative authentication source. Display names, emails, or labels entered by a client are only descriptive data until verified. A random request ID likewise does not replace authorization checks for viewing and acting on a request.
 
-## 3. Mô tả nhu cầu trước khi chọn quyền
+## 3. Describing the Need Before Choosing Privileges
 
-### 3.1. Viết công việc theo động từ và tài nguyên
+### 3.1. Write the Task Using Verbs and Resources
 
-Một mô tả hữu ích có ba phần:
+A useful description has three parts:
 
-> Thực hiện **tác vụ cụ thể** trên **tập tài nguyên xác định** để đạt **kết quả nghiệp vụ có thể kiểm tra**.
+> Perform **a specific action** on **a defined set of resources** to achieve **a verifiable business outcome**.
 
-Ví dụ:
+Example:
 
-> Đọc trạng thái tiến trình và log đã được giới hạn trên hai máy ứng dụng thanh toán để xác định nguyên nhân hàng đợi tăng trong sự cố INC-241.
+> Read process status and scoped logs on two payment application hosts to determine the cause of queue growth during incident INC-241.
 
-Câu này giúp xem xét liệu cần quyền đọc log, quyền khởi động lại dịch vụ hay quyền sửa cấu hình. Nó cũng giúp tách dữ liệu nhạy cảm ra khỏi phạm vi nếu công việc chỉ cần số liệu vận hành.
+This statement helps reviewers evaluate whether log-read access, service-restart access, or configuration-edit access is required. It also helps exclude sensitive data from scope when the task only requires operational metrics.
 
-Lý do truy cập không nên chỉ là “support”, “troubleshooting” hoặc một liên kết ticket. Ticket là dữ liệu tham chiếu; hệ thống vẫn cần kiểm tra người gửi có quyền liên hệ ticket với tài nguyên và công việc đó hay không. Một incident đang mở không tự tạo quyền quản trị cho mọi thành viên.
+Access justification should not merely be "support", "troubleshooting", or a ticket link. A ticket is reference data; the system still needs to verify whether the requester is authorized to associate that ticket with those resources and that task. An open incident does not automatically grant administrative privileges to every team member.
 
-### 3.2. Chọn vai trò từ danh mục quyền có quản lý
+### 3.2. Select Roles from a Managed Privilege Catalog
 
-Nên đề xuất các mẫu quyền đã được định nghĩa: chẩn đoán chỉ đọc, khởi động lại một dịch vụ, quản lý một nhóm cấu hình hoặc thực hiện một tác vụ bảo trì. Mẫu quyền cần chỉ rõ khả năng thực tế, điều kiện áp dụng, người sở hữu và phiên bản.
+Predefined privilege profiles should be offered: read-only diagnostics, restarting a specific service, managing a configuration group, or running a maintenance task. Each privilege profile must specify its actual capabilities, applicability conditions, owner, and version.
 
-Không đánh giá quyền chỉ bằng tên. Một vai trò mang nhãn “read-only” có thể cho đọc secret, dữ liệu khách hàng hoặc thông tin đủ để mở rộng quyền. Một lệnh tưởng là chẩn đoán có thể có chức năng chạy lệnh con hoặc sửa file theo cách sử dụng. Việc giới hạn phải dựa trên khả năng được thực thi trên đích, không chỉ nhãn trên form.
+Do not judge a privilege by its name alone. A role labeled "read-only" might allow reading secrets, customer data, or information sufficient to escalate privileges. A seemingly diagnostic command might include a subcommand execution or file modification feature depending on how it is invoked. Restrictions must be based on capabilities enforced at the target, not merely labels on a form.
 
-Nếu công việc không khớp mẫu sẵn có, có thể cần quy trình xem xét phạm vi riêng. Không tự chuyển yêu cầu đó sang quyền toàn quyền chỉ vì danh mục còn thiếu.
+If the work does not match an existing profile, a dedicated scope-review workflow may be required. Do not automatically fall back to full administrative access just because the catalog is missing a narrower option.
 
-### 3.3. Xét các đường quyền gián tiếp
+### 3.3. Consider Indirect Privilege Paths
 
-Phạm vi quyền cần tính đến tác động thực tế:
+The privilege scope must account for practical impact:
 
-| Quyền được đề nghị | Câu hỏi cần làm rõ |
+| Proposed privilege | Question to clarify |
 |---|---|
-| Đọc một secret từ vault | Secret cho truy cập hệ thống nào, có thể sao chép và dùng ngoài phiên không? |
-| Sửa cấu hình triển khai | Thay đổi có làm workload chạy bằng danh tính mạnh hơn không? |
-| Quản lý nhóm quyền | Có thể tự thêm mình hoặc người khác vào nhóm đặc quyền không? |
-| Thao tác dịch vụ | Có thể thay executable, tham số khởi chạy hoặc danh tính chạy dịch vụ không? |
-| Truy cập console | Có thể tiếp cận ổ đĩa, credential hoặc đường quản trị khác không? |
+| Read a secret from a vault | Which systems does the secret grant access to, and can it be copied and used outside the session? |
+| Modify deployment configuration | Can the change cause the workload to run under a stronger identity? |
+| Manage permission groups | Can the subject add themselves or others to a privileged group? |
+| Operate a service | Can the subject replace the executable, startup parameters, or service run-as identity? |
+| Access a console | Can the subject reach disks, credentials, or other administrative paths? |
 
-Yêu cầu phải cho người quyết định thấy khả năng đáng kể, thay vì chỉ mô tả giao diện mà người dùng sẽ mở.
+The request must expose significant capabilities to the decision maker, rather than merely describing the interface the user will open.
 
-## 4. Bộ dữ liệu tối thiểu của một yêu cầu
+## 4. Minimum Dataset of a Request
 
-Các trường cụ thể tùy hệ thống, nhưng một request có thể đánh giá được thường cần các nhóm sau:
+Specific fields depend on the system, but an evaluable request typically needs the following groups:
 
-| Nhóm | Dữ liệu cần có | Cách dùng |
+| Group | Required data | Purpose |
 |---|---|---|
-| Danh tính | Người gửi, chủ thể sử dụng, tổ chức hoặc tenant liên quan | Kiểm tra quyền gửi, nhận và kích hoạt |
-| Công việc | Mục đích, tác vụ, incident/change reference nếu áp dụng | Xác định nhu cầu và căn cứ |
-| Tài nguyên | Resource reference, môi trường, chủ sở hữu | Ràng buộc đúng đích và định tuyến xem xét |
-| Quyền | Mẫu vai trò, hành động, account profile nếu cần | Giới hạn quyền có thể cấp |
-| Thời gian | Cửa sổ kích hoạt, hạn tuyệt đối, thời lượng phiên | Ngăn quyền sống lâu hơn nhu cầu |
-| Cách truy cập | Broker hoặc kênh được phép, thiết bị theo điều kiện áp dụng | Gắn quyết định với đường thực thi |
-| Bằng chứng | Recording, audit tác vụ, dữ liệu cần liên kết | Xác định khả năng kiểm tra sau đó |
-| Vòng đời | Điều kiện hủy, thu hồi, hết hạn và kết thúc công việc | Đảm bảo quyền có điểm kết thúc |
+| Identity | Requester, beneficiary subject, relevant organization or tenant | Verify permission to submit, receive, and activate |
+| Work | Purpose, task, incident/change reference if applicable | Establish need and basis |
+| Resources | Resource reference, environment, owner | Bind to the exact target and route review |
+| Privileges | Role profile, actions, account profile if needed | Bound the privileges that can be granted |
+| Time | Activation window, absolute deadline, session duration | Prevent privileges from outliving the need |
+| Access method | Permitted broker or channel, applicable device conditions | Bind the decision to the enforcement path |
+| Evidence | Recording, task audit, required correlation data | Ensure post-hoc inspectability |
+| Lifecycle | Cancellation, revocation, expiration, and task completion conditions | Ensure the privilege has an endpoint |
 
-### 4.1. Phân biệt dữ liệu đề nghị và dữ liệu đã xác minh
+### 4.1. Distinguish Proposed Data from Verified Data
 
-Người yêu cầu có thể đề xuất tài nguyên, vai trò và thời gian. Máy chủ phải đối chiếu chúng với nguồn kiểm kê và chính sách hiện hành trước khi dùng làm căn cứ.
+The requester may propose resources, roles, and times. The server must reconcile them against authoritative inventory and current policy before using them as decision inputs.
 
-Ví dụ, client gửi `resource_ref=payments-app-01` không có nghĩa tài nguyên đó thuộc tenant của người dùng. Phía máy chủ phải phân giải tài nguyên, kiểm tra quan hệ tenant, môi trường, owner và quyền yêu cầu truy cập.
+For example, a client sending `resource_ref=payments-app-01` does not mean that resource belongs to the user's tenant. The server side must resolve the resource, verify tenant association, environment, owner, and permission to request access.
 
-Không tin các trường do client tự gửi như `approved=true`, `risk=low`, `owner_confirmed=true` hoặc `recording_optional=true`. Kết quả xác minh, phân loại rủi ro và quyết định thuộc phía có thẩm quyền.
+Do not trust client-supplied fields such as `approved=true`, `risk=low`, `owner_confirmed=true`, or `recording_optional=true`. Verification results, risk classification, and decisions belong to authoritative parties.
 
-### 4.2. Tài nguyên phải đủ chính xác và có ý nghĩa ổn định
+### 4.2. Resources Must Be Sufficiently Precise and Have Stable Meaning
 
-Tên hiển thị và địa chỉ IP có thể thay đổi hoặc được tái sử dụng. Request nên tham chiếu tới danh tính tài nguyên trong hệ thống kiểm kê, cùng những thuộc tính quan trọng đối với quyết định.
+Display names and IP addresses can change or be reused. Requests should reference resource identities in the asset inventory, along with attributes relevant to the decision.
 
-Với nhóm tài nguyên động, cần định nghĩa rõ ý nghĩa của việc chọn nhóm. Một quyết định cho tập thành viên tại lúc duyệt khác với quyết định cho mọi tài nguyên hiện tại và tương lai có nhãn đó. Không để việc thêm thành viên vào nhóm âm thầm mở rộng một quyền đã duyệt.
+For dynamic resource groups, the meaning of selecting a group must be clearly defined. A decision for the set of members at approval time differs from a decision for all current and future resources carrying that label. Do not allow adding a member to a group to silently expand an already-approved grant.
 
-Cách xử lý có thể là cố định tập đích đã giải quyết, hoặc dùng một chính sách nhóm động đã được chấp thuận và kiểm soát việc thay đổi. Dù chọn cách nào, người quyết định và điểm thực thi phải cùng hiểu một phạm vi.
+Handling options include freezing the resolved target set or using an approved dynamic group policy with change controls on membership. Whichever option is chosen, the decision maker and enforcement point must share the same understanding of scope.
 
-### 4.3. Không đưa bí mật vào request
+### 4.3. Do Not Put Secrets in Requests
 
-Form yêu cầu không phải nơi để gửi mật khẩu, private key, access token hoặc bản sao secret từ vault. Khi cần sử dụng credential, request chỉ nên tham chiếu account profile, secret reference hoặc cơ chế cấp credential được phép.
+A request form is not a place to send passwords, private keys, access tokens, or copies of secrets from a vault. When credentials are needed, the request should only reference an account profile, secret reference, or permitted credential-issuance mechanism.
 
-Lý do và tệp đính kèm cũng cần tránh dữ liệu nhạy cảm không phục vụ quyết định. Ví dụ, mô tả lỗi bằng mã sự cố và số liệu vận hành phù hợp thường hữu ích hơn dán toàn bộ log có thông tin khách hàng.
+Reasons and attachments should also avoid sensitive data that does not serve the decision. For example, describing an error via an incident ID and relevant operational metrics is usually more useful than pasting raw logs containing customer data.
 
-Việc che trường trên giao diện không đủ nếu nội dung vẫn xuất hiện trong notification, export hoặc audit. Phải xác định ai được xem từng phần dữ liệu và hạn chế kênh sao chép không cần thiết.
+Masking a field in the UI is insufficient if the content still appears in notifications, exports, or audit logs. Access controls for viewing each piece of data must be defined, and unnecessary copying channels must be restricted.
 
-## 5. Thiết kế thời hạn rõ ràng
+## 5. Designing Explicit Time Bounds
 
-JIT chỉ có ý nghĩa khi các mốc thời gian được định nghĩa và thực thi. “Cấp 30 phút” chưa nói rõ 30 phút bắt đầu lúc gửi, lúc duyệt hay lúc mở phiên.
+JIT is only meaningful when timestamps and limits are defined and enforced. "Grant 30 minutes" does not specify whether the 30 minutes start at submission, approval, or session opening.
 
-Một mô hình có thể phân biệt:
+A model can distinguish:
 
-| Mốc hoặc giới hạn | Ý nghĩa |
+| Timestamp or limit | Meaning |
 |---|---|
-| Thời điểm gửi | Khi máy chủ tiếp nhận request hợp lệ |
-| Hạn nhận quyết định | Sau mốc này không tiếp tục duyệt request cũ |
-| Bắt đầu cửa sổ kích hoạt | Thời điểm sớm nhất được bắt đầu sử dụng grant |
-| Kết thúc cửa sổ kích hoạt | Sau mốc này không được mở lần sử dụng mới |
-| Hạn truy cập tuyệt đối | Mọi quyền thuộc phạm vi đó phải kết thúc theo chính sách thực thi |
-| Thời lượng tối đa mỗi phiên | Giới hạn tính từ lúc phiên thực sự được chấp nhận |
-| Số lần hoặc số phiên | Có thể giới hạn một lần, nhiều lần hoặc mức đồng thời |
+| Submission time | When the server accepts a valid request |
+| Decision deadline | After this point, the stale request is no longer eligible for approval |
+| Activation window start | Earliest time the grant may begin to be used |
+| Activation window end | After this point, no new uses may be opened |
+| Absolute access deadline | All privileges within that scope must terminate per enforcement policy |
+| Maximum duration per session | Limit measured from when the session is actually accepted |
+| Use or session count | Can limit to single-use, multi-use, or concurrency caps |
 
-Các mốc cần có múi giờ rõ ràng và được máy chủ đánh giá bằng nguồn thời gian tin cậy. Một ví dụ về deadline phiên:
+Timestamps require explicit timezones and must be evaluated by the server using a trusted time source. An example session deadline:
 
 ```text
 effective_session_deadline =
     min(session_started_at + session_max_duration,
         grant_absolute_deadline,
-        các giới hạn bắt buộc khác đang áp dụng)
+        other applicable mandatory limits)
 ```
 
-Đây là công thức minh họa, không phải quy tắc của mọi sản phẩm. Nếu thiết kế cho phép phiên tiếp tục sau cửa sổ mở phiên, điều đó phải được biểu đạt rõ và vẫn chịu hạn truy cập tuyệt đối.
+This is an illustrative formula, not a rule for every product. If the design allows a session to continue beyond the session-opening window, that must be stated explicitly and remain subject to the absolute access deadline.
 
-Nếu người duyệt chấp thuận quá muộn, hệ thống không tự dịch toàn bộ cửa sổ truy cập về sau. Người dùng có thể cần sửa hoặc tạo lại request theo quy trình, vì thời điểm mới có thể thuộc ca trực, lịch thay đổi hoặc điều kiện rủi ro khác.
+If an approver approves too late, the system must not automatically shift the entire access window forward. The user may need to modify or recreate the request per workflow, because the new timeframe may fall under a different shift, change schedule, or risk condition.
 
-Đối với công việc lặp lại, không dùng một yêu cầu mở vô thời hạn để thay cho quản lý quyền thường trực. Nếu cần cơ chế định kỳ hoặc tự động, phải định nghĩa phạm vi, lịch, danh tính, thời hạn chính sách và điều kiện cấp cho mỗi lần chạy.
+For recurring tasks, do not use an indefinitely open request as a substitute for standing privilege management. If a periodic or automated mechanism is needed, scope, schedule, identity, policy expiration, and per-run issuance conditions must be defined.
 
-## 6. Vòng đời yêu cầu và các điểm kiểm tra
+## 6. Request Lifecycle and Checkpoints
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 flowchart TD
-    A[Bản nháp] --> B[Gửi yêu cầu]
-    B --> C[Kiểm tra danh tính, tài nguyên và phạm vi]
-    C -->|Thiếu hoặc sai dữ liệu| D[Trả lỗi hoặc yêu cầu bổ sung]
+    A[Draft] --> B[Submit request]
+    B --> C[Verify identity, resources, and scope]
+    C -->|Missing or invalid data| D[Return error or request clarification]
     D --> A
-    C -->|Hợp lệ| E[Chờ quyết định]
-    E -->|Từ chối| F[Kết thúc: từ chối]
-    E -->|Người gửi hủy| G[Kết thúc: đã hủy]
-    E -->|Quá hạn| H[Kết thúc: hết hạn]
-    E -->|Chấp thuận phiên bản cụ thể| I[Quyết định được ghi nhận]
-    I --> J[Kiểm tra điều kiện và cấp grant]
-    J --> K[Kích hoạt qua điểm thực thi]
-    K --> L[Phiên hoặc lần sử dụng]
-    L --> M[Kết thúc và đối soát]
+    C -->|Valid| E[Pending decision]
+    E -->|Rejected| F[End: rejected]
+    E -->|Requester cancelled| G[End: cancelled]
+    E -->|Timed out| H[End: expired]
+    E -->|Specific revision approved| I[Decision recorded]
+    I --> J[Check conditions and issue grant]
+    J --> K[Activate via enforcement point]
+    K --> L[Session or use]
+    L --> M[Terminate and reconcile]
 ```
 
-Tên trạng thái phụ thuộc hệ thống. Điều quan trọng là giữ được ý nghĩa nghiệp vụ và không nhầm trạng thái request với trạng thái quyền hoặc phiên.
+State names depend on the system. What matters is preserving business meaning and not confusing request state with privilege or session state.
 
-### 6.1. Khi gửi yêu cầu
+### 6.1. At Request Submission
 
-Máy chủ cần kiểm tra tối thiểu:
+The server must check at minimum:
 
-1. Người gọi đã được xác thực và có quyền tạo loại request này.
-2. Chủ thể sử dụng hợp lệ; quan hệ gửi thay đã được kiểm tra nếu có.
-3. Tài nguyên và mẫu quyền tồn tại, thuộc phạm vi cho phép.
-4. Mục đích và trường bắt buộc đủ để đánh giá.
-5. Các mốc thời gian hợp lệ, không vượt giới hạn áp dụng.
-6. Không có trường client tự khai làm thay quyết định có thẩm quyền.
-7. Request có revision để những hành động sau gắn với đúng nội dung.
+1. The caller is authenticated and authorized to create this type of request.
+2. The beneficiary subject is valid; any on-behalf-of relationship has been verified if applicable.
+3. The resources and privilege profile exist and fall within permitted scope.
+4. Purpose and required fields are sufficient for evaluation.
+5. Time bounds are valid and do not exceed applicable limits.
+6. No client-supplied fields impersonate an authoritative decision.
+7. The request carries a revision so subsequent actions bind to the exact content.
 
-Kết quả hợp lệ nghĩa là đủ điều kiện đi vào quy trình quyết định, không có nghĩa đã được chấp thuận.
+A valid validation result means the request is eligible to enter the decision workflow, not that it has been approved.
 
-### 6.2. Khi chờ quyết định
+### 6.2. While Pending Decision
 
-Người dùng cần thấy request đang chờ ai hoặc loại quyết định nào, thời hạn còn lại và việc họ có thể bổ sung dữ liệu bằng cách nào. Không nên buộc họ gửi nhiều request trùng nhau chỉ vì không nhìn thấy tiến độ.
+Users need to see who or what decision type the request is waiting on, remaining time before expiration, and how they can supplement data. They should not be forced to submit duplicate requests just because progress is invisible.
 
-Notification chỉ là lời nhắc. Một đường dẫn hoặc nút trong email không tự chứng minh người bấm có quyền duyệt. Máy chủ vẫn phải xác thực actor, kiểm tra thẩm quyền và trạng thái hiện tại trước khi ghi quyết định.
+A notification is only a reminder. A link or button in an email does not by itself prove the clicker has approval authority. The server must still authenticate the actor, check authority, and verify current state before recording a decision.
 
-Khi danh tính bị vô hiệu hóa, tài nguyên bị loại khỏi phạm vi hoặc policy bắt buộc thay đổi, request đang chờ cần được xử lý theo quy tắc rõ ràng. Không để một request cũ trở thành cách vượt qua điều kiện hiện hành.
+When an identity is disabled, a resource is removed from scope, or a mandatory policy changes, pending requests must be handled according to clear rules. Do not let an old request become a way to bypass current conditions.
 
-### 6.3. Sau quyết định
+### 6.3. After the Decision
 
-Grant được cấp cần ràng buộc với request và revision đã được quyết định, chủ thể sử dụng, tập tài nguyên, quyền, thời hạn và điều kiện liên quan.
+The issued grant must be bound to the decided request and revision, the beneficiary subject, resource set, privileges, time bounds, and relevant conditions.
 
-Điểm thực thi phải kiểm tra grant khi kích hoạt. Người được duyệt không được dùng lại quyết định đó cho tài nguyên khác, tài khoản khác hoặc một đường truy cập làm mất kiểm soát bắt buộc.
+The enforcement point must verify the grant upon activation. An approved user must not reuse that decision for other resources, other accounts, or an access path that bypasses mandatory controls.
 
-Được duyệt để vào session broker không đồng nghĩa được đọc mật khẩu quản trị. Nếu tác vụ chỉ cần phiên được broker điều phối, vault có thể cung cấp credential cho broker theo tích hợp thay vì xuất secret cho người dùng.
+Being approved to enter a session broker does not imply permission to read the administrative password. If the task only requires a broker-mediated session, the vault can supply the credential to the broker via integration rather than exposing the secret to the user.
 
-## 7. Sửa đổi yêu cầu và giữ nguyên ý nghĩa quyết định
+## 7. Modifying Requests and Preserving Decision Meaning
 
-Quyết định cần gắn với nội dung mà người có thẩm quyền đã xem. Nếu request bị thay đổi sau đó, chữ “đã duyệt” không thể tiếp tục đại diện cho mọi phiên bản.
+A decision must remain bound to the content the authorized party reviewed. If the request changes afterward, "approved" cannot continue to represent every version.
 
-Các thay đổi đáng kể thường gồm:
+Material changes typically include:
 
-- Đổi chủ thể nhận quyền hoặc quan hệ gửi thay.
-- Thêm tài nguyên, đổi môi trường hay mở rộng nhóm đích.
-- Đổi account profile, hành động hoặc mức đặc quyền.
-- Kéo dài thời hạn, tăng số phiên hoặc đổi cửa sổ sử dụng.
-- Chuyển sang kênh có kiểm soát yếu hơn.
-- Bỏ recording hoặc thay điều kiện thiết bị bắt buộc.
+- Changing the beneficiary subject or on-behalf-of relationship.
+- Adding resources, changing environments, or expanding target groups.
+- Changing the account profile, actions, or privilege level.
+- Extending duration, increasing session counts, or changing the usage window.
+- Switching to a channel with weaker controls.
+- Removing recording or changing mandatory device conditions.
 
-Một thiết kế có thể đóng revision cũ và đưa revision mới vào quyết định lại. Một thiết kế khác tạo request mới có tham chiếu request trước. Cả hai cần đảm bảo quyết định cũ không bị áp dụng cho phạm vi chưa được xem xét.
+One design closes the old revision and sends the new revision back for re-decision. Another creates a new request referencing the prior one. Both must ensure an old decision is never applied to unreviewed scope.
 
-Ngay cả việc thu hẹp quyền cũng cần quy tắc có chủ ý. Hệ thống có thể cho phép cấp tập con nếu chính sách quy định và audit thể hiện rõ, nhưng không được tự cho rằng mọi chỉnh sửa đều giữ nguyên giá trị quyết định.
+Even narrowing scope requires deliberate rules. A system may allow granting a subset if policy permits and the audit trail makes it explicit, but it must never assume every edit preserves decision validity.
 
-Nếu người duyệt mở revision 3 nhưng trong lúc đó request đã lên revision 4, thao tác duyệt revision 3 phải bị phát hiện là cũ. Không âm thầm ghi thành quyết định cho revision 4.
+If an approver opens revision 3 while the request has meanwhile advanced to revision 4, an approval action targeting revision 3 must be detected as stale. Do not silently record it as a decision for revision 4.
 
-### Ví dụ về một lần sửa sai phạm vi
+### Example of Improper Scope Modification
 
-Ban đầu, request đề nghị đọc log trên một máy staging trong 15 phút. Sau khi được duyệt, người gửi đổi đích sang production và thêm quyền restart.
+Initially, a request proposed reading logs on one staging host for 15 minutes. After approval, the requester changed the target to production and added restart permission.
 
-Đây là thay đổi môi trường, tài nguyên và hành động. Grant không được tiếp tục mang trạng thái được duyệt theo nội dung cũ. Hệ thống cần từ chối dùng quyết định cũ và đưa phạm vi mới qua quy trình phù hợp.
+This changes environment, resource, and action. The grant must not retain approved status based on the old content. The system must reject using the old decision and route the new scope through the appropriate workflow.
 
-## 8. Xử lý gửi trùng, cạnh tranh và thay đổi trạng thái
+## 8. Handling Duplicate Submissions, Concurrency, and State Changes
 
-### 8.1. Gửi lại không tạo quyền mới ngoài ý định
+### 8.1. Retries Must Not Create Unintended Grants
 
-Client có thể gửi lại do timeout hoặc người dùng bấm nhiều lần. Cơ chế chống trùng cần phân biệt gửi lại cùng một thao tác với một yêu cầu công việc mới.
+Clients may retry due to timeouts or repeated clicks. Deduplication must distinguish retrying the same operation from submitting a new work request.
 
-Một khóa idempotency có thể gắn với người gọi, tenant và thao tác gửi theo chính sách hệ thống. Nếu cùng khóa được gửi với nội dung khác, máy chủ cần phát hiện xung đột thay vì âm thầm thay phạm vi request cũ.
+An idempotency key can be scoped to the caller, tenant, and submission operation per system policy. If the same key is sent with different content, the server must detect a conflict rather than silently altering the old request's scope.
 
-Chống trùng request không đủ để chống cấp trùng quyền. Tạo grant, kích hoạt phiên và xử lý sự kiện cũng cần kiểm tra danh tính đối tượng, trạng thái và giới hạn sử dụng tương ứng.
+Request deduplication alone is not enough to prevent duplicate privilege issuance. Grant creation, session activation, and event processing must also check object identity, state, and corresponding usage limits.
 
-### 8.2. Hủy và duyệt có thể xảy ra đồng thời
+### 8.2. Cancellation and Approval Can Occur Concurrently
 
-Giả sử người dùng hủy request trong lúc một người duyệt đang mở trang quyết định. Máy chủ phải có quy tắc chuyển trạng thái rõ ràng và kiểm tra revision hoặc điều kiện tương đương khi ghi.
+Suppose a user cancels a request while an approver has the decision page open. The server must enforce deterministic state transitions and check revision or equivalent preconditions when writing.
 
-Nếu hủy đã có hiệu lực, một thao tác duyệt muộn không được hồi sinh request. Nếu grant đã được cấp trước khi hủy, việc xử lý phải chuyển sang thu hồi grant theo phạm vi, không chỉ đổi nhãn request sang “đã hủy”.
+If cancellation has taken effect, a late approval must not resurrect the request. If a grant was already issued prior to cancellation, handling must transition to revoking the grant across its scope rather than merely relabeling the request as "cancelled".
 
-### 8.3. Sự kiện muộn không thay thế trạng thái có thẩm quyền
+### 8.3. Late Events Do Not Supersede Authoritative State
 
-Một thông báo “approved” có thể đến sau thông báo hủy hoặc thu hồi. Consumer không được cấp lại quyền chỉ vì vừa nhận thông báo đó.
+An "approved" notification may arrive after a cancellation or revocation event. A consumer must not re-provision privileges simply because it just received that message.
 
-Trước khi tạo grant hoặc cài quyền tại đích, cần kiểm tra revision, trạng thái hiện tại, hạn và phạm vi có thẩm quyền. Khi không xác nhận được kết quả cấp hoặc thu hồi, phải giữ trạng thái chưa xác nhận và đối soát; không báo thành công chỉ vì đã gửi một lệnh.
+Before creating a grant or provisioning access at the target, the system must check the authoritative revision, current state, expiration, and scope. When grant or revocation outcomes cannot be confirmed, keep an unconfirmed state and reconcile; do not report success merely because a command was dispatched.
 
-## 9. Ví dụ hoàn chỉnh: yêu cầu chẩn đoán hệ thống thanh toán
+## 9. End-to-End Example: Payment System Diagnostic Request
 
-### 9.1. Bối cảnh và phạm vi
+### 9.1. Context and Scope
 
-Kỹ sư trực ca cần đọc trạng thái dịch vụ và log vận hành đã được giới hạn trên hai máy ứng dụng thuộc hệ thống thanh toán. Công việc không cần sửa cấu hình, restart, đọc secret hay mở shell quản trị toàn quyền.
+An on-call engineer needs to read service status and scoped operational logs on two application hosts in the payment system. The work does not require modifying configuration, restarting services, reading secrets, or opening a full administrative shell.
 
-Tổ chức đã có mẫu quyền chẩn đoán phù hợp và session broker có khả năng áp dụng những điều kiện cần thiết. Nếu tích hợp thực tế không thực thi được phạm vi đó, hệ thống phải xử lý như một điều kiện chưa đáp ứng, không chỉ ghi giới hạn trên form.
+The organization already has a suitable diagnostic privilege profile, and the session broker can enforce the necessary conditions. If the actual integration cannot enforce that scope, the system must treat it as an unmet condition rather than merely recording limits on the form.
 
-Cửa sổ minh họa là ngày 26-11-2026, múi giờ UTC+07:00:
+The illustrative window is 2026-11-26, timezone UTC+07:00:
 
-| Nội dung | Giá trị đề nghị |
+| Item | Proposed value |
 |---|---|
-| Chủ thể | Kỹ sư trực ca có danh tính riêng |
-| Đích | Hai resource reference được chọn từ kiểm kê production |
-| Hành động | Đọc trạng thái dịch vụ và log được phép |
-| Kích hoạt | Từ 14:00 đến trước 14:15 |
-| Thời lượng mỗi phiên | Tối đa 20 phút |
-| Hạn truy cập tuyệt đối | 14:30 |
-| Số phiên | Một phiên broker với tập đích được kiểm soát trong phiên |
-| Điều kiện | Xác thực đủ mức yêu cầu, thiết bị hợp lệ, recording bắt buộc |
-| Căn cứ | INC-241 và mô tả tác vụ |
+| Subject | On-call engineer with an individual identity |
+| Targets | Two resource references selected from production inventory |
+| Actions | Read service status and permitted logs |
+| Activation | From 14:00 until before 14:15 |
+| Session duration | Maximum 20 minutes |
+| Absolute access deadline | 14:30 |
+| Session count | One broker session with a session-controlled target set |
+| Conditions | Required authentication strength, compliant device, mandatory recording |
+| Basis | INC-241 and task description |
 
-Nếu phiên bắt đầu lúc 14:05, deadline theo thời lượng là 14:25. Nếu bắt đầu lúc 14:14, deadline bị giới hạn ở 14:30. Sau khi kết thúc cửa sổ kích hoạt, việc một request từng được duyệt không cho phép mở phiên mới.
+If the session starts at 14:05, the duration-based deadline is 14:25. If it starts at 14:14, the deadline is capped at 14:30. Once the activation window closes, having an approved request does not allow opening a new session.
 
-### 9.2. Payload đề nghị minh họa
+### 9.2. Illustrative Proposed Payload
 
 ```json
 {
@@ -291,115 +291,115 @@ Nếu phiên bắt đầu lúc 14:05, deadline theo thời lượng là 14:25. N
 }
 ```
 
-Đây là dữ liệu giả để giải thích mô hình, không phải API của một sản phẩm. Các giá trị reference và trường thời gian không có hiệu lực cấp quyền chỉ vì xuất hiện trong JSON.
+This is synthetic data to illustrate the model, not a product API. Reference values and time fields do not carry authorization weight simply by appearing in JSON.
 
-Người gửi được lấy từ ngữ cảnh xác thực đã xác minh. Máy chủ cũng phải kiểm tra chủ thể thụ hưởng, tài nguyên, quyền, kênh và incident. Người dùng không được tự gửi một danh sách người duyệt để bỏ qua chính sách định tuyến.
+The requester is derived from the verified authentication context. The server must also validate the beneficiary subject, resources, privileges, channel, and incident. Users must not supply their own approver list to bypass routing policy.
 
-### 9.3. Dữ liệu máy chủ bổ sung
+### 9.3. Server-Enriched Data
 
-Sau kiểm tra, hệ thống có thể ghi thêm:
+After validation, the system may append:
 
-- Request ID, revision và thời điểm tiếp nhận do máy chủ tạo.
-- Danh tính người gửi đã xác thực và quan hệ gửi thay nếu có.
-- Tập tài nguyên đã phân giải, owner và phiên bản profile.
-- Điều kiện bắt buộc và căn cứ chính sách đã áp dụng.
-- Trạng thái chờ quyết định, hạn quyết định và các bên có thẩm quyền.
-- Tham chiếu audit để theo dõi các thay đổi và kết quả.
+- Server-generated request ID, revision, and receipt timestamp.
+- Authenticated requester identity and on-behalf-of relationship, if any.
+- Resolved resource set, owners, and profile version.
+- Mandatory conditions and applied policy basis.
+- Pending decision state, decision deadline, and authorized decision makers.
+- Audit references to track changes and outcomes.
 
-Những dữ liệu này không phải bằng chứng rằng phiên đã chạy. Khi grant và phiên xuất hiện, chúng có reference và sự kiện vòng đời riêng để liên kết.
+This data is not proof that a session ran. When grants and sessions are created, they carry their own references and lifecycle events for correlation.
 
-### 9.4. Quyết định và thực thi
+### 9.4. Decision and Enforcement
 
-Người có thẩm quyền xem revision đã cố định, mục đích, đích production và khả năng thực tế của profile. Nếu chỉ chấp thuận một máy, quy trình cần thể hiện chính xác tập con đã được quyết định và cách người yêu cầu chấp nhận hoặc điều chỉnh phạm vi.
+The authorized party reviews the fixed revision, purpose, production targets, and actual profile capabilities. If only one host is approved, the workflow must accurately represent the decided subset and how the requester accepts or adjusts the scope.
 
-Khi kích hoạt, broker xác minh chủ thể và grant còn hiệu lực. Credential được lấy hoặc cấp theo tích hợp vault, không xuất hiện trong payload request. Quyền trên đích và điều khiển phiên phải thực thi giới hạn đã chấp thuận.
+At activation, the broker verifies the subject and active grant. Credentials are retrieved or issued via vault integration without appearing in the request payload. Target permissions and session controls must enforce the approved limits.
 
-Nếu kỹ sư cần restart sau khi xem log, họ phải đề nghị phạm vi mới theo quy trình. Một ghi chú “cần restart thêm” không tự nâng quyền phiên đang chạy.
+If the engineer needs to restart a service after reading logs, they must request a new scope through the workflow. A note saying "also need to restart" does not elevate an active session.
 
-## 10. Yêu cầu khẩn cấp và truy cập của bên thứ ba
+## 10. Emergency Requests and Third-Party Access
 
-### 10.1. Khẩn cấp là một loại yêu cầu có quy tắc riêng
+### 10.1. Emergency Is a Request Type with Dedicated Rules
 
-Sự cố nghiêm trọng có thể cần đường xử lý nhanh hoặc break-glass được chuẩn bị trước. Request cần nêu lý do khẩn cấp, tác động, phạm vi, danh tính và thời hạn.
+Critical incidents may require an expedited or pre-staged break-glass path. The request must state the emergency reason, impact, scope, identity, and duration.
 
-Tổ chức phải quy định ai được khởi tạo, điều kiện nào kích hoạt, kiểm soát nào vẫn bắt buộc, ai được thông báo và hậu kiểm diễn ra thế nào. Việc người dùng chọn “khẩn cấp” không tự miễn xác thực, mở rộng phạm vi hay bỏ audit.
+The organization must define who may initiate it, which conditions trigger it, which controls remain mandatory, who is notified, and how post-event review occurs. Selecting "emergency" must not automatically waive authentication, expand scope, or skip auditing.
 
-Nếu đường khẩn cấp cho phép cấp trước rồi hậu kiểm, quyết định đó phải thuộc chính sách được ủy quyền và phản ánh trung thực trong bằng chứng. Không gọi nó là đã được duyệt trước bởi một người chưa hề xem request.
+If an emergency path permits grant-first with post-event review, that decision must fall under an authorized policy and be truthfully reflected in evidence. Do not label it as pre-approved by someone who never reviewed the request.
 
-### 10.2. Nhà cung cấp cần chủ thể và trách nhiệm riêng
+### 10.2. Vendors Need Individual Subjects and Accountability
 
-Request của bên thứ ba nên xác định kỹ sư thực hiện, tổ chức cung cấp, sponsor nội bộ, tài nguyên hỗ trợ và thời hạn hợp đồng hoặc nhiệm vụ có liên quan.
+Third-party requests should identify the performing engineer, vendor organization, internal sponsor, supported resources, and relevant contract or engagement expiration.
 
-Không cấp quyền cho một danh tính dùng chung rồi ghi tên người thực hiện trong ô lý do để thay thế truy vết cá nhân. Nếu đổi kỹ sư, phải xem đó là thay đổi chủ thể sử dụng và xử lý theo quy tắc tương ứng.
+Do not grant access to a shared identity and write the performer's name in the reason box as a substitute for individual attribution. If the engineer changes, treat it as a change of beneficiary subject and handle it under the corresponding rules.
 
-Đường kết nối từ xa, quyền PAM và quyền trên đích cần được xét riêng. Việc tài khoản VPN còn hoạt động không kéo dài grant quản trị đã hết hạn.
+Remote connectivity paths, PAM privileges, and target privileges must be evaluated separately. An active VPN account must not extend an expired administrative grant.
 
-## 11. Hủy, hết hạn, thu hồi và hoàn tất
+## 11. Cancellation, Expiration, Revocation, and Completion
 
-Bốn kết quả này có thể liên quan nhưng khác nhau:
+These four outcomes may be related but are distinct:
 
-| Kết quả | Khi nào xảy ra | Việc cần làm rõ |
+| Outcome | When it occurs | What must be verified |
 |---|---|---|
-| Hủy request | Không còn cần đề nghị trước hoặc trong quá trình xử lý | Có grant hoặc phiên nào đã phát sinh không? |
-| Hết hạn request/grant | Đã qua hạn tương ứng | Điểm thực thi có ngăn kích hoạt hoặc tiếp tục quyền đúng hạn không? |
-| Thu hồi | Quyền cần bị chấm dứt do quyết định mới hoặc sự kiện rủi ro | Đã chặn lần sử dụng mới và xử lý phiên hiện hữu chưa? |
-| Hoàn tất công việc | Tác vụ đã đạt kết quả hoặc được đóng | Quyền, phiên và credential liên quan đã được xử lý chưa? |
+| Request cancellation | Request is no longer needed before or during processing | Have any grants or sessions already been spawned? |
+| Request/grant expiration | The corresponding deadline has passed | Does the enforcement point block activation or continuation on time? |
+| Revocation | Access must end due to a new decision or risk event | Have new uses been blocked and existing sessions handled? |
+| Task completion | Work reached its outcome or was closed | Have related privileges, sessions, and credentials been cleaned up? |
 
-Đóng ticket không tự bảo đảm quyền trên đích đã được dọn. Tương tự, đóng phiên broker không tự thu hồi credential mà người dùng đã đọc hoặc token đã cấp qua một đường khác.
+Closing a ticket does not guarantee target privileges were cleaned up. Likewise, closing a broker session does not automatically revoke a credential the user already read or a token issued via another path.
 
-Nếu mô hình có credential được tiết lộ, cần xét rotation, expiry, consumer phụ thuộc và tác động vận hành theo loại credential. Không mặc định xoay mọi secret sau mọi request hoặc cho rằng đổi status request sẽ tự đổi mật khẩu trên đích.
+If the model involves credential disclosure, rotation, expiry, dependent consumers, and operational impact must be assessed by credential type. Do not assume rotating every secret after every request or assume changing request status automatically rotates target passwords.
 
-Hệ thống nên ghi riêng ý định thu hồi, việc gửi yêu cầu tới điểm thực thi và kết quả được xác nhận. Khi một tích hợp chưa phản hồi, người vận hành cần thấy phần chưa xác nhận để đối soát.
+The system should separately record revocation intent, dispatch of the command to the enforcement point, and confirmed outcome. When an integration has not responded, operators must see the unconfirmed portion for reconciliation.
 
-## 12. Bằng chứng cần liên kết được từ nhu cầu tới hành động
+## 12. Evidence Must Link Need to Action
 
-Chuỗi bằng chứng nên trả lời được:
+The evidence chain should be able to answer:
 
 ```text
-Ai gửi và gửi cho ai?
-    -> Đề nghị tác vụ, tài nguyên, quyền và thời gian nào?
-    -> Phiên bản nào được kiểm tra và quyết định?
-    -> Quyết định nào tạo grant nào?
-    -> Grant được kích hoạt bởi chủ thể nào tại điểm nào?
-    -> Phiên hoặc lần sử dụng nào thực sự xảy ra?
-    -> Quyền và phiên kết thúc ra sao?
+Who submitted and on whose behalf?
+    -> What task, resources, privileges, and timeframe were requested?
+    -> Which revision was validated and decided?
+    -> Which decision produced which grant?
+    -> Which subject activated the grant and at which point?
+    -> Which sessions or uses actually occurred?
+    -> How did privileges and sessions terminate?
 ```
 
-Các sự kiện quan trọng có thể gồm tạo bản nháp, gửi, trả về bổ sung, thay revision, quyết định, hủy, hết hạn, tạo grant, kích hoạt, từ chối kích hoạt và thu hồi. Mỗi sự kiện cần đủ actor, thời điểm máy chủ, object reference, revision và kết quả để nối chuỗi đúng.
+Significant events may include draft creation, submission, return for clarification, revision change, decision, cancellation, expiration, grant creation, activation, activation denial, and revocation. Each event needs sufficient actor, server timestamp, object reference, revision, and outcome data to link the chain accurately.
 
-Không chỉ ghép sự kiện theo tên người hoặc IP. Một người có nhiều request đồng thời; IP có thể dùng chung hoặc đổi theo thời gian. Request ID, grant ID và session ID giúp phân biệt, nhưng việc đọc chúng vẫn phải chịu kiểm tra quyền truy cập.
+Do not correlate events solely by person name or IP address. One person can have multiple concurrent requests; IPs can be shared or change over time. Request ID, grant ID, and session ID help distinguish them, though reading those records must still remain access-controlled.
 
-Bằng chứng cũng cần ghi giới hạn quan sát. Log request cho biết phạm vi được đề nghị, không chứng minh người dùng thực hiện đúng phạm vi. Recording cho biết hoạt động trong phần đường truy cập được ghi, không tự bao phủ mọi hoạt động ngoài đường đó.
+Evidence must also record observability limits. Request logs show the proposed scope, not proof the user stayed within it. Recordings show activity inside the recorded access path, and do not automatically cover actions outside that path.
 
-Người có quyền gửi hoặc duyệt request không đương nhiên được sửa, xóa bằng chứng. Truy cập log, recording và export cần được quản trị theo trách nhiệm và nhu cầu, tránh biến hệ thống audit thành nơi lộ secret hoặc dữ liệu nhạy cảm.
+People authorized to submit or approve requests must not implicitly have permission to modify or delete evidence. Access to logs, recordings, and exports must be governed on a need-to-know and accountability basis to prevent turning the audit system into a leak vector for secrets or sensitive data.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Chỉ có ô “lý do” và nút xin admin | Không xác định được phạm vi quyền thực tế | Bổ sung tài nguyên, profile, hành động và thời gian |
-| Dùng ticket thay cho mọi kiểm tra | Ticket bị dùng làm bằng chứng quyền không đúng | Xác minh quan hệ với công việc và tài nguyên |
-| Tin owner hoặc mức rủi ro do client khai | Định tuyến và quyết định dựa trên dữ liệu giả | Phân giải từ nguồn có thẩm quyền |
-| Gửi thay nhưng không lưu người thụ hưởng | Không biết ai được kích hoạt | Tách người gửi, chủ thể sử dụng và căn cứ ủy quyền |
-| Giữ quyết định khi tăng phạm vi | Quyền được cấp vượt nội dung đã xem | Ràng buộc quyết định với revision và quy tắc sửa đổi |
-| Chỉ ghi “30 phút” | Không xác định lúc bắt đầu và lúc kết thúc | Định nghĩa cửa sổ kích hoạt và hạn tuyệt đối |
-| Đóng request thay cho thu hồi | Grant hoặc phiên vẫn còn hoạt động | Theo dõi vòng đời và kết quả ở từng lớp |
-| Cho nhập mật khẩu vào mô tả | Bí mật lan sang notification, audit và export | Dùng reference và tích hợp vault phù hợp |
-| Tự mở đường trực tiếp khi broker lỗi | Mất điều kiện đã dùng để quyết định | Xử lý điều kiện chưa đáp ứng theo chính sách |
-| Gửi lại tạo thêm grant | Có nhiều quyền hơn số lần được cho phép | Kiểm soát trùng lặp và giới hạn tại thao tác cấp, dùng |
+| Only a "reason" box and an "request admin" button | Actual privilege scope cannot be determined | Add resources, profile, actions, and time bounds |
+| Using a ticket in place of all checks | Ticket is misused as false proof of authorization | Verify linkage to the work and resources |
+| Trusting client-supplied owner or risk level | Routing and decisions rely on spoofed data | Resolve from authoritative sources |
+| Submitting on behalf without storing the beneficiary | Unknown who is authorized to activate | Separate requester, beneficiary subject, and delegation basis |
+| Keeping a decision when scope expands | Granted privileges exceed what was reviewed | Bind decisions to revisions and edit rules |
+| Only writing "30 minutes" | Undefined start and end times | Define activation window and absolute deadline |
+| Closing a request instead of revoking | Grants or sessions remain active | Track lifecycle and outcomes at each layer |
+| Allowing passwords in descriptions | Secrets leak into notifications, audits, and exports | Use references and appropriate vault integrations |
+| Auto-opening direct access when the broker fails | Controls used for the decision are lost | Handle unmet conditions according to policy |
+| Resubmitting creates extra grants | More privileges exist than permitted | Enforce deduplication and limits at issuance and use |
 
-## 14. Thực hành mô hình hóa một yêu cầu
+## 14. Practice: Modeling a Request
 
-Có thể thực hành trên một hệ thống lab hoặc bằng một bản mô tả request, không cần credential production.
+This can be practiced on a lab system or with a written request specification, without production credentials.
 
-1. Chọn một tác vụ cụ thể, chẳng hạn đọc trạng thái một dịch vụ thử nghiệm.
-2. Xác định người gửi, chủ thể sử dụng và người chịu trách nhiệm tài nguyên.
-3. Chọn resource reference và profile đủ cho tác vụ, nêu rõ khả năng bị loại khỏi phạm vi.
-4. Định nghĩa cửa sổ kích hoạt, thời lượng phiên, hạn tuyệt đối và số lần dùng.
-5. Chọn đường truy cập, cách dùng credential và bằng chứng cần thu thập.
-6. Ghi một revision hoàn chỉnh cùng những dữ liệu máy chủ phải xác minh.
-7. Mô tả điều gì xảy ra khi request bị trả về, bị sửa, bị hủy hoặc quá hạn.
-8. Mô tả cách request, quyết định, grant và phiên được liên kết khi thực sự cấp quyền.
-9. Mô tả cách xác nhận kết thúc quyền, bao gồm phần chưa xác nhận nếu một tích hợp lỗi.
+1. Choose a specific task, such as reading the status of a test service.
+2. Identify the requester, beneficiary subject, and resource owner.
+3. Select a resource reference and profile sufficient for the task, explicitly stating out-of-scope capabilities.
+4. Define the activation window, session duration, absolute deadline, and use count.
+5. Choose the access path, credential usage method, and required evidence.
+6. Write out a complete revision along with the server-verified fields.
+7. Describe what happens when the request is returned, edited, cancelled, or expired.
+8. Describe how the request, decision, grant, and session are linked when access is actually provisioned.
+9. Describe how termination of access is confirmed, including unconfirmed portions if an integration fails.
 
-Đầu ra hữu ích là một yêu cầu mà người có thẩm quyền hiểu được tác vụ và tác động, điểm thực thi có thể chuyển thành quyền cụ thể, và người kiểm tra sau đó có thể nối quyết định với lần sử dụng thực tế. Một request được điền đầy đủ nhưng không thực thi được phạm vi vẫn chưa đủ để trở thành một grant có kiểm soát.
+A useful output is a request where the authorized party understands the task and impact, the enforcement point can translate it into concrete permissions, and a later reviewer can connect the decision to actual usage. A fully populated request whose scope cannot be enforced is not yet a controlled grant.

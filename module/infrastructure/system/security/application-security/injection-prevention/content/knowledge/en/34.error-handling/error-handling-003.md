@@ -1,91 +1,91 @@
-# Không lộ template detail: Thiết kế xử lý lỗi an toàn cho template và quá trình render
+# Do Not Expose Template Details: Designing Safe Error Handling for Templates and Rendering
 
-## 1. Vì sao không được lộ chi tiết template?
+## 1. Why Must Template Details Not Be Exposed?
 
-Trong ứng dụng web, **template** là khuôn mẫu mà ứng dụng dùng để tạo HTML, email, thông báo, tài liệu PDF hoặc những đầu ra khác từ dữ liệu và ngữ cảnh. Các engine như **Jinja2, Django Templates, EJS, Handlebars, Thymeleaf, FreeMarker** hoặc hệ thống server-side rendering (SSR) thường tạo ra **exception** khi template không tồn tại, cú pháp sai, biến không được cung cấp, bộ lọc thất bại, truy cập dữ liệu bị từ chối hoặc helper bên trong gặp lỗi.
+In web applications, a **template** is a blueprint the application uses to generate HTML, emails, notifications, PDF documents, or other outputs from data and context. Engines such as **Jinja2, Django Templates, EJS, Handlebars, Thymeleaf, FreeMarker**, or server-side rendering (SSR) systems commonly raise **exceptions** when a template is missing, syntax is invalid, a variable is omitted, a filter fails, data access is denied, or an internal helper errors.
 
-Nếu ứng dụng trả nguyên exception cho client, thông báo lỗi có thể vô tình làm lộ:
+If the application returns the raw exception to the client, the error message can inadvertently expose:
 
-- Đường dẫn filesystem chứa template hoặc source code.
-- Tên tệp, thư mục, layout/partial, số dòng và đoạn source của template.
-- Biểu thức, tên biến và cấu trúc render context.
-- Stack trace, framework version, tên function/class, module và thư viện.
-- Một phần dữ liệu đã được chèn vào template, bao gồm PII, token hoặc secret.
-- Tên nội bộ của service, tenant, route hoặc tính năng chưa công khai.
-- Dấu hiệu cho biết một biểu thức hoặc biến nào đó đã được evaluator thực thi.
+- Filesystem paths holding templates or source code.
+- Filenames, directories, layouts/partials, line numbers, and template source snippets.
+- Expressions, variable names, and render context structure.
+- Stack traces, framework versions, function/class names, modules, and libraries.
+- Portions of data already injected into the template, including PII, tokens, or secrets.
+- Internal names of services, tenants, routes, or unreleased features.
+- Signals indicating whether a specific expression or variable was executed by the evaluator.
 
-**Không lộ template detail** nghĩa là: **thông tin chẩn đoán về cấu trúc template và render context phải được kiểm soát theo quyền, không được tự động đưa vào thông báo lỗi công khai**. Người dùng vẫn cần một phản hồi hữu ích, nhưng phản hồi đó nên diễn tả **trạng thái nghiệp vụ hoặc lỗi dịch vụ** bằng ngôn ngữ và mã lỗi ổn định, không tiết lộ cú pháp và kiến trúc nội bộ.
+**Not exposing template details** means: **diagnostic information about template structure and render context must be access-controlled and never placed into public error messages by default**. Users still need helpful feedback, but that feedback should express **business state or service failure** using stable language and error codes rather than leaking internal syntax and architecture.
 
-Bài thuộc chương **Error handling** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tìm hiểu injection khi dữ liệu chưa tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Ở đây, lỗi render template là **một kênh rò rỉ dữ liệu và tín hiệu phản hồi cho kẻ tấn công**, nhất là trong bối cảnh server-side template injection (SSTI).
+This lesson belongs to the **Error handling** chapter in the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module examines injection when untrusted data is interpreted as commands, queries, or executable syntax: SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-specific defenses. Here, template rendering errors represent **both a data leak channel and a feedback signal for attackers**, especially in the context of server-side template injection (SSTI).
 
-> **Nguyên tắc:** Client nhận **mã lỗi và lời giải thích an toàn ở mức nghiệp vụ**; hệ thống giám sát nhận **dữ liệu chẩn đoán đã giảm thiểu và phân quyền**; tuyệt đối không chuyển nguyên exception, template source hoặc render context ra response chỉ để tiện debug.
+> **Principle:** Clients receive **safe business-level error codes and explanations**; monitoring systems receive **minimized, access-controlled diagnostics**; never forward raw exceptions, template source, or render context in responses merely for debugging convenience.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện template-detail leaks qua **HTTP response, API/GraphQL error, HTML error page, email preview, logs, trace hoặc debug endpoint**.
-2. Phân biệt **template parsing, compilation, rendering, helper/filter execution** và lỗi do downstream interpreter.
-3. Thiết kế **public error contract** có mã lỗi, correlation ID và HTTP status phù hợp.
-4. Tách **diagnostics nội bộ** khỏi response và tránh ghi secret/PII vào logging hoặc APM.
-5. Viết exception handler an toàn cho Flask/Jinja2, Node.js/Express/EJS và Java/Thymeleaf.
-6. Không dùng **template engine có thể thất bại** để render error fallback theo vòng đệ quy.
-7. Kết hợp **parameterization, template-source trust boundaries, output encoding, authorization và limits**.
-8. Kiểm thử cả lỗi syntax, missing template, missing variable, unauthorized preview và lỗi trước/sau khi response được gửi.
-9. Lập checklist review, quy trình xử lý sự cố và hồi quy sau nâng cấp framework.
+1. Identify template-detail leaks across **HTTP responses, API/GraphQL errors, HTML error pages, email previews, logs, traces, or debug endpoints**.
+2. Distinguish **template parsing, compilation, rendering, helper/filter execution**, and errors from downstream interpreters.
+3. Design a **public error contract** with error codes, correlation IDs, and appropriate HTTP statuses.
+4. Separate **internal diagnostics** from responses and avoid writing secrets/PII into logging or APM.
+5. Write safe exception handlers for Flask/Jinja2, Node.js/Express/EJS, and Java/Thymeleaf.
+6. Avoid using a **failing template engine** recursively to render error fallbacks.
+7. Combine **parameterization, template-source trust boundaries, output encoding, authorization, and limits**.
+8. Test syntax errors, missing templates, missing variables, unauthorized previews, and errors before/after a response is sent.
+9. Establish review checklists, incident response procedures, and regression checks after framework upgrades.
 
-## 2. Threat model: ai có thể tác động vào lỗi render?
+## 2. Threat Model: Who Can Trigger Rendering Errors?
 
-Một request có thể không điều khiển trực tiếp template source nhưng vẫn làm xảy ra lỗi qua **dữ liệu được render, template selector, locale, component ID hoặc những service mà helper gọi**.
+A request might not control template source directly yet still trigger errors via **rendered data, template selectors, locales, component IDs, or services invoked by helpers**.
 
 ~~~mermaid
 flowchart TD
-    A["Input ít tin cậy: HTTP/JSON/DB/partner/CMS"] --> B["Controller + auth + data validation"]
+    A["Low-trust input: HTTP/JSON/DB/partner/CMS"] --> B["Controller + auth + data validation"]
     B --> C["Template selection / rendering context"]
     C --> D["Template engine: parse, compile, render"]
     D --> E["HTML / email / PDF response"]
     D --> F{"Exception / error"}
     F --> G["Unsafe: echo error.message, stack, source, context"]
-    G --> H["Client / logs / trace lộ nội bộ"]
+    G --> H["Client / logs / traces leak internals"]
     F --> I["Safe: classify + minimal client error"]
     I --> J["Generic error page / stable JSON problem"]
     F --> K["Restricted diagnostics: reason code, requestId"]
 ~~~
 
-### 2.1. Những nguồn có thể gây lỗi
+### 2.1. Sources That Can Cause Errors
 
-| Nguồn | Ví dụ tình huống | Rủi ro nếu phản hồi chứa chi tiết |
+| Source | Example Scenario | Risk If Response Contains Details |
 | --- | --- | --- |
-| Query/body field | Client gửi tên ngôn ngữ, theme hoặc giá trị không đúng kiểu. | Lộ tên biến/bộ lọc và cấu trúc template. |
-| Template name/ID | Client chọn template preview hoặc hóa đơn. | Lộ template path và cách resolve partial. |
-| Dữ liệu stored | Bình luận hoặc cấu hình trước đây được render. | Stored/second-order leak khi worker báo lỗi. |
-| Partner feed | Một field null hoặc sai kiểu. | Lộ helper implementation và object schema nội bộ. |
-| User-authored template | User được phép tạo mẫu email hoặc báo cáo. | Lộ engine capabilities, include paths và variables nhạy cảm. |
-| Localization | Thiếu template/translation theo locale. | Lộ thư mục/tên resource chưa công khai. |
-| Email/PDF renderer | Worker có quyền đọc file hoặc gọi network. | Lộ filesystem, asset, service và data trong job. |
-| Dependency/feature update | Helper hoặc engine thay behavior. | Lộ stack/module version qua exception không được mask. |
+| Query/body field | Client sends a language name, theme, or wrong-typed value. | Exposes variable/filter names and template structure. |
+| Template name/ID | Client chooses an invoice or preview template. | Exposes template paths and partial resolution. |
+| Stored data | Previously saved comment or configuration is rendered. | Stored/second-order leak when a worker reports errors. |
+| Partner feed | A field is null or mistyped. | Exposes helper implementation and internal object schema. |
+| User-authored template | User is allowed to author email or report templates. | Exposes engine capabilities, include paths, and sensitive variables. |
+| Localization | Missing template/translation for a locale. | Exposes directories/unpublished resource names. |
+| Email/PDF renderer | Worker has file-read or network privileges. | Exposes filesystem, assets, services, and job data. |
+| Dependency/feature update | Helper or engine changes behavior. | Exposes stack/module versions via unmasked exceptions. |
 
-### 2.2. Mục tiêu của attacker
+### 2.2. Attacker Goals
 
-Attacker có thể muốn:
+An attacker may seek:
 
-- **Reconnaissance:** đoán engine, template names, file layout hoặc code paths.
-- **Confidentiality:** đọc context values, session data, API tokens hoặc thông tin người dùng khác.
-- **Integrity:** lợi dụng debugging behavior/fallback để chọn template khác hoặc bỏ authorization.
-- **Availability:** lặp lại input gây lỗi để tốn CPU, làm đầy logs hoặc tạo retry storm.
-- **Exploit feedback:** dùng thông báo lỗi để điều chỉnh chuỗi đầu vào có thể kích hoạt SSTI hoặc parser confusion.
+- **Reconnaissance:** guess the engine, template names, file layout, or code paths.
+- **Confidentiality:** read context values, session data, API tokens, or other users' data.
+- **Integrity:** abuse debugging behavior/fallbacks to pick another template or bypass authorization.
+- **Availability:** repeat error-triggering input to burn CPU, fill logs, or cause retry storms.
+- **Exploit feedback:** use error messages to tune input strings capable of triggering SSTI or parser confusion.
 
-Một lỗi có stack trace không tự chứng minh SSTI đang tồn tại; ngược lại, **che stack trace không sửa SSTI**. Hai vấn đề cần được kiểm tra độc lập.
+An error with a stack trace does not by itself prove SSTI exists; conversely, **hiding stack traces does not fix SSTI**. Both issues must be verified independently.
 
-### 2.3. Tư duy bảo vệ theo ranh giới
+### 2.3. Boundary-Focused Defense Thinking
 
-Dữ liệu do client gửi không được quyết định **template source, runtime functions, privileged context hoặc nơi chẩn đoán được gửi**. Exception handling phải là đường **giảm đặc quyền và giảm chi tiết**, không phải một kênh xuất toàn bộ trạng thái nội bộ.
+Client-supplied data must never decide **template source, runtime functions, privileged context, or where diagnostics are sent**. Exception handling must be a path that **reduces privileges and reduces detail**, not a channel dumping internal state.
 
-## 3. “Template detail” gồm những loại thông tin nào?
+## 3. What Kinds of Information Constitute "Template Details"?
 
-### 3.1. Đường dẫn và cấu trúc source
+### 3.1. Paths and Source Structure
 
-Ví dụ một lỗi nội bộ có thể nhắc tới:
+For example, an internal error might mention:
 
 ~~~text
 TemplateNotFound: invoices/customer/detail.html
@@ -93,18 +93,18 @@ Template root: /srv/app/templates/
 Referenced from: layouts/private-dashboard.html
 ~~~
 
-Đây là **minh họa thông tin nội bộ**, không phải output được phép đưa ra public API. Các đoạn path có thể cho thấy cách đặt tên module, dữ liệu nào có tồn tại hoặc vị trí tương đối mà attacker dùng cho bước tiếp theo.
+This illustrates **internal information**, not output allowed in a public API. Path segments can reveal module naming conventions, which data exists, or relative locations an attacker uses for subsequent steps.
 
-### 3.2. Dòng source và biểu thức
+### 3.2. Source Lines and Expressions
 
 ~~~text
 Template error at line 42:
 {{ customer.billing_account.secret_token }}
 ~~~
 
-Ngay cả khi không có value thật, biểu thức vẫn có thể lộ **tên field nhạy cảm, domain model và các điểm truy cập nội bộ**. Lỗi renderer không nên trả snippet này cho client.
+Even without a real value, the expression still exposes **sensitive field names, the domain model, and internal access paths**. Renderer errors must not return such snippets to clients.
 
-### 3.3. Stack trace và framework internals
+### 3.3. Stack Traces and Framework Internals
 
 ~~~text
 at renderInvoice(...)
@@ -113,55 +113,55 @@ at middleware(...)
 at framework/engine/internal-module...
 ~~~
 
-Stack traces có ích cho developer trong môi trường đáng tin, nhưng khi công khai có thể lộ đường gọi, package names, paths và implementation hints. Không đưa `error.stack` hoặc Python traceback vào HTTP body.
+Stack traces are helpful to developers in trusted environments, yet publicly they expose call paths, package names, paths, and implementation hints. Never include `error.stack` or Python tracebacks in HTTP bodies.
 
-### 3.4. Render context, request object và secrets
+### 3.4. Render Context, Request Objects, and Secrets
 
-Một số frameworks/debuggers cho phép inspect local variables, request headers, session, authentication object hoặc model instances khi exception xảy ra. Điều này rất nguy hiểm nếu:
+Some frameworks/debuggers let you inspect local variables, request headers, sessions, authentication objects, or model instances when an exception occurs. This is very dangerous if:
 
-- Context có access token, session cookie, API key hoặc password reset token.
-- Context chứa object của tenant khác.
-- APM tự thu headers/body hoặc function arguments.
-- Logger tự gọi `repr()`, `toString()` hoặc serialize một object lớn chứa secrets.
+- Context holds access tokens, session cookies, API keys, or password reset tokens.
+- Context contains objects belonging to another tenant.
+- APM automatically captures headers/bodies or function arguments.
+- Loggers implicitly call `repr()`, `toString()`, or serialize large objects containing secrets.
 
-**Chỉ mask stack trace ở response là chưa đủ** nếu internal logging/monitoring vẫn đưa secrets sang nơi người không đủ quyền truy cập.
+**Masking stack traces in responses alone is insufficient** if internal logging/monitoring still sends secrets to places unauthorized people can access.
 
-### 3.5. Query, file và URL từ helpers
+### 3.5. Queries, Files, and URLs From Helpers
 
-Một template helper có thể gọi database, filesystem, asset service hoặc API khác. Nếu helper lỗi và exception bị bọc nguyên văn vào template error, message có thể chứa **raw SQL, file path, URL với credential hoặc endpoint nội bộ**. Review phải theo **chuỗi exception cause**, không chỉ top-level template error.
+A template helper might call a database, filesystem, asset service, or another API. If a helper fails and its exception is wrapped verbatim inside a template error, the message can contain **raw SQL, file paths, credential-bearing URLs, or internal endpoints**. Reviews must trace the **exception cause chain**, not only top-level template errors.
 
-### 3.6. Dữ liệu phản hồi bị trộn lẫn
+### 3.6. Mixed Response Data
 
-Một template render được một phần rồi thất bại có thể đã gửi **đầu trang chứa dữ liệu**, sau đó server nối traceback vào output còn lại. Trường hợp này khác với exception trước khi bắt đầu response; cần buffer/streaming policy và không cố gửi thêm một HTML error page vào response đã bắt đầu.
+A template that renders partially before failing may have already sent **the top of the page containing data**, after which the server appends a traceback to the remaining output. This differs from an exception before the response begins; it requires a buffer/streaming policy and never injecting an HTML error page into an already-started response.
 
-## 4. Phân loại các pha phát sinh lỗi
+## 4. Classifying Phases Where Errors Occur
 
-Một template system có thể lỗi tại nhiều thời điểm:
+A template system can fail at many stages:
 
-| Pha | Lỗi ví dụ | Dữ liệu có thể rò nếu debug |
+| Phase | Example Failure | Data That Can Leak in Debug |
 | --- | --- | --- |
-| **Selection** | Template ID/tên không tồn tại hoặc ngoài allowlist. | Tên/path template, chiến lược tìm kiếm file. |
-| **Loading** | Loader không đọc được file, include cycle. | Filesystem root, permissions, partial names. |
-| **Parsing** | Tag/delimiter/cú pháp không hợp lệ. | Dòng source, token và vị trí lỗi. |
-| **Compilation** | Expression/helper không được hỗ trợ. | AST, compiled code, engine internals. |
-| **Render evaluation** | Undefined variable, filter/helper throw. | Variable names, type/model structure, context values. |
-| **Data access** | DB/API/file lỗi trong helper. | SQL, credentials, endpoint, tenant metadata. |
-| **Serialization/streaming** | Response encoding, write to socket, client disconnect. | Partial output, stack trong HTML hoặc log. |
-| **Email/PDF post-processing** | Asset unavailable, renderer timeout. | File paths, local URLs và worker config. |
+| **Selection** | Template ID/name missing or outside allowlist. | Template name/path, file search strategy. |
+| **Loading** | Loader cannot read file, include cycle. | Filesystem root, permissions, partial names. |
+| **Parsing** | Invalid tag/delimiter/syntax. | Source line, token, and error position. |
+| **Compilation** | Unsupported expression/helper. | AST, compiled code, engine internals. |
+| **Render evaluation** | Undefined variable, filter/helper throws. | Variable names, type/model structure, context values. |
+| **Data access** | DB/API/file fails inside helper. | SQL, credentials, endpoints, tenant metadata. |
+| **Serialization/streaming** | Response encoding, socket write, client disconnect. | Partial output, stack in HTML or logs. |
+| **Email/PDF post-processing** | Asset unavailable, renderer timeout. | File paths, local URLs, worker config. |
 
-### 4.1. Không tạo những thông báo lỗi khác nhau dựa trên tài nguyên bí mật
+### 4.1. Do Not Emit Different Error Messages Based on Secret Resources
 
-Ví dụ một endpoint preview template nhận ID. Nếu attacker không được phép xem template A, response không nên tiết lộ thông qua thông báo “template A tồn tại nhưng bạn không có quyền” còn template B trả “không tồn tại”, khi **existence itself** là thông tin cần bảo vệ. Quyết định gộp 403/404 phụ thuộc product policy, nhưng cần **nhất quán trên những trường hợp nhạy cảm**.
+Consider a template preview endpoint accepting an ID. If an attacker is not permitted to view template A, the response must not reveal via messaging "template A exists but you lack permission" while template B returns "does not exist", whenever **existence itself** is protected information. Deciding to merge 403/404 depends on product policy, but must be **consistent across sensitive cases**.
 
-### 4.2. Lỗi template syntax khác lỗi user input
+### 4.2. Template Syntax Errors Differ From User Input Errors
 
-Nếu người dùng **được cấp quyền viết source template** trong editor, một lỗi syntax ở vùng làm việc riêng có thể cần feedback cấu trúc **của chính template user sở hữu** (dòng/cột hoặc cú pháp được hỗ trợ). Nhưng một request xem hóa đơn, profile hoặc trang web bình thường **không cần biết** server-side template đang có syntax nào.
+If a user **is authorized to author template source** in an editor, a syntax error in their private workspace may need structural feedback **for the template that user owns** (line/column or supported syntax). However, a normal request viewing an invoice, profile, or web page **has no need to know** what syntax the server-side template uses.
 
-Sự khác biệt nằm ở **khả năng của actor và mục đích endpoint**, không phải loại exception tự thân.
+The distinction lies in the **actor's capabilities and endpoint purpose**, not the exception type itself.
 
-## 5. Tách public response khỏi internal diagnostics
+## 5. Separating Public Responses From Internal Diagnostics
 
-Một thiết kế có thể sử dụng hai cấp thông tin:
+A design can maintain two tiers of information:
 
 ~~~text
 Internal exception:
@@ -173,102 +173,102 @@ Internal exception:
 
 Public error:
   code=TEMPLATE_RENDER_FAILED
-  message="Không thể hoàn thành yêu cầu."
+  message="Unable to complete the request."
   requestId="req-example-003"
 ~~~
 
-Thông báo công khai **không cần chứa** template name, line number hoặc variable name. Internal diagnostics cũng phải được **giảm thiểu theo nhu cầu thực**; không mặc định ghi raw context.
+The public message **need not contain** the template name, line number, or variable name. Internal diagnostics must also be **minimized to actual need**; never log raw context by default.
 
-### 5.1. Ví dụ API error contract
+### 5.1. API Error Contract Example
 
 ~~~json
 {
   "error": {
     "code": "DOCUMENT_RENDER_UNAVAILABLE",
-    "message": "Không thể tạo tài liệu lúc này.",
+    "message": "Unable to generate the document right now.",
     "requestId": "req-example-003"
   }
 }
 ~~~
 
-Client biết **loại tác vụ thất bại** và **mã để liên hệ hỗ trợ**, không biết engine, path, expression hoặc secret.
+The client learns **which category of task failed** and **a reference code for support**, without learning the engine, path, expression, or secrets.
 
-### 5.2. Ví dụ trang HTML lỗi tối giản
+### 5.2. Minimal HTML Error Page Example
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Không thể hoàn thành yêu cầu</title>
+  <title>Unable to complete request</title>
 </head>
 <body>
   <main>
-    <h1>Không thể hiển thị nội dung</h1>
-    <p>Vui lòng thử lại hoặc liên hệ hỗ trợ.</p>
+    <h1>Unable to display content</h1>
+    <p>Please try again or contact support.</p>
   </main>
 </body>
 </html>
 ~~~
 
-Đây là **trang lỗi tĩnh**. Nó không được tự động nội suy `exception.message` hay full traceback. Có thể thêm request ID nếu đã tạo từ trusted server middleware và render qua escaping hoặc placeholder an toàn.
+This is a **static error page**. It must never automatically interpolate `exception.message` or a full traceback. A request ID can be added if generated by trusted server middleware and rendered via safe escaping or a safe placeholder.
 
-### 5.3. Không để API message phản chiếu untrusted text
+### 5.3. Do Not Let API Messages Reflect Untrusted Text
 
 ~~~javascript
-// KHÔNG NÊN:
+// AVOID:
 res.status(500).json({ error: err.message });
 ~~~
 
-Một exception message có thể chứa **tên field, giá trị input, biểu thức template hoặc dữ liệu từ helper**. Nếu cần nói field nào sai trong 400 validation error, phải dùng **tập field names công khai từ schema** và messages được kiểm soát, không bê nguyên runtime error.
+An exception message can contain **field names, input values, template expressions, or helper data**. When indicating which field failed in a 400 validation error, use **the public field names from the schema** and controlled messages, never raw runtime errors.
 
-### 5.4. Trạng thái HTTP và thông điệp
+### 5.4. HTTP Statuses and Messages
 
-- **400 / 422**: input sai hợp đồng, trong phạm vi API và routing phù hợp.
-- **401 / 403**: yêu cầu xác thực hoặc thiếu quyền, theo authentication/authorization policy.
-- **404**: resource không tìm thấy hoặc cần che existence tùy chính sách.
-- **429**: giới hạn tốc độ/quota.
-- **500**: lỗi server không mong muốn, gồm lỗi render template nội bộ.
-- **503**: dependency/rendering service tạm thời không sẵn sàng, khi thật sự phù hợp.
+- **400 / 422**: input violates contract, within appropriate API and routing scope.
+- **401 / 403**: authentication required or permission denied, per authentication/authorization policy.
+- **404**: resource not found or existence hidden per policy.
+- **429**: rate/quota limit exceeded.
+- **500**: unexpected server error, including internal template rendering failures.
+- **503**: dependency/rendering service temporarily unavailable, when genuinely accurate.
 
-Không chuyển một **server template syntax error** thành “400 bạn nhập sai” chỉ để giảm 500. HTTP status phải có semantics đúng; thông báo vẫn phải an toàn.
+Do not turn a **server template syntax error** into "400 you sent bad input" just to lower 500 counts. HTTP statuses must retain accurate semantics; messages must still stay safe.
 
-## 6. Public error codes nên ổn định và ít tiết lộ
+## 6. Public Error Codes Should Be Stable and Minimally Revealing
 
-Một error code giúp client và support thống nhất mà không phải gửi implementation detail.
+An error code lets clients and support align without sending implementation details.
 
-| Code minh họa | Trường hợp công khai | Không nên kèm |
+| Illustrative Code | Public Case | Must Not Include |
 | --- | --- | --- |
-| `INVALID_DOCUMENT_OPTIONS` | User gửi tùy chọn tài liệu không hợp lệ. | Raw template expression, stack trace. |
-| `DOCUMENT_NOT_AVAILABLE` | Không có quyền/không tìm thấy tài liệu theo policy. | Nội bộ “exists but hidden” khi existence nhạy cảm. |
-| `DOCUMENT_RENDER_UNAVAILABLE` | Server không thể render tài liệu. | Path, line, engine version, SQL error. |
-| `PREVIEW_SYNTAX_INVALID` | User-authorized editor có mẫu riêng sai cú pháp. | Server template paths, privileged context values. |
-| `SERVICE_BUSY` | Worker/renderer quá quota. | Internal capacity topology, process ID. |
+| `INVALID_DOCUMENT_OPTIONS` | User sent invalid document options. | Raw template expression, stack trace. |
+| `DOCUMENT_NOT_AVAILABLE` | Unauthorized/not found per policy. | Internal "exists but hidden" when existence is sensitive. |
+| `DOCUMENT_RENDER_UNAVAILABLE` | Server could not render document. | Path, line, engine version, SQL error. |
+| `PREVIEW_SYNTAX_INVALID` | User-authorized editor has syntax error in own template. | Server template paths, privileged context values. |
+| `SERVICE_BUSY` | Worker/renderer over quota. | Internal capacity topology, process ID. |
 
-### 6.1. Error code không nên là tên exception class
+### 6.1. Error Codes Should Not Be Exception Class Names
 
-Nếu response trả `jinja2.exceptions.UndefinedError` hoặc `TemplateNotFound` nguyên văn, nó đã tiết lộ engine/implementation. Mapping từ exception class sang **business-level code** nên ở trusted server layer.
+If a response returns `jinja2.exceptions.UndefinedError` or `TemplateNotFound` verbatim, it already reveals the engine/implementation. Mapping exception classes to **business-level codes** belongs in a trusted server layer.
 
-### 6.2. Correlation ID không là secret
+### 6.2. Correlation IDs Are Not Secrets
 
-`requestId` hỗ trợ truy vết nhưng không nên chứa tenant/user ID hoặc request payload. Sinh ID có độ ngẫu nhiên/duy nhất phù hợp tại server hoặc hạ tầng tin cậy. Nếu nhận upstream request ID, chỉ tin khi nguồn header đã được gateway xác nhận; **không để client chọn một ID rồi ảnh hưởng authorization hoặc đường log**.
+`requestId` aids tracing but should not embed tenant/user IDs or request payloads. Generate IDs with sufficient randomness/uniqueness at the server or trusted infrastructure. When accepting an upstream request ID, trust it only when the header origin is verified by the gateway; **never let a client choose an ID that affects authorization or log paths**.
 
-### 6.3. Không trả toàn bộ debug data theo query flag
+### 6.3. Never Return Full Debug Data via a Query Flag
 
-Một pattern không an toàn:
+An unsafe pattern:
 
 ~~~text
 GET /invoice/42?debug=1
   -> returns template source and stack trace
 ~~~
 
-Người dùng không được tự bật debug chỉ bằng query parameter, cookie hoặc một header họ tự gửi. Nếu có công cụ hỗ trợ nội bộ, dùng **xác thực/ủy quyền mạnh, môi trường riêng, dữ liệu giả và audit**, không thêm flag cho public endpoint.
+Users must never be able to turn on debugging via a query parameter, cookie, or self-supplied header. If internal diagnostic tools exist, use **strong authentication/authorization, isolated environments, synthetic data, and auditing**—never add flags to public endpoints.
 
-## 7. API Problem Details và ngăn details tùy tiện
+## 7. API Problem Details and Preventing Arbitrary `details`
 
-Một API có thể dùng format **Problem Details for HTTP APIs** (RFC 9457) hoặc hợp đồng JSON riêng; điều cốt lõi là những fields được gửi phải có policy.
+An API may use **Problem Details for HTTP APIs** (RFC 9457) or a custom JSON contract; the key is that emitted fields follow policy.
 
-### 7.1. Ví dụ response kiểu Problem Details
+### 7.1. Problem Details Response Example
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -277,50 +277,50 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/document-render",
-  "title": "Không thể tạo tài liệu",
+  "title": "Unable to generate document",
   "status": 500,
-  "detail": "Vui lòng thử lại sau.",
+  "detail": "Please try again later.",
   "instance": "/requests/req-example-003"
 }
 ~~~
 
-**Đây là ví dụ:** `type` phải trỏ tới loại vấn đề công khai, ổn định và không lộ resource path nhạy cảm; `instance` không tự được dùng làm URL cho phép xem full trace. `detail` là nơi dành cho mô tả an toàn **về vấn đề**, không phải chỗ copy `exception.message`.
+**Example only:** `type` must point to a public, stable problem category without exposing sensitive resource paths; `instance` must not automatically serve as a URL allowing access to full traces. `detail` is for a safe description **of the problem**, not a dumping ground for `exception.message`.
 
-### 7.2. Không dùng arbitrary exception properties làm extensions
+### 7.2. Do Not Use Arbitrary Exception Properties as Extensions
 
-Một số framework hỗ trợ `extensions` hoặc bổ sung key-value fields trong Problem Details. Không serialize toàn bộ exception object hoặc `error.__dict__`, vì đó là đường làm lộ stack, path hoặc internal metadata qua một API tưởng chuẩn hóa.
+Some frameworks support `extensions` or extra key-value fields in Problem Details. Never serialize the full exception object or `error.__dict__`, as that leaks stacks, paths, or internal metadata through an ostensibly standardized API.
 
-### 7.3. Tránh thông điệp nhạy cảm ở 4xx
+### 7.3. Avoid Sensitive Messages in 4xx Responses
 
-Một lỗi authorization có thể cần giữ thông điệp chung “Không tìm thấy tài nguyên” thay vì nói “Template thuộc tenant B” nếu business policy yêu cầu che existence. **Kênh lỗi thông thường cũng là kênh suy luận trạng thái**.
+An authorization error may need to keep a generic "Resource not found" message rather than saying "Template belongs to tenant B" if business policy requires hiding existence. **Normal error channels are also state-inference channels.**
 
-## 8. Đừng phản chiếu nguyên exception hoặc template source trong HTML
+## 8. Do Not Reflect Raw Exceptions or Template Source in HTML
 
-### 8.1. Anti-pattern server-side
+### 8.1. Server-Side Anti-Pattern
 
 ~~~python
-# KHÔNG NÊN với lỗi internal:
+# AVOID for internal errors:
 # return f"<pre>{str(exc)}</pre>", 500
 ~~~
 
-Ngoài **lộ template details**, việc chèn `str(exc)` vào HTML source có thể tạo **XSS phản hồi qua error page** nếu exception chứa một phần input attacker điều khiển.
+Beyond **exposing template details**, interpolating `str(exc)` into HTML source can create **reflected XSS via error pages** if the exception contains attacker-controlled input.
 
-### 8.2. Anti-pattern client-side
+### 8.2. Client-Side Anti-Pattern
 
 ~~~javascript
-// KHÔNG NÊN: error từ API trở thành HTML source.
+// AVOID: API error becomes HTML source.
 const box = document.querySelector("#error-box");
 box.innerHTML = apiError.message;
 ~~~
 
-Ngay cả khi backend đã cố trả thông điệp chung, một API khác hoặc middleware/proxy có thể đưa vào text ngoài dự kiến. Frontend nên xử lý errors như **dữ liệu**, dùng `textContent` hoặc framework escaped interpolation.
+Even if the backend tries to return generic messages, another API or middleware/proxy might inject unexpected text. The frontend should treat errors as **data**, using `textContent` or framework escaped interpolation.
 
-### 8.3. Cách hiển thị an toàn ở frontend
+### 8.3. Safe Frontend Rendering
 
 ~~~javascript
 const PUBLIC_MESSAGES = {
-  DOCUMENT_RENDER_UNAVAILABLE: "Không thể tạo tài liệu lúc này.",
-  INVALID_DOCUMENT_OPTIONS: "Tùy chọn tài liệu không hợp lệ."
+  DOCUMENT_RENDER_UNAVAILABLE: "Unable to generate document right now.",
+  INVALID_DOCUMENT_OPTIONS: "Invalid document options."
 };
 
 function showError(errorResponse) {
@@ -329,52 +329,52 @@ function showError(errorResponse) {
     PUBLIC_MESSAGES, code
   )
     ? PUBLIC_MESSAGES[code]
-    : "Yêu cầu chưa thể hoàn thành.";
+    : "Unable to complete the request.";
 
   document.querySelector("#error-box").textContent = text;
 }
 ~~~
 
-Frontend dùng **mapping thông điệp** do code sở hữu; không yêu cầu hiển thị arbitrary `detail`. Nếu nghiệp vụ cho phép hiển thị validation messages từ server, vẫn phải **encode như text** và kiểm không có dữ liệu nhạy cảm.
+The frontend uses a code-owned **message mapping**; it does not need to render arbitrary `detail`. If business rules allow showing validation messages from the server, they must still be **text-encoded** and checked for sensitive data.
 
-## 9. Lỗi render là tín hiệu feedback cho SSTI
+## 9. Rendering Errors Are Feedback Signals for SSTI
 
-**Server-Side Template Injection (SSTI)** xảy ra khi dữ liệu ít tin cậy bị đưa vào **template source hoặc expression grammar** thay vì chỉ được cung cấp làm giá trị. Lỗi render tiết lộ:
+**Server-Side Template Injection (SSTI)** occurs when low-trust data enters **template source or expression grammar** instead of being supplied purely as values. Rendering errors reveal:
 
-- Engine hoặc cú pháp template đang dùng.
-- Tên filters/functions/objects có sẵn.
-- Cấu trúc dữ liệu, attributes hoặc include paths.
-- Sự khác biệt giữa input được parse như text và input được parse như expression.
+- Which engine or template syntax is in use.
+- Available filters, functions, and objects.
+- Data structures, attributes, or include paths.
+- Whether input was parsed as text vs. evaluated as an expression.
 
-### 9.1. Phải sửa đúng injection boundary
+### 9.1. Fix the Injection Boundary Properly
 
-Sai thiết kế:
+Flawed design:
 
 ~~~python
-# KHÔNG NÊN: user_text trở thành template source.
+# AVOID: user_text becomes template source.
 # template = env.from_string(user_text)
 # result = template.render(privileged_context)
 ~~~
 
-Đúng hướng:
+Right direction:
 
 ~~~python
-# Trusted template source do ứng dụng sở hữu.
+# Trusted template source owned by the application.
 template = env.get_template("messages/public_message.html")
 
-# user_text chỉ là data được nội suy trong template tin cậy.
+# user_text is purely data interpolated within a trusted template.
 html = template.render(message=user_text)
 ~~~
 
-Ngoài kiểm template source, cần autoescape/output encoding phù hợp, giới hạn context values và authorization.
+Beyond controlling template sources, enforce autoescaping/appropriate output encoding, limit context values, and enforce authorization.
 
-### 9.2. Che chi tiết lỗi không chứng minh render đã an toàn
+### 9.2. Hiding Error Details Does Not Prove Rendering Is Safe
 
-Nếu ứng dụng tiếp tục compile `user_text` thành template với privileged context, việc trả chung “Render failed” chỉ làm attacker ít nhận feedback hơn; **rủi ro thực thi server-side vẫn còn**. Không dùng error masking thay code review về template source provenance.
+If the application still compiles `user_text` as a template with a privileged context, returning a generic "Render failed" only gives attackers less feedback; **server-side execution risk remains**. Never use error masking instead of code-reviewing template source provenance.
 
-### 9.3. Lỗi không được kích hoạt fallback không an toàn
+### 9.3. Errors Must Never Trigger Unsafe Fallbacks
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~text
 try render with strict template
@@ -382,43 +382,43 @@ catch:
     render raw user HTML / switch to unsafe template mode
 ~~~
 
-Fail closed: nếu template không thể render theo policy, trả error an toàn; không dùng `safe`, tắt sandbox/autoescape hoặc bật debug để “cứ chạy được” bằng mọi giá.
+Fail closed: if a template cannot render under policy, return a safe error; never invoke `safe`, disable sandboxes/autoescaping, or enable debug just to "make it work" at any cost.
 
-## 10. Phân quyền với template preview/editor
+## 10. Authorization for Template Previews/Editors
 
-Một API cho phép user tạo template email, hóa đơn hoặc báo cáo có nhu cầu **feedback lỗi syntax** khác với trang xem invoice của khách hàng thông thường.
+An API letting users author email, invoice, or report templates has different **syntax error feedback** needs than a regular customer viewing an invoice.
 
-### 10.1. Phân tầng khả năng
+### 10.1. Capability Tiering
 
-| Actor/use case | Có thể nhận | Không được nhận |
+| Actor/Use Case | Allowed to Receive | Prohibited From Receiving |
 | --- | --- | --- |
-| Khách xem trang | Mã lỗi và thông điệp chung. | Server template source, path, stack/context. |
-| Người dùng tạo mẫu riêng | Lỗi cú pháp nằm trong **source họ sở hữu**, line/column sau khi xác thực quyền. | Server-only templates, secrets, engine internals, arbitrary include path. |
-| Nhân viên hỗ trợ | Request ID và reason code sau khi được cấp quyền. | Raw secret/context nếu không có nhu cầu được phê duyệt. |
-| Developer trong môi trường test | Diagnostics chuyên sâu trong hạ tầng nội bộ, với dữ liệu giả. | Publicly reachable debugger/trace. |
-| Worker/service account | Structured failure reason, retry/quarantine decision. | Dữ liệu nhạy cảm vượt scope cần xử lý. |
+| Page visitor | Generic error code and message. | Server template source, paths, stack/context. |
+| User creating own template | Syntax errors in **the source they own**, line/column after authorization. | Server-only templates, secrets, engine internals, arbitrary include paths. |
+| Support staff | Request ID and reason code once authorized. | Raw secrets/context without an approved need. |
+| Developer in test env | Deep diagnostics in internal infra with synthetic data. | Publicly reachable debugger/traces. |
+| Worker/service account | Structured failure reason, retry/quarantine decision. | Sensitive data beyond required processing scope. |
 
-### 10.2. Xác thực quyền trước khi trả lỗi chi tiết
+### 10.2. Verify Authorization Before Returning Detailed Errors
 
-Nếu client gửi `templateId` hoặc `templateVersion`:
+If the client sends `templateId` or `templateVersion`:
 
-1. Xác thực actor.
-2. Lookup template theo **owner/tenant/resource authorization**.
-3. Kiểm actor có quyền **edit/preview**, không chỉ read.
-4. Chỉ cho phép **diagnostic của user-authored source đã được phép xem**.
-5. Không đưa vào response **helper context, server includes hoặc engine stack**.
-6. Giới hạn số lượng lỗi/preview requests, size và thời gian chạy.
-7. Audit thao tác preview nếu nó có thể chạm dữ liệu thật.
+1. Authenticate the actor.
+2. Look up the template under **owner/tenant/resource authorization**.
+3. Verify the actor has **edit/preview** permission, not merely read.
+4. Permit only **diagnostics for authorized user-authored source**.
+5. Omit **helper context, server includes, or engine stacks** from responses.
+6. Rate-limit error/preview requests, sizes, and execution time.
+7. Audit preview operations if they can touch real data.
 
-### 10.3. Syntax feedback có thể hữu ích nhưng phải bounded
+### 10.3. Syntax Feedback Can Be Useful but Must Be Bounded
 
-Ví dụ error editor được phép:
+Example permitted editor error:
 
 ~~~json
 {
   "error": {
     "code": "PREVIEW_SYNTAX_INVALID",
-    "message": "Cú pháp mẫu chưa hợp lệ.",
+    "message": "Template syntax is invalid.",
     "line": 6,
     "column": 12,
     "requestId": "req-example-preview"
@@ -426,62 +426,62 @@ Ví dụ error editor được phép:
 }
 ~~~
 
-**Chỉ trả line/column của mẫu thuộc quyền user**, không trả source line của server partial. Với error do helper nội bộ, chuyển sang mã chung hoặc thông báo “Mẫu không thể render” theo chính sách, không giả lập rằng mọi lỗi là lỗi cú pháp của người dùng.
+**Only return line/column for the user's own template**, never source lines from server partials. For errors from internal helpers, convert to a generic code or "Template cannot be rendered" per policy rather than pretending every error is a user syntax mistake.
 
-### 10.4. Preview luôn dùng dữ liệu mẫu ít quyền
+### 10.4. Previews Must Always Use Low-Privilege Sample Data
 
-Không render template tùy chỉnh bằng context chứa live session objects, credentials hoặc customer data không được phép. **Dữ liệu mẫu, helpers ít năng lực và rendering isolation** là biện pháp quan trọng hơn che exception message.
+Never render custom templates against contexts containing live session objects, credentials, or unauthorized customer data. **Sample data, low-capability helpers, and rendering isolation** matter more than hiding exception messages.
 
-## 11. Trước hay sau khi gửi response: điểm quyết định error handling
+## 11. Before vs. After Sending the Response: Error-Handling Decision Points
 
-Không phải mọi lỗi render đều xảy ra trước khi client nhận bytes. Một hệ thống có thể:
+Not every render failure occurs before bytes reach the client. A system might:
 
-- Render hoàn chỉnh vào buffer rồi mới gửi response.
-- Stream từng phần HTML khi template đang chạy.
-- Render một layout và include component/lazy data sau đó.
-- Trả job ID trước, rồi worker tạo tài liệu và thông báo lỗi qua polling/webhook.
+- Render completely into a buffer before sending the response.
+- Stream HTML chunks while the template executes.
+- Render a layout and include components/lazy data afterward.
+- Return a job ID first, then have a worker generate the document and notify failures via polling/webhook.
 
-### 11.1. Render-before-send dễ kiểm soát rò rỉ hơn
+### 11.1. Render-Before-Send Makes Leak Control Easier
 
 ~~~text
 Controller
-  -> fetch data đã được phân quyền
-  -> render toàn bộ HTML vào buffer bounded
-  -> nếu thành công: send HTTP 200 + HTML
-  -> nếu thất bại: send HTTP 500 + static generic page
+  -> fetch authorized data
+  -> render full HTML into bounded buffer
+  -> if success: send HTTP 200 + HTML
+  -> if failure: send HTTP 500 + static generic page
 ~~~
 
-Điều này cho phép **quyết định status/body trước khi commit**. Tuy nhiên buffering HTML quá lớn có thể tiêu tốn RAM; cần **output size và render deadline**.
+This allows **deciding status/body before commit**. However, buffering huge HTML consumes RAM; enforce **output size and render deadlines**.
 
-### 11.2. Khi headers/body đã gửi
+### 11.2. When Headers/Body Are Already Sent
 
 ~~~text
-HTTP 200 + một phần trang đã đến client
-  -> render tiếp
-  -> helper ném exception
-  -> không thể đổi status 200 thành 500 trong response đã commit
+HTTP 200 + partial page already reached client
+  -> rendering continues
+  -> helper throws exception
+  -> cannot change status 200 to 500 on an already-committed response
 ~~~
 
-Ứng dụng không thể “thu hồi” bytes đã đến client. Nếu cố append stack trace hoặc trang lỗi HTML khác, có thể vừa **lộ chi tiết** vừa làm hỏng cấu trúc DOM.
+The application cannot "recall" bytes already delivered to the client. Attempting to append a stack trace or another HTML error page both **leaks details** and breaks DOM structure.
 
-**Cách xử lý:** Dừng ghi nội dung nội bộ, hủy/đóng stream hoặc dùng **protocol-level stream error framing** nếu đã được thiết kế; log một event an toàn và cleanup resources. Client phải hiểu response bị lỗi, không coi nội dung còn thiếu là thành công.
+**How to handle:** Stop writing internal content, abort/close the stream, or use **protocol-level stream error framing** if designed for it; log a safe event and clean up resources. The client must see the response failed rather than treating truncated output as success.
 
-### 11.3. Các vấn đề khác streaming có thể gây ra
+### 11.3. Other Streaming Pitfalls
 
-- Partial HTML đã chứa dữ liệu riêng tư có thể bị cache nếu headers sai.
-- A component error boundary có thể gửi một fallback đã được phê duyệt, nhưng **không được đưa raw exception vào fallback**.
-- Pipeline có thể retry một job và gửi phần output trùng nếu không có idempotency.
-- Reverse proxy hoặc CDN có thể ghi đệm một response chưa hoàn chỉnh; cần cache/error policy phù hợp.
+- Partial HTML already containing private data may be cached if headers are misconfigured.
+- A component error boundary may emit an approved fallback, but **must never place raw exceptions into that fallback**.
+- Pipelines may retry a job and emit duplicate output without idempotency.
+- Reverse proxies or CDNs may buffer incomplete responses; ensure appropriate cache/error policies.
 
-### 11.4. “Trả lỗi chung” không có nghĩa trả về 200
+### 11.4. "Returning a Generic Error" Does Not Mean Returning 200
 
-Nếu render thất bại hoàn toàn trước khi gửi response, hãy dùng status phù hợp, thường là 5xx. Trả một trang “có lỗi” với HTTP 200 có thể làm caches/monitoring hiểu nhầm hoặc client tiếp tục xử lý như success.
+If rendering fails completely before sending the response, use an appropriate status, typically 5xx. Returning an "error" page with HTTP 200 misleads caches/monitoring or causes clients to continue as if it succeeded.
 
-## 12. Flask/Jinja2: xử lý TemplateError mà không lộ source
+## 12. Flask/Jinja2: Handling `TemplateError` Without Exposing Source
 
-Ví dụ Python với Flask/Jinja2 minh họa cách **render mẫu do server sở hữu**, tách lỗi khỏi response và sử dụng HTML fallback tĩnh.
+Python example with Flask/Jinja2 demonstrating **rendering server-owned templates**, keeping errors out of responses, and using a static HTML fallback.
 
-### 12.1. Handler an toàn ở mức ứng dụng
+### 12.1. Application-Level Safe Handler
 
 ~~~python
 import logging
@@ -493,23 +493,23 @@ from jinja2 import TemplateError
 app = Flask(__name__)
 app.config["DEBUG"] = False
 
-# Artifact tĩnh do server sở hữu, không nhận giá trị từ exception.
+# Server-owned static artifact; takes no values from exceptions.
 GENERIC_ERROR_HTML = """<!doctype html>
-<html lang="vi"><head><meta charset="utf-8">
-<title>Không thể hiển thị nội dung</title></head>
-<body><h1>Không thể hiển thị nội dung</h1>
-<p>Vui lòng thử lại sau.</p></body></html>"""
+<html lang="en"><head><meta charset="utf-8">
+<title>Unable to display content</title></head>
+<body><h1>Unable to display content</h1>
+<p>Please try again later.</p></body></html>"""
 
 @app.before_request
 def assign_request_id():
-    # Ví dụ tối giản. Hạ tầng thực có thể cấp ID ở gateway.
+    # Minimal example. Real infra may issue IDs at the gateway.
     g.request_id = uuid.uuid4().hex
 
 @app.get("/example")
 def show_example():
-    # Trong hệ thống thực: xác thực actor, lấy dữ liệu đúng quyền.
-    display_name = "Tên mẫu"
-    # Template path phải do server lựa chọn.
+    # In real systems: authenticate actor, load authorized data.
+    display_name = "Sample Name"
+    # Template path must be chosen by the server.
     return render_template(
         "public/example.html",
         display_name=display_name,
@@ -519,8 +519,8 @@ def show_example():
 def handle_template_error(exc):
     request_id = getattr(g, "request_id", "unavailable")
 
-    # Chỉ log metadata tối thiểu ở đây.
-    # Tránh exc, str(exc), stack và render context nếu chưa có policy.
+    # Log only minimal metadata here.
+    # Avoid exc, str(exc), stack, and render context without a policy.
     app.logger.error(
         "template_render_failed request_id=%s exception_type=%s",
         request_id,
@@ -536,50 +536,50 @@ def handle_template_error(exc):
     return response
 ~~~
 
-### 12.2. Tại sao ví dụ giảm rò rỉ?
+### 12.2. Why Does This Example Reduce Leaks?
 
-- **Template source** `public/example.html` là literal do code sở hữu.
-- `display_name` chỉ là data; template HTML phải bật **autoescaping**.
-- `TemplateError` được biến thành **trang tĩnh** không chứa exception message/trace.
-- Logging chỉ dùng `request_id` và **class name**; không log full context.
-- `no-store` giảm nguy cơ shared browser/proxy caches lưu trang lỗi chứa thông tin tình cờ, nhưng không thay các thiết lập cache cho những response khác.
+- **Template source** `public/example.html` is a code-owned literal.
+- `display_name` is purely data; HTML templates must enable **autoescaping**.
+- `TemplateError` becomes a **static page** containing no exception message/trace.
+- Logging records only `request_id` and **class name**; never full context.
+- `no-store` reduces the chance of shared browser/proxy caches storing error pages containing incidental data, though it does not replace caching rules on other responses.
 
-### 12.3. Những phần chưa được demo bao phủ
+### 12.3. What the Demo Does Not Cover
 
-- Flask/Jinja2 có nhiều loại exceptions, lỗi ở database helpers hoặc lỗi nằm ngoài `TemplateError` có thể đi qua handler khác. **Phải cấu hình một generic 500 handler/error policy** của ứng dụng và reverse proxy, không chỉ handler này.
-- Khi `DEBUG=True`, framework có thể dùng debugger, traceback hoặc interactive console khác với production. **Không đưa debugger ra internet**.
-- Ví dụ không thể ngăn data leakage đã xảy ra **trước khi** exception được bắt hoặc khi một response đã được stream.
-- Trong Flask, lựa chọn trả error response khác nhau tùy route: API nên trả JSON, HTML pages có thể trả static HTML; phải áp hợp đồng phù hợp.
-- `app.logger.error` vẫn ghi metadata vào hệ log; hệ đó cần **RBAC, retention và secret redaction**.
-- Cần xác thực actor, authorization, timeout/rate limit và kết quả được output encode; ví dụ không triển khai toàn bộ production stack.
+- Flask/Jinja2 raises many exception types; errors in database helpers or outside `TemplateError` can travel through other handlers. **Configure an application-wide generic 500 handler/error policy** and reverse proxy configuration, not just this handler.
+- With `DEBUG=True`, frameworks can expose debuggers, tracebacks, or interactive consoles absent in production. **Never expose debuggers to the Internet**.
+- The example cannot stop data leaks occurring **before** the exception is caught or once a response is streamed.
+- In Flask, error response formats vary by route: APIs should return JSON, while HTML pages can return static HTML; enforce the appropriate contract.
+- `app.logger.error` still writes metadata to a logging system that needs real **RBAC, retention, and secret redaction**.
+- Actor authentication, authorization, timeouts/rate limits, and output encoding are still required; the example does not implement a full production stack.
 
-### 12.4. Không dùng debug response để xác thực template tồn tại
+### 12.4. Do Not Use Debug Responses to Probe Template Existence
 
-Không nên cho route nhận `templateName` rồi gọi `render_template(templateName)` và trả nguyên `TemplateNotFound`. Nếu user chọn template, map **server-issued ID → template đã được phép** và chỉ trả generic error nếu không thể render.
+Never let a route take `templateName`, call `render_template(templateName)`, and return raw `TemplateNotFound`. If users select templates, map **server-issued IDs → permitted templates** and return only a generic error on render failure.
 
-## 13. Flask/Jinja2: tránh ghi raw render context vào exception
+## 13. Flask/Jinja2: Avoid Recording Raw Render Context in Exceptions
 
-Một số handlers dùng:
+Some handlers do:
 
 ~~~python
-# KHÔNG NÊN với dữ liệu nhạy cảm:
+# AVOID with sensitive data:
 # app.logger.exception("Failed context=%r", context)
 ~~~
 
-Dù response đã được mask, giá trị `context` có thể chứa:
+Even if the response is masked, `context` can hold:
 
-- Token của request hiện tại.
-- Email/địa chỉ/số điện thoại của khách hàng.
-- Service objects với `repr` chứa connection config.
-- Object graphs lớn gây log amplification.
-- PII thuộc tenant khác nếu code upstream có lỗi.
+- The current request's token.
+- Customer email/address/phone number.
+- Service objects whose `repr` includes connection config.
+- Large object graphs causing log amplification.
+- PII from another tenant if upstream code had a bug.
 
-### 13.1. Tạo allowlist metadata log
+### 13.1. Create an Allowlisted Log Metadata Helper
 
 ~~~python
 def log_render_failure(logger, request_id, operation, exc):
-    # Chỉ nhận operation label từ code được kiểm soát.
-    # Không truyền template source/path/user input vào log.
+    # Accept only operation labels from controlled code.
+    # Never pass template source/path/user input into logs.
     logger.error(
         "render_failed",
         extra={
@@ -591,28 +591,28 @@ def log_render_failure(logger, request_id, operation, exc):
     )
 ~~~
 
-Đây là **pattern minh họa**: cách structured fields được biểu diễn phụ thuộc logging formatter. Tên exception class có thể được phép trong **log nội bộ đã phân quyền**, nhưng không nên trở thành label/response công khai.
+This is an **illustrative pattern**: how structured fields are emitted depends on the logging formatter. Exception class names may be acceptable in **authorized internal logs**, but should never become public labels or responses.
 
-### 13.2. Nếu cần stack trace để điều tra thì sao?
+### 13.2. What If Stack Traces Are Needed for Investigation?
 
-Stack trace có thể có giá trị trong **kênh chẩn đoán riêng** với quyền hẹp, thời gian lưu ngắn và redaction. Một số stack-trace collectors thu argument values/local variables theo cấu hình; phải **tắt hoặc kiểm kỹ** vì thông tin nhạy cảm có thể xuất hiện.
+Stack traces can be valuable in **dedicated diagnostic channels** with narrow permissions, short retention, and redaction. Some stack-trace collectors capture argument values/local variables by configuration; **disable or strictly audit this** because sensitive info can surface there.
 
-Không chỉ dùng regex đơn giản thay mọi occurrence của “password”: secrets có thể nằm trong nested objects hoặc tên field không chuẩn. **Giảm thu thập ngay từ nguồn** an toàn hơn phụ thuộc masking sau đó.
+Never rely solely on a simple regex replacing occurrences of "password": secrets can sit inside nested objects or non-standard field names. **Minimizing collection at the source** is safer than relying on downstream masking.
 
-### 13.3. Không serialize exception vào JSON
+### 13.3. Never Serialize Exceptions Directly Into JSON
 
 ~~~python
-# KHÔNG NÊN:
+# AVOID:
 # return jsonify(vars(exc)), 500
 ~~~
 
-Exception class có thể chứa attributes tùy engine, including template name, line, source, raw AST/context hoặc nested cause; cấu trúc này **không phải public API schema**.
+Exception classes carry engine-specific attributes, including template names, lines, source, raw AST/context, or nested causes; this structure is **not a public API schema**.
 
-## 14. Node.js/Express/EJS: dùng render callback và static fallback
+## 14. Node.js/Express/EJS: Use Render Callbacks and Static Fallbacks
 
-Express có thể render EJS/Handlebars hoặc view engines khác. Đặc điểm quan trọng là **phân biệt callback render fail với client error response**, không đưa `err.message` vào HTML.
+Express can render EJS/Handlebars or other view engines. Key is **distinguishing failed render callbacks from client error responses** without putting `err.message` into HTML.
 
-### 14.1. Render xong mới gửi, không phụ thuộc fallback template
+### 14.1. Render Before Sending, Without Depending on a Fallback Template
 
 ~~~javascript
 import express from "express";
@@ -622,11 +622,11 @@ const app = express();
 app.set("view engine", "ejs");
 app.set("views", "./views");
 
-// Static fallback string do server sở hữu.
+// Server-owned static fallback string.
 const SAFE_ERROR_HTML =
-  '<!doctype html><html lang="vi"><meta charset="utf-8">' +
-  "<title>Không thể hiển thị nội dung</title>" +
-  "<body><h1>Không thể hiển thị nội dung</h1></body></html>";
+  '<!doctype html><html lang="en"><meta charset="utf-8">' +
+  "<title>Unable to display content</title>" +
+  "<body><h1>Unable to display content</h1></body></html>";
 
 app.use((req, res, next) => {
   res.locals.requestId = crypto.randomUUID();
@@ -634,13 +634,13 @@ app.use((req, res, next) => {
 });
 
 app.get("/example", (req, res) => {
-  // Tương đương service đã auth và chỉ trả dữ liệu được phép.
-  const model = { displayName: "Tên mẫu" };
+  // Equivalent to an authenticated service returning only permitted data.
+  const model = { displayName: "Sample Name" };
 
-  // Express callback nhận (err, html) mà không tự send response.
+  // Express callback receives (err, html) without auto-sending response.
   res.render("public/example", model, (err, html) => {
     if (err) {
-      // Không ghi err.message/err.stack hoặc model nguyên vẹn.
+      // Do not log err.message/err.stack or full model.
       console.error("template_render_failed", {
         requestId: res.locals.requestId,
         errorFamily: err.name,
@@ -657,22 +657,22 @@ app.get("/example", (req, res) => {
 });
 ~~~
 
-### 14.2. EJS escaping trong template
+### 14.2. EJS Escaping in Templates
 
 ~~~ejs
-<!-- Dạng escaped output, phù hợp HTML text. -->
+<!-- Escaped output form, suitable for HTML text. -->
 <p><%= displayName %></p>
 
-<!-- KHÔNG NÊN với nội dung user chưa được sanitize. -->
+<!-- AVOID with unsanitized user content. -->
 <div><%- rawHtml %></div>
 ~~~
 
-Mức độ an toàn phụ thuộc cấu hình EJS và context thực. HTML escaping ở `<%= ... %>` không có nghĩa arbitrary URL/JavaScript/CSS context đều an toàn.
+Safety depends on EJS configuration and exact context. HTML escaping via `<%= ... %>` does not automatically make arbitrary URL/JavaScript/CSS contexts safe.
 
-### 14.3. Generic error middleware
+### 14.3. Generic Error Middleware
 
 ~~~javascript
-// Đặt sau route handlers.
+// Register after route handlers.
 app.use((err, req, res, next) => {
   const requestId = res.locals.requestId || "unavailable";
 
@@ -682,7 +682,7 @@ app.use((err, req, res, next) => {
   });
 
   if (res.headersSent) {
-    // Response đã bắt đầu: không append traceback.
+    // Response already started: do not append traceback.
     return next(err);
   }
 
@@ -693,22 +693,22 @@ app.use((err, req, res, next) => {
 });
 ~~~
 
-**Chú ý:** `next(err)` khi headers đã gửi sẽ chuyển cho error handlers tiếp theo hoặc cơ chế mặc định đóng connection/ghi log theo Express version/cấu hình. Nó **không thu hồi bytes đã gửi**. Một production service nên có chính sách logging riêng và **không để default dev error page xuất hiện trước khi commit**.
+**Attention:** Calling `next(err)` once headers are sent passes the error to subsequent error handlers or Express's default connection-closing/logging behavior depending on version and config. It **cannot retract already-sent bytes**. Production services need dedicated logging policies and must **prevent default dev error pages from running before commit**.
 
-### 14.4. Những việc cần bổ sung
+### 14.4. Additional Requirements
 
-- `NODE_ENV=production` và cấu hình engine phù hợp có thể ảnh hưởng cách trả lỗi mặc định, nhưng **không thay custom safe handler**.
-- Errors có thể xuất hiện trong asynchronous work, promise rejection hoặc middleware khác; cần thống nhất error pipeline.
-- Không dùng `res.send(err.stack)` hoặc `res.render("error", { error: err })` với template error page phụ thuộc cùng engine.
-- Nếu `res.render` callback bên trong lại ném exception, cần cơ chế catch/handler phù hợp; ví dụ chỉ minh họa luồng cơ bản.
-- Render HTML trong memory có thể quá lớn; cần output quotas và streaming policy.
-- Một endpoint API phải trả **JSON error contract** theo media type phù hợp, không tùy tiện dùng HTML page.
+- `NODE_ENV=production` and proper engine config affect default error behavior, yet **do not replace custom safe handlers**.
+- Errors can arise in asynchronous work, promise rejections, or other middleware; unify the error pipeline.
+- Never use `res.send(err.stack)` or `res.render("error", { error: err })` with an error page template dependent on the same engine.
+- If the `res.render` callback itself throws an exception, ensure a catch/handler covers it; the example shows only the basic flow.
+- Rendering HTML in memory can grow too large; enforce output quotas and streaming policies.
+- An API endpoint must return a **JSON error contract** with the appropriate media type rather than arbitrarily serving an HTML page.
 
-## 15. Java/Spring/Thymeleaf: kiểm soát template engine exceptions
+## 15. Java/Spring/Thymeleaf: Controlling Template Engine Exceptions
 
-Các framework Java có thể bọc lỗi render trong nhiều lớp exception (view resolution, template processing, IO, filter). Không mặc định rằng bắt một class duy nhất đã bao phủ **mọi đường render thất bại**.
+Java frameworks can wrap render failures across multiple exception layers (view resolution, template processing, IO, filters). Never assume catching a single class covers **every failing render path**.
 
-### 15.1. Ví dụ service render trước khi trả HTTP response
+### 15.1. Pre-Response Service Rendering Example
 
 ~~~java
 import org.thymeleaf.TemplateEngine;
@@ -729,25 +729,25 @@ public final class InvoiceHtmlRenderer {
     public ResponseEntity<String> renderForAuthorizedUser(
             String safeDisplayName) {
 
-        // Caller phải authenticate + authorize invoice trước.
+        // Caller must authenticate + authorize invoice beforehand.
         Context context = new Context();
         context.setVariable("displayName", safeDisplayName);
 
         try {
-            // Tên template do server chọn, không lấy từ request.
+            // Template name chosen by server, not taken from request.
             String html = engine.process("invoice/public", context);
             return ResponseEntity.ok()
                     .contentType(MediaType.TEXT_HTML)
                     .body(html);
         } catch (TemplateEngineException ex) {
-            // Log nội bộ: chỉ reason code / request ID ở tầng gọi.
+            // Internal log: reason code / request ID at calling layer only.
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.TEXT_HTML);
             headers.setCacheControl("no-store");
             return new ResponseEntity<>(
                     "<!doctype html><html><meta charset=\"utf-8\">" +
                     "<title>Render unavailable</title>" +
-                    "<body>Không thể hiển thị nội dung.</body></html>",
+                    "<body>Unable to display content.</body></html>",
                     headers,
                     HttpStatus.INTERNAL_SERVER_ERROR
             );
@@ -756,84 +756,84 @@ public final class InvoiceHtmlRenderer {
 }
 ~~~
 
-### 15.2. Điều ví dụ có và chưa có
+### 15.2. What This Example Covers and Omits
 
-- Nó tạo HTML **trước khi commit**, nên có thể trả error body tĩnh khi template processing lỗi.
-- Tên template là **literal do server sở hữu**.
-- Không đưa `ex.getMessage()`, line number hoặc exception cause vào response.
-- `safeDisplayName` phải là **giá trị dữ liệu** được template engine escape đúng HTML context; tên biến trong ví dụ không tự chứng minh input an toàn.
-- Ví dụ **chưa triển khai** log/tracing, request ID, endpoint controller, authz, render budget và HTML output size limits.
-- Exceptions không thuộc `TemplateEngineException` vẫn cần generic server error pipeline.
-- Nếu dùng Spring MVC view rendering **sau khi controller đã return** hoặc server-side streaming, handler tại method này không bắt mọi lỗi; cần test pipeline thực tế.
+- It renders HTML **before commit**, enabling a static error body when template processing fails.
+- Template names are **server-owned literals**.
+- It omits `ex.getMessage()`, line numbers, and exception causes from the response.
+- `safeDisplayName` must be a **data value** escaped properly by the template engine for HTML context; the variable name alone does not prove input is safe.
+- The example **does not yet implement** logging/tracing, request IDs, endpoint controllers, authz, render budgets, or HTML output size limits.
+- Non-`TemplateEngineException` errors still require a generic server error pipeline.
+- When using Spring MVC view rendering **after a controller returns** or server-side streaming, method-level catches here will not catch every failure; test the actual pipeline.
 
-### 15.3. Spring error pages không được chứa exception metadata
+### 15.3. Spring Error Pages Must Not Contain Exception Metadata
 
-Những model attributes như `error`, `exception`, `trace`, `message`, `path` hoặc dữ liệu debugger có thể được view resolution hoặc error controllers đưa vào template. **Không tự xuất** những giá trị nội bộ này trong trang lỗi công khai. Tên/behavior tùy Spring Boot version và cấu hình; phải kiểm actual response.
+Model attributes such as `error`, `exception`, `trace`, `message`, `path`, or debugger data can be populated into templates by view resolution or error controllers. **Never automatically output** these internal values in public error pages. Exact names/behaviors vary by Spring Boot version and config; inspect actual responses.
 
-### 15.4. Không lấy error template từ query parameter
+### 15.4. Do Not Take Error Templates From Query Parameters
 
-Một endpoint có tham số `errorView` không nên đưa string đó vào `ModelAndView` hoặc template resolver rồi trả nguyên `TemplateInputException`. Nếu cần chọn branding/locale cho error page, map **giá trị từ allowlist** sang static template/resource đã phê duyệt.
+An endpoint taking an `errorView` parameter must never pass that string into `ModelAndView` or a template resolver and then return raw `TemplateInputException`. If branding/locale selection is needed for error pages, map **allowlisted values** to approved static templates/resources.
 
-## 16. SSR và hydration: lỗi component cũng có thể tiết lộ nội bộ
+## 16. SSR and Hydration: Component Errors Can Also Expose Internals
 
-SSR có thể render React/Vue/Angular hoặc framework khác ở server trước khi gửi HTML. Ở đây có nhiều kênh:
+SSR may render React/Vue/Angular or other frameworks on the server before sending HTML. Multiple channels exist:
 
-- Server exception khi component render.
-- Server logs/tracing chứa component props.
-- Initial state hoặc hydration payload được nhúng vào HTML.
-- Error boundary hiển thị `error.message`.
-- Framework development overlay/source map.
-- Streaming chunks chứa diagnostic frames.
+- Server exceptions during component rendering.
+- Server logs/tracing containing component props.
+- Initial state or hydration payloads embedded in HTML.
+- Error boundaries displaying `error.message`.
+- Framework development overlays/source maps.
+- Streaming chunks containing diagnostic frames.
 
-### 16.1. Error boundary không là kênh hiển thị stack
+### 16.1. Error Boundaries Are Not Channels for Displaying Stacks
 
 ~~~jsx
-// KHÔNG NÊN trên trang public:
+// AVOID on public pages:
 function ErrorFallback({ error }) {
   return <pre>{error?.stack}</pre>;
 }
 ~~~
 
-Dù JSX interpolation escape HTML syntax, **nội dung stack vẫn bị lộ dưới dạng text**. Encoding giúp tránh XSS, nhưng **không thay confidentiality policy**.
+Even though JSX interpolation escapes HTML syntax, **the stack contents are still exposed as text**. Encoding stops XSS, but **does not replace confidentiality policy**.
 
-### 16.2. Fallback được định nghĩa sẵn
+### 16.2. Predefined Fallbacks
 
 ~~~jsx
 function SafeErrorFallback() {
   return (
     <section role="alert">
-      <h2>Không thể hiển thị nội dung</h2>
-      <p>Vui lòng thử lại sau.</p>
+      <h2>Unable to display content</h2>
+      <p>Please try again later.</p>
     </section>
   );
 }
 ~~~
 
-Fallback không cần biết tên component đang hỏng hoặc giá trị props. Thông tin chẩn đoán nên được ghi qua kênh nội bộ có giới hạn.
+Fallbacks need not know the failing component name or prop values. Diagnostics should be emitted through bounded internal channels.
 
-### 16.3. Dev overlay và source maps
+### 16.3. Dev Overlays and Source Maps
 
-Một SSR framework ở chế độ development có thể hiển thị **component stack, code frames hoặc source maps** trên browser. Chỉ chạy ở môi trường test có hạn chế truy cập. **Không publish development bundles/sourcemaps chứa source nội bộ** nếu chính sách production không cho phép, và phải hiểu public source maps của client code có mục đích/độ nhạy khác server code.
+An SSR framework in development mode may render **component stacks, code frames, or source maps** in the browser. Run this only in access-restricted test environments. **Never publish development bundles/sourcemaps containing internal source** if production policy forbids it, and recognize that public client source maps have different purposes/sensitivity than server code.
 
-### 16.4. Error digest/opaque IDs
+### 16.4. Error Digests/Opaque IDs
 
-Một số frameworks có cơ chế che thông tin lỗi trên server và chỉ trả **opaque digest/error ID** cho client. Khi dùng, phải kiểm **digest không tự chứa stack/PII**, logs có ánh xạ ID thích hợp và không để một handler khác trả nguyên exception khi tính năng framework thay đổi.
+Some frameworks mask server errors automatically and return only an **opaque digest/error ID** to the client. When using this, verify **digests do not embed stacks/PII**, logs correlate the ID properly, and no secondary handler emits raw exceptions across framework upgrades.
 
-## 17. Template selection, partials và includes: tránh lộ cây tài nguyên
+## 17. Template Selection, Partials, and Includes: Avoid Exposing Resource Trees
 
-Một template thường tham chiếu nhiều nguồn:
+A template typically references several resources:
 
 ~~~text
 invoice.html
   -> layouts/base.html
   -> partials/header.html
   -> partials/payment-summary.html
-  -> locale/vi/messages.html
+  -> locale/en/messages.html
 ~~~
 
-Nếu một partial missing, lỗi nội bộ có thể tiết lộ **danh sách đường dẫn đã tìm kiếm** hoặc code path. Đừng trả `"tried paths: ..."` cho client.
+If a partial is missing, internal errors can expose **the list of searched paths** or code paths. Never return `"tried paths: ..."` to clients.
 
-### 17.1. Chọn template qua allowlist
+### 17.1. Select Templates via Allowlist
 
 ~~~python
 TEMPLATE_VARIANTS = {
@@ -847,24 +847,24 @@ def server_template_for_variant(value: str) -> str:
     return TEMPLATE_VARIANTS[value]
 ~~~
 
-Nếu template name đến từ user lựa chọn, nó chỉ được map tới **những artifacts được code cho phép**, không nối với directory path. Trường hợp user có template riêng, dùng **server-side template ID → authorized stored artifact**, không arbitrary filesystem path.
+If template names come from user selection, map them strictly to **code-approved artifacts**, never concatenating directory paths. Where users have custom templates, map **server-side template IDs → authorized stored artifacts**, never arbitrary filesystem paths.
 
-### 17.2. Không đưa internal path vào validation error
+### 17.2. Never Put Internal Paths Into Validation Errors
 
-Nếu client gửi `variant="unknown"`, có thể trả `INVALID_DOCUMENT_OPTIONS`. Không trả danh sách **các template riêng tư** hoặc file search paths mà engine đã thử.
+If a client sends `variant="unknown"`, return `INVALID_DOCUMENT_OPTIONS`. Never return a list of **private templates** or file search paths the engine tried.
 
-### 17.3. Partial path an toàn không thay isolation
+### 17.3. Safe Partial Paths Do Not Replace Isolation
 
-Ngay cả template được chọn qua allowlist vẫn có thể chứa helper truy cập dữ liệu vượt quyền. Cần review **render context, include capabilities và execution policies**; lỗi không lộ path chỉ giải quyết confidentiality qua error, không bảo vệ toàn bộ SSTI.
+Even an allowlisted template can contain helpers accessing out-of-scope data. Review **render context, include capabilities, and execution policies**; hiding paths in errors only addresses error confidentiality, not full SSTI protection.
 
-## 18. Helpers, filters và lazy data access: nguyên nhân sâu của error leakage
+## 18. Helpers, Filters, and Lazy Data Access: Deep Causes of Error Leakage
 
-Template engine có thể gọi helper như `formatCurrency`, `renderAvatar`, `loadInvoiceLine` hoặc formatter tùy chọn. Lỗi từ helper có thể lan truyền và được engine bọc thành `TemplateError` kèm context.
+Template engines can invoke helpers such as `formatCurrency`, `renderAvatar`, `loadInvoiceLine`, or custom formatters. Helper errors can propagate and get wrapped by the engine into a `TemplateError` with context.
 
-### 18.1. Không đưa exception nội bộ vào một field của template
+### 18.1. Never Put Internal Exceptions Into Template Fields
 
 ~~~javascript
-// KHÔNG NÊN: biến error.message thành dữ liệu render.
+// AVOID: turning error.message into rendered data.
 try {
   model.payment = await loadPaymentDetails();
 } catch (err) {
@@ -872,39 +872,39 @@ try {
 }
 ~~~
 
-Nếu template sau đó hiển thị `model.payment`, nội dung exception có thể lộ URL, DB query hoặc token. **Output HTML escaping không ngăn lộ dữ liệu dưới dạng text**.
+If the template subsequently renders `model.payment`, exception contents can expose URLs, DB queries, or tokens. **HTML output encoding does not stop leaking data as text.**
 
-### 18.2. Dùng trạng thái nghiệp vụ cố định
+### 18.2. Use Fixed Business States
 
 ~~~javascript
 const model = {
   paymentStatus: "UNAVAILABLE",
-  paymentDisplay: "Chưa thể tải thông tin thanh toán."
+  paymentDisplay: "Unable to load payment details right now."
 };
 
-// Nếu helper lỗi, chỉ lưu reason code ở internal telemetry,
-// không copy raw exception thành public model.
+// If a helper fails, record only a reason code in internal telemetry;
+// never copy raw exceptions into the public model.
 ~~~
 
-### 18.3. Không gửi toàn bộ request object vào render context
+### 18.3. Never Pass the Entire Request Object Into Render Context
 
-Một pattern nguy hiểm là:
+A dangerous pattern is:
 
 ~~~text
 render(template, { request, session, user, app, config, db, ... })
 ~~~
 
-Nếu template source có thể bị user điều khiển hoặc một helper debug lấy `repr` của context, **nhiều capabilities/secrets được đặt rất gần dữ liệu thấp tin cậy**. Đưa vào template chỉ những **DTO fields cần thiết**, không toàn bộ service objects, session internals hoặc config.
+If template source can be user-controlled or a debug helper inspects `repr` of the context, **powerful capabilities/secrets sit right next to low-trust data**. Pass only the **necessary DTO fields** into templates, never full service objects, session internals, or configuration.
 
-### 18.4. Lỗi từ template engine không là nguồn quyền
+### 18.4. Template Engine Errors Are Not Authorization Sources
 
-Một helper hoặc policy có thể ném exception khi actor không có quyền. Error mapper phải giữ **authorization failure** như một quyết định quyền phù hợp; đừng “cứ render tiếp” bằng context đặc quyền, cũng đừng tiết lộ tài nguyên nào tồn tại qua raw exception.
+A helper or policy may throw an exception when an actor lacks permission. Error mappers must preserve **authorization failures** as proper permission decisions; never "just keep rendering" with a privileged context, nor disclose which resources exist via raw exceptions.
 
-## 19. Logging error details: dữ liệu chẩn đoán cũng có trust boundary
+## 19. Logging Error Details: Diagnostics Also Have a Trust Boundary
 
-Hệ thống nội bộ có thể cần giữ **loại lỗi, component, request ID, build version hoặc thông tin điều tra có chọn lọc**. Nhưng hệ log không mặc định là một kho chứa mọi secret được phép, nhất là trong hệ thống multi-tenant.
+Internal systems may need **error types, components, request IDs, build versions, or selective investigation info**. However, logging systems are not default vaults for every secret, especially in multi-tenant setups.
 
-### 19.1. Thiết kế sự kiện có allowlist
+### 19.1. Design Allowlisted Events
 
 ~~~json
 {
@@ -918,107 +918,107 @@ Hệ thống nội bộ có thể cần giữ **loại lỗi, component, request
 }
 ~~~
 
-`templateClass` trong ví dụ là **nhãn trừu tượng đã được phê duyệt**, không phải path của file. `schemaVersion` là metadata cho vận hành, không phải đầu vào tự do từ user.
+`templateClass` here is an **approved abstract label**, not a file path. `schemaVersion` is operational metadata, not free-form user input.
 
-### 19.2. Không log raw data theo mặc định
+### 19.2. Do Not Log Raw Data by Default
 
 ~~~python
-# KHÔNG NÊN:
+# AVOID:
 # logger.error("render error=%s input=%s context=%s", exc, body, ctx)
 ~~~
 
-Trong logs, encoded HTML/JSON strings vẫn có thể chứa PII. Không cần cả request body để biết một template renderer báo lỗi tại bước nào. Nếu cần điều tra đặc biệt, chọn **sampling/secure evidence workflow** với RBAC, retention, audit và secret handling.
+In logs, encoded HTML/JSON strings can still contain PII. You do not need the entire request body to know which step of a template renderer failed. When special investigation is needed, use **sampling/secure evidence workflows** with RBAC, retention, auditing, and secret handling.
 
-### 19.3. Log forging
+### 19.3. Log Forging
 
-Một exception message chứa ký tự xuống dòng, tab hoặc terminal controls có thể làm **text log lines** gây nhầm lẫn. Dùng structured logging, reject/truncate bất thường, tránh đưa raw untrusted string vào log formatter.
+An exception message containing newlines, tabs, or terminal control characters can confuse **text log lines**. Use structured logging, reject/truncate anomalies, and avoid feeding raw untrusted strings into log formatters.
 
-### 19.4. Log amplification và exception storms
+### 19.4. Log Amplification and Exception Storms
 
-Attacker có thể gửi nhiều inputs gây cùng lỗi để làm tăng disk/network logging chi phí cao hoặc khiến đội vận hành bỏ lỡ tín hiệu. Cần rate limiting, aggregation theo reason code, sampling và alert thresholds. **Không để chính lỗi template tạo ra hàng megabyte stack dump trên mỗi request**.
+Attackers can send many error-inducing inputs to drive up costly disk/network logging or drown out operational signals. Enforce rate limiting, aggregation by reason code, sampling, and alert thresholds. **Never let template errors emit megabytes of stack dumps per request.**
 
-### 19.5. Internal log không được công khai qua dashboard
+### 19.5. Internal Logs Must Not Leak Through Dashboards
 
-Một hệ log có UI HTML đôi khi hiển thị raw `message` bằng HTML sink. Nếu log viewer render exception như HTML, rủi ro có thể trở thành **stored XSS trong dashboard điều hành**. Log values phải được output-encoded theo UI sink như những dữ liệu chưa tin cậy khác.
+Logging systems with HTML UIs sometimes render raw `message` strings into HTML sinks. If a log viewer renders exceptions as HTML, the risk can become **stored XSS in the operations dashboard**. Log values must be output-encoded for the UI sink just like any other untrusted data.
 
-## 20. Tracing, APM và third-party error reporting
+## 20. Tracing, APM, and Third-Party Error Reporting
 
-Một agent tracing có thể tự thu:
+Tracing agents can automatically capture:
 
-- Request URL, headers, cookies, body.
-- SQL statement hoặc HTTP downstream URLs.
-- Exception message, stack và custom attributes.
-- Template/component name, rendering span tags.
+- Request URLs, headers, cookies, bodies.
+- SQL statements or downstream HTTP URLs.
+- Exception messages, stacks, and custom attributes.
+- Template/component names, rendering span tags.
 - User/tenant identifiers, session-related data.
 
-### 20.1. Thu thập ít hơn theo thiết kế
+### 20.1. Collect Less by Design
 
-Cấu hình **deny-by-default cho headers/body/locals**, và bật chỉ những fields được duyệt. Nếu một APM vendor mặc định thu exception messages, phải kiểm message đó có thể chứa template source, raw input hoặc secrets hay không.
+Configure **deny-by-default for headers/bodies/locals**, enabling only approved fields. If an APM vendor captures exception messages by default, verify whether those messages can contain template source, raw inputs, or secrets.
 
-### 20.2. Nhãn telemetry có cardinality phù hợp
+### 20.2. Keep Telemetry Labels Bounded in Cardinality
 
-Dùng `operation="invoice.render"` thay vì label `templatePath=<user-supplied-string>` hoặc `exceptionMessage=<dynamic-string>`. Cardinality vô hạn có thể làm tăng chi phí và vô tình lưu lại dữ liệu nhạy cảm qua metrics.
+Use `operation="invoice.render"` instead of `templatePath=<user-supplied-string>` or `exceptionMessage=<dynamic-string>`. Unbounded cardinality increases costs and inadvertently stores sensitive data in metrics.
 
-### 20.3. Phân quyền, retention và chuyển dữ liệu
+### 20.3. Permissions, Retention, and Data Transfers
 
-Báo cáo lỗi gửi cho third-party là một **data transfer**. Cần xem data classification, access control, retention, nơi lưu trữ và quy trình xóa. Che lỗi ở public HTML không đủ nếu raw context được tải lên một dịch vụ mà nhiều nhóm có thể truy cập.
+Sending error reports to third parties is a **data transfer**. Review data classification, access controls, retention, storage locations, and deletion processes. Masking errors in public HTML is inadequate if raw contexts are uploaded to a service accessible by many teams.
 
-### 20.4. Correlation ID giúp giảm nhu cầu public debug
+### 20.4. Correlation IDs Reduce the Need for Public Debugging
 
-Client có thể gửi `requestId` khi liên hệ hỗ trợ. Nội bộ dùng ID này tra một **bản ghi đã giảm thiểu** rồi chẩn đoán tiếp qua công cụ được phân quyền. Không cần bắt client đính kèm screenshot chứa raw stack trace.
+Clients can provide `requestId` when contacting support. Internally, support uses that ID to look up a **minimized record** and diagnose further via authorized tools—without asking clients to attach screenshots of raw stack traces.
 
-## 21. Error fallback không phụ thuộc chính template engine đang lỗi
+## 21. Error Fallbacks Must Not Depend on the Failing Template Engine
 
-Nếu template engine không render được vì loader, config hoặc dependency hỏng, ứng dụng có thể vào vòng lặp:
+If the template engine fails due to broken loaders, configs, or dependencies, the app can enter a loop:
 
 ~~~text
 render invoice.html -> error
-  -> render error.html bằng cùng engine -> error
-  -> render secondary-error.html bằng cùng engine -> error
+  -> render error.html with same engine -> error
+  -> render secondary-error.html with same engine -> error
   -> unhandled exception / debug trace
 ~~~
 
-### 21.1. Nguyên tắc fallback độc lập
+### 21.1. Independent Fallback Principles
 
-Một **last-resort fallback** nên:
+A **last-resort fallback** should:
 
-- Không cần load template, compile expression hoặc gọi helper.
-- Không cần database, cache hoặc network để dựng nội dung.
-- Không chứa `exception.message`, path, stack, code frame hoặc context.
-- Có body **tĩnh, nhỏ, đã kiểm tra**; đúng Content-Type/encoding.
-- Không cho client tùy ý chọn locale/theme/template path.
-- Không tự lặp retry/render khi fallback lỗi.
-- Có error code ổn định và correlation ID nếu encoder hỗ trợ an toàn.
+- Require no template loading, expression compilation, or helper calls.
+- Require no database, cache, or network calls to build content.
+- Contain no `exception.message`, paths, stacks, code frames, or context.
+- Have a **static, small, verified** body with the right `Content-Type`/encoding.
+- Never allow clients to choose arbitrary locales/themes/template paths.
+- Never loop retries/renders when the fallback fails.
+- Include a stable error code and correlation ID if the encoder handles it safely.
 
-### 21.2. Ví dụ HTML và JSON fallback
+### 21.2. HTML and JSON Fallback Examples
 
 ~~~javascript
 const SAFE_HTML_ERROR =
-  '<!doctype html><html lang="vi"><meta charset="utf-8">' +
-  '<title>Không thể hoàn thành yêu cầu</title>' +
-  '<body><h1>Không thể hiển thị nội dung</h1></body></html>';
+  '<!doctype html><html lang="en"><meta charset="utf-8">' +
+  '<title>Unable to complete request</title>' +
+  '<body><h1>Unable to display content</h1></body></html>';
 
 const SAFE_JSON_ERROR = {
   error: {
     code: "DOCUMENT_RENDER_UNAVAILABLE",
-    message: "Không thể tạo tài liệu lúc này."
+    message: "Unable to generate the document right now."
   }
 };
 ~~~
 
-Hai đối tượng trên do code sở hữu, không có biến từ exception. Khi gửi JSON, dùng serializer chuẩn, không tự nối chuỗi. Nếu cần `requestId`, lấy ID do hạ tầng tin cậy cấp và đưa vào đúng encoder.
+Both objects are code-owned and contain no exception variables. When sending JSON, use a standard serializer rather than string concatenation. If `requestId` is needed, take an ID issued by trusted infrastructure and pass it through the proper encoder.
 
-### 21.3. Nếu ngay cả error middleware thất bại
+### 21.3. What If Even Error Middleware Fails?
 
-Kiến trúc cần một **boundary ngoài cùng** như HTTP server/proxy có thể trả lỗi tối giản hoặc đóng kết nối. Không mặc định exception handler tự bắt lỗi của chính nó. Test các trường hợp **error handler throws, static fallback unavailable, stream already committed** và logger failure.
+The architecture needs an **outermost boundary** such as an HTTP server/proxy capable of returning a minimal error or closing the connection. Never assume an exception handler automatically catches its own errors. Test **error handler throws, static fallback unavailable, stream already committed**, and logger failures.
 
-### 21.4. Không personalization ở fallback cuối cùng
+### 21.4. No Personalization in Last-Resort Fallbacks
 
-Một trang lỗi lấy username/document title hoặc theme từ DB có thể **gây thêm lỗi hoặc tiết lộ dữ liệu** khi hệ thống đang bất ổn. Last-resort fallback nên không phụ thuộc dữ liệu người dùng.
+An error page fetching usernames, document titles, or themes from a DB can **trigger cascading failures or leak data** while the system is unstable. Last-resort fallbacks must not depend on user data.
 
-## 22. Cache, HTTP headers và reverse proxy khi render lỗi
+## 22. Caching, HTTP Headers, and Reverse Proxies on Render Errors
 
-### 22.1. Chống lưu trang lỗi không mong muốn
+### 22.1. Prevent Unwanted Caching of Error Pages
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -1027,30 +1027,30 @@ Content-Type: text/html; charset=utf-8
 X-Content-Type-Options: nosniff
 ~~~
 
-`Cache-Control: no-store` giảm nguy cơ browser/proxy lưu response; không thay **CDN cache key, authentication và cache policy** cho dữ liệu cá nhân hóa. `nosniff` không sửa việc lộ stack trong body.
+`Cache-Control: no-store` reduces the chance of browsers/proxies storing error responses; it does not replace **CDN cache keys, authentication, and cache policies** for personalized data. `nosniff` does not fix leaking stacks in the body.
 
-### 22.2. Đổi Content-Type không giấu được nội dung
+### 22.2. Changing `Content-Type` Does Not Hide Content
 
-`text/plain` có thể khiến browser không parse HTML, nhưng nếu body còn `template path` hoặc traceback thì **thông tin vẫn công khai dưới dạng text**. Phải **loại thông tin nhạy cảm**, không chỉ đổi MIME type.
+`text/plain` stops browsers from parsing HTML, yet if the body still holds a `template path` or traceback, **the information remains publicly readable as text**. You must **remove sensitive information**, not merely switch MIME types.
 
-### 22.3. Proxy cũng có error page
+### 22.3. Proxies Also Have Error Pages
 
-Reverse proxy/CDN có thể thay backend 500 bằng error page riêng. Review **upstream hostnames, server signatures, internal headers, config debug** và caching. Ứng dụng mask đúng nhưng proxy tiết lộ đường nội bộ vẫn là một gap.
+Reverse proxies/CDNs may replace backend 500s with their own error pages. Audit **upstream hostnames, server signatures, internal headers, debug configs**, and caching. An app masking properly while a proxy leaks internal paths remains a gap.
 
-### 22.4. Không đưa exception vào redirect URL
+### 22.4. Never Put Exceptions Into Redirect URLs
 
 ~~~text
-KHÔNG NÊN:
+AVOID:
   /error?reason=<raw exception message>
 ~~~
 
-Query strings có thể nằm trong history, logs, referrer hoặc analytics. Nếu cần redirect, chỉ gửi **stable public code và opaque reference** với URL encoding đúng.
+Query strings end up in browser history, logs, referrers, and analytics. When redirecting, send only **stable public codes and opaque references** with proper URL encoding.
 
-## 23. HTML, JSON, GraphQL và các kênh hiển thị lỗi
+## 23. HTML, JSON, GraphQL, and Other Error Channels
 
 ### 23.1. HTML
 
-Dùng **static/approved error markup**. Không nhúng traceback vào `<pre>` hoặc HTML comment: HTML comment vẫn được người dùng đọc trong page source.
+Use **static/approved error markup**. Never embed tracebacks in `<pre>` tags or HTML comments: HTML comments are still readable in page source.
 
 ### 23.2. JSON
 
@@ -1058,17 +1058,17 @@ Dùng **static/approved error markup**. Không nhúng traceback vào `<pre>` ho�
 {
   "error": {
     "code": "DOCUMENT_RENDER_UNAVAILABLE",
-    "message": "Không thể tạo tài liệu lúc này.",
+    "message": "Unable to generate the document right now.",
     "requestId": "req-example-003"
   }
 }
 ~~~
 
-JSON serializer tách string khỏi JSON syntax, nhưng frontend vẫn phải hiển thị lỗi bằng **textContent/escaped interpolation**, không `innerHTML`.
+JSON serializers separate strings from JSON syntax, yet frontends must still render errors via **`textContent`/escaped interpolation**, never `innerHTML`.
 
-### 23.3. GraphQL errors
+### 23.3. GraphQL Errors
 
-GraphQL errors thường có `message` và có thể chứa `extensions`. Không đẩy `TemplateError.message` hoặc nested stack vào các trường ấy:
+GraphQL errors normally carry `message` and may include `extensions`. Never push `TemplateError.message` or nested stacks into those fields:
 
 ~~~json
 {
@@ -1077,7 +1077,7 @@ GraphQL errors thường có `message` và có thể chứa `extensions`. Không
   },
   "errors": [
     {
-      "message": "Không thể tạo bản xem trước.",
+      "message": "Unable to generate preview.",
       "extensions": {
         "code": "DOCUMENT_RENDER_UNAVAILABLE"
       }
@@ -1086,59 +1086,59 @@ GraphQL errors thường có `message` và có thể chứa `extensions`. Không
 }
 ~~~
 
-Shape minh họa; schema nullability và execution semantics của API quyết định data/error thực tế. Không public `stacktrace`, `exception`, template path hoặc nested causes trong `extensions`.
+Illustrative shape; actual API schema nullability and execution semantics govern data/error layout. Never expose `stacktrace`, `exception`, template paths, or nested causes in `extensions`.
 
 ### 23.4. SSE/WebSocket
 
-Với response đã stream, không đổi HTTP status sau commit. Định nghĩa **error event/message** chỉ chứa code/request ID rồi cleanup/đóng theo protocol. Không broadcast raw stack cho cả channel/tenant khác.
+For already-streamed responses, HTTP status cannot change post-commit. Define an **error event/message** containing only code/request ID, then clean up/close per protocol. Never broadcast raw stacks to channels or other tenants.
 
-### 23.5. Email và thông báo hỗ trợ
+### 23.5. Emails and Support Notifications
 
-Email báo lỗi tài liệu không nên đính kèm raw template source/context. Dùng request ID và một công cụ điều tra được phân quyền thay vì đưa stack vào email dễ chuyển tiếp.
+Document failure emails should not attach raw template sources/contexts. Use a request ID and an authorized investigation tool rather than embedding stacks in easily forwarded emails.
 
-## 24. Authorization và tồn tại của tài nguyên
+## 24. Authorization and Resource Existence
 
-Render thường xảy ra sau khi chọn invoice, account, template hoặc theme. Nếu error mapper phản chiếu resource state, nó có thể trở thành **kênh enumeration**.
+Rendering often happens after selecting an invoice, account, template, or theme. If the error mapper reflects resource state, it can become an **enumeration channel**.
 
-### 24.1. Ví dụ hai trường hợp cần chính sách giống nhau
+### 24.1. Two Cases Requiring Identical Policy
 
 ~~~text
-Case A: invoice 42 tồn tại nhưng thuộc tenant B
-Case B: invoice 42 không tồn tại
+Case A: invoice 42 exists but belongs to tenant B
+Case B: invoice 42 does not exist
 ~~~
 
-Nếu sự tồn tại là thông tin nhạy cảm, public outcome có thể phải thống nhất theo policy (ví dụ 404 trong cả hai). Không trả “Invoice 42 belongs to B” hoặc “B's partial not available”. Xem xét **status, body, headers và timing**, nhưng không hứa timing tuyệt đối đồng nhất nếu chưa được thiết kế.
+If existence is sensitive, public outcomes must be unified per policy (e.g., 404 in both cases). Never return "Invoice 42 belongs to B" or "B's partial not available". Review **status, body, headers, and timing**, without promising strictly constant timing unless specifically engineered.
 
-### 24.2. Authorize trước khi load/compile template riêng
+### 24.2. Authorize Before Loading/Compiling Custom Templates
 
-Nếu client gửi template ID:
+If the client submits a template ID:
 
 1. Authenticate actor.
-2. Lookup template trong tenant/resource scope được phép.
-3. Authorize **read/edit/preview** theo operation.
-4. Chỉ load/compile template đã được phép.
-5. Lỗi unauthorized không trả loader paths/source code.
-6. Logs/diagnostics cũng chịu kiểm soát theo tenant.
+2. Look up template within allowed tenant/resource scope.
+3. Authorize **read/edit/preview** for the operation.
+4. Load/compile only authorized templates.
+5. Unauthorized errors must never return loader paths/source code.
+6. Logs/diagnostics remain tenant-access-controlled.
 
-### 24.3. Template loading không thay authorization
+### 24.3. Template Loading Does Not Replace Authorization
 
-Một lỗi missing partial không chứng minh không có data leakage: ứng dụng có thể đã fetch, log hoặc gửi một phần dữ liệu trước lỗi. Error handling phải được đặt cùng **data authorization** và response lifecycle.
+A missing-partial error does not prove no data leaked: the application may have fetched, logged, or sent partial data before erroring. Error handling must align with **data authorization** and the response lifecycle.
 
-## 25. Localization, branding và template variants
+## 25. Localization, Branding, and Template Variants
 
-App đa ngôn ngữ hoặc thương hiệu có thể chọn template theo `locale` và `theme` từ input.
+Multilingual or multi-brand apps may pick templates based on `locale` and `theme` inputs.
 
-### 25.1. Không dùng raw input để ghép đường dẫn template
+### 25.1. Never Concatenate Raw Input Into Template Paths
 
 ~~~javascript
-// KHÔNG NÊN:
+// AVOID:
 const view = "templates/" + req.query.locale + "/" +
              req.query.theme + "/invoice";
 ~~~
 
-Dù server cuối cùng trả generic error, **arbitrary template path resolution** vẫn có thể tạo path traversal, resource probing hoặc unauthorized template selection.
+Even if the server ultimately returns a generic error, **arbitrary template path resolution** enables path traversal, resource probing, or unauthorized template selection.
 
-### 25.2. Map giá trị được phép
+### 25.2. Map Permitted Values
 
 ~~~javascript
 const ALLOWED = {
@@ -1153,94 +1153,94 @@ function selectInvoiceTemplate(locale, theme) {
 }
 ~~~
 
-Chỉ có **server-owned constants** được gửi đến loader. Không phản chiếu `"tried paths"` hoặc tên partial nội bộ khi value không được hỗ trợ.
+Only **server-owned constants** reach the loader. Never reflect `"tried paths"` or internal partial names when a value is unsupported.
 
-### 25.3. Static fallback locale
+### 25.3. Static Fallback Locale
 
-Nếu không tìm được bản lỗi theo locale được duyệt, dùng **static default language** đã đóng gói trong app. Đừng cho error page tự động dò hàng trăm template paths hoặc gọi CMS/network khi renderer đang lỗi.
+If an error page cannot be found for the approved locale, use a **static default language** bundled in the app. Never let an error page probe hundreds of template paths or call a CMS/network when the renderer is failing.
 
-## 26. Email, PDF và background jobs: lỗi template có thể lưu lại
+## 26. Email, PDF, and Background Jobs: Template Errors Can Persist
 
-Một worker tạo email/PDF có thể lưu error text vào database rồi job-status API trả lại sau đó. Đây là **second-order disclosure path**.
+An email/PDF worker can store error text in a database that a job-status API returns later. This is a **second-order disclosure path**.
 
-### 26.1. Chia public và restricted fields
+### 26.1. Separate Public and Restricted Fields
 
 ~~~text
 render_jobs:
   id, tenant_id, actor_id, status = FAILED
   public_reason_code = DOCUMENT_RENDER_UNAVAILABLE
   correlation_id = ...
-  restricted_diagnostic_ref = ...  # Chỉ nội bộ
+  restricted_diagnostic_ref = ...  # Internal only
 ~~~
 
-**Không lưu `exception.message` nguyên văn làm public_error_message**. Một worker có quyền rộng không được tự đưa toàn bộ stack/context cho người tạo job.
+**Never save verbatim `exception.message` as `public_error_message`**. A broad-privilege worker must not pass full stacks/contexts back to the job creator.
 
-### 26.2. Webhooks cho đối tác
+### 26.2. Partner Webhooks
 
-Webhook failure body chỉ nên chứa **approved reason code và reference ID**, không internal template path. Một webhook có thể được partner lưu vào logs hoặc gửi tiếp cho hệ thống khác.
+Webhook failure payloads should contain only **approved reason codes and reference IDs**, never internal template paths. Partners may log webhooks or forward them to downstream systems.
 
-### 26.3. HTML-to-PDF renderer
+### 26.3. HTML-to-PDF Renderers
 
-Lỗi có thể chứa local asset path, internal URL hoặc browser console messages. Không phản chiếu chúng vào API tải PDF; dùng **network/file isolation, asset URL policy, quotas** và generic error mapping.
+Errors can contain local asset paths, internal URLs, or browser console messages. Never reflect them in PDF download APIs; enforce **network/file isolation, asset URL policies, quotas**, and generic error mapping.
 
-### 26.4. Retry có chọn lọc
+### 26.4. Selective Retries
 
-Lỗi syntax deterministic thường **không được giải quyết bằng retry cùng template**. Chỉ retry những lỗi tạm thời phù hợp và idempotent, với backoff, max attempts và dead-letter/quarantine.
+Deterministic syntax errors are usually **not resolved by retrying the same template**. Retry only appropriate transient, idempotent failures with backoff, max attempts, and dead-letter/quarantine queues.
 
-## 27. Resource limits cho lỗi và debug feedback
+## 27. Resource Limits for Errors and Debug Feedback
 
-Error handling cũng tiêu thụ CPU/RAM/network: dựng traceback, serialize context, gửi telemetry, render fallback và retry.
+Error handling also consumes CPU/RAM/network: building tracebacks, serializing context, sending telemetry, rendering fallbacks, and retrying.
 
-### 27.1. Ngân sách trước render
+### 27.1. Pre-Render Budgets
 
-- Max template source bytes nếu user được phép tạo mẫu.
-- Max include/partial depth và recursion.
+- Max template source bytes if users can author templates.
+- Max include/partial depth and recursion.
 - Max rendered output bytes.
-- CPU/wall-clock/memory quota của worker.
-- Max preview requests/actor/tenant.
-- Giới hạn DB/network/filesystem helpers.
-- Rate, concurrency và error telemetry quotas.
+- Worker CPU/wall-clock/memory quotas.
+- Max preview requests per actor/tenant.
+- Limits on DB/network/filesystem helpers.
+- Error telemetry rate, concurrency, and quotas.
 
-### 27.2. Feedback editor cũng phải bounded
+### 27.2. Editor Feedback Must Also Be Bounded
 
-Nếu trả line/column cho user-owned template, giới hạn số diagnostics, độ dài snippets và số lần preview. Không trả toàn bộ source file hoặc environment variables trong error body.
+When returning line/column for user-owned templates, cap diagnostic counts, snippet lengths, and preview frequency. Never return entire source files or environment variables in error bodies.
 
-### 27.3. Ví dụ log amplification
+### 27.3. Log Amplification Example
 
 ~~~text
-1000 lỗi/giây × 100 KB trace/context
-  = 100 MB/giây log chưa kể overhead
+1,000 errors/sec × 100 KB trace/context
+  = 100 MB/sec of logs excluding overhead
 ~~~
 
-Phép tính chỉ minh họa. Attacker không cần nhìn được stack để gây **log amplification, alert fatigue** hoặc tăng chi phí APM.
+Illustrative arithmetic only. Attackers do not need to see stacks to trigger **log amplification, alert fatigue**, or inflated APM bills.
 
-### 27.4. HTTP timeout không hủy server render mặc định
+### 27.4. HTTP Timeouts Do Not Cancel Server Renders by Default
 
-Nếu client ngắt kết nối nhưng worker vẫn chạy, CPU hoặc privileges có thể tiếp tục bị sử dụng. Cần cancellation thực sự ở worker/engine hoặc process isolation nếu engine không có giới hạn đáng tin.
+If a client disconnects while a worker keeps running, CPU and privileges continue executing. Enforce true cancellation in workers/engines or process isolation when engines lack reliable bounds.
 
-## 28. Debug mode theo môi trường
+## 28. Environment-Specific Debug Modes
 
-| Môi trường | Mục đích | Chính sách |
+| Environment | Purpose | Policy |
 | --- | --- | --- |
-| Developer local | Debug trên máy đáng tin và dữ liệu giả. | Detailed diagnostics chỉ trong phạm vi riêng. |
-| CI/tests | Chạy test và kiểm regression. | Controlled logs, public response luôn generic. |
-| Staging | Tái hiện production. | Không public debugger; dùng dữ liệu giả/đã giảm thiểu. |
-| Production | Phục vụ khách và xử lý sự cố. | Minimal public error, restricted logs, no interactive debugger. |
-| Support tools | Tra cứu bằng request ID. | RBAC, audit, expiry và data minimization. |
+| Developer local | Debug on trusted machine with synthetic data. | Detailed diagnostics restricted locally. |
+| CI/tests | Run tests and regression checks. | Controlled logs; public responses remain generic. |
+| Staging | Mirror production. | No public debuggers; synthetic/minimized data. |
+| Production | Serve customers and handle incidents. | Minimal public errors, restricted logs, no interactive debugger. |
+| Support tools | Lookup via request ID. | RBAC, auditing, expiry, and data minimization. |
 
-### 28.1. DEBUG không chỉ là một flag
+### 28.1. `DEBUG` Is More Than One Flag
 
-Cần review: Flask debugger; Express default error handler; Spring error attributes; SSR dev overlay/source maps; APM capture locals/headers/body; reverse proxy debug pages; feature flags. Một ứng dụng có `DEBUG=false` nhưng upstream trả traceback vẫn có thể lộ dữ liệu.
+Review: Flask debuggers; Express default error handlers; Spring error attributes; SSR dev overlays/source maps; APM capture of locals/headers/bodies; reverse proxy debug pages; feature flags. An app with `DEBUG=false` can still leak data if an upstream layer emits tracebacks.
 
-### 28.2. Không bật debug bằng header do client tự gửi
+### 28.2. Never Enable Debug via Client-Supplied Headers
 
-Header như `X-Debug: true` không chứng minh caller là developer. Nếu có luồng diagnostic privileged, phải có **authentication, authorization, mạng riêng và audit**.
+Headers like `X-Debug: true` do not prove the caller is a developer. Privileged diagnostic flows require **authentication, authorization, private networking, and auditing**.
 
-### 28.3. Staging có thể vẫn chứa dữ liệu nhạy cảm
+### 28.3. Staging Can Still Hold Sensitive Data
 
-Không dùng production secrets/customer records thật để debug nếu môi trường không có protections tương đương. Một trace từ staging vẫn là disclosure nếu chứa dữ liệu nhạy cảm.
+Never use real production secrets/customer records for debugging if the environment lacks equivalent protections. A trace from staging is still a disclosure if it contains sensitive data.
 
-## 29. Quy trình code review xử lý lỗi template
+## 29. Template Error-Handling Code Review Flow
 
 ~~~text
 Untrusted request / stored input
@@ -1264,35 +1264,35 @@ Successful response         |           |
                      with RBAC          no path/source/stack
 ~~~
 
-### 29.1. Câu hỏi reviewer cần trả lời
+### 29.1. Questions Reviewers Must Answer
 
-1. Ai có thể sửa template source, template ID, helpers và context values?
-2. Template có được chọn qua allowlist hoặc authorized ID không?
-3. Có truyền request/session/config/db objects vào render context không?
-4. Exception có thể phát sinh ở loader, parser, helper, DB, serializer và stream?
-5. Có nơi nào gửi `err.message`, `error.stack`, raw AST, code frame hoặc context không?
-6. Fallback có phụ thuộc cùng engine/DB/network đang lỗi không?
-7. Nếu response đã commit, handler có append raw diagnostics không?
-8. Logs/APM có capture local variables/body/headers/SQL/URL không?
-9. Có lưu exception vào job status, email hoặc webhook public không?
-10. Client/editor có chỉ nhận diagnostics của template **thuộc quyền mình** không?
-11. Frontend có render public error message bằng `innerHTML` không?
-12. Status/cache/error proxy có làm rò thêm thông tin không?
-13. Negative tests có kiểm **response cuối cùng và zero unexpected side effects** không?
+1. Who can modify template source, template IDs, helpers, and context values?
+2. Are templates chosen via an allowlist or authorized IDs?
+3. Are request/session/config/db objects passed into render contexts?
+4. Where can exceptions arise across loaders, parsers, helpers, DBs, serializers, and streams?
+5. Does anything emit `err.message`, `error.stack`, raw ASTs, code frames, or contexts?
+6. Do fallbacks depend on the same failing engine, DB, or network?
+7. Once a response commits, do handlers avoid appending raw diagnostics?
+8. Do logs/APM capture local variables, bodies, headers, SQL, or URLs?
+9. Are exceptions stored in job statuses, emails, or public webhooks?
+10. Do clients/editors receive diagnostics solely for templates **they own**?
+11. Does the frontend render public error messages via `innerHTML`?
+12. Can statuses, caching, or error proxies leak extra information?
+13. Do negative tests verify **final responses and zero unexpected side effects**?
 
-### 29.2. Kiểm exception causes và lỗi bọc lồng nhau
+### 29.2. Check Exception Causes and Nested Wrappers
 
-Một `TemplateError` có thể bọc lỗi SQL/URL/file. Nếu handler truy cập `cause.message` hoặc `innerError` để “hữu ích hơn”, có thể lộ hệ thống phía dưới. Không đưa nested causes/stack vào public response.
+A `TemplateError` can wrap SQL/URL/file errors. If a handler inspects `cause.message` or `innerError` to be "more helpful", it can expose underlying systems. Keep nested causes/stacks out of public responses.
 
-### 29.3. Không dựa vào format exception hiện tại
+### 29.3. Do Not Depend on Current Exception Formatting
 
-Nâng cấp framework có thể đổi message từ “Render failed” thành “Failed in template path X line Y”. **Không bao giờ dùng raw message làm public error contract**; mapping qua reason code mới bền vững.
+Framework upgrades can alter messages from "Render failed" to "Failed in template path X line Y". **Never rely on raw messages as a public error contract**; map through reason codes for durability.
 
-## 30. Case study: lỗi render hóa đơn làm lộ cấu trúc backend
+## 30. Case Study: Invoice Rendering Error Exposes Backend Structure
 
-Một sản phẩm SaaS cho khách xem hóa đơn qua `GET /invoices/{id}/html`. Server dùng template nội bộ, truyền vào một object `invoice`, thông tin người xem và các formatters.
+A SaaS product lets customers view invoices via `GET /invoices/{id}/html`. The server uses an internal template, passing an `invoice` object, viewer details, and formatters.
 
-### 30.1. Luồng có vấn đề
+### 30.1. Problematic Flow
 
 ~~~text
 Client requests invoice ID
@@ -1303,116 +1303,116 @@ Client requests invoice ID
   -> handler returns "<pre>" + exception.stack + "</pre>"
 ~~~
 
-Một lỗi helper có thể không liên quan đến SSTI, nhưng response sẽ lộ **đường dẫn, template file, line, helper name và cả field name nhạy cảm**. Nếu stack/message được lấy một phần từ `invoice.payment` hoặc input client, việc chèn vào HTML bằng string còn có thể thành **XSS qua error page**.
+A helper error unrelated to SSTI still exposes **paths, template filenames, line numbers, helper names, and even sensitive field names**. If the stack/message incorporates part of `invoice.payment` or client input, raw string concatenation into HTML can also create **XSS via the error page**.
 
-### 30.2. Kiểm soát tối thiểu cần có
+### 30.2. Minimum Required Controls
 
-1. Xác thực actor và **authorize invoice theo tenant/resource** trước render.
-2. Template source do server chọn, không ghép path từ `id`/`theme`.
-3. Context DTO chỉ chứa fields mà trang được phép hiển thị; không chứa raw payment token.
-4. Helpers không truy cập arbitrary service object do template lựa chọn.
-5. Render-before-send khi hợp lý, có output/time budget.
-6. Bắt lỗi và map sang `DOCUMENT_RENDER_UNAVAILABLE`, **không copy exception message**.
-7. Gửi HTML fallback tĩnh với HTTP status phù hợp.
-8. Ghi log với request ID, operation label và reason code; không raw invoice/context.
-9. Đảm bảo API/GraphQL/job status hoặc email thông báo không xuất stack qua đường khác.
-10. Thêm regression test cho helper failure, cache headers và zero raw error details.
+1. Authenticate actor and **authorize the invoice by tenant/resource** before rendering.
+2. Select template source server-side, never concatenating paths from `id`/`theme`.
+3. Context DTO includes only fields the page is permitted to show; never raw payment tokens.
+4. Helpers never access arbitrary service objects selected by the template.
+5. Render-before-send where reasonable, with output/time budgets.
+6. Catch errors and map to `DOCUMENT_RENDER_UNAVAILABLE`, **never copying exception messages**.
+7. Return a static fallback HTML page with an appropriate HTTP status.
+8. Log with request ID, operation label, and reason code; never raw invoices/context.
+9. Ensure API/GraphQL/job status or notification emails do not emit stacks via side channels.
+10. Add regression tests for helper failures, cache headers, and zero raw error details.
 
-### 30.3. Khi user có quyền chỉnh template hóa đơn riêng
+### 30.3. When Users Can Edit Their Own Invoice Templates
 
-Bài toán thay đổi: user có thể cần dòng/cột lỗi trong source template do chính họ tạo. Điều đó **không cấp quyền** xem server partials hoặc context bí mật. Dùng editor/preview endpoint tách biệt với live invoice endpoint, sample data, template capabilities hạn chế và authorization theo template ID/version.
+The problem shifts: users may need line/column errors within template source they authored. That **grants no permission** to view server partials or secret context. Use an editor/preview endpoint separate from the live invoice endpoint, with sample data, restricted template capabilities, and template ID/version authorization.
 
-### 30.4. Bằng chứng kiểm thử
+### 30.4. Test Evidence
 
-Cho một fake helper ném exception chứa marker nội bộ:
+Have a fake helper throw an exception containing an internal marker:
 
 ~~~text
 marker = "INTERNAL_TEMPLATE_PATH_DO_NOT_DISCLOSE"
 ~~~
 
-Gọi endpoint bằng client test, kiểm:
+Call the endpoint with a test client and verify:
 
-- Response không chứa marker, exception class, path hoặc stack.
-- HTTP status và Content-Type đúng; no-store khi phù hợp.
-- User không có quyền không thể ép lookup/render invoice thuộc tenant khác.
-- Log restricted có request ID và reason code; không chứa marker hoặc raw context.
-- Khi helper lỗi, hệ thống không tự bật raw template mode hoặc retry vô hạn.
-- Frontend hiển thị error code như text, không HTML.
+- The response contains no marker, exception class, path, or stack.
+- HTTP status and `Content-Type` match contract; `no-store` where applicable.
+- Unauthorized users cannot force lookup/rendering of another tenant's invoice.
+- Restricted logs contain the request ID and reason code, without the marker or raw context.
+- When helpers fail, the system does not fall back to raw template mode or infinite retries.
+- Frontend displays the error code as text, not HTML.
 
-Đây là **test với dữ liệu giả**, không cần chạy SSTI payload để chứng minh confidentiality của error path.
+This is a **test with synthetic data**, requiring no SSTI payloads to prove error-path confidentiality.
 
-## 31. Ma trận kiểm thử không lộ template detail
+## 31. Test Matrix for Not Exposing Template Details
 
-| Nguồn/lỗi | Tình huống kiểm thử | Kết quả cần chứng minh |
+| Source/Error | Test Scenario | Outcome to Prove |
 | --- | --- | --- |
-| Missing template | Tên template server-owned bị thiếu | Public error chung, không loader search paths. |
-| Missing partial | Include không tồn tại | Không tiết lộ partial/layout paths. |
-| Template syntax | Biểu thức lỗi trong artifact nội bộ | Không trả source/line/AST cho public user. |
-| Undefined variable | Template dùng field không tồn tại | Không lộ context keys hoặc object class. |
-| Helper exception | Helper ném lỗi có raw SQL | Không phản chiếu query/DB credentials. |
-| Upstream network | Helper fetch lỗi URL nội bộ | Không lộ hostname/headers/token. |
-| File permission | Loader không đọc được template asset | Không lộ filesystem path hoặc OS permission details. |
-| Custom filter | Filter có exception marker | Không đưa marker vào body/cache headers. |
-| Generic 500 | Exception không thuộc TemplateError | Outer error pipeline vẫn trả thông báo chung. |
-| Error handler failure | Fallback path ném exception | Không tạo recursion, không public traceback. |
-| Response committed | Partial HTML đã stream, rồi lỗi | Không append stack vào body. |
-| SSR component | Error boundary nhận stack | Fallback không hiển thị stack/source map. |
-| Debug flag | Client gửi `debug=1` | Không bật interactive debugger. |
-| Debug header | Client gửi `X-Debug: true` | Không tăng detail nếu thiếu quyền thực sự. |
-| Production overlay | Framework chạy production | Không public dev overlay/code frames. |
-| HTML error sink | API error chứa markup-like text | Frontend dùng escaped text, không raw HTML. |
-| JSON error | API trả JSON thất bại | Không có `stack`, `path`, `templateSource`. |
-| Problem Details | `detail`/extensions | Không copy raw exception. |
-| GraphQL errors | Resolver/template processing lỗi | Không đưa stack/context vào `extensions`. |
-| Job status | Worker tạo PDF thất bại | Public job error chỉ có code và ID. |
-| Email failure | Worker gửi email không được | Email/webhook không chứa raw template error. |
-| Authorization | Tenant A truy vấn template của B | Không có diagnostics/source của B. |
-| Missing vs hidden | Hai trạng thái existence nhạy cảm | Public responses theo policy nhất quán. |
-| User editor | User-owned template sai syntax | Chỉ trả sanitized/bounded line/column thuộc quyền. |
-| Server partial in editor | Lỗi phát sinh từ internal include | Không lộ server partial source. |
-| Preview context | User chỉnh template nhận mock data | Không thể xem live secrets/service objects. |
-| Context logging | Context chứa fake token marker | Log không ghi marker. |
-| APM collection | Agent capture arguments/locals | Secret fields không được thu thập. |
-| Trace access | User không có quyền support | Không mở internal diagnostics bằng request ID. |
-| Log forging | Message chứa newline/control chars | Structured logger không tạo records giả. |
-| Error storm | Nhiều malformed previews | Rate/error telemetry bounded. |
-| Cache | 500 trên endpoint cá nhân hóa | Không public-cache nhầm error. |
-| Redirect | Error được chuyển trang | Không đưa raw exception vào URL query. |
-| CSP | Trang lỗi render trong browser | CSP phù hợp; không coi CSP thay encoding. |
-| Code upgrade | Framework thay exception formatting | Public response vẫn ổn định. |
-| Third-party library | Renderer/logger đổi defaults | Tests phát hiện raw stack/arguments bị mở. |
-| Multi-consumer | Web, admin, PDF, email dùng cùng data | Mỗi error channel có contract đúng. |
+| Missing template | Server-owned template name missing | Generic public error, no loader search paths. |
+| Missing partial | Include does not exist | No partial/layout paths leaked. |
+| Template syntax | Broken expression in internal artifact | No source/line/AST returned to public users. |
+| Undefined variable | Template references missing field | No context keys or object classes leaked. |
+| Helper exception | Helper throws error with raw SQL | Query/DB credentials not reflected. |
+| Upstream network | Helper fetch fails on internal URL | No hostnames/headers/tokens leaked. |
+| File permission | Loader cannot read template asset | No filesystem paths or OS permissions leaked. |
+| Custom filter | Filter throws exception marker | Marker absent from body/cache headers. |
+| Generic 500 | Non-`TemplateError` exception | Outer error pipeline still returns generic message. |
+| Error handler failure | Fallback path throws exception | No recursion, no public traceback. |
+| Response committed | Partial HTML streamed, then errors | No stack appended to body. |
+| SSR component | Error boundary receives stack | Fallback displays no stack/source map. |
+| Debug flag | Client sends `debug=1` | Does not enable interactive debugger. |
+| Debug header | Client sends `X-Debug: true` | Does not increase detail without real privileges. |
+| Production overlay | Framework runs in production | No public dev overlay/code frames. |
+| HTML error sink | API error holds markup-like text | Frontend uses escaped text, never raw HTML. |
+| JSON error | API returns JSON failure | No `stack`, `path`, `templateSource`. |
+| Problem Details | `detail`/extensions | Raw exceptions not copied. |
+| GraphQL errors | Resolver/template processing fails | No stacks/context in `extensions`. |
+| Job status | PDF worker fails | Public job error has only code and ID. |
+| Email failure | Email worker fails | Email/webhook contains no raw template errors. |
+| Authorization | Tenant A queries B's template | No diagnostics/source from B. |
+| Missing vs. hidden | Two sensitive existence states | Public responses follow consistent policy. |
+| User editor | User-owned template syntax error | Only sanitized/bounded line/column within scope. |
+| Server partial in editor | Error occurs inside internal include | Server partial source not exposed. |
+| Preview context | Template editor gets mock data | Cannot inspect live secrets/service objects. |
+| Context logging | Context has fake token marker | Log does not record marker. |
+| APM collection | Agent captures args/locals | Secret fields not collected. |
+| Trace access | User without support rights | Cannot open internal diagnostics via request ID. |
+| Log forging | Message holds newlines/control chars | Structured logger creates no forged records. |
+| Error storm | Burst of malformed previews | Error rate/telemetry bounded. |
+| Cache | 500 on personalized endpoint | Error not accidentally public-cached. |
+| Redirect | Error redirects to error page | No raw exception in URL query. |
+| CSP | Error page renders in browser | Appropriate CSP; never substitutes for encoding. |
+| Code upgrade | Framework alters exception formatting | Public responses stay stable. |
+| Third-party library | Renderer/logger changes defaults | Tests catch raw stacks/args being exposed. |
+| Multi-consumer | Web, admin, PDF, email share data | Every error channel honors its contract. |
 
-### 31.1. Positive tests cũng quan trọng
+### 31.1. Positive Tests Matter Too
 
-- Người dùng thấy thông báo tiếng Việt dễ hiểu, không phải trang trắng.
-- Request ID được truyền đúng và có thể tìm trong hệ thống hỗ trợ.
-- API clients nhận mã lỗi ổn định để hiển thị/retry phù hợp.
-- User **được phép edit template** vẫn nhận syntax feedback của nguồn **do mình sở hữu**.
-- Lỗi thật được metrics/logs nội bộ ghi nhận mà không phải mở lại debug ở production.
-- Không có retry storm hoặc vô hạn error-handler recursion.
+- Users see clear, readable messages rather than blank pages.
+- Request IDs propagate properly and can be found in support tooling.
+- API clients receive stable error codes to display/retry appropriately.
+- Users **authorized to edit templates** still receive syntax feedback for source **they own**.
+- Real errors are captured by internal metrics/logs without turning on debug in production.
+- No retry storms or infinite error-handler recursion occur.
 
-### 31.2. Assert body không đủ
+### 31.2. Asserting on Body Alone Is Insufficient
 
-Một lỗi có thể không lộ trong HTML body nhưng xuất hiện ở **Response headers, redirect Location, cookies, GraphQL extensions, SSE events, log records, APM hoặc job status**. Integration tests cần kiểm **các kênh liên quan đến chức năng đang review**.
+An error may stay out of HTML bodies yet surface in **response headers, redirect `Location`, cookies, GraphQL extensions, SSE events, log records, APM, or job statuses**. Integration tests must cover **every channel relevant to the reviewed feature**.
 
-### 31.3. Kiểm lỗi ở trước/sau commit
+### 31.3. Test Failures Before and After Commit
 
-Dùng test fixture render failure **trước khi gửi bytes** và failure **sau khi streaming đã bắt đầu**. Với lỗi trước commit, kỳ vọng generic status/body; với lỗi sau commit, không thể thay status nhưng cần **không appending raw diagnostics và cleanup**.
+Use test fixtures for render failures **before sending bytes** and failures **after streaming starts**. Before commit, expect generic status/body; after commit, status cannot change, so verify **no raw diagnostics are appended and cleanup runs**.
 
-## 32. Unit tests: kiểm public error mapping không phản chiếu exception
+## 32. Unit Tests: Verify Public Error Mapping Does Not Reflect Exceptions
 
-Hãy tách **logic tạo public error contract** thành hàm nhỏ, có thể test với exception giả chứa dữ liệu nhạy cảm. Ví dụ Python data-only:
+Isolate **public error contract construction** into small functions testable against fake exceptions containing sensitive data. Data-only Python example:
 
 ~~~python
 from dataclasses import dataclass
 
 PUBLIC_MESSAGES = {
     "DOCUMENT_RENDER_UNAVAILABLE": (
-        "Không thể tạo tài liệu lúc này."
+        "Unable to generate the document right now."
     ),
     "INVALID_DOCUMENT_OPTIONS": (
-        "Tùy chọn tài liệu không hợp lệ."
+        "Invalid document options."
     ),
 }
 
@@ -1426,11 +1426,11 @@ def safe_public_error(
     code: str,
     request_id: str
 ) -> PublicError:
-    # Caller phải phân loại lỗi bằng server-owned code.
+    # Caller must classify error with a server-owned code.
     if code not in PUBLIC_MESSAGES:
         code = "DOCUMENT_RENDER_UNAVAILABLE"
 
-    # Correlation ID do trusted server middleware cấp.
+    # Correlation ID issued by trusted server middleware.
     if (type(request_id) is not str or
         len(request_id) > 64 or
         not request_id.isascii() or
@@ -1444,7 +1444,7 @@ def safe_public_error(
     )
 ~~~
 
-### 32.1. Unit tests cơ bản
+### 32.1. Basic Unit Tests
 
 ~~~python
 def test_public_error_has_no_technical_details():
@@ -1495,210 +1495,206 @@ def test_untrusted_request_id_is_rejected():
             raise AssertionError("Unsafe ID should be rejected")
 ~~~
 
-### 32.2. Giới hạn của ví dụ
+### 32.2. Example Limitations
 
-- `fake_internal_exception` là **test fixture**, không phải input chuyển vào mapper; đó chính là đặc tính muốn chứng minh.
-- Logic ví dụ không tạo HTTP response, status, headers hoặc logs; integration tests vẫn phải kiểm controller/error handler.
-- `request_id` do server cấp nên tránh tự lấy header request chưa kiểm; validation ở ví dụ bổ sung defense in depth, không thay provenance.
-- Một plain dataclass không phải HTML encoder; nếu hiển thị `message` hoặc ID trong HTML, vẫn dùng **text sink/escaped interpolation**.
+- `fake_internal_exception` is a **test fixture**, not an input passed into the mapper; that isolation is the property being demonstrated.
+- The logic produces no HTTP responses, statuses, headers, or logs; integration tests still must cover controllers/error handlers.
+- `request_id` is server-issued rather than taken from unvalidated request headers; validation here adds defense in depth without replacing provenance.
+- A plain dataclass is not an HTML encoder; when displaying `message` or IDs in HTML, still use **text sinks/escaped interpolation**.
 
-### 32.3. Test with spies/mocks
+### 32.3. Testing With Spies/Mocks
 
-Khi template syntax lỗi hoặc user không có quyền, cần test **số lượt gọi service/DB** và output. Không chỉ assert response 500. Với user không có quyền xem template, **không render source rồi mới quyết định cấm**.
+When template syntax fails or a user lacks permission, test **the number of service/DB calls** as well as output. Do not assert 500 alone. For unauthorized users, **never render source first and only later decide to forbid it**.
 
-### 32.4. Không đưa payload khai thác thật vào production test
+### 32.4. Do Not Put Live Exploit Payloads Into Production Tests
 
-Có thể chứng minh lỗi không lộ bằng một **marker nội bộ giả** trong exception. Không cần đưa SSTI gadget, live secret hoặc user PII vào test. Với giới hạn resource/DoS, dùng fixtures có hard budgets ở lab/staging.
+Non-disclosure can be proven with a **fake internal marker** in an exception. You do not need SSTI gadgets, live secrets, or user PII in tests. For resource/DoS limits, use hard-budgeted fixtures in labs/staging.
 
-## 33. Quy trình xử lý sự cố khi đã lộ template detail
+## 33. Incident Response When Template Details Have Leaked
 
-### 33.1. Phát hiện và xác định kênh lộ
+### 33.1. Detection and Identifying the Leak Channel
 
-Một báo cáo có thể là:
+Reports may look like:
 
-- Screenshot từ browser hiển thị stack/code frame.
-- JSON/GraphQL error có template path.
-- Job status hoặc email/webhook chứa context.
-- APM/logging tự động thu secrets.
-- CDN/proxy error page lộ upstream details.
+- Browser screenshots showing stacks/code frames.
+- JSON/GraphQL errors containing template paths.
+- Job statuses or emails/webhooks holding context.
+- APM/logging automatically capturing secrets.
+- CDN/proxy error pages revealing upstream details.
 
-Xác định **URL/operation, thời gian, environment, user scope và engine/framework version**. Không sao chép nguyên secret vào ticket/chat hoặc log mới.
+Identify the **URL/operation, timeframe, environment, user scope, and engine/framework version**. Never paste raw secrets into tickets, chats, or new logs.
 
-### 33.2. Khoanh vùng ban đầu
+### 33.2. Initial Containment
 
-1. Vô hiệu hóa public debug overlay/interactive console nếu còn bật.
-2. Bật generic error mapping hoặc static fallback ở vị trí đúng.
-3. Chặn xuất raw `message`/`stack`/`context` ra response.
-4. Nếu trace có PII/tokens, **giới hạn quyền xem và retention** của kênh đã lưu.
-5. Nếu có nghi vấn SSTI, **đánh giá template source provenance và privileges**, không chỉ che lỗi.
-6. Throttle những requests liên tục gây lỗi và bảo đảm logs không bị phình quá mức.
+1. Disable public debug overlays/interactive consoles if enabled.
+2. Enable generic error mapping or static fallbacks in the proper places.
+3. Block emitting raw `message`/`stack`/`context` in responses.
+4. If traces hold PII/tokens, **restrict viewing permissions and retention** on the storage channel.
+5. If SSTI is suspected, **assess template source provenance and privileges**, not only error masking.
+6. Throttle repeated error-triggering requests and ensure logs do not grow unboundedly.
 
-### 33.3. Xác định mức độ tác động
+### 33.3. Assessing Impact Scope
 
-- Lộ đường dẫn/framework metadata, hay đã lộ PII/secrets thật?
-- Nội dung có chứa data của tenant/user khác?
-- Có thông tin hỗ trợ SSRF, path traversal, SSTI hoặc privilege escalation?
-- Lỗi xảy ra trước hay sau commit/streaming?
-- CDN, browser, proxy, APM, logs hoặc webhook đã lưu/copy response chưa?
-- Có dấu hiệu attacker dùng feedback lặp lại hoặc thao tác khác theo sau không?
+- Did paths/framework metadata leak, or real PII/secrets?
+- Did content include another tenant's/user's data?
+- Did the leak reveal details aiding SSRF, path traversal, SSTI, or privilege escalation?
+- Did the failure happen before or after commit/streaming?
+- Did CDNs, browsers, proxies, APM, logs, or webhooks store/copy the response?
+- Are there signs an attacker leveraged iterative feedback or follow-on actions?
 
-### 33.4. Secret rotation và hỗ trợ nạn nhân
+### 33.4. Secret Rotation and Affected Party Support
 
-Nếu credentials/tokens thực sự đã lộ, cần **thu hồi/rotate** theo quy trình của tổ chức, xem xét session invalidation và điều tra truy cập ngoài quyền. Không tự khẳng định chỉ vì response đã đổi thành generic là secrets cũ an toàn trở lại.
+If credentials/tokens genuinely leaked, **revoke/rotate** them per organizational procedure, evaluate session invalidation, and investigate unauthorized access. Never claim old secrets became safe merely because responses switched to generic messages.
 
-### 33.5. Khắc phục bền vững
+### 33.5. Durable Remediation
 
-Sửa tận gốc **input-to-template boundary**, helper/context policy, safe fallback, logging/APM configuration và output sinks. Tạo regression tests trên **response thực, stored job status và monitoring**, không chỉ test một hàm xử lý lỗi.
+Fix the **input-to-template boundary**, helper/context policies, safe fallbacks, logging/APM configs, and output sinks at the root. Add regression tests across **actual responses, stored job statuses, and monitoring** rather than testing only a single error helper.
 
-### 33.6. Hậu kiểm
+### 33.6. Post-Incident Review
 
-Báo cáo sự cố nên ghi root cause, lộ dữ liệu gì, ai có thể truy cập, thời gian tồn tại, cách phát hiện, kiểm soát đã hoạt động và kế hoạch tránh tái diễn. Không đưa raw secrets vào báo cáo rộng rãi.
+Incident reports should document root cause, what leaked, who could access it, exposure window, detection method, functioning controls, and prevention plans. Never include raw secrets in broadly distributed reports.
 
-## 34. Những ngộ nhận phổ biến
+## 34. Common Misconceptions
 
-**“Template exception chỉ chứa một message ngắn.”** Không. Engine/framework có thể thêm path, line, source frame, nested cause hoặc context.
+**"Template exceptions only hold a short message."** False. Engines/frameworks can attach paths, lines, source frames, nested causes, or context.
 
-**“Trả `error.message` an toàn vì đã qua JSON serializer.”** Không. JSON serializer bảo vệ JSON syntax, không bảo vệ tính bí mật của nội dung.
+**"Returning `error.message` is safe because it went through a JSON serializer."** False. JSON serializers protect JSON syntax, not the confidentiality of content.
 
-**“Escape stack trace thành HTML entities là không còn lộ thông tin.”** Không. Stack vẫn hiện dưới dạng text; đây là confidentiality leak, không nhất thiết phải là XSS.
+**"Escaping a stack trace into HTML entities prevents information disclosure."** False. The stack remains readable as text; it is a confidentiality leak independent of XSS.
 
-**“Một HTTP 500 có stack là bình thường.”** Không ở public endpoint. Client cần error contract, không cần implementation internals.
+**"An HTTP 500 with a stack is normal."** Not on public endpoints. Clients need error contracts, not implementation internals.
 
-**“Ẩn stack trace sẽ sửa SSTI.”** Không. Nếu user input vẫn được compile thành template source hoặc context có capabilities nguy hiểm, nguyên nhân vẫn tồn tại.
+**"Hiding stack traces fixes SSTI."** False. If user input is still compiled into template source or contexts retain dangerous capabilities, the vulnerability persists.
 
-**“TemplateNotFound không nhạy cảm vì chỉ là tên file.”** Không luôn. Nó có thể tiết lộ internal paths, tenant artifacts hoặc feature names chưa công khai.
+**"`TemplateNotFound` is non-sensitive because it's just a filename."** Not always. It can disclose internal paths, tenant artifacts, or unreleased feature names.
 
-**“Mọi user được quyền preview đều xem được helper context.”** Không. Quyền chỉnh **mẫu mình sở hữu** khác quyền xem server source, customer PII hoặc secrets.
+**"Every user allowed to preview can see helper context."** False. Permission to edit **templates you own** differs from permission to inspect server source, customer PII, or secrets.
 
-**“Debug=1 ở query parameter là đủ phân quyền debug.”** Không. Client tự đặt flag không chứng minh quyền.
+**"`debug=1` in a query parameter is sufficient authorization for debugging."** False. Client-supplied flags do not prove authorization.
 
-**“Đặt DEBUG=false chắc chắn không còn trace.”** Không. Framework, middleware, SSR overlays, proxy và APM có thể có các kênh độc lập.
+**"Setting `DEBUG=false` guarantees no traces appear."** False. Frameworks, middleware, SSR overlays, proxies, and APM can have independent channels.
 
-**“Error page dùng cùng template engine luôn an toàn.”** Không. Nếu engine đang lỗi, error template có thể lỗi tiếp; cần last-resort static fallback.
+**"Error pages using the same template engine are always safe."** False. When the engine is failing, the error template can itself throw and fall back to a trace.
 
-**“Bắt mọi exception rồi trả 200 và chữ có lỗi là an toàn.”** Không. Status sai có thể khiến cache, monitoring và client hiểu nhầm kết quả.
+**"Not leaking in responses means not leaking anywhere."** False. Stacks can still land in logs, APM, emails, job statuses, or GraphQL extensions.
 
-**“Nếu response đã stream, có thể đổi lại status 500.”** Không sau commit. Cần protocol-level error handling/cleanup, không append traceback.
+**"Internal logs can hold anything."** False. Internal logs still involve RBAC, retention, multiple readers, and third-party agents; enforce data minimization.
 
-**“Không lộ trong response nghĩa là không lộ ở đâu.”** Không. Stack có thể nằm trong logs, APM, emails, job status hoặc GraphQL extensions.
+**"Regex-redacting `password`/`token` names is enough."** False. Secrets can sit under unfamiliar keys or nested values. Reducing collection is stronger.
 
-**“Log nội bộ có thể chứa mọi thứ.”** Không. Internal logs vẫn có RBAC, retention, nhiều người dùng và third-party agents; cần data minimization.
+**"Exception class names make good public error codes."** False. That couples the API to the framework and exposes implementation details.
 
-**“Redact bằng regex các tên password/token là đủ.”** Không. Secret có thể xuất hiện ở key không quen thuộc hoặc nested values. Hạn chế thu thập là phòng vệ tốt hơn.
+**"If an HTML fallback has no script, it needs no cache policy."** False. Error pages and upstream responses still require proper status/headers, especially in personalized flows.
 
-**“Exception class name nên là public error code.”** Không. Nó ràng buộc API vào framework và tiết lộ implementation.
+**"A correlation ID grants permission to view traces."** False. The ID aids lookup; traces require independent authorization.
 
-**“Nếu HTML fallback không có script thì không cần cache policy.”** Không. Error page và upstream responses vẫn phải có status/headers phù hợp, nhất là trong luồng cá nhân hóa.
+**"Syntax errors in user-owned templates must all be hidden."** Not necessarily. User editors can receive bounded, authorized line/column feedback on **their own source**, without exposing server partials/context.
 
-**“Correlation ID là quyền truy cập trace.”** Không. ID chỉ giúp lookup; trace cần authorization độc lập.
+**"Syntax errors should be retried until they succeed."** False. With the same source, syntax failures are deterministic; retrying wastes resources.
 
-**“Error có phần syntax của template user sở hữu thì phải giấu hết.”** Không nhất thiết. User editor có thể nhận line/column và feedback **giới hạn theo quyền và source của họ**, không lộ server partial/context.
+**"Changing to a generic exception message fixes past leaks."** False. Previously cached responses, traces, logs, or webhooks need assessment, revocation, and cleanup.
 
-**“Lỗi syntax nên retry tới khi thành công.”** Không. Với cùng source, syntax failure thường deterministic; retry tạo tải không cần thiết.
+**"No SSTI means public template errors are harmless."** False. Confidentiality/stack leaks and log XSS can exist independently of SSTI.
 
-**“Đổi exception message chung sẽ sửa lộ thông tin cũ.”** Không. Trace/response đã được cache, logs hoặc webhook trước đó cần đánh giá, thu hồi và cleanup phù hợp.
+**"GraphQL extensions can contain full debug objects because clients are developers."** False. Public extensions are still client-facing responses requiring an allowlist.
 
-**“Không có SSTI nghĩa là lỗi template công khai vô hại.”** Không. Confidentiality/stack disclosure và log XSS có thể tồn tại độc lập với SSTI.
+**"Email/PDF renderers don't need web error policies."** False. Worker errors surface via job statuses, emails, logs, webhooks, and admin UIs.
 
-**“GraphQL extensions có thể chứa full debug object vì client là lập trình viên.”** Không. Extensions public vẫn là dữ liệu gửi cho client, cần allowlist.
+## 35. Pre-Merge Checklist
 
-**“Email/PDF renderer không cần error policy web.”** Không. Worker errors có thể xuất qua job status, email, logs, webhooks và admin UI.
+1. **Source:** Who can control template source, template IDs, and data context?
+2. **Scope:** Is the actor authorized to view/edit/preview the selected template?
+3. **Selection:** Are only allowlists or authorized stored template IDs used—never raw paths?
+4. **Context:** Are session/config/db/service objects omitted when unneeded?
+5. **Secret minimization:** Does the render context exclude unnecessary tokens/PII?
+6. **Engine boundaries:** Is untrusted data prevented from compiling as source/expressions?
+7. **Autoescaping:** Do HTML templates use proper contextual escaping?
+8. **Error classes:** Are input, authorization, internal, and dependency failures separated?
+9. **Public codes:** Do clients receive stable business error codes rather than engine class names?
+10. **Public messages:** Do they omit raw exception messages, causes, and stacks?
+11. **Template paths:** Are file/partial/loader search paths hidden?
+12. **Source frames:** Are template sources, lines, and ASTs omitted from public endpoints?
+13. **Editor scope:** Are diagnostics limited to user-owned templates and bounded by permission?
+14. **Fallbacks:** Are last-resort pages independent of the engine, DB, and network?
+15. **Error handler recursion:** Are fallback and logger failures tested?
+16. **Response commit:** Do streaming failures avoid appending stacks and run cleanup?
+17. **Statuses:** Do 4xx/5xx match semantics without fake 200s?
+18. **Headers:** Are `Content-Type`, `Cache-Control`, `nosniff`, and proxy policies configured?
+19. **URL redirects:** Are raw error messages kept out of query strings?
+20. **JSON:** Do serializers emit only approved fields without `vars(exc)` or error spreading?
+21. **GraphQL:** Are `errors.message`/`extensions` masked without exception objects?
+22. **Frontend:** Do error messages go to text sinks rather than `innerHTML`?
+23. **SSR:** Are dev overlays and component stacks non-public?
+24. **Production debug:** Are interactive debuggers and source code frames disabled?
+25. **APM:** Are headers/bodies/locals/contexts with secrets excluded from auto-capture?
+26. **Logging:** Do logs use structured allowlisted fields without raw requests/stacks by default?
+27. **Log security:** Are RBAC, tenant segmentation, retention, redaction, and auditing enforced?
+28. **Log amplification:** Are error/telemetry rates and cost budgets enforced?
+29. **Background jobs:** Do public statuses/webhooks/emails exclude internal diagnostics?
+30. **PDF renderer:** Do errors omit filesystem/network URLs and credentials?
+31. **Retries:** Are deterministic template errors prevented from causing retry storms?
+32. **Resource budgets:** Are rendering, output size, preview rates, and worker cancellation bounded?
+33. **Authorization:** Do error details avoid leaking resource existence outside policy?
+34. **Parser/formatter upgrades:** Do regression tests catch framework exception format changes?
+35. **Negative tests:** Are internal markers absent from bodies, headers, logs, and job statuses?
+36. **Positive tests:** Do users see helpful messages and can support look up request IDs?
+37. **Incident readiness:** Are secret rotation, cache cleanup, and triage procedures defined?
+38. **Ownership:** Are clear owners assigned for public error contracts and restricted diagnostics?
 
-## 35. Checklist trước khi merge
+## 36. Self-Assessment Questions
 
-1. **Source:** Template source, template ID và data context có thể bị ai điều khiển?
-2. **Scope:** Actor có quyền xem/sửa/preview template được chọn không?
-3. **Selection:** Chỉ dùng allowlist hoặc authorized stored template ID, không raw path?
-4. **Context:** Không truyền session/config/db/service objects khi không cần?
-5. **Secret minimization:** Render context không có tokens/PII ngoài mục đích?
-6. **Engine boundaries:** Untrusted data không được compile như source/expression?
-7. **Autoescaping:** Template HTML dùng đúng contextual escaping?
-8. **Error classes:** Có phân biệt input/authorization/internal/dependency failures?
-9. **Public code:** Client nhận stable business error code, không engine class?
-10. **Public message:** Không chứa raw exception message/cause/stack?
-11. **Template paths:** Không lộ file/partial/loader search paths?
-12. **Source frames:** Không lộ template source, line/AST ở public endpoint?
-13. **Editor scope:** Chỉ trả diagnostics của user-owned template, bounded theo quyền?
-14. **Fallback:** Last-resort page độc lập engine/DB/network?
-15. **Error handler recursion:** Có test fallback và logger error?
-16. **Response commit:** Streaming failure không append stack và có cleanup?
-17. **Status:** 4xx/5xx đúng semantics, không trả 200 giả?
-18. **Headers:** Content-Type, Cache-Control, nosniff và proxy policy phù hợp?
-19. **URL redirects:** Không đưa raw error message vào query string?
-20. **JSON:** Serializer chỉ chứa approved fields; không `vars(exc)`/spread error?
-21. **GraphQL:** `errors.message/extensions` được mask, không chứa exception object?
-22. **Frontend:** Error message đi qua text sink, không `innerHTML`?
-23. **SSR:** Không có dev overlay hoặc component stack public?
-24. **Production debug:** Không interactive debugger hoặc source code frame?
-25. **APM:** Không tự thu headers/body/locals/context có secrets?
-26. **Logging:** Structured allowlist fields, không raw request/stack theo mặc định?
-27. **Log security:** RBAC, tenant segmentation, retention, redaction và audit?
-28. **Log amplification:** Rate/cost budget cho errors/telemetry?
-29. **Background jobs:** Public status/webhook/email không chứa internal diagnostics?
-30. **PDF renderer:** Error không lộ filesystem/network URLs/credentials?
-31. **Retry:** Deterministic template errors không bị retry storm?
-32. **Resource budget:** Rendering, output size, preview rate và worker cancellation bounded?
-33. **Authorization:** Không lộ existence của resource qua chi tiết lỗi ngoài policy?
-34. **Parser/formatter upgrades:** Có regression tests khi framework exception format đổi?
-35. **Negative tests:** Marker nội bộ không xuất ở body/headers/logs/job status?
-36. **Positive tests:** User thấy thông điệp hữu ích và support tra được request ID?
-37. **Incident readiness:** Có quy trình quay vòng secret, cache cleanup và triage?
-38. **Ownership:** Public error contract và restricted diagnostics có người chịu trách nhiệm?
+**Q1.** What does "not exposing template details" actually protect?
 
-## 36. Câu hỏi tự đánh giá
+**Answer:** It protects paths/source/line/ASTs, framework internals, stacks, helper exceptions, render contexts, and secrets/PII that may surface when a template fails. Clients receive safe error codes rather than internal details.
 
-**Câu 1.** “Không lộ template detail” thực chất bảo vệ thông tin gì?
+**Q2.** Why is HTML-escaping a stack trace before displaying it still insufficient?
 
-**Trả lời:** Bảo vệ path/source/line/AST, framework internals, stack, helper exceptions, render context và những secrets/PII có thể xuất hiện khi template lỗi. Client nhận mã lỗi an toàn thay vì thông tin nội bộ.
+**Answer:** Encoding prevents the stack from being parsed as HTML, yet its text remains readable by users. That is information disclosure, independent of XSS.
 
-**Câu 2.** Tại sao dùng HTML escaping để hiển thị stack trace vẫn không đủ?
+**Q3.** If a Jinja2 error is caught and returns "Render failed", does that prove SSTI is absent?
 
-**Trả lời:** Encoding có thể tránh việc stack bị parse như HTML, nhưng nội dung stack vẫn được người dùng đọc. Đây là rò rỉ thông tin, độc lập với XSS.
+**Answer:** No. You must verify whether data is compiled as template source, how powerful helpers/contexts are, and how templates are selected from input. Error masking only hides feedback.
 
-**Câu 3.** Một lỗi Jinja2 được catch và trả “Render failed” đã chứng minh không có SSTI chưa?
+**Q4.** Why should the last-resort error page be a static artifact?
 
-**Trả lời:** Chưa. Phải kiểm liệu data có bị compile như template source, helpers/context có capabilities mạnh và template được chọn theo input như thế nào. Error masking chỉ che feedback.
+**Answer:** If the template engine, DB, or helpers are failing, rendering an error template with those dependencies can cause recursion or stack leaks. Static fallbacks cut dependencies and keep responses stable.
 
-**Câu 4.** Vì sao error page cuối cùng nên là static artifact?
+**Q5.** Can a customer lacking permission to view another tenant's template ID receive "line 42 of B's template"?
 
-**Trả lời:** Nếu chính template engine/DB/helper đang lỗi, tiếp tục render error template bằng dependency ấy có thể gây recursion/stack leak. Static fallback giảm dependency và giữ phản hồi ổn định.
+**Answer:** No. Source/line diagnostics belong strictly to the authorized editor/resource, while unauthorized requests must obey existence-hiding and authorization policies.
 
-**Câu 5.** Một khách không có quyền xem template ID của tenant khác có thể nhận “line 42 of B's template” không?
+**Q6.** Once HTTP 500 or 200 has started sending, can it be switched to 200 or 503 after a streaming failure?
 
-**Trả lời:** Không. Diagnostics source/line chỉ dành cho đúng editor/resource có quyền, còn unauthorized requests phải theo policy che existence/authorization.
+**Answer:** Committed HTTP statuses cannot be changed. Use protocol-level errors, closing, and cleanup without appending raw stacks.
 
-**Câu 6.** HTTP 500 đã gửi đi thì có đổi thành 200 hoặc 503 sau streaming failure không?
+**Q7.** Why shouldn't raw `exception.message` go into GraphQL `extensions`?
 
-**Trả lời:** Không thể đổi HTTP status đã commit. Hãy dùng protocol-level error/close/cleanup, không append raw stack.
+**Answer:** `extensions` are part of the client-facing response. They can expose template paths/sources, internal SQL/URLs, or PII; include only allowlisted safe codes/metadata.
 
-**Câu 7.** Vì sao raw `exception.message` không nên đi vào GraphQL `extensions`?
+**Q8.** If users are allowed to author their own email templates, must all syntax feedback be hidden?
 
-**Trả lời:** `extensions` cũng là response gửi cho client. Nó có thể lộ template path/source, internal SQL/URLs hoặc PII; chỉ dùng allowlisted code/metadata an toàn.
+**Answer:** Not necessarily. Line/column errors within source the actor is authorized to view can be returned in a bounded way, without exposing server includes, privileged contexts, or raw engine stacks.
 
-**Câu 8.** Nếu người dùng được quyền tạo email template của họ, có phải giấu mọi syntax feedback không?
+**Q9.** Why shouldn't internal logs automatically save the entire render context?
 
-**Trả lời:** Không nhất thiết. Có thể trả lỗi dòng/cột của source mà actor được quyền xem, bounded, nhưng không tiết lộ server includes, privileged context hoặc raw engine stack.
+**Answer:** Contexts can hold tokens/PII/objects, and logs have different readers and retention periods than the app; over-collection expands disclosure surfaces and increases costs.
 
-**Câu 9.** Vì sao log nội bộ không nên tự lưu toàn bộ render context?
+**Q10.** What test verifies a handler does not leak template paths?
 
-**Trả lời:** Context có thể chứa token/PII/objects, log có người truy cập và thời gian lưu khác ứng dụng; việc thu thập quá mức tạo thêm disclosure surface và tăng chi phí.
+**Answer:** Use a fake exception containing a synthetic marker/path, hit the real endpoint, and verify response bodies/headers, JSON/GraphQL/job statuses, and public logs omit the marker while status/error codes remain accurate.
 
-**Câu 10.** Test nào xác minh handler không lộ template path?
+**Q11.** Should sending `debug=true` grant a client permission to view tracebacks?
 
-**Trả lời:** Dùng một fake exception chứa marker/path giả, trigger endpoint thực, xác nhận response body/headers, JSON/GraphQL/job status và những logs public không chứa marker; đồng thời xác nhận error status/mã lỗi đúng.
+**Answer:** Never on the basis of a flag alone. Debug diagnostics require trusted identity, authorization, restricted environments, and auditing; public production endpoints must never enable debug from request input.
 
-**Câu 11.** Client gửi `debug=true` có thể được cấp quyền xem traceback không?
+**Q12.** When a token leak via template errors is discovered, is switching to a generic response enough?
 
-**Trả lời:** Không chỉ nhờ flag. Debug diagnostics cần trusted identity, authorization, môi trường hạn chế và audit; production public endpoints không tự mở debug mode theo request input.
+**Answer:** No. Revoke/rotate the token, audit storage channels like caches/APM/logs/webhooks, investigate access, and fix the root cause in the render context and error pipeline.
 
-**Câu 12.** Khi phát hiện lộ token qua template error, đổi response chung có đủ không?
+## 37. Key Takeaways
 
-**Trả lời:** Không. Cần thu hồi/rotate token, rà nơi đã lưu như cache/APM/logs/webhooks, điều tra truy cập và sửa nguyên nhân trong render context/error pipeline.
+**Not exposing template details** applies to every error path when template loading, parsing, compilation, rendering, or helper execution fails. Users receive only **business messages and stable error codes**, keeping sources/paths/line numbers, stack traces, render contexts, and secrets out of public channels. Internal diagnostics also require **data minimization, RBAC, retention, auditing, and quotas**, rather than acting as an indiscriminate dump for every exception object.
 
-## 37. Ghi nhớ
+**Proper design sequence:** authenticate and authorize resources/templates → select only approved template sources → pass minimal DTO/context → bound rendering work → on failure, classify and map to a public code → return a static fallback/JSON with proper status/headers → log minimized telemetry to restricted channels → clean up, apply bounded retries, and regression-test. Whenever data could be interpreted by an engine as template source or code, **fix the injection boundary** instead of merely masking errors.
 
-**Không lộ template detail** là yêu cầu đối với mọi đường xử lý lỗi khi template loading, parsing, compiling, rendering hoặc helper execution thất bại. Người dùng chỉ nhận **thông báo nghiệp vụ và mã lỗi ổn định**, trong khi source/paths/line numbers, stack traces, render contexts và secrets được giữ ngoài các kênh public. Diagnostics nội bộ cũng cần **data minimization, RBAC, retention, audit và quota**, không phải nơi tự động trút mọi exception object.
-
-**Thứ tự thiết kế đúng:** xác thực và phân quyền resource/template → chỉ chọn source template đã được phép → truyền DTO/context tối thiểu → giới hạn render work → khi thất bại, phân loại và map sang public code → trả static fallback/JSON có status/headers phù hợp → ghi telemetry giảm thiểu vào kênh restricted → cleanup, bounded retry và hồi quy. Nếu data có thể bị engine hiểu thành template source hoặc code, phải **sửa injection boundary**, không chỉ che lỗi.
-
-Điều này thực hiện nguyên tắc của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**: **dữ liệu chưa được tin cậy không được tự quyết định cú pháp, khả năng thực thi hay quyền của interpreter; và thông tin lỗi không được vô tình biến thành một kênh làm lộ chính những ranh giới cần bảo vệ.**
+This upholds the core principle of **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**: **untrusted data must never dictate interpreter syntax, execution capability, or privilege; and error information must never inadvertently become a channel exposing the very boundaries we protect.**

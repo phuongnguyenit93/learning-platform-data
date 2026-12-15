@@ -1,181 +1,181 @@
-# Xác định account scope khi thiết kế chương trình IAM
+# Defining Account Scope in IAM Program Design
 
-Trong một chương trình **Identity and Access Management (IAM)**, “quản lý vòng đời danh tính” chỉ có hiệu quả nếu tổ chức biết chính xác **những tài khoản nào phải được quản lý, chúng nằm ở đâu, thuộc về ai và cần áp dụng kiểm soát nào**. Công việc xác định ranh giới đó gọi là **account scope**.
+In an **Identity and Access Management (IAM)** program, "identity lifecycle management" is only effective if the organization knows precisely **which accounts must be managed, where they reside, whom they belong to, and which controls must be applied**. Defining that boundary is called **account scope**.
 
-Một nhân viên có thể sở hữu tài khoản tại Identity Provider (IdP), ứng dụng SaaS, hệ thống nội bộ, kho mã nguồn và cơ sở dữ liệu. Khi họ chuyển bộ phận hoặc nghỉ việc, chỉ vô hiệu hóa tài khoản IdP chưa chắc đã thu hồi được tài khoản cục bộ, khóa API hoặc quyền quản trị trực tiếp trong các hệ thống khác. Ngược lại, đưa mọi tài khoản vào cùng một quy trình cấp quyền cũng có thể làm gián đoạn tài khoản dịch vụ hoặc tài khoản khôi phục khẩn cấp.
+An employee may hold accounts in an Identity Provider (IdP), SaaS applications, internal systems, source code repositories, and databases. When they transfer departments or leave the company, merely disabling the IdP account does not necessarily revoke local accounts, API keys, or direct administrative privileges in other systems. Conversely, routing every account into the same provisioning workflow can disrupt service accounts or emergency recovery accounts.
 
-Bài học thuộc chương **Thiết kế chương trình IAM** của chủ đề **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Trọng tâm là xác định phạm vi quản trị tài khoản trong mô hình **Joiner–Mover–Leaver (JML)**, liên kết IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và mục tiêu giảm quyền truy cập tồn dư.
+This lesson belongs to the **IAM Program Design** chapter of topic **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Its focus is defining account governance boundaries within the **Joiner–Mover–Leaver (JML)** model, connecting IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and the goal of reducing residual access.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích account scope và phân biệt nó với identity source, identity scope, entitlement scope và OAuth scope.
-2. Phân loại tài khoản theo chủ thể sở hữu, loại hệ thống, mức đặc quyền, môi trường và phương thức quản lý.
-3. Lập **account inventory** và **scope matrix** nêu rõ phạm vi, owner, sự kiện vòng đời, phương thức cấp/thu hồi và bằng chứng đối soát.
-4. Thiết kế phạm vi kiểm soát cho tài khoản người dùng, tài khoản đặc quyền, tài khoản dịch vụ, danh tính máy, tài khoản chia sẻ và tài khoản khẩn cấp.
-5. Quyết định phạm vi triển khai theo rủi ro, lập ngoại lệ có thời hạn và kiểm chứng mức bao phủ thực tế của IAM.
+1. Explain account scope and distinguish it from identity source, identity scope, entitlement scope, and OAuth scope.
+2. Classify accounts by owning subject, system type, privilege tier, environment, and management method.
+3. Build an **account inventory** and **scope matrix** specifying scope, owner, lifecycle events, provisioning/deprovisioning method, and reconciliation evidence.
+4. Design control boundaries for user accounts, privileged accounts, service accounts, machine identities, shared accounts, and emergency accounts.
+5. Determine phased rollout scope based on risk, establish time-bound exceptions, and verify actual IAM coverage.
 
-## 2. Account scope là gì?
+## 2. What Is Account Scope?
 
-**Account scope** là tập tài khoản kỹ thuật và quan hệ liên quan được một chương trình IAM xác định là thuộc trách nhiệm **kiểm kê, liên kết với danh tính/chủ sở hữu, áp chính sách vòng đời, quản lý quyền và giám sát** trong một phạm vi tổ chức, hệ thống hoặc giai đoạn triển khai.
+**Account scope** is the set of technical accounts and related associations that an IAM program designates as its responsibility to **inventory, correlate to identities/owners, enforce lifecycle policies on, manage permissions for, and monitor** within a specific organizational, system, or rollout boundary.
 
-Một account scope tốt phải trả lời được năm câu hỏi:
+A good account scope must answer five questions:
 
-- **What:** Những loại tài khoản nào, kể cả tài khoản người dùng, quản trị, service account, API key và workload identity?
-- **Where:** Tài khoản tồn tại ở tenant, ứng dụng, subscription, project, máy chủ hay môi trường nào?
-- **Who/What owns it:** Tài khoản gắn với con người, đối tác, dịch vụ hoặc workload nào? Ai chịu trách nhiệm nghiệp vụ và kỹ thuật?
-- **When:** Sự kiện nào tạo, thay đổi, khóa, vô hiệu hóa, xóa hoặc rà soát tài khoản?
-- **How:** Cơ chế nào thực thi, xác minh và lưu bằng chứng cho các hành động đó?
+- **What:** Which account types, including user accounts, admin accounts, service accounts, API keys, and workload identities?
+- **Where:** In which tenants, applications, subscriptions, projects, servers, or environments do the accounts exist?
+- **Who/What owns it:** Which human, partner, service, or workload is the account tied to? Who holds business and technical accountability?
+- **When:** Which events create, modify, lock, disable, delete, or review the account?
+- **How:** Which mechanisms execute, verify, and store evidence for those actions?
 
-**Phân biệt các khái niệm gần nhau:**
+**Distinguishing closely related concepts:**
 
-| Khái niệm | Câu hỏi trọng tâm | Ví dụ |
+| Concept | Core Question | Example |
 |---|---|---|
-| **Identity scope** | Những thực thể danh tính nào thuộc IAM? | Nhân viên, nhà thầu, đối tác, khách hàng, workload. |
-| **Identity source** | Hệ thống nào có thẩm quyền xác nhận danh tính và thuộc tính vòng đời? | HRIS là nguồn trạng thái lao động; catalog dịch vụ là nguồn owner workload. |
-| **Account scope** | Những tài khoản cụ thể nào phải được kiểm kê và quản lý? | Tài khoản nhân viên tại SaaS A, tài khoản quản trị Linux, robot đồng bộ dữ liệu. |
-| **Entitlement scope** | Những nhóm, vai trò, quyền nào phải được cấp, thu hồi hoặc rà soát? | Nhóm `finance-read`, vai trò `billing-admin`, quyền đọc bí mật. |
-| **Authentication/SSO scope** | Những ứng dụng và tài khoản sử dụng cơ chế xác thực tập trung? | Tài khoản vào ứng dụng qua SAML hoặc OIDC. |
-| **OAuth scope** | Những quyền được một token ủy quyền yêu cầu/cấp trong giao thức OAuth? | `read:profile`; không phải phạm vi kiểm kê account của chương trình IAM. |
+| **Identity scope** | Which identity entities fall under IAM? | Employees, contractors, partners, customers, workloads. |
+| **Identity source** | Which system has authority to confirm identities and lifecycle attributes? | HRIS is the source for employment status; service catalog is the source for workload owners. |
+| **Account scope** | Which specific accounts must be inventoried and managed? | Employee accounts in SaaS A, Linux admin accounts, data-sync robots. |
+| **Entitlement scope** | Which groups, roles, and permissions must be granted, revoked, or reviewed? | Group `finance-read`, role `billing-admin`, secret-read permission. |
+| **Authentication/SSO scope** | Which applications and accounts use centralized authentication? | Accounts signing in via SAML or OIDC. |
+| **OAuth scope** | Which permissions are requested/granted to an authorization token in the OAuth protocol? | `read:profile`; this is not the IAM program's account inventory scope. |
 
-Một tài khoản có thể thuộc **account scope** dù chưa thể đăng nhập qua SSO hoặc chưa hỗ trợ SCIM. Ví dụ, tài khoản quản trị local trên máy chủ vẫn có thể phải được kiểm kê, ràng buộc owner, đặt dưới PAM, luân chuyển mật khẩu và đối soát định kỳ.
+An account can be in **account scope** even if it cannot yet authenticate via SSO or does not yet support SCIM. For example, a local administrative account on a server may still need to be inventoried, bound to an owner, placed under PAM, password-rotated, and periodically reconciled.
 
-### Identity khác account
+### Identity Differs from Account
 
-**Identity** biểu diễn một thực thể hoặc một mối quan hệ được quản lý; **account** là định danh kỹ thuật tại hệ thống đích dùng để xác thực hoặc thực hiện thao tác. Quan hệ không nhất thiết là một-một:
+An **identity** represents a managed entity or relationship; an **account** is a technical identifier in a target system used to authenticate or perform operations. The relationship is not necessarily one-to-one:
 
-- Một nhân viên có một identity nội bộ nhưng nhiều account ở IdP và các ứng dụng.
-- Một người có account thông thường và account quản trị tách riêng để bảo vệ quyền đặc quyền.
-- Một service account phục vụ workload cụ thể, không nên bị gán giả thành account của kỹ sư vận hành.
-- Một tài khoản chia sẻ có thể được nhiều người sử dụng; cần cơ chế ghi nhận từng phiên/người vận hành vì không thể mặc định suy ra một owner cá nhân từ account name.
-- Một account mồ côi có thể tồn tại trong ứng dụng mà chưa liên kết được với identity nào.
+- One employee has one internal identity but multiple accounts across the IdP and applications.
+- One person has a standard account and a separate administrative account to protect privileged access.
+- A service account serves a specific workload and should not be falsely assigned as the operating engineer's personal account.
+- A shared account may be used by multiple people; it requires per-session/operator logging because an individual owner cannot be inferred by default from the account name.
+- An orphan account may exist in an application without being correlated to any identity.
 
-Vì thế, danh sách nhân viên trong HRIS hoặc danh sách người dùng trên IdP **chưa đủ** để khẳng định đã xác định xong account scope.
+Therefore, an employee list in HRIS or a user list in the IdP is **not sufficient** to claim that account scope is complete.
 
-## 3. Các chiều cần xét khi khoanh vùng tài khoản
+## 3. Dimensions to Consider When Scoping Accounts
 
-Không nên quyết định phạm vi chỉ bằng tên ứng dụng. Một ứng dụng có thể chứa nhiều loại tài khoản và nhiều cơ chế quản lý khác nhau.
+Scope should not be decided solely by application name. A single application can contain multiple account types and management mechanisms.
 
-| Chiều phân loại | Câu hỏi cần xác định | Giá trị ví dụ |
+| Classification Dimension | Question to Determine | Example Values |
 |---|---|---|
-| **Chủ thể** | Ai/cái gì sử dụng tài khoản? | Employee, contractor, partner, customer, service, workload. |
-| **Loại tài khoản** | Vai trò kỹ thuật của account là gì? | Standard user, privileged admin, shared, break-glass, service, machine. |
-| **Hệ thống đích** | Account được lưu và có quyền ở đâu? | Directory, SaaS, máy chủ, database, cloud IAM, CI/CD, thiết bị mạng. |
-| **Đơn vị triển khai** | Account thuộc tenant, organization, project hay môi trường nào? | Production, staging, development; tenant nội bộ và tenant đối tác. |
-| **Mức đặc quyền** | Truy cập ảnh hưởng đến tài nguyên nào? | Read-only, dữ liệu nhạy cảm, quản trị người dùng, quản trị hạ tầng, root. |
-| **Cách xác thực** | Ai kiểm soát việc đăng nhập? | Federation SAML/OIDC, tài khoản local, SSH key, API token, chứng chỉ, workload federation. |
-| **Cách provision** | Có thể cấp/thu hồi bằng kỹ thuật nào? | SCIM, API, connector, IaC, PAM, thao tác có kiểm soát. |
-| **Nguồn vòng đời** | Sự kiện Joiner/Mover/Leaver tới từ đâu? | HRIS, VMS, partner registry, service catalog, cloud orchestration. |
-| **Owner và trách nhiệm** | Ai chứng nhận nhu cầu và xử lý ngoại lệ? | Application owner, service owner, manager, security owner. |
-| **Tình trạng tài khoản** | Account đang hoạt động, bị khóa, hết hạn hay chưa xác minh? | Active, suspended, disabled, expired, orphaned, pending review. |
+| **Subject** | Who/what uses the account? | Employee, contractor, partner, customer, service, workload. |
+| **Account type** | What is the technical role of the account? | Standard user, privileged admin, shared, break-glass, service, machine. |
+| **Target system** | Where is the account stored and where does it hold permissions? | Directory, SaaS, servers, databases, cloud IAM, CI/CD, network devices. |
+| **Deployment unit** | Which tenant, organization, project, or environment does the account belong to? | Production, staging, development; internal tenants and partner tenants. |
+| **Privilege tier** | Which resources does access affect? | Read-only, sensitive data, user administration, infrastructure administration, root. |
+| **Authentication method** | Who controls sign-in? | SAML/OIDC federation, local account, SSH key, API token, certificate, workload federation. |
+| **Provisioning method** | How can it be technically granted/revoked? | SCIM, API, connector, IaC, PAM, controlled manual action. |
+| **Lifecycle source** | Where do Joiner/Mover/Leaver events originate? | HRIS, VMS, partner registry, service catalog, cloud orchestration. |
+| **Owner and accountability** | Who certifies need and handles exceptions? | Application owner, service owner, manager, security owner. |
+| **Account status** | Is the account active, locked, expired, or unverified? | Active, suspended, disabled, expired, orphaned, pending review. |
 
-Một account có thể xuất hiện đồng thời trong nhiều chiều, chẳng hạn `service account + production + privileged + cloud + API-based`. Cần lưu chúng thành các thuộc tính của cùng một bản ghi quản trị để tránh đếm trùng.
+An account can appear across multiple dimensions simultaneously, such as `service account + production + privileged + cloud + API-based`. Store them as attributes of the same governance record to avoid double-counting.
 
-### Phạm vi phải có hai lớp
+### Scope Must Have Two Layers
 
-**Lớp 1 — Discovery / visibility:** mọi tài khoản tìm được trong những hệ thống được xác định phải có thể được phân loại, kể cả account chưa thể tự động hóa. Đây là nền tảng phát hiện orphan account và quyền tồn dư.
+**Layer 1 — Discovery / visibility:** every account found in designated systems must be classifiable, even accounts that cannot yet be automated. This is the foundation for detecting orphan accounts and residual access.
 
-**Lớp 2 — Lifecycle control:** xác định kiểm soát nào thực sự được bật cho mỗi loại account hoặc hệ thống: xác minh, phê duyệt, provisioning, deprovisioning, access review, credential rotation, reconciliation và audit.
+**Layer 2 — Lifecycle control:** define which controls are actually enabled for each account type or system: verification, approval, provisioning, deprovisioning, access review, credential rotation, reconciliation, and audit.
 
-Nếu một ứng dụng chưa hỗ trợ SCIM, điều đó chỉ giới hạn **phương thức tự động hóa**, không đủ để loại toàn bộ account của ứng dụng khỏi inventory và quy trình thu hồi.
+If an application does not yet support SCIM, that only limits the **automation method**; it is not grounds to exclude the application's accounts from inventory and revocation workflows.
 
-## 4. Phân loại account và kiểm soát vòng đời tương ứng
+## 4. Account Classification and Corresponding Lifecycle Controls
 
-### 4.1. Tài khoản người dùng thông thường
+### 4.1. Standard User Accounts
 
-Tài khoản dành cho nhân viên, nhà thầu và đối tác thường có thể liên kết với identity nội bộ và sự kiện JML. Khi thiết kế scope, cần xác định:
+Accounts for employees, contractors, and partners can typically be correlated to internal identities and JML events. When designing scope, determine:
 
-- Account tại IdP, directory và từng ứng dụng đích nào phải được quản lý.
-- Có bao nhiêu tài khoản cho một identity và khi nào được phép có tài khoản phụ.
-- Chênh lệch giữa thời điểm tạo sẵn account và thời điểm được phép đăng nhập.
-- Quy tắc thay đổi vai trò khi Mover và cách loại bỏ quyền cũ.
-- Quy trình Leaver vô hiệu hóa, kết thúc phiên, thu hồi quyền, sau đó lưu giữ/xóa theo chính sách.
+- Which accounts at the IdP, directory, and each target application must be managed.
+- How many accounts are allowed per identity and when secondary accounts are permitted.
+- The gap between pre-creating an account and the time sign-in is allowed.
+- Role-change rules during Mover and how old permissions are removed.
+- The Leaver workflow to disable access, terminate sessions, revoke entitlements, and then retain/delete per policy.
 
-Ví dụ: đối với nhân viên, HRIS phát sinh sự kiện Leaver. IAM cần biết account ở IdP, ứng dụng quản lý công việc, kho mã nguồn và hệ thống nội bộ có thuộc scope hay không. Nếu chỉ quản lý tài khoản IdP, một tài khoản local riêng có thể tiếp tục tồn tại.
+For example: for an employee, HRIS generates a Leaver event. IAM must know whether accounts in the IdP, work management app, code repository, and internal systems are in scope. If only the IdP account is managed, a separate local account may continue to exist.
 
-### 4.2. Tài khoản đặc quyền (privileged accounts)
+### 4.2. Privileged Accounts
 
-Account quản trị hệ thống, cloud admin, database admin hoặc domain admin thường cần chính sách chặt hơn tài khoản thông thường. Scope phải bao gồm cả account cấp qua IdP và account đặc quyền tồn tại riêng ở đích.
+System admin, cloud admin, database admin, or domain admin accounts generally require stricter policies than standard accounts. Scope must include both accounts provisioned through the IdP and privileged accounts existing separately on targets.
 
-Các yêu cầu thường gặp:
+Common requirements:
 
-- Liên kết account với người có trách nhiệm hoặc cơ chế xác thực/ủy quyền được phê duyệt.
-- Quyền tối thiểu, phân tách tài khoản làm việc thường ngày và tài khoản quản trị khi phù hợp.
-- MFA, PAM, Just-in-Time/Just-Enough-Access (nếu có), thời hạn cấp quyền và ghi nhận phiên.
-- Rà soát đặc quyền, kiểm tra account không sử dụng và thu hồi sau khi Mover/Leaver.
-- Không coi việc thay đổi một nhóm trong IdP đã chắc chắn gỡ toàn bộ quyền quản trị trực tiếp tại cloud hoặc database.
+- Bind the account to an accountable person or an approved authentication/authorization mechanism.
+- Least privilege, separating daily work accounts from administrative accounts where appropriate.
+- MFA, PAM, Just-in-Time/Just-Enough-Access (where available), grant duration limits, and session recording.
+- Privilege reviews, unused account checks, and revocation upon Mover/Leaver.
+- Do not assume modifying a group in the IdP definitely removes all direct administrative permissions in cloud or databases.
 
-### 4.3. Service account và danh tính máy
+### 4.3. Service Accounts and Machine Identities
 
-**Service account** thường được ứng dụng, tác vụ nền hoặc tích hợp sử dụng; **workload identity** gắn với tiến trình/dịch vụ đang chạy, có thể được cấp thông qua cloud IAM hoặc cơ chế liên kết danh tính thay vì mật khẩu tĩnh.
+**Service accounts** are typically used by applications, background jobs, or integrations; **workload identities** are bound to running processes/services and can be issued via cloud IAM or identity federation instead of static passwords.
 
-Trong inventory, mỗi tài khoản phi con người nên có:
+In the inventory, each non-human account should have:
 
-| Trường cần biết | Mục đích |
+| Required Field | Purpose |
 |---|---|
-| `serviceId` hoặc `workloadId` | Liên kết đến dịch vụ/workload có thật. |
-| `businessOwner`, `technicalOwner` | Có người chịu trách nhiệm chấp thuận và xử lý sự cố. |
-| `environment`, `resourceScope` | Biết account tác động tới production hay môi trường thử nghiệm. |
-| `purpose` và `lastUsedAt` | Rà soát nhu cầu và phát hiện account có thể đã bỏ dùng. |
-| `credentialType`, `rotationPolicy` | Kiểm soát khóa bí mật, certificate, key hoặc token. |
-| `reviewAt`, `expiresAt` (nếu áp dụng) | Đặt hạn hoặc chu kỳ tái xác nhận. |
+| `serviceId` or `workloadId` | Link to a real service/workload. |
+| `businessOwner`, `technicalOwner` | Assign people accountable for approvals and incident response. |
+| `environment`, `resourceScope` | Know whether the account affects production or test environments. |
+| `purpose` and `lastUsedAt` | Review ongoing need and detect potentially unused accounts. |
+| `credentialType`, `rotationPolicy` | Control secrets, certificates, keys, or tokens. |
+| `reviewAt`, `expiresAt` (if applicable) | Set expiration or recertification cadence. |
 
-Không nên buộc một service account dùng chính `employeeId` của kỹ sư đã tạo nó. Khi người đó nghỉ việc, dịch vụ có thể vẫn còn nhu cầu hoạt động. Sự kiện Leaver cần kích hoạt rà soát/chuyển owner và thay thế credential có liên quan, còn việc dừng account phải dựa trên vòng đời dịch vụ hoặc quyết định quản trị phù hợp.
+Do not bind a service account to the `employeeId` of the engineer who created it. When that person leaves, the service may still need to run. A Leaver event should trigger owner review/transfer and rotation of associated credentials, while retiring the account should be based on the service lifecycle or appropriate governance decisions.
 
-### 4.4. Tài khoản chia sẻ và break-glass
+### 4.4. Shared and Break-Glass Accounts
 
-Tài khoản chia sẻ có thể tồn tại vì thiết bị cũ hoặc ứng dụng không hỗ trợ user riêng. **Break-glass account** dùng để khôi phục quyền quản trị khi hệ thống xác thực thông thường gặp sự cố.
+Shared accounts may exist due to legacy devices or applications that do not support individual users. **Break-glass accounts** are used to recover administrative access when normal authentication systems fail.
 
-Hai nhóm này cần được đưa vào scope với kiểm soát đặc biệt: owner xác định, lý do tồn tại, giới hạn quyền, cơ chế truy cập có ghi nhận cá nhân, bảo vệ credential, giám sát sử dụng và lịch rà soát. Không nên tự động khóa mọi break-glass account theo một luồng JML của một nhân viên bất kỳ, vì có thể làm mất khả năng khôi phục. Thay vào đó cần quản trị rõ chủ thể được phép sử dụng, cơ chế khẩn cấp và luân chuyển credential sau mỗi lần sử dụng hoặc khi người được ủy quyền rời tổ chức.
+Both groups must be brought into scope with special controls: a designated owner, documented justification, restricted privileges, access mechanisms with individual attribution, credential protection, usage monitoring, and a review schedule. Do not automatically lock every break-glass account on an arbitrary employee's JML flow, as this can eliminate recovery capability. Instead, govern authorized custodians, emergency invocation procedures, and credential rotation after each use or when an authorized holder leaves the organization.
 
-Các account chia sẻ mới nên được hạn chế; nếu ứng dụng hỗ trợ định danh cá nhân, cần xem xét chuyển đổi để có trách nhiệm và audit rõ ràng.
+New shared accounts should be restricted; if an application supports individual identifiers, plan migration for clear accountability and auditing.
 
-### 4.5. Tài khoản cục bộ và tài khoản cũ (legacy)
+### 4.5. Local and Legacy Accounts
 
-Một ứng dụng có thể hỗ trợ SSO cho người dùng mới nhưng vẫn tồn tại account local cũ hoặc tài khoản quản trị gốc. Khi lập scope, phải kiểm kê cả hai loại: account liên kết với IdP và account có credential riêng. Mọi account còn khả năng xác thực hoặc còn quyền phải được đánh giá.
+An application may support SSO for new users while still retaining legacy local accounts or root admin accounts. When scoping, inventory both types: IdP-linked accounts and accounts with standalone credentials. Every account still capable of authenticating or holding permissions must be evaluated.
 
-Nếu hệ thống đích không có API tự động thu hồi, có thể dùng quy trình ticket với owner xác nhận, hạn xử lý và bằng chứng thay đổi. Giai đoạn chuyển đổi sang SCIM hoặc tự động hóa khác cần được ghi nhận trong kế hoạch, không được đánh dấu tài khoản là đã thu hồi chỉ vì ticket đã tạo.
+If a target system lacks an automated revocation API, use a ticket workflow with owner confirmation, an SLA deadline, and change evidence. The transition plan toward SCIM or other automation should be documented; never mark an account as revoked merely because a ticket was created.
 
-## 5. Xác định hệ thống và ranh giới kỹ thuật
+## 5. Identifying Systems and Technical Boundaries
 
-Account scope cần dựa trên danh sách **hệ thống thực tế đang chứa account**, gồm cả các đơn vị quản trị bên trong hệ thống:
+Account scope must be based on the list of **actual systems holding accounts**, including administrative units within systems:
 
-- **IdP và directory:** tenant, domain, forest, nhóm và tài khoản đồng bộ/tách biệt.
-- **SaaS:** mỗi tenant/workspace/organization; có thể gồm nhiều tài khoản cục bộ hoặc tài khoản được federate.
-- **Cloud:** account/subscription/project, IAM role, user tĩnh, service principal và workload identity.
-- **Hạ tầng:** Linux/Windows, database, network devices, container, Kubernetes cluster, secrets platform.
-- **Developer tooling:** repository organization, CI/CD runner, bot account, deployment key, token.
-- **Hệ thống nghiệp vụ:** ERP, CRM, tài chính, phân tích dữ liệu, hệ thống nội bộ và đối tác tích hợp.
+- **IdP and directory:** tenants, domains, forests, synced or separate groups and accounts.
+- **SaaS:** each tenant/workspace/organization; may contain local accounts or federated accounts.
+- **Cloud:** accounts/subscriptions/projects, IAM roles, static users, service principals, and workload identities.
+- **Infrastructure:** Linux/Windows, databases, network devices, containers, Kubernetes clusters, secrets platforms.
+- **Developer tooling:** repository organizations, CI/CD runners, bot accounts, deployment keys, tokens.
+- **Business systems:** ERP, CRM, finance, data analytics, internal systems, and integration partners.
 
-Ví dụ tổ chức dùng cùng một SaaS tại **hai tenant**, một cho production và một cho thử nghiệm. Tích hợp SCIM chỉ kết nối tenant production không có nghĩa tenant thử nghiệm đã thuộc phạm vi provisioning. Scope phải ghi rõ cả **tên ứng dụng và định danh tenant**; nếu không sẽ phát sinh “đã tích hợp ứng dụng” nhưng bỏ sót account ở tenant còn lại.
+For example, an organization uses the same SaaS across **two tenants**, one for production and one for staging/testing. Connecting SCIM only to the production tenant does not mean the test tenant is covered by provisioning scope. Scope must specify both **application name and tenant identifier**; otherwise, "application integrated" creates a false impression while accounts in the remaining tenant are missed.
 
-### Account không đồng nghĩa với credential hoặc phiên
+### Account Is Not Synonymous with Credential or Session
 
-Một account có thể sử dụng nhiều yếu tố truy cập: password, khóa SSH, access key, API token, certificate, refresh token hoặc phiên đăng nhập. Chúng là **đối tượng kiểm soát liên quan** cần đưa vào *lifecycle control scope*, ngay cả khi hệ thống kiểm kê account chỉ có một bản ghi.
+An account can use multiple access factors: passwords, SSH keys, access keys, API tokens, certificates, refresh tokens, or login sessions. These are **related control objects** that must be included in *lifecycle control scope*, even when the account inventory has only a single record.
 
-Ví dụ: vô hiệu hóa user trong ứng dụng không nhất thiết tự thu hồi một access token đã phát hành hoặc key tạo trước đó. Phải làm rõ loại credential nào hệ thống đích hỗ trợ thu hồi, thời hạn token và cách kiểm tra.
+For example: disabling a user in an application does not necessarily revoke an already-issued access token or previously generated key. Clarify which credential types the target system supports revoking, token lifetimes, and verification methods.
 
-## 6. Lập account inventory có khả năng đối soát
+## 6. Building a Reconcilable Account Inventory
 
-Mục tiêu không đơn thuần là lấy được tổng số user, mà là xây dựng bản ghi chuẩn để chứng minh **tài khoản này được phát hiện ở đâu, thuộc về chủ thể nào và hiện chịu kiểm soát gì**.
+The goal is not merely to obtain a total user count, but to build canonical records proving **where each account was discovered, whom it belongs to, and what controls currently govern it**.
 
-| Trường inventory | Ý nghĩa |
+| Inventory Field | Meaning |
 |---|---|
-| `targetSystemId` + `tenantId` | Hệ thống và phạm vi kỹ thuật nơi account tồn tại. |
-| `nativeAccountId` | ID ổn định do hệ thống đích cung cấp. |
-| `identityId` hoặc `serviceId` | Liên kết tới identity/chủ thể có thẩm quyền; có thể để trống khi đang điều tra. |
-| `accountType` | Standard, privileged, service, workload, shared, break-glass... |
-| `accountStatus`, `lastSeenAt`, `lastUsedAt` | Trạng thái tại đích và bằng chứng cập nhật. |
-| `privilegeTier` và `entitlementRefs` | Mức rủi ro và tập quyền liên quan. |
-| `lifecycleSource`, `ownershipSource` | Nguồn điều khiển vòng đời/owner. |
+| `targetSystemId` + `tenantId` | The system and technical boundary where the account exists. |
+| `nativeAccountId` | Stable ID provided by the target system. |
+| `identityId` or `serviceId` | Link to an authoritative identity/subject; may be blank while under investigation. |
+| `accountType` | Standard, privileged, service, workload, shared, break-glass, etc. |
+| `accountStatus`, `lastSeenAt`, `lastUsedAt` | Status at the target and freshness evidence. |
+| `privilegeTier` and `entitlementRefs` | Risk level and associated permission set. |
+| `lifecycleSource`, `ownershipSource` | Source controlling lifecycle/ownership. |
 | `controlMode` | SCIM, API, PAM, IaC, manual with evidence, monitor-only. |
-| `scopeDecision`, `scopePhase` | In scope, exception hoặc excluded, cùng giai đoạn triển khai. |
-| `reviewOwner`, `reviewDueAt`, `exceptionId` | Người xét duyệt, hạn rà soát và ngoại lệ có thể truy vết. |
+| `scopeDecision`, `scopePhase` | In scope, exception, or excluded, along with rollout phase. |
+| `reviewOwner`, `reviewDueAt`, `exceptionId` | Reviewer, review deadline, and traceable exception. |
 
-**Khóa duy nhất của account đích** nên dựa trên tổ hợp hệ thống + tenant/phạm vi + native account ID. Không nên dựa vào email, username hay display name vì chúng có thể thay đổi hoặc trùng nhau giữa các tenant.
+The **unique key of a target account** should be based on the combination of system + tenant/scope + native account ID. Do not rely on email, username, or display name because they can change or collide across tenants.
 
-Ví dụ bản ghi JSON ở lớp inventory:
+Example JSON record at the inventory layer:
 
 ~~~json
 {
@@ -201,115 +201,115 @@ Ví dụ bản ghi JSON ở lớp inventory:
 }
 ~~~
 
-Ví dụ này minh họa cấu trúc dữ liệu, không phải định dạng API bắt buộc. Account hiện `ACTIVE` là **trạng thái quan sát từ hệ thống đích**, có thể khác trạng thái mong muốn do IAM tính từ nguồn danh tính. Cần lưu đủ cả hai để phát hiện sai lệch.
+This example illustrates data structure, not a mandatory API format. An account currently showing `ACTIVE` is the **observed state from the target system**, which may differ from the desired state calculated by IAM from the identity source. Both must be stored to detect drift.
 
-### Những trạng thái cần được phân biệt
+### States That Must Be Distinguished
 
-Trong quản trị scope, ít nhất cần tách:
+In scope governance, at minimum separate:
 
-1. **Discovered:** tìm thấy account trong inventory.
-2. **Classified:** đã xác định loại account, hệ thống và rủi ro.
-3. **Correlated:** đã liên kết đáng tin cậy với identity/workload hoặc owner.
-4. **Governed:** đã áp chính sách, owner, rà soát và cơ chế thu hồi.
-5. **Provisioning managed:** có cơ chế kỹ thuật để tạo/sửa/vô hiệu hóa với xác nhận kết quả.
+1. **Discovered:** account found in inventory.
+2. **Classified:** account type, system, and risk identified.
+3. **Correlated:** reliably linked to an identity/workload or owner.
+4. **Governed:** policy, owner, review, and revocation mechanism applied.
+5. **Provisioning managed:** technical mechanism in place to create/update/disable with result confirmation.
 
-Một account **được phát hiện** chưa chắc đã **được quản trị**; một account **được quản trị** chưa chắc đã **có thể provision tự động**. Báo cáo mức bao phủ cần phân biệt những cấp độ này.
+A **discovered** account is not necessarily **governed**; a **governed** account is not necessarily **automated for provisioning**. Coverage reports must distinguish these levels.
 
-## 7. Ma trận scope và chính sách hành động JML
+## 7. Scope Matrix and JML Action Policies
 
-Mỗi đơn vị scope nên có một dòng quyết định: **loại account × hệ thống/tenant × nhóm chủ thể × lớp kiểm soát**. Ví dụ:
+Each scope unit should have a decision row: **account type × system/tenant × subject group × control layer**. For example:
 
-| Nhóm account | Quyết định scope | Sự kiện vòng đời | Cách xử lý chính | Bằng chứng hoàn thành |
+| Account Group | Scope Decision | Lifecycle Events | Primary Handling | Completion Evidence |
 |---|---|---|---|---|
-| Nhân viên tại IdP | In scope, đợt 1 | Joiner/Mover/Leaver từ HRIS | Tạo/khóa IdP, rà soát nhóm, chấm dứt phiên theo chính sách | Trạng thái user và phiên sau thay đổi. |
-| Nhân viên tại SaaS hỗ trợ SCIM | In scope, đợt 1 | JML từ nguồn nhân sự qua IAM | Provision/deprovision qua SCIM, đối soát nhóm/quyền | Trạng thái và quyền đọc lại từ SaaS. |
-| Nhà thầu tại ứng dụng nội bộ | In scope, đợt 1 | Bắt đầu/hết hạn hợp đồng từ VMS | API hoặc ticket được xác nhận | Account disabled và quyền đã thu hồi. |
-| Quản trị cloud | In scope, đợt 1 | Thay đổi vai trò, nghỉ việc, yêu cầu đặc quyền | PAM/JIT và thu hồi role trực tiếp | Danh sách role thực tế, log cấp/thu hồi. |
-| Service account production | In scope, đợt 2 nếu chưa sẵn sàng | Tạo/ngừng workload, chuyển owner | Quản trị owner, quyền, credential; ưu tiên account rủi ro cao | Inventory và quyền/credential đã đối soát. |
-| Account local trên hệ thống legacy | In scope, kiểm soát thủ công tạm | JML, sự kiện bảo mật, rà soát định kỳ | Ticket có owner và xác nhận tại hệ thống | Bằng chứng thao tác + kiểm tra lại trạng thái. |
-| Tài khoản break-glass | In scope, kiểm soát chuyên biệt | Sử dụng khẩn cấp, đổi người giữ quyền, diễn tập | Bảo vệ credential, giám sát và kiểm tra định kỳ | Log truy cập, xác nhận luân chuyển/kiểm tra. |
+| Employees in IdP | In scope, phase 1 | Joiner/Mover/Leaver from HRIS | Create/lock IdP account, review groups, terminate sessions per policy | User and session state after change. |
+| Employees in SCIM-enabled SaaS | In scope, phase 1 | JML from HR source via IAM | Provision/deprovision via SCIM, reconcile groups/permissions | Status and entitlements read back from SaaS. |
+| Contractors in internal apps | In scope, phase 1 | Contract start/expiration from VMS | API or verified ticket | Account disabled and permissions revoked. |
+| Cloud administrators | In scope, phase 1 | Role change, termination, privilege request | PAM/JIT and direct role revocation | Actual role list, grant/revoke logs. |
+| Production service accounts | In scope, phase 2 if not ready | Workload creation/retirement, owner transfer | Govern owner, permissions, credentials; prioritize high-risk accounts | Reconciled inventory and permissions/credentials. |
+| Local accounts on legacy systems | In scope, interim manual control | JML, security events, periodic review | Ticket with owner and target confirmation | Action evidence + status recheck. |
+| Break-glass accounts | In scope, specialized control | Emergency use, custodian change, drills | Credential protection, monitoring, and periodic checks | Access logs, rotation/test confirmation. |
 
-**Lưu ý:** “Đợt 2” nghĩa là lộ trình tự động hóa hoặc mở rộng kiểm soát; không nhất thiết trì hoãn inventory, owner và đánh giá rủi ro đến đợt 2. Các tài khoản đặc quyền và phi con người có rủi ro lớn cần biện pháp tối thiểu từ giai đoạn đầu.
+**Note:** "Phase 2" refers to the roadmap for automation or control expansion; it does not mean delaying inventory, owner assignment, and risk assessment until Phase 2. High-risk privileged and non-human accounts require minimum controls from the initial stage.
 
-### Luồng quyết định cho account vừa được tìm thấy
+### Decision Flow for a Newly Discovered Account
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện account tại hệ thống / tenant"] --> B["Xác minh khóa native, loại account và rủi ro"]
-    B --> C{"Liên kết được identity / service owner?"}
-    C -- "Có" --> D["Gán owner và nguồn vòng đời"]
-    C -- "Chưa" --> E["Đánh dấu uncorrelated / orphan candidate"]
-    E --> F["Điều tra owner, mục đích, quyền và thời điểm sử dụng"]
-    F --> G{"Được chấp thuận duy trì?"}
-    G -- "Có" --> D
-    G -- "Không" --> H["Cách ly hoặc thu hồi theo quy trình"]
-    D --> I{"Có thể quản lý tự động?"}
-    I -- "Có" --> J["Tích hợp API / SCIM / PAM / IaC"]
-    I -- "Chưa" --> K["Quy trình thủ công có SLA và bằng chứng"]
-    J --> L["Kiểm tra trạng thái thực tế và audit"]
+    A["Discover account in system / tenant"] --> B["Verify native key, account type, and risk"]
+    B --> C{"Correlatable to identity / service owner?"}
+    C -- "Yes" --> D["Assign owner and lifecycle source"]
+    C -- "No" --> E["Mark uncorrelated / orphan candidate"]
+    E --> F["Investigate owner, purpose, permissions, and usage time"]
+    F --> G{"Approved to retain?"}
+    G -- "Yes" --> D
+    G -- "No" --> H["Quarantine or revoke per procedure"]
+    D --> I{"Manageable automatically?"}
+    I -- "Yes" --> J["Integrate API / SCIM / PAM / IaC"]
+    I -- "No" --> K["Manual workflow with SLA and evidence"]
+    J --> L["Verify actual state and audit"]
     K --> L
     H --> L
 ~~~
 
-“Orphan candidate” là nhãn cần điều tra. Không nên xóa ngay một tài khoản chỉ vì chưa liên kết được với owner, nhất là với tài khoản hệ thống có khả năng gây gián đoạn khi dừng. Tuy nhiên, account không xác định được chủ thể và có quyền cao phải được ưu tiên kiểm soát, cô lập hoặc thu hồi theo đánh giá rủi ro và quy trình ứng phó.
+"Orphan candidate" is an investigation label. Do not immediately delete an account just because it has not yet been correlated to an owner, especially for system accounts that could cause outages if stopped. However, unattributed accounts with high privileges must be prioritized for control, isolation, or revocation based on risk assessment and response procedures.
 
-## 8. Áp account scope vào các giai đoạn Joiner–Mover–Leaver
+## 8. Applying Account Scope to Joiner–Mover–Leaver Stages
 
-### Joiner — tạo account theo phạm vi cần thiết
+### Joiner — Creating Accounts Within Required Scope
 
-Một identity được xác nhận bắt đầu quan hệ với tổ chức chưa có nghĩa phải tạo tài khoản ở **mọi** hệ thống thuộc scope. IAM phải xác định role và điều kiện cấp quyền theo chính sách, dựa trên nguồn danh tính, RBAC/ABAC và phê duyệt.
+An identity confirmed as starting a relationship with the organization does not mean accounts must be created in **every** in-scope system. IAM must determine roles and entitlement conditions per policy based on identity sources, RBAC/ABAC, and approvals.
 
-Ví dụ nhân viên mới thuộc bộ phận kỹ thuật có thể cần IdP, kho mã và hệ thống quản lý công việc; quyền database production có thể cần phê duyệt bổ sung hoặc truy cập theo phiên. Scope cho biết **hệ thống và kiểu account nào phải được kiểm soát**, còn policy cho biết **account/quyền nào thực sự cần cấp**.
+For example, a new Engineering employee may need the IdP, code repository, and work management system; production database access may require additional approval or session-based access. Scope indicates **which systems and account types must be controlled**, whereas policy specifies **which accounts/permissions actually need to be granted**.
 
-### Mover — rà soát tất cả account và entitlement bị ảnh hưởng
+### Mover — Reviewing All Affected Accounts and Entitlements
 
-Khi thay đổi chức danh, phòng ban, đội dự án hoặc quan hệ hợp đồng, IAM cần truy vấn các account gắn với identity, tính lại quyền dự kiến và so sánh với trạng thái thực tế. Một thay đổi có thể làm:
+When job title, department, project team, or contract relationship changes, IAM must query all accounts bound to the identity, recalculate expected permissions, and compare against actual state. A change may require:
 
-- Thu hồi nhóm cũ ở IdP và ứng dụng.
-- Gỡ quyền đặc quyền cấp trực tiếp ở tài nguyên.
-- Tạo tài khoản ở một hệ thống mới nếu công việc mới cần.
-- Đóng hoặc giới hạn account thứ cấp không còn lý do tồn tại.
-- Chuyển người phê duyệt/owner cho quyền và tài khoản dịch vụ liên quan.
+- Revoking old groups in the IdP and applications.
+- Removing privileged permissions granted directly on resources.
+- Creating an account in a new system if required by the new role.
+- Closing or restricting secondary accounts that no longer have a valid justification.
+- Transferring approver/owner responsibilities for related permissions and service accounts.
 
-Quản lý account scope đầy đủ giúp phát hiện **quyền tồn dư** mà chỉ kiểm tra role ở IdP không thấy được.
+Complete account scope management uncovers **residual access** that checking IdP roles alone would miss.
 
-### Leaver — phạm vi thu hồi phải khép kín
+### Leaver — Revocation Scope Must Be Closed-Loop
 
-Một quy trình Leaver cần truy xuất mọi account đã tương quan với identity: IdP, SaaS, ứng dụng local, account privileged và credential được gán cá nhân. Sau đó IAM điều phối vô hiệu hóa đăng nhập, thu hồi phiên hoặc token khi được hỗ trợ, gỡ entitlement và kiểm tra ở đích.
+A Leaver workflow must retrieve every account correlated with the identity: IdP, SaaS, local apps, privileged accounts, and personally bound credentials. IAM then orchestrates disabling sign-in, revoking sessions or tokens where supported, removing entitlements, and verifying at the target.
 
-Điều kiện kết luận không chỉ là “đã gửi yêu cầu deprovision”. Với mỗi hệ thống thuộc scope phải có:
+The completion criterion is not merely "deprovision request sent." For each in-scope system, there must be:
 
-1. Trạng thái mong muốn và thời điểm hiệu lực từ nguồn có thẩm quyền.
-2. Hành động đã chạy và kết quả thực thi.
-3. Trạng thái thực tế đọc lại từ hệ thống đích hoặc bằng chứng được owner xác nhận khi thao tác thủ công.
-4. Xử lý ngoại lệ nếu hệ thống đích lỗi hoặc không thể thu hồi ngay.
+1. Desired state and effective time from the authoritative source.
+2. Action executed and execution result.
+3. Actual state read back from the target system, or owner-confirmed evidence for manual operations.
+4. Exception handling if the target system errors or cannot revoke immediately.
 
-Một số account phải được giữ dữ liệu cho mục đích kiểm toán hoặc lưu giữ hợp pháp sau khi quyền đã bị chặn. Cần phân biệt **disable access**, **revoke entitlement**, **delete account** và **delete retained data**; mỗi việc có thời điểm và thẩm quyền riêng.
+Some accounts must have their data retained for audit or legal holds after access is blocked. Distinguish **disable access**, **revoke entitlement**, **delete account**, and **delete retained data**; each has its own timing and authority.
 
-### Luồng dữ liệu minh họa
+### Illustrative Data Flow
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn có thẩm quyền<br/>HRIS / VMS / Service Catalog"] --> R["Identity registry<br/>Liên kết identity ↔ account"]
+    S["Authoritative sources<br/>HRIS / VMS / Service Catalog"] --> R["Identity registry<br/>Link identity ↔ account"]
     R --> P["JML + policy engine<br/>RBAC / ABAC / approval"]
     P --> I["IdP / SSO"]
     P --> A["SCIM / API / PAM / IaC / ticket"]
-    I --> T["Phiên và xác thực"]
-    A --> X["Account, quyền và credential<br/>ở hệ thống đích"]
+    I --> T["Sessions and authentication"]
+    A --> X["Accounts, permissions, and credentials<br/>in target systems"]
     X --> V["Discovery / reconciliation"]
     I --> V
     V --> R
     V --> U["Audit / exception / owner review"]
 ~~~
 
-**SSO giải quyết việc xác thực**, không thay thế inventory account hay deprovision ở đích. **SCIM giải quyết provisioning khi được hỗ trợ**, không tự xác định phạm vi tài khoản hay sự kiện nghỉ việc. **RBAC/ABAC xác định entitlement dự kiến**, nhưng cần đối soát account và quyền thực tế để tìm quyền cấp trực tiếp ngoài chính sách.
+**SSO solves authentication**, not account inventory or target deprovisioning. **SCIM solves provisioning where supported**, not defining account scope or termination events themselves. **RBAC/ABAC defines expected entitlements**, but actual accounts and permissions must be reconciled to catch out-of-policy direct grants.
 
-## 9. Thiết kế chính sách scope có thể kiểm tra
+## 9. Designing an Auditable Scope Policy
 
-Một quyết định scope nên được biểu diễn như một cấu hình/tài liệu quản trị có phiên bản. Ví dụ:
+A scope decision should be represented as a versioned governance configuration/document. For example:
 
 ~~~yaml
-# Ví dụ minh họa cho thiết kế; không phải schema chuẩn của sản phẩm IAM.
+# Illustrative design example; not a standard IAM product schema.
 scopeId: corp-iam-prod
 owner: IdentityGovernanceTeam
 systems:
@@ -344,116 +344,116 @@ systems:
 exceptions:
   - id: EXC-2026-014
     accountKey: legacy-erp/production/admin-local
-    reason: "Chưa thể federate tài khoản quản trị"
+    reason: "Cannot yet federate administrative account"
     compensatingControls:
-      - "Bảo quản credential qua PAM"
-      - "Rà soát và ghi log truy cập"
+      - "Store credentials via PAM"
+      - "Review and log access"
     reviewOwner: InfrastructureSecurity
     reviewDueAt: "2026-12-31"
 ~~~
 
-Thông số và ngày trong ví dụ chỉ minh họa. Một hệ thống có thể cần scope riêng theo môi trường vì production có mức rủi ro và quyền khác development. Quy tắc cấu hình phải được đối chiếu với danh sách tài khoản thực tế; không nên đánh đồng “tenant đã khai báo” với “mọi tài khoản trong tenant đã được quản trị”.
+Parameters and dates in the example are illustrative only. A system may need separate scope by environment because production carries different risks and privileges than development. Configuration rules must be reconciled against actual account lists; do not equate "tenant declared" with "every account in the tenant is governed."
 
-### Khi nào được đánh dấu out of scope?
+### When Can Something Be Marked Out of Scope?
 
-Một quyết định **excluded / out of scope** cần có bằng chứng, owner và ngày rà soát. Ví dụ chương trình IAM cho nhân viên có thể tách hệ thống khách hàng B2C sang một chương trình CIAM chuyên trách. Khi đó cần ghi rõ **đơn vị nào vẫn chịu trách nhiệm quản trị account khách hàng** và ranh giới tích hợp dữ liệu giữa hai chương trình.
+An **excluded / out of scope** decision requires justification, an owner, and a review date. For example, a workforce IAM program may separate B2C customer systems into a dedicated CIAM program. In that case, explicitly document **which unit remains responsible for governing customer accounts** and the data integration boundary between the two programs.
 
-Không nên dùng nhãn out of scope chỉ vì hệ thống chưa có connector, chưa biết owner hoặc dữ liệu khó thu thập. Những trường hợp này nên được ghi là **in scope nhưng chưa tích hợp**, **chờ phân loại**, hoặc **ngoại lệ có biện pháp kiểm soát thay thế**, kèm người chịu trách nhiệm và thời hạn giải quyết.
+Do not label a system out of scope simply because it lacks a connector, its owner is unknown, or data is hard to collect. Those cases should be recorded as **in scope but not yet integrated**, **pending classification**, or **exception with compensating controls**, complete with an accountable owner and resolution deadline.
 
-## 10. Các bước xây dựng account scope trong dự án thực tế
+## 10. Steps to Build Account Scope in a Real Project
 
-### Bước 1 — Chọn mục tiêu quản trị và ranh giới tổ chức
+### Step 1 — Select Governance Objectives and Organizational Boundaries
 
-Thống nhất tổ chức, pháp nhân, địa điểm, tenant và môi trường cần bao phủ; mục tiêu ưu tiên có thể là Leaver, đặc quyền, nhà thầu hoặc tài khoản phi con người. Nêu rõ hệ thống thuộc chương trình khác nhưng vẫn cần giao diện chuyển tiếp và owner.
+Agree on the organizations, legal entities, locations, tenants, and environments to cover; priority objectives might be Leaver, privileged access, contractors, or non-human accounts. Identify systems belonging to other programs that still require handoff interfaces and owners.
 
-**Đầu ra:** bản đồ ranh giới chương trình và tiêu chí xác định in-scope.
+**Output:** program boundary map and in-scope determination criteria.
 
-### Bước 2 — Thu thập inventory từ nhiều kênh
+### Step 2 — Collect Inventory Across Multiple Channels
 
-Khai thác dữ liệu thực tế từ IdP, ứng dụng, cloud, PAM, CMDB/catalog, HR/VMS, hệ thống ticket và chủ hệ thống. Nếu chỉ dựa vào một danh sách SSO hoặc hóa đơn SaaS, rất dễ bỏ sót tài khoản local, bot, tenant phụ và tài khoản không dùng SSO.
+Extract actual data from the IdP, applications, cloud, PAM, CMDB/catalog, HR/VMS, ticketing systems, and system owners. Relying solely on an SSO list or SaaS invoices easily misses local accounts, bots, secondary tenants, and non-SSO accounts.
 
-**Đầu ra:** inventory có nguồn phát hiện, timestamp và native account ID; các account chưa tương quan giữ trạng thái chưa xác minh.
+**Output:** inventory with discovery source, timestamp, and native account ID; uncorrelated accounts remain in an unverified state.
 
-### Bước 3 — Phân loại và gán chủ sở hữu
+### Step 3 — Classify and Assign Ownership
 
-Tách human/non-human, standard/privileged/shared/break-glass, production/non-production; xác định nguồn vòng đời và owner. Kiểm tra liên kết danh tính bằng khóa ổn định của nguồn thay vì tự ghép vì trùng email.
+Separate human/non-human, standard/privileged/shared/break-glass, production/non-production; identify lifecycle sources and owners. Validate identity correlation using stable source keys rather than auto-merging by matching email.
 
-**Đầu ra:** account taxonomy và danh sách orphan/duplicate/suspicious account cần điều tra.
+**Output:** account taxonomy and list of orphan/duplicate/suspicious accounts for investigation.
 
-### Bước 4 — Quyết định kiểm soát và ưu tiên rủi ro
+### Step 4 — Determine Controls and Risk Prioritization
 
-Đánh giá mức đặc quyền, độ nhạy dữ liệu, khả năng truy cập ngoài mạng, ảnh hưởng khi account bị chiếm, giới hạn kỹ thuật và tần suất thay đổi. Đặt mức kiểm soát tối thiểu cho mọi account thuộc scope, sau đó xếp đợt tự động hóa.
+Assess privilege level, data sensitivity, external network exposure, impact of account compromise, technical constraints, and rate of change. Set baseline minimum controls for every in-scope account, then sequence automation phases.
 
-**Đầu ra:** scope matrix với control mode, owner, yêu cầu kiểm tra và kế hoạch tích hợp.
+**Output:** scope matrix with control modes, owners, verification requirements, and integration plan.
 
-### Bước 5 — Diễn tập toàn bộ JML và xử lý ngoại lệ
+### Step 5 — Rehearse End-to-End JML and Exception Handling
 
-Chọn vài identity mẫu đại diện: nhân viên mới, người chuyển bộ phận, nhà thầu hết hạn, quản trị viên, service owner nghỉ việc. Theo dõi từ sự kiện nguồn đến account và quyền thực tế ở từng hệ thống. Thử tình huống connector lỗi, event đến trễ, account local và các ngoại lệ có thời hạn.
+Select representative sample identities: new employee, department transfer, expiring contractor, administrator, and departing service owner. Trace from source events to actual accounts and permissions in each system. Test connector failures, delayed events, local accounts, and time-bound exceptions.
 
-**Đầu ra:** kết quả diễn tập, danh sách sai lệch, giới hạn công nghệ và trách nhiệm xử lý.
+**Output:** rehearsal results, discrepancy list, technology constraints, and remediation owners.
 
-### Bước 6 — Duy trì scope khi hệ thống thay đổi
+### Step 6 — Maintain Scope as Systems Change
 
-Mỗi lần thêm SaaS, tenant, cloud account, workload hoặc tích hợp mới cần có cổng onboarding IAM. Inventory và ma trận scope được cập nhật theo thay đổi; owner nhận nhiệm vụ rà soát định kỳ; báo cáo phát hiện account không có owner hoặc khác trạng thái mong muốn.
+Whenever a new SaaS app, tenant, cloud account, workload, or integration is added, route it through an IAM onboarding gate. Update the inventory and scope matrix with changes; assign periodic reviews to owners; report ownerless accounts or deviations from desired state.
 
-**Đầu ra:** quy trình vận hành scope liên tục, thay vì bảng inventory chỉ đúng tại thời điểm khởi tạo dự án.
+**Output:** continuous scope operations workflow, rather than an inventory spreadsheet valid only at project kickoff.
 
-## 11. Đo lường mức bao phủ và tính hiệu quả
+## 11. Measuring Coverage and Effectiveness
 
-Một tổ chức có thể báo cáo “đã tích hợp 90% ứng dụng” nhưng vẫn bỏ sót tài khoản đặc quyền hoặc tài khoản cục bộ. Nên theo dõi ít nhất hai loại chỉ số: **mức bao phủ** và **hiệu quả thực thi vòng đời**.
+An organization may report "90% of applications integrated" while still missing privileged or local accounts. Track at least two categories of metrics: **coverage** and **lifecycle execution effectiveness**.
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| **Discovered account coverage** | Số account đã được kiểm kê so với tổng account ước tính/đối chiếu theo các nguồn độc lập; nêu rõ độ tin cậy mẫu số. |
-| **Ownership coverage** | Tỷ lệ account được gắn với identity hoặc service/workload owner có xác minh. |
-| **Lifecycle-controlled coverage** | Tỷ lệ account trong scope đã có quy trình JML và đường thu hồi được xác nhận. |
-| **Privileged coverage** | Tỷ lệ account đặc quyền được đưa vào PAM/đánh giá quyền và giám sát phù hợp. |
-| **Leaver closure latency** | Thời gian từ lúc sự kiện nghỉ việc có hiệu lực đến khi mọi account bắt buộc trong scope được thu hồi và xác minh. |
-| **Reconciliation drift** | Số account hoặc entitlement thực tế khác trạng thái mong muốn theo chính sách IAM. |
-| **Orphan account rate** | Account chưa xác định được identity/owner trong một khoảng thời gian và theo loại rủi ro. |
-| **Exception aging** | Số ngoại lệ quá hạn, nhất là account đặc quyền hoặc tài khoản không tự động hóa. |
+| **Discovered account coverage** | Number of inventoried accounts compared to total estimated/reconciled accounts from independent sources; state denominator confidence. |
+| **Ownership coverage** | Percentage of accounts bound to a verified identity or service/workload owner. |
+| **Lifecycle-controlled coverage** | Percentage of in-scope accounts with an established JML workflow and verified revocation path. |
+| **Privileged coverage** | Percentage of privileged accounts onboarded to PAM/entitlement reviews and appropriate monitoring. |
+| **Leaver closure latency** | Time from effective termination event until all required in-scope accounts are revoked and verified. |
+| **Reconciliation drift** | Number of actual accounts or entitlements differing from desired state per IAM policy. |
+| **Orphan account rate** | Accounts lacking an identified identity/owner within a time window and segmented by risk tier. |
+| **Exception aging** | Number of overdue exceptions, especially for privileged or non-automated accounts. |
 
-Không nên tính “đã gửi yêu cầu thu hồi” là “đã thu hồi thành công”. Cần phân biệt trạng thái `REQUESTED`, `IN_PROGRESS`, `CONFIRMED` và `FAILED` hoặc `EXCEPTION` với bằng chứng kiểm tra. Một số ứng dụng chỉ hỗ trợ đọc trạng thái theo đợt; khi ấy phải công bố rõ độ trễ quan sát.
+Do not count "revocation request sent" as "revocation succeeded." Distinguish `REQUESTED`, `IN_PROGRESS`, `CONFIRMED`, and `FAILED` or `EXCEPTION` states with verification evidence. Some applications only support batch status reads; in that case, explicitly disclose observation latency.
 
-## 12. Những sai lầm phổ biến
+## 12. Common Mistakes
 
-1. **Đồng nhất danh sách IdP với toàn bộ account.** Dẫn tới bỏ sót account local, privileged, service và tenant khác.
-2. **Xác định scope theo ứng dụng nhưng không theo tenant và account type.** Có connector cho một tenant vẫn để sót account ở tenant khác.
-3. **Dùng tên đăng nhập/email làm khóa toàn cục.** Có thể ghép nhầm account, đặc biệt khi nhiều hệ thống và tài khoản phụ dùng tên giống nhau.
-4. **Gọi hệ thống chưa có SCIM là out of scope.** Thực chất đây là hạn chế tự động hóa, vẫn cần inventory và thu hồi có kiểm chứng.
-5. **Coi account được phát hiện là account đã được kiểm soát.** Thiếu owner, chính sách vòng đời và quyền truy cập vẫn tạo ra rủi ro.
-6. **Bỏ qua đặc quyền hoặc service account để ưu tiên user thường.** Những account này có thể giữ quyền lớn và không tuân theo JML nhân viên thông thường.
-7. **Đánh dấu Leaver hoàn thành sau khi khóa IdP.** Token, tài khoản local và entitlement trực tiếp có thể tiếp tục hoạt động.
-8. **Ngoại lệ không có owner hoặc thời hạn.** Lâu dần trở thành vùng tối quản trị.
-9. **Không tái phát hiện account sau khi onboarding ứng dụng.** Account mới, bot, khóa và tenant phụ được tạo ngoài quy trình sẽ lọt khỏi scope.
+1. **Equating the IdP list with all accounts.** Leads to missing local, privileged, service accounts, and other tenants.
+2. **Defining scope by application without tenant and account type.** Having a connector for one tenant still leaves accounts in another tenant uncovered.
+3. **Using username/email as a global key.** Can mis-correlate accounts, especially when multiple systems and secondary accounts share similar names.
+4. **Calling systems without SCIM out of scope.** That is an automation limitation; they still require inventory and verified revocation.
+5. **Treating discovered accounts as controlled accounts.** Missing owners, lifecycle policies, and excessive permissions still create risk.
+6. **Skipping privileged or service accounts to prioritize standard users.** These accounts often hold broad privileges and do not follow standard employee JML.
+7. **Marking Leaver complete after locking the IdP.** Tokens, local accounts, and direct entitlements can continue working.
+8. **Exceptions without owners or expiration dates.** Over time, they become governance blind spots.
+9. **Failing to re-discover accounts after application onboarding.** New accounts, bots, keys, and secondary tenants created out-of-band slip out of scope.
 
-## 13. Tình huống thực hành
+## 13. Practical Scenario
 
-Một doanh nghiệp có 600 nhân viên, 80 nhà thầu, một IdP dùng SSO, ba tenant SaaS, hệ thống ERP cũ với account local, môi trường cloud production và một công cụ CI/CD dùng nhiều service account.
+An enterprise has 600 employees, 80 contractors, an IdP using SSO, three SaaS tenants, a legacy ERP system with local accounts, a production cloud environment, and a CI/CD tool using multiple service accounts.
 
-Một nhân viên thuộc nhóm tài chính sắp chuyển sang kỹ thuật. Người này sở hữu account IdP, SaaS quản lý công việc, ERP local, tài khoản kho mã và một cloud admin account được cấp cho dự án trước đây. Đồng thời người ấy được ghi là technical owner của robot CI/CD.
+An employee in Finance is about to transfer to Engineering. This person holds an IdP account, a work-management SaaS account, a local ERP account, a code repository account, and a cloud admin account granted for a past project. At the same time, they are listed as the technical owner of a CI/CD robot.
 
-Hãy trả lời các câu hỏi sau:
+Answer the following questions:
 
-1. Những account nào cần có trong inventory và nên dùng khóa nào để nhận diện riêng từng account/tenant?
-2. Trường hợp nào là account của con người và trường hợp nào là account của workload? Nguồn nào quyết định vòng đời của từng loại?
-3. Khi Mover, những account và entitlement nào cần được đối soát? Có thể giữ account nhưng gỡ quyền cũ trong tình huống nào?
-4. Nếu ERP không hỗ trợ SCIM và cloud admin được cấp trực tiếp, bạn thiết kế đường thu hồi và bằng chứng hoàn thành thế nào?
-5. Khi người này nghỉ việc sau đó, robot CI/CD có cần bị xóa ngay không? Phải chuyển owner và rà soát credential ra sao?
-6. Bạn sẽ ghi nhận một tenant SaaS chưa tích hợp vào scope matrix và báo cáo tiến độ thế nào?
+1. Which accounts must be in the inventory and what key should be used to uniquely identify each account/tenant?
+2. Which cases are human accounts and which are workload accounts? Which source governs the lifecycle of each type?
+3. During Mover, which accounts and entitlements must be reconciled? In which situation can an account be kept while removing old permissions?
+4. If the ERP does not support SCIM and the cloud admin role was granted directly, how do you design the revocation path and completion evidence?
+5. When this person later leaves the company, should the CI/CD robot be deleted immediately? How must ownership transfer and credential review be handled?
+6. How will you record an unintegrated SaaS tenant in the scope matrix and report progress?
 
-**Gợi ý cấu trúc câu trả lời:** lập bảng gồm `system/tenant`, `nativeAccountId`, `accountType`, `identityOrServiceOwner`, `source`, `JML event`, `controlMode`, `verification`. Đừng bỏ qua cloud admin, ERP local và robot CI/CD chỉ vì chúng không xuất hiện trong danh sách SSO.
+**Suggested answer structure:** create a table with `system/tenant`, `nativeAccountId`, `accountType`, `identityOrServiceOwner`, `source`, `JML event`, `controlMode`, `verification`. Do not omit cloud admin, local ERP, and the CI/CD robot just because they do not appear in the SSO list.
 
-### Tiêu chí nghiệm thu account scope
+### Account Scope Acceptance Criteria
 
-Một bản thiết kế đủ dùng để bắt đầu vận hành cần chứng minh:
+A design ready to begin operations must demonstrate:
 
-- Mọi hệ thống/tenant trong ranh giới chương trình có owner và phương pháp discovery rõ ràng.
-- Mỗi loại account được phân loại và có chủ thể hoặc quy trình điều tra khi chưa biết owner.
-- Quan hệ account ↔ identity/service được liên kết bằng khóa ổn định, có dấu vết nguồn.
-- Mỗi account thuộc scope có chính sách vòng đời, phương thức cấp/thu hồi và cách kiểm tra kết quả.
-- Đặc quyền, tài khoản chia sẻ, break-glass, tài khoản local và non-human có kiểm soát riêng phù hợp.
-- Các trường hợp chưa tự động hóa được ghi trong scope và có biện pháp thay thế, owner cùng thời hạn rà soát.
-- Mức bao phủ và độ trễ thu hồi có thể đo bằng kết quả thực tế của hệ thống đích.
+- Every system/tenant within program boundaries has a clear owner and discovery method.
+- Each account type is classified and has an owner or an investigation workflow when ownership is unknown.
+- Account ↔ identity/service relationships are linked using stable keys with source provenance.
+- Every in-scope account has a lifecycle policy, provisioning/revocation method, and result verification mechanism.
+- Privileged, shared, break-glass, local, and non-human accounts have appropriate specialized controls.
+- Unautomated cases are recorded in scope with compensating controls, owners, and review deadlines.
+- Coverage and revocation latency can be measured from actual target-system state.
 
-**Account scope là ranh giới trách nhiệm vận hành của IAM.** Khi ranh giới này được mô tả đến từng loại tài khoản và từng hệ thống đích, chương trình mới có thể thực thi Joiner–Mover–Leaver nhất quán, kiểm soát RBAC/ABAC, phát hiện tài khoản mồ côi và chứng minh quyền truy cập không còn tồn tại sau khi không còn nhu cầu.
+**Account scope is the operational accountability boundary of IAM.** When this boundary is specified down to each account type and target system, the program can execute Joiner–Mover–Leaver consistently, enforce RBAC/ABAC, detect orphan accounts, and prove access no longer exists once the need ends.

@@ -1,138 +1,138 @@
-# Dữ liệu xác thực
+# Authentication Data
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Lesson objectives and scope
 
-Dữ liệu xác thực là dữ liệu được dùng để chứng minh, kiểm chứng hoặc duy trì sự xác nhận về danh tính của người dùng, dịch vụ hay thiết bị. Nhóm này bao gồm mật khẩu, dữ liệu kiểm chứng mật khẩu, khóa của bộ xác thực, mã khôi phục, token và thông tin phiên. Một số thành phần là bí mật; một số được phép công khai nhưng phải được bảo vệ chặt về tính toàn vẹn.
+Authentication data is data used to prove, verify, or maintain confirmation of the identity of a user, service, or device. This group includes passwords, password verification data, authenticator keys, recovery codes, tokens, and session information. Some components are secrets; some may be public yet must be strictly protected for integrity.
 
-Trong chương **Phân loại dữ liệu** của module yêu cầu bảo mật, mục tiêu là xác định dữ liệu nào có thể trao quyền truy cập, hậu quả khi bị lộ hoặc sửa đổi và yêu cầu cụ thể để kiểm soát các hậu quả đó.
+In the **Data Classification** chapter of the security requirements module, the goal is to identify which data can grant access privileges, the consequences of exposure or modification, and concrete requirements to control those consequences.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt định danh, bí mật xác thực, dữ liệu kiểm chứng và thông tin phiên.
-- Phân loại theo khả năng giả mạo, phạm vi quyền, thời gian có hiệu lực và khả năng thu hồi.
-- Đặc tả yêu cầu về lưu trữ, truyền tải, phân quyền, logging, luân chuyển và phục hồi.
-- Liên kết yêu cầu với rủi ro, thành phần kiến trúc và tiêu chí kiểm thử.
-- Xử lý tình huống rò rỉ mà không làm sống lại thông tin xác thực đã bị thu hồi.
+- Distinguish identifiers, authentication secrets, verification data, and session information.
+- Classify by impersonation capability, permission scope, validity duration, and revocability.
+- Specify requirements for storage, transmission, authorization, logging, rotation, and recovery.
+- Link requirements to risks, architectural components, and test criteria.
+- Handle exposure incidents without resurrecting revoked credentials.
 
-Các tên mức phân loại và ngưỡng thời gian trong bài là **quy ước minh họa**, cần được chủ sở hữu hệ thống xác nhận trước khi áp dụng. Bài học không đưa ra một cấu hình mật mã dùng chung cho mọi hệ thống.
+Classification tier names and time thresholds in this lesson are **illustrative conventions**, needing confirmation from system owners before application. The lesson does not prescribe a single universal cryptographic configuration for every system.
 
-## 2. Phân biệt các loại dữ liệu liên quan đến xác thực
+## 2. Distinguishing types of authentication-related data
 
-### 2.1. Định danh không đồng nghĩa với bằng chứng xác thực
+### 2.1. An identifier is not authentication evidence
 
-Tên đăng nhập, mã người dùng hoặc mã ứng dụng giúp chỉ ra chủ thể đang được nhắc tới. Chúng thường không đủ để chứng minh người gửi yêu cầu là chủ thể đó.
+Usernames, user IDs, or application IDs indicate which subject is being referenced. They are generally insufficient to prove the request sender is that subject.
 
-Ví dụ:
+For example:
 
-- Mã học viên cho biết tài khoản nào đang được truy cập.
-- Mật khẩu và yếu tố bổ sung có thể được dùng để xác thực tài khoản.
-- Cookie phiên cho phép hệ thống liên kết các yêu cầu tiếp theo với phiên đã xác thực.
-- Vai trò và chính sách quyền quyết định phiên đó được làm gì.
+- A learner ID indicates which account is being accessed.
+- A password and an additional factor can be used to authenticate the account.
+- A session cookie lets the system correlate subsequent requests with an authenticated session.
+- Roles and permission policies determine what that session is permitted to do.
 
-**Xác thực** trả lời câu hỏi danh tính nào đã được kiểm chứng. **Phân quyền** trả lời danh tính đó được phép thực hiện hành động nào trên tài nguyên nào. Token hợp lệ không tự cấp mọi quyền trên hệ thống.
+**Authentication** answers which identity has been verified. **Authorization** answers which actions that identity is allowed to perform on which resources. A valid token does not automatically grant all privileges in the system.
 
-Định danh vẫn có thể là dữ liệu riêng tư hoặc nhạy cảm trong bối cảnh cụ thể. Việc không phải bí mật xác thực không làm nó mặc nhiên trở thành dữ liệu công khai.
+Identifiers may still be private or sensitive data in specific contexts. Not being an authentication secret does not make an identifier public data by default.
 
-### 2.2. Bảng phân nhóm
+### 2.2. Categorization table
 
-| Nhóm dữ liệu | Ví dụ | Thuộc tính cần chú ý |
+| Data category | Examples | Properties needing attention |
 | --- | --- | --- |
-| Bí mật người dùng biết | Mật khẩu, PIN trong phạm vi một bộ xác thực | Lộ có thể hỗ trợ giả mạo; phải xét cơ chế và giới hạn thử |
-| Dữ liệu kiểm chứng mật khẩu | Giá trị dẫn xuất mật khẩu, salt và tham số đi kèm | Không phải mật khẩu gốc nhưng có thể bị dùng để đoán ngoại tuyến |
-| Bí mật dùng chung với bộ xác thực | Hạt giống tạo mã dùng một lần theo thời gian | Lộ có thể cho phép tạo mã hợp lệ trong tương lai |
-| Khóa riêng của bộ xác thực | Khóa riêng dùng để ký bằng chứng đăng nhập | Phải bảo vệ khỏi sao chép hoặc sử dụng trái phép |
-| Dữ liệu kiểm chứng công khai | Khóa công khai đã liên kết với tài khoản | Không cần giấu như khóa riêng nhưng phải ngăn thay thế trái phép |
-| Mã một lần và khôi phục | Mã đặt lại mật khẩu, mã khôi phục tài khoản | Thường là bí mật có thời hạn hoặc chỉ được dùng một lần |
-| Token và thông tin phiên | Session ID, access token, refresh token | Một số loại cho phép bên sở hữu sử dụng quyền mà không nhập lại mật khẩu |
-| Thông tin xác thực dịch vụ | API key, client secret, khóa đăng nhập của workload | Cần phân loại theo quyền thực tế, không theo tên gọi |
-| Dữ liệu quản trị xác thực | Liên kết bộ xác thực, trạng thái thu hồi, phiên bản khóa | Sửa trái phép có thể tạo đường chiếm tài khoản |
-| Bằng chứng và sự kiện | Kết quả đăng nhập, thời điểm, phương thức đã dùng | Cần đủ cho điều tra nhưng không được trở thành kho chứa bí mật |
+| User-known secrets | Passwords, PINs within an authenticator's scope | Exposure aids impersonation; must consider mechanisms and attempt limits |
+| Password verification data | Password-derived digests, salts, and associated parameters | Not the raw password, yet can be used for offline guessing |
+| Shared authenticator secrets | Seeds generating time-based one-time codes | Exposure can allow generating valid codes in the future |
+| Authenticator private keys | Private keys used to sign login assertions | Must protect against copying or unauthorized use |
+| Public verification data | Public keys bound to accounts | Does not need hiding like private keys, yet must prevent unauthorized replacement |
+| One-time and recovery codes | Password reset codes, account recovery codes | Typically time-limited or single-use secrets |
+| Tokens and session info | Session ID, access token, refresh token | Some types allow the bearer to exercise rights without re-entering passwords |
+| Service credentials | API keys, client secrets, workload login keys | Classify by actual granted permissions, not by name |
+| Auth management data | Authenticator bindings, revocation state, key versions | Unauthorized edits can create account takeover paths |
+| Evidence and events | Login outcome, timestamp, method used | Must suffice for investigation without becoming a secret store |
 
-Một khóa dùng để mã hóa dữ liệu nghiệp vụ không tự động là dữ liệu xác thực. Cần phân loại theo chức năng thực tế: ký bằng chứng danh tính, xác thực dịch vụ, mã hóa dữ liệu hay nhiều chức năng cùng lúc.
+A key used to encrypt business data is not automatically authentication data. Classify by actual function: signing identity assertions, authenticating services, encrypting data, or serving multiple functions simultaneously.
 
-### 2.3. Những khác biệt ảnh hưởng trực tiếp đến yêu cầu
+### 2.3. Differences directly affecting requirements
 
-**Giá trị băm mật khẩu không phải dữ liệu có thể công khai.** Nếu kẻ tấn công lấy được dữ liệu kiểm chứng, họ có thể thử đoán mật khẩu mà không đi qua giới hạn đăng nhập của ứng dụng. Vì vậy, kho kiểm chứng cần phân quyền, bảo vệ bản sao và kiểm soát truy cập như một tài sản nhạy cảm.
+**Password hashes are not publishable data.** If attackers obtain verification data, they can try guessing passwords without passing through the application's login rate limits. Therefore, verification stores require authorization, copy protection, and access controls like a sensitive asset.
 
-**Salt không phải bí mật.** Salt cần được tạo và sử dụng đúng trong cơ chế kiểm chứng mật khẩu để giảm khả năng dùng lại công việc đoán giữa các bản ghi. Giữ salt bí mật không thay thế thuật toán dẫn xuất mật khẩu phù hợp.
+**Salts are not secrets.** Salts must be generated and used properly in password verification mechanisms to reduce reuse of guessing work across records. Keeping a salt secret does not substitute for a suitable password derivation algorithm.
 
-**Khóa công khai không cần giấu như khóa riêng.** Tuy nhiên, nếu người không có quyền thay khóa công khai đã gắn với tài khoản bằng khóa của họ, hệ thống có thể xác thực sai chủ thể. Trong trường hợp này, tính toàn vẹn của liên kết tài khoản–khóa là trọng tâm.
+**Public keys do not need hiding like private keys.** However, if an unauthorized party replaces the public key bound to an account with their own key, the system may authenticate the wrong subject. In this case, the integrity of the account-to-key binding is paramount.
 
-**Token có chữ ký không đồng nghĩa token được mã hóa.** Nội dung của token chỉ được ký có thể đọc được. Ngoài ra, token vẫn có thể là bí mật cần bảo vệ nếu bên sở hữu có thể dùng nó để thực hiện yêu cầu.
+**A signed token does not mean an encrypted token.** Payload content of a signed-only token may be readable. Moreover, a token can still be a secret requiring protection if a bearer can use it to execute requests.
 
-**ID token, access token và refresh token có mục đích khác nhau.** Thành phần tiếp nhận phải kiểm tra loại token và mục đích sử dụng. Không chấp nhận một token cho mọi API chỉ vì kiểm tra chữ ký thành công.
+**ID tokens, access tokens, and refresh tokens serve different purposes.** Receiving components must verify token type and intended use. Never accept a token for every API merely because signature verification succeeded.
 
-## 3. Phân loại theo khả năng trao quyền và hậu quả
+## 3. Classifying by privilege-granting capability and consequences
 
-### 3.1. Không dùng một nhãn duy nhất cho mọi dữ liệu xác thực
+### 3.1. Do not use a single label for all authentication data
 
-Một hệ thống có thể dùng các mức minh họa như “bảo mật” và “hạn chế nghiêm ngặt”. Mức cụ thể phải dựa trên tác động, không chỉ dựa vào tên trường dữ liệu.
+A system might use illustrative tiers such as "confidential" and "strictly restricted." Specific tiers must rest on impact, not solely on field names.
 
-| Câu hỏi phân loại | Ý nghĩa đối với yêu cầu |
+| Classification question | Meaning for requirements |
 | --- | --- |
-| Người có dữ liệu có thể giả mạo ai? | Xác định danh tính và tài nguyên có thể bị tác động |
-| Cần thêm yếu tố hoặc điều kiện nào để sử dụng? | Đánh giá dữ liệu có đủ để chiếm quyền hay chỉ là một phần bằng chứng |
-| Quyền được trao rộng đến đâu? | Phân biệt đọc một tài nguyên với quản trị nhiều môi trường |
-| Có thể dùng lại hoặc phát lại không? | Xác định giới hạn sử dụng, thời hạn và cơ chế chống phát lại |
-| Có thể tạo thêm thông tin xác thực không? | Nhận diện bí mật gốc hoặc token có khả năng kéo dài truy cập |
-| Có thể thu hồi trong bao lâu? | Đặt mục tiêu thu hồi và kiểm tra các cache, phiên, dịch vụ phụ thuộc |
-| Việc thay đổi dữ liệu có thể chiếm tài khoản không? | Bảo vệ liên kết bộ xác thực, kênh khôi phục và trạng thái tài khoản |
-| Nếu mất dữ liệu thì ai bị khóa ngoài? | Đặt mục tiêu sẵn sàng, phục hồi và đường quản trị khẩn cấp |
+| Who can someone holding the data impersonate? | Identifies affected identities and resources |
+| What extra factors or conditions are needed to use it? | Assesses whether the data alone suffices for takeover or is partial evidence |
+| How broad are the granted privileges? | Distinguishes reading one resource from administering multiple environments |
+| Can it be reused or replayed? | Defines usage limits, lifetime, and anti-replay mechanisms |
+| Can it mint additional credentials? | Identifies root secrets or tokens capable of extending access |
+| How quickly can it be revoked? | Sets revocation targets and checks across caches, sessions, and dependent services |
+| Can altering the data take over an account? | Protects authenticator bindings, recovery channels, and account status |
+| If the data is lost, who gets locked out? | Sets availability, recovery, and emergency administration paths |
 
-Ví dụ, API key chỉ đọc một tập dữ liệu thử nghiệm và khóa ký token cho toàn bộ người dùng có phạm vi ảnh hưởng rất khác nhau. Cả hai là bí mật nhưng không nên có cùng phạm vi người được tiếp cận hay cùng quy trình xử lý sự cố.
+For example, a read-only API key for a test dataset and a token-signing key for all users have vastly different blast radii. Both are secrets, yet they should not share the same access audience or incident handling procedure.
 
-### 3.2. Đánh giá bí mật, toàn vẹn và sẵn sàng
+### 3.2. Evaluating confidentiality, integrity, and availability
 
-- **Bí mật:** hậu quả khi thông tin xác thực hoặc dữ liệu kiểm chứng bị lộ.
-- **Toàn vẹn:** hậu quả khi khóa liên kết, thông số kiểm chứng, chính sách cấp token hoặc trạng thái thu hồi bị sửa.
-- **Sẵn sàng:** hậu quả khi người dùng, dịch vụ hoặc quy trình phục hồi không thể xác thực đúng lúc.
+- **Confidentiality:** consequences when credentials or verification data are exposed.
+- **Integrity:** consequences when key bindings, verification parameters, token issuance policies, or revocation states are altered.
+- **Availability:** consequences when users, services, or recovery workflows cannot authenticate in time.
 
-Ví dụ:
+Example:
 
-| Tài sản dữ liệu | Bí mật | Toàn vẹn | Sẵn sàng |
+| Data asset | Confidentiality | Integrity | Availability |
 | --- | --- | --- | --- |
-| Dữ liệu kiểm chứng mật khẩu | Cao vì hỗ trợ đoán ngoại tuyến | Cao vì có thể thay bằng dữ liệu kiểm chứng của kẻ tấn công | Gắn với khả năng đăng nhập |
-| Khóa công khai đã đăng ký | Không nhất thiết cần giữ bí mật | Cao vì liên kết sai có thể dẫn đến giả mạo | Gắn với khả năng sử dụng bộ xác thực |
-| Refresh token | Cao nếu việc sở hữu cho phép đổi token | Cao đối với liên kết, trạng thái và thời hạn | Gắn với khả năng duy trì phiên |
-| Danh sách thu hồi | Có thể chứa dữ liệu vận hành cần hạn chế | Cao vì xóa hoặc sửa có thể tái mở quyền | Phụ thuộc cách các dịch vụ kiểm tra thu hồi |
-| Khóa ký của bên phát hành token | Rất cao về phạm vi ảnh hưởng nếu bị dùng để tạo token giả | Cao đối với cấu hình sử dụng và liên kết khóa | Có thể ảnh hưởng toàn bộ luồng đăng nhập |
+| Password verification data | High because it supports offline guessing | High because it can be swapped with an attacker's verification data | Tied to login capability |
+| Registered public keys | Not necessarily secret | High because wrong bindings can cause impersonation | Tied to authenticator usability |
+| Refresh tokens | High when possession permits exchanging tokens | High for bindings, status, and expiration | Tied to session continuity |
+| Revocation lists | May hold operational data requiring restriction | High because deletion or tampering can reopen access | Depends on how services check revocation |
+| Token issuer signing keys | Very high blast radius if used to forge tokens | High for usage configuration and key bindings | Can affect the entire login flow |
 
-Các mức trong bảng là mô tả tác động của tình huống thông thường, không thay thế phân tích quyền và kiến trúc thực tế.
+Levels in the table describe typical scenario impacts and do not replace actual permission and architectural analysis.
 
-### 3.3. Xét cả dữ liệu dẫn xuất và bản sao
+### 3.3. Considering derived data and copies
 
-Dữ liệu xác thực có thể xuất hiện ngoài kho chính:
+Authentication data can appear outside the primary store:
 
-- Header yêu cầu, cookie và tham số URL.
-- Log reverse proxy, trace phân tán và báo cáo lỗi.
-- Ảnh chụp màn hình, phiếu hỗ trợ và tệp xuất phục vụ điều tra.
-- Bộ nhớ đệm, tệp cấu hình, biến môi trường và ảnh triển khai.
-- Snapshot, backup và môi trường phục hồi.
-- Mã QR đăng ký bộ xác thực hoặc gói xuất chứa khóa.
+- Request headers, cookies, and URL parameters.
+- Reverse proxy logs, distributed traces, and error reports.
+- Screenshots, support tickets, and investigation exports.
+- Caches, configuration files, environment variables, and deployment images.
+- Snapshots, backups, and recovery environments.
+- Authenticator registration QR codes or key-export bundles.
 
-Việc đưa bí mật vào một chuỗi đã mã hóa định dạng, như Base64, không làm giảm mức nhạy cảm. Che một phần chuỗi cũng chưa đủ nếu phần còn lại vẫn có thể dùng được hoặc tiết lộ thông tin không cần thiết.
+Encoding a secret into a formatted string, such as Base64, does not reduce its sensitivity. Partially masking a string is also insufficient if the remainder is still usable or leaks unnecessary information.
 
-## 4. Lập hồ sơ dữ liệu xác thực
+## 4. Profiling authentication data
 
-Một hồ sơ nên hỗ trợ cả thiết kế và vận hành:
+A record should support both design and operations:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 | --- | --- |
-| Mã dữ liệu | Định danh ổn định để liên kết rủi ro, yêu cầu và kiểm thử |
-| Chức năng | Đăng nhập, duy trì phiên, xác thực dịch vụ, khôi phục tài khoản |
-| Chủ sở hữu | Bên chịu trách nhiệm về mục đích và mức tác động |
-| Chủ thể liên quan | Người dùng, ứng dụng, workload, thiết bị hoặc bên phát hành |
-| Loại dữ liệu | Bí mật, dữ liệu kiểm chứng, khóa công khai, trạng thái thu hồi |
-| Quyền được trao | Phạm vi tài nguyên, hành động, môi trường và khả năng cấp tiếp |
-| Nơi xuất hiện | Bộ xác thực, trình duyệt, API, kho bí mật, backup, đường log |
-| Cách bảo vệ | Băm hoặc dẫn xuất một chiều, mã hóa, giới hạn sử dụng khóa, phân quyền |
-| Thời hạn | Thời gian có hiệu lực, điều kiện hết hạn và số lần sử dụng |
-| Thu hồi | Điều kiện kích hoạt, nơi thực thi và thời gian tối đa |
-| Luân chuyển | Người thực hiện, cách phân phối, thời gian chuyển tiếp nếu có |
-| Phục hồi và xóa | Nguồn khôi phục, dữ liệu cần vô hiệu hóa, thời điểm loại bỏ |
-| Bằng chứng | Cấu hình, sự kiện và kết quả kiểm thử được phép lưu |
+| Data ID | Stable identifier linking risks, requirements, and tests |
+| Function | Login, session maintenance, service authentication, account recovery |
+| Owner | Party accountable for purpose and impact level |
+| Related subjects | Users, applications, workloads, devices, or issuers |
+| Data type | Secrets, verification data, public keys, revocation state |
+| Granted privileges | Resource scope, actions, environment, and delegation capability |
+| Where it appears | Authenticators, browsers, APIs, secret stores, backups, log paths |
+| Protection method | One-way hashing/derivation, encryption, key-usage restrictions, authorization |
+| Lifetime | Validity duration, expiration conditions, and usage count |
+| Revocation | Trigger conditions, enforcement points, and maximum latency |
+| Rotation | Actor, distribution method, and transition overlap window if any |
+| Recovery and deletion | Recovery sources, data needing invalidation, and disposal timing |
+| Evidence | Configurations, events, and test results permitted for storage |
 
-Không ghi giá trị bí mật thực vào danh mục. Có thể lưu tham chiếu và thông tin quản trị:
+Never record raw secret values in the catalog. Store references and governance metadata instead:
 
 ```json
 {
@@ -147,413 +147,413 @@ Không ghi giá trị bí mật thực vào danh mục. Có thể lưu tham chi�
 }
 ```
 
-Tham chiếu không phải giá trị bí mật, nhưng vẫn có thể tiết lộ cấu trúc hạ tầng. Danh mục phải có quyền truy cập phù hợp. Các trường trong ví dụ là mô tả chính sách, không tự thực thi chính sách.
+A reference is not the secret value, yet it can still reveal infrastructure structure. The catalog must have appropriate access rights. Fields in this example describe policy and do not enforce policy on their own.
 
-## 5. Yêu cầu xử lý theo vòng đời
+## 5. Lifecycle handling requirements
 
-### 5.1. Tạo, cấp phát và đăng ký
+### 5.1. Creation, issuance, and registration
 
-Hệ thống cần xác định bên tạo thông tin xác thực, cách bảo đảm chất lượng ngẫu nhiên khi cần, cách liên kết với chủ thể và kênh chuyển giao.
+The system must define who creates credentials, how randomness quality is ensured when needed, how they bind to subjects, and the delivery channel.
 
-Các nguyên tắc cần chuyển thành yêu cầu cụ thể:
+Principles to translate into concrete requirements:
 
-- Không dùng một bí mật chung cho nhiều dịch vụ hoặc môi trường khi cần thu hồi độc lập.
-- Không tạo token hoặc khóa bằng cơ chế ngẫu nhiên có thể dự đoán.
-- Không lưu bản rõ của mật khẩu chỉ để có thể gửi lại cho người dùng.
-- Với mã khôi phục, xác định thời hạn, số lần dùng và giới hạn thử.
-- Việc đăng ký, thay thế hoặc thêm bộ xác thực phải có kiểm tra danh tính đủ mạnh và thông báo phù hợp.
-- Không cho rằng một phiên đang đăng nhập luôn đủ để đổi mọi yếu tố hoặc kênh khôi phục.
+- Do not share one secret across multiple services or environments when independent revocation is required.
+- Never generate tokens or keys using predictable randomness.
+- Never store plaintext passwords just to be able to resend them to users.
+- For recovery codes, define lifetime, usage count, and attempt limits.
+- Registering, replacing, or adding authenticators must involve sufficiently strong identity checks and appropriate notifications.
+- Do not assume an active logged-in session is always sufficient to change all factors or recovery channels.
 
-Khôi phục tài khoản là đường xác thực có tác động lớn. Nếu quy trình hỗ trợ cho phép bỏ qua mọi kiểm soát bằng một thông tin dễ biết, cơ chế đăng nhập mạnh có thể mất giá trị.
+Account recovery is a high-impact authentication path. If support workflows allow bypassing all controls using easily known information, strong login mechanisms lose their value.
 
-### 5.2. Lưu trữ theo chức năng dữ liệu
+### 5.2. Storage by data function
 
-Không dùng một cách lưu cho tất cả các loại:
+Do not use one storage method for every type:
 
-- **Mật khẩu:** dùng cơ chế dẫn xuất mật khẩu một chiều phù hợp với chính sách mật mã, có salt và tham số được quản lý. Một hàm băm nhanh đơn thuần không phải cơ chế lưu mật khẩu phù hợp.
-- **Bí mật phải dùng lại:** ví dụ hạt giống tạo mã hoặc client secret cần được hệ thống sử dụng, phải được bảo vệ bằng mã hóa và quyền truy cập thích hợp nếu lưu ở dạng có thể khôi phục.
-- **Khóa riêng:** ưu tiên kiểm soát khả năng sử dụng khóa và khả năng xuất khóa theo yêu cầu của kiến trúc; không chỉ bảo vệ tệp chứa khóa.
-- **Token hoặc mã chỉ cần đối chiếu:** có thể lưu dữ liệu kiểm chứng thay cho bản gốc nếu thiết kế cho phép. Với mã có không gian giá trị nhỏ, vẫn phải xét đoán ngoại tuyến và giới hạn thử.
-- **Khóa công khai và siêu dữ liệu:** bảo vệ tính toàn vẹn của liên kết, nguồn cập nhật và lịch sử thay đổi.
+- **Passwords:** use a one-way password derivation mechanism compliant with cryptographic policy, with per-record salt and managed parameters. A plain fast hash is not a suitable password-storage mechanism.
+- **Reusable secrets:** such as TOTP seeds or client secrets needed by the system must be protected with encryption and proper access permissions if stored recoverably.
+- **Private keys:** prioritize controlling key usage capability and key exportability per architectural requirements; do not merely protect the file holding the key.
+- **Comparison-only tokens or codes:** may store verification digests instead of raw values if design permits. For codes with small value spaces, still account for offline guessing and attempt limits.
+- **Public keys and metadata:** protect integrity of bindings, update sources, and change history.
 
-Nếu dùng thêm một bí mật phía máy chủ trong cơ chế kiểm chứng mật khẩu, bí mật đó phải có chủ sở hữu, nơi lưu và phương án thay đổi riêng. Không tự thiết kế thuật toán mật mã để thay thế cơ chế đã được lựa chọn.
+If an additional server-side secret (pepper) is used in password verification, that secret must have its own owner, storage location, and rotation plan. Never invent custom cryptographic algorithms to replace chosen mechanisms.
 
-### 5.3. Truyền và sử dụng
+### 5.3. Transmission and usage
 
-Bí mật phải đi qua kênh được bảo vệ và đúng đầu nhận. Không đưa mật khẩu, token truy cập, refresh token hoặc mã khôi phục vào URL vì chúng có thể lan sang lịch sử, log và thành phần trung gian.
+Secrets must traverse protected channels to verified endpoints. Never place passwords, access tokens, refresh tokens, or recovery codes in URLs because they can spread to browser history, logs, and intermediaries.
 
-Với token, thành phần tiếp nhận cần kiểm tra các điều kiện phù hợp với loại token: tính xác thực, bên phát hành, đối tượng nhận, thời hạn, mục đích và phạm vi quyền. Kiểm tra chữ ký thành công là một phần của quá trình này.
+For tokens, receiving components must verify conditions appropriate to the token type: authenticity, issuer, audience, expiration, purpose, and permission scope. Passing signature verification is only one part of this process.
 
-Đối với phiên trình duyệt, cần đặc tả chính sách cookie, truy cập từ mã phía trình duyệt, gửi cookie và chống giả mạo yêu cầu phù hợp với luồng ứng dụng. Các thuộc tính cookie hỗ trợ giảm rủi ro nhưng không thay thế phân quyền hoặc mọi kiểm soát chống tấn công.
+For browser sessions, specify cookie policies, client-side script access, cookie transmission, and request forgery protections fitting the application flow. Cookie attributes help reduce risk but do not replace authorization or all attack controls.
 
-### 5.4. Hết hạn, thu hồi và luân chuyển
+### 5.4. Expiration, revocation, and rotation
 
-Ba hoạt động có ý nghĩa khác nhau:
+Three operations carry distinct meanings:
 
-- **Hết hạn:** thông tin xác thực không còn được chấp nhận sau mốc đã định.
-- **Thu hồi:** vô hiệu hóa trước hoặc ngoài mốc hết hạn do sự kiện quản trị hay sự cố.
-- **Luân chuyển:** thay thế bằng giá trị hoặc khóa mới theo một quy trình có kiểm soát.
+- **Expiration:** credentials are no longer accepted after a defined milestone.
+- **Revocation:** invalidation before or outside expiration due to administrative events or incidents.
+- **Rotation:** replacement with new values or keys via a controlled procedure.
 
-Một token tự chứa có chữ ký có thể vẫn được chấp nhận đến lúc hết hạn nếu dịch vụ không có cơ chế nhận biết thu hồi. Vì vậy, yêu cầu thu hồi phải được thiết kế đến từng điểm kiểm tra, không chỉ ghi trạng thái tại máy chủ đăng nhập.
+A self-contained signed token may still be accepted until expiration if services lack a revocation-awareness mechanism. Therefore, revocation requirements must be designed down to every verification point, not just recorded as state on the login server.
 
-Thời gian chuyển tiếp giữa khóa cũ và mới có thể phù hợp khi thay đổi có kế hoạch. Nếu khóa cũ đã bị lộ, không mặc định tiếp tục chấp nhận nó theo lịch chuyển tiếp thông thường.
+An overlap period between old and new keys may be suitable for planned rotations. If the old key was compromised, do not continue accepting it on the routine transition schedule by default.
 
-### 5.5. Sao lưu, phục hồi và loại bỏ
+### 5.5. Backup, recovery, and disposal
 
-Backup chứa dữ liệu kiểm chứng, hạt giống hoặc khóa phải được phân loại và giới hạn quyền tương ứng. Có backup không đồng nghĩa nên khôi phục nguyên trạng mọi thông tin xác thực.
+Backups containing verification data, seeds, or keys must be classified and access-restricted accordingly. Having backups does not mean all authentication data should be restored verbatim.
 
-Cần quyết định:
+Decide:
 
-- Những phiên, token và mã khôi phục nào phải vô hiệu hóa khi phục hồi?
-- Nguồn nào xác định tài khoản đã khóa và thông tin xác thực đã thu hồi?
-- Có thể truy cập khóa giải mã mà không phụ thuộc vào thành phần đang hỏng không?
-- Làm thế nào không khôi phục lại khóa đã bị lộ hoặc liên kết bộ xác thực đã bị gỡ?
-- Khi loại bỏ tài khoản, những bản sao nào còn tồn tại và khi nào hết hạn?
+- Which sessions, tokens, and recovery codes must be invalidated upon recovery?
+- Which source determines locked accounts and revoked credentials?
+- Can decryption keys be accessed independently of the failed component?
+- How to prevent restoring compromised keys or removed authenticator bindings?
+- Upon account disposal, which copies persist and when do they expire?
 
-Tính sẵn sàng phải đi cùng tính đúng đắn của danh tính và quyền sau phục hồi.
+Availability must go hand-in-hand with accuracy of identities and permissions after recovery.
 
-## 6. Ví dụ: xác thực cho nền tảng học tập
+## 6. Example: authentication for a learning platform
 
-### 6.1. Bối cảnh
+### 6.1. Context
 
-Một nền tảng học tập có:
+A learning platform has:
 
-- Người học đăng nhập bằng mật khẩu và có thể đăng ký yếu tố bổ sung.
-- Phiên người dùng được duy trì bằng token theo thiết kế đã chọn.
-- Dịch vụ chấm bài gọi API lấy bài được giao bằng danh tính dịch vụ.
-- Bộ phận hỗ trợ xử lý yêu cầu khôi phục tài khoản.
-- Hệ thống audit nhận sự kiện đăng nhập và thay đổi dữ liệu xác thực.
+- Learners logging in with passwords and optionally registering additional factors.
+- User sessions maintained by tokens per chosen design.
+- A grading service calling APIs to fetch assigned submissions using a service identity.
+- Support staff handling account recovery requests.
+- An audit system receiving login events and authentication-data changes.
 
-Các nhóm dữ liệu được đặt mã:
+Data groups are assigned IDs:
 
-| Mã | Dữ liệu | Điều cần bảo vệ |
+| ID | Data | What must be protected |
 | --- | --- | --- |
-| AUTH-D01 | Dữ liệu kiểm chứng mật khẩu | Chống lấy cắp để đoán ngoại tuyến, sửa trái phép hoặc xuất ngoài phạm vi |
-| AUTH-D02 | Hạt giống yếu tố bổ sung và mã khôi phục | Chống tạo mã giả mạo, dùng lại và lộ qua hỗ trợ |
-| AUTH-D03 | Token phiên và refresh token | Chống sử dụng trái phép, phát lại và duy trì truy cập sau thu hồi |
-| AUTH-D04 | Thông tin xác thực dịch vụ chấm bài | Giới hạn API, hành động và bài được phép tiếp cận |
-| AUTH-D05 | Khóa ký token và liên kết khóa kiểm chứng | Chống phát hành giả và thay đổi nguồn tin cậy |
-| AUTH-D06 | Liên kết bộ xác thực, trạng thái tài khoản và thu hồi | Chống chiếm tài khoản qua sửa cấu hình hoặc phục hồi dữ liệu cũ |
-| AUTH-D07 | Sự kiện audit xác thực | Đủ cho điều tra, không chứa bí mật hoặc dữ liệu kiểm chứng nhạy cảm |
+| AUTH-D01 | Password verification data | Prevent theft for offline guessing, unauthorized edits, or out-of-scope export |
+| AUTH-D02 | MFA seeds and recovery codes | Prevent forged code generation, reuse, and leakage via support |
+| AUTH-D03 | Session tokens and refresh tokens | Prevent unauthorized use, replay, and continued access post-revocation |
+| AUTH-D04 | Grading service credentials | Restrict permitted APIs, actions, and accessible submissions |
+| AUTH-D05 | Token signing keys and verification key bindings | Prevent forged issuance and trust-source tampering |
+| AUTH-D06 | Authenticator bindings, account state, and revocations | Prevent account takeover via config tampering or stale data restore |
+| AUTH-D07 | Authentication audit events | Sufficient for investigation; must not contain secrets or sensitive verification data |
 
-Trong tình huống này, tổ chức chọn các mục tiêu minh họa:
+In this scenario, the organization sets illustrative targets:
 
-- Thu hồi phiên người dùng có hiệu lực tại mọi API trong tối đa **5 phút** từ lúc sự kiện thu hồi được ghi nhận thành công tại nguồn có thẩm quyền.
-- Thu hồi thông tin xác thực dịch vụ có hiệu lực trong tối đa **5 phút** theo cùng cách đo.
-- Mã đặt lại mật khẩu có thời hạn tối đa **15 phút** và chỉ được dùng thành công **một lần**.
-- Sự kiện audit phải tới kho trung tâm trong tối đa **2 phút**.
-- Dịch vụ xác thực được phục hồi trong **60 phút** trong kịch bản diễn tập đã thống nhất, không mở lại truy cập bằng dữ liệu đã bị thu hồi.
+- User session revocation takes effect across all APIs within at most **5 minutes** of successful recording at the authoritative source.
+- Service credential revocation takes effect within at most **5 minutes** measured the same way.
+- Password reset codes have a maximum lifetime of **15 minutes** and succeed **once only**.
+- Audit events reach the central store within at most **2 minutes**.
+- Authentication service recovers within **60 minutes** in the agreed drill scenario without reopening access using revoked data.
 
-Những ngưỡng này không phải mức mặc định cho mọi nền tảng. Nếu thời hạn token, độ trễ đồng bộ hoặc chu kỳ cache không đáp ứng được, kiến trúc phải thay đổi hoặc mục tiêu cần được xem xét lại có thẩm quyền.
+These thresholds are not defaults for every platform. If token lifetimes, synchronization lag, or cache cycles cannot satisfy them, the architecture must change or targets must be reviewed with proper authority.
 
-### 6.2. Sơ đồ thành phần và đường dữ liệu
+### 6.2. Component and data flow diagram
 
 ```mermaid
 flowchart LR
-    U[Người học] --> A[Dịch vụ xác thực]
-    A --> V[Kho kiểm chứng và bộ xác thực]
-    A --> K[Dịch vụ sử dụng khóa ký]
-    A --> T[Phiên và trạng thái thu hồi]
-    U --> P[API nghiệp vụ]
-    P --> J[Kiểm tra token và quyền]
+    U[Learner] --> A[Authentication service]
+    A --> V[Verification and authenticator store]
+    A --> K[Signing key service]
+    A --> T[Sessions and revocation state]
+    U --> P[Business API]
+    P --> J[Token and permission check]
     J --> T
-    G[Dịch vụ chấm bài] --> P
-    G --> S[Kho hoặc cơ chế cấp thông tin xác thực dịch vụ]
-    A --> L[Kho audit]
+    G[Grading service] --> P
+    G --> S[Service credential store or issuer]
+    A --> L[Audit store]
     P --> L
-    V --> B[Backup được kiểm soát]
+    V --> B[Controlled backup]
     T --> B
 ```
 
-Sơ đồ biểu diễn các trách nhiệm logic. Không bắt buộc API phải gọi trực tiếp kho trạng thái trong mọi yêu cầu, nhưng phương án kiểm tra được chọn phải đạt giới hạn thu hồi đã xác nhận.
+The diagram shows logical responsibilities. APIs are not forced to call the state store directly on every request, provided the chosen verification approach meets the confirmed revocation limit.
 
-Đường audit chỉ nhận sự kiện đã chọn lọc. Mật khẩu, mã một lần, token và giá trị khóa không được đi theo đường này.
+The audit path receives only selected events. Passwords, one-time codes, tokens, and key values must not travel down this path.
 
-## 7. Liên kết dữ liệu với kịch bản đe dọa
+## 7. Linking data to threat scenarios
 
-| Mã rủi ro | Kịch bản | Dữ liệu liên quan | Hậu quả |
+| Risk ID | Scenario | Related data | Consequence |
 | --- | --- | --- | --- |
-| R-AUTH-01 | Kho kiểm chứng hoặc backup bị đọc ngoài quyền | AUTH-D01 | Đoán mật khẩu ngoại tuyến và chiếm tài khoản |
-| R-AUTH-02 | Mã đặt lại mật khẩu lọt vào log hoặc phiếu hỗ trợ | AUTH-D02 | Kẻ có mã đổi mật khẩu của người khác |
-| R-AUTH-03 | Token bị lấy và tiếp tục được chấp nhận sau thu hồi | AUTH-D03 | Kéo dài truy cập trái phép |
-| R-AUTH-04 | Thông tin xác thực dịch vụ dùng chung cho nhiều môi trường | AUTH-D04 | Một điểm lộ mở rộng ảnh hưởng sang sản xuất |
-| R-AUTH-05 | Khóa ký hoặc cấu hình khóa kiểm chứng bị thay đổi trái phép | AUTH-D05 | Token giả được phát hành hoặc chấp nhận |
-| R-AUTH-06 | Phiên bị chiếm được dùng để thêm bộ xác thực của kẻ tấn công | AUTH-D06 | Duy trì chiếm tài khoản ngay cả sau đổi mật khẩu |
-| R-AUTH-07 | Bản backup cũ làm sống lại tài khoản hoặc khóa đã bị vô hiệu hóa | AUTH-D03, AUTH-D05, AUTH-D06 | Quyền truy cập đã đóng được mở lại |
-| R-AUTH-08 | Người có quyền hỗ trợ đọc được bí mật hoặc bỏ qua bước kiểm chứng | AUTH-D02, AUTH-D06 | Chiếm tài khoản qua đường khôi phục |
-| R-AUTH-09 | API nhận token đúng chữ ký nhưng sai đối tượng nhận hoặc sai mục đích | AUTH-D03 | Token bị sử dụng ngoài phạm vi được cấp |
-| R-AUTH-10 | Thử sai không bị giới hạn hoặc thất bại không được giám sát | AUTH-D01, AUTH-D02 | Tăng khả năng đoán hoặc lạm dụng luồng xác thực |
+| R-AUTH-01 | Verification store or backup read without authorization | AUTH-D01 | Offline password guessing and account takeover |
+| R-AUTH-02 | Password reset code leaks into logs or support tickets | AUTH-D02 | Anyone with the code resets another person's password |
+| R-AUTH-03 | Stolen token continues being accepted after revocation | AUTH-D03 | Prolonged unauthorized access |
+| R-AUTH-04 | Service credentials shared across multiple environments | AUTH-D04 | One leak expands impact into production |
+| R-AUTH-05 | Signing key or verification key config tampered with | AUTH-D05 | Forged tokens issued or accepted |
+| R-AUTH-06 | Hijacked session used to add an attacker's authenticator | AUTH-D06 | Maintains account takeover even after password change |
+| R-AUTH-07 | Old backup resurrects disabled accounts or keys | AUTH-D03, AUTH-D05, AUTH-D06 | Closed access rights are reopened |
+| R-AUTH-08 | Support personnel read secrets or bypass verification | AUTH-D02, AUTH-D06 | Account takeover via recovery path |
+| R-AUTH-09 | API accepts a validly signed token with wrong audience or purpose | AUTH-D03 | Token used outside granted scope |
+| R-AUTH-10 | Unlimited guessing or unmonitored failures | AUTH-D01, AUTH-D02 | Increases guessing success or authentication flow abuse |
 
-Không chỉ đánh giá xác suất bị đọc kho chính. Cần xét cả kênh hỗ trợ, quyền quản trị, môi trường kiểm thử, endpoint khôi phục và luồng thu thập lỗi.
+Do not assess only primary-store read likelihood. Also examine support channels, admin rights, test environments, recovery endpoints, and error collection flows.
 
-## 8. Đặc tả yêu cầu có thể kiểm chứng
+## 8. Specifying verifiable requirements
 
-### 8.1. Mẫu yêu cầu
+### 8.1. Requirement template
 
-Có thể viết theo cấu trúc:
+Requirements may follow this structure:
 
-> Với [dữ liệu và môi trường], [thành phần] phải [hành vi hoặc giới hạn] khi [điều kiện], đạt [kết quả đo được]. Kiểm chứng bằng [phép thử] và lưu [bằng chứng].
+> For [data and environment], [component] must [behavior or limit] when [condition], achieving [measurable outcome]. Verify via [test] and retain [evidence].
 
-Mỗi yêu cầu nên có mã, dữ liệu áp dụng, rủi ro, bên triển khai và người chấp nhận kết quả. Những từ như “an toàn”, “mạnh” hoặc “nhanh” cần được thay bằng điều kiện có thể kiểm tra.
+Each requirement should state an ID, applicable data, risks, implementing party, and acceptance owner. Words like "secure," "strong," or "fast" must be replaced with testable conditions.
 
-### 8.2. SEC-AUTH-01 — Bảo vệ dữ liệu kiểm chứng mật khẩu
+### 8.2. SEC-AUTH-01 — Protecting password verification data
 
-Đối với AUTH-D01, hệ thống không được lưu mật khẩu ở dạng bản rõ hoặc dạng có thể giải mã để lấy lại mật khẩu gốc. Mỗi bản ghi phải dùng cơ chế dẫn xuất mật khẩu được phê duyệt, salt riêng và tham số được quản lý theo phiên bản chính sách.
+For AUTH-D01, the system must never store passwords in plaintext or in a reversible encrypted form allowing recovery of the original password. Each record must use an approved password derivation mechanism, unique salt, and policy-versioned parameters.
 
-Chỉ thành phần thực hiện kiểm chứng và các tác vụ được phê duyệt mới được tiếp cận dữ liệu cần thiết. API quản trị, chức năng xuất người dùng và giao diện hỗ trợ không được trả về giá trị kiểm chứng.
+Only the verification component and approved jobs may access necessary data. Administrative APIs, user export features, and support interfaces must not return verification values.
 
-- Rủi ro: R-AUTH-01.
-- Kiểm chứng: tạo tài khoản thử có cùng mật khẩu; kiểm tra bản ghi và salt, phiên bản cơ chế, tham số và cách kiểm chứng.
-- Thử xuất tài khoản bằng vai trò hỗ trợ và quản trị thông thường; kết quả không được chứa mật khẩu hoặc giá trị kiểm chứng.
-- Kiểm tra cả backup và bản sao dùng cho hỗ trợ trong phạm vi.
-- Bằng chứng: cấu hình đã che dữ liệu nhạy cảm, báo cáo quyền và kết quả thử; không đính kèm giá trị kiểm chứng thật vào báo cáo.
+- Risk: R-AUTH-01.
+- Verification: create test accounts sharing the same password; inspect records, salts, mechanism version, parameters, and verification behavior.
+- Attempt exporting accounts via routine support and admin roles; outputs must contain no passwords or verification digests.
+- Check in-scope backups and support copies as well.
+- Evidence: sanitized configuration, permission report, and test results; never attach real verification digests to reports.
 
-Giới hạn thử đăng nhập trực tuyến phải được đặc tả riêng; nó không bảo vệ được một bản dữ liệu kiểm chứng đã bị lấy ra ngoài.
+Online login attempt rate limits must be specified separately; they do not protect a verification dataset that has already been exfiltrated.
 
-### 8.3. SEC-AUTH-02 — Bảo vệ bí mật có thể sử dụng lại
+### 8.3. SEC-AUTH-02 — Protecting reusable secrets
 
-Đối với AUTH-D02, AUTH-D04 và khóa riêng trong AUTH-D05, giá trị bí mật phải được lưu hoặc sử dụng qua cơ chế được phê duyệt, có mã hóa hoặc biện pháp bảo vệ khóa phù hợp. Quyền đọc giá trị, quyền sử dụng và quyền thay đổi chính sách phải được phân biệt theo khả năng của kiến trúc.
+For AUTH-D02, AUTH-D04, and private keys in AUTH-D05, secret values must be stored or used via approved mechanisms with encryption or appropriate key protection. Value-read rights, usage rights, and policy-modification rights must be separated as supported by the architecture.
 
-Bộ phận hỗ trợ và tài khoản quản trị ứng dụng thông thường không được lấy hạt giống tạo mã, client secret hoặc khóa riêng. Nếu giao diện đăng ký cần cung cấp bí mật một lần, phải giới hạn người nhận, thời điểm hiển thị và ngăn lưu qua cache hoặc log ngoài phạm vi.
+Support staff and routine application admin accounts must not retrieve TOTP seeds, client secrets, or private keys. If a registration UI must present a one-time secret, restrict recipient, display window, and prevent out-of-scope caching or logging.
 
-- Rủi ro: R-AUTH-02, R-AUTH-04, R-AUTH-05, R-AUTH-08.
-- Kiểm chứng: thử đọc hoặc xuất bí mật bằng các vai trò không được phép; phải bị từ chối.
-- Kiểm tra danh tính dịch vụ hợp lệ vẫn thực hiện được đúng chức năng cần thiết.
-- Kiểm tra cơ chế mã hóa, quyền dùng khóa và backup chứa dữ liệu tương ứng.
-- Bằng chứng: chính sách truy cập, nhật ký thao tác và kết quả thử, không chứa giá trị bí mật.
+- Risks: R-AUTH-02, R-AUTH-04, R-AUTH-05, R-AUTH-08.
+- Verification: attempt reading or exporting secrets using unauthorized roles; must be rejected.
+- Verify valid service identities still execute required functions properly.
+- Inspect encryption mechanisms, key-usage rights, and backups containing corresponding data.
+- Evidence: access policies, operation logs, and test results containing no secret values.
 
-### 8.4. SEC-AUTH-03 — Mã khôi phục có thời hạn và dùng một lần
+### 8.4. SEC-AUTH-03 — Time-limited single-use recovery codes
 
-Mã đặt lại mật khẩu của tình huống minh họa phải gắn với đúng tài khoản và mục đích, có thời hạn tối đa 15 phút, chỉ được dùng thành công một lần và được kiểm chứng bằng dữ liệu lưu phù hợp thay vì bản rõ nếu thiết kế cho phép.
+Password reset codes in the illustrative scenario must bind to the exact account and purpose, expire in at most 15 minutes, succeed once only, and be verified via suitably stored digests rather than plaintext if design allows.
 
-Việc đánh dấu đã dùng phải ngăn hai yêu cầu đồng thời cùng hoàn tất bằng một mã. Luồng phát hành và kiểm tra mã phải có giới hạn thử được xác định bằng số cụ thể trong chính sách triển khai; không dựa vào thời hạn ngắn như biện pháp duy nhất.
+Marking as used must prevent two concurrent requests from completing with one code. Code issuance and verification flows must enforce explicit numeric attempt limits in deployment policy; never rely on a short lifetime as the sole defense.
 
-- Rủi ro: R-AUTH-02, R-AUTH-08, R-AUTH-10.
-- Kiểm chứng: thử mã hết hạn, sai tài khoản, sai mục đích, dùng lại và dùng đồng thời.
-- Kết quả đạt: mã hết hạn hoặc sai phạm vi không được chấp nhận; tối đa một yêu cầu dùng mã hợp lệ được hoàn tất.
-- Thử vượt giới hạn đã cấu hình để xác nhận hệ thống áp dụng biện pháp giới hạn và ghi nhận sự kiện.
-- Bằng chứng: kết quả thử với mã tổng hợp, cấu hình chính sách và sự kiện đã lọc bí mật.
+- Risks: R-AUTH-02, R-AUTH-08, R-AUTH-10.
+- Verification: test expired, wrong-account, wrong-purpose, reused, and concurrent codes.
+- Pass criteria: expired or out-of-scope codes are rejected; at most one request using a valid code succeeds.
+- Exceed configured attempt limits to confirm rate limiting and event logging trigger.
+- Evidence: test results with synthetic codes, policy configs, and secret-scrubbed events.
 
-Mã số có ít khả năng lựa chọn có thể bị đoán ngoại tuyến nếu chỉ lưu bằng một hàm băm nhanh. Thiết kế lưu dữ liệu kiểm chứng phải xét đặc điểm này, không chỉ xét việc “không lưu bản rõ”.
+Numeric codes with small search spaces can be guessed offline if stored only with a fast hash. Verification storage design must account for this property, not merely "avoiding plaintext."
 
-### 8.5. SEC-AUTH-04 — Kiểm tra đúng token và quyền
+### 8.5. SEC-AUTH-04 — Validating tokens and permissions properly
 
-Mỗi API tiếp nhận AUTH-D03 phải kiểm tra loại token, tính xác thực, bên phát hành, đối tượng nhận, thời hạn và các điều kiện bắt buộc theo giao thức đã chọn. Sau đó, API phải kiểm tra quyền đối với hành động và tài nguyên.
+Every API receiving AUTH-D03 must validate token type, authenticity, issuer, audience, expiration, and mandatory conditions per the chosen protocol. Afterward, the API must verify permissions for the action and resource.
 
-Không chấp nhận token chỉ vì đọc được nội dung, token có định dạng đúng hoặc chữ ký hợp lệ. Token được phát cho dịch vụ khác, dùng cho mục đích khác hoặc có phạm vi không đủ phải bị từ chối.
+Never accept a token merely because its payload is readable, well-formed, or validly signed. Tokens issued for another service, used for another purpose, or lacking sufficient scope must be rejected.
 
-- Rủi ro: R-AUTH-09.
-- Kiểm chứng: token hợp lệ nhưng sai đối tượng nhận, sai mục đích, hết hạn hoặc thiếu quyền đều không thực hiện được thao tác.
-- Thử token bị sửa hoặc không vượt qua cơ chế kiểm chứng của loại token đó.
-- Kiểm thử chiều hợp lệ: danh tính và phạm vi đúng thực hiện được đúng hành động.
-- Bằng chứng: ma trận trường hợp thử, cấu hình kiểm chứng và kết quả; không lưu token thật trong báo cáo.
+- Risk: R-AUTH-09.
+- Verification: valid tokens with wrong audience, wrong purpose, expiration, or insufficient scope must fail to execute actions.
+- Test tampered tokens or tokens failing that token type's verification checks.
+- Positive test: correct identity and scope execute the intended action.
+- Evidence: test case matrix, verification configs, and results; never store real tokens in reports.
 
-### 8.6. SEC-AUTH-05 — Thu hồi có hiệu lực đầu cuối
+### 8.6. SEC-AUTH-05 — End-to-end effective revocation
 
-Khi phiên hoặc thông tin xác thực dịch vụ trong phạm vi bị thu hồi tại nguồn có thẩm quyền, tất cả API tiếp nhận phải từ chối việc sử dụng trong tối đa 5 phút.
+When an in-scope session or service credential is revoked at the authoritative source, all receiving APIs must reject its use within at most 5 minutes.
 
-Với phiên người dùng bị thu hồi toàn bộ, không được dùng refresh token liên quan để cấp lại token hợp lệ ngoài quyết định thu hồi. Yêu cầu phải bao phủ cache trạng thái, phiên trên nhiều thiết bị và các dịch vụ kiểm chứng token độc lập.
+For fully revoked user sessions, associated refresh tokens must not be usable to issue new valid tokens contrary to the revocation decision. Requirements must cover state caches, multi-device sessions, and independent token verification services.
 
-- Rủi ro: R-AUTH-03, R-AUTH-04.
-- Kiểm chứng: xác nhận truy cập thành công, ghi nhận mốc thu hồi rồi tiếp tục thử bằng thông tin xác thực cũ tại từng API.
-- Thử đổi token qua các đường làm mới liên quan sau sự kiện thu hồi.
-- Kết quả đạt: mọi điểm tiếp nhận đều ngừng chấp nhận trong giới hạn đã đặt.
-- Bằng chứng: mốc thu hồi, thời điểm bị từ chối cuối cùng, danh sách điểm tiếp nhận và cấu hình cache.
+- Risks: R-AUTH-03, R-AUTH-04.
+- Verification: confirm successful access, record revocation timestamp, then continue testing old credentials at every API.
+- Attempt exchanging tokens via associated refresh paths after the revocation event.
+- Pass criteria: all receiving endpoints stop accepting within the set limit.
+- Evidence: revocation timestamp, last rejection time, list of receiving endpoints, and cache configuration.
 
-Cần đặc tả riêng hành vi khi nguồn trạng thái không truy cập được: loại thao tác nào bị chặn, loại nào được tiếp tục trong giới hạn nào và cách cảnh báo. Không để lỗi kết nối tự tạo một ngoại lệ cho phép vô thời hạn.
+Specify separately what happens when the state source is unreachable: which actions are blocked, which may continue under what limits, and how alerts fire. Never let a connection failure create an indefinite allow-all exception.
 
-### 8.7. SEC-AUTH-06 — Thay đổi bộ xác thực và đường khôi phục
+### 8.7. SEC-AUTH-06 — Changing authenticators and recovery paths
 
-Thao tác thêm, thay thế hoặc gỡ bộ xác thực, đổi kênh khôi phục và đặt lại yếu tố bổ sung của AUTH-D06 phải kiểm tra lại danh tính theo chính sách đã phê duyệt cho loại thay đổi đó.
+Adding, replacing, or removing authenticators, changing recovery channels, and resetting additional factors in AUTH-D06 must re-verify identity per approved policy for that change type.
 
-Phiên hiện tại không được coi là bằng chứng duy nhất trong mọi trường hợp. Kênh hỗ trợ phải có quy trình kiểm chứng riêng, quyền thao tác giới hạn và audit; không được yêu cầu người dùng cung cấp mật khẩu, mã khôi phục còn hiệu lực hoặc mã một lần để nhân viên đăng nhập thay.
+An active session must not be treated as sufficient proof in all cases. Support channels must have dedicated verification procedures, restricted permissions, and auditing; staff must never ask users for passwords, active recovery codes, or one-time codes to log in on their behalf.
 
-- Rủi ro: R-AUTH-06, R-AUTH-08.
-- Kiểm chứng: dùng phiên không đáp ứng điều kiện kiểm tra lại để thêm bộ xác thực; thao tác phải bị từ chối.
-- Dùng vai trò hỗ trợ ngoài thẩm quyền để đặt lại yếu tố; phải bị từ chối.
-- Xác nhận thay đổi hợp lệ tạo thông báo qua kênh được phê duyệt và có sự kiện audit.
-- Bằng chứng: quy trình, ma trận quyền và kết quả kiểm thử, không chứa dữ liệu khôi phục thực.
+- Risks: R-AUTH-06, R-AUTH-08.
+- Verification: use a session lacking re-verification to add an authenticator; operation must be denied.
+- Use an out-of-authority support role to reset factors; must be denied.
+- Confirm valid changes emit notifications via approved channels and produce audit events.
+- Evidence: procedures, permission matrix, and test results containing no real recovery data.
 
-### 8.8. SEC-AUTH-07 — Audit không chứa bí mật
+### 8.8. SEC-AUTH-07 — Secret-free auditing
 
-Đối với AUTH-D07, các sự kiện đăng nhập thành công hoặc thất bại, cấp hoặc thu hồi phiên, thay đổi bộ xác thực, thay khóa và thao tác khôi phục phải ghi được chủ thể hoặc định danh tham chiếu phù hợp, thời điểm, loại hành động, kết quả và mã tương quan.
+For AUTH-D07, successful or failed logins, session issuance or revocation, authenticator changes, key rotations, and recovery operations must record the subject or appropriate reference ID, timestamp, action type, result, and correlation ID.
 
-Sự kiện phải có tại kho trung tâm trong tối đa 2 phút. Không ghi mật khẩu, giá trị kiểm chứng mật khẩu, hạt giống, mã một lần, mã khôi phục, token đầy đủ hoặc khóa riêng vào log ứng dụng, proxy, trace hay báo cáo lỗi.
+Events must reach the central store within at most 2 minutes. Never write passwords, password verification digests, seeds, one-time codes, recovery codes, full tokens, or private keys into application logs, proxies, traces, or error reports.
 
-- Rủi ro: R-AUTH-02 và rò rỉ qua hệ thống quan sát.
-- Kiểm chứng: dùng dữ liệu tổng hợp có dấu nhận biết riêng để thực hiện luồng thành công và lỗi; kiểm tra từng nơi thu thập trong phạm vi.
-- Thử lỗi tại các tầng để xác nhận dữ liệu yêu cầu không bị ghi nguyên khối.
-- Đo độ trễ chuyển sự kiện, kiểm tra quyền sửa và xóa audit.
-- Bằng chứng: danh sách trường được ghi, kết quả kiểm tra không lộ bí mật và mốc thời gian.
+- Risks: R-AUTH-02 and leakage via observability systems.
+- Verification: use synthetic data with distinct markers across success and error flows; inspect every in-scope collection point.
+- Trigger errors across layers to verify request payloads are not logged verbatim.
+- Measure event delivery latency and test audit modification and deletion permissions.
+- Evidence: list of logged fields, zero-leakage check results, and timestamps.
 
-Lọc log tại một điểm không đủ nếu proxy hoặc công cụ báo lỗi đã thu thập bí mật ở điểm khác. Mã người dùng, địa chỉ nguồn và dấu vết thiết bị cũng cần phạm vi truy cập và thời hạn lưu phù hợp.
+Filtering logs at one point is insufficient if proxies or crash reporters collect secrets elsewhere. User IDs, source addresses, and device traces also require appropriate access scope and retention limits.
 
-### 8.9. SEC-AUTH-08 — Tách thông tin xác thực dịch vụ
+### 8.9. SEC-AUTH-08 — Isolating service credentials
 
-AUTH-D04 phải có định danh, chủ sở hữu, môi trường, đối tượng nhận và quyền được giới hạn theo nhiệm vụ. Dịch vụ chấm bài chỉ được đọc bài được giao qua API đã xác định; không được dùng thông tin xác thực đó để quản trị tài khoản hoặc truy cập môi trường khác.
+AUTH-D04 must have an identifier, owner, environment, audience, and duty-restricted permissions. The grading service may read only assigned submissions via the designated API; those credentials must not administer accounts or access other environments.
 
-Thông tin xác thực không được đưa trực tiếp vào mã nguồn, ảnh triển khai hoặc tệp cấu hình được phân phối rộng. Cơ chế cấp và phân phối phải cho phép thu hồi riêng từng danh tính trong phạm vi đã thiết kế.
+Credentials must not be embedded directly in source code, deployment images, or widely distributed config files. Issuance and distribution mechanisms must support revoking individual identities within the designed scope.
 
-- Rủi ro: R-AUTH-04.
-- Kiểm chứng: dùng danh tính dịch vụ gọi đúng API nhưng yêu cầu bài ngoài phạm vi, gọi API quản trị và gọi môi trường khác.
-- Kết quả đạt: các thao tác ngoài quyền bị từ chối; thao tác lấy bài được giao vẫn thành công.
-- Kiểm tra hiện vật triển khai bằng dữ liệu và quy trình phù hợp để xác nhận không chứa bí mật được nhúng.
-- Bằng chứng: ma trận quyền, cấu hình cấp phát và kết quả thử.
+- Risk: R-AUTH-04.
+- Verification: use the service identity against the right API requesting out-of-scope submissions, calling admin APIs, and calling other environments.
+- Pass criteria: out-of-scope actions are rejected; fetching assigned submissions succeeds.
+- Inspect deployment artifacts with appropriate data and procedures to confirm no embedded secrets.
+- Evidence: permission matrix, provisioning configs, and test results.
 
-### 8.10. SEC-AUTH-09 — Luân chuyển và xử lý khóa bị lộ
+### 8.10. SEC-AUTH-09 — Rotation and compromised-key handling
 
-Mỗi bí mật hoặc khóa thuộc AUTH-D04 và AUTH-D05 phải có quy trình thay thế, danh sách thành phần sử dụng, điều kiện kết thúc chuyển tiếp và phép kiểm tra giá trị cũ không còn được chấp nhận.
+Every secret or key in AUTH-D04 and AUTH-D05 must have a replacement procedure, inventory of consumers, transition-end criteria, and checks confirming old values are no longer accepted.
 
-Với thay đổi có kế hoạch, thời gian chồng lấn phải được xác định và theo dõi. Với dữ liệu đã bị lộ, quy trình phải ưu tiên chặn sử dụng trái phép theo mục tiêu ứng phó; không áp dụng mặc định thời gian chồng lấn của thay đổi thông thường.
+For planned rotations, overlap windows must be defined and monitored. For compromised data, procedures must prioritize blocking unauthorized use per response targets rather than defaulting to the standard planned-rotation overlap window.
 
-- Rủi ro: R-AUTH-04, R-AUTH-05.
-- Kiểm chứng: thay khóa hoặc bí mật trong môi trường thử, xác nhận thành phần hợp lệ sử dụng giá trị mới.
-- Sau khi kết thúc chuyển tiếp, thử dùng giá trị cũ tại mọi điểm liên quan; phải bị từ chối.
-- Diễn tập tình huống khóa ký bị lộ để kiểm tra cập nhật nguồn tin cậy, xử lý token liên quan và tính nhất quán giữa API.
-- Bằng chứng: danh sách bên sử dụng, mốc thay đổi và kết quả thử, không đính kèm khóa.
+- Risks: R-AUTH-04, R-AUTH-05.
+- Verification: rotate keys or secrets in a test environment and confirm valid consumers adopt the new value.
+- After transition ends, test the old value at all relevant points; must be rejected.
+- Drill a compromised signing-key scenario to check trust-source updates, handling of related tokens, and consistency across APIs.
+- Evidence: consumer inventory, rotation timestamps, and test results without attaching keys.
 
-### 8.11. SEC-AUTH-10 — Phục hồi không tái kích hoạt dữ liệu đã thu hồi
+### 8.11. SEC-AUTH-10 — Recovery without reactivating revoked data
 
-Dịch vụ xác thực phải phục hồi trong tối đa 60 phút theo kịch bản diễn tập của ví dụ. Thời gian được đo từ lúc công bố sự cố đến khi đăng nhập hợp lệ và kiểm tra quyền hoạt động đạt tiêu chí chấp nhận.
+The authentication service must recover within at most 60 minutes per the example drill scenario. Time is measured from incident declaration until valid logins and authorization checks meet acceptance criteria.
 
-Trước khi mở lại dịch vụ, phải đối chiếu trạng thái tài khoản, bộ xác thực, khóa và thu hồi với nguồn cập nhật được bảo vệ hoặc áp dụng phương án vô hiệu hóa an toàn đã phê duyệt. Nếu không thể xác minh một phiên cũ còn hợp lệ, không được tự coi phiên đó hợp lệ chỉ vì có trong backup.
+Before reopening the service, account status, authenticators, keys, and revocations must be reconciled against a protected up-to-date source or an approved safe invalidation plan applied. If an old session cannot be verified as still valid, never assume it is valid merely because it exists in a backup.
 
-- Rủi ro: R-AUTH-07.
-- Kiểm chứng: tạo bản sao, sau đó khóa một tài khoản, thu hồi một phiên và thay một khóa trong môi trường thử; phục hồi từ bản sao cũ.
-- Kết quả đạt: tài khoản đã khóa không đăng nhập được, phiên đã thu hồi không gọi được API và khóa cũ bị vô hiệu theo quyết định hiện hành.
-- Xác nhận người dùng hợp lệ vẫn có đường xác thực hoặc khôi phục được kiểm soát.
-- Bằng chứng: biên bản diễn tập, mốc thời gian và kết quả kiểm tra các trạng thái.
+- Risk: R-AUTH-07.
+- Verification: take a backup, then lock an account, revoke a session, and rotate a key in a test environment; restore from the older backup.
+- Pass criteria: the locked account cannot log in, the revoked session cannot call APIs, and the old key is disabled per current decisions.
+- Confirm valid users retain controlled authentication or recovery paths.
+- Evidence: drill report, timestamps, and state verification results.
 
-Mục tiêu RPO cho dữ liệu đăng ký cần được xác nhận riêng. RPO của backup không phải lý do chấp nhận việc làm mất trạng thái thu hồi hoặc kích hoạt lại bí mật đã bị lộ.
+RPO targets for registration data must be confirmed separately. Backup RPO is no excuse for losing revocation state or reactivating compromised secrets.
 
-## 9. Truy vết từ dữ liệu đến bằng chứng
+## 9. Traceability from data to evidence
 
-| Dữ liệu | Rủi ro chính | Yêu cầu | Điểm thực hiện | Bằng chứng chính |
+| Data | Primary risks | Requirements | Enforcement points | Primary evidence |
 | --- | --- | --- | --- | --- |
-| AUTH-D01 | R-AUTH-01 | SEC-AUTH-01 | Kho kiểm chứng, quyền xuất, backup | Kiểm tra cơ chế lưu và thử xuất ngoài quyền |
-| AUTH-D02 | R-AUTH-02, R-AUTH-10 | SEC-AUTH-02, SEC-AUTH-03 | Kho bí mật, luồng đăng ký và khôi phục | Thử đọc bí mật, mã hết hạn, dùng lại và đồng thời |
-| AUTH-D03 | R-AUTH-03, R-AUTH-09 | SEC-AUTH-04, SEC-AUTH-05 | Kiểm tra token, quyền và trạng thái phiên | Ma trận token và đo thu hồi trên mọi API |
-| AUTH-D04 | R-AUTH-04 | SEC-AUTH-08, SEC-AUTH-09 | Cấp danh tính dịch vụ, API và phân phối bí mật | Thử vượt phạm vi và thử giá trị cũ sau thay thế |
-| AUTH-D05 | R-AUTH-05 | SEC-AUTH-02, SEC-AUTH-09 | Dịch vụ khóa và cấu hình kiểm chứng | Thử quyền sử dụng, thay khóa và vô hiệu khóa cũ |
-| AUTH-D06 | R-AUTH-06, R-AUTH-08 | SEC-AUTH-06 | Quản lý bộ xác thực, hỗ trợ và khôi phục | Thử thiếu kiểm tra lại và vượt thẩm quyền |
-| AUTH-D01 đến AUTH-D06 | R-AUTH-07 | SEC-AUTH-10 | Backup và môi trường phục hồi | Diễn tập không làm sống lại dữ liệu đã vô hiệu |
-| AUTH-D07 | Rò rỉ qua log | SEC-AUTH-07 | Ứng dụng, proxy, trace và audit | Kiểm tra trường log và độ trễ thu thập |
+| AUTH-D01 | R-AUTH-01 | SEC-AUTH-01 | Verification store, export permissions, backups | Storage mechanism checks and out-of-scope export tests |
+| AUTH-D02 | R-AUTH-02, R-AUTH-10 | SEC-AUTH-02, SEC-AUTH-03 | Secret store, registration and recovery flows | Secret-read, expired, reused, and concurrent code tests |
+| AUTH-D03 | R-AUTH-03, R-AUTH-09 | SEC-AUTH-04, SEC-AUTH-05 | Token verification, permissions, session state | Token matrix and revocation measurements across all APIs |
+| AUTH-D04 | R-AUTH-04 | SEC-AUTH-08, SEC-AUTH-09 | Service identity issuance, APIs, secret distribution | Out-of-scope tests and post-rotation old-value tests |
+| AUTH-D05 | R-AUTH-05 | SEC-AUTH-02, SEC-AUTH-09 | Key service and verification configs | Usage permission tests, key rotation, old-key invalidation |
+| AUTH-D06 | R-AUTH-06, R-AUTH-08 | SEC-AUTH-06 | Authenticator management, support, recovery | Missing re-verification and over-authority tests |
+| AUTH-D01 to AUTH-D06 | R-AUTH-07 | SEC-AUTH-10 | Backups and recovery environment | Drill confirming disabled data does not resurrect |
+| AUTH-D07 | Log leakage | SEC-AUTH-07 | Apps, proxies, traces, and audit | Log field inspection and collection latency tests |
 
-Một bảng truy vết không thay thế cấu hình thực tế hoặc kiểm thử hành vi. Nó giúp phát hiện dữ liệu chưa có yêu cầu, yêu cầu chưa có nơi thực hiện và kiểm thử chưa có bằng chứng.
+A traceability table does not replace real configurations or behavioral testing. It helps uncover data lacking requirements, requirements lacking enforcement points, and tests lacking evidence.
 
-## 10. Thiết kế kiểm thử mà không tạo thêm rò rỉ
+## 10. Designing tests without creating new leaks
 
-### 10.1. Dùng dữ liệu tổng hợp và kiểm tra cả đường lỗi
+### 10.1. Using synthetic data and testing error paths
 
-Không dùng mật khẩu, token hoặc mã khôi phục của người thật để đưa vào báo cáo. Tài khoản thử phải có quyền và thời hạn phù hợp; dữ liệu thử cần được vô hiệu hóa sau khi kết thúc.
+Never put real people's passwords, tokens, or recovery codes into reports. Test accounts must have appropriate permissions and lifetimes; test data must be invalidated upon completion.
 
-Các nhóm trường hợp cần bao phủ:
+Case groups to cover:
 
-| Nhóm | Trường hợp điển hình |
+| Group | Typical test cases |
 | --- | --- |
-| Danh tính | Đúng chủ thể, sai chủ thể, tài khoản khóa, tài khoản không còn hiệu lực |
-| Token | Đúng loại, sai loại, sai đối tượng nhận, hết hạn, bị sửa, bị thu hồi |
-| Mã một lần | Hợp lệ, sai, hết hạn, dùng lại, dùng đồng thời, vượt giới hạn thử |
-| Phân quyền | Đúng tài nguyên, ngoài phạm vi, quyền người dùng so với quyền dịch vụ |
-| Thay đổi dữ liệu | Thiếu kiểm tra lại, sai vai trò, thay bộ xác thực, thay kênh khôi phục |
-| Quan sát | Lỗi ứng dụng, lỗi proxy, timeout và báo cáo lỗi không lộ bí mật |
-| Vận hành | Cache chưa cập nhật, mất nguồn trạng thái, thay khóa và phục hồi backup |
+| Identity | Correct subject, wrong subject, locked account, expired account |
+| Token | Correct type, wrong type, wrong audience, expired, tampered, revoked |
+| One-time code | Valid, wrong, expired, reused, concurrent, over attempt limit |
+| Authorization | Right resource, out-of-scope, user permissions vs service permissions |
+| Data changes | Missing re-verification, wrong role, authenticator swap, recovery channel swap |
+| Observability | App errors, proxy errors, timeouts, and error reports leak no secrets |
+| Operations | Stale caches, unreachable state source, key rotation, backup restore |
 
-Một kịch bản kiểm thử đầu cuối có thể viết:
+An end-to-end test scenario may be written:
 
 ```gherkin
-Given một tài khoản thử có phiên đang truy cập được hai API trong phạm vi
-And thời điểm thu hồi được ghi nhận ở nguồn có thẩm quyền
-When tiếp tục dùng phiên cũ và thử làm mới phiên trong hơn 5 phút
-Then cả hai API không chấp nhận phiên đã thu hồi sau giới hạn
-And đường làm mới không tái cấp quyền trái với quyết định thu hồi
-And audit có mã tương quan nhưng không chứa token hoặc bí mật
+Given a test account has an active session accessing two in-scope APIs
+And the revocation timestamp is recorded at the authoritative source
+When continuing to use the old session and attempting session refresh beyond 5 minutes
+Then both APIs reject the revoked session after the deadline
+And the refresh endpoint does not reissue privileges contrary to the revocation decision
+And audit logs contain the correlation ID without tokens or secrets
 ```
 
-Kịch bản phải kiểm tra thời điểm thực tế ở các điểm tiếp nhận, không chỉ kiểm tra nút “Thu hồi” trả về thành công.
+Scenarios must measure actual timing at receiving endpoints, not merely check that clicking "Revoke" returns success.
 
-### 10.2. Phân biệt mức bằng chứng
+### 10.2. Distinguishing levels of evidence
 
-- **Thiết kế:** có cơ chế đáp ứng yêu cầu và xử lý phụ thuộc.
-- **Cấu hình:** cơ chế thực sự được bật với đúng phạm vi và tham số.
-- **Hành vi:** truy cập hợp lệ thành công, truy cập sai điều kiện bị từ chối.
-- **Vận hành:** thu hồi, thay khóa, cảnh báo và phục hồi đạt mục tiêu khi có lỗi.
+- **Design:** mechanisms exist meeting requirements and handling dependencies.
+- **Configuration:** mechanisms are genuinely enabled with proper scope and parameters.
+- **Behavior:** valid access succeeds; invalid access is denied.
+- **Operations:** revocation, key rotation, alerting, and recovery meet targets under failure.
 
-Kiểm tra tên thuật toán trong cấu hình không chứng minh bí mật không lọt vào log. Kiểm tra đăng nhập thành công không chứng minh mã khôi phục chỉ dùng được một lần.
+Checking algorithm names in config does not prove secrets do not leak into logs. Testing successful login does not prove recovery codes work only once.
 
-## 11. Ứng phó khi nghi ngờ lộ dữ liệu xác thực
+## 11. Responding when authentication data exposure is suspected
 
-Trình tự xử lý phải dựa trên loại dữ liệu và khả năng trao quyền:
+Response sequence must match data type and privilege-granting capability:
 
-1. **Xác định phạm vi:** dữ liệu nào bị lộ, cho ai, ở môi trường nào và trong khoảng thời gian nào.
-2. **Giới hạn truy cập:** chặn đường rò rỉ, hạn chế quyền liên quan và bảo vệ bằng chứng.
-3. **Thu hồi hoặc thay thế:** xử lý phiên, token, khóa và thông tin xác thực dịch vụ trong phạm vi ảnh hưởng.
-4. **Kiểm tra khả năng duy trì truy cập:** xem xét bộ xác thực mới, kênh khôi phục, refresh token và quyền đã bị thay đổi.
-5. **Xử lý bản sao:** kiểm tra log, báo cáo lỗi, tệp hỗ trợ và backup thuộc phạm vi quản lý.
-6. **Khôi phục có kiểm soát:** xác nhận danh tính hợp lệ vẫn có đường truy cập và dữ liệu đã thu hồi không sống lại.
-7. **Ghi nhận kết quả:** lưu sự kiện và quyết định mà không sao chép bí mật vào hồ sơ sự cố.
+1. **Determine scope:** which data was exposed, to whom, in which environment, and over what timeframe.
+2. **Contain access:** block the leak path, restrict related permissions, and preserve evidence.
+3. **Revoke or replace:** handle affected sessions, tokens, keys, and service credentials.
+4. **Check persistence mechanisms:** review newly added authenticators, recovery channels, refresh tokens, and modified permissions.
+5. **Handle copies:** inspect logs, error reports, support files, and backups within managed scope.
+6. **Controlled recovery:** confirm valid identities retain access paths and revoked data does not resurrect.
+7. **Record outcomes:** store events and decisions without copying secrets into incident records.
 
-Đổi mật khẩu không tự bảo đảm mọi phiên và token bị vô hiệu. Thay khóa ký không tự bảo đảm mọi API đã ngừng tin khóa cũ. Xóa bí mật khỏi phiên bản mã nguồn hiện tại không xử lý các bản sao lịch sử hoặc giá trị đã bị lấy. Mỗi kết quả cần có phép kiểm chứng riêng.
+Changing a password does not automatically invalidate all sessions and tokens. Rotating a signing key does not automatically stop all APIs from trusting the old key. Deleting a secret from the current source-code version does not remediate historical copies or exfiltrated values. Each outcome requires separate verification.
 
-## 12. Duy trì yêu cầu trong vòng đời phát triển
+## 12. Maintaining requirements across the development lifecycle
 
-Ở giai đoạn thiết kế, xác định loại dữ liệu, nơi kiểm chứng và cách thu hồi trước khi chọn cách triển khai. Nếu mục tiêu thu hồi ngắn hơn khả năng cập nhật của kiến trúc, cần giải quyết mâu thuẫn đó từ đầu.
+During design, determine data types, verification points, and revocation methods before choosing implementation details. If revocation targets are shorter than the architecture's propagation capability, resolve that conflict upfront.
 
-Ở giai đoạn xây dựng, mọi endpoint đăng nhập, khôi phục, thay yếu tố, phát token và kiểm tra quyền phải liên kết với yêu cầu tương ứng. Các tích hợp proxy, trace, hỗ trợ và báo cáo lỗi cũng thuộc phạm vi bảo vệ dữ liệu xác thực.
+During implementation, link every login, recovery, factor-change, token-issuance, and authorization endpoint to corresponding requirements. Proxy, trace, support, and error-reporting integrations also belong inside the authentication-data protection scope.
 
-Ở giai đoạn triển khai và vận hành, duy trì danh mục chủ sở hữu, môi trường, bên sử dụng và quy trình thu hồi. Rà soát khi có:
+During deployment and operations, maintain inventories of owners, environments, consumers, and revocation procedures. Review whenever:
 
-- API hoặc dịch vụ mới chấp nhận cùng thông tin xác thực.
-- Mở rộng quyền, kéo dài thời hạn hoặc thay đổi cách làm mới token.
-- Bổ sung bộ xác thực hoặc kênh khôi phục.
-- Thay kho bí mật, dịch vụ khóa hoặc cơ chế backup.
-- Thay đổi cách ghi log, chụp lỗi hoặc đồng bộ danh tính.
-- Sự cố cho thấy phạm vi ảnh hưởng lớn hơn dự kiến.
+- New APIs or services accept the same credentials.
+- Permissions are expanded, lifetimes extended, or token refresh flows changed.
+- Authenticators or recovery channels are added.
+- Secret stores, key services, or backup mechanisms change.
+- Logging, error capture, or identity sync mechanisms change.
+- An incident reveals a larger blast radius than expected.
 
-Khi ngừng một tài khoản, dịch vụ hoặc môi trường, cần xử lý cả quyền, bí mật, phiên, khóa, bản sao và bên sử dụng còn sót lại. Không kết thúc công việc chỉ vì đã xóa ứng dụng chính.
+When decommissioning an account, service, or environment, handle remaining permissions, secrets, sessions, keys, copies, and consumers. Do not stop merely because the main application was deleted.
 
-## 13. Các sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi giá trị băm mật khẩu là dữ liệu không nhạy cảm | Cho phép xuất hoặc ghi log, hỗ trợ đoán ngoại tuyến | Phân loại và hạn chế dữ liệu kiểm chứng |
-| Mã hóa mật khẩu để có thể gửi lại | Tạo khả năng lấy lại hàng loạt mật khẩu gốc | Dùng kiểm chứng một chiều và luồng đặt lại |
-| Giữ salt bí mật nhưng dùng cơ chế kiểm chứng yếu | Không xử lý đúng rủi ro đoán mật khẩu | Chọn cơ chế dẫn xuất và tham số phù hợp |
-| Coi khóa công khai không cần kiểm soát | Kẻ tấn công thay liên kết khóa để giả mạo | Bảo vệ nguồn và tính toàn vẹn của liên kết |
-| Cho rằng token có chữ ký thì nội dung đã được giấu | Đưa dữ liệu riêng tư hoặc bí mật vào payload | Giới hạn nội dung và phân biệt ký với mã hóa |
-| Chỉ kiểm tra chữ ký token | Chấp nhận token sai đối tượng hoặc mục đích | Kiểm tra đầy đủ điều kiện và quyền |
-| Đổi mật khẩu nhưng bỏ qua phiên đang hoạt động | Truy cập trái phép vẫn tiếp tục | Đặc tả quyết định thu hồi và kiểm tra đầu cuối |
-| Dùng một API key cho nhiều dịch vụ | Khó giới hạn phạm vi và thay thế độc lập | Tách danh tính và quyền theo nhiệm vụ |
-| Ghi toàn bộ yêu cầu để gỡ lỗi | Mật khẩu, cookie và token lan sang log | Chọn lọc trường và kiểm tra mọi tầng thu thập |
-| Phục hồi nguyên trạng dữ liệu xác thực cũ | Tái kích hoạt tài khoản hoặc khóa đã thu hồi | Đối chiếu trạng thái hiện hành trước khi mở dịch vụ |
-| Cho phép hỗ trợ bỏ qua kiểm chứng danh tính | Tạo đường chiếm tài khoản khác với đăng nhập | Giới hạn quyền, quy trình và bằng chứng khôi phục |
+| Treating password hashes as non-sensitive data | Allows exporting or logging, aiding offline guessing | Classify and restrict verification data |
+| Encrypting passwords so they can be resent | Enables bulk recovery of original passwords | Use one-way verification and reset flows |
+| Keeping salt secret while using weak verification | Fails to address password-guessing risk | Choose appropriate derivation mechanisms and parameters |
+| Treating public keys as needing no controls | Attackers swap key bindings to impersonate | Protect binding sources and integrity |
+| Assuming signed tokens hide their contents | Puts private or secret info into payloads | Limit payload content and distinguish signing from encryption |
+| Checking only token signatures | Accepts tokens with wrong audience or purpose | Validate all conditions and permissions |
+| Changing passwords while ignoring active sessions | Unauthorized access continues | Specify revocation decisions and test end-to-end |
+| Sharing one API key across multiple services | Hard to limit scope and rotate independently | Separate identities and permissions by duty |
+| Logging full requests for debugging | Passwords, cookies, and tokens leak into logs | Selectively log fields and inspect all collection layers |
+| Restoring old authentication data verbatim | Reactivates revoked accounts or keys | Reconcile current state before reopening service |
+| Letting support bypass identity verification | Creates an alternative account takeover path | Limit recovery permissions, procedures, and evidence |
 
-## 14. Bài tập tự thực hành
+## 14. Self-practice exercise
 
-Một hệ thống có mật khẩu, mã đặt lại qua email, khóa công khai của bộ xác thực, token phiên, API key cho công cụ nhập dữ liệu và log đăng nhập. Nhóm vận hành muốn sao chép cơ sở dữ liệu sản xuất sang môi trường kiểm thử để điều tra lỗi.
+A system has passwords, email reset codes, authenticator public keys, session tokens, an API key for an import tool, and login logs. Operations wants to copy the production database to a test environment to investigate a bug.
 
-Thực hiện các bước sau:
+Complete the following steps:
 
-1. Phân nhóm dữ liệu thành bí mật, dữ liệu kiểm chứng, dữ liệu công khai cần bảo vệ toàn vẹn và dữ liệu vận hành.
-2. Giải thích vì sao bản sao dữ liệu kiểm chứng mật khẩu vẫn cần được bảo vệ.
-3. Xác định dữ liệu nào không nên được sao chép nguyên trạng sang môi trường kiểm thử và nêu phương án thay bằng dữ liệu tổng hợp hoặc vô hiệu hóa.
-4. Viết một yêu cầu cho mã đặt lại mật khẩu có thời hạn và chỉ dùng một lần.
-5. Viết một yêu cầu thu hồi token bao phủ nhiều API và cache.
-6. Viết một yêu cầu bảo vệ thay đổi khóa công khai liên kết với tài khoản.
-7. Thiết kế phép thử log không chứa mật khẩu, token hay mã khôi phục.
-8. Thiết kế diễn tập phục hồi mà tài khoản đã khóa và API key đã thu hồi vẫn không dùng được.
+1. Group the data into secrets, verification data, public data needing integrity protection, and operational data.
+2. Explain why copies of password verification data still require protection.
+3. Identify which data must not be copied verbatim to test environments and specify replacement with synthetic data or invalidation.
+4. Write a requirement for time-limited, single-use password reset codes.
+5. Write a token revocation requirement covering multiple APIs and caches.
+6. Write a requirement protecting changes to public keys bound to accounts.
+7. Design a test verifying logs contain no passwords, tokens, or recovery codes.
+8. Design a recovery drill where locked accounts and revoked API keys remain unusable.
 
-Tự kiểm tra:
+Self-check:
 
-- Mỗi yêu cầu có dữ liệu, chủ thể, điều kiện, kết quả và bằng chứng không?
-- Đã phân biệt biết một định danh với chứng minh danh tính chưa?
-- Có dữ liệu nào cho phép tạo thêm thông tin xác thực hoặc kéo dài truy cập không?
-- Giới hạn thu hồi được đo ở nguồn quản trị hay ở nơi thật sự chấp nhận yêu cầu?
-- Có kiểm tra đường lỗi, yêu cầu đồng thời và bản sao cũ không?
-- Báo cáo kiểm thử có vô tình trở thành nơi chứa bí mật không?
+- Does each requirement include data, subject, condition, outcome, and evidence?
+- Did you distinguish knowing an identifier from proving an identity?
+- Can any data mint additional credentials or extend access?
+- Is the revocation limit measured at the admin source or where requests are actually accepted?
+- Were error paths, concurrent requests, and old copies tested?
+- Could test reports inadvertently become a secret store?
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key takeaways
 
-Dữ liệu xác thực cần được phân loại theo khả năng giả mạo, quyền được trao, thời hạn và phạm vi ảnh hưởng. Bí mật, dữ liệu kiểm chứng và khóa công khai có nhu cầu bảo vệ khác nhau; tính toàn vẹn của liên kết danh tính quan trọng không kém tính bí mật.
+Authentication data must be classified by impersonation potential, granted privileges, lifetime, and blast radius. Secrets, verification data, and public keys have distinct protection needs; integrity of identity bindings is just as critical as confidentiality.
 
-Yêu cầu tốt bao phủ toàn bộ vòng đời: tạo, lưu, truyền, sử dụng, thu hồi, thay thế, ghi nhận và phục hồi. Mỗi yêu cầu phải gắn với dữ liệu, kịch bản đe dọa, điểm thực hiện trong kiến trúc và bằng chứng cho thấy hành vi thực tế đạt điều kiện đã xác nhận.
+Good requirements cover the entire lifecycle: creation, storage, transmission, usage, revocation, replacement, logging, and recovery. Each requirement must tie to data, threat scenarios, architectural enforcement points, and evidence proving actual behavior meets confirmed conditions.

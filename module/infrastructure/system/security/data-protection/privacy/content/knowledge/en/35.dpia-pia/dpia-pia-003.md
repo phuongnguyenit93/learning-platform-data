@@ -1,175 +1,175 @@
-# Mô tả hoạt động xử lý trong DPIA và PIA
+# Describing Processing Activities in DPIA and PIA
 
-Trước khi đánh giá một hoạt động xử lý dữ liệu cá nhân có cần thiết, tương xứng và an toàn hay không, nhóm thực hiện phải biết **điều gì thực sự xảy ra với dữ liệu**. Một mô tả như “ứng dụng thu thập thông tin khách hàng để cung cấp dịch vụ” không đủ để đánh giá quyền riêng tư: nó không cho biết thu thập trường nào, ở thời điểm nào, ai xem được, dữ liệu đi tới hệ thống nào, có chia sẻ ra ngoài hay không và bao giờ bị xóa.
+Before evaluating whether a personal data processing activity is necessary, proportionate, and secure, the team must know **what actually happens to the data**. A description like "the app collects customer info to provide the service" is insufficient for a privacy assessment: it does not state which fields are collected, when, who can view them, which systems receive them, whether they are shared externally, or when they are deleted.
 
-Trong chương **DPIA và PIA**, *mô tả hoạt động xử lý* là nền tảng để thực hiện **Data Protection Impact Assessment (DPIA)** hoặc **Privacy Impact Assessment (PIA)**. Bài này thuộc mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, nhấn mạnh bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân: xác định mục đích, tối thiểu hóa thu thập, thông báo minh bạch, Privacy by Design, kiểm soát chia sẻ, lưu giữ/xóa và quyền của chủ thể dữ liệu.
+In the **DPIA and PIA** chapter, the *description of processing activities* is the foundation for conducting a **Data Protection Impact Assessment (DPIA)** or **Privacy Impact Assessment (PIA)**. This lesson belongs to the **SECURITY_DATA_PROTECTION_PRIVACY** module, emphasizing privacy protection across the personal data lifecycle: purpose specification, collection minimization, transparent notice, Privacy by Design, sharing controls, retention/deletion, and data subject rights.
 
-**Nguyên tắc trung tâm:** Mô tả hoạt động xử lý phải đủ cụ thể, có thể đối chiếu với hệ thống thực tế và truy ra nguồn bằng chứng. Mô tả là **đầu vào của đánh giá rủi ro**, không phải kết luận rằng hoạt động đã tuân thủ hoặc đủ an toàn.
+**Central principle:** The processing description must be specific enough to reconcile against the real system and trace back to evidence sources. The description is an **input to risk assessment**, not a conclusion that the activity is compliant or secure enough.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định **phạm vi, mục đích, các bên và công đoạn** của một hoạt động xử lý để đưa vào DPIA/PIA.
-2. Lập danh mục **chủ thể dữ liệu, loại dữ liệu, nguồn thu thập, mục đích của từng nhóm trường, bên nhận và nơi lưu**.
-3. Vẽ luồng dữ liệu có các ranh giới hệ thống, tổ chức và quốc gia; bao gồm luồng đồng bộ, bất đồng bộ, log, backup và nhà cung cấp.
-4. Mô tả điều kiện truy cập, khả năng liên kết, thời hạn lưu, căn cứ kết thúc xử lý, xóa dữ liệu và cách thực hiện quyền chủ thể.
-5. Phân biệt **thực tế đã xác minh, giả định, quyết định thiết kế và khoảng trống chưa có bằng chứng**.
-6. Sử dụng mẫu mô tả để chuyển sang các bước đánh giá tính cần thiết, tính tương xứng và rủi ro còn lại.
+1. Define the **scope, purposes, parties, and stages** of a processing activity for inclusion in a DPIA/PIA.
+2. Inventory **data subjects, data categories, collection sources, purpose per field group, recipients, and storage locations**.
+3. Map data flows across system, organizational, and national boundaries; including synchronous/asynchronous flows, logs, backups, and vendors.
+4. Describe access conditions, linkability, retention periods, processing termination grounds, data deletion, and subject rights execution.
+5. Distinguish **verified facts, assumptions, design decisions, and evidence gaps**.
+6. Use description templates to transition into assessing necessity, proportionality, and residual risks.
 
-## 2. DPIA/PIA là gì và mô tả nằm ở đâu?
+## 2. What Is a DPIA/PIA and Where Does the Description Fit?
 
-**DPIA** thường là một đánh giá có cấu trúc về tác động của hoạt động xử lý dữ liệu cá nhân đối với quyền và tự do của con người, gắn với những yêu cầu của chế độ pháp lý áp dụng. **PIA** là thuật ngữ rộng hơn trong nhiều khuôn khổ quản trị để đánh giá tác động về quyền riêng tư của hệ thống, sản phẩm, chính sách hoặc quy trình.
+**DPIA** is typically a structured assessment of the impact of personal data processing on human rights and freedoms, tied to requirements of the applicable legal regime. **PIA** is a broader term across many governance frameworks to assess privacy impacts of systems, products, policies, or processes.
 
-Tên gọi, ngưỡng bắt buộc, thời điểm thực hiện, mẫu hồ sơ, bên phê duyệt và nghĩa vụ tham vấn **khác nhau theo pháp luật và tổ chức**. Không được suy ra rằng mọi PIA đều thay thế được hồ sơ DPIA bắt buộc, hoặc một biểu mẫu chung đã đáp ứng mọi yêu cầu pháp lý.
+Terminology, mandatory thresholds, timing, dossier templates, approvers, and consultation duties **vary by law and organization**. One must not infer that every PIA replaces a mandatory DPIA dossier, or that a generic form satisfies all legal requirements.
 
-Một quy trình thực hiện điển hình:
+A typical execution workflow:
 
 ```mermaid
 flowchart TD
-    A["Xác định thay đổi/sản phẩm cần đánh giá"] --> B["Sàng lọc nghĩa vụ và phạm vi"]
-    B --> C["Mô tả hoạt động xử lý thực tế"]
-    C --> D["Đánh giá cần thiết, tương xứng và quyền chủ thể"]
-    D --> E["Nhận diện và ước lượng rủi ro"]
-    E --> F["Biện pháp giảm thiểu và rủi ro còn lại"]
-    F --> G{"Đủ điều kiện quyết định?"}
-    G -- "Chưa" --> H["Bổ sung thiết kế, bằng chứng hoặc tham vấn"]
+    A["Identify change/product to assess"] --> B["Screen obligations and scope"]
+    B --> C["Describe actual processing activity"]
+    C --> D["Assess necessity, proportionality, and subject rights"]
+    D --> E["Identify and estimate risks"]
+    E --> F["Mitigation measures and residual risk"]
+    F --> G{"Conditions met for decision?"}
+    G -- "No" --> H["Supplement design, evidence, or consultation"]
     H --> C
-    G -- "Có" --> I["Phê duyệt và theo dõi thay đổi"]
+    G -- "Yes" --> I["Approve and monitor changes"]
 ```
 
-Ở bước **mô tả**, người thực hiện tập trung vào những gì **có**, **sắp có** và **chưa biết**, tránh trộn lẫn với kết luận sớm như “rủi ro thấp”, “đã ẩn danh” hoặc “hoàn toàn hợp pháp”.
+At the **description** step, practitioners focus on what **exists**, what **is planned**, and what **is unknown**, avoiding mixing in premature conclusions such as "low risk," "anonymized," or "fully legal."
 
-### 2.1. Phân biệt các hiện vật liên quan
+### 2.1. Distinguishing Related Artifacts
 
-| Hiện vật | Câu hỏi chính | Quan hệ với mô tả hoạt động xử lý |
+| Artifact | Primary Question | Relationship to Processing Description |
 |---|---|---|
-| **Sơ đồ kiến trúc** | Các thành phần kỹ thuật kết nối với nhau thế nào? | Làm rõ đường truyền nhưng thường thiếu mục đích, căn cứ, quyền chủ thể và thời hạn lưu. |
-| **Data inventory / data catalog** | Có những tập dữ liệu và trường nào? | Cung cấp danh sách dữ liệu; chưa chắc mô tả được hoạt động và dòng chảy. |
-| **Record of Processing Activities (RoPA)** | Tổ chức đang thực hiện những hoạt động xử lý nào và thông tin quản trị liên quan? | Có thể tái sử dụng dữ liệu đầu vào; phạm vi và yêu cầu pháp lý không mặc nhiên giống DPIA. |
-| **Mô tả xử lý trong DPIA/PIA** | Ai xử lý dữ liệu gì, vì sao, như thế nào, ở đâu, bao lâu, với bên nào và theo quy mô nào? | Kết hợp bản đồ dữ liệu, mục đích, vai trò, công nghệ và vòng đời. |
-| **Đánh giá rủi ro** | Điều gì có thể gây hại, khả năng và mức độ tác động ra sao? | Dùng mô tả làm cơ sở; không thay thế bằng những tuyên bố chung chung. |
-| **Thông báo quyền riêng tư** | Người dùng cần được giải thích thông tin nào về việc xử lý? | Phải nhất quán với thực tế nhưng không chứa toàn bộ chi tiết nội bộ nhạy cảm. |
+| **Architecture diagram** | How do technical components connect? | Clarifies transmission paths but often lacks purpose, legal basis, subject rights, and retention. |
+| **Data inventory / data catalog** | What datasets and fields exist? | Provides field lists; may not describe activities and flows. |
+| **Record of Processing Activities (RoPA)** | What processing activities is the organization performing and what governance info applies? | Input data may be reused; scope and legal requirements do not automatically match DPIA. |
+| **Processing description in DPIA/PIA** | Who processes what data, why, how, where, for how long, with whom, and at what scale? | Combines data map, purposes, roles, technology, and lifecycle. |
+| **Risk assessment** | What could cause harm, and at what likelihood and impact level? | Uses the description as a baseline; cannot be replaced by generic statements. |
+| **Privacy notice** | What information must be explained to users about processing? | Must align with verified reality without disclosing all sensitive internal details. |
 
-## 3. Xác định đơn vị đánh giá và ranh giới phạm vi
+## 3. Defining the Unit of Assessment and Scope Boundaries
 
-Một tổ chức có thể có hàng chục hệ thống nhưng DPIA/PIA thường cần mô tả theo **một hoạt động xử lý hoặc nhóm hoạt động liên quan đến mục đích xác định**, thay vì chép lại cả kiến trúc doanh nghiệp.
+An organization may have dozens of systems, yet a DPIA/PIA usually needs to describe **one processing activity or group of activities tied to a defined purpose**, rather than copying the entire enterprise architecture.
 
-### 3.1. Mẫu định nghĩa phạm vi
+### 3.1. Scope Definition Template
 
-| Trường | Câu hỏi cần trả lời | Ví dụ |
+| Field | Question to Answer | Example |
 |---|---|---|
-| **Tên hoạt động** | Tên ngắn gọn có thể dùng để quản lý hồ sơ? | Nhắc lịch hẹn khám qua ứng dụng. |
-| **Mục đích kinh doanh** | Kết quả người dùng hoặc nghiệp vụ cần đạt? | Giúp người đại diện xem và nhận nhắc lịch đã đăng ký. |
-| **Điểm bắt đầu** | Dữ liệu được đưa vào luồng từ đâu? | Người đại diện đặt lịch trong ứng dụng. |
-| **Điểm kết thúc** | Khi nào hoạt động hoàn thành? | Lịch hẹn đã qua; hoàn tất thông báo và xử lý hậu kiểm theo chính sách. |
-| **Kênh tham gia** | Web, mobile, API, quầy tiếp nhận, call center? | Mobile app và hệ thống phòng khám. |
-| **Thành phần trong phạm vi** | Những hệ thống và nhà cung cấp nào xử lý dữ liệu? | App, API, scheduling DB, SMS provider, logging, backup. |
-| **Ngoài phạm vi và lý do** | Các hệ thống liên quan nào được đánh giá riêng? | Hồ sơ điều trị y khoa, nếu được mô tả trong quy trình xử lý độc lập. |
-| **Tình trạng** | Đang thiết kế, thử nghiệm, sản xuất, thay đổi lớn? | Thiết kế mới dự kiến triển khai. |
-| **Chủ sở hữu** | Ai chịu trách nhiệm xác nhận mô tả? | Product owner cùng data owner và nhóm quyền riêng tư. |
+| **Activity name** | Short name usable for record management? | In-app medical appointment reminders. |
+| **Business purpose** | User or business outcome to achieve? | Enable representatives to view and receive reminders for booked appointments. |
+| **Starting point** | Where does data enter the flow? | Representative books an appointment in the app. |
+| **Ending point** | When does the activity conclude? | Appointment has passed; notifications and post-audit processing completed per policy. |
+| **Participating channels** | Web, mobile, API, intake desk, call center? | Mobile app and clinic system. |
+| **In-scope components** | Which systems and vendors process data? | App, API, scheduling DB, SMS provider, logging, backup. |
+| **Out of scope and rationale** | Which related systems are assessed separately? | Clinical medical treatment records, if described in an independent processing workflow. |
+| **Status** | Design, testing, production, major change? | New design planned for rollout. |
+| **Owner** | Who is responsible for confirming the description? | Product owner together with data owner and privacy team. |
 
-**Không cắt phạm vi để che khuất rủi ro.** Nếu ứng dụng gửi ID lịch hẹn đến dịch vụ thông báo thì đường gửi và bên nhận đó thuộc bản đồ xử lý, dù không trực tiếp quyết định nghiệp vụ. Nếu hai hoạt động có mục đích, người nhận hoặc cách lưu giữ khác nhau, có thể tách thành các mô tả riêng nhưng phải thể hiện mối liên hệ.
+**Do not crop scope to hide risks.** If the app sends an appointment ID to a notification service, that transmission path and recipient belong in the processing map, even if they do not directly drive core business logic. If two activities have different purposes, recipients, or retention, they can be split into separate descriptions while showing their links.
 
-### 3.2. Ghi mục đích đủ cụ thể
+### 3.2. Recording Sufficiently Specific Purposes
 
-Các mục đích quá chung như “nâng cao trải nghiệm” hoặc “phục vụ kinh doanh” khó dùng để đánh giá tính cần thiết.
+Overly generic purposes like "improve experience" or "serve business" are hard to use for assessing necessity.
 
-Ví dụ mục đích cụ thể hơn:
+More specific purpose examples:
 
-- Xác nhận lịch hẹn do người đại diện tạo.
-- Gửi một thông báo nhắc trước giờ hẹn theo lựa chọn phù hợp.
-- Cho nhân viên được phân công xem danh sách lịch trong ca để chuẩn bị tiếp nhận.
-- Ghi audit đối với thao tác xem/sửa lịch hẹn nhạy cảm.
-- Tổng hợp tỷ lệ hủy lịch bằng số liệu ít nhận dạng, nếu đó là mục đích riêng đã xác định.
+- Confirm appointments created by a representative.
+- Send a reminder notification before the appointment time per appropriate choice.
+- Allow assigned staff to view shift schedules to prepare intake.
+- Record audit logs for viewing/editing sensitive appointments.
+- Aggregate cancellation rates using low-identifiability metrics, if that is a distinct defined purpose.
 
-Mỗi mục đích cần chỉ ra **tập dữ liệu cần thiết**, bên xử lý, thời điểm sử dụng và nguyên tắc lưu giữ. Không dùng cùng một mục đích để tự động biện minh cho marketing, phân tích hành vi hoặc chia sẻ dữ liệu với một đối tác mới.
+Each purpose must indicate the **required dataset**, processing parties, usage timing, and retention rules. Do not use a single purpose to automatically justify marketing, behavioral analytics, or sharing data with a new partner.
 
-## 4. Liệt kê chủ thể dữ liệu và bối cảnh xử lý
+## 4. Listing Data Subjects and Processing Context
 
-DPIA/PIA cần biết **ai có dữ liệu bị xử lý** và quan hệ của họ với sản phẩm.
+A DPIA/PIA must know **whose data is processed** and their relationship to the product.
 
-| Nhóm chủ thể | Ví dụ dữ liệu có thể liên quan | Lưu ý |
+| Subject Group | Example Data Potentially Involved | Notes |
 |---|---|---|
-| Người dùng chính | Mã tài khoản, liên hệ, lựa chọn thông báo. | Có quyền lựa chọn và thao tác nào? |
-| Trẻ em/người cần bảo vệ đặc biệt | Mã hồ sơ, lịch hẹn, thông tin liên quan chăm sóc. | Khả năng dễ bị tổn thương, quyền đại diện, mức độ nhạy cảm và ngoại lệ áp dụng. |
-| Người đại diện hoặc người liên hệ | Thẩm quyền liên hệ, số điện thoại, quan hệ được xác minh. | Không mặc nhiên cho phép tiếp cận mọi trường dữ liệu. |
-| Nhân viên thực hiện | Mã nhân viên, lịch phân công, audit thao tác. | Dữ liệu nhân viên trong log cũng là dữ liệu cá nhân. |
-| Bên thứ ba có dữ liệu gián tiếp | Người nhận thông báo, người xuất hiện trong ghi chú. | Không phải lúc nào họ cũng trực tiếp cung cấp thông tin. |
+| Primary users | Account ID, contact info, notification preferences. | What choices and actions do they have? |
+| Children / persons needing special protection | Record ID, appointments, care-related info. | Vulnerability, representation authority, sensitivity level, and applicable exceptions. |
+| Representatives or contacts | Contact authority, phone number, verified relationship. | Does not automatically permit access to every field. |
+| Executing staff | Staff ID, shift roster, action audit. | Employee data in logs is also personal data. |
+| Third parties with indirect data | Notification recipients, individuals mentioned in notes. | They do not always provide info directly. |
 
-Ngoài loại chủ thể, ghi thêm quy mô dự kiến (số chủ thể, số bản ghi, tần suất), địa bàn, kênh truy cập, thời gian dự kiến, tính thường xuyên/khối lượng lớn và liệu có phân tích hành vi, theo dõi hệ thống hay quyết định tự động không.
+In addition to subject categories, record expected scale (subject count, record volume, frequency), geography, access channels, expected duration, regularity/high volume, and whether behavioral analysis, systematic monitoring, or automated decisions occur.
 
-**Quy mô là dữ liệu đầu vào để đánh giá**, không phải kết luận về mức rủi ro. Một tập nhỏ nhưng chứa thông tin cực kỳ nhạy cảm hoặc thuộc nhóm dễ bị tổn thương vẫn cần được xem xét kỹ.
+**Scale is an input to assessment**, not a conclusion on risk level. A small dataset containing extremely sensitive info or belonging to vulnerable groups still requires careful scrutiny.
 
-## 5. Lập danh mục dữ liệu theo trường và mục đích
+## 5. Inventorying Data by Field and Purpose
 
-Nên liệt kê những trường xử lý thực tế, tránh dùng một mục “thông tin cá nhân” chung cho mọi hệ thống.
+List actual processed fields; avoid using one generic "personal info" bucket for every system.
 
-| Nhóm trường | Ví dụ minh họa | Mục đích có thể phù hợp | Cần kiểm tra |
+| Field Group | Illustrative Examples | Potentially Appropriate Purpose | Items to Verify |
 |---|---|---|---|
-| **Định danh** | `account_ref`, `appointment_ref`. | Liên kết yêu cầu với tài khoản/lịch đúng quyền. | Mã có thể truy ngược hoặc nối giữa nhiều hệ thống? |
-| **Liên hệ** | Số điện thoại hoặc địa chỉ email người nhận. | Gửi nhắc lịch theo kênh đã chọn. | Có cần gửi cho mọi bên xử lý không? |
-| **Giao dịch** | Thời gian hẹn, địa điểm khám. | Sắp xếp lịch và gửi nhắc. | Chi tiết nào làm lộ tình trạng sức khỏe? |
-| **Dữ liệu đặc biệt/nhạy cảm** | Nhóm dịch vụ y tế hoặc nhu cầu hỗ trợ. | Chỉ khi tính năng cụ thể thực sự cần. | Có thể loại khỏi thông báo và log không? |
-| **Quyền đại diện** | `representative_relation_ref`, trạng thái xác minh. | Cho phép thao tác đúng chủ thể. | Hiệu lực, thu hồi, hạn chế tiết lộ? |
-| **Thiết bị/telemetry** | Mã thiết bị, IP, log ứng dụng. | Bảo mật và xử lý lỗi ở mức cần thiết. | Thu thập tự động từ SDK nào, giữ bao lâu? |
-| **Dữ liệu dẫn xuất** | Nhóm tỷ lệ hủy lịch, mã phân loại. | Thống kê vận hành có căn cứ. | Có còn khả năng nhận dạng từ nhóm nhỏ? |
+| **Identifiers** | `account_ref`, `appointment_ref`. | Link requests to the authorized account/appointment. | Can codes be traced back or joined across systems? |
+| **Contact** | Recipient phone number or email address. | Send reminders via chosen channel. | Does it need to be sent to every processor? |
+| **Transactional** | Appointment time, clinic location. | Schedule and send reminders. | Which details reveal health conditions? |
+| **Special/sensitive data** | Medical service category or support needs. | Only when a specific feature genuinely needs it. | Can it be omitted from notifications and logs? |
+| **Representation authority** | `representative_relation_ref`, verification status. | Permit operations for the right subject. | Validity, revocation, disclosure restrictions? |
+| **Device/telemetry** | Device ID, IP, application logs. | Security and troubleshooting as needed. | Auto-collected by which SDK, retained how long? |
+| **Derived data** | Cancellation rate tier, category code. | Justified operational statistics. | Does small-group identifiability remain? |
 
-### 5.1. Mẫu câu hỏi cho mỗi trường
+### 5.1. Questions Template for Each Field
 
-1. Trường này được **lấy từ đâu**: người dùng nhập, hệ thống khác trả, đối tác gửi hay tự suy luận?
-2. Trường phục vụ **mục đích nào** và bước nghiệp vụ cụ thể nào?
-3. Bước đó có thực sự cần độ chi tiết hiện tại không?
-4. Trường có được **xem như dữ liệu cá nhân hoặc nhạy cảm** theo bối cảnh và pháp luật áp dụng không?
-5. Có đưa vào payload, token, log, cache, chỉ mục tìm kiếm, dữ liệu phân tích hoặc bản sao lưu không?
-6. Ai được nhận, ai được truy cập, ai có thể tra lại danh tính?
-7. Khi nào trường hết cần thiết và đường **xóa/chỉnh sửa** cụ thể là gì?
+1. **Where** is this field obtained: user input, another system response, partner feed, or inferred?
+2. Which **purpose** and specific business step does it serve?
+3. Does that step truly need the current granularity?
+4. Is the field **considered personal or sensitive data** under context and applicable law?
+5. Does it enter payloads, tokens, logs, caches, search indexes, analytics, or backups?
+6. Who receives it, who accesses it, and who can trace identity back?
+7. When does the field cease to be needed and what is the concrete **deletion/rectification** path?
 
-Có thể nhóm các trường có cùng mục đích/đường đi khi hợp lý, nhưng không nên gộp email, dữ liệu sức khỏe và mã kỹ thuật vào một nhãn “dữ liệu người dùng” vì các mức nhạy cảm và kiểm soát khác nhau.
+Fields sharing the same purpose/path may be grouped reasonably, but do not lump email, health data, and technical IDs under one "user data" label because sensitivity levels and controls differ.
 
-### 5.2. Phân biệt dữ liệu gốc, suy ra và giả danh
+### 5.2. Distinguishing Raw, Inferred, and Pseudonymous Data
 
-Ví dụ `appointment_ref` thay tên bệnh nhân nhưng được liên kết với lịch khám ở server. Đây vẫn là **tham chiếu có thể liên kết tới cá nhân** trong bối cảnh thực tế. Việc hash hoặc thay ID không tự động khiến dữ liệu thành ẩn danh. Dữ liệu tổng hợp cũng phải xem xét nguy cơ suy luận từ ô nhỏ, phép truy vấn chênh lệch hoặc kết hợp nhiều nguồn.
+For instance, `appointment_ref` replaces a patient's name yet links to the appointment on the server. This remains a **reference linkable to an individual** in real-world context. Hashing or swapping IDs does not automatically render data anonymous. Aggregated data must also be checked for inference risk from small cells, differencing queries, or joining multiple sources.
 
-Mô tả không chỉ liệt kê trường nhận từ client. Phải bao gồm **dữ liệu do hệ thống tạo** như score, nhãn phân nhóm, dự đoán, log truy cập, transaction ID và profile hành vi khi có.
+The description must list not only client-supplied fields, but also **system-generated data** such as scores, segment labels, predictions, access logs, transaction IDs, and behavioral profiles where present.
 
-## 6. Nhận diện các vai trò và trách nhiệm xử lý
+## 6. Identifying Processing Roles and Responsibilities
 
-Cần phân biệt **vai trò pháp lý trong việc quyết định mục đích/phương tiện xử lý** với **vai trò kỹ thuật quản trị hạ tầng**. Thuật ngữ cụ thể phụ thuộc chế độ pháp luật được áp dụng.
+Distinguish **legal roles in determining purposes/means of processing** from **technical infrastructure administration roles**. Specific terminology depends on the applicable legal regime.
 
-| Vai trò/bên liên quan | Nội dung cần ghi | Câu hỏi kiểm tra |
+| Role / Stakeholder | Content to Record | Check Questions |
 |---|---|---|
-| Đơn vị quyết định mục đích/phương tiện | Tên đơn vị, trách nhiệm, đầu mối liên hệ. | Ai quyết định lý do thu thập, trường dữ liệu, thời hạn? |
-| Đơn vị xử lý theo chỉ dẫn | Dịch vụ cloud, nhắn tin, hỗ trợ vận hành khi có xử lý theo chỉ dẫn. | Bên nào xử lý dữ liệu, theo chỉ dẫn/hợp đồng nào? |
-| Đơn vị cùng quyết định, nếu có | Những quyết định thực sự do nhiều bên phối hợp đưa ra. | Có quyết định chung về mục đích/phương tiện không? |
-| Đơn vị nhận dữ liệu độc lập | Bên thứ ba dùng dữ liệu theo vai trò, mục đích của họ khi hợp lệ. | Ai là người nhận và mục đích xử lý tiếp là gì? |
-| Các nhóm nội bộ | Chăm sóc khách hàng, chuyên môn, vận hành, an ninh. | Ai chỉ cần metadata, ai được xem dữ liệu gốc? |
-| Chủ thể và người đại diện | Người cung cấp thông tin, người được phép đại diện theo điều kiện phù hợp. | Thẩm quyền được xác minh và cập nhật thế nào? |
+| Entity deciding purposes/means | Entity name, duties, contact point. | Who decides why to collect, data fields, retention? |
+| Entity processing under instructions | Cloud, messaging, operational support services when processing on instruction. | Which party processes data, under what instructions/contract? |
+| Jointly deciding entities, if any | Decisions genuinely made jointly by multiple parties. | Are purposes/means decided jointly? |
+| Independent data recipients | Third parties using data under their own role and purposes when valid. | Who is the recipient and what is the onward purpose? |
+| Internal teams | Customer care, specialists, operations, security. | Who only needs metadata, who views raw data? |
+| Subjects and representatives | Information providers, authorized representatives under proper conditions. | How is authority verified and updated? |
 
-Một nhà cung cấp công nghệ **không mặc nhiên luôn là bên xử lý theo chỉ dẫn**; phải xác minh thực chất họ sử dụng dữ liệu thế nào. Việc mô tả “lưu trong cloud” chưa đủ: cần xác định nhà cung cấp, loại dịch vụ, nơi lưu và quyền truy cập hỗ trợ.
+A technology vendor is **not automatically always a processor acting on instructions**; verify how they actually use data. Saying "stored in the cloud" is insufficient: identify the provider, service type, storage region, and support access rights.
 
-**Đầu mối cần phỏng vấn:** product owner, data owner, kiến trúc sư, đội backend/mobile, security, vận hành log/backup, đội mua sắm/quản lý nhà cung cấp, đại diện chuyên môn và bộ phận quyền riêng tư/pháp chế.
+**Contacts to interview:** product owner, data owner, architect, backend/mobile teams, security, log/backup operations, procurement/vendor management, domain specialists, and privacy/legal.
 
-## 7. Mô tả từng công đoạn của vòng đời xử lý
+## 7. Describing Every Stage of the Processing Lifecycle
 
-Không chỉ ghi “thu thập và lưu trữ”. Một hoạt động thường gồm nhiều **operation** với mục đích hoặc bên nhận khác nhau:
+Do not just write "collect and store." An activity typically spans multiple **operations** with distinct purposes or recipients:
 
-| Công đoạn | Câu hỏi kỹ thuật/nghiệp vụ | Ví dụ |
+| Stage | Technical/Business Questions | Example |
 |---|---|---|
-| **Tạo/thu thập** | Ai nhập, nguồn nào, chủ thể nào, trường bắt buộc/tùy chọn? | Người đại diện chọn giờ hẹn trong ứng dụng. |
-| **Truyền** | Qua API/TLS/queue nào? Có gửi qua bên trung gian? | App → API gateway → scheduling service. |
-| **Xác thực/đối chiếu** | Nguồn nào xác minh quan hệ, quyền và độ chính xác? | Hệ thống tài khoản xác minh người đại diện. |
-| **Lưu** | Database, file, cache, app local storage, vùng địa lý? | DB lịch hẹn, cache mobile. |
-| **Sử dụng** | Ai xem/sửa dữ liệu, ra quyết định nào? | Nhân viên được phân công xem lịch trong ca. |
-| **Liên kết/dẫn xuất** | Kết hợp với bảng khác hoặc tính thêm thuộc tính? | Liên kết mã lịch hẹn với mã hồ sơ. |
-| **Chia sẻ** | Người nhận, mục đích, trường được chuyển, quốc gia? | SMS gateway chỉ nhận số điện thoại và lời nhắc tối thiểu. |
-| **Ghi log/audit** | Sự kiện nào được tạo, có PII/secret trong log không? | Audit actor ref, action, resource ref, outcome. |
-| **Lưu giữ/backup** | Tồn tại bao lâu ở từng hệ thống, có phiên bản phụ? | DB chính, archive, backup và retry queue. |
-| **Xóa/giảm nhận dạng** | Tác nhân kích hoạt, phạm vi và bằng chứng? | Dọn cache khi logout, TTL log, xóa bản ghi theo chính sách. |
+| **Creation/collection** | Who enters it, which source, which subject, mandatory/optional fields? | Representative selects appointment slot in app. |
+| **Transmission** | Via which API/TLS/queue? Passed through intermediaries? | App → API gateway → scheduling service. |
+| **Verification/matching** | Which source verifies relationships, permissions, and accuracy? | Account system verifies representative. |
+| **Storage** | Database, files, cache, app local storage, geographic region? | Appointment DB, mobile cache. |
+| **Usage** | Who views/edits data, what decisions are made? | Assigned staff view shift schedules. |
+| **Linking/derivation** | Joined with other tables or attributes computed? | Link appointment ID to profile ID. |
+| **Sharing** | Recipient, purpose, fields transferred, country? | SMS gateway receives only phone number and minimal reminder. |
+| **Logging/audit** | What events are generated, any PII/secrets in logs? | Audit actor ref, action, resource ref, outcome. |
+| **Retention/backup** | How long retained in each system, secondary copies? | Primary DB, archive, backup, and retry queue. |
+| **Deletion/de-identification** | Trigger, scope, and evidence? | Clear cache on logout, log TTL, delete records per policy. |
 
-### 7.1. Luồng dữ liệu phải có nguồn và đích
+### 7.1. Data Flows Must Have Source and Destination
 
-Mỗi đường chuyển dữ liệu nên được mô tả như một bản ghi riêng:
+Each data transfer path should be documented as a separate record:
 
 ```text
 Source -> Destination
@@ -186,82 +186,82 @@ Recipient organization and location:
 Evidence / owner:
 ```
 
-Bằng cách này, sơ đồ và bảng inventory có thể đối chiếu được. Không chỉ vẽ một hộp “third party”: phải ghi tên dịch vụ hoặc vai trò thực tế của bên nhận khi xác minh được.
+This allows diagrams and inventory tables to reconcile. Do not draw just a "third party" box: name the actual service or role of the recipient once verified.
 
-### 7.2. Ranh giới cần chú ý
+### 7.2. Boundaries Requiring Attention
 
-- Giữa thiết bị người dùng và backend.
-- Giữa các microservice/tenant/môi trường.
-- Giữa kho xử lý nghiệp vụ và kho analytics hoặc quảng cáo.
-- Giữa hệ thống nội bộ và nhà cung cấp cloud, messaging, crash reporting.
-- Giữa vùng lưu trữ, quốc gia hoặc khu vực pháp lý.
-- Giữa dữ liệu online và bản offline, log, backup, export hoặc báo cáo.
-- Giữa việc xử lý cho mục đích ban đầu và **mục đích mới**.
+- Between user device and backend.
+- Between microservices/tenants/environments.
+- Between operational stores and analytics or advertising stores.
+- Between internal systems and cloud, messaging, crash reporting vendors.
+- Between storage regions, countries, or legal jurisdictions.
+- Between online data and offline copies, logs, backups, exports, or reports.
+- Between processing for the original purpose and a **new purpose**.
 
-Luồng gửi tới nhà cung cấp chỉ là một phần của câu chuyện. Nhà cung cấp có thể giữ dữ liệu trong queue, hệ thống hỗ trợ, log lỗi hoặc backup theo thời hạn khác; mô tả cần nêu phần nào đã kiểm chứng và phần nào đang chờ xác nhận.
+Sending data to a vendor is only part of the story. Vendors may keep data in queues, support systems, error logs, or backups on different schedules; the description must state what is verified versus pending confirmation.
 
-## 8. Tình huống xuyên suốt: dịch vụ nhắc lịch khám cho trẻ
+## 8. End-to-End Scenario: Pediatric Appointment Reminder Service
 
-**Giả định:** Một ứng dụng đặt lịch do phòng khám vận hành cho phép người đại diện đã xác minh đặt lịch cho trẻ và chọn nhận nhắc hẹn qua SMS. Các tên, mã và dữ liệu dưới đây đều **giả lập**, không đại diện cho một hệ thống đang tồn tại.
+**Scenario:** A clinic-operated booking app allows verified representatives to book appointments for children and opt in to SMS reminders. All names, codes, and data below are **fictional**, not representing an existing system.
 
-Đây là ví dụ để **học cách mô tả** một hoạt động, không khẳng định mọi hình thức nhắc lịch đều phải xử lý theo cùng căn cứ pháp lý hoặc phải thu thập các trường như nhau.
+This example is for **learning how to describe** an activity, not claiming all reminder systems share the same legal basis or must collect identical fields.
 
-### 8.1. Ranh giới chức năng
+### 8.1. Functional Boundaries
 
-**Trong phạm vi:** tạo và quản lý lịch hẹn, xác minh quyền người đại diện, lưu lịch, gửi nhắc SMS khi được phép, audit thao tác đọc/sửa, xử lý hủy và hết hạn dữ liệu.
+**In scope:** create and manage appointments, verify representative authority, store schedules, send SMS reminders when permitted, audit read/edit actions, handle cancellations and data expiry.
 
-**Ngoài phạm vi nhưng có liên quan:** toàn bộ hồ sơ khám chữa bệnh/chẩn đoán, thanh toán, quảng cáo và nghiên cứu. Nếu luồng nhắc lịch lấy bất kỳ dữ liệu nào từ các hệ thống đó, **đường nhận dữ liệu** vẫn phải được ghi trong mô tả.
+**Out of scope but related:** full clinical medical/diagnosis records, billing, advertising, and research. If the reminder flow pulls any data from those systems, the **data intake path** must still be recorded in the description.
 
-### 8.2. Sơ đồ luồng có điểm kiểm soát
+### 8.2. Flow Diagram with Control Points
 
 ```mermaid
 flowchart LR
-    A["Người đại diện / Ứng dụng"] -->|"Mã trẻ được ủy quyền, thời gian hẹn"| B["API Gateway"]
+    A["Representative / App"] -->|"Authorized child ref, slot time"| B["API Gateway"]
     B --> C["Scheduling Service"]
-    D["Identity / quyền đại diện"] -->|"Quyết định quyền tối thiểu"| C
-    C <-->|"Lịch hẹn / trạng thái"| E[("Scheduling DB")]
-    C -->|"Mã lịch, thời điểm, kênh"| F["Notification Queue"]
+    D["Identity / representation rights"] -->|"Least-privilege permission decision"| C
+    C <-->|"Appointment / status"| E[("Scheduling DB")]
+    C -->|"Appointment ref, send time, channel"| F["Notification Queue"]
     F --> G["Notification Worker"]
-    G -->|"Số nhận + tin nhắn ít thông tin"| H["Nhà cung cấp SMS"]
-    C -->|"Mã sự kiện, kết quả, ref kiểm soát"| I[("Audit Log")]
-    E -.->|"Theo chính sách"| J[("Backup")]
-    K["TTL / yêu cầu chủ thể / kết thúc mục đích"] -.-> E
+    G -->|"Recipient phone + low-detail message"| H["SMS Provider"]
+    C -->|"Event code, outcome, control ref"| I[("Audit Log")]
+    E -.->|"Per policy"| J[("Backup")]
+    K["TTL / subject request / end of purpose"] -.-> E
     K -.-> F
     K -.-> I
 ```
 
-Sơ đồ chưa nói dữ liệu nằm ở quốc gia nào, SMS gateway giữ log bao lâu, ai phê duyệt hoặc cách thực hiện yêu cầu xóa. **Những thông tin đó phải có trong bảng luồng và hồ sơ bằng chứng**; sơ đồ riêng không đủ.
+The diagram does not yet state which country holds the data, how long the SMS gateway keeps logs, who approves, or how deletion requests execute. **Those details must appear in the flow table and evidence dossier**; a diagram alone is insufficient.
 
-### 8.3. Danh mục trường theo mục đích
+### 8.3. Field Inventory by Purpose
 
-| Trường | Nơi xuất hiện | Mục đích | Nhận xét minimization |
+| Field | Where It Appears | Purpose | Minimization Note |
 |---|---|---|---|
-| `child_ref` | Scheduling service/DB | Gắn lịch đúng chủ thể và kiểm tra quyền. | Là mã có thể liên kết, không gọi là vô danh. |
-| `representative_ref` | Identity/scheduling | Xác minh người thao tác và quyền liên hệ. | Không gửi mã này cho SMS gateway nếu không cần. |
-| `appointment_ref` | Scheduling, queue, audit | Tham chiếu giao dịch và xử lý hủy/đổi lịch. | Dùng scope phù hợp, bảo vệ khả năng tra ngược. |
-| `appointment_time` | Scheduling, notification | Đặt lịch và nhắc đúng thời điểm. | Chỉ gửi mức chi tiết cần để nhắc. |
-| `clinic_location` | Scheduling/notification khi cần | Hướng dẫn địa điểm. | Không bổ sung loại bệnh/chuyên khoa nếu tin nhắn không cần. |
-| `contact_phone` | Profile liên hệ/notification worker/SMS gateway | Chuyển SMS tới người nhận được phép. | Chỉ tải lúc gửi; không đưa vào log ứng dụng. |
-| `message_status` | Notification status/log đã tối thiểu | Phát hiện lỗi gửi và tránh gửi trùng. | Không cần giữ toàn bộ body tin nhắn trong log lâu dài. |
-| `actor_ref`, `action`, `outcome` | Audit store | Điều tra ai đã tạo/sửa/hủy lịch. | Phân quyền audit, TTL theo mục đích. |
+| `child_ref` | Scheduling service/DB | Bind appointment to the right subject and check permissions. | Linkable ID, do not call anonymous. |
+| `representative_ref` | Identity/scheduling | Verify actor and contact authority. | Do not send to SMS gateway if unnecessary. |
+| `appointment_ref` | Scheduling, queue, audit | Transaction reference and cancellation/rescheduling handling. | Use appropriate scope, protect traceability. |
+| `appointment_time` | Scheduling, notification | Book and remind at the right time. | Send only detail needed for reminder. |
+| `clinic_location` | Scheduling/notification when needed | Location guidance. | Do not add illness type/specialty if message does not need it. |
+| `contact_phone` | Contact profile/notification worker/SMS gateway | Deliver SMS to authorized recipient. | Load only at send time; exclude from app logs. |
+| `message_status` | Minimized notification status/log | Detect send errors and prevent duplicates. | No need to keep full message body in long-term logs. |
+| `actor_ref`, `action`, `outcome` | Audit store | Investigate who created/edited/canceled appointments. | Restrict audit access, purpose-based TTL. |
 
-Giả sử sản phẩm ban đầu yêu cầu **ngày sinh đầy đủ, địa chỉ nhà và tiền sử bệnh** để *chỉ* tạo nhắc lịch: nhóm thực hiện phải giải thích từng trường có phục vụ chức năng này không. Nếu không, nên bỏ khỏi request hoặc thu thập trong hoạt động chuyên môn riêng có phạm vi được xác định.
+Suppose the product initially requested **full date of birth, home address, and medical history** *just* to create reminders: the team must explain whether each field serves this function. If not, drop it from the request or collect it in a separate clinical workflow with a defined scope.
 
-### 8.4. Bảng dòng chảy thực thi
+### 8.4. Execution Flow Table
 
-| Mã luồng | Nguồn → đích | Dữ liệu | Điều kiện / hành động | Điểm cần xác minh |
+| Flow ID | Source → Destination | Data | Condition / Action | Verification Point |
 |---|---|---|---|---|
-| F1 | App → Scheduling API | Mã tham chiếu trẻ, slot hẹn | Tạo lịch sau khi kiểm tra người đại diện. | Payload thật không chứa hồ sơ sức khỏe dư. |
-| F2 | Scheduling → Identity/Authorization | Actor, resource, action | Kiểm tra quan hệ và quyền hiện hành. | Dữ liệu quyền không do client tự khai báo. |
-| F3 | Scheduling → DB | Mã lịch, mã trẻ, giờ và trạng thái | Lưu để quản lý cuộc hẹn. | Quyền đọc theo người/ca, backup, TTL. |
-| F4 | Scheduling → Queue → Worker | Mã lịch, thời gian/kênh cần gửi | Kích hoạt nhắc lịch theo điều kiện. | Retry, dead-letter và thời hạn lưu queue. |
-| F5 | Worker → SMS provider | Số điện thoại, nội dung nhắc tối thiểu | Gửi thông báo. | Hợp đồng, nơi xử lý, log của bên nhận, giới hạn nội dung. |
-| F6 | API → Audit store | Actor ref, action, resource ref, outcome | Truy vết thao tác quan trọng. | Không ghi nội dung hồ sơ, quyền tra cứu và thời hạn. |
-| F7 | DB → Backup | Bản sao dữ liệu được chọn | Khôi phục khi có sự cố. | Vùng backup, hạn lưu, điều kiện phục hồi/xóa. |
+| F1 | App → Scheduling API | Child ref, appointment slot | Create booking after checking representative. | Real payloads contain no excess health records. |
+| F2 | Scheduling → Identity/Authorization | Actor, resource, action | Verify current relationship and permissions. | Permission data is not self-asserted by client. |
+| F3 | Scheduling → DB | Appointment ID, child ID, time, status | Store for appointment management. | Read rights by person/shift, backup, TTL. |
+| F4 | Scheduling → Queue → Worker | Appointment ID, send time/channel | Trigger conditional reminder. | Retry, dead-letter, and queue retention. |
+| F5 | Worker → SMS provider | Phone number, minimal reminder text | Send notification. | Contract, processing location, recipient logs, content limits. |
+| F6 | API → Audit store | Actor ref, action, resource ref, outcome | Trace significant operations. | No record content logged, lookup rights, and duration. |
+| F7 | DB → Backup | Selected data copies | Disaster recovery. | Backup region, retention limit, restore/delete conditions. |
 
-Cần bổ sung F8, F9... khi phát hiện một SDK phân tích, crash reporter, dashboard, email gửi nhân viên hay bản xuất CSV cũng đang nhận dữ liệu. **Không được ghi “không chia sẻ” chỉ vì chưa xem cấu hình hệ thống thực tế.**
+Add F8, F9... whenever discovering an analytics SDK, crash reporter, dashboard, staff email, or CSV export also receives data. **Never write "no sharing" without inspecting actual system configurations.**
 
-### 8.5. Ví dụ payload tối thiểu
+### 8.5. Minimal Payload Example
 
 ```http
 POST /api/appointments HTTP/1.1
@@ -275,11 +275,11 @@ Content-Type: application/json
 }
 ```
 
-Server lấy số điện thoại liên hệ từ nguồn đã xác minh, xác định quyền người đại diện và kiểm tra slot hẹn. Nếu nghiệp vụ cần nhập số nhận mới, phải có luồng xác minh và mục đích riêng; không dùng toàn bộ hồ sơ bệnh án làm đầu vào cho tính năng nhắc lịch.
+The server fetches the contact phone from a verified source, confirms representative authority, and checks the appointment slot. If business logic needs entering a new recipient number, there must be a separate verification flow and purpose; do not pass an entire medical record as input to a reminder feature.
 
-**Lưu ý:** `child_ref` trong request không tự cấp quyền. Hệ thống phải kiểm tra actor có được thao tác cho đúng trẻ và đúng thời điểm. Nội dung `Authorization` và số điện thoại không được tự động sao chép vào log/trace.
+**Note:** `child_ref` in the request does not grant authorization by itself. The system must verify the actor is authorized to act for that specific child at that time. `Authorization` contents and phone numbers must not be automatically copied into logs/traces.
 
-### 8.6. Mẫu audit minh họa
+### 8.6. Illustrative Audit Entry
 
 ```json
 {
@@ -295,127 +295,127 @@ Server lấy số điện thoại liên hệ từ nguồn đã xác minh, xác �
 }
 ```
 
-Audit không ghi tên hoặc bệnh trạng của trẻ và không tự sao chép body của API. Tuy nhiên, tham chiếu vẫn có thể là dữ liệu cá nhân; phải bảo vệ riêng kho audit và không tuyên bố đã ẩn danh chỉ vì dùng mã.
+The audit log records neither the child's name nor medical condition, and does not automatically copy the API body. However, references can still be personal data; the audit store must be separately protected and never claimed anonymous just for using IDs.
 
-## 9. Mô tả cơ sở xử lý, quyền lựa chọn và tính minh bạch
+## 9. Describing Processing Basis, Choice, and Transparency
 
-Một bản mô tả cần ghi **cơ sở hoặc điều kiện xử lý được xác định theo luật áp dụng**, kèm người xác minh và bằng chứng liên quan, chứ không chỉ nêu “người dùng đã đồng ý”.
+A description must state the **processing basis or conditions identified under applicable law**, along with the verifying party and relevant evidence, rather than simply stating "the user consented."
 
-| Hạng mục | Nội dung cần trình bày | Lưu ý |
+| Item | Content to Present | Notes |
 |---|---|---|
-| **Điều kiện xử lý** | Mỗi mục đích dựa trên căn cứ nào theo quy định áp dụng? | Không lấy một căn cứ duy nhất cho mọi hoạt động phụ. |
-| **Thông báo minh bạch** | Chủ thể được biết loại dữ liệu, mục đích, người nhận, lưu giữ và quyền ra sao? | Nội dung thông báo phải khớp luồng hệ thống đã xác minh. |
-| **Đồng ý (khi áp dụng)** | Ai đồng ý, cho mục đích nào, khi nào, cách chứng minh/rút lại? | Điều kiện đồng ý của trẻ/người đại diện phải xem xét theo luật và hoàn cảnh. |
-| **Cơ chế từ chối/tùy chọn** | Tắt SMS có dừng luồng gửi không? Có thay đổi chức năng cốt lõi không? | Quyền lựa chọn phải có hiệu lực kỹ thuật, không chỉ là UI. |
-| **Quyền của chủ thể** | Truy cập, chỉnh sửa, xóa, hạn chế hoặc các quyền khác theo luật áp dụng? | Có đầu mối, cách xác minh, phạm vi hệ thống và ngoại lệ hợp lệ. |
-| **Ngoại lệ/nghĩa vụ giữ dữ liệu** | Có hoạt động phải giữ vì nghĩa vụ chuyên môn hoặc pháp lý? | Ghi rõ loại dữ liệu, căn cứ, thời hạn; không hứa xóa vô điều kiện. |
+| **Processing conditions** | Which basis under applicable rules supports each purpose? | Do not rely on one single basis for all secondary activities. |
+| **Transparent notice** | How are subjects informed of data types, purposes, recipients, retention, and rights? | Notice content must match verified system flows. |
+| **Consent (where applicable)** | Who consents, for which purpose, when, how proven/withdrawn? | Consent conditions for children/representatives must reflect law and context. |
+| **Opt-out / choice mechanisms** | Does turning off SMS stop the send flow? Does it alter core features? | Choices must take technical effect, not be UI-only. |
+| **Subject rights** | Access, rectification, erasure, restriction, or other rights under applicable law? | Define contact point, verification method, system scope, and valid exceptions. |
+| **Exceptions / retention duties** | Are there activities requiring retention for clinical or legal obligations? | State data categories, basis, duration; do not promise unconditional deletion. |
 
-Trong ví dụ nhắc lịch, hồ sơ mô tả phải tách rõ việc quản lý lịch hẹn với việc gửi nhắc qua SMS, và tách tiếp nếu dữ liệu được dùng cho analytics hay marketing. Không được tự suy ra rằng việc tạo lịch hẹn đã cho phép dùng số liên hệ để quảng cáo.
+In the appointment reminder example, the description dossier must clearly separate managing appointments from sending SMS reminders, and separate further if data is used for analytics or marketing. Never infer that booking an appointment permits using the contact number for advertising.
 
-**Mô tả không thay tư vấn pháp lý.** Trường hợp quy định địa phương yêu cầu hồ sơ đánh giá tác động, nộp báo cáo hoặc xử lý đặc biệt đối với dữ liệu trẻ em/nhạy cảm/chuyển ra nước ngoài, cần đánh giá yêu cầu cụ thể bằng nguồn pháp lý hiện hành do tổ chức áp dụng.
+**Description does not replace legal advice.** Where local regulations require impact assessment dossiers, filings, or special handling for children's/sensitive data or cross-border transfers, specific requirements must be evaluated against effective legal sources applied by the organization.
 
-## 10. Nơi lưu, chuyển giao và quyền truy cập
+## 10. Storage Locations, Transfers, and Access Rights
 
-### 10.1. Bản đồ nơi lưu
+### 10.1. Storage Location Map
 
-| Kho/điểm xử lý | Dữ liệu dự kiến | Đơn vị vận hành | Vị trí/địa bàn | Quyền truy cập và sao lưu |
+| Store / Processing Point | Planned Data | Operating Entity | Location / Jurisdiction | Access Rights and Backup |
 |---|---|---|---|---|
-| App trên thiết bị | Cache lịch hẹn tối thiểu. | Người dùng + nhà phát triển app. | Thiết bị; có thể backup tùy cấu hình. | Phân tách tài khoản, khóa phiên, xóa khi logout. |
-| Scheduling DB | Lịch, mã trẻ, trạng thái. | Đơn vị cung cấp dịch vụ. | Ghi vùng lưu thực tế. | Vai trò nghiệp vụ, DB admin, bản sao dự phòng. |
-| Notification queue | Dữ liệu cần gửi, trạng thái retry. | Đơn vị/nhà cung cấp hạ tầng. | Xác minh vùng queue và DLQ. | TTL, retry policy, giới hạn người đọc. |
-| SMS provider | Số nhận, nội dung SMS, trạng thái. | Nhà cung cấp được lựa chọn. | Xác minh nơi xử lý và các nhà thầu phụ. | Điều khoản sử dụng, log, xóa/hợp đồng. |
-| Audit/monitoring | Metadata truy cập, request refs. | Nhóm bảo mật/vận hành. | Ghi vùng lưu và bên cung cấp. | Quyền điều tra riêng, chống chỉnh sửa phù hợp. |
-| Backup/archive | Bản sao có thể chứa dữ liệu gốc. | Nhóm vận hành/nhà cung cấp. | Xác minh vị trí backup/restore. | Hạn giữ, mã hóa, khả năng xóa và phục hồi. |
+| App on device | Minimal appointment cache. | User + app developer. | Device; may back up depending on settings. | Account isolation, session lock, clear on logout. |
+| Scheduling DB | Appointments, child ID, status. | Service provider. | Record actual storage region. | Business roles, DB admins, redundant replicas. |
+| Notification queue | Data pending send, retry state. | Infrastructure unit/vendor. | Verify queue and DLQ region. | TTL, retry policy, restricted readers. |
+| SMS provider | Recipient phone, SMS body, status. | Selected vendor. | Verify processing location and subprocessors. | Terms of use, logs, deletion/contract terms. |
+| Audit/monitoring | Access metadata, request refs. | Security/ops team. | Record storage region and provider. | Dedicated investigation access, tamper resistance. |
+| Backup/archive | Copies potentially holding raw data. | Ops team/vendor. | Verify backup/restore locations. | Retention limit, encryption, deletion and recovery capability. |
 
-Nếu không biết nơi lưu hoặc vùng xử lý, ghi **“Chưa xác minh” cùng chủ sở hữu và hạn xác minh**. Tránh tự điền tên quốc gia hay khẳng định “dữ liệu chỉ nằm trong nước” khi chưa kiểm tra cơ sở hạ tầng, CDN, APM, subprocessor và backup.
+If storage location or processing region is unknown, write **"Unverified" with an owner and verification deadline**. Avoid guessing country names or claiming "data stays in-country only" without inspecting infrastructure, CDNs, APM, subprocessors, and backups.
 
-### 10.2. Cấp quyền cho ai?
+### 10.2. Who Gets Access?
 
-Nên mô tả **nhóm người/ứng dụng được truy cập**, điều kiện cấp quyền và phạm vi trường:
+Describe **authorized user/application groups**, granting conditions, and field scope:
 
-- Người đại diện hợp lệ: chỉ lịch của trẻ thuộc quan hệ đã xác minh; phân biệt xem, sửa, hủy và xem dữ liệu nhạy cảm.
-- Nhân viên được phân công: chỉ lịch phục vụ ca hoặc đơn vị; không mặc nhiên xem tất cả dữ liệu y tế.
-- Quản trị vận hành: chỉ metadata và thao tác cần bảo trì; truy cập hồ sơ gốc khi thực sự có thẩm quyền và được kiểm soát.
-- Service worker: chỉ nhận dữ liệu tối thiểu để gửi thông báo, không cần query toàn bộ hồ sơ.
-- Nhân viên nhà cung cấp: chỉ quyền hỗ trợ được phê duyệt và có bằng chứng, nếu có.
+- Valid representatives: only appointments of children under verified relationships; distinguish viewing, editing, canceling, and viewing sensitive data.
+- Assigned staff: only schedules serving their shift or unit; do not by default view all medical records.
+- Ops administrators: metadata and maintenance operations only; access raw records only when genuinely authorized and controlled.
+- Service workers: receive only minimal data to send notifications, no need to query entire profiles.
+- Vendor staff: approved, evidenced support access only, if any.
 
-**Quyền truy cập phải phản ánh thực tế**: kiểm tra role và policy, tài khoản kỹ thuật, quyền export, truy vấn trực tiếp DB, bảng analytics và quyền hỗ trợ của nhà cung cấp. Không chỉ chép quyền được kỳ vọng trong tài liệu thiết kế.
+**Access rights must reflect reality:** inspect roles and policies, service accounts, export rights, direct DB queries, analytics tables, and vendor support access. Do not just copy expected permissions from design docs.
 
-## 11. Lưu giữ và xóa dữ liệu phải có quy tắc cụ thể
+## 11. Retention and Deletion Must Have Concrete Rules
 
-Một ghi chú “lưu theo chính sách công ty” chưa đủ để DPIA/PIA xác minh giới hạn lưu giữ.
+A note reading "retained per company policy" is insufficient for DPIA/PIA retention limitation verification.
 
-Với mỗi kho dữ liệu, cần chỉ ra:
+For each data store, specify:
 
-1. **Thời điểm bắt đầu:** lúc thu thập, tạo sự kiện, kết thúc giao dịch hay thời điểm khác?
-2. **Điều kiện hết cần thiết:** khi hủy lịch, qua giờ hẹn, kết thúc quan hệ hay hết hạn pháp lý?
-3. **Mốc/điều kiện xóa:** TTL, tác vụ cleanup, trạng thái yêu cầu được phê duyệt; thời hạn có thể khác nhau theo loại hồ sơ.
-4. **Đơn vị thực thi:** dịch vụ hoặc nhóm nào chạy xóa?
-5. **Bản sao:** cache thiết bị, log, index, queue, dead-letter queue, data warehouse, backup, bản xuất, nhà cung cấp.
-6. **Ngoại lệ:** lưu giữ bắt buộc, tranh chấp, điều tra có căn cứ; cần cơ chế giới hạn quyền và thời gian.
-7. **Bằng chứng:** cấu hình TTL, test xóa, log job, kết quả xác minh ở các hệ thống.
+1. **Start time:** at collection, event creation, transaction completion, or another point?
+2. **End-of-necessity condition:** upon appointment cancellation, past appointment time, end of relationship, or legal expiry?
+3. **Deletion milestone/condition:** TTL, cleanup job, approved request status; durations may vary by record type.
+4. **Executing entity:** which service or team runs deletion?
+5. **Copies:** device cache, logs, indexes, queues, dead-letter queues, data warehouse, backups, exports, vendors.
+6. **Exceptions:** mandatory retention, disputes, justified investigations; require access and time restrictions.
+7. **Evidence:** TTL configs, deletion tests, job logs, verification outcomes across systems.
 
-### 11.1. Ví dụ retention matrix theo điều kiện
+### 11.1. Conditional Retention Matrix Example
 
-| Tập dữ liệu | Điểm kết thúc mục đích | Quy tắc để hoàn thiện | Khoảng trống cần xác minh |
+| Dataset | End of Purpose | Rule to Finalize | Gaps to Verify |
 |---|---|---|---|
-| Lịch hẹn đang hoạt động | Lịch được hoàn tất/hủy. | Xác định mốc lưu hậu kiểm theo căn cứ áp dụng. | Lịch sử chăm sóc có nghĩa vụ lưu riêng không? |
-| Queue gửi nhắc | Đã gửi/hủy hoặc quá hạn gửi. | Xóa payload sau khi xử lý và giới hạn retry/DLQ. | Có log nội dung ở SMS provider? |
-| Cache trên mobile | Đăng xuất, đổi tài khoản, TTL cache hoặc thu hồi quyền. | Dọn theo tài khoản và ngăn đọc cache cũ. | Backup/restore có khôi phục dữ liệu không? |
-| Audit thao tác nhạy cảm | Hoàn thành mục đích chứng minh/điều tra hợp lệ. | Chọn thời hạn theo nghĩa vụ và rủi ro, bảo vệ tra cứu. | Thời hạn khác giữa audit và app log? |
-| Backup | Kết thúc chu kỳ backup được phê duyệt. | Hết hạn bản sao, kiểm soát restore và hạn xử lý yêu cầu xóa. | Có hỗ trợ xóa chọn lọc hay không? |
+| Active appointments | Appointment completed/canceled. | Define post-audit retention milestone per applicable basis. | Does care history carry separate retention duties? |
+| Reminder queue | Sent/canceled or past send window. | Delete payload after processing and limit retries/DLQ. | Does the SMS provider log content? |
+| Mobile cache | Logout, account switch, cache TTL, or permission revocation. | Clean per account and block stale cache reads. | Does backup/restore resurrect data? |
+| Sensitive action audit | Fulfillment of legitimate proof/investigation purpose. | Choose duration by obligation and risk, protect queries. | Duration differences between audit and app logs? |
+| Backup | End of approved backup cycle. | Copy expiration, restore controls, and handling deletion requests. | Is selective deletion supported? |
 
-**Không đặt con số ngày lưu giữ tùy ý** chỉ để hoàn thiện biểu mẫu. Nếu chưa được phê duyệt, ghi trạng thái chờ quyết định, cơ sở lựa chọn và người có trách nhiệm xác nhận. Cũng không khẳng định xóa một bản ghi trong DB đồng nghĩa dữ liệu đã biến mất ngay khỏi toàn bộ backup.
+**Do not invent arbitrary retention day counts** just to fill out a form. If unapproved, mark pending decision, selection rationale, and confirming party. Nor should one claim deleting a DB record means data immediately vanishes from all backups.
 
-## 12. Thực tế, dự kiến và giả định phải được phân biệt
+## 12. Facts, Plans, and Assumptions Must Be Distinguished
 
-Một tài liệu phục vụ quyết định cần cho người đọc thấy **độ tin cậy của thông tin**.
+A decision-support document must show readers the **reliability of the information**.
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 |---|---|---|
-| **Đã xác minh** | Có bằng chứng từ triển khai, cấu hình, hợp đồng hoặc kiểm thử. | Cấu hình gateway không log request body. |
-| **Thiết kế dự kiến** | Chưa triển khai nhưng có quyết định hoặc yêu cầu thiết kế. | SDK thông báo mới dự kiến chỉ nhận số và thời gian. |
-| **Giả định** | Tạm dùng để phân tích, cần chứng minh. | Nhà cung cấp không lưu nội dung SMS sau khi gửi. |
-| **Chưa rõ** | Thiếu thông tin quan trọng. | Vùng lưu trữ của queue dự phòng. |
-| **Không áp dụng** | Có lý do rõ vì sao yếu tố không thuộc hoạt động. | Không dùng thông tin vị trí nếu nghiệp vụ thật sự không xử lý. |
+| **Verified** | Backed by evidence from deployment, configs, contracts, or testing. | Gateway config does not log request bodies. |
+| **Planned design** | Not yet implemented but backed by design decisions or requirements. | New notification SDK planned to receive only phone and time. |
+| **Assumption** | Temporarily used for analysis, needs proof. | Vendor does not retain SMS body after delivery. |
+| **Unclear** | Missing critical information. | Storage region of backup queue. |
+| **Not applicable** | Clear reason why factor does not belong to the activity. | Location not used if workflow genuinely does not process it. |
 
-Một mục có thể dùng định dạng:
+An item can follow this format:
 
 ```text
-Claim: Nhà cung cấp SMS không lưu nội dung tin nhắn quá thời hạn xử lý.
-Status: CHƯA XÁC MINH
-Evidence: chưa có hợp đồng / tài liệu retention được kiểm tra.
+Claim: SMS provider does not retain message content past processing window.
+Status: UNVERIFIED
+Evidence: retention contract / documentation not yet reviewed.
 Owner: Vendor Management + Privacy
-Action: xác nhận dữ liệu log, vùng xử lý, subprocessor và retention.
-Decision impact: không thể kết luận phạm vi lưu/chia sẻ đã đủ rõ.
+Action: confirm log data, processing region, subprocessors, and retention.
+Decision impact: cannot conclude storage/sharing scope is clear enough.
 ```
 
-**Không đổi “chưa xác minh” thành “không có”**. Những khoảng trống về loại dữ liệu nhạy cảm, bên nhận hoặc xóa dữ liệu có thể làm đánh giá rủi ro không đáng tin cậy, dù các phần còn lại trình bày đẹp.
+**Do not turn "unverified" into "none."** Gaps regarding sensitive data types, recipients, or deletion can render a risk assessment unreliable, no matter how nicely the rest is formatted.
 
-## 13. Mẫu hồ sơ mô tả hoạt động xử lý có cấu trúc
+## 13. Structured Processing Activity Description Template
 
-Dưới đây là mẫu YAML **để học và tùy biến**, không phải định dạng bắt buộc của một cơ quan quản lý. Các giá trị được viết minh họa và có trường phải xác minh trước khi dùng.
+Below is a YAML template **for learning and customization**, not a mandatory format of any regulator. Values are illustrative and some fields require verification before use.
 
 ```yaml
 processing_activity:
   id: "PIA-DEMO-APPOINTMENT-001"
-  title: "Nhac lich hen bang SMS"
+  title: "SMS appointment reminders"
   version: "draft-1"
   status: "DESIGN_REVIEW"
   owner: "Product Owner"
   reviewed_by: ["Data Owner", "Security", "Privacy"]
-  business_context: "Ung dung dat lich, nguoi dai dien quan ly lich cho tre"
+  business_context: "Booking app, representatives manage appointments for children"
   purposes:
     - id: "P1"
-      description: "Tao va quan ly lich hen"
+      description: "Create and manage appointments"
       fields: ["child_ref", "slot_ref", "appointment_ref"]
     - id: "P2"
-      description: "Gui nhac hen theo kenh duoc phep"
+      description: "Send appointment reminders via authorized channel"
       fields: ["contact_phone", "appointment_time"]
   subjects: ["child", "verified_representative", "staff"]
   sensitive_data:
     present: "requires_verification"
-    notes: "Xem xet thong tin y te suy ra tu lich hen"
+    notes: "Review medical information inferred from appointment schedule"
   sources:
     - "mobile_client"
     - "identity_relation_service"
@@ -444,7 +444,7 @@ processing_activity:
       deletion_owner: "messaging_owner"
   access:
     model: "relation_and_purpose_based"
-    summary: "Nguoi dai dien hop le va nhan vien duoc phan cong"
+    summary: "Valid representatives and assigned staff"
   legal_and_notice:
     applicable_requirements: "to_be_assessed"
     transparency_reference: "draft_privacy_notice"
@@ -462,87 +462,87 @@ processing_activity:
     - "new_processing_location"
 ```
 
-YAML trên giúp thống nhất thông tin giữa product, engineering và privacy. Nó **không tự động chứng minh tuân thủ**: các giá trị `to_be_verified`, `pending_approval` và `requires_verification` là khoảng trống thật phải được giải quyết hoặc quản lý trước quyết định phù hợp.
+The YAML above aligns information across product, engineering, and privacy. It **does not automatically prove compliance**: values like `to_be_verified`, `pending_approval`, and `requires_verification` are real gaps that must be resolved or managed before making appropriate decisions.
 
-### 13.1. Dạng bảng ngắn cho các hệ thống không hỗ trợ YAML
+### 13.1. Short Table Format for Systems Not Using YAML
 
-| Mã | Purpose | Data category | Source | Operation | Destination | Retention | Owner | Evidence |
+| ID | Purpose | Data category | Source | Operation | Destination | Retention | Owner | Evidence |
 |---|---|---|---|---|---|---|---|---|
-| P1-F1 | Tạo lịch | Mã trẻ + giờ hẹn | App + identity | Nhận/xác minh/lưu | Scheduling DB | Chờ phê duyệt | Scheduling owner | API schema |
-| P2-F1 | Gửi nhắc | Số nhận + thời gian | Contact service | Gửi | SMS gateway | Chờ xác minh | Notification owner | Hợp đồng/flow |
-| P3-F1 | Audit | Actor/resource ref | API | Ghi event | Audit store | Chờ phê duyệt | Security owner | Event schema |
+| P1-F1 | Create booking | Child ID + slot time | App + identity | Receive/verify/store | Scheduling DB | Pending approval | Scheduling owner | API schema |
+| P2-F1 | Send reminder | Phone + time | Contact service | Send | SMS gateway | Pending verification | Notification owner | Contract/flow |
+| P3-F1 | Audit | Actor/resource ref | API | Log event | Audit store | Pending approval | Security owner | Event schema |
 
-Đây là phiên bản rút gọn của ví dụ; tài liệu triển khai thực tế phải bổ sung ranh giới quốc gia, quyền truy cập, trạng thái xác minh và các trường đã nêu ở phần trên.
+This is an abbreviated version of the example; real deployment documentation must add national boundaries, access rights, verification status, and the fields listed above.
 
-## 14. Thu thập bằng chứng bằng phỏng vấn, contract và kiểm thử
+## 14. Gathering Evidence via Interviews, Contracts, and Testing
 
-Một hoạt động xử lý thường không thể mô tả chính xác chỉ bằng một buổi họp với nhóm sản phẩm. Nên phối hợp nhiều loại bằng chứng:
+A processing activity usually cannot be described accurately from a single meeting with the product team. Combine multiple evidence types:
 
-| Nguồn | Giúp xác minh điều gì? | Hạn chế |
+| Source | What It Helps Verify | Limitations |
 |---|---|---|
-| Product requirement và flow UI | Tính năng, mục đích và thao tác của người dùng. | Có thể khác hành vi thực tế. |
-| API contract / schema / SDK config | Những trường dự kiến được gửi/nhận. | Runtime có thể thêm metadata hoặc log tự động. |
-| Sơ đồ kiến trúc và dataflow | Đường dữ liệu giữa các hệ thống. | Dễ bỏ sót queue, cache, backup, tác vụ nền. |
-| Log và cấu hình telemetry đã được phép kiểm tra | Event, nguồn gửi, nhãn, nơi nhận. | Bằng chứng kiểm tra không được làm lộ PII/secret. |
-| Data catalog và cấu hình database | Tập dữ liệu, bảng, trường và nơi lưu. | Không đủ mô tả mục đích từng truy cập. |
-| IAM/policy và kiểm thử phân quyền | Ai được truy cập dữ liệu ở mức nào. | Quyền trên giấy có thể khác quyền thực tế. |
-| Hợp đồng và tài liệu nhà cung cấp | Phạm vi, vai trò, vùng xử lý, subprocessor, retention. | Cần xác minh phần triển khai/configuration cụ thể. |
-| Test xóa/backup/restore | Dữ liệu còn lại ở đâu sau lifecycle event. | Một lần thử không chứng minh mọi trường hợp. |
-| Phỏng vấn nghiệp vụ, bảo mật và quyền riêng tư | Mục đích, căn cứ, trách nhiệm và ngoại lệ. | Cần đối chiếu với bằng chứng kỹ thuật. |
+| Product requirements and UI flows | Features, purposes, and user actions. | May differ from actual runtime behavior. |
+| API contract / schema / SDK config | Fields expected to be sent/received. | Runtime may add metadata or automatic logs. |
+| Architecture and dataflow diagrams | Data paths between systems. | Easy to miss queues, caches, backups, background jobs. |
+| Authorized log and telemetry inspections | Events, sources, tags, destinations. | Inspection evidence must not expose PII/secrets. |
+| Data catalog and database configs | Datasets, tables, fields, and storage locations. | Insufficient to describe each access purpose. |
+| IAM/policies and authorization tests | Who accesses data at what level. | Paper permissions may differ from actual permissions. |
+| Vendor contracts and docs | Scope, roles, processing regions, subprocessors, retention. | Requires verifying specific implementation/configuration. |
+| Deletion/backup/restore tests | Where data remains after lifecycle events. | One test does not prove all cases. |
+| Business, security, and privacy interviews | Purposes, bases, accountability, and exceptions. | Must be cross-checked against technical evidence. |
 
-**Không cần sao chép dữ liệu cá nhân thật vào hồ sơ DPIA/PIA** để chứng minh schema. Dùng tên trường, dữ liệu giả lập và mô tả loại dữ liệu; lưu bằng chứng cấu hình, kết quả kiểm thử đã che giá trị. Hồ sơ đánh giá cũng cần phân quyền vì có thể chứa sơ đồ hệ thống, danh sách nhà cung cấp và thông tin nhạy cảm về kiểm soát.
+**Do not copy real personal data into DPIA/PIA dossiers** to prove schemas. Use field names, synthetic data, and category descriptions; store configuration evidence and redacted test results. Assessment dossiers also require access control as they may hold system diagrams, vendor lists, and sensitive control details.
 
-### 14.1. Bộ câu hỏi phỏng vấn nhanh
+### 14.1. Quick Interview Question Set
 
-- Ai đề xuất hoạt động và người nào có quyền quyết định?
-- Từng bước trên giao diện làm điều gì và phát sinh request nào?
-- Có bước tự động chạy nền khi người dùng không mở ứng dụng không?
-- Hệ thống sử dụng loại định danh nào để liên kết người dùng?
-- Dữ liệu đến từ chính chủ thể, đại diện, đối tác hay suy luận?
-- Có gửi dữ liệu sang analytics, logs, alerts, crash reporting, quảng cáo hoặc support không?
-- Nhà cung cấp có được dùng dữ liệu cho mục đích độc lập không?
-- Ai được xem dữ liệu gốc, ai được xuất hàng loạt, ai sửa quyền?
-- Dữ liệu có thể được tải xuống thiết bị, đưa vào email, báo cáo hoặc backup không?
-- Ai chịu trách nhiệm dọn dữ liệu theo TTL và xử lý yêu cầu chủ thể?
-- Có trường hợp trẻ em, dữ liệu nhạy cảm, quy mô lớn, tự động ra quyết định hoặc chuyển qua biên giới không?
-- Lần thay đổi gần nhất có bổ sung trường, bên nhận, vùng xử lý hoặc mục đích mới không?
+- Who proposed the activity and who holds decision authority?
+- What does each UI step do and which requests does it trigger?
+- Are there automated background steps running when the user does not open the app?
+- What identifiers does the system use to link users?
+- Does data come from the subject directly, a representative, a partner, or inference?
+- Is data sent to analytics, logs, alerts, crash reporting, advertising, or support?
+- Is the vendor allowed to use data for independent purposes?
+- Who can view raw data, bulk-export, or modify permissions?
+- Can data be downloaded to devices, put into emails, reports, or backups?
+- Who is responsible for TTL cleanup and handling subject requests?
+- Are children, sensitive data, large scale, automated decisions, or cross-border transfers involved?
+- Did the latest change add new fields, recipients, processing regions, or purposes?
 
-## 15. Giới hạn thu thập và các hoạt động phát sinh ngầm
+## 15. Collection Limits and Hidden Implicit Flows
 
-Một số dòng dữ liệu không có trong mô tả nghiệp vụ ban đầu nhưng vẫn được thu thập:
+Some data streams do not appear in the initial business description yet are still collected:
 
-- Trình duyệt hoặc SDK gắn cookie, device ID, advertising ID, push token.
-- API gateway log URL đầy đủ, query string hoặc header `Authorization`.
-- Tracing và APM tự capture parameter, span attribute hoặc lỗi chứa dữ liệu.
-- Crash reporting tạo screenshot hoặc context chứa thông tin người dùng.
-- Dịch vụ gửi SMS/email lưu nội dung thông báo trong bảng trạng thái hoặc ticket lỗi.
-- Database tạo WAL/journal, index, snapshot và bản sao phục vụ khôi phục.
-- Dữ liệu được xuất sang CSV, BI, data lake, dashboard hoặc thư mục chia sẻ.
-- Mobile app giữ bản cache offline kể cả sau khi tài khoản đã bị thu hồi quyền.
+- Browsers or SDKs attaching cookies, device IDs, advertising IDs, push tokens.
+- API gateways logging full URLs, query strings, or `Authorization` headers.
+- Tracing and APM automatically capturing parameters, span attributes, or errors containing data.
+- Crash reporting capturing screenshots or context containing user information.
+- SMS/email services storing notification bodies in status tables or error tickets.
+- Databases creating WAL/journals, indexes, snapshots, and recovery replicas.
+- Data exported to CSV, BI, data lakes, dashboards, or shared folders.
+- Mobile apps retaining offline caches even after account permissions are revoked.
 
-**Phương pháp xác minh:** Khi mô tả luồng “nhận rồi xóa”, hãy kiểm tra dữ liệu có đi qua nơi nào khác trong quá trình thực thi. Một payload đã được rút gọn ở service chính chưa chứng minh dữ liệu thô không từng bị ghi ở gateway hoặc thư viện trước đó.
+**Verification method:** When describing a "receive then delete" flow, check whether data passes anywhere else during execution. A trimmed payload at the core service does not prove raw data was not logged earlier at the gateway or a library.
 
-## 16. Mối liên hệ với đánh giá tính cần thiết và rủi ro
+## 16. Relationship to Necessity and Risk Assessment
 
-Khi mô tả đầy đủ, nhóm có thể chuyển sang đặt các câu hỏi đánh giá. Không nên chấm điểm rủi ro chỉ vì đã hoàn tất danh mục trường.
+Once the description is complete, the team can move to assessment questions. Do not score risks solely because a field list is finished.
 
-| Kết quả mô tả | Câu hỏi ở bước DPIA/PIA tiếp theo |
+| Description Finding | Question in Subsequent DPIA/PIA Step |
 |---|---|
-| Thu thập ngày sinh chính xác để gửi nhắc lịch. | Có cần chính xác đến ngày hay có thể không thu thập ở hoạt động này? |
-| SMS provider nhận nội dung liên quan tên chuyên khoa. | Có thể gửi thông báo ít tiết lộ hơn, và ai có thể đọc nội dung? |
-| Hồ sơ lưu trên thiết bị và cloud backup. | Thiết kế bảo vệ và xóa có xử lý cả bản offline/backup không? |
-| Nhân viên hỗ trợ có quyền query toàn bộ lịch của trẻ. | Quyền có quá rộng so với nhiệm vụ và có biện pháp thu hẹp không? |
-| Audit giữ actor ref/child ref dài hạn. | Có nguy cơ theo dõi hành vi, truy cập trái phép hoặc tái nhận dạng không? |
-| Bên nhận và nơi lưu quốc tế chưa xác minh. | Có thể đánh giá điều kiện chuyển giao, chia sẻ và rủi ro còn lại chưa? |
-| Hệ thống kết hợp lịch hẹn với analytics. | Mục đích mới có căn cứ, thông báo và nguyên tắc minimization phù hợp không? |
+| Collecting exact date of birth to send appointment reminders. | Is day-level precision needed, or can it be omitted from this activity? |
+| SMS provider receives content mentioning medical specialty name. | Can a less revealing notification be sent, and who can read the content? |
+| Records stored on device and cloud backups. | Do protection and deletion designs cover offline/backup copies? |
+| Support staff have permission to query all children's schedules. | Are permissions overly broad for the task and can they be narrowed? |
+| Audit retains actor ref/child ref long-term. | Is there risk of behavioral tracking, unauthorized access, or re-identification? |
+| Recipients and international storage locations unverified. | Can transfer conditions, sharing, and residual risks be assessed yet? |
+| System joins appointments with analytics. | Does the new purpose have proper basis, notice, and minimization? |
 
-Ở đây, **mô tả** cung cấp sự kiện và bằng chứng; **đánh giá** xác định liệu xử lý có cần thiết/tương xứng, hậu quả nào có thể xảy ra và biện pháp nào phù hợp. Các đề xuất giảm dữ liệu mới phải được chuyển thành **quyết định thiết kế có owner**, cập nhật lại bản đồ dữ liệu và thử nghiệm sau triển khai.
+Here, **description** provides facts and evidence; **assessment** determines whether processing is necessary/proportionate, what consequences may occur, and which safeguards fit. New data-minimization proposals must become **owned design decisions**, updating the data map and testing post-deployment.
 
-## 17. Quản lý phiên bản và thay đổi
+## 17. Version and Change Management
 
-Mô tả hoạt động xử lý là tài liệu sống. Ngay cả khi DPIA/PIA ban đầu đã được phê duyệt, hệ thống có thể thay đổi.
+A processing activity description is a living document. Even after an initial DPIA/PIA is approved, systems can change.
 
-### 17.1. Thông tin phải quản lý phiên bản
+### 17.1. Information Requiring Version Control
 
 ```text
 Activity ID:
@@ -558,90 +558,90 @@ Open assumptions:
 Decision / next review trigger:
 ```
 
-Tránh ghi mô tả “vĩnh viễn đúng” nếu chỉ khảo sát một môi trường staging. Nêu môi trường và mốc thời gian được kiểm tra.
+Avoid marking a description "always accurate" if only a staging environment was inspected. Specify the inspected environment and timestamp.
 
-### 17.2. Những thay đổi nên kích hoạt rà soát
+### 17.2. Changes That Should Trigger a Review
 
-- Thêm mục đích như marketing, huấn luyện mô hình, scoring hoặc phân tích hành vi.
-- Thêm trường nhạy cảm, thu thập từ nguồn mới hoặc mở rộng nhóm chủ thể.
-- Thêm SDK/nhà cung cấp/subprocessor hoặc chuyển vùng xử lý/lưu trữ.
-- Chuyển từ thống kê tổng hợp sang dữ liệu hành vi cấp cá nhân.
-- Mở quyền tra cứu, export, self-service hoặc phân quyền mới.
-- Tăng thời hạn lưu hoặc bắt đầu ghi log/tracing chi tiết.
-- Thay đổi cách thực hiện quyền chủ thể, cơ chế xóa/backup/restore.
-- Bổ sung xử lý tự động có ảnh hưởng đáng kể hoặc thay đổi khả năng liên kết dữ liệu.
-- Phát hiện dữ liệu đang được chuyển/ghi ngoài sơ đồ đã phê duyệt.
+- Adding purposes such as marketing, model training, scoring, or behavioral analytics.
+- Adding sensitive fields, collecting from new sources, or expanding subject groups.
+- Adding SDKs/vendors/subprocessors or moving processing/storage regions.
+- Shifting from aggregated statistics to individual-level behavioral data.
+- Opening new lookup, export, self-service, or permission scopes.
+- Extending retention periods or enabling detailed logging/tracing.
+- Changing how subject rights, deletion, or backup/restore operate.
+- Adding automated processing with significant impact or altering data linkability.
+- Discovering data is transferred/logged outside the approved diagram.
 
-Rà soát thường bắt đầu từ **điểm thay đổi**, sau đó lan tới các thành phần liên quan để xác định có cần cập nhật đánh giá hoặc thực hiện thủ tục bổ sung theo luật/chính sách hay không.
+Reviews typically start from the **point of change**, then propagate to related components to determine whether updating the assessment or performing additional procedures under law/policy is needed.
 
-## 18. Các sai sót phổ biến khi lập mô tả
+## 18. Common Mistakes When Writing Descriptions
 
-| Sai sót | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| “Thu thập thông tin để cải thiện dịch vụ.” | Không xác định được trường cần thiết. | Viết mục đích theo thao tác và ánh xạ từng nhóm trường. |
-| Chỉ mô tả biểu mẫu người dùng nhìn thấy. | Bỏ sót SDK, log, IP, ID, backup và dữ liệu suy ra. | Kiểm tra cả luồng kỹ thuật và nguồn tự động. |
-| Chỉ vẽ DB chính, không vẽ queue/cache/export. | Không xác định đủ nơi xử lý và xóa. | Dataflow theo toàn bộ vòng đời và bản sao. |
-| Gọi ID giả danh là dữ liệu ẩn danh. | Đánh giá thiếu nguy cơ liên kết/tra ngược. | Ghi khả năng liên kết và đường ánh xạ thực tế. |
-| Đánh đồng người có quyền đăng nhập với người được xử lý dữ liệu. | Bỏ qua cấp quyền theo đối tượng, trường và mục đích. | Mô tả IAM và quyền ở từng operation. |
-| Ghi “đối tác tuân thủ” nhưng không biết họ nhận gì. | Không thể đánh giá chia sẻ và retention. | Xác nhận payload, vai trò, vùng xử lý, hợp đồng, subprocessor. |
-| Ghi TTL chung cho toàn hệ thống. | Không tính log, DLQ, archive, backup và xuất dữ liệu. | Retention matrix theo store và trigger. |
-| Mọi ô trống bị điền “không áp dụng”. | Che giấu khoảng trống thông tin. | Ghi trạng thái chưa xác minh, owner và hành động tiếp theo. |
-| Trộn kết luận rủi ro vào mô tả. | Người đánh giá khó kiểm chứng dữ kiện. | Tách các phần facts, assumptions, assessment và decision. |
-| Chép lại tài liệu cũ khi sản phẩm đổi. | Kết quả DPIA/PIA không còn phản ánh hệ thống. | Version hóa và thiết lập trigger rà soát. |
-| Đưa hồ sơ người dùng thật vào tài liệu đánh giá. | Tạo thêm bản sao dữ liệu nhạy cảm. | Dùng field names, dữ liệu mẫu và bằng chứng đã che thông tin. |
+| "Collect information to improve the service." | Cannot identify needed fields. | Write purposes per operation and map each field group. |
+| Describing only user-visible forms. | Misses SDKs, logs, IPs, IDs, backups, and inferred data. | Inspect technical flows and automated sources too. |
+| Drawing only primary DB, omitting queues/caches/exports. | Fails to identify all processing and deletion points. | Dataflow across the entire lifecycle and copies. |
+| Calling pseudonymous IDs anonymous data. | Underestimates linkage/trace-back risks. | Record linkability and actual mapping paths. |
+| Equating logged-in users with authorized processors. | Misses object-, field-, and purpose-level access controls. | Describe IAM and permissions per operation. |
+| Writing "compliant partner" without knowing what they receive. | Cannot evaluate sharing and retention. | Confirm payload, role, processing region, contract, subprocessors. |
+| Writing one global TTL for the whole system. | Omits logs, DLQs, archives, backups, and exports. | Retention matrix by store and trigger. |
+| Filling every blank cell with "N/A." | Hides information gaps. | Mark unverified status, owner, and next action. |
+| Mixing risk conclusions into the description. | Reviewers struggle to verify facts. | Separate facts, assumptions, assessment, and decision. |
+| Copying old docs when the product changes. | DPIA/PIA results no longer reflect the system. | Version documents and set review triggers. |
+| Putting real user records into assessment docs. | Creates extra copies of sensitive data. | Use field names, sample data, and redacted evidence. |
 
-## 19. Checklist hoàn thành phần mô tả trước khi đánh giá rủi ro
+## 19. Pre-Risk-Assessment Description Completion Checklist
 
-- [ ] Hoạt động có tên, phạm vi, mục đích, điểm bắt đầu/kết thúc, owner và version.
-- [ ] Nhóm chủ thể và bối cảnh dễ bị tổn thương (nếu có) đã xác định.
-- [ ] Danh sách loại dữ liệu bao gồm trực tiếp, gián tiếp, nhạy cảm, dữ liệu suy ra và audit/telemetry.
-- [ ] Mỗi trường hoặc nhóm trường được gắn với mục đích, nguồn, thao tác và bên nhận.
-- [ ] Đã phân biệt vai trò, trách nhiệm và đầu mối xử lý của các tổ chức liên quan.
-- [ ] Có sơ đồ luồng dữ liệu bao trùm client, API, DB, các dịch vụ, queue, log, backup và vendor.
-- [ ] Mỗi đường truyền quan trọng có data fields, mục đích, quyền và hệ thống đích.
-- [ ] Địa điểm xử lý/lưu trữ và những đường chuyển giao có phạm vi quốc tế đã được mô tả hoặc đánh dấu chờ xác minh.
-- [ ] Đã mô tả người/nhóm/service được truy cập, export, sửa và xóa dữ liệu.
-- [ ] Thời hạn lưu và điều kiện xóa được ghi theo từng kho, bao gồm bản sao dẫn xuất khi có.
-- [ ] Điều kiện pháp lý, minh bạch, quyền lựa chọn và xử lý quyền chủ thể có chủ sở hữu xác minh.
-- [ ] Các trường hợp ngoại lệ, dữ liệu trẻ em/nhạy cảm, theo dõi hoặc quyết định tự động được mô tả nếu có.
-- [ ] Bằng chứng từ contract, cấu hình, hợp đồng và kiểm thử được ghi theo phiên bản/hệ thống.
-- [ ] Giả định và khoảng trống thông tin chưa được coi là sự thật đã xác minh.
-- [ ] Có danh sách thay đổi kích hoạt rà soát và người phê duyệt tài liệu.
-- [ ] Hồ sơ DPIA/PIA không chứa dữ liệu cá nhân thật khi chỉ cần ví dụ giả lập.
+- [ ] Activity has a name, scope, purpose, start/end points, owner, and version.
+- [ ] Subject groups and vulnerable contexts (if any) identified.
+- [ ] Data category list includes direct, indirect, sensitive, inferred, and audit/telemetry data.
+- [ ] Each field or field group mapped to purpose, source, operation, and recipient.
+- [ ] Roles, responsibilities, and processing contacts of involved organizations distinguished.
+- [ ] Data flow diagram covers client, API, DB, services, queues, logs, backups, and vendors.
+- [ ] Each major transfer path states data fields, purpose, permissions, and destination system.
+- [ ] Processing/storage locations and international transfer paths described or marked pending verification.
+- [ ] People/groups/services permitted to access, export, modify, and delete data described.
+- [ ] Retention durations and deletion conditions recorded per store, including derived copies where applicable.
+- [ ] Legal conditions, transparency, choice rights, and subject rights handling have verified owners.
+- [ ] Exceptions, children's/sensitive data, monitoring, or automated decisions described if present.
+- [ ] Evidence from schemas, configs, contracts, and tests recorded by system/version.
+- [ ] Assumptions and information gaps not treated as verified facts.
+- [ ] List of changes triggering review and document approvers recorded.
+- [ ] DPIA/PIA dossier contains no real personal data when synthetic examples suffice.
 
-## 20. Câu hỏi vận dụng
+## 20. Applied Questions
 
-**Tình huống 1 — Analytics nằm ngoài sơ đồ.** Nhóm sản phẩm viết rằng ứng dụng chỉ lưu lịch hẹn trong DB nội bộ. Kỹ sư phát hiện SDK analytics gửi `appointment_ref`, device ID và sự kiện mở màn hình tới một bên ngoài.
+**Scenario 1 — Analytics outside the diagram.** The product team writes that the app only stores appointments in an internal DB. Engineers discover an analytics SDK sends `appointment_ref`, device ID, and screen-open events to an external party.
 
-*Hướng trả lời:* Bổ sung SDK, các trường, nguồn, bên nhận, vùng xử lý, mục đích, khả năng liên kết, retention và điều kiện xử lý vào mô tả. Không chỉ thêm một câu “có analytics”: cần xác minh luồng kỹ thuật và hợp đồng, rồi đánh giá lại tính cần thiết và rủi ro.
+*Suggested answer:* Add the SDK, fields, source, recipient, processing region, purpose, linkability, retention, and processing conditions to the description. Do not merely add a sentence saying "has analytics": verify technical flows and contracts, then re-assess necessity and risks.
 
-**Tình huống 2 — Chưa biết retention của nhà cung cấp.** Công cụ SMS gửi thông báo thành công nhưng nhà cung cấp không công bố trong tài liệu đang có họ giữ payload bao lâu.
+**Scenario 2 — Unknown vendor retention.** The SMS tool sends notifications successfully, but existing documentation does not disclose how long the vendor retains payloads.
 
-*Hướng trả lời:* Ghi “chưa xác minh”, chỉ rõ owner liên hệ nhà cung cấp, bằng chứng cần thu thập và quyết định bị ảnh hưởng. Không điền “xóa ngay” nếu chưa có bằng chứng; phải rà soát kết quả trước khi hoàn tất đánh giá liên quan.
+*Suggested answer:* Mark "unverified," specify the owner contacting the vendor, evidence to collect, and impacted decisions. Do not write "deleted immediately" without evidence; review results before completing related assessments.
 
-**Tình huống 3 — Có vẻ đã xóa.** Khi người dùng hủy lịch, database xóa bản ghi ngay. Tuy nhiên queue và backup còn payload cũ.
+**Scenario 3 — Appears deleted.** When a user cancels an appointment, the database deletes the record immediately. However, queues and backups retain old payloads.
 
-*Hướng trả lời:* Thêm queue, retry, DLQ, backup và cơ chế restore vào bản đồ; mô tả TTL, điều kiện xóa và phạm vi xử lý yêu cầu chủ thể cho từng kho. Xóa DB chính không đủ để kết luận dữ liệu đã hết tồn tại.
+*Suggested answer:* Add queues, retries, DLQs, backups, and restore mechanisms to the map; describe TTLs, deletion conditions, and subject-request scope for each store. Deleting from the primary DB is not enough to conclude data no longer exists.
 
-**Tình huống 4 — Mục đích mới.** Sau khi hệ thống ổn định, doanh nghiệp muốn dùng lịch hẹn để dự đoán khả năng khách hủy trong tương lai.
+**Scenario 4 — New purpose.** Once the system stabilizes, the business wants to use appointments to predict future cancellation likelihood.
 
-*Hướng trả lời:* Đây có thể là hoạt động xử lý mới hoặc thay đổi đáng kể. Cần mô tả mục đích dự đoán, trường dữ liệu và dữ liệu suy ra, quyết định tự động (nếu có), quyền truy cập, thời hạn, căn cứ/thông báo phù hợp và đánh giá tác động bổ sung theo quy định/chính sách.
+*Suggested answer:* This may be a new processing activity or a significant change. Describe the prediction purpose, fields and inferred data, automated decisions (if any), access rights, duration, appropriate basis/notice, and supplemental impact assessment per rules/policy.
 
-**Tình huống 5 — Trẻ em và người đại diện.** Một tài khoản phụ huynh có thể xem toàn bộ lịch của trẻ ngay cả khi quan hệ đại diện đã hết hiệu lực.
+**Scenario 5 — Children and representatives.** A parent account can view all of a child's appointments even after representation authority has expired.
 
-*Hướng trả lời:* Mô tả chi tiết nguồn kiểm tra quan hệ, điều kiện cấp quyền, thời điểm thu hồi, cache/offline, các đường truy cập còn tồn tại và điều kiện tiết lộ. Kết quả mô tả là đầu vào để kiểm tra rủi ro và thiết kế lại quyền truy cập.
+*Suggested answer:* Describe in detail the relationship verification source, permission conditions, revocation timing, cache/offline state, remaining access paths, and disclosure conditions. Description results serve as input to examine risks and redesign access controls.
 
-## 21. Ghi nhớ cốt lõi
+## 21. Core Takeaway
 
-**Một mô tả hoạt động xử lý tốt cho phép người không trực tiếp xây hệ thống hiểu và kiểm chứng: ai xử lý dữ liệu của ai, dữ liệu nào, vì mục đích gì, qua hệ thống và bên nhận nào, ở đâu, trong bao lâu, theo quyền gì và được xóa ra sao.** Mô tả phải bao gồm những đường dữ liệu thường bị bỏ sót như log, cache, event, backup, SDK và nhà cung cấp bên ngoài.
+**A good processing activity description enables someone who did not build the system to understand and verify: who processes whose data, what data, for what purpose, through which systems and recipients, where, for how long, under what permissions, and how it is deleted.** Descriptions must include commonly overlooked paths such as logs, caches, events, backups, SDKs, and external vendors.
 
-Mô tả đầy đủ chưa đồng nghĩa hoạt động đã an toàn; nhưng nếu mô tả không đầy đủ, các bước đánh giá tính cần thiết, rủi ro và biện pháp giảm thiểu sẽ thiếu căn cứ. Cần giữ tài liệu **trung thực về điều đã xác minh và điều còn chưa biết**, đồng thời cập nhật khi mục đích, công nghệ hoặc người nhận thay đổi.
+A complete description does not automatically mean an activity is safe; yet if the description is incomplete, subsequent necessity assessments, risk analyses, and mitigations lack foundation. Keep the document **honest about what is verified versus still unknown**, and update it whenever purposes, technologies, or recipients change.
 
-### Tài liệu định hướng đọc thêm
+### Further Reading Orientation
 
-- **GDPR, Điều 35(7)(a):** trong trường hợp chịu phạm vi áp dụng, nội dung DPIA bao gồm mô tả có hệ thống hoạt động xử lý dự kiến và mục đích xử lý. Các khoản khác liên quan đánh giá tính cần thiết, rủi ro và biện pháp dự kiến.
-- **ISO/IEC 29134 — Guidelines for privacy impact assessment:** hướng dẫn phương pháp lập và thực hiện PIA.
-- **NIST Privacy Framework:** cách nhận diện luồng xử lý dữ liệu, vai trò, rủi ro và kết quả quản trị quyền riêng tư.
-- **Hướng dẫn của cơ quan bảo vệ dữ liệu có thẩm quyền tại nơi triển khai:** đối chiếu ngưỡng, mẫu hồ sơ, nghĩa vụ lập/nộp/duy trì đánh giá và các trường hợp xử lý đặc biệt.
+- **GDPR, Article 35(7)(a):** where applicable, DPIA content includes a systematic description of envisaged processing operations and purposes. Other clauses cover necessity assessment, risks, and envisaged measures.
+- **ISO/IEC 29134 — Guidelines for privacy impact assessment:** methodological guidance for preparing and conducting a PIA.
+- **NIST Privacy Framework:** ways to identify data processing flows, roles, risks, and privacy governance outcomes.
+- **Guidance from the competent data protection authority at the deployment location:** check thresholds, dossier templates, obligations to prepare/file/maintain assessments, and special processing cases.
 
-Các nguồn trên hỗ trợ phương pháp. Với một dự án cụ thể, phải xác định **quy định pháp luật đang có hiệu lực, phạm vi áp dụng, nghĩa vụ hồ sơ và quy trình phê duyệt của tổ chức** trước khi kết luận việc mô tả và đánh giá đã đáp ứng yêu cầu.
+The sources above support methodology. For a specific project, determine **currently effective laws, scope of application, dossier obligations, and organizational approval processes** before concluding that the description and assessment meet requirements.

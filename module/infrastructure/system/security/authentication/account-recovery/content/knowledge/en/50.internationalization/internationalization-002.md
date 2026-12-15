@@ -1,92 +1,92 @@
 # Localized recovery errors
 
-## 1. Bản địa hóa lỗi khôi phục tài khoản là gì?
+## 1. What is account recovery error localization?
 
-Localized recovery errors là các thông báo lỗi trong luồng khôi phục được trình bày theo ngôn ngữ người dùng hiểu, trong khi kết quả xác minh và chính sách bảo mật vẫn giữ nguyên. Dịch một câu “Mã không hợp lệ” là phần dễ thấy; khó hơn là bảo đảm mọi bản dịch đều hướng dẫn đúng hành động, không tiết lộ danh tính và không khiến người dùng hiểu nhầm rằng tài khoản đã được khôi phục.
+Localized recovery errors are error messages in a recovery flow presented in a language the user understands, while the verification result and security policy remain unchanged. Translating a phrase like "Invalid code" is the visible part; what is harder is ensuring every translation guides the user toward the right action, avoids disclosing identity, and does not mislead the user into thinking the account has already been recovered.
 
-Luồng khôi phục có thể liên quan đến mật khẩu, MFA, passkey hoặc thiết bị đã mất. Người dùng cần phân biệt lỗi nhập liệu, bằng chứng không được chấp nhận, thời gian chờ và sự cố tạm thời. Hệ thống lại không được công bố toàn bộ nguyên nhân nội bộ cho người chưa xác minh.
+A recovery flow may involve passwords, MFA, passkeys, or lost devices. Users need to distinguish input errors, rejected evidence, cooldown periods, and temporary outages. At the same time, the system must not disclose full internal reasons to an unverified requester.
 
-Vì vậy, cần tách ba lớp:
+Therefore, three layers must be separated:
 
-| Lớp | Ví dụ | Có phụ thuộc ngôn ngữ không? |
+| Layer | Example | Language-dependent? |
 | --- | --- | --- |
-| Nguyên nhân nội bộ | Token đã dùng, challenge không tồn tại, chính sách từ chối | Không |
-| Mã kết quả công khai | `RECOVERY_PROOF_REJECTED` | Không |
-| Thông báo hiển thị | “Không thể xác minh mã này. Hãy kiểm tra mã hoặc yêu cầu mã mới.” | Có |
+| Internal reason | Token already used, challenge does not exist, policy denied | No |
+| Public result code | `RECOVERY_PROOF_REJECTED` | No |
+| Display message | "Unable to verify this code. Please check the code or request a new one." | Yes |
 
-Một mã công khai có thể đại diện cho nhiều nguyên nhân nội bộ. Giao diện xử lý theo mã ổn định, không so sánh câu tiếng Việt hay tiếng Anh để quyết định bước tiếp theo.
+A single public code can represent multiple internal reasons. The UI branches on the stable code, not by comparing Vietnamese or English sentences to decide the next step.
 
-## 2. Xác định thông tin được phép nói trước khi dịch
+## 2. Determine what information may be disclosed before translating
 
-Ở điểm bắt đầu khôi phục, thông báo “Không tìm thấy email này” cho người ngoài biết định danh có thuộc hệ thống hay không. Dịch chính xác câu đó sang nhiều ngôn ngữ vẫn giữ nguyên lỗ hổng.
+At the start of recovery, a message like "Email not found" tells an outsider whether an identifier belongs to the system. Translating that exact sentence into multiple languages still preserves the vulnerability.
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) khuyến nghị phản hồi nhất quán cho tài khoản tồn tại và không tồn tại, đồng thời chú ý thời gian phản hồi để hạn chế dò tài khoản. Nguyên tắc này phải được giữ ở mọi ngôn ngữ được hỗ trợ.
+The [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) recommends consistent responses for existing and non-existing accounts, as well as paying attention to response timing to mitigate account enumeration. This principle must be preserved across every supported language.
 
-Có thể dùng phản hồi trung tính:
+A neutral response can be used:
 
-> Nếu thông tin phù hợp với tài khoản, hướng dẫn khôi phục sẽ được gửi qua kênh đã đăng ký.
+> If the information matches an account, recovery instructions will be sent through a registered channel.
 
-Đây là xác nhận xử lý yêu cầu, không phải xác nhận tài khoản tồn tại hay email chắc chắn đã được gửi. Bản tiếng Anh cũng phải giữ điều kiện tương ứng; không rút gọn thành “We sent a recovery email”.
+This confirms request processing, not account existence or guaranteed email delivery. Every localized version must preserve the corresponding conditional phrasing; do not shorten it to "We sent a recovery email".
 
-Trong thiết kế, hãy xác định ranh giới tiết lộ theo giai đoạn:
+In the design, define disclosure boundaries by stage:
 
-- Trước xác minh: không công bố tài khoản tồn tại, danh sách MFA, số điện thoại hay email khôi phục đã lưu.
-- Khi người dùng gửi bằng chứng: chỉ công bố chi tiết phù hợp với quyền của recovery context hiện tại.
-- Sau xác minh đủ điều kiện: có thể hướng dẫn cụ thể hơn về thay đổi được phép và kết quả thực tế.
+- Before verification: do not disclose account existence, MFA lists, phone numbers, or stored recovery emails.
+- When the user submits evidence: disclose only details appropriate to the permissions of the current recovery context.
+- After eligible verification: provide more specific guidance on permitted changes and actual outcomes.
 
-Không suy ra rằng có một `challengeId` là đã được xác minh. Challenge ban đầu có thể được cấp cho mọi yêu cầu nhằm giữ hành vi trung tính.
+Do not infer from the presence of a `challengeId` that verification has succeeded. An initial challenge may be issued for every request to maintain neutral behavior.
 
-## 3. Hợp đồng mã lỗi công khai
+## 3. Public error code contract
 
-Danh mục lỗi cần mô tả cả ý nghĩa và hành động được phép. Tên sau đây là ví dụ thiết kế cho module, không phải chuẩn bắt buộc.
+The error catalog should describe both meaning and permitted actions. The following names are design examples for the module, not mandatory standards.
 
-| Mã công khai | Khi dùng | Thông báo tiếng Việt gợi ý | Hành động |
+| Public code | When used | Suggested English message | Action |
 | --- | --- | --- | --- |
-| `RECOVERY_INPUT_INVALID` | Định dạng dữ liệu gửi lên không hợp lệ | “Kiểm tra định dạng thông tin đã nhập.” | Sửa trường nhập |
-| `RECOVERY_PROOF_REJECTED` | Không chấp nhận bằng chứng tại bước hiện tại | “Không thể xác minh mã này. Hãy kiểm tra mã hoặc yêu cầu mã mới.” | Sửa mã hoặc chọn lối tiếp tục được phép |
-| `RECOVERY_REQUEST_RETRY_LATER` | Yêu cầu bị giới hạn theo chính sách có thể công bố | “Chưa thể tiếp tục lúc này. Vui lòng thử lại sau.” | Chờ hoặc dùng trợ giúp phù hợp |
-| `RECOVERY_TEMPORARILY_UNAVAILABLE` | Có sự cố xử lý tạm thời | “Tạm thời chưa thể xử lý yêu cầu. Vui lòng thử lại.” | Thử lại có kiểm soát |
-| `RECOVERY_CONTEXT_UNUSABLE` | Ngữ cảnh khôi phục không còn dùng được | “Phiên khôi phục không còn hiệu lực. Hãy bắt đầu lại.” | Khởi động luồng mới |
+| `RECOVERY_INPUT_INVALID` | Submitted data format is invalid | "Check the format of the information entered." | Correct input field |
+| `RECOVERY_PROOF_REJECTED` | Evidence not accepted at the current step | "Unable to verify this code. Please check the code or request a new one." | Correct code or choose an allowed continuation path |
+| `RECOVERY_REQUEST_RETRY_LATER` | Request is rate-limited under a disclosable policy | "Unable to continue right now. Please try again later." | Wait or use appropriate help |
+| `RECOVERY_TEMPORARILY_UNAVAILABLE` | Temporary processing failure | "Temporarily unable to process the request. Please try again." | Retry in a controlled manner |
+| `RECOVERY_CONTEXT_UNUSABLE` | Recovery context is no longer usable | "The recovery session is no longer valid. Please start over." | Start a new flow |
 
-Lỗi định dạng có thể cụ thể khi chỉ phản ánh dữ liệu người dùng vừa nhập, chẳng hạn “Nhập đủ 6 chữ số”. Không chuyển nguyên thông báo từ cơ sở dữ liệu, nhà cung cấp SMS hoặc bộ xác minh token sang giao diện.
+Formatting errors can be specific when they only reflect data the user just entered, such as "Enter all 6 digits". Never forward raw messages from databases, SMS providers, or token verifiers to the UI.
 
-Thông tin hết hạn có thể hữu ích trong một ngữ cảnh đã đủ điều kiện tiết lộ. Nếu việc phân biệt “mã sai”, “mã đã dùng” và “mã hợp lệ nhưng hết hạn” tạo thêm tín hiệu không được phép, ánh xạ chúng về cùng mã công khai. Bản dịch không được tự chia nhỏ lại các trường hợp đã được lớp bảo mật gom chung.
+Expiration details can be helpful in a context already eligible for disclosure. If distinguishing between "wrong code", "already used code", and "valid but expired code" creates an unauthorized signal, map them to the same public code. Translations must not re-split cases that the security layer intentionally grouped together.
 
-Không chỉ kiểm soát câu hiển thị: `code`, HTTP status, cấu trúc JSON, header và dữ liệu ẩn cũng có thể làm lộ sự khác biệt. Ví dụ, hai tài khoản nhận cùng câu tiếng Việt nhưng một bên có `ACCOUNT_NOT_FOUND` trong JSON vẫn có thể bị phân biệt.
+Do not control only the displayed sentence: `code`, HTTP status, JSON structure, headers, and hidden data can also leak differences. For example, two accounts receiving the same localized sentence while one has `ACCOUNT_NOT_FOUND` in the JSON can still be distinguished.
 
-## 4. Chọn ngôn ngữ mà không phụ thuộc sự tồn tại của tài khoản
+## 4. Choosing a language without depending on account existence
 
-Một chính sách lựa chọn ngôn ngữ có thể ưu tiên:
+A language selection policy may prioritize:
 
-1. Ngôn ngữ người dùng vừa chủ động chọn trên giao diện.
-2. Lựa chọn giao diện đã lưu cho trình duyệt hoặc recovery context.
-3. Ngôn ngữ trình duyệt đề xuất, sau khi đối chiếu danh sách hỗ trợ.
-4. Ngôn ngữ mặc định của sản phẩm.
+1. The language the user just actively selected in the UI.
+2. The saved UI preference for the browser or recovery context.
+3. The browser-suggested language, matched against the supported list.
+4. The product's default language.
 
-Đây là thứ tự thiết kế minh họa; cần áp dụng nhất quán trên web, ứng dụng và trang lỗi. Không yêu cầu đăng nhập mới được đổi ngôn ngữ trong khi người dùng đang mất khả năng đăng nhập.
+This is an illustrative design order; apply it consistently across web, mobile app, and error pages. Do not require sign-in before allowing a language change when the user is locked out.
 
-[W3C Internationalization về Accept-Language](https://www.w3.org/International/questions/qa-accept-lang-locales) lưu ý rằng header này là gợi ý sở thích ngôn ngữ, không đủ để suy ra toàn bộ locale; người dùng cần được thay đổi lựa chọn. Không dùng nó để suy đoán múi giờ, quốc tịch hay quyền khôi phục.
+[W3C Internationalization on Accept-Language](https://www.w3.org/International/questions/qa-accept-lang-locales) notes that this header is a language preference hint and is not sufficient to infer full locale; users need a way to change the selection. Do not use it to guess time zone, nationality, or recovery permissions.
 
-Trước xác minh, tránh tự chuyển ngôn ngữ theo hồ sơ tra được từ email vừa nhập. Nếu tài khoản thật nhận tiếng Việt còn tài khoản không tồn tại nhận tiếng Anh, chính lựa chọn ngôn ngữ trở thành tín hiệu dò tìm.
+Before verification, avoid automatically switching languages based on a profile looked up from the entered email. If a real account receives Vietnamese while a non-existent account receives English, language selection itself becomes an enumeration signal.
 
-Ví dụ fallback có kiểm soát:
+Example of controlled fallback:
 
 ```text
-Yêu cầu ngôn ngữ: vi-VN
-Danh sách hỗ trợ: vi, en
-Kết quả chọn: vi
+Language requested: vi-VN
+Supported list: vi, en
+Selected result: vi
 
-Yêu cầu ngôn ngữ: một thẻ không được hỗ trợ
-Kết quả chọn: en, theo mặc định của sản phẩm
+Language requested: an unsupported tag
+Selected result: en, per product default
 ```
 
-Đối chiếu locale với danh sách hỗ trợ bằng bộ phân tích phù hợp. Không nối trực tiếp giá trị do người dùng gửi vào đường dẫn tệp bản dịch hoặc tên template. Đổi ngôn ngữ chỉ đổi cách trình bày: không cấp lại token, xóa bộ đếm thử hoặc tạo phiên có quyền cao hơn.
+Match the locale against the supported list using a proper parser. Never concatenate user-submitted values directly into translation file paths or template names. Changing the language changes presentation only: it must not reissue tokens, reset attempt counters, or create a higher-privilege session.
 
-## 5. Thiết kế catalog và phản hồi API
+## 5. Catalog design and API responses
 
-Catalog nên chứa nguyên câu có ý nghĩa hoàn chỉnh. Tránh nối các mảnh “Thử lại sau” + số + “phút” vì thứ tự từ và dạng số nhiều khác nhau giữa các ngôn ngữ.
+Catalogs should contain complete, meaningful sentences. Avoid concatenating fragments such as "Try again in" + number + "minutes" because word order and plural forms vary across languages.
 
-Ví dụ hai bản dịch cùng một mã công khai:
+Example of two translations for the same public code:
 
 ```json
 {
@@ -105,74 +105,74 @@ Ví dụ hai bản dịch cùng một mã công khai:
 }
 ```
 
-Một phản hồi minh họa ở bước nhập mã:
+An illustrative response at the code-entry step:
 
 ```json
 {
   "code": "RECOVERY_PROOF_REJECTED",
-  "message": "Không thể xác minh mã này. Hãy kiểm tra mã hoặc yêu cầu mã mới.",
-  "language": "vi",
+  "message": "We could not verify this code. Check it or request a new one.",
+  "language": "en",
   "requestId": "req_K7P4M9"
 }
 ```
 
-Trong hợp đồng này:
+In this contract:
 
-- `code` quyết định cách giao diện xử lý, chẳng hạn giữ lại bước nhập mã.
-- `message` phục vụ hiển thị; không dùng làm điều kiện điều khiển nghiệp vụ.
-- `language` nói ngôn ngữ thực tế của câu trả về sau fallback.
-- `requestId` là mã tra cứu hỗ trợ không chứa định danh tài khoản hoặc bí mật.
+- `code` determines how the UI handles the response, such as staying on the code-entry step.
+- `message` is for display; never use it as a business-logic condition.
+- `language` states the actual language of the returned message after fallback.
+- `requestId` is a support lookup identifier containing no account identifiers or secrets.
 
-Có thể để máy chủ trả thông báo đã dịch như ví dụ, hoặc để client dịch mã công khai. Cần chọn rõ bên sở hữu bản dịch để tránh client và máy chủ tạo hai câu có ý nghĩa khác nhau cho cùng kết quả.
+Either the server can return the translated message as in the example, or the client can translate the public code. Clearly designate one owner of translations to prevent client and server from producing two sentences with different meanings for the same outcome.
 
-Khi thiếu khóa dịch, dùng thông báo công khai dự phòng có chủ đích. Không in tên khóa kỹ thuật, stack trace hay nguyên nhân nội bộ thay cho câu người dùng. Nếu có thể giữ đúng ý nghĩa mã lỗi bằng bản dịch dự phòng thì giữ; nếu client chưa hiểu mã mới, dùng hành vi an toàn đã định nghĩa thay vì tự coi là thành công.
+When a translation key is missing, use an intentional public fallback message. Never print technical key names, stack traces, or internal reasons in place of a user message. If the error code's meaning can be preserved with a fallback translation, do so; if the client does not yet recognize a new code, use a defined safe fallback behavior instead of treating it as success.
 
-## 6. Tham số, thời gian chờ và dữ liệu Unicode
+## 6. Parameters, wait times, and Unicode data
 
-Chỉ cho phép tham số đã được định nghĩa theo từng mẫu thông báo. Ví dụ, thông báo chờ có thể nhận một khoảng thời gian do máy chủ cho phép công bố. Không nhận `reason` tự do rồi chèn vào câu dịch.
+Allow only parameters explicitly defined per message template. For example, a cooldown message may accept a wait duration that the server permits disclosing. Never accept an arbitrary `reason` string and interpolate it into a translated sentence.
 
-Cần phân biệt ba loại dữ liệu:
+Distinguish three types of data:
 
-| Loại | Cách xử lý |
+| Type | Handling |
 | --- | --- |
-| Số lượng hoặc khoảng thời gian hiển thị | Định dạng và xử lý dạng số nhiều theo ngôn ngữ |
-| Mã OTP, recovery code hoặc token | Giữ theo giao thức mã; không thêm dấu phân nhóm hay dịch ký tự |
-| Thời điểm tuyệt đối | Hiển thị múi giờ rõ ràng theo lựa chọn thực tế |
+| Displayed counts or durations | Format and apply pluralization rules per language |
+| OTP, recovery code, or token | Keep per code protocol; do not add grouping separators or translate characters |
+| Absolute timestamps | Display time zone clearly according to actual selection |
 
-Nếu giao thức chỉ nhận sáu chữ số ASCII, hướng dẫn phải nói rõ định dạng được nhận. Nếu sản phẩm hỗ trợ chuyển đổi một số dạng chữ số Unicode, quy tắc đó phải rõ ràng và thống nhất giữa giao diện với máy chủ. Đừng tự áp dụng chuẩn hóa của mã OTP lên mật khẩu, passkey hay token khác.
+If the protocol accepts only six ASCII digits, instructions must state the accepted format clearly. If the product supports converting certain Unicode digits, that rule must be explicit and consistent between the UI and the server. Do not automatically apply OTP normalization rules to passwords, passkeys, or other tokens.
 
-Thời hạn có hiệu lực do máy chủ quyết định. Đổi từ “1 minute” sang “1 phút” không làm thay đổi thời điểm được thử lại. Chỉ trả số giây chờ hoặc số lần còn lại khi chính sách cho phép; một giá trị lấy từ trạng thái riêng của tài khoản có thể tiết lộ thêm thông tin ở bước ẩn danh.
+Validity duration is decided by the server. Translating "1 minute" into another language does not change when a retry is permitted. Return wait seconds or remaining attempts only when policy permits; a value drawn from private account state can leak additional information during anonymous steps.
 
-Với ngôn ngữ viết từ phải sang trái, một định danh gồm chữ Latin và số có thể bị hiển thị khó hiểu khi nằm trong câu dịch. [W3C hướng dẫn về văn bản hai chiều](https://www.w3.org/International/questions/qa-bidi-unicode-controls) giải thích cách cô lập các đoạn có hướng chữ khác nhau.
+For right-to-left languages, an identifier containing Latin letters and digits may display confusingly inside a translated sentence. [W3C guidance on bidirectional text](https://www.w3.org/International/questions/qa-bidi-unicode-controls) explains how to isolate segments with different text directions.
 
-Trong HTML, có thể đặt một mã hỗ trợ đã được phép công bố vào phần tử có hướng chữ thích hợp, đồng thời chèn giá trị bằng thao tác văn bản an toàn. Trong email hoặc SMS văn bản thuần, cần xử lý hướng chữ theo kênh. Không “sửa” chuỗi token bằng cách chèn ký tự điều khiển vào giá trị mà máy chủ sẽ xác minh.
+In HTML, a publicly disclosable support code can be placed inside an element with appropriate directionality while inserting the value via safe text operations. In plain-text email or SMS, handle text direction appropriately for the channel. Do not "fix" a token string by injecting control characters into the value the server will verify.
 
-## 7. Giữ nguyên ý nghĩa bảo mật trong bản dịch
+## 7. Preserving security semantics in translations
 
-Người viết bản dịch cần biết thời điểm xuất hiện, mức thông tin được phép tiết lộ và hành động tiếp theo. Chỉ gửi một danh sách câu tiếng Anh rời rạc dễ tạo bản dịch đúng ngữ pháp nhưng sai ý nghĩa.
+Translators need to know when a message appears, what level of disclosure is allowed, and what the next action is. Sending only a disconnected list of English strings easily produces grammatically correct translations with wrong security semantics.
 
-Các khác biệt sau có tác động trực tiếp:
+The following distinctions have direct impact:
 
-- “Nếu thông tin phù hợp…” không tương đương với “Tài khoản của bạn…”.
-- “Không thể xác minh mã” không khẳng định mã đã hết hạn.
-- “Yêu cầu đã được tiếp nhận” không khẳng định thay đổi đã hoàn tất.
-- “Thử lại sau” không có nghĩa là yêu cầu gửi lại sẽ bỏ qua giới hạn.
-- “Khôi phục mật khẩu” không luôn đồng nghĩa với “Khôi phục MFA” hoặc “Thay passkey”.
+- "If the information matches…" is not equivalent to "Your account…".
+- "Unable to verify code" does not claim the code has expired.
+- "Your request has been received" does not confirm the change is complete.
+- "Try again later" does not mean resending bypasses rate limits.
+- "Password recovery" is not always synonymous with "MFA recovery" or "Replace passkey".
 
-Tránh giọng đổ lỗi như “Bạn nhập sai liên tục” khi hệ thống chỉ biết bằng chứng không được chấp nhận. Câu lỗi nên ngắn, nêu việc người dùng có thể làm và có đường trợ giúp phù hợp. Không hướng người dùng gửi OTP, mật khẩu hoặc token cho nhân viên hỗ trợ.
+Avoid blaming tones such as "You keep entering it wrong" when the system only knows the evidence was not accepted. Error messages should be concise, state what the user can do, and provide an appropriate help path. Never instruct users to send OTPs, passwords, or tokens to support staff.
 
-Nhật ký nội bộ cần mã nguyên nhân ổn định để vận hành có thể phân tích xuyên ngôn ngữ. Không dùng toàn bộ câu đã dịch làm nhãn thống kê; cũng không ghi mã khôi phục hoặc mật khẩu vào log. Người dùng có thể cung cấp mã tra cứu hỗ trợ thay vì sao chép bí mật trong thông báo.
+Internal logs need stable reason codes so operations can analyze across languages. Do not use full translated sentences as analytics labels; also never log recovery codes or passwords. Users can provide a support lookup ID instead of copying secrets out of messages.
 
-Thông báo lỗi có thể được trình đọc màn hình đọc ra. Bản dịch phải được áp dụng cả cho lỗi cạnh trường nhập, phần tổng hợp lỗi, thông báo trạng thái và nhãn hành động. Không chỉ dịch một toast nhìn thấy rồi để phần còn lại ở ngôn ngữ khác.
+Error messages may be read aloud by screen readers. Translations must apply consistently to inline field errors, error summaries, status announcements, and action labels. Do not translate only a visible toast while leaving the rest in another language.
 
-## 8. Tình huống áp dụng
+## 8. Applied scenario
 
-Minh mất điện thoại chứa ứng dụng MFA và mở trang khôi phục trên máy tính mượn có trình duyệt tiếng Anh. Minh chọn tiếng Việt trước khi nhập thông tin tài khoản; lựa chọn này không phụ thuộc hồ sơ có được tìm thấy hay không.
+Minh lost his phone containing his MFA app and opens the recovery page on a borrowed computer with an English browser. Minh selects Vietnamese before entering account details; this choice does not depend on whether a profile is found.
 
-Yêu cầu ban đầu nhận phản hồi trung tính bằng tiếng Việt. Đến bước được phép nhập mã dự phòng, máy chủ từ chối bằng chứng và trả `RECOVERY_PROOF_REJECTED`. Giao diện giữ người dùng ở bước hiện tại, đọc thông báo tiếng Việt và cung cấp những hành động được chính sách cho phép.
+The initial request receives a neutral response in Vietnamese. At the step where entering a backup code is allowed, the server rejects the evidence and returns `RECOVERY_PROOF_REJECTED`. The UI keeps the user on the current step, announces the Vietnamese message, and offers only policy-permitted actions.
 
-Minh đổi giao diện sang tiếng Anh để nhờ người thân đọc hướng dẫn. Câu lỗi được đổi ngôn ngữ, nhưng bằng chứng đã dùng, thời hạn challenge và bộ đếm thử không đổi. Nếu hết hiệu lực, hệ thống hướng dẫn khởi động lại theo trạng thái máy chủ; nó không biến việc chuyển ngôn ngữ thành một lần thử mới ngoài chính sách.
+Minh switches the UI to English so a family member can read the instructions. The error text changes language, while used evidence, challenge expiration, and attempt counters remain unchanged. If the challenge expires, the system guides him to start over according to server state; it does not turn a language switch into an extra off-policy attempt.
 
-Sau khi Minh cung cấp bằng chứng hợp lệ và hoàn thành thay đổi, hệ thống mới thông báo kết quả tương ứng. Nếu còn yêu cầu đăng nhập lại hoặc thiết lập phương thức dự phòng mới, các hành động đó phải được trình bày đúng ngôn ngữ đang chọn.
+Only after Minh provides valid evidence and completes the change does the system announce the corresponding result. If re-authentication or setting up a new backup method is still required, those actions must be presented in the currently selected language.
 
-Bản địa hóa tốt giúp người dùng hiểu cùng một quyết định bảo mật ở nhiều ngôn ngữ. Mã công khai ổn định, giới hạn tiết lộ và trạng thái máy chủ là nền tảng; câu dịch giúp người dùng thực hiện bước tiếp theo chính xác.
+Good localization helps users understand the same security decision across languages. Stable public codes, disclosure limits, and server state form the foundation; translated wording helps users take the next step accurately.

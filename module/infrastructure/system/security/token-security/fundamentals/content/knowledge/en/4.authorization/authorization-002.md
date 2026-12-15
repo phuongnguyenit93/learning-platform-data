@@ -1,48 +1,48 @@
-# Role, permission, scope và claim
+# Role, Permission, Scope, and Claim
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **role**, **permission**, **scope** và **claim** trong các hệ thống xác thực, phân quyền và OAuth 2.0/OIDC.
-- Giải thích ai quản lý từng khái niệm, khái niệm nào có thể xuất hiện trong token và Resource Server phải diễn giải chúng như thế nào.
-- Kết hợp token hợp lệ, scope, quyền hiện hành và ngữ cảnh tài nguyên khi ra quyết định truy cập.
-- Tránh các lỗi phổ biến như nhầm role với scope, dùng ID token để gọi API, bỏ qua audience hoặc cho phép truy cập chéo tenant.
-- Nhận diện tác động của việc thay đổi role, permission và chính sách khi JWT đã phát hành vẫn chưa hết hạn.
+- Distinguish **role**, **permission**, **scope**, and **claim** in authentication, authorization, and OAuth 2.0/OIDC systems.
+- Explain who manages each concept, which ones can appear in a token, and how a Resource Server must interpret them.
+- Combine valid tokens, scopes, current entitlements, and resource context when making access decisions.
+- Avoid common mistakes such as confusing roles with scopes, using ID tokens to call APIs, ignoring audience, or allowing cross-tenant access.
+- Identify the impact of role, permission, and policy changes while issued JWTs are still unexpired.
 
-## 1. Bốn khái niệm giải quyết bốn câu hỏi khác nhau
+## 1. Four Concepts Solving Four Different Questions
 
-Một hệ thống có thể phát hành access token cho ứng dụng quản lý đơn hàng. Khi API nhận yêu cầu **đọc đơn hàng #123**, việc chỉ thấy chuỗi “manager” hoặc “orders:read” trong token chưa đủ để tự quyết định cho phép.
+A system may issue access tokens for an order management application. When an API receives a request to **read order #123**, merely seeing the string "manager" or "orders:read" in a token is not enough to unilaterally decide to allow access.
 
-Hãy tách bốn câu hỏi:
+Separate the four questions:
 
-1. **Role — Chủ thể giữ vai trò gì trong một phạm vi tổ chức hoặc nghiệp vụ?** Ví dụ: nhân viên hỗ trợ, quản lý đơn hàng, quản trị viên của tenant A.
-2. **Permission — Chủ thể được phép thực hiện hành động nào trên loại tài nguyên hoặc tài nguyên cụ thể?** Ví dụ: xem đơn hàng, sửa trạng thái đơn hàng, hoàn tiền.
-3. **Scope — Client được cấp phạm vi truy cập OAuth nào khi gọi API?** Ví dụ: “orders:read”, “orders:write”. Scope giới hạn quyền sử dụng access token; bản thân nó không thay thế chính sách nội bộ của API.
-4. **Claim — Token hoặc phản hồi từ một thành phần đáng tin cậy đang khẳng định thuộc tính nào?** Ví dụ: issuer, subject, audience, thời gian hết hạn, scope đã cấp, hoặc một thuộc tính role theo hợp đồng riêng.
+1. **Role — What role does the subject hold within an organizational or business scope?** For example: support agent, order manager, administrator of tenant A.
+2. **Permission — Which action is the subject allowed to perform on a resource type or specific resource?** For example: view orders, update order status, issue refunds.
+3. **Scope — Which OAuth access scope was granted to the client when calling the API?** For example: "orders:read", "orders:write". Scope limits how the access token can be used; by itself it does not replace the API's internal policy.
+4. **Claim — Which attribute is a token or response from a trusted component asserting?** For example: issuer, subject, audience, expiration time, granted scopes, or a custom role attribute under a private contract.
 
-**Role và permission** mô tả mô hình phân quyền của hệ thống. **Scope** mô tả phạm vi quyền truy cập được ủy quyền/cấp cho client theo hợp đồng OAuth. **Claim** là một cặp tên–giá trị biểu diễn thông tin, có thể chứa scope hoặc role nhưng không mặc nhiên là quyết định cấp quyền.
+**Roles and permissions** describe the system's authorization model. **Scope** describes the access boundaries delegated/granted to the client under the OAuth contract. A **claim** is a name–value pair representing asserted information, which may carry scopes or roles, but is not automatically an access grant decision.
 
-Một cách hiểu hữu ích là: **role thường giúp quản lý permission; scope giới hạn những gì client có thể yêu cầu; claim chuyên chở thông tin; Resource Server quyết định quyền truy cập cuối cùng đối với tài nguyên.**
+A helpful mental model is: **roles usually help manage permissions; scopes limit what the client can request; claims transport information; the Resource Server makes the final access decision on the resource.**
 
-## 2. Role: vai trò nghiệp vụ, không phải quyền phổ quát
+## 2. Role: A Business Responsibility, Not a Universal Privilege
 
-**Role (vai trò)** thường là một nhóm trách nhiệm được tổ chức định nghĩa để gán cho người dùng hoặc principal. Trong mô hình **Role-Based Access Control (RBAC)**, các permission được liên kết với role, sau đó role được gán cho chủ thể.
+A **role** is typically a group of responsibilities defined by an organization to assign to users or principals. In the **Role-Based Access Control (RBAC)** model, permissions are associated with roles, and roles are then assigned to subjects.
 
-Ví dụ với hệ thống đơn hàng:
+Example for an order system:
 
-| Role | Permission có thể được gán | Ý nghĩa trong nghiệp vụ |
+| Role | Potentially Assigned Permissions | Business Meaning |
 | --- | --- | --- |
-| **order_viewer** | order:read | Xem các đơn hàng thuộc phạm vi được phân công. |
-| **order_editor** | order:read, order:update | Xem và cập nhật đơn hàng được phép quản lý. |
-| **order_manager** | order:read, order:update, order:approve | Duyệt thao tác trong bộ phận hoặc tenant được giao. |
-| **security_auditor** | audit:read | Xem nhật ký theo phạm vi kiểm toán. |
+| **order_viewer** | order:read | View orders within the assigned scope. |
+| **order_editor** | order:read, order:update | View and update manageable orders. |
+| **order_manager** | order:read, order:update, order:approve | Approve operations within the assigned department or tenant. |
+| **security_auditor** | audit:read | View logs within audit scope. |
 
-Bảng trên là **chính sách minh họa**, không phải quyền mặc định của một chuẩn token. Ứng dụng có thể đặt tên role và permission theo cách khác.
+The table above is an **illustrative policy**, not default permissions defined by a token standard. Applications may name roles and permissions differently.
 
-Role thường cần thêm **ngữ cảnh gán**. Một người có role **order_manager** ở tenant A không tự động là quản lý đơn hàng ở tenant B. Tương tự, vai trò quản lý ở dự án X không đồng nghĩa được sửa dữ liệu của dự án Y.
+Roles typically need **assignment context**. Someone with the **order_manager** role in tenant A is not automatically an order manager in tenant B. Similarly, a manager role in project X does not imply permission to modify data in project Y.
 
-Ví dụ:
+Example:
 
 ~~~text
 user-42
@@ -50,15 +50,15 @@ user-42
   └─ tenant-green : order_viewer
 ~~~
 
-Nếu API chỉ nhìn thấy claim **roles: ["order_manager"]** mà không biết role được gán trong tenant nào, nó có nguy cơ cấp quyền rộng hơn dự kiến.
+If an API only sees the claim **roles: ["order_manager"]** without knowing which tenant the role was assigned in, it risks granting broader access than intended.
 
-Cần phân biệt **role** với **group**: group thường dùng để tổ chức thành viên; role diễn tả trách nhiệm hoặc quyền nghiệp vụ. Một hệ thống có thể ánh xạ group sang role, nhưng không nên mặc nhiên coi tên group bất kỳ là quyền truy cập.
+Distinguish **role** from **group**: groups are usually used to organize membership; roles express business responsibilities or entitlements. A system may map groups to roles, but should not blindly treat arbitrary group names as access permissions.
 
-Role cũng **không tự nhiên là thuộc tính chuẩn của mọi OAuth access token**. Nếu issuer phát hành role trong JWT, tên claim, cấu trúc, ý nghĩa và phạm vi của role phải được định nghĩa rõ trong hợp đồng giữa issuer và Resource Server.
+Roles are also **not inherently a standard attribute of every OAuth access token**. If an issuer puts roles in a JWT, the claim name, structure, meaning, and scope of the roles must be explicitly defined in the contract between the issuer and the Resource Server.
 
-## 3. Permission: hành động được phép trên tài nguyên
+## 3. Permission: Allowed Action on a Resource
 
-**Permission (quyền)** biểu diễn điều chủ thể có thể làm trong chính sách ứng dụng. Một permission có thể đặt tên theo hành động và loại tài nguyên:
+A **permission** expresses what a subject can do under application policy. A permission can be named after an action and a resource type:
 
 ~~~text
 order:read
@@ -68,17 +68,17 @@ refund:create
 audit:read
 ~~~
 
-Trong hệ thống thực, **permission gắn với chính sách và ngữ cảnh**. “order:read” thường chưa giải quyết được việc có được đọc một đơn hàng cụ thể hay không. Ngoài permission chung, API có thể cần kiểm tra:
+In real systems, **permissions are bound to policy and context**. "order:read" alone usually does not resolve whether a specific order may be read. Beyond the general permission, the API may need to check:
 
-- Chủ thể có thuộc tenant sở hữu đơn hàng không?
-- Đơn hàng có nằm trong bộ phận hoặc danh sách được phân công không?
-- Đơn hàng đang ở trạng thái cho phép cập nhật hay không?
-- Có quy tắc tách biệt nhiệm vụ, chẳng hạn người tạo không được tự duyệt không?
-- Tài khoản hiện tại có bị khóa, tạm ngưng hoặc bị rút quyền không?
+- Does the subject belong to the tenant that owns the order?
+- Is the order in an assigned department or list?
+- Is the order in a state that allows updating?
+- Are there separation-of-duties rules, such as the creator not being allowed to self-approve?
+- Is the current account locked, suspended, or stripped of permissions?
 
-Chính sách có thể kết hợp **RBAC** (role), **ABAC** (thuộc tính của chủ thể, tài nguyên, ngữ cảnh), và **ReBAC** (quan hệ như sở hữu, được phân công, cùng nhóm). Đây là các cách tổ chức quyết định truy cập; không phụ thuộc token được biểu diễn dưới dạng JWT hay opaque token.
+Policies can combine **RBAC** (roles), **ABAC** (attributes of the subject, resource, and context), and **ReBAC** (relationships such as ownership, assignment, or shared group membership). These are ways of organizing access decisions; they do not depend on whether the token is represented as a JWT or an opaque token.
 
-Một phép kiểm tra thường có dạng:
+A check often looks like:
 
 ~~~text
 allowed =
@@ -88,11 +88,11 @@ allowed =
     AND business_conditions_allow_read
 ~~~
 
-Phải hiểu permission theo đúng phạm vi. Permission “order:read” dành cho tenant blue không được tự mở rộng sang tenant green, cho dù mã permission có cùng tên.
+Permissions must be interpreted within their proper scope. An "order:read" permission for tenant blue must not automatically extend to tenant green, even if the permission identifier has the same name.
 
-### Role và permission liên quan thế nào?
+### How Are Roles and Permissions Related?
 
-Một role có thể gán nhiều permission; một permission có thể xuất hiện ở nhiều role. Có thể quản lý thông qua một bảng ánh xạ:
+One role can be assigned multiple permissions; one permission can appear in multiple roles. This can be managed via a mapping table:
 
 ~~~text
 role_permissions:
@@ -101,41 +101,41 @@ role_permissions:
   order_manager -> { order:read, order:update, order:approve }
 ~~~
 
-Tuy nhiên, **role không phải bản sao bất biến của permission**: quản trị viên có thể sửa ánh xạ role → permission, thu hồi role đã gán hoặc thêm điều kiện nghiệp vụ. Vì vậy hệ thống cần quy định cách đồng bộ/cache chính sách và thời điểm thay đổi có hiệu lực.
+However, **a role is not an immutable snapshot of permissions**: administrators can edit the role → permission mapping, revoke assigned roles, or add business conditions. Therefore, the system must specify how policies are synchronized/cached and when changes take effect.
 
-## 4. Scope: giới hạn quyền truy cập OAuth đã cấp cho client
+## 4. Scope: OAuth Access Limit Granted to the Client
 
-Trong OAuth 2.0, **scope** là một hoặc nhiều chuỗi biểu thị phạm vi truy cập mà client yêu cầu và được Authorization Server chấp thuận. Theo RFC 6749, scope có thể được biểu diễn thành danh sách các chuỗi phân tách bằng dấu cách, còn giá trị và ý nghĩa của từng scope do hệ thống xác định.
+In OAuth 2.0, **scope** is one or more strings representing the access range that a client requests and the Authorization Server approves. According to RFC 6749, scope can be represented as a space-delimited list of strings, while the values and semantics of each scope are defined by the system.
 
-Ví dụ:
+Example:
 
 ~~~text
 scope = "orders:read orders:write"
 ~~~
 
-Đây là hai scope độc lập. Không được suy diễn rằng **orders:write** bao hàm **orders:read** nếu hợp đồng API không định nghĩa điều đó.
+These are two independent scopes. Do not infer that **orders:write** implies **orders:read** unless the API contract defines it.
 
-Một ví dụ luồng cấp quyền:
+An example authorization flow:
 
-1. Ứng dụng quản lý đơn hàng đề nghị các scope **orders:read** và **orders:write**.
-2. Authorization Server xét cấu hình client, chủ thể (nếu có), sự đồng ý/chính sách tổ chức và chỉ cấp những scope được phép.
-3. Client nhận access token với scope được cấp, có thể ít hơn scope đề nghị.
-4. Resource Server kiểm tra access token thuộc đúng issuer, audience và còn hiệu lực; sau đó kiểm tra scope cần cho endpoint.
-5. Resource Server vẫn kiểm tra permission và chính sách trên đơn hàng cụ thể nếu nghiệp vụ yêu cầu.
+1. The order management application requests the **orders:read** and **orders:write** scopes.
+2. The Authorization Server evaluates client configuration, the subject (if present), user consent/organizational policy, and grants only permitted scopes.
+3. The client receives an access token with the granted scopes, which may be fewer than requested.
+4. The Resource Server verifies that the access token belongs to the right issuer, audience, and is still valid; then it checks the scopes required for the endpoint.
+5. The Resource Server still evaluates permissions and policies on the specific order if business rules require it.
 
-**Scope là điều kiện giới hạn ở lớp OAuth**, không phải bằng chứng rằng người dùng được quyền làm mọi hành động trong phạm vi tên scope. Ví dụ, client có **orders:write** nhưng chủ thể chỉ có permission đọc đơn hàng thì thao tác sửa vẫn phải bị từ chối.
+**Scope is a constraint at the OAuth layer**, not proof that the user is authorized to perform every action within the scope's name. For example, if a client has **orders:write** but the subject only has permission to read orders, the update operation must still be denied.
 
-Ngược lại, chủ thể có role quản lý và permission duyệt đơn hàng nhưng client chỉ được cấp scope **orders:read** thì client này không được thực hiện thao tác duyệt qua access token đó.
+Conversely, if a subject has a manager role and order approval permission, but the client was only granted **orders:read**, that client cannot perform the approval operation using that access token.
 
-Đừng đồng nhất tất cả scope với thao tác API. Trong OIDC, các giá trị như **openid** có ý nghĩa trong quy trình yêu cầu xác thực; **offline_access** liên quan yêu cầu khả năng truy cập ngoại tuyến theo điều kiện giao thức/chính sách. Chúng không mặc nhiên cho phép truy cập dữ liệu đơn hàng.
+Do not equate all scopes with API operations. In OIDC, values like **openid** have meaning in the authentication request flow; **offline_access** relates to requesting offline access subject to protocol/policy conditions. They do not implicitly grant access to order data.
 
-**Scope và permission có thể có tên giống nhau nhưng vẫn thuộc hai lớp khác nhau.** Việc đặt cùng tên chỉ thuận tiện nếu hệ thống có hợp đồng rõ ràng và không bỏ qua quyết định phân quyền hiện hành.
+**Scopes and permissions may share similar names while still belonging to two different layers.** Using the same names is only convenient if the system maintains a clear contract and does not bypass current authorization decisions.
 
-## 5. Claim: thông tin được khẳng định, phải kiểm tra nguồn và mục đích
+## 5. Claim: Asserted Information Requiring Source and Purpose Checks
 
-**Claim** là một thông tin có tên và giá trị. Trong JWT, claims nằm trong payload; trong OAuth introspection, Authorization Server có thể trả về những trường cung cấp thông tin và trạng thái token. Ý nghĩa và mức độ tin cậy phụ thuộc loại token, issuer, audience và giao thức.
+A **claim** is a named piece of information with a value. In JWTs, claims reside in the payload; in OAuth introspection, the Authorization Server may return fields providing token information and state. Their meaning and trustworthiness depend on token type, issuer, audience, and protocol.
 
-Access token dạng JWT có thể có payload minh họa:
+A JWT access token might have an illustrative payload:
 
 ~~~json
 {
@@ -152,93 +152,93 @@ Access token dạng JWT có thể có payload minh họa:
 }
 ~~~
 
-Đây là **payload minh họa**, không phải JWT đầy đủ. Đặc biệt, **tenant_id** và **roles** là ví dụ claim theo hợp đồng riêng; không phải mọi issuer đều dùng những tên này, và JSON mẫu không đồng nghĩa role đã được xác nhận trong tenant khác.
+This is an **illustrative payload**, not a complete JWT. In particular, **tenant_id** and **roles** are custom-contract claim examples; not all issuers use these names, and the sample JSON does not imply the role is valid in another tenant.
 
-| Claim hoặc thông tin | Dùng để hiểu điều gì? | Lưu ý khi kiểm tra |
+| Claim or Field | What Is It Used For? | Verification Notes |
 | --- | --- | --- |
-| **iss** | Issuer phát hành token. | Chỉ tin issuer nằm trong cấu hình được chấp nhận. |
-| **sub** | Chủ thể mà token đề cập. | Không đồng nhất trong mọi flow với một người dùng; client credentials có thể đại diện cho ứng dụng/dịch vụ. |
-| **aud** | Đối tượng nhận token. | Resource Server phải xác minh token dành cho chính API mình. |
-| **client_id** | Client liên quan đến token, khi profile/issuer cung cấp. | Không tự suy ra quyền người dùng từ quyền của client. |
-| **scope** | Phạm vi truy cập OAuth đã cấp, theo hợp đồng của issuer. | Cần kiểm tra từng scope chính xác, không dùng tìm chuỗi con hoặc đoán quan hệ bao hàm. |
-| **roles**, **permissions**, **tenant_id** | Thuộc tính hoặc thông tin quyền nghiệp vụ nếu issuer có quy ước cấp. | Claim riêng cần schema, nguồn dữ liệu, quy tắc cập nhật và phạm vi rõ ràng. |
-| **exp**, **nbf**, **iat** | Thời điểm hết hạn, bắt đầu hiệu lực, phát hành. | Thời hạn còn hiệu lực không đảm bảo quyền chưa thay đổi. |
-| **jti** | Định danh token nếu có. | Chỉ hỗ trợ đối chiếu/thu hồi/phát hiện lạm dụng khi có hệ thống theo dõi tương ứng. |
+| **iss** | Issuer that minted the token. | Trust only issuers in the accepted configuration. |
+| **sub** | Subject the token refers to. | Do not assume it is a human user in every flow; client credentials may represent an app/service. |
+| **aud** | Intended recipient(s) of the token. | The Resource Server must verify the token is meant for its own API. |
+| **client_id** | Client associated with the token, when provided by the profile/issuer. | Do not infer user permissions from client permissions. |
+| **scope** | Granted OAuth access scope, per the issuer's contract. | Check each scope for an exact match; do not use substring search or assume inclusion. |
+| **roles**, **permissions**, **tenant_id** | Business attributes or entitlement info if provided by issuer convention. | Custom claims require an explicit schema, data source, update rules, and scope boundaries. |
+| **exp**, **nbf**, **iat** | Expiration, not-before, and issued-at timestamps. | Being within the validity window does not guarantee entitlements have not changed. |
+| **jti** | Token identifier, if present. | Supports correlation/revocation/abuse detection only when backed by a corresponding tracking system. |
 
-Một số nhà cung cấp dùng **scp** thay cho hoặc bên cạnh **scope**, hay mô hình claim riêng cho nhóm/vai trò. Định dạng **chuỗi cách nhau bởi khoảng trắng** và **mảng JSON** không được coi là tương đương nếu chưa có quy ước. API phải xử lý chính xác dạng được issuer cam kết, không tự diễn giải các tên trường gần giống nhau.
+Some providers use **scp** instead of or alongside **scope**, or custom claim structures for groups/roles. A **space-delimited string** format and a **JSON array** must not be treated as equivalent without a contract. APIs must handle the exact format committed by the issuer rather than guessing similarly named fields.
 
-### Claim đúng về chữ ký vẫn có thể đã cũ
+### Claims With Valid Signatures Can Still Be Stale
 
-JWT có chữ ký hợp lệ chứng minh payload không bị sửa đổi trái phép sau khi ký bởi khóa được chấp nhận. Nó **không có cơ chế tự cập nhật** khi:
+A JWT with a valid signature proves the payload has not been tampered with after signing by an accepted key. It **has no built-in mechanism to auto-update** when:
 
-- Nhân viên bị chuyển phòng ban hoặc mất role;
-- Permission của role bị sửa;
-- Một tenant bị khóa hoặc gỡ quyền sử dụng sản phẩm;
-- Chủ sở hữu đơn hàng thay đổi;
-- Quyết định ủy quyền bị hủy hoặc phiên bị thu hồi.
+- An employee changes departments or loses a role;
+- A role's permissions are modified;
+- A tenant is locked or loses access to a product;
+- Order ownership changes;
+- A delegation grant is cancelled or a session is revoked.
 
-Do đó, nếu tổ chức yêu cầu hiệu lực thu hồi nhanh, cần cơ chế **kiểm tra quyền hiện hành**, introspection/trạng thái phiên, danh sách thu hồi, token thời hạn ngắn hoặc sự kết hợp phù hợp. Mức độ chấp nhận độ trễ cần được quy định bằng chính sách, không ngầm hiểu rằng mọi JWT đều phản ánh quyền mới nhất.
+Therefore, if an organization requires rapid revocation enforcement, it needs mechanisms such as **checking current entitlements**, introspection/session status, revocation lists, short-lived tokens, or an appropriate combination. Acceptable latency must be defined by policy, never assuming every JWT reflects the latest permissions.
 
-## 6. Bảng so sánh nhanh
+## 6. Quick Comparison Table
 
-| Khái niệm | Câu hỏi trả lời | Ai thường định nghĩa/quản lý? | Thường được dùng ở đâu? | Ví dụ |
+| Concept | Question Answered | Who Usually Defines/Manages It? | Where Is It Typically Used? | Example |
 | --- | --- | --- | --- | --- |
-| **Role** | Chủ thể giữ trách nhiệm gì? | Ứng dụng, IAM, quản trị tổ chức/tenant. | RBAC, chính sách nghiệp vụ. | order_manager của tenant-blue |
-| **Permission** | Được làm hành động gì với tài nguyên nào? | Chủ sở hữu nghiệp vụ, policy engine, ứng dụng. | Ra quyết định phân quyền cuối cùng. | order:approve trên đơn hàng được giao |
-| **Scope** | Client được cấp phạm vi OAuth nào? | Authorization Server cùng hợp đồng API. | Cấp access token, gateway và Resource Server. | orders:read |
-| **Claim** | Token/ngữ cảnh đáng tin đang khẳng định thuộc tính gì? | Issuer hoặc nguồn cung cấp thông tin theo giao thức. | Xác minh token và đầu vào quyết định truy cập. | sub=user-42, aud=orders-api |
+| **Role** | What responsibility does the subject hold? | Application, IAM, organization/tenant admin. | RBAC, business policies. | order_manager of tenant-blue |
+| **Permission** | What action on what resource is allowed? | Business owner, policy engine, application. | Final authorization decision. | order:approve on assigned orders |
+| **Scope** | What OAuth scope was granted to the client? | Authorization Server with API contract. | Access token issuance, gateway, Resource Server. | orders:read |
+| **Claim** | What attribute is the trusted token/context asserting? | Issuer or protocol information source. | Token verification and access decision inputs. | sub=user-42, aud=orders-api |
 
-Không thể thay thế hoàn toàn một cột bằng cột khác. Một **permission** có thể được xác định từ nhiều **role** và điều kiện động; một **scope** có thể giới hạn client mà không đại diện chính xác cho role của người dùng; một **claim** có thể mô tả role nhưng cũng có thể chỉ mô tả issuer hoặc thời gian.
+One column cannot fully replace another. A **permission** may be determined from multiple **roles** and dynamic conditions; a **scope** may restrict a client without accurately representing user roles; a **claim** may describe a role or simply describe the issuer or timestamps.
 
-## 7. Luồng ra quyết định của API: từ token đến tài nguyên
+## 7. API Decision Flow: From Token to Resource
 
-Giả sử người dùng **user-42** thuộc hai tenant:
+Suppose user **user-42** belongs to two tenants:
 
-- Ở **tenant-blue**, người dùng có role **order_manager**.
-- Ở **tenant-green**, người dùng chỉ có role **order_viewer**.
+- In **tenant-blue**, the user has role **order_manager**.
+- In **tenant-green**, the user only has role **order_viewer**.
 
-Ứng dụng dashboard nhận access token có audience **orders-api** và scope **orders:read orders:write**. Người dùng yêu cầu cập nhật đơn hàng #123 thuộc **tenant-green**.
+The dashboard application obtains an access token with audience **orders-api** and scopes **orders:read orders:write**. The user requests to update order #123 belonging to **tenant-green**.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as Dashboard client
     participant AS as Authorization Server
     participant API as Orders API
-    participant POL as Policy / dữ liệu nghiệp vụ
+    participant POL as Policy / business data
 
-    U->>C: Đăng nhập và dùng dashboard
-    C->>AS: Yêu cầu access token với scope
-    AS-->>C: Access token có scope được cấp
+    U->>C: Sign in and use dashboard
+    C->>AS: Request access token with scopes
+    AS-->>C: Access token with granted scopes
     C->>API: PUT /orders/123 + Bearer token
-    API->>API: Kiểm loại token, issuer, audience, thời hạn, chữ ký/trạng thái
-    API->>API: Kiểm scope orders:write
-    API->>POL: Kiểm permission và tenant của đơn hàng #123
-    POL-->>API: User chỉ có role order_viewer tại tenant-green
+    API->>API: Check token type, issuer, audience, lifetime, signature/status
+    API->>API: Check scope orders:write
+    API->>POL: Check permission and tenant of order #123
+    POL-->>API: User only has order_viewer role in tenant-green
     API-->>C: 403 Forbidden
 ~~~
 
-Ở đây, token có thể **hoàn toàn hợp lệ** và scope **orders:write** cũng có thể tồn tại. Tuy nhiên, **permission của user-42 trong tenant-green** không cho phép cập nhật đơn hàng. API phải từ chối.
+Here, the token can be **completely valid** and the **orders:write** scope can also be present. However, **user-42's permissions in tenant-green** do not allow updating orders. The API must deny the request.
 
-Nếu đơn hàng #123 thuộc tenant-blue, kết quả còn tùy role có permission **order:update**, các điều kiện nghiệp vụ và quyền tại thời điểm yêu cầu. Role order_manager chỉ là một đầu vào; không nên chấp nhận mọi thao tác chỉ dựa vào chữ “manager”.
+If order #123 belongs to tenant-blue, the outcome still depends on whether the role includes **order:update**, business conditions, and entitlements at request time. The order_manager role is only one input; never allow all operations merely because of the word "manager".
 
-Có thể biểu diễn điều kiện cho phép như sau:
+The allow condition can be expressed as:
 
 ~~~text
 ALLOW when all conditions hold:
-  1. access token được xác minh và dành cho orders-api
-  2. access token còn hiệu lực và chưa bị từ chối bởi cơ chế thu hồi áp dụng
-  3. scope đã cấp đáp ứng scope endpoint yêu cầu
-  4. principal hiện tại có permission tương ứng tại tenant của tài nguyên
-  5. chính sách tài nguyên và điều kiện nghiệp vụ đều cho phép
+  1. access token is verified and intended for orders-api
+  2. access token is within its lifetime and not rejected by applicable revocation mechanisms
+  3. granted scopes satisfy the endpoint's required scopes
+  4. current principal holds the corresponding permission in the resource's tenant
+  5. resource policy and business conditions all permit the action
 Otherwise: DENY
 ~~~
 
-Đây là một mô hình **kết hợp nhiều lớp điều kiện**. Một số hệ thống có thêm giới hạn theo địa điểm, thời gian, mức độ xác thực hoặc quan hệ giữa người dùng và tài nguyên. Chính sách cụ thể tùy sản phẩm, nhưng các điều kiện phải được triển khai ở nơi thực sự bảo vệ tài nguyên.
+This is a **layered intersection of conditions**. Some systems add restrictions by location, time, authentication assurance level, or user-resource relationships. Specific policies depend on the product, but all conditions must be enforced where the resource is actually protected.
 
-## 8. Pseudocode cho kiểm tra role, permission, scope và claim
+## 8. Pseudocode for Checking Role, Permission, Scope, and Claim
 
-Ví dụ dưới đây là **mã giả mô tả**, không phải triển khai thư viện JWT hoặc policy engine production:
+The example below is **descriptive pseudocode**, not a production JWT library or policy engine implementation:
 
 ~~~text
 function updateOrder(request, orderId, update):
@@ -279,117 +279,117 @@ function updateOrder(request, orderId, update):
     return HTTP_200
 ~~~
 
-Các điểm thiết kế quan trọng:
+Key design points:
 
-- **verifyAccessToken** phải kiểm tra signature/issuer/audience/time theo đúng profile, hoặc tra cứu trạng thái opaque token qua kênh tin cậy. Không tự nhận token bất kỳ có payload JSON là access token hợp lệ.
-- **parseScopesAccordingToIssuerContract** chỉ đọc scope đã cấp và kiểm tra **phần tử chính xác**. Ví dụ, “orders:readall” không được khớp nhầm với “orders:read”.
-- **order.tenantId** lấy từ dữ liệu server đáng tin, không chỉ dựa vào tenantId do client tự đưa trong URL/header rồi coi là sự thật.
-- **policyEngine.isAllowed** quyết định theo vai trò/permission **trong đúng tenant** và điều kiện nghiệp vụ đang có hiệu lực. Nếu dùng role/permission từ claim, phải biết chúng được issuer chứng thực, có đúng scope tổ chức và còn mới theo chính sách không.
-- Nếu dùng cache quyền, cần định nghĩa **TTL và vô hiệu hóa cache** để đáp ứng yêu cầu thu hồi. API không được tự cho phép mọi yêu cầu khi policy store không khả dụng nếu chưa có chính sách xử lý lỗi được thiết kế rõ.
-- Đoạn mã giả không nêu chi tiết concurrency, phân quyền từng field, chống race condition hay audit log; triển khai thực tế cần xử lý các yêu cầu đó theo nghiệp vụ.
+- **verifyAccessToken** must check signature/issuer/audience/time according to the profile, or query opaque token status via a trusted channel. Never accept any token with a JSON payload as a valid access token.
+- **parseScopesAccordingToIssuerContract** only reads granted scopes and checks for **exact elements**. For instance, "orders:readall" must not mistakenly match "orders:read".
+- **order.tenantId** comes from trusted server data, not by treating a tenantId supplied by the client in the URL/header as truth.
+- **policyEngine.isAllowed** decides based on roles/permissions **within the right tenant** and currently active business conditions. If roles/permissions come from claims, verify they are attested by the issuer, properly tenant-scoped, and sufficiently fresh per policy.
+- If caching entitlements, define **TTL and cache invalidation** to satisfy revocation requirements. The API must not default to allowing all requests when the policy store is unavailable unless an explicitly designed error-handling policy exists.
+- The pseudocode omits concurrency, field-level authorization, race condition protection, and audit logging; production implementations must handle these per business requirements.
 
-### Vì sao không chỉ kiểm tra role trong controller?
+### Why Not Just Check Roles in the Controller?
 
-Một kiểm tra đơn giản kiểu:
+A simplistic check like:
 
 ~~~text
 if token.roles contains "admin":
     allow()
 ~~~
 
-dễ bỏ sót vấn đề role thuộc tenant nào, còn hiệu lực không, người dùng được phép thao tác lên đối tượng nào, và client có scope phù hợp không. Điều kiện **admin** cũng phải được định nghĩa rõ: quản trị viên nội bộ toàn hệ thống khác với **tenant_admin** chỉ quản lý một tenant.
+easily misses which tenant the role belongs to, whether it is still active, which objects the user may operate on, and whether the client has the right scope. What **admin** means must also be clearly defined: a system-wide internal administrator differs from a **tenant_admin** managing only one tenant.
 
-Trong ứng dụng nhiều tenant, một vai trò có thể cần được biểu diễn như **(subject, tenant, role)** hoặc trong policy store có cùng độ chính xác, thay vì chuỗi role toàn cục.
+In multi-tenant applications, a role may need to be represented as **(subject, tenant, role)** or in a policy store with equivalent precision, rather than as a global role string.
 
-## 9. OAuth 2.0/OIDC và ranh giới tin cậy
+## 9. OAuth 2.0/OIDC and Trust Boundaries
 
-Trong hệ thống OAuth 2.0/OIDC, cần phân biệt các thành phần:
+In an OAuth 2.0/OIDC system, distinguish these components:
 
-- **Authorization Server** xác thực hoặc đánh giá ủy quyền theo luồng thích hợp, phát hành token và quyết định scope được cấp.
-- **Client** nhận và sử dụng access token để gọi API; scope được cấp phụ thuộc chính sách chứ không đơn thuần là bất kỳ scope client yêu cầu.
-- **Resource Server** xác minh access token dành cho mình rồi áp dụng scope và chính sách phân quyền lên tài nguyên.
-- **Identity Provider / OpenID Provider** trong OIDC có thể cung cấp **ID token** về sự kiện xác thực cho client. ID token phục vụ đúng audience và mục đích của client; API **không dùng ID token thay access token**.
+- **Authorization Server** authenticates or evaluates authorization under the appropriate flow, issues tokens, and decides granted scopes.
+- **Client** receives and uses access tokens to call APIs; granted scopes depend on policy rather than simply whatever the client requests.
+- **Resource Server** verifies access tokens intended for itself and enforces scopes and authorization policies on resources.
+- **Identity Provider / OpenID Provider** in OIDC may provide an **ID token** about the authentication event to the client. The ID token serves the client's audience and purpose; APIs **do not use ID tokens in place of access tokens**.
 
-Với access token dạng JWT, Resource Server cần kiểm tra loại token/profile được hỗ trợ, issuer, audience, thời gian, chữ ký và thuật toán/key đáng tin. Với opaque token, Resource Server có thể dùng introspection (RFC 7662) để nhận trạng thái và thuộc tính token. Trong cả hai trường hợp, thông tin role/permission lấy từ token chỉ nên được chấp nhận theo **hợp đồng claim** rõ ràng.
+For JWT access tokens, the Resource Server must check supported token type/profile, issuer, audience, timestamps, signature, and trusted algorithms/keys. For opaque tokens, the Resource Server can use introspection (RFC 7662) to obtain token state and attributes. In either case, role/permission info taken from a token should only be accepted under an explicit **claim contract**.
 
-### Một scope có ý nghĩa khác nhau theo client hoặc API?
+### Can a Scope Mean Different Things per Client or API?
 
-Tên scope thường được định nghĩa theo hợp đồng Authorization Server–Resource Server. Nếu một tổ chức có nhiều API, việc dùng tên quá chung như **read** dễ gây nhầm lẫn. Cần đặt tên và kiểm tra audience đủ rõ để không vô tình dùng token của một API cho API khác.
+Scope names are typically defined by the Authorization Server–Resource Server contract. If an organization has multiple APIs, overly generic names like **read** cause confusion. Naming and audience checks must be clear enough to prevent accidentally using one API's token at another API.
 
-Ví dụ, token có **aud=inventory-api** và **scope=orders:read** vẫn phải bị Orders API từ chối vì **audience không phù hợp**, bất kể chuỗi scope trông có vẻ đúng.
+For example, a token with **aud=inventory-api** and **scope=orders:read** must still be rejected by the Orders API because of the **mismatched audience**, regardless of how appropriate the scope string looks.
 
-### Client credentials không phải đăng nhập người dùng
+### Client Credentials Is Not User Login
 
-Trong luồng **client credentials**, access token thường đại diện cho quyền của ứng dụng/dịch vụ theo chính sách Authorization Server. Không nên giả định mọi **sub** trong access token đều là người dùng con người, hoặc mượn role của người dùng đang thao tác mà không có cơ chế ủy quyền rõ ràng.
+In the **client credentials** flow, the access token generally represents the application/service's permissions under Authorization Server policy. Do not assume every **sub** in an access token is a human user, or borrow the operating user's roles without an explicit delegation mechanism.
 
-Ví dụ, dịch vụ đồng bộ dữ liệu cần scope **orders:export** và permission dịch vụ ở một tenant cụ thể. Nếu có hành động nhân danh người dùng, chính sách phải phân biệt **người dùng**, **client** và **ngữ cảnh được ủy quyền**; không tự suy ra quyền rộng nhất từ bất kỳ claim nào.
+For instance, a data sync service needs the **orders:export** scope and service permissions in a specific tenant. If acting on behalf of a user, policy must distinguish the **user**, the **client**, and the **delegated context**; never infer the broadest permissions from any single claim.
 
-## 10. Những tình huống dễ nhầm và cách đánh giá
+## 10. Easily Confused Scenarios and How to Evaluate Them
 
-| Tình huống | Điều dễ làm sai | Hành vi đúng |
+| Scenario | Common Mistake | Correct Behavior |
 | --- | --- | --- |
-| User có role quản lý; client chỉ được cấp scope đọc. | Cho phép cập nhật vì role quản lý. | Từ chối cập nhật do thiếu scope **orders:write**. |
-| Client có scope ghi; user chỉ có permission đọc. | Cho phép cập nhật vì token có scope ghi. | Từ chối do policy không cấp permission cập nhật. |
-| User quản lý tenant A; đơn hàng thuộc tenant B. | Áp role manager toàn hệ thống. | Kiểm tra gán role/permission tại tenant B và quan hệ với đơn hàng. |
-| JWT chứa role cũ sau khi quản trị viên rút quyền. | Chấp nhận role trong JWT đến exp mà không xét yêu cầu hiệu lực thu hồi. | Áp dụng kiểm tra trạng thái/chính sách, danh sách thu hồi hoặc độ trễ phù hợp với rủi ro. |
-| ID token chứa role hoặc group. | Gửi ID token làm Bearer token cho Orders API. | API chỉ chấp nhận access token đúng loại/audience. |
-| Token cấp cho Inventory API có scope cùng tên. | Chỉ so scope, bỏ qua audience. | Từ chối token sai audience. |
-| Scope là chuỗi chứa “orders:readall”. | Dùng thao tác tìm chuỗi con “orders:read”. | Parse scope theo hợp đồng và so khớp từng giá trị chính xác. |
-| Frontend ẩn nút “Approve”. | Cho rằng backend không cần kiểm tra quyền duyệt. | Backend kiểm tra permission và chính sách tại mỗi thao tác quan trọng. |
+| User has manager role; client only granted read scope. | Allowing updates because of the manager role. | Deny update due to missing **orders:write** scope. |
+| Client has write scope; user only has read permission. | Allowing updates because token has write scope. | Deny because policy does not grant update permission. |
+| User manages tenant A; order belongs to tenant B. | Applying manager role system-wide. | Check role/permission assignment in tenant B and relationship to the order. |
+| JWT contains old role after admin revokes permission. | Accepting role in JWT until exp without considering revocation latency requirements. | Apply status/policy checks, revocation lists, or risk-appropriate latency. |
+| ID token contains roles or groups. | Sending ID token as Bearer token to Orders API. | API only accepts access tokens of the right type/audience. |
+| Token issued for Inventory API has identically named scope. | Comparing only scopes, ignoring audience. | Reject token with wrong audience. |
+| Scope string contains "orders:readall". | Using substring check for "orders:read". | Parse scopes per contract and match exact values. |
+| Frontend hides "Approve" button. | Assuming backend needs no approval permission check. | Backend verifies permissions and policies on every sensitive operation. |
 
-Một thiết kế chuẩn cần áp dụng **deny by default**: nếu không có dữ liệu hoặc chứng cứ đủ đáng tin để cấp quyền, API từ chối và ghi nhật ký phù hợp. Tránh log nguyên văn token vì token bearer có thể bị sử dụng lại nếu rò rỉ.
+A sound design applies **deny by default**: if there is insufficient trusted data or evidence to grant access, the API denies and logs appropriately. Avoid logging raw tokens because bearer tokens can be reused if leaked.
 
-## 11. Thay đổi role, permission, scope và claim trong vòng đời token
+## 11. Changes to Roles, Permissions, Scopes, and Claims Over the Token Lifecycle
 
-Bốn khái niệm có tốc độ thay đổi khác nhau:
+The four concepts change at different rates:
 
-- **Role assignment** có thể đổi khi nhân viên chuyển nhóm hoặc rời tenant.
-- **Permission mapping** có thể đổi khi quy định nội bộ được cập nhật.
-- **Scope được cấp** gắn với token hoặc trạng thái ủy quyền, có thể thay đổi ở lần cấp mới hoặc bị giới hạn/thu hồi theo chính sách Authorization Server.
-- **Claim trong JWT đã ký** thường không tự đổi cho đến khi phát hành token khác; claim từ introspection có thể phản ánh trạng thái gần hiện tại hơn nhưng vẫn bị ảnh hưởng bởi cache và khả năng đồng bộ.
+- **Role assignments** may change when employees switch teams or leave a tenant.
+- **Permission mappings** may change when internal regulations are updated.
+- **Granted scopes** are tied to the token or authorization state, and may change on re-issuance or be restricted/revoked by Authorization Server policy.
+- **Claims in a signed JWT** usually do not change until another token is issued; claims from introspection can reflect closer-to-current state, though they remain affected by caching and synchronization.
 
-Khi thiết kế chính sách, đừng chỉ hỏi “token hết hạn sau bao lâu?” mà còn hỏi:
+When designing policies, do not only ask "when does the token expire?"—also ask:
 
-1. Nếu rút role người dùng **ngay bây giờ**, yêu cầu mới phải bị từ chối chậm nhất sau bao lâu?
-2. Nếu client mất quyền được cấp một scope, token cũ còn được dùng đến khi nào?
-3. Nếu tenant bị khóa, Resource Server có tra cứu trạng thái tenant hiện hành không?
-4. Nếu token bị đánh cắp hoặc phát lại, hệ thống có thể thu hồi/giới hạn cửa sổ lạm dụng bằng cách nào?
+1. If a user's role is revoked **right now**, what is the maximum acceptable time before new requests are denied?
+2. If a client loses permission to be granted a scope, how long can old tokens still be used?
+3. If a tenant is locked, does the Resource Server look up current tenant status?
+4. If a token is stolen or replayed, how can the system revoke or limit the window of abuse?
 
-**Access token ngắn hạn** hạn chế cửa sổ rủi ro nhưng không bảo đảm thu hồi ngay. **Introspection**, **danh sách thu hồi**, **policy lookup** và **đồng bộ sự kiện quyền** đều có đánh đổi về hiệu năng, độ sẵn sàng và tính nhất quán. **Refresh token** chỉ để xin token mới trong điều kiện được phép; nó không phải quyền truy cập nghiệp vụ không giới hạn. Tùy nguy cơ đánh cắp token, hệ thống có thể áp dụng refresh token rotation, token ràng buộc bên gửi (DPoP/mTLS), bảo vệ nơi lưu trữ và theo dõi bất thường.
+**Short-lived access tokens** limit the risk window but do not guarantee immediate revocation. **Introspection**, **revocation lists**, **policy lookups**, and **permission event synchronization** all involve trade-offs across performance, availability, and consistency. A **refresh token** is only for obtaining new tokens under permitted conditions; it is not unlimited business access. Depending on token theft risk, systems can apply refresh token rotation, sender-constrained tokens (DPoP/mTLS), storage protection, and anomaly monitoring.
 
-Điểm mấu chốt là giữ cho **thông tin cấp quyền tại Authorization Server** và **quyết định truy cập tại Resource Server** có hợp đồng nhất quán, với giới hạn độ trễ được chấp nhận rõ ràng.
+The key is maintaining a consistent contract between **issuance data at the Authorization Server** and **access decisions at the Resource Server**, with explicitly accepted latency bounds.
 
-## 12. Bài tập suy luận
+## 12. Reasoning Exercise
 
-Xét ba yêu cầu sau đối với Orders API. Giả sử tất cả access token đều có chữ ký hợp lệ, đúng issuer, đúng audience và chưa hết hạn:
+Consider three requests to the Orders API. Assume all access tokens have valid signatures, trusted issuer, correct audience, and are unexpired:
 
-**Tình huống A.** Client có scope **orders:read**; nhân viên có permission **order:read** ở tenant A; đơn hàng nằm tại tenant B.
+**Scenario A.** Client has scope **orders:read**; employee has permission **order:read** in tenant A; order is located in tenant B.
 
-**Tình huống B.** Client có scope **orders:write**; nhân viên là **order_viewer** và hiện chỉ có permission **order:read** ở đúng tenant của đơn hàng; yêu cầu là cập nhật trạng thái.
+**Scenario B.** Client has scope **orders:write**; employee is an **order_viewer** and currently only has permission **order:read** in the order's tenant; request is to update status.
 
-**Tình huống C.** Client có scope **orders:read**; nhân viên có permission **order:read** với đơn hàng; yêu cầu là xem chi tiết chính đơn hàng đó.
+**Scenario C.** Client has scope **orders:read**; employee has permission **order:read** for the order; request is to view details of that exact order.
 
-**Phân tích:** A phải bị từ chối nếu chính sách tenant không cho phép truy cập chéo. B phải bị từ chối vì thiếu permission cập nhật dù scope ghi đã được cấp. C có thể được cho phép **nếu** các điều kiện khác như tài khoản hoạt động, trạng thái tài nguyên và chính sách hiện hành đều thỏa mãn. Không tình huống nào chỉ dựa vào chữ ký token hoặc role để ra quyết định đầy đủ.
+**Analysis:** A must be denied unless tenant policy allows cross-tenant access. B must be denied due to missing update permission even though write scope was granted. C can be allowed **if** other conditions such as active account, resource state, and current policy are satisfied. No scenario can be fully decided based solely on token signature or role alone.
 
-## 13. Checklist áp dụng vào hệ thống thực tế
+## 13. Production Implementation Checklist
 
-Khi triển khai authorization cho API, hãy xác nhận:
+When implementing API authorization, confirm:
 
-- **Định nghĩa:** Có tài liệu hóa role, permission, scope, claim và quan hệ giữa chúng; các chuỗi riêng có định nghĩa đúng phạm vi tenant/tổ chức.
-- **Nguồn tin cậy:** Resource Server xác minh issuer, audience, chữ ký hoặc introspection, thời hạn và loại access token đúng mục đích.
-- **Scope:** Mỗi endpoint có điều kiện scope rõ ràng; parser xử lý chính xác định dạng claim do issuer cung cấp.
-- **Permission:** API kiểm tra hành động lên tài nguyên thuộc tenant nào, do ai sở hữu và có điều kiện nghiệp vụ gì.
-- **Quyền hiện hành:** Có cơ chế phản ánh thay đổi role/permission/thu hồi trong giới hạn thời gian đã định.
-- **Quy trình kiểm thử:** Có kiểm thử thiếu scope, thiếu permission, role sai tenant, thay đổi quyền giữa phiên, audience sai, token hết hạn, ID token bị dùng sai mục đích và truy cập trực tiếp bằng ID của tài nguyên khác.
-- **Vận hành:** Có audit log quyết định truy cập theo cách không lộ token; lỗi truy cập được trả theo chính sách HTTP thích hợp, thường **401** với token thiếu/không hợp lệ và **403** với yêu cầu đã xác thực nhưng không đủ quyền.
+- **Definitions:** Roles, permissions, scopes, claims, and their relationships are documented; custom strings explicitly define tenant/organization scope.
+- **Trust source:** Resource Server verifies issuer, audience, signature or introspection, lifetime, and purpose-matched access token type.
+- **Scope:** Each endpoint specifies explicit scope requirements; parser handles the exact claim format provided by the issuer.
+- **Permission:** API verifies the action against which tenant owns the resource, who owns it, and applicable business conditions.
+- **Current entitlements:** Mechanisms exist to reflect role/permission/revocation changes within defined time bounds.
+- **Testing:** Tests cover missing scope, missing permission, wrong-tenant role, mid-session permission change, wrong audience, expired token, misused ID token, and direct access via another resource's ID.
+- **Operations:** Audit logs record access decisions without exposing tokens; access errors return appropriate HTTP status codes, typically **401** for missing/invalid tokens and **403** for authenticated requests lacking sufficient permissions.
 
-## Kết luận
+## Conclusion
 
-**Role** mô tả vai trò của chủ thể trong tổ chức, **permission** diễn tả hành động được cho phép đối với tài nguyên, **scope** giới hạn quyền OAuth được cấp cho client, còn **claim** là thông tin được một nguồn tin cậy khẳng định và mang theo trong token hoặc phản hồi giao thức.
+**Role** describes a subject's organizational responsibility, **permission** expresses an allowed action on a resource, **scope** limits the OAuth access granted to a client, and **claim** is asserted information from a trusted source carried in a token or protocol response.
 
-Chúng có quan hệ nhưng không thể đánh đồng. Một access token hợp lệ có scope phù hợp vẫn có thể không đủ quyền đọc hay sửa một tài nguyên cụ thể. Quyết định authorization an toàn kết hợp **kiểm tra token**, **giới hạn scope**, **permission theo role/ngữ cảnh hiện hành**, **chính sách của tài nguyên** và **vòng đời thu hồi quyền**.
+They are related but cannot be equated. A valid access token with matching scopes can still lack sufficient authority to read or modify a specific resource. Safe authorization decisions combine **token validation**, **scope restrictions**, **role/context-aware current permissions**, **resource policies**, and **revocation lifecycles**.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 6749 — The OAuth 2.0 Authorization Framework, Section 3.3 Scope](https://www.rfc-editor.org/rfc/rfc6749#section-3.3)
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)

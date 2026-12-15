@@ -1,61 +1,61 @@
-# Opaque token
+# Opaque Token
 
-Opaque token là token mà bên sử dụng không dựa vào cấu trúc bên trong để diễn giải thông tin. Trong kiến trúc API, thuật ngữ này thường chỉ một chuỗi khó đoán đóng vai trò tham chiếu đến ngữ cảnh ủy quyền được quản lý phía máy chủ. Client nhận chuỗi đó rồi trình cho API; API dùng một cơ chế đáng tin cậy để biết token còn hiệu lực và cho phép những thao tác nào.
+An opaque token is a token whose internal structure the consumer does not rely on to interpret information. In API architecture, the term usually refers to a hard-to-guess string acting as a reference to an authorization context managed server-side. The client receives that string and presents it to the API; the API uses a trusted mechanism to determine whether the token is still valid and which operations it permits.
 
-Đặc tính opaque không có nghĩa token đã được mã hóa, cũng không có nghĩa token bị lộ thì vô hại. Để hiểu cách bảo vệ hệ thống IAM, cần tách định dạng token, cách kiểm tra token và quyết định phân quyền.
+Being opaque does not mean the token is encrypted, nor does it mean a leaked token is harmless. To understand how to protect an IAM system, separate token format, token verification method, and authorization decision.
 
-## 1. Token đại diện cho một ngữ cảnh truy cập
+## 1. A Token Represents an Access Context
 
-Giả sử ứng dụng báo cáo cần đọc hóa đơn của một người dùng. Authorization Server (AS) cấp access token với quyền đọc; Resource Server (RS), tức API hóa đơn, thực thi quyền truy cập.
+Suppose a reporting application needs to read a user's invoices. The Authorization Server (AS) issues an access token with read permission; the Resource Server (RS), i.e., the invoice API, enforces access control.
 
-Ví dụ chuỗi token giả dùng trong bài:
+Example dummy token string used in this lesson:
 
 ```text
 ot_demo_R7kQ2mV9xN4cL8sT6pA3
 ```
 
-Chuỗi này chỉ để minh họa, không phải token thật hay ví dụ về độ ngẫu nhiên đạt yêu cầu sản xuất. Client không tách chuỗi để tìm `userId`, quyền hoặc ngày hết hạn. Token có thể trông khác hoàn toàn sau khi AS thay đổi cách phát hành, trong khi hợp đồng sử dụng access token vẫn giữ nguyên.
+This string is for illustration only, not a real token or an example of production-grade randomness. The client does not split the string to find `userId`, permissions, or expiration date. The token may look completely different after the AS changes how it issues tokens, while the contract for using the access token remains unchanged.
 
-[RFC 6749, mục 1.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.4) mô tả access token là chứng thư truy cập và cho phép cả kiểu tham chiếu lẫn kiểu chứa thông tin có thể xác minh. Vì vậy, OAuth 2.0 không bắt buộc access token phải là JWT.
+[RFC 6749, Section 1.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.4) describes an access token as an access credential and allows both reference-style tokens and tokens containing verifiable information. Thus, OAuth 2.0 does not require an access token to be a JWT.
 
-Trong bài này, kiến trúc chính là opaque access token dạng tham chiếu. Một cách triển khai điển hình lưu phía AS các thông tin liên quan đến token như chủ thể, client, quyền, tài nguyên đích, thời hạn và trạng thái thu hồi.
+In this lesson, the primary architecture is a reference-style opaque access token. A typical implementation stores information associated with the token on the AS side, such as subject, client, permissions, target resource, expiration, and revocation status.
 
-## 2. Phân biệt ba khái niệm độc lập
+## 2. Distinguishing Three Independent Concepts
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ |
+| Concept | Question it answers | Examples |
 |---|---|---|
-| Định dạng | Token có được bên nhận diễn giải trực tiếp không? | Opaque hoặc định dạng JWT |
-| Cách sử dụng | Người gửi cần trình token hay phải chứng minh thêm việc giữ khóa? | Bearer hoặc sender-constrained |
-| Cách kiểm tra | API xác định tính hợp lệ bằng cách nào? | Tra cứu nội bộ, introspection hoặc xác minh cục bộ phù hợp định dạng |
+| Format | Does the recipient directly interpret the token? | Opaque or JWT format |
+| Usage mode | Does the sender only present the token or also prove key possession? | Bearer or sender-constrained |
+| Verification method | How does the API determine validity? | Internal lookup, introspection, or local verification matching the format |
 
-Với bearer token, bên giữ token có thể dùng nó mà không phải chứng minh sở hữu một khóa mật mã riêng. Do đó phải bảo vệ token khi truyền và lưu trữ. Đây là ngữ nghĩa của bearer trong [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html).
+With a bearer token, the party holding the token can use it without proving possession of a separate cryptographic key. Therefore, the token must be protected in transit and storage. This is the bearer semantics in [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html).
 
-Các kết luận cần tránh:
+Conclusions to avoid:
 
-- Không đọc được nội dung không đồng nghĩa với không thể sử dụng token bị đánh cắp.
-- Chuỗi có dạng JWT không đồng nghĩa chữ ký đã hợp lệ.
-- Chọn opaque không tự tạo ra MFA, giới hạn tenant hay quyền ít nhất.
-- Introspection không chỉ dành riêng cho chuỗi ngẫu nhiên; cách API kiểm tra token là một quyết định kiến trúc.
+- Unreadable content does not mean a stolen token cannot be used.
+- A JWT-shaped string does not mean its signature is valid.
+- Choosing opaque does not automatically provide MFA, tenant isolation, or least privilege.
+- Introspection is not restricted to random strings; how an API verifies a token is an architectural decision.
 
-## 3. Luồng truy cập qua introspection
+## 3. Access Flow via Introspection
 
-Token introspection là giao thức để API hỏi AS về trạng thái và metadata của token. Endpoint phải được bảo vệ; API cần được phép thực hiện truy vấn. Theo [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html#section-2), phản hồi có trường Boolean `active`; những trường như `scope`, `client_id`, `sub`, `aud`, `iss`, `exp` là tùy chọn trong giao thức cơ sở.
+Token introspection is a protocol for an API to ask the AS about a token's state and metadata. The endpoint must be protected; the API must be authorized to perform the query. According to [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html#section-2), the response contains a Boolean `active` field; fields such as `scope`, `client_id`, `sub`, `aud`, `iss`, and `exp` are optional in the base protocol.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as Authorization Server
-    participant R as API hóa đơn
-    C->>A: Hoàn tất luồng cấp token phù hợp
-    A-->>C: Access token opaque
-    C->>R: Yêu cầu API kèm access token
-    R->>A: Introspection với xác thực của API
-    A-->>R: Trạng thái và metadata được phép công bố
-    R->>R: Kiểm tra quyền và điều kiện nghiệp vụ
-    R-->>C: Dữ liệu hoặc kết quả từ chối
+    participant R as Invoice API
+    C->>A: Complete an appropriate token issuance flow
+    A-->>C: Opaque access token
+    C->>R: API request with access token
+    R->>A: Introspection with API authentication
+    A-->>R: Status and permitted metadata
+    R->>R: Check permissions and business conditions
+    R-->>C: Data or denial result
 ```
 
-Yêu cầu tới API có thể dùng header:
+The API request can use the header:
 
 ```http
 GET /invoices/inv-203 HTTP/1.1
@@ -63,7 +63,7 @@ Host: api.example.org
 Authorization: Bearer ot_demo_R7kQ2mV9xN4cL8sT6pA3
 ```
 
-Phản hồi introspection giả định trong ví dụ:
+Hypothetical introspection response in the example:
 
 ```json
 {
@@ -77,25 +77,25 @@ Phản hồi introspection giả định trong ví dụ:
 }
 ```
 
-Các giá trị trên là dữ liệu minh họa. `exp` là mốc thời gian theo giây Unix, không phải thời lượng sống còn lại. Một phản hồi `active: false` có thể được trả về với HTTP 200; vì vậy HTTP thành công không đủ để kết luận token dùng được.
+The values above are illustrative data. `exp` is a timestamp in Unix seconds, not remaining time-to-live. An `active: false` response can be returned with HTTP 200; therefore HTTP success alone is not enough to conclude the token is usable.
 
-API không lấy URL introspection từ token do người gửi cung cấp. Endpoint và thông tin xác thực cần đến từ cấu hình tin cậy của kết nối. Với hệ thống nhiều AS, phải có cách chọn kết nối được kiểm soát, không gửi thử token đến tùy ý nhiều máy chủ.
+The API must not take the introspection URL from a sender-supplied token. The endpoint and authentication credentials must come from a trusted connection configuration. In multi-AS systems, connection selection must be controlled, rather than spraying a token across arbitrary servers.
 
-## 4. Active chưa phải là được phép làm mọi việc
+## 4. Active Does Not Mean Permitted to Do Everything
 
-Trong ví dụ, `active: true` chỉ là một đầu vào cho quyết định truy cập. Ứng dụng vẫn cần kiểm tra yêu cầu cụ thể. Những câu hỏi sau là thiết kế đề xuất cho API hóa đơn:
+In the example, `active: true` is only one input to the access decision. The application still needs to check the specific request requirements. The following questions represent the proposed design for the invoice API:
 
-1. Token có dành cho API hóa đơn theo hợp đồng với AS không?
-2. Yêu cầu có cần `invoices:read`, và token có scope đó không?
-3. Chủ thể có được xem hóa đơn `inv-203` không?
-4. Hóa đơn có thuộc tenant mà chủ thể được phép truy cập không?
-5. Có điều kiện nghiệp vụ bổ sung như tài khoản bị khóa hoặc hồ sơ đang bị hạn chế không?
+1. Is the token intended for the invoice API under the contract with the AS?
+2. Does the request require `invoices:read`, and does the token have that scope?
+3. Is the subject allowed to view invoice `inv-203`?
+4. Does the invoice belong to a tenant the subject is allowed to access?
+5. Are there additional business conditions such as a locked account or a restricted profile?
 
-Ví dụ, token của `user-42` có quyền đọc hóa đơn nhưng `inv-203` thuộc khách hàng khác. API phải từ chối nếu không có quan hệ truy cập phù hợp. Scope là quyền theo phạm vi đã định nghĩa, không thay thế kiểm tra quyền trên từng đối tượng.
+For example, `user-42`'s token has invoice read permission, but `inv-203` belongs to another customer. The API must deny the request if no valid access relationship exists. Scope is permission within a defined range, not a substitute for per-object authorization checks.
 
-[RFC 9700, mục 2.3](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.3) khuyến nghị giới hạn đặc quyền và tài nguyên đích của access token; resource server phải từ chối token không dành cho mình. Khi introspection không trả về `aud`, kiến trúc vẫn phải có cơ chế xác lập ràng buộc tài nguyên theo hợp đồng với AS. Không được tự hiểu thiếu audience là có quyền gọi mọi API.
+[RFC 9700, Section 2.3](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.3) recommends restricting the privileges and target resources of access tokens; the resource server must reject tokens not intended for it. When introspection does not return `aud`, the architecture must still establish resource binding under the contract with the AS. Never assume missing audience means permission to call any API.
 
-Một mã giả cho tầng ứng dụng:
+Pseudocode for the application layer:
 
 ```text
 context = tokenVerifier.verify(request.accessToken)
@@ -106,123 +106,123 @@ require policy.canReadInvoice(context.principal, invoice)
 return invoice
 ```
 
-`tokenVerifier` ở đây bao gồm việc liên lạc với bên tin cậy, xử lý thời hạn và kiểm tra hợp đồng token. Nó không phải hàm chỉ kiểm tra chuỗi có tồn tại trong cache.
+`tokenVerifier` here includes communicating with the trusted party, handling expiration, and checking the token contract. It is not a function that merely checks whether a string exists in cache.
 
-## 5. Liên hệ với triển khai Java
+## 5. Connection to Java Implementation
 
-Trong Spring Security, Resource Server có hỗ trợ xác thực opaque bearer token bằng introspection: gửi token đến endpoint được cấu hình, kiểm tra `active` và ánh xạ scope thành authority với tiền tố `SCOPE_`. Tài liệu cũng mô tả khả năng dùng introspection cho token có định dạng JWT. Xem [Spring Security: Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html).
+In Spring Security, Resource Server supports validating opaque bearer tokens via introspection: sending the token to a configured endpoint, checking `active`, and mapping scopes into authorities with the `SCOPE_` prefix. The documentation also describes using introspection for JWT-formatted tokens. See [Spring Security: Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html).
 
-Điều này giúp tách hai trách nhiệm:
+This helps separate two responsibilities:
 
-- Cơ chế xác thực token tạo ra principal và các thuộc tính/authority được tin cậy theo cấu hình.
-- Chính sách ứng dụng quyết định principal được thực hiện thao tác nào trên dữ liệu nào.
+- The token authentication mechanism produces a trusted principal and attributes/authorities according to configuration.
+- Application policy decides which actions the principal may perform on which data.
 
-Ví dụ, authority `SCOPE_invoices:read` có thể là điều kiện ở cấp endpoint. Kiểm tra chủ sở hữu hóa đơn và ranh giới tenant vẫn thuộc chính sách truy cập của ứng dụng. Không tự giả định bật hỗ trợ opaque token là đã có đủ mọi kiểm tra nghiệp vụ hoặc audience mong muốn.
+For example, the `SCOPE_invoices:read` authority can serve as an endpoint-level condition. Checking invoice ownership and tenant boundaries still belongs to the application's access policy. Do not assume that enabling opaque token support automatically provides all desired business or audience checks.
 
-## 6. Opaque token và JWT: khác biệt vận hành
+## 6. Opaque Tokens vs. JWTs: Operational Differences
 
-So sánh sau giả định opaque token dạng tham chiếu được introspect, còn JWT access token được API xác minh cục bộ:
+The following comparison assumes reference-style opaque tokens are introspected, whereas JWT access tokens are verified locally by the API:
 
-| Khía cạnh | Opaque dạng tham chiếu | JWT xác minh cục bộ |
+| Aspect | Reference opaque token | Locally verified JWT |
 |---|---|---|
-| Nơi lấy ngữ cảnh token | AS hoặc thành phần tra cứu tin cậy | Claims trong token đã được xác minh |
-| Phụ thuộc khi có yêu cầu | Thường cần tra cứu hoặc cache | Thường không cần introspect từng yêu cầu |
-| Thay đổi trạng thái | Có thể phản ánh qua lần tra cứu mới | Cần cơ chế bổ sung nếu muốn phát hiện trước khi token hết hạn |
-| Thông tin trong chuỗi trình cho API | Thường không lộ trực tiếp metadata | JWT ký thông thường có payload đọc được; ký không phải mã hóa |
-| Gánh nặng vận hành | Độ sẵn sàng, độ trễ và tải của dịch vụ tra cứu | Quản lý trust, khóa và quy tắc xác minh token |
+| Where token context comes from | AS or trusted lookup component | Claims inside the verified token |
+| Per-request dependency | Typically requires lookup or cache | Typically does not require per-request introspection |
+| State changes | Can be reflected on the next lookup | Requires extra mechanisms if detection is needed before expiration |
+| Information in the string sent to API | Usually does not directly expose metadata | Standard signed JWTs have readable payloads; signing is not encryption |
+| Operational burden | Availability, latency, and load of the lookup service | Managing trust, keys, and token verification rules |
 
-[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html) chuẩn hóa một profile JWT access token với claims và quy tắc xác minh tương ứng. JWT không có nghĩa là tự động đáng tin hay được phép truy cập chỉ vì giải mã được payload.
+[RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html) standardizes a JWT access token profile with corresponding claims and verification rules. JWT does not mean automatically trusted or authorized simply because its payload can be decoded.
 
-Không có kết luận chung rằng một định dạng luôn an toàn hoặc nhanh hơn trong mọi hệ thống. Nếu hệ thống cần kiểm soát trạng thái tập trung và có hạ tầng tra cứu ổn định, opaque dạng tham chiếu là một lựa chọn phù hợp để đánh giá. Nếu API cần giảm phụ thuộc trực tuyến, có thể đánh giá mô hình JWT cùng chiến lược thời hạn và thu hồi tương ứng.
+There is no universal conclusion that one format is always safer or faster in every system. If a system requires centralized state control and has stable lookup infrastructure, reference-style opaque tokens are a suitable option to evaluate. If an API needs to reduce online dependencies, a JWT model can be evaluated alongside an appropriate expiration and revocation strategy.
 
-## 7. Cache tạo ra một cửa sổ dữ liệu cũ
+## 7. Caching Creates a Stale-Data Window
 
-Introspection mỗi yêu cầu làm tăng tải và độ trễ. Cache giúp giảm chi phí đó nhưng có thể giữ kết quả hợp lệ sau khi token đã bị thu hồi. RFC 7662 yêu cầu cân nhắc đánh đổi này và không cache vượt thời điểm `exp` nếu phản hồi có trường đó. Xem [RFC 7662, mục 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
+Introspecting every request increases load and latency. Caching reduces that cost but can keep a valid result after a token has been revoked. RFC 7662 requires weighing this trade-off and not caching beyond `exp` if the response includes that field. See [RFC 7662, Section 4](https://www.rfc-editor.org/rfc/rfc7662.html#section-4).
 
-Giả sử một thiết kế chọn TTL cache là 30 giây:
+Suppose a design chooses a 30-second cache TTL:
 
-| Thời điểm | Sự kiện |
+| Time | Event |
 |---|---|
-| 10:00:00 | API introspect, nhận active và cache kết quả |
-| 10:00:05 | AS đánh dấu token bị thu hồi |
-| 10:00:10 | API dùng kết quả cache cũ và có thể vẫn chấp nhận |
-| 10:00:30 | Cache hết hạn; lần kiểm tra mới thấy token không còn active |
+| 10:00:00 | API introspects, receives active, and caches the result |
+| 10:00:05 | AS marks the token as revoked |
+| 10:00:10 | API uses stale cached result and may still accept the token |
+| 10:00:30 | Cache expires; next check sees the token is no longer active |
 
-Trong giả định này, thu hồi tại AS không đồng nghĩa mọi API từ chối ngay lập tức. Đồng bộ trạng thái giữa các nút hoặc thành phần trung gian còn có thể làm thay đổi thời gian quan sát thực tế.
+Under this assumption, revocation at the AS does not mean every API rejects immediately. State synchronization across nodes or intermediaries can also alter the actual observation window.
 
-Một công thức thiết kế minh họa khi biết thời điểm hết hạn:
+An illustrative design formula when expiration time is known:
 
 ```text
 cacheDeadline = min(now + configuredTTL, tokenExpiration)
 ```
 
-Giá trị TTL phải xuất phát từ mục tiêu thu hồi quyền và mức chấp nhận rủi ro, không chỉ từ mong muốn giảm số lần gọi. Với thao tác đặc quyền, có thể cần TTL ngắn hơn hoặc không dùng cache cho quyết định đó.
+The TTL value must derive from revocation goals and risk tolerance, not solely from a desire to reduce call volume. For privileged operations, a shorter TTL or no caching for that decision may be needed.
 
-Khóa cache nên gắn với token và ngữ cảnh kiểm tra như kết nối AS, danh tính API gọi introspection và tài nguyên đích. Không dùng một kết quả lấy cho API A làm bằng chứng mặc định để cấp quyền tại API B.
+Cache keys should be bound to the token and verification context such as AS connection, calling API identity, and target resource. Do not use a result fetched for API A as default proof to grant access at API B.
 
-## 8. Thu hồi token khác với xóa token ở client
+## 8. Token Revocation Differs from Client-Side Token Deletion
 
-[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html) định nghĩa endpoint thu hồi token. Mức tác động đến các token liên quan còn phụ thuộc loại token và chính sách AS; không suy ra rằng thu hồi một token luôn xóa mọi phiên và mọi token của người dùng.
+[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html) defines the token revocation endpoint. The impact on related tokens still depends on token type and AS policy; do not infer that revoking one token always clears every session and every token of the user.
 
-Với hệ thống minh họa, cần phân biệt:
+For the illustrative system, distinguish:
 
-| Thao tác | Điều nó trực tiếp thay đổi |
+| Action | What it directly changes |
 |---|---|
-| Xóa token khỏi một thiết bị | Bản sao token ở thiết bị đó |
-| Thu hồi access token tại AS | Trạng thái mà AS dùng để đánh giá token |
-| Thu hồi refresh token hoặc grant | Khả năng tiếp tục lấy token theo chính sách tương ứng |
-| Đóng phiên ứng dụng | Phiên do ứng dụng quản lý |
-| Khóa tài khoản và thu hồi quyền | Trạng thái danh tính và chính sách; cần được truyền tới các điểm thực thi |
+| Deleting token from one device | The copy of the token on that device |
+| Revoking access token at the AS | The state the AS uses to evaluate the token |
+| Revoking refresh token or grant | Ability to continue obtaining tokens per corresponding policy |
+| Closing application session | The session managed by the application |
+| Locking account and revoking permissions | Identity and policy state; must propagate to enforcement points |
 
-Nếu kẻ khác đã sao chép bearer token, việc client xóa bản của mình không thu hồi được bản đã bị sao chép. Quy trình offboarding vì thế cần xác định rõ sẽ cập nhật những trạng thái nào, khi nào API nhận biết và những phiên nào còn tồn tại.
+If someone else has already copied a bearer token, the client deleting its own copy does not revoke the copied token. An offboarding process therefore must specify clearly which states are updated, when APIs learn about them, and which sessions remain.
 
-## 9. Thiết kế kho token và bảo vệ token
+## 9. Token Store Design and Token Protection
 
-Đối với opaque token dạng tham chiếu tự triển khai, một phương án là sinh giá trị bằng bộ sinh số ngẫu nhiên mật mã và ánh xạ sang bản ghi phía máy chủ. Chẳng hạn, đội thiết kế có thể chọn đầu vào ngẫu nhiên 256 bit rồi mã hóa base64url; đây là ví dụ lựa chọn kỹ thuật, không phải quy định chung cho mọi opaque token.
+For a self-implemented reference-style opaque token, one approach is generating a value with a cryptographic random number generator and mapping it to a server-side record. For instance, a design team might choose a 256-bit random input encoded with base64url; this is an example technical choice, not a universal rule for all opaque tokens.
 
-Các nguyên tắc thiết kế đề xuất:
+Recommended design principles:
 
-- Không ghép token từ mã người dùng, số thứ tự hay thời gian dễ dự đoán.
-- Bản ghi cần thể hiện rõ loại token, tài nguyên, quyền, thời hạn và trạng thái.
-- Nếu chỉ cần tra cứu đối chiếu, cân nhắc lưu digest hoặc HMAC thay vì token thô; vẫn phải bảo vệ cơ sở dữ liệu và khóa HMAC nếu có.
-- Không ghi token thô vào log, trace, thông báo lỗi hay nhãn metric.
-- Giới hạn số lượng và kích thước đầu vào để tránh biến tra cứu token thành nguồn gây cạn tài nguyên.
+- Do not construct tokens from user IDs, sequence numbers, or predictable timestamps.
+- Records must clearly indicate token type, resource, permissions, expiration, and status.
+- If only lookup matching is needed, consider storing a digest or HMAC instead of the raw token; the database and any HMAC key must still be protected.
+- Do not write raw tokens into logs, traces, error messages, or metric labels.
+- Limit input count and size to prevent token lookups from becoming a resource-exhaustion vector.
 
-Digest trong kho không làm token đang lưu tại client mất khả năng bị sử dụng khi lộ. Tương tự, HTTPS bảo vệ quá trình truyền nhưng không sửa được việc ứng dụng chủ động đưa token vào báo cáo lỗi. RFC 6750 khuyến nghị dùng header Authorization và mô tả rủi ro token trong URI, nơi dễ bị lưu vào log. Xem [RFC 6750, mục 2 và 5](https://www.rfc-editor.org/rfc/rfc6750.html).
+Storing a digest in the store does not render a token stored on a client unusable if leaked. Similarly, HTTPS protects transit but does not fix an application actively placing tokens into error reports. RFC 6750 recommends using the Authorization header and describes the risks of tokens in URIs, where they easily end up in logs. See [RFC 6750, Sections 2 and 5](https://www.rfc-editor.org/rfc/rfc6750.html).
 
-## 10. Xử lý lỗi mà không cấp quyền ngoài ý muốn
+## 10. Handling Errors Without Granting Unintended Access
 
-Đây là chính sách vận hành đề xuất cho API hóa đơn:
+Here is a recommended operational policy for the invoice API:
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling approach |
 |---|---|
-| Introspection trả `active: false` | Từ chối token; không tự suy đoán quyền từ phần khác của chuỗi |
-| Token active nhưng thiếu scope | Từ chối thao tác theo chính sách phân quyền |
-| Token dành cho API khác | Từ chối yêu cầu tại API hóa đơn |
-| Timeout, lỗi TLS hoặc phản hồi hỏng | Không coi là active; phân biệt sự cố hạ tầng với token không hợp lệ trong quan sát vận hành |
-| Credential introspection của API hết hiệu lực | Xử lý lỗi cấu hình và luân chuyển credential, không bỏ qua xác minh |
-| Cache đã hết hạn mà AS chưa phục hồi | Không tự kéo dài cache vô hạn để cho truy cập |
+| Introspection returns `active: false` | Reject the token; do not infer permissions from other parts of the string |
+| Token is active but lacks scope | Deny the operation per authorization policy |
+| Token is intended for another API | Reject the request at the invoice API |
+| Timeout, TLS error, or malformed response | Do not treat as active; distinguish infrastructure incidents from invalid tokens in observability |
+| API's introspection credential expired | Handle configuration error and credential rotation; do not bypass verification |
+| Cache expired while AS has not recovered | Do not extend cache indefinitely to allow access |
 
-Fail closed trong tình huống không thể xác minh có nghĩa là không mở quyền ngoài chính sách. Nó không bắt buộc hệ thống phải trả cùng một mã HTTP cho lỗi xác thực và lỗi phụ thuộc dịch vụ. API nên có phản hồi phù hợp và telemetry giúp vận hành phân biệt được nguyên nhân, đồng thời không để lộ token.
+Failing closed when verification is not possible means not opening access outside policy. It does not require the system to return the same HTTP status code for authentication errors and dependency failures. The API should return appropriate responses and telemetry helping operations distinguish the cause while avoiding token leakage.
 
-Những chỉ số hữu ích gồm độ trễ introspection, tỷ lệ timeout, tỷ lệ inactive, cache hit và độ trễ thu hồi quan sát được. Không đưa giá trị token vào nhãn để tránh rò rỉ và số lượng nhãn tăng không kiểm soát.
+Useful metrics include introspection latency, timeout rate, inactive rate, cache hit rate, and observed revocation delay. Do not put token values into labels to avoid leaks and unbounded label cardinality.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Một token không decode được thành JSON có chắc là không hợp lệ không?**
+**Is a token that cannot be decoded into JSON necessarily invalid?**
 
-Không. Với opaque access token, API phải dùng cơ chế kiểm tra đã thỏa thuận với AS. Khả năng decode không phải bằng chứng về tính hợp lệ.
+No. With an opaque access token, the API must use the verification mechanism agreed with the AS. Decodability is not proof of validity.
 
-**Token active và có `invoices:read` có được đọc mọi hóa đơn không?**
+**Can an active token with `invoices:read` read every invoice?**
 
-Không. Trong thiết kế ví dụ, còn phải kiểm tra tài nguyên đích, tenant và quyền trên hóa đơn cụ thể.
+No. In the example design, target resource, tenant, and permissions on the specific invoice must also be checked.
 
-**AS đã thu hồi token nhưng API vẫn cho dùng trong vài giây. Có thể kiểm tra gì?**
+**The AS revoked a token, yet the API still accepts it for a few seconds. What can be checked?**
 
-Kiểm tra cache introspection, thời gian hết hạn cache và cách đồng bộ trạng thái. Đối chiếu mục tiêu thu hồi của hệ thống với hành vi đo được, không chỉ với trạng thái tại một nút AS.
+Check introspection caching, cache expiration time, and state synchronization. Compare the system's revocation target against measured behavior, not just the state on one AS node.
 
-**Opaque access token và refresh token có phải là cùng một loại không?**
+**Are an opaque access token and a refresh token the same type?**
 
-Không. Opaque mô tả cách nhìn nhận định dạng; access token và refresh token có mục đích khác nhau. Refresh token được dùng với AS để lấy access token, không trình cho API nghiệp vụ thay access token, theo [RFC 6749, mục 1.5](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.5).
+No. Opaque describes how the format is viewed; access tokens and refresh tokens serve different purposes. A refresh token is used with the AS to obtain access tokens, not presented to business APIs instead of an access token, per [RFC 6749, Section 1.5](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.5).
 
-Điểm cần giữ khi thiết kế là: chuỗi token chỉ là phương tiện mang quyền truy cập. Cơ chế xác minh, hợp đồng metadata, chính sách phân quyền và vòng đời thu hồi mới quyết định API có cho đúng chủ thể thực hiện đúng thao tác hay không.
+The key point to keep when designing is: a token string is only a carrier of access rights. The verification mechanism, metadata contract, authorization policy, and revocation lifecycle are what decide whether an API lets the right subject perform the right action.

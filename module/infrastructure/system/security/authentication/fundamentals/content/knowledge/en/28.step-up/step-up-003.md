@@ -1,125 +1,125 @@
 # Re-authentication
 
-## 1. Re-authentication là gì?
+## 1. What is re-authentication?
 
-**Re-authentication (xác thực lại)** là việc yêu cầu người dùng chứng minh lại quyền kiểm soát credential sau khi một phiên đăng nhập đã được tạo. Hệ thống thực hiện bước này khi cần bằng chứng xác thực mới hơn, chẳng hạn trước khi đổi thông tin bảo mật, xem dữ liệu nhạy cảm, thêm passkey, thay đổi phương thức recovery hoặc thực hiện thao tác có tác động lớn.
+**Re-authentication** is the practice of requiring a user to prove control of a credential again after a login session has already been established. The system performs this step when fresher authentication evidence is needed, such as before changing security information, viewing sensitive data, adding a passkey, modifying recovery methods, or executing a high-impact operation.
 
-Khi đăng nhập ban đầu, ứng dụng thường tạo session để người dùng không phải nhập credential ở mọi request. Session có thể tồn tại trong nhiều phút hoặc nhiều giờ. Trong thời gian đó, thiết bị có thể bị bỏ quên, session cookie có thể bị đánh cắp hoặc người đang sử dụng máy có thể không còn là chủ tài khoản. Re-authentication tạo một điểm kiểm tra mới trước khi tiếp tục thao tác nhạy cảm.
+During initial login, an application typically creates a session so the user does not have to enter credentials on every request. A session may persist for minutes or hours. During that window, a device might be left unattended, a session cookie could be stolen, or the person using the machine might no longer be the account owner. Re-authentication establishes a fresh checkpoint before continuing sensitive operations.
 
-Ví dụ: nhân viên đã đăng nhập cổng doanh nghiệp bằng passkey từ đầu buổi sáng. Buổi chiều, họ muốn thay đổi tài khoản nhận lương. Ứng dụng yêu cầu xác thực lại bằng passkey hoặc phương thức step-up đã được tổ chức phê duyệt, rồi mới cho phép thay đổi.
+Example: an employee logged into a corporate portal using a passkey earlier in the morning. In the afternoon, they want to change their payroll deposit account. The application requires re-authentication with a passkey or an organization-approved step-up method before allowing the change.
 
-Re-authentication không nhất thiết là đăng xuất rồi đăng nhập lại toàn bộ ứng dụng. Nó có thể là một challenge mới trong session hiện tại, một lần xác thực mới tại Identity Provider (IdP) hoặc một bước xác minh bổ sung. Điều quan trọng là server phải xác minh được bằng chứng mới, gắn nó với đúng session và thao tác, rồi áp dụng chính sách quyền tương ứng.
+Re-authentication does not necessarily mean logging out and logging back into the entire application. It can be a fresh challenge within the current session, a fresh authentication at an Identity Provider (IdP), or an additional verification step. What matters is that the server verifies the new evidence, binds it to the exact session and operation, and then enforces the corresponding permission policy.
 
-## 2. Re-authentication, initial authentication và step-up khác nhau thế nào?
+## 2. How do re-authentication, initial authentication, and step-up differ?
 
-Các thuật ngữ này có quan hệ nhưng không đồng nghĩa:
+These terms are related but not synonymous:
 
-| Khái niệm | Mục tiêu | Ví dụ |
+| Concept | Goal | Example |
 | --- | --- | --- |
-| **Initial authentication** | Tạo bằng chứng đăng nhập để bắt đầu session. | Đăng nhập bằng passkey. |
-| **Re-authentication** | Xác minh lại người dùng sau một khoảng thời gian hoặc trước một hành động. | Yêu cầu passkey assertion mới trước khi đổi email recovery. |
-| **Step-up authentication** | Nâng mức bảo đảm của lần xác thực/session để đáp ứng policy cao hơn. | Session ban đầu dùng password được yêu cầu thêm security key. |
-| **Authorization** | Quyết định chủ thể có được phép thực hiện hành động trên tài nguyên cụ thể không. | Kiểm tra người dùng có quyền sửa tài khoản nhận lương hay không. |
-| **Session renewal** | Gia hạn hoặc cấp lại session/token theo cơ chế hệ thống. | Refresh access token. |
+| **Initial authentication** | Create login evidence to start a session. | Logging in with a passkey. |
+| **Re-authentication** | Re-verify the user after some time or before an action. | Requiring a new passkey assertion before changing recovery email. |
+| **Step-up authentication** | Elevate the assurance level of authentication/session to meet a higher policy. | A session initially authenticated with a password is required to add a security key. |
+| **Authorization** | Decide whether a principal is permitted to perform an action on a specific resource. | Checking whether the user has permission to edit the payroll account. |
+| **Session renewal** | Extend or reissue a session/token per system mechanism. | Refreshing an access token. |
 
-Re-authentication có thể dùng cùng phương thức đã dùng lúc đăng nhập hoặc dùng một phương thức mạnh hơn. Nếu chỉ cần chứng minh người dùng vẫn đang kiểm soát credential, xác thực lại bằng cùng passkey có thể đủ. Nếu hành động đòi hỏi mức bảo đảm cao hơn, policy cần step-up bằng phương thức hoặc ngữ cảnh xác thực mạnh hơn.
+Re-authentication can use the same method used at login or a stronger method. If only proving the user still controls the credential is needed, re-authenticating with the same passkey may suffice. If the action demands a higher assurance level, policy requires step-up via a stronger method or authentication context.
 
-**Refresh token không tự chứng minh người dùng vừa xác thực lại.** Việc cấp access token mới từ refresh token thường không có tương tác người dùng và không làm mới thời điểm xác thực ban đầu. Tương tự, mở lại một trang, nhập lại mật khẩu chỉ ở giao diện hoặc bấm nút xác nhận không phải bằng chứng re-authentication nếu server không xác minh một challenge mới.
+**Token refresh does not prove the user just re-authenticated.** Issuing a new access token from a refresh token usually involves no user interaction and does not refresh the original authentication timestamp. Similarly, reopening a page, entering a password only in the UI, or clicking a confirmation button is not evidence of re-authentication unless the server verifies a fresh challenge.
 
-## 3. Vì sao cần xác thực lại?
+## 3. Why is re-authentication needed?
 
-Session giúp trải nghiệm thuận tiện nhưng tạo ra một khoảng thời gian mà ứng dụng dựa vào bằng chứng xác thực đã xảy ra trong quá khứ. Re-authentication thu hẹp khoảng thời gian đó cho những hành động có rủi ro cao.
+Sessions provide a convenient experience but create a window during which the application relies on past authentication evidence. Re-authentication narrows that window for high-risk actions.
 
-Các mục tiêu chính:
+Primary objectives:
 
-- **Giảm rủi ro session bị chiếm:** người lấy được session cookie không nhất thiết có credential cần để xác thực lại.
-- **Kiểm tra sự hiện diện của chủ thể:** yêu cầu một tương tác mới trước hành động nhạy cảm.
-- **Nâng mức bảo đảm:** yêu cầu phương thức chống phishing hoặc xác minh người dùng cục bộ khi policy cần.
-- **Giảm tác động của thiết bị dùng chung:** session còn mở không đồng nghĩa người đang ngồi trước thiết bị là chủ tài khoản.
-- **Tạo bằng chứng gần thời điểm giao dịch:** hỗ trợ kiểm soát thao tác quan trọng, dù re-authentication đơn thuần không chứng minh người dùng đã hiểu hoặc đồng ý với mọi chi tiết giao dịch.
-- **Tuân thủ chính sách:** đáp ứng yêu cầu về thời gian xác thực tối đa, phân tách nhiệm vụ hoặc kiểm soát truy cập đặc quyền.
+- **Reduce session hijacking risk:** someone who acquires a session cookie does not necessarily hold the credential needed to re-authenticate.
+- **Verify principal presence:** require fresh interaction prior to a sensitive action.
+- **Elevate assurance:** require phishing-resistant methods or local user verification when policy demands it.
+- **Mitigate shared-device exposure:** an open session does not guarantee the person sitting at the device is still the account owner.
+- **Produce timely evidence:** support control over critical operations, even though plain re-authentication alone does not prove the user understood or agreed to every transaction detail.
+- **Policy compliance:** satisfy requirements regarding maximum authentication age, separation of duties, or privileged access controls.
 
-Re-authentication không loại bỏ XSS, malware hoặc session theft. Nếu attacker điều khiển trình duyệt đang có session, họ có thể gây ra nhiều hành động thay người dùng. Nếu attacker cũng kiểm soát credential hoặc kênh recovery, bước xác thực lại có thể bị vượt qua. Vì vậy cần kết hợp session security, authorization, chống phishing, giám sát và thu hồi.
+Re-authentication does not eliminate XSS, malware, or session theft. If an attacker controls a browser holding an active session, they may trigger many actions on the user's behalf. If an attacker also controls the credential or recovery channel, the re-authentication step could be bypassed. Therefore, it must be combined with session security, authorization, phishing protection, monitoring, and revocation.
 
-## 4. Khi nào nên yêu cầu re-authentication?
+## 4. When should re-authentication be required?
 
-Policy nên dựa trên mức độ nhạy cảm và hậu quả của hành động, không chỉ dựa trên một bộ đếm thời gian chung.
+Policies should be based on the sensitivity and consequences of the action, not merely a generic timer.
 
-| Hành động | Chính sách có thể áp dụng |
+| Action | Applicable policy options |
 | --- | --- |
-| Xem trang thông tin thông thường | Dùng session hiện tại trong thời hạn bình thường. |
-| Xem thông tin cá nhân hoặc tài chính nhạy cảm | Yêu cầu xác thực gần đây hoặc step-up theo mức rủi ro. |
-| Đổi mật khẩu, email hoặc số điện thoại recovery | Re-authentication bằng factor độc lập, sau đó thông báo thay đổi. |
-| Thêm hoặc xóa passkey/security key | Re-authentication mạnh; đánh giá việc xóa factor cuối cùng. |
-| Tạo API key hoặc certificate mới | Step-up, giới hạn scope và audit. |
-| Thay đổi quyền quản trị hoặc phân quyền người dùng | Step-up và có thể yêu cầu phê duyệt độc lập. |
-| Chuyển tiền hoặc xác nhận giao dịch giá trị cao | Re-authentication/step-up cộng xác nhận giao dịch theo policy. |
-| Thu hồi mọi session hoặc thay đổi recovery | Xác thực mạnh, có thể thêm kiểm soát ngoài băng. |
+| Viewing routine information pages | Use current session within normal lifetime. |
+| Viewing sensitive personal or financial information | Require recent authentication or step-up by risk level. |
+| Changing password, recovery email, or recovery phone | Re-authentication via independent factor, followed by change notification. |
+| Adding or removing a passkey/security key | Strong re-authentication; evaluate removal of the last factor. |
+| Creating a new API key or certificate | Step-up, scope limits, and auditing. |
+| Modifying admin privileges or user roles | Step-up and potentially independent approval. |
+| Transferring funds or confirming high-value transactions | Re-authentication/step-up plus transaction confirmation per policy. |
+| Revoking all sessions or changing recovery | Strong authentication, potentially adding out-of-band controls. |
 
-Các trigger khác có thể gồm session đã quá tuổi, thiết bị thay đổi đáng kể, dấu hiệu đăng nhập bất thường, hành động từ vị trí/risk context khác thường hoặc phát hiện credential/session có nguy cơ bị lộ.
+Other triggers may include an aged session, significant device changes, anomalous login indicators, actions from unusual locations/risk contexts, or detection of potential credential/session exposure.
 
-Không nên yêu cầu xác thực lại cho mọi thao tác nhỏ. Nếu người dùng phải liên tục xác minh, họ có thể tìm cách né quy trình, chấp nhận prompt một cách máy móc hoặc chọn phương thức dự phòng yếu hơn. Mỗi trigger cần có lý do và mức bảo đảm cụ thể.
+Do not require re-authentication for every minor operation. If users must constantly re-verify, they may seek workarounds, approve prompts mechanically, or fall back to weaker methods. Every trigger needs a specific rationale and assurance requirement.
 
-## 5. Freshness và assurance là hai chiều khác nhau
+## 5. Freshness and assurance are two distinct dimensions
 
-Một policy re-authentication thường cần đánh giá ít nhất hai câu hỏi:
+A re-authentication policy typically evaluates at least two questions:
 
-1. **Freshness:** bằng chứng xác thực gần đây đến mức nào?
-2. **Assurance:** phương thức và ngữ cảnh xác thực có đáp ứng mức bảo đảm cần thiết không?
+1. **Freshness:** how recent is the authentication evidence?
+2. **Assurance:** do the authentication method and context meet the required level of confidence?
 
-Một người có thể vừa xác thực bằng mật khẩu cách đây 30 giây. Bằng chứng đó mới, nhưng có thể không đủ mạnh cho hành động đòi hỏi chống phishing. Ngược lại, một passkey mạnh được dùng từ hôm trước có thể có assurance tốt nhưng không còn đủ mới cho thao tác đặc quyền.
+Someone might have authenticated with a password 30 seconds ago. That evidence is fresh, yet may be insufficient for an action requiring phishing resistance. Conversely, a strong passkey used the day before may carry good assurance but is no longer fresh enough for a privileged operation.
 
-| Tình huống | Freshness | Assurance | Kết quả có thể |
+| Scenario | Freshness | Assurance | Possible outcome |
 | --- | --- | --- | --- |
-| Password vừa nhập | Cao | Phụ thuộc mật khẩu và policy; dễ bị phishing hơn passkey. | Đủ cho một số thao tác, chưa chắc đủ cho thao tác đặc quyền. |
-| Passkey với user verification vừa hoàn tất | Cao | Có thể cao và chống phishing theo WebAuthn. | Phù hợp nhiều hành động nhạy cảm nếu policy chấp nhận. |
-| Session được refresh bằng refresh token | Không làm mới xác thực người dùng | Không tăng assurance | Không đáp ứng yêu cầu re-authentication chỉ bằng việc refresh. |
-| Passkey đã dùng từ lâu | Thấp theo giới hạn thời gian | Phương thức vẫn có thể mạnh | Có thể cần assertion mới. |
-| OTP vừa nhập | Cao | Phụ thuộc loại OTP và rủi ro phishing/relay | Có thể chưa đủ cho hành động cần phishing resistance. |
+| Password just entered | High | Depends on password and policy; more phishable than passkeys. | Sufficient for some actions, not necessarily for privileged ones. |
+| Passkey with user verification just completed | High | Can be high and phishing-resistant per WebAuthn. | Suitable for many sensitive actions if accepted by policy. |
+| Session refreshed via refresh token | Does not refresh user authentication | Does not increase assurance | Does not satisfy re-authentication via refresh alone. |
+| Passkey used long ago | Low relative to time limit | Method may still be strong | May require a new assertion. |
+| OTP just entered | High | Depends on OTP type and phishing/relay risk | May be insufficient for actions needing phishing resistance. |
 
-Policy nên biểu diễn riêng thời gian xác thực tối đa và mức assurance yêu cầu. Không dùng một trường `last_activity_at` để đại diện cho cả hai.
+Policies should represent maximum authentication age and required assurance separately. Do not use a single `last_activity_at` field to represent both.
 
-## 6. Thiết kế freshness policy
+## 6. Designing a freshness policy
 
-Một cách phổ biến là đặt **maximum authentication age**: thời gian tối đa kể từ lần xác thực thực sự gần nhất mà một hành động được phép tiếp tục.
+A common approach is setting a **maximum authentication age**: the maximum elapsed time since the last genuine authentication for which an action may proceed.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-Đọc thông tin hồ sơ:
-  max_auth_age = 8 giờ
+Reading profile information:
+  max_auth_age = 8 hours
 
-Đổi phương thức recovery:
-  max_auth_age = 5 phút
+Changing recovery method:
+  max_auth_age = 5 minutes
   required_assurance = phishing-resistant
 
-Thay đổi quyền quản trị:
-  max_auth_age = 2 phút
-  required_assurance = hardware-backed hoặc policy tương đương
+Modifying admin permissions:
+  max_auth_age = 2 minutes
+  required_assurance = hardware-backed or policy equivalent
 ~~~
 
-Các con số chỉ là ví dụ, không phải ngưỡng bắt buộc. Tổ chức cần chọn theo rủi ro, độ nhạy cảm, loại thiết bị và tiêu chuẩn áp dụng.
+These numbers are examples, not mandatory thresholds. Organizations must choose according to risk, sensitivity, device type, and applicable standards.
 
-Server nên lưu ít nhất:
+The server should store at least:
 
-- `auth_time`: thời điểm xác thực người dùng thực sự được thực hiện và xác minh.
-- `last_reauth_at`: thời điểm server chấp nhận một lần re-authentication cho session.
-- `auth_method` hoặc `amr`: phương thức đã được sử dụng nếu có dữ liệu đáng tin.
-- `acr`/assurance level: ngữ cảnh hoặc mức bảo đảm do issuer xác nhận, nếu có.
-- `session_created_at` và `last_activity_at`: thời điểm tạo session và hoạt động gần nhất.
-- `credential_id` hoặc authentication event ID nếu cần truy vết factor đã dùng.
+- `auth_time`: timestamp when user authentication actually occurred and was verified.
+- `last_reauth_at`: timestamp when the server accepted a re-authentication for the session.
+- `auth_method` or `amr`: method used if trustworthy data is available.
+- `acr`/assurance level: context or assurance level confirmed by the issuer, if available.
+- `session_created_at` and `last_activity_at`: session creation and most recent activity timestamps.
+- `credential_id` or authentication event ID if factor traceability is needed.
 
-Thời điểm phải do server xác minh hoặc lấy từ token/assertion đã được xác minh. Không tin `auth_time`, `last_reauth_at` hoặc assurance level do browser gửi trong request body.
+Timestamps must be verified by the server or derived from verified tokens/assertions. Never trust `auth_time`, `last_reauth_at`, or assurance levels submitted by the browser in a request body.
 
-## 7. Re-authentication qua OpenID Connect
+## 7. Re-authentication via OpenID Connect
 
-Với ứng dụng dùng OpenID Connect (OIDC), Relying Party (RP) có thể yêu cầu OpenID Provider (OP) xác thực người dùng lại thay vì chỉ sử dụng session SSO hiện có.
+For applications using OpenID Connect (OIDC), a Relying Party (RP) can ask an OpenID Provider (OP) to re-authenticate the user rather than simply reusing an existing SSO session.
 
-### 7.1. Tham số `max_age`
+### 7.1. The `max_age` parameter
 
-OIDC định nghĩa tham số `max_age` trong Authentication Request. Giá trị là số giây tối đa kể từ lần xác thực chủ động của người dùng. Nếu thời gian kể từ lần xác thực đó vượt quá `max_age`, OP phải chủ động xác thực lại người dùng. Khi RP yêu cầu `max_age`, ID Token phải có claim `auth_time` để RP đánh giá thời điểm xác thực.
+OIDC defines the `max_age` parameter in the Authentication Request. Its value is the maximum number of seconds since the user's last active authentication. If the elapsed time exceeds `max_age`, the OP must actively re-authenticate the user. When the RP requests `max_age`, the ID Token must include the `auth_time` claim so the RP can evaluate the authentication timestamp.
 
-Ví dụ yêu cầu xác thực không cũ hơn 5 phút:
+Example requesting authentication no older than 5 minutes:
 
 ~~~http
 GET /authorize?
@@ -134,17 +134,17 @@ GET /authorize?
   code_challenge_method=S256
 ~~~
 
-`max_age=0` tương đương yêu cầu xác thực ngay theo quy tắc OIDC. RP vẫn phải xác minh ID Token và kiểm tra `auth_time`; không chỉ tin việc browser đã được chuyển qua trang đăng nhập.
+`max_age=0` is equivalent to requesting immediate authentication per OIDC rules. The RP must still verify the ID Token and check `auth_time`; do not merely trust that the browser was routed through a login page.
 
-### 7.2. Tham số `prompt=login`
+### 7.2. The `prompt=login` parameter
 
-`prompt=login` yêu cầu OP hiển thị luồng đăng nhập và chủ động xác thực người dùng, ngay cả khi OP có thể đang giữ session SSO. Đây là tín hiệu yêu cầu tương tác xác thực mới.
+`prompt=login` instructs the OP to display the login flow and actively authenticate the user, even if the OP holds an active SSO session. This signals a request for fresh authentication interaction.
 
-Tuy nhiên, prompt hiển thị không tự chứng minh người dùng đã dùng phương thức đủ mạnh. RP cần kiểm tra kết quả xác thực, `auth_time` và assurance context nếu hành động có yêu cầu cụ thể. Nếu OP chỉ yêu cầu nhập lại một mật khẩu dễ bị phishing, kết quả có thể mới nhưng chưa đáp ứng policy chống phishing.
+However, displaying a prompt does not inherently prove the user used a sufficiently strong method. The RP must check the authentication outcome, `auth_time`, and assurance context if the action has specific requirements. If the OP only asks to re-enter a phishable password, the result may be fresh yet fail a phishing-resistant policy.
 
-### 7.3. Kiểm tra `auth_time`, `acr` và `amr`
+### 7.3. Verifying `auth_time`, `acr`, and `amr`
 
-Sau callback, RP phải xác minh ID Token theo OIDC: chữ ký, issuer, audience, thời hạn, nonce và các kiểm tra liên quan. Khi dùng `max_age`, RP đọc `auth_time` đã được xác minh và so với đồng hồ server:
+After the callback, the RP must verify the ID Token per OIDC: signature, issuer, audience, expiration, nonce, and related checks. When using `max_age`, the RP reads the verified `auth_time` and compares it against server clock:
 
 ~~~text
 now = server_time()
@@ -155,113 +155,113 @@ accept only if:
   auth_age <= required_max_age + allowed_clock_skew
 ~~~
 
-`acr` (Authentication Context Class Reference) có thể cho biết ngữ cảnh/mức xác thực mà OP khẳng định. RP có thể yêu cầu một giá trị qua `acr_values`, nhưng phải kiểm tra `acr` thực tế được trả về có nằm trong các mức chấp nhận hay không.
+`acr` (Authentication Context Class Reference) can indicate the authentication context/level asserted by the OP. The RP can request a value via `acr_values`, but must verify whether the actually returned `acr` falls within acceptable levels.
 
-`amr` (Authentication Methods References) có thể mô tả phương thức đã dùng, ví dụ password, OTP hoặc phương thức khác theo hệ thống. Giá trị và cách diễn giải cần theo profile/issuer đã thỏa thuận; không tự suy ra một mức assurance chỉ từ một chuỗi `amr` không được kiểm chứng.
+`amr` (Authentication Methods References) can describe methods used, such as password, OTP, or others depending on the system. Values and interpretation must follow the agreed profile/issuer; do not infer an assurance level solely from an unverified `amr` string.
 
-Không phải mọi OP đều hỗ trợ cùng mức `acr` hoặc `amr`. Nếu OP không thể đáp ứng mức yêu cầu, RP nên từ chối hành động nhạy cảm hoặc đưa ra phương án được policy phê duyệt, thay vì âm thầm hạ yêu cầu.
+Not all OPs support the same `acr` or `amr` levels. If the OP cannot satisfy the required level, the RP should deny the sensitive action or offer a policy-approved option, rather than silently lowering requirements.
 
-### 7.4. Luồng OIDC re-authentication
+### 7.4. OIDC re-authentication flow
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant RP as Ứng dụng / RP
+    participant U as User
+    participant RP as Application / RP
     participant OP as OpenID Provider
-    U->>RP: Chọn thao tác nhạy cảm
-    RP->>RP: Kiểm tra auth_time và assurance hiện tại
-    RP-->>U: Chuyển tới OP với max_age / prompt=login
-    U->>OP: Xác thực lại theo policy của OP
+    U->>RP: Select sensitive operation
+    RP->>RP: Check current auth_time and assurance
+    RP-->>U: Redirect to OP with max_age / prompt=login
+    U->>OP: Re-authenticate per OP policy
     OP-->>RP: Authorization response / code
-    RP->>OP: Đổi code bằng PKCE
+    RP->>OP: Exchange code with PKCE
     OP-->>RP: Token response + ID Token
-    RP->>RP: Xác minh ID Token, auth_time và acr/amr
-    RP->>RP: Gắn kết quả với session và hành động đang chờ
-    RP-->>U: Tiếp tục hoặc từ chối thao tác
+    RP->>RP: Verify ID Token, auth_time, and acr/amr
+    RP->>RP: Bind result to session and pending action
+    RP-->>U: Continue or deny operation
 ~~~
 
-RP phải giữ `state` và ràng buộc callback với session/flow đã bắt đầu. Dùng PKCE cho Authorization Code Flow và `nonce` khi áp dụng OIDC authentication. Không chấp nhận callback chỉ vì có `code` hoặc `state` hợp lệ mà bỏ qua việc xác minh token.
+The RP must maintain `state` and bind the callback to the initiated session/flow. Use PKCE for Authorization Code Flow and `nonce` when applying OIDC authentication. Never accept a callback simply because `code` or `state` is valid while skipping token verification.
 
-## 8. Re-authentication trong SAML 2.0
+## 8. Re-authentication in SAML 2.0
 
-Với SAML 2.0, Service Provider (SP) có thể gửi `AuthnRequest` với thuộc tính `ForceAuthn="true"` để yêu cầu Identity Provider thực hiện xác thực trực tiếp thay vì chỉ dựa vào session đăng nhập hiện có.
+In SAML 2.0, a Service Provider (SP) can send an `AuthnRequest` with `ForceAuthn="true"` to instruct the Identity Provider to perform direct authentication rather than relying on an existing login session.
 
-SP cũng có thể yêu cầu một ngữ cảnh xác thực qua `RequestedAuthnContext` và `AuthnContextClassRef`, tùy thỏa thuận giữa SP và IdP. Sau khi nhận `Response`, SP cần xác minh chữ ký, issuer, audience, destination, thời gian, `InResponseTo` và điều kiện hiệu lực. Nếu policy dựa vào độ mới, SP cần kiểm tra `AuthnInstant` trong `AuthnStatement`; nếu dựa vào mức assurance, cần kiểm tra `AuthnContext` thực tế được trả về.
+The SP can also request an authentication context via `RequestedAuthnContext` and `AuthnContextClassRef`, subject to agreement between SP and IdP. Upon receiving the `Response`, the SP must verify signature, issuer, audience, destination, timestamps, `InResponseTo`, and validity conditions. If policy relies on freshness, the SP must check `AuthnInstant` in `AuthnStatement`; if relying on assurance level, it must check the actual `AuthnContext` returned.
 
-`ForceAuthn` yêu cầu IdP xác thực lại theo giao thức, nhưng không tự đảm bảo phương thức được dùng là passkey, MFA hoặc phishing-resistant. SP và IdP phải thống nhất ngữ nghĩa `AuthnContext` và cách xác minh kết quả.
+`ForceAuthn` instructs the IdP to re-authenticate per protocol, but does not guarantee the method used was a passkey, MFA, or phishing-resistant. The SP and IdP must agree on `AuthnContext` semantics and verification procedures.
 
-## 9. Re-authentication trực tiếp bằng passkey/WebAuthn
+## 9. Direct re-authentication with passkey/WebAuthn
 
-Ứng dụng có thể yêu cầu một WebAuthn assertion mới trong session hiện tại. Browser gọi `navigator.credentials.get()` với challenge mới; authenticator dùng credential đã đăng ký để tạo assertion.
+An application can request a fresh WebAuthn assertion within the current session. The browser calls `navigator.credentials.get()` with a new challenge; the authenticator uses a registered credential to generate an assertion.
 
-Với thao tác cần xác minh người dùng cục bộ, server có thể đặt `userVerification: "required"` trong request options. Khi xác minh response, server phải kiểm tra:
+For operations requiring local user verification, the server can set `userVerification: "required"` in request options. When verifying the response, the server must check:
 
-- Challenge mới khớp với flow và session đang chờ.
-- Origin và RP ID hash đúng.
-- Credential ID thuộc đúng tài khoản và vẫn Active.
-- Chữ ký assertion hợp lệ với public key đã đăng ký.
-- Cờ UP/UV đáp ứng policy.
-- Challenge còn hạn, chưa dùng và được tiêu thụ đúng một lần.
+- New challenge matches the pending flow and session.
+- Origin and RP ID hash are correct.
+- Credential ID belongs to the right account and remains Active.
+- Assertion signature is valid against the registered public key.
+- UP/UV flags meet policy.
+- Challenge is unexpired, unused, and consumed exactly once.
 
-UV (User Verification) cho biết authenticator đã thực hiện cơ chế xác minh người dùng cục bộ theo khả năng của nó, ví dụ PIN hoặc sinh trắc học. RP không nhận dữ liệu sinh trắc học thô và không được suy diễn UV thành identity proofing hoặc bằng chứng về ý định đối với nội dung giao dịch.
+UV (User Verification) indicates the authenticator performed its local user verification mechanism, such as PIN or biometrics. The RP does not receive raw biometric data and must not extrapolate UV into identity proofing or proof of intent toward transaction contents.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant A as Authenticator
     participant S as Server
-    U->>S: Yêu cầu thao tác nhạy cảm
-    S->>S: Tạo challenge gắn session và action
+    U->>S: Request sensitive operation
+    S->>S: Create challenge bound to session and action
     S-->>B: PublicKeyCredentialRequestOptions (UV required)
     B->>A: navigator.credentials.get()
-    A->>A: Xác minh người dùng và ký assertion
+    A->>A: Verify user and sign assertion
     A-->>B: Assertion
     B->>S: Assertion + challenge context
-    S->>S: Xác minh challenge, origin, RP ID, chữ ký, UP/UV
-    S->>S: Ghi nhận re-authentication mới
-    S-->>U: Cho phép tiếp tục theo policy
+    S->>S: Verify challenge, origin, RP ID, signature, UP/UV
+    S->>S: Record new re-authentication
+    S-->>U: Allow to continue per policy
 ~~~
 
-Một assertion mới chứng minh credential đã được sử dụng trong flow đó. Nó không tự ràng buộc người dùng vào nội dung nghiệp vụ mà họ không nhìn thấy. Với giao dịch cần xác nhận người nhận/số tiền, giao diện phải trình bày rõ chi tiết và server phải ràng buộc quyết định với đúng transaction record; nếu cần bằng chứng ký giao dịch, phải dùng thiết kế transaction confirmation phù hợp, không chỉ đổi challenge WebAuthn tùy ý.
+A fresh assertion proves the credential was used in that flow. It does not inherently bind the user to business content they have not seen. For transactions requiring confirmation of recipient/amount, the UI must clearly present the details and the server must bind the decision to the exact transaction record; if transaction-signing proof is required, an appropriate transaction confirmation design must be used rather than just swapping WebAuthn challenges arbitrarily.
 
-## 10. Luồng re-authentication an toàn trong ứng dụng
+## 10. Secure re-authentication flow in applications
 
-Một luồng tổng quát:
+A general flow:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng yêu cầu hành động"] --> B["Server tải session và policy"]
-    B --> C{"Auth time còn mới và assurance đủ?"}
-    C -->|Có| H["Kiểm tra authorization trên tài nguyên"]
-    C -->|Không| D["Tạo re-auth flow gắn session + action"]
-    D --> E["Yêu cầu credential phù hợp"]
-    E --> F{"Bằng chứng mới hợp lệ?"}
-    F -->|Không| G["Từ chối / giới hạn thử / fallback được duyệt"]
-    F -->|Có| I["Cập nhật auth context và xoay session ID"]
-    I --> J["Kiểm tra lại policy và authorization"]
+    A["User requests action"] --> B["Server loads session and policy"]
+    B --> C{"Auth time fresh and assurance sufficient?"}
+    C -->|Yes| H["Check authorization on resource"]
+    C -->|No| D["Create re-auth flow bound to session + action"]
+    D --> E["Request appropriate credential"]
+    E --> F{"New evidence valid?"}
+    F -->|No| G["Deny / rate-limit / approved fallback"]
+    F -->|Yes| I["Update auth context and rotate session ID"]
+    I --> J["Re-check policy and authorization"]
     J --> H
-    H --> K["Thực hiện hành động"]
+    H --> K["Execute action"]
 ~~~
 
-Trình tự triển khai:
+Implementation sequence:
 
-1. Nhận request thực hiện hành động nhạy cảm và xác định resource/action.
-2. Tải session từ kho tin cậy; kiểm tra account, tenant, trạng thái session và quyền hiện tại.
-3. Đánh giá freshness và assurance theo policy của hành động.
-4. Nếu chưa đủ, tạo re-authentication transaction có ID ngẫu nhiên, thời hạn ngắn và ràng buộc với session, principal, tenant, action.
-5. Yêu cầu phương thức phù hợp; không để client tự chọn mức assurance thấp hơn.
-6. Xác minh bằng chứng ở server và kiểm tra challenge chưa được dùng.
-7. Cập nhật auth context, thời điểm re-auth và assurance đã xác minh.
-8. Xoay session ID hoặc cấp step-up context riêng; vô hiệu hóa ID cũ theo thiết kế session.
-9. Kiểm tra authorization lần nữa trên tài nguyên và trạng thái hiện tại.
-10. Thực hiện hành động và ghi audit event.
+1. Receive request for sensitive action and identify resource/action.
+2. Load session from trusted store; check account, tenant, session status, and current permissions.
+3. Evaluate freshness and assurance against the action's policy.
+4. If insufficient, create a re-authentication transaction with a random ID, short TTL, and bindings to session, principal, tenant, and action.
+5. Require an appropriate method; do not let the client select a weaker assurance level.
+6. Verify evidence on the server and verify the challenge is unused.
+7. Update auth context, re-auth timestamp, and verified assurance.
+8. Rotate session ID or issue a dedicated step-up context; invalidate the old ID per session design.
+9. Re-check authorization on the resource and current state.
+10. Execute the action and record an audit event.
 
-Không thực hiện hành động chỉ vì endpoint re-authentication trả về thành công. Endpoint nghiệp vụ vẫn phải kiểm tra session/step-up context, quyền, tenant, trạng thái giao dịch và các điều kiện cần thiết.
+Do not execute the action simply because a re-authentication endpoint returned success. The business endpoint must still verify session/step-up context, permissions, tenant, transaction state, and required conditions.
 
-## 11. Gắn re-authentication với session
+## 11. Binding re-authentication to the session
 
-Server nên lưu auth context ở phía server hoặc trong token đã được xác minh, tùy kiến trúc. Một session record minh họa:
+The server should store auth context server-side or inside verified tokens, depending on architecture. An illustrative session record:
 
 ~~~json
 {
@@ -278,118 +278,118 @@ Server nên lưu auth context ở phía server hoặc trong token đã được 
 }
 ~~~
 
-Đây là cấu trúc ứng dụng minh họa, không phải schema chuẩn. Cần phân biệt:
+This is an illustrative application structure, not a standard schema. Distinguish:
 
-- `authTime`: thời điểm xác thực thực sự đã được issuer hoặc ứng dụng xác minh.
-- `lastReauthAt`: thời điểm server chấp nhận một lần xác thực lại.
-- `stepUpUntil`: thời điểm context nâng quyền tạm thời hết hiệu lực.
-- `sessionVersion`: hỗ trợ thu hồi hoặc vô hiệu hóa session cũ.
+- `authTime`: timestamp of actual authentication verified by the issuer or application.
+- `lastReauthAt`: timestamp when the server accepted a re-authentication.
+- `stepUpUntil`: timestamp when temporary privilege elevation expires.
+- `sessionVersion`: supports revoking or invalidating old sessions.
 
-Không cập nhật `authTime` chỉ vì người dùng có hoạt động, refresh token, tải trang hoặc gia hạn cookie. Chỉ cập nhật khi một bằng chứng xác thực mới đã được xác minh.
+Never update `authTime` merely because the user has activity, refreshes a token, loads a page, or extends a cookie. Update only when new authentication evidence has been verified.
 
-### 11.1. Xoay session ID sau re-authentication
+### 11.1. Rotating session ID after re-authentication
 
-Khi xác thực lại thành công hoặc thay đổi mức quyền, nên cân nhắc tạo session ID mới và vô hiệu hóa ID cũ. Điều này giúp giảm rủi ro session fixation và tránh việc kẻ tấn công tiếp tục dùng một session ID được tạo trước khi mức assurance thay đổi.
+Upon successful re-authentication or privilege level change, consider generating a new session ID and invalidating the old one. This helps reduce session fixation risk and prevents an attacker from continuing to use a session ID created before assurance changed.
 
-Nếu hệ thống dùng step-up context riêng, cần ràng buộc nó với session hiện tại, principal, action hoặc resource, thời hạn và một lần sử dụng khi phù hợp. Không lưu một cờ `isReauthenticated=true` lâu dài rồi dùng cho mọi hành động trong tương lai.
+If the system uses a separate step-up context, bind it to the current session, principal, action or resource, expiration, and single-use when appropriate. Do not store a long-lived `isReauthenticated=true` flag and reuse it across all future actions.
 
-### 11.2. Phạm vi và thời hạn step-up
+### 11.2. Step-up scope and duration
 
-Một lần re-authentication có thể chỉ đủ cho một hành động hoặc một khoảng thời gian ngắn. Ví dụ, xác thực lại để thay email không nên tự động cho phép tạo API key quản trị trong 30 phút nếu policy của hai hành động khác nhau.
+One re-authentication may suffice only for a single action or a short window. For example, re-authenticating to change email should not automatically allow creating an admin API key for 30 minutes if the policies for the two actions differ.
 
-Có thể thiết kế step-up context:
+Step-up context can be designed to:
 
-- Gắn với một hành động hoặc nhóm hành động cụ thể.
-- Giới hạn thời gian hiệu lực.
-- Giới hạn tenant và resource.
-- Ghi lại assurance/factor đã xác minh.
-- Tiêu thụ một lần cho thao tác đặc biệt.
-- Thu hồi khi session hoặc tài khoản bị thu hồi.
+- Bind to a specific action or group of actions.
+- Limit validity duration.
+- Restrict tenant and resource.
+- Record verified assurance/factor.
+- Consume once for special operations.
+- Revoke when the session or account is revoked.
 
-## 12. Re-authentication và xác nhận giao dịch
+## 12. Re-authentication and transaction confirmation
 
-Re-authentication xác minh người dùng vừa chứng minh quyền kiểm soát credential. **Transaction confirmation** xác nhận người dùng chấp thuận một nội dung nghiệp vụ cụ thể. Hai việc cần được phân biệt.
+Re-authentication verifies the user just proved control of a credential. **Transaction confirmation** confirms the user approves specific business contents. The two must be distinguished.
 
-Ví dụ, người dùng xác thực lại bằng passkey trước khi chuyển tiền. Nếu số tiền hoặc người nhận thay đổi sau khi xác thực, server không nên dùng kết quả re-auth cũ để cho phép giao dịch mới.
+For example, a user re-authenticates with a passkey before transferring money. If the amount or recipient changes after authentication, the server must not use the old re-auth result to permit the new transaction.
 
-Một thiết kế an toàn cần:
+A secure design needs to:
 
-1. Tạo transaction record phía server với người nhận, số tiền, đơn vị tiền và trạng thái.
-2. Hiển thị chi tiết giao dịch rõ ràng cho người dùng trước bước xác nhận.
-3. Ràng buộc challenge/approval với transaction ID và phiên bản nội dung giao dịch.
-4. Kiểm tra nội dung không thay đổi giữa lúc hiển thị, xác thực và thực thi.
-5. Dùng cơ chế xác nhận phù hợp với mức rủi ro; nếu cần ký giao dịch, thiết kế phải cung cấp khả năng xác nhận nội dung theo mô hình tin cậy được đánh giá.
-6. Chống replay và xử lý idempotency để không tạo giao dịch trùng.
+1. Create a server-side transaction record with recipient, amount, currency, and status.
+2. Clearly display transaction details to the user before confirmation.
+3. Bind challenge/approval to transaction ID and transaction content version.
+4. Verify content did not change between display, authentication, and execution.
+5. Use a confirmation mechanism commensurate with risk; if transaction signing is needed, design must support content verification under an evaluated trust model.
+6. Prevent replay and handle idempotency to avoid duplicate transactions.
 
-Chỉ yêu cầu nhập lại mật khẩu rồi thực hiện một giao dịch không giải quyết được việc người dùng có nhìn thấy hoặc chấp thuận đúng nội dung hay không.
+Simply asking to re-enter a password and then executing a transaction does not solve whether the user saw or approved the exact contents.
 
 ## 13. Risk-based re-authentication
 
-Không phải mọi session cần cùng một chính sách. Risk engine có thể xem xét nhiều tín hiệu:
+Not every session requires the exact same policy. A risk engine can consider multiple signals:
 
-- Thời gian kể từ lần xác thực thực sự.
-- Loại credential và mức assurance đã xác minh.
-- Thiết bị có được quản lý hoặc đăng ký hay không.
-- Vị trí và mạng ở mức tín hiệu rủi ro, không dùng IP làm bằng chứng danh tính.
-- Hành vi bất thường, tốc độ thao tác hoặc thay đổi mẫu sử dụng.
-- Thay đổi mật khẩu, recovery method, factor hoặc trạng thái tài khoản gần đây.
-- Tài nguyên và hậu quả của hành động đang yêu cầu.
+- Time elapsed since genuine authentication.
+- Credential type and verified assurance level.
+- Whether the device is managed or registered.
+- Location and network as risk signals, without treating IP as proof of identity.
+- Anomalous behavior, operation velocity, or usage pattern changes.
+- Recent changes to password, recovery method, factor, or account state.
+- Resource and consequences of the requested action.
 
-Một quyết định mẫu:
+Sample decisions:
 
-| Tình huống | Hành động |
+| Situation | Action |
 | --- | --- |
-| Session mới, passkey UV, thao tác ít rủi ro | Tiếp tục nếu authorization cho phép. |
-| Session cũ, thao tác nhạy cảm | Yêu cầu re-authentication mới. |
-| Session mới nhưng chỉ password, hành động cần chống phishing | Yêu cầu step-up bằng phương thức phù hợp. |
-| Thiết bị mới và thay đổi recovery | Step-up mạnh, thông báo và có thể review. |
-| Dấu hiệu chiếm session | Tạm dừng thao tác, thu hồi session hoặc chuyển incident response. |
-| Không có factor phù hợp | Từ chối hành động hoặc chuyển quy trình recovery/proofing đã được phê duyệt. |
+| Fresh session, UV passkey, low-risk operation | Proceed if authorization permits. |
+| Stale session, sensitive operation | Require fresh re-authentication. |
+| Fresh session but password-only, action needs phishing resistance | Require step-up with appropriate method. |
+| New device and recovery change | Strong step-up, notification, and possible review. |
+| Signs of session hijacking | Pause operation, revoke session, or route to incident response. |
+| Lacking appropriate factor | Deny action or route to approved recovery/proofing flow. |
 
-Không nên tự động hạ mức bảo đảm chỉ vì người dùng không có thiết bị phù hợp. Với hành động có rủi ro cao, từ chối tạm thời có thể an toàn hơn một fallback yếu.
+Do not automatically lower assurance simply because the user lacks an appropriate device. For high-risk actions, temporary denial can be safer than a weak fallback.
 
-## 14. Trải nghiệm người dùng và phương thức dự phòng
+## 14. User experience and backup methods
 
-Re-authentication cần dễ hiểu và đúng thời điểm:
+Re-authentication should be understandable and timely:
 
-- Nói rõ vì sao cần xác thực lại, ví dụ “Xác minh lại trước khi thay đổi thông tin recovery”.
-- Giữ người dùng trong đúng luồng và đúng website; không yêu cầu nhập credential trên trang không rõ nguồn gốc.
-- Ưu tiên passkey hoặc security key khi policy yêu cầu chống phishing.
-- Cho phép hủy thao tác mà không làm session bình thường bị mất ngoài ý muốn.
-- Thông báo nếu lần xác thực không đáp ứng yêu cầu, nhưng không tiết lộ chi tiết giúp attacker dò policy.
-- Hạn chế số lần thử và áp dụng cooldown phù hợp để chống brute force.
-- Cung cấp phương thức dự phòng có mức bảo đảm tương xứng, không mặc định SMS hoặc câu hỏi bảo mật là phương án tương đương.
+- Clearly explain why re-authentication is required, e.g., "Re-verify before changing recovery information".
+- Keep the user within the right flow and website; never ask for credentials on an untrusted origin.
+- Prefer passkeys or security keys when policy requires phishing resistance.
+- Allow canceling the operation without unintentionally losing the normal session.
+- Inform the user if authentication did not meet requirements, without leaking details that help attackers probe policy.
+- Limit attempts and apply appropriate cooldowns against brute force.
+- Provide backup methods with commensurate assurance; do not default SMS or security questions as equivalents.
 
-Nếu người dùng mất factor mạnh, fallback nên đi qua recovery/identity proofing có kiểm soát. Nhân viên hỗ trợ không nên có quyền bỏ qua step-up chỉ bằng thông tin dễ tìm hoặc một cuộc gọi không được xác minh.
+If a user loses a strong factor, fallback should go through controlled recovery/identity proofing. Support agents must not have permission to bypass step-up based solely on easily discoverable info or an unverified phone call.
 
-Không nên ghi lại password, OTP, assertion, private key hoặc session token trong log để hỗ trợ debug. Log chỉ nên có mã flow, kết quả, factor type, policy ID và thông tin cần thiết cho audit.
+Do not log passwords, OTPs, assertions, private keys, or session tokens for debugging. Logs should only record flow IDs, outcomes, factor types, policy IDs, and information required for audit.
 
-## 15. Các mối đe dọa và cách phòng tránh
+## 15. Threats and mitigations
 
-| Mối đe dọa | Tác động | Kiểm soát |
+| Threat | Impact | Mitigation |
 | --- | --- | --- |
-| Session theft | Attacker dùng session cũ để thực hiện thao tác. | Re-authentication cho hành động nhạy cảm, session protection và revoke. |
-| Session fixation | Attacker giữ session ID cũ sau khi quyền được nâng. | Xoay session ID sau authentication/step-up và vô hiệu hóa ID cũ. |
-| Phishing re-authentication | Người dùng nhập lại mật khẩu/OTP trên trang giả. | Ưu tiên passkey/WebAuthn hoặc factor chống phishing. |
-| Replay challenge/assertion | Bằng chứng cũ được gửi lại. | Challenge ngẫu nhiên, ngắn hạn, gắn flow/session và dùng một lần. |
-| Callback substitution | Kết quả xác thực bị gắn với session hoặc action khác. | State, nonce, PKCE, session binding và transaction ID. |
-| Downgrade fallback | Attacker ép người dùng dùng phương thức yếu hơn. | Policy server-side, allowlist assurance và audit fallback. |
-| CSRF trên endpoint nhạy cảm | Website khác kích hoạt re-auth hoặc hành động. | CSRF protection, SameSite, Origin checks và POST cho state change. |
-| XSS | Script độc hại điều khiển session đang mở. | CSP, output encoding, dependency hygiene, HttpOnly và step-up theo action. |
-| Stale assurance | Cờ xác thực mạnh cũ được dùng vô thời hạn. | Freshness policy và step-up context có expiry/scope. |
-| Recovery bypass | Attacker dùng kênh recovery yếu để vượt re-auth. | Proofing, phê duyệt, thông báo và kiểm soát ngoại lệ. |
+| Session theft | Attacker uses stale session to perform operation. | Re-authentication for sensitive actions, session protection, and revocation. |
+| Session fixation | Attacker retains old session ID after privilege elevation. | Rotate session ID after authentication/step-up and invalidate old ID. |
+| Re-authentication phishing | User re-enters password/OTP on spoofed site. | Prefer passkey/WebAuthn or phishing-resistant factors. |
+| Challenge/assertion replay | Old evidence is resubmitted. | Random, short-lived, flow/session-bound, single-use challenges. |
+| Callback substitution | Auth result bound to another session or action. | State, nonce, PKCE, session binding, and transaction ID. |
+| Fallback downgrade | Attacker forces user to weaker method. | Server-side policy, assurance allowlist, and fallback auditing. |
+| CSRF on sensitive endpoints | Another site triggers re-auth or action. | CSRF protection, SameSite, Origin checks, and POST for state changes. |
+| XSS | Malicious script drives active session. | CSP, output encoding, dependency hygiene, HttpOnly, and per-action step-up. |
+| Stale assurance | Old strong-auth flag reused indefinitely. | Freshness policy and scoped/expiring step-up context. |
+| Recovery bypass | Attacker uses weak recovery channel to skip re-auth. | Proofing, approval, notification, and exception controls. |
 
-### 15.1. Không biến re-authentication thành một oracle
+### 15.1. Do not turn re-authentication into an oracle
 
-Thông báo lỗi quá chi tiết có thể tiết lộ tài khoản có factor nào, session còn hiệu lực hay người dùng đã đăng ký passkey. Phản hồi tới client nên đủ để người dùng biết bước tiếp theo nhưng không tiết lộ dữ liệu nội bộ không cần thiết.
+Overly detailed error messages can reveal which factors an account holds, whether a session is still valid, or whether a user has registered a passkey. Client responses should tell the user enough to take the next step without exposing unnecessary internal details.
 
-### 15.2. Chống replay và race condition
+### 15.2. Preventing replay and race conditions
 
-Challenge phải được tiêu thụ nguyên tử. Nếu hai request đồng thời gửi cùng assertion, chỉ một request được phép hoàn tất flow. Khi re-auth thành công, action đang chờ cũng cần được xử lý theo trạng thái idempotent để retry không gây tác động nghiệp vụ trùng.
+Challenges must be consumed atomically. If two concurrent requests submit the same assertion, only one may complete the flow. When re-auth succeeds, the pending action must also be handled idempotently so retries do not duplicate business side effects.
 
-## 16. Ví dụ pseudocode phía server
+## 16. Server-side pseudocode example
 
-Đoạn mã khái niệm minh họa cách kiểm tra freshness và assurance trước một thao tác:
+Conceptual snippet illustrating freshness and assurance checks before an operation:
 
 ~~~ts
 async function authorizeSensitiveAction(sessionId, action, resource) {
@@ -424,66 +424,66 @@ async function authorizeSensitiveAction(sessionId, action, resource) {
 }
 ~~~
 
-Sau khi challenge được hoàn tất, server cần xác minh bằng chứng theo giao thức, kiểm tra challenge chưa dùng, cập nhật auth context và xoay session ID. Pseudocode trên không thay thế xác minh chữ ký, OIDC/SAML token validation, WebAuthn assertion verification hoặc authorization thực tế.
+Once the challenge completes, the server must verify the evidence per protocol, ensure the challenge is unused, update the auth context, and rotate the session ID. The pseudocode above does not replace signature verification, OIDC/SAML token validation, WebAuthn assertion verification, or actual authorization.
 
-## 17. Ví dụ: thay đổi email recovery
+## 17. Example: changing recovery email
 
-Một người dùng đăng nhập vào ứng dụng bằng password từ đầu ngày. Buổi chiều họ muốn thay email recovery.
+A user logged into the application with a password earlier in the day. In the afternoon, they want to change their recovery email.
 
 **Policy:**
 
-- Thay email recovery cần xác thực trong vòng 5 phút.
-- Phương thức phải đạt assurance đã được policy chấp nhận.
-- Sau khi thay đổi, hệ thống gửi thông báo tới email cũ và email mới theo quy trình đã xác minh.
+- Changing recovery email requires authentication within 5 minutes.
+- Method must achieve policy-accepted assurance.
+- After the change, the system notifies both old and new emails through verified workflows.
 
-**Luồng:**
+**Flow:**
 
-1. Server kiểm tra session và thấy `auth_time` đã quá 5 phút.
-2. Server tạo re-auth transaction gắn với principal, session và action `change-recovery-email`.
-3. Ứng dụng yêu cầu passkey assertion mới với user verification theo policy.
-4. Server xác minh challenge, origin, RP ID, chữ ký, UP/UV và trạng thái credential.
-5. Server ghi nhận `last_reauth_at`, xoay session ID và tạo step-up context chỉ dùng cho hành động thay email.
-6. Server kiểm tra lại quyền và xác nhận email mới theo quy trình.
-7. Nếu email thay đổi thành công, audit event và thông báo bảo mật được phát.
+1. Server checks the session and finds `auth_time` is older than 5 minutes.
+2. Server creates a re-auth transaction bound to principal, session, and action `change-recovery-email`.
+3. Application requests a fresh passkey assertion with user verification per policy.
+4. Server verifies challenge, origin, RP ID, signature, UP/UV, and credential status.
+5. Server records `last_reauth_at`, rotates session ID, and creates a step-up context usable only for changing email.
+6. Server re-checks permissions and verifies the new email per workflow.
+7. Upon successful email change, an audit event and security notification are emitted.
 
-Nếu người dùng không có passkey, hệ thống chuyển sang quy trình recovery đã được phê duyệt hoặc từ chối tạm thời. Không tự động hạ xuống câu hỏi bảo mật chỉ để hoàn tất thao tác.
+If the user lacks a passkey, the system routes to an approved recovery flow or temporarily denies. Do not automatically downgrade to security questions just to complete the operation.
 
-## 18. Các lỗi triển khai thường gặp
+## 18. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi refresh token là re-authentication | Thời điểm xác thực không được làm mới. | Chỉ cập nhật auth time sau khi xác minh bằng chứng người dùng mới. |
-| Dựa vào `last_activity_at` | Hoạt động thông thường bị hiểu nhầm là xác thực gần đây. | Lưu auth time và activity time riêng. |
-| Gửi `prompt=login` nhưng không kiểm tra kết quả | Có thể chấp nhận token không đáp ứng freshness/assurance. | Xác minh ID Token, `auth_time`, `acr`/`amr` theo policy. |
-| Tin `acr_values` đã được đáp ứng chỉ vì đã yêu cầu | OP có thể trả context khác hoặc không hỗ trợ. | Kiểm tra `acr` thực tế và từ chối nếu không đạt. |
-| Re-auth bằng password yếu cho mọi thao tác | Vẫn dễ bị phishing hoặc credential stuffing. | Chọn factor theo rủi ro; ưu tiên phương thức phishing-resistant. |
-| Dùng cờ `reauthenticated=true` vô thời hạn | Assurance cũ được tái sử dụng không giới hạn. | Gắn step-up context với thời hạn, action/resource và session. |
-| Không xoay session ID | Session fixation hoặc session cũ tiếp tục được dùng sau step-up. | Xoay ID và vô hiệu hóa ID trước đó. |
-| Chỉ ẩn nút ở frontend | API vẫn có thể bị gọi trực tiếp. | Kiểm tra freshness, assurance và authorization ở server. |
-| Fallback yếu hơn mà không có policy | Attacker ép downgrade. | Định nghĩa allowlist assurance và quy trình recovery riêng. |
-| Coi re-auth là xác nhận nội dung giao dịch | Người dùng có thể xác thực nhưng không chấp thuận nội dung thực tế. | Ràng buộc confirmation với transaction details/version. |
-| Không giới hạn challenge và attempt | Brute force, replay hoặc abuse endpoint. | Challenge ngắn hạn, one-time, rate limit và audit. |
-| Không xử lý đồng thời | Cùng một challenge có thể được dùng nhiều lần. | Consume challenge nguyên tử và idempotency cho action. |
+| Treating token refresh as re-authentication | Authentication timestamp is not refreshed. | Update auth time only after verifying new user evidence. |
+| Relying on `last_activity_at` | Ordinary activity mistaken for recent authentication. | Store auth time and activity time separately. |
+| Sending `prompt=login` without checking result | May accept token failing freshness/assurance. | Verify ID Token, `auth_time`, `acr`/`amr` per policy. |
+| Assuming `acr_values` was honored just because requested | OP may return a different context or not support it. | Check actual `acr` and reject if unmet. |
+| Re-auth with weak password for all operations | Remains vulnerable to phishing or credential stuffing. | Choose factor by risk; prefer phishing-resistant methods. |
+| Indefinite `reauthenticated=true` flag | Stale assurance reused without limit. | Bind step-up context to expiry, action/resource, and session. |
+| Not rotating session ID | Session fixation or old session stays usable post-step-up. | Rotate ID and invalidate prior ID. |
+| Hiding buttons only in frontend | API can still be invoked directly. | Check freshness, assurance, and authorization server-side. |
+| Weaker fallback without policy | Attacker forces downgrade. | Define assurance allowlists and separate recovery flow. |
+| Treating re-auth as transaction content confirmation | User may authenticate without approving actual contents. | Bind confirmation to transaction details/version. |
+| Unlimited challenges and attempts | Brute force, replay, or endpoint abuse. | Short-lived, one-time challenges, rate limits, and audits. |
+| Missing concurrency handling | Same challenge usable multiple times. | Consume challenge atomically and enforce action idempotency. |
 
-## 19. Checklist thiết kế re-authentication
+## 19. Re-authentication design checklist
 
-Trước khi đưa re-authentication vào production, hãy kiểm tra:
+Before shipping re-authentication to production, verify:
 
-1. Hành động nào cần xác thực lại và hậu quả nếu attacker thực hiện thành công là gì?
-2. Policy có tách freshness khỏi assurance không?
-3. `auth_time`, `last_reauth_at`, session activity và token issue time có được lưu riêng không?
-4. Thời điểm xác thực có đến từ bằng chứng/token đã xác minh thay vì client tự khai không?
-5. OIDC có dùng `max_age`/`prompt=login` phù hợp và kiểm tra `auth_time`, `acr`/`amr` thực tế không?
-6. SAML có dùng `ForceAuthn`/`RequestedAuthnContext` khi phù hợp và kiểm tra `AuthnInstant`/`AuthnContext` trả về không?
-7. WebAuthn có challenge mới, session binding, origin/RP ID validation, signature verification và UV theo policy không?
-8. Challenge có ngắn hạn, dùng một lần và được tiêu thụ nguyên tử không?
-9. Kết quả re-auth có gắn với đúng principal, tenant, session, action và resource không?
-10. Session ID có được xoay sau xác thực lại hoặc nâng quyền không?
-11. Step-up context có scope và expiry rõ ràng, tránh tái sử dụng vô hạn không?
-12. API nghiệp vụ có kiểm tra lại authorization và trạng thái tài nguyên ở server không?
-13. Giao dịch nhạy cảm có xác nhận nội dung riêng, không nhầm re-auth với transaction approval không?
-14. Fallback/recovery có mức bảo đảm phù hợp, chống downgrade và có audit không?
-15. Có rate limit, CSRF protection, replay prevention, logging an toàn và thông báo bảo mật không?
-16. Có kiểm thử session cũ, refresh token, clock skew, token thiếu `auth_time`, `acr` không đạt, callback sai, replay và race condition không?
+1. Which actions require re-authentication and what are the consequences if an attacker succeeds?
+2. Does policy separate freshness from assurance?
+3. Are `auth_time`, `last_reauth_at`, session activity, and token issue time stored separately?
+4. Do authentication timestamps come from verified evidence/tokens rather than client claims?
+5. Does OIDC use `max_age`/`prompt=login` appropriately and verify actual `auth_time`, `acr`/`amr`?
+6. Does SAML use `ForceAuthn`/`RequestedAuthnContext` when appropriate and verify returned `AuthnInstant`/`AuthnContext`?
+7. Does WebAuthn enforce fresh challenges, session binding, origin/RP ID validation, signature verification, and UV per policy?
+8. Are challenges short-lived, single-use, and atomically consumed?
+9. Is the re-auth result bound to the exact principal, tenant, session, action, and resource?
+10. Is the session ID rotated after re-authentication or privilege elevation?
+11. Does the step-up context have explicit scope and expiry, avoiding indefinite reuse?
+12. Do business APIs re-check authorization and resource state on the server?
+13. Do sensitive transactions have separate content confirmation rather than confusing re-auth with transaction approval?
+14. Do fallback/recovery paths have appropriate assurance, anti-downgrade controls, and auditing?
+15. Are rate limiting, CSRF protection, replay prevention, safe logging, and security notifications in place?
+16. Have stale sessions, token refreshes, clock skew, tokens missing `auth_time`, unmet `acr`, mismatched callbacks, replays, and race conditions been tested?
 
-**Kết luận:** Re-authentication tạo bằng chứng xác thực mới trước khi tiếp tục một hành động nhạy cảm; step-up nâng mức bảo đảm khi policy đòi hỏi phương thức mạnh hơn. Hệ thống phải đánh giá riêng độ mới và assurance, xác minh kết quả ở server, gắn challenge với session/action và giới hạn thời gian sử dụng kết quả. OIDC `max_age`/`prompt=login`, SAML `ForceAuthn` và WebAuthn assertion mới là những cơ chế có thể hỗ trợ luồng này khi được kiểm tra đúng. Re-authentication vẫn cần đi cùng authorization, quản lý session/token, transaction confirmation và recovery an toàn.
+**Conclusion:** Re-authentication produces fresh authentication evidence before continuing a sensitive action; step-up elevates assurance when policy demands a stronger method. Systems must evaluate freshness and assurance independently, verify results on the server, bind challenges to session/action, and limit result lifetimes. OIDC `max_age`/`prompt=login`, SAML `ForceAuthn`, and fresh WebAuthn assertions are mechanisms that support this flow when verified properly. Re-authentication must still be paired with authorization, session/token management, transaction confirmation, and secure recovery.

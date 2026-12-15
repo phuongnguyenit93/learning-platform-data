@@ -1,273 +1,273 @@
 # Destroy DEK
 
-Trong chương **Key destruction** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`, bài học này giải thích cách hủy Data Encryption Key (DEK) khi khóa dữ liệu không còn cần thiết hoặc phải bị loại bỏ vì lý do bảo mật. DEK thường được dùng để mã hóa dữ liệu trong mô hình envelope encryption, sau đó được bọc bằng Key Encryption Key (KEK) do KMS hoặc HSM quản lý. Vì vậy, hủy DEK cần xử lý cả key material, bản DEK đã bọc, các bản sao trong ứng dụng và mọi cơ chế có thể tạo lại hoặc khôi phục khóa.
+In the **Key destruction** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module, this lesson explains how to destroy a Data Encryption Key (DEK) when the data key is no longer needed or must be eliminated for security reasons. A DEK is typically used to encrypt data in an envelope encryption model and is then wrapped with a Key Encryption Key (KEK) managed by a KMS or HSM. Therefore, destroying a DEK requires addressing the key material, wrapped DEK copies, copies in applications, and any mechanism capable of regenerating or recovering the key.
 
-## 1. DEK là gì và vì sao cần hủy?
+## 1. What Is a DEK and Why Must It Be Destroyed?
 
-**Data Encryption Key (DEK)** là khóa mật mã trực tiếp thực hiện thao tác mã hóa hoặc giải mã dữ liệu. Trong mã hóa đối xứng, một DEK thường được dùng cho một đối tượng dữ liệu, một nhóm bản ghi, một tệp hoặc một đơn vị dữ liệu theo thiết kế của hệ thống. Việc chia nhỏ phạm vi sử dụng giúp giới hạn tác động nếu một DEK bị lộ hoặc cần hủy.
+A **Data Encryption Key (DEK)** is a cryptographic key that directly performs encryption or decryption of data. In symmetric encryption, a DEK is typically scoped to a data object, a group of records, a file, or a unit of data according to system design. Narrowing usage scope helps limit impact if a DEK is exposed or needs destruction.
 
-Trong envelope encryption, ứng dụng tạo DEK, dùng DEK mã hóa plaintext thành ciphertext, rồi dùng KEK trong KMS/HSM để bọc DEK thành wrapped DEK. Ứng dụng lưu ciphertext và wrapped DEK; khi cần đọc dữ liệu, ứng dụng yêu cầu KMS/HSM mở wrapped DEK, nhận DEK plaintext trong phạm vi được kiểm soát và giải mã dữ liệu.
+In envelope encryption, an application generates a DEK, uses it to encrypt plaintext into ciphertext, and then uses a KEK in KMS/HSM to wrap the DEK into a wrapped DEK. The application stores the ciphertext and wrapped DEK; when data needs to be read, the application asks KMS/HSM to unwrap the wrapped DEK, receives the plaintext DEK within a controlled scope, and decrypts the data.
 
 ```mermaid
 flowchart TD
-    A[Plaintext] -->|Mã hóa bằng DEK| B[Ciphertext]
-    C[DEK plaintext] -->|Bọc bằng KEK| D[Wrapped DEK]
-    B --> E[Lưu trữ dữ liệu]
+    A[Plaintext] -->|Encrypt with DEK| B[Ciphertext]
+    C[Plaintext DEK] -->|Wrap with KEK| D[Wrapped DEK]
+    B --> E[Data storage]
     D --> E
-    F[KEK trong KMS hoặc HSM] -->|Unwrap khi được phép| C
-    G[Yêu cầu hủy DEK] --> H[Loại bỏ mọi bản DEK có thể phục hồi]
-    H --> I[Ciphertext không còn giải mã được bằng DEK này]
+    F[KEK in KMS or HSM] -->|Unwrap when authorized| C
+    G[DEK destruction request] --> H[Eliminate all recoverable DEK copies]
+    H --> I[Ciphertext can no longer be decrypted with this DEK]
 ```
 
-Hủy DEK là việc loại bỏ khả năng sử dụng lại chính khóa đó. Khi không còn bất kỳ bản DEK plaintext hoặc đường phục hồi hợp lệ nào, ciphertext được mã hóa bằng DEK đó sẽ không thể giải mã bằng khóa này. Đây có thể là một phần của crypto-erasure, nhưng chỉ có hiệu lực nếu không còn bản sao, khóa dẫn xuất hoặc cơ chế khác có thể khôi phục DEK.
+Destroying a DEK means eliminating the ability to reuse that key. When no plaintext DEK or valid recovery path remains, ciphertext encrypted under that DEK can no longer be decrypted with that key. This can form part of crypto-erasure, but it is effective only if no copies, derived keys, or other mechanisms can recover the DEK.
 
-Các lý do phổ biến để hủy DEK gồm:
+Common reasons to destroy a DEK include:
 
-- Dữ liệu đã hết thời hạn lưu giữ và không còn nghĩa vụ giải mã.
-- Dữ liệu đã được chuyển đổi sang DEK mới, đồng thời mọi bản ghi phụ thuộc khóa cũ đã được xử lý.
-- DEK chỉ dùng cho một phiên hoặc tác vụ ngắn hạn đã kết thúc.
-- DEK bị nghi ngờ lộ, bị sử dụng sai hoặc nằm trong phạm vi sự cố bảo mật.
-- Tổ chức cần thực hiện yêu cầu xóa dữ liệu hoặc kết thúc vòng đời một tenant, tài khoản hay ứng dụng.
+- Data has reached the end of its retention period and no decryption obligation remains.
+- Data has been migrated to a new DEK, and all records depending on the old key have been addressed.
+- A DEK used solely for a short-lived session or task has ended.
+- The DEK is suspected of exposure, misuse, or involvement in a security incident.
+- The organization must fulfill a data deletion request or retire a tenant, account, or application.
 
-Hủy quá sớm có thể làm mất vĩnh viễn khả năng đọc dữ liệu, khôi phục backup hoặc cung cấp bằng chứng theo yêu cầu hợp pháp. Trước khi hủy cần xác nhận chủ sở hữu dữ liệu, thời hạn lưu giữ, legal hold, yêu cầu điều tra và các hệ thống còn phụ thuộc vào DEK.
+Destroying too early can permanently lose the ability to read data, restore backups, or provide evidence under lawful requirements. Before destroying, confirm the data owner, retention period, legal holds, investigation needs, and systems still depending on the DEK.
 
-## 2. Phân biệt hủy DEK với các thao tác liên quan
+## 2. Distinguishing DEK Destruction from Related Operations
 
-Không phải thao tác nào làm cho ứng dụng tạm thời không dùng được DEK cũng là hủy khóa.
+Not every operation that temporarily stops an application from using a DEK constitutes key destruction.
 
-| Thao tác | Ý nghĩa | DEK có thể được dùng lại hoặc khôi phục không? |
+| Operation | Meaning | Can the DEK be reused or recovered? |
 |---|---|---|
-| Ngừng sử dụng (retire) | Ứng dụng ngừng chọn DEK cho dữ liệu mới nhưng vẫn có thể giữ khóa để đọc dữ liệu cũ | Có, nếu khóa và đường phục hồi còn tồn tại |
-| Disable | Ngăn thao tác sử dụng khóa thông qua policy hoặc dịch vụ quản lý | Thường có; có thể bật lại nếu được phép |
-| Revoke | Thu hồi sự tin cậy hoặc quyền sử dụng theo chính sách, tùy hệ thống | Key material có thể vẫn còn; trạng thái thu hồi cần được áp dụng nhất quán |
-| Xóa wrapped DEK | Xóa bản DEK đã được bọc khỏi kho lưu trữ | Có thể chưa đủ nếu còn bản DEK plaintext, bản wrapped khác hoặc backup |
-| Destroy DEK | Loại bỏ key material và tất cả đường phục hồi trong phạm vi kiểm soát | Không thể sử dụng lại DEK cũ nếu hủy thành công |
-| Re-encrypt | Giải mã dữ liệu bằng DEK cũ rồi mã hóa lại bằng DEK mới | DEK cũ chỉ được hủy sau khi xác minh dữ liệu mới và xử lý mọi bản sao còn phụ thuộc |
+| Retire | Application stops selecting the DEK for new data but may retain the key to read old data | Yes, if the key and recovery path still exist |
+| Disable | Prevents key usage operations via policy or management service | Usually yes; can be re-enabled if permitted |
+| Revoke | Revokes trust or usage permission per policy, depending on system | Key material may persist; revocation status must be enforced consistently |
+| Delete wrapped DEK | Removes the wrapped DEK from storage | May be insufficient if plaintext DEKs, other wrapped copies, or backups remain |
+| Destroy DEK | Eliminates key material and all recovery paths within controlled scope | Old DEK cannot be reused if destruction succeeds |
+| Re-encrypt | Decrypts data with old DEK and re-encrypts with new DEK | Old DEK is destroyed only after verifying new data and handling all dependent copies |
 
-Trong nhiều kiến trúc, DEK không phải một đối tượng khóa được lưu trực tiếp trong KMS. KMS chỉ giữ KEK và trả về DEK plaintext cùng wrapped DEK. Khi đó, thao tác hủy DEK thường liên quan đến việc xóa các bản DEK plaintext trong ứng dụng và xóa mọi wrapped DEK có thể mở lại. Nếu DEK được lưu như một key object trong HSM hoặc KMS, cần dùng cơ chế destruction tương ứng của nền tảng.
+In many architectures, the DEK is not a key object stored directly in KMS. KMS only holds the KEK and returns a plaintext DEK alongside a wrapped DEK. In that case, destroying a DEK typically involves clearing plaintext DEKs in the application and deleting all unwrappable wrapped DEKs. If the DEK is stored as a key object inside an HSM or KMS, use the platform's corresponding destruction mechanism.
 
-## 3. Kiểm kê toàn bộ dạng tồn tại của DEK
+## 3. Inventorying All Forms of DEK Existence
 
-Trước khi hủy, cần lập danh sách nơi DEK có thể tồn tại. Chỉ xóa một bản ghi trong cơ sở dữ liệu không chứng minh rằng khóa đã bị hủy.
+Before destruction, list every place the DEK may exist. Deleting a single record in a database does not prove the key has been destroyed.
 
-| Dạng tồn tại | Rủi ro | Cách xử lý cần xem xét |
+| Form of existence | Risk | Handling to consider |
 |---|---|---|
-| DEK plaintext trong bộ nhớ ứng dụng | Có thể bị đọc từ tiến trình, dump hoặc vùng nhớ tạm | Giới hạn thời gian tồn tại, tránh sao chép, dùng API xóa bộ nhớ an toàn nếu nền tảng hỗ trợ và kết thúc tiến trình khi cần |
-| Wrapped DEK trong database hoặc object metadata | Có thể được mở lại bằng KEK còn hoạt động | Xóa hoặc làm mất khả năng truy cập bản ghi wrapped DEK theo chính sách; kiểm tra bản sao và lịch sử phiên bản |
-| Wrapped DEK trong backup | Có thể được phục hồi sau khi dữ liệu chính đã bị xóa | Áp dụng chính sách xóa backup hoặc hủy đường phục hồi của DEK trong backup |
-| Bản sao trong cache hoặc message queue | Có thể tồn tại ngoài kho dữ liệu chính | Xác định TTL, cơ chế purge, dead-letter queue và bản sao trong hệ thống trung gian |
-| Log, trace, crash dump hoặc core dump | Có thể vô tình chứa key material hoặc dữ liệu nhạy cảm | Kiểm tra cấu hình ghi log, dump và telemetry; xử lý bản ghi theo chính sách sự cố và lưu giữ |
-| Bản export hoặc tệp tạm | Có thể được sao chép sang máy hoặc kho khác | Kiểm kê vị trí, quyền truy cập và bản sao; xử lý phương tiện lưu trữ theo quy trình |
-| Replica hoặc vùng dự phòng | Có thể giữ bản wrapped DEK cũ sau khi xóa ở vùng chính | Xác minh trạng thái đồng bộ và chính sách lưu giữ tại từng vùng |
-| Escrow hoặc bản sao do bên thứ ba giữ | Có thể phục hồi ngoài hệ thống vận hành chính | Yêu cầu custodian xử lý, xác nhận và cung cấp bằng chứng theo thỏa thuận |
-| DEK được dẫn xuất hoặc tái tạo | Có thể tạo lại dù bản hiện tại đã bị xóa | Xác định đầu vào gốc, KDF, salt, context và phiên bản; xử lý khả năng tái tạo theo chính sách |
+| Plaintext DEK in application memory | Can be read from processes, dumps, or temporary memory | Limit lifetime, avoid copying, use secure memory clearing APIs if supported, and terminate processes when needed |
+| Wrapped DEK in database or object metadata | Can be unwrapped using an active KEK | Delete or remove access to wrapped DEK records per policy; check copies and version history |
+| Wrapped DEK in backups | Can be recovered after primary data is deleted | Apply backup deletion policies or destroy the DEK's recovery path in backups |
+| Copies in caches or message queues | May persist outside the primary data store | Identify TTL, purge mechanisms, dead-letter queues, and copies in intermediary systems |
+| Logs, traces, crash dumps, or core dumps | May accidentally contain key material or sensitive data | Check logging, dump, and telemetry configs; handle records per incident and retention policy |
+| Exports or temporary files | May have been copied to other machines or stores | Inventory locations, access permissions, and copies; handle storage media per procedure |
+| Replicas or standby regions | May retain old wrapped DEK after deletion in primary region | Verify sync status and retention policy in each region |
+| Escrow or third-party copies | Can be recovered outside primary operations | Require custodian handling, confirmation, and evidence per agreement |
+| Derived or reconstructible DEK | Can be regenerated even after the current copy is deleted | Identify root inputs, KDF, salt, context, and version; handle regenerability per policy |
 
-DEK plaintext thường chỉ nên tồn tại trong bộ nhớ của tiến trình cần mã hóa hoặc giải mã. Không ghi DEK vào source code, biến môi trường lâu dài, cấu hình, log, hệ thống giám sát hoặc ticket vận hành. Việc xóa một biến trong ngôn ngữ có garbage collector không bảo đảm vùng nhớ vật lý đã được ghi đè; cần dùng thư viện và cơ chế quản lý bí mật phù hợp, đồng thời giảm số bản sao được tạo ra.
+Plaintext DEKs should generally exist only in the memory of the process performing encryption or decryption. Never record DEKs in source code, long-lived environment variables, configs, logs, monitoring systems, or operational tickets. Clearing a variable in a garbage-collected language does not guarantee physical memory was overwritten; use appropriate libraries and secret management mechanisms while minimizing copies created.
 
-## 4. Xác định phạm vi dữ liệu phụ thuộc vào DEK
+## 4. Defining the Data Scope Dependent on the DEK
 
-Một DEK có thể mã hóa một tệp, một đối tượng lưu trữ, một partition, một nhóm bản ghi hoặc nhiều khối dữ liệu. Trước khi hủy, phải biết chính xác phạm vi ciphertext đang phụ thuộc vào khóa.
+A DEK may encrypt a file, storage object, partition, group of records, or multiple data blocks. Before destroying, know the exact scope of ciphertext depending on the key.
 
-Metadata nên hỗ trợ truy vấn ít nhất các thông tin sau:
+Metadata should support querying at least the following information:
 
-- DEK ID hoặc định danh nội bộ không tiết lộ key material.
-- Key version, thuật toán, độ dài khóa và mục đích sử dụng.
-- Object ID, tenant ID hoặc nhóm dữ liệu được mã hóa.
-- KEK ID và phiên bản KEK đã dùng để bọc DEK.
-- Vị trí của wrapped DEK, ciphertext và các bản backup liên quan.
-- Trạng thái dữ liệu: đang hoạt động, lưu trữ dài hạn, đã chuyển đổi hay hết thời hạn lưu giữ.
-- Thời điểm tạo, lần sử dụng gần nhất và trạng thái vòng đời của DEK.
+- DEK ID or internal identifier that does not expose key material.
+- Key version, algorithm, key length, and intended purpose.
+- Object ID, tenant ID, or encrypted data group.
+- KEK ID and KEK version used to wrap the DEK.
+- Locations of the wrapped DEK, ciphertext, and related backups.
+- Data state: active, long-term archived, migrated, or retention-expired.
+- Creation time, last used time, and DEK lifecycle state.
 
-Metadata phải được bảo vệ khỏi sửa đổi và không chứa key material plaintext. Nếu không thể xác định dữ liệu nào dùng DEK, không nên tiến hành hủy cho đến khi phạm vi được làm rõ. Hủy nhầm một DEK dùng chung có thể làm mất quyền truy cập vào nhiều đối tượng dữ liệu ngoài dự kiến.
+Metadata must be protected from tampering and must not contain plaintext key material. If you cannot determine which data uses the DEK, do not proceed with destruction until the scope is clarified. Accidentally destroying a shared DEK can cause loss of access to unintended data objects.
 
-## 5. Điều kiện trước khi hủy DEK
+## 5. Prerequisites Before Destroying a DEK
 
-Trước khi thực hiện, cần xác nhận các điều kiện sau:
+Before executing, confirm the following conditions:
 
-1. **Chủ sở hữu xác nhận:** chủ sở hữu dữ liệu và dịch vụ đồng ý với phạm vi hủy.
-2. **Không còn nhu cầu lưu giữ:** đã kiểm tra retention policy, legal hold, yêu cầu điều tra và nghĩa vụ giải mã.
-3. **Phụ thuộc đã được xử lý:** ciphertext, wrapped DEK, backup và hệ thống downstream đã được kiểm kê.
-4. **Có phương án chuyển đổi nếu cần:** nếu dữ liệu vẫn phải sử dụng, đã có kế hoạch re-encrypt hoặc rewrap và kiểm thử.
-5. **Đã xác định đường phục hồi:** biết DEK có được backup, replicate, escrow hoặc tái tạo từ đầu vào khác hay không.
-6. **Được phê duyệt:** người có thẩm quyền xác nhận thao tác và hậu quả; áp dụng dual control hoặc M-of-N nếu chính sách yêu cầu.
-7. **Có kế hoạch xác minh:** xác định bằng chứng nào chứng minh DEK và các bản sao đã bị loại bỏ.
+1. **Owner confirmation:** the data owner and service owner agree on the destruction scope.
+2. **No retention needs remain:** retention policies, legal holds, investigation requirements, and decryption obligations have been checked.
+3. **Dependencies handled:** ciphertexts, wrapped DEKs, backups, and downstream systems have been inventoried.
+4. **Migration plan if needed:** if data must still be used, a re-encryption or rewrap plan exists and has been tested.
+5. **Recovery paths identified:** whether the DEK is backed up, replicated, escrowed, or regenerable from other inputs is known.
+6. **Approved:** authorized personnel confirm the operation and consequences; apply dual control or M-of-N if policy requires.
+7. **Verification plan:** what evidence proves the DEK and its copies have been eliminated is defined.
 
-Nếu DEK bị compromise, ưu tiên ngăn sử dụng trái phép bằng cách disable quyền truy cập, cô lập hệ thống và thực hiện quy trình ứng phó sự cố. Việc giữ lại một bản sao phục vụ điều tra phải được kiểm soát riêng, có phê duyệt và thời hạn rõ ràng. Không khôi phục DEK bị compromise vào trạng thái hoạt động chỉ để đáp ứng nhu cầu phục hồi thông thường.
+If the DEK is compromised, prioritize blocking unauthorized use by disabling access, isolating systems, and running incident response procedures. Retaining a copy for investigation must be separately controlled with explicit approval and duration. Do not restore a compromised DEK to active state simply for routine recovery needs.
 
-## 6. Quy trình hủy DEK trong envelope encryption
+## 6. DEK Destruction Workflow in Envelope Encryption
 
-Trong mô hình phổ biến, KMS/HSM quản lý KEK và ứng dụng quản lý ciphertext cùng wrapped DEK. Quy trình hủy cần xử lý các lớp phụ thuộc theo đúng thứ tự.
+In the common model, KMS/HSM manages the KEK and the application manages ciphertext alongside wrapped DEKs. The destruction workflow must address dependency layers in the proper order.
 
-### Bước 1: Xác định DEK và dữ liệu liên quan
+### Step 1: Identify the DEK and Related Data
 
-Truy vấn metadata bằng DEK ID, object ID hoặc tenant ID. Liệt kê tất cả ciphertext, wrapped DEK, phiên bản, bản sao lưu và ứng dụng đang tham chiếu. Nếu một DEK mã hóa nhiều đối tượng, phạm vi phải bao gồm toàn bộ đối tượng đó.
+Query metadata by DEK ID, object ID, or tenant ID. List all ciphertexts, wrapped DEKs, versions, backups, and referencing applications. If a DEK encrypts multiple objects, the scope must include all of them.
 
-### Bước 2: Chuyển dữ liệu nếu vẫn cần giữ
+### Step 2: Migrate Data If Retention Is Still Required
 
-Nếu dữ liệu còn thời hạn sử dụng, tạo DEK mới, mã hóa lại dữ liệu và lưu metadata mới. Nếu chỉ cần thay KEK, có thể mở DEK cũ rồi bọc lại bằng KEK mới (rewrap) mà không phải mã hóa lại toàn bộ ciphertext. Rewrap thay đổi lớp bảo vệ DEK, còn re-encrypt thay đổi khóa trực tiếp bảo vệ dữ liệu.
+If the data still has active lifetime, generate a new DEK, re-encrypt the data, and save new metadata. If only the KEK needs changing, unwrap the old DEK and rewrap it with a new KEK without re-encrypting all ciphertext. Rewrapping changes the DEK protection layer, while re-encrypting changes the key directly protecting the data.
 
-### Bước 3: Xác minh dữ liệu sau chuyển đổi
+### Step 3: Verify Data After Migration
 
-Kiểm tra ciphertext mới, wrapped DEK mới, key ID và phiên bản. Thực hiện giải mã thử trong môi trường được kiểm soát và so sánh kết quả theo cơ chế toàn vẹn của ứng dụng. Chỉ chuyển ứng dụng sang bản mới sau khi kiểm tra đạt yêu cầu.
+Check new ciphertext, new wrapped DEK, key ID, and version. Perform test decryption in a controlled environment and verify results per the application's integrity mechanism. Switch applications to the new version only after checks pass.
 
-### Bước 4: Ngừng cấp phát và sử dụng DEK cũ
+### Step 4: Stop Issuing and Using the Old DEK
 
-Đánh dấu DEK cũ đã retired hoặc disable theo cơ chế quản lý. Ngăn ứng dụng tạo thêm dữ liệu tham chiếu đến DEK đó. Nếu khóa bị compromise, áp dụng trạng thái khẩn cấp theo quy trình sự cố.
+Mark the old DEK as retired or disabled per the management mechanism. Prevent applications from creating new data referencing that DEK. If the key is compromised, apply emergency status per incident procedures.
 
-### Bước 5: Xóa mọi bản có thể khôi phục
+### Step 5: Delete All Recoverable Copies
 
-Xóa wrapped DEK trong kho dữ liệu, phiên bản lịch sử, cache, queue, backup và các bản export theo chính sách. Loại bỏ DEK plaintext khỏi bộ nhớ và các tiến trình có liên quan. Nếu DEK có bản sao trong KMS/HSM, thực hiện deletion hoặc zeroization theo cơ chế được hỗ trợ.
+Delete wrapped DEKs from data stores, version histories, caches, queues, backups, and exports per policy. Clear plaintext DEKs from memory and related processes. If the DEK has copies in KMS/HSM, execute deletion or zeroization per supported mechanisms.
 
-### Bước 6: Xử lý các bản backup còn giữ
+### Step 6: Handle Retained Backups
 
-Nếu backup dữ liệu vẫn chứa ciphertext và wrapped DEK cũ, cần xác định chính sách xử lý. Có thể xóa chọn lọc wrapped DEK, tạo lại backup đã loại bỏ tham chiếu cũ, hoặc dùng crypto-erasure nếu thiết kế bảo đảm không còn đường giải mã. Không mặc định rằng xóa bản ghi ở production sẽ xóa các bản backup lịch sử.
+If data backups still contain old ciphertext and wrapped DEKs, determine the handling policy. You may selectively delete wrapped DEKs, recreate backups without old references, or apply crypto-erasure if the design guarantees no decryption path remains. Do not assume deleting records in production deletes historical backups.
 
-### Bước 7: Xác minh và đóng yêu cầu
+### Step 7: Verify and Close Request
 
-Đối chiếu danh sách bản sao với kết quả xóa; xác nhận không còn DEK plaintext, wrapped DEK có thể mở hoặc cơ chế tái tạo. Lưu bằng chứng, người phê duyệt và kết quả audit.
+Cross-check the copy list against deletion results; confirm no plaintext DEKs, unwrappable wrapped DEKs, or regeneration mechanisms remain. Store evidence, approvers, and audit results.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu hủy DEK] --> B[Tra cứu DEK ID và dữ liệu phụ thuộc]
-    B --> C{Dữ liệu còn cần giữ?}
-    C -->|Có| D[Tạo DEK mới hoặc rewrap theo nhu cầu]
-    D --> E[Re-encrypt hoặc chuyển lớp bảo vệ]
-    E --> F[Xác minh dữ liệu và tham chiếu mới]
-    F --> G[Ngừng dùng DEK cũ]
-    C -->|Không| G
-    G --> H[Xóa plaintext, wrapped DEK và các bản sao]
-    H --> I[Kiểm tra backup, replica và khả năng tái tạo]
-    I --> J{Còn đường phục hồi?}
-    J -->|Có| H
-    J -->|Không| K[Ghi bằng chứng và đóng yêu cầu]
+    A[DEK destruction request] --> B[Look up DEK ID and dependent data]
+    B --> C{Does data still need to be kept?}
+    C -->|Yes| D[Generate new DEK or rewrap as needed]
+    D --> E[Re-encrypt or update protection layer]
+    E --> F[Verify data and new references]
+    F --> G[Stop using old DEK]
+    C -->|No| G
+    G --> H[Delete plaintext, wrapped DEK, and copies]
+    H --> I[Check backups, replicas, and regenerability]
+    I --> J{Recovery path remains?}
+    J -->|Yes| H
+    J -->|No| K[Record evidence and close request]
 ```
 
-## 7. DEK, KEK và thứ tự hủy
+## 7. DEK, KEK, and Destruction Order
 
-DEK và KEK có vai trò khác nhau. DEK trực tiếp mã hóa dữ liệu; KEK bọc DEK để key material không phải lưu ở dạng plaintext lâu dài. Hủy một DEK riêng lẻ không đòi hỏi hủy KEK dùng chung.
+DEKs and KEKs serve different roles. A DEK directly encrypts data; a KEK wraps DEKs so key material need not be stored in plaintext long-term. Destroying an individual DEK does not require destroying a shared KEK.
 
-| Thành phần | Vai trò | Hành động khi hủy một DEK |
+| Component | Role | Action when destroying one DEK |
 |---|---|---|
-| DEK plaintext | Mã hóa/giải mã dữ liệu | Loại bỏ khỏi bộ nhớ, tiến trình và mọi nơi lưu tạm có kiểm soát |
-| Wrapped DEK | Bản DEK đã được bọc bằng KEK | Xóa hoặc loại bỏ khả năng truy cập ở tất cả kho và bản sao thuộc phạm vi |
-| KEK | Bọc nhiều DEK | Thường tiếp tục được giữ nếu còn DEK khác phụ thuộc; không hủy chỉ vì một DEK đã hết hạn |
-| Wrapped DEK backup | Bản sao phục hồi của DEK | Xử lý theo retention, backup policy và yêu cầu destruction |
-| Ciphertext | Dữ liệu đã mã hóa bằng DEK | Giữ hoặc xóa theo chính sách dữ liệu; sau khi DEK bị hủy hoàn toàn, ciphertext không thể giải mã bằng DEK đó |
+| Plaintext DEK | Encrypts/decrypts data | Eliminate from memory, processes, and controlled temporary storage |
+| Wrapped DEK | DEK wrapped by a KEK | Delete or remove access across all stores and copies in scope |
+| KEK | Wraps multiple DEKs | Usually retained if other DEKs still depend on it; do not destroy merely because one DEK expired |
+| Wrapped DEK backup | Recovery copy of DEK | Handle per retention, backup policy, and destruction requirements |
+| Ciphertext | Data encrypted with DEK | Retain or delete per data policy; once DEK is fully destroyed, ciphertext cannot be decrypted with that DEK |
 
-Ví dụ, một KEK của tenant có thể bọc hàng nghìn DEK. Khi một khách hàng xóa một tệp, hệ thống chỉ cần hủy DEK của tệp đó và các bản có thể phục hồi tương ứng. Hủy KEK chung sẽ ảnh hưởng đến tất cả tệp khác của tenant. Nếu cần crypto-erasure ở cấp tenant, tổ chức có thể thiết kế KEK riêng cho tenant và chỉ hủy KEK đó sau khi xác nhận không còn dữ liệu nào cần giữ.
+For example, a tenant KEK may wrap thousands of DEKs. When a customer deletes one file, the system only needs to destroy that file's DEK and corresponding recoverable copies. Destroying the shared KEK would affect all other files of the tenant. If tenant-level crypto-erasure is needed, organizations can design a dedicated KEK per tenant and destroy it only after confirming no data remains to be kept.
 
-Nếu backup wrapping key được dùng để bọc các bản backup của nhiều DEK, cũng không được hủy khóa đó chỉ vì một DEK riêng lẻ đã bị xóa. Cần lập dependency graph để xác định phạm vi và thứ tự hủy.
+If a backup wrapping key wraps backups of multiple DEKs, do not destroy that key simply because a single DEK was deleted. Build a dependency graph to determine scope and destruction order.
 
-## 8. Hủy DEK trong KMS và HSM
+## 8. Destroying DEKs in KMS and HSM
 
-Không phải mọi kiến trúc đều lưu DEK trong KMS/HSM. Có ba mô hình phổ biến:
+Not every architecture stores DEKs in KMS/HSM. Three common models exist:
 
-| Mô hình | Cách DEK được quản lý | Cách hủy cần xem xét |
+| Model | How the DEK is managed | Destruction approach to consider |
 |---|---|---|
-| Ứng dụng tạo DEK, KMS bọc DEK | KMS trả về hoặc chấp nhận wrapped DEK; ứng dụng dùng plaintext DEK trong bộ nhớ | Xóa wrapped DEK ở kho ứng dụng và backup, xử lý mọi plaintext copy; KEK có thể tiếp tục phục vụ DEK khác |
-| DEK là key object trong KMS | KMS giữ key material và cung cấp thao tác mã hóa/giải mã | Dùng API disable/delete/destroy của KMS; xác minh thời gian chờ, replica và khả năng khôi phục |
-| DEK nằm trong HSM | HSM giữ key object và thực hiện thao tác mật mã bên trong thiết bị | Xóa object hoặc zeroize theo phạm vi được hỗ trợ; xác minh cluster, security domain và backup của HSM |
+| Application generates DEK, KMS wraps DEK | KMS returns or accepts wrapped DEKs; application uses plaintext DEK in memory | Delete wrapped DEKs in application stores and backups, clear all plaintext copies; KEK can continue serving other DEKs |
+| DEK is a key object in KMS | KMS holds key material and provides encrypt/decrypt operations | Use KMS disable/delete/destroy APIs; verify waiting period, replicas, and recoverability |
+| DEK resides in HSM | HSM holds key object and performs crypto inside device | Delete object or zeroize within supported scope; check HSM cluster, security domain, and backups |
 
-KMS có thể dùng thời gian chờ xóa. Trạng thái yêu cầu xóa chưa đồng nghĩa key material đã bị hủy. Cần đợi dịch vụ xác nhận trạng thái cuối cùng và kiểm tra tài liệu của loại khóa đang dùng.
+A KMS may enforce a deletion waiting period. A deletion request state does not mean key material is destroyed. Wait for the service to confirm the final state and check documentation for the key type in use.
 
-Với HSM, không thực hiện zeroize toàn bộ thiết bị hoặc security domain nếu yêu cầu chỉ liên quan đến một DEK. Hãy dùng thao tác xóa object có phạm vi hẹp nhất được nền tảng hỗ trợ và xác minh các bản sao trong cluster hoặc backup domain.
+For HSMs, never zeroize the entire device or security domain if the request involves only one DEK. Use the narrowest object-deletion operation supported by the platform and check copies across clusters or backup domains.
 
-## 9. DEK có thể được tái tạo hay không?
+## 9. Can the DEK Be Regenerated?
 
-Xóa bản DEK đang lưu không đủ nếu hệ thống có thể tạo lại chính khóa đó. DEK có thể được tạo bằng bộ sinh số ngẫu nhiên mật mã, được cấp từ KMS hoặc dẫn xuất từ một khóa gốc.
+Deleting a stored DEK copy is insufficient if the system can recreate that same key. A DEK may be generated by a cryptographic random number generator, issued by a KMS, or derived from a root key.
 
-### DEK ngẫu nhiên
+### Random DEK
 
-DEK được tạo bằng CSPRNG thường không thể tái tạo từ dữ liệu công khai. Tuy nhiên, bản plaintext, wrapped DEK hoặc backup có thể vẫn tồn tại. Cần kiểm kê mọi bản sao và cơ chế khôi phục.
+A DEK generated via a CSPRNG generally cannot be reconstructed from public data. However, plaintext copies, wrapped DEKs, or backups may still exist. Inventory all copies and recovery mechanisms.
 
-### DEK dẫn xuất
+### Derived DEK
 
-Một số hệ thống dẫn xuất khóa bằng KDF từ master secret, salt, context hoặc định danh đối tượng. Nếu vẫn còn đầu vào gốc và tham số cần thiết, DEK có thể được tạo lại. Khi yêu cầu hủy có nghĩa là không thể khôi phục dữ liệu, cần xem xét việc hủy hoặc thay đổi đầu vào gốc, đồng thời đánh giá ảnh hưởng tới các DEK khác cùng phụ thuộc.
+Some systems derive keys using a KDF from a master secret, salt, context, or object identifier. If the root input and required parameters still exist, the DEK can be regenerated. When destruction means data must be unrecoverable, consider destroying or rotating the root input while assessing impact on other dependent DEKs.
 
-Không phải lúc nào cũng cần hủy master secret. Nếu một master secret tạo ra nhiều khóa con, hủy nó có thể ảnh hưởng toàn bộ dữ liệu trong miền. Thiết kế nên dùng context và phạm vi dẫn xuất rõ ràng để có thể loại bỏ một khóa con mà không phá hủy các khóa độc lập khác.
+Destroying the master secret is not always required. If one master secret generates many child keys, destroying it can affect all data in the domain. Designs should use clear context and derivation scoping so a child key can be eliminated without destroying independent keys.
 
-### DEK được cấp lại từ dịch vụ
+### DEK Re-issued from a Service
 
-Nếu một dịch vụ quản lý khóa có thể cấp lại hoặc khôi phục DEK từ backup, cần xác định chính sách retention, quyền truy cập và điều kiện phục hồi. Một DEK đã bị đánh dấu xóa nhưng vẫn có thể được khôi phục qua quyền quản trị đặc biệt chưa thể xem là đã hủy hoàn toàn.
+If a key management service can re-issue or restore a DEK from backups, determine retention policies, access rights, and recovery conditions. A DEK marked deleted that can still be restored via privileged admin access cannot be considered fully destroyed.
 
-## 10. Crypto-erasure và giới hạn của việc hủy DEK
+## 10. Crypto-Erasure and Limits of DEK Destruction
 
-Hủy DEK có thể khiến ciphertext không thể giải mã, nhưng kết luận này chỉ đúng trong phạm vi mọi bản sao và đường giải mã đã được loại bỏ. Cần phân biệt:
+Destroying a DEK can render ciphertext undecryptable, but that conclusion holds only to the extent all copies and decryption paths have been eliminated. Distinguish:
 
-- **Hủy DEK:** loại bỏ một khóa cụ thể và các bản có thể phục hồi của nó.
-- **Crypto-erasure:** dùng việc hủy khóa để làm dữ liệu đã mã hóa không thể truy cập lại.
-- **Xóa dữ liệu:** loại bỏ ciphertext, metadata, bản sao và các biểu diễn dữ liệu theo chính sách lưu trữ.
+- **DEK destruction:** eliminating a specific key and its recoverable copies.
+- **Crypto-erasure:** using key destruction to render encrypted data inaccessible.
+- **Data deletion:** removing ciphertext, metadata, copies, and data representations per storage policy.
 
-Crypto-erasure không tự động xóa ciphertext. Dữ liệu mã hóa có thể vẫn tồn tại trong backup, snapshot hoặc replica, nhưng không thể giải mã nếu không còn DEK hay bất kỳ đường dẫn thay thế nào. Nếu mục tiêu là loại bỏ cả dữ liệu đã mã hóa khỏi hệ thống, cần áp dụng quy trình data deletion riêng.
+Crypto-erasure does not automatically delete ciphertext. Encrypted data may remain in backups, snapshots, or replicas, though undecryptable if no DEK or alternative path remains. If the goal is removing encrypted data itself from systems, apply a separate data deletion workflow.
 
-Các giới hạn cần đánh giá:
+Limitations to assess:
 
-- Plaintext có thể đã được xuất, cache hoặc sao chép trước khi hủy DEK.
-- Một bản DEK khác có thể đã mã hóa cùng dữ liệu.
-- Một ứng dụng có thể giữ bản DEK trong bộ nhớ hoặc snapshot của tiến trình.
-- Bản backup có thể chứa wrapped DEK và vẫn được mở bằng KEK còn tồn tại.
-- Một khóa dẫn xuất có thể tái tạo DEK từ đầu vào gốc.
-- Bản sao dữ liệu ở hệ thống downstream có thể được mã hóa bằng khóa khác hoặc lưu plaintext.
+- Plaintext may have been exported, cached, or copied before DEK destruction.
+- Another DEK copy may have encrypted the same data.
+- An application may retain the DEK in memory or a process snapshot.
+- Backups may hold wrapped DEKs still unwrappable with an existing KEK.
+- A derived key setup may regenerate the DEK from root inputs.
+- Data copies in downstream systems may be encrypted under another key or stored in plaintext.
 
-Do đó, crypto-erasure cần được thiết kế từ đầu với phạm vi khóa rõ ràng, quản lý bản sao và chính sách lưu trữ nhất quán. Không thể khẳng định mọi bản plaintext đã biến mất chỉ dựa trên việc KMS trả về trạng thái xóa thành công cho một DEK.
+Therefore, crypto-erasure must be designed from the start with clear key scoping, copy management, and consistent storage policies. You cannot assert all plaintext copies have disappeared merely because KMS reports successful deletion of a DEK.
 
-## 11. Xử lý DEK bị compromise
+## 11. Handling a Compromised DEK
 
-Nếu DEK bị lộ, cần coi đây là sự cố bảo mật. Kẻ tấn công có thể giải mã ciphertext đã thu thập được bằng khóa đó, tùy thuật toán và dữ liệu. Hủy DEK ngăn việc tiếp tục sử dụng các bản khóa còn kiểm soát, nhưng không thể làm cho ciphertext đã bị giải mã trước đó trở lại bí mật.
+If a DEK is exposed, treat it as a security incident. Attackers may decrypt ciphertext collected under that key, depending on algorithms and data. Destroying the DEK stops continued use of controlled key copies, but cannot restore confidentiality to ciphertext already decrypted.
 
-Quy trình ứng phó thường gồm:
+Incident response typically includes:
 
-1. Cô lập ứng dụng, máy chủ hoặc tiến trình có thể đã làm lộ DEK.
-2. Xác định phạm vi ciphertext, bản backup và thời gian khóa có thể đã bị truy cập.
-3. Ngừng sử dụng DEK, chặn unwrap hoặc thao tác giải mã theo chính sách.
-4. Tạo DEK mới và mã hóa lại dữ liệu nếu yêu cầu bảo mật và kiến trúc cho phép.
-5. Bảo toàn log và bằng chứng cần thiết mà không tiếp tục phát tán key material.
-6. Hủy các bản DEK bị compromise sau khi xử lý yêu cầu điều tra và lưu giữ được phê duyệt.
-7. Kiểm tra quyền truy cập, nguồn gốc sự cố và các DEK khác có thể bị ảnh hưởng.
+1. Isolate the application, server, or process that may have exposed the DEK.
+2. Determine the scope of ciphertext, backups, and timeframe during which the key may have been accessed.
+3. Stop using the DEK; block unwrap or decryption operations per policy.
+4. Generate a new DEK and re-encrypt data if security requirements and architecture permit.
+5. Preserve necessary logs and evidence without continuing to leak key material.
+6. Destroy compromised DEK copies after addressing approved investigation and retention requirements.
+7. Review access rights, root cause, and other potentially affected DEKs.
 
-Nếu DEK bị lộ nhưng KEK không bị lộ, chỉ rotate KEK không làm DEK cũ an toàn trở lại. Kẻ tấn công đã có DEK plaintext có thể tiếp tục giải mã ciphertext cũ. Cần tạo DEK mới và re-encrypt dữ liệu cần bảo vệ bằng khóa mới.
+If the DEK is exposed while the KEK is uncompromised, simply rotating the KEK does not make the old DEK safe again. An attacker with the plaintext DEK can continue decrypting old ciphertext. Generate a new DEK and re-encrypt the data needing protection under the new key.
 
-## 12. Kiểm thử và bằng chứng hủy DEK
+## 12. Testing and Evidence of DEK Destruction
 
-Một yêu cầu hủy chỉ nên được đóng khi có bằng chứng rằng các bản DEK có thể phục hồi đã được xử lý và không còn dữ liệu hoặc ứng dụng hợp lệ phụ thuộc vào khóa đó.
+A destruction request should be closed only with evidence that recoverable DEK copies have been handled and no valid data or applications depend on that key.
 
-Bằng chứng có thể bao gồm:
+Evidence may include:
 
-- DEK ID, object/tenant scope, thuật toán và phiên bản liên quan.
-- Danh sách ciphertext, wrapped DEK, backup, replica và cache đã kiểm tra.
-- Người yêu cầu, người phê duyệt, người thực hiện và thời điểm.
-- Kết quả xóa bản wrapped DEK, thao tác KMS/HSM hoặc zeroization nếu áp dụng.
-- Kết quả xử lý backup, escrow, queue, dump và bản export.
-- Xác nhận không còn đường dẫn unwrap hoặc tái tạo DEK được phép.
-- Kết quả kiểm tra ứng dụng không còn tham chiếu tới DEK đã hủy.
-- Ngoại lệ còn tồn tại, lý do, người chịu trách nhiệm và thời hạn xử lý.
+- DEK ID, object/tenant scope, algorithm, and relevant version.
+- List of ciphertexts, wrapped DEKs, backups, replicas, and caches checked.
+- Requester, approver, executor, and timestamps.
+- Deletion results for wrapped DEKs, KMS/HSM operations, or zeroization if applicable.
+- Handling results for backups, escrow, queues, dumps, and exports.
+- Confirmation that no authorized unwrap or regeneration paths remain.
+- Verification results confirming applications no longer reference the destroyed DEK.
+- Remaining exceptions, reasons, responsible owners, and remediation deadlines.
 
-Kiểm thử phải dùng dữ liệu thử nghiệm hoặc cơ chế xác minh không làm lộ khóa. Không cố tình tạo thêm bản DEK plaintext hoặc phục hồi một khóa đã hủy chỉ để chứng minh thao tác. Với crypto-erasure, bằng chứng cần xác nhận cả đường phục hồi từ backup và các đầu vào có thể tái tạo DEK.
+Testing must use test data or verification mechanisms that do not expose keys. Do not intentionally generate additional plaintext DEK copies or recover a destroyed key merely to prove the operation. For crypto-erasure, evidence must confirm backup recovery paths and inputs capable of regenerating the DEK.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Chỉ xóa wrapped DEK ở database chính:** bản backup hoặc replica vẫn có thể chứa bản sao mở được.
-- **Chỉ xóa DEK khỏi một biến:** tiến trình, heap dump, crash dump hoặc bản sao trong bộ nhớ vẫn có thể tồn tại.
-- **Hủy KEK dùng chung để xóa một DEK:** gây mất khả năng mở nhiều DEK khác ngoài phạm vi yêu cầu.
-- **Hủy DEK trước khi re-encrypt dữ liệu cần giữ:** dữ liệu trở nên không thể truy cập.
-- **Rotate KEK sau khi DEK bị lộ và cho rằng đã an toàn:** DEK plaintext cũ vẫn giải mã được ciphertext cũ.
-- **Bỏ qua khả năng tái tạo DEK:** KDF hoặc dịch vụ phục hồi có thể tạo lại khóa sau khi bản hiện tại bị xóa.
-- **Đánh đồng crypto-erasure với xóa mọi dữ liệu:** ciphertext, plaintext downstream và metadata có thể vẫn còn.
-- **Không xác định rõ phạm vi DEK:** một khóa dùng chung có thể bảo vệ nhiều đối tượng hơn dự kiến.
-- **Không lưu bằng chứng:** khó chứng minh bản sao nào đã được xử lý và ai chịu trách nhiệm.
+- **Deleting wrapped DEKs only in the primary database:** backups or replicas may still contain unwrappable copies.
+- **Clearing a DEK only from one variable:** processes, heap dumps, crash dumps, or in-memory copies may still exist.
+- **Destroying a shared KEK to delete one DEK:** causes loss of ability to unwrap many DEKs outside the requested scope.
+- **Destroying a DEK before re-encrypting retained data:** renders data inaccessible.
+- **Rotating the KEK after a DEK exposure and assuming safety:** the old plaintext DEK still decrypts old ciphertext.
+- **Overlooking DEK regenerability:** KDFs or recovery services can recreate the key after the current copy is deleted.
+- **Equating crypto-erasure with deleting all data:** ciphertext, downstream plaintext, and metadata may still remain.
+- **Failing to define DEK scope clearly:** a shared key may protect more objects than anticipated.
+- **Failing to retain evidence:** makes it difficult to prove which copies were handled and who was accountable.
 
-## 14. Checklist trước khi hủy DEK
+## 14. Checklist Before Destroying a DEK
 
-- [ ] Đã xác định DEK ID, phiên bản, thuật toán và phạm vi dữ liệu được mã hóa.
-- [ ] Đã xác nhận thời hạn lưu giữ, legal hold và nhu cầu giải mã.
-- [ ] Đã liệt kê ciphertext, wrapped DEK, backup, replica, cache và các bản export.
-- [ ] Đã xác định DEK có thể được dẫn xuất hoặc cấp lại từ nguồn nào.
-- [ ] Đã xác định KEK và backup wrapping key có đang bảo vệ các DEK khác hay không.
-- [ ] Đã re-encrypt hoặc rewrap dữ liệu cần tiếp tục sử dụng và xác minh kết quả.
-- [ ] Đã ngừng cấp phát hoặc tham chiếu tới DEK cũ.
-- [ ] Đã xóa DEK plaintext khỏi bộ nhớ và xử lý các bản sao có thể phục hồi.
-- [ ] Đã xử lý wrapped DEK, backup, replica, escrow và bản export theo chính sách.
-- [ ] Đã xác minh không còn đường unwrap hoặc tái tạo DEK.
-- [ ] Đã ghi audit evidence và cập nhật metadata vòng đời.
+- [ ] Identified DEK ID, version, algorithm, and encrypted data scope.
+- [ ] Confirmed retention period, legal holds, and decryption needs.
+- [ ] Enumerated ciphertexts, wrapped DEKs, backups, replicas, caches, and exports.
+- [ ] Determined whether the DEK can be derived or re-issued from any source.
+- [ ] Identified whether the KEK and backup wrapping keys protect other DEKs.
+- [ ] Re-encrypted or rewrapped data needing continued use and verified results.
+- [ ] Stopped issuing or referencing the old DEK.
+- [ ] Cleared plaintext DEKs from memory and handled recoverable copies.
+- [ ] Processed wrapped DEKs, backups, replicas, escrow, and exports per policy.
+- [ ] Verified no unwrap or DEK regeneration path remains.
+- [ ] Recorded audit evidence and updated lifecycle metadata.
 
-Destroy DEK là quá trình loại bỏ khóa trực tiếp bảo vệ dữ liệu cùng mọi đường phục hồi có thể đưa khóa trở lại sử dụng. Trong envelope encryption, điều đó đòi hỏi phối hợp ứng dụng, kho wrapped DEK, KMS/HSM, backup và metadata. Thực hiện đúng thứ tự giúp dữ liệu còn thời hạn sử dụng tiếp tục truy cập được, đồng thời bảo đảm dữ liệu hết hạn hoặc bị xâm phạm không còn có thể giải mã bằng DEK cũ.
+Destroying a DEK is the process of eliminating the key directly protecting data along with all recovery paths capable of bringing it back into use. In envelope encryption, this requires coordinating applications, wrapped DEK stores, KMS/HSM, backups, and metadata. Executing in the proper order keeps data within its retention lifetime accessible while ensuring expired or compromised data can no longer be decrypted with the old DEK.

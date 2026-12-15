@@ -1,172 +1,172 @@
 # Template injection
 
-## 1. Khi dữ liệu trở thành chỉ thị cho template engine
+## 1. When data becomes instructions for a template engine
 
-Template injection xuất hiện khi dữ liệu mà bên ngoài có thể tác động được đưa vào vai trò cú pháp template hoặc biểu thức, khiến engine diễn giải dữ liệu đó như chỉ thị thay vì giữ nó ở vai trò dữ liệu.
+Template injection occurs when externally modifiable data is placed into the role of template syntax or expressions, causing the engine to interpret that data as instructions rather than keeping it as data.
 
-Một hệ thống render thường kết hợp ba thành phần:
+A rendering system typically combines three components:
 
 ```text
-Template source do ứng dụng lựa chọn
-    + Model chứa dữ liệu
-    + Cấu hình và khả năng của engine
-    -> Kết quả render
+Application-selected template source
+    + Model containing data
+    + Engine configuration and capabilities
+    -> Render output
 ```
 
-Ranh giới cần bảo vệ nằm giữa template source và model. Ví dụ, tên hiển thị của người dùng có thể là một giá trị trong model. Nếu ứng dụng nối tên đó vào source rồi mới compile, người dùng đã có cơ hội tác động đến ngôn ngữ mà engine sẽ phân tích.
+The boundary to protect lies between the template source and the model. For instance, a user's display name can be a value in the model. If the application concatenates that name into the source before compiling, the user gets a chance to influence the language the engine parses.
 
-Trong thiết kế yêu cầu bảo mật, câu hỏi không chỉ là “đầu vào có ký tự đặc biệt không?”. Cần xác định ai được tạo source, ai được chọn template, dữ liệu nào engine có thể truy cập, có render nhiều lượt không và quyền thực tế của môi trường render là gì.
+In security requirements design, the question is not just “does the input contain special characters?” You must determine who creates source, who selects templates, what data the engine can access, whether multi-pass rendering occurs, and what privileges the rendering environment actually holds.
 
-Một yêu cầu nền tảng có thể viết như sau:
+A foundational requirement can be written as follows:
 
-> Dữ liệu request, nội dung hồ sơ và dữ liệu đối tác chỉ được truyền vào model của template đã được phê duyệt. Chúng không được dùng để tạo hoặc compile template source, tên biểu thức, macro hay một lượt render bổ sung.
+> Request data, profile content, and partner data must only be passed into the model of approved templates. They must not be used to construct or compile template sources, expression names, macros, or an additional rendering pass.
 
-Yêu cầu này cần được kiểm chứng tại từng đường render, bao gồm email, báo cáo, trang preview, tác vụ nền và các tích hợp có dùng template engine.
+This requirement must be verified across every rendering path, including emails, reports, preview pages, background jobs, and integrations using template engines.
 
-## 2. Phân biệt các loại rủi ro liên quan
+## 2. Distinguishing related risk types
 
 ### 2.1. Server-side template injection
 
-Server-side template injection, thường gọi là SSTI, xảy ra khi template hoặc biểu thức bị diễn giải tại phía server. Hệ quả phụ thuộc engine, cấu hình, đối tượng được đưa vào model và quyền của tiến trình.
+Server-side template injection, commonly known as SSTI, occurs when templates or expressions are interpreted on the server side. Consequences depend on the engine, configuration, objects placed in the model, and process privileges.
 
-Các hệ quả có thể gồm thay đổi kết quả render, đọc dữ liệu ngoài phạm vi, gọi chức năng ngoài dự kiến hoặc tiêu thụ tài nguyên. Một số môi trường có khả năng dẫn đến thực thi hành động nguy hiểm hơn, nhưng không nên khẳng định mọi lỗi SSTI đều tự động có cùng mức tác động.
+Consequences can include altering render outputs, reading out-of-scope data, invoking unintended functionality, or exhausting resources. Some environments can lead to executing more dangerous actions, yet one should not claim every SSTI flaw automatically carries the same impact level.
 
-Yêu cầu cần liên kết đường injection với tài sản thực tế: dữ liệu khách hàng, credential của dịch vụ, file cấu hình, khả năng gọi mạng hoặc tác vụ nghiệp vụ mà môi trường render có thể chạm tới.
+Requirements must link the injection path to real assets: customer data, service credentials, configuration files, network capabilities, or business tasks reachable by the rendering environment.
 
-### 2.2. Template injection phía client và XSS
+### 2.2. Client-side template injection and XSS
 
-Nếu một framework phía client compile nội dung mà người dùng kiểm soát như template, rủi ro có thể nằm trong quá trình xử lý phía browser. Đây là một ranh giới khác với engine chạy trên server.
+If a client-side framework compiles user-controlled content as a template, the risk can lie in browser-side processing. This is a different boundary from a server-running engine.
 
-Cross-site scripting liên quan đến việc browser diễn giải dữ liệu thành nội dung có khả năng thực thi ngoài ý muốn. Template injection và XSS có thể liên quan trong một luồng, nhưng không phải cùng một thuộc tính an toàn.
+Cross-site scripting involves the browser interpreting data as unintended executable content. Template injection and XSS can relate within a single flow, but they are not the same security property.
 
-| Tình huống | Câu hỏi bảo mật chính | Kiểm soát cần xác định |
+| Situation | Primary security question | Control to specify |
 | --- | --- | --- |
-| Dữ liệu trở thành source của server engine | Ai điều khiển ngôn ngữ mà server diễn giải? | Tách source và model, kiểm soát khả năng của engine |
-| Dữ liệu trở thành source của client engine | Browser có compile dữ liệu thành template không? | Chỉ compile source được kiểm soát, dùng cơ chế binding phù hợp |
-| Dữ liệu xuất vào HTML | Browser hiểu dữ liệu theo ngữ cảnh nào? | Output encoding hoặc sanitization phù hợp với chức năng |
-| Người dùng chọn một template có sẵn | Người đó có quyền dùng template cụ thể không? | Ánh xạ ID và kiểm tra quyền, scope, phiên bản |
+| Data becomes server engine source | Who controls the language the server interprets? | Separate source and model, restrict engine capabilities |
+| Data becomes client engine source | Does the browser compile data as a template? | Compile only controlled sources, use proper binding mechanisms |
+| Data output into HTML | In which context does the browser interpret data? | Context-appropriate output encoding or sanitization |
+| User selects an existing template | Is that user authorized to use that specific template? | ID mapping and checks for permission, scope, version |
 
-HTML escaping không chứng minh đã ngăn SSTI. Nếu engine diễn giải source trước khi tạo HTML, việc escape kết quả sau đó không ngăn engine thực hiện hành động ở bước trước. Ngược lại, tách source và model đúng cũng chưa chứng minh đầu ra HTML đã được encode đúng ngữ cảnh.
+HTML escaping does not prove SSTI is prevented. If the engine interprets source before producing HTML, escaping the result afterward does not stop the engine from performing actions in the earlier step. Conversely, properly separating source and model does not prove HTML output is encoded for the right context.
 
-## 3. Những đường dữ liệu dễ biến thành template source
+## 3. Data paths that easily turn into template source
 
-### 3.1. Nối chuỗi trước khi compile
+### 3.1. String concatenation prior to compiling
 
-Pseudocode sau thể hiện một ranh giới không được bảo vệ:
+The following pseudocode shows an unprotected boundary:
 
 ```text
-source = "Xin chào " + request.displayName
+source = "Hello " + request.displayName
 compiled = engine.compile(source)
 output = compiled.render(model)
 ```
 
-Vấn đề là `displayName` được đưa vào source. Nó không được giải quyết chỉ bằng việc đổi tên biến thành `safeName` hoặc thực hiện một số phép xóa ký tự không có hợp đồng với engine.
+The issue is that `displayName` was placed into source. It is not solved merely by renaming the variable to `safeName` or running character deletions without a contract with the engine.
 
-Mẫu kiến trúc cần hướng tới là:
+The architectural pattern to aim for is:
 
 ```text
 compiled = approvedCatalog.get(WELCOME_TEMPLATE)
 output = compiled.render({ displayName: request.displayName })
 ```
 
-Ở mẫu thứ hai, catalog và cách render phải thật sự bảo đảm source được kiểm soát. Nếu `render()` âm thầm nối model vào source rồi compile lại thì hình thức API không tạo ra bảo đảm mong muốn.
+In the second pattern, the catalog and rendering implementation must genuinely ensure source stays controlled. If `render()` silently concatenates the model into source and recompiles, the API shape creates no real guarantee.
 
-### 3.2. Render lần hai
+### 3.2. Second-pass rendering
 
-Một luồng có thể render template cố định đúng ở lượt đầu, sau đó lấy kết quả làm source cho lượt tiếp theo. Dữ liệu của người dùng đã đi vào kết quả lượt đầu có thể trở thành cú pháp ở lượt sau.
+A flow can render a fixed template properly on the first pass, then take the result as source for the next pass. User data that entered the first pass output can become syntax on the subsequent pass.
 
 ```mermaid
 flowchart LR
-    A[Template đã phê duyệt] --> C[Render lượt đầu]
-    B[Model có dữ liệu ngoài biên tin cậy] --> C
-    C --> D[Kết quả chứa dữ liệu đã chèn]
-    D --> E[Compile lại kết quả]
-    E --> F[Dữ liệu có thể bị diễn giải thành cú pháp]
+    A[Approved template] --> C[First-pass render]
+    B[Model with untrusted data] --> C
+    C --> D[Output contains inserted data]
+    D --> E[Recompile output]
+    E --> F[Data may be interpreted as syntax]
 ```
 
-Yêu cầu phải kiểm tra toàn bộ chuỗi biến đổi, không chỉ một lời gọi render riêng lẻ. Các bước “thay biến bổ sung”, “xử lý biểu thức còn lại” hoặc “render layout lần cuối” đều cần được xem xét theo ranh giới source và data.
+Requirements must examine the entire transformation chain, not just a single render call. Steps like “additional variable substitution,” “processing remaining expressions,” or “final layout rendering” must all be reviewed against the source–data boundary.
 
-### 3.3. Dữ liệu đã lưu trong database
+### 3.3. Data stored in the database
 
-Một trường mô tả, bản nháp email hoặc nội dung CMS có thể được lưu trước rồi mới dùng làm source trong một job phía sau. Việc đã lưu dữ liệu không đổi nguồn gốc tin cậy của nó.
+A description field, email draft, or CMS content can be stored first and later used as source in a downstream job. Having stored the data does not change its trust origin.
 
-Đây là một ví dụ của rủi ro injection qua dữ liệu được lưu: tác động không nhất thiết xảy ra tại endpoint nhận dữ liệu. Nó có thể xuất hiện khi một nhân viên mở preview, khi scheduler gửi email hoặc khi dịch vụ khác đọc nội dung đó.
+This is an example of injection risk through stored data: impact does not necessarily occur at the endpoint receiving the data. It can surface when a staff member opens a preview, when a scheduler sends emails, or when another service reads that content.
 
-Nếu sản phẩm chỉ cho phép dữ liệu văn bản, database không nên trở thành một đường đưa source tùy ý tới engine. Nếu sản phẩm chủ động cho phép tác giả soạn template, đó phải là một chức năng có mô hình quyền và mức cô lập riêng.
+If the product allows only text data, the database must not become a pathway feeding arbitrary source to the engine. If the product intentionally lets authors write templates, that must be a capability with its own authorization model and isolation level.
 
-### 3.4. Chọn template hoặc biểu thức bằng chuỗi tùy ý
+### 3.4. Choosing templates or expressions via arbitrary strings
 
-Một request có thể không trực tiếp chứa source nhưng lại điều khiển tên template, đường dẫn loader, include, layout hoặc tên biểu thức. Điều đó có thể mở rộng tập template hoặc tài nguyên mà người gọi truy cập được.
+A request might not contain source directly yet still control template names, loader paths, includes, layouts, or expression names. That can expand the set of templates or resources a caller can access.
 
-Yêu cầu nên ánh xạ ID nghiệp vụ sang các template đã được phép. Không dùng tên file hay URL do request gửi làm template location nếu chức năng không có nhu cầu và cơ chế kiểm soát tương ứng.
+Requirements should map business IDs to permitted templates. Do not use request-sent filenames or URLs as template locations unless the feature requires it and has corresponding controls.
 
-Ngay cả template ID có hình thức hợp lệ cũng cần kiểm tra quyền sử dụng. Người dùng tenant A không được render template riêng của tenant B chỉ vì đoán đúng ID.
+Even a well-formed template ID requires authorization checks. A tenant A user must not render tenant B's private template simply by guessing the ID.
 
-## 4. Mô hình đe dọa cho một luồng render
+## 4. Threat model for a rendering flow
 
-Trước khi viết yêu cầu, cần xác định ít nhất các yếu tố sau:
+Before writing requirements, identify at least the following elements:
 
-1. Nguồn tạo source: repository, cấu hình, CMS, đối tác hoặc người dùng.
-2. Chủ thể có thể chọn source, sửa source hoặc phát hành phiên bản mới.
-3. Nguồn của từng giá trị model và khả năng thay đổi chúng sau khi lưu.
-4. Nơi engine compile và render, gồm preview và job nền.
-5. Các đối tượng, biến toàn cục, hàm mở rộng và tài nguyên engine nhìn thấy.
-6. Loader có thể truy cập file, mạng hoặc namespace nào.
-7. Quyền của tiến trình, khả năng gọi mạng và credential trong môi trường.
-8. Những sink nhận kết quả: HTML, email, PDF, văn bản, file hoặc một engine khác.
+1. Source authoring origins: repository, configuration, CMS, partners, or users.
+2. Principals who can select sources, edit sources, or publish new versions.
+3. Provenance of every model value and whether it can mutate after storage.
+4. Where the engine compiles and renders, including previews and background jobs.
+5. Objects, global variables, extension functions, and resources visible to the engine.
+6. Which files, networks, or namespaces the loader can access.
+7. Process privileges, outbound network capabilities, and credentials in the environment.
+8. Sinks receiving the output: HTML, email, PDF, plain text, files, or another engine.
 
-Một template được kiểm soát trong repository và một template do khách hàng tự soạn không có cùng mức tin cậy. Không nên dùng cùng một cấu hình engine có đầy đủ khả năng cho cả hai chỉ vì chúng có cùng phần mở rộng file.
+A repository-controlled template and a customer-authored template do not share the same trust level. Do not use the same full-capability engine configuration for both solely because they share a file extension.
 
-Mối đe dọa cũng không chỉ đến từ người dùng ẩn danh. Tài khoản được phép chỉnh nội dung, đối tác tích hợp hoặc một dịch vụ có quyền ghi vào bảng template vẫn có thể tạo source sai hoặc vượt phạm vi được cấp.
+Threats also do not come only from anonymous users. Content-editing accounts, integration partners, or a service with write rights to a template table can still produce bad sources or exceed their granted scope.
 
-## 5. Chuyển rủi ro thành yêu cầu bảo mật
+## 5. Translating risks into security requirements
 
-### 5.1. Nguồn template và lựa chọn template
+### 5.1. Template sources and template selection
 
 ```text
-SEC-TPL-01: Luồng gửi thông báo chỉ compile source từ catalog do ứng dụng quản lý.
-SEC-TPL-02: Request chỉ được chọn khóa nghiệp vụ trong tập template đã công bố.
-SEC-TPL-03: Không dùng dữ liệu request, hồ sơ hoặc đối tác làm source hoặc expression.
-SEC-TPL-04: Không compile lại kết quả render hoặc dữ liệu lấy từ model.
-SEC-TPL-05: Mỗi lựa chọn template phải được kiểm tra scope, quyền và phiên bản nếu áp dụng.
+SEC-TPL-01: Notification flow compiles sources only from an application-managed catalog.
+SEC-TPL-02: Requests select only business keys from the published template set.
+SEC-TPL-03: Request, profile, or partner data is never used as source or expressions.
+SEC-TPL-04: Do not recompile render outputs or data taken from the model.
+SEC-TPL-05: Every template selection is checked for scope, permissions, and version where applicable.
 ```
 
-Catalog không chỉ là một map tên file. Nó phải có nguồn dữ liệu được quản lý, ownership rõ và cách nạp phù hợp. Nếu một endpoint khác có thể ghi đè tài nguyên mà catalog compile thì ranh giới tin cậy vẫn bị phá vỡ.
+A catalog is not merely a filename map. It must have a managed data source, clear ownership, and proper loading mechanics. If another endpoint can overwrite resources compiled by the catalog, the trust boundary is still broken.
 
-Với catalog đa tenant, cần xác định khóa đầy đủ để lookup và cache. Cache chỉ theo một tên template trong khi nội dung phụ thuộc tenant có thể làm sử dụng nhầm source hoặc dữ liệu giữa các tenant.
+For multi-tenant catalogs, define full keys for lookup and caching. Caching solely by a template name when content depends on tenant can mix up sources or data across tenants.
 
-### 5.2. Model và khả năng của engine
+### 5.2. Model and engine capabilities
 
 ```text
-SEC-TPL-06: Model chỉ chứa dữ liệu tối thiểu cần cho thông báo.
-SEC-TPL-07: Không đưa service, repository, request context hoặc đối tượng đặc quyền vào model.
-SEC-TPL-08: Các hàm mở rộng và khả năng truy cập thành viên phải được giới hạn theo chính sách.
-SEC-TPL-09: Loader chỉ truy cập các tài nguyên đã được phép cho loại template đó.
-SEC-TPL-10: Lỗi render không trả stack trace, cấu hình hoặc bí mật cho người gọi.
+SEC-TPL-06: Model contains only minimal data needed for the notification.
+SEC-TPL-07: Do not place services, repositories, request contexts, or privileged objects in the model.
+SEC-TPL-08: Extension functions and member access are restricted per policy.
+SEC-TPL-09: Loader accesses only resources permitted for that template type.
+SEC-TPL-10: Render errors do not return stack traces, configs, or secrets to callers.
 ```
 
-Đưa một entity hoặc một object graph lớn vào model có thể mở rộng dữ liệu nhìn thấy và làm phát sinh hành vi từ getter, lazy loading hoặc phương thức mà engine cho phép gọi. Một view model hẹp giúp giảm bề mặt này.
+Putting an entity or a large object graph into the model can expand visible data and trigger behavior from getters, lazy loading, or methods the engine permits calling. A narrow view model shrinks this surface.
 
-Model chỉ có String vẫn không phải bảo đảm đầy đủ nếu engine tự cung cấp biến toàn cục, helper hoặc khả năng truy cập runtime. Cần kiểm tra cấu hình thực tế, không suy ra quyền của engine chỉ từ map được truyền vào.
+A String-only model is still insufficient if the engine itself supplies global variables, helpers, or runtime access capabilities. Actual configuration must be inspected, rather than inferring engine privileges solely from the passed-in map.
 
-### 5.3. Giới hạn tài nguyên và đầu ra
+### 5.3. Resource limits and outputs
 
 ```text
-SEC-TPL-11: Luồng render có giới hạn model, source, kích thước đầu ra và chi phí thực thi.
-SEC-TPL-12: Engine không được có quyền tài nguyên vượt nhu cầu của luồng render.
-SEC-TPL-13: Đầu ra được xử lý an toàn theo ngữ cảnh nhận, độc lập với bảo vệ source.
-SEC-TPL-14: Job render thất bại không được báo là đã gửi thông báo thành công.
+SEC-TPL-11: Rendering flow enforces limits on model, source, output size, and execution cost.
+SEC-TPL-12: Engine holds no resource privileges exceeding the rendering flow's needs.
+SEC-TPL-13: Output is handled safely for the receiving context, independent of source protection.
+SEC-TPL-14: Failed render jobs must not be reported as successfully sent notifications.
 ```
 
-Các ngưỡng cụ thể phải được chọn theo nhu cầu và kiểm thử tải. Một vòng lặp hoặc thao tác mở rộng có thể tạo ra đầu ra rất lớn dù model nhỏ. Chỉ giới hạn kích thước input không đủ để bảo vệ tài nguyên render.
+Specific thresholds must be chosen per business needs and load testing. A loop or expansion operation can produce huge output even from a small model. Limiting input size alone is insufficient to protect rendering resources.
 
-Nếu một khả năng của engine không thể bị dừng đáng tin cậy trong cùng thread, đặt một timeout ở Future không tự chứng minh công việc đã dừng. Kiến trúc có thể cần mức cô lập và cơ chế giới hạn tài nguyên khác phù hợp với việc có chấp nhận source không tin cậy hay không.
+If an engine capability cannot be reliably stopped within the same thread, setting a timeout on a Future does not prove the work halted. Architecture may require different isolation levels and resource-limiting mechanisms depending on whether untrusted source is accepted.
 
-## 6. Minh họa Java: facade chỉ chọn template đã phê duyệt
+## 6. Java illustration: facade selecting only approved templates
 
-Ví dụ dưới đây thể hiện một ranh giới API cho luồng gửi thông báo. Nó không phụ thuộc một thư viện template cụ thể và không phải một engine hoàn chỉnh.
+The example below shows an API boundary for a notification-sending flow. It does not depend on a specific template library and is not a complete engine.
 
-Source được ánh xạ bằng enum do code quản lý. Người gọi facade chỉ cung cấp dữ liệu hiển thị; không có tham số source, expression hoặc template path tùy ý.
+Sources are mapped via a code-managed enum. Callers of the facade supply only display data; there are no arbitrary source, expression, or template path parameters.
 
 ```java
 import java.util.Map;
@@ -234,158 +234,158 @@ public final class NotificationTemplates {
 }
 ```
 
-Hợp đồng của implementation `ApprovedRenderer` phải được nêu riêng:
+The contract for the `ApprovedRenderer` implementation must be stated separately:
 
-- Nạp source từ catalog kiểm soát được, theo `TemplateId` và tài nguyên cố định.
-- Không nối giá trị model vào source và không compile model thành biểu thức.
-- Không compile lại kết quả render.
-- Giới hạn loader, biến toàn cục và extension theo chính sách.
-- Dùng cách xuất dữ liệu phù hợp với ngữ cảnh HTML của template.
-- Áp dụng giới hạn tài nguyên và xử lý lỗi đã công bố.
+- Load source from a controllable catalog, by `TemplateId` and fixed resource.
+- Do not concatenate model values into source and do not compile the model into expressions.
+- Do not recompile render results.
+- Restrict loaders, global variables, and extensions per policy.
+- Use output handling appropriate to the template's HTML context.
+- Enforce resource limits and published error handling.
 
-Enum và interface tạo ra một API hẹp nhưng không tự thực thi toàn bộ các yêu cầu này. Một implementation sai vẫn có thể biến model thành source. Bằng chứng phải bao gồm implementation và kiểm thử với engine thật.
+An enum and interface establish a narrow API, but do not automatically enforce all these requirements. A flawed implementation can still turn the model into source. Evidence must cover the implementation and integration tests with the real engine.
 
-Giới hạn `displayName.length() <= 256` trong ví dụ là giới hạn theo UTF-16 code unit của Java, không phải một chính sách tên người đầy đủ. Những điều kiện Unicode và độ dài nghiệp vụ khác phải được đặc tả tại boundary dữ liệu phù hợp.
+The `displayName.length() <= 256` limit in the example is a Java UTF-16 code unit limit, not a complete person-name policy. Other Unicode and business length conditions must be specified at the appropriate data boundary.
 
-Nếu `displayName` chứa văn bản giống cú pháp template, ví dụ `{{ 7 * 7 }}`, facade không cần biến nó thành biểu thức hoặc cố đoán ý nghĩa. Nó vẫn là dữ liệu của model. Kết quả đầu ra cần giữ nó ở vai trò dữ liệu, với output encoding phù hợp ngữ cảnh.
+If `displayName` contains text resembling template syntax, such as `{{ 7 * 7 }}`, the facade need not turn it into an expression or try to guess intent. It remains model data. Output must keep it in the role of data, with context-appropriate output encoding.
 
-## 7. Vì sao lọc ký tự hoặc HTML escaping không đủ?
+## 7. Why character filtering or HTML escaping is not enough
 
-### 7.1. Ngôn ngữ template không chỉ có một cặp dấu
+### 7.1. Template languages have more than one pair of delimiters
 
-Một engine có thể có expression, directive, macro, include và extension riêng. Danh sách chặn một số dấu ngoặc hoặc từ khóa không định nghĩa được đầy đủ những chương trình template mà parser có thể diễn giải.
+An engine can have expressions, directives, macros, includes, and custom extensions. A blocklist of certain brackets or keywords does not define the full set of template programs the parser can interpret.
 
-Đặc tả “xóa các dấu nguy hiểm rồi compile nội dung” vẫn đặt nội dung ngoài biên tin cậy vào vị trí source. Nó còn có thể làm hỏng dữ liệu hợp lệ hoặc bỏ sót cú pháp khác của engine.
+A specification saying “strip dangerous delimiters then compile content” still puts untrusted content into the source slot. It can also corrupt valid data or miss other engine syntax.
 
-Với một field thật sự cần miền ký tự hẹp, allowlist của field vẫn có ích. Nhưng mục tiêu là bảo vệ hợp đồng nghiệp vụ của field, không dùng nó làm bằng chứng thay thế cho việc tách source và model ở mọi luồng render.
+For a field genuinely needing a narrow character domain, a field allowlist remains useful. Yet the goal is protecting the field's business contract, not using it as substitute evidence for separating source and model across all render flows.
 
-### 7.2. HTML escaping bảo vệ một lớp diễn giải khác
+### 7.2. HTML escaping protects a different interpretation layer
 
-Template engine chạy trước khi browser nhận HTML. Nếu source đã có biểu thức được engine thực thi, escape HTML sau render không đảo ngược tác động phía server.
+The template engine runs before the browser receives HTML. If source already contains expressions executed by the engine, escaping HTML post-render does not reverse server-side impact.
 
-Ngược lại, model được truyền đúng vẫn có thể xuất vào HTML sai ngữ cảnh. Dữ liệu trong text node, thuộc tính, URL hoặc vùng script có các yêu cầu khác nhau. Template đã được phê duyệt cũng phải được thiết kế để xuất dữ liệu đúng ngữ cảnh và tránh vị trí không phù hợp cho nội dung không tin cậy.
+Conversely, a properly passed model can still be output into HTML in the wrong context. Data in text nodes, attributes, URLs, or script regions carries different requirements. Approved templates must also be designed to output data in the right context and avoid unsuitable positions for untrusted content.
 
-Đối với chức năng cho phép người dùng soạn rich text, cần phân biệt nội dung HTML được phép với source của template engine. Chính sách sanitization HTML không mặc nhiên cấp quyền viết template server.
+For features allowing users to author rich text, distinguish permitted HTML content from server template engine source. An HTML sanitization policy does not implicitly grant server template authoring rights.
 
-### 7.3. Sandbox là một kiểm soát có giới hạn
+### 7.3. Sandboxing is a limited control
 
-Một sandbox của engine có thể giới hạn một số thao tác, nhưng mức bảo vệ phụ thuộc tính năng, cấu hình, extension và phiên bản thực tế. Không nên coi nhãn “sandbox enabled” là bằng chứng source tùy ý đã trở nên vô hại.
+An engine sandbox can restrict certain operations, but protection depends on features, configurations, extensions, and actual version. Do not treat a “sandbox enabled” label as proof that arbitrary source has become harmless.
 
-Ngay cả khi chặn được truy cập chức năng đặc quyền, source vẫn có thể tiêu thụ CPU, bộ nhớ hoặc tạo đầu ra quá lớn. Việc cấp quyền soạn template cần được thiết kế theo mô hình rủi ro tổng thể và kiểm chứng trên engine đang dùng.
+Even when privileged functions are blocked, source can still consume CPU, memory, or generate excessive output. Granting template authoring rights must be designed against the overall risk model and verified on the deployed engine.
 
-## 8. Khi sản phẩm chủ động cho người dùng soạn template
+## 8. When the product intentionally lets users author templates
 
-Một số sản phẩm cần cho khách hàng tạo mẫu email hoặc báo cáo. Đây là một yêu cầu chức năng khác với việc chỉ cho nhập dữ liệu model. Không nên đưa nó vào cùng luồng đặc quyền như các template do ứng dụng phát hành.
+Some products need customers to create email or report templates. This is a different functional requirement from merely entering model data. Do not place it in the same privileged flow as application-published templates.
 
-### 8.1. Chọn ngôn ngữ và khả năng cần thiết
+### 8.1. Choosing the language and needed capabilities
 
-Trước tiên cần xác định người dùng thật sự cần gì: thay một số biến định trước, điều kiện đơn giản, lặp qua danh sách giới hạn hay một ngôn ngữ có khả năng gọi chức năng rộng.
+First determine what users actually need: substituting predefined variables, simple conditionals, iterating over bounded lists, or a language capable of broad function calls.
 
-Nếu chỉ cần các placeholder hữu hạn, một cơ chế có ngữ nghĩa giới hạn và không hỗ trợ đánh giá biểu thức tùy ý có thể phù hợp hơn. Tuy nhiên, implementation vẫn phải có hợp đồng parser và cách xuất dữ liệu rõ ràng; không tự xây một bộ xử lý có ngôn ngữ ngầm mà không đánh giá nó.
+If only finite placeholders are needed, a mechanism with bounded semantics that does not support arbitrary expression evaluation may be more appropriate. Still, the implementation needs a clear parser contract and output handling; do not build an ad-hoc processor with an implicit language without evaluating it.
 
-Nếu cần ngôn ngữ mạnh hơn, phải xác định tập tính năng cho phép, đối tượng được nhìn thấy và các giới hạn tài nguyên. Khả năng tạo template không đồng nghĩa với quyền truy cập tất cả dữ liệu hoặc dịch vụ mà tiến trình ứng dụng có.
+If a stronger language is needed, specify permitted features, visible objects, and resource limits. Template creation capability does not equate to access to all data or services held by the application process.
 
-### 8.2. Tách scope dữ liệu và quyền thực thi
+### 8.2. Separating data scope and execution privileges
 
-Môi trường render template do khách hàng soạn cần model được chọn theo tenant và quyền cụ thể. Không đưa credential, đối tượng request, service hoặc repository vào model để tác giả tự quyết định sẽ đọc gì.
+A rendering environment for customer-authored templates needs a model selected per specific tenant and permissions. Do not put credentials, request objects, services, or repositories in the model letting authors decide what to read.
 
-Nếu áp dụng cô lập ở mức tiến trình hoặc một môi trường riêng, cần giới hạn quyền file, mạng, credential và tài nguyên theo thiết kế. Cô lập không thay thế validation source và dữ liệu, nhưng có thể giảm phạm vi ảnh hưởng của hành vi không mong muốn.
+If process-level isolation or a separate environment is applied, restrict file, network, credential, and resource permissions per design. Isolation does not replace validating source and data, though it can limit the blast radius of undesired behavior.
 
-Một biến toàn cục hoặc helper được thêm cho tiện ích có thể mở rộng quyền của mọi template trong môi trường đó. Thay đổi extension phải được xem như thay đổi bề mặt bảo mật, không chỉ là một tiện ích trình bày.
+A global variable or helper added for convenience can expand privileges of every template in that environment. Extension changes must be treated as security surface changes, not merely presentation utilities.
 
-### 8.3. Preview phải dùng cùng mức bảo vệ
+### 8.3. Previews must apply the same protection level
 
-Preview không phải một đường ít rủi ro chỉ vì chưa gửi email hoặc chưa xuất bản. Nó vẫn có thể compile và thực thi source trên server, đọc model và tiêu thụ tài nguyên.
+Preview is not a lower-risk path merely because emails aren't sent or content isn't published yet. It can still compile and execute source on the server, read the model, and consume resources.
 
-Các yêu cầu cho preview nên xác định danh tính người xem, template và phiên bản được phép, dữ liệu mẫu hoặc dữ liệu thật được phép dùng, mức cô lập và giới hạn thực thi. Không dùng một tài khoản đặc quyền rộng để preview dữ liệu cho mọi tenant.
+Requirements for preview should define viewer identity, permitted templates and versions, permitted sample or real data, isolation level, and execution limits. Do not use a broad privileged account to preview data across all tenants.
 
-### 8.4. Vòng đời template
+### 8.4. Template lifecycle
 
-Một template do người dùng soạn có thể có trạng thái draft, được phê duyệt, đang hoạt động và bị thu hồi. Cần quản lý ai được chuyển trạng thái, phiên bản nào được render và cách khôi phục khi một phiên bản gây lỗi.
+A user-authored template may have draft, approved, active, and revoked states. Manage who can transition states, which version gets rendered, and how to roll back when a version causes failures.
 
-Việc phê duyệt không chỉ kiểm tra nội dung nhìn đẹp hoặc đúng chính tả. Nếu source có khả năng điều khiển engine, quy trình phải đánh giá cả tính năng sử dụng, dữ liệu truy cập và chi phí thực thi theo hợp đồng.
+Approval is not only checking that content looks nice or has proper spelling. If source can drive the engine, the workflow must evaluate used features, accessed data, and execution cost against the contract.
 
-Cache phải gắn với identity và phiên bản phù hợp. Vô hiệu hóa hoặc thay thế template cần có hành vi rõ để các worker render không tiếp tục dùng một bản đã bị thu hồi vượt quá thời gian được phép.
+Caches must tie to appropriate identity and versions. Invalidation or template replacement needs clear behavior so rendering workers do not keep using a revoked version beyond the permitted window.
 
-## 9. Loader, include, cache và môi trường render
+## 9. Loaders, includes, caches, and rendering environments
 
-### 9.1. Loader là một phần của ranh giới bảo mật
+### 9.1. Loaders are part of the security boundary
 
-Template source có thể tham chiếu tài nguyên khác qua include, layout hoặc cơ chế tương tự. Chỉ kiểm soát template gốc là chưa đủ nếu tài nguyên phụ có thể được chọn hoặc sửa từ nguồn ngoài phạm vi.
+Template source can reference other resources via includes, layouts, or similar mechanisms. Controlling only the root template is insufficient if auxiliary resources can be chosen or modified from out-of-scope sources.
 
-Yêu cầu cần xác định namespace được phép, cách resolve tài nguyên, xử lý đường dẫn và quyền đọc. Với luồng chỉ dùng template ứng dụng, có thể giới hạn vào catalog đóng và không hỗ trợ URL hoặc đường dẫn tùy ý từ request.
+Requirements must specify allowed namespaces, resource resolution, path handling, and read permissions. For flows using only application templates, restrict to a closed catalog and disable arbitrary URLs or paths from requests.
 
-### 9.2. Compile cache không thay đổi mức tin cậy
+### 9.2. Compile caches do not alter trust levels
 
-Một template đã compile và được cache vẫn có cùng nguồn gốc tin cậy như source ban đầu. Cache không biến source không tin cậy thành source được phê duyệt.
+A compiled and cached template retains the same trust provenance as the original source. Caching does not turn untrusted source into approved source.
 
-Khóa cache cần bao gồm các yếu tố làm thay đổi source hoặc chính sách compile, chẳng hạn tenant, template identity và version theo kiến trúc thực tế. Các thay đổi cấu hình ảnh hưởng khả năng engine cũng cần được xử lý khi quản lý vòng đời compiled template.
+Cache keys must include factors altering source or compile policy, such as tenant, template identity, and version per actual architecture. Configuration changes affecting engine capabilities must also be handled when managing compiled template lifecycles.
 
-### 9.3. Quyền tiến trình và dữ liệu có thể nhìn thấy
+### 9.3. Process privileges and visible data
 
-Một engine không được đưa trực tiếp service vào model vẫn có thể chịu ảnh hưởng từ cấu hình hoặc extension có sẵn. Cần kiểm kê các khả năng thực tế, không chỉ các field của DTO.
+An engine without services directly placed in the model can still be affected by available configurations or extensions. Inventory actual capabilities, not just DTO fields.
 
-Quyền tối thiểu của môi trường render giúp giới hạn hậu quả khi một kiểm soát thất bại. Điều này đặc biệt cần thiết khi hệ thống chủ động nhận source do một chủ thể khác soạn. Không cấp quyền đọc toàn bộ filesystem hoặc gọi mọi đích mạng chỉ vì renderer nằm trong cùng ứng dụng.
+Least privilege on the rendering environment limits fallout when a control fails. This is especially needed when the system intentionally accepts source authored by another principal. Do not grant read access to the entire filesystem or arbitrary network egress simply because the renderer resides inside the same application.
 
-## 10. Thiết kế bằng chứng kiểm thử
+## 10. Designing testing evidence
 
-Phần này mô tả bằng chứng cần có cho các yêu cầu, không phải một vòng thực thi QA nội dung hoặc chạy bộ kiểm thử của dự án.
+This section describes evidence needed for requirements, not an executed QA round or project test-suite run.
 
-### 10.1. Kiểm thử ranh giới source và model
+### 10.1. Testing the source and model boundary
 
-Chọn các chuỗi sentinel theo ngôn ngữ của engine đang dùng, với tác dụng vô hại như biểu thức số học hoặc placeholder giả. Truyền chúng qua các field dữ liệu và xác nhận chúng không trở thành cú pháp được đánh giá.
+Select sentinel strings suited to the deployed engine's language, with benign effects like arithmetic expressions or dummy placeholders. Pass them through data fields and verify they do not become evaluated syntax.
 
-Ví dụ, nếu tên hiển thị là `{{ 7 * 7 }}`, đầu ra mong đợi là văn bản tương ứng trong vị trí dữ liệu, có encoding theo ngữ cảnh. Không được biến thành kết quả tính toán do tên bị compile lại.
+For example, if the display name is `{{ 7 * 7 }}`, expected output is the corresponding text in the data slot, encoded for the context. It must not turn into a computed result due to the name being recompiled.
 
-Một sentinel không có hiệu ứng không chứng minh engine an toàn với mọi cú pháp. Nó chỉ kiểm tra đường xử lý và trường hợp cụ thể. Bằng chứng mạnh hơn kết hợp kiểm thử với việc xác định source compile, model và cấu hình engine thực tế.
+One sentinel having no effect does not prove the engine is safe against all syntax. It tests only that specific path and case. Stronger evidence combines testing with identifying compiled sources, models, and actual engine configurations.
 
-| Tình huống | Kết quả mong đợi |
+| Situation | Expected outcome |
 | --- | --- |
-| Field dữ liệu có chuỗi giống expression | Được giữ ở vai trò dữ liệu; không đánh giá expression từ field |
-| Dữ liệu được lưu rồi dùng trong job | Vẫn đi vào model, không trở thành source do đã nằm trong database |
-| Kết quả render chứa cú pháp giống template | Không bị đưa vào một vòng compile tiếp theo |
-| Request gửi template ID ngoài tập công bố | Bị từ chối trước khi loader tìm tài nguyên tùy ý |
-| Người dùng chọn template của tenant khác | Không render source hoặc dữ liệu ngoài scope |
-| Preview nhận source chưa được phép | Không thực thi bằng môi trường đặc quyền của template ứng dụng |
+| Data field contains expression-like string | Kept in data role; no expression evaluated from field |
+| Stored data reused in a job | Still enters model, never becomes source by residing in DB |
+| Render output contains template-like syntax | Not fed into a subsequent compile pass |
+| Request sends template ID outside published set | Rejected before loader resolves arbitrary resources |
+| User selects another tenant's template | Does not render out-of-scope source or data |
+| Preview receives unauthorized source | Not executed using app template's privileged environment |
 
-### 10.2. Kiểm thử khả năng của engine
+### 10.2. Testing engine capabilities
 
-Xác minh các khả năng bị cấm theo cấu hình thực tế: truy cập đối tượng ngoài model, gọi helper ngoài phạm vi hoặc resolve tài nguyên ngoài namespace cho phép. Thử nghiệm cần được thực hiện trong môi trường kiểm soát, dùng tài nguyên giả và không dựa vào dữ liệu nhạy cảm thật.
+Verify prohibited capabilities under actual configuration: accessing objects outside the model, calling out-of-scope helpers, or resolving resources outside permitted namespaces. Tests must run in a controlled environment using dummy resources without relying on real sensitive data.
 
-Kiểm thử một facade bằng mock renderer chỉ chứng minh facade gọi một API. Nó không chứng minh implementation không compile dữ liệu hoặc engine không có khả năng ngoài dự kiến. Cần có kiểm thử tích hợp với đúng cấu hình được triển khai.
+Testing a facade with a mock renderer proves only that the facade calls an API. It does not prove the implementation avoids compiling data or that the engine lacks unintended capabilities. Integration tests with the exact deployed configuration are required.
 
-### 10.3. Kiểm thử tài nguyên và lỗi
+### 10.3. Resource and error testing
 
-Cần kiểm tra model lớn, template có cấu trúc gây nhiều công việc trong phạm vi chức năng được phép, đầu ra vượt trần và hành vi khi hết ngân sách xử lý. Các trường hợp này phải có điểm dừng và kết quả được quy định, không chỉ một cảnh báo sau khi tài nguyên đã bị tiêu thụ.
+Test large models, templates with heavy structures within permitted features, over-cap outputs, and behavior when processing budgets expire. These cases must have deterministic stopping points and defined outcomes, not just an alert after resources are exhausted.
 
-Xác nhận lỗi compile hoặc render không trả stack trace, đường dẫn nội bộ, source nhạy cảm hoặc credential cho người gọi. Với luồng gửi thông báo, việc render thất bại không được ghi trạng thái đã gửi thành công hoặc phát nội dung chưa được kiểm soát.
+Verify compile or render failures do not return stack traces, internal paths, sensitive sources, or credentials to callers. For notification flows, render failures must not record a sent-successfully status or dispatch unverified content.
 
-### 10.4. Kiểm thử đầu ra riêng với template injection
+### 10.4. Output testing separate from template injection
 
-Với đầu ra HTML, có bộ trường hợp chứng minh dữ liệu được xuất an toàn theo ngữ cảnh. Khi kiểm tra một chuỗi được giữ ở vai trò dữ liệu, kết quả có thể khác byte đầu vào do HTML encoding; cần so sánh đúng thuộc tính, không đòi nguyên chuỗi raw bằng mọi giá.
+For HTML outputs, include cases demonstrating data is output safely per context. When verifying a string kept as data, output bytes may differ from input bytes due to HTML encoding; compare the right property rather than demanding the raw string at all costs.
 
-Nếu đầu ra đi qua PDF renderer hoặc một bộ chuyển đổi khác, cần kiểm tra các hành vi mà công cụ đó có thể thực hiện, như tải tài nguyên tham chiếu, theo phạm vi chức năng được phép. An toàn tại template engine không tự chứng minh công cụ nhận đầu ra có cùng giới hạn.
+If output passes through a PDF renderer or another converter, inspect behaviors that tool can perform, such as fetching referenced resources, within permitted functional scope. Safety at the template engine does not prove downstream tools share the same limits.
 
-## 11. Quan sát và quản lý thay đổi
+## 11. Observability and change management
 
-Sự kiện render nên có template identity, version, kết quả, mã lỗi và correlation ID khi phù hợp. Không ghi toàn bộ model, source do khách hàng soạn hoặc dữ liệu người nhận vào log mặc định.
+Render events should include template identity, version, outcome, error code, and correlation ID where appropriate. Do not log full models, customer-authored sources, or recipient data by default.
 
-Những thay đổi sau cần được đánh giá lại về bảo mật: bật extension, thêm biến toàn cục, thay object wrapper, đổi loader, cho phép include mới, thêm preview, bật render lần hai hoặc cho phép nguồn dữ liệu mới làm template.
+The following changes require security re-evaluation: enabling extensions, adding globals, changing object wrappers, changing loaders, allowing new includes, adding previews, enabling second-pass rendering, or permitting new data sources as templates.
 
-Theo dõi độ trễ, kích thước đầu ra, tỷ lệ lỗi và các template gây nhiều tài nguyên giúp phát hiện cả lỗi chức năng lẫn lạm dụng. Tuy nhiên, một template render thành công không phải chứng cứ source có mức tin cậy đúng hoặc quyền engine đã được giới hạn.
+Monitoring latency, output size, error rates, and resource-heavy templates helps spot both functional bugs and abuse. However, a template rendering successfully is not evidence of proper source trust level or restricted engine privileges.
 
-Nếu một phiên bản template hoặc cấu hình bị thu hồi, cần có cơ chế ngừng sử dụng và readback trạng thái phù hợp với kiến trúc. Với job đã xếp hàng, phải quy định dùng phiên bản đã chốt hay kiểm tra lại phiên bản được phép lúc chạy.
+If a template version or configuration is revoked, mechanisms are needed to halt usage and re-read status appropriately for the architecture. For queued jobs, specify whether they use the pinned version or re-check permitted versions at runtime.
 
-## 12. Những đặc tả cần viết rõ hơn
+## 12. Specifications needing clearer phrasing
 
-| Cách viết mơ hồ | Cách đặc tả có thể kiểm chứng |
+| Vague phrasing | Verifiable specification |
 | --- | --- |
-| “Escape mọi input để chống template injection” | Dữ liệu ngoài biên tin cậy chỉ vào model; không compile thành source hoặc expression |
-| “Template nằm trong database nên đáng tin” | Xác định quyền tạo, sửa, phê duyệt, nguồn dữ liệu và đường compile |
-| “Dùng sandbox là đủ” | Liệt kê khả năng cho phép, mức cô lập, quyền môi trường và giới hạn tài nguyên |
-| “Preview không có tác động” | Preview tuân cùng chính sách source, model, scope và thực thi |
-| “Cho nhập tên template miễn đúng định dạng” | Ánh xạ khóa được phép và kiểm tra quyền trên template cụ thể |
-| “Autoescape đã ngăn mọi injection” | Tách bằng chứng chống diễn giải template khỏi bằng chứng an toàn đầu ra |
-| “Đã render một lần nên kết quả an toàn để render tiếp” | Cấm hoặc thiết kế rõ từng bước compile; không biến kết quả có dữ liệu thành source |
+| “Escape all input to prevent template injection” | Untrusted data enters only the model; never compiled as source or expression |
+| “Templates live in the database so they're trusted” | Define creation, edit, approval rights, data provenance, and compile paths |
+| “Sandboxing is enough” | List permitted capabilities, isolation level, environment rights, and resource limits |
+| “Preview has no side effects” | Preview obeys the same source, model, scope, and execution policies |
+| “Allow template name input as long as format is valid” | Map permitted keys and check permissions on the specific template |
+| “Autoescape prevents all injection” | Separate template-interpretation defense evidence from output-safety evidence |
+| “Rendered once so output is safe to render again” | Prohibit or explicitly design each compile step; never turn data-bearing output into source |
 
-Yêu cầu chống template injection tốt bảo vệ được ranh giới giữa chỉ thị và dữ liệu xuyên suốt luồng render. Nó chỉ rõ nguồn nào được phép trở thành template, engine được làm gì và bằng chứng nào cho thấy dữ liệu của người dùng vẫn ở vai trò dữ liệu tại cả preview, tác vụ nền và đầu ra cuối cùng.
+A sound template injection defense requirement protects the boundary between instructions and data throughout the rendering flow. It specifies which sources may become templates, what the engine may do, and what evidence shows user data remains data across previews, background jobs, and final outputs.

@@ -1,178 +1,178 @@
-# Static key (Khóa tĩnh)
+# Static Key
 
-## 1. Static key là gì?
+## 1. What Is a Static Key?
 
-**Static key (khóa tĩnh)** là khóa mật mã có **vật liệu khóa được duy trì và tái sử dụng qua nhiều lần thao tác, thông điệp hoặc phiên làm việc**, thay vì được tạo mới cho từng phiên ngắn hạn. Trong thuật ngữ của các giao thức thỏa thuận khóa, **static key pair** thường chỉ cặp khóa công khai/riêng tư có tuổi thọ dài hơn một lần bắt tay; cặp khóa đó có thể được dùng để xác thực danh tính hoặc tham gia thiết lập bí mật chung theo giao thức.
+A **static key** is a cryptographic key whose **key material is retained and reused across multiple operations, messages, or sessions**, rather than generated fresh for each short-lived session. In key agreement protocol terminology, a **static key pair** generally refers to a public/private key pair whose lifetime spans more than a single handshake; that key pair may authenticate identity or participate in establishing shared secrets per protocol rules.
 
-Ví dụ:
+Examples:
 
-- Một dịch vụ có private key dùng để **ký nhiều giao dịch**; các hệ thống khác xác minh chữ ký bằng public key tương ứng.
-- Một ứng dụng dùng **AES key** được quản lý bởi KMS để mã hóa nhiều đối tượng trong một khoảng thời gian; từng lần mã hóa vẫn cần nonce/IV tuân thủ quy tắc của thuật toán.
-- Hai hệ thống dùng **pre-shared key (PSK)** tồn tại qua nhiều lần kết nối để xác thực hoặc làm đầu vào cho cơ chế dẫn xuất khóa phiên.
-- Một **Key Encryption Key (KEK)** trong KMS bảo vệ nhiều **Data Encryption Key (DEK)** và có lịch xoay vòng riêng.
+- A service holds a private key used to **sign many transactions**; other systems verify signatures with the corresponding public key.
+- An application uses a KMS-managed **AES key** to encrypt many objects over a time period; each encryption still requires an algorithm-compliant nonce/IV.
+- Two systems share a **pre-shared key (PSK)** persisting across many connections to authenticate or feed session key derivation.
+- A **Key Encryption Key (KEK)** inside a KMS protects many **Data Encryption Keys (DEKs)** under its own rotation schedule.
 
-Trong chương **Phân loại key** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, phân loại *static* mô tả chủ yếu **thời gian tồn tại và cách tái sử dụng khóa**. Nó không tự nói khóa là đối xứng hay bất đối xứng, dài bao nhiêu bit, có được phép xuất ra ngoài hay dùng thuật toán nào.
+In the **Key Classification** chapter of module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, the *static* classification primarily describes **key lifetime and reuse pattern**. It does not itself indicate whether the key is symmetric or asymmetric, its bit length, whether it is exportable, or which algorithm it uses.
 
-> **Không đồng nhất "static key" với "hard-coded key".** Static key có thể được sinh ngẫu nhiên, lưu trong HSM/KMS, phân quyền chặt chẽ và xoay vòng theo chính sách. Hard-coded key là khóa được nhúng cố định vào mã nguồn hoặc artifact; đó là **cách quản lý khóa rủi ro**, không phải định nghĩa của static key.
+> **Do not equate "static key" with "hard-coded key."** A static key can be randomly generated, stored inside an HSM/KMS, strictly access-controlled, and rotated per policy. A hard-coded key is embedded statically in source code or build artifacts; that is a **risky key management practice**, not the definition of a static key.
 
-## 2. Static key khác ephemeral key như thế nào?
+## 2. How Does a Static Key Differ from an Ephemeral Key?
 
-**Ephemeral key (khóa tạm thời)** được tạo cho một phiên, lần bắt tay, đối tượng hoặc phạm vi sử dụng ngắn rồi được loại bỏ khi hết nhu cầu. Ranh giới "một phiên" tùy giao thức: không có quy tắc rằng mọi ephemeral key chỉ tồn tại đúng vài giây hoặc mọi static key phải tồn tại nhiều năm.
+An **ephemeral key** is generated for a single session, handshake, object, or brief scope and discarded once no longer needed. The boundary of "one session" depends on the protocol: there is no rule that every ephemeral key lasts only a few seconds or that every static key lasts multiple years.
 
-| Tiêu chí | Static key | Ephemeral key |
+| Criterion | Static Key | Ephemeral Key |
 |---|---|---|
-| Thời gian tồn tại | Thường qua nhiều giao dịch/phiên | Thường trong một phiên hoặc phạm vi ngắn |
-| Tái sử dụng | Có thể được tái sử dụng theo thiết kế và chính sách | Thường không tái sử dụng ngoài phạm vi đã định |
-| Trường hợp điển hình | Private key ký số, khóa danh tính máy chủ, KEK, PSK lâu dài | Cặp khóa (EC)DHE cho một lần bắt tay, khóa phiên mới sinh |
-| Quản lý | Có key ID/version, lưu trữ, phân quyền, xoay vòng và thu hồi | Cần sinh đúng, giới hạn sử dụng và xóa bí mật kịp thời |
-| Ảnh hưởng khi bị lộ | Có thể tác động nhiều giao dịch/phiên hoặc dữ liệu lâu dài | Thường giới hạn vào phạm vi mà khóa tạm thời bảo vệ, tùy giao thức |
-| Phụ thuộc vào giao thức | Có; cách dùng static key quyết định tính an toàn | Có; chỉ gọi tên ephemeral không tự đảm bảo forward secrecy |
+| Lifetime | Usually spans multiple transactions/sessions | Usually within one session or brief scope |
+| Reuse | Reusable per design and policy | Typically never reused outside its defined scope |
+| Typical examples | Digital signature private key, server identity key, KEK, long-term PSK | (EC)DHE key pair for one handshake, freshly generated session key |
+| Management | Key ID/version, storage, access control, rotation, and revocation | Proper generation, usage caps, and prompt secret erasure |
+| Impact if compromised | Can impact multiple transactions/sessions or long-lived data | Usually bounded to the scope protected by that ephemeral key, depending on protocol |
+| Protocol dependence | Yes; how static keys are used determines security | Yes; merely naming a key "ephemeral" does not guarantee forward secrecy |
 
-Ví dụ, **static private key** của máy chủ dùng để *xác thực* một phiên TLS có thể cùng tồn tại với **ephemeral (EC)DHE keys** dùng để *thiết lập* khóa phiên. Khi giao thức được thiết kế đúng, việc lộ static signing key **về sau** không tự làm lộ nội dung những phiên cũ đã được bảo vệ bằng (EC)DHE, với giả định bí mật phiên và khóa ephemeral đã được bảo vệ/xóa. Ngược lại, nếu một hệ thống dùng **cùng khóa đối xứng tĩnh trực tiếp** để mã hóa dữ liệu nhiều phiên và khóa đó bị lộ, các bản mã cũ được thu thập có thể trở nên dễ giải mã.
+For example, a server's **static private key** used to *authenticate* a TLS session coexists with **ephemeral (EC)DHE keys** used to *establish* session keys. When a protocol is designed properly, later compromise of the static signing key **does not automatically expose** past sessions protected by (EC)DHE, assuming session secrets and ephemeral keys were protected/erased. Conversely, if a system uses **the same static symmetric key directly** to encrypt traffic across many sessions and that key leaks, previously captured ciphertexts become decryptable.
 
-Cần phân biệt thêm:
+Distinguish further:
 
-- **Key lifetime**: thời gian khóa tồn tại hoặc được giữ để dùng.
-- **Cryptoperiod**: khoảng thời gian được phép sử dụng khóa cho mục đích nhất định; có thể tách giai đoạn tạo dữ liệu mới với giai đoạn đọc dữ liệu cũ.
-- **Session key**: khóa dành cho bảo vệ một phiên; thường ngắn hạn, nhưng tên gọi "session" không tự chứng minh nó sinh ngẫu nhiên hoặc bảo đảm tính bí mật về phía trước.
-- **Rotated key**: khóa/phiên bản mới được đưa vào hoạt động. Một static key được rotate vẫn là static key trong khoảng sử dụng của mỗi phiên bản.
+- **Key lifetime:** how long the key exists or is retained for use.
+- **Cryptoperiod:** the authorized time span during which a key may be used for specific purposes; creation of new ciphertexts can be separated from reading legacy data.
+- **Session key:** key dedicated to protecting one session; typically short-lived, though the word "session" does not itself prove random generation or forward secrecy.
+- **Rotated key:** new key/version brought into service. A rotated static key remains a static key across each version's usage window.
 
-## 3. Những dạng static key thường gặp
+## 3. Common Types of Static Keys
 
-| Loại | Vai trò | Điều quan trọng khi bảo vệ |
+| Type | Role | Critical Protection Measures |
 |---|---|---|
-| **Static symmetric key** | Mã hóa/giải mã bằng thuật toán đối xứng như AES-GCM | Giới hạn lượng dữ liệu và thời gian dùng; quản lý nonce, bản sao khóa và phạm vi dữ liệu |
-| **Static private signing key** | Tạo chữ ký số lâu dài cho dịch vụ/tổ chức | Ngăn export trái phép; phân quyền sign; thu hồi tin cậy khi bị lộ |
-| **Static public/private identity key** | Gắn danh tính vào một chủ thể qua chứng chỉ hoặc trust store | Xác thực public key; bảo vệ private key; duy trì vòng đời chứng chỉ |
-| **Static key-agreement key** | Tham gia thỏa thuận khóa qua nhiều phiên trong giao thức cho phép | Đánh giá ảnh hưởng khi lộ private key và cách giao thức tạo forward secrecy |
-| **Static PSK** | Bí mật chung giữa các bên trong cơ chế xác thực/thiết lập khóa | Cấp phát bảo mật, tách miền tin cậy, thay PSK cho các bên và kiểm soát chia sẻ |
-| **Long-lived KEK** | Bọc hoặc mã hóa nhiều DEK trong envelope encryption | KMS/HSM, chính sách wrap/unwrap, rotation, rewrap và audit |
-| **Long-lived DEK** | Mã hóa một tập dữ liệu theo thời gian | Rủi ro tập trung dữ liệu; cần chiến lược phân tách và mã hóa lại khi thay DEK |
+| **Static symmetric key** | Encrypts/decrypts via symmetric ciphers such as AES-GCM | Cap data volume and lifetime; manage nonces, key copies, and data scope |
+| **Static private signing key** | Creates long-term digital signatures for a service/org | Block unauthorized export; restrict `Sign` access; revoke trust upon leak |
+| **Static public/private identity key** | Binds identity to an entity via certificates or trust stores | Authenticate public key; protect private key; maintain certificate lifecycle |
+| **Static key-agreement key** | Participates in key agreement across multiple sessions where permitted | Assess private-key compromise impact and how protocol provides forward secrecy |
+| **Static PSK** | Shared secret between parties for authentication/key establishment | Provision securely, separate trust domains, rotate PSKs per party, control sharing |
+| **Long-lived KEK** | Wraps or protects many DEKs in envelope encryption | KMS/HSM, wrap/unwrap policies, rotation, rewrap, and auditing |
+| **Long-lived DEK** | Encrypts a dataset over time | Data-concentration risk; needs isolation strategy and re-encryption on DEK rotation |
 
-### 3.1. Static key đối xứng
+### 3.1. Symmetric Static Keys
 
-Cùng một key có thể tham gia nhiều lần mã hóa. Việc này **không tự sai**: các chế độ mã hóa được thiết kế để dùng một khóa cho nhiều thông điệp trong giới hạn xác định. Nhưng **các đầu vào phụ trợ, giới hạn sử dụng và chính sách bảo vệ** quyết định việc tái sử dụng có an toàn hay không.
+The same key may participate in many encryption operations. That **is not inherently wrong**: encryption modes are designed to use one key across multiple messages within defined limits. However, **auxiliary inputs, usage caps, and protection policies** determine whether reuse stays safe.
 
-Chẳng hạn, với **AES-GCM**, khi dùng cùng khóa cho nhiều thông điệp, mỗi lần mã hóa phải có **nonce duy nhất trong phạm vi khóa đó**. Tái sử dụng nonce với cùng key có thể phá tính bí mật và tính xác thực. Nonce không nhất thiết cần bí mật, nhưng **không thể tùy tiện dùng cố định** chỉ vì khóa là static.
+For example, with **AES-GCM**, when using the same key across many messages, every encryption must have a **unique nonce within that key's scope**. Reusing a nonce with the same key can break both confidentiality and authenticity. Nonces need not be secret, **yet cannot be arbitrarily fixed** merely because the key is static.
 
-### 3.2. Static key bất đối xứng
+### 3.2. Asymmetric Static Keys
 
-Một static key pair thường có **private key được bảo vệ** và **public key được phân phối có xác thực**. Static private key có thể dùng để ký số hoặc thỏa thuận khóa theo giao thức cụ thể. Không nên suy ra mọi private key đều dùng được cho cả ký và giải mã: **Ed25519** là cơ chế ký số, **X25519** là cơ chế trao đổi khóa, và **RSA-PSS / RSA-OAEP** phục vụ các mục đích khác nhau.
+A static key pair typically has a **protected private key** and an **authenticated distributed public key**. Static private keys can sign or perform key agreement per specific protocols. Never assume every private key supports both signing and decryption: **Ed25519** is a signature scheme, **X25519** is a key exchange scheme, and **RSA-PSS / RSA-OAEP** serve distinct purposes.
 
-Một public key có thể được gắn với chủ thể qua chứng chỉ. Kiểm tra chữ ký bằng public key về mặt toán học **chưa đủ** nếu bên nhận không xác nhận nó thuộc đúng danh tính được tin cậy.
+A public key may be bound to a subject via a certificate. Mathematically verifying a signature with a public key **is insufficient** unless the recipient confirms it belongs to the expected trusted identity.
 
-### 3.3. Static KEK và DEK trong envelope encryption
+### 3.3. Static KEKs and DEKs in Envelope Encryption
 
-Khi dữ liệu nhiều đối tượng được mã hóa bằng các DEK riêng, KMS có thể giữ một KEK tương đối lâu và dùng nó để bảo vệ những DEK đó. KEK là static key theo cách sử dụng qua nhiều thao tác, trong khi DEK có thể ngắn hạn hoặc dài hạn tùy chính sách.
+When multi-object data is encrypted with separate DEKs, a KMS may keep a KEK relatively long-lived and use it to protect those DEKs. The KEK is a static key across many operations, while DEKs can be short- or long-lived per policy.
 
-Trong một thiết kế thường gặp, **DEK chỉ tồn tại ở dạng rõ trong bộ nhớ ứng dụng trong thời gian cần thiết**; hệ thống lưu encrypted DEK kèm bản mã dữ liệu. Khi đổi KEK, có thể **rewrap** encrypted DEK mà không cần mã hóa lại bản rõ dữ liệu, nếu cơ chế và quyền truy cập cho phép. Khi thay **chính DEK**, thường phải mã hóa lại dữ liệu tương ứng.
+In a common design, **plaintext DEKs stay in application memory only while needed**; the system stores encrypted DEKs alongside data ciphertexts. When rotating the KEK, encrypted DEKs can be **rewrapped** without necessarily re-encrypting the data plaintext, if mechanism and permissions permit. When rotating the **DEK itself**, corresponding data usually must be re-encrypted.
 
-## 4. Static key trong giao thức thiết lập khóa và forward secrecy
+## 4. Static Keys in Key Establishment Protocols and Forward Secrecy
 
-**Forward secrecy** (trong bối cảnh phiên liên lạc) là thuộc tính giúp bảo vệ các khóa phiên quá khứ khỏi việc bị giải lộ chỉ vì **khóa dài hạn** bị chiếm đoạt ở thời điểm sau đó, dưới các giả định bảo mật của giao thức. Static key **không nhất thiết** làm mất forward secrecy, cũng như ephemeral key **không tự động** bảo đảm forward secrecy nếu được tích hợp sai.
+**Forward secrecy** (in communication sessions) protects past session keys from being exposed solely because a **long-term key** is compromised later, under the protocol's security assumptions. Static keys **do not necessarily** preclude forward secrecy, just as ephemeral keys **do not automatically** guarantee forward secrecy if integrated improperly.
 
-Xét ba mô hình khái niệm:
+Consider three conceptual models:
 
-| Mô hình | Ý tưởng | Tính chất/rủi ro |
+| Model | Idea | Properties / Risks |
 |---|---|---|
-| **Dùng một khóa tĩnh trực tiếp làm session encryption key** | Nhiều phiên cùng mã hóa dưới cùng bí mật dài hạn | Lộ khóa về sau có thể làm lộ dữ liệu các phiên cũ đã ghi lại |
-| **Static-static DH** | Hai bên dùng khóa thỏa thuận lâu dài, cùng cặp giá trị qua nhiều lần | Nếu bí mật chung không được đổi/không có bảo vệ bổ sung, có nguy cơ ảnh hưởng nhiều phiên khi khóa dài hạn bị lộ |
-| **(EC)DHE với khóa ephemeral và xác thực bằng static signing key** | Bí mật phiên được dẫn xuất từ các khóa ephemeral; static signing key xác thực lần bắt tay | Có thể đạt forward secrecy đối với việc lộ khóa xác thực dài hạn về sau, nếu giao thức bảo đảm các điều kiện cần thiết |
+| **Using one static key directly as the session encryption key** | Multiple sessions encrypt directly under the same long-term secret | Future key compromise can expose recorded past sessions |
+| **Static-static DH** | Both sides use long-term agreement keys, producing identical inputs repeatedly | Without changing shared secrets or extra protection, compromises many sessions if a long-term key leaks |
+| **(EC)DHE with ephemeral keys authenticated by a static signing key** | Session secrets derive from ephemeral keys; static signing key authenticates the handshake | Can achieve forward secrecy against later compromise of the long-term authentication key if protocol conditions hold |
 
 ~~~mermaid
 flowchart TD
-    A["Static key: xác thực danh tính"] --> C["Bắt tay được xác thực"]
-    B["Ephemeral key pair: trao đổi bí mật phiên"] --> C
-    C --> D["KDF dẫn xuất session keys"]
-    D --> E["Mã hóa dữ liệu phiên"]
-    F["Kết thúc phiên"] --> G["Xóa bí mật ephemeral / session theo khả năng hệ thống"]
+    A["Static key: authenticates identity"] --> C["Authenticated handshake"]
+    B["Ephemeral key pair: exchanges session secret"] --> C
+    C --> D["KDF derives session keys"]
+    D --> E["Encrypt session traffic"]
+    F["End of session"] --> G["Erase ephemeral / session secrets per system capability"]
 ~~~
 
-Sơ đồ minh họa **một nhóm giao thức kết hợp static và ephemeral**, không khẳng định mọi giao thức đều dùng đúng thứ tự hoặc cơ chế như vậy. Việc **xác thực transcript, chống can thiệp, tạo entropy đúng và không tái sử dụng ephemeral secret sai cách** là những điều kiện quan trọng để tránh tấn công người đứng giữa và suy yếu bảo mật phiên.
+This diagram illustrates **one class of protocols combining static and ephemeral keys**, not a claim that every protocol uses this exact sequence or mechanism. **Transcript authentication, tamper resistance, proper entropy, and never misusing ephemeral secrets** are essential to prevent man-in-the-middle attacks and session degradation.
 
-**Ví dụ TLS:** Trong các cấu hình TLS hiện đại sử dụng cơ chế (EC)DHE, khóa private dài hạn gắn với chứng chỉ thường dùng để **ký/xác thực bắt tay**, còn bí mật mã hóa phiên được dẫn xuất từ quá trình trao đổi khóa tạm thời. Vì thế khi đánh giá một static key, phải hỏi: **nó xác thực danh tính hay trực tiếp tạo khóa mã hóa dữ liệu?**
+**TLS example:** In modern TLS configurations using (EC)DHE, the long-term private key bound to the server certificate generally **signs/authenticates the handshake**, while session encryption secrets derive from ephemeral key exchange. Hence when evaluating a static key, ask: **does it authenticate identity or directly derive/act as the data encryption key?**
 
-## 5. Lợi ích và đánh đổi khi dùng static key
+## 5. Benefits and Trade-offs of Using Static Keys
 
-Static key hữu ích vì các hệ thống thường cần một danh tính mật mã ổn định hoặc một khóa có khả năng được tham chiếu qua nhiều giao dịch.
+Static keys are useful because systems often need a stable cryptographic identity or a key that can be referenced across many transactions.
 
-**Lợi ích:**
+**Benefits:**
 
-- **Danh tính ổn định:** đối tác biết public key hoặc chứng chỉ của dịch vụ để xác minh nhiều chữ ký.
-- **Quản lý tập trung:** KMS/HSM lưu các phiên bản khóa, áp chính sách IAM và tạo nhật ký sử dụng.
-- **Giảm chi phí phân phối:** không phải gửi một bí mật mới cho mọi thao tác, đặc biệt khi dùng envelope encryption.
-- **Hỗ trợ giải mã lịch sử:** có thể giữ khóa/phiên bản cũ theo chính sách để đọc dữ liệu hợp lệ.
+- **Stable identity:** peers know the service's public key or certificate to verify many signatures.
+- **Centralized management:** KMS/HSM stores key versions, enforces IAM policies, and generates usage logs.
+- **Lower distribution overhead:** avoids sending a new secret for every operation, especially with envelope encryption.
+- **Historical decryption support:** older keys/versions can be retained per policy to read valid legacy data.
 
-**Đánh đổi:**
+**Trade-offs:**
 
-- **Phạm vi tác động lớn:** một khóa dùng cho quá nhiều tenant, đối tượng hoặc môi trường sẽ trở thành điểm lỗi tập trung.
-- **Thời gian phơi lộ dài:** khóa tồn tại lâu tạo nhiều cơ hội bị truy cập sai, sao lưu nhầm hoặc lộ qua log.
-- **Khó thu hồi triệt để:** bản sao key material đã rời HSM/KMS không thể bị thu hồi từ xa bằng một cờ trạng thái.
-- **Khó chuyển đổi:** dữ liệu, chứng chỉ, verifier hoặc khách hàng có thể vẫn phụ thuộc phiên bản cũ.
-- **Nguy cơ do tái sử dụng:** chẳng hạn tái dùng AES-GCM nonce dưới cùng static key.
+- **Large blast radius:** one key covering too many tenants, objects, or environments becomes a single point of massive failure.
+- **Long exposure window:** long-lived keys face more opportunities for unauthorized access, misdirected backups, or log leaks.
+- **Hard to revoke completely:** key material copies that left an HSM/KMS cannot be remotely revoked via a status flag.
+- **Harder transitions:** data, certificates, verifiers, or clients may still rely on older versions.
+- **Reuse pitfalls:** such as reusing AES-GCM nonces under the same static key.
 
-Vì vậy quyết định chọn static key nên dựa trên **mục đích**, **cryptoperiod**, **phạm vi dữ liệu**, **khả năng xoay vòng**, **cơ chế thu hồi** và **khoản thiệt hại nếu khóa bị lộ**.
+Therefore, deciding on a static key should weigh **purpose**, **cryptoperiod**, **data scope**, **rotatability**, **revocation mechanisms**, and **damage upon compromise**.
 
-## 6. Vòng đời của một static key
+## 6. Lifecycle of a Static Key
 
-Static key vẫn phải đi qua đầy đủ vòng đời quản lý khóa:
+A static key must pass through the full key management lifecycle:
 
 ~~~mermaid
 flowchart LR
-    A["Sinh khóa / import an toàn"] --> B["Cấp phát & cấu hình quyền"]
-    B --> C["Lưu trong KMS/HSM hoặc kho phù hợp"]
-    C --> D["Sử dụng, giám sát và kiểm toán"]
-    D --> E["Tạo phiên bản mới / rotation"]
-    E --> F["Ngừng dùng khóa cũ cho thao tác mới"]
-    F --> G["Thu hồi / disable theo chính sách"]
-    G --> H["Lưu giữ có kiểm soát / hủy"]
+    A["Generate / securely import key"] --> B["Provision & configure permissions"]
+    B --> C["Store in KMS/HSM or proper store"]
+    C --> D["Use, monitor, and audit"]
+    D --> E["Create new version / rotate"]
+    E --> F["Stop using old key for new operations"]
+    F --> G["Revoke / disable per policy"]
+    G --> H["Controlled retention / destroy"]
     E --> D
 ~~~
 
-| Giai đoạn | Câu hỏi vận hành với static key |
+| Stage | Operational Questions for a Static Key |
 |---|---|
-| **Generation** | Khóa được sinh bằng CSPRNG hay HSM đáng tin cậy? Kích thước và thuật toán phù hợp mục đích? |
-| **Provisioning** | Public key/chứng chỉ, PSK hoặc quyền sử dụng KMS được cấp qua kênh được xác thực? |
-| **Storage** | Private/symmetric key nằm ở đâu? Có xuất được ra ngoài không? Có bản sao backup, cache, image, log không? |
-| **Usage** | Dịch vụ nào được encrypt/decrypt/sign/verify/wrap/unwrap? Có giới hạn tenant, môi trường và số lượng thao tác? |
-| **Rotation** | Có thể tạo phiên bản mới và chuyển phụ thuộc mà không gián đoạn? Old key còn cần để đọc dữ liệu lịch sử bao lâu? |
-| **Revocation** | Khi lộ khóa, có thể chặn ngay thao tác trong KMS và cập nhật tất cả verifier không? |
-| **Destruction** | Trước khi xóa vĩnh viễn, đã xử lý dữ liệu mã hóa, backup và yêu cầu pháp lý/lưu giữ chưa? |
+| **Generation** | Was the key generated by a trusted CSPRNG or HSM? Do size and algorithm fit the purpose? |
+| **Provisioning** | Were public keys/certificates, PSKs, or KMS permissions distributed over authenticated channels? |
+| **Storage** | Where does the private/symmetric key reside? Is it exportable? Are there backup, cache, image, or log copies? |
+| **Usage** | Which services can encrypt/decrypt/sign/verify/wrap/unwrap? Are tenant, environment, and operation counts bounded? |
+| **Rotation** | Can a new version be introduced and dependencies migrated without downtime? How long is the old key needed for legacy reads? |
+| **Revocation** | Upon key compromise, can KMS operations be blocked immediately and all verifiers updated? |
+| **Destruction** | Before permanent deletion, have encrypted data, backups, and legal/retention mandates been resolved? |
 
-### Cryptoperiod và phiên bản khóa
+### Cryptoperiod and Key Versions
 
-**Cryptoperiod** là khoảng được quy định cho một mục đích sử dụng khóa; có thể phân biệt:
+A **cryptoperiod** is the specified interval for a given key usage; distinguish:
 
-1. **Originator-use period:** khoảng được phép dùng khóa để tạo bản mã/chữ ký mới.
-2. **Recipient-use period:** khoảng cần giữ khả năng giải mã/xác minh dữ liệu hoặc thông điệp cũ.
+1. **Originator-use period:** window permitted for creating new ciphertexts or signatures.
+2. **Recipient-use period:** window needing decryption/verification capability for older data or messages.
 
-Không nhất thiết hai khoảng trùng nhau. Một KEK/DEK cũ có thể được giữ **chỉ để giải mã dữ liệu còn hợp lệ** trong thời gian chuyển đổi, nhưng không tiếp tục được dùng để mã hóa dữ liệu mới. Các cơ chế trạng thái cụ thể phụ thuộc KMS và chính sách triển khai.
+These two windows need not coincide. An old KEK/DEK can remain **solely to decrypt valid legacy data** during migration while blocked from encrypting new data. Exact state mechanics depend on the KMS and deployment policy.
 
-Không có chu kỳ rotation cố định áp dụng cho mọi static key. Một khóa ký liên quan chứng chỉ, một KEK bảo vệ DEK và một khóa phiên có yêu cầu khác nhau. Chọn lịch thay khóa theo rủi ro, khả năng tự động hóa, giới hạn thuật toán và nhu cầu kinh doanh.
+No single fixed rotation cadence fits every static key. A certificate-backed signing key, a DEK-wrapping KEK, and a session key carry different constraints. Choose rotation intervals based on risk, automation, algorithm limits, and business needs.
 
-## 7. Thiết kế an toàn với static key trong KMS/HSM
+## 7. Secure Design with Static Keys in KMS/HSM
 
-**Key Management Service (KMS)** cung cấp API và chính sách quản lý khóa, vòng đời, kiểm toán, phiên bản và thao tác mật mã. **Hardware Security Module (HSM)** là thiết bị/môi trường phần cứng được thiết kế để bảo vệ key material và thực hiện các phép toán mật mã. KMS có thể sử dụng HSM bên dưới; không đồng nghĩa mọi dịch vụ KMS đều cung cấp cùng chính sách hoặc tính năng.
+A **Key Management Service (KMS)** offers APIs and policies for managing keys, lifecycles, audits, versions, and cryptographic operations. A **Hardware Security Module (HSM)** is a hardware device/environment designed to protect key material and perform cryptographic operations. A KMS may use an HSM underneath; not every KMS exposes identical policies or features.
 
-Các biện pháp thiết kế thiết thực:
+Practical design measures:
 
-1. **Sinh trong miền tin cậy:** ưu tiên KMS/HSM hoặc CSPRNG phù hợp. Không lấy một chuỗi khó nhớ, UUID, timestamp hay mật khẩu ngắn rồi coi là static AES key.
-2. **Không hard-code bí mật:** giữ private key, PSK và symmetric key ngoài source code, Docker image, tài liệu và repository. Để ứng dụng tham chiếu tới key ID/alias và lấy quyền thao tác theo danh tính workload.
-3. **Hạn chế xuất key material:** sử dụng API sign/decrypt/unwrap tại KMS/HSM khi có thể; với DEK dạng rõ bắt buộc ở ứng dụng để mã hóa dữ liệu, giới hạn thời gian lưu trong bộ nhớ và không ghi log.
-4. **Áp dụng least privilege:** tách quyền create, encrypt, decrypt, sign, rotate, disable và delete. Không trao quyền xóa/đổi policy cho mọi dịch vụ chỉ cần ký hoặc giải mã.
-5. **Phân tách phạm vi:** môi trường production/test, tenant hoặc lớp dữ liệu nhạy cảm cần các khóa/phân quyền riêng tùy rủi ro.
-6. **Thiết kế rotation trước khi phát hành:** bản mã mang key ID/version, lưu metadata cần thiết và có lộ trình xử lý dữ liệu cũ.
-7. **Kiểm toán:** ghi danh tính gọi, thao tác, kết quả, thời điểm, key ID/version và ngữ cảnh được phép; tránh ghi private key, plaintext hoặc DEK dạng rõ.
-8. **Bảo vệ backup và khôi phục:** kiểm kê bản sao và thường xuyên diễn tập đọc dữ liệu lịch sử sau rotation. Không được tự động hủy khóa nếu bản mã hợp lệ còn phụ thuộc.
-9. **Giám sát lạm dụng:** cảnh báo đột biến số lần decrypt, sign hoặc unwrap, thay chính sách bất thường và sử dụng khóa từ danh tính/môi trường không dự kiến.
+1. **Generate in a trusted boundary:** prefer KMS/HSM or a suitable CSPRNG. Never take a hard-to-remember string, UUID, timestamp, or short password and treat it as a static AES key.
+2. **Never hard-code secrets:** keep private keys, PSKs, and symmetric keys out of source code, Docker images, docs, and repositories. Have applications reference key IDs/aliases and obtain permissions via workload identity.
+3. **Restrict key material export:** execute sign/decrypt/unwrap APIs inside KMS/HSM whenever possible; for plaintext DEKs required in-app to encrypt data, minimize memory residency and never log them.
+4. **Enforce least privilege:** separate create, encrypt, decrypt, sign, rotate, disable, and delete permissions. Never give services needing only signing or decryption rights to delete keys or alter policies.
+5. **Isolate scopes:** production/test environments, tenants, or sensitive data tiers need separate keys/permissions based on risk.
+6. **Plan rotation before launch:** ciphertexts should carry key ID/version and required metadata alongside a migration path for legacy data.
+7. **Audit:** log caller identity, operation, outcome, timestamp, key ID/version, and authorized context; avoid logging private keys, plaintext, or plaintext DEKs.
+8. **Protect backups and recovery:** inventory replicas and regularly rehearse reading historical data across rotations. Never auto-delete keys while valid ciphertexts depend on them.
+9. **Monitor for abuse:** alert on spikes in decrypt, sign, or unwrap calls, unexpected policy modifications, or calls from unanticipated identities/environments.
 
-**Cảnh báo:** Khóa nằm trong HSM vẫn có thể bị **lạm dụng thao tác** nếu principal có quyền sign/decrypt quá rộng hoặc bị chiếm quyền. Không xuất private key chỉ giải quyết một phần của bài toán; IAM, xác thực, audit và bảo vệ dữ liệu đầu ra vẫn bắt buộc.
+**Warning:** Keys inside an HSM can still suffer **operational abuse** if a principal holds overly broad sign/decrypt permissions or gets compromised. Making private keys non-exportable solves only part of the problem; IAM, authentication, auditing, and output controls remain mandatory.
 
-## 8. Static key và nguy cơ tái sử dụng nonce/IV
+## 8. Static Keys and Nonce/IV Reuse Risks
 
-Một sai lầm nghiêm trọng là nhầm rằng static key phải đi cùng **static IV/nonce**. Thực tế, đây là hai đối tượng khác nhau.
+A severe mistake is confusing a static key with a **static IV/nonce**. In reality, they are separate entities.
 
-Với AES-GCM:
+With AES-GCM:
 
 ~~~text
 encrypt(key = K, nonce = N1, plaintext = P1, aad = A1)
@@ -182,20 +182,20 @@ encrypt(key = K, nonce = N2, plaintext = P2, aad = A2)
     -> ciphertext2 + tag2
 ~~~
 
-K có thể được dùng lại theo cryptoperiod, nhưng **N1 và N2 phải khác nhau dưới cùng K**. Đặc biệt:
+`K` can be reused across its cryptoperiod, yet **N1 and N2 must differ under the same K**. Specifically:
 
-- Không đặt cứng nonce toàn số 0 rồi dùng cho mọi lần mã hóa.
-- Không khởi động lại bộ đếm nonce từ 0 cho cùng khóa sau khi service restart.
-- Không để hai instance độc lập vô tình cấp cùng nonce cho cùng khóa.
-- Nếu tạo nonce ngẫu nhiên, phải đánh giá **xác suất va chạm và giới hạn số thông điệp**; nonce 96 bit ngẫu nhiên không là bảo đảm tuyệt đối khi lưu lượng rất lớn.
-- Nếu dùng counter, phải bảo đảm cấp phát **duy nhất, bền vững qua restart** và phân tách rõ giữa các writer, hoặc sử dụng một thiết kế đã được kiểm chứng.
-- Khi dữ liệu cần chống tráo đổi giữa tenant/bản ghi, có thể đưa metadata liên quan vào **Additional Authenticated Data (AAD)** và kiểm tra nó khi giải mã.
+- Never hardcode an all-zero nonce across encryptions.
+- Never reset a nonce counter to 0 for the same key after a service restart.
+- Never allow two independent instances to accidentally issue identical nonces under the same key.
+- If generating random nonces, evaluate **collision probability and cap message counts**; a random 96-bit nonce is not an absolute guarantee at massive traffic scales.
+- If using counters, ensure **unique allocation durable across restarts** and clean writer partitioning, or use a vetted design.
+- When data needs protection against cross-tenant/cross-record swapping, include relevant metadata in **Additional Authenticated Data (AAD)** and verify it upon decryption.
 
-Các chế độ mã hóa khác có yêu cầu khác với GCM; phải làm theo đặc tả thuật toán và thư viện đang dùng.
+Other encryption modes carry different requirements than GCM; adhere strictly to the algorithm specification and library used.
 
-## 9. Ví dụ Java: một static AES key cho nhiều bản ghi
+## 9. Java Example: One Static AES Key Across Multiple Records
 
-Ví dụ dùng **Java Cryptography Architecture (JCA)** để minh họa một khóa AES đã được cung cấp cho lớp mã hóa và dùng cho hai bản ghi, mỗi bản ghi có nonce riêng. Trong hệ thống thực tế, `SecretKey` nên được cấp qua giải pháp quản lý khóa/DEK được bảo vệ bằng KMS theo chính sách; ví dụ **không** triển khai việc lưu khóa bền vững hay quy trình cấp phát.
+This example uses the **Java Cryptography Architecture (JCA)** to illustrate one provisioned AES key encrypting two records, each with its own nonce. In real systems, `SecretKey` should come from a KMS-protected key/DEK management layer per policy; the example **does not** implement persistent key storage or provisioning workflows.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -211,7 +211,7 @@ public final class StaticAesKeyExample {
     private static final int NONCE_SIZE = 12;   // 96-bit nonce
     private static final int TAG_SIZE_BITS = 128;
 
-    // Một đối tượng đóng gói nonce riêng và ciphertext chứa authentication tag.
+    // Wraps a unique nonce and ciphertext containing the authentication tag.
     public record EncryptedRecord(byte[] nonce, byte[] ciphertextWithTag) {}
 
     public static EncryptedRecord encrypt(
@@ -244,7 +244,7 @@ public final class StaticAesKeyExample {
         );
         cipher.updateAAD(aad);
 
-        // Nếu key, nonce, AAD hoặc ciphertext/tag sai, xác thực thất bại.
+        // Wrong key, nonce, AAD, or ciphertext/tag causes authentication failure.
         return cipher.doFinal(record.ciphertextWithTag());
     }
 
@@ -256,152 +256,152 @@ public final class StaticAesKeyExample {
 
         EncryptedRecord a = encrypt(
             keyFromManagedService,
-            "Ho so A".getBytes(StandardCharsets.UTF_8),
+            "Record A".getBytes(StandardCharsets.UTF_8),
             aad1
         );
         EncryptedRecord b = encrypt(
             keyFromManagedService,
-            "Ho so B".getBytes(StandardCharsets.UTF_8),
+            "Record B".getBytes(StandardCharsets.UTF_8),
             aad2
         );
 
         byte[] restoredA = decrypt(keyFromManagedService, a, aad1);
         byte[] restoredB = decrypt(keyFromManagedService, b, aad2);
 
-        if (!Arrays.equals(restoredA, "Ho so A".getBytes(StandardCharsets.UTF_8))
-                || !Arrays.equals(restoredB, "Ho so B".getBytes(StandardCharsets.UTF_8))) {
+        if (!Arrays.equals(restoredA, "Record A".getBytes(StandardCharsets.UTF_8))
+                || !Arrays.equals(restoredB, "Record B".getBytes(StandardCharsets.UTF_8))) {
             throw new IllegalStateException("Data mismatch");
         }
     }
 }
 ~~~
 
-**Bài học từ ví dụ:**
+**Lessons from the example:**
 
-- **Static key** ở đây là tham số `keyFromManagedService` được giữ nguyên qua hai phép mã hóa, **không** phải một chuỗi hard-coded.
-- Hai phép mã hóa sinh nonce khác nhau theo mô hình xác suất; ví dụ ngắn phù hợp để minh họa. Ở hệ thống quy mô lớn, phải thiết kế chiến lược **bảo đảm duy nhất của nonce và giới hạn sử dụng khóa** theo yêu cầu GCM.
-- Nonce, ciphertext và tag có thể được lưu cùng bản ghi; AAD phải được xây dựng lại chính xác khi giải mã. Không lưu khóa rõ cùng bản mã.
-- Trong mô hình envelope encryption, ứng dụng thường nhận **DEK dạng rõ trong bộ nhớ** trong thời gian cần xử lý; KEK trong KMS quản lý lớp bảo vệ DEK.
-- Ứng dụng phải lưu **key ID/version** cho từng đối tượng hoặc nhóm đối tượng để biết khóa nào giải mã khi rotation. Đoạn mã chỉ minh họa phép toán, chưa bao gồm metadata, persistence, truy cập KMS hay xử lý rotation.
+- **Static key** here is the parameter `keyFromManagedService` reused across two encryption calls, **not** a hard-coded string.
+- Both encryptions draw separate random nonces; short demos work cleanly this way. At large scale, design a strategy **guaranteeing nonce uniqueness and key usage caps** per GCM rules.
+- Nonce, ciphertext, and tag can be persisted alongside the record; AAD must be reconstructed identically during decryption. Never store plaintext keys alongside ciphertext.
+- In envelope encryption, applications usually hold **plaintext DEKs in memory** while processing; a KMS-resident KEK manages DEK protection.
+- Applications must store **key ID/version** per object or group to identify which key decrypts during rotation. This snippet illustrates only the cipher operations, omitting metadata, persistence, KMS calls, and rotation handling.
 
-**Lưu ý kỹ thuật:** `SecretKey` kiểu đối tượng trong Java không tự đảm bảo vật liệu bí mật nằm trong HSM hoặc có thể bị xóa khỏi JVM; các cam kết này phụ thuộc provider, cách cấp phát và thiết kế hệ thống.
+**Technical note:** A Java `SecretKey` object does not itself guarantee secret material resides inside an HSM or can be scrubbed from the JVM; those guarantees depend on the provider, provisioning path, and system design.
 
-## 10. Ví dụ kiến trúc: static KEK và DEK trong kho lưu trữ nhiều tenant
+## 10. Architecture Example: Static KEK and DEKs in a Multi-Tenant Document Store
 
-Một dịch vụ lưu tài liệu theo tenant có thể áp dụng **envelope encryption**:
+A tenant-scoped document storage service can adopt **envelope encryption**:
 
 ~~~mermaid
 flowchart TB
-    C["Ứng dụng đã xác thực"] -->|"Xin quyền wrap/unwrap"| K["KMS: KEK phiên bản v2"]
-    C -->|"AES-GCM với DEK"| E["Ciphertext + nonce + tag"]
-    K -->|"Bọc DEK"| W["Encrypted DEK"]
-    E --> S["Kho tài liệu"]
+    C["Authenticated application"] -->|"Request wrap/unwrap"| K["KMS: KEK version v2"]
+    C -->|"AES-GCM with DEK"| E["Ciphertext + nonce + tag"]
+    K -->|"Wrap DEK"| W["Encrypted DEK"]
+    E --> S["Document store"]
     W --> S
     M["Key ID/version + tenant + AAD"] --> S
 ~~~
 
-Giả sử **KEK v2** bảo vệ nhiều DEK và là static key trong khoảng một chu kỳ hoạt động. Mỗi DEK có thể gắn với một đối tượng hoặc phạm vi dữ liệu; ứng dụng không được xem một KEK dùng lâu là lý do để dùng chung DEK trên toàn hệ thống.
+Suppose **KEK v2** protects multiple DEKs and acts as a static key across an operational cycle. Each DEK can map to one object or data scope; applications must never treat a long-lived KEK as an excuse to share one DEK system-wide.
 
-Mỗi bản ghi nên đủ thông tin để đọc lại đúng cách:
+Each record needs enough information for reliable reading later:
 
 ~~~yaml
-# Metadata minh họa, không phải định dạng KMS bắt buộc
+# Illustrative metadata, not a mandatory KMS format
 tenantId: tenant-7
 recordId: doc-402
 keyId: kms-documents
 keyVersion: v2
-encryptedDataKey: "<base64 DEK da duoc boc>"
-nonce: "<base64 nonce AES-GCM>"
-ciphertextWithTag: "<base64 ban ma va tag>"
+encryptedDataKey: "<base64 wrapped DEK>"
+nonce: "<base64 AES-GCM nonce>"
+ciphertextWithTag: "<base64 ciphertext and tag>"
 algorithm: AES-256-GCM
 ~~~
 
-**Khi xoay KEK:** tạo v3 và chuyển hoạt động wrap mới sang v3; rewrap encrypted DEK theo kế hoạch; theo dõi đối tượng nào vẫn dùng v2; chỉ disable/hủy v2 khi không còn phụ thuộc hợp lệ. **Khi DEK bị lộ:** xem xét tạo DEK mới và mã hóa lại dữ liệu chịu ảnh hưởng; chỉ rewrap một DEK bị lộ không làm DEK đó trở lại bí mật.
+**When rotating the KEK:** create v3 and shift new wrap calls to v3; rewrap encrypted DEKs per schedule; track which objects still reference v2; disable/destroy v2 only once no valid dependencies remain. **When a DEK leaks:** evaluate generating a new DEK and re-encrypting affected data; merely rewrapping a leaked DEK does not restore its secrecy.
 
-**Khi private key ký số bị lộ:** không áp dụng logic rewrap DEK cho bài toán này. Phải thay cặp khóa ký, thu hồi chứng chỉ hoặc trust với public key cũ và cập nhật các hệ thống xác minh.
+**When a signing private key leaks:** DEK rewrapping logic does not apply here. Replace the signing key pair, revoke certificates or trust in the old public key, and update verifiers.
 
-## 11. Static key bị lộ: tác động và quy trình ứng phó
+## 11. Compromised Static Key: Impact and Response Workflow
 
-Vì static key thường được dùng lại, phạm vi thiệt hại cần được xác định theo **tất cả hoạt động và dữ liệu đã phụ thuộc vào phiên bản đó**.
+Because static keys are reused, damage scope must be mapped across **all operations and data that depended on that version**.
 
-| Tình huống | Hậu quả có thể có | Việc cần làm |
+| Scenario | Possible Consequence | Required Action |
 |---|---|---|
-| Static AES DEK lộ cùng dữ liệu mã hóa | Bản mã cũ đã được sao chép có thể bị giải mã | Dừng dùng DEK, lập danh sách dữ liệu, sinh DEK mới và mã hóa lại theo phạm vi |
-| Static private signing key lộ | Kẻ tấn công có thể ký giả; verifier cũ tiếp tục tin public key | Thu hồi tin cậy/chứng chỉ, thay khóa và đồng bộ verifier |
-| Static PSK bị tiết lộ | Có thể mạo danh bên dùng PSK hoặc ảnh hưởng khóa phiên tùy giao thức | Thay PSK, thu hồi danh tính bị ảnh hưởng và đánh giá phiên/dữ liệu cũ |
-| KEK trong KMS còn an toàn nhưng quyền unwrap bị lạm dụng | Tài khoản bị chiếm quyền có thể lấy DEK và tiếp cận bản rõ | Thu hồi quyền, điều tra thao tác KMS, đánh giá dữ liệu có thể bị lộ |
-| KEK material bị đánh cắp và encrypted DEK cũ đã bị lấy | Rewrap KEK không vô hiệu hóa các bản sao cũ trong tay đối phương | Đánh giá thay DEK/mã hóa lại và giới hạn tác động tương lai |
+| Static AES DEK leaks alongside encrypted data | Previously copied ciphertexts can be decrypted | Stop using DEK, inventory data, generate new DEK, and re-encrypt within scope |
+| Static private signing key leaks | Attackers can forge signatures; old verifiers still trust old public key | Revoke trust/certificates, rotate keys, and synchronize verifiers |
+| Static PSK disclosed | Peer impersonation or session-key impact depending on protocol | Replace PSK, revoke affected identities, and assess past sessions/data |
+| KEK in KMS intact, yet unwrap permission abused | Compromised account can retrieve DEKs and access plaintext | Revoke permissions, audit KMS calls, assess potentially exposed data |
+| KEK material stolen and old encrypted DEKs captured | Rewrapping KEK cannot invalidate old copies already in attacker's hands | Evaluate DEK replacement/re-encryption and limit future exposure |
 
-Một quy trình ứng phó gồm:
+A response workflow includes:
 
-1. **Nhận diện** key ID/version, thuật toán, usage, chủ sở hữu và các hệ thống phụ thuộc.
-2. **Cô lập** principal hoặc endpoint bị lạm dụng; thực thi disable/revoke trong KMS/HSM/verifier khi cần.
-3. **Sinh khóa thay thế**, cấp quyền tối thiểu, chuyển thao tác mới sang phiên bản mới.
-4. **Chuyển dữ liệu và mức tin cậy**: rewrap DEK, re-encrypt dữ liệu, thay chứng chỉ/public key hoặc cập nhật token verification tùy loại khóa.
-5. **Kiểm tra phụ thuộc cũ**: backup, cache, client ngoại tuyến, các phiên đã thiết lập và log có vật liệu khóa.
-6. **Kiểm toán và xử lý hủy** theo chính sách, tránh làm mất khả năng đọc dữ liệu hợp lệ.
+1. **Identify** key ID/version, algorithm, usage, owner, and dependent systems.
+2. **Isolate** abused principals or endpoints; disable/revoke in KMS/HSM/verifiers as needed.
+3. **Generate replacement keys**, apply least privilege, cut over new operations to the new version.
+4. **Migrate data and trust:** rewrap DEKs, re-encrypt data, replace certificates/public keys, or update token verification depending on key type.
+5. **Check legacy dependencies:** backups, caches, offline clients, active sessions, and logs containing key material.
+6. **Audit and destroy** per policy without destroying readability of legitimate data.
 
-**Giới hạn không thể bỏ qua:** Thu hồi trong KMS không thể xóa một bản sao vật liệu khóa đã ra khỏi vùng kiểm soát, cũng không thể khiến dữ liệu đã bị đọc trái phép trở nên bí mật như trước.
+**Unavoidable limitation:** Revoking inside a KMS cannot erase copies of key material that already left the control boundary, nor make unauthorizedly read data secret again.
 
-## 12. Sai lầm phổ biến và nguyên tắc phòng tránh
+## 12. Common Mistakes and Prevention Principles
 
-| Sai lầm | Vì sao nguy hiểm? | Cách làm đúng hơn |
+| Mistake | Why Dangerous? | Better Practice |
 |---|---|---|
-| Nghĩ static key là phải nhúng trong mã nguồn | Khóa lộ qua Git, artifact, logs hoặc image | Dùng KMS/HSM, secret store thích hợp và tham chiếu key ID |
-| Dùng một static AES key cho tất cả tenant và mọi mục đích | Phạm vi tổn thất rất lớn nếu lộ | Phân tách khóa và quyền theo rủi ro, môi trường, tenant, ứng dụng |
-| Dùng cùng nonce cố định với static AES-GCM key | Có thể phá bí mật và xác thực | Nonce duy nhất trong phạm vi từng khóa; thiết kế cho restart và đa instance |
-| Dùng mật khẩu trực tiếp làm static encryption key | Mật khẩu có thể bị đoán; entropy thấp | Dùng CSPRNG hoặc password-based KDF phù hợp nếu đầu vào là mật khẩu |
-| Đổi key alias nhưng giữ nguyên key material sau sự cố | Khóa thực tế vẫn bị lộ | Tạo vật liệu khóa mới, cập nhật dữ liệu/tin cậy và vô hiệu hóa bản cũ |
-| Dùng static private key cho mọi loại phép toán | Vi phạm phân tách mục đích, tăng bề mặt bị lạm dụng | Chọn loại khóa/thuật toán đúng và giới hạn key usage |
-| Cho rằng static authentication key đồng nghĩa không có forward secrecy | Đánh giá sai giao thức TLS/(EC)DHE | Xem cách thiết lập session key và thời điểm xóa ephemeral secrets |
-| Hủy static key trước khi migrate bản mã cũ | Mất khả năng giải mã dữ liệu hợp pháp | Duy trì metadata phiên bản, diễn tập migration và xác minh backup |
-| Chỉ nhìn key status mà không thử phép toán thực tế | Quyền/caches ngoài KMS có thể còn hoạt động | Kiểm thử từ chối tại API và mọi verifier liên quan |
-| Bỏ qua kiểm toán và giới hạn quyền KMS | Dịch vụ bị chiếm quyền có thể lạm dụng decrypt/sign | IAM least privilege, phân tách nhiệm vụ, cảnh báo sử dụng bất thường |
+| Thinking static keys must be embedded in source code | Keys leak via Git, artifacts, logs, or images | Use KMS/HSM, proper secret stores, and reference key IDs |
+| Using one static AES key across all tenants and purposes | Massive blast radius upon compromise | Separate keys and permissions by risk, environment, tenant, and app |
+| Reusing a fixed nonce with a static AES-GCM key | Can break confidentiality and authenticity | Guarantee unique nonces per key across restarts and multiple instances |
+| Using passwords directly as static encryption keys | Passwords are guessable; low entropy | Use CSPRNG or suitable password-based KDF if input is a password |
+| Renaming a key alias while keeping the same key material post-incident | The actual key remains compromised | Generate new key material, migrate data/trust, and disable old copy |
+| Using one static private key for every operation type | Violates purpose separation, widens abuse surface | Choose exact key type/algorithm and constrain key usage |
+| Assuming static authentication keys preclude forward secrecy | Misjudges TLS/(EC)DHE protocols | Inspect how session keys are established and when ephemeral secrets are erased |
+| Destroying a static key before migrating old ciphertexts | Loses ability to decrypt legitimate data | Maintain version metadata, rehearse migrations, and verify backups |
+| Checking only key status without testing actual operations | External caches/permissions may still work | Test rejections at APIs and all relevant verifiers |
+| Ignoring KMS audits and permission bounds | Compromised services can abuse decrypt/sign | Least-privilege IAM, separation of duties, anomaly alerts |
 
-## 13. Cách chọn static key hay ephemeral key
+## 13. Choosing Between Static Keys and Ephemeral Keys
 
-Không có quy tắc "static luôn kém an toàn" hoặc "ephemeral luôn tốt hơn". Chọn dựa trên **vai trò mật mã**:
+There is no rule that "static is always insecure" or "ephemeral is always better." Choose based on **cryptographic role**:
 
-1. **Cần danh tính ổn định, ký số hoặc cấp chứng chỉ?** Dùng static private/public key được bảo vệ và có quy trình rotation/revocation. Dùng ephemeral key cho mục đích phiên khi giao thức hỗ trợ.
-2. **Cần mã hóa lượng lớn dữ liệu lưu trữ?** Dùng DEK có phạm vi rõ ràng, KEK qua KMS và envelope encryption. Thời hạn từng DEK/KEK phụ thuộc quy mô và rủi ro.
-3. **Cần bảo vệ dữ liệu trên kênh truyền?** Dùng giao thức được chuẩn hóa như TLS với thiết lập khóa phiên thích hợp; không tự thiết kế cơ chế static PSK + AES-GCM nếu thiếu phân tích giao thức.
-4. **Cần giảm thiệt hại nếu khóa dài hạn lộ?** Tách lớp xác thực tĩnh khỏi khóa phiên khi thích hợp, áp dụng forward secrecy, phạm vi khóa nhỏ và rotate.
-5. **Cần giải mã dữ liệu sau nhiều năm?** Lập kế hoạch lưu giữ khóa/phiên bản cùng chính sách truy cập và khôi phục; đừng tùy tiện xóa khóa vì đã hết thời gian tạo dữ liệu mới.
+1. **Need stable identity, digital signatures, or certificate issuance?** Use protected static private/public keys with rotation/revocation workflows. Use ephemeral keys for sessions where supported by protocols.
+2. **Need to encrypt large volumes of stored data?** Use scoped DEKs, KMS-backed KEKs, and envelope encryption. Each DEK/KEK's lifetime depends on scale and risk.
+3. **Need to protect data in transit?** Use standardized protocols like TLS with proper session-key establishment; never build a custom static PSK + AES-GCM channel without protocol analysis.
+4. **Need to limit damage if a long-term key leaks?** Separate static authentication from session keys where applicable, apply forward secrecy, narrow key scope, and rotate.
+5. **Need to decrypt data years later?** Plan retention of keys/versions alongside access and recovery policies; never casually delete a key just because its originator-use window ended.
 
-Một static key đáng tin cậy cần có **mục đích cụ thể, chủ sở hữu, key ID/version, cryptoperiod, chính sách phân quyền, nơi lưu trữ, giới hạn sử dụng, kiểm toán và phương án thay thế**.
+A trustworthy static key must have **a defined purpose, owner, key ID/version, cryptoperiod, access policy, storage location, usage caps, auditing, and replacement plan**.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Một private key ký số dùng trong ba tháng rồi được rotate có còn gọi là static key không?
+**Question 1.** Is a digital signature private key used for three months and then rotated still called a static key?
 
-**Trả lời:** Có. Nó được dùng lại qua nhiều thao tác trong một khoảng có quản lý. Static không có nghĩa là vĩnh viễn hoặc không được xoay vòng.
+**Answer:** Yes. It is reused across multiple operations over a managed period. Static does not mean permanent or non-rotatable.
 
-**Câu 2.** Một static AES-256-GCM key có bắt buộc đi cùng một nonce cố định không?
+**Question 2.** Must a static AES-256-GCM key be paired with a fixed nonce?
 
-**Trả lời:** Không. Mỗi lần mã hóa bằng GCM dưới cùng khóa phải dùng nonce khác nhau; dùng một nonce cố định lặp lại là lỗi bảo mật nghiêm trọng.
+**Answer:** No. Each GCM encryption under the same key must use a distinct nonce; repeating a fixed nonce is a severe security bug.
 
-**Câu 3.** Nếu TLS dùng static certificate signing key, các phiên giao tiếp cũ chắc chắn bị giải mã khi private key đó lộ về sau không?
+**Question 3.** If TLS uses a static certificate signing key, can past communication sessions definitely be decrypted if that private key leaks later?
 
-**Trả lời:** Không thể kết luận như vậy. Trong thiết kế bắt tay sử dụng (EC)DHE và có forward secrecy phù hợp, việc lộ khóa xác thực dài hạn sau này không tự giải lộ khóa phiên cũ. Cần xem xét chính xác giao thức và bí mật phiên đã bị lộ hay chưa.
+**Answer:** No such conclusion follows. In handshakes using (EC)DHE with proper forward secrecy, later compromise of the long-term authentication key does not by itself expose old session keys. Check the exact protocol and whether session secrets leaked.
 
-**Câu 4.** Tại sao một KEK được sử dụng qua nhiều lần wrap vẫn có thể an toàn?
+**Question 4.** Why can a KEK reused across many wrap operations still be secure?
 
-**Trả lời:** Vì KEK có thể được bảo vệ trong KMS/HSM với chính sách quyền và cryptoperiod phù hợp. An toàn còn phụ thuộc cách wrap, phạm vi DEK, audit, rotation và xử lý sự cố, chứ không chỉ thời gian tồn tại.
+**Answer:** Because the KEK can stay protected in a KMS/HSM under proper access policies and cryptoperiods. Security also depends on wrapping mode, DEK scope, auditing, rotation, and incident response—not lifetime alone.
 
-**Câu 5.** Có thể xem rewrap DEK dưới KEK mới là hoàn toàn khắc phục việc DEK đã bị lộ không?
+**Question 5.** Can rewrapping DEKs under a new KEK completely remediate an already-compromised DEK?
 
-**Trả lời:** Không. Rewrap chỉ thay lớp bảo vệ của DEK; nếu DEK bị lộ, có thể phải sinh DEK khác và mã hóa lại dữ liệu bị ảnh hưởng.
+**Answer:** No. Rewrapping only changes the DEK's wrapper; if the DEK leaked, you may need a fresh DEK and re-encryption of affected data.
 
-**Câu 6.** Hard-coded key và static key có giống nhau không?
+**Question 6.** Are hard-coded keys and static keys the same thing?
 
-**Trả lời:** Không. Hard-coded mô tả cách nhúng/lưu khóa trong code; static mô tả mô hình sử dụng qua nhiều thao tác hoặc phiên.
+**Answer:** No. Hard-coded describes embedding/storing a key in code; static describes a usage pattern spanning multiple operations or sessions.
 
-**Câu 7.** Điều gì cần lưu cùng bản mã khi ứng dụng có nhiều phiên bản static DEK?
+**Question 7.** What must be stored alongside ciphertext when an application holds multiple static DEK versions?
 
-**Trả lời:** Ít nhất cần tham chiếu khóa/phiên bản, thông tin thuật toán và metadata thiết yếu của chế độ mã hóa như nonce, tag và ngữ cảnh AAD được kiểm soát. Tránh lưu key material dạng rõ cùng bản mã.
+**Answer:** At minimum, the key reference/version, algorithm info, and essential encryption-mode metadata such as nonce, tag, and controlled AAD context. Never store plaintext key material with ciphertext.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Static key** là khóa có vật liệu được dùng qua nhiều thao tác/phiên trong một khoảng thời gian xác định. Nó có thể là **khóa đối xứng, private/public key bất đối xứng, PSK, DEK hoặc KEK**. Tính "static" không đồng nghĩa yếu, không đồng nghĩa hard-coded và không cấm rotation.
+A **static key** is a key whose material is reused across multiple operations/sessions over a defined span. It can be a **symmetric key, asymmetric private/public key, PSK, DEK, or KEK**. Being "static" does not mean weak, hard-coded, or immune to rotation.
 
-Để thiết kế hệ thống bảo vệ khóa an toàn, luôn hỏi: **Khóa này dùng để ký, mã hóa, xác thực hay bọc khóa? Phạm vi dữ liệu là gì? Khóa nằm ở đâu, ai được dùng và dùng trong bao lâu? Nonce/IV và khóa phiên được xử lý thế nào? Nếu khóa bị lộ, có thể thu hồi và chuyển sang phiên bản mới mà vẫn giữ dữ liệu hợp pháp không?** Các câu hỏi ấy kết nối phân loại khóa với mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập, kiểm toán và toàn bộ vòng đời khóa.
+To design secure key protection, always ask: **Is this key for signing, encrypting, authenticating, or wrapping keys? What is the data scope? Where does it live, who uses it, and for how long? How are nonces/IVs and session keys handled? If compromised, can we revoke and migrate to a new version while preserving legitimate data?** Those questions link key classification with symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, auditing, and the complete key lifecycle.

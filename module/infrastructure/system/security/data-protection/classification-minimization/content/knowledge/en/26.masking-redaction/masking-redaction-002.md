@@ -1,20 +1,20 @@
-# API response filtering — Lọc, masking và redaction dữ liệu trước khi trả phản hồi API
+# API response filtering — Filtering, masking, and redacting data before returning API responses
 
-## 1. API response filtering là gì?
+## 1. What is API response filtering?
 
-**API response filtering** là việc kiểm soát **những dữ liệu nào được phép xuất hiện trong phản hồi của API** dựa trên mục đích nghiệp vụ, danh tính và quyền của người gọi, phạm vi bản ghi, nhãn nhạy cảm và hợp đồng đầu ra. Cơ chế có thể bao gồm:
+**API response filtering** is controlling **which data is allowed to appear in an API response** based on business purpose, caller identity and permissions, record scope, sensitivity labels, and the output contract. Mechanisms may include:
 
-- **Loại bỏ trường (field omission):** không trả `payment_reference` vì tác vụ không cần.
-- **Phép chiếu cho phép (allowlist/projection):** chỉ tạo output từ các trường đã duyệt.
-- **Masking:** giữ một phần giá trị có mục đích, ví dụ `***1234`, che phần còn lại.
-- **Redaction:** thay hoặc bỏ toàn bộ nội dung nhạy cảm, ví dụ `[REDACTED]`.
-- **Field-level authorization:** chỉ người có quyền phù hợp mới thấy một trường ở dạng đầy đủ.
-- **Row-level authorization:** không trả bất kỳ trường nào của một bản ghi nằm ngoài phạm vi được phép.
-- **Purpose- và recipient-aware transformation:** cùng một bản ghi có thể tạo ra phản hồi khác nhau cho khách, nhân viên hỗ trợ, nhà vận chuyển và đối tác.
+- **Field omission:** omitting `payment_reference` because the task does not need it.
+- **Allowlist/projection:** constructing output only from approved fields.
+- **Masking:** keeping a purposeful portion of a value, such as `***1234`, and obscuring the rest.
+- **Redaction:** replacing or removing all sensitive content, such as `[REDACTED]`.
+- **Field-level authorization:** only callers with the appropriate permission see a field in full form.
+- **Row-level authorization:** not returning any fields of a record outside the permitted scope.
+- **Purpose- and recipient-aware transformation:** the same record can produce different responses for a customer, support agent, carrier, and partner.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, chủ đề này là một kỹ thuật thực hành quan trọng của **phân loại và tối thiểu hóa dữ liệu**. Dữ liệu có thể được lưu hợp lệ trong hệ thống nguồn nhưng **không có nghĩa mọi API tiêu thụ nguồn đều được phép trả toàn bộ dữ liệu đó**.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, this topic is a key practical technique of **data classification and minimization**. Data may be legitimately stored in a source system, yet **that does not mean every API consuming the source is permitted to return all of that data**.
 
-Ví dụ, một bảng đơn hàng chứa `customer_email`, `delivery_address`, `payment_reference`, `order_total` và `shipment_status`. API “xem trạng thái giao hàng” có thể chỉ cần:
+For example, an orders table contains `customer_email`, `delivery_address`, `payment_reference`, `order_total`, and `shipment_status`. A "view delivery status" API may only need:
 
 ~~~json
 {
@@ -24,38 +24,38 @@ Ví dụ, một bảng đơn hàng chứa `customer_email`, `delivery_address`, 
 }
 ~~~
 
-Đây là phản hồi được **thiết kế cho mục đích**, chứ không phải entity nguồn đã được serialize toàn bộ rồi dùng CSS ẩn phần nhạy cảm.
+This is a response **designed for purpose**, not a source entity serialized in full and then visually hidden with CSS.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt response filtering, masking, redaction, tokenization, pseudonymization và encryption.
-2. Xác định quyền theo **actor × action × row × field × purpose × recipient**.
-3. Thiết kế DTO/response contract dạng allowlist và hạn chế dữ liệu từ tầng truy vấn.
-4. Xử lý các trường nhạy cảm trong JSON lồng nhau, mảng, lỗi, header và metadata.
-5. Triển khai một ví dụ ứng dụng Java/Spring Boot không trả entity trực tiếp.
-6. Nhận diện rủi ro tại GraphQL, gRPC, REST, batch export, streaming và caching.
-7. Đặt đúng ranh giới tin cậy cho masking/redaction và không phụ thuộc frontend.
-8. Xây kiểm thử hồi quy chống field leakage, IDOR/BOLA, schema drift và logging leak.
-9. Thiết kế monitoring, policy version, retention và kiểm soát bên nhận.
+1. Distinguish response filtering, masking, redaction, tokenization, pseudonymization, and encryption.
+2. Determine permissions across **actor × action × row × field × purpose × recipient**.
+3. Design allowlist-style DTO/response contracts and restrict data starting from the query layer.
+4. Handle sensitive fields in nested JSON, arrays, errors, headers, and metadata.
+5. Implement a Java/Spring Boot application example that does not return entities directly.
+6. Identify risks in GraphQL, gRPC, REST, batch exports, streaming, and caching.
+7. Place the trust boundary properly for masking/redaction without relying on the frontend.
+8. Build regression tests against field leakage, IDOR/BOLA, schema drift, and logging leaks.
+9. Design monitoring, policy versioning, retention, and recipient controls.
 
-## 2. Vì sao lọc phản hồi API liên quan trực tiếp tới data minimization?
+## 2. Why does API response filtering relate directly to data minimization?
 
-Một API có thể có quyền truy cập database rộng để xử lý nghiệp vụ, nhưng **client chỉ cần một phần nhỏ thông tin**. Nếu service trả tất cả trường, rủi ro dữ liệu tăng ở:
+An API may hold broad database access to carry out business logic, while **the client only needs a small subset of information**. If the service returns all fields, data exposure grows across:
 
-- Thiết bị và bộ nhớ ứng dụng của người nhận.
-- Browser developer tools, network inspector và mobile logs.
-- Gateway, reverse proxy và CDN có cache response.
-- Application performance monitoring (APM), debug traces.
-- File HAR, ảnh chụp màn hình hoặc ticket support.
-- Tích hợp bên thứ ba nhận API response rồi lưu riêng.
-- AI agent/tool nhận output chứa trường không cần.
-- Các bản export, cache và lịch sử replay sau khi dữ liệu nguồn thay đổi.
+- Recipient devices and application memory.
+- Browser developer tools, network inspectors, and mobile logs.
+- Gateways, reverse proxies, and CDNs that cache responses.
+- Application performance monitoring (APM) and debug traces.
+- HAR files, screenshots, or support tickets.
+- Third-party integrations that receive API responses and store them separately.
+- AI agents/tools receiving outputs with unneeded fields.
+- Exports, caches, and replay histories after source data changes.
 
-**Trả nhiều dữ liệu hơn nhu cầu không chỉ là vấn đề băng thông.** Nó tạo thêm nơi thông tin cá nhân và bí mật doanh nghiệp có thể tồn tại, liên kết hoặc bị truy cập.
+**Returning more data than necessary is not merely a bandwidth issue.** It creates additional places where personal information and business secrets can persist, be linked, or be accessed.
 
-### 2.1. Quyết định bảo vệ phải xảy ra trước egress
+### 2.1. Protection decisions must happen before egress
 
 ~~~mermaid
 flowchart LR
@@ -69,41 +69,41 @@ flowchart LR
   F -. "audit metadata" .-> I["Protected audit"]
 ~~~
 
-Đây là mô hình lý tưởng. Một ứng dụng legacy có thể đọc nhiều trường rồi lọc ở service; nhưng khi có thể, nên **giới hạn ngay ở truy vấn**, vì dữ liệu không nạp vào bộ nhớ service sẽ ít có cơ hội rơi vào trace, log, mapper hay cache.
+This is the ideal model. A legacy application may read many fields and filter in the service layer; however, whenever possible, **constrain at the query itself**, because data never loaded into service memory has fewer opportunities to end up in traces, logs, mappers, or caches.
 
-### 2.2. Tối thiểu hóa theo ba trục
+### 2.2. Minimization across three axes
 
-| Trục | Câu hỏi | Ví dụ |
+| Axis | Question | Example |
 |---|---|---|
-| **Rows** | User được đọc bản ghi nào? | Chỉ đơn thuộc tenant và assignment |
-| **Fields** | Trong bản ghi ấy, trường nào cần? | Chỉ `status` và `updatedAt` |
-| **Values** | Có cần thấy toàn bộ giá trị không? | Chỉ 4 số cuối liên hệ, phần còn lại mask |
+| **Rows** | Which records may the user read? | Only orders belonging to the tenant and assignment |
+| **Fields** | Within that record, which fields are needed? | Only `status` and `updatedAt` |
+| **Values** | Is the full value needed? | Only last 4 contact digits, rest masked |
 
-Ngoài ra phải xác định **purpose**, **recipient** và **thời gian**. Một nhân viên có quyền đọc số điện thoại cho việc giao hàng không có quyền sử dụng nó cho mục đích tiếp thị mới chỉ vì đã được trả về ở API.
+In addition, **purpose**, **recipient**, and **duration** must be defined. An employee authorized to read a phone number for delivery is not authorized to use it for new marketing purposes merely because the API returned it.
 
-## 3. Phân biệt filtering, masking, redaction và các kỹ thuật liên quan
+## 3. Distinguishing filtering, masking, redaction, and related techniques
 
-Các thuật ngữ dễ bị dùng lẫn, dẫn tới kỳ vọng bảo vệ sai.
+These terms are easily conflated, leading to wrong protection expectations.
 
-| Kỹ thuật | Ví dụ đầu ra | Đặc điểm | Không bảo đảm |
+| Technique | Example output | Characteristics | Not guaranteed |
 |---|---|---|---|
-| **Allowlist projection** | Chỉ `status`, `updatedAt` | Không trả trường ngoài hợp đồng | Không tự kiểm tra quyền với row |
-| **Field omission** | Không có khóa `email` | Trường không tồn tại trong phản hồi | Trường không bị log ở nơi khác |
-| **Masking một phần** | `***1234` | Giữ phần đủ nhận biết theo tác vụ | Không thể suy luận/tái nhận dạng |
-| **Redaction toàn bộ** | `[REDACTED]` | Không trả giá trị gốc ở vị trí đó | Không còn bản gốc ở DB/log |
-| **Generalization** | `30–39` thay tuổi chính xác | Giảm độ chi tiết | Không bị suy luận qua tổ hợp trường |
-| **Pseudonymization** | `customer_ref: C-opaque` | Thay định danh trực tiếp bằng tham chiếu | Đã ẩn danh hoàn toàn |
-| **Tokenization** | `payment_token_ref` | Dữ liệu thật được giữ ở vault/nguồn có kiểm soát | Token không thể dùng để liên kết hoặc tra ngược |
-| **Hashing** | Digest của giá trị | Hữu ích cho integrity/đối chiếu phù hợp | Hash dễ đoán không bị brute force/dictionary |
-| **Encryption** | Ciphertext | Bảo vệ khi lưu/truyền theo quyền giải mã | Có quyền giải mã đồng nghĩa đúng purpose |
+| **Allowlist projection** | Only `status`, `updatedAt` | Returns no fields outside the contract | Does not check row permissions by itself |
+| **Field omission** | No `email` key | Field does not exist in the response | Field is not logged elsewhere |
+| **Partial masking** | `***1234` | Preserves enough for task recognition | Cannot be inferred or re-identified |
+| **Full redaction** | `[REDACTED]` | Original value is not returned in that slot | Original is gone from DB/logs |
+| **Generalization** | `30–39` instead of exact age | Reduces granularity | Cannot be inferred from field combinations |
+| **Pseudonymization** | `customer_ref: C-opaque` | Replaces direct identifier with reference | Fully anonymized |
+| **Tokenization** | `payment_token_ref` | Real data kept in a controlled vault/source | Token cannot be linked or looked up |
+| **Hashing** | Digest of value | Useful for integrity/suitable matching | Predictable inputs immune to brute force/dictionary |
+| **Encryption** | Ciphertext | Protects at rest/in transit per decryption rights | Decryption right equals valid purpose |
 
-**Khuyến nghị về tư duy:** nếu tác vụ không cần trường, **bỏ trường** thường tốt hơn masking; nếu tác vụ cần phân biệt giá trị nhưng không cần giá trị thật, **masking có kiểm soát** có thể hữu ích; nếu cần trích dẫn nội dung free text, dùng **redaction theo phạm vi nhạy cảm**, nhưng phải hiểu độ tin cậy và lỗi detector.
+**Mental model recommendation:** if the task does not need a field, **omitting the field** is usually better than masking; if the task needs to distinguish values without seeing the real value, **controlled masking** may help; if quoting free text is necessary, use **sensitivity-scoped redaction**, while understanding detector reliability and errors.
 
-### 3.1. Masking không phải luôn là ẩn danh
+### 3.1. Masking is not always anonymization
 
-Ví dụ số điện thoại `***0321` có thể đủ nhận diện người trong một danh sách nhỏ. Trong một tenant có đúng một người liên hệ số đuôi 0321, phần đuôi vẫn là tín hiệu liên kết. Nhãn và quyền của phản hồi phải xét **ngữ cảnh, tập người nhận và khả năng JOIN**, không chỉ số ký tự đã che.
+For example, a phone number `***0321` can still identify someone in a small list. In a tenant with only one contact ending in 0321, the suffix remains a linking signal. Response labels and permissions must evaluate **context, recipient set, and JOIN potential**, not merely how many characters are masked.
 
-### 3.2. Chỗ trống, `null` và placeholder có khác nhau?
+### 3.2. Do omission, `null`, and placeholders differ?
 
 ~~~json
 {
@@ -113,20 +113,20 @@ Ví dụ số điện thoại `***0321` có thể đủ nhận diện người t
 }
 ~~~
 
-Ba cách biểu diễn trên khác nhau về semantics:
+These representations differ semantically:
 
-- Khóa **không có**: có thể là API không cung cấp field này theo contract.
-- Khóa có `null`: giá trị thật không tồn tại, chưa biết, hoặc cố tình không trả; phải định nghĩa rõ.
-- Placeholder `[REDACTED]`: có thể tiết lộ sự tồn tại của dữ liệu bị che.
-- Masked string: có thể tiết lộ độ dài, định dạng hoặc một phần giá trị.
+- **Missing key**: the API does not provide this field under the contract.
+- **Key with `null`**: the real value does not exist, is unknown, or is intentionally withheld; must be clearly defined.
+- **Placeholder `[REDACTED]`**: can reveal the existence of redacted data.
+- **Masked string**: can reveal length, format, or part of a value.
 
-Không dùng một cách biểu diễn tùy tiện cho mọi API; hãy chọn **hợp đồng ổn định** và thử cả khả năng suy luận thông tin qua sự tồn tại của trường.
+Do not mix representations arbitrarily across APIs; choose a **stable contract** and test whether field presence itself leaks information.
 
-## 4. Bắt đầu từ data classification, mục đích và người nhận
+## 4. Starting from data classification, purpose, and recipient
 
-Lọc phản hồi phải là **một quyết định có căn cứ**, không chỉ là danh sách field “trông có vẻ PII”.
+Response filtering must be a **justified decision**, not just a list of fields that "look like PII."
 
-Giả sử hệ thống thương mại có:
+Suppose a commerce system has:
 
 ~~~text
 orders(
@@ -139,25 +139,25 @@ orders(
 )
 ~~~
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Field | Mức nhãn minh họa | Tác vụ xem trạng thái | Tác vụ giao hàng | Tác vụ đối soát |
+| Field | Illustrative label | Status view task | Delivery task | Reconciliation task |
 |---|---|---|---|---|
-| `order_id` | Confidential khi liên kết chủ thể | Tham chiếu đã scope | Tham chiếu shipment | Có thể cần ID nội bộ |
-| `shipment_status` | Confidential theo quan hệ đơn | Trả | Trả | Có thể không cần |
-| `status_updated_at` | Internal/Confidential tùy ngữ cảnh | Trả với độ chi tiết cần | Có thể cần | Không mặc định |
-| `customer_name` | Restricted theo mẫu chính sách | Không trả | Chỉ khi cần, có quyền | Không mặc định |
-| `email` | Restricted | Không trả | Một kênh liên hệ nếu cần | Không trả |
-| `phone` | Restricted | Không trả | Chỉ trường hợp cần giao hàng | Không trả |
-| `delivery_address` | Restricted | Không trả | Chỉ shipment đang được giao | Không trả |
-| `order_total` | Confidential | Không trả | Không mặc định | Có thể cần |
-| `payment_reference` | Confidential/Restricted | Không trả | Không trả | Chỉ token/ref theo scope |
-| `negotiated_discount` | Confidential | Không trả | Không trả | Chỉ nhóm được phép |
-| `internal_note` | Phụ thuộc nội dung; có thể Restricted | Không trả | Không trả | Không mặc định |
+| `order_id` | Confidential when subject-linked | Scoped reference | Shipment reference | Internal ID may be needed |
+| `shipment_status` | Confidential by order relation | Return | Return | May not be needed |
+| `status_updated_at` | Internal/Confidential by context | Return at needed granularity | May be needed | Not by default |
+| `customer_name` | Restricted per policy example | Do not return | Only if needed, authorized | Not by default |
+| `email` | Restricted | Do not return | One contact channel if needed | Do not return |
+| `phone` | Restricted | Do not return | Only cases needing delivery | Do not return |
+| `delivery_address` | Restricted | Do not return | Only active shipment being delivered | Do not return |
+| `order_total` | Confidential | Do not return | Not by default | May be needed |
+| `payment_reference` | Confidential/Restricted | Do not return | Do not return | Scoped token/ref only |
+| `negotiated_discount` | Confidential | Do not return | Do not return | Authorized group only |
+| `internal_note` | Depends on content; may be Restricted | Do not return | Do not return | Not by default |
 
-Đây là **ví dụ chính sách**, không phải bảng nhãn bắt buộc cho mọi tổ chức. Nhãn không tự cấp quyền. Cùng một field Confidential, người ở tenant khác vẫn không được phép đọc.
+This is a **policy example**, not a mandatory label table for every organization. Labels do not grant permissions on their own. For the same `Confidential` field, a user in another tenant is still unauthorized to read it.
 
-### 4.1. Công thức quyết định
+### 4.1. Decision formula
 
 ~~~text
 response_allowed(actor, resource, action, purpose, recipient) =
@@ -175,54 +175,54 @@ field_decision(field, context) =
     FULL       if exact value is necessary and authorized
 ~~~
 
-Tùy API, `DENY` có thể khiến toàn request thất bại thay vì chỉ bỏ field. Ví dụ một tác vụ yêu cầu quyền đọc hồ sơ pháp lý không thể hoàn thành đúng nghĩa bằng cách trả một đối tượng giả có toàn `null`; phải báo không được phép hoặc chức năng không có dữ liệu hợp lệ.
+Depending on the API, `DENY` may fail the entire request instead of merely omitting the field. For example, a task requiring permission to read a legal record cannot be meaningfully satisfied by returning a fake object full of `null`s; it must report unauthorized or lack of valid data.
 
-### 4.2. Có thể có field không cần masking nhưng vẫn không nên trả
+### 4.2. Fields that do not need masking still may not belong in the response
 
-Một field `last_login_ip` có thể không chứa tên, nhưng không cần cho API trạng thái đơn. Nếu không thuộc hợp đồng mục đích, **không trả**. Không phải mọi phép lọc đều là biến đổi PII: **data minimization thường bắt đầu từ field allowlist**, sau đó mới xét masking.
+A `last_login_ip` field might not contain a name, yet is unnecessary for an order-status API. If it is outside the purpose contract, **do not return it**. Not every filter is a PII transformation: **data minimization usually starts with a field allowlist**, then considers masking.
 
-## 5. Threat model: API thường làm lộ dữ liệu qua đâu?
+## 5. Threat model: where do APIs commonly leak data?
 
-| Rủi ro | Kịch bản | Kiểm soát thiết kế |
+| Risk | Scenario | Design control |
 |---|---|---|
-| **Over-serialization** | Trả trực tiếp ORM entity, lộ field mới | Explicit DTO và contract test |
-| **BOLA/IDOR** | Đổi `/orders/{id}` sang đơn người khác | Authorization trên record và tenant |
-| **Field escalation** | Client gửi `fields=*&include=payment` | Server-side allowlist theo principal |
-| **Mass assignment / over-post** | Trường request không được kiểm soát | Input allowlist riêng, không lẫn response filtering |
-| **Nested leakage** | `customer.profile.address` nằm trong object con | Recursive field policy, nested DTO |
-| **Error leakage** | Stack trace/SQL exception chứa email/token | Sanitized errors, metadata-only logs |
-| **Header leakage** | `Location` hoặc custom header chứa internal ID/token | Header contract và sensitivity review |
-| **GraphQL introspection/selection** | User truy vấn field nhạy cảm được expose | Field resolvers auth và schema design |
-| **gRPC/protobuf** | Field mới tự serialize vào output | Response message tách biệt, contract checks |
-| **Streaming event** | Chunk sau bị thiếu filter hoặc cancel không cleanup | Filter trước từng chunk và quyền theo stream |
-| **Cache cross-scope** | Response admin bị trả từ shared cache cho user | Scope-aware cache hoặc không cache |
-| **Export alternate path** | API JSON lọc, CSV/PDF export không lọc | Shared authorization/field policy |
-| **Proxy/APM copy** | Middleware log response trước mask | Lọc trước egress; hạn chế telemetry |
-| **Inference** | Error/status khác nhau tiết lộ record tồn tại | Response policy xem cả metadata và timing |
-| **Policy drift** | Role/label đổi nhưng cache/filter cũ | Versioning, revocation và regression tests |
+| **Over-serialization** | Returning ORM entity directly, exposing new fields | Explicit DTOs and contract tests |
+| **BOLA/IDOR** | Changing `/orders/{id}` to someone else's order | Authorization on record and tenant |
+| **Field escalation** | Client sends `fields=*&include=payment` | Server-side allowlist by principal |
+| **Mass assignment / over-posting** | Uncontrolled request fields | Separate input allowlist, not conflated with response filtering |
+| **Nested leakage** | `customer.profile.address` inside a child object | Recursive field policy, nested DTOs |
+| **Error leakage** | Stack trace/SQL exception contains email/token | Sanitized errors, metadata-only logs |
+| **Header leakage** | `Location` or custom header contains internal ID/token | Header contracts and sensitivity review |
+| **GraphQL introspection/selection** | User queries exposed sensitive fields | Field resolver auth and schema design |
+| **gRPC/protobuf** | New field auto-serializes into output | Separate response messages, contract checks |
+| **Streaming events** | Later chunks lack filtering or cancel skips cleanup | Filter before every chunk and stream-level permissions |
+| **Cross-scope caching** | Admin response served from shared cache to user | Scope-aware caching or no cache |
+| **Alternate export paths** | JSON API filtered, CSV/PDF export unfiltered | Shared authorization/field policy |
+| **Proxy/APM copies** | Middleware logs response before masking | Filter before egress; limit telemetry |
+| **Inference** | Different errors/statuses reveal record existence | Response policy covers metadata and timing |
+| **Policy drift** | Role/label changes while old cache/filter remains | Versioning, revocation, and regression tests |
 
-### 5.1. Filter không thay thế row authorization
+### 5.1. Filtering does not replace row authorization
 
-Một API trả `{ "status": "PAID" }` của đơn tenant khác vẫn là rò rỉ dữ liệu. **Lọc trường có thể giảm tác động nhưng không làm truy cập trái quyền trở thành hợp lệ**.
+An API returning `{ "status": "PAID" }` for another tenant's order is still a data leak. **Field filtering can reduce impact, but does not make unauthorized access valid.**
 
-### 5.2. Không tin frontend
+### 5.2. Do not trust the frontend
 
-Frontend có thể ẩn trường bằng conditional rendering, nhưng phản hồi vẫn xuất hiện ở DevTools, network, browser cache và ứng dụng bên thứ ba. Việc bảo vệ dữ liệu phải xảy ra **trước khi API gửi response**.
+The frontend can hide fields using conditional rendering, yet the response still appears in DevTools, network traffic, browser caches, and third-party apps. Data protection must occur **before the API sends the response**.
 
-### 5.3. Không tin role/field list do client tự khai
+### 5.3. Do not trust client-asserted roles or field lists
 
-Một request:
+A request:
 
 ~~~text
 GET /orders/ORD-TEST-1042?fields=id,status,customerEmail
 X-Requested-Role: admin
 ~~~
 
-không tự tạo quyền nhận `customerEmail`. Field selection chỉ là **đề nghị**; server phải đối chiếu quyền và mục đích qua identity/authorization đáng tin.
+does not grant permission to receive `customerEmail`. Field selection is only a **request**; the server must check permissions and purpose via trusted identity/authorization.
 
-## 6. Nguyên tắc kiến trúc: lọc ở nhiều lớp, không phụ thuộc một “magic sanitizer”
+## 6. Architectural principles: multi-layer filtering without relying on a single "magic sanitizer"
 
-Một cách tổ chức ranh giới:
+One way to organize boundaries:
 
 ~~~mermaid
 flowchart TD
@@ -241,35 +241,35 @@ flowchart TD
   L -.-> F
 ~~~
 
-Ở các hệ thống hỗ trợ row-level security, database có thể là **một hàng rào**; application vẫn cần biết use case, purpose, assignment và output contract. Không kỳ vọng một framework annotation đơn lẻ giải quyết mọi trường, nhất là object lồng nhau, GraphQL resolver, batch export và dữ liệu được tạo từ nhiều nguồn.
+In systems supporting row-level security, the database can serve as **one barrier**; the application still needs to know use case, purpose, assignment, and output contract. Do not expect a single framework annotation to handle all fields, especially nested objects, GraphQL resolvers, batch exports, and multi-source data.
 
-### 6.1. Defense-in-depth nhưng không nhân bản dữ liệu thô
+### 6.1. Defense-in-depth without duplicating raw data
 
-- **Query layer:** hạn dòng/cột trước khi nạp lên application.
-- **Service authorization:** xác minh actor, relationship và purpose.
-- **DTO mapper:** chỉ tạo trường đầu ra đã duyệt.
-- **Serialization/response validation:** phát hiện field drift, không dùng để thay authorization.
-- **API gateway:** kiểm soát recipient/egress, auth header, cache và metadata; không dựa duy nhất vào gateway để lọc nội dung nghiệp vụ.
-- **Observability:** không log raw responses, chỉ sự kiện quyền và lỗi đủ mục đích.
+- **Query layer:** restrict rows/columns before loading into the application.
+- **Service authorization:** verify actor, relationship, and purpose.
+- **DTO mapper:** construct only approved output fields.
+- **Serialization/response validation:** detect field drift, not replace authorization.
+- **API gateway:** control recipients/egress, auth headers, caches, and metadata; do not rely solely on the gateway for business content filtering.
+- **Observability:** do not log raw responses, only permission events and purpose-appropriate errors.
 
-Tập trung logic policy trong một thành phần có thể tái sử dụng, nhưng **không trả về object thô cho mọi path rồi hy vọng middleware cuối cùng luôn chạy**. Những đường như streaming, exception và file export có thể bypass middleware.
+Centralize policy logic in a reusable component, but **do not return raw objects across every path hoping final middleware will always run**. Paths such as streaming, exceptions, and file exports can bypass middleware.
 
-### 6.2. Fail closed có nghĩa gì?
+### 6.2. What does fail closed mean?
 
-Nếu hệ thống không xác định được quyền với một field nhạy cảm, phản hồi không được chứa field đó ở dạng đầy đủ. Tùy contract, có thể:
+If the system cannot determine permission for a sensitive field, the response must not contain that field in full form. Depending on the contract, it can:
 
-- Bỏ field và ghi nhận sự kiện policy phù hợp.
-- Trả trạng thái không được cấp quyền.
-- Hủy response nếu không thể bảo đảm schema và tính nhất quán.
-- Chuyển yêu cầu sang review nếu là workflow không đồng bộ.
+- Omit the field and record an appropriate policy event.
+- Return an unauthorized status.
+- Abort the response if schema and consistency cannot be guaranteed.
+- Route the request for review in an asynchronous workflow.
 
-Không để lỗi policy service dẫn tới `return entity` như “fallback để hệ thống vẫn chạy”.
+Never let a policy-service failure fall back to `return entity` just to "keep the system running."
 
-## 7. Allowlist DTO/projection — lớp kiểm soát chính
+## 7. Allowlist DTO/projection — the primary control layer
 
-### 7.1. Anti-pattern: trả trực tiếp entity từ database
+### 7.1. Anti-pattern: returning database entities directly
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ~~~text
 GET /orders/{id}
@@ -278,11 +278,11 @@ entity = orderRepository.findById(id)
 return JSON.serialize(entity)
 ~~~
 
-Nguy cơ: hôm nay entity có `status`, ngày mai thêm `payment_reference` hoặc `internal_note`. Nếu serializer tự xử lý tất cả field, API tăng dữ liệu mà không qua design review. Kể cả annotation hide một số field, vẫn có nguy cơ lỗi với object mới, lazy-loading hoặc đường response khác.
+Risk: today the entity has `status`, tomorrow `payment_reference` or `internal_note` is added. If the serializer automatically includes all fields, the API expands data exposure without design review. Even with annotations hiding some fields, risks remain with new objects, lazy-loading, or alternate response paths.
 
-### 7.2. Phương án: DTO riêng theo use case
+### 7.2. Pattern: dedicated DTO per use case
 
-Ví dụ Java/Spring Boot tối giản, sử dụng record cho response:
+Minimal Java/Spring Boot example using a `record` for the response:
 
 ~~~java
 public record OrderStatusResponse(
@@ -292,7 +292,7 @@ public record OrderStatusResponse(
 ) {}
 ~~~
 
-Service được thiết kế để **truy vấn đúng đơn và đúng trường**:
+The service is designed to **query the right order and the right fields**:
 
 ~~~java
 @Service
@@ -312,7 +312,7 @@ public class OrderStatusService {
         String orderRef,
         AuthenticatedPrincipal principal
     ) {
-        // Không lấy tenant/role từ request body để làm quyền.
+        // Do not read tenant/role from request body for authorization.
         var scope = access.authorizedOrderScope(
             principal, "order_status"
         );
@@ -329,13 +329,13 @@ public class OrderStatusService {
 }
 ~~~
 
-Những interface và exception ở trên là **mô hình minh họa**, không phải Spring Boot API có sẵn. Phương thức `authorizedOrderScope` phải xác thực principal, tenant/assignment/purpose; `findStatusWithinScope` phải enforce điều kiện trên nguồn và projection đúng ba field.
+The interfaces and exception above are an **illustrative model**, not built-in Spring Boot APIs. `authorizedOrderScope` must verify the principal, tenant/assignment/purpose; `findStatusWithinScope` must enforce conditions at the source and project only those three fields.
 
-Điểm mạnh: **giới hạn field bằng kiểu dữ liệu response**, không phụ thuộc vào việc developer nhớ che một loạt field trong entity.
+Strength: **fields are constrained by the response data type**, rather than relying on developers remembering to hide a set of fields on an entity.
 
 ### 7.3. Repository projection
 
-Một ví dụ SQL:
+An SQL example:
 
 ~~~sql
 SELECT
@@ -355,34 +355,34 @@ WHERE o.public_order_ref = :requested_ref
   );
 ~~~
 
-Các biến `trusted_tenant_id` và `trusted_actor_id` phải đến từ context được xác minh, không lấy trực tiếp từ tham số user. Ví dụ này minh họa assigned-agent; API cho chính chủ khách hàng có thể có quan hệ authorization khác.
+`trusted_tenant_id` and `trusted_actor_id` must come from the verified context, not directly from user parameters. This example illustrates an assigned agent; a customer self-service API may have a different authorization relationship.
 
-**Lưu ý:** không thể chỉ so sánh tenant rồi tuyên bố bảo vệ đã đủ nếu trong cùng tenant còn các quy tắc theo owner/assignment hoặc purpose.
+**Note:** comparing tenant alone is insufficient to claim protection if owner/assignment or purpose rules also apply within the same tenant.
 
-### 7.4. Mapper không nên là nơi “suy đoán quyền”
+### 7.4. Mappers should not "guess permissions"
 
-Nếu mapper tự lấy `principal.role` từ global thread-local không rõ scope, có nguy cơ sai khi async/streaming hoặc test. Nên chuyển **validated policy decision/context** rõ vào service/mapper, có version và kiểu output cụ thể, và tránh mutating shared entity.
+If a mapper pulls `principal.role` from an unclear global thread-local, bugs can arise in async/streaming paths or tests. Pass an explicit **validated policy decision/context** with a version and concrete output type into the service/mapper, and avoid mutating shared entities.
 
-## 8. Field-level authorization theo người nhận và mục đích
+## 8. Field-level authorization by recipient and purpose
 
-Cùng một record có thể cần nhiều **view model**:
+The same record may require multiple **view models**:
 
-| Recipient/use case | Field trả về | Field không trả |
+| Recipient/use case | Returned fields | Omitted fields |
 |---|---|---|
-| Khách xem trạng thái | `orderRef`, `status`, `statusUpdatedAt` | Địa chỉ, payment details, nội bộ |
-| Nhân viên hỗ trợ có ticket được giao | Trạng thái, tên hiển thị đã duyệt, contact masked nếu cần | Payment secret, thương lượng giá |
-| Nhân viên giao hàng được phân công | Shipment ref, địa chỉ/kênh liên hệ cần cho lần giao đó | Full order history, đối soát, ghi chú không liên quan |
-| Finance được cấp quyền | Giá trị thanh toán/đối soát đúng scope | Địa chỉ, raw chat, contact nếu không cần |
-| Analytics | Chỉ số tổng theo kỳ và group được duyệt | Raw profile và định danh bền vững nếu không cần |
-| Đối tác ngoài | Field theo contract riêng, đúng record/recipient | Toàn bộ entity hoặc trường “dự phòng” |
+| Customer viewing status | `orderRef`, `status`, `statusUpdatedAt` | Address, payment details, internal fields |
+| Support agent with assigned ticket | Status, approved display name, masked contact if needed | Payment secrets, price negotiations |
+| Assigned delivery operator | Shipment ref, address/contact needed for that delivery | Full order history, reconciliation, unrelated notes |
+| Authorized finance | Payment/reconciliation values within scope | Address, raw chat, contact if unneeded |
+| Analytics | Aggregated metrics per approved period and group | Raw profiles and persistent identifiers if unneeded |
+| External partner | Fields per dedicated contract, scoped by record/recipient | Full entity or "spare" fields |
 
-### 8.1. Không dùng “mask cho tất cả vai trò trừ admin”
+### 8.1. Do not use "mask for all roles except admin"
 
-Role admin có thể quản lý tài khoản hoặc hạ tầng nhưng không cần đọc toàn bộ dữ liệu liên hệ. Authorization nên gắn với **hành động và nhiệm vụ thật**, chẳng hạn `support.contact.verify` trong phạm vi ticket được giao.
+An admin role may manage accounts or infrastructure without needing to read all contact data. Authorization should tie to **actual actions and tasks**, such as `support.contact.verify` within an assigned ticket.
 
-### 8.2. Quyền xem bản rõ là một action riêng
+### 8.2. Viewing plaintext is a separate action
 
-Có thể tách:
+Actions can be separated:
 
 ~~~text
 orders.status.read
@@ -392,28 +392,28 @@ orders.payment_reference.read_scoped
 orders.export_approved_fields
 ~~~
 
-Đây là tên action minh họa. Mỗi action gắn với subject, resource, purpose, recipient và thời hạn. Một quyền `orders.read` chung không mặc định cho phép xem mọi trường.
+These are illustrative action names. Each action binds to subject, resource, purpose, recipient, and duration. A generic `orders.read` permission does not default to viewing all fields.
 
-### 8.3. Quyền xem và quyền export khác nhau
+### 8.3. Viewing permission differs from export permission
 
-Một user được phép xem một phần số liên hệ trên màn hình không tự được xuất CSV chứa toàn bộ danh bạ. Export phải kiểm tra **số bản ghi, trường, mục đích, người nhận, retention và đường link tải**; không coi định dạng khác chỉ là cùng API response.
+A user allowed to see part of a contact number on screen is not automatically permitted to export a CSV of the entire directory. Exports must check **record count, fields, purpose, recipient, retention, and download links**; do not treat another format as the same API response.
 
-## 9. Masking có kiểm soát: chỉ tiết lộ phần thật sự cần
+## 9. Controlled masking: reveal only what is truly needed
 
-### 9.1. Chọn phép masking theo mục đích
+### 9.1. Choosing masking transforms by purpose
 
-| Dữ liệu | Mục đích ví dụ | Dạng đầu ra có thể phù hợp | Cảnh báo |
+| Data | Example purpose | Potentially suitable output | Warning |
 |---|---|---|---|
-| Điện thoại | Xác nhận đúng kênh liên hệ | `***0321` | Có thể nhận diện trong tập nhỏ |
-| Email | Nhắc địa chỉ đã cấu hình | `n***@example.invalid` hoặc bỏ hẳn | Domain có thể nhạy cảm |
-| Mã giao dịch | Đối chiếu support | Một đoạn suffix đã duyệt | ID không khó đoán hoặc có thể liên kết |
-| Địa chỉ | Vùng giao hàng | Nhóm khu vực | Không phải lúc nào vùng nhỏ đã an toàn |
-| Ngày sinh | Chỉ cần ngưỡng tuổi | Trả boolean `isEligible` | Không gửi ngày sinh chính xác |
-| Văn bản chat | Tóm tắt nghiệp vụ | Summary hạn chế, đã review | Có thể còn PII gián tiếp |
+| Phone | Confirm correct contact channel | `***0321` | Can identify within small sets |
+| Email | Hint configured address | `n***@example.invalid` or omit | Domain may be sensitive |
+| Transaction ID | Support reference | Approved suffix segment | Predictable or linkable IDs |
+| Address | Delivery region | Regional bucket | Small regions are not always safe |
+| Date of birth | Age threshold check only | Return boolean `isEligible` | Do not send exact birth date |
+| Chat text | Business summary | Limited, reviewed summary | May still contain indirect PII |
 
-**Không có công thức masking chung cho mọi field, mọi tenant và mọi đối tượng nhận.** Phải xét độ dài giá trị, tập kết quả, khả năng đối chiếu và nghiệp vụ cần.
+**There is no universal masking formula for every field, tenant, and recipient.** Consider value length, result set size, cross-referencing potential, and business need.
 
-### 9.2. Ví dụ hàm Java che số liên hệ minh họa
+### 9.2. Illustrative Java contact-masking helper
 
 ~~~java
 public final class ContactMasking {
@@ -424,7 +424,7 @@ public final class ContactMasking {
             return null;
         }
 
-        // Chỉ dùng cho contact đã chuẩn hóa và được phép trả dạng masked.
+        // Only for normalized contacts authorized for masked output.
         String digits = input.replaceAll("[^0-9]", "");
         if (digits.length() < 4) {
             return "[REDACTED]";
@@ -435,18 +435,18 @@ public final class ContactMasking {
 }
 ~~~
 
-Đây là ví dụ **định dạng hiển thị**, không phải bộ xử lý số điện thoại chuẩn quốc tế. Nó làm mất extension, ký hiệu và không xác minh country code; trong sản phẩm thật nên chuẩn hóa và xác thực đầu vào theo domain, rồi xét có nên trả suffix hay không. Nếu số quá ngắn hoặc dữ liệu không hợp lệ, **không trả phần có thể tiết lộ quá nhiều**.
+This is a **display-formatting** example, not an international phone parser. It drops extensions, symbols, and does not validate country codes; in real products, normalize and validate inputs per domain before deciding whether to return a suffix. If a number is too short or invalid, **do not return a portion that reveals too much**.
 
-### 9.3. Mask tại server, không chỉ tại UI
+### 9.3. Mask on the server, not only in the UI
 
-Sai:
+Wrong:
 
 ~~~text
 API returns phone = "+[FULL_CONTACT]"
 Browser displays "***0321"
 ~~~
 
-Đúng hơn:
+Better:
 
 ~~~text
 DB/authorized source
@@ -455,50 +455,50 @@ DB/authorized source
   -> API returns "***0321"
 ~~~
 
-Nếu người gọi đủ quyền nhận bản rõ cho nhiệm vụ khác, nên sử dụng endpoint/response policy riêng, ghi audit và kiểm soát cache. Không gửi cả `phoneFull` và `phoneMasked` trong cùng response rồi chỉ hiển thị trường masked.
+If a caller is authorized to receive plaintext for another task, use a dedicated endpoint/response policy, audit it, and control caching. Never return both `phoneFull` and `phoneMasked` in the same response and merely render the masked field.
 
-### 9.4. Masked field vẫn có thể là dữ liệu cá nhân
+### 9.4. Masked fields can still be personal data
 
-Một giá trị đã được biến đổi có thể vẫn liên kết một chủ thể khi ghép với `order_ref`, tên, thời gian hoặc tài khoản. Tiếp tục phân loại, retention và hạn quyền theo rủi ro thực; không mặc định masked output là Public.
+A transformed value can still link to a data subject when combined with `order_ref`, name, timestamp, or account. Continue applying classification, retention, and access restrictions based on actual risk; do not default masked output to `Public`.
 
-## 10. Redaction: nội dung phi cấu trúc và dữ liệu nhạy cảm lẫn trong text
+## 10. Redaction: unstructured content and sensitive data mixed in text
 
-Dữ liệu như chat, email, PDF trích xuất, log hoặc bình luận có thể chứa thông tin nhạy cảm **ở bất kỳ vị trí nào**, khó dùng DTO loại toàn bộ nếu tác vụ vẫn cần một phần nội dung.
+Data such as chats, emails, extracted PDFs, logs, or comments can contain sensitive information **anywhere**, making full DTO omission difficult when the task still requires part of the text.
 
-Ví dụ:
+Example:
 
 ~~~text
-Nội dung ban đầu:
-"Khách yêu cầu đổi lịch giao, số liên hệ [SENSITIVE_PHONE],
-  ghi chú mã truy cập [SENSITIVE_SECRET]."
+Original content:
+"Customer requested reschedule, contact [SENSITIVE_PHONE],
+  access code note [SENSITIVE_SECRET]."
 
-Nội dung sau redaction:
-"Khách yêu cầu đổi lịch giao, số liên hệ [REDACTED_PHONE],
-  ghi chú mã truy cập [REDACTED_SECRET]."
+Content after redaction:
+"Customer requested reschedule, contact [REDACTED_PHONE],
+  access code note [REDACTED_SECRET]."
 ~~~
 
-Các giá trị ở ví dụ trên là placeholder để không chứa thông tin thật.
+The values above are placeholders so no real information is included.
 
-### 10.1. Các phương pháp redaction
+### 10.1. Redaction methods
 
-| Phương pháp | Phù hợp | Rủi ro |
+| Method | Suitable for | Risk |
 |---|---|---|
-| Regex/pattern | Số thẻ/mẫu ID/secret có định dạng rõ | False positive và false negative |
-| Named entity recognition | Tên người, tổ chức, địa điểm | Nhầm ngữ cảnh; sai với ngôn ngữ, tên viết tắt |
-| Dictionary/known entities | Danh sách secret/key nội bộ có kiểm soát | Không phát hiện giá trị mới |
-| Structured metadata | Trường có nhãn từ nguồn | Nhãn thiếu, lỗi propagation |
-| Human review | Evidence pháp lý, redaction rủi ro cao | Tốn thời gian; reviewer phải được phân quyền |
-| Hybrid | Kết hợp schema, pattern, ML và review | Cần thiết kế ưu tiên và test |
+| Regex/patterns | Card numbers/ID formats/well-formed secrets | False positives and false negatives |
+| Named entity recognition | Person names, organizations, locations | Context errors; struggles with languages, abbreviations |
+| Dictionary/known entities | Controlled lists of internal secrets/keys | Misses newly created values |
+| Structured metadata | Fields labeled at source | Missing labels, propagation bugs |
+| Human review | Legal evidence, high-risk redaction | Time-consuming; reviewers must be authorized |
+| Hybrid | Combines schema, patterns, ML, and review | Requires priority design and testing |
 
-**Không dựa hoàn toàn vào regex hoặc LLM để đảm bảo không rò PII**. Nội dung tự do có thể chứa dữ liệu hiếm, định dạng lỗi, hình ảnh nhúng hoặc mô tả nhận diện gián tiếp. Nếu không thể đảm bảo an toàn, cần **không trả nội dung** hoặc đưa vào review/luồng hạn quyền.
+**Do not rely solely on regex or LLMs to guarantee zero PII leakage.** Free text can contain rare formats, malformed inputs, embedded images, or indirect identifying descriptions. If safety cannot be assured, **withhold content** or route to a review/restricted flow.
 
-### 10.2. Redaction không đồng nghĩa xóa bản gốc
+### 10.2. Redaction does not equal deleting the original
 
-API có thể trả bản text redacted nhưng database, index, LLM prompt, log hoặc file gốc vẫn tồn tại. Redaction phải đặt **trước mỗi điểm egress cần bảo vệ**, đồng thời lifecycle của bản gốc vẫn phải được quản lý.
+An API may return redacted text while the database, search index, LLM prompt, logs, or original file remain. Redaction must sit **before each egress point needing protection**, while the original's lifecycle is still managed.
 
-### 10.3. Redaction giữ được tính đúng của nội dung ở mức nào?
+### 10.3. How much accuracy does redaction preserve?
 
-Che cả một đoạn có thể làm mất ý nghĩa nghiệp vụ; che quá ít có thể rò thông tin. Nên định nghĩa output contract:
+Redacting an entire paragraph can destroy business meaning; redacting too little leaks information. Define an output contract:
 
 ~~~yaml
 redaction_profile:
@@ -507,7 +507,7 @@ redaction_profile:
   allowed_information:
     - issue_category
     - case_status
-    - non-identifying_summary
+    - non_identifying_summary
   remove_or_redact:
     - direct_contact_details
     - payment_credentials
@@ -518,11 +518,11 @@ redaction_profile:
   audit_raw_text: false
 ~~~
 
-Đây là metadata mô tả, không phải một engine tự động đảm bảo redaction.
+This is descriptive metadata, not an automated engine guaranteeing redaction.
 
-## 11. JSON lồng nhau, collection và polymorphic responses
+## 11. Nested JSON, collections, and polymorphic responses
 
-API thường trả object/array phức tạp:
+APIs often return complex objects/arrays:
 
 ~~~json
 {
@@ -548,18 +548,18 @@ API thường trả object/array phức tạp:
 }
 ~~~
 
-Một filter chỉ chặn `customer.phone` ở root có thể bỏ sót:
+A filter blocking only `customer.phone` at the root can miss:
 
-- `customer.contact.phone` ở nhánh con.
-- Danh sách `contacts[]`, `addresses[]` và `attachments[]`.
-- Object đa hình chứa subtype mới có thêm field nhạy cảm.
-- Dynamic map có keys theo dữ liệu do user nhập.
-- Nested GraphQL fields do resolver khác trả.
-- `_links`/`included`/`extensions` chứa object được mở rộng.
+- `customer.contact.phone` in a child branch.
+- Lists such as `contacts[]`, `addresses[]`, and `attachments[]`.
+- Polymorphic objects containing new subtypes with extra sensitive fields.
+- Dynamic maps with keys derived from user-supplied data.
+- Nested GraphQL fields returned by other resolvers.
+- `_links`/`included`/`extensions` containing expanded objects.
 
-### 11.1. Thiết kế theo schema cho từng response
+### 11.1. Design by schema for each response
 
-Tốt hơn là DTO riêng:
+A dedicated DTO is better:
 
 ~~~json
 {
@@ -574,41 +574,41 @@ Tốt hơn là DTO riêng:
 }
 ~~~
 
-Nếu cần trả `items`, phải xác định trường được phép **ở từng phần tử**, không clone item entity. Cần kiểm soát depth/size/field count để giảm overfetch và khả năng exfiltration.
+If `items` must be returned, define allowed fields **on each element** rather than cloning item entities. Control depth/size/field count to reduce overfetching and exfiltration potential.
 
-### 11.2. Null field và empty array cũng cần hợp đồng rõ
+### 11.2. Null fields and empty arrays also need clear contracts
 
-Một số API có thể dùng `customer: null` khi không được phép đọc và cũng dùng `customer: null` khi không tồn tại dữ liệu. Điều này có thể gây nhầm nghiệp vụ. Tùy threat model, có thể chọn omission hoặc phản hồi lỗi chung khi người gọi không có quyền; quan trọng là **không để khác biệt tùy tiện tiết lộ trạng thái bảo mật không cần thiết**.
+Some APIs return `customer: null` when unauthorized and also `customer: null` when missing. This can cause business confusion. Depending on the threat model, choose omission or a generic error response when the caller lacks permission; importantly, **do not let arbitrary differences reveal security state unnecessarily**.
 
-### 11.3. Không dùng generic recursive “regex replace JSON” làm lớp duy nhất
+### 11.3. Do not rely on generic recursive "regex replace JSON" as the sole layer
 
-Một middleware tìm mọi key chứa `password` hay `token` dễ bỏ sót field như `secretAnswer`, `internal_note`, hoặc thay nhầm field không nhạy cảm. Khi payload có object phức tạp hoặc format khác JSON, lớp lọc đó còn có thể không chạy. Nên bắt đầu từ **schema/DTO allowlist**, kết hợp detector và output gate như lớp bổ sung.
+Middleware scanning for keys containing `password` or `token` easily misses fields like `secretAnswer` or `internal_note`, or mistakenly alters non-sensitive fields. When payloads have complex objects or non-JSON formats, that filter may not even run. Start from a **schema/DTO allowlist**, combining detectors and output gates as supplemental layers.
 
-## 12. Header, status code, URL và error response cũng là đầu ra API
+## 12. Headers, status codes, URLs, and error responses are also API outputs
 
-Phản hồi không chỉ gồm JSON body. Dữ liệu có thể lộ qua:
+Responses are not limited to JSON bodies. Data can leak via:
 
-- `Location` trỏ tới resource ID hoặc đường dẫn chứa contact/secret.
-- `Content-Disposition` với filename có tên khách hàng.
-- `ETag` hoặc custom headers có thể liên kết tới bản ghi.
-- `Set-Cookie` chứa giá trị nhạy cảm không được bảo vệ đúng.
-- `Retry-After`, count, pagination total, facets hoặc metadata chứa số liệu ngoài quyền.
-- Thông báo lỗi trả stack trace, SQL, nội dung validation hoặc giá trị tham số.
-- Khác biệt giữa `403`/`404` hoặc thời gian phản hồi tiết lộ có/không có record trong một số ngữ cảnh.
+- `Location` pointing to a resource ID or path containing contact/secrets.
+- `Content-Disposition` with filenames containing customer names.
+- `ETag` or custom headers linkable to a record.
+- `Set-Cookie` holding improperly protected sensitive values.
+- `Retry-After`, counts, pagination totals, facets, or metadata containing out-of-scope numbers.
+- Error messages returning stack traces, SQL, validation contents, or parameter values.
+- Differences between `403`/`404` or response timing revealing record existence in certain contexts.
 
-### 12.1. Error contract tối thiểu
+### 12.1. Minimal error contract
 
 ~~~json
 {
   "error": {
     "code": "RESOURCE_NOT_AVAILABLE",
-    "message": "Không thể truy cập tài nguyên yêu cầu.",
+    "message": "The requested resource cannot be accessed.",
     "correlationId": "req-test-1042"
   }
 }
 ~~~
 
-Không trả:
+Do not return:
 
 ~~~json
 {
@@ -620,28 +620,28 @@ Không trả:
 }
 ~~~
 
-Response `403` hay `404` phải tuân thủ threat model và contract nhất quán, chứ không có một lựa chọn đúng cho mọi API. Điều bắt buộc là **không lộ dữ liệu hoặc chi tiết nhận diện ngoài quyền**.
+Whether to return `403` or `404` must follow the threat model and a consistent contract; there is no single choice for every API. What is mandatory is **not leaking unauthorized data or identifying details**.
 
 ### 12.2. Validation errors
 
-Một lỗi như “email `customer@example.invalid` không hợp lệ” có thể tiết lộ giá trị nếu được ghi trong lỗi/analytics hoặc hiện cho actor không được phép. Khi phản hồi lỗi, chỉ trả **field name, error code và mô tả an toàn** khi đủ để người gọi sửa request, tránh phản chiếu dữ liệu nhạy cảm nguyên dạng.
+An error like "email `customer@example.invalid` is invalid" can expose the value if logged in errors/analytics or shown to an unauthorized actor. In error responses, return only **field name, error code, and a safe description** sufficient for the caller to fix the request, avoiding echoing sensitive inputs verbatim.
 
-## 13. Filter tại các kiểu API: REST, GraphQL, gRPC và Streaming
+## 13. Filtering across API styles: REST, GraphQL, gRPC, and Streaming
 
-### 13.1. REST và OpenAPI
+### 13.1. REST and OpenAPI
 
-- Định nghĩa schema response riêng cho từng endpoint và mục đích.
-- Không dùng entity database làm schema contract công khai.
-- Nếu hỗ trợ `fields=`, phải **giao** danh sách fields với allowlist đã được duyệt ở server.
-- Nếu hỗ trợ `include=`, mỗi relation phải có auth riêng và giới hạn depth.
-- Không tự tăng phạm vi dữ liệu trong cùng API version khi thêm một trường nhạy cảm.
-- Cả JSON và các định dạng thay thế (CSV/XML/PDF) cần chính sách output tương đương.
+- Define dedicated response schemas per endpoint and purpose.
+- Do not use database entities as public schema contracts.
+- If `fields=` is supported, **intersect** the requested fields with the server-approved allowlist.
+- If `include=` is supported, each relation requires separate authorization and depth limits.
+- Do not silently expand data scope within the same API version when adding a sensitive field.
+- Both JSON and alternate formats (CSV/XML/PDF) require equivalent output policies.
 
 ### 13.2. GraphQL
 
-GraphQL cho caller chọn field, **nhưng caller được chọn không có nghĩa được phép xem**.
+GraphQL lets callers select fields, **but being selectable does not mean permitted to view**.
 
-Ví dụ schema:
+Schema example:
 
 ~~~graphql
 type Order {
@@ -652,39 +652,39 @@ type Order {
 }
 ~~~
 
-Nếu `internalPaymentReference` được expose, phải có field resolver authorization và policy purpose. Không chỉ ẩn field trên frontend. Cần xét:
+If `internalPaymentReference` is exposed, it requires field resolver authorization and purpose policy—not merely hiding the field on the frontend. Consider:
 
-- Field-level policy và relation/tenant scope.
-- Nested resolver/batch loader không tải trái quyền.
-- Aliases, fragments và introspection tùy threat model.
-- Query complexity, depth và batch size giới hạn khả năng trích xuất hàng loạt.
-- Error paths/partial results không làm lộ giá trị/chi tiết ngoài quyền.
-- Cache có scope theo principal và field-set.
+- Field-level policy and relation/tenant scope.
+- Nested resolvers/batch loaders not fetching unauthorized data.
+- Aliases, fragments, and introspection per threat model.
+- Query complexity, depth, and batch size limits to curb bulk extraction.
+- Error paths/partial results not leaking out-of-scope values/details.
+- Caches scoped by principal and field-set.
 
-Tốt nhất là **không expose field không có use case hợp lệ**, thay vì expose rồi phụ thuộc mọi client đều không yêu cầu.
+It is best **not to expose fields lacking a valid use case**, rather than exposing them and hoping clients never request them.
 
 ### 13.3. gRPC / Protobuf
 
-Khi định nghĩa protobuf message, thêm field mới có thể được các client và service serializer mới đưa vào output. Nên dùng **message types riêng theo use case**, quản lý version/compatibility, kiểm tra server-side authorization và các đường transcoding JSON. Quy tắc `field_mask` hay `read_mask` do client đưa phải bị giới hạn bởi quyền server.
+When defining protobuf messages, adding a new field can cause newer clients and service serializers to emit it. Use **separate message types per use case**, manage versioning/compatibility, and enforce server-side authorization including across JSON transcoding paths. Client-supplied `field_mask` or `read_mask` must be constrained by server permissions.
 
-### 13.4. WebSocket, SSE và streaming responses
+### 13.4. WebSocket, SSE, and streaming responses
 
-Với streaming, dữ liệu có thể đã rời server trước khi toàn bộ payload hoàn thành. Không thể “lọc lại cuối response” sau khi client đã nhận chunk. Cần:
+In streaming, data can leave the server before the full payload finishes. You cannot "re-filter at the end of the response" once the client has received chunks. You must:
 
-- Validate actor/action/row scope trước khi mở stream.
-- Filter/redact **trước từng message hoặc chunk**.
-- Kiểm tra quyền khi stream tồn tại lâu, đặc biệt sau thu hồi assignment.
-- Tránh gửi raw object vào channel “debug” chung.
-- Chặn error event chứa raw exception/payload.
-- Đánh giá replay buffer và retention của broker.
+- Validate actor/action/row scope before opening the stream.
+- Filter/redact **before every message or chunk**.
+- Re-check permissions on long-lived streams, especially after assignment revocation.
+- Avoid pushing raw objects into shared "debug" channels.
+- Block error events containing raw exceptions/payloads.
+- Review broker replay buffers and retention.
 
-**Nguyên tắc:** không để một chunk nhạy cảm đi ra rồi mới phát hiện cần redaction sau khi stream đã gửi.
+**Principle:** never let a sensitive chunk go out and only realize it needed redaction after the stream sent it.
 
-## 14. Cache, CDN và reverse proxy: phản hồi đã lọc vẫn cần bảo vệ
+## 14. Cache, CDN, and reverse proxies: filtered responses still need protection
 
-Sau khi API trả dữ liệu, response có thể được cache tại application, proxy, CDN hoặc client. Một trường đã được phép cho actor A **không tự trở thành dữ liệu có thể dùng lại cho actor B**.
+After an API returns data, the response may be cached at the application, proxy, CDN, or client. A field allowed for actor A **does not automatically become reusable for actor B**.
 
-### 14.1. Lỗi cache cross-user và cross-tenant
+### 14.1. Cross-user and cross-tenant cache bugs
 
 ~~~text
 Request 1:
@@ -696,43 +696,43 @@ Shared cache:
 
 Request 2:
   Agent B2 -> GET /orders/ORD-42
-  Cache trả response của A1
+  Cache returns A1's response
 ~~~
 
-Kể cả dữ liệu đã masked, B2 có thể **không có quyền với order này**. Một cache chỉ dựa trên URL có thể vô tình bypass việc kiểm tra authorization ở service.
+Even with masked data, B2 might **lack permission for this order**. A URL-only cache key can accidentally bypass service authorization checks.
 
-### 14.2. Quyết định cache theo sensitivity
+### 14.2. Cache decisions by sensitivity
 
-| Tình huống | Cách tiếp cận |
+| Scenario | Approach |
 |---|---|
-| API chứa dữ liệu cá nhân, trạng thái tài khoản | Ưu tiên `Cache-Control: no-store` khi cần tránh lưu cache không mong muốn |
-| Response chỉ cho actor cụ thể | Không để shared cache dùng chung; cần key/phạm vi theo principal hoặc revalidation đúng |
-| Public catalog đã duyệt công khai | Có thể dùng shared cache theo data contract |
-| Bảng tổng hợp theo tenant | Cache phải gắn tenant/role/purpose và thay quyền có cơ chế invalidation |
-| Masked data | Không mặc định được cache công khai chỉ vì đã che |
-| Presigned link hoặc file export | TTL, audience và quyền tải phải được kiểm soát |
+| API containing personal data, account status | Prefer `Cache-Control: no-store` when unwanted caching must be avoided |
+| Actor-specific response | Do not share via shared cache; scope key/boundary by principal or enforce proper revalidation |
+| Publicly approved catalog | Can use shared cache per data contract |
+| Tenant-level summary table | Cache must bind tenant/role/purpose and invalidate on permission changes |
+| Masked data | Do not default to public caching just because it is masked |
+| Presigned links or export files | TTL, audience, and download permissions must be controlled |
 
-`Cache-Control: private` và `no-store` có ý nghĩa khác nhau; cách hành xử thực còn phụ thuộc client/proxy. **Cấu hình header cần được kiểm tra qua stack thực**, không phải lời đảm bảo tuyệt đối rằng mọi bản sao đã biến mất khỏi bộ nhớ hoặc telemetry.
+`Cache-Control: private` and `no-store` mean different things; actual behavior also depends on clients/proxies. **Header configurations must be tested across the actual stack**, not treated as an absolute guarantee that every copy disappeared from memory or telemetry.
 
-### 14.3. Thứ tự thực thi quan trọng
+### 14.3. Execution order matters
 
-Nếu cache giữ **raw entity** rồi mọi request đọc được một phần dữ liệu từ cache trước khi authorization/field projection, đã có nguy cơ lộ. Có thể cache **record ref + metadata không nhạy cảm** hoặc query/projection theo mục đích; nếu phải cache dữ liệu nhạy cảm, cần ACL, TTL và cơ chế thu hồi quyền phù hợp.
+If a cache holds a **raw entity** and requests read partial data from cache prior to authorization/field projection, exposure risk already exists. You can cache **record refs + non-sensitive metadata** or purpose-specific queries/projections; if sensitive data must be cached, apply appropriate ACLs, TTLs, and revocation mechanisms.
 
-### 14.4. Vấn đề khi policy thay đổi
+### 14.4. Issues when policies change
 
-Nếu agent bị thu hồi assignment hoặc nhãn từ Confidential thành Restricted, response đã cache có thể không còn hợp lệ. Nên đánh giá:
+If an agent's assignment is revoked or a label escalates from `Confidential` to `Restricted`, cached responses may become invalid. Evaluate:
 
-- Policy version là gì và cache có nhận biết version không?
-- Quyền được đánh giá lại trước khi trả cache không?
-- Có cơ chế invalidation theo user, tenant, record, purpose không?
-- Dữ liệu nhạy cảm có nằm ở CDN hoặc browser cache ngoài phạm vi kiểm soát không?
-- Thời hạn cache và storage retention có đang bị nhầm với nhau không?
+- What is the policy version and is the cache version-aware?
+- Are permissions re-evaluated before serving from cache?
+- Is there invalidation by user, tenant, record, and purpose?
+- Does sensitive data sit in CDNs or browser caches beyond your control?
+- Are cache expiration and storage retention being confused?
 
-## 15. Pagination, filter, statistics và metadata leakage
+## 15. Pagination, filtering, statistics, and metadata leakage
 
-Một list API trả đúng các dòng được phép nhưng `totalCount` lại tính trên toàn tenant hoặc toàn hệ thống vẫn có thể tiết lộ dữ liệu.
+A list API returning only authorized rows while calculating `totalCount` across the whole tenant or platform still leaks data.
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ~~~json
 {
@@ -744,9 +744,9 @@ Ví dụ không phù hợp:
 }
 ~~~
 
-Nếu actor chỉ được xem một đơn nhưng `totalCount` bằng tổng đơn toàn platform, metadata đã vượt phạm vi được phép.
+If the actor is permitted to view one order yet `totalCount` reflects platform-wide orders, metadata has exceeded the authorized scope.
 
-### 15.1. Danh sách phải scope trước pagination
+### 15.1. Lists must be scoped before pagination
 
 ~~~sql
 SELECT
@@ -768,60 +768,60 @@ LIMIT :page_size
 OFFSET :page_offset;
 ~~~
 
-Đây là mô hình quan hệ giả định; query cụ thể phải được tối ưu và test. `page_size` có giới hạn theo policy; không tải một triệu dòng rồi lọc bằng application sau khi phân trang.
+This is an illustrative relational model; real queries must be optimized and tested. `page_size` should be capped by policy; never load a million rows and filter in the application after pagination.
 
-### 15.2. Aggregates và faceted search
+### 15.2. Aggregates and faceted search
 
-Ngay cả khi không trả ID, số lượng theo nhóm quá nhỏ có thể làm lộ một cá nhân. Những câu trả lời như “có đúng 1 đơn bị từ chối tại vùng nhỏ” có thể suy luận từ dữ liệu phụ. Biện pháp:
+Even without returning IDs, counts over overly small groups can expose an individual. Answers like "there is exactly 1 rejected order in a tiny area" can be inferred from auxiliary data. Controls:
 
-- Chỉ tính trên row scope được phép.
-- Giảm độ chi tiết của group và filter.
-- Giới hạn truy vấn lặp/differencing khi cần.
-- Review nhóm nhỏ và người nhận trước công bố.
-- Không xem một ngưỡng `COUNT >= N` là bảo đảm ẩn danh tuyệt đối.
+- Compute only over the authorized row scope.
+- Coarsen group and filter granularity.
+- Limit repeated/differencing queries when needed.
+- Review small groups and recipients prior to publication.
+- Do not treat a `COUNT >= N` threshold as an absolute anonymity guarantee.
 
-### 15.3. Cursor và nextPageToken cũng cần bảo vệ
+### 15.3. Cursors and `nextPageToken` also need protection
 
-Không nhúng email, raw customer ID, SQL statement hoặc secret vào `nextPageToken` để client giải mã đọc được. Nếu token chứa state nhạy cảm, cần thiết kế ký/mã hóa thích hợp, scope vào principal/purpose và hạn hiệu lực. Base64 **không** phải mã hóa bảo mật.
+Do not embed emails, raw customer IDs, SQL statements, or secrets inside `nextPageToken` that clients can decode and read. If a token contains sensitive state, use proper signing/encryption, scope it to principal/purpose, and bound its validity. Base64 is **not** security encryption.
 
-## 16. Export CSV/PDF, file tải và webhook: các đường response khác
+## 16. CSV/PDF exports, file downloads, and webhooks: alternate response paths
 
-Một hệ thống có thể lọc JSON API nhưng quên các chức năng xuất file hoặc webhook.
+A system might filter JSON APIs while overlooking file exports or webhooks.
 
-### 16.1. Không đồng nhất quyền view và export
+### 16.1. Do not equate view and export permissions
 
-| Hành động | Ví dụ | Kiểm soát |
+| Action | Example | Control |
 |---|---|---|
-| `view_status` | Xem trạng thái một đơn | Row scope + status-only DTO |
-| `view_masked_contact` | Xem suffix số liên hệ | Field-level authorization + masked output |
-| `view_full_delivery_contact` | Giao hàng cụ thể | Assignment, purpose, thời gian và audit |
-| `export_cases` | Xuất hàng loạt ticket | Bulk-export permission + field/row scope + recipient |
-| `share_with_vendor` | Gửi payload sang đối tác | Data contract, destination authorization, retention |
-| `download_evidence` | Tải chứng cứ nhạy cảm | Case scope, watermark hoặc kiểm soát bổ sung khi phù hợp |
+| `view_status` | View status of one order | Row scope + status-only DTO |
+| `view_masked_contact` | View contact suffix | Field-level authorization + masked output |
+| `view_full_delivery_contact` | Specific delivery | Assignment, purpose, duration, and audit |
+| `export_cases` | Bulk export tickets | Bulk-export permission + field/row scope + recipient |
+| `share_with_vendor` | Send payload to partner | Data contract, destination authorization, retention |
+| `download_evidence` | Download sensitive evidence | Case scope, watermark, or extra controls as appropriate |
 
-### 16.2. CSV và spreadsheet formula injection
+### 16.2. CSV and spreadsheet formula injection
 
-Khi xuất CSV từ nội dung người dùng nhập, cần xem xét giá trị bắt đầu bằng ký tự có thể được spreadsheet diễn giải thành **công thức**. Đây là rủi ro injection và integrity, khác với PII redaction nhưng xảy ra ở cùng đường xuất. Cần xử lý theo chính sách output encoding và công cụ nhận file, không chỉ dùng HTML escaping.
+When exporting CSV from user-supplied content, inspect values starting with characters that spreadsheets can interpret as **formulas**. This is an injection and integrity risk, distinct from PII redaction yet occurring on the same export path. Handle according to output encoding policy and target client tools, not HTML escaping alone.
 
-Đồng thời kiểm tra filename, export manifest và metadata; một tên file như `customer_full_name-contract-2026.pdf` có thể lộ thông tin ngay cả khi nội dung được mã hóa.
+Also inspect filenames, export manifests, and metadata; a filename like `customer_full_name-contract-2026.pdf` leaks information even if the content is encrypted.
 
-### 16.3. Webhook là response theo người nhận
+### 16.3. Webhooks are recipient-scoped responses
 
-Webhook payload phải được lọc theo hợp đồng **của bên nhận**, không tái sử dụng tùy tiện response nội bộ của admin. Một shipment provider cần trường giao nhận của shipment được phân, không cần tất cả discount, internal note và payment reference.
+Webhook payloads must be filtered according to the **recipient's contract**, not arbitrarily reusing an internal admin response. A shipment provider needs delivery fields for assigned shipments, not discounts, internal notes, and payment references.
 
-Cần xác thực endpoint, giới hạn data fields, ký/xác minh webhook theo thiết kế, hạn retry/DLQ, và kiểm tra event replay sau khi quyền hoặc trạng thái đã thay đổi.
+Verify endpoints, restrict data fields, sign/verify webhooks as designed, bound retries/DLQs, and check event replays after permissions or states change.
 
-### 16.4. URL tải file không tự tạo quyền
+### 16.4. Download URLs do not create permissions
 
-Một pre-signed URL có thể được chuyển tiếp. Phải đánh giá audience, TTL, scope, storage permission và dữ liệu trong file. Không tạo file raw toàn tenant rồi đưa link đó cho user chỉ được xem một số bản ghi.
+A pre-signed URL can be forwarded. Evaluate audience, TTL, scope, storage permissions, and file contents. Do not generate a tenant-wide raw file and give its link to a user permitted to see only a few records.
 
-## 17. Lọc phản hồi từ nhiều nguồn và hệ thống dữ liệu phái sinh
+## 17. Filtering responses from multiple sources and derived systems
 
-Một API tổng hợp có thể truy vấn DB, CRM, search, BI, vendor và AI. Quyền đọc một nguồn **không tự cấp quyền dùng tất cả thuộc tính từ nguồn ấy trong output mới**.
+An aggregator API may query DBs, CRMs, search, BI, vendors, and AI. Permission to read one source **does not automatically grant permission to use all attributes from that source in a new output**.
 
 ### 17.1. API composition
 
-Ví dụ “Customer 360”:
+Example "Customer 360":
 
 ~~~text
 GET /customer/{id}/overview
@@ -833,31 +833,31 @@ Analytics mart   -> engagement score
 Finance          -> payment status
 ~~~
 
-Một object tổng hợp kiểu này có rủi ro **nâng độ nhạy cảm** nhờ khả năng liên kết. Cần:
+A composite object like this risks **elevating sensitivity** through linkage. Required controls:
 
-1. Xác minh mục đích của API tổng hợp.
-2. Lấy đúng dòng, đúng quan hệ từ từng nguồn.
-3. Hạn trường theo **nguồn và use case**, không phải chỉ hạn ở JSON cuối.
-4. Phân loại lại output sau khi JOIN/composition.
-5. Chặn recipient không được phép với một số thành phần.
-6. Không mặc định cache hoặc log toàn bộ combined object.
-7. Quản lý retention của output nếu được lưu thành bản copy.
+1. Verify the purpose of the composite API.
+2. Fetch only authorized rows and relationships from each source.
+3. Constrain fields per **source and use case**, not only in the final JSON.
+4. Reclassify the output after JOIN/composition.
+5. Block recipients unauthorized for specific components.
+6. Avoid caching or logging the full combined object by default.
+7. Manage output retention if persisted as a copy.
 
-### 17.2. Search và retrieval
+### 17.2. Search and retrieval
 
-Một search service có thể trả document snippets, highlights và facets. Nếu chỉ lọc kết quả trên frontend sau retrieval, snippet trái quyền có thể đã đi vào server log hoặc AI context. Cần:
+A search service may return document snippets, highlights, and facets. If results are filtered only on the frontend after retrieval, unauthorized snippets may have already entered server logs or AI context. Controls:
 
-- Filter theo tenant/record scope **trước khi cung cấp kết quả**.
-- Kiểm tra quyền với document/chunk và metadata.
-- Redact hoặc không trả snippet chứa PII ngoài purpose.
-- Áp policy cho highlights, raw extracted text và attachments.
-- Reindex/invalidate khi classification, assignment hoặc deletion thay đổi.
+- Filter by tenant/record scope **before returning results**.
+- Check permissions on documents/chunks and metadata.
+- Redact or withhold snippets containing PII outside purpose.
+- Apply policy to highlights, raw extracted text, and attachments.
+- Reindex/invalidate when classification, assignment, or deletion changes.
 
-### 17.3. AI tool response
+### 17.3. AI tool responses
 
-AI agent nhận JSON tool response cũng là một **người tiêu thụ dữ liệu**. Nếu tool trả full customer profile để AI chỉ trả lời trạng thái đơn, dữ liệu dư đã đi vào model context.
+An AI agent receiving a JSON tool response is also a **data consumer**. If a tool returns a full customer profile just for the AI to answer an order status, excess data enters model context.
 
-Định nghĩa tool output như DTO:
+Define tool outputs like DTOs:
 
 ~~~json
 {
@@ -869,13 +869,13 @@ AI agent nhận JSON tool response cũng là một **người tiêu thụ dữ l
 }
 ~~~
 
-Không kèm raw address/contact/payment history, trừ khi tác vụ được duyệt thật sự cần và actor có quyền. Redact prompt/output, filter retrieval và đánh giá log/provider retention riêng. **Prompt injection trong tài liệu nguồn không phải lệnh cấp quyền** cho tool.
+Exclude raw addresses/contacts/payment history unless the approved task genuinely requires it and the actor is authorized. Redact prompts/outputs, filter retrieval, and evaluate log/provider retention separately. **Prompt injection inside source documents is not a permission grant** for tools.
 
-## 18. API response policy có version và audit
+## 18. Versioned and audited API response policies
 
-Để tránh xử lý tùy tiện, mỗi nhóm response nên có **data contract** nêu rõ field, dạng hiển thị, owner và review triggers.
+To prevent ad-hoc handling, each response group should have a **data contract** specifying fields, display representations, owner, and review triggers.
 
-### 18.1. Mẫu YAML policy
+### 18.1. Sample YAML policy
 
 ~~~yaml
 response_policy:
@@ -934,11 +934,11 @@ response_policy:
     response_copy_inventory_when_materialized: required
 ~~~
 
-Đây là **policy mô tả để học tập**, chưa tự chạy trong framework. Cần ánh xạ vào DTO/schema, authorization, mapper, gateway và test. `source: confidential` hay `output_assessment: required` không phải quyết định cho mọi tổ chức; nhãn thực tế tùy rủi ro và chính sách.
+This is a **descriptive policy for learning**, not self-executing in a framework. It must map to DTOs/schemas, authorization, mappers, gateways, and tests. `source: confidential` or `output_assessment: required` is not universal across organizations; actual labels depend on risk and policy.
 
-### 18.2. Field policy matrix dùng chung nhiều endpoint
+### 18.2. Shared field policy matrix across endpoints
 
-Một số hệ thống có thể có policy engine quyết định `FULL/MASK/REDACT/OMIT/DENY` theo field.
+Some systems use a policy engine deciding `FULL/MASK/REDACT/OMIT/DENY` per field.
 
 ~~~text
 decision = fieldPolicy.evaluate({
@@ -952,26 +952,26 @@ decision = fieldPolicy.evaluate({
 })
 ~~~
 
-Kết quả policy **không thay việc kiểm tra row scope và identity**. Không cho client tự đặt nhãn/purpose hoặc tự khẳng định role để mở field.
+Policy results **do not replace row scope and identity checks**. Never allow clients to set labels/purposes or assert roles to unlock fields.
 
-### 18.3. Chính sách thay đổi theo thời gian
+### 18.3. Policies evolve over time
 
-Khi sửa contract hoặc label, cần xem:
+When modifying contracts or labels, check:
 
-- Response đã cache và links/export còn hiệu lực không?
-- Các client cũ có thực sự cần field mới không?
-- SDK analytics hoặc APM có tự thu field mới không?
-- Có consumer nào phụ thuộc masked string format như mã định danh không?
-- Tính đúng nghiệp vụ và compatibility sẽ được giữ thế nào?
-- Policy ở GraphQL resolvers và streaming handlers có cùng phiên bản không?
+- Are cached responses and active export links still valid?
+- Do older clients truly need the new field?
+- Do analytics SDKs or APM automatically capture the new field?
+- Does any consumer depend on the masked string format as an identifier?
+- How will business correctness and compatibility be preserved?
+- Do GraphQL resolvers and streaming handlers run the same policy version?
 
-**Không làm data contract leak chỉ vì muốn giữ backward compatibility.** Có thể dùng version endpoint/response riêng hoặc lộ trình chuyển đổi có kiểm soát, nhưng không để field dư tồn tại vô hạn.
+**Do not let a data contract leak merely to preserve backward compatibility.** Separate endpoint/response versions or controlled migration paths can be used, without allowing excess fields to persist indefinitely.
 
-## 19. Monitoring, audit và phát hiện field leakage
+## 19. Monitoring, auditing, and detecting field leakage
 
-Một hệ thống cần kiểm tra sự khác nhau giữa **policy trên giấy** và payload thực gửi qua mạng.
+A system must check for divergence between **policy on paper** and actual payloads sent over the wire.
 
-### 19.1. Audit tối thiểu
+### 19.1. Minimal audit
 
 ~~~yaml
 event_id: api-response-decision-0142
@@ -991,78 +991,78 @@ redacted_fields_count: 0
 raw_payload_logged: false
 ~~~
 
-Metadata như actor/resource refs, thời gian và số lượng trường vẫn có thể liên kết người và hoạt động. Log cần quyền, retention và export policy phù hợp.
+Metadata such as actor/resource refs, timestamps, and field counts can still link people and activities. Logs require appropriate permissions, retention, and export policies.
 
-### 19.2. Không thu raw payload để “chứng minh không lộ PII”
+### 19.2. Do not capture raw payloads to "prove zero PII leakage"
 
-Để kiểm tra, có thể sử dụng:
+For verification, use:
 
-- Synthetic integration test với dữ liệu giả.
-- Schema validation và field-path allowlist.
-- Test có giá trị marker nhạy cảm (ví dụ `SYNTHETIC_SECRET_MARKER`) và xác minh nó không xuất hiện.
-- DLP scan được kiểm soát trên luồng thử nghiệm.
-- Telemetry về số lượng lỗi policy, field mismatch và blocked responses.
-- Sampling payload thật **chỉ khi có căn cứ, phạm vi hạn chế và kiểm soát tương ứng**, không tự bật full response logging.
+- Synthetic integration tests with fake data.
+- Schema validation and field-path allowlists.
+- Tests with sensitive marker values (e.g., `SYNTHETIC_SECRET_MARKER`) asserting their absence.
+- Controlled DLP scans on test pipelines.
+- Telemetry counting policy errors, field mismatches, and blocked responses.
+- Sampling real payloads **only when justified, narrowly scoped, and appropriately controlled**, never enabling full response logging by default.
 
-Nếu lưu payload nhạy cảm để điều tra, đó là **một luồng xử lý riêng** cần authorization và retention; không phải chức năng quan sát mặc định.
+If sensitive payloads must be saved for investigation, that is a **separate processing flow** requiring authorization and retention; it is not a default observability feature.
 
-### 19.3. Những tín hiệu cần cảnh báo
+### 19.3. Signals requiring alerts
 
-| Tín hiệu | Diễn giải | Phản ứng |
+| Signal | Interpretation | Response |
 |---|---|---|
-| Response có field ngoài allowlist | Schema drift hoặc bypass | Block/fail test, rà endpoint |
-| User đọc field Restricted không có purpose | Field authorization failure | Chặn và điều tra |
-| Cross-tenant response | Row authorization failure | Chặn, đánh giá khả năng exposure |
-| Export lớn bất thường | Có thể thu dữ liệu quá mức | Xác minh actor, purpose và volume |
-| Admin view không áp field policy | Bypass logic | Khắc phục role flow và test |
-| SDK bật log response body | Bản sao mới ở telemetry | Tắt/giảm, review dữ liệu đã lưu |
-| Masked value xuất ở cache chia sẻ | Cross-scope cache | Invalidate và kiểm tra quyền |
-| Label nâng mức nhưng DTO không thay | Policy drift | Reclassify, review và rollback nếu cần |
+| Response has field outside allowlist | Schema drift or bypass | Block/fail test, audit endpoint |
+| User reads `Restricted` field without purpose | Field authorization failure | Block and investigate |
+| Cross-tenant response | Row authorization failure | Block, assess potential exposure |
+| Unusually large export | Potential over-collection | Verify actor, purpose, and volume |
+| Admin view skips field policy | Logic bypass | Fix role flow and add tests |
+| SDK enables response body logging | New copy in telemetry | Disable/reduce, review stored data |
+| Masked value appears in shared cache | Cross-scope cache | Invalidate and verify permissions |
+| Label upgraded while DTO unchanged | Policy drift | Reclassify, review, and rollback if needed |
 
-Một lượt bị chặn **không đồng nghĩa dữ liệu đã bị lộ**; một lượt được phép cũng không đồng nghĩa xử lý đúng mục đích nếu policy thiếu. Cần phân biệt attempted, denied, possible exposure, confirmed exposure, remediation verified.
+A blocked attempt **does not mean data was leaked**; an allowed call likewise does not mean purpose-compliant processing if the policy is flawed. Distinguish attempted, denied, possible exposure, confirmed exposure, and remediation verified.
 
-## 20. Thiết kế test: kiểm chứng không có dữ liệu dư thoát qua API
+## 20. Test design: verifying no excess data escapes via the API
 
-Kiểm thử phải gồm **positive và negative cases**, nhiều role, tenant, trạng thái dữ liệu và kiểu response.
+Testing must include **positive and negative cases**, multiple roles, tenants, data states, and response types.
 
-### 20.1. Ma trận test
+### 20.1. Test matrix
 
-| Test | Dữ liệu/tình huống | Kỳ vọng |
+| Test | Data/scenario | Expectation |
 |---|---|---|
-| Customer đúng đơn | Truy cập đơn của mình | Chỉ `orderRef`, `status`, `updatedAt` |
-| Cross-tenant | User A biết order ID tenant B | Không trả dữ liệu order B |
-| Same tenant, wrong assignment | Agent A1 đọc ticket A2 | Không trả trường nhạy cảm hay status ngoài scope |
-| Support masked contact | Có quyền preview | Chỉ suffix được duyệt; không có full contact |
-| Support không có permission | Đề nghị `contactPhone` | Omit/deny theo contract |
-| Delivery full contact | Shipment được phân đúng carrier | Chỉ field giao hàng cần, có purpose |
-| Admin infrastructure | DB operator gọi API nghiệp vụ | Không tự xem profile đầy đủ |
-| New entity field | Schema thêm `payment_secret` | Không xuất API khi DTO chưa đổi |
-| Nested object | `customer.address.phone` | Không lộ qua JSON nhánh con |
-| Array item | `items[].supplierCost` | Field ngoài contract bị loại |
-| GraphQL alias/fragment | Request field nhạy cảm qua alias | Resolver auth, không lộ |
-| gRPC field mask | Client yêu cầu field cao | Server chỉ trả field được phép |
-| SSE/WebSocket | Stream message có PII | Lọc trước mỗi event |
-| Error stack trace | Repository ném exception | Error contract không chứa SQL/PII |
-| Validation echo | Request body có secret | Không phản chiếu raw secret |
-| Location/header | Response redirect có ID nhạy cảm | Không lộ ngoài contract |
-| Pagination count | Actor thấy 3/1000 đơn | Count chỉ từ scope được phép |
-| Faceted search | Nhóm nhỏ theo khu vực | Disclosure review/giảm chi tiết |
-| Cache cross-user | A1 rồi B2 truy cập cùng path | Không trả response từ A1 trái quyền |
-| Policy revocation | Agent hết assignment | Không còn response được phép |
-| Label upgrade | Cột nhạy cảm hơn theo policy | Trường được mask/redact/omit tương ứng |
-| List/CSV export | User được xem một số dòng | Xuất đúng row/field scope |
-| Webhook | Provider chỉ được giao shipment | Không nhận full order entity |
-| AI tool | AI hỏi trạng thái đơn | Tool result chỉ trả trường cần |
-| Raw logging | Bật debug ở lỗi giả lập | Log không chứa synthetic secret |
-| Unknown field | Field mới trong object mapping | Block/omit theo allowlist |
-| Invalid/short phone | Số thiếu 4 chữ số | Không trả suffix làm lộ toàn giá trị |
-| Redaction false negative | Text chứa pattern lạ | Withhold/review theo sensitivity |
-| Large response | List nhiều records | Rate/volume cap theo policy |
-| Retention | Cache/export sau hết mục đích | Cleanup/hạn quyền có evidence |
+| Customer own order | Accesses own order | Only `orderRef`, `status`, `updatedAt` |
+| Cross-tenant | User A knows tenant B's order ID | Returns no order B data |
+| Same tenant, wrong assignment | Agent A1 reads ticket A2 | No sensitive fields or out-of-scope status |
+| Support masked contact | Has preview permission | Only approved suffix; no full contact |
+| Support without permission | Requests `contactPhone` | Omit/deny per contract |
+| Delivery full contact | Shipment assigned to right carrier | Only needed delivery fields, with purpose |
+| Infrastructure admin | DB operator calls business API | Does not automatically view full profiles |
+| New entity field | Schema adds `payment_secret` | Not emitted by API until DTO changes |
+| Nested object | `customer.address.phone` | Not leaked through nested JSON |
+| Array item | `items[].supplierCost` | Out-of-contract field stripped |
+| GraphQL alias/fragment | Requests sensitive field via alias | Resolver auth blocks leak |
+| gRPC field mask | Client requests privileged field | Server returns only permitted fields |
+| SSE/WebSocket | Stream message has PII | Filtered before every event |
+| Error stack trace | Repository throws exception | Error contract excludes SQL/PII |
+| Validation echo | Request body contains secret | Raw secret not echoed |
+| Location/headers | Redirect response has sensitive ID | Not exposed outside contract |
+| Pagination count | Actor sees 3/1000 orders | Count covers only authorized scope |
+| Faceted search | Small group by area | Disclosure review/coarsen granularity |
+| Cross-user cache | A1 then B2 hit same path | Never serves A1's response unauthorized |
+| Policy revocation | Agent loses assignment | No longer receives permitted response |
+| Label upgrade | Column becomes more sensitive per policy | Field masked/redacted/omitted accordingly |
+| List/CSV export | User allowed to view a few rows | Exports exact row/field scope |
+| Webhook | Provider assigned one shipment | Does not receive full order entity |
+| AI tool | AI asks for order status | Tool result returns only needed fields |
+| Raw logging | Debug enabled on simulated error | Logs contain no synthetic secrets |
+| Unknown field | New field in object mapping | Blocked/omitted per allowlist |
+| Invalid/short phone | Number under 4 digits | No suffix exposing full value |
+| Redaction false negative | Text contains unusual pattern | Withheld/reviewed per sensitivity |
+| Large response | Lists many records | Rate/volume cap per policy |
+| Retention | Cache/export after purpose ends | Cleanup/revocation with evidence |
 
-### 20.2. Test DTO bằng strict field-set
+### 20.2. Testing DTOs via strict field-sets
 
-Giả mã test:
+Test pseudocode:
 
 ~~~text
 response = callApiAs(assignedAgent, "/orders/ORD-TEST-42")
@@ -1080,11 +1080,11 @@ assert not containsAnyOf(response.body, [
 ])
 ~~~
 
-Kỳ vọng này có ích vì **đúng field-set** sẽ phát hiện một field mới vô tình xuất hiện, kể cả field chưa được detector phân loại. Kết hợp thêm kiểm tra nested paths và các format khác JSON.
+This assertion is valuable because an **exact field-set** catches an accidentally exposed new field, even before a detector classifies it. Combine with nested-path checks and non-JSON formats.
 
-### 20.3. Ví dụ JUnit kiểm tra API response
+### 20.3. JUnit example checking API response
 
-Mã sau là **đoạn minh họa trong project Spring Boot có cấu hình MockMvc và security test context**, không phải unit test độc lập đã biên dịch:
+The code below is an **illustrative snippet in a Spring Boot project configured with MockMvc and a security test context**, not a standalone compiled unit test:
 
 ~~~java
 @Test
@@ -1101,11 +1101,11 @@ void orderStatusShouldNotContainSensitiveFields() throws Exception {
 }
 ~~~
 
-**Lưu ý:** mock principal `user("assigned-agent")` không tự chứng minh authorization phức tạp đã được cấu hình đúng. Cần integration test với **mapping user–tenant–assignment thực** và các trường hợp denied; đồng thời kiểm tra payload/serializer ở đường service production.
+**Note:** mocking principal `user("assigned-agent")` does not prove complex authorization is configured properly. Integration tests with **real user–tenant–assignment mappings** and denied cases are required, along with testing production service payloads/serializers.
 
-### 20.4. Contract test khi schema nguồn đổi
+### 20.4. Contract tests when source schemas change
 
-Kịch bản:
+Scenario:
 
 ~~~text
 Before:
@@ -1121,68 +1121,68 @@ Expected:
   consumer/webhook/export paths audited
 ~~~
 
-Không kiểm thử chỉ “API vẫn trả HTTP 200”; cần kiểm tra **đúng các trường và đúng scope**.
+Do not test only "API still returns HTTP 200"; verify **exact fields and exact scope**.
 
 ### 20.5. Fuzz/property tests
 
-Sinh các object giả với:
+Generate fake objects with:
 
-- Field nhạy cảm xuất hiện ở những cấp JSON khác nhau.
-- Key dùng chữ hoa/thường, ký tự Unicode, dấu gạch, field alias.
-- Object subtype và mảng rỗng/nhiều phần tử.
-- Text chứa email/phone/secret marker ở định dạng bất thường.
-- Policy role thay đổi trong khi stream đang chạy.
-- Query parameters yêu cầu field không tồn tại hoặc toàn bộ field.
-- Exception giữa chừng, timeout và retry.
+- Sensitive fields at varying JSON depths.
+- Mixed-case keys, Unicode characters, underscores, field aliases.
+- Subtypes and empty/multi-element arrays.
+- Text containing email/phone/secret markers in unusual formats.
+- Policy role changes mid-stream.
+- Query parameters requesting nonexistent or all fields.
+- Mid-flight exceptions, timeouts, and retries.
 
-Mục tiêu là chứng minh **output không chứa dữ liệu ngoài allowlist** và hành vi khi thiếu context là fail closed, không phải khẳng định mọi detector redaction đạt 100% recall.
+The goal is to prove **outputs contain nothing outside the allowlist** and missing context fails closed, rather than claiming 100% recall for every redaction detector.
 
-## 21. Vận hành và quản trị thay đổi response filtering
+## 21. Operating and governing response filtering changes
 
-Một sơ đồ quản trị thực tế:
+A practical governance workflow:
 
-1. **Data owner** xác nhận ý nghĩa trường, classification và mục đích.
-2. **Product owner** xác định output cần thiết theo tác vụ và người dùng.
-3. **Security/Privacy** review quyền, sensitivity, recipient và rủi ro suy luận.
-4. **API team** cập nhật DTO/mapper, authorization và response schema.
-5. **QA** tạo test positive/negative, leak marker và schema drift.
-6. **Platform/SRE** kiểm tra cache, gateway, CDN, logs/APM và traffic.
-7. **Data engineering** review webhook, export, BI, search và AI tools nếu dùng chung dữ liệu.
-8. **Reviewer được ủy quyền** xác nhận thay đổi ở mức rủi ro cao, không tự hạ nhãn hoặc mở purpose.
-9. **Operations** theo dõi runtime drift, revocation và bản sao/retention.
+1. **Data owner** confirms field meaning, classification, and purpose.
+2. **Product owner** defines necessary outputs per task and user.
+3. **Security/Privacy** reviews permissions, sensitivity, recipients, and inference risks.
+4. **API team** updates DTOs/mappers, authorization, and response schemas.
+5. **QA** builds positive/negative, leak-marker, and schema-drift tests.
+6. **Platform/SRE** inspects caches, gateways, CDNs, logs/APM, and traffic.
+7. **Data engineering** reviews webhooks, exports, BI, search, and AI tools sharing data.
+8. **Authorized reviewer** signs off high-risk changes without downgrading labels or expanding purposes arbitrarily.
+9. **Operations** monitors runtime drift, revocation, and copies/retention.
 
-### 21.1. Khi nào cần review lại?
+### 21.1. When is re-review required?
 
-- Thêm field vào entity, DTO hoặc GraphQL schema.
-- Đổi nhãn hoặc độ nhạy cảm của một trường.
-- Thêm role, tenant relation, recipient hoặc purpose.
-- Bật automatic serializer, mapper code generation hay auto-exposed schema.
-- Thêm export format hoặc webhook.
-- Thay chính sách caching.
-- Đưa API response vào analytics, search, AI hoặc provider khác.
-- Dùng shared library mới cho masking/redaction.
-- Tăng mức chi tiết data output, thêm summary, filter hoặc total count.
-- Thay retention/deletion hoặc quyền truy cập của dữ liệu nguồn.
+- Adding a field to an entity, DTO, or GraphQL schema.
+- Changing a field's label or sensitivity.
+- Adding roles, tenant relations, recipients, or purposes.
+- Enabling automatic serializers, mapper code generation, or auto-exposed schemas.
+- Adding an export format or webhook.
+- Changing caching policies.
+- Feeding API responses into analytics, search, AI, or another provider.
+- Adopting a new shared masking/redaction library.
+- Increasing output granularity, adding summaries, filters, or total counts.
+- Changing source data retention/deletion or access permissions.
 
-### 21.2. Backward compatibility không phải lý do để giữ field dư mãi
+### 21.2. Backward compatibility is no excuse to keep excess fields forever
 
-Một client cũ có thể đang dựa vào field không còn được phép. Phương án phải cân nhắc product migration, contract versioning và thông báo thay đổi, nhưng **không được giữ trường nhạy cảm sai mục đích vô hạn chỉ để tránh lỗi client**. Nếu chưa thể rút field ngay, cần quản trị ngoại lệ có scope, owner, expiry và kiểm soát bù phù hợp.
+An older client might depend on a field that is no longer authorized. Plans must address product migration, contract versioning, and change notices, but **must not keep out-of-purpose sensitive fields indefinitely just to avoid breaking clients**. If removal is not immediate, manage an exception with scope, owner, expiry, and compensating controls.
 
-### 21.3. Kế hoạch rollback
+### 21.3. Rollback plan
 
-Nếu một phiên bản API mới vô tình mở PII:
+If a new API version accidentally exposes PII:
 
-- Chặn/rollback đường response không an toàn.
-- Vô hiệu hóa cache và links/export liên quan.
-- Giữ audit metadata để đánh giá khả năng truy cập.
-- Điều tra bản sao downstream theo phạm vi thực.
-- Sửa DTO/policy và bổ sung regression tests.
-- Phân biệt lỗi phát hiện, dữ liệu có thể đã đi ra và exposure đã xác minh.
-- Không log/copy raw PII nhiều hơn trong quá trình điều tra.
+- Block/roll back the unsafe response path.
+- Invalidate related caches and export links.
+- Preserve audit metadata to assess access scope.
+- Investigate downstream copies within actual scope.
+- Fix DTO/policy and add regression tests.
+- Distinguish detected errors, potentially egressed data, and confirmed exposure.
+- Avoid logging/copying even more raw PII during investigation.
 
-## 22. Tình huống thực hành: API đơn hàng đa tenant
+## 22. Practical scenario: multi-tenant orders API
 
-Một nền tảng nhiều tenant có những thành phần:
+A multi-tenant platform includes:
 
 ~~~text
 Customer Web / Support UI / Delivery Provider
@@ -1195,7 +1195,7 @@ Customer Web / Support UI / Delivery Provider
   -> API gateway + CDN + APM
 ~~~
 
-Model nguồn:
+Source model:
 
 ~~~text
 orders(
@@ -1221,142 +1221,139 @@ delivery_assignments(
 )
 ~~~
 
-Chính sách mẫu: `email`, `phone` và địa chỉ cần bảo vệ chặt; `order_total` và `negotiated_discount` là Confidential; `internal_note` có thể chứa dữ liệu Restricted; ID giao dịch liên kết khách cũng có thể nhạy cảm. Những nhãn này chỉ để minh họa.
+Sample policy: `email`, `phone`, and addresses require strict protection; `order_total` and `negotiated_discount` are `Confidential`; `internal_note` may hold `Restricted` data; customer-linked transaction IDs may also be sensitive. These labels are illustrative only.
 
-### 22.1. Yêu cầu A — Customer xem trạng thái
+### 22.1. Requirement A — Customer viewing status
 
-API cũ:
+Legacy API:
 
 ~~~text
 GET /orders/ORD-TEST-42
 return orderEntity // full serialization
 ~~~
 
-**Yêu cầu:** thiết kế DTO chỉ trả reference, status và thời điểm cập nhật; kiểm tra row scope khách–đơn; nêu cách không đưa data dư vào cache hoặc APM.
+**Requirement:** design a DTO returning only reference, status, and update timestamp; enforce customer–order row scope; explain how to avoid sending excess data to caches or APM.
 
-### 22.2. Yêu cầu B — Agent xem masked contact
+### 22.2. Requirement B — Agent viewing masked contact
 
-Support agent A1 được giao đơn và chỉ cần xác nhận bốn số cuối điện thoại. API cũ trả cả `phoneFull` lẫn `phoneMasked` và frontend chỉ hiển thị masked.
+Support agent A1 is assigned an order and only needs to verify the last four digits of the phone. The legacy API returns both `phoneFull` and `phoneMasked`, and the frontend displays only the masked one.
 
-**Yêu cầu:** loại `phoneFull` khỏi response; kiểm tra assignment/purpose và rủi ro phần đuôi; đề xuất hành động riêng nếu thực sự cần xem full contact.
+**Requirement:** remove `phoneFull` from the response; evaluate assignment/purpose and suffix risks; propose a separate action if viewing the full contact is genuinely required.
 
-### 22.3. Yêu cầu C — Provider giao hàng
+### 22.3. Requirement C — Delivery provider
 
-Nhà vận chuyển được phân một shipment; cần địa chỉ giao và liên hệ cho shipment đó, không cần lịch sử mua và discount.
+A carrier is assigned a shipment and needs the delivery address and contact for that shipment, not purchase history or discounts.
 
-**Yêu cầu:** xác định data contract của provider, quyền theo shipment/tenant, nơi kiểm tra recipient, log, retry queue và retention của payload đã gửi.
+**Requirement:** define the provider data contract, shipment/tenant-scoped permissions, where recipients are verified, logs, retry queues, and retention of sent payloads.
 
-### 22.4. Yêu cầu D — GraphQL lộ nested field
+### 22.4. Requirement D — GraphQL nested field leak
 
-GraphQL response `order.customer.profile.address` có thể được user yêu cầu qua aliases và fragments. Frontend bình thường chỉ chọn `order.status`.
+GraphQL response `order.customer.profile.address` can be requested via aliases and fragments. The normal frontend selects only `order.status`.
 
-**Yêu cầu:** field resolver authorization, schema exposure và kiểm tra list/nested paths; test khai thác qua GraphQL không dựa vào việc UI không hiện field.
+**Requirement:** field resolver authorization, schema exposure, and list/nested path checks; test GraphQL exploitation without relying on the UI hiding the field.
 
-### 22.5. Yêu cầu E — Cache response theo URL
+### 22.5. Requirement E — URL-keyed response cache
 
-Một agent có quyền masked contact gọi endpoint trước; shared cache giữ response theo `/orders/{id}`, sau đó một agent khác truy cập cùng URL mà không được phân công.
+An agent permitted masked contact calls the endpoint first; a shared cache stores the response under `/orders/{id}`, and later an unassigned agent accesses the same URL.
 
-**Yêu cầu:** giải thích vì sao masked response vẫn lộ; thiết kế caching/authorization đúng và cơ chế invalidation khi assignment đổi.
+**Requirement:** explain why even the masked response leaks; design proper caching/authorization and invalidation on assignment changes.
 
-### 22.6. Yêu cầu F — Export, error và AI tool
+### 22.6. Requirement F — Export, error, and AI tool
 
-Một endpoint CSV xuất full order profile; error handler phản chiếu raw SQL; AI support tool lấy full customer entity để trả lời status.
+A CSV endpoint exports full order profiles; an error handler echoes raw SQL; an AI support tool fetches the full customer entity to answer status.
 
-**Yêu cầu:** áp cùng policy cho CSV/error/tool, tránh raw PII ở APM, kiểm tra field allowlist và data minimization theo mục đích.
+**Requirement:** apply consistent policies across CSV/errors/tools, prevent raw PII in APM, verify field allowlists and purpose-based data minimization.
 
-### 22.7. Gợi ý giải pháp
+### 22.7. Suggested solutions
 
-| Tình huống | Ranh giới bảo vệ | Cách làm chính |
+| Scenario | Protection boundary | Primary approach |
 |---|---|---|
-| A | Customer–order relationship và fields | Row-scoped query + status-only DTO |
-| B | Assignment/purpose và masked contact | Server-side masking; không gửi full contact song song |
-| C | Provider, shipment và field scope | Recipient-specific contract + authorization + retention |
-| D | Nested resolver và GraphQL schema | Field-level policy + query depth/complexity controls |
-| E | Principal/tenant/record cache scope | Authorization trước cache; no-store hoặc cache riêng có kiểm soát |
-| F | Alternate output paths | Export/AI/error riêng, cùng nguyên tắc field allowlist và audit |
+| A | Customer–order relationship and fields | Row-scoped query + status-only DTO |
+| B | Assignment/purpose and masked contact | Server-side masking; never send full contact alongside |
+| C | Provider, shipment, and field scope | Recipient-specific contract + authorization + retention |
+| D | Nested resolvers and GraphQL schema | Field-level policy + query depth/complexity controls |
+| E | Principal/tenant/record cache scope | Authorization before cache; `no-store` or controlled private cache |
+| F | Alternate output paths | Separate export/AI/error contracts with field allowlists and audit |
 
-### 22.8. Bài nộp và tiêu chí chấm
+### 22.8. Deliverables and grading criteria
 
-Một lời giải đầy đủ nên có:
+A complete solution should include:
 
-1. **Ma trận actor × action × row scope × field scope × purpose × recipient**.
-2. Ít nhất ba **DTO/response contracts** cho customer, support và provider.
-3. Một SQL/query chỉ chọn record được phép và trường tối thiểu.
-4. Quy tắc masking/redaction cho contact và free text, cùng giới hạn của chúng.
-5. Cơ chế phòng IDOR/BOLA và cross-tenant access.
-6. Sơ đồ API → policy → projection → output → cache/log/recipient.
-7. Phương án cho GraphQL/gRPC/streaming, nested fields và errors.
-8. Kiểm soát CSV/AI tool/webhook để không đi đường tắt.
-9. Kiểm thử field drift, cache isolation, policy revocation và schema evolution.
-10. Bằng chứng vận hành cho audit, contract version và output minimization.
+1. **Matrix of actor × action × row scope × field scope × purpose × recipient**.
+2. At least three **DTO/response contracts** for customer, support, and provider.
+3. An SQL/query selecting only authorized records and minimal fields.
+4. Masking/redaction rules for contacts and free text, along with their limitations.
+5. Defenses against IDOR/BOLA and cross-tenant access.
+6. Diagram of API → policy → projection → output → cache/log/recipient.
+7. Design for GraphQL/gRPC/streaming, nested fields, and errors.
+8. Controls on CSV/AI tools/webhooks to close bypasses.
+9. Tests for field drift, cache isolation, policy revocation, and schema evolution.
+10. Operational evidence for audit, contract versions, and output minimization.
 
-**Không đạt** nếu chỉ viết “dùng regex thay email và điện thoại trước khi trả JSON” nhưng bỏ qua quyền theo record, dữ liệu lồng nhau, cache và các định dạng xuất khác.
+**Failing grade** if the answer only states "use regex to replace emails and phones before returning JSON" while ignoring record permissions, nested data, caching, and alternate export formats.
 
-## 23. Sai lầm thường gặp
+## 23. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Serialize ORM entity trực tiếp | Trường mới tự lộ | Use-case DTO và allowlist |
-| Chỉ ẩn ở frontend | Browser/client vẫn nhận raw | Filter tại server trước egress |
-| Chỉ có field masking, không row auth | Xem trạng thái record của người khác | Object/tenant/assignment authorization |
-| Tin client khai role/purpose | Tự nâng quyền xem field | Trusted principal + verified context |
-| Trả full và masked cùng response | Client có bản rõ | Chỉ trả dạng được phép |
-| Coi `***1234` là anonymous | Linkability vẫn có | Phân loại theo ngữ cảnh và tập người nhận |
-| Dùng `null` cho mọi trường bị chặn | Lẫn dữ liệu thiếu với bị che | Contract rõ, omit/deny khi phù hợp |
-| Coi regex/LLM redaction 100% | Free text lộ PII hiếm/secret | Layered controls, review, withhold |
-| Chỉ lọc các field ở root | Nested object/array lộ | Nested DTO + field-path tests |
-| Để GraphQL expose nhạy cảm | Alias/fragment truy vấn được | Field resolvers auth, schema review |
-| Không kiểm tra gRPC messages | Field mới có thể xuất | Response message riêng và tests |
-| Lọc khi stream đã gửi | Chunk nhạy cảm đã rời server | Filter trước từng chunk |
-| Bỏ error/header metadata | SQL, ID, PII lộ qua status/header | Error/header contracts |
-| Count ngoài row scope | Metadata tiết lộ dataset | Scope count/facets trước output |
-| Cache chung theo URL | Cross-user/tenant disclosure | Cache scope hoặc no-store |
-| Đánh đồng quyền view và export | CSV tải hàng loạt dữ liệu | Export permission + field/row controls |
-| Dùng full internal DTO cho webhook | Vendor có dữ liệu dư | Recipient-specific data contract |
-| AI tool trả hồ sơ đầy đủ | Model nhận dữ liệu không cần | Tool response minimization |
-| Log raw response để audit | APM trở thành kho PII | Audit metadata tối thiểu |
-| Không thử schema drift | Field mới vào response bất ngờ | Strict field-set contract test |
-| Không xét policy revocation | Mask/ACL/cache lỗi thời | Policy version và invalidation |
-| Thêm annotation hide mọi nơi | Lỗi ở format/serializer khác | Design DTO + output validation |
-| Chỉ kiểm tra 200 OK | Không biết có field dư | Test chính xác schema và negative cases |
-| Coi encryption thay masking | Actor nhận ciphertext/bản rõ ngoài purpose | Minimization + authorization + encryption |
-| Giữ field cũ vì compatibility vô hạn | Tiếp tục xử lý dữ liệu không cần | Migration có quản trị và deadline |
+| Serializing ORM entities directly | New fields auto-expose | Use-case DTOs and allowlists |
+| Hiding only in frontend | Browser/client still gets raw | Filter on server before egress |
+| Field masking without row auth | Viewing other users' record statuses | Object/tenant/assignment authorization |
+| Trusting client-asserted role/purpose | Self-escalation to view fields | Trusted principal + verified context |
+| Returning full and masked together | Client has plaintext | Return only the permitted form |
+| Treating `***1234` as anonymous | Linkability remains | Classify by context and recipient set |
+| Using `null` for all blocked fields | Confuses missing with hidden data | Clear contract; omit/deny when appropriate |
+| Assuming regex/LLM redaction is 100% | Free text leaks rare PII/secrets | Layered controls, review, withhold |
+| Filtering only root fields | Nested objects/arrays leak | Nested DTOs + field-path tests |
+| Exposing sensitive fields in GraphQL | Queryable via aliases/fragments | Field resolver auth, schema review |
+| Not checking gRPC messages | New fields can appear | Separate response messages and tests |
+| Filtering after stream already sent | Sensitive chunks already left server | Filter before every chunk |
+| Ignoring error/header metadata | SQL, IDs, PII leak via status/headers | Error/header contracts |
+| Counting outside row scope | Metadata discloses dataset | Scope counts/facets before output |
+| Shared cache keyed by URL | Cross-user/tenant disclosure | Scoped cache or `no-store` |
+| Equating view and export permissions | CSV bulk-downloads data | Export permission + field/row controls |
+| Using full internal DTO for webhook | Vendor gets excess data | Recipient-specific data contract |
+| AI tool returns full profile | Model receives unneeded data | Tool response minimization |
+| Logging raw responses for audit | APM becomes a PII store | Minimal audit metadata |
+| Not testing schema drift | New fields enter responses unexpectedly | Strict field-set contract tests |
+| Ignoring policy revocation | Stale masks/ACLs/caches | Policy versions and invalidation |
+| Sprinkling hide annotations everywhere | Breaks on other formats/serializers | DTO design + output validation |
+| Checking only `200 OK` | Excess fields go unnoticed | Test exact schemas and negative cases |
+| Treating encryption as masking | Actor sees ciphertext/plaintext outside purpose | Minimization + authorization + encryption |
+| Keeping old fields indefinitely for compatibility | Continued unnecessary data processing | Governed migration with deadlines |
 
-## 24. Checklist triển khai API response filtering
+## 24. API response filtering implementation checklist
 
-- [ ] Endpoint có purpose, owner và recipient được xác định rõ.
-- [ ] Phân biệt row access, field access và value masking/redaction.
-- [ ] Authentication và authorization được thực thi bằng identity đáng tin.
-- [ ] Mọi resource có row/tenant/owner/assignment check phù hợp.
-- [ ] Data necessity matrix chỉ rõ trường cần, không cần và cần masked.
-- [ ] Query/repository ưu tiên lấy đúng trường theo use case.
-- [ ] Không serialize entity nguồn trực tiếp ra public/integration API.
-- [ ] Response DTO/schema dùng **allowlist rõ ràng**, không dựa vào blacklist đơn lẻ.
-- [ ] Client `fields/include` bị ràng buộc bởi quyền server, không mở theo request tùy ý.
-- [ ] Các view model của customer, support, finance, provider được tách theo mục đích.
-- [ ] Không trả full và masked value trong cùng response nếu actor chỉ được masked.
-- [ ] Nhãn và policy của dữ liệu được rà khi trường hoặc purpose thay đổi.
-- [ ] Masking suffix/prefix xét khả năng suy luận, trường ngắn và định dạng lỗi.
-- [ ] Redaction free text có xử lý low-confidence, không tuyên bố detector hoàn hảo.
-- [ ] Field được omit hoặc deny khi tác vụ không cần, thay vì mask để vẫn giữ dư.
-- [ ] JSON lồng nhau, mảng, object subtype và dynamic maps được kiểm thử.
-- [ ] GraphQL resolvers/aliases/fragments và gRPC field masks có kiểm tra quyền.
-- [ ] REST list, search, pagination count và aggregation chỉ theo row scope.
-- [ ] WebSocket/SSE/stream filter trước từng event/chunk và xử lý revocation.
-- [ ] Error, validation, header, redirect và filename không chứa dữ liệu nhạy cảm dư.
-- [ ] Cache/CDN/proxy không trả response user/tenant khác; TTL/invalidation đúng policy.
-- [ ] CSV/PDF/webhook/AI tool có response contract và recipient authorization riêng.
-- [ ] Không log raw request/response hoặc field nhạy cảm tại gateway/APM/debug path.
-- [ ] Audit chỉ chứa metadata tối thiểu, có quyền và retention.
-- [ ] Test positive/negative gồm actor khác tenant và assignment khác.
-- [ ] Strict field-set/schema tests phát hiện field mới không được duyệt.
-- [ ] Có regression tests cho nested field, GraphQL, gRPC, streaming và export.
-- [ ] Có kiểm tra policy server fail closed khi thiếu context hoặc policy service lỗi.
-- [ ] Có review khi classification, recipient, purpose, schema, cache hoặc format đổi.
-- [ ] Có kế hoạch rollback và điều tra khi phát hiện response leakage.
-- [ ] Có evidence chứng minh payload thực được lọc, không chỉ UI bị ẩn.
+- [ ] Endpoints have clearly defined purpose, owner, and recipients.
+- [ ] Distinguish row access, field access, and value masking/redaction.
+- [ ] Authentication and authorization execute using trusted identities.
+- [ ] Every resource has appropriate row/tenant/owner/assignment checks.
+- [ ] Data necessity matrix specifies required, unneeded, and masked fields.
+- [ ] Queries/repositories prefer fetching only fields required for the use case.
+- [ ] Never serialize source entities directly to public/integration APIs.
+- [ ] Response DTOs/schemas use **explicit allowlists**, not blacklists alone.
+- [ ] Client `fields`/`include` parameters are bounded by server permissions, never arbitrary.
+- [ ] View models for customer, support, finance, and provider are separated by purpose.
+- [ ] Never return both full and masked values in the same response when only masked is allowed.
+- [ ] Data labels and policies are reviewed when fields or purposes change.
+- [ ] Suffix/prefix masking accounts for inference risk, short fields, and malformed formats.
+- [ ] Free-text redaction handles low confidence and does not claim perfect detectors.
+- [ ] Unneeded fields are omitted or denied rather than masked and retained unnecessarily.
+- [ ] Nested JSON, arrays, object subtypes, and dynamic maps are tested.
+- [ ] GraphQL resolvers/aliases/fragments and gRPC field masks enforce authorization.
+- [ ] REST lists, search, pagination counts, and aggregations stay within row scope.
+- [ ] WebSocket/SSE/streams filter before every event/chunk and handle revocation.
+- [ ] Errors, validation, headers, redirects, and filenames contain no excess sensitive data.
+- [ ] Caches/CDNs/proxies never serve another user's/tenant's response; TTL/invalidation match policy.
+- [ ] CSV/PDF/webhooks/AI tools have dedicated response contracts and recipient authorization.
+- [ ] Raw requests/responses or sensitive fields are not logged at gateways/APM/debug paths.
+- [ ] Audits contain only minimal metadata with access control and retention.
+- [ ] Positive/negative tests cover different tenants and assignments.
+- [ ] Strict field-set/schema tests detect unapproved new fields.
+- [ ] Regression tests cover nested fields, GraphQL, gRPC, streaming, and exports.
+- [ ] Policy servers are tested to fail closed on missing context or policy service errors.
+- [ ] Reviews trigger when classification, recipient, purpose, schema, cache, or format changes.
+- [ ] Rollback and investigation plans exist when response leakage is detected.
+- [ ] Evidence proves the actual payload is filtered, not just hidden in the UI.
 
-**Điểm cần ghi nhớ:** *API response filtering* là **điểm kiểm soát dữ liệu trước khi ra khỏi ranh giới hệ thống**, kết nối chính sách phân loại với quyền theo bản ghi, quyền theo trường, mục đích và người nhận. Biện pháp mạnh nhất thường bắt đầu bằng **không lấy hoặc không tạo trường không cần**, sau đó mới áp masking/redaction cho giá trị thật sự phải xuất. Lọc phải hoạt động trên **mọi kiểu response, dữ liệu lồng nhau, error, streaming, cache, export, webhook và tool AI**. Một API chỉ đạt minimization khi **người nhận chỉ thấy đúng dữ liệu cần và được phép**, và các bài kiểm thử chứng minh điều đó sau mỗi lần thay đổi schema hoặc policy.
-
-
-
+**Key takeaway:** *API response filtering* is the **data control point before exiting system boundaries**, linking classification policies with record-level permissions, field-level permissions, purpose, and recipients. The strongest control usually starts by **not querying or constructing unneeded fields**, followed by masking/redacting values that must genuinely be emitted. Filtering must operate across **all response types, nested data, errors, streaming, caches, exports, webhooks, and AI tools**. An API achieves minimization only when **the recipient sees strictly the needed and authorized data**, and tests prove it after every schema or policy change.

@@ -1,147 +1,147 @@
-# Chọn cơ sở dữ liệu theo cấu hình được hỗ trợ
+# Choosing a Database Based on Supported Configurations
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Cơ sở dữ liệu là một phụ thuộc nền tảng của Keycloak. Nó lưu dữ liệu danh tính và cấu hình quan trọng như người dùng, client, role, realm và vật liệu nhạy cảm theo cấu hình triển khai. Chọn một hệ quản trị chỉ vì kết nối thử thành công chưa đủ để bảo đảm khả năng nâng cấp, phục hồi và vận hành production.
+The database is a foundational dependency of Keycloak. It stores critical identity and configuration data such as users, clients, roles, realms, and sensitive material depending on the deployment configuration. Choosing a database management system solely because a test connection succeeds is not enough to guarantee upgradeability, recoverability, and production operation.
 
-Bài mở đầu chương **Dữ liệu và cấu hình** giúp bạn:
+This opening lesson of the **Data and Configuration** chapter helps you:
 
-- Đọc ma trận hỗ trợ theo đúng phiên bản Keycloak đang dùng.
-- Phân biệt hệ quản trị được hỗ trợ, phiên bản đã kiểm thử và sản phẩm chỉ tuyên bố tương thích.
-- Chọn cấu hình kết nối, TLS, quyền, schema và ngân sách connection pool phù hợp.
-- Đánh giá HA, sao lưu, phục hồi và migration trước khi đưa database vào production.
-- Ghi lại quyết định lựa chọn để đội bảo mật, vận hành và phát triển có thể kiểm tra.
+- Read the support matrix according to the exact Keycloak version in use.
+- Distinguish between supported database management systems, tested versions, and products that merely claim compatibility.
+- Choose appropriate connection configurations, TLS, permissions, schemas, and connection pool budgets.
+- Evaluate HA, backup, recovery, and migration before putting a database into production.
+- Document the selection decision so security, operations, and development teams can audit it.
 
-Ví dụ dùng Keycloak làm hệ thống quản lý danh tính tập trung cho nền tảng học tập. Nội dung tập trung bảo mật và vận hành chung, không phụ thuộc ngôn ngữ hay framework của ứng dụng sử dụng Keycloak. Các con số cấu hình trong bài là minh họa và cần được đo, đối chiếu trước khi triển khai.
+The examples use Keycloak as a centralized identity management system for a learning platform. The content focuses on general security and operations, independent of the language or framework of the applications using Keycloak. Configuration numbers in this lesson are illustrative and must be measured and cross-checked before deployment.
 
-## 1. Bắt đầu từ một bộ cấu hình, không chỉ tên database
+## 1. Start with a Configuration Set, Not Just a Database Name
 
-### 1.1. Đơn vị cần được hỗ trợ là cả tổ hợp
+### 1.1. The Unit Requiring Support Is the Entire Combination
 
-Một quyết định đầy đủ có dạng:
+A complete decision takes the form:
 
 ```text
-Bản phân phối và phiên bản Keycloak
-+ loại database
-+ phiên bản/edition database
-+ thành phần kết nối đi kèm theo tài liệu
-+ topology và endpoint
+Keycloak distribution and version
++ database type
++ database version/edition
++ accompanying connection components per documentation
++ topology and endpoints
 + TLS, schema, charset/collation
-+ cách nâng cấp và phục hồi
++ upgrade and recovery strategy
 ```
 
-Ví dụ “dùng PostgreSQL” còn thiếu phiên bản, dịch vụ quản lý hay tự vận hành, endpoint writer, phương thức xác minh máy chủ và phương án nâng cấp. “Dùng database tương thích PostgreSQL” còn cần xác nhận sản phẩm cụ thể có nằm trong phạm vi hỗ trợ của phiên bản Keycloak hay không.
+For example, "use PostgreSQL" omits the version, whether it is managed or self-operated, the writer endpoint, the server verification method, and the upgrade plan. "Use a PostgreSQL-compatible database" additionally requires confirming whether the specific product falls within the support scope of the Keycloak version.
 
-Tài liệu [Supported Configurations](https://www.keycloak.org/server/supported-configurations) và [Configuring the database](https://www.keycloak.org/server/db) là điểm xuất phát chính thức. Khi chốt triển khai, dùng tài liệu gắn với release hoặc bản phân phối đã chọn; trang `latest` có thể thay đổi sau này.
+The [Supported Configurations](https://www.keycloak.org/server/supported-configurations) and [Configuring the database](https://www.keycloak.org/server/db) documentation are the official starting points. When finalizing a deployment, use documentation tied to the chosen release or distribution; the `latest` page may change over time.
 
-### 1.2. Ba khái niệm cần phân biệt
+### 1.2. Three Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa thực tế | Điều không được suy ra |
+| Concept | Practical Meaning | What Must Not Be Inferred |
 |---|---|---|
-| Supported | Tổ hợp nằm trong phạm vi được dự án/bản phân phối công bố hỗ trợ | Mọi tính năng hoặc topology của nhà cung cấp đều được hỗ trợ |
-| Tested | Phiên bản được nêu là đã dùng trong kiểm thử tương ứng | Những phiên bản khác chắc chắn lỗi hoặc chắc chắn được hỗ trợ |
-| Compatible | Có khả năng tương thích giao thức/SQL do bên cung cấp mô tả | Được Keycloak xác nhận toàn bộ transaction, schema migration và failover |
+| Supported | The combination falls within the scope declared as supported by the project/distribution | That every feature or topology of the vendor is supported |
+| Tested | The version is stated to have been used in corresponding testing | That other versions will definitely fail or are definitely supported |
+| Compatible | Has protocol/SQL compatibility as described by the vendor | That Keycloak has validated all transactions, schema migrations, and failover |
 
-Một database có thể dùng giao thức quen thuộc nhưng khác hành vi khóa, transaction, collation hoặc DDL. Những khác biệt đó có thể chỉ xuất hiện khi nâng cấp hoặc khi nhiều node cùng hoạt động, không xuất hiện trong lần tạo realm đầu tiên.
+A database may use a familiar protocol yet differ in locking behavior, transactions, collation, or DDL. Those differences might only appear during upgrades or when multiple nodes operate concurrently, rather than during the initial realm creation.
 
-### 1.3. Community và bản phân phối có hợp đồng hỗ trợ
+### 1.3. Community vs. Commercially Supported Distributions
 
-Nếu tổ chức dùng một bản phân phối thương mại, cần xem cả ma trận và chính sách của bản phân phối đó. Không áp dụng máy móc danh sách từ một bản community mới hơn cho một bản sản phẩm đang được hỗ trợ theo vòng đời riêng.
+If the organization uses a commercial distribution, review both the matrix and policies of that distribution. Do not mechanically apply a list from a newer community release to a product version supported under its own lifecycle.
 
-Cũng cần phân biệt “nhà cung cấp database hỗ trợ dịch vụ này” với “đơn vị hỗ trợ Keycloak chấp nhận tổ hợp này”. Hai phạm vi không nhất thiết giống nhau.
+Also distinguish between "the database vendor supports this service" and "the Keycloak support provider accepts this combination." The two scopes are not necessarily identical.
 
-## 2. Nhóm lựa chọn và câu hỏi đánh giá
+## 2. Option Categories and Evaluation Questions
 
-Hướng dẫn database của Keycloak liệt kê các hệ như PostgreSQL, MySQL, MariaDB, Microsoft SQL Server và Oracle, cùng một số sản phẩm/dịch vụ được nêu cụ thể. Phiên bản và phạm vi phải được đọc ở bảng hiện hành của release đã chọn, không cố định theo bảng tên dưới đây.
+Keycloak's database guide lists systems such as PostgreSQL, MySQL, MariaDB, Microsoft SQL Server, and Oracle, along with certain specifically named products/services. Exact versions and scope must be read from the current table for the selected release rather than fixed to the list below.
 
-| Nhóm lựa chọn | Phù hợp để cân nhắc khi | Điều cần xác minh |
+| Option Category | Suitable to Consider When | What to Verify |
 |---|---|---|
-| PostgreSQL | Đội có năng lực vận hành và hệ sinh thái phù hợp | Phiên bản được hỗ trợ, HA, backup, pool và tài nguyên |
-| MySQL/MariaDB | Tổ chức đã có nền tảng và quy trình tương ứng | Hai sản phẩm không được coi là một; đối chiếu phiên bản, charset/collation và yêu cầu riêng |
-| Microsoft SQL Server/dịch vụ tương ứng | Có hệ thống quản trị, giám sát và hỗ trợ phù hợp | Edition/dịch vụ cụ thể, collation, TLS và cấu hình được công bố |
-| Oracle | Tổ chức có tiêu chuẩn và đội vận hành Oracle | Phiên bản, điều kiện cấp phép và yêu cầu đóng gói thành phần kết nối theo tài liệu |
-| Dịch vụ managed được nêu rõ | Muốn chuyển một phần công việc vận hành cho nhà cung cấp | Engine/version thực, endpoint, giới hạn dịch vụ, failover và trách nhiệm phục hồi |
-| Sản phẩm chỉ nói “compatible” | Có yêu cầu đặc thù cần đánh giá riêng | Chưa được mặc định là lựa chọn hỗ trợ; cần bằng chứng/phạm vi được chấp nhận |
+| PostgreSQL | The team has matching operational capability and ecosystem | Supported version, HA, backup, pooling, and resources |
+| MySQL/MariaDB | The organization already has the corresponding platform and processes | The two products must not be treated as one; verify version, charset/collation, and specific requirements |
+| Microsoft SQL Server / corresponding service | Suitable administration, monitoring, and support systems are in place | Specific edition/service, collation, TLS, and published configuration |
+| Oracle | The organization has Oracle standards and an Oracle operations team | Version, licensing terms, and connection component packaging requirements per documentation |
+| Explicitly listed managed service | Wanting to offload part of the operational work to the provider | Actual engine/version, endpoints, service limits, failover, and recovery responsibilities |
+| Product only claiming "compatible" | Special requirements need separate evaluation | Not assumed to be a supported option by default; requires accepted evidence/scope |
 
-Bảng này không xếp hạng tốc độ hoặc chi phí. Chất lượng lựa chọn phụ thuộc đội vận hành, dữ liệu tải, thời hạn phục hồi và vòng đời sản phẩm của tổ chức.
+This table does not rank speed or cost. The quality of a choice depends on the operations team, workload data, recovery deadlines, and the organization's product lifecycle.
 
-### Không dùng database phát triển làm production
+### Do Not Use a Development Database for Production
 
-`dev-file` phục vụ phát triển và không phù hợp production. Việc một bản cài đặt mẫu chạy được với nó không chứng minh có khả năng HA, backup hoặc nâng cấp cần thiết. Hướng dẫn Keycloak yêu cầu thay bằng database production phù hợp; xem [Configuring the database](https://www.keycloak.org/server/db).
+`dev-file` is for development and is unsuitable for production. The fact that a sample installation runs with it does not prove it has the necessary HA, backup, or upgrade capabilities. The Keycloak guide requires replacing it with an appropriate production database; see [Configuring the database](https://www.keycloak.org/server/db).
 
-Không dùng demo local làm baseline hiệu năng hoặc độ bền dữ liệu cho cụm thật. Cần thử bằng database và topology đại diện.
+Do not use a local demo as a performance or data durability baseline for a real cluster. Test using a representative database and topology.
 
-## 3. Xác định yêu cầu trước khi chọn nhà cung cấp
+## 3. Define Requirements Before Choosing a Vendor
 
-### 3.1. Loại dữ liệu và mức ảnh hưởng
+### 3.1. Data Types and Impact Levels
 
-Keycloak quản lý tài khoản, credential, client, role, group và cấu hình giao thức. Tùy phiên bản/tính năng, còn có dữ liệu phiên và trạng thái khác được lưu bền. Không giả định mọi trạng thái chỉ nằm trong cache hoặc mọi trạng thái đều được database backup bao phủ giống nhau.
+Keycloak manages accounts, credentials, clients, roles, groups, and protocol configurations. Depending on the version/features, session data and other state may also be persisted. Do not assume all state resides only in cache or that all state is covered identically by database backups.
 
-Mất hoặc khôi phục sai dữ liệu có thể gây:
+Losing or improperly restoring data can cause:
 
-- Người dùng không đăng nhập được.
-- Client không còn xác thực được hoặc dùng nhầm credential.
-- Khóa ký/quan hệ tin cậy không khớp với hệ thống xung quanh.
-- Quyền đã cấp hoặc thu hồi quay về trạng thái cũ.
-- Phiên và token có hành vi khác dự kiến sau phục hồi.
+- Users being unable to log in.
+- Clients no longer being able to authenticate or using the wrong credentials.
+- Signing keys/trust relationships becoming mismatched with surrounding systems.
+- Granted or revoked permissions reverting to an old state.
+- Sessions and tokens behaving unexpectedly after recovery.
 
-Vì vậy, database của hệ thống danh tính cần được xem như tài sản an ninh, không chỉ là nơi lưu bảng ứng dụng.
+Therefore, the identity system's database must be treated as a security asset, not merely a storage location for application tables.
 
-### 3.2. Mục tiêu cần định lượng
+### 3.2. Objectives to Quantify
 
-| Tiêu chí | Câu hỏi cần có câu trả lời |
+| Criterion | Questions Requiring Answers |
 |---|---|
-| RPO | Có thể chấp nhận mất tối đa bao nhiêu dữ liệu và loại thay đổi nào? |
-| RTO | Cần khôi phục chức năng đăng nhập trong bao lâu? |
-| Độ trễ | Độ trễ database cho phép là bao nhiêu trong đường login/refresh? |
-| Tải | Số login, refresh, cập nhật hồ sơ, đồng bộ và quản trị ở đỉnh là bao nhiêu? |
-| Tăng trưởng | Người dùng, client, group, sự kiện và dữ liệu phiên tăng thế nào? |
-| Bảo mật | Ai được kết nối, đọc backup, quản trị schema và cấp credential? |
-| Vòng đời | Khi Keycloak hoặc DB hết hỗ trợ, kế hoạch nâng cấp là gì? |
-| Năng lực vận hành | Ai trực sự cố, thử restore và xử lý failover? |
+| RPO | What is the maximum acceptable data loss and what types of changes? |
+| RTO | How quickly must login functionality be restored? |
+| Latency | What database latency is acceptable on the login/refresh path? |
+| Load | What are the peak rates for logins, refreshes, profile updates, syncs, and administration? |
+| Growth | How do users, clients, groups, events, and session data grow? |
+| Security | Who can connect, read backups, administer schemas, and provision credentials? |
+| Lifecycle | When Keycloak or the DB reaches end of support, what is the upgrade plan? |
+| Operational capability | Who is on call for incidents, tests restores, and handles failover? |
 
-Số tài khoản không phải chỉ số tải duy nhất. Một hệ thống ít tài khoản nhưng refresh liên tục hoặc đồng bộ lớn có thể tạo áp lực khác hệ thống nhiều tài khoản ít hoạt động.
+Account count is not the only load metric. A system with few accounts but continuous refreshes or large syncs can create different pressure than one with many mostly inactive accounts.
 
-## 4. Quy trình chọn có thể kiểm tra lại
+## 4. An Auditable Selection Process
 
-### Bước 1: Pin bản Keycloak dự kiến
+### Step 1: Pin the Target Keycloak Version
 
-Ghi phiên bản cụ thể, bản phân phối và image/artifact được phép dùng. Không dựa vào tag `latest` trong hồ sơ quyết định. Nếu dùng extension hoặc image tùy chỉnh, ghi rõ thành phần liên quan.
+Record the specific version, distribution, and approved image/artifact. Do not rely on the `latest` tag in the decision record. If using custom extensions or custom images, record the relevant components.
 
-### Bước 2: Đọc đúng ma trận
+### Step 2: Read the Exact Matrix
 
-Lập danh sách engine/version được hỗ trợ cho bản đó. Đánh dấu phiên bản đã kiểm thử và các ghi chú riêng. Kiểm tra cả vòng đời database ở phía nhà cung cấp: một tổ hợp có thể còn chạy được nhưng đã gần hết thời gian được tổ chức chấp nhận vận hành.
+List the supported engines/versions for that release. Note the tested versions and specific remarks. Also check the database lifecycle on the vendor side: a combination may still run today yet be near the end of the timeframe acceptable to the organization.
 
-### Bước 3: Lọc theo khả năng vận hành
+### Step 3: Filter by Operational Capability
 
-Chỉ giữ những lựa chọn mà đội có thể bảo vệ, sao lưu, phục hồi và nâng cấp. Một database có tính năng mạnh nhưng không có người xử lý sự cố có thể không đáp ứng RTO của tổ chức.
+Keep only options the team can secure, back up, restore, and upgrade. A database with strong features but no staff able to handle incidents may fail to meet the organization's RTO.
 
-### Bước 4: Đánh giá topology cụ thể
+### Step 4: Evaluate the Specific Topology
 
-Xác định primary/writer, replica, endpoint failover, vùng mạng và đường TLS. Nếu dùng dịch vụ managed, tìm hiểu khi failover tên endpoint hoặc IP thay đổi ra sao và kết nối cũ được xử lý thế nào.
+Identify the primary/writer, replicas, failover endpoint, network zones, and TLS path. If using a managed service, investigate how endpoint names or IPs change during failover and how existing connections are handled.
 
-### Bước 5: Chứng minh bằng thử nghiệm đại diện
+### Step 5: Prove Through Representative Testing
 
-Thử tạo schema, tạo realm/client/người dùng, login, refresh, quản trị, tải, failover, backup/restore và nâng cấp trên tổ hợp dự kiến. Một phép thử `SELECT 1` chỉ chứng minh được một phần rất nhỏ.
+Test schema creation, realm/client/user creation, login, refresh, administration, load, failover, backup/restore, and upgrades on the intended combination. A `SELECT 1` test proves only a very small part.
 
-### Bước 6: Lưu quyết định và điều kiện xem xét lại
+### Step 6: Record the Decision and Re-evaluation Conditions
 
-Ghi lý do chọn, các ràng buộc, bằng chứng và chủ sở hữu. Xem lại khi nâng Keycloak, đổi phiên bản DB, đổi topology, chuyển dịch vụ managed hoặc thay cơ chế bảo mật kết nối.
+Document the rationale, constraints, evidence, and owner. Review the decision when upgrading Keycloak, changing DB versions, changing topology, switching managed services, or modifying connection security mechanisms.
 
-## 5. Tách cấu hình build và runtime
+## 5. Separate Build and Runtime Configuration
 
-### 5.1. Lựa chọn engine phải khớp artifact
+### 5.1. Engine Selection Must Match the Artifact
 
-Keycloak có tùy chọn được áp dụng ở thời điểm build và tùy chọn được cấp khi chạy. Với image tối ưu, lựa chọn database phải khớp cách image được chuẩn bị. Không đổi một biến runtime rồi mặc định artifact cũ có thể chuyển tùy ý sang engine khác.
+Keycloak has options applied at build time and options supplied at runtime. With optimized images, the database choice must match how the image was prepared. Do not change a runtime variable and assume the old artifact can arbitrarily switch to another engine.
 
-Các cách cấu hình và thứ tự ưu tiên giữa CLI, biến môi trường và file được mô tả trong [Configuring Keycloak](https://www.keycloak.org/server/configuration). Sử dụng tùy chọn chính thức của sản phẩm thay vì tùy tiện ghi đè cấu hình tầng dưới.
+Configuration methods and precedence across CLI, environment variables, and files are described in [Configuring Keycloak](https://www.keycloak.org/server/configuration). Use the product's official options rather than arbitrarily overriding underlying configurations.
 
-Mật khẩu database phải được cấp lúc triển khai/chạy theo cơ chế bí mật phù hợp. Không bake giá trị production vào image trong bước build chỉ vì image đã được tối ưu.
+Database passwords must be supplied at deployment/runtime via an appropriate secrets mechanism. Do not bake production values into the image during the build step just because the image is optimized.
 
-### 5.2. Ví dụ phần cấu hình PostgreSQL
+### 5.2. Example PostgreSQL Configuration Snippet
 
 ```ini
-# Các biến môi trường minh họa cho một tổ hợp đã được xác minh hỗ trợ.
+# Illustrative environment variables for a verified supported combination.
 KC_DB=postgres
 KC_DB_URL_HOST=postgres.internal.example.org
 KC_DB_URL_PORT=5432
@@ -154,262 +154,262 @@ KC_DB_POOL_MIN_SIZE=5
 KC_DB_POOL_MAX_SIZE=25
 ```
 
-Đây chưa phải cấu hình production hoàn chỉnh. Nó chưa cung cấp password, TLS, hostname công khai, quản trị và các thành phần khác. Tên database/schema/user là ví dụ; database và quyền phải được chuẩn bị đúng theo quy trình.
+This is not yet a complete production configuration. It omits the password, TLS, public hostname, management settings, and other components. The database/schema/user names are examples; the database and permissions must be prepared properly according to procedure.
 
-Mật khẩu được cấp riêng qua nguồn bí mật được hỗ trợ. Không đặt chuỗi minh họa như `<SECRET>` vào môi trường thật, không in giá trị trong log và không mặc định biểu thức Vault dùng cho một trường realm cũng được xử lý tại trường cấu hình server này.
+The password is supplied separately through a supported secret source. Do not place illustrative strings such as `<SECRET>` into real environments, do not print values in logs, and do not assume Vault expressions used for a realm field are also processed in this server configuration field.
 
-Nếu có một URL kết nối đầy đủ, nó có thể thay thế hoặc làm các tùy chọn thành phần không còn quyết định đích thực tế. Tránh vừa có `KC_DB_URL` cũ vừa sửa riêng host/port rồi cho rằng đã chuyển database. Kiểm tra cấu hình có hiệu lực mà không làm lộ credential.
+If a full connection URL is present, it may override or prevent individual component options from determining the actual destination. Avoid having an old `KC_DB_URL` while modifying host/port separately and assuming the database has been switched. Verify the effective configuration without exposing credentials.
 
-### 5.3. Không dùng thành phần kết nối tùy ý để né ma trận
+### 5.3. Do Not Use Arbitrary Connection Components to Bypass the Matrix
 
-Một số lựa chọn có yêu cầu đóng gói riêng được tài liệu nêu rõ. Thực hiện đúng ngoại lệ được hỗ trợ đó. Không tự thay thành phần kết nối đi kèm bằng bản mới nhất để biến một engine/version ngoài ma trận thành lựa chọn “đã hỗ trợ”.
+Some options have specific packaging requirements explicitly stated in the documentation. Follow those supported exceptions accurately. Do not manually replace bundled connection components with the latest version to turn an out-of-matrix engine/version into a "supported" option.
 
-Cần thử nâng cấp cả image tùy chỉnh. Khả năng chạy của một extension hoặc thành phần cài thêm không có nghĩa nó được kiểm thử cùng mọi bản vá Keycloak tương lai.
+Upgrades must also be tested for custom images. The fact that an extension or added component runs does not mean it is tested with every future Keycloak patch.
 
-## 6. Bảo mật kết nối và quyền database
+## 6. Connection Security and Database Permissions
 
-### 6.1. Mạng, TLS và xác minh máy chủ
+### 6.1. Network, TLS, and Server Verification
 
-Database không nên trở thành endpoint công khai cho mọi client của nền tảng. Chỉ cấp đường kết nối từ workload Keycloak và công cụ quản trị được cho phép.
+The database should not become a public endpoint for every client on the platform. Only allow connection paths from Keycloak workloads and authorized administrative tools.
 
-TLS phải bảo vệ cả nội dung và danh tính máy chủ. Bật mã hóa nhưng bỏ xác minh chứng thư/hostname vẫn cho phép kết nối tới đích không được xác nhận nếu đường mạng bị chuyển hướng.
+TLS must protect both the payload and server identity. Enabling encryption while skipping certificate/hostname verification still allows connections to an unverified destination if network traffic is redirected.
 
-Với phiên bản Keycloak hỗ trợ các tùy chọn TLS thống nhất, phần cấu hình PostgreSQL có thể gồm:
+With Keycloak versions supporting unified TLS options, the PostgreSQL configuration snippet may include:
 
 ```ini
 KC_DB_TLS_MODE=verify-server
 KC_DB_TLS_TRUST_STORE_FILE=/run/keycloak-trust/database-ca.pem
 ```
 
-Định dạng trust material và khả năng tùy chọn phụ thuộc database/phiên bản. Đối chiếu phần TLS trong [hướng dẫn database của Keycloak](https://www.keycloak.org/server/db). Với phiên bản khác, dùng cơ chế tương ứng được tài liệu của tổ hợp đó chỉ định.
+Trust material formats and option availability depend on the database and version. Cross-check the TLS section in the [Keycloak database guide](https://www.keycloak.org/server/db). For other versions, use the corresponding mechanism specified in the documentation for that combination.
 
-Thử sai CA, sai hostname và chứng thư hết hạn ở môi trường kiểm soát. Không giải quyết lỗi bằng cách chấp nhận mọi chứng thư. Nếu database dùng mTLS, quản lý thêm chứng thư/khóa client và quyền của danh tính đó; mTLS không tự cấp quyền trên mọi schema.
+Test wrong CA, wrong hostname, and expired certificates in a controlled environment. Do not resolve errors by accepting all certificates. If the database uses mTLS, also manage the client certificate/key and the permissions of that identity; mTLS does not automatically grant permissions across all schemas.
 
-### 6.2. Tài khoản riêng, phạm vi rõ
+### 6.2. Dedicated Accounts, Clear Scope
 
-Dùng tài khoản dành cho Keycloak và môi trường. Không dùng tài khoản quản trị toàn máy chủ như một giải pháp mặc định.
+Use accounts dedicated to Keycloak and the environment. Do not use a server-wide administrative account as a default solution.
 
-Tài khoản phải có quyền phù hợp các thao tác schema/data mà cách vận hành đã chọn yêu cầu. Tạo schema ban đầu và migration có thể cần quyền khác thao tác runtime. Nếu tổ chức tách tài khoản migration và runtime, phải xác nhận quy trình đó được tổ hợp hỗ trợ và thử đầy đủ; không tự bỏ quyền rồi hy vọng startup luôn không cần thay schema.
+The account must have permissions appropriate for the schema/data operations required by the chosen operational model. Initial schema creation and migrations may require different permissions than runtime operations. If the organization separates migration and runtime accounts, confirm that the workflow is supported by the combination and test it thoroughly; do not strip permissions and hope startup never requires schema changes.
 
-| Danh tính | Nhiệm vụ | Điều nên tránh |
+| Identity | Responsibility | What to Avoid |
 |---|---|---|
-| Workload Keycloak | Đọc/ghi dữ liệu và các thao tác được quy trình cho phép | Quyền quản trị toàn bộ database server |
-| Tác vụ migration | Thực hiện thay đổi schema đã được kiểm soát | Credential dùng hằng ngày bởi mọi job |
-| Backup/restore | Sao lưu và khôi phục theo phạm vi | Người dùng ứng dụng tải được bản sao |
-| Người vận hành chẩn đoán | Xem trạng thái cần thiết | Tùy tiện sửa row để thay người dùng/role |
+| Keycloak workload | Read/write data and operations permitted by procedure | Server-wide database administration privileges |
+| Migration task | Execute controlled schema changes | Credentials used daily by every job |
+| Backup/restore | Back up and restore within scope | Application users being able to download backups |
+| Diagnostic operator | View necessary state | Arbitrarily editing rows to change users/roles |
 
-Không chỉnh trực tiếp bảng nội bộ để cấp quyền, sửa credential hoặc giải quyết trạng thái ứng dụng thông thường. Những thao tác đó có thể vượt kiểm tra, cache, audit và ràng buộc mô hình. Dùng Admin API/Console hoặc quy trình sửa chữa được hỗ trợ.
+Do not edit internal tables directly to grant permissions, fix credentials, or resolve routine application states. Those actions can bypass validation, caching, auditing, and model constraints. Use the Admin API/Console or supported repair procedures.
 
-### 6.3. Bảo vệ dữ liệu lưu trữ
+### 6.3. Protecting Data at Rest
 
-Mã hóa ổ đĩa/database và bảo vệ backup theo yêu cầu tổ chức. TLS không bảo vệ một file backup bị sao chép ra ngoài. Kho chứa bản sao có dữ liệu danh tính, client credential hoặc khóa cũng thuộc ranh giới bảo mật của Keycloak.
+Encrypt disks/databases and protect backups according to organizational requirements. TLS does not protect a backup file copied elsewhere. Storage containing backups with identity data, client credentials, or keys also falls within Keycloak's security boundary.
 
-Tách production và non-production ở dữ liệu, credential và quyền. Không dùng snapshot production làm dữ liệu thử thông thường rồi chỉ đổi endpoint SMTP sau khi đã khởi động bản sao.
+Separate production and non-production in data, credentials, and permissions. Do not use a production snapshot as routine test data and simply change the SMTP endpoint after starting the copy.
 
-## 7. Schema, encoding và cấu hình đặc thù
+## 7. Schema, Encoding, and Specific Configurations
 
-### 7.1. Chuẩn bị trước lần chạy đầu
+### 7.1. Prepare Before the First Run
 
-Chốt database, schema và các mặc định cần thiết trước khi Keycloak tạo cấu trúc. Charset/collation không phải chi tiết trang trí; nó ảnh hưởng lưu trữ, so sánh và có thể ảnh hưởng migration.
+Finalize the database, schema, and required defaults before Keycloak creates its structure. Charset/collation is not a cosmetic detail; it affects storage, comparisons, and potentially migrations.
 
-Nền tảng tiếng Việt cần thử tên, thuộc tính và dữ liệu Unicode đại diện. Không chỉ thử chuỗi ASCII. Đồng thời phải tuân thủ giới hạn của các trường và hệ quản trị; khả năng lưu một tên tiếng Việt không chứng minh mọi trường đều có cùng giới hạn ký tự.
+A Vietnamese-language platform must test representative Unicode names, attributes, and data. Do not test only ASCII strings. At the same time, respect field and DBMS limits; being able to store one Vietnamese name does not prove every field shares the same character limit.
 
-### 7.2. Không tùy tiện thay mặc định transaction
+### 7.2. Do Not Arbitrarily Change Transaction Defaults
 
-Mỗi engine có yêu cầu và tối ưu riêng. Không tự đổi isolation, chế độ commit, collation, index hoặc tính năng sinh khóa chỉ vì một bài viết chung về hiệu năng.
+Each engine has its own requirements and optimizations. Do not change isolation levels, commit modes, collation, indexes, or key generation features just because of a generic performance blog post.
 
-Một thay đổi có thể làm benchmark nhanh hơn nhưng phá giả định về tính nhất quán hoặc làm schema migration thất bại. Chỉ áp dụng cấu hình được hướng dẫn hoặc có đánh giá kỹ thuật và kiểm chứng tương ứng trong phạm vi hỗ trợ.
+A change may make a benchmark faster yet break consistency assumptions or cause schema migrations to fail. Only apply configurations that are documented or have undergone corresponding technical evaluation and verification within the support scope.
 
-### 7.3. Database riêng không phải database cho từng realm theo mặc định
+### 7.3. A Dedicated Database Is Not Per-Realm Databases by Default
 
-Một triển khai Keycloak có thể quản lý nhiều realm trên datastore của nó. Không mặc định có một tùy chọn đơn giản để mỗi realm dùng một database tùy ý và từ đó tạo cách ly vật lý.
+A Keycloak deployment can manage multiple realms on its datastore. There is not by default a simple option for each realm to use an arbitrary database and thereby create physical isolation.
 
-Nếu yêu cầu cách ly mạnh theo môi trường hoặc nhóm tenant, đánh giá ranh giới triển khai, credential, dữ liệu và quyền quản trị tương ứng. Realm là một lớp phân tách logic, không thay thế mọi lớp cách ly hạ tầng.
+If strong isolation between environments or tenant groups is required, evaluate deployment, credential, data, and administrative privilege boundaries accordingly. A realm is a logical separation layer and does not replace all infrastructure isolation layers.
 
-## 8. Connection pool phải tính trên toàn cụm
+## 8. Connection Pools Must Be Calculated Cluster-Wide
 
-### 8.1. Vì sao pool lớn hơn không luôn nhanh hơn?
+### 8.1. Why a Larger Pool Is Not Always Faster
 
-Connection pool giới hạn và tái sử dụng kết nối. Khi mọi kết nối bận, request có thể phải chờ. Tăng pool có thể giúp ở một số tải, nhưng cũng làm tăng phiên database, tranh chấp, bộ nhớ và I/O.
+A connection pool limits and reuses connections. When all connections are busy, requests may have to wait. Increasing the pool may help under certain loads, but it also increases database sessions, contention, memory, and I/O.
 
-Nếu database đã bão hòa CPU hoặc lock, thêm kết nối có thể làm độ trễ xấu hơn. Cần đo pool utilization, thời gian chờ lấy kết nối, thời gian transaction và tài nguyên DB.
+If the database is already saturated on CPU or locks, adding connections can worsen latency. Measure pool utilization, connection acquisition wait time, transaction duration, and DB resources.
 
-### 8.2. Tính cả scale-out và rolling update
+### 8.2. Account for Scale-Out and Rolling Updates
 
-Công thức ngân sách đơn giản:
+A simple budget formula:
 
 ```text
-Kết nối tối đa dự kiến
-= tổng(pool max của từng node Keycloak)
-+ công cụ/tác vụ liên quan
-+ dự phòng quản trị và phục hồi
+Expected maximum connections
+= sum(max pool of each Keycloak node)
++ related tools/tasks
++ administrative and recovery reserve
 ```
 
-Ví dụ:
+Example:
 
-- 4 node hoạt động thường xuyên, mỗi node pool max 25: tối đa 100.
-- Rolling update có thể tạm có 1 node bổ sung: thêm tối đa 25.
-- Công cụ, tác vụ và kết nối quản trị cần dự trù 20.
+- 4 normally active nodes, each with pool max 25: up to 100.
+- Rolling updates may temporarily add 1 extra node: up to 25 more.
+- Tools, tasks, and administrative connections need a reserve of 20.
 
-Tổng kế hoạch là 145 trước các khoản dự phòng khác. Nếu giới hạn khả dụng chỉ là 120, cấu hình tưởng hợp lý lúc bình thường có thể thất bại đúng lúc cập nhật hoặc failover.
+The planned total is 145 before other buffers. If the usable limit is only 120, a configuration that looks reasonable during normal operation can fail right during an update or failover.
 
-Đây là cận lập kế hoạch, không khẳng định mọi pool luôn mở tới max. Cần tính cả autoscaling, node reconnect đồng loạt và chính sách tối thiểu/khởi tạo pool.
+This is a planning bound, not an assertion that every pool stays open at max. Also account for autoscaling, simultaneous node reconnects, and pool minimum/initial policies.
 
-### 8.3. Pooler hoặc proxy database
+### 8.3. Database Poolers or Proxies
 
-Một proxy có thể giúp quản lý kết nối hoặc failover, nhưng cũng thêm lớp hành vi. Cần xác minh chế độ pooling tương thích transaction, session state và những thao tác Keycloak cần.
+A proxy can help manage connections or failover, but it also adds a layer of behavior. Verify that the pooling mode is compatible with transactions, session state, and the operations Keycloak needs.
 
-Không suy rằng một pooler dùng tốt cho ứng dụng khác sẽ hỗ trợ mọi migration hoặc kiểu kết nối của Keycloak. Thử cả khởi tạo schema, nâng cấp, tải thật và failover, đồng thời đối chiếu phạm vi hỗ trợ.
+Do not assume that a pooler working well for another application will support every migration or connection pattern of Keycloak. Test schema initialization, upgrades, real load, and failover, and cross-check the support scope.
 
-## 9. HA của Keycloak cần HA của database phù hợp
+## 9. Keycloak HA Requires Matching Database HA
 
 ```mermaid
 flowchart LR
     L[Load balancer] --> K1[Keycloak node 1]
     L --> K2[Keycloak node 2]
-    K1 --> W[Endpoint ghi đã thiết kế]
+    K1 --> W[Designated write endpoint]
     K2 --> W
     W --> P[Database primary / writer]
     P --> R[Replica / standby]
-    P --> B[Backup và phục hồi theo thời điểm]
+    P --> B[Backup and point-in-time recovery]
 ```
 
-Sơ đồ là mô hình khái niệm. Kiểu đồng bộ, failover và yêu cầu topology phải theo tổ hợp được chọn.
+The diagram is a conceptual model. Synchronization type, failover, and topology requirements must follow the chosen combination.
 
-### 9.1. Nhiều node Keycloak không loại bỏ điểm lỗi database
+### 9.1. Multiple Keycloak Nodes Do Not Eliminate the Database Single Point of Failure
 
-Nếu mọi node phụ thuộc một database không có kế hoạch phục hồi, thêm node Keycloak không giải quyết được mất dữ liệu hoặc gián đoạn database. Cache cũng không phải bản sao thay thế đầy đủ để tiếp tục mọi hoạt động danh tính khi datastore mất.
+If all nodes depend on a single database without a recovery plan, adding Keycloak nodes does not solve data loss or database outages. Cache is also not a complete replacement copy for continuing all identity operations when the datastore is lost.
 
-Cần thống nhất:
+Agree on:
 
-- Endpoint nào luôn trỏ writer được phép.
-- Khi writer đổi, DNS/proxy/kết nối cũ thay đổi thế nào.
-- Transaction đang chạy có thể thất bại ra sao.
-- RTO/RPO failover có khớp yêu cầu sản phẩm không.
-- Có cơ chế ngăn hai writer ngoài ý muốn và split brain không.
+- Which endpoint always points to the authorized writer.
+- When the writer changes, how DNS/proxies/existing connections behave.
+- How in-flight transactions might fail.
+- Whether failover RTO/RPO meets product requirements.
+- Whether mechanisms exist to prevent unintended dual writers and split brain.
 
-### 9.2. Không tự chuyển ghi sang read replica
+### 9.2. Do Not Arbitrarily Redirect Writes to Read Replicas
 
-Read replica có thể phục vụ mục đích riêng của dịch vụ database, nhưng không được mặc định là endpoint thay thế cho workload Keycloak cần ghi và thay schema.
+Read replicas may serve specific purposes of the database service, but must not be assumed as replacement endpoints for Keycloak workloads that need to write and alter schemas.
 
-Tương tự, tự phân chia đọc/ghi hoặc dùng topology multi-writer chỉ vì nhà cung cấp quảng bá khả năng đó chưa chứng minh phù hợp Keycloak. Dùng blueprint và cấu hình HA tương ứng, thử hành vi nhất quán và được hỗ trợ.
+Similarly, manually splitting reads/writes or using a multi-writer topology solely because a vendor advertises that capability does not prove suitability for Keycloak. Use corresponding HA blueprints and configurations, and test for consistent and supported behavior.
 
-### 9.3. Độ trễ liên vùng và failover
+### 9.3. Cross-Region Latency and Failover
 
-Kết nối xa làm tăng thời gian của transaction và những đường xử lý phụ thuộc DB. Một database đặt xa mọi node có thể gây độ trễ đáng kể dù CPU còn rảnh.
+Distant connections increase transaction duration and DB-dependent processing paths. A database placed far from all nodes can introduce significant latency even when CPU remains idle.
 
-Nếu yêu cầu đa vùng/đa site, đánh giá theo hướng dẫn HA của phiên bản. Cần thử partition, failover, thời gian sao chép và dữ liệu sau chuyển đổi. Không chỉ đo ping hoặc thử login khi mọi thành phần đều khỏe.
+If multi-region/multi-site is required, evaluate according to the version's HA guide. Test partitions, failover, replication lag, and post-switchover data. Do not just measure ping or test login when all components are healthy.
 
-## 10. Migration và nâng cấp là một phần của lựa chọn ban đầu
+## 10. Migration and Upgrades Are Part of the Initial Choice
 
-### 10.1. Lập kế hoạch trước khi schema thay đổi
+### 10.1. Plan Before Schema Changes
 
-Trước nâng cấp:
+Before upgrading:
 
-1. Đọc [Keycloak Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/) cho đường phiên bản cụ thể.
-2. Xác minh DB hiện tại vẫn được bản Keycloak đích hỗ trợ.
-3. Thử nâng cấp trên bản dữ liệu đại diện trong môi trường được bảo vệ.
-4. Đo thời gian thay schema, lock, dung lượng và khả năng truy cập trong kế hoạch.
-5. Tạo backup có thể phục hồi, pin artifact/cấu hình và xác định điểm dừng.
-6. Chỉ chạy các phiên bản đồng thời khi đường rolling upgrade đó được hỗ trợ rõ ràng.
+1. Read the [Keycloak Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/) for the specific version path.
+2. Verify the current DB is still supported by the target Keycloak release.
+3. Test the upgrade on a representative dataset in a protected environment.
+4. Measure schema change duration, locks, disk space, and planned accessibility.
+5. Take a restorable backup, pin artifacts/configurations, and define abort points.
+6. Only run concurrent versions when that rolling upgrade path is explicitly supported.
 
-Không cho nhiều phiên bản tùy ý cùng ghi một schema chỉ vì chúng đều khởi động được. Cũng không dùng restart liên tục để cố vượt một lỗi migration.
+Do not allow arbitrary versions to write concurrently to the same schema just because they both start up. Also do not use repeated restarts to try to force past a migration failure.
 
-### 10.2. Rollback image không đồng nghĩa rollback dữ liệu
+### 10.2. Rolling Back an Image Does Not Mean Rolling Back Data
 
-Sau khi schema đã được nâng, image cũ có thể không tương thích. Phương án quay lại phải xem xét dữ liệu và version cùng nhau, không chỉ đổi tag container.
+After a schema has been upgraded, the old image may be incompatible. A rollback plan must consider data and versions together, not just switching container tags.
 
-Nếu phục hồi backup trước nâng cấp, các thay đổi xảy ra sau điểm backup có thể mất. Với hệ thống danh tính, những thay đổi đó có thể là mật khẩu vừa đổi, quyền vừa thu hồi hoặc client secret vừa xoay. Phân tích tác động an ninh và nghiệp vụ trước khi thực hiện.
+If restoring a pre-upgrade backup, changes occurring after the backup point may be lost. For an identity system, those changes could be recently changed passwords, revoked permissions, or rotated client secrets. Analyze security and business impacts before proceeding.
 
-### 10.3. Đổi engine là một dự án migration riêng
+### 10.3. Changing Engines Is a Separate Migration Project
 
-Đổi `KC_DB` từ engine này sang engine khác không tự chuyển dữ liệu. Cần phương pháp được hỗ trợ, ánh xạ, kiểm tra dữ liệu, cửa sổ chuyển đổi và cách quay lại.
+Changing `KC_DB` from one engine to another does not automatically migrate data. A supported method, mapping, data validation, cutover window, and rollback plan are required.
 
-Export/import realm có mục đích và giới hạn riêng. Nó không tương đương backup database đầy đủ hoặc sao chép toàn bộ trạng thái đang chạy. Hướng dẫn chính thức mô tả dữ liệu không được bao phủ và yêu cầu nhất quán khi xuất/nhập; xem [Importing and exporting realms](https://www.keycloak.org/server/importExport).
+Realm export/import has its own purpose and limitations. It is not equivalent to a full database backup or copying all running state. Official documentation describes uncovered data and consistency requirements during export/import; see [Importing and exporting realms](https://www.keycloak.org/server/importExport).
 
-Không dùng partial export từ Admin Console làm bằng chứng có thể phục hồi toàn bộ hệ thống, credential và phiên như trước sự cố.
+Do not use a partial export from the Admin Console as proof that the entire system, credentials, and sessions can be restored to their pre-incident state.
 
-## 11. Sao lưu và diễn tập khôi phục
+## 11. Backups and Recovery Drills
 
-### 11.1. Backup thành công chưa chứng minh restore đạt
+### 11.1. A Successful Backup Does Not Prove a Successful Restore
 
-Cần thử khôi phục vào môi trường cách ly phù hợp, xác nhận:
+Test restoring into a suitably isolated environment and confirm:
 
-- Database có thể mở với phiên bản dự kiến.
-- Keycloak khởi động bằng artifact/cấu hình tương thích.
-- Realm, client, role, group và dữ liệu người dùng cần thiết còn đúng.
-- Khóa và secret bên ngoài được cấp từ nguồn đúng.
-- Login, token, refresh và tích hợp ngoài hoạt động theo chính sách.
-- Không gửi email thật hoặc ghi LDAP thật ngoài ý muốn trong diễn tập.
+- The database opens with the expected version.
+- Keycloak starts with compatible artifacts/configurations.
+- Realms, clients, roles, groups, and required user data are accurate.
+- External keys and secrets are provisioned from the proper sources.
+- Login, tokens, refresh, and external integrations operate according to policy.
+- No real emails are sent or unintended writes are made to real LDAP during the drill.
 
-Thời gian hoàn thành toàn bộ các bước này mới là dữ liệu hữu ích để đánh giá RTO.
+The total time to complete all these steps is the useful data for evaluating RTO.
 
-### 11.2. Các phụ thuộc ngoài database
+### 11.2. Dependencies Outside the Database
 
-Một bản backup có tham chiếu `${vault...}` vẫn cần kho bí mật và quyền đọc phù hợp. Theme, extension, chứng thư, cấu hình proxy và các dịch vụ ngoài cũng có thể cần để hệ thống vận hành đúng.
+A backup containing `${vault...}` references still needs the secret store and appropriate read permissions. Themes, extensions, certificates, proxy configurations, and external services may also be required for proper operation.
 
-Nếu client secret đã được nhà cung cấp ngoài thu hồi, khôi phục một backup chứa giá trị cũ không làm nó có hiệu lực trở lại. Ngược lại, phục hồi một trạng thái quyền cũ có thể làm xuất hiện quyền đã thu hồi; phải có kế hoạch đối chiếu sau phục hồi.
+If a client secret was revoked by an external provider, restoring a backup containing the old value does not make it valid again. Conversely, restoring an old permission state can reinstate previously revoked permissions; a post-restore reconciliation plan is required.
 
-### 11.3. Không dùng replica thay backup
+### 11.3. Do Not Use Replicas as a Substitute for Backups
 
-Replica giúp một số mục tiêu sẵn sàng, nhưng một lỗi xóa dữ liệu hoặc cập nhật sai có thể được sao chép sang replica. Backup và khả năng phục hồi theo thời điểm giải quyết bài toán khác.
+Replicas help certain availability goals, but an accidental deletion or erroneous update can replicate to the replica. Backups and point-in-time recovery solve a different problem.
 
-Chính sách lưu phải bao phủ khả năng phát hiện sự cố muộn, yêu cầu dữ liệu và thời gian xử lý. Bảo vệ credential backup, khóa mã hóa và quyền xóa bản sao cùng mức nghiêm túc với credential production.
+Retention policies must cover delayed incident detection, data requirements, and processing time. Protect backup credentials, encryption keys, and backup deletion permissions with the same rigor as production credentials.
 
-## 12. Ma trận nghiệm thu tổ hợp database
+## 12. Database Combination Acceptance Matrix
 
-| Nhóm kiểm tra | Bằng chứng cần có |
+| Check Category | Required Evidence |
 |---|---|
-| Phạm vi hỗ trợ | Bản Keycloak/DB/service cụ thể và tài liệu đối chiếu |
-| Cài mới | Schema được tạo đúng, quyền đủ, không dùng tài khoản toàn quyền ngoài ý định |
-| Danh tính cơ bản | Tạo realm/client/người dùng, login và token thành công |
-| Dữ liệu tiếng Việt | Lưu/đọc dữ liệu Unicode đại diện và giới hạn hợp lệ |
-| TLS | Đúng CA/hostname thành công; sai CA/tên/hạn bị từ chối |
-| Credential | Không có secret trong image/log; xoay và node mới vẫn kết nối được |
-| Tải | Hỗn hợp login/refresh/quản trị/đồng bộ ở mức đại diện |
-| Pool | Ngân sách trên toàn cụm, autoscaling và rolling update |
-| Failover | Endpoint writer, kết nối mới, transaction lỗi và thời gian phục hồi |
-| Migration | Đường nâng cấp cụ thể, thời gian và điểm quay lại |
-| Backup/restore | Khôi phục thực tế và xác minh luồng nghiệp vụ |
-| Quan sát | Kết nối, latency, lock, dung lượng, lỗi, backup age và cảnh báo phù hợp |
+| Support scope | Specific Keycloak/DB/service versions and reference documentation |
+| Fresh install | Schema created properly, sufficient permissions, no unintended full-privilege accounts |
+| Basic identity | Realm/client/user creation, login, and token issuance succeed |
+| Vietnamese data | Representative Unicode data stored/read and valid limits respected |
+| TLS | Valid CA/hostname succeeds; wrong CA/name/expired cert is rejected |
+| Credentials | No secrets in images/logs; rotation works and new nodes can still connect |
+| Load | Representative mix of login/refresh/admin/sync traffic |
+| Pool | Cluster-wide budget, autoscaling, and rolling updates |
+| Failover | Writer endpoint, new connections, failed transactions, and recovery time |
+| Migration | Specific upgrade path, duration, and rollback point |
+| Backup/restore | Actual restore and business flow verification |
+| Observability | Connections, latency, locks, storage, errors, backup age, and appropriate alerts |
 
-Không mở rộng kiểm thử thành thay đổi cấu hình ngẫu nhiên. Mỗi phép thử phải trả lời một câu hỏi về tổ hợp đã chọn và có tiêu chí đạt rõ ràng.
+Do not expand testing into random configuration changes. Each test must answer a question about the chosen combination and have clear pass criteria.
 
-## 13. Bài tập quyết định
+## 13. Decision Exercise
 
-Một nhóm chuẩn bị Keycloak production với các lựa chọn:
+A team is preparing production Keycloak with the following options:
 
-- A: PostgreSQL trong ma trận của release dự kiến, đội đã có runbook backup/restore.
-- B: Dịch vụ quảng bá tương thích PostgreSQL nhưng không thấy sản phẩm cụ thể trong ma trận.
-- C: Database phát triển hiện đang dùng trong demo, chưa có HA.
+- A: PostgreSQL in the target release's matrix; the team already has backup/restore runbooks.
+- B: A service advertised as PostgreSQL-compatible, though the specific product does not appear in the matrix.
+- C: The development database currently used in demos, with no HA yet.
 
-Nhóm muốn 4 node Keycloak, có thể tăng lên 6 node khi cao điểm; database chỉ cho ngân sách 180 kết nối. Mỗi node định đặt pool max 40 và rolling update có thể tạo thêm 1 node.
+The team wants 4 Keycloak nodes, scaling up to 6 nodes at peak; the database only permits a budget of 180 connections. Each node is planned with a max pool of 40, and rolling updates may spin up 1 extra node.
 
-**Yêu cầu:** chọn hướng đánh giá ban đầu, tính rủi ro pool và nêu bằng chứng cần có trước production.
+**Task:** Select an initial evaluation direction, calculate the pool risk, and state the evidence required before production.
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-1. A là ứng viên phù hợp để đi tiếp vì đã có bằng chứng hỗ trợ và năng lực vận hành, nhưng vẫn cần kiểm chứng phiên bản, topology, TLS, tải và migration cụ thể.
-2. B không bị kết luận chắc chắn không chạy được, nhưng chưa đủ cơ sở để coi là cấu hình hỗ trợ. Cần làm rõ phạm vi trước khi cam kết production.
-3. C không đáp ứng vai trò database production chỉ từ kết quả demo.
-4. Khi đạt 6 node và thêm 1 node rolling update, riêng pool max đã là `7 × 40 = 280`, vượt 180 trước cả công cụ và dự phòng. Cần điều chỉnh pool/scale/budget theo tải đo được, không chỉ nhìn 4 node ban đầu.
-5. Phải có thử restore, failover và nâng cấp trên tổ hợp đã chốt; tài liệu backup thành công không thay thế restore.
+1. A is the suitable candidate to proceed because it has support evidence and operational capability, though specific versions, topology, TLS, load, and migration still need verification.
+2. B cannot be concluded as definitely unable to run, but lacks sufficient basis to be considered a supported configuration. Clarify scope before committing to production.
+3. C does not meet the requirements for a production database based solely on demo results.
+4. At 6 nodes plus 1 rolling-update node, max pools alone reach `7 × 40 = 280`, exceeding 180 even before tools and reserves. Adjust pool/scale/budget based on measured load rather than looking only at the initial 4 nodes.
+5. Restore, failover, and upgrade tests must be run on the finalized combination; logs of successful backups do not substitute for restore testing.
 
-Mẫu quyết định kiến trúc có thể ghi:
+An architecture decision template to record:
 
 ```text
-Keycloak distribution/version và artifact:
+Keycloak distribution/version and artifact:
 Database engine/edition/version/service:
-Bằng chứng trong ma trận hỗ trợ:
-Topology writer/replica/failover:
-Encoding, collation và schema:
-TLS và nguồn tin cậy:
-Danh tính runtime/migration/backup:
-Pool budget với max nodes và surge:
-RPO/RTO và kết quả restore/failover:
-Đường nâng cấp và giới hạn rolling update:
-Các ngoại lệ hoặc thành phần tùy chỉnh:
-Chủ sở hữu, ngày xem lại và điều kiện phải đánh giá lại:
+Support matrix evidence:
+Writer/replica/failover topology:
+Encoding, collation, and schema:
+TLS and trust source:
+Runtime/migration/backup identities:
+Pool budget with max nodes and surge:
+RPO/RTO and restore/failover results:
+Upgrade path and rolling update limits:
+Exceptions or custom components:
+Owner, review date, and re-evaluation conditions:
 ```
 
-Một lựa chọn tốt không chỉ có tên hệ quản trị quen thuộc. Nó là tổ hợp được hỗ trợ, được bảo vệ, có ngân sách tài nguyên rõ và có bằng chứng nâng cấp cũng như khôi phục phù hợp với hệ thống danh tính mà tổ chức đang vận hành.
+A good choice is not merely a familiar DBMS name. It is a supported, secured combination with a clear resource budget and verified upgrade and recovery evidence suitable for the identity system the organization operates.

@@ -1,175 +1,175 @@
-# Kiểm thử bảo mật có xác thực
+# Authenticated Security Testing
 
-> Chương: Validation và testing  
-> Đề bài: Authenticated testing
+> Chapter: Validation and testing  
+> Topic: Authenticated testing
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mục đích và phạm vi của authenticated testing trong đánh giá bảo mật ứng dụng, API và dịch vụ.
-- Phân biệt authentication, authorization, session management và access control.
-- Chuẩn bị tài khoản, role, token và dữ liệu thử nghiệm theo ma trận quyền.
-- Kiểm tra quyền truy cập theo object, function, tenant và workflow.
-- Phát hiện các lỗi phổ biến như BOLA/IDOR, privilege escalation, session weakness và authorization bypass.
-- Kiểm thử API và giao diện trong trạng thái đã đăng nhập mà không làm thay đổi dữ liệu ngoài phạm vi.
-- Ghi nhận bằng chứng, đánh giá mức độ ảnh hưởng và xác minh remediation.
+- Explain the purpose and scope of authenticated testing in assessing application, API, and service security.
+- Distinguish authentication, authorization, session management, and access control.
+- Prepare test accounts, roles, tokens, and test data according to a permission matrix.
+- Test access permissions by object, function, tenant, and workflow.
+- Detect common flaws such as BOLA/IDOR, privilege escalation, session weaknesses, and authorization bypass.
+- Test APIs and UIs in an authenticated state without modifying out-of-scope data.
+- Document evidence, assess impact, and verify remediation.
 
-## 1. Authenticated testing là gì?
+## 1. What is authenticated testing?
 
-Authenticated testing là hoạt động kiểm thử bảo mật trong đó người kiểm thử sử dụng danh tính đã được xác thực để đánh giá những chức năng, dữ liệu và hành động có thể truy cập sau khi đăng nhập. Mục tiêu là xác minh hệ thống có thực thi đúng quyền của từng principal hay không, đồng thời kiểm tra cách ứng dụng quản lý session, token, vai trò và ranh giới giữa người dùng.
+Authenticated testing is a security testing activity in which the tester uses an authenticated identity to evaluate what functions, data, and actions are accessible after logging in. The goal is to verify whether the system properly enforces each principal's permissions while also checking how the application manages sessions, tokens, roles, and boundaries between users.
 
-Nhiều chức năng quan trọng chỉ xuất hiện sau đăng nhập: xem hồ sơ, truy cập dữ liệu khách hàng, quản lý đơn hàng, tải tài liệu, gọi API nội bộ, thay đổi cấu hình hoặc thao tác quản trị. Kiểm thử không đăng nhập chỉ nhìn thấy một phần bề mặt tấn công và có thể bỏ sót các lỗi authorization nghiêm trọng.
+Many critical functions only appear after login: viewing profiles, accessing customer data, managing orders, downloading documents, calling internal APIs, changing configurations, or performing administrative actions. Unauthenticated testing sees only part of the attack surface and can miss severe authorization flaws.
 
-Ví dụ, một người dùng đã đăng nhập có thể xem hồ sơ của chính họ. Nếu thay `userId` trong request và nhận được hồ sơ của người khác, ứng dụng có thể mắc lỗi Broken Object Level Authorization (BOLA), thường được gọi là IDOR trong một số ngữ cảnh. Authentication đã thành công nhưng authorization theo object không được thực hiện đúng.
+For example, a logged-in user can view their own profile. If changing `userId` in the request returns another user's profile, the application may suffer from Broken Object Level Authorization (BOLA), often referred to as IDOR in some contexts. Authentication succeeded, but object-level authorization was not enforced properly.
 
-Authenticated testing giúp xác minh:
+Authenticated testing helps verify:
 
-- Người dùng chỉ truy cập chức năng phù hợp với role.
-- Người dùng chỉ thao tác trên object thuộc phạm vi được phép.
-- Token và session được kiểm tra, giới hạn và thu hồi đúng cách.
-- Các ranh giới tenant, project, account và organization được bảo vệ.
-- Workflow nhiều bước không thể bị bỏ qua hoặc thực hiện sai thứ tự.
-- Quyền quản trị và quyền đặc biệt không bị cấp nhầm.
-- API và giao diện thực thi cùng một chính sách authorization ở server.
+- Users only access functions appropriate for their role.
+- Users only act on objects within their authorized scope.
+- Tokens and sessions are validated, bounded, and revoked properly.
+- Tenant, project, account, and organization boundaries are protected.
+- Multi-step workflows cannot be bypassed or executed out of order.
+- Administrative and special privileges are not mistakenly granted.
+- APIs and UIs enforce the same authorization policy on the server.
 
-## 2. Phân biệt authentication và authorization
+## 2. Distinguishing authentication and authorization
 
-Hai khái niệm có quan hệ nhưng giải quyết vấn đề khác nhau.
+These concepts are related but solve different problems.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication | Bạn là ai? | Đăng nhập bằng mật khẩu và MFA |
-| Authorization | Bạn được phép làm gì? | Chỉ quản lý đơn hàng thuộc tenant của mình |
-| Session management | Trạng thái đăng nhập được duy trì và kết thúc ra sao? | Cookie session, idle timeout, logout |
-| Access control | Chính sách nào quyết định quyền? | RBAC, ABAC, relationship-based access |
-| Identity lifecycle | Danh tính và credential được tạo, thay đổi, thu hồi thế nào? | Offboarding và revoke token |
+| Authentication | Who are you? | Logging in with password and MFA |
+| Authorization | What are you allowed to do? | Managing only orders belonging to your own tenant |
+| Session management | How is logged-in state maintained and terminated? | Session cookies, idle timeout, logout |
+| Access control | Which policy decides permissions? | RBAC, ABAC, relationship-based access |
+| Identity lifecycle | How are identities and credentials created, changed, and revoked? | Offboarding and token revocation |
 
-Một request có thể xác thực thành công nhưng vẫn phải bị từ chối vì caller không có quyền. Không được xem việc đã đăng nhập là bằng chứng rằng mọi endpoint hoặc object đều được phép truy cập.
+A request may authenticate successfully yet still need to be denied because the caller lacks permission. Being logged in must never be treated as proof that every endpoint or object is accessible.
 
-Authorization nên được kiểm tra ở server tại mỗi operation và object. Ẩn nút trên giao diện chỉ là cải thiện trải nghiệm; caller có thể gửi request trực tiếp.
+Authorization should be enforced on the server for every operation and object. Hiding buttons in the UI only improves user experience; callers can send requests directly.
 
-## 3. Chuẩn bị phạm vi và môi trường kiểm thử
+## 3. Preparing test scope and environment
 
-Authenticated testing cần có phạm vi rõ ràng để kết quả có thể tái lập và không ảnh hưởng dữ liệu ngoài mục tiêu.
+Authenticated testing requires a clear scope so results are reproducible and do not impact out-of-target data.
 
-Trước khi bắt đầu, xác định:
+Before starting, define:
 
-- Ứng dụng, API, hostname, environment và phiên bản được phép kiểm thử.
-- Tài khoản, role, tenant và chức năng nằm trong phạm vi.
-- Các endpoint và workflow quan trọng.
-- Dữ liệu thử nghiệm và object ID được tạo riêng cho test.
-- Thời gian kiểm thử, giới hạn request và yêu cầu availability.
-- Các thao tác được phép, thao tác chỉ quan sát và thao tác bị loại trừ.
-- Cách xử lý dữ liệu nhạy cảm, log và bằng chứng.
-- Người liên hệ khi phát hiện tác động ngoài dự kiến.
-- Điều kiện dừng và quy trình khôi phục dữ liệu test.
+- Authorized applications, APIs, hostnames, environments, and versions.
+- In-scope accounts, roles, tenants, and features.
+- Critical endpoints and workflows.
+- Dedicated test data and object IDs created specifically for testing.
+- Testing window, request rate limits, and availability requirements.
+- Permitted actions, observation-only actions, and excluded actions.
+- Handling of sensitive data, logs, and evidence.
+- Contacts if unintended impact occurs.
+- Stop conditions and test data cleanup procedures.
 
-Dùng môi trường staging hoặc test khi có thể. Nếu kiểm thử trên production theo phạm vi đã phê duyệt, ưu tiên request chỉ đọc, object test và thao tác không gây thay đổi. Không thử xóa, thanh toán, gửi thông báo thật hoặc thay đổi quyền người dùng thật khi chưa có phương án kiểm soát riêng.
+Use staging or test environments whenever possible. When testing in production under approved scope, prioritize read-only requests, test objects, and non-mutating actions. Do not attempt deletions, payments, real notifications, or changes to real user permissions without dedicated controls.
 
-Tài khoản test phải do owner hoặc hệ thống quản lý danh tính cấp. Không dùng credential của người dùng thật hoặc chia sẻ token qua tài liệu không bảo mật.
+Test accounts must be provisioned by the owner or identity management system. Do not use real user credentials or share tokens in unsecured documents.
 
-## 4. Thiết kế ma trận danh tính và quyền
+## 4. Designing an identity and permission matrix
 
-Tạo các principal đại diện cho những mức quyền cần đánh giá. Một ma trận cơ bản có thể gồm:
+Create principals representing the permission levels to evaluate. A basic matrix may include:
 
-| Principal | Vai trò | Quyền dự kiến |
+| Principal | Role | Expected Permissions |
 |---|---|---|
-| User A | Người dùng thường | Xem và sửa dữ liệu của chính A |
-| User B | Người dùng thường khác | Xem và sửa dữ liệu của chính B |
-| Manager | Quản lý | Xem dữ liệu nhóm thuộc phạm vi quản lý |
-| Support | Hỗ trợ | Xem metadata cần thiết, không sửa dữ liệu nhạy cảm |
-| Tenant Admin | Quản trị tenant | Quản lý người dùng và cấu hình trong tenant |
-| Platform Admin | Quản trị nền tảng | Thực hiện thao tác toàn hệ thống theo nhiệm vụ |
-| Anonymous | Chưa xác thực | Chỉ truy cập endpoint công khai |
+| User A | Regular user | View and edit A's own data |
+| User B | Another regular user | View and edit B's own data |
+| Manager | Manager | View team data within managed scope |
+| Support | Support | View required metadata, cannot edit sensitive data |
+| Tenant Admin | Tenant administrator | Manage users and settings within the tenant |
+| Platform Admin | Platform administrator | Perform system-wide operational tasks per duty |
+| Anonymous | Unauthenticated | Access public endpoints only |
 
-Ma trận này giúp kiểm tra cả horizontal access và vertical access:
+This matrix supports testing both horizontal access and vertical access:
 
-- **Horizontal access:** User A truy cập dữ liệu hoặc chức năng của User B cùng cấp quyền.
-- **Vertical access:** User thường thực hiện chức năng chỉ dành cho Manager hoặc Admin.
-- **Cross-tenant access:** Principal thuộc tenant A truy cập tài nguyên của tenant B.
-- **Function-level access:** Principal gọi operation không thuộc role của họ.
-- **Object-level access:** Principal truy cập object không thuộc phạm vi được phép.
+- **Horizontal access:** User A accesses data or functions of User B at the same privilege level.
+- **Vertical access:** Regular user performs functions reserved for Manager or Admin.
+- **Cross-tenant access:** Principal in tenant A accesses resources in tenant B.
+- **Function-level access:** Principal invokes operations outside their role.
+- **Object-level access:** Principal accesses objects outside their permitted scope.
 
-Không giả định hai tài khoản cùng role có quyền truy cập dữ liệu của nhau. Role giống nhau không đồng nghĩa object ownership giống nhau.
+Do not assume two accounts with the same role can access each other's data. Having the same role does not imply identical object ownership.
 
-## 5. Kiểm tra authentication flow
+## 5. Testing authentication flows
 
-Kiểm tra cách ứng dụng xác định danh tính và xử lý trạng thái đăng nhập.
+Verify how the application identifies principals and handles login state.
 
-Các nội dung cần xem:
+Items to examine:
 
-- Login có yêu cầu phương thức xác thực đúng policy không?
-- MFA có được yêu cầu cho role hoặc thao tác nhạy cảm không?
-- Thông báo lỗi có tiết lộ tài khoản tồn tại hay không theo threat model?
-- Rate limit và lockout có chống brute force mà không tạo denial of service dễ dàng không?
-- Password reset có token ngẫu nhiên, thời hạn và sử dụng một lần không?
-- Recovery flow có mức bảo vệ tương đương mức rủi ro của tài khoản không?
-- Session ID có được thay đổi sau đăng nhập hoặc thay đổi privilege không?
-- Logout có làm session phía server mất hiệu lực không?
-- Tài khoản bị disable có còn đăng nhập hoặc refresh token được không?
+- Does login enforce the authentication method required by policy?
+- Is MFA required for sensitive roles or operations?
+- Do error messages disclose whether an account exists per the threat model?
+- Do rate limiting and lockout prevent brute force without easily causing denial of service?
+- Do password resets use random, time-bound, single-use tokens?
+- Do recovery flows have protection commensurate with account risk?
+- Is the session ID rotated after login or privilege changes?
+- Does logout invalidate the server-side session?
+- Can disabled accounts still log in or refresh tokens?
 
-Kiểm thử bằng tài khoản test và số lượng request giới hạn. Không dùng password spraying hoặc thử credential của người khác. Mục tiêu là xác minh policy và hành vi, không gây khóa tài khoản ngoài phạm vi.
+Test using test accounts and limited requests. Do not perform password spraying or test other people's credentials. The goal is to verify policy and behavior, not lock out-of-scope accounts.
 
-## 6. Kiểm tra session management
+## 6. Testing session management
 
-Session duy trì trạng thái xác thực sau login. Nếu session token bị đánh cắp, đoán được, không hết hạn hoặc không bị thu hồi, kẻ tấn công có thể mạo danh người dùng.
+Sessions maintain authentication state after login. If a session token is stolen, guessable, non-expiring, or unrevoked, an attacker can impersonate the user.
 
-Các điểm kiểm tra:
+Checkpoints:
 
-- Session ID đủ ngẫu nhiên và không chứa thông tin nhạy cảm.
-- Cookie có `Secure`, `HttpOnly` và `SameSite` phù hợp.
-- Session ID được rotate sau login, MFA hoặc thay đổi quyền khi cần.
-- Idle timeout và absolute timeout được áp dụng.
-- Logout kết thúc session ở server.
-- Session cũ bị vô hiệu hóa sau password reset hoặc sự kiện rủi ro theo policy.
-- Concurrent session được quản lý đúng yêu cầu.
-- Session không bị đưa vào URL, referrer hoặc log.
-- Cookie domain/path không mở rộng ngoài phạm vi cần thiết.
+- Session IDs are sufficiently random and contain no sensitive information.
+- Cookies set `Secure`, `HttpOnly`, and `SameSite` appropriately.
+- Session IDs rotate after login, MFA, or privilege changes when required.
+- Idle timeouts and absolute timeouts are enforced.
+- Logout terminates the server-side session.
+- Old sessions are invalidated after password reset or risk events per policy.
+- Concurrent sessions are managed as required.
+- Sessions are not exposed in URLs, referrers, or logs.
+- Cookie domain/path scopes are no broader than necessary.
 
-Kiểm thử session fixation trong môi trường được phép bằng cách quan sát session ID trước và sau xác thực. Kiểm tra session cũ không còn hợp lệ khi server yêu cầu rotate. Không ghi token thật vào báo cáo; dùng fingerprint hoặc giá trị đã che.
+Test session fixation in authorized environments by observing the session ID before and after authentication. Verify old sessions become invalid when the server requires rotation. Do not include real tokens in reports; use fingerprints or redacted values.
 
-## 7. Kiểm tra access control theo object
+## 7. Testing object-level access control
 
-Object-level authorization là điểm kiểm thử quan trọng trong API và ứng dụng đa người dùng.
+Object-level authorization is a critical test area in APIs and multi-user applications.
 
-Một endpoint có thể nhận object ID từ path, query hoặc body. Server phải xác minh principal có quyền trên đúng object, không chỉ kiểm tra ID có tồn tại.
+An endpoint may accept an object ID via path, query, or body. The server must verify the principal has rights to that specific object, not merely check that the ID exists.
 
-Ví dụ endpoint:
+Example endpoint:
 
 ```http
 GET /api/accounts/acc-1001/transactions
 Authorization: Bearer <test-token-user-a>
 ```
 
-Kiểm tra theo kế hoạch:
+Test per plan:
 
-1. Gọi endpoint với account thuộc User A và xác nhận kết quả phù hợp.
-2. Dùng cùng token của User A truy cập account test thuộc User B.
-3. Xác nhận server từ chối hoặc chỉ trả dữ liệu được phép theo policy.
-4. Đối chiếu audit log và response để bảo đảm không rò rỉ metadata.
-5. Lặp lại với ID trong path, query, body và nested object nếu API hỗ trợ.
+1. Call the endpoint with an account owned by User A and confirm the expected response.
+2. Use User A's same token to access a test account owned by User B.
+3. Confirm the server denies access or returns only policy-permitted data.
+4. Cross-check audit logs and responses to ensure no metadata leaks.
+5. Repeat with IDs in paths, queries, bodies, and nested objects if supported by the API.
 
-Không chỉ thay ID tuần tự một cách không giới hạn. Dùng hai object test do nhóm kiểm thử tạo, được owner xác nhận và không chứa dữ liệu thật.
+Do not blindly enumerate sequential IDs. Use two test objects created by the testing team, confirmed by the owner, and free of real data.
 
-Một response 404 có thể được dùng để tránh tiết lộ object tồn tại, trong khi 403 thể hiện caller không có quyền. Lựa chọn phải nhất quán với thiết kế và không được làm lộ dữ liệu qua timing, message hoặc side channel.
+A 404 response may be used to avoid revealing object existence, whereas 403 indicates the caller lacks permission. The choice must align with design and must not leak data via timing, messages, or side channels.
 
-## 8. Kiểm tra function-level authorization
+## 8. Testing function-level authorization
 
-Function-level authorization quyết định principal có được gọi một operation hay không. Những chức năng thường cần kiểm tra gồm:
+Function-level authorization determines whether a principal may invoke an operation. Functions that commonly require testing include:
 
-- Tạo, sửa, xóa người dùng.
-- Thay đổi role và quyền.
-- Xem báo cáo quản trị.
-- Export dữ liệu hàng loạt.
-- Thay đổi cấu hình bảo mật.
-- Quản lý billing hoặc payment.
-- Thực hiện tác vụ hỗ trợ đặc biệt.
-- Xem audit log hoặc secret metadata.
+- Creating, editing, and deleting users.
+- Changing roles and permissions.
+- Viewing administrative reports.
+- Bulk data exports.
+- Changing security configurations.
+- Managing billing or payments.
+- Performing special support tasks.
+- Viewing audit logs or secret metadata.
 
-Kiểm tra trực tiếp endpoint, không chỉ dựa vào menu UI. Một chức năng có thể bị ẩn trên giao diện nhưng endpoint vẫn xử lý request.
+Test endpoints directly, not merely through UI menus. A function may be hidden in the UI while the backend endpoint still processes requests.
 
-Ví dụ, User thường không được phép gọi:
+For example, a regular user must not be allowed to call:
 
 ```http
 POST /api/admin/users/user-test-02/disable
@@ -179,64 +179,64 @@ Content-Type: application/json
 {"reason":"test"}
 ```
 
-Kết quả mong đợi là từ chối theo policy và không thay đổi trạng thái tài khoản test. Nếu endpoint có side effect, chỉ thử trong môi trường test và dùng object được phép.
+The expected result is rejection per policy with no state change on the test account. If an endpoint has side effects, test only in a test environment using authorized test objects.
 
-## 9. Kiểm tra vertical privilege escalation
+## 9. Testing vertical privilege escalation
 
-Privilege escalation xảy ra khi principal có thể thực hiện hành động vượt quyền của role được cấp.
+Privilege escalation occurs when a principal can perform actions exceeding their granted role.
 
-Các trường hợp cần kiểm tra:
+Cases to check:
 
-- User thường truy cập endpoint admin.
-- User tự thay đổi role hoặc group membership.
-- User gửi trường `isAdmin`, `role`, `permissions` hoặc `tenantId` trong request.
-- Service account có thể gọi API quản trị ngoài nhiệm vụ.
-- Manager có thể thao tác trên phạm vi tổ chức lớn hơn được cấp.
-- Token cũ giữ quyền cao sau khi role bị hạ.
-- Chức năng hỗ trợ có thể bypass approval hoặc separation of duties.
+- Regular user accessing admin endpoints.
+- User modifying their own role or group membership.
+- User submitting `isAdmin`, `role`, `permissions`, or `tenantId` fields in requests.
+- Service accounts calling administrative APIs outside their duties.
+- Managers acting across a broader organizational scope than granted.
+- Old tokens retaining elevated privileges after role downgrade.
+- Support functions bypassing approvals or separation of duties.
 
-Kiểm tra cả API request và các luồng cập nhật quyền. Server phải lấy thuộc tính nhạy cảm từ nguồn tin cậy và áp dụng authorization riêng. Không tin role do client gửi.
+Check both API requests and permission-update flows. The server must derive sensitive attributes from trusted sources and enforce separate authorization. Never trust client-supplied roles.
 
-Sau khi thay đổi role, xác minh session/token được cập nhật hoặc quyền cũ bị vô hiệu hóa theo policy. Với JWT tự chứa, cần xem xét token lifetime, refresh policy và cơ chế thu hồi.
+After a role change, verify sessions/tokens are updated or old permissions are invalidated per policy. For self-contained JWTs, evaluate token lifetimes, refresh policies, and revocation mechanisms.
 
-## 10. Kiểm tra tenant và ranh giới tổ chức
+## 10. Testing tenant and organizational boundaries
 
-Ứng dụng multi-tenant cần bảo vệ dữ liệu giữa tenant. Lỗi có thể xuất hiện ở API, search, export, report, cache, background job và storage.
+Multi-tenant applications must isolate data across tenants. Bugs can arise in APIs, search, exports, reports, caches, background jobs, and storage.
 
-Thiết kế test:
+Test design:
 
-- Tạo Tenant A và Tenant B với dữ liệu test riêng.
-- Tạo user trong từng tenant.
-- Gọi API bằng token Tenant A với object thuộc Tenant B.
-- Kiểm tra search, pagination, filter, export và download.
-- Kiểm tra background job hoặc webhook có xác minh tenant context.
-- Kiểm tra cache key có phân biệt tenant.
-- Kiểm tra object storage path và signed URL.
-- Kiểm tra thao tác admin tenant không vượt phạm vi.
-- Xác minh audit log gắn đúng tenant và principal.
+- Create Tenant A and Tenant B with separate test data.
+- Create users within each tenant.
+- Call APIs using a Tenant A token with objects belonging to Tenant B.
+- Test search, pagination, filtering, exports, and downloads.
+- Verify background jobs or webhooks validate tenant context.
+- Verify cache keys differentiate tenants.
+- Verify object storage paths and signed URLs.
+- Verify tenant admin actions cannot exceed tenant scope.
+- Verify audit logs attribute the correct tenant and principal.
 
-Không chỉ kiểm tra endpoint detail. Một API list có thể lọc sai tenant; một export có thể trả dữ liệu của nhiều tenant; cache có thể trả response đã tạo cho tenant khác.
+Do not test only detail endpoints. A list API may filter by tenant incorrectly; an export may return multi-tenant data; a cache may serve a response generated for another tenant.
 
-Tenant ID từ client không phải bằng chứng quyền. Server cần xác định tenant context từ principal đã xác thực và kiểm tra quan hệ với object.
+A client-supplied tenant ID is not proof of permission. The server must resolve tenant context from the authenticated principal and verify its relationship to the object.
 
-## 11. Kiểm tra API có xác thực
+## 11. Testing authenticated APIs
 
-API testing cần bao phủ header, token, path, query, body và response.
+API testing must cover headers, tokens, paths, queries, bodies, and responses.
 
-Các câu hỏi:
+Questions:
 
-- Endpoint có yêu cầu authentication đúng policy không?
-- Token có được xác minh issuer, audience, signature, expiry và scope không?
-- Token của service khác có bị chấp nhận nhầm không?
-- Token hết hạn hoặc đã revoke có bị từ chối không?
-- Authorization có được kiểm tra trên từng object và operation không?
-- API có trả trường nhạy cảm ngoài quyền không?
-- Pagination, filter và bulk endpoint có giữ tenant boundary không?
-- Rate limit có áp dụng theo principal hoặc client phù hợp không?
-- Error response có tiết lộ nội bộ không?
-- API version cũ có còn bỏ qua kiểm soát mới không?
+- Does the endpoint enforce authentication per policy?
+- Are token issuer, audience, signature, expiry, and scopes verified?
+- Are tokens from another service mistakenly accepted?
+- Are expired or revoked tokens rejected?
+- Is authorization checked on every object and operation?
+- Does the API return sensitive fields beyond the caller's permissions?
+- Do pagination, filters, and bulk endpoints preserve tenant boundaries?
+- Are rate limits enforced per appropriate principal or client?
+- Do error responses expose internal details?
+- Do legacy API versions still bypass newer controls?
 
-Ví dụ negative test với token thiếu scope:
+Example negative test with a token missing scope:
 
 ```http
 GET /api/reports/export
@@ -244,304 +244,303 @@ Authorization: Bearer <test-token-without-export-scope>
 Accept: application/json
 ```
 
-Kết quả mong đợi là từ chối theo policy và không tạo export job. Nếu API trả 202 hoặc tạo task trước khi kiểm tra scope, cần đánh giá side effect và sửa thứ tự authorization.
+The expected result is rejection per policy without creating an export job. If the API returns 202 or enqueues a task before checking scopes, assess side effects and fix authorization ordering.
 
-Không chỉ kiểm tra mã HTTP. Xác minh response body, database state, queue, audit log và downstream request để chắc chắn thao tác không xảy ra.
+Do not inspect only HTTP status codes. Verify response bodies, database state, queues, audit logs, and downstream requests to confirm the operation did not execute.
 
-## 12. Kiểm tra workflow nhiều bước
+## 12. Testing multi-step workflows
 
-Một số hành động yêu cầu nhiều bước như tạo yêu cầu, phê duyệt và thực hiện. Kiểm thử cần xác minh quyền và trạng thái ở mỗi bước.
+Some actions require multiple steps, such as submitting a request, approving it, and executing it. Testing must verify permissions and state at every step.
 
-Ví dụ workflow hoàn tiền:
+Example refund workflow:
 
-1. User tạo yêu cầu hoàn tiền cho đơn thuộc phạm vi.
-2. Manager xem và phê duyệt yêu cầu theo quyền.
-3. Payment service thực hiện sau khi có approval hợp lệ.
-4. Audit log ghi principal, thời điểm và trạng thái.
+1. User submits a refund request for an in-scope order.
+2. Manager reviews and approves the request per permissions.
+3. Payment service executes after valid approval exists.
+4. Audit log records principal, timestamp, and status.
 
-Các test cần thử:
+Tests to try:
 
-- User tự phê duyệt yêu cầu do chính mình tạo nếu policy yêu cầu separation of duties.
-- Manager phê duyệt yêu cầu thuộc tenant khác.
-- Gọi bước thực hiện trực tiếp khi chưa có approval.
-- Phát lại request phê duyệt.
-- Thay đổi amount hoặc destination sau khi phê duyệt.
-- Gửi request đồng thời để kiểm tra race condition.
-- Thực hiện lại operation đã hoàn tất.
+- User self-approving their own request when policy requires separation of duties.
+- Manager approving a request from another tenant.
+- Calling the execution step directly without prior approval.
+- Replaying an approval request.
+- Modifying the amount or destination after approval.
+- Sending concurrent requests to check for race conditions.
+- Re-executing an already completed operation.
 
-Workflow phải kiểm tra state transition và authorization ở server. Không dựa vào việc client chỉ hiển thị nút theo từng bước.
+Workflows must enforce state transitions and authorization on the server. Do not rely on the client displaying buttons step-by-step.
 
-## 13. Kiểm tra token và API credential
+## 13. Testing tokens and API credentials
 
-Token có thể đại diện user, client application hoặc workload. Kiểm tra đúng loại token và ngữ cảnh sử dụng.
+Tokens may represent users, client applications, or workloads. Test the exact token types and usage contexts.
 
-Với access token:
+For access tokens:
 
-- Signature và thuật toán được xác minh theo policy.
-- Issuer và audience đúng.
-- Expiry và not-before được kiểm tra.
-- Scope/role được giới hạn.
-- Token không được chấp nhận ở API hoặc resource server khác ngoài audience.
-- Token đã revoke hoặc principal bị disable được xử lý theo policy.
+- Signature and algorithm are verified per policy.
+- Issuer and audience are valid.
+- Expiry and not-before are checked.
+- Scopes/roles are restricted.
+- Tokens are not accepted by other APIs or resource servers outside the audience.
+- Revoked tokens or disabled principals are handled per policy.
 
-Với refresh token:
+For refresh tokens:
 
-- Có rotation hoặc reuse detection khi nền tảng hỗ trợ.
-- Revoke token family khi phát hiện compromise.
-- Token được bảo vệ trong storage của client.
-- Logout hoặc password reset có hành vi nhất quán với policy.
+- Rotation or reuse detection exists where supported by the platform.
+- Token family is revoked upon compromise detection.
+- Tokens are protected in client storage.
+- Logout or password reset behaves consistently with policy.
 
-Với API key và service credential:
+For API keys and service credentials:
 
-- Key có scope và owner.
-- Key hết hạn hoặc revoke bị từ chối.
-- Không xuất hiện trong URL, log hoặc error.
-- Credential của môi trường test không dùng được ở production.
-- Key dùng cho một service không được chấp nhận bởi service khác.
+- Keys have scopes and owners.
+- Expired or revoked keys are rejected.
+- Keys do not appear in URLs, logs, or errors.
+- Test-environment credentials do not work in production.
+- A key issued for one service is not accepted by another service.
 
-Không đưa token thực tế vào ảnh chụp, ticket hoặc báo cáo. Sử dụng token test có thời hạn ngắn và ghi nhận fingerprint/ID.
+Do not place real tokens in screenshots, tickets, or reports. Use short-lived test tokens and record fingerprints/IDs.
 
-## 14. Kiểm tra MFA và step-up authentication
+## 14. Testing MFA and step-up authentication
 
-MFA giúp tăng độ tin cậy khi xác thực nhưng cần được kiểm tra theo policy và thao tác nhạy cảm.
+MFA increases authentication assurance but must be verified against policies and sensitive operations.
 
-Các tình huống:
+Scenarios:
 
-- Tài khoản quản trị có bắt buộc MFA không?
-- MFA có được yêu cầu khi đăng nhập từ thiết bị hoặc ngữ cảnh mới không?
-- Thao tác nhạy cảm có yêu cầu step-up authentication không?
-- Recovery flow có yếu hơn luồng MFA chính không?
-- Session sau khi MFA có được rotate hoặc đánh dấu mức assurance không?
-- MFA reset có yêu cầu xác minh danh tính và audit không?
-- Backup code có dùng một lần và được bảo vệ không?
-- API hoặc mobile client có bỏ qua yêu cầu MFA do khác luồng không?
+- Is MFA mandatory for administrative accounts?
+- Is MFA required when logging in from new devices or contexts?
+- Do sensitive actions require step-up authentication?
+- Are recovery flows weaker than the primary MFA flow?
+- Is the session rotated or tagged with assurance level after MFA?
+- Does MFA reset require identity verification and auditing?
+- Are backup codes single-use and protected?
+- Do APIs or mobile clients bypass MFA requirements due to differing flows?
 
-Không chỉ xác minh giao diện hiển thị prompt. Kiểm tra backend có từ chối operation khi assurance level chưa đạt. Nếu policy yêu cầu re-authentication trước khi thay đổi thông tin thanh toán, request trực tiếp không có step-up proof phải bị từ chối.
+Do not merely verify the UI shows a prompt. Verify the backend rejects the operation when assurance level is insufficient. If policy requires re-authentication before changing payment details, direct requests without step-up proof must be rejected.
 
-## 15. Kiểm tra logout, timeout và thay đổi trạng thái tài khoản
+## 15. Testing logout, timeouts, and account state changes
 
-Session có thể còn hiệu lực sau khi user logout, bị disable hoặc bị thay đổi role.
+Sessions may remain valid after a user logs out, is disabled, or has a role changed.
 
-Kiểm tra:
+Check:
 
-- Logout kết thúc session phía server.
-- Session cũ không dùng lại được.
-- Idle timeout và absolute timeout hoạt động.
-- Password reset có revoke session theo policy.
-- Tài khoản bị disable không thể refresh token.
-- Role bị hạ không giữ quyền cao qua session/token cũ ngoài thời hạn cho phép.
-- Account lock hoặc risk event được áp dụng nhất quán.
-- Thiết bị bị thu hồi không còn session hợp lệ.
+- Logout terminates the server-side session.
+- Old sessions cannot be reused.
+- Idle timeouts and absolute timeouts work.
+- Password resets revoke sessions per policy.
+- Disabled accounts cannot refresh tokens.
+- Downgraded roles do not retain higher privileges through old sessions/tokens beyond policy limits.
+- Account locks or risk events are enforced consistently.
+- Revoked devices no longer hold valid sessions.
 
-Đối với hệ thống dùng JWT tự chứa, cần hiểu rằng logout phía client chỉ xóa token cục bộ; resource server có thể tiếp tục chấp nhận token đến khi hết hạn nếu không có cơ chế thu hồi. Đánh giá lifetime và compensating control.
+For systems using self-contained JWTs, recognize that client-side logout only deletes the token locally; resource servers may continue accepting the token until expiration unless a revocation mechanism exists. Evaluate token lifetimes and compensating controls.
 
-## 16. Kiểm tra quyền với file, export và object storage
+## 16. Testing permissions for files, exports, and object storage
 
-Các chức năng download/upload/export thường chứa dữ liệu nhạy cảm và cần authorization ở nhiều lớp.
+Download/upload/export features frequently handle sensitive data and require multi-layer authorization.
 
-Kiểm tra:
+Check:
 
-- Download URL có được ràng buộc với user, tenant và object không?
-- Signed URL có thời hạn ngắn, scope cụ thể và không dùng lại ngoài policy không?
-- Upload có kiểm tra quyền tạo object trong đúng thư mục/tenant không?
-- Object key do client cung cấp có thể ghi đè object khác không?
-- Export job có giữ tenant context và role khi chạy nền không?
-- File tạm và kết quả export có được xóa theo retention không?
-- Link chia sẻ có thể bị đoán hoặc truy cập khi chưa xác thực không?
-- Quyền CDN/cache có làm lộ nội dung riêng tư không?
+- Are download URLs bound to user, tenant, and object?
+- Are signed URLs short-lived, narrowly scoped, and non-reusable outside policy?
+- Does upload check permissions to create objects in the right folder/tenant?
+- Can client-supplied object keys overwrite other objects?
+- Do background export jobs preserve tenant context and roles?
+- Are temporary files and export outputs deleted per retention?
+- Can shared links be guessed or accessed unauthenticated?
+- Do CDN/cache permissions leak private content?
 
-Signed URL là bearer capability: ai có URL có thể dùng trong thời gian và phạm vi được cấp. Không đưa URL chứa token vào log hoặc báo cáo; kiểm tra expiration, method, resource và khả năng revoke.
+Signed URLs are bearer capabilities: anyone holding the URL can use it within its granted duration and scope. Do not put tokenized URLs in logs or reports; verify expiration, method, resource, and revocation capabilities.
 
-## 17. Kiểm tra hành vi lỗi và thông tin rò rỉ
+## 17. Testing error behavior and information leakage
 
-Authenticated testing cũng cần kiểm tra response khi authorization thất bại.
+Authenticated testing must also inspect responses when authorization fails.
 
-Thông tin không nên lộ:
+Information that should not leak:
 
-- Object có tồn tại hay không nếu policy yêu cầu che giấu.
-- Email, số điện thoại hoặc thông tin cá nhân của người khác.
-- Role và quyền nội bộ ngoài phạm vi.
-- Stack trace, SQL, đường dẫn file và tên service nội bộ.
-- Token, secret hoặc header nhạy cảm.
-- Dữ liệu từ tenant khác trong error message hoặc pagination metadata.
+- Whether an object exists when policy requires hiding existence.
+- Other people's emails, phone numbers, or personal data.
+- Out-of-scope internal roles and permissions.
+- Stack traces, SQL, file paths, and internal service names.
+- Tokens, secrets, or sensitive headers.
+- Cross-tenant data in error messages or pagination metadata.
 
-Lỗi nên có mã ổn định và correlation ID. Log nội bộ có thể chứa chi tiết cần thiết nhưng phải được bảo vệ và không ghi token dạng rõ.
+Errors should use consistent codes and correlation IDs. Internal logs may capture needed details but must be protected and never log plaintext tokens.
 
-## 18. Ma trận kiểm thử authenticated
+## 18. Authenticated testing matrix
 
-Một bộ test nên có principal, object, operation, expected result và evidence.
+A test suite should include principal, object, operation, expected result, and evidence.
 
-| ID | Principal | Test | Kết quả mong đợi |
+| ID | Principal | Test | Expected Result |
 |---|---|---|---|
-| A01 | Anonymous | Gọi endpoint cần login | Bị từ chối |
-| A02 | User A | Đọc object của A | Cho phép |
-| A03 | User A | Đọc object của B | Bị từ chối |
-| A04 | User A | Sửa object của B | Bị từ chối, không side effect |
-| A05 | User thường | Gọi admin operation | Bị từ chối |
-| A06 | Manager | Truy cập dữ liệu ngoài team | Bị từ chối |
-| A07 | Tenant A | Truy cập object Tenant B | Bị từ chối |
-| A08 | Token thiếu scope | Gọi export API | Bị từ chối |
-| A09 | Token hết hạn/revoked | Gọi resource | Bị từ chối |
-| A10 | Session cũ | Dùng sau logout | Bị từ chối |
-| A11 | User bị disable | Refresh token | Bị từ chối |
-| A12 | User chưa step-up | Thay đổi thao tác nhạy cảm | Bị từ chối |
-| A13 | User A | Tìm kiếm/export | Chỉ có dữ liệu được phép |
-| A14 | User A | Truy cập signed URL ngoài scope | Bị từ chối hoặc hết hạn |
-| A15 | Workflow actor | Bỏ qua bước approval | Bị từ chối |
+| A01 | Anonymous | Call login-required endpoint | Denied |
+| A02 | User A | Read A's object | Allowed |
+| A03 | User A | Read B's object | Denied |
+| A04 | User A | Edit B's object | Denied, no side effects |
+| A05 | Regular user | Call admin operation | Denied |
+| A06 | Manager | Access out-of-team data | Denied |
+| A07 | Tenant A | Access Tenant B object | Denied |
+| A08 | Token missing scope | Call export API | Denied |
+| A09 | Expired/revoked token | Call resource | Denied |
+| A10 | Old session | Use after logout | Denied |
+| A11 | Disabled user | Refresh token | Denied |
+| A12 | User without step-up | Modify sensitive operation | Denied |
+| A13 | User A | Search/export | Returns only permitted data |
+| A14 | User A | Access out-of-scope signed URL | Denied or expired |
+| A15 | Workflow actor | Skip approval step | Denied |
 
-Mỗi test cần lưu test account ID, role, tenant, request ID, endpoint, thời điểm, expected result và actual result. Không lưu password hoặc token thật.
+Each test must record test account ID, role, tenant, request ID, endpoint, timestamp, expected result, and actual result. Do not store real passwords or tokens.
 
-## 19. Quy trình thực hiện và ghi nhận phát hiện
+## 19. Execution workflow and finding documentation
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác nhận scope, môi trường và tài khoản test.
-2. Đăng nhập từng role và ghi nhận session context.
-3. Lập inventory endpoint, chức năng và object trong phạm vi.
-4. Xây dựng ma trận quyền dự kiến.
-5. Kiểm tra positive case để xác nhận chức năng hợp lệ.
-6. Kiểm tra negative case theo horizontal, vertical, tenant và function-level.
-7. Kiểm tra session, token, MFA và logout.
-8. Kiểm tra workflow, file và export.
-9. Ghi evidence tối thiểu và đánh giá tác động.
-10. Thông báo phát hiện theo quy trình, tránh thay đổi ngoài phạm vi.
-11. Xác minh remediation bằng test case tương ứng.
-12. Thu hồi tài khoản và token test, xóa dữ liệu test theo policy.
+1. Confirm scope, environment, and test accounts.
+2. Log in with each role and record session context.
+3. Inventory in-scope endpoints, functions, and objects.
+4. Build the expected permission matrix.
+5. Run positive cases to confirm valid functionality.
+6. Run negative cases for horizontal, vertical, tenant, and function-level access.
+7. Test sessions, tokens, MFA, and logout.
+8. Test workflows, files, and exports.
+9. Record minimal evidence and assess impact.
+10. Report findings per process, avoiding out-of-scope changes.
+11. Verify remediation using matching test cases.
+12. Revoke test accounts and tokens, and clean up test data per policy.
 
-Một finding nên có:
+A finding should include:
 
-- Title và loại lỗi.
-- Asset, endpoint, operation và môi trường.
-- Principal/role dùng để tái hiện.
-- Object test và tenant context.
-- Request/response đã che dữ liệu nhạy cảm.
-- Expected behavior và actual behavior.
-- Điều kiện khai thác và tác động.
-- Bằng chứng không gây side effect ngoài dự kiến.
-- Khuyến nghị sửa ở server-side.
-- Owner, severity và trạng thái retest.
+- Title and flaw type.
+- Asset, endpoint, operation, and environment.
+- Principal/role used to reproduce.
+- Test object and tenant context.
+- Redacted request/response.
+- Expected behavior and actual behavior.
+- Exploitation preconditions and impact.
+- Evidence without unintended side effects.
+- Server-side remediation recommendations.
+- Owner, severity, and retest status.
 
-## 20. Tình huống minh họa: BOLA trong API đơn hàng
+## 20. Illustrative scenario: BOLA in an orders API
 
-Ứng dụng có endpoint `GET /api/orders/{orderId}`. User A và User B đều có thể xem đơn hàng của chính mình. Kiểm thử cho thấy token của User A có thể truy cập order ID test thuộc User B.
+An application exposes `GET /api/orders/{orderId}`. User A and User B can each view their own orders. Testing shows User A's token can access a test order ID belonging to User B.
 
-**Tái hiện có kiểm soát**
+**Controlled reproduction**
 
-- Tạo hai tài khoản test và hai đơn hàng test.
-- Gọi endpoint bằng token User A với order ID của A.
-- Xác nhận response chỉ chứa dữ liệu của A.
-- Gọi endpoint bằng token User A với order ID của B.
-- Ghi nhận response, status, request ID và không thực hiện thay đổi dữ liệu.
-- Xác minh audit log có principal và object ID liên quan.
+- Create two test accounts and two test orders.
+- Call the endpoint with User A's token and A's order ID.
+- Confirm the response contains only A's data.
+- Call the endpoint with User A's token and B's order ID.
+- Record the response, status, and request ID without modifying any data.
+- Verify audit logs record the relevant principal and object ID.
 
-**Phân tích**
+**Analysis**
 
-Ứng dụng có thể xác thực token đúng nhưng thiếu kiểm tra quan hệ giữa caller và order. Nếu ID có thể đoán hoặc lộ qua API khác, người dùng có thể truy cập dữ liệu đơn hàng ngoài phạm vi.
+The application may authenticate tokens properly while lacking a relationship check between the caller and the order. If IDs are guessable or exposed via another API, users could access out-of-scope order data.
 
-**Khắc phục**
+**Remediation**
 
-- Xác định principal từ token đã xác minh.
-- Truy vấn object trong phạm vi tenant/owner được phép.
-- Áp dụng authorization cho mọi operation đọc, sửa, xóa và export.
-- Không dựa vào ID do client gửi để quyết định ownership.
-- Thêm regression test cho hai user và nhiều tenant.
-- Kiểm tra cả endpoint detail, list, search, export và background job.
+- Identify the principal from the verified token.
+- Query objects strictly within the authorized tenant/owner scope.
+- Enforce authorization for all read, update, delete, and export operations.
+- Do not rely on client-supplied IDs to determine ownership.
+- Add regression tests covering two users and multiple tenants.
+- Check detail, list, search, export endpoints, and background jobs.
 
-**Xác minh**
+**Verification**
 
-Sau khi sửa, token User A không thể đọc hoặc sửa order của B. User A vẫn truy cập được order của chính họ. Audit log ghi nhận request bị từ chối mà không tiết lộ dữ liệu của B.
+After the fix, User A's token cannot read or modify B's orders. User A can still access their own orders. Audit logs record the denied request without disclosing B's data.
 
-## 21. Lỗi thường gặp
+## 21. Common mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm thử anonymous | Bỏ sót chức năng sau login và lỗi quyền | Tạo ma trận role và test authenticated |
-| Cho rằng login thành công nghĩa là được phép | BOLA và privilege escalation | Authorization tại từng operation/object |
-| Chỉ ẩn chức năng trên UI | API vẫn có thể bị gọi trực tiếp | Kiểm tra server-side |
-| Dùng một tài khoản test cho mọi role | Không phát hiện ranh giới quyền | Dùng principal độc lập |
-| Không có dữ liệu test riêng | Rủi ro tác động dữ liệu thật | Tạo object và tenant test |
-| Chỉ test object detail | Bỏ sót list, search, export, cache | Kiểm tra mọi đường truy cập |
-| Không test token cũ | Quyền cũ còn hiệu lực | Kiểm tra expiry, revoke và role change |
-| Bỏ qua workflow | Có thể gọi thẳng bước nhạy cảm | Test state transition và approval |
-| Tin tenantId từ request | Cross-tenant access | Xác định tenant từ principal và policy |
-| Chỉ xem status code | Side effect vẫn có thể xảy ra | Kiểm tra DB, queue, audit và downstream |
-| Ghi token vào báo cáo | Rò rỉ credential test | Che token, dùng ID/fingerprint |
-| Không retest sau sửa | Không chứng minh lỗi đã được xử lý | Chạy lại test case và regression |
+| Testing only anonymously | Misses post-login features and permission bugs | Build a role matrix and test authenticated |
+| Assuming login success means authorized | BOLA and privilege escalation | Authorize at each operation/object |
+| Hiding features only in the UI | APIs can still be called directly | Enforce checks server-side |
+| Using one test account for all roles | Fails to detect permission boundaries | Use independent principals |
+| Lacking dedicated test data | Risk of affecting real data | Create test objects and tenants |
+| Testing only object detail | Misses list, search, export, cache | Test all access paths |
+| Not testing old tokens | Old permissions remain valid | Check expiry, revocation, and role changes |
+| Ignoring workflows | Sensitive steps may be called directly | Test state transitions and approvals |
+| Trusting client `tenantId` | Cross-tenant access | Derive tenant from principal and policy |
+| Checking only status codes | Side effects may still occur | Verify DB, queues, audit, and downstream |
+| Putting tokens in reports | Leaks test credentials | Mask tokens, use IDs/fingerprints |
+| Not retesting after fixes | Fix is not proven complete | Re-run test cases and regression tests |
 
-## 22. Checklist authenticated testing
+## 22. Authenticated testing checklist
 
-### Chuẩn bị
+### Preparation
 
-- [ ] Scope, environment và thời gian được xác định.
-- [ ] Có tài khoản test cho từng role và tenant.
-- [ ] Có object/dữ liệu test riêng.
-- [ ] Có ma trận quyền dự kiến.
-- [ ] Có giới hạn request và điều kiện dừng.
-- [ ] Có cách lưu evidence an toàn.
+- [ ] Scope, environment, and timeframe are defined.
+- [ ] Test accounts exist for each role and tenant.
+- [ ] Dedicated test objects/data exist.
+- [ ] Expected permission matrix exists.
+- [ ] Request limits and stop conditions exist.
+- [ ] Secure evidence storage is available.
 
-### Kiểm thử
+### Testing
 
-- [ ] Authentication, MFA và recovery flow.
-- [ ] Session rotation, logout và timeout.
+- [ ] Authentication, MFA, and recovery flows.
+- [ ] Session rotation, logout, and timeouts.
 - [ ] Object-level authorization.
 - [ ] Function-level authorization.
-- [ ] Horizontal và vertical privilege escalation.
+- [ ] Horizontal and vertical privilege escalation.
 - [ ] Tenant isolation.
-- [ ] API token, scope, expiry và revocation.
-- [ ] Workflow và approval.
-- [ ] File upload/download/export và signed URL.
-- [ ] Error response và thông tin rò rỉ.
-- [ ] Side effect và audit log.
+- [ ] API tokens, scopes, expiry, and revocation.
+- [ ] Workflows and approvals.
+- [ ] File upload/download/export and signed URLs.
+- [ ] Error responses and information leakage.
+- [ ] Side effects and audit logs.
 
-### Kết thúc
+### Wrap-up
 
-- [ ] Findings có request/response đã che dữ liệu nhạy cảm.
-- [ ] Có owner, severity và remediation recommendation.
-- [ ] Dữ liệu test được dọn theo policy.
-- [ ] Token và account test được revoke/disable khi không còn cần.
-- [ ] Có retest và regression evidence.
-- [ ] Báo cáo phân biệt confirmed, suspected và not reproduced.
+- [ ] Findings include redacted requests/responses.
+- [ ] Owners, severities, and remediation recommendations exist.
+- [ ] Test data is cleaned up per policy.
+- [ ] Test tokens and accounts are revoked/disabled when no longer needed.
+- [ ] Retest and regression evidence exist.
+- [ ] Report distinguishes confirmed, suspected, and not reproduced.
 
-## 23. Bài tập thực hành
+## 23. Hands-on exercises
 
-**Bài tập 1: Ma trận role**
+**Exercise 1: Role matrix**
 
-Thiết kế ma trận quyền cho User, Manager, Tenant Admin và Platform Admin. Chọn ít nhất năm operation và ba loại object. Ghi rõ positive và negative test cho từng quan hệ.
+Design a permission matrix for User, Manager, Tenant Admin, and Platform Admin. Select at least five operations and three object types. Specify positive and negative tests for each relationship.
 
-**Bài tập 2: Kiểm tra BOLA**
+**Exercise 2: BOLA testing**
 
-Trong ứng dụng test, tạo hai user và hai object. Kiểm tra truy cập chéo bằng ID của object khác. Ghi request, response, expected result và cách sửa server-side.
+In a test application, create two users and two objects. Test cross-access using the other object's ID. Record the request, response, expected result, and server-side fix.
 
-**Bài tập 3: Kiểm tra session**
+**Exercise 3: Session testing**
 
-Kiểm tra session ID trước/sau login, logout, password reset và role change. Xác minh session cũ không còn hiệu lực theo policy. Không ghi token thực tế vào evidence.
+Inspect session IDs before/after login, logout, password reset, and role change. Verify old sessions become invalid per policy. Do not record real tokens in evidence.
 
-**Bài tập 4: Kiểm tra API scope**
+**Exercise 4: API scope testing**
 
-Tạo token test có scope khác nhau. Kiểm tra endpoint export, read và admin. Xác minh resource server từ chối token thiếu scope hoặc sai audience.
+Create test tokens with different scopes. Test export, read, and admin endpoints. Verify the resource server rejects tokens lacking scopes or having wrong audiences.
 
-**Bài tập 5: Kiểm tra tenant isolation**
+**Exercise 5: Tenant isolation testing**
 
-Tạo hai tenant và dữ liệu riêng. Kiểm tra detail, list, search, export, cache và signed URL. Chứng minh không có dữ liệu cross-tenant.
+Create two tenants with separate data. Test detail, list, search, export, cache, and signed URLs. Prove no cross-tenant data exposure exists.
 
-**Tiêu chí hoàn thành**
+**Completion criteria**
 
-Người học hoàn thành khi xây dựng được ma trận danh tính/quyền, thực hiện positive và negative test có kiểm soát, phát hiện hoặc loại trừ lỗi object/function/tenant authorization, kiểm tra session/token và lưu bằng chứng đủ để tái hiện.
+Learners complete the module when they can build an identity/permission matrix, execute controlled positive and negative tests, detect or rule out object/function/tenant authorization flaws, verify sessions/tokens, and preserve sufficient evidence for reproduction.
 
-## Thuật ngữ
+## Glossary
 
-- **Authenticated testing:** Kiểm thử bảo mật bằng principal đã xác thực.
-- **Authentication:** Xác minh danh tính của caller.
-- **Authorization:** Quyết định caller được phép thực hiện hành động nào trên tài nguyên nào.
-- **BOLA:** Broken Object Level Authorization, lỗi không kiểm tra quyền truy cập theo object.
-- **IDOR:** Insecure Direct Object Reference, lỗi truy cập object qua tham chiếu trực tiếp mà thiếu kiểm tra quyền.
-- **Privilege escalation:** Nâng quyền vượt phạm vi được cấp.
-- **Horizontal access:** Truy cập tài nguyên của principal cùng cấp khác.
-- **Vertical access:** Truy cập chức năng hoặc tài nguyên cần role cao hơn.
-- **Tenant isolation:** Cô lập dữ liệu và quyền giữa các tenant.
-- **Session fixation:** Tình huống attacker có thể khiến nạn nhân sử dụng session ID đã biết hoặc kiểm soát.
-- **Step-up authentication:** Yêu cầu xác thực tăng cường trước thao tác nhạy cảm.
-- **Bearer token:** Token mà người sở hữu có thể sử dụng để truy cập trong phạm vi token cấp.
+- **Authenticated testing:** Security testing using an authenticated principal.
+- **Authentication:** Verifying the identity of a caller.
+- **Authorization:** Determining which actions a caller may perform on which resources.
+- **BOLA:** Broken Object Level Authorization, failing to verify object-level access permissions.
+- **IDOR:** Insecure Direct Object Reference, accessing objects via direct references without permission checks.
+- **Privilege escalation:** Elevating permissions beyond granted scope.
+- **Horizontal access:** Accessing resources of another principal at the same privilege level.
+- **Vertical access:** Accessing functions or resources requiring a higher role.
+- **Tenant isolation:** Separating data and permissions across tenants.
+- **Session fixation:** A situation where an attacker causes a victim to use a known or attacker-controlled session ID.
+- **Step-up authentication:** Requiring stronger authentication before sensitive operations.
+- **Bearer token:** A token whose holder can use it to access resources within the token's granted scope.
 
-Authenticated testing cho thấy hệ thống bảo vệ dữ liệu và chức năng như thế nào sau khi caller đã đăng nhập. Khi kiểm thử theo ma trận role, object, tenant, token và workflow, nhóm có thể phát hiện các lỗi authorization mà kiểm tra bề mặt công khai không nhìn thấy. Kết quả cần được gắn với bằng chứng, owner và regression test để xác nhận quyền được thực thi nhất quán trong toàn bộ ứng dụng và API.
-
+Authenticated testing reveals how a system protects data and functionality after a caller logs in. By testing across a matrix of roles, objects, tenants, tokens, and workflows, teams can uncover authorization flaws invisible to public-surface checks. Results must be linked to evidence, owners, and regression tests to confirm permissions are enforced consistently across the entire application and API.

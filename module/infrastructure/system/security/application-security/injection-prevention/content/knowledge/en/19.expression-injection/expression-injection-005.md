@@ -1,138 +1,138 @@
-# Template expression: kiểm soát biểu thức trong template để chống Expression Injection
+# Template expression: controlling expressions in templates to prevent Expression Injection
 
-> **Chương:** Expression injection  
+> **Chapter:** Expression injection  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Đề bài:** Template expression — biểu thức trong template engine, cách giữ dữ liệu ngoài ở vai trò dữ liệu thay vì nguồn expression, và kiểm soát quyền khi render/evaluate.
+> **Topic:** Template expression — expressions in template engines, keeping external data in the role of data rather than expression source, and controlling privileges during render/evaluation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **template expression**, phân biệt cú pháp biểu thức, giá trị và context được engine đánh giá.
-2. Nhận biết **expression injection** và **server-side template injection (SSTI)** khi input chưa tin cậy bị đưa vào template/expression source.
-3. Viết code đúng với Python **Jinja2**, Java **Thymeleaf + SpEL** và JavaScript **Handlebars**, dựa trên template cố định và named variables.
-4. Phân biệt đánh giá expression với hiển thị dữ liệu, và nhận diện rủi ro từ object, helper, method, bean và extension functions.
-5. Tránh **double evaluation**, preprocessing, expression string do client chọn và cấu hình biểu thức được lưu rồi thực thi sau.
-6. Thiết kế lựa chọn field/operation thông qua schema, enum, allowlist hoặc một DSL có AST giới hạn.
-7. Kết hợp **output encoding theo ngữ cảnh**, object-level authorization, quota và kiểm thử đầu cuối.
-8. Biết vì sao sandbox của template/expression engine không mặc nhiên tương đương sandbox bảo mật để chạy mã người dùng.
+1. Explain **template expressions**, distinguishing expression syntax, values, and the context evaluated by the engine.
+2. Recognize **expression injection** and **server-side template injection (SSTI)** when untrusted input is placed into template/expression sources.
+3. Write correct code with Python **Jinja2**, Java **Thymeleaf + SpEL**, and JavaScript **Handlebars**, relying on fixed templates and named variables.
+4. Distinguish expression evaluation from data display, and recognize risks from objects, helpers, methods, beans, and extension functions.
+5. Avoid **double evaluation**, preprocessing, client-chosen expression strings, and expression configs stored for later execution.
+6. Design field/operation selection via schemas, enums, allowlists, or a DSL with a bounded AST.
+7. Combine **context-aware output encoding**, object-level authorization, quotas, and end-to-end testing.
+8. Understand why a template/expression engine's sandbox is not inherently equivalent to a security sandbox for running user code.
 
-## 1. Template expression là gì?
+## 1. What is a template expression?
 
-Một template là bản mẫu tạo HTML, email hoặc tài liệu từ **cấu trúc cố định** và **dữ liệu**. Expression là thành phần cú pháp để engine truy cập biến, tính toán, thực hiện điều kiện hoặc dùng các helper đã được cấu hình.
+A template is a blueprint that generates HTML, emails, or documents from **fixed structure** and **data**. An expression is a syntactic construct used by the engine to access variables, compute values, execute conditionals, or invoke configured helpers.
 
-Ví dụ Jinja2:
-
-```html
-<h1>Chào {{ customer_name }}</h1>
-<p>Mã hóa đơn: {{ invoice.code }}</p>
-<p>Trạng thái: {{ invoice.status_text }}</p>
-```
-
-Ở đây `{{ customer_name }}` là template expression. Nó không đơn giản là phép tìm–thay chuỗi không có ngữ nghĩa: engine phân tích tên biến và có thể truy cập thuộc tính trong context.
-
-Một template Thymeleaf trong ứng dụng Spring:
+Jinja2 example:
 
 ```html
-<h1 th:text="${customer.displayName}">Khách hàng</h1>
-<span th:text="${invoice.totalText}">Tổng tiền</span>
+<h1>Hello {{ customer_name }}</h1>
+<p>Invoice code: {{ invoice.code }}</p>
+<p>Status: {{ invoice.status_text }}</p>
 ```
 
-Cú pháp gốc của Thymeleaf ở đây dùng dấu dollar + ngoặc nhọn (`${...}`); trong môi trường tích hợp Spring, expression liên quan có thể được xử lý bởi **Spring Expression Language (SpEL)**. Trong những cấu hình Thymeleaf khác, engine có thể dùng OGNL; không nên coi SpEL và OGNL là cùng một cú pháp hay cùng một tập capability.
+Here `{{ customer_name }}` is a template expression. It is not merely semantic-free string search-and-replace: the engine parses variable names and can access properties in the context.
 
-### Những ranh giới khác nhau
+A Thymeleaf template in a Spring application:
 
-| Thành phần | Ví dụ | Kiểm soát phù hợp |
+```html
+<h1 th:text="${customer.displayName}">Customer</h1>
+<span th:text="${invoice.totalText}">Total</span>
+```
+
+Thymeleaf's native syntax here uses a dollar sign and curly braces (`${...}`); in a Spring-integrated environment, the corresponding expressions may be processed by **Spring Expression Language (SpEL)**. In other Thymeleaf configurations, the engine may use OGNL; SpEL and OGNL should not be assumed to share identical syntax or capabilities.
+
+### Distinct boundaries
+
+| Component | Example | Appropriate control |
 |---|---|---|
-| Template source | `<p>{{ name }}</p>` | Do ứng dụng phát hành, không lấy raw từ client. |
-| Expression syntax | `{{ name }}`, `${profile.name}` | Do developer hoặc DSL giới hạn quyết định. |
-| Tên biến/property | `name`, `profile.name` | Tên cố định/allowlist trong view model. |
-| Giá trị dữ liệu | `"Mai"`, `"{{ 7 * 7 }}"` | Có thể do client gửi; phải giữ là data. |
-| Context của evaluator | Object, map, helper, bean, function | Chỉ cung cấp capability cần thiết. |
-| Output | HTML/email/JSON sau render | Encode đúng sink và kiểm tra quyền. |
+| Template source | `<p>{{ name }}</p>` | Shipped by the application, never taken raw from the client. |
+| Expression syntax | `{{ name }}`, `${profile.name}` | Decided by developer or restricted DSL. |
+| Variable/property names | `name`, `profile.name` | Fixed/allowlisted names in view model. |
+| Data values | `"Mai"`, `"{{ 7 * 7 }}"` | May be client-supplied; must remain data. |
+| Evaluator context | Objects, maps, helpers, beans, functions | Provide only necessary capabilities. |
+| Output | Rendered HTML/email/JSON | Encode appropriately for sink and check permissions. |
 
-**Bất biến chính:** giá trị của `name` thay đổi thì chỉ **giá trị được hiển thị** thay đổi; cấu trúc template và biểu thức mà engine phân tích không được thay đổi.
+**Key invariant:** when the value of `name` changes, only the **displayed value** changes; the template structure and expressions parsed by the engine must never change.
 
-## 2. Cơ chế expression injection
+## 2. Mechanism of expression injection
 
-Một ứng dụng thông thường cho phép người dùng nhập tên khách hàng. Nếu dùng template có tên biến cố định:
+A typical application lets users enter a customer name. When using a template with fixed variable names:
 
 ```python
 template = env.get_template("welcome.html")
 html = template.render(customer_name=raw_customer_name)
 ```
 
-`raw_customer_name` được truyền như một giá trị, **không được compile thành template source**.
+`raw_customer_name` is passed as a value, **not compiled into template source**.
 
-Ngược lại, nếu lập trình viên nối chuỗi input vào nguồn template:
+Conversely, if the programmer concatenates input into the template source:
 
 ```python
-# KHÔNG AN TOÀN: dữ liệu tham gia tạo source của template.
-source = "<h1>Xin chào " + raw_customer_name + "</h1>"
+# UNSAFE: data participates in constructing template source.
+source = "<h1>Hello " + raw_customer_name + "</h1>"
 html = env.from_string(source).render()
 ```
 
-Khi đó engine được yêu cầu phân tích văn bản có nguồn gốc client như template syntax. Một chuỗi trông như Jinja expression có thể được đánh giá thay vì hiển thị như dữ liệu.
+Now the engine is asked to parse client-originated text as template syntax. A string resembling a Jinja expression can be evaluated instead of displayed as data.
 
-### Minh họa ranh giới
+### Illustrating the boundary
 
 ```text
-Giá trị nhập:       {{ 7 * 7 }}
-Bind như string:    {{ 7 * 7 }}  (chỉ là văn bản)
-Compile như source: engine có thể đánh giá thành 49
+Entered value:      {{ 7 * 7 }}
+Bound as string:    {{ 7 * 7 }}  (purely text)
+Compiled as source: engine may evaluate to 49
 ```
 
-Đây là phép thử khái niệm dùng trong môi trường được phép; hành vi thực tế phụ thuộc engine, phiên bản, cấu hình và ngôn ngữ biểu thức. Không suy luận một payload minh họa hoạt động giống nhau trên mọi engine.
+This is a conceptual test used in authorized environments; actual behavior depends on engine, version, configuration, and expression language. Do not infer that an illustrative payload behaves identically across every engine.
 
-### Mô hình luồng dữ liệu
+### Data flow model
 
 ```mermaid
 flowchart TD
     A["Client / file / DB / webhook"] --> B["Parse + validation"]
-    B --> C{"Dữ liệu dùng ở đâu?"}
+    B --> C{"Where is data used?"}
     C -->|Compile expression/template source| D["Expression parser"]
-    D --> E["Có thể gọi helper, method, truy cập object"]
-    E --> F["Rủi ro lộ dữ liệu/side effect/DoS"]
-    C -->|Bind làm giá trị| G["Template cố định từ server"]
+    D --> E["May invoke helpers, methods, access objects"]
+    E --> F["Risk of data exposure/side effects/DoS"]
+    C -->|Bind as value| G["Server-owned fixed template"]
     G --> H["Render + contextual encoding"]
-    H --> I["Chỉ trả dữ liệu được phép"]
+    H --> I["Return only authorized data"]
 ```
 
-**Điểm sai không phải sự tồn tại của biểu thức trong template.** Điểm sai là đã cho nguồn chưa tin cậy quyết định **cú pháp biểu thức được thực thi** hoặc cấp các capability ngoài nhu cầu hiển thị.
+**The flaw is not the existence of expressions in templates.** The flaw is letting an untrusted source dictate **the executed expression syntax** or granting capabilities beyond display needs.
 
-## 3. Expression injection, SSTI và XSS khác nhau ở đâu?
+## 3. How do Expression injection, SSTI, and XSS differ?
 
-| Kiểu vấn đề | Bộ diễn giải bị tác động | Biện pháp chính |
+| Issue type | Affected interpreter | Primary defense |
 |---|---|---|
-| Expression injection | SpEL, OGNL, Jinja expression, EL, MVEL hoặc rule engine | Không evaluate raw input; expression cố định/AST giới hạn. |
-| SSTI | Template parser/evaluator phía server | Template source đáng tin, data binding, giới hạn context. |
-| Code injection | Interpreter/compiler chạy source code | Không chạy input qua `eval`/`exec`, cô lập nếu cần. |
-| XSS | HTML/DOM/JavaScript phía trình duyệt | Output encoding đúng ngữ cảnh, tránh raw HTML và event handlers. |
-| SQL/NoSQL injection | Query text/object/operator | Parameterization và cấu trúc query được kiểm soát. |
-| Prompt injection | Nội dung ngoài bị AI xem như chỉ thị | Tách dữ liệu/chỉ thị, quyền tool/action. |
+| Expression injection | SpEL, OGNL, Jinja expression, EL, MVEL, or rule engine | Do not evaluate raw input; fixed expressions/bounded AST. |
+| SSTI | Server-side template parser/evaluator | Trusted template source, data binding, restricted context. |
+| Code injection | Interpreter/compiler running source code | Do not run input through `eval`/`exec`; isolate if required. |
+| XSS | Browser HTML/DOM/JavaScript | Contextual output encoding, avoid raw HTML and event handlers. |
+| SQL/NoSQL injection | Query text/object/operator | Parameterization and controlled query structure. |
+| Prompt injection | External content treated by AI as instructions | Separate data/instructions, tool/action authorization. |
 
-**SSTI có thể bắt đầu từ expression injection**, nhưng hai thuật ngữ không hoàn toàn đồng nghĩa: expression engine cũng có thể chạy bên ngoài template. Một expression được bind đúng trong template cố định có thể không gây SSTI nhưng kết quả vẫn có thể gây **XSS nếu output được đưa vào HTML sai cách**.
+**SSTI can originate from expression injection**, yet the two terms are not strictly synonymous: expression engines also run outside templates. A properly bound expression in a fixed template may avoid SSTI while its output can still cause **XSS if inserted into HTML improperly**.
 
-HTML escaping giải quyết cách **browser** hiểu output, không ngăn backend expression engine đánh giá một đoạn source chưa tin cậy trước đó.
+HTML escaping addresses how the **browser** interprets output; it does not prevent a backend expression engine from evaluating untrusted source earlier.
 
-## 4. Các đường nguy hiểm cần nhận diện
+## 4. Dangerous paths to recognize
 
-| Tình huống | Anti-pattern | Điểm cần review |
+| Scenario | Anti-pattern | Review point |
 |---|---|---|
-| Biên dịch template string | `env.from_string(req.body.template)` | Client quyết định template source. |
-| Parse SpEL từ request | `parser.parseExpression(rawExpression)` | Dữ liệu trở thành source expression. |
-| Nối chuỗi tạo biểu thức | `"name == '" + input + "'"` | Input có thể phá literal/đổi phép so sánh. |
-| Chọn field tùy ý | `getattr(object, requestedField)` | Đọc property ngoài allowlist. |
-| Chọn helper/method động | `invoke(service, requestedMethod)` | Có thể gọi hành động nhạy cảm. |
-| Template name/include | `get_template(req.query.name)` | Có thể chọn template nội bộ ngoài quyền. |
-| Render lần hai | `from_string(renderedHtml)` | Giá trị lần 1 trở lại thành source lần 2. |
-| Saved expression | `parseExpression(storedRule)` | Second-order injection từ cấu hình đã lưu. |
+| Compiling template strings | `env.from_string(req.body.template)` | Client decides template source. |
+| Parsing SpEL from request | `parser.parseExpression(rawExpression)` | Data becomes expression source. |
+| Concatenating expressions | `"name == '" + input + "'"` | Input can break literals/alter comparisons. |
+| Arbitrary field selection | `getattr(object, requestedField)` | Reads properties outside allowlist. |
+| Dynamic helper/method choice | `invoke(service, requestedMethod)` | May invoke sensitive actions. |
+| Template name/include | `get_template(req.query.name)` | May select unauthorized internal templates. |
+| Second render | `from_string(renderedHtml)` | Pass-1 value becomes pass-2 source. |
+| Saved expression | `parseExpression(storedRule)` | Second-order injection from saved config. |
 
-Không nên gán nhãn mọi expression cố định là nguy hiểm. Ví dụ `{{ total_text }}` trong template đáng tin được cung cấp plain string là cách triển khai bình thường. Rủi ro nằm ở **chuyển input thành ngữ pháp thực thi**.
+Do not label every fixed expression dangerous. For example, `{{ total_text }}` in a trusted template supplied with a plain string is standard practice. The risk lies in **turning input into executable grammar**.
 
-## 5. Jinja2: giữ expression thuộc về file template
+## 5. Jinja2: keep expressions inside template files
 
-### 5.1. Environment cho HTML
+### 5.1. Environment for HTML
 
 ```python
 from jinja2 import Environment, FileSystemLoader
@@ -158,33 +158,33 @@ def render_profile(display_name: str, role_label: str) -> str:
     )
 ```
 
-File `profile.html` do ứng dụng sở hữu:
+Application-owned `profile.html` file:
 
 ```html
 <h1>{{ display_name }}</h1>
-<p>Vai trò: {{ role_label }}</p>
+<p>Role: {{ role_label }}</p>
 ```
 
-`display_name` là **dữ liệu**; `role_label` nên được tính ở backend từ vai trò đã được xác minh thay vì tin nhãn tự khai của client.
+`display_name` is **data**; `role_label` should be computed on the backend from verified roles rather than trusting client-asserted labels.
 
-- `StrictUndefined` giúp phát hiện biến bị thiếu, **không phải sandbox**.
-- `autoescape` dùng để encode output HTML thông thường, không kiểm soát source template hoặc authorization.
-- `FileSystemLoader` không tự chứng minh thư mục an toàn nếu attacker có quyền ghi vào file mẫu.
-- Chỉ cung cấp **view model tối thiểu**, không đưa DB connection, request session hoặc secret vào context.
+- `StrictUndefined` helps detect missing variables; it **is not a sandbox**.
+- `autoescape` encodes standard HTML output, not controlling template source or authorization.
+- `FileSystemLoader` does not make the directory safe if attackers have write access to template files.
+- Supply only a **minimal view model**; never pass DB connections, request sessions, or secrets into the context.
 
-### 5.2. Dữ liệu giống expression vẫn là dữ liệu
+### 5.2. Expression-like data remains data
 
 ```python
-template = env.from_string("<p>{{ name }}</p>")  # source cố định
+template = env.from_string("<p>{{ name }}</p>")  # fixed source
 assert template.render(name="{{ 7 * 7 }}") == "<p>{{ 7 * 7 }}</p>"
 ```
 
-Khi source cố định, giá trị string không tự được parse lại thành expression. Đây là bất biến hữu ích cho unit test.
+When the source is fixed, string values are not re-parsed as expressions. This is a useful invariant for unit tests.
 
-### 5.3. Đừng đưa object mạnh vào context
+### 5.3. Do not pass powerful objects into the context
 
 ```python
-# KHÔNG NÊN: view layer được cấp capability rộng.
+# AVOID: view layer granted broad capabilities.
 template.render(
     database=db_session,
     request=request,
@@ -193,9 +193,9 @@ template.render(
 )
 ```
 
-Một số engine cho phép truy cập property, filter, gọi hàm hoặc helper. Nếu template source bị thay đổi hoặc có biểu thức ngoài dự kiến, context giàu capability làm tăng tác động.
+Some engines permit property access, filters, function calls, or helpers. If template source is altered or contains unintended expressions, a capability-rich context amplifies impact.
 
-Thay thế bằng plain DTO:
+Replace with a plain DTO:
 
 ```python
 template.render(
@@ -205,37 +205,37 @@ template.render(
 )
 ```
 
-DTO nên chứa scalar/list đã chọn; getter phức tạp hoặc proxy vẫn có thể gây side effect khi template đọc property. Truy vấn dữ liệu và kiểm tra quyền nên được thực hiện trước khi render.
+The DTO should hold selected scalars/lists; complex getters or proxies can still trigger side effects when templates read properties. Data queries and permission checks should occur prior to rendering.
 
-## 6. Thymeleaf: cấu trúc template và ngôn ngữ expression
+## 6. Thymeleaf: template structure and expression language
 
-Thymeleaf có nhiều loại standard expressions:
+Thymeleaf offers several standard expression types:
 
-| Cú pháp | Vai trò thường gặp |
+| Syntax | Common role |
 |---|---|
-| `${...}` | Variable expression để đọc model/context. |
-| `*{...}` | Selection expression trên object được chọn. |
+| `${...}` | Variable expression to read model/context. |
+| `*{...}` | Selection expression on selected object. |
 | `#{...}` | Message/i18n expression. |
 | `@{...}` | Link URL expression. |
 | `~{...}` | Fragment expression. |
 
-Với Thymeleaf/Spring, một số variable expressions được xử lý qua **SpEL**. Với cấu hình Thymeleaf không sử dụng Spring integration, evaluator có thể dùng **OGNL**. Các engine/version khác nhau về cú pháp, capability và security restrictions; phải kiểm tra runtime đang triển khai, không giả định mọi expression có quyền tương đương.
+With Thymeleaf/Spring, certain variable expressions are processed via **SpEL**. In Thymeleaf configurations without Spring integration, the evaluator may use **OGNL**. Engines/versions differ in syntax, capabilities, and security restrictions; inspect the deployed runtime rather than assuming equal privileges across all expressions.
 
-### 6.1. Sử dụng `th:text` với view model đã phân quyền
+### 6.1. Using `th:text` with an authorized view model
 
 ```html
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org">
 <body>
-  <h1 th:text="${profile.displayName}">Tên</h1>
-  <p th:text="${profile.roleLabel}">Vai trò</p>
+  <h1 th:text="${profile.displayName}">Name</h1>
+  <p th:text="${profile.roleLabel}">Role</p>
 </body>
 </html>
 ```
 
-Backend tạo một `ProfileView` chỉ chứa field được phép, không cho người gửi tự đặt nội dung expression. Với cách sử dụng thông thường, `th:text` xuất giá trị dưới dạng text đã escape. Trái lại, `th:utext` biểu thị unescaped text và có rủi ro XSS khi đầu vào chưa được sanitize.
+The backend builds a `ProfileView` containing only permitted fields, without letting submitters set expression contents. In typical usage, `th:text` outputs escaped text. By contrast, `th:utext` emits unescaped text and carries XSS risk with unsanitized input.
 
-### 6.2. Sai lầm: parse SpEL do client gửi
+### 6.2. Mistake: parsing client-supplied SpEL
 
 ```java
 import org.springframework.expression.ExpressionParser;
@@ -243,20 +243,20 @@ import org.springframework.expression.spel.standard.SpelExpressionParser;
 
 ExpressionParser parser = new SpelExpressionParser();
 
-// KHÔNG AN TOÀN nếu rawExpression đến từ request/saved config.
+// UNSAFE if rawExpression comes from request/saved config.
 Object result = parser.parseExpression(rawExpression).getValue();
 ```
 
-`parseExpression` biến source string thành cấu trúc expression để đánh giá. Một phương án cũng không an toàn là nối raw input vào string literal của expression:
+`parseExpression` turns a source string into an expression structure for evaluation. Another unsafe pattern is concatenating raw input into an expression string literal:
 
 ```java
 String source = "name == '" + requestName + "'";
 Object result = parser.parseExpression(source).getValue(context);
 ```
 
-Rủi ro phụ thuộc evaluator, root object, method/type/bean resolvers, framework version và cách sử dụng kết quả. Dù expression bị giới hạn, vẫn không có lý do chấp nhận một **ngôn ngữ biểu thức tùy ý** nếu API chỉ cần so sánh một tên.
+Risk depends on the evaluator, root object, method/type/bean resolvers, framework version, and how the result is used. Even if expressions are restricted, there is no reason to accept an **arbitrary expression language** when the API only needs to compare a name.
 
-### 6.3. Khi thật sự cần evaluator, source nên cố định
+### 6.3. When an evaluator is genuinely needed, keep source fixed
 
 ```java
 import org.springframework.expression.Expression;
@@ -281,7 +281,7 @@ public final class ProfileExpressions {
     private static final ExpressionParser PARSER =
         new SpelExpressionParser();
 
-    // Expression source do ứng dụng định nghĩa.
+    // Application-defined expression source.
     private static final Expression NAME =
         PARSER.parseExpression("displayName");
 
@@ -295,13 +295,13 @@ public final class ProfileExpressions {
 }
 ```
 
-`SimpleEvaluationContext` hỗ trợ một tập con SpEL hướng tới binding, hạn chế nhiều tính năng mạnh của `StandardEvaluationContext`, nhưng **không tự biến một expression source chưa tin cậy thành an toàn**. Phải tránh root object có method/getter side effect và không bật thêm capability không cần thiết.
+`SimpleEvaluationContext` supports a binding-oriented subset of SpEL, restricting many powerful features of `StandardEvaluationContext`, yet **it does not turn an untrusted expression source into a safe one**. Avoid root objects with side-effecting methods/getters and do not enable unneeded capabilities.
 
-**Cách đơn giản hơn nếu chỉ cần một field:** `profile.getDisplayName()` trực tiếp, không cần expression engine.
+**Simpler alternative if only one field is needed:** call `profile.getDisplayName()` directly without an expression engine.
 
-## 7. Handlebars: helper cũng là một capability
+## 7. Handlebars: helpers are also a capability
 
-Template cố định:
+Fixed template:
 
 ```html
 <h2>{{ displayName }}</h2>
@@ -314,14 +314,14 @@ JavaScript:
 import Handlebars from "handlebars";
 
 const source = "<h2>{{ displayName }}</h2>";
-const template = Handlebars.compile(source); // source đáng tin
+const template = Handlebars.compile(source); // trusted source
 
 const html = template({ displayName: rawName });
 ```
 
-Trong cách dùng thông thường, biểu thức `{{ value }}` được Handlebars escape HTML; `{{{ value }}}` hoặc helper trả `SafeString` có thể bỏ escaping và gây XSS.
+In standard usage, `{{ value }}` is HTML-escaped by Handlebars; `{{{ value }}}` or helpers returning `SafeString` bypass escaping and can cause XSS.
 
-Helper là function do server đăng ký:
+Helpers are server-registered functions:
 
 ```js
 Handlebars.registerHelper("formatMoney", (value) => {
@@ -329,82 +329,81 @@ Handlebars.registerHelper("formatMoney", (value) => {
 });
 ```
 
-Đừng cho client chọn method/helper source tùy ý, đừng làm helper gọi `eval` trên tham số, và không truyền raw request, database connection hay secret vào context.
+Do not let clients select arbitrary methods/helpers, do not write helpers that call `eval` on arguments, and do not pass raw requests, database connections, or secrets into the context.
 
 ```js
-// KHÔNG AN TOÀN nếu template source được client điều khiển.
+// UNSAFE if template source is client-controlled.
 const t = Handlebars.compile(req.body.templateSource);
 const output = t({ currentUser, services });
 ```
 
-Handlebars, Jinja2 và Thymeleaf có capability/syntax khác nhau; không dùng sự giới hạn của một engine làm bằng chứng rằng **mọi user-authored template** đều có thể chạy trong backend với dữ liệu nhạy cảm.
+Handlebars, Jinja2, and Thymeleaf differ in capabilities/syntax; do not treat one engine's limits as proof that **any user-authored template** can safely run on the backend with sensitive data.
 
+## 8. Double evaluation and expression preprocessing
 
-## 8. Double evaluation và expression preprocessing
+Data can travel through multiple stages. Binding data properly in a first step **does not guarantee** a subsequent step will keep treating it as data.
 
-Dữ liệu có thể đi qua nhiều bước. Một bước đầu tiên bind dữ liệu đúng cách **không bảo đảm** bước sau sẽ tiếp tục coi nó là dữ liệu.
-
-### 8.1. Render lần hai: text trở thành source
+### 8.1. Second render: text becomes source
 
 ```python
-# Lần 1: user_message là giá trị, không phải source.
+# Pass 1: user_message is a value, not source.
 first = env.get_template("message.html").render(
     message=user_message
 )
 
-# KHÔNG AN TOÀN: output chứa user text trở thành source lần 2.
+# UNSAFE: output containing user text becomes source in pass 2.
 second = env.from_string(first).render(
     current_user=current_user,
     internal_config=internal_config,
 )
 ```
 
-Giả sử `message.html` có `<p>{{ message }}</p>`. Ở lần render đầu, dấu phân cách nằm trong `user_message` chỉ là text. Nhưng nếu code gửi **toàn bộ kết quả** vào `from_string` thì engine parse lại biểu thức nằm trong dữ liệu và có thể đánh giá chúng.
+Suppose `message.html` has `<p>{{ message }}</p>`. During the first render, delimiters inside `user_message` are just text. Yet if code feeds the **entire output** into `from_string`, the engine re-parses expressions embedded in the data and can evaluate them.
 
-Biện pháp:
+Mitigations:
 
-1. Render **một lần** với template source cố định.
-2. Với bố cục nhiều tầng, dùng include/layout/macro do **developer kiểm soát**, không compile lại output.
-3. Nếu cần một chuỗi có placeholder cho user chỉnh sửa, dùng **placeholder language giới hạn** chứ không dùng toàn bộ ngôn ngữ template.
-4. Không gọi `renderString` hoặc một expression parser khác trên text đã render.
-5. Dùng test chứng minh input giống syntax của engine vẫn được hiển thị như dữ liệu sau toàn bộ pipeline.
+1. Render **once** with fixed template sources.
+2. For multi-tier layouts, use **developer-controlled** includes/layouts/macros rather than re-compiling output.
+3. If users must edit strings with placeholders, use a **restricted placeholder language** rather than the full template language.
+4. Never call `renderString` or another expression parser on already rendered text.
+5. Add tests verifying engine-syntax-like input still appears as data across the full pipeline.
 
-### 8.2. Preprocessing của một số template engine
+### 8.2. Preprocessing in certain template engines
 
-Một số engine hỗ trợ cú pháp hoặc tính năng **tiền xử lý expression**, tạo ra expression mới từ kết quả evaluation trước. Trong Thymeleaf có cơ chế expression preprocessing theo cú pháp riêng ở một số ngữ cảnh/phiên bản; nếu dữ liệu chưa tin cậy được dùng làm thành phần **source expression ở giai đoạn tiếp theo**, nguy cơ injection tồn tại.
+Some engines support syntax or features for **expression preprocessing**, generating a new expression from the result of a prior evaluation. Thymeleaf includes an expression preprocessing mechanism with distinct syntax in certain contexts/versions; if untrusted data serves as part of the **subsequent expression source**, injection risk arises.
 
-Ví dụ ý tưởng **không gắn với payload khai thác cụ thể**:
+Conceptual example **independent of any specific exploit payload**:
 
 ```text
-Bước 1: đọc một string cấu hình từ nguồn ngoài
-Bước 2: nối string đó thành một expression mới
-Bước 3: parser/evaluator đánh giá expression mới với quyền backend
+Step 1: read a configuration string from an external source
+Step 2: concatenate that string into a new expression
+Step 3: parser/evaluator evaluates the new expression with backend privileges
 ```
 
-Điểm nguy hiểm không phụ thuộc tên hàm. Khi code **evaluate → build expression string → evaluate lần nữa**, dữ liệu ở giữa có thể chuyển vai trò thành cú pháp.
+The danger does not depend on a function name. Whenever code does **evaluate → build expression string → evaluate again**, data in the middle can switch roles into syntax.
 
-Đối với template nguồn tin cậy, dùng variable/property reference tĩnh; không dùng giá trị client để xây một phần expression mới bằng preprocessing hay string concatenation.
+For trusted template sources, use static variable/property references; never use client values to build part of a new expression via preprocessing or string concatenation.
 
-### 8.3. Escape HTML không giải quyết double evaluation
+### 8.3. HTML escaping does not prevent double evaluation
 
-Một string đã được encode cho HTML text node vẫn có thể chứa những ký tự có ý nghĩa với template expression parser. HTML output encoding bảo vệ **browser** chứ không chứng minh an toàn nếu string bị đưa vào **template source** sau đó.
+A string already encoded for an HTML text node can still contain characters meaningful to a template expression parser. HTML output encoding protects the **browser**; it does not make a string safe if passed into **template source** afterward.
 
-Tương tự, Base64 encoding hoặc lưu dữ liệu vào database không cấp quyền cho việc chạy `parseExpression`. Mỗi lần dữ liệu đi vào một interpreter mới phải kiểm tra lại **ngữ cảnh đích**.
+Similarly, Base64 encoding or saving data in a database does not authorize running `parseExpression`. Every time data enters a new interpreter, check the **target context** again.
 
-## 9. Tên field, helper và method là cấu trúc, không phải dữ liệu scalar
+## 9. Field, helper, and method names are structure, not scalar data
 
-Giả sử API cho phép chọn tra cứu theo `email` hoặc `username`. Một thiết kế vội vàng có thể nhận cả tên property từ request rồi nối nó vào expression.
+Suppose an API allows looking up by `email` or `username`. A hasty design might take the property name from the request and concatenate it into an expression.
 
 ```java
-// KHÔNG AN TOÀN: field do client chọn trở thành expression source.
+// UNSAFE: client-chosen field becomes expression source.
 String source = "profile." + requestedField;
 Object result = parser.parseExpression(source)
                       .getValue(context, profile);
 ```
 
-Ngay cả khi backend đã bind value khác đúng cách, `requestedField` vẫn có thể kiểm soát đường truy cập property/expression. Tùy language và cách nối, đây có thể là **expression injection** hoặc **information exposure do field selection sai**.
+Even if the backend binds other values properly, `requestedField` can still control property/expression traversal. Depending on language and concatenation, this can be **expression injection** or **information exposure from improper field selection**.
 
-### 9.1. Chọn giữa các thao tác cố định
+### 9.1. Choosing among fixed operations
 
 ```java
 enum LookupField { EMAIL, USERNAME }
@@ -417,7 +416,7 @@ String readField(ProfileDTO profile, LookupField field) {
 }
 ```
 
-Hoặc nếu thực sự cần một expression engine, chọn giữa **những Expression đã compile từ hằng số**:
+Or if an expression engine is genuinely needed, select among **Expressions compiled from constants**:
 
 ```java
 import java.util.Map;
@@ -432,29 +431,29 @@ Expression expression = allowed.get(validatedField);
 String value = expression.getValue(context, profile, String.class);
 ```
 
-Cách này giữ **source expression** do code server định nghĩa. `validatedField` là enum được parse từ request; các expression không lấy từ raw field name.
+This keeps **expression source** defined by server code. `validatedField` is an enum parsed from the request; expressions are never taken from raw field names.
 
-### 9.2. Không dùng tên method từ client để gọi reflection
+### 9.2. Do not use client method names for reflection
 
 ```java
-// KHÔNG NÊN: tên method do caller điều khiển.
+// AVOID: method name controlled by caller.
 Method method = service.getClass().getMethod(requestedMethod);
 return method.invoke(service);
 ```
 
-Vấn đề không chỉ là parser injection. Caller đang được chọn **hành vi** của service. Nếu cần gọi một tập thao tác, hãy dùng enum/registry và **authorization riêng cho từng action**.
+The issue is not solely parser injection. The caller is selecting **service behavior**. If invoking a set of operations is needed, use an enum/registry and **separate authorization per action**.
 
-Trên Jinja/Handlebars, áp dụng cùng nguyên tắc cho helper name, filter, macro, partial và object property được cho phép. Không tạo một helper chung như “invoke bất kỳ method với tên do client gửi”.
+In Jinja/Handlebars, apply the same rule to allowed helper names, filters, macros, partials, and object properties. Never create a generic helper like "invoke any method by client-supplied name."
 
-### 9.3. Dynamic template path và fragment
+### 9.3. Dynamic template paths and fragments
 
 ```python
-# KHÔNG NÊN: request quyết định template/fragment cần render.
+# AVOID: request decides which template/fragment to render.
 template = env.get_template(request.args["template"])
 html = template.render(**data)
 ```
 
-Hành vi path traversal/loader resolution tùy engine và config. Ngay cả khi loader không cho thoát thư mục, việc được chọn **bất kỳ template nội bộ** có thể đã vượt quyền nghiệp vụ. Dùng allowlist:
+Path traversal/loader resolution behavior depends on engine and config. Even if the loader prevents escaping the directory, selecting **any internal template** can bypass business permissions. Use an allowlist:
 
 ```python
 TEMPLATES = {
@@ -469,19 +468,19 @@ def render_document(kind: str, view_model: dict) -> str:
     return env.get_template(TEMPLATES[kind]).render(**view_model)
 ```
 
-Không đưa nguyên `request.args["template"]` vào loader, không cho client chỉ định include/import/fragment tùy ý.
+Never pass raw `request.args["template"]` to the loader, and never let clients specify arbitrary includes/imports/fragments.
 
-## 10. Khi chức năng thật sự cần expression động: dùng DSL hẹp
+## 10. When features genuinely need dynamic expressions: use a narrow DSL
 
-Một tính năng “quy tắc xét duyệt đơn” có thể cần điều kiện như:
+An "order approval rule" feature may need conditions such as:
 
-- Tổng tiền ít nhất 1.000.000 đồng.
-- Trạng thái bằng `pending`.
-- Đơn hàng thuộc tenant hiện hành.
+- Total amount at least 1,000,000 VND.
+- Status equals `pending`.
+- Order belongs to the current tenant.
 
-Không có nghĩa sản phẩm phải chấp nhận **SpEL, Jinja hoặc JavaScript expression tùy ý**. Hãy thiết kế một **domain-specific language (DSL)** biểu diễn ý định, không cung cấp property access/function call tự do.
+That does not mean the product must accept **arbitrary SpEL, Jinja, or JavaScript expressions**. Design a **domain-specific language (DSL)** expressing intent without granting free-form property access or function calls.
 
-### 10.1. Mô hình điều kiện JSON có schema
+### 10.1. Schema-backed JSON condition model
 
 ```json
 {
@@ -490,7 +489,7 @@ Không có nghĩa sản phẩm phải chấp nhận **SpEL, Jinja hoặc JavaScr
 }
 ```
 
-Ví dụ TypeScript:
+TypeScript example:
 
 ```ts
 import { z } from "zod";
@@ -532,137 +531,136 @@ function matchesRule(
 }
 ```
 
-Đây là một **evaluator nghiệp vụ** với hai trường hợp được định nghĩa sẵn. Không có phần nào lấy raw text từ client rồi gửi vào `parseExpression`, `eval` hoặc template compiler.
+This is a **business evaluator** with two predefined cases. No part takes raw text from the client and passes it to `parseExpression`, `eval`, or a template compiler.
 
-Mã minh họa không bao gồm authentication/permission trên từng đơn hàng; `verifiedTenantId` phải được xác định server-side, và trong ứng dụng cần thêm quyền đọc hoặc đánh giá đơn hàng theo role/owner. Nếu dữ liệu nhiều, cân nhắc dịch rule JSON thành query **parameterized** trên database, không tải mọi order về rồi mới lọc.
+The illustrative code excludes per-order authentication/permissions; `verifiedTenantId` must be established server-side, and real applications must also check read or evaluation permissions on orders per role/owner. For large datasets, consider translating JSON rules into **parameterized** database queries instead of loading all orders before filtering.
 
-### 10.2. AST allowlist cho biểu thức có cú pháp riêng
+### 10.2. AST allowlist for custom-syntax expressions
 
-Nếu UX buộc dùng biểu thức dạng text, hãy định nghĩa grammar nhỏ và dùng parser xây **Abstract Syntax Tree (AST)**.
+If UX demands text-based expressions, define a small grammar and use a parser to build an **Abstract Syntax Tree (AST)**.
 
-Cho phép chẳng hạn:
+Permit, for example:
 
-- Literal số nguyên trong khoảng.
-- Toán tử so sánh `==`, `>=`, `<=` được định nghĩa riêng.
-- Biến đúng tên `totalCents`, `status`.
-- Phép AND/OR tối đa độ sâu cố định.
+- Integer literals within bounds.
+- Custom-defined comparison operators `==`, `>=`, `<=`.
+- Exact variable names `totalCents`, `status`.
+- AND/OR up to a fixed depth.
 
-Không cho phép:
+Disallow:
 
-- Method call, constructor, reflection, import, property traversal tùy ý.
-- Gọi function được tìm theo tên trong object/service.
-- Đọc file, gửi HTTP, truy vấn DB, chạy shell.
-- Vòng lặp/recursion tự do hoặc expression quá dài.
+- Method calls, constructors, reflection, imports, arbitrary property traversal.
+- Calling functions looked up by name on objects/services.
+- Reading files, making HTTP requests, querying DBs, running shells.
+- Unbounded loops/recursion or overly long expressions.
 
-**AST allowlist chỉ an toàn khi evaluator tự triển khai đúng tập node được phép**, không convert AST trở lại thành source rồi gọi `eval` hoặc `SpEL.parseExpression` với quyền rộng.
+**An AST allowlist is safe only when the evaluator implements strictly the allowed node set**, rather than converting the AST back to source and calling `eval` or `SpEL.parseExpression` with broad privileges.
 
-Giới hạn thêm node count, độ sâu, số phép tính, kích thước chuỗi và timeout. Một expression không có I/O vẫn có thể gây **DoS** nếu bị cho chạy phép toán tốn CPU/bộ nhớ.
+Also cap node count, depth, operation count, string length, and timeouts. An expression with zero I/O can still cause **DoS** if allowed to execute CPU- or memory-intensive operations.
 
-### 10.3. Không dùng regex blacklist như một interpreter
+### 10.3. Do not use a regex blacklist as an interpreter
 
-Cấm dấu ngoặc hoặc một số từ khóa “nguy hiểm” không đủ để giới hạn một ngôn ngữ biểu thức phức tạp. Bất kỳ extension, cách viết tương đương, encoding hoặc API phụ trợ nào cũng có thể làm quy tắc blacklist thiếu chính xác.
+Banning brackets or a few "dangerous" keywords is insufficient to constrain a complex expression language. Any extension, equivalent syntax, encoding, or auxiliary API can make blacklist rules inaccurate.
 
-Biện pháp nền tảng là **không nhận cả ngôn ngữ expression** khi sản phẩm chỉ cần vài loại điều kiện nghiệp vụ.
+The foundational measure is **not accepting an entire expression language** when the product only needs a few business condition types.
 
-## 11. Khi cần template do người dùng viết: capability và sandbox
+## 11. When user-written templates are required: capabilities and sandboxes
 
-Một số sản phẩm thực sự cho phép khách hàng viết template/email riêng với if/loop/helper, tức là một hình thức **lập trình có giới hạn**. Lúc đó chỉ binding dữ liệu vào template **không giải quyết** rủi ro template source do người dùng tạo.
+Some products genuinely let customers write custom templates/emails with if/loop/helpers—a form of **restricted programming**. In that case, merely binding data into templates **does not solve** the risk of user-created template sources.
 
-Cần xác định:
+Determine:
 
-- Ai được viết/chỉnh template? Có cần review/approve không?
-- Template được xem những object/field nào?
-- Những helper/filter/extension nào được phép gọi?
-- Có thể include/import tài nguyên hay gọi network không?
-- Template có thể lặp vô hạn, tạo output cực lớn hay vượt tài nguyên không?
-- Ai có quyền chạy template trên dữ liệu của user/tenant khác?
-- Output được đưa tới email/người nhận nào?
+- Who may write/edit templates? Is review/approval required?
+- Which objects/fields may the template view?
+- Which helpers/filters/extensions may be called?
+- Can it include/import resources or make network calls?
+- Can templates loop infinitely, generate huge output, or exceed resource limits?
+- Who is allowed to run templates over another user/tenant's data?
+- To which emails/recipients is output delivered?
 
-### 11.1. Sandbox engine có giới hạn
+### 11.1. Engine sandboxes have limits
 
-Jinja2 có `SandboxedEnvironment` giúp kiểm soát một số thao tác/attribute. Spring SpEL có `SimpleEvaluationContext` với tập tính năng thu hẹp. Các cơ chế này **có phạm vi bảo vệ khác nhau** và không tự trở thành sandbox đầy đủ để chống một chương trình cố tình độc hại.
+Jinja2 provides `SandboxedEnvironment` to control certain operations/attributes. Spring SpEL has `SimpleEvaluationContext` with a narrowed feature set. These mechanisms **have distinct protection scopes** and do not automatically become complete sandboxes against intentionally malicious programs.
 
-Không nên hiểu “bật sandbox” thành cho phép mọi expression/template từ internet chạy trong process chứa DB credential và signing key. Phải review riêng:
+Do not interpret "enable sandbox" as permitting arbitrary internet expressions/templates to run inside a process holding DB credentials and signing keys. Separately review:
 
-- Engine version và bản vá bảo mật.
-- Globals, helper, object và method được cấp.
-- Độ phức tạp của biểu thức, số vòng lặp, output/CPU/RAM.
-- Template loader/include/import, truy cập file hoặc remote resources.
-- Việc render có side effect hoặc tác vụ ngoài như gửi email/PDF.
+- Engine version and security patches.
+- Granted globals, helpers, objects, and methods.
+- Expression complexity, loop counts, output/CPU/RAM.
+- Template loaders/includes/imports, file or remote resource access.
+- Whether rendering causes side effects or external tasks like sending emails/PDFs.
 
-### 11.2. Khi threat model là mã đối phương
+### 11.2. When the threat model is adversarial code
 
-Nếu template language cho phép hành vi đủ mạnh hoặc user-authored logic thực sự có thể chạy như code, nên cân nhắc **worker tách biệt** với:
+If the template language allows sufficiently powerful behavior or user-authored logic genuinely runs like code, consider an **isolated worker** with:
 
-| Ranh giới | Chính sách |
+| Boundary | Policy |
 |---|---|
-| Process/OS identity | User quyền tối thiểu, khác process chính. |
-| File access | Chỉ dữ liệu của job, không mount secret hoặc source backend. |
-| Network | Tắt theo mặc định, hoặc allowlist egress khi cần. |
-| Environment | Không có database credential, signing key hoặc token ngoài scope. |
-| Resources | Timeout, CPU/RAM/disk/process/output quota. |
-| Concurrency | Queue/rate limit theo user/tenant. |
-| Output | Kiểm tra kích thước, format, side effect, ownership trước khi trả. |
-| Lifecycle | Cleanup tệp tạm và worker, không để rò data giữa tenant. |
+| Process/OS identity | Least-privilege user, separate from main process. |
+| File access | Only job data; never mount secrets or backend source. |
+| Network | Disabled by default, or egress allowlist if needed. |
+| Environment | No database credentials, signing keys, or out-of-scope tokens. |
+| Resources | Timeout, CPU/RAM/disk/process/output quotas. |
+| Concurrency | Queue/rate limits per user/tenant. |
+| Output | Validate size, format, side effects, ownership before returning. |
+| Lifecycle | Clean up temp files and workers; prevent cross-tenant data leaks. |
 
-Container không mặc nhiên là ranh giới bảo mật tuyệt đối; cấu hình mount, user, capabilities, network và runtime phải được đánh giá cho mục tiêu **chạy mã chưa tin cậy**.
+Containers are not inherently an absolute security boundary; mounts, users, capabilities, networking, and runtime configuration must be evaluated for **running untrusted code**.
 
-**Đơn giản hóa thiết kế** luôn đáng ưu tiên: nếu sản phẩm chỉ cần chèn một vài placeholder vào email, dùng placeholder registry tĩnh thay vì cho người dùng viết template với biểu thức tùy ý.
+**Simplifying design** always takes priority: if the product only needs to insert a few placeholders into emails, use a static placeholder registry instead of letting users write templates with arbitrary expressions.
 
+## 12. Output encoding: safe expressions are not enough against XSS
 
-## 12. Output encoding: expression an toàn chưa đủ chống XSS
+Fixed expressions and proper variable binding only prevent **external data** from becoming **template source**. When rendering HTML, the browser still interprets output according to context.
 
-Một expression cố định và variable binding đúng chỉ giúp giữ **dữ liệu ngoài** khỏi trở thành **template source**. Khi render HTML, trình duyệt có thể tiếp tục diễn giải đầu ra theo ngữ cảnh.
-
-### 12.1. HTML text node
+### 12.1. HTML text nodes
 
 ```html
 <p>{{ customer_name }}</p>
 ```
 
-Nếu Jinja2 autoescape HTML đúng cách, dữ liệu như `<`, `>` và `&` được biểu diễn thành text phù hợp. Trong Thymeleaf, `th:text` thường dùng escaped text; với Handlebars, `{{value}}` theo cơ chế render thông thường escape HTML.
+If Jinja2 HTML autoescaping is properly active, data like `<`, `>`, and `&` is represented safely as text. In Thymeleaf, `th:text` normally outputs escaped text; in Handlebars, `{{value}}` under standard rendering escapes HTML.
 
-Nhưng **đừng dựa vào điều này nếu đã dùng filter `safe`, `th:utext`, triple braces hoặc helper trả raw HTML**.
+However, **do not rely on this if using the `safe` filter, `th:utext`, triple braces, or helpers returning raw HTML**.
 
-### 12.2. Attribute value cần quote và policy
+### 12.2. Attribute values require quoting and policy
 
 ```html
 <input value="{{ customer_name }}">
 ```
 
-Đặt attribute value trong dấu quote và sử dụng cơ chế escape đúng. Không tự dựng attribute name từ input, không đặt dữ liệu ngoài vào event handler như `onclick` hoặc expression tương đương.
+Wrap attribute values in quotes and apply proper escaping. Never construct attribute names from input, and never place external data inside event handlers such as `onclick` or equivalent expressions.
 
 ```html
-<!-- KHÔNG NÊN: attribute value không được quote. -->
+<!-- AVOID: unquoted attribute value. -->
 <input value={{ customer_name }}>
 ```
 
-Output escaping phải tương ứng **context**. Ngay cả khi string đã được HTML-escape để nằm trong text node, không có nghĩa có thể đặt nó an toàn vào JavaScript, CSS hoặc URL.
+Output escaping must match **context**. Even when a string is HTML-escaped for a text node, it is not necessarily safe inside JavaScript, CSS, or URLs.
 
-### 12.3. URL: HTML escaping không tự kiểm tra scheme
+### 12.3. URLs: HTML escaping does not check schemes
 
 ```html
-<a href="{{ profile_url }}">Trang cá nhân</a>
+<a href="{{ profile_url }}">Profile</a>
 ```
 
-Một URL được HTML-escape vẫn có thể trỏ đến host không mong muốn hoặc dùng scheme không được phép. Backend cần:
+An HTML-escaped URL can still point to an unintended host or use a disallowed scheme. The backend must:
 
-- Tạo đường dẫn nội bộ từ ID đã validate khi có thể.
-- Giới hạn scheme/host/path theo chính sách.
-- Encode từng thành phần URL đúng ngữ cảnh.
-- Escape toàn URL khi đưa vào HTML attribute.
-- Không dùng biến `profile_url` làm căn cứ quyết định quyền mở dữ liệu bên ngoài.
+- Construct internal paths from validated IDs whenever possible.
+- Restrict schemes/hosts/paths by policy.
+- Encode individual URL components per context.
+- Escape the entire URL when placed inside an HTML attribute.
+- Never rely on `profile_url` to decide permission to open external data.
 
-### 12.4. JavaScript inline cần serialization riêng
+### 12.4. Inline JavaScript requires separate serialization
 
 ```html
-<!-- KHÔNG NÊN: HTML escaping không tương đương JS string escaping. -->
+<!-- AVOID: HTML escaping does not equal JS string escaping. -->
 <script>
   const name = "{{ customer_name }}";
 </script>
 ```
 
-Với Jinja2, có thể dùng filter `tojson` theo hợp đồng template engine để serialization phù hợp **script context**:
+In Jinja2, the `tojson` filter can be used per the template engine contract for serialization appropriate to **script context**:
 
 ```html
 <script>
@@ -670,24 +668,24 @@ Với Jinja2, có thể dùng filter `tojson` theo hợp đồng template engine
 </script>
 ```
 
-`public_initial_state` phải là plain data đã validate, không chứa secret; tránh nhầm context script body với HTML attribute. Nếu kiến trúc cho phép, nên trả JSON qua API rồi đưa vào DOM bằng code JavaScript cố định thay vì lồng dữ liệu tùy ý vào inline script.
+`public_initial_state` must be validated plain data containing no secrets; avoid confusing script body context with HTML attributes. Where architecture allows, fetch JSON via an API and populate the DOM with fixed JavaScript rather than embedding arbitrary data in inline scripts.
 
-### 12.5. Expression có thể an toàn về cú pháp nhưng nguy hiểm về hành động
+### 12.5. An expression can be syntactically safe yet dangerous in action
 
-Ví dụ template có expression cố định hiển thị một link `download_url` do server tạo. Nếu server cấp URL download tài liệu khác tenant mà không kiểm tra quyền, template không có injection **vẫn làm lộ dữ liệu**.
+For instance, a template has a fixed expression rendering a server-generated `download_url` link. If the server issues a download URL for another tenant's document without checking permissions, a template free of injection **still leaks data**.
 
-Cần tách hai câu hỏi:
+Separate two questions:
 
-1. Input có trở thành **cú pháp expression** không?
-2. Expression có dùng hoặc trả **dữ liệu/hành động ngoài quyền** không?
+1. Can input become **expression syntax**?
+2. Does the expression use or return **unauthorized data/actions**?
 
-Cả hai đều phải đạt để luồng xử lý an toàn.
+Both must hold for the flow to be safe.
 
-## 13. Authorization và view model tối thiểu
+## 13. Authorization and minimal view models
 
-Ví dụ ứng dụng tạo email biên nhận. Client gửi `invoiceId`, backend lấy dữ liệu và render HTML.
+Suppose an application generates receipt emails. The client sends `invoiceId`, and the backend loads data and renders HTML.
 
-### 13.1. Hợp đồng request
+### 13.1. Request contract
 
 ```json
 {
@@ -696,9 +694,9 @@ Ví dụ ứng dụng tạo email biên nhận. Client gửi `invoiceId`, backen
 }
 ```
 
-`layout` là enum được cho phép; `invoiceId` là UUID nhưng **ID hợp lệ không có nghĩa thuộc quyền người gọi**.
+`layout` is an allowed enum; `invoiceId` is a UUID, yet **a valid ID does not mean it belongs to the caller**.
 
-### 13.2. Validation và DTO trong TypeScript
+### 13.2. Validation and DTO in TypeScript
 
 ```ts
 import { z } from "zod";
@@ -727,7 +725,7 @@ declare function loadAuthorizedInvoice(
 async function prepareView(rawBody: unknown, auth: Auth) {
   const request = Request.parse(rawBody);
 
-  // Hàm phải kiểm tra object-level authorization.
+  // Function must verify object-level authorization.
   const invoice = await loadAuthorizedInvoice(request.invoiceId, auth);
 
   if (invoice.tenantId !== auth.tenantId) {
@@ -742,17 +740,17 @@ async function prepareView(rawBody: unknown, auth: Auth) {
       invoice_code: invoice.code,
       customer_name: invoice.customerName,
       total_text: totalText,
-      // Không có privateNote hoặc cả Invoice entity.
+      // No privateNote or full Invoice entity.
     },
   };
 }
 ```
 
-Đây là mẫu view-model preparation: logic quyền nằm ở service/nguồn dữ liệu, không nằm trong template expression; `privateNote` không được đưa vào context chỉ vì entity có field đó.
+This illustrates view-model preparation: permission logic lives in the service/data layer, not in template expressions; `privateNote` is excluded from the context rather than exposed simply because the entity has that field.
 
-Nếu ứng dụng có yêu cầu tiền tệ thật, cần chuẩn đơn vị tiền và cách làm tròn chính xác; `toLocaleString` ở đây chỉ minh họa formatting.
+If real currency requirements apply, proper currency units and rounding rules are required; `toLocaleString` here merely illustrates formatting.
 
-### 13.3. Chọn template từ registry cố định
+### 13.3. Selecting templates from a fixed registry
 
 ```js
 const TEMPLATES = {
@@ -764,39 +762,39 @@ const { layout, view } = await prepareView(req.body, auth);
 const html = templateEngine.render(TEMPLATES[layout], view);
 ```
 
-`templateEngine.render` là API tổng quát minh họa; khi tích hợp phải dùng đúng thư viện. Các filename nằm trong registry server, không có `templateSource` từ client và không có expression string được tạo động.
+`templateEngine.render` is a generic illustrative API; use the exact library API in integration. Filenames reside in a server registry, with no `templateSource` from clients and no dynamically built expression strings.
 
-**View model tối thiểu là một ranh giới capability.** Không truyền nguyên `req`, `database`, `process.env`, repository, object entity hoặc function có side effect vào template.
+**A minimal view model is a capability boundary.** Never pass raw `req`, `database`, `process.env`, repositories, entity objects, or side-effecting functions into templates.
 
-### 13.4. Điều kiện hiển thị không thay quyền API
+### 13.4. Display conditions do not replace API permissions
 
-Một template có thể chứa:
+A template may contain:
 
 ```html
 {% if can_export %}
-  <a href="/reports/export">Xuất báo cáo</a>
+  <a href="/reports/export">Export report</a>
 {% endif %}
 ```
 
-`can_export` phải được backend tính từ authorization, không lấy nguyên từ body. Quan trọng hơn, endpoint `/reports/export` vẫn phải **kiểm tra quyền khi được gọi**. Ẩn link bằng template không bảo vệ hành động khỏi người dùng tự gửi HTTP request.
+`can_export` must be computed by the backend from authorization, never taken directly from the request body. More importantly, `/reports/export` must still **check permissions when invoked**. Hiding a link in a template does not protect the action from users sending direct HTTP requests.
 
-## 14. Cấu hình expression đã lưu: second-order injection
+## 14. Stored expression configurations: second-order injection
 
-Một hệ thống CMS hoặc rule engine cho phép lưu công thức/điều kiện. Worker chạy sau có thể đọc lại:
+A CMS or rule engine may allow storing formulas/conditions. A worker running later might read them back:
 
 ```java
-// KHÔNG AN TOÀN nếu storedExpression từng do user/đối tác sửa.
+// UNSAFE if storedExpression was ever edited by users/partners.
 String storedExpression = savedRule.getExpression();
 Object decision = spelParser.parseExpression(storedExpression)
                             .getValue(evaluationContext);
 ```
 
-Dữ liệu đang nằm trong database không tự trở nên đáng tin. Đây là ví dụ **second-order expression injection**: payload được lưu ở bước trước, đến lần dùng sau mới đi vào expression evaluator.
+Data sitting in a database does not automatically become trusted. This is an example of **second-order expression injection**: a payload stored earlier enters an expression evaluator on later use.
 
-Một mẫu khác với template engine:
+Another pattern with a template engine:
 
 ```python
-# KHÔNG AN TOÀN: saved message bị chạy như template source.
+# UNSAFE: saved message executed as template source.
 record = saved_messages.get(message_id)
 html = env.from_string(record.body).render(
     internal_user=current_user,
@@ -804,14 +802,14 @@ html = env.from_string(record.body).render(
 )
 ```
 
-Nếu mục tiêu sản phẩm chỉ là cho người dùng nhập **nội dung**, hãy giữ `record.body` như text và bind vào placeholder của template cố định:
+If the product goal is only letting users enter **content**, keep `record.body` as text and bind it to a placeholder in a fixed template:
 
 ```python
 template = env.get_template("message_wrapper.html")
 html = template.render(message_text=record.body)
 ```
 
-### Bản ghi rule lưu dạng cấu trúc có schema
+### Schema-backed structured rule records
 
 ```json
 {
@@ -821,25 +819,25 @@ html = template.render(message_text=record.body)
 }
 ```
 
-Khi worker chạy:
+When the worker runs:
 
-1. Parse/validate **lại** theo schema version hiện hành, không tin cờ “đã validate khi lưu”.
-2. Kiểm tra quyền owner, tenant và người/công việc thực thi **tại thời điểm hiện tại**.
-3. Chuyển rule sang handler/DSL evaluator đã định nghĩa, không compile expression text tùy ý.
-4. Kiểm soát tài nguyên/side effect; không dùng quyền quá rộng của service account làm quyền mặc định cho mọi saved rule.
-5. Ghi audit phù hợp; không log secret, raw source nhạy cảm hoặc output ngoài quyền.
+1. Parse/validate **again** against the current schema version; do not trust a "validated on save" flag.
+2. Verify owner, tenant, and executor permissions **at the current time**.
+3. Dispatch the rule to a defined handler/DSL evaluator rather than compiling arbitrary expression text.
+4. Control resources/side effects; do not grant broad service account privileges as the default for all saved rules.
+5. Record appropriate audit logs; do not log secrets, sensitive raw sources, or unauthorized outputs.
 
-Nếu sản phẩm thật sự bán tính năng **user-authored expression**, phải có chính sách riêng về cú pháp, dữ liệu được cấp, approval/isolation, versioning và quyền chạy; không dùng pipeline render thông thường của backend như một sandbox ngầm.
+If the product genuinely sells a **user-authored expression** feature, maintain dedicated policies for syntax, exposed data, approval/isolation, versioning, and execution privileges; never rely on the backend's regular rendering pipeline as an implicit sandbox.
 
-## 15. Tình huống thực hành: email chăm sóc khách hàng
+## 15. Practice scenario: customer care email
 
-Một hệ thống email có code:
+An email system has the following code:
 
 ```python
 def render_email(request, env):
     name = request.json["name"]
 
-    source = "<h1>Chào " + name + "</h1>"
+    source = "<h1>Hello " + name + "</h1>"
     template = env.from_string(source)
 
     return template.render(
@@ -848,58 +846,58 @@ def render_email(request, env):
     )
 ```
 
-### Câu hỏi
+### Questions
 
-1. Dữ liệu `name` chuyển thành template source ở bước nào?
-2. Vì sao `template.render(current_user=...)` không đủ đảm bảo an toàn khi `source` đã chứa input?
-3. `account_service` trong context làm tăng capability gì?
-4. Bật HTML autoescape có ngăn expression injection từ `source` không?
-5. Nếu giá trị `name` là `{{ 7 * 7 }}`, luồng mong đợi phải xử lý như thế nào?
-6. Cần sửa code thế nào để template source do developer sở hữu?
-7. Khi email có URL profile, chỉ HTML escaping có đủ không?
-8. Nếu email body được lưu trong database rồi job gửi sau, có thể gọi lại `from_string(record.body)` không?
-9. Nếu client chọn template `welcome` hoặc `reminder`, lựa chọn đó được kiểm soát bằng cách nào?
-10. Nếu email được gửi sau khi user bị thu hồi quyền, worker phải làm gì?
+1. At which step does `name` turn into template source?
+2. Why is `template.render(current_user=...)` insufficient for safety once `source` includes input?
+3. What capabilities does `account_service` in the context add?
+4. Does enabling HTML autoescape prevent expression injection from `source`?
+5. If `name` is `{{ 7 * 7 }}`, how should the expected flow handle it?
+6. How must the code be fixed so template source is developer-owned?
+7. If the email includes a profile URL, is HTML escaping alone sufficient?
+8. If the email body is stored in a database and sent later by a job, is calling `from_string(record.body)` acceptable?
+9. If the client selects template `welcome` or `reminder`, how should that selection be controlled?
+10. If an email runs after a user's permissions are revoked, what must the worker do?
 
-### Hướng giải
+### Solution guide
 
-- Không nối `name` thành template source; tạo file `welcome.html` cố định chứa `<h1>Chào {{ customer_name }}</h1>`.
-- Kiểm tra `name` là string và giới hạn độ dài, rồi truyền `template.render(customer_name=name)`.
-- Không truyền service object/secret vào render context; chỉ đưa plain values đã được phép đọc.
-- Cấu hình autoescape HTML đúng cho template, không dùng raw/safe đối với dữ liệu client.
-- Dấu phân cách engine nằm trong `name` phải xuất hiện như **text**, không được đánh giá.
-- Link dùng route server xây từ ID/URL đã kiểm soát, encode đúng HTML attribute context.
-- Saved email body vẫn là dữ liệu, không tự trở thành template source; validate lại quyền người gửi/người nhận.
-- Template type chọn từ enum/registry, không nhận raw file path.
+- Do not concatenate `name` into template source; create a fixed `welcome.html` file containing `<h1>Hello {{ customer_name }}</h1>`.
+- Validate `name` is a string within length limits, then pass `template.render(customer_name=name)`.
+- Do not pass service objects/secrets into the render context; pass only readable plain values.
+- Configure HTML autoescape properly for templates, avoiding `raw`/`safe` on client data.
+- Engine delimiters inside `name` must appear as **text**, never evaluated.
+- Build links via server routes from controlled IDs/URLs, encoded appropriately for HTML attribute context.
+- Saved email bodies remain data, never automatically becoming template source; revalidate sender/recipient permissions.
+- Choose template type from an enum/registry, never accepting raw file paths.
 
-## 16. Ma trận kiểm thử Template expression
+## 16. Template expression test matrix
 
-| Nhóm | Đầu vào/tình huống | Kỳ vọng |
+| Category | Input/scenario | Expected |
 |---|---|---|
-| String bình thường | `"Mai"` | Render đúng một text value. |
-| Dấu phân cách engine | `"{{ 7 * 7 }}"` | Không evaluate lại khi là named variable. |
-| Dấu nháy/ngoặc | `O'Neil`, `(Blue)` | Không đổi expression tree hoặc parse state. |
-| Text trông như code | Chuỗi có method/function syntax | Được giữ như dữ liệu. |
-| HTML markup | Text chứa tag HTML | Text node được HTML-escape; không tạo element. |
-| Attribute value | Text chứa dấu quote | Được escape trong attribute có quote. |
-| JavaScript context | Dữ liệu có ký tự JS/HTML đặc biệt | JSON serialization/JS-safe handling. |
-| URL không được phép | Scheme/host lạ | Bị từ chối hoặc không tạo link ngoài policy. |
-| Raw HTML mode | `th:utext`, `safe`, triple braces | Không dùng với data chưa sanitize. |
-| Raw template source | `req.body.templateSource` | Không được đưa vào compile/from_string. |
-| Expression raw | `req.body.expression` | Không được đưa vào `parseExpression`. |
-| Dynamic property | Field không thuộc allowlist | Bị từ chối, không tạo expression source. |
-| Dynamic method | Chọn tên method/service ngoài policy | Không gọi function ngoài registry. |
-| Unknown helper | Template yêu cầu helper chưa phê duyệt | Lỗi có kiểm soát, không cấp capability tùy ý. |
-| Double render | Render output bị compile lần nữa | Luồng bị cấm hoặc xử lý như data. |
-| Saved rule | Expression cũ chứa syntax engine | Validate lại, không evaluate raw source. |
-| Cross-tenant | User A yêu cầu dữ liệu của B | Không render/đọc object B. |
-| Quyền đã thu hồi | Job cũ chạy sau khi owner mất quyền | Worker kiểm tra lại và từ chối. |
-| Context quá rộng | DB connection, secret, service object | Không được đưa vào template context. |
-| Đầu vào lớn | String/array/template quá dài | Quota/timeout/output cap hoạt động. |
-| Sandbox user template | Nguồn template do user sở hữu | Capability bị giới hạn, không đọc secret hoặc mạng ngoài policy. |
-| Downstream output | HTML đưa sang PDF/email/AI | Bảo vệ theo sink tiếp theo, không re-evaluate source. |
+| Normal string | `"Mai"` | Renders accurately as a text value. |
+| Engine delimiters | `"{{ 7 * 7 }}"` | Not re-evaluated when passed as named variable. |
+| Quotes/brackets | `O'Neil`, `(Blue)` | Does not alter expression tree or parse state. |
+| Code-like text | Strings with method/function syntax | Preserved as data. |
+| HTML markup | Text containing HTML tags | Text node HTML-escaped; no elements created. |
+| Attribute value | Text containing quotes | Escaped inside quoted attribute. |
+| JavaScript context | Data with special JS/HTML chars | JSON serialization/JS-safe handling. |
+| Disallowed URL | Unknown scheme/host | Rejected or no link generated outside policy. |
+| Raw HTML mode | `th:utext`, `safe`, triple braces | Not used on unsanitized data. |
+| Raw template source | `req.body.templateSource` | Rejected from compile/from_string. |
+| Raw expression | `req.body.expression` | Rejected from `parseExpression`. |
+| Dynamic property | Field outside allowlist | Rejected, does not form expression source. |
+| Dynamic method | Method/service name outside policy | Cannot invoke functions outside registry. |
+| Unknown helper | Template requests unapproved helper | Controlled error, no arbitrary capability granted. |
+| Double render | Rendered output compiled again | Flow forbidden or handled strictly as data. |
+| Saved rule | Legacy expression containing engine syntax | Revalidated, raw source not evaluated. |
+| Cross-tenant | User A requests B's data | Does not render/read object B. |
+| Revoked permission | Old job runs after owner loses access | Worker rechecks and rejects. |
+| Over-broad context | DB connection, secret, service object | Never placed in template context. |
+| Large input | Overly long string/array/template | Quotas/timeouts/output caps trigger. |
+| Sandboxed user template | User-owned template source | Capabilities limited; cannot read secrets or violate network policy. |
+| Downstream output | HTML sent to PDF/email/AI | Protected for next sink; source not re-evaluated. |
 
-### 16.1. Unit test: named binding không chạy biểu thức từ dữ liệu
+### 16.1. Unit test: named binding does not execute expressions from data
 
 ```python
 from jinja2 import Environment, select_autoescape
@@ -908,48 +906,47 @@ test_env = Environment(
     autoescape=select_autoescape(default_for_string=True)
 )
 
-template = test_env.from_string("<p>{{ name }}</p>")  # source tĩnh
+template = test_env.from_string("<p>{{ name }}</p>")  # static source
 
 assert template.render(name="Mai") == "<p>Mai</p>"
 assert template.render(name="{{ 7 * 7 }}") == "<p>{{ 7 * 7 }}</p>"
 assert template.render(name="<b>Mai</b>") == "<p>&lt;b&gt;Mai&lt;/b&gt;</p>"
 ```
 
-Test chứng minh giá trị của biến không tự thành source và HTML text được escape trong cấu hình đó. Nó **không tự kiểm tra** quyền, template loader, helper, URL/JS context, double render hoặc sandbox.
+The test proves variable values do not turn into source and HTML text is escaped under that config. It **does not verify** permissions, template loaders, helpers, URL/JS contexts, double rendering, or sandboxes.
 
-### 16.2. Integration test theo từng engine
+### 16.2. Engine-specific integration tests
 
-- Chạy trên **version engine/framework thật** của ứng dụng, không chỉ mock.
-- Với Thymeleaf/SpEL, test đúng tích hợp Spring, evaluation context và cấu hình expression restrictions.
-- Với Jinja2/Handlebars, test các helper/filter/global được cấp và cơ chế escaping thực tế.
-- Instrument những nơi gọi `parseExpression`/`from_string`/`compile` với input động.
-- Gửi request chứa field lạ, kiểu sai, dữ liệu giống expression, chuỗi rất dài và Unicode.
-- Kiểm tra view model không chứa secret hoặc object có quyền.
-- Kiểm tra **output/side effect**, không chỉ mã HTTP; một service có thể trả lỗi sau khi đã gửi email hoặc tạo file.
-- Test dữ liệu hai tenant, quyền theo từng hành động, saved templates và quyền bị thu hồi.
-- Không thử source thực thi nguy hiểm trên production; dùng môi trường kiểm thử cô lập và dữ liệu giả.
+- Run against the application's **actual engine/framework version**, not mocks alone.
+- For Thymeleaf/SpEL, test the real Spring integration, evaluation context, and expression restrictions.
+- For Jinja2/Handlebars, test granted helpers/filters/globals and actual escaping behavior.
+- Instrument places calling `parseExpression`/`from_string`/`compile` with dynamic input.
+- Send requests containing unknown fields, wrong types, expression-like data, very long strings, and Unicode.
+- Verify view models contain no secrets or privileged objects.
+- Check **output/side effects**, not just HTTP status codes; a service might return an error after already sending an email or writing a file.
+- Test data across two tenants, per-action permissions, saved templates, and revoked privileges.
+- Do not test dangerous execution sources in production; use an isolated test environment and synthetic data.
 
-## 17. Checklist code review
+## 17. Code review checklist
 
-- [ ] Đã xác định ngôn ngữ template/expression đang dùng: Jinja2, Thymeleaf/SpEL, OGNL, Handlebars hoặc engine khác, cùng version.
-- [ ] Template source và source expression là cố định/được phê duyệt, không chứa raw request hoặc saved text chưa tin cậy.
-- [ ] Input client chỉ được truyền làm **named values**, không bị nối vào expression syntax hoặc compile lại.
-- [ ] Không có đường double render, expression preprocessing hoặc evaluator thứ hai biến data thành source.
-- [ ] Không gọi `parseExpression(raw)`, `eval(raw)` hay `from_string(raw)` với nguồn ngoài không có chính sách sandbox riêng.
-- [ ] Property, method, function, bean, helper, include và fragment được giới hạn bởi policy/registry.
-- [ ] Nếu cần field/operation động, dùng enum/allowlist hoặc DSL với AST giới hạn.
-- [ ] Runtime validation kiểm tra kiểu, độ dài, enum, schema version và miền giá trị của input/saved rule.
-- [ ] Context chỉ có DTO/plain values và field được phép; không truyền DB, session, secrets hoặc service objects.
-- [ ] Có kiểm tra user/tenant/object authorization độc lập với việc template có render được hay không.
-- [ ] Autoescape bật theo HTML/XML cần thiết; `safe`, `th:utext` và triple braces không dùng cho string chưa sanitize.
-- [ ] Attribute, URL, JavaScript, CSS và rich text được encode/validate theo **ngữ cảnh riêng**.
-- [ ] Khi cho phép user-authored template, đã có giới hạn capability, tài nguyên, quyền và isolation theo threat model.
-- [ ] Có giới hạn thời gian, CPU/RAM, độ dài input/output, loop/depth và concurrency khi cần.
-- [ ] Đã test dấu phân cách engine ở vai trò data, HTML/JS special characters, double render, saved expressions, field/helper lạ.
-- [ ] Đã test quyền chéo tenant, quyền bị thu hồi, logging và side effects khi lỗi.
-- [ ] Output dùng ở SQL/LDAP/HTML/PDF/template/AI khác phải được bảo vệ theo **sink mới**, không coi đã qua template là trusted.
+- [ ] Identified the template/expression language in use: Jinja2, Thymeleaf/SpEL, OGNL, Handlebars, or other engine, along with version.
+- [ ] Template sources and expression sources are fixed/approved, containing no raw requests or untrusted saved text.
+- [ ] Client input is passed solely as **named values**, never concatenated into expression syntax or re-compiled.
+- [ ] No double render, expression preprocessing, or second evaluator path turning data into source.
+- [ ] No calls to `parseExpression(raw)`, `eval(raw)`, or `from_string(raw)` on external sources without a dedicated sandbox policy.
+- [ ] Properties, methods, functions, beans, helpers, includes, and fragments are constrained by policy/registry.
+- [ ] If dynamic fields/operations are needed, enums/allowlists or a DSL with a bounded AST are used.
+- [ ] Runtime validation verifies type, length, enum, schema version, and value bounds of inputs/saved rules.
+- [ ] Context contains only DTOs/plain values and allowed fields; never DB, sessions, secrets, or service objects.
+- [ ] User/tenant/object authorization is enforced independently of whether a template renders.
+- [ ] Autoescape is enabled for HTML/XML as needed; `safe`, `th:utext`, and triple braces are not used on unsanitized strings.
+- [ ] Attributes, URLs, JavaScript, CSS, and rich text are encoded/validated per **their specific context**.
+- [ ] When allowing user-authored templates, capability limits, resources, permissions, and isolation match the threat model.
+- [ ] Timeouts, CPU/RAM, input/output lengths, loops/depth, and concurrency limits exist where needed.
+- [ ] Tests cover engine delimiters as data, HTML/JS special characters, double rendering, saved expressions, and unknown fields/helpers.
+- [ ] Tests cover cross-tenant permissions, revoked permissions, logging, and side effects on errors.
+- [ ] Outputs used in other SQL/LDAP/HTML/PDF/template/AI flows are protected per the **new sink**, never treated as trusted just because they passed through a template.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Template expression là cú pháp mà engine đánh giá, không phải nơi để nối dữ liệu tùy ý thành mã.** Hãy để ứng dụng sở hữu template source và expression, còn input chỉ được truyền dưới dạng **giá trị của named variables** trong một view model tối thiểu. Tránh parse expression raw, dynamic property/method, double render và second-order injection từ cấu hình đã lưu. Khi cần điều kiện động, dùng **DSL/AST allowlist** thay vì một ngôn ngữ expression đầy quyền; khi người dùng thật sự được viết template, cần capability isolation và quota. Cuối cùng, đừng nhầm chống SSTI/expression injection với chống XSS hoặc authorization: output encoding, quyền dữ liệu và kiểm soát side effect là những lớp phòng vệ độc lập.
-
+**Template expressions are syntax evaluated by an engine, not a place to concatenate arbitrary data into code.** Keep template sources and expressions owned by the application, passing input solely as **named variable values** in a minimal view model. Avoid raw expression parsing, dynamic properties/methods, double rendering, and second-order injection from stored configurations. When dynamic conditions are required, use a **DSL/AST allowlist** rather than a full-privilege expression language; when users genuinely author templates, enforce capability isolation and quotas. Finally, do not confuse preventing SSTI/expression injection with preventing XSS or enforcing authorization: output encoding, data permissions, and side-effect controls are independent defense layers.

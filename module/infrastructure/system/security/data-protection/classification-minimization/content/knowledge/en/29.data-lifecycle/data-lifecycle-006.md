@@ -1,261 +1,261 @@
 # Archive data
 
-Trong chương **Data lifecycle** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **archive data** là hoạt động **chuyển dữ liệu ít cần truy cập thường xuyên từ vùng xử lý hoạt động sang một nơi lưu trữ có quản trị**, nhằm giữ lại **đúng phần thông tin cần thiết, trong đúng thời hạn và phạm vi được phép**, với cách truy xuất, bảo vệ, kiểm chứng, hết hạn và xóa có thể vận hành và kiểm toán. Một kho archive không phải “nơi đẩy mọi dữ liệu cũ vào rồi để mãi”: nếu không giới hạn mục đích và vòng đời, archive có thể trở thành bản sao nhạy cảm lớn hơn dữ liệu đang được phục vụ.
+Within the **Data lifecycle** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **archive data** is the activity of **moving infrequently accessed data from active operational processing zones into a governed storage location**, to retain **the exact necessary information, for the exact permitted duration and scope**, with retrievability, protection, verification, expiration, and deletion that are operational and auditable. An archive is not "a dumping ground where old data stays forever": without purpose and lifecycle bounds, an archive can grow into a larger sensitive copy than active operational data.
 
-Trong hệ thống giao hàng, một đơn đã hoàn tất có thể không còn cần xuất hiện trong màn hình vận hành hằng ngày. Tuy nhiên, tổ chức có thể cần giữ lại một số chứng từ, trạng thái và kết quả đối soát cho mục đích đã được duyệt. Điều đó **không tự động đồng nghĩa** phải lưu toàn bộ số điện thoại, địa chỉ chi tiết, ghi chú hỗ trợ, session token hay tất cả log/debug vào kho archive. Ngược lại, nếu một số dữ liệu cần được bảo toàn theo một nghĩa vụ hoặc vụ việc hợp lệ, xóa quá sớm sẽ làm mất khả năng đối soát. Thiết kế archive phải cân đối **data minimization, classification, confidentiality/integrity/availability (C/I/A), nghĩa vụ, retention, khả năng phục hồi và chi phí**.
+In a delivery system, a completed order may no longer need to appear on daily operations screens. However, the organization may need to retain certain receipts, statuses, and reconciliation records for an approved purpose. That **does not automatically imply** saving full phone numbers, detailed street addresses, support notes, session tokens, or all logs/debug traces into the archive. Conversely, if some data must be preserved for a valid obligation or case, deleting too early breaks auditability/reconciliation. Archive design must balance **data minimization, classification, confidentiality/integrity/availability (C/I/A), obligations, retention, recoverability, and cost**.
 
-Bài học này dùng nhãn, trường dữ liệu và thời hạn minh họa. **Không có thời hạn lưu mặc định áp dụng cho mọi doanh nghiệp, quốc gia hoặc loại dữ liệu**. Các quy định, hợp đồng, căn cứ xử lý, quyền và nghĩa vụ cụ thể phải được các đầu mối có thẩm quyền xác minh cho trường hợp thật.
+This lesson uses illustrative labels, fields, and durations. **There is no default retention duration applicable to every enterprise, country, or data type.** Specific regulations, contracts, processing bases, rights, and obligations must be verified by authoritative stakeholders for real cases.
 
-> **Nguyên tắc:** Archive là **một trạng thái của vòng đời dữ liệu**, không phải lý do thu thập thêm hoặc giữ vô hạn. Mỗi đối tượng được archive phải có **mục đích, owner, nhãn, phạm vi trường, trigger chuyển trạng thái, retention clock, điều kiện truy xuất, nguồn gốc, quy tắc xóa và bằng chứng thực thi**.
+> **Principle:** Archiving is **a state in the data lifecycle**, not a reason to collect more or keep indefinitely. Every archived object must have a **purpose, owner, label, field scope, state-transition trigger, retention clock, retrieval conditions, provenance, deletion rules, and execution evidence**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **archive, backup, snapshot, cold storage, retention, legal hold, deletion và records management**.
-2. Xác định các **trạng thái vòng đời**: active, inactive, eligible, archived, on-hold, retrieval, expired và disposed.
-3. Thiết kế **archive eligibility** từ business event, data owner, purpose, label và nghĩa vụ, không chỉ dựa trên “đã cũ”.
-4. Lập **archive inventory và data map** chứa asset ID, field labels, source, recipients, bản sao và lineage.
-5. Chọn **projection tối thiểu** trước archive, tránh sao toàn bảng hoặc toàn payload không cần thiết.
-6. Thiết lập **retention triggers, expiration, hold, review và deletion** theo policy được phê duyệt.
-7. Giải thích bảo mật archive: IAM/ABAC, tenant scope, encryption/KMS, immutability, metadata và logging.
-8. Thiết kế **archive manifest, checksums, integrity verification, schema version và provenance**.
-9. Xử lý **restore, temporary retrieval, replay, rehydration**, kèm tái kiểm tra nhãn, quyền, retention và deletion state.
-10. Phân biệt các lựa chọn lưu trữ nóng/ấm/lạnh với **phân loại nhạy cảm**; một tier rẻ không tự an toàn.
-11. Xây luồng minh họa bằng **SQL, YAML, Java/Spring Boot và Mermaid**, có quyền và idempotency.
-12. Thiết kế kiểm thử failure, disaster recovery, legal hold, data subject requests, cost, performance, monitoring và audit.
+1. Distinguish **archive, backup, snapshot, cold storage, retention, legal hold, deletion, and records management**.
+2. Define **lifecycle states**: active, inactive, eligible, archived, on-hold, retrieval, expired, and disposed.
+3. Design **archive eligibility** from business events, data owners, purposes, labels, and obligations, not merely "old age".
+4. Build an **archive inventory and data map** holding asset IDs, field labels, sources, recipients, copies, and lineage.
+5. Select a **minimal projection** prior to archiving, avoiding copying whole tables or full payloads unnecessarily.
+6. Establish **retention triggers, expiration, holds, reviews, and deletion** per approved policies.
+7. Explain archive security: IAM/ABAC, tenant scope, encryption/KMS, immutability, metadata, and logging.
+8. Design **archive manifests, checksums, integrity verification, schema versions, and provenance**.
+9. Handle **restores, temporary retrieval, replays, and rehydration**, including re-checking labels, permissions, retention, and deletion state.
+10. Distinguish hot/warm/cold storage options from **sensitivity classification**; a cheap tier is not automatically secure.
+11. Build illustrative flows using **SQL, YAML, Java/Spring Boot, and Mermaid**, with authorization and idempotency.
+12. Design tests for failures, disaster recovery, legal holds, data subject requests, cost, performance, monitoring, and audits.
 
-## 2. Archive là gì?
+## 2. What is Archive?
 
-**Archive** là sự tổ chức và chuyển dữ liệu sang một kho/quy trình **ít được sử dụng trong nghiệp vụ hằng ngày** nhưng vẫn có lý do rõ ràng để lưu, tìm, khôi phục hoặc chứng minh tính toàn vẹn trong thời hạn đã duyệt.
+**Archive** is organizing and moving data into a repository/process **infrequently used in daily operations** yet still having a clear reason to store, locate, recover, or prove integrity within an approved duration.
 
-Một hệ thống archive thường có:
+An archive system typically includes:
 
-- **Eligibility rule:** điều kiện bản ghi/tệp được chuyển.
-- **Selection/projection:** dữ liệu thực sự cần lưu.
-- **Archive storage:** lớp lưu và bảo vệ.
-- **Catalog/index:** metadata đủ để tìm mà không đọc mọi raw payload.
-- **Access policy:** ai được yêu cầu đọc hoặc khôi phục.
-- **Integrity evidence:** checksum, version, số lượng bản ghi và chain of custody phù hợp.
-- **Retention/hold engine:** thời hạn, điều kiện dừng/xóa và ngoại lệ có thẩm quyền.
-- **Retrieval workflow:** truy xuất theo purpose, có thời hạn và audit.
-- **Disposition workflow:** xóa/tiêu hủy hoặc chuyển bước tiếp theo, kèm xác minh.
+- **Eligibility rule:** conditions for records/files to transition.
+- **Selection/projection:** data genuinely requiring retention.
+- **Archive storage:** storage and protection layer.
+- **Catalog/index:** metadata sufficient to locate records without reading all raw payloads.
+- **Access policy:** who may request reading or restoring.
+- **Integrity evidence:** checksums, versions, record counts, and appropriate chain of custody.
+- **Retention/hold engine:** durations, pause/delete conditions, and authorized exceptions.
+- **Retrieval workflow:** purpose-bound, time-bounded, audited retrieval.
+- **Disposition workflow:** deleting/destroying or transitioning next, with verification.
 
-### 2.1. Archive không mặc định là bản raw nguyên vẹn
+### 2.1. Archive is not an intact raw copy by default
 
-Nhiều bản ghi có thể được archive dưới dạng **bộ chứng từ tối thiểu**, bản export giảm dữ liệu, hoặc record/document pack đã kiểm soát. Nếu mục đích cần giữ nguyên tính chứng cứ, phải xác định dữ liệu/phương thức bảo toàn cần thiết và giới hạn nơi nhận. Không nên tự biến mọi trường raw thành “bắt buộc giữ”.
+Many records can be archived as a **minimal voucher pack**, reduced-data export, or controlled record/document pack. If the purpose requires preserving evidentiary form, define required data/preservation methods and limit recipients. Never turn every raw field into "mandatory to keep".
 
-### 2.2. Archive không phải data warehouse thứ hai
+### 2.2. Archive is not a second data warehouse
 
-Analytics cần tổng hợp/khai thác thường xuyên, còn archive thường được thiết kế cho tra cứu hiếm, truy xuất có phê duyệt, đối soát hoặc nghĩa vụ. Nếu đội phân tích query archive tự do mỗi ngày, kiến trúc có thể đã sai tầng hoặc quyền.
+Analytics needs frequent aggregation/mining, whereas archives are usually designed for rare lookups, approved retrievals, reconciliation, or obligations. If analysts query the archive freely every day, the architecture may have misplaced tiers or permissions.
 
-### 2.3. Archive vẫn là dữ liệu đang được xử lý/lưu
+### 2.3. Archived data is still stored/processed data
 
-Không hoạt động không có nghĩa hết nhạy cảm. Những bản sao cũ có thể chứa mật khẩu đã vô hiệu, số điện thoại đã đổi, địa chỉ cũ, tài liệu người dùng đã yêu cầu xóa hoặc secret vẫn hiệu lực. Mọi asset archive cần phân loại, kiểm soát và vòng đời.
+Being inactive does not mean non-sensitive. Old copies can hold invalidated passwords, changed phone numbers, old addresses, user documents requested for deletion, or still-valid secrets. Every archived asset needs classification, controls, and a lifecycle.
 
-## 3. So sánh archive, backup, snapshot, retention, legal hold
+## 3. Comparing archive, backup, snapshot, retention, legal hold
 
-| Thuật ngữ | Mục đích chính | Tìm/truy xuất | Thời hạn và xóa | Điều không nên suy ra |
+| Term | Primary purpose | Search/retrieval | Retention and deletion | What not to infer |
 |---|---|---|---|---|
-| **Archive** | Giữ dữ liệu ít dùng có mục đích được duyệt | Có catalog và retrieval workflow | Theo retention/hold của tài sản | Không tự là bản sao toàn bộ nguồn |
-| **Backup** | Khôi phục hệ thống/dữ liệu sau lỗi | Restore theo phạm vi/khả năng backup | Theo backup/rotation và nghĩa vụ áp dụng | Không thay hồ sơ archive dễ tra cứu |
-| **Snapshot** | Ghi trạng thái tại thời điểm | Phụ thuộc platform | Snapshot lifecycle | Không bảo đảm bất biến hoặc thời hạn theo luật |
-| **Cold storage** | Tối ưu chi phí truy xuất hiếm | Có thể chậm/đắt hơn hot tier | Storage tier không tự định retention | “Cold” không nghĩa dữ liệu đã được phép giữ |
-| **Retention policy** | Quyết định giữ bao lâu/vì sao | Áp cho nhiều kho | Đồng hồ/trigger/exception/xóa | Không phải storage mechanism |
-| **Legal/approved hold** | Tạm ngưng disposition trong phạm vi có căn cứ | Hạn chế theo vụ việc/quyền | Review và release có thẩm quyền | Không mở quyền đọc cho mọi admin |
-| **Deletion/disposition** | Kết thúc việc giữ/xử lý theo policy | Không còn phục vụ khi đã xử lý | Theo quy trình và evidence | Không chỉ ẩn khỏi UI |
-| **Records management** | Quản trị hồ sơ, bằng chứng, lịch sử, tiêu hủy | Theo loại hồ sơ | Gắn nghĩa vụ và ownership | Không đồng nghĩa dump mọi database |
+| **Archive** | Keep rarely used data for an approved purpose | Has catalog and retrieval workflow | Per asset's retention/hold | Not automatically a full copy of source |
+| **Backup** | Recover systems/data after failure | Restore per backup scope/capability | Per backup/rotation and applicable obligations | Does not replace easily searchable archive records |
+| **Snapshot** | Capture point-in-time state | Platform-dependent | Snapshot lifecycle | Does not guarantee immutability or legal retention |
+| **Cold storage** | Optimize cost for rare access | May be slower/costlier than hot tier | Storage tier does not define retention | "Cold" does not mean permitted to keep |
+| **Retention policy** | Decides how long/why to keep | Applies across stores | Clocks/triggers/exceptions/deletion | Not a storage mechanism |
+| **Legal/approved hold** | Pause disposition within justified scope | Restricted by case/permissions | Authoritative review and release | Does not open read access to all admins |
+| **Deletion/disposition** | End retention/processing per policy | Unusable once processed | Per workflow and evidence | Not merely hiding from UI |
+| **Records management** | Govern records, evidence, history, destruction | By record class | Bound to obligations and ownership | Does not mean dumping every database |
 
-### 3.1. Backup không thể mặc định làm archive
+### 3.1. Backup cannot act as archive by default
 
-Một backup image có thể khó tìm một record, có bản raw đầy đủ, chứa ACL/label cũ, được rotation theo RPO/RTO và cần restore toàn hệ thống để truy xuất. Archive có thể cần truy xuất chính xác record chứng từ, lineage, trạng thái hold và xóa theo policy.
+A backup image may make finding one record hard, holds full raw data, carries stale ACLs/labels, rotates by RPO/RTO, and requires restoring the whole system to inspect. Archives may need exact voucher lookup, lineage, hold status, and policy-driven deletion.
 
-### 3.2. Archive không thay backup
+### 3.2. Archive does not replace backup
 
-Kho archive có thể bị mất khóa, bị xóa nhầm, corruption hoặc mất vùng. Nếu yêu cầu recovery, vẫn cần chiến lược bảo vệ/bản sao phục hồi cho chính kho archive, không dùng “file đã nằm trên object storage” làm bằng chứng đã có DR.
+An archive store can lose keys, suffer accidental deletion, corruption, or region loss. If recovery is required, you still need a recovery/backup strategy for the archive itself, rather than claiming "files on object storage" proves DR exists.
 
-### 3.3. Retention khác storage lifecycle rule
+### 3.3. Retention differs from storage lifecycle rules
 
-Một cấu hình tiering tự chuyển file từ hot sang cold sau một khoảng thời gian là **storage lifecycle**, chưa chứng minh đủ tính pháp lý/kinh doanh của retention. Cần mapping riêng tới record category, trigger và obligations.
+A tiering rule moving files from hot to cold after a period is **storage lifecycle**, not legal/business justification of retention. Map separately to record categories, triggers, and obligations.
 
-### 3.4. Legal hold không được dùng bừa
+### 3.4. Legal holds must not be used indiscriminately
 
-Một hold hợp lệ có thể tạm ngưng xóa đối với tập records nhất định. Nếu áp hold toàn kho vĩnh viễn không review, data minimization thất bại. Phải có owner, scope, basis, event start/release và audit.
+A valid hold pauses deletion for specific records. Freezing an entire repository permanently without review breaks data minimization. It requires owner, scope, basis, start/release events, and audit.
 
-## 4. Các trạng thái vòng đời một bản ghi
+## 4. Lifecycle states of a record
 
-Mẫu state machine minh họa:
+Illustrative state machine:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Active
-    Active --> Inactive: nghiệp vụ kết thúc
-    Inactive --> Eligible: thỏa điều kiện và policy
-    Eligible --> ArchivePending: tạo job có phê duyệt
+    Active --> Inactive: business task ends
+    Inactive --> Eligible: meets criteria and policy
+    Eligible --> ArchivePending: approved job created
     ArchivePending --> Archived: write, verify, catalog
     ArchivePending --> Inactive: validation failed / retry
-    Archived --> TemporarilyRetrieved: quyền tra cứu hợp lệ
-    TemporarilyRetrieved --> Archived: hết phiên, dọn bản tạm
-    Archived --> Hold: hold được duyệt
-    Hold --> Archived: release và reevaluate retention
-    Archived --> Expired: retention clock hoàn tất
-    Expired --> DispositionReview: kiểm tra nghĩa vụ/hold/copies
+    Archived --> TemporarilyRetrieved: valid lookup permission
+    TemporarilyRetrieved --> Archived: session ends, clean temp copy
+    Archived --> Hold: approved hold
+    Hold --> Archived: release and reevaluate retention
+    Archived --> Expired: retention clock completes
+    Expired --> DispositionReview: check obligations/holds/copies
     DispositionReview --> Disposed: purge + evidence
-    DispositionReview --> Archived: chưa đủ điều kiện
+    DispositionReview --> Archived: conditions not yet met
     Disposed --> [*]
 ~~~
 
-### 4.1. Business state và storage state khác nhau
+### 4.1. Business state differs from storage state
 
-Đơn DELIVERED chưa chắc đã đóng mọi xử lý: có thể còn hoàn tiền, dispute, đối soát. Bản ghi được archive phải xét **record family và trigger** chứ không chỉ một cờ status.
+A DELIVERED order may not have closed all processing: refunds, disputes, or reconciliation may remain. Archived records must inspect **record families and triggers**, not just one status flag.
 
-### 4.2. “Archived” không tự bằng “đã xóa khỏi nguồn”
+### 4.2. "Archived" does not mean "deleted from source"
 
-Có thể phải trải qua copy, verify, commit catalog rồi mới purge bản operational theo policy. Trong giai đoạn song tồn, cả hai bản raw đều cần quyền và retention tạm thời.
+It may require copying, verifying, committing the catalog, and only then purging operational copies per policy. During co-existence, both raw copies need permissions and temporary retention.
 
-### 4.3. “Expired” chưa phải “đã xóa”
+### 4.3. "Expired" is not yet "deleted"
 
-Một record đạt ngày hết hạn có thể còn legal hold hoặc phải xử lý bản sao. State Expired là tín hiệu cần disposition; chỉ đánh dấu Disposed sau khi hành động và xác minh đủ theo quy trình.
+A record reaching its expiry date may still be under legal hold or have copies to handle. The Expired state signals disposition evaluation; mark Disposed only after execution and verification complete per workflow.
 
-### 4.4. Temporary retrieval tạo dữ liệu mới
+### 4.4. Temporary retrieval creates new data
 
-Nếu operator tải file từ cold archive rồi mở trong BI/desktop, xuất hiện bản sao/working data có TTL và quyền riêng. Một retrieval đúng không có nghĩa bản sao đó được giữ vô hạn.
+If an operator downloads a file from cold archive and opens it in BI/desktop, a working copy emerges with its own TTL and permissions. A valid retrieval does not mean that copy may be kept forever.
 
-## 5. Xác định mục đích lưu archive
+## 5. Defining archive retention purposes
 
-Một archive policy tốt bắt đầu bằng **mục đích giữ**; lưu vì “để có thể dùng sau này” thường quá rộng nếu không được đánh giá.
+A sound archive policy starts with the **retention purpose**; storing "in case needed later" is usually overbroad unless evaluated.
 
-Ví dụ mục đích có thể được phê duyệt:
+Examples of approvable purposes:
 
-- Đối soát chứng từ giao dịch hoặc hoàn tất đơn.
-- Giải quyết dispute/complaint trong giới hạn cụ thể.
-- Lưu hồ sơ vận hành/chứng cứ được xác định.
-- Thực hiện nghĩa vụ lưu trữ theo quy định/hợp đồng áp dụng.
-- Bảo toàn bản release/source artifact cho audit được phép.
-- Giữ dấu vết thay đổi policy/label đã phê duyệt.
-- Phục vụ điều tra sự cố trong case/hold có scope.
+- Reconciling transaction vouchers or order fulfillment.
+- Resolving disputes/complaints within specific bounds.
+- Retaining defined operational records/evidence.
+- Fulfilling retention obligations under applicable regulations/contracts.
+- Preserving approved release/source artifacts for permitted audits.
+- Keeping trails of approved policy/label changes.
+- Supporting incident investigations within scoped cases/holds.
 
-### 5.1. Purpose phải đủ cụ thể
+### 5.1. Purpose must be specific enough
 
-“Compliance”, “security” hoặc “business needs” là nhãn quá rộng nếu không xác định asset, phạm vi dữ liệu, trigger, retention, recipients và authority. Một policy “giữ mọi log vì bảo mật” có thể đi ngược minimization.
+"Compliance", "security", or "business needs" are overly broad labels if assets, data scopes, triggers, retention, recipients, and authority are unspecified. A policy to "keep all logs for security" can contradict minimization.
 
-### 5.2. Purpose không tự phát sinh từ kỹ thuật
+### 5.2. Purpose does not arise from technology
 
-Việc object storage rất rẻ hoặc hỗ trợ cold tier không tạo quyền lưu dữ liệu khách thêm nhiều năm. Chọn công nghệ sau khi đã xác định purpose và lifetime.
+Object storage being cheap or offering cold tiers does not create authority to keep customer data for extra years. Pick technology after defining purpose and lifetime.
 
-### 5.3. Phân nhóm record families
+### 5.3. Grouping record families
 
-Một đơn có thể có:
-- Operational contact phục vụ giao hàng.
-- Chứng từ trạng thái/đối soát.
+An order can contain:
+- Operational contacts for delivery.
+- Status/reconciliation vouchers.
 - Payment references.
 - Support notes.
 - Raw debug traces.
 - Fraud/security case evidence.
 
-Các nhóm này **không nhất thiết có cùng retention clock, quyền, nhãn hoặc nhu cầu archive**. Không dùng một bảng orders làm đơn vị giữ mọi field đồng loạt nếu mục đích khác nhau.
+These groups **do not necessarily share the same retention clock, permissions, labels, or archive needs**. Never treat one orders table as a single unit keeping every field together when purposes differ.
 
-## 6. Archive eligibility: khi nào bản ghi được chuyển?
+## 6. Archive eligibility: when does a record transition?
 
-Eligibility phải là **quy tắc nghiệp vụ + retention + scope + integrity**, không phải cron “bản ghi trên 90 ngày”.
+Eligibility must combine **business rules + retention + scope + integrity**, not a cron job for "records older than 90 days".
 
-### 6.1. Tín hiệu thường gặp
+### 6.1. Common signals
 
-- Transaction hoàn tất và bước đối soát cần thiết đã đóng.
-- Không còn workflow active phụ thuộc raw fields.
-- Data owner phê duyệt loại hồ sơ cần archive.
-- Chứng từ/source đã đạt trạng thái cuối phù hợp.
-- Record có label/provenance/schema hợp lệ.
-- Không có migration hoặc data quality issue nghiêm trọng chưa giải quyết.
-- Target tier đáp ứng classification, security, recovery và purpose.
-- Retention clock và legal hold status đã xác định.
+- Transaction completed and required reconciliation steps closed.
+- No active workflow depends on raw fields.
+- Data owner approved the record class for archiving.
+- Source vouchers reached an appropriate final state.
+- Record has valid labels/provenance/schema.
+- No unresolved critical migration or data quality issues.
+- Target tier meets classification, security, recovery, and purpose needs.
+- Retention clock and legal hold status are determined.
 
-### 6.2. Mẫu bảng quyết định
+### 6.2. Sample decision table
 
-| Điều kiện | Ví dụ | Kết quả |
+| Condition | Example | Outcome |
 |---|---|---|
-| Đơn còn active delivery | Chưa giao | Chưa archive theo luồng này |
-| Đã giao nhưng dispute chưa đóng | Có yêu cầu điều tra | Hold/route đúng case policy |
-| Đã đóng + chứng từ đối soát đủ | Hoàn tất nghĩa vụ hoạt động | Đánh giá eligible |
-| Thiếu label của attachment | Unknown | Review trước chuyển/phát hành |
-| Có temporary legal hold hợp lệ | Dữ liệu trong scope case | Chuyển/lưu theo cơ chế hold được duyệt |
-| Không có mục đích giữ contact raw | Chỉ cần status/receipt | Omit/purge raw theo policy |
-| Record đã được xử lý deletion | Không còn được giữ | Không hồi sinh trong archive |
+| Order still in active delivery | Undelivered | Not eligible in this flow |
+| Delivered yet dispute open | Investigation requested | Hold/route to case policy |
+| Closed + reconciliation vouchers complete | Operational duty fulfilled | Evaluate eligible |
+| Attachment missing label | Unknown | Review before transition/release |
+| Valid temporary legal hold | Data in case scope | Transition/store per approved hold mechanism |
+| No purpose to keep raw contact | Only status/receipt needed | Omit/purge raw per policy |
+| Record already deleted | No longer permitted to keep | Do not resurrect in archive |
 
-### 6.3. Eligibility không tạo permission
+### 6.3. Eligibility does not grant permission
 
-Một job chạy với credential quản trị không có nghĩa được truy vấn/copy mọi bản ghi. Archive service cần workload identity, scope, field projection và audit.
+A job running with admin credentials does not automatically gain rights to query/copy every record. Archive services need workload identities, scopes, field projections, and audits.
 
 ### 6.4. Job idempotency
 
-Cron có thể chạy lại hoặc mất mạng giữa chừng. Cần stable recordRef/version, manifest ID, staging state và kiểm chứng trước commit để tránh nhân đôi hồ sơ hoặc xóa nguồn trước khi archive bền vững.
+Cron jobs can rerun or lose network mid-flight. Use stable recordRefs/versions, manifest IDs, staging states, and pre-commit verification to avoid duplicating records or deleting sources before durable archiving.
 
-## 7. Chọn trường tối thiểu trước khi archive
+## 7. Selecting minimal fields before archiving
 
-Data minimization quan trọng nhất **trước khi tạo bản sao lâu dài**.
+Data minimization matters most **before creating long-term copies**.
 
-Một dataset giả lập:
+Simulated dataset:
 
-| Trường nguồn | Nhãn ví dụ | Nhu cầu hoạt động | Có cần trong archive chứng từ? |
+| Source field | Example label | Operational need | Needed in voucher archive? |
 |---|---|---|---|
-| order_ref | Internal | Định vị đơn | Có thể cần |
-| delivery_status_final | Internal | Trạng thái cuối | Có thể cần |
-| completed_at | Internal | Mốc thời gian | Có thể cần |
-| settlement_ref | Confidential theo rubric | Đối soát | Theo mục đích |
-| recipient_phone | Confidential | Liên lạc | Thường không cần sau giao hàng, tùy nghĩa vụ |
-| full_shipping_address | Confidential | Giao hàng | Có thể chỉ cần khu vực hoặc chứng từ đã duyệt |
-| support_free_text | Unknown/mixed | Hỗ trợ | Không tự mang sang archive chung |
-| payment_credential | Restricted | Xử lý an toàn riêng | Không đưa vào archive chứng từ thông thường |
-| raw_http_payload | Potentially sensitive | Debug tạm | Thường không cần |
-| final_receipt_ref | Theo hồ sơ | Chứng minh hoàn tất | Cần nếu policy yêu cầu |
+| order_ref | Internal | Locate order | Possibly needed |
+| delivery_status_final | Internal | Final state | Possibly needed |
+| completed_at | Internal | Timestamp | Possibly needed |
+| settlement_ref | Confidential per rubric | Reconciliation | Per purpose |
+| recipient_phone | Confidential | Communication | Usually unneeded post-delivery, depends on obligations |
+| full_shipping_address | Confidential | Delivery | Possibly only region or approved voucher |
+| support_free_text | Unknown/mixed | Support | Do not carry automatically into general archive |
+| payment_credential | Restricted | Isolated secure handling | Exclude from ordinary voucher archive |
+| raw_http_payload | Potentially sensitive | Temp debugging | Usually unneeded |
+| final_receipt_ref | Per record class | Proof of completion | Needed if policy requires |
 
-### 7.1. Projection thay vì SELECT *
+### 7.1. Projection instead of SELECT *
 
-Một archive package phục vụ đối soát có thể chỉ cần orderRef, final state, timestamp, authorized settlement reference và evidenceRef. Không sao raw contact từ operational table nếu không cần.
+An archive package for reconciliation may only need orderRef, final state, timestamp, authorized settlement reference, and evidenceRef. Do not copy raw contacts from operational tables unnecessarily.
 
-### 7.2. Tách tệp có nghĩa vụ khác
+### 7.2. Separate files with differing obligations
 
-Nếu support case cần giữ ghi chú điều tra trong thời hạn được duyệt, đặt trong case archive có access/hold riêng. Đừng trộn trong mọi order archive rồi mở cho nhân viên Finance.
+If a support case needs investigation notes retained for an approved period, place them in a case archive with separate access/holds. Do not mix them into every order archive opened to Finance staff.
 
-### 7.3. Hash/masked không tự vô danh
+### 7.3. Hashed/masked is not automatically anonymous
 
-Một orderRef, masked phone hoặc HMAC reference vẫn có thể liên kết tới cá nhân theo các nguồn khác. Đánh giá label và retention riêng; không tự coi Public.
+An orderRef, masked phone, or HMAC reference can still link to individuals via other sources. Assess labels and retention separately; never assume Public.
 
-### 7.4. Retention rule phải áp cả field, document và copy
+### 7.4. Retention rules must apply across fields, documents, and copies
 
-Một table-level policy duy nhất có thể giữ lâu cả những field không còn purpose. Nếu hệ thống không thể xóa theo field trong archive, cân nhắc **đóng gói tách record families** để có thể dispose đúng hạn.
+A single table-level policy can keep fields long after their purpose ends. If the system cannot delete individual fields inside an archive, consider **packaging record families separately** so they can dispose on schedule.
 
-## 8. Data classification và nhãn trong archive
+## 8. Data classification and labels in the archive
 
-Archive phải giữ **effective label hoặc metadata đủ để áp chính sách hiện hành**, không chỉ raw bytes.
+Archives must preserve **effective labels or metadata sufficient to enforce current policies**, not just raw bytes.
 
-### 8.1. Bảo vệ theo C/I/A
+### 8.1. Protection across C/I/A
 
-- **Confidentiality:** ai được xem raw record/chứng từ, cách chia sẻ và encryption.
-- **Integrity:** dữ liệu lưu phải được kiểm tra checksum/provenance, không sửa ngầm.
-- **Availability:** dữ liệu cần có khi được phép truy xuất; tier cold có retrieval delay và recovery policy.
+- **Confidentiality:** who can view raw records/vouchers, sharing limits, and encryption.
+- **Integrity:** stored data verified via checksums/provenance, preventing silent alteration.
+- **Availability:** data available when retrieval is authorized; cold tiers carry retrieval delays and recovery policies.
 
-### 8.2. Compartment và purpose
+### 8.2. Compartments and purpose
 
-Một bản lưu Restricted thuộc compartment fraud không tự mở cho bất cứ ai có “clearance cao”. Need-to-know, case assignment, purpose và legal constraints vẫn có hiệu lực.
+A Restricted record in a fraud compartment does not automatically open to anyone with "high clearance". Need-to-know, case assignment, purpose, and legal constraints still apply.
 
-### 8.3. Label inheritance và thay đổi nhãn
+### 8.3. Label inheritance and label changes
 
-Khi nguồn được nâng nhãn, bản archive và các exports có thể cần review lại. Khi output đã giảm dữ liệu, có thể đánh giá label mới cho output nhưng không tự hạ nguồn vì đã bỏ một field.
+When a source upgrades labels, archive copies and exports may need re-review. When an output has reduced data, evaluate a fresh label for the output without downgrading the source just because a field was dropped.
 
-### 8.4. Nhãn Unknown
+### 8.4. Unknown labels
 
-Một file attachment chưa được phân loại không nên chuyển vào khu vực truy cập rộng chỉ vì cũ. Đánh dấu Unknown/Review và baseline bảo thủ theo policy.
+An unclassified attachment must not move into broad-access storage merely because it is old. Mark Unknown/Review and apply conservative baseline controls per policy.
 
-### 8.5. Quyền đọc archive khác quyền quản trị storage
+### 8.5. Archive read rights differ from storage admin rights
 
-Một operator có thể quản trị bucket, jobs và recovery mà không có nhiệm vụ đọc bản rõ khách hàng. Tách roles/keys và dùng break-glass phù hợp khi cần truy xuất nội dung.
+An operator can manage buckets, jobs, and recovery without having a duty to read customer plaintext. Separate roles/keys and use appropriate break-glass when content access is required.
 
-## 9. Cấu trúc archive package và catalog
+## 9. Archive package and catalog structure
 
-Một archive tốt không phải tập file đặt tên tùy ý, mà có **catalog và manifest** hỗ trợ tìm, kiểm chứng, hết hạn và xóa.
+A good archive is not arbitrarily named files, but has a **catalog and manifest** supporting lookup, verification, expiration, and deletion.
 
-Ví dụ cấu trúc logic:
+Example logical structure:
 
 ~~~text
 archive-domain/
@@ -278,23 +278,23 @@ archive-domain/
   deletionState: active
 ~~~
 
-### 9.1. Catalog tránh mở raw để tìm dữ liệu
+### 9.1. Catalogs avoid opening raw data to search
 
-Một reviewer có thể cần tìm hồ sơ theo business key được kiểm soát. Catalog nên chứa **tham chiếu tối thiểu hoặc index được bảo vệ**, không sao toàn số điện thoại/tên vào bảng search công khai.
+A reviewer may need to locate records by controlled business keys. Catalogs should store **minimal references or protected indexes**, avoiding copying full phone numbers/names into broadly searchable tables.
 
-### 9.2. Manifest và payload phải liên kết an toàn
+### 9.2. Manifests and payloads must link securely
 
-Manifest nên ghi hash/checksum của payload, version, size, format, số bản ghi khi phù hợp và location ref. Không ghi secret/PII raw vào object key hoặc metadata được gửi ra nhiều logs.
+Manifests should record payload hash/checksum, version, size, format, record count where appropriate, and location ref. Never put raw secrets/PII in object keys or widely logged metadata.
 
-### 9.3. Metadata cũng có classification
+### 9.3. Metadata also has classification
 
-Object key tên customer-fullname-phone-... hoặc tags chứa email có thể lộ dữ liệu qua storage console và audit. Dùng opaque IDs và quyền cho catalog.
+Object keys named customer-fullname-phone-... or tags holding emails can leak data through storage consoles and audits. Use opaque IDs and access controls for catalogs.
 
 ### 9.4. Referential integrity
 
-Nếu archive nhiều tệp trong một case, cần manifest liệt kê quan hệ và trạng thái hoàn tất. Một payload lẻ không được xem là đã archive đầy đủ nếu thiếu chứng từ bắt buộc.
+If archiving multiple files in one case, maintain a manifest listing relationships and completion status. A single payload is not considered fully archived if mandatory vouchers are missing.
 
-## 10. Kiến trúc luồng archive an toàn
+## 10. Secure archive flow architecture
 
 ~~~mermaid
 flowchart TD
@@ -320,55 +320,55 @@ flowchart TD
     T --> U["Delete or resolve hold with evidence"]
 ~~~
 
-### 10.1. Commit không đồng nghĩa chuyển thành công nếu chưa verify
+### 10.1. Commit does not mean successful transition until verified
 
-Trước khi xóa nguồn cần có **bằng chứng đã ghi, checksum đúng, manifest đủ, metadata trùng scope, khả năng đọc/khôi phục tương ứng**. Không xóa sau mỗi upload HTTP 200 mà không kiểm tra tính đầy đủ.
+Before deleting the source, obtain **evidence of write, valid checksum, complete manifest, scope-matching metadata, and corresponding readability/recoverability**. Never delete solely after an HTTP 200 upload response without checking completeness.
 
-### 10.2. Không giữ hai bản raw lâu hơn cần thiết
+### 10.2. Do not keep two raw copies longer than necessary
 
-Khi archive thành công và có quyền purge nguồn, vận hành cần thực hiện purge theo policy thay vì để cả operational và archive tồn tại vô hạn. Thời gian song tồn phải rõ.
+Once archiving succeeds and source purge is permitted, execute the purge per policy rather than leaving both operational and archive copies alive indefinitely. Co-existence windows must be explicit.
 
-### 10.3. Transaction vượt hai kho không đơn giản
+### 10.3. Transactions spanning two stores are non-trivial
 
-SQL DB và object storage thường không có một transaction chung. Dùng workflow state/idempotent steps và reconciliation, không giả định atomic move giữa hai hệ thống.
+SQL DBs and object storage generally lack a shared transaction. Use workflow state/idempotent steps and reconciliation rather than assuming atomic moves across systems.
 
-### 10.4. Reconciliation là bắt buộc
+### 10.4. Reconciliation is mandatory
 
-Định kỳ so sánh records eligible, staged, archived, cataloged, verified, source-purged và expired. Các bản ghi “staging forever” là bản sao chưa được quản lý.
+Periodically compare eligible, staged, archived, cataloged, verified, source-purged, and expired records. Records stuck "staging forever" are unmanaged copies.
 
-## 11. Chọn nơi lưu trữ: hot, warm, cold và offline
+## 11. Selecting storage: hot, warm, cold, and offline
 
-Tầng lưu trữ thường phân biệt theo **tần suất truy xuất, latency, throughput, chi phí và giới hạn kỹ thuật**; không đồng nghĩa classification.
+Storage tiers typically differ by **access frequency, latency, throughput, cost, and technical limits**; they do not equate to classification.
 
-| Tầng | Đặc điểm khái quát | Bài toán phù hợp | Nguy cơ/điều cần đo |
+| Tier | General characteristics | Suitable problems | Risks/metrics to watch |
 |---|---|---|---|
-| Hot | Truy xuất nhanh, phục vụ thường xuyên | Operational hoặc hồ sơ còn sử dụng | Giữ raw quá lâu |
-| Warm | Truy xuất ít nhưng nhanh vừa | Case/đối soát định kỳ | Permission creep |
-| Cold | Truy xuất hiếm; có thể có restore delay/cost | Archive ít cần đọc | Không đạt yêu cầu nghiệp vụ khi cần gấp |
-| Offline/air-gapped | Tách khỏi một số kênh truy cập | Tình huống recovery/bảo vệ đặc biệt | Quản lý media/key/retrieval phức tạp |
-| Immutable/WORM-capable | Hạn chế thay/xóa trong khoảng được cấu hình | Bằng chứng/hồ sơ cần chống sửa | Có thể xung đột nhu cầu xóa nếu thiết kế sai |
+| Hot | Fast access, frequent serving | Operational or active records | Keeping raw too long |
+| Warm | Infrequent yet moderately fast access | Periodic cases/reconciliation | Permission creep |
+| Cold | Rare access; may carry restore delays/fees | Rarely read archives | Fails urgent business deadlines |
+| Offline/air-gapped | Isolated from certain access paths | Special recovery/protection cases | Complex media/key/retrieval management |
+| Immutable/WORM-capable | Restricts edits/deletes for configured duration | Tamper-resistant evidence/records | Can conflict with deletion needs if misdesigned |
 
-### 11.1. Storage tier không là retention
+### 11.1. Storage tier is not retention
 
-Chuyển file vào cold tier không ngăn dữ liệu bị truy cập trái quyền nếu ACL rộng. Và nó không tạo lý do giữ file thêm 5 năm.
+Moving files to a cold tier does not prevent unauthorized access if ACLs are wide. Nor does it justify keeping files for 5 more years.
 
-### 11.2. Tham số cần đo
+### 11.2. Parameters to measure
 
-Retrieval lead time, tần suất truy xuất, restore fee, minimum storage duration nếu nền tảng áp dụng, egress, redundancy, region/location, durability và availability cam kết, media refresh và key lifecycle.
+Retrieval lead time, access frequency, restore fees, minimum storage durations if platform-enforced, egress, redundancy, region/location, durability and availability commitments, media refresh, and key lifecycle.
 
-### 11.3. Không hard-code giá dịch vụ
+### 11.3. Do not hardcode service pricing
 
-Chi phí thay đổi theo thời gian/region/provider. Thiết kế mô hình chi phí bằng thông số thực ở môi trường dùng; tránh coi một mức giá hoặc tier name là thông số vĩnh viễn.
+Pricing changes over time/regions/providers. Model costs using real environmental parameters; avoid treating one price or tier name as permanent.
 
-### 11.4. Cold không có nghĩa backup
+### 11.4. Cold does not mean backup
 
-Nếu archive bị hỏng hoặc object key bị mất mà không có cơ chế recovery, chỉ ở cold tier không cứu được dữ liệu. Cần DR/restore tests cho kho archive.
+If an archive corrupts or loses its object key without recovery mechanisms, being in a cold tier will not save the data. DR/restore tests for the archive store are required.
 
-## 12. Mô hình retention cho dữ liệu archive
+## 12. Retention model for archived data
 
-Retention nên được xác định bằng **record category + purpose + trigger + duration + exception/hold + disposition action**, với mapping tới nơi dữ liệu thực sự tồn tại.
+Retention should be specified by **record category + purpose + trigger + duration + exceptions/holds + disposition action**, mapped to where data actually lives.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Record category: completed-order-evidence
@@ -380,31 +380,31 @@ Disposition: delete payload + indexes/copies as applicable
 Evidence: job state, verification, approval references
 ~~~
 
-### 12.1. Không bịa con số từ nhãn
+### 12.1. Do not invent numbers from labels
 
-CONFIDENTIAL hoặc RESTRICTED là nhãn bảo vệ, **không tự xác định 30 ngày, 1 năm hay 7 năm**. Retention có thể khác giữa business records, support notes và logs theo mục đích/nghĩa vụ.
+CONFIDENTIAL or RESTRICTED are protection labels; **they do not determine 30 days, 1 year, or 7 years**. Retention may differ across business records, support notes, and logs by purpose/obligation.
 
-### 12.2. Business event trigger khác creation date
+### 12.2. Business event triggers differ from creation date
 
-Nếu hồ sơ phải giữ từ ngày dispute đóng, tính từ thời điểm order created có thể xóa sớm. Cần chọn trigger theo loại hồ sơ được phê duyệt.
+If a record must be kept from dispute closure date, counting from order creation risks premature deletion. Pick triggers per approved record class.
 
-### 12.3. Đồng hồ retention phải xác định nhất quán
+### 12.3. Retention clocks must be consistent
 
-Lưu timestamp có timezone, định nghĩa event source, xử lý backfill, clock skew, late events, sửa trạng thái và policy version. Tránh lệch một ngày do timezone hoặc daylight saving khi dữ liệu xuyên vùng.
+Store timestamps with timezones, define event sources, and handle backfills, clock skew, late events, status corrections, and policy versions. Avoid off-by-one-day drift from timezones or daylight saving across regions.
 
-### 12.4. Điều kiện giữ nhiều lý do
+### 12.4. Holding for multiple reasons
 
-Một object có thể thuộc nhiều retention obligations. Phải định nghĩa chính sách giải quyết xung đột bởi authority phù hợp; không lấy max(duration) máy móc khi có yêu cầu xóa hoặc hold phức tạp.
+An object may fall under multiple retention obligations. Define conflict resolution policies by appropriate authority rather than mechanically taking max(duration) when complex deletion requests or holds exist.
 
-### 12.5. Hết hạn chưa xóa ngay trong mọi trường hợp
+### 12.5. Expiration does not trigger instant deletion in every case
 
-Có thể có grace/review workflow theo chính sách, nhưng mọi trì hoãn phải có lý do, owner và giới hạn rõ, không tạo “pending deletion” vô hạn.
+Grace/review workflows may exist per policy, yet every delay needs a reason, owner, and clear limit, preventing indefinite "pending deletion".
 
-## 13. Legal hold, điều tra và eDiscovery
+## 13. Legal holds, investigations, and eDiscovery
 
-**Hold** là tình huống ngoại lệ được phê duyệt để bảo toàn những records có liên quan trong khoảng cần thiết, theo cơ sở/tiến trình cụ thể.
+A **hold** is an approved exception preserving relevant records for a required period under a specific basis/proceeding.
 
-### 13.1. Một hold record cần gì?
+### 13.1. What a hold record needs
 
 ~~~yaml
 hold_ref: HOLD-SYNTHETIC-2048
@@ -423,130 +423,130 @@ access_profile: scoped_evidence_team
 audit: required
 ~~~
 
-Một yêu cầu hold chưa phê duyệt không tự là căn cứ giữ/đọc vô hạn; trong trường hợp thực, quy trình pháp lý/điều tra được đánh giá theo thẩm quyền phù hợp.
+An unapproved hold request is not grounds for indefinite retention/reading; in real cases, legal/investigative workflows are assessed under proper authority.
 
-### 13.2. Hold không tạo quyền đọc đại trà
+### 13.2. Holds do not grant blanket read permissions
 
-Một hold có thể làm tạm dừng disposition nhưng chỉ những người cần cho case mới có quyền truy xuất. Storage admin vẫn phải qua cơ chế riêng nếu cần đọc nội dung.
+A hold pauses disposition yet only case-relevant personnel gain retrieval rights. Storage admins still require separate mechanisms if content reading is needed.
 
-### 13.3. Release hold cần review retention lại
+### 13.3. Releasing holds requires re-evaluating retention
 
-Khi hold hết hiệu lực, không tự chuyển tất cả records sang Active. Đánh giá lại expiration/deletion state và nghĩa vụ khác; một số records có thể đã quá hạn phải đưa vào disposition workflow.
+When a hold expires, do not return all records to Active automatically. Reassess expiration/deletion states and other obligations; some records may already be overdue for disposition.
 
-### 13.4. Immutability không tự là legal compliance
+### 13.4. Immutability does not equal legal compliance
 
-WORM/Object Lock có thể hỗ trợ bảo toàn nhưng không xác định phạm vi, lý do, người duyệt hoặc lúc kết thúc hold. Cần policy governance và chứng cứ thực thi.
+WORM/Object Lock aids preservation yet does not record scope, justification, approvers, or hold end. Policy governance and execution evidence remain necessary.
 
-## 14. WORM, object lock và khả năng bất biến
+## 14. WORM, object locks, and immutability
 
-**Write Once Read Many (WORM)** và cơ chế object retention/immutability có thể hạn chế sửa/xóa một version trong khoảng nhất định. Chúng có ích trong một số hồ sơ cần bảo toàn tính toàn vẹn, nhưng **có thể gây khó cho việc xóa dữ liệu sai hoặc hết mục đích**.
+**Write Once Read Many (WORM)** and object retention/immutability mechanisms restrict modifying/deleting a version for a configured interval. They help preserve integrity for certain records, yet **can complicate deleting erroneous or expired data**.
 
-### 14.1. Phân biệt tính năng nền tảng
+### 14.1. Distinguish platform features
 
-- **Versioning** giữ các phiên bản object; không tự chặn xóa đúng quyền.
-- **Immutability/Object Lock** có thể chặn sửa/xóa theo thời hạn/chế độ.
-- **Legal hold flags** ở một số hệ thống có thể giữ object bất kể lịch calendar cho tới khi được gỡ.
-- **Replication** tăng bản sao, không tự đồng bộ trạng thái xóa hoặc hold như mong muốn.
-- **Encryption** bảo vệ nội dung, không tự chặn deletion/overwrite.
+- **Versioning** keeps object versions; does not block authorized deletion.
+- **Immutability/Object Lock** can block edits/deletes by duration/mode.
+- **Legal hold flags** in some systems retain objects indefinitely regardless of calendar until removed.
+- **Replication** adds copies; does not automatically sync delete or hold states as assumed.
+- **Encryption** protects content; does not prevent deletion/overwrites.
 
-Ngữ nghĩa chính xác, quyền thay đổi retention/hold và khả năng bypass phụ thuộc sản phẩm/chế độ/phiên bản; phải test công cụ thực.
+Exact semantics, authority to alter retention/holds, and bypass capabilities depend on product/mode/version; test real tooling.
 
-### 14.2. Không dùng immutable tier cho mọi data mặc định
+### 14.2. Do not use immutable tiers for all data by default
 
-Một trường raw contact bị giữ immutable nhiều năm trong khi policy chỉ cần giữ final receipt có thể tạo xung đột với deletion/minimization. Tách package dữ liệu theo retention và chỉ immutable những phần có căn cứ.
+Locking raw contact fields immutably for years when policy only needs final receipts creates conflicts with deletion/minimization. Split data packages by retention and apply immutability only where justified.
 
-### 14.3. Thay đổi retention cần phê duyệt
+### 14.3. Retention changes require approval
 
-Kéo dài retention, đặt legal hold hoặc disable guardrails là thao tác rủi ro cao; dùng separation of duties, approval và audit. Không để một archive job tự set hold vô hạn.
+Extending retention, placing legal holds, or disabling guardrails are high-risk actions; enforce separation of duties, approvals, and audits. Never let an archive job self-set indefinite holds.
 
-### 14.4. Khi cần correction
+### 14.4. When correction is needed
 
-Không âm thầm sửa chứng cứ đã lưu nếu policy yêu cầu bản gốc bất biến. Có thể ghi correction record/version và liên kết provenance, đảm bảo người đọc thấy bản mới và lịch sử được quyền xem. Không giả định overwrite là luôn hợp lệ.
+Never silently alter preserved evidence if policy demands immutable originals. Record a correction record/version linked by provenance, ensuring readers see current versions and authorized history. Never assume overwrites are always valid.
 
-## 15. Encryption, keys và crypto-erasure
+## 15. Encryption, keys, and crypto-erasure
 
-Dữ liệu archive có thể được mã hóa khi lưu và khi truyền, nhưng mã hóa chỉ bảo vệ khi keys và quyền truy cập được quản trị đúng.
+Archived data can be encrypted at rest and in transit, yet encryption only protects when keys and access are governed properly.
 
-### 15.1. Các chiều cần xem
+### 15.1. Dimensions to consider
 
-- Encryption in transit và at rest.
-- Key ownership, KMS/HSM/secret management theo yêu cầu.
-- Separation of duties giữa storage operator và key operator.
-- Key scopes theo domain/tenant/record family khi phù hợp.
-- Key rotation và kiểm tra đọc dữ liệu cũ sau rotation.
-- Backup/recovery của keys theo policy.
-- KMS access logs và alert.
+- Encryption in transit and at rest.
+- Key ownership, KMS/HSM/secret management per requirements.
+- Separation of duties between storage operators and key operators.
+- Key scopes by domain/tenant/record family where appropriate.
+- Key rotation and testing reading old data post-rotation.
+- Backup/recovery of keys per policy.
+- KMS access logs and alerts.
 - Provider/region constraints.
-- Tình trạng key khi legal hold, retention hoặc deletion được xử lý.
+- Key state when legal holds, retention, or deletion execute.
 
-### 15.2. Mất khóa = không truy xuất được
+### 15.2. Losing keys = losing retrievability
 
-Nếu tài liệu phải giữ làm chứng cứ nhưng encryption key bị mất, bytes còn trong archive có thể vô dụng. Thiết kế durability của payload phải đi với khả năng khôi phục khóa có kiểm soát.
+If documents must be kept as evidence yet encryption keys are lost, archive bytes become useless. Payload durability must pair with controlled key recoverability.
 
-### 15.3. Crypto-erasure có điều kiện
+### 15.3. Conditional crypto-erasure
 
-Xóa khóa mã hóa có thể làm dữ liệu không thể đọc được nếu **mọi bản sao đều chỉ có thể giải mã bằng các khóa bị hủy và không còn plaintext/khóa khác**. Thực tế phải xem shared keys, backups, cached plaintext, replication, key escrow và yêu cầu xác minh; không tự tuyên bố xóa hoàn tất chỉ bằng disable một key.
+Destroying encryption keys can render data unreadable if **all copies can only be decrypted by the destroyed keys and no plaintext/other keys remain**. Practically, inspect shared keys, backups, cached plaintext, replication, key escrow, and verification requirements; never claim deletion completed just by disabling a key.
 
-### 15.4. Không trộn credential vào archive package
+### 15.4. Do not mix credentials into archive packages
 
-Access tokens, private keys và passwords không phải chứng từ đơn thông thường. Nếu chúng xuất hiện, cần loại bỏ/route theo chính sách secrets và đánh giá rotation/revoke khi có nguy cơ lộ, không chỉ mã hóa rồi giữ.
+Access tokens, private keys, and passwords are not ordinary order vouchers. If they appear, strip/route them per secrets policy and evaluate rotation/revocation on exposure risk, rather than just encrypting and keeping them.
 
-## 16. Integrity, checksums và provenance
+## 16. Integrity, checksums, and provenance
 
-Khả năng truy xuất một file không đủ chứng minh nó là **đúng version, đúng nội dung và không bị thay đổi**.
+Being able to retrieve a file does not prove it is the **right version, right content, and unaltered**.
 
-### 16.1. Các lớp kiểm chứng
+### 16.1. Verification layers
 
-1. **Source selection:** đúng records/version/scope.
-2. **Manifest completeness:** đúng số tệp/fields/attachments yêu cầu.
-3. **Checksum/content digest:** byte-level integrity với thuật toán được phê duyệt.
-4. **Schema/serialization:** parse được theo schema version.
-5. **Catalog consistency:** metadata đúng payload.
-6. **Access/retrieval test:** principal có quyền có thể đọc, người không có quyền bị từ chối.
-7. **Restore/rehydration test:** khi cần, có thể sử dụng dữ liệu theo contract.
-8. **Periodic verification:** phát hiện corruption/missing object trong suốt vòng đời.
+1. **Source selection:** exact records/versions/scope.
+2. **Manifest completeness:** exact required file/field/attachment count.
+3. **Checksum/content digest:** byte-level integrity using approved algorithms.
+4. **Schema/serialization:** parseable under schema version.
+5. **Catalog consistency:** metadata matches payload.
+6. **Access/retrieval test:** authorized principals read; unauthorized denied.
+7. **Restore/rehydration test:** when needed, usable per contract.
+8. **Periodic verification:** detect corruption/missing objects throughout lifecycle.
 
-### 16.2. Checksum không chứng minh nội dung hợp lệ
+### 16.2. Checksums do not prove valid content
 
-Một file bị export thiếu một cột có thể có checksum đúng cho chính file sai đó. Cần validate **business completeness và field projection** trước commit.
+A file exported missing a column still has a valid checksum for that flawed file. Validate **business completeness and field projection** before commit.
 
-### 16.3. Không tự tuyên bố tamper-proof
+### 16.3. Do not self-claim tamper-proof
 
-Một checksum lưu cùng object và có cùng quyền sửa có thể bị thay cả hai. Tính bất biến/chứng cứ cần thiết kế trust boundary, independent logs, approvals và quản trị khóa/metadata phù hợp.
+If a checksum sits beside the object with shared edit permissions, both can be altered. Immutability/evidence requires trust boundaries, independent logs, approvals, and proper key/metadata governance.
 
-### 16.4. Provenance cần giữ đúng nguồn
+### 16.4. Provenance must preserve true sources
 
-Ghi source asset, eventRef/transactionRef, schema version, transformation/projection version, actor/workload và policy version (theo scope). Người truy xuất phải biết dữ liệu được tạo từ đâu và bằng điều kiện nào.
+Record source asset, eventRef/transactionRef, schema version, transformation/projection version, actor/workload, and policy version (per scope). Retrievers must know where data came from and under what conditions.
 
-## 17. Schema evolution, format và khả năng đọc lâu dài
+## 17. Schema evolution, formats, and long-term readability
 
-Một package đúng hôm nay có thể khó đọc nhiều năm sau nếu schema, codec, thư viện hoặc key không còn.
+A package valid today may become unreadable years later if schemas, codecs, libraries, or keys vanish.
 
-### 17.1. Lưu schema/contract version
+### 17.1. Store schema/contract versions
 
-Ví dụ archive-order-v2 có thể khác v3 về currency, timestamp, enum hoặc nullable fields. Manifest và parser phải biết version, không giả định cột hiện tại dùng được cho dữ liệu quá khứ.
+For example, archive-order-v2 may differ from v3 in currencies, timestamps, enums, or nullable fields. Manifests and parsers must know the version rather than assuming current columns fit historical data.
 
-### 17.2. Chọn format có khả năng duy trì
+### 17.2. Choose maintainable formats
 
-JSON/CSV/Parquet/PDF/A tùy mục đích, quy mô, công cụ và yêu cầu hồ sơ. Không có một format tốt cho mọi case. Cần đánh giá long-term readability, metadata, encoding, schema, compression và access.
+JSON/CSV/Parquet/PDF/A depending on purpose, scale, tooling, and record requirements. No single format fits all cases. Assess long-term readability, metadata, encoding, schemas, compression, and access.
 
-### 17.3. Migration không được làm mất nguồn gốc
+### 17.3. Migrations must not lose provenance
 
-Nếu chuyển archive format, ghi conversion lineage, source checksum, result checksum, parser version, quality check và ai phê duyệt. Bản raw gốc được giữ hay dispose phải theo purpose/retention của riêng nó.
+When converting archive formats, record conversion lineage, source checksum, result checksum, parser version, quality checks, and approvers. Whether originals stay or dispose must follow their own purpose/retention.
 
-### 17.4. Đơn vị thời gian và tiền tệ
+### 17.4. Time and currency units
 
-Dữ liệu lịch sử có thể chứa currency/locale/timezone. Khi chuyển schema, không tự diễn giải số tiền hoặc thời điểm dựa trên locale hiện tại. Kiểm tra typed fields, scale, offsets và business semantics.
+Historical data can carry currencies/locales/timezones. During schema migration, do not reinterpret amounts or timestamps using the current locale. Check typed fields, scales, offsets, and business semantics.
 
-### 17.5. Compatibility test định kỳ
+### 17.5. Periodic compatibility tests
 
-Định kỳ giải mã/parse một bộ hồ sơ synthetic hoặc được cấp quyền từ từng schema/version, trong điều kiện kiểm soát. Không chỉ đo object tồn tại bằng HEAD; object có thể không đọc được vì key hoặc codec.
+Periodically decrypt/parse a synthetic or authorized set of records across schemas/versions under controlled conditions. Do not merely check object existence with HEAD; objects may be unreadable due to keys or codecs.
 
-## 18. Retrieval: truy xuất dữ liệu từ archive có kiểm soát
+## 18. Retrieval: controlled access from the archive
 
-Truy xuất archive là một **hành động cấp quyền mới**, không phải mở lại mọi ACL từng có khi hồ sơ đang Active.
+Retrieving from an archive is a **new authorization event**, not reopening every ACL from when the record was Active.
 
-### 18.1. Luồng truy xuất
+### 18.1. Retrieval flow
 
 ~~~mermaid
 flowchart TD
@@ -563,106 +563,106 @@ flowchart TD
     K --> L["Expire session; clean working copies"]
 ~~~
 
-### 18.2. Truy xuất theo record/field và purpose
+### 18.2. Retrieval by record/field and purpose
 
-Một analyst có thể cần số đơn theo tháng, không được cấp quyền tải full archived order profile. Một finance reviewer có thể cần chứng từ đúng scope; security investigator có thể cần case evidence theo hold.
+An analyst may need monthly order counts, not permission to download full archived order profiles. A finance reviewer needs case-scoped vouchers; a security investigator needs case evidence per hold.
 
-### 18.3. Signed URLs không thay ABAC
+### 18.3. Signed URLs do not replace ABAC
 
-Một pre-signed/bearer URL có thể được chuyển tiếp; nó không tự kiểm tra user hiện hành sau khi được tạo. Nếu dùng, giới hạn scope/TTL/content, channel và recipient theo chính sách; không coi URL lâu hạn là permission an toàn.
+A pre-signed/bearer URL can be forwarded; it does not recheck the current user after issuance. If used, bound scope/TTL/content, channels, and recipients per policy; never treat long-lived URLs as safe permissions.
 
-### 18.4. Temporary workspace có vòng đời
+### 18.4. Temporary workspaces have lifecycles
 
-Một cold restore có thể sinh bản tạm trong hot bucket, temp table hoặc local files. Cần TTL, quyền, logging và cleanup xác thực; không coi xóa session UI là đã xóa working copies.
+Cold restores can spawn temp copies in hot buckets, temp tables, or local files. Require TTL, permissions, logging, and verified cleanup; closing a UI session does not delete working copies.
 
-### 18.5. Không lấy dữ liệu cũ như nguồn hiện hành
+### 18.5. Do not treat old archive data as current source of truth
 
-Một địa chỉ/điện thoại đã archive có thể lỗi thời. Khi dùng phục vụ nghiệp vụ hiện tại, phải xác định data quality, correction và purpose; không overwrite source of truth bằng stale archive.
+Archived addresses/phones may be outdated. When using them for active operations, verify data quality, corrections, and purpose; never overwrite the source of truth with stale archive data.
 
-## 19. Search/index trên archive và vấn đề data minimization
+## 19. Search/indexing on archives and data minimization
 
-Archive cần khả năng tìm, nhưng một searchable index chứa raw contact của toàn lịch sử có thể là dữ liệu cá nhân dễ truy xuất hơn chính payload.
+Archives need findability, yet a searchable index holding raw contacts across all history can be easier to mine than payloads themselves.
 
-### 19.1. Index tối thiểu
+### 19.1. Minimal indexing
 
-Có thể index opaque objectRef, record category, event type, retention state, approved business key reference, createdAt, label và controlled caseRef. Không tự index full phone/address/free text nếu không cần.
+Index opaque objectRefs, record categories, event types, retention states, approved business key references, createdAt, labels, and controlled caseRefs. Avoid indexing full phones/addresses/free text unnecessarily.
 
-### 19.2. Full-text search cần quyền tương ứng
+### 19.2. Full-text search requires matching permissions
 
-Nếu cần search nội dung, index phải áp tenant/record/field label và context ngay khi query. Search result snippets/highlights có thể rò raw ngay cả khi payload chính đã bị chặn.
+If content search is needed, the index must apply tenant/record/field labels and context at query time. Search snippets/highlights can leak raw data even when main payloads are blocked.
 
 ### 19.3. Search ACL drift
 
-Khi user/group/label/hold thay đổi, index/document permissions cũng phải cập nhật; không dựa vào snapshot ACL tại thời điểm archive vĩnh viễn.
+When users/groups/labels/holds change, index/document permissions must update too; never rely permanently on snapshot ACLs from archive time.
 
-### 19.4. Xóa index cùng payload
+### 19.4. Delete indexes alongside payloads
 
-Xóa object nhưng giữ search preview, thumbnails hoặc OCR text không đáp ứng disposition end-to-end. Cần biết các derivative assets và deletion propagation.
+Deleting objects while leaving search previews, thumbnails, or OCR text does not satisfy end-to-end disposition. Track derived assets and deletion propagation.
 
-## 20. Access control, audit và break-glass
+## 20. Access control, audit, and break-glass
 
-Archive có thể chứa nhiều năm lịch sử và fields nhạy cảm, nên quyền có thể **hẹp hơn** quyền ở hệ thống hoạt động.
+Archives can hold years of history and sensitive fields, so permissions may be **narrower** than in active systems.
 
-### 20.1. Mô hình vai trò
+### 20.1. Role model
 
-| Vai trò | Nhiệm vụ | Không nên tự có |
+| Role | Duty | Should not automatically have |
 |---|---|---|
-| Data owner | Quyết định purpose, retention/field scope | Quyền kỹ thuật bypass log mọi lúc |
-| Data steward | Metadata/catalog/quality | Raw access ngoài nhiệm vụ |
-| Archive operator | Job health, storage lifecycle | Xem raw tất cả khách |
-| Authorized reviewer | Xem hồ sơ đúng case | Bulk export toàn domain |
-| Security responder | Contain/điều tra theo incident | Declassify hoặc giữ vô hạn |
-| Privacy/Legal authority | Review nghĩa vụ/hold khi áp dụng | Truy xuất mọi record không có purpose |
-| Key custodian | Quản lý khóa theo scope | Tự động đọc payload không audit |
-| Deletion service | Xử lý disposition được phép | Xóa hồ sơ đang hold hoặc tự mở hold |
+| Data owner | Decides purpose, retention/field scope | Technical permission to bypass logs anytime |
+| Data steward | Metadata/catalog/quality | Raw access outside duties |
+| Archive operator | Job health, storage lifecycle | Raw view of all customers |
+| Authorized reviewer | Views records for right case | Domain-wide bulk exports |
+| Security responder | Contains/investigates incidents | Declassifying or keeping indefinitely |
+| Privacy/Legal authority | Reviews obligations/holds where applicable | Retrieving arbitrary records without purpose |
+| Key custodian | Manages keys within scope | Auto-reading payloads unaudited |
+| Deletion service | Executes permitted disposition | Deleting held records or self-releasing holds |
 
-### 20.2. ABAC theo label và scope
+### 20.2. Label- and scope-based ABAC
 
-Decision có thể xét verified principal, tenant, case/assignment, label/compartments, action (VIEW/REHYDRATE/EXPORT/DELETE/CHANGE_HOLD), purpose, recipient và session context. Clearance đủ không đồng nghĩa cần xem mọi record.
+Decisions may evaluate verified principal, tenant, case/assignment, labels/compartments, action (VIEW/REHYDRATE/EXPORT/DELETE/CHANGE_HOLD), purpose, recipient, and session context. High clearance alone does not justify reading every record.
 
-### 20.3. Audit tối thiểu
+### 20.3. Minimal audits
 
-Ghi operationRef, actor/workload, objectRef opaque, asset category, policy version, outcome và timestamp; không log raw payload, secret, full contact hoặc complete attachment.
+Log opaque operationRef, actor/workload, opaque objectRef, asset category, policy version, outcome, and timestamp; never log raw payloads, secrets, full contacts, or complete attachments.
 
 ### 20.4. Break-glass
 
-Quy trình emergency phải có case, approval/quyền, resource/action scope, TTL, enhanced audit và retrospective review. Không tạo “emergency=true” do client tự khai.
+Emergency workflows need case references, approvals/authority, resource/action scope, TTL, enhanced audits, and retrospective reviews. Never accept client-declared "emergency=true".
 
-## 21. Chuyển archive ở quy mô lớn: batch, incremental và CDC
+## 21. Archiving at scale: batch, incremental, and CDC
 
-Một hệ thống có hàng triệu records không thể xử lý archive bằng một câu SELECT toàn bảng rồi copy trong một transaction lớn. Cần chiến lược khối lượng và khả năng resume.
+A system with millions of records cannot archive via one full-table SELECT and single giant transaction. Volume strategy and resumability are essential.
 
-### 21.1. Batch theo partition và cursor
+### 21.1. Partitioned and cursor-based batching
 
-Các cách phổ biến:
+Common techniques:
 
-- Partition theo thời gian/trạng thái với chỉ số truy vấn phù hợp.
-- Cursor/keyset pagination theo ID/version có thứ tự ổn định.
-- Batch size theo throughput và tài nguyên.
-- Chia theo tenant hoặc domain để giữ isolation.
-- Theo dõi high-watermark và late events.
-- Rate limit để không làm chậm tác vụ trực tuyến.
-- Tái đọc scope/hold nếu bản ghi thay đổi trước khi commit/purge.
+- Time/state partitioning with proper query indexes.
+- Keyset/cursor pagination by stably ordered ID/version.
+- Batch sizing tuned to throughput and resources.
+- Splitting by tenant or domain to preserve isolation.
+- Tracking high-watermarks and late events.
+- Rate limiting to avoid degrading online traffic.
+- Re-reading scope/holds if records change before commit/purge.
 
 ### 21.2. Snapshot consistency
 
-Một job có thể đọc header lúc 09:00 và line items lúc 09:05 khi transaction đang sửa. Archive package có nguy cơ không nhất quán. Cần thiết kế snapshot, transaction isolation hoặc event-sourced version tương thích dữ liệu cần bảo toàn, thay vì chép nhiều bảng tùy thời điểm.
+A job reading headers at 09:00 and line items at 09:05 while transactions edit them risks inconsistent archive packages. Design snapshots, transaction isolation, or event-sourced versions matching preservation needs, rather than copying tables arbitrarily over time.
 
-### 21.3. CDC không tự là archive
+### 21.3. CDC alone is not an archive
 
-Change Data Capture có thể chuyển events sang một kho khác, nhưng thường chứa nhiều phiên bản, field raw và xóa/retention chưa được xử lý. CDC là **nguồn tín hiệu hoặc phương tiện vận chuyển**, không phải archive policy hoàn chỉnh.
+Change Data Capture streams events to another store, yet often carries multiple versions, raw fields, and unhandled deletes/retention. CDC is a **signal source or transport**, not a complete archive policy.
 
-### 21.4. Late-arriving records và corrections
+### 21.4. Late-arriving records and corrections
 
-Một chứng từ bổ sung xuất hiện sau khi hồ sơ được archive. Cần quy trình append/correction/versioning có lineage và retention được review. Không âm thầm sửa payload bất biến hoặc xóa lịch sử hợp lệ.
+Supplementary vouchers may arrive after archiving. Support append/correction/versioning workflows with reviewed lineage and retention. Never silently mutate immutable payloads or erase valid history.
 
-### 21.5. Throttle và backpressure
+### 21.5. Throttling and backpressure
 
-Đặt giới hạn jobs đồng thời, object writes, DB read load và hàng đợi. Nếu storage chậm, job cần pause/retry thay vì ghi thiếu records rồi báo archive thành công.
+Cap concurrent jobs, object writes, DB read load, and queue depths. If storage slows down, jobs should pause/retry rather than writing incomplete records and claiming archive success.
 
-## 22. Quản lý trạng thái chuyển: prepare, stage, verify, commit, purge
+## 22. Managing transition states: prepare, stage, verify, commit, purge
 
-Bởi DB và object storage thường không có transaction phân tán chung, mỗi archive unit cần **state machine và idempotency key**.
+Because DBs and object storage lack shared distributed transactions, every archive unit needs a **state machine and idempotency key**.
 
 ~~~text
 DISCOVERED
@@ -694,27 +694,27 @@ No source purge before verified archive commit.
 
 ### 22.1. Idempotency key
 
-Một khóa job có thể là (assetRef, recordRef, sourceVersion, archivePolicyVersion), được tính trong vùng tin cậy. Không dùng raw phone/email làm khóa job. Khi retry, kiểm tra manifest/object committed trước khi tạo thêm bản sao.
+A job key can be (assetRef, recordRef, sourceVersion, archivePolicyVersion), computed in a trusted zone. Never use raw phone/email as job keys. On retry, check committed manifests/objects before creating extra copies.
 
-### 22.2. Stage không phải archive đã hoàn tất
+### 22.2. Staged is not completed archive
 
-Một tệp được upload vào staging có thể thiếu metadata hoặc checksum. Staging cần quyền hẹp và TTL; không đưa vào catalog tìm kiếm như hồ sơ chính thức cho tới khi validation đạt.
+A file uploaded to staging may lack metadata or checksums. Staging needs narrow permissions and TTL; do not publish to searchable catalogs as official records until validation passes.
 
-### 22.3. Commit catalog và object
+### 22.3. Committing catalog and object
 
-Nếu ghi object thành công nhưng catalog lỗi, reconciliation phải tìm orphan object, hoàn tất catalog hoặc cleanup theo policy. Nếu catalog ghi trước object và object lỗi, catalog phải có state NOT_READY, không trả link lỗi hoặc giả vờ hồ sơ hoàn chỉnh.
+If the object write succeeds yet catalog fails, reconciliation must locate orphan objects, finish cataloging, or clean up per policy. If catalog writes before object and object fails, catalog must stay NOT_READY without issuing broken links or faking completeness.
 
-### 22.4. Tách source purge
+### 22.4. Separating source purge
 
-Chỉ purge operational record khi policy cho phép, archive đã verify, không có active relationship/hold cản trở, và job có quyền. Nếu nguồn còn cần cho một use case khác, đánh dấu rõ tại sao vẫn tồn tại.
+Purge operational records only when policy permits, archive is verified, no active relationships/holds block it, and the job holds authority. If the source is still needed for another use case, mark clearly why it remains.
 
-### 22.5. Audit theo sự kiện trạng thái
+### 22.5. State-event auditing
 
-Ghi jobRef, recordRef opaque, step, version, outcome, retry count, validation ref và timestamp. Không ghi raw payload trong log thất bại.
+Record jobRef, opaque recordRef, step, version, outcome, retry count, validation ref, and timestamp. Never put raw payloads into failure logs.
 
-## 23. Archive manifest: schema đề xuất
+## 23. Archive manifest: proposed schema
 
-Một manifest **không nên đồng nhất với payload**. Nó mô tả những gì được lưu và cách kiểm soát, ở mức tối thiểu phục vụ vận hành.
+A manifest **should not duplicate the payload**. It describes what is stored and how it is controlled, minimally for operations.
 
 ~~~json
 {
@@ -763,23 +763,23 @@ Một manifest **không nên đồng nhất với payload**. Nó mô tả nhữn
 }
 ~~~
 
-Giá trị ngày, kích thước và mã ở đây là hư cấu. expiresAt=null trong bản minh họa **không có nghĩa giữ vĩnh viễn**: hệ thống thật cần xác định retention rule, ghi trạng thái policy chưa tính được nếu thiếu trigger/duration, và **không commit như hồ sơ hợp lệ** khi thiếu điều kiện bắt buộc.
+Dates, sizes, and codes here are fictitious. expiresAt=null in the illustration **does not mean indefinite retention**: real systems must resolve retention rules, flag uncomputable policy states if triggers/durations are missing, and **refuse committing as valid records** when mandatory conditions lack.
 
-### 23.1. Digest ở đâu?
+### 23.1. Where does the digest live?
 
-Không ghi bytes dữ liệu nhạy cảm vào manifest. Hash được tính trên payload có quy tắc canonical/byte representation rõ. Để chống sửa đổi cả manifest và payload, cần cơ chế bảo vệ/independent audit phù hợp trust model.
+Never embed sensitive data bytes into manifests. Hashes compute over payloads with clear canonical/byte representation rules. To guard against tampering with both manifest and payload, apply protection/independent audits fitting the trust model.
 
-### 23.2. Metadata lưu cùng object chưa đủ
+### 23.2. Metadata stored beside the object is insufficient
 
-Nếu object storage metadata bị thay hoặc mất, catalog ở nơi khác cần cơ chế reconcile. Ngược lại không để catalog tự biến thành nơi lưu raw contact không cần.
+If object storage metadata is altered or lost, an external catalog must reconcile. Conversely, never turn the catalog into a raw contact store unnecessarily.
 
 ### 23.3. Manifest versioning
 
-Manifest schema có thể tiến hóa. Định nghĩa backward compatibility/migration; đừng giả định mọi client hiểu cùng property.
+Manifest schemas can evolve. Define backward compatibility/migrations; never assume every client understands the same properties.
 
-## 24. YAML policy-as-code: minh họa lưu archive theo vòng đời
+## 24. YAML policy-as-code: lifecycle archive illustration
 
-Mẫu dưới là **cấu hình mang tính thiết kế để học tập**, không phải file YAML metadata của bài và không phải cú pháp chuẩn của object storage hoặc một platform cụ thể.
+The template below is a **learning-oriented design config**, not a lesson metadata YAML file and not standard syntax for any specific object storage or platform.
 
 ~~~yaml
 policy_id: ARCHIVE-DATA-LIFECYCLE-EXAMPLE
@@ -918,23 +918,23 @@ review_triggers:
   - incident_or_integrity_failure
 ~~~
 
-### 24.1. Tại sao exclude_by_default quan trọng?
+### 24.1. Why is exclude_by_default important?
 
-Một bảng có thể thêm field sau khi policy được viết. Nếu archive job SELECT * hoặc serialize domain entity, field mới dễ tự lọt vào bản sao dài hạn. Chỉ archive các trường trong **approved projection allowlist**; unknown fields cần review.
+Tables can gain new fields after policies are authored. If an archive job runs SELECT * or serializes domain entities, new fields silently leak into long-term copies. Archive only fields in the **approved projection allowlist**; unknown fields need review.
 
-### 24.2. Không dùng scheduleRef không tồn tại
+### 24.2. Do not use non-existent scheduleRefs
 
-Trường "RESOLVED_FROM_APPROVED_SCHEDULE" minh họa sự phụ thuộc vào policy. Production phải validate được duration/clock start/exceptions; nếu thiếu thì job không được tự tính một mặc định tùy tiện.
+"RESOLVED_FROM_APPROVED_SCHEDULE" illustrates policy dependency. Production must validate duration/clock start/exceptions; if missing, jobs must never invent an arbitrary default.
 
-### 24.3. Hold và immutability cần tách
+### 24.3. Holds and immutability must be separated
 
-Hold là quyết định có căn cứ và authority; WORM là cơ chế kỹ thuật. Việc một object bị khóa không đủ ghi nhận căn cứ hold, và một case hold không đương nhiên yêu cầu khóa mọi object vĩnh viễn.
+Holds are justified decisions under authority; WORM is a technical mechanism. Locking an object does not record hold justification, and a case hold does not inherently require locking every object forever.
 
-## 25. SQL: xác định eligibility theo scope có kiểm soát
+## 25. SQL: determining eligibility within controlled scope
 
-Ví dụ SQL giả định hệ thống đơn, reconciliation và dispute. Cần điều chỉnh tên bảng, transaction isolation, query plan và indexing cho database thực.
+SQL examples assume orders, reconciliations, and disputes tables. Adapt table names, transaction isolation, query plans, and indexing for real databases.
 
-### 25.1. Chỉ chọn ứng viên đủ điều kiện
+### 25.1. Select only eligible candidates
 
 ~~~sql
 SELECT
@@ -966,23 +966,23 @@ ORDER BY o.id
 LIMIT :approved_batch_size;
 ~~~
 
-Đây mới là **candidate query**; nó chưa xác minh data label, hold, retention obligations, fields hay business consistency. Các checks còn lại phải thực hiện trước extract/commit/purge.
+This is only a **candidate query**; it does not verify data labels, holds, retention obligations, fields, or business consistency. Remaining checks must execute before extract/commit/purge.
 
-### 25.2. Tránh offset pagination khi bảng thay đổi
+### 25.2. Avoid offset pagination on mutating tables
 
-OFFSET lớn có thể tốn kém và records có thể bị bỏ/lặp khi bảng được sửa/xóa. Keyset/cursor với stable sorting hoặc snapshot theo phương án được duyệt thường phù hợp hơn cho batch dài.
+Large OFFSETs are costly and records can be skipped/duplicated as rows change/delete. Keyset/cursor pagination with stable ordering or approved snapshots usually fits long batches better.
 
-### 25.3. Không dựa vào client tenant ID
+### 25.3. Do not rely on client tenant IDs
 
-:verified_tenant_id phải đến từ workload identity/job scope được phê duyệt, không chỉ từ input query gửi vào. Nếu job được phép xử lý nhiều tenants, dùng các partitions/credentials rõ và audit.
+:verified_tenant_id must come from approved workload identity/job scope, not merely inbound query inputs. If a job handles multiple tenants, use explicit partitions/credentials and audits.
 
-### 25.4. Không tự archive mọi bản CLOSED
+### 25.4. Do not automatically archive every CLOSED record
 
-CLOSED chỉ là tín hiệu nghiệp vụ. Có thể còn case hold, pending refunds, data subject request, label Unknown hoặc correction. Eligibility cần hội đủ conditions, không biến một câu SQL thành toàn bộ governance.
+CLOSED is only a business signal. Case holds, pending refunds, data subject requests, Unknown labels, or corrections may exist. Eligibility needs all conditions met, never turning one SQL query into the entirety of governance.
 
-## 26. SQL: projection tối thiểu và ghi trạng thái
+## 26. SQL: minimal projection and state tracking
 
-Với record đủ điều kiện, chọn **đúng trường sẽ archive**:
+For eligible records, select **exact fields to archive**:
 
 ~~~sql
 SELECT
@@ -1001,13 +1001,13 @@ WHERE o.tenant_id = :verified_tenant_id
   AND r.state = 'CLOSED';
 ~~~
 
-### 26.1. Không SELECT * để rồi xóa ở frontend
+### 26.1. Do not SELECT * only to strip on frontend
 
-Raw source và archive job thường chạy trong backend, nhưng vẫn có nguy cơ raw phone lọt vào buffer, logs, error report hoặc staging. Projection tại nguồn giảm bề mặt phơi nhiễm.
+Raw sources and archive jobs usually run in backends, yet raw phones still risk entering buffers, logs, error reports, or staging. Projection at source shrinks exposure surface.
 
-### 26.2. Ghi trạng thái bằng compare-and-set
+### 26.2. State updates using compare-and-set
 
-Một bảng job có thể lưu trạng thái cùng sourceVersion để tránh hai worker commit cùng record:
+A job table can track state alongside sourceVersion so two workers cannot commit the same record:
 
 ~~~sql
 UPDATE archive_jobs
@@ -1019,23 +1019,23 @@ WHERE job_ref = :job_ref
   AND source_version = :expected_source_version;
 ~~~
 
-Ứng dụng phải kiểm tra số hàng được update, transaction boundaries và optimistic locking; không coi một UPDATE trả về không lỗi là chắc chắn chuyển được trạng thái.
+Applications must check updated row counts, transaction boundaries, and optimistic locking; never assume an error-free UPDATE actually transitioned state.
 
-### 26.3. Không xóa nguồn qua một điều kiện thời gian đơn độc
+### 26.3. Do not purge source via a single time condition
 
-Không viết DELETE FROM orders WHERE created_at < cutoff mà thiếu owner/purpose/hold/catalog verification và retention. Khi purge source, kiểm tra **verified commit + current eligibility + hold/deletion/relationships** ngay tại thời điểm thực thi.
+Never run DELETE FROM orders WHERE created_at < cutoff lacking owner/purpose/hold/catalog verification and retention. When purging source, check **verified commit + current eligibility + holds/deletions/relationships** right at execution.
 
-### 26.4. Xóa dữ liệu trong DB và trên object storage khác nhau
+### 26.4. Deleting in DB vs object storage differs
 
-Nếu archive workflow copy rồi purge operational row, phải bảo đảm foreign keys, caches, search indexes, CDC và backup state được xử lý theo lifecycle. Database DELETE thành công chưa có nghĩa mọi bản sao đã được kiểm soát.
+If an archive workflow copies then purges operational rows, ensure foreign keys, caches, search indexes, CDC, and backup state follow lifecycle rules. Successful DB DELETE does not mean every copy is governed.
 
-## 27. Java/Spring Boot: các hợp đồng archive
+## 27. Java/Spring Boot: archive contracts
 
-Một thiết kế nên tách **eligibility/authorization**, **approved projection**, **archive writing**, **verification/catalog**, **source disposition**.
+Design should decouple **eligibility/authorization**, **approved projection**, **archive writing**, **verification/cataloging**, and **source disposition**.
 
-Các đoạn Java sau là mô phỏng kiến trúc, không phải dự án production hoàn chỉnh; chúng dùng interfaces để tránh giả định SDK/cloud provider cụ thể.
+The Java snippets below are architectural simulations, not complete production projects; they use interfaces to avoid assuming specific SDKs/cloud providers.
 
-### 27.1. Các kiểu dữ liệu
+### 27.1. Data types
 
 ~~~java
 import java.time.Instant;
@@ -1082,15 +1082,15 @@ public record ArchiveCommit(
 ) {}
 ~~~
 
-### 27.2. Không mang raw entity vào hàm archive
+### 27.2. Do not pass raw entities into archive functions
 
-MinimalOrderEvidence cố ý không chứa recipient_phone, full_shipping_address, payment_secret hoặc free text. Trong production, field projection phải dựa vào data owner/purpose và được enforce ở repository, không chỉ dựa vào type declaration.
+MinimalOrderEvidence intentionally omits recipient_phone, full_shipping_address, payment_secret, and free text. In production, field projection must derive from data owners/purposes and be enforced in repositories, not merely by type declarations.
 
-### 27.3. Decision phải đủ điều kiện
+### 27.3. Decisions must satisfy prerequisites
 
-ArchiveDecision.eligible không nên là một boolean lấy từ client. Quyết định cần nguồn policy có thẩm quyền và kiểm tra tenant/record/hold, label, retention và schema. Một bản ghi thiếu retention rule không được commit bình thường vì ghi "eligible=true" trong job payload.
+ArchiveDecision.eligible must never be a client-provided boolean. Decisions require authoritative policy sources and checks across tenant/record/hold, labels, retention, and schemas. A record lacking a retention rule must not commit normally merely because a job payload sets "eligible=true".
 
-## 28. Java/Spring Boot: service archive có verify trước purge
+## 28. Java/Spring Boot: archive service verifying before purge
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -1227,29 +1227,29 @@ interface SafeArchiveAudit {
 }
 ~~~
 
-### 28.1. Vì sao không xóa nguồn trực tiếp?
+### 28.1. Why not delete the source directly?
 
-Writer có thể verified nhưng catalog commit lỗi; một legal hold có thể xuất hiện; quan hệ nghiệp vụ có thể thay đổi. Purge cần **step riêng và revalidation ngay trước xóa**, không đánh đồng archive successful với delete permission.
+The writer may verify while catalog commit fails; a legal hold may arise; business relationships may change. Purging needs a **separate step and revalidation right before deletion**, never equating successful archive with delete permission.
 
-### 28.2. Bổ sung production concerns
+### 28.2. Additional production concerns
 
-- Authentication của workload từ infrastructure identity.
+- Workload authentication via infrastructure identity.
 - Transaction isolation/snapshot consistency.
-- Idempotency keys và version check.
-- Retention/hold policy resolution có authority.
-- Blob streaming và memory bounds.
-- Retry/saga state, orphan cleanup và monitoring.
+- Idempotency keys and version checks.
+- Authoritative retention/hold policy resolution.
+- Blob streaming and memory bounds.
+- Retry/saga state, orphan cleanup, and monitoring.
 - Encryption/key management, schema compatibility.
 - Raw-data-free logs, tracing, exception mapping.
-- Catalog reconciliation và checksum periodic verify.
-- Tenant isolation và access audits.
-- Correct disposal/correction/deletion propagation.
+- Catalog reconciliation and periodic checksum verification.
+- Tenant isolation and access audits.
+- Proper disposal/correction/deletion propagation.
 
-### 28.3. Không giả định Annotation @Service tạo security
+### 28.3. Do not assume @Service annotation provides security
 
-Spring annotation chỉ hỗ trợ wiring component. Field-level/row-level authorization, secure storage, policy/hold enforcement, restricted raw access và incident handling vẫn phải được thiết kế/thực thi.
+Spring annotations only wire components. Field-level/row-level authorization, secure storage, policy/hold enforcement, restricted raw access, and incident handling still require explicit design and enforcement.
 
-## 29. Pseudocode: disposition sau khi hết retention
+## 29. Pseudocode: disposition after retention expires
 
 ~~~text
 function disposeArchive(dispositionJob):
@@ -1298,158 +1298,158 @@ function disposeArchive(dispositionJob):
     return DISPOSED
 ~~~
 
-### 29.1. Không xóa trước khi biết scope
+### 29.1. Do not delete before knowing scope
 
-Một DELETE trên object storage có thể xóa current version nhưng để lại version cũ. Cần hiểu versioning, replication, locked versions, retention/hold và derivative objects theo nền tảng.
+A DELETE on object storage may remove only the current version while leaving prior versions intact. Understand versioning, replication, locked versions, retention/holds, and derivative objects per platform.
 
-### 29.2. Bằng chứng disposition không phải giữ raw vô hạn
+### 29.2. Disposition evidence does not mean keeping raw indefinitely
 
-Có thể lưu jobRef, archiveRef opaque, policy version, approval, actions/outcomes/timestamps mà không giữ toàn payload đã hết hạn. Evidence retention tự có lịch và quyền.
+Record jobRef, opaque archiveRef, policy version, approvals, actions/outcomes/timestamps without retaining expired payloads. Evidence retention has its own schedule and permissions.
 
-### 29.3. Một số bản sao không thể xóa ngay
+### 29.3. Some copies cannot be deleted immediately
 
-Backups/immutable versions có thể được xử lý bằng rotation/hạn chế restore theo policy và nghĩa vụ đã đánh giá; không được tuyên bố physical deletion tức thời nếu chưa có bằng chứng.
+Backups/immutable versions can be handled via rotation/restore restrictions per evaluated policies and obligations; never claim instant physical deletion without evidence.
 
-### 29.4. Revalidation cần chống race
+### 29.4. Revalidation must prevent races
 
-Hold được tạo trong lúc job dispose hoặc quyền thay đổi có thể làm hành động không hợp lệ. Thiết kế transaction/lock/version recheck cho state nguy cơ cao, và xử lý partial failures minh bạch.
+A hold placed mid-disposition or changing permissions can invalidate the action. Design transaction/lock/version rechecks for high-risk states and handle partial failures transparently.
 
-## 30. Disposition: object versioning, indexes và bản sao
+## 30. Disposition: object versioning, indexes, and copies
 
-Một archive object có thể xuất hiện ở nhiều nơi sau khi tạo:
+An archived object can appear in multiple places post-creation:
 
-| Bản sao/dẫn xuất | Có thể chứa | Khi dispose cần |
+| Copy/derivative | May contain | At disposition |
 |---|---|---|
-| Object current version | Archive payload | Delete theo đúng version và policy |
-| Object previous versions | Bản cũ sau correction | Review/version-specific disposition |
-| Replicas ở vùng khác | Payload và metadata | Propagate delete/verify theo khả năng |
-| Search index | Metadata, tokens, snippets | Xóa tài liệu/index entries |
-| OCR/preview cache | Text/image trích xuất | Cleanup và kiểm tra TTL |
-| Analytics/export copies | Dữ liệu đọc từ archive | Track recipients, scope, retention |
-| Retrieval temp tables | Working copy raw | Expire/revoke/verify cleanup |
-| Logs/APM | Có thể chứa raw nếu instrumentation sai | Sửa nguồn và xử lý copies |
-| Backup/archive backups | Snapshot lịch sử | Rotation/restore policy và evidence |
-| AI/vector index | Embeddings và document refs | Data lineage/delete pipeline |
+| Current object version | Archive payload | Delete exact version per policy |
+| Previous object versions | Older copies after corrections | Review/version-specific disposition |
+| Cross-region replicas | Payloads and metadata | Propagate deletes/verify as feasible |
+| Search index | Metadata, tokens, snippets | Delete index documents/entries |
+| OCR/preview cache | Extracted text/images | Clean up and check TTL |
+| Analytics/export copies | Data read from archive | Track recipients, scope, retention |
+| Retrieval temp tables | Raw working copies | Expire/revoke/verify cleanup |
+| Logs/APM | May hold raw if mis-instrumented | Fix source and handle copies |
+| Backups/archive backups | Historical snapshots | Rotation/restore policies and evidence |
+| AI/vector index | Embeddings and document refs | Data lineage/delete pipelines |
 
-### 30.1. Delete marker không tự xóa bytes
+### 30.1. Delete markers do not erase bytes
 
-Trong object storage có versioning, một delete marker hoặc việc ẩn object khỏi listing không nhất thiết xóa mọi version. Cần hiểu API của nền tảng và bằng chứng disposition.
+In versioned object storage, a delete marker or hiding an object from listings does not delete all versions. Know platform APIs and disposition evidence.
 
-### 30.2. Rehydrate làm phát sinh lifecycle mới
+### 30.2. Rehydration spawns a new lifecycle
 
-Nếu người dùng restore archive vào temp data mart để phân tích, phải track bản sao và TTL riêng. Không coi đây là phần “không liên quan” của archive.
+If a user restores an archive into a temp data mart for analysis, track that copy and its TTL separately. Do not treat it as "unrelated" to the archive.
 
-### 30.3. Người nhận bên ngoài
+### 30.3. External recipients
 
-Nếu archive evidence được xuất cho đối tác hoặc đơn vị điều tra có thẩm quyền, việc xóa tại nguồn không xóa tự động bản được người nhận giữ. Theo dõi scope, điều kiện hợp đồng/nghĩa vụ, sự xác nhận xóa khi phù hợp và giới hạn kiểm chứng.
+If archive evidence was exported to partners or authorized investigators, deleting at source does not auto-delete recipient-held copies. Track scope, contractual/obligation terms, deletion confirmations where appropriate, and verification limits.
 
-### 30.4. Disposition là trạng thái có điều kiện
+### 30.4. Disposition is a conditional state
 
-Không đánh dấu tất cả copies Disposed nếu chỉ xóa payload chính. Có thể cần trạng thái Partial, PendingExternalConfirmation, Held hoặc BackupRotationPending.
+Do not mark all copies Disposed if only the primary payload was deleted. States like Partial, PendingExternalConfirmation, Held, or BackupRotationPending may be required.
 
-## 31. Restore, replay và rehydration không được hồi sinh dữ liệu đã xóa
+## 31. Restore, replay, and rehydration must not resurrect deleted data
 
-Kho archive có thể được đọc để phục vụ truy xuất, DR hoặc rebuild index. Đây là điểm rủi ro vì **dữ liệu cũ có quyền/label/deletion state cũ**.
+Archive stores may be read for retrieval, DR, or index rebuilds. This is risky because **old data carries stale permissions/labels/deletion states**.
 
-### 31.1. Kiểm tra trước khi publish sau restore
+### 31.1. Pre-publish checks after restore
 
-1. Xác minh mục đích restore và người thực hiện.
-2. Verify checksum, schema và key.
-3. Tải current classification, approved obligations và tenant scope.
-4. Tải deletion registry/tombstones và các corrections.
-5. Loại records đã không còn được phép phục vụ.
-6. Áp field projection và masking hiện hành.
-7. Không khôi phục ACL/group assignments cũ làm quyền hiện tại.
-8. Rebuild index theo current permissions và labels.
-9. Track temporary/derived copies và TTL.
-10. Test kết quả trước mở truy cập.
+1. Verify restore purpose and executor.
+2. Verify checksums, schemas, and keys.
+3. Load current classifications, approved obligations, and tenant scope.
+4. Load deletion registry/tombstones and corrections.
+5. Exclude records no longer permitted to be served.
+6. Apply current field projections and masking.
+7. Never restore old ACLs/group assignments as current rights.
+8. Rebuild indexes under current permissions and labels.
+9. Track temporary/derived copies and TTLs.
+10. Test outputs before opening access.
 
-### 31.2. Deletion registry phải đáng tin
+### 31.2. Deletion registry must be trustworthy
 
-Nếu một record được xử lý xóa ở source nhưng archive backup không cập nhật, replay không thể dựa vào snapshot cũ. Cần nguồn trạng thái deletion hiện hành và cơ chế reconciliation.
+If a record was deleted at source yet archive backups were not updated, replay cannot rely on stale snapshots. Maintain a current deletion status source and reconciliation mechanism.
 
-### 31.3. DR khác retrieval theo user
+### 31.3. DR differs from user-level retrieval
 
-Khôi phục để hệ thống sống lại có thể cần đọc rộng trong vùng tin cậy; điều đó không cho phép mọi user đọc tất cả hồ sơ sau restore. Tách quyền disaster recovery operator với business access.
+Recovering a system to restore availability may need broad reads inside a trusted zone; that does not let every user read all records post-restore. Separate disaster recovery operator rights from business access.
 
-### 31.4. RTO/RPO cho archive phải đo
+### 31.4. Measure archive RTO/RPO
 
-Một cold tier có thể mất thời gian rehydrate và key recovery. Xác định RTO/RPO cho những nhu cầu thật (audit, case, DR) và kiểm thử, không đoán từ brochure.
+Cold tiers can take time for rehydration and key recovery. Define RTO/RPO for real needs (audits, cases, DR) and test them rather than guessing from brochures.
 
-## 32. Giám sát độ tin cậy của archive
+## 32. Monitoring archive reliability
 
-Một hệ thống archive có thể “ít được đụng tới” nhiều năm và chỉ thất bại khi cần đối soát. Cần quan sát kỹ thuật lẫn governance.
+An archive system may remain "untouched" for years and fail only when needed for reconciliation. Monitor both technical and governance health.
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| Số eligible records chưa archive | Pipeline backlog ra sao? |
-| Staged objects quá TTL | Có bản sao raw lạc lõng? |
-| % successful verified commits | Archive có đủ checksum/catalog? |
-| Source purge lag sau commit | Có đang giữ hai bản quá lâu? |
-| Orphan objects/catalog entries | Metadata và payload có đồng bộ? |
-| % integrity checks đạt | Có corruption/thiếu object? |
-| Khoá không thể truy xuất theo policy | Có mất khả năng đọc archive? |
-| Retrieval success/latency theo tier | Có đáp ứng business needs? |
-| Unauthorized retrieval attempts | Access control hoạt động? |
-| Pending legal holds/expired holds | Có review và release đúng hạn? |
-| Expired not disposed | Retention execution có backlog? |
-| Copies chưa kiểm kê | Lineage bị đứt? |
-| Backup restore revalidation failures | Có nguy cơ hồi sinh dữ liệu? |
-| Archive cost theo record family | Có over-retention hoặc thiết kế tier sai? |
-| Raw sensitive content trong logs | Archive tooling có tự gây rò? |
-| Policy/schema versions chưa được test | Có nguy cơ đọc dữ liệu cũ thất bại? |
+| Eligible records unarchived | What is the pipeline backlog? |
+| Staged objects past TTL | Are there stray raw copies? |
+| % successful verified commits | Do archives have complete checksums/catalogs? |
+| Source purge lag post-commit | Are two copies kept too long? |
+| Orphan objects/catalog entries | Are metadata and payloads synced? |
+| % passing integrity checks | Are there corrupt/missing objects? |
+| Keys inaccessible per policy | Have we lost archive readability? |
+| Retrieval success/latency by tier | Does it meet business needs? |
+| Unauthorized retrieval attempts | Are access controls working? |
+| Pending/expired legal holds | Are holds reviewed and released on time? |
+| Expired not disposed | Does retention execution have a backlog? |
+| Uninventoried copies | Is lineage broken? |
+| Backup restore revalidation failures | Risk of resurrecting data? |
+| Archive cost by record family | Over-retention or wrong tier design? |
+| Raw sensitive content in logs | Is archive tooling itself leaking? |
+| Untested policy/schema versions | Risk failing to read historical data? |
 
-### 32.1. “0 retrieval” không tự là thành công
+### 32.1. "0 retrievals" is not automatically success
 
-Có thể hồ sơ không cần đến, hoặc người có quyền không biết cách tìm, hoặc retrieval bị lỗi. Kết hợp availability tests, nghĩa vụ và business usability.
+Records might not be needed, authorized users might not know how to search, or retrieval might be broken. Combine availability tests, obligations, and business usability.
 
-### 32.2. “0 deletion events” có thể là dấu hiệu retention không chạy
+### 32.2. "0 deletion events" may signal stalled retention
 
-Nếu nhiều records đã hết hạn nhưng không có disposition, có thể clock/hold/engine lỗi. Theo dõi expiration cohorts, pending decisions và execution evidence.
+If many records expired without disposition, clocks/holds/engines may be broken. Track expiration cohorts, pending decisions, and execution evidence.
 
-### 32.3. Đo theo record family và policy
+### 32.3. Measure by record family and policy
 
-Không trộn orders, debug logs, investigation evidence và regulated records vào một chỉ số trung bình; retention và access khác nhau.
+Do not mix orders, debug logs, investigation evidence, and regulated records into one average; retention and access differ.
 
-## 33. Bảo vệ archive trước các mối đe dọa và lỗi cấu hình
+## 33. Protecting archives against threats and misconfigurations
 
-Một kho archive có thể chứa nhiều năm hồ sơ ở một nơi, khiến nó hấp dẫn đối với truy cập không hợp lệ và thao tác nhầm.
+An archive can concentrate years of records in one place, making it attractive for unauthorized access and human error.
 
-### 33.1. Threat scenarios cần đánh giá
+### 33.1. Threat scenarios to evaluate
 
-- Storage bucket/listing bị public hoặc chia sẻ anonymous.
-- Archive service account có quyền đọc/xóa toàn domain không giới hạn.
-- Pre-signed retrieval URL quá dài hạn hoặc bị chuyển tiếp.
-- Keys được cấp chung cho nhiều tenant/record families, gây ảnh hưởng lan rộng.
-- Administrator có thể tắt versioning/immutability mà không review.
-- Object key chứa email/phone và bị ghi vào logs.
-- Job SELECT * gây sao raw payment_secret, contact và free text.
-- Staging/quarantine giữ orphan objects vô hạn.
-- Search index có preview/OCR text không có ACL.
-- Replication không truyền label/retention/deletion state đúng.
-- Backup restore mở lại quyền cũ hoặc hồi sinh records đã xóa.
-- Internal user clearance cao nhưng không có case vẫn truy xuất hàng loạt.
-- Ransomware hoặc operator mistake thay/xóa payload/manifest.
-- Quyền sẵn có sau offboarding không được revoke.
-- Cold tier có recovery delay vượt thời hạn cần xuất trình chứng từ.
+- Storage bucket/listing made public or anonymously shared.
+- Archive service account has unrestricted domain-wide read/delete rights.
+- Pre-signed retrieval URL has overly long expiry or gets forwarded.
+- Keys shared across tenants/record families, widening blast radius.
+- Administrator disables versioning/immutability unreviewed.
+- Object keys contain emails/phones and get logged.
+- SELECT * jobs copy raw payment_secrets, contacts, and free text.
+- Staging/quarantine retains orphan objects indefinitely.
+- Search index holds previews/OCR text without ACLs.
+- Replication fails to propagate labels/retention/deletion states properly.
+- Backup restore reopens old permissions or resurrects deleted records.
+- High-clearance internal user without a case retrieves in bulk.
+- Ransomware or operator error alters/deletes payloads/manifests.
+- Residual access remains after offboarding.
+- Cold tier recovery delay exceeds voucher production deadlines.
 
 ### 33.2. Defense in depth
 
-Áp private by default, workload identity, scoped policies, key management, immutable controls nơi có căn cứ, checksum, independent audit, retention/hold governance, network egress restrictions khi thích hợp và controlled retrieval. Không coi một cơ chế như encryption hoặc WORM thay mọi lớp khác.
+Apply private-by-default, workload identities, scoped policies, key management, immutable controls where justified, checksums, independent audits, retention/hold governance, network egress restrictions where appropriate, and controlled retrieval. Never treat one mechanism like encryption or WORM as replacing every other layer.
 
-### 33.3. DLP không thay source minimization
+### 33.3. DLP does not replace source minimization
 
-DLP có thể phát hiện archive CSV chứa contact ngoài phạm vi, nhưng nếu pipeline vẫn SELECT * rồi upload raw, đã tạo bản sao không cần. Cần sửa field projection tại extract; DLP là lớp bảo vệ bổ sung ở các kênh.
+DLP can spot archive CSVs holding out-of-scope contacts, yet if the pipeline already ran SELECT * and uploaded raw data, an unnecessary copy was created. Fix field projections at extract; DLP is a supplemental channel safeguard.
 
-### 33.4. Backup archive store và vòng đời bản sao
+### 33.4. Backup archive stores and copy lifecycles
 
-Nếu archive có replicas/DR backups, áp security, ownership và key management tương ứng; không sao raw sang môi trường test hoặc provider mới không review.
+If the archive has replicas/DR backups, apply matching security, ownership, and key management; never copy raw archives into test environments or new providers unreviewed.
 
-## 34. Chi phí archive và tối ưu mà không giảm an toàn
+## 34. Archive costs and optimizing without sacrificing safety
 
-Chuyển sang cold tier có thể giảm storage cost nhưng tăng chi phí retrieval, request, egress, metadata và vận hành; archive quá rộng có thể làm tổng chi phí lớn hơn.
+Moving to cold tiers lowers storage costs yet increases retrieval, request, egress, metadata, and operational charges; over-archiving can raise total costs.
 
-### 34.1. Thành phần chi phí
+### 34.1. Cost components
 
 ~~~text
 Total archive cost over period =
@@ -1464,249 +1464,249 @@ Total archive cost over period =
   + labor: governance, incident, disposition
 ~~~
 
-Công thức mang tính cấu trúc; một số nhà cung cấp có thời hạn tối thiểu hoặc mức phí riêng. Dùng giá hiện hành và mô hình theo region/provider của môi trường thật.
+Structural formula; some providers enforce minimum storage durations or distinct fees. Use current pricing and model per actual region/provider.
 
-### 34.2. Giảm dữ liệu trước khi archive
+### 34.2. Reduce data before archiving
 
-Bỏ raw request payload, contact thừa, duplicate attachments, debug logs không cần và các derived copies không có purpose có thể giảm cả chi phí và rủi ro. **Compression không thay minimization**: dữ liệu nén vẫn là dữ liệu được giữ.
+Dropping raw request payloads, surplus contacts, duplicate attachments, unneeded debug logs, and purposeless derived copies lowers both cost and risk. **Compression does not replace minimization**: compressed data is still retained data.
 
-### 34.3. Hot vs cold theo nhu cầu thực
+### 34.3. Hot vs cold by real demand
 
-Nếu hồ sơ cần tra cứu hàng ngày, cold tier có thể tạo latency và phí retrieval cao. Nếu ít bao giờ dùng, hot tier có thể lãng phí. Chọn dựa trên access pattern đã xác minh và nghĩa vụ bảo toàn.
+If records need daily lookups, cold tiers incur latency and high retrieval fees. If rarely touched, hot tiers waste money. Choose from verified access patterns and preservation duties.
 
-### 34.4. Không tối ưu chi phí bằng cách xóa sai
+### 34.4. Do not optimize cost via improper deletion
 
-Bản ghi phải giữ theo nghĩa vụ đang có không được tự xóa vì cold storage đắt. Tương tự, giá lưu rẻ không tạo căn cứ giữ dữ liệu sau expiration.
+Records required under active obligations must not be deleted merely because cold storage is expensive. Likewise, cheap storage creates no authority to retain data past expiry.
 
-### 34.5. Đánh giá chi phí disposal
+### 34.5. Assess disposal costs
 
-Khi dữ liệu hết hạn, versioning/replicas/locked objects có thể làm chi phí tiếp tục phát sinh. Theo dõi expired-not-disposed và hiểu ràng buộc nền tảng trước khi chọn chế độ immutable.
+Once data expires, versioning/replicas/locked objects can keep generating charges. Monitor expired-not-disposed and understand platform constraints before choosing immutable modes.
 
-## 35. Kết nối archive với data subject requests và correction
+## 35. Connecting archives with data subject requests and corrections
 
-Yêu cầu liên quan đến dữ liệu cá nhân có thể đòi tra cứu, sửa, hạn chế hoặc xóa tùy căn cứ và phạm vi áp dụng. Một archive phải có **locator, ownership và lifecycle** đủ để xử lý yêu cầu được xác minh.
+Personal data requests may require lookup, correction, restriction, or deletion depending on basis and applicable scope. An archive must provide **locators, ownership, and lifecycle** adequate to handle verified requests.
 
-### 35.1. Tìm dữ liệu mà không mở quyền quá rộng
+### 35.1. Locate data without over-broadening access
 
-Không tạo bảng search toàn bộ personal identifiers rồi cho mọi support agent truy vấn. Một request case có thể dùng service có quyền hẹp, controlled identifier matching và kết quả chỉ về asset/object refs được duyệt.
+Do not build a searchable table of all personal identifiers open to every support agent. Request cases can use a narrowly permissioned service, controlled identifier matching, and results returning only approved asset/object refs.
 
-### 35.2. Xử lý correction
+### 35.2. Handling corrections
 
-Nếu thông tin archive sai, có thể cần lưu correction/addendum với provenance mà không sửa im lặng lịch sử chứng cứ. Cách thức phụ thuộc records policy và nghĩa vụ thực.
+If archived info is wrong, record corrections/addendums with provenance without silently altering evidentiary history. Exact mechanics depend on records policies and real obligations.
 
-### 35.3. Xóa hay giữ theo ngoại lệ
+### 35.3. Delete or retain under exceptions
 
-Một yêu cầu xóa có thể gặp các obligations/holds đang áp dụng. Quy trình phải xác minh thẩm quyền, scope và căn cứ, ghi lý do khi chưa thể dispose, giảm quyền sử dụng trong thời gian chờ; **không tự chọn luôn xóa hoặc luôn giữ**.
+A deletion request may intersect active obligations/holds. Workflows must verify authority, scope, and basis, document reasons when disposition is deferred, restrict usage while waiting, and **never blindly default to always delete or always retain**.
 
-### 35.4. Copy discovery và lineage
+### 35.4. Copy discovery and lineage
 
-Khi tìm bản sao, xem source, archive, search index, export, BI, test, cache, backups và recipients. Chỉ xử lý được những nơi trong phạm vi quản trị; phải trung thực về phần chưa kiểm chứng.
+When locating copies, check sources, archives, search indexes, exports, BI, tests, caches, backups, and recipients. Process all within governance scope, remaining transparent about unverified areas.
 
-### 35.5. Người được truy cập hồ sơ request
+### 35.5. Who can access request records
 
-Yêu cầu và kết quả tra cứu có thể chứa định danh nhạy cảm; audit/ticket phải có quyền, retention và dữ liệu tối thiểu, không forward full hồ sơ vào chat chung.
+Requests and lookup outputs can hold sensitive identifiers; audits/tickets need permissions, retention, and minimal data, never forwarding full dossiers into general chat.
 
-## 36. Data quality, completeness và tính đúng của archive
+## 36. Data quality, completeness, and archive accuracy
 
-Một hồ sơ archive có checksum đúng nhưng thiếu bằng chứng hoặc dữ liệu không nhất quán vẫn không đáp ứng purpose.
+An archived package with a valid checksum yet missing vouchers or inconsistent data still fails its purpose.
 
 ### 36.1. Quality dimensions
 
-| Dimension | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| **Completeness** | Đủ các field/chứng từ được duyệt chưa? |
-| **Accuracy** | Giá trị có khớp source authoritative tại snapshot không? |
-| **Consistency** | Header/line items/status/currency/time có nhất quán? |
-| **Validity** | Format/schema/parser đáp ứng contract? |
-| **Uniqueness** | Một record-version có bị archive trùng? |
-| **Timeliness** | Chuyển đúng thời điểm, không sớm/ quá trễ? |
-| **Provenance** | Có nguồn, version và transformation evidence? |
-| **Retrievability** | Có đọc/giải mã/truy xuất đúng scope được không? |
-| **Integrity** | Payload/manifest không thay đổi ngoài quy trình? |
+| **Completeness** | Are all approved fields/vouchers present? |
+| **Accuracy** | Do values match the authoritative source at snapshot time? |
+| **Consistency** | Are headers/line items/statuses/currencies/times consistent? |
+| **Validity** | Do formats/schemas/parsers meet contracts? |
+| **Uniqueness** | Was a record-version archived twice? |
+| **Timeliness** | Transitioned at the right time, neither premature nor overly late? |
+| **Provenance** | Are source, version, and transformation evidence present? |
+| **Retrievability** | Can it be read/decrypted/retrieved within scope? |
+| **Integrity** | Payloads/manifests unaltered outside processes? |
 
-### 36.2. Không che lỗi nguồn bằng archive
+### 36.2. Do not mask source bugs by archiving
 
-Nếu receipt thiếu hoặc status mâu thuẫn, đưa vào quarantine/review trước commit; không “archive cho xong rồi sửa sau” nếu tạo chứng từ sai.
+If receipts are missing or statuses conflict, quarantine/review before commit; never "archive first and fix later" if it creates flawed vouchers.
 
-### 36.3. Không sửa dữ liệu gốc âm thầm
+### 36.3. Do not silently alter historical originals
 
-Dữ liệu lịch sử được correction nên có version/addendum theo policy, đặc biệt khi hồ sơ có giá trị chứng cứ. Data quality không phải lý do tự thay lịch sử không có dấu vết.
+Corrected historical records should use versions/addendums per policy, especially when evidentiary value exists. Data quality is never an excuse for untraceable history tampering.
 
-### 36.4. Kiểm tra số lượng và completeness theo record family
+### 36.4. Check counts and completeness per record family
 
-Một package hóa đơn có thể yêu cầu 1 header và N detail lines; không chỉ so byte length. Định nghĩa contract fields, relationships và mandatory references; test với dữ liệu giả.
+An invoice package may require 1 header and N detail lines; do not compare byte lengths alone. Define contract fields, relationships, and mandatory references; test with synthetic data.
 
-## 37. Kiểm thử an toàn cho archive workflow
+## 37. Safe testing for archive workflows
 
-Một test suite cần bao gồm **đường hợp lệ, quyền bị từ chối, dữ liệu thiếu, lỗi hệ thống và trường hợp thay đổi trạng thái**.
+A test suite must cover **happy paths, denied permissions, missing data, system failures, and state-change races**.
 
 ### 37.1. Unit tests
 
-- Eligibility theo business state và trigger.
-- Retention clock, timezone, leap day, event lateness.
-- Field projection allowlist loại raw phone/secret.
+- Eligibility by business state and triggers.
+- Retention clocks, timezones, leap days, late events.
+- Field projection allowlists stripping raw phones/secrets.
 - Label/Unknown/compartment handling.
-- Hold lookup và release.
-- Idempotency key/dedup state.
-- Payload schema và digest calculation.
+- Hold lookups and releases.
+- Idempotency keys/dedup state.
+- Payload schemas and digest calculations.
 - Policy version validation.
-- Disposition conditions và copy references.
+- Disposition conditions and copy references.
 
 ### 37.2. Integration tests
 
-- Object write thành công nhưng catalog lỗi.
-- Catalog thành công nhưng object checksum sai.
-- Retry cùng archiveRef/sourceVersion.
-- Concurrent workers xử lý cùng một record.
-- Source version đổi giữa extract và commit.
-- User offboard/assignment revoked trước retrieval.
+- Object write succeeds yet catalog fails.
+- Catalog succeeds yet object checksum mismatches.
+- Retries with same archiveRef/sourceVersion.
+- Concurrent workers processing the same record.
+- Source version changing between extract and commit.
+- User offboarded/assignment revoked before retrieval.
 - KMS key unavailable/rotated.
-- Staging object vượt TTL.
-- Search index chưa nhận label mới.
-- Backup restore có stale ACL/deletion state.
-- WORM/hold ngăn xóa; job không báo Disposed sai.
+- Staging object past TTL.
+- Search index missing updated label.
+- Backup restore carrying stale ACLs/deletion state.
+- WORM/hold blocking delete; job must not falsely report Disposed.
 
 ### 37.3. E2E tests
 
-Từ source có data synthetic: chuyển đúng records/fields, verify catalog/payload, test quyền retrieve, field masking, source purge sau approved event, expiry/disposition, search index cleanup, temporary copy TTL và restore revalidation. Không dùng hồ sơ thật để demo.
+Starting from synthetic source data: move right records/fields, verify catalog/payload, test retrieval rights, field masking, source purge post-approved event, expiry/disposition, search index cleanup, temp copy TTL, and restore revalidation. Never use real records for demos.
 
-### 37.4. Không test bằng delete production tùy tiện
+### 37.4. Do not test via arbitrary production deletes
 
-Muốn chứng minh disposition nên dùng synthetic fixtures hoặc môi trường thử có topology giống thực; các bước production destructive phải theo authorization/change control riêng.
+Prove disposition using synthetic fixtures or topology-matched test environments; destructive production steps require separate authorization/change controls.
 
-## 38. Ma trận kiểm thử archive, hold, restore và deletion
+## 38. Test matrix for archive, hold, restore, and deletion
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Order vẫn đang giao | Không eligible |
-| Order đã đóng nhưng reconciliation chưa xong | Chưa archive theo rule này |
-| Order đã đóng nhưng dispute active | Route policy case/hold, không purge |
-| Record đã được delete hợp lệ | Không hồi sinh khi archive/replay |
-| Thiếu label của attachment | Unknown/Review, không phát hành rộng |
-| Field mới emergency_contact xuất hiện | Không tự vào archive projection |
-| payment_secret trong raw entity | Không có trong archive evidence package |
-| support_note có phone ngoài purpose | Không đưa vào default package |
-| Staging upload incomplete | Không commit như verified |
-| Checksum sai sau copy | Reject/retry, không purge nguồn |
-| Schema incompatible | Hold/migrate có provenance |
-| Catalog write lỗi sau object commit | Reconcile orphan, không báo hoàn tất |
-| Object write lỗi sau catalog state pending | Không trả retrieval link |
-| Hai jobs đồng thời cùng record | Idempotent, không nhân bản không quản lý |
-| Source version thay đổi sau extract | Re-evaluate/retry theo contract |
-| Job crash giữa stage và verify | Resume/cleanup theo TTL |
-| Data owner chưa phê duyệt retention | Không tính mặc định tùy tiện |
-| Không có trigger time đáng tin | Hold/review |
-| Timestamp lệch timezone | Clock policy xử lý đúng |
-| Retention chưa hết | Không dispose |
-| Legal hold active | Không dispose trong scope |
-| Legal hold release, retention đã hết | Reevaluate rồi disposition |
-| Hold được tạo khi purge đang chạy | Recheck/concurrency control |
-| Object current version xóa nhưng previous còn | Không tự báo fully disposed |
-| Search index có OCR text từ object đã xóa | Cleanup needed |
-| Retrieval user sai tenant | Deny record |
-| Admin storage không có purpose business | Không tự được raw download |
-| Pre-signed URL bị forward | Scope/TTL/recipient risk được kiểm tra |
-| Raw retrieval được copy sang temp analytics | Track copy/TTL, field controls |
-| KMS key không truy cập | Retrieval fails và alert; không giả định recoverable |
-| Key rotation xong không đọc được old archive | Recovery test fail |
-| Restore backup có ACL cũ | Reapply hiện hành |
-| Restore backup có deleted record | Tombstone/deletion state ngăn phục vụ |
-| Rebuild search index sau retention expiry | Không index expired/disposed records |
-| Archive object ở cold tier cần rehydrate | Latency/cost nằm trong mục tiêu đã duyệt |
-| WORM lock dài hơn retention không review | Design/policy risk |
-| Log job ghi phone raw | Sentinel security test fail |
-| CSV export từ archive có fields ngoài scope | Deny/field projection test fail |
-| BI reader được view aggregate | Không raw drill-down ngoài quyền |
-| External vendor nhận archive package | Recipient/purpose/contract controls |
-| Disposition partial do replica lỗi | Không báo fully disposed |
-| Evidence log chứa raw attachment | Test fail; giảm evidence |
-| Synthetic file export với checksum đúng, đủ fields | PASS archive verified |
+| Order still in delivery | Not eligible |
+| Order closed yet reconciliation incomplete | Not yet archived under this rule |
+| Order closed yet dispute active | Route to case/hold policy, do not purge |
+| Record validly deleted | Not resurrected during archive/replay |
+| Attachment missing label | Unknown/Review, no broad release |
+| New field emergency_contact appears | Excluded from archive projection automatically |
+| payment_secret in raw entity | Absent from archive evidence package |
+| support_note has out-of-purpose phone | Excluded from default package |
+| Incomplete staging upload | Not committed as verified |
+| Checksum mismatch after copy | Reject/retry, do not purge source |
+| Incompatible schema | Hold/migrate with provenance |
+| Catalog write fails after object commit | Reconcile orphan, do not report complete |
+| Object write fails after pending catalog state | Do not issue retrieval links |
+| Two concurrent jobs on same record | Idempotent, no unmanaged duplicates |
+| Source version changes post-extract | Re-evaluate/retry per contract |
+| Job crashes between stage and verify | Resume/clean up per TTL |
+| Data owner has not approved retention | Do not assume arbitrary defaults |
+| Lacks trusted trigger time | Hold/review |
+| Timezone-skewed timestamps | Clock policy handles accurately |
+| Retention unexpired | Do not dispose |
+| Legal hold active | Do not dispose in scope |
+| Legal hold released, retention expired | Reevaluate then disposition |
+| Hold placed while purge runs | Recheck/concurrency control |
+| Current object version deleted yet previous remains | Do not auto-report fully disposed |
+| Search index holds OCR text of deleted object | Cleanup needed |
+| Retrieval user in wrong tenant | Deny record |
+| Storage admin lacks business purpose | Cannot download raw automatically |
+| Pre-signed URL forwarded | Scope/TTL/recipient risk evaluated |
+| Raw retrieval copied to temp analytics | Track copy/TTL, field controls |
+| KMS key inaccessible | Retrieval fails and alerts; do not assume recoverable |
+| Post-key rotation fails reading old archive | Recovery test fails |
+| Restored backup has stale ACLs | Reapply current |
+| Restored backup has deleted records | Tombstones/deletion state block serving |
+| Search index rebuilt after retention expiry | Do not index expired/disposed records |
+| Cold-tier archive object needs rehydration | Latency/cost within approved targets |
+| Unreviewed WORM lock longer than retention | Design/policy risk |
+| Job log prints raw phone | Sentinel security test fails |
+| Archive CSV export has out-of-scope fields | Deny/field projection test fails |
+| BI reader views aggregates | No unauthorized raw drill-down |
+| External vendor receives archive package | Recipient/purpose/contract controls |
+| Partial disposition due to replica error | Do not report fully disposed |
+| Evidence log contains raw attachment | Test fails; minimize evidence |
+| Synthetic export with valid checksum, complete fields | PASS archive verified |
 
-### 38.1. Test đường hợp lệ
+### 38.1. Positive path tests
 
-Một hệ thống luôn từ chối archive/retrieve có thể trông an toàn nhưng không hoàn thành nhiệm vụ. Test người có quyền truy xuất hồ sơ đúng scope, đúng thời hạn, đúng field, và khôi phục được khi cần.
+A system that always denies archiving/retrieval looks secure yet fails its mission. Test authorized users retrieving scoped records, within duration, exact fields, and recovering when needed.
 
-### 38.2. Test đường bị từ chối
+### 38.2. Negative path tests
 
-Phải bao gồm cross-tenant, thiếu clearance/compartment, no-purpose, expired assignment, denied export, legal hold scope và unknown classification. Không chỉ test login role.
+Include cross-tenant, missing clearance/compartment, no-purpose, expired assignments, denied exports, legal hold scopes, and unknown classifications. Never test login roles alone.
 
-### 38.3. Test payload thật được tạo
+### 38.3. Test actual generated payloads
 
-Một unit test tính checksum đúng không chứng minh file export đúng fields. Test schema, serialized payload, manifest, object versions, temporary copies và log sinks.
+A unit test computing checksums does not prove export files have right fields. Test schemas, serialized payloads, manifests, object versions, temporary copies, and log sinks.
 
-## 39. Observability, cảnh báo và runbook của archive
+## 39. Archive observability, alerts, and runbooks
 
-Vận hành cần phân biệt **lỗi công nghệ** và **lỗi chính sách**.
+Operations must separate **technical failures** from **policy failures**.
 
-### 39.1. Nhóm cảnh báo
+### 39.1. Alert groups
 
-| Loại | Ví dụ | Xử lý |
+| Type | Example | Handling |
 |---|---|---|
-| Eligibility drift | Tăng backlog không giải thích | Review job/data state |
+| Eligibility drift | Unexplained backlog growth | Review job/data states |
 | Integrity failure | Digest mismatch | Quarantine, verify source/replica |
 | Retention gap | Expired not disposed | Owner/hold review |
 | Access violation | Cross-tenant retrieval attempt | Security triage |
-| Key outage | Không giải mã archive | KMS/recovery procedure |
-| Orphan object | Blob không có catalog | Reconcile/cleanup |
-| Policy conflict | Hold và disposition cùng kích hoạt | Dừng destructive step, review |
-| Recovery gap | Restore test fail | DR remediation |
-| Data leak | Raw phone vào log/metadata | Contain và sửa nguồn |
-| Cost anomaly | Retrieval/replica tăng đột biến | Investigate usage, không hạ controls tùy tiện |
+| Key outage | Cannot decrypt archive | KMS/recovery procedure |
+| Orphan object | Blob without catalog | Reconcile/cleanup |
+| Policy conflict | Hold and disposition trigger together | Halt destructive steps, review |
+| Recovery gap | Restore test fails | DR remediation |
+| Data leak | Raw phone enters logs/metadata | Contain and fix source |
+| Cost anomaly | Spike in retrievals/replicas | Investigate usage; do not weaken controls arbitrarily |
 
-### 39.2. Runbook truy xuất gấp
+### 39.2. Urgent retrieval runbook
 
-1. Xác minh yêu cầu, actor, purpose/case và scope.
-2. Xác định exact archiveRef qua catalog được phân quyền.
-3. Xác minh label, hold, retention/deletion state.
-4. Kiểm tra mức dữ liệu tối thiểu cần.
-5. Thực hiện retrieval với role phù hợp, ghi metadata audit.
-6. Kiểm tra integrity/schema, không xuất raw thêm ngoài yêu cầu.
-7. Cấp access có TTL hoặc workspace tạm.
-8. Dọn bản tạm và xác minh sau thao tác.
-9. Ghi kết quả và giới hạn.
+1. Verify request, actor, purpose/case, and scope.
+2. Locate exact archiveRef via authorized catalog.
+3. Verify label, holds, retention/deletion state.
+4. Check minimum necessary data level.
+5. Perform retrieval under appropriate role; write metadata audit.
+6. Verify integrity/schema; do not export extra raw data beyond request.
+7. Grant time-bounded access or temporary workspace.
+8. Clean up temp copies and verify post-action.
+9. Record outcomes and limits.
 
-### 39.3. Runbook khi không đọc được dữ liệu
+### 39.3. Unreadable data runbook
 
-Phân biệt object không tồn tại, key unavailable, policy deny, archive corrupt, parser incompatibility và cold tier chưa rehydrate. Không tìm đường bypass quyền chỉ để “xem file có mở được không”.
+Distinguish missing object, key unavailable, policy deny, archive corruption, parser incompatibility, and unrehydrated cold tier. Never seek permission bypasses just to "check if the file opens".
 
-### 39.4. Báo cáo không chứa raw
+### 39.4. Reports free of raw data
 
-Dashboard nên dùng counts, state, policy version, record family, tenant category/controlled refs. Không đưa customer phone/email/notes vào time-series labels hoặc alert.
+Dashboards should use counts, states, policy versions, record families, and controlled tenant categories/refs. Never put customer phones/emails/notes in time-series labels or alerts.
 
-## 40. Sự cố: archive bị chia sẻ sai hoặc dữ liệu không thể xóa
+## 40. Incident: mis-shared archive or undeletable data
 
-Giả sử một bucket chứa archive chứng từ bị cấp quyền read cho nhóm rộng; trong đó có tệp cũ chứa contact raw chưa được loại bỏ.
+Suppose an archive voucher bucket was granted broad read access; inside it sits an old file containing unstripped raw contacts.
 
-### 40.1. Quy trình ứng phó
+### 40.1. Response process
 
-1. **Contain:** thu hẹp IAM/ACL/link, tạm dừng export/retrieval nếu cần.
-2. **Xác minh thực tế:** policy effective, principals, nhóm/guest, object versions, thời gian.
-3. **Đánh giá dữ liệu:** nhãn, fields raw, số records, khả năng liên kết và mức C/I/A.
-4. **Kiểm tra access logs:** ai có thể truy cập, tải/download thực tế theo evidence có sẵn.
-5. **Tìm bản sao:** replicas, exports, screenshots, search index, logs, backup, partner copies.
-6. **Phối hợp đầu mối:** Data owner, Security, Privacy/Legal và platform custodian.
-7. **Khắc phục:** projection, ACL, key/secret review, retention/hold reconciliation, cleanup/copy handling.
-8. **Nếu có secrets thực:** xem xét revoke/rotate theo incident procedure.
-9. **Verify:** test deny/allow, metadata không raw, restore/retention không bị phá.
-10. **Hậu kiểm:** bổ sung CI, policy guardrails, drift monitoring, data map.
+1. **Contain:** tighten IAM/ACLs/links, pause exports/retrievals if needed.
+2. **Verify facts:** effective policies, principals, groups/guests, object versions, timeframe.
+3. **Assess data:** labels, raw fields, record counts, linkability, and C/I/A impact.
+4. **Inspect access logs:** who could access, actual downloads per available evidence.
+5. **Locate copies:** replicas, exports, screenshots, search indexes, logs, backups, partner copies.
+6. **Coordinate stakeholders:** Data owner, Security, Privacy/Legal, and platform custodians.
+7. **Remediate:** projections, ACLs, key/secret reviews, retention/hold reconciliation, cleanup/copy handling.
+8. **If real secrets exposed:** evaluate revocation/rotation per incident procedures.
+9. **Verify:** test deny/allow, metadata free of raw, restore/retention intact.
+10. **Postmortem:** add CI checks, policy guardrails, drift monitoring, data map updates.
 
-### 40.2. Không coi thu hồi ACL là xóa bản đã tải
+### 40.2. Do not mistake ACL revocation for deleting downloads
 
-Những files đã download có thể tiếp tục tồn tại ngoài hệ thống. Cần tracking, requests và giới hạn xác minh theo scope. Báo cáo không được tuyên bố tất cả copies đã biến mất nếu chưa có bằng chứng.
+Downloaded files can continue existing outside the system. Track requests and verification limits within scope. Reports must not declare all copies gone without evidence.
 
-### 40.3. Khi object bị WORM khóa
+### 40.3. When objects are WORM-locked
 
-Nếu có dữ liệu không được phép giữ trong immutable object, cần đánh giá loại khóa, expiry, nghĩa vụ, người có thẩm quyền và khả năng xử lý được nền tảng hỗ trợ. **Không khuyến nghị bypass trái phép một retention lock**; cần hạn chế access/processing và xử lý theo policy/authority được duyệt.
+If unauthorized data sits inside an immutable object, evaluate lock type, expiry, obligations, authoritative parties, and platform-supported options. **Never recommend bypassing a retention lock illegally**; restrict access/processing and handle per approved policy/authority.
 
-### 40.4. Bằng chứng sự cố cũng cần retention
+### 40.4. Incident evidence also needs retention
 
-Log, forensic snapshot và incident ticket có thể chứa chính dữ liệu bị lộ. Không để evidence collection tái tạo một kho raw mới không có owner/hạn lưu.
+Logs, forensic snapshots, and incident tickets can hold the very data exposed. Do not let evidence collection spawn a new unowned, indefinite raw store.
 
-## 41. Case study: archive dữ liệu đơn hàng sau giao hàng
+## 41. Case study: archiving order data after delivery
 
-### 41.1. Bối cảnh
+### 41.1. Context
 
-Doanh nghiệp có Order Service, Support Portal, Delivery App, Finance Reconciliation, Search, Log/APM, BI và cold archive. Bảng operational có:
+An enterprise runs Order Service, Support Portal, Delivery App, Finance Reconciliation, Search, Logs/APM, BI, and cold archive. Operational table holds:
 
 ~~~text
 order_ref                  INTERNAL
@@ -1721,11 +1721,11 @@ raw_http_debug             POTENTIALLY SENSITIVE
 receipt_evidence_ref       classification per content
 ~~~
 
-Nhãn ở đây là giả lập.
+Labels here are simulated.
 
-### 41.2. Thiết kế sai
+### 41.2. Flawed design
 
-Một cron chạy hằng đêm:
+A nightly cron runs:
 
 ~~~text
 SELECT *
@@ -1737,269 +1737,260 @@ upload to public-indexed cold bucket,
 then delete source rows immediately.
 ~~~
 
-Hậu quả có thể xảy ra:
+Potential consequences:
 
-- Tạo bản sao raw contact, secret và debug không cần.
-- Dùng created_at thay business retention trigger.
-- Xóa nguồn khi giao dịch/dispute chưa xong.
-- Chưa xác minh archive readable, checksum/schema.
-- Bucket/index quyền quá rộng hoặc metadata có PII.
-- Mọi record family dùng cùng retention.
-- Không có legal hold/correction/deletion state.
-- Restore sau này có thể hồi sinh dữ liệu đã xóa.
-- Archive không có owner/kế hoạch disposition.
+- Creates unnecessary copies of raw contacts, secrets, and debug data.
+- Uses created_at instead of business retention triggers.
+- Deletes source while transactions/disputes are unfinished.
+- Unverified archive readability, checksums/schemas.
+- Bucket/index permissions overbroad or metadata has PII.
+- Every record family shares the same retention.
+- Missing legal holds/corrections/deletion states.
+- Future restores can resurrect deleted data.
+- Archive lacks owners/disposition plans.
 
-### 41.3. Thiết kế cải tiến
+### 41.3. Improved design
 
-1. **Governance:** data owner phê duyệt record family "completed-order-evidence" và purpose đối soát, trường bắt buộc, trigger và retention schedule.
+1. **Governance:** data owner approves record family "completed-order-evidence" and reconciliation purpose, required fields, triggers, and retention schedule.
+2. **Eligibility:** only closed/reconciled records with no active workflow affecting scope; check holds, corrections, deletions, and labels.
+3. **Projection:** select final status, timestamp, reconciliationRef, and approved receiptRef; omit raw phone/address/credentials/debug unless needed.
+4. **Archive write:** restricted staging, manifest/checksum/schema validation, commit, and catalog.
+5. **Source cleanup:** after verified commit and current policy checks, purge permitted operational fields/records; track co-existing copies.
+6. **Access:** Finance reviewers read exact vouchers by case; support lacks tenant-wide raw archive reads.
+7. **Lifecycle:** expiration clocks/hold reviews, disposal across object versions/derived copies, and deletion registry.
+8. **Recovery:** synthetic restore tests, verify KMS/schemas/labels, and prevent reintroducing deleted records.
 
-2. **Eligibility:** chỉ records closed/reconciled, không còn workflow active ảnh hưởng scope; xem hold, correction, deletion và label.
+### 41.4. Design outcomes table
 
-3. **Projection:** chọn final status, timestamp, reconciliationRef và approved receiptRef; omit raw phone/address/credential/debug nếu không cần.
-
-4. **Archive write:** staging có quyền hẹp, manifest/checksum/schema validation, commit và catalog.
-
-5. **Source cleanup:** sau verified commit và current policy check, purge những field/records operational được phép; track bản song tồn.
-
-6. **Access:** Finance reviewer đọc đúng chứng từ qua case, support không có quyền đọc archive raw toàn tenant.
-
-7. **Lifecycle:** expiration clock/hold review, disposal theo object versions/derived copies và deletion registry.
-
-8. **Recovery:** restore synthetic tests, kiểm tra KMS/schema/labels và không reintroduce deleted records.
-
-### 41.4. Bảng kết quả thiết kế
-
-| Mục tiêu | Cơ chế | Cần kiểm chứng |
+| Goal | Mechanism | Must verify |
 |---|---|---|
-| Giảm dữ liệu giữ lâu | Approved field projection | Không có raw phone/secret/debug |
-| Chuyển đúng lúc | Eligibility + business event trigger | Không archive record active |
-| Bảo vệ hồ sơ | Label/ABAC/encryption | Sai tenant/purpose bị deny |
-| Không mất chứng từ | Checksum, manifest, retrieval test | Đọc đúng version |
-| Không giữ vô hạn | Retention clock, disposition | Expired records được xử lý |
-| Không xóa nhầm | Hold/current state checks | Không purge case đang hold |
-| Không hồi sinh dữ liệu | Deletion registry before replay | Restore không phục vụ deleted records |
-| Có thể vận hành | Job states, metrics, runbooks | Retry và orphan cleanup |
+| Minimize long-term data | Approved field projection | No raw phones/secrets/debug |
+| Transition at right time | Eligibility + business event trigger | Active records not archived |
+| Protect records | Labels/ABAC/encryption | Wrong tenant/purpose denied |
+| Avoid losing vouchers | Checksums, manifests, retrieval tests | Exact version readable |
+| Avoid indefinite keeping | Retention clocks, disposition | Expired records processed |
+| Avoid accidental deletion | Hold/current state checks | Held cases not purged |
+| Avoid data resurrection | Deletion registry before replay | Restores exclude deleted records |
+| Operability | Job states, metrics, runbooks | Retries and orphan cleanup |
 
-### 41.5. Bài học
+### 41.5. Lesson
 
-Archive tốt không phải chuyển dữ liệu càng nhiều càng tốt. Nó tạo **bộ hồ sơ tối thiểu và có trách nhiệm**, có thể truy xuất, kiểm chứng, bảo vệ và hết hạn.
+Good archiving is not moving as much data as possible. It builds a **minimal, accountable record pack** that is retrievable, verifiable, protected, and expirable.
 
-## 42. Anti-patterns cần tránh
+## 42. Anti-patterns to avoid
 
-| Anti-pattern | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Improvement |
 |---|---|---|
-| Xem archive là backup | Thiếu khả năng tra cứu/records governance | Phân biệt mục tiêu và thiết kế riêng |
-| Xem cold tier là retention | Giữ quá lâu hoặc xóa sai | Approved retention schedule |
-| Chuyển mọi record “trên 90 ngày” | Sai trigger, case chưa đóng | Business eligibility |
-| SELECT * làm archive package | Sao data thừa và secrets | Approved field projection |
-| Archive nguyên full customer profile | Quá purpose | Tách record families |
-| Giữ raw logs/debug cùng chứng từ | Lộ dữ liệu không cần | Debug minimization + log lifecycle |
-| Không phân loại attachments | Đưa Unknown vào share rộng | Label/review trước |
-| Copy xong xóa nguồn ngay | Mất dữ liệu khi object incomplete | Verify + catalog trước purge |
-| Không có state/idempotency | Nhân bản hoặc bỏ sót | Saga/state machine |
-| Manifest chứa phone/email | Metadata rò | Opaque refs |
-| Hash dùng làm ẩn danh | Linkability/brute force | Output risk assessment |
-| Chỉ có checksum không check fields | File sai vẫn có hash đúng | Schema/business validation |
-| Không lưu schema version | Không đọc được về lâu dài | Version/compatibility tests |
-| Storage operator đọc mọi raw | Privilege quá rộng | Separation of duties |
-| Signed URL có hạn quá dài | Bearer link bị chia sẻ | Short TTL + scoped access |
-| WORM mọi data vô hạn | Xung đột deletion/minimization | Record family/retention review |
-| Hold toàn domain không expiry/review | Over-retention | Scoped hold governance |
-| Release hold không xử lý expired | Records giữ thừa | Reevaluate disposition |
-| Mất KMS key | Bytes tồn nhưng vô dụng | Key recovery controls |
-| Xóa một object version tưởng đủ | Previous versions vẫn còn | Version-specific disposition |
-| Xóa payload bỏ quên index | Snippets/OCR còn | Lineage/deletion propagation |
-| Rehydrate rồi giữ temp mãi | Bản raw tăng | TTL + cleanup verification |
-| Replay từ snapshot không xem tombstones | Hồi sinh records đã xóa | Current deletion registry |
-| Khôi phục ACL cũ | Người đã mất quyền được đọc | Reapply current IAM/ABAC |
-| Không test retrieval | Archive giả an toàn nhưng không dùng được | Periodic restore tests |
-| Không log trạng thái actual | Không chứng minh archive/xóa | Metadata audit |
-| Dashboard index all contacts | Tạo kho PII mới | Minimum catalog |
-| Mã hóa nhưng public bucket | Rủi ro truy cập/key | Layered IAM/encryption |
-| Lưu vì “có thể cần sau” | Retention vô hạn | Specific purpose/owner |
-| Chỉ tính storage cost | Bỏ fees, key, DR, compliance | TCO và data reduction |
+| Treating archive as backup | Lacks searchability/records governance | Distinguish goals and design separately |
+| Treating cold tier as retention | Over-retention or wrong deletion | Approved retention schedules |
+| Moving all records "over 90 days" | Wrong triggers, open cases | Business eligibility |
+| SELECT * as archive package | Copies surplus data and secrets | Approved field projections |
+| Archiving full customer profiles | Exceeds purpose | Separate record families |
+| Keeping raw logs/debug with vouchers | Unneeded data exposure | Debug minimization + log lifecycles |
+| Leaving attachments unclassified | Unknowns enter broad shares | Label/review first |
+| Deleting source right after copy | Data lost on incomplete objects | Verify + catalog before purge |
+| Missing state/idempotency | Duplicates or skipped records | Saga/state machines |
+| Manifests holding phones/emails | Metadata leaks | Opaque refs |
+| Hashes used as anonymization | Linkability/brute force | Output risk assessments |
+| Checksums without field checks | Flawed files still match hash | Schema/business validation |
+| Omitting schema versions | Long-term unreadability | Version/compatibility tests |
+| Storage operators read all raw data | Overbroad privileges | Separation of duties |
+| Overlong signed URLs | Shareable bearer links | Short TTL + scoped access |
+| Indefinite WORM for all data | Conflicts with deletion/minimization | Record family/retention reviews |
+| Domain-wide holds without expiry/review | Over-retention | Scoped hold governance |
+| Releasing holds without checking expired | Surplus records linger | Reevaluate disposition |
+| Losing KMS keys | Bytes exist yet useless | Key recovery controls |
+| Deleting one object version as sufficient | Previous versions remain | Version-specific disposition |
+| Deleting payloads while leaving indexes | Snippets/OCR persist | Lineage/deletion propagation |
+| Rehydrating then leaving temp forever | Growing raw copies | TTL + cleanup verification |
+| Snapshot replay ignoring tombstones | Resurrects deleted records | Current deletion registry |
+| Restoring old ACLs | Offboarded users regain reads | Reapply current IAM/ABAC |
+| Skipping retrieval tests | False confidence in unusable archives | Periodic restore tests |
+| Not logging actual state | Cannot prove archive/deletion | Metadata audits |
+| Dashboard indexes all contacts | Spawns new PII store | Minimal catalogs |
+| Encrypted yet public bucket | Access/key risks | Layered IAM/encryption |
+| Keeping "just in case needed later" | Indefinite retention | Specific purposes/owners |
+| Counting storage cost only | Misses fees, keys, DR, compliance | TCO and data reduction |
 
-## 43. Bài tập tình huống
+## 43. Case scenarios
 
-### Tình huống A — Đã giao hàng nhưng đang dispute
+### Scenario A — Delivered yet under dispute
 
-Order đã DELIVERED 120 ngày trước, nhưng khách đang có dispute mở; cron muốn archive và xóa toàn record.
+Order was DELIVERED 120 days ago, yet the customer has an open dispute; cron tries to archive and delete the whole record.
 
-**Câu hỏi:** Eligibility có đủ chưa?
+**Question:** Is eligibility met?
 
-**Gợi ý:** Chưa. Cần business state, dispute/case policy, legal hold nếu áp dụng, retention trigger đúng, projected fields và quyền xóa nguồn.
+**Hint:** Not yet. Check business state, dispute/case policies, legal holds if applicable, exact retention triggers, projected fields, and source deletion authority.
 
-### Tình huống B — Cold bucket chứa credentials
+### Scenario B — Cold bucket holds credentials
 
-Archive service dùng SELECT * và sao payment_credential vào JSON. Tệp đã ở encrypted cold storage.
+Archive service ran SELECT * and copied payment_credential into JSON. Files sit in encrypted cold storage.
 
-**Câu hỏi:** Mã hóa đã giải quyết minimization chưa?
+**Question:** Did encryption solve minimization?
 
-**Gợi ý:** Không. Dữ liệu thừa vẫn được giữ; sửa projection, xử lý bản sao đã tạo và rủi ro credential theo incident workflow.
+**Hint:** No. Surplus data is still stored; fix projections, handle spawned copies, and address credential risks per incident workflows.
 
-### Tình huống C — Object storage thông báo upload thành công
+### Scenario C — Object storage reports upload success
 
-HTTP 200 nhưng file thiếu phần detail; job xóa dữ liệu operational ngay.
+HTTP 200 returned yet detail lines are missing; job deletes operational data immediately.
 
-**Câu hỏi:** Cần verify gì?
+**Question:** What must be verified?
 
-**Gợi ý:** Manifest completeness, record counts/relations, schema, checksum, retrieval/commit catalog; đừng purge sau upload response đơn lẻ.
+**Hint:** Manifest completeness, record counts/relations, schemas, checksums, catalog retrieval/commit; never purge after a bare upload response.
 
-### Tình huống D — Hold và retention expiry
+### Scenario D — Hold and retention expiry
 
-Một object đã đến hạn xóa nhưng đang có hold được phê duyệt; job disposition vẫn xóa.
+An object reached deletion due date yet carries an approved hold; the disposition job deletes it anyway.
 
-**Câu hỏi:** Sai bước nào?
+**Question:** Which step failed?
 
-**Gợi ý:** Current hold check/authorization, concurrency control và policy exception. Expired khác Disposed; hold không tự cấp read.
+**Hint:** Current hold check/authorization, concurrency controls, and policy exceptions. Expired differs from Disposed; holds do not grant reads automatically.
 
-### Tình huống E — Tìm dữ liệu từ archive bằng số điện thoại
+### Scenario E — Searching archive by phone number
 
-Đội hỗ trợ muốn index toàn bộ phone raw trong catalog để tìm nhanh, dù chỉ cần chứng từ theo case.
+Support wants to index all raw phones in the catalog for fast lookup, even though they only need case vouchers.
 
-**Câu hỏi:** Có lựa chọn an toàn hơn không?
+**Question:** Is there a safer option?
 
-**Gợi ý:** Opaque references/controlled lookup, scope-checked search, giảm raw index và quyền theo purpose; không tạo kho contact mới.
+**Hint:** Opaque references/controlled lookups, scope-checked search, reduced raw indexes, and purpose-based permissions; avoid building a new contact warehouse.
 
-### Tình huống F — Mất key
+### Scenario F — Lost keys
 
-Object và manifest còn đủ nhưng KMS key bị xóa do quy trình rotation nhầm.
+Objects and manifests remain intact yet the KMS key was deleted by a mistaken rotation script.
 
-**Câu hỏi:** Archive có còn đáp ứng availability không?
+**Question:** Does the archive still meet availability?
 
-**Gợi ý:** Chưa chắc. Test key recovery, cách rotation/escrow được phê duyệt và restore, không chỉ checksum bytes.
+**Hint:** Uncertain. Test key recovery, approved rotation/escrow methods, and restores, not just byte checksums.
 
-### Tình huống G — Rehydration không được xóa
+### Scenario G — Uncleaned rehydration
 
-Một reviewer tải record Restricted từ cold storage vào temp analytics bucket. Vài tháng sau bản này vẫn còn ở tier hot.
+A reviewer pulls a Restricted record from cold storage into a temp analytics bucket. Months later it still sits in hot tier.
 
-**Câu hỏi:** Đó có phải archive đúng vòng đời?
+**Question:** Is that a compliant archive lifecycle?
 
-**Gợi ý:** Temporary retrieval tạo bản sao cần owner, TTL, quyền, cleanup và tracking.
+**Hint:** Temporary retrieval spawns a copy needing owner, TTL, permissions, cleanup, and tracking.
 
-### Tình huống H — Object đã xóa nhưng search index còn
+### Scenario H — Object deleted yet search index remains
 
-Deletion service xóa current object, nhưng previous version và OCR text vẫn tìm thấy.
+Deletion service deleted the current object, yet previous versions and OCR text remain searchable.
 
-**Câu hỏi:** Có thể báo DISPOSED không?
+**Question:** May we report DISPOSED?
 
-**Gợi ý:** Không; phải kiểm tra versioning và derived copies, ghi partial status, xử lý theo policy.
+**Hint:** No; inspect versioning and derived copies, record partial status, and handle per policy.
 
-### Tình huống I — Copy từ archive sang AI model
+### Scenario I — Copying archive to AI model
 
-Analyst được quyền xem tổng hợp đơn hàng, nhưng retrieval tool cấp full archived customer JSON cho AI external để tạo báo cáo.
+An analyst may view order summaries, yet a retrieval tool feeds full archived customer JSON to an external AI to draft reports.
 
-**Câu hỏi:** Ranh giới nào bị vượt?
+**Question:** Which boundaries were crossed?
 
-**Gợi ý:** Field-level/purpose/recipient policy; dữ liệu đã vào model trước khi output mask. Cần minimal projection, ACL và provider review.
+**Hint:** Field-level/purpose/recipient policies; data entered the model before output masking. Require minimal projection, ACLs, and provider reviews.
 
-### Tình huống J — Storage rẻ nên giữ vô hạn
+### Scenario J — Storage is cheap so keep forever
 
-Đội platform lập luận cold storage rất rẻ nên không cần xóa dữ liệu cũ.
+Platform argues cold storage is so cheap that old data never needs deletion.
 
-**Câu hỏi:** Điều gì thiếu?
+**Question:** What is missing?
 
-**Gợi ý:** Purpose/retention obligations, data minimization, lifecycle cho copies, security cost và deletion governance.
+**Hint:** Purpose/retention obligations, data minimization, copy lifecycles, security costs, and deletion governance.
 
-### Tình huống K — Restore từ snapshot cũ
+### Scenario K — Restoring from an old snapshot
 
-Bản backup chứa khách đã được xóa ở source và ACL của nhân viên đã rời công ty. Sau restore, BI index toàn bộ.
+Backup holds customers deleted at source and ACLs of departed employees. Post-restore, BI indexes everything.
 
-**Câu hỏi:** Cần bước nào trước khi mở truy cập?
+**Question:** What steps are needed before opening access?
 
-**Gợi ý:** Reconcile deletion/tombstones, current labels, IAM/ABAC, retention/hold, field scope và search index.
+**Hint:** Reconcile deletions/tombstones, current labels, IAM/ABAC, retention/holds, field scopes, and search indexes.
 
-### Tình huống L — Archive file có label Unknown
+### Scenario L — Archiving files labeled Unknown
 
-Một PDF đính kèm chưa phân loại được tự đưa vào kho shared Internal sau khi ticket đóng.
+An unclassified PDF attachment is auto-moved into a shared Internal store after ticket closure.
 
-**Câu hỏi:** Điều kiện nào sai?
+**Question:** Which condition was violated?
 
-**Gợi ý:** Unknown không mặc định Internal/Public; cần review/conditional holding theo policy và quyền hẹp.
+**Hint:** Unknown does not default to Internal/Public; needs review/conditional holding per policy and narrow access.
 
-### Tình huống M — Metadata về đối tượng cụ thể
+### Scenario M — Metadata identifying specific subjects
 
-Archive catalog không chứa payload nhưng object name bằng email/phone của khách.
+Archive catalog holds no payloads, yet object keys use customer emails/phones.
 
-**Câu hỏi:** Có rò không?
+**Question:** Is there exposure?
 
-**Gợi ý:** Có thể. Object metadata/index/log được nhiều nơi đọc, cần opaque IDs và phân quyền catalog.
+**Hint:** Possibly. Object metadata/indexes/logs are widely read, requiring opaque IDs and catalog access controls.
 
-### Tình huống N — Chuyển định dạng làm mất thông tin
+### Scenario N — Format conversion loses precision
 
-Một số tiền từ source decimal bị serialize thành float, gây lệch đối soát, trong khi checksum vẫn khớp file mới.
+A decimal monetary amount at source serializes as float, causing reconciliation drift while checksums match the new file.
 
-**Câu hỏi:** Vì sao checksum chưa đủ?
+**Question:** Why are checksums insufficient?
 
-**Gợi ý:** Integrity bytes của file không chứng minh dữ liệu đúng; cần source comparison/schema/precision checks và versioning.
+**Hint:** Byte integrity does not prove data accuracy; source comparisons/schema/precision checks and versioning are needed.
 
-## 44. Checklist xây dựng và vận hành Archive data
+## 44. Checklist for building and operating Archive data
 
-### 44.1. Mục đích và phạm vi
+### 44.1. Purpose and scope
 
-- [ ] Có asset inventory, owner, steward, custodian và business purpose.
-- [ ] Phân biệt archive, backup, snapshot, retention và legal hold.
-- [ ] Định nghĩa record families và trường cần lưu theo mục đích.
-- [ ] Có classification/C/I/A, compartments và obligation tags phù hợp.
-- [ ] Retention rule/trigger được phê duyệt, không bịa thời hạn theo nhãn.
-- [ ] Có cách xử lý hồ sơ Unknown, dispute, correction, pending deletion.
-- [ ] Không SELECT * hoặc serialize raw entity nếu không cần.
-- [ ] Tách support notes, logs, contact và secrets theo lifecycle riêng.
+- [ ] Asset inventory, owner, steward, custodian, and business purpose exist.
+- [ ] Distinguishes archive, backup, snapshot, retention, and legal holds.
+- [ ] Record families and fields to keep defined by purpose.
+- [ ] Classifications/C/I/A, compartments, and obligation tags applied appropriately.
+- [ ] Retention rules/triggers approved; durations never invented from labels.
+- [ ] Handling defined for Unknown, disputes, corrections, and pending deletions.
+- [ ] No SELECT * or raw entity serialization unnecessarily.
+- [ ] Support notes, logs, contacts, and secrets separated by lifecycle.
 
-### 44.2. Quy trình archive
+### 44.2. Archive workflow
 
-- [ ] Eligibility kiểm tra current business state và policy.
-- [ ] Archive job có workload identity và tenant/asset scope.
-- [ ] Có idempotency key, retry/reconciliation và batch controls.
-- [ ] Có approved projection theo field/version.
-- [ ] Staging có quyền, TTL và cleanup.
-- [ ] Payload + manifest có schema/version, checksum và provenance.
-- [ ] Verify nội dung, business completeness, manifest trước commit.
-- [ ] Catalog phản ánh chính xác object/verified state.
-- [ ] Chỉ purge operational copy sau verified commit và permission mới.
-- [ ] Theo dõi orphan objects, duplicate versions và source purge backlog.
+- [ ] Eligibility checks current business state and policies.
+- [ ] Archive jobs have workload identities and tenant/asset scopes.
+- [ ] Idempotency keys, retry/reconciliation, and batch controls present.
+- [ ] Approved projections defined by field/version.
+- [ ] Staging has permissions, TTL, and cleanup.
+- [ ] Payloads + manifests carry schema/version, checksums, and provenance.
+- [ ] Content, business completeness, and manifests verified before commit.
+- [ ] Catalog accurately reflects object/verified states.
+- [ ] Operational copies purged only after verified commits and current permissions.
+- [ ] Orphan objects, duplicate versions, and source purge backlogs monitored.
 
-### 44.3. Lưu trữ và quyền
+### 44.3. Storage and permissions
 
-- [ ] Tier được chọn theo mục tiêu truy xuất, chi phí và availability.
-- [ ] Bucket/object private by default; không raw PII trong object keys.
-- [ ] Key management có role separation, rotation và recovery tests.
-- [ ] WORM/immutability chỉ dùng khi phù hợp retention/deletion review.
-- [ ] Legal hold được gắn có scope, authority, review/release.
-- [ ] Catalog/search index có ABAC và tối thiểu hóa metadata.
-- [ ] Retrieval yêu cầu principal, purpose, label, tenant/case và action.
-- [ ] Bulk export và break-glass có quyền/approval riêng.
-- [ ] Không tạo bearer URLs dài hạn hoặc copy raw vào tool khác mặc định.
+- [ ] Tiers chosen per retrieval targets, cost, and availability.
+- [ ] Buckets/objects private by default; no raw PII in object keys.
+- [ ] Key management enforces role separation, rotation, and recovery tests.
+- [ ] WORM/immutability used only when compatible with retention/deletion reviews.
+- [ ] Legal holds applied with scope, authority, review/release.
+- [ ] Catalogs/search indexes enforce ABAC and minimized metadata.
+- [ ] Retrievals check principal, purpose, label, tenant/case, and action.
+- [ ] Bulk exports and break-glass require separate permissions/approvals.
+- [ ] No long-lived bearer URLs or default raw copies into external tools.
 
-### 44.4. Vòng đời, xóa và restore
+### 44.4. Lifecycle, deletion, and restore
 
-- [ ] Expiration clock có trigger/timezone/version rõ.
-- [ ] Disposition xem current holds, copy registry và nghĩa vụ.
-- [ ] Xử lý object versions, replicas, indexes, caches và working copies.
-- [ ] Evidence disposition tối thiểu, không giữ raw đã hết purpose.
-- [ ] Khi archive được restore/replay, kiểm tra deletion/tombstones hiện hành.
-- [ ] Reapply current classification, IAM/ABAC, output field profile.
-- [ ] Search indexes và derivatives có delete propagation.
-- [ ] Backups/immutable versions được xử lý theo policy và hạn chế thực tế.
-- [ ] Retention/deletion và data subject request có owner và audit.
-- [ ] Temporary rehydration có TTL và cleanup validation.
+- [ ] Expiration clocks have clear triggers/timezones/versions.
+- [ ] Disposition checks current holds, copy registries, and obligations.
+- [ ] Object versions, replicas, indexes, caches, and working copies handled.
+- [ ] Disposition evidence minimal, avoiding keeping expired raw data.
+- [ ] Restored/replayed archives checked against current deletions/tombstones.
+- [ ] Current classifications, IAM/ABAC, and output field profiles reapplied.
+- [ ] Search indexes and derivatives support delete propagation.
+- [ ] Backups/immutable versions handled per policy and real constraints.
+- [ ] Retention/deletion and data subject requests have owners and audits.
+- [ ] Temporary rehydrations have TTLs and cleanup validation.
 
-### 44.5. QA và vận hành
+### 44.5. QA and operations
 
-- [ ] Có test synthetic cho archive, retrieval, hold và deletion.
-- [ ] Có test checksum/schema/business completeness và parser compatibility.
-- [ ] Có test key rotation/unavailable và restore success/latency.
-- [ ] Có test cross-tenant, label/compartment và no-purpose denial.
-- [ ] Có test concurrent jobs, staging crash, orphan cleanup và retries.
-- [ ] Có test không raw contact/secret trong logs, metadata, exports.
-- [ ] Có metric integrity, backlog, expired-not-disposed và copy coverage.
-- [ ] Có runbook khi object không đọc được, giữ sai hoặc lộ quyền.
-- [ ] Có cost review nhưng không dùng chi phí làm quyền giữ/xóa.
-- [ ] Có evidence readback, vận hành và review khi policy/schema/vender thay đổi.
-- [ ] Có phân biệt STEP 4 viết tài liệu với QA chuyên môn và triển khai production.
+- [ ] Synthetic tests exist for archiving, retrieval, holds, and deletion.
+- [ ] Tests cover checksums/schemas/business completeness and parser compatibility.
+- [ ] Tests cover key rotation/unavailability and restore success/latency.
+- [ ] Tests cover cross-tenant, label/compartment, and no-purpose denials.
+- [ ] Tests cover concurrent jobs, staging crashes, orphan cleanup, and retries.
+- [ ] Tests verify no raw contacts/secrets in logs, metadata, or exports.
+- [ ] Metrics track integrity, backlogs, expired-not-disposed, and copy coverage.
+- [ ] Runbooks exist for unreadable objects, improper retention, or access leaks.
+- [ ] Cost reviews exist without letting cost override retention/deletion duties.
+- [ ] Readback, operational evidence, and reviews triggered when policies/schemas/vendors change.
+- [ ] STEP 4 technical documentation clearly distinguished from expert QA and production rollout.
 
 ---
 
-**Điểm cần ghi nhớ:** **Archive data** không phải cất mọi dữ liệu cũ vào một nơi rẻ hoặc bất biến mãi mãi. Đây là **quy trình có mục đích và vòng đời**: xác định records cần giữ, chọn đúng field, kiểm tra eligibility, ghi/verify payload và manifest, áp classification/ABAC, quản lý keys, retention và holds, cho retrieval theo quyền, rồi dispose có bằng chứng. **Archive khác backup, storage tier khác retention, expired khác disposed, xóa object hiện hành khác xóa mọi bản sao**. Muốn archive có thể tin cậy, phải giữ **provenance, schema, checksums và recovery khả dụng**, đồng thời đảm bảo restore/replay không hồi sinh dữ liệu đã được xử lý xóa hoặc mở lại quyền cũ. **Minimization, retention, deletion, bảo vệ log, test data và downstream copies** phải đi cùng archive từ đầu đến cuối.
-
-
+**Key takeaways:** **Archive data** is not stuffing old data into cheap or immutable storage forever. It is a **purposeful, lifecycle-governed process**: identifying records needing retention, selecting exact fields, verifying eligibility, writing/verifying payloads and manifests, applying classification/ABAC, governing keys, retention, and holds, permitting scoped retrieval, and disposing with evidence. **Archive differs from backup, storage tier differs from retention, expired differs from disposed, deleting current objects differs from deleting all copies.** Trustworthy archives preserve **provenance, schemas, checksums, and usable recovery**, while ensuring restores/replays never resurrect deleted records or reopen stale permissions. **Minimization, retention, deletion, log protection, test data, and downstream copies** must accompany archiving from start to finish.

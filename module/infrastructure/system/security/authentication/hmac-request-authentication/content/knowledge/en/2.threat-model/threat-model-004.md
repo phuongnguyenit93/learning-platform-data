@@ -1,33 +1,33 @@
-# Kẻ tấn công đoán secret
+# Secret-Guessing Attacker
 
-> **Chương:** Mô hình đe dọa  
-> **Bối cảnh:** Xác thực HTTP request bằng HMAC với khóa bí mật dùng chung (shared secret). Hai bên ký và kiểm tra một canonical request gồm phương thức, URI, header và/hoặc body theo hợp đồng đã thống nhất. Bài học phân tích cách kẻ tấn công đoán secret, tác động tới xác thực, chống replay, key rotation, proxy/gateway và phân quyền.
+> **Chapter:** Threat Model  
+> **Context:** HTTP request authentication using HMAC with a shared secret. Both sides sign and verify a canonical request consisting of method, URI, headers, and/or body under an agreed contract. This lesson analyzes how an attacker guesses a secret and the impact on authentication, anti-replay, key rotation, proxies/gateways, and authorization.
 
-## 1. Vấn đề an ninh cần nhận diện
+## 1. Security Problem to Identify
 
-HMAC-SHA-256 là thuật toán xác thực thông điệp đã được nghiên cứu rộng rãi. Tuy nhiên, **dùng đúng HMAC không bảo đảm an toàn nếu khóa HMAC có thể đoán được**. Một hệ thống có thể canonical hóa hoàn hảo, sử dụng HTTPS, kiểm tra timestamp và nonce, nhưng vẫn cho phép giả mạo request nếu secret được đặt là `secret123`, một từ trong từ điển, hoặc một chuỗi được tạo theo quy luật dễ suy ra.
+HMAC-SHA-256 is a widely studied message authentication algorithm. However, **using HMAC properly does not guarantee security if the HMAC key can be guessed**. A system can have flawless canonicalization, use HTTPS, and check timestamps and nonces, yet still allow request forgery if the secret is set to `secret123`, a dictionary word, or a string generated from a predictable pattern.
 
-Trong mô hình HMAC request authentication, client và server cùng giữ secret `K`. Client ký thông điệp `M` là biểu diễn canonical của yêu cầu HTTP:
+In HMAC request authentication, client and server share a secret `K`. The client signs message `M`, the canonical representation of the HTTP request:
 
 \[
 T = \operatorname{HMAC\text{-}SHA256}(K, M).
 \]
 
-Client gửi request cùng `T`; server tìm secret gắn với danh tính/key ID, dựng lại `M` và đối chiếu HMAC. Nếu đối chiếu thành công, server xác nhận bên gửi **biết khóa tương ứng**, còn các thành phần được ký giữ nguyên tính toàn vẹn.
+The client sends the request with `T`; the server looks up the secret bound to the identity/key ID, reconstructs `M`, and verifies the HMAC. If verification succeeds, the server confirms the sender **knows the corresponding key**, and the signed components remain intact.
 
-Điểm yếu xuất hiện khi attacker có thể tìm được `K` từ một tập ứng viên nhỏ. Khi đó attacker có thể tự dựng **request hoàn toàn mới**, timestamp mới, nonce mới rồi tạo chữ ký đúng. Replay protection chỉ phát hiện việc phát lại request cũ; nó không ngăn được người đã biết secret tạo request mới.
+The weakness emerges when an attacker can find `K` from a small candidate space. The attacker can then construct **completely new requests**, with fresh timestamps and fresh nonces, and generate valid signatures. Replay protection only detects resending old requests; it cannot stop someone who knows the secret from crafting new ones.
 
-Sau bài học, người học cần:
+After this lesson, learners should be able to:
 
-1. Phân biệt **đoán khóa** với **đánh cắp khóa**, **thử chữ ký ngẫu nhiên** và **phát lại request**.
-2. Mô tả rõ tài sản, năng lực attacker, ranh giới tin cậy và điều kiện cho đoán secret **offline/online**.
-3. Giải thích vì sao độ mạnh của secret phụ thuộc vào **entropy**, không phụ thuộc vào độ dài chuỗi biểu diễn.
-4. Chọn các biện pháp bảo vệ phù hợp ở khâu sinh khóa, cấp phát, lưu trữ, xác minh, key rotation và giám sát.
-5. Thiết kế được ca kiểm thử chứng minh các kiểm soát hoạt động qua API gateway/proxy và không nhầm xác thực với phân quyền.
+1. Distinguish **key guessing** from **key theft**, **random signature guessing**, and **request replay**.
+2. Clearly describe assets, attacker capabilities, trust boundaries, and conditions for **offline/online** secret guessing.
+3. Explain why secret strength depends on **entropy**, not on the encoded string length.
+4. Select appropriate defenses across key generation, provisioning, storage, verification, key rotation, and monitoring.
+5. Design test cases proving controls hold across an API gateway/proxy and do not conflate authentication with authorization.
 
-## 2. Secret có vai trò gì trong hợp đồng ký HMAC?
+## 2. What Role Does the Secret Play in the HMAC Signing Contract?
 
-Xét yêu cầu tạo giao dịch:
+Consider a transaction creation request:
 
 ~~~http
 POST /v1/transfers?currency=VND HTTP/1.1
@@ -42,7 +42,7 @@ X-Signature: <base64url-hmac-tag>
 {"source":"acct-01","destination":"acct-02","amount":150000}
 ~~~
 
-Một hợp đồng minh họa có thể chọn ký các thành phần theo thứ tự:
+An illustrative contract might sign components in order:
 
 ~~~text
 hmac-v1
@@ -53,174 +53,174 @@ partner-17
 key-2026-11
 1795824000
 HNeiUCs4uf4IT7rbF9HUJQ
-<sha256-hex-cua-raw-body>
+<sha256-hex-of-raw-body>
 ~~~
 
-Trong ví dụ, các giá trị `<...>` là ký hiệu minh họa, không phải chữ ký/digest đã tính. Hợp đồng thực phải quy định rõ encoding UTF-8, dấu xuống dòng, thứ tự trường, cách chuẩn hóa header, raw URI, body, thuật toán và cách encode tag.
+In the example, `<...>` values are illustrative placeholders, not computed signatures/digests. A real contract must specify UTF-8 encoding, line delimiters, field ordering, header normalization, raw URI, body, algorithm, and tag encoding.
 
-**Những gì attacker thường có thể biết:**
+**What an attacker can commonly know:**
 
-- Phương thức, URI, body hoặc bản sao các thành phần này khi quan sát được một request hợp lệ trong log/bản ghi mạng/thiết bị đầu cuối.
-- Các header `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce` và `X-Signature` nếu nắm được bản sao request đã ký.
-- Quy tắc canonical hóa và thuật toán HMAC: hệ thống **không được dựa vào việc giấu thuật toán hoặc thứ tự trường** làm nền tảng bảo mật.
+- Method, URI, body, or copies of these components when observing a valid request in logs/network captures/client devices.
+- Headers `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, and `X-Signature` if they possess a copy of a signed request.
+- Canonicalization rules and the HMAC algorithm: systems **must never rely on hiding the algorithm or field order** as a security foundation.
 
-**Những gì attacker chưa có trong bài toán đoán khóa:** byte secret thật đang được quản lý bởi client và server. `clientId` hay `keyId` chỉ là định danh, không phải secret. Timestamp và nonce cũng không phải secret; chúng bảo vệ tính mới của request.
+**What the attacker lacks in the key-guessing problem:** the actual secret bytes managed by client and server. `clientId` and `keyId` are identifiers, not secrets. Timestamps and nonces are not secrets either; they protect request freshness.
 
-Nếu attacker biết một cặp `(M, T)` hợp lệ, họ có thể thử các secret ứng viên và so HMAC tạo ra với `T` ngay trên máy mình. **Không cần tương tác với API server cho từng ứng viên**, vì HMAC là phép tính có thể thực hiện độc lập khi đã biết thông điệp và tag.
+If an attacker knows one valid `(M, T)` pair, they can test candidate secrets and compare the resulting HMAC against `T` locally on their own machine. **No interaction with the API server is needed per candidate**, because HMAC can be computed independently once the message and tag are known.
 
-## 3. Mô hình đe dọa: tài sản, đối thủ, ranh giới
+## 3. Threat Model: Assets, Adversary, Boundaries
 
-### 3.1. Tài sản cần bảo vệ
+### 3.1. Assets to Protect
 
-| Tài sản | Hệ quả khi bị xâm phạm |
+| Asset | Consequence if Compromised |
 |---|---|
-| Secret HMAC của từng client | Giả mạo danh tính client và ký request mới |
-| Ràng buộc `clientId → keyId → secret → audience` | Dùng nhầm khóa giữa đối tác, môi trường hoặc dịch vụ |
-| Canonical request và chữ ký | Nhận diện request bị sửa đổi hoặc giả mạo |
-| Timestamp, nonce và kho chống replay | Ngăn dùng lại một request hợp lệ trong cửa sổ thời gian |
-| Quyền API và dữ liệu nghiệp vụ | Hạn chế hành động của principal đã xác thực |
-| Log, metric, kênh cấp phát khóa | Không làm lộ dữ liệu đủ để phục hồi hoặc chiếm secret |
+| Per-client HMAC secret | Client identity spoofing and signing new requests |
+| Binding `clientId → keyId → secret → audience` | Key confusion across partners, environments, or services |
+| Canonical request and signature | Detecting modified or forged requests |
+| Timestamp, nonce, and anti-replay store | Preventing reuse of a valid request within the time window |
+| API permissions and business data | Constraining actions of an authenticated principal |
+| Logs, metrics, key provisioning channels | Preventing leaks sufficient to recover or seize the secret |
 
-### 3.2. Năng lực và giả định của attacker
+### 3.2. Attacker Capabilities and Assumptions
 
-Mô hình cơ sở giả định attacker **không biết secret ban đầu**, nhưng có thể:
+The baseline model assumes the attacker **does not initially know the secret**, yet can:
 
-- Xem tài liệu API và định dạng ký; gọi API công khai hoặc gửi nhiều request không hợp lệ.
-- Nhìn thấy một request hợp lệ cùng tag HMAC, chẳng hạn từ log bị chia sẻ sai quyền, hệ thống giám sát hoặc một thành phần tích hợp do attacker kiểm soát.
-- Tự tạo các secret ứng viên, tính HMAC offline và thử gửi request giả khi cho rằng đã tìm đúng secret.
-- Khai thác các quy luật yếu trong quá trình cấp phát khóa: khóa cố định theo môi trường, khóa suy từ tên khách hàng, thời gian tạo, số thứ tự hoặc passphrase dễ nhớ.
+- Read API documentation and signing formats; call public APIs or send numerous invalid requests.
+- Observe one valid request along with its HMAC tag, e.g., from improperly shared logs, a monitoring system, or an attacker-controlled integration component.
+- Generate candidate secrets, compute HMACs offline, and send forged requests once they believe they found the secret.
+- Exploit weak patterns in key provisioning: environment-wide static keys, keys derived from customer names, creation timestamps, sequence numbers, or memorable passphrases.
 
-Các khả năng như lấy trộm secret từ vault, đổ bộ nhớ, chiếm CI/CD hoặc đọc cấu hình client là **những nhánh đe dọa liên quan nhưng khác với đoán secret**. Khi kiểm soát bị phá do rò rỉ trực tiếp, attacker không cần brute force; xử lý sự cố vẫn có nhiều biện pháp chung như thu hồi khóa và truy vết.
+Capabilities like stealing secrets from a vault, dumping memory, compromising CI/CD, or reading client configurations are **related threat branches distinct from secret guessing**. When controls fail due to direct leakage, the attacker needs no brute force; incident response still shares many controls such as key revocation and auditing.
 
-### 3.3. Ranh giới tin cậy
+### 3.3. Trust Boundaries
 
 ~~~mermaid
 flowchart LR
-    C["Client hợp lệ<br/>giữ secret"] -->|"HTTPS + request đã ký"| G["API gateway<br/>vùng tiếp nhận"]
-    G -->|"raw/canonical request theo hợp đồng"| V["HMAC verifier<br/>kiểm tra chữ ký"]
+    C["Legitimate client<br/>holds secret"] -->|"HTTPS + signed request"| G["API gateway<br/>ingress boundary"]
+    G -->|"raw/canonical request per contract"| V["HMAC verifier<br/>checks signature"]
     V --> K[("Key store<br/>clientId + keyId")]
     V --> N[("Nonce store<br/>atomic + TTL")]
-    V --> A["Authorization<br/>principal + tài nguyên"]
-    X["Attacker<br/>biết request + tag"] -->|"Tính thử HMAC offline"| D["Tập secret ứng viên"]
-    D -->|"Nếu đoán trúng khóa"| F["Tự ký request mới"]
-    F -->|"Gửi request giả"| G
+    V --> A["Authorization<br/>principal + resource"]
+    X["Attacker<br/>knows request + tag"] -->|"Tests HMAC offline"| D["Candidate secret space"]
+    D -->|"If key guessed"| F["Signs new requests"]
+    F -->|"Sends forged requests"| G
 ~~~
 
-Hợp đồng ký xác định request được bảo vệ **tại điểm nào**: ngay ở gateway hay tại service phía sau. Nếu proxy biến đổi path, query, header hoặc body trước khi xác minh, cả client lẫn verifier cần dùng quy tắc nhất quán; nếu không, chữ ký có thể thất bại dù secret mạnh. Rủi ro canonicalization là một nhánh lỗi riêng, nhưng có thể làm các biện pháp chống giả mạo mất tác dụng.
+The signing contract specifies **where** the request is protected: at the gateway edge or at the downstream service. If a proxy transforms path, query, headers, or body before verification, both client and verifier must apply consistent rules; otherwise, signatures fail even with strong secrets. Canonicalization risk is a separate failure branch, yet it can neutralize anti-forgery defenses.
 
-### 3.4. Mục tiêu của attacker
+### 3.4. Attacker Goals
 
-1. **Spoofing:** được hệ thống công nhận là `partner-17` khi thực tế không nắm quyền hợp pháp của đối tác đó.
-2. **Tampering:** thay đổi phương thức, URI, số tiền hoặc đối tượng hưởng lợi rồi tạo HMAC hợp lệ bằng khóa đã đoán.
-3. **Lạm dụng quyền được cấp:** yêu cầu giao dịch hoặc đọc dữ liệu mà tài khoản đối tác có quyền, gây hậu quả tài chính hoặc rò rỉ dữ liệu.
-4. **Che giấu nguồn gốc:** khiến log quy kết hành vi cho client bị giả mạo. HMAC dùng shared secret nên không tự cung cấp bằng chứng pháp lý kiểu chữ ký số bất đối xứng.
+1. **Spoofing:** being recognized by the system as `partner-17` without holding legitimate authority for that partner.
+2. **Tampering:** changing method, URI, amount, or beneficiary and producing a valid HMAC using the guessed key.
+3. **Abusing granted permissions:** requesting transactions or reading data permitted to that partner account, causing financial loss or data leakage.
+4. **Obscuring attribution:** causing logs to attribute actions to the impersonated client. Because HMAC uses a shared secret, it does not inherently provide asymmetric non-repudiation.
 
-Phân quyền sau xác thực có thể giới hạn phạm vi gây hại; nó không sửa được việc định danh client bị chiếm qua một secret yếu.
+Post-authentication authorization can limit blast radius; it cannot fix a compromised client identity caused by a weak secret.
 
-## 4. Hai cơ chế đoán secret cần phân biệt
+## 4. Two Secret-Guessing Mechanisms to Distinguish
 
-### 4.1. Đoán offline khi đã biết một request và HMAC hợp lệ
+### 4.1. Offline Guessing with a Known Valid Request and HMAC
 
-Giả sử hệ thống cấp secret theo quy ước nội bộ `merchant-<mã đối tác>-<năm>`. Đây là bí mật về mặt tổ chức nhưng có **không gian ứng viên nhỏ** vì định dạng, mã đối tác và năm có thể suy đoán.
+Suppose a system issues secrets using an internal convention `merchant-<partner-code>-<year>`. This is organizationally confidential yet has a **small candidate space** because the format, partner code, and year are predictable.
 
-Khi attacker lấy được một cặp request đã ký hợp lệ, quá trình tấn công về mặt khái niệm là:
+Once an attacker obtains one validly signed request pair, the attack conceptually proceeds as:
 
 ~~~text
-Thông tin đã biết:
-    M = canonical bytes của request hợp lệ
-    T = HMAC tag hợp lệ gắn với M
+Known information:
+    M = canonical bytes of a valid request
+    T = valid HMAC tag bound to M
 
-Với mỗi secret ứng viên Ki từ tập ứng viên nhỏ:
-    tính Ti = HMAC-SHA256(Ki, M)
-    so sánh Ti với T
-    nếu trùng: đã xác định được ứng viên phù hợp với quan sát
+For each candidate secret Ki from the small candidate set:
+    compute Ti = HMAC-SHA256(Ki, M)
+    compare Ti with T
+    if equal: identified a candidate matching the observation
 
-Sau khi tìm được secret:
-    tạo request mới M2 với timestamp/nonce mới
-    tạo tag T2 = HMAC-SHA256(secret, M2)
+After recovering the secret:
+    craft new request M2 with fresh timestamp/nonce
+    compute tag T2 = HMAC-SHA256(secret, M2)
 ~~~
 
-Vì phép thử `Ti == T` xảy ra **ngoài hệ thống**, các biện pháp sau **không ngăn được vòng đoán offline**:
+Because the `Ti == T` check happens **outside the system**, the following controls **cannot stop an offline guessing loop**:
 
-- Rate limit số request hoặc số lỗi `401` ở gateway.
-- Giới hạn cửa sổ timestamp của request đã quan sát.
-- Kho nonce chống replay; nonce cũ đã dùng không làm mất khả năng kiểm tra ứng viên khóa trên máy attacker.
-- Ẩn thông báo lỗi của server (dù đây vẫn là thực hành nên làm với đường tấn công online).
+- Rate limiting requests or `401` errors at the gateway.
+- Bounding the timestamp window of the observed request.
+- Anti-replay nonce stores; a spent nonce does not prevent testing key candidates on the attacker's machine.
+- Suppressing server error details (though still good practice against online attacks).
 
-HTTPS giúp hạn chế khả năng người ngoài quan sát request trên đường truyền, nhưng không thay thế entropy của khóa. Một client được cấp secret yếu và tự nhìn thấy các request của mình có thể thử khóa offline, bất kể HTTPS.
+HTTPS limits external eavesdropping in transit, yet it does not replace key entropy. A client issued a weak secret that can observe its own requests can test keys offline regardless of HTTPS.
 
-Với HMAC-SHA-256 đầy đủ 256 bit và secret ngẫu nhiên đủ mạnh, không có phương pháp thực tế nào được biết để đoán đúng secret bằng cách liệt kê không gian khóa. Rủi ro chủ đạo là **secret yếu do cách tạo hoặc vận hành**, chứ không phải một phép phá HMAC-SHA-256 tổng quát.
+With full 256-bit HMAC-SHA-256 and a sufficiently random secret, no practical method is known to guess the secret by enumerating the key space. The primary risk is **weak secrets stemming from generation or operational practices**, rather than a general break of HMAC-SHA-256.
 
-### 4.2. Đoán online khi chỉ có quyền gọi API
+### 4.2. Online Guessing with API Call Access Only
 
-Nếu attacker **chưa có** cặp `(M, T)` hợp lệ để kiểm tra ứng viên offline, họ có thể tạo request, ký bằng một khóa đoán thử và gửi lên server. Server có thể chấp nhận hoặc từ chối. Mỗi lần thử đòi hỏi tương tác với hệ thống:
+If an attacker **does not yet have** a valid `(M, T)` pair to test candidates offline, they can craft requests, sign them with guessed keys, and send them to the server. The server accepts or rejects. Each attempt requires interacting with the system:
 
 ~~~text
-attacker -> API: request + HMAC đoán bằng secret ứng viên
+attacker -> API: request + HMAC guessed with candidate secret
 API -> attacker: accept / reject
 ~~~
 
-Ở nhánh này, rate limit theo client/nguồn, quota, WAF, giám sát lỗi xác thực và phản hồi lỗi thống nhất **có ích để giảm số lần thử và phát hiện bất thường**. Tuy nhiên, nếu một cặp `(M, T)` bị lộ sau đó, attacker có thể chuyển sang offline ngay lập tức.
+On this path, per-client/source rate limiting, quotas, WAF, authentication failure monitoring, and uniform error responses **help slow attempts and detect anomalies**. However, if a `(M, T)` pair is later exposed, the attacker can immediately switch to offline guessing.
 
-### 4.3. Không nhầm đoán secret với các kiểu tấn công khác
+### 4.3. Do Not Confuse Secret Guessing with Other Attack Types
 
-| Kiểu tấn công | Attacker cần gì? | Vì sao khác nhau? |
+| Attack Type | What Does the Attacker Need? | Why Is It Different? |
 |---|---|---|
-| **Đoán secret** | Không gian khóa đủ nhỏ, có kênh kiểm tra ứng viên offline/online | Khôi phục hoặc xác định secret từ tập ứng viên |
-| **Đánh cắp secret** | Quyền đọc vault, biến môi trường, file, bộ nhớ, log hoặc thiết bị client | Lấy trực tiếp secret, không phải brute force |
-| **Đoán tag ngẫu nhiên** | Thử một giá trị MAC bất kỳ | Với tag đủ dài, mỗi lần thử độc lập có xác suất thành công cực nhỏ; không cần phục hồi khóa |
-| **Replay** | Bản sao request + tag từng hợp lệ | Gửi lại byte cũ; timestamp/nonce và idempotency là tuyến phòng thủ riêng |
-| **Lỗi canonical hóa** | Khác biệt cách hiểu giữa client, gateway và verifier | Tận dụng sự không nhất quán của những thành phần được ký |
-| **Lỗi phân quyền** | Principal đã được xác thực nhưng được cấp quyền sai | Có thể xảy ra ngay cả khi secret mạnh và HMAC được verify chính xác |
+| **Secret guessing** | Small enough key space, offline/online candidate oracle | Recovers or identifies the secret from candidates |
+| **Secret theft** | Read access to vault, env vars, files, memory, logs, or client device | Extracts the secret directly rather than brute-forcing |
+| **Random tag guessing** | Trying an arbitrary MAC value | With long tags, each independent guess has negligible success probability; does not recover the key |
+| **Replay** | Copy of a previously valid request + tag | Resends old bytes; timestamp/nonce and idempotency are separate defenses |
+| **Canonicalization bugs** | Parsing discrepancies between client, gateway, and verifier | Exploits inconsistency in what gets signed |
+| **Authorization flaws** | Authenticated principal with misconfigured permissions | Can happen even with strong secrets and proper HMAC verification |
 
-## 5. Entropy mới quyết định khả năng đoán khóa
+## 5. Entropy Determines Key Resistance to Guessing
 
-**Entropy của secret** phản ánh mức độ không thể dự đoán nó trước khi được cấp, chứ không chỉ là số ký tự. Nếu có `N` khóa khả dĩ với xác suất gần như đều nhau, độ bất định xấp xỉ:
+**Secret entropy** reflects how unpredictable a secret is prior to issuance, not merely its character count. If there are `N` possible keys with roughly uniform probability, uncertainty is approximately:
 
 \[
-H = \log_2(N)\ \text{bit}.
+H = \log_2(N)\ \text{bits}.
 \]
 
-Ví dụ, một PIN gồm sáu chữ số có khoảng `10^6` lựa chọn, tương đương xấp xỉ 19,9 bit. Nếu người dùng còn ưu tiên các mẫu quen thuộc, entropy thực tế có thể thấp hơn. Một chuỗi dài 40 ký tự lặp đi lặp lại theo quy luật vẫn có entropy thấp.
+For instance, a six-digit PIN offers roughly `10^6` choices, equivalent to about 19.9 bits. If humans favor familiar patterns, effective entropy drops further. A 40-character string repeating a predictable pattern still has low entropy.
 
-| Ví dụ vật liệu khóa | Không gian đoán lý tưởng | Đánh giá khi dùng làm HMAC shared secret |
+| Key Material Example | Ideal Guessing Space | Assessment as HMAC Shared Secret |
 |---|---|---|
-| PIN 4 chữ số | `10^4 ≈ 2^13,3` | Rất yếu |
-| PIN 6 chữ số | `10^6 ≈ 2^19,9` | Rất yếu |
-| Passphrase do người tự chọn | Phụ thuộc hành vi và từ điển thực tế | Không có bảo đảm entropy; thường không phù hợp |
-| 16 byte sinh độc lập, đồng đều bằng CSPRNG | `2^128` | Mạnh đối với đa số mục tiêu bảo mật hiện nay |
-| **32 byte sinh độc lập, đồng đều bằng CSPRNG** | **`2^256`** | **Lựa chọn chuẩn thực dụng cho HMAC-SHA-256** |
-| 32 byte toàn giá trị `00` | Chỉ một giá trị nếu quy luật được biết | Cực kỳ yếu dù dài 32 byte |
+| 4-digit PIN | `10^4 ≈ 2^13.3` | Very weak |
+| 6-digit PIN | `10^6 ≈ 2^19.9` | Very weak |
+| User-chosen passphrase | Depends on behavior and real dictionaries | No entropy guarantee; generally unsuitable |
+| 16 bytes generated independently and uniformly via CSPRNG | `2^128` | Strong for most current security targets |
+| **32 bytes generated independently and uniformly via CSPRNG** | **`2^256`** | **Practical standard choice for HMAC-SHA-256** |
+| 32 zero bytes (`00`) | Only one value if pattern is known | Extremely weak despite 32-byte length |
 
-Các con số `2^128` hay `2^256` chỉ đúng khi mỗi bit được sinh ngẫu nhiên đủ tốt và secret không bị lộ. **Base64/Base64URL và hex chỉ là cách biểu diễn byte**, không tạo thêm entropy: mã hóa 32 byte ngẫu nhiên thành chuỗi Base64URL 43 ký tự vẫn có tối đa 256 bit entropy; một chuỗi 43 ký tự được tạo bằng mẫu có sẵn không tự trở thành khóa 256 bit.
+Figures like `2^128` or `2^256` hold only when every bit is generated with proper randomness and the secret remains unexposed. **Base64/Base64URL and hex are merely byte encodings**, adding zero entropy: encoding 32 random bytes into a 43-character Base64URL string still holds at most 256 bits of entropy; a 43-character string built from a fixed pattern does not magically become a 256-bit key.
 
-### 5.1. Minh họa chi phí thử khóa
+### 5.1. Illustration of Key-Testing Cost
 
-Giả sử attacker có thể tính và đối chiếu **một triệu HMAC mỗi giây** trên môi trường minh họa. Không tính chi phí chuẩn bị và giả sử tất cả ứng viên gần như đồng xác suất:
+Suppose an attacker can compute and compare **one million HMACs per second** in an illustrative environment. Ignoring setup overhead and assuming uniform candidate probability:
 
-| Không gian ứng viên | Số lần thử tối đa | Thời gian tối đa ở tốc độ minh họa |
+| Candidate Space | Max Attempts | Max Time at Illustrative Rate |
 |---|---:|---:|
-| 4 chữ số | `10^4` | `0,01` giây |
-| 6 chữ số | `10^6` | `1` giây |
-| 8 chữ số | `10^8` | `100` giây |
-| 128 bit ngẫu nhiên | `2^128` | Khoảng `1,1 × 10^25` năm |
-| 256 bit ngẫu nhiên | `2^256` | Khoảng `3,7 × 10^63` năm |
+| 4 digits | `10^4` | `0.01` seconds |
+| 6 digits | `10^6` | `1` second |
+| 8 digits | `10^8` | `100` seconds |
+| 128 random bits | `2^128` | Roughly `1.1 × 10^25` years |
+| 256 random bits | `2^256` | Roughly `3.7 × 10^63` years |
 
-Đây là **phép tính quy mô**, không phải benchmark hay dự báo thời gian tấn công một hệ thống cụ thể. Phần cứng, tính song song, entropy thực tế và cách attacker ưu tiên ứng viên có thể thay đổi mạnh thời gian với các khóa yếu. Không nên cố “làm chậm HMAC” để sửa một secret yếu: HMAC được thiết kế để tính nhanh, nên biện pháp bền vững là **sinh khóa ngẫu nhiên đủ entropy**.
+This is an **order-of-magnitude calculation**, not a benchmark or attack-time prediction against a specific system. Hardware, parallelism, effective entropy, and candidate prioritization strongly alter times for weak keys. Do not try to “slow down HMAC” to fix a weak secret: HMAC is designed to be fast, so the sustainable fix is **generating random keys with high entropy**.
 
-### 5.2. Độ dài tag khác với độ mạnh secret
+### 5.2. Tag Length Differs from Secret Strength
 
-Nếu server dùng đầy đủ tag HMAC-SHA-256 256 bit và attacker chỉ đoán tag ngẫu nhiên, xác suất thành công cho mỗi thử lý tưởng xấp xỉ `2^-256`. Nhưng nếu secret thực tế chỉ có khoảng `2^20` khả năng, attacker có thể thử **khóa** thông qua cặp `(M,T)` trước, thay vì đoán trực tiếp tag 256 bit. Bởi vậy:
+If the server checks the full 256-bit HMAC-SHA-256 tag and an attacker guesses tags randomly, ideal per-attempt success probability is roughly `2^-256`. Yet if the secret actually has only about `2^20` possibilities, the attacker can test **keys** via an `(M,T)` pair first, rather than guessing a 256-bit tag directly. Therefore:
 
-> Một MAC dài 256 bit **không bù được** cho secret chỉ có 20 bit entropy.
+> A 256-bit MAC **cannot compensate** for a secret with only 20 bits of entropy.
 
-Không tùy ý cắt ngắn tag nếu hợp đồng chưa quy định và đánh giá an ninh. Tag bị rút ngắn làm tăng xác suất giả mạo trực tiếp và có thể khiến việc xác nhận các ứng viên khóa khó phân biệt hơn. Cấu hình minh họa trong bài dùng **toàn bộ 32 byte HMAC-SHA-256**.
+Do not arbitrarily truncate tags without explicit contract specification and security review. Truncated tags increase direct forgery probability and can make distinguishing false key candidates harder. The illustrative setup in this lesson uses the **full 32 bytes of HMAC-SHA-256**.
 
-## 6. Các nguồn tạo ra secret có thể đoán
+## 6. Sources of Guessable Secrets
 
-### 6.1. Sinh khóa có quy luật
+### 6.1. Pattern-Based Key Generation
 
-Những mẫu cần loại bỏ:
+Patterns to eliminate:
 
 ~~~text
 secret = "merchant-" + clientId
@@ -231,30 +231,30 @@ secret = "CHANGE_ME"
 secret = randomFromPredictableSeed(System.currentTimeMillis())
 ~~~
 
-Hash một thông tin dễ đoán không làm thông tin đó có thêm entropy. Kẻ tấn công chỉ cần áp dụng cùng công thức cho các ứng viên. Không dùng `java.util.Random`, timestamp hoặc bộ đếm làm nguồn ngẫu nhiên để cấp phát khóa bảo mật.
+Hashing predictable inputs does not add entropy to those inputs. An attacker simply applies the same formula across candidates. Never use `java.util.Random`, timestamps, or counters as a randomness source for provisioning security keys.
 
-### 6.2. Khóa dài nhưng có mẫu cố định
+### 6.2. Long Keys with Fixed Patterns
 
-Một secret như `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA` dài 32 ký tự nhưng có thể bị đoán ngay. Một UUID phiên bản 4 thường có khoảng 122 bit ngẫu nhiên; không nên dùng nó làm thay thế mặc định cho **32 byte CSPRNG** khi chính sách yêu cầu khóa HMAC-SHA-256 256 bit.
+A secret like `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA` is 32 characters long yet immediately guessable. A version-4 UUID typically contains about 122 random bits; do not use it as a default substitute for **32 CSPRNG bytes** when policy mandates a 256-bit HMAC-SHA-256 key.
 
-### 6.3. Dùng chung khóa hoặc lấy từ môi trường mẫu
+### 6.3. Key Reuse or Derivation from Sample Environments
 
-Một shared secret dùng cho nhiều client hoặc dùng lại giữa staging và production có thể làm phạm vi ảnh hưởng tăng mạnh. Việc lộ khóa ở sandbox, code mẫu, image Docker, pipeline hoặc tài khoản thử nghiệm có thể mở đường ký request cho môi trường quan trọng. Trường hợp đó là **rò rỉ khóa**, nhưng nó thường bắt nguồn từ chính sách cấp phát/luân chuyển khóa yếu.
+Sharing a secret across multiple clients or reusing keys between staging and production widens blast radius. Leaking a key in a sandbox, sample code, Docker image, pipeline, or test account can open a path to signing requests for critical environments. That is **key leakage**, yet it often stems from weak key-provisioning and rotation policies.
 
-### 6.4. Secret do con người chọn
+### 6.4. Human-Chosen Secrets
 
-Password và passphrase có tính dự đoán cao hơn khóa ngẫu nhiên. Nếu bài toán bắt buộc đầu vào do người chọn, một password KDF có salt và chi phí tính toán (ví dụ Argon2id) có thể làm việc đoán offline tốn kém hơn, nhưng **không tự biến mật khẩu yếu thành khóa có entropy cao**. Với API HMAC giữa các hệ thống, giải pháp ưu tiên là cấp secret ngẫu nhiên qua kênh an toàn.
+Passwords and passphrases are far more predictable than random keys. If a problem forces human-chosen input, a salted, compute-intensive password KDF (like Argon2id) makes offline guessing more expensive, yet **does not turn a weak password into a high-entropy key**. For machine-to-machine HMAC APIs, the preferred solution is provisioning random secrets over a secure channel.
 
-## 7. Biện pháp phòng thủ theo vòng đời khóa
+## 7. Defenses Across the Key Lifecycle
 
-### 7.1. Tạo khóa bằng CSPRNG, bảo đảm nguồn entropy
+### 7.1. Generate Keys with a CSPRNG, Ensuring Entropy Sources
 
-- Sinh ít nhất **32 byte ngẫu nhiên** cho mỗi secret HMAC-SHA-256 theo chính sách ví dụ; dùng `SecureRandom` của Java hoặc API KMS/secret manager chuyên dụng.
-- Cấp **khóa độc lập theo client, dịch vụ/audience và môi trường**; không derive từ `clientId`, email, ngày tạo, hostname hoặc tên tenant.
-- Nếu cần derive khóa con từ **master secret đã có entropy cao**, dùng KDF có phân tách ngữ cảnh (chẳng hạn HKDF theo RFC 5869 với `info` khác nhau cho từng audience), quản lý master key chặt chẽ. HKDF không làm một password dễ đoán trở nên mạnh.
-- Gắn bản ghi khóa với `clientId`, `keyId`, thuật toán, quyền sử dụng, thời gian hiệu lực và trạng thái. `keyId` chỉ là nhãn để chọn khóa, không phải một phần secret.
+- Generate at least **32 random bytes** per HMAC-SHA-256 secret under the example policy; use Java `SecureRandom` or a dedicated KMS/secret manager API.
+- Provision **independent keys per client, service/audience, and environment**; never derive from `clientId`, email, creation date, hostname, or tenant name.
+- If subkeys must be derived from a **high-entropy master secret**, use a context-separating KDF (such as HKDF per RFC 5869 with distinct `info` per audience) and strictly guard the master key. HKDF does not strengthen a guessable password.
+- Bind key records to `clientId`, `keyId`, algorithm, permitted usage, validity window, and status. `keyId` is merely a lookup label, not part of the secret.
 
-**Ví dụ Java 17+:**
+**Java 17+ Example:**
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -270,17 +270,17 @@ public final class HmacKeyExample {
 
     private HmacKeyExample() {}
 
-    /** Tạo secret mới bằng CSPRNG. Bên gọi đưa ngay vào kho bí mật. */
+    /** Generates a new secret via CSPRNG. Caller places it straight into secret storage. */
     public static byte[] generateSecret() {
-        byte[] key = new byte[32]; // 256 bit
+        byte[] key = new byte[32]; // 256 bits
         RNG.nextBytes(key);
         return key;
     }
 
-    /** Base64URL chỉ là encoding cho kênh cấp phát; không thêm entropy. */
+    /** Base64URL is only an encoding for the provisioning channel; adds no entropy. */
     public static String encodeForProvisioning(byte[] secret) {
         if (secret == null || secret.length != 32) {
-            throw new IllegalArgumentException("Secret phải có 32 byte");
+            throw new IllegalArgumentException("Secret must be 32 bytes");
         }
         return Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(secret);
@@ -290,14 +290,14 @@ public final class HmacKeyExample {
             throws GeneralSecurityException {
         if (secret == null || secret.length != 32
                 || canonicalRequest == null) {
-            throw new IllegalArgumentException("Khóa hoặc request không hợp lệ");
+            throw new IllegalArgumentException("Invalid key or request");
         }
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(secret, "HmacSHA256"));
         return mac.doFinal(canonicalRequest);
     }
 
-    /** Đối chiếu tag 32 byte đã được giải mã từ header chữ ký. */
+    /** Compares a 32-byte tag decoded from the signature header. */
     public static boolean verify(byte[] secret, byte[] canonicalRequest,
                                  byte[] receivedTag)
             throws GeneralSecurityException {
@@ -306,14 +306,14 @@ public final class HmacKeyExample {
         return MessageDigest.isEqual(expectedTag, receivedTag);
     }
 
-    // Ví dụ gọi ở bước cấp phát nội bộ (không in secret ra console/log):
+    // Example call during internal provisioning (never print secret to console/logs):
     public static void exampleProvisioning() {
         byte[] key = generateSecret();
         try {
             String encoded = encodeForProvisioning(key);
-            // Truyền "encoded" tới secret manager qua kênh bảo vệ và kiểm soát quyền.
-            // Không ghi vào source code, URL, telemetry hoặc tài liệu công khai.
-            // String không thể xóa khỏi heap một cách bảo đảm.
+            // Deliver "encoded" to secret manager over a protected, access-controlled channel.
+            // Do not record in source code, URLs, telemetry, or public documentation.
+            // Strings cannot be guaranteed to be wiped from the heap.
         } finally {
             Arrays.fill(key, (byte) 0);
         }
@@ -321,144 +321,144 @@ public final class HmacKeyExample {
 }
 ~~~
 
-Đoạn code minh họa **khâu sinh khóa và kiểm tra MAC thuần túy**, không phải HTTP authentication filter hoàn chỉnh. Trước khi gọi `verify`, hệ thống vẫn phải tra đúng khóa theo `(clientId, keyId)`, xác định canonical request, xác minh timestamp/nonce, giới hạn kích thước đầu vào và kiểm tra phân quyền. Với chữ ký Base64URL, verifier phải kiểm tra cú pháp, độ dài byte và encoding canonical trước khi đối chiếu. Xóa mảng byte sau sử dụng giúp giảm lưu giữ bản sao nhưng không bảo đảm đã xóa mọi bản sao trong JVM.
+This snippet illustrates **pure key generation and MAC verification**, not a complete HTTP authentication filter. Before calling `verify`, the system must still look up the right key by `(clientId, keyId)`, build the canonical request, verify timestamp/nonce, enforce input size bounds, and check authorization. For Base64URL signatures, the verifier must check syntax, byte length, and canonical encoding before comparing. Zeroing byte arrays after use reduces retention of copies, though it cannot guarantee every JVM copy is cleared.
 
-### 7.2. Cấp phát và lưu trữ bí mật an toàn
+### 7.2. Secure Secret Provisioning and Storage
 
-Secret phải được cấp qua kênh được xác thực/mã hóa, thường bằng quy trình provisioning được kiểm soát hoặc secret manager. Không đưa secret vào tài liệu API dùng chung, URL, query string, frontend JavaScript, ứng dụng không đáng tin cậy, repository, email thông thường, log hay ảnh chụp màn hình.
+Secrets must be delivered over authenticated/encrypted channels, typically via controlled provisioning workflows or a secret manager. Never put secrets in shared API docs, URLs, query strings, browser JavaScript, untrusted apps, repositories, plain email, logs, or screenshots.
 
-Chỉ thành phần có nhiệm vụ ký hoặc verify mới được đọc khóa; hạn chế quyền của service account và audit hoạt động đọc/cập nhật secret. Mã hóa secret khi lưu trữ, giữ secret của từng client tách biệt, ưu tiên KMS/vault với cơ chế rotation/revocation rõ ràng. Key ID và metadata có thể xuất hiện trong log đã làm sạch; **giá trị secret không được xuất hiện**.
+Only components responsible for signing or verifying should read the key; restrict service account permissions and audit read/update actions. Encrypt secrets at rest, keep each client's secret isolated, and prefer a KMS/vault with clear rotation/revocation mechanisms. Key IDs and metadata may appear in sanitized logs; **secret values must never appear**.
 
-### 7.3. Verifier bắt buộc ràng buộc khóa với identity và audience
+### 7.3. Verifier Must Bind Keys to Identity and Audience
 
 ~~~text
-clientId, keyId -> record khóa được cấp phát trước
-record -> trạng thái hiệu lực + audience + thuật toán + secret
-raw request -> canonicalRequest theo hợp đồng ký
+clientId, keyId -> pre-provisioned key record
+record -> validity status + audience + algorithm + secret
+raw request -> canonicalRequest per signing contract
 expectedTag -> HMAC-SHA256(secret, canonicalRequest)
-so sánh tag -> principal đã xác thực
+tag comparison -> authenticated principal
 principal + action + resource -> authorization decision
 ~~~
 
-Không lấy secret từ header, body hoặc query do client tự đưa vào. Không dùng một secret mặc định khi lookup `keyId` thất bại. Không “thử mọi khóa của mọi client đến khi có một chữ ký khớp” rồi tự suy principal: cách đó tạo nguy cơ nhầm identity, làm phức tạp thu hồi và mở rộng bề mặt lỗi. Nếu cần overlap lúc rotation, chỉ thử **các version khóa được gắn đúng với principal và phạm vi**, theo hợp đồng và chính sách.
+Never read a secret from client-supplied headers, body, or query parameters. Never fall back to a default secret when `keyId` lookup fails. Never “try every client's key until one matches” to infer the principal: that risks identity confusion, complicates revocation, and widens the failure surface. If overlap is needed during rotation, try only **key versions properly bound to that principal and scope**, per contract and policy.
 
-Sau khi dựng canonical request, so sánh hai tag bằng hàm có đặc tính chống timing leak như `MessageDigest.isEqual` với byte array đã kiểm tra độ dài. Không log tag kỳ vọng; không tiết lộ server chọn khóa nào qua phản hồi lỗi quá chi tiết. Các bước này chống lỗi triển khai và lộ thông tin; chúng **không thay thế secret có entropy cao**.
+After building the canonical request, compare tags using a timing-leak-resistant primitive like `MessageDigest.isEqual` over length-checked byte arrays. Never log expected tags; never reveal which key the server picked through overly detailed error responses. These steps prevent implementation flaws and leaks; they **do not replace high-entropy secrets**.
 
-### 7.4. Timestamp, nonce và replay protection vẫn phải có
+### 7.4. Timestamp, Nonce, and Replay Protection Remain Mandatory
 
-Secret mạnh không ngăn attacker phát lại request đã ghi được. Ngược lại, timestamp và nonce **không chặn được attacker đã đoán được secret**, vì kẻ đó tạo chữ ký mới cho timestamp và nonce mới.
+Strong secrets do not stop an attacker from replaying captured requests. Conversely, timestamps and nonces **cannot block an attacker who has guessed the secret**, because that attacker can generate fresh signatures for fresh timestamps and nonces.
 
-Một chính sách minh họa:
+An illustrative policy:
 
 ~~~text
-Kiểm tra timestamp đã ký: |serverTime - signedTime| <= 300 giây
-Kiểm tra HMAC:           expectedTag == receivedTag (so sánh byte an toàn)
-Lưu nonce sau HMAC đúng: SET unique(clientId, keyId, nonce) NX EX 600
-Yêu cầu nonce chưa tồn tại: chỉ request đầu được đi tiếp
+Check signed timestamp:  |serverTime - signedTime| <= 300 seconds
+Check HMAC:              expectedTag == receivedTag (safe byte comparison)
+Store nonce after valid HMAC: SET unique(clientId, keyId, nonce) NX EX 600
+Require absent nonce:    only the first request proceeds
 ~~~
 
-TTL cần đủ che phủ toàn bộ thời gian request còn có thể hợp lệ; với cửa sổ ±300 giây, TTL khoảng 600 giây từ thời điểm tiếp nhận đầu là một lựa chọn minh họa. Nonce store phải chia sẻ giữa các node, hỗ trợ ghi nguyên tử và thất bại theo chính sách fail-closed khi không thể xác minh tính mới. Với thao tác tạo/sửa có tác động lâu dài, bổ sung `Idempotency-Key` ở tầng nghiệp vụ để tránh giao dịch nhân đôi; key này nên được ký nếu ảnh hưởng tới hành vi request.
+The TTL must cover the entire period the request could remain valid; with a ±300-second window, a TTL of roughly 600 seconds from initial receipt is an illustrative choice. The nonce store must be shared across nodes, support atomic writes, and fail closed when freshness cannot be verified. For state-mutating operations with lasting effects, add a business-layer `Idempotency-Key` to prevent duplicate transactions; sign this key if it affects request behavior.
 
-### 7.5. Phân quyền hạn chế phạm vi thiệt hại
+### 7.5. Authorization Limits Blast Radius
 
-Một request có HMAC đúng chỉ có nghĩa client nắm được khóa tương ứng. Hệ thống vẫn phải kiểm tra client có quyền với `POST /v1/transfers`, tài khoản nguồn và khoản tiền cụ thể hay không. Nếu attacker đoán được khóa của merchant A, họ không được tự ý thao tác tài nguyên của merchant B. Phân quyền theo nguyên tắc ít quyền nhất và kiểm tra sở hữu tài nguyên giúp giảm thiệt hại khi secret bị lộ hoặc bị đoán.
+A valid HMAC means only that the client knows the corresponding key. The system must still verify whether the client has permission for `POST /v1/transfers`, the source account, and the specific amount. If an attacker guesses merchant A's key, they must not be able to act on merchant B's resources. Least-privilege authorization and resource ownership checks limit damage when a secret is leaked or guessed.
 
-## 8. Key rotation và phản ứng khi nghi ngờ khóa yếu
+## 8. Key Rotation and Responding to Suspected Weak Keys
 
-Giả sử hệ thống đang dùng secret theo mẫu dễ đoán. **Chỉ thêm timestamp, đổi nonce, đổi thuật toán hash hoặc đổi tên key ID không khắc phục được khóa yếu.** Cần thay bằng khóa mới được cấp bằng CSPRNG và thu hồi khả năng xác thực của khóa cũ.
+Suppose a system currently uses secrets following a predictable pattern. **Merely adding timestamps, changing nonces, changing hash algorithms, or renaming key IDs does not fix a weak key.** You must replace it with a CSPRNG-generated key and revoke verification for the old key.
 
-| Trạng thái khóa | Mục đích | Cách xử lý trong verifier |
+| Key Status | Purpose | Verifier Handling |
 |---|---|---|
-| `ACTIVE` | Khóa hiện hành để client ký | Chấp nhận xác minh nếu đúng client/audience và còn hiệu lực |
-| `VERIFY_ONLY` | Giai đoạn ngắn xử lý request đang chuyển tiếp | Chỉ verify trong cửa sổ thời gian giới hạn; không cho phép tiếp tục sử dụng vô thời hạn |
-| `REVOKED` | Khóa đã bị thu hồi hoặc nghi ngờ lộ | Từ chối hoàn toàn, kể cả HMAC đúng |
+| `ACTIVE` | Current key for client signing | Accept for verification if client/audience match and valid |
+| `VERIFY_ONLY` | Short transition period for in-flight requests | Verify only within a bounded time window; never allow indefinite continuation |
+| `REVOKED` | Revoked or suspected compromised key | Reject outright, even if HMAC is valid |
 
-**Rotation định kỳ có kiểm soát:** phát hành `keyId` mới và secret độc lập; cập nhật phía client; cho phép overlap ngắn đúng principal; theo dõi chuyển đổi; thu hồi bản cũ sau khi hết hạn. Vì người nắm khóa cũ vẫn có thể ký request mới trong giai đoạn overlap, nên cần thời hạn chấp nhận cụ thể, hạn mức và giám sát; `VERIFY_ONLY` không phải một biện pháp mật mã ngăn người giữ khóa ký.
+**Controlled periodic rotation:** issue a new `keyId` and independent secret; update the client; allow a brief overlap strictly per principal; monitor cutover; revoke the old version upon expiry. Because holders of the old key can still sign new requests during overlap, enforce strict expiry limits, quotas, and monitoring; `VERIFY_ONLY` is not a cryptographic barrier against someone possessing the key.
 
-**Khi có dấu hiệu secret bị đoán/lộ:**
+**When key guessing/exposure is suspected:**
 
-1. Đánh giá các client/key ID bị ảnh hưởng và vô hiệu hóa hoặc thu hồi khóa nguy hiểm theo mức độ khẩn cấp; không kéo dài overlap thông thường nếu đã có nguy cơ chiếm quyền.
-2. Cấp secret mới độc lập bằng CSPRNG qua kênh xác thực; cập nhật kho khóa và phía client.
-3. Rà soát request, giao dịch, audit trail trong khoảng thời gian khóa có thể đã bị xâm phạm; kiểm tra hành vi bất thường ngoài phạm vi merchant.
-4. Điều tra nguyên nhân: công thức sinh khóa, rò rỉ config, log, pipeline, quyền truy cập secret, reuse khóa giữa môi trường.
-5. Sửa nguồn sinh/cấp khóa, loại bỏ khóa mẫu và kiểm thử lại quy trình rotation/revocation; bổ sung cảnh báo và quy trình tái cấp phát.
+1. Assess affected clients/key IDs and disable or revoke compromised keys according to urgency; do not extend standard overlap periods when compromise risk exists.
+2. Provision a new independent secret via CSPRNG over an authenticated channel; update the key store and client.
+3. Audit requests, transactions, and audit trails across the potential exposure window; inspect anomalous cross-merchant activity.
+4. Investigate root cause: key generation formula, config leaks, logs, pipelines, secret access permissions, cross-environment key reuse.
+5. Fix key generation/provisioning sources, purge sample keys, and re-test rotation/revocation flows; add alerts and re-issuance procedures.
 
-Không giả định có thể phát hiện mọi lần đoán offline: kẻ tấn công có thể thử hàng triệu ứng viên trên hệ thống riêng mà server không có bất kỳ log lỗi nào. Chỉ khi họ dùng khóa đã tìm được để gọi API, các tín hiệu về nguồn, thời gian, khối lượng hoặc hành vi nghiệp vụ mới có khả năng xuất hiện.
+Never assume all offline guessing attempts are detectable: an attacker can test millions of candidates on private hardware without generating a single server error log. Signals around source, timing, volume, or business anomalies typically appear only once they use a recovered key against the API.
 
-## 9. Kiểm thử threat model trên hệ thống thực tế
+## 9. Testing the Threat Model on a Real System
 
-Kiểm thử nên phân biệt hai mục tiêu: **ngăn tạo khóa có thể đoán** và **bảo đảm các lớp khác không khuếch đại thiệt hại khi khóa bị lộ**.
+Testing should distinguish two objectives: **preventing creation of guessable keys** and **ensuring other layers do not amplify damage if a key is exposed**.
 
-| Ca kiểm thử | Cách kiểm tra | Kết quả mong đợi |
+| Test Case | How to Test | Expected Result |
 |---|---|---|
-| Quy trình sinh khóa | Kiểm tra mã/nguồn entropy và chính sách cấp phát | Secret được tạo bằng CSPRNG; không derive từ dữ liệu dự đoán được |
-| Secret mặc định/giá trị mẫu | Thử provision với `CHANGE_ME`, khóa ngắn hoặc khóa cố định | Quy trình cấp phát từ chối hoặc cấm theo chính sách |
-| Khóa đúng, request nguyên vẹn | Ký canonical bytes đúng bằng secret đã cấp | Xác thực thành công, sau đó mới xét quyền |
-| Secret sai | Ký cùng canonical bằng khóa khác | `401`; không tiết lộ MAC kỳ vọng hoặc secret |
-| Client ID/key ID không tương ứng | Ký bằng khóa client A nhưng khai client B | Từ chối; không chọn nhầm principal |
-| Thay method, path, query, body | Sửa một thành phần đã ký sau khi ký | MAC không khớp, từ chối |
-| Header trùng hoặc ký không canonical | Gửi hai `X-Key-Id` hoặc nhiều `X-Signature` | Từ chối định dạng mơ hồ |
-| Replay cùng nonce | Gửi lại request hợp lệ trong cửa sổ | Chỉ bản đầu được reserve nonce |
-| Attacker biết secret cũ | Tự ký request mới với key ID đã `REVOKED` | Từ chối dù chữ ký HMAC đúng |
-| Khóa của staging trên production | Dùng secret môi trường test để ký production request | Từ chối do tách môi trường/audience |
-| Auth hợp lệ nhưng sai phạm vi | Gọi tài nguyên merchant khác | `403` hoặc mã từ chối phân quyền theo hợp đồng |
-| Rate limit online | Gửi nhiều MAC không hợp lệ từ nguồn thử nghiệm | Throttling/cảnh báo phù hợp; không làm rò rỉ secret |
-| Proxy rewrite path | Gửi request qua gateway có biến đổi URI | Client và verifier thống nhất canonical hoặc từ chối nhất quán |
-| Lỗi nonce store | Ngắt tạm kết nối kho nonce trong môi trường test | Fail closed; không âm thầm bỏ kiểm tra replay |
+| Key generation flow | Inspect code/entropy source and provisioning policy | Secret created via CSPRNG; not derived from predictable data |
+| Default/sample secrets | Attempt provisioning with `CHANGE_ME`, short keys, or static keys | Provisioning rejects or forbids per policy |
+| Right key, intact request | Sign exact canonical bytes with provisioned secret | Authentication succeeds, then authorization runs |
+| Wrong secret | Sign identical canonical request with another key | `401`; never leak expected MAC or secret |
+| Mismatched client ID/key ID | Sign with client A's key while claiming client B | Rejected; never resolve wrong principal |
+| Altered method, path, query, body | Mutate one signed component after signing | MAC mismatch, rejected |
+| Duplicate or non-canonical headers | Send two `X-Key-Id` or multiple `X-Signature` headers | Ambiguous format rejected |
+| Replay with same nonce | Resend valid request within window | Only the first reserves the nonce |
+| Attacker knows old secret | Sign fresh request using a `REVOKED` key ID | Rejected even though HMAC signature is valid |
+| Staging key on production | Use test environment secret to sign production request | Rejected via environment/audience isolation |
+| Valid auth, wrong scope | Access another merchant's resource | `403` or authorization denial code per contract |
+| Online rate limiting | Send many invalid MACs from a test source | Appropriate throttling/alerting; no secret leakage |
+| Proxy path rewrite | Send request through URI-transforming gateway | Client and verifier agree on canonical form or reject consistently |
+| Nonce store outage | Temporarily disconnect nonce store in test env | Fail closed; never silently skip replay check |
 
-**Giới hạn của kiểm thử entropy:** Chạy vài bài kiểm tra thống kê trên chuỗi secret đã sinh không đủ chứng minh CSPRNG an toàn. Cần kiểm tra **nguồn sinh, cấu hình, quy trình cấp phát và việc không tái sử dụng khóa**. Việc thấy chuỗi Base64 dài hoặc không tìm thấy khóa trong một danh sách từ điển cũng không chứng minh đủ entropy.
+**Limits of entropy testing:** Running a few statistical tests on generated secret strings is insufficient to prove CSPRNG safety. You must audit the **generation source, configuration, provisioning workflow, and lack of key reuse**. Seeing a long Base64 string or not finding a key in a wordlist does not prove sufficient entropy either.
 
-### 9.1. Kiểm thử qua gateway và nhiều node
+### 9.1. Testing Across Gateway and Multiple Nodes
 
-Một bài integration test mẫu:
+A sample integration test:
 
-1. Client tạo body byte-for-byte, canonical method + raw URI + signed headers + body digest; ký với khóa test mạnh được cấp riêng.
-2. Gửi request qua đúng chuỗi gateway/WAF/proxy như production; so kết quả với đường vào trực tiếp nếu có.
-3. Thử `%2F` so với `/`, thay thứ tự query, query parameter trùng, thay đổi `Content-Type`, header ký có khoảng trắng khác nhau và body JSON khác whitespace.
-4. Gửi hai request có cùng nonce đến **hai node verifier** đồng thời; bảo đảm chỉ một request vượt qua replay check.
-5. Xoay `keyId` đang dùng, cho phép overlap ngắn, rồi revoke; bảo đảm việc xác minh thay đổi đúng theo trạng thái khóa.
-6. Đảm bảo identity sau xác thực được chuyển qua ranh giới mạng nội bộ bằng cơ chế đáng tin; header nhận diện client không được bên ngoài tự ghi đè.
+1. Client builds byte-for-byte body, canonical method + raw URI + signed headers + body digest; signs with an isolated strong test key.
+2. Send request through the exact gateway/WAF/proxy chain as production; compare results against direct ingress if available.
+3. Test `%2F` vs. `/`, reordered queries, duplicate query parameters, altered `Content-Type`, signed headers with varied whitespace, and JSON bodies with varied whitespace.
+4. Send two requests sharing the same nonce to **two verifier nodes** concurrently; ensure only one passes the replay check.
+5. Rotate the active `keyId`, allow brief overlap, then revoke; verify validation tracks key lifecycle states accurately.
+6. Verify authenticated identity traverses internal network boundaries via a trusted mechanism; client identity headers cannot be overwritten externally.
 
-Nếu gateway rewrite request, có thể xác minh HMAC ở edge **trước khi** biến đổi hoặc sử dụng một nguồn raw target gốc do proxy đáng tin bảo vệ. Không tin `X-Forwarded-*`/`X-Original-URI` do request ngoài internet tự cung cấp.
+If the gateway rewrites requests, verify HMAC at the edge **prior to** transformation or use an original raw target preserved by a trusted proxy. Never trust `X-Forwarded-*`/`X-Original-URI` self-supplied by external internet requests.
 
-### 9.2. Quan sát và cảnh báo
+### 9.2. Observability and Alerting
 
-Theo dõi tỷ lệ lỗi chữ ký theo nhóm client/key ID đã làm sạch, số lần `401` tăng đột ngột, nonce trùng, timestamp skew bất thường, thử dùng khóa đã thu hồi, tỷ lệ lỗi nonce store, và các giao dịch trái với hành vi thường ngày. Có thể đặt ngưỡng alert trên số lần thất bại theo phút hoặc theo tỷ lệ baseline thực tế; không có một ngưỡng dùng chung phù hợp cho mọi hệ thống.
+Track signature failure rates grouped by sanitized client/key ID, sudden `401` spikes, duplicate nonces, unusual timestamp skew, attempts using revoked keys, nonce store error rates, and transactions deviating from baseline behavior. Alert thresholds can be set on failures per minute or relative to real baseline rates; no single threshold fits every system.
 
-Log chỉ nên có request ID, principal/key ID không nhạy cảm, nguyên nhân lỗi dạng mã phân loại và metadata tối thiểu. **Không log raw shared secret, dữ liệu cấp phát khóa, HMAC kỳ vọng, authorization header nhạy cảm hay body chứa dữ liệu cá nhân**. Cần hiểu rõ: giám sát server hữu ích cho online guessing và hành vi sau xâm phạm nhưng gần như không nhìn thấy quá trình đoán **offline**.
+Logs should contain only request ID, non-sensitive principal/key ID, categorized error reason codes, and minimal metadata. **Never log raw shared secrets, key provisioning payloads, expected HMACs, sensitive authorization headers, or bodies with personal data**. Keep clear: server monitoring catches online guessing and post-compromise behavior, yet is nearly blind to **offline** guessing.
 
-## 10. Câu hỏi thường bị hiểu sai
+## 10. Common Misconceptions
 
-**“Tag HMAC dài 256 bit thì secret ngắn vẫn an toàn?”** Không. Attacker có cặp canonical request/tag có thể thử tất cả secret khả dĩ offline. Độ dài MAC không làm tăng entropy của secret.
+**“With a 256-bit HMAC tag, a short secret is still safe?”** No. An attacker holding a canonical request/tag pair can test all possible secrets offline. MAC length does not add entropy to the secret.
 
-**“Đã sử dụng HTTPS nên không ai có thể đoán khóa?”** HTTPS hạn chế nghe lén trên đường truyền; nó không thay đổi cách khóa được tạo và không bảo vệ khóa nằm trong log/client cấu hình sai.
+**“We use HTTPS so nobody can guess the key?”** HTTPS limits eavesdropping in transit; it does not change how keys were generated and does not protect keys sitting in logs or misconfigured clients.
 
-**“Có nonce ngẫu nhiên rồi thì không thể giả mạo?”** Nonce bảo vệ chống phát lại. Người biết khóa có thể tạo nonce mới và ký request mới. Nonce không phải khóa.
+**“We have random nonces so requests can't be forged?”** Nonces protect against replay. Someone knowing the key can generate fresh nonces and sign fresh requests. A nonce is not a key.
 
-**“Giới hạn mỗi IP 10 request/phút sẽ chặn brute force?”** Chỉ giảm thử online qua server, và vẫn có thể bị né bằng phân tán nguồn. Không chặn phép thử offline dựa trên request/tag đã biết.
+**“Limiting each IP to 10 requests/minute stops brute force?”** It only slows online attempts via the server and can be bypassed by distributing sources. It cannot stop offline checks against a known request/tag.
 
-**“Tăng độ dài secret bằng cách băm nhiều lần có đủ?”** Không nếu dữ liệu gốc dễ đoán. Hash không tạo entropy; KDF cho password chỉ tăng chi phí đoán, còn secret HMAC API nên sinh ngẫu nhiên.
+**“Making a secret longer by hashing it multiple times is enough?”** No if the source input is predictable. Hashing adds zero entropy; password KDFs only raise guessing cost, whereas API HMAC secrets should be randomly generated.
 
-**“Rotation là đã xử lý xong secret yếu?”** Rotation chỉ an toàn khi khóa mới có entropy mạnh, khóa cũ hết hiệu lực đúng lúc và cách sinh khóa yếu được loại bỏ. Đổi key ID mà giữ nguyên secret không giải quyết nguy cơ.
+**“Rotation resolves weak secrets completely?”** Rotation is only safe when the new key has strong entropy, the old key expires promptly, and weak key generation is eliminated. Changing key ID while keeping the same secret solves nothing.
 
-**“HMAC hợp lệ nghĩa là được phép thực hiện giao dịch?”** Không. HMAC phục vụ **authentication** và bảo vệ phần được ký; **authorization** kiểm tra principal được phép thực hiện thao tác trên tài nguyên cụ thể hay không.
+**“Valid HMAC means the transaction is authorized?”** No. HMAC handles **authentication** and protects signed parts; **authorization** verifies whether the principal may perform the action on the specific resource.
 
-## 11. Bài tập phân tích tình huống
+## 11. Scenario Analysis Exercises
 
-**Tình huống A — Khóa có cấu trúc:** Dịch vụ thanh toán cấp secret theo quy tắc `"pay-" + merchantId + "-" + year`. Một dashboard hỗ trợ hiển thị request và `X-Signature` của một thanh toán thành công. Hãy xác định attacker có thể đoán offline hay online, tài sản nào bị xâm phạm và ba thay đổi ưu tiên nhất để giảm rủi ro.
+**Scenario A — Structured key:** A payment service issues secrets via `"pay-" + merchantId + "-" + year`. A support dashboard displays the request and `X-Signature` of a successful payment. Determine whether an attacker can guess offline or online, which assets are compromised, and the top three priority changes to reduce risk.
 
-**Gợi ý:** Đây là tập ứng viên nhỏ; cặp thông điệp và tag hỗ trợ kiểm tra offline. Ưu tiên thay cách sinh khóa bằng CSPRNG, rotation/revoke khóa cũ và loại bỏ việc hiển thị/log các giá trị nhạy cảm.
+**Hint:** This is a small candidate space; the message and tag pair enables offline checking. Prioritize switching key generation to a CSPRNG, rotating/revoking old keys, and removing display/logging of sensitive values.
 
-**Tình huống B — Gateway và nonce:** Client ký `POST /api/v1/orders`, gateway đổi prefix thành `/v1/orders` trước khi chuyển đến verifier. Ngoài ra, mỗi node lưu nonce bằng bộ nhớ cục bộ. Hãy phân tích hai lỗi độc lập có thể xuất hiện và đề xuất integration test tương ứng.
+**Scenario B — Gateway and nonce:** The client signs `POST /api/v1/orders`, while the gateway strips the prefix to `/v1/orders` before forwarding to the verifier. In addition, each node stores nonces in local memory. Analyze two independent bugs that can occur and propose corresponding integration tests.
 
-**Gợi ý:** Canonicalization có thể không khớp khi path bị rewrite; replay qua hai node có thể lọt. Xác minh trước khi rewrite hoặc thiết kế hợp đồng thống nhất; dùng nonce store nguyên tử chia sẻ.
+**Hint:** Canonicalization can mismatch when paths are rewritten; replays across two nodes can slip through. Verify prior to rewriting or design a consistent contract; use a shared atomic nonce store.
 
-**Tình huống C — Khóa cũ chưa thu hồi:** Merchant đã đổi secret, nhưng server vẫn chấp nhận `keyId` cũ vô hạn để “tương thích”. Attacker đã đoán secret cũ và tạo request với timestamp/nonce mới. Tại sao các kiểm soát replay không giúp? Cần điều chỉnh trạng thái khóa và phân quyền thế nào?
+**Scenario C — Unrevoked old key:** A merchant rotated their secret, yet the server kept accepting the old `keyId` indefinitely for “compatibility”. An attacker guessed the old secret and crafted requests with fresh timestamps/nonces. Why don't replay controls help? How should key states and authorization be adjusted?
 
-**Gợi ý:** Attacker không replay mà ký mới. Khóa cũ phải có hạn xác minh ngắn và thu hồi; principal vẫn phải bị ràng buộc với quyền thao tác/tài nguyên.
+**Hint:** The attacker is not replaying; they are signing fresh requests. Old keys must have a short verification window and be revoked; the principal must still be bound to allowed actions/resources.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Mấu chốt của đe dọa **“kẻ tấn công đoán secret”** là **không gian khóa nhỏ hoặc có thể dự đoán**. Khi biết một request và tag hợp lệ, attacker có thể kiểm tra ứng viên hoàn toàn offline. HMAC-SHA-256, HTTPS, timestamp, nonce và rate limit không bù được một shared secret yếu. Thiết kế tin cậy cần **khóa sinh bằng CSPRNG, phạm vi khóa hẹp, quản lý an toàn, key rotation/revocation, canonical request xác định, chống replay phân tán, kiểm tra phân quyền và giám sát rủi ro còn lại**.
+The crux of the **“secret-guessing attacker”** threat is a **small or predictable key space**. Given a valid request and tag, an attacker can test candidates completely offline. HMAC-SHA-256, HTTPS, timestamps, nonces, and rate limits cannot compensate for a weak shared secret. A trustworthy design requires **CSPRNG-generated keys, narrow key scoping, secure storage, key rotation/revocation, deterministic canonical requests, distributed anti-replay, authorization checks, and monitoring for residual risks**.
 
-**Tài liệu tham khảo định hướng:** [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104); [RFC 4231 — HMAC-SHA-256 test vectors](https://www.rfc-editor.org/rfc/rfc4231); [RFC 5869 — HKDF](https://www.rfc-editor.org/rfc/rfc5869); [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421). Hợp đồng `hmac-v1` trong ví dụ chỉ để giải thích nguy cơ đoán khóa; không mặc nhiên là triển khai RFC 9421.
+**Reference guidance:** [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104); [RFC 4231 — HMAC-SHA-256 test vectors](https://www.rfc-editor.org/rfc/rfc4231); [RFC 5869 — HKDF](https://www.rfc-editor.org/rfc/rfc5869); [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421). The `hmac-v1` contract in the examples exists solely to illustrate key-guessing risk; it is not automatically an RFC 9421 implementation.

@@ -1,48 +1,48 @@
-# Subject matcher: xác định chủ thể phù hợp trong ngôn ngữ chính sách phân quyền
+# Subject Matcher: Identifying Matching Subjects in an Authorization Policy Language
 
-## 1. Subject matcher giải quyết bài toán gì?
+## 1. What Problem Does a Subject Matcher Solve?
 
-Trong hệ thống phân quyền, một chính sách thường trả lời câu hỏi: **chủ thể nào** (`subject`) được thực hiện **hành động gì** (`action`) trên **tài nguyên nào** (`resource`) trong **ngữ cảnh nào** (`context`)? Phần ngôn ngữ chính sách dùng để mô tả hoặc đánh giá **chủ thể nào phù hợp với một quy tắc** được gọi là *subject matcher*.
+In an authorization system, a policy typically answers the question: **which subject** (`subject`) may perform **which action** (`action`) on **which resource** (`resource`) under **which context** (`context`)? The part of a policy language used to describe or evaluate **which subjects match a rule** is called a *subject matcher*.
 
-Ví dụ, ứng dụng quản lý tài liệu có các quy tắc:
+For example, a document management application has these rules:
 
-- Chủ sở hữu được đọc tài liệu của mình trong tenant hiện hành.
-- Người có vai trò `viewer` của tenant được đọc tài liệu loại `INTERNAL` thuộc tenant đó.
-- Tài khoản dịch vụ `report-worker` chỉ được tạo báo cáo qua hành động được giao.
-- Người dùng ngoài tenant không được dùng vai trò ở tenant khác để truy cập tài nguyên.
+- Owners can read their own documents in the current tenant.
+- Users with the `viewer` role in a tenant can read `INTERNAL` documents belonging to that tenant.
+- The `report-worker` service account may only generate reports via its assigned action.
+- Users outside a tenant cannot use roles from another tenant to access resources.
 
-Subject matcher là mảnh ghép để biểu diễn các điều kiện như **`subject.id == resource.owner_id`**, **`subject có role viewer trong tenant T`**, hoặc **`subject.type == service`**. Nó có thể kết hợp với matcher cho action, resource và các điều kiện ABAC để tạo quyết định cuối cùng.
+A subject matcher is the building block for expressing conditions such as **`subject.id == resource.owner_id`**, **`subject has role viewer in tenant T`**, or **`subject.type == service`**. It can be combined with action matchers, resource matchers, and ABAC conditions to produce the final decision.
 
-**Quan trọng:** subject matcher chỉ được đánh giá trên danh tính và thuộc tính đã xác minh. Token hoặc session được xác thực hợp lệ mới giúp hệ thống biết chủ thể là ai; *được xác thực* **không đồng nghĩa được cấp quyền**. Nếu subject matcher khớp nhưng action, resource, tenant hoặc context không hợp lệ, kết quả phân quyền vẫn phải là `DENY`.
+**Important:** a subject matcher must only be evaluated over verified identities and attributes. A validly authenticated token or session only tells the system who the subject is; *being authenticated* **is not synonymous with being authorized**. If the subject matcher matches but the action, resource, tenant, or context is invalid, the authorization result must still be `DENY`.
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, subject matcher giúp thể hiện đồng thời cách quản lý quyền **RBAC**, **ABAC**, quyền từng đối tượng và giới hạn **tenant**, đồng thời làm rõ nơi thực thi quyết định ở phía server.
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, subject matchers help express **RBAC**, **ABAC**, per-object permissions, and **tenant** boundaries simultaneously, while clarifying where decisions are enforced on the server side.
 
-## 2. Phân biệt danh tính, chủ thể và điều kiện khớp
+## 2. Distinguishing Identity, Subject, and Match Conditions
 
-Đường xử lý điển hình:
+Typical processing pipeline:
 
 ```mermaid
 flowchart TD
-  A[Request từ user hoặc service] --> B[Authentication: xác minh credential]
-  B --> C[Principal đã xác minh + tenant đang hoạt động]
-  C --> D[Authorization: tạo subject/action/resource/context]
-  D --> E[Subject matcher của policy]
-  E --> F{Subject khớp?}
-  F -->|Không| G[Không áp dụng rule cấp quyền này]
-  F -->|Có| H[Kiểm tra action, resource, tenant, context]
-  H --> I{Đủ mọi điều kiện?}
-  I -->|Có| J[ALLOW theo bộ policy hiệu lực]
-  I -->|Không| K[DENY nếu không có rule hợp lệ khác]
+  A[Request from user or service] --> B[Authentication: verify credential]
+  B --> C[Verified principal + active tenant]
+  C --> D[Authorization: construct subject/action/resource/context]
+  D --> E[Policy subject matcher]
+  E --> F{Subject matches?}
+  F -->|No| G[Do not apply this granting rule]
+  F -->|Yes| H[Check action, resource, tenant, context]
+  H --> I{All conditions met?}
+  I -->|Yes| J[ALLOW per active policy set]
+  I -->|No| K[DENY if no other valid rule permits]
   G --> K
-  J --> L[PEP tiếp tục, kiểm soát tại tầng dữ liệu]
-  K --> M[PEP chặn thao tác]
+  J --> L[PEP proceeds, enforces at data layer]
+  K --> M[PEP blocks operation]
 ```
 
-Trong hệ thống có nhiều rule, **một matcher không khớp** thường có nghĩa là *rule đó không áp dụng* (`NOT_APPLICABLE`), chưa chắc toàn bộ policy trả `DENY`: một rule khác có thể cho phép. Tuy nhiên, nếu sau khi tổng hợp mọi rule không có `ALLOW` hợp lệ, phải áp dụng **default deny**. Nếu engine không thể đánh giá do thiếu dữ liệu hoặc lỗi, cần xử lý trạng thái `ERROR`/`INDETERMINATE` theo cơ chế *fail closed*; không tự biến thành `ALLOW`.
+In a multi-rule system, **a non-matching matcher** usually means *that rule does not apply* (`NOT_APPLICABLE`), not necessarily that the whole policy returns `DENY`: another rule might allow it. However, if after combining all rules there is no valid `ALLOW`, **default deny** must apply. If the engine cannot evaluate due to missing data or errors, it must handle `ERROR`/`INDETERMINATE` *fail closed*, never converting it into `ALLOW`.
 
-### Dữ liệu subject nào là đáng tin?
+### Which Subject Data Is Trustworthy?
 
-Một object subject dùng trong đánh giá có thể chứa:
+A subject object used in evaluation might look like:
 
 ```json
 {
@@ -60,36 +60,36 @@ Một object subject dùng trong đánh giá có thể chứa:
 }
 ```
 
-Đây là **snapshot minh họa** được tạo từ kết quả xác thực, dữ liệu thành viên và quyền do server/authorization service xác minh. Không tin các trường `id`, `roles`, `groups`, `active_tenant_id`, `department` mà client tự gửi qua JSON body hoặc header tùy ý. Có thể cần kiểm tra độ mới của group/role và hiệu lực session khi quyền bị thu hồi.
+This is an **illustrative snapshot** built from authentication results, membership data, and entitlements verified by the server/authorization service. Do not trust `id`, `roles`, `groups`, `active_tenant_id`, or `department` fields self-sent by the client in a JSON body or arbitrary headers. Freshness checks for groups/roles and session validity may be needed when permissions are revoked.
 
-`subject.id` phải được hiểu trong **namespace định danh** thích hợp. Với nhiều IdP, cặp `(issuer, subject_id)` có thể an toàn hơn một ID ngắn đơn lẻ: hai issuer độc lập đều có thể tạo ID `user-104`. Cũng cần tách **user** và **service account** dù cùng chuỗi ID, tránh cấp nhầm quyền cho loại chủ thể khác.
+`subject.id` must be interpreted within an appropriate **identity namespace**. With multiple IdPs, a `(issuer, subject_id)` pair can be safer than a bare short ID: two independent issuers might both issue `user-104`. **Users** and **service accounts** should also be kept distinct even with identical ID strings, avoiding accidental grants to the wrong principal type.
 
-## 3. Các mẫu subject matcher cơ bản
+## 3. Basic Subject Matcher Patterns
 
-Không có một cú pháp chung bắt buộc cho mọi ngôn ngữ policy. Các ví dụ dưới đây mô tả **toán tử khái niệm**, không phải cú pháp chuẩn của một policy engine cụ thể.
+There is no single mandatory syntax across all policy languages. The examples below describe **conceptual operators**, not standard syntax for a specific policy engine.
 
-| Matcher | Ví dụ | Ý nghĩa và điều cần tránh |
+| Matcher | Example | Meaning and Pitfalls to Avoid |
 |---|---|---|
-| **Exact subject** | `subject.id == "user-104"` | Khớp một danh tính cụ thể; xét thêm `issuer` và `type` khi có nhiều nguồn định danh. |
-| **Subject type** | `subject.type == "service"` | Phân biệt user, service hoặc tác nhân khác. Type khớp chưa đủ quyền thực hiện action. |
-| **Role membership (RBAC)** | `subject.roles.contains("viewer")` | Role phải thuộc **đúng tenant/phạm vi** và còn hiệu lực. |
-| **Group membership** | `subject.groups.contains("project-17-reviewers")` | Group có thể lồng nhau/kế thừa; phải có quy tắc resolve và cập nhật thành viên. |
-| **Attribute predicate (ABAC)** | `subject.employment_status == "ACTIVE"` | Thuộc tính từ nguồn tin cậy, xử lý missing/unknown chặt chẽ. |
-| **Object relation** | `subject.id == resource.owner_id` | Phụ thuộc metadata resource; kiểm tra nguồn dữ liệu và thời điểm sử dụng. |
-| **Tenant membership** | `subject.active_tenant_id == resource.tenant_id` | Bảo vệ ranh giới tenant; không lấy tenant từ input client làm sự thật. |
-| **Danh sách cho phép** | `subject.id in trusted_subject_ids` | Chỉ phù hợp khi danh sách được quản lý an toàn; thu hồi quyền phải làm mới dữ liệu. |
-| **Kết hợp điều kiện** | `allOf(type=user, role=editor)` | Một rule thường cần nhiều thuộc tính; phải xác định rõ `allOf`/`anyOf`. |
-| **Delegation/acting on behalf of** | `actor được ủy quyền hành động cho subject` | Cần chứng minh quan hệ ủy quyền, scope và thời hạn; không chỉ thay `subject.id`. |
+| **Exact subject** | `subject.id == "user-104"` | Matches one specific identity; also check `issuer` and `type` when multiple identity sources exist. |
+| **Subject type** | `subject.type == "service"` | Distinguishes user, service, or other actors. Matching type alone does not authorize an action. |
+| **Role membership (RBAC)** | `subject.roles.contains("viewer")` | Role must belong to the **right tenant/scope** and remain active. |
+| **Group membership** | `subject.groups.contains("project-17-reviewers")` | Groups may be nested/inherited; requires rules for resolution and membership updates. |
+| **Attribute predicate (ABAC)** | `subject.employment_status == "ACTIVE"` | Attributes from trusted sources; handle missing/unknown strictly. |
+| **Object relation** | `subject.id == resource.owner_id` | Depends on resource metadata; check data provenance and freshness at use time. |
+| **Tenant membership** | `subject.active_tenant_id == resource.tenant_id` | Protects tenant boundaries; never treat client-supplied tenant as truth. |
+| **Allowlist** | `subject.id in trusted_subject_ids` | Suitable only when the list is securely managed; revocation must refresh the data. |
+| **Combined conditions** | `allOf(type=user, role=editor)` | A rule often needs multiple attributes; define `allOf`/`anyOf` explicitly. |
+| **Delegation/acting on behalf of** | `actor is authorized to act for subject` | Must prove delegation relationship, scope, and expiry; do not simply swap `subject.id`. |
 
-### Exact match, tập hợp và pattern
+### Exact Match, Sets, and Patterns
 
-So khớp subject ID nên dựa trên **định danh canonical**, không dựa trên email hiển thị, tên tài khoản hoặc một phần chuỗi. Ví dụ `id.startsWith("admin")` có thể khớp ngoài ý muốn `administrator-backup` và một ID do người dùng tạo. Regex/wildcard nếu được hỗ trợ phải bị giới hạn, kiểm tra hiệu năng và dùng cho nhu cầu thực sự rõ ràng; không cho policy diễn giải input tùy ý như mã có thể thực thi.
+Matching subject IDs should rely on **canonical identifiers**, not display emails, usernames, or partial strings. For instance, `id.startsWith("admin")` could unintentionally match `administrator-backup` or a user-chosen ID. Regexes/wildcards, if supported, must be bounded, checked for performance, and reserved for clear needs; never let a policy interpret arbitrary inputs as executable code.
 
-Khi cần áp dụng cho nhiều chủ thể, thường ưu tiên **role, group hoặc relationship** được quản trị rõ ràng thay vì danh sách ID hard-code. Với điều kiện `anyOf`, chỉ cần một nhánh khớp; với `allOf`, tất cả đều phải khớp. Một `not` đặt sai vị trí có thể biến điều kiện loại trừ thành quyền rộng, đặc biệt khi thuộc tính bị thiếu hoặc `null`.
+When targeting multiple subjects, **well-governed roles, groups, or relationships** are usually preferred over hard-coded ID lists. With `anyOf`, only one branch needs to match; with `allOf`, all must match. A misplaced `not` can turn an exclusion condition into a broad grant, especially when an attribute is missing or `null`.
 
-## 4. Ví dụ biểu diễn trong một policy language minh họa
+## 4. Representation Example in an Illustrative Policy Language
 
-Giả sử hệ thống thiết kế DSL riêng gồm `subject_match`, `action_match`, `resource_match` và `conditions`. **Đây là cú pháp minh họa do bài học định nghĩa**, không được sao chép và giả định chạy trực tiếp trên Cedar, Rego, CEL hoặc engine cụ thể.
+Suppose a system designs a custom DSL with `subject_match`, `action_match`, `resource_match`, and `conditions`. **This is illustrative syntax defined for this lesson** and should not be copied and assumed to run directly on Cedar, Rego, CEL, or any specific engine.
 
 ```yaml
 policy_id: documents.read
@@ -113,9 +113,9 @@ conditions:
 default_effect: deny
 ```
 
-Ý nghĩa: user có role `viewer` **hoặc** là chủ tài liệu *có thể* được đọc, nhưng vẫn phải đúng tenant, đúng action `document:read`, loại tài nguyên `document` và trạng thái `ACTIVE`. Một user có role `viewer` ở tenant B **không tự có quyền** trên tài liệu tenant A. Role cần được resolver trả về cho tenant đang được xác minh.
+Meaning: a user with the `viewer` role **or** the document owner *may* read it, but must still match the tenant, the `document:read` action, the `document` resource type, and `ACTIVE` status. A user with the `viewer` role in tenant B **does not automatically gain access** to tenant A's documents. Roles must be returned by the resolver for the verified tenant.
 
-Đánh giá quy tắc theo công thức khái niệm:
+Conceptual rule evaluation formula:
 
 \[
 \operatorname{Allow} = \operatorname{SubjectMatch}(s,r,c)
@@ -124,18 +124,18 @@ default_effect: deny
 \land \operatorname{ContextMatch}(s,r,c)
 \]
 
-Nếu một điều kiện là false thì rule `allow` này không đủ để cấp quyền. Khi có nhiều allow/deny rule, cần một **thuật toán kết hợp quyết định** được xác định rõ (ví dụ deny-overrides hoặc policy thứ tự ưu tiên) cùng default deny. Tránh suy diễn rằng mọi ngôn ngữ đều xử lý `deny`, `unknown` và `not_applicable` giống nhau.
+If any condition is false, this `allow` rule is insufficient to grant access. When there are multiple allow/deny rules, a clearly defined **decision combining algorithm** (e.g., deny-overrides or precedence policy) together with default deny is required. Avoid assuming all languages handle `deny`, `unknown`, and `not_applicable` identically.
 
-### Ví dụ thay đổi subject matcher nhưng vẫn giữ ranh giới tenant
+### Example: Modifying a Subject Matcher While Preserving Tenant Boundaries
 
-Một thay đổi từ:
+Changing from:
 
 ```yaml
 subject_match:
   role_in_active_tenant: editor
 ```
 
-sang:
+to:
 
 ```yaml
 subject_match:
@@ -144,13 +144,13 @@ subject_match:
     - role_in_active_tenant: viewer
 ```
 
-**Mở rộng tập chủ thể** được xét phù hợp. Nếu `action_match` là `document:update`, thay đổi này có thể vô tình cho `viewer` sửa tài liệu. Reviewer phải đọc **toàn bộ rule** để hiểu sự thay đổi quyền, chạy bộ ca `DENY -> ALLOW`, và phê duyệt trước khi kích hoạt policy mới.
+**Expands the set of matching subjects.** If `action_match` is `document:update`, this change could accidentally let `viewer` edit documents. Reviewers must read the **entire rule** to understand the permission shift, run the `DENY -> ALLOW` diff suite, and approve before activating the new policy.
 
-## 5. Matcher theo role, group, thuộc tính và quan hệ đối tượng
+## 5. Matchers by Role, Group, Attribute, and Object Relationship
 
-### 5.1. RBAC: role phải gắn với phạm vi
+### 5.1. RBAC: Roles Must Be Scoped
 
-Một user có thể là `admin` ở `tenant-A` nhưng chỉ là `viewer` ở `tenant-B`. Nếu lưu một mảng `roles = ["admin"]` toàn cục rồi so với mọi tài nguyên, hệ thống có thể tạo lỗi truy cập chéo tenant. Thay vì vậy, resolver đưa về vai trò đã xác minh **trong phạm vi tenant của quyết định**, hoặc dùng mô hình quan hệ `(subject_id, role, tenant_id)`.
+A user may be `admin` in `tenant-A` yet only `viewer` in `tenant-B`. Storing a global `roles = ["admin"]` array and checking it against all resources can create cross-tenant vulnerabilities. Instead, the resolver returns verified roles **within the tenant scope of the decision**, or uses a relational model `(subject_id, role, tenant_id)`.
 
 ```text
 user-104:
@@ -163,15 +163,15 @@ resource doc-42:
 subject_match(role_in_resource_tenant = admin) = false
 ```
 
-Kết quả trên vẫn đúng nếu user chọn `tenant-A` làm tenant hiện hành: request đọc `doc-42` phải kiểm tra điều kiện tenant/resource và không được dùng quyền `admin` ở A cho B.
+This result still holds even if the user selects `tenant-A` as their active tenant: a request to read `doc-42` must check the tenant/resource condition and must not apply tenant A's `admin` role to B.
 
-### 5.2. ABAC: thuộc tính phải có nguồn và thời điểm hợp lệ
+### 5.2. ABAC: Attributes Must Have Valid Sources and Freshness
 
-Rule `subject.attributes.department == "finance"` cần một thuộc tính do hệ thống nhân sự/quản trị xác nhận, có quy định làm mới và xử lý khi thiếu. Không nên tin `department` gửi trong form frontend. Nếu policy yêu cầu `employment_status == ACTIVE` nhưng hệ thống không đọc được trạng thái, không thể kết luận rằng trạng thái không quan trọng: phải chuyển thành lỗi đánh giá hoặc không cấp quyền theo quy tắc fail closed.
+A rule `subject.attributes.department == "finance"` requires an attribute verified by HR/administration systems, with refresh rules and missing-value handling. Never trust `department` submitted in a frontend form. If the policy requires `employment_status == ACTIVE` but the system cannot read the status, it must not conclude the status does not matter: it must fail evaluation or deny access per fail-closed rules.
 
-### 5.3. Owner và relationship: matcher cần resource
+### 5.3. Owner and Relationship: Matchers Require the Resource
 
-`subject_is_resource_owner` là điều kiện **quan hệ** giữa subject và resource, nên cần lấy `resource.owner_id` từ cơ sở dữ liệu đáng tin cậy. Có thể mở rộng sang `subject_is_project_member`, `subject_is_document_editor` hoặc `subject_can_act_for_owner`, nhưng cần định nghĩa rõ dữ liệu quan hệ, phạm vi tenant, kế thừa quyền và quy trình thu hồi.
+`subject_is_resource_owner` is a **relational** condition between subject and resource, so `resource.owner_id` must be fetched from a trusted database. This can extend to `subject_is_project_member`, `subject_is_document_editor`, or `subject_can_act_for_owner`, but relationship data, tenant scope, inheritance, and revocation flows must be clearly defined.
 
 ```text
 doc-42: owner_id=user-104, tenant_id=tenant-A
@@ -180,30 +180,30 @@ user-104: active_tenant_id=tenant-A
 owner matcher = true
 tenant condition = true
 
-doc-42 chuyển owner_id thành user-205
-owner matcher cho user-104 = false
+doc-42 transfers owner_id to user-205
+owner matcher for user-104 = false
 ```
 
-Khi owner/ACL đổi, phải **invalidate authorization cache** hoặc dùng phiên bản resource đủ mới. Ngay cả khi matcher đã khớp trước đó, repository cần bảo vệ quyền tại thời điểm truy xuất/cập nhật để giảm rủi ro TOCTOU (quyền đổi giữa lúc kiểm tra và lúc sử dụng dữ liệu).
+When owner/ACL changes, the **authorization cache must be invalidated** or a sufficiently fresh resource version must be used. Even if the matcher previously matched, the repository must guard permissions at read/update time to mitigate TOCTOU risks (permissions changing between check and data use).
 
-### 5.4. User, service account và ủy quyền
+### 5.4. Users, Service Accounts, and Delegation
 
-Một cron job có thể hoạt động dưới `subject.type = service`, trong khi API do user gọi có `subject.type = user`. Policy như `subject_type == service` chỉ xác định **loại chủ thể**, không cấp quyền cho *mọi* service. Nên so khớp ID/identity chính xác của workload, action và resource được phép; bảo vệ credential và phân quyền tài khoản dịch vụ theo mức tối thiểu.
+A cron job may run under `subject.type = service`, while user-called APIs have `subject.type = user`. A policy like `subject_type == service` only checks the **subject type** and does not grant permission to *all* services. Match the exact workload ID/identity, permitted actions, and resources; protect credentials and apply least privilege to service accounts.
 
-Với **impersonation/delegation**, phân biệt `actor` (ai thực sự thực hiện) với `subject`/`on_behalf_of` (đại diện cho ai). Không cho client tự gửi `on_behalf_of = admin` rồi dùng quyền admin. Policy cần xác minh actor được ủy quyền, phạm vi ủy quyền, thời hạn, tenant và mục đích; audit ghi cả actor và chủ thể được đại diện khi thích hợp.
+For **impersonation/delegation**, distinguish `actor` (who is actually acting) from `subject`/`on_behalf_of` (who is being represented). Never allow clients to self-send `on_behalf_of = admin` and gain admin rights. Policies must verify the authorized actor, delegation scope, expiry, tenant, and purpose; audits should record both actor and represented subject where appropriate.
 
-## 6. Ví dụ triển khai một subject matcher có kiểu trong TypeScript
+## 6. Example: Implementing a Typed Subject Matcher in TypeScript
 
-Ví dụ này hiện thực một tập toán tử nhỏ cho policy language: khớp user/service, ID, role, group, owner, và kết hợp `all`/`any`. **Nó không phải engine production hoàn chỉnh**, nhưng đủ để nhìn thấy nơi xử lý điều kiện và điểm thực thi quyền.
+This example implements a small set of operators for a policy language: matching user/service, ID, role, group, owner, and combining `all`/`any`. **It is not a complete production engine**, but suffices to show where conditions are handled and where permissions are enforced.
 
 ```ts
 type SubjectType = "user" | "service";
 
 type Subject = {
-  id: string;                   // từ principal đã xác thực ở server
+  id: string;                   // from server-authenticated principal
   type: SubjectType;
   issuer: string;
-  activeTenantId: string;       // tenant đã xác minh membership
+  activeTenantId: string;       // tenant with verified membership
   rolesInActiveTenant: readonly string[];
   groupsInActiveTenant: readonly string[];
 };
@@ -211,7 +211,7 @@ type Subject = {
 type Resource = {
   id: string;
   type: "document";
-  tenantId: string;             // từ authoritative repository
+  tenantId: string;             // from authoritative repository
   ownerId: string;
   status: "ACTIVE" | "ARCHIVED";
   authzVersion: number;
@@ -244,7 +244,7 @@ function matchesSubject(
     case "isOwner":
       return subject.type === "user" && subject.id === resource.ownerId;
     case "all":
-      // Không coi tập điều kiện rỗng là khớp tất cả.
+      // Do not treat an empty condition set as matching everything.
       return matcher.of.length > 0 &&
              matcher.of.every(m => matchesSubject(m, subject, resource));
     case "any":
@@ -268,7 +268,7 @@ function canReadDocument(
   action: string,
   resource: Resource
 ): boolean {
-  // Điều kiện ranh giới luôn đi kèm subject matcher.
+  // Boundary conditions always accompany the subject matcher.
   if (action !== "document:read") return false;
   if (resource.type !== "document" || resource.status !== "ACTIVE") {
     return false;
@@ -279,59 +279,59 @@ function canReadDocument(
 }
 ```
 
-Trong ví dụ, `rolesInActiveTenant` và `groupsInActiveTenant` **phải được resolve cho tenant đã kiểm tra**; nếu không, điều kiện role/group có thể bị dùng sai phạm vi. Matcher `isOwner` dựa vào `ownerId` đáng tin cậy; với hệ thống dùng cặp `(issuer, subject_id)` cho owner, resource cũng phải lưu đủ namespace để so sánh. Engine production cần **validate schema matcher tại thời điểm publish** và **từ chối toán tử không nhận biết**; không được âm thầm coi lỗi parse/lookup là quyền hợp lệ.
+In the example, `rolesInActiveTenant` and `groupsInActiveTenant` **must be resolved for the verified tenant**; otherwise, role/group conditions could be evaluated against the wrong scope. The `isOwner` matcher relies on a trusted `ownerId`; in systems using `(issuer, subject_id)` pairs for owners, resources must also store sufficient namespace information for comparison. Production engines must **validate matcher schemas at publish time** and **reject unrecognized operators**; parse/lookup failures must never silently become valid grants.
 
-Đoạn mã trả `boolean` vì metadata và matcher đã được giả định hợp lệ. Trên hệ thống thực, khi tải thiếu `resource.ownerId`, không đọc được group membership hoặc PDP lỗi, cần phân biệt `ERROR` với `DENY` ở audit/metric; PEP phải **fail closed**, và nên trả mã lỗi phù hợp thay vì tự kết luận user cố ý truy cập trái quyền.
+The code returns `boolean` because metadata and matchers are assumed valid. In real systems, when `resource.ownerId` fails to load, group membership cannot be read, or the PDP errors, `ERROR` must be separated from `DENY` in audits/metrics; the PEP must **fail closed** and return an appropriate error code rather than concluding the user tried to access resources illegally.
 
-**Bảo vệ khi thực thi:** `canReadDocument(...) === true` chưa cho phép `repository.getDocument(id)` bỏ qua tenant/owner. Sau lúc kiểm tra, owner/status có thể thay đổi; đường đọc hoặc cập nhật phải dùng transaction, điều kiện query (`tenant_id`, `authz_version`, quyền liên quan) hoặc cơ chế khác đảm bảo quyết định vẫn đúng lúc dữ liệu được sử dụng.
+**Protection at execution time:** `canReadDocument(...) === true` does not allow `repository.getDocument(id)` to skip tenant/owner checks. After the check, owner/status may change; read or update paths must use transactions, query predicates (`tenant_id`, `authz_version`, relevant permissions), or another mechanism ensuring the decision still holds when the data is used.
 
-## 7. Một subject có thể khớp matcher nhưng vẫn bị từ chối
+## 7. A Subject Can Match the Matcher and Still Be Denied
 
-Giả sử policy `documents.read@v4` dùng matcher ở phần trước, tài liệu `doc-42` có `tenant_id = tenant-A`, `owner_id = user-205`, `status = ACTIVE`.
+Suppose policy `documents.read@v4` uses the matcher from the previous section, and document `doc-42` has `tenant_id = tenant-A`, `owner_id = user-205`, `status = ACTIVE`.
 
-| Subject/Context | Subject matcher | Kiểm tra còn lại | Quyết định cuối |
+| Subject/Context | Subject Matcher | Remaining Checks | Final Decision |
 |---|---|---|---|
-| `user-104`, role `viewer` ở A, đọc `doc-42` | Khớp qua role | Action, resource, tenant và status đều khớp | `ALLOW` |
-| `user-104`, role `viewer` ở B, đọc `doc-42` | Có thể khớp nếu xét role ở tenant B | Không cùng tenant A | `DENY` |
-| `user-205`, không có role, cùng tenant A | Khớp qua owner | Các điều kiện còn lại hợp lệ | `ALLOW` |
-| `user-104`, role `viewer` ở A, cập nhật `doc-42` | Khớp qua role | Action khác `document:read` | `DENY` |
-| `service-7`, không có role, cùng tenant A | Không khớp | Dù tenant đúng cũng chưa đủ | `DENY` |
-| `user-104`, role `viewer` ở A, tài liệu `ARCHIVED` | Khớp qua role | Trạng thái resource không hợp lệ | `DENY` |
+| `user-104`, `viewer` role in A, reads `doc-42` | Matches via role | Action, resource, tenant, and status all match | `ALLOW` |
+| `user-104`, `viewer` role in B, reads `doc-42` | Could match if evaluating tenant B role | Not in same tenant A | `DENY` |
+| `user-205`, no role, same tenant A | Matches via owner | Remaining conditions valid | `ALLOW` |
+| `user-104`, `viewer` role in A, updates `doc-42` | Matches via role | Action differs from `document:read` | `DENY` |
+| `service-7`, no role, same tenant A | Does not match | Right tenant alone is insufficient | `DENY` |
+| `user-104`, `viewer` role in A, `ARCHIVED` document | Matches via role | Resource status invalid | `DENY` |
 
-Nhìn vào cột subject matcher riêng lẻ có thể gây nhầm tưởng là đã cấp quyền. Khi đánh giá nhiều rule, policy engine cần đưa ra **quyết định tổng hợp** từ tất cả rule phù hợp và thông báo đầy đủ những điều kiện bắt buộc. Với policy có explicit deny (ví dụ tài khoản bị khóa), nên quy định rõ thứ tự ưu tiên deny/allow và không để một nhánh subject `anyOf` vô tình bỏ qua lệnh cấm.
+Looking at the subject matcher column alone can create the false impression that access was granted. When evaluating multiple rules, the policy engine must produce a **combined decision** across all applicable rules and account for all mandatory conditions. For policies with explicit denies (e.g., locked account), explicitly define deny/allow precedence and ensure an `anyOf` subject branch does not accidentally bypass a prohibition.
 
-## 8. Bảo mật khi thiết kế ngôn ngữ matcher
+## 8. Security When Designing a Matcher Language
 
-Một policy language đủ biểu đạt nhưng thiếu kiểm soát có thể tự tạo lỗ hổng. Những quy tắc sau giúp giới hạn lỗi:
+An expressive policy language without controls can create vulnerabilities itself. These rules help limit errors:
 
-1. **Default deny:** không có rule cho phép hợp lệ thì PEP chặn; cú pháp lỗi hoặc thuộc tính thiếu không mở quyền.
-2. **Matcher có schema, kiểu dữ liệu:** các operator như `role`, `id`, `all`, `any` phải được parse và kiểm tra kiểu; không thực thi expression tùy ý từ request.
-3. **Phạm vi tenant tường minh:** vai trò và nhóm phải được resolve theo tenant tương ứng, đồng thời kiểm tra tenant/resource độc lập.
-4. **Danh tính canonical:** đối chiếu issuer + subject ID, loại user/service và namespace khi cần; tránh email, display name và substring.
-5. **Thuộc tính đáng tin:** role, group, account status, MFA và metadata resource đến từ nguồn đã xác minh; kiểm tra độ mới và phiên bản.
-6. **Giới hạn độ phức tạp:** hạn chế cây `all`/`any` quá sâu, kích thước tập ID, regex và việc truy vấn nhóm lồng nhau để chống tiêu thụ tài nguyên hoặc vòng lặp.
-7. **Kiểm soát thay đổi:** policy cần ID/version bất biến, review, test trước khi publish; chỉ người được quyền mới sửa matcher hoặc kích hoạt bản mới.
-8. **Duy trì enforcement:** frontend có thể ẩn chức năng theo matcher để cải thiện UI, nhưng server và tầng dữ liệu mới quyết định quyền truy cập thực sự.
+1. **Default deny:** if no valid rule grants access, the PEP blocks; syntax errors or missing attributes never open permissions.
+2. **Typed, schema-validated matchers:** operators like `role`, `id`, `all`, `any` must be parsed and type-checked; never execute arbitrary expressions from requests.
+3. **Explicit tenant scoping:** roles and groups must be resolved per tenant, while independently verifying tenant/resource alignment.
+4. **Canonical identities:** match issuer + subject ID, user/service type, and namespace where needed; avoid emails, display names, and substrings.
+5. **Trusted attributes:** roles, groups, account status, MFA, and resource metadata come from verified sources; check freshness and versions.
+6. **Complexity limits:** bound deeply nested `all`/`any` trees, ID list sizes, regexes, and nested group lookups to prevent resource exhaustion or loops.
+7. **Change control:** policies need immutable IDs/versions, review, and tests before publish; only authorized principals may edit matchers or activate new versions.
+8. **Maintain enforcement:** the frontend may hide features based on matchers to improve UX, but the server and data layer decide actual access.
 
-### Những lỗi điển hình
+### Common Mistakes
 
-| Lỗi | Tình huống bị khai thác | Cách khắc phục |
+| Mistake | Exploitation Scenario | Remediation |
 |---|---|---|
-| Dùng role toàn cục | `admin` ở tenant A truy cập tài nguyên B | Gắn role với tenant và kiểm tra resource tenant. |
-| Tin `subjectId`/`role` từ body/header | Client tự gán mình thành `admin` | Chỉ xây dựng subject từ kết quả xác thực và entitlement service đáng tin. |
-| Chỉ match role, bỏ action | `viewer` gọi endpoint xóa dữ liệu | Kết hợp subject + action + resource + context ở server. |
-| `anyOf` thêm điều kiện `everyone` | Một nhánh đúng làm chính sách mở rộng tới mọi user | Review diff hành vi, đặt deny invariant, negative tests. |
-| `not(group=blocked)` và thiếu dữ liệu group | Engine coi unknown là false rồi phủ định thành true | Xử lý unknown/error tường minh, fail closed; tránh phủ định trên thuộc tính thiếu. |
-| So khớp email/tên hiển thị | Đổi email hoặc dùng tên tương tự để khớp allowlist | Dùng ID ổn định với namespace định danh. |
-| Tin quan hệ owner cache cũ | Chủ tài liệu đã đổi nhưng `ALLOW` cũ vẫn còn | Invalidate theo resource/ACL version; enforce lúc truy xuất. |
-| Match service type quá rộng | Mọi workload đều gọi được API quản trị | Ràng buộc service identity, action, scope và resource cụ thể. |
-| Delegation tự khai báo | Client đặt `on_behalf_of=admin` | Xác minh ủy quyền, actor, thời hạn và tenant từ server. |
+| Global roles | `admin` in tenant A accesses B's resources | Scope roles to tenant and check resource tenant. |
+| Trusting `subjectId`/`role` from body/header | Client sets themselves as `admin` | Build subject strictly from trusted authentication and entitlement service outputs. |
+| Matching only role, skipping action | `viewer` calls data-deletion endpoint | Combine subject + action + resource + context on the server. |
+| Adding `everyone` to `anyOf` | One true branch widens policy to all users | Review behavioral diffs, add deny invariants, negative tests. |
+| `not(group=blocked)` with missing group data | Engine treats unknown as false, negates to true | Handle unknown/error explicitly, fail closed; avoid negating missing attributes. |
+| Matching email/display name | Changing email or using a lookalike name to match allowlist | Use stable IDs with identity namespaces. |
+| Trusting stale owner cache | Document owner changed, old `ALLOW` persists | Invalidate by resource/ACL version; enforce at retrieval. |
+| Overly broad service type match | Any workload can call admin APIs | Bind specific service identity, action, scope, and resource. |
+| Self-declared delegation | Client sets `on_behalf_of=admin` | Verify delegation, actor, expiry, and tenant on the server. |
 
-## 9. Audit và cache cho subject matcher
+## 9. Auditing and Caching for Subject Matchers
 
-Khi có quyết định `DENY` hoặc `ALLOW`, audit event nên ghi **policy ID/version, subject ID/type, action, resource ID/type, tenant, reason code và điểm thực thi** cùng `request_id`/`trace_id`. Có thể ghi **matcher ID hoặc rule ID** đã tham gia đánh giá để điều tra “vì sao user này khớp rule?”. Không nên dump token, toàn bộ group membership hoặc dữ liệu cá nhân không cần thiết vào log. Nếu matcher lỗi, ghi `ERROR`/`INDETERMINATE` riêng để không che mất lỗi vận hành.
+When a `DENY` or `ALLOW` decision occurs, the audit event should record **policy ID/version, subject ID/type, action, resource ID/type, tenant, reason code, and enforcement point** along with `request_id`/`trace_id`. You can record **matcher ID or rule ID** involved in the evaluation to investigate "why did this user match the rule?". Do not dump tokens, full group memberships, or unnecessary personal data into logs. If the matcher errors, record `ERROR`/`INDETERMINATE` separately so operational errors are not masked.
 
-Một log đơn giản:
+A simple log entry:
 
 ```json
 {
@@ -349,34 +349,34 @@ Một log đơn giản:
 }
 ```
 
-Cache kết quả subject matcher có thể giảm tải truy vấn role/group, nhưng **kết quả khớp có thể thay đổi** khi user rời nhóm, role bị thu hồi, tenant đổi hoặc tài nguyên thay chủ. Nếu cache cả quyết định quyền, key cần phản ánh subject ID/namespace, tenant, action, resource, policy version, entitlement version, resource authorization version và context liên quan. TTL đơn độc không bảo đảm thu hồi quyền ngay lập tức; với thao tác nhạy cảm phải kiểm tra phiên bản đủ mới hoặc đánh giá lại tại điểm thực thi.
+Caching subject matcher results can reduce role/group lookup overhead, but **match results can change** when a user leaves a group, a role is revoked, a tenant changes, or a resource changes owners. If caching full authorization decisions, the key must reflect subject ID/namespace, tenant, action, resource, policy version, entitlement version, resource authorization version, and relevant context. TTL alone does not guarantee immediate revocation; sensitive operations must verify sufficiently fresh versions or re-evaluate at the enforcement point.
 
-## 10. Kiểm thử matcher và quyết định phân quyền
+## 10. Testing Matchers and Authorization Decisions
 
-Nên kiểm thử **đơn vị matcher** cùng **tích hợp PEP/PDP/repository**. Test chỉ xác nhận `matchesSubject=true` chưa chứng minh rằng endpoint không rò rỉ dữ liệu.
+Test **matcher units** together with **PEP/PDP/repository integration**. A test merely confirming `matchesSubject=true` does not prove the endpoint leaks no data.
 
-| Ca kiểm thử | Kết quả cần xác minh |
+| Test Case | Outcome to Verify |
 |---|---|
-| Exact ID và đúng issuer | Matcher khớp ID được chỉ định, không khớp cùng ID của issuer khác. |
-| Role `viewer` của tenant A trên resource A | Khớp subject và được cấp quyền nếu action/resource/context hợp lệ. |
-| Role `admin` chỉ ở tenant A, resource ở B | `DENY`, không dùng role của A cho B. |
-| User là owner của object | Matcher `isOwner` khớp khi metadata tin cậy cho biết đúng owner và tenant. |
-| Đổi owner/ACL hoặc thu hồi role sau khi đã cache | Không dùng lại `ALLOW` stale; trạng thái data không bị truy cập trái quyền. |
-| Subject khớp nhưng action khác | `DENY` và không thực thi action nhạy cảm. |
-| Subject khớp nhưng resource bị khóa/ARCHIVED | `DENY` theo context/resource condition. |
-| Group lồng nhau, thay đổi membership | Resolver tuân thủ cấu trúc và phiên bản quyền, có giới hạn vòng lặp. |
-| Thiếu attribute `employment_status` | Không biến thiếu dữ liệu thành khớp; xử lý fail closed, quan sát lỗi khi cần. |
-| `allOf` và `anyOf` lồng nhau, danh sách rỗng | Ngữ nghĩa rõ ràng, không vô ý cấp quyền cho mọi subject. |
-| Client giả `subjectId`, role, tenant, actor | Server bỏ qua dữ liệu giả, dùng principal đã xác minh. |
-| Service account thử quyền dành riêng cho user | Bị chặn nếu policy cần `subject.type=user`. |
-| Actor chưa có delegation hợp lệ cố đại diện admin | Bị chặn và có dấu vết audit. |
-| Policy language có toán tử sai hoặc quá phức tạp | Validation từ chối; PDP không trả `ALLOW` trong trường hợp lỗi. |
-| BOLA/IDOR: thay ID object người khác cùng/cross tenant | Không lộ dữ liệu qua API, search, export, job hay repository. |
-| BFLA: gọi trực tiếp endpoint quản trị | Server chặn dù giao diện đã ẩn nút. |
+| Exact ID and right issuer | Matcher matches the designated ID and does not match the same ID from another issuer. |
+| Tenant A `viewer` role on resource A | Matches subject and granted access if action/resource/context are valid. |
+| `admin` role only in tenant A, resource in B | `DENY`; A's role is not used for B. |
+| User is object owner | `isOwner` matcher matches when trusted metadata confirms right owner and tenant. |
+| Change owner/ACL or revoke role after caching | Stale `ALLOW` is not reused; data state is not accessed unauthorized. |
+| Subject matches, different action | `DENY` and sensitive action does not execute. |
+| Subject matches, resource locked/ARCHIVED | `DENY` per context/resource condition. |
+| Nested groups, membership change | Resolver respects structure and permission version, with loop limits. |
+| Missing `employment_status` attribute | Missing data does not become a match; fails closed, errors observable as needed. |
+| Nested `allOf` and `anyOf`, empty lists | Clear semantics; does not accidentally grant access to all subjects. |
+| Client forges `subjectId`, role, tenant, actor | Server ignores forged data, uses verified principal. |
+| Service account attempts user-only permission | Blocked if policy requires `subject.type=user`. |
+| Actor without valid delegation tries to act for admin | Blocked and leaves audit trail. |
+| Policy language has invalid operator or excessive complexity | Validation rejects; PDP never returns `ALLOW` on error. |
+| BOLA/IDOR: swap another user's same-tenant/cross-tenant object ID | No data leaked via API, search, export, job, or repository. |
+| BFLA: direct call to admin endpoint | Server blocks even though UI hid the button. |
 
-### Bài thực hành: đọc một subject matcher
+### Practice Exercise: Reading a Subject Matcher
 
-Giả sử `document:read` có subject matcher:
+Suppose `document:read` has the subject matcher:
 
 ```yaml
 subject_match:
@@ -390,20 +390,20 @@ conditions:
   - resource_classification_not: RESTRICTED
 ```
 
-User `user-7` là `reviewer` trong `tenant-A` và muốn đọc tài liệu `doc-99` của `tenant-B`, phân loại `INTERNAL`. Một user khác `user-8` là owner của tài liệu trong `tenant-A`, nhưng tài liệu phân loại `RESTRICTED`.
+User `user-7` is a `reviewer` in `tenant-A` and wants to read document `doc-99` in `tenant-B`, classified `INTERNAL`. Another user `user-8` is the owner of a document in `tenant-A`, but the document is classified `RESTRICTED`.
 
-**Câu hỏi:** hai request có được phép không? Điều gì xảy ra nếu service chỉ kiểm tra subject matcher?
+**Question:** Are the two requests permitted? What happens if the service only checks the subject matcher?
 
-**Gợi ý lời giải:** `user-7` có thể khớp nhánh role nhưng không cùng tenant với resource nên phải `DENY`. `user-8` khớp nhánh owner nhưng không thỏa điều kiện classification nên cũng phải `DENY`. Nếu service dừng kiểm tra sau khi subject matcher trả true, nó sẽ bỏ qua các ràng buộc resource/context và tạo lỗ hổng truy cập. Cần thực thi toàn bộ policy ở server, kèm kiểm tra ranh giới đối tượng/tenant khi truy vấn dữ liệu.
+**Solution hint:** `user-7` may match the role branch, but does not share a tenant with the resource, so the result must be `DENY`. `user-8` matches the owner branch, but fails the classification condition, so the result must also be `DENY`. If the service stops checking after the subject matcher returns true, it skips the resource/context constraints and introduces an access vulnerability. The entire policy must be enforced on the server, alongside object/tenant boundary checks when querying data.
 
-## 11. Checklist khi thiết kế subject matcher trong production
+## 11. Checklist for Designing Subject Matchers in Production
 
-1. **Khởi tạo từ principal đáng tin:** subject ID/type, issuer, tenant, role/group và thuộc tính không lấy từ dữ liệu client chưa kiểm chứng.
-2. **Định nghĩa toán tử rõ:** `id`, `type`, `role`, `group`, `attribute`, `owner`, `all`, `any`; quản lý kiểu, dữ liệu thiếu, phủ định và độ phức tạp.
-3. **Giữ nguyên phạm vi RBAC/ABAC:** role/group gắn tenant; object relationship lấy từ nguồn authoritative; context có độ mới phù hợp.
-4. **Kết hợp tất cả điều kiện:** matcher subject khớp chỉ là một phần; phải kiểm tra action, resource và context rồi tổng hợp decision với default deny.
-5. **Thực thi tại server:** PEP tại API, service, background job, search/export và lớp truy cập dữ liệu; xử lý TOCTOU và cache stale.
-6. **Kiểm soát ngôn ngữ policy:** version, review, validate, test, rollout và rollback; không để người dùng tự chọn policy hoặc phiên bản được áp dụng.
-7. **Theo dõi và kiểm toán:** lưu policy/rule ID, subject, action, resource, reason code, quyết định và correlation ID, tránh log secret/dữ liệu nhạy cảm.
+1. **Initialize from trusted principal:** subject ID/type, issuer, tenant, roles/groups, and attributes are never taken from unverified client inputs.
+2. **Define clear operators:** `id`, `type`, `role`, `group`, `attribute`, `owner`, `all`, `any`; manage types, missing data, negation, and complexity.
+3. **Preserve RBAC/ABAC scopes:** roles/groups are tenant-bound; object relationships come from authoritative sources; context has appropriate freshness.
+4. **Combine all conditions:** subject matcher matching is only one part; check action, resource, and context, then combine decisions with default deny.
+5. **Enforce on the server:** PEP at API, service, background job, search/export, and data access layers; handle TOCTOU and stale caches.
+6. **Govern the policy language:** version, review, validate, test, roll out, and roll back; never let users choose which policy or version applies.
+7. **Monitor and audit:** store policy/rule ID, subject, action, resource, reason code, decision, and correlation ID without logging secrets or sensitive data.
 
-**Subject matcher** giúp mô tả rõ ai *có thể trở thành đối tượng của một rule phân quyền*. Quyết định cuối chỉ an toàn khi toàn bộ subject, action, resource và context được kiểm tra trên dữ liệu đáng tin cậy, với chính sách hiện hành và điểm thực thi quyền ở phía server.
+A **subject matcher** clearly expresses who *may become the subject of an authorization rule*. The final decision is safe only when subject, action, resource, and context are all evaluated over trusted data, with the active policy and server-side enforcement points.

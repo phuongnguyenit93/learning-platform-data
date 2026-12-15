@@ -1,26 +1,26 @@
 # Data Encryption Key (DEK)
 
-> **Chương:** Phân loại key  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — quản lý toàn bộ vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+> **Chapter:** Key Classification  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — managing the complete cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **Data Encryption Key (DEK)** là gì, được dùng ở đâu và khác **Key Encryption Key (KEK)** như thế nào.
-2. Lựa chọn phạm vi DEK phù hợp với dữ liệu: theo bản ghi, đối tượng, tenant, tập dữ liệu hoặc ổ đĩa.
-3. Mô tả luồng **envelope encryption** với KMS/HSM, gồm tạo DEK, mã hóa dữ liệu, bọc DEK, lưu metadata và giải mã.
-4. Hiểu các điều kiện an toàn khi dùng AES-GCM: tính ngẫu nhiên của khóa, tính duy nhất của nonce, kiểm tra authentication tag và sử dụng AAD.
-5. Thiết kế vòng đời, xoay vòng, thu hồi, sao lưu, khôi phục và hủy DEK; phân biệt thay KEK, bọc lại DEK và mã hóa lại dữ liệu.
-6. Phát hiện các lỗi thường gặp như lưu DEK dạng rõ trong cơ sở dữ liệu, tái sử dụng nonce, để lộ khóa qua log hoặc cấp quyền giải bọc quá rộng.
+1. Explain what a **Data Encryption Key (DEK)** is, where it is used, and how it differs from a **Key Encryption Key (KEK)**.
+2. Choose an appropriate DEK scope for your data: per-record, per-object, per-tenant, per-dataset, or per-volume.
+3. Describe the **envelope encryption** flow with a KMS/HSM, including DEK generation, data encryption, DEK wrapping, metadata storage, and decryption.
+4. Understand the security requirements for using AES-GCM: key randomness, nonce uniqueness, authentication tag verification, and AAD usage.
+5. Design DEK lifecycle, rotation, revocation, backup, recovery, and destruction; distinguish between KEK rotation, DEK rewrapping, and data re-encryption.
+6. Identify common mistakes such as storing plaintext DEKs in a database, nonce reuse, leaking keys via logs, or granting overly broad unwrap permissions.
 
-## 2. Data Encryption Key là gì?
+## 2. What Is a Data Encryption Key?
 
-**Data Encryption Key (DEK)** là khóa mật mã được dùng **trực tiếp để mã hóa và giải mã dữ liệu**. Trong phần lớn hệ thống lưu trữ dữ liệu hiện đại, DEK là **khóa đối xứng**: cùng một khóa được dùng cho cả hai thao tác mã hóa và giải mã.
+A **Data Encryption Key (DEK)** is a cryptographic key used **directly to encrypt and decrypt data**. In most modern data storage systems, a DEK is a **symmetric key**: the same key is used for both encryption and decryption operations.
 
-Ví dụ: ứng dụng có thông tin địa chỉ giao hàng của khách hàng. Trước khi ghi xuống cơ sở dữ liệu, ứng dụng dùng một DEK và thuật toán mã hóa có xác thực để chuyển dữ liệu gốc (**plaintext**) thành dữ liệu đã mã hóa (**ciphertext**). Khi có yêu cầu đọc hợp lệ, ứng dụng lấy lại DEK qua cơ chế quản lý khóa, giải mã ciphertext và chỉ trả plaintext cho thành phần được phép.
+For example, an application holds a customer's shipping address. Before writing it to the database, the application uses a DEK and an authenticated encryption algorithm to transform the original data (**plaintext**) into encrypted data (**ciphertext**). Upon a legitimate read request, the application retrieves the DEK through the key management mechanism, decrypts the ciphertext, and returns the plaintext only to authorized components.
 
-Công thức ở mức khái niệm:
+Conceptual formula:
 
 ```text
 plaintext + DEK + nonce + AAD
@@ -31,118 +31,118 @@ plaintext + DEK + nonce + AAD
              v
      ciphertext + authentication tag
 
-ciphertext + tag + DEK + nonce + cùng AAD
+ciphertext + tag + DEK + nonce + same AAD
              |
              v
      Authenticated Decryption
              |
              v
-      plaintext hoặc lỗi xác thực
+      plaintext or authentication error
 ```
 
-Điểm quan trọng: **DEK bảo vệ dữ liệu, còn DEK cũng là một bí mật cần được bảo vệ**. Nếu hệ thống giữ DEK ngay cạnh ciphertext dưới dạng rõ, kẻ tấn công đọc được nơi lưu trữ sẽ có cả dữ liệu mã hóa lẫn khóa giải mã; mục tiêu bảo mật gần như thất bại.
+Key point: **A DEK protects data, and the DEK itself is also a secret that must be protected.** If a system keeps the DEK right next to the ciphertext in plaintext, an attacker who reads the storage location obtains both the encrypted data and the decryption key; the security objective largely fails.
 
-### 2.1. Phân biệt DEK, KEK và các khóa khác
+### 2.1. Distinguishing DEKs, KEKs, and Other Keys
 
-| Loại khóa | Mục đích chính | Ví dụ sử dụng | Điểm cần chú ý |
+| Key Type | Primary Purpose | Usage Examples | Key Considerations |
 | --- | --- | --- | --- |
-| **DEK — Data Encryption Key** | Mã hóa/giải mã dữ liệu trực tiếp | Mã hóa file, bản ghi, object, trường dữ liệu, block trên ổ đĩa | Cần bảo vệ plaintext DEK và quản lý nonce/mode mã hóa |
-| **KEK — Key Encryption Key** | Bọc/mở bọc một khóa khác, thường là DEK | Khóa do KMS quản lý để bảo vệ các DEK | Đổi KEK không mặc định đổi DEK hoặc mã hóa lại dữ liệu |
-| **Khóa gốc / master key** | Bảo vệ một hoặc nhiều tầng khóa phía dưới theo kiến trúc | Khóa gốc bên trong HSM hoặc hệ thống phân cấp khóa | Mức độ bảo vệ và quyền quản trị thường nghiêm ngặt |
-| **Khóa riêng ký số** | Tạo chữ ký số | Ký tài liệu, phần mềm, giao dịch | Không dùng như một DEK đối xứng |
-| **Khóa công khai** | Xác minh chữ ký, mã hóa/thiết lập bí mật theo sơ đồ phù hợp | Xác minh chữ ký, trao đổi khóa | Có thể dùng trong sơ đồ hybrid để bảo vệ DEK, nhưng không phải DEK |
+| **DEK — Data Encryption Key** | Directly encrypts/decrypts data | Encrypting files, records, objects, fields, or disk blocks | Must protect plaintext DEK and manage nonce/encryption mode |
+| **KEK — Key Encryption Key** | Wraps/unwraps another key, typically a DEK | Key managed by KMS to protect DEKs | Rotating a KEK does not by default change the DEK or re-encrypt data |
+| **Root / Master Key** | Protects one or more lower key tiers depending on architecture | Root key inside an HSM or key hierarchy | Protection level and administrative permissions are typically strict |
+| **Signing Private Key** | Generates digital signatures | Signing documents, software, transactions | Not used as a symmetric DEK |
+| **Public Key** | Verifies signatures, encrypts/establishes secrets under an appropriate scheme | Signature verification, key exchange | Can be used in a hybrid scheme to protect a DEK, but is not a DEK |
 
-Vì vậy, **DEK và KEK là các vai trò mật mã**, không nhất thiết là các tên thuật toán. Một hệ thống có thể dùng AES-256 cho cả DEK lẫn KEK nhưng hai khóa vẫn có mục đích, quyền truy cập và vòng đời khác nhau.
+Therefore, **DEK and KEK are cryptographic roles**, not necessarily algorithm names. A system can use AES-256 for both the DEK and the KEK while the two keys still have different purposes, access permissions, and lifecycles.
 
-Trong sơ đồ hybrid encryption, DEK đối xứng có thể được bọc bằng cơ chế khóa công khai của người nhận thay vì một KEK đối xứng. Điểm cốt lõi vẫn là **khóa trực tiếp mã hóa dữ liệu phải được bảo vệ bằng cơ chế tách biệt**.
+In a hybrid encryption scheme, a symmetric DEK can be wrapped using the recipient's public-key mechanism instead of a symmetric KEK. The core principle remains that **the key that directly encrypts data must be protected by a separate mechanism**.
 
-### 2.2. DEK không phải những thứ sau
+### 2.2. What a DEK Is Not
 
-- **Ciphertext:** kết quả đã được mã hóa; biết ciphertext không đồng nghĩa biết DEK.
-- **Nonce/IV:** dữ liệu đầu vào dùng cùng DEK cho mỗi phép mã hóa. Với nhiều chế độ, nonce có thể lưu công khai nhưng **phải đáp ứng quy tắc không tái sử dụng**.
-- **Authentication tag:** giá trị kiểm tra tính toàn vẹn và xác thực của ciphertext trong AEAD; không phải bí mật cần quản lý như DEK.
-- **Key ID hoặc alias KMS:** mã tham chiếu tới khóa/tài nguyên. Biết key ID không có nghĩa sở hữu byte của khóa.
-- **Wrapped DEK:** DEK đã được bọc/mã hóa; có thể lưu cùng dữ liệu nhưng chỉ mở được nhờ KEK/cơ chế bọc tương ứng và quyền hợp lệ.
-- **Mật khẩu người dùng:** không phải một DEK ngẫu nhiên chất lượng mật mã. Nếu có thiết kế dẫn xuất khóa từ mật khẩu, phải dùng KDF dành cho mật khẩu và tham số được thẩm định.
+- **Ciphertext:** the encrypted output; knowing the ciphertext does not mean knowing the DEK.
+- **Nonce/IV:** an input used alongside the DEK for each encryption operation. For many modes, the nonce can be stored publicly, **but it must satisfy non-reuse rules**.
+- **Authentication tag:** a value used to verify ciphertext integrity and authenticity in AEAD; it is not a secret to be managed like a DEK.
+- **Key ID or KMS alias:** a reference identifier to a key/resource. Knowing a key ID does not mean possessing the key's bytes.
+- **Wrapped DEK:** a DEK that has been wrapped/encrypted; it can be stored alongside the data, but can only be unwrapped with the corresponding KEK/wrapping mechanism and valid permissions.
+- **User password:** not a cryptographically strong random DEK. If a design derives a key from a password, a password-based KDF with vetted parameters must be used.
 
-## 3. Chọn phạm vi và mức độ chia nhỏ DEK
+## 3. Choosing DEK Scope and Granularity
 
-Một câu hỏi kiến trúc quan trọng là **một DEK sẽ mã hóa bao nhiêu dữ liệu**. Phạm vi khóa ảnh hưởng đến hiệu năng, chi phí, khả năng khôi phục và **blast radius** — lượng dữ liệu có nguy cơ bị ảnh hưởng nếu một DEK bị lộ.
+A crucial architectural question is **how much data a single DEK will encrypt**. Key scope affects performance, cost, recoverability, and **blast radius**—the amount of data at risk if a single DEK is compromised.
 
-| Mô hình | Cách dùng | Lợi ích | Đánh đổi và rủi ro |
+| Model | Usage | Benefits | Trade-offs and Risks |
 | --- | --- | --- | --- |
-| **Per-field / per-record** | DEK riêng cho một trường hoặc bản ghi | Cô lập dữ liệu tốt, thay khóa theo đối tượng nhỏ | Tăng số metadata/wrapped DEK và thao tác quản trị |
-| **Per-object / per-file** | DEK riêng cho một file hoặc object | Hạn chế phạm vi lộ khóa, phù hợp object storage | Cần tạo/giải bọc DEK cho từng object hoặc nhóm tác vụ |
-| **Per-tenant** | Một DEK hoặc tập DEK thuộc tenant | Tách quyền và vòng đời giữa khách hàng | Một DEK lộ có thể ảnh hưởng nhiều dữ liệu trong tenant |
-| **Per-dataset / per-partition** | DEK dùng cho một tập dữ liệu hoặc phân vùng | Giảm overhead, thuận tiện cho xử lý theo lô | Phạm vi dữ liệu bị ảnh hưởng lớn hơn |
-| **Per-volume / per-disk** | DEK mã hóa khối lưu trữ hoặc database TDE | Trong suốt đối với ứng dụng, hiệu quả vận hành | Không thay thế kiểm soát truy cập ở lớp ứng dụng; dữ liệu có thể được giải mã khi hệ thống hoạt động |
+| **Per-field / per-record** | Separate DEK for a single field or record | Strong data isolation, granular per-object key rotation | Increases metadata/wrapped DEK count and administrative overhead |
+| **Per-object / per-file** | Separate DEK for a single file or object | Limits key exposure scope, suits object storage | Requires generating/unwrapping a DEK per object or batch |
+| **Per-tenant** | One DEK or set of DEKs belonging to a tenant | Separates permissions and lifecycles across customers | One compromised DEK can affect a large portion of the tenant's data |
+| **Per-dataset / per-partition** | DEK used for an entire dataset or partition | Reduces overhead, convenient for batch processing | Larger blast radius of affected data |
+| **Per-volume / per-disk** | DEK encrypting a storage volume or database TDE | Transparent to applications, operationally efficient | Does not replace application-layer access control; data can be decrypted while the system is running |
 
-**Không có quy tắc “càng nhiều DEK càng tốt” cho mọi hệ thống.** Mỗi lựa chọn cần cân bằng mức nhạy cảm dữ liệu, tốc độ truy cập, chi phí thao tác KMS, lượng metadata cần lưu, yêu cầu cô lập tenant và khả năng khôi phục.
+**There is no "more DEKs is always better" rule for every system.** Every choice must balance data sensitivity, access latency, KMS operation costs, metadata storage volume, tenant isolation requirements, and recoverability.
 
-Ví dụ: một hệ thống lưu trữ tài liệu mật có thể tạo DEK riêng cho từng tài liệu; hệ thống mã hóa ổ đĩa thường để lớp lưu trữ quản lý khóa theo volume hoặc cấu trúc nội bộ. Một ứng dụng có 100 triệu bản ghi cần cân nhắc chi phí quản lý 100 triệu wrapped DEK trước khi chọn per-record DEK.
+For example, a confidential document storage system might generate a separate DEK for each document, whereas a disk encryption system usually lets the storage layer manage keys per volume or internal structure. An application with 100 million records must weigh the cost of managing 100 million wrapped DEKs before choosing a per-record DEK model.
 
-### 3.1. Khóa tách biệt theo mục đích và môi trường
+### 3.1. Separating Keys by Purpose and Environment
 
-Không sử dụng cùng một DEK cho dev, staging và production. Không dùng một DEK cho những mục đích mật mã không tương thích, chẳng hạn vừa mã hóa dữ liệu vừa làm khóa MAC ngoài thiết kế được thẩm định.
+Never use the same DEK across dev, staging, and production. Never use one DEK for incompatible cryptographic purposes—such as both encrypting data and acting as a MAC key—outside a vetted design.
 
-Nếu triển khai đa tenant, cân nhắc **phân cách khóa hoặc quyền truy cập theo tenant** và ràng buộc tenant ID trong metadata/AAD. Một hệ thống phải ngăn workload của tenant A dùng quyền giải bọc DEK thuộc tenant B.
+In multi-tenant deployments, consider **isolating keys or access permissions per tenant** and binding the tenant ID in metadata/AAD. A system must prevent a tenant A workload from using unwrap permissions on a DEK belonging to tenant B.
 
-### 3.2. Khi nào có thể tái sử dụng DEK?
+### 3.2. When Can a DEK Be Reused?
 
-Tái sử dụng một DEK cho nhiều phép mã hóa có thể được phép nếu thuật toán, cách quản lý nonce, giới hạn sử dụng khóa và mô hình đe dọa đều đáp ứng yêu cầu. Tuy nhiên nó tăng trách nhiệm đảm bảo nonce không trùng lặp và tăng phạm vi ảnh hưởng khi khóa lộ.
+Reusing a single DEK across multiple encryption operations may be acceptable if the algorithm, nonce management, key usage limits, and threat model all meet requirements. However, it increases the responsibility to guarantee non-overlapping nonces and expands the blast radius upon key compromise.
 
-Một mô hình dễ kiểm soát là **mỗi object có DEK ngẫu nhiên riêng**; khi object thay đổi, có thể sinh DEK mới theo thiết kế. Với một DEK dùng cho nhiều object, hệ thống cần cơ chế cấp nonce/IV đáng tin cậy trên nhiều tiến trình, máy chủ và lần khởi động lại, cùng giới hạn số phép mã hóa mỗi khóa.
+An easily controlled model is **a separate random DEK per object**; when an object changes, a new DEK can be generated by design. When a single DEK is shared across multiple objects, the system needs a reliable nonce/IV allocation mechanism across processes, hosts, and restarts, as well as a cap on the number of encryptions per key.
 
-## 4. DEK được bảo vệ bằng envelope encryption
+## 4. Protecting DEKs with Envelope Encryption
 
-**Envelope encryption** là cách mã hóa dữ liệu bằng DEK, sau đó bảo vệ DEK bằng một khóa/cơ chế quản lý khác, thường là KEK trong **KMS (Key Management Service)** hoặc cơ sở hạ tầng sử dụng **HSM (Hardware Security Module)**.
+**Envelope encryption** is the practice of encrypting data with a DEK, and then protecting that DEK with another key or management mechanism—typically a KEK in a **KMS (Key Management Service)** or infrastructure backed by an **HSM (Hardware Security Module)**.
 
-Điều này tách hai vấn đề:
+This separates two concerns:
 
-- DEK thực hiện mã hóa một lượng dữ liệu tùy ý bằng thuật toán đối xứng hiệu quả.
-- KMS/HSM bảo vệ khóa ở tầng trên và kiểm soát **ai có thể tạo, mở bọc, sử dụng hoặc quản trị** khóa.
+- The DEK encrypts an arbitrary amount of data using an efficient symmetric algorithm.
+- The KMS/HSM protects the upper-tier key and controls **who can generate, unwrap, use, or administer** keys.
 
-KMS là dịch vụ quản lý khóa, chính sách và API; HSM là mô-đun phần cứng bảo vệ vật liệu khóa và thao tác mật mã theo ranh giới an toàn của thiết bị. Một KMS có thể được hỗ trợ bởi HSM nhưng không có nghĩa plaintext DEK **luôn luôn** nằm trong HSM: nhiều API trả plaintext DEK cho ứng dụng để ứng dụng mã hóa dữ liệu.
+A KMS is a service that manages keys, policies, and APIs; an HSM is a hardware module that protects key material and cryptographic operations within the device's security boundary. A KMS may be backed by an HSM, but that does not mean plaintext DEKs **always** stay inside the HSM: many APIs return a plaintext DEK to the application so the application can encrypt data.
 
-### 4.1. Luồng mã hóa
+### 4.1. Encryption Flow
 
-Giả sử ứng dụng `OrderService` cần lưu một object bí mật:
+Suppose an application `OrderService` needs to store a confidential object:
 
-1. Ứng dụng xác thực với KMS bằng **workload identity** có quyền trên KEK dành cho dịch vụ và môi trường tương ứng.
-2. Ứng dụng yêu cầu tạo DEK mới. Một API KMS điển hình có thể trả **plaintext DEK** và **wrapped DEK** (bản đã được bọc dưới KEK).
-3. Ứng dụng mã hóa plaintext bằng DEK, sử dụng thuật toán AEAD được phê duyệt, nonce phù hợp và AAD gắn với ngữ cảnh dữ liệu.
-4. Ứng dụng lưu **ciphertext, authentication tag, nonce, wrapped DEK và metadata** cần thiết. Không lưu plaintext DEK.
-5. Ứng dụng hạn chế thời gian tồn tại plaintext DEK trong bộ nhớ và dọn các buffer có thể dọn được khi không cần.
+1. The application authenticates to the KMS using a **workload identity** authorized on the KEK for the corresponding service and environment.
+2. The application requests a new DEK. A typical KMS API can return both a **plaintext DEK** and a **wrapped DEK** (wrapped under the KEK).
+3. The application encrypts the plaintext with the DEK, using an approved AEAD algorithm, an appropriate nonce, and AAD bound to the data context.
+4. The application stores the **ciphertext, authentication tag, nonce, wrapped DEK, and required metadata**. It does not store the plaintext DEK.
+5. The application minimizes the lifetime of the plaintext DEK in memory and clears clearable buffers when no longer needed.
 
-### 4.2. Luồng giải mã
+### 4.2. Decryption Flow
 
-1. Ứng dụng xác thực người dùng và kiểm tra quyền truy cập **đối với object** ở lớp nghiệp vụ.
-2. Ứng dụng đọc ciphertext, wrapped DEK và metadata đi kèm.
-3. Ứng dụng được phép gọi KMS để **unwrap/decrypt wrapped DEK**, kèm ngữ cảnh đúng như khi bọc nếu cơ chế KMS yêu cầu.
-4. KMS kiểm tra quyền và trạng thái khóa; nếu hợp lệ, trả DEK theo giao diện được sử dụng.
-5. Ứng dụng giải mã bằng đúng thuật toán, nonce, tag và AAD; nếu kiểm tra xác thực thất bại, **không trả plaintext**.
-6. Ứng dụng kiểm soát việc DEK và plaintext còn tồn tại trong bộ nhớ, cache, log và crash dump.
+1. The application authenticates the user and checks access permissions **for the object** at the business layer.
+2. The application reads the ciphertext, wrapped DEK, and associated metadata.
+3. The authorized application calls the KMS to **unwrap/decrypt the wrapped DEK**, passing the exact context used during wrapping if required by the KMS mechanism.
+4. The KMS verifies permissions and key state; if valid, it returns the DEK via the configured interface.
+5. The application decrypts using the exact algorithm, nonce, tag, and AAD; if authentication verification fails, **it must not return plaintext**.
+6. The application controls how long the DEK and plaintext remain in memory, caches, logs, and crash dumps.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng đã xác thực] -->|Xin data key / unwrap| K[KMS quản lý KEK]
-    K -->|Plaintext DEK cho phiên xử lý và wrapped DEK| A
+    A[Authenticated Application] -->|Request data key / unwrap| K[KMS Managing KEK]
+    K -->|Session plaintext DEK and wrapped DEK| A
     A -->|DEK + nonce + AAD| E[AEAD encrypt]
     P[Plaintext] --> E
     E --> C[Ciphertext + tag]
-    C --> S[(Kho dữ liệu)]
+    C --> S[(Data Store)]
     A -->|Wrapped DEK + nonce + metadata| S
-    S -->|Ciphertext + wrapped DEK + metadata| D[Phiên đọc được cấp quyền]
+    S -->|Ciphertext + wrapped DEK + metadata| D[Authorized Read Session]
     D -->|Unwrap wrapped DEK| K
-    K -->|DEK sau kiểm tra quyền| D
-    D -->|AEAD decrypt và kiểm tra tag| R[Plaintext cho người được phép]
+    K -->|DEK after permission check| D
+    D -->|AEAD decrypt and verify tag| R[Plaintext for Authorized Caller]
 ```
 
-Sơ đồ cho thấy **KMS bảo vệ khả năng sử dụng DEK**, nhưng bước mã hóa dữ liệu có thể diễn ra trong ứng dụng. Vì vậy phải kiểm soát cả quyền KMS **và** những nơi plaintext DEK xuất hiện.
+The diagram illustrates that **the KMS protects the ability to use the DEK**, while data encryption itself can occur within the application. Therefore, both KMS permissions **and** all places where the plaintext DEK appears must be controlled.
 
-### 4.3. Cần lưu những metadata nào?
+### 4.3. What Metadata Must Be Stored?
 
-Một object mã hóa có thể được biểu diễn như sau (mọi giá trị chuỗi là ví dụ minh họa, không phải bí mật thật):
+An encrypted object can be represented as follows (all string values are illustrative examples, not real secrets):
 
 ```json
 {
@@ -150,78 +150,78 @@ Một object mã hóa có thể được biểu diễn như sau (mọi giá tr�
   "algorithm": "AES-256-GCM",
   "keyScope": "object",
   "kekReference": "kms://prod/orders/kek-v3",
-  "wrappedDek": "<base64-cua-DEK-da-boc>",
-  "nonce": "<base64-cua-nonce-12-byte>",
-  "ciphertextAndTag": "<base64-cua-ciphertext-va-tag>",
+  "wrappedDek": "<base64-of-wrapped-DEK>",
+  "nonce": "<base64-of-12-byte-nonce>",
+  "ciphertextAndTag": "<base64-of-ciphertext-and-tag>",
   "aadSchema": "order-v1",
   "objectId": "order-4821",
   "tenantId": "tenant-27"
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `algorithm` và `formatVersion` giúp phần mềm biết **cách giải mã đúng**, tránh tự đoán tham số.
-- `kekReference` và `wrappedDek` giúp tìm đúng khóa/cơ chế để mở bọc DEK.
-- `nonce` là đầu vào cần thiết cho phép giải mã; với AES-GCM, thường được lưu công khai.
-- `ciphertextAndTag` có thể là ciphertext nối authentication tag, tùy định dạng và thư viện.
-- `aadSchema`, `tenantId` và `objectId` cần có quy tắc chuyển sang **chuỗi byte AAD chuẩn hóa**, ổn định giữa thời điểm mã hóa và giải mã.
+- `algorithm` and `formatVersion` tell the software **how to decrypt properly**, avoiding parameter guesswork.
+- `kekReference` and `wrappedDek` identify the right key/mechanism to unwrap the DEK.
+- `nonce` is a required input for decryption; with AES-GCM, it is typically stored publicly.
+- `ciphertextAndTag` may be the ciphertext concatenated with the authentication tag, depending on format and library.
+- `aadSchema`, `tenantId`, and `objectId` must have rules to convert into a **canonicalized AAD byte sequence** that stays consistent between encryption and decryption.
 
-**Metadata không được tin tưởng mù quáng.** Ứng dụng phải lấy identity/tenant được xác thực từ phiên yêu cầu, kiểm tra quyền đọc object và liên kết dữ liệu với đúng ngữ cảnh. Nếu chỉ nhận `tenantId` từ JSON do client sửa được thì AAD không tự tạo ra cơ chế phân quyền.
+**Metadata must not be blindly trusted.** The application must obtain the authenticated identity/tenant from the request session, verify object read permissions, and bind the data to the correct context. Simply accepting a `tenantId` from client-modifiable JSON does not make AAD an access control mechanism.
 
-### 4.4. Encryption context và AAD có giống nhau không?
+### 4.4. Are Encryption Context and AAD the Same?
 
-Chúng có thể cùng chứa những thông tin như tenant ID, object ID, mục đích khóa, nhưng áp dụng ở **hai lớp khác nhau**:
+They may contain similar information such as tenant ID, object ID, and key purpose, but they apply at **two different layers**:
 
-- **KMS encryption context / authenticated metadata:** thông tin có thể được KMS gắn vào thao tác bọc/mở bọc DEK và chính sách cấp quyền, tùy API/nhà cung cấp.
-- **AEAD AAD (Additional Authenticated Data):** dữ liệu không bị mã hóa nhưng được xác thực **cùng ciphertext** trong phép mã hóa dữ liệu.
+- **KMS encryption context / authenticated metadata:** information the KMS can bind to DEK wrap/unwrap operations and authorization policies, depending on the API/provider.
+- **AEAD AAD (Additional Authenticated Data):** data that is not encrypted, yet is authenticated **together with the ciphertext** during data encryption.
 
-Nếu KMS sử dụng context khi bọc DEK, ứng dụng thường phải cung cấp **đúng context** khi mở bọc. Nếu AES-GCM sử dụng AAD, ứng dụng phải cung cấp **đúng byte AAD** khi giải mã. Một lớp không tự thay cho lớp còn lại.
+If the KMS uses context when wrapping a DEK, the application typically must supply **the exact same context** when unwrapping. If AES-GCM uses AAD, the application must supply **the exact same AAD bytes** when decrypting. One layer does not automatically substitute for the other.
 
-Ví dụ, AAD có thể chứa `tenantId + objectId + schemaVersion` trong một định dạng byte cố định. Đổi thứ tự trường, kiểu mã hóa ký tự hay giá trị mutable có thể làm dữ liệu không giải mã được. Do đó phải **version hóa cách tạo AAD**.
+For example, AAD might contain `tenantId + objectId + schemaVersion` in a fixed byte layout. Changing field order, character encoding, or mutable values can render data undecryptable. Consequently, **AAD construction must be versioned**.
 
-## 5. Những điều kiện mật mã mà DEK phải đáp ứng
+## 5. Cryptographic Requirements a DEK Must Satisfy
 
-### 5.1. Nguồn sinh khóa và độ dài khóa
+### 5.1. Key Generation Source and Key Length
 
-Một DEK cần có độ ngẫu nhiên đủ mạnh, được sinh bằng **CSPRNG** (cryptographically secure pseudorandom number generator) hoặc chức năng tạo khóa tin cậy của KMS/HSM. Không tạo DEK bằng `Math.random()`, timestamp, UUID chưa qua đánh giá mật mã, chuỗi cố định hoặc mật khẩu do người dùng nhớ.
+A DEK requires sufficient randomness, generated via a **CSPRNG** (cryptographically secure pseudorandom number generator) or a trusted KMS/HSM key generation function. Never generate a DEK from `Math.random()`, timestamps, unvetted UUIDs, hardcoded strings, or user-memorized passwords.
 
-Đối với AES, độ dài khóa hợp lệ là **128, 192 hoặc 256 bit**. Một lựa chọn phổ biến là **AES-256-GCM** với DEK 32 byte và authentication tag 128 bit; giá trị cụ thể vẫn phải tuân theo chuẩn, thư viện, chính sách và mô hình đe dọa của hệ thống.
+For AES, valid key lengths are **128, 192, or 256 bits**. A common choice is **AES-256-GCM** with a 32-byte DEK and a 128-bit authentication tag; exact values must still comply with applicable standards, libraries, policies, and the system's threat model.
 
-**Chú ý:** tạo DEK có độ ngẫu nhiên cao khác với **dẫn xuất** khóa từ một bí mật khác. Nếu kiến trúc dùng KDF như HKDF, cần thiết kế rõ nguồn key material, salt/info, phân tách mục đích và cách xoay nguồn. Không tự tạo cơ chế dẫn xuất khóa từ phép nối chuỗi/hàm băm tùy ý.
+**Note:** Generating a high-entropy random DEK differs from **deriving** a key from another secret. If an architecture uses a KDF such as HKDF, it must explicitly specify the key material source, salt/info, purpose separation, and source rotation strategy. Never invent a custom key derivation scheme using arbitrary string concatenation or raw hashing.
 
-### 5.2. Dùng mã hóa có xác thực (AEAD)
+### 5.2. Using Authenticated Encryption (AEAD)
 
-**Authenticated Encryption with Associated Data (AEAD)** vừa bảo vệ tính bí mật của plaintext, vừa phát hiện việc ciphertext hoặc AAD bị sửa trái phép. AES-GCM và ChaCha20-Poly1305 là các ví dụ AEAD phổ biến trong bối cảnh phù hợp.
+**Authenticated Encryption with Associated Data (AEAD)** protects both plaintext confidentiality and detects unauthorized tampering with the ciphertext or AAD. AES-GCM and ChaCha20-Poly1305 are common AEAD examples in appropriate contexts.
 
-Với **AES-GCM**:
+With **AES-GCM**:
 
-- Cần quản lý đúng **nonce/IV**; ví dụ phổ biến là nonce 96 bit (12 byte).
-- **Tuyệt đối không tái sử dụng cùng nonce với cùng DEK**. Đây là sai sót nghiêm trọng, có thể làm mất tính bí mật và khả năng xác thực.
-- Nonce không nhất thiết phải bí mật nhưng cần được lưu và khôi phục chính xác.
-- Authentication tag cần được thư viện **kiểm tra thành công trước khi chấp nhận plaintext**.
-- Nếu tag hoặc AAD sai, thao tác giải mã phải thất bại; không bỏ qua lỗi hoặc trả dữ liệu “giải mã được một phần”.
+- The **nonce/IV** must be managed properly; a common example is a 96-bit (12-byte) nonce.
+- **Never reuse the same nonce with the same DEK.** This is a critical flaw that can break both confidentiality and authenticity.
+- The nonce does not need to be secret, but it must be stored and retrieved accurately.
+- The authentication tag must be **successfully verified by the library before accepting the plaintext**.
+- If the tag or AAD is invalid, decryption must fail; never ignore errors or return "partially decrypted" data.
 
-Dùng nonce ngẫu nhiên 96 bit làm giảm khả năng trùng trong phạm vi sử dụng nhất định, nhưng **không bảo đảm tính duy nhất tuyệt đối** khi mã hóa nhiều lần dưới cùng DEK. Hệ thống phải giới hạn số lần dùng khóa theo thiết kế/tiêu chuẩn áp dụng và có chiến lược sinh nonce tránh trùng trên nhiều máy. Với dữ liệu mới có DEK riêng theo object, việc quản lý nonce thường dễ hơn.
+Using a 96-bit random nonce reduces collision probability within a bounded usage scope, but **does not guarantee absolute uniqueness** across many encryptions under the same DEK. The system must enforce per-key encryption limits per design/applicable standards and implement a cross-host nonce generation strategy that avoids collisions. When fresh data gets a dedicated per-object DEK, nonce management is typically simpler.
 
-Không dùng **AES-ECB** để bảo vệ dữ liệu nhạy cảm vì chế độ này tiết lộ cấu trúc lặp. Cũng không tự ghép AES-CBC với một MAC mà thiếu thiết kế và triển khai đã được thẩm định.
+Never use **AES-ECB** to protect sensitive data because it leaks repeating structure. Likewise, never hand-roll AES-CBC combined with a MAC without a vetted design and implementation.
 
-### 5.3. Quy trình cấp quyền trước khi sử dụng DEK
+### 5.3. Authorization Workflow Before Using a DEK
 
-Chỉ có quyền gọi KMS không đồng nghĩa có quyền đọc tất cả dữ liệu. Ứng dụng vẫn cần kiểm tra quyền truy cập bản ghi/object của người dùng. Tương tự, quyền đọc ciphertext trong DB không được mặc định mang lại quyền unwrap DEK.
+Merely having permission to call KMS does not imply permission to read all data. The application must still check user access permissions on the record/object. Similarly, permission to read ciphertext in a DB must not implicitly grant permission to unwrap the DEK.
 
-Một chính sách điển hình phân tách:
+A typical policy separates roles:
 
-- **Key administrator:** quản lý cấu hình tài nguyên KMS, quyền, lịch thay và trạng thái.
-- **Workload identity:** chỉ được gọi các thao tác cần thiết như tạo data key hoặc mở bọc trong phạm vi prod/tenant được cấp.
-- **Data owner / application authorization:** quyết định người dùng nào được xem object nào.
-- **Auditor:** đọc log và cấu hình phục vụ kiểm tra mà không có quyền giải mã dữ liệu.
+- **Key administrator:** manages KMS resource configuration, permissions, rotation schedules, and state.
+- **Workload identity:** allowed to call only required operations such as generate data key or unwrap within its assigned prod/tenant scope.
+- **Data owner / application authorization:** decides which user is allowed to view which object.
+- **Auditor:** reads logs and configurations for auditing without permission to decrypt data.
 
-Khóa KEK **không xuất được** vẫn có thể bị lạm dụng nếu kẻ tấn công có danh tính được phép gọi API unwrap/decrypt tùy ý. Bảo vệ DEK đòi hỏi giới hạn quyền, giám sát và phản ứng khi danh tính bị xâm nhập.
+Even a **non-exportable** KEK can be abused if an attacker compromises an identity authorized to call unwrap/decrypt arbitrarily. Protecting DEKs requires permission scoping, monitoring, and response procedures for compromised identities.
 
-## 6. Ví dụ Java: mã hóa nội dung bằng một DEK đã có
+## 6. Java Example: Encrypting Content with an Existing DEK
 
-Đoạn mã sau minh họa **phần mã hóa dữ liệu bằng DEK**, sử dụng Java Cryptography Architecture (JCA) với AES-256-GCM. Giả định mỗi object có **DEK mới do KMS/cơ chế cấp khóa được phê duyệt sinh ra**; mã **không triển khai KMS**, không tự lưu DEK và không thay thế thiết kế xác thực/phân quyền. Đây là ví dụ tối giản để hiểu luồng dữ liệu.
+The following snippet demonstrates the **data encryption portion using a DEK**, leveraging the Java Cryptography Architecture (JCA) with AES-256-GCM. It assumes each object has a **fresh DEK generated by a KMS or approved key-provisioning mechanism**; the code **does not implement a KMS**, does not persist the DEK, and does not replace authentication/authorization design. This is a minimal example to illustrate data flow.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -240,7 +240,7 @@ public final class DekAesGcm {
 
     private DekAesGcm() {}
 
-    // Bản ghi minh họa; khi dùng trong sản phẩm nên sao chép phòng vệ mảng byte.
+    // Illustrative record; in production, defensively copy byte arrays.
     public record Payload(byte[] nonce, byte[] ciphertextAndTag) {}
 
     public static Payload encrypt(byte[] dek, byte[] plaintext, byte[] aad)
@@ -259,7 +259,7 @@ public final class DekAesGcm {
                 new GCMParameterSpec(TAG_BITS, nonce));
         cipher.updateAAD(aad);
 
-        // JCA trả ciphertext và tag cùng một mảng byte.
+        // JCA returns ciphertext and tag in a single byte array.
         return new Payload(nonce, cipher.doFinal(plaintext));
     }
 
@@ -269,7 +269,7 @@ public final class DekAesGcm {
         Objects.requireNonNull(payload);
         Objects.requireNonNull(aad);
         if (payload.nonce() == null || payload.nonce().length != NONCE_BYTES) {
-            throw new IllegalArgumentException("Nonce không hợp lệ");
+            throw new IllegalArgumentException("Invalid nonce");
         }
 
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -279,23 +279,23 @@ public final class DekAesGcm {
                 new GCMParameterSpec(TAG_BITS, payload.nonce()));
         cipher.updateAAD(aad);
 
-        // Sai khóa, nonce, AAD, ciphertext hoặc tag => thất bại xác thực.
+        // Wrong key, nonce, AAD, ciphertext, or tag => authentication failure.
         return cipher.doFinal(payload.ciphertextAndTag());
     }
 
     private static void validateKey(byte[] dek) throws InvalidKeyException {
         if (dek == null || dek.length != DEK_BYTES) {
-            throw new InvalidKeyException("Ví dụ này yêu cầu DEK AES-256 (32 byte)");
+            throw new InvalidKeyException("This example requires an AES-256 DEK (32 bytes)");
         }
     }
 }
 ```
 
-Ví dụ gọi ở tầng dịch vụ (giả mã):
+Example service-layer invocation (pseudocode):
 
 ```text
-# Bước 1: Xác thực workload và kiểm tra quyền ghi object.
-# Bước 2: KMS cấp plaintext DEK + wrapped DEK cho KEK được chỉ định.
+# Step 1: Authenticate workload and authorize object write.
+# Step 2: KMS issues plaintext DEK + wrapped DEK for the specified KEK.
 aad = encodeCanonical(tenantId, objectId, aadSchemaVersion)
 payload = DekAesGcm.encrypt(plaintextDek, plaintextObject, aad)
 
@@ -307,215 +307,215 @@ store(
   aadSchemaVersion = aadSchemaVersion
 )
 
-# Bước 3: Hạn chế vòng đời plaintext DEK trong bộ nhớ.
-# Khi đọc: authorize -> fetch metadata -> KMS unwrap -> decrypt -> trả dữ liệu.
+# Step 3: Minimize plaintext DEK lifetime in memory.
+# On read: authorize -> fetch metadata -> KMS unwrap -> decrypt -> return data.
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-1. `SecureRandom` tạo nonce ngẫu nhiên; chương trình thật phải kiểm soát số lần sử dụng cùng DEK và rủi ro va chạm nonce. Ví dụ giả định **mỗi object có DEK riêng**, tránh dùng một khóa vô hạn.
-2. `Payload` chứa các mảng mutable để code ngắn gọn; mô hình API production cần kiểm soát sao chép, sửa đổi và phân quyền truy cập tới các mảng này.
-3. Byte của plaintext DEK có thể được xóa khỏi buffer do ứng dụng quản lý khi xong việc (ví dụ `Arrays.fill`), nhưng **không thể bảo đảm xóa toàn bộ bản sao** do JVM, JCA, thư viện native hoặc hệ điều hành tạo ra. Không lưu DEK vào `String`, log hoặc đối tượng sống lâu.
-4. Bản thân JCA **không** xử lý IAM, token, KMS policy, audit, key inventory, lưu trữ wrapped DEK, backup và phục hồi. Những phần đó phải được thiết kế ở mức hệ thống.
-5. Dữ liệu AAD phải có quy tắc mã hóa nhất quán, chẳng hạn định dạng xác định độ dài hoặc cấu trúc chuẩn hóa, tránh phép nối chuỗi mơ hồ giữa các trường.
-6. **Không** hiển thị key, plaintext hay buffer nội bộ trong exception/log khi gặp lỗi xác thực.
+1. `SecureRandom` generates a random nonce; real programs must control invocation counts per DEK and nonce collision risk. The example assumes **each object has its own DEK**, avoiding unbounded reuse of one key.
+2. `Payload` holds mutable arrays for brevity; a production API model must control copying, mutation, and access permissions to those arrays.
+3. Plaintext DEK bytes can be zeroed out of application-managed buffers when finished (e.g., `Arrays.fill`), **but full erasure of all copies** created by the JVM, JCA, native libraries, or the OS cannot be guaranteed. Never store DEKs in `String`s, logs, or long-lived objects.
+4. JCA itself **does not** handle IAM, tokens, KMS policies, auditing, key inventory, wrapped DEK storage, backup, and recovery. Those must be designed at the system level.
+5. AAD data must follow a consistent encoding rule, such as a length-prefixed format or canonicalized structure, avoiding ambiguous concatenation across fields.
+6. **Never** expose keys, plaintext, or internal buffers in exceptions/logs upon authentication failure.
 
-## 7. Vòng đời của DEK
+## 7. DEK Lifecycle
 
-DEK không chỉ có trạng thái “đang được dùng”. Cần quản lý đầy đủ các thời điểm tạo, kích hoạt, cấp phát, lưu trữ, thay thế, thu hồi và hủy.
+A DEK does not merely have an "in use" state. The full lifecycle—creation, activation, provisioning, storage, rotation, revocation, and destruction—must be managed.
 
-| Giai đoạn | Cách vận hành an toàn | Bằng chứng cần giữ |
+| Stage | Secure Operational Practice | Evidence to Retain |
 | --- | --- | --- |
-| **Tạo (generate)** | Sinh DEK bằng nguồn ngẫu nhiên mật mã hoặc chức năng KMS/HSM được phê duyệt; gắn purpose và key scope | Cấu hình sinh khóa, log cấp khóa |
-| **Cấp phát (provision)** | Gắn DEK với object/tenant và KEK tương ứng; chỉ đưa plaintext DEK đến workload cần thiết | Danh mục khóa hoặc metadata object, log yêu cầu |
-| **Sử dụng (use)** | AEAD với nonce/AAD hợp lệ; giới hạn quyền gọi decrypt và thời gian tồn tại plaintext DEK | Log truy cập, kiểm thử phân quyền |
-| **Lưu trữ (store)** | Chỉ lưu wrapped DEK hoặc hình thức được bảo vệ tương đương, tách quyền DB và KMS | Schema dữ liệu, KMS policy, kiểm tra backup |
-| **Xoay vòng (rotate)** | Sinh DEK mới cho dữ liệu mới hoặc mã hóa lại dữ liệu hiện hữu khi chính sách/rủi ro yêu cầu | Kế hoạch migration, kết quả kiểm tra giải mã |
-| **Tạm ngừng/thu hồi** | Ngăn workload lấy DEK hoặc dùng khóa mới; đánh giá những bản DEK dạng rõ đã có | Log khóa quyền, sự kiện disable/revoke |
-| **Lưu giữ/khôi phục** | Giữ khả năng đọc dữ liệu hợp lệ còn thời hạn, gồm backup/snapshot; diễn tập restore | Hồ sơ retention, test DR |
-| **Hủy (destroy)** | Xác nhận không còn dữ liệu cần giải mã, bản sao hay nghĩa vụ lưu giữ; xóa/bất hoạt vật liệu khóa theo cơ chế được hỗ trợ | Phiếu phê duyệt, log hủy, xác nhận phụ thuộc |
+| **Generate** | Generate DEK via CSPRNG or approved KMS/HSM function; bind purpose and key scope | Key generation configuration, key issuance logs |
+| **Provision** | Bind DEK to the object/tenant and corresponding KEK; deliver plaintext DEK only to needed workloads | Key catalog or object metadata, request logs |
+| **Use** | AEAD with valid nonce/AAD; restrict decrypt permissions and plaintext DEK memory lifetime | Access logs, authorization tests |
+| **Store** | Store only wrapped DEK or equivalently protected form; separate DB and KMS permissions | Data schema, KMS policy, backup checks |
+| **Rotate** | Generate new DEK for new data or re-encrypt existing data when policy/risk requires | Migration plan, decryption verification results |
+| **Suspend / Revoke** | Block workloads from obtaining DEKs or using new keys; assess existing plaintext DEK copies | Access revocation logs, disable/revoke events |
+| **Retain / Recover** | Maintain ability to read valid data within retention period, including backups/snapshots; practice restores | Retention records, DR test results |
+| **Destroy** | Confirm no remaining data needs decryption, no lingering copies or retention obligations; delete/deactivate key material via supported mechanism | Approval tickets, destruction logs, dependency confirmation |
 
-### 7.1. Cryptoperiod của DEK
+### 7.1. DEK Cryptoperiod
 
-**Cryptoperiod** là khoảng thời gian khóa được phép dùng cho những thao tác mật mã nhất định. Cần phân biệt:
+A **cryptoperiod** is the time span during which a key is authorized for specific cryptographic operations. Distinguish between:
 
-- **Thời gian encrypt-active:** được phép dùng DEK để mã hóa dữ liệu mới.
-- **Thời gian decrypt-only:** không mã hóa dữ liệu mới nhưng có thể cần DEK cũ để đọc ciphertext lịch sử.
-- **Thời gian lưu giữ:** còn giữ bản khóa được bảo vệ hoặc khả năng khôi phục theo retention, dù không cho ứng dụng nghiệp vụ dùng thông thường.
+- **Encrypt-active period:** the DEK is permitted to encrypt new data.
+- **Decrypt-only period:** no new data is encrypted with it, but the old DEK may still be needed to read historical ciphertext.
+- **Retention period:** protected key copies or recovery capability are still kept per retention policy, even if unavailable for routine business application use.
 
-Không có một số ngày xoay DEK bắt buộc cho mọi hệ thống. Chu kỳ thích hợp phụ thuộc phạm vi DEK, mức độ nhạy cảm, số phép mã hóa, rủi ro lộ khóa, loại thuật toán, yêu cầu hợp đồng và khả năng re-encrypt.
+There is no mandatory universal number of days for DEK rotation across all systems. The right interval depends on DEK scope, data sensitivity, encryption count, exposure risk, algorithm type, contractual requirements, and re-encryption feasibility.
 
-Với DEK riêng cho mỗi object, có thể tạo khóa **một lần khi ghi object** và không bao giờ dùng nó để mã hóa object mới khác. Khi object cần viết lại hoặc có sự cố, ứng dụng có thể sinh DEK mới và mã hóa lại object tương ứng.
+With per-object DEKs, a key can be generated **once when writing the object** and never used to encrypt any other new object. When the object needs to be rewritten or an incident occurs, the application can generate a new DEK and re-encrypt the corresponding object.
 
-### 7.2. Phân biệt ba thao tác thường bị nhầm
+### 7.2. Distinguishing Three Commonly Confused Operations
 
-| Thao tác | Thay đổi điều gì? | Dữ liệu cũ có được mã hóa lại không? | Khi nào dùng? |
+| Operation | What Changes? | Is Old Data Re-encrypted? | When to Use? |
 | --- | --- | --- | --- |
-| **Xoay KEK** | Chuyển sang KEK hoặc phiên bản KEK mới để bọc DEK trong tương lai | **Không tự động** | Chu kỳ quản lý KEK, thay key hierarchy |
-| **Rewrap DEK** | Giữ nguyên DEK, thay lớp bọc từ KEK cũ sang KEK mới | **Không** | Di chuyển KEK, thay chính sách bọc, thay nhà cung cấp KMS |
-| **Đổi DEK và re-encrypt** | Sinh DEK mới và mã hóa lại plaintext hoặc dữ liệu hiện hữu | **Có** | Nghi DEK lộ, thay thuật toán, thay phạm vi cô lập dữ liệu |
+| **Rotate KEK** | Switches to a new KEK or KEK version for wrapping future DEKs | **Not automatically** | KEK management cycle, key hierarchy changes |
+| **Rewrap DEK** | Keeps the same DEK, replaces the wrapper from old KEK to new KEK | **No** | KEK migration, wrapping policy change, KMS provider change |
+| **Rotate DEK and re-encrypt** | Generates a new DEK and re-encrypts plaintext or existing data | **Yes** | Suspected DEK compromise, algorithm change, data isolation scope change |
 
-Nếu attacker đã lấy được **plaintext DEK**, rewrap chính DEK đó dưới KEK mới **không vô hiệu hóa** bản sao DEK mà attacker đang giữ. Cần đánh giá re-encrypt bằng DEK mới và các bản ciphertext/backup liên quan.
+If an attacker has already obtained the **plaintext DEK**, rewrapping that same DEK under a new KEK **does not invalidate** the copy the attacker holds. Re-encrypting with a new DEK and assessing related ciphertexts/backups must be evaluated.
 
-Nếu attacker chỉ lấy được **wrapped DEK** nhưng không có quyền unwrap/không có KEK, mức rủi ro khác; vẫn phải đánh giá cấu hình, quyền IAM và khả năng lạm dụng API KMS.
+If an attacker only obtained the **wrapped DEK** without unwrap permissions or the KEK, the risk profile differs; configuration, IAM permissions, and potential KMS API abuse must still be assessed.
 
-### 7.3. Thu hồi DEK khác với thu hồi quyền KMS
+### 7.3. Revoking a DEK vs. Revoking KMS Permissions
 
-Một số hệ thống không quản lý DEK như một tài nguyên riêng mà chỉ lưu **wrapped DEK**. Khi đó “thu hồi DEK” có thể là tập hợp hành động:
+Some systems do not manage DEKs as standalone resources and only store **wrapped DEKs**. In that case, "revoking a DEK" can involve a set of actions:
 
-- Thu hồi quyền unwrap trên KEK hoặc khóa credential của workload bị xâm nhập.
-- Ngừng sử dụng ciphertext/wrapped DEK liên quan hoặc chuyển object sang DEK mới.
-- Xóa các bản DEK có thể xóa trong bộ nhớ/cache và kết thúc phiên dịch vụ đang giữ chúng.
-- Đánh giá log về những lần DEK đã được giải bọc trước khi khóa quyền.
-- Xác định sự phụ thuộc của dữ liệu cũ, backup và quy định khôi phục.
+- Revoking unwrap permissions on the KEK or locking compromised workload credentials.
+- Discontinuing use of the associated ciphertext/wrapped DEK or migrating the object to a new DEK.
+- Clearing clearable DEK copies in memory/caches and terminating service sessions holding them.
+- Reviewing logs of when the DEK was unwrapped prior to revoking permissions.
+- Assessing dependencies of historical data, backups, and recovery requirements.
 
-**Vô hiệu KEK không thể xóa từ xa plaintext DEK đã bị sao chép khỏi KMS.** Việc “hủy bằng mật mã” (cryptographic erasure) cần chứng minh không còn bản khóa hữu dụng nào ngoài phạm vi hủy và dữ liệu liên quan thật sự chỉ có thể giải mã bằng khóa đó.
+**Disabling a KEK cannot remotely erase plaintext DEKs already copied out of KMS.** "Cryptographic erasure" requires proving that no usable key copies remain outside the destruction scope and that the associated data truly can only be decrypted by that key.
 
-## 8. Sao lưu, phục hồi và khả năng sẵn sàng của DEK
+## 8. DEK Backup, Recovery, and Availability
 
-Mất DEK có thể làm mất dữ liệu vĩnh viễn, dù ciphertext và ổ đĩa vẫn nguyên vẹn. Vì vậy mục tiêu bảo mật cần được cân bằng với khả năng khôi phục có kiểm soát.
+Losing a DEK can result in permanent data loss, even when ciphertext and disks remain intact. Therefore, confidentiality goals must be balanced against controlled recoverability.
 
-### 8.1. Điều gì phải được giữ cùng ciphertext?
+### 8.1. What Must Be Kept Alongside Ciphertext?
 
-Để giải mã dữ liệu trong tương lai, hệ thống thường cần:
+To decrypt data in the future, a system typically needs:
 
-- Ciphertext và authentication tag đầy đủ, không bị sửa đổi.
-- Nonce/IV, thuật toán, phiên bản schema và AAD hoặc cách tái tạo AAD chính xác.
-- Wrapped DEK cùng cách xác định KEK/cơ chế mở bọc.
-- Quyền và hạ tầng KMS/HSM vẫn hoạt động hoặc có phương án khôi phục được thử nghiệm.
-- Metadata về owner/tenant/object để ràng buộc giải mã với yêu cầu được phép.
+- Complete, unmodified ciphertext and authentication tag.
+- Nonce/IV, algorithm, schema version, and AAD or the exact way to reconstruct AAD.
+- Wrapped DEK along with how to identify the KEK/unwrapping mechanism.
+- Operational KMS/HSM permissions and infrastructure, or a tested recovery plan.
+- Owner/tenant/object metadata to bind decryption to authorized requests.
 
-Ví dụ: backup cơ sở dữ liệu có ciphertext và wrapped DEK nhưng **mất KEK không thể phục hồi**, backup có thể trở nên vô dụng. Ngược lại, nếu backup chứa cả plaintext DEK, nguy cơ lộ dữ liệu tăng mạnh. Cần thiết kế backup và DR cho **cả dữ liệu lẫn khả năng sử dụng khóa**, theo phương án của KMS/HSM.
+For example, if a database backup contains ciphertext and wrapped DEKs **but the KEK is unrecoverably lost**, the backup can become useless. Conversely, if a backup also contains plaintext DEKs, data exposure risk increases sharply. Backup and DR must be designed for **both data and key usability**, following the KMS/HSM provider's model.
 
-### 8.2. Lưu ý về multi-region và migration
+### 8.2. Multi-Region and Migration Considerations
 
-Mỗi dịch vụ KMS có cơ chế khóa đa vùng, sao chép hoặc phục hồi riêng. Không mặc định rằng wrapped DEK tại region A có thể mở được bằng KEK cùng alias ở region B. **Alias giống nhau không chứng minh vật liệu khóa giống nhau**; phải kiểm tra khả năng tương thích theo kiến trúc và nhà cung cấp.
+Each KMS service has its own multi-region key, replication, or recovery mechanisms. Never assume a wrapped DEK from region A can be unwrapped by a KEK with the same alias in region B. **Identical aliases do not prove identical key material**; compatibility must be verified against the architecture and provider.
 
-Khi đổi KEK hoặc di chuyển cloud/provider, nên có quy trình:
+When changing KEKs or migrating clouds/providers, establish a structured process:
 
-1. Kiểm kê object, wrapped DEK, phiên bản, key reference và các bản backup.
-2. Chuẩn bị KEK mới, quyền gọi API và phương án rollback.
-3. Chạy thử rewrap với dữ liệu mẫu; xác minh decrypt bằng hệ thống đích.
-4. Chuyển đổi theo từng lô có checkpoint; ghi trạng thái, không ghi DEK dạng rõ.
-5. Kiểm tra đọc dữ liệu lịch sử, dữ liệu mới và DR trước khi tắt quyền dùng KEK cũ.
-6. Chỉ hủy KEK cũ khi không còn wrapped DEK hoặc backup phụ thuộc mà tổ chức phải đọc.
+1. Inventory objects, wrapped DEKs, versions, key references, and backups.
+2. Prepare the new KEK, API permissions, and rollback plan.
+3. Pilot rewrapping on sample data; verify decryption on the target system.
+4. Migrate in checkpointed batches; record state, never log plaintext DEKs.
+5. Verify reading historical data, new data, and DR before disabling permissions on the old KEK.
+6. Destroy the old KEK only when no dependent wrapped DEKs or backups remain that the organization must read.
 
-Nếu chuyển vùng hoặc nhà cung cấp bằng thao tác **giải bọc thành plaintext DEK rồi bọc lại**, điểm trung gian phải thuộc phạm vi tin cậy, được bảo vệ và audit rõ ràng.
+If migrating regions or providers by **unwrapping into a plaintext DEK and rewrapping**, the intermediate node must fall within a trusted boundary, be hardened, and be clearly audited.
 
-## 9. Rủi ro điển hình và biện pháp kiểm soát
+## 9. Typical Risks and Controls
 
-| Sai sót | Điều gì có thể xảy ra? | Cách giảm rủi ro |
+| Mistake | What Can Happen? | Risk Mitigation |
 | --- | --- | --- |
-| **Lưu plaintext DEK trong DB, cấu hình hoặc source code** | Ai đọc được kho dữ liệu có thể giải mã dữ liệu | Dùng wrapped DEK; tách quyền DB và KMS; không hardcode bí mật |
-| **Tái sử dụng nonce AES-GCM với cùng DEK** | Có thể phá vỡ tính bí mật và xác thực | Thiết kế tạo nonce duy nhất, giới hạn số phép mã hóa/DEK, ưu tiên phân tách khóa theo object khi phù hợp |
-| **Dùng khóa ngẫu nhiên yếu** | Kẻ tấn công có thể đoán hoặc suy ra khóa | CSPRNG/KMS được phê duyệt, tránh timestamp/password trực tiếp |
-| **Bỏ qua lỗi authentication tag** | Có nguy cơ xử lý dữ liệu bị sửa hoặc dữ liệu sai | Fail closed; chỉ dùng plaintext sau khi AEAD xác thực thành công |
-| **Cấp quyền unwrap quá rộng** | Kẻ tấn công có credential hợp lệ có thể giải mã hàng loạt | Workload identity riêng, least privilege, context và giám sát |
-| **Giữ DEK trong cache quá lâu** | Rò rỉ memory dump hoặc xâm nhập tiến trình làm lộ thêm dữ liệu | Giới hạn thời gian/đối tượng cache, bảo vệ bộ nhớ và secret, kiểm tra khi sự cố |
-| **Ghi log DEK, plaintext, request KMS nhạy cảm** | Log trở thành nơi lộ bí mật trên diện rộng | Chỉ log key ID, action, caller, kết quả và mã tương quan phù hợp |
-| **Đổi KEK rồi tưởng đã đổi DEK** | DEK đã lộ vẫn giải mã được dữ liệu cũ | Phân biệt rewrap với re-encrypt, xử lý đúng loại khóa bị lộ |
-| **Xóa KEK/DEK trước khi kiểm kê backup** | Mất khả năng phục hồi dữ liệu hợp lệ | Kiểm tra dependency và diễn tập restore trước khi hủy |
-| **Dùng chung DEK nhiều tenant** | Một sự cố có thể lan sang dữ liệu nhiều khách hàng | Tách phạm vi DEK/KEK, phân quyền và AAD theo tenant |
-| **Đặt tenant ID trong AAD nhưng không kiểm tra quyền** | Attacker có thể truy cập object trái phép qua API hợp lệ | Authorization nghiệp vụ độc lập với kiểm tra toàn vẹn mật mã |
-| **Không version hóa thuật toán và AAD schema** | Sau nâng cấp phần mềm, dữ liệu cũ không còn giải mã được | Lưu formatVersion/algorithm/aadSchema; kiểm thử tương thích |
+| **Storing plaintext DEK in DB, config, or source code** | Anyone who reads the data store can decrypt the data | Use wrapped DEKs; separate DB and KMS permissions; never hardcode secrets |
+| **Reusing AES-GCM nonce with the same DEK** | Can break both confidentiality and authenticity | Design for unique nonces, cap encryptions per DEK, prefer per-object key isolation when appropriate |
+| **Using weak random keys** | Attackers can guess or deduce the key | Use approved CSPRNG/KMS; avoid timestamps/passwords directly |
+| **Ignoring authentication tag failures** | Risk of processing tampered or corrupted data | Fail closed; only use plaintext after AEAD authentication succeeds |
+| **Granting overly broad unwrap permissions** | An attacker with valid credentials can mass-decrypt data | Dedicated workload identities, least privilege, encryption context, and monitoring |
+| **Caching DEKs for too long** | Memory dumps or process compromise expose additional data | Bound cache TTL/entry count, protect memory and secrets, audit during incidents |
+| **Logging DEKs, plaintext, or sensitive KMS requests** | Logs become a widespread secret exposure vector | Log only key ID, action, caller, outcome, and appropriate correlation IDs |
+| **Rotating KEK and assuming DEKs changed** | Compromised DEKs still decrypt old data | Distinguish rewrap from re-encrypt; remediate the actually compromised key tier |
+| **Deleting KEK/DEK before inventorying backups** | Loss of ability to recover legitimate data | Check dependencies and rehearse restores prior to destruction |
+| **Sharing one DEK across multiple tenants** | One incident can spread across multiple customers' data | Isolate DEK/KEK scopes, authorization, and AAD per tenant |
+| **Putting tenant ID in AAD without authorization checks** | Attackers can access unauthorized objects through a valid API | Business-layer authorization independent of cryptographic integrity checks |
+| **Not versioning algorithms and AAD schemas** | After software upgrades, old data becomes undecryptable | Store `formatVersion`/`algorithm`/`aadSchema`; run compatibility tests |
 
-### 9.1. Rủi ro lớn nhất nằm ở đâu trong thực tế?
+### 9.1. Where Do the Biggest Risks Lie in Practice?
 
-Không phải mọi sự cố DEK đều bắt đầu bằng việc hacker lấy được byte của KEK trong HSM. Những con đường phổ biến hơn cần được phân tích bao gồm:
+Not every DEK incident starts with hackers extracting KEK bytes from an HSM. More common paths that must be analyzed include:
 
-- Workload bị chiếm quyền, từ đó gọi KMS unwrap theo quyền của ứng dụng.
-- IAM/KMS policy cấp nhầm quyền cho tài khoản quản trị hoặc môi trường phát triển.
-- Plaintext DEK bị ghi vào debug log, exception, crash dump hoặc telemetry.
-- Dịch vụ lưu cache DEK vô thời hạn, tăng thời gian và phạm vi có thể khai thác.
-- Mã hóa dùng nonce sai, xử lý AAD không nhất quán hoặc bỏ qua lỗi xác thực.
-- Backup/replica giữ các bản khóa cũ không được kiểm kê.
-- API cung cấp quyền đọc ciphertext và decrypt quá rộng, không kiểm tra tenant/object.
+- A workload is compromised, then calls KMS unwrap using the application's permissions.
+- IAM/KMS policies mistakenly grant permissions to administrative accounts or development environments.
+- Plaintext DEKs are written into debug logs, exceptions, crash dumps, or telemetry.
+- Services cache DEKs indefinitely, expanding the window and scope of exploitation.
+- Encryption reuses nonces, handles AAD inconsistently, or ignores authentication failures.
+- Backups/replicas retain uninventoried older key copies.
+- APIs grant overly broad ciphertext read and decrypt permissions without checking tenant/object ownership.
 
-Một hệ thống được quảng bá “dùng HSM” **không tự động giải quyết** những đường tấn công này. Phải phân tích **toàn bộ đường đi của DEK** từ thời điểm được sinh ra đến khi dữ liệu được dùng và khóa được hủy.
+Advertising a system as "using an HSM" **does not automatically eliminate** these attack paths. You must trace **the entire path of the DEK** from generation until data use and key destruction.
 
-## 10. Ví dụ thiết kế: mã hóa file hóa đơn
+## 10. Design Example: Encrypting Invoice Files
 
-Giả sử một dịch vụ SaaS lưu file hóa đơn của nhiều khách hàng. Mỗi file thuộc một tenant, chứa thông tin cần bảo vệ; ứng dụng lưu file trong object storage và dùng KMS để quản lý KEK production.
+Suppose a SaaS service stores invoice files for multiple customers. Each file belongs to a tenant and contains sensitive information; the application stores files in object storage and uses a KMS to manage production KEKs.
 
-**Yêu cầu minh họa:**
+**Illustrative requirements:**
 
-- Tenant A không được giải mã file của tenant B.
-- Nếu DEK một file bị lộ, không ảnh hưởng trực tiếp đến toàn bộ các file khác.
-- Hệ thống cần phục hồi file từ backup sau khi thay đổi KEK.
-- Vận hành phải xác định được ai và khi nào đã sử dụng khả năng unwrap.
+- Tenant A must never decrypt tenant B's files.
+- If one file's DEK is compromised, it must not directly compromise all other files.
+- The system must be able to recover files from backups after KEK rotation.
+- Operations must be able to determine who used unwrap capability and when.
 
-### 10.1. Phương án được chọn
+### 10.1. Chosen Design
 
-1. **Mỗi file mới có DEK AES-256 riêng**, sinh bằng cơ chế KMS được phê duyệt.
-2. Dùng **AES-GCM** với nonce mới cho phép mã hóa file; authentication tag được lưu cùng ciphertext.
-3. KMS bọc DEK dưới KEK theo tenant hoặc nhóm tenant, với phân quyền cụ thể tùy mô hình quản lý khóa.
-4. Lưu ciphertext ở object storage; lưu wrapped DEK, nonce, tag, thuật toán, key reference và AAD schema trong metadata được bảo vệ toàn vẹn.
-5. Dùng AAD ràng buộc `tenantId`, `fileId` và phiên bản định dạng. Khi đọc, API xác thực người dùng và kiểm tra quyền file theo dữ liệu tin cậy phía server.
-6. Quyền gọi KMS chỉ dành cho danh tính workload đúng môi trường; tài khoản đọc object storage không mặc nhiên có quyền unwrap.
-7. Log thao tác KMS, thay chính sách và quyền truy cập file ở mức metadata, tuyệt đối không log DEK/byte plaintext.
-8. Khi cần đổi KEK, rewrap các DEK phụ thuộc và kiểm tra dữ liệu lịch sử. Khi nghi **một DEK lộ**, sinh DEK mới và re-encrypt file tương ứng, đồng thời đánh giá các bản sao lưu.
+1. **Each new file has its own AES-256 DEK**, generated via an approved KMS mechanism.
+2. Use **AES-GCM** with a fresh nonce for file encryption; the authentication tag is stored alongside the ciphertext.
+3. The KMS wraps the DEK under a per-tenant or tenant-group KEK, with granular authorization depending on the key management model.
+4. Store ciphertext in object storage; store wrapped DEK, nonce, tag, algorithm, key reference, and AAD schema in integrity-protected metadata.
+5. Use AAD binding `tenantId`, `fileId`, and format version. On read, the API authenticates the user and checks file permissions against trusted server-side data.
+6. KMS call permissions are restricted to the workload identity of the right environment; object storage reader accounts do not implicitly have unwrap permissions.
+7. Log KMS operations, policy changes, and file access at metadata level; strictly never log DEKs or plaintext bytes.
+8. When KEK rotation is needed, rewrap dependent DEKs and test historical data reads. When **a single DEK is suspected compromised**, generate a new DEK, re-encrypt the corresponding file, and assess backups.
 
-### 10.2. Ba sự cố cần xử lý khác nhau
+### 10.2. Three Incidents Requiring Different Responses
 
-**Sự cố A — DB/object storage bị đọc trộm, không có quyền KMS:** đối tượng tấn công có ciphertext và wrapped DEK nhưng chưa có quyền mở bọc. Cần đánh giá rò rỉ metadata, bảo đảm KMS policy vẫn bảo vệ tốt, điều tra các đường truy cập khác và xử lý dữ liệu bị ảnh hưởng theo mức rủi ro.
+**Incident A — DB/object storage is read without KMS permissions:** the attacker obtains ciphertext and wrapped DEKs, but lacks unwrap permissions. Assess metadata leakage, verify KMS policies remain intact, investigate other access paths, and remediate affected data based on risk level.
 
-**Sự cố B — Workload credential bị lộ:** người tấn công có thể gọi KMS theo quyền workload và giải mã các file mà workload được phép truy cập. Cần vô hiệu credential, khóa quyền, đối chiếu log KMS/object access, xác định phạm vi exfiltration và đánh giá thay DEK/KEK, hạn chế API.
+**Incident B — Workload credentials are compromised:** the attacker can call KMS with the workload's permissions and decrypt files accessible to that workload. Revoke credentials, lock permissions, correlate KMS/object access logs, determine exfiltration scope, and evaluate rotating DEKs/KEKs and tightening API restrictions.
 
-**Sự cố C — Plaintext DEK của một file xuất hiện trong log:** wrapped DEK hay việc KEK còn an toàn không loại bỏ rủi ro này. Cần xóa/kiểm soát bản log, đánh giá người đã đọc log và file liên quan, sinh DEK mới để mã hóa lại nội dung file, xem xét snapshot/backup và ngăn phát sinh log tương tự.
+**Incident C — One file's plaintext DEK appears in logs:** the wrapped DEK and an intact KEK do not mitigate this risk. Purge/contain the log entries, audit who read the logs and related file, generate a new DEK to re-encrypt the file content, review snapshots/backups, and prevent similar logging.
 
-### 10.3. Kiểm tra thiết kế trước khi đưa lên production
+### 10.3. Pre-Production Design Review Checklist
 
-| Câu hỏi kiểm tra | Dấu hiệu đạt yêu cầu |
+| Verification Question | Sign of Compliance |
 | --- | --- |
-| DEK được sinh ở đâu? | CSPRNG/KMS được phê duyệt; không sinh từ timestamp hay hardcode |
-| DEK tồn tại dạng rõ ở đâu? | Chỉ tại thành phần cần xử lý, có giới hạn vòng đời và phân quyền |
-| DEK mã hóa dữ liệu nào? | Phạm vi rõ ràng; biết hậu quả nếu một DEK lộ |
-| Ciphertext cần metadata gì? | Đủ nonce, tag, format, key reference, wrapped DEK và AAD schema |
-| Nonce được quản lý thế nào? | Không tái sử dụng cùng DEK, có giới hạn số lần sử dụng |
-| Ai có quyền unwrap? | Identity đúng workload, đúng môi trường, đúng phạm vi |
-| Đọc object có kiểm tra tenant và quyền không? | Có authorization phía server, không chỉ dựa vào metadata client gửi |
-| Xoay KEK có ảnh hưởng dữ liệu cũ không? | Có quy trình rewrap/kiểm thử và quyền decrypt-only khi cần |
-| Nghi DEK lộ thì làm gì? | Có runbook đổi DEK, re-encrypt, điều tra log và bản sao |
-| Có khôi phục được dữ liệu không? | Đã thử backup/restore cùng cơ chế mở bọc DEK |
-| Có phát hiện truy cập bất thường không? | Audit KMS, log nghiệp vụ và cảnh báo được kiểm thử |
+| Where is the DEK generated? | Approved CSPRNG/KMS; not from timestamps or hardcoded values |
+| Where does the DEK exist in plaintext? | Only in components that require processing, with bounded lifetime and access controls |
+| What data does the DEK encrypt? | Clear scope; impact of single-DEK compromise is understood |
+| What metadata does ciphertext require? | Complete nonce, tag, format, key reference, wrapped DEK, and AAD schema |
+| How are nonces managed? | Never reused with the same DEK, with enforced usage limits |
+| Who is permitted to unwrap? | Exact workload identity, exact environment, exact scope |
+| Do object reads verify tenant and permissions? | Server-side authorization present, not relying solely on client-sent metadata |
+| Does KEK rotation affect old data? | Rewrap/testing procedure and decrypt-only access when needed |
+| What happens if DEK compromise is suspected? | Runbook for DEK rotation, re-encryption, and log/replica investigation |
+| Can data be recovered? | Backup/restore tested together with the DEK unwrapping path |
+| Can anomalous access be detected? | Tested KMS audit, business logs, and alerts |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Câu 1.** Một ứng dụng lưu trong cùng bảng: `ciphertext`, `nonce`, `wrappedDek` và `kekReference`. Đây có phải là thiết kế sai chỉ vì mọi thành phần nằm cạnh nhau?
+**Question 1.** An application stores `ciphertext`, `nonce`, `wrappedDek`, and `kekReference` in the same database table. Is this a flawed design merely because everything sits side-by-side?
 
-**Gợi ý:** Không nhất thiết. Nonce và wrapped DEK có thể được lưu cùng ciphertext nếu cơ chế bọc DEK an toàn, key reference không cấp quyền, KMS phân quyền đúng và metadata được kiểm tra toàn vẹn/phân quyền. Nguy hiểm là lưu **plaintext DEK** hoặc cấp quyền unwrap quá rộng.
+**Hint:** Not necessarily. Nonces and wrapped DEKs can be stored alongside ciphertext if the DEK wrapping mechanism is secure, the key reference grants no permissions, KMS permissions are properly scoped, and metadata is integrity-checked and authorized. What is dangerous is storing **plaintext DEKs** or granting overly broad unwrap permissions.
 
-**Câu 2.** Một DEK AES-GCM được dùng để mã hóa 50 triệu bản ghi trên nhiều instance. Mỗi instance tự sinh nonce ngẫu nhiên 12 byte. Có thể kết luận hệ thống chắc chắn không lặp nonce?
+**Question 2.** An AES-GCM DEK is used to encrypt 50 million records across multiple instances. Each instance independently generates a random 12-byte nonce. Can we conclude the system definitely will not repeat a nonce?
 
-**Gợi ý:** Không. Nonce ngẫu nhiên có xác suất va chạm; số lượng phép mã hóa và cách tạo/đếm nonce phải được đánh giá và giới hạn. Có thể thiết kế cấp nonce duy nhất theo nhiều instance hoặc giảm phạm vi dùng chung khóa bằng DEK riêng cho object/nhóm nhỏ.
+**Hint:** No. Random nonces carry collision probability; the encryption volume and nonce generation/counting scheme must be evaluated and bounded. You can design unique nonce allocation across instances or reduce key-sharing scope with dedicated DEKs per object or small batch.
 
-**Câu 3.** Nhóm vận hành thay KEK mới và bọc lại toàn bộ DEK cũ. Một bản plaintext DEK trước đó đã bị lộ. Rủi ro đã hết chưa?
+**Question 3.** The operations team rotates to a new KEK and rewraps all old DEKs. A plaintext copy of one DEK had previously been leaked. Is the risk eliminated?
 
-**Gợi ý:** Chưa. DEK bị lộ vẫn giải mã được ciphertext tạo bằng nó. Cần đánh giá thay DEK và mã hóa lại dữ liệu, xử lý backup/log và điều tra phạm vi sự cố.
+**Hint:** Not yet. The leaked DEK can still decrypt ciphertext produced with it. You must evaluate replacing the DEK and re-encrypting data, handling backups/logs, and investigating the incident scope.
 
-**Câu 4.** Để “tăng bảo mật”, đội phát triển xóa tất cả KEK phiên bản cũ ngay khi triển khai KEK mới, nhưng không thử restore dữ liệu lịch sử. Vấn đề là gì?
+**Question 4.** To "increase security," the dev team deletes all older KEK versions immediately upon deploying a new KEK, without testing historical data restore. What is the problem?
 
-**Gợi ý:** Những wrapped DEK cũ hoặc backup phụ thuộc KEK cũ có thể không giải bọc được, dẫn đến mất dữ liệu. Phải kiểm kê phụ thuộc, rewrap phù hợp, kiểm thử giải mã và phê duyệt hủy.
+**Hint:** Old wrapped DEKs or backups depending on the old KEK may become impossible to unwrap, causing data loss. You must inventory dependencies, rewrap appropriately, test decryption, and obtain approval before destruction.
 
-**Câu 5.** API cho phép user chỉ định `tenantId`, rồi ứng dụng đưa giá trị đó vào AES-GCM AAD và giải mã thành công. Điều đó có đủ chứng minh user được quyền xem dữ liệu tenant ấy không?
+**Question 5.** An API lets users supply `tenantId`, then the application puts that value into AES-GCM AAD and decrypts successfully. Is that sufficient proof that the user is authorized to view that tenant's data?
 
-**Gợi ý:** Không. AAD bảo vệ ràng buộc và toàn vẹn ngữ cảnh, không thay thế xác thực và phân quyền nghiệp vụ. Server phải xác định tenant và quyền file/object từ danh tính đã xác thực cùng nguồn dữ liệu đáng tin.
+**Hint:** No. AAD protects context binding and integrity, not authentication and business authorization. The server must determine the tenant and file/object permissions from the authenticated identity and trusted data sources.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **DEK là khóa mã hóa dữ liệu trực tiếp**; thường là khóa đối xứng. **KEK bảo vệ DEK** trong envelope encryption, còn KMS/HSM hỗ trợ quản lý quyền và vòng đời khóa.
-- **Plaintext DEK là tài sản nhạy cảm.** Giới hạn thời gian hiện diện trong bộ nhớ, không lưu cùng ciphertext dưới dạng rõ, không đưa vào log và không cấp quyền unwrap rộng hơn nhu cầu.
-- **AES-GCM yêu cầu nonce không trùng với cùng DEK** và phải kiểm tra authentication tag. AAD phải được tạo và tái tạo chính xác, đồng thời authorization phải do ứng dụng thực thi.
-- **Phạm vi DEK quyết định phạm vi thiệt hại khi lộ khóa:** per-object giảm ảnh hưởng chéo nhưng tăng số metadata và thao tác quản lý.
-- **Xoay KEK, rewrap DEK và re-encrypt bằng DEK mới là ba việc khác nhau.** Đặc biệt, rewrap không cứu được dữ liệu nếu plaintext DEK đã lộ.
-- **Khả năng khôi phục là một phần của an toàn khóa:** phải giữ metadata, wrapped DEK và khả năng mở bọc tương ứng cho dữ liệu còn thời hạn lưu giữ; kiểm thử trước khi hủy.
-- **Kiểm soát truy cập và kiểm toán quan trọng ngang mật mã:** không có thiết kế DEK an toàn nếu workload bị xâm nhập có thể giải bọc tất cả khóa mà không bị giới hạn hoặc phát hiện.
+- **A DEK is a key that directly encrypts data**, typically symmetric. **A KEK protects DEKs** in envelope encryption, while KMS/HSM systems help manage permissions and key lifecycles.
+- **A plaintext DEK is a sensitive asset.** Limit its residence in memory, never store it in plaintext alongside ciphertext, never log it, and never grant unwrap permissions broader than necessary.
+- **AES-GCM requires non-repeating nonces with the same DEK** and authentication tag verification. AAD must be constructed and reconstructed accurately, while authorization must be enforced by the application.
+- **DEK scope determines the blast radius upon compromise:** per-object reduces cross-impact but increases metadata and management operations.
+- **KEK rotation, DEK rewrapping, and re-encryption with a new DEK are three distinct operations.** In particular, rewrapping cannot rescue data if the plaintext DEK was exposed.
+- **Recoverability is part of key security:** metadata, wrapped DEKs, and corresponding unwrapping capability must be retained for data within its retention period; test before destroying.
+- **Access control and auditing are as important as cryptography:** no DEK design is safe if a compromised workload can unwrap every key without restriction or detection.
 
-### Tài liệu tham khảo để đào sâu
+### References for Further Study
 
-- **NIST SP 800-57 Part 1:** các nguyên tắc quản lý khóa mật mã, vai trò khóa, cryptoperiod và vòng đời khóa.
-- **NIST SP 800-38D:** chế độ mã hóa có xác thực Galois/Counter Mode (GCM), bao gồm yêu cầu về IV/nonce.
-- **NIST SP 800-130:** khung thiết kế hệ thống quản lý khóa mật mã.
-- **OWASP Cryptographic Storage Cheat Sheet:** những thực hành mã hóa dữ liệu, quản lý khóa và giảm rủi ro khi triển khai ứng dụng.
+- **NIST SP 800-57 Part 1:** cryptographic key management principles, key roles, cryptoperiods, and key lifecycles.
+- **NIST SP 800-38D:** Galois/Counter Mode (GCM) authenticated encryption, including IV/nonce requirements.
+- **NIST SP 800-130:** framework for designing cryptographic key management systems.
+- **OWASP Cryptographic Storage Cheat Sheet:** practical guidance for data encryption, key management, and risk mitigation in applications.
 
-Các tham chiếu trên hỗ trợ lựa chọn và đánh giá thực hành; triển khai cụ thể vẫn cần dựa trên khả năng của KMS, mô hình đe dọa, tiêu chuẩn và chính sách mà hệ thống áp dụng.
+These references help guide practice selection and evaluation; concrete implementations still depend on KMS capabilities, threat models, standards, and organizational policies.

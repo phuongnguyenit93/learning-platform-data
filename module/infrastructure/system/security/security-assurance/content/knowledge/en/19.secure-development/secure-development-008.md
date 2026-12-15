@@ -1,127 +1,127 @@
 # Release gate
 
-Một nhóm phát triển chuẩn bị đưa phiên bản mới của ứng dụng quản lý hồ sơ khách hàng lên production. Unit test và build đều thành công. Tuy nhiên, báo cáo kiểm thử phân quyền cho thấy tài khoản của tổ chức B có thể tải báo cáo chứa dữ liệu của tổ chức A; đồng thời công cụ quét dependency phát hiện một lỗ hổng có mức độ nghiêm trọng cao. Nếu chỉ dựa vào đèn xanh của pipeline build, nhóm có thể phát hành một phiên bản chưa đáp ứng mục tiêu bảo mật quan trọng.
+A development team prepares to push a new version of a customer profile management application to production. Unit tests and the build both succeed. However, the authorization test report shows that an account in organization B can download reports containing organization A's data; meanwhile, the dependency scanner detects a high-severity vulnerability. Relying solely on a green build pipeline light would ship a release failing critical security objectives.
 
-**Release gate** là **điểm kiểm soát quyết định có cho phép một bản phát hành chuyển sang bước tiếp theo hay không**, dựa trên tiêu chí đã xác định và bằng chứng có thể kiểm tra. Trong Secure SDLC, security release gate kết hợp yêu cầu bảo mật, đánh giá rủi ro, kết quả kiểm chứng, trạng thái khắc phục và thẩm quyền phê duyệt để đưa ra quyết định có căn cứ.
+A **release gate** is a **control point deciding whether a release is permitted to advance to the next stage**, based on defined criteria and inspectable evidence. Within Secure SDLC, a security release gate combines security requirements, risk assessments, verification results, remediation status, and approval authority to make a justified decision.
 
-Trong phạm vi module **SECURITY_SECURITY_ASSURANCE**, release gate là nơi kết nối hoạt động phát triển với *security assurance*: nhóm cần chỉ ra rằng phiên bản, artifact, cấu hình và môi trường dự kiến triển khai đã được đánh giá theo mục tiêu bảo mật. Release gate giúp ngăn phát hành khi chưa đủ căn cứ, đồng thời lưu được lý do, người chịu trách nhiệm và rủi ro còn lại khi có quyết định ngoại lệ.
+Within the **SECURITY_SECURITY_ASSURANCE** module, the release gate connects development activities with *security assurance*: the team must demonstrate that the version, artifact, configuration, and target deployment environment have been evaluated against security objectives. Release gates prevent premature releases lacking sufficient grounds while recording rationales, accountable owners, and residual risk whenever conditional exceptions are granted.
 
-## 1. Release gate là gì và khác một bài kiểm thử như thế nào?
+## 1. What is a release gate and how does it differ from a test?
 
-**Bài kiểm thử** trả lời một câu hỏi cụ thể, chẳng hạn: “Tài khoản không có quyền có đọc được hồ sơ không?”. **Release gate** dùng một hoặc nhiều kết quả kiểm thử cùng chính sách và bối cảnh rủi ro để trả lời: “Bản phát hành này có đủ điều kiện tiếp tục không?”.
+A **test** answers a specific question, such as: “Can an unauthorized account read a profile?” A **release gate** evaluates one or more test outcomes alongside policy and risk context to answer: “Is this release qualified to proceed?”
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Test / scan** | Tạo quan sát hoặc phát hiện có phạm vi | Integration test phát hiện API truy cập chéo tenant |
-| **Security finding** | Ghi nhận vấn đề cần phân tích và xử lý | Lỗi BOLA có thể lộ dữ liệu khách hàng |
-| **Risk assessment** | Đánh giá khả năng khai thác, tác động, mức phơi nhiễm và rủi ro còn lại | Đường API công khai xử lý dữ liệu nhạy cảm, rủi ro cao |
-| **Release policy** | Định nghĩa điều kiện cho phép, chặn hoặc yêu cầu phê duyệt ngoại lệ | Không cho phát hành production khi có lỗi phân quyền trọng yếu chưa xử lý |
-| **Release gate** | Đối chiếu chính sách với bằng chứng của bản phát hành và tạo quyết định | `BLOCK` cho bản phát hành có lỗi BOLA |
-| **Release approval** | Xác nhận người có thẩm quyền chấp thuận các điều kiện áp dụng | Risk owner ký chấp nhận một ngoại lệ có thời hạn |
-| **Deployment** | Đưa artifact đến môi trường đích | Triển khai cùng image digest đã được kiểm chứng |
+| **Test / scan** | Produces a scoped observation or detection | Integration test detects cross-tenant API access |
+| **Security finding** | Records an issue requiring analysis and treatment | BOLA flaw potentially exposing customer data |
+| **Risk assessment** | Evaluates exploitability, impact, exposure, and residual risk | Public API path processing sensitive data, high risk |
+| **Release policy** | Defines rules for allowing, blocking, or requiring exception approval | Block production release when critical unresolved authorization flaws exist |
+| **Release gate** | Evaluates release evidence against policy to produce a decision | `BLOCK` on a release with a BOLA defect |
+| **Release approval** | Confirms an authorized owner accepts applicable conditions | Risk owner signs off on a time-bound exception |
+| **Deployment** | Delivers the artifact to the target environment | Deploys the exact verified image digest |
 
-Không phải tất cả gate đều là security gate. Pipeline có thể có gate chất lượng, khả năng tương thích, hiệu năng, ngân sách hoặc pháp lý. Security release gate tập trung vào bảo mật và có thể phối hợp với các gate khác để đưa ra quyết định phát hành tổng thể.
+Not all gates are security gates. Pipelines may also enforce quality, compatibility, performance, budget, or legal gates. Security release gates focus on security and coordinate with other gates toward an overall release decision.
 
-Một gate tốt cần có:
+An effective gate needs:
 
-1. **Phạm vi chính xác:** dịch vụ nào, phiên bản nào, môi trường nào, nhóm người dùng và dữ liệu nào.
-2. **Tiêu chí rõ ràng:** điều kiện chấp nhận, chặn, thiếu thông tin và ngoại lệ.
-3. **Nguồn dữ liệu đáng tin:** test, review, artifact, cấu hình, finding và phê duyệt có khả năng truy vết.
-4. **Người và hệ thống chịu trách nhiệm:** ai định nghĩa policy, ai có quyền sửa policy, ai được phê duyệt ngoại lệ.
-5. **Cơ chế thực thi:** quyết định gate thực sự kiểm soát quyền chuyển artifact sang môi trường tiếp theo.
-6. **Audit trail:** ghi policy version, evidence, kết quả, lý do và người phê duyệt.
-7. **Cơ chế xem xét lại:** khi thay đổi phần mềm, cấu hình, mối đe dọa hoặc thông tin lỗ hổng.
+1. **Precise scope:** which service, version, environment, user population, and data.
+2. **Clear criteria:** rules for allow, block, missing info, and exceptions.
+3. **Trustworthy data sources:** traceable tests, reviews, artifacts, configurations, findings, and approvals.
+4. **Accountable people and systems:** who authors policy, who can edit policy, and who approves exceptions.
+5. **Enforcement mechanism:** the gate decision genuinely controls promotion to the next environment.
+6. **Audit trail:** records policy version, evidence, outcome, rationale, and approvers.
+7. **Reassessment mechanism:** triggered when software, configurations, threats, or vulnerability intelligence change.
 
-**Gate xanh không có nghĩa là phần mềm an toàn tuyệt đối**. Nó chỉ có nghĩa rằng các điều kiện được đặt ra cho phạm vi và thời điểm đánh giá đã được đáp ứng hoặc đã có quyết định ngoại lệ hợp lệ.
+**A green gate does not mean software is completely secure.** It only means the criteria set for the evaluated scope and point in time were satisfied or governed by valid exception decisions.
 
-## 2. Release gate nằm ở đâu trong Secure SDLC?
+## 2. Where do release gates sit in Secure SDLC?
 
-Release gate thường được đặt tại điểm chuyển trạng thái có tác động lớn: merge vào nhánh bảo vệ, tạo artifact phát hành, triển khai staging, phê duyệt production hoặc mở rộng tỷ lệ lưu lượng. Không nhất thiết chỉ có một gate cuối cùng.
+Release gates typically sit at high-impact state transitions: merging into protected branches, publishing release artifacts, deploying to staging, approving production, or expanding traffic percentages. There need not be only one final gate.
 
 ```mermaid
 flowchart TD
-    A["Thay đổi mã nguồn / cấu hình"] --> B["Review và PR checks"]
-    B --> C["Build artifact có định danh"]
-    C --> D["Test, scan, review security"]
-    D --> E["Thu thập bằng chứng theo release"]
+    A["Source / config change"] --> B["Review and PR checks"]
+    B --> C["Build identified artifact"]
+    C --> D["Test, scan, security review"]
+    D --> E["Collect release-bound evidence"]
     E --> F{"Security release gate"}
-    F -->|Đủ điều kiện| G["Phê duyệt và triển khai artifact đã xét"]
-    F -->|Thiếu / không đạt| H["Giữ bản phát hành, bổ sung hoặc sửa"]
+    F -->|Qualified| G["Approve and deploy evaluated artifact"]
+    F -->|Missing / failed| H["Hold release, supplement or fix"]
     H --> D
-    F -->|Ngoại lệ được chấp thuận| J["Phát hành có điều kiện và kiểm soát bù"]
+    F -->|Approved exception| J["Conditional release with compensating controls"]
     J --> G
     G --> K["Runtime verification / canary / monitoring"]
-    K --> L{"Tiêu chí sau triển khai đạt?"}
-    L -->|Có| M["Tiếp tục rollout"]
-    L -->|Không| N["Dừng rollout, điều tra, khắc phục hoặc rollback"]
+    K --> L{"Post-deploy criteria met?"}
+    L -->|Yes| M["Continue rollout"]
+    L -->|No| N["Halt rollout, investigate, fix or rollback"]
     N --> E
 ```
 
-### 2.1. Gate ở pull request
+### 2.1. Pull request gate
 
-Mục tiêu là phát hiện sớm trước khi code vào nhánh phát hành. Có thể yêu cầu review, security test quan trọng, secret scanning, kiểm tra policy-as-code và threat-model review nếu thay đổi ranh giới tin cậy.
+Aims to catch flaws early before code enters release branches. May require reviews, key security tests, secret scanning, policy-as-code checks, and threat-model reviews when trust boundaries change.
 
-PR gate giúp giảm chi phí sửa lỗi nhưng **chưa chứng minh** artifact production đã đạt. Kết quả PR có thể khác khi build lại, cập nhật dependency, dùng cấu hình khác hoặc triển khai với quyền runtime rộng hơn.
+PR gates lower remediation costs, yet **do not prove** the production artifact passes. PR outcomes can diverge upon rebuilding, resolving updated dependencies, using different configurations, or deploying with broader runtime privileges.
 
-### 2.2. Gate ở build và artifact
+### 2.2. Build and artifact gate
 
-Gate này quan tâm đến nguồn gốc và tính toàn vẹn của phần mềm được đóng gói. Có thể kiểm tra:
+Focuses on the provenance and integrity of packaged software. Checks can verify:
 
-- Source commit được phê duyệt, workflow và runner phù hợp.
-- Dependency và base image nằm trong chính sách.
-- Artifact có định danh, digest và thông tin nguồn gốc build.
-- Kết quả kiểm thử và scan gắn với đúng commit hoặc artifact.
-- Các secret, token và đặc quyền build được quản lý đúng.
-- Có SBOM hoặc inventory thành phần nếu chính sách yêu cầu.
+- Approved source commits, appropriate workflows, and runners.
+- Dependencies and base images conform to policy.
+- Artifacts carry identifiers, digests, and build provenance metadata.
+- Test and scan results map to the exact commit or artifact.
+- Secrets, tokens, and build privileges are properly governed.
+- SBOMs or component inventories exist where required by policy.
 
-Mục tiêu là bảo đảm artifact được đưa đi triển khai chính là artifact đã được xét, hoặc có bằng chứng tương đương được phê duyệt khi bắt buộc phải tái build.
+The goal is ensuring the deployed artifact is the exact artifact assessed—or backed by approved equivalent evidence when rebuilding is mandatory.
 
-### 2.3. Gate trước production
+### 2.3. Pre-production gate
 
-Ngoài bằng chứng về source và artifact, cần xét cấu hình, quyền, kết nối, dữ liệu và khả năng bảo vệ của môi trường đích. Ví dụ: IAM role mới, chính sách mạng, secret injection, mã hóa, logging, backup và yêu cầu phân vùng tenant.
+Beyond source and artifact evidence, examine target-environment configurations, permissions, connections, data, and safeguards—such as new IAM roles, network policies, secret injection, encryption, logging, backups, and tenant isolation rules.
 
-Bản build đạt mọi test ở staging vẫn có thể không an toàn nếu cấu hình production vô tình cho phép public bucket hoặc tắt audit log. Do đó, phải gắn quyết định với **deployment context**.
+A build passing every staging test can still be unsafe if production configuration accidentally opens a public bucket or disables audit logging. Thus, decisions must bind to the **deployment context**.
 
-### 2.4. Gate trong quá trình rollout
+### 2.4. Rollout gate
 
-Canary, blue-green hoặc phát hành theo nhóm người dùng có thể đặt thêm gate dựa trên tín hiệu vận hành: lỗi truy cập trái quyền, bất thường xác thực, số lần từ chối, tác động dữ liệu, sự kiện bảo mật, sức khỏe hệ thống và khả năng quay lại trạng thái ổn định.
+Canary, blue-green, or cohort-based rollouts can add gates watching operational signals: unauthorized access errors, authentication anomalies, denial spikes, data impact, security events, system health, and rollback readiness.
 
-Gate sau triển khai hỗ trợ phát hiện điều mà pre-release testing không nhìn thấy; nó **không thay thế** việc kiểm chứng các yêu cầu bảo mật bắt buộc trước production.
+Post-deployment gates catch issues invisible to pre-release tests; they **do not replace** verifying mandatory security requirements before production.
 
-## 3. Dữ liệu đầu vào: gate phải biết chính xác mình đang đánh giá gì
+## 3. Input data: a gate must know precisely what it is evaluating
 
-Một gate chỉ đáng tin khi các đầu vào được chuẩn hóa và có thể kiểm tra nguồn gốc.
+A gate is only as trustworthy as the standardization and provenance of its inputs.
 
-| Nhóm dữ liệu | Trường cần biết | Câu hỏi kiểm chứng |
+| Data group | Fields needed | Verification question |
 | --- | --- | --- |
-| **Định danh release** | Release ID, commit, artifact digest, môi trường và thời điểm | Gate có đang đánh giá đúng artifact và môi trường sẽ triển khai không? |
-| **Mức quan trọng của hệ thống** | Phân loại dữ liệu, exposure, chủ sở hữu, tier | Chính sách phù hợp với rủi ro của dịch vụ không? |
-| **Phạm vi thay đổi** | Endpoint, IAM, kiến trúc, dependency, cấu hình, migrations | Thay đổi có kích hoạt review hoặc phép kiểm thử bổ sung không? |
-| **Yêu cầu và kiểm thử** | Requirement ID, test ID, kết quả, thời điểm, dữ liệu test | Các yêu cầu bắt buộc có bằng chứng đang hiệu lực không? |
-| **Findings** | ID, mức ảnh hưởng, khả năng khai thác, trạng thái và owner | Có rủi ro vượt ngưỡng đang mở không? |
-| **Secure supply chain** | SBOM, provenance, chữ ký/attestation nếu áp dụng | Artifact có nguồn và tính toàn vẹn phù hợp không? |
-| **Runtime policy** | IAM, network, encryption, log, secret, backup | Cấu hình môi trường đích có đáp ứng control không? |
-| **Ngoại lệ** | Phạm vi, lý do, control bù, approver, hạn hiệu lực | Quyết định ngoại lệ có hợp lệ và liên quan đúng rủi ro không? |
+| **Release identity** | Release ID, commit, artifact digest, environment, timestamp | Is the gate evaluating the exact artifact and target environment about to deploy? |
+| **System criticality** | Data classification, exposure, owner, tier | Do policy rules match the service's risk profile? |
+| **Change scope** | Endpoints, IAM, architecture, dependencies, configs, migrations | Do changes trigger extra reviews or additional tests? |
+| **Requirements & tests** | Requirement ID, test ID, result, timestamp, test data | Do mandatory requirements hold currently valid evidence? |
+| **Findings** | ID, impact, exploitability, status, owner | Are any above-threshold risks still open? |
+| **Secure supply chain** | SBOM, provenance, signatures/attestations if applicable | Does the artifact have verified origin and integrity? |
+| **Runtime policy** | IAM, network, encryption, logs, secrets, backups | Do target-environment configs satisfy controls? |
+| **Exceptions** | Scope, justification, compensating controls, approver, expiry | Is the exception valid and matched to the exact risk? |
 
-### 3.1. Kết quả vắng mặt khác kết quả đạt
+### 3.1. Absent results differ from passing results
 
-Nếu integration test phân quyền không chạy vì runner lỗi, gate không thể suy ra phân quyền đã đạt. Nếu scanner không trả dữ liệu do thiếu quyền đọc repository, “0 findings” không có nghĩa là “không có lỗi”.
+If an authorization integration test fails to run because the runner crashed, the gate cannot infer authorization passed. If a scanner returns empty output due to missing repository read permissions, “0 findings” does not mean “zero flaws.”
 
-Nên phân biệt các trạng thái:
+Distinguish statuses clearly:
 
-- `PASS`: phép kiểm tra áp dụng đã chạy thành công và đạt tiêu chí.
-- `FAIL`: đã chạy và phát hiện điều kiện không đạt.
-- `NOT_RUN`: chưa chạy hoặc bị bỏ qua.
-- `ERROR`: quá trình kiểm tra gặp lỗi, đầu ra không đáng tin.
-- `NOT_APPLICABLE`: không áp dụng, có căn cứ về phạm vi và người phê duyệt khi cần.
-- `STALE`: bằng chứng không còn đúng commit, artifact, cấu hình hoặc thời hạn.
-- `UNKNOWN`: thiếu dữ liệu để kết luận.
+- `PASS`: applicable check executed successfully and met criteria.
+- `FAIL`: executed and detected non-conformance.
+- `NOT_RUN`: did not execute or was skipped.
+- `ERROR`: execution failed; output untrustworthy.
+- `NOT_APPLICABLE`: inapplicable with justified scope and approval where needed.
+- `STALE`: evidence no longer matches current commit, artifact, config, or validity window.
+- `UNKNOWN`: insufficient data to conclude.
 
-Với điều kiện bắt buộc, `NOT_RUN`, `ERROR`, `STALE` và `UNKNOWN` thường phải dẫn tới **giữ release để xử lý**, trừ khi chính sách có cơ chế quyết định riêng được phê duyệt. Không biến “không chạy” thành “đạt”.
+For mandatory criteria, `NOT_RUN`, `ERROR`, `STALE`, and `UNKNOWN` should normally **hold the release**, unless policy defines an explicitly approved exception workflow. Never turn “did not run” into “passed.”
 
-### 3.2. Gắn bằng chứng với artifact bằng định danh bất biến
+### 3.2. Binding evidence to artifacts with immutable identifiers
 
-Một manifest phát hành có thể ghi:
+A release manifest may record:
 
 ```yaml
 release:
@@ -148,144 +148,144 @@ decision:
   decided_at: "<timestamp>"
 ```
 
-Đây là mẫu minh họa; các giá trị trong ngoặc nhọn cần được thay bằng dữ liệu thực. Đối chiếu `artifact_digest` của manifest với artifact thực tế sắp deploy. Nếu môi trường đích dùng cấu hình runtime khác, phải kiểm tra cả cấu hình đó. Không giả định việc giữ nguyên image đồng nghĩa giữ nguyên mức an toàn.
+This is an illustrative template; bracketed placeholders must be replaced with real data. Reconcile the manifest's `artifact_digest` against the actual artifact about to deploy. If the target environment uses distinct runtime configuration, verify that too. Never assume keeping the same image preserves identical security.
 
-## 4. Xác định tiêu chí release gate theo rủi ro
+## 4. Defining risk-based release gate criteria
 
-Một chính sách tốt nên tách **điều kiện bắt buộc**, **điều kiện có thể xử lý theo rủi ro** và **tín hiệu để quan sát**.
+Good policy separates **mandatory conditions (hard gates)**, **risk-evaluated conditions**, and **informational signals**.
 
-### 4.1. Điều kiện bắt buộc (hard gate)
+### 4.1. Mandatory conditions (hard gates)
 
-Hard gate là yêu cầu không được vượt qua trong quy trình thông thường. Ví dụ minh họa:
+Hard gates cannot be bypassed under normal workflows. Illustrative examples:
 
-- Kiểm thử phân quyền theo tenant hoặc đối tượng có rủi ro cao phải đạt.
-- Không có secret đang hiệu lực bị lộ trong artifact.
-- Artifact production có nguồn gốc và tính toàn vẹn được xác minh theo chính sách.
-- Không còn cấu hình làm dữ liệu nhạy cảm bị public ngoài ý định.
-- Không có phát hiện được xác nhận có khả năng khai thác và rủi ro vượt ngưỡng không được phê duyệt.
-- Control ghi log hoặc kiểm soát truy cập bắt buộc của môi trường đích phải được xác minh.
-- Bằng chứng review thiết kế là bắt buộc nếu thay đổi trust boundary quan trọng.
+- High-risk tenant or object authorization tests must pass.
+- Zero active secrets exposed in artifacts.
+- Production artifacts carry verified origin and integrity per policy.
+- No misconfigurations exposing sensitive data publicly unintendedly.
+- No confirmed exploitable findings exceeding unapproved risk thresholds.
+- Mandatory logging or access controls in the target environment are verified.
+- Design review evidence is mandatory when major trust boundaries change.
 
-Không nên sao chép nguyên các tiêu chí này cho mọi hệ thống. Một hard gate phải có **căn cứ**, **điều kiện áp dụng**, **phương pháp kiểm tra** và **chủ sở hữu chính sách**.
+Never blindly copy these across all systems. Each hard gate requires **rationale**, **applicability conditions**, **verification methods**, and a **policy owner**.
 
-### 4.2. Điều kiện có thể đánh giá thêm (risk-based gate)
+### 4.2. Risk-evaluated conditions (risk-based gates)
 
-Không phải mọi finding có cùng mức ưu tiên. Ví dụ, một dependency có CVE mức cao nhưng không nằm trên đường thực thi, có control bù và đã xác minh phạm vi ảnh hưởng có thể cần xử lý khác với lỗi phân quyền trực tiếp để lộ dữ liệu production.
+Not every finding shares the same urgency. For example, a high-CVSS dependency CVE that is unreachable on active code paths, covered by verified compensating controls, and bounded in scope requires different treatment from an authorization flaw directly exposing production data.
 
-Các yếu tố đánh giá gồm:
+Assessment factors include:
 
-1. Mức ảnh hưởng tới bí mật, toàn vẹn, sẵn sàng và riêng tư.
-2. Mức phơi nhiễm: Internet-facing, nội bộ, chỉ quản trị hoặc môi trường cô lập.
-3. Khả năng khai thác trong cấu hình thực tế và sự tồn tại của exploit được biết.
-4. Tài sản, người dùng và dữ liệu bị ảnh hưởng.
-5. Control giảm thiểu, khả năng phát hiện và ứng cứu.
-6. Thời gian tồn tại của rủi ro và khả năng sửa trước hoặc sau phát hành.
-7. Nghĩa vụ pháp lý, hợp đồng và chính sách không thể bỏ qua.
+1. Impact on confidentiality, integrity, availability, and privacy.
+2. Exposure: internet-facing, internal, admin-only, or isolated environment.
+3. Exploitability in real configuration and existence of known exploits.
+4. Affected assets, users, and data.
+5. Mitigating controls, detection, and response capabilities.
+6. Risk duration and feasibility of fixing before versus after release.
+7. Non-waivable legal, contractual, and policy obligations.
 
-Một điểm số scanner tự nó chưa đủ cho quyết định. Gate có thể chuyển finding sang trạng thái cần người đánh giá có thẩm quyền xác minh và ký quyết định, thay vì tự cộng trừ điểm số rồi cho qua.
+A scanner score alone is insufficient for decisions. Gates can route findings to authorized reviewers for evaluation and sign-off rather than blindly summing scores to auto-pass.
 
-### 4.3. Tín hiệu quan sát (informational signal)
+### 4.3. Informational signals
 
-Một số chỉ số có thể dùng để theo dõi xu hướng mà chưa phải điều kiện chặn, chẳng hạn số cảnh báo ít nghiêm trọng đang mở, độ trễ scan, số dependency cần cập nhật hoặc thay đổi coverage.
+Certain indicators work better for trend tracking than blocking—such as open low-severity alerts, scan latency, outdated-dependency counts, or coverage deltas.
 
-Khi một chỉ số trở thành điều kiện gate, phải công khai ngưỡng, độ tin cậy dữ liệu và hậu quả khi vượt ngưỡng. Tránh để cùng một loại rủi ro bị xử lý tùy tiện giữa các nhóm.
+When promoting a signal to a gate rule, publish thresholds, data reliability expectations, and failure consequences. Avoid inconsistent handling of identical risks across teams.
 
-### 4.4. Ma trận tiêu chí minh họa
+### 4.4. Illustrative criteria matrix
 
-| Nhóm tiêu chí | Chính sách ví dụ cho production có dữ liệu nhạy cảm | Bằng chứng điển hình | Khi chưa đạt |
+| Criteria group | Example policy for sensitive-data production | Typical evidence | When unmet |
 | --- | --- | --- | --- |
-| Phân quyền | Test chéo tenant và kiểm tra quyền theo đối tượng phải đạt | Integration test, review code | `BLOCK` |
-| Secret | Không có secret đang hiệu lực bị lộ trong artifact hoặc log build | Secret scanning, xác minh thu hồi | `BLOCK` và thu hồi |
-| Vulnerability | Finding vượt ngưỡng rủi ro phải được khắc phục hoặc xử lý bằng quyết định hợp lệ | SCA/SAST/DAST, risk assessment, retest | `BLOCK` hoặc xem xét ngoại lệ đúng chính sách |
-| Threat modeling | Thay đổi trust boundary lớn cần được review | Threat model, quyết định kiến trúc | Giữ release để review |
-| Supply chain | Nguồn, artifact digest và chính sách build phù hợp | Provenance, attestation, build log | `BLOCK` khi không chứng minh được nguồn gốc |
-| Cấu hình production | Không mở dữ liệu nhạy cảm ra public; logging/control bắt buộc hoạt động | Policy-as-code, runtime config test | `BLOCK` |
-| Incident readiness | Các kịch bản quan trọng có đường thu hồi/rollback, phát hiện và vận hành | Runbook, alert test, restore exercise | Xử lý theo mức rủi ro và yêu cầu bắt buộc |
+| Authorization | Cross-tenant and object-level permission tests pass | Integration tests, code review | `BLOCK` |
+| Secrets | Zero active secrets in artifacts or build logs | Secret scanning, revocation confirmation | `BLOCK` and revoke |
+| Vulnerabilities | Above-threshold findings fixed or handled via valid decision | SCA/SAST/DAST, risk assessment, retest | `BLOCK` or review exception per policy |
+| Threat modeling | Major trust-boundary changes reviewed | Threat model, architectural decisions | Hold release for review |
+| Supply chain | Valid origin, artifact digest, and build policy | Provenance, attestations, build logs | `BLOCK` when origin unverified |
+| Production config | Sensitive data not exposed publicly; mandatory logging/controls active | Policy-as-code, runtime config tests | `BLOCK` |
+| Incident readiness | Critical scenarios have revocation/rollback, detection, and ops paths | Runbooks, alert tests, restore exercises | Handle per risk and mandatory rules |
 
-Một tổ chức cần thiết lập tiêu chí của riêng mình qua risk assessment, policy và nghĩa vụ cụ thể. Bảng trên là ví dụ phục vụ học tập, không phải chuẩn bắt buộc cho mọi môi trường.
+Each organization must establish its own criteria through risk assessments, policies, and obligations. This table is an educational example, not a universal mandate.
 
-## 5. Trạng thái quyết định và ý nghĩa vận hành
+## 5. Decision states and operational meaning
 
-Để tránh nhầm lẫn, nên tách **kết quả đánh giá kỹ thuật** khỏi **quyết định cho phép triển khai**.
+To prevent confusion, separate **technical assessment outcomes** from **deployment authorization decisions**.
 
-| Kết quả | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 | --- | --- | --- |
-| **PASS** | Các điều kiện áp dụng có bằng chứng hợp lệ và được đáp ứng | Có thể đi tiếp theo quy trình phê duyệt |
-| **BLOCK** | Một hoặc nhiều điều kiện bắt buộc không đạt hoặc bằng chứng không đủ | Giữ release, khắc phục hoặc bổ sung kiểm chứng |
-| **NEEDS_REVIEW** | Có finding/ngoại lệ cần người có thẩm quyền đánh giá | Chưa tự động triển khai; chờ quyết định |
-| **CONDITIONAL_APPROVAL** | Rủi ro được chấp nhận có điều kiện theo quy trình và phạm vi xác định | Chỉ phát hành khi đủ control bù, phạm vi, thời hạn và giám sát |
-| **REVOKED / EXPIRED** | Quyết định hoặc ngoại lệ không còn hiệu lực | Phải đánh giá lại trước khi tiếp tục |
+| **PASS** | Applicable conditions hold valid evidence and are satisfied | May proceed through approval workflow |
+| **BLOCK** | One or more mandatory conditions failed or lack sufficient evidence | Hold release, remediate, or add verification |
+| **NEEDS_REVIEW** | Findings/exceptions require authorized human evaluation | Do not auto-deploy; await decision |
+| **CONDITIONAL_APPROVAL** | Risk accepted conditionally per process within defined scope | Release only with compensating controls, scope, expiry, and monitoring |
+| **REVOKED / EXPIRED** | Decision or exception is no longer valid | Must reassess before proceeding |
 
-Một hệ thống có thể chọn tên trạng thái khác, nhưng cần ghi rõ semantics. Ví dụ, `CONDITIONAL_APPROVAL` không nên được báo thành “mọi control đều đạt”; báo cáo phải hiển thị các finding và rủi ro được chấp nhận.
+Systems may use different status names, provided semantics are unambiguous. For instance, `CONDITIONAL_APPROVAL` must never be reported as “all controls passed”; reports must keep open findings and accepted risks visible.
 
-### 5.1. Quy tắc khi thiếu bằng chứng: fail safely
+### 5.1. Missing-evidence rule: fail safely
 
-Nếu một điều kiện gate bắt buộc thiếu kết quả do scanner offline, evidence repository lỗi hoặc pipeline bị hủy, không nên tự động đánh dấu `PASS`. Thực hành có thể là:
+If a mandatory gate check lacks results because a scanner is offline, the evidence store errors, or a pipeline job cancels, never auto-mark `PASS`. Sound practices include:
 
-- Đánh dấu `BLOCK` hoặc `NEEDS_REVIEW` theo policy.
-- Phân biệt sự cố công cụ với lỗ hổng trong sản phẩm.
-- Yêu cầu chạy lại phép kiểm tra, dùng nguồn bằng chứng thay thế đã được chấp nhận hoặc tiến hành đánh giá có thẩm quyền.
-- Lưu lý do, người phê duyệt, phạm vi thay thế và quyết định.
+- Mark `BLOCK` or `NEEDS_REVIEW` per policy.
+- Distinguish tooling outages from product vulnerabilities.
+- Re-run checks, invoke approved fallback evidence sources, or escalate to authorized review.
+- Record justification, approver, fallback scope, and decision.
 
-“Fail closed” của một gate có thể làm chậm release, vì vậy cần thiết kế tính sẵn sàng của hệ thống đánh giá, cache bằng chứng có thời hạn, kênh dự phòng và quy trình khẩn cấp. Nhưng khắc phục sự cố của gate không đồng nghĩa với tắt hoàn toàn kiểm soát bảo mật.
+“Fail closed” gates can delay releases, so engineer high-availability gate evaluators, time-bound evidence caching, backup channels, and emergency procedures. Fixing gate availability never means disabling security controls altogether.
 
-## 6. Thiết kế gate theo Claim – Argument – Evidence
+## 6. Designing gates around Claim – Argument – Evidence
 
-Một release gate hỗ trợ security assurance khi quyết định có thể truy vết từ **khẳng định** đến **lập luận** và **bằng chứng**.
+A release gate supports security assurance when decisions trace from **claim** to **argument** and **evidence**.
 
-**Claim:** “Bản phát hành `release-42` của `document-api` đã thỏa các điều kiện bảo mật để triển khai production theo chính sách hiện hành, trong phạm vi và giả định được ghi nhận.”
+**Claim:** “Release `release-42` of `document-api` satisfies security conditions for production deployment under current policy, within documented scope and assumptions.”
 
-**Argument:** “Các rủi ro quan trọng đã được ánh xạ thành yêu cầu và control; các phép xác minh bắt buộc đã chạy trên đúng artifact và cấu hình; những phát hiện còn lại được phân tích và có quyết định theo thẩm quyền.”
+**Argument:** “Material risks map to requirements and controls; mandatory verifications executed against the exact artifact and configuration; remaining findings were analyzed and governed by authorized decisions.”
 
-**Evidence:** Kết quả test, review, scan, cấu hình, artifact digest, risk assessment, exception/approval và runtime readiness.
+**Evidence:** test results, reviews, scans, configurations, artifact digests, risk assessments, exceptions/approvals, and runtime readiness records.
 
-### 6.1. Truy vết từ rủi ro đến quyết định
+### 6.1. Tracing from risk to decision
 
-| Risk ID | Security requirement | Control | Bằng chứng | Gate decision |
+| Risk ID | Security requirement | Control | Evidence | Gate decision |
 | --- | --- | --- | --- | --- |
-| `R-01` Truy cập chéo tenant | `SR-01` kiểm tra quyền theo đối tượng | Server-side authorization, tenant scoping | `T-AUTH-01..06`, code review | Bắt buộc pass |
-| `R-02` Secret bị lộ | `SR-02` không xuất secret vào artifact và log | Secret manager, scan, log redaction | Build scan + secret inventory | Block nếu còn secret hiệu lực |
-| `R-03` Dependency dễ bị khai thác | `SR-03` xử lý rủi ro dependency theo policy | Pin/update, kiểm soát provenance | SCA, SBOM, triage, retest | Theo ngưỡng rủi ro |
-| `R-04` Cấu hình mở dữ liệu | `SR-04` storage và IAM theo phạm vi | Least privilege, storage policy | IaC scan + production policy check | Bắt buộc pass |
-| `R-05` Mất khả năng phát hiện | `SR-05` sự kiện quan trọng được ghi và cảnh báo | Audit log, telemetry, alerting | Event-to-alert exercise | Bắt buộc nếu là control trọng yếu |
+| `R-01` Cross-tenant access | `SR-01` object-level authorization | Server-side authz, tenant scoping | `T-AUTH-01..06`, code review | Mandatory pass |
+| `R-02` Exposed secrets | `SR-02` keep secrets out of artifacts/logs | Secret manager, scans, log redaction | Build scan + secret inventory | Block if active secret exists |
+| `R-03` Exploitable dependencies | `SR-03` treat dependency risks per policy | Pin/update, provenance controls | SCA, SBOM, triage, retest | Per risk threshold |
+| `R-04` Open data configs | `SR-04` scoped storage and IAM | Least privilege, storage policy | IaC scan + production policy check | Mandatory pass |
+| `R-05` Lost detection | `SR-05` key events logged and alerted | Audit logs, telemetry, alerting | Event-to-alert exercise | Mandatory if critical control |
 
-Khi release gate nhận một test pass, nó cần biết test nào xác minh yêu cầu nào. Một scanner báo 0 findings chưa thay thế được bằng chứng kiểm thử phân quyền nếu loại lỗi đó nằm ngoài khả năng scanner.
+When a gate receives a passing test, it must know which requirement that test verifies. Zero findings from a scanner never replace authorization test evidence when that flaw class lies outside scanner capabilities.
 
-### 6.2. Chất lượng bằng chứng trước khi ra quyết định
+### 6.2. Checking evidence quality before deciding
 
-Một kiểm tra chất lượng evidence có thể hỏi:
+An evidence quality check asks:
 
-- **Liên quan:** Bằng chứng có trả lời claim và risk scenario hay không?
-- **Độ bao phủ:** Các endpoint, vai trò, tenant và đường vận hành quan trọng có được xét không?
-- **Có thể truy vết:** Có commit, artifact digest, policy version, môi trường và timestamp không?
-- **Đáng tin cậy:** Kiểm thử chạy thật hay mock đã bỏ qua control? Công cụ có lỗi hoặc thiếu quyền không?
-- **Còn hiệu lực:** Có thay đổi source, dependency hoặc runtime config sau khi kiểm thử không?
-- **Độc lập phù hợp:** Rủi ro cao có review hoặc phương pháp xác minh bổ sung không?
-- **Có giới hạn rõ:** Có finding chưa xử lý hoặc phần chưa kiểm tra nào bị giấu không?
+- **Relevant:** does the evidence directly address the claim and risk scenario?
+- **Coverage:** are key endpoints, roles, tenants, and operational paths included?
+- **Traceable:** are commit, artifact digest, policy version, environment, and timestamp recorded?
+- **Reliable:** did tests run genuinely, or did mocks bypass controls? Did tools error or lack permissions?
+- **Current:** did source, dependencies, or runtime configs change after testing?
+- **Appropriate independence:** do high risks have reviews or supplemental verification?
+- **Explicit limitations:** are unresolved findings or untested areas kept visible rather than hidden?
 
-Gate có thể thực hiện các kiểm tra metadata tự động, còn tính phù hợp và đầy đủ về chuyên môn thường vẫn cần review cho những rủi ro quan trọng.
+Gates can automate metadata checks, while domain adequacy and completeness for high risks still typically require human review.
 
-## 7. Policy-as-code: biến tiêu chí thành quyết định có thể tái lập
+## 7. Policy-as-code: turning criteria into reproducible decisions
 
-**Policy-as-code** biểu diễn quy tắc dưới dạng dữ liệu hoặc mã, có version control, review và test. Nó giúp nhiều pipeline áp dụng tiêu chí nhất quán và lưu lại bản policy đã đưa ra quyết định.
+**Policy-as-code** expresses rules as version-controlled, reviewed, and tested data or code. It helps pipelines enforce criteria consistently and records the exact policy version behind each decision.
 
-Mô hình đơn giản:
+Simple model:
 
 ```mermaid
 flowchart LR
-    P["Policy được quản lý phiên bản"] --> E["Gate evaluator"]
-    R["Metadata release và artifact"] --> E
-    T["Test / scan / review"] --> E
-    X["Findings / ngoại lệ / approval"] --> E
-    C["Cấu hình môi trường đích"] --> E
+    P["Versioned policy"] --> E["Gate evaluator"]
+    R["Release & artifact metadata"] --> E
+    T["Tests / scans / reviews"] --> E
+    X["Findings / exceptions / approvals"] --> E
+    C["Target environment config"] --> E
     E --> D["PASS / BLOCK / NEEDS_REVIEW"]
     D --> A["Audit record"]
-    D --> F["Enforcement ở hệ thống triển khai"]
+    D --> F["Deployment system enforcement"]
 ```
 
-### 7.1. Định nghĩa policy ở mức mô tả
+### 7.1. Descriptive policy definition
 
-Ví dụ dưới đây chỉ minh họa cách cấu trúc một policy cho dịch vụ có dữ liệu nhạy cảm; không phải schema tiêu chuẩn hay cấu hình chạy trực tiếp của bất kỳ CI nào:
+The example below illustrates structuring a policy for a sensitive-data service; it is not a standard schema or directly runnable configuration for any specific CI tool:
 
 ```yaml
 policy_id: SEC-PROD-RELEASE
@@ -336,11 +336,11 @@ decision_record:
     - evaluated_at
 ```
 
-Trong hệ thống thực, từng `condition` phải có định nghĩa rõ, nguồn dữ liệu và test tương ứng. Chuỗi văn bản trong ví dụ chỉ là tên quy tắc, không tự tạo ra khả năng chặn triển khai.
+In real systems, each `condition` needs an exact definition, data source, and corresponding test. Descriptive labels alone do not create deployment-blocking capability.
 
-### 7.2. Minh họa quy tắc OPA/Rego
+### 7.2. Illustrative OPA/Rego rules
 
-Giả sử một gate evaluator nhận JSON đã được xác minh về release. Ví dụ Rego tối giản sau cho thấy nguyên tắc **không cho qua khi thiếu bằng chứng bắt buộc**. Quy tắc chỉ xét đường phát hành thông thường vào production; quy trình ngoại lệ phải được triển khai riêng và không thể sửa input tùy ý để lách điều kiện.
+Suppose a gate evaluator receives verified JSON describing a release. This minimal Rego example illustrates the **deny when mandatory evidence is missing** principle. It covers standard production releases only; exception workflows must be implemented separately without letting callers arbitrarily tamper with inputs to bypass rules.
 
 ```rego
 package release_gate
@@ -385,7 +385,7 @@ allow if {
 }
 ```
 
-Giả định evaluator nhận dữ liệu có cấu trúc:
+Assuming the evaluator receives structured input:
 
 ```json
 {
@@ -404,45 +404,45 @@ Giả định evaluator nhận dữ liệu có cấu trúc:
 }
 ```
 
-Kết quả `allow = true` trong ví dụ chỉ chứng minh **những điều kiện đã được mã hóa** đạt, với giả định các đầu vào đáng tin. Ứng dụng thực tế còn cần xác minh mã artifact, tính hiện hành của evidence, tính toàn vẹn của nguồn báo cáo, tính đúng đắn của bộ phân loại finding, quyền của caller, chính sách thay đổi và toàn bộ yêu cầu tổ chức. Đặc biệt, trường `unaccepted_critical_count` phải được tính từ nguồn findings đã được xác thực; không nhận nguyên số do developer tự khai.
+An `allow = true` output here proves only **the encoded conditions** hold, assuming trustworthy inputs. Real implementations must also verify artifact identity, evidence freshness, report integrity, finding classification accuracy, caller privileges, change policies, and full organizational requirements. Specifically, `unaccepted_critical_count` must come from an authenticated findings store—never directly from a developer-edited field.
 
-### 7.3. Kiểm thử chính gate
+### 7.3. Testing the gate itself
 
-Policy-as-code cũng là mã và có thể lỗi. Cần các bài kiểm thử cho gate, ví dụ:
+Policy-as-code is code and can have bugs. Write tests for the gate itself, such as:
 
-| Tình huống | Quyết định mong đợi |
+| Scenario | Expected decision |
 | --- | --- |
-| Đủ evidence đúng digest, các điều kiện bắt buộc đạt | `PASS` |
-| Không có kết quả test phân quyền do job bị skip | `BLOCK` |
-| Evidence thuộc commit cũ | `BLOCK` hoặc đánh giá lại theo policy |
-| Artifact digest sắp deploy khác digest đã kiểm chứng | `BLOCK` |
-| Finding trọng yếu chưa có đánh giá rủi ro | `BLOCK / NEEDS_REVIEW` |
-| Ngoại lệ hết hạn hoặc không đúng release | `BLOCK` |
-| Một người tự sửa policy để tắt gate | Thay đổi bị chặn hoặc cần review/phê duyệt độc lập |
-| Dịch vụ policy evaluator lỗi | Không cho phát hành qua đường thông thường; thực hiện quy trình sự cố được phê duyệt |
+| Complete evidence matching digest, mandatory checks pass | `PASS` |
+| Missing authorization test results due to skipped job | `BLOCK` |
+| Evidence belongs to an older commit | `BLOCK` or reassess per policy |
+| Target deploy artifact digest differs from verified digest | `BLOCK` |
+| Critical finding lacks risk assessment | `BLOCK / NEEDS_REVIEW` |
+| Exception expired or mismatched to release | `BLOCK` |
+| Someone edits policy to disable the gate | Change blocked or requires independent review/approval |
+| Policy evaluator service errors | Block normal release path; invoke approved incident process |
 
-Không chỉ test kết quả logic. Cần test cả **enforcement**: người triển khai có thể gọi API deploy trực tiếp để bỏ qua gate không? Một check chỉ hiển thị màu đỏ trong giao diện nhưng không chặn quyền triển khai chưa phải security gate có hiệu lực.
+Test not only policy logic, but also **enforcement**: can a deployer hit a deploy API directly to bypass the gate? A red check in the UI that does not block actual deployment authority is not an effective security gate.
 
-## 8. Cách tích hợp gate an toàn với CI/CD
+## 8. Integrating gates securely into CI/CD
 
-Một luồng triển khai thực tế có thể gồm các bước:
+A practical deployment flow may run:
 
-1. Lấy source từ nhánh bảo vệ sau review.
-2. Build trong runner được quản lý với danh tính và quyền phù hợp.
-3. Thu thập test, scan, review và artifact provenance.
-4. Đóng gói metadata và evidence tham chiếu.
-5. Đánh giá policy và findings theo risk register.
-6. Ghi quyết định bất biến hoặc có audit trail tin cậy.
-7. Cho phép deployment identity chỉ lấy artifact đã được phê duyệt.
-8. Xác minh cấu hình, monitoring và tiêu chí sau triển khai.
-9. Gắn kết quả thực tế vào hồ sơ release để đánh giá lại khi cần.
+1. Pull source from protected branches post-review.
+2. Build in managed runners with scoped identity and privileges.
+3. Collect tests, scans, reviews, and artifact provenance.
+4. Package metadata and evidence references.
+5. Evaluate policies and findings against the risk register.
+6. Record an immutable or audit-trailed decision.
+7. Authorize deployment identity to pull only approved artifacts.
+8. Verify runtime configs, monitoring, and post-deploy criteria.
+9. Attach live observations back to release records for reassessment when needed.
 
-**Điểm quan trọng:** bước số 7 phải thực thi quyết định thật, thường thông qua quyền của môi trường triển khai, hệ thống admission/deployment controller hoặc cơ chế phê duyệt được bảo vệ. Nếu một người có quyền triển khai trực tiếp bất kỳ artifact nào, gate trong CI có thể chỉ là thủ tục.
+**Crucial point:** step 7 must enforce the decision genuinely—typically via deployment environment credentials, admission/deploy controllers, or protected approval workflows. If someone can directly deploy arbitrary artifacts, the CI gate is merely ceremonial.
 
-### 8.1. Pseudo-pipeline minh họa
+### 8.1. Illustrative pseudo-pipeline
 
 ```yaml
-# Mô hình logic, không phải cú pháp của một sản phẩm CI cụ thể.
+# Logical model, not syntax for any specific CI product.
 pipeline:
   - name: build
     output: [artifact_digest, source_commit, build_id]
@@ -484,43 +484,43 @@ pipeline:
       - rollout_security_signals
 ```
 
-Ví dụ tập trung vào quan hệ phụ thuộc. Khi triển khai thật, cần cấu hình permission của runner, lưu trữ secret, môi trường, artifact registry và deploy controller theo công cụ được sử dụng.
+This focuses on dependency ordering. Real deployments must configure runner permissions, secret stores, environments, artifact registries, and deploy controllers specific to the platform.
 
-### 8.2. Bảo vệ chính release gate
+### 8.2. Protecting the release gate itself
 
-Gate có thể bị vô hiệu nếu kẻ tấn công hoặc một vai trò nội bộ sửa cấu hình, làm giả báo cáo hoặc cấp quyền triển khai trực tiếp. Những rủi ro cần kiểm soát:
+Gates fail if attackers or insiders alter configs, forge reports, or grant direct deployment rights. Risks to control:
 
-- **Policy tampering:** ai được sửa policy, có review và lịch sử thay đổi không?
-- **Workflow bypass:** có nhánh, tag, manual job hoặc API deploy đi vòng gate không?
-- **Artifact substitution:** artifact được triển khai có khớp digest đã phê duyệt không?
-- **Evidence tampering:** báo cáo có thể bị chỉnh sửa, ghi đè hoặc dùng lại cho release khác không?
-- **Untrusted build:** code từ fork hoặc PR không tin cậy có đọc secret và token deploy không?
-- **Privilege escalation:** CI identity có quyền thay IAM, tắt logging, cấp quyền production hay tự phê duyệt release không?
-- **Stale approval:** approval cũ có thể áp dụng cho release mới hoặc môi trường khác không?
-- **Policy drift:** quy tắc được kiểm tra trong CI có khớp enforcement ở deployment không?
+- **Policy tampering:** who can edit policies; are reviews and audit trails enforced?
+- **Workflow bypass:** can branches, tags, manual jobs, or deploy APIs skip the gate?
+- **Artifact substitution:** does the deployed artifact match the approved digest?
+- **Evidence tampering:** can reports be altered, overwritten, or replayed across releases?
+- **Untrusted builds:** can code from forks or untrusted PRs read secrets and deploy tokens?
+- **Privilege escalation:** can CI identities alter IAM, disable logging, grant production rights, or self-approve releases?
+- **Stale approvals:** can old approvals apply to new releases or different environments?
+- **Policy drift:** do CI-checked rules match enforcement at deployment?
 
-Biện pháp tương ứng gồm branch protection, review độc lập cho workflow nhạy cảm, danh tính ngắn hạn, phân tách quyền build và deploy, ký/kiểm tra provenance khi phù hợp, artifact immutable, quản lý policy version, log quyết định và kiểm tra bypass định kỳ.
+Countermeasures include branch protection, independent reviews on sensitive workflows, short-lived identities, build/deploy privilege separation, provenance signing/verification where appropriate, immutable artifacts, versioned policies, decision logging, and periodic bypass audits.
 
-## 9. Ngoại lệ và chấp nhận rủi ro: kiểm soát, không xóa dấu vết
+## 9. Exceptions and risk acceptance: govern, never erase traces
 
-Không phải mọi phát hiện đều có thể sửa trước ngày phát hành. Ví dụ, một dependency có lỗi mức cao nhưng không nằm trên đường chạy đang sử dụng, hoặc môi trường cần triển khai gấp bản vá khác khi công cụ scan tạm thời gặp sự cố. Tổ chức có thể có quy trình ngoại lệ, nhưng phải phân biệt **chấp nhận rủi ro** với **xác nhận control đã đạt**.
+Not every finding can be fixed before release day. For example, a high-severity dependency flaw may be unreachable on active paths, or an environment may need an urgent patch while a scanner suffers an outage. Organizations may maintain an exception process, while distinguishing **risk acceptance** from **confirming a control passes**.
 
-### 9.1. Điều kiện tối thiểu của ngoại lệ
+### 9.1. Minimum conditions for an exception
 
-Một ngoại lệ hợp lệ nên có:
+A valid exception should specify:
 
-- **Phát hiện và phạm vi:** finding ID, service, release/artifact, môi trường, tài sản liên quan.
-- **Phân tích tác động:** kịch bản khai thác, mức phơi nhiễm, hậu quả và độ tin cậy của nhận định.
-- **Lý do không thể xử lý ngay:** phụ thuộc kỹ thuật, yêu cầu khẩn cấp hoặc kế hoạch sửa.
-- **Biện pháp giảm thiểu:** giới hạn chức năng, rule mạng, bổ sung giám sát, vô hiệu hóa đường truy cập.
-- **Chủ sở hữu và thẩm quyền phê duyệt:** không để người tạo phát hiện tự ký chấp thuận khi vượt quyền hạn.
-- **Thời hạn:** ngày hết hiệu lực, sự kiện kích hoạt xem xét lại và mốc khắc phục.
-- **Bằng chứng:** review, các phép kiểm tra thay thế hoặc kiểm chứng control bù.
-- **Thông tin hiển thị trên release:** phát hành có điều kiện, còn finding nào, trạng thái xử lý ra sao.
+- **Finding and scope:** finding ID, service, release/artifact, environment, affected assets.
+- **Impact analysis:** exploit scenario, exposure, consequences, and confidence level.
+- **Why immediate remediation is blocked:** technical dependencies, urgency, or remediation plan.
+- **Compensating controls:** feature limits, network rules, heightened monitoring, disabled access paths.
+- **Owner and approval authority:** never let finding authors self-approve beyond their authority.
+- **Expiration:** expiry date, reassessment triggers, and remediation milestones.
+- **Evidence:** reviews, alternative checks, or compensating-control verification.
+- **Release visibility:** release marked conditional, listing open findings and treatment status.
 
-Một ngoại lệ chỉ áp dụng cho phạm vi được ghi. Không nên tự mở rộng sang release, dịch vụ hoặc môi trường khác.
+An exception applies strictly to its documented scope. Never auto-extend it across other releases, services, or environments.
 
-### 9.2. Ví dụ bản ghi ngoại lệ
+### 9.2. Example exception record
 
 ```yaml
 exception:
@@ -529,8 +529,8 @@ exception:
   service: "document-api"
   release_id: "<release-id>"
   target_environment: "production"
-  risk_statement: "<mô tả tác động và khả năng khai thác>"
-  mitigation: "<control bù đã được xác minh>"
+  risk_statement: "<impact and exploitability description>"
+  mitigation: "<verified compensating control>"
   remediation_owner: "<team-or-person>"
   remediation_due: "<date>"
   approved_by: "<authorized-risk-owner>"
@@ -546,88 +546,88 @@ exception:
   status: "conditionally-approved"
 ```
 
-Nếu hết hạn mà chưa khắc phục hoặc đánh giá lại, gate phải từ chối dựa vào ngoại lệ đó. Việc gia hạn cần quyết định mới, không tự động gia hạn vì release cũ đã chạy ổn.
+Once expired without remediation or re-evaluation, the gate must deny based on that exception. Renewals require a fresh decision—never auto-renew simply because an earlier release ran smoothly.
 
-### 9.3. Điều gì không nên làm?
+### 9.3. What must never be done
 
-Không sửa mức severity trong báo cáo gốc chỉ để được qua gate. Không xóa finding khỏi tập dữ liệu. Không biến scan timeout thành `PASS`. Không dùng tài khoản admin chung để ép pipeline deploy mà không có hồ sơ. Không coi một phê duyệt không có phạm vi và thời hạn là quyền bỏ qua gate vô điều kiện.
+Never downgrade severities in original reports just to clear a gate. Never delete findings from records. Never convert scan timeouts into `PASS`. Never use shared admin accounts to force pipeline deploys unrecorded. Never treat an unbounded, timeless approval as permanent gate immunity.
 
-Có thể triage finding là false positive hoặc không áp dụng, nhưng cần lưu căn cứ và người xác nhận. Trạng thái finding phải giữ được khả năng audit.
+Findings may be triaged as false positive or not applicable, provided rationale and verifier are retained. Finding histories must remain auditable.
 
-## 10. Release khẩn cấp và hotfix
+## 10. Emergency releases and hotfixes
 
-Đôi khi việc trì hoãn release cũng gây rủi ro: một lỗ hổng đang bị khai thác cần vá gấp hoặc sự cố production cần sửa ngay. Secure SDLC nên chuẩn bị **luồng phát hành khẩn cấp** trước khi khẩn cấp xảy ra.
+Sometimes delaying a release creates risk too: an actively exploited vulnerability demands immediate patching, or a production outage needs urgent repair. Secure SDLC should define an **emergency release flow** before emergencies hit.
 
-Quy trình khẩn cấp có thể rút ngắn thời gian và ưu tiên các bước cốt lõi, nhưng vẫn phải:
+Emergency workflows can compress timelines and prioritize core checks, while still requiring:
 
-1. Xác định lý do khẩn cấp và tác động nếu trì hoãn.
-2. Giới hạn phạm vi thay đổi: sửa đúng lỗi, tránh gộp tính năng không liên quan.
-3. Bảo vệ danh tính và quyền deploy; có ít nhất mức kiểm tra tối thiểu cần thiết.
-4. Chạy kiểm thử rủi ro trọng yếu và xác minh artifact, nếu có thể.
-5. Ghi ai phê duyệt, điều kiện và rủi ro còn lại.
-6. Có cách giám sát sát sao, dừng rollout và phục hồi khi xảy ra vấn đề.
-7. Hoàn thiện review, kiểm chứng bổ sung và post-release assessment trong thời hạn đã định.
+1. Stating the emergency justification and delay impact.
+2. Bounding change scope: fix the defect only; never bundle unrelated features.
+3. Protecting deploy identities and privileges; running at least minimum essential checks.
+4. Running critical risk tests and verifying the artifact where feasible.
+5. Recording who approved, conditions, and residual risk.
+6. Providing close monitoring, rollout halts, and recovery paths.
+7. Completing full reviews, supplemental verification, and post-release assessments within a defined deadline.
 
-Ví dụ, bản vá cho đường API bị khai thác cần ưu tiên test tái hiện lỗi và regression test quyền. Việc bỏ bớt các kiểm tra không liên quan đến lỗi có thể được xem xét theo policy khẩn cấp, nhưng một bản vá không vượt qua được test tái hiện lỗi thì không có bằng chứng đã khắc phục rủi ro chính.
+For instance, patching an exploited API path prioritizes reproducing the exploit and authorization regression tests. Skipping unrelated checks may be allowed under emergency policy, yet a patch failing the exploit reproduction test lacks evidence that it fixed the primary risk.
 
-### 10.1. Emergency path cũng cần gate riêng
+### 10.1. Emergency paths need gates too
 
-Một nhánh `emergency=true` mà ai cũng tự bật sẽ trở thành bypass vĩnh viễn. Thay vào đó, luồng khẩn cấp cần identity và approver đã quy định, hạn hiệu lực ngắn, scope cụ thể, audit trail độc lập và review sau sự kiện.
+An `emergency=true` flag anyone can flip becomes a permanent bypass. Instead, emergency flows require designated identities and approvers, short expirations, explicit scope, independent audit trails, and post-incident reviews.
 
-Trong trường hợp dịch vụ gate gặp sự cố, tổ chức có thể có phương án đánh giá thủ công với bằng chứng thay thế và nhiều bên có thẩm quyền. Điều đó cần được định nghĩa trước, kiểm tra định kỳ và theo dõi như một ngoại lệ.
+If the gate evaluator itself goes down, organizations may define a manual review fallback with alternative evidence and multi-party sign-off—predefined, periodically rehearsed, and tracked as an exception.
 
-## 11. Ví dụ xuyên suốt: Release gate cho API đa tenant
+## 11. End-to-end example: release gate for a multi-tenant API
 
-Giả sử hệ thống `document-api` hỗ trợ hai loại yêu cầu: xem tài liệu và xuất dữ liệu theo lô. Bản phát hành `v2.7` có thay đổi authorization, cập nhật thư viện và bổ sung đường tải file.
+Suppose `document-api` supports document viewing and batch data export. Release `v2.7` introduces authorization changes, library updates, and a new file download path.
 
-### 11.1. Mục tiêu và phạm vi
+### 11.1. Objectives and scope
 
 **Security objectives:**
 
-- Người dùng tenant B không đọc hoặc xuất dữ liệu tenant A.
-- Không triển khai artifact không xác định được nguồn và phiên bản.
-- Không để secret đang hiệu lực trong image hoặc log build.
-- Các finding vượt ngưỡng rủi ro phải được xử lý trước production.
-- Audit trail cho các thao tác đọc/xuất nhạy cảm phải hoạt động.
+- Tenant B users cannot read or export tenant A data.
+- Never deploy artifacts of unverified origin and version.
+- Zero active secrets in images or build logs.
+- Above-threshold findings treated prior to production.
+- Audit trails for sensitive read/export actions function properly.
 
-**Phạm vi:** `document-api v2.7`, API đọc/xuất, worker export, object storage, policy production và artifact container có digest xác định.
+**Scope:** `document-api v2.7`, read/export APIs, export worker, object storage, production policies, and container artifact with verified digest.
 
-### 11.2. Điều kiện chấp nhận
+### 11.2. Acceptance conditions
 
-| Gate ID | Tiêu chí | Bằng chứng mong đợi |
+| Gate ID | Criteria | Expected evidence |
 | --- | --- | --- |
-| `G-01` | Negative test đọc chéo tenant đạt trên API và worker | Test run liên kết đúng commit |
-| `G-02` | URL tải được giới hạn quyền/phạm vi/thời hạn theo thiết kế | API test và review config |
-| `G-03` | Artifact đã kiểm thử khớp artifact deploy | Image digest và provenance |
-| `G-04` | Scan secret chạy và mọi lộ lọt hiệu lực được xử lý | Scan result và ticket thu hồi |
-| `G-05` | Finding vượt ngưỡng có trạng thái/ngoại lệ đúng policy | Finding register, risk decision |
-| `G-06` | Production storage, IAM, logging được kiểm tra | Policy check và runtime config review |
+| `G-01` | Cross-tenant negative tests pass on API and worker | Commit-bound test run |
+| `G-02` | Download URLs constrain permissions/scope/duration per design | API tests and config review |
+| `G-03` | Tested artifact matches deployed artifact | Image digest and provenance |
+| `G-04` | Secret scans ran and active exposures handled | Scan results and revocation tickets |
+| `G-05` | Above-threshold findings carry compliant status/exceptions | Finding register, risk decisions |
+| `G-06` | Production storage, IAM, and logging verified | Policy checks and runtime config review |
 
-### 11.3. Ba tình huống ra quyết định
+### 11.3. Three decision scenarios
 
-**Tình huống A — chặn:**
+**Scenario A — block:**
 
-- `G-01` thất bại: worker export lấy được tài liệu tenant khác.
-- `G-03` và `G-04` đạt.
+- `G-01` fails: the export worker retrieves another tenant's documents.
+- `G-03` and `G-04` pass.
 
-**Quyết định:** `BLOCK`. Lý do là yêu cầu bí mật dữ liệu trọng yếu không đạt; các scan khác đạt không làm giảm rủi ro trực tiếp này. Nhóm sửa phân quyền trong worker, kiểm tra các đường export tương tự và chạy lại test trên artifact mới.
+**Decision:** `BLOCK`. Critical data-confidentiality requirement failed; passing other scans does not mitigate this direct exposure. The team fixes worker authorization, checks sibling export paths, and retests on a new artifact.
 
-**Tình huống B — chưa đủ thông tin:**
+**Scenario B — insufficient evidence:**
 
-- Test phân quyền đạt.
-- Job đánh giá IAM production gặp lỗi và không trả bằng chứng cho `G-06`.
+- Authorization tests pass.
+- Production IAM evaluation job errors out and returns no evidence for `G-06`.
 
-**Quyết định:** `BLOCK` hoặc `NEEDS_REVIEW` theo policy, chưa tự động triển khai. Nhóm sửa lỗi kiểm chứng hoặc thu thập bằng chứng thay thế được chấp thuận, ghi phạm vi và quyết định.
+**Decision:** `BLOCK` or `NEEDS_REVIEW` per policy; no auto-deployment. The team fixes the verification job or gathers approved fallback evidence, recording scope and decision.
 
-**Tình huống C — chấp thuận có điều kiện:**
+**Scenario C — conditional approval:**
 
-- Các điều kiện bắt buộc được xác minh.
-- SCA phát hiện dependency có CVE đang được phân tích; nhóm chứng minh đường dễ bị khai thác không thể tiếp cận trong cấu hình hiện hành, có bằng chứng review, control bù và kế hoạch cập nhật.
-- Risk owner có thẩm quyền chấp nhận rủi ro trong thời hạn cụ thể.
+- Mandatory conditions are verified.
+- SCA detects a dependency CVE under analysis; the team provides evidence that the vulnerable path is unreachable in current configuration, with review evidence, compensating controls, and an upgrade plan.
+- The authorized risk owner accepts residual risk for a fixed duration.
 
-**Quyết định:** `CONDITIONAL_APPROVAL` nếu chính sách cho phép. Finding vẫn hiển thị; gate gắn ngoại lệ với đúng artifact, môi trường và thời hạn. Nếu thư viện xuất hiện đường khai thác mới hoặc cấu hình thay đổi, quyết định cần được xem xét lại.
+**Decision:** `CONDITIONAL_APPROVAL` if policy permits. The finding stays visible; the gate binds the exception to the specific artifact, environment, and expiration. If a new exploit path emerges or configuration shifts, the decision must be revisited.
 
-### 11.4. Biên bản quyết định có thể kiểm tra
+### 11.4. Auditable decision record
 
 ```yaml
 decision_id: "GATE-<release-id>"
@@ -656,137 +656,137 @@ decision_owner: "<authorized-owner-or-service>"
 evaluated_at: "<timestamp>"
 ```
 
-Ghi nhận cả kết quả bất lợi và phần chưa kiểm tra; nếu một endpoint export chưa nằm trong phạm vi, không được tuyên bố toàn bộ chức năng export đã được xác minh.
+Record both adverse outcomes and untested areas; if an export endpoint lies outside scope, never claim all export functionality was verified.
 
-## 12. Phát hành thành công chưa đủ: gate sau triển khai
+## 12. Passing release is not enough: post-deployment gates
 
-Một release đi qua pre-production gate có thể gặp rủi ro runtime: logging không chạy, sự kiện bất thường chỉ xuất hiện khi có người dùng thật, hoặc cấu hình của một vùng cloud khác staging. Vì thế cần bổ sung kiểm chứng sau deploy.
+A release clearing pre-production gates can still hit runtime risks: logging fails to ship, anomalies emerge only under real traffic, or one cloud region's config differs from staging. Add post-deploy verification.
 
-### 12.1. Tín hiệu sau triển khai
+### 12.1. Post-deployment signals
 
-- Audit log và alert pipeline có đang hoạt động không?
-- Có tăng đột biến các yêu cầu bị từ chối hoặc truy cập tài nguyên trái quyền không?
-- Token, IAM, storage và network policy có đúng phạm vi đã phê duyệt không?
-- Có hành vi xuất dữ liệu bất thường hoặc lượng tải vượt dự kiến không?
-- Có thay đổi hệ thống ngoài manifest release không?
-- Có thể giới hạn chức năng, dừng rollout, thu hồi quyền hoặc phục hồi khi cần không?
+- Are audit log and alert pipelines operating?
+- Are denied requests or unauthorized resource access attempts spiking?
+- Do tokens, IAM, storage, and network policies match approved scope?
+- Are anomalous data exports or unexpected loads occurring?
+- Did system changes happen outside the release manifest?
+- Can features be throttled, rollouts halted, permissions revoked, or recovery triggered if needed?
 
-Một canary gate có thể tạm dừng tăng lưu lượng khi một tín hiệu vượt ngưỡng; nhưng các chỉ số cần được diễn giải trong ngữ cảnh và có người chịu trách nhiệm xử lý cảnh báo.
+Canary gates can pause traffic expansion when signals cross thresholds; however, metrics need contextual interpretation and accountable alert responders.
 
-### 12.2. Rollback không phải lúc nào cũng an toàn
+### 12.2. Rollback is not always safe
 
-Nếu phiên bản trước chứa lỗ hổng đã bị khai thác, tự động rollback về bản đó có thể tái mở lỗ hổng. Quy trình ứng cứu cần cân nhắc phương án dừng chức năng, giới hạn lưu lượng, triển khai bản vá khác hoặc quay về bản ổn định đã được đánh giá. Migration dữ liệu không tương thích cũng có thể khiến rollback gây mất toàn vẹn.
+If the prior version held an exploited flaw, automatically rolling back reopens the vulnerability. Incident response should weigh disabling features, throttling traffic, deploying a forward patch, or reverting to an assessed safe version. Incompatible data migrations can also cause rollbacks to corrupt integrity.
 
-Do đó, release gate và post-release gate cần kết nối với **runbook phục hồi và quản lý rủi ro**, không chỉ một nút “rollback”.
+Therefore, release gates and post-release gates must tie into **recovery and risk-management runbooks**, not merely a single “rollback” button.
 
-## 13. Đánh giá hiệu quả gate bằng chỉ số phù hợp
+## 13. Measuring gate effectiveness with right metrics
 
-Mục tiêu của gate là giúp quyết định đúng và có thể kiểm chứng, không phải tối đa hóa số lần chặn release.
+The goal of gates is accurate, verifiable decisions—not maximizing blocked releases.
 
-| Chỉ số | Câu hỏi hỗ trợ | Lưu ý khi diễn giải |
+| Metric | Supporting question | Interpretation notes |
 | --- | --- | --- |
-| **Gate coverage** | Tỷ lệ đường phát hành production thực sự đi qua gate là bao nhiêu? | Phải tính cả manual deploy, hotfix và các hệ thống phụ |
-| **Evidence freshness** | Bao nhiêu quyết định dùng evidence đúng commit, artifact và cấu hình? | Mẫu số là các quyết định cần bằng chứng |
-| **Critical risk escape** | Có bao nhiêu lỗi trọng yếu lọt qua gate và bị phát hiện sau release? | Phân tích root cause; không chỉ tính số |
-| **Time to triage** | Mất bao lâu để đánh giá finding ảnh hưởng release? | Phân biệt thời gian công cụ lỗi và thời gian review |
-| **False positive / noise** | Gate chặn bao nhiêu lần do tín hiệu sai hoặc policy quá rộng? | Giảm nhiễu không được đánh đổi với việc bỏ qua rủi ro thật |
-| **Exception debt** | Bao nhiêu ngoại lệ còn hiệu lực, sắp hết hạn hoặc quá hạn? | Theo dõi tác động, owner, rủi ro và kế hoạch sửa |
-| **Unauthorized bypass** | Có đường triển khai không được kiểm soát hoặc việc sửa policy trái phép không? | Đây là dấu hiệu quan trọng về hiệu lực gate |
-| **Post-release incidents** | Sự cố sau phát hành có liên quan đến control đã đánh giá không? | Kết hợp điều tra phạm vi và năng lực phát hiện |
+| **Gate coverage** | What % of production release paths actually traverse the gate? | Must count manual deploys, hotfixes, and secondary paths |
+| **Evidence freshness** | How many decisions used commit-, artifact-, and config-matched evidence? | Denominator is all decisions requiring evidence |
+| **Critical risk escape** | How many critical flaws slipped past gates and surfaced post-release? | Analyze root causes; do not count numbers alone |
+| **Time to triage** | How long does evaluating release-impacting findings take? | Separate tool-error delays from human review time |
+| **False positive / noise** | How often do false signals or overly broad rules block releases? | Cutting noise must not compromise catching real risks |
+| **Exception debt** | How many exceptions are active, expiring soon, or overdue? | Track impact, owners, risk, and fix plans |
+| **Unauthorized bypass** | Are uncontrolled deploy paths or unauthorized policy edits occurring? | Crucial indicator of real gate effectiveness |
+| **Post-release incidents** | Do post-release incidents involve previously assessed controls? | Combine scope investigation and detection capability |
 
-Ví dụ, “95% release gate PASS” không thể hiện chương trình bảo mật tốt nếu 5% còn lại chứa toàn bộ hệ thống quan trọng, hoặc gate không kiểm tra các rủi ro chính. “Thời gian qua gate giảm” cũng có thể là do cải thiện tự động hóa hoặc do tắt bớt kiểm tra. Phải đọc chỉ số cùng độ bao phủ và chất lượng bằng chứng.
+For example, “95% release gates PASS” does not show strong security if the remaining 5% hold all critical systems, or if gates miss primary risks. Faster gate transit time can stem from better automation or from turning checks off. Read metrics alongside coverage and evidence quality.
 
-## 14. Các lỗi thiết kế gate thường gặp
+## 14. Common gate design mistakes
 
-| Sai lầm | Hệ quả | Cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ dùng severity từ scanner để chặn | Bỏ qua ngữ cảnh khai thác, lỗ hổng logic và nghĩa vụ bắt buộc | Kết hợp risk assessment, test theo yêu cầu và tiêu chí policy |
-| Bằng chứng không gắn artifact | Test pass của commit khác được dùng để phê duyệt | Bắt buộc commit/build/digest/config matching |
-| Thiếu scan bị coi như 0 findings | Release không có kiểm chứng vẫn được qua | Phân biệt `NOT_RUN`, `ERROR`, `UNKNOWN` với `PASS` |
-| Gate chỉ là nhãn CI, không kiểm soát quyền deploy | Có thể phát hành qua API hoặc tài khoản khác | Enforcement ở deployment boundary |
-| Ai cũng sửa được policy hoặc workflow | Gate dễ bị bypass | Branch protection, review, separation of duties |
-| Exception tồn tại vô hạn | Rủi ro không bao giờ được khắc phục | Hạn hiệu lực, owner, trigger review và theo dõi ngoại lệ |
-| Chặn mọi finding bất kể tác động | Tăng false positive và khuyến khích né kiểm soát | Policy theo rủi ro, có quy trình triage minh bạch |
-| Chỉ có gate trước phát hành | Bỏ sót drift và rủi ro sau deploy | Runtime verification, canary và phản hồi vào SDLC |
-| Audit trail chỉ ghi “approved” | Không giải thích được vì sao quyết định hợp lý | Lưu policy version, evidence, findings và rationale |
-| Bỏ qua CI/CD supply chain | Kẻ tấn công có thể thay artifact hoặc báo cáo | Bảo vệ runner, token, provenance và audit |
-| Tự động rollback về bản cũ thiếu kiểm soát | Có thể tái triển khai lỗ hổng hoặc làm sai dữ liệu | Runbook theo rủi ro, kiểm tra compatibility và bản dự phòng an toàn |
+| Blocking solely on scanner severity | Misses exploit context, logic flaws, and mandatory obligations | Combine risk assessments, requirement tests, and policy rules |
+| Evidence unbound to artifact | Passing tests from another commit approve release | Mandate commit/build/digest/config matching |
+| Missing scans treated as 0 findings | Unverified releases slip through | Distinguish `NOT_RUN`, `ERROR`, `UNKNOWN` from `PASS` |
+| Gate is only a CI label without deploy control | Deployable directly via API or alternate accounts | Enforce at deployment boundary |
+| Anyone can edit policy or workflow | Easy gate bypass | Branch protection, reviews, separation of duties |
+| Perpetual exceptions | Risks never remediated | Expirations, owners, review triggers, and tracking |
+| Blocking every finding regardless of impact | Inflates noise and encourages workarounds | Risk-based policy with transparent triage |
+| Pre-release gate only | Misses drift and post-deploy risks | Runtime verification, canaries, and SDLC feedback |
+| Audit trail says only “approved” | Cannot justify why the decision made sense | Retain policy version, evidence, findings, and rationale |
+| Ignoring CI/CD supply chain | Attackers swap artifacts or tamper with reports | Protect runners, tokens, provenance, and audits |
+| Uncontrolled auto-rollback to old versions | Reintroduces flaws or corrupts data | Risk-based runbooks, compatibility checks, safe fallbacks |
 
-## 15. Từng bước triển khai release gate trong tổ chức
+## 15. Step-by-step release gate rollout
 
-### Bước 1: Chọn phạm vi thí điểm
+### Step 1: Pick a pilot scope
 
-Bắt đầu với một dịch vụ và luồng production rõ ràng, ưu tiên hệ thống có tài sản nhạy cảm và pipeline tương đối ổn định. Liệt kê mọi cách triển khai hiện có, kể cả manual deploy và hotfix.
+Start with one service and clear production path, prioritizing sensitive assets and stable pipelines. Inventory all existing deployment paths, including manual deploys and hotfixes.
 
-### Bước 2: Xác định các yêu cầu không thể bỏ qua
+### Step 2: Define non-negotiable criteria
 
-Chọn một số tiêu chí phản ánh rủi ro chính, ví dụ authorization test, secret exposure, artifact identity và runtime config. Mỗi tiêu chí phải có owner và nguồn bằng chứng.
+Select criteria reflecting primary risks—such as authorization tests, secret exposure, artifact identity, and runtime configs. Each criterion needs an owner and evidence source.
 
-### Bước 3: Chuẩn hóa evidence manifest
+### Step 3: Standardize the evidence manifest
 
-Gắn kết quả test, finding và review vào commit/build/digest và môi trường. Đặt tên trạng thái `PASS`, `FAIL`, `UNKNOWN` thống nhất giữa các công cụ.
+Bind test results, findings, and reviews to commit/build/digest and environment. Standardize `PASS`, `FAIL`, `UNKNOWN` statuses across tools.
 
-### Bước 4: Viết policy, phân quyền và thử trên dữ liệu lịch sử
+### Step 4: Author policies, assign permissions, and dry-run on historical data
 
-Đánh giá policy trên các release trước để xem nó sẽ chặn hay cho qua những tình huống nào. Điều chỉnh false positive có căn cứ mà không bỏ yêu cầu rủi ro cao. Test cả các trường hợp thiếu evidence, report lỗi và policy bị sửa.
+Test policies against past releases to see what would block or pass. Tune justified false positives without dropping high-risk requirements. Test missing evidence, tool errors, and policy edits too.
 
-### Bước 5: Triển khai chế độ quan sát rồi chuyển sang enforcement
+### Step 5: Start in observation mode, then move to enforcement
 
-Có thể chạy gate ở chế độ **advisory** trong một khoảng được xác định để kiểm tra chất lượng dữ liệu và tác động quy trình. Khi policy đủ tin cậy, đặt enforcement tại ranh giới triển khai. Ghi rõ giai đoạn chuyển đổi và không gọi advisory mode là cơ chế chặn thực sự.
+Run the gate in **advisory** mode for a defined window to verify data quality and workflow impact. Once policies prove reliable, enable enforcement at the deployment boundary. Document the transition and never label advisory mode as true blocking.
 
-### Bước 6: Thiết lập luồng ngoại lệ và khẩn cấp
+### Step 6: Establish exception and emergency workflows
 
-Quy định ai được phê duyệt, trong điều kiện nào, cần evidence và control bù gì, hạn hiệu lực bao lâu, người nào kiểm tra sau phát hành. Diễn tập để bảo đảm khi có sự cố mọi người không phải ứng biến bằng cách tắt gate.
+Define approvers, conditions, needed fallback evidence/controls, expirations, and post-release review ownership. Rehearse drills so teams never improvise by disabling gates during crises.
 
-### Bước 7: Đánh giá liên tục
+### Step 7: Evaluate continuously
 
-Theo dõi incident, bypass, exception debt, evidence freshness và false positive; định kỳ cập nhật policy khi threat model, dependency, kiến trúc hoặc nghĩa vụ thay đổi.
+Monitor incidents, bypasses, exception debt, evidence freshness, and false positives; update policies periodically as threat models, dependencies, architecture, or obligations change.
 
-## 16. Checklist thực hành
+## 16. Practical checklist
 
-Trước khi cho phép một bản phát hành đi qua security release gate, người đánh giá có thể hỏi:
+Before allowing a release through a security release gate, ask:
 
-- [ ] Có xác định rõ release ID, commit, artifact digest và môi trường đích chưa?
-- [ ] Chính sách được áp dụng có phiên bản và có phê duyệt thay đổi phù hợp chưa?
-- [ ] Những thay đổi nhạy cảm có review kiến trúc/threat model cần thiết chưa?
-- [ ] Các yêu cầu bảo mật trọng yếu có phép kiểm thử phù hợp, gồm negative test chưa?
-- [ ] Có kiểm tra secret, dependency, cấu hình và supply chain ở mức yêu cầu chưa?
-- [ ] Các bài kiểm tra bắt buộc thực sự chạy, không bị skip hoặc lỗi chưa xử lý chứ?
-- [ ] Bằng chứng có đúng artifact, còn hiệu lực và truy vết được nguồn không?
-- [ ] Mọi finding vượt ngưỡng đã được xử lý, giảm thiểu hoặc đánh giá theo policy chưa?
-- [ ] Ngoại lệ có scope, thời hạn, control bù và người phê duyệt đúng thẩm quyền chưa?
-- [ ] Có cơ chế ngăn triển khai khi gate không chấp thuận không?
-- [ ] Có chứng cứ cấu hình production và khả năng logging/ứng cứu chưa?
-- [ ] Có kế hoạch canary, theo dõi, dừng rollout và phục hồi phù hợp chưa?
-- [ ] Quyết định và rủi ro còn lại đã được ghi vào audit trail chưa?
-- [ ] Có trigger đánh giá lại khi code, dependency, policy hoặc môi trường thay đổi chưa?
+- [ ] Are release ID, commit, artifact digest, and target environment clearly identified?
+- [ ] Is the applied policy versioned with appropriate change approvals?
+- [ ] Did sensitive changes complete required architecture/threat-model reviews?
+- [ ] Do critical security requirements have appropriate tests, including negative tests?
+- [ ] Were secrets, dependencies, configs, and supply chain checked as required?
+- [ ] Did mandatory checks genuinely run without skips or unhandled tool errors?
+- [ ] Is evidence bound to the right artifact, still fresh, and provenance-traceable?
+- [ ] Were above-threshold findings fixed, mitigated, or evaluated per policy?
+- [ ] Do exceptions have scopes, expirations, compensating controls, and authorized approvers?
+- [ ] Does a mechanism block deployment if the gate rejects?
+- [ ] Is evidence present for production configs and logging/response readiness?
+- [ ] Are canary, monitoring, halt, and recovery plans appropriate?
+- [ ] Are decisions and residual risks captured in the audit trail?
+- [ ] Are reassessment triggers set for code, dependency, policy, or environment changes?
 
-## 17. Tự kiểm tra kiến thức qua tình huống
+## 17. Scenario-based self-check
 
-**Tình huống 1.** SAST và SCA đều đạt, nhưng kiểm thử truy cập chéo tenant không chạy vì job bị hủy. Release có được qua gate không?
+**Scenario 1.** SAST and SCA pass, yet cross-tenant access tests did not run because the job cancelled. May the release pass the gate?
 
-**Phân tích:** Chưa đủ bằng chứng để xác nhận yêu cầu phân quyền. Nếu đây là điều kiện bắt buộc, gate cần `BLOCK` hoặc giữ để kiểm tra lại. Không được suy ra “đạt” từ kết quả của các công cụ không kiểm tra logic phân quyền tương ứng.
+**Analysis:** Insufficient evidence to confirm authorization requirements. If mandatory, the gate must `BLOCK` or hold for retesting. Never infer “pass” from tools that do not test that authorization logic.
 
-**Tình huống 2.** Build A đã được duyệt, nhưng deploy controller lấy image tag `latest` trỏ tới build B. Gate có còn hiệu lực không?
+**Scenario 2.** Build A was approved, yet the deploy controller pulls image tag `latest` pointing to build B. Does the gate decision still hold?
 
-**Phân tích:** Quyết định gắn với artifact A không tự động áp dụng cho B. Cần đối chiếu digest bất biến và bảo đảm deployment chỉ dùng artifact được chấp thuận; nếu khác, phải đánh giá lại.
+**Analysis:** Decisions bound to artifact A do not automatically carry over to B. Enforce immutable digests and ensure deployments pull only the approved artifact; otherwise, re-evaluate.
 
-**Tình huống 3.** Một CVE được scanner đánh dấu Critical, nhưng security review có bằng chứng component không bị gọi đến trong cấu hình hiện tại. Có thể tự động xóa finding để cho qua không?
+**Scenario 3.** A scanner marks a CVE Critical, yet security review provides evidence the component is never invoked in current config. Can the finding be silently deleted to pass?
 
-**Phân tích:** Không. Cần triage có căn cứ, ghi quyết định theo policy, người có thẩm quyền và điều kiện thay đổi. Nếu được chấp nhận, finding vẫn được lưu và gắn với ngoại lệ hoặc trạng thái đánh giá phù hợp.
+**Analysis:** No. Perform documented triage, record the decision per policy, authorized owner, and change conditions. Even if accepted, keep the finding visible with its appropriate exception or assessment status.
 
-**Tình huống 4.** Có sự cố nghiêm trọng cần hotfix ngay, trong khi hệ thống đánh giá security gate đang không hoạt động. Được dùng tài khoản admin để deploy trực tiếp mà không ghi nhận không?
+**Scenario 4.** A severe outage requires an immediate hotfix while the security gate evaluator is down. May an admin account deploy directly without logging?
 
-**Phân tích:** Không nên. Cần sử dụng quy trình khẩn cấp đã quy định: thu thập bằng chứng tối thiểu, phê duyệt đúng thẩm quyền, giới hạn phạm vi và thời gian, giám sát sau deploy và kiểm chứng bổ sung khi hệ thống gate phục hồi.
+**Analysis:** No. Follow the predefined emergency workflow: collect minimum evidence, obtain authorized approval, bound scope and duration, monitor post-deploy, and run supplemental verification once the gate recovers.
 
-**Tình huống 5.** Bản release được gate duyệt, nhưng sau deploy audit log production không được gửi tới hệ thống giám sát. Có thể coi assurance vẫn đầy đủ không?
+**Scenario 5.** The gate approved a release, yet post-deploy production audit logs fail to reach monitoring. Can assurance still be considered complete?
 
-**Phân tích:** Không. Bằng chứng về runtime control không còn đạt; cần kích hoạt phản ứng theo mức rủi ro, sửa cấu hình hoặc giới hạn rollout, lưu finding và cập nhật quyết định. Nếu log là yêu cầu bắt buộc, release cần được xem xét lại ngay.
+**Analysis:** No. Runtime control evidence no longer holds; trigger risk-appropriate response, fix configs or limit rollout, record a finding, and update the decision. If logging is mandatory, reassess the release immediately.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Release gate là cơ chế chuyển những yêu cầu và bằng chứng bảo mật của Secure SDLC thành **quyết định phát hành có thể giải thích, kiểm tra và thực thi**. Gate cần biết đúng bản phát hành, artifact, môi trường và chính sách; đánh giá test, scan, review, finding, cấu hình và rủi ro còn lại; đồng thời có quy trình xử lý thiếu bằng chứng, ngoại lệ và tình huống khẩn cấp.
+Release gates convert Secure SDLC security requirements and evidence into **explainable, inspectable, enforceable release decisions**. A gate must identify the exact release, artifact, environment, and policy; evaluate tests, scans, reviews, findings, configurations, and residual risks; and govern missing evidence, exceptions, and emergencies.
 
-Đối với **security assurance**, ý nghĩa quan trọng nhất không nằm ở đèn xanh của pipeline. Giá trị nằm ở lập luận và chuỗi bằng chứng chứng minh rằng các điều kiện bảo mật đã được xác minh trong phạm vi định trước, cùng bản ghi trung thực về những vấn đề chưa xử lý và người chịu trách nhiệm quyết định.
+For **security assurance**, the highest value lies not in a green pipeline light. It lies in the structured argument and evidence chain proving security conditions were verified within a defined scope, paired with an honest record of unresolved issues and accountable decision owners.
 
-**Release gate hiệu quả giúp tổ chức phát hành với mức tin cậy có căn cứ, ngăn những rủi ro không thể chấp nhận và duy trì khả năng đánh giá lại khi hệ thống hoặc bối cảnh đe dọa thay đổi.**
+**Effective release gates enable organizations to ship with justified confidence, block unacceptable risks, and sustain reassessment readiness as systems or threat contexts evolve.**

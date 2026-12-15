@@ -1,386 +1,386 @@
-# Mã hóa assertion theo khả năng của đối tác
+# Encrypting Assertions Based on Partner Capabilities
 
-Mã hóa assertion SAML giúp giới hạn bên có thể đọc danh tính và thuộc tính được phát hành. Trong luồng Keycloak làm Identity Provider, viết tắt IdP, assertion được mã hóa cho Service Provider, viết tắt SP, bằng khóa công khai thuộc SP. SP sử dụng khóa riêng tương ứng để giải mã.
+SAML assertion encryption limits who can read the issued identity and attributes. In a flow where Keycloak acts as Identity Provider, abbreviated IdP, the assertion is encrypted for the Service Provider, abbreviated SP, using the SP's public key. The SP uses the corresponding private key to decrypt.
 
-Việc bật mã hóa không chỉ là chọn một tùy chọn trong client. Hai bên phải thống nhất khóa, thuật toán, dạng thông điệp, chính sách chữ ký và quy trình thay khóa. Một cấu hình bảo mật tốt nhưng không tương thích sẽ khiến người dùng không đăng nhập được; một cấu hình tương thích bằng cách tự hạ chuẩn lại có thể làm lộ dữ liệu.
+Enabling encryption is not merely flipping a switch in a client. Both parties must agree on keys, algorithms, message formats, signature policies, and key replacement procedures. A strong security configuration that is incompatible will prevent users from logging in; a compatible configuration achieved by unilaterally lowering standards can expose data.
 
-Bài học tập trung vào cách ra quyết định và triển khai mã hóa assertion trong Keycloak theo khả năng thực tế của đối tác, độc lập với công nghệ xây dựng ứng dụng.
+This lesson focuses on deciding and implementing assertion encryption in Keycloak based on the partner's actual capabilities, independently of the technology used to build the application.
 
-## 1. Mã hóa, chữ ký và HTTPS có vai trò khác nhau
+## 1. Encryption, signatures, and HTTPS serve different roles
 
-| Cơ chế | Mục tiêu chính | Điều không tự được bảo đảm |
+| Mechanism | Primary goal | What is not automatically guaranteed |
 |---|---|---|
-| HTTPS | Bảo vệ kết nối giữa hai đầu TLS | Dữ liệu không bị đọc tại các đầu kết nối hoặc nơi TLS kết thúc |
-| Chữ ký SAML | Cho phép xác minh bên phát hành và tính toàn vẹn của dữ liệu được ký | Bí mật của nội dung assertion |
-| Mã hóa assertion | Giới hạn khả năng đọc assertion cho bên có khóa giải mã phù hợp | Bên phát hành assertion là ai hoặc người dùng có quyền gì |
+| HTTPS | Protects the connection between two TLS endpoints | That data cannot be read at connection endpoints or where TLS terminates |
+| SAML signature | Allows verification of issuer and integrity of signed data | Confidentiality of assertion contents |
+| Assertion encryption | Restricts assertion readability to the party holding the matching decryption key | Who issued the assertion or what permissions the user has |
 
-Trong HTTP-POST binding, trình duyệt thường vận chuyển response từ IdP tới ACS của SP. HTTPS bảo vệ từng kết nối, nhưng assertion ở dạng không mã hóa vẫn có thể được nhìn thấy tại các thành phần xử lý dữ liệu sau khi kết thúc TLS hoặc trong công cụ chẩn đoán được cấp quyền.
+In the HTTP-POST binding, the browser typically transports the response from the IdP to the SP's ACS. HTTPS protects each hop, yet an unencrypted assertion can still be seen at components processing data after TLS termination or in authorized diagnostic tools.
 
-Mã hóa assertion bổ sung một lớp bảo vệ nội dung trên đường vận chuyển đó. Nó không thay thế HTTPS, chữ ký, kiểm tra audience, recipient, thời hạn hoặc chống phát lại.
+Assertion encryption adds a layer of content protection along that transport path. It does not replace HTTPS, signatures, or checks for audience, recipient, validity windows, or replay protection.
 
-### 1.1. Không nhầm Base64 với mã hóa
+### 1.1. Do not confuse Base64 with encryption
 
-Một `SAMLResponse` được Base64 hóa vẫn có thể được giải mã biểu diễn để đọc XML mà không cần khóa bí mật. Chỉ khi assertion thực sự nằm trong cấu trúc mã hóa phù hợp thì dữ liệu bên trong mới được bảo vệ bằng khóa.
+A Base64-encoded `SAMLResponse` can still be decoded to read the XML without any secret key. Only when the assertion is actually inside an appropriate encrypted structure is the inner data protected by a key.
 
-Không dựa vào việc chuỗi dài và khó đọc để kết luận dữ liệu đã được mã hóa.
+Do not rely on a string looking long and unreadable to conclude the data is encrypted.
 
-### 1.2. Phạm vi bảo vệ có giới hạn
+### 1.2. Protection scope has limits
 
-Mã hóa toàn bộ assertion có thể che NameID, thuộc tính và các statement bên trong assertion đối với bên không có khóa giải mã. Những phần ở ngoài assertion, chẳng hạn một số trường của response hoặc tham số vận chuyển, vẫn có thể nhìn thấy.
+Encrypting the entire assertion can hide `NameID`, attributes, and statements inside the assertion from parties lacking the decryption key. Parts outside the assertion, such as certain response fields or transport parameters, remain visible.
 
-Không đặt dữ liệu cá nhân hoặc bí mật vào `RelayState` rồi cho rằng mã hóa assertion sẽ bảo vệ chúng. Tương tự, SP có thể ghi log bản rõ sau giải mã; quyền truy cập log và chính sách lưu giữ vẫn cần được kiểm soát.
+Do not put personal data or secrets into `RelayState` assuming assertion encryption will protect them. Likewise, the SP may log plaintext after decryption; log access permissions and retention policies must still be controlled.
 
-## 2. Mô hình mã hóa khi Keycloak làm IdP
+## 2. Encryption model when Keycloak is the IdP
 
-SAML sử dụng các cơ chế XML Encryption để bảo vệ nội dung XML. Một mô hình phổ biến là mã hóa lai:
+SAML uses XML Encryption mechanisms to protect XML contents. A common pattern is hybrid encryption:
 
-1. Bên gửi tạo một khóa đối xứng cho nội dung.
-2. Assertion được mã hóa bằng khóa đối xứng đó.
-3. Khóa đối xứng được bảo vệ bằng cơ chế vận chuyển khóa sử dụng khóa công khai của SP.
-4. SP dùng khóa riêng để khôi phục khóa nội dung và giải mã assertion.
+1. The sender generates a symmetric key for the content.
+2. The assertion is encrypted with that symmetric key.
+3. The symmetric key is protected via a key transport mechanism using the SP's public key.
+4. The SP uses its private key to recover the content key and decrypt the assertion.
 
 ```mermaid
 flowchart LR
-    A[Assertion do Keycloak tạo] --> E[Mã hóa nội dung bằng khóa đối xứng]
-    K[Khóa công khai mã hóa của SP] --> W[Bảo vệ khóa nội dung]
+    A[Assertion generated by Keycloak] --> E[Encrypt content with symmetric key]
+    K[SP encryption public key] --> W[Protect content key]
     E --> M[EncryptedAssertion]
     W --> M
-    M --> S[SP nhận response]
-    P[Khóa riêng giải mã của SP] --> D[Khôi phục khóa nội dung và giải mã]
+    M --> S[SP receives response]
+    P[SP decryption private key] --> D[Recover content key and decrypt]
     S --> D
-    D --> V[Xác minh chữ ký và các điều kiện SAML theo hợp đồng]
+    D --> V[Verify signatures and SAML conditions per contract]
 ```
 
-Thứ tự kiểm tra cụ thể còn phụ thuộc chữ ký nằm trên response hay assertion. Sơ đồ nhấn mạnh rằng sau khi lấy được bản rõ vẫn phải hoàn thành các kiểm tra xác thực và ràng buộc giao thức.
+The exact verification order also depends on whether the signature is on the response or the assertion. The diagram emphasizes that after obtaining plaintext, authentication checks and protocol constraints must still be completed.
 
-### 2.1. Đúng khóa cho đúng mục đích
+### 2.1. The right key for the right purpose
 
-| Loại khóa | Ai giữ khóa riêng? | Bên nào dùng khóa công khai hoặc chứng thư? |
+| Key type | Who holds the private key? | Which party uses the public key or certificate? |
 |---|---|---|
-| Khóa ký assertion hoặc response của IdP | Keycloak | SP xác minh chữ ký |
-| Khóa giải mã assertion của SP | SP | Keycloak mã hóa cho SP |
-| Khóa ký AuthnRequest của SP nếu dùng | SP | Keycloak xác minh request |
-| Khóa TLS của endpoint | Thành phần kết thúc TLS | Client TLS xác minh endpoint theo cơ chế tin cậy tương ứng |
+| IdP assertion or response signing key | Keycloak | SP verifies signatures |
+| SP assertion decryption key | SP | Keycloak encrypts for SP |
+| SP AuthnRequest signing key, if used | SP | Keycloak verifies requests |
+| Endpoint TLS key | TLS termination component | TLS client verifies endpoint per corresponding trust mechanism |
 
-Một sản phẩm có thể sử dụng chung chứng thư cho nhiều mục đích, nhưng không được suy ra rằng các vai trò này luôn dùng chung khóa. Cần biết khả năng cùng chính sách của hai bên.
+A product may reuse a certificate for multiple purposes, yet one must not infer that these roles always share the same key. Both parties' capabilities and policies must be known.
 
-Khi Keycloak phát hành assertion mã hóa cho SP, Keycloak cần thông tin công khai của khóa mã hóa SP. Không yêu cầu đối tác gửi khóa riêng giải mã lên Keycloak.
+When Keycloak issues encrypted assertions to an SP, Keycloak needs the public information of the SP's encryption key. Never ask the partner to send their decryption private key to Keycloak.
 
-Cũng không dùng chứng thư ký của realm Keycloak thay cho chứng thư mã hóa của SP chỉ vì đó là chứng thư dễ tìm nhất trong giao diện.
+Also do not use Keycloak's realm signing certificate in place of the SP's encryption certificate simply because it is the easiest certificate to find in the UI.
 
-## 3. Xác định đối tác thực sự hỗ trợ những gì
+## 3. Determine what the partner actually supports
 
-Trước khi cấu hình, thu thập thông tin từ tài liệu, metadata và môi trường thử nghiệm của SP.
+Before configuring, gather information from the SP's documentation, metadata, and test environment.
 
-| Nội dung cần biết | Vì sao cần |
+| Detail needed | Why it is needed |
 |---|---|
-| Có hỗ trợ `EncryptedAssertion` không? | Một SP chỉ hỗ trợ assertion bản rõ sẽ không xử lý được response mới |
-| Có hỗ trợ mã hóa toàn assertion hay chỉ một số phần tử? | Hai khả năng này không đồng nghĩa |
-| Thuật toán mã hóa nội dung | Cả hai bên phải có tập tương thích đáp ứng chính sách |
-| Thuật toán vận chuyển khóa và tham số | Cùng dùng RSA chưa đủ để đảm bảo tương thích |
-| Loại cùng kích thước khóa được hỗ trợ | Chứng thư phù hợp mục đích và thuật toán |
-| Chính sách chữ ký | SP yêu cầu ký response, assertion hay một kết hợp cụ thể |
-| Cách nhận và cập nhật chứng thư | Nhập thủ công, nhập metadata hay cập nhật qua cơ chế riêng |
-| Có giữ nhiều khóa giải mã cùng lúc không? | Quyết định khả năng xoay khóa không gián đoạn |
-| Các binding và luồng đăng nhập được hỗ trợ | Không suy từ một luồng thành công sang mọi luồng |
-| Hành vi khi giải mã thất bại | Cần từ chối an toàn và chẩn đoán đủ rõ |
+| Does it support `EncryptedAssertion`? | An SP supporting only plaintext assertions will fail to process the new response |
+| Does it support full assertion encryption or only specific elements? | These two capabilities are not equivalent |
+| Content encryption algorithm | Both parties must have a compatible set meeting policy |
+| Key transport algorithm and parameters | Merely both using RSA is not enough to guarantee compatibility |
+| Supported key types and sizes | Certificate must match purpose and algorithm |
+| Signature policy | Whether the SP requires signing response, assertion, or a specific combination |
+| How certificates are received and updated | Manual entry, metadata import, or update via a separate mechanism |
+| Does it retain multiple decryption keys simultaneously? | Determines ability to rotate keys without downtime |
+| Supported bindings and login flows | Do not generalize from one successful flow to all flows |
+| Behavior when decryption fails | Must reject securely with sufficiently clear diagnostics |
 
-“Hỗ trợ SAML 2.0” không phải câu trả lời đủ cho bảng này. Ngay cả hai phiên bản của cùng một sản phẩm có thể khác khả năng thuật toán hoặc cách nhập chứng thư.
+"Supports SAML 2.0" is not a sufficient answer for this table. Even two versions of the same product can differ in algorithm support or certificate import behavior.
 
-### 3.1. Lập bảng tương thích thay vì thử ngẫu nhiên
+### 3.1. Build a compatibility matrix instead of guessing randomly
 
-Ví dụ bảng khảo sát:
+Example survey table:
 
-| Hạng mục | Chính sách tổ chức | Keycloak triển khai | SP triển khai | Quyết định |
+| Item | Organizational policy | Keycloak deployment | SP deployment | Decision |
 |---|---|---|---|---|
-| Mã hóa toàn assertion | Bắt buộc cho tích hợp này | Đã xác minh | Đã xác minh | Cho phép |
-| Thuật toán nội dung A | Được phê duyệt | Hỗ trợ | Hỗ trợ | Chọn |
-| Thuật toán nội dung B | Được phê duyệt | Hỗ trợ | Không hỗ trợ | Không dùng |
-| Cơ chế vận chuyển khóa C | Được phê duyệt | Hỗ trợ với tham số cụ thể | Đã thử cùng tham số | Chọn |
-| Giữ khóa cũ khi xoay | Cần có thời gian chuyển tiếp | Chuyển khóa gửi có kiểm soát | Hỗ trợ hai khóa giải mã | Xoay theo giai đoạn |
+| Full assertion encryption | Mandatory for this integration | Verified | Verified | Allow |
+| Content algorithm A | Approved | Supported | Supported | Select |
+| Content algorithm B | Approved | Supported | Unsupported | Do not use |
+| Key transport mechanism C | Approved | Supported with specific parameters | Tested with same parameters | Select |
+| Retain old key during rotation | Transition window required | Controlled outbound switch | Supports two decryption keys | Phased rotation |
 
-Các chữ A, B, C là chỗ điền kết quả thực tế. Không dùng bảng minh họa này như cấu hình thuật toán sẵn có của một phiên bản Keycloak.
+Letters A, B, and C are placeholders for real test outcomes. Do not treat this illustrative table as the built-in algorithm configuration of a Keycloak version.
 
-## 4. Lựa chọn thuật toán theo chính sách và khả năng tương thích
+## 4. Selecting algorithms by policy and compatibility
 
-XML Encryption có nhiều cơ chế mã hóa nội dung và vận chuyển khóa. Cấu hình phải chọn từ phần giao nhau của ba tập:
-
-```text
-Khả năng Keycloak
-∩ Khả năng SP
-∩ Thuật toán và tham số được tổ chức cho phép
-```
-
-Nếu không có phần giao nhau đáp ứng chính sách, tích hợp chưa sẵn sàng để vận hành theo yêu cầu mã hóa. Giải pháp có thể là nâng cấp SP, bổ sung khả năng hỗ trợ hoặc điều chỉnh kiến trúc được đánh giá rõ ràng.
-
-### 4.1. Thuật toán nội dung
-
-Các triển khai có thể hỗ trợ những chế độ AES khác nhau. Khi hai bên và chính sách đều cho phép, một chế độ mã hóa có xác thực như AES-GCM là lựa chọn cần được xem xét để có bảo vệ toàn vẹn ở lớp mã hóa.
-
-Tuy nhiên, sự có mặt của AES-GCM không thay thế chữ ký SAML: chữ ký còn chứng minh bên phát hành trong quan hệ tin cậy và bảo vệ phạm vi dữ liệu theo cấu hình.
-
-Không chọn thuật toán chỉ theo con số độ dài khóa. Cần xét cả chế độ, hỗ trợ thực tế, tham số, chính sách mật mã và cách bên nhận xử lý lỗi.
-
-### 4.2. Vận chuyển khóa
-
-Đối với cơ chế RSA, RSA-OAEP và các biến thể tham số có thể khác với cơ chế RSA PKCS#1 v1.5 cũ. Chính sách hiện đại thường ưu tiên cơ chế phù hợp hơn để giảm những rủi ro liên quan đến cách xử lý padding, nhưng phải xác minh đúng những gì hai bên hỗ trợ.
-
-Tên OAEP chưa đủ để kết luận tương thích. Cần kiểm tra URI thuật toán, hàm băm, MGF và các tham số liên quan mà thông điệp thực tế sử dụng. Đừng cho rằng việc hai giao diện cùng hiển thị “RSA-OAEP” bảo đảm chúng sử dụng cùng cấu hình.
-
-Không hạ xuống một cơ chế bị chính sách cấm chỉ để xử lý lỗi đăng nhập. Nếu SP chỉ hỗ trợ lựa chọn không đáp ứng yêu cầu, ghi nhận giới hạn và giải quyết khả năng sản phẩm trước khi vận hành.
-
-### 4.3. Không tự triển khai mật mã
-
-Để thư viện SAML và XML Encryption được duy trì thực hiện sinh khóa nội dung, quản lý nonce hoặc IV, mã hóa, giải mã cùng xử lý lỗi. Không viết thêm một lớp mã hóa tùy ý quanh chuỗi assertion và gọi đó là hỗ trợ SAML encryption.
-
-Cũng không tự sửa XML sau khi ký hoặc mã hóa để “làm cho tương thích”. Những thay đổi về nội dung hay cấu trúc có thể làm chữ ký không còn hợp lệ hoặc làm bên nhận diễn giải sai dữ liệu được bảo vệ.
-
-## 5. Thu thập và tin cậy chứng thư mã hóa của SP
-
-SP có thể công bố chứng thư trong metadata với `KeyDescriptor` dành cho mã hóa. Khóa ký và khóa mã hóa có thể là những descriptor khác nhau.
-
-Cần kiểm tra:
-
-1. Metadata thuộc đúng SP và đúng môi trường.
-2. Nguồn metadata được xác thực theo quy trình tin cậy.
-3. Khóa được chọn phù hợp mục đích mã hóa và thuật toán dự kiến.
-4. Fingerprint và thời hạn được đối chiếu với đầu mối đối tác.
-5. Có kế hoạch cập nhật khi chứng thư hoặc khóa thay đổi.
-
-Nếu metadata có nhiều descriptor hoặc không ghi rõ mục đích sử dụng, phải hiểu quy tắc của chuẩn và cách sản phẩm lựa chọn trong trường hợp đó. Không tự lấy chứng thư đầu tiên trong tài liệu mà bỏ qua mục đích và khả năng client.
-
-### 5.1. Metadata không tự tạo niềm tin
-
-Một tài liệu metadata chứa khóa công khai không chứng minh tài liệu đến từ SP hợp pháp. Nếu kẻ tấn công thay chứng thư mã hóa bằng khóa của mình, Keycloak có thể phát hành nội dung bí mật cho bên sai dù chữ ký IdP vẫn được tạo đúng.
-
-Vì vậy, cần bảo vệ quá trình nhận metadata: nguồn cấu hình được phê duyệt, kênh vận chuyển phù hợp, đối chiếu thông tin và chữ ký metadata nếu quy trình sử dụng nó. Một chữ ký trên metadata cũng chỉ có giá trị khi khóa ký metadata đã được tin cậy bằng cơ chế hợp lệ.
-
-### 5.2. Đừng giả định chứng thư SAML được kiểm tra giống chứng thư HTTPS
-
-Nhiều quan hệ SAML tin cậy khóa được trao đổi qua metadata hoặc cấu hình đối tác. Cách đánh giá chuỗi CA, thời hạn và thu hồi có thể khác việc trình duyệt xác minh endpoint HTTPS.
-
-Phải xác minh hành vi thật của Keycloak và SP, đồng thời có chính sách vòng đời chứng thư riêng. Không coi việc một chứng thư vẫn được phần mềm chấp nhận là bằng chứng rằng nó chưa hết hạn hoặc còn được tổ chức cho phép sử dụng.
-
-## 6. Cấu hình phía Keycloak theo từng client
-
-Tên và vị trí các tùy chọn có thể thay đổi theo phiên bản. Với một SAML client, cần xác định đúng các nhóm cấu hình sau:
-
-- Yêu cầu mã hóa assertion cho client đó.
-- Chứng thư hoặc khóa công khai mã hóa thuộc SP.
-- Thuật toán và tham số liên quan được phiên bản hỗ trợ.
-- Chính sách ký response và assertion theo hợp đồng.
-- ACS, entity ID và các thông tin liên quan đến bên nhận.
-
-Thực hiện theo từng client vì khả năng của các đối tác có thể khác nhau. Không thay cấu hình ký toàn realm hoặc áp dụng cùng một chứng thư SP cho nhiều đối tác chỉ để tiện vận hành.
-
-### 6.1. Cách kiểm tra sau khi nhập metadata
-
-Sau khi nhập metadata, đọc lại cấu hình client và response thử nghiệm. Việc import thành công chưa chứng minh:
-
-- Đúng khóa mã hóa đã được chọn.
-- Mã hóa đã được bật theo yêu cầu.
-- Mọi thuật toán được SP quảng bá đều được Keycloak chọn theo mong đợi.
-- Keycloak sẽ tự cập nhật metadata về sau.
-- SP giữ khóa riêng tương ứng trong môi trường đang chạy.
-
-Một số tích hợp cần cấu hình hoặc chuyển khóa thủ công. Quy trình phải phản ánh cơ chế thật, không dựa trên kỳ vọng rằng metadata URL luôn được làm mới tự động.
-
-## 7. Chữ ký và mã hóa phải được phối hợp
-
-Một mô hình thường dùng là ký assertion rồi mã hóa assertion đã ký; response bên ngoài cũng có thể được ký tùy hợp đồng và cấu hình. Không nên coi mô hình đó là duy nhất hoặc giả định mọi SP đều yêu cầu cùng một dạng.
-
-Ví dụ về ý nghĩa các lớp:
+XML Encryption offers multiple content encryption and key transport mechanisms. The configuration must select from the intersection of three sets:
 
 ```text
-Assertion có dữ liệu người dùng
-  → Ký assertion nếu hợp đồng yêu cầu
-  → Mã hóa cho SP
-  → Đặt vào response
-  → Ký response nếu hợp đồng yêu cầu
+Keycloak capabilities
+∩ SP capabilities
+∩ Algorithms and parameters allowed by organization
 ```
 
-SP phải xác minh đúng phần dữ liệu cần được bảo vệ theo chính sách. Với assertion đã mã hóa và ký ở bên trong, SP cần giải mã để truy cập chữ ký assertion. Với chữ ký trên response bên ngoài, có thể có bước xác minh ở phạm vi response trước khi sử dụng nội dung giải mã.
+If there is no intersection meeting policy, the integration is not ready to operate under the encryption requirement. Solutions may include upgrading the SP, adding support, or adjusting the architecture with explicit assessment.
 
-Không đánh đồng giải mã thành công với xác thực thành công. Bất kỳ bên nào có khóa công khai của SP đều có thể tạo dữ liệu mã hóa gửi cho SP; chỉ khả năng giải mã không chứng minh dữ liệu do Keycloak phát hành.
+### 4.1. Content algorithms
 
-### 7.1. Phải dùng đúng assertion sau xác minh
+Implementations may support different AES modes. When both parties and policy permit, an authenticated encryption mode such as AES-GCM is a candidate to consider for integrity protection at the encryption layer.
 
-Bên nhận cần dùng thư viện xử lý XML an toàn để xác minh chữ ký và trích xuất chính dữ liệu đã được xác thực. Không tìm một `Assertion` hoặc `NameID` khác trong tài liệu rồi sử dụng chỉ vì đã thấy một chữ ký hợp lệ ở đâu đó.
+However, the presence of AES-GCM does not replace SAML signatures: signatures also prove the issuer in the trust relationship and protect the configured data scope.
 
-Sau giải mã và xác minh chữ ký theo hợp đồng, vẫn phải kiểm tra issuer, audience, destination hoặc recipient, thời hạn, tương quan request khi áp dụng và chống replay.
+Do not pick an algorithm solely by key length digits. Consider mode, actual support, parameters, cryptographic policy, and how the receiver handles errors.
 
-Mã hóa không làm một assertion phát cho SP A trở thành hợp lệ để sử dụng tại SP B.
+### 4.2. Key transport
 
-## 8. Kiểm tra thông điệp mà không làm lộ dữ liệu
+For RSA mechanisms, RSA-OAEP and its parameter variants can differ from legacy RSA PKCS#1 v1.5 mechanisms. Modern policies typically favor more suitable mechanisms to reduce padding-handling risks, yet exact support on both sides must be verified.
 
-Với response đã mã hóa, công cụ quan sát có thể thấy cấu trúc khái quát:
+The name OAEP alone is not enough to conclude compatibility. Verify the exact algorithm URI, hash function, MGF, and related parameters used in real messages. Do not assume two UIs displaying "RSA-OAEP" guarantee they use identical configurations.
+
+Never downgrade to a policy-prohibited mechanism merely to fix a login error. If the SP only supports non-compliant options, document the limitation and resolve product capability before production.
+
+### 4.3. Do not roll your own cryptography
+
+Let maintained SAML and XML Encryption libraries handle content key generation, nonce or IV management, encryption, decryption, and error handling. Do not write a custom encryption wrapper around an assertion string and call it SAML encryption support.
+
+Also do not manually edit XML after signing or encryption to "make it compatible." Content or structural changes can invalidate signatures or cause the receiver to misinterpret protected data.
+
+## 5. Collecting and trusting the SP's encryption certificate
+
+An SP can publish a certificate in metadata with a `KeyDescriptor` designated for encryption. Signing keys and encryption keys can be separate descriptors.
+
+Verify:
+
+1. Metadata belongs to the right SP and right environment.
+2. Metadata source is authenticated per the trust process.
+3. The selected key matches the encryption purpose and intended algorithms.
+4. Fingerprint and validity period are cross-checked with the partner contact.
+5. An update plan exists when the certificate or key changes.
+
+If metadata contains multiple descriptors or omits key usage, understand the standard's rules and how the product selects in that case. Do not blindly pick the first certificate in the document while ignoring usage and client capability.
+
+### 5.1. Metadata does not create trust on its own
+
+A metadata document containing a public key does not prove the document came from the legitimate SP. If an attacker replaces the encryption certificate with their own key, Keycloak could issue confidential contents to the wrong party even though the IdP signature is validly generated.
+
+Therefore, protect the metadata intake process: approved configuration source, appropriate transport channel, verification of details, and metadata signature if your process uses one. A signature on metadata is also only valuable when the metadata-signing key is already trusted through a valid mechanism.
+
+### 5.2. Do not assume SAML certificates are checked like HTTPS certificates
+
+Many SAML relationships trust keys exchanged through metadata or partner configuration. How CA chains, expiration, and revocation are evaluated can differ from how browsers verify HTTPS endpoints.
+
+Verify the actual behavior of Keycloak and the SP, and maintain a separate certificate lifecycle policy. Do not treat a certificate still accepted by software as proof that it is unexpired or still authorized by the organization.
+
+## 6. Per-client configuration on the Keycloak side
+
+Option names and locations may vary by version. For a SAML client, accurately locate these configuration groups:
+
+- Requiring assertion encryption for that client.
+- Encryption certificate or public key belonging to the SP.
+- Algorithms and related parameters supported by the version.
+- Response and assertion signing policy per contract.
+- ACS, entity ID, and recipient-related details.
+
+Configure per client because partner capabilities can differ. Never alter realm-wide signing settings or reuse one SP certificate across multiple partners merely for operational convenience.
+
+### 6.1. How to verify after importing metadata
+
+After importing metadata, inspect the saved client settings and a test response. A successful import does not prove:
+
+- That the right encryption key was selected.
+- That encryption was enabled as required.
+- That every algorithm advertised by the SP was chosen by Keycloak as expected.
+- That Keycloak will automatically refresh metadata later.
+- That the SP holds the matching private key in the running environment.
+
+Some integrations require manual configuration or key switching. Procedures must reflect the actual mechanism rather than expecting a metadata URL to always refresh automatically.
+
+## 7. Signatures and encryption must be coordinated
+
+A common pattern is signing the assertion and then encrypting the signed assertion; the outer response can also be signed depending on contract and settings. Do not treat that pattern as the only one or assume every SP requires the same form.
+
+Example of layer meanings:
+
+```text
+Assertion with user data
+  → Sign assertion if contract requires
+  → Encrypt for SP
+  → Place inside response
+  → Sign response if contract requires
+```
+
+The SP must verify the exact data that needs protection per policy. With an assertion signed and encrypted inside, the SP must decrypt to access the assertion signature. With a signature on the outer response, there may be a response-level verification step before using the decrypted contents.
+
+Do not equate successful decryption with successful authentication. Anyone possessing the SP's public key can craft encrypted data sent to the SP; decryption capability alone does not prove Keycloak issued the data.
+
+### 7.1. Must use the exact assertion after verification
+
+The receiver must use a safe XML processing library to verify signatures and extract the exact verified data. Do not search for a different `Assertion` or `NameID` in the document and use it merely because a valid signature was seen somewhere.
+
+After decryption and signature verification per contract, you must still check issuer, audience, destination or recipient, validity window, request correlation where applicable, and replay protection.
+
+Encryption does not make an assertion issued for SP A valid for use at SP B.
+
+## 8. Inspecting messages without exposing data
+
+With an encrypted response, observation tools can see a general structure:
 
 ```text
 Response
-├─ Issuer và các trường bên ngoài
-├─ Chữ ký response nếu có
+├─ Issuer and outer fields
+├─ Response signature if present
 └─ EncryptedAssertion
    └─ EncryptedData
-      ├─ Thuật toán mã hóa nội dung
-      ├─ Thông tin khóa mã hóa theo cấu trúc được sử dụng
-      └─ Dữ liệu assertion đã mã hóa
+      ├─ Content encryption algorithm
+      ├─ Key encryption info per structure used
+      └─ Encrypted assertion data
 ```
 
-Cấu trúc cụ thể có thể khác theo cơ chế XML Encryption được sử dụng. Mục đích kiểm tra là xác nhận assertion không còn xuất hiện nguyên bản trong đường vận chuyển và các thuật toán thực tế đúng hợp đồng.
+Exact structure can vary with the XML Encryption mechanism used. Inspection aims to confirm the assertion no longer appears in plaintext on the wire and that actual algorithms match the contract.
 
-Việc không đọc được nội dung ở trình duyệt chưa đủ để kết luận cấu hình đã đúng. Cần xác nhận SP giải mã thành công, nhận đúng người dùng và hoàn tất các bước kiểm tra bảo mật.
+Inability to read the content in the browser is not enough to conclude the configuration is right. Confirm that the SP decrypts successfully, identifies the right user, and completes security checks.
 
-Trong chẩn đoán:
+During diagnostics:
 
-- Chỉ dùng tài khoản thử nghiệm và tập thuộc tính tối thiểu.
-- Không gửi private key cho công cụ giải mã trực tuyến.
-- Không tải response thật lên dịch vụ công khai.
-- Hạn chế thời gian lưu bản rõ sau giải mã.
-- Khi báo lỗi, ưu tiên mã tương quan, fingerprint khóa và URI thuật toán thay cho nội dung người dùng.
+- Use only test accounts and minimal attribute sets.
+- Never send private keys to online decryption tools.
+- Never upload real responses to public services.
+- Limit retention time of decrypted plaintext.
+- When reporting errors, favor correlation IDs, key fingerprints, and algorithm URIs over user contents.
 
-## 9. Ma trận kiểm thử tương thích và bảo mật
+## 9. Compatibility and security testing matrix
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Outcome to verify |
 |---|---|
-| Khóa, thuật toán và chữ ký đúng hợp đồng | SP giải mã, xác minh và đăng nhập đúng tài khoản |
-| SP không có khóa riêng tương ứng | Đăng nhập bị từ chối, không yêu cầu Keycloak tự gửi lại assertion bản rõ |
-| Assertion được mã hóa cho khóa của SP khác | Không được giải mã hoặc sử dụng thành công |
-| Nội dung mã hóa bị thay đổi | Thông điệp bị từ chối theo các kiểm tra mã hóa và chữ ký áp dụng |
-| Chữ ký không đáp ứng hợp đồng | Bị từ chối dù giải mã được |
-| Thuật toán ngoài danh sách cho phép | Bị từ chối, không tự thương lượng xuống mức bị cấm |
-| Audience hoặc recipient sai | Bị từ chối sau các bước xử lý cần thiết |
-| Assertion hết hạn hoặc bị phát lại | Bị từ chối theo điều kiện và cơ chế chống replay |
-| SP-initiated và IdP-initiated nếu hỗ trợ | Cả hai luồng dùng cấu hình mã hóa đúng hợp đồng |
-| Node SP khác nhau | Mọi node có khóa cùng khả năng giải mã phù hợp |
-| Trong và sau quá trình xoay khóa | Thông điệp được xử lý đúng theo giai đoạn chuyển tiếp |
+| Keys, algorithms, and signatures match contract | SP decrypts, verifies, and logs into the right account |
+| SP lacks matching private key | Login rejected; Keycloak is not asked to automatically resend plaintext assertion |
+| Assertion encrypted for another SP's key | Cannot be decrypted or successfully consumed |
+| Encrypted payload modified | Message rejected per applicable encryption and signature checks |
+| Signature does not satisfy contract | Rejected even if decryptable |
+| Algorithm outside allowed list | Rejected, no automatic downgrade to prohibited level |
+| Wrong audience or recipient | Rejected after necessary processing steps |
+| Expired or replayed assertion | Rejected per validity conditions and replay protection |
+| SP-initiated and IdP-initiated if supported | Both flows use encryption configuration per contract |
+| Different SP nodes | All nodes hold proper keys and decryption capabilities |
+| During and after key rotation | Messages processed accurately per transition phase |
 
-Đừng chỉ kiểm tra kết quả cuối là “có token phiên”. Cần xác minh tài khoản, thuộc tính và quyền được dùng ở SP đúng với assertion đã được xác thực.
+Do not check only the final outcome of "got a session token." Verify that the account, attributes, and permissions used at the SP match the verified assertion.
 
-### 9.1. Không tạo đường lui bản rõ ngoài ý muốn
+### 9.1. Do not create an unintended plaintext fallback
 
-Nếu hợp đồng bắt buộc mã hóa, việc giải mã thất bại phải tạo lỗi vận hành, không phải tự động chuyển sang gửi assertion bản rõ. Một đường thử nghiệm tắt mã hóa chỉ được dùng trong môi trường và mục đích đã kiểm soát, không trở thành phương án dự phòng ngầm trong sản xuất.
+If the contract mandates encryption, decryption failure must produce an operational error, not an automatic fallback to sending plaintext assertions. A test path disabling encryption may only be used in controlled environments for controlled purposes, never becoming a hidden fallback in production.
 
-Nếu đối tác chưa có khả năng xử lý mã hóa, đây là một giới hạn tích hợp cần được giải quyết rõ ràng. Chữ ký và HTTPS vẫn cần thiết, nhưng không nên mô tả chúng như đã đáp ứng yêu cầu mã hóa assertion khi yêu cầu đó chưa được thực hiện.
+If a partner cannot yet handle encryption, that is an integration limitation that must be addressed explicitly. Signatures and HTTPS remain necessary, yet they should not be described as satisfying assertion encryption requirements when that requirement has not been implemented.
 
-## 10. Xoay khóa mã hóa không làm gián đoạn
+## 10. Rotating encryption keys without disruption
 
-Xoay khóa mã hóa khác với chỉ thay chứng thư ký của Keycloak. Bên giữ khóa giải mã là SP, nên hai bên phải phối hợp.
+Rotating encryption keys differs from only changing Keycloak's signing certificate. The party holding the decryption key is the SP, so both sides must coordinate.
 
-Một quy trình khi SP hỗ trợ giữ nhiều khóa giải mã có thể gồm:
+A workflow when the SP supports holding multiple decryption keys can include:
 
-1. SP tạo cặp khóa mới và đưa khóa riêng mới vào mọi node nhận SAML.
-2. SP vẫn giữ khóa riêng cũ trong giai đoạn chuyển tiếp.
-3. SP công bố hoặc cung cấp chứng thư công khai mới qua quy trình tin cậy.
-4. Keycloak được cập nhật để mã hóa bằng khóa mới theo cơ chế thực tế của client.
-5. Hai bên kiểm thử thông điệp mới trên mọi node và các luồng áp dụng.
-6. Sau khi hết cửa sổ thông điệp cũ có thể còn hợp lệ cùng khoảng chuyển tiếp đã thống nhất, SP loại khóa cũ theo quy trình.
+1. SP generates a new key pair and deploys the new private key to all SAML-receiving nodes.
+2. SP retains the old private key during the transition period.
+3. SP publishes or delivers the new public certificate via a trusted process.
+4. Keycloak is updated to encrypt with the new key per the client's actual mechanism.
+5. Both parties test new messages across all nodes and applicable flows.
+6. After the window where old messages could still be valid plus the agreed transition margin expires, the SP retires the old key per procedure.
 
-Không giả định Keycloak sẽ tự chọn khóa mới chỉ vì metadata đã xuất hiện thêm một chứng thư. Cần kiểm chứng cách chọn khóa hoặc chuyển cấu hình của phiên bản đang dùng.
+Do not assume Keycloak will automatically pick the new key just because metadata now lists an additional certificate. Verify the key-selection or configuration-switching mechanism of the version in use.
 
-### 10.1. Vì sao phải giữ khóa cũ trong một khoảng thời gian?
+### 10.1. Why keep the old key for a period?
 
-Một response có thể được tạo ngay trước thời điểm chuyển khóa nhưng đến SP sau đó. Nếu SP đã xóa khóa cũ, response vẫn còn hiệu lực về thời gian nhưng không giải mã được.
+A response can be created right before the key switchover yet arrive at the SP afterwards. If the SP already deleted the old key, the response is still time-valid yet cannot be decrypted.
 
-Khoảng chuyển tiếp cần dựa vào thời gian sống thông điệp, thời gian vận chuyển có thể chấp nhận và kế hoạch cập nhật giữa các node. Không giữ khóa cũ vô thời hạn chỉ vì có thể còn thông điệp cũ.
+The transition window should be based on message lifetimes, acceptable transport delays, and rollout schedules across nodes. Never retain the old key indefinitely just because old messages might exist.
 
-Nếu khóa riêng cũ bị lộ, quy trình ứng cứu phải ưu tiên giới hạn ảnh hưởng theo quyết định bảo mật. Không áp dụng máy móc một cửa sổ chồng lấp dài như khi xoay khóa có kế hoạch.
+If the old private key is compromised, incident response must prioritize limiting exposure per security decisions. Do not mechanically apply a long overlap window as in planned rotation.
 
-### 10.2. Khi SP chỉ hỗ trợ một khóa
+### 10.2. When the SP supports only one key
 
-Có thể cần cửa sổ bảo trì hoặc một phương án chuyển đổi được sản phẩm hỗ trợ. Lập kế hoạch cho những response đang trên đường, thứ tự cập nhật và cách quay lui.
+A maintenance window or a product-supported switchover method may be needed. Plan for in-flight responses, update ordering, and rollback.
 
-Không chữa hạn chế một khóa bằng việc sao chép private key giữa các đối tác độc lập. Mỗi SP cần giữ ranh giới khóa của mình để một sự cố không làm lộ assertion của nhiều bên.
+Do not work around a single-key limitation by copying private keys across independent partners. Each SP must maintain its own key boundary so one incident does not expose assertions for multiple parties.
 
-## 11. Vận hành trong hệ thống nhiều node
+## 11. Operating in multi-node systems
 
-Lỗi giải mã xuất hiện một phần số lần đăng nhập thường liên quan đến cấu hình không đồng nhất:
+Decryption failures occurring on a fraction of logins often relate to inconsistent configuration:
 
 ```text
-Keycloak gửi bằng khóa mới
-  → SP node A có private key mới: thành công
-  → SP node B chỉ có private key cũ: thất bại
+Keycloak sends using new key
+  → SP node A has new private key: succeeds
+  → SP node B has only old private key: fails
 ```
 
-Hoặc một node vẫn dùng phiên bản thư viện chỉ hỗ trợ thuật toán khác.
+Or one node runs a library version supporting only different algorithms.
 
-Cần kiểm tra:
+Check:
 
-- Mọi node Keycloak dùng cùng cấu hình client có hiệu lực.
-- Mọi node SP có đúng khóa riêng và quyền sử dụng khóa.
-- Kho khóa tập trung, KMS hoặc HSM nếu có sẵn sàng với tải thực tế.
-- Thuật toán được hỗ trợ đồng nhất giữa các node.
-- Cấu hình sau khởi động lại hoặc mở rộng node vẫn đầy đủ.
+- All Keycloak nodes run the same effective client configuration.
+- All SP nodes hold the right private keys and key-access permissions.
+- Centralized key store, KMS, or HSM if present handles real load.
+- Supported algorithms are consistent across nodes.
+- Configuration remains complete after node restarts or autoscaling.
 
-Mã hóa làm tăng chi phí xử lý và kích thước thông điệp. Đo độ trễ, tải CPU, giới hạn kích thước POST và đường qua proxy bằng dữ liệu thử nghiệm có số lượng thuộc tính tương đương thực tế.
+Encryption increases processing cost and message size. Measure latency, CPU load, POST size limits, and proxy paths using test data with realistic attribute counts.
 
-Không dùng việc bỏ bớt kiểm tra chữ ký hoặc điều kiện giao thức để bù hiệu năng giải mã.
+Do not drop signature checks or protocol conditions to compensate for decryption performance.
 
-## 12. Chẩn đoán theo loại lỗi
+## 12. Diagnosing by error type
 
-| Biểu hiện | Điểm cần kiểm tra |
+| Symptom | Points to inspect |
 |---|---|
-| SP báo không hỗ trợ encrypted assertion | Khả năng sản phẩm, phiên bản và dạng cấu trúc được nhận |
-| Không tìm thấy khóa giải mã | Private key, alias, kho khóa và node xử lý |
-| Giải mã khóa nội dung thất bại | Cặp khóa, cơ chế vận chuyển khóa và tham số OAEP nếu dùng |
-| Không hỗ trợ thuật toán nội dung | URI thuật toán, thư viện và chính sách mật mã phía SP |
-| Giải mã được nhưng chữ ký không hợp lệ | Chứng thư ký IdP, phạm vi chữ ký và cấu hình xử lý |
-| Chữ ký hợp lệ nhưng assertion bị từ chối | Issuer, audience, recipient, thời hạn, request correlation hoặc replay |
-| Chỉ lỗi sau xoay khóa | Thứ tự triển khai, cấu hình chưa nạp hoặc thông điệp dùng khóa cũ |
-| Chỉ lỗi một phần số lần đăng nhập | Khác biệt node, key store hoặc đường cân bằng tải |
-| Metadata mới nhưng vẫn dùng khóa cũ | Cơ chế cập nhật và lựa chọn khóa thực tế |
+| SP reports encrypted assertions unsupported | Product capability, version, and accepted structure form |
+| Decryption key not found | Private key, alias, key store, and processing node |
+| Content key decryption fails | Key pair, key transport mechanism, and OAEP parameters if used |
+| Content algorithm unsupported | Algorithm URI, libraries, and SP-side cryptographic policy |
+| Decrypts yet signature invalid | IdP signing certificate, signature scope, and processing settings |
+| Signature valid yet assertion rejected | Issuer, audience, recipient, timing, request correlation, or replay |
+| Fails only after key rotation | Deployment order, unrefreshed configuration, or messages using old key |
+| Fails only on a portion of logins | Node differences, key stores, or load balancing paths |
+| Metadata updated yet old key still used | Update mechanism and actual key selection |
 
-Không gộp mọi lỗi thành “chứng thư sai”. Chứng thư ký IdP và chứng thư mã hóa SP nằm ở hai phía khác nhau của luồng.
+Do not lump every error into "wrong certificate." The IdP signing certificate and the SP encryption certificate sit on opposite sides of the flow.
 
-### 12.1. Hạn chế rò rỉ qua thông báo lỗi
+### 12.1. Limit leakage through error messages
 
-Lỗi giải mã không nên trả cho bên ngoài những chi tiết có thể trở thành oracle về padding, khóa hoặc cấu trúc bản rõ. Dùng thư viện được duy trì, xử lý lỗi theo khuyến nghị sản phẩm và trả thông báo phù hợp cho người dùng.
+Decryption errors should not return external details that could become an oracle for padding, keys, or plaintext structure. Use maintained libraries, handle errors per product recommendations, and return appropriate messages to users.
 
-Thông tin chẩn đoán chi tiết cần ở hệ thống log nội bộ được kiểm soát, gắn mã tương quan. Đồng thời giới hạn kích thước thông điệp, tài nguyên xử lý XML và tần suất yêu cầu theo khả năng nền tảng để tránh lạm dụng chi phí giải mã.
+Detailed diagnostics belong in controlled internal logs tagged with correlation IDs. Also enforce message size limits, XML processing resource limits, and request rate limits per platform capabilities to prevent decryption-cost abuse.
 
-Không tự khẳng định mọi nhánh lỗi có thời gian hằng định chỉ vì giao diện hiển thị cùng một câu. Đánh giá dựa trên thiết kế và khả năng bảo vệ của thành phần xử lý mật mã.
+Do not assert that all error branches run in constant time solely because the UI displays the same message. Base assessments on the design and protections of the cryptographic processing component.
 
-## 13. Khi Keycloak là bên nhận assertion mã hóa
+## 13. When Keycloak is the receiver of encrypted assertions
 
-Nếu Keycloak làm broker nhận SAML từ IdP bên ngoài, chiều của khóa thay đổi:
+If Keycloak acts as a broker receiving SAML from an external IdP, key directions flip:
 
 ```text
-IdP bên ngoài mã hóa bằng khóa công khai dành cho Keycloak
-Keycloak giữ khóa riêng tương ứng để giải mã
+External IdP encrypts with the public key intended for Keycloak
+Keycloak holds the corresponding private key to decrypt
 ```
 
-Trong trường hợp này, cần cấu hình khả năng nhận assertion mã hóa của identity provider cùng các khóa phù hợp được Keycloak sử dụng theo phiên bản triển khai. Metadata và chứng thư công bố cho IdP phải tương ứng với khóa mà Keycloak thực sự có thể dùng để giải mã.
+In this case, configure encrypted assertion reception on the identity provider along with appropriate keys used by Keycloak per the deployed version. Metadata and certificates published to the IdP must match the key Keycloak can actually use for decryption.
 
-Đây là cấu hình khác với việc nhập chứng thư SP vào một SAML client để Keycloak mã hóa response gửi đi. Không trộn hai chiều chỉ vì đều sử dụng chứng thư X.509.
+This is a different configuration from importing an SP certificate into a SAML client so Keycloak encrypts outbound responses. Do not mix the two directions simply because both use X.509 certificates.
 
-Nếu Keycloak tiếp tục phát hành assertion cho một SP khác, thông điệp đầu ra là một quan hệ tin cậy mới, có khóa, thuật toán và chính sách riêng. Không mặc định nội dung mã hóa nhận vào được chuyển nguyên vẹn sang phía sau.
+If Keycloak continues issuing assertions to another SP, the outbound message is a new trust relationship with its own keys, algorithms, and policies. Do not assume incoming encrypted content is forwarded untouched downstream.
 
-## 14. Tình huống thực tế
+## 14. Practical scenario
 
-Một tổ chức tích hợp Keycloak với ba SP:
+An organization integrates Keycloak with three SPs:
 
-- SP A hỗ trợ mã hóa assertion và thuật toán đáp ứng chính sách hiện hành.
-- SP B có hỗ trợ mã hóa nhưng chỉ tương thích với một tập thuật toán không còn được tổ chức cho phép.
-- SP C hỗ trợ tập thuật toán cần thiết nhưng mỗi node đang giữ một phiên bản khóa khác nhau.
+- SP A supports assertion encryption and algorithms meeting current policy.
+- SP B supports encryption yet is only compatible with an algorithm set no longer permitted by the organization.
+- SP C supports the required algorithm set yet each node holds a different key version.
 
-Với SP A, hai bên cấu hình theo hợp đồng, kiểm thử chữ ký, mã hóa, các điều kiện SAML và quy trình xoay khóa.
+For SP A, both parties configure per contract and test signatures, encryption, SAML conditions, and key rotation procedures.
 
-Với SP B, nhóm tích hợp không chỉ tắt mã hóa rồi coi yêu cầu đã hoàn thành. Họ xác định phương án nâng cấp hoặc thay đổi tích hợp đáp ứng yêu cầu trước khi đưa dữ liệu thuộc phạm vi bắt buộc mã hóa vào vận hành.
+For SP B, the integration team does not simply turn off encryption and mark the requirement done. They identify an upgrade plan or integration change meeting requirements before putting data subject to mandatory encryption into production.
 
-Với SP C, lỗi một phần số lần đăng nhập được truy đến khác biệt private key giữa các node. Sau khi triển khai khóa đồng nhất, họ kiểm tra lại bằng kết nối qua từng node và response được tạo ở cả hai phía của mốc chuyển khóa.
+For SP C, intermittent login failures are traced to private key differences across nodes. After deploying consistent keys, they re-test across each node and with responses generated on both sides of the rotation boundary.
 
-Cả ba trường hợp đều được đánh giá theo khả năng thực tế của đối tác, nhưng giữ cùng mục tiêu: chỉ đúng SP đọc được assertion, đúng IdP được tin và không phát sinh đường hạ cấp ngoài ý muốn.
+All three cases are evaluated based on real partner capabilities while keeping the same goal: only the intended SP reads assertions, only the right IdP is trusted, and no unintended downgrade path emerges.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion criteria
 
-Một tích hợp mã hóa assertion sẵn sàng vận hành cần có:
+A production-ready assertion encryption integration requires:
 
-- Hợp đồng xác định rõ khi nào bắt buộc mã hóa và dạng assertion SP hỗ trợ.
-- Tập thuật toán cùng tham số đáp ứng cả hai bên và chính sách tổ chức.
-- Chứng thư mã hóa đúng SP, được nhận qua quy trình tin cậy.
-- Private key chỉ ở phía cần giải mã và được quản lý như bí mật.
-- Chính sách chữ ký cùng các kiểm tra SAML được kiểm chứng sau xử lý mã hóa.
-- Kiểm thử âm về sai khóa, thuật toán, chữ ký, audience và replay.
-- Cấu hình đồng nhất trên mọi node và quy trình xoay khóa đã thử.
-- Cách chẩn đoán không làm lộ bản rõ, khóa riêng hoặc chi tiết có thể bị lạm dụng.
+- A contract clearly defining when encryption is mandatory and which assertion forms the SP supports.
+- An algorithm and parameter set satisfying both parties and organizational policy.
+- The exact SP encryption certificate received through a trusted process.
+- Private keys residing only on the decrypting side and managed as secrets.
+- Signature policies and SAML checks verified after encryption processing.
+- Negative tests for wrong keys, algorithms, signatures, audience, and replay.
+- Consistent configuration across all nodes and a tested key rotation procedure.
+- Diagnostics that do not expose plaintext, private keys, or exploitable details.
 
-Mã hóa assertion hiệu quả khi được xem là một phần của hợp đồng SAML hoàn chỉnh. Khả năng tương thích, phân tách vai trò khóa và kiểm chứng phía nhận quyết định giá trị của nó trong vận hành.
+Assertion encryption is effective when treated as part of a complete SAML contract. Compatibility, key role separation, and receiver-side verification determine its operational value.

@@ -1,154 +1,154 @@
-# Bản đồ hệ thống: vẽ data map phục vụ phân loại và tối thiểu hóa dữ liệu
+# System Map: Drawing a Data Map for Data Classification and Minimization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **bản đồ hệ thống (system map)** trong quản trị dữ liệu và phân biệt với sơ đồ kiến trúc, kiểm kê dữ liệu, bản đồ luồng dữ liệu và data lineage.
-2. Xác định các hệ thống tạo, thu thập, xử lý, lưu trữ, truyền, sao lưu và xóa dữ liệu trong phạm vi một nghiệp vụ.
-3. Vẽ các **nút hệ thống**, **luồng dữ liệu có hướng**, **ranh giới tin cậy**, **bên nhận**, **môi trường triển khai** và **điểm kiểm soát** trên một bản đồ có thể kiểm chứng.
-4. Liên kết mỗi hệ thống và luồng với **mục đích xử lý**, **phân loại nhạy cảm**, **nhãn dữ liệu**, **tính cần thiết**, **quyền truy cập**, **masking**, **retention** và **xóa**.
-5. Phát hiện khoảng trống như log chứa dữ liệu nhạy cảm, bản sao không được kiểm kê, luồng chia sẻ thừa, dữ liệu thật trong môi trường kiểm thử hoặc đường xóa không đầy đủ.
-6. Thiết lập cách duy trì bản đồ khi xuất hiện dịch vụ, API, nhà cung cấp, trường dữ liệu, mục đích hoặc môi trường mới.
+1. Explain what a **system map** is in data governance and distinguish it from an architecture diagram, data inventory, data flow map, and data lineage.
+2. Identify systems that create, collect, process, store, transmit, back up, and delete data within the scope of a business workflow.
+3. Draw **system nodes**, **directed data flows**, **trust boundaries**, **recipients**, **deployment environments**, and **control points** on a verifiable map.
+4. Link each system and flow to **processing purpose**, **sensitivity classification**, **data labels**, **necessity**, **access permissions**, **masking**, **retention**, and **deletion**.
+5. Detect gaps such as logs containing sensitive data, uninventoried copies, excessive sharing flows, real data in test environments, or incomplete deletion paths.
+6. Establish how to maintain the map when new services, APIs, vendors, data fields, purposes, or environments appear.
 
-> **Bản đồ hệ thống trả lời:** Dữ liệu đi qua **những hệ thống nào**, từ đâu đến đâu, vì sao đi qua đó, tồn tại ở đâu và ai chịu trách nhiệm bảo vệ nó?
+> **A system map answers:** Which **systems** does data pass through, where does it go from and to, why does it pass through there, where does it reside, and who is responsible for protecting it?
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, đây là một hiện vật thiết kế để tổ chức nhìn thấy toàn bộ vòng đời dữ liệu. Khi có bản đồ đáng tin cậy, nhóm triển khai có thể phân loại và gắn nhãn dữ liệu đúng nơi, giới hạn thu thập/chia sẻ, thiết kế masking, xác lập thời hạn lưu, kiểm soát log, bản sao, dữ liệu thử và kiểm tra tác động của yêu cầu xóa.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, this is a design artifact enabling an organization to see the entire data lifecycle. With a reliable map, implementation teams can classify and label data in the right places, limit collection/sharing, design masking, establish retention periods, control logs, copies, and test data, and check the impact of deletion requests.
 
-## 1. Bản đồ hệ thống là gì?
+## 1. What Is a System Map?
 
-**System map** là mô hình mô tả **các hệ thống liên quan tới một phạm vi nghiệp vụ và quan hệ trao đổi dữ liệu giữa chúng**. Một hệ thống trong bản đồ có thể là ứng dụng, API, microservice, cơ sở dữ liệu, bộ xử lý hàng đợi, công cụ phân tích, kho lưu trữ, bộ quan sát, nhà cung cấp bên ngoài hoặc nền tảng sao lưu.
+A **system map** is a model describing **the systems involved in a business scope and the data exchange relationships between them**. A system on the map can be an application, API, microservice, database, queue processor, analytics tool, storage repository, observability platform, external vendor, or backup platform.
 
-Với bảo vệ dữ liệu, chỉ vẽ biểu tượng và mũi tên kết nối chưa đủ. Mỗi nút và mỗi cạnh cần đi kèm thông tin quản trị cần thiết để trả lời:
+For data protection, drawing icons and connecting arrows alone is not enough. Each node and edge needs to include the governance information required to answer:
 
-- **Nguồn:** Ai tạo hoặc cung cấp dữ liệu?
-- **Đích:** Dữ liệu được chuyển tới hệ thống, bộ phận hay nhà cung cấp nào?
-- **Nội dung:** Trường, loại dữ liệu, độ nhạy và lượng dữ liệu đi qua?
-- **Mục đích:** Đích cần dữ liệu để tạo ra kết quả gì?
-- **Xử lý:** Chỉ đọc, lưu, biến đổi, tổng hợp, sao chép, xuất hay xóa?
-- **Tin cậy:** Luồng có vượt biên môi trường, tổ chức, mạng hoặc vùng quyền không?
-- **Bảo vệ:** Mã hóa truyền/lưu, xác thực, phân quyền, masking, giám sát, retention và xóa ở đâu?
-- **Sở hữu:** Ai chịu trách nhiệm xác minh thông tin và cập nhật khi thay đổi?
+- **Source:** Who creates or provides the data?
+- **Destination:** Which system, department, or vendor is the data transferred to?
+- **Content:** Which fields, data types, sensitivity, and volume of data pass through?
+- **Purpose:** What outcome does the destination need the data to produce?
+- **Processing:** Read-only, store, transform, aggregate, copy, export, or delete?
+- **Trust:** Does the flow cross environment, organizational, network, or privilege boundaries?
+- **Protection:** Where are encryption in transit/at rest, authentication, authorization, masking, monitoring, retention, and deletion enforced?
+- **Ownership:** Who is responsible for verifying the information and updating it when changes occur?
 
-Một bản đồ hệ thống tốt giúp trả lời câu hỏi rất thực tế: **nếu phải ngừng dùng hoặc xóa một trường dữ liệu, cần thay đổi và kiểm tra những hệ thống nào?**
+A good system map helps answer a very practical question: **if a data field must be deprecated or deleted, which systems need to be changed and inspected?**
 
-### 1.1. Phân biệt bốn loại hiện vật gần nhau
+### 1.1. Distinguishing Four Closely Related Artifacts
 
-| Hiện vật | Trọng tâm | Câu hỏi điển hình | Quan hệ với system map |
+| Artifact | Focus | Typical Question | Relationship to System Map |
 |---|---|---|---|
-| **System map** | Các hệ thống và quan hệ truyền/nhận dữ liệu | Hệ thống nào xử lý dữ liệu, qua ranh giới nào? | Khung tổng thể về nút và luồng |
-| **Data inventory / data catalog** | Tài sản, trường, owner, phân loại và metadata | Có những dữ liệu nào, lưu ở đâu, ai sở hữu? | Bổ sung chi tiết vào từng nút |
-| **Data flow map / DFD** | Luồng, thao tác, kho dữ liệu và tác nhân | Một yêu cầu đi qua các bước nào? | Cụ thể hóa các cạnh và thao tác |
-| **Data lineage** | Nguồn gốc và biến đổi dữ liệu đầu vào/đầu ra | Trường trong báo cáo bắt nguồn từ đâu? | Theo vết dữ liệu qua nhiều nút |
-| **Deployment/network diagram** | Máy chủ, subnet, vùng mạng, hạ tầng | Dịch vụ nằm ở đâu và kết nối thế nào? | Xác định ranh giới kỹ thuật và điểm kiểm soát |
+| **System map** | Systems and data transmission/reception relationships | Which systems process the data, across which boundaries? | Overall framework of nodes and flows |
+| **Data inventory / data catalog** | Assets, fields, owners, classification, and metadata | What data exists, where is it stored, who owns it? | Adds details to each node |
+| **Data flow map / DFD** | Flows, operations, data stores, and actors | Which steps does a request go through? | Makes edges and operations concrete |
+| **Data lineage** | Origin and input/output data transformations | Where does a field in a report originate? | Traces data across multiple nodes |
+| **Deployment/network diagram** | Servers, subnets, network zones, infrastructure | Where do services reside and how do they connect? | Identifies technical boundaries and control points |
 
-Không cần tạo bốn sơ đồ tách biệt cho mọi dự án. Có thể dùng **một bản đồ tổng quan và bảng metadata liên kết** rồi bổ sung góc nhìn phù hợp. Điểm quan trọng là các hiện vật không đưa ra kết luận mâu thuẫn nhau.
+It is not necessary to create four separate diagrams for every project. You can use **one overview map and linked metadata tables** and add appropriate views. The key point is that artifacts must not produce contradictory conclusions.
 
-**Ví dụ:** sơ đồ hệ thống cho thấy Order Service gửi dữ liệu sang Analytics. Catalog cho biết trường nào được phân loại CONFIDENTIAL; lineage cho biết bảng báo cáo lấy thông tin từ cột nào; bảng luồng chỉ rõ Analytics nhận dữ liệu tổng hợp hay địa chỉ bản rõ.
+**Example:** a system diagram shows Order Service sending data to Analytics. The catalog specifies which fields are classified as CONFIDENTIAL; lineage shows which column a report table pulls information from; the flow table specifies whether Analytics receives aggregated data or plaintext addresses.
 
-## 2. Xác định phạm vi trước khi vẽ
+## 2. Defining Scope Before Drawing
 
-Một data map không có ranh giới dễ rơi vào hai thái cực: quá tổng quát để dùng hoặc quá chi tiết và không thể duy trì.
+A data map without boundaries easily falls into two extremes: too high-level to be useful, or too detailed and impossible to maintain.
 
-Bắt đầu bằng **đơn vị nghiệp vụ và mục đích**:
+Start with the **business unit and purpose**:
 
-- Nghiệp vụ: đặt hàng, giao hàng, thanh toán, hỗ trợ đơn, báo cáo vận hành.
-- Điểm bắt đầu: người dùng nhập dữ liệu, hệ thống bên ngoài gửi sự kiện, job nội bộ phát sinh dữ liệu.
-- Điểm kết thúc: hoàn tất nghiệp vụ, chia sẻ sang bên nhận, lưu trữ dài hạn, hết thời hạn và xóa.
-- Môi trường: production, staging, development, analytics, backup/restore, môi trường của đối tác.
-- Ranh giới tổ chức: dịch vụ nội bộ, nhóm khác trong tổ chức, đơn vị xử lý bên ngoài.
-- Loại dữ liệu trọng tâm: thông tin liên hệ, địa chỉ, lịch sử giao dịch, thông tin xác thực, dữ liệu suy luận, dữ liệu nhạy cảm.
-- Độ chi tiết: hệ thống/dịch vụ ở bản đồ tổng, endpoint/topic/table ở bảng đi kèm hoặc bản đồ phụ.
+- Business workflow: ordering, delivery, payment, order support, operations reporting.
+- Starting point: user enters data, external system sends events, internal job generates data.
+- Ending point: business completion, sharing with a recipient, long-term archiving, expiration and deletion.
+- Environments: production, staging, development, analytics, backup/restore, partner environments.
+- Organizational boundaries: internal services, other teams within the organization, external processors.
+- Focus data types: contact details, addresses, transaction history, authentication credentials, inferred data, sensitive data.
+- Granularity: systems/services on the overview map; endpoints/topics/tables in accompanying tables or sub-maps.
 
-### 2.1. Mẫu mô tả phạm vi
+### 2.1. Scope Description Template
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative Value |
 |---|---|
 | Map ID | MAP-ORDER-LIFECYCLE-EXAMPLE |
-| Mục tiêu | Tìm toàn bộ nơi dữ liệu đơn hàng được thu, sử dụng, sao chép, chia sẻ và xóa |
-| Mục đích xử lý | ORDER_FULFILLMENT, DELIVERY, PAYMENT_CONFIRMATION, SUPPORT, OPERATIONS_REPORT |
-| Hệ thống trong phạm vi | Ứng dụng khách hàng, API, Order Service, database, queue, dịch vụ giao hàng, phân tích, log, backup, test |
-| Bên ngoài tổ chức | Đối tác giao hàng, nhà cung cấp thanh toán theo tích hợp |
-| Dữ liệu quan trọng | order_id, shipping_address, contact_channel, order_items, payment_reference |
-| Môi trường | Production và những nơi tạo bản sao cho backup, báo cáo, kiểm thử |
-| Chủ sở hữu | Order Data Owner cùng các system owner |
-| Tiêu chí hoàn thành | Không còn cạnh truyền dữ liệu quan trọng thiếu đích, purpose, nhóm trường, owner hoặc chính sách |
+| Objective | Find all places where order data is collected, used, copied, shared, and deleted |
+| Processing purposes | ORDER_FULFILLMENT, DELIVERY, PAYMENT_CONFIRMATION, SUPPORT, OPERATIONS_REPORT |
+| Systems in scope | Customer application, API, Order Service, database, queue, delivery service, analytics, logs, backup, test |
+| External parties | Delivery partner, payment provider per integration |
+| Key data | order_id, shipping_address, contact_channel, order_items, payment_reference |
+| Environments | Production and places where copies are created for backup, reporting, testing |
+| Owners | Order Data Owner together with system owners |
+| Completion criteria | No critical data transmission edge missing destination, purpose, field group, owner, or policy |
 
-**Không giả định mọi hệ thống đều nằm trong một tài khoản cloud.** Một luồng có thể đi qua SaaS, dịch vụ email, đối tác giao nhận, bảng tính xuất thủ công hoặc máy của nhân viên. Các điểm này cần được đưa vào phạm vi khi thực tế có dữ liệu.
+**Do not assume every system resides in a single cloud account.** A flow may pass through SaaS, email services, delivery partners, manually exported spreadsheets, or employee machines. These points must be brought into scope when data actually resides there.
 
-### 2.2. Chọn mức trừu tượng hợp lý
+### 2.2. Choosing an Appropriate Level of Abstraction
 
-**Bản đồ cấp 0:** các vùng lớn như người dùng, nền tảng nghiệp vụ, đối tác, analytics và lưu trữ.
+**Level 0 map:** major zones such as users, business platform, partners, analytics, and storage.
 
-**Bản đồ cấp 1:** dịch vụ cụ thể như API Gateway, Order Service, Fulfillment Integration, Order Database, Event Bus, Observability, Backup.
+**Level 1 map:** specific services such as API Gateway, Order Service, Fulfillment Integration, Order Database, Event Bus, Observability, Backup.
 
-**Bản đồ cấp 2:** luồng cho loại dữ liệu/điểm nhạy cảm, có thể tới mức endpoint, event topic, table, column và job.
+**Level 2 map:** flows for sensitive data types/points, potentially down to endpoint, event topic, table, column, and job levels.
 
-Nên có một bản tổng thể dễ đọc và **tham chiếu bằng ID** đến các bảng chi tiết. Một hình vẽ có hàng trăm cột dữ liệu sẽ khó review; một hình chỉ có ba ô lớn thì khó đánh giá phân loại và data minimization.
+There should be one readable overview map with **ID references** to detailed tables. A diagram with hundreds of data columns is hard to review; a diagram with only three large boxes makes it hard to evaluate classification and data minimization.
 
-## 3. Những thành phần bắt buộc của system map
+## 3. Mandatory Components of a System Map
 
-### 3.1. Nút: những nơi xử lý hoặc giữ dữ liệu
+### 3.1. Nodes: Places That Process or Hold Data
 
-| Loại nút | Ví dụ | Metadata tối thiểu |
+| Node Type | Example | Minimum Metadata |
 |---|---|---|
-| **Data subject/source** | Người mua, nhân viên, thiết bị, hệ thống ngoài | Loại nguồn, cách thu, phạm vi dữ liệu |
-| **Entry point** | Web/mobile app, API gateway, form upload | Trường tiếp nhận, xác thực, validation |
-| **Processing service** | Order Service, Billing, Fraud Check | Purpose, thao tác, owner, điều kiện truy cập |
-| **Data store** | RDBMS, object storage, cache | Asset/table, classification, vị trí, retention |
-| **Message/movement** | Queue, event bus, ETL, file export | Payload, bên nhận, thời hạn tồn tại, retry/DLQ |
-| **Analytics/AI** | Data warehouse, BI, model pipeline | Dữ liệu đầu vào/đầu ra, nguy cơ tái nhận diện, quyền |
-| **Observability** | Log/APM/trace | Trường có thể ghi, redaction, quyền xem, TTL |
-| **Backup/restore** | Snapshot, archive | Chu kỳ sao lưu, hạn giữ, key, phục hồi và xử lý xóa |
-| **External recipient** | Đối tác giao hàng, SaaS | Dữ liệu tối thiểu được nhận, mục đích, điều kiện chia sẻ |
-| **Non-production** | Staging, development, test | Nguồn test data, quyền, xóa sau kiểm thử |
+| **Data subject/source** | Buyer, employee, device, external system | Source type, collection method, data scope |
+| **Entry point** | Web/mobile app, API gateway, upload form | Accepted fields, authentication, validation |
+| **Processing service** | Order Service, Billing, Fraud Check | Purpose, operation, owner, access conditions |
+| **Data store** | RDBMS, object storage, cache | Asset/table, classification, location, retention |
+| **Message/movement** | Queue, event bus, ETL, file export | Payload, recipient, lifespan, retry/DLQ |
+| **Analytics/AI** | Data warehouse, BI, model pipeline | Input/output data, re-identification risk, permissions |
+| **Observability** | Log/APM/trace | Loggable fields, redaction, view permissions, TTL |
+| **Backup/restore** | Snapshot, archive | Backup schedule, retention period, keys, restore and deletion handling |
+| **External recipient** | Delivery partner, SaaS | Minimum received data, purpose, sharing conditions |
+| **Non-production** | Staging, development, test | Test data source, permissions, post-test cleanup |
 
-Một hệ thống không lưu dữ liệu vẫn cần trên bản đồ nếu **đọc, biến đổi, chuyển tiếp hoặc ghi log** dữ liệu. Một dịch vụ không lưu database nhưng chuyển email cá nhân cho nhà cung cấp bên ngoài vẫn là điểm xử lý trọng yếu.
+A system that does not store data still belongs on the map if it **reads, transforms, forwards, or logs** data. A service without a database that forwards personal emails to an external provider is still a critical processing point.
 
-### 3.2. Cạnh: luồng có hướng
+### 3.2. Edges: Directed Flows
 
-Mỗi mũi tên cần ít nhất **source ID → destination ID**, tên luồng và hướng. Nếu có chiều phản hồi chứa dữ liệu, biểu diễn **một cạnh riêng**.
+Each arrow needs at least **source ID → destination ID**, flow name, and direction. If there is a return direction containing data, represent it as **a separate edge**.
 
-Thông tin nên ghi:
+Information to record:
 
-| Thuộc tính cạnh | Ý nghĩa |
+| Edge Attribute | Meaning |
 |---|---|
-| edge_id | Định danh duy nhất của luồng |
-| source / destination | Hệ thống gửi và nhận |
-| transport / trigger | HTTPS API, event, batch, file export; khi nào truyền |
-| data_categories / fields | Trường hoặc loại dữ liệu đi qua |
-| purpose_id | Đích cần dữ liệu cho mục đích gì |
+| edge_id | Unique identifier of the flow |
+| source / destination | Sending and receiving systems |
+| transport / trigger | HTTPS API, event, batch, file export; when transmitted |
+| data_categories / fields | Fields or data types passing through |
+| purpose_id | What purpose the destination needs the data for |
 | operation | READ, WRITE, TRANSFORM, EXPORT, DELETE... |
-| classification | Mức nhạy cảm của payload hoặc nguồn |
-| recipient_scope | Bên nhận, nhóm tài khoản/role được phép |
+| classification | Sensitivity level of the payload or source |
+| recipient_scope | Recipient, allowed account/role groups |
 | controls | Authentication, encryption, allowlist, masking, audit |
-| storage / retention | Đích có lưu bản sao không; hạn giữ và cơ chế xóa |
-| owner / evidence | Ai xác nhận; dựa trên hợp đồng API, code, log cấu hình nào |
+| storage / retention | Whether destination stores a copy; retention period and deletion mechanism |
+| owner / evidence | Who confirms; based on which API contract, code, or configuration log |
 | review_state | VERIFIED, UNVERIFIED, NEEDS_REVIEW... |
 
-**Không dùng mũi tên “API” trống nội dung**. Hai dịch vụ có thể gọi nhau bằng API nhưng một luồng chỉ mang mã đơn, luồng khác mang địa chỉ và số điện thoại. Nếu gộp lại, sẽ rất khó kiểm tra dữ liệu thừa.
+**Do not use empty "API" arrows.** Two services may call each other via API, where one flow carries only an order ID and another carries an address and phone number. If merged, it becomes very difficult to check for excessive data.
 
-### 3.3. Ranh giới tin cậy và môi trường
+### 3.3. Trust and Environment Boundaries
 
-Đánh dấu nơi dữ liệu vượt ranh giới:
+Mark where data crosses boundaries:
 
-- Từ **thiết bị/khách hàng** vào backend của tổ chức.
-- Từ **dịch vụ nghiệp vụ** sang kho dữ liệu hoặc nhóm vận hành.
-- Từ **production** sang analytics, test hoặc môi trường khác.
-- Từ **tổ chức** sang đối tác hoặc nhà cung cấp SaaS.
-- Từ **vùng quyền hẹp** sang nền tảng logging, hỗ trợ, xuất file.
-- Từ **trạng thái mã hóa** sang vùng giải mã hoặc nơi có khóa.
+- From **device/customer** into the organization's backend.
+- From **business service** to data warehouse or operations team.
+- From **production** to analytics, test, or other environments.
+- From **organization** to partner or SaaS provider.
+- From **narrow-privilege zone** to logging, support, or file export platforms.
+- From **encrypted state** to decryption zone or where keys reside.
 
-Ranh giới không nhất thiết là firewall. Có thể là ranh giới **quyền, quản trị, hợp đồng, mục đích hoặc môi trường**. Cần ghi ai kiểm soát truy cập, dữ liệu nào đi qua, nơi lưu và các biện pháp bảo vệ tương ứng.
+A boundary does not have to be a firewall. It can be a **privilege, governance, contractual, purpose, or environment** boundary. Record who controls access, what data passes through, where it is stored, and the corresponding safeguards.
 
-## 4. Ví dụ bản đồ hệ thống bán hàng
+## 4. Sales System Map Example
 
-Giả sử một nền tảng thương mại điện tử có khách mua sản phẩm vật lý, ứng dụng, backend, dịch vụ giao hàng và báo cáo nội bộ. Sơ đồ sau là **kiến trúc giả định phục vụ học tập**, không mô tả hệ thống production thực tế.
+Suppose an e-commerce platform has customers buying physical products, an application, a backend, a delivery service, and internal reporting. The following diagram is a **hypothetical architecture for learning purposes**, not describing an actual production system.
 
 ~~~mermaid
 flowchart LR
-    U["Khách hàng"] -->|"Thông tin đơn và nơi nhận"| A["Web/Mobile"]
-    subgraph PROD["Vùng production - tổ chức"]
+    U["Customer"] -->|"Order and delivery details"| A["Web/Mobile"]
+    subgraph PROD["Production Zone - Organization"]
         G["API Gateway"]
         O["Order Service"]
         DB[("Order Database")]
@@ -159,102 +159,102 @@ flowchart LR
         B[("Backup Storage")]
         T["ETL / Aggregation"]
     end
-    subgraph EXT["Bên ngoài tổ chức"]
-        SHIP["Đối tác giao hàng"]
-        PAY["Nhà cung cấp thanh toán"]
+    subgraph EXT["External to Organization"]
+        SHIP["Delivery Partner"]
+        PAY["Payment Provider"]
     end
-    subgraph DATA["Vùng báo cáo"]
+    subgraph DATA["Reporting Zone"]
         DW[("Warehouse / BI")]
     end
     subgraph NONPROD["Non-production"]
         GEN["Test Data Generator"]
-        TEST[("Dữ liệu test tổng hợp")]
+        TEST[("Synthetic Test Data")]
     end
-    A -->|"Request được kiểm tra"| G
+    A -->|"Validated request"| G
     G --> O
-    O -->|"Đọc/ghi dữ liệu đơn"| DB
-    O -->|"Sự kiện tối thiểu"| Q
+    O -->|"Read/write order data"| DB
+    O -->|"Minimal event"| Q
     Q --> F
-    F -->|"Thông tin giao đơn cần thiết"| SHIP
-    O -->|"Mã tham chiếu thanh toán"| P
+    F -->|"Necessary delivery info"| SHIP
+    O -->|"Payment reference"| P
     P --> PAY
-    P -->|"Kết quả thanh toán"| O
-    O -->|"Metadata lỗi, không chứa bí mật"| L
-    DB -->|"Bản sao có kiểm soát"| B
-    DB -->|"Chỉ trường cần để tổng hợp"| T
-    T -->|"Kết quả đã đánh giá rủi ro"| DW
-    GEN -->|"Sinh bộ dữ liệu thử theo kịch bản"| TEST
+    P -->|"Payment result"| O
+    O -->|"Error metadata, no secrets"| L
+    DB -->|"Controlled backup"| B
+    DB -->|"Only fields needed for aggregation"| T
+    T -->|"Risk-assessed results"| DW
+    GEN -->|"Generate test dataset per scenario"| TEST
 ~~~
 
-**Chú ý sơ đồ:** Các mũi tên mô tả đường đi dự kiến. Hình không chứng minh hệ thống thực tế đã đáp ứng yêu cầu an toàn. Trong triển khai, cần kiểm chứng bằng API contract, event schema, cấu hình queue, quyền kho dữ liệu, luồng sao lưu và dấu vết truyền dữ liệu.
+**Diagram note:** The arrows describe intended paths. The diagram does not prove that an actual system already meets security requirements. During implementation, verify against API contracts, event schemas, queue configurations, data store permissions, backup flows, and data transfer traces.
 
-Trong ví dụ này:
+In this example:
 
-1. **A → G → O:** luồng thu dữ liệu từ người mua; cần validation và giới hạn trường ngay ở boundary.
-2. **O → DB:** dữ liệu đơn được lưu cho các mục đích và thời hạn đã định; cột email/địa chỉ có thể có nhãn nhạy cảm.
-3. **O → Q → F → SHIP:** chỉ mang thông tin cần để giao đơn, không xuất toàn bộ hồ sơ khách hàng.
-4. **O → P → PAY:** truyền dữ liệu thanh toán theo hợp đồng tích hợp; không mặc định lưu thông tin thẻ nhạy cảm trong Order Service.
-5. **O → L:** log kỹ thuật cần thiết, tránh sao chép request body và secret.
-6. **DB → B:** bản sao lưu thừa hưởng yêu cầu bảo vệ và cần quy trình giữ/xóa/khôi phục.
-7. **DB → T → DW:** tổng hợp ở khu vực được phép, giảm độ chi tiết trước khi đưa báo cáo tới bên nhận.
-8. **TEST:** môi trường thử dùng bộ dữ liệu tổng hợp phù hợp; nếu có ngoại lệ dùng production data, phải được kiểm kê và phê duyệt riêng.
+1. **A → G → O:** flow collecting data from buyers; requires validation and field restriction right at the boundary.
+2. **O → DB:** order data is stored for defined purposes and retention periods; email/address columns may carry sensitive labels.
+3. **O → Q → F → SHIP:** carries only the information needed to deliver the order, without exporting the entire customer profile.
+4. **O → P → PAY:** transmits payment data according to the integration contract; does not store sensitive card details in Order Service by default.
+5. **O → L:** necessary technical logs, avoiding copying request bodies and secrets.
+6. **DB → B:** backups inherit protection requirements and require retention/deletion/restore procedures.
+7. **DB → T → DW:** aggregated in an authorized zone, reducing granularity before delivering reports to recipients.
+8. **TEST:** test environment uses appropriate synthetic datasets; if an exception uses production data, it must be inventoried and separately approved.
 
-**GEN → TEST** minh họa việc tạo bộ dữ liệu thử độc lập theo kịch bản. Khi triển khai thật, cần ghi rõ nguồn test data, phạm vi dữ liệu được sinh, người sở hữu và cách xóa. Nếu có ngoại lệ đưa dữ liệu production vào test, phải bổ sung đúng cạnh luồng thực tế và kiểm soát riêng.
+**GEN → TEST** illustrates generating an independent test dataset by scenario. In actual implementation, document the test data source, scope of generated data, owner, and deletion method. If there is an exception bringing production data into test, add the exact actual flow edge and dedicated controls.
 
-## 5. Chuyển hình vẽ thành bảng kiểm kê hệ thống
+## 5. Converting the Diagram into a System Inventory Table
 
-Hình giúp hiểu quan hệ; bảng giúp truy vấn, đối chiếu và tự động hóa. Mỗi nút trong hình nên có system ID ổn định.
+Diagrams help understand relationships; tables help query, reconcile, and automate. Each node on the diagram should have a stable system ID.
 
-| System ID | Hệ thống | Vai trò | Dữ liệu liên quan | Khu vực | Kiểm soát cần làm rõ |
+| System ID | System | Role | Related Data | Zone | Controls to Clarify |
 |---|---|---|---|---|---|
-| SYS-APP | Web/Mobile | Thu theo thao tác người dùng | Thông tin giỏ và đơn | Thiết bị bên ngoài | Không thu ngầm trường không cần, kiểm tra đầu vào |
-| SYS-ORDER | Order Service | Xử lý đơn | Mã đơn, hàng, nơi nhận, trạng thái | Production | AuthN/AuthZ, mục đích, audit, hạn chế export |
-| SYS-DB | Order Database | Lưu dữ liệu đơn | Transaction, Personal Contact/Location | Production data | Nhãn cột, quyền, mã hóa, retention |
-| SYS-EVENT | Event Bus | Trung chuyển sự kiện | Chỉ các trường event đã duyệt | Production | Schema, ACL, TTL, DLQ và log |
-| SYS-FUL | Fulfillment Integration | Tạo yêu cầu giao hàng | Mã đơn, nơi nhận, liên hệ cần thiết | Production | Field allowlist, mục đích và bên nhận |
-| SYS-SHIP | Delivery Partner | Thực hiện giao đơn | Payload giao nhận tối thiểu | External | Hợp đồng chia sẻ, giới hạn sử dụng và retention |
-| SYS-PAY | Payment Adapter/Provider | Xử lý/đối chiếu thanh toán | Tham chiếu, kết quả giao dịch theo hợp đồng | Mixed | Giới hạn dữ liệu thanh toán, bí mật kết nối |
-| SYS-LOG | Logging/Tracing | Chẩn đoán vận hành | Route, status, trace ID | Observability | Redaction, TTL, quyền xem |
-| SYS-BACKUP | Backup Storage | Phục hồi | Bản chụp dữ liệu đơn | Backup zone | Mã hóa, vòng đời, phục hồi, xử lý xóa |
-| SYS-ETL | Aggregation Pipeline | Xử lý báo cáo | Trường cần tổng hợp | Production analytics boundary | Projection, tái nhận diện, quyền |
-| SYS-BI | Warehouse/BI | Cung cấp báo cáo | Aggregate, metrics | Analytics | Nhãn tập dẫn xuất, access, retention |
-| SYS-TEST | Test Data Generator | Tạo dữ liệu kiểm thử | Dữ liệu giả có đặc tính cần test | Non-production | Không lấy production mặc định, dọn dữ liệu |
+| SYS-APP | Web/Mobile | Collect based on user actions | Cart and order info | External device | Do not silently collect unnecessary fields, validate input |
+| SYS-ORDER | Order Service | Process orders | Order ID, items, destination, status | Production | AuthN/AuthZ, purpose, audit, export restrictions |
+| SYS-DB | Order Database | Store order data | Transaction, Personal Contact/Location | Production data | Column labels, permissions, encryption, retention |
+| SYS-EVENT | Event Bus | Relay events | Only approved event fields | Production | Schema, ACL, TTL, DLQ, and logs |
+| SYS-FUL | Fulfillment Integration | Create delivery requests | Order ID, destination, needed contact | Production | Field allowlist, purpose, and recipient |
+| SYS-SHIP | Delivery Partner | Execute delivery | Minimal delivery payload | External | Sharing contract, usage limits, and retention |
+| SYS-PAY | Payment Adapter/Provider | Process/reconcile payments | References, transaction results per contract | Mixed | Payment data limits, connection secrets |
+| SYS-LOG | Logging/Tracing | Operational diagnostics | Route, status, trace ID | Observability | Redaction, TTL, view permissions |
+| SYS-BACKUP | Backup Storage | Recovery | Snapshots of order data | Backup zone | Encryption, lifecycle, restore, deletion handling |
+| SYS-ETL | Aggregation Pipeline | Process reports | Fields needed for aggregation | Production analytics boundary | Projection, re-identification, permissions |
+| SYS-BI | Warehouse/BI | Provide reports | Aggregate, metrics | Analytics | Derived dataset labels, access, retention |
+| SYS-TEST | Test Data Generator | Create test data | Synthetic data with test characteristics | Non-production | Do not pull production by default, data cleanup |
 
-**Không suy ra chủ sở hữu chỉ từ tên hệ thống.** System owner và data owner có thể khác nhau. Ví dụ đội vận hành hạ tầng chịu trách nhiệm backup, còn data owner quyết định chính sách giữ dữ liệu nguồn theo mục đích và nghĩa vụ.
+**Do not infer ownership solely from the system name.** The system owner and data owner can be different. For example, the infrastructure operations team is responsible for backups, while the data owner decides the retention policy of the source data based on purpose and obligations.
 
-### 5.1. Bảng luồng dữ liệu có hướng
+### 5.1. Directed Data Flow Table
 
-| Flow ID | Từ → đến | Trường hoặc loại dữ liệu | Mục đích | Điều cần xác minh |
+| Flow ID | From → To | Fields or Data Categories | Purpose | What to Verify |
 |---|---|---|---|---|
-| FLOW-01 | App → Order API | Items, fulfillment_method, trường giao khi cần | ORDER_PLACEMENT | API reject hoặc không lưu field ngoài hợp đồng |
-| FLOW-02 | Order → DB | Order ID, items, thông tin giao cần thiết | ORDER_FULFILLMENT | Phân loại/nhãn theo cột, retention |
-| FLOW-03 | Order → Event Bus | Order ID, fulfillment state | FULFILLMENT_EVENT | Sự kiện không vô tình mang customer object nguyên vẹn |
-| FLOW-04 | Event → Fulfillment → Partner | Mã đơn tham chiếu, nơi giao, kênh liên hệ cần | PHYSICAL_DELIVERY | Đích được phép, đường truyền và bản sao |
-| FLOW-05 | Order → Payment | Tham chiếu và dữ liệu đúng hợp đồng | PAYMENT_CONFIRMATION | Không rò bí mật, ranh giới dữ liệu thanh toán |
-| FLOW-06 | Order → Log | Metadata kỹ thuật cần cho chẩn đoán | OPERATIONS_OBSERVABILITY | Không chứa địa chỉ, token, request body |
-| FLOW-07 | DB → Backup | Bản sao các phần dữ liệu được sao lưu | DISASTER_RECOVERY | Access, encryption, retention, restore |
-| FLOW-08 | DB → Aggregator → BI | Giá trị cần cho phép tổng hợp và kết quả | OPERATIONS_REPORTING | Không xuất bản rõ cho báo cáo chỉ cần thống kê |
+| FLOW-01 | App → Order API | Items, fulfillment_method, delivery fields when needed | ORDER_PLACEMENT | API rejects or does not store fields outside the contract |
+| FLOW-02 | Order → DB | Order ID, items, necessary delivery info | ORDER_FULFILLMENT | Classification/labeling by column, retention |
+| FLOW-03 | Order → Event Bus | Order ID, fulfillment state | FULFILLMENT_EVENT | Event does not accidentally carry the full customer object |
+| FLOW-04 | Event → Fulfillment → Partner | Reference order ID, delivery location, needed contact channel | PHYSICAL_DELIVERY | Authorized destination, transmission channel, and copies |
+| FLOW-05 | Order → Payment | References and contract-compliant data | PAYMENT_CONFIRMATION | No secret leakage, payment data boundary |
+| FLOW-06 | Order → Log | Technical metadata needed for diagnostics | OPERATIONS_OBSERVABILITY | Does not contain address, token, request body |
+| FLOW-07 | DB → Backup | Copies of backed-up data portions | DISASTER_RECOVERY | Access, encryption, retention, restore |
+| FLOW-08 | DB → Aggregator → BI | Values needed for aggregation and results | OPERATIONS_REPORTING | Do not export plaintext for reports needing only statistics |
 
-Mỗi flow cần liên kết được tới **mã hợp đồng kỹ thuật** (API, event schema hoặc job), phân loại của payload, chủ sở hữu và bằng chứng kiểm chứng. Bảng ở trên là phiên bản rút gọn để dễ học.
+Each flow should link to a **technical contract ID** (API, event schema, or job), payload classification, owner, and verification evidence. The table above is a simplified version for ease of learning.
 
-## 6. Gắn classification và data labeling vào bản đồ
+## 6. Attaching Classification and Data Labeling to the Map
 
-Một bản đồ phục vụ bảo vệ dữ liệu phải nối được **hệ thống/cạnh** với **tài sản dữ liệu và nhãn**. Chỉ tô màu database là “Sensitive” vẫn thiếu mức chi tiết để kiểm soát từng mục đích.
+A map serving data protection must connect **systems/edges** with **data assets and labels**. Simply coloring a database as "Sensitive" still lacks the granularity needed to control each purpose.
 
-### 6.1. Phân loại ở đâu?
+### 6.1. Where to Classify?
 
-Có thể phân loại ở nhiều mức, tùy quy mô và khả năng công cụ:
+Classification can be done at multiple levels, depending on scale and tooling capabilities:
 
-- **Mức hệ thống:** một kho chứa dữ liệu nhạy cảm cần biện pháp bảo vệ tương ứng.
-- **Mức dataset/table:** ví dụ bảng đơn hàng chứa dữ liệu khách hàng.
-- **Mức cột/trường:** email và địa chỉ giao cần masking theo vai trò.
-- **Mức bản ghi:** dữ liệu thuộc khách hàng/đơn khác nhau cần kiểm soát theo quyền.
-- **Mức payload/luồng:** event gửi ra ngoài có thể chỉ chứa mã tham chiếu hoặc bản rõ nhạy cảm.
-- **Mức dữ liệu dẫn xuất:** kết quả tổng hợp hoặc kết hợp nguồn có rủi ro riêng.
+- **System level:** a store containing sensitive data requires corresponding safeguards.
+- **Dataset/table level:** e.g., the orders table contains customer data.
+- **Column/field level:** email and delivery address require role-based masking.
+- **Record level:** data belonging to different customers/orders requires permission-based control.
+- **Payload/flow level:** events sent externally may contain only reference IDs or sensitive plaintext.
+- **Derived data level:** aggregated results or combined sources carry distinct risks.
 
-Một hệ thống có thể chứa dữ liệu ở nhiều mức phân loại. **Đánh giá mức bảo vệ của hệ thống** thường phải xét các tài sản nhạy cảm nhất có thể bị truy cập qua nó, trong khi quyền từng cột vẫn cần quyết định chi tiết.
+A system may hold data at multiple classification levels. **Evaluating the protection level of a system** typically must consider the most sensitive assets accessible through it, while column-level permissions still require granular decisions.
 
-### 6.2. Ví dụ gắn metadata
+### 6.2. Metadata Attachment Example
 
 ~~~yaml
 system_id: SYS-DB
@@ -276,52 +276,52 @@ lineage:
     - FLOW-08_CONTROLLED_DERIVATION
 ~~~
 
-Đây là ví dụ **schema minh họa**, không phải cấu trúc YAML quy định chung. Các giá trị purpose, owner, sensitivity, operation và policy ID phải được định nghĩa thống nhất. Không đưa **địa chỉ hoặc email thật** vào metadata nhãn; chỉ lưu tham chiếu tới asset và quyết định bảo vệ.
+This is an **illustrative schema example**, not a universal mandatory YAML structure. Values for purpose, owner, sensitivity, operation, and policy ID must be consistently defined. Do not put **real addresses or emails** into label metadata; store only references to assets and protection decisions.
 
-**Data labeling không tự áp dụng masking, quyền hay xóa.** Phải có hệ thống thực thi sử dụng nhãn cùng danh tính, purpose, operation, environment và chính sách hiệu lực.
+**Data labeling does not automatically enforce masking, permissions, or deletion.** There must be an enforcement system using the labels together with identity, purpose, operation, environment, and effective policy.
 
-### 6.3. Mức bảo vệ thay đổi khi biến đổi dữ liệu
+### 6.3. Protection Levels Change When Data Is Transformed
 
-Ví dụ ETL chuyển địa chỉ giao thành **vùng giao** và tổng số đơn theo tuần. Dataset tổng hợp có thể có rủi ro thấp hơn địa chỉ bản rõ, nhưng không tự động thành PUBLIC. Nếu nhóm quá nhỏ hoặc có dữ liệu bên ngoài giúp tái nhận diện, báo cáo vẫn cần bảo vệ.
+For example, ETL transforms a delivery address into a **delivery zone** and weekly total orders. The aggregated dataset may carry lower risk than plaintext addresses, but does not automatically become PUBLIC. If groups are too small or external data enables re-identification, the report still needs protection.
 
-Do đó bản đồ phải thể hiện **điểm biến đổi** và **đánh giá phân loại ở đầu ra**. Lineage giúp truy tìm nguồn; kết quả phân loại và điều kiện chia sẻ của tập dẫn xuất cần được xác nhận riêng.
+Therefore, the map must show **transformation points** and **classification assessment at the output**. Lineage helps trace the source; the classification result and sharing conditions of derived sets must be confirmed separately.
 
-## 7. Dùng system map để thực thi data minimization
+## 7. Using the System Map to Enforce Data Minimization
 
-Tại mỗi **cạnh chuyển dữ liệu**, hỏi: bên nhận có cần tất cả những trường được gửi không?
+At every **data transfer edge**, ask: does the recipient need all the fields being sent?
 
-| Luồng | Phương án gửi quá nhiều | Phương án giảm dữ liệu |
+| Flow | Over-Sending Approach | Data-Minimizing Approach |
 |---|---|---|
-| App → Checkout | Yêu cầu mọi người nhập địa chỉ và ngày sinh từ lúc tạo tài khoản | Thu địa chỉ khi chọn giao tận nơi; xem xét xác minh tuổi riêng nếu có nhu cầu |
-| Order → Fulfillment | Chuyển toàn bộ hồ sơ khách hàng | Chỉ gửi thông tin đủ để giao đúng đơn |
-| Order → Payment | Chuyển cả giỏ hàng, địa chỉ, ghi chú hỗ trợ khi không cần | Dùng tham chiếu giao dịch và trường mà nhà cung cấp thực sự yêu cầu |
-| Order → Analytics | Sao chép toàn bộ bảng orders có email và địa chỉ | Tổng hợp ở boundary được kiểm soát; xuất kết quả đã đánh giá |
-| App/Order → Logs | Ghi request body, token và thông tin liên hệ | Ghi route, mã lỗi, trace ID và metadata cần cho mục đích chẩn đoán |
-| Production → Test | Copy database production mỗi ngày | Tạo dữ liệu tổng hợp/tổng hợp nhân tạo theo trường hợp test |
-| Database → Backup | Giữ bản sao vô hạn, quyền rộng | Chu kỳ sao lưu/retention và quyền phục hồi được phê duyệt |
+| App → Checkout | Require everyone to enter address and date of birth upon account creation | Collect address when home delivery is chosen; consider separate age verification if needed |
+| Order → Fulfillment | Transfer full customer profile | Send only info sufficient to deliver the specific order |
+| Order → Payment | Transfer cart, address, support notes when unnecessary | Use transaction reference and fields the provider actually requires |
+| Order → Analytics | Copy entire orders table with email and address | Aggregate at a controlled boundary; export assessed results |
+| App/Order → Logs | Log request body, tokens, and contact info | Log route, error code, trace ID, and metadata needed for diagnostics |
+| Production → Test | Copy production database daily | Generate synthetic/artificial data per test case |
+| Database → Backup | Retain copies indefinitely, broad permissions | Approved backup/retention schedule and restore permissions |
 
-Việc giảm dữ liệu trên cạnh không có nghĩa xóa dữ liệu nguồn ngay lập tức: hệ thống nguồn có thể còn mục đích hợp lệ để lưu. Cần tách quyết định **thu**, **sử dụng**, **truyền**, **hiển thị** và **lưu giữ**.
+Reducing data on an edge does not mean deleting the source data immediately: the source system may still have a valid purpose to retain it. Decisions on **collection**, **use**, **transmission**, **display**, and **retention** must be separated.
 
-### 7.1. Necessary data theo từng luồng
+### 7.1. Necessary Data per Flow
 
-Đối với FLOW-04 (Order → Delivery Partner):
+For FLOW-04 (Order → Delivery Partner):
 
-1. Mục đích: giao một kiện hàng.
-2. Kết quả: đối tác nhận đủ thông tin để giao và báo trạng thái.
-3. Dữ liệu có thể cần: mã tham chiếu kiện, địa điểm giao, hướng dẫn giao, kênh liên hệ phù hợp.
-4. Dữ liệu không tự động cần: ngày sinh, toàn bộ lịch sử đặt hàng, thông tin thanh toán đầy đủ, ghi chú hỗ trợ không liên quan.
-5. Điều kiện: chỉ đơn thuộc đối tác được giao, trong khoảng thời gian xử lý đơn.
-6. Kiểm soát: field allowlist, danh tính bên nhận, hợp đồng chia sẻ, mã hóa đường truyền, audit và quy trình kết thúc lưu giữ.
+1. Purpose: deliver one package.
+2. Outcome: partner receives enough info to deliver and report status.
+3. Data potentially needed: package reference ID, delivery location, delivery instructions, appropriate contact channel.
+4. Data not automatically needed: date of birth, full order history, full payment details, unrelated support notes.
+5. Conditions: only orders assigned to that partner, within the order processing window.
+6. Controls: field allowlist, recipient identity, sharing contract, transport encryption, audit, and retention termination process.
 
-Bài tập tối thiểu hóa quan trọng nhất là **kiểm tra payload thực**, vì service có thể gửi nhiều hơn thiết kế khi lập trình viên tái sử dụng một DTO chứa toàn bộ customer profile.
+The most important minimization exercise is **inspecting actual payloads**, because services can send more than designed when developers reuse a DTO containing the entire customer profile.
 
-### 7.2. Cặp mục đích — bên nhận — dữ liệu
+### 7.2. Purpose — Recipient — Data Tuple
 
-Một cách mô hình hóa là ghi mỗi luồng như quan hệ:
+One modeling approach is recording each flow as a relation:
 
 **(asset, purpose, operation, recipient, environment) → allowed fields + required controls**
 
-Ví dụ:
+Example:
 
 ~~~text
 (asset = sales.orders)
@@ -343,105 +343,105 @@ excluded_from_output = [
 ]
 ~~~
 
-Nếu purpose hoặc recipient đổi, **đánh giá lại necessity và các giới hạn**. Không dùng nhãn **internal** chung để suy rằng mọi hệ thống trong tổ chức đều được nhận mọi trường.
+If the purpose or recipient changes, **re-evaluate necessity and limits**. Do not use a generic **internal** label to assume every system in the organization may receive every field.
 
-## 8. Phân tích ranh giới tin cậy và điểm kiểm soát
+## 8. Trust Boundary and Control Point Analysis
 
-Để chuyển bản đồ thành chính sách, xác định nơi dữ liệu vượt ranh giới và chủ thể có khả năng kiểm soát.
+To turn the map into policy, identify where data crosses boundaries and which entity has the capability to enforce controls.
 
-| Ranh giới | Rủi ro thường gặp | Kiểm soát cần xem xét |
+| Boundary | Common Risks | Controls to Consider |
 |---|---|---|
-| User → API | Input dư, dữ liệu giả mạo, upload chứa thông tin thừa | Validation, field allowlist, authentication, giới hạn log |
-| Service → DB | Truy cập vượt vai trò, ghi trường không cần | Quyền theo tác vụ, bảo vệ cột/bản ghi, audit |
-| Service → Event Bus | DTO quá rộng, sự kiện tồn tại lâu, DLQ chứa bản rõ | Schema version, producer/consumer ACL, TTL, redaction |
-| Internal → External | Chia sẻ quá mục đích, khó kiểm soát bản sao | Hợp đồng, projection, quyền, đường truyền, bằng chứng |
-| Operational → Analytics | Truy cập bản rõ không cần, tái nhận diện | Tổng hợp, kiểm soát truy vấn, review dataset dẫn xuất |
-| Production → Non-production | Bản sao dữ liệu khách hàng thật sang nơi quyền rộng | Synthetic data mặc định, ngoại lệ có kiểm soát |
-| Online store → Backup | Dữ liệu hết hạn còn trong snapshot | Mã hóa, retention, quyền restore, reconciliation |
-| Runtime → Log/APM | Token, địa chỉ hoặc payload lọt vào log | Redaction, sampling phù hợp, TTL, phân quyền |
+| User → API | Excess input, forged data, uploads containing extra info | Validation, field allowlist, authentication, log limits |
+| Service → DB | Over-privileged access, writing unnecessary fields | Task-based permissions, column/record protection, audit |
+| Service → Event Bus | Overly broad DTO, long-lived events, DLQ containing plaintext | Schema version, producer/consumer ACL, TTL, redaction |
+| Internal → External | Sharing beyond purpose, hard to control copies | Contract, projection, permissions, transport, evidence |
+| Operational → Analytics | Unnecessary plaintext access, re-identification | Aggregation, query control, derived dataset review |
+| Production → Non-production | Copying real customer data to broader-access places | Synthetic data by default, controlled exceptions |
+| Online store → Backup | Expired data remaining in snapshots | Encryption, retention, restore permissions, reconciliation |
+| Runtime → Log/APM | Tokens, addresses, or payloads leaking into logs | Redaction, appropriate sampling, TTL, access control |
 
-**Ví dụ đường vòng:** API đã masking email khi trả về giao diện, nhưng bảng orders lại có export SQL dành cho phân tích không áp chính sách tương ứng. System map phải biểu diễn đường **DB → export/warehouse**, không chỉ đường **API → UI**. Khi đó mới phát hiện cần kiểm soát ở điểm khác.
+**Bypass example:** The API masks emails when returning to the UI, yet the orders table has a SQL export for analytics without corresponding policy enforcement. The system map must represent the **DB → export/warehouse** path, not just **API → UI**. Only then will you discover controls are needed elsewhere.
 
-### 8.1. Nhận diện “shadow data flow”
+### 8.1. Identifying "Shadow Data Flows"
 
-Các luồng ẩn phổ biến:
+Common hidden flows:
 
-- Debug logger ghi toàn bộ request/response.
-- Hệ thống APM hoặc công cụ crash reporting thu dữ liệu trong exception.
-- Queue có **dead-letter queue** chứa payload lỗi.
-- Nhân viên xuất CSV rồi chuyển qua email hoặc kho chia sẻ.
-- Cơ chế retry ghi bản sao trong object storage.
-- Snapshot database tự động lưu nhiều vùng.
-- Notebook phân tích giữ dữ liệu tải về từ warehouse.
-- Công cụ hỗ trợ khách hàng hoặc SaaS đồng bộ profile mặc định.
-- Môi trường staging được khôi phục từ production để điều tra bug.
+- Debug loggers recording full requests/responses.
+- APM systems or crash reporting tools capturing data in exceptions.
+- Queues with **dead-letter queues** holding failed payloads.
+- Employees exporting CSVs and sending them via email or shared drives.
+- Retry mechanisms writing copies in object storage.
+- Automated database snapshots stored across multiple regions.
+- Analytics notebooks keeping data downloaded from the warehouse.
+- Customer support tools or SaaS syncing profiles by default.
+- Staging environments restored from production to investigate bugs.
 
-Không phải hệ thống nào cũng có những đường này. Cần **xác minh** và ghi chúng khi tồn tại; không điền giả định thành dữ kiện production.
+Not every system has all of these paths. They must be **verified** and documented when they exist; do not fill in assumptions as production facts.
 
-## 9. Tạo bản đồ từ bằng chứng thực tế
+## 9. Building the Map from Actual Evidence
 
-Bản đồ được dựng từ phỏng vấn chỉ là điểm khởi đầu. Cần kiểm chứng với cả thông tin thiết kế và dấu vết thực thi được phép.
+A map built solely from interviews is only a starting point. It must be verified against both design information and authorized execution traces.
 
-### Bước 1 — Thu thập danh sách hệ thống thuộc phạm vi
+### Step 1 — Gather the List of Systems in Scope
 
-Lập các system ID và owner. Hỏi ai vận hành, nơi nào chạy, service account nào truy cập, ai là bên nhận, dữ liệu có đi sang SaaS hoặc thiết bị nhân viên không.
+Establish system IDs and owners. Ask who operates them, where they run, which service accounts access them, who the recipients are, and whether data goes to SaaS or employee devices.
 
-### Bước 2 — Liệt kê các tài sản và nhóm dữ liệu
+### Step 2 — List Assets and Data Groups
 
-Với từng nút, xác định table, object, topic, endpoint, report, log index, backup set, test dataset và nơi lưu liên quan. Gắn nhãn loại dữ liệu, mức nhạy cảm và mục đích hiện tại nếu đã được duyệt.
+For each node, identify related tables, objects, topics, endpoints, reports, log indices, backup sets, test datasets, and storage locations. Label data types, sensitivity levels, and currently approved purposes.
 
-### Bước 3 — Lần theo từng nghiệp vụ
+### Step 3 — Trace Each Business Workflow
 
-Đi từ **nguồn dữ liệu tới nơi xử lý và điểm kết thúc**. Chú ý các hoạt động bất đồng bộ: event, retry, batch, webhook, file xuất, ETL. Vẽ cả luồng trả về nếu payload mang thông tin cần bảo vệ.
+Go from **data source to processing points and end points**. Pay attention to asynchronous activities: events, retries, batches, webhooks, exported files, ETL. Draw return flows as well if payloads carry protected information.
 
-### Bước 4 — Kiểm chứng luồng và payload
+### Step 4 — Verify Flows and Payloads
 
-Các nguồn bằng chứng hữu ích bao gồm:
+Useful evidence sources include:
 
-- API contract hoặc schema của endpoint.
-- Event schema, topic/subscriber, cấu hình hàng đợi.
-- Quyền của service account, IAM và truy cập database.
-- Cấu hình replication, backup, ETL và warehouse.
-- Thiết lập logging/observability, redaction, retention.
-- Quy trình xuất dữ liệu hoặc tích hợp đối tác đã được phê duyệt.
-- Kiểm tra mẫu payload có kiểm soát, đã loại bỏ giá trị nhạy cảm khi ghi nhận bằng chứng.
+- API contracts or endpoint schemas.
+- Event schemas, topics/subscribers, queue configurations.
+- Service account, IAM, and database access permissions.
+- Replication, backup, ETL, and warehouse configurations.
+- Logging/observability, redaction, and retention settings.
+- Approved data export processes or partner integrations.
+- Controlled payload sample checks, stripping sensitive values when recording evidence.
 
-**Hạn chế đưa dữ liệu thật vào tài liệu bản đồ**. Lưu kiểu trường, danh mục và tham chiếu, không lưu token hoặc thông tin khách hàng nguyên văn.
+**Avoid putting real data into map documentation.** Store field types, categories, and references, not verbatim tokens or customer information.
 
-### Bước 5 — Gắn mục đích và kiểm tra tính cần thiết
+### Step 5 — Attach Purposes and Check Necessity
 
-Với từng luồng, mô tả đầu ra cụ thể và kiểm tra từng nhóm trường. Nếu một bên nhận chỉ cần số liệu tổng hợp, đừng truyền bản ghi chi tiết. Nếu nguồn không có purpose ID hoặc thiếu phê duyệt, đánh dấu **NEEDS_REVIEW** thay vì tự gán APPROVED.
+For each flow, describe the specific output and inspect each field group. If a recipient only needs aggregated figures, do not transfer detailed records. If a source lacks a purpose ID or approval, mark it **NEEDS_REVIEW** instead of assigning APPROVED yourself.
 
-### Bước 6 — Xác định lưu giữ, bản sao và xóa
+### Step 6 — Identify Retention, Copies, and Deletion
 
-Kiểm tra nơi dữ liệu **tồn tại lâu hơn request**: database, queue, cache, logs, warehouse, exports, backups, test environment. Nối mỗi nơi với retention policy, cách xóa và yêu cầu phục hồi liên quan.
+Check where data **persists longer than the request**: databases, queues, caches, logs, warehouses, exports, backups, test environments. Link each location to a retention policy, deletion method, and related restore requirements.
 
-### Bước 7 — Đánh dấu chất lượng chứng cứ và người xác nhận
+### Step 7 — Mark Evidence Quality and Confirmer
 
-Phân biệt:
+Distinguish:
 
-- **DISCOVERED:** phát hiện hệ thống/luồng.
-- **DOCUMENTED:** có mô tả và owner.
-- **VERIFIED:** đã đối chiếu bằng chứng thực tế phù hợp.
-- **NEEDS_REVIEW:** thiếu thông tin hoặc có sai lệch.
-- **RETIRED:** không còn hoạt động; cần xác nhận dữ liệu tồn dư.
+- **DISCOVERED:** system/flow detected.
+- **DOCUMENTED:** has description and owner.
+- **VERIFIED:** cross-checked against appropriate actual evidence.
+- **NEEDS_REVIEW:** missing information or discrepancy exists.
+- **RETIRED:** no longer active; residual data must be confirmed.
 
-Không dùng trạng thái **VERIFIED** nếu chỉ có sơ đồ cũ hoặc phỏng vấn chưa kiểm tra. Mỗi cạnh quan trọng cần ngày review, nguồn chứng cứ và hệ thống chịu trách nhiệm.
+Do not use **VERIFIED** status based solely on old diagrams or unverified interviews. Each critical edge needs a review date, evidence source, and responsible system.
 
-### Bước 8 — Công bố bản đồ như một hiện vật có phiên bản
+### Step 8 — Publish the Map as a Versioned Artifact
 
-Duy trì phiên bản bản đồ, người duyệt, phạm vi, ngày hiệu lực và mốc rà soát. Liên kết với yêu cầu thay đổi kiến trúc/API và quy trình onboarding đối tác để nhận diện luồng mới.
+Maintain map version, approver, scope, effective date, and review milestones. Link to architecture/API change requests and partner onboarding workflows to detect new flows.
 
-## 10. Biểu diễn bản đồ ở dạng máy đọc được
+## 10. Representing the Map in Machine-Readable Form
 
-Mermaid hoặc hình vẽ thích hợp cho người đọc; metadata có cấu trúc hỗ trợ tìm kiếm và tự động phát hiện luồng chưa có owner, purpose hoặc retention.
+Mermaid or diagrams suit human readers; structured metadata supports querying and automatically detecting flows missing an owner, purpose, or retention.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~yaml
 map_id: MAP-ORDER-LIFECYCLE-EXAMPLE
 version: "1.0"
-scope: "Đặt và giao đơn hàng vật lý"
+scope: "Placing and delivering physical orders"
 systems:
   - id: SYS-ORDER
     name: Order Service
@@ -477,177 +477,177 @@ flows:
     review_state: NEEDS_REVIEW
 ~~~
 
-Đây là **metadata minh họa**. Giá trị **approved_recipient: true** chỉ có ý nghĩa khi gắn được với quyết định đã được phê duyệt và hết hạn được quản lý; không nên dùng một cờ bool để bỏ qua review. Khi có nhu cầu, schema thực tế nên chứa ID bằng chứng, phiên bản hợp đồng, đường dẫn control, điều kiện thời gian và luồng dữ liệu dẫn xuất.
+This is **illustrative metadata**. A value like **approved_recipient: true** is meaningful only when linked to an approved decision with managed expiration; a boolean flag should not be used to bypass review. When needed, an actual schema should contain evidence IDs, contract versions, control paths, time conditions, and derived data flows.
 
-### 10.1. Kiểm tra tính nhất quán giữa hình và bảng
+### 10.1. Consistency Checks Between Diagrams and Tables
 
-Tối thiểu nên đảm bảo:
+At minimum, ensure:
 
-1. Mọi **node ID** trên sơ đồ có bản ghi hệ thống và owner.
-2. Mọi **edge ID** có nguồn, đích tồn tại và **purpose ID**.
-3. Mọi luồng chứa dữ liệu nhạy cảm có classification và biện pháp bảo vệ phù hợp.
-4. Mọi bên nhận bên ngoài có quyết định chia sẻ và field allowlist.
-5. Mọi nơi lưu có retention hoặc trạng thái **NEEDS_REVIEW** rõ ràng.
-6. Mọi tập dữ liệu dẫn xuất quan trọng có lineage về nguồn.
-7. Mọi đường chuyển production sang non-production được đánh giá.
-8. Mọi nơi giữ dữ liệu có đầu mối thực thi xóa hoặc ràng buộc cần xử lý.
+1. Every **node ID** on the diagram has a system record and owner.
+2. Every **edge ID** has existing source, destination, and **purpose ID**.
+3. Every flow containing sensitive data has classification and appropriate safeguards.
+4. Every external recipient has a sharing decision and field allowlist.
+5. Every storage location has a clear retention or **NEEDS_REVIEW** status.
+6. Every significant derived dataset has lineage back to its source.
+7. Every path transferring production to non-production is assessed.
+8. Every location holding data has a deletion enforcement point or constraints to handle.
 
-Một dữ liệu có thể xuất hiện ở nhiều cạnh. Đừng nhân bản lý do bảo vệ thành các chuỗi tùy ý; hãy **dùng ID tham chiếu thống nhất** để theo dõi thay đổi chính sách từ một nơi.
+A piece of data may appear on multiple edges. Do not duplicate protection rationales as arbitrary strings; **use standardized reference IDs** to track policy changes from a single place.
 
-## 11. Dùng bản đồ cho retention, xóa và sự cố
+## 11. Using the Map for Retention, Deletion, and Incidents
 
-### 11.1. Lần theo yêu cầu xóa
+### 11.1. Tracing a Deletion Request
 
-Giả sử một trường dữ liệu đã hết mục đích lưu theo chính sách và cần xóa hoặc hạn chế. Bản đồ giúp xác định:
+Suppose a data field has reached the end of its retention purpose per policy and needs to be deleted or restricted. The map helps identify:
 
-1. **Nguồn chính:** database hoặc object chứa bản ghi.
-2. **Bản sao trực tiếp:** cache, event payload, hàng đợi, file export.
-3. **Tập dẫn xuất:** warehouse, báo cáo hoặc bảng trung gian còn khả năng liên kết.
-4. **Bản sao dài hạn:** backup, snapshot, archive.
-5. **Bên thứ ba:** đối tác đã nhận dữ liệu theo hợp đồng.
-6. **Non-production:** môi trường test hoặc dữ liệu điều tra sự cố.
+1. **Primary source:** database or object containing the record.
+2. **Direct copies:** caches, event payloads, queues, export files.
+3. **Derived sets:** warehouses, reports, or intermediate tables still capable of linking.
+4. **Long-term copies:** backups, snapshots, archives.
+5. **Third parties:** partners that received data under contract.
+6. **Non-production:** test environments or incident investigation data.
 
-Không thể kết luận “đã xóa toàn bộ” chỉ vì một lệnh DELETE ở DB chính thành công. Cần xác định **nơi còn căn cứ lưu**, nghĩa vụ xử lý ở đối tác, cách xử lý backup khi phục hồi và việc xóa/chặn dữ liệu sau khi hết hiệu lực theo chính sách thực tế.
+You cannot conclude "fully deleted everywhere" just because a DELETE statement in the primary DB succeeded. You must determine **where retention grounds remain**, partner processing obligations, how backups are handled upon restore, and deleting/blocking data once expired under actual policy.
 
-Một luồng xóa cũng là một hoạt động cần mô hình hóa: hệ thống nào nhận sự kiện xóa, ai phát lệnh, retry ra sao, cách kiểm chứng và trạng thái lỗi được báo về đâu.
+A deletion flow is also an operation to model: which system receives the deletion event, who issues the command, how retries work, how verification is performed, and where error states are reported.
 
-### 11.2. Điều tra dữ liệu bị lộ
+### 11.2. Investigating Exposed Data
 
-Nếu phát hiện log chứa token hoặc địa chỉ, system map giúp khoanh vùng:
+If logs are found containing tokens or addresses, the system map helps isolate:
 
-- Những dịch vụ nào gửi log tới bộ gom?
-- Những log index, object archive hay bản sao nào chứa trường đó?
-- Ai có quyền đọc, có chia sẻ sang bên ngoài không?
-- Dữ liệu tồn tại trong khoảng thời gian nào và có được xuất tiếp không?
-- Cần sửa source logger, pipeline redaction, TTL, quyền và bản sao nào?
+- Which services send logs to the collector?
+- Which log indices, object archives, or copies contain that field?
+- Who has read access, and is it shared externally?
+- During which time window did the data exist, and was it exported further?
+- Which source loggers, redaction pipelines, TTLs, permissions, and copies need fixing?
 
-Sơ đồ có hiệu lực không chỉ để xử lý sự cố nhanh hơn mà còn giúp đánh giá tác động và đề xuất biện pháp giảm thu thập ngay từ nơi phát sinh.
+An effective diagram not only speeds up incident response but also helps assess impact and propose collection-reduction measures right at the origin.
 
-## 12. Một số tình huống cần đặc biệt chú ý
+## 12. Scenarios Requiring Special Attention
 
-### 12.1. Log không phải “dữ liệu kỹ thuật vô hại”
+### 12.1. Logs Are Not "Harmless Technical Data"
 
-Log có thể chứa thông tin người dùng, địa chỉ, token và nội dung request. **Mức phân loại cần căn cứ nội dung thực tế**, không dựa vào tên sản phẩm logging. Bản đồ nên thể hiện cả nguồn tạo log lẫn nơi truy vấn, xuất log và thời hạn giữ.
+Logs can contain user info, addresses, tokens, and request contents. **Classification must be based on actual content**, not on the logging product name. The map should show both log-generating sources and where logs are queried, exported, and retained.
 
-### 12.2. Bản sao lưu không phải “nằm ngoài vòng đời”
+### 12.2. Backups Are Not "Outside the Lifecycle"
 
-Backup có thể chứa dữ liệu đã hết hạn ở nguồn hoặc dữ liệu mà quyền sử dụng đã thay đổi. Xác định chu kỳ, retention, quyền phục hồi, vị trí lưu và cơ chế áp lại quyết định xóa/hạn chế sau restore.
+Backups may contain data that expired at the source or data whose usage permissions changed. Identify frequency, retention, restore permissions, storage locations, and mechanisms to re-apply deletion/restriction decisions after restore.
 
-### 12.3. Môi trường test có thể là hệ thống nhận dữ liệu mới
+### 12.3. Test Environments Can Be New Data-Receiving Systems
 
-Khi snapshot production được đưa vào staging, đã có một luồng chia sẻ/xử lý mới. Đánh giá điều kiện, dữ liệu thực sự cần, quyền hạn, dữ liệu tổng hợp thay thế và cách xóa sau test.
+When a production snapshot is brought into staging, a new sharing/processing flow has occurred. Evaluate conditions, actually needed data, permissions, synthetic alternatives, and post-test deletion.
 
-### 12.4. Chuyển dữ liệu sang AI/analytics có thể tạo mục đích mới
+### 12.4. Transferring Data to AI/Analytics May Create a New Purpose
 
-Không mặc định dữ liệu hỗ trợ khách hàng hoặc giao dịch có thể chuyển nguyên văn sang công cụ AI để huấn luyện, tìm kiếm hoặc chấm điểm. Bản đồ cần có nguồn, payload, bên nhận, nơi giữ prompt/log, embedding, đầu ra, retention và quyết định phê duyệt theo mục đích tương ứng.
+Do not assume customer support or transaction data can be transferred verbatim to AI tools for training, search, or scoring. The map needs source, payload, recipient, where prompts/logs are kept, embeddings, outputs, retention, and approval decisions for the corresponding purpose.
 
-### 12.5. Kết hợp dữ liệu có thể thay đổi phân loại
+### 12.5. Combining Data Can Change Classification
 
-Hai dataset riêng lẻ có thể ít nhạy cảm, nhưng khi nối theo định danh hoặc hành vi sẽ tạo khả năng suy luận mới. Bản đồ phải chỉ ra nơi JOIN/ETL diễn ra và ai có quyền đọc tập kết quả, để đánh giá lại rủi ro và nhu cầu chia sẻ.
+Two separate datasets may be low-sensitivity, but when joined by identifier or behavior they create new inference capabilities. The map must indicate where JOIN/ETL happens and who has permission to read the resulting set, so risk and sharing necessity can be re-evaluated.
 
-## 13. Cập nhật system map khi thay đổi kiến trúc
+## 13. Updating the System Map When Architecture Changes
 
-Một bản đồ được vẽ một lần rồi để cũ nhanh chóng mất giá trị. Cần gắn cập nhật bản đồ với luồng thay đổi thực tế:
+A map drawn once and left to age quickly loses value. Map updates must be tied to actual change workflows:
 
-| Tác nhân thay đổi | Cần cập nhật gì |
+| Change Trigger | What Needs Updating |
 |---|---|
-| Thêm endpoint hoặc field | Điểm thu, payload, necessity, classification, log |
-| Thêm service hoặc database | Nút, owner, nơi lưu, quyền, retention |
-| Thêm event consumer | Cạnh mới, payload nhận, purpose và giới hạn truy cập |
-| Onboard SaaS hoặc đối tác | Ranh giới tổ chức, mục đích chia sẻ, dữ liệu tối thiểu, thời hạn |
-| Thêm pipeline analytics/AI | Lineage, biến đổi, đầu ra, rủi ro tái nhận diện |
-| Mở môi trường test mới | Nguồn test data, quyền, hạn giữ, bản sao |
-| Đổi retention hoặc quy trình xóa | Nơi lưu và luồng xóa/restore |
-| Thay đổi mục đích sử dụng | Kiểm tra lại field, classification, nhãn, bên nhận và quyền |
-| Dừng hệ thống | Kiểm tra dữ liệu tồn dư, export, backup, xóa và đóng truy cập |
+| Adding an endpoint or field | Collection point, payload, necessity, classification, logs |
+| Adding a service or database | Node, owner, storage location, permissions, retention |
+| Adding an event consumer | New edge, received payload, purpose, and access limits |
+| Onboarding SaaS or partner | Organizational boundary, sharing purpose, minimal data, duration |
+| Adding analytics/AI pipeline | Lineage, transformations, outputs, re-identification risk |
+| Opening a new test environment | Test data source, permissions, retention period, copies |
+| Changing retention or deletion workflow | Storage locations and deletion/restore flows |
+| Changing usage purpose | Re-check fields, classification, labels, recipients, and permissions |
+| Decommissioning a system | Check residual data, exports, backups, deletion, and close access |
 
-Nên tổ chức review theo cả **thay đổi gây tác động** và **chu kỳ định kỳ** phù hợp rủi ro; không chờ tới lần kiểm toán mới phát hiện dịch vụ đã chuyển dữ liệu mới trong nhiều tháng.
+Reviews should be organized both by **impacting changes** and on a **periodic cadence** suited to risk; do not wait for an audit to discover a service has been transferring new data for months.
 
-### 13.1. Vai trò và trách nhiệm
+### 13.1. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Business/Purpose owner** | Xác định hoạt động, mục đích và kết quả nghiệp vụ |
-| **Data owner** | Xác định phạm vi sử dụng và quyết định quản trị dữ liệu |
-| **System owner** | Xác minh hệ thống, interface, đường truyền, nơi lưu và quyền |
-| **Data steward** | Duy trì catalog, lineage, taxonomy, metadata, tình trạng review |
-| **Security/Privacy/Compliance** | Đánh giá rủi ro và điều kiện bảo vệ theo chính sách áp dụng |
-| **Engineering/Operations** | Cấu hình thu, lưu, logging, backup, xóa và giám sát |
-| **Vendor/Partner owner** | Xác nhận phạm vi trao đổi với đơn vị ngoài tổ chức |
+| **Business/Purpose owner** | Defines activities, purposes, and business outcomes |
+| **Data owner** | Defines usage scope and data governance decisions |
+| **System owner** | Verifies system, interfaces, transmission paths, storage locations, and permissions |
+| **Data steward** | Maintains catalog, lineage, taxonomy, metadata, review status |
+| **Security/Privacy/Compliance** | Assesses risks and protection conditions per applicable policy |
+| **Engineering/Operations** | Configures collection, storage, logging, backup, deletion, and monitoring |
+| **Vendor/Partner owner** | Confirms exchange scope with external organizations |
 
-Chủ sở hữu **một luồng** có thể không trùng chủ sở hữu hai nút. Cần xác định ai chịu trách nhiệm thay đổi hợp đồng dữ liệu và ai chấp thuận bên nhận.
+The owner of **a flow** may differ from the owners of the two nodes. Clarify who is responsible for data contract changes and who approves recipients.
 
-## 14. Lỗi thường gặp khi xây bản đồ hệ thống
+## 14. Common Mistakes When Building a System Map
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Chỉ vẽ kiến trúc ứng dụng | Thiếu thông tin gì được chuyển và vì sao | Ghi từng luồng có purpose, payload và owner |
-| Chỉ liệt kê database | Bỏ sót API, queue, log, export và đối tác | Kiểm kê mọi điểm đọc/ghi/chuyển/giữ dữ liệu |
-| Gộp mọi field thành “customer data” | Không xác định phần nào cần chia sẻ | Gắn danh mục trường và field allowlist |
-| Bỏ qua trust boundary | Không thấy dữ liệu vượt tổ chức hoặc môi trường | Đánh dấu vùng quyền, đích, bên nhận, kiểm soát |
-| Coi dữ liệu đã mã hóa là không cần phân loại | Bỏ qua rủi ro khi giải mã/khôi phục | Phân loại theo nội dung và khả năng truy cập |
-| Sao chép nhãn nguồn tới mọi đầu ra | Không thấy thay đổi rủi ro khi biến đổi/kết hợp | Đánh giá dataset dẫn xuất, lưu lineage |
-| Vẽ luồng dựa hoàn toàn trên phỏng vấn | Luồng ẩn và cấu hình thực tế bị bỏ sót | Kiểm tra API, event, IAM, ETL, log, backup |
-| Xem thiếu nhãn là PUBLIC | Có thể mở quyền sai | Đánh dấu NEEDS_REVIEW, áp dụng mặc định an toàn |
-| Không vẽ backup/test | Không biết dữ liệu còn tồn tại ở đâu | Bổ sung nơi lưu, retention, restore, quy trình xóa |
-| Dùng một hình quá chi tiết | Không thể bảo trì và review | Một sơ đồ tổng quan, bảng metadata và bản đồ phụ |
-| Không cập nhật khi có feature/đối tác mới | Bản đồ lỗi thời, quyết định minimization sai | Gắn cập nhật vào review thay đổi |
-| Dùng bản đồ như bằng chứng bảo mật hoàn chỉnh | Có sơ đồ nhưng policy chưa thực thi | Kiểm thử hành vi và quyền ở các điểm kiểm soát |
+| Drawing only application architecture | Missing what is transferred and why | Document each flow with purpose, payload, and owner |
+| Listing only databases | Missing APIs, queues, logs, exports, and partners | Inventory every point that reads/writes/transfers/holds data |
+| Grouping all fields as "customer data" | Unable to determine which part needs sharing | Attach field categories and field allowlists |
+| Ignoring trust boundaries | Failing to see data leaving organization or environment | Mark privilege zones, destinations, recipients, controls |
+| Treating encrypted data as needing no classification | Overlooking decryption/restore risks | Classify by content and accessibility |
+| Copying source labels to all outputs | Missing risk changes upon transformation/combination | Assess derived datasets, store lineage |
+| Drawing flows solely from interviews | Hidden flows and actual configs are missed | Inspect APIs, events, IAM, ETL, logs, backups |
+| Treating missing labels as PUBLIC | May misconfigure permissions | Mark NEEDS_REVIEW, apply safe defaults |
+| Omitting backups/test | Not knowing where data still exists | Add storage locations, retention, restore, deletion workflows |
+| Using one overly detailed diagram | Impossible to maintain and review | One overview diagram, metadata tables, and sub-maps |
+| Not updating when features/partners are added | Outdated map, wrong minimization decisions | Tie updates to change reviews |
+| Using the map as complete security proof | Diagram exists but policy is unenforced | Test behavior and permissions at control points |
 
-## 15. Bài tập thực hành: vẽ bản đồ hệ thống và tìm luồng thừa
+## 15. Practical Exercise: Drawing a System Map and Finding Excessive Flows
 
-Một dịch vụ đặt hàng có các thành phần:
+An ordering service has the following components:
 
-- Mobile App thu sản phẩm, số lượng, phương thức giao và thông tin giao hàng khi cần.
-- Order Service lưu đơn vào Orders DB.
-- Payment Adapter gọi nhà cung cấp thanh toán.
-- Fulfillment Service gửi thông tin cho đối tác giao.
-- Event Bus chuyển sự kiện **OrderCreated**.
-- Analytics Job tạo số đơn theo vùng và ngày.
-- Logging Platform lưu log ứng dụng.
-- Backup Platform sao lưu Orders DB.
-- Staging được một nhóm kỹ thuật định kỳ làm mới từ snapshot production.
+- Mobile App collects product, quantity, delivery method, and delivery details when needed.
+- Order Service saves orders to Orders DB.
+- Payment Adapter calls the payment provider.
+- Fulfillment Service sends info to the delivery partner.
+- Event Bus transmits **OrderCreated** events.
+- Analytics Job generates order counts by region and day.
+- Logging Platform stores application logs.
+- Backup Platform backs up Orders DB.
+- Staging is periodically refreshed by an engineering team from production snapshots.
 
-**Tình huống:** Nhóm kỹ thuật phát hiện event OrderCreated chứa toàn bộ object khách hàng, logging middleware ghi request body và staging có dữ liệu khách hàng thật. Nhóm analytics chỉ cần số đơn theo vùng/ngày nhưng đang đọc trực tiếp email và địa chỉ chi tiết.
+**Scenario:** The engineering team discovers the OrderCreated event contains the entire customer object, logging middleware records the request body, and staging holds real customer data. The analytics team only needs order counts by region/day but is directly reading plaintext emails and detailed addresses.
 
-### Yêu cầu
+### Requirements
 
-1. Vẽ bản đồ có ít nhất **chín nút** và các cạnh thực tế, phân biệt production, external, analytics và staging.
-2. Với mỗi cạnh, ghi purpose, nhóm trường, phân loại dự kiến và cách kiểm soát.
-3. Chỉ ra **bốn luồng/điểm lưu có dấu hiệu xử lý thừa**.
-4. Đề xuất cách điều chỉnh để đáp ứng mục đích nhưng giảm dữ liệu.
-5. Thiết kế cách kiểm tra các trường nhạy cảm có còn xuất hiện trong log, event và staging sau chỉnh sửa hay không.
-6. Nếu khách hàng cần xóa dữ liệu theo chính sách, liệt kê các hệ thống cần tra soát ngoài Orders DB.
+1. Draw a map with at least **nine nodes** and realistic edges, distinguishing production, external, analytics, and staging.
+2. For each edge, note purpose, field groups, expected classification, and control approach.
+3. Point out **four flows/storage locations showing signs of excessive processing**.
+4. Propose adjustments to fulfill the purpose while minimizing data.
+5. Design checks to verify whether sensitive fields still appear in logs, events, and staging after remediation.
+6. If a customer needs data deleted per policy, list the systems to inspect besides Orders DB.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-| Điểm cần xem lại | Vấn đề | Thiết kế cải thiện |
+| Point to Review | Issue | Improved Design |
 |---|---|---|
-| Order → Event Bus | Event chứa toàn bộ customer object dù consumer chỉ cần mã đơn/trạng thái | Xây event schema tối thiểu và kiểm soát version |
-| App/API → Log | Request body có thể chứa địa chỉ, liên hệ, token | Ghi metadata kỹ thuật cần thiết; redaction và kiểm tra log sink |
-| Orders DB → Staging | Snapshot production mang dữ liệu thật sang môi trường khác | Dùng synthetic data; chỉ ngoại lệ có phê duyệt và kiểm soát |
-| Orders DB → Analytics | Job đọc/truyền bản rõ dù chỉ cần tổng hợp | Tổng hợp trong vùng quyền hẹp, hạn chế projection ở đầu ra |
-| Orders DB → Backup | Bản sao cần bảo vệ và có vòng đời riêng | Ghi retention, access, encryption, restore và reconciliation |
-| Fulfillment → Partner | Dễ gửi quá trường | Contract/field allowlist theo đơn, mục đích giao nhận |
+| Order → Event Bus | Event contains full customer object though consumers only need order ID/status | Build minimal event schema and control versioning |
+| App/API → Log | Request body may contain address, contact info, tokens | Log necessary technical metadata; redaction and log sink testing |
+| Orders DB → Staging | Production snapshot brings real data to another environment | Use synthetic data; only approved exceptions with controls |
+| Orders DB → Analytics | Job reads/transmits plaintext though only needing aggregates | Aggregate within a narrow-privilege zone, restrict output projection |
+| Orders DB → Backup | Copies need protection and distinct lifecycle | Document retention, access, encryption, restore, and reconciliation |
+| Fulfillment → Partner | Easy to over-send fields | Contract/field allowlist per order, delivery purpose |
 
-**Kiểm tra:** đối chiếu payload sự kiện với allowlist; tạo kịch bản request chứa giá trị thử kiểm soát và xác nhận giá trị nhạy cảm không xuất hiện ở log; kiểm tra nguồn dataset staging và trường hợp ngoại lệ; kiểm tra BI chỉ nhận trường tổng hợp được duyệt.
+**Checks:** compare event payloads against allowlist; create test request scenarios containing controlled test values and confirm sensitive values do not appear in logs; verify staging dataset source and exceptions; verify BI receives only approved aggregated fields.
 
-**Xóa:** ngoài Orders DB, cần rà soát event/queue, log, analytics, staging, backup, file export và dữ liệu đã chia sẻ với đối tác theo phạm vi chính sách, nghĩa vụ và khả năng hệ thống. Không đánh đồng xóa dữ liệu chính với xóa mọi bản sao lập tức.
+**Deletion:** besides Orders DB, inspect events/queues, logs, analytics, staging, backups, export files, and data shared with partners within policy scope, obligations, and system capabilities. Do not equate deleting primary data with immediately deleting all copies.
 
-## 16. Checklist chất lượng của bản đồ hệ thống
+## 16. System Map Quality Checklist
 
-- [ ] Có mục đích, phạm vi, môi trường, owner và phiên bản bản đồ.
-- [ ] Mọi nơi tạo, đọc, chuyển, biến đổi, lưu và xóa dữ liệu quan trọng được mô tả.
-- [ ] Mỗi nút có ID ổn định, owner, loại hệ thống và môi trường.
-- [ ] Mỗi cạnh có hướng, nguồn, đích, purpose, operation, nhóm trường và bên nhận.
-- [ ] Ranh giới bên ngoài, production/non-production và vùng quyền được thể hiện.
-- [ ] Trường/asset nhạy cảm được liên kết tới classification, nhãn và metadata của catalog.
-- [ ] Dữ liệu dẫn xuất và các phép tổng hợp quan trọng có lineage để đánh giá rủi ro.
-- [ ] Mỗi bên nhận chỉ có field allowlist tương ứng với mục đích cần thiết.
-- [ ] Log, queue, cache, export, backup, test và các nơi dữ liệu dễ bị quên đã được rà soát.
-- [ ] Có chính sách giữ, xóa, phục hồi và kiểm chứng vòng đời ở nơi lưu.
-- [ ] Có bằng chứng xác nhận luồng thực tế, mức độ tin cậy và trạng thái review.
-- [ ] Có quy trình cập nhật khi thay đổi API, schema, đối tác, mục đích, môi trường hoặc retention.
-- [ ] Kiểm thử cho thấy các chính sách gắn với sơ đồ được thực thi ở các điểm truy cập thực.
+- [ ] Map purpose, scope, environments, owner, and version exist.
+- [ ] All places creating, reading, transferring, transforming, storing, and deleting important data are described.
+- [ ] Each node has a stable ID, owner, system type, and environment.
+- [ ] Each edge has direction, source, destination, purpose, operation, field groups, and recipient.
+- [ ] External, production/non-production, and privilege-zone boundaries are shown.
+- [ ] Sensitive fields/assets are linked to classification, labels, and catalog metadata.
+- [ ] Derived data and key aggregations have lineage for risk assessment.
+- [ ] Each recipient has only a field allowlist corresponding to its necessary purpose.
+- [ ] Logs, queues, caches, exports, backups, test, and easily forgotten places have been reviewed.
+- [ ] Retention, deletion, restore, and lifecycle verification policies exist at storage locations.
+- [ ] Evidence confirming actual flows, confidence level, and review status exists.
+- [ ] An update process exists when APIs, schemas, partners, purposes, environments, or retention change.
+- [ ] Tests show policies attached to the diagram are enforced at actual access points.
 
-**Ghi nhớ:** Bản đồ hệ thống có giá trị khi giúp một người **lần theo đường đi và vòng đời của dữ liệu** từ nguồn tới nơi sử dụng, bản sao và điểm kết thúc. Đây là nền tảng để đánh giá classification, labeling và minimization với dữ liệu thực tế, thay vì chỉ dựa trên giả định về những gì ứng dụng “đáng lẽ” phải xử lý.
+**Remember:** A system map is valuable when it enables someone to **trace the path and lifecycle of data** from origin to usage, copies, and end points. It is the foundation for evaluating classification, labeling, and minimization against actual data, rather than relying on assumptions about what an application "ought" to process.

@@ -1,53 +1,53 @@
-# Actuator exposure: kiểm soát bề mặt quản trị và quan sát của ứng dụng
+# Actuator exposure: controlling application management and observability surfaces
 
-Spring Boot Actuator cung cấp các endpoint để quan sát trạng thái và vận hành ứng dụng, ví dụ health, info, metrics, loggers, env, configprops, beans, mappings, threaddump và heapdump. Các endpoint này giúp đội vận hành kiểm tra tình trạng dịch vụ, thu thập metrics, chẩn đoán lỗi và tích hợp với hệ thống giám sát. Tuy nhiên, chúng cũng có thể tiết lộ cấu hình nội bộ, thông tin hạ tầng, dữ liệu trong bộ nhớ hoặc cho phép thay đổi hành vi ứng dụng nếu được mở rộng quyền không phù hợp.
+Spring Boot Actuator provides endpoints for observing application health and operations, such as `health`, `info`, `metrics`, `loggers`, `env`, `configprops`, `beans`, `mappings`, `threaddump`, and `heapdump`. These endpoints help operations teams check service health, collect metrics, diagnose failures, and integrate with monitoring systems. However, they can also disclose internal configuration, infrastructure details, in-memory data, or permit modifying application behavior if exposed with inappropriate permissions.
 
-Actuator exposure là một phần của **configuration attack surface**. Một endpoint quản trị vô tình được công khai qua Internet, ingress, load balancer, service mesh hoặc cổng JMX có thể tạo đường truy cập ngoài dự kiến. Ngay cả endpoint chỉ đọc cũng có thể tiết lộ route, tên bean, cấu hình, dependency, trạng thái database, thông tin môi trường hoặc metrics có dữ liệu nhạy cảm. Endpoint có thao tác ghi như loggers hoặc shutdown có thể làm thay đổi hệ thống hoặc gây gián đoạn.
+Actuator exposure is part of the **configuration attack surface**. An administrative endpoint inadvertently exposed via the Internet, ingress, load balancers, service meshes, or JMX ports can create unintended access paths. Even read-only endpoints can disclose routes, bean names, configurations, dependencies, database statuses, environment details, or metrics carrying sensitive data. Mutating endpoints like `loggers` or `shutdown` can alter the system or cause disruption.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, cần kiểm kê endpoint Actuator đang được bật, được expose qua HTTP/JMX, được phép truy cập theo identity nào, được định tuyến qua network nào và được ghi audit ra sao. Mục tiêu là chỉ cung cấp những endpoint thực sự cần thiết, bảo vệ chúng bằng authentication và authorization, giới hạn phạm vi mạng, giảm dữ liệu trả về và theo dõi thay đổi cấu hình trong suốt vòng đời ứng dụng.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, you must inventory which Actuator endpoints are enabled, exposed over HTTP/JMX, accessible by which identities, routed over which networks, and how they are audited. The goal is to expose only strictly required endpoints, protect them with authentication and authorization, restrict network scope, minimize returned data, and monitor configuration changes throughout the application lifecycle.
 
-## 1. Actuator là gì?
+## 1. What is Actuator?
 
-Spring Boot Actuator là tập hợp tính năng production-ready cho ứng dụng Spring Boot. Actuator cung cấp endpoint và cơ chế tích hợp để quan sát, kiểm tra và quản lý ứng dụng đang chạy. Một số endpoint đọc thông tin; một số endpoint có thể nhận thao tác thay đổi trạng thái.
+Spring Boot Actuator is a set of production-ready features for Spring Boot applications. Actuator provides endpoints and integrations to observe, inspect, and manage running applications. Some endpoints read information; some can accept state-changing operations.
 
-Các nhóm chức năng thường gặp:
+Common functional groups:
 
-- **Health:** trạng thái ứng dụng và các thành phần phụ thuộc như database, disk space, broker hoặc service bên ngoài.
-- **Info:** thông tin ứng dụng do nhóm phát triển cấu hình, ví dụ phiên bản, build metadata hoặc commit.
-- **Metrics:** số liệu runtime và application metrics.
-- **Prometheus:** xuất metrics theo định dạng Prometheus khi có integration tương ứng.
-- **Loggers:** đọc và trong một số cấu hình có thể thay đổi mức log của logger.
-- **Env:** thông tin môi trường và property sources.
-- **Configprops:** các cấu hình đã bind vào bean.
-- **Beans:** danh sách Spring bean và quan hệ phụ thuộc.
-- **Mappings:** các request mapping được ứng dụng đăng ký.
-- **Threaddump:** thông tin thread và stack trace.
-- **Heapdump:** dump heap để chẩn đoán bộ nhớ.
-- **Shutdown:** yêu cầu dừng ứng dụng nếu endpoint được bật và expose.
-- **Conditions:** điều kiện auto-configuration đã match hoặc không match.
-- **Scheduledtasks:** các tác vụ được lên lịch.
-- **Caches:** thông tin cache và thao tác cache tùy endpoint/phiên bản.
-- **Http exchanges:** thông tin trao đổi HTTP được ghi nhận theo cấu hình.
+- **Health:** application status and dependent components such as databases, disk space, brokers, or external services.
+- **Info:** developer-configured application info, such as version, build metadata, or commits.
+- **Metrics:** runtime and application metrics.
+- **Prometheus:** exports metrics in Prometheus format when the corresponding integration is present.
+- **Loggers:** reads and, in certain configs, modifies logger levels.
+- **Env:** environment details and property sources.
+- **Configprops:** configuration properties bound to beans.
+- **Beans:** list of Spring beans and dependency relationships.
+- **Mappings:** request mappings registered by the application.
+- **Threaddump:** thread details and stack traces.
+- **Heapdump:** dumps the heap for memory diagnostics.
+- **Shutdown:** requests shutting down the application if enabled and exposed.
+- **Conditions:** auto-configuration conditions that matched or did not match.
+- **Scheduledtasks:** scheduled jobs.
+- **Caches:** cache info and cache operations depending on endpoint/version.
+- **Http exchanges:** recorded HTTP exchange details per configuration.
 
-Danh sách endpoint, khả năng thao tác, tên property và hành vi mặc định có thể thay đổi theo phiên bản Spring Boot, dependency được thêm và cấu hình ứng dụng. Cần kiểm tra đúng phiên bản đang triển khai; không dựa vào một danh sách endpoint trên mạng như thể mọi ứng dụng đều có cùng bề mặt.
+Endpoint lists, mutating capabilities, property names, and default behaviors can vary across Spring Boot versions, added dependencies, and application configuration. Verify the exact deployed version; never rely on an online endpoint list as though every application shares an identical surface.
 
-## 2. Bốn lớp cần phân biệt: enabled, access, exposure và network reachability
+## 2. Four distinct layers: enabled, access, exposure, and network reachability
 
-Một lỗi thiết kế thường gặp là coi việc bật hoặc tắt một property duy nhất là đủ bảo vệ Actuator. Trên thực tế, cần phân biệt các lớp:
+A common design mistake is treating toggling a single property as sufficient protection for Actuator. In reality, distinguish these layers:
 
-1. **Enabled:** endpoint có được khởi tạo và hoạt động trong ứng dụng hay không.
-2. **Access:** endpoint cho phép loại thao tác nào, ví dụ read-only hoặc read-write, tùy khả năng của phiên bản.
-3. **Exposure:** endpoint được công bố qua giao thức nào, thường là HTTP hoặc JMX.
-4. **Network reachability:** client nào có thể kết nối đến listener, port, path hoặc MBean server.
-5. **Authentication/authorization:** caller có được xác thực và có quyền thực hiện request hay không.
-6. **Data minimization:** endpoint trả về bao nhiêu thông tin và có tiết lộ dữ liệu nhạy cảm hay không.
+1. **Enabled:** whether the endpoint is instantiated and active in the application.
+2. **Access:** which operation types the endpoint permits, such as read-only or read-write, depending on version capabilities.
+3. **Exposure:** which protocols publish the endpoint, typically HTTP or JMX.
+4. **Network reachability:** which clients can connect to the listener, port, path, or MBean server.
+5. **Authentication/authorization:** whether callers are authenticated and authorized to execute the request.
+6. **Data minimization:** how much information the endpoint returns and whether it discloses sensitive data.
 
-Một endpoint không được expose qua HTTP vẫn có thể được expose qua JMX. Một endpoint được expose nhưng bị firewall chặn vẫn có thể truy cập từ workload nội bộ. Một endpoint chỉ đọc vẫn có thể tiết lộ thông tin hữu ích cho reconnaissance. Một endpoint được bảo vệ bởi network policy vẫn cần authorization vì network boundary có thể thay đổi hoặc bị vượt qua từ một workload đã bị compromise.
+An endpoint unexposed over HTTP may still be exposed over JMX. An exposed endpoint blocked by a firewall may still be reachable from internal workloads. A read-only endpoint can still reveal reconnaissance details. An endpoint protected by network policy still requires authorization because network boundaries can shift or be bypassed from a compromised workload.
 
 ~~~mermaid
 flowchart TD
     Endpoint["Actuator endpoint"] --> Enabled{"Enabled?"}
-    Enabled -->|No| Disabled["Không hoạt động"]
+    Enabled -->|No| Disabled["Inactive"]
     Enabled -->|Yes| Access{"Access policy"}
     Access --> Exposure{"HTTP / JMX exposure"}
     Exposure --> Network["Listener, port, proxy, ingress, firewall"]
@@ -56,155 +56,155 @@ flowchart TD
     Authz --> Data["Response data / operation"]
 ~~~
 
-Khi review, phải xác minh đường đi từ client đến endpoint và quyền hiệu lực tại endpoint. Chỉ nhìn thấy endpoint trong ứng dụng hoặc chỉ thấy property exposure trong YAML không đủ để kết luận mức độ phơi nhiễm.
+During review, verify the path from client to endpoint and effective permissions at the endpoint. Seeing only an endpoint in code or an exposure property in YAML is insufficient to conclude exposure posture.
 
-## 3. HTTP exposure và JMX exposure
+## 3. HTTP exposure and JMX exposure
 
-Actuator có thể công bố endpoint qua HTTP và JMX. Hai kênh này có bề mặt truy cập và cơ chế bảo vệ khác nhau.
+Actuator can publish endpoints over HTTP and JMX. These two channels carry distinct access surfaces and protection mechanisms.
 
-### 3.1. HTTP endpoint
+### 3.1. HTTP endpoints
 
-HTTP endpoint thường nằm dưới management base path, mặc định thường là /actuator nếu không đổi cấu hình. Ví dụ:
+HTTP endpoints typically reside under the management base path, usually `/actuator` by default unless configured otherwise. Examples:
 
-- /actuator/health
-- /actuator/info
-- /actuator/metrics
-- /actuator/prometheus
-- /actuator/env
-- /actuator/loggers
+- `/actuator/health`
+- `/actuator/info`
+- `/actuator/metrics`
+- `/actuator/prometheus`
+- `/actuator/env`
+- `/actuator/loggers`
 
-Đường dẫn thực tế phụ thuộc management.endpoints.web.base-path, path mapping, management context và reverse proxy. Không nên dựa vào việc đổi path để coi endpoint đã được bảo vệ; attacker có thể phát hiện path qua cấu hình, source, error, tài liệu hoặc scan trong phạm vi được phép.
+Actual paths depend on `management.endpoints.web.base-path`, path mappings, management context, and reverse proxies. Never rely on renaming the path to consider an endpoint protected; attackers can discover paths through configs, source, errors, documentation, or authorized scanning.
 
-### 3.2. JMX endpoint
+### 3.2. JMX endpoints
 
-JMX cho phép quản trị và quan sát Java application thông qua MBean. Actuator có thể expose endpoint qua MBean server. Nếu JMX remote được bật hoặc cổng quản trị bị mở ra mạng, một client có quyền có thể đọc thông tin hoặc gọi operation của MBean.
+JMX enables managing and observing Java applications via MBeans. Actuator can expose endpoints through the MBean server. If remote JMX is enabled or management ports are open on the network, authorized clients can read info or invoke MBean operations.
 
-Kiểm soát:
+Controls:
 
-- Tắt JMX exposure nếu không có nhu cầu vận hành rõ ràng.
-- Nếu cần, chỉ cho phép kết nối từ host quản trị hoặc monitoring agent được phê duyệt.
-- Dùng cơ chế authentication, TLS và authorization phù hợp với JMX deployment.
-- Không mở cổng JMX remote trực tiếp ra Internet.
-- Kiểm soát registry port và RMI port nếu sử dụng remote JMX.
-- Ghi audit truy cập và thao tác quản trị.
-- Xác minh cấu hình JMX thực tế trong JVM/container, không chỉ property Actuator.
+- Disable JMX exposure if no clear operational need exists.
+- If needed, restrict connections solely to approved admin hosts or monitoring agents.
+- Enforce authentication, TLS, and authorization suited to JMX deployments.
+- Never open remote JMX ports directly to the Internet.
+- Control both registry ports and RMI ports when using remote JMX.
+- Audit management access and operations.
+- Verify actual JMX config in the JVM/container, not solely Actuator properties.
 
-Tắt JMX exposure của Actuator không nhất thiết đồng nghĩa mọi JMX interface của JVM đã bị tắt. Cần kiểm tra cả JVM flags, application server, agent và MBean do thư viện khác đăng ký.
+Disabling Actuator JMX exposure does not necessarily mean all JVM JMX interfaces are disabled. Check JVM flags, application servers, agents, and MBeans registered by other libraries.
 
-## 4. Endpoint nào có thể tạo rủi ro?
+## 4. Which endpoints can create risk?
 
-Mức độ rủi ro phụ thuộc endpoint, dữ liệu trả về, quyền caller, phiên bản và cấu hình. Bảng sau nêu các nhóm cần review; không phải mọi endpoint đều luôn nguy hiểm hoặc luôn bật.
+Risk depends on endpoint, returned data, caller privileges, version, and configuration. The table below outlines groups needing review; not every endpoint is always dangerous or always enabled.
 
-| Endpoint/nhóm | Mục đích hợp lệ | Rủi ro nếu expose sai phạm vi |
+| Endpoint/group | Legitimate purpose | Risk if mis-exposed |
 |---|---|---|
-| health | Kiểm tra trạng thái ứng dụng | Lộ trạng thái database, broker, disk, dependency hoặc topology qua detail/component |
-| info | Build và release metadata | Lộ version, commit, branch, build environment hoặc thông tin nội bộ |
-| metrics | Runtime/application metrics | Lộ tên service, traffic, queue, tenant label hoặc dữ liệu vận hành |
-| prometheus | Scrape metrics | Expose lượng lớn metrics và label ra mạng không tin cậy |
-| env | Chẩn đoán environment/property | Lộ property name, source, endpoint, username hoặc secret chưa được redact |
-| configprops | Chẩn đoán cấu hình đã bind | Lộ cấu trúc config, credential reference, endpoint và giá trị nhạy cảm |
-| beans | Quan sát Spring context | Lộ class, bean name, dependency và thành phần nội bộ |
-| mappings | Quan sát route | Lộ API path, controller, method và bề mặt chức năng |
-| loggers | Chẩn đoán log level | Thay đổi log level có thể gây lộ dữ liệu hoặc tăng tải |
-| threaddump | Chẩn đoán thread | Lộ stack trace, class, request context và thông tin runtime |
-| heapdump | Phân tích memory | Có thể chứa token, password, session, PII và dữ liệu ứng dụng |
-| shutdown | Dừng ứng dụng | Gây gián đoạn dịch vụ nếu caller có thể kích hoạt |
-| conditions | Chẩn đoán auto-configuration | Lộ dependency, feature và cấu hình nội bộ |
-| scheduledtasks | Kiểm tra scheduled job | Lộ tên tác vụ, thời gian chạy và kiến trúc nội bộ |
-| caches | Quan sát hoặc thao tác cache | Lộ cache name/structure; thao tác có thể ảnh hưởng availability |
-| httpexchanges | Chẩn đoán HTTP exchange | Có thể tiết lộ URL, header hoặc dữ liệu request tùy recorder/configuration |
+| `health` | Check application health | Leaks database, broker, disk, dependency, or topology via details/components |
+| `info` | Build and release metadata | Leaks version, commit, branch, build environment, or internal details |
+| `metrics` | Runtime/application metrics | Leaks service names, traffic, queues, tenant labels, or operational data |
+| `prometheus` | Scrape metrics | Exposes large volumes of metrics and labels to untrusted networks |
+| `env` | Diagnose environment/properties | Leaks property names, sources, endpoints, usernames, or unredacted secrets |
+| `configprops` | Diagnose bound configuration | Leaks config structure, credential references, endpoints, and sensitive values |
+| `beans` | Inspect Spring context | Leaks classes, bean names, dependencies, and internal components |
+| `mappings` | Inspect routes | Leaks API paths, controllers, methods, and functional surface |
+| `loggers` | Diagnose log levels | Changing log levels can leak data or increase load |
+| `threaddump` | Diagnose threads | Leaks stack traces, classes, request contexts, and runtime details |
+| `heapdump` | Memory analysis | May contain tokens, passwords, sessions, PII, and application data |
+| `shutdown` | Stop the application | Causes service outage if callers can trigger it |
+| `conditions` | Diagnose auto-configuration | Leaks dependencies, features, and internal config |
+| `scheduledtasks` | Inspect scheduled jobs | Leaks task names, schedules, and internal architecture |
+| `caches` | Inspect or manipulate caches | Leaks cache names/structures; mutations can impact availability |
+| `httpexchanges` | Diagnose HTTP exchanges | Can expose URLs, headers, or request data depending on recorder/config |
 
-### 4.1. Health không phải lúc nào cũng vô hại
+### 4.1. `health` is not always harmless
 
-Health endpoint thường được dùng cho liveness/readiness probe. Trạng thái UP/DOWN đơn giản có thể phù hợp để công bố trong một số kiến trúc, nhưng detail và component status có thể tiết lộ:
+Health endpoints are commonly used for liveness/readiness probes. Simple `UP`/`DOWN` status may be appropriate to expose in some architectures, yet details and component statuses can reveal:
 
-- Database engine hoặc tên dependency.
-- Message broker, cache hoặc external service đang dùng.
-- Host/disk/path và tình trạng tài nguyên.
-- Service dependency graph.
-- Trạng thái kết nối đến hệ thống nội bộ.
+- Database engines or dependency names.
+- Message brokers, caches, or external services in use.
+- Hosts/disks/paths and resource conditions.
+- Service dependency graphs.
+- Connectivity status to internal systems.
 
-Chỉ công bố trạng thái tổng quát nếu client bên ngoài thực sự cần. Dùng cấu hình show-details/show-components phù hợp với authorization và tách health group cho liveness/readiness nếu kiến trúc yêu cầu.
+Publish only high-level status if external clients genuinely need it. Configure `show-details`/`show-components` appropriately with authorization, and separate health groups for liveness/readiness when required by the architecture.
 
-### 4.2. Env và configprops
+### 4.2. `env` and `configprops`
 
-Env/configprops có thể giúp điều tra lỗi cấu hình, nhưng property names và source names cũng có giá trị reconnaissance. Một số phiên bản/cấu hình Spring Boot có cơ chế sanitize các tên property được nhận diện là nhạy cảm; không nên giả định mọi custom key đều được che.
+`env`/`configprops` aid troubleshooting configuration issues, yet property names and source names also carry reconnaissance value. Some Spring Boot versions/configs sanitize recognized sensitive property names; never assume all custom keys are masked.
 
-Không dựa vào sanitize mặc định như lớp bảo vệ duy nhất. Không lưu secret plaintext trong property source nếu có thể dùng secret manager/reference. Không expose env/configprops cho caller không tin cậy; kiểm tra response thực tế với key custom như apiCredential, signingMaterial hoặc internalEndpoint.
+Do not rely on default sanitization as the sole defense. Never store plaintext secrets in property sources when secret managers/references can be used. Never expose `env`/`configprops` to untrusted callers; inspect actual responses with custom keys like `apiCredential`, `signingMaterial`, or `internalEndpoint`.
 
-### 4.3. Heapdump và threaddump
+### 4.3. `heapdump` and `threaddump`
 
-Heapdump có thể chứa object đang sống trong JVM, bao gồm access token, session, password, request payload, dữ liệu cá nhân và thông tin kết nối. Heapdump thường lớn, có thể gây tải I/O/disk và bản thân file cần được bảo vệ như dữ liệu nhạy cảm.
+`heapdump` can hold live JVM objects, including access tokens, sessions, passwords, request payloads, personal data, and connection details. Heap dumps are typically large, can strain I/O/disk, and the files themselves require protection as sensitive data.
 
-Threaddump thường không chứa toàn bộ heap nhưng có thể lộ class, method, thread name, stack, request context hoặc một phần thông tin được ghi vào tên thread/logging context.
+`threaddump` does not normally dump the entire heap yet can expose classes, methods, thread names, stacks, request contexts, or data written into thread names/logging contexts.
 
-Không expose heapdump/threaddump rộng rãi. Khi cần chẩn đoán, dùng quy trình break-glass hoặc công cụ nội bộ có kiểm soát, lưu file trong vùng bảo mật, giới hạn người truy cập và xóa theo retention đã duyệt.
+Never expose `heapdump`/`threaddump` broadly. When diagnostics are needed, use break-glass workflows or controlled internal tools, store files in secured storage, restrict downloads, and delete per approved retention.
 
-### 4.4. Loggers và shutdown
+### 4.4. `loggers` and `shutdown`
 
-Loggers có thể cho phép đọc hoặc thay đổi mức log. Nếu tăng DEBUG/TRACE trên package rộng, ứng dụng có thể ghi thêm header, payload hoặc thông tin nhạy cảm, đồng thời tăng CPU, disk và chi phí log. Shutdown có thể dừng ứng dụng và gây outage nếu endpoint được bật, expose và authorization sai.
+`loggers` can allow reading or altering log levels. Raising `DEBUG`/`TRACE` on broad packages can log extra headers, payloads, or sensitive details while increasing CPU, disk, and log costs. `shutdown` can halt the application and cause outages if enabled, exposed, and mis-authorized.
 
-Chỉ bật chức năng thay đổi log level khi có nhu cầu vận hành, giới hạn caller, ghi audit, đặt thời hạn thay đổi và khôi phục mức log sau chẩn đoán. Shutdown nên bị vô hiệu hóa nếu không có use case đã được phê duyệt; nếu cần, chỉ cho phép operator đặc quyền qua kênh quản trị.
+Enable log-level modification only when operationally needed, restrict callers, audit, enforce change expirations, and restore levels post-diagnosis. `shutdown` should be disabled unless an approved use case exists; if needed, allow only privileged operators via management channels.
 
-## 5. Kiểm kê Actuator attack surface
+## 5. Inventorying the Actuator attack surface
 
-Inventory cần ghi endpoint và toàn bộ đường truy cập, không chỉ danh sách property.
+Inventories must record endpoints and full access paths, not merely property lists.
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Application/service | Tên dịch vụ, owner và môi trường |
-| Spring Boot version | Phiên bản framework và Actuator dependency |
-| Endpoint ID | ID endpoint được đăng ký |
-| Enabled/access | Trạng thái enabled và quyền thao tác nếu phiên bản hỗ trợ |
-| Exposure | HTTP, JMX hoặc kênh khác |
-| HTTP path | Base path, path mapping và endpoint URL |
-| Management port | Port, address, protocol và TLS |
-| Security chain | Authentication mechanism và authorization rule |
-| Principal/role | User, service account, OAuth scope hoặc role được phép |
-| Network path | Ingress, load balancer, service, proxy, mesh, firewall và NetworkPolicy |
-| Response data | Detail, component, property, metric label hoặc dump |
-| Write operation | Endpoint có thể thay đổi log, cache, shutdown hoặc trạng thái khác |
-| Consumer | Monitoring, orchestrator, operator, support tool hoặc external client |
-| Audit | Request log, admin action, access denied và config change |
-| Owner/review | Owner, lý do exposure, ngày review và expiry của exception |
-| Evidence | Config snapshot, security test, network route và response sample đã redacted |
+| Application/service | Service name, owner, and environment |
+| Spring Boot version | Framework version and Actuator dependency |
+| Endpoint ID | Registered endpoint ID |
+| Enabled/access | Enabled status and operation permissions if supported by version |
+| Exposure | HTTP, JMX, or other channels |
+| HTTP path | Base path, path mapping, and endpoint URL |
+| Management port | Port, address, protocol, and TLS |
+| Security chain | Authentication mechanism and authorization rules |
+| Principal/role | Allowed users, service accounts, OAuth scopes, or roles |
+| Network path | Ingress, load balancer, Service, proxy, mesh, firewall, and NetworkPolicy |
+| Response data | Details, components, properties, metric labels, or dumps |
+| Write operation | Endpoints capable of altering logs, caches, shutdown, or other state |
+| Consumer | Monitoring, orchestrator, operator, support tool, or external client |
+| Audit | Request logs, admin actions, access denials, and config changes |
+| Owner/review | Owner, exposure justification, review date, and exception expiry |
+| Evidence | Config snapshots, security tests, network routes, and redacted response samples |
 
-Không lưu response có secret, heapdump, token hoặc dữ liệu người dùng vào inventory. Dùng endpoint ID, policy reference, owner và evidence đã redacted.
+Never store responses containing secrets, heap dumps, tokens, or user data in the inventory. Use endpoint IDs, policy references, owners, and redacted evidence.
 
-### 5.1. Nguồn phát hiện
+### 5.1. Discovery sources
 
-- Dependency tree/build file để xác định Actuator version và starter.
-- application.yml/application.properties và profile-specific configuration.
-- Environment variable, config server và deployment manifest.
-- Spring Security filter chain và authorization configuration.
-- JVM arguments và JMX configuration.
-- Dockerfile, container port, compose và Kubernetes Service/Ingress.
-- API gateway, reverse proxy, load balancer và service mesh.
-- Firewall, security group, NetworkPolicy và routing table.
-- Monitoring agent, Prometheus scrape config và operator integration.
-- Runtime endpoint discovery, application logs và security audit.
+- Dependency trees/build files to determine Actuator versions and starters.
+- `application.yml`/`application.properties` and profile-specific configurations.
+- Environment variables, config servers, and deployment manifests.
+- Spring Security filter chains and authorization configurations.
+- JVM arguments and JMX configurations.
+- Dockerfiles, container ports, compose files, and Kubernetes Services/Ingresses.
+- API gateways, reverse proxies, load balancers, and service meshes.
+- Firewalls, security groups, NetworkPolicies, and routing tables.
+- Monitoring agents, Prometheus scrape configs, and operator integrations.
+- Runtime endpoint discovery, application logs, and security audits.
 
-Chỉ đọc application.yml có thể bỏ sót profile production, environment variable, Helm values, config server hoặc command-line override. Cần xác minh cấu hình runtime của môi trường thuộc phạm vi.
+Reading only `application.yml` can miss production profiles, environment variables, Helm values, config servers, or command-line overrides. Verify runtime configuration in the in-scope environment.
 
-## 6. Exposure theo môi trường và profile
+## 6. Exposure by environment and profile
 
-Actuator thường được cấu hình khác nhau giữa local, test, staging và production. Cấu hình development tiện lợi có thể vô tình được đưa vào image production hoặc profile production kế thừa exposure quá rộng.
+Actuator is typically configured differently across local, test, staging, and production. Convenient development settings can accidentally enter production images, or production profiles can inherit overly broad exposure.
 
-Kiểm soát:
+Controls:
 
-- Dùng allowlist endpoint riêng cho production.
-- Không để profile mặc định expose env, beans, mappings hoặc heapdump chỉ để debug.
-- Review mọi override trong environment variable và deployment manifest.
-- Đảm bảo test profile không được dùng nhầm trong production.
-- Kiểm tra config server và command-line arguments.
-- Gắn policy exposure với environment deployment, không chỉ với source profile.
-- Có test cấu hình production trong CI hoặc deployment validation.
+- Maintain a dedicated endpoint allowlist for production.
+- Never let default profiles expose `env`, `beans`, `mappings`, or `heapdump` merely for debugging.
+- Review all overrides in environment variables and deployment manifests.
+- Ensure test profiles are never misapplied in production.
+- Inspect config servers and command-line arguments.
+- Bind exposure policies to deployment environments, not solely source profiles.
+- Validate production configurations in CI or deployment checks.
 
-Không nên dùng profile name như bằng chứng môi trường. Một workload có thể được khởi chạy với profile sai hoặc nhận override từ biến môi trường. Cần xác minh runtime property và endpoint thực tế.
+Never treat profile names as proof of environment. Workloads can boot with wrong profiles or receive environment variable overrides. Verify runtime properties and live endpoints.
 
-## 7. Cấu hình exposure theo nguyên tắc allowlist
+## 7. Configuring exposure via allowlists
 
-Với HTTP, nên chỉ expose endpoint cần cho vận hành. Cấu hình minh họa:
+For HTTP, expose only endpoints needed for operations. Illustrative configuration:
 
 ~~~yaml
 management:
@@ -227,60 +227,60 @@ management:
     address: 127.0.0.1
 ~~~
 
-Ví dụ này cần được điều chỉnh theo phiên bản Spring Boot, topology và monitoring architecture:
+Adapt this example to your Spring Boot version, topology, and monitoring architecture:
 
-- Chỉ include health/info/prometheus nếu những endpoint đó thực sự cần.
-- Exclude toàn bộ JMX exposure nếu tổ chức không sử dụng Actuator qua JMX; xác minh cú pháp property theo version.
-- Giữ health detail ở mức chỉ caller được ủy quyền mới xem được.
-- Tắt shutdown nếu không có use case.
-- Port và address chỉ là ví dụ; bind loopback chỉ phù hợp khi consumer chạy cùng network namespace/host theo thiết kế.
+- Include `health`/`info`/`prometheus` only if genuinely required.
+- Exclude all JMX exposure if the organization does not use Actuator over JMX; verify property syntax per version.
+- Restrict health details so only authorized callers can view them.
+- Disable `shutdown` if no use case exists.
+- Port and address are examples only; binding loopback fits only when consumers run inside the same network namespace/host by design.
 
-Nếu Prometheus scraper chạy từ Pod khác, bind vào 127.0.0.1 trong Pod có thể khiến scraper không kết nối được. Khi cần listener trên interface Pod, phải kết hợp Service nội bộ, NetworkPolicy và authorization phù hợp. Không mở port management ra ingress public chỉ để giải quyết lỗi scrape.
+If Prometheus scrapers run from another Pod, binding to `127.0.0.1` inside the Pod prevents scraping. When listeners must bind Pod interfaces, pair with internal Services, NetworkPolicies, and proper authorization. Never open management ports to public ingress merely to fix scrape failures.
 
-### 7.1. Include và exclude
+### 7.1. Include and exclude
 
-Allowlist bằng include giúp tránh endpoint mới tự động được công bố khi dependency hoặc version được nâng cấp. Tuy nhiên, cần kiểm tra semantics include/exclude và default của phiên bản cụ thể. Một cấu hình include rộng như "*" có thể expose endpoint hiện tại và endpoint được thêm sau này.
+Allowlisting via `include` prevents newly added endpoints from automatically becoming public on dependency or version upgrades. However, verify `include`/`exclude` semantics and defaults for your exact version. A broad include like `"*"` can expose both current endpoints and future endpoints added later.
 
-Không dùng exclude một vài endpoint nhạy cảm làm chiến lược duy nhất nếu phần còn lại vẫn mở rộng. Ưu tiên include đúng endpoint cần thiết rồi xác minh endpoint ngoài danh sách không thể truy cập.
+Never rely on excluding a few sensitive endpoints as the sole strategy while leaving the remainder wide open. Prefer including strictly required endpoints and confirming unlisted endpoints are unreachable.
 
-### 7.2. Enabled và access
+### 7.2. Enabled and access
 
-Nếu phiên bản hỗ trợ cấu hình endpoint enabled/access, có thể tắt endpoint không dùng hoặc giới hạn read-only. Cú pháp và phạm vi hỗ trợ thay đổi theo phiên bản Spring Boot; cần tham khảo tài liệu tương ứng và kiểm tra runtime behavior. Dù endpoint bị tắt, vẫn phải kiểm tra route, JMX MBean và các endpoint tương tự do ứng dụng tự xây dựng.
+Where supported by your version, disable unused endpoints or restrict them to read-only. Property syntax and support vary by Spring Boot version; consult matching documentation and verify runtime behavior. Even when endpoints are disabled, verify custom routes, JMX MBeans, and application-built diagnostic endpoints.
 
-## 8. Authentication và authorization
+## 8. Authentication and authorization
 
-Không nên coi management port riêng, internal network hoặc path khó đoán là cơ chế xác thực. Endpoint Actuator cần được bảo vệ bằng cơ chế authentication và authorization phù hợp với caller.
+Never treat dedicated management ports, internal networks, or obscure paths as authentication. Actuator endpoints must be protected by authentication and authorization matching their callers.
 
 ### 8.1. Authentication
 
-Các lựa chọn có thể gồm:
+Options include:
 
-- Spring Security với session hoặc HTTP Basic trong kênh quản trị được kiểm soát.
-- OAuth 2.0/OIDC access token cho monitoring/operator.
-- mTLS giữa monitoring agent và management endpoint.
-- Service identity/workload identity trong môi trường cloud/Kubernetes.
-- Reverse proxy/API gateway xác thực trước khi chuyển tiếp, kết hợp kiểm tra ở ứng dụng khi phù hợp.
+- Spring Security with sessions or HTTP Basic inside controlled management channels.
+- OAuth 2.0/OIDC access tokens for monitoring/operators.
+- mTLS between monitoring agents and management endpoints.
+- Service/workload identities in cloud/Kubernetes environments.
+- Reverse proxies/API gateways authenticating prior to forwarding, combined with app-level checks where appropriate.
 
-Chọn cơ chế theo loại caller. Monitoring agent không nên dùng tài khoản cá nhân của operator; operator không nên chia sẻ một credential chung không truy vết được. Credential phải được lưu trong secret manager và có vòng đời/rotation.
+Select mechanisms by caller type. Monitoring agents should not use personal operator accounts; operators should not share untracked generic credentials. Credentials belong in secret managers with lifecycles and rotation.
 
-### 8.2. Authorization theo endpoint
+### 8.2. Per-endpoint authorization
 
-Không phải mọi caller cần cùng quyền:
+Not every caller needs identical permissions:
 
-| Caller | Quyền phù hợp |
+| Caller | Appropriate permissions |
 |---|---|
-| Public load balancer probe | Chỉ trạng thái health tổng quát nếu thực sự cần |
-| Kubernetes liveness/readiness probe | Endpoint probe tối thiểu, không trả detail nhạy cảm |
-| Prometheus scraper | Chỉ metrics endpoint, từ identity/network được phép |
-| Support/operations | Health detail và endpoint chẩn đoán đã phê duyệt |
-| Security administrator | Quản trị theo nhiệm vụ, có audit và step-up access |
-| Application user thông thường | Không có quyền Actuator |
+| Public load balancer probe | High-level health status only if genuinely needed |
+| Kubernetes liveness/readiness probe | Minimal probe endpoint, no sensitive details |
+| Prometheus scraper | Metrics endpoint only, from permitted identities/networks |
+| Support/operations | Health details and approved diagnostic endpoints |
+| Security administrator | Role-scoped administration with audits and step-up access |
+| Regular application user | No Actuator permissions |
 
-Một user có thể được phép xem health nhưng không được xem env, heapdump, mappings hoặc loggers. Dùng authorization theo endpoint và operation nếu framework/configuration hỗ trợ.
+A user authorized to check `health` should not automatically view `env`, `heapdump`, `mappings`, or `loggers`. Enforce per-endpoint and per-operation authorization where supported by the framework/config.
 
-### 8.3. Ví dụ Spring Security
+### 8.3. Spring Security example
 
-Ví dụ minh họa dùng Spring Boot Actuator EndpointRequest và Spring Security để giới hạn các endpoint quản trị. Cần tích hợp với filter chain hiện có và xác minh API theo phiên bản dependency:
+Illustrative example using Spring Boot Actuator `EndpointRequest` and Spring Security to restrict management endpoints. Integrate with existing filter chains and verify APIs per dependency version:
 
 ~~~java
 @Bean
@@ -298,332 +298,332 @@ SecurityFilterChain actuatorSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Trong ví dụ, health được phép truy cập không cần role vì giả định chỉ trả trạng thái tổng quát; mọi endpoint Actuator còn lại yêu cầu role OPS. Với production, có thể dùng OAuth2 resource server, mTLS hoặc service identity thay cho Basic authentication. Nếu dùng HTTP Basic, chỉ sử dụng qua TLS và credential riêng.
+In this example, `health` permits unauthenticated access assuming it returns only summary status; all remaining Actuator endpoints require role `OPS`. In production, prefer OAuth2 resource servers, mTLS, or service identities over Basic authentication. If HTTP Basic is used, enforce TLS and dedicated credentials.
 
-Filter chain này không thay thế security chain cho ứng dụng. Cần bảo đảm các request không khớp management endpoint vẫn được xử lý bởi chain phù hợp, thứ tự chain đúng và không có một chain khác vô tình cho phép truy cập rộng. Nếu health details được bật, rule permitAll có thể làm lộ detail; phải kiểm tra response thực tế.
+This filter chain does not replace the application's security chain. Ensure requests outside management endpoints are still handled by appropriate chains, chain ordering is right, and no other chain inadvertently grants broad access. If health details are enabled, `permitAll` can expose details; verify actual responses.
 
-### 8.4. CSRF và thao tác thay đổi trạng thái
+### 8.4. CSRF and state-changing operations
 
-Một số endpoint quản trị có thể dùng HTTP method thay đổi trạng thái. Nếu dùng cookie/session authentication, cần giữ CSRF protection phù hợp cho request thay đổi trạng thái. Không tắt CSRF toàn cục chỉ để làm endpoint quản trị hoạt động. Với machine-to-machine token không dùng cookie, thiết kế CSRF có thể khác nhưng vẫn cần authentication, authorization và kiểm soát method.
+Some management endpoints use state-changing HTTP methods. When using cookie/session authentication, maintain proper CSRF protection for state-changing requests. Never disable CSRF globally merely to make management endpoints work. With non-cookie machine-to-machine tokens, CSRF considerations differ yet authentication, authorization, and method controls remain essential.
 
-## 9. Management port và network isolation
+## 9. Management ports and network isolation
 
-Spring Boot có thể dùng management port riêng qua cấu hình management.server.port. Port riêng giúp tách listener và định tuyến, nhưng không tự động tạo network boundary. Nếu container publish cả application port và management port ra host/LoadBalancer, endpoint vẫn có thể truy cập từ bên ngoài.
+Spring Boot supports a dedicated management port via `management.server.port`. Separate ports decouple listeners and routing, yet do not automatically form a network boundary. If containers publish both application ports and management ports to hosts/LoadBalancers, endpoints remain externally reachable.
 
-Kiểm soát:
+Controls:
 
-- Chỉ bind vào interface cần thiết.
-- Không publish management port ra public load balancer/ingress.
-- Dùng internal Service hoặc private endpoint cho monitoring.
-- Chặn traffic từ namespace, subnet hoặc security group không cần thiết.
-- Áp dụng NetworkPolicy/firewall và kiểm tra cả egress/return route.
-- Tách management listener khỏi public application ingress.
-- Dùng TLS/mTLS khi traffic rời host hoặc network namespace tin cậy.
-- Theo dõi port mapping ở container runtime và cloud load balancer.
+- Bind only to required interfaces.
+- Never publish management ports on public load balancers/ingresses.
+- Use internal Services or private endpoints for monitoring.
+- Block traffic from unneeded namespaces, subnets, or security groups.
+- Enforce NetworkPolicies/firewalls and inspect egress/return paths.
+- Separate management listeners from public application ingress.
+- Enforce TLS/mTLS when traffic leaves trusted hosts or network namespaces.
+- Monitor port mappings in container runtimes and cloud load balancers.
 
-### 9.1. Reverse proxy và ingress
+### 9.1. Reverse proxies and ingress
 
-Reverse proxy có thể vô tình chuyển tiếp mọi path đến backend, bao gồm /actuator. Một rule chỉ chặn path mặc định có thể thất bại khi base path được đổi hoặc có alias.
+Reverse proxies can inadvertently forward all paths to backends, including `/actuator`. Rules blocking only the default path fail when base paths change or aliases exist.
 
 Review:
 
-- Proxy route có forward management path không?
-- Có path rewrite hoặc prefix normalization không?
-- Có route wildcard đưa mọi URL đến service không?
-- Có thể truy cập management port trực tiếp bỏ qua proxy không?
-- Có header do proxy thêm bị ứng dụng tin cậy sai không?
-- Có đường truy cập từ internal ingress hoặc debug port khác không?
+- Do proxy routes forward management paths?
+- Are path rewrites or prefix normalizations present?
+- Do wildcard routes send all URLs to the service?
+- Can management ports be reached directly bypassing proxies?
+- Does the application improperly trust client-supplied proxy headers?
+- Are paths reachable from internal ingress or other debug ports?
 
-Nếu dùng proxy làm lớp authentication, phải bảo đảm backend không thể bị truy cập trực tiếp từ network không tin cậy và không tin header identity do client tự gửi. Ưu tiên xác thực tại ứng dụng hoặc một trust boundary được kiểm soát chặt.
+If using proxies for authentication, ensure backends cannot be accessed directly from untrusted networks and never trust client-asserted identity headers. Prefer authenticating at the application or a tightly controlled trust boundary.
 
 ### 9.2. Kubernetes
 
-Trong Kubernetes, cần kiểm tra:
+In Kubernetes, inspect:
 
-- Container port và Service port có expose management listener không.
-- Ingress/Gateway route có trỏ đến management Service không.
-- Service có type LoadBalancer hoặc NodePort ngoài dự kiến không.
-- NetworkPolicy có giới hạn scraper/operator namespace không.
-- Pod có dùng chung listener/port với public application không.
-- Sidecar/service mesh có route management endpoint ra ngoài không.
-- Liveness/readiness probe gọi endpoint nào và có cần authentication không.
-- Debug/port-forward quyền RBAC của ai.
+- Whether container ports and Service ports expose management listeners.
+- Whether Ingress/Gateway routes target management Services.
+- Whether Services unexpectedly use `LoadBalancer` or `NodePort`.
+- Whether NetworkPolicies restrict scraper/operator namespaces.
+- Whether Pods share listeners/ports with public applications.
+- Whether sidecars/service meshes expose management endpoints externally.
+- Which endpoints liveness/readiness probes call and whether authentication is needed.
+- Who holds RBAC permissions for debug/`port-forward`.
 
-Không giả định ClusterIP đồng nghĩa chỉ có monitoring truy cập được. Nhiều workload trong cluster có thể kết nối đến ClusterIP nếu NetworkPolicy hoặc service mesh authorization không giới hạn.
+Never assume `ClusterIP` means only monitoring can reach it. Many cluster workloads can connect to a `ClusterIP` unless NetworkPolicies or service mesh authorization restrict traffic.
 
-## 10. Health group, liveness và readiness
+## 10. Health groups, liveness, and readiness
 
-Health endpoint thường được dùng bởi orchestrator để quyết định restart hoặc gửi traffic đến Pod/instance. Liveness và readiness có mục đích khác nhau:
+Orchestrators rely on health endpoints to decide whether to restart or route traffic to Pods/instances. Liveness and readiness serve distinct roles:
 
-- **Liveness:** ứng dụng có còn hoạt động đủ để không cần restart hay không.
-- **Readiness:** ứng dụng có sẵn sàng nhận traffic hay không.
-- **Startup:** ứng dụng đã hoàn tất khởi động hay chưa, nếu probe này được cấu hình.
+- **Liveness:** whether the application remains healthy enough not to require restarting.
+- **Readiness:** whether the application is ready to receive traffic.
+- **Startup:** whether the application has finished booting, if configured.
 
-Không nên đưa mọi external dependency vào liveness check nếu lỗi dependency sẽ khiến orchestrator restart hàng loạt instance. Điều đó có thể biến sự cố database hoặc broker thành restart storm.
+Avoid putting every external dependency into liveness checks if dependency outages would trigger orchestrator restarts across all instances. That can turn a database or broker issue into a restart storm.
 
-Thiết kế:
+Design:
 
-- Dùng health group phù hợp với probe và consumer.
-- Không trả chi tiết dependency cho public client.
-- Chỉ đưa dependency vào readiness khi nghiệp vụ yêu cầu.
-- Tránh gọi health check quá thường xuyên hoặc thực hiện truy vấn nặng.
-- Giới hạn timeout và xử lý lỗi dependency.
-- Tách endpoint probe nội bộ khỏi endpoint health dành cho operator nếu cần.
-- Xác minh health status không tiết lộ hostname, credential hoặc connection string.
+- Use health groups aligned to probes and consumers.
+- Never return dependency details to public clients.
+- Include dependencies in readiness only when required by business logic.
+- Avoid overly frequent health checks or expensive queries.
+- Enforce timeouts and handle dependency failures.
+- Separate internal probe endpoints from operator health endpoints if needed.
+- Confirm health statuses never expose hostnames, credentials, or connection strings.
 
-## 11. Metrics và Prometheus exposure
+## 11. Metrics and Prometheus exposure
 
-Metrics giúp quan sát latency, throughput, error rate, JVM, connection pool và business operation. Prometheus endpoint thường trả về nhiều metric và label, do đó có thể tiết lộ thông tin hệ thống hoặc tạo rủi ro tài nguyên.
+Metrics expose latency, throughput, error rates, JVM, connection pools, and business operations. The Prometheus endpoint returns large metric and label sets, risking information disclosure or resource exhaustion.
 
-### 11.1. Dữ liệu trong metrics
+### 11.1. Data inside metrics
 
-Metrics có thể chứa:
+Metrics may contain:
 
-- Service name, application name, environment và instance ID.
-- Tên queue, database pool, cache hoặc dependency.
-- HTTP route và status code.
-- Tenant/customer identifier nếu instrumentation sai.
-- Feature name, region hoặc deployment version.
-- Thông tin về lỗi, retry và downstream dependency.
+- Service names, application names, environments, and instance IDs.
+- Queue, database pool, cache, or dependency names.
+- HTTP routes and status codes.
+- Tenant/customer identifiers if mis-instrumented.
+- Feature names, regions, or deployment versions.
+- Error, retry, and downstream dependency details.
 
-Không đưa email, user ID, token, session ID, request ID hoặc dữ liệu cá nhân vào metric label. Label cardinality cao có thể làm tăng memory, storage và query cost; label chứa định danh có thể gây lộ dữ liệu.
+Never place emails, user IDs, tokens, session IDs, request IDs, or personal data in metric labels. High label cardinality inflates memory, storage, and query cost; identifying labels leak data.
 
-### 11.2. Bảo vệ scrape endpoint
+### 11.2. Protecting scrape endpoints
 
-- Chỉ cho phép Prometheus/monitoring identity được phê duyệt.
-- Giới hạn route ở network nội bộ và port management.
-- Dùng mTLS hoặc token nếu threat model yêu cầu.
-- Không expose /actuator/prometheus qua public ingress.
-- Kiểm tra metric names và labels trước khi đưa vào production.
-- Áp dụng scrape interval và timeout phù hợp.
-- Theo dõi request rate và response size.
-- Không dùng metrics endpoint như API dữ liệu cho người dùng cuối.
+- Permit only approved Prometheus/monitoring identities.
+- Restrict routes to internal networks and management ports.
+- Enforce mTLS or tokens if required by threat models.
+- Never expose `/actuator/prometheus` over public ingress.
+- Inspect metric names and labels before production release.
+- Set appropriate scrape intervals and timeouts.
+- Monitor request rates and response sizes.
+- Never use metrics endpoints as end-user data APIs.
 
-Prometheus scrape thường xuyên không có nghĩa endpoint phải public. Nếu monitoring agent nằm trong cluster hoặc network riêng, chỉ cấp quyền cho đúng nguồn scrape.
+Frequent Prometheus scraping does not justify making endpoints public. When monitoring agents sit inside clusters or private networks, authorize only the exact scrape sources.
 
-## 12. Thông tin nhạy cảm trong info, mappings và diagnostic endpoint
+## 12. Sensitive details in `info`, `mappings`, and diagnostic endpoints
 
-Endpoint info có thể chứa build metadata, commit ID, version hoặc custom property. Mappings và beans có thể tiết lộ cấu trúc ứng dụng. Conditions có thể cho thấy dependency và feature được kích hoạt. Những thông tin này có thể giúp attacker xác định framework, route, thư viện và điểm yếu cần tập trung.
+`info` can contain build metadata, commit IDs, versions, or custom properties. `mappings` and `beans` expose application structure. `conditions` reveals enabled dependencies and features. These help attackers pinpoint frameworks, routes, libraries, and targets.
 
-Kiểm soát:
+Controls:
 
-- Chỉ công bố thông tin build đã được duyệt.
-- Không đưa hostname nội bộ, repository URL riêng, branch name nhạy cảm hoặc environment secret vào info.
-- Giới hạn mappings, beans và conditions cho operator.
-- Redact request path/parameter nhạy cảm trong httpexchanges.
-- Không lưu header Authorization, Cookie hoặc body nhạy cảm vào exchange recorder.
-- Dùng retention ngắn và access policy cho diagnostic data.
-- Xem response endpoint là dữ liệu vận hành nội bộ, không phải nội dung public mặc định.
+- Publish only approved build metadata.
+- Never put internal hostnames, private repository URLs, sensitive branch names, or environment secrets in `info`.
+- Restrict `mappings`, `beans`, and `conditions` to operators.
+- Redact sensitive request paths/parameters in `httpexchanges`.
+- Never store `Authorization`, `Cookie`, or sensitive bodies in exchange recorders.
+- Enforce short retention and access policies on diagnostic data.
+- Treat endpoint responses as internal operational data, not default public content.
 
-## 13. Rate limiting, resource exhaustion và abuse
+## 13. Rate limiting, resource exhaustion, and abuse
 
-Một số endpoint có thể tạo response lớn hoặc thực hiện thao tác tốn tài nguyên. Heapdump, threaddump, metrics, mappings và các endpoint truy vấn trạng thái có thể gây tải nếu bị gọi lặp hoặc đồng thời.
+Some endpoints generate large responses or run heavy operations. `heapdump`, `threaddump`, `metrics`, `mappings`, and state-query endpoints can degrade performance if called repeatedly or concurrently.
 
-Biện pháp:
+Measures:
 
-- Giới hạn network source và identity.
-- Áp dụng rate limit ở gateway/proxy khi phù hợp.
-- Giới hạn response size và timeout.
-- Không cho public caller tạo heapdump hoặc thread dump.
-- Theo dõi số lần gọi và thời gian xử lý endpoint.
-- Dùng quyền riêng cho thao tác chẩn đoán nặng.
-- Kiểm tra tác động lên CPU, heap, disk và log volume.
-- Có quy trình operator khi cần tạo dump trong incident.
+- Restrict network sources and identities.
+- Enforce rate limits at gateways/proxies where appropriate.
+- Cap response sizes and timeouts.
+- Never let public callers generate heap dumps or thread dumps.
+- Monitor call counts and endpoint processing durations.
+- Require dedicated roles for heavy diagnostic actions.
+- Assess impacts on CPU, heap, disk, and log volume.
+- Maintain operator procedures for generating dumps during incidents.
 
-Rate limit không thay thế authorization. Một caller có quyền hợp lệ vẫn có thể lạm dụng endpoint nếu role quá rộng hoặc không có giới hạn vận hành.
+Rate limiting does not replace authorization. Authorized callers can still abuse endpoints if roles are overly broad or operational guardrails are absent.
 
-## 14. Audit và giám sát Actuator
+## 14. Auditing and monitoring Actuator
 
-Cần ghi nhận request đến management endpoint và thay đổi cấu hình có thể làm thay đổi exposure. Log nên đủ để truy vết principal, endpoint, method, response status và nguồn truy cập nhưng không lưu response nhạy cảm.
+Log requests to management endpoints and config changes affecting exposure. Logs must trace principals, endpoints, methods, response statuses, and access sources without storing sensitive responses.
 
-### 14.1. Sự kiện cần theo dõi
+### 14.1. Events to track
 
-- Request đến endpoint Actuator theo ID, method, status và caller identity.
-- Authentication failure và authorization denied.
-- Truy cập endpoint env, configprops, beans, mappings, heapdump, threaddump hoặc shutdown.
-- Thay đổi log level qua loggers.
-- Thay đổi management port, address, base path và exposure property.
-- Thay đổi Spring Security filter chain hoặc role mapping.
-- Thay đổi ingress, Service, load balancer, firewall hoặc NetworkPolicy.
-- JMX remote enablement, port và authentication configuration.
-- Thay đổi health detail/component policy.
-- Thay đổi Prometheus scrape target hoặc monitoring identity.
-- Tạo heapdump hoặc diagnostic file và thao tác download/xóa.
+- Requests to Actuator endpoints by ID, method, status, and caller identity.
+- Authentication failures and authorization denials.
+- Access to `env`, `configprops`, `beans`, `mappings`, `heapdump`, `threaddump`, or `shutdown`.
+- Log-level modifications via `loggers`.
+- Changes to management port, address, base path, and exposure properties.
+- Changes to Spring Security filter chains or role mappings.
+- Changes to ingress, Services, load balancers, firewalls, or NetworkPolicies.
+- Remote JMX enablement, ports, and authentication configurations.
+- Changes to health detail/component policies.
+- Changes to Prometheus scrape targets or monitoring identities.
+- Generation of heap dumps or diagnostic files and download/delete actions.
 
-### 14.2. Bảo vệ log
+### 14.2. Protecting logs
 
-- Không log secret, authorization header, cookie hoặc heapdump content.
-- Redact query parameter và request data nếu có thể chứa token.
-- Gửi audit quan trọng đến nơi lưu trữ độc lập.
-- Giới hạn quyền xóa/sửa log.
-- Đồng bộ thời gian và lưu request ID, application instance, principal và endpoint.
-- Đặt retention theo dữ liệu và yêu cầu điều tra.
-- Theo dõi việc tắt audit hoặc thay đổi log destination.
+- Never log secrets, authorization headers, cookies, or heap dump contents.
+- Redact query parameters and request data that may carry tokens.
+- Ship critical audits to independent storage.
+- Restrict log deletion/modification rights.
+- Synchronize clocks and record request IDs, application instances, principals, and endpoints.
+- Set retention per data sensitivity and investigative needs.
+- Monitor for disabled audits or altered log destinations.
 
-### 14.3. Tín hiệu bất thường
+### 14.3. Anomaly signals
 
-- Endpoint nhạy cảm bị truy cập từ public IP hoặc namespace không dự kiến.
-- Nhiều request env/configprops/mappings từ một principal.
-- Heapdump/threaddump được tạo ngoài incident window.
-- Log level bị nâng lên DEBUG/TRACE trên package nhạy cảm.
-- Shutdown endpoint được gọi hoặc có request method không bình thường.
-- Prometheus scrape đến từ nguồn mới hoặc request rate tăng đột biến.
-- 401/403 tăng trên management path.
-- Management port xuất hiện trong load balancer hoặc ingress mới.
-- JMX remote được bật ngoài change window.
-- Health detail đột ngột được công bố rộng.
+- Sensitive endpoints accessed from public IPs or unexpected namespaces.
+- Bursts of `env`/`configprops`/`mappings` requests from one principal.
+- `heapdump`/`threaddump` generated outside incident windows.
+- Log levels raised to `DEBUG`/`TRACE` on sensitive packages.
+- `shutdown` invoked or unusual request methods observed.
+- Prometheus scrapes from new sources or sudden request spikes.
+- Spikes in `401`/`403` on management paths.
+- Management ports appearing in new load balancers or ingresses.
+- Remote JMX enabled outside change windows.
+- Health details abruptly exposed broadly.
 
-Kết hợp application log, Spring Security event, proxy/load balancer log, Kubernetes audit, cloud network log và configuration change history. Không dựa riêng vào access log của ứng dụng nếu proxy hoặc network path có thể bị bỏ qua.
+Correlate application logs, Spring Security events, proxy/load balancer logs, Kubernetes audits, cloud network logs, and configuration change history. Do not rely solely on application access logs if proxies or network paths can be bypassed.
 
-## 15. Incident response khi Actuator bị expose
+## 15. Incident response when Actuator is exposed
 
-Nếu phát hiện endpoint quản trị công khai ngoài chủ đích, cần đánh giá endpoint nào có thể truy cập, trong thời gian nào và dữ liệu nào đã được trả về.
+If management endpoints are found unintentionally public, determine which endpoints were reachable, for how long, and what data was returned.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Xác định application, version, environment, management port/path và endpoint bị expose.
-2. Xác minh đường truy cập qua ingress, load balancer, Service, JMX hoặc port mapping.
-3. Cô lập đường truy cập không được phép bằng network rule/proxy policy theo quy trình thay đổi khẩn cấp.
-4. Thu thập access log, authentication event, configuration snapshot và network evidence.
-5. Xác định endpoint đã được gọi, principal/source, response size và thời điểm.
-6. Nếu có khả năng env/configprops/heapdump làm lộ credential, rotate/revoke credential liên quan.
-7. Kiểm tra loggers, shutdown và các thao tác thay đổi trạng thái.
-8. Kiểm tra artifact/heapdump/diagnostic file có được tải xuống hoặc lưu ở nơi không an toàn không.
-9. Sửa allowlist, authentication/authorization, management network và data minimization.
-10. Xác minh lại bằng request được phép và không được phép từ các network zone khác nhau.
-11. Cập nhật inventory, incident record và review các service dùng chung template/config.
+1. Identify application, version, environment, management port/path, and exposed endpoints.
+2. Trace access paths across ingress, load balancers, Services, JMX, or port mappings.
+3. Isolate unauthorized access paths using network rules/proxy policies per emergency change process.
+4. Collect access logs, authentication events, config snapshots, and network evidence.
+5. Determine which endpoints were invoked, principals/sources, response sizes, and timestamps.
+6. If `env`/`configprops`/`heapdump` could have exposed credentials, rotate/revoke affected credentials.
+7. Inspect `loggers`, `shutdown`, and state-changing operations.
+8. Check whether artifacts/heap dumps/diagnostic files were downloaded or stored insecurely.
+9. Fix allowlists, authentication/authorization, management networking, and data minimization.
+10. Re-verify with authorized and unauthorized requests from distinct network zones.
+11. Update inventories, incident records, and review services sharing templates/configs.
 
-Chỉ đổi management path hoặc port không xử lý được credential đã lộ. Nếu secret hoặc token có thể xuất hiện trong response, cần đánh giá và thu hồi chúng theo quy trình incident.
+Merely changing the management path or port does not remediate exposed credentials. Whenever secrets or tokens may have appeared in responses, assess and revoke them per incident procedures.
 
-## 16. Ví dụ: Prometheus scrape và operator access
+## 16. Example: Prometheus scraping and operator access
 
-Một ứng dụng Spring Boot chạy trong Kubernetes. Nhóm vận hành muốn Prometheus scrape metrics, còn operator cần xem health detail khi xử lý sự cố. Ban đầu, toàn bộ Actuator endpoint được expose bằng wildcard, management port được đưa vào một Service dùng chung và Ingress có wildcard path chuyển tiếp đến Pod.
+A Spring Boot application runs in Kubernetes. Operations needs Prometheus to scrape metrics, while operators need health details during incidents. Initially, all Actuator endpoints were exposed via wildcard, the management port sat in a shared Service, and Ingress had a wildcard path forwarding to Pods.
 
-Review phát hiện:
+Review findings:
 
-- Env, configprops, mappings và heapdump có thể truy cập từ ingress.
-- Health detail tiết lộ database và broker.
-- Prometheus endpoint có label chứa tenant identifier.
-- Loggers có thể thay đổi mức log mà không có role riêng.
-- Service account của monitoring có quyền rộng hơn nhu cầu scrape.
+- `env`, `configprops`, `mappings`, and `heapdump` were reachable via ingress.
+- Health details disclosed databases and brokers.
+- Prometheus endpoints carried labels containing tenant identifiers.
+- `loggers` allowed changing log levels without a dedicated role.
+- Monitoring service accounts held broader permissions than scraping required.
 
-Thiết kế cải thiện:
+Improved design:
 
-1. Chỉ include health, info và prometheus qua HTTP; tắt hoặc loại bỏ endpoint không cần.
-2. Tắt JMX exposure nếu không có nhu cầu và kiểm tra JVM remote JMX riêng.
-3. Tách management Service nội bộ khỏi public Ingress.
-4. NetworkPolicy chỉ cho phép monitoring namespace truy cập metrics và probe cần thiết.
-5. Prometheus dùng identity có quyền scrape; operator dùng authentication riêng.
-6. Health probe chỉ trả trạng thái tối thiểu; detail yêu cầu role OPS.
-7. Loại tenant/user identifier khỏi metric labels và kiểm tra cardinality.
-8. Tắt shutdown; hạn chế loggers và ghi audit khi thay đổi log level.
-9. Không expose env/configprops/heapdump/mappings cho caller thông thường.
-10. Alert khi management route hoặc port xuất hiện trong ingress/load balancer.
+1. Include only `health`, `info`, and `prometheus` over HTTP; disable or remove unnecessary endpoints.
+2. Disable JMX exposure if unneeded and inspect JVM remote JMX separately.
+3. Separate the internal management Service from public Ingress.
+4. NetworkPolicy allows only the monitoring namespace to reach required metrics and probes.
+5. Prometheus uses an identity restricted to scraping; operators authenticate separately.
+6. Health probes return minimal status; details require role `OPS`.
+7. Strip tenant/user identifiers from metric labels and check cardinality.
+8. Disable `shutdown`; restrict `loggers` and audit log-level modifications.
+9. Never expose `env`/`configprops`/`heapdump`/`mappings` to general callers.
+10. Alert if management routes or ports appear in ingress/load balancers.
 
-Thiết kế mới giữ được khả năng giám sát nhưng giới hạn endpoint theo consumer và trust boundary. Monitoring không cần quyền quản trị; operator không cần được phép tải heapdump thường xuyên; public user không cần nhìn thấy management interface.
+The updated design preserves observability while confining endpoints to consumers and trust boundaries. Monitoring needs no administrative privileges; operators do not need routine heap dump downloads; public users never see management interfaces.
 
-## 17. Baseline bảo mật cho Actuator exposure
+## 17. Security baseline for Actuator exposure
 
-| Miền | Baseline khuyến nghị |
+| Domain | Recommended baseline |
 |---|---|
-| Inventory | Ghi endpoint ID, version, exposure, owner, consumer và management path |
-| Exposure | Allowlist endpoint cần thiết; tránh wildcard trong production |
-| Enabled/access | Tắt endpoint không dùng; giới hạn read-only nếu phiên bản hỗ trợ |
-| HTTP | Management listener/port không đi qua public ingress |
-| JMX | Tắt nếu không cần; remote JMX có authentication, TLS và network restriction |
-| Authentication | Mọi endpoint quản trị có identity rõ ràng |
-| Authorization | Quyền theo endpoint/operation và role; tách probe, scraper, operator |
-| Health | Chỉ trả trạng thái tối thiểu cho probe/public; detail chỉ cho caller được phép |
-| Env/configprops | Không expose rộng; không phụ thuộc hoàn toàn vào sanitize mặc định |
-| Diagnostic | Heapdump/threaddump chỉ qua quy trình đặc quyền và storage bảo vệ |
-| Write operation | Tắt shutdown nếu không cần; giới hạn loggers/cache mutation |
-| Metrics | Scrape nội bộ, không chứa PII/secret trong label, kiểm soát cardinality |
-| Network | Firewall/NetworkPolicy, private Service, proxy route và port mapping được review |
-| Logging | Audit request và admin action, redaction, retention và log sink độc lập |
-| Configuration | Review profile, env override, config server và runtime property |
-| Incident | Có khả năng cô lập route, rotate credential và xác minh exposure |
-| Lifecycle | Review lại khi nâng Spring Boot, thêm endpoint hoặc thay ingress/monitoring |
+| Inventory | Record endpoint IDs, versions, exposure, owners, consumers, and management paths |
+| Exposure | Allowlist required endpoints; avoid wildcards in production |
+| Enabled/access | Disable unused endpoints; restrict read-only where supported by version |
+| HTTP | Management listeners/ports excluded from public ingress |
+| JMX | Disabled if unneeded; remote JMX enforces authentication, TLS, and network limits |
+| Authentication | All management endpoints enforce explicit identities |
+| Authorization | Per-endpoint/operation and role permissions; separate probes, scrapers, operators |
+| Health | Minimal status for probes/public; details only for authorized callers |
+| Env/configprops | Never broadly exposed; never rely solely on default sanitization |
+| Diagnostics | `heapdump`/`threaddump` restricted to privileged workflows and protected storage |
+| Write operations | Disable `shutdown` if unneeded; restrict `loggers`/cache mutations |
+| Metrics | Internal scrape only, no PII/secrets in labels, control cardinality |
+| Network | Firewalls/NetworkPolicies, private Services, proxy routes, and port mappings reviewed |
+| Logging | Audit requests and admin actions, redaction, retention, and independent sinks |
+| Configuration | Review profiles, env overrides, config servers, and runtime properties |
+| Incident | Capability to isolate routes, rotate credentials, and assess exposure |
+| Lifecycle | Re-review on Spring Boot upgrades, new endpoints, or ingress/monitoring changes |
 
-Ngoại lệ cần owner, lý do, endpoint cụ thể, network scope, thời hạn và biện pháp bù trừ. Không dùng management path bí mật hoặc IP allowlist làm kiểm soát duy nhất.
+Exceptions require owners, justifications, specific endpoints, network scopes, expirations, and compensating controls. Never use secret management paths or IP allowlists as sole controls.
 
-## 18. Quy trình review Actuator exposure có kiểm soát
+## 18. Controlled Actuator exposure review process
 
-Một đợt review nên đi từ endpoint đến network và caller:
+Reviews should trace from endpoints out to networks and callers:
 
-1. **Chốt phạm vi:** service, Spring Boot version, environment, cluster/account, domain và management port.
-2. **Lập endpoint inventory:** enabled, access, HTTP/JMX exposure, path và operation.
-3. **Thu thập runtime config:** profile, environment override, config server, JVM argument và deployment manifest.
-4. **Vẽ data flow:** client, proxy, ingress, Service, listener, Spring Security và endpoint.
-5. **Phân loại consumer:** health probe, Prometheus, operator, support tool và application user.
-6. **Kiểm tra authentication:** token, mTLS, Basic/session, service identity và secret lifecycle.
-7. **Kiểm tra authorization:** endpoint/operation, role mapping, filter chain order và CSRF.
-8. **Kiểm tra network:** port mapping, route, ingress, JMX, NetworkPolicy, firewall và direct backend access.
-9. **Kiểm tra response:** health detail, info, metrics labels, env/configprops, mappings và diagnostic output.
-10. **Kiểm tra thao tác ghi:** loggers, shutdown, cache và các endpoint có side effect.
-11. **Kiểm tra audit:** request, denied access, admin change, dump creation và configuration change.
-12. **Mô hình hóa attack path:** external/internal caller → route/port → Actuator endpoint → data/operation.
-13. **Khắc phục:** allowlist, authz, network isolation, redaction và endpoint disablement.
-14. **Xác minh lại:** thử caller được phép/không được phép từ từng network zone và kiểm tra endpoint ngoài allowlist bị chặn.
+1. **Lock scope:** service, Spring Boot version, environment, cluster/account, domain, and management port.
+2. **Build endpoint inventory:** enabled, access, HTTP/JMX exposure, paths, and operations.
+3. **Collect runtime config:** profiles, environment overrides, config servers, JVM arguments, and deployment manifests.
+4. **Diagram data flows:** clients, proxies, ingress, Services, listeners, Spring Security, and endpoints.
+5. **Classify consumers:** health probes, Prometheus, operators, support tools, and application users.
+6. **Check authentication:** tokens, mTLS, Basic/sessions, service identities, and secret lifecycles.
+7. **Check authorization:** endpoints/operations, role mappings, filter chain ordering, and CSRF.
+8. **Check network:** port mappings, routes, ingress, JMX, NetworkPolicies, firewalls, and direct backend access.
+9. **Inspect responses:** health details, `info`, metric labels, `env`/`configprops`, `mappings`, and diagnostic outputs.
+10. **Inspect write operations:** `loggers`, `shutdown`, caches, and side-effecting endpoints.
+11. **Check audits:** requests, denied accesses, admin changes, dump creation, and configuration updates.
+12. **Model attack paths:** external/internal callers → routes/ports → Actuator endpoints → data/operations.
+13. **Remediate:** allowlists, authorization, network isolation, redaction, and endpoint disablement.
+14. **Re-verify:** test authorized/unauthorized callers from each network zone and confirm unlisted endpoints are blocked.
 
-Chỉ thực hiện kiểm thử trên ứng dụng và môi trường thuộc phạm vi được phép. Không tạo heapdump lớn, gọi shutdown hoặc thay log level trên production chỉ để chứng minh rủi ro. Dùng staging/test instance, endpoint test và identity riêng.
+Only test authorized applications and environments. Never trigger large heap dumps, invoke `shutdown`, or alter production log levels merely to prove risk. Use staging/test instances, test endpoints, and dedicated identities.
 
-## 19. Checklist kiểm thử
+## 19. Testing checklist
 
-| Trường hợp | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Public caller truy cập env/configprops | Bị từ chối hoặc endpoint không được expose |
-| Public caller truy cập heapdump/threaddump | Bị từ chối |
-| Caller không có role OPS truy cập mappings/beans | Bị từ chối |
-| Monitoring identity gọi prometheus | Được phép trong network/scope đã duyệt |
-| Workload không thuộc monitoring namespace gọi prometheus | Bị chặn theo policy |
-| Health probe gọi liveness/readiness | Chỉ nhận trạng thái tối thiểu cần thiết |
-| Caller không được phép yêu cầu health detail | Không thấy component/detail |
-| HTTP management port được publish ra public ingress | Phát hiện và ngăn chặn |
-| JMX remote không được phê duyệt | Không có đường truy cập remote |
-| Endpoint mới được thêm sau upgrade | Không tự động trở thành public ngoài allowlist |
-| Env custom key chứa token giả lập | Response không tiết lộ giá trị; endpoint được bảo vệ |
-| Metrics label chứa user/tenant identifier | Bị loại bỏ hoặc thay bằng nhãn không định danh |
-| Caller thử thay log level | Chỉ operator được ủy quyền mới thực hiện được |
-| Shutdown endpoint được gọi | Endpoint disabled hoặc caller không đủ quyền |
-| CSRF/session request đến endpoint thay đổi trạng thái | Được bảo vệ theo cơ chế phù hợp |
-| Management route bị thêm vào ingress | Có alert/change review |
-| Security filter chain thay đổi | Test xác nhận management path vẫn yêu cầu quyền |
-| Access log có request heapdump hoặc env | Có audit và response metadata được bảo vệ |
-| Spring Boot được nâng cấp | Endpoint/exposure/default được review lại |
+| Public caller accesses `env`/`configprops` | Rejected or endpoint unexposed |
+| Public caller accesses `heapdump`/`threaddump` | Rejected |
+| Caller lacking role `OPS` accesses `mappings`/`beans` | Rejected |
+| Monitoring identity calls `prometheus` | Permitted within approved network/scope |
+| Workload outside monitoring namespace calls `prometheus` | Blocked per policy |
+| Health probe calls liveness/readiness | Receives only minimal required status |
+| Unauthorized caller requests health details | Components/details hidden |
+| HTTP management port published to public ingress | Detected and prevented |
+| Unapproved remote JMX | No remote access path exists |
+| New endpoint added after upgrade | Does not become public outside allowlist |
+| `env` custom key contains mock token | Response omits value; endpoint protected |
+| Metric labels contain user/tenant identifiers | Stripped or replaced with non-identifying labels |
+| Caller attempts to modify log levels | Only authorized operators succeed |
+| `shutdown` endpoint invoked | Endpoint disabled or caller lacks permissions |
+| CSRF/session request to state-changing endpoint | Protected by appropriate mechanism |
+| Management route added to ingress | Triggers alert/change review |
+| Security filter chain modified | Tests confirm management paths still require permissions |
+| Access logs show `heapdump` or `env` request | Audited with protected response metadata |
+| Spring Boot upgraded | Endpoints/exposure/defaults re-reviewed |
 
-Lưu service ID, Spring Boot version, endpoint ID, test identity, source network, HTTP status, request ID và thời điểm. Không lưu heapdump, secret, token hoặc response nhạy cảm vào báo cáo.
+Record service ID, Spring Boot version, endpoint ID, test identity, source network, HTTP status, request ID, and timestamp. Never save heap dumps, secrets, tokens, or sensitive responses in reports.
 
-## 20. Sai lầm thường gặp
+## 20. Common mistakes
 
-- **Expose mọi endpoint bằng wildcard:** endpoint mới hoặc nhạy cảm có thể được công bố ngoài dự kiến.
-- **Chỉ tắt HTTP mà quên JMX:** MBean vẫn có thể tạo đường truy cập khác.
-- **Coi management port riêng là private:** container, Service hoặc LoadBalancer vẫn có thể publish port đó.
-- **Dùng path khó đoán làm bảo mật:** đổi base path không thay authentication/authorization.
-- **Chỉ dựa vào IP allowlist:** workload nội bộ bị compromise vẫn có thể gọi endpoint.
-- **Coi health là vô hại:** detail có thể tiết lộ dependency và trạng thái hạ tầng.
-- **Tin sanitize mặc định của env/configprops:** custom property có thể không được nhận diện là nhạy cảm.
-- **Expose heapdump cho support:** dump có thể chứa token, session và dữ liệu người dùng.
-- **Cho phép loggers thay đổi rộng:** DEBUG/TRACE có thể làm lộ dữ liệu và tăng tải.
-- **Bật shutdown nhưng không có authorization riêng:** caller có thể gây gián đoạn dịch vụ.
-- **Dùng chung một credential cho scraper và operator:** quyền khó giới hạn và khó truy vết.
-- **Cho Prometheus scrape từ mạng rộng:** metrics có thể tiết lộ cấu trúc và hoạt động nội bộ.
-- **Đưa PII vào metric labels:** tăng cardinality và tạo kênh lộ dữ liệu.
-- **Chỉ kiểm tra source config:** bỏ sót runtime override, config server, ingress và port mapping.
-- **Không review sau framework upgrade:** endpoint hoặc behavior có thể thay đổi theo phiên bản.
+- **Exposing all endpoints via wildcard:** new or sensitive endpoints become unexpectedly public.
+- **Disabling HTTP while forgetting JMX:** MBeans can still provide an access path.
+- **Assuming a separate management port is private:** containers, Services, or LoadBalancers can still publish that port.
+- **Using obscure paths as security:** changing base paths does not replace authentication/authorization.
+- **Relying solely on IP allowlists:** compromised internal workloads can still call endpoints.
+- **Assuming `health` is harmless:** details can reveal dependencies and infrastructure state.
+- **Trusting default sanitization of `env`/`configprops`:** custom properties may go unrecognized as sensitive.
+- **Exposing `heapdump` to support:** dumps can contain tokens, sessions, and user data.
+- **Allowing broad `loggers` mutations:** `DEBUG`/`TRACE` can leak data and spike load.
+- **Enabling `shutdown` without separate authorization:** callers can cause service outages.
+- **Sharing one credential for scrapers and operators:** permissions are hard to bound and trace.
+- **Allowing Prometheus scrapes from broad networks:** metrics disclose internal structure and activity.
+- **Putting PII into metric labels:** increases cardinality and creates data leakage channels.
+- **Checking only source config:** misses runtime overrides, config servers, ingress, and port mappings.
+- **Skipping reviews after framework upgrades:** endpoints or default behaviors can shift between versions.
 
-## 21. Tự kiểm tra
+## 21. Self-check
 
-1. Actuator là gì và vì sao nó mở rộng configuration attack surface?
-2. Enabled, access, exposure và network reachability khác nhau như thế nào?
-3. HTTP exposure và JMX exposure tạo ra những đường truy cập nào?
-4. Vì sao health endpoint có thể tiết lộ topology và trạng thái dependency?
-5. Env/configprops, mappings và beans có thể hỗ trợ reconnaissance ra sao?
-6. Heapdump và threaddump có thể chứa dữ liệu nhạy cảm nào?
-7. Vì sao management port riêng hoặc path bí mật không thay thế authentication/authorization?
-8. Prometheus endpoint cần giới hạn network và metric labels như thế nào?
-9. Vì sao nên tách quyền health probe, metrics scraper và operator?
-10. Khi dùng Spring Security, cần xác minh filter chain order, authorization và CSRF ra sao?
-11. Khi phát hiện Actuator bị expose, vì sao cần kiểm tra credential đã lộ và các route JMX/proxy?
-12. Inventory cần nối endpoint, identity, network route, response data và audit evidence như thế nào?
+1. What is Actuator and why does it expand the configuration attack surface?
+2. How do enabled, access, exposure, and network reachability differ?
+3. What access paths do HTTP exposure and JMX exposure create?
+4. Why can the `health` endpoint reveal topology and dependency status?
+5. How can `env`/`configprops`, `mappings`, and `beans` aid reconnaissance?
+6. What sensitive data can `heapdump` and `threaddump` contain?
+7. Why do separate management ports or obscure paths not replace authentication/authorization?
+8. How should the `prometheus` endpoint restrict networking and metric labels?
+9. Why should permissions for health probes, metrics scrapers, and operators be separated?
+10. When using Spring Security, how must filter chain order, authorization, and CSRF be verified?
+11. When Actuator is found exposed, why must potentially leaked credentials and JMX/proxy routes be checked?
+12. How must inventories link endpoints, identities, network routes, response data, and audit evidence?
 
-Khi trả lời được các câu hỏi này, bạn có thể kiểm kê Actuator endpoint theo giao thức và môi trường, phân biệt exposure với authorization, giới hạn network/caller, giảm dữ liệu trả về và phát hiện thay đổi quản trị. Actuator an toàn vẫn hỗ trợ vận hành hiệu quả nhưng chỉ công bố đúng endpoint, cho đúng identity, qua đúng đường mạng và với lượng thông tin cần thiết.
+Once able to answer these questions, you can inventory Actuator endpoints by protocol and environment, distinguish exposure from authorization, restrict networks/callers, minimize returned data, and detect management config changes. A secure Actuator still supports operations effectively while publishing only exact endpoints, to exact identities, over exact network paths, with only necessary information.

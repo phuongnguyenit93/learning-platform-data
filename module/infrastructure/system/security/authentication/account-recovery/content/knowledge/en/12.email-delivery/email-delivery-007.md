@@ -1,42 +1,42 @@
 # Recovery email delivery telemetry
 
-## 1. Telemetry cần trả lời đúng câu hỏi về giao thư
+## 1. Telemetry needs to answer the right questions about delivery
 
-Recovery email delivery telemetry là dữ liệu quan sát việc tạo, xếp hàng, gửi và nhận phản hồi giao email khôi phục. Nó giúp đội vận hành biết người dùng đang chờ ở đâu, nhà cung cấp nào gặp sự cố, email có bị giao sau khi bằng chứng hết hạn hay không và hệ thống có đang bị lạm dụng để gửi thư hàng loạt hay không.
+Recovery email delivery telemetry is the observability data covering the creation, queuing, sending, and delivery-feedback receipt for recovery emails. It helps operations teams know where users are waiting, which provider is experiencing issues, whether emails are delivered after proof expires, and whether the system is being abused for bulk mailing.
 
-Trong khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực, việc giao thư vừa ảnh hưởng khả năng sử dụng vừa liên quan an ninh. Một hàng đợi bị kẹt có thể khiến token hết hạn trước khi đến người dùng. Một dashboard chứa URL đầy đủ có thể trở thành nơi làm lộ chính token đó. Vì vậy, telemetry phải quan sát được hiệu ứng cần thiết mà không sao chép bí mật của quy trình khôi phục.
+In password, MFA, passkey, or authenticator-device recovery, mail delivery affects both usability and security. A stuck queue can cause tokens to expire before reaching users. A dashboard containing full URLs can become the exact place that leaks those tokens. Therefore, telemetry must observe the necessary effects without copying recovery workflow secrets.
 
-**Trạng thái gửi hoặc giao email không phải bằng chứng xác minh danh tính.** Nhà cung cấp báo đã giao, một pixel được tải hoặc có GET vào link đều chưa đủ để cho phép đổi mật khẩu, bỏ MFA, đăng ký passkey hay cấp session đăng nhập.
+**Email send or delivery status is not proof of identity verification.** A provider reporting delivery, a loaded pixel, or a GET request on a link is never enough to permit changing passwords, bypassing MFA, enrolling passkeys, or issuing login sessions.
 
-### Những câu hỏi cần trả lời
+### Questions to answer
 
-- Hệ thống đã tạo bao nhiêu thông báo hợp lệ và có bao nhiêu thông báo chưa được gửi?
-- Độ trễ nằm ở hàng đợi nội bộ, lời gọi nhà cung cấp hay quá trình xử lý sau đó?
-- Các chỉ số đang đếm thao tác nghiệp vụ, lần thử mạng hay callback của nhà cung cấp?
-- Bao nhiêu kết quả chưa biết do thiếu tín hiệu, thay vì đã thành công hoặc thất bại?
-- Dữ liệu quan sát có bị trùng, đến muộn, giả mạo hoặc làm lộ thông tin tài khoản không?
+- How many valid notifications did the system create, and how many have not been sent yet?
+- Does latency reside in the internal queue, the provider call, or downstream processing?
+- Are metrics counting business actions, network attempts, or provider callbacks?
+- How many unknown outcomes exist due to missing signals, rather than confirmed success or failure?
+- Is observational data duplicated, delayed, spoofed, or leaking account information?
 
-Bài học trình bày một mô hình độc lập nhà cung cấp. Tên sự kiện và metric là minh họa cho hợp đồng nội bộ, không phải tên API bắt buộc của một dịch vụ gửi thư cụ thể.
+This lesson presents a provider-independent model. Event and metric names illustrate an internal contract, not mandatory API names for a specific mail service.
 
-## 2. Phân biệt các đơn vị trước khi đếm
+## 2. Distinguishing units before counting
 
-Một yêu cầu khôi phục có thể dẫn tới một thông báo, nhiều lần thử gửi và nhiều webhook. Nếu coi mọi bản ghi là một email, tỷ lệ thành công sẽ sai ngay khi xuất hiện retry.
+One recovery request can lead to one notification, multiple send attempts, and multiple webhooks. Treating every record as one email corrupts success rates as soon as retries appear.
 
-| Đơn vị | Ý nghĩa | Quan hệ thường gặp |
+| Unit | Meaning | Typical relationship |
 | --- | --- | --- |
-| Recovery attempt | Quy trình khôi phục cho một tài khoản và mục đích xác định. | Có thể có thông báo khởi tạo, resend và thông báo kết quả. |
-| Logical notification | Một thông điệp nghiệp vụ cần được gửi. | Retry mạng của thông điệp này giữ nguyên định danh logic. |
-| Delivery attempt | Một lần thực hiện lời gọi gửi tới nhà cung cấp. | Một notification có thể có nhiều attempt. |
-| Provider message | Đối tượng thư mà nhà cung cấp ghi nhận. | Có thể có nhiều message nếu retry không được dedupe hoặc đổi nhà cung cấp. |
-| Provider event | Một sự kiện như deferred, delivered hoặc bounce. | Một message có nhiều sự kiện; cùng sự kiện có thể được giao lại. |
+| Recovery attempt | A recovery workflow for a specific account and purpose. | May have an initiation notification, resends, and outcome notifications. |
+| Logical notification | A business message that needs to be sent. | Network retries of this message keep the same logical identifier. |
+| Delivery attempt | One execution of a send call to a provider. | One notification may have multiple attempts. |
+| Provider message | A message object recorded by a provider. | There may be multiple messages if retries are not deduplicated or providers change. |
+| Provider event | An event such as deferred, delivered, or bounce. | One message has many events; the same event may be redelivered. |
 
-Một hành động resend được chấp thuận có thể tạo notification mới, nhưng lần thử lại của cùng lệnh gửi không tự biến thành resend. Số lượng notification và số lượng attempt phải được báo cáo riêng.
+An approved resend action may create a new notification, whereas retrying the same send command does not turn into a resend. Notification counts and attempt counts must be reported separately.
 
-Ví dụ, một notification có ba lần thử mạng và hai callback trùng vẫn chỉ đóng góp một đơn vị vào mẫu số của tỷ lệ giao thông điệp. Ba lần thử mạng có thể đóng góp ba đơn vị vào metric chi phí và lỗi gửi. Callback trùng chỉ đóng góp vào metric phát hiện giao lại, không tăng thêm số email được giao.
+For example, a notification with three network attempts and two duplicate callbacks still contributes only one unit to the denominator of the message delivery rate. Those three network attempts may contribute three units to cost and send-error metrics. Duplicate callbacks contribute only to redelivery-detection metrics, without inflating delivered email counts.
 
-### 2.1. Định danh dùng để tương quan
+### 2.1. Identifiers used for correlation
 
-Một chuỗi tương quan có thể là:
+A correlation chain can look like:
 
 ```text
 recovery_attempt_id
@@ -46,54 +46,54 @@ recovery_attempt_id
               -> provider_event_id
 ```
 
-Các ID phải có phạm vi rõ ràng. `provider_message_id` có thể chỉ duy nhất trong tài khoản của một nhà cung cấp. Không giả định nó duy nhất trên mọi môi trường, tenant và provider.
+IDs must have clear scoping. `provider_message_id` may only be unique within one provider's account. Never assume it is unique across all environments, tenants, and providers.
 
-ID tương quan không được trao quyền khôi phục. Biết `notification_id` hoặc `provider_message_id` không được phép lấy token, xem địa chỉ email hoặc truy cập hồ sơ. Quan hệ với tài khoản được giữ trong kho nghiệp vụ có kiểm soát quyền; không cần đưa account ID vào mọi bản log hay metric.
+Correlation IDs must not grant recovery privileges. Knowing a `notification_id` or `provider_message_id` must not allow retrieving tokens, viewing email addresses, or accessing profiles. The link to the account stays in an access-controlled business store; there is no need to put account IDs into every log or metric.
 
-## 3. Xây danh mục sự kiện với ngữ nghĩa chính xác
+## 3. Building an event catalog with precise semantics
 
-Một danh mục minh họa:
+An illustrative catalog:
 
-| Sự kiện | Điều đã được quan sát | Điều chưa thể kết luận |
+| Event | What was observed | What cannot be concluded yet |
 | --- | --- | --- |
-| `notification.created` | Một thông báo logic đã được ghi bền vững. | Nhà cung cấp đã nhận thư. |
-| `notification.suppressed` | Chính sách nội bộ không cho gửi thông báo đó. | Địa chỉ không tồn tại hoặc tài khoản đã bị chiếm. |
-| `notification.expired_before_dispatch` | Bằng chứng hết hạn trước khi được phép bắt đầu gửi. | Người dùng đã nhận thư hết hạn. |
-| `dispatch.started` | Một lần gọi nhà cung cấp bắt đầu. | Lời gọi đã đến nơi hoặc được tiếp nhận. |
-| `dispatch.accepted` | Nhà cung cấp xác nhận tiếp nhận theo hợp đồng của họ. | Thư đã vào hộp thư người nhận. |
-| `dispatch.rejected` | Có kết quả từ chối xác định ở bước gửi. | Mọi retry sau đó đều sẽ thất bại. |
-| `dispatch.unknown` | Không xác định được kết quả, ví dụ timeout sau khi đã truyền request. | Chưa gửi được thư; provider có thể đã nhận. |
-| `delivery.deferred` | Nhà cung cấp báo việc giao đang bị trì hoãn. | Đã thất bại vĩnh viễn. |
-| `delivery.reported_delivered` | Có tín hiệu giao thành công theo định nghĩa của nhà cung cấp. | Người dùng đã đọc hoặc thư nằm trong inbox thay vì thư rác. |
-| `delivery.reported_bounce` | Có phản hồi không giao được theo phân loại đã ánh xạ. | Chủ tài khoản cố ý từ chối khôi phục. |
-| `complaint.received` | Có phản hồi khiếu nại đã được xác thực nguồn. | Người nhận đã chứng minh danh tính hoặc yêu cầu thay đổi yếu tố xác thực. |
+| `notification.created` | A logical notification was durably persisted. | The provider received the email. |
+| `notification.suppressed` | Internal policy disallowed sending that notification. | The address does not exist or the account was compromised. |
+| `notification.expired_before_dispatch` | Proof expired before dispatch was permitted to start. | The user received an expired email. |
+| `dispatch.started` | A provider call began. | The call arrived or was accepted. |
+| `dispatch.accepted` | Provider confirmed acceptance per their contract. | The message reached the recipient's inbox. |
+| `dispatch.rejected` | A definitive rejection occurred at the send step. | All subsequent retries will fail. |
+| `dispatch.unknown` | Outcome could not be determined, e.g., timeout after transmitting request. | Email was not sent; provider may have received it. |
+| `delivery.deferred` | Provider reports delivery is currently delayed. | Permanently failed. |
+| `delivery.reported_delivered` | Delivery success signal received per provider definition. | User read it or email is in inbox rather than spam. |
+| `delivery.reported_bounce` | Nondelivery feedback received per mapped classification. | Account owner intentionally rejected recovery. |
+| `complaint.received` | Source-authenticated complaint feedback received. | Recipient proved identity or requested factor changes. |
 
-Với nhiều hệ thống, delivered phản ánh máy chủ nhận đã chấp nhận thư. Cần ghi lại ngữ nghĩa thực tế của từng adapter; không mặc định mọi nhà cung cấp dùng từ này giống nhau.
+For many systems, delivered reflects that the receiving server accepted the message. Document the actual semantics of each adapter; do not assume all providers define this term identically.
 
-Phân loại bounce thành các nhóm có ý nghĩa vận hành như permanent, transient hoặc unclassified theo hợp đồng nguồn. Một lỗi ở tầng API gửi, một bounce sau khi provider tiếp nhận và một suppression nội bộ là ba tình huống khác nhau.
+Classify bounces into operationally meaningful categories like permanent, transient, or unclassified per the source contract. A send-API layer error, a post-acceptance bounce, and an internal suppression are three distinct situations.
 
-### 3.1. Không nén mọi thứ thành một trạng thái tăng dần
+### 3.1. Do not collapse everything into a monotonically increasing state
 
-Một enum kiểu `NEW < SENT < DELIVERED < FAILED` dễ tạo lỗi. Callback có thể đến sai thứ tự; complaint có thể đến sau delivered; một phản hồi không giao được cũng có thể xuất hiện sau một tín hiệu tiếp nhận trước đó.
+An enum like `NEW < SENT < DELIVERED < FAILED` easily creates bugs. Callbacks can arrive out of order; complaints can arrive after delivered; nondelivery feedback can also surface after an earlier acceptance signal.
 
-Nên lưu các sự kiện đã xác thực và tạo các góc nhìn dẫn xuất riêng:
+Store authenticated events and build separate derived views:
 
-- Lần đầu nhà cung cấp chấp nhận thông báo.
-- Lần đầu có tín hiệu delivered.
-- Có bounce hay complaint nào và thuộc phân loại nào.
-- Lần cuối nhận tín hiệu, số attempt và độ tin cậy của kết quả hiện tại.
+- First time the provider accepted the notification.
+- First delivered signal.
+- Whether any bounce or complaint occurred and under which classification.
+- Latest signal received, attempt count, and confidence of current outcome.
 
-Một callback cũ không được làm mất sự kiện đã biết. Nếu hai sự kiện có vẻ mâu thuẫn, giữ nguồn và thời điểm để điều tra thay vì chọn bản đến sau rồi xóa lịch sử.
+An old callback must not erase a known event. If two events appear contradictory, retain the source and timestamps for investigation rather than picking the later-arriving one and deleting history.
 
-### 3.2. Tách trạng thái giao thư khỏi trạng thái khôi phục
+### 3.2. Separate delivery state from recovery state
 
-Các sự kiện như `recovery.proof_accepted`, `recovery.completed` hoặc `session.revoked` thuộc chuyển trạng thái nghiệp vụ khác. Có thể tương quan chúng để tìm nơi người dùng gặp khó khăn, nhưng không suy ra chúng từ delivered hoặc click.
+Events such as `recovery.proof_accepted`, `recovery.completed`, or `session.revoked` belong to a different business state machine. They can be correlated to find where users face friction, but never inferred from delivered or click events.
 
-Webhook giao thư không được trực tiếp đánh dấu tài khoản đã xác minh, kéo dài token hay gỡ MFA. Mọi tác động như đưa kênh nhận vào suppression cũng cần chính sách có phạm vi, nguồn đã xác thực và audit phù hợp.
+Delivery webhooks must never directly mark an account verified, extend tokens, or remove MFA. Any effect such as placing a receiving channel under suppression also requires scoped policy, an authenticated source, and proper auditing.
 
-## 4. Thiết kế sự kiện chuẩn hóa không chứa bí mật
+## 4. Designing normalized events without secrets
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -117,67 +117,67 @@ Một sự kiện minh họa:
 }
 ```
 
-Các giá trị chỉ minh họa cấu trúc. `deliveryAttemptId` có thể chưa xác định ở thời điểm callback tới; schema phải cho phép tình trạng chưa ghép được thay vì bịa một mapping.
+Values illustrate structure only. `deliveryAttemptId` may still be unresolved when a callback arrives; the schema must allow an unmatched state instead of fabricating a mapping.
 
-Không đưa raw token, hash token, recovery URL, mã OTP, cookie, authorization header, body email hoặc toàn bộ payload nhà cung cấp vào sự kiện quan sát chung. Hash token vẫn có thể tạo quan hệ không cần thiết với kho xác minh và không phải mã tương quan phù hợp.
+Do not place raw tokens, token hashes, recovery URLs, OTP codes, cookies, authorization headers, email bodies, or full provider payloads into general observability events. Even a token hash can create unnecessary linkage to the verification store and is not a suitable correlation identifier.
 
-### 4.1. Ba mốc thời gian phục vụ ba câu hỏi
+### 4.1. Three timestamps answering three questions
 
-- `occurredAt`: thời điểm nguồn nói sự kiện đã xảy ra.
-- `receivedAt`: thời điểm hệ thống mình nhận callback hoặc phản hồi.
-- `recordedAt`: thời điểm bản ghi chuẩn hóa được lưu bền vững.
+- `occurredAt`: when the source states the event happened.
+- `receivedAt`: when your system received the callback or response.
+- `recordedAt`: when the normalized record was durably persisted.
 
-Chênh lệch giữa chúng giúp phân biệt chậm giao thư với chậm callback hoặc chậm xử lý telemetry. Thời gian do nhà cung cấp gửi cần kiểm tra định dạng và tính hợp lý; đồng hồ giữa các hệ thống có thể lệch.
+Differences between them help separate slow mail delivery from slow callbacks or slow telemetry processing. Provider-sent timestamps must be checked for format and sanity; clocks across systems can drift.
 
-Dùng UTC để lưu thời điểm, hiển thị múi giờ ở lớp trình bày. Với thời lượng đo trong cùng một tiến trình, đồng hồ đơn điệu giúp tránh tác động của việc chỉnh đồng hồ hệ thống. Với phép trừ thời điểm giữa nhiều máy, cần theo dõi đồng bộ thời gian và không biến giá trị âm bất thường thành một kết quả thành công giả.
+Use UTC to store timestamps and render local time zones in the presentation layer. For durations measured inside a single process, monotonic clocks avoid effects from system clock adjustments. For timestamp subtraction across machines, monitor clock synchronization and never turn abnormal negative values into fake successful metrics.
 
-Thời gian trong webhook không được dùng để gia hạn token. Hạn dùng và điều kiện cấp quyền vẫn do dịch vụ khôi phục quyết định.
+Timestamps in webhooks must not be used to extend tokens. Expiration and authorization conditions remain governed by the recovery service.
 
-### 4.2. Giảm dữ liệu cá nhân và khả năng liên kết
+### 4.2. Minimizing personal data and linkability
 
-Đa số metric không cần địa chỉ email. Nếu điều tra lạm dụng cần tương quan theo người nhận, dùng cơ chế giả danh có khóa và phạm vi phù hợp trong kho hạn chế quyền, chẳng hạn HMAC có phân miền và tenant đã xác thực. Không dùng SHA-256 trực tiếp của email như thể đó là dữ liệu ẩn danh; email phổ biến có thể bị dò.
+Most metrics do not need email addresses. If abuse investigations require correlation by recipient, use a keyed pseudonymization mechanism with appropriate scoping in a restricted store, such as a domain-separated HMAC with an authenticated tenant. Never use raw SHA-256 of an email as if it were anonymous data; common emails can be brute-forced.
 
-Dữ liệu đã giả danh vẫn có thể liên kết với một cá nhân khi kết hợp mapping hoặc thông tin khác. Cần giới hạn retention, quyền truy cập và mục đích sử dụng. Xoay khóa hoặc thay thuật toán phải xét ảnh hưởng tới việc tương quan dữ liệu trong khoảng điều tra còn hiệu lực.
+Pseudonymized data can still be linked back to an individual when combined with mappings or external info. Restrict retention, access permissions, and intended use. Key rotation or algorithm changes must consider impacts on data correlation across active investigation windows.
 
-## 5. Thu thập dữ liệu theo hiệu ứng bền vững
+## 5. Collecting data via durable side effects
 
 ```mermaid
 flowchart LR
-    R[Dịch vụ khôi phục] --> O[Outbox gửi thư]
-    O --> W[Worker gửi]
-    W --> P[Nhà cung cấp email]
-    P --> H[Webhook đã xác thực]
-    R --> E[Kho sự kiện nội bộ]
+    R[Recovery Service] --> O[Mail Send Outbox]
+    O --> W[Send Worker]
+    W --> P[Email Provider]
+    P --> H[Authenticated Webhook]
+    R --> E[Internal Event Store]
     W --> E
     H --> E
-    E --> V[Projection và tổng hợp]
-    V --> M[Metrics và cảnh báo]
-    V --> D[Tra cứu có phân quyền]
+    E --> V[Projections and Aggregations]
+    V --> M[Metrics and Alerts]
+    V --> D[Permissioned Lookup]
 ```
 
-Sơ đồ tách việc giao email khỏi việc xuất dữ liệu giám sát. Một exporter gặp lỗi không được khiến worker gọi gửi lại một thư đã được nhà cung cấp chấp nhận.
+The diagram separates email delivery from monitoring data export. A failing exporter must not cause a worker to resend an email already accepted by the provider.
 
-### 5.1. Gắn sự kiện với transaction đã commit
+### 5.1. Tie events to committed transactions
 
-Nếu `notification.created` được phát ra trước khi transaction tạo notification commit, telemetry có thể đếm một thư không tồn tại. Có thể ghi sự kiện vận hành tối thiểu cùng transaction và xuất nó bất đồng bộ bằng outbox.
+If `notification.created` is emitted before the notification-creation transaction commits, telemetry can count an email that does not exist. Record minimal operational events within the same transaction and export them asynchronously via an outbox.
 
-Tương tự, một sự kiện `dispatch.accepted` nên phản ánh kết quả đã được lưu cùng mapping provider message. Không chỉ tăng counter rồi coi counter đó là nguồn chuẩn cho trạng thái nghiệp vụ.
+Similarly, a `dispatch.accepted` event should reflect an outcome persisted alongside the provider message mapping. Do not merely increment a counter and treat that counter as the source of truth for business state.
 
-Cần phân biệt audit bắt buộc với dữ liệu metric có thể tái tạo. Nếu hệ thống yêu cầu một chuyển trạng thái nhạy cảm phải có audit bền vững, đảm bảo điều kiện đó ở ranh giới nghiệp vụ. Việc dashboard hoặc hệ thống tracing tạm thời không khả dụng không có nghĩa được bỏ qua audit, và cũng không phải lý do tự gửi lại email.
+Distinguish mandatory audit records from regenerable metric data. If the system requires a sensitive state transition to have durable auditing, enforce that condition at the business boundary. Temporary dashboard or tracing unavailability does not permit skipping audits, nor is it a reason to resend emails.
 
-### 5.2. Giữ riêng trường hợp kết quả gửi chưa biết
+### 5.2. Keep uncertain send outcomes separate
 
-Một timeout có thể xảy ra sau khi provider nhận request. Ghi `dispatch.unknown`, giữ notification ID và khóa gửi ổn định nếu provider hỗ trợ idempotency. Đối soát theo khả năng được cung cấp, thay vì ghi ngay thất bại xác định rồi gửi bằng một định danh mới.
+A timeout can occur after the provider received the request. Record `dispatch.unknown`, preserve the notification ID, and keep the send key stable if the provider supports idempotency. Reconcile using supported capabilities instead of immediately recording a definitive failure and sending under a new identifier.
 
-Nếu có failover sang provider khác, mỗi provider message vẫn cần mapping riêng. Một notification được cả hai provider giao chỉ được tính một lần trong tỷ lệ thành công theo notification, đồng thời cần có tín hiệu về khả năng gửi trùng và chi phí phát sinh.
+If failing over to another provider, each provider message still needs its own mapping. A notification delivered by both providers must be counted only once in the per-notification success rate, while also surfacing signals about potential duplicates and incurred costs.
 
-Định danh dùng cho idempotency và telemetry hỗ trợ nhau nhưng không thay thế nhau. Một counter “đã gửi một lần” không tạo ra ràng buộc ngăn hai worker cùng thực hiện hiệu ứng.
+Identifiers for idempotency and telemetry complement each other without replacing one another. A "sent once" counter does not create a constraint preventing two workers from executing the same side effect.
 
-## 6. Webhook: xác thực, chống trùng và xử lý đến muộn
+## 6. Webhooks: authentication, deduplication, and late arrival
 
-Webhook là input từ ngoài hệ thống. Cần xác thực trước khi dùng nó làm dữ liệu tin cậy hoặc cho phép tác động tới chính sách gửi.
+Webhooks are external inputs. Authenticate them before treating them as trusted data or letting them influence send policy.
 
-### 6.1. Trình tự tiếp nhận minh họa
+### 6.1. Illustrative ingestion sequence
 
 ```text
 receive bounded raw request
@@ -197,215 +197,215 @@ COMMIT
 acknowledge durable acceptance
 ```
 
-Cơ chế chữ ký, timestamp và xoay khóa phụ thuộc nhà cung cấp. Không tự sáng tác một công thức HMAC chung rồi cho rằng phù hợp mọi webhook. Nếu hợp đồng ký raw body, việc parse rồi serialize lại JSON trước khi xác minh có thể làm thay đổi dữ liệu được ký.
+Signature, timestamp, and key-rotation mechanisms depend on the provider. Do not invent a generic HMAC formula and assume it fits every webhook. If the contract signs the raw body, parsing and re-serializing JSON before verification can alter the signed bytes.
 
-IP allowlist có thể là một lớp bổ sung nhưng không tự chứng minh tính toàn vẹn payload. Nếu webhook có nhiều tài khoản hoặc tenant, nguồn đã xác thực phải được ghép đúng tài khoản gửi; không tin một `tenantId` nằm trong body để chọn nơi cập nhật.
+IP allowlists can serve as an additional layer, but do not by themselves prove payload integrity. If a webhook serves multiple accounts or tenants, the authenticated source must map to the right sending account; never trust a `tenantId` inside the body to choose where to update.
 
-Raw body cần cho kiểm tra chữ ký có thể được giữ tạm trong bộ nhớ với giới hạn kích thước. Không để framework tự ghi raw body vào log. Nếu cần giữ payload gốc để điều tra, dùng kho riêng có mã hóa, quyền hạn chế và thời gian lưu rõ ràng; kho sự kiện thông thường chỉ giữ trường đã chuẩn hóa.
+The raw body needed for signature verification can be held temporarily in memory with a size limit. Prevent frameworks from logging raw bodies automatically. If original payloads must be kept for investigation, use a separate store with encryption, restricted access, and explicit retention; the normal event store holds only normalized fields.
 
-### 6.2. Dedupe theo sự kiện, không theo message đơn thuần
+### 6.2. Deduplicate by event, not merely by message
 
-Khóa chống trùng có thể là:
+A deduplication key can be:
 
 ```text
 (provider, trusted_provider_account, provider_event_id)
 ```
 
-Chỉ dedupe theo `provider_message_id` sẽ làm mất các sự kiện hợp lệ khác nhau của cùng message, chẳng hạn deferred rồi delivered. Việc provider giao lại cùng sự kiện cần được nhận diện bằng ràng buộc bền vững và cập nhật projection có tính lũy đẳng.
+Deduplicating solely on `provider_message_id` drops distinct valid events for the same message, such as deferred followed by delivered. Provider redelivery of the same event must be detected with a durable constraint and idempotent projection updates.
 
-Nếu nhà cung cấp không có event ID ổn định, adapter cần một chiến lược fingerprint được định nghĩa rõ từ các trường ổn định. Không thể mặc định hash mọi raw request giải quyết được vấn đề: một lần giao lại có thể thay đổi trường metadata, trong khi hai sự kiện hợp lệ cũng có thể có dữ liệu gần giống nhau. Giới hạn của cơ chế dedupe phải được ghi nhận trong cách tính metric.
+If a provider lacks a stable event ID, the adapter needs a well-defined fingerprint strategy over stable fields. Never assume hashing every raw request solves the problem: redeliveries can alter metadata fields, while two distinct valid events can look nearly identical. Limitations of deduplication must be documented in metric calculations.
 
-ACK chỉ nên được trả sau điểm tiếp nhận bền vững đã cam kết. Nếu ACK trước khi lưu rồi tiến trình chết, provider có thể không gửi lại. Nếu đã lưu nhưng phản hồi ACK bị mất, callback sẽ được giao lại và phải được xử lý an toàn.
+An ACK should only be returned after durable persistence has committed. If you ACK before saving and the process crashes, the provider may not resend. If you saved yet the ACK response is lost, the callback will be redelivered and must be handled safely.
 
-### 6.3. Callback có thể đến trước mapping hoặc sai thứ tự
+### 6.3. Callbacks can arrive before mappings or out of order
 
-Một callback có thể tới trước khi worker lưu xong provider message ID. Giữ sự kiện đã xác thực trong vùng chờ ghép có giới hạn, dùng metadata tương quan không chứa bí mật nếu hợp đồng provider hỗ trợ, rồi đối soát khi mapping sẵn sàng.
+A callback may arrive before the worker finishes saving the provider message ID. Hold authenticated events in a bounded matching buffer, using secret-free correlation metadata if the provider contract supports it, then reconcile once the mapping is ready.
 
-Không gán message chưa biết cho một tài khoản dựa trên recipient do callback khai báo. Không tự gọi một URL bất kỳ trong payload để “lấy thêm chi tiết”; mọi lời gọi đối soát cần endpoint và thông tin xác thực đã cấu hình.
+Never assign an unknown message to an account based on a recipient claimed by the callback. Never call an arbitrary URL inside a payload to "fetch more details"; all reconciliation calls need pre-configured endpoints and credentials.
 
-Đối với callback đến muộn, giữ cả thời điểm xảy ra và thời điểm nhận. Projection cập nhật theo ngữ nghĩa sự kiện, không chỉ theo thứ tự nhận. Unknown event type hoặc mapping không hợp lệ được ghi nhận với nhóm lỗi hữu hạn và được xử lý có giới hạn tài nguyên.
+For late callbacks, keep both occurrence time and receipt time. Projections update by event semantics, not solely by arrival order. Unknown event types or invalid mappings are recorded under bounded error categories and processed with bounded resources.
 
-## 7. Chỉ số cần đo và cách chọn mẫu số
+## 7. Metrics to measure and choosing denominators
 
-### 7.1. Bộ chỉ số cơ bản
+### 7.1. Core metric set
 
-| Nhóm | Metric minh họa | Đơn vị |
+| Group | Illustrative metric | Unit |
 | --- | --- | --- |
-| Nhu cầu hợp lệ | `recovery_email_notifications_created_total` | Notification logic đã tạo. |
-| Chính sách | `recovery_email_notifications_suppressed_total` | Quyết định không gửi theo nhóm lý do. |
-| Lần gửi | `recovery_email_dispatch_attempts_total` | Attempt, phân loại accepted/rejected/unknown. |
-| Hàng đợi | `recovery_email_queue_wait_seconds` | Thời gian từ tạo tới attempt đầu. |
-| Tồn đọng | `recovery_email_pending_notifications` | Notification chưa có kết quả dispatch phù hợp. |
-| Công việc cũ nhất | `recovery_email_oldest_pending_age_seconds` | Tuổi của notification đang chờ lâu nhất. |
-| Tín hiệu giao | `recovery_email_first_delivery_reports_total` | Notification lần đầu có báo cáo delivered. |
-| Callback | `recovery_email_webhook_events_total` | Sự kiện mới, trùng, không xác thực hoặc chưa ghép. |
-| Chậm callback | `recovery_email_webhook_lag_seconds` | Độ trễ theo mốc thời gian đã định. |
-| Ngân sách token | `recovery_email_proof_remaining_at_dispatch_seconds` | Thời gian còn lại trước hết hạn khi bắt đầu gửi. |
+| Valid demand | `recovery_email_notifications_created_total` | Logical notifications created. |
+| Policy | `recovery_email_notifications_suppressed_total` | Decisions not to send by reason group. |
+| Send attempts | `recovery_email_dispatch_attempts_total` | Attempts, categorized accepted/rejected/unknown. |
+| Queue | `recovery_email_queue_wait_seconds` | Time from creation to first attempt. |
+| Backlog | `recovery_email_pending_notifications` | Notifications lacking a resolved dispatch outcome. |
+| Oldest job | `recovery_email_oldest_pending_age_seconds` | Age of the oldest waiting notification. |
+| Delivery signal | `recovery_email_first_delivery_reports_total` | Notifications receiving a delivered report for the first time. |
+| Callbacks | `recovery_email_webhook_events_total` | New, duplicate, unauthenticated, or unmatched events. |
+| Callback lag | `recovery_email_webhook_lag_seconds` | Latency per defined timestamp milestones. |
+| Token budget | `recovery_email_proof_remaining_at_dispatch_seconds` | Time remaining before expiration when sending starts. |
 
-Tên và kiểu metric cần tuân theo hệ thống giám sát thực tế. Counter đếm sự kiện, gauge biểu diễn trạng thái hiện tại và histogram mô tả phân bố thời lượng. Không biến số lượng message trong queue thành counter tăng mãi.
+Metric names and types must follow your actual monitoring system. Counters count events, gauges represent current state, and histograms describe duration distributions. Never turn queue depth into a monotonically increasing counter.
 
-Metric dispatch theo attempt có thể có tỷ lệ lỗi cao trong khi phần lớn notification vẫn được gửi nhờ retry. Ngược lại, một tỷ lệ accepted theo attempt rất đẹp có thể che một nhóm notification kẹt mãi chưa từng được thử gửi. Cần xem đồng thời cả hai đơn vị.
+Attempt-level dispatch metrics can show high error rates while most notifications still go out via retries. Conversely, a spotless per-attempt accepted rate can hide a group of notifications stuck forever without ever being attempted. Monitor both units together.
 
-### 7.2. Không chia số callback trong cùng cửa sổ cho số request mới
+### 7.2. Do not divide callbacks in a window by new requests in that window
 
-Một phép tính dễ sai là:
-
-```text
-callbacks delivered nhận trong 5 phút
-------------------------------------
-notifications tạo trong 5 phút đó
-```
-
-Tử số có thể thuộc email được tạo từ trước; mẫu số có thể chưa đủ thời gian để có callback. Tỷ lệ thậm chí có thể vượt 100% khi callback bị giao lại hoặc một backlog vừa được giải phóng.
-
-Dùng cohort theo thời điểm tạo notification và một deadline được định nghĩa rõ:
+An error-prone calculation is:
 
 ```text
-C = các notification hợp lệ được tạo trong khoảng [t0, t1)
-D = thời hạn đánh giá tính từ lúc tạo
-T = thời điểm tính báo cáo
-
-chỉ đánh giá đầy đủ khi T >= t1 + D
-hoặc chỉ lấy các phần tử đã đủ tuổi D
+delivered callbacks received in 5 minutes
+-----------------------------------------
+notifications created in those 5 minutes
 ```
 
-Ví dụ một SLI về handoff:
+The numerator may belong to earlier emails, while the denominator may not have had time for callbacks yet. The ratio can even exceed 100% when callbacks are redelivered or a backlog clears.
+
+Use cohorts by notification creation time and a clearly defined deadline:
+
+```text
+C = eligible notifications created in interval [t0, t1)
+D = evaluation deadline measured from creation
+T = report computation time
+
+only evaluate fully when T >= t1 + D
+or include only items that have reached age D
+```
+
+An example handoff SLI:
 
 ```text
 handoff_within_D =
-    số notification trong C có lần provider accepted đầu tiên trong D
-    / tổng số notification trong C
+    notifications in C with first provider accepted within D
+    / total notifications in C
 ```
 
-Một SLI khác về tín hiệu giao:
+Another SLI for delivery signals:
 
 ```text
 delivery_signal_within_D =
-    số notification trong C có tín hiệu delivered hợp lệ trong D
-    / tổng số notification trong C
+    notifications in C with valid delivered signal within D
+    / total notifications in C
 ```
 
-Chỉ số thứ hai đo tín hiệu provider cung cấp, chưa phải tỷ lệ người dùng nhận vào inbox. Cần quy định sử dụng thời điểm occurrence đã kiểm tra hay thời điểm hệ thống nhận tín hiệu; hai lựa chọn trả lời hai câu hỏi khác nhau. Khi dùng occurrence time, phải công bố độ trễ dữ liệu và khả năng sửa báo cáo sau khi callback tới muộn.
+The second metric measures provider-supplied signals, not inbox arrival rates for users. Specify whether verified occurrence time or system receipt time is used; both choices answer different questions. When using occurrence time, publish data lag and the possibility of report adjustments after late callbacks arrive.
 
-Mẫu số không được âm thầm bỏ rejected, unknown hoặc thư hết hạn trong queue để tỷ lệ đẹp hơn. Nếu SLI chỉ đánh giá các thông báo đủ điều kiện gửi theo chính sách, cần công bố tiêu chí và báo riêng số bị loại cùng lý do. Suppression cần được ghi đúng tại nơi ra quyết định, không dùng để đổi tên lỗi hạ tầng sau đó.
+The denominator must not silently drop rejected, unknown, or queue-expired messages to make rates look prettier. If an SLI only evaluates policy-eligible notifications, publish the criteria and report excluded counts with reasons separately. Suppression must be recorded right at the decision point, not used later to relabel infrastructure failures.
 
-### 7.3. Ví dụ số liệu có đơn vị rõ ràng
+### 7.3. Numerical example with clear units
 
-Giả sử một cohort minh họa có 1.000 notification đủ điều kiện, đã đủ tuổi để đánh giá:
+Suppose an illustrative cohort has 1,000 eligible notifications, all old enough to evaluate:
 
-- 990 notification được provider chấp nhận trong deadline handoff 30 giây.
-- 5 notification được chấp nhận sau deadline đó.
-- 5 notification chưa xác định kết quả handoff tại lúc đối soát.
+- 990 notifications were accepted by the provider within the 30-second handoff deadline.
+- 5 notifications were accepted after that deadline.
+- 5 notifications still had unknown handoff outcomes at reconciliation time.
 
-SLI handoff trong 30 giây là `990 / 1000 = 99%`, không phải `990 / 995`. Những trường hợp chưa biết vẫn là một phần trải nghiệm cần giải thích.
+The 30-second handoff SLI is `990 / 1000 = 99%`, not `990 / 995`. Unknown cases remain part of the experience that needs explanation.
 
-Ở cùng cohort, một báo cáo khác ghi nhận 980 notification có tín hiệu delivered trong 120 giây, 10 có tín hiệu sau deadline, 4 có bounce vĩnh viễn và 6 chưa có kết quả giao xác định. Tỷ lệ tín hiệu delivered trong deadline là `980 / 1000 = 98%`.
+In the same cohort, another report records 980 notifications with a delivered signal within 120 seconds, 10 with signals after the deadline, 4 with permanent bounces, and 6 without a confirmed delivery result. The within-deadline delivered signal rate is `980 / 1000 = 98%`.
 
-Các con số 30 giây và 120 giây chỉ dùng để minh họa cách tính. Mục tiêu thật phải phù hợp hạn dùng bằng chứng, kiến trúc gửi và kỳ vọng sản phẩm. Các nhóm kết quả là ảnh chụp tại thời điểm đối soát; sự kiện muộn có thể bổ sung thông tin nhưng không được xóa lịch sử vi phạm deadline.
+The figures 30 seconds and 120 seconds illustrate calculation only. Real targets must suit proof lifetimes, delivery architecture, and product expectations. Outcome buckets are snapshots at reconciliation time; late events can add information but must not erase deadline-miss history.
 
-### 7.4. Độ trễ và độ phủ phải đi cùng nhau
+### 7.4. Latency and coverage must go together
 
-P95 hoặc P99 chỉ tính trên những email có kết quả quan sát được sẽ bỏ qua nhóm mất hoàn toàn tín hiệu. Một P99 thấp không chứng minh tất cả người dùng đều nhận nhanh.
+P95 or P99 computed solely over emails with observed results omits the group that lost signals altogether. A low P99 does not prove every user receives mail quickly.
 
-Báo cùng phân bố độ trễ với tỷ lệ unknown, số phần tử đủ tuổi, độ phủ callback và tuổi notification chưa có kết quả. Khi mẫu số bằng không, hiển thị không có dữ liệu thay vì tự trả 0% hoặc 100%. Với lưu lượng nhỏ, cảnh báo cần xét số mẫu để tránh diễn giải một tỷ lệ biến động mạnh như sự cố diện rộng.
+Report latency distributions alongside unknown rate, matured item count, callback coverage, and age of unresolved notifications. When the denominator is zero, display no data instead of returning 0% or 100%. At low traffic, alerts must check sample size to avoid mistaking noisy percentage swings for widespread outages.
 
-## 8. Chọn labels, log và trace để không tạo kho dữ liệu nhạy cảm
+## 8. Choosing labels, logs, and traces without building a sensitive data store
 
-### 8.1. Labels cần có số lượng giá trị hữu hạn
+### 8.1. Labels need bounded cardinality
 
-Có thể phân nhóm theo provider alias, region, môi trường, template family, nhóm outcome và reason category đã chuẩn hóa. Template version cũng cần quản lý số phiên bản còn theo dõi.
+You can group by provider alias, region, environment, template family, normalized outcome group, and reason category. Template version also needs management of actively tracked version counts.
 
-Không dùng email, token, URL, notification ID, trace ID, provider message ID hoặc nội dung lỗi tự do làm label metric. Chúng tạo cardinality lớn, tăng chi phí và có thể làm lộ dữ liệu. Tenant ID cũng không mặc nhiên là label tốt nếu hệ thống có rất nhiều tenant; có thể cần nhóm hữu hạn và kho phân tích có phân quyền cho chi tiết.
+Never use email addresses, tokens, URLs, notification IDs, trace IDs, provider message IDs, or free-form error messages as metric labels. They cause high cardinality, raise costs, and can leak data. Tenant ID is also not automatically a good label if the system has very many tenants; bounded buckets and a permissioned analytics store may be needed for details.
 
-Không tự biến mã lỗi bất kỳ từ provider thành label mới. Adapter ánh xạ vào các nhóm hữu hạn, giữ phần chẩn đoán cần thiết ở kho hạn chế quyền và loại bỏ token hoặc recipient bị nhúng trong lỗi.
+Do not turn arbitrary provider error codes directly into new labels. Adapters map into bounded groups, store needed diagnostics in restricted-access stores, and strip embedded tokens or recipients from errors.
 
-### 8.2. Log có cấu trúc và trace qua xử lý bất đồng bộ
+### 8.2. Structured logs and traces across async processing
 
-Log có thể giữ event ID, notification ID, attempt ID, outcome và mã lý do chuẩn hóa. Các ID này vẫn cần kiểm soát truy cập vì chúng tạo liên kết tới hoạt động khôi phục.
+Logs can retain event ID, notification ID, attempt ID, outcome, and normalized reason code. These IDs still need access controls because they link to recovery activity.
 
-Span name dùng tên thao tác hoặc route mẫu như `/account-recovery/email`, không dùng URL thực chứa query token. Không đưa token hoặc email vào trace baggage, attributes hoặc exception message. Với queue và webhook, dùng quan hệ tương quan phù hợp thay vì giả định mọi bước cùng một HTTP request đồng bộ.
+Span names use operation names or route templates like `/account-recovery/email`, not actual URLs containing query tokens. Never place tokens or emails into trace baggage, attributes, or exception messages. Across queues and webhooks, use proper correlation links rather than assuming every step shares one synchronous HTTP request.
 
-Sampling có thể phù hợp với trace chi tiết, nhưng không lấy trace đã sampling làm mẫu số chính xác cho tỷ lệ thành công. Dữ liệu audit bắt buộc và tập sự kiện dùng tính SLI cần cơ chế độ phủ tương ứng; sự khác nhau giữa các nguồn phải được ghi rõ.
+Sampling may fit detailed traces, but never use sampled traces as exact denominators for success rates. Mandatory audit data and event sets used for SLIs need corresponding completeness mechanisms; discrepancies between sources must be documented.
 
-### 8.3. Dashboard công khai và bảng hỗ trợ có ranh giới khác nhau
+### 8.3. Public dashboards and support consoles have different boundaries
 
-Dashboard vận hành tổng hợp không cần hiển thị địa chỉ nhận hoặc body email. Nhân viên hỗ trợ có thể cần tra một mã tham chiếu sau khi có ngữ cảnh được phép, với phân quyền theo tenant và audit truy cập.
+Aggregate operational dashboards do not need to show recipient addresses or email bodies. Support staff may need to look up a reference code given authorized context, with tenant-scoped permissions and access auditing.
 
-Không cung cấp endpoint chưa xác thực cho phép tra trạng thái giao theo email hoặc notification ID. Nó có thể trở thành công cụ dò tài khoản và hoạt động khôi phục. Phản hồi khởi tạo công khai vẫn giữ tính nhất quán dù nội bộ biết thư đã suppressed, bounced hoặc chưa gửi.
+Never provide an unauthenticated endpoint allowing delivery status lookup by email or notification ID. It can become an account and recovery-activity enumeration tool. Public initiation responses remain consistent even when internals know the email was suppressed, bounced, or unsent.
 
-## 9. Cảnh báo phải chỉ ra lớp gặp sự cố
+## 9. Alerts must pinpoint the failing layer
 
-| Tín hiệu | Khả năng cần xem xét | Hành động điều tra ban đầu |
+| Signal | Potential issue to check | Initial investigation action |
 | --- | --- | --- |
-| Tuổi queue tăng, dispatch ít | Worker, queue, khóa công việc hoặc giới hạn gửi. | Kiểm tra backlog, worker khỏe và quota nội bộ. |
-| Dispatch rejected tăng theo provider | Thông tin xác thực, cấu hình sender, quota hoặc lỗi API. | Xem nhóm lỗi đã chuẩn hóa và thay đổi triển khai. |
-| Dispatch unknown tăng | Timeout hoặc kết nối không ổn định. | Đối soát trạng thái trước khi retry hoặc failover gây gửi trùng. |
-| Accepted ổn nhưng callback giảm | Webhook, adapter, mapping hoặc provider chậm phát sự kiện. | Kiểm tra sức khỏe luồng telemetry và lỗi xác thực callback. |
-| Bounce tăng theo nhóm đích | Chất lượng kênh nhận, chính sách hệ thống nhận hoặc sự cố giao. | Xem phân loại bounce và phạm vi ảnh hưởng. |
-| Số khóa/yêu cầu mới và thông báo tăng mạnh | Lạm dụng luồng khôi phục hoặc nhu cầu thật đột biến. | Kết hợp nguồn yêu cầu, quota và tín hiệu rủi ro. |
-| Nhiều notification có ít thời gian token còn lại khi dispatch | Queue quá chậm hoặc cấu hình vòng đời không phù hợp. | Kiểm tra ngân sách thời gian và chính sách bỏ công việc hết hạn. |
-| Webhook không hợp lệ tăng | Sai khóa, lỗi rollout hoặc input giả mạo. | Kiểm tra nguồn xác thực, xoay khóa và schema với quyền phù hợp. |
+| Queue age rising, few dispatches | Workers, queue, job locks, or send rate limits. | Check backlog, worker health, and internal quotas. |
+| Dispatch rejected rising by provider | Credentials, sender config, quotas, or API errors. | Inspect normalized error groups and deployment changes. |
+| Dispatch unknown rising | Timeouts or unstable connectivity. | Reconcile state before retries or failover cause duplicates. |
+| Accepted steady but callbacks drop | Webhook receiver, adapter, mapping, or slow provider events. | Check telemetry pipeline health and callback auth errors. |
+| Bounces rising by destination group | Channel quality, receiver policy, or delivery incident. | Inspect bounce classifications and affected scope. |
+| New locks/requests and notifications surge | Recovery flow abuse or genuine demand spike. | Combine request sources, quotas, and risk signals. |
+| Many notifications have low remaining token time at dispatch | Queue too slow or mismatched lifecycle config. | Check time budgets and expired-job drop policies. |
+| Invalid webhooks rising | Wrong keys, rollout bug, or spoofed input. | Check auth sources, key rotation, and schema with proper privileges. |
 
-Ngưỡng và cửa sổ cảnh báo cần dựa trên lưu lượng, baseline, deadline và mức tác động. Có thể dùng nhiều cửa sổ để phân biệt một đợt chậm ngắn với việc tiêu hao ngân sách lỗi kéo dài. Một lỗi chữ ký ở lưu lượng nhỏ cũng có thể đáng điều tra, nhưng không nên để kẻ ngoài tùy ý tạo hàng loạt cảnh báo không có giới hạn.
+Alert thresholds and windows must reflect traffic, baselines, deadlines, and impact. Multiple windows can distinguish a brief slowdown from sustained error-budget burn. Even a signature error at low traffic may merit investigation, yet external callers must not be able to trigger unbounded alerts at will.
 
-Tách cảnh báo mất tín hiệu giám sát khỏi cảnh báo lỗi giao thư. Nếu webhook receiver ngừng hoạt động, dashboard không nên kết luận mọi thư đều thất bại vĩnh viễn hoặc đều thành công. Hiển thị kết quả chưa biết và mức độ cũ của dữ liệu.
+Separate monitoring-loss alerts from mail-delivery failure alerts. If the webhook receiver goes down, dashboards must not conclude all emails permanently failed or all succeeded. Display unknown results and data staleness.
 
-Không tự giảm yêu cầu MFA, kéo dài token hoặc đổi địa chỉ nhận để cải thiện metric. Thay đổi provider khi được cho phép vẫn phải giữ chính sách chống lạm dụng, tương quan notification và quản lý khả năng gửi trùng.
+Never lower MFA requirements, extend tokens, or change recipient addresses to improve metrics. Permitted provider changes must still uphold anti-abuse policies, notification correlation, and duplicate management.
 
-## 10. Đối soát và xử lý sự cố
+## 10. Reconciliation and incident response
 
-Một quy trình điều tra có thể đi theo các bước:
+An investigation workflow can follow these steps:
 
-1. Chọn cohort và xác định lớp bị ảnh hưởng: chưa dispatch, bị từ chối, unknown hoặc thiếu callback.
-2. So sánh kho nghiệp vụ, outbox và kho sự kiện để biết dữ liệu nào đã commit.
-3. Kiểm tra mapping provider message và sự kiện chưa ghép; xác nhận callback đã được xác thực và dedupe.
-4. Nếu cần, đối soát bằng API provider đã cấu hình với quyền tối thiểu, không lấy URL đối soát tùy ý từ payload.
-5. Quyết định retry, giữ chờ, failover hoặc bỏ thông báo hết hạn theo chính sách, rồi audit quyết định đó.
-6. Sau phục hồi, tính lại projection và SLI theo quy tắc xử lý dữ liệu đến muộn đã công bố.
+1. Select the cohort and identify the affected class: undispatched, rejected, unknown, or missing callbacks.
+2. Compare the business store, outbox, and event store to see what committed.
+3. Check provider message mappings and unmatched events; confirm callbacks were authenticated and deduplicated.
+4. If needed, reconcile using a configured provider API with least privilege, never fetching arbitrary reconciliation URLs from payloads.
+5. Decide whether to retry, wait, fail over, or drop expired notifications per policy, then audit that decision.
+6. After recovery, recompute projections and SLIs under published late-data rules.
 
-Giữ một đường tái dựng projection từ sự kiện chuẩn hóa giúp sửa lỗi tính đếm mà không cần gửi lại email. Cập nhật metric hoặc sửa mapping không được tạo tác dụng phụ khôi phục mới.
+Keeping a path to rebuild projections from normalized events allows fixing counting bugs without resending emails. Updating metrics or fixing mappings must not produce new recovery side effects.
 
-Retention cần tách theo mục đích: metric tổng hợp có thể giữ lâu hơn log chi tiết; sự kiện có khả năng liên kết với người nhận cần giới hạn phù hợp; payload gốc nhạy cảm phải có nhu cầu điều tra rõ ràng. Bản sao lưu và dữ liệu xuất phục vụ sự cố cũng nằm trong phạm vi quản lý này.
+Retention must be separated by purpose: aggregate metrics can be kept longer than detailed logs; events linkable to recipients need tighter bounds; sensitive raw payloads require clear investigative justification. Backups and incident exports also fall within this governance scope.
 
-Nếu hệ thống telemetry bị gián đoạn, cần theo dõi backlog xuất sự kiện, số bản ghi có thể mất và khả năng phát lại. Không tăng bộ nhớ đệm vô hạn hoặc log toàn bộ request để bù cho việc mất metric. Những cách đó có thể biến sự cố khả dụng thành sự cố rò rỉ dữ liệu.
+If the telemetry system is disrupted, track event export backlog, potential dropped records, and replay capabilities. Never grow memory buffers unboundedly or log full requests to compensate for lost metrics. Those shortcuts can turn an availability outage into a data leak.
 
-## 11. Tình huống minh họa: một email, nhiều lần truyền
+## 11. Illustrative scenario: one email, multiple transmissions
 
-Giả sử notification N được tạo lúc 09:00:00 với token có hạn dùng riêng:
+Suppose notification N is created at 09:00:00 with a token having a dedicated expiration:
 
 ```text
-09:00:01  Delivery attempt A1 bắt đầu.
-09:00:03  A1 timeout; kết quả dispatch tạm thời là unknown.
-09:00:04  Provider phát callback cho message M; mapping chưa được lưu xong.
-09:00:05  Sự kiện đã xác thực được giữ chờ ghép và sau đó đối soát với N.
-09:00:06  Hệ thống xác định provider đã chấp nhận message M.
-09:00:08  Nhận sự kiện delivered D1 và lưu bền vững.
-09:00:09  Provider giao lại D1; dedupe nhận diện bản trùng.
+09:00:01  Delivery attempt A1 starts.
+09:00:03  A1 times out; interim dispatch outcome is unknown.
+09:00:04  Provider emits callback for message M; mapping not yet saved.
+09:00:05  Authenticated event is held pending match and later reconciled with N.
+09:00:06  System confirms provider accepted message M.
+09:00:08  Delivered event D1 arrives and is durably stored.
+09:00:09  Provider redelivers D1; deduplication catches the duplicate.
 ```
 
-Kết quả báo cáo cần giữ rõ:
+Reporting results must keep clear:
 
-- Có một notification logic và một attempt gửi được minh họa.
-- Attempt từng có kết quả chưa biết; sau đối soát đã biết provider tiếp nhận.
-- Có một tín hiệu delivered mới cho N và một lần callback được giao lại.
-- Không có bằng chứng từ các dữ liệu trên rằng người dùng đã mở thư, đổi mật khẩu hoặc hoàn tất khôi phục.
+- There is one logical notification and one illustrated send attempt.
+- The attempt initially had an unknown outcome; after reconciliation, provider acceptance was confirmed.
+- There is one new delivered signal for N and one redelivered callback.
+- None of the data above provides proof that the user opened the email, changed their password, or completed recovery.
 
-Nếu worker đã retry trước khi đối soát, attempt mới phải được ghi riêng. Có hay không message thứ hai phụ thuộc khả năng idempotency và kết quả thực tế của provider; telemetry không được tự gộp chúng thành một lời gọi chưa từng xảy ra.
+If a worker retried before reconciliation, the new attempt must be recorded separately. Whether a second message exists depends on idempotency capabilities and actual provider outcomes; telemetry must not collapse them into one call that never happened.
 
-Nếu D1 chỉ được nhận lúc 09:06 dù provider ghi occurrence lúc 09:00:08, hệ thống cần phân biệt độ trễ callback với độ trễ giao được báo cáo. Việc đổi mốc thời gian trên dashboard không được làm mất dấu khoảng thời gian đội vận hành đã không biết kết quả.
+If D1 only arrives at 09:06 despite the provider recording occurrence at 09:00:08, the system needs to distinguish callback lag from reported delivery latency. Backfilling timestamps on dashboards must not erase the window during which operations did not know the outcome.
 
-## 12. Những tình huống cần kiểm chứng khi triển khai
+## 12. Scenarios to verify during implementation
 
-- Giao lại cùng webhook nhiều lần, cả song song; chỉ một sự kiện nghiệp vụ mới và một lần cập nhật first-delivery được tính.
-- Gửi deferred, delivered, bounce hoặc complaint theo thứ tự khác nhau; lịch sử không bị ghi đè sai và các projection giữ đúng ngữ nghĩa.
-- Làm callback đến trước mapping hoặc đến sau cửa sổ báo cáo; dữ liệu được chờ ghép, đối soát và điều chỉnh theo hợp đồng.
-- Mô phỏng timeout sau khi provider đã nhận request; kết quả ban đầu là unknown, retry không dựa vào giả định chưa gửi.
-- Tắt exporter metric hoặc tracing; việc khôi phục telemetry không làm gửi lại thư đã được tiếp nhận.
-- Tắt webhook receiver; dashboard thể hiện mất độ phủ và dữ liệu cũ thay vì tự kết luận kết quả giao.
-- Thử chữ ký sai, provider account không khớp, body quá lớn và event type lạ; không cập nhật nhầm tenant hoặc tạo label tùy ý.
-- Đưa token giả vào URL, body và lỗi mô phỏng; kiểm tra nó không xuất hiện trong log, trace, metric hoặc thông báo cảnh báo.
-- Tính cohort có retry, nhiều provider message, callback trùng và phần tử chưa đủ tuổi; tỷ lệ không vượt 100% do đếm sai đơn vị.
-- Kiểm tra số mẫu bằng không, đồng hồ lệch và notification chưa có kết quả; báo cáo giữ rõ trạng thái thiếu dữ liệu.
-- Thử truy cập chéo tenant và tra trạng thái khi chưa được xác thực; telemetry không trở thành kênh dò tài khoản hoặc cấp quyền khôi phục.
+- Redeliver the same webhook multiple times, including concurrently; only one new business event and one first-delivery update are counted.
+- Send deferred, delivered, bounce, or complaint in varying orders; history is not wrongly overwritten and projections preserve semantics.
+- Have callbacks arrive before mappings or after the reporting window; data is buffered for matching, reconciled, and adjusted per contract.
+- Simulate timeouts after the provider received the request; initial outcome is unknown, and retries do not assume unsent.
+- Disable metric or tracing exporters; telemetry recovery does not trigger resending already-accepted emails.
+- Disable the webhook receiver; dashboards show coverage loss and stale data rather than guessing delivery outcomes.
+- Test invalid signatures, mismatched provider accounts, oversized bodies, and unknown event types; never mis-update tenants or create arbitrary labels.
+- Inject dummy tokens into URLs, bodies, and simulated errors; verify they do not appear in logs, traces, metrics, or alert messages.
+- Compute cohorts containing retries, multiple provider messages, duplicate callbacks, and unmatured items; rates never exceed 100% from miscounted units.
+- Test zero sample sizes, clock skew, and unresolved notifications; reports clearly reflect missing data.
+- Attempt cross-tenant access and unauthenticated status lookups; telemetry never becomes an account enumeration channel or grants recovery privileges.
 
-Đây là các tình huống cần xác minh ở một hệ thống thực thi, không phải kết quả thử nghiệm đã được thực hiện. Telemetry giao email có ích khi nó giữ đúng đơn vị đếm, thể hiện trung thực điều còn chưa biết và giúp xử lý sự cố mà không mở rộng quyền hoặc làm lộ bí mật của luồng khôi phục tài khoản.
+These are verification scenarios for an executable system, not test results already run. Email delivery telemetry is valuable when it preserves counting units, honestly surfaces what remains unknown, and aids incident response without expanding privileges or leaking secrets from the account recovery flow.

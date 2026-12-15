@@ -1,169 +1,169 @@
 # Drift detection
 
-**Drift detection** là quá trình so sánh trạng thái thực tế của hệ thống quản lý khóa với trạng thái mong muốn đã được phê duyệt, sau đó phát hiện và đánh giá mọi sai lệch. Trạng thái mong muốn có thể quy định khóa phải nằm trong HSM, không được export, chỉ cho phép một số workload sử dụng, phải rotate theo cryptoperiod, có backup được bảo vệ và phải phát audit event. Trạng thái thực tế được thu thập từ KMS, HSM, Java KeyStore, IAM, certificate platform, backup service và workload.
+**Drift detection** is the process of comparing the actual state of a key management system against an approved desired state, then detecting and evaluating any discrepancies. The desired state may stipulate that a key must reside in an HSM, be non-exportable, be usable only by specific workloads, rotate on a cryptoperiod, have protected backups, and emit audit events. Actual state is collected from the KMS, HSM, Java KeyStore, IAM, certificate platforms, backup services, and workloads.
 
-Drift có thể xuất hiện do thay đổi thủ công, cấu hình IaC không được áp dụng, quyền bị mở rộng, key version không được rotate, certificate sắp hết hạn, logging bị tắt hoặc backup được tạo ngoài quy trình. Không phải mọi sai lệch đều là tấn công, nhưng mọi sai lệch quan trọng cần có owner, lý do, thời hạn và bằng chứng phê duyệt. Drift detection giúp phát hiện cấu hình đang rời khỏi policy trước khi sai lệch trở thành sự cố.
+Drift can arise from manual changes, unapplied IaC configurations, expanded permissions, unrotated key versions, expiring certificates, disabled logging, or out-of-band backups. Not every discrepancy is an attack, yet every significant discrepancy needs an owner, justification, expiration, and approval evidence. Drift detection surfaces configurations drifting away from policy before discrepancies become incidents.
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chương **Automation và vận hành**. Nội dung kết nối drift detection với vòng đời khóa: tạo, cấp phát, lưu trữ, sử dụng, backup, restore, xoay vòng, thu hồi và hủy; đồng thời xét mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, kiểm soát truy cập và kiểm toán.
+This lesson falls within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chapter **Automation and Operations**. The content connects drift detection to the key lifecycle: creation, provisioning, storage, usage, backup, restore, rotation, revocation, and destruction; covering symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, access control, and auditing.
 
-## 1. Desired state và observed state
+## 1. Desired state and observed state
 
-Drift detection cần hai nguồn thông tin:
+Drift detection requires two sources of truth:
 
-- **Desired state:** trạng thái được tổ chức phê duyệt, thường được mô tả trong policy, inventory, cấu hình IaC/GitOps, key standard hoặc change record.
-- **Observed state:** trạng thái được hệ thống thực thi báo cáo tại thời điểm thu thập, ví dụ key attributes, IAM grants, provider configuration, certificate status và backup policy.
+- **Desired state:** the organization-approved state, typically described in policies, inventories, IaC/GitOps configurations, key standards, or change records.
+- **Observed state:** the state reported by enforcing systems at collection time, such as key attributes, IAM grants, provider configurations, certificate status, and backup policies.
 
-Ví dụ desired state yêu cầu private signing key phải non-exportable, nằm trong HSM production, chỉ cho phép workload ký và phải ghi audit cho mỗi operation. Nếu observed state cho thấy key có thuộc tính extractable hoặc role runtime có quyền export, hệ thống phát hiện drift.
+For example, desired state requires a private signing key to be non-exportable, reside in a production HSM, allow only signing workloads, and log audits for every operation. If observed state shows the key has an extractable attribute or a runtime role holds export permission, the system detects drift.
 
 ~~~mermaid
 flowchart TD
     A["Desired state<br/>Policy / IaC / inventory"] --> C["Normalize + compare"]
     B["Observed state<br/>KMS / HSM / IAM / PKI / backup"] --> C
-    C --> D{"Có sai lệch?"}
-    D -- "Không" --> E["Record compliant snapshot"]
-    D -- "Có" --> F["Classify drift + risk"]
+    C --> D{"Any discrepancy?"}
+    D -- "No" --> E["Record compliant snapshot"]
+    D -- "Yes" --> F["Classify drift + risk"]
     F --> G["Alert / ticket / approval"]
-    G --> H["Remediate hoặc accept exception"]
+    G --> H["Remediate or accept exception"]
     H --> I["Verify observed state"]
     I --> J["Audit + update baseline"]
 ~~~
 
-Desired state phải có owner và nguồn tin cậy. Nếu cả baseline lẫn hệ thống thực tế đều bị sửa bởi cùng một principal, phép so sánh có thể không phát hiện thay đổi trái phép.
+Desired state must have an owner and a trusted source. If both the baseline and the live system are modified by the same principal, comparisons may fail to detect unauthorized changes.
 
-## 2. Drift khác với event và vulnerability như thế nào?
+## 2. How does drift differ from events and vulnerabilities?
 
-Các khái niệm liên quan nhưng không giống nhau:
+These concepts are related but distinct:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Event monitoring | Điều gì vừa xảy ra? | Một role vừa được cấp quyền decrypt. |
-| Drift detection | Trạng thái hiện tại có lệch policy không? | Role hiện có quyền decrypt dù desired state không cho phép. |
-| Vulnerability scanning | Có điểm yếu đã biết nào tồn tại không? | Provider/JDK có phiên bản chứa lỗ hổng. |
-| Compliance check | Trạng thái có đáp ứng một yêu cầu kiểm soát không? | Key không được export và có audit đầy đủ. |
-| Configuration reconciliation | Cần đưa trạng thái về desired state bằng cách nào? | Thu hồi grant ngoài policy sau approval. |
+| Event monitoring | What just happened? | A role was just granted decrypt permission. |
+| Drift detection | Does current state diverge from policy? | A role currently has decrypt permission even though desired state forbids it. |
+| Vulnerability scanning | Do known weaknesses exist? | The provider/JDK runs a version containing a vulnerability. |
+| Compliance check | Does state satisfy a control requirement? | Keys are non-exportable and have complete auditing. |
+| Configuration reconciliation | How should state be returned to desired state? | Revoke out-of-policy grants after approval. |
 
-Event có thể xảy ra nhưng không tạo drift, ví dụ rotation hợp lệ tạo key version mới theo kế hoạch. Drift có thể tồn tại lâu mà không có event mới, ví dụ một quyền export đã được cấp từ tháng trước. Vì vậy, cần kết hợp event-driven monitoring với kiểm tra trạng thái định kỳ.
+An event can occur without causing drift—for example, a valid scheduled rotation creating a new key version. Drift can persist long-term without any new events—for example, an export permission granted last month. Therefore, combine event-driven monitoring with periodic state checks.
 
-## 3. Xác định phạm vi cần theo dõi
+## 3. Defining the scope to monitor
 
-Drift detection nên bao phủ các tài sản và cấu hình có ảnh hưởng đến tính bí mật, toàn vẹn, khả dụng và khả năng khôi phục của khóa:
+Drift detection should cover assets and configurations affecting key confidentiality, integrity, availability, and recoverability:
 
-- KMS key, key version, alias, tags và key policy.
-- HSM partition, token, object attributes, role và security domain.
-- Java KeyStore, PKCS#12/JKS, PKCS#11 provider và trust store.
-- IAM role, service account, workload identity và permission grant.
-- Thuật toán, key size, curve, purpose và exportability.
-- Rotation schedule, cryptoperiod, disable/revoke và destruction schedule.
-- Backup, wrapped DEK, KEK reference, replication và restore policy.
-- Certificate, CA, trust anchor, validity, SAN và revocation state.
-- Audit logging, SIEM destination, retention và alert configuration.
-- Secret manager reference và credential dùng để gọi KMS/HSM.
+- KMS keys, key versions, aliases, tags, and key policies.
+- HSM partitions, tokens, object attributes, roles, and security domains.
+- Java KeyStores, PKCS#12/JKS, PKCS#11 providers, and trust stores.
+- IAM roles, service accounts, workload identities, and permission grants.
+- Algorithms, key sizes, curves, purposes, and exportability.
+- Rotation schedules, cryptoperiods, disable/revoke states, and destruction schedules.
+- Backups, wrapped DEKs, KEK references, replication, and restore policies.
+- Certificates, CAs, trust anchors, validity, SANs, and revocation states.
+- Audit logging, SIEM destinations, retention, and alert configurations.
+- Secret manager references and credentials used to call the KMS/HSM.
 
-Phạm vi nên được liên kết với inventory có owner, environment, tenant, application consumer và mức độ quan trọng. Không thể phát hiện một key bị thiếu khỏi HSM nếu inventory không biết key đó phải tồn tại.
+Scope should tie to an inventory containing owners, environments, tenants, application consumers, and criticality. You cannot detect a key missing from an HSM if the inventory does not know the key ought to exist.
 
-## 4. Xây dựng nguồn desired state đáng tin cậy
+## 4. Building a trustworthy source of desired state
 
-Desired state thường được hình thành từ nhiều nguồn:
+Desired state typically forms from several sources:
 
-1. Security standard quy định thuật toán, key size, purpose và protection level.
-2. Key inventory mô tả từng key ID, owner, consumer, cryptoperiod và trạng thái mong muốn.
-3. IaC/GitOps mô tả KMS resource, policy, IAM, logging và backup configuration.
-4. Change/approval record cho phép ngoại lệ có thời hạn.
-5. Certificate policy và rotation schedule mô tả yêu cầu PKI.
-6. Recovery plan mô tả backup, replication và key version cần giữ.
+1. Security standards specifying algorithms, key sizes, purposes, and protection levels.
+2. Key inventory describing each key ID, owner, consumer, cryptoperiod, and desired state.
+3. IaC/GitOps describing KMS resources, policies, IAM, logging, and backup configurations.
+4. Change/approval records authorizing time-bounded exceptions.
+5. Certificate policies and rotation schedules describing PKI requirements.
+6. Recovery plans describing backups, replication, and key versions to retain.
 
-Không nên để nhiều nguồn cùng được xem là source of truth mà không quy định thứ tự ưu tiên. Ví dụ, nếu file IaC yêu cầu non-exportable nhưng inventory ghi exportable, hệ thống cần báo conflict thay vì tự chọn một giá trị.
+Do not let multiple sources act as sources of truth without defining precedence. For example, if an IaC file mandates non-exportable while inventory states exportable, the system must raise a conflict rather than picking one silently.
 
-Mỗi desired-state record nên có version, owner, thời điểm hiệu lực, nguồn phê duyệt và checksum/signature nếu cần chống sửa đổi. Chỉ người có quyền mới được cập nhật baseline.
+Each desired-state record should carry a version, owner, effective timestamp, approval source, and checksum/signature if tamper protection is needed. Only authorized principals may update the baseline.
 
-## 5. Nội dung một key baseline
+## 5. Contents of a key baseline
 
-Một baseline có thể mô tả các thuộc tính sau:
+A baseline can specify the following attributes:
 
-| Thuộc tính | Ví dụ desired state |
+| Attribute | Desired state example |
 |---|---|
-| Key ID | payments-signing-key |
+| Key ID | `payments-signing-key` |
 | Key type | Private signing key |
-| Algorithm/profile | RSA-PSS hoặc ECDSA theo profile được duyệt |
-| Key size/curve | Theo security standard |
-| Backend | HSM production partition |
+| Algorithm/profile | RSA-PSS or ECDSA per approved profile |
+| Key size/curve | Per security standard |
+| Backend | Production HSM partition |
 | Exportability | Non-exportable |
 | Purpose | Document signing |
-| Allowed principals | Signing workload và operator được phê duyệt |
-| Allowed operations | Sign; verify nếu backend hỗ trợ |
-| Rotation | Theo cryptoperiod và policy |
-| Backup | HSM backup domain được phê duyệt |
-| Audit | Sign, policy change, export, backup và destruction |
-| State | Enabled; version cũ chỉ decrypt/verify nếu cần |
+| Allowed principals | Approved signing workloads and operators |
+| Allowed operations | Sign; verify if supported by backend |
+| Rotation | Per cryptoperiod and policy |
+| Backup | Approved HSM backup domain |
+| Audit | Sign, policy change, export, backup, and destruction |
+| State | Enabled; old versions decrypt/verify-only if needed |
 
-Baseline cần tránh đưa key bytes, password, PIN hoặc token vào file cấu hình. Nó mô tả metadata và policy, không lưu vật liệu bí mật.
+Baselines must avoid placing key bytes, passwords, PINs, or tokens into config files. They describe metadata and policies, not secret material.
 
-## 6. Các nhóm drift thường gặp
+## 6. Common drift categories
 
-| Nhóm | Ví dụ sai lệch |
+| Category | Example discrepancy |
 |---|---|
-| Identity/access drift | Principal mới có quyền decrypt hoặc export |
-| Key attribute drift | Key chuyển từ non-exportable sang extractable |
-| Algorithm drift | Key mới dùng thuật toán hoặc key size ngoài standard |
-| Lifecycle drift | Rotation quá hạn, key hết cryptoperiod vẫn active |
-| Backend drift | Private key rời HSM sang software keystore |
-| Policy drift | Key policy bị mở rộng hoặc mất điều kiện encryption context |
-| Backup/recovery drift | Backup không còn immutable hoặc KEK version bị xóa sớm |
-| Certificate drift | Certificate sắp hết hạn, trust anchor thay đổi ngoài kế hoạch |
-| Audit drift | Logging bị disable, retention bị rút ngắn hoặc destination bị đổi |
-| Inventory drift | Key không có owner, key version không được đăng ký hoặc resource biến mất |
+| Identity/access drift | New principal granted decrypt or export permissions |
+| Key attribute drift | Key changed from non-exportable to extractable |
+| Algorithm drift | New key uses an algorithm or key size outside standards |
+| Lifecycle drift | Rotation overdue; key past cryptoperiod remains active |
+| Backend drift | Private key moved off HSM into a software keystore |
+| Policy drift | Key policy broadened or encryption context condition removed |
+| Backup/recovery drift | Backups no longer immutable or KEK version deleted early |
+| Certificate drift | Certificate expiring soon; trust anchor altered unplanned |
+| Audit drift | Logging disabled, retention shortened, or destination changed |
+| Inventory drift | Key lacks owner, unregistered key version, or resource vanished |
 
-Một thay đổi có thể thuộc nhiều nhóm. Ví dụ, chuyển key từ HSM sang file PKCS#12 vừa là backend drift, exportability drift và có thể là policy drift.
+A single change can span multiple categories. For instance, moving a key from an HSM to a PKCS#12 file is simultaneously backend drift, exportability drift, and potentially policy drift.
 
-## 7. Thu thập observed state
+## 7. Collecting observed state
 
-Observed state có thể được thu thập qua:
+Observed state can be collected via:
 
-- KMS inventory/API và resource configuration.
-- HSM management interface, PKCS#11 attributes và device audit.
-- Cloud IAM policy và identity provider.
-- Secret manager metadata và access policy.
-- Certificate inventory, CA/OCSP/CRL và trust store.
-- Backup catalog, object storage policy và restore test.
-- Application/provider configuration và deployment manifest.
-- Audit event, SIEM và change-management system.
+- KMS inventory/APIs and resource configurations.
+- HSM management interfaces, PKCS#11 attributes, and device audits.
+- Cloud IAM policies and identity providers.
+- Secret manager metadata and access policies.
+- Certificate inventories, CA/OCSP/CRL, and trust stores.
+- Backup catalogs, object storage policies, and restore tests.
+- Application/provider configurations and deployment manifests.
+- Audit events, SIEM, and change-management systems.
 
-Ưu tiên API/read-only role được nhà cung cấp hỗ trợ. Không thu thập bằng cách export key material để “kiểm tra” trạng thái. Nếu backend không cung cấp một thuộc tính, ghi nhận là unknown hoặc not observable; không suy luận giá trị từ việc operation trước đó thành công.
+Prefer vendor-supported APIs and read-only roles whenever possible. Never collect state by exporting key material to "verify" it. If a backend does not expose an attribute, record it as `unknown` or `not observable`; do not infer its value from an earlier operation succeeding.
 
-Collector cần xác thực nguồn, phân biệt event time với collection time, ghi phiên bản schema và kiểm tra độ mới của snapshot. Snapshot cũ không thể được coi là observed state hiện tại.
+Collectors must authenticate sources, distinguish event time from collection time, record schema versions, and verify snapshot freshness. Stale snapshots cannot serve as current observed state.
 
-## 8. Chuẩn hóa trước khi so sánh
+## 8. Normalizing before comparison
 
-Hai hệ thống có thể biểu diễn cùng một policy theo thứ tự hoặc định dạng khác nhau. Trước khi so sánh, cần chuẩn hóa:
+Two systems may represent the same policy in different orders or formats. Before comparing, normalize:
 
-- Tên thuật toán theo canonical name và profile.
-- Principal ID theo định danh ổn định, không chỉ display name.
-- Key ID/version và backend resource ID.
-- Thời gian về UTC và cùng quy tắc timezone.
-- Danh sách permission theo tập operation chuẩn.
-- Policy condition theo cấu trúc có thể so sánh.
-- Metadata bỏ qua field biến động không ảnh hưởng security, như last-seen timestamp.
+- Algorithm names to canonical names and profiles.
+- Principal IDs to stable identifiers, not just display names.
+- Key IDs/versions and backend resource IDs.
+- Timestamps to UTC under consistent timezone rules.
+- Permission lists to canonical operation sets.
+- Policy conditions into comparable structures.
+- Metadata by stripping volatile non-security fields like last-seen timestamps.
 
-Không xóa các field quan trọng chỉ để giảm noise. Ví dụ, bỏ qua destination, key version hoặc exportability sẽ khiến drift nghiêm trọng không được phát hiện.
+Never drop security-critical fields merely to reduce noise. For instance, ignoring destination, key version, or exportability will miss severe drift.
 
-Với policy JSON, có thể canonicalize object key ordering và normalize list theo semantics của policy. Không sort list nếu thứ tự có ý nghĩa đối với rule evaluation.
+For JSON policies, canonicalize object key ordering and normalize lists per policy semantics. Do not sort lists if ordering affects rule evaluation.
 
-## 9. So sánh cấu hình và phát hiện drift
+## 9. Comparing configurations and detecting drift
 
-Quy trình cơ bản:
+Basic workflow:
 
-1. Đọc desired state đã được phê duyệt.
-2. Thu thập observed state từ backend.
-3. Kiểm tra nguồn, timestamp, schema và completeness.
-4. Chuẩn hóa hai biểu diễn.
-5. So sánh theo field và security invariant.
-6. Phân loại drift, mức độ nghiêm trọng và owner.
-7. Tạo finding, alert hoặc ticket.
-8. Sau remediation, thu thập lại và xác minh.
+1. Load approved desired state.
+2. Collect observed state from backends.
+3. Validate source, timestamp, schema, and completeness.
+4. Normalize both representations.
+5. Compare by field and security invariants.
+6. Classify drift, severity, and owner.
+7. Generate findings, alerts, or tickets.
+8. After remediation, re-collect and verify.
 
-Không nên chỉ hash toàn bộ object rồi báo “khác”. Hash giúp phát hiện thay đổi nhanh nhưng không giải thích field nào thay đổi, có hợp lệ hay không và rủi ro ra sao. Finding cần giữ diff có chọn lọc và reference tới snapshot được bảo vệ.
+Do not simply hash the entire object and report "changed." Hashing spots changes fast but fails to explain which field changed, whether it is valid, or its risk. Findings must preserve selective diffs and references to protected snapshots.
 
-## 10. Ví dụ desired state và observed state
+## 10. Example desired state and observed state
 
 Desired state:
 
@@ -189,7 +189,7 @@ audit:
     - destroy
 ~~~
 
-Observed state được backend trả về:
+Observed state returned by backend:
 
 ~~~yaml
 keyId: production/customer-data-kek
@@ -213,253 +213,253 @@ audit:
     - policy-change
 ~~~
 
-Các drift cần phát hiện: key có thể export, operation export được bật, principal tạm thời có quyền, rotation có thể quá hạn và event disable/destroy không nằm trong tập audit mong muốn. Finding phải kiểm tra thời điểm hiện tại, exception đang có hiệu lực và policy cụ thể trước khi kết luận mức độ.
+Drift to flag: the key is exportable, the `export` operation is enabled, a temporary principal has access, rotation may be overdue, and `disable`/`destroy` events are missing from the expected audit set. Findings must check the current time, active exceptions, and exact policies before assigning severity.
 
-## 11. Drift về quyền truy cập
+## 11. Access permission drift
 
-Permission drift thường nguy hiểm vì quyền có thể được mở rộng mà không thay đổi key material.
+Permission drift is particularly dangerous because privileges can widen without altering key material.
 
-Theo dõi:
+Monitor:
 
-- Principal mới được grant encrypt/decrypt/sign/export.
-- Role runtime nhận quyền admin hoặc wildcard.
-- Condition về tenant, environment, encryption context bị bỏ.
-- User/service account không còn owner nhưng vẫn có quyền.
-- Quyền tạm thời không hết hạn.
-- Trust relationship cho workload identity thay đổi.
-- Policy bị thay bởi một bản rộng hơn hoặc mất deny rule.
+- New principals granted encrypt/decrypt/sign/export permissions.
+- Runtime roles receiving admin or wildcard privileges.
+- Conditions on tenant, environment, or encryption context removed.
+- Users/service accounts lacking owners while retaining access.
+- Temporary permissions that failed to expire.
+- Changed trust relationships for workload identities.
+- Policies replaced with broader versions or stripped of deny rules.
 
-Một số quyền có thể được cấp tạm thời trong migration hoặc incident. Exception phải có owner, approval, scope và expiry. Khi hết hạn, drift detection cần xác nhận quyền đã được thu hồi thật sự.
+Some permissions may be granted temporarily during migrations or incidents. Exceptions must have an owner, approval, scope, and expiry. Upon expiration, drift detection must confirm the permissions were genuinely revoked.
 
-## 12. Drift về key attributes và exportability
+## 12. Key attribute and exportability drift
 
-Key attributes quyết định cách khóa được sử dụng và bảo vệ. Các field quan trọng gồm:
+Key attributes dictate how a key is used and protected. Critical fields include:
 
-- Extractable/exportable hoặc non-exportable.
+- Extractable/exportable vs. non-exportable.
 - Sensitive attribute.
 - Allowed mechanisms/operations.
-- Key usage và purpose.
-- Key size, curve và algorithm.
-- Modifiable, copyable hoặc destroyable nếu backend hỗ trợ.
+- Key usage and purpose.
+- Key size, curve, and algorithm.
+- Modifiable, copyable, or destroyable flags if supported by the backend.
 - HSM partition/security domain.
 
-Với PKCS#11, thuộc tính như CKA_SENSITIVE, CKA_EXTRACTABLE và CKA_ALLOWED_MECHANISMS có thể dùng để kiểm tra trạng thái object. Tên, semantics và khả năng thay đổi phụ thuộc token/provider; collector phải dùng API được tài liệu hóa và không giả định mọi thiết bị giống nhau.
+With PKCS#11, attributes such as `CKA_SENSITIVE`, `CKA_EXTRACTABLE`, and `CKA_ALLOWED_MECHANISMS` can inspect object state. Names, semantics, and mutability vary by token/provider; collectors must use documented APIs and never assume all devices behave identically.
 
-Nếu key được yêu cầu non-exportable nhưng observed state không đọc được thuộc tính, kết quả phải là unknown/unverified, không phải compliant.
+If a key must be non-exportable yet observed state cannot read that attribute, report `unknown`/`unverified`, never `compliant`.
 
-## 13. Drift về thuật toán và tham số
+## 13. Algorithm and parameter drift
 
-Một key mới có thể vẫn hoạt động nhưng không còn đáp ứng security standard. Cần theo dõi:
+A new key may still function while violating security standards. Monitor:
 
-- Thuật toán digest, signature, cipher và MAC.
-- Key size hoặc elliptic curve.
-- Cipher transformation, mode và padding.
+- Digest, signature, cipher, and MAC algorithms.
+- Key sizes or elliptic curves.
+- Cipher transformations, modes, and padding.
 - OAEP/PSS parameters.
-- GCM nonce/tag policy.
-- KDF và tham số dẫn xuất.
-- Provider/backend và module version.
+- GCM nonce/tag policies.
+- KDFs and derivation parameters.
+- Providers/backends and module versions.
 
-Ví dụ, policy yêu cầu AES-GCM nhưng ứng dụng chuyển sang AES-CBC; key size giảm; RSA-PSS bị thay bằng PKCS#1 v1.5; hoặc provider runtime không còn nằm trong danh sách phê duyệt. Không kết luận chỉ từ tên thuật toán ngắn; cần so sánh transformation/profile và tham số thực tế.
+For example, policy requires AES-GCM yet an application switches to AES-CBC; key size shrinks; RSA-PSS is replaced by PKCS#1 v1.5; or the runtime provider drops off the approved list. Never judge solely by a short algorithm name; compare full transformations/profiles and actual parameters.
 
-## 14. Drift về rotation và cryptoperiod
+## 14. Rotation and cryptoperiod drift
 
-Rotation drift xuất hiện khi key không được rotate theo policy hoặc consumer chưa chuyển sang version mới.
+Rotation drift occurs when keys fail to rotate per policy or consumers fail to adopt new versions.
 
-Theo dõi:
+Monitor:
 
-- Thời điểm tạo và lần rotate gần nhất.
-- Cryptoperiod tối đa theo key purpose.
-- Rotation schedule và job execution.
-- Version mới đã active chưa.
-- Consumer còn dùng version cũ không.
-- Dữ liệu/backup có còn phụ thuộc version cũ không.
-- Key cũ đã chuyển sang decrypt-only, disabled hay vẫn sign/encrypt.
+- Creation timestamp and last rotation timestamp.
+- Maximum cryptoperiod by key purpose.
+- Rotation schedules and job executions.
+- Whether new versions are active.
+- Whether consumers still use old versions.
+- Whether data/backups still depend on old versions.
+- Whether old keys moved to decrypt-only/disabled or still sign/encrypt.
 
-Không tự động xóa key version cũ chỉ vì đã quá tuổi. Một số dữ liệu lịch sử hoặc backup còn cần key đó để giải mã. Drift detection nên phân biệt “quá hạn rotate” với “đủ điều kiện destroy”; hai quyết định này có dependency và approval khác nhau.
+Never automatically delete old key versions solely because of age. Historical data or backups may still need them for decryption. Drift detection must distinguish "rotation overdue" from "eligible for destruction"; those two decisions have separate dependencies and approvals.
 
-## 15. Drift về backup và recovery
+## 15. Backup and recovery drift
 
-Một hệ thống có thể đáp ứng policy khi đang hoạt động nhưng không thể khôi phục sau sự cố nếu backup drift:
+A system may comply with policy while running yet fail to recover after an incident if backups drift:
 
-- Backup job bị disable hoặc bỏ lỡ lịch.
-- Backup không còn immutable hoặc bị đổi retention.
-- Wrapped DEK dùng KEK version không còn được giữ.
-- HSM backup package không còn restore được.
-- Recovery quorum hoặc custodians thay đổi ngoài kế hoạch.
-- Backup destination chuyển sang account/region chưa được phê duyệt.
-- Restore test quá hạn hoặc thất bại.
+- Backup jobs disabled or missing schedules.
+- Backups no longer immutable or retention altered.
+- Wrapped DEKs relying on a KEK version no longer retained.
+- HSM backup packages no longer restorable.
+- Recovery quorum or custodians altered unexpectedly.
+- Backup destination moved to an unapproved account/region.
+- Restore tests overdue or failing.
 
-Theo dõi cả cấu hình và kết quả thực tế. Một setting “backup enabled” không chứng minh bản backup hợp lệ hoặc có thể restore. Cần kiểm thử restore định kỳ trong môi trường được kiểm soát.
+Monitor both configurations and real outcomes. A "backup enabled" setting does not prove a backup is valid or restorable. Run periodic restore tests inside controlled environments.
 
-## 16. Drift về certificate và trust
+## 16. Certificate and trust drift
 
-Certificate drift có thể làm gián đoạn dịch vụ hoặc khiến trust bị thay đổi:
+Certificate drift can disrupt services or alter trust:
 
-- Certificate sắp hết hạn hoặc đã hết hạn.
-- Certificate được cấp với SAN/key usage không đúng.
-- Certificate issuer hoặc trust anchor thay đổi ngoài kế hoạch.
-- Certificate bị revoke nhưng consumer vẫn tin.
-- Private key/certificate không còn khớp.
-- TLS endpoint dùng certificate hoặc algorithm profile khác baseline.
-- CRL/OCSP hoặc trust store không được cập nhật.
+- Certificates expiring soon or expired.
+- Certificates issued with incorrect SANs or key usages.
+- Certificate issuers or trust anchors changed unexpectedly.
+- Revoked certificates still trusted by consumers.
+- Private keys and certificates no longer matching.
+- TLS endpoints presenting non-baseline certificates or algorithm profiles.
+- Un-updated CRL/OCSP or trust stores.
 
-Certificate công khai không phải secret, nhưng trạng thái trust và private key liên quan vẫn cần kiểm soát. Drift detection nên liên kết certificate serial/fingerprint với key ID, owner và service consumer.
+Public certificates are not secrets, yet trust states and associated private keys still require control. Drift detection should correlate certificate serials/fingerprints with key IDs, owners, and service consumers.
 
-## 17. Drift về audit và monitoring
+## 17. Audit and monitoring drift
 
-Audit configuration cũng là một phần của security posture:
+Audit configuration is part of security posture as well:
 
-- KMS/HSM audit bị disable.
-- Event category nhạy cảm bị bỏ khỏi logging.
-- Log destination đổi sang account hoặc endpoint lạ.
-- Retention bị rút ngắn.
-- Collector mất quyền đọc event.
-- SIEM rule hoặc alert bị tắt.
-- Clock synchronization bị sai.
+- KMS/HSM auditing disabled.
+- Sensitive event categories dropped from logging.
+- Log destinations switched to unknown accounts or endpoints.
+- Retention shortened.
+- Collectors losing permission to read events.
+- SIEM rules or alerts disabled.
+- Clock synchronization skewed.
 
-Đây là drift có thể làm giảm khả năng phát hiện các drift khác. Vì vậy, thay đổi audit policy cần được giám sát từ một miền độc lập; hệ thống audit không nên chỉ tự ghi vào nơi mà cùng administrator có thể xóa.
+This drift weakens detection of all other drift. Consequently, audit policy changes must be monitored from an independent domain; audit systems must not write solely to locations the same administrator can erase.
 
-## 18. Continuous và scheduled drift detection
+## 18. Continuous vs. scheduled drift detection
 
-Hai mô hình bổ sung cho nhau:
+Two complementary models:
 
-| Mô hình | Cách hoạt động | Phù hợp |
+| Model | How it works | Best suited for |
 |---|---|---|
-| Event-driven | Đánh giá ngay khi nhận event policy/key/IAM change | Phát hiện nhanh thay đổi nhạy cảm |
-| Scheduled scan | Định kỳ lấy snapshot và so sánh toàn inventory | Phát hiện drift tồn tại lâu hoặc event bị mất |
-| On-demand | Chạy khi audit, migration, release hoặc incident | Xác minh trạng thái tại một thời điểm |
-| Continuous reconciliation | Liên tục so sánh và có thể sửa theo policy | Chỉ phù hợp với thuộc tính an toàn, hành động đã được kiểm soát |
+| Event-driven | Evaluates immediately upon receiving policy/key/IAM change events | Rapidly detecting sensitive changes |
+| Scheduled scan | Periodically snapshots and compares full inventory | Detecting long-lived drift or dropped events |
+| On-demand | Runs during audits, migrations, releases, or incidents | Point-in-time state verification |
+| Continuous reconciliation | Continuously compares and optionally remediates per policy | Only safe attributes with controlled actions |
 
-Không nên chỉ dựa vào event-driven vì event có thể bị mất hoặc backend không phát đủ chi tiết. Scheduled scan giúp phát hiện trạng thái cuối cùng, nhưng có thể có độ trễ. Tần suất cần dựa trên criticality, khả năng API và chi phí vận hành.
+Do not rely solely on event-driven checks because events can drop or backends may omit detail. Scheduled scans catch eventual state but carry latency. Choose frequency based on criticality, API limits, and operational cost.
 
-## 19. Phân loại mức độ rủi ro
+## 19. Risk classification
 
-Không phải mọi drift đều cần phản ứng như nhau. Có thể phân loại:
+Not all drift merits the same response. Classify as:
 
-| Mức | Ví dụ | Hướng xử lý |
+| Level | Examples | Handling approach |
 |---|---|---|
-| Critical | Plaintext exportability bật cho private key production; audit bị tắt trong khi key vẫn được dùng | Alert ngay, containment và phê duyệt xử lý khẩn cấp |
-| High | Principal lạ có decrypt/sign; key quá cryptoperiod; KEK backup sắp bị xóa | Điều tra ưu tiên, ticket có SLA ngắn |
-| Medium | Rotation job trễ nhưng key chưa quá giới hạn; certificate sắp hết hạn | Owner khắc phục theo deadline |
-| Low | Metadata/tag hoặc mô tả lệch baseline nhưng không ảnh hưởng security | Cập nhật có kiểm soát |
+| Critical | Plaintext exportability enabled on production private key; auditing disabled while key remains in use | Alert immediately, contain, and seek emergency remediation approval |
+| High | Unknown principal holds decrypt/sign; key past cryptoperiod; KEK backup nearing deletion | Prioritize investigation, short-SLA ticket |
+| Medium | Rotation job delayed while key remains within bounds; certificate nearing expiry | Owner remediates by deadline |
+| Low | Metadata/tag or description deviates from baseline without security impact | Controlled update |
 
-Risk score có thể kết hợp key criticality, mức sai lệch, khả năng khai thác, exposure, thời gian tồn tại và độ tin cậy của dữ liệu quan sát. Không nên dùng một điểm số tự động làm quyết định destroy/revoke mà không có quy trình.
+Risk scores can combine key criticality, deviation severity, exploitability, exposure, dwell time, and observation confidence. Never use an automated score to trigger destruction/revocation without a proper workflow.
 
-## 20. Exception và maintenance window
+## 20. Exceptions and maintenance windows
 
-Một số sai lệch được chấp thuận tạm thời, ví dụ:
+Some discrepancies are temporarily approved, such as:
 
-- Migration cần key tồn tại ở hai backend trong thời gian ngắn.
-- Rotation bị trì hoãn vì consumer chưa tương thích.
-- HSM thay thế đang trong giai đoạn đồng bộ.
-- Certificate được gia hạn theo quy trình emergency.
-- Restore test tạm thời dùng environment riêng.
+- Migrations requiring a key across two backends briefly.
+- Rotation delayed while consumers gain compatibility.
+- Replacement HSM undergoing synchronization.
+- Certificates renewed under an emergency process.
+- Restore tests temporarily using an isolated environment.
 
-Exception phải có:
+Exceptions must record:
 
-- Finding hoặc control ID liên quan.
-- Lý do và risk acceptance.
-- Owner chịu trách nhiệm.
-- Scope cụ thể: key, principal, environment, operation.
-- Thời điểm bắt đầu và hết hạn.
-- Biện pháp bù trừ.
-- Người phê duyệt và bằng chứng.
+- Associated finding or control ID.
+- Justification and risk acceptance.
+- Accountable owner.
+- Specific scope: key, principal, environment, operation.
+- Start and expiration timestamps.
+- Compensating controls.
+- Approvers and evidence.
 
-Không tạo exception vô thời hạn hoặc wildcard như "ignore all key drift". Khi exception hết hạn, hệ thống phải tự động mở lại finding nếu observed state vẫn lệch.
+Never create indefinite or wildcard exceptions like "ignore all key drift." When an exception expires, the system must automatically reopen the finding if observed state still diverges.
 
-## 21. False positive và dữ liệu không đầy đủ
+## 21. False positives and incomplete data
 
-Drift detection có thể tạo false positive do:
+Drift detection can produce false positives from:
 
-- Backend cập nhật eventual consistency.
-- Alias hoặc metadata thay đổi nhưng key ID không đổi.
-- Field do provider sinh tự động.
-- Snapshot thu thập ở thời điểm rotation đang diễn ra.
-- API trả dữ liệu bị giới hạn bởi quyền collector.
-- Policy được biểu diễn khác nhau nhưng có cùng semantics.
-- Event bị trễ hoặc đến không đúng thứ tự.
+- Backend eventual consistency updates.
+- Alias or metadata updates with unchanged key IDs.
+- Provider-generated fields.
+- Snapshots captured mid-rotation.
+- APIs returning truncated data due to collector permission limits.
+- Policies expressed differently with identical semantics.
+- Delayed or out-of-order events.
 
-Trước khi mở incident, kiểm tra freshness, completeness, source integrity và change window. Phân biệt rõ:
+Before opening an incident, verify freshness, completeness, source integrity, and change windows. Clearly distinguish:
 
-- compliant: đã quan sát và khớp desired state.
-- drifted: đã quan sát và có sai lệch.
-- unknown: không thu thập hoặc không xác minh được.
-- exception: sai lệch được chấp nhận có thời hạn.
-- pending: đang trong workflow thay đổi đã phê duyệt.
+- `compliant`: observed and matches desired state.
+- `drifted`: observed and diverges.
+- `unknown`: unable to collect or verify.
+- `exception`: time-bounded accepted deviation.
+- `pending`: inside an approved change workflow.
 
-Không chuyển unknown thành compliant. Thiếu telemetry là một finding riêng nếu policy yêu cầu phải quan sát được.
+Never convert `unknown` into `compliant`. Missing telemetry is itself a finding if policy mandates observability.
 
-## 22. Quy trình xử lý finding
+## 22. Finding handling workflow
 
-Khi phát hiện drift:
+When drift is detected:
 
-1. Xác minh nguồn observed state và thời điểm thu thập.
-2. Xác định key ID/version, principal, backend và thuộc tính lệch.
-3. So sánh với desired state và exception còn hiệu lực.
-4. Đánh giá impact lên confidentiality, integrity, availability và recoverability.
-5. Tìm event, change ticket, deployment và policy update liên quan.
-6. Gán owner và mức độ ưu tiên.
-7. Chọn alert-only, manual remediation hoặc automated remediation.
-8. Thực hiện theo approval và rollback plan.
-9. Thu thập observed state mới để xác minh.
-10. Đóng finding hoặc tạo exception có thời hạn và audit evidence.
+1. Verify the observed state source and collection timestamp.
+2. Identify key ID/version, principal, backend, and drifted fields.
+3. Compare against desired state and active exceptions.
+4. Assess impact on confidentiality, integrity, availability, and recoverability.
+5. Correlate related events, change tickets, deployments, and policy updates.
+6. Assign owner and priority.
+7. Choose alert-only, manual remediation, or automated remediation.
+8. Execute per approvals and rollback plans.
+9. Re-collect observed state to verify.
+10. Close the finding or log a time-bounded exception with audit evidence.
 
-Không đóng finding chỉ vì một lệnh sửa đã chạy. Phải xác minh trạng thái backend sau remediation và đánh giá liệu consumer hoặc dữ liệu có bị ảnh hưởng không.
+Never close a finding simply because a fix command ran. Verify backend state post-remediation and evaluate whether consumers or data were impacted.
 
-## 23. Tự động khắc phục: khi nào nên và không nên?
+## 23. Automated remediation: when to use and avoid?
 
-Tự động hóa có thể giảm thời gian tồn tại của drift, nhưng thao tác trên key có thể gây mất dữ liệu hoặc gián đoạn dịch vụ.
+Automation cuts drift dwell time, yet key operations can cause data loss or outages.
 
-Thường phù hợp để tự động:
+Often suitable for automation:
 
-- Tạo alert/ticket và gán owner.
-- Gắn tag hoặc metadata không nhạy cảm theo policy.
-- Thu thập snapshot và tạo report.
-- Thu hồi một grant tạm thời đã hết hạn nếu workflow đã được phê duyệt.
-- Khởi chạy rotation job đã định nghĩa trước, có kiểm tra consumer và rollback.
+- Creating alerts/tickets and assigning owners.
+- Applying non-sensitive tags or metadata per policy.
+- Capturing snapshots and generating reports.
+- Revoking expired temporary grants if the workflow is pre-approved.
+- Triggering predefined rotation jobs with consumer checks and rollback.
 
-Thường cần phê duyệt người vận hành:
+Typically requires operator approval:
 
-- Disable hoặc revoke key production.
-- Xóa/destroy key hoặc version.
-- Thay đổi trust anchor/CA.
-- Export/import key hoặc thay đổi exportability.
-- Re-encrypt dữ liệu lớn hoặc rewrap toàn bộ DEK.
-- Thay đổi policy có thể ảnh hưởng nhiều workload.
+- Disabling or revoking production keys.
+- Deleting/destroying keys or versions.
+- Changing trust anchors/CAs.
+- Exporting/importing keys or changing exportability.
+- Large data re-encryption or full DEK rewrapping.
+- Policy changes impacting multiple workloads.
 
-Không tự động destroy key chỉ vì inventory không thấy consumer. Consumer có thể đang offline, backup có thể còn phụ thuộc hoặc dữ liệu lịch sử chưa được migrate.
+Never automatically destroy keys solely because inventory shows no active consumers. Consumers may be offline, backups may still depend on them, or historical data may remain unmigrated.
 
-## 24. Reconciliation và fail-safe
+## 24. Reconciliation and fail-safe behavior
 
-Reconciliation đưa observed state về desired state. Cần xác định hành động theo từng field:
+Reconciliation brings observed state back to desired state. Define actions per field:
 
-- **Alert-only:** chỉ tạo finding; không thay đổi hệ thống.
-- **Manual approval:** đề xuất patch, người có quyền xem diff và phê duyệt.
-- **Guarded auto-remediation:** tự sửa khi điều kiện rõ ràng, blast radius nhỏ và có rollback.
-- **Fail-closed:** chặn operation khi không đáp ứng security invariant quan trọng.
+- **Alert-only:** create a finding only; make no system changes.
+- **Manual approval:** propose a patch; authorized humans inspect the diff and approve.
+- **Guarded auto-remediation:** self-heal when conditions are clear, blast radius is small, and rollback exists.
+- **Fail-closed:** block operations when critical security invariants fail.
 
-Ví dụ, nếu audit logging bị tắt, hệ thống có thể cảnh báo và chặn export key nhạy cảm. Nếu một tag owner bị thiếu, có thể tạo ticket thay vì disable key.
+For example, if audit logging is disabled, the system can alert and block sensitive key exports. If an owner tag is missing, open a ticket instead of disabling the key.
 
-Reconciliation cần idempotent: chạy lại không tạo thêm thay đổi hoặc gây side effect. Phải kiểm tra trạng thái trước khi hành động và ghi audit cho cả quyết định lẫn kết quả.
+Reconciliation must be idempotent: rerunning creates no extra changes or side effects. Check state before acting and audit both decisions and outcomes.
 
-## 25. Tích hợp IaC và GitOps
+## 25. IaC and GitOps integration
 
-IaC/GitOps giúp lưu desired state trong version control, review thay đổi và tái tạo môi trường. Để phát hiện drift:
+IaC/GitOps stores desired state in version control, reviews changes, and reproduces environments. To detect drift:
 
-- Mỗi KMS key, policy, IAM role và logging destination cần có định nghĩa quản lý.
-- Review diff trước khi merge.
-- Chạy plan/drift check định kỳ so với resource thực.
-- Gắn owner, environment, purpose và key ID vào metadata.
-- Phân biệt thay đổi do pipeline với thay đổi thủ công.
-- Không lưu secret value hoặc private key trong repository/state plaintext.
-- Bảo vệ state file, plan artifact và CI credential.
-- Có quy trình import resource đã tồn tại vào IaC mà không tạo key mới ngoài ý muốn.
+- Every KMS key, policy, IAM role, and logging destination needs managed definitions.
+- Review diffs before merging.
+- Run periodic plan/drift checks against live resources.
+- Attach owner, environment, purpose, and key ID to metadata.
+- Distinguish pipeline changes from manual changes.
+- Never store secret values or private keys in repositories/plaintext state.
+- Protect state files, plan artifacts, and CI credentials.
+- Provide workflows to import existing resources into IaC without accidentally creating new keys.
 
-Không chạy apply tự động cho mọi drift. Một thay đổi thủ công có thể là emergency fix đã được phê duyệt; cần xác minh change record trước khi IaC ghi đè.
+Do not auto-apply every drift fix. A manual change may be an approved emergency fix; check change records before IaC overwrites it.
 
-## 26. Ví dụ policy-as-code
+## 26. Policy-as-code example
 
-Ví dụ pseudocode mô tả một số invariant:
+Pseudocode illustrating invariants:
 
 ~~~text
 POLICY production_signing_key:
@@ -473,25 +473,25 @@ POLICY production_signing_key:
   REQUIRE exception.expiresAt > now IF exception.exists
 ~~~
 
-Đây là policy minh họa, không phải cú pháp của một công cụ cụ thể. Policy thực tế phải phù hợp semantics của KMS/HSM, đặc biệt với key có thể cần verify hoặc unwrap trong một workflow riêng.
+This is an illustrative policy, not syntax for a specific tool. Real policies must align with KMS/HSM semantics, particularly for keys needing verification or unwrapping in separate workflows.
 
-Một invariant nên có test positive và negative để chứng minh policy không vô tình chặn operation hợp lệ hoặc cho phép operation ngoài ý muốn.
+Each invariant needs positive and negative tests proving policies neither accidentally block valid operations nor allow unintended ones.
 
-## 27. Java KeyStore và provider drift
+## 27. Java KeyStore and provider drift
 
-Ứng dụng Java có thể drift khi:
+Java applications can experience drift when:
 
-- KeyStore type thay đổi từ PKCS12 sang JKS hoặc provider-specific store.
-- Provider order hoặc provider version thay đổi.
-- Transformation hoặc signature algorithm đổi ngoài profile.
-- Private key chuyển từ HSM handle sang file key có thể export.
-- Trust store thêm/xóa certificate hoặc trust anchor.
-- File keystore được thay thế ngoài deployment pipeline.
-- Security properties hoặc disabled algorithm constraints bị sửa.
+- KeyStore type shifts from PKCS12 to JKS or a provider-specific store.
+- Provider order or provider version changes.
+- Transformations or signature algorithms change outside profile.
+- Private keys move from HSM handles to exportable file keys.
+- Trust stores add/remove certificates or trust anchors.
+- Keystore files are replaced outside deployment pipelines.
+- Security properties or disabled-algorithm constraints are modified.
 
-Có thể kiểm tra metadata cấu hình và fingerprint của file keystore, nhưng không nên đọc/export private key bytes để so sánh. Dùng key alias, certificate fingerprint, provider name, key algorithm, key size và trạng thái exportability nếu API/backend cung cấp.
+You can inspect configuration metadata and keystore certificate fingerprints, but do not read/export private key bytes to compare them. Use key aliases, certificate fingerprints, provider names, key algorithms, key sizes, and exportability flags if provided by the API/backend.
 
-Ví dụ kiểm tra type/provider và certificate fingerprint:
+Example checking type/provider and certificate fingerprint:
 
 ~~~java
 import java.security.KeyStore;
@@ -501,7 +501,7 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 
 KeyStore store = KeyStore.getInstance("PKCS12");
-// store đã được load từ nguồn cấu hình được phê duyệt.
+// store has already been loaded from an approved configuration source.
 Provider provider = store.getProvider();
 Certificate certificate = store.getCertificate("service-signing");
 
@@ -515,114 +515,114 @@ byte[] fingerprint = MessageDigest.getInstance("SHA-256")
 String certificateFingerprint = HexFormat.of().formatHex(fingerprint);
 ~~~
 
-Đây là ví dụ minh họa phần metadata public. Store cần được load trước đó; provider thực tế phải là provider được phê duyệt cho môi trường. HexFormat yêu cầu Java 17 trở lên. Không lấy private key hoặc gọi getEncoded() trên private key để tạo fingerprint.
+This example illustrates public metadata only. The store must be loaded beforehand; the runtime provider must be approved for the environment. `HexFormat` requires Java 17 or later. Never extract private keys or call `getEncoded()` on private keys to compute fingerprints.
 
-## 28. Drift trong KMS/HSM
+## 28. Drift in KMS/HSM
 
-KMS/HSM cung cấp API và thuộc tính khác nhau. Một collector nên:
+KMS/HSM platforms expose different APIs and attributes. A collector should:
 
-- Dùng read-only role khi có thể.
-- Lấy key ID/version, state, algorithm, purpose và policy.
-- Lấy exportability/sensitive attributes nếu backend cung cấp.
-- Kiểm tra role, partition, replication và backup domain.
-- Lấy audit configuration và trạng thái event delivery.
-- Kiểm tra key rotation và deletion schedule.
-- Phân biệt field không hỗ trợ với field bị thiếu do collector thiếu quyền.
+- Use read-only roles whenever possible.
+- Fetch key IDs/versions, states, algorithms, purposes, and policies.
+- Fetch exportability/sensitive attributes where supported by the backend.
+- Inspect roles, partitions, replication, and backup domains.
+- Fetch audit configurations and event delivery status.
+- Check key rotation and deletion schedules.
+- Distinguish unsupported fields from fields missing due to insufficient collector permissions.
 
-Không gọi operation có side effect chỉ để kiểm tra drift. Ví dụ, không thực hiện export thử trên key production để chứng minh exportability. Dùng metadata/attribute API hoặc key thử trong môi trường kiểm soát.
+Never invoke side-effect operations solely to test drift. For example, do not attempt an export on a production key to prove exportability. Use metadata/attribute APIs or test keys in a controlled environment.
 
-## 29. Metrics và báo cáo vận hành
+## 29. Metrics and operational reporting
 
-Các chỉ số có thể giúp đánh giá hiệu quả:
+Metrics to evaluate effectiveness:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Drift count by severity | Số sai lệch theo mức rủi ro |
-| Mean time to detect (MTTD) | Thời gian từ lúc drift xuất hiện đến khi phát hiện |
-| Mean time to remediate (MTTR) | Thời gian từ finding đến khi xác minh khắc phục |
-| Unknown coverage | Tỷ lệ tài sản không thu thập/không xác minh được |
-| Exception age | Tuổi và số exception sắp/quá hạn |
-| Rotation compliance | Tỷ lệ key được rotate đúng hạn |
-| Policy violation rate | Tần suất vi phạm invariant |
-| Backup restore success | Tỷ lệ restore test thành công |
-| Audit pipeline health | Độ trễ, dropped event và nguồn mất kết nối |
+| Drift count by severity | Discrepancies grouped by risk tier |
+| Mean time to detect (MTTD) | Time from drift occurrence to detection |
+| Mean time to remediate (MTTR) | Time from finding to verified remediation |
+| Unknown coverage | Ratio of assets uncollected or unverified |
+| Exception age | Age and count of expiring/overdue exceptions |
+| Rotation compliance | Ratio of keys rotated on time |
+| Policy violation rate | Frequency of invariant violations |
+| Backup restore success | Pass rate of restore tests |
+| Audit pipeline health | Latency, dropped events, and disconnected sources |
 
-Không tối ưu chỉ số bằng cách đóng finding nhanh hoặc bỏ qua unknown. Báo cáo cần phân biệt drift đã xác minh, exception, false positive và thiếu telemetry.
+Do not game metrics by prematurely closing findings or ignoring `unknown`. Reports must separate verified drift, exceptions, false positives, and telemetry gaps.
 
-## 30. Ví dụ thực tế: phát hiện key policy bị mở rộng
+## 30. Practical example: detecting broadened key policy
 
-Một workload billing-api chỉ được decrypt DEK bằng KEK billing-data-kek trong KMS production. Desired state giới hạn quyền cho workload identity cụ thể và cấm export.
+A `billing-api` workload may only decrypt DEKs using `billing-data-kek` in production KMS. Desired state restricts permissions to a specific workload identity and prohibits export.
 
-Trong một lần thay đổi thủ công, administrator thêm role temporary-operator với quyền decrypt và export. Event-driven monitor nhận policy update; scheduled scan sau đó xác nhận observed policy khác baseline.
+During a manual change, an administrator adds role `temporary-operator` with decrypt and export rights. Event-driven monitoring captures the policy update; a scheduled scan then confirms observed policy differs from baseline.
 
-Quy trình:
+Procedure:
 
-1. Collector xác minh policy version và key ID.
-2. Drift engine so sánh principal và operation với desired state.
-3. Finding được phân loại high/critical vì export/decrypt đã mở rộng.
-4. SIEM liên kết event cấp quyền với mọi lần sử dụng key sau thay đổi.
-5. Owner xác minh change ticket và người phê duyệt.
-6. Nếu không có approval, revoke grant và đánh giá các operation đã xảy ra.
-7. Thu thập lại policy, xác minh quyền đã trở về baseline.
-8. Ghi evidence, cập nhật incident và review quyền tương tự trên các key khác.
+1. Collector verifies policy version and key ID.
+2. Drift engine compares principals and operations against desired state.
+3. Finding is classified high/critical because export/decrypt expanded.
+4. SIEM correlates the grant event with all key usages following the change.
+5. Owner verifies change tickets and approvers.
+6. If unapproved, revoke the grant and evaluate operations that occurred.
+7. Re-collect policy, verifying permissions returned to baseline.
+8. Record evidence, update the incident, and review similar permissions on other keys.
 
-Nếu grant là ngoại lệ hợp lệ, phải ghi exception với scope, owner và expiry. Khi hết hạn, drift engine kiểm tra quyền đã được thu hồi chưa.
+If the grant was a valid exception, log an exception with scope, owner, and expiry. Upon expiry, the drift engine verifies revocation occurred.
 
-## 31. Kiểm thử drift detection
+## 31. Testing drift detection
 
-Kiểm thử bằng key, policy và identity thử trong môi trường riêng:
+Test using test keys, policies, and identities in a separate environment:
 
-| Test | Kết quả mong đợi |
+| Test | Expected outcome |
 |---|---|
-| Thêm principal ngoài baseline | Finding access drift |
-| Bật exportability cho key thử | Finding attribute drift |
-| Đổi algorithm/key size ngoài standard | Finding crypto-profile drift |
-| Bỏ lỡ rotation schedule | Finding lifecycle drift |
-| Disable audit event | Finding audit drift và alert |
-| Thay backup destination | Finding recovery drift |
-| Certificate sắp hết hạn | Finding certificate drift theo ngưỡng |
-| Thêm exception còn hiệu lực | Finding được đánh dấu exception, không bị xóa |
-| Exception hết hạn | Finding được mở lại nếu drift còn tồn tại |
-| Collector thiếu quyền | Trạng thái unknown, không báo compliant |
-| Remediation thành công | Snapshot mới xác nhận trạng thái đã sửa |
-| Remediation thất bại | Finding vẫn mở và ghi rõ lỗi |
+| Add out-of-baseline principal | Access drift finding |
+| Enable exportability on test key | Attribute drift finding |
+| Change algorithm/key size outside standard | Crypto-profile drift finding |
+| Miss rotation schedule | Lifecycle drift finding |
+| Disable audit events | Audit drift finding and alert |
+| Change backup destination | Recovery drift finding |
+| Certificate nearing expiry | Certificate drift finding per threshold |
+| Add active exception | Finding marked exception, not deleted |
+| Exception expires | Finding reopens if drift persists |
+| Collector lacks permission | Status `unknown`, never reported `compliant` |
+| Remediation succeeds | Fresh snapshot confirms repaired state |
+| Remediation fails | Finding stays open with clear error |
 
-Test cần xác minh cả nguồn dữ liệu, normalize, diff, risk classification, alert, ticket và observed state sau remediation.
+Tests must validate data sources, normalization, diffs, risk classification, alerts, tickets, and post-remediation observed state.
 
-## 32. Checklist triển khai Drift detection
+## 32. Drift detection implementation checklist
 
-Trước khi đưa vào production, hãy xác nhận:
+Before deploying to production, confirm:
 
-- [ ] Có inventory key ID/version, owner, purpose, backend và consumer.
-- [ ] Desired state có source of truth, version, owner và approval.
-- [ ] Observed state được thu thập từ KMS/HSM, IAM, PKI, backup và workload.
-- [ ] Collector dùng quyền tối thiểu và không export key material.
-- [ ] Snapshot có timestamp, source, schema version và freshness check.
-- [ ] Normalize không làm mất field bảo mật quan trọng.
-- [ ] So sánh theo invariant và có diff giải thích được.
-- [ ] Phân loại compliant, drifted, unknown, exception và pending.
-- [ ] Theo dõi access, exportability, algorithm, rotation, backup, certificate và audit drift.
-- [ ] Exception có owner, scope, approval và expiry.
-- [ ] Alert/ticket có key ID, principal, field lệch, severity và evidence.
-- [ ] Auto-remediation có giới hạn blast radius, approval và rollback.
-- [ ] Không tự động destroy/revoke key khi chưa đánh giá dependency.
-- [ ] Sau remediation, thu thập lại observed state để xác minh.
-- [ ] Có metrics MTTD, MTTR, exception age và unknown coverage.
-- [ ] Có test positive/negative và kiểm tra pipeline khi collector lỗi.
+- [ ] Inventory includes key IDs/versions, owners, purposes, backends, and consumers.
+- [ ] Desired state has a source of truth, version, owner, and approval.
+- [ ] Observed state is collected from KMS/HSM, IAM, PKI, backups, and workloads.
+- [ ] Collectors run with least privilege and never export key material.
+- [ ] Snapshots include timestamps, sources, schema versions, and freshness checks.
+- [ ] Normalization preserves critical security fields.
+- [ ] Comparisons check invariants and produce explainable diffs.
+- [ ] States distinguish `compliant`, `drifted`, `unknown`, `exception`, and `pending`.
+- [ ] Access, exportability, algorithm, rotation, backup, certificate, and audit drift are tracked.
+- [ ] Exceptions have owners, scopes, approvals, and expirations.
+- [ ] Alerts/tickets include key ID, principal, drifted fields, severity, and evidence.
+- [ ] Auto-remediation enforces blast-radius limits, approvals, and rollback.
+- [ ] Keys are never auto-destroyed/revoked without dependency assessment.
+- [ ] Post-remediation observed state is re-collected for verification.
+- [ ] Metrics cover MTTD, MTTR, exception age, and unknown coverage.
+- [ ] Positive/negative tests and collector failure modes are tested.
 
-## 33. Checklist điều tra một drift finding
+## 33. Drift finding investigation checklist
 
-Khi nhận finding, hãy xác nhận:
+Upon receiving a finding, verify:
 
-- [ ] Desired state lấy từ nguồn nào và có version/approval hợp lệ không?
-- [ ] Observed snapshot mới và đầy đủ đến mức nào?
-- [ ] Key ID/version, backend, owner và consumer nào bị ảnh hưởng?
-- [ ] Field nào lệch và security invariant nào bị vi phạm?
-- [ ] Có change ticket, maintenance window hoặc exception còn hiệu lực không?
-- [ ] Principal hoặc policy nào tạo ra sai lệch?
-- [ ] Có operation encrypt/decrypt/sign/export bất thường sau thay đổi không?
-- [ ] Backup, certificate hoặc dữ liệu lịch sử có dependency không?
-- [ ] Cần alert-only, manual remediation, guarded auto-remediation hay fail-closed?
-- [ ] Đã xác minh trạng thái sau khắc phục và bảo toàn audit evidence chưa?
+- [ ] Which desired-state source applies, and does it have valid version/approval?
+- [ ] How fresh and complete is the observed snapshot?
+- [ ] Which key ID/version, backend, owner, and consumers are impacted?
+- [ ] Which fields drifted and which security invariants were violated?
+- [ ] Is there a valid change ticket, maintenance window, or active exception?
+- [ ] Which principal or policy created the discrepancy?
+- [ ] Did unusual encrypt/decrypt/sign/export operations occur after the change?
+- [ ] Do backups, certificates, or historical data have dependencies?
+- [ ] Is alert-only, manual remediation, guarded auto-remediation, or fail-closed appropriate?
+- [ ] Has post-remediation state been verified and audit evidence preserved?
 
-Drift detection giữ trạng thái quản lý khóa gần với policy đã phê duyệt bằng cách liên tục so sánh desired state và observed state. Hiệu quả phụ thuộc vào inventory đầy đủ, baseline đáng tin cậy, dữ liệu quan sát mới, phép so sánh có ngữ nghĩa và quy trình xử lý có owner. Tự động hóa nên bắt đầu từ phát hiện, phân loại và tạo bằng chứng; mọi thay đổi có thể làm mất khả năng giải mã, ký hoặc khôi phục phải đi qua kiểm soát phù hợp và được xác minh sau khi thực hiện.
+Drift detection keeps key management posture aligned with approved policy by continuously comparing desired state and observed state. Effectiveness relies on complete inventory, trustworthy baselines, fresh observations, semantic comparisons, and owner-driven handling. Automation should start with detection, classification, and evidence gathering; any change risking decryption, signing, or recoverability must pass proper controls and post-execution verification.

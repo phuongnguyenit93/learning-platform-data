@@ -1,131 +1,131 @@
-# Thuật ngữ cốt lõi
+# Core Terminology
 
-## 1. Cách đọc và sử dụng bảng thuật ngữ IAM lifecycle
+## 1. How to Read and Use the IAM Lifecycle Glossary
 
-Trong hệ thống Identity and Access Management (IAM), các từ **identity**, **account**, **principal**, **credential**, **role**, **permission**, **token** và **entitlement** dễ bị dùng thay nhau. Nếu không phân biệt, một workflow có thể đánh dấu người nghỉ việc đã được thu hồi quyền chỉ vì tài khoản IdP bị khóa, trong khi ứng dụng vẫn còn một API key hợp lệ.
+In Identity and Access Management (IAM) systems, the words **identity**, **account**, **principal**, **credential**, **role**, **permission**, **token**, and **entitlement** are easily used interchangeably. Without distinguishing them, a workflow might mark a departing employee's access revoked merely because their IdP account was locked, while an application still retains a valid API key.
 
-Ví dụ: Nhân viên **Minh** có một danh tính nhân sự, tài khoản tại IdP, tài khoản CRM và tài khoản Git. Minh đang có quyền đọc ticket qua một nhóm và quyền xem log production được phê duyệt trong một giờ. Khi Minh chuyển phòng ban, **danh tính vẫn là Minh**, nhưng **tập quyền mục tiêu thay đổi**; khi Minh nghỉ việc, tổ chức phải ngăn các đường truy cập qua cả tài khoản, phiên và credential còn hiệu lực.
+Example: Employee **Minh** has an HR identity, an IdP account, a CRM account, and a Git account. Minh has ticket-read access via a group and production log-view access approved for one hour. When Minh transfers departments, **the identity is still Minh**, while **the target entitlement set changes**; when Minh leaves, the organization must block access paths across accounts, sessions, and still-valid credentials.
 
-Bài **“Thuật ngữ cốt lõi”** thuộc chương **Tổng quan IAM lifecycle**, trong module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Nội dung giúp đọc đúng các khái niệm dùng trong quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**: xác minh, tạo tài khoản, cấp quyền, thay đổi vai trò, rà soát và thu hồi. Những thuật ngữ về **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán** được đặt trong mối quan hệ thực tế với mục tiêu **giảm quyền truy cập tồn dư**.
+This lesson—**“Core Terminology”**—belongs to the **IAM Lifecycle Overview** chapter in the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module. It helps interpret concepts used in identity lifecycle management under **Joiner–Mover–Leaver (JML)**: verification, account creation, access provisioning, role changes, reviews, and revocation. Terms covering **IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing** are placed in practical relation to the goal of **reducing residual access**.
 
-### Quy ước sử dụng
+### Usage Conventions
 
-- **Tên tiếng Anh** được giữ kèm cách diễn giải tiếng Việt vì nhiều sản phẩm, API và tài liệu kỹ thuật dùng thuật ngữ gốc.
-- **Ví dụ và mã giả** chỉ minh họa nguyên lý, không phải cấu hình chạy được ngay của một nhà cung cấp.
-- Cùng một thuật ngữ có thể có nghĩa hẹp hơn trong một giao thức hoặc nền tảng. Khi triển khai, cần đọc rõ phạm vi của tài liệu sản phẩm, không tự suy diễn hành vi giữa các hệ thống.
-- Một **trạng thái được ghi nhận trong hệ thống IAM** không luôn đồng nghĩa **quyền đang có hiệu lực thực tế** ở hệ thống đích.
+- **English terms** are paired with explanations because many products, APIs, and technical docs use the original terminology.
+- **Examples and pseudocode** illustrate principles only, not ready-to-run configuration for a specific vendor.
+- The same term can have a narrower meaning within a specific protocol or platform. During implementation, read the exact scope of product docs instead of assuming identical behavior across systems.
+- A **recorded state in an IAM system** does not always equal **actual effective access** in target systems.
 
-## 2. Bản đồ tổng thể các nhóm thuật ngữ
+## 2. High-Level Map of Terminology Groups
 
-| Nhóm | Thuật ngữ tiêu biểu | Câu hỏi nhóm này trả lời |
+| Group | Representative Terms | Question This Group Answers |
 | --- | --- | --- |
-| **Đối tượng được quản lý** | Identity, subject, principal, account, service account | Ai hoặc workload nào có thể truy cập? |
-| **Danh tính đáng tin** | Identity proofing, authoritative source, HRIS, system of record | Dựa vào đâu biết danh tính và thuộc tính đúng? |
-| **Xác thực** | AuthN, authenticator, credential, MFA, passkey, session | Chủ thể chứng minh mình là ai bằng cách nào? |
-| **Liên kết đăng nhập và token** | IdP, SSO, federation, OIDC, SAML, OAuth, token, claim | Hệ thống nào xác thực và truyền kết quả ra sao? |
-| **Quyết định truy cập** | AuthZ, role, permission, entitlement, scope, RBAC, ABAC, PEP/PDP | Chủ thể được thực hiện hành động nào với tài nguyên nào? |
-| **Vòng đời** | Joiner, Mover, Leaver, provisioning, deprovisioning, SCIM | Quyền và account thay đổi theo công việc ra sao? |
-| **Quản trị và đặc quyền** | IGA, PAM, least privilege, SoD, JIT, access review | Ai phê duyệt, kiểm soát và kiểm tra lại quyền? |
-| **Danh tính máy** | Workload identity, non-human identity, API key, secret rotation | Dịch vụ và automation có được quản lý như một chủ thể không? |
-| **Vận hành và rủi ro** | Reconciliation, drift, residual access, audit, idempotency | Đã thực thi đúng, phát hiện lỗi và chứng minh được chưa? |
+| **Managed entities** | Identity, subject, principal, account, service account | Who or which workload can access? |
+| **Trusted identity** | Identity proofing, authoritative source, HRIS, system of record | Based on what do we know identity and attributes are accurate? |
+| **Authentication** | AuthN, authenticator, credential, MFA, passkey, session | How does the subject prove who it is? |
+| **Federated login and tokens** | IdP, SSO, federation, OIDC, SAML, OAuth, token, claim | Which system authenticates and how is the result conveyed? |
+| **Access decisions** | AuthZ, role, permission, entitlement, scope, RBAC, ABAC, PEP/PDP | Which actions can the subject perform on which resources? |
+| **Lifecycle** | Joiner, Mover, Leaver, provisioning, deprovisioning, SCIM | How do permissions and accounts change with work changes? |
+| **Governance and privilege** | IGA, PAM, least privilege, SoD, JIT, access review | Who approves, controls, and re-verifies permissions? |
+| **Machine identities** | Workload identity, non-human identity, API key, secret rotation | Are services and automations governed as subjects? |
+| **Operations and risk** | Reconciliation, drift, residual access, audit, idempotency | Was it enforced rightly, are errors detected, and can it be proven? |
 
-### Sơ đồ quan hệ khái niệm
+### Conceptual Relationship Diagram
 
 ```mermaid
 flowchart TD
-    S["Nguồn có thẩm quyền<br/>HRIS / hợp đồng / service catalog"] --> I["Identity<br/>Danh tính quản trị"]
-    I --> A["Account<br/>Tại IdP / SaaS / cloud"]
+    S["Authoritative source<br/>HRIS / contracts / service catalog"] --> I["Identity<br/>Governed identity"]
+    I --> A["Account<br/>In IdP / SaaS / cloud"]
     A --> C["Credential / authenticator"]
     C --> N["Authentication<br/>IdP / SSO / workload auth"]
     N --> P["Principal / session / token"]
     I --> L["Lifecycle event<br/>Joiner / Mover / Leaver"]
     L --> G["Policy / approval<br/>RBAC / ABAC / IGA / PAM"]
-    G --> E["Entitlement mục tiêu"]
+    G --> E["Target entitlement"]
     E --> V["Provision / revoke<br/>SCIM / API / connector"]
-    V --> T["Trạng thái thực tế tại đích"]
-    P --> Z["Authorization tại API / resource"]
+    V --> T["Actual state at target"]
+    P --> Z["Authorization at API / resource"]
     T --> Z
     Z --> R["Resource / action"]
     T --> D["Reconciliation / audit"]
-    D -->|"Sai lệch, cảnh báo"| V
+    D -->|"Drift, alerts"| V
 ```
 
-Sơ đồ là mô hình logic. Trong một kiến trúc thực tế, principal không nhất thiết luôn tồn tại dưới dạng một object riêng, và ứng dụng có thể thực thi chính sách trực tiếp mà không cần dịch vụ policy độc lập.
+The diagram is a logical model. In an actual architecture, a principal does not always exist as a separate stored object, and an application may enforce policies directly without a standalone policy service.
 
-## 3. Identity, subject, principal và account
+## 3. Identity, Subject, Principal, and Account
 
-### 3.1. Identity – danh tính
+### 3.1. Identity
 
-**Identity** là biểu diễn số của một **người, đối tác, thiết bị, ứng dụng hoặc workload** mà tổ chức cần nhận biết và quản trị. Identity thường có ID ổn định, trạng thái vòng đời, thuộc tính và liên kết tới các account.
+An **identity** is the digital representation of a **person, partner, device, application, or workload** that an organization needs to recognize and govern. An identity typically has a stable ID, lifecycle status, attributes, and links to accounts.
 
-Ví dụ `person-1042` là identity của một nhân viên; `service-invoice-worker` là identity được quản trị của dịch vụ xử lý hóa đơn.
+For example, `person-1042` is an employee's identity; `service-invoice-worker` is the governed identity of an invoice-processing service.
 
-Một danh tính có thể liên kết với nhiều account ở nhiều tenant/ứng dụng. Thay email không nhất thiết tạo một identity mới. Ngược lại, một account không ánh xạ được tới identity hoặc owner hợp lệ cần được điều tra.
+One identity can link to multiple accounts across multiple tenants/applications. Changing an email does not necessarily create a new identity. Conversely, an account that cannot map to a valid identity or owner requires investigation.
 
-### 3.2. Subject – chủ thể
+### 3.2. Subject
 
-**Subject** là thực thể được mô hình chính sách hoặc hệ thống bảo mật xét tới. Trong một yêu cầu truy cập, subject có thể là người dùng, tiến trình hoặc workload. Từ này thường xuất hiện trong mô hình kiểm soát truy cập.
+A **subject** is the entity considered by a policy model or security system. In an access request, the subject may be a user, process, or workload. This term commonly appears in access control models.
 
-Trong OIDC, claim `sub` là định danh subject do issuer phát hành trong phạm vi của nó. Không nên giả định một chuỗi `sub` tự nó duy nhất trên toàn cầu; cần xem thêm `iss` và loại subject identifier mà hệ thống phát hành.
+In OIDC, the `sub` claim is the subject identifier issued by the issuer within its scope. Do not assume a `sub` string alone is globally unique; also inspect `iss` and the type of subject identifier the system issues.
 
-### 3.3. Principal – danh tính bảo mật được hệ thống sử dụng
+### 3.3. Principal – System-Used Security Identity
 
-**Principal** là biểu diễn của chủ thể trong một **security context** hoặc hệ thống phân quyền. Ví dụ, một API xác định request thuộc principal `user:1042`; cloud dùng service principal cho một ứng dụng tự động.
+A **principal** is the representation of a subject within a **security context** or authorization system. For example, an API identifies a request as belonging to principal `user:1042`; cloud platforms use service principals for automated applications.
 
-Không phải mọi principal đều tương đương một nhân viên. Principal có thể đại diện cho một workload, một service account hoặc một account đặc quyền.
+Not every principal corresponds to an employee. A principal can represent a workload, a service account, or a privileged account.
 
-### 3.4. Account – tài khoản ở một hệ thống
+### 3.4. Account – Record in a System
 
-**Account** là bản ghi tại IdP, directory, SaaS, ứng dụng nội bộ hoặc cloud. Nó có thể chứa ID hệ thống, trạng thái enable/disable, nhóm, role, credential liên quan và lịch sử.
+An **account** is a record in an IdP, directory, SaaS app, internal system, or cloud. It may hold a system ID, enable/disable state, groups, roles, related credentials, and history.
 
-Ví dụ:
+Example:
 
-| Danh tính | Tài khoản | Phạm vi |
+| Identity | Account | Scope |
 | --- | --- | --- |
-| `person-1042` | `idp-user-482` | IdP của tổ chức |
-| `person-1042` | `crm-user-114` | CRM production |
-| `person-1042` | `git-user-731` | Nền tảng quản lý mã nguồn |
-| `service-invoice-worker` | `cloud-service-principal-82` | Cloud production |
+| `person-1042` | `idp-user-482` | Organization IdP |
+| `person-1042` | `crm-user-114` | Production CRM |
+| `person-1042` | `git-user-731` | Source code management platform |
+| `service-invoice-worker` | `cloud-service-principal-82` | Production cloud |
 
-**Quy tắc:** account ID nên được hiểu trong **hệ thống và tenant** cụ thể. Đừng dùng username/email làm định danh bất biến nếu nền tảng cho phép thay đổi hoặc tái sử dụng.
+**Rule:** an account ID should be interpreted within its specific **system and tenant**. Never use username/email as an immutable identifier if the platform allows changes or reuse.
 
-### Bốn khái niệm dễ nhầm
+### Four Easily Confused Concepts
 
-| Từ | Nhấn mạnh vào | Sai lầm cần tránh |
+| Term | Focuses On | Mistake to Avoid |
 | --- | --- | --- |
-| Identity | Chủ thể được tổ chức nhận biết và quản lý | Dùng email như ID toàn cục của con người |
-| Subject | Thực thể đang được xét trong mô hình bảo mật | Mặc định subject luôn là nhân viên |
-| Principal | Chủ thể theo security context của hệ thống | Nhầm một service principal với người dùng đang ngồi máy |
-| Account | Bản ghi kỹ thuật tại hệ thống cụ thể | Khóa account IdP rồi suy ra mọi account khác đã khóa |
+| Identity | Subject recognized and governed by the organization | Using email as a global human ID |
+| Subject | Entity evaluated within a security model | Assuming a subject is always an employee |
+| Principal | Subject within a system's security context | Confusing a service principal with a human sitting at a keyboard |
+| Account | Technical record in a specific system | Locking the IdP account and inferring every other account is locked |
 
-## 4. Identity proofing, authoritative source và thuộc tính danh tính
+## 4. Identity Proofing, Authoritative Source, and Identity Attributes
 
-**Identity proofing** là hoạt động kiểm chứng bằng chứng để xác lập, với mức tin cậy phù hợp, một danh tính số liên quan đến chủ thể thực sự nào. Đây thường là bước **trước hoặc trong đăng ký danh tính**. Nó khác với việc kiểm tra credential vào mỗi lần đăng nhập.
+**Identity proofing** is checking evidence to establish, at an appropriate confidence level, which real-world entity a digital identity relates to. This is typically a step **before or during identity registration**. It differs from checking credentials on each login.
 
-**Authoritative source (nguồn có thẩm quyền)** là hệ thống hoặc quy trình được tổ chức công nhận có quyền quyết định một loại dữ liệu hoặc sự kiện nhất định.
+An **authoritative source** is a system or process recognized by the organization as having authority to decide a specific type of data or event.
 
-**System of record (SoR)** là hệ thống lưu bản ghi nghiệp vụ chính thức trong một miền thông tin. SoR thường là nguồn có thẩm quyền cho một số thuộc tính, nhưng không nhất thiết quyết định mọi trạng thái IAM.
+A **system of record (SoR)** is the system storing official business records in an information domain. An SoR is often the authoritative source for certain attributes, yet does not necessarily determine every IAM state.
 
-**Identity attribute (thuộc tính danh tính)** là dữ liệu mô tả danh tính phục vụ quy trình và chính sách: bộ phận, loại nhân sự, ngày hiệu lực, chủ sở hữu workload, khu vực, mức tin cậy, v.v.
+An **identity attribute** is data describing an identity for workflows and policies: department, personnel type, effective date, workload owner, region, assurance level, etc.
 
-**Attribute provenance** mô tả thuộc tính đến từ nguồn nào, do ai thay đổi, có hiệu lực khi nào và phiên bản nào đang được sử dụng.
+**Attribute provenance** describes which source an attribute came from, who changed it, when it took effect, and which version is in use.
 
-| Thuộc tính/sự kiện | Nguồn có thể có thẩm quyền | Không nên suy ra từ |
+| Attribute / Event | Potentially Authoritative Source | Should Not Be Inferred From |
 | --- | --- | --- |
-| Ngày bắt đầu/nghỉ của nhân viên | HRIS | Cờ `active` hiện tại trong CRM |
-| Ngày hết hạn nhà thầu | Hệ thống hợp đồng/sponsor | Việc nhà thầu vẫn đăng nhập được |
-| Người sở hữu workload | Service catalog / đội vận hành được ủy quyền | Người cuối cùng tạo API key |
-| Phương thức MFA đã đăng ký | IdP/hệ thống xác thực | Hồ sơ nhân sự |
-| Trạng thái account CRM hiện tại | CRM | Yêu cầu SCIM đã được gửi nhưng chưa xác minh |
-| Quyền nghiệp vụ được phê duyệt | IGA/policy/chủ tài nguyên | Claim tự khai từ client |
+| Employee start/departure date | HRIS | Current `active` flag in CRM |
+| Contractor expiration date | Contract system / sponsor | Whether contractor can still log in |
+| Workload owner | Service catalog / authorized ops team | Who last created an API key |
+| Enrolled MFA methods | IdP / authentication system | HR record |
+| Current CRM account status | CRM | An unverified sent SCIM request |
+| Approved business permissions | IGA / policy / resource owner | Client self-asserted claims |
 
-**Điểm quan trọng:** có thể có nhiều nguồn có thẩm quyền **theo từng thuộc tính**. HRIS là nguồn tốt để xác định quan hệ làm việc, nhưng không phải nguồn sự thật về phiên SaaS còn hiệu lực hay token đã bị thu hồi.
+**Key point:** there can be multiple authoritative sources **per attribute**. HRIS is a strong source for employment relationships, yet it is not the source of truth for active SaaS sessions or revoked tokens.
 
-### Stable ID – định danh ổn định
+### Stable ID
 
-Một `identityId` ổn định giúp liên kết người hoặc workload qua các lần đổi email, tên hoặc phòng ban. Khi có nhiều tenant, khóa duy nhất phải bao gồm phạm vi nguồn/tenant thích hợp.
+A stable `identityId` links a person or workload across email, name, or department changes. When multiple tenants exist, unique keys must include the appropriate source/tenant scope.
 
-Ví dụ ánh xạ:
+Mapping example:
 
 ```json
 {
@@ -139,144 +139,144 @@ Ví dụ ánh xạ:
 }
 ```
 
-Đây là schema minh họa, không phải chuẩn lưu trữ bắt buộc.
+This is an illustrative schema, not a mandatory storage standard.
 
-## 5. Authentication, credential, authenticator và MFA
+## 5. Authentication, Credentials, Authenticators, and MFA
 
-### Authentication (AuthN) – xác thực
+### Authentication (AuthN)
 
-**Authentication** là quá trình kiểm tra chứng cứ rằng chủ thể yêu cầu thực sự nắm giữ phương tiện xác thực hợp lệ cho danh tính/principal được khai báo. Câu hỏi: **“Chủ thể đã chứng minh mình là ai chưa?”**
+**Authentication** is the process of verifying evidence that a requesting subject actually possesses valid authentication means for the claimed identity/principal. Question: **“Has the subject proven who it is?”**
 
-### Credential – thông tin chứng thực
+### Credential
 
-**Credential** là dữ liệu hoặc chứng cứ được sử dụng trong xác thực hoặc ủy quyền truy cập, tùy cơ chế: mật khẩu, cặp khóa, chứng chỉ, API key hoặc một token có chức năng truy cập.
+A **credential** is data or proof used in authentication or access delegation, depending on the mechanism: password, key pair, certificate, API key, or a token with access capability.
 
-**Authenticator – phương tiện xác thực** là phương tiện/yếu tố dùng để tạo hoặc cung cấp bằng chứng xác thực: khóa bảo mật, thiết bị FIDO2, ứng dụng tạo mã hoặc thiết bị chứa khóa. Thuật ngữ credential và authenticator đôi khi được sản phẩm dùng gần nhau; phải xem cách triển khai cụ thể.
+An **authenticator** is the medium/factor used to generate or present authentication proof: security key, FIDO2 device, authenticator app, or key-holding device. The terms credential and authenticator are sometimes used closely by products; check the specific implementation.
 
-### Authentication factors – các yếu tố xác thực
+### Authentication Factors
 
-| Yếu tố | Ví dụ | Ghi chú |
+| Factor | Example | Notes |
 | --- | --- | --- |
-| **Something you know** – điều biết | Mật khẩu, PIN | Hai mật khẩu không tạo thành hai loại yếu tố khác nhau |
-| **Something you have** – điều sở hữu | Khóa bảo mật, thiết bị xác thực | Cần bảo vệ đăng ký, khôi phục và mất thiết bị |
-| **Something you are** – sinh trắc | Vân tay/khuôn mặt được hệ thống sử dụng phù hợp | Cơ chế bảo vệ mẫu sinh trắc và vị trí đối chiếu rất quan trọng |
+| **Something you know** | Password, PIN | Two passwords do not constitute two different factor types |
+| **Something you have** | Security key, registered device | Must protect enrollment, recovery, and lost-device flows |
+| **Something you are** | Fingerprint/face used appropriately by system | Biometric template protection and comparison location matter greatly |
 
-**MFA (Multi-Factor Authentication)** sử dụng nhiều yếu tố độc lập để xác thực. **Phishing-resistant authentication** dùng cơ chế khó bị lừa chuyển chứng cứ sang website giả, ví dụ FIDO2/WebAuthn/passkey khi triển khai phù hợp.
+**MFA (Multi-Factor Authentication)** uses multiple independent factors to authenticate. **Phishing-resistant authentication** uses mechanisms difficult to trick into forwarding proof to a fake site, such as FIDO2/WebAuthn/passkeys when properly implemented.
 
-**Step-up authentication** là yêu cầu xác thực bổ sung hoặc mạnh hơn trước thao tác có rủi ro cao.
+**Step-up authentication** requires additional or stronger authentication before high-risk operations.
 
-**Account recovery** là quá trình lấy lại khả năng sử dụng tài khoản; recovery yếu có thể tạo đường vòng cho kẻ tấn công dù đăng nhập chính dùng MFA mạnh.
+**Account recovery** is the process of regaining use of an account; weak recovery can create an attacker bypass even when primary login uses strong MFA.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Thuật ngữ | Ý nghĩa | Không có nghĩa là |
+| Term | Meaning | Does Not Mean |
 | --- | --- | --- |
-| AuthN | Xác nhận chứng cứ về chủ thể | Được xem mọi dữ liệu |
-| MFA | Nhiều yếu tố xác thực | Mọi phương thức đều kháng phishing như nhau |
-| Step-up | Tăng mức bảo đảm cho hành động cụ thể | Tự cấp thêm quyền nghiệp vụ |
-| Credential rotation | Thay khóa/secret/chứng chỉ | Thu hồi role hay permission của principal |
-| Account disabled | Chặn chức năng tài khoản theo thiết kế | Mọi token/phiên độc lập lập tức hết hiệu lực |
+| AuthN | Confirm evidence of the subject | Allowed to view all data |
+| MFA | Multiple authentication factors | Every method is equally phishing-resistant |
+| Step-up | Raise assurance for a specific action | Automatically grants extra business permissions |
+| Credential rotation | Replace key/secret/certificate | Revokes principal's roles or permissions |
+| Account disabled | Blocks account functionality per design | All independent tokens/sessions expire immediately |
 
-## 6. Session, token và trạng thái đăng nhập
+## 6. Sessions, Tokens, and Login State
 
-**Session (phiên)** là trạng thái liên tục giúp ứng dụng nhận biết các request sau khi xác thực, chẳng hạn phiên web dựa vào cookie. Phiên có thể tồn tại độc lập với sự kiện đổi trạng thái ở hệ thống nhân sự.
+A **session** is persistent state allowing an app to recognize subsequent requests after authentication, such as a cookie-based web session. Sessions can exist independently of status changes in an HR system.
 
-**Token** là vật mang thông tin xác thực hoặc quyền theo một giao thức. Không phải mọi token có cùng mục đích hoặc định dạng.
+A **token** is a bearer/carrier of authentication or authorization info under a protocol. Not all tokens share the same purpose or format.
 
-**Session expiration** là khi phiên hết hạn theo chính sách. **Session revocation** là hành động làm phiên không còn được chấp nhận trước hạn hoặc tại thời điểm cần thiết, nếu nền tảng hỗ trợ.
+**Session expiration** is when a session expires by policy. **Session revocation** is making a session no longer accepted before expiry or when needed, if supported by the platform.
 
-**Token revocation** là cơ chế thu hồi hiệu lực hoặc ngăn tái sử dụng token. Cách triển khai khác nhau giữa token tham chiếu (opaque token), token tự chứa và các dịch vụ liên quan.
+**Token revocation** is the mechanism for revoking validity or preventing token reuse. Implementation differs across reference (opaque) tokens, self-contained tokens, and related services.
 
-### Ba loại token dễ nhầm
+### Three Easily Confused Token Types
 
-| Token | Mục đích chính | Được dùng ở đâu? | Sai lầm phổ biến |
+| Token | Primary Purpose | Where Used? | Common Mistake |
 | --- | --- | --- | --- |
-| **ID token (OIDC)** | Truyền thông tin kết quả xác thực người dùng cho OIDC client | OIDC relying party/client | Dùng ID token thay access token để gọi API |
-| **Access token (OAuth)** | Cho client truy cập resource server trong phạm vi được cấp | API/resource server phù hợp | Cho rằng token hợp lệ nghĩa là có quyền trên mọi đối tượng |
-| **Refresh token (OAuth)** | Cho client yêu cầu access token mới theo chính sách | Authorization server/token endpoint | Lưu không an toàn hoặc không xử lý thu hồi |
+| **ID token (OIDC)** | Convey user auth outcome info to OIDC client | OIDC relying party / client | Using ID token instead of access token to call APIs |
+| **Access token (OAuth)** | Allow client to access resource server within granted scope | Appropriate API / resource server | Assuming a valid token grants access to every object |
+| **Refresh token (OAuth)** | Allow client to request new access tokens per policy | Authorization server / token endpoint | Storing insecurely or failing to handle revocation |
 
-Một token hợp lệ về chữ ký có thể **không dành cho API nhận**. Cần kiểm tra issuer (`iss`), audience (`aud`), thời hạn và các điều kiện liên quan theo loại token/giao thức. Không sử dụng claim chưa xác thực làm căn cứ cấp quyền.
+A cryptographically valid token may **not be meant for the receiving API**. Inspect issuer (`iss`), audience (`aud`), expiry, and relevant conditions per token type/protocol. Never use unverified claims as grounds to grant access.
 
-### Những claim cơ bản
+### Basic Claims
 
-| Claim/khái niệm | Ý nghĩa | Lưu ý |
+| Claim / Concept | Meaning | Note |
 | --- | --- | --- |
-| `iss` – issuer | Ai phát hành token | Kiểm tra đúng nguồn tin cậy |
-| `sub` – subject | Chủ thể được mô tả | Xét cùng issuer và cơ chế mapping |
-| `aud` – audience | Đối tượng token hướng tới | API không nhận token cấp cho đối tượng khác |
-| `exp` – expiration | Hạn sử dụng | Hết hạn không tương đương đã thu hồi sớm |
-| `iat` – issued at | Thời điểm phát hành | Hỗ trợ kiểm tra ngữ cảnh, không thay thế AuthZ |
-| `scope` – scope | Phạm vi ủy quyền của client trong OAuth | Không thay thế kiểm tra sở hữu bản ghi/tenant |
+| `iss` – issuer | Who issued the token | Verify expected trusted source |
+| `sub` – subject | Described subject | Evaluate alongside issuer and mapping mechanism |
+| `aud` – audience | Intended recipient of token | APIs must reject tokens issued for other audiences |
+| `exp` – expiration | Expiration timestamp | Natural expiry is not early revocation |
+| `iat` – issued at | Issuance timestamp | Aids context checks; does not replace AuthZ |
+| `scope` – scope | Client authorization scope in OAuth | Does not replace record-ownership/tenant checks |
 
-Trong hệ thống chấp nhận token tự chứa và **chỉ kiểm tra chữ ký cùng thời hạn**, việc khóa account IdP có thể không khiến access token mất hiệu lực ngay. Phải thiết kế TTL, session revocation, token introspection hoặc kiểm tra trạng thái ở resource server tùy mức rủi ro.
+In systems accepting self-contained tokens that **only verify signature and expiration**, locking the IdP account may not immediately invalidate access tokens. Design TTL, session revocation, token introspection, or status checks at the resource server based on risk.
 
-## 7. IdP, directory, SSO và federation
+## 7. IdP, Directory, SSO, and Federation
 
-**Identity Provider (IdP)** là thành phần xác thực và cung cấp thông tin danh tính cho bên tin cậy. Ví dụ phổ biến trong doanh nghiệp là một hệ thống quản lý tài khoản và đăng nhập tập trung.
+An **Identity Provider (IdP)** is a component that authenticates and supplies identity information to trusting parties. Common enterprise examples are centralized account and login management platforms.
 
-**Directory** là nơi lưu trữ account, nhóm và các thuộc tính phục vụ tra cứu hoặc xác thực; có thể là một thành phần của nền tảng identity hoặc hệ thống riêng.
+A **directory** stores accounts, groups, and attributes for lookup or authentication; it may be part of an identity platform or a separate system.
 
-**SSO (Single Sign-On)** là trải nghiệm đăng nhập liên kết cho phép người dùng truy cập nhiều ứng dụng qua kết quả xác thực tại IdP trong điều kiện phù hợp.
+**SSO (Single Sign-On)** is a federated login experience enabling users to access multiple applications via IdP authentication results under appropriate conditions.
 
-**Federation (liên kết danh tính)** là quan hệ tin cậy giữa các miền/hệ thống nhằm trao đổi thông tin về danh tính hoặc xác thực. Một tổ chức có thể tin cậy IdP của đối tác cho truy cập được giới hạn.
+**Federation** is a trust relationship between domains/systems to exchange identity or authentication information. An organization may trust a partner's IdP for restricted access.
 
-**Relying party / Service Provider (SP)** là ứng dụng tin cậy kết quả xác thực của IdP. Trong OIDC thường gọi là relying party/client; trong SAML thường gọi là service provider.
+**Relying party / Service Provider (SP)** is an application that trusts the IdP's authentication result. In OIDC it is typically called a relying party/client; in SAML it is typically called a service provider.
 
-### Sơ đồ luồng xác thực liên kết
+### Federated Authentication Flow Diagram
 
 ```mermaid
 sequenceDiagram
-    participant User as Người dùng
-    participant App as Ứng dụng
+    participant User as User
+    participant App as App
     participant IdP as IdP
     participant API as Resource API
-    User->>App: Truy cập ứng dụng
-    App->>IdP: Yêu cầu đăng nhập liên kết
-    IdP->>User: Thực hiện xác thực
-    User->>IdP: Cung cấp bằng chứng hợp lệ
-    IdP-->>App: Kết quả/ thông tin xác thực
-    App->>App: Kiểm chứng, liên kết account, tạo phiên
-    User->>App: Yêu cầu đọc tài nguyên
-    App->>API: Gửi yêu cầu theo cơ chế ứng dụng
-    API->>API: Xác thực caller, kiểm tra quyền tài nguyên
-    API-->>App: PERMIT hoặc DENY
+    User->>App: Access app
+    App->>IdP: Request federated login
+    IdP->>User: Perform authentication
+    User->>IdP: Provide valid proof
+    IdP-->>App: Auth result / info
+    App->>App: Validate, link account, create session
+    User->>App: Request to read resource
+    App->>API: Send request per app mechanism
+    API->>API: Authenticate caller, check resource permissions
+    API-->>App: PERMIT or DENY
 ```
 
-**SSO không tự động provisioning hoặc deprovisioning mọi account đích.** Một ứng dụng có thể đăng nhập qua SSO nhưng vẫn tồn tại tài khoản cục bộ và role riêng; khi Leaver cần xử lý chúng.
+**SSO does not automatically provision or deprovision every target account.** An app can use SSO login while still keeping local accounts and independent roles; on Leaver, those must be handled.
 
-### JIT account provisioning
+### JIT Account Provisioning
 
-**Just-in-Time account provisioning** là cơ chế ứng dụng tạo account khi người dùng đăng nhập liên kết lần đầu theo chính sách. Nó khác với **JIT privileged access**, là cấp đặc quyền có thời hạn ngắn. Việc tạo account khi đăng nhập không chứng minh ứng dụng sẽ tự vô hiệu hóa account khi nguồn danh tính hết hiệu lực.
+**Just-in-Time account provisioning** is a mechanism where an app creates an account when a user logs in via federation for the first time per policy. It differs from **JIT privileged access**, which grants short-lived privileges. Account creation on login does not prove the app will automatically disable the account when the identity source expires.
 
-## 8. SAML, OpenID Connect, OAuth và SCIM
+## 8. SAML, OpenID Connect, OAuth, and SCIM
 
-Các chuẩn này thường xuất hiện gần nhau nhưng giải quyết những lớp vấn đề khác nhau:
+These standards often appear together yet solve different problem layers:
 
-| Công nghệ | Chức năng trọng tâm | Ví dụ sử dụng | Không phải |
+| Technology | Core Function | Example Use | Not a... |
 | --- | --- | --- | --- |
-| **SAML 2.0** | Trao đổi assertion phục vụ đăng nhập liên kết | Nhân viên đăng nhập SaaS qua IdP | Giao thức quản lý account SaaS |
-| **OpenID Connect (OIDC)** | Lớp danh tính/xác thực dựa trên OAuth 2.0 | Ứng dụng đăng nhập và nhận ID token từ IdP | Tự động bảo đảm quyền nghiệp vụ tại API |
-| **OAuth 2.0** | Khung ủy quyền cho client truy cập tài nguyên bảo vệ | Client nhận access token cho API | Một giao thức đăng nhập người dùng đầy đủ nếu dùng riêng |
-| **SCIM 2.0** | Mô hình và API quản lý tài khoản/người dùng/nhóm | Tạo, cập nhật, deactivate account SaaS | Giao thức xác thực người dùng qua trình duyệt |
-| **WebAuthn/FIDO2** | Giao thức/cơ chế xác thực bằng khóa mật mã | Passkey hoặc khóa bảo mật | Mô hình cấp quyền RBAC |
-| **LDAP** | Giao thức truy cập dịch vụ thư mục | Tra cứu account/nhóm trong directory | Quy trình governance hoàn chỉnh |
-| **Kerberos** | Giao thức xác thực dựa trên ticket trong môi trường phù hợp | Xác thực tài khoản trong hệ thống nội bộ | Cơ chế tự quản lý quyền theo JML |
+| **SAML 2.0** | Exchange assertions for federated login | Employees logging into SaaS via IdP | SaaS account lifecycle management protocol |
+| **OpenID Connect (OIDC)** | Identity/authentication layer built on OAuth 2.0 | App login receiving ID token from IdP | Automatic guarantee of API business permissions |
+| **OAuth 2.0** | Authorization framework for clients accessing protected resources | Client obtaining access token for APIs | Complete user login protocol on its own |
+| **SCIM 2.0** | Model and API for managing accounts/users/groups | Create, update, deactivate SaaS accounts | Browser-based user authentication protocol |
+| **WebAuthn/FIDO2** | Cryptographic key authentication protocol/mechanism | Passkeys or security keys | RBAC authorization model |
+| **LDAP** | Directory service access protocol | Look up accounts/groups in a directory | Complete governance workflow |
+| **Kerberos** | Ticket-based authentication protocol in suitable environments | Authenticating accounts in internal systems | JML permission management mechanism |
 
-### Trong OIDC: issuer, subject, client
+### In OIDC: Issuer, Subject, Client
 
-Ứng dụng phải kiểm tra những dữ liệu phù hợp với luồng và loại token. Cặp `iss + sub` là cơ sở xác định subject trong phạm vi issuer; cần tránh ghép identity chỉ vì hai account có cùng email.
+Applications must check values appropriate to the flow and token type. The `iss + sub` pair identifies a subject within the issuer's scope; avoid merging identities merely because two accounts share an email.
 
-### Trong SCIM: id và externalId
+### In SCIM: `id` and `externalId`
 
-| Thuộc tính SCIM | Ý nghĩa phổ biến |
+| SCIM Attribute | Common Meaning |
 | --- | --- |
-| `id` | ID tài nguyên do SCIM service provider cấp, trong phạm vi dịch vụ đó |
-| `externalId` | Định danh phục vụ liên kết với hệ thống cung cấp dữ liệu/provisioning bên ngoài |
-| `userName` | Tên người dùng theo yêu cầu của service provider, không nên mặc định không đổi |
-| `active` | Cờ thể hiện người dùng đang hoạt động theo schema và hành vi nhà cung cấp |
-| `Groups` / membership | Tài nguyên nhóm và các quan hệ thành viên khi được hỗ trợ |
+| `id` | Resource ID assigned by the SCIM service provider, scoped to that service |
+| `externalId` | Identifier for linking back to an external provisioning/data source |
+| `userName` | Username per service provider requirements; do not assume immutable |
+| `active` | Flag indicating user active status per schema and vendor behavior |
+| `Groups` / membership | Group resources and membership relationships when supported |
 
-Ví dụ đặt user không hoạt động qua SCIM:
+Example setting a user inactive via SCIM:
 
 ```http
 PATCH /scim/v2/Users/bb7d1e42-e29f-46c0-8af9-5b2f8a0d38f7 HTTP/1.1
@@ -291,67 +291,67 @@ Content-Type: application/scim+json
 }
 ```
 
-Thao tác trên nhằm thay đổi trạng thái account SCIM; **không tự bảo đảm** phiên đã tạo, token hoặc quyền truy cập cục bộ khác đều mất hiệu lực ngay. Đó là lý do phải kiểm thử hành vi ứng dụng và đọc lại trạng thái.
+The operation above aims to change the SCIM account state; it **does not automatically guarantee** existing sessions, tokens, or other local access rights expire immediately. That is why app behavior must be tested and state read back.
 
-## 9. Authorization, permission, role, entitlement và scope
+## 9. Authorization, Permission, Role, Entitlement, and Scope
 
-**Authorization (AuthZ)** là quyết định có cho **chủ thể** thực hiện **hành động** trên **tài nguyên** trong **ngữ cảnh** hiện tại hay không.
+**Authorization (AuthZ)** is deciding whether a **subject** may perform an **action** on a **resource** in the current **context**.
 
-Một cách diễn đạt thường dùng:
+A common expression:
 
 ```text
 authorize(subject, action, resource, context) -> PERMIT | DENY
 ```
 
-**Permission** là quyền thực hiện một hành động, chẳng hạn `invoice.read` hoặc `repository.write`.
+A **permission** is the right to perform an action, such as `invoice.read` or `repository.write`.
 
-**Entitlement** là quyền hoặc lợi ích truy cập được **cấp** cho identity/account trong một hệ thống. Entitlement có thể là role, group membership, ACL entry hoặc một permission được gán.
+An **entitlement** is an access right or privilege **granted** to an identity/account in a system. An entitlement can be a role, group membership, ACL entry, or assigned permission.
 
-**Role** là tập hợp quyền hoặc trách nhiệm được định nghĩa, ví dụ `FinanceViewer`.
+A **role** is a defined collection of permissions or responsibilities, e.g., `FinanceViewer`.
 
-**Group** là tập hợp thành viên; một nhóm có thể dùng để gán quyền nhưng **không mặc định đồng nghĩa role**.
+A **group** is a collection of members; a group can be used to assign permissions, yet **is not synonymous with a role by default**.
 
-**Scope** trong OAuth là chỉ báo phạm vi ủy quyền cho client. Scope `invoices.read` **không tự động chứng minh** chủ thể được đọc mọi hóa đơn; API vẫn phải đánh giá tenant, chủ sở hữu hoặc chính sách dữ liệu.
+**Scope** in OAuth indicates client delegation scope. Scope `invoices.read` **does not automatically prove** the subject can read every invoice; the API must still check tenant, owner, or data policy.
 
-**Resource** là tài nguyên được bảo vệ: hóa đơn, bản ghi, API, file, bucket, repository.
+A **resource** is a protected target: invoice, record, API, file, bucket, repository.
 
-**Action** là thao tác: read, write, delete, approve, export, administer.
+An **action** is an operation: read, write, delete, approve, export, administer.
 
-**Policy** là tập quy tắc cho phép hoặc từ chối dựa trên subject, action, resource và context.
+A **policy** is a set of rules allowing or denying based on subject, action, resource, and context.
 
-### So sánh một ví dụ
+### Comparing Through an Example
 
-Người dùng `person-1042`:
+User `person-1042`:
 
-- Có account `crm-user-114`;
-- thuộc nhóm `Finance-Team`;
-- được cấp role `FinanceViewer`;
-- role có permission `invoice.read`;
-- token của client có scope `invoices.read`;
-- yêu cầu đọc hóa đơn của tenant **khác**.
+- has account `crm-user-114`;
+- belongs to group `Finance-Team`;
+- is assigned role `FinanceViewer`;
+- the role includes permission `invoice.read`;
+- the client token has scope `invoices.read`;
+- requests to read an invoice from a **different** tenant.
 
-API vẫn phải trả **DENY** nếu policy yêu cầu cùng tenant. Việc tồn tại role hoặc scope **không phải** sự chấp thuận không giới hạn.
+The API must still return **DENY** if policy requires matching tenants. Having a role or scope **is not** unrestricted approval.
 
-## 10. RBAC, ABAC, ACL và ReBAC
+## 10. RBAC, ABAC, ACL, and ReBAC
 
 ### RBAC – Role-Based Access Control
 
-**RBAC** là mô hình kiểm soát truy cập theo **vai trò**. Người dùng được gán role, và role gắn với các quyền phù hợp với trách nhiệm.
+**RBAC** controls access by **role**. Users are assigned roles, and roles bind to permissions matching job responsibilities.
 
-| Role minh họa | Quyền chính | Không mặc định có |
+| Illustrative Role | Main Permissions | Not Included by Default |
 | --- | --- | --- |
-| `SupportAgent` | Xem/cập nhật ticket được giao | Xuất toàn bộ dữ liệu khách hàng |
-| `FinanceViewer` | Đọc báo cáo được phép | Phê duyệt thanh toán |
-| `FinanceApprover` | Phê duyệt trong giới hạn chính sách | Tự tạo và tự duyệt giao dịch xung đột SoD |
-| `CloudOperator` | Vận hành tài nguyên được giao | Admin toàn tổ chức |
+| `SupportAgent` | View/update assigned tickets | Export all customer data |
+| `FinanceViewer` | Read permitted reports | Approve payments |
+| `FinanceApprover` | Approve within policy limits | Create and self-approve SoD-conflicting transactions |
+| `CloudOperator` | Operate assigned resources | Org-wide admin |
 
-**Role explosion** là tình trạng có quá nhiều role cho những biến thể nhỏ, khiến chính sách khó quản trị, review và thu hồi.
+**Role explosion** is having too many roles for minor variations, making policies hard to govern, review, and revoke.
 
 ### ABAC – Attribute-Based Access Control
 
-**ABAC** quyết định dựa trên thuộc tính của **chủ thể, tài nguyên, hành động và môi trường**.
+**ABAC** decides based on attributes of the **subject, resource, action, and environment**.
 
-Ví dụ:
+Example:
 
 ```text
 PERMIT invoice.read IF
@@ -363,236 +363,236 @@ PERMIT invoice.read IF
 ELSE DENY
 ```
 
-Đây là giả mã. ABAC đòi **nguồn thuộc tính đáng tin và đủ mới**. Nếu bộ phận thay đổi nhưng policy còn dùng claim cũ trong phiên, quyết định có thể không còn phù hợp.
+This is pseudocode. ABAC requires **trustworthy and fresh attribute sources**. If department changes while policy still uses stale session claims, decisions may no longer be valid.
 
 ### ACL – Access Control List
 
-**ACL** là danh sách những principal/nhóm được phép hoặc bị từ chối truy cập trên một tài nguyên. Ví dụ tài liệu chỉ cho chủ sở hữu và ba người cộng tác đọc.
+An **ACL** is a list of principals/groups permitted or denied access on a resource. For example, a document lets only the owner and three collaborators read it.
 
 ### ReBAC – Relationship-Based Access Control
 
-**ReBAC** xét các quan hệ giữa chủ thể và đối tượng, như `owner`, `memberOfTeam`, `editorOfProject`. Chẳng hạn người là chủ sở hữu project được phép phân công thành viên, nhưng không tự động có quyền quản trị tenant khác.
+**ReBAC** evaluates relationships between subjects and objects, such as `owner`, `memberOfTeam`, `editorOfProject`. For instance, a project owner may assign members without automatically getting admin rights over another tenant.
 
-Các mô hình có thể kết hợp. Dù dùng mô hình nào, hệ thống cần **enforce quyền thực tế tại backend/API**, không chỉ ẩn chức năng ở giao diện.
+Models can be combined. Whichever model is used, the system must **enforce actual permissions at the backend/API**, not merely hide UI elements.
 
-## 11. PDP, PEP, PIP, PAP và điểm thực thi quyền
+## 11. PDP, PEP, PIP, PAP, and Enforcement Points
 
-Trong kiến trúc policy, bốn tên sau phân định trách nhiệm:
+In policy architecture, four terms divide responsibilities:
 
-| Viết tắt | Tên đầy đủ | Nhiệm vụ |
+| Acronym | Full Name | Duty |
 | --- | --- | --- |
-| **PDP** | Policy Decision Point | Đánh giá chính sách và trả quyết định cho phép/từ chối |
-| **PEP** | Policy Enforcement Point | Chặn request và thực thi quyết định trước khi truy cập tài nguyên |
-| **PIP** | Policy Information Point | Cung cấp thuộc tính/trạng thái đáng tin cho PDP |
-| **PAP** | Policy Administration Point | Quản trị và thay đổi chính sách |
+| **PDP** | Policy Decision Point | Evaluates policies and returns allow/deny decisions |
+| **PEP** | Policy Enforcement Point | Intercepts requests and enforces decisions before accessing resources |
+| **PIP** | Policy Information Point | Supplies trustworthy attributes/state to the PDP |
+| **PAP** | Policy Administration Point | Administers and updates policies |
 
 ```mermaid
 flowchart LR
     U["User / workload"] --> E["PEP: API handler"]
     E -->|"Subject, action, resource, context"| D["PDP: Policy engine"]
-    P["PAP: Chính sách được quản trị"] --> D
+    P["PAP: Governed policies"] --> D
     I["PIP: Identity / attribute / resource"] --> D
     D -->|"PERMIT / DENY"| E
-    E -->|"Chỉ khi PERMIT"| R["Resource"]
+    E -->|"Only when PERMIT"| R["Resource"]
     E --> L["Audit"]
 ```
 
-**PEP và PDP có thể được triển khai trong cùng một ứng dụng**; sơ đồ không bắt buộc phải có bốn microservice.
+**PEP and PDP can run inside the same application**; the diagram does not require four microservices.
 
-**Deny by default**: không có căn cứ cho phép hợp lệ thì từ chối. **Fail closed**: khi không đánh giá được quyền và rủi ro không cho phép tiếp tục, từ chối thay vì tự cấp quyền; cần thiết kế phương án xử lý tình huống hệ thống policy không khả dụng theo nghiệp vụ.
+**Deny by default**: deny when no valid allow basis exists. **Fail closed**: when authorization cannot be evaluated and risk forbids proceeding, deny instead of granting access by default; design business-appropriate handling for policy-system unavailability.
 
-**Object-level authorization**: kiểm tra quyền trên **bản ghi/tài nguyên cụ thể**, không chỉ quyền mở chức năng. Nếu một API cho người dùng thay `invoiceId` để đọc hóa đơn tenant khác, đó là lỗi **BOLA/IDOR**.
+**Object-level authorization**: verify permissions on the **specific record/resource**, not just feature access. If an API lets users swap `invoiceId` to read another tenant's invoice, that is a **BOLA/IDOR** flaw.
 
-## 12. Joiner, Mover, Leaver và các trạng thái vòng đời
+## 12. Joiner, Mover, Leaver, and Lifecycle States
 
-### Joiner – gia nhập
+### Joiner
 
-Sự kiện chủ thể bắt đầu quan hệ hợp lệ. Quy trình thường gồm kiểm chứng, tạo identity, tạo hoặc liên kết account, cấp quyền nền, thiết lập AuthN và xác nhận trạng thái đích.
+Event when a subject starts a valid relationship. Steps typically include verification, creating identity, creating or linking accounts, baseline access, AuthN setup, and confirming target state.
 
-### Mover – thay đổi vai trò hoặc điều kiện
+### Mover – Changing Role or Conditions
 
-Chủ thể vẫn thuộc phạm vi quản lý nhưng bộ phận, dự án, công việc, hợp đồng, owner hoặc phạm vi thay đổi. IAM phải **tính lại quyền mục tiêu**, thu hồi quyền cũ không còn hợp lệ và cấp quyền mới có căn cứ.
+The subject stays under governance while department, project, job, contract, owner, or scope changes. IAM must **recompute target permissions**, revoke invalid old permissions, and grant justified new permissions.
 
-### Leaver – kết thúc quan hệ hoặc mục đích
+### Leaver – Ending Relationship or Purpose
 
-Chủ thể rời tổ chức, hợp đồng hết hạn, tài khoản đối tác hết điều kiện hoặc workload bị decommission. IAM phải **chặn các đường truy cập và xác nhận quyền đã thu hồi** trên hệ thống đích.
+The subject leaves the organization, a contract expires, a partner account loses eligibility, or a workload is decommissioned. IAM must **block access paths and verify permissions were revoked** in target systems.
 
-| Giai đoạn | Thay đổi identity | Thay đổi account/quyền |
+| Stage | Identity Changes | Account / Permission Changes |
 | --- | --- | --- |
-| **Joiner** | Tạo identity hoặc xác minh liên kết với identity cũ | Provision account, cấp birthright và quyền được phê duyệt |
-| **Mover** | Cập nhật thuộc tính, owner, trạng thái/quan hệ | Cấp quyền mới, thu hồi quyền cũ, kiểm tra SoD |
-| **Leaver** | Chuyển trạng thái kết thúc | Deactivate account, revoke entitlement/credential/phiên phù hợp |
-| **Suspend** | Tạm đình chỉ nhưng chưa kết thúc quan hệ | Hạn chế/khóa theo chính sách, xác nhận việc khôi phục khi được duyệt |
-| **Rehire** | Xác minh quan hệ mới và cách sử dụng identity cũ | Không tự phục hồi mọi đặc quyền trước đây |
+| **Joiner** | Create identity or verify link to prior identity | Provision accounts, grant birthright and approved access |
+| **Mover** | Update attributes, owner, status/relationship | Grant new permissions, revoke old ones, check SoD |
+| **Leaver** | Transition to terminated status | Deactivate accounts, revoke relevant entitlements/credentials/sessions |
+| **Suspend** | Pause without ending relationship | Restrict/lock per policy; verify restoration when approved |
+| **Rehire** | Verify new relationship and handling of old identity | Never auto-restore all past privileges |
 
-### Birthright access và exceptional access
+### Birthright Access and Exceptional Access
 
-**Birthright access (quyền nền)**: những quyền được cấp tự động theo trạng thái và vai trò công việc hợp lệ; không cần yêu cầu riêng trong mọi trường hợp.
+**Birthright access**: permissions granted automatically by valid status and job role, without requiring separate requests in every case.
 
-**Exceptional access (quyền ngoại lệ)**: quyền ngoài baseline, cần căn cứ, chủ tài nguyên, thời hạn và phê duyệt bổ sung theo chính sách.
+**Exceptional access**: permissions outside the baseline, requiring justification, resource owner, expiration, and additional approvals per policy.
 
-### Account enabled, disabled, deleted
+### Account Enabled, Disabled, Deleted
 
-- **Enabled:** account cho phép một số hoạt động trong phạm vi chính sách và triển khai.
-- **Disabled/deactivated:** account bị vô hiệu hóa theo cơ chế hệ thống; cần kiểm tra thêm phiên, token và credential độc lập.
-- **Deleted:** bản ghi account bị xóa theo chính sách; việc xóa không nhất thiết tương đương đã xử lý toàn bộ dữ liệu, audit, tài sản hoặc credential ở mọi dịch vụ.
+- **Enabled:** account allows permitted operations within policy and implementation scope.
+- **Disabled/deactivated:** account is disabled per system mechanism; check independent sessions, tokens, and credentials as well.
+- **Deleted:** account record is removed per policy; deletion does not necessarily mean all data, audit logs, assets, or credentials across every service were handled.
 
-Không nên đồng nhất ba trạng thái này với trạng thái nhân sự `active` / `terminated`.
+Never equate these three account states with HR statuses `active` / `terminated`.
 
-## 13. Provisioning, deprovisioning và các thao tác vòng đời
+## 13. Provisioning, Deprovisioning, and Lifecycle Operations
 
-**Provisioning** là quá trình tạo hoặc cấu hình tài khoản, tài nguyên và quyền theo trạng thái mong muốn.
+**Provisioning** is creating or configuring accounts, resources, and permissions according to desired state.
 
-**Deprovisioning** là quá trình loại bỏ hoặc vô hiệu hóa khả năng truy cập không còn hợp lệ, có thể bao gồm account, group, role, policy, token, secret hoặc credential liên quan.
+**Deprovisioning** is removing or disabling access no longer valid, which can cover accounts, groups, roles, policies, tokens, secrets, or related credentials.
 
-**Reprovisioning** là cấp lại hoặc cập nhật có kiểm soát sau thay đổi, sự cố hoặc tái tuyển dụng; không có nghĩa tự cấp lại mọi quyền trước đây.
+**Reprovisioning** is controlled re-granting or updating after a change, incident, or rehire; it does not mean automatically re-granting all prior permissions.
 
-**Revocation** là thu hồi hiệu lực của quyền, phiên hoặc credential theo cơ chế phù hợp.
+**Revocation** is withdrawing validity from a permission, session, or credential via the appropriate mechanism.
 
-**Access request** là yêu cầu cấp hoặc sửa quyền với mục đích, tài nguyên, thời hạn và owner.
+**Access request** is a request to grant or modify access stating purpose, resource, duration, and owner.
 
-**Approval** là quyết định cho phép từ người hoặc chính sách đủ thẩm quyền. Phê duyệt **khác với** quyền đã được thực thi ở hệ thống đích.
+**Approval** is an authorization decision from an accountable person or policy. Approval **differs from** permissions actually enforced in the target system.
 
-**Access review / recertification** là rà soát định kỳ hoặc theo sự kiện để xác nhận quyền còn cần thiết hay phải thu hồi.
+**Access review / recertification** is periodic or event-driven review confirming whether permissions are still needed or must be revoked.
 
-**Access expiration** là thời điểm quyền hết hạn theo chính sách; đến hạn phải bảo đảm cơ chế thu hồi được thực thi và xác minh, không chỉ có ngày hết hạn trong ticket.
+**Access expiration** is when access expires by policy; at expiration, revocation must be executed and verified, not just recorded as an expiry date in a ticket.
 
-**Effective access** là tập khả năng truy cập **thực sự** có thể sử dụng sau khi tổng hợp role trực tiếp, group lồng nhau, ACL, quyền kế thừa và chính sách khác theo kiến trúc.
+**Effective access** is the **actual** usable capability after aggregating direct roles, nested groups, ACLs, inherited permissions, and other policies per architecture.
 
-### Ví dụ thay đổi quyền khi Mover
+### Example Permission Change on Mover
 
 ```text
-Actual entitlements trước Mover:
+Actual entitlements before Mover:
   {crm.ticket.read, crm.ticket.update, docs.read}
 
-Desired entitlements sau Mover:
+Desired entitlements after Mover:
   {finance.report.read, docs.read}
 
-Cần thu hồi:
+To revoke:
   {crm.ticket.read, crm.ticket.update}
 
-Cần cấp:
+To grant:
   {finance.report.read}
 
-Cần xác minh:
-  Quyền CRM cũ thực sự không còn qua mọi đường cấp quyền.
+To verify:
+  Old CRM permissions truly gone across all grant paths.
 ```
 
-Một nhóm đã gỡ có thể chưa đủ: ứng dụng có thể còn quyền gán trực tiếp. Đó là lý do **effective access** và **reconciliation** quan trọng.
+Removing one group may not be enough: the app may still hold directly assigned permissions. That is why **effective access** and **reconciliation** matter.
 
-## 14. IGA, PAM, least privilege, SoD và JIT
+## 14. IGA, PAM, Least Privilege, SoD, and JIT
 
-**IGA (Identity Governance and Administration)** tập trung vào quản trị yêu cầu, phê duyệt, chứng nhận, chính sách quyền, phân tách trách nhiệm và bằng chứng ai được truy cập vì sao.
+**IGA (Identity Governance and Administration)** focuses on governing requests, approvals, recertification, access policies, separation of duties, and evidence of why someone has access.
 
-**PAM (Privileged Access Management)** kiểm soát truy cập đặc quyền như quản trị cloud, IdP, database hoặc production, thường có cơ chế hạn quyền, giám sát và kiểm soát phiên/credential đặc biệt.
+**PAM (Privileged Access Management)** controls privileged access such as cloud, IdP, database, or production administration, often with scope limits, monitoring, and special session/credential controls.
 
-**Least privilege (đặc quyền tối thiểu)**: chỉ cấp những quyền cần thiết để hoàn thành công việc, trong đúng phạm vi và thời gian.
+**Least privilege**: granting only permissions required to complete the job, within the right scope and duration.
 
-**SoD (Separation of Duties – phân tách nhiệm vụ)**: tránh một chủ thể sở hữu tổ hợp quyền có thể tự hoàn thành và tự phê duyệt giao dịch nhạy cảm.
+**SoD (Separation of Duties)**: preventing one subject from holding conflicting permissions that could both execute and self-approve sensitive transactions.
 
-**JIT (Just-in-Time privileged access)**: cấp hoặc kích hoạt đặc quyền trong khoảng thời gian ngắn theo nhu cầu và điều kiện hợp lệ.
+**JIT (Just-in-Time privileged access)**: granting or activating privileges for a short duration upon valid need and conditions.
 
-**JEA (Just-Enough Administration)**: giới hạn chức năng quản trị tới những thao tác cần thiết thay vì full admin.
+**JEA (Just-Enough Administration)**: restricting administrative capabilities to needed operations rather than full admin.
 
-**Break-glass / emergency access**: cơ chế truy cập khẩn cấp trong những trường hợp hệ thống thông thường không khả dụng hoặc cần xử lý đặc biệt, có giám sát và hậu kiểm.
+**Break-glass / emergency access**: emergency access mechanisms for when normal systems are unavailable or urgent intervention is required, with monitoring and post-use audit.
 
-| Thuật ngữ | Trọng tâm | Ví dụ |
+| Term | Focus | Example |
 | --- | --- | --- |
-| IGA | Vì sao quyền được cấp và còn hợp lệ? | Manager xác nhận tiếp tục hoặc thu hồi quyền trong access review |
-| PAM | Ai có đặc quyền và sử dụng ra sao? | Phiên admin production theo cơ chế đặc biệt |
-| Least privilege | Phạm vi quyền nhỏ nhất cần thiết | `logs.read` thay vì `cloud.admin` |
-| SoD | Kiểm soát xung đột trách nhiệm | Không đồng thời tạo và tự duyệt khoản thanh toán |
-| JIT | Giảm thời gian giữ đặc quyền | Cấp quyền 60 phút để xử lý sự cố |
-| Break-glass | Khả năng khôi phục khẩn cấp | Account được bảo vệ đặc biệt khi IdP gián đoạn |
+| IGA | Why was access granted and is it still valid? | Manager confirms keeping or revoking access in an access review |
+| PAM | Who holds privileges and how are they used? | Production admin session under special controls |
+| Least privilege | Smallest necessary scope of permissions | `logs.read` instead of `cloud.admin` |
+| SoD | Control conflicting duties | Cannot both create and self-approve a payment |
+| JIT | Reduce duration of holding privilege | Grant 60-minute access to resolve an incident |
+| Break-glass | Emergency recovery capability | Specially protected account used during IdP outage |
 
-**Chú ý:** JIT không tự đảm bảo an toàn nếu quá trình xác minh, phê duyệt hoặc policy sai. Một quyền JIT với phạm vi quá rộng vẫn là rủi ro đáng kể.
+**Note:** JIT does not guarantee safety if verification, approval, or policy is wrong. An overly broad JIT grant remains a significant risk.
 
-## 15. Service account, workload identity và non-human identity
+## 15. Service Accounts, Workload Identities, and Non-Human Identities
 
-**Non-human identity (NHI)** là danh tính của tác nhân không phải con người: dịch vụ, container, bot, pipeline, ứng dụng, thiết bị hoặc tác vụ tự động.
+**Non-human identity (NHI)** is the identity of a non-human actor: service, container, bot, pipeline, application, device, or automated job.
 
-**Service account** là tài khoản kỹ thuật dùng để chạy hoặc đại diện cho một ứng dụng/quy trình. Trong những nền tảng khác nhau, service account có thể dùng mật khẩu, key hoặc cơ chế xác thực của môi trường.
+A **service account** is a technical account used to run or represent an application/process. Across platforms, service accounts may use passwords, keys, or environment-specific authentication.
 
-**Workload identity** là danh tính gắn với workload đang chạy, thường có thể xác nhận thông qua nền tảng vận hành hoặc trust với hệ thống phát hành token.
+A **workload identity** is an identity bound to a running workload, often verifiable via the runtime platform or trust with a token-issuing system.
 
-**Service principal** là biểu diễn danh tính ứng dụng/dịch vụ trong một hệ thống bảo mật, thường gặp trên nền tảng cloud.
+A **service principal** is an application/service identity representation in a security system, common on cloud platforms.
 
-**API key** là chuỗi khóa dùng để nhận diện hoặc xác thực một client trong những tích hợp cụ thể. API key thường không có đầy đủ bảo đảm bảo mật như cơ chế federation hiện đại nếu không có kiểm soát bổ sung.
+An **API key** is a key string used to identify or authenticate a client in specific integrations. API keys generally lack the full security guarantees of modern federation without additional controls.
 
-**Secret** là dữ liệu nhạy cảm dùng để chứng minh quyền truy cập hoặc mã hóa, như client secret, password, key. **Rotation** là thay secret/credential có kiểm soát; **revocation** là làm credential cũ không còn được chấp nhận.
+A **secret** is sensitive data proving access or encrypting data, such as client secrets, passwords, and keys. **Rotation** is controlled replacement of a secret/credential; **revocation** stops an old credential from being accepted.
 
-**Workload federation** cho phép workload sử dụng chứng thực được phát hành bởi môi trường tin cậy để lấy quyền truy cập phù hợp, thường giảm nhu cầu giữ secret tĩnh lâu dài.
+**Workload federation** allows a workload to use proof issued by a trusted environment to obtain appropriate access, typically reducing the need for long-lived static secrets.
 
-### JML cho workload
+### JML for Workloads
 
-| Giai đoạn | Ví dụ | Nhiệm vụ quản trị |
+| Stage | Example | Governance Duty |
 | --- | --- | --- |
-| Joiner | Dịch vụ `invoice-worker` được triển khai | Đăng ký owner, mục đích, identity, quyền tối thiểu |
-| Mover | Dịch vụ chuyển team hoặc sang production | Đánh giá lại owner, trust, policy và credential |
-| Leaver | Pipeline ngừng hoạt động | Thu hồi account, role, token/key, trust và xác minh |
-| Review | Service account nhiều tháng không được dùng | Kiểm tra owner, lý do tồn tại, phạm vi và expiry |
+| Joiner | `invoice-worker` service deployed | Register owner, purpose, identity, least privilege |
+| Mover | Service moves team or to production | Re-evaluate owner, trust, policy, and credentials |
+| Leaver | Pipeline retired | Revoke accounts, roles, tokens/keys, trusts, and verify |
+| Review | Service account unused for months | Check owner, reason for existence, scope, and expiry |
 
-**Không mặc định service account của người nghỉ việc cũng phải bị xóa ngay nếu workload còn hoạt động hợp lệ.** Cần chuyển ownership, rà soát quyền và credential, rồi thu hồi đường truy cập gắn với người đó theo quy trình an toàn.
+**Do not assume a departing employee's service account must be deleted immediately if the workload still operates legitimately.** Transfer ownership, review permissions and credentials, then safely revoke access paths tied to that human user.
 
-## 16. Quyền tồn dư, đặc quyền tích lũy và tài khoản mồ côi
+## 16. Residual Access, Privilege Creep, and Orphan Accounts
 
-**Residual access (quyền truy cập tồn dư)** là đường truy cập còn tồn tại sau khi không còn căn cứ hợp lệ, ví dụ tài khoản SaaS hoặc PAT vẫn hoạt động sau Leaver.
+**Residual access** is an access path that persists after valid grounds expire, such as a SaaS account or PAT remaining active after Leaver.
 
-**Privilege creep / privilege accumulation** là hiện tượng quyền truy cập tích lũy qua thời gian, thường do Mover chỉ cấp quyền mới mà không thu hồi quyền cũ.
+**Privilege creep / privilege accumulation** is the buildup of permissions over time, typically from Mover events adding new permissions without revoking old ones.
 
-**Overprovisioning** là cấp nhiều quyền hơn nhu cầu và chính sách thực tế.
+**Overprovisioning** is granting more permissions than actual job needs and policy warrant.
 
-**Orphan account** là tài khoản không ánh xạ được tới identity/owner hợp lệ hoặc chủ thể không còn được quản trị phù hợp.
+An **orphan account** is an account that cannot map to a valid identity/owner or whose subject is no longer properly governed.
 
-**Standing privilege** là đặc quyền được duy trì thường trực, trái với quyền được kích hoạt có thời hạn theo nhu cầu.
+**Standing privilege** is permanently maintained privilege, in contrast to time-bound access activated on demand.
 
-**Privilege escalation** là việc một chủ thể đạt quyền cao hơn mức được cho phép qua lỗ hổng, sai cấu hình hoặc cơ chế cấp quyền không phù hợp.
+**Privilege escalation** occurs when a subject gains higher permissions than allowed via a flaw, misconfiguration, or improper provisioning mechanism.
 
-**Access drift** là sự sai khác giữa tập quyền chính sách mong muốn và quyền thực tế tại hệ thống đích.
+**Access drift** is the divergence between policy-desired entitlements and actual entitlements in target systems.
 
-### Cặp thuật ngữ dễ nhầm: residual access và residual risk
+### Easily Confused Pair: Residual Access vs. Residual Risk
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Residual access** | Một quyền/đường truy cập không còn căn cứ nhưng vẫn hoạt động | Leaver vẫn dùng được PAT |
-| **Residual risk** | Mức rủi ro còn lại sau khi áp dụng kiểm soát | Access token có thể còn hiệu lực tối đa tới khi hết TTL trong thiết kế hiện tại |
-| **Access drift** | Chênh lệch thực tế so với quyền mục tiêu | CRM có role admin không có trong chính sách |
-| **Privilege creep** | Quyền tích lũy từ các lần thay đổi | Nhân viên giữ role của ba phòng ban |
-| **Orphan account** | Tài khoản không còn liên kết quản trị rõ ràng | Service account không có owner |
+| **Residual access** | An unjustified permission/path that still works | Leaver can still use a PAT |
+| **Residual risk** | Remaining risk after controls are applied | Access tokens can stay valid at most until TTL expires in current design |
+| **Access drift** | Actual permissions diverging from target permissions | CRM has an admin role not in policy |
+| **Privilege creep** | Permissions accumulated across changes | Employee keeps roles from three departments |
+| **Orphan account** | Account lacking clear governance linkage | Ownerless service account |
 
-Điều cần làm không chỉ là phát hiện tên rủi ro, mà còn xác định **tài khoản/tài nguyên nào, tại thời điểm nào và ai chịu trách nhiệm khắc phục**.
+What matters is not just naming the risk, but pinpointing **which account/resource, at what time, and who is accountable for remediation**.
 
-## 17. Desired state, actual state và reconciliation
+## 17. Desired State, Actual State, and Reconciliation
 
-**Desired state (trạng thái mong muốn)** là tập identity, account và entitlement **được phép có** theo nguồn danh tính, chính sách, phê duyệt và thời điểm hiệu lực.
+**Desired state** is the set of identities, accounts, and entitlements **permitted** per identity sources, policies, approvals, and effective timestamps.
 
-**Actual state (trạng thái thực tế)** là những tài khoản, quyền, credential hoặc đường truy cập **đang thực sự tồn tại** ở IdP, SaaS, cloud và ứng dụng.
+**Actual state** is the accounts, permissions, credentials, or access paths **actually existing** in the IdP, SaaS, cloud, and applications.
 
-**Reconciliation (đối soát)** so sánh desired với actual để phát hiện **drift**, xác định nguyên nhân và xử lý hoặc ghi ngoại lệ có kiểm soát.
+**Reconciliation** compares desired against actual to detect **drift**, identify root causes, and remediate or record controlled exceptions.
 
-Ví dụ Leaver:
+Leaver example:
 
-| Thành phần | Desired | Actual | Kết luận |
+| Component | Desired | Actual | Conclusion |
 | --- | --- | --- | --- |
-| IdP account | Disabled | Disabled | Phù hợp |
-| CRM account | Inactive | Active | Sai lệch, cần revoke |
-| Cloud admin role | Không còn | Đã gỡ | Phù hợp |
-| Git PAT | Thu hồi | Còn hiệu lực | Sai lệch, cần xử lý |
-| Service ownership | Đã bàn giao | Chưa có owner mới | Rủi ro vận hành |
+| IdP account | Disabled | Disabled | Compliant |
+| CRM account | Inactive | Active | Drifted, needs revoke |
+| Cloud admin role | None | Removed | Compliant |
+| Git PAT | Revoked | Still valid | Drifted, needs action |
+| Service ownership | Handed over | No new owner yet | Operational risk |
 
-**Readback** là đọc lại kết quả trực tiếp từ hệ thống đích hoặc nguồn tin cậy phù hợp sau khi thực thi. Phản hồi HTTP thành công từ connector chưa luôn chứng minh effective access cuối cùng đã thay đổi.
+**Readback** is reading results directly from the target system or an appropriate trusted source after execution. An HTTP success response from a connector does not always prove final effective access changed.
 
-**Connector** là thành phần tích hợp giữa IAM và ứng dụng đích để provisioning, cập nhật, thu hồi hoặc đọc trạng thái. Nó cần credential được bảo vệ, quyền tối thiểu và xử lý lỗi.
+A **connector** is an integration component between IAM and a target app for provisioning, updating, revoking, or reading state. It needs protected credentials, least privilege, and error handling.
 
-**Retry** là thử lại thao tác lỗi tạm thời; cần idempotency và giới hạn hợp lý.
+**Retry** is re-attempting a transiently failed operation; it requires idempotency and sensible limits.
 
-**Idempotency** là đặc tính xử lý cùng một yêu cầu nhiều lần nhưng không tạo thêm tác dụng phụ ngoài kết quả mong đợi.
+**Idempotency** is the property of processing the same request multiple times without causing unintended side effects beyond the expected result.
 
-**Event ordering/versioning** là cơ chế tránh sự kiện cũ tới trễ làm ghi đè trạng thái mới, chẳng hạn Mover cũ không được mở quyền sau Leaver mới hơn.
+**Event ordering/versioning** prevents late older events from overwriting newer state—such as an old Mover re-granting access after a newer Leaver.
 
-**Eventual consistency** mô tả hệ thống phân tán có thể chỉ hội tụ về trạng thái đúng sau một độ trễ, chứ không cập nhật đồng thời tức thì. Điều này **không cho phép** bỏ qua SLA thu hồi của hệ thống nhạy cảm; phải đo và xử lý cửa sổ sai lệch.
+**Eventual consistency** describes distributed systems that may converge on the right state only after some delay, rather than updating atomically everywhere at once. This **does not permit** ignoring revocation SLAs for sensitive systems; the drift window must be measured and managed.
 
-### Ví dụ giả mã
+### Pseudocode Example
 
 ```text
 processLifecycleEvent(event):
@@ -623,36 +623,36 @@ processLifecycleEvent(event):
     reconcile(identity, desired)
 ```
 
-Đây là mã giả về **tư duy xử lý**, không giải quyết đầy đủ race condition, transaction hay lưu trữ bền vững của hệ thống production.
+This pseudocode illustrates **processing logic**, not full handling of race conditions, transactions, or durable storage in production systems.
 
-## 18. Access review, audit, compliance và các chỉ số
+## 18. Access Review, Audit, Compliance, and Metrics
 
-**Access review** là quy trình yêu cầu người có thẩm quyền xem xét quyền còn cần thiết không. **Recertification** thường chỉ việc xác nhận lại định kỳ các quyền này.
+**Access review** is a process asking authorized reviewers whether permissions are still needed. **Recertification** generally refers to periodic re-confirmation of those permissions.
 
-**Audit trail** là chuỗi log/bằng chứng cho phép truy nguyên nguồn sự kiện, quyết định, thao tác và kết quả thực thi.
+An **audit trail** is a chain of logs/evidence enabling traceability from source event to decision, operation, and execution outcome.
 
-**Correlation ID** là mã liên kết các bản ghi trong cùng workflow qua HRIS, IAM, IdP, connector và ứng dụng.
+A **correlation ID** links records belonging to the same workflow across HRIS, IAM, IdP, connectors, and applications.
 
-**Control owner** là người/đơn vị chịu trách nhiệm cho việc vận hành kiểm soát; **risk owner** chịu trách nhiệm về quyết định quản trị rủi ro. Có thể là các vai trò khác nhau.
+**Control owner** is the person/unit responsible for operating a control; **risk owner** is responsible for risk governance decisions. They may be different roles.
 
-**SLA/SLO** thể hiện cam kết/mục tiêu mức dịch vụ, ví dụ thời gian tối đa được cho phép để xác nhận thu hồi quyền sau Leaver. Ngưỡng phải do tổ chức định nghĩa theo rủi ro.
+**SLA/SLO** expresses service-level commitments/objectives, such as the maximum allowed time to confirm revocation after Leaver. Thresholds must be defined by the organization based on risk.
 
-**KPI/KRI** là chỉ số hiệu quả và chỉ số rủi ro. Một số chỉ số cần phân loại theo mục đích, có thể đóng cả hai vai trò.
+**KPI/KRI** are performance indicators and risk indicators. Some metrics need classification by purpose and may serve both roles.
 
-### Những chỉ số IAM lifecycle quan trọng
+### Important IAM Lifecycle Metrics
 
-| Chỉ số | Câu hỏi trả lời | Cách tránh đo sai |
+| Metric | Question Answered | How to Avoid Mis-Measuring |
 | --- | --- | --- |
-| **Joiner readiness** | Người mới có đủ quyền nền đúng thời điểm? | Đo quyền tại đích, không chỉ yêu cầu đã gửi |
-| **Mover residual entitlements** | Quyền vai trò cũ còn sau ngày chuyển? | Tính effective access, không chỉ nhóm IdP |
-| **Leaver deprovisioning latency** | Mất bao lâu đến khi đường truy cập thực sự bị chặn? | Đo mốc enforced/verified thay vì ticket closed |
-| **Orphan account count** | Có bao nhiêu account không có chủ thể/owner hợp lệ? | Bao gồm guest và service account |
-| **Access review remediation** | Quyết định thu hồi đã được thực thi chưa? | Ghi nhận kết quả revoke/readback |
-| **Expired privileged exceptions** | Bao nhiêu đặc quyền ngoài vai trò đã hết hạn vẫn còn? | Đối soát quyền thực tế sau expiry |
-| **Credential ownership coverage** | API key và workload có owner rõ? | Không bỏ qua secret legacy |
-| **Provisioning failure age** | Lỗi đồng bộ tồn tại bao lâu? | Phân biệt lỗi grant với lỗi revoke có rủi ro cao |
+| **Joiner readiness** | Do new hires have adequate baseline access on time? | Measure permissions at target, not just sent requests |
+| **Mover residual entitlements** | Do old role permissions remain after transfer date? | Compute effective access, not just IdP groups |
+| **Leaver deprovisioning latency** | How long until access paths are actually blocked? | Measure enforced/verified timestamp instead of ticket closed |
+| **Orphan account count** | How many accounts lack a valid subject/owner? | Include guests and service accounts |
+| **Access review remediation** | Were revocation decisions actually executed? | Record revoke/readback outcomes |
+| **Expired privileged exceptions** | How many expired out-of-role privileges remain? | Reconcile actual permissions past expiry |
+| **Credential ownership coverage** | Do API keys and workloads have clear owners? | Do not skip legacy secrets |
+| **Provisioning failure age** | How long do sync errors persist? | Separate grant failures from high-risk revoke failures |
 
-### Bản ghi audit minh họa
+### Illustrative Audit Record
 
 ```json
 {
@@ -672,63 +672,63 @@ processLifecycleEvent(event):
 }
 ```
 
-Không ghi password, API key, access token hay secret ở dạng rõ trong log. Hạn chế dữ liệu nhạy cảm, bảo vệ tính toàn vẹn và áp dụng chính sách lưu giữ phù hợp.
+Do not write passwords, API keys, access tokens, or secrets in plaintext into logs. Minimize sensitive data, protect integrity, and enforce appropriate retention policies.
 
-## 19. Những cặp thuật ngữ thường bị dùng sai
+## 19. Commonly Misused Term Pairs
 
-| Dễ nhầm | Phân biệt đúng |
+| Easily Confused | Correct Distinction |
 | --- | --- |
-| **Identity vs account** | Identity là chủ thể được quản trị; account là bản ghi tại hệ thống cụ thể |
-| **Authentication vs authorization** | AuthN chứng minh chủ thể; AuthZ quyết định chủ thể được làm gì |
-| **Identity proofing vs authentication** | Proofing xác lập danh tính dựa trên bằng chứng; AuthN kiểm tra chứng cứ khi truy cập |
-| **IdP vs HRIS** | IdP tập trung xác thực/account; HRIS có thể quyết định quan hệ lao động |
-| **SSO vs SCIM** | SSO hỗ trợ đăng nhập liên kết; SCIM giúp quản lý account/nhóm |
-| **OIDC vs OAuth 2.0** | OIDC bổ sung xác thực danh tính người dùng; OAuth là cơ chế ủy quyền truy cập |
-| **ID token vs access token** | ID token cho OIDC client; access token cho resource server |
-| **Role vs permission** | Role gom nhiều quyền; permission diễn tả hành động cho phép |
-| **Group vs role** | Group tập hợp thành viên; role mô tả quyền/trách nhiệm |
-| **Scope vs business authorization** | Scope hạn chế quyền truy cập của client; API vẫn kiểm tra user/resource/tenant |
-| **RBAC vs ABAC** | RBAC dựa trên role; ABAC dựa trên thuộc tính và bối cảnh |
-| **PAM vs IGA** | PAM tập trung đặc quyền; IGA quản trị quyền, phê duyệt và chứng nhận |
-| **JIT account vs JIT privilege** | Một bên tạo account khi đăng nhập; bên kia cấp đặc quyền ngắn hạn |
-| **Disable account vs revoke all access** | Khóa account chưa luôn chặn session/token/credential độc lập |
-| **Approve vs provision** | Được duyệt không có nghĩa quyền đã có ở đích |
-| **Provision vs verify** | Gửi lệnh thành công chưa chắc effective access đã đúng |
-| **Leaver vs delete data** | Chặn quyền khi kết thúc khác với chính sách lưu/xóa hồ sơ |
-| **Rotate secret vs revoke role** | Thay credential không nhất thiết thay quyền của principal |
-| **Desired vs actual state** | Chính sách muốn quyền nào khác với quyền đang thực sự tồn tại |
-| **Access review vs remediation** | Quyết định thu hồi phải được biến thành hành động và xác minh ở đích |
-| **Residual access vs residual risk** | Một quyền còn tồn dư khác với mức rủi ro còn lại sau kiểm soát |
+| **Identity vs account** | Identity is the governed subject; account is a record in a specific system |
+| **Authentication vs authorization** | AuthN proves the subject; AuthZ decides what the subject may do |
+| **Identity proofing vs authentication** | Proofing establishes identity from evidence; AuthN verifies proof on access |
+| **IdP vs HRIS** | IdP centralizes auth/accounts; HRIS may govern employment relationships |
+| **SSO vs SCIM** | SSO enables federated login; SCIM manages accounts/groups |
+| **OIDC vs OAuth 2.0** | OIDC adds user identity authentication; OAuth is an access delegation framework |
+| **ID token vs access token** | ID token is for OIDC clients; access token is for resource servers |
+| **Role vs permission** | Roles bundle permissions; permissions express allowed actions |
+| **Group vs role** | Groups collect members; roles describe permissions/responsibilities |
+| **Scope vs business authorization** | Scope limits client delegation; APIs still check user/resource/tenant |
+| **RBAC vs ABAC** | RBAC relies on roles; ABAC relies on attributes and context |
+| **PAM vs IGA** | PAM focuses on privilege; IGA governs entitlements, approvals, and certification |
+| **JIT account vs JIT privilege** | One creates accounts on login; the other grants short-lived privileges |
+| **Disable account vs revoke all access** | Locking an account does not always stop independent sessions/tokens/credentials |
+| **Approve vs provision** | Being approved does not mean access exists at the target |
+| **Provision vs verify** | A sent command succeeding does not guarantee effective access is right |
+| **Leaver vs delete data** | Blocking access at termination differs from data retention/deletion policy |
+| **Rotate secret vs revoke role** | Changing a credential does not necessarily alter a principal's permissions |
+| **Desired vs actual state** | What policy wants differs from what actually exists |
+| **Access review vs remediation** | Revocation decisions must become actions and target-side verification |
+| **Residual access vs residual risk** | A remaining permission differs from remaining risk after controls |
 
-## 20. Ví dụ xuyên suốt kết nối các thuật ngữ
+## 20. End-to-End Example Connecting the Terms
 
-### Tình huống: Nhân viên chuyển đội rồi rời tổ chức
+### Scenario: Employee Transfers Teams and Then Leaves the Organization
 
-Nhân viên **Linh** có identity `person-1042` từ HRIS, account IdP `idp-user-482`, account CRM `crm-user-114` và account Git `git-user-731`. Linh đăng nhập CRM bằng OIDC SSO. Việc cấp account CRM do SCIM connector đảm nhiệm; CRM dùng RBAC cho chức năng và ABAC để giới hạn dữ liệu theo tenant.
+Employee **Linh** has identity `person-1042` from HRIS, IdP account `idp-user-482`, CRM account `crm-user-114`, and Git account `git-user-731`. Linh logs into the CRM via OIDC SSO. CRM account provisioning is handled by a SCIM connector; the CRM uses RBAC for features and ABAC to restrict data by tenant.
 
 **Joiner:**
 
-1. HRIS xác nhận ngày bắt đầu và thông tin công việc.
-2. IAM tạo/liên kết identity, tạo account IdP, yêu cầu phương thức MFA phù hợp.
-3. SCIM provision account CRM; chính sách RBAC cấp `SupportAgent`.
-4. Ứng dụng CRM thực thi object-level authorization.
-5. IAM đọc lại account và quyền thực tế để xác nhận đã sẵn sàng.
+1. HRIS confirms start date and job information.
+2. IAM creates/links identity, creates IdP account, requires appropriate MFA method.
+3. SCIM provisions CRM account; RBAC policy grants `SupportAgent`.
+4. CRM app enforces object-level authorization.
+5. IAM reads back actual account and permissions to confirm readiness.
 
 **Mover:**
 
-1. HRIS chuyển Linh từ Support sang Finance.
-2. Policy tính quyền mục tiêu: thu hồi `ticket.update`, cấp `report.read` theo phê duyệt.
-3. IAM cập nhật nhóm, account và thuộc tính ABAC ở hệ thống liên quan.
-4. Reconciliation xác minh CRM không còn quyền ticket qua role trực tiếp/gián tiếp.
-5. Nếu còn quyền bàn giao, ngoại lệ phải có owner và thời hạn cụ thể.
+1. HRIS transfers Linh from Support to Finance.
+2. Policy computes target access: revoke `ticket.update`, grant `report.read` upon approval.
+3. IAM updates groups, accounts, and ABAC attributes in relevant systems.
+4. Reconciliation confirms CRM retains no ticket access via direct/indirect roles.
+5. If handover access remains, the exception must have an owner and explicit expiration.
 
 **Leaver:**
 
-1. HRIS phát sự kiện kết thúc có thời điểm hiệu lực.
-2. IdP chặn đăng nhập mới; ứng dụng đích được deprovision qua SCIM/API.
-3. IAM xử lý session, PAT, API key và quyền đặc quyền liên quan theo khả năng từng nền tảng.
-4. Nếu CRM báo lỗi, workflow đánh dấu chưa hoàn tất, retry và cảnh báo.
-5. Chỉ đóng Leaver sau khi đối soát và có bằng chứng thu hồi những đường truy cập phải chặn.
+1. HRIS emits termination event with effective timestamp.
+2. IdP blocks new logins; target apps are deprovisioned via SCIM/API.
+3. IAM handles related sessions, PATs, API keys, and privileges per each platform's capability.
+4. If CRM reports an error, the workflow marks incomplete, retries, and alerts.
+5. Close Leaver only after reconciliation and revocation evidence for access paths that must be blocked.
 
 ```mermaid
 flowchart LR
@@ -743,96 +743,95 @@ flowchart LR
     V -->|"Drift"| S
 ```
 
-### Nếu Linh quay lại làm việc?
+### What If Linh Returns to Work?
 
-**Rehire** phải được xác minh như một quan hệ mới, tính lại quyền theo vai trò hiện tại và quyết định việc nối identity/account cũ theo chính sách. Không nên tự bật lại toàn bộ role quản trị của lần làm việc trước.
+**Rehire** must be verified as a new relationship, recomputing access for the current role and deciding how to link old identity/accounts per policy. Never automatically re-enable all admin roles from the previous employment period.
 
-## 21. Tra cứu nhanh theo thứ tự chữ cái
+## 21. Quick Alphabetical Reference
 
-Bảng sau giúp nhớ tên gọi khi đọc tài liệu kỹ thuật:
+This table helps recall terms when reading technical documentation:
 
-| Thuật ngữ | Định nghĩa một câu |
+| Term | One-Sentence Definition |
 | --- | --- |
-| **ABAC** | Phân quyền dựa trên thuộc tính subject, resource, action và environment |
-| **Access review** | Rà soát để giữ, giảm hoặc thu hồi quyền không còn cần |
-| **Account** | Bản ghi của chủ thể trong một hệ thống |
-| **ACL** | Danh sách quyền truy cập của principal/nhóm trên tài nguyên |
-| **Actual state** | Trạng thái thực tế từ hệ thống đích |
-| **API key** | Khóa dùng trong xác thực hoặc nhận diện client theo cơ chế tích hợp |
-| **Approval** | Quyết định có thẩm quyền về yêu cầu truy cập |
-| **Audit trail** | Bằng chứng có thể truy nguyên quyết định và thao tác |
-| **Authentication (AuthN)** | Xác minh bằng chứng của chủ thể |
-| **Authoritative source** | Nguồn có thẩm quyền xác định dữ liệu/sự kiện thuộc phạm vi của nó |
-| **Authorization (AuthZ)** | Quyết định cho phép hoặc từ chối một hành động trên tài nguyên |
-| **Birthright access** | Quyền nền được cấp theo quan hệ và role hợp lệ |
-| **Credential** | Chứng cứ hoặc thông tin dùng để xác thực/truy cập |
-| **Deprovisioning** | Thu hồi/vô hiệu hóa account và quyền không còn hợp lệ |
-| **Desired state** | Trạng thái quyền/account nên có theo chính sách |
-| **Entitlement** | Quyền truy cập được gán cho chủ thể/account |
-| **Federation** | Quan hệ tin cậy giữa các miền danh tính |
-| **IGA** | Quản trị yêu cầu, phê duyệt và chứng nhận quyền |
-| **IdP** | Hệ thống cung cấp xác thực/thông tin danh tính cho bên tin cậy |
-| **JIT privileged access** | Đặc quyền ngắn hạn chỉ khi có nhu cầu hợp lệ |
-| **Joiner** | Sự kiện chủ thể gia nhập và cần danh tính/quyền ban đầu |
-| **Leaver** | Sự kiện kết thúc quan hệ và yêu cầu thu hồi truy cập |
-| **Least privilege** | Giới hạn quyền theo nhu cầu thực tế |
-| **MFA** | Xác thực sử dụng nhiều yếu tố |
-| **Mover** | Sự kiện thay đổi vai trò/phạm vi và cần tính lại quyền |
-| **NHI** | Danh tính không phải con người, như ứng dụng hoặc workload |
-| **OIDC** | Giao thức xác thực danh tính xây trên OAuth 2.0 |
-| **PAM** | Quản lý truy cập đặc quyền |
-| **PDP/PEP** | Điểm quyết định và điểm thực thi quyền |
-| **Principal** | Chủ thể trong security context của hệ thống |
-| **Provisioning** | Cấp/tạo account và quyền theo trạng thái mục tiêu |
-| **RBAC** | Phân quyền dựa trên vai trò |
-| **Reconciliation** | Đối soát quyền thực tế với quyền mục tiêu |
-| **Residual access** | Quyền còn tồn tại sau khi căn cứ cấp quyền đã hết |
-| **Role** | Tập quyền hoặc trách nhiệm được mô hình hóa |
-| **SCIM** | Chuẩn API và tài nguyên quản lý account/nhóm xuyên hệ thống |
-| **Service account** | Tài khoản kỹ thuật đại diện tác vụ/dịch vụ |
-| **Session** | Trạng thái đăng nhập liên tục theo ứng dụng |
-| **SoD** | Phân tách nhiệm vụ để tránh tổ hợp quyền xung đột |
-| **SSO** | Đăng nhập liên kết giữa nhiều ứng dụng |
-| **Token** | Vật mang thông tin quyền hoặc xác thực theo giao thức |
-| **Workload identity** | Danh tính được quản lý của workload đang chạy |
+| **ABAC** | Authorization based on subject, resource, action, and environment attributes |
+| **Access review** | Review to keep, reduce, or revoke permissions no longer needed |
+| **Account** | Subject record inside a system |
+| **ACL** | List of principal/group access permissions on a resource |
+| **Actual state** | Real state observed from target systems |
+| **API key** | Key used in client authentication or identification per integration |
+| **Approval** | Authoritative decision on an access request |
+| **Audit trail** | Traceable evidence of decisions and actions |
+| **Authentication (AuthN)** | Verifying a subject's proof of identity |
+| **Authoritative source** | Source with authority over data/events within its scope |
+| **Authorization (AuthZ)** | Deciding whether to permit or deny an action on a resource |
+| **Birthright access** | Baseline permissions granted based on valid relationship and role |
+| **Credential** | Proof or secret used for authentication/access |
+| **Deprovisioning** | Revoking/disabling no-longer-valid accounts and access |
+| **Desired state** | Expected account/permission state per policy |
+| **Entitlement** | Access right assigned to a subject/account |
+| **Federation** | Trust relationship across identity domains |
+| **IGA** | Governance of access requests, approvals, and certification |
+| **IdP** | System providing authentication/identity info to trusting parties |
+| **JIT privileged access** | Short-lived privilege granted only when validly needed |
+| **Joiner** | Event when a subject joins and needs initial identity/access |
+| **Leaver** | Event ending a relationship and requiring access revocation |
+| **Least privilege** | Restricting permissions to actual operational needs |
+| **MFA** | Authentication using multiple factors |
+| **Mover** | Event changing role/scope and requiring permission recomputation |
+| **NHI** | Non-human identity, such as an application or workload |
+| **OIDC** | Identity authentication protocol built on OAuth 2.0 |
+| **PAM** | Privileged access management |
+| **PDP/PEP** | Policy decision point and policy enforcement point |
+| **Principal** | Subject within a system's security context |
+| **Provisioning** | Granting/creating accounts and permissions per target state |
+| **RBAC** | Role-based access control |
+| **Reconciliation** | Comparing actual permissions against target permissions |
+| **Residual access** | Permissions persisting after the grant basis ended |
+| **Role** | Modeled collection of permissions or responsibilities |
+| **SCIM** | API and resource standard for cross-system account/group management |
+| **Service account** | Technical account representing a task/service |
+| **Session** | Persistent login state within an application |
+| **SoD** | Separation of duties to prevent conflicting permission sets |
+| **SSO** | Federated login across multiple applications |
+| **Token** | Protocol carrier of authorization or authentication information |
+| **Workload identity** | Governed identity of a running workload |
 
-## 22. Tự kiểm tra khả năng dùng đúng thuật ngữ
+## 22. Self-Test on Using Terminology Correctly
 
-**Câu 1:** Một nhân viên có ba account SaaS nhưng chỉ một hồ sơ HRIS. Có bao nhiêu identity và account trong mô hình quản trị đơn giản này?
+**Question 1:** An employee has three SaaS accounts but only one HRIS record. How many identities and accounts exist in this simple governance model?
 
-*Gợi ý:* phân biệt bản ghi danh tính với các bản ghi ở hệ thống đích.
+*Hint:* distinguish the identity record from target-system records.
 
-**Câu 2:** Người dùng qua MFA nhưng truy cập hóa đơn tenant khác. Đây là bài toán AuthN hay AuthZ?
+**Question 2:** A user passes MFA yet accesses another tenant's invoice. Is this an AuthN or AuthZ issue?
 
-*Gợi ý:* xác thực thành công nhưng quyền ở tài nguyên cụ thể chưa được chứng minh.
+*Hint:* authentication succeeded, yet permission on the specific resource was not proven.
 
-**Câu 3:** SCIM đã vô hiệu hóa account CRM, nhưng access token trước đó vẫn được API chấp nhận. Thuật ngữ nào mô tả rủi ro và kiểm soát cần bổ sung?
+**Question 3:** SCIM disabled the CRM account, yet a previous access token is still accepted by the API. Which terms describe the risk and needed controls?
 
-*Gợi ý:* residual access; token/session lifecycle; readback và kiểm tra trạng thái thực tế.
+*Hint:* residual access; token/session lifecycle; readback and actual-state verification.
 
-**Câu 4:** Người dùng chuyển nhóm, role mới được cấp nhưng role cũ vẫn còn. Thuật ngữ nào mô tả việc quyền tích lũy?
+**Question 4:** A user changes teams, receives the new role, and keeps the old role. Which terms describe the accumulation of permissions?
 
-*Gợi ý:* privilege creep; Mover; desired vs actual access; reconciliation.
+*Hint:* privilege creep; Mover; desired vs. actual access; reconciliation.
 
-**Câu 5:** Một service principal được tạo bởi kỹ sư đã nghỉ và không ai nhận trách nhiệm. Cần xác định điều gì trước khi duy trì quyền?
+**Question 5:** A service principal was created by a departed engineer and nobody owns it. What must be identified before maintaining its access?
 
-*Gợi ý:* non-human identity, owner, mục đích, nguồn sự thật workload và quy trình rà soát/decommission.
+*Hint:* non-human identity, owner, purpose, workload source of truth, and review/decommission workflow.
 
-**Câu 6:** Chủ dữ liệu chọn “thu hồi” trong access review nhưng không có tác vụ gửi tới ứng dụng. Bước nào còn thiếu?
+**Question 6:** A data owner selects “revoke” in an access review, yet no task is sent to the app. Which step is missing?
 
-*Gợi ý:* remediation, deprovision/revoke và verification.
+*Hint:* remediation, deprovision/revoke, and verification.
 
-**Câu 7:** Một ứng dụng nhận OIDC ID token và dùng nó như bearer token cho API. Vì sao đáng nghi?
+**Question 7:** An app receives an OIDC ID token and uses it as a bearer token for an API. Why is this suspect?
 
-*Gợi ý:* phân biệt ID token với access token và kiểm tra audience, issuer, mục đích sử dụng.
+*Hint:* distinguish ID token from access token, and validate audience, issuer, and intended use.
 
-**Câu 8:** Quyền `logs.read` được cấp một giờ rồi mất hiệu lực. Đây là mô hình quản trị nào?
+**Question 8:** Permission `logs.read` is granted for one hour and then expires. What governance pattern is this?
 
-*Gợi ý:* time-bound/JIT access, least privilege và expiry verification.
+*Hint:* time-bound/JIT access, least privilege, and expiry verification.
 
-### Ghi nhớ
+### Key Takeaways
 
-Các thuật ngữ IAM tạo thành một chuỗi logic: **nguồn có thẩm quyền xác lập identity; identity liên kết với account; credential và IdP/SSO phục vụ authentication; role, entitlement, RBAC/ABAC và policy quyết định authorization; Joiner–Mover–Leaver làm thay đổi tập quyền theo thời gian; SCIM/connector thực thi provisioning và deprovisioning; reconciliation cùng audit chứng minh trạng thái cuối cùng.**
+IAM terms form a logical chain: **authoritative sources establish identities; identities link to accounts; credentials and IdP/SSO handle authentication; roles, entitlements, RBAC/ABAC, and policies govern authorization; Joiner–Mover–Leaver drives changes in entitlement sets over time; SCIM/connectors execute provisioning and deprovisioning; reconciliation and auditing prove the final state.**
 
-Nắm rõ mối quan hệ này giúp tránh nhầm lẫn giữa **“người dùng đã đăng nhập”**, **“quyền được phê duyệt”**, **“lệnh thu hồi đã gửi”** và **“đường truy cập đã thật sự hết hiệu lực”** — khác biệt cốt lõi để quản lý vòng đời IAM và giảm quyền truy cập tồn dư.
-
+Mastering these relationships avoids confusing **“user logged in”**, **“access approved”**, **“revoke command sent”**, and **“access path truly terminated”**—the core distinction for managing the IAM lifecycle and reducing residual access.

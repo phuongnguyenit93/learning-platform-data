@@ -1,326 +1,326 @@
-# Lập endpoint authorization matrix: lập bản đồ quyền cho API và chức năng
+# Building an Endpoint Authorization Matrix: Mapping Permissions for APIs and Functions
 
-**Endpoint authorization matrix** là bảng mô tả actor nào được phép thực hiện action nào trên resource nào thông qua từng endpoint hoặc operation. Bảng liên kết route, HTTP method, authentication requirement, role/permission, object scope, field restriction, điều kiện nghiệp vụ và kết quả mong đợi. Nó giúp đội phát triển và bảo mật nhìn thấy quyền đang được cấp, phát hiện endpoint thiếu kiểm tra, tìm sự khác nhau giữa thiết kế và code, đồng thời tạo test case có thể lặp lại.
+An **endpoint authorization matrix** is a table describing which actor is permitted to perform which action on which resource through each endpoint or operation. The table links routes, HTTP methods, authentication requirements, roles/permissions, object scopes, field restrictions, business conditions, and expected outcomes. It helps development and security teams see granted permissions, uncover endpoints missing checks, spot discrepancies between design and code, and generate repeatable test cases.
 
-Một API có thể xác thực người dùng đúng nhưng vẫn cho phép truy cập sai object. Ví dụ, nhân viên có quyền xem ticket có thể thay ID trong URL để đọc ticket của tenant khác. Một endpoint quản trị có thể được ẩn khỏi giao diện nhưng vẫn truy cập trực tiếp. Một route GET được bảo vệ đúng nhưng route export hoặc bulk action lại dùng policy rộng hơn. Authorization matrix giúp xem xét từng operation và từng resource scope thay vì chỉ kiểm tra một role ở cấp ứng dụng.
+An API may authenticate users correctly yet still permit access to the wrong object. For example, a support agent authorized to view tickets might alter an ID in the URL to read another tenant's ticket. An admin endpoint may be hidden from the UI yet remain directly reachable. A `GET` route may be properly guarded while an export or bulk action route enforces a broader policy. An authorization matrix forces inspection of each operation and resource scope rather than checking a single application-wide role.
 
-Matrix không phải danh sách role đơn giản. Một quyết định authorization thường phụ thuộc actor, action, resource, tenant/owner, trạng thái, purpose, environment và thời điểm. Bảng cần mô tả điều kiện đó đủ rõ để reviewer hiểu vì sao một request được allow hoặc deny, và tester có thể xác minh hành vi thực tế.
+A matrix is not a simple role list. An authorization decision often depends on actor, action, resource, tenant/owner, state, purpose, environment, and time. The table must capture those conditions clearly enough for reviewers to understand why a request is allowed or denied, and for testers to verify actual behavior.
 
-## Vì sao cần endpoint authorization matrix?
+## Why Build an Endpoint Authorization Matrix?
 
-Matrix tạo một nguồn tham chiếu có cấu trúc cho:
+The matrix establishes a structured reference for:
 
-- Thiết kế quyền trước khi phát triển endpoint.
-- Review API mới hoặc thay đổi method, path, payload và response.
-- Phát hiện endpoint không có owner hoặc không có policy rõ.
-- Phát hiện BOLA/IDOR, broken function-level authorization và cross-tenant access.
-- Xác định field nhạy cảm cần kiểm soát riêng.
-- Tạo positive/negative test cho từng actor và resource scope.
-- Kiểm tra consistency giữa gateway, backend, worker và database.
-- Hỗ trợ audit, incident response và access review.
-- Đánh giá blast radius khi role hoặc permission thay đổi.
+- Designing permissions prior to endpoint implementation.
+- Reviewing new APIs or changes to methods, paths, payloads, and responses.
+- Identifying unowned endpoints or endpoints lacking clear policies.
+- Detecting BOLA/IDOR, broken function-level authorization, and cross-tenant access.
+- Identifying sensitive fields requiring dedicated controls.
+- Creating positive/negative tests for every actor and resource scope.
+- Verifying consistency across gateways, backends, workers, and databases.
+- Supporting audits, incident response, and access reviews.
+- Assessing blast radius when roles or permissions change.
 
-Nếu không có matrix, quyền thường được mô tả rải rác trong code, tài liệu API, frontend, IAM và ticket. Những mô tả này có thể lệch nhau hoặc bỏ sót endpoint ít được sử dụng.
+Without a matrix, permissions are often scattered across code, API docs, frontend logic, IAM, and tickets. These descriptions frequently drift apart or overlook rarely invoked endpoints.
 
-## Các lớp authorization cần ghi trong matrix
+## Authorization Layers to Record in the Matrix
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| Authentication | Actor là ai và đã xác minh chưa? | Session, OAuth/OIDC token, workload identity |
-| Endpoint/function | Actor có được gọi operation này không? | Chỉ Support Agent được assign ticket |
-| Object-level | Actor có quyền trên resource cụ thể không? | Ticket thuộc tenant và team được phân công |
-| Field-level | Actor được đọc/sửa field nào? | Agent không được sửa tenant_id hoặc billing_state |
-| Tenant/ownership | Resource thuộc tenant/owner nào? | Tenant context lấy từ membership server-side |
-| Workflow/state | Trạng thái hiện tại cho phép action không? | Chỉ approver mới được approve invoice pending |
-| Contextual | Điều kiện bổ sung nào áp dụng? | Purpose, ticket, time window, device posture |
-| Service-to-service | Workload nào được gọi operation? | Billing worker được đọc invoice, không được grant role |
+| Authentication | Who is the actor and have they been verified? | Session, OAuth/OIDC token, workload identity |
+| Endpoint/function | Is the actor allowed to invoke this operation? | Only Support Agents may assign tickets |
+| Object-level | Does the actor have rights on the specific resource? | Ticket belongs to the assigned tenant and team |
+| Field-level | Which fields may the actor read or modify? | Agents cannot modify `tenant_id` or `billing_state` |
+| Tenant/ownership | Which tenant/owner owns the resource? | Tenant context derived from server-side membership |
+| Workflow/state | Does the current state permit the action? | Only approvers may approve a `pending` invoice |
+| Contextual | What additional conditions apply? | Purpose, ticket, time window, device posture |
+| Service-to-service | Which workload is permitted to invoke the operation? | Billing worker may read invoices, not grant roles |
 
-Endpoint permission không thay thế object-level authorization. Một user có quyền gọi endpoint không có nghĩa user được thao tác trên mọi ID mà request gửi lên.
+Endpoint permissions do not replace object-level authorization. Having permission to call an endpoint does not mean a user may operate on every ID supplied in a request.
 
-## Xác định phạm vi endpoint
+## Defining Endpoint Scope
 
-Matrix chỉ hữu ích khi danh sách operation đủ đầy đủ. Không chỉ lấy danh sách route từ frontend hoặc OpenAPI; cần tìm cả endpoint nội bộ, admin, webhook, GraphQL, gRPC, batch, scheduled job và worker.
+A matrix is only useful when the operation list is comprehensive. Do not pull routes solely from the frontend or OpenAPI; uncover internal endpoints, admin routes, webhooks, GraphQL, gRPC, batch processes, scheduled jobs, and workers.
 
-### Nguồn khám phá
+### Discovery Sources
 
-- OpenAPI/Swagger và API gateway route configuration.
-- Backend router/controller và middleware.
-- GraphQL schema, resolver và directive.
-- gRPC service/method definition.
-- Webhook receiver và callback handler.
-- Queue consumer và scheduled job.
-- Admin console, internal tool và support API.
-- Service-to-service client và integration.
-- Access log, trace và runtime route telemetry.
-- API version cũ hoặc endpoint đang trong quá trình deprecation.
+- OpenAPI/Swagger and API gateway route configurations.
+- Backend routers/controllers and middleware.
+- GraphQL schemas, resolvers, and directives.
+- gRPC service/method definitions.
+- Webhook receivers and callback handlers.
+- Queue consumers and scheduled jobs.
+- Admin consoles, internal tools, and support APIs.
+- Service-to-service clients and integrations.
+- Access logs, traces, and runtime route telemetry.
+- Legacy API versions or endpoints undergoing deprecation.
 
-### Chuẩn hóa endpoint identity
+### Normalizing Endpoint Identity
 
-Một row nên đại diện cho một operation cụ thể, thường là method + path + action. Nếu một route có nhiều action hoặc permission khác nhau theo payload, cần tách row hoặc ghi điều kiện rõ.
+Each row should represent a concrete operation, typically method + path + action. If one route supports multiple actions or differing permissions by payload, split into separate rows or specify explicit conditions.
 
-Ví dụ:
+Example:
 
-| Endpoint ID | Method | Path/operation | Action |
+| Endpoint ID | Method | Path/Operation | Action |
 |---|---|---|---|
-| API-001 | GET | /v1/tickets | List |
-| API-002 | GET | /v1/tickets/{ticketId} | Read |
-| API-003 | POST | /v1/tickets | Create |
-| API-004 | PATCH | /v1/tickets/{ticketId} | Update |
-| API-005 | POST | /v1/tickets/{ticketId}/assign | Assign |
-| API-006 | POST | /v1/tickets/export | Export |
+| API-001 | GET | `/v1/tickets` | List |
+| API-002 | GET | `/v1/tickets/{ticketId}` | Read |
+| API-003 | POST | `/v1/tickets` | Create |
+| API-004 | PATCH | `/v1/tickets/{ticketId}` | Update |
+| API-005 | POST | `/v1/tickets/{ticketId}/assign` | Assign |
+| API-006 | POST | `/v1/tickets/export` | Export |
 
-Không gộp GET và DELETE của cùng path vào một row nếu quyền khác nhau. Không gộp admin action với read operation chỉ vì cùng resource.
+Do not merge `GET` and `DELETE` on the same path into one row if permissions differ. Do not merge admin actions with read operations merely because they share a resource.
 
-## Xác định actor và role
+## Identifying Actors and Roles
 
-Actor là principal thực hiện request. Actor có thể là người dùng, nhân viên, admin, partner, service account, workload identity hoặc delegated actor.
+An actor is the principal executing a request. Actors may be users, employees, admins, partners, service accounts, workload identities, or delegated actors.
 
-Một ma trận có thể có các actor mẫu:
+Sample actors in a matrix might include:
 
-- Anonymous: chưa xác thực.
-- Customer User: người dùng thuộc tenant.
-- Tenant Admin: quản trị viên trong tenant của mình.
-- Support Agent: nhân viên hỗ trợ được phân công.
-- Support Manager: quản lý nhóm hỗ trợ.
-- Platform Admin: quản trị nền tảng với quyền đặc biệt.
-- Service Account: workload gọi API bằng identity riêng.
-- External Partner: đối tác có integration scope giới hạn.
+- Anonymous: unauthenticated.
+- Customer User: user belonging to a tenant.
+- Tenant Admin: administrator within their own tenant.
+- Support Agent: assigned support staff.
+- Support Manager: manager of a support team.
+- Platform Admin: platform administrator with special privileges.
+- Service Account: workload calling APIs with its own identity.
+- External Partner: partner with a scoped integration.
 
-Không giả định role đồng nghĩa permission. Role là cách gom quyền; permission và scope mới xác định action cụ thể. Một Support Agent có thể xem ticket được phân công nhưng không được export mọi ticket. Tenant Admin có thể quản lý user trong tenant nhưng không được truy cập tenant khác.
+Do not assume roles equal permissions. Roles group privileges; permissions and scopes dictate concrete actions. A Support Agent may view assigned tickets without being allowed to export all tickets. A Tenant Admin may manage users inside their tenant without accessing other tenants.
 
-### Ghi điều kiện actor
+### Recording Actor Conditions
 
-Với từng actor, ghi:
+For each actor, document:
 
-- Identity source và authentication strength.
+- Identity source and authentication strength.
 - Tenant/organization membership.
-- Role/permission được cấp.
-- Delegation và thời hạn.
-- Device/network condition nếu có.
-- Service identity và audience với workload.
-- Trạng thái active, suspended hoặc revoked.
+- Granted roles/permissions.
+- Delegation and expiration.
+- Device/network conditions, if any.
+- Service identity and audience for workloads.
+- Active, suspended, or revoked status.
 
-Không lấy role hoặc tenant từ request body làm nguồn sự thật. Backend cần xác minh actor context từ identity provider hoặc mapping server-side.
+Never trust roles or tenant IDs from the request body as the source of truth. The backend must verify actor context from the identity provider or server-side mappings.
 
-## Xác định resource, action và scope
+## Defining Resources, Actions, and Scopes
 
-Một endpoint authorization row cần chỉ ra resource mà actor tác động.
+Each endpoint authorization row must identify the resource the actor operates on.
 
-Resource có thể là:
+Resources may include:
 
-- Tenant, organization hoặc project.
-- Ticket, invoice, order, account hoặc document.
-- User, group, role hoặc permission.
-- File, object, report hoặc export job.
-- API key, webhook hoặc integration.
-- Database record hoặc business transaction.
+- Tenant, organization, or project.
+- Ticket, invoice, order, account, or document.
+- User, group, role, or permission.
+- File, object, report, or export job.
+- API key, webhook, or integration.
+- Database record or business transaction.
 
-### Scope phổ biến
+### Common Scopes
 
-- **Own:** actor là owner của resource.
-- **Assigned:** resource được phân công cho actor/team.
-- **Tenant:** resource thuộc tenant mà actor là thành viên.
-- **Organization:** resource nằm trong organization được quản lý.
-- **Project:** resource thuộc project được cấp quyền.
-- **Global:** quyền áp dụng trên toàn hệ thống, thường cần approval đặc biệt.
-- **Delegated:** actor hành động thay principal khác theo grant có giới hạn.
+- **Own:** actor owns the resource.
+- **Assigned:** resource is assigned to the actor/team.
+- **Tenant:** resource belongs to a tenant of which the actor is a member.
+- **Organization:** resource resides in a managed organization.
+- **Project:** resource belongs to an authorized project.
+- **Global:** privilege applies system-wide, usually requiring special approval.
+- **Delegated:** actor acts on behalf of another principal under a bounded grant.
 
-Scope cần được xác minh trên resource thực tế. Không dựa vào ID trong URL hoặc payload để kết luận ownership.
+Scope must be verified against the actual resource. Never rely on IDs in the URL or payload to infer ownership.
 
-## Cấu trúc endpoint authorization matrix
+## Endpoint Authorization Matrix Structure
 
-Một matrix đủ dùng nên có các cột sau:
+A practical matrix should include these columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| Endpoint ID | Định danh ổn định |
-| Method/operation | HTTP method, GraphQL operation hoặc RPC method |
-| Path | Route hoặc operation name |
-| Resource | Loại object bị truy cập |
+| Endpoint ID | Stable identifier |
+| Method/operation | HTTP method, GraphQL operation, or RPC method |
+| Path | Route or operation name |
+| Resource | Type of object accessed |
 | Action | Read, create, update, delete, approve, export, assign |
-| Actor | User, role, service identity hoặc partner |
-| Authentication | Required/optional và loại identity |
-| Permission | Permission/policy cần có |
-| Object scope | Own, assigned, tenant, project hoặc global |
-| Field scope | Field được đọc/sửa/ẩn |
+| Actor | User, role, service identity, or partner |
+| Authentication | Required/optional and identity type |
+| Permission | Required permission/policy |
+| Object scope | Own, assigned, tenant, project, or global |
+| Field scope | Fields readable/editable/hidden |
 | Conditions | State, purpose, approval, time, environment |
-| Expected decision | Allow, deny hoặc conditional |
-| Enforcement point | Gateway, service, policy engine, DB/RLS hoặc worker |
+| Expected decision | Allow, deny, or conditional |
+| Enforcement point | Gateway, service, policy engine, DB/RLS, or worker |
 | Negative cases | Cross-tenant, wrong owner, revoked role, invalid state |
-| Evidence | Policy, code, test, log hoặc config reference |
-| Owner/review | Team, reviewer và ngày xác minh |
+| Evidence | Policy, code, test, log, or config reference |
+| Owner/review | Team, reviewer, and verification date |
 
-Nếu bảng quá rộng, có thể tách actor matrix, field matrix và test matrix thành các sheet/tài liệu liên kết bằng Endpoint ID. Không bỏ mất quan hệ giữa endpoint, actor, resource và decision.
+If the table becomes too wide, split actor matrix, field matrix, and test matrix into linked sheets/documents keyed by Endpoint ID. Never sever the relationship among endpoint, actor, resource, and decision.
 
-## Quy ước quyết định
+## Decision Conventions
 
-Để tránh diễn giải khác nhau, thống nhất các giá trị:
+To avoid differing interpretations, standardize values:
 
-- **ALLOW:** actor được thực hiện action trên scope đã ghi.
-- **DENY:** actor không được thực hiện action.
-- **CONDITIONAL:** chỉ allow khi điều kiện cụ thể được thỏa mãn.
-- **N/A:** lớp quyền không áp dụng; phải ghi lý do.
-- **UNKNOWN:** chưa có evidence hoặc chưa xác định owner/policy.
+- **ALLOW:** actor is permitted to execute the action within the recorded scope.
+- **DENY:** actor is prohibited from executing the action.
+- **CONDITIONAL:** allowed only when specific conditions are satisfied.
+- **N/A:** authorization layer does not apply; rationale must be recorded.
+- **UNKNOWN:** lacking evidence or undefined owner/policy.
 
-Không dùng ô trống để thay cho DENY. Ô trống có thể bị hiểu là chưa review hoặc bị quên. UNKNOWN là một finding cần owner và thời hạn.
+Never leave a cell blank in place of `DENY`. Blank cells can be misread as unreviewed or overlooked. `UNKNOWN` is a finding requiring an owner and deadline.
 
-## Ví dụ matrix cho SaaS quản lý ticket
+## Example Matrix for a Ticketing SaaS
 
-Giả sử hệ thống có các actor: Customer User, Tenant Admin, Support Agent, Support Manager và Platform Admin. Resource chính là ticket trong tenant. Bảng dưới là ví dụ minh họa; policy thật cần theo nghiệp vụ và phân quyền đã được phê duyệt.
+Assume the system has actors: Customer User, Tenant Admin, Support Agent, Support Manager, and Platform Admin. The primary resource is a ticket inside a tenant. The table below is illustrative; real policies must follow approved business rules and access control models.
 
 | Endpoint | Customer User | Tenant Admin | Support Agent | Support Manager | Platform Admin |
 |---|---|---|---|---|---|
-| GET /v1/tickets | ALLOW: own/tenant policy | ALLOW: tenant | ALLOW: assigned scope | ALLOW: team scope | CONDITIONAL: audited support purpose |
-| GET /v1/tickets/{id} | ALLOW: own/tenant | ALLOW: tenant | ALLOW: assigned | ALLOW: team | CONDITIONAL: break-glass/audit |
-| POST /v1/tickets | ALLOW: own tenant | ALLOW: tenant | ALLOW: support intake | ALLOW: support intake | DENY by default |
-| PATCH /v1/tickets/{id} | CONDITIONAL: customer fields | CONDITIONAL: tenant fields | CONDITIONAL: support fields | CONDITIONAL: team fields | CONDITIONAL: audited |
-| POST /v1/tickets/{id}/assign | DENY | DENY | CONDITIONAL: within team | ALLOW: team | CONDITIONAL: audited |
-| DELETE /v1/tickets/{id} | DENY | CONDITIONAL: tenant policy | DENY | CONDITIONAL: approved workflow | CONDITIONAL: break-glass |
-| POST /v1/tickets/export | DENY | CONDITIONAL: tenant scope | CONDITIONAL: assigned scope | CONDITIONAL: team scope | CONDITIONAL: approved purpose |
-| GET /v1/admin/audit | DENY | CONDITIONAL: tenant audit | DENY | CONDITIONAL: team audit | ALLOW: platform audit |
+| `GET /v1/tickets` | ALLOW: own/tenant policy | ALLOW: tenant | ALLOW: assigned scope | ALLOW: team scope | CONDITIONAL: audited support purpose |
+| `GET /v1/tickets/{id}` | ALLOW: own/tenant | ALLOW: tenant | ALLOW: assigned | ALLOW: team | CONDITIONAL: break-glass/audit |
+| `POST /v1/tickets` | ALLOW: own tenant | ALLOW: tenant | ALLOW: support intake | ALLOW: support intake | DENY by default |
+| `PATCH /v1/tickets/{id}` | CONDITIONAL: customer fields | CONDITIONAL: tenant fields | CONDITIONAL: support fields | CONDITIONAL: team fields | CONDITIONAL: audited |
+| `POST /v1/tickets/{id}/assign` | DENY | DENY | CONDITIONAL: within team | ALLOW: team | CONDITIONAL: audited |
+| `DELETE /v1/tickets/{id}` | DENY | CONDITIONAL: tenant policy | DENY | CONDITIONAL: approved workflow | CONDITIONAL: break-glass |
+| `POST /v1/tickets/export` | DENY | CONDITIONAL: tenant scope | CONDITIONAL: assigned scope | CONDITIONAL: team scope | CONDITIONAL: approved purpose |
+| `GET /v1/admin/audit` | DENY | CONDITIONAL: tenant audit | DENY | CONDITIONAL: team audit | ALLOW: platform audit |
 
-Matrix này là quyết định ở cấp operation. Mỗi ALLOW hoặc CONDITIONAL vẫn cần object scope, field scope, state condition và test. Ví dụ, Customer User không được đọc ticket của người khác dù cùng tenant nếu policy chỉ cho phép own; Tenant Admin có thể xem theo tenant nhưng không được xem dữ liệu tenant khác.
+This matrix captures operation-level decisions. Every `ALLOW` or `CONDITIONAL` still requires object scope, field scope, state conditions, and tests. For instance, a Customer User must not read another user's ticket in the same tenant if policy restricts access to `own`; a Tenant Admin may view within their tenant but never across tenants.
 
-## Field-level authorization matrix
+## Field-Level Authorization Matrix
 
-Một endpoint update có thể được phép nhưng chỉ cho sửa một số field. Nên ghi field policy riêng:
+An update endpoint may be permitted yet restrict which fields can be modified. Record field policies separately:
 
 | Field | Customer User | Tenant Admin | Support Agent | Support Manager |
 |---|---|---|---|---|
-| subject | ALLOW: own ticket | ALLOW: tenant | ALLOW: assigned | ALLOW: team |
-| description | ALLOW: own ticket | ALLOW: tenant | ALLOW: assigned | ALLOW: team |
-| status | CONDITIONAL: reopen policy | CONDITIONAL: tenant workflow | CONDITIONAL: allowed transitions | CONDITIONAL: team workflow |
-| assigned_team_id | DENY | CONDITIONAL: tenant routing | DENY | CONDITIONAL: own team |
-| tenant_id | DENY | DENY | DENY | DENY |
-| internal_note | DENY | DENY | ALLOW: assigned | ALLOW: team |
-| priority | CONDITIONAL: request only | CONDITIONAL: tenant policy | CONDITIONAL: assigned | ALLOW: team |
-| approval_state | DENY | DENY | DENY | CONDITIONAL: separate approver |
+| `subject` | ALLOW: own ticket | ALLOW: tenant | ALLOW: assigned | ALLOW: team |
+| `description` | ALLOW: own ticket | ALLOW: tenant | ALLOW: assigned | ALLOW: team |
+| `status` | CONDITIONAL: reopen policy | CONDITIONAL: tenant workflow | CONDITIONAL: allowed transitions | CONDITIONAL: team workflow |
+| `assigned_team_id` | DENY | CONDITIONAL: tenant routing | DENY | CONDITIONAL: own team |
+| `tenant_id` | DENY | DENY | DENY | DENY |
+| `internal_note` | DENY | DENY | ALLOW: assigned | ALLOW: team |
+| `priority` | CONDITIONAL: request only | CONDITIONAL: tenant policy | CONDITIONAL: assigned | ALLOW: team |
+| `approval_state` | DENY | DENY | DENY | CONDITIONAL: separate approver |
 
-Không bind trực tiếp request payload vào database entity. Dùng DTO/allowlist field, kiểm tra quyền trên từng field và validate state transition. Field như tenant_id, owner_id, role, approval_state và audit metadata thường cần được server kiểm soát.
+Never bind request payloads directly to database entities. Use DTOs/field allowlists, enforce per-field authorization, and validate state transitions. Fields such as `tenant_id`, `owner_id`, `role`, `approval_state`, and audit metadata generally require strict server-side control.
 
-## Ví dụ endpoint record chi tiết
+## Detailed Endpoint Record Examples
 
 ### GET /v1/tickets/{ticketId}
 
-| Thuộc tính | Quyết định |
+| Attribute | Decision |
 |---|---|
 | Resource | Ticket |
 | Action | Read |
 | Authentication | Required |
-| Customer User | Allow nếu ticket thuộc user hoặc tenant theo policy |
-| Tenant Admin | Allow trong tenant đã xác minh |
-| Support Agent | Allow nếu được assign hoặc có grant hỗ trợ |
-| Support Manager | Allow trong team scope |
-| Platform Admin | Conditional với purpose, approval và audit |
+| Customer User | Allow if ticket belongs to user or tenant per policy |
+| Tenant Admin | Allow within verified tenant |
+| Support Agent | Allow if assigned or holding support grant |
+| Support Manager | Allow within team scope |
+| Platform Admin | Conditional with purpose, approval, and audit |
 | Object scope | Owner/tenant/assignment |
-| Field scope | Internal note và security metadata bị ẩn với customer |
-| Enforcement | Service policy và tenant-scoped query |
-| Negative tests | ID tenant khác, ticket không assign, user suspended, role revoked |
+| Field scope | Internal notes and security metadata hidden from customers |
+| Enforcement | Service policy and tenant-scoped query |
+| Negative tests | Cross-tenant ID, unassigned ticket, suspended user, revoked role |
 | Evidence | Policy version, test ID, audit reference |
 
 ### PATCH /v1/tickets/{ticketId}
 
-| Thuộc tính | Quyết định |
+| Attribute | Decision |
 |---|---|
 | Resource | Ticket |
 | Action | Update |
 | Authentication | Required |
-| Customer User | Chỉ field customer-editable và own scope |
-| Tenant Admin | Field tenant-admin được phép |
-| Support Agent | Field support được phép trên assigned ticket |
-| Support Manager | Field team scope và assignment theo policy |
-| Platform Admin | Conditional, không mặc định bypass workflow |
-| Object scope | Kiểm tra tenant/owner/assignment ở thời điểm update |
-| Field scope | Allowlist theo actor |
-| State condition | Validate transition và version |
-| Enforcement | Service policy, conditional update và transaction |
+| Customer User | Customer-editable fields and own scope only |
+| Tenant Admin | Permitted tenant-admin fields |
+| Support Agent | Permitted support fields on assigned tickets |
+| Support Manager | Team-scope and assignment fields per policy |
+| Platform Admin | Conditional, does not bypass workflow by default |
+| Object scope | Verify tenant/owner/assignment at update time |
+| Field scope | Allowlist per actor |
+| State condition | Validate transitions and version |
+| Enforcement | Service policy, conditional update, and transaction |
 | Negative tests | Mass assignment, cross-tenant, stale version, invalid state |
-| Evidence | Policy, code review, test và DB audit |
+| Evidence | Policy, code review, test, and DB audit |
 
-## Endpoint authorization matrix cho service identity
+## Endpoint Authorization Matrix for Service Identities
 
-Không chỉ người dùng mới cần matrix. Service account và workload identity thường có quyền rộng và hoạt động tự động.
+Humans are not the only principals needing a matrix. Service accounts and workload identities often hold broad privileges and run automatically.
 
-| Service identity | Operation | Resource scope | Decision | Điều kiện |
+| Service Identity | Operation | Resource Scope | Decision | Conditions |
 |---|---|---|---|---|
-| ticket-api | Read ticket | Tenant-scoped DB rows | ALLOW | User context và policy đã xác minh |
-| notification-worker | Read notification payload | Job được queue cấp | ALLOW | Message integrity và tenant binding |
-| notification-worker | Update ticket status | Ticket nghiệp vụ | DENY | Không thuộc trách nhiệm worker |
-| export-worker | Read export rows | Job scope và tenant | CONDITIONAL | Re-authorize, field filter và approval |
-| audit-collector | Read audit stream | Audit event stream | ALLOW | Read-only, retention policy |
-| ci-deployer | Deploy artifact | Approved environment | CONDITIONAL | Protected workflow, provenance và approval |
+| `ticket-api` | Read ticket | Tenant-scoped DB rows | ALLOW | Verified user context and policy |
+| `notification-worker` | Read notification payload | Queued job assignment | ALLOW | Message integrity and tenant binding |
+| `notification-worker` | Update ticket status | Business ticket | DENY | Outside worker responsibilities |
+| `export-worker` | Read export rows | Job scope and tenant | CONDITIONAL | Re-authorize, field filter, and approval |
+| `audit-collector` | Read audit stream | Audit event stream | ALLOW | Read-only, retention policy |
+| `ci-deployer` | Deploy artifact | Approved environment | CONDITIONAL | Protected workflow, provenance, and approval |
 
-Service identity không nên dùng chung token hoặc role chỉ vì các service cùng một team. Mỗi principal cần scope theo operation và resource.
+Service identities must not share tokens or roles simply because services belong to the same team. Every principal needs operation- and resource-level scoping.
 
-## Tìm khoảng trống trong matrix
+## Identifying Gaps in the Matrix
 
-Các dấu hiệu cần điều tra:
+Warning signs warranting investigation:
 
-- Endpoint không có row hoặc owner.
-- Method mới chưa được review.
-- Route public nhưng không ghi authentication requirement.
-- Chỉ có role-level decision, không có object scope.
-- Không có field-level rule cho update/export.
-- Một role được allow global nhưng không có lý do.
-- Service account dùng quyền admin rộng.
-- GraphQL resolver hoặc RPC method không có mapping.
-- Worker chạy job mà không re-authorize.
-- Webhook tin payload mà không xác minh sender.
-- Endpoint cũ vẫn reachable dù đã deprecate.
-- Matrix ghi ALLOW nhưng test hoặc code cho kết quả khác.
-- Matrix ghi DENY nhưng một alternate route vẫn thực hiện được action.
+- Endpoint missing a row or owner.
+- New method unreviewed.
+- Public route lacking documented authentication requirements.
+- Only role-level decisions present, missing object scope.
+- Missing field-level rules for updates/exports.
+- Role granted global allow without justification.
+- Service account holding broad admin permissions.
+- GraphQL resolver or RPC method lacking mapping.
+- Worker executing jobs without re-authorizing.
+- Webhook trusting payloads without verifying the sender.
+- Deprecated endpoint still reachable.
+- Matrix states `ALLOW` while tests or code behave differently.
+- Matrix states `DENY` while an alternate route still executes the action.
 
-### Tìm endpoint chưa được liệt kê
+### Finding Unlisted Endpoints
 
-Đối chiếu nhiều nguồn:
+Reconcile multiple sources:
 
-1. OpenAPI/gateway route.
-2. Backend router và controller.
-3. GraphQL schema/resolver và gRPC service.
-4. Webhook, queue consumer và scheduled job.
-5. Admin tool và internal API.
-6. Runtime access log và trace.
-7. API version cũ và deprecation record.
+1. OpenAPI/gateway routes.
+2. Backend routers and controllers.
+3. GraphQL schemas/resolvers and gRPC services.
+4. Webhooks, queue consumers, and scheduled jobs.
+5. Admin tools and internal APIs.
+6. Runtime access logs and traces.
+7. Legacy API versions and deprecation records.
 
-Sự khác nhau giữa các nguồn là finding cần giải thích. Runtime log có thể không thấy endpoint hiếm hoặc chỉ chạy trong incident; source code có thể chứa route chưa được deploy. Matrix cần ghi deployment scope và trạng thái.
+Discrepancies between sources are findings that require explanation. Runtime logs may miss rarely invoked or incident-only endpoints; source code may contain undeployed routes. The matrix should capture deployment scope and status.
 
-## Từ matrix sang test plan
+## From Matrix to Test Plan
 
-Mỗi row nên có positive và negative test. Negative test đặc biệt quan trọng vì authorization lỗi thường chỉ xuất hiện khi actor có quyền chung nhưng không có quyền trên resource cụ thể.
+Every row should have positive and negative tests. Negative tests are especially critical because authorization flaws often surface only when an actor holds general privileges but lacks rights to a specific resource.
 
-### Test dimensions
+### Test Dimensions
 
 - Authentication: anonymous, expired token, invalid issuer/audience.
-- Role: role đúng, role thiếu, role bị thu hồi.
+- Role: valid role, missing role, revoked role.
 - Object: own, assigned, other owner, missing resource.
 - Tenant: same tenant, other tenant, multi-tenant actor.
 - Action: read, create, update, delete, approve, export.
 - Field: allowed field, protected field, unknown field.
 - State: valid transition, invalid transition, stale version.
 - Context: purpose, approval, expiry, environment.
-- Method: GET, POST, PATCH, DELETE và method override.
-- Async: enqueue, worker execution, retry và revoked permission.
+- Method: `GET`, `POST`, `PATCH`, `DELETE`, and method overrides.
+- Async: enqueue, worker execution, retries, and revoked permissions.
 
-### Ma trận test minh họa
+### Illustrative Test Matrix
 
-| Test ID | Actor | Request | Điều kiện | Kết quả mong đợi |
+| Test ID | Actor | Request | Condition | Expected Result |
 |---|---|---|---|---|
 | AUTH-001 | Customer User | Read own ticket | Same tenant | ALLOW |
-| AUTH-002 | Customer User | Read ticket user khác | Same tenant | DENY nếu policy own-only |
-| AUTH-003 | Customer User | Read ticket tenant khác | Cross tenant | DENY, không lộ metadata |
+| AUTH-002 | Customer User | Read another user's ticket | Same tenant | DENY if policy is own-only |
+| AUTH-003 | Customer User | Read ticket in another tenant | Cross-tenant | DENY, leak no metadata |
 | AUTH-004 | Support Agent | Update assigned ticket | Allowed field | ALLOW |
-| AUTH-005 | Support Agent | Update unassigned ticket | Same team khác assignment | DENY |
-| AUTH-006 | Support Agent | Set tenant_id | Mass assignment | DENY |
-| AUTH-007 | Tenant Admin | Export tenant data | Approved scope | CONDITIONAL/ALLOW theo policy |
-| AUTH-008 | Service worker | Execute stale job | Actor grant revoked | Re-authorize và DENY |
+| AUTH-005 | Support Agent | Update unassigned ticket | Same team, different assignee | DENY |
+| AUTH-006 | Support Agent | Set `tenant_id` | Mass assignment | DENY |
+| AUTH-007 | Tenant Admin | Export tenant data | Approved scope | CONDITIONAL/ALLOW per policy |
+| AUTH-008 | Service worker | Execute stale job | Actor grant revoked | Re-authorize and DENY |
 | AUTH-009 | Anonymous | Call admin endpoint | No identity | DENY |
 | AUTH-010 | Platform Admin | Read sensitive audit | No purpose/approval | DENY |
 
-Response có thể che khác biệt giữa resource không tồn tại và resource ngoài quyền để tránh enumeration. Test cần xác minh cả response, side effect, audit và dữ liệu được đọc.
+Responses may mask differences between non-existent resources and unauthorized resources to prevent enumeration. Tests must verify responses, side effects, audits, and returned data.
 
-## Ví dụ OpenAPI và policy annotation
+## OpenAPI and Policy Annotation Example
 
-OpenAPI có thể mô tả authentication và permission ở mức operation. Tuy nhiên, object-level authorization thường cần policy ở service layer hoặc extension metadata được tổ chức định nghĩa.
+OpenAPI can describe operation-level authentication and permissions. However, object-level authorization typically requires service-layer policies or organization-defined extension metadata.
 
 ~~~yaml
 paths:
@@ -351,9 +351,9 @@ paths:
         fieldPolicy: ticket.update.v5
 ~~~
 
-Extension x-authorization là metadata minh họa, không phải OpenAPI authorization standard. Cần có công cụ validate hoặc mapping đến policy implementation; nếu chỉ thêm annotation mà runtime không enforce, matrix sẽ tạo cảm giác an toàn giả.
+The `x-authorization` extension is illustrative metadata, not an OpenAPI authorization standard. Tooling must validate or map it to policy enforcement; adding annotations without runtime enforcement creates a false sense of security.
 
-### Policy decision pseudocode
+### Policy Decision Pseudocode
 
 ~~~text
 authorize(actor, action, resource, context):
@@ -368,200 +368,200 @@ authorize(actor, action, resource, context):
     return ALLOW
 ~~~
 
-Pseudocode mô tả thứ tự kiểm tra khái quát. Policy thực tế cần xử lý deny precedence, delegation, separation of duties, time-bound grant, service identity và lỗi khi policy engine không khả dụng. Với dữ liệu nhạy cảm, không được mặc định allow khi không thể đánh giá policy.
+This pseudocode illustrates a general check sequence. Real policies must address deny precedence, delegation, separation of duties, time-bound grants, service identities, and failure modes when the policy engine is unavailable. For sensitive data, never fail open when policy evaluation fails.
 
-## Endpoint authorization matrix cho GraphQL và gRPC
+## Endpoint Authorization Matrix for GraphQL and gRPC
 
-GraphQL có một endpoint HTTP nhưng nhiều query, mutation, field và resolver. Matrix cần ghi operation và resource action, không chỉ ghi POST /graphql.
+GraphQL uses a single HTTP endpoint for many queries, mutations, fields, and resolvers. The matrix must list operations and resource actions, not merely `POST /graphql`.
 
-Với GraphQL:
+For GraphQL:
 
-- Liệt kê query, mutation, subscription và resolver nhạy cảm.
-- Xác minh object-level authorization tại resolver/service layer.
-- Kiểm tra nested field có thể truy cập resource khác không.
-- Kiểm soát introspection theo môi trường và policy.
-- Giới hạn query depth, complexity và batching.
-- Kiểm tra alias/batch có thể vượt rate hoặc authorization không.
+- List queries, mutations, subscriptions, and sensitive resolvers.
+- Verify object-level authorization at resolver/service layers.
+- Check whether nested fields can traverse to unauthorized resources.
+- Control introspection by environment and policy.
+- Bound query depth, complexity, and batching.
+- Check whether aliases/batching can bypass rate limits or authorization.
 
-Với gRPC:
+For gRPC:
 
-- Liệt kê service/method và message field.
-- Ghi identity/mTLS và authorization interceptor.
-- Xác minh resource scope trong service handler.
-- Kiểm tra streaming method, metadata và cancellation.
-- Ghi permission cho từng RPC method, không chỉ service-level role.
+- List services/methods and message fields.
+- Document identity/mTLS and authorization interceptors.
+- Verify resource scope inside service handlers.
+- Inspect streaming methods, metadata, and cancellation.
+- Record permissions per RPC method, not only service-level roles.
 
-## Webhook, queue và background job
+## Webhooks, Queues, and Background Jobs
 
-Một số operation không có HTTP endpoint do người dùng gọi trực tiếp nhưng vẫn là entry point của hệ thống.
+Some operations lack direct user-facing HTTP endpoints yet remain system entry points.
 
-### Webhook
+### Webhooks
 
-- Xác minh sender identity, signature, timestamp và replay.
-- Giới hạn event type và resource scope.
-- Không tin tenant/owner trong payload nếu chưa đối chiếu.
-- Ghi mapping webhook endpoint đến actor/partner và permission.
+- Verify sender identity, signature, timestamp, and replay protection.
+- Restrict event types and resource scopes.
+- Never trust tenant/owner fields in payloads without verification.
+- Map webhook endpoints to actors/partners and permissions.
 
-### Queue consumer
+### Queue Consumers
 
-- Xác minh producer/queue ACL.
-- Validate schema và message integrity.
-- Kiểm tra tenant binding và job owner.
-- Re-authorize khi thực thi nếu quyền hoặc resource state có thể thay đổi.
-- Dùng idempotency và audit per-item.
+- Verify producer/queue ACLs.
+- Validate schemas and message integrity.
+- Verify tenant binding and job owner.
+- Re-authorize at execution time if privileges or resource state may have changed.
+- Enforce idempotency and per-item auditing.
 
-### Scheduled job
+### Scheduled Jobs
 
-- Ghi service identity và trigger.
-- Xác định scope tài nguyên được xử lý.
-- Kiểm tra quyền đọc/ghi và mục đích.
-- Có owner, schedule, approval và run evidence.
+- Document service identity and trigger.
+- Define the resource scope processed.
+- Check read/write privileges and purpose.
+- Maintain owner, schedule, approval, and run evidence.
 
-## Thiết kế endpoint authorization inventory
+## Designing the Endpoint Authorization Inventory
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Endpoint ID | ID ổn định của operation |
-| API version | Version và deployment status |
-| Method/operation | HTTP, GraphQL, RPC, webhook hoặc job |
-| Path/name | Route hoặc operation name |
-| Resource/action | Object và action cụ thể |
+| Endpoint ID | Stable operation ID |
+| API version | Version and deployment status |
+| Method/operation | HTTP, GraphQL, RPC, webhook, or job |
+| Path/name | Route or operation name |
+| Resource/action | Specific object and action |
 | Actor types | Anonymous, user, admin, partner, service |
-| Authentication | Issuer, audience, session hoặc workload identity |
-| Permission | Role/permission/policy name và version |
+| Authentication | Issuer, audience, session, or workload identity |
+| Permission | Role/permission/policy name and version |
 | Object scope | Own, assigned, tenant, project, global |
-| Field scope | Allowlist/masking cho request và response |
+| Field scope | Allowlist/masking for requests and responses |
 | Conditions | State, purpose, approval, expiry, environment |
 | Enforcement | Gateway, service, policy engine, DB/RLS, worker |
-| Expected decision | Allow, deny, conditional hoặc unknown |
+| Expected decision | Allow, deny, conditional, or unknown |
 | Negative tests | BOLA, cross-tenant, stale grant, mass assignment |
-| Evidence | Code, config, test, audit và trace |
-| Owner | Team chịu trách nhiệm |
-| Review | Reviewer, last verified và next review |
+| Evidence | Code, config, test, audit, and trace |
+| Owner | Responsible team |
+| Review | Reviewer, last verified, and next review |
 
-Không đưa token hoặc dữ liệu nhạy cảm vào matrix. Dùng reference đến policy và evidence store có kiểm soát.
+Do not store tokens or sensitive data in the matrix. Use references to controlled policy and evidence stores.
 
-## Quy trình khám phá và lập Endpoint authorization matrix
+## Process for Discovering and Building an Endpoint Authorization Matrix
 
-### 1. Thu thập endpoint và operation
+### 1. Collect Endpoints and Operations
 
-Đối chiếu OpenAPI, router, GraphQL, gRPC, webhook, queue, job, admin tool và runtime log. Chuẩn hóa method/path/operation ID và version.
+Reconcile OpenAPI, routers, GraphQL, gRPC, webhooks, queues, jobs, admin tools, and runtime logs. Normalize method/path/operation IDs and versions.
 
-### 2. Xác định actor và authentication
+### 2. Identify Actors and Authentication
 
-Liệt kê user, role, partner, service identity và anonymous. Ghi issuer, audience, session, MFA hoặc workload identity.
+List users, roles, partners, service identities, and anonymous access. Record issuer, audience, session, MFA, or workload identity.
 
-### 3. Xác định resource và action
+### 3. Identify Resources and Actions
 
-Với từng operation, xác định resource bị đọc/sửa/xóa, action và data class. Tách operation nếu cùng route nhưng khác quyền.
+For each operation, identify the read/modified/deleted resource, action, and data class. Split operations if one route enforces differing permissions.
 
-### 4. Ghi object, field và contextual scope
+### 4. Record Object, Field, and Contextual Scopes
 
-Xác định own/assigned/tenant/project/global, field allowlist, state transition, approval, purpose và expiry.
+Determine own/assigned/tenant/project/global scopes, field allowlists, state transitions, approvals, purposes, and expirations.
 
-### 5. Xác minh enforcement point
+### 5. Verify Enforcement Points
 
-Đọc gateway/service/policy/DB/worker config. Xác định nơi kiểm tra thực tế và nơi chỉ có UI restriction hoặc metadata.
+Inspect gateway/service/policy/DB/worker configs. Distinguish actual enforcement points from UI-only restrictions or metadata.
 
-### 6. Ghi decision và test case
+### 6. Record Decisions and Test Cases
 
-Đánh dấu ALLOW, DENY, CONDITIONAL hoặc UNKNOWN. Tạo positive/negative test cho actor, object, tenant, field, state và async context.
+Mark `ALLOW`, `DENY`, `CONDITIONAL`, or `UNKNOWN`. Build positive/negative tests covering actor, object, tenant, field, state, and async contexts.
 
-### 7. Review gap và ưu tiên
+### 7. Review Gaps and Prioritize
 
-Tìm endpoint thiếu owner, object scope, field policy, test hoặc evidence. Ưu tiên admin, export, cross-tenant, batch và service identity.
+Spot endpoints missing owners, object scopes, field policies, tests, or evidence. Prioritize admin, export, cross-tenant, batch, and service identity operations.
 
-### 8. Duy trì matrix
+### 8. Maintain the Matrix
 
-Lưu version, evidence, owner và ngày review. Cập nhật khi thêm route, method, role, resource, field, worker hoặc policy.
+Store versions, evidence, owners, and review dates. Update whenever routes, methods, roles, resources, fields, workers, or policies change.
 
-## Ưu tiên rủi ro từ matrix
+## Prioritizing Risk from the Matrix
 
-| Mức | Dấu hiệu | Hành động |
+| Level | Indicators | Action |
 |---|---|---|
-| Khẩn cấp | Endpoint cho phép cross-tenant read/write, privilege escalation hoặc admin action không xác thực | Chặn/giới hạn operation theo incident process, điều tra side effect và sửa policy |
-| Cao | Thiếu object-level/field-level authorization, export rộng hoặc worker không re-authorize | Bổ sung enforcement, tenant scope, test và audit |
-| Trung bình | Matrix chưa đầy đủ, policy version không rõ hoặc test thiếu một số actor | Bổ sung owner/evidence và hoàn thiện test |
-| Thấp | Matrix đầy đủ, enforcement và negative tests được xác minh | Duy trì review theo change lifecycle |
+| Critical | Endpoint permits cross-tenant read/write, privilege escalation, or unauthenticated admin actions | Block/restrict operation per incident process, investigate side effects, fix policy |
+| High | Missing object-level/field-level authorization, broad exports, or workers lacking re-authorization | Add enforcement, tenant scoping, tests, and auditing |
+| Medium | Incomplete matrix, unclear policy version, or tests missing certain actors | Add owner/evidence and complete tests |
+| Low | Complete matrix, verified enforcement and negative tests | Maintain review per change lifecycle |
 
-Ưu tiên dựa trên data class, impact, exposure, actor privilege và khả năng khai thác. Một endpoint ít dùng nhưng có quyền export toàn tenant có thể quan trọng hơn endpoint public chỉ trả dữ liệu công khai.
+Prioritize based on data class, impact, exposure, actor privilege, and exploitability. A rarely used endpoint able to export an entire tenant may be more critical than a public endpoint serving public data.
 
-## Kiểm thử và xác minh sau khắc phục
+## Testing and Post-Remediation Verification
 
-Kiểm thử cần chứng minh matrix khớp với runtime:
+Testing must prove the matrix matches runtime behavior:
 
-- Mọi endpoint/operation trong scope có row và owner.
-- Method/path/operation ID khớp deployment thực tế.
-- Anonymous, user, admin, partner và service identity được phân biệt.
-- Authentication failure bị từ chối.
-- Object scope và tenant boundary được enforce tại backend.
-- Field allowlist ngăn mass assignment và data disclosure.
-- State transition và contextual approval được kiểm tra.
-- Cross-tenant và wrong-owner negative tests pass.
-- GraphQL resolver/gRPC method có policy riêng phù hợp.
-- Webhook/queue/worker xác minh sender, scope và replay.
-- Async job re-authorize khi cần.
-- Response không tiết lộ metadata ngoài quyền.
-- Audit có actor, action, resource, result và policy version.
-- Matrix và test được cập nhật theo API version.
+- Every in-scope endpoint/operation has a row and owner.
+- Method/path/operation IDs match actual deployments.
+- Anonymous, user, admin, partner, and service identities are distinguished.
+- Authentication failures are rejected.
+- Object scope and tenant boundaries are enforced on the backend.
+- Field allowlists prevent mass assignment and data disclosure.
+- State transitions and contextual approvals are checked.
+- Cross-tenant and wrong-owner negative tests pass.
+- GraphQL resolvers/gRPC methods enforce appropriate per-operation policies.
+- Webhooks/queues/workers verify senders, scopes, and replays.
+- Async jobs re-authorize when required.
+- Responses disclose no unauthorized metadata.
+- Audit logs record actor, action, resource, result, and policy version.
+- Matrix and tests stay aligned with API versions.
 
-Dùng tenant giả lập, actor thử nghiệm và dữ liệu tổng hợp. Không thử truy cập dữ liệu khách hàng hoặc thực hiện action destructive trên production ngoài phạm vi được phê duyệt.
+Use simulated tenants, test actors, and synthetic data. Never attempt to access customer data or execute destructive actions in production outside approved scope.
 
-## Duy trì endpoint authorization matrix theo vòng đời
+## Maintaining the Endpoint Authorization Matrix Across the Lifecycle
 
-Review lại khi:
+Re-review when:
 
-- Thêm endpoint, method, GraphQL operation hoặc RPC method.
-- Thêm field vào request/response.
-- Thay role, permission, delegation hoặc identity provider.
-- Thay tenant/ownership model hoặc resource relationship.
-- Thêm export, batch, admin hoặc support action.
-- Chuyển xử lý sang queue/worker.
-- Thay policy engine, gateway, database RLS hoặc service mesh.
-- Thay API version, route alias hoặc deprecation.
-- Có BOLA, IDOR, privilege escalation hoặc data leak finding.
+- Adding endpoints, methods, GraphQL operations, or RPC methods.
+- Adding fields to requests/responses.
+- Changing roles, permissions, delegation, or identity providers.
+- Changing tenant/ownership models or resource relationships.
+- Adding export, batch, admin, or support actions.
+- Offloading processing to queues/workers.
+- Changing policy engines, gateways, database RLS, or service meshes.
+- Changing API versions, route aliases, or deprecations.
+- Discovering BOLA, IDOR, privilege escalation, or data leak findings.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ endpoint có owner và policy version.
-- Tỷ lệ operation có object-level authorization.
-- Tỷ lệ update có field-level policy.
-- Số endpoint UNKNOWN hoặc không có test.
-- Số cross-tenant finding và thời gian khắc phục.
-- Tỷ lệ service identity có scope được review.
-- Tỷ lệ matrix được cập nhật sau API change.
-- Số route cũ còn reachable sau deprecation.
+- Percentage of endpoints with owners and policy versions.
+- Percentage of operations with object-level authorization.
+- Percentage of updates with field-level policies.
+- Count of `UNKNOWN` endpoints or endpoints lacking tests.
+- Count of cross-tenant findings and remediation times.
+- Percentage of service identities with reviewed scopes.
+- Percentage of matrices updated following API changes.
+- Count of legacy routes still reachable post-deprecation.
 
-Không đo chất lượng chỉ bằng số row. Matrix phải phản ánh operation thực tế, scope, enforcement và evidence có thể xác minh.
+Do not measure quality solely by row count. The matrix must reflect actual operations, scopes, enforcement, and verifiable evidence.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-- **Đã đăng nhập là được gọi mọi endpoint.** Authentication không thay thế authorization.
-- **Role ở gateway là đủ.** Backend vẫn cần kiểm tra object, field và state.
-- **Ẩn nút trên UI là bảo vệ endpoint.** Attacker có thể gọi API trực tiếp.
-- **Một route chỉ cần một permission.** Method/action và resource scope có thể khác nhau.
-- **Tenant ID trong URL xác định quyền.** Backend phải xác minh membership và resource tenant.
-- **Admin có thể bypass mọi policy.** Admin action vẫn cần purpose, approval, audit và separation of duties.
-- **Service account là nội bộ nên tin cậy.** Workload identity cần scope và authorization riêng.
-- **GraphQL chỉ có một endpoint nên matrix chỉ cần một row.** Query, mutation, resolver và field có thể có quyền khác nhau.
-- **Queue không phải endpoint nên không cần authorization.** Producer, consumer và job đều là trust boundary.
-- **Matrix ghi ALLOW là đã enforce.** Cần code/config/runtime evidence và negative test.
-- **Không có test failure nghĩa là policy đúng.** Test có thể thiếu actor, object hoặc tenant scenario.
-- **Matrix không cần cập nhật sau release.** API, role và resource thay đổi theo vòng đời.
+- **Being logged in grants access to every endpoint.** Authentication does not replace authorization.
+- **Role checks at the gateway suffice.** Backends must still enforce object, field, and state checks.
+- **Hiding a UI button protects the endpoint.** Attackers can invoke APIs directly.
+- **One route needs only one permission.** Methods/actions and resource scopes may differ.
+- **Tenant ID in the URL determines authorization.** Backends must verify membership and resource tenant.
+- **Admins can bypass every policy.** Admin actions still require purpose, approval, auditing, and separation of duties.
+- **Service accounts are internal and therefore trusted.** Workload identities require dedicated scopes and authorization.
+- **GraphQL has one endpoint so the matrix needs one row.** Queries, mutations, resolvers, and fields can have distinct permissions.
+- **Queues are not endpoints so they need no authorization.** Producers, consumers, and jobs all constitute trust boundaries.
+- **Writing ALLOW in the matrix means it is enforced.** Code/config/runtime evidence and negative tests are required.
+- **Zero test failures means the policy is right.** Tests may omit actor, object, or tenant scenarios.
+- **The matrix does not need updates after release.** APIs, roles, and resources evolve throughout the lifecycle.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Endpoint authorization matrix cần những cột nào?
-2. Phân biệt authentication, endpoint, object và field authorization.
-3. Vì sao mỗi HTTP method cần được đánh giá riêng?
-4. Làm thế nào xác định tenant/owner scope từ nguồn tin cậy?
-5. Vì sao cần matrix riêng cho service identity?
-6. GraphQL và gRPC cần được phân rã thành operation nào?
-7. Những negative test nào phát hiện BOLA và cross-tenant access?
-8. Làm thế nào phát hiện endpoint chưa được liệt kê?
-9. Matrix cần evidence gì để chứng minh policy được enforce?
-10. Những thay đổi nào kích hoạt review lại matrix?
+1. Which columns should an endpoint authorization matrix contain?
+2. Distinguish authentication, endpoint, object, and field authorization.
+3. Why must every HTTP method be evaluated separately?
+4. How do you determine tenant/owner scope from a trusted source?
+5. Why is a separate matrix needed for service identities?
+6. Into which operations must GraphQL and gRPC be decomposed?
+7. Which negative tests detect BOLA and cross-tenant access?
+8. How do you uncover unlisted endpoints?
+9. What evidence does the matrix need to prove policy enforcement?
+10. Which changes trigger a re-review of the matrix?
 
-## Kết luận
+## Conclusion
 
-Endpoint authorization matrix biến quyền truy cập thành bản đồ có thể review và kiểm thử theo operation, actor, resource, action, scope và điều kiện. Matrix tốt bao phủ HTTP, GraphQL, gRPC, webhook, queue và worker; phân biệt authentication với object/field authorization; ghi rõ enforcement point, expected decision, negative test, evidence và owner. Khi đối chiếu matrix với code, cấu hình và runtime sau mỗi thay đổi, tổ chức có thể phát hiện endpoint thiếu kiểm soát, giảm BOLA/cross-tenant risk và duy trì quyền nhất quán theo vòng đời API.
+An endpoint authorization matrix turns access permissions into a reviewable, testable map organized by operation, actor, resource, action, scope, and conditions. An effective matrix covers HTTP, GraphQL, gRPC, webhooks, queues, and workers; distinguishes authentication from object/field authorization; and documents enforcement points, expected decisions, negative tests, evidence, and owners. By reconciling the matrix with code, configuration, and runtime after every change, organizations can catch unprotected endpoints, reduce BOLA/cross-tenant risks, and maintain consistent permissions across the API lifecycle.

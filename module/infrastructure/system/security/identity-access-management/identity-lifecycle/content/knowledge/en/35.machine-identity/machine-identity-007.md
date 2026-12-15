@@ -1,105 +1,105 @@
-# Certificate revocation trong quản lý vòng đời machine identity và IAM
+# Certificate Revocation in Machine Identity Lifecycle Management and IAM
 
-## 1. Certificate revocation là gì?
+## 1. What Is Certificate Revocation?
 
-**Certificate revocation (thu hồi chứng thư số)** là hành động tuyên bố một chứng thư số **không còn được tin cậy trước thời điểm hết hạn ghi trên chứng thư**, thường do khóa riêng bị lộ, danh tính hoặc quan hệ không còn hợp lệ, workload bị ngừng vận hành hay một sự cố hạ tầng khóa công khai (PKI).
+**Certificate revocation** is the act of declaring that a digital certificate **must no longer be trusted before the expiration timestamp written on the certificate**, typically because its private key was compromised, the identity or relationship is no longer valid, the workload was decommissioned, or a Public Key Infrastructure (PKI) incident occurred.
 
-Trong quản lý **Machine Identity**, chứng thư X.509 thường được dùng để xác thực **máy chủ, ứng dụng, service, workload, thiết bị, kết nối mTLS** và đôi khi làm cơ sở cho nhận dạng máy khi gọi API. Thu hồi giúp bên kiểm tra chứng thư (*relying party*) biết rằng một chứng thư vốn còn trong khoảng `notBefore–notAfter` **không nên tiếp tục được chấp nhận**.
+In **Machine Identity** management, X.509 certificates commonly authenticate **servers, applications, services, workloads, devices, and mTLS connections**, and sometimes serve as the basis for identifying machines calling APIs. Revocation informs certificate verifiers (*relying parties*) that a certificate still within its `notBefore–notAfter` window **should no longer be accepted**.
 
-Ví dụ: service `payment-worker` dùng một chứng thư client mTLS còn hạn hai tháng để gọi API thanh toán. Khi private key bị lộ trong log, đội bảo mật yêu cầu CA thu hồi chứng thư. Nhưng công việc chưa hoàn thành nếu API đích **không kiểm tra CRL/OCSP**, đang cache trạng thái cũ hoặc giữ kết nối TLS đã xác thực trước lúc thu hồi.
+For example: service `payment-worker` uses an mTLS client certificate with two months remaining validity to call a payment API. When the private key leaks into logs, Security requests the CA to revoke the certificate. Yet the job is unfinished if the target API **does not check CRL/OCSP**, caches stale status, or keeps TLS connections open that were authenticated prior to revocation.
 
-**Điểm cốt lõi:**
+**Core takeaways:**
 
-- **Certificate issued:** CA đã ký chứng thư.
-- **Certificate valid by time:** chứng thư đang ở trong khoảng thời gian hiệu lực.
-- **Certificate revoked:** CA hoặc cơ chế tin cậy liên quan đã ghi nhận quyết định thu hồi.
-- **Revocation published:** thông tin đã có thể được relying party truy xuất.
-- **Revocation enforced:** hệ thống đích thực sự từ chối chứng thư đã bị thu hồi.
-- **Access terminated:** các phiên, token và quyền có liên quan đã được xử lý theo phạm vi.
+- **Certificate issued:** the CA signed the certificate.
+- **Certificate valid by time:** the certificate sits within its validity interval.
+- **Certificate revoked:** the CA or relevant trust authority recorded the revocation decision.
+- **Revocation published:** status data is retrievable by relying parties.
+- **Revocation enforced:** target systems actively reject the revoked certificate.
+- **Access terminated:** associated sessions, tokens, and permissions are handled within scope.
 
-Không được đồng nhất các trạng thái trên thành một nút `REVOKED` duy nhất.
+Never collapse these distinct states into a single `REVOKED` flag.
 
-### 1.1. Vì sao chủ đề gắn với IAM lifecycle?
+### 1.1. Why Does This Topic Tie Into the IAM Lifecycle?
 
-Với mô hình **Joiner–Mover–Leaver (JML)**, một chứng thư có thể thuộc workload do nhân viên quản trị, thiết bị do người dùng sở hữu hoặc service account do nhóm kỹ thuật vận hành. Khi chủ thể, owner, nhiệm vụ hoặc mức tin cậy thay đổi, quyền sử dụng chứng thư và **quyền truy cập hiệu lực ở đích** phải được đánh giá lại.
+Under **Joiner–Mover–Leaver (JML)**, a certificate may belong to an employee-managed workload, a user-assigned device, or a technical team's service account. When subjects, owners, duties, or trust levels change, certificate usage rights and **effective target access** must be re-evaluated.
 
-Đây là phần kết nối **PKI, machine identity, IdP, IAM/IGA, PAM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư**.
+This bridges **PKI, machine identity, IdP, IAM/IGA, PAM, RBAC/ABAC, service accounts, auditing, and reducing residual access**.
 
-## 2. Chứng thư số, khóa riêng và danh tính máy
+## 2. Digital Certificates, Private Keys, and Machine Identity
 
-Một chứng thư X.509 thường chứa:
+An X.509 certificate typically contains:
 
-| Thành phần | Vai trò | Ý nghĩa với revocation |
+| Component | Role | Significance for Revocation |
 |---|---|---|
-| **Subject/SAN** | Thông tin định danh được CA xác nhận theo policy | Chứng thư có thể không còn đại diện cho workload hợp lệ |
-| **Public key** | Khóa công khai gắn với chứng thư | Nếu private key tương ứng bị lộ, phải xử lý |
-| **Issuer** | CA đã ký chứng thư | Xác định authority và phạm vi serial |
-| **Serial number** | Số sê-ri duy nhất trong phạm vi issuer | Khóa định vị chứng thư khi thu hồi |
-| **notBefore/notAfter** | Khoảng thời gian hiệu lực | Thu hồi xảy ra trước hết hạn |
-| **Key Usage/EKU** | Mục đích sử dụng khóa/chứng thư | Relying party phải kiểm tra đúng mục đích |
-| **Authority Key Identifier** | Hỗ trợ xác định khóa của issuer | Tránh nhầm issuer khi chain phức tạp |
-| **CRL Distribution Points** | Vị trí phân phối CRL nếu có | Nguồn tìm danh sách thu hồi |
-| **Authority Information Access (AIA)** | Có thể mô tả OCSP/CA issuer access | Hỗ trợ truy vấn trạng thái |
-| **Signature** | Chữ ký issuer bảo vệ dữ liệu chứng thư | Không tự chứng minh chứng thư chưa bị thu hồi |
+| **Subject/SAN** | Identifying data attested by the CA per policy | The certificate may no longer represent a valid workload |
+| **Public key** | Public key bound to the certificate | If the matching private key leaks, remediation is required |
+| **Issuer** | CA that signed the certificate | Determines authority and serial scope |
+| **Serial number** | Unique serial within the issuer's scope | Primary lookup key during revocation |
+| **`notBefore`/`notAfter`** | Time validity window | Revocation happens prior to expiration |
+| **Key Usage/EKU** | Intended cryptographic/application uses | Relying parties must check intended purpose |
+| **Authority Key Identifier** | Identifies the issuer's signing key | Prevents issuer confusion across complex chains |
+| **CRL Distribution Points** | CRL fetch location if included | Where to look up revocation lists |
+| **Authority Information Access (AIA)** | May specify OCSP/CA issuer access | Aids live status queries |
+| **Signature** | Issuer signature protecting certificate data | Does not prove the certificate is unrevoked |
 
-**Private key không nằm bên trong chứng thư công khai.** Nó được tạo và bảo vệ ở nơi quản lý khóa: ứng dụng, secret manager, KMS/HSM, TPM hoặc cơ chế khác.
+**The private key is not stored inside the public certificate.** It is generated and protected in key management systems: applications, secrets managers, KMS/HSM, TPM, or similar mechanisms.
 
-### 2.1. Danh tính máy không phải một file PEM
+### 2.1. Machine Identity Is Not a PEM File
 
-Một machine identity có thể là:
+A machine identity may be:
 
 - Workload `svc-payment-worker`.
-- Certificate subject/SAN có chứa định danh service.
-- SPIFFE ID gắn với workload.
-- Thiết bị có hardware-bound identity.
-- Service account trong cloud hoặc cluster.
-- Thông tin đăng ký ở service catalog/CMDB.
+- A certificate Subject/SAN carrying a service identifier.
+- A SPIFFE ID bound to a workload.
+- A device with a hardware-bound identity.
+- A cloud or cluster service account.
+- A registration entry in a service catalog/CMDB.
 
-Một danh tính có thể trải qua **nhiều phiên bản chứng thư**. Đổi certificate không đồng nghĩa phải đổi identity ID hoặc quyền nghiệp vụ; ngược lại, **thu hồi một certificate** không tự xóa tất cả credential khác của cùng identity.
+One identity can span **multiple certificate versions**. Changing certificates does not automatically require changing the identity ID or business permissions; conversely, **revoking one certificate** does not automatically delete all other credentials belonging to that identity.
 
-## 3. Thu hồi khác hết hạn, thay khóa và xóa chứng thư
+## 3. Revocation vs. Expiration, Key Rotation, and Deleting Certificates
 
-| Khái niệm | Hành động | Relying party biết bằng cách nào? |
+| Concept | Action | How Relying Parties Know |
 |---|---|---|
-| **Expiration** | Chứng thư qua `notAfter` | Kiểm tra thời gian hiệu lực |
-| **Revocation** | Hủy tin cậy trước `notAfter` | CRL/OCSP hoặc cơ chế tương đương được cấu hình |
-| **Certificate renewal** | Cấp chứng thư mới, có thể dùng cùng hay khóa mới tùy policy | Bên đích kiểm tra cert mới; cert cũ vẫn có trạng thái riêng |
-| **Key rotation/rekey** | Thay private/public key | Cấp chứng thư mới gắn khóa mới |
-| **Service disable** | Ngừng workload/identity ở control plane | Policy/issuer/target phải thực thi |
-| **Trust-store change** | Thay các CA/trust anchor được tin | Relying party cập nhật trust config |
-| **File deletion** | Xóa file cert/private key trên một máy | Không chứng minh bản sao khác đã mất |
-| **Session termination** | Đóng kết nối đã xác thực | Endpoint, gateway, broker cần thực hiện |
-| **Permission revoke** | Gỡ RBAC/ABAC/entitlement | Backend kiểm tra quyền; cert có thể vẫn hợp lệ cho mục đích khác |
+| **Expiration** | Certificate passes `notAfter` | Checking time validity |
+| **Revocation** | Revoking trust prior to `notAfter` | Configured CRL/OCSP or equivalent mechanism |
+| **Certificate renewal** | Issuing a new cert, same or new key per policy | Target validates new cert; old cert retains its own state |
+| **Key rotation/rekey** | Replacing private/public keys | Issuing new certificate bound to the new key |
+| **Service disable** | Stopping workload/identity in control plane | Policy/issuer/target must enforce |
+| **Trust-store change** | Updating trusted CAs/trust anchors | Relying parties update trust config |
+| **File deletion** | Deleting cert/private key files on one machine | Does not prove other copies are gone |
+| **Session termination** | Closing already-authenticated connections | Endpoints, gateways, brokers must execute |
+| **Permission revoke** | Removing RBAC/ABAC/entitlements | Backend enforces permissions; cert may remain valid for other purposes |
 
-**Cấp cert mới không tự thu hồi cert cũ.** Nếu cert cũ bị lộ, phải phát hành và **thực thi thu hồi** theo cơ chế được hỗ trợ. Nếu cần làm mất hiệu lực khẩn cấp ngay mà relying party không kiểm tra revocation, phải có **lớp chặn bổ sung** tại gateway/API/mesh hoặc chính sách trust phù hợp.
+**Issuing a new certificate does not automatically revoke the old certificate.** If the old cert leaked, you must reissue and **enforce revocation** via supported mechanisms. When urgent immediate cutoff is needed and relying parties do not check revocation, apply an **additional blocking layer** at gateways/APIs/meshes or trust policies.
 
-## 4. Những trường hợp phải cân nhắc revocation
+## 4. Scenarios Requiring Revocation
 
-Các lý do thường gặp:
+Common reasons include:
 
-1. **Private key compromise:** khóa riêng bị lộ/đánh cắp.
-2. **Machine or workload compromise:** host, container, runner hoặc thiết bị bị chiếm quyền.
-3. **Service decommission:** workload ngừng hoạt động vĩnh viễn.
-4. **Ownership/affiliation change:** chủ thể hoặc tổ chức được chứng nhận thay đổi, không còn căn cứ.
-5. **Incorrect issuance:** cấp sai subject, SAN, EKU hoặc đối tượng.
-6. **Certificate superseded:** chứng thư cũ được thay bằng chứng thư khác theo policy.
-7. **CA compromise:** khóa CA hoặc quy trình phát hành của CA có vấn đề.
-8. **Violation of trust policy:** chứng thư được cấp hoặc sử dụng trái quy định.
-9. **Emergency containment:** cần ngăn một đường xác thực máy đang bị khai thác.
-10. **Device retirement/loss:** thiết bị có chứng thư bị thất lạc hoặc loại bỏ.
+1. **Private key compromise:** private key leaked or stolen.
+2. **Machine or workload compromise:** host, container, runner, or device hijacked.
+3. **Service decommission:** workload permanently retired.
+4. **Ownership/affiliation change:** certified subject or organizational link changed and no longer justified.
+5. **Incorrect issuance:** wrong subject, SAN, EKU, or target issued.
+6. **Certificate superseded:** old cert replaced per policy.
+7. **CA compromise:** CA key or issuance pipeline compromised.
+8. **Violation of trust policy:** certificate issued or used contrary to rules.
+9. **Emergency containment:** must block an exploited machine authentication path.
+10. **Device retirement/loss:** device holding certificate lost or disposed of.
 
-### 4.1. Không dùng revocation làm công cụ duy nhất
+### 4.1. Never Use Revocation as the Sole Tool
 
-Khi workload bị xâm nhập, việc revoke certificate chỉ xử lý **một credential**. Attacker có thể còn **API key, OAuth token, PAT, SSH key, session, role hoặc credential ở vault**. Incident response phải kiểm kê mọi đường truy cập liên quan.
+When a workload is compromised, revoking a certificate addresses only **one credential**. The attacker may still hold **API keys, OAuth tokens, PATs, SSH keys, sessions, roles, or vault credentials**. Incident response must inventory all related access paths.
 
-### 4.2. Phân loại nguyên nhân giúp lựa chọn biện pháp
+### 4.2. Classifying Causes Helps Pick the Right Action
 
-- Khóa riêng **có thể đã lộ**: coi key cũ là không đáng tin, phát key mới và không tái sử dụng.
-- Service **chuyển owner** nhưng workload vẫn hợp lệ: có thể cần **bàn giao owner và review quyền**, không nhất thiết revoke tất cả cert đang chạy.
-- Service **decommission**: revoke cert và gỡ role/trust/credential khác, xác minh quyền ở target.
-- **CA bị chiếm**: thu hồi riêng leaf cert có thể chưa đủ; cần chiến lược thay trust anchor/issuing CA.
+- Private key **possibly leaked**: treat old key as untrusted, issue a new key, never reuse.
+- Service **transfers owner** while workload stays valid: may require **owner handover and permission review**, not necessarily revoking all running certs.
+- Service **decommissioned**: revoke certs and remove other roles/trust/credentials; verify at targets.
+- **CA compromised**: revoking individual leaf certs is insufficient; execute trust-anchor/issuing-CA replacement strategy.
 
-## 5. Kiến trúc PKI và luồng tin cậy
+## 5. PKI Architecture and Trust Flow
 
 ```mermaid
 flowchart TD
@@ -120,18 +120,18 @@ flowchart TD
     RP --> AUD
 ```
 
-### 5.1. Ai quyết định thu hồi, ai thực thi?
+### 5.1. Who Decides Revocation, and Who Enforces It?
 
-- **CA/PKI operator:** ghi nhận trạng thái certificate, ký/phân phối CRL hoặc trả OCSP theo policy.
-- **Certificate owner/service owner:** phát hiện lý do và yêu cầu thu hồi hợp lệ.
-- **IAM/IGA:** kiểm tra quan hệ, quyền và nhiệm vụ JML.
-- **Relying party:** **thực hiện** kiểm tra certificate status và từ chối khi phù hợp.
-- **Gateway/mesh/API:** có thể bổ sung denylist, chặn principal hoặc kết thúc phiên.
-- **Reconciliation/Audit:** chứng minh trạng thái ở CA **và** đích đã hội tụ.
+- **CA/PKI operator:** records certificate status and signs/publishes CRLs or serves OCSP per policy.
+- **Certificate/service owner:** identifies causes and submits valid revocation requests.
+- **IAM/IGA:** checks relationships, permissions, and JML duties.
+- **Relying party:** **performs** certificate status checks and rejects where appropriate.
+- **Gateway/mesh/API:** can add denylists, block principals, or terminate sessions.
+- **Reconciliation/Audit:** proves CA **and** target states have converged.
 
-**CA ký CRL không tự “đẩy lệnh ngắt” tới mọi client/server trên mạng.** Relying party cần cơ chế cập nhật và kiểm tra.
+**CA signing a CRL does not automatically push a disconnect signal to every client/server on the network.** Relying parties need mechanisms to refresh and enforce status.
 
-## 6. Mô hình trạng thái vòng đời certificate
+## 6. Certificate Lifecycle State Model
 
 ```mermaid
 stateDiagram-v2
@@ -152,93 +152,93 @@ stateDiagram-v2
     RETIRED --> [*]
 ```
 
-**Đây là mô hình quản trị**, không phải trạng thái chuẩn của mọi CA. Một số PKI có thể công bố trạng thái ngay; có nơi dùng chứng thư ngắn hạn không phát CRL cho từng leaf.
+**This is a governance model**, not a universal CA state schema. Some PKIs publish status instantaneously; others issue short-lived certificates without per-leaf CRLs.
 
-### 6.1. Không được nhảy trạng thái thiếu bằng chứng
+### 6.1. Never Skip States Without Evidence
 
-- `REVOKE_REQUESTED`: chỉ có ticket/API call.
-- `CA_REVOKED`: CA xác nhận cert bị thu hồi theo record.
-- `STATUS_PUBLISHED`: revocation data được phát hành và kiểm tra integrity/freshness.
-- `ENFORCEMENT_PENDING`: một số relying party chưa cập nhật.
-- `REVOKED_VERIFIED`: target đã từ chối cert cũ theo phạm vi kiểm thử, các phiên cần xử lý được xét riêng.
+- `REVOKE_REQUESTED`: ticket/API call exists only.
+- `CA_REVOKED`: CA confirmed the cert is marked revoked in records.
+- `STATUS_PUBLISHED`: revocation data published and checked for integrity/freshness.
+- `ENFORCEMENT_PENDING`: some relying parties have not updated yet.
+- `REVOKED_VERIFIED`: targets rejected the old cert within test scope, and live sessions were handled separately.
 
-Một sự cố có thể vẫn **UNVERIFIED** nếu thiết bị ngoại tuyến hoặc một API legacy không hỗ trợ kiểm tra revocation.
+An incident may remain **`UNVERIFIED`** if a device is offline or a legacy API does not support revocation checks.
 
-## 7. Certificate Revocation List (CRL) là gì?
+## 7. What Is a Certificate Revocation List (CRL)?
 
-**Certificate Revocation List (CRL)** là danh sách do CA phát hành và ký, chứa các serial của chứng thư đã bị thu hồi trong phạm vi issuer cùng thông tin thời điểm/lý do theo định dạng được hỗ trợ.
+A **Certificate Revocation List (CRL)** is a CA-issued, signed list containing serial numbers of revoked certificates within an issuer's scope alongside timestamps and optional reasons in supported formats.
 
-Một relying party khi xác minh chứng thư có thể:
+When verifying a certificate, a relying party can:
 
-1. Xây dựng và kiểm tra chain tới trust anchor.
-2. Xác định CA/issuer của cert.
-3. Tìm nguồn CRL được cấu hình/được công bố.
-4. **Xác minh chữ ký CRL**, issuer, scope và tính mới của CRL.
-5. Kiểm tra serial của cert cần xác minh.
-6. Kết hợp trạng thái thu hồi với các kiểm tra SAN/EKU/time/policy.
-7. Trả kết quả cho thành phần thực thi.
+1. Build and validate the chain up to a trust anchor.
+2. Identify the cert's CA/issuer.
+3. Locate configured/published CRL sources.
+4. **Verify CRL signature**, issuer, scope, and freshness.
+5. Check the serial number of the certificate being verified.
+6. Combine revocation status with SAN/EKU/time/policy checks.
+7. Return the result to the enforcement component.
 
-### 7.1. Thành phần CRL quan trọng
+### 7.1. Key CRL Components
 
-| Trường/khái niệm | Ý nghĩa |
+| Field/Concept | Meaning |
 |---|---|
-| **CRL issuer** | Chủ thể phát hành danh sách |
-| **thisUpdate** | Thời điểm thông tin CRL có hiệu lực/được tạo |
-| **nextUpdate** | Thời điểm dự kiến cần cập nhật theo CRL |
-| **Revoked certificate serials** | Các chứng thư bị liệt kê |
-| **revocationDate** | Thời điểm revocation được ghi nhận |
-| **reasonCode** | Lý do thu hồi nếu có |
-| **CRL signature** | Bảo vệ integrity của danh sách |
-| **CRL Number** | Hỗ trợ phiên bản hóa danh sách |
-| **Issuing Distribution Point** | Có thể giới hạn phạm vi CRL |
-| **Delta CRL indicator** | Dấu hiệu CRL delta nếu dùng |
+| **CRL issuer** | Authority issuing the list |
+| **`thisUpdate`** | Timestamp when CRL data took effect/was generated |
+| **`nextUpdate`** | Expected time of the next CRL update |
+| **Revoked certificate serials** | Listed revoked certificates |
+| **`revocationDate`** | Timestamp when revocation was recorded |
+| **`reasonCode`** | Reason for revocation if present |
+| **CRL signature** | Protects integrity of the list |
+| **CRL Number** | Supports list versioning |
+| **Issuing Distribution Point** | Can scope which certificates a CRL covers |
+| **Delta CRL indicator** | Marks delta CRLs when used |
 
-### 7.2. Những hạn chế
+### 7.2. Limitations
 
-- CRL có thể lớn nếu CA phát nhiều cert.
-- CRL cần được **tải và cập nhật** theo chính sách.
-- Một node dùng CRL cũ có thể tiếp tục chấp nhận cert vừa bị revoke.
-- Nếu không xác minh signature/scope, CRL bị giả hoặc sai CA có thể gây quyết định sai.
-- CRL không đóng các kết nối đã xác thực trước đó.
+- CRLs can grow large for high-volume CAs.
+- CRLs must be **fetched and refreshed** per policy.
+- Nodes holding stale CRLs continue accepting newly revoked certs.
+- Skipping signature/scope validation enables spoofed or wrong-CA CRLs to mislead decisions.
+- CRLs do not terminate previously authenticated connections.
 
-**CRL không phải danh sách serial toàn cục**: serial phải được xét với issuer/authority tương ứng.
+**A CRL is not a global serial list**: serials must always be matched alongside their exact issuer/authority.
 
-## 8. Base CRL, delta CRL và phân phối
+## 8. Base CRLs, Delta CRLs, and Distribution
 
-Một số PKI dùng:
+Some PKIs deploy:
 
-- **Base CRL:** danh sách nền có hiệu lực theo policy phát hành.
-- **Delta CRL:** các thay đổi kể từ base CRL được tham chiếu để giảm lượng dữ liệu truyền.
-- **CRL Distribution Point (CDP):** điểm phân phối CRL có thể được chỉ ra trong certificate hoặc được cấu hình.
-- **CRL cache:** bản đã được kiểm tra integrity/freshness phục vụ các quyết định sau.
+- **Base CRL:** full baseline list valid per issuance policy.
+- **Delta CRL:** incremental changes since a referenced base CRL to reduce bandwidth.
+- **CRL Distribution Point (CDP):** CRL URL/location embedded in certificates or configured externally.
+- **CRL cache:** integrity- and freshness-verified local copy serving subsequent checks.
 
-### 8.1. Delta CRL không tự đủ
+### 8.1. Delta CRLs Are Not Self-Sufficient
 
-Khi sử dụng delta CRL, relying party phải kết hợp **base + delta đúng phạm vi và version**, không chỉ nhìn delta rồi kết luận một serial vắng mặt nghĩa là tốt.
+When using delta CRLs, relying parties must combine **matching-scope and matching-version base + delta**, never concluding absence from a delta alone means good standing.
 
-### 8.2. Tính sẵn sàng của điểm phân phối
+### 8.2. Distribution Point Availability
 
-- Endpoint CRL phải khả dụng từ những môi trường cần kiểm tra, kể cả mạng cô lập nếu có yêu cầu.
-- Cần giám sát thời gian phát hành và phân phối.
-- Có kế hoạch cache/offline phù hợp độ mới được duyệt.
-- Không chấp nhận CRL quá cũ chỉ vì download endpoint lỗi nếu policy yêu cầu trạng thái mới.
-- Không bỏ kiểm tra CRL khi endpoint bị chặn bởi firewall; phải thiết kế đường tin cậy đúng.
+- CRL endpoints must be reachable from every environment performing checks, including segmented networks if required.
+- Monitor publication and distribution timing.
+- Plan caching/offline behavior aligned with approved freshness.
+- Never accept severely stale CRLs merely because a download endpoint failed when policy mandates fresh status.
+- Never disable CRL checks because a firewall blocks the endpoint; design proper trusted paths.
 
-### 8.3. CRL trong mạng nội bộ
+### 8.3. CRLs in Internal Networks
 
-Đối với mTLS private PKI, CRL có thể được phân phối trong mạng nội bộ. Chỉ có CDP URL trong cert **không bảo đảm** mọi service có thể truy cập hoặc đã bật revocation checking.
+In internal mTLS PKIs, CRLs may be served inside private networks. Having a CDP URL inside a cert **does not guarantee** every service can reach it or has revocation checking enabled.
 
-## 9. OCSP là gì?
+## 9. What Is OCSP?
 
-**Online Certificate Status Protocol (OCSP)** cho phép client hỏi **trạng thái thu hồi của một certificate cụ thể** từ OCSP responder đã được tin cậy theo quy tắc xác thực phản hồi.
+**Online Certificate Status Protocol (OCSP)** lets clients query the **revocation status of a specific certificate** from a trusted OCSP responder under response-validation rules.
 
-Kết quả mức chứng thư thường gồm:
+Certificate-level responses typically include:
 
-- `good`: responder không biết cert đó đang bị thu hồi theo ngữ nghĩa dịch vụ; **không tự chứng minh cert được cấp hợp lệ** trong mọi trường hợp.
-- `revoked`: cert bị ghi là revoked theo phản hồi.
-- `unknown`: responder không biết trạng thái cert này.
+- `good`: the responder knows of no revocation for that cert per service semantics; **does not prove the cert was legitimately issued** in every context.
+- `revoked`: the certificate is recorded as revoked.
+- `unknown`: the responder does not know the certificate's status.
 
-### 9.1. Luồng OCSP khái niệm
+### 9.1. Conceptual OCSP Flow
 
 ```mermaid
 sequenceDiagram
@@ -263,128 +263,128 @@ sequenceDiagram
     end
 ```
 
-### 9.2. Trường cần xác minh
+### 9.2. Fields to Verify
 
-- Responder/signature authorization và chain.
-- Certificate identifier tương ứng issuer/serial.
-- `producedAt`, `thisUpdate`, `nextUpdate` khi có.
-- Phạm vi response, nonce khi được dùng và hỗ trợ.
-- Trạng thái `good/revoked/unknown`.
-- Các lỗi transport/timeout và cơ chế fallback.
-- Cache TTL theo policy và tính mới của dữ liệu.
+- Responder/signature authorization and chain.
+- Certificate identifier matching issuer/serial.
+- `producedAt`, `thisUpdate`, `nextUpdate` when present.
+- Response scope, plus nonce when used and supported.
+- Status `good`/`revoked`/`unknown`.
+- Transport/timeout errors and fallback behavior.
+- Cache TTL per policy and data freshness.
 
-Không mặc định OCSP responder luôn có trạng thái real-time tức thì; cần hiểu **độ trễ cập nhật từ CA và chính sách cache**.
+Never assume OCSP responders always reflect instantaneous real-time updates; understand **CA-to-responder propagation lag and caching policies**.
 
-## 10. OCSP stapling và giới hạn trong machine identity
+## 10. OCSP Stapling and Limitations in Machine Identity
 
-**OCSP stapling** là cơ chế server gửi kèm phản hồi OCSP trong quá trình TLS handshake, nhằm giảm nhu cầu từng client trực tiếp truy vấn responder trong những triển khai hỗ trợ.
+**OCSP stapling** allows a server to attach an OCSP response directly during the TLS handshake, reducing direct client queries to the responder where supported.
 
-### 10.1. Lợi ích
+### 10.1. Benefits
 
-- Giảm lưu lượng truy vấn OCSP từ client tới responder.
-- Có thể cải thiện privacy khi client không phải công bố website đang truy cập cho responder.
-- Giảm latency và phụ thuộc mạng của client.
-- Cho phép server chủ động cập nhật trạng thái cần “staple”.
+- Reduces OCSP query traffic from clients to responders.
+- Can improve privacy since clients do not reveal visited endpoints to responders.
+- Reduces client latency and network dependencies.
+- Lets servers proactively refresh "stapled" status responses.
 
-### 10.2. Giới hạn cần phân biệt
+### 10.2. Limitations to Distinguish
 
-- Không phải mọi TLS stack, client, server, **mTLS client-certificate verifier** hoặc service mesh đều hỗ trợ stapling giống nhau.
-- Một phản hồi được staple vẫn cần được xác minh integrity, trạng thái và tính mới.
-- Không được dùng một OCSP response cũ vô hạn.
-- **TLS Feature / OCSP Must-Staple** chỉ có nghĩa trong ngữ cảnh và phần mềm thực thi tương thích; không thể suy mọi mTLS deployment đều bắt buộc.
-- Stapling không tự thu hồi/đóng các session đã xác thực.
+- Not all TLS stacks, clients, servers, **mTLS client-certificate verifiers**, or service meshes support stapling uniformly.
+- A stapled response still requires integrity, status, and freshness validation.
+- Never accept an indefinitely stale stapled OCSP response.
+- **TLS Feature / OCSP Must-Staple** applies only in compatible contexts and software; never assume all mTLS deployments enforce it.
+- Stapling does not revoke or close already-authenticated sessions.
 
-**Không coi OCSP stapling là phương án mặc định áp dụng cho tất cả machine identity**, đặc biệt khi cert được dùng để xác thực client mTLS chứ không chỉ TLS server.
+**Never treat OCSP stapling as a universal default for all machine identities**, particularly when certificates authenticate mTLS clients rather than only TLS servers.
 
-## 11. CRL và OCSP: chọn và phối hợp thế nào?
+## 11. CRL vs. OCSP: How to Choose and Combine
 
-| Tiêu chí | CRL | OCSP |
+| Criterion | CRL | OCSP |
 |---|---|---|
-| Mô hình | Danh sách nhiều serial bị thu hồi | Hỏi trạng thái một cert |
-| Dữ liệu truyền | Có thể lớn, cache lâu theo policy | Phản hồi nhỏ hơn cho từng cert |
-| Phụ thuộc mạng | Tải bản danh sách định kỳ | Có thể cần query online/stapled response |
-| Độ mới | Phụ thuộc lịch phát CRL và cache | Phụ thuộc responder, cache, cập nhật nguồn |
-| Khả năng offline | Có thể dùng CRL đã ký còn mới | Khó nếu không có response cache hoặc stapling |
-| Privacy | Không tiết lộ cert cụ thể mỗi lần kiểm tra nếu tải theo CRL | Query trực tiếp có thể tiết lộ cert đang kiểm tra |
-| Scale | CRL lớn với CA phát nhiều cert | OCSP responder cần năng lực chịu tải |
-| Failure mode | CRL hết mới/không tải được | OCSP timeout, unknown hoặc response stale |
+| Model | List of many revoked serials | Single-certificate status query |
+| Data transfer | Potentially large, cached longer per policy | Smaller per-certificate response |
+| Network dependency | Periodic list downloads | May require online queries or stapled responses |
+| Freshness | Depends on CRL schedule and caches | Depends on responder, caches, and source sync |
+| Offline capability | Can use signed, still-fresh CRLs | Harder without response caching or stapling |
+| Privacy | Doesn't leak which cert is checked per lookup once fetched | Direct queries can reveal which cert is being validated |
+| Scale | Large CRLs on high-volume CAs | OCSP responder must handle query load |
+| Failure mode | CRL stale/unreachable | OCSP timeout, `unknown`, or stale response |
 
-Không có lựa chọn phù hợp tuyệt đối. Một hệ thống có thể dùng **CRL, OCSP, kết hợp, chứng thư ngắn hạn, trust-store updates hoặc deny control bổ sung** theo mô hình rủi ro và khả năng kỹ thuật.
+No choice is universally optimal. A system may combine **CRL, OCSP, short-lived certificates, trust-store updates, or additional deny controls** per risk model and technical capability.
 
-### 11.1. “Không thấy trong CRL” chưa đủ nếu CRL lỗi thời
+### 11.1. "Not Listed in CRL" Is Insufficient if the CRL Is Stale
 
-Cần xác minh CRL đúng issuer, đúng phạm vi, signature hợp lệ và còn mới trước khi kết luận không bị thu hồi.
+Verify the CRL matches the exact issuer and scope, has a valid signature, and is fresh before concluding a certificate is unrevoked.
 
-### 11.2. “OCSP good” không thay chain validation
+### 11.2. "OCSP `good`" Does Not Replace Chain Validation
 
-Ngay cả khi OCSP trả `good`, relying party vẫn phải kiểm tra **certificate chain, mục đích sử dụng, identity binding và authorization**. OCSP không xác nhận service được phép gọi `payment:approve`.
+Even when OCSP returns `good`, relying parties must still validate **certificate chain, intended purpose, identity binding, and authorization**. OCSP does not confirm a service is allowed to call `payment:approve`.
 
-## 12. Fail-open, fail-closed và soft-fail
+## 12. Fail-Open, Fail-Closed, and Soft-Fail
 
-Khi không thể truy xuất trạng thái thu hồi, hệ thống phải biết **nên từ chối hay có cơ chế tiếp tục an toàn**.
+When revocation status is unreachable, systems must decide whether **to deny or continue safely**.
 
-| Chính sách | Hành vi khi check không khả dụng | Rủi ro |
+| Policy | Behavior When Check Fails | Risk |
 |---|---|---|
-| **Hard-fail / fail-closed** | Không chấp nhận cert khi thiếu bằng chứng bắt buộc | Giảm lạm dụng cert revoked, nhưng có thể gây outage |
-| **Soft-fail** | Có thể tiếp tục với một số lỗi truy xuất theo policy | Cert vừa revoke có thể vẫn được tin |
-| **Grace period có kiểm soát** | Dùng dữ liệu đã ký còn trong cửa sổ chấp thuận | Tăng revocation latency |
-| **Alternate check** | Dùng CRL/OCSP hoặc policy nguồn khác đã được duyệt | Cần đảm bảo tính tương đương và freshness |
-| **Local emergency deny** | Chặn ngay serial/identity ở gateway khi nguồn PKI chưa hội tụ | Cần đảm bảo phân phối và quyền cập nhật |
+| **Hard-fail / fail-closed** | Reject cert when mandatory status proof is missing | Curbs revoked-cert abuse, yet can cause outages |
+| **Soft-fail** | Proceeds despite certain fetch errors per policy | Newly revoked certs may still be trusted |
+| **Controlled grace period** | Uses signed data within an approved window | Widens revocation latency |
+| **Alternate check** | Falls back to approved CRL/OCSP or alternate source | Must maintain equivalence and freshness |
+| **Local emergency deny** | Immediately blocks serial/identity at gateway while PKI converges | Requires distribution and update controls |
 
-### 12.1. Không dùng soft-fail để vô hiệu hóa bảo mật
+### 12.1. Never Use Soft-Fail to Bypass Security
 
-Với quyền cao như **production admin, payment service hoặc IAM policy deployment**, chế độ fail-open khi revocation check lỗi có thể tạo lỗ hổng nghiêm trọng. Cần phê duyệt risk policy phù hợp độ nhạy.
+For high privileges like **production admin, payment services, or IAM policy deployment**, failing open on revocation-check errors creates severe vulnerabilities. Risk policies must match sensitivity.
 
-### 12.2. Hard-fail có thể làm mất sẵn sàng
+### 12.2. Hard-Fail Can Impact Availability
 
-Nếu OCSP endpoint sập, hàng nghìn service có thể không lập được phiên mới nếu đều hard-fail. Giải pháp là **high availability, cache có kiểm soát, responder dự phòng, readiness, monitoring và runbook**; không phải tắt check vô thời hạn.
+If an OCSP endpoint crashes, thousands of services may fail to open new connections under hard-fail. Solve this with **high availability, governed caching, redundant responders, readiness checks, monitoring, and runbooks**—never by disabling checks indefinitely.
 
-### 12.3. Không đồng nhất HTTP timeout với trạng thái “good”
+### 12.3. Never Equate an HTTP Timeout With `"good"`
 
-Phân biệt:
+Distinguish:
 
-- `GOOD`: phản hồi hợp lệ và còn mới cho cert.
-- `REVOKED`: có bằng chứng cert bị thu hồi.
-- `UNKNOWN`: không thể xác định trạng thái.
-- `UNREACHABLE`: không kết nối được.
-- `INVALID_RESPONSE`: chữ ký/issuer/time không hợp lệ.
+- `GOOD`: valid, fresh response for the certificate.
+- `REVOKED`: evidence the certificate was revoked.
+- `UNKNOWN`: status cannot be determined.
+- `UNREACHABLE`: connection failed.
+- `INVALID_RESPONSE`: invalid signature/issuer/timestamps.
 
-Các trạng thái lỗi **không tự được chuyển thành `GOOD`**.
+Error states **must never silently convert into `GOOD`**.
 
-## 13. Revocation checking trong TLS/mTLS
+## 13. Revocation Checking in TLS/mTLS
 
-Khi dùng chứng thư cho TLS hoặc **mutual TLS (mTLS)**, bên xác thực chứng thư cần kết hợp nhiều kiểm tra.
+When certificates authenticate TLS or **mutual TLS (mTLS)**, the verifier must combine multiple checks.
 
-### 13.1. Thứ tự logic
+### 13.1. Logical Order
 
 ```text
-1. Nhận certificate chain từ peer.
-2. Xây dựng đường tin cậy tới trust anchor được phép.
-3. Kiểm tra chữ ký, hiệu lực thời gian và Basic Constraints.
-4. Kiểm tra Key Usage/EKU cho server/client auth.
-5. Kiểm tra hostname/SAN hoặc workload identity binding.
-6. Kiểm tra trạng thái thu hồi theo policy.
-7. Từ chối nếu revoked hoặc verification requirement thất bại.
-8. Nếu hợp lệ, ánh xạ principal và kiểm tra RBAC/ABAC/PBAC.
-9. Ghi audit tối thiểu, không log private key/token.
+1. Receive certificate chain from peer.
+2. Build trust path to an authorized trust anchor.
+3. Verify signatures, time validity, and Basic Constraints.
+4. Verify Key Usage/EKU for server/client auth.
+5. Verify hostname/SAN or workload identity binding.
+6. Check revocation status per policy.
+7. Reject if revoked or any verification requirement fails.
+8. If valid, map principal and evaluate RBAC/ABAC/PBAC.
+9. Emit minimal audit logs; never log private keys/tokens.
 ```
 
-### 13.2. mTLS authentication không tự cấp quyền API
+### 13.2. mTLS Authentication Does Not Grant API Permissions
 
-Một service có cert hợp lệ cho `svc-report-reader` không được gọi `report:delete` chỉ vì mTLS handshake thành công. **Resource API/PEP** phải kiểm tra action, tenant, resource và role phù hợp.
+A service holding a valid cert for `svc-report-reader` must not call `report:delete` just because mTLS succeeded. **Resource APIs/PEPs** must verify action, tenant, resource, and role.
 
-### 13.3. Không phải TLS stack nào cũng bật revocation mặc định
+### 13.3. Not Every TLS Stack Enables Revocation by Default
 
-Cần xác minh **cấu hình thực tế của runtime, gateway, service mesh và client/server TLS libraries**. Một checkbox “verify certificate” đôi khi chỉ kiểm tra chain/time mà không tự fetch CRL/OCSP.
+Verify the **actual configuration of runtimes, gateways, service meshes, and client/server TLS libraries**. A `"verify certificate"` checkbox often checks only chain/time without fetching CRLs/OCSP.
 
-## 14. Java: những điểm cần kiểm tra khi dùng JSSE/PKIX
+## 14. Java: What to Check When Using JSSE/PKIX
 
-Trong ứng dụng Java, việc kiểm tra thu hồi có thể liên quan **JSSE, PKIX CertPathValidator, PKIXParameters và PKIXRevocationChecker**, nhưng hành vi cụ thể còn phụ thuộc **JDK, provider, trust manager và cấu hình runtime**.
+In Java applications, revocation checking can involve **JSSE, PKIX `CertPathValidator`, `PKIXParameters`, and `PKIXRevocationChecker`**, though exact behavior depends on **JDK, security providers, trust managers, and runtime configuration**.
 
-### 14.1. Mã giả thiết kế verifier
+### 14.1. Verifier Design Pseudocode
 
 ```java
-// MÃ GIẢ: minh họa luồng, không phải API Java có thể biên dịch nguyên xi.
+// PSEUDOCODE: illustrates flow, not directly compilable Java API code.
 CertificateDecision verifyPeerCertificate(
         X509Certificate[] peerChain,
         TrustPolicy policy,
@@ -421,154 +421,154 @@ CertificateDecision verifyPeerCertificate(
 }
 ```
 
-Mục đích là **phân tách xác thực chứng thư, kiểm tra revocation và authorization**. Trong code thật phải tích hợp đúng thư viện/cấu hình được kiểm thử, không tự xây trình xác minh PKIX từ đầu nếu đã có stack đáng tin.
+The goal is **separating certificate validation, revocation checking, and authorization**. Production code must use properly configured, tested libraries rather than writing a PKIX verifier from scratch when trusted stacks exist.
 
-### 14.2. Những câu hỏi cho đội Java
+### 14.2. Questions for Java Teams
 
-1. JVM/JDK version, security provider và truststore nào được dùng?
-2. Client hay server đang kiểm tra **certificate của phía nào**?
-3. Có thực sự bật cơ chế revocation không, dùng CRL/OCSP nào?
-4. Có kiểm tra revocation cho **intermediate CA** theo policy không?
-5. Cache OCSP/CRL nằm ở đâu và có TTL thế nào?
-6. `SOFT_FAIL` hoặc tương đương có được bật không? Trong trường hợp nào?
-7. Hostname/SAN/EKU được kiểm tra đủ chưa?
-8. Connection pool có giữ kết nối sau khi cert bị thu hồi không?
-9. Có negative test với cert revoked thật trong môi trường test không?
-10. Có audit policy version, issuer/serial và lý do từ chối không?
+1. Which JVM/JDK version, security provider, and truststore are used?
+2. Is the client or server checking **which side's certificate**?
+3. Is revocation checking genuinely enabled, and which CRL/OCSP is used?
+4. Is revocation checked for **intermediate CAs** per policy?
+5. Where are OCSP/CRL caches stored and with what TTLs?
+6. Is `SOFT_FAIL` or equivalent enabled, and under what conditions?
+7. Are hostname/SAN/EKU all strictly verified?
+8. Do connection pools retain connections after a certificate is revoked?
+9. Are there negative tests using genuinely revoked certs in test environments?
+10. Are policy version, issuer/serial, and denial reasons audited?
 
-### 14.3. Tránh tắt xác minh trong Java
+### 14.3. Avoid Disabling Verification in Java
 
-Các phương án như **TrustManager chấp nhận mọi chứng thư** hoặc bỏ kiểm tra hostname để “sửa lỗi OCSP” là nguy hiểm. Cần sửa trust chain, endpoint availability và policy thay vì biến TLS thành lớp bảo vệ giả.
+Workarounds like **an all-trusting `TrustManager`** or skipping hostname checks to "fix an OCSP error" are dangerous. Fix trust chains, endpoint availability, and policies instead of turning TLS into fake protection.
 
-## 15. Certificate revocation trong Kubernetes và service mesh
+## 15. Certificate Revocation in Kubernetes and Service Meshes
 
-Máy–máy trong Kubernetes hoặc service mesh có thể sử dụng **mTLS tự động**, chứng thư thời hạn ngắn và CA nội bộ.
+Machine-to-machine traffic in Kubernetes or service meshes often uses **automated mTLS**, short-lived certificates, and internal CAs.
 
-### 15.1. Các thành phần cần quản trị
+### 15.1. Components Requiring Governance
 
-| Thành phần | Rủi ro cần quan tâm |
+| Component | Risks to Monitor |
 |---|---|
-| Workload identity | Mã service/namespace/cluster bị ánh xạ sai |
-| Issuing CA | Cấp cert sai hoặc private key bị lộ |
-| Workload certificate | Bị copy hoặc tiếp tục dùng sau decommission |
-| Mesh sidecar/proxy | Có thực thi trust, revocation và authz theo policy không |
-| Certificate rotation agent | Có phát cert mới và thu hồi cert cũ đúng không |
-| Service discovery | Endpoint cũ có tiếp tục nhận traffic không |
-| Network policy | Có đường bypass mesh hoặc gateway không |
-| Long-lived connections | Có giữ phiên cũ sau khi trust đổi không |
+| Workload identity | Service/namespace/cluster IDs mis-mapped |
+| Issuing CA | Mis-issued certs or compromised private key |
+| Workload certificate | Copied or reused post-decommission |
+| Mesh sidecar/proxy | Whether trust, revocation, and authz execute per policy |
+| Certificate rotation agent | Whether new certs issue and old certs retire cleanly |
+| Service discovery | Old endpoints continuing to receive traffic |
+| Network policy | Paths bypassing the mesh or gateway |
+| Long-lived connections | Holding old sessions after trust changes |
 
-### 15.2. Không mặc định mesh hỗ trợ CRL/OCSP đầy đủ
+### 15.2. Never Assume a Mesh Supports Full CRL/OCSP
 
-Nhiều cơ chế mTLS nội bộ dựa mạnh vào **short-lived certificates và rotation** thay vì mỗi request tra CRL/OCSP. Do đó, cần biết thiết kế thật:
+Many internal mTLS designs rely heavily on **short-lived certificates and rotation** instead of per-request CRL/OCSP lookups. Understand the real architecture:
 
-- Cert TTL là bao lâu?
-- CA có phát revocation status cho leaf cert không?
-- Proxy có kiểm tra không?
-- Có cơ chế **đẩy deny policy/trust bundle** khi một workload bị compromised không?
-- Có đóng phiên hiện hữu được không?
+- What is the cert TTL?
+- Does the CA publish revocation status for leaf certs?
+- Do proxies check it?
+- Is there a way to **push deny policies/trust bundles** when a workload is compromised?
+- Can existing connections be closed?
 
-Nếu không có kiểm tra revocation, **thời gian cert còn hiệu lực** là một phần rủi ro phải chấp nhận và bù trừ.
+Without revocation checks, **remaining certificate validity** is an accepted risk requiring compensating controls.
 
-## 16. SPIFFE/SPIRE và chứng thư SVID
+## 16. SPIFFE/SPIRE and SVID Certificates
 
-Trong mô hình **SPIFFE**, một workload có thể có danh tính như:
+In **SPIFFE**, a workload may hold an identity such as:
 
 ```text
 spiffe://example.org/ns/payments/sa/payment-worker
 ```
 
-**X.509-SVID** gắn danh tính workload với chứng thư thời hạn ngắn theo quy định phát hành; **SPIRE** là một ví dụ hệ thống có thể cấp phát và luân chuyển.
+An **X.509-SVID** binds the workload identity to a short-lived certificate per issuance rules; **SPIRE** is one system capable of issuing and rotating them.
 
-### 16.1. Đặc điểm cần hiểu
+### 16.1. Characteristics to Understand
 
-- SPIFFE ID là **định danh**, không phải permission.
-- Attestation và trust domain cần kiểm soát.
-- SVID có thời hạn và được rotate khi workload hoạt động.
-- Nhiều triển khai không dựa vào **CRL/OCSP per-SVID** để vô hiệu từng chứng thư.
-- Dừng issuance hoặc xóa registration không tự làm **SVID hiện có** hết hiệu lực trước `notAfter`.
-- Relying party cần kiểm tra trust bundle và authorization đúng phạm vi.
+- A SPIFFE ID is an **identifier**, not a permission.
+- Attestation and trust domains require governance.
+- SVIDs are time-bounded and rotated while workloads run.
+- Many deployments do not rely on **per-SVID CRL/OCSP** to invalidate individual certificates.
+- Halting issuance or deleting registration entries does not invalidate **existing SVIDs** prior to `notAfter`.
+- Relying parties must validate trust bundles and scoped authorization.
 
-### 16.2. Khi cần chặn ngay một SVID
+### 16.2. When Immediate SVID Blocking Is Needed
 
-Các biện pháp phụ thuộc nền tảng có thể bao gồm:
+Platform-dependent actions may include:
 
-- Chặn service identity ở policy của mesh/API.
-- Thu hồi trust ở cấp issuer/trust domain nếu cần và được đánh giá tác động.
-- Dừng/quarantine workload hoặc node bị compromise.
-- Rotate keys/certs và ngắt connections hiện hữu.
-- Giảm TTL cho những workload có rủi ro.
-- Bảo đảm relying parties đã cập nhật chính sách.
+- Blocking the service identity in mesh/API authorization policies.
+- Revoking trust at issuer/trust-domain level if necessary and impact-assessed.
+- Stopping/quarantining the compromised workload or node.
+- Rotating keys/certs and terminating existing connections.
+- Shortening TTLs for higher-risk workloads.
+- Verifying relying parties received policy updates.
 
-**Không hứa “revoke SPIFFE certificate ngay lập tức” nếu kiến trúc không có cơ chế kiểm tra trạng thái thu hồi tương ứng**.
+**Never promise "instant SPIFFE certificate revocation"** if the architecture lacks a matching revocation-checking mechanism.
 
-## 17. Cloud PKI, private CA và thiết bị ngoài mạng
+## 17. Cloud PKI, Private CAs, and Off-Network Devices
 
-Một tổ chức có thể phát chứng thư từ:
+An organization may obtain certificates from:
 
-- Public CA cho TLS server.
-- Enterprise/private CA cho mTLS nội bộ.
-- Cloud private CA/managed certificate service.
-- PKI dành cho endpoint/device.
-- CA/issuer của service mesh hoặc platform.
-- CA đặc thù IoT/OT.
+- Public CAs for TLS servers.
+- Enterprise/private CAs for internal mTLS.
+- Cloud private CAs/managed certificate services.
+- Endpoint/device PKIs.
+- Service mesh or platform CAs/issuers.
+- IoT/OT-specific CAs.
 
-### 17.1. Khác biệt quan trọng
+### 17.1. Key Differences
 
-Một public TLS certificate và một cert client nội bộ có thể có **quy tắc phát hành, thời hạn, endpoint CRL/OCSP và client behavior** khác nhau. Không suy ra chính sách của public CA áp dụng y nguyên cho private PKI.
+Public TLS certificates and internal client certs differ in **issuance rules, lifetimes, CRL/OCSP endpoints, and client behavior**. Never assume public CA rules apply identically to private PKIs.
 
-### 17.2. Thiết bị thường xuyên offline
+### 17.2. Frequently Offline Devices
 
-Thiết bị IoT/OT có thể không truy cập OCSP responder khi cần. Phải thiết kế **phân phối trạng thái thu hồi, cache có thời hạn, gateway kiểm tra hoặc quarantine** theo yêu cầu an toàn và availability. Với hệ thống điều khiển quan trọng, fail mode phải được đánh giá trước, không tự chấp nhận mọi chứng thư khi mất mạng.
+IoT/OT devices may lack OCSP reachability when needed. Design **revocation status distribution, bounded caches, gateway checks, or quarantine** aligned with safety and availability needs. For critical control systems, evaluate fail modes ahead of time rather than blindly accepting all certs during network loss.
 
-### 17.3. Certificate pinning không thay revocation
+### 17.3. Certificate Pinning Does Not Replace Revocation
 
-Pinning có thể ràng buộc khóa/cert nhưng nếu **private key của certificate bị pin đã lộ**, hệ thống vẫn cần thay pin/trust và ngăn chứng thư cũ được chấp nhận. Pinning sai có thể gây outage khi rotation.
+Pinning binds keys/certs, yet if **the pinned certificate's private key leaks**, the system still must update pins/trust and reject the old certificate. Poorly managed pinning causes outages on rotation.
 
-## 18. CA compromise và thay đổi trust anchor
+## 18. CA Compromise and Trust-Anchor Changes
 
-**CA private key compromise** là sự cố khác căn bản với leaf certificate compromise.
+**CA private key compromise** differs fundamentally from a leaf certificate compromise.
 
-### 18.1. Vì sao revoke một leaf cert có thể chưa đủ?
+### 18.1. Why Revoking One Leaf Cert May Not Suffice
 
-Nếu attacker kiểm soát issuing CA, họ có thể cấp các chứng thư khác từ CA ấy. Dù một serial cụ thể đã revoke, relying party vẫn có thể tin **chứng thư giả khác** do CA bị chiếm phát hành.
+If an attacker controls an issuing CA, they can mint arbitrary certificates from that CA. Even if one specific serial is revoked, relying parties will still trust **other rogue certificates** signed by the compromised CA.
 
-### 18.2. Hành động có thể cần
+### 18.2. Actions Potentially Required
 
-1. Xác định CA/trust domain và tập cert bị ảnh hưởng.
-2. Ngừng issuing và bảo vệ hạ tầng CA.
-3. Quản lý trạng thái CA theo cơ chế PKI phù hợp.
-4. Phát hành/rekey bằng CA tin cậy mới.
-5. Phân phối trust-store/trust-bundle mới.
-6. Loại bỏ trust vào CA bị chiếm ở relying parties.
-7. Reissue cert workload và chuyển đổi traffic có kiểm soát.
-8. Kiểm tra paths còn tin CA cũ, nested/intermediate trust và cached sessions.
-9. Audit, incident response và recovery governance.
+1. Identify the affected CA/trust domain and certificate set.
+2. Halt issuance and isolate CA infrastructure.
+3. Manage CA status per appropriate PKI mechanisms.
+4. Issue/rekey under a fresh trusted CA.
+5. Distribute new trust stores/trust bundles.
+6. Remove trust in the compromised CA across relying parties.
+7. Reissue workload certificates and transition traffic safely.
+8. Inspect paths still trusting the old CA, nested/intermediate trust, and cached sessions.
+9. Execute auditing, incident response, and recovery governance.
 
-### 18.3. Root CA không bị “thu hồi” giống leaf ở mọi hệ thống
+### 18.3. Root CAs Are Not "Revoked" Like Leaf Certs Everywhere
 
-Trust anchor là cấu hình tin cậy cục bộ; nhiều verifier **không kiểm tra thu hồi root theo cùng cách kiểm tra leaf**. Khi root không còn đáng tin, phải **cập nhật trust store/anchor**, không chỉ phát CRL kỳ vọng mọi client tự bỏ tin root.
+Trust anchors are local trust configurations; many verifiers **do not check root revocation the same way they check leaves**. When a root becomes untrusted, you must **update trust stores/anchors** rather than publishing a CRL expecting clients to drop root trust automatically.
 
-### 18.4. Blast radius cần đánh giá
+### 18.4. Blast Radius Assessment
 
-Thay CA có thể ảnh hưởng hàng nghìn service. Cần phân kỳ, hỗ trợ hai trust chain khi an toàn và phù hợp, kiểm thử compatibility, nhưng không duy trì trust vào CA bị chiếm lâu hơn khả năng chấp nhận rủi ro.
+Rotating a CA can impact thousands of services. Phase the transition, support dual trust chains temporarily where safe and appropriate, test compatibility, yet avoid trusting a compromised CA longer than risk appetite permits.
 
-## 19. Revocation latency: từ quyết định tới thực thi
+## 19. Revocation Latency: From Decision to Enforcement
 
-**Revocation latency** là khoảng thời gian từ khi nguồn có thẩm quyền xác định cert phải mất hiệu lực đến lúc các điểm thực thi liên quan thực sự từ chối nó.
+**Revocation latency** is the time from when an authoritative source determines a certificate must become invalid until relevant enforcement points actually reject it.
 
-Các mốc cần phân biệt:
+Milestones to separate:
 
-| Mốc | Ví dụ | Chưa bảo đảm |
+| Milestone | Example | Not Yet Guaranteed |
 |---|---|---|
-| `t0_detected` | Phát hiện key lộ | CA đã biết |
-| `t1_requested` | Yêu cầu revoke được ghi | CA đã xử lý |
-| `t2_ca_revoked` | CA đã đánh dấu revoked | Dữ liệu đã phân phối |
-| `t3_published` | CRL/OCSP mới công bố | Các node đã cập nhật |
-| `t4_relying_party_updated` | Gateway/mesh lấy trạng thái mới | Kết nối cũ đã đóng |
-| `t5_enforcement_verified` | Negative test và readback đạt | Những đích chưa quan sát cũng an toàn |
-| `t6_sessions_terminated` | Các phiên cần chặn đã đóng | Credential ngoài chứng thư cũng đã thu hồi |
+| `t0_detected` | Key leak discovered | CA knows |
+| `t1_requested` | Revocation request logged | CA processed |
+| `t2_ca_revoked` | CA marked revoked | Status distributed |
+| `t3_published` | Fresh CRL/OCSP published | Nodes updated |
+| `t4_relying_party_updated` | Gateway/mesh fetched fresh status | Old connections closed |
+| `t5_enforcement_verified` | Negative tests and readback pass | Unobserved targets are safe |
+| `t6_sessions_terminated` | Target sessions closed | Non-certificate credentials also revoked |
 
-### 19.1. Công thức ý niệm
+### 19.1. Conceptual Formula
 
 ```text
 end_to_end_revocation_latency =
@@ -579,41 +579,41 @@ end_to_end_revocation_latency =
   + enforcement_and_session_termination_delay
 ```
 
-Đây là mô hình để **phân tích nguyên nhân**, không phải công thức tổng chính xác khi nhiều công việc diễn ra song song.
+This is a **root-cause analysis model**, not an exact sum when tasks run in parallel.
 
-### 19.2. Không lấy “CA revoke API 200” làm SLA cuối
+### 19.2. Never Treat `"CA revoke API 200"` as the Final SLA
 
-Đối với service thanh toán, một phút để CA trả `SUCCESS` có thể ít ý nghĩa nếu proxy cache CRL 24 giờ và giữ session cũ. SLA phải dựa trên **quyền truy cập thực tế**, không chỉ tốc độ API CA.
+For a payment service, a 1-minute CA `SUCCESS` means little if proxies cache CRLs for 24 hours and keep old sessions alive. Base SLAs on **effective access cutoff**, not CA API response speed.
 
-## 20. Cache, nextUpdate và tính mới của dữ liệu thu hồi
+## 20. Caches, `nextUpdate`, and Revocation Data Freshness
 
-CRL/OCSP được cache nhằm cải thiện hiệu năng và giảm phụ thuộc availability. Nhưng cache tạo **cửa sổ còn tin cert đã bị thu hồi**.
+CRL/OCSP caching improves performance and reduces availability coupling. However, caching creates a **window where revoked certificates remain trusted**.
 
-### 20.1. Các lớp cache có thể tồn tại
+### 20.1. Potential Cache Layers
 
-- CRL cache ở JVM/proxy/gateway.
-- OCSP response cache ở client, reverse proxy hoặc stapling server.
-- Trust bundle cache trong mesh.
-- Authorization decision cache theo service identity.
-- Connection pooling/resumed TLS sessions.
-- Token issuer/resource server cache.
+- CRL caches in JVMs/proxies/gateways.
+- OCSP response caches in clients, reverse proxies, or stapling servers.
+- Trust bundle caches in service meshes.
+- Authorization decision caches per service identity.
+- Connection pooling / resumed TLS sessions.
+- Token issuer / resource server caches.
 
-### 20.2. Yêu cầu thiết kế
+### 20.2. Design Requirements
 
-- Xác định freshness phù hợp rủi ro.
-- Không dùng response hết hạn lâu hơn policy cho phép.
-- Giám sát chậm cập nhật cache ở từng node.
-- Có cơ chế invalidation hoặc restart/rotation nếu cần.
-- Với sự cố nặng, áp **deny control** bổ sung trong khi cache hội tụ.
-- Ghi `status_source_version`, `thisUpdate/nextUpdate` và policy khi cần điều tra.
+- Define risk-appropriate freshness limits.
+- Never use expired responses past policy allowances.
+- Monitor per-node cache refresh lag.
+- Support cache invalidation or restarts/rotation when needed.
+- On severe incidents, apply supplemental **deny controls** while caches converge.
+- Log `status_source_version`, `thisUpdate`/`nextUpdate`, and policy for investigations.
 
-**CRL/OCSP có thời điểm hiệu lực không đồng nghĩa lúc đó mọi relying party đã cập nhật**.
+**CRL/OCSP having a validity timestamp does not mean every relying party updated at that timestamp.**
 
-## 21. Long-lived TLS connections, session resumption và TOCTOU
+## 21. Long-Lived TLS Connections, Session Resumption, and TOCTOU
 
-Certificate thường được kiểm tra khi **thiết lập handshake**. Một kết nối mTLS đã được xác thực có thể tiếp tục truyền request sau khi certificate bị revoke nếu endpoint không đánh giá lại danh tính/authorization hoặc không đóng kết nối.
+Certificates are typically checked during **handshake establishment**. An authenticated mTLS connection can keep sending requests after its certificate is revoked unless the endpoint re-evaluates identity/authorization or terminates the connection.
 
-### 21.1. Vấn đề time-of-check vs time-of-use
+### 21.1. Time-of-Check vs. Time-of-Use
 
 ```text
 09:00 - Workload opens mTLS connection using cert A
@@ -623,147 +623,147 @@ Certificate thường được kiểm tra khi **thiết lập handshake**. Một
 09:08 - Old pooled connection may still be active
 ```
 
-Đây là ví dụ cho thấy **chặn handshake mới chưa đủ** với kết nối cũ.
+This demonstrates why **blocking new handshakes is insufficient** for existing connections.
 
-### 21.2. Các biện pháp bổ sung
+### 21.2. Supplemental Controls
 
-- Giảm tuổi tối đa của connection/session ở tác vụ nhạy cảm.
-- Chủ động drain/terminate connections khi key compromise.
-- Tại API, thực thi **authorization hiện hành theo từng request** ở mức phù hợp.
-- Giới hạn session resumption/ticket lifetime theo rủi ro.
-- Cập nhật policy deny cho compromised identity/serial nếu kiến trúc hỗ trợ.
-- Kiểm tra cả đường truy cập không đi qua gateway/mesh.
+- Cap maximum connection/session ages for sensitive operations.
+- Actively drain/terminate connections on key compromise.
+- Enforce **live request-time authorization** at APIs where feasible.
+- Bound session resumption/ticket lifetimes per risk.
+- Push deny policies for compromised identities/serials where supported.
+- Inspect access paths bypassing gateways/meshes.
 
-### 21.3. Không tuyên bố đã chặn hết chỉ bằng negative handshake test
+### 21.3. Never Claim Full Cutoff From a Negative Handshake Test Alone
 
-Một test mở **kết nối mới** bằng cert revoked bị từ chối là bằng chứng quan trọng, nhưng **không chứng minh tất cả kết nối đang sống đã mất hiệu lực**. Phải kiểm tra phạm vi phiên riêng.
+Testing a **new connection** with a revoked cert and seeing rejection is valuable evidence, yet **does not prove existing live connections lost access**. Verify session scope separately.
 
-## 22. Certificate revocation và RBAC/ABAC/PBAC
+## 22. Certificate Revocation and RBAC/ABAC/PBAC
 
-Certificate trả lời chủ yếu câu hỏi **authentication của máy**. Quyền nghiệp vụ do **authorization policy** quyết định.
+Certificates primarily answer **machine authentication**. Business permissions are governed by **authorization policy**.
 
-| Lớp | Ví dụ | Vai trò |
+| Layer | Example | Role |
 |---|---|---|
-| **mTLS/PKI** | `svc-orders` được xác thực theo cert | Xác minh workload/peer |
-| **CRL/OCSP** | Cert A không bị revoke theo trạng thái có thể kiểm tra | Đánh giá tính tin cậy credential |
-| **RBAC** | Service có role `order_reader` | Xác định nhóm action |
-| **ABAC** | Chỉ tenant A và order thuộc project P1 | Giới hạn theo thuộc tính |
-| **PBAC** | Policy `order:read` + risk conditions | Quyết định có quản trị |
-| **PEP** | API/gateway thực thi DENY/PERMIT | Chặn hành động tại đích |
-| **Reconciliation** | So sánh desired vs observed | Phát hiện quyền tồn dư |
+| **mTLS/PKI** | `svc-orders` authenticated by cert | Verifies workload/peer |
+| **CRL/OCSP** | Cert A unrevoked per verifiable status | Evaluates credential trustworthiness |
+| **RBAC** | Service holds `order_reader` role | Defines allowed action groups |
+| **ABAC** | Restricted to tenant A and project P1 | Constrains by attributes |
+| **PBAC** | `order:read` policy + risk conditions | Governed access decision |
+| **PEP** | API/gateway enforces `DENY`/`PERMIT` | Blocks actions at target |
+| **Reconciliation** | Compares desired vs observed | Detects residual privileges |
 
-### 22.1. Cert revoked nhưng role vẫn tồn tại
+### 22.1. Cert Revoked Yet Roles Remain
 
-Nếu CA revoke cert A nhưng `svc-orders` có một token OAuth khác chưa thu hồi, workload hoặc attacker vẫn có thể gọi API qua đường token đó. Cần kiểm kê và xử lý **tất cả credential/role liên quan**.
+If the CA revokes cert A while `svc-orders` holds another unrevoked OAuth token, the workload or attacker can still call APIs via that token. Inventory and handle **all related credentials/roles**.
 
-### 22.2. Role revoked nhưng cert vẫn hợp lệ
+### 22.2. Role Revoked Yet Cert Remains Valid
 
-Trong một số hệ thống, giữ cert để workload xác thực một mục đích khác có thể hợp lệ nếu role nhạy cảm đã gỡ. Không nhất thiết revoke mọi cert khi chỉ cần hạn chế một permission, nhưng cần chắc chắn API **thực thi authorization đúng**.
+In some systems, keeping a cert so a workload can authenticate for another purpose is valid once sensitive roles are removed. You do not always need to revoke every cert just to drop one permission, provided APIs **enforce authorization accurately**.
 
-## 23. Joiner: cấp machine certificate đúng lúc và đúng danh tính
+## 23. Joiner: Issuing Machine Certificates at the Right Time to the Right Identity
 
-Dù “Joiner” thường nói về nhân viên, lifecycle IAM cũng liên quan thời điểm **thiết lập owner và cấp quyền quản trị machine identity**.
+While "Joiner" usually refers to employees, IAM lifecycles also cover **establishing ownership and administrative access to machine identities**.
 
-### 23.1. Quy trình service onboarding
+### 23.1. Service Onboarding Workflow
 
-1. Service owner đăng ký workload với ID, purpose, tenant và environment.
-2. Security/Platform duyệt source of trust, CA/profile và access policy.
-3. Kiểm tra machine/workload attestation.
-4. Tạo khóa ở nơi được bảo vệ theo thiết kế.
-5. CA cấp chứng thư có SAN/EKU phù hợp.
-6. Workload nhận cert qua kênh bảo vệ và không lộ private key.
-7. Relying parties tin CA phù hợp và thực thi authz tối thiểu.
-8. Audit issuer, serial, expiry, owner và target.
-9. Kiểm tra trường hợp cert sai SAN/expired/revoked bị từ chối.
+1. Service owner registers workload with ID, purpose, tenant, and environment.
+2. Security/Platform approves source of trust, CA/profile, and access policy.
+3. Verify machine/workload attestation.
+4. Generate keys in a protected location per design.
+5. CA issues certificate with appropriate SAN/EKU.
+6. Workload receives cert over a protected channel without exposing private keys.
+7. Relying parties trust the exact CA and enforce least-privilege authz.
+8. Audit issuer, serial, expiry, owner, and targets.
+9. Test that wrong SAN/expired/revoked certs are rejected.
 
-### 23.2. Người mới không tự được quyền xem private key
+### 23.2. New Staff Do Not Automatically Gain Private-Key Access
 
-Một nhân viên Joiner được cấp role vận hành service không mặc nhiên có quyền **export private key** hoặc phê duyệt mọi chứng thư. Tách **service owner/credential operator/CA administrator** và kiểm tra SoD.
+A Joiner granted a service-operator role does not automatically gain rights to **export private keys** or approve arbitrary certificates. Separate **service owner / credential operator / CA administrator** and check SoD.
 
-### 23.3. Không cấp chứng thư khi workload chưa đáng tin
+### 23.3. Never Issue Certificates Before Workloads Are Trusted
 
-Nếu pod/job/host chưa có bằng chứng attestation phù hợp, issuer không nên phát cert chỉ vì client khai báo `service_name=payment-service`.
+If a pod/job/host lacks valid attestation evidence, the issuer must not issue a cert merely because the client declares `service_name=payment-service`.
 
-## 24. Mover: đổi owner hoặc chức năng service
+## 24. Mover: Changing Owners or Service Functions
 
-Khi nhân viên quản trị dịch vụ đổi nhiệm vụ, tổ chức cần quản trị **quyền của người và vòng đời cert của máy** một cách độc lập.
+When an employee administering a service changes duties, govern **human permissions and machine cert lifecycles** independently.
 
-Ví dụ kỹ sư An chuyển từ nhóm thanh toán sang nhóm báo cáo:
+For instance, engineer An moves from Payments to Reporting:
 
-- IAM thu hồi quyền An sửa PKI policy hoặc xin cert cho service payment.
-- Service catalog cập nhật owner/backup owner.
-- Xem private key/keystore/CI token An từng có thể truy cập.
-- Nếu có nguy cơ lộ hoặc shared key bị biết, **rekey/reissue/revoke** theo rủi ro.
-- Quyền API của service payment được rà soát theo purpose hiện hành.
-- Nếu service vẫn hoạt động đúng, không cần phá hủy mọi cert chỉ vì owner Mover.
-- Kiểm tra các job rotation/approval đã giao cho người cũ có owner mới.
+- IAM revokes An's rights to edit PKI policies or request certs for payment services.
+- Service catalog updates owner/backup owner.
+- Inspect private keys/keystores/CI tokens An could previously access.
+- If exposure risk exists or shared keys were known, **rekey/reissue/revoke** per risk.
+- Review API permissions of the payment service against its current purpose.
+- If the service continues legitimately, avoid breaking running certs solely because the owner Moved.
+- Reassign rotation/approval jobs from the former owner to the new owner.
 
-### 24.1. Mover của chính service
+### 24.1. Service-Side Mover
 
-Khi workload chuyển từ project P1 sang P2, certificate SAN/identity, tenant binding hoặc role có thể không còn đúng. Cần xác định:
+When a workload moves from project P1 to P2, its certificate SAN/identity, tenant binding, or roles may no longer fit. Determine:
 
-1. Service identity có giữ nguyên không?
-2. Trust domain/namespace/issuer có thay đổi không?
-3. Có cần cert mới với SAN hoặc policy khác?
-4. Có nên revoke cert cũ không?
-5. Đường access P1 đã bị thu hồi chưa?
-6. Session và credential khác có còn scope P1 không?
+1. Does service identity stay the same?
+2. Do trust domain/namespace/issuer change?
+3. Is a new cert needed with a different SAN or policy?
+4. Should the old cert be revoked?
+5. Have P1 access paths been revoked?
+6. Do other sessions and credentials still carry P1 scope?
 
-**Không chỉ thêm cert mới rồi bỏ cert cũ vẫn còn quyền**.
+**Never merely add a new cert while leaving the old cert empowered.**
 
-## 25. Leaver: thu hồi quyền người sở hữu và giảm certificate risk
+## 25. Leaver: Revoking Owner Access and Reducing Certificate Risk
 
-Khi một nhân viên Leaver, các thành phần liên quan cần được xử lý:
+When an employee Leaves, handle related components:
 
-1. Disable IdP và thu hồi quyền quản trị CA, vault, CI/CD và service deployment của người đó.
-2. Thu hồi PAT, API key, SSH key và các credential cá nhân.
-3. Xác định private key, certificate hoặc keystore mà người đó **có thể đã sao chép**.
-4. Rekey/reissue/revoke chứng thư có nguy cơ theo chính sách.
-5. Bàn giao owner của service identity đang hoạt động.
-6. Không tự tắt service sản xuất nếu nó vẫn có purpose và owner mới hợp lệ.
-7. Rà soát group/role của service và direct grant tại target.
-8. Xác minh cert cũ không còn được chấp nhận ở đường cần chặn.
-9. Đối soát session/token độc lập.
-10. Lưu bằng chứng offboarding và ngoại lệ chưa hoàn tất.
+1. Disable IdP and revoke personal admin access to CA, vault, CI/CD, and service deployments.
+2. Revoke PATs, API keys, SSH keys, and personal credentials.
+3. Identify private keys, certificates, or keystores the person **could have copied**.
+4. Rekey/reissue/revoke at-risk certificates per policy.
+5. Hand over ownership of active service identities.
+6. Never blindly shut down production services still holding valid purposes and new owners.
+7. Review service groups/roles and target direct grants.
+8. Verify old certs are rejected along paths requiring cutoff.
+9. Reconcile independent sessions/tokens.
+10. Retain offboarding evidence and open exceptions.
 
-### 25.1. Không nhầm Leaver con người với decommission máy
+### 25.1. Never Confuse Human Leaver With Machine Decommissioning
 
-Service `invoice-batch` có thể cần tiếp tục xử lý hóa đơn sau khi kỹ sư quản lý nó nghỉ. Việc đúng là **chuyển ownership và thu hồi quyền cá nhân**, đồng thời rotate/revoke credential có nguy cơ.
+Service `invoice-batch` may need to keep processing invoices after its engineer leaves. The right response is **transferring ownership and revoking personal access**, alongside rotating/revoking exposed credentials.
 
-### 25.2. Leaver có nhiều quan hệ hợp lệ
+### 25.2. Leaver With Multiple Valid Engagements
 
-Một nhà thầu kết thúc hợp đồng A nhưng vẫn còn hợp đồng B; phải xác định **scope quyền liên quan A**. Không tự revoke cert của service dùng chung hợp lệ với B nếu không có căn cứ; nhưng mọi đường truy cập trái policy A phải được chặn.
+A contractor finishes contract A while continuing contract B; identify **the exact scope tied to A**. Do not blindly revoke certs of services validly shared with B without basis, yet block all access paths violating contract A's policy.
 
-## 26. Service decommission và thu hồi toàn bộ certificate liên quan
+## 26. Service Decommission and Revoking All Related Certificates
 
-Khi workload không còn được sử dụng, quy trình cần xét:
+When a workload is retired, the workflow must cover:
 
-| Đối tượng | Hành động | Bằng chứng |
+| Object | Action | Evidence |
 |---|---|---|
-| Service catalog | Chuyển identity sang retired | Owner/approval |
-| Deployment | Ngừng workload, job hoặc endpoint | Deployment/readiness |
-| Certificate inventory | Liệt kê issuer+serial của cert còn hiệu lực | Inventory snapshot |
-| CA | Revoke leaf cert theo policy | CA record/CRL/OCSP |
-| Trust policy | Ngăn identity xin cert mới | Issuer registration/policy |
-| API/mesh | Gỡ role và chặn kết nối | Authorization/readback |
-| Secret store | Thu hồi key/lease liên quan | Vault metadata và target |
-| Session | Terminate connections cần thiết | Session tracking |
-| Tokens/API keys | Revoke theo issuer/target | Target readback |
-| Audit | Lưu source event và verification scope | Evidence correlation |
+| Service catalog | Transition identity to retired | Owner/approval |
+| Deployment | Stop workload, job, or endpoint | Deployment/readiness |
+| Certificate inventory | List issuer+serial of active certs | Inventory snapshot |
+| CA | Revoke leaf certs per policy | CA record/CRL/OCSP |
+| Trust policy | Block identity from requesting new certs | Issuer registration/policy |
+| API/mesh | Remove roles and block connections | Authorization/readback |
+| Secret store | Revoke related keys/leases | Vault metadata and targets |
+| Sessions | Terminate necessary connections | Session tracking |
+| Tokens/API keys | Revoke at issuer/target | Target readback |
+| Audit | Log source event and verification scope | Evidence correlation |
 
-### 26.1. Chống tái cấp sau decommission
+### 26.1. Preventing Reissuance Post-Decommission
 
-Một workload đã `RETIRED` có thể bị job cũ retry xin cert. Issuer phải đối chiếu **source of truth và policy hiện hành**, không dựa vào approval cấp cert từ tháng trước.
+A `RETIRED` workload may face stale jobs retrying cert requests. Issuers must check **live source of truth and current policy**, not last month's cert approval.
 
-### 26.2. Xóa file chứng thư chưa phải offboarding
+### 26.2. Deleting Certificate Files Is Not Offboarding
 
-Một bản cert/key có thể còn trong image, backup, secret store hoặc pod khác. Thu hồi tại CA và chặn identity/permission ở relying party mới giảm khả năng sử dụng các bản sao đó.
+Copies of certs/keys may linger in images, backups, secret stores, or other pods. Revoking at the CA and blocking identity/permissions at relying parties mitigates use of those copies.
 
-## 27. Sự cố: private key bị lộ trong pipeline
+## 27. Incident: Private Key Leaked in a Pipeline
 
-Giả sử service `payment-worker` dùng mTLS cert A, còn hạn 60 ngày. Một build log vô tình in private key hoặc artifact chứa keystore không được bảo vệ.
+Suppose `payment-worker` uses mTLS cert A with 60 days remaining validity. A build log accidentally prints the private key, or an artifact leaks an unprotected keystore.
 
-### 27.1. Tình huống thời gian
+### 27.1. Timeline Scenario
 
 ```text
 09:00 - Security finds leaked key for certificate A
@@ -779,96 +779,96 @@ Giả sử service `payment-worker` dùng mTLS cert A, còn hạn 60 ngày. Mộ
 09:20 - Incident status VERIFIED within declared coverage
 ```
 
-**Tất cả mốc là giả định.** Thời gian và thứ tự thực tế phụ thuộc hệ thống; có thể cần chuyển sang cert B sớm hoặc quarantine ngay để giảm rủi ro.
+**All timestamps are hypothetical.** Real timings and sequence depend on systems; switching to cert B early or immediate quarantining may be needed to reduce risk.
 
-### 27.2. Quy trình ứng phó
+### 27.2. Response Procedure
 
-1. Xác nhận issuer, serial, subject/SAN, key version và phạm vi lộ.
-2. Hạn chế ngay đường dùng credential bị lộ theo phương án kiểm soát đã có.
-3. Yêu cầu CA revoke cert; lưu `revocation reason` phù hợp.
-4. Tạo **private key mới**, không chỉ ký cert mới với key đã lộ.
-5. Phân phối chứng thư mới cho workload hợp lệ.
-6. Xác minh mTLS và authorization với B.
-7. Kiểm tra CRL/OCSP/trust/deny controls tại relying parties.
-8. Terminate các kết nối sử dụng A khi cần.
-9. Rà soát token, role và credential khác trên máy bị ảnh hưởng.
-10. Dọn logs/artifacts/backup theo retention/incident policy; không ngộ nhận việc xóa log khiến khóa cũ an toàn.
-11. Ghi audit và tìm nguyên nhân leak: logging, CI runner, file permission, secret handling.
-12. Chỉ kết luận khi có **negative test A bị từ chối** tại các target trong scope và các ngoại lệ còn mở đã có owner.
+1. Confirm issuer, serial, subject/SAN, key version, and exposure scope.
+2. Immediately restrict exposed credential paths via existing controls.
+3. Request CA revocation with appropriate `revocation reason`.
+4. Generate a **new private key**, never re-signing a new cert with the leaked key.
+5. Distribute the new certificate to legitimate workloads.
+6. Verify mTLS and authorization with B.
+7. Check CRL/OCSP/trust/deny controls at relying parties.
+8. Terminate active connections using A where needed.
+9. Inspect other tokens, roles, and credentials on impacted hosts.
+10. Scrub logs/artifacts/backups per retention/incident policy; never assume deleting logs makes the old key safe.
+11. Record audits and fix leak root cause: logging, CI runners, file permissions, secret handling.
+12. Close only after **negative tests show A rejected** across in-scope targets and remaining exceptions have owners.
 
-### 27.3. Rollback không được khôi phục khóa đã lộ
+### 27.3. Rollbacks Must Never Restore Compromised Keys
 
-Nếu deployment B gặp lỗi, **không bật lại private key A đã lộ** để “cứu dịch vụ”. Cần khắc phục trust/consumer hoặc cấp key C mới theo runbook đã duyệt.
+If deploying B hits an error, **never re-enable leaked private key A** to "save the service." Fix consumer/trust issues or issue a fresh key C per approved runbook.
 
-## 28. Phân loại chứng cứ kiểm chứng thu hồi
+## 28. Classifying Revocation Verification Evidence
 
-Để tránh báo cáo sai, chia bằng chứng thành nhiều cấp:
+To prevent false reporting, stratify evidence:
 
-| Cấp | Bằng chứng | Điều được chứng minh |
+| Level | Evidence | What It Proves |
 |---|---|---|
-| **1. Requested** | Ticket, API request to CA | Có yêu cầu thu hồi |
-| **2. CA recorded** | CA database/status response | CA đã ghi revoked |
-| **3. Published** | CRL/OCSP cập nhật, signed/fresh | Dữ liệu thu hồi có thể truy xuất |
-| **4. Distributed** | Target đã tải/nhận version mới | Dữ liệu đến hệ thống đích |
-| **5. Enforced** | TLS handshake với A bị từ chối | Đường mới bị chặn tại target được kiểm tra |
-| **6. Session handled** | Connection drain/terminate/readback | Các phiên nằm trong phạm vi đã xử lý |
-| **7. Effective access verified** | Target action/permission checks | Quyền sử dụng mục tiêu đã mất theo phạm vi |
-| **8. Residual risk tracked** | Exception list với owner/deadline | Đường chưa kiểm tra không bị che giấu |
+| **1. Requested** | Ticket, API request to CA | Revocation was requested |
+| **2. CA recorded** | CA database/status response | CA recorded revoked status |
+| **3. Published** | Updated CRL/OCSP, signed/fresh | Revocation data is retrievable |
+| **4. Distributed** | Target fetched/received new version | Data reached target system |
+| **5. Enforced** | TLS handshake with A rejected | New connections blocked at tested target |
+| **6. Session handled** | Connection drain/terminate/readback | In-scope open sessions addressed |
+| **7. Effective access verified** | Target action/permission checks | Target usage rights gone within scope |
+| **8. Residual risk tracked** | Exception list with owner/deadline | Unchecked paths are not concealed |
 
-### 28.1. Negative tests phải an toàn
+### 28.1. Negative Tests Must Be Safe
 
-Không thử certificate revoked bằng cách **thực hiện giao dịch thanh toán thật, xóa dữ liệu hoặc sửa production policy**. Dùng handshake test, endpoint kiểm tra quyền không có side effect hoặc môi trường kiểm thử tương ứng.
+Never test a revoked certificate by **executing real payments, deleting data, or editing production policies**. Use handshake tests, read-only/non-destructive permission checks, or appropriate test environments.
 
-### 28.2. Bằng chứng không bao phủ mọi hệ thống
+### 28.2. Evidence Does Not Cover Unchecked Systems
 
-Một gateway đã chặn A không chứng minh một API nội bộ đi vòng gateway cũng chặn. Cần **kiểm kê relying parties** và ghi verification scope rõ.
+One gateway blocking A does not prove an internal API bypassing that gateway also blocks it. **Inventory relying parties** and explicitly state verification scope.
 
-## 29. Certificate inventory: điều kiện tiên quyết để revoke đúng
+## 29. Certificate Inventory: Prerequisite for Accurate Revocation
 
-Để thu hồi chứng thư, cần biết **chứng thư nào đang tồn tại, ai sử dụng, được cấp bởi CA nào và ở đâu**.
+To revoke certificates cleanly, know **which certificates exist, who uses them, which CA issued them, and where they live**.
 
-### 29.1. Các trường cần lưu
+### 29.1. Fields to Store
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `machine_identity_id` | Identity logic ổn định |
-| `service_id` / `workload_id` | Workload sử dụng |
-| `owner_team` / `business_owner` | Người chịu trách nhiệm |
-| `issuer_id` / `authority_key_id` | CA và khóa phát hành |
-| `certificate_serial` | Định danh cert trong issuer |
-| `certificate_fingerprint` | Tham chiếu cert cụ thể |
-| `subject_san` | Danh tính được xác nhận |
-| `key_usage` / `extended_key_usage` | Mục đích sử dụng |
-| `issued_at`, `not_before`, `not_after` | Thời hạn |
-| `deployment_targets` | Các nơi cert/key được cài |
-| `status_source` | CA CRL/OCSP hay mô hình khác |
+| `machine_identity_id` | Stable logical identity |
+| `service_id` / `workload_id` | Consuming workload |
+| `owner_team` / `business_owner` | Accountable parties |
+| `issuer_id` / `authority_key_id` | CA and issuing key |
+| `certificate_serial` | Cert identifier within issuer |
+| `certificate_fingerprint` | Specific cert reference |
+| `subject_san` | Certified identity |
+| `key_usage` / `extended_key_usage` | Intended purposes |
+| `issued_at`, `not_before`, `not_after` | Validity dates |
+| `deployment_targets` | Where cert/key is installed |
+| `status_source` | CA CRL/OCSP or other model |
 | `revocation_policy` | Check mode, freshness/fail behavior |
-| `last_status_check_at` | Lần kiểm tra gần nhất |
-| `last_rotation_at` | Lần thay gần nhất |
-| `revoked_at` / `reason` | Nguyên nhân và mốc thu hồi |
-| `verification_scope` | Những relying party đã xác minh |
+| `last_status_check_at` | Most recent status check |
+| `last_rotation_at` | Most recent replacement |
+| `revoked_at` / `reason` | Revocation timestamp and cause |
+| `verification_scope` | Verified relying parties |
 
-**Không lưu private key trong certificate inventory.** Chỉ lưu tham chiếu tới nơi quản lý khóa nếu cần.
+**Never store private keys in the certificate inventory.** Store only references to key management locations if needed.
 
-### 29.2. Phát hiện certificate ngoài quản lý
+### 29.2. Discovering Unmanaged Certificates
 
-Có thể thu thập từ CA issuance logs, service mesh inventory, TLS scan được cho phép, cloud certificate stores, Kubernetes resources, IoT management và cấu hình ứng dụng. Phải đánh dấu **unknown owner** hoặc **unobserved target** thay vì mặc định an toàn.
+Collect from CA issuance logs, service mesh inventories, authorized TLS scans, cloud cert stores, Kubernetes resources, IoT platforms, and app configs. Flag **`unknown owner`** or **`unobserved target`** instead of assuming safety.
 
-## 30. Audit log cho certificate revocation
+## 30. Audit Logs for Certificate Revocation
 
-Một sự kiện audit thu hồi nên kết nối:
+A revocation audit event should connect:
 
-- Lý do nghiệp vụ/sự cố.
-- Identity và owner.
+- Business/incident reason.
+- Identity and owner.
 - Issuer + serial/fingerprint.
-- Người hoặc hệ thống yêu cầu.
-- Quyết định/phê duyệt theo policy.
-- Mốc CA xử lý và xuất bản.
-- Trạng thái relying parties.
-- Negative verification và session handling.
-- Ngoại lệ/điểm còn chưa xác minh.
+- Requesting human or system.
+- Policy-compliant decision/approval.
+- CA processing and publication timestamps.
+- Relying-party statuses.
+- Negative verification and session handling.
+- Exceptions / unverified gaps.
 
-### 30.1. Ví dụ audit JSON
+### 30.1. Example Audit JSON
 
 ```json
 {
@@ -900,77 +900,77 @@ Một sự kiện audit thu hồi nên kết nối:
 }
 ```
 
-Đây là **dữ liệu giả định**, không phải record chuẩn. Không đưa **private key, bearer token, session cookie hoặc password** vào audit.
+This is **synthetic data**, not a universal schema. Never put **private keys, bearer tokens, session cookies, or passwords** into audits.
 
-### 30.2. Bảo vệ audit
+### 30.2. Protecting Audits
 
-- Giới hạn người xem/sửa event.
-- Ghi reason code và source event hợp lệ.
-- Có integrity control, retention và timestamp đáng tin.
-- Không viết lại lịch sử theo kết quả cuối.
-- Theo dõi mọi thao tác cấp lại cert hoặc thay policy trust.
+- Restrict who can view/alter events.
+- Record reason codes and valid source events.
+- Enforce integrity controls, retention, and trusted timestamps.
+- Never rewrite history to match final state.
+- Monitor all certificate reissuances or trust-policy edits.
 
-## 31. Certificate reason codes và cách sử dụng
+## 31. Certificate Reason Codes and Usage
 
-Trong các cơ chế CRL/PKI liên quan X.509, một số **reason code** có thể gặp:
+Across X.509/CRL/PKI mechanisms, common **reason codes** include:
 
-| Reason code | Ý nghĩa thông thường | Lưu ý |
+| Reason Code | Standard Meaning | Notes |
 |---|---|---|
-| `unspecified` | Không xác định lý do chi tiết | Cần lưu context ở hệ thống quản trị |
-| `keyCompromise` | Khóa của entity bị compromise | Cần rekey, không tái sử dụng private key cũ |
-| `cACompromise` | Khóa CA bị compromise | Rủi ro toàn bộ các cert do CA đó ký |
-| `affiliationChanged` | Mối liên kết tổ chức/danh tính thay đổi | Đánh giá owner/service scope |
-| `superseded` | Cert đã được thay bằng cert khác | Không tự chứng minh cert cũ mất hiệu lực ở đích |
-| `cessationOfOperation` | Chủ thể ngừng hoạt động | Liên quan service decommission |
-| `certificateHold` | Tạm giữ/đình chỉ theo cơ chế CA hỗ trợ | Không coi như quy trình revoke vĩnh viễn mặc định |
-| `removeFromCRL` | Mã dùng trong ngữ cảnh delta CRL để xử lý thay đổi trạng thái thích hợp | Không phải cơ chế tùy ý bỏ thu hồi cert bị lộ |
-| `privilegeWithdrawn` | Đặc quyền đã bị thu hồi | Không đồng nhất với revoke RBAC ở mọi target |
-| `aACompromise` | Attribute authority compromise | Áp dụng ngữ cảnh PKI tương ứng |
+| `unspecified` | Detailed reason not specified | Record business context in governance system |
+| `keyCompromise` | Entity's key compromised | Requires rekey; never reuse old private key |
+| `cACompromise` | CA key compromised | Threatens all certs signed by that CA |
+| `affiliationChanged` | Subject's organizational affiliation changed | Review owner/service scope |
+| `superseded` | Cert replaced by another cert | Does not prove old cert is rejected at targets |
+| `cessationOfOperation` | Subject ceased operations | Related to service decommissioning |
+| `certificateHold` | Temporary hold/suspension where CA supports | Never treat as default permanent revocation |
+| `removeFromCRL` | Delta CRL status-change code | Never an arbitrary "un-revoke" for leaked certs |
+| `privilegeWithdrawn` | Privileges withdrawn | Not identical to target RBAC revocation everywhere |
+| `aACompromise` | Attribute authority compromised | Applies to relevant PKI contexts |
 
-### 31.1. Không tùy tiện khôi phục certificate bị compromise
+### 31.1. Never Arbitrarily Reinstate a Compromised Certificate
 
-Nếu private key đã lộ, nên **cấp khóa và chứng thư mới**. Những cơ chế tạm giữ và remove-from-CRL có quy tắc riêng; không diễn giải như nút `Undo Revoke` cho mọi trường hợp.
+If a private key leaked, **generate a new key and certificate**. Hold/remove-from-CRL mechanics follow specific rules and must never be used like an `Undo Revoke` button.
 
-### 31.2. Không nhầm reason code với kết quả của endpoint
+### 31.2. Never Confuse Reason Codes With Endpoint State
 
-Một cert có reason `cessationOfOperation` được ghi tại CA nhưng không có nghĩa workload bị dừng hoặc API role đã gỡ. Cần **verification riêng**.
+Recording `cessationOfOperation` at the CA does not mean the workload stopped or API roles were removed. **Separate verification** is required.
 
-## 32. Certificate revocation trong OAuth/SSO và IdP
+## 32. Certificate Revocation in OAuth/SSO and IdP
 
-Chứng thư có thể tham gia nhiều luồng khác nhau:
+Certificates participate in diverse flows:
 
-- TLS server certificate để bảo vệ HTTPS.
-- mTLS client certificate để xác thực service với API/authorization server.
-- Public key/certificate dùng xác minh chữ ký assertion hoặc token.
-- Certificate ràng buộc với OAuth client hoặc proof-of-possession.
-- Certificate của thiết bị/nhân viên để xác thực với IdP.
-- Private PKI dùng cho service mesh.
+- TLS server certificates protecting HTTPS.
+- mTLS client certificates authenticating services to APIs/authorization servers.
+- Public keys/certificates verifying assertion or token signatures.
+- Certificates bound to OAuth clients or proof-of-possession.
+- Device/employee certificates authenticating to the IdP.
+- Private PKIs for service meshes.
 
-### 32.1. Những cơ chế không đồng nhất
+### 32.1. Non-Equivalent Mechanisms
 
-| Cơ chế | Điều cần xử lý | Không tự làm gì |
+| Mechanism | What It Handles | What It Does Not Automatically Do |
 |---|---|---|
-| **Revoke TLS client cert** | Chặn mTLS principal tại relying party | Không tự revoke access token đã phát |
-| **Revoke OAuth access token** | Resource server nhận biết token mất hiệu lực | Không tự revoke cert mTLS |
-| **Remove JWK signing key** | Thay khả năng xác minh signature theo trust config | Không giống CRL/OCSP của X.509 |
-| **Disable IdP account** | Chặn đăng nhập/issuance theo policy | Không đóng mọi SaaS local session |
-| **SCIM deprovision** | Disable/remove user/group ở đích | Không phải chuẩn thu hồi certificate |
-| **Rotate SAML signing cert** | Đổi trust ký assertion | Không tự xóa session SP đang hoạt động |
-| **Role revoke RBAC/ABAC** | Giảm quyền nghiệp vụ | Không tự làm cert không thể dùng cho purpose khác |
+| **Revoke TLS client cert** | Blocks mTLS principal at relying parties | Does not revoke issued access tokens |
+| **Revoke OAuth access token** | Resource server learns token is invalid | Does not revoke mTLS certificates |
+| **Remove JWK signing key** | Changes signature verification trust | Differs from X.509 CRL/OCSP |
+| **Disable IdP account** | Blocks logins/issuance per policy | Does not close all local SaaS sessions |
+| **SCIM deprovision** | Disables/removes users/groups at target | Not a certificate revocation standard |
+| **Rotate SAML signing cert** | Changes assertion signing trust | Does not automatically kill active SP sessions |
+| **RBAC/ABAC role revoke** | Removes business permissions | Does not block cert use for other purposes |
 
-### 32.2. Machine-to-machine không nhất thiết qua SSO người dùng
+### 32.2. Machine-to-Machine Does Not Necessarily Use Human SSO
 
-OAuth client credentials và mTLS service-to-service thường xác thực **service principal**, không thay mặt một người dùng đã SSO. Không dùng ID token của người vận hành làm credential lâu dài cho service.
+OAuth client credentials and service-to-service mTLS authenticate **service principals**, not an SSO-authenticated human. Never use an operator's ID token as a long-lived service credential.
 
-### 32.3. IdP sử dụng client cert
+### 32.3. IdPs Using Client Certificates
 
-Nếu một IdP hỗ trợ xác thực thiết bị/người dùng bằng cert, vòng đời Leaver cần phối hợp **certificate revocation, trạng thái account và session**. Revoke cert đơn thuần không đảm bảo mọi access token hoặc SaaS session đang có bị hủy.
+If an IdP authenticates devices/users via certificates, Leaver lifecycles must coordinate **certificate revocation, account state, and sessions**. Revoking the cert alone does not guarantee all active access tokens or SaaS sessions terminate.
 
-## 33. Reconciliation và kiểm tra quyền tồn dư
+## 33. Reconciliation and Checking Residual Access
 
-**Desired state** là trạng thái được phép theo service catalog/IAM và policy. **Observed state** là trạng thái cert, trust, phiên và permission thực tế.
+**Desired state** is what service catalogs/IAM and policies permit. **Observed state** is the real state of certs, trust, sessions, and permissions.
 
-Ví dụ:
+Example:
 
 ```text
 Desired after service decommission:
@@ -992,47 +992,47 @@ Result:
   REMEDIATION REQUIRED for legacy node and session
 ```
 
-### 33.1. Thứ tự kiểm tra
+### 33.1. Verification Sequence
 
-1. Identity/owner/service lifecycle còn hợp lệ không?
-2. CA/issuer đã ghi trạng thái chứng thư gì?
-3. Revocation status được phát hành đúng và còn mới không?
-4. Những relying party quan trọng có kiểm tra trạng thái không?
-5. Cert cũ có bị từ chối khi mở kết nối mới không?
-6. Connection/session cũ đã xử lý chưa?
-7. Quyền API/DB/cloud có còn đường độc lập khác không?
-8. Có job cũ có thể cấp lại cert/role không?
+1. Is the identity/owner/service lifecycle still valid?
+2. What certificate status did the CA/issuer record?
+3. Is revocation status properly published and fresh?
+4. Do critical relying parties check status?
+5. Is the old cert rejected on new connection attempts?
+6. Are old connections/sessions handled?
+7. Do independent API/DB/cloud permission paths remain?
+8. Could stale jobs reissue certs/roles?
 
-### 33.2. Không xóa quyền còn căn cứ khác
+### 33.2. Never Delete Permissions Still Justified Elsewhere
 
-Nếu một API dùng chung nhiều service, decommission service A cần revoke **identity/cert/role của A**, không xóa CA trust của cả tổ chức hoặc role của service B nếu không cần. Riêng CA compromise phải đánh giá phạm vi rộng hơn và quản lý thay trust.
+If an API serves multiple services, decommissioning service A requires revoking **A's identity/cert/roles**, not deleting org-wide CA trust or service B's roles unnecessarily. Only CA compromise calls for broader trust replacement.
 
-## 34. Idempotency và stale event khi revoke/reissue
+## 34. Idempotency and Stale Events During Revocation/Reissuance
 
-Một hệ thống phân tán có queue điều phối PKI/credential thường gặp **duplicate event, timeout và job đến sai thứ tự**.
+Distributed PKI/credential orchestration queues often face **duplicate events, timeouts, and out-of-order jobs**.
 
-### 34.1. Ví dụ nguy hiểm
+### 34.1. Dangerous Example
 
-1. Service A yêu cầu cấp cert mới trước rotation.
-2. Hệ thống enqueue tác vụ `ISSUE_CERT`.
-3. Service A bị phát hiện compromised và chuyển `SUSPENDED`.
-4. CA revoke cert cũ.
-5. Job cấp mới chạy lại và phát chứng thư cho identity đã bị suspend.
+1. Service A requests a fresh cert ahead of rotation.
+2. System enqueues an `ISSUE_CERT` task.
+3. Service A is found compromised and marked `SUSPENDED`.
+4. CA revokes the old cert.
+5. Queued issuance job runs and issues a fresh certificate for the suspended identity.
 
-**Không được thực thi issuance chỉ vì request/approval cũ còn trong queue.**
+**Never execute issuance simply because an old request/approval remains in a queue.**
 
-### 34.2. Kiểm soát
+### 34.2. Controls
 
-- Gắn `source_event_id`, `service_version`, `policy_version`, `request_id` và `idempotency_key`.
-- Trước issuance/renewal, đọc trạng thái **machine identity hiện hành**.
-- Với service `SUSPENDED/RETIRED`, deny issuance và đánh dấu job `SUPERSEDED`.
-- Với revocation timeout, kiểm tra CA/readback trước retry.
-- Không xóa nhầm cert cùng serial nhưng issuer khác.
-- Dùng optimistic concurrency và audit event transitions.
-- Revoke phải ưu tiên với identity không còn hợp lệ.
-- Không hứa exactly-once end-to-end chỉ dựa trên queue idempotency.
+- Attach `source_event_id`, `service_version`, `policy_version`, `request_id`, and `idempotency_key`.
+- Before issuance/renewal, read **live machine identity state**.
+- For `SUSPENDED/RETIRED` services, deny issuance and mark the job `SUPERSEDED`.
+- On revocation timeout, check CA/readback before retrying.
+- Never revoke the wrong cert sharing a serial under a different issuer.
+- Use optimistic concurrency and audit state transitions.
+- Prioritize revocation for identities losing eligibility.
+- Never promise end-to-end exactly-once semantics from queue idempotency alone.
 
-### 34.3. Mã giả orchestration
+### 34.3. Orchestration Pseudocode
 
 ```text
 function revokeCertificate(certRef, sourceEvent):
@@ -1058,180 +1058,180 @@ function revokeCertificate(certRef, sourceEvent):
     recordEvidenceOrOpenExceptions(cert)
 ```
 
-Đây là **mã giả minh họa**, không xử lý đầy đủ workflow/transaction của mọi CA. Mỗi thao tác phải có quyền thích hợp và không được tự revoke certificate ngoài phạm vi được ủy quyền.
+This is **illustrative pseudocode**, omitting full CA workflow/transaction handling. Every operation requires authorization and must not revoke certificates beyond scope.
 
-## 35. Giám sát SLA/KPI cho revocation
+## 35. Monitoring SLAs/KPIs for Revocation
 
-| KPI | Câu hỏi |
+| KPI | Question |
 |---|---|
-| **Certificate inventory coverage** | Có biết cert nào đang dùng và owner là ai không? |
-| **Revocation request-to-CA time** | Từ quyết định tới CA ghi revoked mất bao lâu? |
-| **CA-to-publication latency** | CRL/OCSP cập nhật trong bao lâu? |
-| **Publication-to-enforcement latency** | Relying party nhận và thực thi sau bao lâu? |
-| **Revoked-cert acceptance rate** | Có target nào vẫn chấp nhận cert bị revoke không? |
-| **CRL/OCSP freshness compliance** | Bao nhiêu node có dữ liệu status còn mới? |
-| **OCSP/CRL error and timeout rate** | Hệ thống kiểm tra trạng thái có ổn định không? |
-| **Revocation verification coverage** | Bao nhiêu target đã negative-test thành công? |
-| **Long-lived session cleanup time** | Cần bao lâu để ngắt phiên cũ? |
-| **Private key exposure response time** | Từ phát hiện key lộ tới chặn effective access? |
-| **Unowned certificate count** | Có bao nhiêu cert thiếu owner? |
-| **Orphan certificate after decommission** | Workload đã retired vẫn còn cert/quyền? |
-| **CA/trust bundle version skew** | Node nào còn tin issuer không còn hợp lệ? |
-| **Expiry-related outage count** | Chứng thư hết hạn gây gián đoạn bao nhiêu? |
-| **Failed reissuance after revoke** | Có nguy cơ rotation/deployment không hoàn tất? |
-| **Stale issuance task count** | Job cũ có thể cấp lại credential sau decommission? |
+| **Certificate inventory coverage** | Do we know every active cert and its owner? |
+| **Revocation request-to-CA time** | How long from decision until CA marks revoked? |
+| **CA-to-publication latency** | How fast do CRL/OCSP update? |
+| **Publication-to-enforcement latency** | How fast do relying parties fetch and enforce? |
+| **Revoked-cert acceptance rate** | Do any targets still accept revoked certs? |
+| **CRL/OCSP freshness compliance** | How many nodes hold fresh status data? |
+| **OCSP/CRL error and timeout rate** | How reliable is status checking? |
+| **Revocation verification coverage** | How many targets passed negative tests? |
+| **Long-lived session cleanup time** | How long to close old connections? |
+| **Private key exposure response time** | From key leak discovery to effective access cutoff? |
+| **Unowned certificate count** | How many certs lack owners? |
+| **Orphan certificates after decommission** | Retired workloads retaining certs/permissions? |
+| **CA/trust bundle version skew** | Which nodes still trust invalid issuers? |
+| **Expiry-related outage count** | How many disruptions came from expired certs? |
+| **Failed reissuance after revocation** | Risk of incomplete rotation/deployment? |
+| **Stale issuance task count** | Old jobs able to reissue credentials post-decommission? |
 
-### 35.1. Không dùng chỉ một chỉ số `revoked_at`
+### 35.1. Never Measure Only `revoked_at`
 
-`revoked_at` của CA có thể nhanh nhưng **effective access** vẫn kéo dài do cache/connection. Đo cả **relying party convergence và session cleanup**.
+CA `revoked_at` may be fast while **effective access** persists due to caching/connections. Measure **relying-party convergence and session cleanup**.
 
-### 35.2. Ngưỡng theo rủi ro
+### 35.2. Risk-Based Thresholds
 
-Không áp một TTL, freshness hoặc SLA thu hồi cố định cho mọi hệ thống. API thanh toán production, service logging nội bộ và thiết bị offline có mức rủi ro/availability khác nhau; cần quyết định theo chính sách và bằng chứng.
+Never impose one fixed TTL, freshness limit, or revocation SLA on every system. Production payment APIs, internal logging services, and offline devices have different risk/availability trade-offs requiring policy- and evidence-based thresholds.
 
-## 36. High availability và disaster recovery cho revocation
+## 36. High Availability and Disaster Recovery for Revocation
 
-Revocation checking là thành phần bảo mật nhưng cũng có ảnh hưởng lớn đến **availability**.
+Revocation checking is a security control with major **availability** impact.
 
-### 36.1. Những thiết kế cần chuẩn bị
+### 36.1. Designs to Prepare
 
-- CRL/OCSP endpoints có dự phòng và giám sát.
-- Phân phối CRL mới đúng hạn.
-- Cache signed status với TTL/chính sách rõ.
-- Dự phòng DNS/TLS/network cho OCSP/CRL.
-- Tự động cảnh báo khi `nextUpdate` sắp qua.
-- Recovery của CA signing key và revocation database được kiểm soát.
-- Backup/trust-store protection, tránh restore trạng thái quá cũ.
-- Runbook khi issuer bị compromise.
-- Khả năng quarantine/revoke khẩn không phụ thuộc đường đang lỗi.
-- Diễn tập negative test với revoked cert trong môi trường phù hợp.
+- Redundant, monitored CRL/OCSP endpoints.
+- Timely publication of fresh CRLs.
+- Signed status caching with explicit TTLs/policies.
+- Redundant DNS/TLS/network paths for OCSP/CRL.
+- Automated alerts ahead of `nextUpdate` expiration.
+- Controlled recovery of CA signing keys and revocation databases.
+- Protected backups/trust stores avoiding restoring stale states.
+- Runbooks for issuer compromise.
+- Emergency quarantine/revocation paths independent of failing channels.
+- Periodic negative tests with revoked certs in suitable environments.
 
-### 36.2. Restore có thể tạo revocation rollback ngoài ý muốn
+### 36.2. Restores Can Cause Unintended Revocation Rollbacks
 
-Khôi phục CA database từ backup cũ có nguy cơ **mất record revoke gần đây**. Khi DR, cần đối soát revocation history, CRL number và trạng thái đã phát hành; không phát CRL “quên” những serial đã bị revoke.
+Restoring a CA database from an older backup risks **losing recent revocation records**. During DR, reconcile revocation history, CRL numbers, and published state; never publish a CRL that "forgets" already-revoked serials.
 
-### 36.3. Bảo vệ management plane
+### 36.3. Protecting the Management Plane
 
-Quyền phát cert, revoke, thay trust bundle hoặc cập nhật OCSP responder rất nhạy cảm. Áp **least privilege, SoD, approval, MFA cho quản trị viên và audit** theo policy.
+Permissions to issue certs, revoke, change trust bundles, or update OCSP responders are highly sensitive. Enforce **least privilege, SoD, approvals, admin MFA, and auditing** per policy.
 
-## 37. Ma trận kiểm thử certificate revocation
+## 37. Certificate Revocation Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 |---|---|
-| Cert hợp lệ đúng chain/SAN/EKU, chưa revoked | Được xét tiếp theo authorization policy |
-| Cert đã hết hạn nhưng OCSP trả good | Bị từ chối do time validity |
-| Cert revoked, chain vẫn hợp lệ | Bị từ chối khi revocation check bắt buộc |
-| CRL có chữ ký sai | Không tin CRL, áp failure policy |
-| CRL của issuer khác | Không dùng để xác minh cert |
-| Serial giống nhau nhưng issuer khác | Không nhầm trạng thái |
-| CRL đã quá hạn freshness | Không coi là status hiện hành |
-| Delta CRL thiếu base CRL | Không kết luận good |
-| OCSP response revoked | Từ chối |
-| OCSP response unknown | Không đồng nhất good |
-| OCSP responder timeout | Áp hard/soft-fail đúng policy |
-| OCSP signature không hợp lệ | Không chấp nhận response |
-| Stapled OCSP quá cũ | Không chấp nhận như chứng cứ mới |
-| Client không hỗ trợ stapling | Không giả định đã check |
-| mTLS cert sai clientAuth EKU | Từ chối theo mục đích sử dụng |
-| TLS server cert hostname không khớp | Từ chối |
-| Cert được CA tin cậy nhưng service không có RBAC role | API DENY |
-| Cert service tenant A gọi resource tenant B | ABAC DENY |
-| Gateway chặn handshake mới nhưng kết nối cũ còn | Không báo fully verified |
-| Session resumption sau revocation | Kiểm thử theo TLS stack/policy |
-| CA revocation API 200 nhưng proxy còn cache cũ | Trạng thái ENFORCEMENT_PENDING |
-| CA private key compromise | Trust-anchor/issuer remediation, không chỉ revoke một leaf |
-| Root CA bị loại khỏi truststore | New connections không tin chain theo policy |
-| Service mesh dùng short-lived cert không CRL | Ghi rõ limitations và biện pháp bù |
-| SPIFFE ID từ header chưa xác thực | Không tin |
-| Workload decommission nhưng có job cấp cert mới pending | Job SUPERSEDED, không reissue |
-| Owner Leaver nhưng service vẫn hợp lệ | Bàn giao owner, review secret, không xóa tùy tiện |
-| Owner đã sao chép key trước khi nghỉ | Rekey/revoke theo rủi ro |
-| Service Mover sang tenant khác | Review SAN/trust/role, revoke phạm vi cũ |
-| Cert trong backup bị copy sau revoke | Relying party vẫn từ chối |
-| Legacy target không có revocation checking | UNVERIFIED/risk exception + compensating controls |
-| CRL endpoint bị mạng nội bộ chặn | Không tự tắt check |
-| Java TrustManager chấp nhận mọi cert | Bị phát hiện là cấu hình nguy hiểm |
-| Negative test thực hiện giao dịch thật | Không được phép, dùng non-destructive verification |
-| Token OAuth độc lập còn sống sau cert revoke | Được phát hiện, xử lý token riêng |
-| SCIM disable User nhưng cert device còn tin | Không coi tất cả quyền đã revoke |
-| DR restore revocation database cũ | Kiểm tra không hồi sinh serial revoked |
-| Audit log chứa private key | Bị coi là rò secret và phải xử lý |
-| Cert bị revoke nhưng issuing CA vẫn tiếp tục cấp sai | Kiểm tra issuer registration/attestation |
-| Emergency deny chỉ nằm một vùng | Đo version skew và coverage |
-| Relying party không biết cert issuer/serial | Không kết luận trạng thái, điều tra mapping |
+| Valid cert, chain/SAN/EKU match, unrevoked | Evaluated onward against authorization policy |
+| Expired cert yet OCSP returns `good` | Rejected due to time validity |
+| Revoked cert with valid chain | Rejected when revocation check is required |
+| CRL with invalid signature | Untrusted CRL; apply failure policy |
+| CRL from another issuer | Never used to verify cert |
+| Same serial under different issuers | Status never confused |
+| CRL past freshness limit | Never treated as live status |
+| Delta CRL missing base CRL | Never conclude `good` |
+| OCSP response `revoked` | Reject |
+| OCSP response `unknown` | Never equate to `good` |
+| OCSP responder timeout | Enforce configured hard/soft-fail policy |
+| Invalid OCSP signature | Reject response |
+| Stale stapled OCSP | Reject as fresh proof |
+| Client lacks stapling support | Never assume checked |
+| mTLS cert lacks `clientAuth` EKU | Reject per intended purpose |
+| TLS server cert hostname mismatch | Reject |
+| CA-trusted cert without RBAC role | API returns `DENY` |
+| Tenant A service cert calls tenant B resource | ABAC returns `DENY` |
+| Gateway blocks new handshake while old connection stays live | Do not mark fully verified |
+| Session resumption post-revocation | Tested per TLS stack/policy |
+| CA revoke API returns 200 yet proxy holds stale cache | State remains `ENFORCEMENT_PENDING` |
+| CA private key compromise | Trust-anchor/issuer remediation, not just revoking one leaf |
+| Root CA removed from truststore | New connections reject chain per policy |
+| Mesh uses short-lived certs without CRL | Document limitations and compensating controls |
+| SPIFFE ID from unauthenticated header | Untrusted |
+| Decommissioned workload with pending cert job | Job marked `SUPERSEDED`, no reissuance |
+| Owner Leaver while service remains valid | Transfer owner, review secrets, avoid arbitrary deletion |
+| Owner copied key before leaving | Rekey/revoke per risk |
+| Service Mover to another tenant | Review SAN/trust/roles, revoke old scope |
+| Cert copied from backup after revocation | Relying parties still reject |
+| Legacy target lacks revocation checking | `UNVERIFIED`/risk exception + compensating controls |
+| CRL endpoint blocked by internal network | Never blindly disable checks |
+| Java `TrustManager` accepts all certs | Flagged as dangerous configuration |
+| Negative test performs real production transaction | Prohibited; use non-destructive verification |
+| Independent OAuth token stays valid after cert revocation | Detected and handled separately |
+| SCIM disables User while device cert stays trusted | Do not consider all access revoked |
+| DR restores old revocation database | Verify no revoked serials resurrect |
+| Audit log contains private key | Treated as secret leak and remediated |
+| Cert revoked yet issuing CA keeps mis-issuing | Check issuer registration/attestation |
+| Emergency deny pushed to one region only | Measure version skew and coverage |
+| Relying party lacks cert issuer/serial | Do not conclude status; inspect mapping |
 
-## 38. Các sai lầm thường gặp
+## 38. Common Mistakes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cho rằng cert còn hạn nghĩa vẫn an toàn | Khóa bị lộ vẫn được dùng | Revocation checking + incident response |
-| Cho rằng CA revoked là mọi client đã chặn | Cache/trust/connection cũ | Enforcement verification |
-| Chỉ đổi cert mới, để cert cũ còn hiệu lực | Attacker dùng khóa cũ | Revoke/rekey và negative tests |
-| Chỉ xóa PEM trên một host | Bản sao key khác vẫn hợp lệ | CA/target-side revoke |
-| OCSP good được coi là AuthZ permit | Service leo thang quyền | Backend RBAC/ABAC/PBAC |
-| Không kiểm tra issuer khi đọc serial CRL | Nhầm cert | Issuer+serial mapping |
-| Dùng CRL hết hạn vô thời hạn | Chấp nhận cert mới revoked | Freshness policy |
-| Soft-fail mọi API đặc quyền | Lỗ hổng khi OCSP lỗi | Risk-based fail mode |
-| Hard-fail không thiết kế HA | Sự cố OCSP gây outage | Redundant status services |
-| Tắt SSL verification trong Java | MITM và giả danh | Sửa chain/cấu hình đúng |
-| Nhầm stapling với universal client cert revocation | mTLS vẫn chấp nhận cert cũ | Kiểm thử stack thực tế |
-| Chỉ test new handshake, bỏ active sessions | Quyền tồn dư qua connection pool | Terminate/drain và API authz |
-| Nghĩ SPIFFE short-lived cert có revoke tức thì | Cửa sổ cert còn sống | TTL + deny/trust/quarantine |
-| Revoke leaf khi CA bị compromise | Attacker vẫn có thể phát cert giả | Trust-store/issuer recovery |
-| Chỉ dựa vào HRIS cho machine identities | Bot không có owner | Service catalog/CMDB |
-| Xóa service khi owner nghỉ việc | Đứt hệ thống hợp lệ | Owner handoff |
-| Không inventory mọi issuer/serial | Bỏ sót certificate | PKI/fleet inventory |
-| Retry issuance từ stale task | Cấp lại cert cho service retired | Source/version recheck |
-| Dùng `HTTP 200` làm bằng chứng verified | Không biết đích đã chặn | Readback/negative tests |
-| Reuse compromised private key khi cấp cert mới | Attacker dùng key mới vẫn có thể giả danh | Rekey mới |
-| Không audit trust bundle changes | Khó điều tra CA compromise | Versioned governance |
-| Không xét token/PAT ngoài certificate | Attacker vẫn có đường truy cập | Credential inventory rộng hơn |
+| Assuming unexpired cert means safe | Exposed keys stay usable | Revocation checking + incident response |
+| Assuming CA `revoked` means all clients block | Stale caches/trust/connections persist | Enforcement verification |
+| Issuing new cert while leaving old cert valid | Attacker uses old key | Revoke/rekey and negative tests |
+| Deleting PEM only on one host | Other key copies stay valid | CA/target-side revocation |
+| Treating OCSP `good` as AuthZ Permit | Service privilege escalation | Backend RBAC/ABAC/PBAC |
+| Skipping issuer check when reading CRL serials | Cert mix-ups | Issuer+serial mapping |
+| Using expired CRLs indefinitely | Accepts newly revoked certs | Freshness policies |
+| Soft-failing privileged APIs | Bypass when OCSP fails | Risk-based fail modes |
+| Hard-fail without HA design | OCSP outage causes service outage | Redundant status services |
+| Disabling SSL verification in Java | MITM and spoofing | Fix chains/configuration properly |
+| Confusing stapling with universal client cert revocation | mTLS keeps accepting old certs | Test actual stacks |
+| Testing only new handshakes, ignoring active sessions | Residual access via connection pools | Terminate/drain and API authz |
+| Thinking SPIFFE short-lived certs revoke instantly | Live cert window persists | TTL + deny/trust/quarantine |
+| Revoking leaf on CA compromise | Attacker mints new rogue certs | Trust-store/issuer recovery |
+| Relying solely on HRIS for machine identities | Bots lack owners | Service catalog/CMDB |
+| Deleting service when owner resigns | Breaks legitimate production | Owner handoff |
+| Failing to inventory all issuers/serials | Missed certificates | PKI/fleet inventory |
+| Retrying issuance from stale tasks | Reissues certs for retired services | Live source/version recheck |
+| Using `HTTP 200` as verified proof | Unknown if targets actually block | Readback/negative tests |
+| Reusing compromised private key on reissuance | Attacker impersonates with new cert | Fresh rekey |
+| Failing to audit trust-bundle changes | Hard to investigate CA compromise | Versioned governance |
+| Ignoring tokens/PATs outside certificates | Attacker retains access paths | Broader credential inventory |
 
-## 39. Checklist thiết kế revocation cho machine identity
+## 39. Revocation Design Checklist for Machine Identity
 
-Trước khi phát hành hoặc dùng chứng thư máy trong production, kiểm tra:
+Before issuing or using machine certificates in production, check:
 
-- **Inventory:** có issuer, serial, fingerprint, SAN, owner và target rõ không?
-- **Issuance:** CA có kiểm tra attestation/workload identity và scope không?
-- **Private key:** được tạo/lưu ở nơi được bảo vệ, không log/export tùy tiện?
-- **Trust:** relying party chỉ tin CA/trust domain được duyệt?
-- **Identity mapping:** SAN/SPIFFE ID hoặc principal gắn đúng workload/tenant?
-- **EKU/Key Usage:** certificate đúng mục đích mTLS/server/client?
-- **Revocation method:** CRL, OCSP, short-lived cert hay deny control nào đang hoạt động?
-- **Freshness:** `thisUpdate/nextUpdate`, cache TTL và HA được đo?
-- **Failure mode:** timeout/unknown xử lý theo policy đã duyệt?
-- **Enforcement:** gateway/mesh/Java/client thực sự bật check và negative test đạt?
-- **Sessions:** có cơ chế đóng connection cũ khi cert bị thu hồi?
-- **Authorization:** RBAC/ABAC/PBAC được kiểm tra riêng?
-- **JML:** owner Joiner/Mover/Leaver có workflow bàn giao và rủi ro key đã biết?
-- **Decommission:** có chặn issuance mới, revoke cert cũ và gỡ role/credential khác?
-- **CA compromise:** có phương án cập nhật trust anchor và reissue hàng loạt?
-- **DR:** có chống restore mất revocation records?
-- **Audit:** có source event, actor, issuer/serial và verification scope?
-- **Reconciliation:** có đọc được status CA và target ở những đường cần bảo vệ?
-- **Stale jobs:** issuance/renewal cũ có bị chặn sau suspension/retirement?
-- **Metrics:** có đo end-to-end revocation latency và node chưa hội tụ?
+- **Inventory:** are issuer, serial, fingerprint, SAN, owner, and targets clear?
+- **Issuance:** does the CA check attestation/workload identity and scope?
+- **Private keys:** generated/stored securely, never casually logged/exported?
+- **Trust:** do relying parties trust only approved CAs/trust domains?
+- **Identity mapping:** do SAN/SPIFFE IDs or principals bind to the right workload/tenant?
+- **EKU/Key Usage:** do certs match intended mTLS/server/client purposes?
+- **Revocation method:** are CRL, OCSP, short-lived certs, or deny controls active?
+- **Freshness:** are `thisUpdate`/`nextUpdate`, cache TTLs, and HA measured?
+- **Failure mode:** do timeouts/unknowns follow approved policy?
+- **Enforcement:** have gateways/meshes/Java/clients actually enabled checks and passed negative tests?
+- **Sessions:** can open connections be closed when certs are revoked?
+- **Authorization:** are RBAC/ABAC/PBAC checked independently?
+- **JML:** do owner Joiner/Mover/Leaver workflows cover handover and known-key risks?
+- **Decommission:** is new issuance blocked, old certs revoked, and other roles/credentials removed?
+- **CA compromise:** is there a plan for trust-anchor updates and mass reissuance?
+- **DR:** are restores protected against losing revocation records?
+- **Audit:** are source events, actors, issuer/serial, and verification scope logged?
+- **Reconciliation:** can CA and target status be read back across protected paths?
+- **Stale jobs:** are old issuance/renewal jobs blocked post-suspension/retirement?
+- **Metrics:** are end-to-end revocation latency and non-converged nodes measured?
 
-## 40. Nguyên tắc cần ghi nhớ
+## 40. Principles to Remember
 
-**Certificate revocation là một phần của vòng đời machine identity, nhưng không phải một lệnh đơn có thể ngay lập tức xóa mọi quyền truy cập.** Một chứng thư chỉ bị chặn hiệu quả khi **thông tin thu hồi được phát hành, relying party kiểm tra và thực thi**, đồng thời xử lý các phiên/credential độc lập có nguy cơ.
+**Certificate revocation is part of the machine identity lifecycle, not a single command that instantly erases all access.** A certificate is blocked effectively only when **revocation data is published, relying parties check and enforce it**, and independent at-risk sessions/credentials are handled.
 
-Các nguyên tắc chính:
+Key principles:
 
-1. **Phân biệt identity, certificate và private key:** một service có thể có nhiều chứng thư/credential theo thời gian.
-2. **Revocation khác expiry/rotation:** cert mới không tự làm cert cũ mất hiệu lực.
-3. **Kiểm tra đúng issuer + serial và chain:** không coi serial là định danh toàn cục.
-4. **CRL/OCSP có điều kiện và độ mới:** signature, status, cache và freshness đều quan trọng.
-5. **OCSP stapling không phổ quát:** đặc biệt với client certificate trong mTLS và các proxy khác nhau.
-6. **Fail behavior phải dựa rủi ro:** không tự cho phép khi mất trạng thái trên hành động đặc quyền.
-7. **Relying party phải thực thi:** CA revoke chỉ là một phần bằng chứng.
-8. **Chặn cả kết nối cũ:** TLS handshake mới bị từ chối chưa chứng minh session không còn.
-9. **CA compromise cần thay trust:** xử lý cả issuer/trust anchor, không chỉ một cert leaf.
-10. **Chứng thư ngắn hạn giảm exposure nhưng không tự revoke tức thì:** cần hiểu TTL và mô hình platform.
-11. **Tách authentication và authorization:** cert hợp lệ không tự cho quyền nghiệp vụ.
-12. **Kết nối JML:** owner thay đổi khác service decommission; kiểm soát credential đã từng lộ.
-13. **Thu hồi đa credential:** OAuth token, PAT, API key, vault lease, SSH key và role có vòng đời riêng.
-14. **Ngăn stale issuance:** không cấp lại cert cho workload đã suspended/retired.
-15. **Kiểm toán và đối soát theo phạm vi:** từ yêu cầu CA đến negative test, session handling và quyền thực tế.
+1. **Separate identity, certificate, and private key:** one service can have many certificates/credentials over time.
+2. **Revocation differs from expiry/rotation:** a new cert does not automatically invalidate the old cert.
+3. **Check exact issuer + serial and chain:** serials are not globally unique.
+4. **CRL/OCSP depend on conditions and freshness:** signature, status, cache, and freshness all matter.
+5. **OCSP stapling is not universal:** especially for mTLS client certificates and diverse proxies.
+6. **Fail behavior must be risk-based:** never fail open on status loss for privileged actions.
+7. **Relying parties must enforce:** CA revocation is only partial evidence.
+8. **Close existing connections too:** rejecting new TLS handshakes does not prove old sessions stopped.
+9. **CA compromise requires replacing trust:** address the issuer/trust anchor, not one leaf cert.
+10. **Short-lived certs limit exposure without instant revocation:** understand TTLs and platform models.
+11. **Separate authentication and authorization:** a valid cert does not grant business rights.
+12. **Connect JML:** owner changes differ from service decommission; control previously exposed credentials.
+13. **Revoke across multiple credential types:** OAuth tokens, PATs, API keys, vault leases, SSH keys, and roles have separate lifecycles.
+14. **Prevent stale issuance:** never reissue certs for suspended/retired workloads.
+15. **Audit and reconcile within declared scope:** from CA request through negative tests, session handling, and effective permissions.
 
-**Kết luận:** thu hồi chứng thư số có ý nghĩa bảo mật khi một machine identity không còn đáng tin **thực sự không thể dùng chứng thư cũ để xác thực và thực hiện hành động trái phép**. Kết hợp **PKI, CRL/OCSP, mTLS, workload identity, IdP, IAM/IGA, RBAC/ABAC/PBAC, quản trị tài khoản dịch vụ, audit và Joiner–Mover–Leaver** giúp thu hồi kịp thời, duy trì hoạt động hợp lệ và giảm **quyền truy cập tồn dư**.
+**Conclusion:** certificate revocation achieves security when an untrusted machine identity **genuinely cannot use its old certificate to authenticate or perform unauthorized actions**. Combining **PKI, CRL/OCSP, mTLS, workload identity, IdP, IAM/IGA, RBAC/ABAC/PBAC, service account governance, auditing, and Joiner–Mover–Leaver** ensures timely revocation, uninterrupted legitimate operations, and reduced **residual access**.

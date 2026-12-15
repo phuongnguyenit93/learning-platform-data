@@ -1,41 +1,41 @@
 # Document processing
 
-Ứng dụng thường nhận và xử lý tài liệu để xem trước, tìm kiếm, trích xuất dữ liệu, tạo thumbnail, chuyển đổi định dạng, ký số hoặc lưu trữ. Một tệp PDF, Word, Excel, PowerPoint, hình ảnh hay gói tài liệu có thể chứa cấu trúc phức tạp, dữ liệu nhúng, liên kết bên ngoài, macro, font, metadata và nội dung được nén. Khi một dịch vụ mở hoặc chuyển đổi tệp, nó đang xử lý dữ liệu do một nguồn khác tạo ra bằng các thư viện có độ phức tạp cao.
+Applications frequently receive and process documents for previewing, searching, data extraction, thumbnailing, format conversion, digital signing, or storage. A PDF, Word, Excel, PowerPoint, image, or document package can contain complex structures, embedded data, external links, macros, fonts, metadata, and compressed content. Whenever a service opens or converts a file, it processes externally generated data using highly complex libraries.
 
-**Document processing (xử lý tài liệu)** là chuỗi hoạt động nhận, xác minh, phân tích, trích xuất, chuyển đổi, hiển thị, lưu trữ hoặc phát hành nội dung tài liệu. Bề mặt tấn công của hoạt động này gồm điểm upload, bộ nhận diện định dạng, parser, renderer, OCR engine, converter, thư viện phụ thuộc, tiến trình nền, vùng lưu tệp tạm, kho dữ liệu và đầu ra được tạo ra.
+**Document processing** is the sequence of activities to receive, validate, parse, extract, convert, render, store, or publish document content. Its attack surface includes upload endpoints, format identifiers, parsers, renderers, OCR engines, converters, dependent libraries, background processes, temporary file storage, data repositories, and generated outputs.
 
-Tài liệu cần được xem là dữ liệu không tin cậy ngay cả khi được gửi bởi người dùng đã đăng nhập, nhân viên nội bộ hoặc đối tác. Tài khoản hợp lệ có thể bị chiếm, tài liệu có thể được tạo bởi phần mềm khác hoặc chứa nội dung độc hại được nhúng sâu. Một parser có lỗi có thể dẫn tới đọc/ghi tệp trái phép, thực thi mã, truy cập mạng nội bộ, rò rỉ dữ liệu hoặc cạn tài nguyên.
+Documents must be treated as untrusted data even when submitted by logged-in users, internal employees, or partners. Valid accounts can be compromised, and documents can be created by third-party software or carry deeply embedded malicious content. A buggy parser can lead to unauthorized file reads/writes, code execution, internal network access, data leakage, or resource exhaustion.
 
-## 1. Vì sao document processing tạo ra attack surface?
+## 1. Why does document processing create an attack surface?
 
-Một dịch vụ xử lý tài liệu thường phải diễn giải định dạng phức tạp và tương tác với nhiều thành phần:
+A document processing service typically interprets complex formats and interacts with many components:
 
-- Parser đọc cấu trúc PDF, Office, XML, JSON, hình ảnh hoặc định dạng chuyên dụng.
-- Thư viện giải nén đọc container như ZIP, TAR hoặc gói OOXML.
-- Renderer dựng trang, font, vector, biểu đồ và hình ảnh.
-- OCR engine nhận dạng văn bản từ pixel.
-- Converter chuyển đổi tài liệu giữa các định dạng.
-- Macro engine hoặc script runtime có thể thực thi nội dung chủ động nếu được bật.
-- Antivirus, sandbox hoặc Content Disarm and Reconstruction (CDR) kiểm tra và tạo bản sao an toàn.
-- Kho lưu trữ, cache, database và hệ thống tìm kiếm lưu nội dung hoặc kết quả trích xuất.
-- Worker và queue xử lý tác vụ bất đồng bộ.
+- Parsers reading PDF, Office, XML, JSON, image, or specialized structures.
+- Decompression libraries reading containers like ZIP, TAR, or OOXML packages.
+- Renderers drawing pages, fonts, vectors, charts, and images.
+- OCR engines recognizing text from pixels.
+- Converters transforming documents between formats.
+- Macro engines or script runtimes that may execute active content if enabled.
+- Antivirus, sandboxes, or Content Disarm and Reconstruction (CDR) inspecting and creating safe copies.
+- Storage, caches, databases, and search systems storing contents or extracted results.
+- Workers and queues processing asynchronous tasks.
 
-Mỗi thành phần mở rộng phạm vi dữ liệu mà tiến trình có thể đọc, ghi, thực thi hoặc gửi ra mạng. Nếu tất cả xử lý trong cùng một tiến trình có quyền rộng, lỗi ở một parser có thể ảnh hưởng tới toàn bộ ứng dụng.
+Each component expands the scope of data a process can read, write, execute, or send over the network. If all processing runs inside one broadly privileged process, a single parser flaw can impact the entire application.
 
-### 1.1. Các mục tiêu bảo mật
+### 1.1. Security objectives
 
-Khi thiết kế pipeline xử lý tài liệu, cần bảo vệ:
+When designing a document processing pipeline, protect:
 
-- **Confidentiality:** tài liệu, nội dung trích xuất và metadata chỉ được người có quyền truy cập.
-- **Integrity:** parser, converter và worker không bị dùng để sửa tài liệu hoặc tài nguyên ngoài phạm vi.
-- **Availability:** tệp không thể làm cạn CPU, bộ nhớ, dung lượng, số worker hoặc hàng đợi.
-- **Authenticity:** nguồn, chủ sở hữu, trạng thái và lịch sử xử lý của tài liệu có thể được xác định.
-- **Isolation:** lỗi khi xử lý một tài liệu không lan sang tài liệu hoặc workload khác.
-- **Privacy:** metadata, nội dung nhúng và bản sao tạm không làm lộ dữ liệu ngoài mục đích.
+- **Confidentiality:** documents, extracted content, and metadata are accessible only to authorized users.
+- **Integrity:** parsers, converters, and workers cannot be abused to modify documents or out-of-scope resources.
+- **Availability:** files cannot exhaust CPU, memory, disk space, workers, or queues.
+- **Authenticity:** the document's source, owner, status, and processing history can be determined.
+- **Isolation:** a fault while processing one document does not propagate to other documents or workloads.
+- **Privacy:** metadata, embedded content, and temporary copies do not expose data beyond intended purpose.
 
-## 2. Vòng đời xử lý tài liệu
+## 2. Document processing lifecycle
 
-Một pipeline điển hình có thể gồm các giai đoạn:
+A typical pipeline may include the following stages:
 
 ~~~mermaid
 flowchart LR
@@ -52,679 +52,679 @@ flowchart LR
   inspect --> reject
 ~~~
 
-Mỗi bước cần có trạng thái, owner, giới hạn tài nguyên và cách xử lý lỗi. Không nên cho tệp đi thẳng từ upload tới public storage hoặc preview chỉ vì request đã được xác thực.
+Each step needs a state, owner, resource limits, and error handling. Files should not pass straight from upload to public storage or preview merely because the request was authenticated.
 
-### 2.1. Các điểm vào thường gặp
+### 2.1. Common entry points
 
-| Điểm vào | Ví dụ | Rủi ro cần xem xét |
+| Entry Point | Examples | Risks to Consider |
 |---|---|---|
-| Web upload | Người dùng gửi PDF hoặc ảnh | Tệp giả định dạng, dung lượng lớn, parser exploit |
-| API upload | Client tích hợp gửi tài liệu | Xác thực client, quota, retry và replay |
-| Email ingestion | Hộp thư nhận tệp đính kèm | Nguồn không tin cậy, archive lồng nhau, phishing |
-| Object storage event | Tệp mới tạo kích hoạt worker | Event giả, xử lý lặp và quyền bucket |
-| Shared folder | Tệp từ người dùng hoặc đối tác | Quyền thư mục, symlink hoặc thay đổi đồng thời |
-| Batch import | Gói dữ liệu được nhập định kỳ | Archive bomb, số lượng tệp và parser diversity |
-| Admin console | Nhân viên tải tài liệu để xử lý | Quyền đặc biệt và dữ liệu nhiều tenant |
-| Third-party API | Tài liệu tải từ nhà cung cấp | Nội dung và endpoint ngoài quyền kiểm soát |
+| Web upload | Users submit PDFs or images | Spoofed formats, large payloads, parser exploits |
+| API upload | Integrated clients send documents | Client authentication, quotas, retries, and replay |
+| Email ingestion | Mailboxes receiving attachments | Untrusted sources, nested archives, phishing |
+| Object storage events | Newly created files trigger workers | Forged events, duplicate processing, and bucket permissions |
+| Shared folders | Files from users or partners | Directory permissions, symlinks, or concurrent modifications |
+| Batch imports | Periodically ingested data packages | Archive bombs, file counts, and parser diversity |
+| Admin console | Staff upload documents for processing | High privileges and multi-tenant data |
+| Third-party APIs | Documents fetched from providers | Content and endpoints outside system control |
 
-### 2.2. Xác định trạng thái tài liệu
+### 2.2. Defining document states
 
-Một tài liệu có thể đi qua các trạng thái như:
+A document may transition through states such as:
 
-- Received: đã nhận dữ liệu.
-- Quarantined: được giữ trong vùng cách ly.
-- Validating: đang kiểm tra định dạng và chính sách.
-- Processing: đang parse, OCR hoặc chuyển đổi.
-- Review required: cần người có thẩm quyền xem xét.
-- Approved: kết quả được phép sử dụng.
-- Rejected: không đáp ứng chính sách.
-- Failed: xử lý lỗi kỹ thuật.
-- Expired or deleted: hết thời hạn lưu hoặc đã xóa.
+- `Received`: data received.
+- `Quarantined`: held in an isolated zone.
+- `Validating`: checking format and policy.
+- `Processing`: running parsing, OCR, or conversion.
+- `Review required`: awaiting authorized human review.
+- `Approved`: results permitted for use.
+- `Rejected`: fails policy checks.
+- `Failed`: technical processing failure.
+- `Expired` or `deleted`: retention expired or deleted.
 
-Trạng thái cần được quản lý phía server. Client không được tự đặt tài liệu thành Approved hoặc bỏ qua bước kiểm tra. Mọi chuyển trạng thái nhạy cảm cần có actor, thời điểm và lý do.
+States must be managed server-side. Clients must never set a document to `Approved` or bypass check stages. Every sensitive state transition requires an actor, timestamp, and reason.
 
-## 3. Nhận tệp và xác minh định dạng
+## 3. Receiving files and verifying formats
 
-Tên tệp, phần mở rộng và Content-Type do client gửi không đủ để xác định nội dung thật. Một tệp có thể mang phần mở rộng PDF nhưng chứa dữ liệu khác, hoặc có cấu trúc hỗn hợp mà parser xử lý khác với bộ nhận diện.
+Client-sent filenames, extensions, and `Content-Type` headers are insufficient to determine real content. A file may carry a `.pdf` extension while containing different data, or have a hybrid structure interpreted differently by identifiers and parsers.
 
-### 3.1. Kiểm tra nhiều tín hiệu
+### 3.1. Checking multiple signals
 
-Nên kết hợp:
+Combine:
 
-- Phần mở rộng được phép theo nghiệp vụ.
-- MIME type do client khai báo như một tín hiệu tham khảo.
-- Magic bytes hoặc file signature.
-- Cấu trúc bên trong theo định dạng.
-- Kết quả parse bằng thư viện phù hợp.
-- Chính sách về phiên bản, tính năng và subtype được hỗ trợ.
+- Extensions permitted by business logic.
+- Client-declared MIME type as a reference signal.
+- Magic bytes or file signatures.
+- Internal structure per format specification.
+- Parsing results from an appropriate library.
+- Policies on supported versions, features, and subtypes.
 
-Không có một kiểm tra signature nào chứng minh tệp an toàn. Signature có thể bị giả, định dạng có thể chứa cấu trúc lồng nhau và parser vẫn có thể có lỗi. Hãy từ chối định dạng không cần thiết thay vì cố hỗ trợ mọi loại tệp.
+No single signature check proves a file is safe. Signatures can be forged, formats can hold nested structures, and parsers can still contain bugs. Reject unnecessary formats rather than trying to support every file type.
 
-### 3.2. Allowlist định dạng
+### 3.2. Format allowlist
 
-Xác định rõ:
+Clearly define:
 
-- Những định dạng được chấp nhận.
-- Phiên bản hoặc tính năng nào được hỗ trợ.
-- Có cho phép macro, script, embedded object hoặc external link không.
-- Kích thước tối đa và số trang/đối tượng tối đa.
-- Có cần OCR, render hoặc conversion không.
-- Những định dạng nào cần quy trình review riêng.
+- Which formats are accepted.
+- Which versions or features are supported.
+- Whether macros, scripts, embedded objects, or external links are allowed.
+- Maximum sizes and maximum page/object counts.
+- Whether OCR, rendering, or conversion is required.
+- Which formats require a separate review workflow.
 
-Ví dụ, một chức năng chỉ cần nhận hóa đơn có thể chỉ hỗ trợ PDF và ảnh raster. Không nên bật macro-enabled Office, SVG, HTML hoặc archive tổng quát nếu nghiệp vụ không cần.
+For example, an invoice intake feature may only need PDFs and raster images. Do not enable macro-enabled Office documents, SVG, HTML, or generic archives unless business needs demand them.
 
-### 3.3. Tên tệp và metadata upload
+### 3.3. Filenames and upload metadata
 
-Tên tệp do người gửi cung cấp là metadata không tin cậy. Cần:
+Submitter-provided filenames are untrusted metadata. Ensure you:
 
-- Tạo storage key nội bộ riêng, không dùng nguyên tên gốc làm đường dẫn.
-- Giới hạn độ dài và ký tự của tên hiển thị.
-- Chuẩn hóa Unicode theo quy tắc nhất quán.
-- Chặn ký tự điều khiển và tên dành riêng theo nền tảng.
-- Xử lý tên trùng và quyền ghi đè.
-- Lưu tên gốc tách biệt với vị trí lưu.
-- Không đưa tên tệp trực tiếp vào lệnh shell hoặc template.
+- Generate a separate internal storage key; never use the original name directly as a path.
+- Limit display name length and allowed characters.
+- Normalize Unicode consistently.
+- Block control characters and platform-reserved names.
+- Handle duplicate names and overwrite permissions.
+- Store the original name separately from the storage location.
+- Never pass filenames directly into shell commands or templates.
 
-### 3.4. Kiểm tra kích thước trước và trong khi xử lý
+### 3.4. Size checks before and during processing
 
-Giới hạn kích thước upload ở gateway không đủ. Một tệp nén nhỏ có thể bung thành dữ liệu rất lớn; một ảnh có ít byte nhưng khai báo kích thước pixel rất lớn; một PDF có thể chứa hàng nghìn trang hoặc nhiều đối tượng vector phức tạp.
+Upload size limits at the gateway are not enough. A small compressed file can unpack into huge data; an image with few bytes can declare massive pixel dimensions; a PDF can hold thousands of pages or complex vector objects.
 
-Cần giới hạn cả:
+Bound all of the following:
 
-- Kích thước request và kích thước tệp thực tế.
-- Kích thước sau giải nén.
-- Số trang, sheet, slide, frame hoặc entry.
-- Số đối tượng nhúng và độ sâu lồng nhau.
-- Tổng pixel, chiều rộng và chiều cao ảnh.
-- Thời gian CPU, bộ nhớ và thời gian chạy.
-- Số tác vụ đồng thời và dung lượng hàng đợi.
+- Request size and actual file size.
+- Decompressed size.
+- Page, sheet, slide, frame, or entry count.
+- Embedded object count and nesting depth.
+- Total pixels, image width, and height.
+- CPU time, memory, and execution duration.
+- Concurrent tasks and queue depth.
 
-## 4. Parser và thư viện xử lý
+## 4. Parsers and processing libraries
 
-Parser chuyển byte thành cấu trúc mà ứng dụng có thể sử dụng. Đây là thành phần quan trọng trong attack surface vì parser phải xử lý dữ liệu có thể được tạo có chủ ý để kích hoạt lỗi.
+Parsers turn bytes into structures the application can consume. They are critical in the attack surface because they process data that may be intentionally crafted to trigger flaws.
 
-### 4.1. Rủi ro parser
+### 4.1. Parser risks
 
-Các nhóm lỗi có thể gồm:
+Bug classes can include:
 
-- Buffer overflow, use-after-free hoặc lỗi quản lý bộ nhớ.
-- Integer overflow hoặc tính sai kích thước.
-- Đọc vượt biên hoặc xử lý cấu trúc lồng nhau sai.
-- Đệ quy vô hạn hoặc tiêu hao CPU.
-- Phân tích khác nhau giữa hai thư viện.
-- Xử lý metadata, font hoặc embedded object không an toàn.
-- Lỗi trong thư viện native được gọi từ wrapper ngôn ngữ bậc cao.
-- Khác biệt giữa parser xác minh và parser tiêu thụ nội dung sau đó.
+- Buffer overflows, use-after-free, or memory management errors.
+- Integer overflows or miscalculated sizes.
+- Out-of-bounds reads or mishandled nested structures.
+- Infinite recursion or CPU exhaustion.
+- Discrepancies in parsing between two libraries.
+- Unsafe handling of metadata, fonts, or embedded objects.
+- Bugs in native libraries invoked via high-level language wrappers.
+- Differences between validating parsers and downstream consuming parsers.
 
-Không nên coi parser phổ biến hoặc thư viện có nhiều người dùng là mặc nhiên an toàn. Cần theo dõi phiên bản, advisory, CVE, bản vá và cách thư viện được cấu hình.
+Do not assume popular or widely used parsers are inherently safe. Track versions, advisories, CVEs, patches, and library configurations.
 
-### 4.2. Giảm số lượng parser
+### 4.2. Reducing parser count
 
-Mỗi định dạng bổ sung kéo theo parser, dependency và bề mặt kiểm thử mới. Hãy:
+Each additional format brings new parsers, dependencies, and testing surface. Ensure you:
 
-- Chỉ hỗ trợ định dạng có nhu cầu rõ ràng.
-- Dùng một bộ parser được duy trì cho mỗi mục đích khi phù hợp.
-- Tránh fallback âm thầm sang parser khác khi parse thất bại.
-- Không dùng parser không còn được hỗ trợ.
-- Xóa thư viện hoặc tính năng không còn sử dụng.
-- Theo dõi dependency gián tiếp và thành phần native.
+- Support only formats with clear business requirements.
+- Use a single maintained parser per purpose where appropriate.
+- Avoid silently falling back to another parser upon parse failure.
+- Avoid unsupported parsers.
+- Remove unused libraries or features.
+- Track transitive dependencies and native components.
 
-### 4.3. Phiên bản và cập nhật
+### 4.3. Versions and updates
 
-Inventory cần lưu tên thư viện, phiên bản, định dạng xử lý, owner, nguồn package và thời điểm cập nhật. Có quy trình đánh giá advisory bảo mật, nâng cấp, kiểm thử tương thích và triển khai bản vá.
+The inventory must record library names, versions, handled formats, owners, package sources, and update timestamps. Maintain a workflow to evaluate security advisories, upgrade, test compatibility, and deploy patches.
 
-Khi có lỗ hổng parser nghiêm trọng, cần xác định những service, worker và loại tài liệu bị ảnh hưởng; xem xét cách ly chức năng hoặc tạm dừng định dạng rủi ro trong khi nâng cấp.
+When a critical parser vulnerability arises, identify affected services, workers, and document types; consider isolating the feature or pausing risky formats while upgrading.
 
-## 5. Cô lập parser và converter
+## 5. Isolating parsers and converters
 
-Không nên xử lý tài liệu không tin cậy trong tiến trình web chính nếu parser có thể gặp lỗi native hoặc cần quyền truy cập tài nguyên. Tách thành worker hoặc dịch vụ chuyên dụng giúp giảm tác động.
+Do not process untrusted documents inside the main web process if parsers may suffer native bugs or require resource access. Offloading to dedicated workers or services limits impact.
 
-### 5.1. Nguyên tắc sandbox
+### 5.1. Sandboxing principles
 
-Một parser sandbox nên:
+A parser sandbox should:
 
-- Chạy bằng user không đặc quyền.
-- Có filesystem view tối thiểu, chỉ đọc input và chỉ ghi output vào thư mục job riêng.
-- Không mount thư mục cấu hình, secret hoặc dữ liệu của tenant khác.
-- Hạn chế network egress; mặc định không cần Internet.
-- Giới hạn CPU, bộ nhớ, số process, file descriptor và dung lượng tạm.
-- Có timeout cứng và cơ chế dừng tiến trình con.
-- Chạy trong container hoặc sandbox phù hợp với mức rủi ro.
-- Dùng image/runtime tối giản và được cập nhật.
-- Xóa vùng tạm sau khi kết thúc, kể cả khi worker lỗi.
+- Run under an unprivileged user.
+- Have a minimal filesystem view, reading only input and writing output only to a per-job directory.
+- Avoid mounting configuration directories, secrets, or other tenants' data.
+- Restrict network egress; disallow Internet access by default.
+- Limit CPU, memory, process count, file descriptors, and temporary disk space.
+- Enforce hard timeouts and child process termination mechanisms.
+- Run inside containers or sandboxes aligned with risk level.
+- Use minimal, updated images/runtimes.
+- Clean up temporary areas upon completion, even when workers fail.
 
-Container không tự động là sandbox an toàn. Cần đánh giá quyền Linux capability, namespace, seccomp, AppArmor/SELinux, mount, kernel sharing và quyền truy cập container runtime.
+Containers are not automatically secure sandboxes. Evaluate Linux capabilities, namespaces, seccomp, AppArmor/SELinux, mounts, kernel sharing, and container runtime access.
 
-### 5.2. Tách quyền theo giai đoạn
+### 5.2. Separating privileges by stage
 
-Tách các vai trò:
+Separate roles:
 
-- Ingestion service nhận tệp và ghi vào quarantine.
-- Scanner/validator chỉ đọc tệp và tạo kết quả kiểm tra.
-- Parser worker chỉ đọc input của job và ghi output riêng.
-- Approval service quyết định kết quả nào được công bố.
-- Storage service kiểm soát việc chuyển tài liệu sang vùng approved.
+- Ingestion service receives files and writes to quarantine.
+- Scanners/validators read files only and produce check results.
+- Parser workers read only the job's input and write dedicated output.
+- Approval service decides which results are published.
+- Storage service controls moving documents to the approved zone.
 
-Worker xử lý tài liệu không cần quyền đọc database production đầy đủ, sửa IAM, truy cập metadata cloud hoặc tải tệp tùy ý từ Internet.
+Document processing workers do not need full production database read rights, IAM modification privileges, cloud metadata access, or arbitrary Internet fetching.
 
-### 5.3. Giới hạn mạng và SSRF
+### 5.3. Network limits and SSRF
 
-Một số định dạng hoặc converter hỗ trợ external reference, linked image, remote template, font hoặc URL. Nếu parser tự tải tài nguyên, một tài liệu có thể khiến worker truy cập endpoint nội bộ hoặc cloud metadata.
+Some formats or converters support external references, linked images, remote templates, fonts, or URLs. If a parser fetches resources automatically, a document can force the worker to access internal endpoints or cloud metadata.
 
-Biện pháp:
+Measures:
 
-- Tắt chức năng tải tài nguyên từ xa nếu không cần.
-- Chặn network egress của parser worker theo mặc định.
-- Nếu cần tải tài nguyên, dùng fetch service riêng với allowlist host và scheme.
-- Chặn loopback, link-local, private address và endpoint metadata theo chính sách.
-- Kiểm tra DNS resolution và redirect ở từng bước.
-- Giới hạn kích thước, thời gian và số lần tải.
-- Không cho parser truy cập credential hoặc proxy có quyền rộng.
+- Disable remote resource fetching if unneeded.
+- Block parser worker network egress by default.
+- If fetching is required, use a separate fetch service with host and scheme allowlists.
+- Block loopback, link-local, private addresses, and metadata endpoints per policy.
+- Verify DNS resolution and redirects at every step.
+- Cap fetch size, duration, and request count.
+- Deny parsers access to broadly privileged credentials or proxies.
 
-Không dựa riêng vào kiểm tra URL ban đầu vì DNS rebinding, redirect hoặc thay đổi địa chỉ đích có thể làm kết quả khác sau khi kiểm tra.
+Do not rely solely on initial URL checks because DNS rebinding, redirects, or target resolution changes can alter destinations after validation.
 
-## 6. Định dạng Office và macro
+## 6. Office formats and macros
 
-Các định dạng Office hiện đại thường là gói ZIP chứa XML, media, quan hệ giữa các thành phần và metadata. Tài liệu có thể có macro, embedded object, external link, template hoặc nội dung kích hoạt hành vi khác.
+Modern Office formats are typically ZIP packages containing XML, media, component relationships, and metadata. Documents may carry macros, embedded objects, external links, templates, or other behavior-triggering content.
 
-### 6.1. OOXML và cấu trúc gói
+### 6.1. OOXML and package structure
 
-Các định dạng như DOCX, XLSX và PPTX thường chứa nhiều entry. Pipeline cần kiểm tra:
+Formats like DOCX, XLSX, and PPTX typically contain numerous entries. The pipeline must inspect:
 
-- Danh sách entry và tên entry.
-- Đường dẫn trong archive và nguy cơ path traversal.
-- Kích thước sau giải nén và tỷ lệ nén.
-- Số lượng entry và độ sâu cấu trúc.
-- Quan hệ giữa các phần và external relationship.
-- Content type thực tế của từng phần.
-- Dữ liệu nhúng và đối tượng OLE.
+- Entry listings and entry names.
+- Paths inside the archive and path traversal risk.
+- Decompressed sizes and compression ratios.
+- Entry count and structural depth.
+- Component relationships and external relationships.
+- Actual content types of each part.
+- Embedded data and OLE objects.
 
-Không nên giải nén gói Office vào thư mục dùng chung hoặc thư mục có quyền rộng. Áp dụng cùng kiểm soát containment và quota như archive khác.
+Do not extract Office packages into shared or broadly writable directories. Apply the same containment and quota controls as other archives.
 
-### 6.2. Macro và nội dung chủ động
+### 6.2. Macros and active content
 
-Macro có thể tự động thực hiện hành động trong một số ứng dụng Office. Nếu chức năng nghiệp vụ không cần macro, hãy từ chối hoặc loại bỏ macro trong bản xử lý an toàn. Nếu cần giữ nguyên tài liệu gốc, lưu trong quarantine với quyền truy cập hạn chế và không tự động mở bằng ứng dụng có macro execution.
+Macros can automatically execute actions in some Office applications. If business functions do not need macros, reject or strip macros in safe processed copies. If original documents must be kept, store them in quarantine with restricted access and never open them automatically in macro-enabled applications.
 
-Không dựa vào phần mở rộng để kết luận tệp không có macro. Cần kiểm tra cấu trúc và content type theo định dạng.
+Do not rely on file extensions to conclude a file lacks macros. Inspect structure and content types per format specification.
 
-### 6.3. External link và embedded object
+### 6.3. External links and embedded objects
 
-Tài liệu có thể tham chiếu tới workbook, template, ảnh hoặc nội dung từ vị trí bên ngoài. Việc cập nhật liên kết có thể gây rò rỉ dữ liệu hoặc SSRF nếu xử lý tự động.
+Documents can reference external workbooks, templates, images, or content. Automatic link updating can cause data leaks or SSRF if processed automatically.
 
-Nên tắt tự động cập nhật external link, không tải embedded object từ nguồn ngoài nếu chưa có policy và xử lý các đối tượng nhúng trong sandbox.
+Disable automatic external link updates, disallow loading embedded objects from external sources without policy, and handle embedded objects inside sandboxes.
 
-## 7. PDF và nội dung có thể kích hoạt hành vi
+## 7. PDFs and action-triggering content
 
-PDF có thể chứa JavaScript, action, launch action, embedded file, form, link, annotation, font và cấu trúc nén phức tạp. Không phải mọi PDF đều là tài liệu tĩnh đơn giản.
+PDFs can contain JavaScript, actions, launch actions, embedded files, forms, links, annotations, fonts, and complex compressed structures. Not all PDFs are simple static documents.
 
-### 7.1. Các tính năng cần đánh giá
+### 7.1. Features to evaluate
 
-- JavaScript và action tự động.
-- Launch action hoặc liên kết tới ứng dụng bên ngoài.
-- Embedded file và portfolio.
-- External reference, URL và form submission.
-- Annotation và rich media.
-- Font, image stream và object stream.
-- Chữ ký số và chứng thư.
-- Form field có dữ liệu nhạy cảm.
+- JavaScript and automatic actions.
+- Launch actions or links to external applications.
+- Embedded files and portfolios.
+- External references, URLs, and form submissions.
+- Annotations and rich media.
+- Fonts, image streams, and object streams.
+- Digital signatures and certificates.
+- Form fields containing sensitive data.
 
-Nếu chỉ cần preview, hãy tạo bản render an toàn trong sandbox và không bật các hành vi tương tác không cần thiết. Không mở PDF không tin cậy bằng desktop viewer của nhân viên như bước kiểm tra tự động.
+If only previews are needed, render safe outputs inside a sandbox and disable unnecessary interactive behaviors. Never open untrusted PDFs with staff desktop viewers as an automated check step.
 
-### 7.2. Bảo toàn chữ ký và tính toàn vẹn
+### 7.2. Preserving signatures and integrity
 
-Chuyển đổi, flatten hoặc CDR có thể làm mất chữ ký số hoặc thay đổi nội dung. Nếu tính xác thực tài liệu quan trọng, cần lưu bản gốc bất biến, tính hash, ghi nguồn nhận và phân biệt rõ bản gốc với bản đã xử lý.
+Conversion, flattening, or CDR can invalidate digital signatures or alter content. If document authenticity matters, store an immutable original, compute hashes, record the intake source, and clearly distinguish originals from processed copies.
 
-Không khẳng định chữ ký của bản gốc còn hợp lệ trên bản chuyển đổi. Cần kiểm tra chữ ký theo quy trình riêng và thông báo rõ trạng thái cho người dùng.
+Never claim that an original's signature remains valid on a converted copy. Validate signatures through a dedicated workflow and clearly communicate status to users.
 
-## 8. XML, HTML, SVG và các định dạng dựa trên văn bản
+## 8. XML, HTML, SVG, and text-based formats
 
-Định dạng dựa trên văn bản vẫn có thể kích hoạt parser, resolver hoặc renderer phức tạp.
+Text-based formats can still trigger complex parsers, resolvers, or renderers.
 
-### 8.1. XML và external entity
+### 8.1. XML and external entities
 
-XML parser cần được cấu hình tắt DTD và external entity khi nghiệp vụ không cần. Nếu không, tài liệu có thể khiến parser đọc tệp cục bộ hoặc truy cập tài nguyên mạng thông qua external entity.
+XML parsers must be configured to disable DTDs and external entities when business needs do not require them. Otherwise, documents can cause parsers to read local files or access network resources via external entities.
 
-Cần:
+Ensure:
 
-- Tắt external general entities và parameter entities.
-- Tắt external DTD loading.
-- Giới hạn entity expansion và độ sâu lồng nhau.
-- Giới hạn kích thước input và thời gian parse.
-- Không dùng resolver mặc định có quyền truy cập mạng hoặc filesystem.
+- External general entities and parameter entities are disabled.
+- External DTD loading is disabled.
+- Entity expansion and nesting depth are bounded.
+- Input size and parse duration are limited.
+- Default resolvers with network or filesystem access are not used.
 
-### 8.2. HTML và SVG
+### 8.2. HTML and SVG
 
-HTML hoặc SVG có thể chứa script, event handler, external reference và nội dung nhúng. Nếu preview được hiển thị trong trình duyệt cùng origin với ứng dụng, nội dung có thể dẫn tới XSS hoặc truy cập dữ liệu theo phiên người dùng.
+HTML or SVG can contain scripts, event handlers, external references, and embedded content. If previews render in a browser on the same origin as the application, content can lead to XSS or user session data access.
 
-Biện pháp:
+Measures:
 
-- Render ở origin riêng, không dùng cookie phiên của ứng dụng.
-- Dùng sandboxed iframe và CSP phù hợp.
-- Sanitize HTML theo allowlist nếu cần hiển thị nội dung.
-- Không cho phép script hoặc external resource nếu không cần.
-- Kiểm soát MIME type và Content-Disposition.
-- Tránh inline rendering định dạng không được hỗ trợ.
+- Render on a dedicated origin without application session cookies.
+- Use sandboxed iframes and appropriate CSP.
+- Sanitize HTML using an allowlist when displaying content.
+- Disallow scripts or external resources unless necessary.
+- Control MIME types and `Content-Disposition`.
+- Avoid inline rendering of unsupported formats.
 
-### 8.3. Markdown và rich text
+### 8.3. Markdown and rich text
 
-Markdown có thể chứa raw HTML, link, image reference và cú pháp nhúng tùy renderer. Cần dùng renderer cấu hình an toàn, sanitize HTML đầu ra và kiểm tra URL scheme. Không giả định Markdown chỉ là văn bản thuần.
+Markdown can contain raw HTML, links, image references, and embedded syntax depending on the renderer. Use safely configured renderers, sanitize output HTML, and validate URL schemes. Never assume Markdown is plain text.
 
-## 9. Hình ảnh, video và OCR
+## 9. Images, video, and OCR
 
-Ảnh và video cũng là tài liệu có cấu trúc. Decoder có thể có lỗi bộ nhớ hoặc xử lý metadata, profile màu, frame và codec.
+Images and videos are also structured documents. Decoders can suffer memory bugs or mishandle metadata, color profiles, frames, and codecs.
 
-### 9.1. Ảnh
+### 9.1. Images
 
-Kiểm tra:
+Verify:
 
-- Định dạng thật và decoder được sử dụng.
-- Chiều rộng, chiều cao và tổng pixel.
-- Số frame hoặc layer.
-- Metadata EXIF, ICC profile và thumbnail nhúng.
-- Dữ liệu định hướng và cấu trúc chunk.
-- Kích thước sau khi giải mã.
+- Actual format and decoder used.
+- Width, height, and total pixel count.
+- Frame or layer count.
+- EXIF metadata, ICC profiles, and embedded thumbnails.
+- Orientation data and chunk structures.
+- Decompressed size.
 
-Một ảnh nén nhỏ có thể cần bộ nhớ lớn sau khi giải mã. Giới hạn byte upload không thay thế giới hạn pixel và memory.
+A small compressed image can require vast memory once decoded. Upload byte limits do not replace pixel and memory limits.
 
-### 9.2. Video và audio
+### 9.2. Video and audio
 
-Video/audio có thể chứa nhiều stream, codec, subtitle, chapter, metadata và thumbnail. Converter thường gọi nhiều binary hoặc thư viện native.
+Video/audio can contain multiple streams, codecs, subtitles, chapters, metadata, and thumbnails. Converters often invoke multiple native binaries or libraries.
 
-Nên giới hạn thời lượng, kích thước, độ phân giải, số stream, codec được hỗ trợ và thời gian chuyển đổi. Tắt network protocol không cần thiết trong media framework; không để converter mở URL tùy ý từ metadata hoặc request.
+Limit duration, size, resolution, stream count, supported codecs, and conversion time. Disable unnecessary network protocols in media frameworks; never let converters open arbitrary URLs from metadata or requests.
 
 ### 9.3. OCR
 
-OCR engine nhận ảnh hoặc trang render rồi tạo văn bản. Kết quả OCR vẫn là dữ liệu không tin cậy: có thể chứa chuỗi giống lệnh, URL, thông tin cá nhân hoặc nội dung gây lỗi downstream.
+OCR engines take images or rendered pages and produce text. OCR output remains untrusted data: it can contain command-like strings, URLs, personal information, or payloads causing downstream errors.
 
-Không đưa văn bản OCR trực tiếp vào SQL, shell, template hoặc truy vấn tìm kiếm mà không qua validation và encoding phù hợp. Ghi rõ nguồn dữ liệu là OCR để downstream hiểu mức tin cậy và khả năng sai lệch.
+Never pass OCR text directly into SQL, shells, templates, or search queries without proper validation and encoding. Tag the data source as OCR so downstream consumers understand its trust level and potential inaccuracies.
 
-## 10. Archive bomb và resource exhaustion
+## 10. Archive bombs and resource exhaustion
 
-Tài liệu có thể tiêu thụ tài nguyên vượt xa kích thước upload. Các dạng phổ biến:
+Documents can consume resources far beyond their upload size. Common patterns:
 
-- Decompression bomb: dữ liệu nén nhỏ bung ra rất lớn.
-- Tệp có số lượng entry hoặc object quá nhiều.
-- Đệ quy hoặc tham chiếu lồng nhau sâu.
-- PDF có nhiều trang, font hoặc vector phức tạp.
-- Ảnh có kích thước pixel cực lớn.
-- Media có thời lượng hoặc số stream bất thường.
-- Tác vụ OCR hoặc conversion chạy quá lâu.
-- Nhiều request đồng thời làm cạn worker và queue.
+- **Decompression bomb:** small compressed data expanding massively.
+- Files with excessive entry or object counts.
+- Deep recursion or nested references.
+- PDFs with many pages, fonts, or complex vectors.
+- Images with extreme pixel dimensions.
+- Media with abnormal durations or stream counts.
+- Long-running OCR or conversion jobs.
+- Concurrent requests exhausting workers and queues.
 
-### 10.1. Resource budget
+### 10.1. Resource budgets
 
-Đặt giới hạn cho từng job:
+Set per-job limits:
 
-| Tài nguyên | Kiểm soát |
+| Resource | Control |
 |---|---|
-| Input bytes | Kích thước tệp tối đa |
-| Expanded bytes | Tổng dữ liệu sau giải nén |
-| Entry/object count | Số thành phần tối đa |
-| Nesting depth | Độ sâu archive hoặc object |
-| Pages/frames/sheets | Số trang, frame hoặc sheet |
-| Pixel/dimensions | Tổng pixel và kích thước ảnh |
-| CPU time | Giới hạn thời gian CPU |
-| Wall-clock time | Timeout toàn job |
-| Memory | Giới hạn RAM và xử lý OOM |
-| Disk | Quota vùng tạm và output |
-| Concurrency | Số worker và job đồng thời |
-| Queue age | Thời gian tối đa job chờ |
+| Input bytes | Maximum file size |
+| Expanded bytes | Total decompressed data |
+| Entry/object count | Maximum number of components |
+| Nesting depth | Archive or object depth |
+| Pages/frames/sheets | Page, frame, or sheet count |
+| Pixel/dimensions | Total pixels and image dimensions |
+| CPU time | CPU time limit |
+| Wall-clock time | Overall job timeout |
+| Memory | RAM limits and OOM handling |
+| Disk | Temporary and output quotas |
+| Concurrency | Worker and concurrent job counts |
+| Queue age | Maximum queue wait time |
 
-### 10.2. Xử lý quá giới hạn
+### 10.2. Handling limit breaches
 
-Khi vượt giới hạn, worker cần dừng an toàn, giải phóng tài nguyên, xóa hoặc cách ly dữ liệu tạm và ghi trạng thái rõ. Không tự động tăng quota hoặc retry vô hạn. Retry chỉ phù hợp với lỗi tạm thời đã xác định; lỗi parser hoặc input vượt giới hạn thường cần từ chối hoặc review.
+When limits are exceeded, workers must stop safely, release resources, delete or quarantine temporary data, and record clear statuses. Do not automatically raise quotas or retry infinitely. Retries suit well-defined transient errors; parser errors or over-limit inputs typically warrant rejection or review.
 
-## 11. Antivirus, sandbox và Content Disarm and Reconstruction
+## 11. Antivirus, sandboxes, and Content Disarm and Reconstruction
 
-Các công cụ kiểm tra malware và CDR có thể giảm rủi ro nhưng không thay thế parser isolation hoặc validation.
+Malware inspection tools and CDR reduce risk, but do not replace parser isolation or validation.
 
 ### 11.1. Antivirus scanning
 
-Antivirus so sánh nội dung với signature và heuristic. Kết quả clean không chứng minh tệp vô hại; có thể có mẫu mới, payload chưa nhận diện hoặc lỗi trong chính scanner.
+Antivirus compares content against signatures and heuristics. A `clean` result does not prove a file is harmless; new samples, unrecognized payloads, or bugs inside the scanner itself may exist.
 
-Nên:
+Ensure:
 
-- Dùng engine và signature được cập nhật.
-- Xác minh scanner có xử lý được định dạng và kích thước đó không.
-- Xử lý trạng thái timeout, unavailable hoặc scan error theo policy.
-- Không công bố tệp nếu chưa đạt trạng thái kiểm tra bắt buộc.
-- Lưu engine version, signature version và kết quả scan.
+- Engines and signatures are kept current.
+- Scanners are verified to handle the given format and size.
+- Timeouts, unavailability, and scan errors are handled per policy.
+- Files are not published before passing mandatory checks.
+- Engine version, signature version, and scan outcomes are recorded.
 
 ### 11.2. Sandbox detonation
 
-Sandbox có thể mở tài liệu trong môi trường cô lập để quan sát hành vi. Cần giới hạn network, filesystem, clipboard, shared folder và quyền truy cập secret. Kết quả sandbox cũng có thể không phát hiện mọi hành vi, nhất là khi payload trì hoãn hoặc phát hiện môi trường ảo.
+Sandboxes can open documents in isolated environments to observe behavior. Limit networks, filesystems, clipboards, shared folders, and secret access. Sandbox verdicts may also miss behaviors, especially when payloads delay execution or detect virtual environments.
 
 ### 11.3. Content Disarm and Reconstruction
 
-CDR tạo một bản sao mới bằng cách trích xuất nội dung được phép rồi tái dựng tài liệu, thường loại bỏ macro, script, embedded object hoặc thành phần chủ động.
+CDR creates a new copy by extracting permitted content and reconstructing the document, typically removing macros, scripts, embedded objects, or active elements.
 
-Cần:
+Ensure:
 
-- Xác định tính năng nào bị loại bỏ.
-- Kiểm tra đầu ra bằng parser độc lập hoặc policy khác.
-- Giữ bản gốc trong vùng quarantine nếu cần điều tra.
-- Gắn nhãn bản đã tái dựng và không khẳng định nó giống bản gốc.
-- Xác minh nghiệp vụ có chấp nhận mất chữ ký, biểu mẫu hoặc định dạng không.
+- Stripped features are clearly identified.
+- Outputs are checked by an independent parser or policy.
+- Originals remain in quarantine if investigation is needed.
+- Reconstructed versions are labeled and not claimed identical to originals.
+- Business stakeholders accept potential loss of signatures, forms, or formatting.
 
-## 12. Metadata và dữ liệu nhúng
+## 12. Metadata and embedded data
 
-Metadata có thể tiết lộ thông tin không xuất hiện trên trang hiển thị:
+Metadata can expose information not visible on rendered pages:
 
-- Tên tác giả, username hoặc tổ chức.
-- Đường dẫn thư mục nội bộ.
-- Tên máy, phần mềm và phiên bản.
-- Lịch sử chỉnh sửa hoặc comment.
-- GPS và thông tin thiết bị trong ảnh.
-- Tên template, project hoặc hệ thống nguồn.
-- Hidden sheet, hidden slide hoặc nội dung bị che.
-- Attachment và embedded object.
+- Author names, usernames, or organizations.
+- Internal directory paths.
+- Machine names, software, and versions.
+- Edit histories or comments.
+- GPS and device data in photos.
+- Template, project, or source system names.
+- Hidden sheets, hidden slides, or masked content.
+- Attachments and embedded objects.
 
-Nếu tài liệu được chia sẻ ra ngoài, cần xác định metadata nào được phép phát hành. Có thể strip metadata trong bản công bố nhưng phải cân nhắc yêu cầu pháp lý, audit và tính toàn vẹn của bản gốc.
+If documents are shared externally, determine what metadata may be released. Metadata can be stripped in published copies, balancing legal, audit, and original-integrity requirements.
 
-Không nên xóa metadata một cách âm thầm nếu nó là bằng chứng cần bảo toàn. Lưu bản gốc với quyền hạn chế và tạo bản phát hành riêng theo policy.
+Do not silently strip metadata if it constitutes evidence needing preservation. Store originals with restricted access and create separate release copies per policy.
 
-## 13. Lưu trữ, tệp tạm và phân tách tenant
+## 13. Storage, temporary files, and tenant separation
 
-### 13.1. Quarantine và vùng approved
+### 13.1. Quarantine and approved zones
 
-Tách vùng:
+Separate zones:
 
-- Quarantine: tệp mới nhận, chưa được duyệt.
-- Processing: dữ liệu tạm của job.
-- Approved: tài liệu hoặc kết quả được phép sử dụng.
-- Rejected: tài liệu bị từ chối hoặc cần điều tra.
-- Archive: bản gốc được lưu theo retention policy.
+- `Quarantine`: newly received, unapproved files.
+- `Processing`: temporary job data.
+- `Approved`: documents or results permitted for use.
+- `Rejected`: rejected files or files needing investigation.
+- `Archive`: originals kept per retention policy.
 
-Quyền đọc/ghi phải được tách. Public download hoặc preview không được đọc trực tiếp từ quarantine.
+Read/write permissions must be separated. Public downloads or previews must never read directly from quarantine.
 
 ### 13.2. Temporary files
 
-Parser và converter có thể tạo file tạm. Cần:
+Parsers and converters can create temporary files. Ensure:
 
-- Dùng thư mục riêng cho từng job.
-- Tạo tên ngẫu nhiên và không cho client chọn path.
-- Giới hạn quyền truy cập và dung lượng.
-- Tránh đặt trong web root hoặc thư mục thực thi.
-- Dọn dẹp khi thành công, thất bại, timeout và worker crash.
-- Không để job này đọc file tạm của job khác.
-- Theo dõi orphan file và có tác vụ cleanup an toàn.
+- Each job uses a dedicated directory.
+- Random names are generated and clients cannot choose paths.
+- Access permissions and capacity are restricted.
+- Temporary files are not placed in web roots or executable directories.
+- Cleanup runs on success, failure, timeout, and worker crash.
+- One job cannot read another job's temporary files.
+- Orphaned files are monitored and safely cleaned up.
 
 ### 13.3. Tenant isolation
 
-Mỗi tài liệu phải gắn với tenant, owner và policy. Kiểm tra quyền ở cả lúc upload, lúc xử lý, lúc tìm kiếm và lúc tải kết quả. Không chỉ dựa vào object key hoặc folder name do client gửi.
+Every document must be bound to a tenant, owner, and policy. Check permissions on upload, processing, search, and result retrieval. Never rely solely on client-sent object keys or folder names.
 
-Cache key, temporary path, queue message và search index cần mang tenant context. Worker phải xác minh job thuộc tenant nào và chỉ có quyền truy cập tài liệu của tenant đó.
+Cache keys, temporary paths, queue messages, and search indexes must carry tenant context. Workers must verify which tenant a job belongs to and hold access only to that tenant's documents.
 
-### 13.4. Storage và encryption
+### 13.4. Storage and encryption
 
-Sử dụng encryption at rest và in transit phù hợp. Phân quyền bucket/container theo service role, giới hạn public access, bật versioning hoặc immutability khi cần và quản lý khóa theo chính sách. Không cấp parser worker quyền liệt kê hoặc tải toàn bộ bucket nếu chỉ cần một object của job hiện tại.
+Apply appropriate encryption at rest and in transit. Scope bucket/container permissions by service role, restrict public access, enable versioning or immutability when needed, and manage keys per policy. Do not grant parser workers permission to list or download entire buckets when they need only a single job object.
 
-## 14. Output, preview và kết quả chuyển đổi
+## 14. Output, previews, and conversion results
 
-Đầu ra từ document processing cũng cần được xem là dữ liệu cần kiểm soát. Nội dung được trích xuất có thể chứa HTML, URL, công thức spreadsheet hoặc chuỗi điều khiển.
+Outputs from document processing must also be treated as controlled data. Extracted content can contain HTML, URLs, spreadsheet formulas, or control strings.
 
-### 14.1. Preview an toàn
+### 14.1. Safe previewing
 
-- Render tài liệu trong origin riêng hoặc sandboxed viewer.
-- Không dùng cookie hoặc session quyền cao của ứng dụng chính trong viewer.
-- Dùng Content-Type chính xác và Content-Disposition phù hợp.
-- Tránh sniff MIME không cần thiết.
-- Áp dụng CSP và sandbox cho nội dung trình duyệt.
-- Không cho phép script, plugin hoặc external resource nếu không cần.
-- Kiểm tra quyền trước khi tạo URL tải xuống có thời hạn.
+- Render documents in a dedicated origin or sandboxed viewer.
+- Never use high-privilege main-application cookies or sessions inside the viewer.
+- Use accurate `Content-Type` and appropriate `Content-Disposition`.
+- Avoid unnecessary MIME sniffing.
+- Apply CSP and sandboxing for browser content.
+- Disallow scripts, plugins, or external resources unless needed.
+- Verify permissions before issuing time-limited download URLs.
 
-### 14.2. HTML và XSS
+### 14.2. HTML and XSS
 
-Nếu trích xuất văn bản hoặc HTML từ tài liệu để hiển thị, cần encode theo ngữ cảnh hoặc sanitize bằng allowlist. Không ghép nội dung tài liệu vào trang quản trị hoặc template mà không xử lý. Một tệp được scanner đánh dấu clean vẫn có thể chứa HTML nguy hiểm đối với viewer.
+If extracting text or HTML from documents for display, context-encode or allowlist-sanitize it. Never interpolate document content into admin pages or templates unescaped. A file marked `clean` by a scanner can still hold HTML dangerous to a viewer.
 
 ### 14.3. Spreadsheet formula injection
 
-Khi xuất dữ liệu trích xuất sang CSV hoặc spreadsheet, chuỗi bắt đầu bằng ký tự có thể được ứng dụng bảng tính diễn giải thành công thức. Cần xử lý các trường dữ liệu không tin cậy theo chính sách xuất, đặc biệt khi người nhận sẽ mở file bằng spreadsheet software.
+When exporting extracted data to CSV or spreadsheets, strings starting with certain characters can be interpreted as formulas by spreadsheet software. Sanitize untrusted data fields per export policy, especially when recipients open files in spreadsheet tools.
 
-### 14.4. Đầu ra và provenance
+### 14.4. Outputs and provenance
 
-Ghi rõ:
+Record:
 
-- File ID bản gốc và hash.
-- Phiên bản parser/converter.
-- Cấu hình xử lý và policy version.
-- Thời điểm xử lý và worker identity.
-- Hash và định dạng của output.
-- Các bước scan, CDR hoặc manual review.
-- Trạng thái chữ ký hoặc tính toàn vẹn nếu có.
+- Original file ID and hash.
+- Parser/converter versions.
+- Processing configuration and policy version.
+- Processing timestamp and worker identity.
+- Output hash and format.
+- Scan, CDR, or manual review steps.
+- Signature or integrity status if applicable.
 
-Thông tin provenance giúp điều tra và tái tạo kết quả. Không dùng output để thay thế bản gốc khi cần bảo toàn chứng cứ.
+Provenance helps investigate and reproduce results. Never use converted outputs as replacements for originals when evidence preservation is required.
 
-## 15. Kiểm soát quyền và danh tính
+## 15. Access control and identities
 
-Document processing thường gồm nhiều service identity:
+Document processing typically spans multiple service identities:
 
-- Ingestion service có quyền ghi quarantine.
-- Scanner có quyền đọc input và ghi kết quả scan.
-- Parser worker có quyền đọc một job và ghi output của job đó.
-- Approval service có quyền chuyển trạng thái.
-- Download service có quyền đọc approved object theo authorization.
-- Admin tool có quyền xem trạng thái và xử lý ngoại lệ.
+- Ingestion service has write access to quarantine.
+- Scanner has read access to input and write access to scan results.
+- Parser worker has read access to one job and write access to its dedicated output.
+- Approval service has permission to transition states.
+- Download service has read access to approved objects subject to authorization.
+- Admin tools have permission to view status and handle exceptions.
 
-Mỗi identity cần quyền tối thiểu, credential ngắn hạn khi phù hợp và owner rõ ràng. Không dùng một service account có quyền đọc/ghi toàn bộ storage và database cho mọi giai đoạn.
+Each identity requires least privilege, short-lived credentials where appropriate, and a clear owner. Never use one service account with read/write access across all storage and databases for every stage.
 
-Các hành động nhạy cảm như tải tài liệu restricted, tải bản gốc chưa xử lý, thay đổi trạng thái hoặc xóa evidence cần được audit và có thể yêu cầu xác thực tăng cường.
+Sensitive actions such as downloading restricted documents, downloading unprocessed originals, changing states, or deleting evidence must be audited and may require step-up authentication.
 
-## 16. Inventory cho document processing
+## 16. Document processing inventory
 
-Inventory giúp biết loại tài liệu nào được nhận, thư viện nào xử lý, dữ liệu đi đâu và ai chịu trách nhiệm.
+An inventory reveals which document types are accepted, which libraries process them, where data goes, and who is accountable.
 
-### 16.1. Trường thông tin nên có
+### 16.1. Recommended fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Processing flow ID | Định danh pipeline |
-| Entry point | API, email, object event, batch hoặc admin |
-| Accepted formats | Định dạng và tính năng được phép |
-| File limits | Byte, page, pixel, entry và thời gian |
-| Parser/converter | Tên, phiên bản và dependency |
-| Execution identity | Service account hoặc workload identity |
-| Isolation profile | Container, sandbox, network và filesystem policy |
-| Storage zones | Quarantine, temp, approved và rejected |
-| Data classification | Mức nhạy cảm của nội dung |
-| External references | URL, font, template hoặc resource có thể tải |
-| Security checks | Signature, scan, CDR, validation và review |
-| Output handling | Preview, download, search và export |
-| Tenant controls | Quy tắc phân tách và authorization |
-| Logging | Event, retention và dữ liệu được che |
-| Owner | Nhóm chịu trách nhiệm |
-| Last review | Ngày xác minh và bằng chứng |
+| Processing flow ID | Pipeline identifier |
+| Entry point | API, email, object event, batch, or admin |
+| Accepted formats | Permitted formats and features |
+| File limits | Bytes, pages, pixels, entries, and duration |
+| Parser/converter | Name, version, and dependencies |
+| Execution identity | Service account or workload identity |
+| Isolation profile | Container, sandbox, network, and filesystem policy |
+| Storage zones | Quarantine, temp, approved, and rejected |
+| Data classification | Content sensitivity level |
+| External references | URLs, fonts, templates, or fetchable resources |
+| Security checks | Signature, scan, CDR, validation, and review |
+| Output handling | Preview, download, search, and export |
+| Tenant controls | Separation rules and authorization |
+| Logging | Events, retention, and redacted fields |
+| Owner | Accountable team |
+| Last review | Verification date and evidence |
 
-### 16.2. Ví dụ inventory rút gọn
+### 16.2. Abbreviated inventory example
 
-| Luồng | Định dạng | Parser/worker | Boundary | Kiểm soát |
+| Flow | Format | Parser/Worker | Boundary | Controls |
 |---|---|---|---|---|
-| Invoice upload | PDF | PDF parser trong sandbox | Quarantine tới approved | Scan, page limit, network off |
-| Contract preview | PDF/DOCX | Converter worker | Storage theo tenant | Isolated viewer, no macro |
-| Image OCR | PNG/JPEG | Image decoder và OCR | Temp theo job | Pixel limit, CPU/RAM quota |
+| Invoice upload | PDF | Sandboxed PDF parser | Quarantine to approved | Scan, page limit, network off |
+| Contract preview | PDF/DOCX | Converter worker | Tenant-scoped storage | Isolated viewer, no macros |
+| Image OCR | PNG/JPEG | Image decoder and OCR | Per-job temp | Pixel limit, CPU/RAM quota |
 | Spreadsheet import | XLSX | OOXML parser | Import staging | Archive limits, formula neutralization |
-| Email attachment | PDF/DOCX/ZIP | Ingestion worker | Mail gateway tới quarantine | Source validation, archive policy |
+| Email attachment | PDF/DOCX/ZIP | Ingestion worker | Mail gateway to quarantine | Source validation, archive policy |
 
-### 16.3. Theo dõi dependency
+### 16.3. Tracking dependencies
 
-Ghi nhận package parser, binary converter, OCR model, antivirus engine, font package, codec và container image. Bao gồm dependency gián tiếp, phiên bản, nguồn phát hành và trạng thái hỗ trợ.
+Record parser packages, binary converters, OCR models, antivirus engines, font packages, codecs, and container images. Include transitive dependencies, versions, publishing sources, and support status.
 
-## 17. Kiểm thử document processing
+## 17. Testing document processing
 
-Kiểm thử cần xác minh cả chức năng lẫn ranh giới bảo mật. Dùng tài liệu thử nghiệm được tạo cho mục đích kiểm tra, trong môi trường và phạm vi được phê duyệt.
+Testing must verify both functionality and security boundaries. Use test documents created for testing within approved environments and scopes.
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test matrix
 
-| Hạng mục | Tình huống | Kết quả mong đợi |
+| Item | Scenario | Expected Result |
 |---|---|---|
-| Format validation | Extension, MIME và magic bytes không khớp | Từ chối hoặc cách ly |
-| Parser robustness | Tệp hỏng hoặc cấu trúc không hợp lệ | Worker lỗi có kiểm soát |
-| Archive | Entry lồng sâu hoặc đường dẫn ngoài đích | Từ chối, không ghi ngoài vùng |
-| Decompression | Dữ liệu bung vượt quota | Dừng job và giải phóng tài nguyên |
-| PDF active content | Script hoặc embedded file | Không tự thực thi; xử lý theo policy |
-| Office macro | Tài liệu có macro | Từ chối hoặc loại bỏ theo policy |
-| External reference | Tài liệu tham chiếu URL ngoài | Không tải nếu chưa được cho phép |
-| XML parser | DTD hoặc external entity | Bị vô hiệu hóa theo policy |
-| Image dimensions | Ảnh có pixel vượt giới hạn | Từ chối trước hoặc trong decode |
-| Resource limits | CPU, RAM, disk hoặc timeout vượt mức | Worker bị giới hạn và dừng an toàn |
-| Isolation | Parser cố truy cập secret hoặc dữ liệu tenant khác | Bị chặn |
-| Network | Parser cố kết nối Internet hoặc metadata endpoint | Bị chặn theo egress policy |
-| Temp cleanup | Job lỗi hoặc worker crash | Tệp tạm được dọn theo quy trình |
-| Tenant isolation | User tải output của tenant khác | Từ chối |
-| Preview | HTML/SVG có nội dung chủ động | Không thực thi trong origin ứng dụng |
-| Output | Nội dung trích xuất chứa công thức hoặc HTML | Được xử lý an toàn trước khi phát hành |
-| Provenance | Chuyển đổi thành công | Có hash, version và processing record |
-| Dependency | Parser có bản vá mới | Có quy trình đánh giá và cập nhật |
+| Format validation | Extension, MIME, and magic bytes mismatch | Rejected or quarantined |
+| Parser robustness | Corrupted file or invalid structure | Worker fails gracefully |
+| Archive | Deeply nested entries or out-of-target paths | Rejected; nothing written outside target |
+| Decompression | Expanded data exceeds quota | Job halted and resources freed |
+| PDF active content | Scripts or embedded files | Not auto-executed; handled per policy |
+| Office macros | Document contains macros | Rejected or stripped per policy |
+| External references | Document references external URLs | Not fetched unless permitted |
+| XML parser | DTD or external entities | Disabled per policy |
+| Image dimensions | Image exceeds pixel limits | Rejected before or during decode |
+| Resource limits | CPU, RAM, disk, or timeout exceeded | Worker throttled and halted safely |
+| Isolation | Parser attempts to read secrets or other tenants' data | Blocked |
+| Network | Parser attempts Internet or metadata endpoint access | Blocked per egress policy |
+| Temp cleanup | Job fails or worker crashes | Temporary files cleaned per workflow |
+| Tenant isolation | User downloads another tenant's output | Denied |
+| Preview | HTML/SVG with active content | Does not execute in application origin |
+| Output | Extracted content contains formulas or HTML | Safely handled prior to release |
+| Provenance | Conversion succeeds | Records hash, version, and processing record |
+| Dependencies | Parser has new patches | Evaluation and update workflow exists |
 
-### 17.2. Kiểm thử sandbox
+### 17.2. Sandbox testing
 
-Trong môi trường thử nghiệm, xác minh parser worker:
+In test environments, verify parser workers:
 
-- Không đọc được secret hoặc cấu hình không liên quan.
-- Không truy cập dữ liệu của job khác.
-- Không ghi ra ngoài thư mục output được cấp.
-- Không mở kết nối mạng không được phép.
-- Bị dừng khi vượt CPU, memory hoặc timeout.
-- Không để lại tệp tạm sau khi hoàn tất hoặc thất bại.
+- Cannot read unrelated secrets or configs.
+- Cannot access other jobs' data.
+- Cannot write outside assigned output directories.
+- Cannot open unauthorized network connections.
+- Are terminated upon exceeding CPU, memory, or timeout limits.
+- Leave no temporary files behind upon completion or failure.
 
-### 17.3. Kiểm thử khác biệt parser
+### 17.3. Testing parser differentials
 
-Nếu một tệp được kiểm tra bằng scanner/parser rồi được xử lý bởi converter khác, cần đánh giá sự khác biệt cách diễn giải. Trường hợp một parser chấp nhận và parser khác diễn giải khác có thể tạo ra bypass kiểm tra. Nên giảm số parser, dùng cấu hình nhất quán và kiểm thử các định dạng hỗn hợp.
+If a file is checked by one scanner/parser and then processed by another converter, evaluate interpretation differences. Cases where one parser accepts and another interprets differently can bypass checks. Minimize parser counts, maintain consistent configurations, and test mixed-format files.
 
-## 18. Giám sát và ứng phó sự cố
+## 18. Monitoring and incident response
 
-### 18.1. Sự kiện cần ghi
+### 18.1. Events to log
 
-- File ID, tenant và actor.
-- Nguồn nhận và thời điểm.
-- Định dạng nhận diện và kết quả validation.
-- Parser/converter version và worker identity.
-- Kết quả scan, CDR hoặc review.
-- Thời gian CPU, memory, dung lượng và số trang/entry.
-- Trạng thái job, lỗi và lý do từ chối.
-- Hash bản gốc và output.
-- Hành động tải xuống, chia sẻ hoặc xóa.
+- File ID, tenant, and actor.
+- Intake source and timestamp.
+- Detected format and validation outcome.
+- Parser/converter version and worker identity.
+- Scan, CDR, or review outcomes.
+- CPU time, memory, storage size, and page/entry count.
+- Job state, errors, and rejection reasons.
+- Original and output hashes.
+- Download, share, or deletion actions.
 
-Không ghi nội dung tài liệu, token hoặc dữ liệu nhạy cảm đầy đủ vào log nếu không cần. Log cần có quyền truy cập hạn chế và retention phù hợp.
+Do not log full document contents, tokens, or sensitive data unnecessarily. Logs require restricted access and appropriate retention.
 
-### 18.2. Dấu hiệu bất thường
+### 18.2. Anomaly indicators
 
-- Một user gửi nhiều định dạng không được hỗ trợ.
-- Tỷ lệ parser crash hoặc timeout tăng đột biến.
-- Worker sử dụng CPU/RAM/disk vượt baseline.
-- Parser tạo kết nối mạng không thuộc thiết kế.
-- Một service identity truy cập nhiều tenant hoặc object ngoài job.
-- Tệp bị từ chối nhưng vẫn xuất hiện trong vùng approved.
-- Số lượng archive entry hoặc object nhúng tăng bất thường.
-- Một parser version cũ tiếp tục nhận tài liệu sau khi có advisory.
-- Tệp tạm hoặc output xuất hiện ngoài thư mục job.
+- One user submitting many unsupported formats.
+- Sudden spikes in parser crashes or timeouts.
+- Workers exceeding baseline CPU/RAM/disk usage.
+- Parsers making outbound network connections outside design.
+- A service identity accessing multiple tenants or objects outside its job.
+- Rejected files appearing in the approved zone.
+- Unusual increases in archive entries or embedded objects.
+- An outdated parser version continuing to process documents after an advisory.
+- Temporary files or outputs appearing outside job directories.
 
-### 18.3. Khi nghi ngờ parser bị khai thác
+### 18.3. When parser exploitation is suspected
 
-1. Cách ly worker hoặc image/parser version có dấu hiệu bị ảnh hưởng.
-2. Tạm dừng định dạng hoặc tính năng liên quan nếu cần.
-3. Bảo toàn log, job metadata, hash và bản gốc trong vùng hạn chế.
-4. Xác định các tài liệu đã đi qua parser và khoảng thời gian liên quan.
-5. Kiểm tra quyền filesystem, network egress, secret và workload identity của worker.
-6. Tìm dấu hiệu đọc/ghi tệp, kết nối mạng hoặc truy cập dữ liệu ngoài phạm vi.
-7. Thu hồi credential có khả năng bị lộ và cô lập workload liên quan.
-8. Cập nhật parser, converter hoặc image từ nguồn đã xác minh.
-9. Chạy lại kiểm thử an toàn trước khi khôi phục xử lý.
-10. Xác định output đã phát hành có cần thu hồi hoặc tái tạo không.
-11. Cập nhật inventory, finding và biện pháp phòng ngừa.
+1. Isolate affected workers or image/parser versions.
+2. Pause affected formats or features if needed.
+3. Preserve logs, job metadata, hashes, and originals in a restricted zone.
+4. Identify which documents passed through the parser and during what timeframe.
+5. Audit worker filesystem permissions, network egress, secrets, and workload identities.
+6. Search for indicators of out-of-scope file reads/writes, network connections, or data access.
+7. Revoke potentially exposed credentials and isolate linked workloads.
+8. Update parsers, converters, or images from verified sources.
+9. Re-run security tests before resuming processing.
+10. Determine whether published outputs require revocation or regeneration.
+11. Update inventory, findings, and preventive controls.
 
-Không nên xóa ngay bản gốc hoặc log khi đang điều tra. Bảo toàn chứng cứ theo quy trình nội bộ và giới hạn quyền truy cập.
+Do not immediately delete originals or logs during an active investigation. Preserve evidence per internal procedure with restricted access.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-- **Tin extension hoặc MIME do client gửi:** không xác minh định dạng thực tế.
-- **Cho rằng antivirus clean là an toàn:** scanner không phát hiện được mọi payload và không thay thế sandbox.
-- **Parse trong web process:** parser lỗi có thể chiếm quyền hoặc làm sập ứng dụng chính.
-- **Chạy converter với quyền rộng:** worker có thể đọc secret, dữ liệu tenant khác hoặc ghi đè hệ thống.
-- **Cho parser truy cập Internet:** external reference có thể tạo SSRF hoặc rò rỉ dữ liệu.
-- **Không giới hạn dữ liệu sau giải nén:** archive bomb làm cạn tài nguyên.
-- **Bật macro hoặc script tự động:** tài liệu có thể kích hoạt hành vi ngoài dự kiến.
-- **Bỏ qua metadata và nội dung ẩn:** dữ liệu nhạy cảm vẫn bị phát hành.
-- **Dùng chung thư mục tạm:** job có thể đọc hoặc ghi tệp của job khác.
-- **Công bố output trước khi kiểm tra:** nội dung chủ động hoặc sai lệch được đưa tới người dùng.
-- **Không lưu provenance:** không thể xác định parser và cấu hình đã tạo output.
-- **Không cập nhật parser:** thư viện lỗi thời tiếp tục xử lý tài liệu không tin cậy.
+- **Trusting client-sent extensions or MIME:** fails to verify actual format.
+- **Assuming antivirus `clean` equals safe:** scanners miss payloads and do not replace sandboxing.
+- **Parsing inside the web process:** buggy parsers can compromise or crash the main app.
+- **Running converters with broad privileges:** workers can read secrets, other tenants' data, or overwrite system files.
+- **Granting parsers Internet access:** external references can cause SSRF or data exfiltration.
+- **Leaving decompressed data unbounded:** archive bombs exhaust resources.
+- **Enabling macros or scripts automatically:** documents can trigger unexpected execution.
+- **Ignoring metadata and hidden content:** sensitive data still leaks on release.
+- **Sharing temporary directories:** jobs can read or overwrite another job's files.
+- **Publishing outputs prior to verification:** active or malformed content reaches users.
+- **Omitting provenance:** cannot trace which parser and configuration created an output.
+- **Failing to update parsers:** outdated libraries continue handling untrusted documents.
 
-## 20. Checklist thiết kế và vận hành
+## 20. Design and operations checklist
 
-Trước khi đưa document processing vào production, hãy kiểm tra:
+Before deploying document processing to production, verify:
 
-- [ ] Điểm vào, nguồn gửi và owner của từng luồng tài liệu đã được kiểm kê.
-- [ ] Chỉ nhận các định dạng và tính năng cần thiết.
-- [ ] Kiểm tra extension, MIME, signature và cấu trúc thực tế.
-- [ ] Tên gốc được tách khỏi storage key nội bộ.
-- [ ] Tệp mới được cách ly trước khi xử lý hoặc công bố.
-- [ ] Parser/converter chạy trong worker cô lập, không có quyền dư thừa.
-- [ ] Network egress bị chặn hoặc giới hạn theo allowlist.
-- [ ] Macro, script, external link và embedded object có policy rõ.
-- [ ] XML parser không tải external entity nếu không cần.
-- [ ] Archive, page, pixel, frame, object và nesting có quota.
-- [ ] CPU, RAM, disk, timeout, concurrency và queue có giới hạn.
-- [ ] Tệp tạm được phân tách theo job và dọn khi lỗi.
-- [ ] Tenant authorization được kiểm tra ở mọi bước.
-- [ ] Preview và output được sanitize hoặc cô lập theo định dạng.
-- [ ] Metadata và nội dung ẩn được xử lý theo data policy.
-- [ ] Bản gốc, output và provenance được quản lý riêng.
-- [ ] Parser, converter và scanner có inventory phiên bản và lịch cập nhật.
-- [ ] Log không lưu nội dung hoặc secret không cần thiết.
-- [ ] Có kiểm thử parser, sandbox, SSRF, resource exhaustion và tenant isolation.
-- [ ] Có quy trình ứng phó khi parser hoặc worker bị xâm phạm.
+- [ ] Entry points, submitters, and owners for each document flow inventoried.
+- [ ] Only necessary formats and features accepted.
+- [ ] Extension, MIME, signature, and actual structure verified.
+- [ ] Original names separated from internal storage keys.
+- [ ] New files isolated before processing or publication.
+- [ ] Parsers/converters run in isolated workers with no excess privileges.
+- [ ] Network egress blocked or restricted by allowlist.
+- [ ] Clear policies exist for macros, scripts, external links, and embedded objects.
+- [ ] XML parsers do not fetch external entities unnecessarily.
+- [ ] Quotas enforced on archives, pages, pixels, frames, objects, and nesting.
+- [ ] CPU, RAM, disk, timeouts, concurrency, and queues bounded.
+- [ ] Temporary files separated per job and cleaned up on errors.
+- [ ] Tenant authorization checked at every stage.
+- [ ] Previews and outputs sanitized or isolated by format.
+- [ ] Metadata and hidden content handled per data policy.
+- [ ] Originals, outputs, and provenance managed separately.
+- [ ] Parsers, converters, and scanners have version inventories and update schedules.
+- [ ] Logs avoid storing unnecessary contents or secrets.
+- [ ] Tested for parsers, sandboxing, SSRF, resource exhaustion, and tenant isolation.
+- [ ] Incident response procedures exist for parser or worker compromise.
 
-## 21. Ví dụ thực hành: xử lý hóa đơn PDF
+## 21. Practical example: processing PDF invoices
 
-Giả sử một ứng dụng cho phép khách hàng tải hóa đơn PDF để hệ thống trích xuất số hóa đơn, ngày phát hành và tổng tiền.
+Suppose an application lets customers upload PDF invoices so the system can extract invoice numbers, issue dates, and totals.
 
-### 21.1. Luồng xử lý
+### 21.1. Processing flow
 
-1. API xác thực người dùng và kiểm tra quyền tạo hồ sơ hóa đơn.
-2. Ingestion service kiểm tra kích thước request, tạo file ID và storage key ngẫu nhiên.
-3. Tệp được ghi vào quarantine riêng theo tenant.
-4. Validator kiểm tra signature, cấu trúc PDF, số trang và kích thước.
-5. Antivirus scan và policy check được thực hiện; trạng thái lỗi hoặc timeout không được coi là clean.
-6. Parser worker chạy trong sandbox, không có network egress và chỉ đọc tệp của job.
-7. Worker render trang với giới hạn pixel, sau đó OCR trích xuất văn bản.
-8. Kết quả OCR được kiểm tra schema và gắn nguồn gốc là dữ liệu trích xuất tự động.
-9. Business validation kiểm tra định dạng số hóa đơn, ngày và tổng tiền; trường hợp không chắc chắn chuyển sang review.
-10. Kết quả và bản PDF được lưu theo quyền tenant; bản gốc giữ nguyên hash.
-11. Preview dùng viewer cô lập và URL tải xuống có thời hạn.
-12. Processing record lưu parser version, policy version, hash và kết quả kiểm tra.
+1. The API authenticates the user and checks permission to create invoice records.
+2. The ingestion service validates request size and creates a random file ID and storage key.
+3. The file is written to a tenant-isolated quarantine area.
+4. A validator checks signature, PDF structure, page count, and size.
+5. Antivirus scanning and policy checks run; errors or timeouts are not treated as clean.
+6. The parser worker runs inside a sandbox with no network egress and read access only to the job's file.
+7. The worker renders pages within pixel limits, then OCR extracts text.
+8. OCR output is validated against schema and tagged as automatically extracted data.
+9. Business validation checks invoice number, date, and total formats; uncertain cases route to manual review.
+10. Results and the PDF are stored under tenant permissions; the original retains its hash.
+11. Previews use an isolated viewer and short-lived download URLs.
+12. Processing records log parser version, policy version, hash, and check outcomes.
 
-### 21.2. Ranh giới và quyền
+### 21.2. Boundaries and permissions
 
-- Ingestion service chỉ ghi quarantine.
-- Parser worker chỉ đọc input của job và ghi output riêng.
-- OCR worker không truy cập database production.
-- Approval service mới được chuyển trạng thái sang approved.
-- Download service xác minh user, tenant và quyền trên hóa đơn.
-- Admin có thể xem trạng thái xử lý; truy cập bản gốc cần quyền riêng và audit.
+- Ingestion service writes only to quarantine.
+- Parser worker reads only the job input and writes dedicated output.
+- OCR worker cannot access the production database.
+- Only the approval service can transition state to `approved`.
+- Download service verifies user, tenant, and invoice permissions.
+- Admins can view processing status; accessing originals requires separate privileges and auditing.
 
-### 21.3. Kiểm thử
+### 21.3. Testing
 
-- PDF giả định dạng hoặc cấu trúc lỗi phải bị từ chối/cách ly.
-- PDF có số trang hoặc kích thước render vượt quota phải dừng an toàn.
-- Worker không truy cập được metadata endpoint hoặc tài liệu tenant khác.
-- OCR output chứa HTML hoặc chuỗi điều khiển không được thực thi khi hiển thị.
-- User tenant A không thể tải hóa đơn tenant B.
-- Parser crash không làm gián đoạn API upload.
-- Tệp tạm được dọn sau timeout và worker restart.
-- Bản gốc và output có hash, version và trạng thái riêng.
+- Spoofed or malformed PDFs must be rejected/quarantined.
+- PDFs exceeding page or render-size quotas must halt safely.
+- Workers cannot reach metadata endpoints or other tenants' documents.
+- OCR output containing HTML or control strings must not execute when displayed.
+- A Tenant A user cannot download Tenant B's invoices.
+- Parser crashes must not disrupt the upload API.
+- Temporary files are cleaned up after timeouts and worker restarts.
+- Originals and outputs maintain distinct hashes, versions, and states.
 
-Ví dụ này cho thấy document processing là một pipeline có nhiều trust boundary. Việc bảo vệ từng bước giúp giới hạn tác động nếu một tệp hoặc parser có vấn đề.
+This example shows that document processing is a pipeline spanning many trust boundaries. Protecting each step limits the impact if a file or parser is compromised.
 
-## 22. Tự kiểm tra
+## 22. Self-check
 
-1. Vì sao tài liệu từ người dùng đã đăng nhập vẫn phải được xem là dữ liệu không tin cậy?
-2. Vì sao extension và MIME type không đủ để xác định định dạng tệp?
-3. Parser sandbox cần giới hạn những quyền và tài nguyên nào?
-4. External reference trong PDF, Office hoặc SVG có thể tạo ra rủi ro gì?
-5. Vì sao phải giới hạn kích thước sau giải nén và kích thước pixel?
-6. Antivirus, sandbox và CDR có vai trò khác nhau như thế nào?
-7. Vì sao bản gốc, bản chuyển đổi và provenance cần được quản lý riêng?
-8. Làm thế nào để bảo đảm parser worker không truy cập dữ liệu tenant khác?
+1. Why must documents from logged-in users still be treated as untrusted data?
+2. Why are extensions and MIME types insufficient for identifying file formats?
+3. What privileges and resources must a parser sandbox restrict?
+4. What risks can external references in PDF, Office, or SVG introduce?
+5. Why must both decompressed sizes and pixel dimensions be bounded?
+6. How do antivirus, sandboxes, and CDR differ in role?
+7. Why must originals, converted copies, and provenance be managed separately?
+8. How do you ensure parser workers cannot access another tenant's data?
 
-Document processing mở rộng attack surface qua parser, converter, OCR, archive, nội dung nhúng và các bước phát hành kết quả. Một thiết kế an toàn giới hạn định dạng, cách ly tệp mới nhận, chạy parser với quyền tối thiểu, chặn truy cập mạng không cần thiết, đặt quota tài nguyên, bảo vệ storage và kiểm tra output trước khi công bố. Inventory, provenance, cập nhật dependency và giám sát giúp duy trì kiểm soát khi định dạng, thư viện và luồng xử lý thay đổi.
+Document processing expands the attack surface across parsers, converters, OCR, archives, embedded content, and output publication steps. A secure design restricts formats, isolates newly received files, runs parsers with least privilege, blocks unnecessary network access, sets resource quotas, protects storage, and inspects outputs prior to release. Inventories, provenance, dependency updates, and monitoring sustain control as formats, libraries, and flows evolve.

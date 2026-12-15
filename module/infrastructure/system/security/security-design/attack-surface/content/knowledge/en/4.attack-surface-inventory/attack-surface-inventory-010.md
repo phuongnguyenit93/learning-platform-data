@@ -1,260 +1,260 @@
-# Public storage inventory: kiểm kê kho lưu trữ có thể truy cập công khai
+# Public Storage Inventory: Inventorying Publicly Accessible Storage
 
-Ứng dụng hiện đại thường lưu tệp tải lên, ảnh, tài liệu, bản sao lưu, log, dữ liệu phân tích và artifact triển khai trong các dịch vụ lưu trữ cloud. Một phần dữ liệu cần được phân phối công khai, chẳng hạn ảnh sản phẩm hoặc tệp JavaScript của website. Tuy nhiên, một cấu hình sai có thể khiến tài liệu nội bộ, bản sao lưu, dữ liệu khách hàng hoặc tệp cấu hình bị truy cập ngoài dự kiến.
+Modern applications commonly store uploads, images, documents, backups, logs, analytics data, and deployment artifacts in cloud storage services. Some data must be distributed publicly, such as product images or website JavaScript files. However, a misconfiguration can expose internal documents, backups, customer data, or configuration files unexpectedly.
 
-**Public storage inventory** là danh mục có thể xác minh về các tài sản lưu trữ có khả năng được truy cập từ Internet, đường truy cập công khai dẫn đến chúng và những chính sách quyết định ai có thể đọc, liệt kê, tải lên, sửa hoặc xóa dữ liệu. Trong quản lý attack surface, danh mục này giúp tổ chức biết dữ liệu đang được công bố ở đâu, vì sao cần công bố, ai chịu trách nhiệm và khi nào quyền truy cập cần được rà soát.
+A **public storage inventory** is a verifiable catalog of storage assets potentially reachable from the Internet, the public access paths leading to them, and the policies governing who can read, list, upload, modify, or delete data. In attack surface management, this catalog informs the organization where data is published, why publication is needed, who is accountable, and when access permissions must be reviewed.
 
-Kiểm kê cần bao gồm cả tài sản được chủ động thiết kế để công khai lẫn tài sản có khả năng bị công khai do cấu hình, chính sách, ACL, endpoint, CDN hoặc liên kết chia sẻ. Một URL có thể truy cập được từ Internet chưa đủ để kết luận rằng dữ liệu bên trong cho phép truy cập ẩn danh; cần xác minh đường truy cập và quyền thực tế.
+Inventorying must encompass both assets intentionally designed to be public and assets potentially exposed via configuration, policies, ACLs, endpoints, CDNs, or sharing links. An Internet-reachable URL alone is insufficient to conclude that underlying data permits anonymous access; actual access paths and effective permissions must be verified.
 
-## 1. Public storage và các dạng phơi lộ
+## 1. Public Storage and Forms of Exposure
 
-Kho lưu trữ công khai có thể là dịch vụ object storage, static website hosting, file share, kho artifact, hệ thống phân phối nội dung hoặc một dịch vụ lưu trữ được đưa ra Internet qua gateway. Các dạng phổ biến gồm:
+Public storage can take the form of object storage, static website hosting, file shares, artifact repositories, content delivery systems, or storage services exposed to the Internet through a gateway. Common forms include:
 
-- **Object storage:** bucket, container hoặc namespace chứa object như ảnh, tài liệu, bản sao lưu và log. Ví dụ về dịch vụ là Amazon S3, Azure Blob Storage và Google Cloud Storage.
-- **Static website hosting:** vùng lưu trữ phân phối trực tiếp HTML, CSS, JavaScript, hình ảnh hoặc nội dung tải xuống cho khách truy cập.
-- **File storage:** file share hoặc hệ thống NFS/SMB được kết nối qua Internet, VPN, gateway hay mạng đối tác. Cần ghi nhận cả khả năng truy cập mạng và quyền trên từng thư mục/tệp.
-- **Backup, snapshot và archive:** bản sao dữ liệu, image máy ảo, snapshot ổ đĩa, bản xuất cơ sở dữ liệu hoặc kho lưu trữ dài hạn. Các tài sản này có thể chứa dữ liệu nhạy cảm dù không được thiết kế để phục vụ người dùng.
-- **Storage origin phía sau CDN hoặc ứng dụng:** kho lưu trữ không có tên miền công khai riêng nhưng nội dung có thể được phân phối qua CDN, reverse proxy, API hoặc URL tùy chỉnh.
-- **Artifact và package storage:** registry hoặc kho phân phối gói, image, bản build và tài liệu kỹ thuật. Một số artifact cần công khai; những artifact khác chỉ dành cho nhóm phát triển hoặc hệ thống triển khai.
+- **Object storage:** buckets, containers, or namespaces holding objects such as images, documents, backups, and logs. Service examples include Amazon S3, Azure Blob Storage, and Google Cloud Storage.
+- **Static website hosting:** storage regions directly serving HTML, CSS, JavaScript, images, or downloadable content to visitors.
+- **File storage:** file shares or NFS/SMB systems connected over the Internet, VPN, gateways, or partner networks. Both network reachability and per-directory/file permissions must be recorded.
+- **Backups, snapshots, and archives:** data copies, VM images, disk snapshots, database exports, or long-term archives. These assets can hold sensitive data despite not being designed to serve end users.
+- **Storage origins behind a CDN or application:** storage without its own public domain whose contents are distributed through a CDN, reverse proxy, API, or custom URL.
+- **Artifact and package storage:** registries or repositories distributing packages, images, build outputs, and technical documents. Some artifacts must be public; others are meant solely for developers or deployment systems.
 
-Không phải mọi kho lưu trữ có địa chỉ Internet đều công khai dữ liệu. Cần phân biệt các khái niệm sau:
+Not every storage service with an Internet address makes data public. Distinguish these concepts:
 
-| Trạng thái | Ý nghĩa | Câu hỏi xác minh |
+| Status | Meaning | Verification Question |
 |---|---|---|
-| **Public endpoint** | Dịch vụ có endpoint hoặc đường định tuyến có thể được tiếp cận qua Internet | Endpoint có phản hồi từ Internet và được giới hạn ở nguồn nào? |
-| **Public read** | Người không cần danh tính được phép đọc object hoặc tệp | Có thể tải nội dung mà không cần xác thực không? |
-| **Public list** | Người không cần danh tính có thể liệt kê tên object, thư mục hoặc nội dung | Có thể xem danh sách hoặc metadata của tài nguyên không? |
-| **Public write/upload** | Người không cần danh tính có thể tạo hoặc ghi dữ liệu | Có thể tải tệp lên hoặc ghi đè nội dung không? |
-| **Public delete** | Người không cần danh tính có thể xóa dữ liệu | Có thể xóa object hoặc nội dung không? |
-| **Authenticated external access** | Người dùng bên ngoài Internet có thể truy cập sau khi xác thực hoặc được cấp quyền | Danh tính nào được chấp nhận, quyền có giới hạn và còn hiệu lực không? |
+| **Public endpoint** | The service has an endpoint or routing path reachable over the Internet | Does the endpoint respond from the Internet and to which sources is it restricted? |
+| **Public read** | Unauthenticated users can read objects or files | Can content be downloaded without authentication? |
+| **Public list** | Unauthenticated users can list object names, directories, or contents | Can resource listings or metadata be viewed? |
+| **Public write/upload** | Unauthenticated users can create or write data | Can files be uploaded or existing content overwritten? |
+| **Public delete** | Unauthenticated users can delete data | Can objects or contents be deleted? |
+| **Authenticated external access** | External Internet users can access after authenticating or receiving authorization | Which identities are accepted, and are permissions bounded and still valid? |
 
-Các quyền đọc, liệt kê, ghi và xóa có tác động khác nhau. Một bucket cho phép tải ảnh công khai nhưng không cho liệt kê có thể là thiết kế hợp lệ. Một kho cho phép ghi công khai có thể bị lạm dụng để lưu nội dung trái phép, thay thế tệp được phân phối hoặc tiêu tốn chi phí. Vì vậy, trạng thái “public” cần được mô tả theo quyền cụ thể, phạm vi tài nguyên và điều kiện truy cập.
+Read, list, write, and delete permissions carry different impacts. A bucket allowing public product-image downloads without listing may be a valid design. A store permitting public writes can be abused to host unauthorized content, replace distributed files, or incur costs. Therefore, "public" status must be described by specific permissions, resource scope, and access conditions.
 
-## 2. Phạm vi kiểm kê: tìm đúng các loại tài sản
+## 2. Inventory Scope: Finding the Right Asset Types
 
-Một danh mục chỉ gồm bucket đang được nhóm cloud quản lý có thể bỏ sót đường phơi lộ ở CDN, file share, snapshot hoặc kho do nhóm sản phẩm tự tạo. Hãy xác định phạm vi theo cả loại tài sản và đường truy cập.
+A catalog covering only buckets managed by the cloud team can miss exposure paths via CDNs, file shares, snapshots, or stores created independently by product teams. Define scope by both asset type and access path.
 
-### 2.1. Tài sản lưu trữ cần tìm
+### 2.1. Storage Assets to Find
 
-Tùy kiến trúc, danh mục có thể bao gồm:
+Depending on architecture, the catalog may include:
 
-- Bucket, container, object namespace và static website endpoint.
-- File share, volume, NFS/SMB gateway và dịch vụ truyền tệp.
-- Snapshot, backup, bản xuất dữ liệu, archive và bản sao giữa các tài khoản hoặc vùng cloud.
-- Kho log, telemetry, dữ liệu phân tích và data lake.
-- Kho artifact, package, container image và tệp build.
-- Kho do nhóm ứng dụng, nhóm dữ liệu, nhà cung cấp hoặc tài khoản cloud khác sở hữu nhưng có liên quan đến dịch vụ.
+- Buckets, containers, object namespaces, and static website endpoints.
+- File shares, volumes, NFS/SMB gateways, and file-transfer services.
+- Snapshots, backups, data exports, archives, and cross-account or cross-region replicas.
+- Log stores, telemetry stores, analytics data, and data lakes.
+- Artifact stores, packages, container images, and build files.
+- Stores owned by application teams, data teams, vendors, or other cloud accounts associated with the service.
 
-Ghi nhận tài sản ở cấp phù hợp để quản lý. Với object storage, một bucket có thể chứa nhiều nhóm dữ liệu có phân loại và yêu cầu truy cập khác nhau. Khi cần, hãy bổ sung danh mục prefix, thư mục hoặc tập dữ liệu quan trọng để không gộp quyền và độ nhạy cảm của mọi object thành một nhãn chung.
+Record assets at an actionable level of granularity. For object storage, a single bucket may hold multiple datasets with different classifications and access requirements. Where needed, supplement with key prefixes, directories, or critical datasets so permissions and sensitivity across all objects are not collapsed into one generic label.
 
-### 2.2. Đường truy cập cần kiểm tra
+### 2.2. Access Paths to Inspect
 
-Không chỉ kiểm tra endpoint mặc định của dịch vụ lưu trữ. Một tài sản có thể được truy cập qua:
+Do not inspect only the storage service's default endpoint. An asset can be accessed via:
 
-- Endpoint công khai của nhà cung cấp cloud.
-- Tên miền tùy chỉnh, static website endpoint hoặc URL được nhúng trong website.
-- CDN, reverse proxy, API gateway hoặc ứng dụng trung gian.
-- URL ký số có thời hạn (pre-signed URL hoặc signed URL) được phát hành cho người dùng.
-- Cơ chế chia sẻ tệp hoặc liên kết có token.
-- Kết nối qua VPN, peering, private endpoint hoặc gateway của đối tác.
+- Cloud provider public endpoints.
+- Custom domains, static website endpoints, or URLs embedded in websites.
+- CDNs, reverse proxies, API gateways, or intermediary applications.
+- Time-limited signed URLs (pre-signed URLs or signed URLs) issued to users.
+- File-sharing mechanisms or tokenized links.
+- Connections over VPNs, peering, private endpoints, or partner gateways.
 
-URL ký số có thể cho phép người nhận truy cập trong một khoảng thời gian mà không cần đăng nhập lại bằng tài khoản của tổ chức. Đây là quyền truy cập có điều kiện, không đồng nghĩa với quyền đọc ẩn danh vĩnh viễn. Tuy vậy, URL bị lộ có thể bị sử dụng cho đến khi hết hạn hoặc bị thu hồi nếu dịch vụ hỗ trợ thu hồi. Vì vậy, cần ghi nhận thời hạn, phạm vi quyền, cách phát hành và nơi liên kết được lưu hoặc chia sẻ.
+Signed URLs can grant recipients access for a time window without logging in again with an organizational account. This is conditional access, not permanent anonymous read access. Still, a leaked signed URL can be used until expiration or revocation if the service supports revoking it. Thus, record lifetime, permission scope, issuance method, and where links are stored or shared.
 
-CDN cũng tạo ra một lớp truy cập cần kiểm tra riêng. Origin có thể bị giới hạn truy cập trong khi CDN phân phối nội dung công khai theo thiết kế; ngược lại, origin có thể vẫn truy cập trực tiếp nếu chính sách mạng hoặc xác thực chưa giới hạn đúng. Bản đồ phải thể hiện cả CDN lẫn origin và mối liên hệ giữa chúng.
+CDNs also create a separate access layer requiring inspection. An origin may be access-restricted while the CDN distributes content publicly by design; conversely, the origin may still be directly reachable if network or authentication policies do not enforce proper boundaries. Maps must show both the CDN and origin along with their relationship.
 
-## 3. Nguồn dữ liệu để phát hiện kho lưu trữ
+## 3. Data Sources for Discovering Storage
 
-Không nên dựa vào một nguồn duy nhất. Kết hợp nguồn quản lý cấu hình, dữ liệu cloud, hệ thống phát triển và bằng chứng truy cập để giảm tài sản bị bỏ sót.
+Do not rely on a single source. Combine configuration management, cloud data, development systems, and access evidence to minimize missed assets.
 
-| Nguồn | Thông tin có thể thu thập | Giới hạn cần lưu ý |
+| Source | Information Collectible | Limitations to Note |
 |---|---|---|
-| Cloud asset inventory hoặc API quản lý tài nguyên | Tài khoản, project, bucket, container, region, trạng thái và cấu hình | Có thể thiếu tài khoản không thuộc phạm vi quyền đọc |
-| CSPM và công cụ kiểm tra cấu hình cloud | Chính sách public access, ACL, encryption, logging và phát hiện sai cấu hình | Kết quả phụ thuộc phạm vi tích hợp và quy tắc của công cụ |
-| Infrastructure as Code (IaC) | Cấu hình dự kiến, module tạo storage, policy và CDN origin | Cấu hình khai báo có thể khác trạng thái đã triển khai |
-| Cloud audit log và configuration history | Ai thay đổi policy, ACL, endpoint hoặc quyền truy cập và vào thời điểm nào | Thời gian lưu log và độ bao phủ có thể khác nhau |
-| DNS, CDN, load balancer và API gateway | Tên miền, origin, route và đường phân phối nội dung | Một tên miền có thể trỏ đến nhiều dịch vụ hoặc thay đổi theo thời gian |
-| Repository và pipeline | Tham chiếu bucket, URL tải tệp, bước upload và cấu hình triển khai | Không nên coi chuỗi URL trong mã là bằng chứng tài sản còn hoạt động |
-| CMDB, danh mục ứng dụng và chủ sở hữu | Bối cảnh nghiệp vụ, nhóm chịu trách nhiệm và mức độ quan trọng | Có thể cũ hoặc không ghi nhận tài sản được tạo tự động |
-| Log truy cập và flow log | Nguồn truy cập, thời điểm, hành động và khối lượng sử dụng | Không có log không chứng minh rằng tài sản không thể bị truy cập |
+| Cloud asset inventory or resource management APIs | Accounts, projects, buckets, containers, regions, states, and configurations | May miss accounts outside read-permission scope |
+| CSPM and cloud configuration scanners | Public access policies, ACLs, encryption, logging, and misconfiguration findings | Results depend on integration scope and tool rules |
+| Infrastructure as Code (IaC) | Planned configurations, storage modules, policies, and CDN origins | Declared configs may differ from deployed state |
+| Cloud audit logs and configuration history | Who changed policies, ACLs, endpoints, or access permissions and when | Log retention and coverage may vary |
+| DNS, CDN, load balancers, and API gateways | Domains, origins, routes, and content delivery paths | A domain may point to multiple services or change over time |
+| Repositories and pipelines | Bucket references, file-fetch URLs, upload steps, and deployment configs | A URL string in code should not be treated as proof the asset is still active |
+| CMDB, app catalogs, and owners | Business context, accountable teams, and criticality | May be stale or omit automatically provisioned assets |
+| Access logs and flow logs | Access sources, timestamps, actions, and usage volume | Absence of logs does not prove the asset is unreachable |
 
-Khi phát hiện một tài sản, hãy ghi lại nguồn phát hiện và thời điểm thu thập. Nếu hai nguồn không thống nhất, giữ trạng thái chưa xác minh và giao chủ sở hữu đối chiếu thay vì tự chọn một kết quả làm sự thật.
+Whenever an asset is discovered, record the discovery source and collection timestamp. If two sources disagree, keep an unverified status and assign an owner to reconcile rather than arbitrarily picking one result as truth.
 
-## 4. Quy trình lập public storage inventory
+## 4. Process for Building a Public Storage Inventory
 
-### Bước 1: Xác định phạm vi và trách nhiệm
+### Step 1: Define Scope and Accountability
 
-Ghi rõ tổ chức, tài khoản cloud, project, subscription, môi trường, region, ứng dụng và nhà cung cấp thuộc phạm vi. Xác định nhóm có quyền quản lý cấu hình và nhóm sở hữu dữ liệu. Nêu rõ tài khoản hoặc vùng chưa thể quan sát để người đọc hiểu giới hạn của danh mục.
+Specify organizations, cloud accounts, projects, subscriptions, environments, regions, applications, and vendors in scope. Identify teams authorized to manage configurations and teams owning data. Document unobservable accounts or regions so readers understand catalog limitations.
 
-Phạm vi có thể bao gồm tài sản do bên thứ ba vận hành nếu nội dung hoặc đường phân phối của chúng phục vụ ứng dụng. Với tài sản của nhà cung cấp, cần ghi rõ người liên hệ, thỏa thuận chia sẻ dữ liệu và bằng chứng mà tổ chức có thể nhận được.
+Scope may include third-party-operated assets if their content or distribution paths serve the application. For vendor assets, record contacts, data-sharing agreements, and evidence the organization can obtain.
 
-### Bước 2: Thu thập tài sản từ các nguồn được phê duyệt
+### Step 2: Collect Assets from Approved Sources
 
-Lấy danh sách storage từ cloud asset inventory, API quản lý, CSPM, IaC và CMDB. Đối chiếu với cấu hình CDN, DNS, gateway, repository và pipeline để phát hiện các kho không xuất hiện trong danh mục chính. Phân biệt tài sản đang hoạt động, đã ngừng sử dụng, bản sao và tài sản tạm thời.
+Extract storage lists from cloud asset inventories, management APIs, CSPM, IaC, and CMDBs. Reconcile against CDN, DNS, gateway, repository, and pipeline configs to uncover stores missing from the main catalog. Distinguish active assets, decommissioned assets, replicas, and temporary assets.
 
-Việc rà soát endpoint hoặc kiểm tra truy cập chủ động phải giới hạn ở tài sản tổ chức sở hữu hoặc có ủy quyền rõ ràng. Không mở rộng việc quét sang dải địa chỉ hay kho lưu trữ của tổ chức khác chỉ vì chúng có thể được tìm thấy từ Internet.
+Endpoint reviews or active access checks must be strictly limited to organization-owned or explicitly authorized assets. Do not expand scanning to other organizations' address ranges or storage simply because they are discoverable from the Internet.
 
-### Bước 3: Xác định đường truy cập và quyền hiệu lực
+### Step 3: Determine Access Paths and Effective Permissions
 
-Với từng tài sản, kiểm tra endpoint, tên miền, CDN, origin, gateway, URL chia sẻ và cơ chế xác thực. Đọc cấu hình policy, ACL, public access block, network policy và quyền ở cấp object hoặc file khi dịch vụ hỗ trợ.
+For each asset, inspect endpoints, domains, CDNs, origins, gateways, sharing links, and authentication mechanisms. Read policies, ACLs, public access blocks, network policies, and object- or file-level permissions where supported.
 
-Ghi riêng các khả năng sau:
+Record these capabilities separately:
 
-- Người dùng ẩn danh có thể đọc object hay không.
-- Người dùng ẩn danh có thể liệt kê object, thư mục hoặc metadata hay không.
-- Người dùng ẩn danh có thể tải lên, ghi đè hoặc xóa hay không.
-- Người dùng đã xác thực từ bên ngoài có thể làm gì và theo vai trò nào.
-- URL ký số hoặc liên kết chia sẻ có quyền gì, áp dụng cho tài nguyên nào và hết hạn khi nào.
-- Truy cập bị giới hạn theo IP, mạng, danh tính, điều kiện thiết bị hay lớp phân phối nào.
+- Whether anonymous users can read objects.
+- Whether anonymous users can list objects, directories, or metadata.
+- Whether anonymous users can upload, overwrite, or delete.
+- What authenticated external users can do and under which roles.
+- What permissions signed URLs or sharing links grant, which resources they cover, and when they expire.
+- Whether access is restricted by IP, network, identity, device posture, or distribution layer.
 
-Quyền hiệu lực có thể được hình thành từ nhiều lớp chính sách. Một ACL có vẻ riêng tư không đủ để kết luận tài sản không công khai nếu bucket policy, identity policy, CDN hoặc ứng dụng trung gian vẫn cấp quyền. Cần đánh giá kết quả kết hợp theo mô hình quyền của dịch vụ đang sử dụng.
+Effective permissions can emerge from multiple policy layers. A seemingly private ACL does not guarantee the asset is non-public if a bucket policy, identity policy, CDN, or intermediary application still grants access. Evaluate combined results under the specific service's permission model.
 
-### Bước 4: Xác minh bằng bằng chứng phù hợp
+### Step 4: Verify with Appropriate Evidence
 
-Đối chiếu cấu hình với hành vi quan sát được trong phạm vi cho phép. Có thể dùng công cụ quản lý cloud, trình kiểm tra chính sách, log truy cập hoặc một yêu cầu kiểm tra không gây thay đổi đến endpoint do tổ chức sở hữu. Ghi nhận danh tính hoặc điều kiện của phép thử, thời điểm, đường truy cập và kết quả.
+Cross-check configuration against observed behavior within authorized scope. Use cloud management tools, policy analyzers, access logs, or a non-mutating check request against an organization-owned endpoint. Record the test identity or condition, timestamp, access path, and result.
 
-Không tải xuống hàng loạt nội dung chỉ để chứng minh rằng kho có thể truy cập. Nếu cần xác minh quyền đọc, ưu tiên object thử nghiệm không chứa dữ liệu nhạy cảm hoặc phương pháp kiểm tra quyền do nhà cung cấp hỗ trợ. Không thử tải lên, ghi đè hay xóa trên tài sản production nếu chưa có phê duyệt và kế hoạch kiểm soát tác động.
+Do not bulk-download content merely to prove a store is reachable. If read access must be verified, prefer a non-sensitive test object or provider-supported permission evaluation tools. Do not test upload, overwrite, or delete against production assets without prior approval and impact controls.
 
-### Bước 5: Phân loại dữ liệu và mức độ cần công khai
+### Step 5: Classify Data and Required Publicity Level
 
-Xác định loại nội dung có trong kho: dữ liệu công khai, dữ liệu nội bộ, dữ liệu cá nhân, dữ liệu tài chính, thông tin xác thực, cấu hình, log, bản sao lưu hoặc dữ liệu thuộc hợp đồng với đối tác. Đối chiếu với chính sách phân loại dữ liệu và mục đích công bố.
+Determine what content types reside in the store: public data, internal data, personal data, financial data, credentials, configurations, logs, backups, or partner-contracted data. Reconcile against data classification policies and publication intent.
 
-Một kho được thiết kế để công khai vẫn cần kiểm tra nội dung. Tệp ảnh sản phẩm có thể phù hợp để phân phối công khai, nhưng cùng bucket có thể vô tình chứa tệp xuất dữ liệu, log hoặc bản sao cấu hình. Khi các nhóm nội dung có yêu cầu khác nhau, nên tách vùng lưu trữ hoặc áp dụng quyền riêng cho từng phạm vi phù hợp.
+Even a store designed to be public requires content inspection. Product images may belong in public distribution, yet the same bucket could accidentally hold data exports, logs, or configuration backups. When content groups have differing requirements, separate storage regions or apply distinct permissions per appropriate scope.
 
-### Bước 6: Gắn chủ sở hữu và quyết định xử lý
+### Step 6: Assign Owners and Remediation Decisions
 
-Mỗi phát hiện cần có chủ sở hữu kỹ thuật, chủ sở hữu dữ liệu hoặc người có quyền chấp thuận công bố, lý do nghiệp vụ, quyết định cần giữ công khai hay phải giới hạn, hạn xử lý và trạng thái khắc phục. Không nên đóng phát hiện chỉ vì một nhóm cho biết “bucket này dùng cho website”; cần xác nhận đúng nội dung, quyền và đường phân phối.
+Each finding needs a technical owner, data owner or publication approver, business rationale, decision to keep public or restrict, deadline, and remediation status. Do not close a finding solely because a team says "this bucket is for the website"; confirm the actual contents, permissions, and distribution paths.
 
-### Bước 7: Cập nhật khi tài sản hoặc chính sách thay đổi
+### Step 7: Update When Assets or Policies Change
 
-Tự động thu thập lại khi tạo hoặc xóa storage, thay đổi ACL/policy, bật static website hosting, thêm CDN origin, phát hành URL chia sẻ hoặc chuyển dữ liệu sang tài khoản khác. Rà soát định kỳ các kho không có chủ sở hữu, không có mục đích rõ ràng, chưa được xác minh hoặc không còn lượt sử dụng hợp lệ.
+Automatically re-collect when storage is created or deleted, ACLs/policies change, static website hosting is enabled, CDN origins are added, sharing URLs are issued, or data moves across accounts. Periodically review stores lacking owners, clear purpose, verification, or legitimate usage.
 
-## 5. Trường dữ liệu tối thiểu cho mỗi bản ghi
+## 5. Minimum Data Fields per Record
 
-Một inventory hữu ích cần cho phép người khác xác định tài sản, hiểu đường truy cập và kiểm tra bằng chứng. Có thể sử dụng các trường sau:
+A useful inventory must allow others to identify the asset, understand access paths, and inspect evidence. Use these fields:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Asset ID | Định danh duy nhất của bucket, container, file share hoặc kho lưu trữ |
-| Tên và loại dịch vụ | Tên tài nguyên, nhà cung cấp, loại storage và chức năng |
-| Tài khoản và vị trí | Account/project/subscription, region, môi trường và tenant liên quan |
-| Ứng dụng hoặc dịch vụ | Hệ thống sử dụng tài sản và mục đích nghiệp vụ |
-| Chủ sở hữu | Nhóm kỹ thuật, chủ sở hữu dữ liệu và người phê duyệt công bố |
-| Endpoint và đường truy cập | Endpoint gốc, tên miền, CDN, gateway, origin và URL chia sẻ liên quan |
-| Trạng thái phơi lộ | Private, public có chủ đích, public ngoài dự kiến hoặc chưa xác minh |
-| Quyền hiệu lực | Read, list, upload/write, overwrite, delete và điều kiện xác thực |
-| Phạm vi tài nguyên | Toàn kho, prefix, thư mục, object hoặc tập dữ liệu cụ thể |
-| Phân loại dữ liệu | Loại dữ liệu, mức độ nhạy cảm và yêu cầu lưu giữ |
-| Kiểm soát | Public access block, policy, ACL, encryption, logging, versioning và kiểm soát mạng |
-| Lý do công khai | Nhu cầu nghiệp vụ, đối tượng nhận và thời hạn nếu có |
-| Bằng chứng | Nguồn cấu hình, log, kết quả xác minh và ticket phê duyệt |
-| Thời điểm | Ngày phát hiện, ngày xác minh gần nhất và ngày rà soát tiếp theo |
-| Trạng thái xử lý | Được chấp thuận, cần hạn chế, đang khắc phục, đã đóng hoặc chấp nhận rủi ro |
+| Asset ID | Unique identifier of the bucket, container, file share, or storage repository |
+| Name and service type | Resource name, provider, storage type, and function |
+| Account and location | Account/project/subscription, region, environment, and related tenant |
+| Application or service | System using the asset and business purpose |
+| Owners | Technical team, data owner, and publication approver |
+| Endpoints and access paths | Native endpoint, domain, CDN, gateway, origin, and related sharing URLs |
+| Exposure status | Private, intentionally public, unexpectedly public, or unverified |
+| Effective permissions | Read, list, upload/write, overwrite, delete, and authentication conditions |
+| Resource scope | Entire store, prefix, directory, object, or specific dataset |
+| Data classification | Data type, sensitivity level, and retention requirements |
+| Controls | Public access block, policies, ACLs, encryption, logging, versioning, and network controls |
+| Publication rationale | Business need, target audience, and expiration if applicable |
+| Evidence | Configuration sources, logs, verification results, and approval tickets |
+| Timestamps | Discovery date, last verification date, and next review date |
+| Remediation status | Approved, needs restriction, in remediation, closed, or risk accepted |
 
-Ví dụ về một bản ghi minh họa:
+Illustrative example record:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
 | Asset ID | `STOR-PROD-014` |
-| Tài sản | `web-assets-prod` — object storage |
-| Ứng dụng | Website bán hàng production |
-| Đường truy cập | CDN `static.example.test` → storage origin |
-| Quyền hiệu lực | Public read cho prefix `images/`; không cho public list/write/delete |
-| Dữ liệu | Ảnh sản phẩm đã được duyệt công khai |
-| Chủ sở hữu | Nhóm Web Platform; chủ sở hữu nội dung là nhóm E-commerce |
-| Kiểm soát | Origin chỉ nhận kết nối từ CDN; log truy cập được bật |
-| Quyết định | Public có chủ đích; rà soát khi thay đổi nội dung hoặc origin |
-| Bằng chứng | Cloud policy, cấu hình CDN và kết quả xác minh ngày ghi nhận |
+| Asset | `web-assets-prod` — object storage |
+| Application | Production retail website |
+| Access path | CDN `static.example.test` → storage origin |
+| Effective permissions | Public read on prefix `images/`; no public list/write/delete |
+| Data | Approved public product images |
+| Owners | Web Platform Team; content owner is E-commerce Team |
+| Controls | Origin accepts connections only from CDN; access logging enabled |
+| Decision | Intentionally public; review when content or origin changes |
+| Evidence | Cloud policy, CDN configuration, and verification result on recorded date |
 
-Tên miền và giá trị trong bảng chỉ là dữ liệu ví dụ. Trong inventory thực tế, dùng định danh tài nguyên và bằng chứng từ môi trường của tổ chức.
+Domains and values in the table are example data only. In a real inventory, use resource identifiers and evidence from the organization's own environment.
 
-## 6. Đánh giá rủi ro và ưu tiên phát hiện
+## 6. Assessing Risk and Prioritizing Findings
 
-Không phải mọi tài sản public đều là sự cố. Một kho ảnh sản phẩm được phê duyệt public read có thể có rủi ro thấp nếu nội dung được kiểm soát và quyền ghi bị giới hạn. Một bản sao lưu chứa dữ liệu khách hàng nhưng cho phép đọc ẩn danh có thể có tác động nghiêm trọng dù endpoint ít được biết đến.
+Not every public asset is an incident. A product-image store approved for public read can be low risk if content is controlled and write permissions are restricted. A backup holding customer data with anonymous read access can have severe impact even if the endpoint is obscure.
 
-Khi đánh giá, hãy xem xét đồng thời:
+When assessing, evaluate together:
 
-- **Độ nhạy cảm của dữ liệu:** nội dung có chứa dữ liệu cá nhân, thông tin xác thực, bí mật kinh doanh, log nội bộ hoặc bản sao lưu không?
-- **Quyền bị phơi lộ:** public read, list, write, overwrite và delete tạo ra các tác động khác nhau.
-- **Phạm vi tài nguyên:** quyền áp dụng cho một object, một prefix hay toàn bộ kho?
-- **Khả năng tiếp cận:** endpoint công khai trực tiếp, qua CDN, qua liên kết chia sẻ hay cần điều kiện bổ sung?
-- **Khả năng phát hiện:** dữ liệu có được lập chỉ mục, liên kết có được chia sẻ rộng hoặc endpoint có xuất hiện trong mã nguồn công khai không?
-- **Tác động nghiệp vụ:** lộ dữ liệu, sửa nội dung website, phát tán tệp, gián đoạn dịch vụ, vi phạm hợp đồng hoặc chi phí phát sinh.
-- **Kiểm soát giảm thiểu:** mã hóa, xác thực, giới hạn mạng, logging, versioning, object lock và quy trình phê duyệt có làm giảm khả năng hoặc tác động không?
-- **Độ tin cậy của bằng chứng:** kết quả đến từ cấu hình hiện tại, log gần đây hay tài liệu đã cũ?
+- **Data sensitivity:** does content contain personal data, credentials, trade secrets, internal logs, or backups?
+- **Exposed permissions:** public read, list, write, overwrite, and delete create distinct impacts.
+- **Resource scope:** do permissions apply to one object, one prefix, or the entire store?
+- **Reachability:** directly public endpoint, via CDN, via sharing link, or requiring additional conditions?
+- **Discoverability:** is data indexed, are links widely shared, or do endpoints appear in public source code?
+- **Business impact:** data exposure, website defacement, malware distribution, service disruption, contract breach, or unexpected cost.
+- **Mitigating controls:** do encryption, authentication, network restrictions, logging, versioning, object lock, and approval workflows reduce likelihood or impact?
+- **Evidence confidence:** do results come from current configurations, recent logs, or outdated documentation?
 
-Ví dụ, hai kho đều có public read nhưng mức độ rủi ro khác nhau: kho thứ nhất chỉ chứa ảnh đã duyệt; kho thứ hai chứa bản xuất cơ sở dữ liệu và log có token. Ngược lại, public write vào một kho chỉ chứa tệp tạm vẫn có thể gây rủi ro về nội dung độc hại, chi phí và tính toàn vẹn. Mức ưu tiên cần dựa trên dữ liệu, quyền và tác động thực tế thay vì chỉ dựa vào nhãn public.
+For example, two stores may both have public read yet differ sharply in risk: the first holds only approved images; the second holds database exports and logs containing tokens. Conversely, public write into a store holding only temporary files still introduces malicious-content, cost, and integrity risks. Priority must reflect data, permissions, and real impact rather than a bare `public` label.
 
-## 7. Xử lý và giảm phơi lộ
+## 7. Remediating and Reducing Exposure
 
-Khi phát hiện quyền truy cập ngoài dự kiến, cần chọn biện pháp phù hợp với dữ liệu và tác động vận hành:
+When unintended access permissions are found, choose actions matching the data and operational impact:
 
-1. **Xác nhận phạm vi:** xác định tài nguyên, đường truy cập, quyền hiệu lực, nội dung liên quan và thời điểm cấu hình thay đổi.
-2. **Giảm quyền truy cập:** gỡ quyền public không cần thiết, bật cơ chế chặn public access, giới hạn ACL/policy hoặc yêu cầu xác thực theo thiết kế của dịch vụ.
-3. **Bảo vệ nội dung:** di chuyển dữ liệu nhạy cảm sang vùng riêng, thu hồi hoặc thay thế liên kết chia sẻ, xoay vòng secret nếu có bằng chứng chúng bị lộ.
-4. **Kiểm soát đường phân phối:** rà soát CDN, cache, custom domain và origin. Khi nội dung nhạy cảm đã được cache hoặc phân phối, cần đánh giá việc purge cache và thời gian lưu bản sao theo khả năng của nền tảng.
-5. **Giữ bằng chứng cần thiết:** lưu cấu hình, log, thời điểm phát hiện và thay đổi khắc phục theo quy trình ứng phó của tổ chức.
-6. **Xác minh sau khắc phục:** kiểm tra lại quyền hiệu lực qua mọi đường truy cập đã biết và xác nhận luồng nghiệp vụ hợp lệ vẫn hoạt động.
-7. **Ngăn tái diễn:** cập nhật IaC, policy mẫu, quy trình review, cảnh báo và hướng dẫn cho nhóm tạo tài nguyên.
+1. **Confirm scope:** identify the resource, access paths, effective permissions, affected content, and when configuration changed.
+2. **Reduce access permissions:** remove unnecessary public rights, enable public access blocks, tighten ACLs/policies, or require authentication per service design.
+3. **Protect content:** move sensitive data to private storage, revoke or replace sharing links, and rotate secrets if evidence shows exposure.
+4. **Control distribution paths:** review CDNs, caches, custom domains, and origins. When sensitive content was cached or distributed, evaluate cache purging and copy retention per platform capabilities.
+5. **Preserve required evidence:** save configurations, logs, discovery timestamps, and remediation changes per organizational response procedures.
+6. **Verify post-remediation:** re-check effective permissions across all known access paths and confirm legitimate business flows still work.
+7. **Prevent recurrence:** update IaC, policy templates, review workflows, alerts, and guidance for resource-creating teams.
 
-Không nên tắt toàn bộ phân phối công khai một cách máy móc nếu ứng dụng cần nội dung đó để hoạt động. Hãy xác định nội dung nào thực sự phải công khai, giới hạn phạm vi và quyền, sau đó kiểm tra cả origin lẫn lớp phân phối. Nếu có dấu hiệu dữ liệu nhạy cảm đã bị truy cập trái phép, xử lý theo quy trình ứng phó sự cố và yêu cầu thông báo phù hợp của tổ chức.
+Do not mechanically disable all public distribution if the application relies on that content to operate. Identify which content truly must be public, constrain scope and permissions, and then inspect both the origin and distribution layers. If signs show unauthorized access to sensitive data, handle under the organization's incident response and notification requirements.
 
-## 8. Ví dụ: phân biệt công khai có chủ đích và phơi lộ ngoài dự kiến
+## 8. Example: Distinguishing Intentional Publicity from Unintended Exposure
 
-Một nền tảng thương mại điện tử sử dụng ba kho lưu trữ:
+An e-commerce platform uses three storage repositories:
 
-| Kho | Nội dung | Trạng thái truy cập | Đánh giá ban đầu |
+| Store | Content | Access State | Initial Assessment |
 |---|---|---|---|
-| `product-media` | Ảnh sản phẩm đã duyệt | CDN phân phối public read; không public list/write | Có thể chấp nhận nếu đúng chủ sở hữu và nội dung |
-| `customer-export` | Bản xuất thông tin khách hàng | Endpoint Internet có public read do policy rộng | Phơi lộ nghiêm trọng, cần hạn chế ngay và đánh giá truy cập |
-| `app-backup` | Bản sao lưu ứng dụng | Endpoint dịch vụ tồn tại nhưng yêu cầu danh tính và mạng được phép | Không phải public anonymous theo bằng chứng hiện có; tiếp tục kiểm tra quyền ngoài dự kiến |
+| `product-media` | Approved product images | CDN serves public read; no public list/write | Potentially acceptable if owner and contents are accurate |
+| `customer-export` | Customer data exports | Internet endpoint has public read due to broad policy | Critical exposure; restrict immediately and assess access |
+| `app-backup` | Application backups | Service endpoint exists but requires identity and allowed network | Not publicly anonymous per current evidence; continue checking for unintended rights |
 
-Với `product-media`, nhóm chịu trách nhiệm xác nhận prefix chỉ chứa nội dung đã duyệt và quyền public chỉ là đọc. Với `customer-export`, nhóm cần thu hồi quyền công khai, giữ log liên quan, xác định loại dữ liệu và xem xét liệu có truy cập trong thời gian phơi lộ hay không. Với `app-backup`, nhóm ghi lại điều kiện xác thực và mạng để lần rà soát sau có thể phát hiện nếu policy thay đổi.
+For `product-media`, the accountable team confirms the prefix contains only approved content and public access is read-only. For `customer-export`, the team revokes public permissions, preserves relevant logs, identifies data types, and investigates whether any access occurred during exposure. For `app-backup`, the team documents authentication and network conditions so subsequent reviews detect if policies change.
 
-Ví dụ này cho thấy inventory phải phản ánh trạng thái và mục đích cụ thể của từng tài sản. Chỉ ghi “có bucket public” sẽ không giúp nhóm vận hành phân biệt nội dung được phép phân phối với bản sao dữ liệu bị phơi lộ.
+This example shows the inventory must reflect each asset's specific state and purpose. Simply noting "public bucket exists" fails to distinguish authorized content distribution from exposed data backups.
 
-## 9. Theo dõi liên tục và chỉ số quản lý
+## 9. Continuous Monitoring and Governance Metrics
 
-Public storage inventory nhanh chóng lỗi thời nếu chỉ được tạo một lần. Tài nguyên có thể được tạo tự động bởi pipeline, quyền có thể thay đổi qua policy, URL ký số có thể được phát hành theo yêu cầu và CDN có thể trỏ đến origin mới.
+A public storage inventory quickly becomes stale if created once. Resources can be provisioned automatically by pipelines, permissions altered by policies, signed URLs generated on demand, and CDNs pointed at new origins.
 
-Nên gắn cập nhật inventory với các sự kiện sau:
+Tie inventory updates to these events:
 
-- Tạo, xóa, đổi tên hoặc chuyển storage giữa tài khoản, project hay region.
-- Bật public access, static website hosting, ACL hoặc policy mới.
-- Thay đổi CDN origin, custom domain, gateway hoặc cấu hình cache.
-- Tạo liên kết chia sẻ, URL ký số hoặc tích hợp truyền tệp mới.
-- Đưa dữ liệu mới vào kho, thay đổi phân loại hoặc thay đổi thời hạn lưu giữ.
-- Thay đổi chủ sở hữu, nhà cung cấp hoặc trạng thái ứng dụng.
+- Creating, deleting, renaming, or moving storage across accounts, projects, or regions.
+- Enabling public access, static website hosting, new ACLs, or new policies.
+- Changing CDN origins, custom domains, gateways, or cache configurations.
+- Creating sharing links, signed URLs, or new file-transfer integrations.
+- Introducing new data into a store, changing classification, or changing retention periods.
+- Changing owner, vendor, or application status.
 
-Một số chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Tỷ lệ tài sản lưu trữ có chủ sở hữu và phân loại dữ liệu.
-- Số kho public read/list/write/delete chưa được phê duyệt.
-- Số tài sản public có nội dung hoặc mục đích chưa xác minh.
-- Số liên kết chia sẻ hoặc URL ký số còn hiệu lực vượt quá thời hạn chính sách.
-- Số tài sản có endpoint hoặc origin chưa được đưa vào inventory.
-- Thời gian từ khi phát hiện phơi lộ đến khi xác nhận và khắc phục.
-- Tỷ lệ phát hiện được xác minh lại sau khi thay đổi cấu hình.
+- Percentage of storage assets with owners and data classifications.
+- Count of unapproved public read/list/write/delete stores.
+- Count of public assets with unverified content or purpose.
+- Count of active sharing links or signed URLs exceeding policy lifetimes.
+- Count of assets with endpoints or origins not yet in the inventory.
+- Time from exposure discovery to confirmation and remediation.
+- Percentage of findings re-verified after configuration changes.
 
-Chỉ số cần được diễn giải theo quy mô và loại dữ liệu. Số kho public giảm không tự động chứng minh rủi ro giảm nếu quyền public còn lại rộng hơn hoặc chứa dữ liệu nhạy cảm hơn. Nên lưu nguồn, thời điểm và độ tin cậy của từng kết quả để người quản lý hiểu giới hạn của báo cáo.
+Metrics must be interpreted alongside scale and data type. A drop in public store count does not automatically prove risk dropped if remaining public permissions are broader or hold more sensitive data. Preserve source, timestamp, and confidence for each result so managers understand report limitations.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-- **Chỉ kiểm kê bucket mà bỏ qua đường phân phối:** CDN, custom domain, signed URL hoặc gateway có thể tạo đường truy cập riêng.
-- **Đồng nhất endpoint công khai với dữ liệu public:** endpoint có thể yêu cầu xác thực hoặc bị giới hạn theo mạng; cần kiểm tra quyền hiệu lực.
-- **Chỉ kiểm tra quyền đọc:** list, write, overwrite và delete có tác động riêng cần được đánh giá.
-- **Chỉ kiểm tra policy cấp kho:** quyền có thể được cấp ở cấp object, prefix, ACL, identity hoặc lớp CDN.
-- **Bỏ qua backup và snapshot:** dữ liệu trong bản sao lưu thường có độ nhạy cảm cao và ít được rà soát hơn dữ liệu đang phục vụ ứng dụng.
-- **Không phân loại nội dung:** một kho chứa cả tệp công khai và dữ liệu nội bộ có thể khiến việc cấp quyền quá rộng.
-- **Tin rằng mã hóa đồng nghĩa với riêng tư:** mã hóa khi lưu trữ không tự ngăn người có quyền đọc hợp lệ hoặc quyền public truy cập nội dung đã được dịch vụ giải mã.
-- **Không có chủ sở hữu và thời điểm xác minh:** phát hiện không được xử lý và danh mục mất độ tin cậy.
-- **Không kiểm tra sau khắc phục:** policy có thể đã đổi nhưng CDN, liên kết chia sẻ hoặc một đường truy cập khác vẫn còn hiệu lực.
+- **Inventorying buckets while ignoring distribution paths:** CDNs, custom domains, signed URLs, or gateways can create separate access paths.
+- **Equating public endpoints with public data:** endpoints may require authentication or network restrictions; verify effective permissions.
+- **Checking only read permissions:** list, write, overwrite, and delete each carry distinct impacts requiring evaluation.
+- **Checking only store-level policies:** permissions can be granted at object, prefix, ACL, identity, or CDN layers.
+- **Ignoring backups and snapshots:** backup data is often highly sensitive and reviewed less frequently than live application data.
+- **Failing to classify content:** mixing public files and internal data in one store leads to overly broad permissions.
+- **Believing encryption equals privacy:** encryption at rest does not stop authorized readers or public permissions from accessing content decrypted by the service.
+- **Lacking owners and verification timestamps:** findings go unresolved and the catalog loses trust.
+- **Skipping post-remediation verification:** policies may change while CDNs, sharing links, or alternate paths remain active.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Một bucket có endpoint Internet nhưng yêu cầu danh tính hợp lệ có nên được ghi vào public storage inventory không? Bạn sẽ mô tả trạng thái phơi lộ như thế nào?
-2. Vì sao cần tách public read, public list, public write và public delete khi đánh giá quyền của một kho?
-3. Nếu origin storage bị giới hạn nhưng CDN phân phối nội dung công khai, inventory cần ghi nhận những thành phần và bằng chứng nào?
-4. Một kho chỉ chứa ảnh công khai nhưng đồng thời có prefix chứa log nội bộ. Bạn sẽ phân loại và thiết kế lại phạm vi quyền ra sao?
-5. Sau khi gỡ public policy, cần xác minh những đường truy cập và bằng chứng nào trước khi đóng phát hiện?
+1. Should a bucket with an Internet endpoint that requires a valid identity be recorded in a public storage inventory? How would you describe its exposure status?
+2. Why must public read, public list, public write, and public delete be separated when assessing a store's permissions?
+3. If the storage origin is restricted while a CDN serves content publicly, which components and evidence must the inventory record?
+4. A store contains public images while also having a prefix containing internal logs. How would you classify and redesign its permission scope?
+5. After removing a public policy, which access paths and evidence must be verified before closing the finding?
 
-Khi trả lời được các câu hỏi này, bạn có thể xây dựng danh mục kho lưu trữ có thể tiếp cận từ Internet, mô tả đúng quyền và điều kiện truy cập, phân biệt công khai có chủ đích với phơi lộ ngoài dự kiến, đồng thời gắn từng phát hiện với dữ liệu, chủ sở hữu và bằng chứng. Đây là một phần quan trọng của việc kiểm kê attack surface trên cloud và chuỗi cung ứng dữ liệu, giúp tổ chức ưu tiên gia cố và theo dõi thay đổi có căn cứ.
+When you can answer these questions, you can build an inventory of Internet-reachable storage, accurately describe permissions and access conditions, distinguish intentional publication from unintended exposure, and tie every finding to data, owners, and evidence. This is an essential part of inventorying the attack surface across cloud and data supply chains, enabling evidence-based hardening prioritization and change tracking.

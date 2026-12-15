@@ -1,103 +1,103 @@
 # API key authentication
 
-> **Chương:** API key  
+> **Chapter:** API key  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Xác thực yêu cầu API bằng API key, từ phát hành và lưu trữ bí mật đến kiểm tra, phân quyền, luân chuyển, thu hồi và ứng phó khi khóa bị lộ.
+> **Focus:** Authenticating API requests with API keys, from secret issuance and storage to verification, authorization, rotation, revocation, and compromised-key response.
 
-## 1. API key authentication là gì?
+## 1. What is API key authentication?
 
-**API key** là một giá trị bí mật do nhà cung cấp dịch vụ cấp cho một ứng dụng, tích hợp hoặc chủ thể để nhận diện yêu cầu gửi đến API. Khi client gửi key, server kiểm tra key có tồn tại, còn hiệu lực và thuộc tài khoản/tích hợp nào. Nếu hợp lệ, server có thể tiếp tục áp dụng chính sách truy cập, giới hạn lưu lượng và ghi nhận hoạt động.
+An **API key** is a secret value issued by a service provider to an application, integration, or principal to identify requests sent to an API. When a client sends a key, the server checks whether the key exists, is still valid, and belongs to which account/integration. If valid, the server can proceed to apply access policies, rate limits, and activity logging.
 
-API key thường là một **bearer credential**: bên nào sở hữu giá trị bí mật có thể trình nó để được nhận diện như chủ thể đã được cấp key. Vì vậy, nếu key bị sao chép, kẻ tấn công có thể dùng nó từ một client khác cho đến khi key hết hạn hoặc bị thu hồi.
+An API key is typically a **bearer credential**: whichever party possesses the secret value can present it to be identified as the principal to which the key was issued. Therefore, if a key is copied, an attacker can use it from another client until the key expires or is revoked.
 
-API key thường phù hợp với:
+API keys are generally suitable for:
 
-- Tích hợp server-to-server có danh tính và chủ sở hữu rõ ràng.
-- Script hoặc công cụ tự động gọi API theo phạm vi hẹp.
-- Nhận diện một ứng dụng hoặc một dự án để áp dụng quota, thống kê và quản lý.
-- Truy cập API trong môi trường mà key có thể được lưu và bảo vệ phía server.
+- Server-to-server integrations with a clear identity and owner.
+- Scripts or automation tools calling an API within a narrow scope.
+- Identifying an application or project to apply quotas, telemetry, and management.
+- Accessing APIs in environments where the key can be stored and protected server-side.
 
-API key **không tự chứng minh một con người đang trực tiếp sử dụng ứng dụng**, không tự mã hóa dữ liệu và không tự quyết định mọi quyền truy cập. API cần xác định chủ thể gắn với key rồi kiểm tra quyền trên tài nguyên cụ thể.
+An API key **does not prove a human is directly using the application**, does not encrypt data on its own, and does not determine all access permissions by itself. The API must identify the principal bound to the key and then check permissions on the specific resource.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích API key như một credential bí mật dạng bearer và phân biệt nó với mật khẩu, session token, OAuth access token và chứng chỉ.
-- Thiết kế cách sinh, cấp phát, hiển thị, lưu trữ và xác minh API key.
-- Đặt scope, quota, thời hạn và quyền tối thiểu cho từng key.
-- Bảo vệ key trong client, đường truyền, log, kho bí mật và pipeline triển khai.
-- Xây dựng quy trình rotation, revocation, audit và ứng phó khi key bị lộ.
-- Nhận diện khi API key không phù hợp và cần dùng OAuth, workload identity hoặc mTLS.
+- Explain an API key as a bearer secret credential and distinguish it from passwords, session tokens, OAuth access tokens, and certificates.
+- Design how API keys are generated, issued, displayed, stored, and verified.
+- Define scope, quota, expiration, and least privilege for each key.
+- Protect keys in clients, transport, logs, secret stores, and deployment pipelines.
+- Build workflows for rotation, revocation, auditing, and response when a key is leaked.
+- Recognize when an API key is inappropriate and OAuth, workload identity, or mTLS should be used instead.
 
-## 2. API key đại diện cho ai?
+## 2. Who does an API key represent?
 
-Một API key chỉ hữu ích khi server biết nó thuộc về chủ thể nào và được cấp cho mục đích gì.
+An API key is only useful when the server knows which principal it belongs to and what purpose it was issued for.
 
-| Chủ thể được nhận diện | Ví dụ | Câu hỏi quản trị |
+| Identified Principal | Example | Governance Question |
 |---|---|---|
-| Dự án/ứng dụng | Ứng dụng báo cáo gọi API dữ liệu | Chủ dự án nào chịu trách nhiệm? |
-| Tích hợp đối tác | Hệ thống đối tác gửi đơn hàng | Key có giới hạn đúng đối tác và môi trường không? |
-| Tài khoản dịch vụ | Job đồng bộ dữ liệu chạy theo lịch | Ai sở hữu service account và khi nào key bị thu hồi? |
-| Người dùng hoặc tổ chức | Khách hàng tạo key trong dashboard | Key có đại diện cho tenant và quyền của người tạo không? |
-| Môi trường triển khai | Key riêng cho staging và production | Có tránh dùng lẫn môi trường không? |
+| Project/application | Reporting application calling a data API | Which project owner is responsible? |
+| Partner integration | Partner system submitting orders | Is the key scoped to the right partner and environment? |
+| Service account | Scheduled data synchronization job | Who owns the service account and when is the key revoked? |
+| User or organization | Customer creating a key in the dashboard | Does the key represent the tenant and the creator's permissions? |
+| Deployment environment | Separate keys for staging and production | Is cross-environment key reuse prevented? |
 
-**Không nên dùng chung một key cho nhiều hệ thống hoặc nhiều nhóm** nếu cần khả năng thu hồi và truy vết độc lập. Nếu mười dịch vụ cùng dùng một key, khi một dịch vụ bị xâm nhập, tổ chức khó xác định nguồn lộ và phải thay key ở mọi nơi.
+**Do not share a single key across multiple systems or multiple teams** if independent revocation and traceability are needed. If ten services share one key, when one service is compromised, the organization struggles to identify the leak source and must replace the key everywhere.
 
-Một API key nên có metadata quản trị như:
+An API key should have governance metadata such as:
 
-- ID nội bộ và tiền tố nhận diện không bí mật.
-- Chủ sở hữu, tenant, ứng dụng hoặc service account.
-- Môi trường (development, staging, production).
-- Scope/quyền được cấp và các giới hạn tài nguyên.
-- Thời điểm tạo, hết hạn, thu hồi và sử dụng gần nhất.
-- Người hoặc quy trình đã tạo, xoay vòng hay thu hồi key.
+- Internal ID and non-secret identifying prefix.
+- Owner, tenant, application, or service account.
+- Environment (development, staging, production).
+- Granted scopes/permissions and resource constraints.
+- Creation, expiration, revocation, and last-used timestamps.
+- Person or process that created, rotated, or revoked the key.
 
-Metadata giúp server đưa ra quyết định và điều tra; **giá trị bí mật của key không được lưu trong metadata dạng đọc được**.
+Metadata helps the server make decisions and investigate; **the key's secret value must not be stored in readable metadata**.
 
-## 3. API key khác password, session token và OAuth access token
+## 3. How API keys differ from passwords, session tokens, and OAuth access tokens
 
-| Cơ chế | Mục đích chính | Vòng đời và đặc điểm |
+| Mechanism | Primary Purpose | Lifecycle and Characteristics |
 |---|---|---|
-| **Mật khẩu** | Người dùng chứng minh điều họ biết | Con người chọn; cần lưu verifier bằng password KDF chuyên dụng |
-| **API key** | Nhận diện ứng dụng/tích hợp hoặc chủ thể gọi API | Thường do server sinh ngẫu nhiên; có thể sống lâu, cần scope và rotation |
-| **Session cookie** | Duy trì trạng thái đăng nhập người dùng | Gắn với phiên; trình duyệt tự gửi theo cookie policy |
-| **OAuth access token** | Cấp quyền truy cập tài nguyên theo authorization grant | Có scope, audience, thời hạn và cơ chế cấp/thu hồi theo giao thức |
-| **Client certificate / mTLS** | Chứng minh quyền kiểm soát khóa riêng ở tầng TLS | Cần PKI, cấp phát, gia hạn và thu hồi chứng chỉ |
-| **Workload identity** | Nhận diện workload/dịch vụ bằng danh tính có quản lý | Thường cấp credential ngắn hạn và tự động theo môi trường |
+| **Password** | User proves what they know | Chosen by a human; verifier must be stored using a dedicated password KDF |
+| **API key** | Identifies an application/integration or API-calling principal | Usually randomly generated by the server; may be long-lived, requires scope and rotation |
+| **Session cookie** | Maintains user login state | Bound to a session; sent automatically by the browser per cookie policy |
+| **OAuth access token** | Grants resource access per an authorization grant | Has scope, audience, expiration, and protocol-defined issuance/revocation mechanisms |
+| **Client certificate / mTLS** | Proves control of a private key at the TLS layer | Requires PKI, certificate issuance, renewal, and revocation |
+| **Workload identity** | Identifies a workload/service using a managed identity | Typically issues short-lived credentials automatically per environment |
 
-API key có thể được truyền như bearer secret trong header, nhưng không nên gọi nó là OAuth access token nếu nó không được cấp và kiểm tra theo OAuth. Một key tĩnh thường thiếu các đặc tính như audience, authorization grant, token exchange và vòng đời ngắn hạn mà hệ thống OAuth/workload identity có thể cung cấp.
+An API key can be transmitted as a bearer secret in a header, but it should not be called an OAuth access token if it is not issued and validated according to OAuth. A static key usually lacks properties such as audience, authorization grant, token exchange, and short lifetimes that OAuth/workload identity systems can provide.
 
-### Khi nào nên cân nhắc phương thức khác?
+### When should you consider another method?
 
-- Ứng dụng di động hoặc web công khai không thể giữ bí mật lâu dài; không nhúng secret API key dùng chung vào mã client.
-- Truy cập thay mặt người dùng cần consent, scope theo người dùng và khả năng thu hồi grant: cân nhắc OAuth/OIDC.
-- Giao tiếp giữa workload trong hạ tầng có danh tính nền tảng: cân nhắc workload identity hoặc credential ngắn hạn.
-- Dịch vụ cần xác thực lẫn nhau ở tầng kết nối: cân nhắc mTLS.
-- API cần người dùng đăng nhập tương tác: dùng luồng xác thực người dùng phù hợp, không biến một API key tĩnh thành mật khẩu dùng chung.
+- Public web or mobile applications cannot keep long-lived secrets; do not embed shared secret API keys in client code.
+- Access on behalf of a user requiring consent, user-scoped permissions, and grant revocation: consider OAuth/OIDC.
+- Communication between workloads in infrastructure with platform identity: consider workload identity or short-lived credentials.
+- Services requiring mutual authentication at the connection layer: consider mTLS.
+- APIs requiring interactive user login: use an appropriate user authentication flow rather than turning a static API key into a shared password.
 
-## 4. Cấu trúc một API key
+## 4. Structure of an API key
 
-Một key thường gồm phần nhận diện và phần bí mật. Ví dụ định dạng minh họa:
+A key usually consists of an identifier part and a secret part. Illustrative format example:
 
 ~~~text
 ak_live_7F3K9Q2M_<random-secret>
 ~~~
 
-Trong đó:
+Where:
 
-- Tiền tố cho biết loại key hoặc môi trường; đây không phải bí mật.
-- Key ID hoặc phần định danh giúp server tra cứu bản ghi.
-- Phần secret ngẫu nhiên là giá trị phải được giữ kín.
+- The prefix indicates the key type or environment; this is not a secret.
+- The key ID or identifier portion helps the server look up the record.
+- The random secret portion is the value that must be kept confidential.
 
-Định dạng thực tế phụ thuộc sản phẩm. Tiền tố dễ nhận diện giúp phát hiện key trong log hoặc repository khi có công cụ scanning, nhưng **không thay thế entropy**. Không mã hóa tenant ID hoặc quyền nhạy cảm vào phần secret rồi tin dữ liệu đó mà không tra cứu và xác minh server-side.
+The actual format depends on the product. A recognizable prefix helps detect keys in logs or repositories when scanning tools run, but **does not replace entropy**. Do not encode a tenant ID or sensitive permissions into the secret portion and trust that data without server-side lookup and verification.
 
-### Sinh key
+### Key generation
 
-Key nên được sinh phía server bằng bộ tạo số ngẫu nhiên mật mã (CSPRNG). Ví dụ, 32 byte ngẫu nhiên tạo ra 256 bit entropy trước khi mã hóa biểu diễn. Không dùng timestamp, số tăng dần, UUID không phù hợp hoặc chuỗi tự ghép từ username và ngày tạo.
+Keys should be generated server-side using a cryptographically secure pseudo-random number generator (CSPRNG). For example, 32 random bytes yield 256 bits of entropy before representation encoding. Do not use timestamps, incrementing numbers, unsuitable UUIDs, or strings concatenated from username and creation date.
 
 ~~~typescript
-// Pseudocode: dùng CSPRNG của nền tảng.
+// Pseudocode: use the platform's CSPRNG.
 function generateApiKey() {
   const keyId = randomBytes(8).toString("hex");
   const secret = randomBytes(32).toString("base64url");
@@ -109,27 +109,27 @@ function generateApiKey() {
 }
 ~~~
 
-Đây là mã giả. Hàm randomBytes phải đến từ API mật mã của nền tảng và phải thất bại an toàn nếu nguồn ngẫu nhiên không sẵn sàng. Không dùng hàm random thông thường phục vụ giao diện hoặc mô phỏng.
+This is pseudocode. The `randomBytes` function must come from the platform's cryptographic API and must fail safely if the randomness source is unavailable. Do not use ordinary random functions meant for UI or simulation.
 
-### Hiển thị một lần
+### Display once
 
-Khi tạo key, dashboard có thể hiển thị secret đầy đủ **một lần** để chủ sở hữu sao chép vào secret manager. Sau khi đóng màn hình, server không thể đọc lại secret từ database nếu chỉ lưu verifier. Người dùng cần tạo key mới nếu làm mất giá trị ban đầu.
+When creating a key, the dashboard can display the full secret **once** for the owner to copy into a secret manager. After closing the screen, the server cannot read the secret back from the database if it only stores a verifier. Users must create a new key if they lose the initial value.
 
-Không gửi key qua email, chat, ticket hỗ trợ hoặc log. Nếu cần cấp key cho đối tác, dùng kênh trao đổi bí mật được phê duyệt và xác nhận người nhận.
+Do not send keys via email, chat, support tickets, or logs. If a key must be delivered to a partner, use an approved secret exchange channel and verify the recipient.
 
-## 5. Lưu trữ API key phía server
+## 5. Server-side API key storage
 
-Khác mật khẩu do con người chọn, API key được sinh ngẫu nhiên với entropy cao. Vì vậy, cách lưu verifier có thể khác password storage:
+Unlike human-chosen passwords, API keys are randomly generated with high entropy. Therefore, verifier storage can differ from password storage:
 
-- Không lưu secret đầy đủ ở dạng rõ trong database.
-- Lưu key ID/prefix để tìm bản ghi.
-- Lưu digest của secret hoặc verifier phù hợp để so sánh khi nhận key.
-- Giới hạn quyền đọc bảng key và bảo vệ backup.
-- Lưu metadata scope, owner, expiry, status và audit riêng.
+- Do not store the full secret in plaintext in the database.
+- Store the key ID/prefix to locate the record.
+- Store a digest of the secret or an appropriate verifier to compare when receiving a key.
+- Restrict read permissions on the key table and protect backups.
+- Store metadata such as scope, owner, expiry, status, and audit separately.
 
-Với key 256 bit ngẫu nhiên, dùng hash mật mã nhanh như SHA-256 để tạo digest thường phù hợp vì việc vét cạn không gian khóa là không thực tế. Có thể dùng HMAC với khóa server-side được quản lý riêng nếu mô hình đe dọa yêu cầu bảo vệ bổ sung khi chỉ database bị lộ. Không cần dùng Argon2id/bcrypt như mật khẩu con người cho secret ngẫu nhiên dài; chi phí chậm có thể làm endpoint xác minh dễ bị DoS mà không đem lại lợi ích tương xứng.
+With a 256-bit random key, using a fast cryptographic hash such as SHA-256 to compute the digest is generally appropriate because brute-forcing the key space is impractical. HMAC with a separately managed server-side key can be used if the threat model requires additional protection when only the database is exposed. Slow functions like Argon2id/bcrypt used for human passwords are unnecessary for long random secrets; slow verification cost can make the verification endpoint vulnerable to DoS without commensurate benefit.
 
-### Schema minh họa
+### Illustrative schema
 
 ~~~sql
 CREATE TABLE api_key (
@@ -145,75 +145,75 @@ CREATE TABLE api_key (
 );
 ~~~
 
-Đây là schema khái niệm. Kiểu dữ liệu, digest format và mô hình scope cần theo hệ thống thực tế. Nếu dùng HMAC, lưu key version/reference chứ không lưu pepper cạnh digest; quản lý khóa HMAC trong secret manager/KMS và có kế hoạch rotation.
+This is a conceptual schema. Data types, digest format, and scope model must follow the actual system. If using HMAC, store the key version/reference rather than storing the pepper alongside the digest; manage the HMAC key in a secret manager/KMS and have a rotation plan.
 
-### Hash hay HMAC?
+### Hash or HMAC?
 
-| Phương pháp | Đặc điểm | Lưu ý |
+| Method | Characteristics | Notes |
 |---|---|---|
-| SHA-256(secret) | Digest không cần khóa bí mật bổ sung | Phù hợp với secret có entropy cao và được sinh ngẫu nhiên đúng cách |
-| HMAC-SHA-256(serverPepper, secret) | Cần bí mật server-side để tính verifier | Bảo vệ thêm nếu chỉ database bị lộ; tăng yêu cầu quản lý và xoay khóa |
-| Password KDF chậm | Tốn CPU/bộ nhớ cho mỗi lần xác minh | Thường dành cho mật khẩu con người; không cần thiết cho API key entropy cao |
+| SHA-256(secret) | Digest requires no additional secret key | Suitable for high-entropy secrets generated randomly and properly |
+| HMAC-SHA-256(serverPepper, secret) | Requires a server-side secret to compute the verifier | Extra protection if only the database is leaked; increases key management and rotation requirements |
+| Slow password KDF | Consumes CPU/memory on every verification | Typically meant for human passwords; unnecessary for high-entropy API keys |
 
-Điều kiện quan trọng là secret phải thực sự ngẫu nhiên và đủ dài. Nếu người dùng tự chọn API key dễ đoán, các giả định về digest nhanh không còn đúng.
+The critical condition is that the secret must be genuinely random and sufficiently long. If users choose predictable API keys themselves, the assumptions behind fast digests no longer hold.
 
-## 6. Truyền API key trong request
+## 6. Transmitting API keys in requests
 
-Key phải được gửi qua HTTPS/TLS. Cách phổ biến là dùng header:
+Keys must be sent over HTTPS/TLS. A common approach is using a header:
 
 ~~~http
 GET /v1/reports
 Authorization: Bearer ak_live_<key-id>_<secret>
 ~~~
 
-Một số API dùng header riêng như X-API-Key. Dù chọn header nào, server cần bảo đảm proxy, gateway và middleware không ghi giá trị key vào log.
+Some APIs use a dedicated header such as `X-API-Key`. Whichever header is chosen, the server must ensure proxies, gateways, and middleware do not log the key value.
 
-### Không đặt key trong URL
+### Do not put keys in URLs
 
-Không gửi API key qua query string hoặc path:
+Do not send API keys via query strings or paths:
 
 ~~~http
 GET /v1/reports?api_key=secret-value
 ~~~
 
-URL có thể bị ghi vào access log, browser history, analytics, cache, hệ thống giám sát và header Referer. Header cũng có thể bị log nếu cấu hình sai, nhưng dễ kiểm soát redaction tập trung hơn. Không dùng URL làm nơi chứa secret.
+URLs can be recorded in access logs, browser history, analytics, caches, monitoring systems, and the `Referer` header. Headers can also be logged if misconfigured, but centralized redaction is easier to control. Do not use URLs as a place to carry secrets.
 
-### TLS không xử lý mọi rủi ro
+### TLS does not handle every risk
 
-TLS bảo vệ dữ liệu khi truyền giữa các điểm kết thúc TLS. Nếu key bị lộ trong mã nguồn, log, trình duyệt, thiết bị hoặc secret manager bị xâm nhập thì HTTPS không thu hồi được key. Cũng cần xem xét proxy chấm dứt TLS, service mesh, gateway và đường truyền nội bộ.
+TLS protects data in transit between TLS termination endpoints. If a key is exposed in source code, logs, browsers, devices, or a compromised secret manager, HTTPS cannot revoke the key. Also consider TLS-terminating proxies, service meshes, gateways, and internal transport paths.
 
-## 7. Xác minh API key ở server
+## 7. Server-side API key verification
 
-Luồng xác minh điển hình:
+Typical verification flow:
 
-1. Nhận key từ header được quy định.
-2. Kiểm tra định dạng và kích thước đầu vào trước khi xử lý.
-3. Tách key ID/prefix và secret.
-4. Tra bản ghi theo key ID; không tìm kiếm toàn bộ database bằng secret thô.
-5. Tính digest/HMAC theo phiên bản lưu trữ và so sánh an toàn.
-6. Kiểm tra trạng thái, thời hạn, môi trường, chủ sở hữu và chính sách key.
-7. Tạo principal nội bộ từ bản ghi đáng tin cậy.
-8. Kiểm tra scope và quyền đối với route, tenant, tài nguyên, hành động cụ thể.
-9. Áp dụng quota/rate limit và ghi audit đã loại bỏ secret.
-10. Chỉ thực hiện thao tác nếu tất cả điều kiện đạt.
+1. Receive the key from the designated header.
+2. Validate input format and size before processing.
+3. Extract the key ID/prefix and secret.
+4. Look up the record by key ID; do not search the entire database using the raw secret.
+5. Compute the digest/HMAC according to the stored version and compare safely.
+6. Check status, expiration, environment, owner, and key policy.
+7. Build an internal principal from the trusted record.
+8. Check scope and permissions against the specific route, tenant, resource, and action.
+9. Apply quota/rate limits and record an audit log with the secret stripped.
+10. Execute the operation only if all conditions pass.
 
 ~~~mermaid
 flowchart TD
-    C["Client gửi API key qua HTTPS"] --> H["Đọc header và kiểm tra định dạng"]
-    H --> I["Tách key ID và secret"]
-    I --> L["Tra bản ghi key theo ID"]
-    L --> V{"Digest hợp lệ?"}
-    V -->|"Không"| N["401: không xác thực"]
-    V -->|"Có"| S{"Key active, đúng môi trường, chưa hết hạn?"}
-    S -->|"Không"| N
-    S -->|"Có"| P["Tạo principal từ metadata server"]
-    P --> A{"Có scope và quyền trên tài nguyên?"}
-    A -->|"Không"| F["403: không được phép"]
-    A -->|"Có"| Q["Quota / rate limit / audit"]
-    Q --> R["Thực hiện API"]
+    C["Client sends API key over HTTPS"] --> H["Read header and validate format"]
+    H --> I["Split key ID and secret"]
+    I --> L["Look up key record by ID"]
+    L --> V{"Valid digest?"}
+    V -->|"No"| N["401: unauthenticated"]
+    V -->|"Yes"| S{"Key active, right environment, not expired?"}
+    S -->|"No"| N
+    S -->|"Yes"| P["Create principal from server metadata"]
+    P --> A{"Has scope and permission on resource?"}
+    A -->|"No"| F["403: forbidden"]
+    A -->|"Yes"| Q["Quota / rate limit / audit"]
+    Q --> R["Execute API"]
 ~~~
 
-### Mã giả xác minh
+### Verification pseudocode
 
 ~~~typescript
 async function authenticateApiKey(presentedKey) {
@@ -246,198 +246,198 @@ async function authenticateApiKey(presentedKey) {
 }
 ~~~
 
-Mã giả minh họa trách nhiệm, không phải thư viện bảo mật hoàn chỉnh. parseApiKey phải giới hạn đầu vào; digestSecret phải dùng thuật toán/phiên bản cấu hình tin cậy; constantTimeEqual phải đến từ thư viện phù hợp. Trong triển khai thật, trạng thái, scope và quyền phải được kiểm tra theo dữ liệu server mới nhất hoặc cơ chế cache có giới hạn độ trễ.
+This pseudocode illustrates responsibilities, not a complete security library. `parseApiKey` must bound input; `digestSecret` must use a trusted configured algorithm/version; `constantTimeEqual` must come from an appropriate library. In real deployments, status, scope, and permissions must be checked against the latest server data or a cache mechanism with bounded staleness.
 
-### 401 và 403
+### 401 and 403
 
-- **401 Unauthorized:** không có key, key sai, hết hạn, bị thu hồi hoặc không xác thực được.
-- **403 Forbidden:** key hợp lệ nhưng không có scope/quyền thực hiện hành động.
+- **401 Unauthorized:** missing key, wrong key, expired, revoked, or cannot be authenticated.
+- **403 Forbidden:** valid key but lacks the scope/permission to perform the action.
 
-Phản hồi cần tránh tiết lộ chi tiết giúp dò key hoặc tài khoản. Không trả secret, digest hay thông tin nội bộ trong lỗi.
+Responses must avoid leaking details that help probe keys or accounts. Never return secrets, digests, or internal details in errors.
 
-## 8. Xác thực không đồng nghĩa phân quyền
+## 8. Authentication does not equal authorization
 
-API key trả lời câu hỏi **“yêu cầu này gắn với key/chủ thể nào?”**. Phân quyền trả lời **“chủ thể đó được phép làm gì trên tài nguyên nào?”**.
+An API key answers the question **“which key/principal is this request bound to?”**. Authorization answers **“what is that principal allowed to do on which resource?”**.
 
-Ví dụ, một key thuộc dự án A có scope reports:read. Điều đó không tự cho phép key đọc mọi báo cáo của mọi khách hàng. API vẫn phải kiểm tra:
+For example, a key belonging to project A has the `reports:read` scope. That does not automatically allow the key to read every report of every customer. The API must still check:
 
-- Key có thuộc tenant sở hữu tài nguyên không?
-- Scope có cho phép hành động read không?
-- Người sở hữu key có quyền trên đối tượng cụ thể không?
-- Tài nguyên có đang ở trạng thái cho phép truy cập không?
-- Có giới hạn theo môi trường, vùng dữ liệu hoặc chính sách tổ chức không?
+- Does the key belong to the tenant that owns the resource?
+- Does the scope permit the read action?
+- Does the key owner have permissions on the specific object?
+- Is the resource in a state that permits access?
+- Are there restrictions by environment, data region, or organizational policy?
 
-### Quyền tối thiểu
+### Least privilege
 
-Mỗi key chỉ nên có quyền cần thiết cho một tác vụ. Tránh key mặc định có quyền quản trị hoặc admin:* trên mọi API. Ví dụ:
+Each key should only have the permissions required for a single task. Avoid default keys with administrative privileges or `admin:*` across all APIs. For example:
 
-| Key | Scope đề xuất | Không nên cấp |
+| Key | Recommended Scope | Should Not Grant |
 |---|---|---|
-| Job đọc báo cáo hàng ngày | reports:read cho dự án được chỉ định | users:write, admin:* |
-| Webhook nhận trạng thái đơn hàng | orders:read hoặc quyền nhận webhook riêng | Quyền đọc toàn bộ khách hàng |
-| Script tạo bản ghi đồng bộ | records:create trong một tenant | Xóa hoặc xuất toàn bộ dữ liệu |
-| Công cụ quản trị | Scope riêng, thời hạn ngắn, step-up/phê duyệt nếu cần | Key dùng chung lâu dài cho cả nhóm |
+| Daily report reading job | `reports:read` for designated project | `users:write`, `admin:*` |
+| Order status receiving webhook | `orders:read` or dedicated webhook receive permission | Read access to all customers |
+| Sync record creation script | `records:create` within a single tenant | Deleting or exporting all data |
+| Administrative tool | Dedicated scope, short lifetime, step-up/approval if needed | Long-lived shared key for the entire team |
 
-Scope nên được kiểm tra ở server, gắn với tài nguyên và tenant. Không tin danh sách scope client gửi kèm request.
+Scopes should be verified on the server and bound to resources and tenants. Do not trust a list of scopes sent by the client in the request.
 
-## 9. Bảo vệ API key ở phía client
+## 9. Protecting API keys on the client side
 
-Khả năng bảo vệ key phụ thuộc loại client:
+Key protection capability depends on the client type:
 
-| Client | Có thể giữ secret lâu dài không? | Hướng thiết kế |
+| Client | Can it keep a long-lived secret? | Design Guidance |
 |---|---|---|
-| Backend do tổ chức quản lý | Có thể, nếu dùng secret manager và quyền tối thiểu | Key riêng theo service/môi trường, rotation, audit |
-| Script chạy trên máy chủ | Có thể trong giới hạn môi trường | Secret manager, file permission, tránh command history/log |
-| Trình duyệt JavaScript công khai | Không | Không nhúng secret; dùng backend trung gian hoặc luồng OAuth phù hợp |
-| Ứng dụng mobile phân phối rộng | Không thể bảo đảm bí mật chung | Dùng user authentication/OAuth, attestation hoặc backend theo kiến trúc |
-| Ứng dụng desktop phân phối cho khách hàng | Không thể coi binary là kho bí mật | Cấp credential theo người dùng/thiết bị, token ngắn hạn và quyền hẹp |
-| CI/CD pipeline | Có thể nếu secret store được bảo vệ | Secret masking, scope theo pipeline, rotation và giới hạn runner |
+| Organization-managed backend | Yes, if using a secret manager and least privilege | Separate key per service/environment, rotation, audit |
+| Server-side script | Yes, within environment limits | Secret manager, file permissions, avoid command history/logs |
+| Public browser JavaScript | No | Do not embed secrets; use an intermediary backend or appropriate OAuth flow |
+| Widely distributed mobile app | Cannot guarantee a shared secret | Use user authentication/OAuth, attestation, or a backend depending on architecture |
+| Customer-distributed desktop app | Cannot treat binaries as secret stores | Issue credentials per user/device, short-lived tokens, narrow permissions |
+| CI/CD pipeline | Yes, if the secret store is protected | Secret masking, pipeline-scoped keys, rotation, and runner restrictions |
 
-Mã đã minify, obfuscate hoặc đóng gói không biến secret thành bí mật. Người dùng có thể trích key từ bundle, APK, IPA, binary, memory hoặc network request. CORS cũng không bảo vệ một API key đã nhúng trong client; CORS chủ yếu là chính sách trình duyệt, không ngăn client tùy ý gọi API.
+Minified, obfuscated, or packaged code does not make a secret confidential. Users can extract keys from bundles, APKs, IPAs, binaries, memory, or network requests. CORS also does not protect an API key embedded in a client; CORS is primarily a browser policy and does not prevent arbitrary clients from calling the API.
 
-### Cách giảm rủi ro
+### How to reduce risk
 
-- Để backend giữ key và gọi dịch vụ bên ngoài thay cho browser/mobile.
-- Nếu cần xác thực người dùng, dùng OAuth/OIDC flow phù hợp; tránh một key dùng chung cho tất cả người cài ứng dụng.
-- Dùng token ngắn hạn có scope hẹp được cấp từ backend hoặc hệ thống identity.
-- Tách key theo môi trường, service và đối tác.
-- Không đưa secret vào source code, repository, build artifact hoặc file cấu hình được phát hành công khai.
-- Bảo vệ secret trong secret manager/KMS; giới hạn quyền đọc và theo dõi truy cập.
-- Tránh truyền key trong tham số dòng lệnh nếu shell history/process listing có thể làm lộ; ưu tiên cơ chế secret injection an toàn của nền tảng.
+- Keep the key on the backend and call external services on behalf of browsers/mobile apps.
+- If user authentication is needed, use an appropriate OAuth/OIDC flow; avoid one shared key across all app installations.
+- Use short-lived tokens with narrow scopes issued by the backend or identity system.
+- Separate keys by environment, service, and partner.
+- Do not place secrets into source code, repositories, build artifacts, or publicly released configuration files.
+- Protect secrets in a secret manager/KMS; restrict read permissions and monitor access.
+- Avoid passing keys in command-line arguments where shell history/process listing could expose them; prefer the platform's secure secret injection mechanism.
 
-Một số sản phẩm có **publishable key** được thiết kế để xuất hiện trong client. Loại key này chỉ an toàn nếu server coi nó là định danh công khai, giới hạn chức năng và không cấp quyền bí mật. Không nhầm publishable key với secret key.
+Some products provide a **publishable key** designed to appear in clients. This key type is safe only if the server treats it as a public identifier, restricts functionality, and grants no secret privileges. Do not confuse a publishable key with a secret key.
 
-## 10. Rotation, expiry và revocation
+## 10. Rotation, expiry, and revocation
 
-API key tĩnh có thể sống lâu nên cần vòng đời quản trị rõ ràng.
+Static API keys can live long, so they need a clear governance lifecycle.
 
 ### Rotation
 
-Rotation là thay key cũ bằng key mới theo kế hoạch:
+Rotation is replacing an old key with a new key in a planned manner:
 
-1. Tạo key mới với cùng scope hoặc scope đã được rà soát lại.
-2. Phân phối secret mới đến secret manager của client qua kênh an toàn.
-3. Cập nhật client và xác nhận request bằng key mới thành công.
-4. Theo dõi việc sử dụng key cũ trong một khoảng chuyển tiếp có giới hạn.
-5. Thu hồi key cũ sau khi xác nhận không còn client hợp lệ dùng nó.
-6. Ghi audit và lưu kết quả rotation.
+1. Create a new key with the same scope or a reviewed scope.
+2. Distribute the new secret to the client's secret manager through a secure channel.
+3. Update the client and confirm requests using the new key succeed.
+4. Monitor usage of the old key during a bounded transition period.
+5. Revoke the old key after confirming no legitimate clients still use it.
+6. Write audit logs and save the rotation result.
 
-Không để hai key cùng hoạt động vô thời hạn chỉ vì việc chuyển đổi chưa được hoàn tất. Nếu key cũ bị lộ, rút ngắn hoặc bỏ qua thời gian chuyển tiếp theo quy trình sự cố.
+Do not leave two keys active indefinitely just because the migration was not finished. If the old key is leaked, shorten or skip the transition period according to incident procedures.
 
 ### Expiry
 
-Đặt thời hạn cho key theo mục đích và rủi ro. Key tạm thời cho một lần di chuyển dữ liệu có thể sống ngắn; key tích hợp lâu dài cần lịch rà soát và rotation. Thời hạn dài không phải lý do để bỏ qua giám sát.
+Set key lifetimes based on purpose and risk. A temporary key for a one-time data migration can be short-lived; long-term integration keys need review schedules and rotation. A long lifetime is no excuse to skip monitoring.
 
 ### Revocation
 
-Thu hồi khi:
+Revoke when:
 
-- Người sở hữu hoặc ứng dụng không còn cần key.
-- Nhân viên/đối tác thay đổi vai trò hoặc chấm dứt quan hệ.
-- Phát hiện key trong repository, log, ticket hoặc thiết bị bị mất.
-- Có hành vi bất thường hoặc nghi ngờ truy cập trái phép.
-- Scope hoặc chính sách đã thay đổi.
+- The owner or application no longer needs the key.
+- An employee/partner changes roles or ends their relationship.
+- The key is discovered in a repository, log, ticket, or lost device.
+- Anomalous behavior or suspected unauthorized access occurs.
+- Scopes or policies have changed.
 
-Server phải kiểm tra trạng thái thu hồi ở mỗi request hoặc dùng cache có thời hạn và cơ chế invalidation đủ nhanh. Nếu cache trạng thái key quá lâu, key đã thu hồi có thể vẫn hoạt động cho đến khi cache hết hạn.
+The server must check revocation status on every request or use a cache with a bounded TTL and sufficiently fast invalidation. If key status is cached too long, a revoked key may continue working until the cache expires.
 
-### Trạng thái vòng đời
+### Lifecycle states
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Created: Sinh key
-    Created --> Active: Chủ sở hữu nhận và cấu hình
-    Active --> Active: Sử dụng hợp lệ
-    Active --> Expiring: Gần hết hạn
-    Expiring --> Active: Gia hạn theo chính sách
-    Expiring --> Revoked: Kết thúc vòng đời
-    Active --> Revoked: Thu hồi / nghi lộ
+    [*] --> Created: Generate key
+    Created --> Active: Owner receives and configures
+    Active --> Active: Valid usage
+    Active --> Expiring: Nearing expiration
+    Expiring --> Active: Renew per policy
+    Expiring --> Revoked: End of lifecycle
+    Active --> Revoked: Revoked / suspected leak
     Revoked --> [*]
 ~~~
 
-Không tái kích hoạt key đã bị lộ chỉ bằng cách bỏ cờ revoked. Hãy tạo key mới, phân phối lại và điều tra phạm vi sử dụng key cũ.
+Do not reactivate a compromised key simply by clearing the revoked flag. Create a new key, redistribute it, and investigate the old key's usage scope.
 
-## 11. Rate limit, quota và giám sát
+## 11. Rate limiting, quotas, and monitoring
 
-API key cho phép hệ thống gắn lưu lượng với một chủ thể, nhưng quota không thay thế authorization.
+An API key lets the system attribute traffic to a principal, but quotas do not replace authorization.
 
-Các giới hạn có thể áp dụng:
+Limits that can be applied:
 
-- Theo key ID, owner, tenant, route hoặc loại thao tác.
-- Theo thời gian, burst và mức đồng thời.
-- Theo số bản ghi hoặc dung lượng dữ liệu được đọc/ghi.
-- Theo môi trường hoặc nhóm API.
-- Theo tín hiệu rủi ro như IP, thiết bị hoặc vị trí bất thường.
+- By key ID, owner, tenant, route, or operation type.
+- By time window, burst, and concurrency level.
+- By record count or data volume read/written.
+- By environment or API group.
+- By risk signals such as unusual IP, device, or location.
 
-Không dùng secret đầy đủ làm nhãn metric hoặc log. Dùng key ID không bí mật, owner ID và correlation ID. Cẩn trọng khi ghi IP hoặc thông tin thiết bị vì chúng có thể là dữ liệu nhạy cảm.
+Do not use the full secret as a metric label or in logs. Use the non-secret key ID, owner ID, and correlation ID. Be careful when logging IPs or device information as they may be sensitive data.
 
-### Dấu hiệu bất thường
+### Anomaly signals
 
-| Tín hiệu | Khả năng cần điều tra |
+| Signal | Possibilities Requiring Investigation |
 |---|---|
-| Key dùng từ IP/ASN hoặc vùng chưa từng thấy | Secret bị sao chép hoặc client mới |
-| Tăng đột ngột request 401/403 | Key bị thử đoán hoặc cấu hình sai |
-| Key chỉ đọc báo cáo nhưng gọi endpoint ghi/xóa | Lạm dụng scope hoặc lỗi phân quyền |
-| Lưu lượng tăng bất thường | Key bị lộ, job lỗi hoặc abuse |
-| Key production xuất hiện trong staging/public repo | Rò rỉ secret |
-| Key tiếp tục hoạt động sau khi owner rời tổ chức | Quy trình offboarding/rotation thiếu |
+| Key used from a never-before-seen IP/ASN or region | Secret was copied or a new client |
+| Sudden spike in 401/403 requests | Key brute-forcing or misconfiguration |
+| Read-only reporting key calling write/delete endpoints | Scope abuse or authorization bug |
+| Unusual traffic surge | Leaked key, buggy job, or abuse |
+| Production key appearing in staging/public repo | Secret leak |
+| Key remaining active after owner leaves organization | Missing offboarding/rotation process |
 
-Không tự động kết luận có tấn công từ một tín hiệu đơn lẻ. Kết hợp dữ liệu, áp dụng biện pháp phù hợp và cho phép chủ sở hữu xác minh hoạt động hợp lệ.
+Do not automatically conclude an attack from a single signal alone. Combine data, apply appropriate measures, and allow the owner to verify legitimate activity.
 
-## 12. Replay và request signing
+## 12. Replay and request signing
 
-API key dạng bearer có thể bị sử dụng lại nếu kẻ tấn công lấy được secret. TLS giảm nguy cơ nghe lén trên đường truyền, nhưng không bảo vệ khi secret bị lộ ở client, log hoặc endpoint.
+A bearer API key can be reused if an attacker obtains the secret. TLS reduces eavesdropping risk in transit, but does not protect when the secret is exposed in clients, logs, or endpoints.
 
-Với API có yêu cầu cao hơn, hệ thống có thể dùng **request signing**: client ký nội dung request bằng bí mật hoặc khóa riêng, kèm timestamp, nonce và digest body. Server xác minh chữ ký, cửa sổ thời gian và nonce chưa được dùng. Cách này có thể làm giảm replay hoặc sửa đổi request nếu thiết kế đúng.
+For APIs with higher requirements, a system can use **request signing**: the client signs the request content with a secret or private key, including a timestamp, nonce, and body digest. The server verifies the signature, time window, and unused nonce. This approach can reduce replay or request tampering if designed properly.
 
-Tuy nhiên, request signing phức tạp:
+However, request signing is complex:
 
-- Client và server phải chuẩn hóa canonical request giống hệt nhau.
-- Phải định nghĩa rõ header nào, path, query, body digest và timestamp tham gia chữ ký.
-- Nonce cần được lưu/kiểm tra chống dùng lại trong cửa sổ phù hợp.
-- Đồng hồ lệch, proxy và retry có thể gây lỗi.
-- Nếu khóa ký bị đánh cắp, kẻ tấn công vẫn có thể ký request mới.
+- Client and server must canonicalize the request identically.
+- Which headers, path, query, body digest, and timestamp participate in the signature must be clearly defined.
+- Nonces must be stored/checked against reuse within an appropriate window.
+- Clock skew, proxies, and retries can cause failures.
+- If the signing key is stolen, an attacker can still sign new requests.
 
-Không tự thiết kế giao thức ký request nếu đã có chuẩn hoặc giải pháp được nền tảng hỗ trợ. HMAC signing không thay thế TLS; vẫn cần TLS để bảo vệ dữ liệu và chống nghe lén.
+Do not design your own request signing protocol if a standard or platform-supported solution already exists. HMAC signing does not replace TLS; TLS is still needed to protect data and prevent eavesdropping.
 
-## 13. Ứng phó khi API key bị lộ
+## 13. Responding to an API key leak
 
-Khi key xuất hiện trong repository công khai, log, ticket hoặc thiết bị bị mất, giả định rằng bất kỳ ai thấy được nó đều có thể sử dụng.
+When a key appears in a public repository, log, ticket, or lost device, assume anyone who saw it can use it.
 
-### Quy trình xử lý
+### Handling procedure
 
-1. **Xác định key:** dùng prefix/key ID hoặc nguồn phát hiện; không sao chép secret vào ticket điều tra.
-2. **Đánh giá phạm vi:** chủ sở hữu, môi trường, scope, tài nguyên và thời điểm có thể bị lộ.
-3. **Chặn truy cập:** thu hồi key hoặc giảm quyền ngay theo mức độ sự cố; không chờ điều tra hoàn tất nếu nguy cơ đang diễn ra.
-4. **Cấp key mới:** tạo secret mới, phân phối qua secret manager/kênh an toàn và cập nhật client.
-5. **Rà soát hoạt động:** request, dữ liệu đọc/ghi, thay đổi quyền, tạo key con và hành vi bất thường.
-6. **Kiểm tra điểm rò rỉ:** repository, CI logs, artifacts, shell history, application logs, crash dump và backup.
-7. **Làm sạch và ngăn tái diễn:** xóa secret khỏi vị trí không cần thiết, bật secret scanning, giảm quyền và cải thiện quy trình.
-8. **Ghi audit và thông báo:** theo chính sách tổ chức, hợp đồng và yêu cầu pháp lý áp dụng.
+1. **Identify the key:** use the prefix/key ID or detection source; do not copy the secret into investigation tickets.
+2. **Assess scope:** owner, environment, scopes, resources, and likely exposure time.
+3. **Block access:** revoke the key or reduce permissions immediately according to incident severity; do not wait for the investigation to finish if risk is ongoing.
+4. **Issue a new key:** generate a new secret, distribute via secret manager/secure channel, and update clients.
+5. **Review activity:** requests, data read/written, permission changes, child key creation, and anomalous behavior.
+6. **Check leak points:** repositories, CI logs, artifacts, shell history, application logs, crash dumps, and backups.
+7. **Clean up and prevent recurrence:** remove the secret from unnecessary locations, enable secret scanning, reduce permissions, and improve processes.
+8. **Audit and notify:** per organizational policy, contracts, and applicable legal requirements.
 
-Xóa key khỏi commit mới nhất không làm secret biến mất khỏi lịch sử Git, fork, cache hoặc bản clone. Cần thu hồi key trước, sau đó xử lý lịch sử và bản sao theo quy trình.
+Deleting a key from the latest commit does not remove the secret from Git history, forks, caches, or clones. Revoke the key first, then clean up history and copies per procedure.
 
-### Key bị lộ nhưng không thấy request bất thường
+### Leaked key with no anomalous requests observed
 
-Không có log bất thường không chứng minh key chưa bị sử dụng. Log có thể thiếu, bị xóa hoặc không ghi đúng dữ liệu. Nếu key đã được công khai, ưu tiên thu hồi và thay thế; điều tra song song.
+The absence of anomalous logs does not prove the key has not been used. Logs may be missing, deleted, or failing to record the right data. If a key was made public, prioritize revocation and replacement; investigate in parallel.
 
-## 14. Ví dụ thực tế: job đồng bộ dữ liệu
+## 14. Practical example: data synchronization job
 
-**Bối cảnh:** Một job chạy mỗi giờ trên server để đọc báo cáo từ dịch vụ đối tác. Đối tác cấp API key cho dự án. Job chỉ cần quyền đọc báo cáo của tenant công ty.
+**Context:** A server job runs hourly to read reports from a partner service. The partner issues an API key for the project. The job only needs read access to the company's tenant reports.
 
-### Thiết kế
+### Design
 
-| Thành phần | Lựa chọn |
+| Component | Choice |
 |---|---|
-| Chủ thể | Service account riêng cho job |
-| Key | Sinh ngẫu nhiên phía đối tác, key ID + secret |
-| Lưu trữ | Secret manager của môi trường chạy |
-| Truyền | Authorization header qua HTTPS |
-| Scope | Chỉ reports:read trong tenant được chỉ định |
-| Quota | Giới hạn request và dung lượng theo lịch chạy |
-| Rotation | Tạo key mới, cập nhật secret manager, xác nhận rồi thu hồi key cũ |
-| Audit | Key ID, owner, route, thời điểm và kết quả; không log secret |
+| Principal | Dedicated service account for the job |
+| Key | Randomly generated by partner, key ID + secret |
+| Storage | Runtime environment's secret manager |
+| Transport | `Authorization` header over HTTPS |
+| Scope | Only `reports:read` within the designated tenant |
+| Quota | Request and volume limits matching the run schedule |
+| Rotation | Create new key, update secret manager, verify, then revoke old key |
+| Audit | Key ID, owner, route, timestamp, and outcome; do not log secret |
 
-### Pseudocode phía client
+### Client-side pseudocode
 
 ~~~typescript
 async function syncReports() {
@@ -465,32 +465,32 @@ async function syncReports() {
 }
 ~~~
 
-Ví dụ minh họa. Trong ứng dụng thật, cần xử lý retry/backoff, timeout, giới hạn kích thước response, redaction header trong tracing và lỗi từ secret manager. Không in apiKey ra console khi debug.
+Illustrative example. In a real application, handle retries/backoff, timeouts, response size limits, header redaction in tracing, and secret manager errors. Do not print `apiKey` to the console when debugging.
 
-### Khi job chuyển sang một nền tảng mới
+### When the job migrates to a new platform
 
-Không sao chép key production vào file cấu hình của repository mới. Tạo quyền truy cập secret manager cho workload mới, cấp key riêng nếu mô hình đối tác cho phép, kiểm thử trong staging, sau đó chuyển traffic và thu hồi key của workload cũ. Nếu đối tác hỗ trợ workload identity hoặc OAuth client credentials, đánh giá việc thay key tĩnh bằng credential ngắn hạn.
+Do not copy the production key into the new repository's configuration file. Grant secret manager access to the new workload, issue a separate key if the partner model permits, test in staging, then shift traffic and revoke the old workload's key. If the partner supports workload identity or OAuth client credentials, evaluate replacing static keys with short-lived credentials.
 
-## 15. Checklist thiết kế API key
+## 15. API key design checklist
 
-- [ ] Mỗi key có owner, mục đích, môi trường và scope rõ ràng.
-- [ ] Key được sinh bằng CSPRNG, có entropy cao và không do người dùng tự đặt.
-- [ ] Secret chỉ hiển thị một lần; server không lưu secret dạng rõ.
-- [ ] Database lưu key ID/prefix, digest/verifier và metadata quản trị.
-- [ ] Digest nhanh chỉ dùng khi secret có entropy cao; pepper/HMAC được quản lý riêng nếu cần.
-- [ ] Key truyền qua HTTPS trong header; không đặt trong URL.
-- [ ] Proxy, gateway, tracing, error reporting và log đã redaction header chứa key.
-- [ ] Client công khai không chứa secret dùng chung; backend giữ bí mật trong secret manager.
-- [ ] Key có scope tối thiểu, quota, rate limit và kiểm tra quyền theo tài nguyên/tenant.
-- [ ] Key có expiry hoặc lịch rà soát, rotation và revocation.
-- [ ] Trạng thái revoked có hiệu lực đủ nhanh ở mọi API instance/cache.
-- [ ] Có audit tạo, sử dụng, thay đổi scope, rotation và thu hồi.
-- [ ] Có quy trình xử lý khi key lộ; thu hồi trước khi làm sạch bản sao.
-- [ ] Kiểm thử key sai, hết hạn, thu hồi, sai môi trường, thiếu scope và vượt quota.
-- [ ] Đánh giá OAuth, workload identity hoặc mTLS khi key tĩnh không còn phù hợp.
+- [ ] Every key has a clear owner, purpose, environment, and scope.
+- [ ] Keys are generated with a CSPRNG, have high entropy, and are not user-chosen.
+- [ ] Secrets are displayed only once; the server does not store plaintext secrets.
+- [ ] The database stores the key ID/prefix, digest/verifier, and governance metadata.
+- [ ] Fast digests are used only for high-entropy secrets; pepper/HMAC is managed separately if needed.
+- [ ] Keys are sent over HTTPS in headers; never placed in URLs.
+- [ ] Proxies, gateways, tracing, error reporting, and logs redact key-bearing headers.
+- [ ] Public clients do not contain shared secrets; backends hold secrets in a secret manager.
+- [ ] Keys have least-privilege scopes, quotas, rate limits, and resource/tenant authorization checks.
+- [ ] Keys have expiration or review schedules, rotation, and revocation.
+- [ ] Revoked status takes effect quickly enough across all API instances/caches.
+- [ ] Auditing covers creation, usage, scope changes, rotation, and revocation.
+- [ ] An incident procedure exists for leaked keys; revoke before cleaning up copies.
+- [ ] Tests cover invalid, expired, revoked, wrong-environment, insufficient-scope, and over-quota keys.
+- [ ] Evaluate OAuth, workload identity, or mTLS when static keys are no longer suitable.
 
-## Ghi nhớ
+## Takeaways
 
-API key là một **bí mật bearer** giúp server nhận diện ứng dụng, tích hợp hoặc chủ thể gọi API. Key cần được sinh ngẫu nhiên, chỉ hiển thị một lần, lưu dưới dạng verifier, truyền qua TLS trong header, giới hạn scope và có vòng đời rotation/revocation rõ ràng.
+An API key is a **bearer secret** that helps the server identify an application, integration, or API-calling principal. Keys must be randomly generated, displayed once, stored as verifiers, transmitted over TLS in headers, scope-limited, and governed by clear rotation/revocation lifecycles.
 
-Giá trị key hợp lệ chỉ trả lời “ai đang trình credential này?”. Server vẫn phải kiểm tra chủ thể được phép làm gì trên tài nguyên cụ thể. Khi key bị lộ, hãy thu hồi và cấp key mới, điều tra hoạt động, xử lý mọi vị trí rò rỉ và giảm quyền. Với client công khai hoặc hệ thống cần credential ngắn hạn và danh tính workload mạnh hơn, hãy cân nhắc OAuth hoặc workload identity thay vì nhúng một secret dùng chung.
+A valid key value only answers “who is presenting this credential?”. The server must still verify what the principal is allowed to do on a specific resource. When a key is leaked, revoke it and issue a new key, investigate activity, remediate all leak locations, and reduce privileges. For public clients or systems needing short-lived credentials and stronger workload identity, consider OAuth or workload identity instead of embedding a shared secret.

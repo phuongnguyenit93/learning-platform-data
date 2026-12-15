@@ -1,55 +1,55 @@
-# Default client scope và optional client scope
+# Default client scopes and optional client scopes
 
-Client scope trong Keycloak là một cấu hình có thể dùng lại cho nhiều client, thường tập hợp protocol mappers, role scope mappings và những thiết lập liên quan. Khi liên kết một client scope với một client, cách liên kết quyết định nó được áp dụng mặc định hay chỉ được chọn khi client yêu cầu phù hợp.
+A client scope in Keycloak is a reusable configuration across multiple clients, typically grouping protocol mappers, role scope mappings, and related settings. When associating a client scope with a client, the association type determines whether it is applied by default or only selected when the client appropriately requests it.
 
-Default client scope giúp áp dụng một hợp đồng dữ liệu nền nhất quán. Optional client scope giúp ứng dụng yêu cầu thêm dữ liệu hoặc phạm vi đã được cho phép khi có nhu cầu. Hai lựa chọn này điều khiển việc áp dụng cấu hình; chúng không tự cấp role nghiệp vụ cho người dùng.
+Default client scopes help apply a consistent baseline data contract. Optional client scopes help applications request additional allowed data or scopes when needed. These two choices control configuration application; they do not automatically grant business roles to users.
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đối tượng client scope với kiểu liên kết default hoặc optional của nó.
-- Dự đoán mapper và role scope nào có thể được áp dụng cho một yêu cầu OIDC.
-- Đọc claim `scope` mà không nhầm nó với toàn bộ cấu hình hiệu lực.
-- Chọn dữ liệu nền tối thiểu và dữ liệu chỉ nên yêu cầu khi cần.
-- Hiểu quan hệ giữa scope, role, consent và audience.
-- Kiểm tra tác động khi một scope được dùng chung hoặc khi cấu hình scope thay đổi.
+- Distinguish a client scope object from its default or optional association type.
+- Predict which mappers and role scopes may be applied for an OIDC request.
+- Read the `scope` claim without confusing it with the entire effective configuration.
+- Choose minimal baseline data and data that should only be requested when needed.
+- Understand the relationship between scopes, roles, consent, and audience.
+- Assess the impact when a scope is shared or when a scope configuration changes.
 
-Bài học tập trung vào OIDC trong Keycloak, không phụ thuộc ngôn ngữ hay framework ứng dụng. Với SAML, client scopes và mapper có ngữ cảnh giao thức riêng; không dùng nguyên cách yêu cầu `scope` trong OIDC để suy luận cho SAML.
+This lesson focuses on OIDC in Keycloak, independent of application language or framework. For SAML, client scopes and mappers have their own protocol context; do not apply OIDC `scope` request rules directly to reason about SAML.
 
-## 2. Client scope là cấu hình, scope trong yêu cầu là tham số giao thức
+## 2. A client scope is configuration; scope in a request is a protocol parameter
 
-Hai khái niệm có liên quan nhưng không phải cùng một đối tượng.
+The two concepts are related but are not the same object.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| Client scope trong Keycloak | `work-contact` | Đối tượng cấu hình chứa mapper và role scope mappings |
-| Liên kết client scope | `work-contact` được liên kết optional với `employee-portal` | Cho biết client đó áp dụng scope theo cách nào |
-| Tham số OIDC `scope` | `scope=openid work-contact` | Những scope mà client yêu cầu trong một giao dịch |
-| Claim `scope` trong access token | `"scope": "openid work-contact"` | Biểu diễn scope theo quy tắc phát token và cấu hình |
-| Role của người dùng | `orders-api:order-reader` | Quyền hoặc vai trò được cấp cho chủ thể |
+| Client scope in Keycloak | `work-contact` | Configuration object containing mappers and role scope mappings |
+| Client scope association | `work-contact` linked as optional to `employee-portal` | Indicates how that client applies the scope |
+| OIDC `scope` parameter | `scope=openid work-contact` | Scopes requested by the client in a transaction |
+| `scope` claim in access token | `"scope": "openid work-contact"` | Scope representation per token issuance rules and configuration |
+| User's role | `orders-api:order-reader` | Permission or role granted to the subject |
 
-Một client scope có thể chỉ chứa mapper hồ sơ, chỉ chứa role scope mappings hoặc kết hợp nhiều cấu hình cần đi cùng nhau.
+A client scope can contain only profile mappers, only role scope mappings, or a combination of configurations that belong together.
 
-Ví dụ:
+For example:
 
 ```text
 Client scope: work-contact
   mapper:
-    thuộc tính workPhone -> claim work_phone
+    workPhone attribute -> work_phone claim
 
 Client scope: orders-read
   role scope mapping:
     orders-api: order-reader
-  mapper liên quan:
-    các claim cần cho hợp đồng gọi API, theo thiết kế
+  related mappers:
+    claims needed for the API call contract, by design
 ```
 
-Không tạo một tên scope rồi giả định Keycloak tự hiểu nó là quyền hoặc tự biết claim nào cần phát. Ý nghĩa đến từ cấu hình liên quan và chính sách ứng dụng.
+Do not create a scope name and assume Keycloak automatically understands it as a permission or knows which claims to emit. Meaning comes from the associated configuration and application policies.
 
-## 3. Default và optional là cách liên kết với từng client
+## 3. Default and optional are per-client association types
 
-Một client scope không nhất thiết chỉ có một cách sử dụng cho toàn realm. Cùng đối tượng có thể được liên kết theo cách khác nhau với các client khác nhau.
+A client scope does not necessarily have a single usage pattern across the entire realm. The same object can be associated differently with different clients.
 
 ```text
 Client scope: work-contact
@@ -61,18 +61,18 @@ employee-portal
   -> work-contact: optional
 
 external-support
-  -> không liên kết work-contact
+  -> work-contact not linked
 ```
 
-Ứng dụng danh bạ có thể luôn cần thông tin liên hệ công việc; cổng nhân viên chỉ cần khi mở chức năng liên quan; ứng dụng hỗ trợ bên ngoài không nên nhận dữ liệu đó.
+The directory application may always need work contact information; the employee portal only needs it when opening the relevant feature; the external support application should not receive that data.
 
-Không nên hiểu tên “default client scope” là một loại role mặc định hoặc một thuộc tính của người dùng. Đó là cách áp dụng cấu hình cho client nhận token.
+Do not interpret the name "default client scope" as a kind of default role or user attribute. It is how configuration is applied to the client receiving the token.
 
-## 4. Default client scope: áp dụng không cần yêu cầu riêng bằng tên
+## 4. Default client scope: applied without explicitly requesting by name
 
-Một default client scope được áp dụng theo liên kết mặc định của client khi các điều kiện sử dụng liên quan được đáp ứng. Client không phải luôn thêm tên scope đó vào tham số `scope` để mapper của nó có hiệu lực.
+A default client scope is applied per the client's default association when relevant usage conditions are met. The client does not always have to include that scope's name in the `scope` parameter for its mappers to take effect.
 
-Giả sử `employee-portal` có:
+Suppose `employee-portal` has:
 
 ```text
 Default client scopes:
@@ -82,243 +82,243 @@ Optional client scopes:
   work-contact
 ```
 
-`profile-lite` có mapper cho tên hiển thị và được cấu hình đưa vào loại đầu ra mà ứng dụng sử dụng.
+`profile-lite` has a mapper for display name and is configured to emit into the output types used by the application.
 
-Yêu cầu:
+A request:
 
 ```text
 scope=openid
 ```
 
-vẫn có thể nhận claim tên hiển thị từ `profile-lite`. Không thấy tên `profile-lite` trong yêu cầu không có nghĩa mapper chưa chạy.
+can still receive the display name claim from `profile-lite`. Not seeing `profile-lite` in the request does not mean the mapper did not run.
 
-### Default không có nghĩa luôn có mọi claim
+### Default does not guarantee every claim is always present
 
-Claim chỉ xuất hiện khi những điều kiện tương ứng được đáp ứng, chẳng hạn:
+A claim only appears when the corresponding conditions are met, such as:
 
-- Client scope được phép áp dụng cho chủ thể và ngữ cảnh đó.
-- Mapper thực sự có hiệu lực.
-- Mapper được bật cho loại token hoặc đầu ra đang xem.
-- Nguồn dữ liệu có giá trị phù hợp.
-- Các chính sách hoặc cơ chế phát token không loại bỏ dữ liệu đó.
+- The client scope is allowed to apply to that subject and context.
+- The mapper is actually effective.
+- The mapper is enabled for the token type or output being inspected.
+- The data source has an appropriate value.
+- Token issuance policies or mechanisms do not omit that data.
 
-Nếu người dùng không có số điện thoại, một mapper đọc số điện thoại không tự tạo ra dữ liệu hợp lệ. Nếu mapper chỉ áp dụng cho UserInfo, không nên tìm claim đó trong access token rồi kết luận scope không hoạt động.
+If the user has no phone number, a mapper reading phone numbers does not fabricate valid data. If the mapper only applies to UserInfo, do not look for that claim in the access token and conclude the scope does not work.
 
-### Hệ quả về dữ liệu tối thiểu
+### Implications for data minimization
 
-Đặt một scope làm default làm tăng khả năng mọi giao dịch của client nhận dữ liệu trong scope đó. Chỉ dùng cho dữ liệu thực sự cần làm nền cho chức năng của client.
+Making a scope default increases the likelihood that every transaction of the client receives the data in that scope. Use it only for data truly needed as a baseline for the client's functionality.
 
-Không đưa toàn bộ hồ sơ, group và role vào một scope mặc định dùng chung chỉ vì các ứng dụng có thể bỏ qua phần không dùng.
+Do not put the entire profile, groups, and roles into a shared default scope simply because applications can ignore what they do not use.
 
-## 5. Optional client scope: được yêu cầu khi có nhu cầu
+## 5. Optional client scope: requested when needed
 
-Optional client scope được liên kết để client có thể yêu cầu sử dụng theo cơ chế của giao thức. Trong OIDC, client thường gửi tên của nó trong tham số `scope` cùng những scope khác.
+An optional client scope is linked so the client can request its use through the protocol's mechanism. In OIDC, the client usually sends its name in the `scope` parameter alongside other scopes.
 
-Ví dụ:
+For example:
 
 ```text
 scope=openid work-contact
 ```
 
-Nếu `work-contact` đã được liên kết optional với `employee-portal` và các điều kiện áp dụng được đáp ứng, mapper của nó có thể bổ sung `work_phone` vào đầu ra đã cấu hình.
+If `work-contact` is linked as optional to `employee-portal` and applicability conditions are met, its mapper can add `work_phone` to the configured outputs.
 
-Nếu yêu cầu chỉ có:
+If the request only contains:
 
 ```text
 scope=openid
 ```
 
-thì không nên kỳ vọng `work-contact` được áp dụng chỉ vì nó nằm trong danh sách optional của client.
+you should not expect `work-contact` to be applied merely because it is in the client's optional list.
 
-### Optional không có nghĩa tùy ý cho mọi client
+### Optional does not mean arbitrary for every client
 
-Client khác không được liên kết với `work-contact` không tự nhận cùng cấu hình chỉ bằng việc biết tên và gửi tên đó.
+Another client not linked to `work-contact` does not automatically receive the same configuration just by knowing the name and sending it.
 
-Hành vi báo lỗi hoặc bỏ qua scope không được chấp nhận cần được kiểm tra theo ngữ cảnh và phiên bản. Tiêu chí an toàn là không phát dữ liệu hoặc quyền ngoài hợp đồng chỉ vì người gọi tự khai báo một chuỗi scope.
+Whether an unapproved scope results in an error or is ignored must be checked by context and version. The safe criterion is not emitting data or permissions outside the contract simply because the caller declares a scope string.
 
-### Optional không phải cơ chế giữ bí mật tên quyền
+### Optional is not a mechanism for keeping permission names secret
 
-Tên scope không phải bí mật. Một client được phép yêu cầu scope có thể gửi tên đó mà không cần người dùng đi đúng một nút trên giao diện ứng dụng.
+Scope names are not secrets. A client permitted to request a scope can send that name without the user clicking a specific button in the application UI.
 
-Nếu dữ liệu không nên được client nhận trong bất kỳ trường hợp nào, đừng liên kết scope chỉ vì ứng dụng thông thường “sẽ không yêu cầu”. Nếu cần thêm điều kiện nghiệp vụ, phải có chính sách phù hợp, không chỉ dựa vào trạng thái giao diện.
+If data should never be received by a client under any circumstances, do not link the scope simply because the normal application "won't request it." If additional business conditions are needed, enforce appropriate policies rather than relying solely on UI state.
 
-## 6. Bảng so sánh trực tiếp
+## 6. Direct comparison table
 
-| Tiêu chí | Default client scope | Optional client scope |
+| Criterion | Default client scope | Optional client scope |
 |---|---|---|
-| Cách áp dụng | Theo liên kết mặc định khi đủ điều kiện | Khi được yêu cầu và chấp nhận theo cấu hình |
-| Có cần luôn gửi tên trong yêu cầu | Không | Thông thường có với cách yêu cầu OIDC tương ứng |
-| Mục đích phù hợp | Dữ liệu và cấu hình nền client luôn cần | Dữ liệu hoặc phạm vi chỉ cần cho một số chức năng |
-| Có tự gán role cho người dùng | Không | Không |
-| Có bảo đảm claim xuất hiện trong mọi token | Không | Không |
-| Có tự bắt buộc màn hình consent mỗi lần | Không | Không |
-| Có thể chứa mapper và role scope mapping | Có | Có |
-| Có thể ảnh hưởng nhiều client khi sửa đối tượng dùng chung | Có | Có |
-| Rủi ro nổi bật | Phát dữ liệu rộng trong nhiều giao dịch | Cấp khả năng yêu cầu dữ liệu mà client không nên nhận |
+| How it is applied | Per default association when conditions are met | When requested and accepted per configuration |
+| Always need to send name in request | No | Typically yes via corresponding OIDC request |
+| Appropriate purpose | Baseline data and configuration the client always needs | Data or scope only needed for certain features |
+| Automatically assigns roles to users | No | No |
+| Guarantees claim appears in every token | No | No |
+| Automatically forces consent screen every time | No | No |
+| Can contain mappers and role scope mappings | Yes | Yes |
+| Can affect multiple clients when shared object is edited | Yes | Yes |
+| Prominent risk | Emitting data broadly across many transactions | Granting ability to request data the client should not receive |
 
-Sự khác nhau chính là thời điểm và điều kiện chọn áp dụng, không phải một bên “an toàn” còn một bên “nguy hiểm”. Cả hai cần phạm vi hợp lý và kiểm tra đầu ra.
+The primary difference is timing and selection conditions, not one side being "safe" and the other "dangerous." Both require sensible boundaries and output verification.
 
-## 7. Claim scope không phải ảnh chụp đầy đủ cấu hình hiệu lực
+## 7. The scope claim is not a complete snapshot of effective configuration
 
-Keycloak có thiết lập liên quan đến việc đưa tên client scope vào claim `scope`. Vì vậy, một client scope có hiệu lực không nhất thiết luôn xuất hiện như một từ trong chuỗi `scope`.
+Keycloak has a setting controlling whether a client scope's name is included in the `scope` claim. Therefore, an effective client scope does not always appear as a word in the `scope` string.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 profile-lite:
-  được liên kết default
-  mapper tên hiển thị có hiệu lực
-  không đưa tên client scope vào claim scope
+  linked as default
+  display name mapper is effective
+  client scope name not included in scope claim
 ```
 
-Access token vẫn có thể chứa claim do mapper tạo, nhưng chuỗi `scope` không có `profile-lite`.
+The access token can still contain claims generated by the mapper, even though the `scope` string does not contain `profile-lite`.
 
-Ngược lại, thấy một tên trong `scope` không chứng minh một claim cụ thể chắc chắn tồn tại hoặc người dùng chắc chắn có một role cụ thể.
+Conversely, seeing a name in `scope` does not prove a specific claim definitely exists or that the user definitely has a specific role.
 
-Khi chẩn đoán, kiểm tra cả:
+When troubleshooting, inspect all of:
 
 ```text
-Tham số yêu cầu
-Liên kết default/optional của client
-Điều kiện được dùng client scope
-Mapper và loại đầu ra
+Request parameters
+Client's default/optional associations
+Conditions for using the client scope
+Mappers and output types
 Role scope mappings
-Cấu hình đưa tên vào claim scope
-Payload thực tế
+Configuration for including name in scope claim
+Actual payload
 ```
 
-Đừng xác định cấu hình chỉ bằng cách tìm một từ trong access token.
+Do not determine configuration solely by searching for a word inside an access token.
 
-## 8. Điều kiện dùng client scope và role scope mappings
+## 8. Conditions for using client scopes and role scope mappings
 
-Default hoặc optional không có nghĩa bỏ qua mọi điều kiện sử dụng. Trong cơ chế client scope của Keycloak, role scope mappings có thể tham gia xác định chủ thể có được sử dụng client scope đó hay không.
+Default or optional does not mean bypassing all usage conditions. In Keycloak's client scope mechanism, role scope mappings can participate in determining whether a subject is allowed to use that client scope.
 
-Một điểm cần hiểu là client scope có role scope mappings không nên được diễn giải thành điều kiện “phải có tất cả role trong danh sách”. Trong mô hình tiêu chuẩn, việc có role phù hợp trong phạm vi được xét, gồm những quan hệ composite liên quan, có thể đủ để client scope được phép áp dụng. Client scope không có role scope mappings thường không tạo ra bộ lọc người dùng theo role theo cách này.
+One important point is that a client scope having role scope mappings should not be interpreted as a requirement to "have all roles in the list." In the standard model, having an appropriate role within the evaluated scope—including relevant composite relationships—can be sufficient for the client scope to be allowed. A client scope without role scope mappings typically does not filter users by role in this way.
 
-Cần kiểm tra hành vi cụ thể của phiên bản và chủ thể đang dùng, đặc biệt với composite và service account.
+Always verify the exact behavior of your version and subject type, especially with composites and service accounts.
 
-### Ví dụ tránh hiểu sai điều kiện AND
+### Example to avoid misinterpreting an AND condition
 
-Giả sử `billing-access` có role scope mappings:
+Suppose `billing-access` has role scope mappings:
 
 ```text
 billing-api: invoice-reader
 billing-api: invoice-approver
 ```
 
-Không dùng cấu hình này như cách chứng minh người dùng có đồng thời cả hai role. Một người chỉ có `invoice-reader` có thể đáp ứng điều kiện liên quan để scope được dùng, nhưng không vì thế tự nhận `invoice-approver`.
+Do not use this configuration as proof that a user holds both roles simultaneously. A user who only has `invoice-reader` may satisfy the condition for the scope to be used, without automatically receiving `invoice-approver`.
 
-API muốn yêu cầu quyền phê duyệt phải kiểm tra đúng role hoặc chính sách phê duyệt. Nếu cần đồng thời nhiều điều kiện, hãy thể hiện chúng rõ ràng tại lớp quyết định phù hợp.
+An API requiring approval permission must explicitly check the right role or approval policy. If multiple conditions are required simultaneously, express them clearly at the appropriate decision layer.
 
-### Mapper trong scope cũng cần được xem xét
+### Mappers inside the scope also need review
 
-Nếu cùng scope có mapper dữ liệu nhạy cảm, điều kiện cho phép áp dụng scope có thể làm mapper đó được sử dụng cho những người đáp ứng phạm vi role liên quan. Vì vậy, không gom dữ liệu chỉ dành cho người phê duyệt vào một scope có thể dùng bởi người chỉ có quyền đọc nếu đó không phải ý định.
+If the same scope has mappers for sensitive data, the scope's applicability conditions could allow that mapper to be used for people meeting the related role scope. Therefore, do not bundle data intended only for approvers into a scope usable by read-only users unless that is the intent.
 
-Một cách giảm nhầm lẫn là tách scope theo hợp đồng dữ liệu hoặc quyền rõ ràng, thay vì dùng một scope lớn cho nhiều nhóm có yêu cầu khác nhau.
+One way to reduce confusion is to separate scopes by clear data or permission contracts rather than using one large scope for multiple groups with different requirements.
 
-## 9. Client scope không cấp role nghiệp vụ
+## 9. Client scopes do not grant business roles
 
-Giả sử người dùng Nam không có `orders-api:order-reader`, còn Linh có role này qua group đã được phê duyệt.
+Suppose user Nam does not have `orders-api:order-reader`, while Linh has this role via an approved group.
 
-Client scope `orders-read` cho phép biểu diễn `order-reader` theo role scope mapping và có mapper thích hợp.
+The `orders-read` client scope allows representing `order-reader` via role scope mapping and has appropriate mappers.
 
-| Chủ thể | Yêu cầu `orders-read` | Điều không được suy ra |
+| Subject | Requesting `orders-read` | What must not be inferred |
 |---|---|---|
-| Linh có role | Role có thể được đưa vào token nếu scope và mapper áp dụng | Không tự được đọc mọi đơn hàng ở mọi tenant |
-| Nam không có role | Không tự nhận `order-reader` chỉ vì đã gửi tên scope | Scope không phải thao tác cấp role |
+| Linh has the role | Role can be included in the token if scope and mappers apply | Not automatically allowed to read all orders across all tenants |
+| Nam lacks the role | Does not automatically receive `order-reader` just by sending the scope name | Scope is not a role-granting operation |
 
-Phân biệt hai thay đổi:
+Distinguish two changes:
 
-- Gán role cho người dùng hoặc group: thay đổi quyền có hiệu lực của chủ thể.
-- Liên kết hoặc yêu cầu client scope: thay đổi cấu hình có thể áp dụng cho token của ngữ cảnh client.
+- Assigning roles to a user or group: changes the subject's effective permissions.
+- Linking or requesting a client scope: changes configurations that can apply to tokens in the client context.
 
-Nếu token thiếu quyền, cần xác định thiếu ở lớp nào. Đặt mọi client scope thành default hoặc bật Full Scope Allowed để “cho đủ” có thể tạo một token rộng hơn nhiều so với nhu cầu.
+If a token lacks permissions, identify which layer is missing them. Setting every client scope to default or enabling Full Scope Allowed to "make sure it's there" can produce a token far broader than needed.
 
-## 10. Quan hệ với Full Scope Allowed và composite
+## 10. Relationship with Full Scope Allowed and composites
 
-Full Scope Allowed ảnh hưởng việc giới hạn role có hiệu lực được phép biểu diễn cho client. Khi tắt, các role scope mappings của client và client scopes có hiệu lực trở thành phần quan trọng của phạm vi cho phép.
+Full Scope Allowed affects how effective roles allowed for representation to a client are bounded. When disabled, role scope mappings of the client and effective client scopes become a key part of the allowed range.
 
-Ví dụ:
+For example:
 
 ```text
-Người dùng có:
+User has:
   operations-staff
     -> orders-api: order-reader
     -> orders-api: order-editor
     -> reporting-api: report-reader
 
-Client yêu cầu:
+Client requests:
   scope=openid orders-read
 
-orders-read cho phép:
+orders-read allows:
   orders-api: order-reader
 ```
 
-Mục tiêu là chỉ biểu diễn quyền đọc đơn hàng trong token này, dù người dùng có thêm quyền ở những ngữ cảnh khác.
+The goal is to represent only order-reading permission in this token, even though the user holds additional permissions in other contexts.
 
-Nếu client scope chứa một composite lớn trong role scope mappings, cần mở rộng đồ thị để đánh giá quyền thực tế. Thêm role thành phần vào composite có thể làm phạm vi token thay đổi mà không sửa liên kết default/optional của client.
+If a client scope includes a large composite in its role scope mappings, expand the graph to evaluate effective permissions. Adding a member role to a composite can change token scope without modifying the client's default/optional links.
 
-Nếu Full Scope Allowed đang bật, không nên xem một optional scope có danh sách role nhỏ là bằng chứng toàn bộ token đã bị giới hạn vào danh sách đó. Phải kiểm tra cấu hình đầy đủ và payload thực tế.
+If Full Scope Allowed is enabled, do not treat an optional scope with a small role list as proof that the entire token is restricted to that list. Check the full configuration and actual payload.
 
-## 11. Consent là một lớp riêng
+## 11. Consent is a separate layer
 
-Optional client scope thường liên quan đến trải nghiệm xin thêm dữ liệu, nhưng “optional” không đồng nghĩa Keycloak tự hiển thị một hộp thoại chấp thuận riêng mỗi lần.
+Optional client scopes are often associated with requesting additional data, but "optional" does not mean Keycloak automatically displays a separate consent dialog every time.
 
-Consent phụ thuộc cấu hình client, cấu hình hiển thị và nội dung consent của client scope, trạng thái chấp thuận đã có cùng những điều kiện triển khai liên quan.
+Consent depends on client configuration, display and consent text settings of the client scope, existing consent state, and related deployment conditions.
 
-Cần tách ba câu hỏi:
+Separate three questions:
 
-1. Client có được liên kết và yêu cầu scope này không?
-2. Chủ thể và ngữ cảnh có được phép dùng scope không?
-3. Cần có sự chấp thuận nào của người dùng, và hệ thống có thực thi nó không?
+1. Is the client linked to and requesting this scope?
+2. Are the subject and context allowed to use the scope?
+3. What user consent is required, and does the system enforce it?
 
-### Consent không thay thế phân quyền dữ liệu
+### Consent does not replace data authorization
 
-Người dùng chấp thuận cho ứng dụng đọc một thông tin không có nghĩa họ có quyền tiết lộ dữ liệu của người khác hoặc tự phê duyệt quyền nghiệp vụ.
+A user consenting to an application reading a piece of information does not mean they are authorized to disclose others' data or self-approve business permissions.
 
-Tương tự, trong client credentials không có một người dùng tương tác để bấm chấp thuận như luồng trình duyệt. Danh tính dịch vụ cần quyền được phê duyệt và cấu hình scope phù hợp riêng.
+Similarly, in client credentials there is no interactive user clicking approve like in a browser flow. A service identity needs approved permissions and its own appropriate scope configuration.
 
-Với dữ liệu nhạy cảm, cần kiểm tra cả màn hình consent, đầu ra token và hành vi khi đã có consent từ một lần trước. Không chỉ chụp một màn hình lần đầu rồi kết luận chính sách đã đúng trong mọi phiên.
+For sensitive data, inspect the consent screen, token output, and behavior when prior consent already exists. Do not capture one first-time screenshot and conclude the policy is correct across all sessions.
 
-## 12. Ví dụ hợp đồng scope cho cổng nhân viên
+## 12. Example scope contract for an employee portal
 
-Giả sử `employee-portal` có ba nhu cầu:
+Suppose `employee-portal` has three requirements:
 
-- Luôn cần tên hiển thị để dựng giao diện tài khoản.
-- Chỉ cần số điện thoại công việc khi người dùng mở màn hình liên hệ.
-- Chỉ cần token đọc đơn hàng khi mở chức năng theo dõi đơn.
+- Always needs the display name to render the account UI.
+- Only needs the work phone number when the user opens the contacts screen.
+- Only needs an order-reading token when opening the order-tracking feature.
 
-Thiết kế minh họa:
+Illustrative design:
 
-| Client scope | Kiểu liên kết | Cấu hình chính |
+| Client scope | Association type | Primary configuration |
 |---|---|---|
-| `profile-lite` | Default | Mapper tên hiển thị tối thiểu |
-| `work-contact` | Optional | Mapper thuộc tính liên hệ công việc đã được quản lý |
-| `orders-read` | Optional | Role scope, mapper và audience phù hợp với API đơn hàng theo thiết kế |
+| `profile-lite` | Default | Minimal display name mapper |
+| `work-contact` | Optional | Managed work contact attribute mapper |
+| `orders-read` | Optional | Role scope, mappers, and audience matching the orders API per design |
 
-### Giao dịch đăng nhập cơ bản
+### Basic login transaction
 
 ```text
 scope=openid
 ```
 
-Khi các điều kiện được đáp ứng, client vẫn nhận đầu ra nền từ `profile-lite`. Không yêu cầu thêm dữ liệu liên hệ hoặc phạm vi đơn hàng ngoài nhu cầu.
+When conditions are met, the client still receives baseline output from `profile-lite`. No extra contact data or order scope is requested unnecessarily.
 
-### Giao dịch cần thông tin liên hệ
+### Transaction needing contact details
 
 ```text
 scope=openid work-contact
 ```
 
-Ứng dụng thực hiện giao dịch theo luồng được hỗ trợ và chính sách consent nếu có. Không tự coi việc người dùng đang có phiên ứng dụng là đã hoàn tất mọi yêu cầu chấp thuận bổ sung.
+The application executes the transaction using the supported flow and consent policy if applicable. Do not assume an existing application session automatically satisfies any additional consent requirements.
 
-### Giao dịch cần gọi API đơn hàng
+### Transaction needing to call the orders API
 
 ```text
 scope=openid orders-read
 ```
 
-Nếu người dùng có role phù hợp và các cấu hình áp dụng, access token có thể có dạng:
+If the user has the appropriate role and configurations apply, the access token may look like:
 
 ```json
 {
@@ -333,183 +333,183 @@ Nếu người dùng có role phù hợp và các cấu hình áp dụng, access
 }
 ```
 
-Ví dụ đã rút gọn và giả định các thiết lập hiển thị tên scope cùng mapper audience tương ứng. Nó không khẳng định mọi realm tự tạo payload này chỉ bằng việc đặt tên `orders-read`.
+This example is abbreviated and assumes corresponding scope-name display settings and audience mappers. It does not assert that every realm automatically produces this payload merely by naming a scope `orders-read`.
 
-Audience phải được cấu hình và kiểm tra riêng. Một role scope mapping không phải bằng chứng token chắc chắn có đối tượng nhận đúng.
+Audience must be configured and verified separately. A role scope mapping is not proof that the token definitely has the right recipient.
 
-## 13. Default client scopes ở cấp realm và liên kết của client hiện tại
+## 13. Realm-level default client scopes vs. current client associations
 
-Keycloak có cấu hình những client scope được gán mặc định khi tạo client mới, với kiểu liên kết tương ứng theo khả năng quản trị.
+Keycloak can configure client scopes assigned by default when creating a new client, with the corresponding association type per administrative capabilities.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-Mẫu áp dụng cho client sẽ được tạo
+Template applied to clients to be created
 
-và
+and
 
-Danh sách scope đang liên kết với một client đã tồn tại
+List of scopes currently linked to an existing client
 ```
 
-Thay đổi cấu hình dùng cho client mới không nên được coi là đã tự di chuyển mọi client hiện tại. Nếu muốn thay đổi toàn bộ tập client, cần một thao tác hoặc quy trình áp dụng rõ ràng, rồi đọc lại các liên kết thực tế.
+Changing the configuration used for new clients should not be assumed to have automatically migrated all existing clients. To change an entire fleet of clients, an explicit operation or rollout process is needed, followed by reading back the actual links.
 
-Ngược lại, sửa nội dung một đối tượng client scope dùng chung có thể tác động đến nhiều client đang liên kết đối tượng đó. Đây là thay đổi nội dung, khác với thay đổi mẫu gán cho client mới.
+Conversely, editing the contents of a shared client scope object can affect multiple clients currently linked to that object. This is a content change, distinct from changing the template for new clients.
 
-### Ba loại thay đổi có phạm vi khác nhau
+### Three types of changes with different blast radii
 
-| Thay đổi | Phạm vi cần đánh giá |
+| Change | Scope to evaluate |
 |---|---|
-| Đổi kiểu liên kết một scope từ optional sang default trên client A | Các giao dịch của A có thể tự nhận thêm cấu hình |
-| Sửa mapper trong một scope dùng chung | Những client đang sử dụng scope đó khi nó có hiệu lực |
-| Đổi danh sách realm dùng để gán cho client mới | Những client được tạo theo cấu hình đó; client cũ cần kiểm tra riêng |
+| Changing a scope's association from optional to default on client A | Transactions of A may automatically receive additional configuration |
+| Editing a mapper inside a shared scope | Clients using that scope when it takes effect |
+| Changing the realm list assigned to new clients | Clients created under that setting; old clients require separate inspection |
 
-Công cụ import hoặc provisioning có thể chủ động áp dụng lại cấu hình cho client cũ. Phải biết nguồn có thẩm quyền và hành vi của công cụ thay vì chỉ nhìn Admin Console tại một thời điểm.
+Import or provisioning tools may actively reapply configurations to existing clients. Know the authoritative source and tool behavior rather than looking only at the Admin Console at one point in time.
 
-## 14. Mapper, loại token và dữ liệu thực tế
+## 14. Mappers, token types, and actual data
 
-Một client scope có thể có mapper cho những đầu ra khác nhau. Khi kiểm tra, cần xác định rõ đang xem:
+A client scope can have mappers for different outputs. When checking, identify clearly whether you are inspecting:
 
 - Access token.
 - ID token.
-- UserInfo hoặc đầu ra tương ứng được cấu hình.
+- UserInfo or corresponding configured output.
 
-Scope có hiệu lực không bảo đảm tất cả dữ liệu xuất hiện ở cả ba nơi. Một mapper có thể chỉ đưa claim vào một loại token, và nguồn dữ liệu có thể chưa có giá trị.
+An effective scope does not guarantee all data appears in all three places. A mapper may place a claim in only one token type, and the data source may not have a value yet.
 
-Không dùng ID token để gọi API chỉ vì nó có một claim role. API cần access token và hợp đồng xác minh phù hợp.
+Do not use an ID token to call an API just because it contains a role claim. APIs require an access token and the appropriate verification contract.
 
-### Dữ liệu được ký chưa chắc là dữ liệu có thẩm quyền nghiệp vụ
+### Signed data is not necessarily business-authoritative data
 
-Nếu một mapper lấy `department` từ thuộc tính mà người dùng tự sửa, chữ ký token chỉ bảo vệ nội dung được phát hành; nó không biến trường đó thành bằng chứng người dùng đã được phòng nhân sự xác nhận.
+If a mapper reads `department` from a user-editable attribute, the token signature only protects the issued content; it does not turn that field into proof that the user was verified by HR.
 
-Với những claim ảnh hưởng quyền, cần kiểm soát nguồn ghi và quy trình xác minh. Default hay optional chỉ điều khiển lúc áp dụng cấu hình, không sửa được một nguồn dữ liệu không đáng tin cậy.
+For permission-affecting claims, control write sources and verification workflows. Default or optional only controls when configuration applies; it cannot fix an untrustworthy data source.
 
-## 15. Những scope có ngữ nghĩa giao thức riêng
+## 15. Scopes with special protocol semantics
 
-Không nên coi mọi từ trong tham số `scope` đều là một package mapper tùy ý có cùng hành vi.
+Do not treat every word in the `scope` parameter as an arbitrary mapper package with identical behavior.
 
-Ví dụ:
+For example:
 
-- `openid` có ý nghĩa nhận diện yêu cầu OpenID Connect.
-- Những scope chuẩn như `profile` hoặc `email` có ý nghĩa dữ liệu theo giao thức, được hiện thực bằng cấu hình tương ứng.
-- `offline_access` liên quan đến việc xin quyền truy cập offline theo điều kiện hỗ trợ và chính sách.
+- `openid` identifies an OpenID Connect request.
+- Standard scopes like `profile` or `email` carry protocol-defined data semantics implemented by corresponding configurations.
+- `offline_access` relates to requesting offline access subject to support and policy conditions.
 
-Yêu cầu `offline_access` không tự bảo đảm sẽ được cấp token dài hạn trong mọi trường hợp. Nó cũng không chỉ là thêm một claim hồ sơ. Cần kiểm tra điều kiện của chủ thể, client, phiên và chính sách được áp dụng.
+Requesting `offline_access` does not automatically guarantee a long-lived token in all cases. Nor is it merely adding a profile claim. Check subject, client, session, and applied policy conditions.
 
-Không liên kết quyền offline rộng cho mọi ứng dụng chỉ vì một công việc nền cần hoạt động lâu. Trước hết xác định đó là danh tính người dùng được ủy quyền hay một dịch vụ nên dùng client credentials.
+Do not link broad offline access to every application just because one background job needs to run for a long time. First determine whether it is a delegated user identity or a service that should use client credentials.
 
-## 16. Phiên, refresh và thay đổi scope
+## 16. Sessions, refresh, and scope changes
 
-Thay đổi cấu hình scope không viết lại token đã phát hành. Một JWT đang ở client giữ payload đã ký tại thời điểm phát hành.
+Changing scope configuration does not rewrite already issued tokens. A JWT held by a client retains the payload signed at issuance time.
 
-Sau khi gỡ một mapper hoặc đổi scope từ default sang optional, token cũ có thể vẫn chứa dữ liệu trước đó đến khi hết hiệu lực hoặc được xử lý theo cơ chế thu hồi của hệ thống.
+After removing a mapper or changing a scope from default to optional, old tokens may still carry prior data until expiration or handling by the system's revocation mechanisms.
 
-### Không dùng refresh để tự mở rộng phạm vi ngoài giao dịch đã được cấp
+### Do not use refresh to arbitrarily expand scope beyond the granted transaction
 
-Ứng dụng không nên coi refresh token là cách tùy ý xin thêm mọi optional scope về sau. Việc làm mới phải tuân thủ phạm vi và chính sách được cấp cùng khả năng hỗ trợ của máy chủ.
+Applications should not treat refresh tokens as a way to arbitrarily request any additional optional scope later. Refreshing must adhere to granted scope, policies, and server support.
 
-Nếu chức năng mới cần scope chưa có, hãy dùng quy trình yêu cầu bổ sung được thiết kế và hỗ trợ, bao gồm consent nếu áp dụng. Kiểm tra việc phát token mới qua phiên cũ, refresh và giao dịch mới, vì hành vi có thể chịu ảnh hưởng của cấu hình hiện tại cùng trạng thái phiên.
+If a new feature needs an ungranted scope, use the designed and supported incremental request flow, including consent if applicable. Test new token issuance across existing sessions, refreshes, and new transactions, because behavior can be influenced by current configuration and session state.
 
-### Bỏ claim không thu hồi dữ liệu đã nhận
+### Removing a claim does not erase already received data
 
-Một ứng dụng đã nhận số điện thoại có thể đã lưu bản sao. Gỡ `work-contact` chỉ thay đổi việc cấp dữ liệu tiếp theo; nó không tự xóa dữ liệu trong cơ sở dữ liệu hoặc log của ứng dụng.
+An application that received a phone number may have stored a copy. Removing `work-contact` only changes subsequent data issuance; it does not automatically delete data in the application's database or logs.
 
-Chính sách dữ liệu cần có vòng đời riêng về lưu giữ, cập nhật và xóa, bên cạnh cấu hình scope.
+Data policy needs its own lifecycle for retention, updates, and deletion alongside scope configuration.
 
-## 17. Bộ kiểm tra cho default và optional scopes
+## 17. Verification suite for default and optional scopes
 
-Chuẩn bị client thử nghiệm với `profile-lite` là default, `work-contact` là optional và một scope không được liên kết. Dùng những tài khoản có dữ liệu và role khác nhau.
+Prepare a test client with `profile-lite` as default, `work-contact` as optional, and one unlinked scope. Use accounts with differing data and roles.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Chỉ yêu cầu `openid` | Default scope áp dụng theo điều kiện; optional không tự được chọn |
-| Yêu cầu thêm `work-contact` | Mapper xuất hiện đúng loại đầu ra khi được phép |
-| Không liên kết `work-contact` nhưng vẫn gửi tên | Không nhận dữ liệu ngoài hợp đồng |
-| Tắt việc đưa tên scope vào claim `scope` | Mapper có thể vẫn hoạt động; không chẩn đoán chỉ từ chuỗi scope |
-| Người dùng không có dữ liệu nguồn | Không tự sinh một giá trị được coi là hợp lệ |
-| Client scope có role mappings | Kiểm tra điều kiện áp dụng cho người có một role phù hợp và người không có |
-| Người không có role nhưng yêu cầu scope quyền | Không tự được cấp role |
-| Full Scope Allowed tắt | Role scope của các scope có hiệu lực giới hạn role đúng thiết kế |
-| Consent được yêu cầu | Kiểm tra lần đầu, lần đã chấp thuận và khi cần dữ liệu bổ sung |
-| Service account | Không giả định có trải nghiệm consent người dùng hoặc cùng tập role |
-| Sửa scope dùng chung | Kiểm tra những client liên kết khác bị ảnh hưởng |
-| Token trước và sau thay đổi | Phân biệt nội dung cũ với cấu hình mới |
+| Requesting only `openid` | Default scope applies per conditions; optional is not automatically selected |
+| Requesting `work-contact` as well | Mapper appears in the right output types when allowed |
+| Unlinked `work-contact` still sent by name | No out-of-contract data received |
+| Disabling scope name inclusion in `scope` claim | Mapper can still run; do not diagnose from the scope string alone |
+| User lacks source data | No placeholder value generated as valid |
+| Client scope has role mappings | Test applicability for a user with a matching role and one without |
+| User without role requests a permission scope | Missing role is not automatically granted |
+| Full Scope Allowed off | Role scopes of effective scopes restrict roles as designed |
+| Consent required | Test first time, previously consented, and when extra data is needed |
+| Service account | Do not assume interactive user consent or the same role set |
+| Editing a shared scope | Check other affected linked clients |
+| Tokens before and after change | Distinguish old contents from new configuration |
 
-Sau kiểm tra payload, gọi API hoặc chức năng ứng dụng để xác nhận quyền và dữ liệu được sử dụng đúng. Claim có mặt không có nghĩa mọi tài nguyên đều được phép.
+After payload inspection, call the API or application feature to confirm permissions and data are used properly. Claim presence does not mean every resource is permitted.
 
-## 18. Chẩn đoán khi claim bị thiếu hoặc xuất hiện ngoài ý muốn
+## 18. Diagnosing missing or unexpected claims
 
-### Claim bị thiếu
+### Missing claim
 
-Thứ tự kiểm tra:
+Check in order:
 
-1. Đang dùng đúng client, realm và chủ thể không?
-2. Scope đã liên kết với client theo kiểu nào?
-3. Nếu optional, yêu cầu có gửi tên scope theo cách được hỗ trợ không?
-4. Chủ thể có đáp ứng điều kiện sử dụng client scope không?
-5. Mapper có nằm trong scope và được bật cho đầu ra đang xem không?
-6. Dữ liệu nguồn có tồn tại và có quyền đọc phù hợp không?
-7. Nếu là role, chủ thể có role có hiệu lực và scope có cho phép không?
-8. Token có được phát hành sau thay đổi không?
+1. Are you using the right client, realm, and subject?
+2. How is the scope linked to the client?
+3. If optional, did the request send the scope name in a supported manner?
+4. Does the subject meet the conditions to use the client scope?
+5. Is the mapper inside the scope and enabled for the output being inspected?
+6. Does source data exist with appropriate read permissions?
+7. If it is a role, does the subject hold an effective role and does the scope allow it?
+8. Was the token issued after the change?
 
-### Claim xuất hiện ngoài ý muốn
+### Unexpected claim
 
-Kiểm tra xem claim có đến từ:
+Check whether the claim comes from:
 
-- Một default scope mà ứng dụng không cần ghi tên trong yêu cầu.
-- Cấu hình riêng của client hoặc dedicated scope tương ứng.
-- Một optional scope được thư viện tự gửi trong yêu cầu.
-- Một mapper khác cùng tạo claim.
-- Một scope dùng chung vừa được sửa.
-- Token cũ hoặc dữ liệu ứng dụng đã lưu từ lần trước.
+- A default scope whose name the application did not need to specify in the request.
+- Client-specific configuration or its corresponding dedicated scope.
+- An optional scope automatically sent by a library in the request.
+- Another mapper emitting the same claim.
+- A recently edited shared scope.
+- An old token or application data cached from an earlier run.
 
-Không xóa ngẫu nhiên một mapper dùng chung trước khi biết các client khác phụ thuộc vào nó.
+Do not randomly delete a shared mapper before knowing which other clients depend on it.
 
-## 19. Quản trị hợp đồng scope
+## 19. Governing scope contracts
 
-Mỗi client scope nên có tài liệu đủ ngắn để review:
+Each client scope should have concise documentation for review:
 
 ```text
-Tên: work-contact
-Chủ sở hữu: nhóm quản trị dữ liệu nhân viên
-Mục đích: thông tin liên hệ công việc cho ứng dụng được phê duyệt
-Mapper: nguồn và claim đích đã xác định
-Đầu ra: những loại token hoặc endpoint được phép
-Điều kiện chủ thể: role hoặc chính sách liên quan nếu có
-Consent: yêu cầu và nội dung hiển thị theo thiết kế
-Client sử dụng: danh sách cùng kiểu liên kết default/optional
-Dữ liệu không bao gồm: những trường không cần cho hợp đồng
+Name: work-contact
+Owner: employee data governance team
+Purpose: work contact info for approved applications
+Mappers: defined sources and target claims
+Outputs: allowed token types or endpoints
+Subject conditions: related roles or policies if any
+Consent: requirement and display text per design
+Consuming clients: list with default/optional association types
+Excluded data: fields unnecessary for the contract
 ```
 
-Khi sửa mapper hoặc role scope mappings, kiểm tra tất cả client liên kết. Khi chuyển optional thành default, đánh giá sự gia tăng dữ liệu trong những giao dịch trước đây không yêu cầu scope đó.
+When modifying mappers or role scope mappings, inspect all linked clients. When switching optional to default, evaluate the increase in emitted data across transactions that previously did not request that scope.
 
-Với realm hoặc client được quản lý tự động, cập nhật nguồn cấu hình để các liên kết không bị trả về trạng thái cũ sau triển khai. Ghi nhận bằng chứng thay đổi nhưng không lưu token thật hay dữ liệu hồ sơ không cần thiết vào repository.
+For automatically managed realms or clients, update configuration sources so links are not reverted after deployment. Record change evidence without storing real tokens or unnecessary profile data in repositories.
 
-## 20. Sai lầm thường gặp
+## 20. Common mistakes
 
-| Sai lầm | Cách điều chỉnh |
+| Mistake | Correction |
 |---|---|
-| Default client scope là role mặc định | Tách cấu hình token khỏi phép gán quyền của người dùng |
-| Optional scope đã liên kết thì luôn áp dụng | Kiểm tra yêu cầu và điều kiện chọn scope |
-| Không có tên trong claim `scope` là mapper không chạy | Kiểm tra thiết lập hiển thị tên và payload thực tế |
-| Scope có hai role nghĩa là bắt buộc cả hai | Kiểm tra điều kiện dùng scope và thực thi yêu cầu AND riêng nếu cần |
-| Yêu cầu scope tự cấp role | Xác minh role có hiệu lực trước lớp biểu diễn token |
-| Optional luôn tạo consent mới mỗi lần | Cấu hình và kiểm tra consent như một lớp riêng |
-| Thêm scope trong realm là mọi client đều dùng được | Kiểm tra liên kết của từng client |
-| Đổi mẫu cho client mới là đã sửa mọi client cũ | Thực hiện và xác minh di chuyển liên kết riêng |
-| Sửa scope dùng chung chỉ ảnh hưởng ứng dụng đang xem | Kiểm kê mọi client liên kết |
-| Gỡ scope làm dữ liệu đã gửi biến mất | Xử lý token cũ và dữ liệu ứng dụng đã lưu riêng |
+| Default client scope means default role | Separate token configuration from user permission assignment |
+| Linked optional scope always applies | Check request parameters and scope selection conditions |
+| Missing name in `scope` claim means mapper did not run | Check scope-name display settings and actual payload |
+| Scope with two roles means both are mandatory | Check scope applicability conditions and enforce AND rules separately if needed |
+| Requesting a scope grants roles | Verify effective roles before the token representation layer |
+| Optional always triggers a new consent screen every time | Configure and test consent as a separate layer |
+| Adding a scope in the realm makes it usable by all clients | Inspect individual client links |
+| Changing the template for new clients fixes all old clients | Execute and verify link migration separately |
+| Editing a shared scope only affects the app being viewed | Inventory all linked clients |
+| Removing a scope makes previously sent data vanish | Handle old tokens and stored app data separately |
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-assessment questions
 
-1. Cùng một client scope có thể là default cho client A và optional cho client B không?
-2. Vì sao yêu cầu chỉ có `openid` vẫn có thể nhận claim của một default client scope?
-3. Những điều kiện nào có thể khiến scope có hiệu lực nhưng claim không có trong access token?
-4. Vì sao chuỗi `scope` trong token không phải danh sách đầy đủ mọi mapper đã áp dụng?
-5. Một scope có role mappings gồm reader và approver có tự chứng minh người dùng có cả hai không?
-6. Optional scope khác phép gán role ở điểm nào?
-7. Consent giải quyết câu hỏi gì mà liên kết default/optional chưa giải quyết?
-8. Khi sửa một client scope dùng chung, cần tìm những bên phụ thuộc nào?
-9. Vì sao đổi optional thành default có thể làm tăng dữ liệu được phát hành?
-10. Khi gỡ một scope chứa dữ liệu nhạy cảm, cần xem xét gì ngoài token mới?
+1. Can the same client scope be default for client A and optional for client B?
+2. Why can a request with only `openid` still receive claims from a default client scope?
+3. What conditions can cause a scope to be effective yet its claim to be absent from the access token?
+4. Why is the `scope` string in a token not a complete list of every applied mapper?
+5. Does a scope with role mappings containing reader and approver prove the user has both?
+6. How does an optional scope differ from a role assignment?
+7. What question does consent answer that default/optional linking does not?
+8. When modifying a shared client scope, which dependents must be identified?
+9. Why can switching optional to default increase the data issued?
+10. When removing a scope containing sensitive data, what must be considered besides new tokens?
 
-Default client scope tạo hợp đồng nền cho một client; optional client scope cho phép yêu cầu thêm cấu hình khi phù hợp. Chọn dựa trên dữ liệu và quyền thực sự cần, hiểu điều kiện áp dụng và kiểm tra từng loại đầu ra. Kết hợp với nguồn dữ liệu có thẩm quyền, role scope, audience cùng chính sách ứng dụng, hai kiểu liên kết giúp kiểm soát rõ ràng những gì mỗi client được nhận.
+Default client scopes establish the baseline contract for a client; optional client scopes allow requesting additional configuration when appropriate. Choose based on data and permissions truly needed, understand applicability conditions, and verify each output type. Combined with authoritative data sources, role scopes, audience, and application policies, the two association types provide clear control over what each client receives.

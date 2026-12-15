@@ -1,234 +1,234 @@
-# Privacy incident: Nhận diện, ứng phó và khắc phục sự cố quyền riêng tư trong IAM
+# Privacy incident: Detecting, responding to, and remediating privacy incidents in IAM
 
-> **Chương:** Privacy và identity  
+> **Chapter:** Privacy and identity  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Bối cảnh:** Quản lý vòng đời danh tính theo mô hình **Joiner–Mover–Leaver (JML)**: xác minh danh tính, tạo tài khoản, cấp quyền, thay đổi vai trò, rà soát và thu hồi quyền. Bài học liên kết **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và mục tiêu giảm **quyền truy cập tồn dư**.  
-> **Trọng tâm:** Khi dữ liệu danh tính bị xử lý sai, lộ, mất, chỉnh sửa trái phép hoặc bị truy cập ngoài mục đích, tổ chức cần vừa **chặn rủi ro đang diễn ra** vừa **xác định tác động tới cá nhân và nghĩa vụ xử lý theo bối cảnh pháp lý**.
+> **Context:** Identity lifecycle management under **Joiner–Mover–Leaver (JML)**: identity proofing, account creation, access provisioning, role changes, access reviews, and revocation. This lesson connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and the goal of reducing **residual access**.  
+> **Focus:** When identity data is misprocessed, exposed, lost, altered without authorization, or accessed out of purpose, the organization must both **halt ongoing risk** and **determine individual impacts and handling duties within the legal context**.
 
-## 1. Privacy incident là gì?
+## 1. What is a privacy incident?
 
-**Privacy incident (sự cố quyền riêng tư)** là một sự kiện hoặc chuỗi sự kiện có thể gây ra việc xử lý dữ liệu cá nhân trái với chính sách, mục đích đã được xác định, quyền truy cập được phép hoặc nghĩa vụ bảo vệ dữ liệu áp dụng. Trong IAM, sự cố thường liên quan đến **danh tính, thuộc tính, tài khoản, quyền, phiên, token, bằng chứng xác minh hoặc nhật ký hoạt động**.
+A **privacy incident** is an event or sequence of events that may result in personal data being processed contrary to policy, defined purposes, authorized access, or applicable data-protection obligations. In IAM, incidents commonly involve **identities, attributes, accounts, privileges, sessions, tokens, proofing evidence, or activity logs**.
 
-Ví dụ:
+Examples:
 
-- SCIM connector gửi nhầm trường `nationalId` tới một SaaS không có mục đích nhận.
-- Nhân viên chuyển từ Support sang Finance nhưng còn quyền đọc ticket khách hàng cũ.
-- IdP hoặc ứng dụng log nguyên `Authorization` header chứa bearer token.
-- Helpdesk gửi hồ sơ xác minh của người A cho người B.
-- Một Leaver vẫn còn local account hoặc API key dùng được và truy cập dữ liệu.
-- File danh sách account/role được xuất ra kho chia sẻ công khai.
-- Một đơn vị dùng login logs để đánh giá cá nhân ngoài mục đích và quyền xử lý đã xác định.
-- Kẻ tấn công chiếm account quản trị để tải các thuộc tính danh tính.
+- A SCIM connector accidentally sends `nationalId` to a SaaS having no valid purpose to receive it.
+- An employee moves from Support to Finance yet retains read access to old customer tickets.
+- An IdP or app logs raw `Authorization` headers containing bearer tokens.
+- Helpdesk sends person A's verification dossier to person B.
+- A Leaver retains a usable local account or API key and accesses data.
+- An account/role list file is exported to a publicly shared store.
+- A unit uses login logs to evaluate individuals outside defined processing purposes and authority.
+- An attacker compromises an admin account to download identity attributes.
 
-Không phải mọi dấu hiệu đều chứng minh dữ liệu đã bị lộ. Một cảnh báo truy cập bất thường cần được điều tra để xác nhận **có dữ liệu cá nhân không, đã xảy ra điều gì, ai bị ảnh hưởng và còn rủi ro gì**.
+Not every signal proves data was exposed. An anomalous access alert must be investigated to confirm **whether personal data is involved, what occurred, who is affected, and what risk remains**.
 
-### 1.1. Phân biệt các khái niệm quan trọng
+### 1.1. Distinguishing key concepts
 
-| Khái niệm | Bản chất | Ví dụ |
+| Concept | Nature | Example |
 |---|---|---|
-| **Security incident** | Sự kiện ảnh hưởng hoặc đe dọa an toàn hệ thống/thông tin | Tài khoản quản trị bị chiếm, malware trên máy chủ IdP |
-| **Privacy incident** | Sự kiện có thể vi phạm nguyên tắc hoặc nghĩa vụ xử lý dữ liệu cá nhân | Dùng lịch sử đăng nhập vào mục đích giám sát không được phê duyệt |
-| **Personal data breach** | Một loại sự cố vi phạm an toàn dẫn tới hủy, mất, thay đổi, tiết lộ hoặc truy cập trái phép/bất hợp pháp dữ liệu cá nhân theo định nghĩa pháp lý liên quan | Sao chép trái phép danh sách nhân sự, sửa hồ sơ dẫn tới cấp sai quyền |
-| **Policy violation** | Hành vi trái quy định nội bộ; cần đánh giá có tác động tới dữ liệu hoặc quyền riêng tư không | Dùng tài khoản chia sẻ ngoài quy trình |
-| **Near miss** | Kiểm soát ngăn được sự cố trước khi có hậu quả được xác nhận | Bộ lọc chặn SCIM payload chứa trường bị cấm |
-| **Confirmed incident** | Có đủ bằng chứng để xác nhận một dạng sự cố | Log và đích xác nhận file chứa PII đã bị gửi sai người |
+| **Security incident** | Event affecting or threatening system/information security | Compromised admin account, malware on IdP server |
+| **Privacy incident** | Event that may violate personal data processing principles or obligations | Using login history for unapproved surveillance |
+| **Personal data breach** | A type of security breach leading to accidental or unlawful destruction, loss, alteration, unauthorized disclosure of, or access to personal data per relevant legal definitions | Unauthorized copying of HR roster, tampering with records causing wrongful access grants |
+| **Policy violation** | Conduct violating internal rules; assess whether data or privacy impacts exist | Using shared accounts outside procedure |
+| **Near miss** | Control prevented an incident before confirmed harm | Filter blocked a SCIM payload containing a forbidden field |
+| **Confirmed incident** | Sufficient evidence confirms an incident category | Logs and target confirm PII file was sent to the wrong recipient |
 
-Các khái niệm có thể **giao nhau nhưng không đồng nhất**. Một outage IdP gây gián đoạn đăng nhập là sự cố an ninh/sẵn sàng, nhưng chưa chắc là vi phạm dữ liệu cá nhân. Ngược lại, việc tái sử dụng dữ liệu đăng nhập ngoài mục đích cho phép có thể là privacy incident dù không có hacker.
+These concepts **overlap yet are not identical**. An IdP outage disrupting logins is a security/availability incident, not necessarily a personal data breach. Conversely, reusing login data outside authorized purposes can be a privacy incident even without a hacker.
 
-Không kết luận mọi privacy incident đều phải thông báo cơ quan quản lý hoặc mọi sự cố đều là personal data breach theo một luật cụ thể; việc phân loại và nghĩa vụ thông báo phải do bên có trách nhiệm đánh giá theo **quy định áp dụng**.
+Never assume every privacy incident requires regulatory notification or every incident equals a personal data breach under a specific statute; classification and notification duties must be evaluated by accountable owners under **applicable regulations**.
 
-### 1.2. Vì sao IAM là điểm nhạy cảm?
+### 1.2. Why is IAM a sensitive point?
 
-IAM nối **con người → định danh số → tài khoản → quyền truy cập → dữ liệu**. Một lỗi ở lớp này có thể:
+IAM links **people → digital identities → accounts → access rights → data**. A flaw at this layer can:
 
-1. Làm lộ dữ liệu cá nhân trực tiếp như email, số giấy tờ, ảnh proofing.
-2. Làm sai quyết định RBAC/ABAC, mở truy cập tới dữ liệu người khác.
-3. Duy trì phiên hoặc credential khi quan hệ làm việc đã chấm dứt.
-4. Phát tán thuộc tính quá mức qua IdP, SSO hoặc SCIM.
-5. Làm mất khả năng truy vết, khiến tổ chức không biết ai có quyền và dữ liệu nào đã bị xử lý.
+1. Directly expose personal data like emails, ID numbers, or proofing photos.
+2. Corrupt RBAC/ABAC decisions, opening access to others' data.
+3. Preserve sessions or credentials after employment ends.
+4. Over-share attributes across IdP, SSO, or SCIM.
+5. Break traceability, leaving the organization blind to who held access and what data was processed.
 
-## 2. Những loại dữ liệu cần xem xét khi xảy ra sự cố
+## 2. Data categories to examine during an incident
 
-| Nhóm dữ liệu IAM | Ví dụ | Rủi ro nổi bật |
+| IAM data group | Examples | Prominent risks |
 |---|---|---|
-| **Core identity** | `personId`, email, tên, trạng thái quan hệ | Mạo danh, nhầm người, liên kết dữ liệu |
-| **Identity proofing** | Ảnh giấy tờ, kết quả xác minh, liveness | Gian lận danh tính, tổn hại privacy |
-| **Authentication data** | Password verifier, TOTP seed, recovery code | Chiếm account; khó phục hồi khi secret lộ |
-| **Session/token** | Access token, refresh token, session cookie | Truy cập với quyền của chủ thể khi còn hiệu lực |
-| **Account mapping** | `iss`/`sub`, SCIM `id`/`externalId`, local account | Lộ sơ đồ danh tính, khó deprovision đúng |
-| **Authorization data** | Role, group, entitlement, ABAC attribute | Leo thang đặc quyền, lộ nhóm nhạy cảm |
-| **Activity/audit data** | IP, login time, access decisions, approver | Theo dõi hoạt động, suy luận hành vi |
-| **JML events** | Ngày gia nhập, chuyển đơn vị, ngày nghỉ | Lộ thông tin nhân sự, sai vòng đời quyền |
-| **Non-human identity** | API key, private key, workload owner | Xâm nhập dịch vụ và dữ liệu mà dịch vụ truy cập |
-| **Exports/bản sao** | CSV, ticket, log, backup, data warehouse | Phạm vi lộ rộng, khó khống chế bản sao |
+| **Core identity** | `personId`, email, name, relationship status | Impersonation, misidentification, data linking |
+| **Identity proofing** | Document scans, verification outcomes, liveness | Identity fraud, privacy harm |
+| **Authentication data** | Password verifiers, TOTP seeds, recovery codes | Account takeover; hard to recover when secrets leak |
+| **Sessions/tokens** | Access tokens, refresh tokens, session cookies | Access with subject's privileges while valid |
+| **Account mappings** | `iss`/`sub`, SCIM `id`/`externalId`, local accounts | Exposes identity topology, complicates accurate deprovisioning |
+| **Authorization data** | Roles, groups, entitlements, ABAC attributes | Privilege escalation, leaking sensitive groups |
+| **Activity/audit data** | IPs, login times, access decisions, approvers | Activity tracking, behavioral inference |
+| **JML events** | Start dates, unit transfers, termination dates | HR disclosure, broken privilege lifecycles |
+| **Non-human identities** | API keys, private keys, workload owners | Service intrusion and exposure of data the service accesses |
+| **Exports/replicas** | CSVs, tickets, logs, backups, data warehouses | Broad exposure scope, hard to contain copies |
 
-Độ nhạy phụ thuộc **ngữ cảnh**. `personId` chỉ là mã giả trong một ứng dụng nhưng vẫn có thể là dữ liệu cá nhân nếu IAM giữ bảng ánh xạ; group `security-incident-response` có thể tiết lộ vai trò nhạy cảm dù không chứa số giấy tờ.
+Sensitivity depends on **context**. `personId` may be only a pseudonym inside one app yet remain personal data if IAM holds a mapping table; a `security-incident-response` group can reveal a sensitive role without holding ID numbers.
 
-Khi triage, phải kiểm tra cả **dữ liệu có khả năng dẫn tới truy cập tiếp theo**. Ví dụ log chứa refresh token vừa là dữ liệu liên quan danh tính, vừa là đường để kẻ tấn công tiếp tục đọc dữ liệu cá nhân khác.
+During triage, also inspect **data capable of enabling follow-on access**. For instance, logs holding refresh tokens are both identity-related data and an avenue for attackers to keep reading further personal data.
 
-## 3. Mô hình nguyên nhân và hậu quả
+## 3. Cause-and-effect model
 
-Privacy incident có thể xuất phát từ **kẻ tấn công**, **cấu hình sai**, **lỗi đồng bộ**, **quy trình không đủ kiểm soát**, hoặc **người có quyền nhưng dùng dữ liệu sai mục đích**.
+Privacy incidents can stem from **attackers**, **misconfigurations**, **sync failures**, **under-controlled workflows**, or **authorized users misusing data out of purpose**.
 
 ```mermaid
 flowchart LR
-    SRC["Nguồn nguyên nhân"] --> C1["Lỗi claim/SCIM mapping"]
-    SRC --> C2["Sai RBAC/ABAC hoặc stale state"]
+    SRC["Root sources"] --> C1["Claim/SCIM mapping flaw"]
+    SRC --> C2["Wrong RBAC/ABAC or stale state"]
     SRC --> C3["Credential / session compromise"]
     SRC --> C4["Export / log / SaaS over-sharing"]
-    SRC --> C5["Xử lý ngoài purpose"]
-    C1 --> EFFECT["Dữ liệu được xử lý hoặc tiếp cận không phù hợp"]
+    SRC --> C5["Out-of-purpose processing"]
+    C1 --> EFFECT["Data processed or accessed inappropriately"]
     C2 --> EFFECT
     C3 --> EFFECT
     C4 --> EFFECT
     C5 --> EFFECT
-    EFFECT --> IMPACT["Tác động tới cá nhân, hệ thống và quyền truy cập"]
+    EFFECT --> IMPACT["Impacts on individuals, systems, and access"]
     IMPACT --> RESP["Containment + privacy assessment + remediation"]
 ```
 
-**Phân biệt nguyên nhân gốc với triệu chứng:** “Một Leaver còn truy cập SaaS” là biểu hiện. Nguyên nhân có thể là SCIM connector không retry, account không có mapping, quyền được cấp thủ công, refresh token còn hiệu lực hoặc hệ thống đích bỏ qua `active=false`.
+**Distinguish root cause from symptom:** "A Leaver still accesses a SaaS" is a symptom. The root cause might be a SCIM connector lacking retries, an unmapped account, a manual grant, a live refresh token, or a target system ignoring `active=false`.
 
-### 3.1. Tác động không chỉ là mất tính bí mật
+### 3.1. Impact is more than confidentiality loss
 
-| Chiều tác động | Ví dụ |
+| Impact dimension | Example |
 |---|---|
-| **Confidentiality** | Bảng ánh xạ danh tính và quyền bị tải xuống trái phép |
-| **Integrity** | `employmentState` hoặc `orgUnitId` bị sửa làm cấp sai quyền |
-| **Availability** | Xóa nhầm tài khoản khiến chủ thể không thể dùng dịch vụ thiết yếu |
-| **Purpose limitation** | Log bảo mật được tái sử dụng để xếp hạng nhân viên |
-| **Accuracy** | Một người bị ghép nhầm với identity khác và nhận sai kết quả xác minh |
-| **Retention** | Bằng chứng proofing được giữ sau thời hạn/mục đích phù hợp |
-| **Data subject rights** | Xuất thông tin của người A trong phản hồi DSAR cho người B |
-| **Residual access** | Nhân viên rời tổ chức còn local account, VPN hoặc token |
+| **Confidentiality** | Identity and permission mapping table downloaded without authorization |
+| **Integrity** | `employmentState` or `orgUnitId` altered, granting wrongful access |
+| **Availability** | Account mistakenly deleted, blocking the subject from essential services |
+| **Purpose limitation** | Security logs reused to rank employee performance |
+| **Accuracy** | One person mislinked to another identity, receiving wrong verification outcomes |
+| **Retention** | Proofing evidence kept past appropriate deadlines/purposes |
+| **Data subject rights** | Person A's info exported in a DSAR response to person B |
+| **Residual access** | Departed employee retains local account, VPN, or token |
 
-Sửa lỗi kỹ thuật chưa chắc giải quyết xong tác động privacy. Ví dụ sau khi gỡ quyền sai, cần biết **quyền đã được sử dụng để đọc dữ liệu nào** và **ai có thể vẫn giữ bản sao**.
+Fixing the technical bug does not automatically close privacy impacts. For instance, after removing wrongful permissions, determine **which data those permissions accessed** and **who might still hold copies**.
 
-## 4. Phân loại sự cố: bằng chứng và rủi ro, không chỉ số lượng bản ghi
+## 4. Incident triage: evidence and risk, not just record counts
 
-Một ma trận triage có thể xem xét:
+A triage matrix can examine:
 
-1. **Loại dữ liệu:** secret, bằng chứng proofing, thông tin cá nhân, audit, ID giả.
-2. **Mức nhạy cảm và hậu quả:** mạo danh, gian lận, tổn hại danh tiếng, phân biệt đối xử, lộ thông tin mật.
-3. **Cơ chế sự cố:** truy cập, tiết lộ, mất, thay đổi, hủy, dùng sai mục đích.
-4. **Khả năng khai thác:** token còn hiệu lực hay không, dữ liệu đã công khai hay chỉ tới một bên nhận được xác thực.
-5. **Đối tượng và phạm vi:** ai bị ảnh hưởng, tài khoản/tenant/ứng dụng nào; số lượng chắc chắn hay chưa biết.
-6. **Khả năng khống chế:** bên nhận có xác nhận xóa/thu hồi không, có bản sao và export khác không.
-7. **Tính toàn vẹn và hệ quả quyền:** dữ liệu sai có làm cấp quyền trái phép hoặc chặn người hợp lệ không.
-8. **Bối cảnh pháp lý/hợp đồng:** loại chủ thể, khu vực, trách nhiệm controller/processor, nghĩa vụ thông báo.
-9. **Bằng chứng còn thiếu:** phần nào mới là giả thuyết hoặc chỉ báo cảnh báo.
+1. **Data type:** secrets, proofing evidence, personal info, audits, pseudonyms.
+2. **Sensitivity and harm:** impersonation, fraud, reputational harm, discrimination, confidential data leaks.
+3. **Incident mechanism:** access, disclosure, loss, alteration, destruction, out-of-purpose use.
+4. **Exploitability:** whether tokens remain valid, whether data went public or reached only one authenticated recipient.
+5. **Subjects and scope:** who is affected, which accounts/tenants/apps; known vs. unknown counts.
+6. **Containability:** did recipients confirm deletion/revocation; do other copies/exports exist?
+7. **Integrity and access consequences:** did corrupted data grant unauthorized privileges or lock out legitimate users?
+8. **Legal/contractual context:** subject categories, jurisdictions, controller/processor roles, notification duties.
+9. **Missing evidence:** what remains hypothesis or unverified alert indicators.
 
-### 4.1. Ma trận mức độ ưu tiên nội bộ tham khảo
+### 4.1. Reference internal severity matrix
 
-| Ưu tiên ví dụ | Dấu hiệu | Hành động ban đầu |
+| Example priority | Indicators | Initial action |
 |---|---|---|
-| **Critical** | Credential đặc quyền còn sử dụng được; có khả năng tiếp tục truy cập dữ liệu quy mô lớn | Cô lập đường truy cập ngay, kích hoạt đội ứng cứu và quản lý có thẩm quyền |
-| **High** | Xác nhận dữ liệu định danh nhạy cảm bị tiết lộ cho bên không được phép; Leaver đã truy cập dữ liệu | Ngăn lộ tiếp, thu hồi, khoanh vùng người bị ảnh hưởng, privacy/legal assessment |
-| **Medium** | Phát hiện over-sharing hạn chế phạm vi, chưa rõ có bên nhận hay sử dụng hay không | Dừng luồng, giữ chứng cứ và điều tra nhanh |
-| **Low / Near miss** | DLP/schema allowlist chặn payload không hợp lệ trước khi rời hệ thống | Ghi nhận, đánh giá lỗi, vá và kiểm thử lại |
+| **Critical** | Privileged credentials still usable; potential ongoing large-scale data access | Isolate access path immediately, mobilize response team and authorized leadership |
+| **High** | Confirmed disclosure of sensitive identity data to unauthorized parties; Leaver accessed data | Halt ongoing leak, revoke, scope affected individuals, privacy/legal assessment |
+| **Medium** | Narrowly scoped over-sharing detected; unclear whether received or used | Halt flow, preserve evidence, investigate promptly |
+| **Low / Near miss** | DLP/schema allowlist blocked invalid payload before leaving the system | Log, evaluate bug, patch, and retest |
 
-Đây là **nhãn vận hành minh họa**, không phải ngưỡng bắt buộc. Một bản ghi duy nhất chứa recovery secret của quản trị viên có thể rủi ro hơn hàng nghìn mã được tổng hợp khó nhận diện. Không dựa duy nhất vào `affectedCount` để xếp mức độ.
+These are **illustrative operational labels**, not mandatory thresholds. A single record holding an admin recovery secret can pose greater risk than thousands of low-identifiability aggregated records. Never rank severity solely by `affectedCount`.
 
-## 5. Vòng đời ứng phó: phát hiện đến đóng và phòng tái diễn
+## 5. Response lifecycle: from detection to closure and recurrence prevention
 
 ```mermaid
 flowchart TD
-    D["Detect / report"] --> T["Triage: có dữ liệu cá nhân?"]
-    T --> C["Contain: dừng truy cập/tiết lộ"]
-    C --> E["Preserve evidence an toàn"]
-    E --> S["Scope: nguồn, subject, target, thời gian"]
+    D["Detect / report"] --> T["Triage: personal data involved?"]
+    T --> C["Contain: stop access/disclosure"]
+    C --> E["Preserve evidence securely"]
+    E --> S["Scope: sources, subjects, targets, timeframe"]
     S --> P["Privacy + legal + security assessment"]
-    P --> N{"Có nghĩa vụ thông báo?"}
-    N -- "Có theo đánh giá áp dụng" --> M["Thông báo đúng đối tượng/kênh/mốc"]
-    N -- "Không / chưa đủ căn cứ" --> R["Ghi quyết định và tiếp tục đánh giá"]
+    P --> N{"Notification obligation?"}
+    N -- "Yes per applicable assessment" --> M["Notify right parties/channels/deadlines"]
+    N -- "No / insufficient basis" --> R["Log decision and continue assessing"]
     M --> F["Eradicate / recover / reconcile"]
     R --> F
-    F --> V["Verify containment và quyền đã thu hồi"]
+    F --> V["Verify containment and revoked access"]
     V --> L["Lessons learned, controls, closure"]
 ```
 
-Trong thực tế, các bước diễn ra **song song và lặp**. Không đợi hoàn tất phân loại pháp lý mới thu hồi token đang bị lạm dụng. Ngược lại, không hủy mất chứng cứ quan trọng khi cô lập hệ thống. Ưu tiên đồng thời **ngăn tác hại tiếp diễn** và **giữ bằng chứng đủ, an toàn, hợp pháp**.
+In practice, steps execute **in parallel and iteratively**. Never wait for legal classification to finish before revoking an abused token. Conversely, avoid destroying vital evidence while isolating systems. Simultaneously prioritize **stopping ongoing harm** and **preserving adequate, secure, lawful evidence**.
 
-### 5.1. Những mốc thời gian cần ghi riêng
+### 5.1. Timestamps to record separately
 
 ```text
-occurredAt        = thời điểm sự kiện bắt đầu (có thể chỉ ước lượng)
-firstObservedAt   = dấu hiệu đầu tiên có trong telemetry
-detectedAt        = thời điểm hệ thống/nhân sự phát hiện
-reportedAt        = thời điểm báo cho nhóm ứng cứu
-confirmedAt       = thời điểm kết luận ban đầu được xác nhận
-containedAt       = thời điểm khống chế được đường rủi ro
-notifiedAt        = thời điểm thông báo thực tế nếu cần
-recoveredAt       = thời điểm dịch vụ/quyền trở lại trạng thái mong muốn
-closedAt          = thời điểm hoàn tất phê duyệt đóng
+occurredAt        = time the incident began (may only be estimated)
+firstObservedAt   = earliest indicator visible in telemetry
+detectedAt        = time systems or personnel detected it
+reportedAt        = time reported to the response team
+confirmedAt       = time initial conclusion was confirmed
+containedAt       = time risk paths were brought under control
+notifiedAt        = actual notification time if required
+recoveredAt       = time services/access returned to desired state
+closedAt          = time closure approval completed
 ```
 
-**Đừng đánh đồng `detectedAt` với `occurredAt`.** Một SCIM connector có thể làm lộ thuộc tính từ nhiều tháng trước nhưng chỉ hôm nay mới được phát hiện. Mốc tính nghĩa vụ pháp lý cụ thể phải theo định nghĩa và luật áp dụng, không tự lấy `createdAt` của ticket.
+**Never equate `detectedAt` with `occurredAt`.** A SCIM connector may have exposed attributes months ago yet only been spotted today. Statutory obligation clocks follow applicable definitions and laws, not a ticket's `createdAt`.
 
-## 6. Ai có trách nhiệm trong một privacy incident?
+## 6. Who holds responsibility during a privacy incident?
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 |---|---|
-| **Incident commander** | Điều phối, ưu tiên containment, quyết định leo thang, cập nhật trạng thái |
-| **Security/SOC** | Điều tra truy cập, credential, phiên, network, endpoint và telemetry |
-| **IAM/IdP owner** | Chặn xác thực, thu hồi token, sửa account mapping và quyền |
-| **HRIS/identity source owner** | Xác nhận sự kiện Joiner/Mover/Leaver và trạng thái nguồn |
-| **Application/SCIM owner** | Xác nhận xử lý từng tài khoản đích và local access |
-| **Privacy/DPO hoặc đầu mối bảo vệ dữ liệu** | Đánh giá loại dữ liệu, tác động tới chủ thể, mục đích và quyền |
-| **Legal/compliance** | Xác định nghĩa vụ pháp lý, hợp đồng, phạm vi thông báo và ngoại lệ |
-| **Vendor/processor liaison** | Liên hệ IdP, cloud, SaaS, proofing provider và theo dõi cam kết |
-| **Communications/support** | Chuẩn bị thông báo đã được phê duyệt, hỗ trợ người bị ảnh hưởng |
-| **Audit/evidence custodian** | Bảo toàn tính toàn vẹn, kiểm soát truy cập và thời hạn chứng cứ |
+| **Incident commander** | Coordinate, prioritize containment, decide escalation, status updates |
+| **Security/SOC** | Investigate access, credentials, sessions, network, endpoints, telemetry |
+| **IAM/IdP owner** | Block auth, revoke tokens, fix account mappings and privileges |
+| **HRIS/identity source owner** | Confirm Joiner/Mover/Leaver events and source status |
+| **Application/SCIM owner** | Confirm handling per target account and local access |
+| **Privacy/DPO or data-protection lead** | Assess data types, subject impacts, purposes, and rights |
+| **Legal/compliance** | Determine statutory, contractual, notification scope, and exceptions |
+| **Vendor/processor liaison** | Engage IdP, cloud, SaaS, proofing providers and track commitments |
+| **Communications/support** | Prepare approved notices, support affected individuals |
+| **Audit/evidence custodian** | Preserve integrity, control access, and enforce evidence retention |
 
-**Một người có thể kiêm nhiều vai trò** tại tổ chức nhỏ, nhưng cần rõ **ai chịu trách nhiệm phê duyệt quyết định**. Nhóm kỹ thuật không nên tự kết luận nghĩa vụ thông báo dựa trên cảm tính; ngược lại, nhóm privacy cần thông tin kỹ thuật đáng tin về phạm vi truy cập.
+**One person can wear multiple hats** in smaller organizations, yet **who approves decisions** must be clear. Engineering must not unilaterally decide notification duties by gut feel; conversely, privacy teams need reliable technical facts on access scope.
 
-## 7. Phát hiện sự cố từ tín hiệu IAM
+## 7. Detecting incidents from IAM signals
 
-Nguồn cảnh báo có thể gồm IdP logs, SCIM audit, HRIS event stream, SIEM, CASB/DLP, dữ liệu SaaS, ticket, access review, thiết bị, secret manager và phản ánh của người bị ảnh hưởng.
+Alert sources include IdP logs, SCIM audits, HRIS event streams, SIEM, CASB/DLP, SaaS telemetry, tickets, access reviews, endpoints, secret managers, and reports from affected individuals.
 
-| Tín hiệu | Suy đoán ban đầu | Kiểm tra cần thực hiện |
+| Signal | Initial hypothesis | Checks to run |
 |---|---|---|
-| Leaver vẫn có `active=true` ở app đích | Quyền truy cập tồn dư | Account mapping, local user, phiên, API token và lịch sử access |
-| Sau Mover, entitlement mới cấp mà entitlement cũ còn | Privilege accumulation | Desired vs actual access, policy/version và quyền trực tiếp |
-| IdP xuất claim mới chứa `dateOfBirth` | Over-sharing | Client nào nhận, token/log đã tạo, payload có bị giữ |
-| SCIM payload chứa trường `nationalId` | Data leakage | Mapping change, delivery logs, consumer và bản sao |
-| Token xuất hiện ở access log | Credential exposure | Phạm vi log, token validity, nơi sao chép và quyền của token |
-| Nhiều tải xuống identity exports | Khả năng lạm dụng | Actor, mục đích, scope, volume, destination |
-| IdP account bị reset MFA bất thường | Account takeover | Recovery workflow, session, thiết bị, địa chỉ truy cập |
-| Service API key xuất hiện trong repository | Workload compromise | Secret còn hiệu lực, scope và dữ liệu đã truy cập |
-| DSR export gửi sai recipient | Unauthorized disclosure | File nào, thời điểm, người nhận và có tải chưa |
-| Số bản ghi trong analytics vượt data contract | Function creep | Nguồn, purpose, field và retention |
-| Thời điểm xóa account nhưng backup restore làm active lại | Resurrected access | Revocation ledger, source state và đối soát sau restore |
+| Leaver still shows `active=true` in target app | Residual access | Account mapping, local users, sessions, API tokens, access history |
+| Post-Mover, new entitlements granted while old remain | Privilege accumulation | Desired vs. actual access, policy/version, direct grants |
+| IdP emits new claim containing `dateOfBirth` | Over-sharing | Which clients received it, tokens/logs created, payload stored? |
+| SCIM payload includes `nationalId` | Data leakage | Mapping change, delivery logs, consumers, replicas |
+| Token appears in access logs | Credential exposure | Log scope, token validity, copies, token permissions |
+| Spike in identity export downloads | Potential abuse | Actor, purpose, scope, volume, destination |
+| IdP account MFA reset abnormally | Account takeover | Recovery workflow, sessions, devices, source IPs |
+| Service API key found in repository | Workload compromise | Secret still valid, scope, accessed data |
+| DSR export sent to wrong recipient | Unauthorized disclosure | Which file, timestamp, recipient, downloaded yet? |
+| Analytics record count exceeds data contract | Function creep | Source, purpose, fields, retention |
+| Account deletion undone by backup restore | Resurrected access | Revocation ledger, source state, post-restore reconciliation |
 
-**Cảnh báo ≠ bằng chứng xâm phạm.** Ví dụ login từ một IP mới có thể hợp lệ; phải liên kết thêm device posture, xác thực, bất thường hành vi và trạng thái tài khoản. Nhưng sự không chắc chắn không nên cản việc bảo vệ khẩn cấp một credential chắc chắn đã lộ.
+**Alert ≠ proof of compromise.** For example, a login from a new IP may be legitimate; correlate device posture, authentication, behavioral anomalies, and account status. Yet uncertainty must never block urgently protecting a clearly exposed credential.
 
-### 7.1. Phát hiện bằng reconciliation chủ động
+### 7.1. Proactive detection via reconciliation
 
-Thay vì chờ người dùng báo, IAM nên so sánh:
+Instead of waiting for user reports, IAM should compare:
 
-- **Nguồn HRIS:** ai đang là active/mover/leaver.
-- **Desired IAM state:** account/role/group theo policy mới nhất.
-- **Actual target state:** tài khoản, group, token, local access ở từng đích.
-- **Exceptions:** quyền tạm, quyền được cấp thủ công, service account, lịch bàn giao.
-- **Evidence:** đã có xác nhận ở đích chưa.
+- **HRIS source:** who is active/mover/leaver.
+- **Desired IAM state:** accounts/roles/groups under latest policy.
+- **Actual target state:** accounts, groups, tokens, local access at each target.
+- **Exceptions:** temporary rights, manual grants, service accounts, handover windows.
+- **Evidence:** have targets confirmed?
 
-Reconciliation phát hiện **sai lệch có thể gây privacy incident trước khi có bằng chứng dữ liệu đã bị đọc**. Sai lệch phải được xử lý theo rủi ro và lưu lại quyết định triage.
+Reconciliation catches **drift capable of causing privacy incidents before proof of data reading exists**. Handle drift per risk and log triage decisions.
 
-## 8. Triage ban đầu: câu hỏi phải trả lời ngay
+## 8. Initial triage: questions to answer immediately
 
-Khi nhận cảnh báo hoặc báo cáo, trước tiên ghi nhận:
+Upon receiving an alert or report, first capture:
 
-1. **Hành vi hoặc hệ thống nào có vấn đề?** Ví dụ SCIM mapping, group, IdP credential, file export.
-2. **Dữ liệu cá nhân nào có thể liên quan?** Phân loại và mức nhạy cảm sơ bộ.
-3. **Ai có thể bị ảnh hưởng?** Subject, tổ chức/tenant, nhóm người, bản ghi giao dịch.
-4. **Rủi ro có đang tiếp diễn không?** Token còn hiệu lực, URL public, app đang sync thêm dữ liệu.
-5. **Đường truy cập nào phải khóa trước?** Account, session, secret, endpoint, connector hoặc chia sẻ file.
-6. **Bằng chứng ở đâu?** Event ID, source version, logs, provider confirmation, request ID.
-7. **Ai được gọi vào?** Incident commander, privacy, legal, owners, vendor.
-8. **Điều gì đã biết/chưa biết?** Không điền giả định làm sự thật.
+1. **Which action or system has an issue?** E.g., SCIM mapping, group, IdP credential, export file.
+2. **Which personal data may be involved?** Preliminary classification and sensitivity.
+3. **Who may be affected?** Subjects, orgs/tenants, cohorts, transaction records.
+4. **Is risk still ongoing?** Valid tokens, public URLs, app still syncing extra data.
+5. **Which access path must be locked first?** Account, session, secret, endpoint, connector, or file share.
+6. **Where is the evidence?** Event IDs, source versions, logs, provider confirmations, request IDs.
+7. **Who needs to be engaged?** Incident commander, privacy, legal, owners, vendors.
+8. **What is known vs. unknown?** Never enter assumptions as facts.
 
-Một bản ghi triage nên phân biệt rõ `confirmed`, `suspected`, `unknown`. Không ép người vận hành điền số cá nhân bị ảnh hưởng nếu chưa có cơ sở; có thể dùng khoảng có giải thích và cập nhật khi điều tra.
+A triage record should clearly separate `confirmed`, `suspected`, and `unknown`. Never force operators to guess affected headcounts without basis; use justified ranges and update as investigation progresses.
 
-### 8.1. Mẫu incident intake nội bộ
+### 8.1. Internal incident intake template
 
 ```yaml
 incidentId: priv-2026-0149
@@ -237,7 +237,7 @@ detectedAt: "2026-11-23T08:15:00Z"
 reporter:
   channel: automated-reconciliation
 ownerTeam: security-incident-response
-summary: "Ứng dụng đích vẫn cho phép Leaver truy cập sau ngày hiệu lực"
+summary: "Target app still permits Leaver access past effective date"
 systems:
   - hris
   - iam-lifecycle
@@ -254,69 +254,69 @@ privacyAssessment:
   notificationDecision: not-yet-assessed
 ```
 
-Đây là **định dạng minh họa cho quy trình nội bộ**. Không phải schema chuẩn của SCIM hoặc biểu mẫu khai báo pháp lý. Không đưa plaintext token, toàn bộ HRIS event hoặc hồ sơ nạn nhân vào ticket nếu một mã tham chiếu đã đủ.
+This is an **illustrative format for internal workflows**, not a SCIM standard schema or statutory reporting form. Never place plaintext tokens, full HRIS events, or victim dossiers into tickets when reference IDs suffice.
 
-## 9. Cô lập sự cố mà không phá chứng cứ
+## 9. Containing incidents without destroying evidence
 
-**Containment** nhằm ngăn việc tiết lộ hoặc truy cập trái phép tiếp diễn. Biện pháp phụ thuộc mức rủi ro và tác động khả dụng:
+**Containment** halts ongoing unauthorized disclosure or access. Actions depend on risk and availability impact:
 
-- Revoke credential/token bị lộ, chặn session hoặc vô hiệu hóa account bị chiếm.
-- Tắt field mapping hoặc tạm dừng SCIM connector gửi sai dữ liệu.
-- Thu hồi quyền chia sẻ hoặc public link của file export.
-- Giảm quyền RBAC/ABAC, chặn quyền trực tiếp trên app đích.
-- Cô lập workload bị xâm nhập hoặc đổi secret của nó.
-- Chặn truy vấn bulk export không phù hợp và tăng giám sát.
-- Ngăn người vận hành dùng bản báo cáo/lưu trữ sai mục đích.
-- Có phương án duy trì nghiệp vụ và rollback kiểm soát cho thay đổi ảnh hưởng nhiều user.
+- Revoke exposed credentials/tokens, block sessions, or disable compromised accounts.
+- Disable field mappings or pause a SCIM connector sending wrong data.
+- Revoke sharing permissions or public links on export files.
+- Narrow RBAC/ABAC privileges and block direct permissions on target apps.
+- Isolate compromised workloads or rotate their secrets.
+- Block improper bulk export queries and heighten monitoring.
+- Prevent operators from using reports/archives out of purpose.
+- Maintain business continuity and controlled rollback plans for multi-user changes.
 
-### 9.1. Ưu tiên theo đường tấn công
+### 9.1. Prioritize by attack path
 
-Nếu token còn hiệu lực, **đừng chờ forensic image mới revoke** trừ khi đội ứng cứu có phương án cụ thể bảo vệ đường truy cập. Có thể giữ metadata cần thiết như token ID/jti, issuer, scope, thời điểm cấp, key version và các event liên quan trước hoặc đồng thời thu hồi, nhưng **không sao chép thêm bearer secret vào ticket**.
+If a token remains valid, **never wait for a forensic disk image before revoking** unless responders have an explicit plan protecting that path. You can capture needed metadata—token ID/`jti`, issuer, scope, issued time, key version, and related events—before or alongside revocation, yet **never copy bearer secrets into tickets**.
 
-Nếu SCIM connector phát tán dữ liệu nhạy cảm, nên **dừng luồng phát hành sai trước**, sau đó xác định nơi đã nhận và biện pháp xử lý các bản sao. Chỉ xóa một trường ở source HRIS mà không thay connector mapping có thể không đủ.
+If a SCIM connector is broadcasting sensitive data, **halt the bad release flow first**, then trace recipients and handle replicas. Deleting a field in HRIS without updating connector mappings may be insufficient.
 
-### 9.2. Khi cắt kết nối có thể gây tác động lớn
+### 9.2. When severing connections carries heavy impact
 
-Tắt cả IdP production có thể khiến mọi nhân viên không đăng nhập được. Cần đánh giá phương án ít gây gián đoạn hơn như vô hiệu credential cụ thể, khóa client, chặn scope, revoke session, khóa route hoặc thu hồi quyền trên tài nguyên nhạy cảm. Nếu nguy cơ nghiêm trọng, incident commander vẫn có thể chọn hành động khẩn cấp theo runbook.
+Shutting down the entire production IdP locks out all employees. Evaluate less disruptive options such as invalidating specific credentials, locking clients, blocking scopes, revoking sessions, blocking routes, or removing rights on sensitive resources. When severity demands it, the incident commander can still invoke emergency runbook actions.
 
-**Cô lập không đồng nghĩa xóa dữ liệu:** để phục vụ điều tra và nghĩa vụ báo cáo, phải giữ chứng cứ có kiểm soát, nhưng không giữ credential còn tác dụng ngoài cần thiết.
+**Containment does not mean erasing data:** to support investigations and reporting duties, retain controlled evidence without leaving live credentials active unnecessarily.
 
-## 10. Giữ chứng cứ: toàn vẹn, truy vết và giới hạn privacy
+## 10. Evidence preservation: integrity, traceability, and privacy limits
 
-Chứng cứ của một privacy incident cũng có thể chứa dữ liệu cá nhân rất nhạy cảm. Mục tiêu là **đủ để chứng minh sự kiện**, không tạo thêm một bản sao không kiểm soát.
+Evidence for a privacy incident can itself contain highly sensitive personal data. The goal is **enough to prove events**, without spawning uncontrolled extra replicas.
 
-Các thành phần cần lưu:
+Elements to retain:
 
-- Incident ID, case ID, người quyết định, thời điểm và lý do thay đổi.
-- Event ID, `correlationId`, source event/version và hệ thống phát sinh.
-- Account mapping có scope: `personId`, `iss` + `sub`, `applicationId`, `tenantId`, SCIM `id`.
-- Quyết định policy và phiên bản RBAC/ABAC, entitlement trước/sau theo phạm vi.
-- Audit access, export/download event, thời điểm và đường truy cập nếu có.
-- Kết quả lệnh revoke/disable và **xác nhận từ hệ thống đích**.
-- Kết luận phân loại dữ liệu/tác động, giả định chưa xác minh và các mốc cập nhật.
+- Incident ID, case ID, decision-makers, timestamps, and change rationales.
+- Event ID, `correlationId`, source event/version, and originating systems.
+- Scoped account mappings: `personId`, `iss` + `sub`, `applicationId`, `tenantId`, SCIM `id`.
+- Policy decisions and RBAC/ABAC versions, scoped before/after entitlements.
+- Access audits, export/download events, timestamps, and access paths where available.
+- Revoke/disable command results and **confirmations from target systems**.
+- Data/impact classification conclusions, unverified hypotheses, and update milestones.
 
 ### 10.1. Chain of custody
 
-Nếu cần giữ file/snapshot làm chứng cứ:
+When retaining files/snapshots as evidence:
 
-1. Ghi nguồn, người thu thập, thời gian, phương pháp và phạm vi.
-2. Ghi hash kiểm tra tính toàn vẹn của bản sao khi phù hợp.
-3. Mã hóa, hạn chế người truy cập và lưu riêng khỏi ticket thông thường.
-4. Tách vùng điều tra khỏi các hệ thống vẫn vận hành.
-5. Ghi mọi lần xem, chuyển, xuất hoặc thay đổi bản sao.
-6. Có retention, legal hold và quy trình dỡ hold/xử lý cuối cùng.
+1. Record source, collector, timestamp, method, and scope.
+2. Record integrity-check hashes of copies where appropriate.
+3. Encrypt, restrict readers, and store separately from routine tickets.
+4. Segregate investigation zones from live operational systems.
+5. Log every view, transfer, export, or modification of copies.
+6. Enforce retention, legal holds, and hold-lift/final disposal workflows.
 
-Không gửi toàn bộ log chứa token qua email nhóm; dùng mã tham chiếu tới evidence store được phân quyền. **Hash kiểm tra tính toàn vẹn không khiến bản ghi chứa PII trở thành vô danh**.
+Never email full logs containing tokens to team lists; use reference IDs pointing to an access-controlled evidence store. **Integrity hashes do not make PII-bearing records anonymous.**
 
-### 10.2. Cảnh báo về log retention
+### 10.2. Warning on log retention
 
-Nếu xóa log quá sớm có thể không thể xác minh dữ liệu nào bị truy cập. Nhưng giữ mọi log vô thời hạn cũng tăng rủi ro. Áp retention theo mục đích và nghĩa vụ; nếu cần legal hold, giới hạn **đúng phạm vi** chứ không bật hold cho toàn bộ dữ liệu danh tính không có căn cứ.
+Deleting logs too early prevents verifying what data was accessed. Yet keeping all logs indefinitely also raises risk. Apply retention per purpose and obligation; if a legal hold is needed, scope it **narrowly** rather than placing an unjustified hold on all identity data.
 
-## 11. Truy nguyên danh tính và phạm vi dữ liệu bị ảnh hưởng
+## 11. Tracing identity and scope of affected data
 
-Một trong những bài toán khó nhất là xác định **ai thực sự bị ảnh hưởng** khi account và identifier có nhiều dạng.
+One of the hardest problems is determining **who is actually affected** when accounts and identifiers take many forms.
 
-Ví dụ:
+Example:
 
 ```text
 HRIS:
@@ -335,9 +335,9 @@ SaaS:
   active=true
 ```
 
-Một lỗi có thể liên quan `P-1048`, nhưng phạm vi tác động còn phụ thuộc account đích đã **xem tài nguyên nào** hoặc có quyền truy cập dữ liệu của bao nhiêu người.
+A bug may involve `P-1048`, yet impact scope also depends on which resources the target account **viewed** or how many people's data it could access.
 
-### 11.1. Identity graph phải có scope
+### 11.1. Identity graph must be scoped
 
 ```mermaid
 flowchart LR
@@ -350,159 +350,159 @@ flowchart LR
     E --> D["Data subjects potentially affected"]
 ```
 
-Phân biệt:
- 
-- **Được phép truy cập về mặt kỹ thuật** (potential exposure).
-- **Có bằng chứng đã truy cập** (observed access).
-- **Có bằng chứng tải/chia sẻ dữ liệu** (confirmed disclosure).
-- **Chưa thể xác định do log/coverage thiếu** (unknown exposure).
+Distinguish:
 
-Không kết luận “không có lộ dữ liệu” chỉ vì không thấy event trong một hệ thống không ghi log đọc dữ liệu. Cần mô tả giới hạn telemetry và đánh giá rủi ro phù hợp.
+- **Technically permitted to access** (potential exposure).
+- **Evidence of access observed** (observed access).
+- **Evidence of data download/sharing** (confirmed disclosure).
+- **Indeterminable due to missing logs/coverage** (unknown exposure).
 
-### 11.2. Không nối danh tính chỉ bằng email
+Never conclude "no data leaked" merely because no event appears in a system that does not log reads. Document telemetry limits and assess risk honestly.
 
-Email và username có thể thay đổi, được tái sử dụng hoặc dùng chung. OIDC `sub` chỉ mang ý nghĩa trong phạm vi `iss`; SCIM `id` trong phạm vi nhà cung cấp, `externalId` do client gán và cần scope theo ứng dụng/tenant. Nhầm mapping có thể khiến điều tra ảnh hưởng sai người hoặc gửi nhầm thông báo.
+### 11.2. Never link identities solely by email
 
-## 12. Privacy incident trong Joiner
+Emails and usernames can change, be recycled, or be shared. OIDC `sub` has meaning only within `iss`; SCIM `id` within the provider; `externalId` is client-assigned and needs app/tenant scoping. Mis-mapping can sweep wrong individuals into investigations or send misdirected notices.
 
-Giai đoạn **Joiner** thường thu thập nhiều thuộc tính và bằng chứng xác minh. Một lỗi mapping, workflow hoặc cấu hình có thể làm dữ liệu được phát hành quá mức ngay khi account vừa được tạo.
+## 12. Privacy incidents in Joiner
 
-### 12.1. Các tình huống điển hình
+The **Joiner** stage collects many attributes and verification evidence. A mapping, workflow, or config bug can over-disclose data the moment an account is created.
 
-| Tình huống | Rủi ro | Hướng ứng phó |
+### 12.1. Typical scenarios
+
+| Scenario | Risk | Response direction |
 |---|---|---|
-| Proofing API trả ảnh giấy tờ trong log | Lộ dữ liệu đặc biệt nhạy cảm | Dừng log payload, xác định mọi nơi đã sao chép, giới hạn truy cập |
-| Nhầm hồ sơ A sang subject B | Mạo danh/cấp nhầm quyền | Tạm chặn account liên quan, xác minh nguồn, sửa identity mapping |
-| Cấp nhóm quản trị mặc định cho mọi Joiner | Truy cập thừa | Thu hồi nhóm, đánh giá dữ liệu đã truy cập, kiểm thử role mapping |
-| Onboarding bị hủy nhưng pre-provisioned account còn hoạt động | Orphan account | Disable/revoke, đối soát ứng dụng, xử lý dữ liệu tạm |
-| SCIM gửi ngày sinh/giấy tờ tới app không cần | Over-sharing | Ngừng field release, liên hệ provider về bản sao, rà soát hợp đồng |
+| Proofing API dumps document scans in logs | Exposure of highly sensitive data | Stop payload logging, find all replicas, restrict access |
+| Person A's dossier mapped to subject B | Impersonation/wrongful grants | Temporarily block affected accounts, verify source, fix mapping |
+| Default admin group granted to every Joiner | Excessive access | Revoke group, audit accessed data, test role mappings |
+| Onboarding canceled yet pre-provisioned account stays active | Orphan account | Disable/revoke, reconcile apps, clean up temporary data |
+| SCIM sends birth date/IDs to app lacking need | Over-sharing | Halt field release, contact vendor on copies, review contracts |
 
-### 12.2. Tách proofing evidence khỏi IAM profile
+### 12.2. Separating proofing evidence from IAM profiles
 
-Dịch vụ proofing có thể cần ảnh giấy tờ hoặc kết quả liveness. Nhưng trong nhiều hệ thống, IAM chỉ cần **kết luận xác minh, mức bảo đảm, thời điểm và mã tham chiếu**. Khi điều tra, không xuất raw proofing evidence cho toàn bộ đội vận hành nếu họ chỉ cần biết kết quả và owner xử lý.
+Proofing services may need document photos or liveness results. Yet in many systems, IAM needs only **verification outcome, assurance level, timestamp, and reference ID**. During investigations, never expose raw proofing evidence to entire ops teams who only need outcomes and handling owners.
 
-### 12.3. Kiểm tra các account chưa từng hoạt động
+### 12.3. Inspecting never-activated accounts
 
-Người chưa nhận việc hoặc onboarding bị dừng vẫn có thể có IdP account, invitation, thiết bị, app profile và dữ liệu trong log. Phạm vi sự cố không chỉ bao gồm người đã đăng nhập thành công.
+Individuals who never started or whose onboarding stopped may still leave IdP accounts, invitations, devices, app profiles, and log entries. Incident scope is not limited to users who successfully logged in.
 
-## 13. Privacy incident trong Mover
+## 13. Privacy incidents in Mover
 
-**Mover** thay đổi quan hệ tổ chức, vai trò hoặc quyền. Lỗi phổ biến là cấp quyền mới nhưng không thu hồi quyền cũ, hoặc policy engine vẫn sử dụng thuộc tính đã lỗi thời.
+**Mover** changes organizational relationships, roles, or privileges. Common bugs include granting new rights without revoking old ones, or policy engines relying on stale attributes.
 
-Ví dụ:
+Example:
 
-- Trước Mover: `orgUnitId=support`, role `support-ticket-reader`.
-- Sau Mover: `orgUnitId=finance`, role `finance-report-reader` nếu đủ điều kiện.
-- Lỗi: claim/cache hoặc local SaaS role vẫn chứa `support-ticket-reader`.
+- Before Mover: `orgUnitId=support`, role `support-ticket-reader`.
+- After Mover: `orgUnitId=finance`, role `finance-report-reader` if eligible.
+- Failure: claim/cache or local SaaS role still holds `support-ticket-reader`.
 
-Một người có thể tiếp tục đọc hồ sơ khách hàng dù mục đích công việc mới không còn yêu cầu. Đây vừa là vấn đề **least privilege** vừa có thể trở thành **privacy incident** nếu việc đọc hoặc khả năng truy cập trái phép tới dữ liệu cá nhân là đáng kể.
+Someone can keep reading customer files even though their new job purpose no longer requires it. This is both a **least privilege** issue and potentially a **privacy incident** if unauthorized reading or access potential to personal data is significant.
 
-### 13.1. Runbook Mover
+### 13.1. Mover runbook
 
-1. Xác nhận sự kiện HRIS, `effectiveAt`, source version và người có thẩm quyền.
-2. Tính **desired state** từ RBAC/ABAC.
-3. Truy vấn **actual state** tại IdP, ứng dụng, nhóm/role trực tiếp và cache.
-4. Chặn quyền cũ không hợp lệ; xử lý ngoại lệ bàn giao với owner và expiry.
-5. Điều tra access/download events trong cửa sổ sai lệch.
-6. Xác định data subjects có thể bị ảnh hưởng từ tài nguyên đã truy cập.
-7. Ghi đầy đủ xác nhận revoke và privacy assessment.
-8. Sửa đồng bộ, policy, sự kiện đến trễ hoặc manual grant là nguyên nhân gốc.
+1. Confirm HRIS event, `effectiveAt`, source version, and authorized source.
+2. Compute **desired state** from RBAC/ABAC.
+3. Query **actual state** in IdP, apps, direct groups/roles, and caches.
+4. Block invalid old rights; govern handover exceptions with owner and expiry.
+5. Investigate access/download events during the drift window.
+6. Identify data subjects potentially affected via accessed resources.
+7. Record full revocation confirmations and privacy assessments.
+8. Fix sync, policy, late-event, or manual-grant root causes.
 
-**Không sửa hồ sơ lịch sử theo cách xóa dấu vết sai phạm.** Có thể cần correction event cho nguồn sai, trong khi audit vẫn giữ dấu vết quyết định cũ theo mục đích và retention được phép.
+**Never alter historical records in ways that erase traces of the error.** A correction event may be needed for bad source data, while audits preserve trails of past decisions under permitted purposes and retention.
 
-## 14. Privacy incident trong Leaver
+## 14. Privacy incidents in Leaver
 
-**Leaver** có rủi ro đặc biệt vì quan hệ cho phép truy cập đã kết thúc nhưng tài khoản, phiên hoặc credential có thể còn tồn tại.
+**Leaver** carries heightened risk because the relationship authorizing access ended, yet accounts, sessions, or credentials may persist.
 
-| Đường truy cập | Cần kiểm tra |
+| Access path | What to check |
 |---|---|
-| IdP/SSO | Account disabled? Session/refresh token còn hợp lệ? |
-| SCIM SaaS | `active=false` được đích áp dụng? Group/direct role đã thu hồi? |
-| Local/legacy account | Có account ngoài SSO không? |
-| Cloud/VPN/SSH | Access key, SSH key, VPN session và quyền đặc quyền? |
-| API token/PAT | Token cá nhân tại repository, CI/CD, công cụ quản trị? |
-| Shared/workload credentials | Có secret cá nhân bị dùng cho bot không? |
-| Thiết bị | Session cache, local credentials và offline data? |
-| Backup/restore | Có khả năng account đã revoke được khôi phục active? |
+| IdP/SSO | Account disabled? Sessions/refresh tokens still valid? |
+| SCIM SaaS | `active=false` applied by target? Groups/direct roles revoked? |
+| Local/legacy accounts | Any accounts outside SSO? |
+| Cloud/VPN/SSH | Access keys, SSH keys, VPN sessions, and privileged rights? |
+| API tokens/PATs | Personal tokens in repositories, CI/CD, admin tools? |
+| Shared/workload credentials | Were personal secrets embedded in bots? |
+| Endpoints | Session caches, local credentials, and offline data? |
+| Backups/restores | Could revoked accounts be restored active? |
 
-### 14.1. Quy trình xử lý Leaver sai lệch
+### 14.1. Handling Leaver drift
 
 ```mermaid
 flowchart TD
-    H["HRIS Leaver effective"] --> I["IAM chặn xác thực theo policy"]
-    I --> T["Thu hồi session, credential, quyền đích"]
-    T --> C{"Mọi target xác nhận?"}
-    C -- "Không" --> E["Exception + escalation + retry"]
-    E --> S["Đánh giá access trong cửa sổ rủi ro"]
+    H["HRIS Leaver effective"] --> I["IAM blocks auth per policy"]
+    I --> T["Revoke sessions, credentials, target rights"]
+    T --> C{"All targets confirmed?"}
+    C -- "No" --> E["Exception + escalation + retry"]
+    E --> S["Assess access in risk window"]
     S --> C
-    C -- "Có" --> A["Đối soát quyền tồn dư"]
-    A --> P["Privacy scope và nghĩa vụ theo đánh giá"]
+    C -- "Yes" --> A["Reconcile residual access"]
+    A --> P["Privacy scope and duties per assessment"]
     P --> R["Evidence, remediation, retention"]
 ```
 
-Không đánh dấu hoàn thành chỉ vì gửi SCIM PATCH thành công. Một provider có thể trả HTTP 2xx nhưng còn local session, API key hoặc role cấp trực tiếp. Cần trạng thái thực tế và bằng chứng xác nhận theo từng đích.
+Never mark complete merely because a SCIM PATCH succeeded. A provider can return HTTP 2xx while local sessions, API keys, or direct roles remain. Require actual state and confirmation evidence per target.
 
-### 14.2. Khi đã có access sau ngày nghỉ
+### 14.2. When post-departure access occurred
 
-Cần kiểm tra:
- 
-- Account có phải của đúng Leaver không?
-- Session/token được cấp trước hay sau mốc kết thúc?
-- Truy cập do tự động đồng bộ hay thao tác thực tế?
-- Resource nào, loại dữ liệu gì, chủ thể nào liên quan?
-- Có download/export hay chuyển ra ngoài không?
-- Có vendor hoặc thiết bị giữ bản sao không?
+Check:
 
-Khi chưa biết dữ liệu có bị đọc hay không, phải ghi rõ **chưa xác định**, không suy ra chắc chắn “không có ảnh hưởng”.
+- Did the account belong to the exact Leaver?
+- Were sessions/tokens issued before or after the termination timestamp?
+- Was the access automated syncing or human action?
+- Which resources, data types, and subjects were involved?
+- Were there downloads/exports or external transfers?
+- Do vendors or devices retain copies?
 
-### 14.3. Khôi phục và tái tuyển dụng
+When whether data was read is unknown, record **undetermined**—never assume "no impact."
 
-Restore backup cũ có thể làm `active=true` hoặc phục hồi group đã bị thu hồi. Sau restore cần đối soát nguồn JML mới nhất, áp lại revocation ledger và kiểm tra ứng dụng đích trước khi cho hệ thống cấp quyền. Rehire phải tính quyền từ quan hệ mới, không tự hồi sinh toàn bộ role cũ.
+### 14.3. Restores and rehires
 
-## 15. IdP, SSO, OIDC và SAML trong sự cố tiết lộ dữ liệu
+Restoring an old backup can flip `active=true` or reinstate revoked groups. Post-restore, reconcile the latest JML source, replay the revocation ledger, and inspect target apps before allowing privilege enforcement. Rehires must compute permissions from the new relationship rather than resurrecting all old roles.
+
+## 15. IdP, SSO, OIDC, and SAML in data disclosure incidents
 
 ### 15.1. Claim over-sharing
 
-IdP biết nhiều thuộc tính nhưng relying party chỉ nên nhận claim cần theo client. Một thay đổi cấu hình có thể làm ID token hoặc SAML assertion chứa `nationalId`, `dateOfBirth`, `groups` hoặc thuộc tính nhạy cảm khác.
+The IdP knows many attributes, yet relying parties should receive only client-specific claims needed. A config change can inject `nationalId`, `dateOfBirth`, `groups`, or other sensitive attributes into ID tokens or SAML assertions.
 
-Điều tra cần hỏi:
+Investigations must ask:
 
-1. Client/service provider nào nhận claim?
-2. Số token/assertion và thời gian phát hành có xác định được không?
-3. Bên nhận có lưu, log, gửi tiếp hoặc dùng claim không?
-4. Có claim khác cho phép tái nhận diện hoặc suy luận người khác không?
-5. Đã loại field khỏi release policy và cache như thế nào?
-6. Phía bên nhận có xác nhận xử lý các bản sao nếu cần không?
+1. Which clients/service providers received the claim?
+2. Can token/assertion counts and issuance windows be identified?
+3. Did recipients store, log, forward, or use the claim?
+4. Do other claims enable re-identification or inferring others?
+5. How was the field stripped from release policies and caches?
+6. Did recipients confirm handling copies if needed?
 
-**JWT được ký không tự mã hóa payload**; bên nắm token có thể đọc những claim không được bảo vệ bằng cơ chế bảo mật nội dung riêng. SAML assertion đã ký cũng không đồng nghĩa mọi attribute đều bí mật.
+**Signed JWTs do not encrypt payloads**; token holders can read any claims lacking dedicated content confidentiality protection. Signed SAML assertions likewise do not make attributes confidential.
 
-### 15.2. Token hoặc session compromise
+### 15.2. Token or session compromise
 
-Với bearer access/refresh token hoặc session cookie bị lộ:
+For exposed bearer access/refresh tokens or session cookies:
 
-- Xác định issuer, audience, scope, expiry, token family hoặc session ID khi có.
-- Chặn/revoke theo cơ chế IdP và resource server, rotate secret cần thiết.
-- Đánh giá refresh token reuse, active sessions và sự kiện bất thường.
-- Nếu token là JWT stateless, **disable account không luôn thu hồi token đã phát hành ngay**; cần tính tới thời hạn, enforcement của resource server và cơ chế revocation/denylist phù hợp.
-- Rà soát dữ liệu đã truy cập và downstream effects.
-- Không ghi plaintext token vào biên bản hoặc ticket.
+- Identify issuer, audience, scope, expiry, token family, or session ID where available.
+- Block/revoke via IdP and resource-server mechanisms; rotate needed secrets.
+- Check for refresh token reuse, active sessions, and anomalous events.
+- For stateless JWTs, **disabling an account does not always revoke already-issued tokens immediately**; account for lifetimes, resource-server enforcement, and suitable revocation/denylist controls.
+- Review accessed data and downstream effects.
+- Never paste plaintext tokens into reports or tickets.
 
-### 15.3. SSO không đồng nhất vòng đời SaaS
+### 15.3. SSO does not equate to SaaS lifecycle
 
-Kể cả sau khi IdP chặn xác thực, ứng dụng có thể còn **local session** hoặc account đăng nhập khác. Do đó, remediation phải bao phủ provisioning/deprovisioning và kiểm soát của app, không chỉ thay cấu hình SSO.
+Even after the IdP blocks authentication, apps may hold **local sessions** or alternate login accounts. Remediation must therefore cover provisioning/deprovisioning and app-side controls, not just SSO settings.
 
-## 16. SCIM và sự cố provisioning sai
+## 16. SCIM and mis-provisioning incidents
 
-SCIM quản lý User/Group qua API. Lỗi có thể là:
- 
-- Tạo account của người A dưới email/`externalId` của người B.
-- Bật `active=true` cho Leaver từ event cũ đến trễ.
-- Gửi toàn bộ HRIS profile thay vì tập trường app cần.
-- Thêm nhóm mới nhưng không gỡ nhóm cũ khi Mover.
-- Connector retry thiếu idempotency tạo duplicate accounts.
-- Đích trả thành công nhưng không áp dụng đúng trạng thái hoặc quyền.
+SCIM manages Users/Groups via API. Failures include:
 
-### 16.1. Ví dụ lệnh khóa người dùng
+- Creating person A's account under person B's email/`externalId`.
+- Re-enabling `active=true` for a Leaver from a late-arriving stale event.
+- Sending the entire HRIS profile instead of the app's required fields.
+- Adding new groups without removing old groups on Mover.
+- Connector retries lacking idempotency creating duplicate accounts.
+- Targets returning success while failing to apply state or permissions properly.
+
+### 16.1. User deactivation command example
 
 ```http
 PATCH /scim/v2/Users/app-user-508 HTTP/1.1
@@ -517,183 +517,183 @@ Authorization: Bearer <redacted>
 }
 ```
 
-`active=false` trong SCIM thường biểu diễn deactivation; nhà cung cấp có thể có semantics và cách xử lý session khác nhau. **Không dùng SCIM PATCH như bằng chứng dữ liệu cá nhân đã bị xóa**.
+`active=false` in SCIM commonly represents deactivation; providers vary in semantics and session handling. **Never use SCIM PATCH as proof that personal data was erased.**
 
-### 16.2. Khôi phục đúng trạng thái bằng nguồn có thẩm quyền
+### 16.2. Restoring proper state via authoritative sources
 
-Một pipeline tốt lưu:
- 
-- `sourceEventId` và `sourceVersion`.
-- `effectiveAt` của thay đổi.
-- `personId` liên kết tới `applicationId`/`tenantId`/`targetAccountId`.
-- `policyVersion` dùng để tính desired entitlements.
-- Confirmation/error của từng đích.
+A solid pipeline records:
 
-Khi sự cố do event đến ngược thứ tự, không đơn giản “replay toàn bộ request cũ”. Cần kiểm tra **trạng thái nguồn có hiệu lực mới nhất** và idempotency, tránh tái cấp quyền đã thu hồi.
+- `sourceEventId` and `sourceVersion`.
+- `effectiveAt` of the change.
+- `personId` linked to `applicationId`/`tenantId`/`targetAccountId`.
+- `policyVersion` used to compute desired entitlements.
+- Per-target confirmations/errors.
 
-## 17. RBAC/ABAC: khi dữ liệu sai biến thành quyền sai
+When an incident stems from out-of-order events, never simply "replay all old requests." Inspect **the latest effective authoritative state** and idempotency so revoked privileges are never re-granted.
 
-**RBAC** dựa trên role; **ABAC** dựa trên thuộc tính subject, resource, action và environment. Nếu nguồn thuộc tính bị sửa hoặc cũ, policy engine có thể đưa ra quyết định sai.
+## 17. RBAC/ABAC: when bad data turns into bad permissions
 
-Ví dụ policy:
+**RBAC** relies on roles; **ABAC** relies on subject, resource, action, and environment attributes. If attribute sources are tampered with or stale, the policy engine can make wrong decisions.
+
+Policy example:
 
 ```text
-permit(subject, action, resource, environment) khi:
+permit(subject, action, resource, environment) when:
     subject.lifecycleState == "active"
     AND subject.orgUnitId == resource.ownerOrgUnitId
-    AND "case-reviewer" trong subject.entitlements
+    AND "case-reviewer" in subject.entitlements
     AND environment.deviceCompliant == true
 ```
 
-Nếu `orgUnitId` bị gán sai hoặc `lifecycleState` chưa được cập nhật khi Leaver, người không còn đủ điều kiện có thể đọc dữ liệu. Việc chỉ sửa UI display name không khôi phục tính đúng của policy decision.
+If `orgUnitId` is misassigned or `lifecycleState` failed to update on Leaver, ineligible individuals may read data. Fixing only UI display names never restores policy-decision correctness.
 
-### 17.1. Kiểm tra sau khi phát hiện quyền sai
+### 17.1. Post-discovery checks after wrongful access
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 |---|---|
-| Thuộc tính nào sai? | HRIS source event, policy input và version |
-| Sai từ khi nào? | `effectiveAt`, cache TTL, target applied time |
-| Những quyết định nào đã bị ảnh hưởng? | Access decision IDs, resource/action |
-| Quyền có được dùng không? | App access logs và export events |
-| Dữ liệu ai có thể bị xem? | Resource mapping và data classification |
-| Quyền đã bị gỡ ở mọi đích chưa? | Reconciliation và confirmation |
-| Có ngoại lệ được phê duyệt không? | Approval, owner, expiry và SoD |
+| Which attribute was wrong? | HRIS source event, policy inputs, and version |
+| Since when was it wrong? | `effectiveAt`, cache TTL, target applied time |
+| Which decisions were impacted? | Access decision IDs, resource/action |
+| Were the permissions used? | App access logs and export events |
+| Whose data could have been viewed? | Resource mappings and data classification |
+| Were rights removed across all targets? | Reconciliation and confirmations |
+| Was there an approved exception? | Approval, owner, expiry, and SoD |
 
-Phải phân biệt **quyền tiềm năng** và **lịch sử truy cập được quan sát**; cả hai đều quan trọng để đánh giá rủi ro.
+Distinguish **potential access** from **observed access history**; both matter for risk assessment.
 
-### 17.2. Tránh sửa trực tiếp dữ liệu người dùng
+### 17.2. Avoid direct user-driven edits
 
-Nếu người dùng báo `isAdmin=true` bị gán sai, không cho họ tự sửa claim này. Phải xử lý tại nguồn có thẩm quyền, sửa policy hoặc membership thực tế, sau đó đối soát. Giữ dấu vết đã sửa mà không tiếp tục dùng thuộc tính lỗi thời để cấp quyền.
+If a user reports `isAdmin=true` was wrongly assigned, never let them edit the claim directly. Resolve at the authoritative source, fix policies or real memberships, and reconcile. Keep correction trails without continuing to evaluate stale attributes for authorization.
 
-## 18. Service identities và sự cố credential phi con người
+## 18. Service identities and non-human credential incidents
 
-Một service account không phải data subject, nhưng có thể truy cập dữ liệu của nhiều cá nhân. Secret bị lộ hoặc role quá rộng có thể tạo privacy incident nghiêm trọng.
+A service account is not a data subject, yet it can access data belonging to many individuals. Exposed secrets or overly broad roles can trigger severe privacy incidents.
 
-### 18.1. Đường tấn công thường gặp
+### 18.1. Common attack vectors
 
-- API key trong repository, build log hoặc ticket.
-- Service principal được gắn quyền `read-all-users` không cần thiết.
-- Workload dùng credential cá nhân của người đã nghỉ việc.
-- Client secret tồn tại sau khi integration bị hủy.
-- Workload federation policy tin sai issuer/audience/subject.
-- Owner chuyển bộ phận nhưng secret và scope không được rà soát.
+- API keys in repositories, build logs, or tickets.
+- Service principals carrying unneeded `read-all-users` permissions.
+- Workloads using a departed employee's personal credentials.
+- Client secrets left active after an integration was retired.
+- Workload federation policies trusting overly broad issuers/audiences/subjects.
+- Owner changes departments without secret and scope reviews.
 
-### 18.2. Runbook cho workload
+### 18.2. Workload runbook
 
-1. Xác định `serviceIdentityId`, owner team, môi trường và resource scope.
-2. Đánh giá khả năng còn đang sử dụng secret, token hoặc certificate.
-3. Revoke/rotate hoặc thay bằng managed/workload identity thích hợp.
-4. Thu hẹp policy quyền và chặn truy cập dữ liệu không cần.
-5. Điều tra lịch sử use/export, account mà workload đã thao tác.
-6. Nếu credential được dùng bởi production, phối hợp recovery để tránh đứt dịch vụ ngoài kế hoạch.
-7. Giữ metadata sự kiện, không sao chép plaintext secret.
-8. Kiểm tra hệ thống đích và hậu quả đối với dữ liệu cá nhân.
+1. Identify `serviceIdentityId`, owner team, environment, and resource scope.
+2. Assess whether exposed secrets, tokens, or certificates remain usable.
+3. Revoke/rotate or migrate to suitable managed/workload identities.
+4. Narrow permission policies and block unneeded data access.
+5. Investigate usage/export history and accounts touched by the workload.
+6. If used by production, coordinate recovery to prevent unplanned outages.
+7. Retain event metadata without copying plaintext secrets.
+8. Inspect target systems and consequences for personal data.
 
-Không “khắc phục” bằng cách chỉ đổi tên service account hoặc ẩn email owner; bí mật và quyền phải thật sự bị vô hiệu nếu đã lộ hoặc không còn cần.
+Never "remediate" by merely renaming a service account or hiding the owner's email; secrets and permissions must actually be invalidated if exposed or unneeded.
 
-## 19. Dữ liệu nhạy cảm: mức độ thiệt hại và cách giảm rủi ro
+## 19. Sensitive data: harm levels and risk reduction
 
-Một số loại thông tin gây rủi ro đặc biệt:
- 
-| Loại | Đặc điểm | Hành động cần cân nhắc |
+Certain types of information carry heightened risk:
+
+| Type | Characteristics | Actions to consider |
 |---|---|---|
-| Ảnh giấy tờ/định danh | Có thể hỗ trợ mạo danh, khó thay thế | Thu hồi bản sao, giới hạn truy cập, đánh giá nguy cơ gian lận |
-| Sinh trắc/liveness | Có thể khó thay đổi khi lộ | Điều tra loại sample/template, bảo vệ chuyên biệt |
-| Recovery code/TOTP seed | Có thể giúp chiếm tài khoản | Thu hồi/đăng ký lại authenticator theo workflow an toàn |
-| Refresh token | Có thể duy trì phiên | Revoke token family và kiểm tra reuse |
-| Private key/service secret | Có thể mở rộng quyền truy cập | Rotation/revocation, điều tra workload action |
-| Role đặc quyền và danh sách quản trị | Cho biết bề mặt tấn công | Giới hạn chia sẻ, rà soát account target |
-| Login history/IP/location | Có thể tiết lộ hành vi và vị trí | Giảm trường, hạn chế mục đích và người đọc |
-| Hồ sơ nhân sự nhạy cảm | Có thể gây tổn hại cá nhân | Hạn chế access, đánh giá thông báo và hỗ trợ phù hợp |
+| ID/document scans | Can aid impersonation; hard to replace | Pull back copies, restrict access, assess fraud risk |
+| Biometrics/liveness | Hard to change if exposed | Determine sample/template type, specialized protections |
+| Recovery codes/TOTP seeds | Enable account takeover | Revoke/re-enroll authenticators via secure workflow |
+| Refresh tokens | Maintain persistent sessions | Revoke token families and check reuse |
+| Private keys/service secrets | Expand access capabilities | Rotate/revoke, investigate workload actions |
+| Privileged roles and admin lists | Reveal attack surface | Limit sharing, review target accounts |
+| Login history/IP/location | Can reveal habits and location | Minimize fields, restrict purposes and readers |
+| Sensitive HR dossiers | Can cause personal harm | Restrict access, assess notices and appropriate support |
 
-**Đổi mật khẩu không giải quyết mọi loại lộ dữ liệu**. Nếu tài liệu proofing hoặc dữ liệu sinh trắc bị lộ, không thể “thu hồi” đặc điểm sinh trắc như một bearer token. Cần đánh giá kỹ các biện pháp giảm tác động lâu dài và trách nhiệm hỗ trợ chủ thể.
+**Changing passwords does not resolve every data leak.** If proofing documents or biometrics leaked, you cannot "revoke" biometric traits like a bearer token. Carefully evaluate long-term harm mitigation and subject-support responsibilities.
 
-## 20. Tác động tới quyền của data subject và privacy access requests
+## 20. Impact on data subject rights and privacy access requests
 
-Một privacy incident có thể dẫn đến yêu cầu truy cập, đính chính, xóa, hạn chế xử lý hoặc các quyền khác tùy pháp luật áp dụng. IAM cần hỗ trợ nhưng **không biến một privacy request thành quyền đăng nhập lại hệ thống**.
+A privacy incident may spark requests for access, rectification, erasure, processing restriction, or other rights depending on applicable law. IAM must support these **without turning privacy requests into system login access**.
 
-Ví dụ: một Leaver nghi tài khoản cũ bị sử dụng có thể yêu cầu thông tin liên quan. Workflow phải:
+For example, a Leaver suspecting their old account was abused may request related records. The workflow must:
 
-1. Xác minh requester bằng kênh phù hợp ngoài SSO nếu tài khoản đã disable.
-2. Liên kết đúng `personId`, IdP `iss`/`sub` và account mapping.
-3. Tìm dữ liệu trong phạm vi quyền và nghĩa vụ phù hợp.
-4. Xem xét thông tin của người thứ ba, security secrets và ngoại lệ.
-5. Cung cấp thông tin qua kênh bảo mật sau review.
-6. Ghi bằng chứng xử lý với retention riêng.
+1. Verify the requester over an appropriate off-SSO channel if accounts are disabled.
+2. Accurately resolve `personId`, IdP `iss`/`sub`, and account mappings.
+3. Locate data within appropriate rights and obligations scope.
+4. Review third-party details, security secrets, and exceptions.
+5. Supply information over a secure channel after review.
+6. Record handling evidence with dedicated retention.
 
-Nếu sự cố là **gửi nhầm DSAR export**, ưu tiên vô hiệu hóa download link, liên hệ người nhận, xác định có download hay chia sẻ không, đánh giá phạm vi và thông báo theo quy định. Không thu thập thêm chứng từ người bị ảnh hưởng vào ticket nếu không cần.
+If the incident is **misdelivering a DSAR export**, prioritize disabling the download link, contacting the recipient, determining whether downloads/sharing occurred, assessing scope, and notifying per rules. Avoid collecting extra documents from affected individuals into tickets unless necessary.
 
-### 20.1. Không làm mất bằng chứng khi có yêu cầu xóa
+### 20.1. Avoid losing evidence on erasure requests
 
-Một số record có thể thuộc legal hold hoặc nghĩa vụ lưu giữ phù hợp. Yêu cầu xóa dữ liệu và yêu cầu giữ chứng cứ phải được đánh giá song song theo phạm vi cụ thể; không dùng legal hold để giữ mọi dữ liệu vĩnh viễn hoặc cấp lại quyền truy cập cũ.
+Some records may be under legal holds or valid retention duties. Erasure requests and evidence-preservation duties must be evaluated in parallel against concrete scopes; never use legal holds to retain all data forever or reinstate old access rights.
 
-## 21. Bên thứ ba, nhà cung cấp và xử lý xuyên hệ thống
+## 21. Third parties, vendors, and cross-system processing
 
-Trong nhiều sự cố, dữ liệu đã tới IdP vendor, SaaS, cloud storage, dịch vụ proofing hoặc subprocessor. Tổ chức cần xác định **vai trò của từng bên và trách nhiệm hợp đồng/pháp lý**, không giả định chỉ hệ thống nguồn mới có dữ liệu.
+In many incidents, data reached IdP vendors, SaaS apps, cloud storage, proofing services, or subprocessors. Organizations must establish **each party's role and contractual/statutory duties**, rather than assuming only source systems hold data.
 
-### 21.1. Câu hỏi gửi vendor
+### 21.1. Questions for vendors
 
-- Hệ thống nào, tenant nào, loại dữ liệu nào đã nhận hoặc xử lý?
-- Luồng sai bắt đầu/kết thúc khi nào; có log/backup/export không?
-- Ai hoặc dịch vụ nào có quyền truy cập, có sự kiện tải/chuyển dữ liệu không?
-- Vendor đã cô lập credential, file chia sẻ hoặc account chưa?
-- Có thể xóa/hạn chế bản sao theo policy và căn cứ giữ không?
-- Có subprocessor hoặc vùng lưu trữ khác cần điều tra không?
-- Khi nào có thể cung cấp bằng chứng xác nhận và những hạn chế telemetry?
-- Ai chịu trách nhiệm thông báo cho ai, theo điều khoản và quy định nào?
+- Which systems, tenants, and data categories were received or processed?
+- When did the bad flow start/end; are logs/backups/exports present?
+- Which users or services had access; were there download/transfer events?
+- Did the vendor isolate compromised credentials, shared files, or accounts?
+- Can copies be deleted/restricted per policy and retention bases?
+- Are subprocessors or other storage regions involved in investigation?
+- When can confirmation evidence be supplied, and what telemetry limits exist?
+- Who owes notification to whom under which terms and regulations?
 
-Không tuyên bố đã “xóa sạch SaaS” khi chỉ nhận phản hồi `active=false`. Cũng không coi một email vendor nói “đã xử lý” là đủ nếu sự cố còn liên quan session/key hoặc bản sao chưa được kiểm chứng.
+Never declare a SaaS "completely wiped" upon receiving `active=false`. Equally, never accept a vendor email saying "handled" when sessions/keys or unverified replicas remain in question.
 
-### 21.2. Dữ liệu và jurisdiction
+### 21.2. Data and jurisdictions
 
-Nếu dữ liệu liên quan nhiều khu vực, nghĩa vụ bảo vệ, lưu giữ, thông báo và chuyển dữ liệu có thể khác nhau. Cần lập **bản đồ data subjects, hệ thống, bên nhận và khu vực liên quan** cùng legal/privacy owner. Không tự áp thời hạn của một luật cho mọi người hoặc mọi hệ thống.
+If data spans multiple regions, protection, retention, notification, and transfer obligations may vary. Build a **map of data subjects, systems, recipients, and relevant jurisdictions** with legal/privacy owners. Never apply one statute's deadline blindly to every person or system.
 
-## 22. Nghĩa vụ thông báo: quyết định dựa trên luật và dữ liệu thực tế
+## 22. Notification obligations: decisions grounded in law and actual data
 
-Một privacy incident **không tự động** đồng nghĩa phải gửi thông báo công khai. Các chế độ pháp lý có thể yêu cầu thông báo cơ quan quản lý, chủ thể dữ liệu, đối tác hoặc bên khác dựa trên loại sự cố, rủi ro, ngưỡng và thời hạn cụ thể.
+A privacy incident **does not automatically** require public notification. Legal regimes may mandate notifying regulators, data subjects, partners, or other parties based on incident type, risk, thresholds, and specific timelines.
 
-**Không nên hard-code một con số giờ/ngày áp cho mọi incident.** Với một số khuôn khổ, ví dụ GDPR, quy tắc thông báo có các điều kiện, ngoại lệ và mốc riêng; pháp luật và nghĩa vụ hợp đồng áp dụng tại nơi khác có thể khác.
+**Never hard-code a single hour/day limit for every incident.** Under some frameworks, such as GDPR, breach notification rules carry specific criteria, exceptions, and clocks; applicable laws and contracts elsewhere may differ.
 
-### 22.1. Tài liệu phục vụ quyết định thông báo
+### 22.1. Documentation supporting notification decisions
 
-| Dữ liệu quyết định | Nội dung |
+| Decision data | Contents |
 |---|---|
-| Incident classification | Privacy incident, personal data breach hoặc chưa xác định |
-| Data categories | Loại dữ liệu, độ nhạy, khả năng tái nhận diện |
-| Affected scope | Nhóm và số lượng/ước lượng có căn cứ |
-| Incident timeline | Khi xảy ra, phát hiện, xác nhận, cô lập |
-| Exposure and consequences | Đã truy cập/tiết lộ gì, khả năng tổn hại |
-| Mitigations | Token revoked, access disabled, bản sao được xử lý |
-| Legal assessment | Phạm vi luật, vai trò controller/processor, ngưỡng thông báo |
-| Notification plan | Bên nhận, nội dung, kênh, hạn và người phê duyệt |
-| Remaining unknowns | Những thông tin chưa thể xác nhận và cách cập nhật |
-| Follow-up | Hỗ trợ người bị ảnh hưởng, rà soát phát sinh sau thông báo |
+| Incident classification | Privacy incident, personal data breach, or undetermined |
+| Data categories | Data types, sensitivity, re-identifiability |
+| Affected scope | Cohorts and justified counts/estimates |
+| Incident timeline | Occurred, detected, confirmed, contained |
+| Exposure and consequences | What was accessed/disclosed, likelihood of harm |
+| Mitigations | Tokens revoked, access disabled, replicas handled |
+| Legal assessment | Applicable laws, controller/processor roles, notification thresholds |
+| Notification plan | Recipients, contents, channels, deadlines, approvers |
+| Remaining unknowns | Unconfirmed details and update plans |
+| Follow-up | Support for affected individuals, post-notice monitoring |
 
-### 22.2. Nguyên tắc truyền thông
+### 22.2. Communication principles
 
-- Cụ thể về thông tin **đã xác minh**; tách giả thuyết và phần đang điều tra.
-- Tránh tiết lộ thêm dữ liệu cá nhân hoặc thông tin nhạy cảm của người khác.
-- Giải thích các biện pháp giảm rủi ro người nhận nên thực hiện khi thích hợp.
-- Có đầu mối hỗ trợ và cách nhận cập nhật.
-- Phối hợp thông điệp giữa security, privacy, legal, vendor và communications.
-- Không đưa credential hoặc full incident evidence vào email/thông báo.
+- Be specific about **verified** facts; separate hypotheses and ongoing investigation.
+- Avoid disclosing extra personal data or sensitive details about others.
+- Explain risk-mitigation steps recipients should take where appropriate.
+- Provide support contacts and ways to receive updates.
+- Coordinate messaging across security, privacy, legal, vendors, and communications.
+- Never embed credentials or full incident evidence inside emails/notices.
 
-Việc một nhà cung cấp đã thông báo không bảo đảm tổ chức đã hoàn tất mọi nghĩa vụ của mình; trách nhiệm phải được kiểm tra theo vai trò và hợp đồng.
+A vendor having sent a notice does not guarantee the organization fulfilled all its own duties; verify obligations by role and contract.
 
-## 23. Khôi phục, remediation và xác minh không còn quyền tồn dư
+## 23. Recovery, remediation, and verifying zero residual access
 
-Khắc phục có thể gồm:
+Remediation may encompass:
 
-1. **Fix nguyên nhân:** policy, schema allowlist, secret handling, connector, workflow hoặc nguồn HRIS.
-2. **Revoke sai lệch:** credential, session, entitlement, group, account, sharing link.
-3. **Reconcile từng đích:** so actual state với desired state.
-4. **Giảm bản sao dữ liệu:** vendor/source/cache/log/export theo mục đích và khả năng hợp lệ.
-5. **Kiểm thử tái phát:** Mover, Leaver, SCIM retry, token expired, role trực tiếp, restore.
-6. **Rà soát đặc quyền:** least privilege, SoD, service identity owners.
-7. **Theo dõi hậu sự cố:** truy cập bất thường, token reuse, exposure mới, bên thứ ba chưa xác nhận.
-8. **Đóng đúng thẩm quyền:** security và privacy/legal (khi liên quan) ký nhận phần việc tương ứng.
+1. **Fix root cause:** policies, schema allowlists, secret handling, connectors, workflows, or HRIS sources.
+2. **Revoke drift:** credentials, sessions, entitlements, groups, accounts, sharing links.
+3. **Reconcile each target:** compare actual state against desired state.
+4. **Reduce data copies:** vendors/sources/caches/logs/exports per valid purpose and feasibility.
+5. **Regression testing:** Mover, Leaver, SCIM retries, expired tokens, direct roles, restores.
+6. **Privilege review:** least privilege, SoD, service identity owners.
+7. **Post-incident monitoring:** anomalous access, token reuse, new exposure, unconfirmed third parties.
+8. **Proper closure sign-off:** security and privacy/legal (where involved) sign off on respective portions.
 
-### 23.1. Desired state và actual state
+### 23.1. Desired state vs. actual state
 
 ```text
 desired:
@@ -703,54 +703,54 @@ desired:
   targetAppActive: false
   directAdminRoles: []
 
-actual (trước remediation):
+actual (pre-remediation):
   idpEnabled: false
   targetAppActive: true
   directAdminRoles: ["report-reader"]
 
-actual (sau remediation và xác nhận):
+actual (post-remediation and verification):
   idpEnabled: false
   targetAppActive: false
   directAdminRoles: []
 ```
 
-Giữ riêng các bằng chứng như `targetConfirmationId` hoặc `reconciliationRunId`. Không dùng mỗi trạng thái IAM local để khẳng định một SaaS đã thay đổi thật.
+Keep evidence like `targetConfirmationId` or `reconciliationRunId` separately. Never rely solely on local IAM state to assert a SaaS actually changed.
 
-### 23.2. Khi việc khắc phục có thể gây lộ dữ liệu thêm
+### 23.2. When remediation itself risks spreading data
 
-Gửi nguyên payload chứa PII cho nhiều nhóm “để debug” có thể làm sự cố lan rộng. Chỉ chia sẻ **mã tham chiếu, field cần thiết và các kết quả đã giới hạn**, giữ raw evidence ở kho có quyền phù hợp.
+Sending full PII payloads to multiple teams "to debug" can widen an incident. Share only **reference IDs, needed fields, and scoped results**, keeping raw evidence in appropriately permissioned stores.
 
-## 24. Retention, legal hold và phục hồi backup sau sự cố
+## 24. Retention, legal holds, and backup restores post-incident
 
-Một incident tạo thêm dữ liệu: ticket, danh sách subject bị ảnh hưởng, bản export điều tra, bản chụp cấu hình, log, email vendor, quyết định thông báo và chứng cứ thu hồi. Tất cả cần có **mục đích, thời hạn và quyền truy cập**.
+An incident creates extra data: tickets, affected-subject lists, investigative exports, config snapshots, logs, vendor emails, notification decisions, and revocation evidence. All require **purpose, duration, and access controls**.
 
-| Loại bản ghi | Mục đích | Lưu ý |
+| Record type | Purpose | Notes |
 |---|---|---|
-| Incident metadata | Điều phối, kiểm toán và học kinh nghiệm | Không đính full PII nếu chỉ cần reference |
-| Forensic evidence | Tái dựng sự kiện và chứng minh phạm vi | Khóa truy cập, chain of custody, hold khi hợp lệ |
-| Account mapping | Thu hồi và xác minh các đích | Không xóa trước khi deprovision xong |
-| Credential đã lộ | Không nên giữ vật liệu dùng được | Revoke/rotate; chỉ giữ metadata và bằng chứng thích hợp |
-| Notification records | Chứng minh quyết định/kênh thông báo | Scope dữ liệu, retention riêng |
-| Vendor confirmations | Đối soát kết quả xử lý ở bên nhận | Ghi đích, thời gian, giới hạn và tình trạng thực tế |
-| Temporary exports | Phân tích/tra cứu có thời hạn | Xóa/hạn chế sau khi hết mục đích |
-| Backup/archives | Khôi phục dịch vụ | Không được phục hồi quyền đã thu hồi |
+| Incident metadata | Coordination, audit, lessons learned | Do not attach full PII when references suffice |
+| Forensic evidence | Reconstruct events and prove scope | Lock access, chain of custody, hold when valid |
+| Account mappings | Revoke and verify targets | Never delete before deprovisioning completes |
+| Exposed credentials | Never retain usable material | Revoke/rotate; keep metadata and appropriate evidence only |
+| Notification records | Prove notification decisions/channels | Scope data, dedicated retention |
+| Vendor confirmations | Reconcile recipient processing outcomes | Record target, time, limits, and actual status |
+| Temporary exports | Time-bounded analysis/lookup | Delete/restrict after purpose concludes |
+| Backups/archives | Service recovery | Never restore revoked permissions |
 
-### 24.1. Chống hồi sinh quyền sau restore
+### 24.1. Preventing privilege resurrection after restore
 
-Sau khi restore snapshot, cần:
- 
-- Lấy trạng thái JML mới nhất từ nguồn có thẩm quyền.
-- Áp lại các revocations và tombstone/deletion events còn hiệu lực.
-- Kiểm tra token/secret cũ có thể hoạt động lại không.
-- Đối soát account/role ở IdP và các ứng dụng đích.
-- Chỉ đưa chức năng truy cập nhạy cảm vào hoạt động khi kiểm soát trạng thái đã đạt.
-- Ghi đầy đủ phát hiện bất thường để điều tra.
+After restoring a snapshot:
 
-**Restore thành công về kỹ thuật không đồng nghĩa khôi phục đúng trạng thái bảo mật/privacy.**
+- Fetch the latest JML state from authoritative sources.
+- Reapply active revocations and tombstone/deletion events.
+- Verify old tokens/secrets cannot work again.
+- Reconcile accounts/roles across IdP and target apps.
+- Enable sensitive access functions only after state checks pass.
+- Record all anomalies for investigation.
 
-## 25. Thiết kế incident event và các điểm kiểm soát kỹ thuật
+**A technically successful restore does not mean security/privacy state was safely restored.**
 
-### 25.1. Hợp đồng sự kiện tối thiểu
+## 25. Designing incident events and technical controls
+
+### 25.1. Minimal event contract
 
 ```json
 {
@@ -772,9 +772,9 @@ Sau khi restore snapshot, cần:
 }
 ```
 
-Đây là **schema minh họa** cho observability nội bộ; `subjectRef` vẫn có thể là dữ liệu cá nhân và phải hạn chế người nhận. Không thêm email, token hoặc lý do nghỉ việc chi tiết chỉ để làm event “dễ đọc”.
+This is an **illustrative schema** for internal observability; `subjectRef` remains potential personal data and must restrict readers. Never add emails, tokens, or detailed termination reasons just to make events "human-friendly."
 
-### 25.2. Pseudocode kiểm soát sai lệch Leaver
+### 25.2. Pseudocode for catching Leaver drift
 
 ```java
 enum IncidentSignal {
@@ -812,9 +812,9 @@ IncidentSignal assessLeaverState(
 }
 ```
 
-Đoạn mã là **pseudocode Java**, không phải thư viện chạy độc lập. Nó không thể kết luận “không có sự cố privacy” chỉ từ việc account không active; còn phải điều tra dữ liệu có bị truy cập trước khi revoke hay không. Thực tế cần xác thực nguồn HRIS, xử lý sự kiện đến muộn, độ mới của đích, partial failures, backoff, cache, local session và ranh giới tenant.
+This is **Java pseudocode**, not a standalone library. It cannot conclude "no privacy incident" solely from an inactive account; you still must investigate whether data was accessed prior to revocation. Production systems must authenticate HRIS sources, handle late events, target freshness, partial failures, backoff, caches, local sessions, and tenant boundaries.
 
-### 25.3. Từ cảnh báo kỹ thuật đến privacy assessment
+### 25.3. From technical signal to privacy assessment
 
 ```text
 Residual access signal
@@ -827,204 +827,204 @@ Residual access signal
   -> verify + audit + post-incident review
 ```
 
-**Signal không tự động là kết luận breach.** Kỹ thuật phát hiện cung cấp bằng chứng để người có trách nhiệm phân loại và quyết định theo luật.
+**A signal is not automatically a breach conclusion.** Technical detection provides evidence for accountable owners to classify and decide under law.
 
-## 26. Kịch bản thực hành: Leaver còn truy cập SaaS
+## 26. Practical scenario: Leaver retains SaaS access
 
-Giả sử một nhân viên kết thúc quan hệ vào **22/11/2026**, nhưng sáng **23/11/2026** reconciliation phát hiện `tasks-app` vẫn báo `active=true`. Thời gian này chỉ là ví dụ luyện tập.
+Suppose an employee's relationship ends on **2026-11-22**, yet on the morning of **2026-11-23**, reconciliation finds `tasks-app` still reporting `active=true`. These dates are training examples only.
 
-### 26.1. Diễn biến có thể xảy ra
+### 26.1. Possible progression
 
-| Bước | Sự kiện | Câu hỏi và hành động |
+| Step | Event | Questions and actions |
 |---|---|---|
-| 1 | HRIS gửi Leaver `effectiveAt` | IAM đã nhận và xử lý phiên bản event nào? |
-| 2 | IAM khóa IdP nhưng SCIM connector lỗi | Có retry, alert và owner được gọi không? |
-| 3 | SaaS vẫn active | Có local session hoặc API token còn hiệu lực không? |
-| 4 | Reconciliation phát hiện mismatch | Cô lập bằng account disable/role revoke theo runbook |
-| 5 | Audit đích ghi một số sự kiện | Sự kiện đó là automation hay user access? Dữ liệu nào liên quan? |
-| 6 | Privacy và legal đánh giá | Có xác nhận truy cập dữ liệu cá nhân ngoài mục đích không? Nghĩa vụ gì? |
-| 7 | Connector được sửa | Kiểm thử late event, retry, idempotency và direct grants |
-| 8 | Target xác nhận inactive | Reconcile mọi đường truy cập; giữ chứng cứ tối thiểu |
-| 9 | Theo dõi và đóng | Cập nhật KPI, postmortem, biện pháp phòng ngừa |
+| 1 | HRIS sends Leaver `effectiveAt` | Which event version did IAM receive and process? |
+| 2 | IAM locks IdP yet SCIM connector fails | Did retries, alerts, and owner paging trigger? |
+| 3 | SaaS stays active | Are local sessions or API tokens still valid? |
+| 4 | Reconciliation detects mismatch | Contain via account disable/role revoke per runbook |
+| 5 | Target audit shows some events | Were those automation or user access? Which data was involved? |
+| 6 | Privacy and legal assess | Was out-of-purpose access to personal data confirmed? What duties apply? |
+| 7 | Connector fixed | Test late events, retries, idempotency, and direct grants |
+| 8 | Target confirms inactive | Reconcile all access paths; retain minimal evidence |
+| 9 | Monitor and close | Update KPIs, postmortem, preventive controls |
 
-**Bài học:** `active=true` là **dấu hiệu quyền tồn dư**, chưa đủ để suy ra một số lượng cụ thể người bị lộ dữ liệu. Phải phân biệt khả năng truy cập với sự kiện đã đọc và giới hạn log.
+**Lesson:** `active=true` is a **residual access indicator**, insufficient by itself to state a specific count of exposed people. Separate access capability from observed read events and log limitations.
 
-### 26.2. Câu hỏi cho người học
+### 26.2. Questions for learners
 
-1. Tại sao khóa IdP mà không thu hồi local SaaS session là chưa đủ?
-2. Nếu SCIM trả HTTP 200 nhưng SaaS vẫn active, cần bằng chứng nào?
-3. Nếu không có read logs, mô tả khả năng tác động thế nào cho trung thực?
-4. Nếu account mapping đã bị xóa trước khi reconciliation, đội ứng cứu gặp khó khăn gì?
-5. Privacy team cần dữ liệu gì để đánh giá thông báo, và dữ liệu nào không nên nhúng vào ticket?
+1. Why is locking the IdP without revoking local SaaS sessions insufficient?
+2. If SCIM returns HTTP 200 yet the SaaS stays active, what evidence is needed?
+3. If read logs are absent, how do you describe potential impact honestly?
+4. If account mappings were deleted before reconciliation, what obstacle does the response team hit?
+5. What facts does the privacy team need to assess notifications, and what data must stay out of tickets?
 
-**Gợi ý:** ưu tiên chặn đường truy cập thực tế, thu thập nguồn/target evidence, đánh giá loại dữ liệu và khả năng sử dụng; không khẳng định “không lộ” khi thiếu log và không khẳng định “chắc chắn lộ” chỉ từ trạng thái active.
+**Hints:** prioritize blocking real access paths, gather source/target evidence, evaluate data types and usage likelihood; never claim "no exposure" when logs are missing and never claim "confirmed exposure" from active status alone.
 
-## 27. Kịch bản thực hành: claim nhạy cảm bị phát hành tới SaaS
+## 27. Practical scenario: sensitive claim released to SaaS
 
-Một bản cập nhật IdP thêm `dateOfBirth` vào ID token cho ứng dụng `docs-app`, dù ứng dụng chỉ cần subject và quyền đọc tài liệu.
+An IdP update adds `dateOfBirth` to ID tokens for `docs-app`, even though the app needs only subject and document read permission.
 
-### 27.1. Các bước xử lý
+### 27.1. Response steps
 
-1. Xác nhận cấu hình phát hành claim, lịch thay đổi và client được tác động.
-2. Ngừng phát hành claim không cần và kiểm tra mọi client dùng cùng policy.
-3. Xác định giai đoạn token có claim, đối tượng token, nơi token có thể bị log/lưu.
-4. Liên hệ ứng dụng/provider về khả năng lưu ID token hoặc sao chép claim vào profile.
-5. Kiểm tra có truy cập trái phép hoặc sử dụng ngoài mục đích không.
-6. Phân loại ảnh hưởng quyền riêng tư, đối tượng, pháp lý/hợp đồng và quyết định thông báo theo luật.
-7. Kiểm thử **client-specific claims** và regression test chống over-sharing.
-8. Theo dõi bản sao và retention, không tin “token hết hạn” là mọi dữ liệu đã biến mất.
+1. Confirm claim release configuration, change history, and impacted clients.
+2. Stop releasing the unneeded claim and inspect all clients sharing that policy.
+3. Determine the period tokens carried the claim, token recipients, and where tokens might have been logged/saved.
+4. Contact the app/provider regarding ID token storage or copying the claim into profiles.
+5. Check for unauthorized access or out-of-purpose use.
+6. Classify privacy impact, affected subjects, legal/contractual scope, and notification decisions per law.
+7. Verify **client-specific claims** and regression tests against over-sharing.
+8. Track replicas and retention—do not assume "token expired" means all data vanished.
 
-### 27.2. Không nhầm “token expired” với “data deleted”
+### 27.2. Never confuse "token expired" with "data deleted"
 
-JWT có `exp` có nghĩa token hết thời hạn hợp lệ theo cơ chế kiểm tra, **không có nghĩa bản sao payload bị tự động xóa** khỏi log, cache hoặc hệ thống phân tích. Vấn đề privacy của việc phát hành sai claim có thể tiếp tục tồn tại sau khi token không còn dùng để xác thực.
+A JWT having `exp` means the token fails validation checks after expiry, **not that copies of its payload auto-delete** from logs, caches, or analytics systems. Privacy issues from mis-releasing claims can persist long after tokens stop authenticating.
 
-## 28. Kịch bản thực hành: API key workload bị công khai
+## 28. Practical scenario: workload API key exposed publicly
 
-Một pipeline build vô tình ghi API key của service identity có quyền đọc hồ sơ khách hàng vào log mà nhiều nhân viên có thể xem.
+A build pipeline accidentally prints the API key of a service identity holding customer-profile read access into logs viewable by many employees.
 
-Các câu hỏi cần xử lý:
+Questions to address:
 
-- Key có còn hoạt động không, scope nào, có thể dùng từ đâu?
-- Ai có quyền xem log và đã có download/copy hay chưa?
-- Có dấu hiệu API được dùng bất thường trong thời gian lộ không?
-- Dữ liệu khách hàng nào có thể bị truy cập?
-- Có các bản sao log ở SIEM, archive, CI artifact, ticket hoặc vendor không?
-- Workload có cách chuyển sang managed identity hoặc secret ngắn hạn không?
+- Is the key still active, what is its scope, and where can it be used from?
+- Who could view the logs, and were any downloaded or copied?
+- Are there signs of anomalous API usage during the exposure window?
+- Which customer data could have been accessed?
+- Do log copies exist in SIEM, archives, CI artifacts, tickets, or vendors?
+- Can the workload migrate to managed identities or short-lived secrets?
 
-**Ứng phó:** revoke/rotate key, chặn quyền không cần, điều tra hành vi sử dụng, giới hạn/xử lý log chứa secret theo chính sách, rà soát dữ liệu cá nhân có thể bị ảnh hưởng và áp các biện pháp privacy/legal thích hợp. Không chỉ xóa dòng log đã phát hiện rồi kết luận mọi rủi ro đã chấm dứt.
+**Response:** revoke/rotate the key, block unneeded rights, investigate usage, restrict/clean secret-bearing logs per policy, review potentially affected personal data, and apply appropriate privacy/legal measures. Never just delete the discovered log line and declare all risk over.
 
-## 29. Kiểm thử và diễn tập privacy incident trong IAM
+## 29. Testing and drills for privacy incidents in IAM
 
-| Trường hợp diễn tập | Kết quả mong đợi |
+| Drill case | Expected outcome |
 |---|---|
-| SCIM connector đưa thêm field HRIS mới chưa được duyệt | Allowlist chặn; nếu đã gửi thì có incident/impact workflow |
-| Joiner nhận nhầm `global-admin` | Grant bị gỡ, kiểm tra access logs, sửa policy |
-| Mover đổi đơn vị nhưng quyền cũ còn | Detect mismatch, revoke, đánh giá dữ liệu đã truy cập |
-| Leaver có local account ngoài SSO | Reconciliation phát hiện và xử lý |
-| Token lộ trong log | Revoke/rotate, trace bản sao, loại secret khỏi telemetry |
-| JWT đã hết hạn nhưng token payload nằm trong BI | Vẫn đánh giá data exposure và retention |
-| SCIM PATCH 2xx nhưng target vẫn active | Không đánh dấu complete, retry/escalate |
-| Source event đến muộn khiến account bật lại | Source version và effective state chặn hồi sinh quyền |
-| DR restore snapshot trước Leaver | Reapply revocations và reconcile trước mở quyền |
-| DSR export gửi nhầm email | Ngừng link, xác định download, đánh giá thông báo |
-| Lộ ảnh proofing trong support ticket | Giới hạn truy cập, điều tra mọi bản sao |
-| SaaS vendor chưa xác nhận xóa | Tracking rõ trạng thái pending, không kết luận hoàn tất |
-| Audit event chứa email + token | Redact, bảo vệ chứng cứ, điều tra token misuse |
-| Service identity dùng PAT cá nhân | Đổi sang identity phù hợp, revoke PAT, kiểm tra access |
-| Security triage chỉ thấy một mã subject giả | Có workflow tra ngược được phê duyệt để tìm subject thật |
-| Incident có nhiều affected tenants | Không gộp nhầm account/đối tượng liên tenant |
-| Người vận hành mở chứng cứ ngoài case | RBAC/ABAC từ chối, audit truy cập |
-| Có legal hold phạm vi hẹp | Giữ đúng bản ghi, không khôi phục quyền |
-| Thiếu read logs tại app đích | Ghi giới hạn bằng chứng, không đoán “chưa ai truy cập” |
-| Incident bị đóng nhưng quyền tồn dư quay lại | Giám sát hậu sự cố phát hiện và reopen |
+| SCIM connector adds unapproved new HRIS field | Allowlist blocks; if already sent, incident/impact workflow runs |
+| Joiner mistakenly receives `global-admin` | Grant removed, access logs checked, policy fixed |
+| Mover changes unit yet old access stays | Mismatch detected, revoked, accessed data assessed |
+| Leaver has local account outside SSO | Reconciliation catches and resolves |
+| Token leaks into logs | Revoked/rotated, copies traced, secrets stripped from telemetry |
+| JWT expired yet token payload sits in BI | Still evaluated for data exposure and retention |
+| SCIM PATCH 2xx yet target remains active | Not marked complete; retried/escalated |
+| Late source event re-enables account | Source version and effective state block privilege resurrection |
+| DR restores pre-Leaver snapshot | Revocations reapplied and reconciled before opening access |
+| DSR export emailed to wrong recipient | Link killed, download checked, notification assessed |
+| Proofing photo leaked in support ticket | Access restricted, all replicas investigated |
+| SaaS vendor has not confirmed deletion | Pending status clearly tracked; not closed as complete |
+| Audit event contains email + token | Redacted, evidence protected, token misuse investigated |
+| Service identity uses personal PAT | Migrated to proper identity, PAT revoked, access audited |
+| Security triage sees only a pseudonym | Approved reverse-lookup workflow resolves real subject |
+| Incident spans multiple affected tenants | Cross-tenant accounts/subjects never merged |
+| Operator opens evidence outside assigned case | RBAC/ABAC denies, access audited |
+| Narrowly scoped legal hold active | Exact records retained; permissions never reopened |
+| Target app lacks read logs | Evidence limitation documented; never guess "nobody accessed" |
+| Incident closed yet residual access returns | Post-incident monitoring detects and reopens |
 
-### 29.1. Kết quả một cuộc diễn tập phải kiểm tra
+### 29.1. What a drill report must verify
 
-- Vai trò và số liên lạc escalation có hoạt động không?
-- Cô lập quyền thực tế có thành công ở **từng** đích không?
-- Có thể tìm từ subject → account → resource → affected data không?
-- Timeline có phân biệt detected/occurred/contained không?
-- Bằng chứng có được bảo vệ mà không nhân bản PII quá mức không?
-- Người có thẩm quyền đánh giá privacy/legal nhận đủ thông tin không?
-- Quyết định thông báo có được ghi cùng căn cứ không?
-- Có thể chứng minh remediation và ngăn tái diễn không?
+- Did roles and escalation contacts work?
+- Did practical containment succeed at **every** target?
+- Could responders trace subject → accounts → resources → affected data?
+- Did the timeline separate detected/occurred/contained?
+- Was evidence protected without over-replicating PII?
+- Did privacy/legal decision-makers receive sufficient facts?
+- Were notification decisions recorded with rationales?
+- Can remediation and recurrence prevention be proven?
 
-## 30. Chỉ số vận hành và cách diễn giải
+## 30. Operational metrics and interpretation
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi tăng |
+| Metric | Meaning | Warning when rising |
 |---|---|---|
-| **Time to detect** | Thời gian từ sự kiện ước lượng tới lúc phát hiện | Sự cố tồn tại lâu trước khi được biết |
-| **Time to contain** | Từ phát hiện tới khi chặn đường lộ/truy cập chính | Token/role/link tồn dư lâu |
-| **Time to revoke per target** | Thời gian thực tế đến xác nhận thu hồi ở đích | SaaS/connector chậm hoặc thiếu kiểm soát |
-| **Unconfirmed deprovision count** | Số đích chưa xác nhận Leaver | Rủi ro quyền tồn dư |
-| **Over-shared attribute findings** | Phát hiện claim/SCIM field ngoài data contract | Mở rộng thu thập không kiểm soát |
-| **Credential exposure findings** | Token/key/secret xuất hiện ở vị trí không được phép | Nguy cơ account/workload takeover |
-| **Re-identification access** | Lượt tra ngược mã giả qua mapping vault | Có thể cần điều tra lạm dụng |
-| **Pending vendor confirmations** | Bên nhận chưa xác nhận phạm vi/xóa/khóa | Khó khống chế bản sao |
-| **Investigation blind spots** | Hệ thống không đủ log truy cập/quyền | Khó đánh giá tác động trung thực |
-| **Repeat incident rate** | Sự cố cùng root cause tái diễn | Remediation chưa hiệu quả |
-| **Privacy decisions pending** | Incident thiếu kết luận nghĩa vụ theo policy | Escalation/coordination chưa đủ |
-| **Post-restore access regressions** | Quyền revoked xuất hiện lại sau restore | Thiếu revocation replay/reconciliation |
+| **Time to detect** | Elapsed time from estimated event to detection | Incidents persist long before discovery |
+| **Time to contain** | From detection to blocking main exposure/access path | Tokens/roles/links linger open |
+| **Time to revoke per target** | Actual time until target confirms revocation | Slow or under-controlled SaaS/connectors |
+| **Unconfirmed deprovision count** | Targets lacking Leaver confirmation | Residual access risk |
+| **Over-shared attribute findings** | Claims/SCIM fields exceeding data contracts | Uncontrolled collection expansion |
+| **Credential exposure findings** | Tokens/keys/secrets found in unauthorized places | Account/workload takeover risk |
+| **Re-identification access** | Reverse lookups of pseudonyms via mapping vault | May warrant abuse investigation |
+| **Pending vendor confirmations** | Recipients unconfirmed on scope/deletion/locking | Hard to contain copies |
+| **Investigation blind spots** | Systems lacking sufficient access/permission logs | Hard to assess impact honestly |
+| **Repeat incident rate** | Incidents recurring from the same root cause | Ineffective remediation |
+| **Privacy decisions pending** | Incidents lacking policy/statutory obligation conclusions | Insufficient escalation/coordination |
+| **Post-restore access regressions** | Revoked privileges returning after restore | Missing revocation replay/reconciliation |
 
-**Không đánh giá hiệu quả chỉ bằng số incident được đóng.** Một case đóng nhanh nhưng chưa thu hồi credential hoặc chưa xử lý vendor là chưa đáp ứng mục tiêu; cần xem **kết quả tại đích, tác động tới cá nhân và khả năng phòng lặp lại**.
+**Never evaluate effectiveness solely by closed incident count.** Closing quickly without revoking credentials or engaging vendors fails the goal; examine **target outcomes, individual impact, and recurrence prevention**.
 
-## 31. Các anti-pattern thường gặp
+## 31. Common anti-patterns
 
-**“Sự cố privacy chỉ xảy ra khi hacker lấy dữ liệu.”** Cấu hình chia sẻ quá mức, sử dụng sai mục đích hoặc cấp nhầm quyền cũng có thể tạo sự cố.
+**"Privacy incidents happen only when hackers steal data."** Over-sharing configs, out-of-purpose use, or mistaken grants can also create incidents.
 
-**“Có cảnh báo thì mặc định đã breach.”** Phải điều tra bằng chứng và dùng định nghĩa pháp lý thích hợp; near miss khác confirmed exposure.
+**"An alert automatically means a breach."** Investigate evidence and apply relevant legal definitions; near misses differ from confirmed exposures.
 
-**“Đã khóa IdP nên mọi đường truy cập kết thúc.”** SaaS local session, PAT, API key và account trực tiếp có thể vẫn hoạt động.
+**"IdP is locked, so all access ended."** SaaS local sessions, PATs, API keys, and direct accounts may still operate.
 
-**“SCIM trả 200 là đã thu hồi xong.”** Cần kiểm tra trạng thái target và quyền/session liên quan.
+**"SCIM returned 200, so revocation is done."** Verify target state and related permissions/sessions.
 
-**“Chỉ cần xóa file đang lộ, không cần điều tra bản sao.”** File có thể nằm trong cache, log, email, backup hoặc vendor export.
+**"Just delete the exposed file; no need to check copies."** Files may sit in caches, logs, emails, backups, or vendor exports.
 
-**“JWT đã ký là payload bí mật.”** Chữ ký không mã hóa; claims có thể bị lộ ở mọi nơi token xuất hiện.
+**"Signed JWTs mean payloads are secret."** Signatures do not encrypt; claims can leak wherever tokens appear.
 
-**“Log không ghi ai đọc tức là không ai đọc.”** Không có evidence có thể phản ánh telemetry thiếu; cần nêu giới hạn điều tra.
+**"Logs show no reads, so nobody read it."** Absent evidence may reflect missing telemetry; state investigative limitations.
 
-**“Dữ liệu đã băm/ẩn tên chắc chắn vô danh.”** Opaque ID, role hiếm và thời gian vẫn có thể liên kết người.
+**"Hashed/name-stripped data is definitely anonymous."** Opaque IDs, rare roles, and timestamps can still link individuals.
 
-**“Giữ mọi evidence mãi để an toàn.”** Evidence có PII/secret và cần retention, ACL, legal hold đúng phạm vi.
+**"Keep all evidence forever to be safe."** Evidence holds PII/secrets and needs retention, ACLs, and properly scoped legal holds.
 
-**“Không được revoke token vì sẽ mất chứng cứ.”** Có thể giữ metadata an toàn; ưu tiên ngăn lạm dụng đang diễn ra.
+**"Do not revoke tokens or you lose evidence."** Retain metadata safely; prioritize stopping ongoing abuse.
 
-**“Đổi password luôn giải quyết hết tác động.”** Ảnh giấy tờ, sinh trắc và bản sao dữ liệu đã lộ không biến mất khi đổi mật khẩu.
+**"Changing passwords always resolves all impact."** Leaked document scans, biometrics, and data copies do not vanish on password resets.
 
-**“Privacy team không cần biết kỹ thuật.”** Nghĩa vụ thông báo và đánh giá tác động cần thông tin kỹ thuật về dữ liệu, đường truy cập, phạm vi và khoảng thời gian.
+**"Privacy teams need no technical details."** Notification duties and impact assessments depend on technical facts about data, access paths, scope, and timeframes.
 
-**“Kỹ thuật tự quyết định chắc chắn không cần thông báo.”** Cần người có trách nhiệm pháp lý/privacy phê duyệt theo quy định áp dụng.
+**"Engineering decides unilaterally that no notice is needed."** Require approval from legal/privacy owners under applicable rules.
 
-**“Restore thành công là hệ thống an toàn.”** Backup cũ có thể khôi phục quyền đã thu hồi, token và account mapping lỗi thời.
+**"A successful restore means the system is safe."** Old backups can restore revoked privileges, tokens, and stale account mappings.
 
-**“Service account không phải người nên không liên quan privacy.”** Workload có thể truy cập dữ liệu cá nhân và metadata owner của con người.
+**"Service accounts are not people, so they ignore privacy."** Workloads can access personal data and human owner metadata.
 
-## 32. Checklist ứng phó privacy incident trong IAM
+## 32. Privacy incident response checklist in IAM
 
-| Câu hỏi kiểm tra | Bằng chứng hoặc hành động |
+| Check question | Evidence or action |
 |---|---|
-| Đã gắn incident ID, owner và mức độ ưu tiên? | Intake record và escalation |
-| Có phân biệt tín hiệu, giả thuyết và kết luận? | `confirmed`/`suspected`/`unknown` |
-| Đã xác định các loại dữ liệu cá nhân? | Data classification và purpose |
-| Có đường rủi ro nào đang tiếp diễn? | Token, account, group, file sharing, connector |
-| Có containment phù hợp không? | Revoke, disable, field release stop |
-| Có giữ chứng cứ mà không mở rộng lộ dữ liệu? | Evidence store, hash, ACL, chain of custody |
-| Có timeline đúng mốc? | `occurredAt`, `detectedAt`, `containedAt` |
-| Có nối đúng person và account? | `personId`, `iss`/`sub`, app/tenant/SCIM IDs |
-| Có bao phủ local account và quyền trực tiếp? | Actual state reconciliation |
-| Có kiểm tra Joiner proofing/over-sharing? | Data contracts, source and target evidence |
-| Có kiểm tra Mover stale claims/roles? | Source version, effectiveAt, cache/role checks |
-| Có kiểm tra Leaver session/PAT/SSH/API key? | Revocation confirmation per system |
-| Có điều tra liệu dữ liệu đã bị truy cập? | Read/export logs hoặc ghi rõ giới hạn |
-| Có đánh giá người bị ảnh hưởng và tác động? | Data subject mapping và risk analysis |
-| Có yêu cầu vendor xác nhận bản sao/containment? | Per-target evidence, contract owner |
-| Có đánh giá nghĩa vụ thông báo theo phạm vi luật? | Privacy/legal decision record |
-| Có thông báo khi cần qua kênh được phê duyệt? | Notification record, owner và nội dung |
-| Có xử lý dữ liệu nhạy cảm và recovery phù hợp? | Secret rotation/revoke, fraud-risk mitigation |
-| Có giữ đúng phạm vi legal hold? | Scope, owner, review and expiry |
-| Có sửa nguyên nhân và kiểm thử regression? | Policy/connector fix và tests |
-| Có xác nhận desired = actual ở mọi đích? | Reconciliation confirmations |
-| Có ngăn hồi sinh quyền sau restore? | Revocation ledger và restore drills |
-| Có xóa/hạn chế bản sao điều tra hết mục đích? | Retention/deletion plan |
-| Có giám sát sau khắc phục? | Access/credential/export alerts |
-| Có review postmortem và cập nhật runbook? | Root cause, action owner và due date |
+| Are incident ID, owner, and severity assigned? | Intake record and escalation |
+| Are signals, hypotheses, and conclusions separated? | `confirmed`/`suspected`/`unknown` |
+| Are personal data categories identified? | Data classification and purpose |
+| Are any risk paths still open? | Tokens, accounts, groups, file shares, connectors |
+| Is containment appropriate? | Revoke, disable, halt field release |
+| Is evidence preserved without expanding exposure? | Evidence store, hashes, ACLs, chain of custody |
+| Are timeline milestones accurate? | `occurredAt`, `detectedAt`, `containedAt` |
+| Are persons and accounts linked accurately? | `personId`, `iss`/`sub`, app/tenant/SCIM IDs |
+| Are local accounts and direct grants covered? | Actual-state reconciliation |
+| Are Joiner proofing/over-sharing checked? | Data contracts, source and target evidence |
+| Are Mover stale claims/roles checked? | Source version, `effectiveAt`, cache/role checks |
+| Are Leaver sessions/PATs/SSH/API keys checked? | Per-system revocation confirmation |
+| Was data access investigated? | Read/export logs or documented limitations |
+| Are affected individuals and impacts assessed? | Data subject mapping and risk analysis |
+| Were vendors asked to confirm replicas/containment? | Per-target evidence, contract owners |
+| Were notification duties assessed under applicable law? | Privacy/legal decision record |
+| Were notices sent when needed via approved channels? | Notification record, owner, and contents |
+| Are sensitive data and recovery handled properly? | Secret rotation/revocation, fraud-risk mitigation |
+| Are legal holds narrowly scoped? | Scope, owner, review, and expiry |
+| Are root causes fixed and regression-tested? | Policy/connector fixes and tests |
+| Is desired = actual confirmed across all targets? | Reconciliation confirmations |
+| Is post-restore privilege resurrection blocked? | Revocation ledger and restore drills |
+| Are investigative copies deleted/restricted post-purpose? | Retention/deletion plan |
+| Is post-remediation monitoring active? | Access/credential/export alerts |
+| Was a postmortem reviewed and runbooks updated? | Root cause, action owners, and due dates |
 
-## 33. Ghi nhớ
+## 33. Takeaways
 
-**Privacy incident trong IAM** không chỉ là sự kiện rò rỉ file. Nó có thể phát sinh khi dữ liệu danh tính bị phát hành quá mức, sai mục đích, gắn sai người, bị truy cập bằng token/credential bị chiếm, hoặc khi **RBAC/ABAC, IdP/SSO, SCIM** không cập nhật đúng vòng đời **Joiner–Mover–Leaver**.
+**Privacy incidents in IAM** are not limited to leaked files. They can arise when identity data is over-released, used out of purpose, linked to the wrong person, accessed with compromised tokens/credentials, or when **RBAC/ABAC, IdP/SSO, and SCIM** fail to track the **Joiner–Mover–Leaver** lifecycle accurately.
 
-Ứng phó hiệu quả phải phân biệt **cảnh báo, sự cố được xác nhận và personal data breach theo định nghĩa áp dụng**; song song thực hiện **containment, giữ chứng cứ an toàn, truy nguyên subject/đích/dữ liệu, đánh giá tác động privacy, xác định nghĩa vụ thông báo, khắc phục và đối soát**. Đừng khẳng định không có lộ dữ liệu khi thiếu telemetry, và cũng đừng coi khả năng truy cập là bằng chứng chắc chắn có data exfiltration.
+Effective response distinguishes **alerts, confirmed incidents, and personal data breaches under applicable definitions**, while running **containment, safe evidence preservation, subject/target/data tracing, privacy impact assessment, notification-duty determination, remediation, and reconciliation** in parallel. Never claim zero exposure without telemetry, and never treat access potential as proof of data exfiltration.
 
-Một thiết kế IAM có trách nhiệm cần biết **người nào đã có quyền gì, tại sao được cấp, quyền còn hoạt động ở đâu và ai xác nhận đã thu hồi**. Với dữ liệu nhạy cảm, service identities và những bản sao ở vendor/log/backup, tổ chức cần kiểm soát vòng đời riêng để sự cố không tiếp tục lan rộng trong lúc điều tra.
+Responsible IAM design knows **who held which permissions, why they were granted, where rights remain active, and who confirmed revocation**. For sensitive data, service identities, and replicas in vendors/logs/backups, maintain dedicated lifecycle controls so incidents never widen during investigation.
 
-Câu hỏi cuối cùng trước khi đóng case: **“Đã chặn mọi đường rủi ro thực tế, xác minh tác động tới cá nhân, xử lý nghĩa vụ liên quan và có bằng chứng hệ thống không tái diễn lỗi khi Joiner, Mover, Leaver hoặc restore chưa?”**
+Final question before closing a case: **"Have all real risk paths been blocked, individual impacts verified, related obligations addressed, and do we have evidence the system will not repeat the failure across Joiner, Mover, Leaver, or restores?"**
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management](https://csrc.nist.gov/pubs/sp/800/61/r3/final): tham khảo tổ chức năng lực ứng phó, phát hiện, quản lý và cải tiến.
-- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/): identity proofing, authentication và federation.
-- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) và [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644): quản lý User, Group và thao tác provisioning/deprovisioning.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): subject identifiers, ID token và claims.
-- [GDPR Article 4 — Definitions](https://gdpr-info.eu/art-4-gdpr/), [Article 33 — Notification of a personal data breach to the supervisory authority](https://gdpr-info.eu/art-33-gdpr/), [Article 34 — Communication of a personal data breach to the data subject](https://gdpr-info.eu/art-34-gdpr/): ví dụ về phân loại và nghĩa vụ thông báo trong một khuôn khổ pháp lý; **không mặc định áp dụng cho mọi sự cố/khu vực**.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) và [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): bảo vệ log, giám sát và giới hạn quyền.
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management](https://csrc.nist.gov/pubs/sp/800/61/r3/final): reference for organizing response, detection, governance, and continuous improvement capabilities.
+- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/): identity proofing, authentication, and federation.
+- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) and [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644): User/Group management and provisioning/deprovisioning operations.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): subject identifiers, ID tokens, and claims.
+- [GDPR Article 4 — Definitions](https://gdpr-info.eu/art-4-gdpr/), [Article 33 — Notification of a personal data breach to the supervisory authority](https://gdpr-info.eu/art-33-gdpr/), [Article 34 — Communication of a personal data breach to the data subject](https://gdpr-info.eu/art-34-gdpr/): examples of classification and notification duties in one legal framework; **not assumed applicable to every incident/jurisdiction**.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) and [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): protecting logs, monitoring, and bounding access.

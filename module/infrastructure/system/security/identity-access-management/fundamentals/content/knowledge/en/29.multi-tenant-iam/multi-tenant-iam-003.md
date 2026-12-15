@@ -1,80 +1,80 @@
 # Tenant membership
 
-## 1. Tenant membership là gì?
+## 1. What is tenant membership?
 
-Trong một hệ thống nhiều tenant, **tenant membership** là quan hệ xác định một chủ thể thuộc tenant nào, đang ở trạng thái nào và có thể được gán quyền trong phạm vi tenant đó ra sao. Tenant có thể đại diện cho một doanh nghiệp, một tổ chức khách hàng hoặc một không gian làm việc có ranh giới truy cập riêng.
+In a multi-tenant system, **tenant membership** is the relationship that determines which tenant a principal belongs to, what state that relationship is in, and how permissions can be assigned within that tenant's scope. A tenant can represent a business, a customer organization, or a workspace with its own access boundary.
 
-Ví dụ, Lan có một tài khoản trên nền tảng quản lý dự án. Lan là quản trị viên của Công ty An và là người xem của Công ty Bình. Hai quan hệ này độc lập:
+For example, Lan has an account on a project management platform. Lan is an administrator at Company An and a viewer at Company Binh. These two relationships are independent:
 
-| Chủ thể | Tenant | Trạng thái membership | Vai trò trong tenant |
+| Principal | Tenant | Membership status | Role in tenant |
 |---|---|---|---|
-| Lan | Công ty An | ACTIVE | ADMIN |
-| Lan | Công ty Bình | ACTIVE | VIEWER |
-| Lan | Công ty Cường | Không có membership | Không có |
+| Lan | Company An | ACTIVE | ADMIN |
+| Lan | Company Binh | ACTIVE | VIEWER |
+| Lan | Company Cuong | No membership | None |
 
-Việc Lan đăng nhập thành công chỉ xác nhận danh tính của Lan. Việc Lan thuộc Công ty An không cho phép Lan xem dữ liệu Công ty Bình, và quyền ADMIN ở Công ty An không đi theo Lan sang Công ty Bình.
+Lan logging in successfully only confirms Lan's identity. Belonging to Company An does not let Lan view Company Binh's data, and the ADMIN role in Company An does not follow Lan to Company Binh.
 
-Có thể hình dung:
+You can think of it this way:
 
-> Tài khoản trả lời “ai đang sử dụng hệ thống”; membership trả lời “chủ thể này có quan hệ gì với tenant đang xét”; chính sách phân quyền trả lời “trong quan hệ đó, hành động cụ thể có được phép không”.
+> The account answers "who is using the system"; membership answers "what relationship does this principal have with the tenant in question"; authorization policy answers "within that relationship, is the specific action permitted."
 
-Membership là một đầu vào quan trọng của quyết định truy cập, nhưng không thay thế toàn bộ cơ chế phân quyền.
+Membership is an essential input to an access decision, but it does not replace the full authorization mechanism.
 
-## 2. Phân biệt danh tính, membership, vai trò và tenant đang chọn
+## 2. Distinguishing identity, membership, role, and active tenant
 
-Bốn khái niệm thường bị trộn lẫn cần được tách rõ:
+Four frequently conflated concepts must be separated clearly:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| Danh tính hoặc tài khoản | Chủ thể là ai? | Subject nội bộ `u-174` |
-| Tenant | Ranh giới tổ chức hoặc dữ liệu nào? | `tenant-an` |
-| Membership | Chủ thể có thuộc tenant đó và còn hiệu lực không? | `u-174` là thành viên ACTIVE của `tenant-an` |
-| Vai trò hoặc quyền | Chủ thể được làm gì trong tenant? | ADMIN được mời thành viên; VIEWER chỉ đọc tài nguyên được phép |
+| Identity or account | Who is the principal? | Internal subject `u-174` |
+| Tenant | Which organizational or data boundary? | `tenant-an` |
+| Membership | Does the principal belong to that tenant and is it valid? | `u-174` is an ACTIVE member of `tenant-an` |
+| Role or permission | What can the principal do inside the tenant? | ADMIN may invite members; VIEWER may only read permitted resources |
 
-“Tenant đang chọn” trong giao diện chỉ là ngữ cảnh điều hướng. Nó không phải bằng chứng rằng tài khoản được phép hoạt động trong tenant đó. Mọi tenant ID từ URL, header, biểu mẫu hay bộ nhớ trình duyệt đều cần được máy chủ kiểm tra.
+The "currently selected tenant" in a UI is merely a navigation context. It is not proof that the account is permitted to operate in that tenant. Any tenant ID coming from a URL, header, form, or browser storage must be verified by the server.
 
-Tương tự, một tài khoản có trạng thái ACTIVE toàn hệ thống vẫn có thể bị SUSPENDED ở một tenant. Một membership ACTIVE cũng không đủ để truy cập nếu tài khoản đã bị khóa toàn cục hoặc tenant đã bị vô hiệu hóa theo chính sách vận hành.
+Similarly, an account with a globally ACTIVE status may still be SUSPENDED in one tenant. An ACTIVE membership is also insufficient for access if the global account has been locked or the tenant has been disabled under operational policy.
 
-Một công thức khái niệm cho hành động đọc tài liệu là:
+A conceptual formula for reading a document is:
 
 ```text
-cho phép =
-    danh tính đã được xác thực và được phép hoạt động
-    AND tenant mục tiêu được phép hoạt động
-    AND membership của đúng subject trong đúng tenant là ACTIVE
-    AND chính sách cho phép hành động đọc tài liệu
-    AND tài liệu thuộc đúng tenant mục tiêu
+allow =
+    identity is authenticated and permitted to operate
+    AND target tenant is permitted to operate
+    AND membership of the exact subject in the exact tenant is ACTIVE
+    AND policy allows the read-document action
+    AND the document belongs to the exact target tenant
 ```
 
-Một số hệ thống còn kiểm tra quyền theo từng tài nguyên, thời hạn truy cập, mức xác thực hoặc điều kiện thiết bị. Do đó, membership ACTIVE không có nghĩa là được đọc mọi dữ liệu trong tenant.
+Some systems also evaluate per-resource permissions, access expiration, authentication strength, or device conditions. Therefore, an ACTIVE membership does not mean permission to read all data inside the tenant.
 
-## 3. Mô hình dữ liệu cho membership
+## 3. Data model for membership
 
-### 3.1. Khóa quan hệ bằng subject và tenant
+### 3.1. Keying the relationship by subject and tenant
 
-Một mô hình cơ bản thường gồm:
+A baseline model typically includes:
 
-- `subjects`: danh tính nội bộ ổn định của người dùng hoặc loại chủ thể được hệ thống hỗ trợ.
-- `tenants`: các tenant và trạng thái của chúng.
-- `tenant_memberships`: quan hệ giữa subject và tenant.
-- `membership_role_assignments`: các vai trò được gán cho một membership.
-- `tenant_invitations`: lời mời chưa nhất thiết đã trở thành membership có hiệu lực.
+- `subjects`: stable internal identities for users or supported principal types.
+- `tenants`: tenants and their lifecycle states.
+- `tenant_memberships`: relationships between subjects and tenants.
+- `membership_role_assignments`: roles assigned to a membership.
+- `tenant_invitations`: invitations that have not necessarily become active memberships.
 
-Trong mô hình giữ lại một bản ghi quan hệ cho mỗi cặp subject–tenant, ràng buộc quan trọng là:
+In a model keeping one relationship record per subject–tenant pair, an essential constraint is:
 
 ```text
 UNIQUE (tenant_id, subject_id)
 ```
 
-Ràng buộc này ngăn hai yêu cầu chạy đồng thời tạo ra hai membership riêng cho cùng một quan hệ. Nếu cần hỗ trợ nhiều giai đoạn gia nhập, có thể lưu lịch sử sự kiện bên cạnh bản ghi hiện tại. Một thiết kế lưu nhiều bản ghi lịch sử trong cùng bảng phải có ràng buộc phù hợp để không xuất hiện hai quan hệ hiện hành mâu thuẫn.
+This constraint prevents two concurrent requests from creating two separate memberships for the same relationship. If multiple joining periods need to be tracked, event history can be stored alongside the current record. A design storing multiple historical rows in the same table must enforce appropriate constraints so two conflicting active relationships cannot exist.
 
-Không dùng email làm khóa membership. Email có thể thay đổi, có thể xuất hiện trong nhiều nguồn danh tính và không tự chứng minh quyền gia nhập một tenant.
+Do not use email as the membership key. Emails can change, can appear across multiple identity sources, and do not prove authority to join a tenant.
 
-Khi liên kết đăng nhập bên ngoài, hệ thống cần ánh xạ định danh ổn định của nguồn xác thực sang subject nội bộ theo quy tắc liên kết đã xác minh. Không tự gộp hai tài khoản chỉ vì chúng trả về cùng một chuỗi email.
+When federating external logins, the system must map the authentication source's stable identifier to an internal subject according to verified linking rules. Never automatically merge two accounts solely because they return the same email string.
 
-### 3.2. Ví dụ schema tối giản
+### 3.2. Minimal schema example
 
-Ví dụ SQL dưới đây minh họa phần quan hệ thành viên. Nó chưa bao gồm bảng role, lời mời, nhật ký và toàn bộ ràng buộc nghiệp vụ của một ứng dụng hoàn chỉnh.
+The SQL example below illustrates the membership relationship. It omits role tables, invitations, audit logs, and full business constraints of a complete application.
 
 ```sql
 CREATE TABLE tenant_memberships (
@@ -97,138 +97,138 @@ CREATE TABLE tenant_memberships (
 );
 ```
 
-Ý nghĩa của một số trường:
+Meaning of key fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `membership_id` | Định danh quan hệ để tham chiếu khi gán vai trò và ghi audit |
-| `tenant_id`, `subject_id` | Xác định chính xác quan hệ cần đánh giá |
-| `status` | Thể hiện khả năng sử dụng membership theo vòng đời |
-| `authorization_version` | Giúp phát hiện phiên hoặc cache mang thông tin quyền cũ |
-| `joined_at` | Thời điểm quan hệ được kích hoạt theo mô hình đã chọn |
-| `removed_at` | Hỗ trợ lưu vết việc rời tenant mà không xóa lịch sử |
+| `membership_id` | Relationship identifier referenced in role assignments and audit logs |
+| `tenant_id`, `subject_id` | Precisely identifies the relationship being evaluated |
+| `status` | Represents lifecycle usability of the membership |
+| `authorization_version` | Helps detect sessions or caches holding stale permission data |
+| `joined_at` | Timestamp when the relationship became active under the chosen model |
+| `removed_at` | Supports recording tenant departure without deleting history |
 
-`authorization_version` chỉ hữu ích nếu luồng kiểm tra thực sự so sánh nó với trạng thái có thẩm quyền. Việc tăng một con số trong cơ sở dữ liệu tự nó không vô hiệu hóa token đã phát hành.
+`authorization_version` is only useful if the enforcement path actually compares it against authoritative state. Incrementing a number in the database does not by itself invalidate already-issued tokens.
 
-Nếu vai trò được định nghĩa theo tenant, quan hệ gán vai trò phải bảo đảm role và membership thuộc cùng tenant. Có thể dùng khóa ngoại ghép hoặc một cơ chế ràng buộc tương đương ở tầng lưu trữ; không chỉ dựa vào việc giao diện đã lọc danh sách role.
+If roles are defined per tenant, role assignments must ensure that the role and membership belong to the same tenant. Composite foreign keys or an equivalent storage-layer constraint can be used; do not rely solely on the UI filtering the role list.
 
-## 4. Vòng đời của membership
+## 4. Membership lifecycle
 
-Tên trạng thái tùy thiết kế, nhưng cần định nghĩa rõ hành vi của từng trạng thái.
+Status names depend on design, but each status's behavior must be clearly defined.
 
-| Trạng thái | Ý nghĩa | Được dùng để truy cập nghiệp vụ? |
+| Status | Meaning | Permitted for business access? |
 |---|---|---|
-| PENDING | Đã có yêu cầu hoặc quan hệ chờ hoàn tất điều kiện gia nhập | Chưa |
-| ACTIVE | Đã hoàn tất điều kiện gia nhập, chưa bị đình chỉ hoặc loại bỏ | Có thể, nếu các điều kiện phân quyền khác cũng đạt |
-| SUSPENDED | Quan hệ tạm thời không được sử dụng | Không |
-| REMOVED | Quan hệ đã chấm dứt | Không |
+| PENDING | Request or relationship awaiting completion of onboarding conditions | Not yet |
+| ACTIVE | Onboarding conditions completed, neither suspended nor removed | Possibly, if other authorization conditions pass |
+| SUSPENDED | Relationship temporarily unusable | No |
+| REMOVED | Relationship terminated | No |
 
-Một lời mời chưa được chấp nhận có thể chỉ tồn tại trong bảng invitation. Không nhất thiết phải tạo một subject hoặc một membership PENDING khi người được mời chưa có tài khoản.
+An unaccepted invitation may exist solely in the invitation table. There is no requirement to create a subject or a PENDING membership when the invitee does not yet have an account.
 
-Các chuyển trạng thái thường gặp:
+Common state transitions:
 
 ```text
-PENDING   --hoàn tất chấp thuận/phê duyệt--> ACTIVE
-ACTIVE    --đình chỉ---------------------> SUSPENDED
-SUSPENDED --khôi phục có thẩm quyền------> ACTIVE
-ACTIVE    --rời tenant/bị loại bỏ--------> REMOVED
-SUSPENDED --chấm dứt quan hệ-------------> REMOVED
+PENDING   --complete acceptance/approval--> ACTIVE
+ACTIVE    --suspend-----------------------> SUSPENDED
+SUSPENDED --authorized reinstatement------> ACTIVE
+ACTIVE    --leave tenant/removed----------> REMOVED
+SUSPENDED --terminate relationship--------> REMOVED
 ```
 
-Mỗi mũi tên phải có điều kiện và người thực hiện được phép. Không cung cấp một API chung cho phép client gửi bất kỳ giá trị `status` nào rồi cập nhật trực tiếp.
+Each arrow must have defined conditions and authorized actors. Never expose a generic API allowing clients to send any arbitrary `status` value and update it directly.
 
-Gia nhập lại sau khi REMOVED cần là một quyết định rõ ràng. Hệ thống có thể kích hoạt lại bản ghi cũ theo một lần phê duyệt mới, nhưng không nên tự động khôi phục mọi vai trò đặc quyền từng có. Lịch sử cũ phục vụ audit, không phải căn cứ cấp lại quyền.
+Rejoining after REMOVED should be an explicit decision. The system may reactivate the prior record upon a new approval, but it should not automatically restore every privileged role previously held. Historical records serve auditing, not automatic re-granting of privileges.
 
-## 5. Cấp membership bằng lời mời
+## 5. Granting membership via invitation
 
-Một luồng mời thành viên an toàn có thể triển khai theo trình tự:
+A secure member-invitation flow can follow this sequence:
 
-1. Người mời đăng nhập và chọn tenant.
-2. Máy chủ kiểm tra membership của người mời còn ACTIVE trong tenant đó và người mời có quyền mời thành viên.
-3. Máy chủ xác định vai trò được phép cấp. Có quyền mời không mặc nhiên có quyền cấp OWNER hoặc ADMIN.
-4. Hệ thống tạo invitation gắn với tenant, đối tượng nhận dự kiến, vai trò đã được phê duyệt và thời hạn.
-5. Người nhận đăng nhập, chứng minh đáp ứng điều kiện nhận lời mời và xác nhận gia nhập.
-6. Máy chủ kiểm tra lại invitation và điều kiện phê duyệt còn hiệu lực, rồi tạo hoặc kích hoạt membership trong giao dịch phù hợp.
-7. Hệ thống đánh dấu invitation đã sử dụng và ghi audit.
+1. Inviter logs in and selects the tenant.
+2. Server verifies the inviter's membership in that tenant is ACTIVE and the inviter has permission to invite members.
+3. Server determines which roles may be granted. Having invite permission does not implicitly grant authority to assign OWNER or ADMIN.
+4. System creates an invitation bound to the tenant, intended recipient, approved roles, and expiration time.
+5. Recipient logs in, proves they meet the invitation acceptance conditions, and confirms joining.
+6. Server re-verifies that the invitation and approval conditions remain valid, then creates or activates the membership in an appropriate transaction.
+7. System marks the invitation as used and records an audit event.
 
-Token mời cần khó đoán, có hạn sử dụng, có thể thu hồi và chỉ dùng một lần. Có thể chỉ lưu giá trị băm của token để hạn chế tác động khi dữ liệu lưu trữ bị lộ. Không ghi token nguyên vẹn vào log.
+Invitation tokens must be unguessable, time-limited, revocable, and single-use. Storing only a hash of the token helps limit exposure if storage is compromised. Never log raw tokens.
 
-Nếu invitation ràng buộc với email, ứng dụng phải kiểm tra bằng chứng kiểm soát địa chỉ tương ứng từ luồng đã tin cậy; không lấy trường email do client tự gửi làm chứng cứ. Email trong invitation là điều kiện nhận lời mời theo chính sách, không trở thành định danh chính của membership.
+If an invitation is bound to an email, the application must verify proof of control over that address from a trusted flow; never accept a client-submitted email field as proof. The email on an invitation is a policy acceptance condition, not the primary identifier of the membership.
 
-Việc chấp nhận invitation nên xử lý nguyên tử các bước kiểm tra chưa dùng, tạo quan hệ và đánh dấu đã dùng. Hai lần nhấp hoặc hai request đồng thời không được tạo hai quan hệ hay gán hai bộ vai trò khác nhau. Với invitation đã được chính subject đó chấp nhận thành công, ứng dụng có thể trả lại kết quả cũ theo thiết kế idempotency; không diễn giải request lặp thành một lần cấp quyền mới.
+Accepting an invitation should atomically handle verifying unused state, creating the relationship, and marking it used. Double-clicks or concurrent requests must not create duplicate relationships or assign conflicting role sets. When an invitation has already been successfully accepted by the same subject, the application may return the prior outcome under an idempotency design; do not interpret repeated requests as new privilege grants.
 
-Lời mời cũng có thể hết tính hợp lệ trước thời hạn trên token: tenant đã bị khóa, lời mời bị thu hồi hoặc quyền cấp vai trò không còn đáp ứng chính sách. Máy chủ cần có quy tắc kiểm tra các tình huống này ở lúc chấp nhận.
+An invitation can also become invalid before its token expiration: the tenant was suspended, the invitation was revoked, or granting the role no longer satisfies policy. The server must enforce rules checking these conditions at acceptance time.
 
-## 6. Cấp membership từ SSO, directory và provisioning
+## 6. Granting membership via SSO, directory, and provisioning
 
-SSO giúp xác thực người dùng, nhưng xác thực thành công chưa đủ để kết luận người đó là thành viên của mọi tenant sử dụng cùng nhà cung cấp danh tính.
+SSO authenticates a user, but successful authentication is insufficient to conclude the user belongs to every tenant using the same identity provider.
 
-Cần xác định rõ nguồn có thẩm quyền đối với membership:
+Authoritative sources for membership must be clearly defined:
 
-| Cách cấp | Căn cứ tạo quan hệ | Điều cần kiểm soát |
+| Provisioning method | Basis for creating relationship | What to control |
 |---|---|---|
-| Mời thủ công | Người có thẩm quyền trong tenant phê duyệt | Người nhận, vai trò và thời hạn của invitation |
-| Quản trị viên thêm trực tiếp | Một thao tác quản trị đã được kiểm tra quyền | Subject đích và phạm vi quyền người quản trị được cấp |
-| Provisioning từ directory | Kết nối được tenant cấu hình và dữ liệu đồng bộ hợp lệ | Phạm vi tenant, trạng thái và quy tắc gỡ thành viên |
-| Just-in-time khi đăng nhập | Chính sách của một kết nối danh tính đã được tenant chấp thuận | Điều kiện gia nhập và vai trò mặc định ít quyền |
+| Manual invitation | Approved by an authorized person in the tenant | Intended recipient, roles, and invitation expiration |
+| Admin direct add | An authorized administrative action | Target subject and the admin's grantable permission scope |
+| Directory provisioning | Tenant-configured connection and valid sync payload | Tenant scope, status, and deprovisioning rules |
+| Just-in-time at login | Policy of an identity connection approved by the tenant | Joining conditions and least-privilege default role |
 
-Không cấp membership chỉ vì email có hậu tố giống tên miền công ty. Tên miền có thể là một tín hiệu trong quy trình gia nhập đã được cấu hình, nhưng cần gắn với tenant, bằng chứng kiểm soát và chính sách cụ thể.
+Do not grant membership merely because an email suffix matches a corporate domain. A domain can be a signal in a configured onboarding workflow, but it must be tied to a specific tenant, proof of domain control, and explicit policy.
 
-Một nhóm từ directory cũng không nên trở thành role toàn hệ thống bằng cách so khớp tên nhóm. Mapping phải gắn với đúng kết nối danh tính và đúng tenant. Hai tenant có thể cùng có nhóm tên “Administrators” nhưng chúng không chia sẻ quyền.
+A directory group should also not become a system-wide role by matching group names. Mappings must be bound to the exact identity connection and exact tenant. Two tenants might both have a group named "Administrators," yet they do not share privileges.
 
-Với JIT, cần quyết định điều gì xảy ra khi một membership đã bị REMOVED trước đó. Nếu mỗi lần đăng nhập SSO lại tự tạo ACTIVE, thao tác loại bỏ người dùng trong ứng dụng sẽ mất tác dụng. Thiết kế phải xác định nguồn nào có quyền tái cấp quan hệ và cách ghi nhận quyết định đó.
+With JIT, define what happens when a previously REMOVED membership exists. If every SSO login automatically recreates an ACTIVE membership, removing a user inside the application loses effect. The design must specify which source has authority to re-grant the relationship and how that decision is recorded.
 
-Nếu quản trị thủ công và provisioning cùng được phép cập nhật một membership, phải có quy tắc giải quyết xung đột. Ví dụ, trạng thái khóa khẩn cấp của ứng dụng có thể cần được giữ cho đến khi người có thẩm quyền gỡ khóa, thay vì bị lần đồng bộ định kỳ tiếp theo ghi đè.
+If both manual administration and provisioning may update a membership, conflict resolution rules are required. For example, an emergency lock applied in the application may need to persist until lifted by an authorized person rather than being overwritten by the next scheduled sync.
 
-## 7. Kiểm tra membership trong mỗi ngữ cảnh truy cập
+## 7. Checking membership in every access context
 
-### 7.1. Ràng buộc ba định danh
+### 7.1. Binding three identifiers
 
-Đối với một request truy cập dữ liệu tenant, máy chủ phải ràng buộc ít nhất:
+For a request accessing tenant data, the server must bind at least:
 
 ```text
-subject đã xác thực
+authenticated subject
        +
-tenant mục tiêu đã được kiểm tra
+verified target tenant
        +
-tài nguyên thực sự thuộc tenant mục tiêu
+resource truly owned by target tenant
 ```
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /tenants/tenant-an/documents/doc-82
 Authorization: Bearer <access-token>
 ```
 
-Luồng xử lý khái niệm:
+Conceptual processing flow:
 
 ```text
-subject = lấy từ ngữ cảnh xác thực đã được kiểm chứng
-tenant  = phân giải tenant mục tiêu của request
-membership = tìm theo (tenant.id, subject.id)
+subject = obtained from verified authentication context
+tenant  = resolve target tenant of the request
+membership = look up by (tenant.id, subject.id)
 
-nếu membership không tồn tại hoặc không ACTIVE:
-    từ chối
+if membership does not exist or is not ACTIVE:
+    deny
 
-nếu chính sách không cho membership thực hiện document.read:
-    từ chối
+if policy does not allow membership to perform document.read:
+    deny
 
-document = tìm theo (tenant.id, documentId)
+document = look up by (tenant.id, documentId)
 
-nếu document không tồn tại hoặc quyền trên document không đạt:
-    từ chối theo quy ước phản hồi của API
+if document does not exist or document-level permission fails:
+    deny per API response convention
 
-trả về document
+return document
 ```
 
-Tenant ID trong URL là dữ liệu yêu cầu, không phải dữ liệu đáng tin cậy sẵn có. Máy chủ biến nó thành ngữ cảnh được phép sử dụng sau khi kiểm tra các điều kiện liên quan.
+The tenant ID in the URL is request input, not pre-trusted data. The server turns it into an authorized context only after checking the relevant conditions.
 
-Việc tìm membership chỉ bằng `subject_id` là sai vì một subject có thể thuộc nhiều tenant. Việc kiểm tra chỉ có membership mà bỏ qua trạng thái cũng cho phép tài khoản đã bị đình chỉ tiếp tục sử dụng quan hệ.
+Looking up membership solely by `subject_id` is incorrect because a subject may belong to multiple tenants. Checking only membership existence while ignoring status also lets suspended accounts continue using the relationship.
 
-### 7.2. Truy vấn tài nguyên luôn có tenant scope
+### 7.2. Resource queries always carry tenant scope
 
-Một truy vấn đọc tài liệu có thể thể hiện trực tiếp điều kiện tenant và membership:
+A document read query can directly express both tenant and membership constraints:
 
 ```sql
 SELECT d.document_id, d.title
@@ -244,68 +244,68 @@ WHERE d.tenant_id = :tenant_id
   );
 ```
 
-Đây chỉ là phần kiểm tra quan hệ và ranh giới tenant. Nếu ứng dụng có role, quyền theo tài liệu hoặc trạng thái khóa toàn cục, các điều kiện đó vẫn phải được thực thi.
+This only covers relationship and tenant-boundary checks. If the application enforces roles, per-document permissions, or global lock states, those conditions must still be evaluated.
 
-Với cập nhật dữ liệu, cũng cần ràng buộc tenant trong câu lệnh ghi. Không kiểm tra một tài liệu rồi chạy một câu `UPDATE` khác chỉ theo document ID do client gửi mà đánh mất tenant scope.
+For data updates, bind the tenant inside the write statement as well. Do not check one document and then run a separate `UPDATE` solely by client-supplied document ID while dropping tenant scope.
 
-Nếu membership có thể bị thu hồi giữa lúc kiểm tra và lúc ghi, cần xác định mức nhất quán mà nghiệp vụ yêu cầu. Thao tác nhạy cảm có thể cần kiểm tra lại trong cùng giao dịch, khóa phù hợp hoặc đối chiếu phiên bản quyền để tránh dùng kết quả kiểm tra đã lỗi thời. Một lần kiểm tra ở đầu request không tự bảo đảm rằng quyền vẫn còn ở thời điểm mọi tác vụ phía sau thực hiện.
+If membership can be revoked between check time and write time, determine the consistency level the business requires. Sensitive operations may need re-checking inside the same transaction, appropriate locking, or comparing authorization versions to avoid acting on stale check results. A single check at the start of a request does not guarantee permissions remain valid when subsequent operations run.
 
-## 8. Membership trong phiên đăng nhập, token và cache
+## 8. Membership in login sessions, tokens, and caches
 
-Token có thể chứa tenant đang hoạt động hoặc một phiên bản quyền để hỗ trợ xử lý request. Tuy nhiên:
+Tokens may carry an active tenant or an authorization version to aid request processing. However:
 
-- Token hợp lệ về chữ ký không chứng minh membership vẫn ACTIVE tại thời điểm hiện tại.
-- Một role được chụp vào token có thể đã bị thay đổi trong cơ sở dữ liệu.
-- Token cấp cho tenant A không được tái sử dụng như bằng chứng quyền trong tenant B.
-- Danh sách tenant trong giao diện có thể là dữ liệu cache và cần được kiểm tra lại khi chuyển tenant.
+- A token with a valid signature does not prove membership is still ACTIVE at the current moment.
+- A role snapshotted in a token may already have changed in the database.
+- A token issued for tenant A must never be reused as proof of access in tenant B.
+- A tenant list shown in the UI may be cached data and must be re-validated upon switching tenants.
 
-Khi người dùng đổi tenant, máy chủ cần xác minh membership của tenant mới. Nếu phát hành token gắn tenant, việc phát hành phải diễn ra sau kiểm tra đó. Nếu dùng phiên chung cho nhiều tenant, từng request vẫn cần được đánh giá trong tenant cụ thể.
+When a user switches tenants, the server must verify membership in the new tenant. If a tenant-bound token is issued, issuance must occur after that check. If a multi-tenant session is used, each request must still be evaluated within the specific tenant.
 
-Cache membership cần có khóa chứa cả tenant và subject:
+Membership caches need keys containing both tenant and subject:
 
 ```text
 membership-cache:{tenant_id}:{subject_id}
 ```
 
-Nếu cache quyết định truy cập còn phụ thuộc role, tài nguyên hoặc phiên bản chính sách, khóa hoặc cơ chế vô hiệu hóa cũng phải phản ánh các đầu vào đó. Khóa chỉ theo user ID có thể làm quyền của tenant này bị dùng nhầm cho tenant khác.
+If cached access decisions also depend on roles, resources, or policy versions, the key or invalidation mechanism must reflect those inputs too. Keying only by user ID can cause one tenant's permissions to be mistakenly applied to another tenant.
 
-Có thể kết hợp thời hạn cache ngắn, sự kiện vô hiệu hóa, phiên bản quyền và tra cứu trực tiếp cho hành động nhạy cảm. Thiết kế cần nêu rõ khoảng thời gian tối đa một quyết định cũ có thể còn được sử dụng. Nếu cần thu hồi tức thời, không thể chỉ trông chờ token tự hết hạn mà không có cơ chế kiểm tra hiệu lực hiện tại.
+Short cache lifetimes, invalidation events, authorization versions, and direct lookups for sensitive actions can be combined. The design must specify the maximum window during which a stale decision may remain usable. If immediate revocation is required, you cannot rely solely on tokens expiring naturally without live validity checks.
 
-Không mặc định cho phép khi dịch vụ kiểm tra membership lỗi. Một hệ thống được phép dùng bản cache còn hiệu lực khi nguồn dữ liệu tạm gián đoạn phải có chính sách rõ ràng về tuổi cache và loại hành động được phép, thay vì coi lỗi tra cứu là membership ACTIVE.
+Never fail open when the membership check service errors. A system allowed to fall back to a valid cached entry during temporary store outages must have an explicit policy regarding cache age and permitted action types, rather than treating lookup failures as ACTIVE membership.
 
-## 9. Thu hồi membership và quản lý đặc quyền
+## 9. Membership revocation and privilege management
 
-Loại bỏ thành viên khỏi một tenant phải làm mất khả năng sử dụng quyền của tenant đó, không chỉ làm biến mất tên người dùng khỏi màn hình quản trị.
+Removing a member from a tenant must eliminate their ability to exercise that tenant's permissions, not merely remove their name from the admin screen.
 
-Các phần cần được xử lý theo chính sách thu hồi gồm:
+Components to address under revocation policy include:
 
-- Chuyển membership sang trạng thái không được truy cập và ghi nguyên nhân.
-- Gỡ hoặc làm mất hiệu lực các gán quyền phụ thuộc membership.
-- Vô hiệu hóa cache và phiên tenant hoặc cơ chế kiểm tra token có liên quan.
-- Kiểm tra lại tác vụ nền, kết nối dài và hoạt động đang dùng quyền của thành viên.
-- Xử lý các credential hoặc ủy quyền tenant được cấp theo quan hệ đó.
-- Chuyển quyền sở hữu tài nguyên nếu nghiệp vụ yêu cầu, đồng thời giữ lịch sử người tạo.
+- Transitioning membership to a non-access state and recording the reason.
+- Removing or invalidating role assignments dependent on that membership.
+- Invalidating related caches, tenant sessions, or token-validation mechanisms.
+- Reviewing background tasks, long-lived connections, and active operations using that member's permissions.
+- Handling tenant credentials or delegations issued under that relationship.
+- Transferring resource ownership if required by business rules while preserving creator history.
 
-Một người bị loại khỏi tenant A vẫn có thể là thành viên hợp lệ của tenant B. Thu hồi membership tenant A không nhất thiết phải khóa tài khoản toàn cục của người đó. Ngược lại, sự cố chiếm đoạt tài khoản có thể cần một quyết định khóa toàn cục riêng.
+Someone removed from tenant A may remain a valid member of tenant B. Revoking tenant A membership should not automatically lock their global account. Conversely, an account takeover incident may require a separate global lock decision.
 
-Không suy diễn rằng mọi workload do người dùng từng tạo đều phải bị xóa. Cần phân biệt credential cá nhân hoạt động theo quyền thành viên với workload thuộc tổ chức và có danh tính riêng. Mỗi loại có vòng đời, người sở hữu vận hành và chính sách thu hồi tương ứng.
+Do not assume every workload created by a user must be deleted. Distinguish personal credentials acting under member permissions from organization-owned workloads with separate identities. Each type has its own lifecycle, operational owner, and revocation policy.
 
-Đối với đặc quyền quản trị:
+Regarding administrative privileges:
 
-- Quyền quản lý thành viên phải gắn với tenant và hành động cụ thể.
-- Người được mời người khác không mặc nhiên được cấp mọi role.
-- Thay đổi OWNER hoặc cấp quyền nhạy cảm có thể yêu cầu xác thực lại hoặc phê duyệt bổ sung.
-- Tự rời tenant phải được kiểm tra bằng quy tắc riêng nếu làm tenant không còn người quản trị hợp lệ.
+- Member management permissions must be tied to a specific tenant and action.
+- Someone permitted to invite others is not implicitly allowed to grant every role.
+- Changing an OWNER or granting sensitive roles may require re-authentication or additional approval.
+- Leaving a tenant voluntarily must be governed by separate rules if it would leave the tenant without a valid administrator.
 
-Nếu chính sách yêu cầu tenant luôn có ít nhất một OWNER, hai OWNER cùng rời tenant là một tình huống cạnh tranh cần xử lý ở phía máy chủ. Đếm OWNER ở hai request độc lập rồi cùng cho phép rời đi có thể làm mất cả hai OWNER. Cần tuần tự hóa quyết định trên cùng tenant hoặc áp dụng cơ chế nhất quán tương đương.
+If policy requires a tenant to always have at least one OWNER, two OWNERs leaving concurrently is a race condition that must be handled server-side. Counting OWNERs in two independent requests and letting both leave can leave zero OWNERs. Decisions on the same tenant must be serialized or protected by equivalent consistency controls.
 
-Tài khoản hỗ trợ nền tảng không nên được cấp quyền xuyên tenant chỉ vì một cờ role chung xuất hiện trong phiên. Truy cập hỗ trợ, nếu sản phẩm cho phép, cần là luồng đặc quyền riêng với tenant đích, phạm vi, thời hạn và audit rõ ràng.
+Platform support accounts should not gain cross-tenant access just because a generic role flag appears in a session. Support access, if offered by the product, must be a dedicated privileged workflow with explicit target tenant, scope, time limit, and audit trail.
 
-## 10. Audit của membership
+## 10. Membership auditing
 
-Nhật ký membership cần giúp trả lời được ai đã thay đổi quan hệ nào, ở tenant nào, khi nào và dựa trên căn cứ gì.
+Membership logs must answer who changed which relationship, in which tenant, when, and on what basis.
 
-Một sự kiện có thể chứa:
+An event may contain:
 
 ```json
 {
@@ -323,48 +323,48 @@ Một sự kiện có thể chứa:
 }
 ```
 
-Thời điểm trên là dữ liệu ví dụ. Trong triển khai thực tế, thời gian, actor và nguồn thao tác phải do hệ thống ghi nhận từ ngữ cảnh đáng tin cậy.
+The timestamp above is example data. In production implementations, timestamps, actor, and operation source must be recorded by the system from trusted context.
 
-Ngoài sự kiện thành công, những lần cố gắng gia nhập trái phép, dùng invitation đã thu hồi hoặc cấp role vượt thẩm quyền cũng có giá trị phát hiện sự cố. Log không được chứa token mời, access token hoặc thông tin bí mật dùng để xác thực.
+In addition to successful events, unauthorized join attempts, usage of revoked invitations, or attempts to grant roles beyond authority are valuable for incident detection. Logs must never contain invitation tokens, access tokens, or authentication secrets.
 
-Khi một tài khoản rời tenant, lịch sử audit vẫn cần giữ được định danh chủ thể theo chính sách lưu trữ. Việc xóa hoặc ẩn thông tin hồ sơ không nên làm mọi sự kiện cũ biến thành hành động của một chủ thể không thể phân biệt.
+When an account leaves a tenant, audit history must still preserve principal identification per retention policy. Deleting or anonymizing profile details should not collapse all historical events into actions by an indistinguishable principal.
 
-## 11. Ví dụ xuyên suốt: Lan thuộc hai tenant
+## 11. Running scenario: Lan belongs to two tenants
 
-Giả sử:
+Suppose:
 
 ```text
 Lan / tenant-an   : ACTIVE, ADMIN
 Lan / tenant-binh : ACTIVE, VIEWER
 ```
 
-Các quyết định cần diễn ra như sau:
+Decisions must proceed as follows:
 
-| Tình huống | Quyết định mong đợi | Căn cứ |
+| Scenario | Expected decision | Basis |
 |---|---|---|
-| Lan mời người vào tenant-an | Có thể cho phép | Membership ACTIVE và role ADMIN có quyền mời |
-| Lan mời người vào tenant-binh | Từ chối | VIEWER không có quyền mời |
-| Lan đổi URL từ tenant-an sang tenant-cuong | Từ chối | Không có membership ở tenant-cuong |
-| Lan dùng tenant-an nhưng gửi ID tài liệu của tenant-binh | Không trả tài liệu | Truy vấn và quyền tài nguyên bị ràng buộc bởi tenant-an |
-| Lan bị SUSPENDED ở tenant-an rồi dùng token cũ | Từ chối theo cơ chế thu hồi đã thiết kế | Trạng thái hoặc phiên bản quyền hiện tại không còn cho phép |
-| Lan tiếp tục đọc tài liệu được phép ở tenant-binh | Có thể cho phép | Membership tenant-binh vẫn ACTIVE và quyền đọc vẫn đạt |
+| Lan invites someone to `tenant-an` | May allow | Membership ACTIVE and ADMIN role permits inviting |
+| Lan invites someone to `tenant-binh` | Deny | VIEWER lacks invite permission |
+| Lan changes URL from `tenant-an` to `tenant-cuong` | Deny | No membership in `tenant-cuong` |
+| Lan uses `tenant-an` but submits a document ID from `tenant-binh` | Do not return document | Query and resource authorization are bound to `tenant-an` |
+| Lan is SUSPENDED in `tenant-an` and uses an old token | Deny per designed revocation mechanism | Current state or authorization version no longer permits access |
+| Lan continues reading permitted documents in `tenant-binh` | May allow | `tenant-binh` membership remains ACTIVE and read permission holds |
 
-Điểm quan trọng là mọi quyết định đều được đánh giá trên đúng cặp subject–tenant và đúng hành động. Không có bước nào lấy role ADMIN của tenant-an rồi dùng cho tenant-binh.
+The key takeaway is that every decision is evaluated for the exact subject–tenant pair and exact action. No step takes the ADMIN role from `tenant-an` and applies it to `tenant-binh`.
 
-Nếu giao diện vẫn hiển thị tenant-an sau khi Lan bị đình chỉ vì danh sách tenant chưa được làm mới, API vẫn phải từ chối quyền đã bị thu hồi. Việc làm mới giao diện giúp trải nghiệm rõ ràng hơn, nhưng kiểm soát truy cập nằm ở phía máy chủ.
+If the UI still displays `tenant-an` after Lan is suspended because the tenant list has not refreshed, the API must still reject the revoked permissions. Refreshing the UI improves clarity, but access control resides on the server.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Lưu một role chung trên user cho mọi tenant | Quyền quản trị bị lan sang tenant khác | Gán role theo membership và tenant |
-| Lấy tenant từ client rồi dùng ngay | Client có thể yêu cầu thao tác trong tenant không được phép | Kiểm tra subject–tenant và quyền hành động |
-| Tìm tài nguyên chỉ bằng ID | Có thể đọc hoặc sửa dữ liệu ngoài tenant mục tiêu | Truy vấn có tenant scope và kiểm tra quyền tài nguyên |
-| Xem lời mời đã gửi là membership ACTIVE | Người chưa hoàn tất gia nhập có thể có quyền | Phân biệt invitation với quan hệ đã được kích hoạt |
-| Tin email hoặc tên nhóm để tự cấp quyền | Tạo quan hệ hoặc đặc quyền sai tenant | Xác minh nguồn và mapping theo tenant |
-| Gỡ thành viên nhưng giữ cache/token quyền cũ vô hạn | Quyền cũ tiếp tục được sử dụng | Có thời hạn và cơ chế vô hiệu hóa phù hợp yêu cầu thu hồi |
-| JIT tự hồi sinh mọi membership REMOVED | Việc loại bỏ thành viên không có hiệu lực bền vững | Xác định thẩm quyền tái cấp và trạng thái chặn |
-| Xóa tài khoản toàn cục khi rời một tenant | Làm gián đoạn quan hệ hợp lệ ở tenant khác | Tách vòng đời account và membership |
-| Không xử lý cạnh tranh khi đổi OWNER | Tenant có thể mất toàn bộ OWNER | Kiểm soát nhất quán thao tác thay đổi đặc quyền |
+| Storing one global role on the user for all tenants | Administrative privileges leak across tenants | Assign roles per membership and tenant |
+| Trusting client-supplied tenant immediately | Clients can request operations in unauthorized tenants | Verify subject–tenant relationship and action permissions |
+| Looking up resources by ID alone | Can read or modify data outside target tenant | Query with tenant scope and verify resource authorization |
+| Treating a sent invitation as an ACTIVE membership | Users who have not completed onboarding may gain access | Distinguish invitations from activated relationships |
+| Trusting email or group name to auto-grant access | Creates relationships or privileges in the wrong tenant | Verify source and map per tenant |
+| Removing a member while keeping old permission caches/tokens indefinitely | Old permissions remain usable | Enforce TTLs and invalidation aligned with revocation requirements |
+| JIT automatically reviving any REMOVED membership | Member removal has no lasting effect | Define re-grant authority and blocked states |
+| Deleting global account upon leaving one tenant | Disrupts valid relationships in other tenants | Separate account and membership lifecycles |
+| Failing to handle concurrency on OWNER changes | Tenant can lose all OWNERs | Enforce consistency on privilege-changing operations |
 
-Một thiết kế membership tốt biểu diễn được quan hệ hiện tại, giữ được lịch sử và kiểm tra được quan hệ đó trong từng quyết định truy cập. Khi kết hợp membership với RBAC hoặc ABAC, phiên đăng nhập, provisioning và audit, hệ thống mới duy trì được nguyên tắc ít quyền nhất trong từng tenant.
+A sound membership design represents current relationships, preserves history, and checks that relationship in every access decision. Only when membership is combined with RBAC or ABAC, login sessions, provisioning, and auditing can a system uphold least privilege within each tenant.

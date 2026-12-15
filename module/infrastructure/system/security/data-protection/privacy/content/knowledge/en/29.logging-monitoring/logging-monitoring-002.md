@@ -1,134 +1,134 @@
-# Dữ liệu không nên ghi vào log
+# Data that should not be written to logs
 
-> **Chương:** Nhật ký và giám sát  
-> **Phạm vi:** Bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích và giảm thu thập đến thông báo minh bạch, giới hạn chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Logging and Monitoring  
+> **Scope:** Privacy protection across the entire personal data lifecycle, from purpose specification and collection minimization to transparent notice, sharing restrictions, retention, data deletion, and privacy impact assessment.
 
-## 1. Vì sao log có thể trở thành nguồn rò rỉ dữ liệu cá nhân?
+## 1. Why can logs become a source of personal data leaks?
 
-Log (nhật ký hệ thống) giúp đội phát triển và vận hành phát hiện lỗi, theo dõi hiệu năng, điều tra sự cố và xác định các hành vi truy cập bất thường. Tuy nhiên, một câu lệnh ghi log thiếu kiểm soát có thể sao chép thông tin của người dùng từ hệ thống nghiệp vụ sang một hệ thống khác: nền tảng thu thập log, công cụ quan sát (observability), dịch vụ giám sát, kho phân tích hoặc bảng điều khiển cho nhân viên hỗ trợ.
+Logs help development and operations teams detect errors, monitor performance, investigate incidents, and identify anomalous access behaviors. However, an uncontrolled logging statement can copy user information from a business system into another system: a log aggregation platform, observability tool, monitoring service, analytics store, or support staff dashboard.
 
-Ví dụ, ứng dụng có thể lưu số thẻ thanh toán trong database theo quy trình được kiểm soát, nhưng một dòng `logger.debug(request.body)` lại đẩy số thẻ và mã xác thực vào hệ thống log, nơi nhiều nhân viên có quyền tra cứu hơn. Dữ liệu lúc này tồn tại ở thêm một nơi, được lưu lâu hơn, khó tìm để xóa và có thể được truyền cho nhà cung cấp khác. Việc database chính được mã hóa không giải quyết được rò rỉ ở log.
+For example, an application may store payment card numbers in a database under a controlled workflow, yet a single `logger.debug(request.body)` line pushes card numbers and verification codes into the logging system, where far more staff have query access. The data now exists in an extra location, is retained longer, is harder to find for deletion, and may be transmitted to another vendor. Encrypting the primary database does not fix a leak in logs.
 
-**Nguyên tắc cốt lõi:** *Log những sự kiện và chỉ số cần thiết để hiểu hoạt động hệ thống; không ghi nội dung nhạy cảm chỉ vì nó đang có sẵn trong request, response hoặc đối tượng ứng dụng.*
+**Core principle:** *Log the events and metrics needed to understand system behavior; never log sensitive content merely because it happens to be present in a request, response, or application object.*
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định nhóm dữ liệu tuyệt đối không được đưa vào log vận hành và nhóm dữ liệu cá nhân chỉ nên ghi khi có mục đích, giới hạn và kiểm soát phù hợp.
-- Tìm các đường rò rỉ dữ liệu từ HTTP, exception, trace, metric, audit log và công cụ bên thứ ba.
-- Áp dụng **allowlist cho trường log**, loại bỏ dữ liệu ở nguồn, masking, pseudonymization và phân quyền.
-- Thiết kế cân bằng giữa nhu cầu giám sát, bảo mật và quyền riêng tư trong suốt vòng đời dữ liệu.
-- Đề xuất cách kiểm tra, khắc phục khi hệ thống đã ghi log nhầm dữ liệu nhạy cảm.
+- Identify data categories that must never enter operational logs and personal data categories that should only be logged with a valid purpose, limits, and appropriate controls.
+- Find data leak paths across HTTP, exceptions, traces, metrics, audit logs, and third-party tools.
+- Apply **log field allowlists**, data removal at the source, masking, pseudonymization, and access control.
+- Design a balance between monitoring, security, and privacy needs throughout the data lifecycle.
+- Propose verification and remediation steps when a system has inadvertently logged sensitive data.
 
-## 2. Phân loại dữ liệu không nên ghi vào log
+## 2. Classification of data that should not be logged
 
-Mức độ rủi ro tùy theo loại dữ liệu, ngữ cảnh xử lý, mục đích, người có quyền đọc log và nghĩa vụ liên quan. Dù vậy, có những loại dữ liệu phải được chặn ngay từ nguồn.
+Risk levels depend on the data type, processing context, purpose, who has log read access, and related obligations. Even so, certain data types must be blocked right at the source.
 
-### 2.1. Dữ liệu bí mật dùng để xác thực hoặc truy cập
+### 2.1. Secret data used for authentication or access
 
-**Không ghi vào log các giá trị sau**, kể cả tại mức DEBUG:
+**Do not write the following values to logs**, even at DEBUG level:
 
-| Nhóm dữ liệu | Ví dụ thường gặp | Vì sao nguy hiểm khi lọt vào log? |
+| Data category | Common examples | Why dangerous if leaked into logs? |
 | --- | --- | --- |
-| Mật khẩu và yếu tố xác thực | Mật khẩu, PIN, passphrase, câu trả lời khôi phục, mã OTP, mã xác minh email/SMS | Có thể giúp kẻ xấu đăng nhập hoặc chiếm tài khoản. |
-| Token và thông tin phiên | Access token, refresh token, session cookie, bearer token, liên kết đặt lại mật khẩu, magic login link | Có thể bị sử dụng lại để chiếm phiên hoặc thực hiện hành động với quyền của người khác. |
-| Khóa và bí mật ứng dụng | API key, client secret, private key, khóa mã hóa, connection string chứa mật khẩu, webhook signing secret | Có thể dẫn đến truy cập dữ liệu, dịch vụ hoặc hạ tầng ngoài ý muốn. |
-| Header nhạy cảm | `Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization` | Có thể mang trực tiếp credential hoặc thông tin phiên. |
-| Mã dùng một lần và liên kết riêng tư | Reset token, invitation token có quyền truy cập, signed URL chứa chữ ký và thời hạn | Liên kết có thể hoạt động như một thông tin xác thực tạm thời. |
+| Passwords and authentication factors | Passwords, PINs, passphrases, recovery answers, OTP codes, email/SMS verification codes | Can enable attackers to log in or take over accounts. |
+| Tokens and session information | Access tokens, refresh tokens, session cookies, bearer tokens, password reset links, magic login links | Can be replayed to hijack sessions or perform actions with another user's privileges. |
+| Keys and application secrets | API keys, client secrets, private keys, encryption keys, connection strings with passwords, webhook signing secrets | Can lead to unintended access to data, services, or infrastructure. |
+| Sensitive headers | `Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization` | Can directly carry credentials or session information. |
+| One-time codes and private links | Reset tokens, privileged invitation tokens, signed URLs containing signatures and expiration | Links can act as temporary authentication credentials. |
 
-Ngay cả khi log được mã hóa và chỉ nhân viên vận hành được đọc, việc lưu các bí mật này vẫn mở thêm đường tấn công. Ưu tiên loại chúng khỏi sự kiện trước khi gọi thư viện log; cơ chế xóa chuỗi nhạy cảm ở cuối pipeline chỉ là biện pháp phòng vệ bổ sung.
+Even when logs are encrypted and readable only by operations staff, storing these secrets opens an additional attack path. Prioritize excluding them from events before calling the logging library; scrubbing sensitive strings at the end of the pipeline is only a supplementary defense.
 
-### 2.2. Dữ liệu thanh toán, định danh và thông tin riêng tư có độ nhạy cảm cao
+### 2.2. Payment data, government IDs, and high-sensitivity private information
 
-Các nhóm dưới đây **không nên xuất hiện dưới dạng giá trị thô** trong log ứng dụng hoặc log quan sát thông thường:
+The categories below **should not appear in raw form** in standard application or observability logs:
 
-| Nhóm dữ liệu | Ví dụ | Cách ghi thay thế phù hợp |
+| Data category | Examples | Appropriate alternative to log |
 | --- | --- | --- |
-| Dữ liệu thẻ thanh toán | Số thẻ đầy đủ (PAN), CVV/CVC, PIN thanh toán, thông tin dải từ hoặc tương đương | `payment_attempted`, `payment_result`, mã tham chiếu giao dịch không chứa PAN; không log CVV/CVC/PIN. |
-| Thông tin tài chính cá nhân | Số tài khoản đầy đủ, số dư chi tiết, sao kê, thông tin thu nhập | Mã sự kiện, mã lỗi, trạng thái nghiệp vụ; chỉ thêm dữ liệu tài chính đã được phê duyệt khi cần thiết. |
-| Định danh chính thức | Số căn cước, hộ chiếu, giấy phép lái xe, mã số định danh cá nhân | `verification_result=passed/failed` và mã nguyên nhân không chứa giá trị giấy tờ. |
-| Thông tin sức khỏe, sinh trắc | Bệnh án, chẩn đoán, kết quả xét nghiệm, ảnh nhận diện, mẫu vân tay, dữ liệu khuôn mặt | Mã loại tác vụ, trạng thái xử lý, mã lỗi và chỉ số tổng hợp. |
-| Nội dung riêng tư | Tin nhắn, email, tài liệu người dùng, nội dung cuộc gọi, tệp đính kèm | Thời điểm, kích thước hoặc kết quả xử lý nếu cần và đã đánh giá rủi ro; tránh lưu nội dung. |
-| Địa chỉ và vị trí chính xác | Địa chỉ nhà, GPS chính xác, lộ trình di chuyển | Vùng tổng quát hoặc trạng thái giao hàng nếu đủ phục vụ vận hành; hạn chế tọa độ chính xác. |
-| Dữ liệu trẻ em và thông tin cá nhân nhạy cảm khác | Hồ sơ trẻ em, tình trạng gia đình, thuộc tính riêng tư được bảo vệ | Chỉ số tổng hợp, mã trạng thái hoặc mã tham chiếu có kiểm soát. |
+| Payment card data | Full card number (PAN), CVV/CVC, payment PIN, magnetic stripe data or equivalent | `payment_attempted`, `payment_result`, transaction reference ID without PAN; never log CVV/CVC/PIN. |
+| Personal financial information | Full account numbers, detailed balances, statements, income details | Event code, error code, business status; add approved financial data only when strictly required. |
+| Official identifiers | National ID numbers, passport numbers, driver's licenses, personal identification numbers | `verification_result=passed/failed` and reason code without document values. |
+| Health and biometric information | Medical records, diagnoses, lab results, recognition images, fingerprint templates, facial data | Task type code, processing status, error code, and aggregated metrics. |
+| Private content | Messages, emails, user documents, call contents, attachments | Timestamp, size, or processing outcome if needed and risk-assessed; avoid storing content. |
+| Precise addresses and locations | Home addresses, exact GPS coordinates, travel routes | Broad region or delivery status if sufficient for operations; restrict exact coordinates. |
+| Children's data and other sensitive personal information | Children's profiles, family status, protected private attributes | Aggregated metrics, status codes, or controlled reference IDs. |
 
-Các ví dụ này không thay cho quy định chuyên ngành áp dụng cho từng tổ chức. Trong xử lý thanh toán, một số loại dữ liệu xác thực nhạy cảm còn có quy tắc nghiêm ngặt riêng. Cần phối hợp nhóm bảo mật, pháp chế hoặc phụ trách quyền riêng tư để xác định chính sách cụ thể.
+These examples do not replace industry-specific regulations applicable to each organization. In payment processing, certain sensitive authentication data categories are also subject to strict specific rules. Coordinate with security, legal, or privacy teams to define exact policies.
 
-### 2.3. Dữ liệu cá nhân thông thường cũng cần hạn chế
+### 2.3. Standard personal data also needs restriction
 
-Email, họ tên, số điện thoại, địa chỉ IP, user ID, device ID, cookie ID, user agent, mã đơn hàng và thời điểm hoạt động **có thể trở thành dữ liệu cá nhân** khi liên kết đến một người. Vì thế không mặc định chúng an toàn chỉ vì không phải mật khẩu.
+Email, full name, phone number, IP address, user ID, device ID, cookie ID, user agent, order ID, and activity timestamps **can become personal data** when linked to an individual. Therefore, do not assume they are safe simply because they are not passwords.
 
-Với mỗi trường, hãy hỏi:
+For each field, ask:
 
-1. Có thật sự cần trường này để điều tra lỗi hoặc đáp ứng mục đích kiểm toán đã xác định không?
-2. Có thể thay bằng `request_id` ngẫu nhiên, mã sự kiện, trạng thái hoặc dữ liệu tổng hợp không?
-3. Nếu cần liên kết nhiều sự kiện, có thể dùng mã giả danh có kiểm soát mà không để lộ định danh trực tiếp không?
-4. Ai được quyền truy cập, log được giữ bao lâu và dữ liệu có được chuyển đến bên thứ ba không?
+1. Is this field genuinely needed to investigate errors or fulfill a defined audit purpose?
+2. Can it be replaced by a random `request_id`, event code, status, or aggregated data?
+3. If correlating multiple events is necessary, can a controlled pseudonym be used without exposing direct identifiers?
+4. Who has access, how long are logs kept, and is data transferred to third parties?
 
-Ví dụ, để xác định số yêu cầu đăng nhập thất bại, nhóm vận hành thường chỉ cần tổng số lần thất bại, mã lỗi và thời gian. Một hệ thống chống gian lận có thể cần thêm tín hiệu về thiết bị hoặc IP, nhưng cần có mục đích rõ, quyền truy cập riêng và thời hạn lưu thích hợp; không biến nhu cầu đó thành lý do ghi mọi trường vào log.
+For example, to determine the count of failed login requests, operations teams usually only need the total failure count, error codes, and timestamps. An anti-fraud system might need additional device or IP signals, but that requires a clear purpose, separate access controls, and an appropriate retention period; do not turn that need into a rationale for logging every field.
 
-## 3. Những điểm dữ liệu nhạy cảm thường vô tình lọt vào log
+## 3. Where sensitive data accidentally enters logs
 
-Rò rỉ log không chỉ xảy ra ở `logger.info()`. Bất kỳ thành phần nào quan sát, ghi lại hoặc chuyển tiếp sự kiện đều có thể tạo thêm bản sao dữ liệu.
+Log leaks do not happen solely in `logger.info()`. Any component that observes, records, or forwards events can create additional copies of data.
 
-| Nguồn | Tình huống rò rỉ | Cách phòng tránh |
+| Source | Leak scenario | Prevention method |
 | --- | --- | --- |
-| **HTTP request** | Log nguyên `body`, `headers`, `query` hoặc toàn bộ URL | Chỉ ghi method, route template, status, duration, request ID; loại tham số có giá trị cá nhân. |
-| **HTTP response** | Ghi response body chứa thông tin tài khoản, địa chỉ hoặc token | Ghi trạng thái, loại kết quả và mã lỗi; tắt body capture mặc định. |
-| **Exception/error** | Thông báo lỗi chứa SQL, dữ liệu biểu mẫu, secret trong URL hoặc tham số | Mã lỗi ổn định, loại lỗi đã kiểm soát; lọc thông điệp và stack khi chuyển đến nơi tập trung. |
-| **Database/query log** | Câu SQL kèm giá trị literal hoặc tham số chứa PII | Dùng query template, thời gian chạy, số dòng; hạn chế hoặc tắt log bind parameter. |
-| **Proxy/API gateway/CDN** | Ghi URL đầy đủ, cookie, authorization header hoặc IP | Thiết lập trường log an toàn ở từng lớp; không tin rằng ứng dụng đã lọc là đủ. |
-| **Queue/event consumer** | Log toàn bộ message khi retry hoặc dead-letter | Event ID, message type, retry count, outcome; kiểm soát payload trong hàng đợi lỗi. |
-| **Tracing/APM** | Span attributes, baggage, request capture hoặc breadcrumb chứa dữ liệu người dùng | Allowlist thuộc tính span; vô hiệu hóa tự thu body/header nhạy cảm. |
-| **Metrics** | Gắn email/user ID/token làm label; dữ liệu bị xuất lên hệ giám sát | Chỉ dùng label có tập giá trị giới hạn, không định danh người dùng. |
-| **Crash reports và mobile SDK** | Tự động thu thông tin biểu mẫu, ảnh màn hình, breadcrumb, thông tin thiết bị | Cấu hình chặn dữ liệu ở SDK, lọc trước khi gửi và kiểm soát quyền truy cập dashboard. |
-| **Frontend/browser** | `console.log(formData)` hoặc đưa token vào URL | Không log dữ liệu phiên/người dùng ở console; xóa mã debug trước khi phát hành. |
-| **Debug, hỗ trợ và script vận hành** | Copy-paste output, kết xuất JSON hoặc CSV vào ticket và chat | Dùng mã tham chiếu, dữ liệu giả lập hoặc gói chẩn đoán đã làm sạch. |
+| **HTTP request** | Logging raw `body`, `headers`, `query`, or full URL | Log only method, route template, status, duration, request ID; exclude parameters with personal values. |
+| **HTTP response** | Logging response body containing account details, addresses, or tokens | Log status, result category, and error code; disable body capture by default. |
+| **Exception/error** | Error messages containing SQL, form data, secrets in URLs or parameters | Stable error codes, controlled error types; filter messages and stacks before forwarding centrally. |
+| **Database/query log** | SQL statements with literals or parameters containing PII | Use query templates, execution duration, row counts; limit or disable bind-parameter logging. |
+| **Proxy/API gateway/CDN** | Logging full URLs, cookies, authorization headers, or IPs | Configure safe log fields at every layer; do not assume application-level filtering is enough. |
+| **Queue/event consumer** | Logging entire messages on retry or dead-letter | Event ID, message type, retry count, outcome; control payloads in dead-letter queues. |
+| **Tracing/APM** | Span attributes, baggage, request capture, or breadcrumbs containing user data | Allowlist span attributes; disable automatic capture of sensitive bodies/headers. |
+| **Metrics** | Attaching email/user ID/token as labels; data exported to monitoring systems | Use only bounded-cardinality labels without user identifiers. |
+| **Crash reports and mobile SDKs** | Automatically capturing form inputs, screenshots, breadcrumbs, device details | Configure SDK data blocking, filter before sending, and restrict dashboard access. |
+| **Frontend/browser** | `console.log(formData)` or putting tokens in URLs | Do not log session/user data to console; strip debug code before release. |
+| **Debug, support, and ops scripts** | Copy-pasting output, JSON dumps, or CSVs into tickets and chats | Use reference IDs, synthetic data, or sanitized diagnostic bundles. |
 
-### 3.1. URL và query string có thể mang bí mật
+### 3.1. URLs and query strings can carry secrets
 
-Ví dụ không an toàn:
+Unsafe examples:
 
 ```text
 GET /reset-password?email=mai@example.test&token=abc123-sample
 GET /search?keyword=dia-chi-nha-rieng
 ```
 
-Nếu web server, reverse proxy, CDN, tracing agent hoặc hệ thống phân tích ghi toàn bộ URL, token và từ khóa riêng tư có thể lan ra nhiều nơi. **Ưu tiên đặt credential ở vị trí được thiết kế cho xác thực**, tránh đưa thông tin nhạy cảm vào query string; đồng thời ghi route template như `/reset-password` hoặc `/search` thay cho URL có giá trị tham số. Một số luồng bắt buộc dùng token trong liên kết; khi đó cần cấu hình đặc biệt để các lớp logging không lưu giá trị token.
+If web servers, reverse proxies, CDNs, tracing agents, or analytics systems log full URLs, tokens and private search keywords can spread across many places. **Prefer placing credentials in locations designed for authentication**, and avoid putting sensitive information in query strings; additionally, log route templates such as `/reset-password` or `/search` instead of URLs with parameter values. Certain flows mandate tokens in links; in those cases, special configuration is needed so logging layers do not store token values.
 
-### 3.2. Exception có thể làm lộ dữ liệu ngoài ý muốn
+### 3.2. Exceptions can leak data unintentionally
 
-Các câu lệnh tưởng vô hại như `logger.error(error)` hoặc `console.error(error.stack)` có thể chứa request URL, câu SQL, tham số hàm, đường dẫn file hoặc phản hồi từ dịch vụ bên thứ ba. Không giả định mọi trường của đối tượng `Error` đều an toàn. Ở môi trường vận hành, có thể ghi loại lỗi và mã nguyên nhân đã được kiểm soát, cùng correlation ID; nếu cần stack trace, phải xem xét nguồn dữ liệu trong thông điệp lỗi và giới hạn người xem.
+Seemingly harmless statements like `logger.error(error)` or `console.error(error.stack)` can embed request URLs, SQL statements, function arguments, file paths, or responses from third-party services. Do not assume every property of an `Error` object is safe. In production operations, log a controlled error type and reason code along with a correlation ID; if stack traces are required, inspect data sources within error messages and restrict who can view them.
 
-### 3.3. Log và telemetry tự động cũng phải được kiểm tra
+### 3.3. Automatic logs and telemetry must also be inspected
 
-Một SDK có thể tự thu thập thông tin mà mã ứng dụng không chủ động gọi `logger`, như tiêu đề HTTP, thuộc tính span, breadcrumbs, trạng thái màn hình hoặc thông điệp exception. Cần kiểm tra cấu hình **tại điểm tạo telemetry**, collector, bộ chuyển tiếp và nơi lưu. Redaction ở một lớp không bảo đảm các lớp khác đã sạch; cần kiểm tra dữ liệu thực được gửi đi bằng tài khoản kiểm thử và dữ liệu giả lập.
+An SDK can collect information without application code explicitly calling `logger`, such as HTTP headers, span attributes, breadcrumbs, screen state, or exception messages. Configuration must be verified **at the telemetry generation point**, collectors, forwarders, and storage destinations. Redaction at one layer does not guarantee other layers are clean; test the actual emitted data using test accounts and synthetic data.
 
-## 4. Phân biệt các loại nhật ký và mục đích xử lý
+## 4. Distinguishing log types and processing purposes
 
-Không phải loại log nào cũng cần lượng thông tin như nhau:
+Not every log type needs the same amount of information:
 
-| Loại nhật ký | Mục đích chính | Trường nên ưu tiên | Cần hạn chế |
+| Log type | Primary purpose | Fields to prioritize | Fields to restrict |
 | --- | --- | --- | --- |
-| **Application log** | Chẩn đoán lỗi xử lý | Event name, service, request ID, status, duration, error code | Request/response body, email, địa chỉ, token. |
-| **Access log** | Quan sát lưu lượng và hành vi truy cập | Time, method, route template, status, latency, correlation ID | Full URL, cookie, authorization header; IP chỉ khi có mục đích. |
-| **Security log** | Phát hiện lạm dụng hoặc tấn công | Loại hành vi, kết quả kiểm tra, nguyên nhân từ danh mục cố định, nguồn truy cập khi cần | Mật khẩu, OTP, session token, dữ liệu biểu mẫu gốc. |
-| **Audit log** | Giải trình ai làm gì với dữ liệu và khi nào | Actor reference, action, resource type/reference, kết quả, thời điểm, căn cứ nghiệp vụ phù hợp | Nội dung tài liệu, dữ liệu được thay đổi theo dạng nguyên văn, secret. |
-| **Tracing/APM** | Phân tích độ trễ và phụ thuộc dịch vụ | Trace ID, span name, duration, status, service | Payload, tên người dùng, email và token trong span attribute. |
-| **Metrics** | Theo dõi xu hướng và cảnh báo | Tỷ lệ lỗi, độ trễ, số sự kiện theo service/route/status | Nhãn chứa PII hoặc giá trị duy nhất cho từng người dùng. |
+| **Application log** | Diagnose processing errors | Event name, service, request ID, status, duration, error code | Request/response body, email, address, token. |
+| **Access log** | Observe traffic and access patterns | Time, method, route template, status, latency, correlation ID | Full URL, cookie, authorization header; IP only with defined purpose. |
+| **Security log** | Detect abuse or attacks | Action type, check outcome, reason from fixed catalog, access source when needed | Passwords, OTPs, session tokens, raw form data. |
+| **Audit log** | Account for who did what to data and when | Actor reference, action, resource type/reference, outcome, timestamp, valid business basis | Document contents, verbatim modified data, secrets. |
+| **Tracing/APM** | Analyze latency and service dependencies | Trace ID, span name, duration, status, service | Payloads, usernames, emails, and tokens in span attributes. |
+| **Metrics** | Track trends and alerts | Error rates, latency, event counts by service/route/status | Labels containing PII or unique per-user values. |
 
-**Audit log không nên bị xóa sạch định danh một cách máy móc.** Để điều tra truy cập trái phép, một số hệ thống phải ghi nhận chủ thể hoặc tài nguyên liên quan; điều này cần được thiết kế với mã tham chiếu có kiểm soát, quyền xem hạn chế, thời hạn lưu và khả năng đáp ứng yêu cầu điều tra. Mục tiêu là **ghi tối thiểu nhưng đủ để quy trách nhiệm**, không ghi nguyên nội dung cá nhân bị truy cập.
+**Audit logs should not be mechanically stripped of all identifiers.** To investigate unauthorized access, some systems must record the relevant actor or resource; this must be designed with controlled reference IDs, restricted read access, retention limits, and investigative lookup capability. The goal is to **log the minimum necessary to establish accountability**, without recording the raw personal content accessed.
 
-Ví dụ:
+Example:
 
 ```text
-KHÔNG NÊN:
+AVOID:
 2026-11-30 user=mai@example.test viewed record={
   "name":"Mai", "address":"...", "identityNumber":"...", "medicalNote":"..."
 }
 
-CÓ THỂ PHÙ HỢP CHO AUDIT:
+MAY BE SUITABLE FOR AUDIT:
 time=2026-11-30T03:00:00Z
 event=personal_data_access
 actor_ref=actor-pseudo-7f3e
@@ -139,84 +139,84 @@ outcome=allowed
 request_id=req-8db2
 ```
 
-Các mã tham chiếu trong ví dụ chỉ là **giá trị minh họa**, không phải cơ chế ẩn danh tự động. Nếu hệ thống vẫn có thể ánh xạ chúng về người thật thì log vẫn cần được quản lý như dữ liệu cá nhân.
+The reference IDs in the example are merely **illustrative values**, not an automatic anonymization mechanism. If the system can still map them back to real individuals, the logs must still be governed as personal data.
 
-## 5. Privacy by Design cho hệ thống logging
+## 5. Privacy by Design for logging systems
 
-Trong phạm vi **SECURITY_DATA_PROTECTION_PRIVACY**, logging cần được xem là một hoạt động xử lý dữ liệu riêng có mục đích, đường đi, thời hạn giữ và quyền truy cập của nó. Thiết kế quyền riêng tư phải bắt đầu trước khi phát sinh sự cố.
+Within **SECURITY_DATA_PROTECTION_PRIVACY**, logging should be treated as a distinct data processing activity with its own purpose, data flows, retention limits, and access rights. Privacy design must begin before an incident occurs.
 
-### 5.1. Xác định mục đích trước khi chọn trường
+### 5.1. Define purpose before selecting fields
 
-Với mỗi loại log, nhóm triển khai cần viết rõ:
+For each log type, the implementation team should document clearly:
 
-- **Câu hỏi vận hành hoặc kiểm toán:** Ví dụ “Lỗi xác thực tăng ở endpoint nào?” thay vì “Lưu toàn bộ request để phòng khi cần”.
-- **Trường dữ liệu tối thiểu:** Event code, route template, status, latency, correlation ID; thêm mã actor hoặc resource chỉ khi thật sự cần.
-- **Đối tượng có quyền truy cập:** Kỹ sư trực hệ thống, đội an ninh, nhóm kiểm toán; tránh cấp quyền đọc rộng chỉ vì thuận tiện.
-- **Thời hạn lưu và nơi lưu:** Phân biệt log hoạt động ngắn hạn với log kiểm toán theo nghĩa vụ áp dụng.
-- **Điểm chuyển giao:** Collector, nhà cung cấp giám sát, hệ SIEM, bản sao lưu và khu vực lưu dữ liệu.
+- **Operational or audit question:** For example, "Which endpoint is seeing a spike in authentication errors?" rather than "Save full requests just in case."
+- **Minimum data fields:** Event code, route template, status, latency, correlation ID; add actor or resource IDs only when strictly necessary.
+- **Authorized audience:** On-call engineers, security team, audit group; avoid granting broad read access purely for convenience.
+- **Retention period and storage location:** Distinguish short-lived operational logs from audit logs subject to applicable obligations.
+- **Transfer points:** Collectors, monitoring vendors, SIEM systems, backups, and data storage regions.
 
-Đừng thiết kế chính sách bằng cách chọn tất cả các trường sẵn có trong đối tượng request rồi tìm cách che bớt. **Allowlist** (chỉ cho phép trường đã phê duyệt) có thể ngăn dữ liệu mới tự động lọt vào log khi đội phát triển thêm trường nhạy cảm trong API.
+Do not design policies by selecting all available fields from a request object and trying to scrub some out later. An **allowlist** (permitting only approved fields) prevents new data from automatically leaking into logs when developers add sensitive fields to an API.
 
-### 5.2. Tối thiểu hóa dữ liệu ngay tại nguồn
+### 5.2. Minimize data right at the source
 
-Ưu tiên theo thứ tự thực hành:
+Prioritize in the following order of practice:
 
-1. **Không thu thập vào log** trường không cần cho mục đích đã xác định.
-2. **Ghi metadata thay cho nội dung:** Event code, kết quả xử lý, thời gian, kích thước tổng quát.
-3. **Masking hoặc pseudonymization** khi cần hỗ trợ chẩn đoán có khả năng liên kết nhưng không cần giá trị gốc.
-4. **Bảo vệ dữ liệu còn lại:** Phân quyền, mã hóa khi truyền/lưu, giám sát người đọc, thời hạn lưu ngắn.
+1. **Do not collect into logs** fields unnecessary for the defined purpose.
+2. **Log metadata instead of content:** Event code, processing outcome, timestamp, general size.
+3. **Masking or pseudonymization** when diagnostics require linkability without needing raw values.
+4. **Protect remaining data:** Access control, encryption in transit/at rest, read auditing, short retention.
 
-Việc đặt `[REDACTED]` sau khi log đã rời ứng dụng có thể quá muộn nếu bộ đệm, agent hoặc nhà cung cấp đã nhận bản thô. Bộ lọc cuối pipeline hữu ích như một lớp dự phòng, nhưng không thay được thiết kế log an toàn ở nguồn.
+Inserting `[REDACTED]` after logs have left the application may be too late if buffers, agents, or vendors already received the raw text. End-of-pipeline filters are useful as a fallback layer, but cannot replace safe log design at the source.
 
-### 5.3. Minh bạch, chia sẻ và quyền của chủ thể dữ liệu
+### 5.3. Transparency, sharing, and data subject rights
 
-Nếu log chứa định danh trực tiếp hoặc gián tiếp, tổ chức cần xem xét nghĩa vụ minh bạch về mục đích, bên xử lý, nơi chia sẻ, thời hạn lưu và quyền của chủ thể dữ liệu theo quy định áp dụng. Không coi log là kho “ngoài phạm vi” của chính sách bảo vệ quyền riêng tư.
+If logs contain direct or indirect identifiers, the organization must assess transparency obligations regarding purposes, processors, sharing destinations, retention periods, and data subject rights under applicable regulations. Do not treat logs as "out of scope" for privacy policy.
 
-Khi người dùng yêu cầu truy cập, sửa hoặc xóa dữ liệu theo quyền áp dụng, quy trình phải biết log nào có thể liên kết đến họ, log nào đang được giữ vì nghĩa vụ kiểm toán/an toàn, và việc xử lý các bản sao, backup hoặc nhà cung cấp được thực hiện như thế nào. **Không hứa xóa ngay mọi bản ghi** khi còn yêu cầu lưu giữ hợp lệ; cũng không giữ log vô thời hạn chỉ vì việc xóa khó triển khai.
+When users request access, correction, or deletion under applicable rights, the process must know which logs can be linked to them, which logs are retained for audit/security obligations, and how copies, backups, or vendors are handled. **Do not promise immediate deletion of all records** when valid retention requirements remain; equally, do not keep logs indefinitely just because deletion is hard to implement.
 
-## 6. Các kỹ thuật thay thế việc ghi dữ liệu thô
+## 6. Techniques to replace raw data logging
 
-### 6.1. Event code và request ID
+### 6.1. Event codes and request IDs
 
-Mã sự kiện cố định như `authentication_failed` hoặc `order_validation_failed` giúp nhóm vận hành biết loại lỗi. `request_id` được sinh ngẫu nhiên và truyền qua các dịch vụ giúp nối chuỗi sự kiện mà không phải đưa email, số điện thoại hay token vào log.
+Fixed event codes such as `authentication_failed` or `order_validation_failed` tell operations teams the error category. A randomly generated `request_id` propagated across services helps link event chains without putting emails, phone numbers, or tokens into logs.
 
-Request ID phải do hệ thống kiểm soát hoặc được xác thực/chuẩn hóa nếu tiếp nhận từ bên ngoài; không cho phép người dùng tự nhét nội dung nhạy cảm vào trường này. Đối với tracing, dùng trace ID/span ID theo chuẩn của hệ thống và tránh gắn PII vào thuộc tính của span.
+Request IDs must be system-controlled or validated/normalized if accepted from outside; do not allow users to inject sensitive content into this field. For tracing, use system-standard trace IDs/span IDs and avoid attaching PII to span attributes.
 
-### 6.2. Masking và redaction
+### 6.2. Masking and redaction
 
-**Redaction** loại bỏ hoặc thay giá trị bằng dấu hiệu như `[REDACTED]`. **Masking** chỉ hiển thị một phần, ví dụ `***-***-1234` khi trường hợp sử dụng thực sự yêu cầu đối chiếu vài ký tự cuối.
+**Redaction** removes or replaces a value with a marker like `[REDACTED]`. **Masking** reveals only a partial value, such as `***-***-1234` when the use case genuinely requires verifying the last few characters.
 
-Không nên mặc định rằng hiển thị bốn ký tự cuối luôn an toàn: kết hợp dữ liệu phụ trợ có thể vẫn cho phép nhận diện người. Riêng mật khẩu, mã OTP, CVV, refresh token và khóa bí mật, cách phù hợp là **không ghi bất kỳ phần nào của giá trị**.
+Do not assume showing the last four characters is always safe: combined with auxiliary data, it may still identify a person. Specifically for passwords, OTPs, CVVs, refresh tokens, and secret keys, the right approach is **never log any part of the value**.
 
-### 6.3. Pseudonymization bằng khóa riêng
+### 6.3. Keyed pseudonymization
 
-Khi cần liên kết các hành động của cùng một chủ thể qua nhiều sự kiện, có thể dùng mã giả danh bằng **HMAC với khóa bí mật riêng cho mục đích log**, thay vì ghi user ID thô. Cần quản lý khóa, phân quyền và vòng đời mã giả danh; không tự động coi kết quả là ẩn danh.
+When actions by the same subject must be linked across multiple events, a pseudonym generated via **HMAC with a secret key dedicated to logging** can be used instead of logging raw user IDs. Keys, permissions, and pseudonym lifecycles must be managed; do not automatically assume the result is anonymous.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-Input nội bộ:      userId = 832741
-Khóa riêng cho log: giữ trong KMS/secret manager
-HMAC(userId):       3afc... [ví dụ minh họa]
-Log:               subject_ref=3afc...
+Internal input:     userId = 832741
+Dedicated log key:  held in KMS/secret manager
+HMAC(userId):       3afc... [illustrative example]
+Log:                subject_ref=3afc...
 ```
 
-Không dùng hàm hash thường không có khóa như SHA-256(email) để tuyên bố email đã ẩn danh. Không gian giá trị của email, số điện thoại hoặc mã định danh có thể bị dò đoán. HMAC giúp cản dò khi khóa được giữ bí mật, nhưng không xóa hoàn toàn khả năng liên kết, nhận diện hoặc rủi ro lộ qua chuỗi sự kiện. Có thể cần tách khóa theo môi trường, theo mục đích hoặc theo giai đoạn để giảm khả năng ghép dữ liệu giữa các hệ thống.
+Do not use unkeyed hash functions like SHA-256(email) to claim emails are anonymized. The value space of emails, phone numbers, or IDs can be guessed via dictionary lookup. HMAC helps resist guessing as long as the key stays secret, though it does not eliminate linkability, identifiability, or exposure risks across event chains. Keys may need to be separated by environment, purpose, or time period to reduce cross-system data correlation.
 
-### 6.4. Tổng hợp và đo lường thay cho dữ liệu từng người
+### 6.4. Aggregation and metrics instead of per-person data
 
-Nếu nhu cầu là biết “bao nhiêu yêu cầu bị từ chối mỗi phút”, hãy dùng bộ đếm có nhãn như `service`, `route_template`, `outcome`. Đừng đặt email, IP, user ID, order ID hoặc token vào label của metric. Ngoài rủi ro privacy, những label này có thể tạo **high cardinality**, làm tăng số chuỗi thời gian và chi phí vận hành.
+If the need is to know "how many requests are denied per minute," use a counter with labels like `service`, `route_template`, and `outcome`. Never put email, IP, user ID, order ID, or token in metric labels. Beyond privacy risks, such labels create **high cardinality**, inflating time-series counts and operational costs.
 
-Tổng hợp vẫn phải được xem xét nguy cơ tái định danh khi nhóm rất nhỏ, đặc biệt ở dữ liệu nhạy cảm. Có thể cần ngưỡng công bố, phân nhóm lớn hơn hoặc các biện pháp hạn chế truy vấn.
+Aggregation must still be evaluated for re-identification risk when groups are very small, especially with sensitive data. Publication thresholds, coarser bucketing, or query restrictions may be needed.
 
-## 7. Ví dụ code: thiết kế logging theo allowlist
+## 7. Code example: allowlist-based logging design
 
-### 7.1. Cách viết dễ gây rò rỉ
+### 7.1. Leak-prone pattern
 
-Giả sử API đăng nhập nhận email và mật khẩu:
+Suppose a login API receives an email and password:
 
 ```ts
-// KHÔNG AN TOÀN: minh họa lỗi thường gặp.
+// UNSAFE: illustrates a common mistake.
 app.post("/login", async (req, res) => {
   logger.info({ request: req }, "Login request");
 
@@ -230,25 +230,25 @@ app.post("/login", async (req, res) => {
 });
 ```
 
-Đối tượng `req` có thể chứa headers, cookie, token và body. `req.body` chứa plaintext password; một đối tượng lỗi có thể chứa thông tin do thư viện hoặc dịch vụ khác trả về. Việc log toàn bộ request thường rất khó kiểm soát khi schema API thay đổi.
+The `req` object can contain headers, cookies, tokens, and bodies. `req.body` contains plaintext passwords; an error object can contain information returned by libraries or external services. Logging the full request is difficult to control as API schemas evolve.
 
-### 7.2. Chỉ ghi các trường có chủ đích
+### 7.2. Logging only intentional fields
 
-Mã TypeScript minh họa sau giới hạn sự kiện ở những trường cụ thể. `requestId` trong ví dụ được tạo bởi middleware tin cậy; `reasonCode` chỉ có giá trị từ danh sách cho phép. Việc ghi log phải xảy ra sau khi đã xác định rõ các trường:
+The illustrative TypeScript code below restricts the event to specific fields. `requestId` in this example is generated by trusted middleware; `reasonCode` takes values only from an allowlist. Logging must occur only after fields are explicitly defined:
 
 ```ts
 type LoginOutcome = "success" | "failure";
 type LoginReason = "none" | "invalid_credentials" | "locked" | "rate_limited";
 
 type LoginLogEvent = {
-  requestId: string;          // ID ngẫu nhiên, không chứa PII
+  requestId: string;          // Random ID, contains no PII
   outcome: LoginOutcome;
   reasonCode: LoginReason;
   durationMs: number;
 };
 
 function logLoginEvent(event: LoginLogEvent): void {
-  // Tạo object mới theo allowlist; không spread req, body hoặc error.
+  // Construct a new object per allowlist; do not spread req, body, or error.
   logger.info({
     event: "login_attempt",
     request_id: event.requestId,
@@ -260,7 +260,7 @@ function logLoginEvent(event: LoginLogEvent): void {
 
 app.post("/login", async (req, res) => {
   const started = Date.now();
-  const requestId = res.locals.requestId; // do middleware nội bộ tạo
+  const requestId = res.locals.requestId; // generated by internal middleware
 
   try {
     await authenticate(req.body.email, req.body.password);
@@ -272,7 +272,7 @@ app.post("/login", async (req, res) => {
     });
     res.sendStatus(204);
   } catch (err) {
-    // Phân loại lỗi bằng cơ chế nội bộ; không chép err.message vào log.
+    // Classify error internally; never copy err.message into logs.
     const reasonCode = classifyLoginFailure(err);
     logLoginEvent({
       requestId,
@@ -285,11 +285,11 @@ app.post("/login", async (req, res) => {
 });
 ```
 
-Đây là **mã minh họa**, giả định middleware, logger, hàm xác thực và hàm phân loại lỗi đã được triển khai phù hợp. Việc sử dụng enum hoặc union type giúp giới hạn giá trị của trường, nhưng trong môi trường thực còn phải **xác thực dữ liệu ở runtime**, nhất là khi các giá trị đi từ request bên ngoài. Cần bảo đảm thư viện logger và middleware tự động không bổ sung request body hoặc exception gốc ở lớp khác.
+This is **illustrative code**, assuming middleware, logger, authentication, and error classification functions are properly implemented. Using enums or union types constrains field values, but in real environments **runtime data validation** is still required, especially when values originate from external requests. Ensure the logging library and automatic middleware do not attach request bodies or raw exceptions at another layer.
 
-### 7.3. Cấu trúc log an toàn cho HTTP
+### 7.3. Safe log structure for HTTP
 
-Mẫu cấu trúc phù hợp trong nhiều API:
+A suitable structural pattern for many APIs:
 
 ```json
 {
@@ -305,117 +305,117 @@ Mẫu cấu trúc phù hợp trong nhiều API:
 }
 ```
 
-Không dùng URL đầy đủ `/orders/12345/confirm?token=...` làm route label. Trong một số mô hình, ngay cả resource ID cũng có thể liên kết đến cá nhân; chỉ ghi khi cần cho mục đích và có kiểm soát tương ứng. Với security event hoặc audit event có mục đích xác định, một schema riêng có thể cho phép thêm `actor_ref` hoặc `resource_ref` đã đánh giá rủi ro.
+Do not use full URLs like `/orders/12345/confirm?token=...` as route labels. In some models, even a resource ID can link to an individual; log it only when needed for the purpose and with corresponding controls. For security or audit events with a defined purpose, a separate schema may permit adding a risk-assessed `actor_ref` or `resource_ref`.
 
-## 8. Bảo vệ log còn lại trên toàn bộ pipeline
+## 8. Protecting remaining logs across the entire pipeline
 
-Một hệ thống dù được thiết kế tốt vẫn phải bảo vệ những metadata có khả năng liên kết đến cá nhân hoặc tiết lộ hoạt động nội bộ.
+Even a well-designed system must protect metadata capable of linking to individuals or revealing internal operations.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng/API] -->|Sự kiện theo allowlist| B[Logger / SDK]
-    B -->|TLS; lọc bổ sung| C[Collector / Agent]
-    C --> D[Kho log / SIEM]
-    D --> E[Dashboard và cảnh báo]
-    D --> F[Chính sách lưu giữ, xóa và kiểm toán]
-    G[Quản lý quyền truy cập] -.-> C
+    A[Application/API] -->|Allowlisted events| B[Logger / SDK]
+    B -->|TLS; supplementary filtering| C[Collector / Agent]
+    C --> D[Log Store / SIEM]
+    D --> E[Dashboards and alerts]
+    D --> F[Retention, deletion, and audit policy]
+    G[Access management] -.-> C
     G -.-> D
     G -.-> E
 ```
 
-Các biện pháp cần kết hợp:
+Controls to combine:
 
-1. **Phân quyền theo vai trò và mục đích:** Tách quyền xem log vận hành, log bảo mật và log kiểm toán; không cấp quyền rộng cho toàn bộ nhân viên. Có cơ chế cấp quyền tạm thời khi điều tra sự cố nếu phù hợp.
-2. **Mã hóa khi truyền và lưu:** Bảo vệ kết nối giữa ứng dụng, agent, collector và kho log; quản lý khóa, bản sao lưu, chính sách truy xuất. Mã hóa không thay thế việc bỏ dữ liệu nhạy cảm khỏi log.
-3. **Giới hạn lưu giữ:** Xác định retention theo loại log và nghĩa vụ, tự động hết hạn. Các bản xuất, bản sao, archive, snapshot, hệ thống tìm kiếm và dashboard cần được đưa vào phạm vi quản lý.
-4. **Quản lý chia sẻ với nhà cung cấp:** Kiểm tra dữ liệu nào được SDK/agent đưa ra ngoài, nơi lưu, thời hạn, khả năng xóa, kiểm soát truy cập, thỏa thuận xử lý dữ liệu và cấu hình thu thập.
-5. **Kiểm toán thao tác nhạy cảm:** Theo dõi ai đã đọc, xuất, chia sẻ hoặc thay đổi cấu hình lưu giữ log; không ghi nội dung bí mật mới vào log kiểm toán.
-6. **Bảo vệ tính toàn vẹn:** Với log bảo mật và audit, cần cơ chế hạn chế sửa/xóa trái phép, đồng bộ thời gian và kiểm soát nguồn phát sinh để phục vụ điều tra đáng tin cậy.
-7. **Quản trị môi trường:** Dữ liệu production không được tùy tiện chuyển sang môi trường phát triển hoặc test thông qua bản xuất log. Khi gỡ lỗi, ưu tiên dữ liệu giả lập hoặc trường đã làm sạch.
+1. **Role- and purpose-based access control:** Separate permissions to view operational logs, security logs, and audit logs; do not grant broad read access to all staff. Use temporary access grants during incident investigation where appropriate.
+2. **Encryption in transit and at rest:** Protect connections between applications, agents, collectors, and log stores; manage keys, backups, and retrieval policies. Encryption does not replace removing sensitive data from logs.
+3. **Retention limits:** Define retention by log type and obligations, with automated expiration. Exports, replicas, archives, snapshots, search indexes, and dashboards must be brought under governance.
+4. **Vendor sharing governance:** Verify what data SDKs/agents send externally, storage locations, duration, deletion capabilities, access controls, data processing agreements, and collection settings.
+5. **Auditing sensitive operations:** Track who read, exported, shared, or modified log retention settings; do not write new secret content into audit logs.
+6. **Integrity protection:** For security and audit logs, implement controls restricting unauthorized modification/deletion, time synchronization, and source controls to support trustworthy investigations.
+7. **Environment governance:** Production data must not be arbitrarily copied to development or test environments via log exports. When debugging, prefer synthetic data or sanitized fields.
 
-### 8.1. Retention không nên được chọn chỉ vì khả năng lưu trữ
+### 8.1. Retention should not be chosen just because storage is cheap
 
-Kho log có thể có khả năng giữ dữ liệu nhiều năm, nhưng điều đó không có nghĩa nên giữ lâu như vậy. Cần phân biệt log vận hành với log bảo mật hoặc log kiểm toán mà chính sách, hợp đồng hay nghĩa vụ cụ thể có thể yêu cầu thời hạn khác nhau. Thời hạn cần được quyết định từ mục đích xử lý, yêu cầu điều tra và nghĩa vụ áp dụng, ghi nhận bằng chính sách rồi tự động thực thi.
+A log store may be able to keep data for years, but that does not mean it should be kept that long. Distinguish operational logs from security or audit logs where policies, contracts, or specific obligations may dictate different durations. Retention periods must be derived from processing purposes, investigative needs, and applicable obligations, documented in policy, and automatically enforced.
 
-### 8.2. Thu thập ở bên thứ ba cũng là hoạt động xử lý
+### 8.2. Third-party collection is also a processing activity
 
-Khi APM, crash reporting hoặc hệ thống SIEM do nhà cung cấp vận hành nhận dữ liệu, tổ chức cần biết trường nào được truyền đi, tài khoản nào có thể xem và việc yêu cầu xóa, ngừng thu hoặc giới hạn lưu được hỗ trợ ra sao. Không nên mặc định chế độ `default` của SDK là phù hợp với chính sách privacy. Cần kiểm tra cả dữ liệu được gửi trong giai đoạn thiết lập SDK và khi xảy ra exception.
+When a vendor-operated APM, crash reporting, or SIEM system receives data, the organization needs to know which fields are transmitted, which accounts can view them, and how deletion, collection opt-out, or retention limits are supported. Do not assume an SDK's `default` mode complies with privacy policy. Inspect data sent both during SDK initialization and when exceptions occur.
 
-## 9. Kiểm thử: làm sao biết log đã sạch?
+## 9. Testing: how do you know logs are clean?
 
-Một quy tắc “không log mật khẩu” chỉ hữu ích khi được kiểm chứng trong cả luồng xử lý và các lớp quan sát liên quan.
+A "do not log passwords" rule is only useful when verified across both application flows and related observability layers.
 
-### 9.1. Kiểm tra theo luồng dữ liệu
+### 9.1. Testing along the data flow
 
-1. **Kiểm kê điểm phát sinh:** Application logger, HTTP middleware, ORM, database logging, API gateway, reverse proxy, queue, tracing, APM, crash SDK, frontend console.
-2. **Định nghĩa schema được phép:** Nêu rõ loại event, trường, kiểu dữ liệu, giá trị được phép, người sử dụng và thời hạn lưu.
-3. **Dùng dữ liệu kiểm thử giả lập:** Gửi request chứa các giá trị sentinel dành riêng cho kiểm thử, chẳng hạn `TEST_ONLY_FAKE_PASSWORD_123`. Không dùng credential hay PII thật để thử rò rỉ.
-4. **Kiểm tra toàn pipeline:** Tìm sentinel trong output ứng dụng, collector, kho log, tracing, metrics và dashboard liên quan. Lưu ý log có thể bị đẩy lên bất đồng bộ.
-5. **Kiểm tra tình huống lỗi:** Timeout, xác thực thất bại, validation error, database error, retry, dead-letter queue, exception, crash và đường code DEBUG.
-6. **Tích hợp kiểm tra vào phát hành:** Review điểm logging mới, kiểm tra cấu hình SDK và test theo schema khi thay đổi API hoặc thư viện.
+1. **Inventory emission points:** Application logger, HTTP middleware, ORM, database logging, API gateway, reverse proxy, queues, tracing, APM, crash SDKs, frontend console.
+2. **Define allowed schema:** Specify event types, fields, data types, permitted values, consumers, and retention periods.
+3. **Use synthetic test data:** Send requests containing dedicated test sentinel values, such as `TEST_ONLY_FAKE_PASSWORD_123`. Never use real credentials or PII to test for leaks.
+4. **Verify across the entire pipeline:** Search for sentinels in application output, collectors, log stores, tracing, metrics, and relevant dashboards. Note that logs may be shipped asynchronously.
+5. **Test error scenarios:** Timeouts, failed authentication, validation errors, database errors, retries, dead-letter queues, exceptions, crashes, and DEBUG code paths.
+6. **Integrate checks into releases:** Review new logging points, verify SDK configurations, and run schema tests whenever APIs or libraries change.
 
-### 9.2. Mẫu kịch bản xác minh
+### 9.2. Sample verification scenarios
 
-| Kịch bản | Dữ liệu giả lập gửi vào | Kết quả cần có |
+| Scenario | Synthetic input sent | Expected outcome |
 | --- | --- | --- |
-| Đăng nhập thất bại | Email và mật khẩu giả | Có event `login_attempt`, kết quả và request ID; không chứa email/password. |
-| Đặt lại mật khẩu | Token giả trong liên kết | Không thấy token trong URL log, trace, analytics hoặc error report. |
-| Lỗi database | Chuỗi query có giá trị định danh giả | Chỉ có loại lỗi, query template hoặc mã truy vấn; không thấy bind parameter nhạy cảm. |
-| Upload hồ sơ | Tệp mẫu chứa trường nhạy cảm giả | Log chỉ ghi mã thao tác, kích thước cần thiết và kết quả; không ghi nội dung tệp. |
-| Lỗi thanh toán | Số thẻ giả theo quy trình test và mã lỗi giả | Không có PAN/CVV/PIN trong log; chỉ có kết quả và tham chiếu an toàn. |
-| Cảnh báo hiệu năng | Nhiều user ID giả | Không xuất hiện user ID hoặc email ở label của metric. |
+| Failed login | Fake email and password | `login_attempt` event present with outcome and request ID; no email/password. |
+| Password reset | Fake token in link | No token visible in URL logs, traces, analytics, or error reports. |
+| Database error | Query containing fake identifier value | Only error type, query template, or query ID; no sensitive bind parameters visible. |
+| Profile upload | Sample file with fake sensitive fields | Logs record only operation code, needed size, and outcome; no file content. |
+| Payment failure | Test-flow fake card number and fake error code | No PAN/CVV/PIN in logs; only outcome and safe reference. |
+| Performance alert | Multiple fake user IDs | No user ID or email appears in metric labels. |
 
-**Kiểm thử không thay thế review thiết kế:** Một bộ lọc chỉ nhận diện trường có tên `password` có thể bỏ sót `pwd`, `passcode`, `credential` hoặc trường dữ liệu nhạy cảm nằm sâu trong JSON. Do đó, allowlist tại nguồn hiệu quả hơn việc dựa toàn bộ vào danh sách từ khóa bị cấm.
+**Testing does not replace design review:** A filter looking only for fields named `password` can miss `pwd`, `passcode`, `credential`, or sensitive fields nested inside JSON. Therefore, source-level allowlists are more effective than relying solely on blocklists of forbidden keywords.
 
-## 10. Phải làm gì nếu dữ liệu nhạy cảm đã bị ghi vào log?
+## 10. What to do if sensitive data has been logged?
 
-Khi phát hiện việc đưa dữ liệu nhạy cảm vào log, cần vừa ngăn phát sinh tiếp vừa đánh giá dữ liệu đã lan truyền đến đâu. Quy trình xử lý nên phối hợp nhóm vận hành, bảo mật và phụ trách quyền riêng tư theo mức nghiêm trọng thực tế.
+When discovering that sensitive data was written to logs, you must both stop further emission and assess how far the data has spread. The response process should coordinate operations, security, and privacy teams based on actual severity.
 
-1. **Ngăn phát sinh tiếp:** Vô hiệu hóa log gây rò rỉ, chuyển sang schema an toàn hoặc cập nhật cấu hình SDK; kiểm tra cả gateway, tracing và bản sao.
-2. **Khoanh vùng:** Xác định loại dữ liệu, khoảng thời gian, dịch vụ, collector, kho lưu, bên nhận, số bản ghi, tài khoản có quyền truy cập và khả năng xuất ra ngoài.
-3. **Bảo vệ quyền truy cập:** Hạn chế người xem, bảo vệ hiện trường phục vụ điều tra khi cần; tránh tạo thêm bản sao dữ liệu nhạy cảm trong ticket hay chat điều phối.
-4. **Xử lý bí mật có thể bị lộ:** Nếu token, mật khẩu hệ thống, API key hoặc khóa bị lộ, cân nhắc thu hồi, luân chuyển hoặc vô hiệu hóa theo loại credential và phạm vi sự cố. Xóa log không làm credential bị lộ trở nên an toàn.
-5. **Xóa hoặc cách ly dữ liệu theo quy trình:** Thực hiện với kho log, bản xuất, lưu trữ dài hạn, cache và bên cung cấp; cân nhắc nghĩa vụ bảo toàn bằng chứng, pháp lý hoặc an toàn khi áp dụng.
-6. **Đánh giá tác động:** Xem xét nguy cơ đối với chủ thể dữ liệu, yêu cầu thông báo hoặc báo cáo theo quy định áp dụng, cũng như các biện pháp giảm thiểu phù hợp.
-7. **Phòng tái diễn:** Điều chỉnh schema allowlist, cấu hình thu thập, quy trình review, quyền truy cập và bài kiểm tra sentinel.
+1. **Stop further emission:** Disable the leaking log statement, switch to a safe schema, or update SDK configuration; verify gateways, tracing, and replicas as well.
+2. **Scope the exposure:** Identify data types, time range, services, collectors, storage locations, recipients, record counts, accounts with access, and external export potential.
+3. **Restrict access:** Limit viewers and preserve the state for investigation if needed; avoid creating extra copies of sensitive data inside incident tickets or coordination chats.
+4. **Handle potentially exposed secrets:** If tokens, system passwords, API keys, or cryptographic keys were exposed, consider revoking, rotating, or invalidating them based on credential type and incident scope. Deleting logs does not make an exposed credential safe.
+5. **Delete or quarantine data per procedure:** Execute across log stores, exports, long-term archives, caches, and vendors; account for evidence preservation, legal, or safety obligations where applicable.
+6. **Assess impact:** Evaluate risk to data subjects, notification or reporting obligations under applicable regulations, and appropriate mitigation measures.
+7. **Prevent recurrence:** Update allowlist schemas, collection configs, review processes, access controls, and sentinel tests.
 
-Không nên dán toàn bộ dòng log nhạy cảm vào báo cáo sự cố để “cung cấp bằng chứng”. Hãy dùng mã sự kiện, ID tham chiếu, mô tả loại trường và một cách truy xuất bằng chứng có kiểm soát khi thật sự cần.
+Do not paste full sensitive log lines into incident reports to "provide evidence." Use event codes, reference IDs, field-type descriptions, and a controlled evidence retrieval mechanism when strictly necessary.
 
-## 11. Đánh giá tác động quyền riêng tư đối với logging và monitoring
+## 11. Privacy impact assessment for logging and monitoring
 
-Trong Privacy by Design, cần xem xét rủi ro trước khi đưa công cụ logging/monitoring mới vào hệ thống hoặc mở rộng phạm vi dữ liệu thu thập. Các câu hỏi gợi ý cho đánh giá tác động quyền riêng tư:
+Under Privacy by Design, risks must be evaluated before introducing new logging/monitoring tools or expanding collected data scope. Guiding questions for a privacy impact assessment:
 
-| Câu hỏi | Ví dụ bằng chứng cần kiểm tra |
+| Question | Example evidence to inspect |
 | --- | --- |
-| Vì sao cần từng loại log? | Danh mục mục đích, loại event và nhóm sử dụng. |
-| Có trường nào có thể bỏ đi? | Schema allowlist, cấu hình request/response capture và lý do giữ trường. |
-| Log có tạo hồ sơ hành vi người dùng không? | Khả năng liên kết actor ID, IP, thời gian, route, device ID qua nhiều sự kiện. |
-| Ai có thể xem hoặc xuất log? | Vai trò IAM/RBAC, quyền trên dashboard, lịch sử truy cập và xuất dữ liệu. |
-| Log có ra bên thứ ba hoặc khu vực khác không? | Cấu hình agent/collector, hợp đồng, vị trí xử lý và dữ liệu được chuyển. |
-| Dữ liệu được giữ bao lâu? | Retention theo loại log, cấu hình xóa, backup, archive và bản xuất. |
-| Có thể đáp ứng quyền của chủ thể dữ liệu không? | Cách tìm dữ liệu liên quan, quy trình truy cập/xóa/hạn chế theo nghĩa vụ áp dụng. |
-| Nếu log bị lộ thì hậu quả gì? | Phân loại dữ liệu, kịch bản rủi ro, phạm vi ảnh hưởng và biện pháp ứng phó. |
+| Why is each log type needed? | Purpose catalog, event types, and consumer teams. |
+| Can any fields be removed? | Allowlist schema, request/response capture config, and field retention rationale. |
+| Do logs build user behavioral profiles? | Linkability of actor ID, IP, time, route, device ID across multiple events. |
+| Who can view or export logs? | IAM/RBAC roles, dashboard permissions, access and data export history. |
+| Do logs leave to third parties or other regions? | Agent/collector configs, contracts, processing locations, and transferred data. |
+| How long is data kept? | Retention by log type, deletion configs, backups, archives, and exports. |
+| Can data subject rights be fulfilled? | Method to locate relevant data, processes for access/deletion/restriction per applicable obligations. |
+| What are the consequences if logs leak? | Data classification, risk scenarios, blast radius, and response measures. |
 
-**Rủi ro còn lại** phải được ghi nhận rõ. Ví dụ, thay email bằng mã giả danh giúp giảm lộ định danh trực tiếp, nhưng log vẫn có thể tái tạo hành vi truy cập theo thời gian. Mã hóa kho log bảo vệ dữ liệu khi lưu, song nhân viên có quyền mở dashboard vẫn có thể đọc các trường cá nhân đã được thu thập.
+**Residual risks** must be explicitly documented. For example, replacing emails with pseudonyms reduces direct identifier exposure, yet logs can still reconstruct access behavior over time. Encrypting the log store protects data at rest, yet staff with dashboard access can still read the collected personal fields.
 
-## 12. Checklist triển khai logging an toàn cho privacy
+## 12. Checklist for privacy-safe logging implementation
 
-- [ ] Mỗi loại log có mục đích cụ thể; schema xác định rõ trường được phép và mức log.
-- [ ] Không ghi mật khẩu, OTP, token, session cookie, API key, private key, secret, CVV/PIN hoặc các giá trị xác thực thô.
-- [ ] Không log nguyên request, response, header, body, cookie, query string, đối tượng người dùng hoặc lỗi chưa kiểm soát.
-- [ ] URL được ghi ở dạng route template; header và query parameter được chọn theo allowlist.
-- [ ] Thông tin cá nhân như email, IP, user ID, địa chỉ, vị trí và device ID chỉ được thu khi có mục đích được đánh giá; ưu tiên request ID hoặc mã giả danh.
-- [ ] Metric và trace không gắn dữ liệu cá nhân vào label, baggage hoặc thuộc tính span.
-- [ ] Ứng dụng, proxy, database, collector, APM, crash SDK và hệ thống hỗ trợ được kiểm tra nhất quán.
-- [ ] Có phân quyền truy cập và xuất log, kiểm toán người xem, bảo vệ đường truyền và nơi lưu.
-- [ ] Retention, backup, bản xuất, chia sẻ bên thứ ba và quy trình xóa được xác định trước.
-- [ ] Có thử nghiệm sentinel với dữ liệu giả cho cả đường xử lý thành công và lỗi.
-- [ ] Có quy trình xử lý rò rỉ log, thu hồi credential, đánh giá tác động và ngăn tái diễn.
-- [ ] Chính sách log hỗ trợ minh bạch và quyền của chủ thể dữ liệu theo nghĩa vụ áp dụng.
+- [ ] Each log type has a specific purpose; schemas clearly define allowed fields and log levels.
+- [ ] Passwords, OTPs, tokens, session cookies, API keys, private keys, secrets, CVV/PIN, or raw authentication values are never logged.
+- [ ] Raw requests, responses, headers, bodies, cookies, query strings, user objects, or uncontrolled errors are not logged.
+- [ ] URLs are logged as route templates; headers and query parameters are selected via allowlist.
+- [ ] Personal information like email, IP, user ID, address, location, and device ID is collected only for an assessed purpose; prefer request IDs or pseudonyms.
+- [ ] Metrics and traces do not attach personal data to labels, baggage, or span attributes.
+- [ ] Applications, proxies, databases, collectors, APM, crash SDKs, and support systems are consistently audited.
+- [ ] Access and export permissions, read auditing, transport protection, and storage security are enforced.
+- [ ] Retention, backups, exports, third-party sharing, and deletion procedures are predefined.
+- [ ] Sentinel tests with synthetic data cover both success and error execution paths.
+- [ ] Procedures exist for handling log leaks, revoking credentials, assessing impact, and preventing recurrence.
+- [ ] Logging policies support transparency and data subject rights per applicable obligations.
 
-## 13. Bài tập tình huống
+## 13. Scenario exercise
 
-Một ứng dụng đặt lịch khám bệnh triển khai các đoạn logging sau:
+A medical appointment booking application implements the following logging statements:
 
 ```ts
 logger.info({ body: req.body }, "appointment request");
@@ -424,16 +424,16 @@ logger.error({ error: err, patient: patientRecord }, "booking failed");
 metrics.increment("booking_failure", { email: req.body.email });
 ```
 
-Ngoài ra, APM được cấu hình tự động thu request/response body và logs được giữ 18 tháng theo thiết lập mặc định. Nhóm vận hành cần biết số lượt đặt lịch thất bại, nguyên nhân lỗi và thời gian phản hồi.
+Additionally, APM is configured to automatically capture request/response bodies and logs are kept for 18 months by default. The operations team needs to know the count of failed bookings, failure reasons, and response times.
 
-**Yêu cầu:** Xác định ít nhất năm điểm có nguy cơ làm lộ dữ liệu cá nhân; đề xuất một schema log đủ để giám sát; nêu ba việc cần làm với hạ tầng và vòng đời log.
+**Prompt:** Identify at least five personal data exposure risks; propose a log schema sufficient for monitoring; list three actions needed for infrastructure and log lifecycle.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
-1. `req.body` có thể chứa thông tin liên hệ, lý do khám hoặc dữ liệu sức khỏe. `req.originalUrl` có thể chứa query nhạy cảm. `req.headers` có thể có cookie hoặc authorization token. `err` có thể mang dữ liệu trong thông báo lỗi. `patientRecord` chứa hồ sơ cá nhân. Email trong metric label vừa liên kết người dùng vừa làm tăng cardinality. APM đang tự thu body có thể tạo thêm bản sao. Thời hạn 18 tháng cần được đánh giá theo mục đích thực tế.
-2. Một schema có thể gồm `event=appointment_booking_failed`, `request_id`, `service`, `route_template`, `error_code` thuộc danh sách cố định, `duration_ms`, `timestamp`; có thể thêm mã actor/resource có kiểm soát riêng nếu mục đích audit thực sự yêu cầu.
-3. Tắt thu body/header nhạy cảm ở APM và các lớp liên quan; áp dụng allowlist từ nguồn cùng kiểm thử dữ liệu giả; thiết lập retention theo mục đích, kiểm soát quyền xem/xuất, bảo vệ kênh truyền và kho lưu, rà soát nhà cung cấp và quy trình xóa.
+1. `req.body` may contain contact details, visit reasons, or health data. `req.originalUrl` may contain sensitive queries. `req.headers` may contain cookies or authorization tokens. `err` may carry data in error messages. `patientRecord` contains personal profile records. Email in metric labels both links users and increases cardinality. APM automatically capturing bodies creates extra copies. The 18-month retention period must be evaluated against actual purpose.
+2. A suitable schema could include `event=appointment_booking_failed`, `request_id`, `service`, `route_template`, `error_code` from a fixed list, `duration_ms`, `timestamp`; a separately controlled actor/resource ID could be added only if an audit purpose genuinely requires it.
+3. Disable automatic capture of sensitive bodies/headers in APM and related layers; enforce source-level allowlists with synthetic data testing; set purpose-based retention, control read/export permissions, secure transport and storage, and review vendors and deletion procedures.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-**Log là một luồng dữ liệu có vòng đời riêng.** Bất cứ trường nào được ghi lại đều có thể bị sao chép sang hệ thống giám sát, kho phân tích, bản sao lưu và bảng điều khiển với phạm vi truy cập rộng hơn hệ thống ban đầu. Vì thế, bảo vệ privacy đòi hỏi thiết kế log từ mục đích cần quan sát: ưu tiên mã sự kiện, trạng thái, thời lượng, request ID; tuyệt đối loại bí mật xác thực và hạn chế tối đa nội dung cá nhân. Allowlist, lọc tại nguồn, kiểm soát truy cập, lưu giữ có thời hạn, minh bạch và đánh giá tác động quyền riêng tư phải phối hợp trong toàn bộ quy trình logging và monitoring.
+**Logs are a data stream with their own lifecycle.** Any field recorded may be copied to monitoring systems, analytics stores, backups, and dashboards with broader access than the original system. Therefore, privacy protection requires designing logs from the observability purpose outward: favor event codes, status, duration, and request IDs; strictly exclude authentication secrets and minimize personal content. Allowlists, source filtering, access control, time-bound retention, transparency, and privacy impact assessment must work together across the entire logging and monitoring workflow.

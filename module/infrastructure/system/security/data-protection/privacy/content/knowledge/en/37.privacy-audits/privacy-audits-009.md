@@ -1,129 +1,129 @@
-# Theo dõi bằng chứng theo phiên bản
+# Versioned Evidence Tracking
 
-> **Chương:** Đánh giá và audit  
-> **Bối cảnh học tập:** Bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và thực hiện quyền của chủ thể dữ liệu, đến Privacy by Design, chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Assessment and Audits  
+> **Learning context:** Protecting privacy across the entire personal data lifecycle, from purpose specification, collection minimization, transparent notice, and exercising data subject rights to Privacy by Design, sharing, retention, deletion, and privacy impact assessments.
 
-## 1. Vì sao kiểm toán quyền riêng tư cần theo dõi bằng chứng theo phiên bản?
+## 1. Why does privacy auditing require versioned evidence tracking?
 
-Một tổ chức có thể nói rằng: “Chúng tôi không gửi dữ liệu người dùng đến SDK quảng cáo trước khi người dùng đồng ý.” Để kiểm chứng phát biểu này, kiểm toán viên cần biết **ứng dụng phiên bản nào**, **cấu hình SDK nào**, **chính sách và giao diện lựa chọn phiên bản nào**, **ngày nào**, **môi trường nào** và **kết quả kiểm thử nào** hỗ trợ kết luận.
+An organization may state: "We do not send user data to ad SDKs before users consent." To verify that statement, auditors need to know **which app version**, **which SDK configuration**, **which privacy notice and choice UI version**, **which date**, **which environment**, and **which test results** support the conclusion.
 
-Nếu hôm nay đội phát triển gửi ảnh chụp màn hình cài đặt đã tắt tracking, ảnh đó không tự chứng minh hệ thống cũng tắt tracking vào thời điểm xảy ra sự cố sáu tháng trước. Ngược lại, một bộ kiểm thử đã đạt ở bản phát hành cũ cũng không chứng minh bản phát hành mới vẫn tuân thủ sau khi thay SDK hoặc cấu hình tag manager.
+If engineering sends a screenshot today showing tracking disabled, that image does not prove tracking was off during an incident six months ago. Conversely, a passing test suite on an older release does not prove a newer release stays compliant after updating an SDK or tag manager configuration.
 
-**Theo dõi bằng chứng theo phiên bản (versioned evidence tracking)** là phương pháp lưu và liên kết bằng chứng với **đối tượng, phiên bản, thời điểm, phạm vi và người chịu trách nhiệm** để người đánh giá có thể tái dựng cơ sở của một kết luận privacy ở một thời điểm cụ thể.
+**Versioned evidence tracking** is the practice of storing and linking evidence to **target objects, versions, timestamps, scope, and accountable owners** so assessors can reconstruct the basis of a privacy conclusion at any specific point in time.
 
-Điểm mấu chốt không phải lưu thật nhiều file. Mục tiêu là trả lời được những câu hỏi sau:
+The key is not hoarding files. The goal is answering:
 
-- Bằng chứng này chứng minh **kiểm soát nào**, với **yêu cầu nào**, trên **hệ thống và phiên bản nào**?
-- Bằng chứng được tạo khi nào, dữ liệu được quan sát thuộc khoảng thời gian nào và được thu thập bằng cách nào?
-- Có thể kiểm tra tính toàn vẹn, nguồn gốc và người phê duyệt không?
-- Nếu chính sách, SDK, mã nguồn, cấu hình hoặc nhà cung cấp đã thay đổi, bằng chứng cũ còn giá trị ở phạm vi nào?
-- Khi kiểm toán một sự cố đã xảy ra, có thể tái dựng **trạng thái tại thời điểm đó** mà không nhầm với trạng thái hiện tại không?
-- Bản bằng chứng có tự chứa dữ liệu cá nhân vượt nhu cầu và cần giới hạn lưu giữ hoặc thực hiện quyền của chủ thể hay không?
+- **Which control**, against **which requirement**, on **which system and version** does this evidence support?
+- When was the evidence created, what time window was observed, and how was it collected?
+- Can integrity, provenance, and approvers be verified?
+- If policies, SDKs, code, configurations, or vendors changed, within what scope does older evidence remain valid?
+- When auditing a past incident, can the **state at that exact moment** be reconstructed without confusing it with the present state?
+- Does the evidence itself hold personal data beyond need, requiring retention limits or data subject rights handling?
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt khẳng định kiểm soát, hiện vật bằng chứng, phiên bản và kết quả đánh giá.
-2. Thiết kế cấu trúc metadata để truy xuất bằng chứng theo phiên bản sản phẩm, thời gian và phạm vi triển khai.
-3. Thiết lập quy trình thu thập, gắn mã, kiểm tra tính toàn vẹn, phê duyệt và thay thế bằng chứng.
-4. Giải thích vì sao mã băm, lưu trữ bất biến và nhật ký kiểm toán là **các lớp hỗ trợ**, không tự chứng minh tính đúng của nội dung.
-5. Xác định điều kiện khiến bằng chứng hết giá trị, cần kiểm thử lại hoặc cần lưu lại để phục vụ đánh giá quá khứ.
-6. Kết hợp versioning với DPIA/PIA, consent, retention, xóa dữ liệu, nhà cung cấp và Privacy by Design.
+1. Distinguish control assertions, evidence artifacts, versions, and assessment outcomes.
+2. Design metadata structures tracing evidence across product releases, time, and deployment scopes.
+3. Establish workflows for collecting, tagging, integrity-checking, approving, and superseding evidence.
+4. Explain why hashes, immutable storage, and audit logs are **supporting layers** that do not self-prove content truthfulness.
+5. Determine when evidence expires, needs retesting, or must be retained for historical assessments.
+6. Integrate versioning with DPIA/PIAs, consent, retention, deletion, vendors, and Privacy by Design.
 
-## 2. Các khái niệm căn bản và ranh giới
+## 2. Core concepts and boundaries
 
-| Thuật ngữ | Ý nghĩa thực hành | Ví dụ |
-| --- | --- | --- |
-| **Yêu cầu/tiêu chí (requirement)** | Điều phải đáp ứng theo chính sách, pháp luật, hợp đồng hoặc quyết định nội bộ đã phê duyệt. | Không gửi dữ liệu quảng cáo trước khi có lựa chọn hợp lệ ở trường hợp áp dụng. |
-| **Kiểm soát (control)** | Cơ chế thực hiện yêu cầu. | Lớp chặn SDK theo từng mục đích và kiểm tra lại trạng thái ở backend. |
-| **Khẳng định (claim/assertion)** | Phát biểu cụ thể được mang đi kiểm chứng. | “Bản phát hành A không gọi endpoint quảng cáo trước khi đồng ý.” |
-| **Bằng chứng (evidence)** | Dữ liệu, tài liệu hoặc kết quả quan sát dùng để hỗ trợ hay bác bỏ khẳng định. | Kết quả E2E test, bản cấu hình ký duyệt, log triển khai đã làm sạch. |
-| **Hiện vật (artifact)** | Đối tượng được lưu có thể được tham chiếu. | Tệp báo cáo, bản PDF chính sách, kết quả test JSON, snapshot cấu hình. |
-| **Phiên bản (version)** | Danh tính của một trạng thái có thể phân biệt với trạng thái khác. | Git commit, build ID, policy v3, vendor SDK 2.4, config revision 41. |
-| **Nguồn gốc (provenance)** | Ai tạo/thu thập bằng chứng, bằng cách nào, từ hệ thống và dữ liệu nào. | CI job được xác thực thu kết quả Playwright trong môi trường staging. |
-| **Tính toàn vẹn (integrity)** | Khả năng phát hiện nội dung đã bị thay đổi ngoài ý muốn kể từ một mốc xác định. | SHA-256 của byte hiện vật, xác minh với bản ghi tham chiếu được bảo vệ. |
-| **Thời điểm hiệu lực (effective time)** | Thời gian chính sách/cấu hình/kiểm soát bắt đầu áp dụng trong thực tế. | Cấu hình retention mới có hiệu lực từ lúc triển khai ngày X. |
-| **Thời điểm ghi nhận (recorded time)** | Thời gian thông tin được đưa vào kho bằng chứng. | Báo cáo được tải lên kho kiểm toán vào ngày Y. |
-| **Supersede/thay thế** | Hiện vật mới được xem là bằng chứng hiện hành cho cùng phạm vi sau một thay đổi có căn cứ. | Kết quả test bản 42 thay kết quả bản 41 cho release mới. |
-| **Retain for history** | Bằng chứng cũ vẫn được giữ để chứng minh trạng thái quá khứ. | Kết quả test v41 dùng cho điều tra sự cố ở thời điểm v41 đang chạy. |
+| Term | Practical meaning | Example |
+|---|---|---|
+| **Requirement / criterion** | What must be met under policy, law, contracts, or approved internal decisions. | Do not emit ad data before valid choice where applicable. |
+| **Control** | Mechanism enforcing the requirement. | Per-purpose SDK gate plus backend state verification. |
+| **Claim / assertion** | Specific statement put forward for verification. | "Release A makes zero ad endpoint calls prior to consent." |
+| **Evidence** | Data, documents, or observations supporting or refuting a claim. | E2E test outputs, signed-off configs, scrubbed deploy logs. |
+| **Artifact** | Stored referenceable object. | Report file, policy PDF, test JSON output, config snapshot. |
+| **Version** | Identity of one state distinguishable from another. | Git commit, build ID, policy v3, vendor SDK 2.4, config revision 41. |
+| **Provenance** | Who generated/collected evidence, how, from which systems and data. | Authenticated CI job capturing Playwright results in staging. |
+| **Integrity** | Ability to detect unintended content alteration since a point in time. | SHA-256 of artifact bytes verified against a protected reference record. |
+| **Effective time** | When a policy/config/control actually took effect in reality. | New retention config took effect at deployment on day X. |
+| **Recorded time** | When information entered the evidence repository. | Report uploaded to audit vault on day Y. |
+| **Supersede** | Newer artifact becomes current evidence for the same scope after a justified change. | Build 42 test replaces build 41 test for the new release. |
+| **Retain for history** | Older evidence kept to prove historical state. | v41 test results kept to investigate an incident while v41 was live. |
 
-**Ba điều không được gộp:** bằng chứng tồn tại, bằng chứng đáng tin, và kiểm soát thật sự có hiệu lực. Một ảnh chụp cấu hình có thể là bằng chứng có nguồn gốc rõ, nhưng vẫn không chứng minh SDK không gửi traffic ngoài dự kiến. Cần kết hợp bằng chứng thiết kế, cấu hình và quan sát thực tế.
+**Never conflate three separate things:** evidence exists, evidence is trustworthy, and the control is truly effective. A config screenshot can have clear provenance yet still fail to prove an SDK isn't leaking unexpected traffic. Combine design, configuration, and live observation evidence.
 
-### 2.1. Một kết luận audit có thể cần nhiều loại bằng chứng
+### 2.1. One audit conclusion may require multiple evidence types
 
-Khẳng định “xóa dữ liệu theo yêu cầu đã hoàn tất” có thể cần: bản yêu cầu hợp lệ, quyết định phạm vi, trạng thái xử lý trong database, kết quả xử lý queue, bằng chứng bên xử lý dữ liệu xác nhận, và giới hạn đối với backup theo chính sách. Chỉ một screenshot của nút “Deleted” là chưa đủ.
+Claiming "on-demand data deletion completed" may require: a valid request record, scope decision, database processing states, queue outcomes, processor confirmation proof, and policy-backed backup limits. A single screenshot of a "Deleted" button falls short.
 
-Ngược lại, bằng chứng không phải lúc nào cũng cần chứa dữ liệu cá nhân thô. Nên ưu tiên **mã tham chiếu, trạng thái, số lượng tổng hợp, kết quả kiểm thử giả lập và cấu hình đã kiểm soát**.
+Conversely, evidence need not always hold raw personal data. Prefer **reference IDs, statuses, aggregate counts, synthetic test outputs, and controlled configurations**.
 
-## 3. Khái niệm “phiên bản” có nhiều lớp
+## 3. "Version" spans multiple layers
 
-Một sai lầm phổ biến là nghĩ có Git commit là đã versioning mọi thứ. Trong hệ thống quyền riêng tư, cùng một binary có thể thay đổi hành vi do feature flag, cấu hình từ xa hoặc chính sách của nhà cung cấp.
+A common mistake is thinking a Git commit versions everything. In privacy systems, the exact same binary can change behavior via feature flags, remote configs, or vendor policies.
 
-| Lớp được version | Ví dụ mã phiên bản | Điều nó giúp chứng minh |
-| --- | --- | --- |
-| **Mã nguồn** | Git commit SHA | Code nào được xây dựng, nếu có liên kết build đáng tin. |
-| **Bản phát hành** | Build ID, container digest, app version | Artifact nào đang triển khai và phục vụ người dùng. |
-| **Cấu hình runtime** | Config revision, tag container version, feature flag snapshot | Hệ thống thực sự chạy với thiết lập nào. |
-| **Quy tắc đồng ý/lựa chọn** | CMP rule version, purpose catalog version | Những mục đích và điều kiện nào được áp dụng. |
-| **Văn bản minh bạch** | Privacy notice version, notice locale | Nội dung nào người dùng được thông báo trong thời kỳ liên quan. |
-| **Chính sách nội bộ** | Privacy policy revision, retention schedule version | Tiêu chuẩn nội bộ nào được dùng làm căn cứ đánh giá. |
-| **Luồng dữ liệu/schema** | API schema revision, event contract version | Những trường dữ liệu nào được kỳ vọng và được phép chia sẻ. |
-| **SDK và đối tác** | SDK version, API version, processor contract revision | Bên nhận và cách tích hợp nào đã được đánh giá. |
-| **DPIA/PIA** | Assessment revision, decision ID | Rủi ro, biện pháp giảm thiểu và phê duyệt nào đang có giá trị. |
-| **Kết quả kiểm thử** | Run ID, test suite commit, fixture version | Kết quả pass/fail nào chứng minh hoặc bác bỏ claim. |
-| **Bằng chứng audit** | Evidence ID + revision, checksum | Tệp được xuất/thu thập nào được nộp và có bị đổi không. |
+| Versioned layer | Example version ID | What it helps prove |
+|---|---|---|
+| **Source code** | Git commit SHA | Which code was built, given trusted build links. |
+| **Release artifact** | Build ID, container digest, app version | Which artifact actually deployed to serve users. |
+| **Runtime configuration** | Config revision, tag container version, feature flag snapshot | Which settings the system truly ran with. |
+| **Consent / choice rules** | CMP rule version, purpose catalog version | Which purposes and conditions were enforced. |
+| **Transparency text** | Privacy notice version, notice locale | Exact wording shown to users during the period. |
+| **Internal policy** | Privacy policy revision, retention schedule version | Internal standard used as the baseline. |
+| **Data flows / schemas** | API schema revision, event contract version | Which fields were expected and permitted to share. |
+| **SDKs and partners** | SDK version, API version, processor contract revision | Which recipients and integration builds were evaluated. |
+| **DPIA / PIA** | Assessment revision, decision ID | Which risks, mitigations, and approvals applied. |
+| **Test outputs** | Run ID, test suite commit, fixture version | Which pass/fail outcomes support or refute the claim. |
+| **Audit evidence** | Evidence ID + revision, checksum | Exact exported/collected file submitted and whether altered. |
 
-Ví dụ, bản ứng dụng `app 5.2` có thể dùng SDK analytics `3.1` ở tuần đầu, nhưng nhận cấu hình từ xa thay đổi chế độ capture ở tuần tiếp theo. Kết quả test của tuần đầu **không tự bao phủ** hành vi sau thay đổi cấu hình nếu bản cấu hình đó ảnh hưởng đường dữ liệu.
+For example, `app 5.2` may run analytics SDK `3.1` in week one, then receive a remote config changing capture modes in week two. Week one's tests **do not automatically cover** behavior after a config change affecting data paths.
 
-### 3.1. Phân biệt phiên bản hiện vật và phiên bản nội dung nghiệp vụ
+### 3.1. Distinguishing artifact revisions from business-content versions
 
-Một hiện vật audit có thể được xuất lại do lỗi trình bày mà **không đổi thời gian kiểm thử**, hoặc được kiểm thử lại trên cấu hình mới nhưng vẫn giữ cùng tên tệp. Nên ghi riêng:
+An audit artifact might be re-exported to fix formatting **without re-running tests**, or retested on a new config under the same filename. Track separately:
 
-- `evidence_revision`: bản của chính hiện vật/bản ghi evidence.
-- `control_version` và `policy_version`: phiên bản nội dung hoặc tiêu chuẩn cần tuân thủ.
-- `system_build`, `runtime_config_version`, `vendor_version`: trạng thái hệ thống được đánh giá.
-- `test_run_id`, `captured_at`: lần thu thập hoặc chạy test.
+- `evidence_revision`: version of the evidence artifact/record itself.
+- `control_version` and `policy_version`: version of the content or compliance baseline.
+- `system_build`, `runtime_config_version`, `vendor_version`: evaluated system state.
+- `test_run_id`, `captured_at`: collection or test execution instance.
 
-Không dùng tên `final.pdf`, `final-v2.pdf` hay ngày sửa file như một hệ thống định danh phiên bản duy nhất.
+Never rely on filenames like `final.pdf`, `final-v2.pdf`, or file modification dates as a sole versioning scheme.
 
-## 4. Cần version hóa cái gì trong một chương trình audit privacy?
+## 4. What should be versioned in a privacy audit program?
 
-| Nhóm bằng chứng | Ví dụ | Liên kết phiên bản bắt buộc hoặc hữu ích |
-| --- | --- | --- |
-| **Thông báo và minh bạch** | Chính sách quyền riêng tư; nội dung banner; màn hình quyền thiết bị | Notice version, ngôn ngữ, ngày hiệu lực, giao diện/build. |
-| **Đồng ý và lựa chọn** | Cấu hình CMP, lựa chọn mục đích, kiểm thử từ chối và rút lại | Purpose list, CMP rule, app/config build, thời điểm. |
-| **Tối thiểu hóa dữ liệu** | Data inventory, schema, network payload test | Schema version, vendor API/SDK version, contract của trường được phép. |
-| **Phân quyền và truy cập** | IAM policy, role matrix, kết quả kiểm tra user khác quyền | Chính sách quyền, phiên bản ứng dụng, môi trường/tenant, ngày test. |
-| **Mã hóa và bảo vệ khóa** | Cấu hình TLS, KMS policy, minh chứng quy trình luân phiên khóa | Phiên bản policy/config, phạm vi tài nguyên, thời điểm xác minh. |
-| **Lưu giữ/xóa** | Retention schedule, TTL job, kết quả test xóa end-to-end | Lịch retention, phiên bản job, cấu hình kho, loại bản sao. |
-| **Quyền chủ thể dữ liệu** | Quy trình DSAR, thời gian xử lý, kiểm tra xóa/sửa | Workflow revision, API/version, loại yêu cầu, chính sách áp dụng. |
-| **DPIA/PIA** | Bản đánh giá, phương án giảm thiểu, quyết định chấp thuận | Assessment revision, mục đích, tính năng, người phê duyệt, risk register. |
-| **Bên xử lý và chia sẻ** | Hợp đồng/DPA, sơ đồ dữ liệu, danh mục nhà thầu phụ | Vendor revision, hợp đồng, địa bàn xử lý, API schema, effective date. |
-| **Ứng phó sự cố** | Incident report, timeline, kiểm chứng vá lỗi | Incident version, thời điểm phát hiện, build/config tại lúc sự cố, bằng chứng khắc phục. |
-| **Đào tạo và giám sát** | Hoàn thành đào tạo, kiểm tra tác nghiệp, audit truy cập | Chương trình đào tạo version, quy trình, phạm vi đội liên quan. |
+| Evidence category | Examples | Mandatory or useful version links |
+|---|---|---|
+| **Notice and transparency** | Privacy policy; banner text; device permission prompts | Notice version, language, effective date, UI/build. |
+| **Consent and choice** | CMP configs, purpose choices, decline and withdrawal tests | Purpose list, CMP rules, app/config build, timestamp. |
+| **Data minimization** | Data inventories, schemas, network payload tests | Schema version, vendor API/SDK version, allowed-field contract. |
+| **Authorization and access** | IAM policies, role matrices, multi-role test outputs | Permission policy, app version, environment/tenant, test date. |
+| **Encryption and key protection** | TLS configs, KMS policies, key rotation evidence | Policy/config version, resource scope, verification time. |
+| **Retention / deletion** | Retention schedules, TTL jobs, end-to-end deletion tests | Retention schedule, job version, store configs, copy types. |
+| **Data subject rights** | DSAR workflows, turnaround times, deletion/edit checks | Workflow revision, API/version, request types, active policies. |
+| **DPIA / PIA** | Assessments, mitigations, sign-off decisions | Assessment revision, purposes, features, approvers, risk register. |
+| **Processors and sharing** | Contracts/DPAs, data diagrams, subprocessor lists | Vendor revision, contract, processing regions, API schema, effective date. |
+| **Incident response** | Incident reports, timelines, fix verifications | Incident version, discovery time, build/config at incident, remediation proof. |
+| **Training and oversight** | Training completion, operational checks, access audits | Curriculum version, procedure, scope of involved teams. |
 
-Đây là **danh mục gợi ý**, không phải checklist pháp luật bắt buộc chung. Phạm vi phải xuất phát từ các yêu cầu và rủi ro thực tế; có thể có tài liệu khác cần kiểm chứng theo ngành và quốc gia.
+This is a **suggested catalog**, not a universal statutory checklist. Scope must stem from real requirements and risks; additional records may need verification by industry and country.
 
-### 4.1. “Ảnh chụp cấu hình” cần kèm môi trường
+### 4.1. "Config snapshots" must include environment
 
-Một cấu hình tag manager đã tắt quảng cáo ở staging không chứng minh production cũng tắt. Khi thu bằng chứng, phải chỉ rõ `environment=production` hay `staging`, tenant, vùng, danh sách tính năng được bật, nơi lấy cấu hình và cách xác nhận hệ thống sử dụng phiên bản đó.
+A tag manager config with ads disabled in staging proves nothing about production. When capturing evidence, specify `environment=production` vs. `staging`, tenant, region, enabled feature flags, extraction source, and how you confirmed the system actually runs that revision.
 
-## 5. Mô hình dữ liệu quản lý bằng chứng
+## 5. Data model for evidence management
 
-Một kho bằng chứng tốt thường tách **bản ghi metadata có thể truy vấn** khỏi **nội dung hiện vật được bảo vệ**. Tổ chức có thể dùng repository, hệ thống GRC, kho object, công cụ quản trị tài liệu hoặc tổ hợp nhiều hệ thống, nhưng cần giữ các quan hệ nhất quán.
+Strong evidence stores separate **queryable metadata records** from **protected artifact contents**. Organizations may use repos, GRC platforms, object stores, document managers, or combinations, provided relationships stay consistent.
 
-### 5.1. Các thực thể quan trọng
+### 5.1. Key entities
 
 ```mermaid
 erDiagram
-    REQUIREMENT ||--o{ CONTROL : "duoc_thuc_thi_boi"
-    CONTROL ||--o{ CLAIM : "duoc_danh_gia_qua"
-    CLAIM ||--o{ EVIDENCE_LINK : "co_bang_chung"
-    EVIDENCE ||--o{ EVIDENCE_LINK : "tham_chieu"
-    EVIDENCE ||--o{ EVIDENCE_REVISION : "co_phien_ban"
-    SYSTEM_RELEASE ||--o{ EVIDENCE_LINK : "ap_dung_cho"
-    AUDIT_ASSESSMENT ||--o{ EVIDENCE_LINK : "su_dung"
+    REQUIREMENT ||--o{ CONTROL : "enforced_by"
+    CONTROL ||--o{ CLAIM : "evaluated_via"
+    CLAIM ||--o{ EVIDENCE_LINK : "has_evidence"
+    EVIDENCE ||--o{ EVIDENCE_LINK : "referenced_by"
+    EVIDENCE ||--o{ EVIDENCE_REVISION : "has_revision"
+    SYSTEM_RELEASE ||--o{ EVIDENCE_LINK : "applies_to"
+    AUDIT_ASSESSMENT ||--o{ EVIDENCE_LINK : "uses"
     EVIDENCE {
         string evidence_id PK
         string title
@@ -145,38 +145,38 @@ erDiagram
     }
 ```
 
-Sơ đồ mang tính khái niệm. Một hiện vật có thể hỗ trợ nhiều claim, nhưng mỗi liên kết cần nói rõ phạm vi và giới hạn chứng minh. Bản ghi assessment hoặc kết luận kiểm toán không nên âm thầm đổi khi có hiện vật mới: phải có cơ chế versioning/review riêng.
+This diagram is conceptual. One artifact can support multiple claims, yet each link must state applicable scope and proof limits. Assessment records or audit conclusions must never silently mutate when new artifacts arrive: maintain separate versioning/review controls.
 
-### 5.2. Bộ metadata khuyến nghị
+### 5.2. Recommended metadata set
 
-| Trường | Chức năng | Điểm cần chú ý |
-| --- | --- | --- |
-| `evidence_id` | Định danh ổn định của một nhóm bằng chứng | Không thay khi có bản revision mới; tránh đưa PII vào ID. |
-| `revision_id` | Định danh bất biến cho một lần lưu/thu thập | Có thể là UUID hoặc mã do hệ thống cấp. |
-| `claim_id` và `control_id` | Liên kết đến yêu cầu hoặc kiểm soát | Giúp trả lời bằng chứng hỗ trợ điều gì. |
-| `artifact_ref` | Tham chiếu đến nội dung hiện vật | Dùng đường dẫn có kiểm soát; không gắn link công khai đến hồ sơ nhạy cảm. |
-| `content_hash` và `hash_algorithm` | Hỗ trợ kiểm tra nội dung có bị thay đổi | Giá trị tham chiếu phải được bảo vệ riêng; hash không chứng minh nội dung đúng. |
-| `source_system` / `collector` | Nguồn và cách lấy dữ liệu | Phân biệt ảnh chụp thủ công với bản xuất tự động. |
-| `captured_at` | Thời điểm thu/quan sát | Dùng UTC và chuẩn hóa múi giờ; đồng bộ đồng hồ hệ thống. |
-| `valid_from` / `valid_to` | Khoảng phạm vi hiệu lực được chứng minh | Không tự suy ra khoảng này từ ngày upload. |
-| `recorded_at` | Thời điểm nhận vào kho bằng chứng | Cho phép tái dựng “khi đó tổ chức đã biết gì?”. |
-| `environment` / `tenant_scope` | Môi trường và phạm vi | Một test staging không mặc nhiên chứng minh production. |
-| `release_id` / `commit` | Phiên bản hệ thống | Liên kết đến bản triển khai thực tế, không chỉ code. |
-| `config_version` / `vendor_version` | Cấu hình và đối tác | Quan trọng khi hành vi thay đổi không qua release code. |
-| `policy_version` / `purpose_version` | Tiêu chuẩn/phạm vi mục đích | Chống dùng bằng chứng cho mục đích mới ngoài phạm vi. |
-| `result` / `limitations` | Pass, fail, inconclusive; giới hạn bằng chứng | Phải ghi rõ điều gì chưa được kiểm chứng. |
-| `reviewed_by` / `reviewed_at` | Người và thời điểm thẩm định | Tách người thu bằng chứng và người phê duyệt khi phù hợp. |
-| `status` | Đang được dùng, đã được thay, bị thu hồi giá trị hoặc chưa kiểm chứng | Không xóa lịch sử khi thay trạng thái. |
-| `retention_rule` / `access_class` | Vòng đời và mức bảo vệ | Có thể chứa metadata nhạy cảm hoặc tham chiếu dữ liệu cá nhân. |
+| Field | Function | Watchpoints |
+|---|---|---|
+| `evidence_id` | Stable identifier for an evidence group | Never changes across revisions; avoid PII in IDs. |
+| `revision_id` | Immutable identifier for one upload/capture | Can be a UUID or system-assigned ID. |
+| `claim_id` and `control_id` | Links to requirement or control | Answers what the evidence supports. |
+| `artifact_ref` | Pointer to artifact content | Use controlled paths; never attach public links to sensitive files. |
+| `content_hash` and `hash_algorithm` | Detects content alteration | Reference digests must be stored separately; hashes do not prove truth. |
+| `source_system` / `collector` | Origin and collection method | Separates manual screenshots from automated exports. |
+| `captured_at` | Capture/observation timestamp | Use UTC and normalize timezones; sync system clocks. |
+| `valid_from` / `valid_to` | Effective validity window proven | Never infer this window solely from upload dates. |
+| `recorded_at` | Timestamp entered into evidence store | Reconstructs "what did the organization know then?" |
+| `environment` / `tenant_scope` | Environment and scope | Staging tests never default to proving production. |
+| `release_id` / `commit` | System version | Tie to deployed build, not merely source commits. |
+| `config_version` / `vendor_version` | Configuration and partner | Vital when behavior shifts without code deploys. |
+| `policy_version` / `purpose_version` | Baseline/purpose scope | Blocks reusing evidence for new out-of-scope purposes. |
+| `result` / `limitations` | Pass, fail, inconclusive; evidence bounds | Must state what was not verified. |
+| `reviewed_by` / `reviewed_at` | Reviewer and approval timestamp | Separate collectors from approvers when appropriate. |
+| `status` | Active, superseded, invalidated, or unreviewed | Never erase history on status transitions. |
+| `retention_rule` / `access_class` | Lifecycle and protection level | Metadata itself may be sensitive or reference personal data. |
 
-**Phân biệt `valid_to` với ngày xóa file.** Một bằng chứng có thể không còn áp dụng cho cấu hình hiện tại nhưng vẫn cần lưu cho việc tái dựng quá khứ trong thời hạn phù hợp. Ngược lại, dữ liệu cá nhân trong bằng chứng không được giữ vô hạn chỉ vì nhãn “audit”.
+**Distinguish `valid_to` from file deletion date.** Evidence may stop applying to current configs while remaining retained for historical reconstruction within policy limits. Conversely, personal data inside evidence must never stay forever merely because it's labeled "audit."
 
-### 5.3. Ví dụ một bản ghi metadata
+### 5.3. Sample metadata record
 
 ```yaml
 evidence_id: EVD-TRACKING-GATE
 revision_id: EVD-TRACKING-GATE-R004
-title: "Kiểm thử không gửi tracking trước lựa chọn"
+title: "Test confirming zero tracking sent prior to choice"
 claim_id: CLM-PRIV-018
 control_id: CTRL-CONSENT-03
 artifact_ref: "protected://privacy-evidence/EVD-TRACKING-GATE/R004"
@@ -199,94 +199,94 @@ policy_version: "privacy-notice-v4"
 vendor_version: "analytics-sdk-3.1"
 result: pass
 limitations:
-  - "Chỉ xác minh endpoint và các điều kiện kiểm thử đã cấu hình"
-  - "Không chứng minh nơi lưu dữ liệu nội bộ của nhà cung cấp"
+  - "Verified only configured endpoints and test conditions"
+  - "Does not prove vendor internal data storage locations"
 review_status: reviewed
 reviewed_by: privacy-reviewer-role
 retention_rule: privacy_audit_retention_policy
 access_class: internal_restricted
 ```
 
-Mọi giá trị trên đều **giả lập**. `hash_algorithm` và `content_hash` phải được hệ thống tạo từ byte thực của artifact; chuỗi minh họa không phải hash hợp lệ. Trường `valid_from` phải có căn cứ về hiệu lực tương ứng, không nên mặc định thời gian test staging là lúc kiểm soát bắt đầu có hiệu lực ở production.
+All values above **are synthetic**. `hash_algorithm` and `content_hash` must be computed from actual artifact bytes; the placeholder string is not a valid digest. `valid_from` needs real effectiveness backing—never assume a staging test timestamp marks when a control went live in production.
 
-## 6. Hai chiều thời gian: khi nào đúng và khi nào được biết?
+## 6. Two time dimensions: when was it true vs. when was it known?
 
-Khi kiểm toán một hoạt động đã diễn ra, cần phân biệt ít nhất:
+When auditing past operations, distinguish at least:
 
-1. **Thời gian thực tế/hiệu lực (valid time):** Quy tắc hoặc cấu hình đã có hiệu lực trong hệ thống từ lúc nào đến lúc nào?
-2. **Thời gian ghi nhận (recorded/transaction time):** Kho bằng chứng biết và lưu phiên bản đó từ khi nào?
+1. **Valid time:** From when to when was a rule or configuration actually active in the system?
+2. **Recorded / transaction time:** From when did the evidence repository know and store that version?
 
-Ví dụ, một cấu hình bắt đầu có hiệu lực ngày 10 nhưng chỉ được phát hiện và nhập vào kho ngày 12. Bản ghi có `valid_from=10` và `recorded_at=12`, kèm nguồn chứng minh ngày 10. Nếu không tách hai mốc, báo cáo xuất ngày 11 có thể nhầm tưởng bằng chứng đã tồn tại và được phê duyệt lúc đó.
+For example, a config takes effect on day 10 yet isn't discovered and logged until day 12. The record holds `valid_from=10` and `recorded_at=12`, plus proof of day 10. Without splitting the two, a report generated on day 11 might falsely imply evidence existed and was approved then.
 
-### 6.1. Trục thời gian minh họa
+### 6.1. Illustrative timeline
 
 ```mermaid
 timeline
-    title Vòng đời minh họa của kiểm soát tracking
-    2026-11-02 : Release A với CMP v2
-               : Test T-01 cho A - Pass
-    2026-11-10 : Config mới bật SDK option
-               : Phạm vi T-01 cần đánh giá lại
-    2026-11-12 : Phát hiện thay đổi và ghi nhận
-               : Tạo finding về khoảng chưa được kiểm chứng
-    2026-11-13 : Test T-02 cho cấu hình mới - Fail
-    2026-11-15 : Khắc phục, config v4
+    title Illustrative lifecycle of a tracking control
+    2026-11-02 : Release A with CMP v2
+               : Test T-01 for A - Pass
+    2026-11-10 : New config enables SDK option
+               : Scope of T-01 needs reassessment
+    2026-11-12 : Change detected and recorded
+               : Finding logged for unverified window
+    2026-11-13 : Test T-02 for new config - Fail
+    2026-11-15 : Remediated, config v4
                : Test T-03 - Pass
-    2026-11-30 : Audit truy vấn trạng thái theo từng mốc
+    2026-11-30 : Audit queries status per milestone
 ```
 
-Ngày kiểm toán 30/11 không thể dùng T-03 để khẳng định T-02 hay giai đoạn từ 10–15/11 đã an toàn. T-03 chỉ hỗ trợ đánh giá sau khi biện pháp sửa có hiệu lực ở đúng phạm vi. Các kết quả cũ vẫn hữu ích để chứng minh **diễn biến sự cố, phát hiện và khắc phục**.
+An audit on Nov 30 cannot cite T-03 to claim T-02 or Nov 10–15 was safe. T-03 supports evaluation only after fixes took effect in the right scope. Older outcomes remain valuable to prove **the timeline of incidents, detection, and remediation**.
 
-### 6.2. As-of audit
+### 6.2. As-of audits
 
-Một câu hỏi audit rất quan trọng:
+A crucial audit question:
 
-> “Tại thời điểm 2026-11-11 09:00 UTC, production dùng bản phát hành, cấu hình, thông báo và nhà cung cấp nào; có bằng chứng nào thực sự áp dụng cho trạng thái đó?”
+> "At 2026-11-11 09:00 UTC, which release, configuration, notice, and vendor ran in production, and what evidence actually applied to that state?"
 
-Để trả lời, hệ thống cần đối chiếu deployment history, configuration history, policy effective dates, version nhà cung cấp và phạm vi bằng chứng. Nếu không đủ dữ kiện, câu trả lời đúng là **“chưa thể xác minh”**, không được tự sử dụng bản kiểm thử mới nhất để lấp khoảng trống.
+Answering requires reconciling deployment history, configuration history, policy effective dates, vendor versions, and evidence scopes. If data is missing, the right answer is **"unverified"**—never backfill gaps using the newest passing test.
 
-### 6.3. Thời gian có độ tin cậy
+### 6.3. Trustworthy timestamps
 
-Nên lưu thời điểm theo chuẩn ISO 8601 có offset hoặc UTC, định nghĩa rõ `captured_at`, `recorded_at` và thời gian triển khai, đồng bộ đồng hồ giữa dịch vụ khi có thể. Một timestamp do người dùng tự nhập không có cùng độ tin cậy với log triển khai được bảo vệ; phải ghi nguồn và cách xác minh mốc thời gian.
+Store timestamps in ISO 8601 with offsets or UTC, define `captured_at`, `recorded_at`, and deployment times clearly, and sync clocks across services where feasible. User-entered dates carry far less trust than protected deployment logs; record sources and timestamp verification methods.
 
-## 7. Tạo bằng chứng có thể tái lập và truy nguyên
+## 7. Generating reproducible and traceable evidence
 
-**Bằng chứng mạnh** thường có hướng dẫn tái thực hiện, đầu vào, phiên bản và kết quả. Nó cũng phải thể hiện hạn chế, tránh phát biểu rộng hơn những gì phép kiểm thử thực sự bao phủ.
+**Strong evidence** carries reproduction instructions, inputs, versions, and outputs. It also states bounds to avoid claiming broader coverage than tests achieved.
 
-### 7.1. Quy trình thu thập
+### 7.1. Collection workflow
 
-1. **Xác định claim:** Ví dụ “Khách từ chối quảng cáo thì không có event quảng cáo nào được chuyển tiếp từ backend”.
-2. **Xác định tiêu chí pass/fail:** Không có request đến endpoint thuộc mục đích quảng cáo trong kịch bản kiểm thử, kể cả retry/queue theo phạm vi đã mô tả.
-3. **Chụp trạng thái hệ thống:** Build, config, policy, SDK/vendor, tenant, môi trường, feature flags.
-4. **Thực thi kiểm tra:** Dùng dữ liệu giả hoặc phương thức quan sát phù hợp; ghi ID test, kịch bản, thời điểm.
-5. **Thu hiện vật:** Test result, network summary được làm sạch, cấu hình liên quan, log kỹ thuật tối thiểu.
-6. **Tạo metadata:** Evidence ID, revision, phạm vi, version, hash, nguồn và hạn chế.
-7. **Lưu an toàn:** Kho kiểm soát truy cập và kiểm tra tính toàn vẹn; tránh file chia sẻ công khai.
-8. **Rà soát độc lập phù hợp:** Người có thẩm quyền xem xét tính thích hợp, đủ phạm vi và các giới hạn.
-9. **Liên kết claim:** Ghi phiên bản kiểm soát và chu kỳ audit mà bằng chứng hỗ trợ.
-10. **Theo dõi thay đổi:** Nếu build/config/vendor/policy đổi, đánh giá xem có cần test và revision mới.
+1. **Define the claim:** e.g., "Users declining ads trigger zero backend ad event forwarding."
+2. **Define pass/fail criteria:** zero requests to ad-purpose endpoints in test scenarios, including retries/queues within described scope.
+3. **Snapshot system state:** builds, configs, policies, SDKs/vendors, tenants, environments, feature flags.
+4. **Execute checks:** use synthetic data or appropriate observation; log test IDs, scenarios, timestamps.
+5. **Capture artifacts:** test results, scrubbed network summaries, relevant configs, minimal technical logs.
+6. **Generate metadata:** evidence ID, revision, scope, versions, hashes, sources, and limitations.
+7. **Store securely:** access-controlled vault with integrity checks; avoid public shared folders.
+8. **Appropriate independent review:** competent reviewer verifies suitability, scope adequacy, and limits.
+9. **Link to claims:** map control versions and audit cycles supported.
+10. **Monitor changes:** when builds/configs/vendors/policies shift, assess whether fresh tests and revisions are needed.
 
-### 7.2. Các loại bằng chứng và giới hạn
+### 7.2. Evidence types and limitations
 
-| Loại | Chứng minh tương đối tốt | Giới hạn cần khai báo |
-| --- | --- | --- |
-| **Unit test** | Logic allowlist, giảm trường, kiểm tra phân quyền ở phạm vi hàm | Không chứng minh SDK thực tế không tự gửi thêm metadata. |
-| **Integration/E2E test** | Hành vi từ UI/API đến điểm nhận trong kịch bản được thử | Không bao trùm mọi tình huống hay mọi bản sao ở vendor. |
-| **Network capture đã làm sạch** | Endpoint, thời gian, trường payload thực gửi trong phiên quan sát | Không chứng minh dữ liệu chưa bị gửi ở thời điểm khác. |
-| **Cấu hình được xuất và xác thực** | Thiết lập dự kiến của hệ thống tại revision cụ thể | Không chắc thiết lập đó đã có hiệu lực trên mọi node/tenant. |
-| **Deploy log có kiểm soát** | Bản build/config nào được triển khai ở đâu và khi nào | Không tự chứng minh kiểm soát privacy hoạt động đúng. |
-| **DPA/hợp đồng và phụ lục** | Cam kết và trách nhiệm đã thỏa thuận | Không chứng minh vendor luôn thực thi chính xác. |
-| **Xác nhận từ vendor** | Thông tin bên ngoài về lưu giữ, xóa, khu vực xử lý | Cần đánh giá phạm vi, độ tin cậy, ngày hiệu lực và khả năng xác minh. |
-| **Báo cáo xử lý DSAR** | Quy trình điều phối và trạng thái yêu cầu theo thời gian | Cần xác minh phạm vi bản sao và việc hoàn tất bên nhận. |
-| **DPIA/PIA revision** | Quyết định đánh giá tác động, rủi ro và điều kiện đã đặt ra | Không thay thế bằng chứng biện pháp đã được triển khai thực tế. |
+| Type | What it proves relatively well | Limitations to declare |
+|---|---|---|
+| **Unit tests** | Allowlists, field stripping, function-level auth logic | Do not prove live SDKs won't auto-send extra metadata. |
+| **Integration / E2E tests** | Behavior from UI/API to targets in tested cases | Do not cover every edge case or vendor-side copies. |
+| **Scrubbed network captures** | Actual endpoints, timing, payload fields in observed session | Do not prove data wasn't sent at other times. |
+| **Exported & verified configs** | Intended settings at a specific revision | Uncertain if active on every node/tenant without runtime proof. |
+| **Controlled deploy logs** | Which build/config deployed where and when | Do not self-prove privacy controls work. |
+| **DPAs / contracts & annexes** | Agreed commitments and liabilities | Do not prove vendors always execute accurately. |
+| **Vendor confirmations** | External info on retention, deletion, processing regions | Evaluate scope, credibility, effective dates, verifiability. |
+| **DSAR handling reports** | Orchestration workflows and request statuses over time | Verify copy scope and completion at recipients. |
+| **DPIA / PIA revisions** | Impact decisions, risks, and set conditions | Do not substitute for evidence of live deployed safeguards. |
 
-**Không có một loại hiện vật duy nhất đủ cho mọi claim.** Thông thường cần tam giác bằng chứng: **quy định/quyết định**, **triển khai thực tế** và **kết quả kiểm chứng**.
+**No single artifact type proves every claim.** Typically you need an evidence triangle: **rules/decisions**, **live deployment**, and **verification results**.
 
-## 8. Tính toàn vẹn: mã băm, lưu trữ bất biến và chữ ký
+## 8. Integrity: hashes, immutable storage, and signatures
 
-### 8.1. Mã băm bảo vệ điều gì?
+### 8.1. What do cryptographic hashes protect?
 
-Một mã băm mật mã (ví dụ SHA-256) của **byte thực** trong tệp giúp phát hiện nội dung thay đổi nếu có một giá trị tham chiếu đáng tin để đối chiếu.
+A cryptographic hash (e.g., SHA-256) of a file's **raw bytes** detects content alteration if paired with a trusted reference digest.
 
 ```text
 evidence artifact bytes
@@ -297,232 +297,232 @@ evidence artifact bytes
         v
  recorded digest --- compare ---> recomputed digest
         |
-        +-- Khớp: tệp chưa thay đổi theo phép kiểm tra này
-        +-- Không khớp: cần điều tra thay đổi, sai tệp hoặc hỏng dữ liệu
+        +-- Match: file bytes unchanged under this check
+        +-- Mismatch: investigate alteration, wrong file, or corruption
 ```
 
-Mã băm **không chứng minh**:
+Hashes **do not prove**:
 
-- Nội dung ban đầu là đúng, đầy đủ hoặc đã được reviewer kiểm chứng.
-- Dữ liệu được thu thập ở thời điểm ghi trên metadata.
-- Người tạo là người được khai báo.
-- Người có quyền không sửa đồng thời cả tệp và mã băm nếu cùng kiểm soát nơi lưu.
-- Hiện vật không chứa dữ liệu cá nhân cần được giới hạn/xóa.
+- Original content was truthful, complete, or reviewed.
+- Data was collected at the timestamp claimed in metadata.
+- The listed creator actually authored it.
+- An admin with access to both file and digest store didn't alter both.
+- The artifact lacks personal data needing restriction/deletion.
 
-Hash là **một lớp kiểm tra tính toàn vẹn**, không phải giấy chứng nhận tính hợp lệ về quyền riêng tư.
+Hashing is **an integrity layer**, not a certificate of privacy compliance.
 
-### 8.2. Lưu trữ có lịch sử và khả năng chống sửa
+### 8.2. Versioned storage and tamper resistance
 
-Tùy rủi ro, có thể sử dụng object versioning, quyền hạn chế sửa/xóa, chế độ lưu trữ bất biến theo chính sách, immutable backup, chữ ký số, mốc thời gian đáng tin và audit trail. Các cơ chế phải được cấu hình, kiểm thử và quản lý khóa/quyền phù hợp.
+Depending on risk, employ object versioning, restricted edit/delete ACLs, policy-backed immutable storage, immutable backups, digital signatures, trusted timestamps, and audit trails. Mechanisms must be configured, tested, and governed with proper key/access controls.
 
-**Không nên hứa “không thể bị thay đổi” chỉ vì bucket có versioning.** Một người có quyền cao có thể xóa phiên bản, thay metadata hoặc thay tham chiếu nếu không có biện pháp bổ sung. Phải hiểu giới hạn của dịch vụ lưu trữ và mô hình mối đe dọa.
+**Never promise "tamper-proof" just because a bucket enables versioning.** High-privilege users can delete versions, alter metadata, or swap pointers absent extra safeguards. Understand storage limits and threat models.
 
-### 8.3. Sửa lỗi bằng revision mới
+### 8.3. Fixing errors via new revisions
 
-Nếu một báo cáo kiểm thử chứa kết quả tính nhầm, quy trình tốt là:
+If a test report holds miscalculated numbers, good practice is:
 
-1. Đánh dấu revision cũ là `superseded` hoặc `invalidated` với lý do rõ ràng.
-2. Tạo revision mới có nội dung sửa, mã băm và người phê duyệt riêng.
-3. Liên kết revision mới với revision cũ và các kết luận audit bị ảnh hưởng.
-4. Giữ lịch sử sự thay đổi theo chính sách, trừ khi có nghĩa vụ xóa hoặc hạn chế buộc phải xử lý hiện vật cũ.
+1. Mark the old revision `superseded` or `invalidated` with clear rationale.
+2. Create a new revision carrying corrected content, hash, and separate approver.
+3. Link the new revision to the old revision and affected audit conclusions.
+4. Keep change history per policy, unless deletion or restriction mandates removing the old artifact.
 
-Không sửa âm thầm hiện vật `R001` rồi tiếp tục gọi nó là `R001`. Điều đó làm mất khả năng tái dựng “kiểm toán viên đã xem bản nào”.
+Never silently overwrite `R001` while still calling it `R001`. That destroys reconstruction of "which version the auditor saw."
 
-## 9. Nguồn gốc và chuỗi quản lý bằng chứng
+## 9. Provenance and chain of custody
 
-**Provenance** trả lời ai tạo ra và làm thế nào. **Chain of custody** hoặc hồ sơ chuyển giao bằng chứng trả lời ai nhận, truy cập, sao chép hoặc chuyển vị trí hiện vật trong các giai đoạn quan trọng.
+**Provenance** answers who created an artifact and how. **Chain of custody** or transfer logs answer who received, accessed, copied, or moved artifacts across critical stages.
 
-### 9.1. Đối với bằng chứng lấy từ CI/CD
+### 9.1. For CI/CD-collected evidence
 
-Nên ghi:
+Record:
 
-- Repository/project, mã commit, pipeline ID và người/định danh dịch vụ kích hoạt.
-- Runner image hoặc cấu hình môi trường test quan trọng.
-- Bộ test version, fixture version và phạm vi test.
-- Build artifact được thử, cấu hình runtime, feature flags, SDK/vendor version.
-- Bắt đầu/kết thúc test, trạng thái pass/fail/inconclusive, lý do skip.
-- Vị trí kết quả, mã băm và bản ghi tải vào kho audit.
-- Người review và trạng thái phê duyệt.
+- Repository/project, commit SHA, pipeline ID, and triggering user/service identity.
+- Runner image or critical test environment settings.
+- Test suite version, fixture version, and test scope.
+- Tested build artifact, runtime configs, feature flags, SDK/vendor versions.
+- Test start/end times, pass/fail/inconclusive status, skip reasons.
+- Result locations, hashes, and audit vault upload records.
+- Reviewer and approval status.
 
-Mã commit không đủ nếu pipeline tải plugin ở phiên bản không cố định hoặc dùng cấu hình từ xa có thể thay đổi. Với bằng chứng có mức tin cậy cao, nên lưu/đóng băng thông số quan trọng hoặc ghi rõ phạm vi chưa kiểm soát được.
+A commit SHA falls short if pipelines pull floating plugin versions or mutable remote configs. For high-assurance evidence, pin/freeze critical parameters or declare uncontrolled scope.
 
-### 9.2. Đối với bằng chứng thu thủ công
+### 9.2. For manually collected evidence
 
-Ảnh màn hình hoặc bản PDF do nhân viên tải xuống nên có source URL/đường dẫn nội bộ, thời gian, môi trường, account/role thao tác, mô tả thao tác và xác nhận rằng ảnh đã loại dữ liệu cá nhân không cần thiết. Bằng chứng thủ công có thể hữu ích nhưng dễ thiếu ngữ cảnh và không tái lập; nên kết hợp với bản cấu hình máy đọc được hoặc truy vết deploy khi có thể.
+Screenshots or staff-downloaded PDFs should include source URL/internal path, timestamp, environment, operator account/role, step description, and confirmation that unneeded personal data was excluded. Manual evidence helps yet often lacks context and reproducibility; pair with machine-readable configs or deploy traces wherever possible.
 
-### 9.3. Không để kho bằng chứng tạo thêm vấn đề privacy
+### 9.3. Never let evidence vaults create new privacy issues
 
-Người thực hiện audit có thể truy cập dữ liệu nhạy cảm. Không gửi screenshot chứa hồ sơ sức khỏe, số giấy tờ, token hoặc tên trẻ em vào kênh chat, ticket hay thư mục dùng chung. Có thể dùng **ID sự cố, mã test, số lượng tổng hợp, payload đã làm sạch** và tham chiếu tới kho chuyên biệt, với cơ chế mở quyền khi thật sự cần.
+Auditors may touch sensitive data. Never drop screenshots holding medical files, ID numbers, tokens, or children's names into chat channels, tickets, or shared folders. Use **incident IDs, test codes, aggregate counts, scrubbed payloads** and references to dedicated vaults with break-glass access when strictly needed.
 
-## 10. Liên kết chính sách, consent, DPIA và bản triển khai
+## 10. Linking policies, consent, DPIAs, and deployments
 
-Một chương trình privacy audit cần liên kết bằng chứng với các quyết định xác định **mục đích và quyền xử lý**. Chỉ theo dõi code version có thể bỏ qua sự thay đổi về lời thông báo, bên nhận hoặc điều kiện lưu giữ.
+Privacy audit programs must tie evidence to decisions establishing **processing purposes and permissions**. Tracking only code commits misses shifts in notices, recipients, or retention limits.
 
-### 10.1. Ví dụ chuỗi chứng minh consent
+### 10.1. Example consent proof chain
 
 ```mermaid
 flowchart TD
-    A[Notice v4: mô tả mục đích analytics] --> B[CMP purpose catalog v7]
+    A[Notice v4: describes analytics purpose] --> B[CMP purpose catalog v7]
     B --> C[CMP rules / config r17]
     C --> D[Web build 5.2 + SDK 3.1]
     D --> E[Test run T-103]
     E --> F[Evidence EVD-R004]
-    F --> G[Claim: không gửi analytics trước lựa chọn]
+    F --> G[Claim: zero analytics prior to choice]
     H[Production deployment history] --> G
-    I[Đánh giá privacy / DPIA revision] --> G
+    I[Privacy review / DPIA revision] --> G
 ```
 
-**Giới hạn của chuỗi:** Kết quả E2E test trên staging hỗ trợ kết luận cho cấu hình đã test. Muốn phát biểu về production phải có bằng chứng triển khai đúng cấu hình, kiểm tra tương đương hoặc quan sát phù hợp ở production. Một bản policy v4 không chứng minh mọi người dùng đã được hiển thị đúng nội dung đó; cần có thông tin giao diện, phiên bản, ngôn ngữ và phạm vi.
+**Chain limits:** Staging E2E tests support conclusions for the tested config. Making claims about production requires proof that the exact config deployed, equivalent checks, or appropriate production observations. A `v4` policy document does not prove every user saw it; capture UI, version, language, and scope details.
 
-### 10.2. Liên kết với DPIA/PIA
+### 10.2. Linking with DPIA / PIA
 
-Một DPIA có thể yêu cầu “vị trí chính xác không rời khỏi thiết bị trong tính năng gợi ý địa chỉ”. Bằng chứng tương ứng có thể là network test ở các bản app được hỗ trợ, mã cấu hình SDK, kiến trúc xử lý cục bộ và kết quả kiểm tra log. Nếu bản release mới chuyển việc gợi ý địa chỉ sang vendor, việc xử lý thay đổi **cần đánh giá lại** dù bản DPIA trước đó đã được ký duyệt.
+A DPIA might specify "precise location never leaves the device during address autocomplete." Supporting evidence includes network tests across supported app builds, SDK configs, local processing architecture, and log-check results. If a new release offloads autocomplete to a vendor, processing changed and **requires reassessment** despite the previously signed DPIA.
 
-### 10.3. Liên kết với yêu cầu của chủ thể dữ liệu
+### 10.3. Linking with data subject requests
 
-Đối với quy trình truy cập/xóa/hạn chế dữ liệu, bằng chứng phải phân biệt:
+For access/deletion/restriction workflows, evidence must separate:
 
-- Phiên bản quy trình xử lý yêu cầu.
-- Phiên bản API và danh mục kho dữ liệu.
-- Những nơi có dữ liệu tại thời điểm nhận yêu cầu.
-- Trạng thái xử lý tại nội bộ, nhà cung cấp và các bản sao áp dụng.
-- Trường hợp ngoại lệ có nghĩa vụ lưu giữ và người phê duyệt.
+- Request-handling workflow version.
+- API versions and data store catalogs.
+- Places holding data at intake time.
+- Processing states across internal systems, vendors, and applicable copies.
+- Mandatory retention exceptions and approvers.
 
-Tránh đưa thông tin định danh của người yêu cầu vào tệp audit phổ thông; dùng mã tham chiếu kiểm soát truy cập và không đưa nội dung yêu cầu nhạy cảm lên dashboard rộng quyền.
+Avoid placing requester identifiers into general audit files; use access-controlled reference IDs and keep sensitive request contents off broad dashboards.
 
-## 11. Khi nào bằng chứng cũ không còn đủ?
+## 11. When does old evidence become insufficient?
 
-Bằng chứng có thể đã được thu đúng phương pháp và vẫn nguyên vẹn, nhưng **không còn đại diện cho trạng thái mới**. Cần có cơ chế đánh giá tính hiện hành dựa trên thay đổi.
+Evidence may be properly collected and intact yet **no longer represent current state**. Establish change-driven currency reviews.
 
-| Loại thay đổi | Vì sao ảnh hưởng bằng chứng? | Hành động khuyến nghị |
-| --- | --- | --- |
-| **Thêm SDK/tag/collector** | Có thêm nguồn và bên nhận dữ liệu | Cập nhật inventory, DPIA nếu cần, kiểm thử network/consent lại. |
-| **Nâng phiên bản SDK** | Default capture, endpoint và cách xử lý có thể đổi | So sánh release/config, thực hiện regression test theo phạm vi thay đổi. |
-| **Thay đổi CMP/purpose catalog** | Nội dung lựa chọn và điều kiện kích hoạt tracker đổi | Test trạng thái chưa có lựa chọn, từ chối, đồng ý từng nhóm và rút lại. |
-| **Thay đổi notice hoặc thời điểm hiệu lực** | Claim minh bạch phải gắn với nội dung cụ thể người dùng nhìn thấy | Lưu bản notice và mốc hiệu lực; kiểm tra UI hiển thị đúng phiên bản. |
-| **Thêm dữ liệu nhạy cảm** | Mức rủi ro và phạm vi kiểm soát tăng | Cập nhật phân loại, quyền, logging và đánh giá tác động. |
-| **Đổi cấu hình từ xa** | Không cần deploy code để đổi hành vi | Lưu config revision và thời điểm thực có hiệu lực, chạy test cần thiết. |
-| **Thêm nhà thầu phụ/địa bàn xử lý** | Bên nhận/phạm vi chuyển dữ liệu thay đổi | Rà soát thỏa thuận, nghĩa vụ và bằng chứng nhà cung cấp. |
-| **Đổi retention hoặc backup** | Khả năng xóa/sao lưu thực tế thay đổi | Test TTL/xóa/khôi phục và cập nhật chính sách. |
-| **Sửa luồng DSAR** | Dữ liệu có thể bị bỏ sót hoặc xử lý sai phạm vi | Chạy test yêu cầu tổng thể và đồng bộ nhà cung cấp. |
-| **Sự cố phát hiện thiếu kiểm soát** | Giả định cũ có thể bị bác bỏ | Liên kết finding, đánh dấu bằng chứng/claim cần rà soát. |
+| Change type | Why it impacts evidence | Recommended action |
+|---|---|---|
+| **Adding SDK / tag / collector** | Introduces new data sources and recipients | Update inventory, DPIA if needed, retest network/consent. |
+| **Upgrading SDK version** | Default capture, endpoints, and handling may shift | Diff releases/configs; run scoped regression tests. |
+| **Changing CMP / purpose catalog** | Choice UI and tracker firing rules change | Test unchosen, declined, per-group consent, and withdrawal states. |
+| **Notice or effective-date changes** | Transparency claims bind to exact UI wording | Archive notice versions and dates; verify UI renders right version. |
+| **Adding sensitive data** | Risk tier and control scope increase | Update classification, permissions, logging, and impact assessments. |
+| **Remote config edits** | Alters behavior without code deploys | Record config revisions and live effective times; run needed tests. |
+| **Adding subprocessors / regions** | Recipients or transfer scope shift | Review terms, obligations, and vendor evidence. |
+| **Retention or backup changes** | Live deletion/backup behavior shifts | Test TTLs/deletion/restore and update policies. |
+| **Modifying DSAR flows** | Data may be missed or scoped wrongly | Run end-to-end request tests and vendor sync checks. |
+| **Incident exposing control gap** | Prior assumptions may be invalidated | Link finding; flag affected evidence/claims for review. |
 
-### 11.1. Các trạng thái evidence hữu ích
+### 11.1. Useful evidence statuses
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
-| --- | --- | --- |
-| `draft` | Mới thu, chưa review | Không dùng để kết luận audit cuối cùng. |
-| `under_review` | Đang kiểm tra tính phù hợp, nguồn gốc | Ghi người review, yêu cầu bổ sung. |
-| `accepted_for_scope` | Được chấp nhận cho phạm vi và phiên bản cụ thể | Có thể dẫn chiếu với claim đúng phạm vi. |
-| `superseded` | Đã có revision mới thay cho trạng thái hiện hành | Giữ cho lịch sử; không dùng thay bản mới khi kiểm tra hiện tại. |
-| `stale_needs_revalidation` | Có thay đổi ảnh hưởng hoặc hết chu kỳ xác minh | Không coi là pass hiện tại; yêu cầu đánh giá lại. |
-| `invalidated` | Bằng chứng có lỗi hoặc bị bác bỏ | Nêu lý do; tìm và sửa các kết luận đã dựa vào nó. |
-| `retained_for_history` | Chỉ giữ để chứng minh kỳ trước | Duy trì đúng thời hạn, quyền truy cập và phạm vi. |
+| Status | Meaning | Handling |
+|---|---|---|
+| `draft` | Newly captured, unreviewed | Never use for final audit conclusions. |
+| `under_review` | Checking suitability and provenance | Log reviewer; request supplements. |
+| `accepted_for_scope` | Accepted for specific scope and versions | Referencable for matching scoped claims. |
+| `superseded` | Newer revision covers current state | Keep for history; never use over newer revisions for live checks. |
+| `stale_needs_revalidation` | Impacting change occurred or verification cycle expired | Do not treat as current pass; require reassessment. |
+| `invalidated` | Evidence flawed or refuted | Document reason; locate and fix dependent conclusions. |
+| `retained_for_history` | Kept strictly to prove prior periods | Maintain retention, access limits, and scope. |
 
-**Trạng thái bằng chứng không phải trạng thái tuân thủ.** `accepted_for_scope` chỉ cho thấy một hiện vật được chấp nhận để hỗ trợ claim đã mô tả, không có nghĩa mọi kiểm soát của hệ thống đã đáp ứng yêu cầu.
+**Evidence status is not compliance status.** `accepted_for_scope` means only that an artifact validly supports a described claim, not that the whole system meets every requirement.
 
-### 11.2. Quy tắc hết hiệu lực theo thay đổi và thời gian
+### 11.2. Change-driven and time-driven expiration rules
 
-Hai cơ chế có thể cùng tồn tại:
+Two rules can coexist:
 
-1. **Theo sự kiện thay đổi:** Khi có release/config/vendor/purpose thay đổi ảnh hưởng claim, đánh dấu bằng chứng liên quan cần review ngay.
-2. **Theo chu kỳ:** Với kiểm soát có trạng thái động, yêu cầu kiểm tra định kỳ dựa trên rủi ro và chính sách, ngay cả khi chưa có change ticket.
+1. **Event-driven:** when a release/config/vendor/purpose change impacts a claim, immediately flag linked evidence for review.
+2. **Time-driven:** for dynamic controls, mandate periodic rechecks per risk and policy even without change tickets.
 
-Không đặt một hạn dùng chung như “mọi audit evidence có giá trị 12 tháng”. Chu kỳ phụ thuộc tính biến động của kiểm soát, tác động tiềm ẩn, pháp luật, hợp đồng và khả năng giám sát.
+Never impose a blanket expiration like "all audit evidence lasts 12 months." Cadence depends on control volatility, potential harm, laws, contracts, and monitoring strength.
 
-## 12. Cách tái dựng bằng chứng “as-of” khi kiểm toán sự cố
+## 12. Reconstructing "as-of" evidence during incident audits
 
-Giả sử một yêu cầu kiểm toán đặt ra: “Hệ thống có thực thi lựa chọn từ chối quảng cáo của người dùng trong khoảng 10–15/11 không?”
+Suppose an audit asks: "Did the system honor users' ad opt-out choices between Nov 10 and Nov 15?"
 
-Một quy trình đáng tin cậy:
+A reliable workflow:
 
-1. **Xác định khoảng thời gian và đối tượng:** App, miền, tenant, nhóm người dùng, thị trường, tính năng.
-2. **Đối chiếu lịch sử triển khai:** Build code, tag container, feature flags, rule engine và SDK version từng thời kỳ.
-3. **Xác định policy/notice/consent scope:** Người dùng được trình bày thông báo nào và hệ thống hiểu lựa chọn ở mỗi phiên bản thế nào.
-4. **Lấy evidence phù hợp từng tổ hợp phiên bản:** Test result, config snapshot, log kỹ thuật và chứng cứ vendor liên quan.
-5. **Kiểm tra thời gian ghi nhận và phạm vi:** Có bằng chứng được tạo sau sự cố không? Nếu có, nó kiểm chứng được quá khứ bằng phương pháp nào?
-6. **Đánh giá khoảng trống:** Giai đoạn nào chưa có test hoặc không có dấu vết đủ tin cậy?
-7. **Ghi kết luận theo mức chắc chắn:** Đã xác minh, có dấu hiệu, chưa xác minh; không suy từ kết quả bản mới sang quá khứ.
-8. **Đề xuất hành động:** Bổ sung kiểm soát versioning, giám sát chuyển cấu hình, rà soát nghĩa vụ sự cố nếu phát hiện vi phạm.
+1. **Define window and targets:** apps, domains, tenants, user cohorts, markets, features.
+2. **Reconcile deployment history:** code builds, tag containers, feature flags, rule engines, and SDK versions per period.
+3. **Identify policy/notice/consent scope:** which notices users saw and how each version interpreted choices.
+4. **Pull matching evidence per version combo:** test outputs, config snapshots, technical logs, and vendor proof.
+5. **Check recorded times and scopes:** was evidence created post-incident? If so, how does it verify the past?
+6. **Assess gaps:** which windows lacked tests or trustworthy traces?
+7. **State conclusions by certainty:** verified, indicative, unverified; never extrapolate current tests backward.
+8. **Recommend actions:** strengthen versioning controls, monitor config changes, review incident duties if breaches occurred.
 
-### 12.1. Ví dụ đối chiếu kết quả
+### 12.1. Example outcome reconciliation
 
-| Khoảng giả định | Trạng thái hệ thống | Bằng chứng sẵn có | Kết luận phù hợp |
-| --- | --- | --- | --- |
-| 02–09/11 | App A, CMP v2, SDK 3.0 | T-01 pass, deployment history khớp | Có căn cứ hỗ trợ claim trong kịch bản/phạm vi đã test. |
-| 10–12/11 | Config thay đổi tự động | Chỉ có screenshot thủ công, không có E2E test | **Chưa đủ bằng chứng** để kết luận như giai đoạn trước. |
-| 13–14/11 | Config đã được ghi nhận | T-02 fail, network cho thấy request ngoài phạm vi | Có bằng chứng kiểm soát không đạt; cần điều tra và khắc phục. |
-| Từ 15/11 | Config v4, SDK 3.1 | T-03 pass, deploy history và config khớp | Có căn cứ cho giai đoạn mới; không xóa được finding kỳ trước. |
+| Fictional window | System state | Available evidence | Appropriate conclusion |
+|---|---|---|---|
+| Nov 02–09 | App A, CMP v2, SDK 3.0 | T-01 pass, matching deploy history | Substantiated for tested scenarios and scope. |
+| Nov 10–12 | Config auto-changed | Manual screenshot only, no E2E test | **Insufficient evidence** to conclude same as prior window. |
+| Nov 13–14 | Config logged | T-02 fail, network shows out-of-scope requests | Evidence control failed; investigate and remediate. |
+| From Nov 15 | Config v4, SDK 3.1 | T-03 pass, deploy and config match | Substantiated for new period; does not erase prior finding. |
 
-Một hệ thống GRC thuận tiện là hệ thống hỗ trợ truy vấn như vậy mà **không phải dùng bản ghi “mới nhất” cho mọi kỳ**.
+A well-built GRC system supports such queries **without serving only the "latest" record for every period**.
 
-## 13. Quản lý quyền truy cập và dữ liệu cá nhân trong bằng chứng
+## 13. Governing access and personal data inside evidence
 
-Tệp kiểm toán không tự được miễn các nguyên tắc bảo vệ quyền riêng tư. Trong bằng chứng có thể có URL chứa email, ảnh màn hình lộ hồ sơ học sinh, response chứa địa chỉ hoặc log chứa token. Việc giữ tất cả những thứ này vì “audit trail” tạo thêm rủi ro.
+Audit files are not exempt from privacy principles. Evidence can hold URLs with emails, screenshots exposing student profiles, responses holding addresses, or logs containing tokens. Hoarding all of this under "audit trail" creates fresh risk.
 
-### 13.1. Phân loại bằng chứng
+### 13.1. Evidence classification
 
-| Loại | Nội dung thường gặp | Hướng kiểm soát |
-| --- | --- | --- |
-| **Metadata ít nhạy cảm** | Mã test, build, checksum, trạng thái pass | Giới hạn chỉnh sửa; có thể cho nhóm auditor rộng hơn xem theo nhu cầu. |
-| **Thông tin cấu hình nội bộ** | IAM, topology, endpoint, policy | Phân quyền, tránh tiết lộ thông tin có thể bị lợi dụng để tấn công. |
-| **Bằng chứng có định danh cá nhân** | Mã người dùng, request trace, hồ sơ hỗ trợ | Giảm trường, giả danh khi phù hợp, quyền truy cập hạn chế. |
-| **Bằng chứng đặc biệt nhạy cảm** | Sức khỏe, sinh trắc, giấy tờ, thông tin trẻ em | Ưu tiên không thu bản thô; nếu bắt buộc giữ, tách kho, hạn chế nghiêm ngặt và theo retention. |
-| **Secret hoặc credential** | API token, mật khẩu, khóa riêng vô tình xuất hiện | Không đưa vào evidence; xử lý như sự cố lộ bí mật khi phát hiện. |
+| Class | Typical contents | Control direction |
+|---|---|---|
+| **Low-sensitivity metadata** | Test IDs, builds, checksums, pass states | Restrict edits; broader auditor read access on need. |
+| **Internal config info** | IAM, topologies, endpoints, policies | Role-scoped to avoid exposing attack surfaces. |
+| **Evidence with personal IDs** | User IDs, request traces, support tickets | Minimize fields, pseudonymize where fit, restrict access. |
+| **Highly sensitive evidence** | Health, biometrics, ID docs, children's info | Prefer avoiding raw capture; if mandatory, isolate vaults, restrict tightly, enforce retention. |
+| **Secrets or credentials** | API tokens, passwords, private keys accidentally captured | Exclude from evidence; handle as secret-leak incidents if spotted. |
 
-### 13.2. Redaction phải kiểm chứng được
+### 13.2. Redaction must be verifiable
 
-Che bằng hình chữ nhật trên một ảnh có thể không xóa dữ liệu khỏi metadata, lớp PDF, text có thể copy hoặc file gốc đính kèm. Cần chọn công cụ redaction phù hợp và **xác minh đầu ra** theo loại tệp. Không giữ bản gốc dễ truy cập ở cùng thư mục được chia sẻ.
+Drawing black boxes on images can leave data inside metadata, PDF layers, copyable text, or attached originals. Choose proper redaction tools and **verify outputs** per file format. Never leave raw originals easily accessible in the same shared folder.
 
-Với kết quả kiểm thử, cách tốt hơn thường là **tạo báo cáo sạch ngay từ nguồn** bằng mã test, loại dữ liệu và số liệu tổng hợp, thay vì thu toàn bộ payload rồi che sau.
+For test outputs, a cleaner approach is **generating clean reports at the source** using test IDs, data categories, and aggregates rather than capturing raw payloads and redacting afterward.
 
-### 13.3. Retention và quyền chủ thể đối với evidence
+### 13.3. Retention and subject rights for evidence
 
-Bằng chứng có thể cần được giữ để đáp ứng trách nhiệm giải trình, nghĩa vụ luật/hợp đồng hoặc phục vụ xử lý sự cố. Tuy nhiên, phải có:
+Evidence may need retention for accountability, legal/contractual duties, or incident handling. Still, enforce:
 
-- Mục đích và thời hạn lưu cho từng loại evidence.
-- Kiểm soát người truy cập và hành động xuất/sao chép.
-- Quy trình xử lý yêu cầu truy cập, sửa, xóa/hạn chế khi đủ điều kiện; xem xét nghĩa vụ bảo toàn chứng cứ.
-- Lịch xóa phiên bản, bản export, backup và dữ liệu ở bên xử lý theo quy định.
-- Cách giữ metadata/ghi nhận tối thiểu khi bản gốc cần được xóa hoặc làm sạch hợp lệ.
+- Specific purpose and retention period per evidence class.
+- Access controls and export/copy auditing.
+- Workflows for valid access, rectification, deletion/restriction requests, weighing evidence-preservation duties.
+- Scheduled deletion across revisions, exports, backups, and processor stores per rules.
+- Retaining minimal metadata/acknowledgments when originals must be validly deleted or scrubbed.
 
-**Không giả định “audit evidence phải giữ mãi”.** Nếu ràng buộc lưu trữ bất biến xung đột với yêu cầu xóa hợp lệ, thiết kế cần được xem xét trước, có chính sách retention phù hợp và phương án lưu bằng chứng ít dữ liệu hơn. Không nên bật chế độ bất biến vô thời hạn trên kho chứa PII thô chỉ vì tiện.
+**Never assume "audit evidence must be kept forever."** Where immutability clashes with valid deletion requests, review designs upfront with fitting retention rules and lower-data evidence formats. Never switch on indefinite immutability over raw-PII buckets out of convenience.
 
-## 14. Cơ chế lấy bằng chứng tự động và kiểm soát thay đổi
+## 14. Automated evidence collection and change control
 
-Thu bằng chứng tự động giúp giảm lỗi thủ công nhưng có nguy cơ thu thập quá mức, thiếu ngữ cảnh hoặc tạo báo cáo sai nếu pipeline không đáng tin.
+Automated collection cuts manual error yet risks over-collection, missing context, or false reporting if pipelines are unreliable.
 
-### 14.1. Luồng gợi ý
+### 14.1. Suggested flow
 
 ```mermaid
 flowchart TD
-    A[Thay đổi code, config, policy hoặc vendor] --> B[Phân tích claim/control bị ảnh hưởng]
-    B --> C[Chạy kiểm thử tương ứng]
-    C --> D[Xuất artifact đã làm sạch]
-    D --> E[Tính hash + ghi provenance]
-    E --> F[Lưu bản revision được bảo vệ]
-    F --> G[Reviewer kiểm tra phạm vi và kết quả]
-    G --> H{Đủ bằng chứng?}
-    H -->|Có| I[Chấp nhận cho scope và version cụ thể]
-    H -->|Không| J[Finding / yêu cầu bổ sung]
-    I --> K[Liên kết audit cycle và lịch sử]
+    A[Code, config, policy, or vendor change] --> B[Analyze affected claims/controls]
+    B --> C[Run corresponding tests]
+    C --> D[Emit scrubbed artifact]
+    D --> E[Compute hash + record provenance]
+    E --> F[Store protected revision]
+    F --> G[Reviewer checks scope and outcome]
+    G --> H{Sufficient evidence?}
+    H -->|Yes| I[Accept for specific scope and versions]
+    H -->|No| J[Finding / request supplements]
+    I --> K[Link audit cycle and history]
     J --> C
 ```
 
-### 14.2. Các guardrails thiết thực
+### 14.2. Practical guardrails
 
-- Không cho phép pipeline ghi đè byte của bản evidence đã được chấp nhận; dùng revision mới.
-- Chỉ cấp quyền ghi cho dịch vụ thu bằng chứng với phạm vi giới hạn.
-- Không để token CI/CD hoặc dữ liệu khách hàng thật bị đưa vào artifact/log.
-- Có kiểm tra schema metadata, định dạng timestamp, ID phiên bản và đối chiếu deploy history.
-- Gắn trạng thái `inconclusive` khi test bị skip, timeout hoặc môi trường không tương ứng; không tự đổi thành pass.
-- Có xác minh chữ ký hoặc danh tính nguồn khi nhận artifact từ nhà cung cấp/CI.
-- Có cơ chế phát hiện mất bằng chứng hoặc khoảng thời gian cấu hình không có coverage.
-- Ràng buộc quyết định audit với revision evidence cụ thể, không tham chiếu URL `latest` duy nhất.
+- Block pipelines from overwriting bytes of accepted evidence; always mint new revisions.
+- Grant evidence writers tightly scoped write-only privileges.
+- Keep CI/CD tokens and real customer data out of artifacts and logs.
+- Validate metadata schemas, timestamp formats, version IDs, and deploy history links.
+- Emit `inconclusive` when tests skip, time out, or hit mismatched environments; never default to pass.
+- Verify signatures or source identities when ingesting vendor/CI artifacts.
+- Detect missing evidence or config windows lacking coverage.
+- Bind audit decisions to exact reviewed revisions, never a mutable `latest` URL.
 
-## 15. Ví dụ code: tạo manifest và kiểm tra toàn vẹn
+## 15. Code example: generating manifests and verifying integrity
 
-Đoạn TypeScript sau minh họa việc băm byte của một hiện vật kiểm thử, rồi tạo manifest có phiên bản và nguồn. Ví dụ **không thực thi trong bài học**, không đại diện cho kho chứng cứ tuân thủ hoàn chỉnh.
+The TypeScript snippet below hashes a test artifact's bytes and builds a versioned, provenance-tagged manifest. This example is **non-executable lesson illustration** and does not represent a complete compliant evidence vault.
 
 ```ts
 import { createHash } from "node:crypto";
@@ -568,22 +568,22 @@ async function verifyArtifact(
   return sha256(current) === manifest.contentSha256;
 }
 
-// Trong hệ thống thật: manifest và artifact được lưu bằng cơ chế có quyền
-// hạn chế, gắn audit trail, chứng thực nguồn và versioning.
-// Không tự tin vào metadata do client bất kỳ khai báo.
+// In live systems: store manifests and artifacts under restricted access,
+// with audit trails, source authentication, and versioning.
+// Never blindly trust metadata supplied by arbitrary clients.
 ```
 
-### 15.1. Vì sao code chưa đủ?
+### 15.1. Why code alone is not enough
 
-- `readFile()` chỉ đọc byte hiện tại; không xác minh người tạo hoặc thời điểm tạo.
-- Nếu kẻ có quyền sửa cả artifact lẫn manifest, hash vẫn có thể khớp.
-- `capturedAt` cần nguồn thời gian đáng tin và có thể khác `collectedAt`.
-- Manifest cần được gắn với bản release/config/claim thật, không nhận chuỗi từ client mà không xác thực.
-- Cần kiểm soát đồng thời cập nhật, chính sách retention, lịch sử sửa đổi và phân quyền truy cập.
+- `readFile()` checks only current bytes; it verifies neither creator nor creation time.
+- Anyone able to edit both artifact and manifest can keep hashes matching.
+- `capturedAt` requires a trusted clock and can differ from `collectedAt`.
+- Manifests must bind to real releases/configs/claims, never accepting unverified client strings.
+- Concurrency controls, retention rules, edit histories, and access scoping are still required.
 
-Để có mức bảo đảm cao hơn, có thể dùng chữ ký có quản lý khóa, thời gian đáng tin hoặc đối chiếu với log triển khai độc lập theo nhu cầu; mỗi cơ chế vẫn cần kiểm thử rủi ro của chính nó.
+For higher assurance, add key-managed signatures, trusted timestamps, or cross-checks against independent deploy logs as needed; every mechanism also needs its own risk testing.
 
-### 15.2. Ví dụ kiểm tra phát hiện thay đổi
+### 15.2. Example change-detection check
 
 ```ts
 import { strict as assert } from "node:assert";
@@ -599,157 +599,157 @@ const altered = "test_id=CONSENT-01;result=pass;config=r18";
 assert.notEqual(digest(original), digest(altered));
 ```
 
-Đây là **test khái niệm cho tính toàn vẹn**, không phải test chứng minh consent hoạt động. Một bản test pass giả mạo vẫn có thể có hash hoàn toàn chính xác; vì vậy phải phân biệt **đúng byte** với **đúng nội dung và phạm vi đánh giá**.
+This is a **conceptual integrity check**, not a test proving consent works. A forged test report claiming pass can still carry a valid SHA-256 digest; always separate **byte correctness** from **content truthfulness and assessment scope**.
 
-## 16. Phát hiện khoảng trống bằng chứng và xử lý finding
+## 16. Detecting evidence gaps and handling findings
 
-Chương trình audit nên có cách kiểm tra không chỉ bằng chứng hiện có, mà cả **những đoạn thời gian, phiên bản hoặc mục đích không có bằng chứng tương ứng**.
+Audit programs should inspect not only existing evidence, but also **time windows, versions, or purposes lacking matching evidence**.
 
-### 16.1. Ví dụ “coverage matrix”
+### 16.1. Example "coverage matrix"
 
-| Kiểm soát | Build/config được kiểm chứng | Môi trường | Bằng chứng | Trạng thái |
-| --- | --- | --- | --- | --- |
-| Chặn quảng cáo trước consent | App 5.1 / CMP r15 | Staging + xác nhận deploy | EVD-01-R03 | Accepted cho scope đã xác định |
-| Chặn quảng cáo trước consent | App 5.2 / CMP r17 | Staging | EVD-01-R04 | Accepted cho staging, chưa đủ bằng chứng production |
-| Chặn quảng cáo trước consent | App 5.2 / CMP r18 | Production | Chưa có test | **Coverage gap** |
-| Xóa dữ liệu khỏi vendor | API v2 / DPA rev7 | Sandbox | EVD-DSAR-R02 | Cần bổ sung vendor assurance |
-| Retention job | Job v11 / config v8 | Production | EVD-RET-R06 | Stale sau thay config TTL |
+| Control | Verified build / config | Environment | Evidence | Status |
+|---|---|---|---|---|
+| Block ads pre-consent | App 5.1 / CMP r15 | Staging + deploy check | EVD-01-R03 | Accepted for defined scope |
+| Block ads pre-consent | App 5.2 / CMP r17 | Staging | EVD-01-R04 | Accepted for staging; insufficient production proof |
+| Block ads pre-consent | App 5.2 / CMP r18 | Production | None | **Coverage gap** |
+| Vendor data deletion | API v2 / DPA rev7 | Sandbox | EVD-DSAR-R02 | Needs vendor assurance supplement |
+| Retention job | Job v11 / config v8 | Production | EVD-RET-R06 | Stale after TTL config change |
 
-Không có bằng chứng không tự chứng minh kiểm soát thất bại; nhưng **không được đánh dấu đã xác minh**. Khi phát hiện khoảng trống, cần quyết định mức ưu tiên dựa trên dữ liệu, rủi ro, phạm vi và nghĩa vụ, rồi thu bằng chứng mới hoặc xác minh bằng phương pháp phù hợp.
+Missing evidence does not self-prove control failure; yet **never mark it verified**. When spotting gaps, prioritize by data, risk, scope, and obligations, then gather fresh evidence or run suitable verification.
 
-### 16.2. Finding và hành động khắc phục
+### 16.2. Findings and remediation actions
 
-Một finding tốt nêu:
+A strong finding states:
 
-1. Claim/control và yêu cầu nào bị ảnh hưởng.
-2. Phiên bản và thời gian nào chưa được chứng minh hoặc kiểm soát đã thất bại.
-3. Bằng chứng nào ủng hộ phát hiện và giới hạn của bằng chứng.
-4. Rủi ro đối với người dùng, đặc biệt khi có dữ liệu nhạy cảm hoặc trẻ em.
-5. Người chịu trách nhiệm, hành động, điều kiện đóng và lịch tái kiểm tra.
-6. Khi nào cần chuyển đầu mối privacy/security/pháp lý hoặc đánh giá sự cố dữ liệu.
+1. Affected claim/control and requirement.
+2. Unproven or failed versions and timeframes.
+3. Supporting evidence and its limitations.
+4. Risk to users, especially regarding sensitive data or children.
+5. Owner, action, closure criteria, and retest schedule.
+6. When to escalate to privacy/security/legal or assess data incidents.
 
-**Đóng ticket không đồng nghĩa đóng finding.** Phải có bằng chứng kiểm thử hoặc xác nhận khắc phục ở phiên bản và môi trường mục tiêu.
+**Closing a ticket does not close a finding.** Require test proof or remediation verification on the target version and environment.
 
-## 17. Vai trò và trách nhiệm
+## 17. Roles and responsibilities
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| **Chủ sở hữu kiểm soát** | Xác định claim và điều kiện đạt, bảo đảm kiểm soát được triển khai, rà soát khi thay đổi. |
-| **Kỹ thuật/QA** | Tạo test, thu hiện vật đúng phiên bản, ghi môi trường, hạn chế và cách tái lập. |
-| **Security** | Kiểm tra integrity/provenance, quyền truy cập, logging và rủi ro lạm dụng kho bằng chứng. |
-| **Privacy/DPO hoặc đầu mối bảo vệ dữ liệu** | Đánh giá tính phù hợp của claim, phạm vi xử lý, rủi ro đối với cá nhân, yêu cầu minh bạch và quyền chủ thể. |
-| **Pháp lý/tuân thủ** | Xác định nghĩa vụ áp dụng, thời hạn lưu/chuyển giao chứng cứ và yêu cầu chứng minh theo khung pháp lý liên quan. |
-| **Chủ sở hữu chính sách** | Cập nhật version/hiệu lực của notice, retention, purpose và quy trình xử lý dữ liệu. |
-| **Đối tác/nhà cung cấp** | Cung cấp bằng chứng về cấu hình, khu vực, lưu giữ, xóa và thay đổi theo thỏa thuận. |
-| **Kiểm toán viên/reviewer** | Đánh giá độ tin cậy, phạm vi bằng chứng, khoảng trống và việc liên kết với kết luận. |
-| **Người phê duyệt có thẩm quyền** | Chấp nhận biện pháp/đánh giá trong phạm vi được giao, xử lý rủi ro còn lại và yêu cầu khắc phục. |
+| Role | Responsibilities |
+|---|---|
+| **Control owner** | Defines claims and pass criteria, ensures deployment, reviews on changes. |
+| **Engineering / QA** | Writes tests, captures versioned artifacts, logs environments, limits, and reproduction steps. |
+| **Security** | Audits integrity/provenance, access controls, logging, and evidence-store misuse risks. |
+| **Privacy / DPO or data protection lead** | Evaluates claim suitability, processing scope, human risks, transparency, and subject rights. |
+| **Legal / compliance** | Determines obligations, evidence retention/transfer timelines, and statutory proof standards. |
+| **Policy owner** | Updates versions/effective dates of notices, retention, purposes, and workflows. |
+| **Partners / vendors** | Supplies evidence on configs, regions, retention, deletion, and changes per agreements. |
+| **Auditors / reviewers** | Evaluates credibility, evidence scope, gaps, and linkage to conclusions. |
+| **Authorized approvers** | Approves measures/assessments within mandate, handles residual risks, requests fixes. |
 
-### 17.1. Phân tách nhiệm vụ
+### 17.1. Segregation of duties
 
-Với kiểm soát có rủi ro cao, nên hạn chế việc một cá nhân vừa tự tạo test, sửa artifact, gắn trạng thái “pass” và phê duyệt kết luận mà không có dấu vết review độc lập. Mục tiêu không phải tạo thủ tục rườm rà, mà bảo đảm **người thu, người phê duyệt và người sử dụng bằng chứng có trách nhiệm rõ ràng**.
+For high-risk controls, avoid letting one individual write the test, edit the artifact, mark "pass," and approve conclusions without independent review trails. The goal is not bureaucracy, but ensuring **clear accountability across collectors, approvers, and consumers of evidence**.
 
-## 18. Kiểm thử hệ thống theo dõi bằng chứng theo phiên bản
+## 18. Testing a versioned evidence tracking system
 
-Bản thân kho evidence cũng là hệ thống cần kiểm thử. Các tình huống dưới đây có thể đưa vào bộ kiểm thử nền tảng GRC hoặc quy trình audit nội bộ.
+The evidence vault itself needs testing. Add these scenarios to GRC platform tests or internal audit procedures.
 
-| ID | Kịch bản | Kết quả kỳ vọng |
-| --- | --- | --- |
-| EV-01 | Ghi một hiện vật lần đầu | Tạo Evidence ID, revision, nguồn, timestamp, hash, scope và quyền truy cập. |
-| EV-02 | Tải lên byte mới cùng Evidence ID | Tạo revision mới, không ghi đè revision cũ. |
-| EV-03 | Sửa một byte của artifact sau khi đã ghi nhận | Kiểm tra integrity phát hiện hash không khớp. |
-| EV-04 | Sửa metadata với quyền không đủ | Bị từ chối; ghi audit event phù hợp. |
-| EV-05 | Reviewer bác bỏ một revision | Giữ lịch sử bản cũ, lý do invalidation và claim bị ảnh hưởng. |
-| EV-06 | Release/config thay đổi ảnh hưởng control | Bằng chứng liên quan bị đánh dấu cần đánh giá lại, không tự coi pass. |
-| EV-07 | Truy vấn as-of vào thời điểm trước khi đổi config | Trả về version và evidence phù hợp thời điểm đó, không chỉ bản mới nhất. |
-| EV-08 | Test staging được dùng cho claim production | Hệ thống cảnh báo hoặc yêu cầu minh chứng tương ứng. |
-| EV-09 | Test bị skip/timeout | Kết quả là inconclusive/failed theo tiêu chí, không tự động pass. |
-| EV-10 | Capture có email/token giả | Pipeline redaction/allowlist ngăn dữ liệu ngoài phạm vi trong báo cáo. |
-| EV-11 | Evidence đến kỳ hết hạn lưu | Tuân thủ quy tắc xóa/hạn chế và yêu cầu giữ hợp lệ, ghi kết quả xử lý. |
-| EV-12 | Người dùng yêu cầu xóa dữ liệu có trong evidence | Chuyển quy trình privacy/pháp lý, xác định bản gốc, bản sao và ngoại lệ áp dụng. |
-| EV-13 | Đổi nhà cung cấp/SDK | Liên kết vendor version, xác định evidence nào stale. |
-| EV-14 | Khôi phục backup | Không làm mất revision history hoặc tái công khai tệp nhạy cảm ngoài quyền. |
-| EV-15 | Reviewer mở evidence cũ sau bản sửa | Giao diện thể hiện trạng thái superseded/invalidated cùng nguyên nhân. |
-| EV-16 | Báo cáo audit dẫn chiếu evidence | Tham chiếu cố định đến revision đã được review, không tới URL latest có thể đổi. |
+| ID | Scenario | Expected outcome |
+|---|---|---|
+| EV-01 | Record an artifact initially | Creates Evidence ID, revision, source, timestamp, hash, scope, and ACLs. |
+| EV-02 | Upload new bytes under same Evidence ID | Creates new revision without overwriting prior revision. |
+| EV-03 | Modify one byte of stored artifact post-capture | Integrity check detects hash mismatch. |
+| EV-04 | Edit metadata with insufficient permissions | Denied; appropriate audit event logged. |
+| EV-05 | Reviewer invalidates a revision | Preserves old revision history, invalidation rationale, and affected claims. |
+| EV-06 | Control-impacting release/config changes | Linked evidence flagged for reassessment, never auto-carried as pass. |
+| EV-07 | As-of query before a config change | Returns versions and evidence matching that timestamp, not just latest. |
+| EV-08 | Staging test attached to production claim | System warns or requires matching production proof. |
+| EV-09 | Test skipped or timed out | Outcome recorded inconclusive/failed per criteria, never auto-passed. |
+| EV-10 | Capture contains synthetic email/token | Redaction/allowlist pipeline blocks out-of-scope data from reports. |
+| EV-11 | Evidence reaches retention expiry | Follows deletion/restriction rules and valid holds, logging outcome. |
+| EV-12 | User requests deletion of data inside evidence | Routes to privacy/legal workflow; identifies originals, copies, and valid exceptions. |
+| EV-13 | Vendor / SDK changes | Links vendor version and flags stale evidence. |
+| EV-14 | Backup restoration | Preserves revision history and avoids re-exposing restricted files. |
+| EV-15 | Reviewer opens old evidence post-fix | UI displays superseded/invalidated status with rationale. |
+| EV-16 | Audit report cites evidence | Fixed reference to reviewed revision, never mutable `latest` URLs. |
 
-### 18.1. Đo chất lượng evidence tracking
+### 18.1. Measuring evidence tracking quality
 
-Một số chỉ số nội bộ hữu ích:
+Useful internal metrics:
 
-- Tỷ lệ claim trọng yếu có ít nhất một bằng chứng **đúng phiên bản, đúng phạm vi, đã review**.
-- Số đoạn thời gian hoặc môi trường production có khoảng trống kiểm chứng.
-- Thời gian từ khi thay đổi có ảnh hưởng đến lúc bằng chứng được đánh giá lại.
-- Tỷ lệ bản evidence thiếu metadata nguồn, thời điểm, build hoặc cấu hình.
-- Số revision không khớp hash hoặc không thể truy xuất.
-- Số trường hợp bằng chứng chứa dữ liệu cá nhân/secret ngoài mục đích.
-- Tỷ lệ finding được đóng bằng bằng chứng đã xác minh sau khắc phục.
+- Percentage of critical claims with at least one **version-matched, scope-matched, reviewed** evidence item.
+- Number of production time windows or environments with verification gaps.
+- Latency from an impacting change to evidence reassessment.
+- Percentage of evidence missing source, timestamp, build, or config metadata.
+- Count of hash mismatches or unretrievable revisions.
+- Incidents of out-of-purpose personal data/secrets inside evidence.
+- Percentage of findings closed with post-fix verified evidence.
 
-Không nên chạy analytics theo dõi hành vi cá nhân của kiểm toán viên quá mức chỉ để tính KPI. Ưu tiên metadata tổng hợp và nhật ký truy cập cần thiết với quyền và retention phù hợp.
+Avoid invasive surveillance analytics on auditors solely to compute KPIs. Prefer aggregate metadata and essential access logs under proper permissions and retention.
 
-## 19. Tình huống thực hành: thay đổi SDK nhưng audit vẫn “đạt”
+## 19. Practical scenario: SDK changed while audit stayed "passing"
 
-Một ứng dụng đặt lịch khám sử dụng SDK analytics và công cụ quản lý consent. Đầu tháng, bộ kiểm thử bản ứng dụng 4.8 xác nhận không có event analytics được gửi trước khi người dùng đồng ý. Bằng chứng là ảnh màn hình test report với nhãn “PASS”, nhưng không ghi SDK version, môi trường hoặc cấu hình CMP.
+A medical booking app uses an analytics SDK and a consent manager. Early in the month, tests on app `4.8` confirmed zero analytics events fired before consent. Evidence was a screenshot of a test report saying "PASS," omitting SDK version, environment, and CMP rules.
 
-Ngày 10, đội phát triển nâng SDK và bật remote configuration để đo hiệu năng ứng dụng. Ngày 13, người dùng phản ánh có request đến miền analytics khi chưa chấp thuận. Ngày 15, đội phát triển tắt cấu hình mới và chạy test lại thành công. Đến cuối tháng, dashboard audit chỉ hiển thị **kết quả mới nhất: PASS**.
+On day 10, developers upgraded the SDK and toggled a remote config to measure app performance. On day 13, users reported requests firing to the analytics domain prior to consent. On day 15, developers disabled the new config and re-ran passing tests. At month-end, the audit dashboard showed only **the latest status: PASS**.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định ít nhất sáu thông tin/version còn thiếu trong bằng chứng đầu tháng.
-2. Giải thích vì sao dashboard “PASS” cuối tháng không chứng minh toàn bộ tháng đạt.
-3. Vẽ chuỗi bằng chứng cần thu để đánh giá giai đoạn trước, trong và sau thay đổi.
-4. Đề xuất mô hình metadata, trạng thái revision và finding phù hợp.
-5. Nêu cách bảo vệ dữ liệu bệnh nhân nếu network capture hoặc test report vô tình chứa URL/hồ sơ nhạy cảm.
+1. Identify at least six missing metadata/version items in the early-month evidence.
+2. Explain why month-end "PASS" does not prove the entire month passed.
+3. Sketch the evidence chain needed to evaluate before, during, and after the change.
+4. Propose metadata, revision statuses, and appropriate findings.
+5. Describe how to protect patient data if network captures or reports inadvertently hold sensitive URLs/profiles.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-**(1) Metadata thiếu:** Build ID và commit; SDK version; CMP purpose/rule version; remote config revision; môi trường/tenant; thời điểm test; kịch bản/trạng thái người dùng; endpoint được giám sát; nguồn bằng chứng; giới hạn của phép kiểm thử; reviewer và artifact hash.
+**(1) Missing metadata:** Build ID and commit; SDK version; CMP purpose/rule version; remote config revision; environment/tenant; test timestamp; test scenario/user state; monitored endpoints; evidence provenance; test limitations; reviewer and artifact hash.
 
-**(2) Kết luận theo thời gian:** Test trước thay đổi chỉ hỗ trợ trạng thái cũ. Giai đoạn từ 10–15 có thay đổi hành vi và tín hiệu request ngoài kỳ vọng; phải đánh giá dựa trên chứng cứ giai đoạn đó, không dùng test đã pass ngày 15 để thay thế. Nếu không có đủ dữ kiện từng giờ/ngày, ghi rõ khoảng chưa xác minh.
+**(2) Time-scoped conclusions:** Pre-change tests support only the prior state. Days 10–15 saw behavioral shifts and unexpected request signals; judge that window using evidence from that window, never backfilling with day 15's pass. Where hourly/daily data is missing, state the unverified gap.
 
-**(3) Chuỗi version:** Gắn notice/purpose version → CMP rules → app build + SDK + remote config → deploy history → network/test run → evidence revision → audit claim. Với giai đoạn 10–15, cần đối chiếu thời gian bật cấu hình, request quan sát, quyền xử lý có liên quan và việc khắc phục.
+**(3) Version chain:** Link notice/purpose version → CMP rules → app build + SDK + remote config → deploy history → network/test run → evidence revision → audit claim. For days 10–15, cross-check config activation times, observed requests, processing permissions, and fixes.
 
-**(4) Trạng thái:** Bằng chứng đầu tháng có thể là `accepted_for_scope` nếu bổ sung/kiểm chứng được phạm vi; khi remote config đổi, đánh dấu cần tái xác minh cho trạng thái mới. Test ngày 13 nếu cho thấy thất bại phải lưu là evidence `fail`, mở finding/đánh giá sự cố nếu có căn cứ; test ngày 15 là revision/sự kiện mới cho bản đã sửa. Audit dẫn chiếu revision cố định, không chỉ link `latest`.
+**(4) Statuses:** Early-month proof may be `accepted_for_scope` if scope can be verified; once remote config changed, flag it needing revalidation for the new state. Day 13's failure should be logged as `fail` evidence, opening a finding/incident check if warranted; day 15's test is a new revision/event for the fixed release. Audits cite pinned revisions, not `latest` links.
 
-**(5) An toàn dữ liệu:** Dùng tài khoản và dữ liệu giả để kiểm thử; chỉ lưu metadata/endpoint và payload đã làm sạch. Không upload URL có thông tin bệnh án, token hoặc screenshot hồ sơ thật vào ticket. Nếu bằng chứng gốc chứa dữ liệu thật, giới hạn truy cập ngay, áp dụng quy trình redaction/bảo toàn phù hợp và đánh giá sự cố theo nghĩa vụ áp dụng.
+**(5) Data safety:** Test with synthetic accounts and data; store only metadata/endpoints and scrubbed payloads. Never upload URLs holding medical info, tokens, or real profile screenshots to tickets. If original captures hold real data, restrict access immediately, follow proper redaction/preservation procedures, and assess incident duties under applicable rules.
 
-## 20. Các sai lầm thường gặp
+## 20. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
-| --- | --- | --- |
-| Dùng một thư mục `latest-evidence` cho mọi audit | Kết luận kỳ trước bị ghi đè, không thể tái dựng | Lưu revision và tham chiếu bất biến theo kỳ/scope. |
-| Chỉ lưu Git commit | Không biết remote config, tag, SDK, policy hoặc tenant | Ghi đầy đủ ma trận phiên bản thực thi. |
-| Chỉ lưu ngày upload | Nhầm lúc ghi nhận với lúc kiểm soát có hiệu lực | Phân tách captured, recorded, valid_from/to, deployment time. |
-| Có SHA-256 thì coi chứng cứ đáng tin tuyệt đối | Hash không chứng minh nội dung thật hoặc nguồn gốc | Kết hợp provenance, nguồn độc lập, review và bảo vệ tham chiếu. |
-| Chụp ảnh staging và tuyên bố production tuân thủ | Sai phạm vi | Ghi rõ môi trường và liên kết với deploy/kiểm thử sản xuất phù hợp. |
-| Tất cả test đều ghi “PASS” dù có test bị skip | Tạo cảm giác an toàn giả | Có trạng thái fail/inconclusive/blocked, ghi coverage. |
-| Policy đổi nhưng vẫn dùng bằng chứng theo policy cũ | Không chứng minh người dùng được thông báo và lựa chọn đúng | Liên kết notice/purpose version và đánh giá lại. |
-| Tệp bằng chứng sửa trực tiếp mà giữ nguyên ID | Mất lịch sử và khả năng xác định người đã xem bản nào | Tạo revision mới, lưu lý do supersede. |
-| Đánh dấu bằng chứng cũ là “vô dụng” và xóa ngay | Mất khả năng điều tra kỳ trước | Quản lý retained_for_history theo retention, trừ nghĩa vụ xóa phù hợp. |
-| Giữ mọi screenshot có dữ liệu thật vì lý do audit | Tạo kho dữ liệu nhạy cảm mới | Thu bản sạch, phân quyền, hạn lưu và xử lý DSAR khi áp dụng. |
-| Chỉ kiểm tra tính đúng của file mà không test luồng thực | Không chứng minh kiểm soát privacy hoạt động | Kết hợp thiết kế, runtime và kiểm thử thực tế. |
-| Finding được đóng sau merge code | Chưa biết fix có chạy và khắc phục ở nơi bị ảnh hưởng | Đòi bằng chứng deploy, regression test và review theo scope. |
+| Pitfall | Consequence | Fix |
+|---|---|---|
+| Using one `latest-evidence` folder for all audits | Prior audit trails get overwritten, blocking reconstruction | Store immutable revisions and pinned references per period/scope. |
+| Recording only Git commits | Misses remote configs, tags, SDKs, policies, or tenants | Record the full execution version matrix. |
+| Recording only upload dates | Confuses intake time with control effective time | Separate captured, recorded, valid_from/to, and deploy times. |
+| Treating SHA-256 as total truthfulness | Hashes prove neither truthful content nor provenance | Combine provenance, independent sources, review, and digest protection. |
+| Screenshotting staging and claiming production passes | Wrong scope | Specify environments and pair with production deploy/verification proof. |
+| Marking all suites "PASS" despite skipped tests | Creates false assurance | Track fail/inconclusive/blocked states and record coverage. |
+| Policy updates while keeping evidence under old policy | Fails to prove users received updated notices and choices | Link notice/purpose versions and re-evaluate. |
+| Editing files in place under the same ID | Destroys history of which version reviewers saw | Mint new revisions and record supersede rationale. |
+| Labeling old evidence "useless" and purging immediately | Loses ability to investigate prior periods | Manage `retained_for_history` per retention rules unless deletion mandates apply. |
+| Hoarding real-data screenshots for "audit reasons" | Creates a new sensitive data store | Capture clean outputs, enforce ACLs, retention, and handle DSARs when applicable. |
+| Checking file integrity without testing live flows | Fails to prove privacy controls work | Combine design, runtime, and live tests. |
+| Closing findings on code merge | Unclear whether fixes deployed and cured affected tiers | Require deploy proof, regression tests, and scoped reviews. |
 
-## 21. Checklist triển khai theo dõi bằng chứng theo phiên bản
+## 21. Versioned evidence tracking implementation checklist
 
-- [ ] Xác định từng yêu cầu, kiểm soát và claim có thể kiểm chứng, không dùng nhận xét “hệ thống bảo mật tốt” chung chung.
-- [ ] Có danh mục bằng chứng hỗ trợ minh bạch, consent, dữ liệu tối thiểu, quyền truy cập, mã hóa, chia sẻ, retention, xóa và quyền chủ thể.
-- [ ] Tách Evidence ID ổn định với revision ID bất biến của từng hiện vật.
-- [ ] Lưu nguồn gốc, người/tiến trình thu thập, thời điểm, môi trường, tenant, phạm vi và phương pháp test.
-- [ ] Gắn đúng build/commit, runtime config, SDK/vendor, policy/notice và phiên bản quy tắc xử lý.
-- [ ] Phân biệt thời gian hiệu lực, thời gian quan sát và thời gian nhập vào kho.
-- [ ] Có khả năng truy vấn as-of, không mặc định dùng version mới nhất cho kỳ quá khứ.
-- [ ] Dùng SHA-256 hoặc cơ chế integrity thích hợp, bảo vệ tham chiếu và quyền sửa/xóa.
-- [ ] Có quy trình thu thập và rà soát độc lập phù hợp rủi ro; kết quả pass/fail/inconclusive rõ ràng.
-- [ ] Mỗi bằng chứng có giới hạn và claim/scope rõ, không kết luận rộng hơn test thực hiện.
-- [ ] Thay đổi code, config, purpose, SDK, vendor hoặc retention kích hoạt đánh giá stale/revalidate.
-- [ ] Lưu dấu vết superseded/invalidated và những kết luận/finding bị ảnh hưởng.
-- [ ] Có retention và phân quyền cho evidence; không tự giữ dữ liệu cá nhân thật vô thời hạn.
-- [ ] Test capture/redaction để không lộ token, ảnh hồ sơ, dữ liệu trẻ em, sức khỏe và thông tin riêng tư trong báo cáo.
-- [ ] Có kiểm thử kho bằng chứng: version history, hash mismatch, truy cập trái phép, restore, review status và as-of query.
-- [ ] Có coverage matrix để phát hiện khoảng trống theo kỳ, phiên bản và môi trường.
-- [ ] Có bằng chứng khắc phục gắn với phiên bản và môi trường thực tế trước khi đóng finding.
-- [ ] Có quy trình phối hợp privacy, pháp lý, kỹ thuật, security, kiểm toán và nhà cung cấp.
-- [ ] Có điều kiện xem lại liên kết DPIA/PIA, chính sách người dùng và lưu đồ dữ liệu khi mục đích hoặc hệ thống thay đổi.
+- [ ] Defined verifiable requirements, controls, and claims instead of vague "system is secure" statements.
+- [ ] Built evidence catalog supporting transparency, consent, minimization, access control, encryption, sharing, retention, deletion, and subject rights.
+- [ ] Separated stable Evidence IDs from immutable per-artifact revision IDs.
+- [ ] Captured provenance, collector identity/process, timestamps, environments, tenants, scope, and test methods.
+- [ ] Bound exact builds/commits, runtime configs, SDKs/vendors, policies/notices, and processing rule versions.
+- [ ] Separated effective time, observation time, and repository ingestion time.
+- [ ] Enabled as-of queries without defaulting to latest versions for historical windows.
+- [ ] Used SHA-256 or suitable integrity checks, protecting reference digests and edit/delete rights.
+- [ ] Established risk-appropriate collection and independent review with explicit pass/fail/inconclusive states.
+- [ ] Attached explicit limitations and claim/scope bounds to every artifact; avoided extrapolating past tests.
+- [ ] Triggered stale/revalidation reviews upon code, config, purpose, SDK, vendor, or retention changes.
+- [ ] Preserved superseded/invalidated trails and linked affected conclusions/findings.
+- [ ] Enforced retention and access limits on evidence; avoided keeping raw personal data indefinitely.
+- [ ] Tested capture/redaction to keep tokens, profile images, children's, health, and private data out of reports.
+- [ ] Tested the evidence store itself: version history, hash mismatch, unauthorized access, restores, review states, and as-of queries.
+- [ ] Built coverage matrices spotting gaps across periods, versions, and environments.
+- [ ] Required remediation proof pinned to target versions and live environments before closing findings.
+- [ ] Established coordination across privacy, legal, engineering, security, audit, and vendors.
+- [ ] Defined triggers linking DPIA/PIAs, user policies, and data flow diagrams when purposes or systems shift.
 
-## 22. Ghi nhớ
+## 22. Takeaways
 
-**Theo dõi bằng chứng theo phiên bản không chỉ là lưu file có số phiên bản.** Đó là khả năng chứng minh một yêu cầu quyền riêng tư đã được kiểm chứng **trên hệ thống nào, với cấu hình và chính sách nào, trong phạm vi và thời gian nào, bằng phương pháp và nguồn nào**. Mỗi bản ghi cần provenance, phạm vi, trạng thái review, kiểm tra toàn vẹn và mối liên hệ với claim/kiểm soát. Bằng chứng cũ có thể không còn phù hợp cho bản phát hành mới nhưng vẫn quan trọng để đánh giá quá khứ; bằng chứng mới không được tự xóa lỗi của giai đoạn cũ. Đồng thời, kho audit cũng phải tuân thủ nguyên tắc **tối thiểu hóa dữ liệu, giới hạn mục đích, kiểm soát truy cập, lưu giữ và xóa**. Khi được tích hợp vào thay đổi sản phẩm, DPIA/PIA, kiểm thử và xử lý sự cố, evidence versioning giúp Privacy by Design trở thành **quy trình có thể kiểm chứng và giải trình**, thay vì chỉ là cam kết trên tài liệu.
+**Versioned evidence tracking is more than putting version numbers on filenames.** It is the capability to prove a privacy requirement was verified **on which system, under which configuration and policy, within which scope and timeframe, using which method and source**. Every record needs provenance, scope, review status, integrity checks, and links to claims/controls. Older evidence may no longer represent new releases yet stays vital for evaluating the past; newer evidence must never erase defects of prior periods. Meanwhile, audit repositories themselves must obey **data minimization, purpose limitation, access control, retention, and deletion**. Embedded into product changes, DPIA/PIAs, testing, and incident workflows, evidence versioning turns Privacy by Design into a **verifiable, accountable engineering practice**, rather than mere paper commitments.

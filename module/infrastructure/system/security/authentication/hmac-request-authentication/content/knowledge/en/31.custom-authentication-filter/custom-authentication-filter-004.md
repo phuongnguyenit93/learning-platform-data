@@ -1,42 +1,42 @@
-# Tạo authentication token trong Custom Authentication Filter cho HTTP HMAC
+# Creating an Authentication Token in a Custom Authentication Filter for HTTP HMAC
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Khi một hệ thống tích hợp gửi HTTP request được ký bằng HMAC, server phải kiểm tra shared secret gián tiếp qua chữ ký trên **canonical request**. Hợp đồng ký có thể bao gồm HTTP method, URI, query, một số header, nội dung body hoặc hash của body. Server còn phải kiểm tra timestamp, nonce để hạn chế replay và xác định key còn hiệu lực trong giai đoạn key rotation.
+When an integration system sends an HTTP request signed with HMAC, the server must verify the shared secret indirectly via a signature over a **canonical request**. The signing contract may include the HTTP method, URI, query, certain headers, the body content, or a hash of the body. The server must also verify the timestamp and nonce to mitigate replay attacks and determine which keys are still valid during key rotation.
 
-Spring Security cần một đối tượng mô tả kết quả của quá trình đó để các thành phần khác biết **ai đang gọi API, đã xác thực hay chưa và được cấp những quyền gì**. Đối tượng ấy triển khai giao diện `Authentication`; trong bài này gọi là **authentication token**. Đây là chủ đề **Tạo authentication token** thuộc chương **Custom authentication filter** của module xác thực HMAC request.
+Spring Security needs an object describing the result of that process so that downstream components know **who is calling the API, whether they have been authenticated, and what permissions they have been granted**. That object implements the `Authentication` interface; in this lesson, it is called an **authentication token**. This is the topic **Creating an authentication token** in the **Custom authentication filter** chapter of the HMAC request authentication module.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt authentication token **chưa xác thực** với token **đã xác thực** và biết lúc nào được tạo từng loại.
-- Tạo một kiểu token dựa trên `AbstractAuthenticationToken`, quản lý `principal`, `credentials`, `authorities` và cờ `authenticated`.
-- Kết nối `OncePerRequestFilter`, `AuthenticationManager`, `AuthenticationProvider` và `SecurityContextHolder` theo một luồng xác thực HMAC.
-- Đảm bảo authorities đến từ chính sách của server, ràng buộc đúng client/tenant, bảo vệ dữ liệu ký và chặn replay.
-- Kiểm thử những trường hợp thành công, chữ ký không hợp lệ, thiếu quyền, lỗi gateway và key rotation.
+- Distinguish an **unauthenticated** authentication token from an **authenticated** token and know when each type may be created.
+- Create a custom token type based on `AbstractAuthenticationToken` that manages `principal`, `credentials`, `authorities`, and the `authenticated` flag.
+- Wire `OncePerRequestFilter`, `AuthenticationManager`, `AuthenticationProvider`, and `SecurityContextHolder` together in an HMAC authentication flow.
+- Ensure authorities come from server-side policy, bind the correct client/tenant, protect signed data, and block replay attacks.
+- Test success cases, invalid signatures, insufficient permissions, gateway issues, and key rotation.
 
-## 2. Authentication token thực sự là gì?
+## 2. What Is an Authentication Token Really?
 
-Trong Spring Security, `Authentication` vừa là **yêu cầu xác thực** được đưa tới `AuthenticationManager`, vừa là **kết quả xác thực** mà manager trả về khi thành công.
+In Spring Security, `Authentication` serves both as the **authentication request** passed to `AuthenticationManager` and as the **authentication result** returned by the manager upon success.
 
-Các phương thức quan trọng:
+Key methods:
 
-| Thành phần của `Authentication` | Vai trò | Giá trị ví dụ trong HMAC |
+| Component of `Authentication` | Role | Example value in HMAC |
 | --- | --- | --- |
-| `getPrincipal()` | Danh tính được nêu hoặc đã xác minh | Trước: `keyId` chưa đáng tin; sau: `HmacPrincipal(clientId, tenantId)` |
-| `getCredentials()` | Dữ liệu để kiểm tra danh tính | Trước: chữ ký, timestamp, nonce và canonical bytes; sau: `null` |
-| `getAuthorities()` | Tập quyền đã được cấp | Trước: rỗng; sau: `ORDER_READ`, `ORDER_CREATE` |
-| `isAuthenticated()` | Trạng thái xác thực của token | Trước: `false`; sau: `true` |
-| `getDetails()` | Ngữ cảnh bổ sung nếu cần | Thông tin request không nhạy cảm hoặc đối tượng detail được kiểm soát |
+| `getPrincipal()` | Claimed or verified identity | Before: untrusted `keyId`; after: `HmacPrincipal(clientId, tenantId)` |
+| `getCredentials()` | Data used to verify identity | Before: signature, timestamp, nonce, and canonical bytes; after: `null` |
+| `getAuthorities()` | Set of granted permissions | Before: empty; after: `ORDER_READ`, `ORDER_CREATE` |
+| `isAuthenticated()` | Authentication state of the token | Before: `false`; after: `true` |
+| `getDetails()` | Additional context if needed | Non-sensitive request info or a controlled details object |
 
-Một token **không phải** là JWT, không bắt buộc là một chuỗi HTTP header và không tự chứng minh chữ ký HMAC hợp lệ. Nó là **đối tượng Java** trong tiến trình server, được Spring Security sử dụng để biểu diễn yêu cầu hoặc kết quả xác thực.
+A token is **not** a JWT, is not necessarily an HTTP header string, and does not itself prove a valid HMAC signature. It is a **Java object** inside the server process used by Spring Security to represent an authentication request or result.
 
-Giả sử client `partner-a` ký request `GET /integrations/orders/17`:
+Suppose client `partner-a` signs the request `GET /integrations/orders/17`:
 
-1. Filter trích xuất thông tin HMAC; token ban đầu mang `keyId` và dữ liệu ký, với `authenticated=false`.
-2. `AuthenticationManager` chuyển token tới `AuthenticationProvider` phù hợp.
-3. Provider yêu cầu verifier kiểm tra chữ ký, canonical request, thời gian, nonce và tra registry khóa.
-4. Sau khi xác minh, provider tra chính sách của client/tenant, tạo token mới với `authenticated=true` và các `GrantedAuthority` do server cấp.
-5. Filter đưa token kết quả vào `SecurityContext`; rule phân quyền kiểm tra `hasAuthority` và ràng buộc tài nguyên.
+1. The filter extracts the HMAC information; the initial token carries `keyId` and the signing data, with `authenticated=false`.
+2. `AuthenticationManager` delegates the token to the appropriate `AuthenticationProvider`.
+3. The provider asks the verifier to check the signature, canonical request, timestamp, and nonce, and look up the key registry.
+4. After verification, the provider looks up the client/tenant policy, creates a new token with `authenticated=true`, and attaches the `GrantedAuthority` instances issued by the server.
+5. The filter places the resulting token into `SecurityContext`; authorization rules check `hasAuthority` and resource constraints.
 
 ```mermaid
 flowchart TD
@@ -44,24 +44,24 @@ flowchart TD
     B --> C["HmacAuthenticationToken\nauthenticated=false"]
     C --> D["AuthenticationManager"]
     D --> E["HmacAuthenticationProvider"]
-    E --> F{"HMAC + timestamp + nonce\n+ key hợp lệ?"}
-    F -- "Không" --> X["AuthenticationException → 401"]
-    F -- "Có" --> G["Tra client policy từ server"]
+    E --> F{"HMAC + timestamp + nonce\n+ key valid?"}
+    F -- "No" --> X["AuthenticationException → 401"]
+    F -- "Yes" --> G["Look up client policy from server"]
     G --> H["HmacAuthenticationToken\nauthenticated=true + authorities"]
     H --> I["SecurityContextHolder"]
-    I --> J{"Rule và tenant có cho phép?"}
-    J -- "Không" --> Y["403 hoặc 404 theo chính sách"]
-    J -- "Có" --> K["Controller / Service"]
+    I --> J{"Rules and tenant allow?"}
+    J -- "No" --> Y["403 or 404 per policy"]
+    J -- "Yes" --> K["Controller / Service"]
 ```
 
-> Chỉ đặt `isAuthenticated=true` sau khi request đã được xác minh đầy đủ. Giá trị `keyId`, `clientId` hoặc role client tự gửi trong header chưa phải danh tính/quyền đáng tin cậy.
+> Only set `isAuthenticated=true` after the request has been fully verified. A `keyId`, `clientId`, or role sent by the client in a header is not yet a trusted identity or permission.
 
-## 3. Chọn loại token: có sẵn hay tự tạo?
+## 3. Choosing a Token Type: Built-in or Custom?
 
-Spring Security cung cấp sẵn `UsernamePasswordAuthenticationToken` với các factory `unauthenticated(...)` và `authenticated(...)`. Có thể dùng nó cho ví dụ tối giản:
+Spring Security provides `UsernamePasswordAuthenticationToken` with `unauthenticated(...)` and `authenticated(...)` factories. It can be used for minimal examples:
 
 ```java
-// Chỉ là minh họa hai trạng thái; token này vốn được đặt tên cho username/password.
+// Illustrates the two states only; this token is named for username/password.
 Authentication requestToken =
         UsernamePasswordAuthenticationToken.unauthenticated(
                 "key-2026-01", "signature-base64");
@@ -73,23 +73,23 @@ Authentication resultToken =
                 List.of(new SimpleGrantedAuthority("ORDER_READ")));
 ```
 
-Với HMAC, dùng một lớp riêng như `HmacAuthenticationToken` thường làm rõ rằng credentials là **bằng chứng trên từng HTTP request**, thay vì mật khẩu đăng nhập; đồng thời dễ ràng buộc trạng thái trước/sau xác thực và tránh nhầm dữ liệu do client khai với dữ liệu do server xác minh.
+For HMAC, using a dedicated class such as `HmacAuthenticationToken` makes it clear that credentials are **per-HTTP-request evidence** rather than a login password; it also makes it easier to constrain pre-/post-authentication states and avoid confusing client-claimed data with server-verified data.
 
-**Đặc điểm cần có của custom token:**
+**Required characteristics of a custom token:**
 
-- Kế thừa `AbstractAuthenticationToken` và triển khai `getPrincipal()`, `getCredentials()`.
-- Giai đoạn chưa xác thực: không có authorities đáng tin cậy, `isAuthenticated=false`.
-- Giai đoạn đã xác thực: principal là danh tính đã xác minh, credentials đã loại bỏ, authorities từ registry/policy server.
-- Không cho gọi tùy tiện `setAuthenticated(true)` để biến token chưa được kiểm tra thành token đã xác thực.
-- Không giữ shared secret trong token hay ghi chữ ký, canonical request, nonce vào `toString()`/log.
+- Extend `AbstractAuthenticationToken` and implement `getPrincipal()` and `getCredentials()`.
+- Unauthenticated stage: no trusted authorities, `isAuthenticated=false`.
+- Authenticated stage: principal is the verified identity, credentials are erased, authorities come from the server registry/policy.
+- Disallow arbitrarily calling `setAuthenticated(true)` to turn an unverified token into an authenticated one.
+- Do not store the shared secret in the token or include the signature, canonical request, or nonce in `toString()`/logs.
 
-## 4. Mô hình dữ liệu cho HMAC token
+## 4. Data Model for the HMAC Token
 
-Ví dụ giả định client gửi các trường `X-Key-Id`, `X-Timestamp`, `X-Nonce` và `X-Signature`. Tên header và cách chuẩn hóa nội dung ký phải được quy định chính xác trong hợp đồng của hai bên; đây không phải tiêu chuẩn header chung cho mọi HMAC API.
+The example assumes the client sends the fields `X-Key-Id`, `X-Timestamp`, `X-Nonce`, and `X-Signature`. Header names and how signed content is canonicalized must be explicitly specified in the contract between both parties; this is not a universal header standard for every HMAC API.
 
 ```java
-// Thông tin trình bày bởi client và canonical bytes do server dựng.
-// Parser phải xác định method, URI, query, signed headers, body theo hợp đồng ký.
+// Information presented by the client and canonical bytes constructed by the server.
+// The parser must determine method, URI, query, signed headers, and body per the signing contract.
 public record SignedRequest(
         String keyId,
         String timestamp,
@@ -107,17 +107,17 @@ public record SignedRequest(
     }
 }
 
-// Danh tính đã được kiểm chứng và cấp từ thành phần xác thực đáng tin cậy.
+// Identity verified and issued by a trusted authentication component.
 public record HmacPrincipal(String clientId, String tenantId) {}
 ```
 
-`SignedRequest` chỉ là dữ liệu cần xác minh. `keyId` ban đầu là tên khóa mà client **tự khai**. Registry phía server phải tìm đúng secret/key version, kiểm tra trạng thái khóa, đối chiếu chữ ký và xác định client/tenant của khóa đó. Vì `byte[]` có thể thay đổi, ví dụ chủ động sao chép `canonicalBytes` ở cả constructor lẫn accessor.
+`SignedRequest` is only the data to be verified. `keyId` initially is the key name **self-declared** by the client. The server-side registry must look up the matching secret/key version, check the key status, verify the signature, and determine the client/tenant owning that key. Because `byte[]` is mutable, the example explicitly clones `canonicalBytes` in both the constructor and the accessor.
 
-Việc dựng `canonicalBytes` phải có một quy tắc **byte-level** thống nhất: mã hóa ký tự, phương thức viết hoa, đường dẫn/query, thứ tự tham số, header nào được ký, khoảng trắng, hash body và dấu xuống dòng. Không được tự động dùng `request.toString()` làm chuỗi ký. Trường timestamp/nonce cũng phải nằm trong phạm vi bảo vệ chống sửa đổi theo hợp đồng ký.
+Constructing `canonicalBytes` must follow a consistent **byte-level** rule: character encoding, uppercase method, path/query, parameter ordering, which headers are signed, whitespace, body hash, and line endings. Never automatically use `request.toString()` as the signed string. The timestamp/nonce fields must also be within the scope of tamper protection under the signing contract.
 
-## 5. Cài đặt `HmacAuthenticationToken` hai trạng thái
+## 5. Implementing a Two-State `HmacAuthenticationToken`
 
-Lớp dưới đây tách việc tạo token **chưa xác thực** (`unauthenticated`) khỏi token **đã xác thực** (`authenticated`). Hai factory trả về cùng kiểu nhưng có dữ liệu và trách nhiệm khác nhau.
+The class below separates creation of an **unauthenticated** token (`unauthenticated`) from an **authenticated** token (`authenticated`). Both factories return the same type but carry different data and responsibilities.
 
 ```java
 import java.util.Collection;
@@ -133,7 +133,7 @@ public final class HmacAuthenticationToken
 
     private HmacAuthenticationToken(SignedRequest signedRequest) {
         super(List.of());
-        this.principal = signedRequest.keyId(); // Chưa được xác minh!
+        this.principal = signedRequest.keyId(); // Not yet verified!
         this.credentials = signedRequest;
         super.setAuthenticated(false);
     }
@@ -152,7 +152,7 @@ public final class HmacAuthenticationToken
         return new HmacAuthenticationToken(signedRequest);
     }
 
-    // Chỉ code xác thực tin cậy trong server được gọi factory này.
+    // Only trusted server authentication code may call this factory.
     public static HmacAuthenticationToken authenticated(
             HmacPrincipal principal,
             Collection<? extends GrantedAuthority> authorities) {
@@ -179,32 +179,32 @@ public final class HmacAuthenticationToken
     public void setAuthenticated(boolean authenticated) {
         if (authenticated) {
             throw new IllegalArgumentException(
-                    "Không được tự đánh dấu token đã xác thực");
+                    "Cannot mark token as authenticated directly");
         }
         super.setAuthenticated(false);
     }
 }
 ```
 
-**Tại sao constructor dùng `super.setAuthenticated(true)`?** Đó là nhánh duy nhất do factory tạo kết quả xác thực chủ động sử dụng, sau khi provider đã gọi verifier và tra policy. Override `setAuthenticated(...)` từ chối việc một nơi khác tùy tiện bật cờ trên token được đưa vào. Không chuyển factory `authenticated(...)` thành hàm nhận dữ liệu chưa kiểm chứng trực tiếp từ HTTP request.
+**Why does the constructor call `super.setAuthenticated(true)`?** That is the only branch intentionally used by the factory creating the authentication result, after the provider has called the verifier and looked up the policy. Overriding `setAuthenticated(...)` rejects any other caller trying to flip the flag on an existing token. Do not turn the `authenticated(...)` factory into a function that accepts unverified data directly from an HTTP request.
 
-`AbstractAuthenticationToken` đã lưu authorities và cung cấp nhiều hành vi cơ bản. Với yêu cầu nghiêm ngặt hơn, ứng dụng có thể giới hạn phạm vi truy cập tới factory tạo token đã xác thực để chỉ provider nội bộ được sử dụng.
+`AbstractAuthenticationToken` already stores authorities and provides much of the basic behavior. For stricter requirements, the application can restrict visibility of the authenticated factory so that only the internal provider can use it.
 
-Token trước xác thực chứa `SignedRequest` trong credentials nên có dữ liệu nhạy cảm về request. Chỉ giữ nó trong thời gian cần xác minh, không đưa vào log, exception message, session hoặc phản hồi HTTP. Token kết quả có `credentials=null` và principal an toàn để phục vụ kiểm tra quyền.
+The pre-authentication token holds `SignedRequest` in credentials and therefore contains sensitive request data. Keep it only for the duration needed for verification, and do not include it in logs, exception messages, sessions, or HTTP responses. The result token has `credentials=null` and a safe principal for authorization checks.
 
-## 6. Tạo token kết quả trong `AuthenticationProvider`
+## 6. Creating the Result Token in `AuthenticationProvider`
 
-Provider là nơi phù hợp để chuyển từ token chưa xác thực sang token đã xác thực. Để minh họa, giả định ứng dụng đã định nghĩa ba thành phần có hợp đồng sau:
+The provider is the right place to transition from an unauthenticated token to an authenticated token. For illustration, assume the application defines three components with the following contracts:
 
 ```java
-// Verifier kiểm tra HMAC, timestamp, nonce, key rotation và trả danh tính tin cậy.
+// Verifier checks HMAC, timestamp, nonce, key rotation, and returns a trusted identity.
 public record VerifiedClient(String clientId, String tenantId) {}
 
 public interface HmacVerifier {
     VerifiedClient verify(SignedRequest request);
 }
 
-// Policy do server quản lý; method phải từ chối client không còn hoạt động.
+// Server-managed policy; method must reject inactive clients.
 public record ClientPolicy(java.util.Set<String> permissions) {}
 
 public interface ClientPolicyStore {
@@ -212,7 +212,7 @@ public interface ClientPolicyStore {
 }
 ```
 
-Đối với HMAC verifier, hợp đồng `verify(...)` cần đảm bảo: tìm đúng key theo `keyId`, chấp nhận key version hợp lệ trong thời kỳ rotation, tính HMAC từ **canonical bytes** và secret phía server, so sánh chữ ký an toàn về thời gian, kiểm tra giới hạn lệch đồng hồ và chống nonce lặp lại bằng một thao tác ghi nhận nguyên tử có TTL. Mọi lỗi xác thực phải được chuyển thành `AuthenticationException` thích hợp và không lộ secret hoặc dấu hiệu cho phép dò khóa.
+For the HMAC verifier, the `verify(...)` contract must ensure: looking up the exact key by `keyId`, accepting valid key versions during rotation, computing HMAC from **canonical bytes** and the server-side secret, comparing the signature in a timing-safe manner, enforcing clock skew limits, and preventing nonce reuse with an atomic write-once operation with TTL. Any authentication error must be translated into an appropriate `AuthenticationException` without leaking secrets or signals that allow key enumeration.
 
 ```java
 import java.util.List;
@@ -265,9 +265,9 @@ public final class HmacAuthenticationProvider
 }
 ```
 
-Provider **không tự tin** vào danh tính, tenant hay quyền do request gửi lên. Nó nhận `VerifiedClient` từ verifier đã xác thực, rồi lấy `ClientPolicy` từ server. Nếu client/key/tenant không hợp lệ, cả verifier lẫn policy store phải thất bại đóng (`fail closed`). Trong triển khai thực tế, provider cần chuẩn hóa lỗi truy cập registry, khóa hết hạn và dữ liệu sai thành lỗi xác thực không tiết lộ nguyên nhân cụ thể cho client.
+The provider **does not blindly trust** the identity, tenant, or permissions sent in the request. It receives `VerifiedClient` from the verifier after verification, then retrieves `ClientPolicy` from the server. If the client/key/tenant is invalid, both the verifier and policy store must **fail closed**. In production implementations, the provider should normalize registry lookup errors, expired keys, and malformed data into authentication errors that do not reveal the specific reason to the client.
 
-`AuthenticationManager` có thể được cấu hình bằng `ProviderManager`:
+`AuthenticationManager` can be configured using `ProviderManager`:
 
 ```java
 @Bean
@@ -277,11 +277,11 @@ AuthenticationManager hmacAuthenticationManager(
 }
 ```
 
-Các đoạn mã minh họa dùng Java hỗ trợ `record` và kiểu cấu hình Spring Security hiện đại; import ở các đoạn chỉ được liệt kê khi có ích. `HmacVerifier`, `ClientPolicyStore` và parser ở phần sau là các abstraction của ứng dụng, cần triển khai theo hợp đồng ký thật.
+The illustrative code snippets use Java supporting `record` and modern Spring Security configuration style; imports are listed only where helpful. `HmacVerifier`, `ClientPolicyStore`, and the parser shown later are application abstractions that must be implemented according to the actual signing contract.
 
-## 7. Gắn token vào `SecurityContext` trong custom filter
+## 7. Placing the Token into `SecurityContext` in a Custom Filter
 
-Filter được gọi trước khi Spring Security chạy các rule phân quyền. Với API chỉ dùng HMAC, filter thường kế thừa `OncePerRequestFilter`, tạo token đầu vào, gọi `AuthenticationManager` và đặt token trả về trong một `SecurityContext` mới.
+The filter runs before Spring Security evaluates authorization rules. For an HMAC-only API, the filter typically extends `OncePerRequestFilter`, constructs the input token, invokes `AuthenticationManager`, and places the returned token into a new `SecurityContext`.
 
 ```java
 public final class HmacAuthenticationFilter extends OncePerRequestFilter {
@@ -312,7 +312,7 @@ public final class HmacAuthenticationFilter extends OncePerRequestFilter {
             authenticated = authenticationManager.authenticate(candidate);
         } catch (AuthenticationException ex) {
             SecurityContextHolder.clearContext();
-            entryPoint.commence(request, response, ex); // Ví dụ: HTTP 401
+            entryPoint.commence(request, response, ex); // Example: HTTP 401
             return;
         }
 
@@ -328,17 +328,17 @@ public final class HmacAuthenticationFilter extends OncePerRequestFilter {
 }
 ```
 
-`SignedRequestParser` là giao diện ứng dụng tự xây dựng, ví dụ có `SignedRequest parse(HttpServletRequest request)`. Parser phải báo `AuthenticationException` khi thiếu/sai header ký, sai định dạng thời gian, chữ ký hoặc body vượt giới hạn được phép. Lỗi I/O và request wrapper cần xử lý riêng theo loại lỗi; không giả định mọi ngoại lệ đều là `AuthenticationException`.
+`SignedRequestParser` is an application-defined interface, for example having `SignedRequest parse(HttpServletRequest request)`. The parser must throw `AuthenticationException` when signing headers are missing/invalid, or when timestamp format, signature, or body size violates the allowed bounds. I/O and request-wrapper errors must be handled separately by error type; do not assume every exception is an `AuthenticationException`.
 
-Tại sao filter **không** tự tạo token `authenticated`? Vì nó chỉ chịu trách nhiệm đọc HTTP request và giao việc xác thực cho manager/provider. Nếu filter lập tức tạo token đã xác thực chỉ từ `X-Key-Id` hoặc `X-Signature`, toàn bộ kiểm tra HMAC sẽ bị bỏ qua.
+Why does the filter **not** create the `authenticated` token itself? Because it is only responsible for reading the HTTP request and delegating verification to the manager/provider. If the filter immediately created an authenticated token solely from `X-Key-Id` or `X-Signature`, all HMAC verification would be bypassed.
 
-Đoạn filter trên giả định được gắn **chỉ vào SecurityFilterChain dành cho API HMAC**, chẳng hạn `/integrations/**`. Nếu cùng filter áp dụng cho nhiều chain, phải thêm điều kiện chọn request và tránh can thiệp endpoint login hoặc API không dùng HMAC. Lớp filter cũng không nên bị đăng ký lần thứ hai ở servlet container.
+The filter snippet above assumes it is attached **only to the SecurityFilterChain dedicated to the HMAC API**, such as `/integrations/**`. If the same filter applies across multiple chains, request selection conditions must be added so it does not interfere with login endpoints or non-HMAC APIs. The filter class should also not be registered a second time at the servlet container level.
 
-**Lưu ý body:** nếu parser đọc body để tạo canonical bytes, request đến controller vẫn phải có thể đọc được body, thường thông qua một wrapper cache bytes có giới hạn kích thước. Tránh dựng canonical request từ body đã bị biến đổi bởi serializer, gateway hoặc content decoding mà hai bên chưa thống nhất.
+**Body note:** if the parser reads the body to construct canonical bytes, the request reaching the controller must still be readable, typically via a size-bounded byte-caching wrapper. Avoid constructing the canonical request from a body already transformed by a serializer, gateway, or content decoding unless both sides agreed on it.
 
-## 8. Cấu hình quyền sau khi xác thực
+## 8. Configuring Authorization After Authentication
 
-Ví dụ chain chỉ bảo vệ API `/integrations/**`, không duy trì HTTP session và yêu cầu authorities khác nhau cho GET và POST:
+Example chain protecting only `/integrations/**`, maintaining no HTTP session, and requiring different authorities for GET and POST:
 
 ```java
 @Bean
@@ -362,106 +362,106 @@ SecurityFilterChain hmacSecurityChain(
 }
 ```
 
-Cấu hình `csrf.disable()` ở đây chỉ là lựa chọn có điều kiện cho API máy gọi máy không dùng cookie session để xác thực. Các ứng dụng web dựa trên cookie cần đánh giá CSRF riêng. Nếu còn endpoint khác ngoài `/integrations/**`, chúng phải có chain phù hợp. Đối với ứng dụng có nhiều SecurityFilterChain, cần quản lý thứ tự/độ bao phủ matcher.
+The `csrf.disable()` configuration here is only a conditional choice for a machine-to-machine API that does not use session cookies for authentication. Cookie-based web applications require separate CSRF evaluation. If there are other endpoints outside `/integrations/**`, they must have appropriate chains. For applications with multiple SecurityFilterChains, matcher ordering and coverage must be managed.
 
-**Ví dụ ủy quyền:**
+**Authorization examples:**
 
-| Client HMAC | Policy server | Request | Kết quả |
+| HMAC Client | Server Policy | Request | Result |
 | --- | --- | --- | --- |
-| `report-reader` | `ORDER_READ` | GET đơn hàng thuộc tenant được cấp | Qua bước kiểm tra authority |
-| `report-reader` | `ORDER_READ` | POST tạo đơn hàng | `403 Forbidden` |
-| `order-writer` | `ORDER_READ`, `ORDER_CREATE` | POST tạo đơn hàng đúng tenant | Qua bước kiểm tra authority |
-| `order-writer` | `ORDER_READ`, `ORDER_CREATE` | DELETE đơn hàng | Bị `denyAll` từ chối |
-| Bất kỳ client nào | Bất kỳ | HMAC sai hoặc nonce đã dùng | `401 Unauthorized` |
+| `report-reader` | `ORDER_READ` | GET order belonging to granted tenant | Passes authority check |
+| `report-reader` | `ORDER_READ` | POST create order | `403 Forbidden` |
+| `order-writer` | `ORDER_READ`, `ORDER_CREATE` | POST create order for correct tenant | Passes authority check |
+| `order-writer` | `ORDER_READ`, `ORDER_CREATE` | DELETE order | Rejected by `denyAll` |
+| Any client | Any | Invalid HMAC or reused nonce | `401 Unauthorized` |
 
-Quyền `ORDER_READ` không đồng nghĩa đọc mọi tenant. Service/repository còn phải giới hạn tài nguyên theo `tenantId` lấy từ `HmacPrincipal` **đã xác minh**, và có thể cần kiểm tra ownership hoặc thuộc tính tài nguyên. `Authentication` chứng minh kết quả xác thực; `GrantedAuthority` là dữ liệu phục vụ quyết định phân quyền.
+The `ORDER_READ` authority does not mean reading every tenant. The service/repository must still scope resources by `tenantId` obtained from the **verified** `HmacPrincipal`, and may also need to check ownership or resource attributes. `Authentication` proves the authentication outcome; `GrantedAuthority` provides data for authorization decisions.
 
-## 9. Các bẫy thiết kế khi tạo token
+## 9. Design Pitfalls When Creating Tokens
 
-### 9.1. Bật cờ authenticated quá sớm
+### 9.1. Setting the Authenticated Flag Too Early
 
-**Sai:**
+**Incorrect:**
 
 ```java
-// NGUY HIEM: keyId client khai chưa chứng minh danh tính.
+// DANGEROUS: client-declared keyId does not prove identity.
 Authentication token = UsernamePasswordAuthenticationToken.authenticated(
         request.getHeader("X-Key-Id"), null,
         List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
 SecurityContextHolder.getContext().setAuthentication(token);
 ```
 
-Trong cách làm trên, mọi client tự gửi một `keyId` đều có thể được coi là đã xác thực và được cấp quyền quản trị. Chỉ provider/verifier được tạo kết quả đã xác thực sau kiểm tra đầy đủ.
+In this approach, any client sending a `keyId` could be treated as authenticated and granted administrative privileges. Only the provider/verifier may create an authenticated result after complete verification.
 
-### 9.2. Tin authority trong header
+### 9.2. Trusting Authorities in Headers
 
-Header `X-Role: ADMIN`, `X-Tenant: tenant-b` hoặc body `"permissions": ["ORDER_CREATE"]` không trực tiếp quyết định quyền trong token, ngay cả khi dữ liệu đó được ký bằng HMAC. Chữ ký xác minh quyền sở hữu key và tính toàn vẹn phần đã ký; server vẫn phải kiểm tra client có **quyền được yêu cầu** và truy cập **tenant được cấp phép** hay không.
+A header such as `X-Role: ADMIN`, `X-Tenant: tenant-b`, or body `"permissions": ["ORDER_CREATE"]` does not directly grant permissions in the token, even if that data is HMAC-signed. The signature proves possession of the key and integrity of the signed portion; the server must still verify whether the client holds the **required permission** and is accessing an **authorized tenant**.
 
-### 9.3. Chưa xử lý replay và clock skew
+### 9.3. Failing to Handle Replay and Clock Skew
 
-Signature của request cũ vẫn có thể hợp lệ nếu secret chưa đổi. Verifier cần giới hạn thời gian dựa trên timestamp đã ký, đồng thời ghi nhận nonce dùng một lần với thao tác nguyên tử trên kho chia sẻ nếu có nhiều instance. Key để chống trùng nonce thường ràng buộc tối thiểu với danh tính/key và phạm vi hợp đồng; TTL phải bao phủ khoảng thời gian chấp nhận request. Không chỉ dựa trên cache nội bộ từng máy trong hệ thống nhiều node.
+The signature of an old request remains valid as long as the secret has not changed. The verifier must enforce a time window based on the signed timestamp and record single-use nonces atomically in a shared store when multiple instances exist. The replay-prevention key is typically scoped at minimum to the identity/key and contract scope, with a TTL covering the request acceptance window. Do not rely solely on per-machine local cache in a multi-node system.
 
-### 9.4. Không nhất quán qua proxy/gateway
+### 9.4. Inconsistency Across Proxy/Gateway
 
-Nếu client ký `/api/v1/orders?a=1&b=2` nhưng gateway đổi path, query order, Host hoặc một signed header trước khi backend kiểm tra, hai phía có thể dựng canonical bytes khác nhau. Hợp đồng cần chỉ rõ request-target nào được ký, header nào được proxy phép sửa và đâu là trust boundary của forwarded headers. Không tin trực tiếp `X-Forwarded-*` từ Internet nếu gateway chưa làm sạch và thiết lập lại những header đó.
+If the client signs `/api/v1/orders?a=1&b=2` but the gateway alters the path, query order, Host, or a signed header before the backend verifies it, the two sides may build different canonical bytes. The contract must specify which request-target is signed, which headers the proxy is allowed to modify, and where the trust boundary lies for forwarded headers. Do not directly trust `X-Forwarded-*` from the Internet unless the gateway strips and re-establishes those headers.
 
-### 9.5. Rotation và thu hồi key
+### 9.5. Key Rotation and Revocation
 
-`keyId` giúp verifier tìm đúng key version trong registry. Trong thời gian rotation có thể tồn tại nhiều key còn hiệu lực, nhưng mỗi key phải ánh xạ tới danh tính/chính sách được phép. Việc thu hồi key hoặc client cần có hiệu lực trong các thành phần xác thực; cache policy và cache key phải có TTL hoặc cơ chế invalidation phù hợp. Không tự gán quyền mới cho client chỉ vì client đổi sang key mới.
+`keyId` helps the verifier locate the right key version in the registry. During rotation, multiple keys may be valid concurrently, but each key must map to its authorized identity/policy. Key or client revocation must take effect across authentication components; policy and key caches must have appropriate TTLs or invalidation mechanisms. Do not automatically grant new permissions to a client simply because the client rotated to a new key.
 
-### 9.6. Xử lý lỗi và trạng thái HTTP
+### 9.6. Error Handling and HTTP Status Codes
 
-Đối với API chỉ nhận HMAC, request thiếu signature, sai chữ ký, timestamp quá hạn hay nonce bị dùng lại thường trả `401` qua `AuthenticationEntryPoint`; request đã xác thực nhưng thiếu quyền thường trả `403` qua cơ chế authorization. Nên giữ thông báo cho client đủ chung để tránh lộ secret, key tồn tại hay nội dung chính sách. Nếu chính sách che giấu tài nguyên tenant khác, service có thể trả `404` khi không tìm thấy tài nguyên trong phạm vi tenant.
+For an HMAC-only API, requests with missing signatures, bad signatures, expired timestamps, or reused nonces typically return `401` via `AuthenticationEntryPoint`; authenticated requests lacking permissions typically return `403` via authorization handling. Keep client-facing messages generic enough to avoid revealing secrets, key existence, or policy details. If the policy hides cross-tenant resources, the service may return `404` when a resource is not found within the tenant scope.
 
-### 9.7. Không giữ hoặc ghi lộ credentials
+### 9.7. Avoiding Credential Retention or Leakage
 
-Token chưa xác thực có thể chứa signature và canonical bytes; đừng lưu nó vào session, log nguyên token hoặc đưa dữ liệu đó vào exception. Tránh lưu shared secret vào `principal`, `credentials` hay `details`. Khi cần quan sát hệ thống, chỉ log mã yêu cầu, `clientId` đã xác minh, lý do lỗi đã chuẩn hóa và kết quả quyết định truy cập.
+An unauthenticated token may contain the signature and canonical bytes; do not store it in a session, log the raw token, or embed that data in exceptions. Avoid storing the shared secret in `principal`, `credentials`, or `details`. For observability, log only the request correlation ID, verified `clientId`, normalized error reason, and access decision outcome.
 
-## 10. Bài thực hành
+## 10. Hands-on Exercise
 
-Thiết kế `POST /integrations/orders` và `GET /integrations/orders/{id}` cho hai client:
+Design `POST /integrations/orders` and `GET /integrations/orders/{id}` for two clients:
 
-- `partner-reporting` thuộc `tenant-a`, được cấp `ORDER_READ`.
-- `partner-fulfillment` thuộc `tenant-b`, được cấp `ORDER_READ` và `ORDER_CREATE`.
+- `partner-reporting` belonging to `tenant-a`, granted `ORDER_READ`.
+- `partner-fulfillment` belonging to `tenant-b`, granted `ORDER_READ` and `ORDER_CREATE`.
 
-Yêu cầu triển khai:
+Implementation requirements:
 
-1. Định nghĩa `SignedRequest` chứa evidence HMAC theo hợp đồng ký; chỉ số `keyId`, timestamp, nonce và signature từ request ban đầu là dữ liệu chưa được tin cậy.
-2. Cài `HmacAuthenticationToken` có hai factory: token request `authenticated=false` và token kết quả `authenticated=true` với `HmacPrincipal`.
-3. Tạo `AuthenticationProvider` gọi verifier và policy store. Đảm bảo mọi đường thất bại đều ném lỗi xác thực thay vì cấp authority mặc định.
-4. Viết `OncePerRequestFilter` parse request, gọi `AuthenticationManager`, đưa token kết quả vào `SecurityContext`, xóa context sau request.
-5. Cấu hình `hasAuthority` và truy vấn repository theo tenant từ principal. Thêm kiểm thử cho những tình huống dưới đây.
+1. Define `SignedRequest` containing HMAC evidence per the signing contract; the initial `keyId`, timestamp, nonce, and signature from the request are untrusted data.
+2. Implement `HmacAuthenticationToken` with two factories: an `authenticated=false` request token and an `authenticated=true` result token carrying `HmacPrincipal`.
+3. Create an `AuthenticationProvider` that calls the verifier and policy store. Ensure every failure path throws an authentication error rather than assigning default authorities.
+4. Write a `OncePerRequestFilter` that parses the request, invokes `AuthenticationManager`, places the result token into `SecurityContext`, and clears the context after the request.
+5. Configure `hasAuthority` and scope repository queries by the tenant from the principal. Add tests for the scenarios below.
 
-| Ca thử | Token và phản hồi mong đợi |
+| Test Case | Expected Token and Response |
 | --- | --- |
-| `partner-reporting` ký đúng GET thuộc `tenant-a` | Token xác thực có `ORDER_READ`; truy cập được nếu tài nguyên tồn tại |
-| `partner-reporting` ký đúng POST | Token có `ORDER_READ` nhưng bị `403` do thiếu `ORDER_CREATE` |
-| `partner-fulfillment` ký đúng POST đúng tenant | Token có `ORDER_CREATE`; tới nghiệp vụ |
-| Header thiếu signature, chữ ký sai hoặc key bị thu hồi | Không tạo token xác thực; `401` |
-| Gửi lại timestamp/nonce đã sử dụng | `401`, không có side effect lần hai |
-| `tenant-a` cố truy cập đơn hàng `tenant-b` | Không thấy hoặc không được phép, không lộ dữ liệu |
-| Thêm `X-Role: ADMIN` vào request có chữ ký hợp lệ | Authorities vẫn chỉ theo policy server |
-| Key rotation với key cũ còn hiệu lực | Được xác thực theo policy của client trong thời gian overlap |
-| Key cũ bị thu hồi | Request bằng key cũ bị `401` |
-| Gateway thay đổi path/header thuộc phạm vi ký | Verifier phát hiện không khớp hoặc hợp đồng canonicalization quy định xử lý rõ |
+| `partner-reporting` properly signs GET in `tenant-a` | Authenticated token with `ORDER_READ`; access succeeds if resource exists |
+| `partner-reporting` properly signs POST | Token has `ORDER_READ` but gets `403` due to missing `ORDER_CREATE` |
+| `partner-fulfillment` properly signs POST in right tenant | Token has `ORDER_CREATE`; reaches business logic |
+| Header missing signature, wrong signature, or revoked key | No authenticated token created; `401` |
+| Replaying previously used timestamp/nonce | `401`, no second side effect |
+| `tenant-a` attempts to access `tenant-b` order | Not visible or forbidden, no data leaked |
+| Adding `X-Role: ADMIN` to validly signed request | Authorities still follow server policy only |
+| Key rotation while old key is still valid | Authenticated under client policy during overlap window |
+| Old key revoked | Request using old key gets `401` |
+| Gateway modifies path/header within signed scope | Verifier detects mismatch or canonicalization contract defines explicit handling |
 
-Khi kiểm thử filter nên khẳng định thêm: `AuthenticationManager` nhận **token chưa xác thực**; provider trả **token đã xác thực**; request lỗi **không tới controller**; `SecurityContext` được dọn sau request; không có double filter registration; xử lý body vẫn đọc được ở controller.
+When testing the filter, also verify: `AuthenticationManager` receives an **unauthenticated token**; the provider returns an **authenticated token**; failed requests **do not reach the controller**; `SecurityContext` is cleared after the request; there is no double filter registration; and the body remains readable in the controller.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**1. Tại sao cần hai trạng thái token?** Trước khi xác minh, token chỉ là yêu cầu chứa dữ liệu do client cung cấp. Sau xác minh, token mới mang principal và authorities đáng tin cậy để hệ thống quyết định truy cập.
+**1. Why are two token states needed?** Before verification, the token is merely a request carrying client-supplied data. After verification, the token carries a trusted principal and authorities for the system to make access decisions.
 
-**2. Filter có thể tự gọi `HmacAuthenticationToken.authenticated(...)` ngay sau khi đọc header không?** Không. Đọc header chưa chứng minh chữ ký, tính toàn vẹn payload, timestamp, nonce hay tình trạng key. Provider/verifier phải xác minh các điều kiện ấy trước.
+**2. Can the filter call `HmacAuthenticationToken.authenticated(...)` immediately after reading headers?** No. Reading headers does not prove the signature, payload integrity, timestamp, nonce, or key status. The provider/verifier must verify those conditions first.
 
-**3. `getCredentials()` sau xác thực nên chứa gì?** Thông thường là `null` đối với token kết quả HMAC; dữ liệu ký không cần tồn tại trong `SecurityContext` của nghiệp vụ.
+**3. What should `getCredentials()` contain after authentication?** Typically `null` for an HMAC result token; signing data does not need to remain in the business layer's `SecurityContext`.
 
-**4. `AuthenticationManager` có tự tính HMAC không?** Không. Nó điều phối tới một `AuthenticationProvider` phù hợp; provider sử dụng verifier do ứng dụng cài đặt cho hợp đồng HMAC.
+**4. Does `AuthenticationManager` compute the HMAC itself?** No. It dispatches to a suitable `AuthenticationProvider`; the provider uses the verifier implemented by the application for the HMAC contract.
 
-**5. Vì sao không gán `ROLE_ADMIN` cho mọi HMAC client hợp lệ?** Xác thực chỉ chứng minh danh tính và tính toàn vẹn request trong phạm vi ký. Quyền phải lấy từ chính sách cấp cho client đã xác minh.
+**5. Why not assign `ROLE_ADMIN` to every valid HMAC client?** Authentication only proves identity and request integrity within the signed scope. Permissions must come from the policy granted to the verified client.
 
-**6. Dùng `isAuthenticated()` để thay thế `hasAuthority()` được không?** Không. `isAuthenticated()` xác nhận trạng thái đăng nhập/xác thực, còn `hasAuthority()` kiểm tra quyền thực hiện thao tác.
+**6. Can `isAuthenticated()` replace `hasAuthority()`?** No. `isAuthenticated()` confirms authenticated status, whereas `hasAuthority()` checks permission to perform an operation.
 
-**7. Nếu nhiều server xử lý request HMAC, nonce được lưu ở đâu?** Trong kho có khả năng ghi nhận duy nhất một cách nguyên tử giữa các instance (hoặc cơ chế chống replay tương đương), với TTL và phạm vi khóa phù hợp.
+**7. If multiple servers process HMAC requests, where are nonces stored?** In a store capable of atomic unique recording across instances (or an equivalent anti-replay mechanism), with an appropriate TTL and key scope.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Tạo authentication token cho custom HMAC filter là thiết kế **hai đối tượng ở hai giai đoạn tin cậy**: token đầu vào chứa dữ liệu để xác minh và chưa được xác thực; token kết quả chỉ được tạo sau khi verifier kiểm tra signature/canonical request/timestamp/nonce/key và server tra chính sách client/tenant. `AuthenticationProvider` thực hiện chuyển đổi này; filter đặt kết quả vào `SecurityContextHolder` để Spring Security và lớp nghiệp vụ sử dụng authorities kiểm tra quyền. Cách thiết kế ấy tách xác thực HMAC khỏi phân quyền, hỗ trợ key rotation, chống replay và giới hạn truy cập theo tenant.
+Creating an authentication token for a custom HMAC filter is a design with **two objects at two trust stages**: an input token holding verification data that is unauthenticated, and a result token created only after the verifier checks signature/canonical request/timestamp/nonce/key and the server looks up the client/tenant policy. `AuthenticationProvider` performs this transition; the filter places the result into `SecurityContextHolder` so Spring Security and the business layer can use authorities for authorization checks. This design separates HMAC authentication from authorization, supports key rotation, prevents replay attacks, and enforces tenant isolation.

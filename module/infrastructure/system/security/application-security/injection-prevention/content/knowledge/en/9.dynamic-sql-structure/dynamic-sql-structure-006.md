@@ -1,10 +1,10 @@
-# Dynamic WHERE: xây dựng điều kiện SQL động mà không tạo SQL injection
+# Dynamic WHERE: Building Dynamic SQL Conditions Without Creating SQL Injection
 
-## 1. Dynamic WHERE là gì?
+## 1. What Is Dynamic `WHERE`?
 
-**Dynamic WHERE** là kỹ thuật xây dựng phần điều kiện lọc `WHERE` của câu SQL dựa trên những tiêu chí người dùng hoặc nghiệp vụ thực sự yêu cầu. Ví dụ, một API tìm đơn hàng có thể cho phép lọc theo trạng thái, khoảng giá, ngày tạo, email khách hàng và danh sách mã đơn. Nếu người dùng không truyền một tiêu chí tùy chọn, ứng dụng có thể không thêm điều kiện tương ứng.
+**Dynamic `WHERE`** is the technique of constructing the `WHERE` filtering clause of a SQL statement based on criteria a user or business flow actually requests. For example, an order search API might allow filtering by status, price range, creation date, customer email, and a list of order IDs. If the user omits an optional criterion, the application may omit the corresponding condition.
 
-Một yêu cầu tìm kiếm minh họa:
+An illustrative search request:
 
 ~~~json
 {
@@ -15,7 +15,7 @@ Một yêu cầu tìm kiếm minh họa:
 }
 ~~~
 
-Ứng dụng có thể cần một truy vấn tương đương:
+The application may need an equivalent query:
 
 ~~~sql
 SELECT id, status, total_minor, created_on
@@ -33,65 +33,65 @@ ORDER BY created_on DESC, id DESC
 LIMIT ?;
 ~~~
 
-Ở ví dụ này, **cấu trúc SQL do server quyết định**, còn các giá trị do người dùng gửi được truyền qua **parameter binding**. Mọi điều kiện lọc tùy chọn được chọn từ các nhánh đã lập trình, không nhận một chuỗi SQL tùy ý từ client.
+In this example, **SQL structure is decided by the server**, while user-supplied values pass through **parameter binding**. Every optional filter condition is chosen from programmed branches, never accepting an arbitrary SQL string from the client.
 
-Ngược lại, nếu backend cho phép client gửi `where_clause` hoặc tự ghép các field vào `WHERE` bằng f-string, giá trị không tin cậy có cơ hội biến thành cú pháp SQL. Đây là một nguồn **SQL injection** phổ biến, đặc biệt ở màn hình tìm kiếm, báo cáo tùy biến, bộ lọc bảng dữ liệu và dịch vụ xuất file.
+Conversely, if the backend allows clients to send a `where_clause` or builds `WHERE` fields using f-strings, untrusted values gain a chance to become SQL syntax. This is a common source of **SQL injection**, particularly in search screens, custom reports, data-table filters, and export services.
 
-Bài **Dynamic WHERE** thuộc chương **SQL cấu trúc động** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module nghiên cứu injection khi dữ liệu không tin cậy bị diễn giải như lệnh/truy vấn/cú pháp; các nguyên tắc ở đây cũng liên quan đến NoSQL, OS command, LDAP/XPath, template, XSS và prompt injection, nhưng trọng tâm là **điều kiện SQL động an toàn**.
+The **Dynamic WHERE** lesson belongs to the **Dynamic SQL Structure** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module investigates injection when untrusted data is interpreted as commands/queries/syntax; the principles here also relate to NoSQL, OS command, LDAP/XPath, template, XSS, and prompt injection, with the primary focus on **safe dynamic SQL conditions**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cấu trúc điều kiện động** với **giá trị tham số động**.
-2. Xây bộ lọc tùy chọn có schema, allowlist và parameter binding.
-3. Xử lý đúng `AND`/`OR`, `IN`, `LIKE`, `NULL`, khoảng giá/ngày và nhóm điều kiện.
-4. Đảm bảo ràng buộc **tenant/authorization** không bị nới lỏng bởi bộ lọc tùy chọn.
-5. Chọn query builder/ORM phù hợp và kiểm thử những bất biến bảo mật của truy vấn.
+1. Distinguish **dynamic condition structure** from **dynamic parameter values**.
+2. Build optional filters with schemas, allowlists, and parameter binding.
+3. Properly handle `AND`/`OR`, `IN`, `LIKE`, `NULL`, numeric/date ranges, and condition grouping.
+4. Ensure **tenant/authorization** constraints cannot be weakened by optional filters.
+5. Choose appropriate query builders/ORMs and test security invariants of queries.
 
-## 2. Vấn đề cốt lõi: hai loại “động” khác nhau
+## 2. Core Issue: Two Different Kinds of "Dynamic"
 
-Trong một câu SQL động có ít nhất hai thứ có thể thay đổi:
+In a dynamic SQL statement, at least two aspects can vary:
 
-- **Cấu trúc điều kiện:** có thêm `status = ?` hay không, chọn `>=` hay `<=`, nối bằng `AND` hay `OR`, số placeholder của `IN`, tên cột được dùng.
-- **Giá trị điều kiện:** `"paid"`, `100000`, `"2026-11-01"`, email hoặc ID người dùng.
+- **Condition structure:** whether to add `status = ?`, choosing `>=` vs `<=`, joining with `AND` vs `OR`, the number of placeholders in `IN`, and which column names are used.
+- **Condition values:** `"paid"`, `100000`, `"2026-11-01"`, an email, or a user ID.
 
-Các placeholder của driver thường dành cho **literal values**, không đại diện tùy ý cho keyword, tên cột, operator hay cả đoạn `WHERE`. Vì vậy:
+Driver placeholders are generally intended for **literal values**, not for arbitrarily representing keywords, column names, operators, or entire `WHERE` fragments. Therefore:
 
-> **Chỉ cho phép client chọn trong tập cấu trúc SQL đã được server định nghĩa; mọi dữ liệu dùng trong cấu trúc đó phải được bind như giá trị.**
+> **Allow clients to select only within a set of server-defined SQL structures; all data used inside those structures must be bound as values.**
 
 ~~~mermaid
 flowchart TD
     A["HTTP / webhook / report filters"] --> B["Parse + strict schema validation"]
-    B --> C["Quyết định nhánh predicate<br/>server-controlled"]
-    B --> D["Giá trị đã validate<br/>bound parameters"]
-    E["Phạm vi bắt buộc:<br/>tenant, ACL, deleted flag"] --> F["Query builder"]
+    B --> C["Choose predicate branches<br/>server-controlled"]
+    B --> D["Validated values<br/>bound parameters"]
+    E["Mandatory scope:<br/>tenant, ACL, deleted flag"] --> F["Query builder"]
     C --> F
     D --> F
-    F --> G["SQL text có placeholder<br/>+ params theo thứ tự"]
+    F --> G["SQL text with placeholders<br/>+ ordered params"]
     G --> H["Driver / database"]
-    H --> I["Các record trong phạm vi cho phép"]
+    H --> I["Records within allowed scope"]
 ~~~
 
-Ví dụ bảng so sánh:
+Comparison table:
 
-| Thành phần | Có thể đến thẳng từ input không? | Cách xử lý an toàn |
+| Component | Can it come directly from input? | Safe Handling |
 | --- | --- | --- |
-| `status` = `"paid"` | Giá trị `"paid"` có thể đến từ client | Validate enum, bind value |
-| Điều kiện `status = ?` | Không để client gửi nguyên văn | Thêm literal/AST do server định nghĩa |
-| Cột `created_on` | Không dùng chuỗi raw từ client | Chọn từ mapping allowlist |
-| Toán tử `>=`, `<=` | Không để client gửi tùy ý | Chọn một trong các nhánh được hỗ trợ |
-| Giá trị ngày hoặc số tiền | Có thể đến từ client | Validate kiểu, miền và bind |
-| `tenant_id` của phiên đã xác thực | Không lấy quyền từ giá trị client tự khai | Lấy từ authenticated server context |
-| `AND`/`OR` và dấu ngoặc | Không nối tự do từ query parameter | Ghép AST/predicate cố định, bao nhóm |
-| `ORDER BY` và `LIMIT` | Cấu trúc do server quản lý | Cột/hướng allowlist, limit hợp lệ và bind nếu driver hỗ trợ |
+| `status` = `"paid"` | Value `"paid"` can come from client | Validate enum, bind value |
+| Condition `status = ?` | Do not accept verbatim from client | Emit server-defined literal/AST |
+| Column `created_on` | Never use raw string from client | Choose from allowlist mapping |
+| Operators `>=`, `<=` | Never accept arbitrary input from client | Select one of the supported branches |
+| Date or amount values | Can come from client | Validate type, domain, and bind |
+| Authenticated session's `tenant_id` | Never derive permission from client-declared value | Read from authenticated server context |
+| `AND`/`OR` and parentheses | Never concatenate freely from query parameters | Assemble fixed AST/predicates, wrap groups |
+| `ORDER BY` and `LIMIT` | Server-managed structure | Allowlist column/direction, valid limit and bind if driver supports it |
 
-Một bộ lọc SQL an toàn không phụ thuộc vào việc người dùng **không biết** cú pháp SQL. Nó hoạt động ngay cả khi người dùng nhập ký tự trông như SQL, vì giá trị đó không thể chi phối cấu trúc truy vấn.
+A safe SQL filter does not rely on users **not knowing** SQL syntax. It holds even when users enter characters that look like SQL, because those values cannot steer query structure.
 
-## 3. Anti-pattern: ghép thẳng điều kiện từ request
+## 3. Anti-Pattern: Concatenating Conditions Straight From Requests
 
-### 3.1. Nối chuỗi SQL bằng f-string
+### 3.1. String Concatenation via f-strings
 
 ~~~python
-# Không an toàn: ví dụ chỉ để nhận diện lỗi.
+# Unsafe: example solely to recognize the flaw.
 def search_orders_bad(conn, raw_filters):
     sql = "SELECT id FROM orders WHERE 1 = 1"
     if "status" in raw_filters:
@@ -101,11 +101,11 @@ def search_orders_bad(conn, raw_filters):
     return conn.execute(sql).fetchall()
 ~~~
 
-`raw_filters` đến từ JSON request. Nối chuỗi biến nội dung gửi đến thành một phần câu SQL; nó có thể gây lỗi cú pháp hoặc làm thay đổi điều kiện. Việc `status` là một chuỗi trông hợp lệ không thay đổi nguyên nhân gốc. `WHERE 1 = 1` cũng **không phải biện pháp phòng vệ**; đây chỉ là một mẹo lắp điều kiện cho tiện.
+`raw_filters` comes from a JSON request. Concatenating strings turns submitted content into part of the SQL statement; it can trigger syntax errors or alter conditions. Even if `status` looks like a benign string, the root flaw remains. `WHERE 1 = 1` is **not a security control** either; it is just a convenience trick for appending conditions.
 
-Thêm denylist như chặn `'`, `--` hay `OR` không giải quyết vấn đề. Nó có thể chặn dữ liệu hợp lệ trong khi vẫn không bảo đảm ranh giới dữ liệu/cú pháp ở mọi SQL dialect.
+Adding denylists that block `'`, `--`, or `OR` does not solve the issue. They can reject legitimate data while failing to enforce data/syntax boundaries across every SQL dialect.
 
-### 3.2. Nhận nguyên `WHERE` từ client
+### 3.2. Accepting a Raw `WHERE` Clause From the Client
 
 ~~~json
 {
@@ -113,91 +113,91 @@ Thêm denylist như chặn `'`, `--` hay `OR` không giải quyết vấn đề.
 }
 ~~~
 
-Nếu backend thực hiện:
+If the backend executes:
 
 ~~~python
-# Không an toàn: người gửi quyết định expression SQL.
+# Unsafe: sender decides the SQL expression.
 query = "SELECT * FROM orders WHERE " + request_data["where"]
 ~~~
 
-thì ứng dụng đã trao cho client quyền soạn một phần SQL. Parameter binding ở nơi khác không giúp nếu nguyên expression này vẫn được ghép thẳng vào câu lệnh. Một DSL truy vấn do sản phẩm thiết kế có thể an toàn **nếu được parse thành cấu trúc hạn chế và compile có kiểm soát**, nhưng không được đối xử nó như SQL raw.
+then the application has handed the client control to author part of the SQL. Parameter binding elsewhere does not help if this raw expression is concatenated directly into the command. A product-designed query DSL can be safe **if parsed into a restricted structure and compiled under strict control**, but must never be treated as raw SQL.
 
-### 3.3. Trộn điều kiện bắt buộc với điều kiện tự chọn
+### 3.3. Mixing Mandatory Scope With Optional Conditions
 
-Một lỗi khác không cần cú pháp injection vẫn làm lộ dữ liệu:
+Another flaw leaks data without needing injection syntax:
 
 ~~~sql
--- Sai ngữ nghĩa phạm vi khi OR không được nhóm đúng.
+-- Wrong scope semantics when OR is not grouped properly.
 SELECT id FROM orders
 WHERE tenant_id = ? AND status = ?
    OR customer_email = ?;
 ~~~
 
-Trong SQL, `AND` thường có độ ưu tiên cao hơn `OR`. Câu trên tương đương:
+In SQL, `AND` usually has higher precedence than `OR`. The query above equals:
 
 ~~~sql
 WHERE (tenant_id = ? AND status = ?)
    OR customer_email = ?;
 ~~~
 
-Nhánh `customer_email = ?` không chịu điều kiện `tenant_id`. Nếu truy vấn trả về bản ghi của tenant khác, đó là lỗi **điều kiện logic/authorization**, ngay cả khi mọi value đã parameterize.
+The `customer_email = ?` branch is not constrained by `tenant_id`. If the query returns rows from another tenant, that is a **logic/authorization condition flaw**, even though every value is parameterized.
 
-Cách nhóm đúng khi nghiệp vụ yêu cầu lọc trong cùng tenant:
+Correct grouping when business logic requires filtering within the same tenant:
 
 ~~~sql
 WHERE tenant_id = ?
   AND (status = ? OR customer_email = ?);
 ~~~
 
-Đây là lý do query builder cần quản lý **cây biểu thức (AST)** hoặc dấu ngoặc rõ ràng, không chỉ nối một danh sách chuỗi bất kỳ.
+This is why query builders should manage an **expression tree (AST)** or explicit parentheses rather than concatenating an arbitrary list of strings.
 
-## 4. Quy trình xây Dynamic WHERE an toàn
+## 4. Workflow for Building Safe Dynamic `WHERE`
 
-Một thiết kế có thể chia thành sáu bước:
+A design can be broken into six steps:
 
-1. **Chốt API filter contract.** Liệt kê trường được phép: `status`, `min_total_minor`, `created_from`, `q`, `ids`... Quy định kiểu, miền, số lượng và hành vi khi trường thiếu/null/rỗng.
-2. **Parse và validate nghiêm ngặt.** Trường bất ngờ bị từ chối hoặc được bỏ qua có chủ đích. Không dùng object raw làm SQL fragment; không tự động ép object thành chuỗi.
-3. **Đưa các predicate bảo vệ vào nền tảng.** Điều kiện tenant, visibility, soft-delete và các quy tắc quyền phải được cưỡng chế độc lập với filter tùy chọn.
-4. **Thêm predicate từ các nhánh cố định.** Chọn literal SQL hoặc AST do code server định nghĩa; không nhận operator, identifier hoặc expression SQL raw.
-5. **Bind mọi literal value.** Mỗi placeholder có đúng một tham số và kiểu thích hợp; hạn chế `IN` dài, ký tự wildcard của `LIKE`, khoảng giá/ngày và cardinality.
-6. **Kiểm thử và giám sát.** Quan sát query shape, số lượng params, phạm vi tenant, kết quả DB và độ tốn tài nguyên, không chỉ HTTP status.
+1. **Lock down the API filter contract.** List allowed fields: `status`, `min_total_minor`, `created_from`, `q`, `ids`, etc. Specify types, domains, counts, and missing/null/empty behavior.
+2. **Parse and validate strictly.** Unexpected fields are rejected or intentionally ignored. Never use raw objects as SQL fragments; never silently coerce objects into strings.
+3. **Establish mandatory protective predicates first.** Tenant, visibility, soft-delete, and authorization rules must be enforced independently of optional filters.
+4. **Add predicates from fixed branches.** Pick server-defined SQL literals or AST nodes; never accept raw SQL operators, identifiers, or expressions.
+5. **Bind all literal values.** Every placeholder gets exactly one parameter of the proper type; bound long `IN` lists, `LIKE` wildcards, date/price ranges, and cardinality.
+6. **Test and monitor.** Inspect query shapes, parameter counts, tenant scope, DB results, and resource usage, not just HTTP status codes.
 
-Có thể minh họa sự phân tách:
+The separation can be illustrated as:
 
 ~~~text
 Request: {"status":"paid", "min_total_minor":100000}
 
-Server chọn các predicate:
+Server chooses predicates:
     tenant_id = ?
     is_deleted = 0
     status = ?
     total_minor >= ?
 
-Server tạo params:
+Server builds params:
     [trusted_tenant_id, "paid", 100000]
 
-Driver nhận SQL và params riêng biệt.
+Driver receives SQL and params separately.
 ~~~
 
-Điều kiện `is_deleted = 0` là literal server quyết định; không buộc mọi hằng số phải bind nếu nó hoàn toàn do server kiểm soát. Với giá trị đến từ input, dùng tham số là cơ chế mặc định nên chọn.
+The `is_deleted = 0` condition is a server-decided literal; not every constant must be bound if it is completely server-controlled. For input-derived values, parameter binding is the default choice.
 
-## 5. Ví dụ Python/sqlite3: bộ lọc tùy chọn có kiểm soát
+## 5. Python/`sqlite3` Example: Controlled Optional Filters
 
-Giả định bảng `orders` trong ứng dụng có các cột:
+Assume an `orders` table in the application has these columns:
 
-| Cột | Vai trò |
+| Column | Role |
 | --- | --- |
-| `id` | Khóa nguyên nội bộ |
-| `tenant_id` | Phạm vi tổ chức sở hữu đơn |
-| `is_deleted` | Cờ soft-delete (0/1) |
+| `id` | Internal integer key |
+| `tenant_id` | Owning organization scope |
+| `is_deleted` | Soft-delete flag (0/1) |
 | `status` | Enum `pending` / `paid` / `cancelled` |
-| `total_minor` | Giá trị tiền ở đơn vị nhỏ nhất |
-| `created_on` | Chuỗi ngày chuẩn `YYYY-MM-DD` trong ví dụ |
-| `customer_name`, `customer_email` | Text tìm kiếm |
+| `total_minor` | Monetary value in minor units |
+| `created_on` | Standard `YYYY-MM-DD` date string in this example |
+| `customer_name`, `customer_email` | Searchable text |
 
-Yêu cầu nghiệp vụ là cho phép lọc tùy chọn trên các trường kể trên, nhưng **không cho phép client tắt điều kiện tenant/soft-delete**. Đoạn mã này chỉ minh họa SQL theo SQLite và schema có `created_on` đã chuẩn hóa dạng ngày ISO; ở production lưu timestamp/timezone, cần định nghĩa UTC boundary rõ ràng.
+The business requirement allows optional filtering on the fields above while **never letting clients disable tenant/soft-delete conditions**. This snippet illustrates SQLite SQL with `created_on` normalized as an ISO date; in production storing timestamps/timezones, explicit UTC boundaries must be defined.
 
-### 5.1. Định nghĩa validator nhỏ và escape wildcard
+### 5.1. Defining Small Validators and Wildcard Escaping
 
 ~~~python
 from datetime import date
@@ -231,7 +231,7 @@ def require_minor_amount(value, field):
     return value
 
 def escape_sqlite_like_literal(value: str) -> str:
-    # Escaping dành cho LIKE pattern, KHÔNG thay SQL parameterization.
+    # Escaping for LIKE pattern semantics, NOT a replacement for SQL parameterization.
     return (
         value.replace("\\", "\\\\")
              .replace("%", "\\%")
@@ -239,9 +239,9 @@ def escape_sqlite_like_literal(value: str) -> str:
     )
 ~~~
 
-Điểm cần phân biệt: hàm `escape_sqlite_like_literal` chỉ phục vụ ngữ nghĩa tìm **chuỗi literal** trong `LIKE`, không phải “hàm escape chống SQL injection” chung. Nếu muốn tìm kiếm wildcard do người dùng cung cấp, cần hợp đồng khác và giới hạn tài nguyên phù hợp.
+Distinction to keep clear: `escape_sqlite_like_literal` serves only **literal string** matching inside `LIKE`, not a general "anti-SQL-injection escape function". If user-supplied wildcards are desired, a different contract and appropriate resource limits are needed.
 
-### 5.2. Xây SQL structure và params riêng
+### 5.2. Building SQL Structure and Separate Params
 
 ~~~python
 def build_orders_query(filters, trusted_tenant_id):
@@ -253,7 +253,7 @@ def build_orders_query(filters, trusted_tenant_id):
         raise ValueError("Invalid tenant context")
 
     clauses = [
-        "tenant_id = ?",  # Bắt buộc; không nằm trong filters.
+        "tenant_id = ?",  # Mandatory; not part of filters.
         "is_deleted = 0",
     ]
     params = [trusted_tenant_id]
@@ -295,7 +295,7 @@ def build_orders_query(filters, trusted_tenant_id):
 
     if "created_before" in filters:
         end = require_date(filters["created_before"], "created_before")
-        clauses.append("created_on < ?")  # Cận trên độc quyền.
+        clauses.append("created_on < ?")  # Exclusive upper bound.
         params.append(end)
 
     if start is not None and end is not None and start >= end:
@@ -307,7 +307,7 @@ def build_orders_query(filters, trusted_tenant_id):
             raise ValueError("Invalid search text")
         pattern = "%" + escape_sqlite_like_literal(query_text) + "%"
 
-        # Cặp OR được nhóm, không thể nới lỏng phạm vi tenant.
+        # OR pair is grouped, cannot weaken tenant scope.
         clauses.append(
             r"(customer_name LIKE ? ESCAPE '\' "
             r"OR customer_email LIKE ? ESCAPE '\')"
@@ -321,7 +321,7 @@ def build_orders_query(filters, trusted_tenant_id):
         if any(type(i) is not int or i <= 0 for i in ids):
             raise ValueError("Invalid ID")
         if not ids:
-            clauses.append("1 = 0")  # [] phải trả rỗng, không bỏ lọc.
+            clauses.append("1 = 0")  # [] must return empty, not drop the filter.
         else:
             marks = ", ".join("?" for _ in ids)
             clauses.append(f"id IN ({marks})")
@@ -341,7 +341,7 @@ def build_orders_query(filters, trusted_tenant_id):
     return sql, tuple(params)
 ~~~
 
-### 5.3. Gọi database theo giao diện parameter binding
+### 5.3. Calling the Database via Parameter Binding
 
 ~~~python
 def search_orders(connection, user_filters, authenticated_tenant_id):
@@ -363,23 +363,23 @@ results = search_orders(
 )
 ~~~
 
-**Vì sao cách này an toàn hơn?**
+**Why is this approach safer?**
 
-- Danh sách field được phép rõ ràng; client không thể tự gửi `where` hay `tenant_id` để thay điều kiện bảo vệ.
-- `clauses` chỉ chứa các đoạn cú pháp cố định do server định nghĩa, ngoại trừ **số lượng placeholder** tạo từ độ dài danh sách đã giới hạn; bản thân ID vẫn được bind.
-- Mỗi lần thêm `?` phải thêm một giá trị vào `params` đúng thứ tự.
-- `q` được bind; hai nhánh `OR` bao trong dấu ngoặc để không vô tình vượt `tenant_id = ?`.
-- Phân biệt trường không xuất hiện và trường có giá trị sai: `status: null` bị từ chối chứ không âm thầm bỏ điều kiện.
-- Danh sách `ids: []` có ngữ nghĩa “không khớp ID nào”, không vô tình biến thành “không lọc theo ID”.
-- Số tiền, ngày và limit có loại/miền giá trị giới hạn; không để một query hợp lệ cú pháp thành truy vấn không giới hạn.
+- Allowed fields are explicit; clients cannot supply `where` or `tenant_id` to replace protective conditions.
+- `clauses` holds only server-defined fixed syntax fragments, except for **the count of placeholders** generated from a bounded list length; the IDs themselves remain bound.
+- Every added `?` appends one value to `params` in exact order.
+- `q` is bound; the two `OR` branches are parenthesized so they never bypass `tenant_id = ?`.
+- Distinguishes omitted fields from invalid values: `status: null` is rejected rather than silently dropping the condition.
+- An empty list `ids: []` means "match no IDs", rather than accidentally turning into "do not filter by ID".
+- Amounts, dates, and limits have bounded types/ranges; a syntactically valid query cannot become an unbounded scan.
 
-**Giới hạn của ví dụ:** không triển khai authentication, schema database, index, transaction hay cơ chế kiểm soát quyền phức tạp. Chỉ dùng `tenant_id` từ một ngữ cảnh đã được xác minh; nơi nhiều user có quyền khác nhau trong cùng tenant, còn phải thêm điều kiện ACL thích hợp. Với timestamp thay vì `created_on`, phải chuyển date filter thành các biên thời gian UTC đã chuẩn hóa và bind theo kiểu driver, không áp đặt so sánh text `YYYY-MM-DD` lên timestamp tùy ý. Độ dài `q` ở đây là số code point Python, không phải byte; nếu cần bảo vệ tài nguyên, hãy giới hạn bytes/tài nguyên ở ingress nữa.
+**Limitations of the example:** it does not implement authentication, database schemas, indexes, transactions, or complex authorization. `tenant_id` is used only from a verified context; where different users have different permissions within the same tenant, appropriate ACL conditions must also be added. With timestamps instead of `created_on`, date filters must be converted into normalized UTC time bounds and bound according to driver types, never forcing `YYYY-MM-DD` text comparisons onto arbitrary timestamps. The length of `q` here counts Python code points, not bytes; if resource protection is needed, enforce byte/resource limits at ingress too.
 
-## 6. Quy tắc “phạm vi bắt buộc trước, bộ lọc tùy chọn sau”
+## 6. Rule: "Mandatory Scope First, Optional Filters Second"
 
-Trong hệ thống nhiều tenant hoặc nhiều mức quyền, bộ lọc do client chọn không được nới lỏng các predicate bảo mật.
+In multi-tenant or multi-privilege systems, client-selected filters must never relax security predicates.
 
-Ví dụ tài nguyên có thể cần:
+For example, a resource may require:
 
 ~~~sql
 WHERE tenant_id = ?
@@ -391,86 +391,86 @@ WHERE tenant_id = ?
   AND status = ?;
 ~~~
 
-Ở đây:
+Here:
 
-- `tenant_id` xuất phát từ authenticated context.
-- `is_deleted = 0` là điều kiện hệ thống.
-- Nhóm `owner_user_id = ? OR visibility = 'team'` đại diện một chính sách cho phép đã được ứng dụng xác định.
-- `status = ?` là lựa chọn bổ sung của người dùng, **không thay thế** điều kiện truy cập.
+- `tenant_id` comes from the authenticated context.
+- `is_deleted = 0` is a system condition.
+- The group `owner_user_id = ? OR visibility = 'team'` represents an application-defined authorization policy.
+- `status = ?` is the user's optional filter, **not replacing** access conditions.
 
-Bộ lọc động phải được **giao** (*AND*) với predicate phạm vi bắt buộc, trừ khi nghiệp vụ đã định nghĩa rõ chính sách khác. Đừng để client chọn `OR` ở cấp ngoài của toàn bộ cây truy vấn.
+Dynamic filters must be **intersected** (*AND*) with mandatory scope predicates, unless business requirements explicitly define another policy. Never let clients choose `OR` at the outer level of the entire query tree.
 
-### 6.1. Độ ưu tiên toán tử
+### 6.1. Operator Precedence
 
-Trong SQL thông thường:
+In standard SQL:
 
 ~~~sql
 A AND B OR C
 ~~~
 
-được hiểu tương đương:
+is evaluated as:
 
 ~~~sql
 (A AND B) OR C
 ~~~
 
-chứ không phải:
+rather than:
 
 ~~~sql
 A AND (B OR C)
 ~~~
 
-Vì vậy, nối chuỗi theo cách `"... WHERE tenant_id = ? AND " + user_filter` đặc biệt dễ sai khi `user_filter` có `OR`. **Tốt nhất tạo cấu trúc nhóm rõ ràng** bằng query builder/AST; nếu vẫn tạo SQL text, phải sở hữu toàn bộ dấu ngoặc và operator trong code server.
+Therefore, string concatenation like `"... WHERE tenant_id = ? AND " + user_filter` is especially error-prone when `user_filter` contains `OR`. **It is best to build explicit grouping** via a query builder/AST; if still emitting SQL text, own all parentheses and operators in server code.
 
-### 6.2. Chính sách row-level security
+### 6.2. Row-Level Security Policies
 
-Một số database hỗ trợ **Row-Level Security (RLS)**. Khi được cấu hình đúng, RLS có thể là lớp phòng vệ bổ sung cho phạm vi tenant. Nhưng không được suy luận rằng RLS sẽ tự ngăn mọi SQL injection:
+Some databases support **Row-Level Security (RLS)**. When properly configured, RLS provides an additional defense layer for tenant scope. However, do not conclude that RLS automatically stops all SQL injection:
 
-- RLS phụ thuộc role, policy và cách ứng dụng kết nối database.
-- Những role đặc quyền hoặc cấu hình cụ thể có thể có hành vi khác.
-- SQL injection vẫn có thể gây sửa dữ liệu được phép, lộ thông tin qua truy vấn khác hoặc làm tốn tài nguyên.
+- RLS depends on roles, policies, and how the application connects to the database.
+- Privileged roles or specific configurations may behave differently.
+- SQL injection can still modify authorized data, exfiltrate information via other queries, or exhaust resources.
 
-Vì thế, **parameter binding và server-controlled query structure** vẫn cần thiết dù có RLS. Kiểm thử phải dùng đúng role/connection mode mà ứng dụng chạy trong production.
+Thus, **parameter binding and server-controlled query structure** remain mandatory even with RLS. Tests must run under the exact role/connection mode used by the application in production.
 
-## 7. `IN`, danh sách rỗng và độ dài danh sách
+## 7. `IN`, Empty Lists, and List Length
 
-Bộ lọc danh sách thường có hai kiểu lỗi:
+List filters typically suffer two classes of bugs:
 
-1. Ghép các ID trực tiếp thành chuỗi `IN (...)`.
-2. Khi danh sách rỗng thì bỏ predicate, vô tình mở rộng phạm vi.
+1. Joining IDs directly into an `IN (...)` string.
+2. Dropping the predicate when the list is empty, inadvertently widening scope.
 
-### 7.1. Không ghép raw values
+### 7.1. Never Concatenate Raw Values
 
 ~~~python
-# Không an toàn nếu raw_ids chứa text do client kiểm soát.
+# Unsafe if raw_ids contains client-controlled text.
 sql = "SELECT * FROM orders WHERE id IN (" + ",".join(raw_ids) + ")"
 ~~~
 
-Cách an toàn là tạo số placeholder có giới hạn, bind từng phần tử, hoặc dùng array parameter/TVP nếu database và driver hỗ trợ đúng kiểu. Ví dụ trong mục 5 tạo `?, ?, ...` dựa trên số ID và bind riêng từng giá trị.
+The safe approach is generating a bounded number of placeholders and binding each item, or using array parameters/TVPs if the database and driver support those types cleanly. The example in section 5 generates `?, ?, ...` from the ID count and binds each value separately.
 
-### 7.2. Định nghĩa ngữ nghĩa của empty list
+### 7.2. Defining Empty-List Semantics
 
-| Đầu vào | Một chính sách hợp lý | Lưu ý |
+| Input | Reasonable Policy | Notes |
 | --- | --- | --- |
-| Không có key `ids` | Không thêm bộ lọc ID | Các predicate phạm vi vẫn áp dụng |
-| `ids: []` | Trả 0 bản ghi hoặc thêm `1 = 0` | Không tự động bỏ điều kiện |
-| `ids: [12, 23]` | `id IN (?, ?)` và bind hai số | Validate kiểu và giới hạn độ dài |
-| `ids: null` | Từ chối nếu schema yêu cầu array | Không đoán null nghĩa là “tất cả” |
-| `ids` có hàng chục nghìn phần tử | Từ chối, batch hoặc dùng API chuyên dụng | Xem giới hạn DB và chi phí query |
+| Missing `ids` key | Do not add ID filter | Mandatory scope predicates still apply |
+| `ids: []` | Return 0 rows or add `1 = 0` | Never silently drop the condition |
+| `ids: [12, 23]` | `id IN (?, ?)` with two bound numbers | Validate types and cap length |
+| `ids: null` | Reject if schema expects an array | Never guess null means "all" |
+| `ids` with tens of thousands of items | Reject, batch, or use a dedicated API | Check DB limits and query cost |
 
-PostgreSQL hỗ trợ một số dạng array binding với `ANY`; SQL Server có table-valued parameters trong ngữ cảnh hỗ trợ. Các phương thức đó có ngữ nghĩa khác nhau, đặc biệt với array rỗng, `NULL`, kiểu phần tử và kế hoạch truy vấn. **Đọc tài liệu driver/dialect thực tế** trước khi chuyển sang chiến lược khác.
+PostgreSQL supports forms of array binding with `ANY`; SQL Server offers table-valued parameters in supported contexts. Those mechanisms have distinct semantics, especially regarding empty arrays, `NULL`, element types, and query plans. **Read actual driver/dialect documentation** before switching strategies.
 
-## 8. `LIKE`, `ILIKE` và wildcard: không nhầm với SQL injection
+## 8. `LIKE`, `ILIKE`, and Wildcards: Do Not Confuse With SQL Injection
 
-Một trường tìm kiếm `q` thường có nhu cầu “chứa chuỗi”:
+A search field `q` commonly implements "contains string":
 
 ~~~sql
 WHERE customer_name LIKE ?;
 ~~~
 
-Parameter binding ngăn dữ liệu làm thay đổi cấu trúc SQL; tuy nhiên `%` và `_` vẫn là **wildcard bên trong mẫu LIKE**. Nếu API cho phép tìm kiếm theo mẫu, đó là tính năng hợp lệ. Nếu API yêu cầu tìm **chuỗi literal**, wildcard do người dùng nhập phải được escape theo dialect.
+Parameter binding stops data from altering SQL structure; however, `%` and `_` remain **wildcards inside the LIKE pattern**. If the API intentionally supports pattern matching, that is a valid feature. If the API expects **literal text** matching, user-entered wildcards must be escaped according to the dialect.
 
-Trong ví dụ SQLite:
+In the SQLite example:
 
 ~~~python
 def escape_sqlite_like_literal(value):
@@ -485,62 +485,62 @@ sql = r"SELECT id FROM orders WHERE customer_name LIKE ? ESCAPE '\'"
 rows = connection.execute(sql, (pattern,)).fetchall()
 ~~~
 
-**Hai vấn đề khác nhau:**
+**Two separate concerns:**
 
-- **SQL injection:** khi input ảnh hưởng đến SQL grammar; parameter binding xử lý lớp này.
-- **Pattern semantics / performance:** input thay đổi tập kết quả hoặc làm truy vấn quá rộng thông qua wildcard; escaping, validation, index và giới hạn tài nguyên xử lý lớp này.
+- **SQL injection:** when input affects SQL grammar; parameter binding handles this layer.
+- **Pattern semantics / performance:** input alters the matched result set or makes queries overly broad via wildcards; escaping, validation, indexes, and resource limits handle this layer.
 
-Ở PostgreSQL, `ILIKE` cung cấp so khớp không phân biệt case theo quy tắc của hệ thống; SQLite có collation và hành vi Unicode khác. Đừng sao chép một hàm escape rồi cho rằng mọi DB dialect giống nhau. Với tìm kiếm phức tạp, xem xét full-text search hoặc một service search chuyên dụng có hợp đồng truy vấn riêng.
+In PostgreSQL, `ILIKE` provides case-insensitive matching per system rules; SQLite has different collations and Unicode behavior. Do not copy one escape helper assuming all DB dialects match. For complex search, consider full-text search or a dedicated search service with its own query contract.
 
-## 9. `NULL`, trường không có, chuỗi rỗng và giá trị mặc định
+## 9. `NULL`, Missing Fields, Empty Strings, and Defaults
 
-Một thiết kế Dynamic WHERE cần phân biệt rõ:
+A Dynamic `WHERE` design must distinguish clearly:
 
-- **Trường không xuất hiện:** bỏ bộ lọc tùy chọn.
-- **Trường có giá trị `null`:** ý định lọc `IS NULL` hay input sai? Phải có hợp đồng rõ.
-- **Trường có chuỗi rỗng `""`:** có phải giá trị cần tìm, hay filter rỗng cần từ chối?
-- **Trường có `false` hoặc `0`:** không được nhầm với “không có input” vì dùng truthiness.
-- **Trường có danh sách rỗng:** không nhất thiết giống trường không có, như mục 7.
+- **Omitted field:** omit the optional filter.
+- **Field with `null`:** intent to filter `IS NULL`, or invalid input? Must have an explicit contract.
+- **Field with empty string `""`:** a literal value to search for, or an empty filter to reject?
+- **Field with `false` or `0`:** must not be confused with "missing input" via truthiness checks.
+- **Field with empty list:** not necessarily equivalent to missing, as in section 7.
 
-Ví dụ, nếu muốn API có lựa chọn “chưa có người phụ trách”:
+For instance, if an API needs an "unassigned" filter option:
 
 ~~~json
 {"assignee": {"mode": "unassigned"}}
 ~~~
 
-server có thể chọn câu SQL cố định:
+the server can choose the fixed SQL clause:
 
 ~~~sql
 WHERE tenant_id = ? AND assignee_user_id IS NULL
 ~~~
 
-Nếu người dùng chọn một người cụ thể, server chọn nhánh khác:
+If the user picks a specific assignee, the server chooses the other branch:
 
 ~~~sql
 WHERE tenant_id = ? AND assignee_user_id = ?
 ~~~
 
-**Bind một `NULL` vào `= ?` không tự chuyển toán tử thành `IS NULL`.** Trong SQL logic ba giá trị, so sánh thông thường với `NULL` cho kết quả unknown. API nên thể hiện rõ ý định bằng enum/union schema, không nhận toàn bộ SQL operator từ client.
+**Binding `NULL` into `= ?` does not turn the operator into `IS NULL`.** In SQL three-valued logic, ordinary comparisons with `NULL` evaluate to unknown. APIs should express intent explicitly via enums/union schemas rather than accepting raw SQL operators from clients.
 
-Ví dụ `if filters.get("is_active"):` có thể bỏ qua giá trị `false` mà client đã gửi. Hãy dùng `if "is_active" in filters` và kiểm tra đúng kiểu boolean để tránh nới lỏng bộ lọc ngoài ý muốn.
+For example, `if filters.get("is_active"):` can skip a client-sent `false` value. Use `if "is_active" in filters` and verify exact boolean type to avoid unintentionally widening filters.
 
-## 10. Khoảng số, ngày/giờ và điều kiện không nhất quán
+## 10. Numeric/Date Ranges and Inconsistent Conditions
 
-Một bộ lọc có thể gồm `min_price`, `max_price`, `created_from` và `created_before`. Bảo đảm chống SQL injection không có nghĩa dữ liệu tự hợp lý:
+A filter might include `min_price`, `max_price`, `created_from`, and `created_before`. Preventing SQL injection does not guarantee the data makes sense:
 
-- Cả hai số tiền phải đúng kiểu/đơn vị, có giới hạn và `min <= max`.
-- Kiểu decimal/tiền phải chính xác; tránh float nhị phân nếu tiền tệ cần phép so sánh chính xác.
-- Ngày cần định nghĩa cận **bao gồm/không bao gồm**. `created_before` là cận trên độc quyền trong ví dụ.
-- Nếu dùng timestamp, chuyển ngày người dùng nhập thành **biên thời gian** theo timezone được quy định, rồi chuyển về representation thống nhất. Không ghép ngày thành một SQL expression raw.
-- Với optional range, phải biết người dùng có cho một cận hoặc cần cả hai.
-- Một truy vấn không có điều kiện lọc tùy chọn vẫn cần giới hạn số bản ghi, quyền và kiểm soát hiệu năng.
+- Both monetary amounts must match type/units, respect bounds, and satisfy `min <= max`.
+- Decimal/currency types must be exact; avoid binary floats when monetary values need exact comparisons.
+- Dates must define **inclusive/exclusive** bounds. `created_before` is an exclusive upper bound in the example.
+- When using timestamps, convert user-supplied dates into **time boundaries** in the defined timezone, then convert to a consistent representation. Never concatenate dates into raw SQL expressions.
+- For optional ranges, decide whether one bound is permitted or both are required.
+- A query with no optional filters still needs row limits, authorization, and performance controls.
 
-Ví dụ lắp operator an toàn:
+Example of safely assembling operators:
 
 ~~~python
 if "min_total_minor" in filters:
     amount = require_minor_amount(filters["min_total_minor"], "min_total_minor")
-    clauses.append("total_minor >= ?")  # Operator do server chọn.
+    clauses.append("total_minor >= ?")  # Operator chosen by the server.
     params.append(amount)
 
 if "max_total_minor" in filters:
@@ -549,11 +549,11 @@ if "max_total_minor" in filters:
     params.append(amount)
 ~~~
 
-Không nên nhận `{"operator": ">", "sql": "..." }` rồi nối trường vào query. Nếu tính năng có nhiều toán tử, định nghĩa **enum** như `gte`, `lte`, `eq` và ánh xạ từng lựa chọn sang cấu trúc SQL cố định.
+Do not accept `{"operator": ">", "sql": "..." }` and concatenate fields into the query. If a feature needs multiple operators, define an **enum** such as `gte`, `lte`, `eq` and map each option to fixed SQL structure.
 
-## 11. Bộ lọc OR phức tạp: giới hạn biểu thức và ưu tiên AST
+## 11. Complex `OR` Filters: Bounded Expressions and Preferring ASTs
 
-Một số màn hình tìm kiếm muốn cho phép:
+Some search screens want to support:
 
 ~~~text
 (status = paid OR status = pending)
@@ -561,11 +561,11 @@ AND (total_minor >= 100000)
 AND tenant_id = authenticatedTenantId
 ~~~
 
-Có hai cách thiết kế an toàn thường gặp.
+Two safe design patterns are common.
 
-### 11.1. API chuyên biệt, không nhận cú pháp SQL
+### 11.1. Purpose-Built API, No SQL Syntax Accepted
 
-Ví dụ client chỉ gửi:
+For example, the client sends only:
 
 ~~~json
 {
@@ -574,7 +574,7 @@ Ví dụ client chỉ gửi:
 }
 ~~~
 
-Backend kiểm tra status enum và chiều dài danh sách rồi chọn:
+The backend validates the status enum and list length, then picks:
 
 ~~~sql
 WHERE tenant_id = ?
@@ -582,11 +582,11 @@ WHERE tenant_id = ?
   AND total_minor >= ?
 ~~~
 
-Điều này đơn giản hơn cho cả người dùng, backend và bộ kiểm thử so với việc cho client gửi một cây biểu thức logic tùy ý.
+This is simpler for users, the backend, and the test suite than letting clients send an arbitrary boolean expression tree.
 
-### 11.2. Filter DSL có AST giới hạn
+### 11.2. Filter DSL With a Bounded AST
 
-Đối với sản phẩm phân tích dữ liệu có nhu cầu “advanced search”, có thể cung cấp một **DSL JSON** nhỏ như:
+For analytics products needing "advanced search", you can provide a small **JSON DSL** such as:
 
 ~~~json
 {
@@ -597,22 +597,22 @@ WHERE tenant_id = ?
 }
 ~~~
 
-Nhưng **không được** dịch `field`, `op`, `value` thành SQL bằng cách nối trực tiếp. Cần:
+However, you **must not** translate `field`, `op`, `value` into SQL via direct concatenation. You must:
 
-1. Định nghĩa **grammar** cho các node, ví dụ `all`, `any` và predicate, với độ sâu tối đa.
-2. **Allowlist field** tới những column objects cụ thể mà role được truy vấn.
-3. **Allowlist operator theo từng kiểu field**: amount có `eq/gte/lte`; status có `eq/in`; text có `contains`.
-4. Validate kiểu và chiều dài `value` theo schema của field đã chọn.
-5. **Giới hạn số node và độ sâu** để tránh cây lọc quá lớn, regex query nặng hoặc quá nhiều `OR`.
-6. Compile thành **query AST/SQL fragments cố định** và values riêng qua driver parameterization.
-7. Áp điều kiện tenant/authorization **ở cấp ngoài**, độc lập với DSL.
-8. Không cho node DSL mang `rawSql`, identifier tùy ý, stored procedure name hay SQL function không được phép.
+1. Define a **grammar** for nodes, e.g., `all`, `any`, and predicate leaves, with a maximum depth.
+2. **Allowlist fields** to concrete column objects the role is allowed to query.
+3. **Allowlist operators per field type**: amounts get `eq/gte/lte`; statuses get `eq/in`; text gets `contains`.
+4. Validate `value` type and length against the selected field's schema.
+5. **Bound node count and depth** to avoid oversized filter trees, heavy regex queries, or excessive `OR`s.
+6. Compile into **fixed query AST/SQL fragments** with values passed separately via driver parameterization.
+7. Apply tenant/authorization conditions **at the outer level**, independent of the DSL.
+8. Forbid DSL nodes from carrying `rawSql`, arbitrary identifiers, stored procedure names, or disallowed SQL functions.
 
-Nếu nhu cầu chỉ có vài bộ lọc, **không cần thiết kế DSL tổng quát**. API chuyên biệt thường nhỏ, dễ review và ít bề mặt tấn công hơn.
+If the requirement only needs a few filters, **do not design a general-purpose DSL**. Purpose-built APIs are smaller, easier to review, and expose less attack surface.
 
-## 12. Query builder và ORM: dùng cấu trúc thay vì tự nối chuỗi
+## 12. Query Builders and ORMs: Use Structure Instead of Manual String Concatenation
 
-Công cụ query builder/ORM có thể giúp biểu diễn câu SQL như cây phép toán, tách column object khỏi bound values. Chẳng hạn SQLAlchemy Core có những API tạo predicate thay vì ghép raw text:
+Query builders/ORMs can represent SQL statements as operation trees, keeping column objects separate from bound values. For example, SQLAlchemy Core offers APIs that build predicates instead of concatenating raw text:
 
 ~~~python
 from sqlalchemy import and_, or_, select
@@ -631,7 +631,7 @@ def build_orders_statement(orders, tenant_id, status=None, q=None):
     if q is not None:
         if type(q) is not str or not 1 <= len(q) <= 100:
             raise ValueError("Invalid q")
-        # Ví dụ dùng escape riêng theo dialect/driver đang chạy.
+        # Example using dialect/driver-specific escaping.
         conditions.append(
             or_(
                 orders.c.customer_name.contains(q, autoescape=True),
@@ -649,17 +649,17 @@ def build_orders_statement(orders, tenant_id, status=None, q=None):
     )
 ~~~
 
-Ví dụ trên phụ thuộc **API và phiên bản SQLAlchemy cụ thể**: cần đọc docs về parameter binding, `contains(autoescape=True)` và cách tạo SQL cho dialect đang dùng. Các column objects `orders.c...` đến từ schema server, không lấy thẳng từ client. Nếu thêm sort động, mapping tên field hợp lệ sang column objects, không chuyển raw input thành `text()`.
+This example depends on the **specific SQLAlchemy API and version**: read the docs on parameter binding, `contains(autoescape=True)`, and SQL generation for the target dialect. The column objects `orders.c...` originate from the server schema, never directly from clients. If adding dynamic sorting, map valid field names to column objects; never pass raw input into `text()`.
 
-**ORM không tự đảm bảo mọi code đều an toàn.** Nhiều ORM có API `raw`, `text`, `literal` hoặc cách ghép custom filter; khi input đi vào những lối đó, SQL injection vẫn có thể xảy ra. Cần review chính xác method, driver và SQL thực tế được sinh ra.
+**ORMs do not automatically guarantee all code is safe.** Many ORMs expose `raw`, `text`, `literal`, or custom filter-string APIs; when input enters those paths, SQL injection can still occur. Review the exact methods, drivers, and generated SQL.
 
-### 12.1. Toán tử trong query builder cũng có ngữ nghĩa
+### 12.1. Query Builder Operators Also Have Semantics
 
-Một object chứa `or_(A, B)` có thể biểu diễn đúng nhóm khi dùng API của thư viện. Nhưng nếu developer gom điều kiện tenant bằng `or_` nhầm thay vì `and_`, query vẫn có thể lộ dữ liệu. Công cụ chỉ giúp tạo cú pháp nhất quán; nó không thể suy ra **chính sách quyền** của ứng dụng.
+An object using `or_(A, B)` properly expresses grouping through the library API. Yet if a developer mistakenly joins the tenant condition with `or_` instead of `and_`, the query can still leak data. The tool helps generate consistent syntax; it cannot infer the application's **authorization policy**.
 
-### 12.2. Identifier động phải là allowlist
+### 12.2. Dynamic Identifiers Must Be Allowlisted
 
-Ví dụ cho chọn sort field:
+Example for selecting a sort field:
 
 ~~~python
 SORT_FIELDS = {
@@ -675,22 +675,22 @@ if column is None:
 statement = statement.order_by(column.desc())
 ~~~
 
-Không dùng `text(request_sort)` hoặc nội suy tên cột từ JSON. **Một placeholder giá trị không đại diện cho tên cột**, kể cả khi trường đó nằm gần phần `WHERE` hoặc `ORDER BY`.
+Never use `text(request_sort)` or interpolate column names from JSON. **A value placeholder does not represent a column name**, even when that field sits near `WHERE` or `ORDER BY`.
 
-## 13. Pagination, limit và hiệu năng của Dynamic WHERE
+## 13. Pagination, Limits, and Performance of Dynamic `WHERE`
 
-Một truy vấn không SQL-injectable vẫn có thể gây **denial of service** nếu filter cho phép đọc toàn bộ bảng, nhiều `OR`, `LIKE '%...%'` hay danh sách quá dài.
+A query that is not SQL-injectable can still cause **denial of service** if filters permit scanning the entire table, many `OR`s, `LIKE '%...%'`, or overly long lists.
 
-Biện pháp phù hợp:
+Appropriate controls:
 
-- **Giới hạn số bản ghi:** default limit hợp lý, giới hạn tối đa và sort ổn định.
-- **Giới hạn độ phức tạp:** số filter, số phần tử `IN`, độ dài `q`, số nhánh `OR` và độ sâu DSL.
-- **Thiết kế index:** index theo `tenant_id` kết hợp các trường lọc phổ biến khi phù hợp workload.
-- **Quan sát query plan:** trong môi trường thử nghiệm, đối chiếu kế hoạch truy vấn của tổ hợp filter quan trọng.
-- **Timeout và rate limit:** áp dụng ở query/worker/ingress theo nhu cầu.
-- **Pagination an toàn:** `LIMIT/OFFSET` là giá trị có thể bind ở nhiều driver, nhưng OFFSET lớn có thể đắt; keyset pagination có thể phù hợp hơn.
+- **Row limits:** reasonable default limit, maximum cap, and stable sorting.
+- **Complexity bounds:** filter count, `IN` item count, `q` length, `OR` branch count, and DSL depth.
+- **Index design:** indexes led by `tenant_id` combined with common filter fields when suited to the workload.
+- **Query plan inspection:** in test environments, inspect query plans for important filter combinations.
+- **Timeouts and rate limits:** apply at query/worker/ingress layers as needed.
+- **Safe pagination:** `LIMIT/OFFSET` are bindable values in many drivers, yet large offsets can be costly; keyset pagination may be more suitable.
 
-Ví dụ predicate keyset cho thứ tự `created_on DESC, id DESC`:
+Example keyset predicate for `created_on DESC, id DESC`:
 
 ~~~sql
 WHERE tenant_id = ?
@@ -703,29 +703,29 @@ ORDER BY created_on DESC, id DESC
 LIMIT ?;
 ~~~
 
-Mọi cursor value vẫn được validate và bind. Dấu ngoặc trong predicate cần được nhóm **bên trong phạm vi tenant**. Nếu ứng dụng dùng cursor có nội dung client có thể sửa, cần định nghĩa các trường được phép, ràng buộc với filter/tenant và có thể ký cursor khi cần chống sửa trạng thái phân trang. Giải pháp keyset còn phải xử lý trường hợp các giá trị sort thay đổi đồng thời.
+All cursor values are still validated and bound. Parentheses in the predicate must stay grouped **inside the tenant scope**. If the application uses client-modifiable cursors, define allowed fields, bind them to the active filter/tenant, and sign cursors when pagination-state tampering must be prevented. Keyset solutions must also account for concurrent updates to sort keys.
 
-## 14. Dynamic WHERE và những hệ thống khác
+## 14. Dynamic `WHERE` and Other Systems
 
-Dù trọng tâm là SQL, ý tưởng **“dữ liệu không được phép trở thành cú pháp”** xuất hiện ở nhiều sink:
+While the focus is SQL, the idea **"data must never become syntax"** appears across many sinks:
 
-| Sink | Sai lầm tương tự | Biện pháp phù hợp |
+| Sink | Similar Mistake | Appropriate Defense |
 | --- | --- | --- |
-| **NoSQL** | Nhận object filter/operator trực tiếp từ JSON | Server xây filter, schema nghiêm ngặt, allowlist operator |
-| **LDAP** | Nối username vào LDAP filter string | Escape theo LDAP filter context hoặc API hỗ trợ binding |
-| **XPath** | Nối text từ XML vào XPath expression | Variable binding/AST theo engine |
-| **OS command** | Nối một option/filter vào chuỗi shell | Argument array, allowlist option, không qua shell |
-| **Template** | Đưa input làm template source hoặc expression | Template cố định, input là data variables, autoescaping phù hợp |
-| **HTML/XSS** | Đưa dữ liệu query vào `innerHTML` | `textContent` hoặc output encoding/sanitization đúng context |
-| **LLM/agent** | Cho dữ liệu RAG quyết định công cụ hoặc query raw | Tool authorization, argument schema, server-built SQL và kiểm tra quyền |
+| **NoSQL** | Accepting filter/operator objects directly from JSON | Server-built filters, strict schema, operator allowlist |
+| **LDAP** | Concatenating usernames into LDAP filter strings | Escape for LDAP filter context or use binding APIs |
+| **XPath** | Concatenating XML text into XPath expressions | Variable binding/AST per engine |
+| **OS command** | Concatenating options/filters into a shell string | Argument arrays, option allowlists, no shell |
+| **Template** | Passing input as template source or expression | Fixed templates, input as data variables, proper autoescaping |
+| **HTML/XSS** | Inserting query data into `innerHTML` | `textContent` or context-appropriate output encoding/sanitization |
+| **LLM/agent** | Letting RAG data choose tools or raw queries | Tool authorization, argument schemas, server-built SQL and permission checks |
 
-Đặc biệt với tính năng *“AI tạo SQL”*, đầu ra mô hình là **dữ liệu không tin cậy**. Không nên thực thi SQL do model phát sinh với quyền rộng. Nếu sản phẩm cần truy vấn tự nhiên, dùng một DSL/AST giới hạn trường và toán tử, validate schema, enforce tenant/ACL, bind values, giới hạn query cost, và chỉ cho phép những hành động đã được server định nghĩa. Prompt instruction không thay thế các ràng buộc kỹ thuật đó.
+Especially with *"AI-generated SQL"* features, model output is **untrusted data**. Never run model-generated SQL under broad privileges. If a product needs natural-language querying, use a restricted DSL/AST of fields and operators, validate against a schema, enforce tenant/ACL rules, bind values, cap query cost, and allow only server-defined actions. Prompt instructions do not replace those technical controls.
 
-## 15. Kiểm thử Dynamic WHERE theo bất biến bảo mật
+## 15. Testing Dynamic `WHERE` by Security Invariants
 
-Kiểm thử một hàm builder cần xác nhận không chỉ SQL “chạy được” mà cả **cấu trúc và quyền** đúng khi filter thay đổi.
+Testing a builder function must verify not only that SQL "runs", but also that **structure and authorization** remain intact as filters vary.
 
-### 15.1. Test unit cho query builder
+### 15.1. Query Builder Unit Tests
 
 ~~~python
 def test_order_filter_shape():
@@ -754,74 +754,74 @@ def test_unexpected_sql_fragment_field_rejected():
         raise AssertionError("Raw WHERE must be rejected")
 ~~~
 
-Các test này xem **hàm builder** có giữ cấu trúc cố định và thứ tự tham số hay không. Chúng chưa chứng minh mọi truy vấn trên DB production an toàn; cần thêm test tích hợp với schema, driver và role thực tế.
+These tests check whether **the builder function** preserves fixed structure and parameter ordering. They do not yet prove every query in production is safe; add integration tests with the real schema, driver, and role.
 
-### 15.2. Test các trường hợp dễ gây lỗi logic
+### 15.2. Testing Edge Cases Prone to Logic Bugs
 
-| Trường hợp | Đầu vào | Bất biến mong đợi |
+| Case | Input | Expected Invariant |
 | --- | --- | --- |
-| Không có filter tùy chọn | `{}` | Tenant và soft-delete luôn có mặt; giới hạn kết quả |
-| Filter có giá trị false/0 | `{"min_total_minor": 0}` | Không bị bỏ qua vì truthiness |
-| Filter null sai hợp đồng | `{"status": null}` | Từ chối; không âm thầm bỏ predicate |
-| Empty list | `{"ids": []}` | Không trả toàn bộ đơn hàng |
-| ID list | `{"ids": [7, 8]}` | Hai placeholder và hai bound values |
-| Danh sách quá dài | Hơn 100 ID | Từ chối trước DB |
-| Search text | Chứa dấu nháy, `%`, `_`, Unicode | Không đổi cấu trúc SQL; wildcard đúng hợp đồng |
-| Range ngược | `min_total_minor > max_total_minor` | Từ chối |
-| Ngày không hợp lệ | Chuỗi không phải ngày chuẩn | Từ chối |
-| Predicate OR | Search trên hai field | Ngoặc OR nằm trong tenant scope |
-| Tenant khác | Cùng status/order ID ở tenant khác | Không trả bản ghi ngoài quyền |
-| Dynamic column | Tên cột ngoài allowlist | Không đưa raw identifier vào SQL |
-| Sort/pagination | Limit quá lớn, sort không ổn định | Từ chối hoặc áp giới hạn/ordering |
-| Second-order input | Text đọc từ database rồi lọc ở query khác | Vẫn bind ở sink SQL mới |
-| Concurrent update | Một record đổi trạng thái khi search/update | Không vượt kiểm tra trạng thái; transaction phù hợp |
+| No optional filters | `{}` | Tenant and soft-delete always present; bounded results |
+| Filter with `false`/`0` | `{"min_total_minor": 0}` | Not skipped due to truthiness checks |
+| Out-of-contract null filter | `{"status": null}` | Rejected; predicate not silently dropped |
+| Empty list | `{"ids": []}` | Does not return all orders |
+| ID list | `{"ids": [7, 8]}` | Two placeholders and two bound values |
+| Oversized list | Over 100 IDs | Rejected before DB |
+| Search text | Contains quotes, `%`, `_`, Unicode | Does not change SQL structure; wildcards match contract |
+| Inverted range | `min_total_minor > max_total_minor` | Rejected |
+| Invalid date | Non-canonical date string | Rejected |
+| `OR` predicate | Search across two fields | `OR` parentheses stay within tenant scope |
+| Other tenant | Same status/order ID in another tenant | Returns no unauthorized records |
+| Dynamic column | Column name outside allowlist | Never inserts raw identifier into SQL |
+| Sort/pagination | Oversized limit, unstable sort | Rejected or enforces bounds/ordering |
+| Second-order input | Text read from database and filtered in another query | Still bound at the new SQL sink |
+| Concurrent update | Record changes status during search/update | Does not bypass status checks; proper transactions |
 
-**Positive tests** cũng quan trọng: tên `O'Brien`, tiếng Việt có dấu, dấu câu và văn bản hợp lệ phải được tìm kiếm/lưu đúng, không bị denylist làm hỏng. Với `LIKE`, test cụ thể sự khác nhau giữa tìm literal `%` và tìm wildcard `%`.
+**Positive tests** matter too: names like `O'Brien`, accented Vietnamese text, punctuation, and valid text must be searched and stored accurately without being broken by denylists. For `LIKE`, explicitly test the difference between literal `%` and wildcard `%`.
 
-### 15.3. Test tích hợp bảo vệ tenant
+### 15.3. Integration Tests for Tenant Isolation
 
-Dùng database kiểm thử với hai tenant có dữ liệu giống nhau. Tạo một trường hợp mà bộ lọc tùy chọn dùng `OR`; sau đó xác nhận truy vấn của tenant A **không bao giờ trả** bản ghi của tenant B. Đối chiếu thêm quyền của một user không được xem mọi đơn hàng trong tenant A nếu có rule về chủ sở hữu/visibility.
+Use a test database containing two tenants with identical data. Construct a case where optional filters use `OR`, then verify tenant A's query **never returns** tenant B's records. Also verify permissions of a user who cannot see all orders within tenant A if owner/visibility rules apply.
 
-Từ HTTP response đến query builder và DB role, phải quan sát **dữ liệu thực sự được đọc/ghi**, không chỉ mã HTTP 200. Mọi truy vấn raw SQL, báo cáo xuất file và job nền sử dụng cùng bộ lọc cũng cần kiểm thử.
+From HTTP response down to the query builder and DB role, inspect **the actual data read/written**, not just HTTP 200 codes. Any raw SQL queries, export reports, and background jobs sharing the same filters must also be tested.
 
-## 16. Những ngộ nhận phổ biến
+## 16. Common Misconceptions
 
-**“Có `WHERE 1 = 1` là một cách xây filter an toàn.”** Không. Nó chỉ giúp nối `AND` dễ hơn; nếu vẫn ghép dữ liệu vào SQL string thì nguy cơ injection vẫn tồn tại.
+**"Having `WHERE 1 = 1` is a safe way to build filters."** No. It merely makes appending `AND` easier; if data is still concatenated into the SQL string, injection remains.
 
-**“Prepared statement đủ cho mọi SQL động.”** Binding bảo vệ literal values. Identifier, operator, `JOIN`, `ORDER BY`, group và expression do client điều khiển vẫn cần server-controlled structure.
+**"Prepared statements are enough for all dynamic SQL."** Binding protects literal values. Client-controlled identifiers, operators, `JOIN`s, `ORDER BY`, grouping, and expressions still require server-controlled structure.
 
-**“Chỉ cần chặn `'` và `--` khi lắp WHERE.”** Denylist không bảo đảm cú pháp SQL an toàn; dùng binding và allowlist, đồng thời không làm hỏng dữ liệu hợp lệ.
+**"Just blocking `'` and `--` when assembling `WHERE` is enough."** Denylists cannot guarantee safe SQL syntax; use binding and allowlists while preserving valid data.
 
-**“Có tenant filter trong SQL là chắc chắn an toàn.”** Nếu nó nằm trong nhóm `AND/OR` sai, bị client ghi đè, hoặc lấy tenant ID tự khai, có thể vượt phạm vi. Kiểm tra bằng test tích hợp và auth context.
+**"Having a tenant filter in SQL guarantees safety."** If placed inside the wrong `AND/OR` group, overridden by clients, or fed from a self-declared tenant ID, scope can be bypassed. Verify with integration tests and auth context.
 
-**“`IN []` có thể bỏ qua điều kiện cho tiện.”** Điều đó có thể biến yêu cầu không khớp ID nào thành yêu cầu trả mọi ID. Hợp đồng API phải phân biệt “không có filter” với “danh sách rỗng”.
+**"`IN []` can simply skip the condition for convenience."** That can turn a request matching zero IDs into a request returning all IDs. The API contract must distinguish "no filter" from "empty list".
 
-**“Binding một chuỗi pattern vào `LIKE` đã ngăn mọi việc.”** Binding bảo vệ grammar SQL, nhưng wildcard làm thay đổi semantics và có thể tăng tải tìm kiếm; xử lý theo hợp đồng pattern/literal.
+**"Binding a pattern string into `LIKE` prevents everything."** Binding protects SQL grammar, yet wildcards change semantics and can increase search load; handle according to the pattern/literal contract.
 
-**“ORM/query builder tự hiểu chính sách phân quyền.”** Nó có thể giúp biểu diễn query AST, nhưng không biết actor được xem tenant/resource nào. Authorization và các predicate bắt buộc phải do ứng dụng cưỡng chế.
+**"ORMs/query builders automatically understand authorization policies."** They help represent query ASTs, yet do not know which tenant/resource an actor may view. Authorization and mandatory predicates must be enforced by the application.
 
-**“Đầu ra AI đã là JSON nên có thể compile thành SQL.”** Model-generated JSON vẫn là input không tin cậy; phải validate trường/operator và chỉ compile qua grammar hạn chế với bound values.
+**"AI output is already JSON, so it can be compiled straight into SQL."** Model-generated JSON is still untrusted input; validate fields/operators and compile only through a bounded grammar with bound values.
 
-## 17. Checklist dùng trong code review
+## 17. Code Review Checklist
 
-1. **Source:** filter đến từ HTTP, webhook, file, queue hay output AI? Có đường nào còn truyền raw SQL fragment không?
-2. **Schema:** field nào được phép; type/range/cardinality/unknown keys/null/empty semantics đã quy định rõ chưa?
-3. **Structure:** mọi predicate, operator, identifier, `AND/OR` và dấu ngoặc có do server/AST kiểm soát không?
-4. **Binding:** mọi literal value đều dùng placeholder đúng driver và đúng thứ tự/kiểu chưa?
-5. **Tenant/ACL:** các predicate bắt buộc có nằm ngoài phần filter tự chọn và dùng authenticated context không?
-6. **Nhóm OR:** nhánh `OR` đã được bao đúng dấu ngoặc hoặc cấu trúc AST chưa?
-7. **IN:** empty list, số phần tử tối đa, kiểu và array binding được xử lý đúng chưa?
-8. **LIKE:** wildcard có phải tính năng dự kiến; nếu không, đã escape theo dialect chưa?
-9. **NULL/range/time:** phân biệt omitted/null/empty, cận trên dưới, timezone và đồng nhất đơn vị chưa?
-10. **Sort/limit:** identifier có mapping allowlist, limit có hard cap, pagination có ordering ổn định không?
-11. **Hiệu năng:** có giới hạn số điều kiện, timeout, index, log query cost và rate limit phù hợp không?
-12. **Kiểm thử:** có cả unit shape tests và integration tests với dữ liệu nhiều tenant, operator đặc biệt, concurrency và đường xử lý nền không?
+1. **Source:** do filters arrive from HTTP, webhooks, files, queues, or AI output? Do any paths still pass raw SQL fragments?
+2. **Schema:** which fields are allowed; are types/ranges/cardinality/unknown keys/null/empty semantics explicitly defined?
+3. **Structure:** are all predicates, operators, identifiers, `AND/OR`, and parentheses controlled by the server/AST?
+4. **Binding:** do all literal values use driver-appropriate placeholders in the exact order and type?
+5. **Tenant/ACL:** do mandatory predicates sit outside optional filters and rely on authenticated context?
+6. **`OR` groups:** are `OR` branches properly wrapped in parentheses or AST nodes?
+7. **`IN`:** are empty lists, max item counts, types, and array bindings handled correctly?
+8. **`LIKE`:** are wildcards an intended feature; if not, are they escaped per dialect?
+9. **`NULL`/ranges/time:** are omitted/null/empty, upper/lower bounds, timezones, and unit consistency distinguished?
+10. **Sort/limit:** do identifiers have allowlist mappings, hard-capped limits, and stable pagination ordering?
+11. **Performance:** are condition counts, timeouts, indexes, query-cost logging, and rate limits in place?
+12. **Testing:** are there both unit shape tests and integration tests covering multi-tenant data, special operators, concurrency, and background paths?
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-### Bài 1 — Nhận diện injection trong bộ lọc
+### Exercise 1 — Identify Injection in Filters
 
-Đoạn code:
+Code:
 
 ~~~python
 sql = "SELECT id FROM orders WHERE tenant_id = ?"
@@ -831,9 +831,9 @@ if "status" in filters:
 cursor.execute(sql, params)
 ~~~
 
-*Yêu cầu:* giải thích vì sao bind `tenant_id` không làm cả truy vấn an toàn. Viết lại nhánh status bằng `AND status = ?` và thêm status vào params sau validation enum.
+*Task:* explain why binding `tenant_id` does not make the whole query safe. Rewrite the status branch using `AND status = ?` and append status to `params` after enum validation.
 
-### Bài 2 — Sửa lỗi ưu tiên `AND/OR`
+### Exercise 2 — Fix `AND/OR` Precedence Bug
 
 ~~~sql
 SELECT id FROM orders
@@ -841,24 +841,24 @@ WHERE tenant_id = ? AND status = ?
    OR customer_name LIKE ?;
 ~~~
 
-*Yêu cầu:* viết điều kiện đúng để tất cả kết quả đều thuộc tenant. Giải thích vì sao cần dấu ngoặc ngay cả khi giá trị đều được bind.
+*Task:* write the correct condition so all results belong to the tenant. Explain why parentheses are necessary even when every value is bound.
 
-### Bài 3 — Phân biệt null và empty
+### Exercise 3 — Distinguish Null and Empty
 
-API nhận `ids` với ba dạng: không có key, `[]` và `null`. Mô tả chính sách cho từng dạng sao cho không vô tình mở rộng tập kết quả. Viết unit test cho mỗi trường hợp.
+An API receives `ids` in three forms: missing key, `[]`, and `null`. Describe a policy for each form that never accidentally widens the result set. Write a unit test for each case.
 
-### Bài 4 — DSL tìm kiếm nâng cao
+### Exercise 4 — Advanced Search DSL
 
-Client được phép lọc `status` bằng `eq/in` và `total_minor` bằng `gte/lte`. Thiết kế sơ đồ JSON nhỏ có số node tối đa và cách ánh xạ field/operator vào column objects. Không cho phép truyền bất kỳ đoạn SQL hoặc identifier nào từ client.
+Clients are permitted to filter `status` with `eq/in` and `total_minor` with `gte/lte`. Design a small JSON schema with a maximum node count and a mapping from field/operator to column objects. Disallow passing any SQL fragment or identifier from the client.
 
-### Bài 5 — Tìm kiếm với AI
+### Exercise 5 — AI-Assisted Search
 
-Một AI agent đề xuất danh sách bộ lọc JSON để tìm đơn hàng. Hãy chỉ rõ phần nào **không đáng tin** (AI output), phần nào được server kiểm tra (schema/ACL/operator/limit) và phần nào phải bind khi thực thi SQL. Nêu lý do không nên cho AI tự thực thi raw SQL.
+An AI agent proposes a list of JSON filters to search orders. Identify which part is **untrusted** (AI output), which part is validated by the server (schema/ACL/operator/limit), and which part must be bound when executing SQL. Explain why AI should not execute raw SQL directly.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Dynamic WHERE an toàn không phải là ghép SQL một cách khéo hơn; đó là việc tách triệt để phần cấu trúc do server kiểm soát khỏi phần giá trị đến từ nguồn không tin cậy.** Ứng dụng có thể chọn thêm/bớt các predicate trong một tập cho phép, nhưng mỗi value phải được validate đúng hợp đồng và truyền qua parameter binding.
+**Safe dynamic `WHERE` is not about concatenating SQL more cleverly; it is about strictly separating server-controlled structure from values originating from untrusted sources.** Applications may add or omit predicates from a permitted set, while every value must be validated against its contract and passed via parameter binding.
 
-Các trường hợp `AND/OR`, `IN`, `LIKE`, `NULL`, khoảng số/ngày và sort/pagination cần ngữ nghĩa rõ ràng. Đặc biệt, **tenant, quyền truy cập và trạng thái bắt buộc không được phụ thuộc vào filter tự chọn**. Query builder hoặc ORM có thể hỗ trợ cấu trúc AST, nhưng không thay phân quyền và cũng không an toàn nếu input vẫn đi vào raw SQL fragment.
+Cases like `AND/OR`, `IN`, `LIKE`, `NULL`, numeric/date ranges, and sort/pagination require explicit semantics. In particular, **tenant scope, access permissions, and mandatory states must never depend on optional filters**. Query builders or ORMs can assist with AST structure, yet they do not replace authorization and remain unsafe if input flows into raw SQL fragments.
 
-Nguyên tắc này nối tiếp mục tiêu phòng chống injection của toàn module: ở SQL dùng bound values và server-controlled query structure; ở NoSQL dùng filter AST kiểm soát; ở command dùng argv thay shell string; ở HTML dùng output encoding; ở LLM/agent dùng dữ liệu có provenance và tool authorization. Mỗi sink giữ một ranh giới dữ liệu/cú pháp riêng, cần được bảo vệ và kiểm thử tại đúng vị trí sử dụng.
+This principle continues the injection-prevention goal of the entire module: in SQL use bound values and server-controlled query structure; in NoSQL use controlled filter ASTs; in OS commands use `argv` instead of shell strings; in HTML use output encoding; in LLM/agent systems use data provenance and tool authorization. Each sink maintains its own data/syntax boundary that must be defended and tested at the exact point of use.

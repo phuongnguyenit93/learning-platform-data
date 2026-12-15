@@ -1,111 +1,111 @@
-# Provisioning audit — Kiểm toán cấp phát và thu hồi quyền truy cập
+# Provisioning audit — Auditing access provisioning and deprovisioning
 
-## 1. Provisioning audit trả lời điều gì?
+## 1. What does provisioning audit answer?
 
-**Provisioning audit** là việc kiểm tra có hệ thống các thay đổi tài khoản và quyền truy cập, từ căn cứ nghiệp vụ, phê duyệt, thực thi đến xác minh kết quả. Phạm vi bao gồm cả cấp mới, cập nhật, đình chỉ và thu hồi; không chỉ những lần tạo tài khoản thành công.
+**Provisioning audit** is the systematic examination of account and access-right changes—from business justification, approval, and execution through outcome verification. Scope spans initial grants, updates, suspensions, and revocations, not merely successful account creations.
 
-Trong IAM, một bản ghi “đã gửi yêu cầu gỡ quyền” chưa chứng minh người dùng đã mất quyền. Một phản hồi API thành công cũng có thể chỉ có nghĩa hệ thống đích đã nhận công việc để xử lý sau. Kiểm toán cần phân biệt rõ ý định, thao tác và kết quả thực tế.
+In IAM, a log entry saying "sent permission removal request" does not prove the user lost access. A successful API response may only mean the target queued work for later processing. Auditing must clearly distinguish intent, action, and actual outcome.
 
-Ví dụ, một nhân viên nghỉ việc lúc 17:00. Directory đã khóa tài khoản nhưng ứng dụng quản lý khách hàng vẫn duy trì một tài khoản cục bộ và một phiên đang mở. Nếu báo cáo chỉ lấy trạng thái tại directory, nó có thể kết luận việc thu hồi đã hoàn tất trong khi một đường truy cập vẫn tồn tại.
+For example, an employee leaves at 17:00. The directory locks the account, yet a CRM app retains a local account and an open session. If reports inspect only directory status, they may conclude revocation finished while an access path remains open.
 
-Một lần kiểm toán tốt cần trả lời được:
+A thorough audit must answer:
 
-- Ai hoặc hệ thống nào yêu cầu thay đổi, cho danh tính nào và trong tenant nào?
-- Vì sao cần thay đổi, ai có thẩm quyền phê duyệt và chính sách nào được áp dụng?
-- Tài khoản, vai trò, nhóm, quyền và phạm vi cụ thể nào được thêm hoặc gỡ?
-- Thành phần nào thực hiện, vào lúc nào, trên những hệ thống đích nào?
-- Kết quả đã được xác minh đến mức nào, còn lỗi hoặc ngoại lệ nào chưa xử lý?
+- Who or which system requested the change, for which identity, and in which tenant?
+- Why was the change needed, who held authority to approve, and which policy applied?
+- Which specific accounts, roles, groups, permissions, and scopes were added or removed?
+- Which component executed it, when, and on which target systems?
+- To what extent were outcomes verified, and which errors or exceptions remain unresolved?
 
-Mục đích là kiểm tra quyền truy cập có căn cứ, phù hợp nguyên tắc ít quyền nhất và được thay đổi trong thời hạn yêu cầu, đồng thời có khả năng truy vết khi xảy ra sự cố.
+The goal is verifying that access has valid bases, aligns with least privilege, changes within required timeframes, and maintains traceability during incidents.
 
-## 2. Phân biệt nhật ký, đối soát và kiểm toán
+## 2. Distinguishing logging, reconciliation, and auditing
 
-| Hoạt động | Câu hỏi chính | Sản phẩm điển hình |
-| --- | --- | --- |
-| Ghi nhật ký kiểm toán | Chuyện gì đã được ghi nhận là xảy ra? | Sự kiện yêu cầu, phê duyệt, thực thi và xác minh |
-| Đối soát provisioning | Trạng thái đích có khớp trạng thái mong muốn không? | Chênh lệch tài khoản, membership và entitlement |
-| Rà soát quyền định kỳ | Người này hiện còn cần những quyền này không? | Quyết định giữ, sửa hoặc thu hồi quyền |
-| Provisioning audit | Quy trình và bằng chứng có chứng minh việc cấp/thu hồi đúng không? | Phát hiện, mức ảnh hưởng, hành động khắc phục và kết quả kiểm tra lại |
+| Activity | Primary question | Typical output |
+|---|---|---|
+| Audit logging | What was recorded as having occurred? | Request, approval, execution, and verification events |
+| Provisioning reconciliation | Does target state match desired state? | Discrepancies in accounts, memberships, and entitlements |
+| Periodic access review | Does this person still need these permissions? | Decisions to retain, modify, or revoke permissions |
+| Provisioning audit | Do processes and evidence prove provisioning/revocation worked properly? | Findings, impact, remediation actions, and re-test outcomes |
 
-Các hoạt động hỗ trợ nhau nhưng không thay thế nhau. Nhật ký đầy đủ vẫn có thể cho thấy một quyền được cấp sai phê duyệt. Đối soát thấy trạng thái hiện tại đúng chưa chứng minh trong tuần trước không từng có quyền thừa. Rà soát quyết định thu hồi quyền cũng chưa chứng minh connector đã thực sự gỡ quyền đó.
+These activities complement rather than replace each other. Complete logs may still reveal a permission granted under faulty approval. Reconciliation showing clean current state does not prove excess access did not exist last week. Reviewing a revocation decision also does not prove the connector actually removed that permission.
 
-Provisioning audit cần kết hợp lịch sử thay đổi, trạng thái hiện tại và căn cứ nghiệp vụ. Với quyền nhạy cảm, cần thêm bằng chứng từ điểm thực thi quyền hoặc cơ chế kiểm tra phù hợp.
+Provisioning audits must combine change history, current state, and business justification. For sensitive access, add evidence from authorization enforcement points or suitable verification checks.
 
-## 3. Xác định phạm vi và các mục tiêu kiểm soát
+## 3. Defining scope and control objectives
 
-### 3.1. Phạm vi theo danh tính và hệ thống đích
+### 3.1. Scope by identity and target system
 
-Danh sách kiểm toán nên bao gồm những loại danh tính và đường cấp quyền đang thực sự được sử dụng: nhân viên, cộng tác viên, tài khoản quản trị, tài khoản dịch vụ hoặc workload nếu thuộc phạm vi quản lý. Với danh tính phi con người, cần biết chủ sở hữu, mục đích và căn cứ duy trì quyền thay vì chỉ tìm một hồ sơ nhân sự.
+Audit scope should include all identity types and grant paths actually in use: employees, collaborators, admin accounts, and service accounts or workloads where managed. For non-human identities, know owners, purposes, and retention bases rather than searching for HR records.
 
-Phạm vi hệ thống không dừng ở IdP. Nó có thể gồm directory, ứng dụng SaaS, cơ sở dữ liệu, hệ thống quản lý đặc quyền và ứng dụng có tài khoản cục bộ. Ghi rõ đích nào được quản lý tự động, đích nào cần thao tác thủ công và đích nào chưa tích hợp.
+System scope does not stop at the IdP. It can span directories, SaaS apps, databases, privileged access management systems, and apps with local accounts. Explicitly document which targets are automated, which are manual, and which remain unintegrated.
 
-Một báo cáo “100% thu hồi thành công” chỉ có ý nghĩa khi biết mẫu số: bao nhiêu tài khoản, quyền và hệ thống đích phải thu hồi, và danh sách đó có đầy đủ không.
+A "100% revocation success" report is meaningful only when you know the denominator: how many accounts, permissions, and targets required revocation, and whether that inventory is complete.
 
-### 3.2. Mục tiêu kiểm soát
+### 3.2. Control objectives
 
-| Mục tiêu | Ví dụ câu hỏi kiểm toán |
-| --- | --- |
-| Có thẩm quyền | Quyền quản trị có được người sở hữu phù hợp phê duyệt không? |
-| Chính xác | Connector có cập nhật đúng danh tính, tenant và scope không? |
-| Đầy đủ | Tất cả đích bắt buộc của một lần nghỉ việc đã được xử lý chưa? |
-| Kịp thời | Quyền cũ mất hiệu lực trong thời hạn quy định chưa? |
-| Ít quyền nhất | Có quyền trực tiếp hoặc quyền kế thừa vượt quá trạng thái đã duyệt không? |
-| Phân tách nhiệm vụ | Người yêu cầu có tự phê duyệt một quyền xung đột không? |
-| Truy vết được | Có nối được yêu cầu tới thao tác và kết quả tại từng đích không? |
-| Bảo vệ bằng chứng | Người thực hiện thay đổi có thể tự xóa dấu vết không? |
+| Objective | Example audit question |
+|---|---|
+| Authorized | Were admin privileges approved by the appropriate owner? |
+| Accurate | Did connectors update the right identity, tenant, and scope? |
+| Complete | Were all mandatory targets processed for an exit event? |
+| Timely | Did old permissions lose effectiveness within required deadlines? |
+| Least privilege | Do direct or inherited permissions exceed approved state? |
+| Separation of duties | Did a requester self-approve a conflicting permission? |
+| Traceable | Can requests trace through operations to per-target outcomes? |
+| Evidence integrity | Can change executors delete their own audit trails? |
 
-Tiêu chí cụ thể phải theo chính sách đã được tổ chức phê duyệt. Không nên tự đặt một thời hạn thu hồi chung cho mọi quyền hoặc suy ra rằng một bộ log tự động đáp ứng mọi nghĩa vụ kiểm toán.
+Specific criteria must follow organization-approved policies. Never impose one arbitrary revocation deadline across all permissions or assume automated logs satisfy every audit obligation.
 
-## 4. Xây dựng chuỗi bằng chứng xuyên suốt
+## 4. Building an end-to-end evidence chain
 
 ```mermaid
 flowchart LR
-    A[Căn cứ nghiệp vụ] --> B[Yêu cầu thay đổi]
-    B --> C[Phê duyệt hoặc quyết định chính sách]
-    C --> D[Trạng thái mong muốn]
-    D --> E[Thao tác tại từng đích]
-    E --> F[Readback và xác minh]
-    F --> G[Đối soát và đóng thay đổi]
-    E --> H[Lỗi và ngoại lệ]
+    A[Business basis] --> B[Change request]
+    B --> C[Approval or policy decision]
+    C --> D[Desired state]
+    D --> E[Per-target operations]
+    E --> F[Readback and verification]
+    F --> G[Reconciliation and closure]
+    E --> H[Errors and exceptions]
     H --> F
 ```
 
-Mỗi mắt xích cần có định danh để liên kết, không chỉ dựa vào việc các timestamp gần nhau. Một yêu cầu có thể tạo nhiều công việc tại nhiều đích, và một công việc có thể có nhiều lần thử.
+Every link needs identifiers connecting it rather than relying solely on proximate timestamps. One request can spawn multiple jobs across multiple targets, and one job can have multiple attempts.
 
-### 4.1. Các định danh cần phân biệt
+### 4.1. Identifiers to distinguish
 
-- **Change ID:** định danh của thay đổi nghiệp vụ, chẳng hạn một lần chuyển bộ phận.
-- **Request ID:** định danh của yêu cầu cấp hoặc thu hồi quyền trong quy trình.
-- **Target task ID:** định danh công việc của yêu cầu tại một hệ thống đích.
-- **Attempt ID:** định danh một lần thử thực thi công việc.
-- **Event ID:** định danh một sự kiện nhật ký cụ thể.
+- **Change ID:** identifier of the business change, such as a department transfer.
+- **Request ID:** identifier of the grant or revocation request in the workflow.
+- **Target task ID:** identifier of the request's work at a single target system.
+- **Attempt ID:** identifier of a single execution attempt for a task.
+- **Event ID:** identifier of a specific log event.
 
-Các hệ thống có thể dùng tên khác hoặc gộp một số khái niệm, nhưng vẫn cần phân biệt yêu cầu, lần thử và sự kiện. Đếm số sự kiện thành công không tương đương đếm số yêu cầu đã hoàn tất.
+Systems may use different names or combine concepts, yet must still distinguish requests, attempts, and events. Counting successful events does not equal counting completed requests.
 
-### 4.2. Người khởi xướng, người được cấp quyền và người thực thi
+### 4.2. Initiator, grantee, and executor
 
-Ba đối tượng này thường khác nhau. Một quản lý yêu cầu cấp role cho nhân viên, người sở hữu ứng dụng phê duyệt, rồi tài khoản dịch vụ của connector thực hiện. Log chỉ ghi tài khoản connector sẽ mất căn cứ “ai đã yêu cầu và phê duyệt”. Log chỉ ghi tên nhân viên lại không cho biết ai đã thay đổi tài khoản đó.
+These three actors are often distinct. A manager requests a role for an employee, the app owner approves, and a connector service account executes. Logging only the connector loses "who requested and approved." Logging only the employee hides who modified the account.
 
-Cần giữ liên kết giữa người khởi xướng và dịch vụ thực thi, đồng thời phân biệt thao tác của con người với thao tác tự động theo chính sách. Dùng định danh ổn định và tenant để tránh nhầm khi email hoặc tên hiển thị thay đổi.
+Preserve links between initiators and executing services, while distinguishing human actions from policy-driven automation. Use stable identifiers and tenants to avoid confusion when emails or display names change.
 
-### 4.3. Dữ liệu tối thiểu của một sự kiện
+### 4.3. Minimum data per event
 
-| Nhóm dữ liệu | Nội dung cần cân nhắc |
-| --- | --- |
-| Liên kết | Event ID, change ID, request ID, task ID, attempt ID |
-| Danh tính | Subject ID ổn định, tenant, tài khoản đích và ánh xạ tương ứng |
-| Chủ thể thực hiện | Người khởi xướng, người phê duyệt, dịch vụ thực thi |
-| Thao tác | Tạo tài khoản, thêm nhóm, gỡ role, khóa tài khoản hoặc thao tác cụ thể khác |
-| Đối tượng quyền | Role, entitlement, scope và thời hạn được quản lý |
-| Căn cứ | Mã yêu cầu, quyết định phê duyệt, chính sách hoặc ngoại lệ liên quan |
-| Phiên bản | Phiên bản trạng thái mong muốn, chính sách và ánh xạ quyền khi cần |
-| Thời gian | Thời điểm xảy ra, thời điểm thu nhận log, thời điểm phải có hiệu lực |
-| Kết quả | Đã nhận, đã áp dụng, đã xác minh, lỗi hoặc chưa xác định |
-| Bằng chứng | Tham chiếu readback, xác nhận từ đích và giới hạn xác minh |
+| Data category | Fields to consider |
+|---|---|
+| Correlation | Event ID, change ID, request ID, task ID, attempt ID |
+| Identity | Stable subject ID, tenant, target account, and corresponding mapping |
+| Actors | Initiator, approver, executing service |
+| Action | Account creation, group add, role removal, account lock, or other specific operation |
+| Permission object | Managed role, entitlement, scope, and duration |
+| Basis | Request ID, approval decision, policy, or related exception |
+| Versioning | Desired-state, policy, and permission-mapping versions as needed |
+| Timing | Occurrence time, log ingestion time, required effective time |
+| Outcome | Accepted, applied, verified, failed, or undetermined |
+| Evidence | Readback reference, target confirmation, and verification limitations |
 
-Không phải sự kiện nào cũng có mọi trường. Sự kiện tự động có thể dẫn tới một quyết định chính sách thay cho phê duyệt thủ công. Điều cần kiểm tra là căn cứ đó có hợp lệ cho loại quyền đang cấp hay không.
+Not every event carries every field. Automated events may point to a policy decision instead of manual approval. What must be verified is whether that basis is valid for the granted permission type.
 
-Ví dụ một sự kiện xác minh thu hồi role, với dữ liệu hoàn toàn minh họa:
+Example role-removal verification event with purely illustrative data:
 
 ```json
 {
@@ -135,174 +135,174 @@ Ví dụ một sự kiện xác minh thu hồi role, với dữ liệu hoàn to�
 }
 ```
 
-Sự kiện này chứng minh kết quả đọc membership theo phương pháp được ghi. Nó không tự chứng minh phiên cũ đã mất khả năng xuất dữ liệu: trường `sessionAccessChecked` cho thấy giới hạn đó. Khi yêu cầu kiểm soát đòi hỏi chặn phiên, cần bằng chứng bổ sung tương ứng trước khi kết luận hoàn tất toàn bộ.
+This event proves the membership readback result under the recorded method. It does not prove old sessions lost data-export capability: `sessionAccessChecked` shows that limitation. When controls require session blocking, obtain corresponding evidence before concluding full completion.
 
-## 5. Phân biệt các mức bằng chứng
+## 5. Distinguishing levels of evidence
 
-| Mức | Ví dụ bằng chứng | Điều có thể kết luận |
-| --- | --- | --- |
-| Ý định | Yêu cầu thu hồi đã được duyệt | Có căn cứ để thực hiện thu hồi |
-| Lần thử | Connector đã gửi lệnh | Một thao tác đã được thử |
-| Tiếp nhận | Đích trả về mã công việc | Đích đã nhận yêu cầu theo contract của nó |
-| Trạng thái | Readback cho thấy role đã mất | Trạng thái quyền quan sát được tại đích đã thay đổi |
-| Thực thi | Kiểm tra phù hợp cho thấy thao tác cũ bị từ chối | Đường truy cập được kiểm tra đã áp dụng việc thu hồi |
+| Level | Example evidence | What can be concluded |
+|---|---|---|
+| Intent | Revocation request approved | Basis exists to execute revocation |
+| Attempt | Connector dispatched command | An operation was attempted |
+| Acceptance | Target returned job ID | Target accepted request per its contract |
+| State | Readback shows role absent | Observed permission state at target changed |
+| Enforcement | Appropriate check shows old action denied | Tested access path enforces revocation |
 
-Mức bằng chứng cần đạt phụ thuộc mục tiêu kiểm soát. Không phải mọi quyền đọc thông thường đều cần kiểm tra bằng một phiên thật sau mỗi thay đổi. Tuy nhiên, không được đổi tên “đã tiếp nhận” thành “đã xác minh” để làm báo cáo trông hoàn chỉnh hơn.
+Required evidence depth depends on control objectives. Not every routine read permission requires live session testing after each edit. However, never relabel "accepted" as "verified" to make reports appear more complete.
 
-Kiểm tra thực thi nên dùng cơ chế không gây tác động nghiệp vụ, chẳng hạn khả năng đánh giá quyền hoặc danh tính thử nghiệm được kiểm soát. Không tạo giao dịch thanh toán thật chỉ để chứng minh một quyền duyệt đã mất. Một kiểm tra qua đường truy cập cụ thể cũng không chứng minh mọi đường truy cập khác đều đã bị chặn.
+Enforcement checks should use non-disruptive mechanisms such as policy evaluation or controlled test identities. Never execute real financial disbursements just to prove an approval role vanished. Testing one specific access path also does not prove all other paths are blocked.
 
-## 6. Kiểm toán theo các sự kiện vòng đời danh tính
+## 6. Auditing across identity lifecycle events
 
-### 6.1. Joiner — Cấp quyền ban đầu
+### 6.1. Joiner — Initial provisioning
 
-Kiểm tra căn cứ tạo tài khoản, ánh xạ đúng danh tính, quyền ban đầu và thời điểm bắt đầu được phép truy cập. Các quyền mặc định cần xuất phát từ chính sách hợp lệ; quyền nhạy cảm cần có phê duyệt tương ứng nếu chính sách yêu cầu.
+Verify account-creation basis, accurate identity mapping, baseline permissions, and permitted start timing. Default permissions must derive from valid policy; sensitive permissions require approvals if policy mandates.
 
-Những dấu hiệu cần điều tra gồm tài khoản hoạt động trước ngày bắt đầu mà không có căn cứ, cấp đặc quyền ngoài gói đã duyệt, cấp vào sai tenant hoặc có tài khoản đích nhưng không tìm được người hay workload sở hữu.
+Red flags needing investigation include accounts active before start dates without justification, privileges granted outside approved packages, wrong-tenant grants, or target accounts lacking an identifiable human or workload owner.
 
-### 6.2. Mover — Thay đổi công việc hoặc phạm vi
+### 6.2. Mover — Job or scope changes
 
-Kiểm tra cả quyền thêm, quyền gỡ và quyền được giữ lại. Người chuyển vị trí dễ tích lũy quyền cũ nếu quy trình chỉ thêm role mới. Cần xem cả scope: giữ cùng tên role nhưng chuyển đơn vị kinh doanh vẫn có thể đòi hỏi gỡ phạm vi cũ.
+Check added, removed, and retained permissions. Role-changers accumulate old access easily if workflows only add new roles. Check scopes too: keeping the same role name while switching business units may still require revoking old scope.
 
-Khi một permission được cấp qua nhiều role, việc gỡ một role không nhất thiết làm permission đó mất. Kiểm toán phải xem các nguồn cấp quyền còn hiệu lực thay vì chỉ tìm một sự kiện “remove role”. Quyền ngoại lệ được giữ lại cần có căn cứ, chủ sở hữu và thời hạn nếu thuộc loại tạm thời.
+When a permission comes from multiple roles, removing one role does not necessarily remove that permission. Audits must inspect remaining grant bases rather than searching only for a "remove role" event. Retained exception permissions need justification, owners, and expirations if temporary.
 
-### 6.3. Leaver — Chấm dứt truy cập
+### 6.3. Leaver — Access termination
 
-Kiểm tra danh sách đích phải xử lý, thời điểm hiệu lực và bằng chứng thu hồi tại từng đích. Một tài khoản directory bị khóa chưa tự chứng minh tài khoản cục bộ, phiên ứng dụng, khóa API hoặc các đường truy cập độc lập đã được xử lý.
+Check mandatory target lists, effective timestamps, and revocation evidence per target. A locked directory account does not prove local accounts, app sessions, API keys, or standalone paths were handled.
 
-Quy trình có thể khóa hoặc đình chỉ trước, còn xóa tài khoản thực hiện sau theo chính sách dữ liệu và vận hành. Vì vậy “tài khoản vẫn tồn tại” không tự động là lỗi nếu nó đã bị vô hiệu hóa đúng yêu cầu; ngược lại “đã xóa một tài khoản” cũng không chứng minh mọi credential liên quan đều mất hiệu lực.
+Processes may lock or suspend first while deleting accounts later per data and operational policies. Thus, "account still exists" is not automatically a defect if properly disabled; conversely, "deleted one account" does not prove all related credentials lost validity.
 
-Việc chuyển chủ sở hữu dữ liệu hoặc tác vụ cần được truy vết nếu nằm trong quy trình nghỉ việc. Giữ tài khoản đăng nhập hoạt động chỉ để bảo toàn dữ liệu thường cho thấy cần một cơ chế chuyển giao phù hợp hơn.
+Data or job ownership transfers must be traceable if part of offboarding. Keeping a login account active solely to preserve data usually indicates a better handover mechanism is needed.
 
-### 6.4. Quyền tạm thời, đặc quyền và tài khoản dịch vụ
+### 6.4. Temporary access, privileges, and service accounts
 
-Với quyền tạm thời, kiểm tra thời điểm hết hạn và kết quả thu hồi, không chỉ trường `expiresAt` trong yêu cầu. Với đặc quyền, xem cả phê duyệt, phạm vi và khả năng tách người yêu cầu khỏi người phê duyệt theo chính sách.
+For temporary access, verify actual expiration timing and revocation outcomes, not solely the `expiresAt` field on requests. For privileges, examine approvals, scope, and separation of requester from approver per policy.
 
-Tài khoản dịch vụ cần chủ sở hữu còn hiệu lực, mục đích sử dụng và quyền phù hợp. Khi một người sở hữu nghỉ việc, không nên máy móc vô hiệu hóa mọi workload họ từng quản lý; cần quy trình chuyển chủ sở hữu, đánh giá credential và cập nhật quyền theo thực tế vận hành.
+Service accounts require active owners, clear purposes, and right-sized permissions. When an owner leaves, never mechanically disable every workload they managed; run ownership transfers, credential reviews, and permission updates matching operational reality.
 
-## 7. Thực hiện một đợt kiểm toán
+## 7. Conducting an audit
 
-### 7.1. Chốt câu hỏi và tập dữ liệu cần kiểm tra
+### 7.1. Lock questions and dataset scope
 
-Xác định khoảng thời gian, loại thay đổi, hệ thống đích và mức bằng chứng cần đạt. Ví dụ: “Các lần thu hồi quyền xuất dữ liệu khách hàng trong tháng có đúng phê duyệt và hoàn tất trong thời hạn quy định không?”.
+Define the time window, change types, target systems, and required evidence depth. Example: "Did customer-export revocations this month carry proper approvals and finish within required deadlines?"
 
-Xây dựng tập thay đổi dự kiến từ nguồn nghiệp vụ hoặc yêu cầu đã duyệt, rồi so với công việc provisioning và trạng thái đích. Nếu chỉ chọn các bản ghi thành công có sẵn trong log connector, sẽ bỏ sót những yêu cầu chưa từng tới connector.
+Build expected changes from business sources or approved requests, then compare against provisioning jobs and target states. Sampling only existing success records in connector logs misses requests that never reached connectors.
 
-### 7.2. Kiểm tra tính đầy đủ của việc thu thập log
+### 7.2. Verify log collection completeness
 
-Đối chiếu số yêu cầu và công việc tại nguồn với số đã thu nhận, theo dõi nguồn ngừng gửi, độ trễ thu nhận và các khoảng thời gian thiếu dữ liệu. Dịch vụ vẫn hoạt động không đồng nghĩa pipeline nhật ký vẫn hoạt động.
+Reconcile request and job counts at sources against ingested counts, watching for silent sources, ingestion lag, and data gaps. A running service does not guarantee the logging pipeline is healthy.
 
-Một heartbeat hoặc số lượng sự kiện giúp phát hiện vấn đề thu thập, nhưng không chứng minh mọi thao tác đều được log đúng. Cần bổ sung đối chiếu độc lập với trạng thái đích và các đường quản trị có khả năng bỏ qua quy trình chính.
+Heartbeats or event counts help detect collection drops without proving every operation logged accurately. Supplement with independent target-state comparisons and administrative paths capable of bypassing main workflows.
 
-### 7.3. Nối chuỗi yêu cầu tới kết quả
+### 7.3. Trace requests to outcomes
 
-Với mỗi yêu cầu, lấy danh sách đích bắt buộc đã được xác định tại thời điểm thay đổi. Theo dõi kết quả theo từng đích và phiên bản mong muốn, tránh dùng sự kiện cũ của một yêu cầu khác làm bằng chứng cho yêu cầu mới.
+For each request, determine the mandatory target set defined at change time. Track outcomes per target and desired version, avoiding using stale events from one request as evidence for a newer one.
 
-Một phép kiểm tra khái niệm có thể diễn đạt như sau:
+A conceptual check can be expressed as:
 
 ```text
-for mỗi yêu_cầu_thu_hồi_đã_duyệt:
-    đích_bắt_buộc = phạm_vi_có_hiệu_lực_của_yêu_cầu
+for each approved_revocation_request:
+    mandatory_targets = effective_scope_of_request
 
-    for mỗi đích trong đích_bắt_buộc:
-        bằng_chứng = tìm_kết_quả_đúng_yêu_cầu_danh_tính_đích_và_phiên_bản
+    for each target in mandatory_targets:
+        evidence = find_outcome_matching_request_identity_target_and_version
 
-        nếu thiếu bằng_chứng:
-            ghi_nhận CHƯA_XÁC_MINH
-        nếu chỉ có xác_nhận_tiếp_nhận:
-            giữ trạng_thái CHỜ_XÁC_MINH
-        nếu kết_quả_đáp_ứng_mục_tiêu_kiểm_soát:
-            so_sánh_thời_điểm_hiệu_lực_với_hạn_hoàn_thành
+        if evidence missing:
+            record UNVERIFIED
+        if only acceptance_confirmation exists:
+            hold AWAITING_VERIFICATION
+        if outcome satisfies control_objective:
+            compare effective_time against completion_deadline
 ```
 
-Đây là giả mã để giải thích logic, không phải chương trình kiểm toán hoàn chỉnh. Khi trạng thái hiện tại có thể đã thay đổi thêm, cần xem lịch sử phiên bản và bối cảnh: quyền hiện có có thể được cấp lại bằng một yêu cầu mới hợp lệ, không phải lần thu hồi trước thất bại.
+This pseudocode illustrates logic, not a complete audit tool. Since current state may have evolved afterward, inspect version history and context: current access might have been re-granted via a valid new request rather than an old revocation failing.
 
-### 7.4. Kiểm tra chênh lệch với hệ thống đích
+### 7.4. Check discrepancies against target systems
 
-Đối soát trạng thái mong muốn với tài khoản, role, group và entitlement quan sát được. Ghi lại thời điểm lấy snapshot và phạm vi dữ liệu, vì hai snapshot lấy cách xa nhau có thể tạo chênh lệch tạm thời.
+Reconcile desired state against observed accounts, roles, groups, and entitlements. Record snapshot timestamps and scopes, since wide gaps between snapshots create transient skew.
 
-Ưu tiên điều tra quyền thừa, tài khoản không có chủ sở hữu, quyền đã quá hạn và thay đổi trực tiếp ngoài quy trình. Quyền thiếu cũng quan trọng vì gây gián đoạn công việc, nhưng không nên để số liệu cấp thiếu che lấp rủi ro quyền thừa.
+Prioritize investigating excess permissions, ownerless accounts, overdue expired access, and direct out-of-band edits. Missing permissions also matter due to work disruption, yet under-provisioning metrics must not mask excess-permission risks.
 
-### 7.5. Lập phát hiện và kiểm tra khắc phục
+### 7.5. Write findings and verify remediation
 
-Mỗi phát hiện cần nêu điều kiện quan sát được, tiêu chí bị vi phạm, phạm vi ảnh hưởng, bằng chứng, người phụ trách và hạn xử lý. Phân biệt lỗi kiểm soát thực tế với giới hạn bằng chứng: thiếu log không tự chứng minh đã có truy cập trái phép, nhưng có thể làm mục tiêu truy vết không đạt.
+Each finding should state observed condition, violated criterion, blast radius, evidence, owner, and remediation deadline. Separate real control failures from evidence limits: missing logs do not prove unauthorized access happened, yet fail traceability goals.
 
-Đóng phát hiện sau khi có bằng chứng khắc phục và kiểm tra lại phù hợp. Trạng thái “đã tạo ticket” chỉ là bắt đầu xử lý, không phải kết quả sửa xong.
+Close findings only after remediation evidence and suitable re-testing. A status of "ticket created" merely starts remediation, not finishes it.
 
-## 8. Các tình huống dễ gây kết luận sai
+## 8. Situations easily causing false conclusions
 
-### 8.1. Timeout sau khi đích đã áp dụng
+### 8.1. Timeout after target applied
 
-Connector có thể gửi lệnh thành công nhưng mất phản hồi. Ghi nhận timeout phản ánh điều connector biết, không chứng minh đích chưa thay đổi. Audit cần liên kết các lần thử, readback và kết quả cuối, thay vì đếm mỗi lần thử là một thay đổi riêng biệt.
+A connector may send a command successfully yet lose the response. Logged timeouts reflect what the connector knew, not that the target stayed unchanged. Audits must link attempts, readbacks, and final outcomes rather than counting each retry as a separate change.
 
-### 8.2. Sự kiện trùng hoặc đến sai thứ tự
+### 8.2. Duplicate or out-of-order events
 
-Pipeline có thể nhận lại cùng một sự kiện hoặc nhận kết quả của phiên bản cũ sau phiên bản mới. Dùng định danh sự kiện để nhận diện trùng; dùng phiên bản và trạng thái công việc để dựng tiến trình nghiệp vụ.
+Pipelines may receive the same event twice or ingest an older version's outcome after a newer one. Use event IDs to spot duplicates; use versions and job states to reconstruct business timelines.
 
-Không nên chỉ chọn dòng có timestamp lớn nhất rồi coi đó là trạng thái đúng. Đồng hồ có thể lệch, thời điểm thu nhận khác thời điểm xảy ra, và một sự kiện đến muộn có thể mô tả thao tác cũ. Giữ cả thời điểm nguồn và thời điểm thu nhận giúp giải thích các trường hợp này.
+Never simply pick the row with the largest timestamp as current truth. Clocks skew, ingestion time differs from occurrence time, and late-arriving events can describe old operations. Keeping both source and ingestion timestamps clarifies these cases.
 
-### 8.3. Một yêu cầu thành công một phần
+### 8.3. Partially succeeded requests
 
-Nếu bốn trong năm đích đã xác minh, báo cáo phải giữ đích thứ năm chưa hoàn tất. Không dùng trung bình toàn hệ thống hoặc một cờ `success` ở cấp yêu cầu để che trạng thái của từng đích.
+If four of five targets verified, reports must keep the fifth incomplete. Never use system-wide averages or a request-level `success` flag to obscure per-target statuses.
 
-### 8.4. Thay đổi thủ công và truy cập khẩn cấp
+### 8.4. Manual changes and emergency access
 
-Thao tác trực tiếp tại ứng dụng vẫn cần được phát hiện và gắn với căn cứ. Một quyền khẩn cấp có thể hợp lệ theo chính sách, nhưng cần biết người thực hiện, lý do, thời hạn và hoạt động hậu kiểm tương ứng. Ngoại lệ không đồng nghĩa được bỏ nhật ký hoặc giữ quyền vô hạn.
+Direct in-app actions still require detection and linkage to bases. Emergency access may be valid under policy, yet requires actor, justification, duration, and corresponding post-use audit. Exceptions never excuse skipping logs or holding indefinite permissions.
 
-### 8.5. Readback dùng cùng một dữ liệu cũ
+### 8.5. Readback reading stale data
 
-Nếu bước “xác minh” chỉ đọc lại cơ sở dữ liệu trung tâm vừa được cập nhật, nó không chứng minh đích đã thay đổi. Ngay cả API đọc tại đích cũng có thể phản ánh một bản sao có độ trễ; cần hiểu đặc tính nhất quán và ghi nhận giới hạn đó.
+If "verification" merely re-reads the newly updated central database, it proves nothing about target changes. Even target read APIs might query lagging replicas; understand consistency characteristics and document limitations.
 
-## 9. Bảo vệ và duy trì chất lượng bằng chứng
+## 9. Protecting and maintaining evidence quality
 
-### 9.1. Tách quyền thay đổi khỏi quyền xóa dấu vết
+### 9.1. Separate mutation rights from log-deletion rights
 
-Phân quyền cho nơi lưu bằng chứng theo nhu cầu công việc. Tài khoản connector cần quyền ghi sự kiện, nhưng không nên mặc nhiên có khả năng xóa hoặc sửa toàn bộ lịch sử. Quyền quản trị kho log, thay đổi cấu hình thu thập và xuất báo cáo cũng cần được theo dõi.
+Authorize evidence stores by job need. Connector accounts need event-write rights, yet should not implicitly alter or delete history. Admin rights over log stores, collection configs, and report exports also require monitoring.
 
-Có thể dùng kho ghi nối tiếp, chính sách lưu bất biến trong thời hạn được cấu hình và cơ chế kiểm tra tính toàn vẹn. Các biện pháp này giảm nguy cơ sửa dấu vết, nhưng không tự chứng minh sự kiện nguồn là đúng hoặc đầy đủ. Mã băm chỉ có giá trị kiểm tra tương ứng khi điểm đối chiếu được bảo vệ; kẻ có thể thay cả dữ liệu lẫn mã băm vẫn có thể tạo ra một cặp khớp nhau.
+Append-only stores, configured retention immutability, and integrity checks reduce tampering risk, though they do not prove source events were accurate or complete. Hashes provide valid verification only when comparison anchors are protected; anyone able to alter both data and hashes can produce matching pairs.
 
-Khi phát hiện sự kiện sai, nên ghi sự kiện đính chính liên kết với bản gốc thay vì âm thầm viết lại lịch sử. Phương án cụ thể cần phù hợp chính sách quản lý dữ liệu của hệ thống.
+When erroneous events are discovered, append corrective events linked to originals rather than silently rewriting history. Specific mechanics must match system data-governance policies.
 
-### 9.2. Giới hạn dữ liệu nhạy cảm
+### 9.2. Minimize sensitive data
 
-Không ghi mật khẩu, access token, refresh token, khóa riêng hoặc bí mật connector vào audit log. Thông tin cá nhân và mô tả nghiệp vụ cũng chỉ nên được ghi tới mức cần thiết cho mục tiêu kiểm toán.
+Never log passwords, access tokens, refresh tokens, private keys, or connector secrets in audit logs. Personal data and business justifications should also be recorded only to the depth needed for audit objectives.
 
-Tham chiếu tới bằng chứng chi tiết có thể phù hợp hơn sao chép toàn bộ payload nhạy cảm vào mọi sự kiện. Tuy nhiên, tham chiếu phải còn truy cập được trong thời hạn lưu, có kiểm soát quyền đọc và có cách kiểm tra tính toàn vẹn khi cần.
+References to detailed evidence may fit better than copying full sensitive payloads into every event. However, references must remain reachable throughout retention periods, enforce read access controls, and support integrity checks when needed.
 
-### 9.3. Lưu giữ và khả năng truy xuất
+### 9.3. Retention and retrievability
 
-Thời hạn lưu theo chính sách, nhu cầu điều tra và các yêu cầu áp dụng cho tổ chức; không có một con số đúng cho mọi hệ thống. Phải tính cả bằng chứng gốc, chỉ mục tìm kiếm, dữ liệu ánh xạ danh tính và khả năng đọc định dạng cũ.
+Retention periods follow policy, investigative needs, and organizational obligations; no single number fits every system. Account for raw evidence, search indices, identity mapping data, and readability of legacy formats.
 
-Kiểm tra định kỳ khả năng truy xuất hoặc khôi phục bằng chứng. Một báo cáo tồn tại nhưng không thể nối về sự kiện và căn cứ gốc sẽ hạn chế khả năng giải thích kết luận kiểm toán.
+Periodically test evidence retrieval or restoration. Existing reports that cannot trace back to original events and bases limit audit explainability.
 
-## 10. Ví dụ điều tra một lần thu hồi quyền
+## 10. Example investigation of a permission revocation
 
-Minh hết nhiệm vụ xuất dữ liệu khách hàng lúc 17:00. Yêu cầu đã duyệt phải gỡ role `customer_exporter` ở ứng dụng CRM trong thời hạn nội bộ quy định, đồng thời xử lý phiên theo chính sách của quyền này.
+Minh's customer-data export duty ends at 17:00. An approved request must remove `customer_exporter` in CRM within the internal deadline and handle sessions per that permission's policy.
 
-| Mốc | Bằng chứng quan sát được | Cách diễn giải |
-| --- | --- | --- |
-| 17:00 | Trạng thái mong muốn bỏ role, có yêu cầu hợp lệ | Có căn cứ và thời điểm thu hồi |
-| 17:01 | Connector gửi lệnh, đích trả về công việc đang chờ | Chưa chứng minh quyền đã mất |
-| 17:03 | Readback tại CRM cho thấy role không còn | Đã có bằng chứng trạng thái membership |
-| 17:04 | Phát hiện phiên cũ vẫn dùng bản sao role | Thu hồi chưa đạt mục tiêu thực thi đã đặt ra |
-| 17:06 | Phiên được xử lý, kiểm tra phù hợp cho kết quả từ chối | Đường truy cập được kiểm tra đã áp dụng thu hồi |
+| Milestone | Observed evidence | Interpretation |
+|---|---|---|
+| 17:00 | Desired state drops role; valid request exists | Basis and revocation timestamp established |
+| 17:01 | Connector sends command; target returns pending job | Does not yet prove access is gone |
+| 17:03 | CRM readback shows role absent | Membership state evidence exists |
+| 17:04 | Old session discovered still using role copy | Revocation has not met set enforcement goal |
+| 17:06 | Session handled; appropriate check returns deny | Tested access path enforces revocation |
 
-Kiểm toán không nên ghi thời điểm hoàn tất là 17:01 nếu tiêu chí yêu cầu quyền mất hiệu lực trên đường truy cập đang dùng. Cần so thời điểm có bằng chứng đáp ứng tiêu chí với hạn đã quy định và ghi rõ phạm vi kiểm tra.
+Audits must not record 17:01 as completion time if criteria require access loss on active paths. Compare the timestamp meeting criteria against the committed deadline and explicitly document check scope.
 
-Nếu thiếu log xử lý phiên, kết luận phù hợp có thể là “chưa đủ bằng chứng xác nhận thời điểm thu hồi đầy đủ”, đồng thời tìm thêm nguồn chứng cứ. Không tự suy ra phiên đã an toàn chỉ vì membership đã mất, cũng không tự khẳng định có hành vi xuất dữ liệu nếu chưa có bằng chứng sử dụng quyền.
+If session-handling logs are absent, an appropriate conclusion is "insufficient evidence to confirm full revocation completion time," while seeking additional evidence. Never assume sessions are safe solely because membership vanished, nor assert data export occurred without usage evidence.
 
-## 11. Chỉ số và câu hỏi tự kiểm tra
+## 11. Metrics and self-check questions
 
-Các chỉ số nên giúp tìm nơi kiểm soát chưa đạt, thay vì chỉ đếm hoạt động:
+Metrics should pinpoint unmet controls rather than merely counting activity:
 
-- Tỷ lệ yêu cầu đã xác minh tại đủ đích bắt buộc trên tổng yêu cầu đến hạn.
-- Số quyền thu hồi quá hạn, phân theo mức nhạy cảm và hệ thống đích.
-- Độ trễ từ thời điểm phải có hiệu lực đến bằng chứng hoàn thành theo tiêu chí.
-- Số quyền thừa, tài khoản không có chủ sở hữu và ngoại lệ đã quá hạn qua đối soát.
-- Số yêu cầu thiếu căn cứ phê duyệt, thiếu ánh xạ danh tính hoặc thiếu chuỗi bằng chứng.
-- Số nguồn log mất kết nối, khoảng trống thu thập và công việc chưa xác định kết quả.
+- Percentage of due requests verified across all mandatory targets.
+- Overdue revocations broken down by sensitivity and target system.
+- Latency from required effective time to evidence satisfying criteria.
+- Excess permissions, ownerless accounts, and overdue exceptions via reconciliation.
+- Requests lacking approval bases, identity mappings, or evidence chains.
+- Disconnected log sources, collection gaps, and tasks with undetermined outcomes.
 
-Ghi rõ mẫu số, khoảng thời gian và phạm vi bao phủ. Các yêu cầu bị hủy hợp lệ hoặc chưa đến hạn cần được phân loại rõ, tránh loại bỏ tùy tiện những trường hợp khó xử lý khỏi báo cáo.
+Specify denominators, time windows, and coverage scope. Legitimately cancelled or future-dated requests must be categorized cleanly without arbitrarily excluding hard cases from reports.
 
-Khi đánh giá thiết kế, hãy thử tự trả lời: có phát hiện được yêu cầu chưa từng được gửi tới connector không; có nối được một quyền hiện tại về căn cứ cấp không; có chứng minh được quyền cũ đã mất trong thời hạn không; và nếu một người quản trị thay đổi quyền trực tiếp, dấu vết độc lập nào sẽ cho thấy điều đó?
+When evaluating a design, test whether you can answer: can it spot requests never dispatched to connectors; can current permissions trace back to grant bases; can it prove old permissions vanished within deadlines; and if an admin edits permissions directly, what independent trail reveals it?
 
-Provisioning audit có giá trị khi nối được **căn cứ hợp lệ**, **thay đổi đúng phạm vi** và **kết quả đã xác minh**, đồng thời trình bày trung thực những phần còn lỗi hoặc chưa đủ bằng chứng.
+Provisioning audit delivers value when it connects **valid bases**, **accurately scoped changes**, and **verified outcomes**, while honestly surfacing remaining errors or evidence gaps.

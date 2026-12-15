@@ -1,375 +1,375 @@
-# Bảo vệ endpoint của người dùng từ xa: thiết bị, danh tính và kết nối an toàn
+# Protecting remote user endpoints: device, identity, and secure connectivity
 
-Một nhân viên làm việc tại nhà dùng laptop kết nối vào mạng công ty qua VPN. Đường hầm được mã hóa, máy chủ VPN xác thực thành công, nhưng laptop đã bị nhiễm phần mềm đánh cắp cookie phiên. Kẻ tấn công không cần giải mã đường hầm để lạm dụng phiên đăng nhập hoặc lấy dữ liệu mà người dùng đang được quyền xem. Đây là lý do **VPN an toàn chưa đồng nghĩa endpoint an toàn**.
+An employee working from home connects a laptop to the corporate network over VPN. The tunnel is encrypted and the VPN server authenticates cleanly, yet the laptop is infected with session-cookie-stealing malware. An attacker does not need to break tunnel encryption to abuse active login sessions or read data the user is authorized to view. That is why **a secure VPN does not equal a secure endpoint**.
 
-**Endpoint của người dùng từ xa** là thiết bị ở đầu phía người dùng của một kết nối truy cập từ xa: laptop, máy tính để bàn, điện thoại, tablet, thiết bị ảo hoặc workstation do nhà thầu sử dụng. Thiết bị có thể nằm ngoài tầm kiểm soát vật lý của tổ chức, kết nối Wi-Fi gia đình/khách sạn, có các ứng dụng cá nhân và không thường xuyên gặp mạng quản trị nội bộ.
+A **remote user endpoint** is the user-side device of a remote access connection: laptop, desktop, phone, tablet, virtual desktop, or contractor workstation. Devices operate outside the organization's physical control, connect to home/hotel Wi-Fi, run personal applications, and rarely touch the internal management network.
 
-Trong chương **VPN và truy cập từ xa** thuộc module **SECURITY_NETWORK_SECURITY**, bảo vệ endpoint kết hợp các lớp phòng vệ: cấu hình hệ điều hành, mã hóa dữ liệu, quản lý bản vá, EDR, MDM, danh tính và xác thực mạnh, VPN/ZTNA, chính sách phân đoạn, DNS/HTTPS an toàn và giám sát xâm nhập. Mục tiêu là **chỉ cấp quyền cần thiết cho đúng người trên thiết bị có mức tin cậy phù hợp**, đồng thời phát hiện và phản ứng khi thiết bị không còn đáp ứng yêu cầu.
+Within the **VPN and remote access** chapter of the **SECURITY_NETWORK_SECURITY** module, endpoint protection combines defense-in-depth layers: OS configuration, disk encryption, patch management, EDR, MDM, identity and strong authentication, VPN/ZTNA, segmentation policies, secure DNS/HTTPS, and intrusion monitoring. The objective is to **grant only required permissions to the right person on a device with appropriate trust**, while detecting and responding whenever the device falls short.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **bảo mật endpoint**, **bảo mật đường hầm VPN**, **xác thực người dùng** và **ủy quyền truy cập ứng dụng**.
-- Mô hình hóa rủi ro khi làm việc từ xa: thiết bị bị mất, mã độc, phishing, Wi-Fi giả, mạng gia đình, BYOD và phiên đăng nhập bị đánh cắp.
-- Thiết kế baseline bảo vệ máy: update, full-disk encryption, quyền tối thiểu, khóa màn hình, firewall, EDR và backup.
-- Giải thích **device posture**, MDM/UEM, identity, MFA chống phishing và điều kiện truy cập qua VPN/ZTNA.
-- Đánh giá full tunnel, split tunnel, DNS/IPv6 leakage, local-network access và giới hạn của từng mô hình.
-- Tổ chức giám sát, xử lý sự cố endpoint bị nhiễm mã độc hoặc thất lạc mà không gây ảnh hưởng quá mức tới nghiệp vụ.
-- Sử dụng các lệnh **quan sát, không thay đổi cấu hình** để thu thập bằng chứng khi chẩn đoán.
-- Xây dựng checklist và kiểm thử phòng vệ đầu cuối cho nhân viên, nhà thầu và BYOD.
+- Distinguish **endpoint security**, **VPN tunnel security**, **user authentication**, and **application authorization**.
+- Model remote-work risks: lost devices, malware, phishing, rogue Wi-Fi, home networks, BYOD, and stolen login sessions.
+- Design device baseline protections: patching, full-disk encryption, least privilege, screen locks, firewalls, EDR, and backups.
+- Explain **device posture**, MDM/UEM, identity, phishing-resistant MFA, and conditional access over VPN/ZTNA.
+- Evaluate full tunnel, split tunnel, DNS/IPv6 leaks, local-network access, and each model's limits.
+- Organize monitoring and incident response for malware-infected or lost endpoints without overly disrupting operations.
+- Use **read-only, non-disruptive commands** to gather diagnostic evidence.
+- Build endpoint defense checklists and test matrices for employees, contractors, and BYOD.
 
-## 1. Bài toán bảo vệ endpoint khi thiết bị ở ngoài văn phòng
+## 1. The problem of protecting endpoints outside the office
 
-Trong văn phòng, tổ chức có thể kiểm soát switch port, Wi-Fi doanh nghiệp, NAC, firewall biên và máy trạm thông qua hệ thống quản trị. Với làm việc từ xa, một số kiểm soát lớp mạng/không gian vật lý mất tác dụng hoặc phải được thay bằng cơ chế khác.
+In the office, organizations can control switch ports, enterprise Wi-Fi, NAC, perimeter firewalls, and workstations through central management. With remote work, several network-layer and physical-space controls lose reach or must be replaced by other mechanisms.
 
-Ví dụ một kết nối thường gặp:
+Example of a common connection:
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> D["Laptop từ xa<br/>OS + Browser + VPN/EDR/MDM"]
-    D --> W["Wi-Fi gia đình hoặc công cộng"]
+    U["User"] --> D["Remote laptop<br/>OS + Browser + VPN/EDR/MDM"]
+    D --> W["Home or public Wi-Fi"]
     W --> I["ISP / Internet"]
     I --> V["VPN Gateway / ZTNA Edge"]
     V --> F["Firewall / Policy enforcement"]
-    F --> A["Ứng dụng nội bộ / SaaS"]
-    D -. "SaaS trực tiếp tùy routing" .-> A
+    F --> A["Internal apps / SaaS"]
+    D -. "Direct SaaS depending on routing" .-> A
 ```
 
-Sơ đồ chỉ diễn tả các vùng tin cậy. Với VPN split tunnel, một số kết nối có thể đi trực tiếp tới Internet thay vì đi qua gateway công ty; với ZTNA, đường đi có thể qua một connector/proxy riêng cho từng ứng dụng, không phải luôn đưa toàn bộ gói IP vào mạng doanh nghiệp.
+The diagram shows trust boundaries. Under split-tunnel VPN, some connections go straight to the Internet instead of crossing the corporate gateway; under ZTNA, paths may pass through per-application connectors/proxies rather than routing all IP packets into the corporate network.
 
-### 1.1. Những ranh giới tin cậy thay đổi
+### 1.1. Shifting trust boundaries
 
-| Ranh giới | Ai có thể kiểm soát? | Rủi ro thường gặp |
+| Boundary | Who may control it? | Common risks |
 |---|---|---|
-| Người dùng ↔ thiết bị | Người dùng, doanh nghiệp, đôi khi chủ sở hữu BYOD | Đánh cắp thông tin đăng nhập, tài khoản dùng chung, không khóa màn hình |
-| Ứng dụng ↔ hệ điều hành endpoint | OS, trình duyệt, ứng dụng bên thứ ba | Mã độc, token/cookie theft, keylogging, extension độc hại |
-| Endpoint ↔ Wi-Fi/ISP | Chủ mạng, router gia đình, khách sạn, ISP | Rogue AP, DNS/router bị đổi, quan sát metadata, captive portal |
-| Internet ↔ VPN/ZTNA edge | Các hệ thống mạng trung gian và bên cung cấp dịch vụ | DoS, lỗi định tuyến, gateway cấu hình sai, certificate sai |
-| VPN/ZTNA ↔ mạng nội bộ | Firewall, NAC, gateway, identity provider | Cấp quyền mạng quá rộng, lateral movement, policy khác với ý định |
-| Client ↔ ứng dụng cuối | Endpoint, API/service, IdP, TLS | Phân quyền sai, phishing, lỗi TLS, đánh cắp session |
+| User ↔ device | User, enterprise, sometimes BYOD owner | Credential theft, shared accounts, unlocked screens |
+| Applications ↔ endpoint OS | OS, browser, third-party apps | Malware, token/cookie theft, keylogging, malicious extensions |
+| Endpoint ↔ Wi-Fi/ISP | Network owner, home/hotel router, ISP | Rogue APs, hijacked DNS/routers, metadata observation, captive portals |
+| Internet ↔ VPN/ZTNA edge | Intermediate networks and service providers | DoS, routing flaws, misconfigured gateways, wrong certs |
+| VPN/ZTNA ↔ internal network | Firewalls, NAC, gateways, identity providers | Over-broad network grants, lateral movement, policy drift |
+| Client ↔ target application | Endpoint, API/service, IdP, TLS | Broken authorization, phishing, TLS flaws, session theft |
 
-Một thiết bị có thể **xác thực VPN thành công nhưng không đủ an toàn** để truy cập ứng dụng nhạy cảm nếu đã mất khả năng giám sát, không có mã hóa ổ đĩa hoặc có dấu hiệu compromise.
+A device can **authenticate to VPN successfully yet remain unsafe** to access sensitive apps if it lost monitoring telemetry, lacks disk encryption, or shows signs of compromise.
 
-### 1.2. Bốn câu hỏi phải trả lời riêng
+### 1.2. Four questions to answer separately
 
-1. **Ai đang truy cập?** Xác minh danh tính người dùng/tài khoản, MFA và trạng thái phiên.
-2. **Đang dùng thiết bị nào?** Kiểm tra enrollment, khóa/chứng chỉ thiết bị và dấu hiệu nhận dạng phù hợp.
-3. **Thiết bị hiện có đáng tin đến mức nào?** Bản vá, mã hóa ổ đĩa, EDR, posture và tín hiệu rủi ro.
-4. **Được phép vào tài nguyên nào?** Thực thi least privilege ở VPN/ZTNA, firewall, application và data layer.
+1. **Who is accessing?** Verify user/account identity, MFA, and session state.
+2. **Which device is used?** Verify enrollment, device keys/certificates, and suitable identifiers.
+3. **How trustworthy is the device right now?** Patches, disk encryption, EDR, posture, and risk signals.
+4. **Which resources are permitted?** Enforce least privilege at VPN/ZTNA, firewall, application, and data layers.
 
-Không nên gộp các câu hỏi thành một điều kiện “đã đăng nhập VPN”. Trong mô hình Zero Trust, một lần xác thực thành công cũng không khiến mọi yêu cầu tiếp theo tự động đáng tin.
+Never collapse these questions into one "logged into VPN" check. Under Zero Trust, one successful login does not make every subsequent request automatically trustworthy.
 
-## 2. Mô hình phòng vệ nhiều lớp cho người dùng từ xa
+## 2. Defense-in-depth model for remote users
 
-Một kiến trúc thực tế cần hạn chế hậu quả nếu **một** lớp bảo vệ bị qua mặt:
+A practical architecture limits fallout if **one** protective layer is bypassed:
 
 ```mermaid
 flowchart TD
-    A["Identity / SSO / MFA chống phishing"] --> P["Policy decision<br/>quyền + thiết bị + ngữ cảnh"]
+    A["Identity / SSO / Phishing-resistant MFA"] --> P["Policy decision<br/>rights + device + context"]
     B["MDM/UEM enrollment + device posture"] --> P
     C["EDR / endpoint risk signals"] --> P
-    P --> E{"Điều kiện truy cập đạt?"}
-    E -- Không --> Q["Từ chối / yêu cầu khắc phục<br/>hoặc chỉ cấp quyền hạn chế"]
-    E -- Có --> G["VPN / ZTNA policy enforcement"]
+    P --> E{"Access conditions met?"}
+    E -- No --> Q["Deny / require remediation<br/>or grant restricted access only"]
+    E -- Yes --> G["VPN / ZTNA policy enforcement"]
     G --> N["Network segmentation + DNS/egress controls"]
-    N --> S["Ứng dụng: TLS, AuthN, AuthZ và audit"]
+    N --> S["Applications: TLS, AuthN, AuthZ, and audit"]
     B --> L["OS hardening + disk encryption + backup"]
     C --> O["SOC / SIEM / Incident response"]
     G --> O
     S --> O
 ```
 
-### 2.1. Defense in depth theo vai trò
+### 2.1. Defense in depth by role
 
-| Lớp | Kiểm soát chính | Giới hạn cần hiểu |
+| Layer | Primary controls | Limitations to understand |
 |---|---|---|
-| **Endpoint hardening** | Patch, cấu hình OS, disk encryption, local firewall, quyền tối thiểu | Không chứng minh thiết bị không thể nhiễm mã độc |
-| **EDR/AV** | Phát hiện hành vi, cách ly/quarantine, bảo vệ chống can thiệp | Agent có thể offline, bị lỗi hoặc bị đối tượng kiểm soát thiết bị tìm cách vô hiệu hóa |
-| **MDM/UEM** | Quản lý enrollment, profile, khóa màn hình, version, chứng chỉ | Chỉ đo được những tín hiệu được thiết bị và nền tảng hỗ trợ; posture không phải bằng chứng tuyệt đối |
-| **Identity/MFA** | Xác thực người dùng, quyền phiên, phát hiện đăng nhập đáng ngờ | Session cookie/token có thể bị lạm dụng sau MFA nếu endpoint bị xâm nhập |
-| **VPN/ZTNA** | Bảo vệ kênh/đường truy cập, điều kiện kết nối, giới hạn phạm vi tài nguyên | VPN không dọn sạch mã độc trên host; ZTNA không thay authorization của ứng dụng |
-| **Firewall/segmentation** | Chặn truy cập lateral không cần thiết, hạn chế egress | IP nguồn qua VPN chưa đủ chứng minh user/thiết bị |
-| **Application/data controls** | TLS, AuthN/AuthZ, DLP, audit, secret protection | Phải triển khai đúng ở từng dịch vụ, không phó mặc gateway |
-| **Monitoring/IR** | Tương quan sự kiện, phản ứng, bảo toàn bằng chứng | Log bị thiếu/offline hoặc sai thời gian có thể tạo khoảng trống |
+| **Endpoint hardening** | Patching, OS config, disk encryption, local firewall, least privilege | Does not prove a device cannot get malware |
+| **EDR/AV** | Behavioral detection, quarantine/isolation, tamper protection | Agents can go offline, crash, or be tampered with by privileged attackers |
+| **MDM/UEM** | Enrollment, profiles, screen lock, OS versions, certificates | Measures only platform-supported signals; posture is not absolute proof |
+| **Identity/MFA** | User auth, session rights, suspicious login detection | Session cookies/tokens can still be abused post-MFA on compromised hosts |
+| **VPN/ZTNA** | Channel protection, connection gates, scoped resources | VPN does not clean host malware; ZTNA does not replace app AuthZ |
+| **Firewall/segmentation** | Blocks unneeded lateral paths, limits egress | VPN source IP alone does not prove user/device |
+| **Application/data controls** | TLS, AuthN/AuthZ, DLP, auditing, secret protection | Must be implemented per service; never delegate solely to gateways |
+| **Monitoring/IR** | Event correlation, response, evidence preservation | Missing/offline logs or clock skew create gaps |
 
-**Nguyên tắc:** Không thiết kế một “mạng tin cậy” nơi sau khi kết nối VPN mọi máy được ping/SSH/RDP/SMB tới nhau. Truy cập nên giới hạn theo ứng dụng và vai trò, đồng thời liên tục đánh giá rủi ro.
+**Principle:** Never design a "trusted flat network" where once connected to VPN, any device can ping/SSH/RDP/SMB all others. Restrict access by application and role while continuously assessing risk.
 
-## 3. Baseline bảo mật hệ điều hành cho endpoint từ xa
+## 3. OS security baseline for remote endpoints
 
-Hạ tầng VPN mạnh vẫn bị ảnh hưởng nghiêm trọng nếu endpoint không được bảo vệ. Baseline nên định nghĩa trạng thái **tối thiểu để cho phép truy cập** và các ngoại lệ có quy trình phê duyệt.
+Even strong VPN infrastructure suffers severe exposure if endpoints go unprotected. Baselines should define the **minimum state required for access** plus formal exception approval workflows.
 
-### 3.1. Quản lý bản vá và vòng đời OS
+### 3.1. Patch management and OS lifecycle
 
-- Dùng phiên bản hệ điều hành còn được hỗ trợ và nhận bản vá bảo mật.
-- Tự động cài bản vá quan trọng theo vòng thử nghiệm/triển khai phù hợp, đặc biệt cho browser, VPN client, EDR và thành phần network stack.
-- Theo dõi **thời điểm thiết bị thực sự cài bản vá**; chỉ nhận báo cáo “đã có bản cập nhật” là chưa đủ.
-- Thiết kế reboot window và nhắc người dùng hoàn tất khi patch cần khởi động lại.
-- Đưa thiết bị quá hạn patch vào trạng thái hạn chế, remediation hoặc mất quyền truy cập nhạy cảm tùy mức độ rủi ro.
-- Lưu inventory phiên bản, tình trạng hỗ trợ, owner và các ngoại lệ có thời hạn.
+- Run supported OS versions receiving active security updates.
+- Auto-deploy critical patches through suitable test/rollout rings, especially for browsers, VPN clients, EDR, and network stacks.
+- Track **when devices actually install patches**; merely seeing "update available" is insufficient.
+- Enforce reboot windows and user reminders when patches require restarts.
+- Move overdue devices into restricted access, remediation, or lose sensitive access by risk tier.
+- Inventory versions, support status, owners, and time-bounded exceptions.
 
-Không nên chỉ dựa vào một chỉ số “OS version”. Một thiết bị dùng cùng version vẫn có thể thiếu cập nhật, bị vô hiệu hóa cơ chế bảo vệ hoặc chứa ứng dụng dễ bị khai thác.
+Never rely on a bare "OS version" string alone. Two machines on the same version can differ in security patches, disabled protections, or vulnerable third-party apps.
 
-### 3.2. Mã hóa toàn bộ ổ đĩa (full-disk encryption)
+### 3.2. Full-disk encryption
 
-Nếu laptop bị mất, **mã hóa ổ đĩa** giúp giảm khả năng truy cập dữ liệu khi thiết bị bị tắt hoặc khóa trong các điều kiện bảo vệ được duy trì.
+If a laptop is lost or stolen, **disk encryption** helps prevent unauthorized data reading while the machine stays powered off or locked under maintained security conditions.
 
-| Hệ điều hành | Cơ chế thường gặp | Việc quản trị cần xác minh |
+| Operating system | Common mechanism | Admin checks needed |
 |---|---|---|
-| Windows | BitLocker trên những edition/hardware được hỗ trợ | Encryption status, TPM/PIN policy, recovery key escrow, key access |
-| macOS | FileVault | Bật đúng ổ, recovery key quản lý an toàn, phiên bản OS và trạng thái user |
-| Linux | LUKS/dm-crypt hoặc thiết kế tương đương | Partition thực sự được mã hóa, unlock policy, backup/recovery keys |
-| iOS/Android | Mã hóa dữ liệu tích hợp với thiết bị/hệ điều hành theo model | Screen lock, secure hardware, OS support, MDM posture và dữ liệu công việc |
+| Windows | BitLocker on supported editions/hardware | Encryption status, TPM/PIN policy, recovery key escrow, key access |
+| macOS | FileVault | Correct volume encrypted, secure recovery key escrow, OS version, user state |
+| Linux | LUKS/dm-crypt or equivalent | Partitions genuinely encrypted, unlock policy, backup/recovery keys |
+| iOS/Android | OS/hardware-integrated data encryption per model | Screen lock, secure hardware, OS support, MDM posture, work data isolation |
 
-**Giới hạn:** mã hóa ổ đĩa không ngăn kẻ tấn công đọc dữ liệu nếu thiết bị đang mở khóa và bị chiếm quyền. Sleep/hibernation, DMA/boot integrity, màn hình mở, recovery key bị lộ và session đăng nhập vẫn là những điều kiện cần xét.
+**Limitation:** disk encryption does not stop an attacker reading data from an unlocked, compromised machine. Sleep/hibernation modes, DMA/boot integrity, unlocked screens, exposed recovery keys, and active sessions must all be evaluated.
 
-Recovery key phải được bảo vệ như bí mật nhạy cảm; không đưa vào ticket công khai, log hoặc tài liệu chia sẻ. Cần diễn tập khôi phục dữ liệu để tránh mã hóa giúp chống mất cắp nhưng lại gây mất dữ liệu hợp lệ khi thiết bị hỏng.
+Recovery keys must be safeguarded like sensitive secrets; never paste them into public tickets, logs, or shared docs. Drill data recovery periodically so encryption does not cause permanent loss of legitimate data upon hardware failure.
 
-### 3.3. Secure Boot, TPM và phần cứng tin cậy
+### 3.3. Secure Boot, TPM, and hardware roots of trust
 
-**Secure Boot** giúp xác minh một số thành phần khởi động theo chính sách tin cậy. **TPM/Secure Enclave** có thể hỗ trợ lưu giữ khóa, đo trạng thái boot hoặc thực thi bảo vệ khóa theo khả năng phần cứng.
+**Secure Boot** verifies selected boot components against a trust policy. **TPM/Secure Enclave** can protect keys, measure boot state, or bind keys to hardware capabilities.
 
-Không đồng nhất:
+Do not equate:
 
-- “Có TPM” với “mọi khóa đều không thể bị lấy”.
-- “Secure Boot bật” với “OS hiện tại không có malware”.
-- “Device attestation thành công” với “người dùng không thể thực hiện hành vi độc hại”.
+- "Has TPM" with "no key can ever be extracted."
+- "Secure Boot on" with "current OS has zero malware."
+- "Device attestation passed" with "user cannot perform malicious actions."
 
-Những bằng chứng này giúp tăng mức tin cậy khi được đo, xác minh và ràng buộc với session đúng cách; chúng không thay EDR hay authorization.
+These proofs boost confidence when properly measured, verified, and bound to sessions; they do not replace EDR or authorization.
 
-### 3.4. Nguyên tắc quyền tối thiểu trên máy
+### 3.4. Local least privilege
 
-- Người dùng làm việc thường ngày bằng tài khoản **không có local admin** nếu nghiệp vụ không yêu cầu.
-- Dùng elevation tạm thời và có kiểm soát cho công việc cần quyền cao.
-- Chỉ cho phần mềm được phê duyệt, kiểm soát browser extensions và cơ chế tự khởi chạy.
-- Bật local firewall theo profile mạng phù hợp, hạn chế inbound RDP/SMB/SSH khi không cần.
-- Tắt dịch vụ chia sẻ file, discovery và remote management công khai không được phép.
-- Dùng khóa màn hình tự động, xác thực sinh trắc học/PIN/password phù hợp, không cho tài khoản dùng chung.
-- Bảo vệ cài đặt bảo mật khỏi người dùng/ứng dụng không được cấp quyền thay đổi.
+- Staff perform daily work using **non-local-admin accounts** unless required by role.
+- Use controlled, temporary elevation for tasks requiring elevated rights.
+- Permit only approved software; control browser extensions and auto-run mechanisms.
+- Enable local firewalls per network profile, restricting inbound RDP/SMB/SSH when unneeded.
+- Disable unauthorized file sharing, discovery, and public remote management services.
+- Enforce auto-lock screens, suitable biometrics/PINs/passwords, and ban shared accounts.
+- Protect security settings from unauthorized tampering by users or apps.
 
-Không nên chạy dịch vụ RDP/SSH trực tiếp ra Internet chỉ để hỗ trợ một laptop từ xa. Dùng bastion/VPN/ZTNA và kiểm soát danh tính khi cần remote support.
+Never expose RDP/SSH directly to the Internet just to support a remote laptop. Use bastions/VPN/ZTNA with verified identities for remote support.
 
-### 3.5. Backup và khả năng phục hồi
+### 3.5. Backups and recoverability
 
-Endpoint từ xa vẫn cần phương án backup đối với dữ liệu công việc được phép lưu cục bộ. Nên ưu tiên kho doanh nghiệp có mã hóa, versioning, retention và phân quyền phù hợp, kèm khả năng phục hồi khi mất máy/ransomware.
+Remote endpoints still need backup plans for permitted local work files. Prefer encrypted enterprise storage with versioning, retention, and access controls, supporting recovery from loss or ransomware.
 
-Backup không tự an toàn nếu lưu chung credentials và được đồng bộ xóa hàng loạt. Cần đánh giá backup version history, khả năng khôi phục độc lập và quy trình loại bỏ dữ liệu cá nhân khi thiết bị BYOD chấm dứt hợp đồng.
+Backups are not automatically safe if sharing credentials or syncing deletions immediately. Check version history, independent recovery, and selective removal of work data when BYOD engagements end.
 
-## 4. EDR, antivirus và health monitoring trên endpoint
+## 4. EDR, antivirus, and endpoint health monitoring
 
-**Endpoint Detection and Response (EDR)** thu thập tín hiệu trên host như process execution, file modification, network connection, account behavior và những sự kiện khác theo tính năng sản phẩm. Nó giúp phát hiện, điều tra và trong một số trường hợp **cô lập thiết bị** khi có dấu hiệu xâm nhập.
+**Endpoint Detection and Response (EDR)** collects host signals such as process execution, file edits, network connections, account activity, and other product-supported events. It aids detection, investigation, and sometimes **device isolation** upon signs of compromise.
 
-### 4.1. EDR khác kiểm tra antivirus có đang bật
+### 4.1. EDR differs from checking "is antivirus turned on"
 
-| Khía cạnh | Endpoint AV truyền thống | EDR/XDR có khả năng nâng cao |
+| Aspect | Traditional endpoint AV | Advanced EDR/XDR |
 |---|---|---|
-| Kiểm tra mẫu độc hại | Có thể quét signature/heuristics | Thường kết hợp với hành vi và nhiều nguồn telemetry |
-| Quan sát process tree | Tùy sản phẩm | Thường có thông tin giúp điều tra process chain |
-| Tương quan network | Có thể giới hạn | Có thể liên kết process → IP/domain/connection nếu agent hỗ trợ |
-| Hỗ trợ response | Quarantine/deny file | Có thể isolate host, collect evidence, block indicator theo quyền |
-| Phạm vi bảo đảm | Không bảo đảm phát hiện mọi mã độc | Cũng không bảo đảm ngăn mọi hành vi, đặc biệt nếu agent offline/tampered |
+| Malicious pattern checks | Signature/heuristic scanning | Typically combines behavioral analytics and multi-source telemetry |
+| Process tree visibility | Product-dependent | Usually tracks parent-child chains for investigation |
+| Network correlation | May be limited | Can link processes → IPs/domains/connections if supported |
+| Response capability | Quarantine/block files | Can isolate hosts, collect evidence, block indicators per authority |
+| Assurance scope | Does not catch all malware | Also cannot stop everything, especially if agent is offline/tampered |
 
-**Chạy EDR không đồng nghĩa thiết bị sạch.** Cần đo agent last-seen, phiên bản engine/signature, khả năng gửi sự kiện, tamper protection và endpoint risk verdict. Một cờ `agent_installed=true` không đủ để ra quyết định truy cập vào tài nguyên quan trọng.
+**Running EDR does not prove a machine is clean.** Measure agent last-seen time, engine/signature versions, telemetry delivery, tamper protection, and endpoint risk verdicts. A static `agent_installed=true` flag is insufficient to authorize access to critical assets.
 
-### 4.2. Các tín hiệu nên đưa vào posture
+### 4.2. Signals to include in posture
 
-- Agent có mặt, được đăng ký đúng tenant/organization và còn liên lạc theo khoảng thời gian cho phép.
-- Engine phiên bản phù hợp, real-time protection hoặc sensor enabled theo chính sách.
-- Không có cảnh báo nghiêm trọng chưa được xử lý hoặc dấu hiệu compromise.
-- Thiết bị đang bật firewall và mã hóa ổ đĩa theo khả năng OS.
-- Các bản vá bảo mật và hệ điều hành đạt ngưỡng cập nhật.
-- Device ID, certificate và enrollment hợp lệ.
+- Agent present, enrolled in the right tenant/org, and checking in within allowed intervals.
+- Engine version current, real-time protection/sensor active per policy.
+- No unresolved critical alerts or signs of compromise.
+- Host firewall and disk encryption active per OS capability.
+- Security patches and OS build meet currency thresholds.
+- Valid device ID, certificate, and enrollment.
 
-Chính sách phải xác định **nguồn nào là authoritative** cho từng tín hiệu. Ví dụ trạng thái EDR của laptop do EDR management ghi nhận đáng tin hơn một HTTP header do thiết bị tự gửi ghi “healthy=true”.
+Policy must specify the **authoritative source** for each signal. For example, EDR server-recorded status is far more trustworthy than an HTTP header self-asserted by the client claiming `healthy=true`.
 
-### 4.3. Cô lập endpoint từ xa cần kế hoạch phục hồi
+### 4.3. Remote endpoint isolation needs a recovery plan
 
-Nếu EDR được lệnh cách ly mạng, nó có thể chặn phần lớn kết nối và chỉ cho các kênh quản trị/EDR cần thiết. Khi laptop đang ở ngoài văn phòng, cách ly sai có thể khiến đội IT **không còn đường quản trị hoặc hỗ trợ**. Trước khi bật tự động:
+Ordering EDR to isolate a host normally blocks most traffic except required management/EDR channels. For an off-site laptop, misapplied isolation can cut IT **off from supporting or recovering the user**. Before enabling automated isolation:
 
-1. Xác định endpoint nào đủ điều kiện isolation tự động; tài sản quản trị quan trọng có thể cần xác minh/phê duyệt.
-2. Đảm bảo kênh EDR/MDM và cơ chế phục hồi được chính sách isolate cho phép khi phù hợp.
-3. Có playbook để kết nối người dùng bằng kênh độc lập như điện thoại.
-4. Ghi audit người/automation yêu cầu, thời điểm và kết quả xác nhận trên agent.
-5. Thử phương án rollback/release isolation trong lab trước khi áp dụng rộng.
+1. Define which endpoints qualify for auto-isolation; critical admin assets may need human confirmation.
+2. Confirm isolation policies keep required EDR/MDM and recovery channels open.
+3. Keep an out-of-band playbook to reach users by phone or alternate channels.
+4. Audit who/what requested isolation, when, and agent confirmation status.
+5. Test rollback/release-isolation in a lab before wide rollout.
 
-Tín hiệu “isolation requested” **không chứng minh** thiết bị đã cách ly hoàn toàn; cần trạng thái xác nhận và kiểm tra đường mạng tương ứng.
+An "isolation requested" log **does not prove** the device is actually isolated; confirm agent acknowledgement and network checks.
 
-## 5. Quản lý thiết bị bằng MDM/UEM và device posture
+## 5. Device management with MDM/UEM and device posture
 
-**Mobile Device Management (MDM)** hoặc **Unified Endpoint Management (UEM)** hỗ trợ enrollment, quản lý profile OS/ứng dụng, certificate, cấu hình VPN/Wi-Fi, yêu cầu bảo mật và một số thao tác từ xa.
+**Mobile Device Management (MDM)** or **Unified Endpoint Management (UEM)** handles enrollment, OS/app profiles, certificates, VPN/Wi-Fi configs, security baselines, and remote actions.
 
-**Device posture** là đánh giá tình trạng thiết bị theo tập điều kiện đã xác định, ví dụ được quản lý, không jailbreak/root theo tín hiệu hỗ trợ, đã cập nhật, có encryption/EDR và không có rủi ro nghiêm trọng.
+**Device posture** evaluates device condition against defined criteria, such as managed status, no jailbreak/root per supported signals, current patches, active encryption/EDR, and no critical risks.
 
-### 5.1. Posture không phải một trạng thái tuyệt đối
+### 5.1. Posture is not a permanent state
 
-Một thiết bị có thể:
+A device can:
 
-- Đạt compliance lúc 09:00 nhưng EDR phát hiện malware lúc 09:05.
-- Bị mất mạng và không gửi health report mới.
-- Vừa cập nhật OS nhưng chưa reboot hoặc chưa gửi xác nhận.
-- Có nhiều user profile và workload khác nhau với mức độ rủi ro khác nhau.
-- Báo trạng thái “healthy” từ agent bị lỗi hoặc đã bị kẻ tấn công can thiệp.
+- Pass compliance at 09:00 yet trigger an EDR malware alert at 09:05.
+- Go offline and stop sending fresh health reports.
+- Install an OS update without rebooting or reporting back yet.
+- Host multiple user profiles or workloads with differing risk profiles.
+- Report "healthy" from a malfunctioning or attacker-tampered agent.
 
-Do đó, policy cần đặt **thời gian tối đa chấp nhận telemetry cũ**, yêu cầu re-evaluation và hành vi khi không có thông tin. Không nên coi `last_compliant=true` là quyền truy cập vô hạn.
+Accordingly, policy must bound **maximum telemetry age**, mandate re-evaluation, and govern missing data. Never treat `last_compliant=true` as infinite authorization.
 
-### 5.2. Các trạng thái truy cập theo posture
+### 5.2. Access states by posture
 
-| Trạng thái | Ví dụ | Hành động minh họa |
+| State | Example | Illustrative action |
 |---|---|---|
-| **Compliant** | Thiết bị managed, patch/EDR/encryption đạt ngưỡng | Cấp quyền theo user role và ứng dụng cần thiết |
-| **Needs remediation** | Patch quá hạn, agent chưa cập nhật | Chỉ cho vào portal/MDM/update service, giới hạn các app nhạy cảm |
-| **Unknown/offline** | Không có báo cáo mới hoặc không xác minh được identity thiết bị | Từ chối các quyền nhạy cảm hoặc áp chính sách hạn chế theo rủi ro |
-| **High risk/compromised** | EDR báo nghi compromise hoặc device certificate bị thu hồi | Chặn/thu hồi phiên và kích hoạt IR theo playbook |
-| **BYOD chưa quản lý** | Thiết bị cá nhân không có posture đủ tin cậy | Dùng browser isolation/VDI hoặc ứng dụng giới hạn, không full network VPN |
+| **Compliant** | Managed device; patches/EDR/encryption pass | Grant access per user role and needed apps |
+| **Needs remediation** | Overdue patches, outdated agent | Allow only portal/MDM/update services; block sensitive apps |
+| **Unknown/offline** | No recent report or unverified device identity | Deny sensitive permissions or enforce risk-bounded limits |
+| **High risk/compromised** | EDR flags compromise or device cert revoked | Block/terminate sessions and trigger IR playbook |
+| **Unmanaged BYOD** | Personal device lacking trusted posture | Browser isolation/VDI or narrow apps; no full network VPN |
 
-Đây là **ma trận logic**, không phải hành vi tự động của mọi sản phẩm. Mỗi điều kiện chỉ có hiệu lực khi identity, MDM/EDR và VPN/ZTNA enforcement được tích hợp đúng.
+This is a **logical matrix**, not automatic out-of-the-box behavior across all products. Conditions hold only when identity, MDM/EDR, and VPN/ZTNA enforcement integrate cleanly.
 
-### 5.3. Device certificate và khóa riêng
+### 5.3. Device certificates and private keys
 
-Một certificate do tổ chức phát cho thiết bị có thể giúp VPN/ZTNA xác minh rằng endpoint sở hữu khóa riêng tương ứng với device identity. Nhưng phải kiểm tra:
+An organization-issued device certificate helps VPN/ZTNA verify the endpoint possesses the private key tied to its device identity. Still verify:
 
-- Certificate có đúng CA, EKU, identity và thời hạn hay không.
-- Khóa riêng có được bảo vệ và tránh export trái phép khi nền tảng hỗ trợ không.
-- Enrollment có gắn với đúng asset/owner và trạng thái MDM không.
-- Certificate có bị thu hồi khi máy mất, chuyển chủ, nhân viên nghỉ việc không.
-- **User authentication và authorization** vẫn thực hiện riêng, không cấp toàn quyền chỉ vì có certificate.
+- Certificate matches the right CA, EKU, identity, and validity window.
+- Private key is protected against unauthorized export where hardware/OS supports it.
+- Enrollment maps to the valid asset/owner and active MDM state.
+- Certificate gets revoked if the machine is lost, reassigned, or staff departs.
+- **User authentication and authorization** execute independently; never grant broad access on cert alone.
 
-MAC/IP/hostname do endpoint tự khai không nên được xem là bằng chứng mạnh về thiết bị. Với mạng Wi-Fi và VPN, MAC có thể thay đổi/không được nhìn thấy từ xa; IP public thường được nhiều thiết bị chia sẻ qua NAT.
+Client-supplied MAC/IP/hostnames are weak device proof. Across Wi-Fi and VPN, MACs can change or stay hidden remotely, while public IPs are shared behind NAT.
 
-## 6. Bảo vệ danh tính người dùng, MFA và phiên đăng nhập
+## 6. Protecting user identity, MFA, and login sessions
 
-Thiết bị được quản lý vẫn có thể bị lợi dụng nếu tài khoản người dùng bị phishing hoặc session token bị đánh cắp. Vì vậy quyền truy cập từ xa nên đi qua **SSO/IdP**, MFA, conditional access và chính sách phiên phù hợp.
+Even managed devices can be abused if a user gets phished or session tokens are stolen. Remote access should route through **SSO/IdP**, MFA, conditional access, and strict session controls.
 
-### 6.1. Phân biệt mật khẩu, OTP và MFA chống phishing
+### 6.1. Passwords, OTPs, and phishing-resistant MFA
 
-| Phương pháp | Ưu điểm | Rủi ro cần nhận biết |
+| Method | Advantage | Risks to recognize |
 |---|---|---|
-| Password + SMS/OTP | Dễ triển khai, tốt hơn chỉ password trong nhiều tình huống | Có thể bị phishing real-time, SIM swap hoặc chuyển mã |
-| Push MFA | Dễ dùng trên thiết bị quản lý | Push fatigue/phishing nếu không có number matching/kiểm soát phù hợp |
-| TOTP | Không phụ thuộc SMS | Có thể bị lấy mã qua trang đăng nhập giả theo thời gian thực |
-| **FIDO2/WebAuthn security key/passkey** | Có thể ràng buộc xác thực với origin/RP và chống một số phishing dựa trên domain giả | Không khắc phục mọi dạng session hijacking hoặc malware sau login |
-| Certificate-based auth | Gắn identity với chứng chỉ/khóa, có thể dùng cho thiết bị | Cần PKI, revocation và policy xác minh đúng |
+| Password + SMS/OTP | Easy rollout; stronger than password-only in many cases | Vulnerable to real-time phishing, SIM swap, or interception |
+| Push MFA | Convenient on managed devices | Push fatigue/phishing without number matching/context |
+| TOTP | Independent of SMS | Codes can be proxied via real-time fake login pages |
+| **FIDO2/WebAuthn security key/passkey** | Cryptographically binds auth to origin/RP, resisting domain-spoof phishing | Does not stop post-login session hijacking or host malware |
+| Certificate-based auth | Binds identity to cert/key; useful for devices | Requires proper PKI, revocation, and validation policy |
 
-Đối với truy cập hệ thống nhạy cảm, ưu tiên **MFA chống phishing** như WebAuthn/FIDO2 được triển khai và xác minh đúng. Không suy rằng MFA nói chung sẽ chặn mọi kẻ tấn công sử dụng **cookie/token của phiên đã đăng nhập**.
+For sensitive systems, prefer **phishing-resistant MFA** such as properly implemented WebAuthn/FIDO2. Never assume general MFA stops attackers using **already-authenticated session cookies/tokens**.
 
-### 6.2. Token, cookie và nguy cơ session hijacking
+### 6.2. Tokens, cookies, and session hijacking risk
 
-Một trình duyệt đã đăng nhập có thể giữ session cookie hoặc access/refresh token. Nếu malware trên endpoint đọc/lạm dụng thông tin đó, kẻ tấn công có thể dùng phiên trong giới hạn chính sách, ngay cả khi người dùng trước đó đã hoàn tất MFA.
+An active browser retains session cookies or access/refresh tokens. If endpoint malware reads/abuses them, attackers can act within session scope even though the user passed MFA earlier.
 
-Các biện pháp bổ sung:
+Supplemental defenses:
 
-- Ngăn malware và browser extensions không được phê duyệt.
-- Token/cookie có scope, audience và thời gian sống phù hợp; ràng buộc phiên hoặc thiết bị khi sản phẩm hỗ trợ.
-- Dùng refresh token rotation/revocation và session controls theo rủi ro.
-- Step-up authentication khi truy cập tác vụ nhạy cảm.
-- Phát hiện thay đổi hành vi phiên và thu hồi quyền khi thiết bị bị compromise.
-- Ứng dụng dùng cookies với các thuộc tính bảo vệ phù hợp (`Secure`, `HttpOnly`, `SameSite`) theo kiến trúc web; hiểu rằng chúng **không phải biện pháp chống mọi endpoint malware**.
+- Prevent malware and unapproved browser extensions.
+- Scope tokens/cookies by audience and bounded lifetimes; bind sessions or devices where supported.
+- Enforce refresh token rotation/revocation and risk-based session controls.
+- Trigger step-up authentication for sensitive operations.
+- Detect anomalous session shifts and revoke access on device compromise.
+- Applications should set cookie flags (`Secure`, `HttpOnly`, `SameSite`) per web best practices, recognizing these **do not stop all endpoint malware**.
 
-### 6.3. Quyền cần thiết thay vì “đã vào VPN = tin cậy”
+### 6.3. Role-based need instead of "on VPN = trusted"
 
-Một người dùng hợp lệ chỉ nên có quyền tới tài nguyên được giao. Ví dụ:
+Legitimate users should reach only assigned resources. For example:
 
 ```text
-Nhân viên kế toán + thiết bị compliant
-    → ứng dụng tài chính qua ZTNA/VPN + MFA
-    → không tự động có RDP tới domain controller
+Accountant + compliant device
+    → finance app via ZTNA/VPN + MFA
+    → no automatic RDP to domain controllers
 
-Nhà thầu + thiết bị chưa managed
-    → portal/VDI phạm vi dự án
-    → không có route tới database subnet
+Contractor + unmanaged device
+    → project-scoped portal/VDI
+    → no route to database subnet
 ```
 
-Phải kiểm tra authorization trong **ứng dụng**, firewall và identity policy. Một source IP thuộc VPN address pool không phải chứng cứ đủ mạnh rằng request do nhân viên kế toán thực hiện.
+Enforce authorization inside **applications**, firewalls, and identity policies. An IP from a VPN address pool is weak proof that a request came from an authorized accountant.
 
-## 7. Cấu hình VPN client theo nguyên tắc an toàn
+## 7. Configuring VPN clients securely
 
-VPN tạo một kênh/overlay bảo vệ giao tiếp trong phạm vi được thiết kế. Các công nghệ có thể là IPsec/IKEv2, TLS-based VPN hoặc WireGuard; sự khác biệt về thuật toán và handshake không làm thay đổi yêu cầu cốt lõi: **xác thực đúng gateway, bảo vệ credential/keys và kiểm soát traffic được chuyển qua tunnel**.
+VPN establishes a channel/overlay protecting communications within configured scope. Technologies include IPsec/IKEv2, TLS-based VPN, or WireGuard; protocol/handshake differences do not alter core requirements: **verify the genuine gateway, protect credentials/keys, and control tunneled traffic**.
 
-### 7.1. Những thuộc tính cần kiểm tra
+### 7.1. Attributes to verify
 
-1. **Gateway identity:** VPN client xác thực certificate/khóa của đúng gateway; không bỏ qua cảnh báo chứng chỉ.
-2. **User/device authentication:** có danh tính người dùng, MFA và/hoặc certificate thiết bị theo policy.
-3. **Protocol/cipher:** dùng cấu hình mật mã được tổ chức hỗ trợ, tránh legacy insecure modes.
-4. **Client integrity:** VPN client có nguồn cài đặt đáng tin, được cập nhật và không cho profile không được ủy quyền.
-5. **Routing policy:** chỉ có đúng các prefix/ứng dụng cần đi qua tunnel; không vô tình mở mạng nội bộ rộng.
-6. **DNS và IPv6:** DNS resolver, split DNS, IPv6 routes và local network rules phù hợp với mô hình tunnel.
-7. **Disconnect behavior:** khi VPN mất kết nối, biết traffic nào tiếp tục đi trực tiếp, traffic nào bị chặn.
-8. **Logging & response:** kết nối được liên kết với user/device identity, session ID, IP pool và trạng thái policy.
+1. **Gateway identity:** VPN client validates the exact gateway's certificate/key; never bypass cert warnings.
+2. **User/device auth:** enforces user identity, MFA, and/or device certificate per policy.
+3. **Protocol/ciphers:** uses org-approved crypto profiles, avoiding legacy insecure modes.
+4. **Client integrity:** VPN client installed from trusted sources, patched, disallowing unauthorized profiles.
+5. **Routing policy:** pushes only required prefixes/apps; never opens wide internal networks carelessly.
+6. **DNS and IPv6:** DNS resolvers, split DNS, IPv6 routes, and local LAN rules align with tunnel model.
+7. **Disconnect behavior:** when VPN drops, explicitly governs which traffic continues direct vs. blocks.
+8. **Logging & response:** connections link to user/device identity, session ID, pool IP, and policy state.
 
-### 7.2. Full tunnel và split tunnel
+### 7.2. Full tunnel and split tunnel
 
-**Full tunnel** thường có nghĩa các lưu lượng IP trong phạm vi hệ điều hành/chính sách định tuyến được gửi vào VPN để đi qua gateway tổ chức (bao gồm lưu lượng Internet nếu được cấu hình). **Split tunnel** chỉ gửi những mạng/ứng dụng được chỉ định qua VPN, còn phần khác đi trực tiếp.
+**Full tunnel** typically sends OS/policy-scoped IP traffic into the VPN toward the corporate gateway (including Internet traffic if configured). **Split tunnel** routes only designated networks/apps through VPN while other traffic exits directly.
 
 ```text
-FULL TUNNEL (sơ đồ logic)
+FULL TUNNEL (logical sketch)
 Laptop ── VPN ── Corporate gateway ── Internet / Internal apps
 
-SPLIT TUNNEL (sơ đồ logic)
+SPLIT TUNNEL (logical sketch)
 Laptop ── VPN ── Corporate gateway ── Internal apps
       └────────── Local ISP ──────── Internet / SaaS
 ```
 
-| Tiêu chí | Full tunnel | Split tunnel |
+| Criterion | Full tunnel | Split tunnel |
 |---|---|---|
-| Tầm nhìn ở gateway công ty | Rộng hơn với traffic được tunnel | Giới hạn ở traffic đi qua tunnel |
-| Độ trễ/băng thông gateway | Có thể tăng tải và độ trễ | Có thể giảm tải, thuận lợi cho SaaS/video |
-| Rủi ro Internet egress trực tiếp | Ít hơn trong phạm vi được cấu hình thực sự | Có, cần local DNS/firewall/EDR và SaaS identity policy |
-| Phụ thuộc VPN gateway | Có thể ảnh hưởng cả Internet khi gateway lỗi | Internet trực tiếp có thể còn hoạt động khi VPN lỗi |
-| Triển khai | Cần egress capacity, DNS, IPv4/IPv6 routing và policy rõ | Cần xác định chính xác routes/domains/apps, DNS và chính sách ngoại lệ |
+| Corporate gateway visibility | Broader across tunneled traffic | Limited to VPN-routed traffic |
+| Gateway latency/bandwidth | Increases load and latency | Reduces load; suits SaaS/video |
+| Direct Internet egress risk | Lower within genuinely tunneled scope | Present; needs local DNS/firewall/EDR & SaaS identity policy |
+| VPN gateway dependency | Outage can block Internet too | Direct Internet may survive VPN drops |
+| Deployment needs | Egress capacity, DNS, IPv4/IPv6 routes, clear policy | Accurate route/domain/app lists, DNS, exception rules |
 
-**Full tunnel không mặc định là “không leak”** nếu IPv6 hoặc một interface khác không thuộc policy. **Split tunnel không mặc định là không an toàn** nếu tổ chức có bảo vệ endpoint mạnh, egress web/DNS phù hợp và thiết kế theo ứng dụng. Rủi ro phụ thuộc cách cấu hình.
+**Full tunnel is not automatically "leak-free"** if IPv6 or secondary interfaces escape policy. **Split tunnel is not automatically unsafe** given strong endpoint protections, sound web/DNS egress controls, and per-app design. Risk rests in implementation details.
 
-### 7.3. DNS, IPv6 và local LAN access
+### 7.3. DNS, IPv6, and local LAN access
 
-Một thiết bị dual-stack có thể:
+A dual-stack device might:
 
-- Được VPN cấp route IPv4 nội bộ nhưng vẫn giữ default IPv6 trực tiếp qua Wi-Fi.
-- Nhận DNS resolver doanh nghiệp cho zone nội bộ nhưng ứng dụng/browsers dùng resolver khác hoặc DoH theo chính sách.
-- Có nhiều interface (Wi-Fi, Ethernet, mobile hotspot, VPN) với metric/routing khác nhau.
-- Gửi lưu lượng tới printer/router local theo ngoại lệ **Allow local LAN access**.
+- Receive internal IPv4 routes over VPN while keeping direct IPv6 default routes via Wi-Fi.
+- Receive corporate DNS for internal zones while browsers/apps use DoH or alternate resolvers per settings.
+- Hold multiple active interfaces (Wi-Fi, Ethernet, mobile hotspot, VPN) with differing metrics/routes.
+- Reach local printers/routers under an **Allow local LAN access** exception.
 
-Không nên tuyên bố “VPN bảo vệ toàn bộ truy cập” nếu chưa kiểm tra **IPv4 route, IPv6 route, DNS route, app-based bypass và hành vi khi tunnel down**. Lưu lượng nội bộ như ARP/NDP, một số broadcast/multicast và captive portal có thể không đi qua VPN theo thiết kế.
+Never claim "VPN protects all traffic" without testing **IPv4 routes, IPv6 routes, DNS paths, app bypasses, and tunnel-down behavior**. Local traffic like ARP/NDP, certain broadcast/multicast, and captive portals normally stay off-tunnel by design.
 
 ### 7.4. Kill switch / Always-on VPN
 
-Một số client hỗ trợ **kill switch**, **always-on VPN** hoặc policy chặn traffic nếu tunnel không sẵn sàng. Mục đích là giảm rủi ro một ứng dụng đang được yêu cầu dùng VPN chuyển sang đường trực tiếp sau khi kết nối rớt.
+Some clients offer **kill switch**, **always-on VPN**, or traffic blocking when the tunnel drops, aiming to prevent required VPN apps from leaking directly upon disconnect.
 
-Tuy nhiên:
+However:
 
-- Phạm vi bảo vệ có thể chỉ áp trên một giao diện, một nhóm ứng dụng hoặc routing profile.
-- Một cấu hình sai có thể **cắt luôn đường MDM/EDR và hỗ trợ IT**.
-- Các dịch vụ cần để thiết lập VPN (DNS/captive portal/time sync) có thể cần ngoại lệ an toàn.
-- Khả năng đảm bảo khi sleep/resume, chuyển Wi-Fi hoặc roam phụ thuộc OS/VPN client.
+- Protection may apply only to one interface, app group, or routing profile.
+- Misconfiguration can **sever MDM/EDR and IT support channels**.
+- Services needed to bootstrap VPN (DNS/captive portal/time sync) may require safe exceptions.
+- Continuity across sleep/resume, Wi-Fi switches, or roaming varies by OS/VPN client.
 
-Phải thử **tunnel up/down, chuyển Wi-Fi, IPv4/IPv6, restart, captive portal** trong môi trường được phép; không chỉ kiểm tra giao diện người dùng hiển thị “Connected”.
+Test **tunnel up/down, Wi-Fi switches, IPv4/IPv6, restarts, and captive portals** in authorized environments rather than trusting a "Connected" UI icon.
 
-## 8. VPN, ZTNA và truy cập dựa trên điều kiện thiết bị
+## 8. VPN, ZTNA, and device-conditional access
 
-**VPN truyền thống** thường kết nối endpoint với một tập route/subnet qua tunnel. **Zero Trust Network Access (ZTNA)** thường hướng đến cấp quyền truy cập theo ứng dụng và policy, có thể thông qua broker/connector/proxy và kiểm tra danh tính, posture hoặc ngữ cảnh.
+**Traditional VPN** connects endpoints to selected routes/subnets through a tunnel. **Zero Trust Network Access (ZTNA)** generally grants per-application access via brokers/connectors/proxies driven by identity, posture, and context.
 
-Hai mô hình có thể cùng tồn tại; một sản phẩm VPN cũng có thể hỗ trợ các tính năng theo danh tính và posture. Thuật ngữ ZTNA **không bảo đảm thiết bị thực tế có Zero Trust** nếu policy cấu hình quá rộng.
+Both can coexist, and VPN products increasingly add identity- and posture-aware controls. The ZTNA label **does not ensure Zero Trust** if underlying policies stay wide open.
 
-### 8.1. Từ “network access” sang “application access”
+### 8.1. From "network access" to "application access"
 
 ```text
-VPN network-centric:
+Network-centric VPN:
   User + device → VPN pool IP → permitted subnets
                               → app firewall / authorization
 
-ZTNA application-centric:
+Application-centric ZTNA:
   User + device + posture → policy decision
-                          → connector cho một app cụ thể
+                          → connector for one specific app
                           → app authorization
 ```
 
-Trong cả hai mô hình:
+In both models:
 
-- Policy phải gắn với **identity người dùng và thiết bị**, không chỉ địa chỉ IP.
-- Quyền cần được đánh giá lại khi rủi ro thay đổi.
-- Các hệ thống bên trong vẫn cần TLS, authN/authZ và giám sát.
-- Một thiết bị bị compromise có thể thao tác trong quyền đã được cấp, vì vậy không thể bỏ EDR/IR.
+- Policies must bind to **user and device identities**, not just IP addresses.
+- Permissions must be re-evaluated when risk changes.
+- Internal systems still require TLS, authN/authZ, and monitoring.
+- Compromised devices can act within granted permissions, keeping EDR/IR essential.
 
-### 8.2. Device posture trong chính sách truy cập
+### 8.2. Device posture in access policy
 
-Ví dụ policy logic:
+Illustrative policy logic:
 
 ```text
 resource = finance-api
@@ -388,191 +388,191 @@ Else:
   deny or redirect to approved remediation path
 ```
 
-Đây là **pseudocode**, không phải syntax chính thức của một IdP/VPN/ZTNA sản phẩm nào. Việc có thể đánh giá từng điều kiện, xử lý kết nối đang sống và nhận độ tin cậy của posture **phụ thuộc tích hợp thực tế**.
+This is **pseudocode**, not official syntax of any IdP/VPN/ZTNA product. Condition enforcement, live session handling, and posture trustworthiness **depend on real integration**.
 
-### 8.3. Policy decision và policy enforcement phải nối đúng
+### 8.3. Policy decision and enforcement must connect properly
 
-Nếu IdP trả trạng thái “device noncompliant” nhưng gateway không nhận/cưỡng chế kết quả ấy, quyền mạng có thể vẫn còn. Nếu VPN gateway chặn kết nối mới nhưng session cũ tiếp tục tồn tại, phản ứng chưa đạt mục tiêu.
+If the IdP marks a device "noncompliant" yet the gateway ignores or fails to enforce it, network access persists. If the VPN gateway blocks new logins while old sessions stay open, containment falls short.
 
-Khi thiết kế:
+When designing:
 
-1. Nêu rõ hệ thống **đưa quyết định** (IdP/NAC/conditional access) và hệ thống **thực thi** (VPN/ZTNA/firewall/app).
-2. Xác định thời điểm đánh giá lại và mức cũ tối đa của posture.
-3. Thử trường hợp EDR offline, thiết bị mất certificate, user bị vô hiệu hóa và phiên đang hoạt động.
-4. Kiểm tra cách revoke/disconnect thực sự có tác dụng.
-5. Ghi evidence về quyết định policy, trạng thái enforcement, user/device/session và quyền ứng dụng.
+1. Specify the **decision point** (IdP/NAC/conditional access) and **enforcement point** (VPN/ZTNA/firewall/app).
+2. Define re-evaluation intervals and maximum posture staleness.
+3. Test offline EDR, lost device certs, disabled users, and active sessions.
+4. Verify session revocation/disconnect actually takes effect.
+5. Capture evidence of policy decisions, enforcement state, user/device/session, and app permissions.
 
-## 9. Wi-Fi công cộng, mạng gia đình và kết nối ngoài văn phòng
+## 9. Public Wi-Fi, home networks, and off-office connections
 
-### 9.1. SSID giả, captive portal và thông điệp đăng nhập
+### 9.1. Fake SSIDs, captive portals, and login prompts
 
-Ở khách sạn hoặc quán cà phê, tên SSID có thể bị sao chép; thiết bị có thể hiển thị **captive portal** trước khi được phép truy cập Internet. Người dùng không nên nhập mật khẩu doanh nghiệp vào một trang portal không thuộc luồng xác thực đã được phê duyệt.
+In hotels or cafés, SSIDs can be spoofed, and networks may show **captive portals** before allowing Internet access. Users must never type corporate passwords into portal pages outside approved SSO workflows.
 
-Biện pháp thực hành:
+Practical precautions:
 
-- Xác minh tên mạng với đơn vị cung cấp nếu cần; không tự động kết nối lại SSID lạ.
-- Chỉ cung cấp thông tin Wi-Fi mà địa điểm thực sự yêu cầu; không dùng thông tin đăng nhập công ty cho portal ngẫu nhiên.
-- Dùng HTTPS với kiểm tra chứng chỉ; không bỏ qua cảnh báo TLS.
-- Kết nối VPN/ZTNA theo policy trước khi truy cập tài nguyên cần bảo vệ.
-- Chỉ mở browser/login site của công ty qua bookmark/SSO domain được quản lý; cảnh giác QR code và link giả.
-- Xem xét dùng mạng di động/hotspot được quản lý khi môi trường Wi-Fi công cộng có rủi ro cao.
+- Confirm network names with the venue when needed; disable auto-join for unfamiliar SSIDs.
+- Enter only venue-required Wi-Fi details; never reuse corporate credentials on random portals.
+- Rely on HTTPS with strict cert checks; never click through TLS warnings.
+- Connect VPN/ZTNA per policy before touching protected resources.
+- Open corporate sites/logins solely via managed bookmarks/SSO domains; treat QR codes and random links carefully.
+- Consider corporate-managed cellular/hotspots in high-risk public Wi-Fi environments.
 
-### 9.2. Mạng gia đình không mặc nhiên tin cậy
+### 9.2. Home networks are not implicitly trustworthy
 
-Router gia đình có thể sử dụng firmware cũ, mật khẩu quản trị yếu hoặc DNS settings đã thay đổi. Các thiết bị IoT/camera/TV trong cùng subnet cũng không nhất thiết an toàn.
+Home routers often run outdated firmware, weak admin passwords, or altered DNS settings. Smart TVs, cameras, and IoT gear sharing the subnet may also be insecure.
 
-Tổ chức nên:
+Organizations should:
 
-- Yêu cầu endpoint local firewall chặn inbound không cần thiết trên profile mạng công cộng.
-- Không cho chia sẻ file/screen/remote admin rộng tới mọi thiết bị trong LAN.
-- Dùng DNS/proxy policy phù hợp và giám sát thiết bị truy cập dịch vụ nội bộ.
-- Hướng dẫn người dùng cập nhật router, đổi mật khẩu quản trị và dùng Wi-Fi được bảo vệ theo khả năng thiết bị.
-- Cẩn trọng khi VPN bật “allow local network”: máy vẫn có thể giao tiếp với các thiết bị gia đình ngoài phạm vi tunnel.
+- Enforce endpoint local firewalls blocking unneeded inbound traffic on public/home profiles.
+- Disable broad file/screen/remote-admin sharing across local subnets.
+- Enforce DNS/proxy policies and monitor endpoints accessing internal services.
+- Advise staff to patch routers, change default admin passwords, and use protected Wi-Fi.
+- Scrutinize VPN "allow local network" options, as they permit off-tunnel communication with home devices.
 
-Việc dùng VPN **không vô hiệu hóa mã độc có sẵn trong laptop**, không tự bảo vệ toàn bộ thiết bị gia đình và không sửa được mọi cấu hình router bị chiếm quyền.
+Running VPN **does not neutralize pre-existing laptop malware**, protect other home devices, or fix a hijacked router.
 
-### 9.3. DNS-over-HTTPS, TLS và giới hạn bảo vệ
+### 9.3. DNS-over-HTTPS, TLS, and protection limits
 
-HTTPS/TLS giúp bảo vệ phiên tới ứng dụng khi xác minh endpoint đúng; VPN bảo vệ traffic thuộc tunnel. DNS truyền thống có thể bị thay đổi trong một số môi trường mạng không tin cậy; DNS mã hóa như DoH/DoT bảo vệ đường tới resolver phù hợp nhưng không thay DNSSEC hoặc TLS hostname verification.
+HTTPS/TLS protects application sessions when endpoint verification holds; VPN protects tunnel-bound traffic. Plaintext DNS can be tampered with on untrusted networks; encrypted DNS like DoH/DoT secures transit to the resolver yet does not replace DNSSEC or TLS hostname checks.
 
-Một giải pháp VPN có thể yêu cầu dùng DNS doanh nghiệp để phân giải private zones. Nếu browser dùng DoH riêng đi ngoài tunnel, DNS nội bộ có thể không hoạt động hoặc dữ liệu DNS thoát khỏi chính sách quan sát của tổ chức. Không tự tắt DoH/DoT trên mọi thiết bị: phải quyết định theo kiến trúc resolver, yêu cầu riêng tư, khả năng giám sát và mức độ tin cậy.
+A VPN may mandate corporate DNS to resolve private zones. If browsers send custom DoH outside the tunnel, internal resolution breaks or DNS visibility leaves corporate control. Never toggle DoH/DoT blindly across all machines: align with resolver architecture, privacy needs, visibility, and trust models.
 
-## 10. Dữ liệu công việc trên thiết bị từ xa
+## 10. Corporate data on remote devices
 
-Một phiên VPN mã hóa chỉ bảo vệ đoạn truyền dẫn trong phạm vi tunnel; **dữ liệu tải xuống endpoint vẫn có thể bị lộ** qua file cục bộ, clipboard, email cá nhân, cloud sync không được phê duyệt hoặc màn hình mở ở nơi công cộng.
+Encrypted VPN sessions protect transit inside the tunnel only; **data downloaded onto endpoints remains exposed** via local files, clipboard, personal email, unapproved cloud sync, or shoulder surfing in public places.
 
-### 10.1. Data protection theo vòng đời
+### 10.1. Lifecycle data protection
 
-| Giai đoạn | Ví dụ rủi ro | Kiểm soát |
+| Stage | Risk example | Controls |
 |---|---|---|
-| Dữ liệu đang truyền | Truy cập qua mạng lạ, lỗi certificate | TLS đúng hostname, VPN/ZTNA phù hợp, không bỏ xác minh |
-| Dữ liệu trên ổ đĩa | Mất máy, trộm ổ, backup cá nhân | Full-disk encryption, vùng lưu enterprise, hạn chế local copies |
-| Dữ liệu đang sử dụng | Clipboard, browser extension, screenshot, copy/paste | Endpoint protection, DLP/VDI theo khả năng, user training |
-| Dữ liệu đồng bộ | Personal drive, app ngoài policy, backup không kiểm soát | Conditional access, CASB/DLP, app allowlist và audit |
-| Dữ liệu sau khi nghỉ việc | Còn tài khoản/session/cached documents | Selective wipe khi hỗ trợ, token revoke, account deprovision, retention policy |
+| Data in transit | Untrusted networks, cert errors | Proper TLS hostname validation, VPN/ZTNA, no cert bypasses |
+| Data at rest | Lost laptop, stolen drive, personal backups | Full-disk encryption, enterprise storage scopes, limit local copies |
+| Data in use | Clipboard, browser extensions, screenshots, copy/paste | Endpoint protection, DLP/VDI where supported, user training |
+| Synced data | Personal drives, shadow apps, uncontrolled backups | Conditional access, CASB/DLP, app allowlists, auditing |
+| Post-departure data | Lingering accounts/sessions/cached docs | Selective wipe if supported, token revocation, deprovisioning, retention |
 
-### 10.2. VDI/browser isolation có thể giảm dữ liệu tại BYOD
+### 10.2. VDI/browser isolation minimizes data on BYOD
 
-Với thiết bị cá nhân hoặc nhà thầu không thể kiểm soát toàn bộ OS, một tổ chức có thể dùng:
+For personal or contractor devices where full OS management is unfeasible, organizations can use:
 
-- **Virtual Desktop Infrastructure (VDI):** ứng dụng/dữ liệu xử lý chủ yếu trên môi trường doanh nghiệp; endpoint nhận màn hình/đầu vào theo giao thức hỗ trợ.
-- **Remote browser isolation:** cách ly phần chạy trình duyệt và kiểm soát những dữ liệu được chuyển xuống thiết bị.
-- **Application-level access:** web portal với quyền hạn chế, không cấp full network VPN.
+- **Virtual Desktop Infrastructure (VDI):** apps/data run inside enterprise infrastructure; endpoints stream display/input only.
+- **Remote browser isolation:** runs browser rendering remotely, limiting what reaches the endpoint.
+- **Application-level access:** constrained web portals without full network VPN.
 
-Các giải pháp này **không bảo đảm dữ liệu không thể bị chụp hoặc nhập lại**, và thiết bị người dùng vẫn có thể có keylogger hoặc màn hình bị ghi. Cần kiểm soát download/clipboard/printing theo mức rủi ro và giữ auth ở ứng dụng.
+These **do not guarantee data cannot be photographed or re-typed**, and endpoints could still host keyloggers or screen recorders. Govern downloads/clipboard/printing by risk and enforce in-app authentication.
 
-### 10.3. Chính sách riêng tư của người dùng
+### 10.3. User privacy policies
 
-Khi triển khai MDM/EDR trên thiết bị cá nhân, tổ chức phải minh bạch về dữ liệu thu thập, khả năng remote wipe, quyền truy cập và cách tách dữ liệu công việc khỏi dữ liệu riêng. Có thể ưu tiên **work profile/containerization** trên nền tảng hỗ trợ và selective wipe thay vì xóa toàn bộ thiết bị khi không được phép.
+When deploying MDM/EDR on personal devices, disclose clearly what is collected, remote wipe capabilities, access permissions, and work/personal separation. Prefer **work profiles/containerization** on supporting platforms with selective wipe instead of full device wipes unless authorized.
 
-**BYOD không mặc nhiên cấp quyền cài agent giám sát toàn bộ hoạt động cá nhân.** Cần chính sách, đồng ý phù hợp, bảo vệ dữ liệu và giải pháp thay thế như VDI nếu mức quản lý cần thiết không thể được chấp nhận.
+**BYOD never grants implicit permission to install invasive full-device personal surveillance.** Establish clear policy, consent, data safeguards, and VDI alternatives where required management is unacceptable.
 
-## 11. Threat modeling: những tấn công nhắm vào remote endpoint
+## 11. Threat modeling: attacks targeting remote endpoints
 
-Mục tiêu của mô hình hóa mối đe dọa là chỉ rõ **tài sản cần bảo vệ, ranh giới tin cậy, khả năng kẻ tấn công và bằng chứng cần theo dõi**. Không nên dùng một danh sách “best practices” mà không xét các luồng dữ liệu thực tế của tổ chức.
+Threat modeling identifies **assets to protect, trust boundaries, adversary capabilities, and evidence to watch**. Avoid generic "best-practice" checklists disconnected from real organizational data flows.
 
-### 11.1. Tài sản, đối tượng và đường tấn công
+### 11.1. Assets, actors, and attack surfaces
 
-| Tài sản | Ví dụ | Hậu quả nếu bị xâm phạm |
+| Asset | Examples | Impact if compromised |
 |---|---|---|
-| Danh tính người dùng | SSO password, MFA registration, recovery channel | Đăng nhập trái phép, chiếm quyền tài khoản |
-| Chứng chỉ/khóa thiết bị | VPN client certificate, WireGuard private key | Giả mạo thiết bị hoặc kết nối trong phạm vi khóa được cấp |
-| Phiên và token | Browser cookie, OAuth refresh token, VPN session | Chiếm quyền phiên dù MFA đã từng hoàn thành |
-| Dữ liệu công việc | Tài liệu nội bộ, dữ liệu khách hàng, khóa API | Rò rỉ bí mật, vi phạm quyền riêng tư |
-| Tính toàn vẹn OS | Boot chain, kernel/driver, EDR agent, browser | Mã độc, theo dõi hoạt động, vô hiệu hóa phòng vệ |
-| Khả năng truy cập | VPN/IdP/MDM enrollment và recovery | Người dùng bị khóa khỏi môi trường làm việc, gián đoạn dịch vụ |
-| Kênh quản trị | Remote support, EDR isolation, MDM commands | Thao tác trái quyền hoặc mất khả năng ứng cứu |
+| User identity | SSO password, MFA registration, recovery channels | Unauthorized logins, account takeover |
+| Device certs/keys | VPN client cert, WireGuard private key | Device impersonation or access within key scope |
+| Sessions and tokens | Browser cookies, OAuth refresh tokens, VPN sessions | Session hijacking despite earlier MFA |
+| Corporate data | Internal docs, customer records, API keys | Secret exposure, privacy breaches |
+| OS integrity | Boot chain, kernel/drivers, EDR agent, browser | Malware persistence, surveillance, disabled defenses |
+| Access availability | VPN/IdP/MDM enrollment and recovery | User lockouts, operational disruption |
+| Admin channels | Remote support, EDR isolation, MDM commands | Unauthorized actions or loss of response capability |
 
-### 11.2. Bảng mối đe dọa và biện pháp phòng vệ
+### 11.2. Threat and defense matrix
 
-| Mối đe dọa | Dấu hiệu / điều kiện | Biện pháp phòng vệ |
+| Threat | Indicators / preconditions | Defenses |
 |---|---|---|
-| **Phishing IdP/VPN** | Người dùng mở trang SSO hoặc cổng VPN giả | MFA chống phishing, domain allowlist, browser protection, training |
-| **Session/token theft** | Token dùng từ môi trường lạ, browser/extension bị xâm nhập | EDR, session controls, token revoke, step-up auth, app logging |
-| **Infostealer/ransomware** | Process lạ, thay đổi nhiều file, EDR detection | Patch, application control, EDR, backup và IR isolation |
-| **Mất/đánh cắp laptop** | Device offline bất thường, báo mất, truy cập ngoài dự kiến | Disk encryption, screen lock, thu hồi account/cert, selective/full wipe phù hợp |
-| **Evil twin / Wi-Fi lạ** | SSID giống nhau, captive portal đáng ngờ | Xác thực HTTPS/VPN gateway, managed Wi-Fi profile, tránh credential reuse |
-| **Endpoint → mạng nội bộ lateral movement** | VPN user đột nhiên quét SMB/RDP/SSH nhiều subnet | Microsegmentation, deny by default, EDR/NDR, hạn chế route VPN |
-| **VPN client/gateway lỗi thời** | Phiên bản có lỗ hổng hoặc cài từ nguồn không tin | Patch nhanh, kiểm kê versions, ký mã, chỉ cài từ nguồn được duyệt |
-| **DNS/local network abuse** | DNS resolver đổi, mDNS/SMB inbound, IPv6 path ngoài VPN | Local firewall, DNS policy, route validation, split-tunnel review |
-| **Credential reuse / mật khẩu yếu** | Password bị dùng ở nhiều dịch vụ, failed sign-ins | Password manager, SSO, MFA mạnh, compromised credential monitoring |
-| **Policy posture bypass** | Gateway tin client tự khai “healthy”, agent mất liên lạc | Server-side verified posture, freshness, revoke, policy enforcement |
-| **BYOD data leakage** | File tải xuống personal drive, app sync không kiểm soát | VDI/isolated browser, DLP, session controls, hạn chế tải xuống |
-| **Insider misuse** | User hợp lệ tải dữ liệu ngoài nhiệm vụ | Authorization, DLP, logging theo mục đích, review quyền |
+| **IdP/VPN phishing** | User hits fake SSO or VPN portal | Phishing-resistant MFA, domain allowlists, browser protection, training |
+| **Session/token theft** | Token replayed from anomalous environment, compromised browser/extension | EDR, session controls, token revocation, step-up auth, app logs |
+| **Infostealer/ransomware** | Unknown processes, mass file edits, EDR alerts | Patching, app control, EDR, backups, IR isolation |
+| **Lost/stolen laptop** | Unusual offline state, loss report, unexpected login | Disk encryption, screen lock, account/cert revocation, selective/full wipe |
+| **Evil twin / rogue Wi-Fi** | Duplicate SSIDs, suspicious captive portals | HTTPS/VPN gateway validation, managed Wi-Fi profiles, avoid password reuse |
+| **Endpoint → internal lateral movement** | VPN user abruptly scans SMB/RDP/SSH across subnets | Microsegmentation, default deny, EDR/NDR, narrow VPN routes |
+| **Outdated VPN client/gateway** | Vulnerable builds or untrusted installers | Rapid patching, version inventory, code signing, approved sources |
+| **DNS/local network abuse** | Altered DNS resolvers, inbound mDNS/SMB, off-VPN IPv6 paths | Local firewalls, DNS policies, route checks, split-tunnel reviews |
+| **Credential reuse / weak passwords** | Reused passwords, failed sign-ins | Password managers, SSO, strong MFA, compromised credential checks |
+| **Posture bypass** | Gateway trusts client-claimed "healthy", agent offline | Server-verified posture, freshness checks, revocation, PEP enforcement |
+| **BYOD data leakage** | Downloads to personal cloud, unmanaged sync apps | VDI/isolated browser, DLP, session controls, download blocks |
+| **Insider misuse** | Authorized user extracts out-of-scope data | Authorization, DLP, scoped logging, privilege reviews |
 
-**Đường vào và đường ra khác nhau:** malware có thể vào qua tài liệu độc hại hoặc browser, rồi dùng VPN hợp lệ làm cầu nối tới mạng nội bộ. Cần kiểm soát cả **endpoint → doanh nghiệp** và **doanh nghiệp → endpoint** theo quyền được cấp.
+**Inbound and outbound paths differ:** malware can enter via a malicious document or browser, then ride the valid VPN into internal networks. Control both **endpoint → enterprise** and **enterprise → endpoint** per entitlement.
 
-### 11.3. Cách suy luận một tình huống
+### 11.3. Reasoning through a scenario
 
-**Quan sát:** EDR thấy một process lạ trên laptop đang kết nối VPN, đồng thời firewall log ghi source IP thuộc VPN pool gọi nhiều server qua TCP `445`.
+**Observation:** EDR flags an unknown process on a VPN-connected laptop while firewall logs show that VPN pool IP probing multiple servers on TCP `445`.
 
-**Giả thuyết:** Thiết bị có thể bị lạm dụng để discovery/lateral movement. Tuy nhiên cũng có thể là một công cụ hỗ trợ được phê duyệt, script inventory hoặc mapping IP sai.
+**Hypothesis:** The device may be abused for discovery/lateral movement. Yet it could also be an approved support tool, inventory script, or stale IP mapping.
 
-**Cần kiểm chứng:** user/device ID của VPN session tại **đúng thời điểm**, EDR process tree, file signer, admin change ticket, route/subnet thực sự được phép, danh sách đích và kết quả từ endpoint liên quan. Chỉ khi có bằng chứng phù hợp mới gán incident severity và thực thi chặn/cô lập.
+**Must verify:** exact-timestamp user/device ID of the VPN session, EDR process tree, binary signer, admin change tickets, actually permitted routes/subnets, destination list, and endpoint findings. Assign incident severity and isolate/block only with supporting evidence.
 
-Không dùng IP public/NAT hiện tại để quy kết người dùng trong một sự kiện lịch sử. Phải đối chiếu phiên VPN, NAT translation và timestamp.
+Never attribute historical activity solely from current public/NAT IPs. Reconcile VPN sessions, NAT translations, and timestamps.
 
-## 12. Chính sách truy cập theo loại thiết bị và nhóm người dùng
+## 12. Access policies by device class and user group
 
-Không phải mọi endpoint nên được quản trị giống nhau. Một thiết bị công ty đã enroll có thể đáp ứng EDR/MDM đầy đủ, trong khi BYOD hoặc máy nhà thầu có những giới hạn riêng về quản trị.
+Not all endpoints can be governed identically. Corporate-enrolled machines can run full EDR/MDM, while BYOD or contractor laptops impose management boundaries.
 
-### 12.1. Ma trận định hướng
+### 12.1. Directional policy matrix
 
-| Đối tượng | Điều kiện tối thiểu minh họa | Đường truy cập khuyến nghị | Quyền |
+| Subject | Illustrative minimum prerequisites | Recommended access path | Permissions |
 |---|---|---|---|
-| Nhân viên, laptop công ty managed | SSO + MFA chống phishing, MDM compliant, encryption, EDR khỏe | VPN theo app/prefix hoặc ZTNA | Ứng dụng theo role, không mở toàn bộ RFC1918 |
-| IT admin, thiết bị quản trị chuyên dụng | Điều kiện trên + PIM/JIT, mạnh hơn về chứng chỉ/attestation | Admin ZTNA/bastion qua đường riêng | Quyền quản trị tạm thời, log/audit đầy đủ |
-| Nhà thầu, thiết bị do đối tác quản lý | Identity được cấp rõ hạn, tín hiệu posture đáng tin hoặc cô lập phiên | Portal/VDI/ZTNA app-specific | Chỉ dự án được phép, hết hạn tự động |
-| BYOD không enroll | SSO/MFA, browser/session controls, hạn chế dữ liệu | VDI/remote browser/web app được phê duyệt | Không full-tunnel vào LAN nội bộ |
-| Thiết bị mobile managed | OS hỗ trợ, app protection, device compliance | Per-app VPN/ZTNA khi phù hợp | Email/collaboration theo điều kiện |
-| Thiết bị EDR high-risk | Không đáp ứng policy | Deny/quarantine/remediation | Chỉ service phục hồi được phép |
+| Employee, corporate managed laptop | SSO + phishing-resistant MFA, MDM compliant, encryption, healthy EDR | App/prefix-scoped VPN or ZTNA | Role-scoped apps; never all of RFC1918 |
+| IT admin, dedicated admin machine | Above + PIM/JIT, stronger cert/attestation | Dedicated admin ZTNA/bastion path | Temporary admin rights, full audit logging |
+| Contractor, partner-managed device | Time-bounded issued identity, trusted posture or isolated session | App-specific portal/VDI/ZTNA | Approved project only; auto-expiry |
+| Unenrolled BYOD | SSO/MFA, browser/session controls, data limits | VDI/remote browser/approved web apps | No full-tunnel into internal LAN |
+| Managed mobile device | Supported OS, app protection, device compliance | Per-app VPN/ZTNA where suitable | Conditional email/collaboration |
+| High-risk EDR device | Fails policy | Deny/quarantine/remediation | Recovery services only |
 
-Đây là **mô hình minh họa**, không phải tiêu chuẩn bắt buộc cho mọi doanh nghiệp. Mức truy cập phải dựa trên dữ liệu nhạy cảm, rủi ro nghiệp vụ, thiết bị được hỗ trợ và quy định liên quan.
+This is an **illustrative model**, not a universal standard. Calibrate access to data sensitivity, business risk, supported devices, and regulations.
 
-### 12.2. Truy cập đặc quyền từ xa
+### 12.2. Remote privileged access
 
-Đối với quản trị hạ tầng, nên tách:
+For infrastructure administration, separate:
 
-- **Thiết bị thường dùng** để email/web và **thiết bị/môi trường quản trị** khi rủi ro yêu cầu.
-- **User account** và **privileged account** với quyền/phạm vi khác nhau.
-- Đường truy cập quản trị qua **bastion, PAM/PIM, JIT** và session recording nếu tổ chức cho phép.
-- Mạng/VRF quản trị khác mạng nhân viên; chỉ mở đúng protocol/port/host cần thiết.
-- Không cho RDP/SSH tới domain controller, hypervisor hoặc cloud control plane từ mọi IP trong VPN pool.
+- **Daily-use devices** (email/web) from **admin devices/environments** when risk warrants.
+- **Regular user accounts** from **privileged accounts** with distinct scopes.
+- Admin paths through **bastions, PAM/PIM, JIT**, and session recording where authorized.
+- Admin networks/VRFs from staff networks; open only needed protocols/ports/hosts.
+- Never allow RDP/SSH to domain controllers, hypervisors, or cloud control planes from general VPN pools.
 
-Một “VPN admin” chia sẻ mật khẩu hoặc một account dùng chung là rủi ro kiểm toán lớn. Nên cấp danh tính cá nhân và quyền tạm thời theo nhiệm vụ để có thể truy vết.
+Shared "VPN admin" passwords or generic accounts pose grave audit risks. Issue individual named identities and task-scoped temporary grants for accountability.
 
-### 12.3. Khi compliance không đạt: fail-open hay fail-closed?
+### 12.3. When compliance fails: fail-open or fail-closed?
 
-Một quyết định thực tế là nếu MDM/EDR backend mất kết nối, hệ thống sẽ **giữ hay rút quyền**. Không có một đáp án phù hợp mọi ứng dụng:
+A practical decision is whether to **keep or cut access** if MDM/EDR backends lose connectivity. No single rule fits all apps:
 
-- Với tài nguyên cực nhạy cảm, **không xác minh được posture** có thể đồng nghĩa từ chối truy cập.
-- Với dịch vụ hỗ trợ/khắc phục, cần **đường remediation** giới hạn để người dùng cập nhật agent, CA hoặc OS.
-- Với truy cập đã được cấp trước, phải quy định **thời hạn phiên và thời gian tồn tại của tín hiệu cũ**, không tự kéo dài vô hạn.
-- Trường hợp khẩn cấp phải có cơ chế **break-glass** chặt chẽ, phê duyệt, thời hạn và audit; không dựa vào tài khoản chung.
+- For ultra-sensitive assets, **unverified posture** may require denying access.
+- For support/repair services, keep a bounded **remediation path** so agents, CAs, or OSes can update.
+- For pre-existing grants, enforce **session TTLs and stale-signal bounds**, never extending infinitely.
+- Emergencies require strict **break-glass** rules with approvals, expirations, and audits—never shared accounts.
 
-Tính sẵn sàng và bảo mật cần được phân tích bằng **tác động nếu cho phép sai** và **tác động nếu chặn nhầm**, không bằng cách tắt toàn bộ posture validation khi gặp lỗi dịch vụ.
+Balance availability and security by weighing **false-allow impact** vs. **false-block impact**, rather than turning off posture validation during backend glitches.
 
-## 13. Thực hành quan sát endpoint, tunnel và routing
+## 13. Practical observation of endpoints, tunnels, and routing
 
-Các lệnh sau dùng để **đọc trạng thái** trong môi trường được phép. Không cần thay đổi cấu hình hoặc tắt firewall/VPN để thực hiện. Tên dịch vụ, quyền và cú pháp khả dụng tùy OS, edition và sản phẩm quản lý.
+Commands below **read status** in authorized environments without modifying configs or disabling firewalls/VPNs. Exact service names, privileges, and syntax depend on OS, edition, and management tools.
 
-### 13.1. Windows: phiên OS, mã hóa, bảo vệ và mạng
+### 13.1. Windows: OS build, encryption, protection, and networking
 
 ```powershell
-# Thông tin cơ bản về phiên bản OS và bản cập nhật đã cài (kết quả tùy edition).
+# Basic OS version and installed patches (output varies by edition).
 Get-ComputerInfo | Select-Object OsName, OsVersion, OsBuildNumber
 Get-HotFix | Select-Object -First 10
 
-# Trạng thái BitLocker trên hệ thống hỗ trợ và có module/quyền phù hợp.
+# BitLocker status on supported systems with module/permissions.
 Get-BitLockerVolume | Select-Object MountPoint, ProtectionStatus, VolumeStatus
 
-# Microsoft Defender trên hệ thống sử dụng Defender và có cmdlet tương ứng.
+# Microsoft Defender on Defender-managed systems with matching cmdlets.
 Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled
 
-# Firewall profile ở Windows.
+# Windows firewall profiles.
 Get-NetFirewallProfile | Select-Object Name, Enabled, DefaultInboundAction
 
-# Địa chỉ, default route, DNS và những VPN profiles được công cụ nhận diện.
+# Addresses, default routes, DNS, and recognized VPN profiles.
 Get-NetIPConfiguration
 Get-NetRoute -DestinationPrefix '0.0.0.0/0'
 Get-NetRoute -DestinationPrefix '::/0'
@@ -580,319 +580,319 @@ Get-DnsClientServerAddress
 Get-VpnConnection
 ```
 
-Lưu ý:
+Notes:
 
-- `Get-BitLockerVolume` không có ở mọi Windows edition và trạng thái hiển thị có thể cần quyền quản trị; không dùng nó để khẳng định mã hóa hoàn toàn nếu môi trường dùng giải pháp khác.
-- `Get-MpComputerStatus` không đại diện cho EDR bên thứ ba; phải đối chiếu agent/console sản phẩm đang dùng.
-- `Get-VpnConnection` chỉ hiện những VPN profiles do cơ chế Windows hỗ trợ và thuộc phạm vi lệnh; nhiều VPN client độc lập không xuất hiện tại đây.
-- `Get-NetRoute` hiển thị một phần routing table; **route metric, interface và policy per-app** cũng quyết định đường gói thực tế.
-- Tránh in và chia sẻ recovery keys, private keys, full VPN configs hoặc dữ liệu định danh nhạy cảm trong log chẩn đoán.
+- `Get-BitLockerVolume` is absent on some Windows editions and may require admin rights; never assume it proves full encryption if third-party disk encryption is used.
+- `Get-MpComputerStatus` does not cover third-party EDR; inspect the active product's agent/console.
+- `Get-VpnConnection` shows only Windows-managed VPN profiles in scope; many standalone VPN clients won't appear there.
+- `Get-NetRoute` shows part of the routing table; **route metrics, interfaces, and per-app policies** also govern live packet paths.
+- Avoid printing or sharing recovery keys, private keys, full VPN configs, or sensitive identifiers in diagnostic logs.
 
-### 13.2. macOS: FileVault, trạng thái bảo mật và mạng
+### 13.2. macOS: FileVault, security status, and networking
 
 ```bash
-# Mã hóa ổ đĩa trên macOS.
+# Disk encryption on macOS.
 fdesetup status
 
-# Gatekeeper status theo cơ chế macOS có hỗ trợ.
+# Gatekeeper status per macOS support.
 spctl --status
 
-# Dịch vụ mạng và thông tin DNS/network reachability.
+# Network services and DNS/network reachability info.
 networksetup -listallnetworkservices
 scutil --dns
 scutil --nwi
 
-# Phiên bản hệ điều hành.
+# OS version.
 sw_vers
 
-# Đường đi mặc định IPv4/IPv6 (cú pháp phụ thuộc bản macOS).
+# IPv4/IPv6 default routes (syntax depends on macOS version).
 netstat -rn -f inet
 netstat -rn -f inet6
 ```
 
-`spctl --status` **không tự đo toàn bộ sức khỏe endpoint** hay kết quả EDR; nó chỉ cung cấp một khía cạnh về chính sách thực thi. MDM/EDR/device certificate status phải được kiểm tra ở console phù hợp. Một số lệnh có thể thay đổi hành vi theo phiên bản macOS.
+`spctl --status` **does not assess overall endpoint health** or EDR state; it reports only one execution-policy facet. Check MDM/EDR/device certificates in appropriate consoles. Command behavior can vary across macOS releases.
 
 ### 13.3. Linux: disk encryption, firewall, routes, DNS
 
 ```bash
-# Phiên bản OS, kernel, interface và địa chỉ.
+# OS release, kernel, interfaces, and addresses.
 cat /etc/os-release
 uname -r
 ip -br address
 
-# IPv4/IPv6 routes và policy routing (nếu có).
+# IPv4/IPv6 routes and policy routing (if present).
 ip route show
 ip -6 route show
 ip rule show
 
-# Resolver configuration ở môi trường hiện tại.
+# Current resolver config.
 cat /etc/resolv.conf
 resolvectl status
 
-# Filesystem và block devices: hỗ trợ điều tra nhưng không tự chứng minh toàn bộ FDE.
+# Filesystems and block devices: aids inspection, not standalone proof of full FDE.
 lsblk -f
 findmnt -no SOURCE /
 
-# Kiểm tra trạng thái firewall theo nền tảng đang dùng.
+# Check firewall status per active platform tooling.
 sudo nft list ruleset
 ```
 
-Không phải mọi Linux distro dùng `systemd-resolved` hoặc `nftables`/dịch vụ tương ứng. Với máy dùng LUKS, trạng thái cần được xác minh bằng cơ chế thiết bị/mapping và inventory quản lý, không chỉ suy từ tên partition. **Đừng chạy lệnh thay route hay disable firewall** trong quá trình quan sát nếu không có phương án phục hồi.
+Not all Linux distros use `systemd-resolved` or `nftables`. For LUKS-encrypted hosts, verify encryption via device mappings and management inventory, not partition labels alone. **Never run route-altering or firewall-disabling commands** during observation without a tested recovery plan.
 
-### 13.4. Tách DNS khỏi route và TLS
+### 13.4. Separating DNS from routes and TLS
 
-Ví dụ môi trường có tên ứng dụng được phép:
+Suppose an environment hosts an authorized test domain:
 
 ```bash
-# Chỉ kiểm tra resolution theo môi trường và công cụ có sẵn.
+# Check name resolution using available tools.
 getent ahosts internal-api.example.test
 
-# Quan sát một yêu cầu HTTPS end-to-end mà không tắt xác minh TLS.
+# Observe an end-to-end HTTPS call without disabling TLS verification.
 curl -Iv https://internal-api.example.test/health
 
-# Xem đường đến một IP thực sự đã được cấp phép kiểm thử.
+# Check route to a real authorized test IP.
 ip route get 198.51.100.20
 ```
 
-Các hostname `.test` và địa chỉ `198.51.100.20` chỉ dùng làm tài liệu; chúng **không có nghĩa vụ phân giải/kết nối trên Internet**. Trong lab có thể tạo zone/route riêng để chúng hoạt động.
+`.test` hostnames and `198.51.100.20` are documentation-reserved; they **do not resolve or route on the public Internet**. Provision private zones/routes in your lab for them to work.
 
-Đọc kết quả theo từng lớp:
+Interpret results layer by layer:
 
-1. Hostname có được resolve bằng resolver thực tế không?
-2. Route chọn interface VPN hay interface local/Internet?
-3. Kết nối TCP/QUIC tới đích có hoàn thành không?
-4. TLS có xác minh hostname/chứng chỉ thành công không?
-5. API có trả kết quả và quyền ứng dụng đúng không?
+1. Did the real resolver return an answer for the hostname?
+2. Did routing choose the VPN interface or the local/Internet interface?
+3. Did the TCP/QUIC connection to the target succeed?
+4. Did TLS validate the hostname/certificate?
+5. Did the API return valid status and expected app authorization?
 
-Một `ping` thành công không chứng minh HTTPS được phép; `curl` thành công không chứng minh tất cả app traffic đã đi qua VPN. Muốn xác minh tunnel phải xem **đúng route/flow**, các address families và policy hiện hành.
+A working `ping` does not prove HTTPS is allowed; a working `curl` does not prove all app traffic crossed VPN. To verify tunnel steering, inspect **exact routes/flows**, all address families, and active policies.
 
-### 13.5. Khi cần packet capture hoặc VPN logs
+### 13.5. When packet captures or VPN logs are needed
 
-Nên ưu tiên VPN/EDR/OS logs có timestamp và session identity; packet capture chỉ thực hiện khi có quyền và lý do rõ ràng. Nếu dùng capture:
+Prefer timestamped, session-attributed VPN/EDR/OS logs; capture packets only with proper authorization and clear scope. If capturing:
 
-- Xác định đang bắt packet trên **interface vật lý ngoài tunnel** hay **interface ảo bên trong tunnel**.
-- Packet ngoài tunnel có thể chỉ chứa ciphertext và IP của VPN gateway.
-- Packet ở interface trong tunnel có thể hiển thị IP nội bộ, nhưng vẫn không tự cho thấy dữ liệu ứng dụng HTTPS đã giải mã.
-- TLS, QUIC, DoH có thể mã hóa payload; không suy nội dung nhạy cảm từ ciphertext.
-- PCAP có thể chứa private IP, DNS names, identifiers hoặc dữ liệu không mã hóa. Cần masking, quyền và retention.
+- Know whether you are capturing on the **physical underlay interface outside the tunnel** or the **virtual interface inside the tunnel**.
+- Out-of-tunnel packets usually show only ciphertext and VPN gateway IPs.
+- In-tunnel interface packets show inner IPs, yet still hide decrypted HTTPS app payloads.
+- TLS, QUIC, and DoH encrypt payloads; never guess sensitive contents from ciphertext.
+- PCAPs can expose private IPs, DNS names, identifiers, or unencrypted data. Apply masking, access controls, and retention.
 
-Không hướng dẫn người dùng tắt mã hóa đường truyền để “dễ bắt gói”; thay vào đó dùng application/proxy logs và công cụ quan sát được phép.
+Never tell users to turn off transport encryption to "make packet capture easier"; use authorized application/proxy logs and approved telemetry instead.
 
-## 14. SOC/IT cần theo dõi những tín hiệu nào?
+## 14. Which signals should SOC/IT monitor?
 
-Hệ thống giám sát endpoint remote nên tương quan **identity, device, session, network và application**, thay vì gom tất cả về một địa chỉ IP VPN.
+Remote endpoint monitoring should correlate **identity, device, session, network, and application**, rather than collapsing everything onto one VPN IP.
 
-### 14.1. Những trường điều tra quan trọng
+### 14.1. Key investigative fields
 
-| Nguồn | Trường thường hữu ích | Giới hạn |
+| Source | Commonly useful fields | Limitations |
 |---|---|---|
-| IdP/SSO | User ID, auth method, MFA strength, device binding, session/token event | User đăng nhập thành công không chứng minh endpoint sạch |
-| VPN/ZTNA gateway | Session ID, user/device ID, assigned tunnel IP, connect/disconnect, posture decision | NAT/tunnel IP có thể tái cấp; không thấy mọi Internet traffic khi split tunnel |
-| MDM/UEM | Enrollment, OS version, encryption, compliance, last check-in | Có thể offline/stale; trạng thái phụ thuộc phép đo |
-| EDR | Process chain, alert, agent health, isolation status, network evidence | Agent có thể không thấy hoạt động ngoài host hoặc bị can thiệp |
-| DNS/secure web gateway | Domain/query hoặc URL trong phạm vi được phép, policy action | DoH/HTTPS ngoài gateway có thể giảm tầm nhìn |
-| Firewall/NDR/IDS | Src/dst/port, flow counts, deny, behavioral anomaly | IP không đồng nhất với người dùng, ciphertext giới hạn payload |
-| Application/SaaS | Request ID, identity, authorization, file access, login/session changes | Cần retention, masking và kiểm soát dữ liệu cá nhân |
-| PKI | Certificate ID, issuer, expiry/revocation, enrollment events | Certificate valid không đồng nghĩa user được quyền hoặc thiết bị khỏe |
+| IdP/SSO | User ID, auth method, MFA strength, device binding, session/token events | Successful user login does not prove clean endpoint |
+| VPN/ZTNA gateway | Session ID, user/device ID, assigned tunnel IP, connect/disconnect, posture verdict | NAT/tunnel IPs rotate; split tunnel hides direct Internet traffic |
+| MDM/UEM | Enrollment, OS version, encryption, compliance, last check-in | Can go offline/stale; reflects measured signals only |
+| EDR | Process chains, alerts, agent health, isolation state, network evidence | Agents can miss off-host actions or face tampering |
+| DNS/secure web gateway | Permitted domains/queries or URLs, policy actions | Off-gateway DoH/HTTPS shrinks visibility |
+| Firewall/NDR/IDS | Src/dst/port, flow counts, denies, behavioral anomalies | IP does not equal user; ciphertext hides payloads |
+| Application/SaaS | Request ID, identity, authorization, file access, login/session edits | Requires retention, masking, and personal-data safeguards |
+| PKI | Certificate ID, issuer, expiry/revocation, enrollment events | Valid cert does not guarantee user rights or healthy host |
 
-### 14.2. Các chỉ số vận hành
+### 14.2. Operational metrics
 
-- **% thiết bị managed/compliant** theo nhóm tài sản.
-- **Patch age** của OS, VPN client, browser và các phần mềm thường bị khai thác.
-- **Disk encryption coverage** và tình trạng recovery keys được bảo vệ.
-- **EDR agent last-seen**, tamper events, risk alerts chưa xử lý.
-- **MFA strength và sign-in anomalies** cho các ứng dụng nhạy cảm.
-- **VPN/ZTNA connection failures** theo nguyên nhân: credential, certificate, posture, gateway unreachable.
-- **Số phiên hoặc quyền còn hoạt động sau revoke** theo SLA ứng phó.
-- **Thời gian phát hiện và cô lập** endpoint nghi compromise.
-- **Khả năng phục hồi** thiết bị sau mất máy/reimage và tỷ lệ backup restore thành công.
+- **% managed/compliant devices** by asset tier.
+- **Patch age** of OS, VPN client, browsers, and commonly exploited apps.
+- **Disk encryption coverage** and protected recovery key escrow rate.
+- **EDR agent last-seen**, tamper events, and open risk alerts.
+- **MFA strength and sign-in anomalies** on sensitive apps.
+- **VPN/ZTNA connection failures** categorized by credential, certificate, posture, or unreachable gateway.
+- **Sessions or grants still active post-revocation** relative to response SLAs.
+- **Time to detect and isolate** suspected compromised endpoints.
+- **Device recovery readiness** after loss/reimage and backup restore success rate.
 
-Chỉ số phải có mẫu số đúng và bối cảnh. Ví dụ “EDR deployed 100%” không có ý nghĩa nếu 20% thiết bị đã offline nhiều tuần; cần phân biệt enrolled, active, monitored và policy-compliant.
+Metrics need accurate denominators and context. "EDR deployed 100%" is meaningless if 20% of endpoints have been offline for weeks; track enrolled, active, monitored, and compliant separately.
 
-### 14.3. Tương quan log với IP thay đổi
+### 14.3. Correlating logs across changing IPs
 
-Một người dùng có thể sử dụng:
+One user may produce:
 
 ```text
-08:00  Wi-Fi gia đình IP private 192.168.1.25
-08:00  Public IP sau NAT của ISP
+08:00  Home Wi-Fi private IP 192.168.1.25
+08:00  Public IP behind ISP NAT
 08:05  VPN assigned tunnel IP 10.250.10.42
 10:00  VPN reconnect → IP 10.250.10.93
 ```
 
-Để điều tra lưu lượng tới database lúc 08:30, cần gắn **VPN assigned IP + phiên + thiết bị + user theo thời gian**, rồi đối chiếu firewall và ứng dụng. Không dùng tunnel IP của 10:00 để quy mọi hoạt động 08:30. Với IPv6, prefix/temporary addresses hoặc sự thay đổi mạng cũng có thể làm danh tính IP biến động.
+To investigate database traffic at 08:30, match **VPN assigned IP + session + device + user for that exact time window**, then correlate firewalls and apps. Never use the 10:00 tunnel IP to attribute 08:30 activity. With IPv6, prefix shifts or temporary addresses also cause IP volatility.
 
-### 14.4. Tối thiểu hóa dữ liệu và quyền riêng tư
+### 14.4. Data minimization and privacy
 
-Endpoint telemetry có thể liên quan dữ liệu cá nhân, vị trí tương đối, app sử dụng và website truy cập. Tổ chức nên:
+Endpoint telemetry can expose personal data, approximate locations, installed apps, and browsing behavior. Organizations should:
 
-- Thu thập những trường cần thiết cho bảo mật/vận hành; không theo dõi nội dung cá nhân không liên quan.
-- Phân quyền dữ liệu theo vai trò SOC, IT support, identity administration.
-- Mã hóa log ở transit/rest; kiểm soát query, export và retention.
-- Tránh log mật khẩu, private keys, tokens, recovery codes và dữ liệu thanh toán.
-- Có quy trình review/phê duyệt khi điều tra thiết bị cá nhân.
+- Collect only fields required for security/operations; avoid monitoring unrelated personal activity.
+- Scope data access by SOC, IT support, and identity-admin roles.
+- Encrypt logs in transit/at rest; audit queries, exports, and retention.
+- Never log passwords, private keys, tokens, recovery codes, or payment data.
+- Enforce formal review/approval before investigating personal devices.
 
-**Lượng telemetry lớn không tự làm tăng bảo mật** nếu không có khả năng điều tra, mục tiêu rõ ràng và biện pháp bảo vệ dữ liệu thu thập.
+**Large telemetry volumes do not boost security** without investigative skill, clear purpose, and safeguards over collected data.
 
-## 15. Troubleshooting: phân biệt endpoint, identity, tunnel và ứng dụng
+## 15. Troubleshooting: separating endpoint, identity, tunnel, and application
 
-Một người dùng báo “không vào được mạng công ty”. Đừng bắt đầu bằng cách tắt firewall hay cài lại VPN. Hãy xác định **bước đầu tiên đã thất bại**.
+A user reports "cannot reach the corporate network." Never start by disabling firewalls or reinstalling VPN. Isolate **the first failing step**.
 
 ```mermaid
 flowchart TD
-    A["Không truy cập được ứng dụng từ xa"] --> B{"Thiết bị và Wi-Fi/Internet hoạt động?"}
-    B -- Không --> C["OS/network adapter, Wi-Fi/captive portal, DHCP/DNS local"]
-    B -- Có --> D{"Thiết bị đủ điều kiện posture?"}
-    D -- Không --> E["MDM, EDR, patch, encryption, enrollment, compliance"]
-    D -- Có --> F{"Identity + MFA/VPN/ZTNA được chấp nhận?"}
-    F -- Không --> G["Credentials, FIDO2/MFA, gateway certificate, policy logs"]
-    F -- Có --> H{"Tunnel/policy đến đúng app hoạt động?"}
-    H -- Không --> I["Routes IPv4/IPv6, split DNS, gateway/ACL, tunnel status"]
-    H -- Có --> J{"App TLS và authorization thành công?"}
-    J -- Không --> K["Server cert/SNI, token/session, app AuthZ, backend logs"]
-    J -- Có --> L["Theo dõi latency, endpoint health và intermittent failure"]
+    A["Remote application unreachable"] --> B{"Device & Wi-Fi/Internet working?"}
+    B -- No --> C["OS/network adapter, Wi-Fi/captive portal, local DHCP/DNS"]
+    B -- Yes --> D{"Device meets posture conditions?"}
+    D -- No --> E["MDM, EDR, patches, encryption, enrollment, compliance"]
+    D -- Yes --> F{"Identity + MFA/VPN/ZTNA accepted?"}
+    F -- No --> G["Credentials, FIDO2/MFA, gateway cert, policy logs"]
+    F -- Yes --> H{"Tunnel/policy to exact app works?"}
+    H -- No --> I["IPv4/IPv6 routes, split DNS, gateway/ACLs, tunnel status"]
+    H -- Yes --> J{"App TLS and authorization succeed?"}
+    J -- No --> K["Server cert/SNI, token/session, app AuthZ, backend logs"]
+    J -- Yes --> L["Monitor latency, endpoint health, and intermittent faults"]
 ```
 
-### 15.1. Bảng lỗi thường gặp
+### 15.1. Common failure table
 
-| Triệu chứng | Giả thuyết | Cách xác minh |
+| Symptom | Hypothesis | How to verify |
 |---|---|---|
-VPN client không thấy Internet | Wi-Fi mất kết nối, captive portal, DNS local, proxy bắt buộc | Kiểm tra link, gateway local, captive portal, DNS trước VPN |
-| Gateway trả certificate error | Gateway cert SAN/chain sai, clock lệch, proxy can thiệp | Xác minh đúng gateway và certificate chain, không bypass trust |
-| Login SSO/MFA thành công nhưng VPN bị từ chối | Device posture không đạt, certificate client lỗi, role policy | IdP event + VPN policy decision + MDM/EDR status |
-| VPN hiển thị connected nhưng IP nội bộ không tới | Route sai, gateway ACL, split tunnel, MTU/path issue, VPN client policy | Tunnel interface, route tables IPv4/IPv6, session logs |
-| IP nội bộ truy cập được nhưng hostname lỗi | Split DNS, resolver, search domain, browser DoH policy | DNS ở process, resolver hiệu lực, private zone, VPN DNS settings |
-| Một app báo `403` còn app khác hoạt động | App authorization hoặc ZTNA policy riêng | SSO claims, app logs, gateway policy, request ID |
-| Một số traffic IPv6 đi trực tiếp | IPv6 routes không vào tunnel hoặc exclusion | `::/0`, policy routes, network flow theo interface |
-| Laptop bị cô lập EDR | EDR detection/case hoặc isolation false positive | EDR incident details, trạng thái agent, phê duyệt giải cách ly |
-| Sau sleep/resume VPN mất hoặc DNS sai | Network roam, client reconnect, route/DNS cache | Trạng thái tunnel, interface, DNS, thời điểm suspend/resume |
-| Chỉ người dùng nhà thầu không vào được | Device not managed, certificate enrollment, access scope | Vendor identity, posture path, VDI/portal policy, expiration |
-| Sau đổi password vẫn bị đăng xuất liên tục | Session/token revoked, identity risk, clock hoặc device registration | IdP audit, device identity, refresh token errors |
-| VPN connected nhưng video call chậm | Full-tunnel hairpin, gateway capacity, MTU, Wi-Fi quality | Route, latency, packet loss, endpoint/gateway metrics |
+| VPN client sees no Internet | Wi-Fi dropped, captive portal, local DNS, mandatory proxy | Check link, local gateway, captive portal, pre-VPN DNS |
+| Gateway returns certificate error | Wrong gateway cert SAN/chain, clock skew, intercepting proxy | Verify exact gateway and cert chain; never bypass trust |
+| SSO/MFA passes yet VPN denies | Failed device posture, bad client cert, role policy | IdP event + VPN policy verdict + MDM/EDR status |
+| VPN shows connected yet internal IP unreachable | Wrong routes, gateway ACL, split tunnel, MTU/path, client policy | Tunnel interface, IPv4/IPv6 routes, session logs |
+| Internal IP works yet hostname fails | Split DNS, resolver, search domain, browser DoH policy | Process DNS, active resolver, private zones, VPN DNS settings |
+| One app returns `403` while others work | App authorization or per-app ZTNA policy | SSO claims, app logs, gateway policy, request ID |
+| Some IPv6 traffic goes direct | IPv6 routes bypass tunnel or excluded | `::/0`, policy routes, per-interface flows |
+| Laptop isolated by EDR | Active EDR incident or false-positive isolation | EDR incident details, agent state, release approval |
+| VPN drops or DNS breaks post sleep/resume | Network roam, client reconnect, route/DNS cache | Tunnel status, interfaces, DNS, suspend/resume timestamps |
+| Only contractors cannot connect | Unmanaged device, cert enrollment, access scope | Vendor identity, posture path, VDI/portal policy, expiry |
+| Frequent logouts after password change | Revoked sessions/tokens, identity risk, clock, or device registration | IdP audits, device identity, refresh token errors |
+| VPN connected yet video calls lag | Full-tunnel hairpin, gateway saturation, MTU, Wi-Fi quality | Routes, latency, packet loss, endpoint/gateway metrics |
 
-HTTP `401/403` **không tự chỉ ra VPN bị lỗi**; nó có thể là từ IdP, ZTNA gateway, web proxy hoặc origin application. Cần log và request ID để xác định đúng thành phần.
+HTTP `401/403` **does not automatically mean VPN broke**; it may come from the IdP, ZTNA gateway, web proxy, or origin app. Use logs and request IDs to pinpoint the component.
 
-### 15.2. Trình tự xử lý khi laptop không đáp ứng posture
+### 15.2. Sequence for handling a non-compliant laptop
 
-1. Thu thập device ID và phiên VPN/ZTNA, tránh nhầm với laptop khác cùng username.
-2. Đọc lý do deny từ gateway và policy version đang áp.
-3. Đọc trạng thái MDM/EDR có timestamp, không tin report cũ.
-4. Xác định điều kiện nào bị fail: encryption, patch, EDR health, certificate, OS support hay enrollment.
-5. Cung cấp đường remediation phù hợp và hạn chế quyền đến khi kiểm chứng xong.
-6. Sau khắc phục, kích hoạt re-evaluation/reconnect theo cách được hỗ trợ, xác nhận cả quyền **đúng** và những quyền không nên có.
-7. Nếu có dấu hiệu compromise, không coi việc cập nhật agent xong là đủ: xử lý theo IR.
+1. Capture device ID and VPN/ZTNA session, avoiding confusion with another laptop owned by the same user.
+2. Read the deny reason from the gateway and active policy version.
+3. Read timestamped MDM/EDR state; never trust stale reports.
+4. Pinpoint the failing condition: encryption, patches, EDR health, certificate, OS support, or enrollment.
+5. Direct to a suitable remediation path while restricting access until verified.
+6. After remediation, trigger supported re-evaluation/reconnect and confirm both **intended access** and **denied access**.
+7. If compromise indicators exist, updating an agent is not enough: escalate to IR.
 
-### 15.3. Khi nào nên nghi split tunnel hoặc DNS leak?
+### 15.3. When to suspect split tunnel or DNS leak
 
-Ví dụ `internal-api.corp.example.test` không resolve khi client đã connected, trong khi Internet vẫn hoạt động. Hãy hỏi:
+Suppose `internal-api.corp.example.test` fails to resolve while VPN is connected and public Internet works. Ask:
 
-- Resolver nào được cung cấp qua VPN, có conditional DNS rules/private zone không?
-- Client có gửi query tới resolver doanh nghiệp hay DoH riêng của trình duyệt?
-- DNS đã trả IP đúng nhưng route tới IP lại đi qua Wi-Fi local?
-- IPv4 và IPv6 có kết quả khác nhau?
-- VPN client có split include/exclude routes hoặc per-app VPN policy không?
+- Which resolver was pushed over VPN; are conditional DNS rules/private zones configured?
+- Is the client querying the corporate resolver or a browser's custom DoH?
+- Did DNS return the right IP while routes to that IP exited via local Wi-Fi?
+- Do IPv4 and IPv6 return differing results?
+- Does the VPN client enforce split include/exclude routes or per-app VPN rules?
 
-Đừng tự tắt IPv6 hoặc DNS encryption để “sửa nhanh” trước khi xác định nguyên nhân và đánh giá ảnh hưởng bảo mật.
+Never turn off IPv6 or encrypted DNS as a "quick fix" without identifying root cause and evaluating security impact.
 
-## 16. Incident response: mất máy, compromise và thu hồi truy cập
+## 16. Incident response: lost device, compromise, and access revocation
 
-Khi endpoint remote có sự cố, đội phản ứng phải xét cả **thiết bị, danh tính, phiên, chứng chỉ và dữ liệu**. Chỉ ngắt VPN hiện tại không đủ nếu kẻ tấn công còn có token cloud/SaaS hoặc khả năng dùng credentials khác.
+When a remote endpoint suffers an incident, responders must address **device, identity, sessions, certificates, and data**. Cutting the current VPN tunnel alone is insufficient if attackers hold cloud/SaaS tokens or other credentials.
 
-### 16.1. Playbook A: laptop bị mất hoặc đánh cắp
+### 16.1. Playbook A: lost or stolen laptop
 
-**Mục tiêu:** giới hạn truy cập, bảo vệ dữ liệu và xác định hậu quả mà không xóa mất bằng chứng quan trọng ngoài ý định.
+**Objective:** limit access, protect data, and assess exposure without accidentally destroying crucial forensic evidence.
 
-1. Ghi nhận thời điểm, người báo, asset ID, OS, mã hóa ổ đĩa và tình trạng thiết bị khi thất lạc (khóa/tắt/mở).
-2. Đối chiếu MDM last check-in, EDR status và các phiên IdP/VPN/ZTNA gần nhất.
-3. Thu hồi/khóa những phiên và quyền truy cập có nguy cơ; vô hiệu hóa thiết bị trong identity/device inventory theo chính sách.
-4. Thu hồi certificate/khóa thiết bị và secret phù hợp, xét vòng đời refresh token, session cookie và ủy quyền ứng dụng.
-5. Gửi yêu cầu **lock/wipe** nếu nền tảng, quyền và mức rủi ro cho phép; xác minh kết quả thật.
-6. Đánh giá dữ liệu có thể nằm cục bộ, full-disk encryption state, khả năng lộ recovery keys và yêu cầu thông báo theo quy định.
-7. Chuẩn bị thiết bị thay thế, phục hồi dữ liệu qua kênh được phê duyệt, cấp identity/cert mới.
-8. Ghi ticket, bằng chứng, người phê duyệt và quyết định kết thúc incident.
+1. Record timestamp, reporter, asset ID, OS, disk encryption state, and device lock state at loss (locked/off/unlocked).
+2. Check MDM last check-in, EDR status, and recent IdP/VPN/ZTNA sessions.
+3. Revoke/lock at-risk sessions and access; disable the device in identity/device inventories per policy.
+4. Revoke device certificates/keys and relevant secrets, addressing refresh tokens, session cookies, and app grants.
+5. Issue **lock/wipe** if platform, authority, and risk warrant; verify real execution.
+6. Assess potentially stored local data, full-disk encryption confidence, recovery-key exposure, and regulatory notification duties.
+7. Prepare a replacement machine, restore data through approved channels, and issue fresh identity/certs.
+8. Log tickets, evidence, approvers, and incident closure decisions.
 
-**Remote wipe không phải phép màu:** máy offline có thể chưa nhận lệnh; máy đã bị can thiệp/đổi OS có thể không thực thi; thao tác có thể xóa bằng chứng cần cho điều tra. Cần cân bằng yêu cầu bảo vệ dữ liệu và khả năng bảo toàn chứng cứ.
+**Remote wipe is not magic:** offline devices will not receive the command; tampered or re-OSed devices may ignore it; wiping can erase evidence needed for investigation. Balance data protection with evidence preservation.
 
-### 16.2. Playbook B: EDR báo malware khi VPN đang hoạt động
+### 16.2. Playbook B: EDR alerts on malware during an active VPN session
 
-1. Xác minh alert, host identity, thời gian, process tree và mức độ tin cậy.
-2. Liên kết VPN session, endpoint route, firewall/NDR events để ước lượng tài nguyên đã được truy cập.
-3. Theo quyền và severity, **cô lập endpoint**, chặn session hoặc giới hạn quyền tại gateway/firewall; giữ kênh phản ứng cần thiết.
-4. Thu hồi credentials/tokens/secrets có thể đã bị lộ; xét phiên SaaS không đi qua VPN.
-5. Bảo toàn log/forensic artifacts theo chính sách và khả năng kỹ thuật.
-6. Điều tra lateral movement, file access, exfiltration nghi vấn; không kết luận rò rỉ chỉ từ outbound byte count.
-7. Reimage/repair từ nguồn tin cậy, cấp lại khóa và xác minh EDR/MDM healthy trước khi khôi phục quyền.
-8. Kiểm tra những tài sản liên quan và cập nhật detection, segmentation, patch policy sau sự cố.
+1. Verify alert, host identity, timestamp, process tree, and confidence level.
+2. Join VPN session, endpoint routes, and firewall/NDR events to scope accessed resources.
+3. Per authority and severity, **isolate the endpoint**, block sessions, or restrict gateway/firewall rights while preserving needed response channels.
+4. Revoke potentially exposed credentials/tokens/secrets, including SaaS sessions outside VPN.
+5. Preserve logs/forensic artifacts per policy and technical capability.
+6. Investigate lateral movement, file access, and suspected exfiltration; never infer leaks purely from outbound byte counts.
+7. Reimage/repair from trusted sources, rotate keys, and confirm EDR/MDM health before restoring access.
+8. Check related assets and update detections, segmentation, and patching post-incident.
 
-Không để một script tự động **xóa toàn bộ file, tắt tất cả VPN gateways hoặc khóa mọi user** chỉ từ một alert có độ tin cậy thấp. Playbook phải giới hạn blast radius và có phê duyệt phù hợp.
+Never let an automated script **wipe all files, shut down all VPN gateways, or lock every user** from a single low-confidence alert. Playbooks must bound blast radius and require appropriate approvals.
 
-### 16.3. Playbook C: nghi token/SSO session bị đánh cắp
+### 16.3. Playbook C: suspected token/SSO session theft
 
-- Đối chiếu IdP logs, device identity, thời gian, user agent và chính sách phiên.
-- Thu hồi sessions/refresh tokens theo tính năng hệ thống, reset credentials khi có nguy cơ bị lộ.
-- Kiểm tra MFA enrollment và account recovery methods có bị thay đổi trái phép không.
-- Điều tra endpoint với EDR; không chỉ đổi password rồi cho laptop đã nhiễm malware tiếp tục truy cập.
-- So ứng dụng/SaaS access logs để tìm thao tác trái quyền trong thời gian token còn hiệu lực.
-- Khôi phục theo chính sách đăng ký thiết bị/identity và kiểm chứng step-up authentication.
+- Correlate IdP logs, device identity, timestamps, user agents, and session policies.
+- Revoke active sessions/refresh tokens per system support; reset credentials if exposure is plausible.
+- Inspect MFA enrollments and account recovery settings for unauthorized changes.
+- Inspect the endpoint via EDR; never simply reset the password and let a malware-infected laptop keep connecting.
+- Check app/SaaS access logs for unauthorized actions during token validity.
+- Recover per device/identity enrollment policy and require step-up verification.
 
-### 16.4. Playbook D: nhà thầu hết hạn hợp đồng
+### 16.4. Playbook D: contractor reaches end of contract
 
-Quy trình offboarding có thể cần:
+Offboarding typically requires:
 
-1. Hết hạn/vô hiệu hóa account, quyền group, vai trò trong ứng dụng và các quyền đặc quyền.
-2. Thu hồi device/client certificates, VPN/ZTNA registrations và những session đang hoạt động.
-3. Thu hồi ứng dụng, dữ liệu, tài khoản SaaS và token API được cấp riêng cho nhà thầu.
-4. Xóa dữ liệu công việc khỏi BYOD bằng cơ chế được phép (ví dụ selective wipe) và kiểm tra yêu cầu lưu trữ hồ sơ.
-5. Ghi bằng chứng thu hồi theo SLA, không coi `account disabled` là bằng chứng toàn bộ quyền downstream đã mất.
+1. Expiring/disabling accounts, group rights, application roles, and privileged grants.
+2. Revoking device/client certificates, VPN/ZTNA registrations, and active sessions.
+3. Revoking dedicated contractor app access, data shares, SaaS accounts, and API tokens.
+4. Removing corporate data from BYOD via authorized mechanisms (e.g., selective wipe) while checking record-retention mandates.
+5. Logging revocation evidence per SLA; never equate `account disabled` with proof all downstream rights ceased.
 
-## 17. Bài thực hành thiết kế và kiểm chứng quyền từ xa
+## 17. Practice lab: designing and verifying remote access permissions
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Một tổ chức có:
+An organization operates:
 
 ```text
-Managed laptop pool: nhân viên CORP
-Contractor access: thiết bị đối tác / VDI
-Identity provider: SSO + MFA chống phishing
+Managed laptop pool: CORP employees
+Contractor access: partner devices / VDI
+Identity provider: SSO + phishing-resistant MFA
 Device management: MDM + EDR
 Remote access: VPN/ZTNA
 Applications:
-    ticket.example.test      ứng dụng nghiệp vụ thông thường
-    finance.example.test     dữ liệu nhạy cảm
-    admin.internal.example   quản trị hạ tầng
+    ticket.example.test      standard business app
+    finance.example.test     sensitive financial data
+    admin.internal.example   infrastructure management
 ```
 
-Các hostname `.test` là tên tài liệu. Mục tiêu: nhân viên được cấp đúng quyền nghiệp vụ; nhà thầu không vào mạng quản trị; thiết bị không compliant chỉ được khắc phục lỗi; sự cố mất máy có thể thu hồi quyền nhanh.
+`.test` hostnames are for documentation. Objectives: employees receive exact business permissions; contractors cannot touch management networks; non-compliant devices get only remediation; lost machines lose access rapidly.
 
-### 17.2. Ma trận quyền dự kiến
+### 17.2. Expected permission matrix
 
-| Tác nhân | Device posture | Ticket app | Finance app | Admin infrastructure |
+| Actor | Device posture | Ticket app | Finance app | Admin infrastructure |
 |---|---|---|---|---|
-| Nhân viên thường | Compliant | Allow theo role | Deny nếu không thuộc Finance | Deny |
-| Nhân viên Finance | Compliant + MFA mạnh | Allow | Allow theo role + app AuthZ | Deny |
-| IT admin | Managed admin device + JIT/PAM | Theo nhiệm vụ | Deny trừ khi được cấp riêng | Chỉ allow qua bastion/privileged path |
-| Nhà thầu | BYOD không managed | Allow portal/VDI theo dự án | Deny | Deny |
-| Bất kỳ user | EDR high risk/agent offline quá ngưỡng | Deny hoặc remediation hạn chế | Deny | Deny |
+| Regular employee | Compliant | Allow per role | Deny if not in Finance | Deny |
+| Finance employee | Compliant + strong MFA | Allow | Allow per role + app AuthZ | Deny |
+| IT admin | Managed admin device + JIT/PAM | Per task | Deny unless separately granted | Allow strictly via bastion/privileged path |
+| Contractor | Unmanaged BYOD | Allow project portal/VDI | Deny | Deny |
+| Any user | EDR high risk / agent offline past threshold | Deny or restricted remediation | Deny | Deny |
 
-**Chính sách “allow” trong bảng chỉ là điều kiện ban đầu:** các ứng dụng vẫn phải xác thực, xác minh authorization và ghi audit. Không chấp nhận “đã có route tới IP” là bằng chứng người dùng có quyền.
+**An "allow" in the table is only an initial gate:** applications must still authenticate, check authorization, and audit. Never treat "has route to IP" as proof of user privilege.
 
-### 17.3. Các phép thử an toàn trong lab
+### 17.3. Safe lab tests
 
-1. **Thiết bị compliant:** đăng nhập bằng user hợp lệ, hoàn tất MFA và chỉ tới những ứng dụng được phép.
-2. **User sai role:** cùng thiết bị nhưng role không phù hợp, ứng dụng nhạy cảm bị từ chối.
-3. **Thiết bị không compliant:** giả lập posture fail qua môi trường thử nghiệm được quản lý, chỉ có remediation path, không truy cập database.
-4. **Gateway certificate sai:** cấu hình lab giả lập lỗi trust/hostname; client phải từ chối kết nối thay vì bỏ certificate validation.
-5. **VPN disconnect:** kiểm tra các luồng được yêu cầu dùng tunnel có bị ngắt đúng theo policy, đường trực tiếp nào còn hoạt động.
-6. **Split tunnel:** kiểm tra IPv4/IPv6 routes, DNS resolver, private zone và Internet/SaaS paths theo thiết kế.
-7. **Revoke phiên:** thu hồi một test session, xác minh access token/VPN session không tiếp tục dùng sau giới hạn chấp nhận.
-8. **EDR isolation thử nghiệm:** trên máy lab, xác minh isolation và kênh recovery của IT theo quy trình.
-9. **Nhà thầu BYOD:** thử tải dữ liệu, clipboard/file transfer trong VDI hoặc portal theo policy, không thử trên dữ liệu thật.
-10. **Telemetry:** đối chiếu IdP session, device ID, tunnel IP, app request ID và firewall/EDR logs theo timestamp.
+1. **Compliant device:** valid user logs in, passes MFA, reaches only authorized apps.
+2. **Wrong role:** same device with non-eligible role; sensitive app denied.
+3. **Non-compliant device:** simulate failed posture in controlled test environment; remediation path only, no database reachability.
+4. **Bad gateway cert:** lab simulates trust/hostname error; client must reject rather than skip validation.
+5. **VPN disconnect:** verify tunnel-mandated flows stop per policy; check which direct paths remain.
+6. **Split tunnel:** verify IPv4/IPv6 routes, DNS resolvers, private zones, and Internet/SaaS paths per design.
+7. **Session revocation:** revoke a test session; confirm access tokens/VPN sessions stop working within tolerance.
+8. **EDR isolation drill:** on a lab machine, verify isolation and IT recovery channels per runbook.
+9. **Contractor BYOD:** test download, clipboard/file transfer rules in VDI or portal per policy without touching real data.
+10. **Telemetry:** correlate IdP sessions, device IDs, tunnel IPs, app request IDs, and firewall/EDR logs by timestamp.
 
-Không sử dụng tài khoản người thật chưa cho phép, không phát tán mã độc hay làm gián đoạn VPN công ty để thử nghiệm. Có thể dùng **mô phỏng trạng thái posture/EDR** trong lab thay vì cố ý làm nhiễm máy.
+Never use unauthorized real accounts, deploy live malware, or disrupt corporate VPNs to test. Use **simulated posture/EDR states** in a lab rather than deliberately infecting machines.
 
-### 17.4. Biên bản kiểm chứng mẫu
+### 17.4. Sample verification record
 
 ```text
 Test ID: REMOTE-ENDPOINT-ACCESS-01
@@ -920,100 +920,100 @@ Reviewer: ...
 Rollback / recovery notes: ...
 ```
 
-Ghi `INCONCLUSIVE` khi không đủ bằng chứng, ví dụ chỉ có ảnh màn hình “Connected” nhưng không có log chứng minh quyền tài nguyên nhạy cảm đã bị từ chối.
+Record `INCONCLUSIVE` when evidence is incomplete—such as showing only a "Connected" screenshot with no logs proving sensitive resources were denied.
 
-## 18. Những hiểu lầm cần loại bỏ
+## 18. Misconceptions to eliminate
 
-| Nhận định | Điều cần hiểu đúng |
+| Claim | Accurate understanding |
 |---|---|
-| “Có VPN là laptop an toàn.” | VPN bảo vệ đường truyền/phạm vi kết nối, không chặn malware/token theft trên endpoint. |
-| “MFA thành công là không thể bị chiếm phiên.” | Cookie/refresh token có thể bị đánh cắp sau login; cần session controls và endpoint security. |
-| “Laptop có EDR nghĩa là không bị compromise.” | Agent có giới hạn, có thể offline/tampered và không phát hiện mọi kỹ thuật. |
-| “MDM báo compliant từ tuần trước là đủ.” | Device posture có thể thay đổi; phải xét freshness và re-evaluation. |
-| “Full tunnel luôn mã hóa mọi packet.” | IPv6, local LAN, exempt apps, DNS/QUIC và tunnel failure behavior cần xác minh. |
-| “Split tunnel luôn sai về bảo mật.” | Rủi ro phụ thuộc endpoint protection, egress, DNS, SaaS policy và use case. |
-| “IP VPN là danh tính một người.” | Tunnel IP được tái cấp, có NAT/proxy và nhiều phiên; cần user/device/session mapping theo thời gian. |
-| “Một máy có disk encryption thì không thể lộ dữ liệu.” | Thiết bị đang mở khóa hoặc malware có thể đọc dữ liệu; recovery key và session cũng cần bảo vệ. |
-| “Device certificate thay được MFA người dùng.” | Chứng chỉ thiết bị xác minh device identity, không nhất thiết chứng minh người đang dùng máy. |
-| “Rút quyền VPN là đã chặn mọi SaaS.” | SaaS có thể dùng phiên/token trực tiếp; cần revoke trên IdP/app và kiểm tra access paths. |
-| “Máy BYOD cần cài toàn bộ agent công ty mới được làm việc.” | Có thể dùng VDI/isolated browser/app-limited access với policy bảo vệ quyền riêng tư. |
-| “Remote wipe được gửi là máy đã xóa.” | Máy offline hoặc bị can thiệp có thể chưa thực thi; cần xác minh kết quả và đánh giá dữ liệu. |
-| “`403` từ ứng dụng nghĩa là VPN lỗi.” | Có thể do app authorization, IdP hoặc proxy; phải điều tra theo log. |
-| “Tắt firewall/EDR để test VPN là bình thường.” | Làm mất phòng vệ và che nguyên nhân; dùng phép đo, log và thay đổi được phê duyệt. |
-| “Bảo vệ endpoint chỉ thuộc trách nhiệm người dùng.” | Cần baseline, MDM, PKI, SOC, IAM, quy trình cập nhật và quản trị tập trung. |
+| "Using VPN makes the laptop safe." | VPN protects transit/connectivity scope, not endpoint malware or token theft. |
+| "MFA passed means session hijacking is impossible." | Cookies/refresh tokens can be stolen post-login; session controls and endpoint security remain vital. |
+| "Laptop has EDR so it cannot be compromised." | Agents have blind spots, can go offline/be tampered with, and miss novel techniques. |
+| "MDM compliant last week is good enough." | Posture shifts; enforce freshness and continuous re-evaluation. |
+| "Full tunnel encrypts every single packet." | IPv6, local LAN, exempt apps, DNS/QUIC, and drop behavior need verification. |
+| "Split tunnel is always insecure." | Risk depends on endpoint protections, egress, DNS, SaaS policies, and use case. |
+| "VPN IP identifies one person." | Tunnel IPs rotate, plus NAT/proxies/multi-sessions; correlate user/device/session over time. |
+| "Disk-encrypted laptop cannot leak data." | Unlocked machines or malware can read data; recovery keys and sessions also need protection. |
+| "Device cert replaces user MFA." | Device certs verify device identity, not who is sitting at the keyboard. |
+| "Cutting VPN access blocks all SaaS." | SaaS can retain direct tokens/sessions; revoke on IdP/apps and audit all access paths. |
+| "BYOD must install every corporate agent to work." | VDI/isolated browser/app-limited paths work with privacy-preserving policies. |
+| "Sending remote wipe means device is wiped." | Offline or tampered devices may ignore it; verify completion and assess data exposure. |
+| "`403` from app means VPN failed." | Usually app authorization, IdP, or proxy; check logs to locate cause. |
+| "Turning off firewall/EDR to test VPN is fine." | Removes protection and hides root causes; rely on telemetry, logs, and approved edits. |
+| "Endpoint protection is solely the user's job." | Requires baselines, MDM, PKI, SOC, IAM, patch workflows, and central governance. |
 
-## 19. Câu hỏi tự kiểm tra và đáp án định hướng
+## 19. Self-check questions and guided answers
 
-### Câu 1. VPN đã mã hóa nhưng EDR báo infostealer. Điều gì có thể bị lộ?
+### Q1. VPN is encrypted yet EDR alerts on an infostealer. What could be exposed?
 
-**Gợi ý:** Session cookies, token, credentials, file local hoặc dữ liệu người dùng truy cập sau khi giải mã. Cần IR trên endpoint và identity, không chỉ đổi cipher suite của VPN.
+**Hint:** Session cookies, tokens, credentials, local files, or data viewed by the user post-decryption. Run IR on endpoint and identity, not merely rotating VPN ciphers.
 
-### Câu 2. Người dùng bật MFA khi login VPN, sau đó dùng SaaS trực tiếp. VPN logout có bảo đảm SaaS logout không?
+### Q2. A user passes MFA at VPN login, then accesses SaaS directly. Does VPN logout end SaaS sessions?
 
-**Gợi ý:** Không. Tùy IdP/token/session lifetimes và khả năng revoke; cần xử lý phiên SaaS độc lập và điều phối qua IdP khi được hỗ trợ.
+**Hint:** No. Depends on IdP/token/session lifetimes and revocation support; handle SaaS sessions separately and coordinate via IdP where supported.
 
-### Câu 3. Một laptop có private IPv4 đi qua VPN nhưng Internet IPv6 đi trực tiếp. Đây là lỗi ở đâu?
+### Q3. A laptop routes private IPv4 through VPN while IPv6 Internet goes direct. Where is the gap?
 
-**Gợi ý:** Có thể là routing IPv6/dual-stack, policy split tunnel hoặc phạm vi full tunnel chưa hoàn chỉnh. Kiểm tra `0.0.0.0/0`, `::/0`, interface và các địa chỉ đích thực tế.
+**Hint:** IPv6/dual-stack routing, split-tunnel rules, or incomplete full-tunnel coverage. Inspect `0.0.0.0/0`, `::/0`, interfaces, and actual target addresses.
 
-### Câu 4. Laptop vẫn còn local admin, nhưng đã bật full disk encryption. Có được coi là hoàn toàn compliant?
+### Q4. A laptop still allows local admin, yet full-disk encryption is on. Is it fully compliant?
 
-**Gợi ý:** Phụ thuộc policy. FDE bảo vệ dữ liệu khi nghỉ/trong một số trạng thái; least privilege và chống malware là các điều kiện riêng. Không gộp mọi posture thành một cờ.
+**Hint:** Depends on policy. FDE protects data at rest/selected states; least privilege and anti-malware are separate criteria. Never collapse all posture into one flag.
 
-### Câu 5. Thiết bị đạt compliance sáng nay nhưng EDR ngừng check-in sau đó. Có thể cấp quyền Finance vô hạn?
+### Q5. The device passed compliance this morning, then EDR stopped checking in. Can Finance access stay infinite?
 
-**Gợi ý:** Không. Phải xác định thời gian hợp lệ của telemetry, mức rủi ro, cách re-evaluate và chính sách fail-closed/remediation đối với dữ liệu nhạy cảm.
+**Hint:** No. Define max telemetry age, risk tier, re-evaluation, and fail-closed/remediation policy for sensitive data.
 
-### Câu 6. Bên thứ ba yêu cầu RDP tới toàn bộ subnet quản trị để xử lý một server. Thiết kế nào thích hợp?
+### Q6. A third party asks for RDP to the whole management subnet to fix one server. What design fits?
 
-**Gợi ý:** Phê duyệt quyền đúng máy/port/thời hạn qua bastion/PAM/JIT và logging; không mở toàn bộ subnet do thuận tiện.
+**Hint:** Grant exact host/port/time-limited access via bastion/PAM/JIT with logging; never open whole subnets for convenience.
 
-### Câu 7. Công ty gửi lệnh wipe cho laptop bị mất nhưng MDM ghi “pending”. Có thể đóng incident ngay không?
+### Q7. The company sends a wipe to a lost laptop and MDM stays "pending." Can the incident close now?
 
-**Gợi ý:** Không nên coi wipe đã thành công. Phải kiểm tra encryption, sessions, revoke keys/tokens, dữ liệu có thể bị lộ và trạng thái thiết bị offline.
+**Hint:** Never assume wipe succeeded. Verify encryption, sessions, revoke keys/tokens, assess exposed data, and track offline device status.
 
-### Câu 8. Tại sao một máy có IP VPN thuộc `10.250.0.0/16` vẫn không được quyền vào database?
+### Q8. Why is a machine with VPN pool IP `10.250.0.0/16` still denied database access?
 
-**Gợi ý:** IP thuộc tunnel pool chỉ cho biết đường mạng; phải kiểm tra user/device identity, firewall least privilege, application authentication và authorization. Không cấp quyền theo cả pool.
+**Hint:** Pool IPs indicate only network routing; verify user/device identity, least-privilege firewalls, application authentication, and authorization. Never authorize by pool range.
 
-### Câu 9. Một nhân viên báo VPN connected nhưng ứng dụng nội bộ không resolve. Bạn kiểm tra gì?
+### Q9. An employee says VPN connected yet internal apps fail to resolve. What do you inspect?
 
-**Gợi ý:** Resolver/split DNS ở client, private zones, DoH policy, IP routes tới resolver, ứng dụng có cache tên không; nếu resolve được thì chuyển sang route/TLS/app.
+**Hint:** Client resolvers/split DNS, private zones, DoH policies, IP routes to resolvers, and cached names; if resolution works, check routes/TLS/apps.
 
-### Câu 10. Có nên bắt mọi BYOD cài EDR với quyền quan sát toàn bộ ứng dụng cá nhân?
+### Q10. Should every BYOD install EDR with full personal-app visibility?
 
-**Gợi ý:** Không mặc định. Đánh giá quyền riêng tư, chính sách, consent phù hợp và phương án VDI/isolated browser/work profile. Mức truy cập phải tương xứng tín hiệu thiết bị có thể kiểm chứng.
+**Hint:** Not by default. Weigh privacy, policy, consent, and VDI/isolated browser/work profile options. Access tier should match verifiable device signals.
 
-### Câu 11. Kill switch ngắt cả MDM/EDR khi VPN down. Đó có phải cấu hình tốt?
+### Q11. A kill switch cuts MDM/EDR when VPN drops. Is that a sound configuration?
 
-**Gợi ý:** Không nhất thiết. Cần xác định traffic nào phải bị chặn và kênh phục hồi được phép, kiểm thử tunnel failure và đường điều khiển an toàn.
+**Hint:** Not necessarily. Define which traffic must stop vs. permitted recovery paths, then test tunnel drops and secure control channels.
 
-### Câu 12. Bạn thấy từ một VPN tunnel IP có kết nối tới nhiều server SMB. Có thể kết luận người dùng đã quét mạng không?
+### Q12. You see one VPN tunnel IP connecting to many SMB servers. Can you conclude the user scanned the network?
 
-**Gợi ý:** Chưa. Cần map VPN session với asset/user tại timestamp, kiểm tra EDR process tree, change ticket, activity người dùng, chính sách truy cập và telemetry coverage trước khi gán kết luận.
+**Hint:** Not yet. Correlate the VPN session to asset/user at exact timestamp, inspect EDR process trees, change tickets, user activity, policies, and telemetry gaps first.
 
-## 20. Checklist bảo vệ endpoint cho truy cập từ xa
+## 20. Remote access endpoint protection checklist
 
-- [ ] Có asset inventory, phân loại thiết bị công ty/nhà thầu/BYOD/mobile và chủ sở hữu.
-- [ ] OS/browser/VPN client/EDR còn được hỗ trợ, có quy trình patch và theo dõi hạn cập nhật thực tế.
-- [ ] Full-disk encryption bật đúng thiết bị, recovery keys được quản lý, màn hình tự khóa và có backup phục hồi.
-- [ ] Local firewall, least privilege, application control và cấm remote admin/RDP/SSH không được phép từ Internet.
-- [ ] EDR có real-time protection theo chính sách, agent health/last-seen và khả năng gửi telemetry được kiểm chứng.
-- [ ] MDM/UEM enrollment, device certificate và posture có ràng buộc danh tính, freshness, tình trạng offline và cách remediation.
-- [ ] IdP/SSO áp MFA phù hợp, ưu tiên phishing-resistant MFA cho dữ liệu nhạy cảm; quản lý sessions/tokens/recovery.
-- [ ] User identity và device identity được đánh giá riêng, không coi IP/MAC/hostname tự khai là xác thực mạnh.
-- [ ] VPN gateway được xác thực đúng certificate/khóa; client/protocol được quản lý, cập nhật và không bỏ TLS verification.
-- [ ] Full/split tunnel có policy rõ, đã kiểm tra IPv4/IPv6 routes, DNS, local LAN, DoH và hành vi tunnel down.
-- [ ] ZTNA/VPN chỉ cấp đúng ứng dụng/subnet cần thiết; không có quyền lateral movement toàn mạng sau login.
-- [ ] Firewall/ACL/VRF/segmentation chặn các vùng MGMT/DB nhạy cảm nếu không có ủy quyền; app tiếp tục kiểm tra AuthN/AuthZ.
-- [ ] Có kiểm soát dữ liệu tải về, clipboard/browser extensions, personal sync và session của BYOD/contractor.
-- [ ] Có lối truy cập giới hạn (VDI, remediation, browser isolation) khi không thể quản lý endpoint đầy đủ.
-- [ ] Có VPN/ZTNA/IdP/EDR/MDM/firewall/app logs với timestamp, session ID và mapping IP theo thời gian.
-- [ ] Thu thập log bảo vệ quyền riêng tư, che token/credential/PII, đặt RBAC, retention và audit exports.
-- [ ] Có cảnh báo thiết bị mất liên lạc, EDR tampering, certificate expiry, sign-in bất thường, posture policy violation.
-- [ ] Có playbook laptop mất cắp, malware, stolen token, nhà thầu nghỉ việc; gồm isolate, revoke, preserve evidence và recovery.
-- [ ] Thử remote wipe/CoA/session revoke và EDR isolation trong lab; không coi lệnh gửi đi là hành động đã hoàn tất.
-- [ ] Có pilot/canary, positive/negative tests, đường quản trị dự phòng, quy trình thay đổi và rollback.
-- [ ] Không coi VPN encryption hoặc một cờ `compliant` là bảo đảm tuyệt đối; tiếp tục đánh giá identity, endpoint và ứng dụng.
+- [ ] Maintain asset inventory classifying corporate/contractor/BYOD/mobile devices and owners.
+- [ ] Keep OS/browser/VPN client/EDR supported, patched, and tracked against actual update deadlines.
+- [ ] Enforce full-disk encryption, escrowed recovery keys, auto-screen lock, and recovery backups.
+- [ ] Enable local firewalls, least privilege, app controls, and block unauthorized Internet RDP/SSH.
+- [ ] Enforce EDR real-time protection per policy, verifying agent health/last-seen and telemetry flow.
+- [ ] Bind MDM/UEM enrollment, device certs, and posture to identity, freshness, offline states, and remediation.
+- [ ] Enforce IdP/SSO MFA (phishing-resistant for sensitive data) and govern sessions/tokens/recovery.
+- [ ] Evaluate user identity and device identity separately; never rely on self-asserted IP/MAC/hostnames.
+- [ ] Validate VPN gateway certs/keys; keep clients/protocols managed and patched without TLS bypasses.
+- [ ] Define clear full/split tunnel policies; test IPv4/IPv6 routes, DNS, local LAN, DoH, and tunnel drops.
+- [ ] Scope ZTNA/VPN solely to needed apps/subnets; block broad post-login lateral movement.
+- [ ] Segment sensitive MGMT/DB zones via firewalls/ACLs/VRFs; enforce app AuthN/AuthZ downstream.
+- [ ] Govern downloads, clipboard/browser extensions, personal sync, and BYOD/contractor sessions.
+- [ ] Provide restricted access options (VDI, remediation, browser isolation) where full management is infeasible.
+- [ ] Retain VPN/ZTNA/IdP/EDR/MDM/firewall/app logs with timestamps, session IDs, and time-bounded IP mappings.
+- [ ] Protect privacy in log collection, redact tokens/credentials/PII, enforce RBAC, retention, and export audits.
+- [ ] Alert on offline devices, EDR tampering, cert expiry, anomalous sign-ins, and posture violations.
+- [ ] Maintain playbooks for lost laptops, malware, stolen tokens, and contractor offboarding (isolate, revoke, preserve, recover).
+- [ ] Test remote wipe/CoA/session revocation and EDR isolation in labs; never treat "sent" as "completed."
+- [ ] Use pilots/canaries, positive/negative tests, backup admin paths, change control, and rollbacks.
+- [ ] Never equate VPN encryption or a `compliant` flag with total safety; continuously check identity, endpoint, and apps.
 
-**Điểm cốt lõi:** Bảo vệ endpoint của người dùng từ xa phải bắt đầu từ **thiết bị và danh tính**, không chỉ tại cổng VPN. Hệ thống an toàn kết hợp **OS hardening, disk encryption, patching, EDR, MDM/device posture, MFA chống phishing, truy cập tối thiểu qua VPN/ZTNA, phân đoạn và kiểm soát ứng dụng**, rồi duy trì khả năng giám sát, thu hồi quyền và phục hồi khi thiết bị không còn đáng tin. Khi một lớp phòng vệ thất bại, các lớp còn lại phải đủ rõ ràng và được kiểm chứng để hạn chế tác động.
+**Core takeaway:** Protecting remote user endpoints starts with **device and identity**, not merely the VPN gateway. Secure systems combine **OS hardening, disk encryption, patching, EDR, MDM/device posture, phishing-resistant MFA, least-privilege VPN/ZTNA access, segmentation, and application controls**, backed by continuous monitoring, genuine revocation, and recovery whenever a device ceases to be trustworthy. When one defense layer slips, the remaining layers must stay clear and verified to contain the impact.

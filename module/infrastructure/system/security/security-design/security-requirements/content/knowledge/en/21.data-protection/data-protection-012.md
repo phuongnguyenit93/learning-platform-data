@@ -1,240 +1,240 @@
-# Copy và export control
+# Copy and export control
 
-## 1. Mục tiêu: kiểm soát dữ liệu đi qua ranh giới nào
+## 1. Objective: controlling which data crosses which boundary
 
-Copy và export control là các yêu cầu điều khiển việc sao chép, tạo bản xuất, tải xuống và chuyển giao dữ liệu từ hệ thống sang một vị trí hoặc một chủ thể khác.
+Copy and export control consists of requirements governing copying, generating exports, downloading, and transferring data from a system to another location or subject.
 
-Một tài khoản có thể được phép xem từng hồ sơ để xử lý công việc nhưng không được phép tải toàn bộ danh sách khách hàng. Một người được phép xuất báo cáo tổng hợp cũng chưa chắc được phép xuất số điện thoại, ghi chú nội bộ hoặc dữ liệu thuộc tenant khác.
+An account may be permitted to view individual profiles to perform work yet barred from downloading the entire customer list. Someone authorized to export aggregate reports is not automatically authorized to export phone numbers, internal notes, or another tenant's data.
 
-Vì vậy, đặc tả cần tách các hành động:
+Therefore, specifications must separate actions:
 
-- Xem dữ liệu trong ứng dụng.
-- Sao chép một giá trị hoặc một tập giá trị qua chức năng do ứng dụng cung cấp.
-- Tạo bản xuất theo bộ lọc, trường dữ liệu và định dạng đã định.
-- Xem trạng thái, hủy job và lấy artifact của một bản xuất.
-- Chia sẻ, in hoặc chuyển dữ liệu sang hệ thống bên ngoài nếu các luồng này thuộc phạm vi.
+- Viewing data inside the application.
+- Copying a value or set of values through application-provided features.
+- Creating an export by defined filters, fields, and formats.
+- Viewing status, canceling jobs, and retrieving an export's artifacts.
+- Sharing, printing, or transferring data to external systems if those flows fall in scope.
 
-Mục tiêu kiểm soát gồm phòng ngừa truy cập ngoài quyền, giảm khả năng lấy dữ liệu hàng loạt, giới hạn bản sao phát sinh và cung cấp bằng chứng điều tra. Yêu cầu phải nói rõ dữ liệu nào được phép rời hệ thống, ai thực hiện, qua kênh nào, trong thời gian nào và với giới hạn nào.
+Control goals include preventing unauthorized access, curbing bulk data extraction, limiting generated copies, and providing investigative evidence. Requirements must state which data may leave the system, who performs the action, via which channel, during which window, and under what limits.
 
-Ví dụ yêu cầu còn mơ hồ:
+Still-vague requirement example:
 
-> Chặn copy và chỉ cho người có quyền export.
+> Block copying and allow only users with export permission.
 
-Một cách viết có thể kiểm chứng hơn:
+More verifiable phrasing:
 
-> API tạo export chỉ chấp nhận người dùng có quyền xuất tập dữ liệu tương ứng trong tenant hiện tại. Bản xuất chỉ gồm các dòng và cột được policy cho phép. API tải xuống phải kiểm tra quyền hiện hành với chính artifact đó trước khi trả nội dung.
+> The export-creation API accepts only users with permission to export the corresponding dataset in the current tenant. Exports contain only rows and columns permitted by policy. The download API must check current permissions on that specific artifact before returning contents.
 
-Bài học tập trung vào chuyển các mục tiêu này thành yêu cầu bảo mật, quyết định kiến trúc và tiêu chí nghiệm thu.
+This lesson focuses on turning these objectives into security requirements, architectural decisions, and acceptance criteria.
 
-## 2. Bản đồ luồng dữ liệu và ma trận hành động
+## 2. Data flow map and action matrix
 
-### 2.1. Những đường có thể tạo bản sao
+### 2.1. Paths capable of creating copies
 
-Một tính năng export có thể đi qua nhiều thành phần:
+An export feature can traverse many components:
 
 ```text
-Người dùng
-    → giao diện / API tạo yêu cầu
-    → hàng đợi
-    → worker đọc dữ liệu nguồn
-    → tệp tạm hoặc vùng staging
-    → kho artifact
-    → API tải xuống / liên kết chia sẻ
-    → thiết bị hoặc hệ thống của người nhận
+User
+    → UI / job-creation API
+    → queue
+    → worker reading source data
+    → temporary file or staging area
+    → artifact store
+    → download API / sharing link
+    → recipient's device or system
 
-Các đường khác cần kiểm kê:
-    copy từ bảng dữ liệu, API phân trang, báo cáo định kỳ,
-    in và PDF, email đính kèm, công cụ hỗ trợ,
-    log, trace, backup, tích hợp và tác vụ quản trị.
+Other paths to inventory:
+    copying from data tables, paginated APIs, scheduled reports,
+    printing and PDFs, email attachments, support tools,
+    logs, traces, backups, integrations, and admin jobs.
 ```
 
-Nếu hệ thống chặn nút “Export” nhưng API danh sách vẫn trả mọi trường với giới hạn phân trang tùy ý, dữ liệu vẫn có đường đi ra ngoài. Kiểm kê phải theo khả năng truy cập thực tế, không chỉ theo tên tính năng trên giao diện.
+If the system disables the “Export” button yet the list API returns every field with arbitrary pagination limits, data still has a way out. Inventories must track real access capabilities, not just UI feature names.
 
-### 2.2. Ma trận quyền minh họa
+### 2.2. Illustrative permission matrix
 
-Giả sử một ứng dụng quản lý khách hàng nhiều tenant:
+Suppose a multi-tenant customer management application:
 
-| Chủ thể | Xem hồ sơ | Copy qua chức năng ứng dụng | Tạo export | Tải artifact |
+| Subject | View profile | Copy via app feature | Create export | Download artifact |
 |---|---|---|---|---|
-| Nhân viên hỗ trợ | Hồ sơ được phân công; điện thoại đã che | Chỉ giá trị đã che | Không được phép | Không được phép |
-| Chuyên viên phân tích | Báo cáo theo phạm vi được giao | Số liệu được phép hiển thị | Chỉ schema báo cáo đã duyệt | Artifact thuộc phạm vi và người nhận được phép |
-| Quản lý nghiệp vụ | Hồ sơ thuộc phạm vi quản lý | Theo quyền từng trường | Bản xuất nghiệp vụ theo policy | Cần kiểm tra quyền hiện hành |
-| Worker export | Dữ liệu cần cho job hợp lệ | Không áp dụng | Thực thi job được giao | Không tự có quyền phân phối mọi artifact |
-| Quản trị hạ tầng | Theo trách nhiệm vận hành | Theo policy riêng | Không mặc nhiên có quyền nghiệp vụ | Quyền đọc kho lưu phải được kiểm soát riêng |
+| Support staff | Assigned profiles; masked phone | Masked value only | Not permitted | Not permitted |
+| Analyst | Reports within assigned scope | Displayable metrics | Approved report schema only | Artifacts within scope and authorized recipients |
+| Business manager | Profiles within managed scope | Per field permissions | Business exports per policy | Requires current permission check |
+| Export worker | Data needed for valid job | Not applicable | Executes assigned job | Does not automatically distribute all artifacts |
+| Infrastructure admin | Per operational duties | Per separate policy | No automatic business permission | Store read rights must be controlled separately |
 
-Bảng này là ví dụ thiết kế. Dự án phải xác định quyền theo dữ liệu, tenant, quan hệ nghiệp vụ, mục đích và điều kiện môi trường cần thiết.
+This table is a design example. Projects must define permissions by data, tenant, business relationship, purpose, and needed environmental conditions.
 
-Quyền xem là một đầu vào của quyết định export. Dự án có thể yêu cầu quyền export riêng, xác thực bổ sung hoặc phê duyệt cho một loại dữ liệu có tác động lớn. Những điều kiện đó phải gắn với rủi ro và có tiêu chí rõ ràng, không chỉ thêm một hộp thoại xác nhận chung.
+View permission is one input to export decisions. Projects may require dedicated export permissions, step-up authentication, or approvals for high-impact data types. Those conditions must tie to risk with clear criteria rather than merely adding a generic confirmation dialog.
 
-## 3. Mô hình đe dọa cho copy và export
+## 3. Threat model for copy and export
 
-| Rủi ro | Tình huống cụ thể | Kiểm soát cần đặc tả |
+| Risk | Specific scenario | Control to specify |
 |---|---|---|
-| R1: vượt quyền chức năng | Người chỉ được xem gọi thẳng API tạo export | Kiểm tra quyền export phía máy chủ |
-| R2: vượt phạm vi dữ liệu | Đổi tenant, bộ lọc, mã đối tượng hoặc danh sách cột | Phạm vi dòng và trường được xác định từ ngữ cảnh đáng tin |
-| R3: truy cập artifact của người khác | Đổi job ID hoặc artifact ID | Kiểm tra quyền trên từng đối tượng và mọi endpoint liên quan |
-| R4: quyền thay đổi trong lúc chạy | Người dùng bị thu hồi quyền khi job còn trong hàng đợi | Chính sách kiểm tra lại ở các mốc thực thi và phân phối |
-| R5: phát tán liên kết tải | Link xuất hiện trong log, chat hoặc lịch sử trình duyệt | Cơ chế phân phối phù hợp, thời hạn và bảo vệ bí mật truy cập |
-| R6: rút dữ liệu hàng loạt | Chia thành nhiều job, nhiều trang hoặc request đồng thời | Hạn mức tích lũy và phát hiện hành vi trên các kênh liên quan |
-| R7: bản sao trung gian bị lộ | Tệp lỗi, object chưa hoàn tất hoặc backup bị đọc | Quyền kho, bảo vệ lưu trữ và vòng đời bản sao |
-| R8: nội dung export gây tác động khi mở | Chuỗi do người dùng nhập được diễn giải thành công thức bảng tính | Quy tắc tạo định dạng và kiểm thử trên phần mềm đích |
-| R9: thiếu dấu vết hoặc log chứa dữ liệu | Không biết ai tải tệp; log giữ nguyên nội dung export | Audit theo sự kiện, tối thiểu hóa dữ liệu và bảo vệ quyền đọc |
-| R10: phục hồi làm mở lại dữ liệu cũ | Restore khôi phục artifact đã hết hạn hoặc bị thu hồi | Đối soát trạng thái phân phối trước khi phục vụ |
+| R1: functional privilege escalation | View-only user calls export-creation API directly | Server-side export permission checks |
+| R2: data scope escalation | Altering tenant, filters, object IDs, or column lists | Row and field scope derived from trusted context |
+| R3: accessing another person's artifact | Swapping job ID or artifact ID | Object-level permission checks on every related endpoint |
+| R4: permissions change mid-run | User's permissions revoked while job sits in queue | Re-check policy at execution and distribution checkpoints |
+| R5: download link leakage | Links appear in logs, chat, or browser history | Suitable distribution mechanism, expiration, and access-secret protection |
+| R6: bulk extraction | Splitting across many jobs, pages, or concurrent requests | Cumulative quotas and behavior detection across related channels |
+| R7: intermediate copies exposed | Failed files, incomplete objects, or backups read | Store permissions, storage protection, and copy lifecycles |
+| R8: exported content triggers harm on open | User-entered strings interpreted as spreadsheet formulas | Format generation rules and testing on target software |
+| R9: missing trail or logs contain data | Unknown who downloaded file; logs retain export content | Event-based audits, data minimization, and read restrictions |
+| R10: recovery reopens old data | Restore brings back expired or revoked artifacts | Reconcile distribution state before serving |
 
-Mô hình cần xét cả người ngoài dùng tài khoản bị chiếm và người nội bộ có một phần quyền hợp lệ. Với chủ thể đã có khả năng đọc nội dung, kiểm soát xuất hàng loạt có thể hạn chế quy mô và tăng khả năng phát hiện; nó không tự loại bỏ mọi cách ghi lại nội dung đã được nhìn thấy.
+Models must cover both outsiders using compromised accounts and insiders holding partial valid permissions. For subjects already permitted to read content, bulk-export controls curb scale and boost detection; they do not eliminate every way of recording visible content.
 
-## 4. Kiểm soát tại ranh giới máy chủ
+## 4. Controls at the server boundary
 
-### 4.1. Kiểm tra hành động, dòng và trường
+### 4.1. Check action, rows, and fields
 
-Một quyết định cho phép export cần kết hợp ít nhất:
+An export authorization decision must combine at least:
 
 ```text
 identity
-    + tenant và quan hệ với dữ liệu
-    + quyền thực hiện hành động export
-    + phạm vi dòng dữ liệu
-    + allowlist các trường đầu ra
-    + mục đích và điều kiện bổ sung nếu có
-    + hạn mức và trạng thái hệ thống
+    + tenant and relationship to data
+    + permission to perform export action
+    + data row scope
+    + allowlist of output fields
+    + purpose and extra conditions if any
+    + quotas and system state
 ```
 
-Không lấy tenant hoặc vai trò từ request body rồi coi đó là căn cứ cấp quyền. Máy chủ phải đối chiếu ngữ cảnh xác thực, quan hệ được quản lý và policy hiện hành.
+Never take tenant or role from request bodies as authorization grounds. The server must reconcile verified auth context, managed relationships, and current policy.
 
-Danh sách cột từ client phải được kiểm tra. Nếu người dùng yêu cầu cột ngoài quyền, contract cần nêu rõ từ chối toàn yêu cầu hay tạo schema đã giới hạn và thông báo tương ứng. Một lựa chọn dễ kiểm tra là từ chối yêu cầu không hợp lệ trước khi tạo job.
+Client-supplied column lists must be checked. If a user requests columns beyond their rights, the contract must specify rejecting the entire request or generating a constrained schema with appropriate notice. An easily testable choice is rejecting invalid requests before creating jobs.
 
-Với dữ liệu lớn, phạm vi quyền nên được đưa vào truy vấn hoặc lớp đọc dữ liệu được kiểm soát. Không lấy toàn bộ dữ liệu rộng hơn quyền rồi dựa vào mã giao diện để lọc.
+For large datasets, put permission scope inside queries or controlled data-access layers. Never fetch broader datasets than permitted and rely on UI code to filter.
 
-OWASP khuyến nghị kiểm tra quyền trên mỗi request và đặt quyết định cấp quyền ở phía được tin cậy. Xem [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request).
+OWASP recommends validating permissions on every request and making authorization decisions on trusted servers. See [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request).
 
-### 4.2. Bao phủ mọi endpoint của vòng đời
+### 4.2. Cover every lifecycle endpoint
 
-Quyền cần được kiểm tra cho tạo job, xem trạng thái, hủy, liệt kê bản xuất, lấy metadata, tải tệp và tạo hoặc sử dụng liên kết chia sẻ. Metadata cũng có thể tiết lộ tên khách hàng, loại báo cáo hoặc số lượng bản ghi.
+Permissions must be checked for job creation, status reads, cancellation, export listing, metadata retrieval, file download, and creating or using share links. Metadata alone can disclose customer names, report types, or record counts.
 
-Job ID khó đoán giúp giảm khả năng dò nhưng không thay thế authorization. Cần thử trường hợp một người đã biết ID hợp lệ của người khác.
+Unguessable job IDs reduce enumeration risk without replacing authorization. Test cases where someone knows another user's valid ID.
 
-Nếu chức năng dùng cookie phiên, các request thay đổi trạng thái như tạo hoặc chia sẻ export cần biện pháp chống CSRF theo kiến trúc. Xác thực bằng cookie không tự chứng minh request thể hiện ý định hợp lệ của người dùng.
+If features rely on session cookies, state-changing requests such as creating or sharing exports need CSRF protection per architecture. Cookie authentication alone does not prove a request reflects valid user intent.
 
-### 4.3. Schema đầu ra cần độc lập với cấu trúc lưu trữ
+### 4.3. Output schemas must be independent of storage layout
 
-Dùng một schema export rõ ràng giúp tránh việc cột nội bộ mới tự đi vào tệp khi bảng nguồn thay đổi. Mỗi cột cần có tên, kiểu, quy tắc chuyển đổi và điều kiện được phép xuất.
+Using an explicit export schema prevents new internal columns from drifting into files when source tables change. Every column needs a name, type, transform rule, and export-permission condition.
 
-Nếu giao diện chỉ cho xem số điện thoại đã che, API phục vụ giao diện phải trả dạng được phép. Giữ số thật trong JSON rồi che bằng CSS làm lộ dữ liệu ngay tại ranh giới client.
+If the UI shows only masked phone numbers, APIs serving the UI must return the permitted form. Keeping real numbers in JSON and hiding them via CSS exposes data right at the client boundary.
 
-Dự án có thể cho phép một vai trò xuất giá trị đầy đủ theo quyền riêng. Quyết định này phải được mô tả rõ trong policy và audit; không suy ra từ việc người đó có quyền xem hồ sơ.
+Projects may let a role export full values under a separate permission. That decision must appear explicitly in policy and audits; never infer it from profile-view rights.
 
-## 5. Clipboard, giao diện và thiết bị người dùng
+## 5. Clipboards, UI, and user devices
 
-### 5.1. Chức năng copy do ứng dụng cung cấp
+### 5.1. Application-provided copy features
 
-Một nút “Copy” có thể áp dụng định dạng và chọn đúng giá trị được phép sao chép. Yêu cầu cần xác định giá trị sao chép là giá trị hiển thị, giá trị đã che hay một biểu diễn được phê duyệt khác.
+A “Copy” button can format and select only the permitted value to copy. Requirements must state whether copied values are display values, masked values, or another approved representation.
 
-Ví dụ, khi người dùng chỉ được xem `09******12`, chức năng copy không được lấy số điện thoại đầy đủ từ một thuộc tính ẩn. Kiểm thử phải đọc payload và kết quả clipboard, thay vì chỉ nhìn giao diện.
+For example, when a user sees only `09******12`, the copy action must not pull the full phone number from a hidden attribute. Tests must inspect payloads and clipboard contents rather than just watching the UI.
 
-Các sự kiện “nhấn nút Copy” chỉ ghi nhận hành động thông qua chức năng của ứng dụng. Chúng không chứng minh mọi lần sao chép dữ liệu đều đã được quan sát.
+“Copy button clicked” events log only actions taken through app controls. They do not prove every instance of copying data was observed.
 
-### 5.2. Giới hạn của kiểm soát trên web
+### 5.2. Limits of web controls
 
-Chặn menu chuột phải, phím tắt hoặc chọn văn bản có thể thay đổi thao tác thông thường nhưng không tạo ranh giới bảo vệ cho dữ liệu đã được gửi đến client. Nội dung có thể được lấy từ response, công cụ phát triển, ảnh chụp hoặc bằng cách ghi lại.
+Disabling context menus, keyboard shortcuts, or text selection alters casual interaction without creating a protection boundary for data already sent to the client. Content can be taken from responses, developer tools, screenshots, or screen recording.
 
-Vì vậy, yêu cầu phải giới hạn lời hứa của sản phẩm. Có thể kiểm chứng rằng ứng dụng không cung cấp nút copy hoặc không gửi trường ngoài quyền; không nên cam kết rằng một trình duyệt không được quản lý sẽ tuyệt đối không tạo được bản sao.
+Therefore, constrain product claims. One can verify the app offers no copy button or sends no out-of-scope fields; never promise an unmanaged browser cannot create copies.
 
-Một watermark chứa mã tài liệu hoặc mã người nhận có thể hỗ trợ truy vết và nhắc trách nhiệm sử dụng. Nó không ngăn mọi lần sao chép và không được tự tạo thêm thông tin cá nhân không cần thiết.
+Watermarks carrying document or recipient IDs can aid traceability and remind users of handling duties. They do not stop copying and must not inject unnecessary personal info.
 
-### 5.3. Khi có môi trường thiết bị được quản lý
+### 5.3. Managed-device environments
 
-Nếu dự án dùng DLP, trình duyệt được quản lý hoặc ứng dụng native có policy thiết bị, đặc tả cần nêu:
+If a project uses DLP, managed browsers, or native apps with device policies, specifications must state:
 
-- Thiết bị, ứng dụng nguồn, ứng dụng đích và kênh nào thuộc phạm vi.
-- Thao tác nào bị chặn, cảnh báo hoặc chỉ ghi audit.
-- Cách xác minh trạng thái quản lý và đồng bộ policy.
-- Hành vi khi thiết bị offline, agent lỗi hoặc không xác nhận được trạng thái.
-- Ngoại lệ có phạm vi, thời hạn và chủ thể chịu trách nhiệm nào.
+- Which devices, source apps, target apps, and channels fall in scope.
+- Which actions are blocked, warned, or audit-only.
+- How management status and policy sync are verified.
+- Behavior when devices go offline, agents fail, or status is unverifiable.
+- Which scoped, time-bound, owner-assigned exceptions exist.
 
-Một kiểm soát trên thiết bị công ty không tự bao phủ thiết bị cá nhân. Những giới hạn triển khai này phải xuất hiện trong yêu cầu và kế hoạch nghiệm thu.
+Controls on corporate devices do not cover personal devices automatically. These deployment limits belong in requirements and acceptance plans.
 
-## 6. Export nền: ủy quyền và trạng thái phải đi cùng job
+## 6. Background exports: authorization and state must follow the job
 
-### 6.1. Luồng xử lý minh họa
+### 6.1. Illustrative processing flow
 
 ```mermaid
 flowchart LR
-    A["Xác thực và kiểm tra yêu cầu"] --> B["Tạo job có phạm vi"]
-    B --> C["Worker kiểm tra quyền thực thi"]
-    C --> D["Đọc dữ liệu và tạo artifact riêng tư"]
-    D --> E["Kiểm tra đầu ra và quyền công bố"]
-    E --> F["Artifact sẵn sàng"]
-    F --> G["Kiểm tra quyền tải hiện hành"]
-    G --> H["Phân phối và audit"]
-    F --> I["Hết hạn hoặc thu hồi"]
+    A["Authenticate and validate request"] --> B["Create scoped job"]
+    B --> C["Worker checks execution permissions"]
+    C --> D["Read data and create private artifact"]
+    D --> E["Validate output and publication rights"]
+    E --> F["Artifact ready"]
+    F --> G["Check current download permissions"]
+    G --> H["Distribute and audit"]
+    F --> I["Expired or revoked"]
 ```
 
-Một job cần gắn với người yêu cầu, tenant, phạm vi dữ liệu, schema, định dạng, policy, thời điểm và điều kiện phê duyệt nếu áp dụng. Worker nhận job qua kênh đã xác thực và không dùng dữ liệu do client tự khai để nâng quyền.
+A job must bind to requester, tenant, data scope, schema, format, policy, timestamp, and approval conditions where applicable. Workers receive jobs over authenticated channels and never use client-supplied claims to elevate privileges.
 
-Policy version giúp giải thích quyết định đã thực hiện. Việc lưu phiên bản cũ không mặc nhiên cho phép bỏ qua một lệnh thu hồi quyền hiện hành.
+Policy versions help explain past decisions. Recording an old version does not permit ignoring a current permission revocation.
 
-### 6.2. Xác định thời điểm kiểm tra lại
+### 6.2. Specify re-check checkpoints
 
-Tình huống giả lập:
+Simulated timeline:
 
 ```text
-10:00  người dùng U tạo yêu cầu export
-10:02  U bị thu hồi quyền export
-10:05  worker bắt đầu job
-10:10  artifact được tạo
-10:15  U yêu cầu tải xuống
+10:00  user U creates export request
+10:02  U's export permission is revoked
+10:05  worker starts job
+10:10  artifact is created
+10:15  U requests download
 ```
 
-Dự án phải chọn chính sách cho trường hợp này. Với dữ liệu nhạy cảm, một lựa chọn là kiểm tra quyền hiện hành trước khi worker đọc nguồn, trước khi chuyển artifact sang trạng thái sẵn sàng và trước mỗi lần bắt đầu tải.
+Projects must choose policy for this scenario. For sensitive data, one option checks current permissions before the worker reads sources, before transitioning the artifact to ready, and before starting each download.
 
-Cần xác định quyền với snapshot dữ liệu: bản xuất dùng phạm vi tại lúc yêu cầu hay phạm vi hiện hành khi thực thi. Nếu phạm vi bị thu hẹp, hệ thống có thể hủy job hoặc tạo lại theo quyền mới. Không được âm thầm giữ phạm vi cũ khi contract yêu cầu thu hồi có hiệu lực.
+Clarify permissions regarding the data snapshot: does the export use scope from request time or current scope at execution time? If scope narrowed, the system can cancel the job or regenerate under new rights. Never silently retain old scope when contracts require revocations to take effect.
 
-Đối với job hoặc stream đã chạy, yêu cầu phải nói rõ có kiểm tra giữa các chặng hay không, thời hạn áp dụng thay đổi quyền và cách xử lý phần dữ liệu đã truyền. Kiểm tra tại lúc bắt đầu không tự tạo khả năng thu hồi các byte đã đến người nhận.
+For running jobs or streams, requirements must specify whether mid-flight checkpoints occur, effective deadlines for permission shifts, and handling of already-transmitted data. Checking only at start cannot recall bytes already delivered to recipients.
 
-### 6.3. Retry và tệp chưa hoàn tất
+### 6.3. Retries and incomplete files
 
-Job chạy lại có thể tạo nhiều object, tính hạn mức nhiều lần hoặc công bố tệp thiếu. Thiết kế cần có ID lần chạy, thao tác chuyển trạng thái phù hợp và quy tắc idempotency.
+Retried jobs can produce duplicate objects, double-count quotas, or publish truncated files. Designs need run IDs, proper state transitions, and idempotency rules.
 
-Artifact đang ghi phải nằm ở vùng không được phân phối. Chỉ khi hoàn tất kiểm tra schema, số dòng, kích thước và ràng buộc policy thì mới được chuyển sang trạng thái cho phép tải.
+Artifacts being written must stay in an undistributed zone. Only after schema, row count, size, and policy checks finish may they move to downloadable status.
 
-Nếu hủy job hoặc worker lỗi, tệp chưa hoàn tất phải được xử lý theo chính sách dọn dữ liệu. Một object tồn tại trong kho không đồng nghĩa với việc người dùng được phép tải nó.
+On job cancellation or worker failure, incomplete files follow cleanup policies. An object existing in storage does not mean users are allowed to download it.
 
-## 7. Phân phối artifact và vòng đời liên kết tải
+## 7. Artifact distribution and download-link lifecycles
 
-### 7.1. Chọn mô hình phù hợp với yêu cầu thu hồi
+### 7.1. Pick a model matching revocation requirements
 
-Có hai mô hình phổ biến cần đánh giá riêng:
+Two common models need separate evaluation:
 
-| Mô hình | Điểm kiểm soát chính | Điều phải kiểm chứng |
+| Model | Primary checkpoint | What must be verified |
 |---|---|---|
-| Tải qua dịch vụ có xác thực | Dịch vụ kiểm tra người gọi, tenant, artifact và quyền hiện hành | Mọi đường lấy nội dung, kể cả tải tiếp hoặc range request nếu hỗ trợ, đều tuân thủ policy |
-| Liên kết ký gửi thẳng tới kho object | Kho kiểm tra chữ ký, quyền được ủy nhiệm và thời hạn của liên kết | Người giữ link có thể dùng trong phạm vi được cấp; thay đổi quyền trong ứng dụng có thể không được kho biết |
+| Download via authenticated service | Service checks caller, tenant, artifact, and current permissions | All retrieval paths, including resume or range requests if supported, follow policy |
+| Signed link directly to object store | Store checks signature, delegated rights, and link expiration | Link holders can reuse within granted scope; app permission changes may stay unknown to store |
 
-Ví dụ cụ thể, tài liệu Amazon S3 mô tả presigned URL là bearer token và cho biết một URL có thể dùng nhiều lần trước khi hết hạn. Thời hạn được kiểm tra khi request bắt đầu; một lượt tải đã bắt đầu có thể tiếp tục sau thời điểm hết hạn. Xem [Amazon S3 — Download and upload objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html).
+Concretely, Amazon S3 docs describe presigned URLs as bearer tokens usable multiple times until expiration. Expiration is checked when requests start; an already-started download can continue past expiration. See [Amazon S3 — Download and upload objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html).
 
-Các thuộc tính của nhà cung cấp là đầu vào thiết kế, không phải mặc định chung cho mọi nền tảng. Nếu yêu cầu đòi chặn mọi lượt tải mới ngay sau khi thu hồi quyền trong ứng dụng, cần một đường phân phối thực sự kiểm tra trạng thái đó hoặc cơ chế tương đương có thể chứng minh.
+Provider traits are design inputs, not universal defaults across platforms. If requirements demand blocking new downloads right after app permission revocation, use a distribution path that actually checks that state or an equivalent provable mechanism.
 
-### 7.2. “Một lần tải” cần định nghĩa cụ thể
+### 7.2. “Single-use download” needs concrete definition
 
-Một URL có chữ ký không tự là link dùng một lần. Nếu nghiệp vụ cần một lần sử dụng, cần định nghĩa đối tượng bị tiêu thụ là ticket, phiên tải hay toàn artifact, cùng thao tác tiêu thụ nguyên tử.
+A signed URL is not automatically single-use. If business rules require single use, define the consumed unit—ticket, download session, or whole artifact—along with atomic consumption.
 
-Cần trả lời thêm:
+Answer further:
 
-- Hai request đồng thời với cùng ticket có được cùng thành công không?
-- Mất kết nối có cho phép tải lại không, và tải lại cần xác thực thế nào?
-- Range request hoặc tải tiếp có nằm trong cùng phiên tải không?
-- Ticket bị tiêu thụ khi bắt đầu trả dữ liệu hay khi hoàn tất?
-- Quyền hiện hành còn được kiểm tra ở những mốc nào?
+- Can two concurrent requests with the same ticket both succeed?
+- Do network drops allow retrying, and how must retries authenticate?
+- Do range requests or resumes share the same download session?
+- Is the ticket consumed when streaming starts or when it completes?
+- At which points are current permissions re-checked?
 
-Máy chủ có thể ghi nhận số byte đã gửi và trạng thái kết nối. Thông tin này không chứng minh người dùng đã lưu tệp thành công hoặc mở được nội dung.
+Servers can log bytes sent and connection status. That does not prove the user saved the file cleanly or opened its contents.
 
-### 7.3. Hạn chế bản sao và rò rỉ qua đường phân phối
+### 7.3. Curb extra copies and leaks across distribution paths
 
-Kho artifact cần private mặc định, chỉ cho workload được phép ghi hoặc phục vụ dữ liệu. Người dùng không được đọc trực tiếp bằng đường dẫn object nếu kiến trúc yêu cầu đi qua kiểm tra quyền của ứng dụng.
+Artifact stores must be private by default, allowing only authorized workloads to write or serve data. Users must not read raw object paths directly when architecture requires passing through app permission checks.
 
-Không đặt dữ liệu nhạy cảm trong tên tệp, object key hoặc URL khi không cần thiết. Không ghi đầy đủ URL mang bí mật truy cập vào log, thông báo lỗi hoặc hệ thống phân tích.
+Avoid putting sensitive data in filenames, object keys, or URLs needlessly. Never log full URLs bearing access secrets into logs, error messages, or analytics.
 
-Ví dụ header cho bản tải CSV có tên do máy chủ kiểm soát:
+Example headers for a CSV download with server-controlled filename:
 
 ```http
 Content-Type: text/csv; charset=utf-8
@@ -243,133 +243,133 @@ Cache-Control: no-store
 X-Content-Type-Options: nosniff
 ```
 
-Các header này hỗ trợ xử lý response và cache. Chúng không cấp quyền và không xóa bản sao mà người nhận đã tải. RFC 9111 cũng nêu rằng `no-store` không phải cơ chế đủ để bảo đảm riêng tư. Xem [RFC 9111, mục 5.2.2.5](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5).
+These headers guide response handling and caching. They neither grant authorization nor delete copies recipients downloaded. RFC 9111 also notes `no-store` is not sufficient on its own to guarantee privacy. See [RFC 9111, section 5.2.2.5](https://www.rfc-editor.org/rfc/rfc9111.html#section-5.2.2.5).
 
-Thời hạn cho phép tải, thời điểm xóa object và retention của backup là ba yêu cầu khác nhau. Kiểm tra hết hạn phải nằm ở đường phân phối; không chờ job dọn object mới từ chối tải.
+Download expiration, object deletion timing, and backup retention are three distinct requirements. Expiration checks belong on the serving path; never wait for cleanup jobs to start denying downloads.
 
-## 8. An toàn nội dung và định dạng đầu ra
+## 8. Content safety and output formats
 
-### 8.1. Xuất đúng schema và đúng dữ liệu được phép
+### 8.1. Export right schema and permitted data
 
-Một artifact có thể bỏ tên khách hàng nhưng vẫn mang email trong sheet ẩn hoặc ghi chú trong thuộc tính tài liệu. Đặc tả cần bao phủ toàn bộ gói xuất: dữ liệu chính, sheet phụ, tên tệp, metadata và phần đính kèm.
+An artifact might drop customer names yet carry emails in hidden sheets or notes inside document properties. Specifications must cover the whole package: primary data, secondary sheets, filenames, metadata, and attachments.
 
-Nếu policy yêu cầu che dữ liệu, việc biến đổi phải diễn ra trước khi ghi artifact. Che trên trang xem trước không làm thay đổi nội dung tệp đã được tạo.
+If policy requires masking data, transformation must run prior to writing the artifact. Masking only on preview pages leaves generated files unchanged.
 
-Với PDF hoặc ảnh, cần phân biệt che bằng một lớp hình vẽ với loại bỏ nội dung nguồn. Việc nghiệm thu phải xét khả năng chọn, trích xuất hoặc đọc nội dung còn nằm trong artifact theo công cụ và định dạng dự án sử dụng.
+For PDFs or images, distinguish drawing an overlay box from removing underlying source content. Acceptance must test selecting, extracting, or reading residual data in artifacts per project tools and formats.
 
-### 8.2. CSV và formula injection
+### 8.2. CSV and formula injection
 
-Khi dữ liệu không đáng tin được xuất ra CSV, phần mềm bảng tính có thể diễn giải một số chuỗi thành công thức. Ví dụ thử nghiệm vô hại là `=3*7`. Dấu phân cách, dấu nháy và ký tự điều khiển cũng có thể làm thay đổi ranh giới ô.
+When untrusted data exports to CSV, spreadsheet software may interpret certain strings as formulas. A harmless test string is `=3*7`. Delimiters, quotes, and control characters can also alter cell boundaries.
 
-Yêu cầu phải phân biệt cột số đã được xác thực với cột văn bản không đáng tin. Với văn bản, cần chính sách biểu diễn phù hợp phần mềm đích, kiểm tra ký tự mở đầu có thể kích hoạt công thức và xử lý đúng cú pháp CSV.
+Requirements must separate validated numeric columns from untrusted text columns. For text, define representation policies suited to target software, check leading characters that trigger formulas, and handle CSV syntax properly.
 
-Chỉ bọc dấu nháy không đủ cho mọi trường hợp; cách xử lý còn phụ thuộc ứng dụng và luồng lưu, mở lại. OWASP nêu không có một chiến lược CSV sanitization dùng an toàn cho mọi phần mềm và mọi bên tiêu thụ. Xem [OWASP — CSV Injection](https://community.owasp.org/attacks/CSV_Injection).
+Quoting alone is insufficient for all cases; handling depends on applications and save/reopen workflows. OWASP notes there is no single CSV sanitization strategy safe across every software package and consumer. See [OWASP — CSV Injection](https://community.owasp.org/attacks/CSV_Injection).
 
-Một lựa chọn khác là định dạng có kiểu ô rõ ràng, ghi nội dung không đáng tin dưới dạng chuỗi và không tự tạo formula hoặc liên kết ngoài. Vẫn phải kiểm thử artifact cuối trên các phần mềm được hỗ trợ.
+Another option is typed-cell formats writing untrusted text explicitly as string cells without auto-creating formulas or external links. Still test final artifacts in all supported software.
 
-### 8.3. Biến đổi phải giữ ý nghĩa nghiệp vụ
+### 8.3. Transformations must preserve business meaning
 
-Các biện pháp an toàn định dạng có thể thay đổi giá trị mà hệ thống khác nhận được. Do đó, đặc tả cần nêu đầu ra phục vụ người mở bảng tính hay tích hợp máy với máy, cùng quy tắc mã hóa và nhập lại.
+Format-safety measures can alter values downstream systems receive. Thus, specifications must state whether outputs target humans opening spreadsheets or machine-to-machine integrations, along with encoding and re-import rules.
 
-Không tự biến đổi một số âm hợp lệ thành chuỗi sai ý nghĩa chỉ vì ký tự đầu là dấu trừ. Thay vào đó, xác định kiểu cột, miền giá trị và cách tạo đầu ra theo schema.
+Never blindly mangle a valid negative number into nonsense text just because it starts with a minus sign. Instead, define column types, value domains, and serialization per schema.
 
-## 9. Hạn mức, phát hiện và hành vi khi lỗi
+## 9. Quotas, detection, and error behavior
 
-### 9.1. Hạn mức cần bao phủ tích lũy
+### 9.1. Quotas must cover cumulative extraction
 
-Hạn chế 5.000 dòng mỗi tệp không ngăn một người tạo 100 tệp nhỏ. Cần xác định các chiều hạn mức như người dùng, tenant, lớp dữ liệu, cửa sổ thời gian, số job đồng thời và lượng dữ liệu thực tế.
+Capping 5,000 rows per file does not stop someone from creating 100 small files. Specify quota dimensions: user, tenant, data class, time window, concurrent jobs, and actual data volume.
 
-Ví dụ có thể tính theo số lượt bản ghi được xuất. Khi đó, cùng một bản ghi xuất hai lần được tính hai lượt. Nếu dự án muốn tính theo số cá nhân duy nhất, phải có cách nhận diện và kế toán khác được đặc tả rõ.
+For example, count record-views exported. Exporting the same record twice counts as two units. If the project prefers counting unique individuals, specify a distinct identification and accounting method.
 
-Request đồng thời cần chia sẻ một cơ chế giữ chỗ hoặc cập nhật hạn mức nhất quán. Quy tắc phải bao phủ retry, job hủy, kết quả rỗng và lỗi sau khi đã tạo một phần dữ liệu.
+Concurrent requests must share consistent reservation or quota-update mechanics. Rules must cover retries, canceled jobs, empty results, and failures after generating partial data.
 
-Nếu số dòng chỉ biết khi chạy, thiết kế cần giới hạn trong lúc tạo artifact. Không cho phép tệp vượt quota được tải chỉ vì ước lượng ban đầu thấp hơn thực tế.
+If row counts are known only at runtime, enforce limits while building the artifact. Never let files exceeding quota become downloadable just because initial estimates were lower.
 
-### 9.2. Kênh xem cũng có thể trở thành kênh lấy hàng loạt
+### 9.2. Viewing channels can become bulk extraction paths
 
-API phân trang, tìm kiếm, báo cáo và export có thể cung cấp các phần của cùng dữ liệu. Yêu cầu phải xem khả năng kết hợp các kênh đó, đặc biệt khi một người lặp bộ lọc hoặc tự động duyệt mọi trang.
+Paginated APIs, search, reports, and exports can expose slices of the same data. Requirements must consider combining channels, especially when someone loops filters or scrapes every page automatically.
 
-Rate limit cho lưu lượng và quota cho lượng dữ liệu là hai công cụ có phạm vi khác nhau. Một người truy cập chậm vẫn có thể lấy nhiều dữ liệu trong thời gian dài.
+Traffic rate limits and data-volume quotas serve different scopes. Someone scraping slowly can still extract large volumes over time.
 
-Phát hiện bất thường cần có tín hiệu và phản ứng cụ thể: tăng đột biến khối lượng, nhiều yêu cầu bị từ chối, chia nhỏ bộ lọc hoặc truy cập ngoài khung hoạt động đã định. Cần đặt quy tắc theo nghiệp vụ để tránh chặn tác vụ hợp lệ một cách tùy tiện.
+Anomaly detection needs concrete signals and responses: volume spikes, repeated denials, filter slicing, or access outside normal operating windows. Tune rules to business workflows to avoid arbitrarily blocking legitimate tasks.
 
-### 9.3. Lỗi dịch vụ phụ trợ cần có chính sách
+### 9.3. Supporting-service errors need explicit policy
 
-Nếu không xác định được quyền, export không được chuyển sang nhánh cho phép mặc định. Với quota, audit và dịch vụ phê duyệt, dự án cũng cần quyết định hành vi khi timeout hoặc dữ liệu không đủ mới.
+If permissions cannot be determined, exports must never fall back to allow-by-default. For quotas, audits, and approval services, projects also decide behavior on timeouts or stale state.
 
-Một thiết kế có thể giữ job ở trạng thái chờ và không phân phối artifact khi chưa ghi được sự kiện phát hành vào nơi lưu bền theo contract. Nếu dùng buffer hoặc outbox, phải đặc tả dung lượng, độ bền, xử lý đầy và thời hạn đẩy tiếp.
+One design holds jobs pending and withholds distribution until release events persist durably per contract. If using buffers or outboxes, specify capacity, durability, overflow handling, and forwarding deadlines.
 
-Không ghi dữ liệu thô vào thông báo lỗi để giúp debug. Correlation ID và mã lỗi có thể hỗ trợ điều tra mà không tạo thêm một bản sao của tệp xuất.
+Never dump raw data into error messages for debugging. Correlation IDs and error codes aid investigation without creating another copy of the export file.
 
-## 10. Ví dụ yêu cầu đo được và truy vết rủi ro
+## 10. Measurable requirement examples and risk traceability
 
-### 10.1. Giả định của ứng dụng minh họa
+### 10.1. Assumptions of the illustrative application
 
-Ứng dụng quản lý khách hàng trong bài chọn các giới hạn sau:
+The customer management app in this lesson selects these limits:
 
-- Mỗi export CSV tối đa 5.000 dòng dữ liệu, không tính dòng tiêu đề.
-- Mỗi người dùng tối đa 20.000 lượt bản ghi được tạo thành artifact thành công trong ngày UTC, tính trên tất cả tenant mà người đó có quyền.
-- Mỗi người dùng có tối đa một job ở trạng thái queued hoặc running; mỗi tenant tối đa ba job như vậy.
-- Artifact sẵn sàng được phép bắt đầu tải trong 10 phút; sau đó từ chối request tải mới.
-- Thu hồi quyền được áp dụng cho request tải mới trong tối đa 30 giây từ khi giao dịch thu hồi commit.
-- Artifact và tệp trung gian trong kho vận hành phải được dọn trong 24 giờ sau khi hết hạn, bị hủy hoặc thất bại; backup được quản lý theo retention riêng.
-- Sự kiện audit được giữ 90 ngày và có quyền truy cập riêng.
+- Each CSV export holds at most 5,000 data rows, excluding the header row.
+- Each user may export at most 20,000 record-units into successful artifacts per UTC day across all tenants they access.
+- Each user has at most one queued or running job; each tenant at most three such jobs.
+- Ready artifacts may begin downloading for 10 minutes; reject new download requests afterward.
+- Permission revocations apply to new download requests within at most 30 seconds of revocation commit.
+- Artifacts and intermediate files in operational stores purge within 24 hours after expiration, cancellation, or failure; backups follow separate retention.
+- Audit events retain for 90 days under separate access permissions.
 
-**Các con số là giả định phục vụ bài học, không phải giá trị bắt buộc từ OWASP, HTTP hoặc nhà cung cấp.** Dự án thật cần chọn ngưỡng theo rủi ro, nhu cầu nghiệp vụ và năng lực kiến trúc.
+**Numbers are illustrative assumptions for this lesson, not mandatory thresholds from OWASP, HTTP, or providers.** Real projects must choose thresholds matching risk, business need, and architectural capability.
 
-Để đáp ứng yêu cầu thu hồi 30 giây cho lượt tải mới, ví dụ sử dụng dịch vụ tải có xác thực và kiểm tra quyền hiện hành. Nó không dựa vào một link truy cập trực tiếp còn hiệu lực 10 phút.
+To meet the 30-second revocation goal for new downloads, the example uses an authenticated download service checking current permissions rather than a 10-minute direct-access link.
 
-Quota ngày cần giữ chỗ cho các job đang xử lý rồi đối soát khi hoàn tất. Trong ví dụ này, job thất bại trước khi tạo artifact được giải phóng phần giữ chỗ; chi phí và số lần thử vẫn có giới hạn riêng để tránh lạm dụng tài nguyên. Job thành công bị hủy hoặc hết hạn sau đó không được hoàn lại quota đã tiêu thụ.
+Daily quotas reserve capacity for active jobs and reconcile upon completion. In this example, jobs failing before artifact creation release reservations; compute cost and attempt counts have separate limits to prevent resource abuse. Successful jobs canceled or expired afterward do not refund consumed quota.
 
-### 10.2. Ma trận yêu cầu và bằng chứng
+### 10.2. Requirement and evidence matrix
 
-| Mã | Rủi ro | Yêu cầu cụ thể | Bằng chứng nghiệm thu |
+| Code | Risk | Specific requirement | Acceptance evidence |
 |---|---|---|---|
-| CE-01 | R1 | API tạo job từ chối người không có quyền export tương ứng | Gọi API trực tiếp bằng tài khoản chỉ có quyền xem bị từ chối; không có job hoặc artifact được tạo |
-| CE-02 | R2 | Phạm vi dòng và trường phải nằm trong quyền của người yêu cầu và policy export | Đổi tenant, bộ lọc và cột nhạy cảm không mở rộng đầu ra; artifact được đối chiếu với tập dữ liệu thử có nhãn quyền |
-| CE-03 | R3 | Mọi endpoint job và artifact đều kiểm tra quyền trên đối tượng | Người biết ID của người khác không đọc được status nhạy cảm, metadata hoặc nội dung; không hủy được job ngoài quyền |
-| CE-04 | R4 | Kiểm tra quyền trước khi đọc nguồn, công bố artifact và bắt đầu tải | Thu hồi quyền khi job chờ hoặc chạy khiến job bị hủy hoặc artifact không được phân phối theo contract |
-| CE-05 | R4 | Request tải mới bắt đầu từ 30 giây sau commit thu hồi phải bị từ chối | Phát lại request qua từng node, kể cả node mất cập nhật; quá giới hạn mà chưa xác nhận được quyền mới thì từ chối |
-| CE-06 | R5 | Artifact chỉ tải qua đường có xác thực; hết hạn sau 10 phút từ lúc chuyển ready | Đọc object trực tiếp thất bại; request tải mới tại hoặc sau expiresAt bị từ chối dù object chưa được xóa |
-| CE-07 | R6 | Mỗi tệp tối đa 5.000 dòng; quota ngày 20.000 lượt; giới hạn job được áp dụng nhất quán | Thử 5.001 dòng, nhiều job đồng thời, đổi tenant, retry và ranh giới ngày UTC; không vượt giới hạn đã định |
-| CE-08 | R7 | Bảo vệ staging và kho artifact; tệp chưa hoàn tất không được phân phối; dọn trong 24 giờ | Mô phỏng worker crash và hủy job; xác minh quyền đọc và tác vụ dọn, gồm các lần chạy còn sót |
-| CE-09 | R8 | Trường văn bản không đáng tin tuân thủ chính sách chống công thức trên phần mềm được hỗ trợ | Mở tệp chứa chuỗi thử, dấu phân cách và ký tự điều khiển; kiểm tra kiểu ô và luồng lưu, mở lại thuộc phạm vi |
-| CE-10 | R9 | Ghi audit tạo, từ chối, bắt đầu chạy, hoàn tất, phát hành, bắt đầu tải, hủy và hết hạn | Đối soát sự kiện bằng job ID, artifact ID và attempt ID; không có dữ liệu dòng nguồn hoặc link mang bí mật truy cập |
-| CE-11 | R10 | Restore phải giữ hiệu lực của thu hồi và hết hạn trước khi mở phân phối | Khôi phục snapshot có artifact từng hợp lệ; request mới vẫn bị từ chối nếu trạng thái hiện hành không cho phép |
-| CE-12 | R2, R9 | Chức năng copy chỉ trả biểu diễn được phép của từng trường | Tài khoản chỉ được xem số đã che không lấy được giá trị gốc qua nút copy, response API hoặc dữ liệu ẩn của trang |
+| CE-01 | R1 | Job-creation API rejects users lacking matching export permission | Direct API calls from view-only accounts denied; zero jobs or artifacts created |
+| CE-02 | R2 | Row and field scope stays within requester permissions and export policy | Tampering tenant, filters, and sensitive columns never expands output; artifact checked against permission-labeled test data |
+| CE-03 | R3 | All job and artifact endpoints enforce object-level authorization | Knowing another's ID cannot read sensitive status, metadata, or content; cannot cancel out-of-scope jobs |
+| CE-04 | R4 | Check permissions before reading sources, publishing artifacts, and starting downloads | Revoking rights while queued or running cancels jobs or blocks artifact distribution per contract |
+| CE-05 | R4 | New download requests starting >= 30 seconds after revocation commit are denied | Replay requests across nodes, including lagging nodes; past deadline with unverifiable state denies |
+| CE-06 | R5 | Artifacts download only via authenticated paths; expire 10 minutes after turning ready | Direct object reads fail; download requests at or after `expiresAt` denied even before object deletion |
+| CE-07 | R6 | Max 5,000 rows/file; 20,000 daily quota; concurrent job limits enforced consistently | Test 5,001 rows, concurrent jobs, tenant switches, retries, and UTC midnight boundary without exceeding limits |
+| CE-08 | R7 | Protect staging and artifact stores; incomplete files undistributed; purge within 24h | Simulate worker crashes and job cancellations; verify read permissions and cleanup jobs including leftovers |
+| CE-09 | R8 | Untrusted text fields follow anti-formula policy on supported software | Open files holding test formulas, delimiters, and control chars; verify cell types and save/reopen flows in scope |
+| CE-10 | R9 | Audit create, deny, start, complete, publish, download start, cancel, and expire | Reconcile events via job ID, artifact ID, and attempt ID; zero source rows or credentialed links logged |
+| CE-11 | R10 | Restores uphold revocations and expirations before opening distribution | Restore snapshot with previously valid artifact; new requests denied if current state forbids |
+| CE-12 | R2, R9 | Copy feature returns only permitted field representations | Account permitted masked numbers cannot fetch raw values via copy button, API responses, or hidden page data |
 
-Mỗi yêu cầu cần có chủ sở hữu, thành phần thực thi và bằng chứng được lưu. Bảng trên mô tả điều cần kiểm chứng; nó không khẳng định một ứng dụng thực tế đã vượt qua các kiểm tra.
+Each requirement needs an owner, enforcement component, and retained evidence. The table describes what to verify; it does not claim any real app passed these checks.
 
-### 10.3. Tiêu chí chấp nhận cho thay đổi quyền
-
-```gherkin
-Given artifact A thuoc tenant T va con trong thoi han tai
-And nguoi dung U da tung co quyen tai A
-When giao dich thu hoi quyen cua U commit tai t0
-Then moi request tai moi bat dau tu t0 + 30 giay cua U bi tu choi
-And truy cap truc tiep object khong bo qua duoc kiem tra
-And su kien tu choi khong chua noi dung artifact hoac bi mat truy cap
-```
-
-Tiêu chí này áp dụng cho lượt tải mới. Nếu nghiệp vụ cần dừng stream đang truyền, phải có yêu cầu riêng về thời hạn kiểm tra lại, cách đóng stream và giới hạn đối với dữ liệu đã gửi.
-
-### 10.4. Tiêu chí chấp nhận cho quota đồng thời
+### 10.3. Acceptance criteria for permission changes
 
 ```gherkin
-Given U da tieu thu 17000 luot ban ghi trong ngay UTC hien tai
-When hai request dong thoi moi request yeu cau export 3000 dong
-Then co nhieu nhat mot job duoc giu cho quota va chap nhan
-And tong quota da tieu thu va dang giu cho khong vuot 20000
-And retry cung yeu cau khong tao them artifact ngoai contract idempotency
+Given artifact A belongs to tenant T and remains within download window
+And user U previously held permission to download A
+When U's permission-revocation transaction commits at t0
+Then all new download requests by U starting from t0 + 30 seconds are denied
+And direct object access cannot bypass the check
+And denial events contain neither artifact contents nor access secrets
 ```
 
-Ngày được tính khi chấp nhận job trong ví dụ này; phần giữ chỗ và đối soát của job gắn với cùng bucket ngày đó dù job hoàn tất sau nửa đêm. Dự án có thể chọn cách khác nhưng phải mô tả và kiểm thử rõ.
+This criterion covers new downloads. If business needs require halting active streams, add separate requirements for mid-stream re-checks, closing streams, and limits on already-sent data.
 
-## 11. Logging, vận hành và phục hồi
+### 10.4. Acceptance criteria for concurrent quotas
 
-### 11.1. Audit phải giải thích được chuỗi quyết định
+```gherkin
+Given U has consumed 17000 record-units in the current UTC day
+When two concurrent requests each request exporting 3000 rows
+Then at most one job holds a quota reservation and is accepted
+And total consumed plus reserved quota never exceeds 20000
+And retries of the same request create no extra artifacts beyond idempotency contract
+```
 
-Một sự kiện minh họa, không chứa dữ liệu khách hàng:
+Dates are counted at job acceptance in this example; reservations and reconciliations attach to that same UTC day bucket even if the job finishes after midnight. Projects may pick differently yet must document and test clearly.
+
+## 11. Logging, operations, and recovery
+
+### 11.1. Audits must explain the decision chain
+
+Illustrative event containing no customer data:
 
 ```json
 {
@@ -386,39 +386,39 @@ Một sự kiện minh họa, không chứa dữ liệu khách hàng:
 }
 ```
 
-Các ID và số lượng vẫn là metadata có thể cần bảo vệ. Chỉ người có trách nhiệm vận hành, điều tra hoặc kiểm toán phù hợp mới được truy cập theo policy.
+IDs and counts remain metadata potentially needing protection. Only staff with appropriate operational, investigative, or audit duties may access them per policy.
 
-Phân biệt sự kiện yêu cầu tải, bắt đầu truyền, truyền hoàn tất ở phía máy chủ và người dùng đã nhận được tệp. Không ghi một yêu cầu được chấp nhận thành “người dùng đã đọc dữ liệu”.
+Distinguish download requested, transfer started, server-side transfer completed, and user actually received the file. Never record an accepted request as “user read the data.”
 
-Yêu cầu logging cần nêu vị trí lưu, quyền ghi/đọc, tính toàn vẹn, thời gian giữ và cách đối soát khi worker hoặc mạng lỗi. Không ghi raw query chứa dữ liệu nhạy cảm, toàn bộ request body hoặc URL có token chỉ để tiện debug.
+Logging requirements must state storage location, read/write rights, integrity, retention, and reconciliation when workers or networks fail. Never log raw queries holding sensitive data, full request bodies, or token-bearing URLs merely for debugging convenience.
 
-### 11.2. Phục hồi không được mở lại artifact không còn được phép
+### 11.2. Recovery must not reopen disallowed artifacts
 
-Giả sử snapshot lúc 09:00 chứa artifact đang ready, còn lúc 09:10 artifact bị thu hồi do sai phạm vi dữ liệu. Restore snapshot cũ có thể khôi phục object và trạng thái cũ.
+Suppose a 09:00 snapshot holds an artifact in ready state, while at 09:10 the artifact was revoked for wrong data scope. Restoring the old snapshot can restore both the object and old status.
 
-Trước khi mở phân phối, hệ thống phải đối soát lệnh thu hồi, thời hạn, quyền hiện hành và những artifact bị ảnh hưởng. Nếu không đủ dữ liệu để xác định khả năng phân phối, đường tải cần giữ trạng thái không phục vụ cho đến khi xử lý theo quy trình.
+Before opening distribution, the system must reconcile revocations, expirations, current permissions, and affected artifacts. When lacking sufficient data to confirm distribution eligibility, download paths must stay closed until handled per procedure.
 
-Dọn object trong kho chính cũng không chứng minh mọi phiên bản, replica hoặc backup đã mất dữ liệu. Phạm vi và thời hạn xóa phải được định nghĩa cho từng loại bản sao.
+Purging objects in primary storage also does not prove versions, replicas, or backups lost the data. Deletion scope and deadlines must be defined per copy type.
 
-### 11.3. Khi phát hiện bản xuất ngoài quyền
+### 11.3. When out-of-scope exports are discovered
 
-Quy trình cần cho phép dừng phân phối tiếp, khoanh vùng artifact, xác định người đã được cấp hoặc đã bắt đầu tải và kiểm tra nguyên nhân.
+Procedures must support halting further distribution, scoping artifacts, identifying who received access or began downloads, and investigating root cause.
 
-Nếu rò rỉ do link, phải xử lý khả năng truy cập còn hiệu lực của link theo cơ chế thực tế. Nếu do quyền, cần sửa quyết định cấp quyền và đánh giá các job đã được tạo cùng điều kiện.
+If leaked via link, address remaining link accessibility per actual mechanism. If due to permissions, fix authorization decisions and review jobs created under identical conditions.
 
-Xóa artifact hoặc thu hồi quyền không bảo đảm lấy lại bản sao đã gửi ra thiết bị người nhận. Phạm vi ứng phó và thông tin báo cáo phải phản ánh giới hạn đó.
+Deleting artifacts or revoking permissions cannot recall copies already sent to recipient devices. Incident response scope and reporting must reflect that limit.
 
-## 12. Những điểm cần làm rõ trước nghiệm thu
+## 12. Items to clarify before acceptance
 
-| Câu đặc tả còn mơ hồ | Điều cần bổ sung |
+| Still-vague statement | What to add |
 |---|---|
-| “Không cho copy dữ liệu” | Kênh, loại thiết bị, dữ liệu được gửi đến client và khả năng kiểm soát thực tế |
-| “Có quyền xem thì export được” | Quyền hành động, schema, phạm vi dòng, khối lượng và mục đích được phép |
-| “Link an toàn trong 10 phút” | Ai giữ link có thể dùng, số lần sử dụng, điểm kiểm tra hết hạn và khả năng thu hồi |
-| “Job đã kiểm tra quyền” | Kiểm tra khi tạo, chạy, công bố, tải và khi quyền thay đổi |
-| “Giới hạn 5.000 dòng” | Mỗi tệp hay tích lũy, danh tính tính quota, retry, đồng thời và các kênh tương đương |
-| “Xóa export sau một ngày” | Ngừng cho tải lúc nào, dọn object lúc nào và retention của các bản sao |
-| “Ghi log đầy đủ” | Sự kiện, ý nghĩa kết quả, dữ liệu bị cấm ghi, quyền đọc và xử lý khi audit lỗi |
-| “CSV đã escape” | Kiểu cột, phần mềm đích, chuỗi thử và hành vi khi lưu, mở lại |
+| “Disallow copying data” | Channels, device types, data sent to clients, and real enforcement ability |
+| “View permission allows export” | Action rights, schemas, row scope, volume, and permitted purposes |
+| “Link is safe for 10 minutes” | Who holding link can use it, use counts, expiration checkpoints, revocability |
+| “Job checked permissions” | Checks at creation, execution, publication, download, and permission changes |
+| “5,000-row limit” | Per-file vs. cumulative, quota-accounted identity, retries, concurrency, equivalent channels |
+| “Delete exports after one day” | When downloads stop, when objects purge, and retention across copies |
+| “Log thoroughly” | Events, outcome meanings, prohibited log fields, read rights, audit-failure handling |
+| “CSV is escaped” | Column types, target software, test strings, and save/reopen behavior |
 
-Một đặc tả copy và export control cần nối được **dữ liệu → hành động → chủ thể → phạm vi quyền → đường phân phối → vòng đời bản sao → bằng chứng kiểm thử**. Với chuỗi này, nhóm phát triển có thể đánh giá một thay đổi giao diện, API, worker hoặc kho lưu có làm mở thêm đường lấy dữ liệu ngoài yêu cầu hay không.
+A copy and export control specification must connect **data → action → subject → permission scope → distribution path → copy lifecycle → test evidence**. With that chain, engineering can assess whether UI, API, worker, or storage changes open new data-extraction paths outside requirements.

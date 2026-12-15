@@ -1,227 +1,227 @@
-# Evaluate client scopes để kiểm tra token dự kiến
+# Evaluating client scopes to inspect expected tokens
 
-Một token thiếu role hoặc thừa dữ liệu có thể do nhiều lớp cấu hình: client scope chưa được gắn, optional scope chưa được yêu cầu, mapper không bật vào đúng loại token, role scope mapping quá rộng hoặc dữ liệu nguồn không tồn tại. Đọc riêng từng màn hình thường khó thấy được kết quả kết hợp.
+A token missing a role or carrying extra data can stem from multiple configuration layers: an unattached client scope, an unrequested optional scope, a mapper disabled for that token type, an overly broad role scope mapping, or missing source data. Reading each screen in isolation rarely reveals the combined outcome.
 
-Chức năng **Evaluate client scopes** của Keycloak giúp quan sát cấu hình hiệu lực và dữ liệu token dự kiến cho một client, tập scope và người dùng được chọn. Đây là công cụ chẩn đoán có giá trị trước khi thay đổi ứng dụng hoặc mở rộng cấu hình ra nhiều client.
+Keycloak's **Evaluate client scopes** feature lets you inspect effective configuration and expected token contents for a chosen client, scope set, and user. It is a valuable diagnostic tool before changing applications or rolling out configurations across many clients.
 
-Tuy nhiên, kết quả dự kiến không thay thế một lần đăng nhập thật, một token request thật và quyết định của API. Bài này hướng dẫn cách sử dụng Evaluate để tìm nguyên nhân, xây dựng ma trận kiểm chứng và nối kết quả dự kiến với hành vi thực tế.
+However, simulated output does not replace a real login, a real token request, and an API authorization decision. This lesson walks through using Evaluate to isolate root causes, building a verification matrix, and connecting simulated previews to real behavior.
 
-## 1. Evaluate trả lời được những câu hỏi nào?
+## 1. What questions can Evaluate answer?
 
-Tùy phiên bản và giao diện, khu vực đánh giá có thể cho xem:
+Depending on version and UI, the evaluation area can show:
 
-- Các protocol mapper hiệu lực sau khi kết hợp scope.
-- Các role scope mappings hiệu lực.
-- Nội dung access token dự kiến.
-- Nội dung ID token dự kiến.
-- Nội dung UserInfo dự kiến.
+- Effective protocol mappers after combining scopes.
+- Effective role scope mappings.
+- Expected access token contents.
+- Expected ID token contents.
+- Expected UserInfo contents.
 
-Các nhãn có thể gần với Effective protocol mappers, Effective role scope mappings, Generated access token, Generated ID token và Generated user info.
+Labels typically resemble Effective protocol mappers, Effective role scope mappings, Generated access token, Generated ID token, and Generated user info.
 
-| Câu hỏi | Giá trị của Evaluate |
+| Question | Value of Evaluate |
 |---|---|
-| Client đang dùng những mapper nào? | Giúp nhìn kết quả kết hợp từ cấu hình riêng và scope áp dụng |
-| Optional scope có làm thay đổi tập mapper không? | So sánh cùng client/user với các giá trị scope khác nhau |
-| Role nào được phép tham gia phát hành? | Quan sát role scope mapping hiệu lực |
-| Một user có thể xuất hiện với role/claim nào? | Xem ví dụ được tạo từ dữ liệu và ngữ cảnh đánh giá |
-| Claim nằm trong access token hay ID token? | So sánh từng đầu ra được hỗ trợ |
+| Which mappers is the client using? | Reveals the combined result of client-specific config and applied scopes |
+| Do optional scopes change the mapper set? | Compares the same client/user across different scope values |
+| Which roles are allowed to participate in issuance? | Inspects effective role scope mappings |
+| Which roles/claims might a user appear with? | Previews sample output generated from data and evaluation context |
+| Is the claim in the access token or ID token? | Compares each supported output side by side |
 
-Công cụ không tự trả lời đầy đủ các câu hỏi như “người dùng có hoàn thành MFA không?”, “ứng dụng có gửi đúng PKCE không?” hoặc “API có kiểm tra audience không?”. Những điều đó cần luồng và kiểm chứng khác.
+The tool does not answer questions like "did the user complete MFA?", "did the app send valid PKCE?", or "does the API verify audience?" Those require live flows and separate tests.
 
-## 2. Mô hình đầu vào của phép đánh giá
+## 2. The evaluation input model
 
-Một lần đánh giá có ý nghĩa khi ghi rõ ít nhất:
+An evaluation run is meaningful when at least the following are recorded:
 
 ```text
 realm
 client
-người dùng/chủ thể được chọn nếu đầu ra yêu cầu
-giá trị scope được yêu cầu
-trạng thái cấu hình đang đánh giá
-loại đầu ra đang xem
+selected user/subject if output requires one
+requested scope value
+configuration state under evaluation
+output type being inspected
 ```
 
-Kết quả phụ thuộc nhiều yếu tố:
+Results depend on multiple factors:
 
 ```mermaid
 flowchart TD
-    C[Client và cấu hình riêng] --> E[Evaluate]
+    C[Client and dedicated config] --> E[Evaluate]
     D[Default client scopes] --> E
-    O[Optional scopes được yêu cầu và đủ điều kiện] --> E
-    U[User: role, group, thuộc tính] --> E
-    M[Protocol mappers và role scope mappings] --> E
-    E --> P[Cấu hình hiệu lực]
-    E --> T[Token/UserInfo dự kiến]
-    T --> V[Đối chiếu với luồng và API thật]
+    O[Requested and eligible optional scopes] --> E
+    U[User: roles, groups, attributes] --> E
+    M[Protocol mappers and role scope mappings] --> E
+    E --> P[Effective configuration]
+    E --> T[Expected Token/UserInfo]
+    T --> V[Cross-check with real flow and API]
 ```
 
-Không đổi đồng thời nhiều đầu vào khi đang tìm nguyên nhân. Nếu vừa thay user, vừa thêm scope và vừa sửa mapper, rất khó biết yếu tố nào làm kết quả thay đổi.
+Do not change multiple inputs at once while isolating a cause. Switching user, adding scopes, and editing mappers simultaneously obscures what drove the change.
 
-### Cùng user, khác client có thể cho kết quả khác
+### Same user, different clients can yield different results
 
-Lan có thể có nhiều role trong realm nhưng token dự kiến của `finance-web` chỉ chứa một phần phù hợp client. Một client khác có scope hoặc mapper khác sẽ tạo kết quả khác.
+Lan may hold many roles in the realm, yet the preview token for `finance-web` contains only the subset appropriate for that client. Another client with different scopes or mappers will yield a different result.
 
-Không dùng kết quả của một client “gần giống” để kết luận client đang gặp lỗi đã được cấu hình đúng.
+Do not use preview results from a "similar" client to conclude a failing client is configured properly.
 
-## 3. Chuẩn bị một tình huống có thể giải thích
+## 3. Preparing an explainable scenario
 
-Giả sử realm `workforce` có:
+Suppose realm `workforce` has:
 
 ```text
-Client đăng nhập:
+Login client:
   finance-web
 
-API nhận token:
+Token-receiving API:
   billing-api
 
-Role của billing-api:
+Roles of billing-api:
   invoice.read
   invoice.approve
   invoice.export
 ```
 
-Cấu hình phạm vi dự kiến:
+Expected scope configuration:
 
 ```text
 Default client scope billing-read:
-  cho phép invoice.read trong role scope mapping
+  permits invoice.read in role scope mapping
 
 Optional client scope billing-review:
-  cho phép invoice.approve trong role scope mapping
+  permits invoice.approve in role scope mapping
 
 Full Scope Allowed:
-  tắt theo thiết kế giới hạn tường minh
+  disabled per explicit least-privilege design
 ```
 
-Giả định các mapper role chuẩn được cấu hình phù hợp, không có mapper gán cứng quyền, và audience Billing được cấu hình theo hợp đồng riêng.
+Assume standard role mappers are configured properly, no mappers hardcode permissions, and Billing audience is configured under a separate contract.
 
-Chuẩn bị các tài khoản thử nghiệm:
+Prepare test accounts:
 
-| Tài khoản | Role hiệu lực | Mục đích |
+| Account | Effective roles | Purpose |
 |---|---|---|
-| `viewer-a` | `invoice.read` | Người đọc, không có quyền duyệt |
-| `reviewer-a` | `invoice.read`, `invoice.approve` | Người duyệt hợp lệ |
-| `exporter-a` | `invoice.read`, `invoice.export` | Người có thêm quyền nhưng scope đọc không cần xuất |
-| `unprivileged-a` | Không có role Billing | Chứng minh scope không tự cấp quyền |
+| `viewer-a` | `invoice.read` | Reader without approval rights |
+| `reviewer-a` | `invoice.read`, `invoice.approve` | Valid approver |
+| `exporter-a` | `invoice.read`, `invoice.export` | Holds extra role that read scope should exclude |
+| `unprivileged-a` | No Billing roles | Proves scopes do not grant missing roles |
 
-Nếu hệ thống nhiều tenant, cần thêm tài khoản có cùng role nhưng thuộc tenant khác. Điều này giúp tách lỗi role khỏi lỗi dữ liệu tenant.
+In multi-tenant systems, add accounts with the same roles in another tenant. This separates role bugs from tenant-data bugs.
 
-Các tên tài khoản và scope trong ví dụ là cấu hình minh họa, không phải đối tượng được Keycloak tự tạo mặc định.
+Account and scope names in this example are illustrative configurations, not objects created automatically by Keycloak.
 
-## 4. Mở Evaluate và chọn đúng ngữ cảnh
+## 4. Opening Evaluate and selecting the right context
 
-Tên mục có thể khác theo phiên bản. Luồng thao tác thường bắt đầu từ realm, chọn client rồi mở phần Client scopes và tab Evaluate tương ứng.
+Menu labels may vary by version. Navigation typically starts from the realm, selects the client, then opens Client scopes and the Evaluate tab.
 
-### Bước 1: Xác nhận realm và client
+### Step 1: Confirm realm and client
 
-Ghi rõ `workforce` và `finance-web`. Kiểm tra môi trường và hostname đang mở để tránh đánh giá staging trong khi lỗi xảy ra ở production.
+Note `workforce` and `finance-web` explicitly. Check the environment and browser hostname to avoid evaluating staging while debugging a production issue.
 
-Client ID giống nhau ở hai realm không phải cùng đối tượng. Nếu dùng API, còn cần phân biệt Client ID với ID nội bộ của client.
+Identical Client IDs in two realms are not the same object. When using APIs, also distinguish Client ID from internal client ID.
 
-### Bước 2: Chọn user khi xem đầu ra theo user
+### Step 2: Select a user when inspecting per-user outputs
 
-Chọn đúng tài khoản thử nghiệm. Không chỉ nhìn tên hiển thị nếu có người trùng tên; sử dụng định danh ổn định khi đối chiếu.
+Pick the right test account. Do not rely solely on display name if names collide; use stable identifiers when cross-checking.
 
-Một phần màn hình cấu hình hiệu lực có thể được xem theo scope mà không mang cùng ý nghĩa với đầu ra đã tính cho user. Cần biết đang đọc cấu hình cho client hay dữ liệu của một chủ thể cụ thể.
+Part of the effective-config view can be inspected by scope without carrying the same meaning as output computed for a user. Know whether you are viewing client-level effective settings or a specific subject's evaluated output.
 
-### Bước 3: Đặt giá trị Scope parameter
+### Step 3: Set the Scope parameter
 
-Bắt đầu từ phạm vi tối thiểu mà ứng dụng thực sự yêu cầu, ví dụ:
+Start with the minimal scope the application actually sends, for example:
 
 ```text
 openid
 ```
 
-Sau đó đánh giá lại cùng user với:
+Then re-evaluate the same user with:
 
 ```text
 openid billing-review
 ```
 
-Default client scopes được xét theo cấu hình; optional scope cần được yêu cầu hợp lệ và đáp ứng điều kiện áp dụng. Không gửi tên role như `invoice.approve` rồi coi nó đương nhiên là một client scope.
+Default client scopes are evaluated per configuration; optional scopes must be validly requested and satisfy applicability conditions. Do not type a role name like `invoice.approve` and assume it acts as a client scope.
 
-### Bước 4: Xem từng loại đầu ra
+### Step 4: Inspect each output type
 
-Đọc lần lượt mapper hiệu lực, role scope mappings và ví dụ token. Đừng chỉ nhảy đến token rồi đoán ngược mọi nguyên nhân từ một claim thiếu.
+Read effective mappers, role scope mappings, and sample tokens sequentially. Do not jump straight to the sample token and guess backward from one missing claim.
 
-Giữ nguyên đầu vào trong lúc chuyển giữa access token, ID token và UserInfo để so sánh đúng cùng tình huống.
+Hold inputs steady when switching between access token, ID token, and UserInfo so you compare the exact same scenario.
 
-## 5. Đọc Effective protocol mappers
+## 5. Reading Effective protocol mappers
 
-Danh sách mapper hiệu lực giúp xác định những cấu hình có thể tham gia phát hành trong ngữ cảnh đánh giá.
+The effective mappers list identifies configurations eligible to participate in issuance within the evaluation context.
 
-Với mỗi mapper liên quan, cần kiểm tra:
+For each relevant mapper, verify:
 
-- Nó đến từ dedicated scope/cấu hình riêng hay client scope dùng chung nào?
-- Client scope đó đang là default hay optional?
-- Mapper lấy dữ liệu từ nguồn nào?
-- Claim name và đường dẫn có đúng không?
-- JSON type và multivalued có phù hợp không?
-- Nó bật ở access token, ID token, UserInfo hoặc vị trí hỗ trợ nào?
-- Có mapper khác ghi cùng claim không?
+- Does it come from the dedicated scope/client config or a shared client scope?
+- Is that client scope default or optional?
+- Which source does the mapper pull from?
+- Are claim name and path accurate?
+- Are JSON type and multivalued settings right?
+- Is it enabled for access token, ID token, UserInfo, or supported targets?
+- Is another mapper writing to the same claim?
 
-### Nếu mapper mong muốn không xuất hiện
+### If an expected mapper is absent
 
-Tìm lỗi liên kết trước:
-
-```text
-scope chưa gắn cho client?
-gắn optional nhưng request chưa yêu cầu?
-sai tên scope hoặc protocol?
-scope không đủ điều kiện áp dụng cho chủ thể/ngữ cảnh?
-đang xem sai client?
-```
-
-Không thêm bản sao mapper vào client ngay khi chưa biết vì sao mapper gốc không hiệu lực. Bản sao có thể sửa tình huống hiện tại nhưng tạo xung đột hoặc phát hành dữ liệu ngoài dự kiến về sau.
-
-### Mapper xuất hiện không bảo đảm claim có dữ liệu
-
-Nguồn thuộc tính có thể thiếu hoặc mapper chỉ phát hành ở loại token khác. Một mapper dùng session note hoặc dữ liệu từ luồng đăng nhập thật cũng có thể không có cùng ngữ cảnh trong ví dụ đánh giá.
-
-Vì vậy cần tách:
+Check linking issues first:
 
 ```text
-mapper được chọn
-    khác với
-mapper có nguồn dữ liệu phù hợp
-    khác với
-claim xuất hiện tại đầu ra đang xem
+scope not attached to client?
+attached as optional but request omitted it?
+wrong scope name or protocol?
+scope ineligible for subject/context?
+inspecting the wrong client?
 ```
 
-## 6. Đọc Effective role scope mappings
+Do not immediately clone a copy of the mapper onto the client before understanding why the original mapper is inactive. Copies may fix the immediate symptom while creating conflicts or unintended data exposure later.
 
-Phần này giúp hiểu phạm vi role mà client được phép trình bày theo cấu hình. Không nhầm nó với danh sách mọi role mà user đang sở hữu hoặc mọi quyền API sẽ cho phép.
+### Mapper presence does not guarantee claim data
 
-Mô hình giải thích với mapper role chuẩn và phạm vi giới hạn:
+The source attribute may be missing, or the mapper may emit only to another token type. A mapper relying on session notes or live login context may also lack that data in a static evaluation preview.
+
+Separate clearly:
 
 ```text
-U = role hiệu lực của user
-S = role được phép trong scope của client
-
-role ứng viên ≈ U ∩ S
+mapper selected
+    differs from
+mapper has valid source data
+    differs from
+claim appears in the inspected output
 ```
 
-Cả hai tập có thể mở rộng qua composite. Role của user còn có thể đến từ group và ancestor.
+## 6. Reading Effective role scope mappings
 
-Những nhãn như granted ở phần scope cần được hiểu theo ngữ cảnh role scope mapping. Không tự suy ra một role trong tập scope đã được gán cho mọi user.
+This view clarifies the role range the client is permitted to present per configuration. Do not confuse it with every role the user owns or every permission the API will grant.
 
-### Ví dụ
+Conceptual model with standard role mappers and bounded scope:
 
-`reviewer-a` có read và approve, nhưng chỉ yêu cầu luồng mặc định. Nếu S chỉ cho read, token dự kiến không cần mang approve.
+```text
+U = effective roles of user
+S = roles permitted within client scopes
 
-`viewer-a` yêu cầu `billing-review` nhưng không có approve. Scope không tự cấp quyền approve còn thiếu.
+candidate roles ≈ U ∩ S
+```
 
-`exporter-a` có export nhưng phạm vi đang xét không cho export. Đây là tài khoản hữu ích để chứng minh việc giới hạn scope thực sự có tác dụng.
+Both sets can expand through composites. User roles can also arrive via groups and ancestors.
 
-### Kiểm tra Full Scope Allowed
+Labels such as "granted" in scope views must be read in the role-scope-mapping context. Do not infer that every role listed in the scope is assigned to all users.
 
-Nếu token dự kiến có nhiều role hơn mong muốn, kiểm tra trạng thái Full Scope Allowed. Khi cấu hình này mở rộng phạm vi, một role scope mapping hẹp vừa thêm có thể không tạo ra giới hạn mà đội vận hành nghĩ nó tạo ra.
+### Examples
 
-Cũng xem default client scopes, composite và mapper gán cứng. Mô hình phép giao không bao quát mọi đường mà một extension hoặc hardcoded role mapper có thể ghi claim.
+`reviewer-a` has read and approve, yet requests only the default flow. If S permits only read, the expected token does not carry approve.
 
-## 7. Đọc access token dự kiến
+`viewer-a` requests `billing-review` yet lacks approve. The scope does not grant the missing approve role.
 
-Với `reviewer-a` yêu cầu optional scope hợp lệ, payload dự kiến có thể giống:
+`exporter-a` holds export, yet the evaluated scope excludes export. This account is valuable for proving scope narrowing actually works.
+
+### Check Full Scope Allowed
+
+If the expected token includes more roles than intended, inspect Full Scope Allowed. When enabled, adding a narrow role scope mapping may not create the restriction operators expect.
+
+Also check default client scopes, composites, and hardcoded mappers. The intersection model does not cover every path by which an extension or hardcoded role mapper can write claims.
+
+## 7. Reading the expected access token
+
+For `reviewer-a` validly requesting the optional scope, the expected payload might resemble:
 
 ```json
 {
@@ -241,235 +241,235 @@ Với `reviewer-a` yêu cầu optional scope hợp lệ, payload dự kiến có
 }
 ```
 
-Đây là payload minh họa đã lược bỏ nhiều claim. Scope string, audience và claim tenant cần có cấu hình tương ứng; không phải chỉ tạo scope cùng tên là nhận được payload này.
+This is an illustrative payload omitting many standard claims. Scope strings, audiences, and tenant claims require matching configuration; merely naming a scope similarly will not produce this payload.
 
-Đọc theo thứ tự:
+Read in order:
 
-1. **Issuer:** đúng realm và môi trường chưa?
-2. **Subject:** đúng user đã chọn chưa?
-3. **Client/ngữ cảnh:** `azp` và cấu hình có khớp client đang đánh giá không?
-4. **Audience:** có đúng API dự kiến không?
-5. **Role namespace:** đang đọc role của đúng client `billing-api` không?
-6. **Claim bổ sung:** tên, kiểu, số lượng giá trị và nguồn có đúng không?
-7. **Dữ liệu không cần thiết:** có role, group hoặc thông tin cá nhân ngoài hợp đồng không?
+1. **Issuer:** right realm and environment?
+2. **Subject:** right selected user?
+3. **Client/context:** do `azp` and settings match the evaluated client?
+4. **Audience:** does it match the intended API?
+5. **Role namespace:** reading roles under the right `billing-api` client?
+6. **Additional claims:** are name, type, multiplicity, and source right?
+7. **Unnecessary data:** any out-of-contract roles, groups, or personal info?
 
-Không chỉ kiểm tra claim phải có. Phải kiểm tra cả claim/quyền không được xuất hiện, chẳng hạn `invoice.export` trong luồng chỉ đọc.
+Do not inspect only claims that must be present. Also verify forbidden claims/permissions are absent, such as `invoice.export` in a read-only flow.
 
-### Claim scope không phải toàn bộ bằng chứng
+### The scope claim is not full evidence
 
-Tên client scope có thể được cấu hình không đưa vào scope string trong khi mapper vẫn áp dụng. Ngược lại, thấy tên scope không chứng minh user có role tương ứng.
+A client scope can be configured to exclude its name from the scope string while its mappers still run. Conversely, seeing a scope name does not prove the user holds corresponding roles.
 
-Cần đối chiếu mapper, role scope mapping và claim quyền thực tế, không suy luận từ một chuỗi scope duy nhất.
+Cross-check mappers, role scope mappings, and actual permission claims rather than reasoning from a single scope string.
 
-## 8. So sánh ID token và UserInfo
+## 8. Comparing ID token and UserInfo
 
-Nếu một claim có trong ID token nhưng không có trong access token, hãy xem cờ phát hành của mapper trước khi sửa role.
+If a claim appears in the ID token but not the access token, inspect the mapper's target flags before touching roles.
 
-| Đầu ra | Câu hỏi cần kiểm tra |
+| Output | Verification question |
 |---|---|
-| Access token | API nhận có đúng audience và những claim cần cho quyền không? |
-| ID token | Client có những thông tin cần cho kết quả đăng nhập không? |
-| UserInfo | Endpoint dự kiến trả những claim nào theo scope/mapper? |
+| Access token | Does the receiving API get the right audience and permission claims? |
+| ID token | Does the client get login-result details it needs? |
+| UserInfo | Which claims is the endpoint expected to return per scopes/mappers? |
 
-Không dùng ID token thay access token gọi API chỉ vì preview ID token có đủ thông tin. Mục đích, audience và cách xác minh của hai loại khác nhau.
+Do not send an ID token instead of an access token to an API just because the ID token preview looks complete. Their purpose, audience, and verification rules differ.
 
-Ví dụ UserInfo dự kiến cũng không chứng minh request UserInfo thật sẽ thành công. Luồng thật còn cần access token hợp lệ, cách gọi endpoint đúng và xử lý CORS khi gọi từ browser cross-origin.
+An expected UserInfo preview also does not guarantee real UserInfo requests will succeed. Live flows still require a valid access token, proper endpoint invocation, and CORS handling for cross-origin browser calls.
 
-Nếu deployment có introspection hoặc biến thể token giảm claim, cần kiểm chứng bằng công cụ/endpoint tương ứng. Không suy kết quả đó từ một tab access token thông thường.
+If a deployment uses introspection or reduced-claim token variants, test with the corresponding tool/endpoint. Do not infer those outputs from a standard access token preview tab.
 
-## 9. Ma trận đánh giá có giá trị hơn một ảnh chụp token
+## 9. An evaluation matrix is worth more than one token snapshot
 
-Với tình huống Billing ở trên:
+For the Billing scenario above:
 
-| User | Scope yêu cầu | Kỳ vọng về role Billing |
+| User | Requested scope | Expected Billing roles |
 |---|---|---|
 | `viewer-a` | `openid` | Read |
-| `viewer-a` | `openid billing-review` | Không tự nhận approve |
-| `reviewer-a` | `openid` | Read, không approve theo phạm vi ví dụ |
-| `reviewer-a` | `openid billing-review` | Read và approve |
-| `exporter-a` | `openid` | Read, không export |
-| `unprivileged-a` | `openid billing-review` | Không tự nhận role Billing còn thiếu |
+| `viewer-a` | `openid billing-review` | Does not gain approve |
+| `reviewer-a` | `openid` | Read; no approve per example scope |
+| `reviewer-a` | `openid billing-review` | Read and approve |
+| `exporter-a` | `openid` | Read; no export |
+| `unprivileged-a` | `openid billing-review` | Does not gain missing Billing roles |
 
-Thêm các chiều dữ liệu khi có liên quan:
+Add dimensions when relevant:
 
-- User thuộc một hoặc nhiều group.
-- Role gán trực tiếp so với role kế thừa.
-- User thuộc nhiều tenant.
-- Thuộc tính rỗng, thiếu hoặc sai kiểu.
-- Composite chứa quyền ngoài tên gọi gợi ý.
-- Scope mới gắn default hoặc optional.
+- Users belonging to one or multiple groups.
+- Directly assigned vs. inherited roles.
+- Users belonging to multiple tenants.
+- Empty, missing, or mistyped attributes.
+- Composites containing permissions beyond what their names imply.
+- Newly added scopes linked as default vs. optional.
 
-Không cần thử mọi tổ hợp không có ý nghĩa. Chọn các trường hợp giúp phân biệt một giả thuyết cấu hình với giả thuyết khác, nhất là đường làm quyền rộng hơn ngoài dự kiến.
+Avoid meaningless permutations. Pick cases that distinguish one configuration hypothesis from another—especially paths that widen permissions unexpectedly.
 
-## 10. Đánh giá bằng Admin REST API
+## 10. Evaluating via Admin REST API
 
-Một số phiên bản cung cấp tài nguyên quản trị tạo ví dụ access token với dạng:
+Some versions expose administrative resources to generate example access tokens in the form:
 
 ```http
 GET /admin/realms/{realm}/clients/{client-internal-id}/evaluate-scopes/generate-example-access-token?userId={user-id}&scope=openid%20billing-review
 Authorization: Bearer <admin-access-token>
 ```
 
-Kiểm tra endpoint, tham số và kiểu response của phiên bản triển khai trước khi tự động hóa. Đường dẫn dùng ID nội bộ của client; user cũng cần định danh phù hợp, không chỉ tên hiển thị.
+Check the endpoint, parameters, and response format of your deployed version before automating. The path uses the internal client ID; user also requires the right identifier, not just display name.
 
-Đây là thao tác quản trị đánh giá, không phải token endpoint cho ứng dụng và không phải cách để lấy quyền của user mà bỏ qua luồng đăng nhập.
+This is an administrative evaluation operation, not an application token endpoint and not a way to obtain user permissions while bypassing login flows.
 
-Công cụ tự động hóa nên:
-
-```text
-xác định realm và client chính xác
-phân giải user thử nghiệm
-đặt scope theo từng trường hợp
-lấy kết quả đánh giá
-kiểm tra những điều kiện hợp đồng
-ghi kết quả đã lọc dữ liệu nhạy cảm
-```
-
-Quyền gọi API đánh giá cũng cần phù hợp với nhiệm vụ. Người đọc preview có thể nhìn thấy thuộc tính của user được chọn; không cấp quyền quản trị rộng chỉ để lấy một payload mẫu.
-
-Không đưa admin access token hoặc dữ liệu cá nhân thật vào kho snapshot công khai. Ưu tiên tài khoản thử nghiệm và lưu những field cần cho bằng chứng.
-
-## 11. So sánh kết quả theo ngữ nghĩa
-
-Hai payload có thể khác timestamp hoặc định danh phiên nhưng vẫn cùng hợp đồng. Ngược lại, chúng có cùng tên claim nhưng khác kiểu và tạo hành vi bảo mật khác nhau.
-
-Một phép so sánh cần kiểm tra:
+Automation tools should:
 
 ```text
-claim bắt buộc tồn tại
-kiểu JSON đúng
-giá trị hoặc tập giá trị đúng phạm vi
-role thuộc đúng namespace
-audience phù hợp
-quyền/claim bị cấm không xuất hiện
+identify exact realm and client
+resolve test user
+set scope per test case
+fetch evaluation result
+assert contract conditions
+record masked results without sensitive data
 ```
 
-Với các field biến đổi theo lần phát hành như `iat`, `exp`, `jti`, `sid` hoặc `nonce`, không dùng phép bằng tuyệt đối để so hai ảnh chụp. Điều này chỉ nói về phép so sánh dữ liệu; token thật vẫn phải được xác minh thời hạn và điều kiện giao thức đầy đủ.
+Permissions to call evaluation APIs should also follow least privilege. Someone reading previews can inspect attributes of the chosen user; do not grant broad admin privileges just to pull sample payloads.
 
-Danh sách role thường có ý nghĩa như tập, nên thứ tự có thể không quan trọng. Không áp dụng quy tắc đó cho mọi mảng nếu hợp đồng của mảng có thứ tự.
+Never commit admin access tokens or real personal data into public snapshot repositories. Prefer synthetic test accounts and store only fields needed for evidence.
 
-Ví dụ kiểm tra hợp đồng bằng mã giả:
+## 11. Comparing results semantically
+
+Two payloads can differ in timestamps or session IDs yet satisfy the same contract. Conversely, they can share claim names while differing in data types and creating security bugs.
+
+A comparison should check:
 
 ```text
-assert issuer đúng môi trường
-assert audience bao gồm billing-api theo hợp đồng
-assert billing roles có invoice.read
-assert billing roles không có invoice.export
-assert platform.tenant_ids là danh sách chuỗi
-assert không có tenant ngoài tập thử nghiệm được cấp
+required claims present
+JSON types accurate
+values or value sets within scope
+roles under the right namespace
+audience accurate
+forbidden permissions/claims absent
 ```
 
-Không ép mọi giá trị sang chuỗi để diff cho dễ. Cách đó che mất lỗi boolean thành chuỗi hoặc mảng thành một chuỗi có dấu phẩy.
+For per-issuance fields such as `iat`, `exp`, `jti`, `sid`, or `nonce`, do not assert strict equality across two snapshots. This applies only to semantic snapshot comparison; real tokens must still undergo full expiration and protocol validation.
 
-## 12. Những gì Evaluate không mô phỏng đầy đủ
+Role lists usually represent sets, so element ordering may not matter. Do not apply that rule to every array if an array's contract is ordered.
 
-### Luồng đăng nhập và MFA
+Example contract assertions in pseudocode:
 
-Chọn user trong Evaluate không chứng minh user có thể đăng nhập, đã hoàn thành MFA, required actions hoặc điều kiện của authentication flow.
+```text
+assert issuer matches environment
+assert audience includes billing-api per contract
+assert billing roles contain invoice.read
+assert billing roles do not contain invoice.export
+assert platform.tenant_ids is a list of strings
+assert no tenant outside test set is granted
+```
 
-Một preview có dữ liệu đúng không chứng minh code challenge, state, nonce và callback trong ứng dụng thật được tạo hoặc kiểm tra đúng.
+Do not coerce everything to strings for easier diffing. That hides bugs like booleans turning into strings or arrays turning into comma-separated strings.
 
-### Ngữ cảnh IdP và phiên thật
+## 12. What Evaluate does not fully simulate
 
-Một mapper phụ thuộc thông tin từ IdP liên kết, session note hoặc ngữ cảnh runtime có thể cần một lần đăng nhập thật mới có nguồn dữ liệu đầy đủ.
+### Login flows and MFA
 
-Không sửa dữ liệu user chỉ để làm preview giống điều kỳ vọng nếu nguồn thực phải đến từ luồng liên kết danh tính. Cần kiểm tra đúng đường dữ liệu.
+Selecting a user in Evaluate does not prove the user can log in, passed MFA, cleared required actions, or satisfied authentication flow conditions.
+
+A clean preview also does not prove code challenge, state, nonce, and callbacks are generated or validated properly in the real application.
+
+### IdP context and live sessions
+
+A mapper depending on linked IdP assertions, session notes, or runtime context may require an actual login before source data is populated.
+
+Do not manually edit user attributes just to make the preview look right if the real source must come from an identity-brokering flow. Test the real data path.
 
 ### Consent
 
-Preview không phải bằng chứng người dùng đã nhìn và đồng ý đúng nội dung consent trong luồng thực. Nếu thiết kế yêu cầu consent, kiểm tra bước đó riêng.
+A preview is not proof that users saw and approved accurate consent text in the live flow. If the design requires consent, test that step independently.
 
-### Service account và luồng máy–máy
+### Service accounts and machine-to-machine flows
 
-Kết quả chọn một user bình thường không đại diện tự động cho client credentials. Service account có role và ngữ cảnh khác; phải xin token bằng luồng máy–máy thật để kiểm tra.
+Previewing a regular user does not automatically represent client credentials. Service accounts have different roles and context; acquire tokens via the real machine-to-machine flow to verify.
 
-### Client authentication và Client Policies
+### Client authentication and Client Policies
 
-Ví dụ token không chứng minh secret/private key/chứng thư của consumer đang đúng. Những policy kiểm tra ở các sự kiện giao thức cũng cần request thật để chứng minh được thực thi.
+Token previews do not verify that the consumer's secret, private key, or certificate works. Policies enforced on protocol events also require live requests to prove enforcement.
 
 ### API authorization
 
-Payload có đúng role không chứng minh API đọc đúng claim, xác minh audience hoặc lọc tenant. Đây là một lớp kiểm chứng độc lập.
+Having the right roles in a payload does not prove the API reads the right claims, verifies audience, or filters tenants. That is a separate verification layer.
 
-## 13. Nối preview với token phát hành thật
+## 13. Connecting previews to real issued tokens
 
-Sau khi kết quả dự kiến đúng:
+Once preview results look right:
 
-1. Dùng cùng realm, client và user trong luồng thực tế.
-2. Ghi rõ scope ứng dụng thật sự gửi, không chỉ scope đã nhập trong Evaluate.
-3. Hoàn thành xác thực và các điều kiện giao thức.
-4. Lấy token mới bằng cơ chế ứng dụng được thiết kế.
-5. So sánh những claim hợp đồng với preview.
-6. Gọi API cho cả hành động được phép và phải bị từ chối.
+1. Use the same realm, client, and user in the live flow.
+2. Record the exact scopes the application actually sends, not just what you typed in Evaluate.
+3. Complete authentication and protocol requirements.
+4. Obtain a fresh token via the application's designed mechanism.
+5. Compare contract claims against the preview.
+6. Call the API for both allowed and expected-denied actions.
 
-Nếu đang bổ sung optional scope, đừng chỉ dùng refresh của một lần cấp phép cũ rồi kết luận cấu hình không có tác dụng. Scope đã được cấp cho luồng, session và request làm mới có quy tắc riêng; dùng authorization request phù hợp để kiểm chứng yêu cầu mới.
+When adding an optional scope, do not test using a refresh of a prior grant and conclude the configuration failed. Grants tied to flows, sessions, and refresh requests follow their own rules; use an appropriate new authorization request to test newly added scope requests.
 
-Nếu khác nhau, kiểm tra từng lớp:
-
-```text
-có đúng client và issuer không?
-request scope có giống không?
-user và nguồn role/thuộc tính có giống không?
-đang xem access token hay ID token?
-token thật có được phát hành trước thay đổi không?
-mapper có phụ thuộc session hoặc IdP không?
-có policy hay extension chỉ chạy trong luồng thật không?
-```
-
-Trong cụm, cũng cần xét thời điểm cấu hình, cache và đường định tuyến nếu kết quả không nhất quán. Không kết luận lỗi đồng bộ chỉ từ một khác biệt mà chưa loại trừ token cũ hoặc input khác nhau.
-
-## 14. Dùng Evaluate để rà soát thay đổi mapper/scope
-
-Trước khi sửa một scope dùng chung, chọn những client và user đại diện đang phụ thuộc nó. Lưu kỳ vọng cần thiết, thay đổi trong phạm vi phù hợp rồi đánh giá lại cùng bộ đầu vào.
-
-Các loại sai lệch cần tìm:
-
-| Sai lệch | Ví dụ |
-|---|---|
-| Mất dữ liệu bắt buộc | `tenant_ids` biến mất khỏi access token |
-| Đổi kiểu | Danh sách thành chuỗi |
-| Mở rộng quyền | Role export xuất hiện ngoài yêu cầu |
-| Mở rộng dữ liệu | Toàn bộ group tổ chức được phát hành |
-| Mở rộng bên nhận | Audience khác được thêm ngoài kế hoạch |
-| Xung đột mapper | Claim bị ghi đè bởi nguồn khác |
-
-Không chỉ thử client yêu cầu thay đổi. Một shared scope có thể dùng default ở ứng dụng khác và optional ở ứng dụng đang sửa.
-
-Khi thay đổi đã được triển khai, tiếp tục kiểm chứng luồng thật và hành vi API. Preview đúng trước triển khai là một phần bằng chứng, không phải chứng nhận hoàn tất mọi lớp kiểm soát.
-
-## 15. Chẩn đoán theo triệu chứng
-
-| Triệu chứng | Hướng kiểm tra đầu tiên |
-|---|---|
-| Mapper không có trong danh sách hiệu lực | Liên kết default/optional, tên scope, điều kiện áp dụng |
-| Mapper có nhưng claim vắng | Nguồn dữ liệu, cờ loại token, ngữ cảnh runtime |
-| Claim có ở ID token nhưng không ở access token | Vị trí phát hành của mapper |
-| Role có trong scope nhưng không trong token | Role hiệu lực của user và mapper role |
-| Nhiều role ngoài kỳ vọng | Full Scope Allowed, default scopes, composite, hardcoded mapper |
-| Không thấy tên scope nhưng mapper vẫn chạy | Cấu hình đưa tên scope vào scope string |
-| Preview đúng, đăng nhập thật lỗi | Luồng, PKCE, callback, MFA, client authentication, policy |
-| Token thật đúng, API từ chối | Xác minh token, namespace, tenant và điều kiện nghiệp vụ |
-| API cho phép quá rộng dù preview hẹp | Logic API, nguồn token khác, cache/quyền ngoài hợp đồng |
-
-Thay đổi một yếu tố rồi đánh giá lại cùng đầu vào giúp tìm nguyên nhân nhanh hơn việc bật mọi scope hoặc Full Scope Allowed. Những cấu hình rộng có thể làm token “đủ dữ liệu” nhưng che mất lỗi thiết kế ban đầu.
-
-## 16. Bằng chứng hoàn thành một lần đánh giá
-
-Một báo cáo ngắn có thể ghi:
+If preview and live token differ, inspect layer by layer:
 
 ```text
-realm và môi trường
-client được đánh giá
-user thử nghiệm và nguồn quyền liên quan
-giá trị scope
-phiên bản/tham chiếu cấu hình
-claim và role mong đợi
-claim và role không được có
-kết quả preview
-kết quả token thật và API
-khoảng trống còn lại nếu có
+same client and issuer?
+same requested scopes?
+same user and role/attribute sources?
+inspecting access token vs. ID token?
+was the real token issued before the config change?
+does a mapper depend on session or IdP context?
+is a policy or extension running only in live flows?
 ```
 
-Không cần lưu toàn bộ token hay dữ liệu cá nhân vào ticket. Ghi các kết quả đã lọc và tham chiếu bằng chứng trong hệ thống được kiểm soát.
+In clustered setups, also consider config propagation timing, caches, and routing paths if outputs are inconsistent. Do not diagnose a sync failure from a single discrepancy without ruling out stale tokens or differing inputs.
 
-Evaluate client scopes có hiệu quả khi được dùng để kiểm tra một giả thuyết cụ thể: cấu hình nào được áp dụng, role nào đủ điều kiện và mapper nào tạo dữ liệu. Kết luận cuối cùng cần nối được dự kiến đó với request thực tế và cách API thực thi quyền.
+## 14. Using Evaluate to review mapper/scope changes
+
+Before modifying a shared scope, pick representative dependent clients and users. Save expected baselines, apply scoped edits, then re-evaluate with identical inputs.
+
+Types of regressions to catch:
+
+| Regression | Example |
+|---|---|
+| Missing required data | `tenant_ids` disappears from access token |
+| Type change | List turns into string |
+| Permission expansion | Export role appears unexpectedly |
+| Data expansion | Entire organizational group tree emitted |
+| Recipient expansion | Unintended audience added |
+| Mapper collision | Claim overwritten by another source |
+
+Do not test only the client requesting the change. A shared scope may be default on another app and optional on the app being edited.
+
+Once deployed, continue verifying live flows and API behavior. A clean pre-deploy preview is part of the evidence, not certification of every control layer.
+
+## 15. Symptom-based troubleshooting
+
+| Symptom | First place to check |
+|---|---|
+| Mapper missing from effective list | Default/optional link, scope name, applicability conditions |
+| Mapper present, claim absent | Data source, token type flags, runtime context |
+| Claim in ID token but not access token | Mapper emission targets |
+| Role in scope but not in token | User effective roles and role mapper |
+| More roles than expected | Full Scope Allowed, default scopes, composites, hardcoded mappers |
+| Scope name hidden yet mapper runs | Config controlling scope name inclusion in scope string |
+| Preview works, live login fails | Flow, PKCE, callback, MFA, client authentication, policies |
+| Live token valid, API rejects | Token verification, namespace, tenant, and business rules |
+| API permits too much despite narrow preview | API logic, alternate token source, caches/out-of-contract permissions |
+
+Changing one variable and re-evaluating identical inputs isolates root causes faster than enabling every scope or Full Scope Allowed. Broad settings may make tokens "have enough data" while masking underlying design flaws.
+
+## 16. Completion evidence for an evaluation run
+
+A concise report can record:
+
+```text
+realm and environment
+evaluated client
+test user and relevant permission sources
+scope parameter values
+configuration version/reference
+expected claims and roles
+prohibited claims and roles
+preview result
+live token and API results
+remaining gaps if any
+```
+
+Storing full tokens or personal data in tickets is unnecessary. Record redacted outcomes and evidence references inside controlled systems.
+
+Evaluate client scopes works best when used to test a specific hypothesis: which configs apply, which roles qualify, and which mappers emit data. Final conclusions must connect that expectation to real requests and how the API enforces permissions.

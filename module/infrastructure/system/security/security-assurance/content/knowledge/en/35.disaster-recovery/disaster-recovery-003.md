@@ -1,467 +1,467 @@
-# Backup strategy: thiết kế chiến lược sao lưu có thể khôi phục và kiểm chứng
+# Backup Strategy: Designing a Recoverable and Verifiable Backup Strategy
 
-## 1. Backup strategy là gì?
+## 1. What Is a Backup Strategy?
 
-**Backup strategy** (chiến lược sao lưu) là tập hợp các quyết định về **dữ liệu nào cần bảo vệ, tạo bản sao bằng cách nào, ở đâu, bao lâu, chống mất hoặc bị sửa đổi ra sao, và làm thế nào khôi phục dữ liệu phục vụ hoạt động kinh doanh trong giới hạn đã cam kết**. Một chiến lược đầy đủ bao gồm công nghệ, lịch chạy, chính sách lưu giữ, danh tính và quyền truy cập, bảo vệ khóa mã hóa, giám sát, quy trình phục hồi, kiểm thử và trách nhiệm của từng nhóm.
+A **backup strategy** is the set of decisions defining **which data must be protected, how copies are created, where they are stored, for how long, how they are protected against loss or tampering, and how data is restored to support business operations within committed limits**. A complete strategy encompasses technology, schedules, retention policies, identities and access permissions, encryption key protection, monitoring, recovery procedures, testing, and the responsibilities of each team.
 
-Trong chương **Disaster recovery** thuộc module **SECURITY_SECURITY_ASSURANCE**, backup là một nhóm kiểm soát quan trọng nhằm hỗ trợ tính sẵn sàng và toàn vẹn của dữ liệu khi xảy ra lỗi hạ tầng, thao tác nhầm, tấn công hoặc thảm họa. Học phần tập trung vào việc **đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật**, từ phân tích rủi ro và yêu cầu đến security controls, kiểm thử, audit và khắc phục phát hiện. Do đó, chiến lược backup phải chứng minh được **khôi phục thành công trong tình huống cần thiết**, thay vì chỉ cung cấp ảnh chụp màn hình “backup job thành công”.
+In the **Disaster recovery** chapter of the **SECURITY_SECURITY_ASSURANCE** module, backups represent a critical group of controls supporting data availability and integrity during infrastructure failures, human errors, attacks, or disasters. The course focuses on **evidence-based assessment demonstrating that the system meets security objectives**, from risk analysis and requirements to security controls, testing, auditing, and finding remediation. Consequently, a backup strategy must prove **successful restoration in required scenarios**, rather than merely providing screenshots saying "backup job succeeded."
 
-Ví dụ: một ứng dụng lưu đơn hàng trong cơ sở dữ liệu PostgreSQL. Tác vụ backup hoàn tất mỗi ngày lúc 01:00. Nếu database hỏng lúc 23:50, bản backup gần nhất có thể khiến doanh nghiệp phải tái tạo gần một ngày giao dịch. Khi nghiệp vụ yêu cầu mất dữ liệu tối đa 15 phút, chỉ backup hằng ngày là chưa đủ. Chiến lược có thể cần thêm lưu trữ bản ghi giao dịch (WAL), điểm khôi phục theo thời gian, bản sao tách biệt và kiểm thử đối soát đơn hàng.
+For example, an application stores orders in a PostgreSQL database. The backup job completes daily at 01:00. If the database fails at 23:50, the latest backup may force the business to reconstruct nearly an entire day of transactions. When the business requires at most 15 minutes of data loss, daily backups alone are insufficient. The strategy may require continuous transaction log archiving (WAL), point-in-time recovery checkpoints, isolated copies, and order reconciliation tests.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **backup, snapshot, replication, high availability và disaster recovery**.
-- Chọn phương thức sao lưu phù hợp với loại dữ liệu, RPO/RTO, đe dọa và nguồn lực.
-- Thiết kế backup có khả năng chống thao tác xóa sai, chiếm quyền và ransomware.
-- Thiết lập chính sách lịch chạy, retention, kiểm tra toàn vẹn, kiểm thử restore và giám sát.
-- Xây dựng bằng chứng để đánh giá backup như một **security control** trong chương trình security assurance.
+- Distinguish **backup, snapshot, replication, high availability, and disaster recovery**.
+- Choose backup methods suited to data types, RPO/RTO, threats, and resources.
+- Design backups resilient against accidental deletion, privilege compromise, and ransomware.
+- Establish schedules, retention policies, integrity checks, restore testing, and monitoring.
+- Build evidence to evaluate backups as a **security control** within a security assurance program.
 
-## 2. Đặt backup trong bức tranh khôi phục thảm họa
+## 2. Placing Backups in the Disaster Recovery Picture
 
-Một chiến lược backup là một thành phần của **disaster recovery (DR)**. DR còn bao gồm hạ tầng đích, cấu hình ứng dụng, quyền truy cập, mạng, DNS, khóa mã hóa, thứ tự khôi phục, nhân sự, giao tiếp và xác nhận hoạt động sau khôi phục.
+A backup strategy is one component of **disaster recovery (DR)**. DR also covers target infrastructure, application configurations, access permissions, networking, DNS, encryption keys, recovery order, personnel, communications, and post-recovery operational verification.
 
-| Khái niệm | Mục đích | Điều không tự bảo đảm |
+| Concept | Purpose | What It Does Not Automatically Guarantee |
 |---|---|---|
-| **Backup** | Giữ bản sao độc lập hoặc điểm khôi phục để lấy lại dữ liệu | Ứng dụng chạy trở lại đúng hạn |
-| **Snapshot** | Ghi nhận trạng thái tại một thời điểm, thường hỗ trợ tạo/khôi phục nhanh | Bản sao thực sự độc lập khỏi tài khoản, thiết bị hay kho nguồn |
-| **Replication** | Đồng bộ dữ liệu đến hệ thống đích để tăng khả dụng và giảm thời gian chuyển đổi | Giữ được dữ liệu tốt khi nguồn đã bị xóa hoặc mã hóa; lỗi có thể bị đồng bộ |
-| **High availability (HA)** | Giảm thời gian gián đoạn khi một thành phần lỗi | Khôi phục bản dữ liệu trước thao tác xóa nhầm, hỏng logic hay mã độc |
-| **Business continuity (BC)** | Duy trì hoạt động nghiệp vụ ở mức yêu cầu, kể cả cách vận hành thay thế | Tự động cung cấp backup hoặc khôi phục kỹ thuật |
-| **DR plan** | Điều phối phục hồi hệ thống và dữ liệu sau gián đoạn nghiêm trọng | Đạt mục tiêu nếu chưa được thử và chưa có đủ phụ thuộc |
-| **Backup verification** | Kiểm tra bản sao có tồn tại, đầy đủ và sử dụng được | Kết luận nghiệp vụ toàn hệ thống đã khôi phục an toàn |
+| **Backup** | Maintain independent copies or recovery points to retrieve data | Applications running again on time |
+| **Snapshot** | Capture point-in-time state, typically supporting fast creation/restoration | A truly independent copy isolated from the source account, device, or repository |
+| **Replication** | Synchronize data to a target system to improve availability and reduce switchover time | Preserving good data when the source is deleted or encrypted; errors can be replicated |
+| **High availability (HA)** | Reduce downtime when a component fails | Recovering data prior to accidental deletion, logical corruption, or malware |
+| **Business continuity (BC)** | Maintain business operations at required levels, including alternative operating modes | Automatically providing backups or technical recovery |
+| **DR plan** | Coordinate system and data recovery after severe disruption | Meeting objectives if untested or missing dependencies |
+| **Backup verification** | Check that copies exist, are complete, and are usable | Concluding the entire system has safely recovered for business |
 
-**Replication và backup thường phải đi cùng nhau.** Nếu người dùng vô tình xóa bảng dữ liệu và lệnh xóa lập tức đồng bộ tới replica, replica vẫn có thể bị hỏng logic. Một bản sao ở mốc thời gian trước sự kiện cho phép phục hồi; khả năng đó chỉ đáng tin khi backup đã được tách khỏi những lỗi hoặc đặc quyền có thể phá hủy nguồn.
+**Replication and backups usually must work together.** If a user accidentally drops a database table and the delete command immediately syncs to the replica, the replica can suffer the same logical corruption. A point-in-time copy from before the event enables recovery; that capability is trustworthy only when backups are isolated from faults or privileges capable of destroying the source.
 
-Tương tự, chức năng “snapshot” có thể được lưu nội bộ trong cùng storage array và mất theo thiết bị. Để được tính là bản bảo vệ độc lập, phải kiểm chứng **vị trí vật lý hoặc miền lỗi, quyền xóa, cách lưu metadata, khả năng xuất/khôi phục và phụ thuộc vào bản gốc**.
+Similarly, a "snapshot" feature may store data internally within the same storage array and be lost along with the device. To count as an independent safeguard, you must verify **physical location or failure domain, deletion permissions, metadata storage, export/restore capability, and independence from the original volume**.
 
-## 3. Bắt đầu từ Business Impact Analysis và yêu cầu dữ liệu
+## 3. Starting from Business Impact Analysis and Data Requirements
 
-Chiến lược phải được xây dựng từ **Business Impact Analysis (BIA)** và đánh giá rủi ro. Đội nghiệp vụ xác định tác động gián đoạn và dữ liệu cần bảo vệ; đội kỹ thuật đánh giá các cách đáp ứng, rủi ro còn lại và khả năng phục hồi thực tế.
+The strategy must be built from **Business Impact Analysis (BIA)** and risk assessment. Business teams identify disruption impacts and data needing protection; engineering teams evaluate fulfillment options, residual risks, and real-world recoverability.
 
-Những thuật ngữ chủ yếu:
+Key terms:
 
-- **RPO — Recovery Point Objective:** mức mục tiêu về độ lùi của điểm dữ liệu có thể phục hồi so với mốc gián đoạn. Ví dụ RPO 15 phút nghĩa là mục tiêu không phải khôi phục về trạng thái dữ liệu cũ hơn 15 phút trong kịch bản đã định.
-- **RTO — Recovery Time Objective:** thời gian mục tiêu để khôi phục **năng lực hoạt động đã được định nghĩa** sau mốc gián đoạn. RTO không kết thúc đơn thuần khi máy chủ bật, nếu khách hàng vẫn không dùng được dịch vụ.
-- **MTPD — Maximum Tolerable Period of Disruption:** thời gian gián đoạn tối đa mà hậu quả còn có thể chấp nhận theo đánh giá nghiệp vụ.
-- **MBCO — Minimum Business Continuity Objective:** mức dịch vụ tối thiểu phải đạt được trong thời gian gián đoạn, có thể thấp hơn công suất bình thường.
+- **RPO — Recovery Point Objective:** the target limit on how far back a recoverable data point may lag relative to the disruption milestone. For example, a 15-minute RPO means the goal is not to recover to a data state older than 15 minutes within the defined scenario.
+- **RTO — Recovery Time Objective:** the target duration to restore a **defined operational capability** after the disruption milestone. RTO does not end merely when a server boots if customers still cannot use the service.
+- **MTPD — Maximum Tolerable Period of Disruption:** the maximum outage duration whose consequences remain acceptable per business impact assessment.
+- **MBCO — Minimum Business Continuity Objective:** the minimum service level required during a disruption, which may be lower than normal capacity.
 
-Điểm cần nhớ là **RPO không bằng chu kỳ backup**. Tạo backup mỗi 15 phút nhưng mất 7 phút để truyền và kiểm tra, job đôi lúc thất bại, hoặc các thành phần dữ liệu không cùng điểm nhất quán thì chưa chứng minh được RPO 15 phút. Tương tự, có bản sao mới nhất không chứng minh đạt RTO 2 giờ nếu việc truy cập khóa mã hóa, tải dữ liệu, khởi động hệ thống và đối soát kéo dài 5 giờ.
+Remember that **RPO does not equal backup frequency**. Running a backup every 15 minutes when transfer and verification take 7 minutes, jobs occasionally fail, or related data components do not share a consistent point does not prove a 15-minute RPO. Similarly, having the latest copy does not prove a 2-hour RTO if accessing encryption keys, downloading data, starting systems, and reconciling take 5 hours.
 
-Ví dụ bảng yêu cầu cho **một hệ thống giả định**:
+Example requirements table for **a hypothetical system**:
 
-| Hoạt động / dữ liệu | RPO yêu cầu | RTO yêu cầu | Điều kiện chấp nhận nghiệp vụ |
+| Operation / Data | Required RPO | Required RTO | Business Acceptance Criteria |
 |---|---:|---:|---|
-| Đơn hàng và thanh toán | 5 phút | 2 giờ | Đơn không bị mất hoặc ghi trùng trái yêu cầu; đối soát với cổng thanh toán đạt |
-| Hồ sơ khách hàng | 1 giờ | 4 giờ | Có thể truy cập và cập nhật với quyền đúng, dữ liệu không bị hỏng |
-| File báo cáo nội bộ có thể tái tạo | 24 giờ | 24 giờ | Tạo lại hoặc khôi phục đúng nội dung đến điểm chấp nhận |
-| Cấu hình hạ tầng/IaC và secret metadata | Theo thay đổi đã phê duyệt | Phù hợp chuỗi khôi phục hệ thống | Dựng lại được môi trường và phân quyền an toàn |
-| Audit log phục vụ điều tra | Theo nghĩa vụ lưu giữ và kịch bản điều tra | Có thể truy xuất khi cần điều tra | Dữ liệu đủ, nguyên vẹn và có nguồn gốc chứng minh |
+| Orders and payments | 5 minutes | 2 hours | Orders are not lost or erroneously duplicated; payment gateway reconciliation passes |
+| Customer profiles | 1 hour | 4 hours | Accessible and updatable with proper permissions; data uncorrupted |
+| Regenerable internal reports | 24 hours | 24 hours | Regenerated or restored with accurate content to an acceptable point |
+| Infra/IaC config and secret metadata | Per approved changes | Aligned with system recovery sequence | Environment rebuilt and permissions securely assigned |
+| Audit logs for investigation | Per retention obligations and investigation scenarios | Retrievable when investigation is needed | Data complete, intact, and with provable provenance |
 
-Các thời hạn chỉ minh họa, không phải yêu cầu pháp lý hay chuẩn mặc định. Mỗi loại dữ liệu phải có **business owner, technical owner, phạm vi, phiên bản yêu cầu và bằng chứng phê duyệt**.
+These durations are illustrative only, not legal mandates or default standards. Each data category must have a **business owner, technical owner, scope, requirement version, and approval evidence**.
 
-### 3.1. Phân loại dữ liệu trước khi chọn công cụ
+### 3.1. Classifying Data Before Selecting Tools
 
-Những nhóm dữ liệu cần đánh giá riêng:
+Data groups requiring separate evaluation:
 
-1. **Dữ liệu giao dịch:** quan hệ nhất quán, thứ tự sự kiện, điểm khôi phục, khả năng replay hoặc đối soát.
-2. **File và object:** phiên bản, metadata, ACL, đường dẫn, trạng thái xóa và quyền truy cập.
-3. **Cấu hình hạ tầng:** IaC, policy, DNS, chứng chỉ, dependencies và thông số không thể tái tạo bằng code.
-4. **Bí mật và khóa mã hóa:** phương thức khôi phục quyền truy cập mà vẫn bảo vệ khóa; không nên đưa plaintext secret vào bản sao thông thường.
-5. **Nhật ký và chứng cứ:** chuỗi thời gian, retention, toàn vẹn, khả năng điều tra và nghĩa vụ bảo vệ dữ liệu.
-6. **Dữ liệu SaaS:** phạm vi nhà cung cấp chịu trách nhiệm, giới hạn export/restore, quota, versioning và kiểm thử phục hồi.
+1. **Transactional data:** consistency relationships, event ordering, recovery points, replay or reconciliation capability.
+2. **Files and objects:** versioning, metadata, ACLs, paths, deletion states, and access permissions.
+3. **Infrastructure configuration:** IaC, policies, DNS, certificates, dependencies, and parameters not regenerable from code.
+4. **Secrets and encryption keys:** mechanisms to restore access while protecting keys; plaintext secrets should not be placed in ordinary backups.
+5. **Logs and evidence:** timelines, retention, integrity, forensic usability, and data protection obligations.
+6. **SaaS data:** provider responsibility scope, export/restore limits, quotas, versioning, and recovery testing.
 
-**“Có backup database” không đồng nghĩa “khôi phục được dịch vụ”.** Ứng dụng có thể còn cần blob/object, queue state, cấu hình, IAM, chứng chỉ, khóa và dữ liệu bên thứ ba. Danh mục backup phải liên kết từng thành phần với **quy trình nghiệp vụ và phụ thuộc**.
+**"Having database backups" does not mean "the service can be restored."** Applications may also need blobs/objects, queue state, configs, IAM, certificates, keys, and third-party data. The backup catalog must link each component to **business processes and dependencies**.
 
-## 4. Các phương pháp backup và điểm đánh đổi
+## 4. Backup Methods and Trade-offs
 
-### 4.1. Full backup
+### 4.1. Full Backup
 
-**Full backup** tạo bản sao đầy đủ tập dữ liệu trong phạm vi. Nó thường giúp quá trình restore đơn giản hơn vì cần ít thành phần phụ thuộc để phục hồi. Đổi lại, thời gian đọc, truyền và lưu trữ có thể lớn.
+**Full backup** creates a complete copy of the dataset in scope. It generally simplifies restoration because fewer dependent components are needed to recover. Conversely, read time, transfer time, and storage consumption can be high.
 
-Phù hợp khi dữ liệu nhỏ, ít thay đổi, có thời gian backup đủ dài hoặc cần giữ các mốc độc lập phục vụ kiểm thử. “Full” theo tên job phải được kiểm tra: một số công cụ dùng *synthetic full*, tổng hợp từ những bản sao hiện có.
+Appropriate when datasets are small, change infrequently, have ample backup windows, or require independent milestones for testing. Jobs labeled "Full" must be inspected: some tools create a *synthetic full* assembled from existing copies.
 
-### 4.2. Incremental backup
+### 4.2. Incremental Backup
 
-**Incremental backup** thường giữ những thay đổi kể từ điểm backup trước đó trong chuỗi. Sau một full backup, có thể tạo các incremental nhỏ, nhanh và ít tốn dung lượng.
+**Incremental backup** typically captures changes since the previous backup point in the chain. After one full backup, smaller, faster, and less storage-intensive incrementals can follow.
 
-Khi phục hồi, tùy thiết kế và sản phẩm, có thể cần full cùng các incremental liên quan hoặc công cụ tổng hợp lại chuỗi. Nếu **một thành phần bắt buộc của chuỗi bị lỗi** hoặc catalog không còn, dữ liệu đích có thể không phục hồi tới mốc cần thiết. Vì vậy, ngoài test từng file incremental, phải test cả **restore toàn chuỗi**.
+During restoration, depending on design and product, the full backup plus related incrementals may be required, or the tool may reassemble the chain. If **a required link in the chain is corrupted** or the catalog is lost, target data may fail to restore to the needed point. Therefore, besides testing individual incremental files, test **full-chain restoration**.
 
-### 4.3. Differential backup
+### 4.3. Differential Backup
 
-**Differential backup** lưu thay đổi kể từ bản full gần nhất. Dung lượng từng bản differential có thể tăng dần cho đến lần full kế tiếp. Phục hồi thường cần bản full và một bản differential phù hợp, nên có thể đơn giản hơn incremental nhiều bước, nhưng chi phí lưu và thời gian backup có thể lớn hơn.
+**Differential backup** stores changes since the latest full backup. Each differential's size can grow until the next full backup. Restoring typically requires the full backup and a single suitable differential, making it simpler than multi-step incrementals, though storage cost and backup duration may be larger.
 
-### 4.4. Synthetic full và incremental-forever
+### 4.4. Synthetic Full and Incremental-Forever
 
-Một số sản phẩm tạo **synthetic full** bằng cách tổng hợp các thành phần backup đã có mà không đọc lại toàn bộ nguồn. Cách này giảm tải hệ thống nguồn nhưng cần tin cậy vào catalog, metadata, kho đích và logic ghép dữ liệu. Cơ chế không tự làm bản sao trở thành độc lập khỏi lỗi hoặc bị xóa trong kho lưu trữ.
+Some products build a **synthetic full** by combining existing backup components without re-reading the entire source. This reduces source system load but relies heavily on the catalog, metadata, target repository, and assembly logic. The mechanism does not automatically make copies independent from faults or deletion in the repository.
 
-### 4.5. Snapshot và continuous / point-in-time recovery
+### 4.5. Snapshots and Continuous / Point-in-Time Recovery
 
-- **Snapshot** hữu ích để quay lại trạng thái nhanh hoặc tạo điểm nhất quán; nhưng cần xác minh giới hạn miền lỗi, phụ thuộc vào volume gốc và khả năng xuất offsite.
-- **Continuous data protection (CDP)** hoặc lưu **transaction logs** cho phép chọn những điểm khôi phục gần thời điểm lỗi hơn, tùy hệ thống.
-- **Point-in-time recovery (PITR)** của cơ sở dữ liệu có thể cần một base backup và chuỗi WAL/binlog/transaction log liên tục đến mốc chọn. Nếu thiếu log hoặc không tương thích với base backup, điểm khôi phục mong muốn có thể không khả thi.
+- **Snapshots** are useful for rapid rollback or creating consistent points; however, verify failure domain boundaries, dependency on source volumes, and offsite exportability.
+- **Continuous data protection (CDP)** or archiving **transaction logs** allows selecting recovery points closer to the fault time, depending on the system.
+- Database **point-in-time recovery (PITR)** may require a base backup plus a continuous chain of WAL/binlog/transaction logs up to the target timestamp. If logs are missing or incompatible with the base backup, the desired recovery point may be unachievable.
 
-| Phương thức | Lợi ích thường thấy | Rủi ro cần kiểm tra |
+| Method | Common Benefits | Risks to Verify |
 |---|---|---|
-| Full | Phục hồi đơn giản hơn, ít phụ thuộc theo chuỗi | Tốn dung lượng, thời gian backup và lưu trữ |
-| Incremental | Backup nhanh, giảm lưu trữ thay đổi | Phụ thuộc chuỗi, catalog, tính toàn vẹn từng phần |
-| Differential | Khôi phục thường cần ít bước hơn incremental chuỗi | Bản sau có thể phình to theo thay đổi |
-| Synthetic full | Giảm tải đọc từ hệ thống nguồn | Phụ thuộc xử lý và metadata tại kho backup |
-| Snapshot | Điểm quay lại nhanh, phù hợp một số workload | Có thể cùng miền lỗi và quyền xóa với dữ liệu gốc |
-| PITR / CDP | Giảm độ lùi dữ liệu, chọn thời điểm cụ thể | Phức tạp về nhật ký, tính liên tục và ứng dụng |
+| Full | Simpler recovery, fewer chain dependencies | High storage consumption, backup duration, and retention cost |
+| Incremental | Fast backups, reduced change storage | Chain, catalog, and per-part integrity dependencies |
+| Differential | Recovery typically needs fewer steps than chained incrementals | Later differentials can swell with changes |
+| Synthetic full | Reduces read load on source systems | Dependent on processing and metadata in the backup repository |
+| Snapshot | Fast rollback point, suitable for certain workloads | May share failure domain and deletion permissions with source data |
+| PITR / CDP | Reduces data loss lag, enables specific target timestamps | Complexity around log shipping, continuity, and application alignment |
 
-Không có phương thức tốt nhất cho mọi nguồn. Một chiến lược thường **kết hợp nhiều phương thức**, thậm chí theo từng loại bảng, bucket, workload hoặc nhóm nghiệp vụ.
+No single method fits every source. A strategy often **combines multiple methods**, even per table type, bucket, workload, or business group.
 
-## 5. Tính nhất quán: sao lưu được file chưa chắc sao lưu được ứng dụng
+## 5. Consistency: Backing Up Files Does Not Guarantee Backing Up the Application
 
-Một bản backup có thể tồn tại, checksum hợp lệ nhưng **không phục hồi được trạng thái nghiệp vụ nhất quán**. Đây là vấn đề phổ biến với cơ sở dữ liệu và hệ thống phân tán.
+A backup can exist with valid checksums yet **fail to restore a consistent business state**. This is common in databases and distributed systems.
 
-Các mức nhất quán cần phân biệt:
+Distinguish consistency levels:
 
-- **Crash-consistent:** phản ánh trạng thái tương tự khi máy dừng đột ngột, cần cơ chế recovery của ứng dụng/database khi khởi động.
-- **Application-consistent:** có phối hợp với ứng dụng hoặc database để bảo đảm điểm khôi phục hợp lệ theo cơ chế của hệ thống.
-- **Business-consistent:** nhiều thành phần liên quan có trạng thái có thể sử dụng cho nghiệp vụ, bao gồm đơn hàng, thanh toán, hàng đợi, object và dữ liệu đối soát.
+- **Crash-consistent:** reflects a state equivalent to sudden machine power loss, requiring application/database crash recovery on startup.
+- **Application-consistent:** coordinates with the application or database to ensure a valid recovery point per system mechanics.
+- **Business-consistent:** multiple related components hold a state usable by the business, including orders, payments, queues, objects, and reconciliation data.
 
-Một snapshot đồng thời của nhiều volume không mặc định đạt tính nhất quán giữa **dịch vụ thanh toán, database và message queue**. Cần xác định ranh giới transaction, idempotency, khả năng replay và thứ tự khôi phục.
+Simultaneous snapshots of multiple volumes do not by default achieve consistency across **payment services, databases, and message queues**. Define transaction boundaries, idempotency, replay capabilities, and restoration ordering.
 
-Ví dụ với PostgreSQL:
+Example with PostgreSQL:
 
-1. Tạo **base backup** bằng cơ chế hỗ trợ của PostgreSQL hoặc công cụ tương thích, bảo đảm metadata cần thiết được lưu.
-2. Thu và lưu **WAL liên tục** nếu yêu cầu PITR; theo dõi độ trễ, thiếu đoạn, lỗi lưu và thời gian tạo checkpoint.
-3. Bảo vệ bản base backup cùng WAL khỏi cùng một miền lỗi hoặc quyền xóa nguy hiểm.
-4. Thử phục hồi lên một instance cô lập đến mốc thời gian cụ thể, sau đó truy vấn và kiểm tra dữ liệu nghiệp vụ.
-5. Nếu ứng dụng có hệ thống liên quan bên ngoài database, đối soát các giao dịch để tránh replay sai hoặc xử lý trùng.
+1. Create a **base backup** using PostgreSQL-supported mechanisms or compatible tools, ensuring required metadata is saved.
+2. Capture and archive **WAL continuously** if PITR is required; monitor lag, missing segments, storage errors, and checkpoint timing.
+3. Protect both the base backup and WAL from the same failure domain or dangerous deletion permissions.
+4. Test restoring to an isolated instance at a specific timestamp, then query and verify business data.
+5. If the application has external integrations outside the database, reconcile transactions to prevent erroneous replay or duplicate processing.
 
-Ví dụ này thể hiện nguyên lý; lệnh và trình tự cụ thể phụ thuộc phiên bản PostgreSQL, công cụ backup, kiến trúc standby và chính sách vận hành. Không có lý do suy ra rằng “cứ lưu WAL là tự động đạt RPO 5 phút” nếu chưa kiểm tra chuỗi và độ trễ thực tế.
+This example illustrates principles; exact commands and sequences depend on PostgreSQL version, backup tooling, standby architecture, and operational policy. There is no basis to conclude "saving WAL automatically achieves a 5-minute RPO" without verifying the log chain and real lag.
 
-### 5.1. Catalog và metadata là một phần của khả năng phục hồi
+### 5.1. Catalogs and Metadata Are Part of Recoverability
 
-Backup có thể cần catalog để biết mốc nào tồn tại, bản nào phụ thuộc bản nào, nơi chứa khóa, khóa phiên bản, snapshot metadata hoặc mapping object. Chiến lược phải bảo vệ và thử **khả năng dựng lại hoặc khôi phục catalog**.
+Backups may rely on a catalog to know which points exist, which copies depend on others, where keys reside, key versions, snapshot metadata, or object mappings. The strategy must protect and test **the ability to rebuild or restore the catalog**.
 
-Đặc biệt với hệ thống **incremental-forever**, nếu catalog hỏng hoặc bị xóa, việc ghép bản sao và tìm điểm phục hồi có thể chậm hoặc không thể thực hiện. Trong diễn tập, cần thử tình huống catalog chính không sẵn sàng, chứ không chỉ chọn nút “Restore” trong giao diện đang hoạt động.
+Especially with **incremental-forever** systems, if the catalog is corrupted or deleted, assembling copies and locating recovery points may be slow or impossible. Exercises should test scenarios where the primary catalog is unavailable, rather than just clicking "Restore" in an active UI.
 
-## 6. Bảo vệ backup trước rủi ro bảo mật
+## 6. Protecting Backups Against Security Risks
 
-Backup là mục tiêu có giá trị cao trong nhiều kịch bản tấn công. Nếu kẻ tấn công có thể xóa hoặc mã hóa mọi bản backup, chiến lược chỉ tồn tại trên giấy.
+Backups are high-value targets in many attack scenarios. If an attacker can delete or encrypt all backups, the strategy exists only on paper.
 
-| Kịch bản | Cách backup có thể thất bại | Kiểm soát cần đánh giá |
+| Scenario | How Backups Can Fail | Controls to Evaluate |
 |---|---|---|
-| **Ransomware** | Mã hóa dữ liệu nguồn và xóa/mã hóa kho backup | Bản sao cô lập, immutable/offline phù hợp, giám sát xóa bất thường |
-| **Chiếm tài khoản admin** | Kẻ tấn công sửa lịch, tắt job, giảm retention, xóa backup | Tách quyền, MFA, cấp quyền tối thiểu, phê duyệt thay đổi nhạy cảm |
-| **Hỏng storage hoặc mất site** | Production và backup cùng vị trí cùng bị ảnh hưởng | Phân tách vùng/địa điểm hoặc miền lỗi, bản sao offsite |
-| **Nhầm thao tác vận hành** | Xóa nhầm bucket, lỡ backup, overwrite backup tốt | Versioning, recycle/retention khi phù hợp, cảnh báo và quy trình khôi phục |
-| **Dữ liệu nguồn hỏng âm thầm** | Bản backup mới cũng mang dữ liệu lỗi | Nhiều điểm khôi phục, kiểm tra logic, test dữ liệu sạch |
-| **Mất khóa mã hóa/KMS** | Còn ciphertext nhưng không thể giải mã | Quy trình khôi phục khóa, kiểm soát quyền và test decrypt có phê duyệt |
-| **Lộ bản backup** | Dữ liệu khách hàng và secret bị truy cập hoặc trích xuất | Mã hóa, giới hạn truy cập, audit và giảm dữ liệu nhạy cảm |
-| **Lỗi đồng bộ dữ liệu** | Replica đồng bộ cả lệnh xóa nhầm | Retention nhiều mốc, backup độc lập, PITR |
-| **Lỗi bên cung cấp dịch vụ** | Không thể tải hoặc restore từ nền tảng phụ thuộc | Export/restore kiểm thử, phương án thay thế, kiểm tra hợp đồng |
+| **Ransomware** | Encrypts source data and deletes/encrypts backup repository | Isolated copies, appropriate immutable/offline copies, anomalous deletion monitoring |
+| **Admin account compromise** | Attacker edits schedules, disables jobs, shortens retention, deletes backups | Privilege separation, MFA, least privilege, approval for sensitive changes |
+| **Storage failure or site loss** | Production and backups in the same location are affected together | Region/site or failure-domain separation, offsite copies |
+| **Operational mistake** | Accidentally deleting buckets, skipping backups, overwriting good backups | Versioning, recycle/retention where appropriate, alerts, and recovery procedures |
+| **Silent source data corruption** | New backups also capture corrupted data | Multiple recovery points, logic checks, clean data tests |
+| **Loss of encryption keys/KMS** | Ciphertext remains but cannot be decrypted | Key recovery procedures, permission controls, authorized decrypt tests |
+| **Backup exposure** | Customer data and secrets accessed or exfiltrated | Encryption, access restrictions, auditing, minimizing sensitive data |
+| **Data sync error** | Replicas synchronize accidental deletions | Multi-point retention, independent backups, PITR |
+| **Service provider failure** | Unable to download or restore from dependent platform | Export/restore tests, fallback options, contract review |
 
-Đối với backup, phải phân biệt **tính sẵn sàng, tính toàn vẹn và tính bí mật**. Kho sao lưu giữ dữ liệu rất nhạy cảm; khôi phục được nhanh không đồng nghĩa với bảo vệ dữ liệu tốt nếu mọi quản trị viên đều có thể tải bản sao chứa thông tin khách hàng.
+For backups, distinguish **availability, integrity, and confidentiality**. Backup vaults hold highly sensitive data; fast restoration does not mean good data protection if every administrator can download copies containing customer information.
 
-### 6.1. Quy tắc 3-2-1-1-0 như một cách tự kiểm tra
+### 6.1. The 3-2-1-1-0 Rule as a Self-Check
 
-Một heuristic thường dùng là **3-2-1-1-0**:
+A common heuristic is **3-2-1-1-0**:
 
-- **3** bản dữ liệu theo cách đếm đã định, thường bao gồm bản sản xuất và ít nhất hai bản sao.
-- **2** loại phương tiện hoặc cơ chế lưu trữ khác nhau để giảm lỗi tương quan.
-- **1** bản ở địa điểm hoặc miền lỗi khác.
-- **1** bản **offline hoặc immutable** đủ mạnh với mô hình đe dọa.
-- **0** lỗi **chưa được phát hiện** qua kiểm tra backup và phép thử phục hồi.
+- **3** copies of data per defined counting rules, typically including production and at least two backup copies.
+- **2** different media types or storage mechanisms to reduce correlated failures.
+- **1** copy in another location or failure domain.
+- **1** **offline or immutable** copy strong enough for the threat model.
+- **0** **undetected** errors via backup verification and restore tests.
 
-Đây là **nguyên tắc định hướng**, không phải chứng nhận hệ thống an toàn hay bắt buộc pháp lý. Ba bản trong cùng tài khoản cloud do một khóa quản trị có quyền xóa hết có thể vẫn chịu một lỗi chung. Một bản được quảng cáo “immutable” cũng không tự an toàn nếu tài khoản có đặc quyền có thể đổi chính sách, xóa khóa giải mã hoặc chiếm quyền điều khiển vòng đời.
+This is a **guiding principle**, not a security certification or legal mandate. Three copies in the same cloud account under a single admin key authorized to delete all of them may still share a common failure. A copy marketed as "immutable" is not automatically safe if a privileged account can alter policies, delete decryption keys, or hijack lifecycle controls.
 
-Đánh giá dựa trên **failure domain và control plane** thực tế: tài khoản, tổ chức, vùng, quyền IAM, khóa KMS, mạng, hệ thống quản lý backup, nhà cung cấp và người phê duyệt.
+Assess based on the actual **failure domain and control plane**: accounts, organizations, regions, IAM roles, KMS keys, networks, backup management systems, providers, and approvers.
 
-### 6.2. Offline, air gap và immutable
+### 6.2. Offline, Air Gap, and Immutable
 
-- **Offline copy:** bản sao không còn kết nối trực tiếp với hệ thống có thể bị xâm nhập trong khoảng thời gian lưu giữ. Cần quy trình kết nối lại, kiểm tra, cập nhật và phục hồi có kiểm soát.
-- **Air gap:** cơ chế cách ly mạng/vận hành ở mức độ xác định; “có firewall” hoặc “ở tài khoản cloud khác” chưa tự động là air gap.
-- **Immutable / WORM:** dữ liệu không được sửa/xóa trước mốc bảo vệ theo khả năng và cấu hình của nền tảng. Phải kiểm tra chế độ áp dụng, phạm vi object/version, thao tác override, retention lock và quyền quản trị.
+- **Offline copy:** a copy disconnected from potentially compromised systems during its retention period. Requires controlled procedures for reconnecting, checking, updating, and restoring.
+- **Air gap:** a defined level of network/operational isolation; "behind a firewall" or "in another cloud account" does not automatically constitute an air gap.
+- **Immutable / WORM:** data cannot be modified/deleted before the protection timestamp per platform capabilities and configuration. Must inspect enforcement mode, object/version scope, override operations, retention locks, and admin permissions.
 
-Không hứa “không thể xóa trong mọi trường hợp”: tùy công nghệ, có thể vẫn có các rủi ro như **mất khóa**, xóa cả tài khoản sau một số điều kiện, lỗi nhà cung cấp, lộ quyền cao nhất hoặc hết hạn retention. Tài liệu assurance nên nêu **bảo vệ chống thao tác nào và điều kiện kiểm chứng nào**.
+Never promise "undeletable under all circumstances": depending on technology, risks may still include **key loss**, whole-account deletion under certain conditions, provider bugs, root/highest-privilege compromise, or retention expiration. Assurance documentation should state **which actions are resisted and under which verified conditions**.
 
-## 7. Kiến trúc mẫu: tách backup khỏi miền lỗi sản xuất
+## 7. Sample Architecture: Separating Backups from Production Failure Domains
 
 ```mermaid
 flowchart TD
     A["Production: app, DB, object storage"] --> B["Backup agent / database-aware export"]
-    B --> C["Backup orchestration có giám sát"]
-    C --> D["Kho phục hồi nhanh, thời hạn ngắn"]
-    C --> E["Backup vault tách biệt, offsite"]
-    E --> F["Bản offline/immutable theo chính sách"]
+    B --> C["Monitored backup orchestration"]
+    C --> D["Fast recovery tier, short retention"]
+    C --> E["Separated, offsite backup vault"]
+    E --> F["Policy-based offline/immutable copy"]
     G["Security / Audit monitoring"] -.-> C
     G -.-> E
-    D --> H["Restore lab cô lập"]
+    D --> H["Isolated restore lab"]
     E --> H
     F --> H
-    H --> I["Kiểm tra dữ liệu, ứng dụng, chứng cứ"]
+    H --> I["Verify data, apps, evidence"]
 ```
 
-Sơ đồ là cách tổ chức khái niệm, không phải yêu cầu mọi tổ chức phải dùng đúng ba kho. Các điểm cần thiết kế rõ:
+The diagram is a conceptual organization, not a requirement that every organization use exactly three repositories. Design clearly:
 
-1. **Data plane:** nơi dữ liệu backup nằm, lưu bản nào, có cơ chế kiểm tra toàn vẹn và phân tầng lưu trữ ra sao.
-2. **Control plane:** ai tạo job, thay lịch, xóa object, đổi retention, tắt cảnh báo hoặc thay khóa mã hóa.
-3. **Identity boundary:** tài khoản production bị chiếm có tiếp tục có quyền xóa bản sao bảo vệ không? Có tài khoản backup chuyên biệt và quyền restore được kiểm soát không?
-4. **Encryption boundary:** khóa KMS nằm ở đâu, có thể giải mã khi production hoặc IAM chính mất không, ai được quyền quay vòng hoặc hủy khóa?
-5. **Recovery boundary:** có môi trường cô lập đủ mạng, DNS, secret, phần mềm, capacity và dữ liệu thử để phục hồi an toàn không?
-6. **Evidence boundary:** ai xem được log backup, kết quả restore, lịch sử thay đổi và quyết định phê duyệt, đặc biệt khi hệ thống nguồn bị xâm nhập?
+1. **Data plane:** where backup data resides, which versions are kept, integrity check mechanisms, and storage tiering.
+2. **Control plane:** who creates jobs, alters schedules, deletes objects, changes retention, silences alerts, or swaps encryption keys.
+3. **Identity boundary:** if a production account is compromised, does it retain rights to delete protective copies? Are dedicated backup accounts and controlled restore rights in place?
+4. **Encryption boundary:** where do KMS keys reside, can decryption occur if primary production or IAM is down, and who can rotate or destroy keys?
+5. **Recovery boundary:** is there an isolated environment with adequate networking, DNS, secrets, software, capacity, and test data for secure restoration?
+6. **Evidence boundary:** who can access backup logs, restore results, change history, and approvals, especially if the source system is compromised?
 
-Lưu backup offsite là cần thiết với một số kịch bản, nhưng phải cân nhắc **độ trễ mạng, khả năng truy cập, quy định vị trí dữ liệu và nghĩa vụ lưu trữ**. “Offsite” chỉ có giá trị khi vị trí và quyền kiểm soát thực sự tách khỏi nguyên nhân gián đoạn đang xét.
+Storing backups offsite is necessary for certain scenarios, but must account for **network latency, accessibility, data residency rules, and storage obligations**. "Offsite" adds value only when location and control privileges are genuinely separated from the disruption cause under consideration.
 
-## 8. Thiết kế lịch sao lưu theo RPO, tải hệ thống và tính nhất quán
+## 8. Designing Backup Schedules Around RPO, System Load, and Consistency
 
-Quy trình chọn lịch nên đi từ yêu cầu đến phương án:
+Schedule design should flow from requirements to implementation:
 
-1. Chọn **RPO** cho từng nhóm dữ liệu theo BIA.
-2. Chọn cơ chế hỗ trợ tạo điểm khôi phục: full, incremental, log shipping, snapshot, PITR hoặc kết hợp.
-3. Tính cả **độ trễ ghi backup, truyền offsite, kiểm tra, đồng bộ metadata và trạng thái job thất bại**.
-4. Lập lịch có xét giờ cao điểm, giới hạn tài nguyên, bảo vệ tính nhất quán và ảnh hưởng tới ứng dụng.
-5. Đặt cảnh báo khi **tuổi điểm khôi phục có thể sử dụng gần vượt RPO**, không chỉ cảnh báo job thất bại.
-6. Kiểm thử restore ở đúng mốc ranh giới và thử kịch bản mất một hoặc nhiều kỳ backup.
+1. Select **RPO** per data group based on BIA.
+2. Choose mechanisms supporting recovery point creation: full, incremental, log shipping, snapshots, PITR, or a combination.
+3. Account for **backup write latency, offsite transfer, verification, metadata sync, and failed job states**.
+4. Schedule considering peak hours, resource limits, consistency protection, and application impact.
+5. Alert when **the age of the latest usable recovery point approaches the RPO limit**, not merely on job failures.
+6. Test restores right at boundary timestamps and simulate losing one or more backup cycles.
 
-Ví dụ, một workload cần RPO 15 phút nhưng chỉ chạy bản sao thành công mỗi 15 phút với thời gian truyền 10 phút. Nếu mất production ngay trước khi bản mới hoàn thành, **điểm khôi phục đã xác nhận** có thể cũ hơn mục tiêu. Chiến lược cần điều chỉnh cơ chế và dự phòng độ trễ, không đơn thuần đặt cron là mỗi 15 phút.
+For example, a workload needs a 15-minute RPO but only runs a successful backup every 15 minutes with a 10-minute transfer time. If production fails right before the new copy completes, the **confirmed recovery point** may be older than the objective. The strategy must adjust mechanisms and buffer for latency rather than simply setting a 15-minute cron.
 
-Đối với dữ liệu thay đổi liên tục, cần định nghĩa **thời điểm backup có hiệu lực** dựa trên checkpoint/transaction được phục hồi nhất quán, thay vì thời điểm job bắt đầu hoặc kết thúc. Hai timestamp này có thể chênh đáng kể.
+For continuously changing data, define the **effective backup timestamp** based on the consistently recoverable checkpoint/transaction rather than when the job started or finished. Those two timestamps can differ substantially.
 
-## 9. Retention: giữ bao lâu, ở tầng nào và xử lý xóa ra sao?
+## 9. Retention: How Long, Which Tiers, and How to Handle Deletion?
 
-Backup retention là **thời gian duy trì các điểm khôi phục**, có thể theo số ngày, tuần, tháng hoặc nhóm mốc lưu giữ; khác với thời gian giữ log phục vụ điều tra hoặc khả năng truy vấn dữ liệu trong ứng dụng.
+Backup retention is the **duration for which recovery points are retained**, expressed in days, weeks, months, or retention tiers; it differs from forensic log retention or in-application data query availability.
 
-Một số mô hình thường gặp:
+Common models:
 
-- **Rolling retention:** duy trì các điểm gần nhất trong cửa sổ xác định, ví dụ 14 hoặc 30 ngày.
-- **Grandfather–Father–Son (GFS):** giữ các mốc ngắn hạn, trung hạn, dài hạn (ví dụ daily/weekly/monthly) để phục vụ nhu cầu phục hồi trong những khoảng thời gian khác nhau.
-- **Tiered retention:** dữ liệu phục hồi gần nằm trên kho nhanh, mốc cũ chuyển sang archive rẻ hơn nhưng phục hồi chậm hơn.
-- **Exception hold:** tạm ngăn xóa mốc cụ thể phục vụ điều tra hoặc nghĩa vụ hợp lệ, với người phê duyệt và lịch rà soát.
+- **Rolling retention:** keeps the most recent points within a fixed window, e.g., 14 or 30 days.
+- **Grandfather–Father–Son (GFS):** retains short-, medium-, and long-term milestones (e.g., daily/weekly/monthly) to serve recovery needs across varying horizons.
+- **Tiered retention:** recent recovery data sits on fast storage; older milestones move to cheaper archive tiers with slower restore times.
+- **Exception hold:** temporarily prevents deleting specific milestones for investigations or valid obligations, with an approver and review schedule.
 
-Không được suy ra rằng mọi hệ thống “phải giữ backup 7 năm” hoặc “giữ vô hạn để chắc chắn”. Thời hạn phụ thuộc nhu cầu, rủi ro, quy định áp dụng, hợp đồng, quyền riêng tư, chi phí và khả năng truy cập. Bản sao cũ chứa dữ liệu cá nhân hoặc thông tin mật có thể tạo thêm rủi ro nếu giữ không có căn cứ.
+Never infer that every system "must keep backups for 7 years" or "keep forever just to be safe." Retention depends on need, risk, applicable regulations, contracts, privacy, cost, and accessibility. Old copies containing personal data or secrets can introduce extra risk if kept without justification.
 
-Khi đặt retention, cần xem:
+When setting retention, examine:
 
-- Các mốc khôi phục có bị hỏng hoặc đã chứa dữ liệu bị nhiễm từ khi nào?
-- Có cần quay lại **trước thời điểm bị tấn công nhưng chưa phát hiện** hay không?
-- Dữ liệu khách hàng có quyền xóa hoặc lịch xóa theo chính sách nào? Backup có giới hạn kỹ thuật gì và quy trình nào áp dụng khi restore?
-- Các bản backup phụ thuộc chuỗi incremental, dedup hoặc catalog ra sao? Xóa một thành phần có thể phá vỡ điểm khôi phục chưa hết hạn không?
-- Archive đã mã hóa có thể còn giải mã được đến cuối thời gian lưu giữ không?
-- Khi retention hết hạn, các replica, snapshot, tape, export và bản sao phục vụ test được xử lý ra sao?
+- When might recovery points have become corrupted or contained contaminated data?
+- Is it necessary to roll back **prior to the time of an undetected compromise**?
+- What deletion rights or deletion schedules apply to customer data? What technical limits do backups have, and what procedures apply upon restore?
+- How do backups depend on incremental chains, dedup, or catalogs? Could deleting one component break unexpired recovery points?
+- Will encrypted archives still be decryptable at the end of their retention window?
+- When retention expires, how are replicas, snapshots, tapes, exports, and test copies disposed of?
 
-Nếu backup không hỗ trợ xóa từng bản ghi, phải thiết kế **vòng đời backup, kiểm soát khôi phục và xử lý lại chính sách dữ liệu sau restore**. Một yêu cầu xóa bản ghi ở production không đồng nghĩa với việc đã biến mất khỏi mọi snapshot hay bản backup. Các ngoại lệ và giới hạn này phải được quản lý rõ.
+If backups do not support per-record deletion, design **backup lifecycles, restore controls, and post-restore data policy re-application**. A record deletion request in production does not automatically remove it from every snapshot or backup. These exceptions and limits must be explicitly governed.
 
-## 10. Xây dựng chính sách backup theo lớp dữ liệu
+## 10. Building a Backup Policy by Data Layer
 
-Bảng sau là **ví dụ thiết kế cho môi trường giả định** để minh họa cách tổ chức, không phải cấu hình tối ưu hay thời hạn chuẩn:
+The following table is a **design example for a hypothetical environment** illustrating organization, not an optimal config or standard retention period:
 
-| Lớp dữ liệu | Điểm khôi phục / phương pháp | Retention minh họa | Kho bảo vệ | Kiểm thử cần có |
+| Data Layer | Recovery Points / Method | Illustrative Retention | Protective Repository | Required Tests |
 |---|---|---|---|---|
-| **Giao dịch PostgreSQL** | Full mỗi ngày + lưu WAL liên tục; hỗ trợ PITR | Điểm gần 30 ngày, mốc tháng 6 tháng | Kho phục hồi nhanh + vault tách biệt/immutable theo chính sách | Restore PITR, đối soát đơn và thanh toán |
-| **Object của người dùng** | Versioning + incremental backup hằng ngày | 30 ngày, một số mốc dài hơn nếu có căn cứ | Kho khác miền lỗi, IAM riêng | Restore object, metadata, ACL, phiên bản |
-| **Cấu hình hạ tầng** | Repo/IaC có version + export cấu hình quan trọng theo thay đổi | Theo vòng đời dự án, yêu cầu audit | Repo và bản sao độc lập | Dựng lại môi trường cô lập |
-| **Metadata khóa và cấu hình KMS** | Phương án xuất/khôi phục theo dịch vụ và chính sách an toàn | Theo yêu cầu bảo vệ dữ liệu đã mã hóa | Kho/đường truy cập được kiểm soát riêng | Khả năng giải mã và phân quyền sau DR |
-| **Audit log bảo mật** | Forwarding tập trung + lưu archive độc lập | Theo nghĩa vụ và nhu cầu điều tra | Kho bảo vệ tính toàn vẹn | Khôi phục và tra cứu sự kiện lịch sử |
-| **SaaS tài liệu nhóm** | Export/API backup nếu nhà cung cấp không đáp ứng yêu cầu | Theo phân loại nội dung | Nhà cung cấp khác hoặc tài khoản tách biệt | Restore dữ liệu, quyền chia sẻ, metadata |
+| **PostgreSQL transactions** | Daily full + continuous WAL archiving; supports PITR | Recent points 30 days, monthly milestones 6 months | Fast recovery store + separated/immutable vault per policy | PITR restore, order and payment reconciliation |
+| **User objects** | Versioning + daily incremental backup | 30 days, longer milestones if justified | Repository in separate failure domain, separate IAM | Restore objects, metadata, ACLs, versions |
+| **Infrastructure config** | Versioned repo/IaC + export of critical configs on change | Per project lifecycle and audit requirements | Repo and independent copy | Rebuild isolated environment |
+| **Key metadata and KMS config** | Service-supported export/recovery plan per security policy | Per protection requirements for encrypted data | Separately controlled store/access path | Decryption and authorization post-DR |
+| **Security audit logs** | Centralized forwarding + independent archive storage | Per obligations and investigation needs | Integrity-protected repository | Restore and query historical events |
+| **Team collaboration SaaS** | Export/API backup if provider falls short of requirements | Per content classification | Alternative provider or separated account | Restore data, sharing permissions, metadata |
 
-Bảng chính sách thực tế nên bổ sung: tên hệ thống, owner, nguồn/đích, chu kỳ chạy, RPO/RTO yêu cầu, độ trễ cho phép, bandwidth, encryption, quyền, lịch thử, kết quả test cuối, ngoại lệ và liên kết BIA.
+A production policy table should also add: system name, owner, source/destination, run cadence, required RPO/RTO, allowed lag, bandwidth, encryption, permissions, test schedule, last test result, exceptions, and BIA linkage.
 
-**Thư mục dữ liệu hoặc bucket không hiện diện trong danh mục backup là một khoảng trống cần xác minh**. Đặc biệt chú ý dữ liệu mới được tạo qua autoscaling, tài nguyên theo nhãn, môi trường SaaS, account cloud mới hoặc bucket lưu file người dùng không thuộc mẫu tìm kiếm cũ.
+**A directory or bucket absent from the backup catalog is a gap requiring verification.** Pay special attention to newly autoscaled resources, tag-based resources, SaaS environments, new cloud accounts, or user upload buckets outside legacy discovery patterns.
 
-## 11. Ước lượng dung lượng, băng thông và thời gian phục hồi
+## 11. Estimating Storage Capacity, Bandwidth, and Recovery Time
 
-### 11.1. Dung lượng lưu trữ
+### 11.1. Storage Capacity
 
-Một công thức sơ bộ cho dữ liệu thay đổi là:
+A rough formula for changing data is:
 
 \[
 V_{\text{logical}} \approx V_{\text{full}}
     + \sum_{i=1}^{n} V_{\text{incremental},i}
 \]
 
-Trong đó dung lượng thực tế có thể thay đổi do nén, deduplication, versioning, file thay đổi nhiều lần, metadata, replication, mã hóa và overhead. Cần khảo sát **dữ liệu đã thay đổi thực tế** thay vì lấy tỷ lệ cố định cho mọi ngày.
+Actual storage varies due to compression, deduplication, versioning, files modified multiple times, metadata, replication, encryption, and overhead. Measure **actual changed data** rather than assuming a fixed daily percentage.
 
-Ví dụ giả định: dữ liệu gốc **1 TB**, mỗi ngày có lượng thay đổi duy nhất xấp xỉ **20 GB** và giữ một full cùng 6 incremental sau đó. Trước khi xét nén và overhead, ước lượng dung lượng logic cần thiết là:
+Hypothetical example: source data is **1 TB**, daily unique change rate is roughly **20 GB**, retaining one full plus 6 incrementals. Before compression and overhead, estimated logical storage needed is:
 
 \[
 1{,}000\ \text{GB} + 6 \times 20\ \text{GB}
 = 1{,}120\ \text{GB}
 \]
 
-Nếu tạo thêm một bản sao độc lập với nội dung tương đương, cần dự trù dung lượng riêng của kho thứ hai; không tự giả định tỷ lệ tiết kiệm dedup giống nhau giữa hai kho. Với dữ liệu mã hóa đầu cuối hoặc file thay đổi toàn phần, khả năng nén/dedup có thể thấp hơn mong đợi.
+If creating a second independent copy with equivalent content, budget separate storage for the second repository; do not assume identical deduplication savings across both repositories. For end-to-end encrypted data or fully rewritten files, compression/dedup ratios may be lower than expected.
 
-### 11.2. Thời gian restore không chỉ là thời gian đọc dữ liệu
+### 11.2. Restore Time Is Not Just Data Read Time
 
-Có thể ước lượng **giới hạn dưới** của thời gian truyền dữ liệu:
+A **lower bound** on data transfer time can be estimated as:
 
 \[
 T_{\text{transfer}} \approx \frac{V_{\text{restore}}}{B_{\text{effective}}}
 \]
 
-Nếu cần tải **1 TB** ở tốc độ thực tế **200 MB/s** liên tục, thời gian truyền lý tưởng khoảng **5.000 giây**, tức khoảng **83 phút** theo đơn vị thập phân. Điều đó **chưa tính** thời gian cấp tài nguyên, duyệt quyền, tải metadata, restore database, áp dụng transaction log, khởi động ứng dụng, đối soát và xác nhận với chủ nghiệp vụ.
+Downloading **1 TB** at a sustained effective rate of **200 MB/s** yields an ideal transfer time of roughly **5,000 seconds**, or about **83 minutes** in decimal units. That **excludes** resource provisioning, permission approvals, metadata downloads, database restoration, transaction log replay, application startup, reconciliation, and business owner sign-off.
 
-Băng thông thực tế có thể bị giới hạn bởi egress cloud, throttling, số file nhỏ, throughput disk, mã hóa, network, CPU và restore từ cold storage phải chờ lấy dữ liệu. Bởi vậy, sizing backup và RTO cần dựa trên **diễn tập restore toàn chuỗi** ở quy mô phù hợp.
+Real bandwidth may be constrained by cloud egress, throttling, many small files, disk throughput, encryption, networking, CPU, and cold-storage retrieval delays. Hence, backup sizing and RTO must rely on **full-chain restore exercises** at representative scale.
 
-### 11.3. Đánh giá chuỗi khôi phục theo critical path
+### 11.3. Evaluating the Recovery Chain via Critical Path
 
-Ví dụ một kịch bản cần khôi phục:
+Example recovery scenario:
 
-- 15 phút kích hoạt đội trực và xác nhận quyền phục hồi;
-- 20 phút tạo môi trường cô lập, cấu hình mạng và quyền;
-- 85 phút tải dữ liệu;
-- 35 phút áp dụng WAL và kiểm tra cấu trúc;
-- 25 phút khởi động ứng dụng, chạy kiểm thử chức năng;
-- 30 phút đối soát giao dịch và chủ nghiệp vụ phê duyệt.
+- 15 minutes to mobilize on-call team and confirm recovery authority;
+- 20 minutes to create an isolated environment, configure networking and permissions;
+- 85 minutes to download data;
+- 35 minutes to apply WAL and verify structural integrity;
+- 25 minutes to start applications and run functional tests;
+- 30 minutes for transaction reconciliation and business owner approval.
 
-Nếu các bước phải diễn ra nối tiếp, tổng khoảng **210 phút (3 giờ 30 phút)**. Một RTO 2 giờ không đạt trong kịch bản này. Cần giảm thời gian trên **đường găng**, cho phép bước an toàn làm song song khi phù hợp, dự trữ hạ tầng hoặc thay phương án; không thể coi RTO đạt chỉ vì tác vụ **download** hoàn tất trong 85 phút.
+If steps run sequentially, total time is roughly **210 minutes (3 hours 30 minutes)**. A 2-hour RTO fails in this scenario. You must shorten the **critical path**, safely parallelize appropriate steps, pre-provision infrastructure, or change the strategy; RTO cannot be deemed met simply because the **download** task finished in 85 minutes.
 
-## 12. Kiểm soát truy cập, mã hóa và tách nhiệm vụ
+## 12. Access Control, Encryption, and Separation of Duties
 
-Backup chứa bản sao tài sản có giá trị cao. Thiết kế phân quyền nên tách các vai trò **tạo backup, đọc backup, restore, thay retention, thay khóa và xóa bản sao bảo vệ**.
+Backups contain copies of high-value assets. Privilege design should separate roles for **creating backups, reading backups, restoring, altering retention, rotating keys, and deleting protective copies**.
 
-| Vai trò ví dụ | Quyền nên có | Quyền cần hạn chế |
+| Example Role | Recommended Permissions | Permissions to Restrict |
 |---|---|---|
-| **Backup operator** | Theo dõi job, chạy backup theo quy trình, kiểm tra tình trạng | Tự ý giảm retention hoặc xóa vault |
-| **Recovery operator** | Khôi phục theo case đã phê duyệt vào môi trường được phép | Truy xuất bất kỳ bản sao nhạy cảm hoặc đưa dữ liệu ra ngoài |
-| **Backup security administrator** | Quản lý guardrail, cấu hình bảo vệ, kiểm tra quyền | Đọc plaintext backup nếu không cần |
-| **Auditor / assurance reviewer** | Đọc chính sách, logs, kết quả test và bằng chứng | Sửa/xóa bản backup hoặc cấu hình |
-| **Break-glass role** | Quyền khẩn cấp trong điều kiện và thời gian cho phép | Quyền thường trực, không giám sát, không hậu kiểm |
+| **Backup operator** | Monitor jobs, run scheduled/procedural backups, check health | Arbitrarily reducing retention or deleting vaults |
+| **Recovery operator** | Restore per approved case into authorized environments | Accessing arbitrary sensitive copies or exfiltrating data |
+| **Backup security administrator** | Manage guardrails, protection configs, audit permissions | Reading plaintext backups unless necessary |
+| **Auditor / assurance reviewer** | Read policies, logs, test results, and evidence | Modifying/deleting backups or configs |
+| **Break-glass role** | Emergency access under authorized conditions and time windows | Standing privileges, unmonitored or unaudited usage |
 
-Áp dụng nguyên tắc:
+Apply these principles:
 
-1. **Mã hóa khi truyền và khi lưu**, gắn với phân loại dữ liệu; kiểm tra khả năng giải mã khi phục hồi.
-2. **Giới hạn quyền IAM** của workload và service account; tách miền quản trị kho bảo vệ khỏi production khi rủi ro đòi hỏi.
-3. **Giám sát thay đổi nhạy cảm**: tắt backup, sửa lịch, đổi retention, thay key, xóa snapshot, xóa catalog, đổi policy hoặc xóa alert.
-4. **Phê duyệt nhiều người khi phù hợp** với thao tác phá hủy hoặc thay đổi bảo vệ.
-5. **Quản lý key lifecycle** để không hủy khóa khi vẫn còn bản sao cần khôi phục; kiểm tra kịch bản khôi phục khi IAM/KMS production lỗi.
-6. **Hạn chế truy cập môi trường restore test** vì dữ liệu được phục hồi có thể chứa thông tin cá nhân thật; ưu tiên dữ liệu tổng hợp hoặc ẩn danh nếu đáp ứng mục tiêu thử.
-7. **Lưu log truy cập và thay đổi** trong kho bảo vệ đủ độc lập để điều tra khi hệ thống production đã bị xâm nhập.
+1. **Encrypt in transit and at rest**, aligned with data classification; test decryption during recovery.
+2. **Restrict IAM permissions** of workloads and service accounts; separate vault administration domains from production where risk requires.
+3. **Monitor sensitive changes:** disabling backups, editing schedules, shortening retention, swapping keys, deleting snapshots, deleting catalogs, altering policies, or silencing alerts.
+4. **Require multi-party approval where appropriate** for destructive operations or protection changes.
+5. **Manage key lifecycles** so keys are not destroyed while copies needing recovery remain; test recovery when production IAM/KMS fails.
+6. **Restrict access to restore test environments** because restored data may contain real personal information; prefer synthetic or anonymized data when it meets test objectives.
+7. **Store access and change logs** in a vault sufficiently independent for investigation if production is compromised.
 
-Một bản backup có thể được mã hóa đúng nhưng vô dụng nếu **không ai còn quyền giải mã sau sự cố**. Vì thế, kiểm thử DR phải đi qua đường truy cập và quyền thực tế, kể cả thủ tục break-glass nếu có.
+A backup can be properly encrypted yet useless if **no one retains permission to decrypt it after an incident**. Therefore, DR tests must exercise real access paths and permissions, including break-glass procedures if applicable.
 
-## 13. Khôi phục sau ransomware và dữ liệu bị nhiễm
+## 13. Recovering After Ransomware and Contaminated Data
 
-Sau tấn công, “restore bản mới nhất” có thể là quyết định sai: bản sao mới nhất có thể đã chứa **malware, persistence, credential bị thay đổi hoặc dữ liệu logic bị sửa**. Cần kết hợp bảo vệ backup với quy trình đánh giá tính sạch trước khi mở lại hệ thống.
+After an attack, "restore the latest copy" may be the wrong decision: the newest backup may already contain **malware, persistence, altered credentials, or tampered logical data**. Combine backup protection with a cleanliness verification workflow before reopening systems.
 
-Một luồng khôi phục có kiểm soát:
+Controlled recovery flow:
 
 ```mermaid
 flowchart TD
-    A["Phát hiện gián đoạn / nghi bị tấn công"] --> B["Kích hoạt IR + DR, bảo toàn chứng cứ"]
-    B --> C["Kiểm soát đặc quyền và kho backup"]
-    C --> D["Xác định mốc dữ liệu tin cậy khả dĩ"]
-    D --> E["Restore vào môi trường cô lập"]
-    E --> F{"Dữ liệu và hệ thống đủ tin cậy?"}
-    F -->|Chưa| D
-    F -->|Có| G["Khôi phục cấu hình, IAM, monitoring"]
-    G --> H["Kiểm thử ứng dụng + đối soát dữ liệu"]
-    H --> I{"Đạt tiêu chí nghiệp vụ?"}
-    I -->|Không| J["Điều tra sai lệch, khắc phục rồi thử lại"]
+    A["Detect disruption / suspected attack"] --> B["Activate IR + DR, preserve evidence"]
+    B --> C["Secure privileges and backup repository"]
+    C --> D["Identify candidate trusted data point"]
+    D --> E["Restore into isolated environment"]
+    E --> F{"Data and system sufficiently trusted?"}
+    F -->|Not yet| D
+    F -->|Yes| G["Restore configs, IAM, monitoring"]
+    G --> H["Application testing + data reconciliation"]
+    H --> I{"Meets business criteria?"}
+    I -->|No| J["Investigate discrepancies, fix, and retest"]
     J --> H
-    I -->|Có| K["Phê duyệt mở dịch vụ và giám sát tăng cường"]
+    I -->|Yes| K["Approve service opening and enhanced monitoring"]
 ```
 
-Trong thực tế, hoạt động **incident response và disaster recovery diễn ra phối hợp**. Không tắt hệ thống, reset credential, xóa dữ liệu hoặc cô lập mạng theo một câu lệnh chung nếu có thể gây thiệt hại hay mất chứng cứ, trừ khi playbook/thẩm quyền cho phép trong tình huống cụ thể.
+In practice, **incident response and disaster recovery operate in coordination**. Do not shut down systems, reset credentials, wipe data, or isolate networks with a generic command if doing so could cause harm or destroy forensic evidence, unless authorized by a specific playbook/authority.
 
-Các mốc quyết định quan trọng:
+Key decision milestones:
 
-- Xác định **thời điểm xâm nhập và thay đổi dữ liệu** sát thực tế nhất có thể bằng log, sự kiện, threat hunting và phân tích nguồn; có thể chưa biết đầy đủ.
-- Chọn **mốc backup ứng viên** và ghi căn cứ vì sao có khả năng đáng tin; “backup thành công” chưa đủ chứng minh dữ liệu sạch.
-- Khôi phục vào **môi trường cô lập** để kiểm tra, tránh kết nối lại với vùng đang bị xâm nhập.
-- Rà soát **IAM, secret, key, policy, hạ tầng và tài khoản dịch vụ**, không chỉ file và database.
-- Kiểm tra **tính nhất quán nghiệp vụ**, số giao dịch đang dang dở và ảnh hưởng RPO thực tế.
-- Ghi **người phê duyệt, rủi ro còn lại và kết quả kiểm thử** trước khi chuyển lại traffic.
-- Theo dõi sau phục hồi để phát hiện tái xâm nhập, độ lệch cấu hình và giao dịch lỗi.
+- Pinpoint **time of compromise and data alteration** as accurately as possible using logs, events, threat hunting, and source analysis; acknowledge unknowns.
+- Select **candidate backup points** and document why they are likely trustworthy; "backup succeeded" does not prove data is clean.
+- Restore into an **isolated environment** for inspection, avoiding reconnecting to compromised zones.
+- Review **IAM, secrets, keys, policies, infrastructure, and service accounts**, not just files and databases.
+- Verify **business consistency**, in-flight transactions, and actual RPO impact.
+- Record **approvers, residual risks, and test results** before shifting traffic back.
+- Monitor post-recovery to detect reinfection, configuration drift, and faulty transactions.
 
-Lưu ý: nếu **nguyên nhân gốc chưa được xử lý**, khôi phục nhanh có thể dẫn tới tái nhiễm. Do đó, tiêu chí phục hồi an toàn phải bao gồm các kiểm soát phục vụ phát hiện và phòng ngừa phù hợp.
+Note: if **the root cause remains unresolved**, fast recovery can lead to reinfection. Thus, safe recovery criteria must include appropriate detection and prevention controls.
 
-## 14. Runbook khôi phục: từ backup tới dịch vụ hoạt động
+## 14. Recovery Runbook: From Backup to Live Service
 
-Một runbook tốt cần đủ rõ để người trực khác nhau thực hiện trong kịch bản hệ thống chính không truy cập được.
+A good runbook must be clear enough for different on-call engineers to execute when primary systems are unreachable.
 
-| Giai đoạn | Công việc | Bằng chứng đầu ra |
+| Phase | Tasks | Output Evidence |
 |---|---|---|
-| **Kích hoạt** | Xác định sự cố, phạm vi, RTO/RPO liên quan, người chỉ huy, thông báo | Case DR/IR, thời điểm bắt đầu, phê duyệt |
-| **Bảo vệ hiện trạng** | Bảo vệ backup, log, key và dấu vết; chặn đường làm mất bản sao nếu có thẩm quyền | Audit thao tác, xác nhận trạng thái vault |
-| **Chọn điểm khôi phục** | Tra catalog, kiểm tra tính toàn vẹn, tuổi backup, sự phù hợp với kịch bản | Backup ID, timestamp, checksum/manifest, căn cứ chọn |
-| **Chuẩn bị đích** | Mạng cô lập, compute, storage, IAM, key và phiên bản ứng dụng | Configuration evidence, quyền truy cập |
-| **Khôi phục dữ liệu** | Restore full/incremental/PITR theo thứ tự, kiểm tra log và lỗi | Restore job ID, log tiến độ, thời gian |
-| **Xác minh dữ liệu** | Kiểm tra schema, số lượng, quan hệ, giao dịch, mã độc hoặc sai lệch liên quan | Kết quả query, đối soát, bằng chứng kiểm tra an ninh |
-| **Khởi động dịch vụ** | Khôi phục secret, cấu hình, mạng, monitoring; chạy kiểm thử end-to-end | Test result, log hoạt động, trạng thái alert |
-| **Phê duyệt đưa vào vận hành** | Chủ nghiệp vụ và nhóm có thẩm quyền xác nhận tiêu chí | Quyết định, timestamp, hạn chế còn lại |
-| **Theo dõi và hoàn tất** | Giám sát tăng cường, xử lý backlog, kiểm tra failback và lưu hồ sơ | Báo cáo RTO/RPO thực tế, finding, hành động cải tiến |
+| **Activation** | Identify incident, scope, relevant RTO/RPO, commander, notifications | DR/IR case, start timestamp, approvals |
+| **Preserve state** | Protect backups, logs, keys, and traces; block copy deletion paths if authorized | Action audit, vault status confirmation |
+| **Select recovery point** | Query catalog, verify integrity, backup age, scenario fit | Backup ID, timestamp, checksum/manifest, selection rationale |
+| **Prepare target** | Isolated network, compute, storage, IAM, keys, and app version | Configuration evidence, access permissions |
+| **Restore data** | Restore full/incremental/PITR in order, check logs and errors | Restore job ID, progress logs, timestamps |
+| **Verify data** | Check schemas, counts, relations, transactions, malware or anomalies | Query results, reconciliation, security check evidence |
+| **Start service** | Restore secrets, configs, networking, monitoring; run end-to-end tests | Test results, operational logs, alert status |
+| **Approve production cutover** | Business owner and authorized teams confirm criteria | Decision, timestamp, remaining limitations |
+| **Monitor and close** | Heightened monitoring, backlog handling, failback checks, and archiving | Actual RTO/RPO report, findings, improvement actions |
 
-Runbook phải có cách truy cập **ngoài hệ thống bị lỗi**, thông tin liên hệ cập nhật, phân quyền khẩn cấp và hướng dẫn vận hành khi công cụ quản lý backup chính không còn. Tài liệu không nên chứa mật khẩu hoặc secret dạng rõ.
+The runbook must be accessible **outside the failed system**, with updated contacts, emergency permissions, and instructions for operating if the primary backup management tool is unavailable. Documentation must not contain plaintext passwords or secrets.
 
-## 15. Kiểm thử: bằng chứng trung tâm của backup assurance
+## 15. Testing: The Central Evidence of Backup Assurance
 
-Kiểm thử cần trả lời: **bản backup có phục hồi được dữ liệu đúng, ở thời điểm cần thiết, với đủ ứng dụng và quyền an toàn, trong giới hạn nghiệp vụ?**
+Testing must answer: **can the backup restore the right data, to the required point, with full application and secure permissions, within business limits?**
 
-Phân biệt các mức kiểm tra:
+Distinguish testing levels:
 
-| Mức | Mục tiêu | Giới hạn cần nêu |
+| Level | Objective | Limitations to State |
 |---|---|---|
-| **Job health** | Tác vụ backup hoàn tất, dữ liệu đã ghi | Chưa chứng minh phục hồi được |
-| **Checksum / metadata verification** | Phát hiện bản sao hỏng hoặc thiếu theo phương pháp xác minh | Không chứng minh nghiệp vụ hợp lệ hoặc nguồn không bị nhiễm |
-| **Automated sample restore** | Có thể lấy file/object/bảng mẫu trong kho đã định | Chỉ kiểm tra tập mẫu, chưa bao phủ toàn workload |
-| **Database / application restore** | Database khởi động và ứng dụng chạy với dữ liệu khôi phục | Có thể chưa đo đầy đủ năng lực nghiệp vụ |
-| **End-to-end DR exercise** | Hạ tầng, phụ thuộc, IAM, dữ liệu, công suất và quy trình cùng được phục hồi | Kịch bản thử giới hạn; cần ghi rõ phạm vi và giả định |
-| **Security recovery exercise** | Khôi phục khi production/IAM/KMS hoặc control plane đã bị ảnh hưởng | Cần giả lập có kiểm soát và điều kiện an toàn |
-| **Cross-region/account restore** | Phục hồi khi miền lỗi/vùng/tài khoản chính không dùng được | Khả năng phụ thuộc còn lại và kết nối mạng có thể khác thực tế |
+| **Job health** | Backup task completes, data written | Does not prove recoverability |
+| **Checksum / metadata verification** | Detects corrupted or missing copies per verification method | Does not prove business validity or clean source |
+| **Automated sample restore** | Can retrieve sample files/objects/tables from defined repository | Checks only a sample, does not cover full workload |
+| **Database / application restore** | Database starts and application runs with restored data | May not measure full business capacity |
+| **End-to-end DR exercise** | Infra, dependencies, IAM, data, capacity, and process restored together | Test scenario limited; explicitly record scope and assumptions |
+| **Security recovery exercise** | Recover when production/IAM/KMS or control plane is compromised | Requires controlled simulation and safety conditions |
+| **Cross-region/account restore** | Recover when primary failure domain/region/account is unusable | Residual dependencies and network connectivity may differ from reality |
 
-### 15.1. Kiểm tra RPO bằng điểm dữ liệu thực tế
+### 15.1. Checking RPO Using Actual Data Points
 
-Giả sử sự cố được mô phỏng tại **10:00:00 UTC**. Mốc dữ liệu giao dịch mới nhất **có thể khôi phục nhất quán** là **09:48:00 UTC**. Khoảng lùi là 12 phút. Nếu **RPO yêu cầu = 5 phút**, kết luận là **RPO không đạt** trong kịch bản thử dù backup có trạng thái “success”.
+Suppose an incident is simulated at **10:00:00 UTC**. The latest transaction data point **consistently recoverable** is **09:48:00 UTC**. The lag is 12 minutes. If **required RPO = 5 minutes**, the conclusion is **RPO failed** in the test scenario even if the backup reported "success."
 
-Chú ý ba thời gian khác nhau:
+Note three distinct timestamps:
 
-- Thời điểm sự kiện nghiệp vụ được tạo;
-- Thời điểm dữ liệu trở nên bền vững và đủ để khôi phục nhất quán;
-- Thời điểm job nhận/gửi/đánh dấu thành công.
+- Time the business event was created;
+- Time the data became durable and sufficient for consistent recovery;
+- Time the job received/sent/marked success.
 
-RPO phải dựa trên **điểm dữ liệu dùng được** theo định nghĩa, không lấy tên file backup hoặc thời gian kết thúc job làm đại diện thiếu chứng minh.
+RPO must be based on the **usable data point** by definition, not unverified proxies like backup filenames or job end times.
 
-### 15.2. Kiểm tra RTO theo năng lực nghiệp vụ
+### 15.2. Checking RTO by Business Capability
 
-Nếu kịch bản bắt đầu lúc **10:00 UTC**, database khởi động lúc **11:00**, nhưng checkout chỉ thanh toán thành công, kiểm tra đúng quyền và đối soát được giao dịch lúc **12:35**, RTO đến điểm nghiệp vụ phù hợp là **2 giờ 35 phút**. Với yêu cầu **2 giờ**, kết luận **không đạt**. Mốc khởi động database có thể là một chỉ số kỹ thuật phụ, nhưng không thay mốc chấp nhận của chủ nghiệp vụ.
+If the scenario starts at **10:00 UTC**, the database starts at **11:00**, but checkout only processes payments, verifies permissions properly, and reconciles transactions at **12:35**, RTO to the defined business capability is **2 hours 35 minutes**. Against a **2-hour** requirement, the conclusion is **not met**. Database startup time can be a secondary technical metric, but does not replace the business owner's acceptance milestone.
 
-### 15.3. Bộ test tối thiểu cần có
+### 15.3. Minimum Test Suite
 
-1. **Positive restore:** khôi phục file/DB và dùng được dữ liệu, schema, metadata, ACL cần thiết.
-2. **PITR boundary:** phục hồi ở mốc trước/sau giao dịch cụ thể; kiểm tra không thiếu, trùng hoặc sai trạng thái theo giả thuyết.
-3. **Corrupted backup:** một thành phần bị hỏng trong môi trường test; hệ thống phát hiện và chuyển sang điểm khôi phục khác theo quy trình.
-4. **Missing incremental/log:** mô phỏng thiếu một phần chuỗi, xác minh cảnh báo và giới hạn restore được báo đúng.
-5. **Unauthorized deletion:** vai trò production thông thường không được xóa bản bảo vệ hoặc giảm retention ngoài quy trình.
-6. **Lost production environment:** diễn tập khôi phục khi tài khoản, region hoặc IAM production không dùng được trong phạm vi mô phỏng.
-7. **Lost/rotated key:** kiểm tra trường hợp khóa đã thay đổi; bản sao còn trong retention vẫn giải mã đúng bằng con đường được phép.
-8. **Ransomware-style clean restore:** dùng dữ liệu/thao tác giả lập để chọn điểm tin cậy, kiểm tra trước khi mở kết nối.
-9. **Retention expiration / hold:** bản hết hạn được xử lý; bản trong hold hợp lệ được bảo tồn; gỡ hold dẫn đến đánh giá lại chính sách.
-10. **Recovery monitoring:** sinh sự kiện kiểm thử sau restore, bảo đảm log, alert, audit và phân quyền vận hành.
-11. **Large-scale restore:** kiểm tra throughput, quota, công suất và thời gian khi dữ liệu đạt quy mô thực tế.
-12. **Handoff:** đội trực ca khác chạy runbook, ghi đầy đủ quyết định, phê duyệt và bằng chứng.
+1. **Positive restore:** restore files/DB and use required data, schemas, metadata, and ACLs.
+2. **PITR boundary:** recover right before/after a specific transaction; verify no missing, duplicate, or wrong states per hypothesis.
+3. **Corrupted backup:** corrupt a component in a test environment; system detects it and falls back to another recovery point per procedure.
+4. **Missing incremental/log:** simulate a missing chain link; verify alerts and restore limits are accurately reported.
+5. **Unauthorized deletion:** normal production roles cannot delete protective copies or shorten retention outside procedure.
+6. **Lost production environment:** exercise recovery when production account, region, or IAM is unavailable within simulated scope.
+7. **Lost/rotated key:** verify key rotation cases; copies still within retention decrypt properly via authorized paths.
+8. **Ransomware-style clean restore:** use simulated data/actions to select a trusted point and verify prior to reconnecting.
+9. **Retention expiration / hold:** expired copies are handled; copies under valid hold are preserved; releasing hold triggers policy re-evaluation.
+10. **Recovery monitoring:** emit test events post-restore, ensuring logs, alerts, audits, and operational privileges work.
+11. **Large-scale restore:** test throughput, quotas, capacity, and duration at production-scale data volumes.
+12. **Handoff:** a different on-call shift executes the runbook, recording all decisions, approvals, and evidence.
 
-Không được thực hiện kiểm thử phá hoại trên dữ liệu production khi không có phạm vi được phê duyệt. Có thể dùng môi trường cô lập, dữ liệu tổng hợp, bản sao được phép và phương pháp diễn tập phù hợp, nhưng cần nêu giới hạn so với tình huống thực.
+Never run destructive tests on production data without an approved scope. Isolated environments, synthetic data, authorized copies, and appropriate drill methods can be used, but gaps compared to real scenarios must be stated.
 
-## 16. Giám sát, cảnh báo và chất lượng vận hành
+## 16. Monitoring, Alerting, and Operational Quality
 
-Không nên chỉ theo dõi số job “success/failure”. Một chiến lược backup cần giám sát **khả năng có điểm phục hồi sử dụng được** và **tình trạng các lớp bảo vệ**.
+Do not track only "success/failure" job counts. A backup strategy must monitor **availability of usable recovery points** and **health of protective layers**.
 
-| Chỉ số hoặc cảnh báo | Cần phát hiện gì? |
+| Metric or Alert | What Must Be Detected? |
 |---|---|
-| **Last recoverable point age** | Điểm khôi phục mới nhất đã xác minh có đang cũ hơn mục tiêu không? |
-| **Backup job completion / failures** | Job nào thất bại, bị bỏ lịch hoặc hoàn thành bất thường? |
-| **Backup lag / WAL archive lag** | Dữ liệu chưa được bảo vệ, chậm chuyển sang kho dự phòng? |
-| **Coverage / discovered assets** | Tài sản mới có nằm ngoài chính sách hoặc thiếu nguồn? |
-| **Integrity verification failures** | Backup hỏng, checksum/manifest khác hoặc thiếu thành phần? |
-| **Restore test success / elapsed time** | Bản sao có dùng được, thời gian thực tế có đạt tiêu chí? |
-| **Immutable/retention drift** | Chế độ bảo vệ hoặc thời hạn bị sửa trái quy trình? |
-| **Deletion / policy change events** | Ai cố xóa kho, sửa lịch, tắt job hoặc thay key? |
-| **Vault capacity and cost** | Kho gần đầy, quota hoặc egress/thời gian archive cản trở restore? |
-| **Recovery key health** | Khóa, chứng chỉ, break-glass và quyền restore còn hợp lệ? |
-| **Unreviewed exceptions** | Job bị tạm ngừng, dữ liệu loại trừ hoặc hold không có rà soát? |
+| **Last recoverable point age** | Is the latest verified recovery point older than the objective? |
+| **Backup job completion / failures** | Which jobs failed, missed schedules, or completed abnormally? |
+| **Backup lag / WAL archive lag** | Unprotected data, delayed transfer to standby repository? |
+| **Coverage / discovered assets** | Are new assets outside policy or missing sources? |
+| **Integrity verification failures** | Corrupted backups, checksum/manifest mismatches, or missing parts? |
+| **Restore test success / elapsed time** | Are copies usable, and do actual durations meet criteria? |
+| **Immutable/retention drift** | Were protections or retention periods altered outside procedure? |
+| **Deletion / policy change events** | Who attempted to delete vaults, alter schedules, disable jobs, or change keys? |
+| **Vault capacity and cost** | Is the vault near full, or do quotas/egress/archive retrieval times hinder restore? |
+| **Recovery key health** | Are keys, certificates, break-glass accounts, and restore rights still valid? |
+| **Unreviewed exceptions** | Paused jobs, excluded data, or holds lacking periodic review? |
 
-Mỗi cảnh báo cần có **owner, kênh nhận, runbook, ngưỡng xác định từ RPO/RTO và cách đo**, tránh đánh dấu xanh một dashboard nhưng không có người xử lý. Có thể đặt thêm kiểm tra theo chu kỳ rằng *mỗi workload trong catalog có ít nhất một điểm restore đã thử thành công trong kỳ áp dụng*. Chu kỳ phụ thuộc độ quan trọng và nguồn lực.
+Every alert needs an **owner, notification channel, runbook, thresholds derived from RPO/RTO, and measurement method**, avoiding green dashboards with nobody acting. A periodic check can enforce that *every workload in the catalog has at least one successful test restore within the applicable period*. Cadence depends on criticality and resources.
 
-Một công việc được miễn backup vì “có thể tái tạo” cũng cần hồ sơ xác nhận **tái tạo từ nguồn nào, mất bao lâu, có phụ thuộc vào dịch vụ không còn không và ai phê duyệt ngoại lệ**.
+A workload exempted from backups as "regenerable" also needs a record confirming **from which source it regenerates, how long it takes, whether it depends on services that may be down, and who approved the exception**.
 
-## 17. Mẫu chính sách backup có thể truy vết
+## 17. Sample Traceable Backup Policy
 
-Sau đây là **schema mô tả minh họa**, không phải cấu hình dùng trực tiếp cho sản phẩm hay API của nhà cung cấp. Khi áp dụng phải chuyển từng trường thành cấu hình và phép kiểm tra thực.
+Below is an **illustrative descriptive schema**, not a ready-to-run configuration for a vendor product or API. When applying it, translate each field into real configurations and verification checks.
 
 ```yaml
 policy_id: DR-BACKUP-001
@@ -515,120 +515,120 @@ exceptions:
   requires_risk_approval: true
 ```
 
-Những tần suất trong ví dụ là giả định thiết kế. Không thể kết luận rằng chạy weekly restore và quarterly E2E là đủ cho mọi tổ chức. Tần suất phải dựa trên rủi ro, tốc độ thay đổi, mức tác động và nghĩa vụ của từng hệ thống.
+Frequencies in the example are design assumptions. Weekly sample restores and quarterly E2E tests cannot be assumed sufficient for every organization. Cadence must reflect risk, rate of change, impact, and obligations for each system.
 
-Lưu ý thêm: trường `continuous` chỉ mô tả ý định bảo vệ transaction log, **không bảo đảm log được gửi liên tục, không mất và được kiểm chứng**. Tương tự, `immutable_copy: required` chỉ là yêu cầu, chưa phải bằng chứng vault thực sự bật cơ chế bảo vệ.
+Note further: the `continuous` field merely states an intent to protect transaction logs; it **does not guarantee logs ship continuously without gaps and are verified**. Similarly, `immutable_copy: required` is only a requirement, not proof that the vault actually has immutability enabled.
 
-## 18. Backup strategy dưới góc nhìn security assurance
+## 18. Backup Strategy from a Security Assurance Perspective
 
-Một đánh giá backup đáng tin cậy phải bao phủ **thiết kế kiểm soát** và **hoạt động thực tế**, theo chuỗi:
+A credible backup evaluation must cover both **control design** and **actual operation**, following the chain:
 
 ```mermaid
 flowchart LR
     A["BIA / risk / data classification"] --> B["RPO, RTO, retention, security objectives"]
-    B --> C["Backup policy và kiến trúc"]
-    C --> D["Job, vault, IAM, key, catalog"]
-    D --> E["Kiểm tra integrity + restore exercise"]
-    E --> F{"Đáp ứng yêu cầu?"}
-    F -->|Đạt| G["Lưu bằng chứng, rà soát định kỳ"]
-    F -->|Không / chưa kiểm thử| H["Finding: owner, thời hạn, biện pháp"]
+    B --> C["Backup policy and architecture"]
+    C --> D["Jobs, vaults, IAM, keys, catalog"]
+    D --> E["Integrity checks + restore exercises"]
+    E --> F{"Meets requirements?"}
+    F -->|Pass| G["Retain evidence, periodic review"]
+    F -->|Fail / untested| H["Finding: owner, due date, remediation"]
     H --> E
 ```
 
-### 18.1. Ma trận yêu cầu đến bằng chứng
+### 18.1. Requirement-to-Evidence Matrix
 
-| Yêu cầu kiểm soát | Triển khai cần kiểm tra | Bằng chứng đánh giá |
+| Control Requirement | Implementation to Inspect | Evaluation Evidence |
 |---|---|---|
-| Khôi phục dữ liệu giao dịch với RPO ≤ 5 phút | Backup, WAL/PITR, độ trễ chuyển và tính liên tục chuỗi log | Timeline checkpoint, PITR test, đối soát giao dịch |
-| Phục hồi năng lực xử lý với RTO ≤ 2 giờ | Runbook, môi trường DR, phụ thuộc, quyền, capacity | E2E exercise với timestamp và kiểm thử nghiệp vụ |
-| Tránh mất mọi bản do một lỗi chung | Kho tách failure domain và control plane | Sơ đồ kiến trúc, IAM, cấu hình cross-account/region, restore test |
-| Chống xóa trái phép bản bảo vệ | Role separation, immutable/offline copy khi phù hợp | Cấu hình, phép thử từ chối xóa, audit admin events |
-| Bảo vệ tính bí mật của backup | Encryption, IAM, hạn chế export/restore | Cấu hình mã hóa, quyền và log truy cập, test giải mã |
-| Bản sao giữ đúng hạn và hold được áp dụng | Lifecycle, catalog, exception workflow | Báo cáo tuổi bản, test expiration/hold và phê duyệt |
-| Bảo đảm tính toàn vẹn và có thể sử dụng | Checksum/manifest, sample restore, kiểm tra dữ liệu ứng dụng | Validation logs, restore report, test result |
-| Phát hiện nguồn mới không có backup | Asset inventory đối chiếu backup policy | Báo cáo coverage, danh sách ngoại lệ và việc khắc phục |
+| Recover transactional data with RPO ≤ 5 minutes | Backups, WAL/PITR, transfer lag, and log chain continuity | Checkpoint timelines, PITR tests, transaction reconciliation |
+| Restore processing capacity with RTO ≤ 2 hours | Runbooks, DR environment, dependencies, permissions, capacity | E2E exercise with timestamps and business tests |
+| Avoid losing all copies from a common failure | Repositories separated by failure domain and control plane | Architecture diagrams, IAM, cross-account/region configs, restore tests |
+| Prevent unauthorized deletion of protective copies | Role separation, immutable/offline copies as appropriate | Configurations, deny-delete tests, admin event audits |
+| Protect backup confidentiality | Encryption, IAM, export/restore restrictions | Encryption configs, access permissions and logs, decrypt tests |
+| Retain copies for proper duration and enforce holds | Lifecycle, catalog, exception workflows | Copy age reports, expiration/hold tests, and approvals |
+| Ensure integrity and usability | Checksums/manifests, sample restores, app data checks | Validation logs, restore reports, test results |
+| Detect new unprotected sources | Asset inventory reconciled against backup policy | Coverage reports, exception lists, and remediation |
 
-### 18.2. Gói bằng chứng tối thiểu cho một lần đánh giá
+### 18.2. Minimum Evidence Package for an Assessment
 
-Nên có:
+Include:
 
-1. **Nguồn yêu cầu:** BIA đã phê duyệt, phân loại dữ liệu, rủi ro, RPO/RTO, nghĩa vụ retention và bản đồ phụ thuộc.
-2. **Thiết kế đã duyệt:** policy phiên bản có hiệu lực, sơ đồ miền lỗi, vai trò IAM, cơ chế mã hóa/khóa, lifecycle/immutable, phương án khôi phục.
-3. **Cấu hình thực tế:** export trạng thái job, kho đích, lịch, quyền, backup catalog và bảo vệ xóa ở thời điểm đánh giá.
-4. **Bằng chứng vận hành:** lịch sử job, cảnh báo lỗi, trạng thái log shipping, tuổi checkpoint và số liệu coverage.
-5. **Kết quả restore:** thời gian, ID bản sao, điểm khôi phục, dữ liệu kiểm tra, RPO/RTO đã đo, phạm vi test và xác nhận nghiệp vụ.
-6. **Lịch sử thay đổi:** người chỉnh policy, phê duyệt, phiên bản, ngoại lệ và tiến trình khắc phục.
-7. **Finding và retest:** sai lệch, nguyên nhân, ảnh hưởng, owner, ngày hẹn, kết quả thử lại hoặc chấp nhận rủi ro đúng thẩm quyền.
+1. **Requirement sources:** approved BIA, data classification, risks, RPO/RTO, retention obligations, and dependency maps.
+2. **Approved design:** effective policy version, failure domain diagrams, IAM roles, encryption/key mechanisms, lifecycle/immutability, recovery plans.
+3. **Actual configuration:** exports of job states, target repositories, schedules, permissions, backup catalog, and deletion protections at assessment time.
+4. **Operational evidence:** job history, failure alerts, log shipping status, checkpoint age, and coverage metrics.
+5. **Restore results:** durations, copy IDs, recovery points, verification data, measured RPO/RTO, test scope, and business sign-off.
+6. **Change history:** who edited policies, approvals, versions, exceptions, and remediation progress.
+7. **Findings and retests:** gaps, root causes, impacts, owners, due dates, retest results, or properly authorized risk acceptance.
 
-Một dashboard backup xanh **chỉ hỗ trợ một phần** của kết luận. Nếu chưa từng diễn tập khôi phục với khóa được quản lý bởi tài khoản khác, không thể tự kết luận backup sẽ dùng được khi tài khoản production bị mất hoàn toàn.
+A green backup dashboard **supports only part** of the conclusion. Without exercising recovery using keys managed by a separate account, you cannot conclude backups will work if the production account is completely lost.
 
-## 19. Case study: ransomware và chuỗi bản sao tưởng như đầy đủ
+## 19. Case Study: Ransomware and a Seemingly Complete Backup Chain
 
-Một công ty giả định có hai database ở production và một kho backup trong cùng tài khoản cloud. Job full mỗi đêm thành công, thêm incremental 4 giờ/lần. RPO nghiệp vụ được phê duyệt là **15 phút**, RTO là **3 giờ**.
+A hypothetical company has two production databases and one backup vault in the same cloud account. Nightly full jobs succeed, plus 4-hourly incrementals. Approved business RPO is **15 minutes**, and RTO is **3 hours**.
 
-Vào **10:00 UTC**, SOC phát hiện ransomware trên một máy quản trị và nhận thấy tài khoản này có thể sửa cấu hình backup. Kết quả triage và đánh giá khôi phục ban đầu:
+At **10:00 UTC**, the SOC detects ransomware on an admin host and observes that this account can modify backup configurations. Initial triage and recovery assessment findings:
 
-| Phát hiện | Hệ quả |
+| Observation | Consequence |
 |---|---|
-| Full backup đêm qua thành công | Có khả năng tồn tại điểm cũ, nhưng chưa kiểm tra restore và tính sạch |
-| Incremental 4 giờ/lần | Không có cơ sở đảm bảo RPO 15 phút |
-| Kho backup cùng tài khoản và có quyền xóa từ admin production | Nguy cơ mất cả bản sao nếu credential bị chiếm |
-| Chưa từng restore từ bản ngoài site/tài khoản | Không có bằng chứng về đường khôi phục độc lập |
-| KMS/secret phục hồi phụ thuộc hoàn toàn vào IAM production | Rủi ro không giải mã hoặc khởi động được môi trường DR |
-| Backup dashboard không báo lỗi | Không đủ chứng minh có thể hồi phục an toàn sau tấn công |
+| Last night's full backup succeeded | Older points likely exist, but restore and cleanliness are untested |
+| 4-hourly incrementals | No basis to guarantee a 15-minute RPO |
+| Backup vault in same account, deletable by production admins | Risk of losing all copies if credentials are compromised |
+| Never restored from an offsite/cross-account copy | No evidence of an independent recovery path |
+| Recovery KMS/secrets depend entirely on production IAM | Risk of being unable to decrypt or start DR environment |
+| Backup dashboard shows no errors | Insufficient proof of safe post-attack recovery |
 
-**Phương án cải tiến giả định:**
+**Hypothetical Remediation Plan:**
 
-1. Đưa yêu cầu **RPO 15 phút** thành điều kiện chọn PITR/log shipping phù hợp thay vì chỉ tăng số incremental theo cảm tính.
-2. Tách quyền quản trị vault, bổ sung bản bảo vệ immutable/offline theo mô hình đe dọa và giới hạn quyền xóa từ production.
-3. Thiết kế đường khôi phục khi production IAM/KMS không sẵn sàng, có phê duyệt và kiểm thử khả năng giải mã.
-4. Khởi tạo môi trường restore cô lập, chọn mốc tin cậy dựa trên điều tra, rồi kiểm tra dữ liệu/ứng dụng trước khi kết nối lại.
-5. Diễn tập end-to-end trong kịch bản giả lập, đo **RPO và RTO thực tế**, ghi finding nếu không đạt và lặp lại sau khi sửa.
+1. Make the **15-minute RPO** requirement drive selection of appropriate PITR/log shipping rather than arbitrarily increasing incrementals.
+2. Separate vault admin rights, add immutable/offline protection aligned with the threat model, and restrict delete rights from production.
+3. Design a recovery path when production IAM/KMS are unavailable, with approvals and decryption testing.
+4. Provision an isolated restore environment, select a trusted milestone based on investigation, and validate data/apps before reconnecting.
+5. Run end-to-end exercises under simulated scenarios, measure **actual RPO and RTO**, log findings on misses, and retest after fixes.
 
-Giả sử một diễn tập sau cải tiến cho kết quả **RPO thực tế = 18 phút** và **RTO thực tế = 2 giờ 40 phút**. Với mục tiêu nêu trên, **RTO đạt nhưng RPO chưa đạt**; không thể ghi “đã hoàn thành DR” mà không nêu rõ giới hạn dữ liệu. Nguyên nhân cần điều tra có thể là log shipping chậm, gián đoạn WAL hoặc kiểm tra tính nhất quán mất thêm thời gian. Kết quả cải tiến phải được retest.
+Suppose a post-remediation exercise yields **actual RPO = 18 minutes** and **actual RTO = 2 hours 40 minutes**. Against the targets above, **RTO passes but RPO fails**; one cannot state "DR completed" without disclosing the data loss boundary. Causes to investigate may include slow log shipping, WAL gaps, or extra consistency check time. Improvements must be retested.
 
-## 20. Các lỗi chiến lược thường gặp
+## 20. Common Strategic Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Coi job `success` là bằng chứng khôi phục được | Không phát hiện dữ liệu hỏng, thiếu khóa hoặc restore quá lâu | Thử restore dữ liệu và nghiệp vụ |
-| Chỉ backup database, bỏ object/config/secret | Ứng dụng không thể khởi động hoặc dữ liệu không nhất quán | Lập inventory và dependency map |
-| Đồng nhất snapshot với backup độc lập | Cùng lỗi storage hoặc quyền xóa phá cả hai | Đánh giá failure domain, export/offsite |
-| Dùng replication thay mọi điểm backup | Lệnh xóa sai hoặc ransomware đồng bộ qua replica | Lưu điểm phục hồi độc lập theo thời gian |
-| Đặt lịch backup bằng RPO mà không đo độ trễ | Điểm dữ liệu dùng được cũ hơn yêu cầu | Giám sát recoverable point age và test ranh giới |
-| Không bảo vệ catalog/transaction log chain | Có nhiều file nhưng không dựng được bản restore | Backup metadata, test toàn chuỗi và PITR |
-| Mã hóa mà thiếu đường khôi phục khóa | Dữ liệu còn nhưng không giải mã được | Quản lý key lifecycle, kiểm thử DR |
-| Cho tài khoản production xóa mọi backup | Attacker/insider xóa được bản bảo vệ | Tách quyền, immutable/offline, cảnh báo |
-| Giữ vô thời hạn mọi bản backup | Chi phí, rủi ro bí mật và dữ liệu cá nhân tăng | Retention có căn cứ, hold và disposal |
-| Chỉ test restore file nhỏ | Không chứng minh RTO cho workload lớn | E2E và stress restore có ghi throughput |
-| Khôi phục bản mới nhất sau ransomware | Mang dữ liệu bị nhiễm hoặc persistence trở lại | Kiểm tra điểm sạch, restore cô lập |
-| Báo cáo RTO ở mốc server lên | Nghiệp vụ chưa hoạt động hoặc đối soát chưa xong | Đo theo tiêu chí chấp nhận nghiệp vụ |
-| Không rà soát sau thay đổi schema/dịch vụ | Dữ liệu mới không được bảo vệ hoặc restore không tương thích | Trigger review khi thay đổi và test hồi quy |
+| Treating job `success` as proof of recoverability | Fails to catch corrupted data, missing keys, or slow restores | Test restoring data and business workflows |
+| Backing up only databases, skipping objects/configs/secrets | Apps fail to start or data is inconsistent | Maintain inventory and dependency maps |
+| Equating snapshots with independent backups | Same storage failure or delete permission destroys both | Evaluate failure domains, export/go offsite |
+| Using replication instead of point-in-time backups | Accidental deletes or ransomware replicate to targets | Keep independent point-in-time recovery points |
+| Setting backup cadence equal to RPO without measuring lag | Usable data points are older than required | Monitor recoverable point age and test boundaries |
+| Failing to protect catalog/transaction log chains | Many files exist, yet restoration cannot assemble them | Back up metadata, test full chains and PITR |
+| Encrypting without a key recovery path | Data remains but cannot be decrypted | Manage key lifecycles, run DR drills |
+| Letting production accounts delete all backups | Attackers/insiders wipe protective copies | Separate duties, immutable/offline, alerts |
+| Keeping all backups indefinitely | Rising cost, confidentiality, and personal data risks | Justified retention, holds, and disposal |
+| Testing restores only with small files | Fails to prove RTO for large workloads | E2E and stress restores recording throughput |
+| Restoring the latest copy after ransomware | Reintroduces infected data or persistence | Verify clean points, restore isolated |
+| Reporting RTO at server boot time | Business workflows aren't working or reconciled | Measure against business acceptance criteria |
+| Skipping reviews after schema/service changes | New data unprotected or restore incompatible | Trigger reviews on changes and regression test |
 
-## 21. Bài thực hành: thiết kế backup cho hệ thống đặt hàng
+## 21. Hands-on Exercise: Designing Backups for an Order System
 
-**Bối cảnh giả định:** công ty có một ứng dụng đặt hàng gồm PostgreSQL, object storage chứa hóa đơn, queue xử lý thanh toán, cấu hình triển khai bằng IaC và hệ thống IAM cloud. Chủ nghiệp vụ yêu cầu **RTO 2 giờ**, **RPO 10 phút** cho giao dịch và khả năng vận hành 30% đơn ưu tiên trong gián đoạn. Giả sử production có một region chính, một môi trường DR chưa thử, log và backup đang dùng cùng tài khoản cloud.
+**Hypothetical Context:** a company runs an ordering app with PostgreSQL, object storage holding invoices, a payment processing queue, IaC deployment configs, and cloud IAM. The business owner requires a **2-hour RTO**, a **10-minute RPO** for transactions, and capacity for 30% priority orders during disruption. Assume production has one primary region, an untested DR environment, and logs/backups share the same cloud account.
 
-Hãy thiết kế chiến lược backup trong phạm vi giả định:
+Design a backup strategy within these assumptions:
 
-1. **Inventory:** liệt kê tất cả tập dữ liệu, loại backup cần thiết, chủ sở hữu, mức độ nhạy cảm, khả năng tái tạo và phụ thuộc.
-2. **RPO/RTO:** xác định điểm phục hồi cho mỗi nguồn; giải thích cách xử lý khác biệt giữa database, object, queue và hệ thống thanh toán bên ngoài.
-3. **Backup method:** chọn full/incremental, PITR/log shipping, versioning hoặc snapshot phù hợp; nêu lý do và các giới hạn.
-4. **Failure domain:** thiết kế kho tại chỗ và kho tách biệt; mô tả ai được phép tạo, đọc, restore, thay retention, xóa và quản lý khóa.
-5. **Retention:** đề xuất các cửa sổ giữ gần/dài hạn, căn cứ rủi ro và nghĩa vụ; mô tả xử lý hold, dữ liệu cá nhân và backup được khôi phục lại.
-6. **Recovery workflow:** mô tả thứ tự phục hồi identity, key, database, object, queue, ứng dụng, monitoring và đối soát giao dịch.
-7. **Testing:** thiết kế ít nhất hai kịch bản: xóa nhầm dữ liệu và ransomware có quyền admin bị chiếm. Ghi cách xác định điểm khôi phục tin cậy và thời gian hoàn thành nghiệp vụ.
-8. **Assurance evidence:** lập bảng **yêu cầu → kiểm soát → test → kết quả → finding → người chịu trách nhiệm**; phân biệt trạng thái chưa kiểm thử, không đạt và đã đạt.
-9. **Improvement:** giả sử restore mất 3 giờ nhưng RPO đạt 8 phút. Nêu phần nào không đạt, tác động, hành động cải tiến và kế hoạch kiểm thử lại.
+1. **Inventory:** list all datasets, required backup types, owners, sensitivity levels, regenerability, and dependencies.
+2. **RPO/RTO:** define recovery points per source; explain how to handle differences among DB, objects, queues, and external payment systems.
+3. **Backup method:** choose full/incremental, PITR/log shipping, versioning, or snapshots; state rationale and limits.
+4. **Failure domain:** design local and separated repositories; specify who can create, read, restore, alter retention, delete, and manage keys.
+5. **Retention:** propose short- and long-term windows justified by risk and obligations; describe holds, personal data, and restored copies.
+6. **Recovery workflow:** outline recovery ordering for identity, keys, DB, objects, queues, apps, monitoring, and transaction reconciliation.
+7. **Testing:** design at least two scenarios: accidental data deletion and ransomware with compromised admin privileges. Specify how to determine trusted recovery points and business completion time.
+8. **Assurance evidence:** build a table of **requirement → control → test → result → finding → owner**; distinguish untested, failed, and passed states.
+9. **Improvement:** suppose restore takes 3 hours while RPO achieves 8 minutes. Identify what fails, the impact, improvement actions, and the retest plan.
 
-**Tiêu chí đánh giá:** một người độc lập có thể xác định chính xác dữ liệu được bảo vệ ở đâu, kịch bản lỗi nào đã được giảm thiểu, ai quản lý bản sao, lúc nào dữ liệu phục hồi còn hợp lệ, bằng chứng nào cho thấy RPO/RTO đạt và những khoảng trống chưa được khắc phục. Không khẳng định hệ thống đáp ứng chỉ từ việc có cấu hình backup.
+**Evaluation Criteria:** an independent reviewer can determine exactly where data is protected, which failure scenarios are mitigated, who governs copies, when recovered data is valid, what evidence proves RPO/RTO, and what unresolved gaps remain. Do not claim compliance merely from backup configuration files.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-Backup strategy phải trả lời đầy đủ: **cần phục hồi dữ liệu gì, tới thời điểm nào, trong bao lâu, với mức bảo vệ nào và bằng chứng nào chứng minh có thể làm được**.
+A backup strategy must completely answer: **what data must be recovered, to what point in time, within how long, under what protections, and with what evidence proving it works**.
 
-Chuỗi thiết kế và kiểm chứng:
+Design and verification chain:
 
-**BIA/rủi ro → yêu cầu RPO/RTO và dữ liệu → backup method + retention → tách miền lỗi, IAM, key, tính toàn vẹn → runbook restore → kiểm thử RPO/RTO và nghiệp vụ → bằng chứng → khắc phục và rà soát.**
+**BIA/risk → RPO/RTO and data requirements → backup methods + retention → failure domain separation, IAM, keys, integrity → restore runbook → RPO/RTO and business testing → evidence → remediation and review.**
 
-Trong **SECURITY_SECURITY_ASSURANCE**, chỉ có thể coi backup là kiểm soát hiệu quả khi bản sao **đủ dữ liệu, bảo vệ khỏi các lỗi và hành vi nằm trong mô hình đe dọa, khôi phục được trong hoàn cảnh cần thiết và có kết quả kiểm thử đủ để người khác xác minh lại**.
+In **SECURITY_SECURITY_ASSURANCE**, backups count as effective controls only when copies **cover complete data, resist faults and threats in the threat model, restore under required conditions, and produce test evidence sufficient for independent verification**.

@@ -1,403 +1,403 @@
-# Management Frame Protection (PMF): bảo vệ khung quản lý trong mạng Wi-Fi
+# Management Frame Protection (PMF): protecting management frames in Wi-Fi networks
 
-Trong chương **Wireless security** của module **SECURITY_NETWORK_SECURITY**, **Management Frame Protection (MFP)**, thường được gọi là **Protected Management Frames (PMF)**, là cơ chế bảo vệ những **khung quản lý 802.11 quan trọng** khỏi việc bị giả mạo hoặc sửa đổi trên đường truyền vô tuyến. Cơ chế này xuất phát từ **IEEE 802.11w**, về sau được tích hợp vào các phiên bản tiêu chuẩn IEEE 802.11.
+Within the **Wireless security** chapter of the **SECURITY_NETWORK_SECURITY** module, **Management Frame Protection (MFP)**—commonly called **Protected Management Frames (PMF)**—protects key **802.11 management frames** from spoofing or tampering over the wireless medium. Originating in **IEEE 802.11w**, it was later folded into mainstream IEEE 802.11 revisions.
 
-Khi người dùng kết nối Wi-Fi, quá trình kết nối không chỉ gồm truyền dữ liệu qua IP. Access point (AP) và thiết bị đầu cuối còn dùng **management frames** để phát hiện mạng, thiết lập liên kết, duy trì trạng thái và ngắt liên kết. Nếu một số khung quản lý không được xác thực, đối tượng ở trong vùng phủ sóng có thể tìm cách giả mạo thông báo ngắt kết nối hoặc tác động đến hoạt động của client.
+When a user joins Wi-Fi, connectivity involves more than IP data packets. Access points (APs) and endpoints also exchange **management frames** to discover networks, establish links, maintain state, and tear down connections. If certain management frames go unauthenticated, someone within radio range can attempt to forge disconnect messages or disrupt client operation.
 
-**PMF thu hẹp bề mặt tấn công đó**, nhưng không bảo vệ toàn bộ khung Wi-Fi, không ngăn mọi kiểu gây nhiễu sóng và không thay thế xác thực mạng, phân đoạn VLAN, firewall, VPN, IDS/IPS, bảo vệ DNS hay kiểm soát danh tính. Muốn đánh giá hiệu quả cần biết **khung nào được bảo vệ, khóa được thiết lập ở giai đoạn nào, client có thương lượng PMF hay không và AP áp chế độ optional/required như thế nào**.
+**PMF narrows that attack surface**, yet does not protect every Wi-Fi frame, does not stop radio-frequency jamming, and does not replace network authentication, VLAN segmentation, firewalls, VPNs, IDS/IPS, DNS protection, or identity controls. Evaluating effectiveness requires knowing **which frames are protected, when keys are established, whether the client negotiates PMF, and whether the AP enforces optional or required mode**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **management, control và data frames** trong IEEE 802.11.
-- Xác định vai trò của PMF đối với **deauthentication, disassociation** và những **robust action frames**.
-- Giải thích các khả năng **MFPC** và **MFPR** trong RSN, phân biệt chế độ PMF disabled, capable/optional và required.
-- Hiểu ở mức hệ thống cách PMF sử dụng bảo vệ khóa theo phiên, **BIP/IGTK**, kiểm tra tính toàn vẹn/chống phát lại và **SA Query**.
-- Đánh giá tương thích của **WPA2, WPA3, Wi-Fi doanh nghiệp, guest và IoT**, kể cả rủi ro cấu hình chế độ chuyển tiếp.
-- Xây dựng bộ kiểm chứng bằng **AP/WLC logs, RSN Information Element, 802.11 packet capture và thống kê chất lượng sóng**.
-- Nhận biết giới hạn của PMF trước **evil twin, RF jamming, rogue AP, lỗi roaming và tấn công ngoài lớp liên kết**.
+- Distinguish **management, control, and data frames** in IEEE 802.11.
+- Identify PMF's role for **deauthentication, disassociation**, and **robust action frames**.
+- Explain **MFPC** and **MFPR** capabilities in RSN, and distinguish PMF disabled, capable/optional, and required modes.
+- Understand at a systems level how PMF uses per-session key protection, **BIP/IGTK**, integrity/anti-replay checks, and **SA Query**.
+- Evaluate compatibility across **WPA2, WPA3, enterprise Wi-Fi, guest, and IoT**, including transition-mode config risks.
+- Build verification suites using **AP/WLC logs, RSN Information Elements, 802.11 packet captures, and RF health stats**.
+- Recognize PMF's limits against **evil twins, RF jamming, rogue APs, roaming bugs, and non-link-layer attacks**.
 
-## 1. Management frames đóng vai trò gì trong Wi-Fi?
+## 1. What role do management frames play in Wi-Fi?
 
-IEEE 802.11 chia các khung vô tuyến thành những nhóm chính:
+IEEE 802.11 groups radio frames into three primary categories:
 
-| Nhóm khung | Ví dụ | Chức năng |
+| Frame group | Examples | Function |
 | --- | --- | --- |
-| **Management** | Beacon, Probe Request/Response, Authentication, Association, Reassociation, Deauthentication, Disassociation, Action | Khám phá SSID/AP, thiết lập và điều phối trạng thái liên kết |
-| **Control** | ACK, RTS/CTS, Block Ack và các khung điều khiển theo chuẩn/tính năng | Điều phối truy cập môi trường truyền và xác nhận ở lớp MAC |
-| **Data** | 802.11 data frames mang IP, ARP hoặc dữ liệu khác | Vận chuyển dữ liệu người dùng/ứng dụng |
+| **Management** | Beacon, Probe Request/Response, Authentication, Association, Reassociation, Deauthentication, Disassociation, Action | Discover SSIDs/APs, establish and coordinate link state |
+| **Control** | ACK, RTS/CTS, Block Ack, and standard/feature control frames | Coordinate medium access and MAC-layer acknowledgments |
+| **Data** | 802.11 data frames carrying IP, ARP, or other payloads | Transport user/application data |
 
-Khi một laptop vào mạng, nó có thể quan sát beacon, gửi probe, thực hiện xác thực 802.11 phù hợp với phương thức bảo mật, association, bắt tay thiết lập khóa và sau đó truyền data frames.
+When a laptop joins a network, it observes beacons, sends probes, performs 802.11 authentication matching the security mode, associates, runs a key handshake, and then sends data frames.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Wi-Fi client (STA)
     participant A as Access Point (AP)
-    A-->>C: Beacon / thông tin mạng
-    C->>A: Authentication và Association
+    A-->>C: Beacon / network info
+    C->>A: Authentication and Association
     A-->>C: Association Response
-    C->>A: Thiết lập khóa theo RSN/WPA
-    A-->>C: Hoàn tất thiết lập khóa
-    Note over C,A: PMF đã được thương lượng và khóa thích hợp đã sẵn sàng
+    C->>A: Key establishment per RSN/WPA
+    A-->>C: Key establishment complete
+    Note over C,A: PMF negotiated and appropriate keys ready
     C->>A: Data frames / protected robust management
     A-->>C: Data frames / protected robust management
 ~~~
 
-Sơ đồ thể hiện các giai đoạn **khái niệm**, không mô tả đầy đủ mọi biến thể WPA2-Enterprise, WPA3-SAE, roaming hay 802.1X. Đặc biệt, **PMF không mặc định bảo vệ mọi thông điệp ngay từ khi client mới nhìn thấy beacon**: cơ chế xác thực tính toàn vẹn của các robust management frames phụ thuộc vào trạng thái liên kết an toàn và khóa được thiết lập.
+This diagram shows **conceptual** stages rather than every variant of WPA2-Enterprise, WPA3-SAE, roaming, or 802.1X. Notably, **PMF does not automatically protect every message the moment a client spots a beacon**: integrity verification for robust management frames relies on an active security association and established keys.
 
-### 1.1. Deauthentication và disassociation khác nhau thế nào?
+### 1.1. How do deauthentication and disassociation differ?
 
-- **Deauthentication** thông báo rằng quan hệ xác thực 802.11 không còn hiệu lực; client thường phải thực hiện lại các bước cần thiết để tham gia mạng.
-- **Disassociation** thông báo rằng quan hệ association không còn hiệu lực; tác động và quá trình phục hồi chi tiết tùy trạng thái và implementation.
-- **Action frames** phục vụ nhiều chức năng quản lý bổ sung. Chỉ những loại được tiêu chuẩn phân loại là **robust management frames** mới thuộc phạm vi bảo vệ cơ bản của PMF.
+- **Deauthentication** announces that the 802.11 authentication relationship is no longer valid; the client generally must repeat required network-joining steps.
+- **Disassociation** announces that the association relationship is no longer valid; exact impact and recovery vary by state and implementation.
+- **Action frames** carry many supplemental management functions. Only subtypes classified by the standard as **robust management frames** fall under baseline PMF protection.
 
-Một AP có lý do chính đáng để ngắt client, chẳng hạn thay đổi policy, lỗi phiên hoặc yêu cầu vận hành. Vấn đề an ninh là **khung ngắt kết nối không được xác thực có thể bị giả mạo** nếu hệ thống không bật hoặc không thương lượng PMF đúng cách.
+An AP has legitimate reasons to disconnect a client—such as policy updates, session timeouts, or operational needs. The security issue is that **unauthenticated disconnect frames can be spoofed** if PMF is disabled or unnegotiated.
 
-### 1.2. Vì sao khung quản lý không được bảo vệ là rủi ro?
+### 1.2. Why are unprotected management frames a risk?
 
-Trong môi trường vô tuyến, đối tượng ở gần có thể quan sát các tín hiệu phát sóng mà không cần cắm dây vào switch. Một khung quản lý không có xác thực mật mã có thể chứa địa chỉ MAC nguồn/đích và thông tin trông giống khung do AP hoặc client phát ra.
+Over the air, nearby actors can observe transmissions without plugging into a switch. An unauthenticated management frame can carry source/destination MACs looking just like frames sent by the AP or client.
 
-Nếu client/AP tin một khung **deauthentication/disassociation** giả mạo, một số hậu quả có thể gồm:
+If a client or AP trusts a forged **deauthentication/disassociation** frame, consequences can include:
 
-1. **Gián đoạn dịch vụ:** client bị ngắt Wi-Fi, cuộc gọi hoặc phiên ứng dụng mất ổn định.
-2. **Kết nối lại liên tục:** tiêu tốn thời gian roaming, xác thực và thiết lập khóa; gây trải nghiệm chập chờn.
-3. **Tạo điều kiện cho kịch bản tấn công khác:** thúc đẩy client tìm AP khác hoặc thử lại quy trình kết nối. Tác động tiếp theo phụ thuộc cấu hình xác thực, chính sách client và bảo vệ tầng khác.
-4. **Nhiễu tín hiệu điều tra:** log ghi nhiều sự kiện ngắt/kết nối, dễ bị nhầm với vấn đề RF, firmware, DHCP hoặc roaming.
+1. **Service disruption:** the client drops Wi-Fi, interrupting calls or active sessions.
+2. **Repeated reconnections:** consumes roaming, authentication, and key-setup cycles, causing flaky UX.
+3. **Enabling follow-on scenarios:** pushes the client to hunt for other APs or retry connecting. Further impact depends on auth configs, client policies, and upper-layer defenses.
+4. **Investigation noise:** logs fill with disconnect/connect churn easily mistaken for RF, firmware, DHCP, or roaming issues.
 
-Đây không phải bằng chứng rằng kẻ tấn công đã đọc được nội dung HTTPS hay chiếm tài khoản. **Ngắt kết nối ở lớp liên kết** và **xâm nhập dữ liệu ứng dụng** là hai kết quả khác nhau.
+This is not proof an attacker read HTTPS payloads or hijacked accounts. **Link-layer disconnection** and **application data compromise** are distinct outcomes.
 
-## 2. PMF/802.11w bảo vệ điều gì?
+## 2. What does PMF/802.11w protect?
 
-**Protected Management Frames** nhằm tăng cường **xác thực nguồn phát, tính toàn vẹn và bảo vệ chống phát lại** đối với một tập **robust management frames** được định nghĩa trong 802.11. Một số loại khung unicast còn được bảo vệ bí mật nội dung bằng cơ chế mã hóa đã thương lượng.
+**Protected Management Frames** adds **source authenticity, integrity protection, and replay protection** for a set of **robust management frames** defined in 802.11. Certain unicast frames also gain payload confidentiality via the negotiated cipher.
 
-### 2.1. Những khung nào thường được PMF bảo vệ?
+### 2.1. Which frames does PMF typically protect?
 
-| Loại khung | PMF cơ bản xử lý ra sao? | Lưu ý |
+| Frame type | How baseline PMF handles it | Notes |
 | --- | --- | --- |
-| **Deauthentication** sau khi đã có liên kết PMF phù hợp | Robust management; cần bảo vệ/xác minh theo cơ chế PMF | Khung giả mạo không có bảo vệ hợp lệ không được xem như lệnh ngắt phiên đáng tin |
-| **Disassociation** sau khi đã có liên kết PMF phù hợp | Robust management; cần bảo vệ/xác minh | Không đồng nghĩa client sẽ không bao giờ rớt mạng vì lý do khác |
-| **Một số Action frames** thuộc loại robust | Bảo vệ khi thuộc phạm vi chuẩn và điều kiện PMF | Không phải mọi Action frame đều thuộc loại robust |
-| **Beacon** thông thường | **Không được bảo vệ bởi PMF cơ bản 802.11w** | Các cơ chế beacon protection hiện đại, nếu có, là tính năng cần kiểm tra riêng |
-| **Probe Request/Response** | Không thuộc tập robust frames PMF cơ bản | Thông tin SSID/khả năng quảng bá vẫn cần được xem như dữ liệu chưa xác thực ban đầu |
-| **Authentication/Association ban đầu** | Không mặc định có bảo vệ PMF của một liên kết đã hoàn tất | Thiết kế chống giả mạo giai đoạn đầu phụ thuộc các cơ chế khác và cách xử lý của chuẩn |
-| **Control frames / nhiễu RF** | Không phải đối tượng bảo vệ trực tiếp của PMF | Tắc nghẽn kênh, jamming và vấn đề vật lý cần biện pháp khác |
-| **Data frames** | Được bảo vệ bằng cơ chế mã hóa/bảo mật dữ liệu tương ứng của kết nối | Không gọi đó là PMF; hai phạm vi có quan hệ nhưng khác mục đích |
+| **Deauthentication** after proper PMF link setup | Robust management; protected/verified per PMF mechanism | Spoofed frames lacking valid protection are not trusted as disconnects |
+| **Disassociation** after proper PMF link setup | Robust management; protected/verified | Does not mean clients will never drop for other reasons |
+| **Certain Action frames** classified as robust | Protected when within standard scope and PMF state | Not every Action frame subtype is robust |
+| **Standard Beacon** | **Not protected by baseline 802.11w PMF** | Newer beacon protection mechanisms, if present, require separate checking |
+| **Probe Request/Response** | Outside baseline PMF robust frame set | Broadcast SSID/capabilities remain unauthenticated initial info |
+| **Initial Authentication/Association** | Not protected by post-setup PMF | Early anti-spoofing relies on other mechanisms and standard handling |
+| **Control frames / RF interference** | Outside direct PMF protection scope | Channel congestion, jamming, and physical issues need other controls |
+| **Data frames** | Protected by the connection's data encryption/security suite | Not called PMF; related yet distinct purpose |
 
-**Robust management frame** là thuật ngữ kỹ thuật của chuẩn, không đồng nghĩa “bất kỳ management frame nào có vẻ quan trọng”. Khi cần phân tích một subtype cụ thể, phải xem phân loại của phiên bản IEEE 802.11 và khả năng thực thi của thiết bị/AP.
+**Robust management frame** is a precise technical term in the standard, not “any management frame that looks important.” When analyzing a specific subtype, consult the IEEE 802.11 specification revision and device/AP enforcement behavior.
 
-### 2.2. Unicast và broadcast/multicast khác nhau
+### 2.2. Unicast vs. broadcast/multicast differ
 
-Đối với **robust management frames gửi unicast**, AP và client có thể dùng cơ chế bảo vệ theo khóa của kết nối đã thương lượng (ví dụ họ cơ chế dựa trên CCMP/GCMP tương ứng).
+For **unicast robust management frames**, the AP and client use the negotiated pairwise connection protection (e.g., CCMP/GCMP families).
 
-Với **robust management frames gửi theo nhóm**, không thể áp mô hình unicast đơn giản cho từng client. Cơ chế **Broadcast/Multicast Integrity Protocol (BIP)** cùng **Integrity Group Temporal Key (IGTK)**, hoặc các phương thức/khóa tương ứng theo chuẩn và cipher suite, giúp thiết bị nhận kiểm tra tính toàn vẹn/xác thực và chống phát lại cho khung nhóm phù hợp.
+For **group-addressed robust management frames**, per-client unicast keys cannot apply directly. The **Broadcast/Multicast Integrity Protocol (BIP)** paired with the **Integrity Group Temporal Key (IGTK)**—or corresponding standard suite algorithms/keys—lets receivers verify integrity/origin and replay protection on eligible group frames.
 
-Điểm phân biệt quan trọng:
+Key distinctions:
 
-- **Bảo vệ tính toàn vẹn** giúp nhận biết khung bị sửa hoặc không được tạo bởi bên nắm khóa hợp lệ.
-- **Chống phát lại** giúp hạn chế việc gửi lại một khung đã được chấp nhận để gây tác động trái phép.
-- **Bảo mật nội dung** của một loại khung phụ thuộc phương thức bảo vệ; không mặc định rằng mọi khung nhóm được PMF bảo vệ đều bị mã hóa nội dung.
-- Việc một packet hiển thị bit **Protected** hoặc có trường kiểm tra mật mã trong bản capture phải được đánh giá theo **loại khung, cipher và trạng thái phiên**.
+- **Integrity protection** detects tampered frames or frames not generated by a valid key holder.
+- **Replay protection** prevents re-injecting an already-accepted frame to cause unauthorized disruption.
+- **Payload confidentiality** depends on frame type and method; do not assume PMF-protected group frames are encrypted.
+- Observing a **Protected** bit or cryptographic check field in a capture must be evaluated alongside **frame subtype, cipher, and session state**.
 
-PMF **không phải giấy chứng nhận rằng AP hay hệ điều hành không có lỗi**. Một thiết bị đã nắm khóa hoặc hệ thống bị chiếm quyền vẫn có thể tạo khung hợp lệ về mặt mật mã; cơ chế này chỉ kiểm tra quyền tạo/sửa khung theo ngữ cảnh khóa.
+PMF **is not a guarantee that the AP or OS is bug-free**. A compromised key holder can still emit cryptographically valid frames; PMF checks only creation/modification rights under the key context.
 
-## 3. PMF được thương lượng giữa AP và client như thế nào?
+## 3. How do AP and client negotiate PMF?
 
-AP và client thông báo khả năng PMF qua các thông tin **Robust Security Network (RSN)**, trong đó có những bit khả năng thường được gọi là:
+APs and clients advertise PMF capabilities in **Robust Security Network (RSN)** fields, including capability bits commonly termed:
 
-- **MFPC (Management Frame Protection Capable):** thiết bị báo rằng nó **có khả năng** hỗ trợ PMF.
-- **MFPR (Management Frame Protection Required):** chính sách của thiết bị/yêu cầu kết nối quy định PMF **phải được sử dụng**.
+- **MFPC (Management Frame Protection Capable):** the device advertises it is **capable** of supporting PMF.
+- **MFPR (Management Frame Protection Required):** the device/connection policy mandates PMF **must be used**.
 
-Các trường này nằm trong ngữ cảnh **RSN Capabilities** của thông tin bảo mật kết nối. Không được hiểu rằng chỉ vì beacon quảng bá một bit khả năng là toàn bộ trao đổi với client đã được xác thực.
+These bits sit in the **RSN Capabilities** of connection security announcements. Never assume merely advertising a capability bit in beacons authenticates the entire client exchange.
 
-### 3.1. Disabled, optional và required
+### 3.1. Disabled, optional, and required
 
-| Chế độ được quản trị viên chọn trên SSID | Khả năng/định hướng | Client không hỗ trợ PMF | Client hỗ trợ PMF |
+| Admin-selected SSID mode | Direction/intent | Non-PMF client | PMF-capable client |
 | --- | --- | --- | --- |
-| **Disabled** | SSID không dùng PMF cho các liên kết của nó | Có thể kết nối nếu các điều kiện bảo mật khác tương thích | Kết nối có thể hoạt động nhưng không được hưởng PMF tại SSID này |
-| **Capable / Optional** | AP hỗ trợ PMF nhưng không bắt mọi client sử dụng | Có thể kết nối theo mode bảo mật được cho phép, không có PMF | Có thể thương lượng và sử dụng PMF nếu tương thích |
-| **Required / Mandatory** | AP yêu cầu PMF cho liên kết thuộc SSID này | **Không thể hoàn tất kết nối tương thích** do thiếu PMF | Có thể kết nối nếu phương thức xác thực, cipher và các điều kiện khác đều phù hợp |
+| **Disabled** | SSID does not use PMF for links | Connects if other security conditions match | Connects, yet gets no PMF on this SSID |
+| **Capable / Optional** | AP supports PMF without forcing every client | Connects per allowed mode without PMF | Negotiates and uses PMF if compatible |
+| **Required / Mandatory** | AP requires PMF for links on this SSID | **Cannot complete compatible connection** due to missing PMF | Connects if auth method, cipher, and other conditions align |
 
-Đây là bảng **khái niệm**. Kết quả còn phụ thuộc cấu hình WPA2/WPA3, cipher, phiên bản driver/firmware và cách controller ánh xạ tên tùy chọn. Một số giao diện dùng tên “Protected Management Frames: Disabled/Capable/Required”, hệ thống khác dùng “Optional/Mandatory”.
+This is a **conceptual** table. Outcomes also depend on WPA2/WPA3 settings, ciphers, driver/firmware versions, and how controllers name options. Some UIs say “Protected Management Frames: Disabled/Capable/Required”; others use “Optional/Mandatory.”
 
-**MFPR mà không có khả năng MFPC tương ứng là trạng thái không nhất quán**; không coi đây là một cấu hình sử dụng hợp lệ.
+**Setting MFPR without matching MFPC is an inconsistent state**; never treat it as a valid operational configuration.
 
-### 3.2. Ví dụ negotiation
+### 3.2. Negotiation example
 
 ~~~text
-SSID CORP (WPA2-Enterprise, ví dụ):
+SSID CORP (WPA2-Enterprise, example):
   AP: PMF Capable = true, PMF Required = true
 
 Client A: PMF Capable = true
-  => PMF requirement tương thích, còn phải vượt qua xác thực bảo mật khác.
+  => PMF requirement compatible; still must pass remaining security auth.
 
 Client B: PMF Capable = false
-  => Không đáp ứng yêu cầu PMF của SSID CORP.
+  => Fails SSID CORP's PMF requirement.
 
-SSID LEGACY (ví dụ):
+SSID LEGACY (example):
   AP: PMF Capable = true, PMF Required = false
   Client B: PMF Capable = false
-  => Có thể được chấp nhận theo các điều kiện khác,
-     nhưng liên kết của Client B không có PMF.
+  => Can be accepted under remaining conditions,
+     yet Client B's link lacks PMF.
 ~~~
 
-Một client không tham gia được SSID required **không chứng minh** client bị tấn công. Đó có thể là kết quả **không tương thích tính năng**. Cần xem log lý do association/rejection trên AP/WLC và trạng thái driver client thay vì mở ngoại lệ an ninh ngay.
+A client failing to join a required SSID **does not prove** the client is under attack. It may simply be **feature incompatibility**. Check AP/WLC association/rejection reason logs and client driver status before hurriedly punching a security exception.
 
-### 3.3. Trình tự khái niệm
+### 3.3. Conceptual sequence
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client / STA
     participant A as AP / WLC
-    A-->>C: Beacon có thông tin RSN/PMF
-    C->>A: Association với RSN capabilities
-    A-->>C: Kiểm tra policy và khả năng
-    alt PMF required nhưng client không hỗ trợ
-        A-->>C: Association không được chấp nhận
-    else Phương thức bảo mật tương thích
-        C->>A: Xác thực và key establishment phù hợp
-        A-->>C: Hoàn tất thiết lập khóa cần thiết
-        Note over C,A: Robust management frames được bảo vệ theo PMF
-        A-->>C: Protected disassociation nếu thật sự cần ngắt
+    A-->>C: Beacon with RSN/PMF capabilities
+    C->>A: Association with RSN capabilities
+    A-->>C: Check policy and capabilities
+    alt PMF required yet client unsupported
+        A-->>C: Association rejected
+    else Security methods compatible
+        C->>A: Authentication and appropriate key setup
+        A-->>C: Complete required key establishment
+        Note over C,A: Robust management frames protected under PMF
+        A-->>C: Protected disassociation if disconnect genuinely needed
     end
 ~~~
 
-Sơ đồ rút gọn các bước. Trong WPA2-Enterprise, quá trình 802.1X/EAP và key establishment có thứ tự cụ thể; trong WPA3-Personal dùng SAE. Thông tin RSN của association không được xem như một chữ ký số riêng lẻ; **bảo vệ các robust frames sau thiết lập khóa** là mục tiêu trọng tâm của PMF.
+Simplified sequence. In WPA2-Enterprise, 802.1X/EAP and key establishment follow specific steps; WPA3-Personal uses SAE. RSN information inside association is not a standalone digital signature; **protecting robust frames after key setup** is PMF's primary objective.
 
-## 4. Cơ chế khóa và xác minh khung được bảo vệ
+## 4. Key mechanics and verifying protected frames
 
-### 4.1. PMF không tạo ra một “mật khẩu Wi-Fi” khác
+### 4.1. PMF does not introduce a separate “Wi-Fi password”
 
-PMF dựa vào cơ chế RSN và những khóa phù hợp **đã được thiết lập trong phiên bảo mật của AP–client**. Người dùng không cần nhập thêm một mật khẩu tên “PMF”; điều cần thiết là AP, client và phương thức bảo mật hỗ trợ đúng các cipher/khóa.
+PMF builds on RSN mechanisms and keys **already established for the AP–client security session**. Users never type a separate “PMF password”; what matters is that the AP, client, and security mode support the right ciphers/keys.
 
-Trong mô hình WPA2/WPA3 bảo mật thông dụng, việc thiết lập khóa cho kết nối dẫn đến các khóa phục vụ dữ liệu và những loại khung quản lý được bảo vệ. **Cấu trúc khóa và thuật toán cụ thể** phụ thuộc phiên bản chuẩn, cipher suite và cách triển khai.
+In typical WPA2/WPA3 deployments, connection key establishment derives keys for data frames and protected management frames. **Exact key hierarchy and algorithms** depend on standard revision, cipher suite, and implementation.
 
-### 4.2. Cơ chế unicast robust management
+### 4.2. Unicast robust management handling
 
-Đối với một khung robust management gửi **riêng tới client đã thương lượng PMF**, bên nhận có thể kiểm tra:
+For a robust management frame sent **specifically to a PMF-negotiated client**, the receiver checks:
 
-1. Khung có thuộc loại cần được bảo vệ trong trạng thái phiên hiện tại không?
-2. Khung có sử dụng phương thức bảo vệ phù hợp với bảo mật đã thương lượng không?
-3. Kiểm tra mật mã và **tính tươi/chống phát lại** có đạt không?
-4. Khung có hợp lệ với trạng thái association/peer hiện tại không?
+1. Does this frame subtype require protection in the current session state?
+2. Does the frame carry valid protection matching the negotiated security suite?
+3. Do cryptographic and **freshness/anti-replay** checks pass?
+4. Is the frame valid for the active association/peer state?
 
-Nếu các điều kiện bảo vệ không đạt, một **unprotected hoặc forged deauthentication frame** không được phép làm client ngắt phiên như một thông báo hợp lệ trong trạng thái PMF đang có hiệu lực.
+If protection checks fail, an **unprotected or forged deauthentication frame** must not tear down the client's session while PMF is active.
 
-Một số dạng **packet loss** vẫn xảy ra do sóng yếu hoặc thiết bị reset, dù attacker không thể gửi một deauth frame hợp lệ. Vì vậy, **PMF bảo vệ quyết định tin một khung quản lý**, chứ không bảo đảm duy trì liên kết vô tuyến bằng mọi giá.
+Packet loss can still happen from weak RF or device resets even though an attacker cannot forge a valid deauth. Thus, **PMF protects whether a management frame is trusted**, rather than guaranteeing an unbreakable radio link at any cost.
 
-### 4.3. BIP và khóa dành cho group-addressed frames
+### 4.3. BIP and group-addressed frame keys
 
-**BIP** được dùng cho khung robust management gửi theo nhóm khi thích hợp. Nội dung khung mang thông tin kiểm tra toàn vẹn như MIC cùng dữ kiện kiểm soát phát lại theo cipher suite; **IGTK** là một khóa nhóm phục vụ bảo vệ loại khung đó trong các cấu hình PMF tương ứng.
+**BIP** protects eligible group-addressed robust management frames. Frames carry an integrity check (MIC) and replay-control fields per cipher suite; **IGTK** is the group key protecting those frames in matching PMF configs.
 
-Cần lưu ý:
+Keep in mind:
 
-- Một **group key** không phải bằng chứng danh tính người dùng riêng biệt; nó được quản lý trong ngữ cảnh AP và nhóm client có quyền nhận.
-- Việc quản lý/chuyển đổi khóa nhóm phải đồng bộ với trạng thái phiên, key rotation và roaming.
-- Thuật toán kiểm tra có thể thuộc các họ **BIP-CMAC hoặc BIP-GMAC** tùy môi trường/cipher; không được giả định mọi thiết bị cùng một thuật toán.
-- **Beacon protection** của các thế hệ Wi-Fi mới hơn có thể sử dụng các cơ chế riêng; không gộp mọi beacon vào “BIP đã bảo vệ” chỉ vì SSID bật 802.11w PMF.
+- A **group key** does not prove individual user identity; it is managed across the AP and authorized group clients.
+- Group key management/rotation must stay synced with session state, key rotation, and roaming.
+- Verification algorithms can belong to **BIP-CMAC or BIP-GMAC** families depending on environment/cipher; never assume every device uses the exact same algorithm.
+- **Beacon protection** in newer Wi-Fi generations can use distinct mechanisms; never lump all beacons under “BIP-protected” merely because an SSID enables 802.11w PMF.
 
-### 4.4. SA Query là gì?
+### 4.4. What is SA Query?
 
-**Security Association (SA) Query** là cơ chế trong họ bảo vệ quản lý 802.11 giúp xác minh rằng một peer **đang duy trì liên kết bảo mật đã được thiết lập** trong các tình huống cần kiểm tra trạng thái association, ví dụ khi xuất hiện yêu cầu (re)association có khả năng xung đột với một association đã có PMF.
+**Security Association (SA) Query** is a mechanism in 802.11 management protection used to verify whether a peer **still maintains an established security association** when checking association state—for example, when a conflicting (re)association arrives for an already PMF-protected association.
 
-Thay vì tin ngay một sự kiện có thể làm mất liên kết hiện tại, thiết bị có thể dùng trao đổi SA Query được bảo vệ phù hợp, có **transaction identifier và giới hạn thời gian**, để kiểm tra peer hiện hữu. Cách kích hoạt, timeout và các thông điệp cụ thể phụ thuộc chuẩn và triển khai.
+Instead of blindly trusting an event that would drop the existing link, the device can run a protected SA Query exchange carrying a **transaction identifier and timeout** to confirm the live peer. Exact triggers, timeouts, and messages depend on the standard and implementation.
 
-Không nên mô tả SA Query như **một cơ chế chạy trước mọi gói deauth** hoặc như biện pháp chống mọi kiểu DoS. PMF và SA Query cùng hướng tới độ tin cậy của trạng thái kết nối, nhưng vẫn không xử lý được tắc nghẽn sóng, mất nguồn AP hay firmware bị lỗi.
+Never describe SA Query as **something running before every deauth packet** or as a cure for every DoS. PMF and SA Query both harden connection-state trustworthiness, yet cannot prevent spectrum congestion, AP power loss, or buggy firmware.
 
-## 5. Quan hệ giữa PMF, WPA2 và WPA3
+## 5. Relationship among PMF, WPA2, and WPA3
 
-### 5.1. WPA2 có thể dùng PMF
+### 5.1. WPA2 can use PMF
 
-**PMF không đồng nghĩa WPA3.** Một mạng **WPA2-Personal** hoặc **WPA2-Enterprise** với phần cứng/firmware/client tương thích có thể hỗ trợ PMF, thậm chí cấu hình **PMF required** nếu toàn bộ thiết bị cần kết nối đáp ứng yêu cầu.
+**PMF is not exclusive to WPA3.** A **WPA2-Personal** or **WPA2-Enterprise** network with compatible hardware/firmware/clients can support PMF—even enforcing **PMF required** if every connecting device supports it.
 
-Không nên suy luận “mạng đang dùng WPA2 thì không có PMF”. Đồng thời, việc mạng dùng AES-CCMP cho **data frames** không tự chứng minh robust management frames đã được bảo vệ; cần kiểm tra **PMF negotiation thực tế của từng client**.
+Never assume “this network runs WPA2 so it has no PMF.” Similarly, using AES-CCMP for **data frames** does not prove robust management frames are protected; inspect **actual per-client PMF negotiation**.
 
-### 5.2. WPA3 và PMF
+### 5.2. WPA3 and PMF
 
-Trong các profile **Wi-Fi CERTIFIED WPA3**, PMF là một yêu cầu bảo mật quan trọng. Vì vậy, mạng WPA3 thuần và thiết bị tuân thủ đúng profile được thiết kế để dùng PMF; khả năng kết nối thực tế còn phụ thuộc client, firmware, chế độ Personal/Enterprise và bộ cipher.
+In **Wi-Fi CERTIFIED WPA3** profiles, PMF is a core security requirement. Pure WPA3 networks and compliant devices are designed to use PMF; real-world behavior still depends on clients, firmware, Personal/Enterprise mode, and cipher suites.
 
-Những khái niệm dễ nhầm:
+Often-confused concepts:
 
-- **SAE** trong WPA3-Personal là phương thức thiết lập/xác thực khóa bằng mật khẩu với đặc tính bảo mật phù hợp; **SAE không phải PMF**.
-- **802.1X/EAP-TLS** có thể cung cấp xác thực danh tính mạng trong môi trường Enterprise; **EAP-TLS không phải PMF**.
-- **PMF** bảo vệ nhóm robust management frames sau khi bảo mật liên kết thích hợp được thiết lập; nó **không tự xác nhận chứng chỉ RADIUS** hoặc bảo vệ dữ liệu ứng dụng khỏi mọi threat.
+- **SAE** in WPA3-Personal is a password-based key-establishment/auth method with specific security properties; **SAE is not PMF**.
+- **802.1X/EAP-TLS** provides Enterprise identity authentication; **EAP-TLS is not PMF**.
+- **PMF** protects robust management frames after proper link security setup; it **does not validate RADIUS certificates** or shield application payloads from unrelated threats.
 
-Một WLAN bảo mật tốt kết hợp **định danh mạng đúng, xác thực phù hợp, mã hóa data frames, PMF, policy truy cập sau association và giám sát**.
+A secure WLAN pairs **proper network identity, appropriate auth, data encryption, PMF, post-association access policy, and monitoring**.
 
-### 5.3. WPA2/WPA3 transition mode và bài toán tương thích
+### 5.3. WPA2/WPA3 transition mode and compatibility
 
-Trong một **transition mode** cho phép cả thiết bị WPA2 và WPA3, các thiết bị có thể sử dụng **những phương thức bảo mật khác nhau** trong cùng một môi trường quảng bá tương thích. Một số cấu hình chuyển tiếp cho phép PMF optional đối với liên kết WPA2, trong khi phía WPA3 yêu cầu bảo vệ theo profile.
+In a **transition mode** admitting both WPA2 and WPA3 devices, clients can use **different security methods** within one compatibility broadcast. Some transition configs allow optional PMF for WPA2 links while WPA3 links enforce profile protections.
 
-Hệ quả:
+Consequences:
 
-1. **Không được suy từ nhãn SSID “WPA2/WPA3” rằng mọi client đang dùng PMF.**
-2. Một client cũ có thể tham gia bằng liên kết không PMF nếu AP cho phép để tương thích.
-3. Chế độ chuyển tiếp có bề mặt **downgrade/compatibility** cần đánh giá; các khả năng chống downgrade tùy thuộc chuẩn, firmware và policy client.
-4. Nếu thiết bị đều hỗ trợ, **WPA3-only với PMF required** thường giúp chính sách dễ kiểm chứng hơn cho nhóm thiết bị tương thích.
-5. Nếu phải giữ legacy, nên **tách nhóm và hạn chế quyền**, thay vì làm yếu toàn bộ SSID doanh nghiệp.
+1. **Never infer from an SSID labeled “WPA2/WPA3” that every client uses PMF.**
+2. Older clients can still attach without PMF when allowed for compatibility.
+3. Transition mode exposes a **downgrade/compatibility** surface requiring assessment; anti-downgrade capabilities vary by standard, firmware, and client policy.
+4. When all devices support it, **WPA3-only with PMF required** makes policy verification far cleaner.
+5. When legacy gear must remain, **isolate the group and restrict permissions** rather than weakening the entire corporate SSID.
 
-Đừng bật hoặc tắt transition mode chỉ theo một chỉ số “kết nối thành công”; cần đo cả **security mode thật của session**, tỷ lệ thiết bị không tương thích, tác động roaming và rủi ro dữ liệu.
+Never enable or disable transition mode based solely on a “connections succeeded” metric; measure **actual per-session security modes**, unsupported-device ratios, roaming impact, and data risk.
 
-## 6. Threat model: PMF chặn được gì và chưa chặn được gì?
+## 6. Threat model: what does PMF stop and not stop?
 
-| Threat / tình huống | PMF giúp giảm rủi ro thế nào? | Phần việc vẫn cần control khác |
+| Threat / scenario | How PMF reduces risk | What still requires other controls |
 | --- | --- | --- |
-| **Forged deauthentication** tới một STA đã có PMF | Khung robust không được bảo vệ/xác thực hợp lệ sẽ không thể được xem là lệnh ngắt phiên đáng tin | RF jamming, lỗi thiết bị, thời điểm chưa có khóa vẫn cần xét |
-| **Forged disassociation** sau liên kết PMF | Bảo vệ tương tự cho disassociation đúng phạm vi | Hành vi legitimate disconnect hoặc session timeout vẫn có thể xảy ra |
-| **Giả mạo một số robust Action frames** | Xác minh nguồn, toàn vẹn và replay theo loại khung/cipher | Khung không thuộc loại robust có thể không nằm trong phạm vi PMF |
-| **Replay protected management frame** | Kiểm tra tính tươi/counter có thể loại khung phát lại không hợp lệ | Không bảo vệ mọi logic/firmware flaw hoặc dữ liệu ứng dụng |
-| **Evil twin / rogue AP** | Không tự phát hiện hoặc xác minh mọi AP mạo danh | 802.1X và xác minh chứng chỉ, WPA3/SAE phù hợp, WIDS/WIPS, inventory AP |
-| **Giả mạo beacon/probe ban đầu** | PMF cơ bản không xác thực mọi thông điệp trước liên kết | Hỗ trợ beacon protection nếu có; cấu hình client/SSID và giám sát RF |
-| **RF jamming / interference** | Không ngăn tắc nghẽn hoặc gây nhiễu kênh vô tuyến | RF monitoring, thiết kế kênh/công suất, vị trí AP và xử lý nhiễu |
-| **Rogue DHCP, DNS redirection** | Không kiểm soát địa chỉ IP, gateway hoặc resolver sau association | DHCP snooping, RA Guard, DNS protection, VLAN segmentation, firewall |
-| **Lateral movement trong Wi-Fi** | Không trực tiếp giới hạn quyền truy cập giữa client và service | 802.1X/NAC, dynamic VLAN, client isolation, firewall/ZTNA |
-| **Credential phishing hoặc ứng dụng yếu** | Không thay xác thực tầng ứng dụng hay TLS | MFA, certificate validation, EDR, WAF và bảo vệ ứng dụng |
+| **Forged deauthentication** to a PMF-enabled STA | Robust frames lacking valid protection/auth are rejected as trusted disconnects | RF jamming, hardware faults, pre-key windows still apply |
+| **Forged disassociation** post-PMF setup | Equivalent protection for disassociation within scope | Legitimate disconnects or session timeouts still occur |
+| **Spoofing certain robust Action frames** | Verifies origin, integrity, and replay per subtype/cipher | Non-robust frames may sit outside PMF scope |
+| **Replaying protected management frames** | Freshness/counter checks drop invalid replays | Does not fix logic/firmware bugs or protect app payloads |
+| **Evil twin / rogue AP** | Does not detect or authenticate all impersonating APs | 802.1X + cert validation, proper WPA3/SAE, WIDS/WIPS, AP inventory |
+| **Spoofing initial beacons/probes** | Baseline PMF does not authenticate all pre-link ads | Beacon protection if supported; client/SSID config and RF monitoring |
+| **RF jamming / interference** | Does not stop channel saturation or radio noise | RF monitoring, channel/power planning, AP placement, interference hunting |
+| **Rogue DHCP, DNS redirection** | Does not govern IP, gateway, or resolver post-association | DHCP snooping, RA Guard, DNS protection, VLAN segmentation, firewall |
+| **Lateral movement on Wi-Fi** | Does not directly limit traffic between clients and services | 802.1X/NAC, dynamic VLANs, client isolation, firewall/ZTNA |
+| **Credential phishing or weak apps** | Does not replace application auth or TLS | MFA, certificate checks, EDR, WAF, and app hardening |
 
-### 6.1. PMF không phải công nghệ chống jamming
+### 6.1. PMF is not anti-jamming technology
 
-Jamming hoặc nhiễu môi trường có thể khiến sóng bị chiếm dụng, client không nghe được AP hoặc ACK thất bại. **Không có khung deauthentication giả mạo nào cần được chấp nhận** để kết nối vẫn bị rớt do chất lượng kênh. Vì vậy, một báo cáo “đã bật PMF nhưng Wi-Fi vẫn gián đoạn” không tự chứng minh PMF bị vượt qua.
+Jamming or environmental interference can occupy the channel, drown out AP signals, or cause ACKs to fail. **No forged deauthentication frame needs to be accepted** for connections to drop under poor channel conditions. Thus, a report that “PMF is on yet Wi-Fi still dropped” does not prove PMF was bypassed.
 
-Các metric liên quan gồm **RSSI, SNR, channel utilization, retransmissions, radio errors, AP reboot/roam events** và cả lượng khung management đáng ngờ được nhận. Nếu chỉ có log “client disconnected”, chưa thể gán nguyên nhân là một khung giả mạo.
+Relevant metrics include **RSSI, SNR, channel utilization, retransmissions, radio errors, AP reboot/roam events**, and suspicious management frame counts. A bare “client disconnected” log is never enough to blame forged frames.
 
-### 6.2. PMF không xác thực toàn bộ giai đoạn khám phá mạng
+### 6.2. PMF does not authenticate the whole discovery phase
 
-Các **beacon** và **probe responses** thông thường mang thông tin SSID, BSSID và khả năng bảo mật; phần lớn trao đổi khám phá xảy ra **trước khi client đã thiết lập khóa phiên**. Một rogue AP có thể quảng bá cùng tên SSID hoặc thông số nhìn giống mạng chính thức.
+Standard **beacons** and **probe responses** carry SSID, BSSID, and security capabilities; most discovery occurs **before session keys exist**. A rogue AP can broadcast the exact same SSID or lookalike capabilities.
 
-Việc chọn mạng đáng tin phải dựa vào **xác thực đúng phương thức**, đặc biệt:
+Trustworthy network selection relies on **proper authentication**, specifically:
 
-- **WPA2/WPA3-Enterprise:** thiết bị phải kiểm tra đúng **chứng chỉ server EAP/RADIUS và domain/tên server dự kiến** theo policy quản trị; tránh cho phép “trust any certificate”.
-- **WPA3-Personal/SAE:** dùng cấu hình bảo mật đúng, mật khẩu đủ mạnh và tránh profile tự động chọn phương thức yếu hơn không mong muốn.
-- **Managed endpoints:** triển khai cấu hình Wi-Fi qua MDM/management, hạn chế tự động kết nối SSID lạ và quản lý danh sách mạng được phép.
-- **WIDS/WIPS:** phát hiện AP/BSSID lạ, SSID impersonation và biến động vùng phủ sóng bằng giám sát RF.
+- **WPA2/WPA3-Enterprise:** devices must verify the **EAP/RADIUS server certificate and expected domain/server name** per managed policy; avoid allowing “trust any certificate.”
+- **WPA3-Personal/SAE:** enforce proper security profiles, strong passwords, and avoid profiles silently downgrading to weaker methods.
+- **Managed endpoints:** distribute Wi-Fi configs via MDM/management, block auto-join to unfamiliar SSIDs, and govern allowed networks.
+- **WIDS/WIPS:** spot unknown APs/BSSIDs, SSID impersonation, and coverage anomalies via RF monitoring.
 
-PMF là một **lớp bảo vệ trạng thái liên kết**, không phải cơ chế xác thực tin cậy tuyệt đối cho beacon.
+PMF is a **link-state protection layer**, not an absolute cryptographic authenticator for beacons.
 
-## 7. Kiến trúc Wi-Fi doanh nghiệp: thiết kế SSID và chính sách PMF
+## 7. Enterprise Wi-Fi architecture: SSID design and PMF policy
 
-Giả sử tổ chức có bốn nhóm sử dụng:
+Suppose an organization serves four user groups:
 
 ~~~mermaid
 flowchart TD
-    U["Laptop & smartphone quản lý"] --> C["SSID CORP / WPA3-Enterprise hoặc WPA2-Enterprise phù hợp"]
-    I["Thiết bị IoT đời cũ"] --> T["SSID IoT riêng / policy tương thích có kiểm soát"]
-    G["Khách vãng lai"] --> V["SSID GUEST / yêu cầu bảo vệ theo khả năng client"]
-    M["Nhân viên vận hành"] --> O["SSID ADMIN hoặc đường quản trị được phê duyệt"]
+    U["Managed laptops & phones"] --> C["CORP SSID / suitable WPA3-Enterprise or WPA2-Enterprise"]
+    I["Legacy IoT devices"] --> T["Separate IoT SSID / controlled compatibility policy"]
+    G["Visitors"] --> V["GUEST SSID / protection suited to client capabilities"]
+    M["Operations staff"] --> O["ADMIN SSID or approved management path"]
     C --> A["AP / WLC / WLAN policy"]
     T --> A
     V --> A
     O --> A
     A --> F["Segmentation / Firewall / NAC"]
-    F --> S["Application / DNS / Internet theo quyền"]
+    F --> S["Apps / DNS / Internet per privilege"]
     A -. "PMF, association, RF, reason codes" .-> L["Wireless monitoring / SOC"]
     F -. "Session / DNS / traffic logs" .-> L
 ~~~
 
-SSID, VLAN và địa chỉ trong mô hình được đặt **theo threat model**, không có nghĩa mỗi SSID bắt buộc ánh xạ một VLAN hoặc mọi nhà cung cấp đều cung cấp cùng tính năng. Điểm cốt lõi là không để yêu cầu tương thích của một nhóm thiết bị làm suy yếu toàn bộ chính sách truy cập.
+SSIDs, VLANs, and addresses are chosen **by threat model**; not every SSID requires a 1:1 VLAN, nor do all vendors expose identical controls. The core rule is never letting one group's compatibility constraint weaken global access policy.
 
-### 7.1. CORP: ưu tiên bắt buộc PMF khi khả thi
+### 7.1. CORP: prefer mandatory PMF when feasible
 
-Nếu toàn bộ laptop/điện thoại doanh nghiệp đã được kiểm kê là tương thích, chính sách mục tiêu có thể là:
+If all corporate laptops/phones are inventoried as compatible, target policy can be:
 
-- Phương thức xác thực **WPA3-Enterprise**, hoặc **WPA2-Enterprise với cơ chế mã hóa và PMF phù hợp** theo năng lực thiết bị.
-- **PMF required** trên SSID hoặc profile bảo mật áp dụng.
-- **EAP server certificate validation**, quản trị thiết bị, thu hồi quyền truy cập khi offboarding.
-- **Dynamic VLAN/role-based access** và firewall giữa user–app–management.
-- Log association/roaming, PMF negotiation, authentication và dấu hiệu bất thường.
+- **WPA3-Enterprise**, or **WPA2-Enterprise with suitable encryption and PMF** matching device capabilities.
+- **PMF required** on the applicable SSID or security profile.
+- **EAP server certificate validation**, device management, and offboarding access revocation.
+- **Dynamic VLANs/role-based access** and firewalls separating user–app–management.
+- Logs for association/roaming, PMF negotiation, authentication, and anomalies.
 
-Khi chưa đạt độ tương thích cần thiết, phải lập kế hoạch thay thiết bị/firmware và chọn lộ trình migration; không nên đặt “PMF optional mãi mãi” mà không có thời hạn hoặc owner.
+If compatibility falls short, plan hardware/firmware upgrades and a migration roadmap; never leave “PMF optional forever” without an owner or deadline.
 
-### 7.2. GUEST: chính sách bảo vệ tương xứng
+### 7.2. GUEST: proportionate protection policy
 
-Wi-Fi guest phục vụ thiết bị ngoài phạm vi quản lý nên có thể có phân bố khả năng hỗ trợ PMF đa dạng. Một số lựa chọn gồm:
+Guest Wi-Fi serves unmanaged external hardware with diverse PMF support. Options include:
 
-- Dùng **WPA3-Personal/Enhanced Open hoặc profile bảo mật phù hợp** với thiết bị khi có thể, kiểm tra yêu cầu PMF cụ thể của profile.
-- Với môi trường cần hỗ trợ legacy, áp **chế độ tương thích có ràng buộc**, đo tỷ lệ session thực sự có PMF và đưa kế hoạch nâng cấp.
-- **Client isolation**, captive portal/guest access nếu cần, firewall không cho truy cập nội bộ, DNS/egress policy và rate controls hợp lý.
+- Use **WPA3-Personal/Enhanced Open or an appropriate security profile** where feasible, verifying profile PMF rules.
+- Where legacy compatibility is needed, apply **bounded compatibility mode**, measure actual PMF session ratios, and plan upgrades.
+- Enforce **client isolation**, captive portal/guest admission if needed, firewall blocking internal access, DNS/egress policy, and reasonable rate controls.
 
-PMF không thay thế chính sách cô lập guest khỏi dữ liệu doanh nghiệp. Mạng guest có PMF required nhưng cho phép truy cập management subnet vẫn là kiến trúc sai.
+PMF does not replace isolating guests from corporate data. A guest network with PMF required that still routes to the management subnet remains broken architecture.
 
-### 7.3. IoT/OT: không hy sinh security cho compatibility mà không kiểm soát
+### 7.3. IoT/OT: never sacrifice security for compatibility blindly
 
-Một thiết bị IoT cũ có thể không hỗ trợ PMF hoặc chỉ hỗ trợ một số phương thức WPA. Nếu nó là thiết bị thiết yếu chưa thể nâng cấp:
+An older IoT device might lack PMF or modern WPA support. If essential and not yet replaceable:
 
-1. Ghi rõ **model, firmware, chuẩn Wi-Fi và mức độ PMF support** từ kiểm thử.
-2. Tạo **SSID/VLAN hoặc microsegment riêng**, giới hạn chỉ các đích/cổng cần thiết.
-3. Chặn IoT truy cập trực tiếp **USER, DATA, MANAGEMENT** khi không có lý do nghiệp vụ.
-4. Dùng NAC/inventory và log luồng; kiểm soát DNS, mDNS/Bonjour gateway nếu kiến trúc có sử dụng.
-5. Bổ sung cơ chế chống gián đoạn ở mức hệ thống, giám sát RF và kế hoạch thay thiết bị.
-6. Đặt **owner, ngày rà soát và thời hạn ngoại lệ** cho phần không thể dùng PMF.
+1. Record exact **model, firmware, Wi-Fi standard, and PMF support** from lab tests.
+2. Create a **dedicated SSID/VLAN or microsegment**, restricting solely to needed destinations/ports.
+3. Block IoT from reaching **USER, DATA, MANAGEMENT** directly without business justification.
+4. Apply NAC/inventory and flow logs; control DNS and mDNS/Bonjour gateways if used.
+5. Add system-level disruption resilience, RF monitoring, and a device replacement plan.
+6. Set an **owner, review date, and exception expiry** for any non-PMF allowance.
 
-Đặt một thiết bị không hỗ trợ PMF vào VLAN riêng **không biến liên kết vô tuyến của nó thành có PMF**; đây là biện pháp giảm tác động nếu bị lợi dụng hoặc mất kết nối.
+Placing a non-PMF device into a dedicated VLAN **does not make its radio link PMF-protected**; it limits blast radius if disrupted or exploited.
 
-## 8. PMF trong roaming, multi-AP và mạng có nhiều controller
+## 8. PMF in roaming, multi-AP, and multi-controller networks
 
-Một client di chuyển giữa hai AP cùng SSID có thể thực hiện **roaming/reassociation**. Quá trình này kết hợp RF, lựa chọn BSSID, chính sách bảo mật, key management và trạng thái phiên.
+A client moving between two APs on the same SSID performs **roaming/reassociation**, combining RF, BSSID choice, security policy, key management, and session state.
 
 ~~~text
-Client nối AP-A (PMF negotiated)
+Client attached to AP-A (PMF negotiated)
       |
-      | Di chuyển / điều kiện RF thay đổi
+      | Moves / RF conditions change
       v
-Client cân nhắc AP-B trong cùng ESS
+Client evaluates AP-B in same ESS
       |
-      +-> Kiểm tra khả năng bảo mật, PMF, cipher, policy
-      +-> Roaming / reassociation / key management thích hợp
+      +-> Check security capabilities, PMF, cipher, policy
+      +-> Appropriate roaming / reassociation / key management
       |
       v
-Client nối AP-B (PMF negotiated nếu policy yêu cầu)
+Client attached to AP-B (PMF negotiated if policy requires)
 ~~~
 
-**Một session đã có PMF trên AP-A không chứng minh mọi association tiếp theo tới AP-B tự động có bảo vệ giống nhau**; cần kiểm tra policy và kết quả thương lượng tại AP đích.
+**Having PMF on AP-A does not automatically prove every follow-on association to AP-B keeps identical protection**; check policy and negotiation results on target APs.
 
-### 8.1. Những yếu tố cần kiểm thử
+### 8.1. Factors to test
 
-- **Cấu hình SSID/WLAN profile đồng nhất:** AP/controller có cùng policy WPA/PMF/cipher, ngoại lệ và firmware tương thích.
-- **802.11r Fast Transition (nếu dùng):** khả năng FT và PMF của client/AP phải tương thích, không gây lặp authentication hoặc association failure.
-- **802.11k/v và steering:** các khung/đề xuất tối ưu roaming không tự bảo đảm security; các action frames cần được đánh giá theo loại và trạng thái PMF.
-- **Multi-controller/mesh:** đồng bộ policy/key management và log roaming, xác định nơi session chuyển giao.
-- **Chất lượng RF:** điểm chết sóng hoặc channel congestion có thể làm tăng roam và disconnect dù PMF hoạt động đúng.
+- **Consistent SSID/WLAN profiles:** APs/controllers share identical WPA/PMF/cipher policies, exceptions, and compatible firmware.
+- **802.11r Fast Transition (if enabled):** client/AP FT + PMF compatibility must avoid auth loops or association failures.
+- **802.11k/v and steering:** roaming helpers do not guarantee security; action frames must be evaluated by subtype and PMF state.
+- **Multi-controller/mesh:** synchronized policy/key management and roaming logs; identify session handoff points.
+- **RF quality:** dead spots or channel congestion trigger roams and drops even when PMF works flawlessly.
 
-Đừng biến việc giảm lỗi roaming thành “tắt PMF cho tất cả”; trước tiên cần tách **PMF negotiation failure** khỏi **802.1X/EAP failure, DHCP delay, RF loss hoặc firmware incompatibility**.
+Never fix roaming glitches by “disabling PMF everywhere”; first isolate **PMF negotiation failures** from **802.1X/EAP failures, DHCP delays, RF drops, or firmware bugs**.
 
-## 9. Giám sát PMF: đọc log AP/WLC và dữ liệu RF
+## 9. Monitoring PMF: reading AP/WLC logs and RF data
 
-### 9.1. Nguồn evidence cần thu thập
+### 9.1. Evidence sources to collect
 
-| Nguồn | Dữ kiện nên có | Giới hạn |
+| Source | Fields to collect | Limitations |
 | --- | --- | --- |
-| **AP/WLC association log** | SSID, BSSID, client ID/MAC, thời gian, RSN/PMF capable/required/negotiated, reason/status code | Log vendor có thể bỏ bớt trường; text “PMF enabled” ở SSID chưa phải trạng thái từng client |
-| **RADIUS/802.1X log** | Auth result, identity đã được bảo vệ, EAP method, certificate validation failure nếu có | Thành công 802.1X không tự chứng minh PMF đã negotiated nếu không có WLAN/session context |
-| **802.11 monitor capture** | Beacon/probe/association RSN IE, deauth/disassoc/action, Protected bit, thời điểm, BSSID và channel | Capture có thể bỏ frame, không thấy mọi kênh và không mặc định giải mã payload |
-| **Wireless IDS/IPS / RF telemetry** | Nhóm BSSID/SSID lạ, số management frames đáng ngờ, channel utilization, interference | Alert dựa trên mẫu không tự chứng minh một cuộc tấn công thành công |
-| **Client event logs** | Nguyên nhân disconnect, roaming, driver/firmware, trạng thái mạng | Reason code có thể bắt nguồn từ nhiều lớp; không tự xác nhận spoofing |
-| **DHCP/DNS/firewall logs** | Thời điểm client lấy IP, DNS, quyền mạng, request bị chặn | Lỗi sau association có thể bị nhầm là lỗi PMF |
-| **Inventory/change log** | Model AP, client firmware, WLAN profile version, thay đổi PMF policy | Cần đối chiếu thời điểm; snapshot hiện tại không đủ cho sự cố quá khứ |
+| **AP/WLC association logs** | SSID, BSSID, client ID/MAC, timestamp, RSN/PMF capable/required/negotiated, reason/status codes | Vendor logs may omit fields; “PMF enabled” on SSID does not show per-client state |
+| **RADIUS/802.1X logs** | Auth result, protected identity, EAP method, cert validation errors if any | 802.1X success alone does not prove PMF negotiated without WLAN/session context |
+| **802.11 monitor captures** | Beacon/probe/assoc RSN IE, deauth/disassoc/action, Protected bit, time, BSSID, and channel | Captures drop frames, miss other channels, and cannot decrypt payloads by default |
+| **Wireless IDS/IPS / RF telemetry** | Unknown BSSID/SSID groups, suspicious management frame counts, channel utilization, interference | Pattern alerts do not prove a successful attack |
+| **Client event logs** | Disconnect reasons, roaming, driver/firmware, network state | Reason codes span layers; do not independently confirm spoofing |
+| **DHCP/DNS/firewall logs** | IP acquisition timing, DNS, network access, blocked requests | Post-association errors can be mistaken for PMF failures |
+| **Inventory/change logs** | AP model, client firmware, WLAN profile version, PMF policy edits | Must align timestamps; current snapshots cannot explain past incidents |
 
-### 9.2. Những câu hỏi khi xem một “deauth flood” alert
+### 9.2. Questions to ask on a “deauth flood” alert
 
-1. Sensor ở **channel nào**, quan sát BSSID/STA nào và khoảng thời gian nào?
-2. Khung được thấy là **unprotected** hay **protected**? Nó xuất hiện **trước hay sau** khi liên kết PMF được thiết lập?
-3. AP và client của session đó **đã thương lượng PMF thực sự chưa**?
-4. Client có **thực sự bị ngắt** và kết nối lại không, hay tiếp tục truyền data frames bình thường?
-5. Có **nhiễu RF, roaming, AP restart, RADIUS timeout hoặc DHCP issue** cùng thời điểm không?
-6. Có log/capture trên **nhiều sensor hoặc endpoint** xác nhận diễn biến tương ứng không?
+1. Which **channel** was the sensor on, and which BSSID/STA and time window were observed?
+2. Were the observed frames **unprotected** or **protected**? Did they arrive **before or after** PMF link setup?
+3. Had the AP and client in that session **actually negotiated PMF**?
+4. Did the client **actually disconnect** and reconnect, or keep passing data frames normally?
+5. Were there **RF interference, roaming, AP reboots, RADIUS timeouts, or DHCP issues** at the same time?
+6. Do logs/captures across **multiple sensors or endpoints** corroborate the sequence?
 
-Nhiều khung management bất thường **không đồng nghĩa** dữ liệu đã bị lộ. Một báo cáo có giá trị phải chỉ rõ **detection**, **kết quả liên kết** và **mức chắc chắn của bằng chứng**.
+Many anomalous management frames **do not equal** compromised data. A solid report distinguishes **detection**, **session outcome**, and **evidence confidence**.
 
-### 9.3. Packet capture Wi-Fi khác packet capture Ethernet
+### 9.3. Wi-Fi packet captures differ from Ethernet captures
 
-Một capture trên interface Ethernet phía sau AP thường chỉ thấy **lưu lượng đã được bridge/tunnel hoặc chuyển đổi sang Ethernet/IP**. Nó **không mặc định chứa khung 802.11 management** trên không trung.
+Capturing on an Ethernet interface behind an AP sees only **bridged/tunneled or Ethernet/IP-translated traffic**. It **does not contain over-the-air 802.11 management frames** by default.
 
-Muốn quan sát PMF tại lớp radio, cần:
+To observe PMF at the radio layer, you need:
 
-- Card/adapter có **monitor mode hoặc capture radio chuyên dụng**, phần mềm/driver tương thích.
-- Đặt **đúng kênh/băng tần** nơi AP và client đang trao đổi; roaming hoặc channel switching có thể làm mất một phần chứng cứ.
-- Timestamp và metadata như channel, RSSI, BSSID, MAC, subtype, frame control khi capture có cung cấp.
-- Quyền thu thập trong môi trường được quản lý; 802.11 captures có thể chứa định danh thiết bị và dữ liệu nhạy cảm.
-- Kết hợp log AP/WLC và client, vì capture một phía **không tự chứng minh** khung đã được bên nhận chấp nhận hoặc từ chối.
+- An adapter supporting **monitor mode or dedicated capture radios** with compatible software/drivers.
+- Tuning to the **exact channel/band** the AP and client use; roaming or channel hops can lose frames.
+- Timestamps and radiotap metadata like channel, RSSI, BSSID, MAC, subtype, and frame control where supported.
+- Collection authorization in a managed environment; 802.11 captures can contain device IDs and sensitive data.
+- Correlation with AP/WLC and client logs, since one-sided over-the-air capture **cannot prove** whether the receiver accepted or dropped a frame.
 
-Các display filter **minh họa** trong Wireshark:
+**Illustrative** Wireshark display filters:
 
 ~~~text
-# Khung management theo type của IEEE 802.11.
+# Management frames per IEEE 802.11 frame type.
 wlan.fc.type == 0
 
 # Deauthentication (management subtype 12).
@@ -406,87 +406,87 @@ wlan.fc.type_subtype == 0x0c
 # Disassociation (management subtype 10).
 wlan.fc.type_subtype == 0x0a
 
-# Những khung mang bit Protected.
+# Frames carrying the Protected bit.
 wlan.fc.protected == 1
 ~~~
 
-Tên field/filter có thể thay đổi theo phiên bản Wireshark. Hãy kiểm tra **RSN Information Element** trong các khung quảng bá/association, quan sát **MFPC/MFPR**, rồi tương quan với session log. Bit Protected hoặc một RSN flag đơn lẻ **không đủ xác nhận end-to-end PMF hoạt động đúng**.
+Field/filter names can change across Wireshark versions. Inspect the **RSN Information Element** in beacons/associations, check **MFPC/MFPR**, and correlate with session logs. A Protected bit or single RSN flag **cannot verify end-to-end PMF operation alone**.
 
-**Không thực hiện phát giả mạo khung deauthentication hoặc gây nhiễu trên mạng đang có người sử dụng**. Những tình huống tiêu cực có thể kiểm chứng bằng **packet trace đã được cấp phép, mô phỏng/offline PCAP, thiết bị lab cô lập hoặc tính năng kiểm thử của vendor** theo quy trình an toàn.
+**Never transmit spoofed deauthentication frames or cause interference on live production networks.** Negative scenarios can be verified via **authorized packet traces, offline simulation/PCAPs, isolated lab hardware, or vendor test modes** under safety procedures.
 
-## 10. Quy trình chẩn đoán khi client không kết nối hoặc bị rớt Wi-Fi
+## 10. Diagnostic workflow when clients fail to connect or drop Wi-Fi
 
-### 10.1. Phân biệt các giai đoạn thất bại
+### 10.1. Separating failure stages
 
 ~~~mermaid
 flowchart TD
-    A["Client thấy SSID?"] -->|Không| R["Kiểm tra radio, band, channel, beacon, range"]
-    A -->|Có| B["Authentication / Association thành công?"]
-    B -->|Không| C["Kiểm tra WPA mode, RSN, PMF required/MFPC, status code"]
-    B -->|Có| D["Key establishment & 802.1X/SAE thành công?"]
-    D -->|Không| E["Kiểm tra EAP/cert, SAE, cipher, controller/client logs"]
-    D -->|Có| F["Đã có PMF negotiation/session ổn định?"]
-    F -->|Không rõ| G["Đối chiếu AP/WLC session và WLAN policy"]
-    F -->|Có| H["IP/DHCP/DNS và quyền truy cập hoạt động?"]
-    H -->|Không| I["Kiểm tra DHCP, DNS, VLAN, firewall, route"]
-    H -->|Có| J["Theo dõi roaming, RF, reason codes và ứng dụng"]
+    A["Client sees SSID?"] -->|No| R["Check radio, band, channel, beacons, range"]
+    A -->|Yes| B["Authentication / Association succeeded?"]
+    B -->|No| C["Check WPA mode, RSN, PMF required/MFPC, status codes"]
+    B -->|Yes| D["Key establishment & 802.1X/SAE succeeded?"]
+    D -->|No| E["Check EAP/cert, SAE, cipher, controller/client logs"]
+    D -->|Yes| F["PMF negotiation / session stable?"]
+    F -->|Unclear| G["Check AP/WLC session and WLAN policy"]
+    F -->|Yes| H["Do IP/DHCP/DNS and access rights work?"]
+    H -->|No| I["Check DHCP, DNS, VLAN, firewall, routes"]
+    H -->|Yes| J["Monitor roaming, RF, reason codes, and apps"]
 ~~~
 
-Sơ đồ là checklist; thứ tự bước cụ thể thay đổi theo phương thức WPA và implementation. Nếu một client báo không có Internet, không được suy ngược rằng PMF chặn kết nối khi **association và key establishment đã thành công**; phải kiểm tra DHCP, DNS, VLAN, NAT, firewall và route.
+This diagram is a checklist; exact order varies by WPA mode and implementation. If a client reports no Internet, never retroactively blame PMF when **association and key establishment already succeeded**; check DHCP, DNS, VLAN, NAT, firewall, and routing.
 
-### 10.2. Một số triệu chứng thường gặp
+### 10.2. Common symptoms
 
-| Triệu chứng | Khả năng liên quan PMF | Những nguyên nhân khác cần kiểm tra |
+| Symptom | Possible PMF link | Other causes to inspect |
 | --- | --- | --- |
-| Client cũ không vào được sau khi SSID chuyển PMF required | Client/driver không hỗ trợ PMF hoặc cipher không tương thích | WPA/802.1X/cert, firmware, thời điểm thay policy |
-| Chỉ một model điện thoại rớt khi roaming | Bug FT/PMF/firmware hoặc mismatch WLAN profile giữa AP | RF coverage, steering, controller roam state |
-| Log có nhiều deauth frames nhưng PMF client vẫn online | Khung giả mạo không được tin; PMF có thể đang giúp hạn chế tác động | Sensor trùng lặp, traffic hợp lệ, noise RF |
-| Client hỗ trợ PMF nhưng không thấy negotiated | AP để optional/disabled, khác SSID/BSSID, transition mode | Khả năng driver, policy security mode, session log |
-| Connection reset sau khi AP reboot | PMF không bảo vệ khỏi AP mất nguồn/reset state | HA, hardware, firmware, RF và mạng backhaul |
-| Client liên kết được nhưng không có IP | Không phải triệu chứng đặc trưng của PMF | DHCP relay/snooping, VLAN, IP pool, NAC, firewall |
-| Client báo “unsafe network” | Có thể liên quan chính sách bảo mật hoặc PMF | Certificate, security mode mismatch, SSID giả, user configuration |
+| Old client cannot join after SSID switches to PMF required | Client/driver lacks PMF or compatible cipher | WPA/802.1X/cert, firmware, policy change time |
+| Only one phone model drops while roaming | FT/PMF/firmware bug or mismatched WLAN profile across APs | RF coverage, steering, controller roam state |
+| Logs show many deauth frames yet PMF clients stay online | Forged frames distrusted; PMF helping limit disruption | Duplicate sensors, valid traffic, RF noise |
+| PMF-capable client shows PMF not negotiated | AP set optional/disabled, wrong SSID/BSSID, transition mode | Driver capability, security-mode policy, session logs |
+| Connection resets after AP reboot | PMF does not protect against AP power loss/state reset | HA, hardware, firmware, RF, and backhaul |
+| Client associates yet gets no IP | Not a characteristic PMF symptom | DHCP relay/snooping, VLAN, IP pool, NAC, firewall |
+| Client warns “unsafe network” | Possibly tied to security policy or PMF | Certificates, security-mode mismatch, spoofed SSID, user config |
 
-### 10.3. Hướng xử lý khi thay policy gây gián đoạn
+### 10.3. Handling policy changes that cause outages
 
-1. **Thu evidence trước khi đổi:** SSID, BSSID, AP, client model/OS/driver, security profile, MFPC/MFPR, session logs, timestamp.
-2. **Kiểm tra nhóm chịu ảnh hưởng:** một model, toàn bộ IoT hay nhiều loại client? Có firmware upgrade khả thi không?
-3. **Tái hiện trong lab hoặc SSID pilot:** xác nhận client có thể tham gia với PMF required, đúng cipher và xác thực.
-4. **Đánh giá cách ly ngoại lệ:** nếu buộc phải giữ client cũ, chọn **SSID riêng/VLAN hẹp** có kiểm soát thay vì tắt PMF cho mọi client.
-5. **Theo dõi sau thay đổi:** association success, auth time, roam latency, disconnect count, helpdesk tickets và security posture.
-6. **Rollback có điều kiện:** chỉ áp dụng thay đổi đã đánh giá rủi ro, có chủ sở hữu và thời hạn; không biến ngoại lệ tạm thành mặc định vĩnh viễn.
+1. **Gather evidence before changing:** SSID, BSSID, AP, client model/OS/driver, security profile, MFPC/MFPR, session logs, timestamps.
+2. **Scope impacted group:** one model, all IoT, or broad clients? Is a firmware upgrade viable?
+3. **Reproduce in lab or pilot SSID:** confirm clients join under PMF required with the right cipher and auth.
+4. **Evaluate isolating exceptions:** if old gear must remain, pick a **controlled separate SSID/narrow VLAN** instead of disabling PMF for everyone.
+5. **Monitor post-change:** association success, auth time, roam latency, disconnect counts, helpdesk tickets, and security posture.
+6. **Conditional rollback:** apply only risk-reviewed adjustments with an owner and expiry; never turn temporary exceptions into permanent defaults.
 
-## 11. Case study: cảnh báo deauthentication nhưng mạng CORP vẫn ổn định
+## 11. Case study: deauthentication alerts while CORP stays healthy
 
-### 11.1. Bối cảnh
+### 11.1. Context
 
-Một doanh nghiệp quản lý SSID **CORP** dùng phương thức bảo mật phù hợp và đặt **PMF required**. Wireless IDS phát cảnh báo nhiều khung deauthentication có BSSID trông giống AP-CORP-07 trên kênh đang sử dụng. Helpdesk nhận một vài yêu cầu hỗ trợ kết nối nhưng không có bằng chứng rằng toàn bộ tầng Wi-Fi ngừng hoạt động.
+An enterprise runs **CORP** with an appropriate security mode and **PMF required**. Wireless IDS alerts on numerous deauthentication frames bearing a BSSID matching AP-CORP-07 on the active channel. Helpdesk receives a couple of connectivity tickets, yet there is no evidence of a floor-wide Wi-Fi outage.
 
-Mục tiêu điều tra: **khung nào đang xuất hiện**, **thiết bị nào đã thương lượng PMF**, và **có client nào thực sự bị ngắt bởi khung không được xác thực không**.
+Investigation goals: **which frames are appearing**, **which devices negotiated PMF**, and **were any clients actually disconnected by unauthenticated frames**.
 
-### 11.2. Evidence giả định
+### 11.2. Synthetic evidence
 
-| Evidence | Quan sát | Có thể suy ra | Chưa thể kết luận |
+| Evidence | Observation | Reasonable inference | Cannot yet conclude |
 | --- | --- | --- | --- |
-| **E1 – WLAN config** | SSID CORP đặt PMF required; policy revision ghi nhận trong change log | AP được cấu hình yêu cầu PMF | Chưa chứng minh mọi session đã negotiated |
-| **E2 – Session log** | Client A hỗ trợ PMF và liên kết bảo mật đã hoàn tất | Client A có ngữ cảnh PMF hợp lệ | Chưa biết tác động của mọi frame được quan sát |
-| **E3 – RF capture** | Có nhiều khung deauth không có bảo vệ hợp lệ, MAC nguồn trông giống BSSID AP | Khung đáng nghi, cần xem integrity/sequence và thời điểm | MAC trùng AP không chứng minh AP thật gửi |
-| **E4 – Client/AP log** | Client A tiếp tục truyền data và không có deassociation event tương ứng | Chưa thấy khung nghi vấn làm ngắt Client A | Không chứng minh toàn bộ client khác an toàn |
-| **E5 – RF metrics** | Channel utilization tăng nhưng RSSI của A ổn định | Có thể có tác động RF ở mức nào đó | Chưa đủ để kết luận jamming chủ đích |
-| **E6 – Client B log** | Client B thuộc SSID legacy optional, mất kết nối cùng khoảng thời gian | Client B cần kiểm tra posture khác với A | Chưa chứng minh cảnh báo RF là nguyên nhân duy nhất |
+| **E1 – WLAN config** | SSID CORP set to PMF required; policy revision logged in change history | AP configured to mandate PMF | Does not prove every session negotiated it |
+| **E2 – Session log** | Client A supports PMF and completed secure association | Client A holds valid PMF context | Unknown impact of all observed frames |
+| **E3 – RF capture** | Multiple deauth frames lacking valid protection; source MAC looks like AP BSSID | Suspicious frames; check integrity/sequence and timing | Matching AP MAC does not prove real AP sent them |
+| **E4 – Client/AP log** | Client A keeps sending data with no matching disassociation event | No sign suspect frames dropped Client A | Does not prove all other clients are safe |
+| **E5 – RF metrics** | Channel utilization rises while A's RSSI stays steady | Some level of RF load/impact exists | Insufficient to prove intentional jamming |
+| **E6 – Client B log** | Client B on an optional legacy SSID disconnected during same window | Client B needs investigation; different posture than A | Does not prove the RF alert was the sole cause |
 
-**Nhận định có giới hạn:** evidence hỗ trợ việc client A đã dùng PMF và không bị ngắt bởi các khung nghi vấn trong khoảng quan sát. Client B không có điều kiện bảo vệ tương đương nên cần điều tra riêng. Không thể kết luận “đã chặn toàn bộ tấn công” hoặc “đã xảy ra xâm nhập ứng dụng” từ một báo cáo này.
+**Bounded assessment:** evidence supports that Client A used PMF and stayed connected despite suspect frames in the observed window. Client B lacked equivalent protection and requires separate investigation. Never claim “all attacks blocked” or “application breach occurred” from this single report.
 
-### 11.3. Quy trình điều tra
+### 11.3. Investigation workflow
 
-1. **Định danh đúng session:** map SSID, BSSID, AP radio, MAC client, channel, thời gian và status PMF negotiation.
-2. **Ghép khung và kết quả:** quan sát deauth/disassoc/action frames, Protected flag/cryptographic context và event session tại AP/client.
-3. **Kiểm tra RF:** sử dụng metric channel utilization, interference, roaming, AP resets và frame loss để loại trừ nguyên nhân phi tấn công.
-4. **Xem các WLAN khác:** SSID optional/legacy có client không PMF? Có sự cố chung DHCP/RADIUS/roaming không?
-5. **Phân loại event:** suspicious management traffic, verified disconnect, confirmed misconfiguration hoặc inconclusive; ghi độ tin cậy.
-6. **Ứng phó theo policy:** giữ PMF required cho CORP nếu kiểm thử xác nhận tương thích, xử lý legacy/rogue AP hoặc nhiễu trong phạm vi phù hợp, bổ sung monitoring.
-7. **Bảo quản chứng cứ:** lưu log và capture có kiểm soát, che thông tin thiết bị/người dùng, ghi phương pháp thu thập và giới hạn sensor.
+1. **Identify the exact session:** map SSID, BSSID, AP radio, client MAC, channel, timestamp, and PMF negotiation status.
+2. **Correlate frames and outcomes:** inspect deauth/disassoc/action frames, Protected flag/cryptographic context, and AP/client session events.
+3. **Check RF:** examine channel utilization, interference, roaming, AP resets, and frame loss to rule out non-attack causes.
+4. **Check neighboring WLANs:** do optional/legacy SSIDs have non-PMF clients? Are there shared DHCP/RADIUS/roaming glitches?
+5. **Classify event:** suspicious management traffic, verified disconnect, confirmed misconfiguration, or inconclusive; record confidence.
+6. **Respond per policy:** keep PMF required on CORP if tests confirm compatibility, address legacy/rogue APs or interference appropriately, and enhance monitoring.
+7. **Preserve evidence:** archive logs and captures securely, redact device/user identifiers, and document collection methods plus sensor limits.
 
-### 11.4. Mẫu báo cáo case học tập
+### 11.4. Study case report template
 
 ~~~yaml
 case_id: WLAN-PMF-009
@@ -518,14 +518,14 @@ owner: "Wireless Network Operations / SOC"
 review_trigger: "Repeated events, client outage or WLAN policy change"
 ~~~
 
-Đây là bản mô tả **giả định** để luyện cách trình bày evidence, không phải sự cố thật.
+This is a **hypothetical** write-up to practice evidence presentation, not a real incident.
 
-## 12. Chính sách PMF, change control và rollout
+## 12. PMF policy, change control, and rollout
 
-### 12.1. Mẫu yêu cầu kỹ thuật
+### 12.1. Technical requirements template
 
 ~~~yaml
-# Mẫu policy phục vụ review, không phải cú pháp cấu hình của hãng AP/WLC.
+# Review policy template; not vendor-specific AP/WLC configuration syntax.
 control_id: WLAN-PMF-009
 objective: "Protect robust management frames for corporate clients"
 service: "SECURITY_NETWORK_SECURITY"
@@ -561,130 +561,130 @@ review_trigger:
   - "New WIDS alert or unexpected disconnection trend"
 ~~~
 
-### 12.2. Triển khai theo giai đoạn
+### 12.2. Phased deployment
 
-1. **Inventory:** lập danh sách AP, WLC, SSID, model/driver client, chính sách WPA, hỗ trợ PMF và ứng dụng nhạy cảm với roaming.
-2. **Baseline:** đo association success, roaming time, disconnect rate, RADIUS failures, số client đang không có PMF và vùng RF hay lỗi.
-3. **Pilot:** bật required trên SSID thử nghiệm/nhóm AP và client được quản lý, xác nhận tương thích thực tế.
-4. **Đánh giá legacy:** phân loại thiết bị không nâng cấp được, cô lập và đặt chính sách ngoại lệ có thời hạn.
-5. **Triển khai có kiểm soát:** dùng maintenance window/rollback khi thay đổi ảnh hưởng lớn; đồng bộ profile giữa AP/controller.
-6. **Kiểm chứng:** đo negotiated PMF theo client, success/failure, roaming, kết quả bảo vệ khung và ứng dụng sau association.
-7. **Vận hành liên tục:** phát hiện AP rogue/SSID impersonation, giám sát disconnect bất thường, định kỳ rà soát chính sách optional và firmware.
+1. **Inventory:** catalog APs, WLCs, SSIDs, client models/drivers, WPA policies, PMF support, and roam-sensitive apps.
+2. **Baseline:** measure association success, roam time, disconnect rate, RADIUS failures, clients lacking PMF, and noisy RF zones.
+3. **Pilot:** enable required on a test SSID/AP group and managed clients; confirm real compatibility.
+4. **Assess legacy:** classify un-upgradeable gear, isolate it, and set time-bound exception policies.
+5. **Controlled rollout:** use maintenance windows/rollbacks for broad changes; sync profiles across APs/controllers.
+6. **Verify:** measure per-client negotiated PMF, pass/fail rates, roaming, frame protection outcomes, and post-association apps.
+7. **Continuous operations:** detect rogue APs/SSID impersonation, watch unusual disconnects, and regularly review optional policies and firmware.
 
-**Không dùng “SSID vẫn phát beacon” hoặc “client thấy Wi-Fi” làm tiêu chí PMF thành công.** Bằng chứng cần ở **association/session bảo mật và kết quả thực tế**.
+**Never use “SSID still beacons” or “client sees Wi-Fi” as PMF success criteria.** Evidence must come from **secure association/session state and real outcomes**.
 
-## 13. Bộ kiểm thử PMF có kiểm soát
+## 13. Controlled PMF test suite
 
-Các kiểm thử sau áp dụng cho **lab cô lập, staging WLAN hoặc mạng có ủy quyền rõ**. Không tự ý phát frame giả mạo hoặc gây nhiễu ảnh hưởng người dùng ngoài phạm vi. Có thể xác minh một số test bằng capture/log có sẵn, simulator và chế độ kiểm thử của vendor mà không cần phát traffic nguy hiểm.
+Tests below apply to **isolated labs, staging WLANs, or explicitly authorized networks**. Never transmit forged frames or interference affecting out-of-scope users. Several tests can rely on archived authorized captures/logs, simulators, and vendor test modes without sending risky traffic.
 
-| Test | Điều kiện | Kỳ vọng | Evidence |
+| Test | Condition | Expected outcome | Evidence |
 | --- | --- | --- | --- |
-| **P1 – client tương thích** | SSID PMF required, client hỗ trợ PMF và security profile | Association/key establishment thành công, session có PMF | AP/WLC log, RSN IE, client status |
-| **N1 – client không hỗ trợ** | Client thử nghiệm không có PMF kết nối SSID required | Association không được chấp nhận vì không đáp ứng yêu cầu | Status/reason code, AP log; không nhầm với lỗi password |
-| **P2 – protected management hợp lệ** | AP thực hiện thao tác quản lý hợp lệ trong môi trường lab | Client/AP xử lý theo kết nối PMF và log đúng | Session log/capture có phạm vi, reason code |
-| **N2 – unprotected robust frame** | Phân tích **offline trace/fixture** khung không có bảo vệ hợp lệ tới liên kết PMF | Engine/behavior theo tiêu chuẩn không coi khung này là lệnh ngắt tin cậy | Parser/test harness, event và session state |
-| **P3 – roaming** | Client PMF đi giữa hai AP có cấu hình đúng | Roaming hoạt động, session mới dùng posture mong muốn | WLC roaming logs, auth time, connectivity |
-| **P4 – WPA3-only** | Thiết bị tương thích kết nối profile WPA3-only | Xác thực và PMF phù hợp với profile | Connection details, AP security logs |
-| **N3 – legacy isolation** | Client thiếu PMF thử vào CORP, sau đó dùng mạng legacy đã phê duyệt | CORP bảo vệ vẫn required; legacy bị giới hạn quyền | WLAN logs, VLAN/role, firewall tests |
-| **O1 – giám sát** | Có khung deauth đáng ngờ trong PCAP đã được cấp quyền | SOC phân biệt alert với disconnect thành công và nêu giới hạn | RF log, client log, case ID |
-| **P5 – nghiệp vụ** | Kết nối thành công, truy cập DNS/API/VPN hợp lệ | Không bị lỗi DHCP/DNS/firewall sau thay PMF policy | App synthetic test, DHCP/DNS/flow logs |
-| **R1 – rollback** | Pilot phát hiện thiết bị cần hỗ trợ đặc biệt | Có khả năng phục hồi theo quy trình, không mở rộng ngoại lệ vô thời hạn | Ticket, policy revision, retest |
+| **P1 – compatible client** | PMF-required SSID, PMF-capable client and security profile | Association/key setup succeeds; session has PMF | AP/WLC log, RSN IE, client status |
+| **N1 – unsupported client** | Test client lacking PMF joins required SSID | Association rejected for failing requirement | Status/reason code, AP log; do not mistake for password error |
+| **P2 – valid protected management** | AP executes legitimate management action in lab | Client/AP handles per PMF link and logs accurately | Scoped session log/capture, reason code |
+| **N2 – unprotected robust frame** | Analyze **offline trace/fixture** of unprotected frame targeting PMF link | Compliant engine/behavior rejects frame as valid disconnect | Parser/test harness, events, and session state |
+| **P3 – roaming** | PMF client moves between two properly configured APs | Roaming works; new session keeps desired posture | WLC roaming logs, auth time, connectivity |
+| **P4 – WPA3-only** | Compatible device joins WPA3-only profile | Auth and PMF match profile | Connection details, AP security logs |
+| **N3 – legacy isolation** | Non-PMF client tries CORP, then joins approved legacy network | CORP stays required; legacy gets restricted privileges | WLAN logs, VLAN/role, firewall tests |
+| **O1 – monitoring** | Suspicious deauth frames in authorized PCAP | SOC separates alert from successful disconnects and states limits | RF log, client log, case ID |
+| **P5 – business apps** | Connection succeeds, accesses valid DNS/API/VPN | No DHCP/DNS/firewall breakage after PMF policy change | App synthetic test, DHCP/DNS/flow logs |
+| **R1 – rollback** | Pilot uncovers gear needing special support | Clean rollback per procedure without indefinite global exceptions | Ticket, policy revision, retest |
 
-### 13.1. Acceptance criteria thực tế
+### 13.1. Realistic acceptance criteria
 
-Không nên chỉ đặt một ngưỡng “0 disconnect” vì roaming, reboot và nhiễu sóng hợp lệ vẫn xảy ra. Một bộ tiêu chí có thể là:
+Never set a naive “0 disconnects” threshold because legitimate roaming, reboots, and RF glitches still occur. A sound criteria set:
 
-- **Tất cả client quản lý trong phạm vi CORP đều có PMF negotiated** khi policy bắt buộc, được kiểm tra từ session state.
-- Client không đáp ứng required **bị từ chối có lý do rõ ràng**, không lén tham gia ở mode yếu hơn trên cùng policy.
-- Tỷ lệ **association thành công, roaming latency, application availability** không suy giảm vượt giới hạn được đội vận hành chấp nhận.
-- Alert management frames có **SSID/BSSID/channel/timestamp**, log AP/client tương ứng, không coi một cảnh báo là một cuộc tấn công thành công.
-- Các ngoại lệ legacy được ghi **owner, phạm vi, controls bù và ngày rà soát**.
+- **All managed clients in CORP scope show PMF negotiated** when policy mandates it, verified from session state.
+- Clients failing required **are rejected with clear reasons**, never sneaking in under a weaker mode on the same policy.
+- **Association success, roaming latency, and application availability** stay within operations-approved thresholds.
+- Management-frame alerts capture **SSID/BSSID/channel/timestamp** plus matching AP/client logs, without treating one alert as a confirmed successful attack.
+- Legacy exceptions document **owner, scope, compensating controls, and review date**.
 
-Nếu AP/WLC không hiển thị cờ negotiated PMF rõ ràng, cần tìm **phương pháp xác minh tương đương do vendor hỗ trợ**, chẳng hạn session diagnostics hoặc trace RSN; không suy ra “đã bảo vệ” chỉ từ trạng thái checkbox ở giao diện cấu hình.
+If an AP/WLC hides negotiated PMF flags, find an **equivalent vendor-supported verification method** such as session diagnostics or RSN traces—never infer “protected” solely from a UI configuration checkbox.
 
-## 14. Các sai lầm thường gặp
+## 14. Common mistakes
 
-1. **“PMF mã hóa tất cả management frames.”** PMF cơ bản bảo vệ **robust management frames**, không phải mọi beacon, probe hay exchange ban đầu.
-2. **“Có WPA2-AES tức chắc chắn đã có PMF.”** Bảo mật data frames và PMF negotiation là các thuộc tính khác nhau.
-3. **“Bật PMF capable có nghĩa mọi client đều được bảo vệ.”** Optional cho phép client không PMF nếu profile cho phép; phải kiểm tra từng session.
-4. **“Mạng WPA3/WPA2 transition bảo đảm mọi máy dùng WPA3.”** Một client có thể dùng WPA2 theo điều kiện transition; cần xem security mode thực tế.
-5. **“PMF chống được mọi kiểu deauth DoS và RF jamming.”** PMF giảm giả mạo một số robust frames nhưng không khắc phục mất sóng/thiết bị lỗi.
-6. **“PMF phát hiện mọi rogue AP/evil twin.”** Xác thực mạng, xác minh EAP server, profile SSID và WIDS/WIPS vẫn cần thiết.
-7. **“MAC nguồn giống BSSID là bằng chứng AP thật gửi deauth.”** MAC address trong frame có thể bị giả mạo; phải xét bảo vệ mật mã và ngữ cảnh.
-8. **“Nếu AP hỗ trợ PMF thì client chắc chắn hỗ trợ.”** Khả năng phụ thuộc model, OS, driver, firmware và profile.
-9. **“Client không nối SSID required là đang bị tấn công.”** Có thể đơn giản là PMF/cipher không tương thích.
-10. **“Capture Ethernet đủ xem deauth frame.”** Cần điểm quan sát 802.11 phù hợp, thường là monitor mode hoặc RF sensor.
-11. **“BSSID hiện cùng SSID nghĩa cùng mức bảo mật.”** WLAN profile/firmware của các AP có thể khác; cần kiểm tra theo BSSID và session.
-12. **“Tắt PMF sẽ sửa tất cả lỗi roaming.”** Nhiều lỗi đến từ RF, 802.1X, FT, DHCP hoặc controller; thay bảo mật có thể tạo rủi ro lớn hơn.
-13. **“BIP bảo đảm tính bí mật của mọi khung broadcast management.”** BIP tập trung vào integrity/authenticity/replay cho khung nhóm phù hợp; không mặc định mã hóa nội dung.
-14. **“Client có EAP authentication thành công là đã chống evil twin đầy đủ.”** Cần xác minh chứng chỉ EAP server và chính sách trust; PMF riêng không giải quyết bước nhận diện mạng giả.
-15. **“Không có deauth frame thì không thể rớt Wi-Fi.”** AP reboot, RF interference, timeout hoặc lỗi phần mềm vẫn làm liên kết mất.
-16. **“SSID guest bật PMF thì có thể bỏ client isolation.”** PMF không thay thế phân đoạn và quyền truy cập phía sau AP.
+1. **“PMF encrypts all management frames.”** Baseline PMF protects **robust management frames**, not all beacons, probes, or initial exchanges.
+2. **“WPA2-AES guarantees PMF is active.”** Data-frame encryption and PMF negotiation are independent attributes.
+3. **“Enabling PMF capable protects every client.”** Optional admits non-PMF clients if the profile allows; check each session.
+4. **“WPA3/WPA2 transition ensures every machine uses WPA3.”** Clients may fall back to WPA2 under transition conditions; check actual security mode.
+5. **“PMF prevents all deauth DoS and RF jamming.”** PMF curbs spoofing of certain robust frames, yet cannot fix RF interference or hardware bugs.
+6. **“PMF detects every rogue AP/evil twin.”** Network authentication, EAP server validation, SSID profiles, and WIDS/WIPS remain vital.
+7. **“Source MAC matching BSSID proves the real AP sent the deauth.”** Frame MACs can be spoofed; inspect cryptographic protection and context.
+8. **“If the AP supports PMF, clients surely support it.”** Capability depends on model, OS, driver, firmware, and profile.
+9. **“A client failing to join a required SSID is under attack.”** It could simply be PMF/cipher incompatibility.
+10. **“Ethernet captures are enough to inspect deauth frames.”** You need an 802.11 vantage point, typically monitor mode or an RF sensor.
+11. **“BSSIDs showing the same SSID share the same security level.”** AP WLAN profiles/firmware can differ; verify by BSSID and session.
+12. **“Turning off PMF fixes all roaming bugs.”** Many issues stem from RF, 802.1X, FT, DHCP, or controllers; weakening security introduces bigger risks.
+13. **“BIP keeps all broadcast management payloads confidential.”** BIP focuses on integrity/authenticity/replay for eligible group frames, not encrypting content by default.
+14. **“EAP auth success means full evil twin immunity.”** You must verify the EAP server certificate and trust policy; PMF alone does not authenticate spoofed networks.
+15. **“Without deauth frames, Wi-Fi cannot drop.”** AP reboots, RF interference, timeouts, and software bugs still break links.
+16. **“Guest SSID with PMF can skip client isolation.”** PMF does not replace segmentation and access controls behind the AP.
 
-## 15. Bài tập vận dụng và gợi ý
+## 15. Applied exercises and hints
 
-### Bài 1 — Chọn PMF mode
+### Exercise 1 — Choosing PMF mode
 
-Mạng CORP có 98% client hỗ trợ PMF, còn 2% là thiết bị scanner đời cũ. Đội vận hành đề xuất chuyển **toàn bộ CORP sang PMF optional** để scanner vẫn hoạt động. Phương án nào giúp giữ posture tốt hơn?
+A CORP network has 98% PMF-capable clients and 2% legacy barcode scanners. Operations proposes switching **all of CORP to PMF optional** so the scanners stay online. Which approach preserves a stronger posture?
 
-**Gợi ý:** xác minh scanner không thể nâng firmware; cân nhắc **SSID/VLAN riêng với quyền tối thiểu và kế hoạch thay thiết bị**, giữ PMF required trên CORP cho client tương thích. Nếu phải sử dụng ngoại lệ, ghi owner, thời hạn và test, không chấp nhận optional vĩnh viễn mà không đánh giá rủi ro.
+**Hint:** verify the scanners cannot update firmware; consider a **separate SSID/VLAN with least privilege and a hardware replacement plan**, keeping PMF required on CORP for compatible clients. If an exception must be made, document owner, expiry, and tests rather than accepting permanent optional mode unassessed.
 
-### Bài 2 — Đọc khả năng RSN
+### Exercise 2 — Reading RSN capabilities
 
-Một AP quảng bá **MFPC=1, MFPR=1**. Client A có **MFPC=1** và client B không hỗ trợ PMF. Với các điều kiện xác thực/cipher khác tương thích, kết quả association dự kiến ra sao?
+An AP advertises **MFPC=1, MFPR=1**. Client A has **MFPC=1** and Client B lacks PMF support. Assuming other auth/cipher conditions align, what are the expected association outcomes?
 
-**Gợi ý:** AP có khả năng và yêu cầu PMF; A có thể đáp ứng yêu cầu, B không thể tham gia thành công vào policy required. Kết quả thực tế vẫn cần xem log và xác thực phù hợp.
+**Hint:** the AP is PMF-capable and requires it; A satisfies the requirement, whereas B cannot successfully join the required policy. Actual results still depend on inspecting logs and full authentication.
 
-### Bài 3 — Alert deauthentication chưa gây mất kết nối
+### Exercise 3 — Deauthentication alerts without connection loss
 
-Wireless IDS nhận nhiều khung deauth không có bảo vệ hợp lệ trong khi WLC xác nhận Client A **đã có PMF** và client tiếp tục gửi dữ liệu. Có thể báo “đã có khai thác thành công” không?
+Wireless IDS receives many unprotected deauth frames while the WLC confirms Client A **negotiated PMF** and continues passing data. Should SOC report “confirmed successful exploitation”?
 
-**Gợi ý:** không. Có dấu hiệu traffic quản lý đáng nghi; trong khoảng dữ liệu quan sát, chưa thấy Client A bị ngắt vì khung này. Nên đối chiếu capture, BSSID, thời gian, RF, session log và phạm vi các client không PMF trước khi kết luận.
+**Hint:** no. Suspicious management traffic exists; within the observed data, Client A did not drop due to these frames. Correlate captures, BSSID, timestamps, RF, session logs, and impact on non-PMF clients before concluding.
 
-### Bài 4 — Laptop mất mạng sau cập nhật controller
+### Exercise 4 — Laptops lose Wi-Fi after controller update
 
-Sau khi bật required, một số laptop không vào được SSID, còn các máy mới vẫn kết nối. Hãy đề xuất tối thiểu năm thông tin cần thu thập trước khi rollback.
+After enabling required, some laptops fail to join the SSID while newer machines connect fine. List at least five pieces of data to gather before rolling back.
 
-**Gợi ý:** model/driver/OS, SSID/BSSID/AP, WPA cipher và RSN MFPC/MFPR, association/status reason, WLC policy revision, 802.1X/SAE logs, kết quả trên AP khác, ảnh hưởng roaming và phiên firmware. Xác minh lỗi do PMF thay vì DHCP/DNS khi association đã thành công.
+**Hint:** model/driver/OS, SSID/BSSID/AP, WPA cipher and RSN MFPC/MFPR, association/status reasons, WLC policy revision, 802.1X/SAE logs, behavior on other APs, roaming effects, and firmware versions. Confirm the failure is PMF rather than DHCP/DNS if association actually succeeded.
 
-### Bài 5 — PMF và evil twin
+### Exercise 5 — PMF and evil twins
 
-Một kẻ xấu quảng bá SSID giống CORP. Thiết bị có hỗ trợ PMF đã an toàn tuyệt đối trước AP giả chưa?
+An adversary broadcasts an SSID identical to CORP. Are PMF-capable devices completely safe from the fake AP?
 
-**Gợi ý:** chưa. PMF không xác thực beacon ban đầu hay toàn bộ danh tính AP. Cần phương thức WPA phù hợp, xác minh chứng chỉ EAP/RADIUS trên client Enterprise, cấu hình mạng được quản lý và giám sát rogue AP; tránh profile chuyển xuống phương thức yếu ngoài ý muốn.
+**Hint:** no. PMF does not authenticate initial beacons or full AP identity. You still need proper WPA modes, EAP/RADIUS certificate validation on Enterprise clients, managed profiles, and rogue AP monitoring to prevent downgrades onto weaker modes.
 
-### Bài 6 — Lập ma trận threat → control → evidence
+### Exercise 6 — Mapping threat → control → evidence
 
-Cho mạng gồm **CORP, GUEST, IoT** và một số AP thuộc hai controller, hãy xác định:
+For a network with **CORP, GUEST, IoT** across APs on two controllers, determine:
 
-- SSID nào có thể đặt **PMF required** ngay, SSID nào cần đánh giá legacy?
-- Rủi ro nào PMF giải quyết, rủi ro nào cần **802.1X/NAC, VLAN, firewall, DNS protection, WIDS/WIPS**?
-- Những nguồn log và capture nào chứng minh **PMF negotiated** và khung nghi vấn **có/không** làm ngắt session?
-- Làm thế nào kiểm thử **roaming** mà không phát management frames trái phép vào mạng sản xuất?
-- Khi một client không tương thích, phương án ngoại lệ nào có chủ sở hữu, phạm vi và thời hạn rõ ràng?
+- Which SSIDs can enforce **PMF required** immediately, and which need legacy evaluation?
+- Which risks does PMF solve, and which require **802.1X/NAC, VLANs, firewalls, DNS protection, WIDS/WIPS**?
+- Which logs and captures prove **PMF negotiated** and whether suspect frames **did/did not** break sessions?
+- How can **roaming** be tested without injecting unauthorized management frames into production?
+- When a client is incompatible, what exception process establishes clear owner, scope, and expiry?
 
-**Gợi ý:** dùng bảng so sánh thiết bị/SSID, cấu hình RSN và session log, rồi kiểm thử trên staging WLAN. Đánh giá cả **mức bảo vệ và khả dụng ứng dụng** sau khi đổi policy.
+**Hint:** compare device/SSID inventories, RSN configs, and session logs, then test on a staging WLAN. Evaluate both **protection level and application usability** after policy edits.
 
-## 16. Checklist nhanh dành cho kiến trúc sư và người vận hành WLAN
+## 16. Quick checklist for WLAN architects and operators
 
-| Câu hỏi cần trả lời | Bằng chứng mong đợi |
+| Question to answer | Expected evidence |
 | --- | --- |
-| Có kiểm kê khả năng PMF của AP và client chưa? | Inventory model, OS/driver/firmware và kết quả pilot |
-| Chính sách PMF ở mỗi SSID là disabled, optional hay required? | Running WLAN profile/revision |
-| AP quảng bá đúng RSN MFPC/MFPR chưa? | RSN IE từ trace/diagnostic được cấp quyền |
-| Client có thật sự thương lượng PMF không? | AP/WLC per-client session security state |
-| WPA2/WPA3 transition có làm yếu policy không? | Security mode và PMF negotiated theo client |
-| Có legacy exception không và đã cô lập đủ chưa? | SSID/VLAN/role, firewall rules, owner và hạn rà soát |
-| Sự kiện deauth/disassoc có đáng tin không? | Protected status, session context, AP/client logs và timeline |
-| Có theo dõi lỗi roaming/802.1X/RF độc lập không? | RADIUS logs, roam timers, RSSI/SNR/channel metrics |
-| Có bảo vệ chống evil twin ngoài PMF không? | Certificate policy, managed profiles, WIDS/WIPS rogue AP monitoring |
-| Đổi policy có ảnh hưởng DHCP/DNS/API không? | Connectivity tests và flow/DNS logs sau association |
-| Có rollback mà không tắt bảo mật toàn hệ thống không? | Change plan, pilot scope, SSID riêng cho ngoại lệ |
+| Have AP and client PMF capabilities been inventoried? | Model, OS/driver/firmware inventory and pilot results |
+| Is each SSID's PMF policy disabled, optional, or required? | Active WLAN profile/revision |
+| Does the AP advertise accurate RSN MFPC/MFPR? | RSN IE from authorized trace/diagnostic |
+| Do clients actually negotiate PMF? | AP/WLC per-client session security state |
+| Does WPA2/WPA3 transition weaken policy? | Per-client negotiated security mode and PMF |
+| Are legacy exceptions present and tightly isolated? | SSID/VLAN/role, firewall rules, owner, and review date |
+| Are deauth/disassoc events trustworthy? | Protected status, session context, AP/client logs, and timeline |
+| Are roaming/802.1X/RF issues tracked independently? | RADIUS logs, roam timers, RSSI/SNR/channel metrics |
+| Is there evil twin defense beyond PMF? | Certificate policy, managed profiles, WIDS/WIPS rogue monitoring |
+| Did policy changes break DHCP/DNS/APIs? | Post-association connectivity tests and flow/DNS logs |
+| Is there a rollback plan that avoids disabling global security? | Change plan, pilot scope, separate exception SSID |
 
-## 17. Tổng kết
+## 17. Summary
 
-**Management Frame Protection (PMF)** là lớp bảo vệ quan trọng cho **robust management frames** của 802.11, đặc biệt khi kẻ xấu cố giả mạo **deauthentication hoặc disassociation** nhằm làm gián đoạn phiên Wi-Fi đã có bảo vệ. PMF sử dụng cơ chế bảo vệ mật mã phù hợp với khóa phiên, hỗ trợ **kiểm tra tính toàn vẹn và chống phát lại**, cùng những thành phần như **BIP/IGTK và SA Query** trong các tình huống được chuẩn quy định.
+**Management Frame Protection (PMF)** is a vital shield for 802.11 **robust management frames**, especially when adversaries forge **deauthentication or disassociation** frames to disrupt protected Wi-Fi sessions. PMF applies session-aligned cryptographic protection supporting **integrity and anti-replay verification**, using components like **BIP/IGTK and SA Query** under standardized conditions.
 
-Trong triển khai, phải phân biệt **AP có khả năng PMF**, **SSID yêu cầu PMF** và **một client thực sự đã thương lượng PMF**. WPA3 và mạng doanh nghiệp hiện đại giúp nâng posture, nhưng **optional/transition mode**, thiết bị IoT cũ, roaming và sự khác nhau giữa AP/controller có thể tạo khoảng trống. PMF cũng không thay thế chống nhiễu RF, xác thực chống evil twin, DHCP/DNS protection, phân đoạn và firewall.
+In deployment, distinguish **PMF-capable APs**, **PMF-required SSIDs**, and **clients that actually negotiated PMF**. WPA3 and modern enterprise WLANs raise the baseline, yet **optional/transition modes**, legacy IoT, roaming, and AP/controller discrepancies can create gaps. Nor does PMF replace RF interference mitigation, evil-twin authentication, DHCP/DNS safeguards, segmentation, or firewalls.
 
-Một kiến trúc **SECURITY_NETWORK_SECURITY** an toàn cần đặt PMF đúng ở **ranh giới vô tuyến**, kết hợp **NAC/802.1X, WPA3 hoặc WPA2-Enterprise phù hợp, chứng chỉ EAP được xác minh, segmentation, WIDS/WIPS, VPN/ZTNA khi cần và giám sát end-to-end**. Chỉ nên kết luận control hoạt động tốt sau khi đã **đọc kết quả thương lượng theo client, kiểm tra các robust frames phù hợp, đối chiếu RF/session evidence và chứng minh lưu lượng nghiệp vụ hợp lệ vẫn hoạt động**.
+A secure **SECURITY_NETWORK_SECURITY** design positions PMF squarely at the **wireless edge**, paired with **NAC/802.1X, appropriate WPA3 or WPA2-Enterprise, verified EAP certificates, segmentation, WIDS/WIPS, VPN/ZTNA where needed, and end-to-end monitoring**. Declare the control effective only after **reading per-client negotiation outcomes, validating eligible robust frames, correlating RF/session evidence, and confirming legitimate business traffic continues flowing**.

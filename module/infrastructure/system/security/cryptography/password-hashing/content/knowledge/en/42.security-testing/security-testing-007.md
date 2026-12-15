@@ -1,167 +1,167 @@
-# Test dependency vulnerability: kiểm thử lỗ hổng dependency trong hệ thống password hashing
+# Test dependency vulnerability: testing dependency vulnerabilities in password hashing systems
 
-## 1. Vì sao dependency vulnerability ảnh hưởng đến bảo mật mật khẩu?
+## 1. Why do dependency vulnerabilities affect password security?
 
-Một hệ thống password hashing an toàn phụ thuộc vào nhiều thành phần ngoài đoạn code đăng nhập: thư viện Argon2id/bcrypt/scrypt/PBKDF2, runtime, binding native, thư viện mật mã nền, parser định dạng verifier, package manager, build image và pipeline phát hành. Một lỗi trong bất kỳ thành phần nào có thể làm suy yếu việc tạo hoặc xác minh password verifier, gây lộ dữ liệu, bypass xác thực hoặc làm dịch vụ ngừng hoạt động.
+A secure password hashing system depends on many components outside the login code itself: Argon2id/bcrypt/scrypt/PBKDF2 libraries, runtimes, native bindings, underlying cryptographic libraries, verifier format parsers, package managers, build images, and release pipelines. A flaw in any of these components can weaken password verifier generation or verification, leak data, bypass authentication, or cause service outages.
 
-Bài **“Test dependency vulnerability”** thuộc chương **Kiểm thử bảo mật** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module tập trung vào cách lưu và xác minh mật khẩu an toàn trước nguy cơ **dò đoán ngoại tuyến**, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, thực hành salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+The **"Test dependency vulnerability"** lesson belongs to the **Security Testing** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module focuses on storing and verifying passwords securely against **offline guessing** risks, distinguishing password hashing from standard encryption, comparing **Argon2id, bcrypt, scrypt, and PBKDF2**, practicing salting, tuning computational costs, upgrading hashes, and protecting the login flow.
 
-Ví dụ, ứng dụng có thể gọi API Argon2id đúng cách nhưng package đang cài có lỗi xử lý input đặc biệt. Hoặc package Python cấp cao không có advisory trực tiếp, nhưng binary wheel của nó liên kết một thư viện native bị ảnh hưởng. Một package có vẻ vô hại trong lockfile cũng có thể kéo theo dependency bắc cầu đã lỗi thời.
+For example, an application may call the Argon2id API properly, yet the installed package has a bug handling edge-case inputs. Or a high-level Python package has no direct advisory, yet its binary wheel links an affected native library. Even a seemingly harmless package in a lockfile can pull in an outdated transitive dependency.
 
-> **Nguyên tắc:** Kiểm thử dependency phải xác định chính xác những gì được build và deploy, đối chiếu từng thành phần với advisory đáng tin cậy, đánh giá khả năng khai thác trong cách ứng dụng thực sự sử dụng nó, cập nhật có kiểm soát và xác minh lại hành vi xác thực. Một báo cáo “không có CVE” không tự chứng minh hệ thống an toàn.
+> **Principle:** Dependency testing must identify exactly what is built and deployed, check every component against trusted advisories, assess exploitability based on how the application actually uses it, update dependencies in a controlled manner, and re-verify authentication behavior. A "zero CVEs found" report does not by itself prove the system is secure.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Kiểm kê dependency trực tiếp, bắc cầu, native library, runtime và base image của password/auth stack.
-2. Đọc lockfile, SBOM và advisory để xác định package/version thực tế.
-3. Dùng SCA scanner và vulnerability database để phát hiện package có lỗ hổng đã công bố.
-4. Phân biệt affected version, fixed version, vulnerable code path và khả năng khai thác.
-5. Ưu tiên xử lý theo mức độ nghiêm trọng, mức độ phơi nhiễm, khả năng reachability và tác động đến xác thực.
-6. Phát hiện rủi ro supply chain như typosquatting, dependency confusion, maintainer takeover và artifact bị thay thế.
-7. Kiểm tra chữ ký, provenance, checksum, lockfile integrity và nguồn package.
-8. Nâng cấp dependency an toàn, kiểm tra tương thích verifier cũ và có kế hoạch rollback.
-9. Đặt CI/CD security gate có ngoại lệ minh bạch, thời hạn và owner.
-10. Theo dõi dependency trong runtime, container và production artifact.
+1. Inventory direct dependencies, transitive dependencies, native libraries, runtimes, and base images of a password/auth stack.
+2. Read lockfiles, SBOMs, and advisories to determine exact packages and versions in use.
+3. Use SCA scanners and vulnerability databases to detect packages with published vulnerabilities.
+4. Distinguish affected versions, fixed versions, vulnerable code paths, and exploitability.
+5. Prioritize remediation by severity, exposure, reachability, and impact on authentication.
+6. Spot supply-chain risks such as typosquatting, dependency confusion, maintainer takeovers, and tampered artifacts.
+7. Verify signatures, provenance, checksums, lockfile integrity, and package sources.
+8. Upgrade dependencies safely, test compatibility with legacy verifiers, and maintain rollback plans.
+9. Enforce CI/CD security gates with transparent exceptions, expirations, and owners.
+10. Monitor dependencies across runtimes, containers, and production artifacts.
 
-## 2. Dependency là gì trong hệ thống password hashing?
+## 2. What is a dependency in a password hashing system?
 
-Dependency là package, thư viện, module, binary hoặc dịch vụ mà ứng dụng dựa vào để build hoặc chạy. Cần phân biệt:
+A dependency is any package, library, module, binary, or service an application relies on to build or run. Distinguish among:
 
-| Nhóm | Ví dụ trong hệ thống xác thực | Vì sao cần kiểm kê |
+| Category | Example in an auth system | Why it must be inventoried |
 | --- | --- | --- |
-| **Direct dependency** | Package Argon2id/bcrypt, framework auth, thư viện JWT | Ứng dụng khai báo trực tiếp và thường gọi API |
-| **Transitive dependency** | Package parser, encoding, helper crypto do thư viện KDF kéo theo | Có thể chứa lỗ hổng dù ứng dụng không khai báo trực tiếp |
-| **Native binding/library** | C extension, Rust/C/C++ binding, OpenSSL hoặc thư viện hệ thống | Lỗi memory safety, ABI hoặc crypto implementation có thể ảnh hưởng runtime |
-| **Runtime/platform** | Python/Node/JVM, libc, OS crypto provider | Dependency thực thi code hoặc cung cấp primitive bên dưới |
-| **Build/test dependency** | Compiler, code generator, test runner, plugin | Có thể tác động source/artifact dù không nằm trong production dependency graph |
-| **Container/base image** | OS packages, runtime image, CA bundle | Có thể mang CVE ngoài package manager của ứng dụng |
-| **Build action/tooling** | CI action, plugin, package registry client | Có thể sửa artifact, lấy secret hoặc can thiệp pipeline |
-| **External service** | KMS, secret manager, identity provider | Không phải package, nhưng là dependency vận hành của password verification |
+| **Direct dependency** | Argon2id/bcrypt package, auth framework, JWT library | Declared directly by the app and invoked explicitly |
+| **Transitive dependency** | Parser, encoding, or crypto helper packages pulled in by a KDF library | Can contain vulnerabilities even when undeclared by the app |
+| **Native binding/library** | C extensions, Rust/C/C++ bindings, OpenSSL or system libraries | Memory safety, ABI, or crypto implementation flaws affect runtime |
+| **Runtime/platform** | Python/Node/JVM, libc, OS crypto providers | Executes application code or supplies underlying primitives |
+| **Build/test dependency** | Compilers, code generators, test runners, plugins | Can tamper with source/artifacts even outside the runtime graph |
+| **Container/base image** | OS packages, runtime images, CA bundles | Can introduce CVEs outside the language package manager |
+| **Build action/tooling** | CI actions, plugins, package registry clients | Can alter artifacts, steal secrets, or compromise pipelines |
+| **External service** | KMS, secret managers, identity providers | Not a package, yet an operational dependency of password verification |
 
-### 2.1. Direct dependency không phải toàn bộ dependency tree
+### 2.1. Direct dependencies are not the full dependency tree
 
-Ví dụ ứng dụng khai báo package Argon2 binding. Package đó có thể phụ thuộc vào helper package, native extension và thư viện hệ thống. Nếu chỉ đọc file khai báo trực tiếp, bạn có thể bỏ sót thành phần thực sự bị ảnh hưởng.
+For example, an application declares an Argon2 binding package. That package may pull in helper packages, native extensions, and system libraries. Inspecting only direct manifests misses what actually executes.
 
-Một package có thể:
+A package may be:
 
-- Được import trực tiếp trong source;
-- Chỉ xuất hiện như dependency bắc cầu;
-- Chỉ có trong nhóm dev/test/build;
-- Được cài từ OS package manager thay vì language package manager;
-- Được copy vào container từ stage build;
-- Có trong artifact production nhưng không còn trong lockfile hiện tại.
+- Imported directly in source code;
+- Present strictly as a transitive dependency;
+- Included only in dev/test/build groups;
+- Installed via the OS package manager instead of a language package manager;
+- Copied into the container from a build stage;
+- Present in the production artifact while absent from the current lockfile.
 
-### 2.2. Build dependency và runtime dependency đều có rủi ro
+### 2.2. Both build and runtime dependencies carry risk
 
-Build dependency có thể không xuất hiện trong production image nhưng vẫn có quyền đọc CI secret, source code và signing credentials. Một package build độc hại có thể sửa artifact trước khi ký. Runtime dependency có thể bị khai thác khi ứng dụng xử lý password hoặc request đăng nhập.
+Build dependencies may never ship in the production image, yet still have access to CI secrets, source code, and signing credentials. A malicious build package can tamper with artifacts prior to signing. Runtime dependencies can be exploited while the service processes passwords or login requests.
 
-Vì vậy, SCA cần scan cả **source/build environment** lẫn **artifact thực sự deploy**, với chính sách ưu tiên khác nhau theo khả năng tiếp cận và quyền của từng thành phần.
+Therefore, SCA must scan both **source/build environments** and **the actual deployed artifact**, prioritizing based on each component's reachability and privileges.
 
-## 3. Threat model cho dependency của password hashing
+## 3. Threat model for password hashing dependencies
 
-Dependency vulnerability có thể dẫn tới nhiều tác động khác nhau:
+Dependency vulnerabilities can cause a range of impacts:
 
-| Tác động | Ví dụ | Hệ quả |
+| Impact | Example | Consequence |
 | --- | --- | --- |
-| **Authentication bypass** | Lỗi verify/parser khiến candidate sai được chấp nhận | Chiếm tài khoản |
-| **Verifier disclosure** | Memory disclosure hoặc debug endpoint lộ encoded hash | Dò mật khẩu ngoại tuyến |
-| **Weak cryptographic behavior** | Salt/nonce/randomness bị tạo sai hoặc primitive yếu | Giảm khả năng chống đoán hoặc giả mạo |
-| **Timing side channel** | So sánh không constant-time trong code xử lý secret | Rò rỉ thông tin qua thời gian |
-| **Denial of service** | Parser/KDF nhận cost bất thường hoặc input gây cấp phát lớn | Cạn CPU/RAM, login outage |
-| **Memory corruption** | Native binding có buffer overflow/use-after-free | Crash, code execution hoặc rò dữ liệu |
-| **Supply-chain compromise** | Package release bị chiếm quyền | Chạy code tùy ý trong build/runtime |
-| **Secret exfiltration** | Install script đọc token/KMS credential | Lộ signing key, pepper hoặc production secret |
-| **Integrity failure** | Artifact hoặc dependency bị thay sau scan | Code deploy không còn là code đã kiểm tra |
-| **Availability failure** | Bản cập nhật không tương thích ABI/format | Không verify được password, login gián đoạn |
+| **Authentication bypass** | Verify/parser bug causes wrong candidates to be accepted | Account takeover |
+| **Verifier disclosure** | Memory leak or debug endpoint exposes encoded hashes | Offline password guessing |
+| **Weak cryptographic behavior** | Salt/nonce/randomness broken or weak primitive used | Reduced guessing resistance or forgery |
+| **Timing side channel** | Non-constant-time comparison in secret-handling code | Information leakage via timing |
+| **Denial of service** | Parser/KDF accepts abnormal costs or allocates huge buffers | CPU/RAM exhaustion, login outage |
+| **Memory corruption** | Native binding suffers buffer overflow/use-after-free | Crash, code execution, or data leak |
+| **Supply-chain compromise** | Package maintainer account hijacked to push malicious release | Arbitrary code execution in build/runtime |
+| **Secret exfiltration** | Install script reads tokens/KMS credentials | Exposure of signing keys, peppers, or production secrets |
+| **Integrity failure** | Artifact or dependency swapped after scanning | Deployed code differs from inspected code |
+| **Availability failure** | Update breaks ABI/format compatibility | Passwords fail to verify; logins break |
 
-### 3.1. Xác định trust boundary
+### 3.1. Identifying trust boundaries
 
-Với mỗi dependency, hỏi:
+For every dependency, ask:
 
-- Nó chạy ở build time, test time hay production runtime?
-- Nó có xử lý password candidate, encoded verifier, salt, pepper hoặc token không?
-- Nó có thể đọc environment variable, filesystem, network hay CI secrets không?
-- Nó chạy trong process có quyền đọc credential database hoặc gọi KMS không?
-- Input của nó có thể bị người dùng/attacker kiểm soát không?
-- Nếu package bị compromise, attacker có thể sửa artifact hay lấy signing credentials không?
+- Does it execute at build time, test time, or production runtime?
+- Does it process candidate passwords, encoded verifiers, salts, peppers, or tokens?
+- Can it read environment variables, filesystems, networks, or CI secrets?
+- Does it run inside a process permitted to read credential databases or call KMS?
+- Can its inputs be controlled by users or attackers?
+- If compromised, could an attacker tamper with artifacts or steal signing credentials?
 
-Một parser nhận PHC string từ database có thể xử lý dữ liệu do migration cũ hoặc backup restore đưa vào. Nếu parser không giới hạn cost, attacker có thể gây DoS ngay cả khi password candidate không đúng.
+A parser reading PHC strings from a database may process records created by legacy migrations or backup restores. If the parser fails to bound cost parameters, an attacker might trigger DoS even when submitting wrong candidate passwords.
 
-## 4. Kiểm kê dependency và lockfile
+## 4. Dependency inventory and lockfiles
 
-Trước khi scan, cần biết **đúng package, version, source và dependency graph** của build được đánh giá.
+Before scanning, establish the **exact packages, versions, sources, and dependency graph** of the build under evaluation.
 
-### 4.1. File manifest và lockfile
+### 4.1. Manifests and lockfiles
 
-| Ecosystem | Manifest thường gặp | Lock/resolution file thường gặp |
+| Ecosystem | Common manifest | Common lock / resolution file |
 | --- | --- | --- |
-| Python | `pyproject.toml`, `requirements.in`, `setup.cfg` | `uv.lock`, `poetry.lock`, pinned `requirements.txt`, pip-tools output |
+| Python | `pyproject.toml`, `requirements.in`, `setup.cfg` | `uv.lock`, `poetry.lock`, pinned `requirements.txt`, `pip-tools` output |
 | Node.js | `package.json` | `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock` |
-| Java/JVM | `pom.xml`, Gradle build files | Dependency lock/verification metadata tùy build tool |
+| Java/JVM | `pom.xml`, Gradle build files | Dependency lock/verification metadata per build tool |
 | Go | `go.mod` | `go.sum` |
 | Rust | `Cargo.toml` | `Cargo.lock` |
-| .NET | Project files | `packages.lock.json` hoặc resolved assets |
-| OS/container | Dockerfile/base image | Image digest, OS package inventory, SBOM |
+| .NET | Project files | `packages.lock.json` or resolved assets |
+| OS/container | Dockerfile / base image | Image digest, OS package inventory, SBOM |
 
-Manifest mô tả yêu cầu dependency; lockfile ghi lại phiên bản đã giải quyết. Một range như `>=1.0` không cho biết chính xác bản nào đã được cài trong một build cụ thể.
+A manifest specifies dependency constraints; a lockfile records resolved exact versions. A range like `>=1.0` does not tell you which exact version went into a given build.
 
-### 4.2. Vì sao phải commit lockfile?
+### 4.2. Why commit lockfiles?
 
-Lockfile giúp:
+Lockfiles enable:
 
-- Build tái lập với cùng dependency graph;
-- Review thay đổi version/transitive dependency;
-- Scanner đối chiếu chính xác package/version;
-- Phát hiện package mới bất ngờ xuất hiện;
-- Giảm rủi ro resolver chọn một release khác ở lần build tiếp theo.
+- Reproducible builds with identical dependency graphs;
+- Reviewing exact version and transitive dependency diffs;
+- Scanners matching exact package/version pairs;
+- Catching unexpected newly introduced packages;
+- Preventing resolvers from picking a different release on the next build.
 
-Lockfile không tự chứng minh package an toàn. Attacker có thể thay cả manifest/lockfile hoặc đưa một package độc hại vào dependency graph. Cần review diff, kiểm tra integrity/source và scan artifact.
+A lockfile alone does not prove packages are safe. An attacker can modify both the manifest and lockfile or slip a malicious package into the graph. Review diffs, verify integrity/sources, and scan final artifacts.
 
-### 4.3. Kiểm tra thay đổi lockfile
+### 4.3. Inspecting lockfile diffs
 
-Khi một PR nâng cấp dependency, review:
+When a PR updates dependencies, review:
 
-1. Package trực tiếp nào thay đổi?
-2. Dependency bắc cầu nào được thêm, xóa hoặc đổi version?
-3. Có package cùng tên nhưng đổi registry/source không?
-4. Có script install/build mới không?
-5. Có binary/native wheel khác platform không?
-6. Có thay đổi license, maintainer hoặc repository bất thường không?
-7. Có package bị thay bằng fork hoặc package name gần giống không?
-8. Có thay đổi thuật toán, verifier format, defaults hoặc input semantics không?
+1. Which direct packages changed?
+2. Which transitive dependencies were added, removed, or changed version?
+3. Did any package keep the same name while switching registries or sources?
+4. Were new install/build scripts introduced?
+5. Are there unexpected binary/native wheels for other platforms?
+6. Are there unusual changes in license, maintainer, or repository URL?
+7. Was any package swapped for a fork or lookalike name?
+8. Did algorithms, verifier formats, defaults, or input semantics change?
 
-Không review chỉ một dòng version của package top-level. Một update nhỏ có thể kéo theo hàng chục thay đổi transitive.
+Never review only the top-level version line. A minor bump can pull in dozens of transitive changes.
 
 ## 5. Software Composition Analysis (SCA)
 
-**SCA** là nhóm kỹ thuật kiểm kê dependency và đối chiếu package/version với thông tin lỗ hổng, license hoặc policy. Scanner có thể đọc manifest/lockfile, SBOM, filesystem hoặc container image.
+**SCA** encompasses techniques for inventorying dependencies and matching packages/versions against vulnerability, license, or policy databases. Scanners can inspect manifests/lockfiles, SBOMs, filesystems, or container images.
 
-### 5.1. Các loại kiểm tra
+### 5.1. Types of checks
 
-| Loại kiểm tra | Mục tiêu | Ví dụ phát hiện |
+| Check type | Objective | Example finding |
 | --- | --- | --- |
-| Dependency inventory | Liệt kê package/version/transitive tree | Package bcrypt native binding trong runtime |
-| Vulnerability matching | So version với advisory | Version nằm trong affected range |
-| License policy | Phát hiện license không được phép | Dependency mới có license cần review |
-| Malware/package reputation | Tìm dấu hiệu package độc hại | Typosquatting hoặc release đáng ngờ |
-| SBOM comparison | So inventory giữa build/release | Artifact chứa package ngoài SBOM đã duyệt |
-| Container scan | Scan OS packages và application packages | OpenSSL/libc trong image bị ảnh hưởng |
-| Reachability analysis | Ước lượng code vulnerable có thể được gọi | Hàm parser bị ảnh hưởng được gọi trên login path |
+| Dependency inventory | List packages, versions, and transitive trees | Native bcrypt binding present in runtime |
+| Vulnerability matching | Compare versions against advisories | Installed version falls within affected range |
+| License policy | Detect disallowed licenses | New dependency introduces a restricted license |
+| Malware/package reputation | Spot malicious package indicators | Typosquatting or suspicious release activity |
+| SBOM comparison | Compare inventories across builds/releases | Artifact contains package absent from approved SBOM |
+| Container scanning | Scan OS and application packages | Vulnerable OpenSSL/libc inside image |
+| Reachability analysis | Estimate whether vulnerable code is callable | Affected parser function called on login path |
 
-### 5.2. Ví dụ quét Python
+### 5.2. Python scanning example
 
-Với project Python có lock hoặc requirements đã pin, có thể dùng pip-audit:
+For a Python project with a lockfile or pinned requirements, you can use `pip-audit`:
 
 ```bash
-# Scanner được cài từ tool image/virtualenv có version đã pin.
+# Scanner installed from a pinned tool image or virtualenv.
 pip-audit -r requirements.txt
 ```
 
-Nếu project dùng Poetry/uv hoặc môi trường cài đặt riêng, hãy dùng chế độ và đầu vào được công cụ hỗ trợ cho đúng lockfile/virtual environment. Tránh scan một file requirements khác với file mà CI dùng để build.
+If the project uses Poetry, `uv`, or a custom virtual environment, use the mode and input supported for that exact lockfile or environment. Avoid scanning a different requirements file than the one CI builds from.
 
-### 5.3. Ví dụ quét Node.js
+### 5.3. Node.js scanning example
 
 ```bash
 npm ci
@@ -169,483 +169,483 @@ npm audit
 npm audit --json
 ```
 
-`npm ci` cài theo lockfile và phù hợp cho CI reproducible. `npm audit` đối chiếu dependency tree với advisory nguồn mà npm sử dụng. Không chạy `npm audit fix --force` tự động trong pipeline production mà không review thay đổi major version và compatibility.
+`npm ci` installs strictly from the lockfile for reproducible CI builds. `npm audit` checks the dependency tree against npm's advisory source. Never run `npm audit fix --force` automatically in production pipelines without reviewing major version bumps and compatibility.
 
-### 5.4. Ví dụ quét filesystem/container
+### 5.4. Filesystem and container scanning example
 
 ```bash
 trivy fs --scanners vuln .
 trivy image registry.example.invalid/auth-service:build-tag
 ```
 
-Quét filesystem source và image là hai phạm vi khác nhau. Image scan giúp phát hiện OS package và package đã được đóng vào artifact. Dùng image digest thay tag mutable khi ghi nhận kết quả kiểm tra.
+Scanning source filesystems and container images covers different scopes. Image scanning catches OS packages and dependencies bundled into the final artifact. Record results against immutable image digests rather than mutable tags.
 
-### 5.5. Giới hạn của scanner
+### 5.5. Scanner limitations
 
-Scanner có thể:
+Scanners may:
 
-- Không biết package được cài từ registry nội bộ hay public;
-- Bỏ sót dependency được copy thủ công hoặc native library không có metadata;
-- Báo false positive do version fork/backport;
-- Không biết code vulnerable có được gọi trong ứng dụng không;
-- Không phát hiện lỗi logic mật mã chưa có advisory;
-- Không chứng minh package release là chính hãng;
-- Chỉ có dữ liệu advisory tới thời điểm database được cập nhật.
+- Fail to distinguish internal vs. public registries;
+- Miss vendored/manually copied dependencies or native libraries lacking metadata;
+- Report false positives on vendor forks or backported patches;
+- Not know whether vulnerable code paths are actually called;
+- Miss cryptographic logic flaws that lack published advisories;
+- Not verify package release authenticity;
+- Only know advisories published up to the database update timestamp.
 
-Do đó, SCA là một lớp kiểm thử. Nó cần kết hợp review, SBOM, provenance, kiểm tra code path và kiểm thử hành vi.
+Therefore, SCA is only one testing layer. Pair it with code review, SBOMs, provenance checks, code-path analysis, and behavioral testing.
 
-## 6. SBOM: biết chính xác artifact gồm những gì
+## 6. SBOM: knowing exactly what an artifact contains
 
-**Software Bill of Materials (SBOM)** là danh sách có cấu trúc các thành phần phần mềm trong một ứng dụng hoặc artifact. Các định dạng phổ biến gồm SPDX và CycloneDX.
+A **Software Bill of Materials (SBOM)** is a structured inventory of software components in an application or artifact. Common formats include SPDX and CycloneDX.
 
-SBOM hữu ích khi:
+SBOMs help when:
 
-- Có CVE mới và cần tìm release/image nào chứa package bị ảnh hưởng;
-- Package bắc cầu đổi tên hoặc được vendor backport;
-- Có nhiều service dùng chung một thư viện crypto;
-- Cần chứng minh artifact đã scan có cùng nội dung với artifact deploy;
-- Cần inventory OS package, native component và dependency không có trong manifest ứng dụng.
+- A new CVE drops and you must find every release/image containing the affected package;
+- Transitive packages are renamed or vendor-backported;
+- Multiple services share a cryptographic library;
+- You need proof that the scanned artifact matches the deployed artifact;
+- You need an inventory of OS packages, native components, and dependencies absent from app manifests.
 
-### 6.1. SBOM phải gắn với artifact
+### 6.1. Bind SBOMs to exact artifacts
 
-Không chỉ tạo một SBOM chung cho repository. Nên tạo SBOM cho **build artifact/container image cụ thể**, lưu:
+Do not generate only one generic SBOM for a repository. Generate an SBOM per **specific build artifact or container image**, recording:
 
 - Artifact digest;
-- Build ID và source commit;
-- Thời điểm tạo;
-- Tool và version tạo SBOM;
-- Package name/version/ecosystem;
-- Dependency relationship nếu có;
-- Package URL (PURL) hoặc định danh tương đương;
-- License và supplier metadata khi có;
-- Signature/attestation liên kết SBOM với artifact.
+- Build ID and source commit;
+- Generation timestamp;
+- SBOM generator tool and version;
+- Package name, version, and ecosystem;
+- Dependency relationships where available;
+- Package URL (PURL) or equivalent identifier;
+- License and supplier metadata where available;
+- Signature/attestation binding the SBOM to the artifact.
 
-### 6.2. Ví dụ tạo SBOM
+### 6.2. SBOM generation example
 
 ```bash
 syft dir:. -o cyclonedx-json=sbom.cdx.json
 syft registry:registry.example.invalid/auth-service@sha256:IMAGE_DIGEST -o spdx-json=release.spdx.json
 ```
 
-Đây là ví dụ cú pháp tham khảo; cần kiểm tra version Syft đang cài và nguồn image được phép truy cập. SBOM từ source directory có thể khác SBOM từ container image cuối cùng, vì vậy không thay thế lẫn nhau.
+These commands are syntax examples; verify your installed Syft version and authorized image sources. An SBOM generated from a source directory can differ from the final container image SBOM, so one cannot substitute for the other.
 
-### 6.3. So sánh SBOM giữa release
+### 6.3. Diffing SBOMs between releases
 
-Khi phát hành bản mới, so sánh:
+When shipping a new release, check:
 
-- Dependency nào mới xuất hiện?
-- Dependency nào biến mất?
-- Version nào thay đổi?
-- Có package nguồn không xác định hoặc không có checksum?
-- Có native component mới?
-- SBOM có đúng artifact digest được deploy?
+- Which dependencies were added?
+- Which dependencies were removed?
+- Which versions changed?
+- Are any packages missing known sources or checksums?
+- Were any new native components added?
+- Does the SBOM match the exact deployed artifact digest?
 
-Một package mới xuất hiện ngoài kế hoạch cần được giải thích trước khi release, kể cả scanner chưa có CVE cho package đó.
+Any unexpected new package requires explanation before release, even if scanners report zero CVEs for it.
 
-## 7. Đọc advisory và xác định affected version
+## 7. Reading advisories and determining affected versions
 
-Một advisory thường có:
+An advisory typically includes:
 
-- Mã định danh (CVE, GHSA, OSV ID hoặc mã từ vendor);
-- Package ecosystem và tên package;
-- Khoảng version bị ảnh hưởng;
-- Phiên bản đã sửa hoặc workaround;
-- Mô tả lỗi và điều kiện khai thác;
+- Identifier (CVE, GHSA, OSV ID, or vendor ID);
+- Package ecosystem and name;
+- Affected version ranges;
+- Fixed version or workaround;
+- Vulnerability description and exploitation conditions;
 - Severity/CVSS vector;
-- References, patch, commit hoặc release note;
-- Thời điểm công bố/cập nhật.
+- References, patches, commits, or release notes;
+- Publication and update timestamps.
 
-### 7.1. Không kết luận chỉ bằng so sánh version dạng chuỗi
+### 7.1. Never compare versions with string sorting
 
-Version có thể có pre-release, epoch, build metadata, vendor suffix hoặc backport. So sánh chuỗi `"1.10" < "1.9"` theo lexical order là sai. Dùng version parser theo ecosystem và đọc affected range trong advisory.
+Versions may include pre-releases, epochs, build metadata, vendor suffixes, or backports. Lexical string comparison such as `"1.10" < "1.9"` is wrong. Use an ecosystem-aware version parser and read the advisory's exact affected ranges.
 
-### 7.2. Fixed version và workaround
+### 7.2. Fixed versions and workarounds
 
-| Trạng thái | Cách hiểu |
+| Status | Meaning |
 | --- | --- |
-| Fixed version rõ ràng | Có bản phát hành chứa sửa lỗi |
-| Patch/backport | Vendor đưa bản sửa vào nhánh version cũ |
-| Workaround | Giảm điều kiện khai thác nhưng code vulnerable có thể vẫn tồn tại |
-| No fix available | Cần cô lập, giảm exposure hoặc thay dependency |
-| Advisory withdrawn/disputed | Cần đọc lý do và nguồn xác minh trước khi đóng finding |
+| Clear fixed version | An upstream release includes the patch |
+| Patch/backport | Vendor backported the fix into an older branch |
+| Workaround | Reduces exploitation conditions while vulnerable code may remain |
+| No fix available | Must isolate, reduce exposure, or replace the dependency |
+| Advisory withdrawn/disputed | Review rationale and authoritative sources before closing finding |
 
-Không mặc định version số lớn hơn luôn an toàn hơn. Vendor có thể backport patch vào nhánh cũ; ngược lại, một version mới vẫn có thể chứa regression hoặc vulnerability khác.
+Never assume a higher version number is always safer. Vendors may backport fixes to older branches; conversely, newer releases can introduce regressions or new vulnerabilities.
 
-## 8. Triage: mức độ nghiêm trọng và khả năng khai thác
+## 8. Triage: severity and exploitability
 
-Không phải mọi finding có CVSS cao đều có cùng mức ưu tiên trong mọi ứng dụng. Cũng không nên bỏ qua finding vì scanner đánh dấu “dev dependency” nếu package đó có quyền truy cập CI secrets hoặc ảnh hưởng artifact.
+Not every high-CVSS finding carries equal priority across all apps. Conversely, never dismiss a finding just because a scanner labels it a "dev dependency" if that package accesses CI secrets or shapes build artifacts.
 
-### 8.1. Các câu hỏi triage
+### 8.1. Triage questions
 
-1. **Affected?** Version đã resolve có nằm trong affected range chính xác không?
-2. **Present?** Package có thực sự nằm trong build/artifact/runtime đang dùng không?
-3. **Reachable?** Code vulnerable có được gọi bởi application path hoặc build pipeline không?
-4. **Attacker control?** Attacker có thể kiểm soát input đi tới hàm bị ảnh hưởng không?
-5. **Privileges?** Package chạy với quyền gì, đọc được secret nào?
-6. **Exposure?** Thành phần có public endpoint, network reachability hoặc build trigger từ bên ngoài không?
-7. **Impact?** Có thể bypass password verify, leak verifier, lấy pepper, RCE hoặc DoS không?
-8. **Exploitation evidence?** Có exploit công khai, khai thác thực tế hoặc cảnh báo vendor không?
-9. **Fix?** Có bản vá tương thích hay workaround được hỗ trợ không?
-10. **Compensating controls?** Có thể giảm rủi ro tạm thời bằng giới hạn input, cô lập hoặc tắt code path không?
+1. **Affected?** Does the resolved version strictly fall inside the affected range?
+2. **Present?** Is the package actually included in the running build/artifact/runtime?
+3. **Reachable?** Can application code paths or build pipelines invoke the vulnerable code?
+4. **Attacker control?** Can attackers control inputs reaching the vulnerable function?
+5. **Privileges?** What permissions does the package run with, and which secrets can it read?
+6. **Exposure?** Does the component have public endpoints, network reachability, or external build triggers?
+7. **Impact?** Could it bypass password verification, leak verifiers, expose peppers, achieve RCE, or cause DoS?
+8. **Exploitation evidence?** Are public exploits, active exploitation, or vendor alerts reported?
+9. **Fix?** Is a compatible fixed release or vendor-supported workaround available?
+10. **Compensating controls?** Can risk be temporarily reduced via input bounds, isolation, or disabling code paths?
 
-### 8.2. CVSS, EPSS và known exploitation
+### 8.2. CVSS, EPSS, and known exploitation
 
-- **CVSS** mô tả mức độ nghiêm trọng theo vector kỹ thuật, không tự xác định risk của một deployment.
-- **EPSS** ước lượng xác suất khai thác trong thực tế theo dữ liệu mô hình; đây là tín hiệu ưu tiên, không phải bằng chứng package đang bị tấn công.
-- **Known exploited catalog** hoặc cảnh báo của cơ quan/vendor có thể cho biết lỗ hổng đã bị khai thác ngoài thực tế.
-- **Reachability/exposure** cho biết ứng dụng có điều kiện để bị ảnh hưởng không.
+- **CVSS** describes technical severity vectors, not your deployment's actual risk.
+- **EPSS** estimates statistical exploitation probability; it is a prioritization signal, not proof of active attack.
+- **Known exploited catalogs** and vendor/agency alerts indicate active real-world exploitation.
+- **Reachability/exposure** determines whether your application provides the necessary conditions.
 
-Kết hợp các tín hiệu này với dữ liệu nội bộ. Không dùng một con số CVSS làm lý do duy nhất để patch hoặc suppress.
+Combine these signals with internal context. Never use a raw CVSS score alone as the sole justification to patch or suppress.
 
-### 8.3. Ví dụ triage trong password service
+### 8.3. Triage examples in a password service
 
-| Finding giả định | Bối cảnh | Ưu tiên xử lý |
+| Hypothetical finding | Context | Handling priority |
 | --- | --- | --- |
-| Lỗ hổng parser trong package KDF được gọi với verifier từ DB | Login path xử lý record có thể bị sửa/restore | Cao; validate cost, patch nhanh, kiểm thử malformed verifier |
-| Lỗ hổng RCE trong build plugin chỉ chạy khi PR từ fork | CI job có quyền đọc signing token | Cao; build isolation và loại bỏ secret khỏi untrusted job |
-| CVE trong test formatter không có mặt trong runtime image | Chỉ chạy ở môi trường test cô lập | Vẫn cần xử lý theo policy, nhưng ưu tiên khác runtime auth path |
-| Lỗi native crypto library nằm trong base image production | Process auth liên kết library đó | Cao; rebuild image, kiểm tra ABI và regression KDF |
-| Finding false positive do vendor backport | Package version cũ nhưng patch có trong build | Xác minh bằng vendor advisory, package metadata và evidence |
+| Parser bug in KDF package called on DB verifiers | Login path handles records that could come from restores/edits | High; validate cost, patch quickly, test malformed verifiers |
+| RCE bug in build plugin running only on fork PRs | CI job holds signing token access | High; isolate untrusted builds and remove secrets from untrusted jobs |
+| CVE in test formatter absent from runtime image | Runs strictly in isolated test environments | Still track per policy, but prioritize below runtime auth paths |
+| Flaw in native crypto library inside production base image | Auth process links that library | High; rebuild image, verify ABI and KDF regressions |
+| False positive due to vendor backport | Older package version with backported patch | Verify via vendor bulletin, package metadata, and evidence |
 
-### 8.4. Reachability không phải lý do để bỏ qua inventory
+### 8.4. Reachability does not justify skipping inventory
 
-Static reachability tool có thể bỏ sót dynamic import, reflection, plugin, native code hoặc runtime configuration. Nếu kết luận “không reachable”, lưu bằng chứng:
+Static reachability tools can miss dynamic imports, reflection, plugins, native calls, or runtime configuration. If concluding "not reachable," preserve evidence:
 
-- Call graph/source location;
-- Build profile và feature flags;
+- Call graphs and source locations;
+- Build profiles and feature flags;
 - Runtime configuration;
-- Tests hoặc instrumentation chứng minh code path không được gọi;
-- Phạm vi deployment và thời hạn đánh giá lại.
+- Tests or instrumentation proving the path is uncalled;
+- Deployment scope and review expiration date.
 
-Nếu package có thể được kích hoạt bởi plugin/configuration hoặc build script, đánh giá lại threat model thay vì chỉ dựa vào grep import.
+If plugins, configuration flags, or build scripts can enable the package, re-evaluate the threat model rather than relying on `grep` for imports.
 
-## 9. Dependency đặc thù của password hashing
+## 9. Dependencies specific to password hashing
 
-Một lỗ hổng trong package KDF có thể ảnh hưởng trực tiếp tới bảo mật credential. Khi triage, cần xem các thuộc tính sau:
+A flaw in a KDF package can undermine credential security directly. During triage, inspect these specifics:
 
 ### 9.1. Argon2id
 
-Kiểm tra:
+Verify:
 
-- Library có thực hiện đúng Argon2id variant/version được policy cho phép không?
-- PHC parser có giới hạn độ dài, số trường và tham số cost không?
-- Memory/time/parallelism có thể bị attacker điều khiển qua stored verifier không?
-- Salt được sinh bằng CSPRNG và có kích thước phù hợp không?
-- Binding native có lỗ hổng memory safety hoặc ABI không?
-- Verify có trả mismatch rõ ràng và xử lý malformed hash riêng không?
-- Upgrade library có thay đổi encoded format hoặc behavior không?
+- Does the library implement the policy-approved Argon2id variant and version?
+- Does the PHC parser bound length, field count, and cost parameters?
+- Can an attacker control memory/time/parallelism via stored verifiers?
+- Are salts generated via CSPRNG with adequate length?
+- Do native bindings have memory-safety or ABI bugs?
+- Does `verify` clearly return mismatch and handle malformed hashes separately?
+- Does upgrading the library change encoded formats or behavior?
 
 ### 9.2. bcrypt
 
-Kiểm tra:
+Verify:
 
-- Package có dùng implementation được duy trì và nguồn phát hành đáng tin cậy không?
-- Prefix/cost parsing có an toàn không?
-- Cost bất thường có thể gây CPU exhaustion không?
-- Input 72 byte được xử lý nhất quán theo version đã tạo verifier không?
-- Nâng version có thay đổi reject/truncate behavior của input dài không?
-- Native extension hoặc backend crypto có được cập nhật không?
+- Does the package use a maintained implementation from a trusted publisher?
+- Are prefix and cost parsing safe?
+- Can abnormal costs cause CPU exhaustion?
+- Is the 72-byte input handled consistently with the version that created legacy verifiers?
+- Does upgrading change rejection vs. truncation behavior for long inputs?
+- Are native extensions or underlying crypto backends kept updated?
 
 ### 9.3. scrypt
 
-Kiểm tra:
+Verify:
 
-- Tham số N/r/p/dkLen được validate trước khi cấp tài nguyên không?
-- Memory limit có được đặt rõ không?
-- Package có overflow hoặc allocation issue trong native implementation không?
-- Input lớn hoặc parameters bất thường có thể làm process OOM không?
-- Phiên bản runtime có API khác nhau về max memory/exception không?
+- Are `N`, `r`, `p`, and `dkLen` validated before allocating resources?
+- Is an explicit memory limit enforced?
+- Does the native implementation suffer integer overflows or allocation bugs?
+- Can large inputs or abnormal parameters OOM the process?
+- Do runtime versions differ on `maxmem` defaults or exceptions?
 
 ### 9.4. PBKDF2
 
-Kiểm tra:
+Verify:
 
-- PRF/HMAC algorithm có nằm trong allowlist không?
-- Iterations và dkLen có giới hạn tối thiểu/tối đa theo policy không?
-- Salt và encoding có được parse đúng không?
-- Implementation có phụ thuộc OpenSSL/provider hoặc crypto backend bị ảnh hưởng không?
-- API có vô tình dùng default iterations thấp hoặc deprecated digest không?
+- Is the PRF/HMAC algorithm on the allowlist?
+- Do iterations and `dkLen` enforce policy minimums and maximums?
+- Are salts and encodings parsed accurately?
+- Does the implementation rely on an affected OpenSSL/provider or crypto backend?
+- Can APIs accidentally fall back to low default iterations or deprecated digests?
 
-### 9.5. CSPRNG, constant-time và parser
+### 9.5. CSPRNG, constant-time, and parsers
 
-Không chỉ KDF package mới nhạy cảm. Kiểm tra dependency sinh salt, random token, compare digest, encoding và parser:
+KDF packages are not the only sensitive components. Inspect dependencies handling salt generation, random tokens, digest comparison, encoding, and parsing:
 
-- Salt/API key có dùng CSPRNG của runtime/library đúng cách không?
-- Không dùng PRNG dành cho mô phỏng hoặc timestamp làm secret;
-- So sánh digest/token có API constant-time phù hợp;
-- Parser không cắt chuỗi, bỏ qua trường hoặc chấp nhận duplicate parameter;
-- Encoding/base64/UTF-8 behavior không khác nhau giữa enrollment và verify;
-- Error handling không biến lỗi parse thành match hoặc fallback;
-- Zeroization/memory lifetime được đánh giá theo khả năng thực tế của runtime.
+- Do salts/API keys use the runtime/library CSPRNG properly?
+- Never use simulation PRNGs or timestamps for secrets;
+- Are digest/token comparisons implemented with appropriate constant-time APIs?
+- Do parsers avoid truncating strings, skipping fields, or accepting duplicate parameters?
+- Do encoding, base64, and UTF-8 behaviors match between enrollment and verification?
+- Does error handling avoid turning parse failures into matches or fallbacks?
+- Are zeroization/memory lifetimes evaluated realistically for the runtime?
 
-### 9.6. Crypto API và defaults
+### 9.6. Crypto APIs and defaults
 
-Một package không có CVE vẫn có thể bị sử dụng sai. Review:
+A CVE-free package can still be misused. Review:
 
-- Default cost có phù hợp policy không?
-- API có tự sinh salt hay yêu cầu caller cung cấp?
-- API verify có xác minh đầy đủ version/parameters không?
-- Có sử dụng thuật toán legacy vì default/compatibility không?
-- Có overload API khiến caller vô tình chọn SHA-1 hoặc mode không phù hợp không?
-- Có xử lý input bytes/Unicode nhất quán không?
+- Do default costs meet policy?
+- Does the API auto-generate salts or require callers to supply them?
+- Does `verify` validate full versions and parameters?
+- Are legacy algorithms used via defaults or compatibility modes?
+- Do overloaded APIs risk callers picking SHA-1 or an unintended mode?
+- Are input bytes and Unicode handled consistently?
 
-Dependency scanner tìm advisory đã biết; review code và test mới phát hiện được cấu hình hoặc API misuse.
+Dependency scanners catch published advisories; code reviews and behavioral tests catch misconfigurations and API misuse.
 
-## 10. Native libraries và runtime
+## 10. Native libraries and runtimes
 
-Package Python/Node/JVM có thể gọi native code hoặc dựa vào thư viện hệ thống. Ví dụ:
+Python, Node, and JVM packages frequently invoke native code or rely on system libraries. Examples:
 
-- Python package có C extension hoặc wheel chứa binary;
-- Node package có native addon;
-- JVM provider sử dụng native crypto backend;
-- Image Linux chứa OpenSSL, libc, libstdc++ hoặc OS package;
-- Runtime cung cấp PBKDF2, scrypt hoặc TLS primitives.
+- Python packages with C extensions or binary wheels;
+- Node packages with native addons;
+- JVM providers using native crypto backends;
+- Linux images containing OpenSSL, libc, libstdc++, or OS packages;
+- Runtimes providing PBKDF2, scrypt, or TLS primitives.
 
-### 10.1. Vì sao source scan không đủ?
+### 10.1. Why source scanning alone is insufficient
 
-Source repository có thể không chứa binary runtime. Nếu scanner chỉ đọc manifest, nó có thể không phát hiện thư viện được copy vào image ở build stage hoặc cài qua OS package manager.
+Source repositories rarely contain runtime binaries. Scanners reading only manifests can miss libraries copied into images during build stages or installed via OS package managers.
 
-### 10.2. Scan image cuối cùng
+### 10.2. Scanning the final image
 
-Quy trình nên scan:
+Your pipeline should scan:
 
-1. Source/lockfile trước build;
-2. Build environment và build tools;
-3. Container image cuối cùng;
-4. Artifact sau khi ký và trước khi deploy;
-5. Runtime inventory nếu có package được cài động.
+1. Source/lockfiles prior to build;
+2. Build environments and build tools;
+3. The final container image;
+4. Signed artifacts prior to deployment;
+5. Runtime inventories if packages are installed dynamically.
 
-Lưu image digest để kết quả scan không bị nhầm với một tag đã trỏ sang image khác.
+Record image digests so scan results are never confused with a mutable tag later reassigned to another image.
 
 ### 10.3. Runtime drift
 
-Nếu production cài package trực tiếp sau khi container khởi động hoặc host được cập nhật thủ công, artifact scan có thể không phản ánh runtime thực. Ưu tiên immutable image và deployment theo digest; nếu có runtime install, cần inventory và scan bổ sung.
+If production installs packages dynamically after container startup or hosts are patched manually, artifact scans diverge from runtime reality. Prefer immutable images deployed by digest; if runtime installs occur, maintain runtime inventories and scans.
 
-## 11. Supply-chain attacks và package integrity
+## 11. Supply-chain attacks and package integrity
 
-Dependency vulnerability không chỉ đến từ lỗi code đã công bố. Attacker có thể đưa code độc hại vào package hoặc build process.
+Dependency risks go beyond accidental bugs in published code. Attackers can inject malicious code into packages or build pipelines.
 
-### 11.1. Các kiểu tấn công thường gặp
+### 11.1. Common attack vectors
 
-| Kiểu tấn công | Mô tả | Biện pháp |
+| Attack vector | Description | Mitigation |
 | --- | --- | --- |
-| **Typosquatting** | Package tên gần giống package phổ biến | Allowlist/namespace, review package source và maintainer |
-| **Dependency confusion** | Resolver lấy package public trùng tên package nội bộ | Private namespace, registry priority và source pinning |
-| **Maintainer account takeover** | Tài khoản maintainer bị chiếm rồi phát hành bản độc hại | MFA, release provenance, monitor unusual releases |
-| **Compromised release** | Artifact trên registry khác source đã review | Verify signature/provenance/checksum |
-| **Malicious install script** | Script chạy lúc install đọc secret hoặc sửa môi trường | Hạn chế lifecycle scripts, build isolation, không cấp secret |
-| **Repo compromise** | Source/release workflow bị sửa | Protected branches, review, signed commits/tags, CI hardening |
-| **Registry compromise** | Package artifact bị thay hoặc metadata bị can thiệp | Trusted registry, integrity verification, immutable artifact |
-| **Build tool compromise** | Plugin/compiler/action can thiệp output | Pin action/tool version, provenance và isolated builder |
+| **Typosquatting** | Package name mimics a popular library | Allowlists/namespaces, review package sources and maintainers |
+| **Dependency confusion** | Resolver fetches a public package matching an internal name | Private namespaces, registry priority, and source pinning |
+| **Maintainer account takeover** | Maintainer account compromised to publish trojanized release | MFA, release provenance, monitor unusual releases |
+| **Compromised release** | Registry artifact differs from reviewed source | Verify signatures, provenance, and checksums |
+| **Malicious install script** | Install-time script steals secrets or alters environment | Restrict lifecycle scripts, isolate builds, withhold secrets |
+| **Repo compromise** | Source/release workflow tampered with | Protected branches, reviews, signed commits/tags, CI hardening |
+| **Registry compromise** | Package artifacts swapped or metadata altered | Trusted registries, integrity verification, immutable artifacts |
+| **Build tool compromise** | Plugin/compiler/action alters output | Pin action/tool versions, provenance, and isolated builders |
 
-### 11.2. Package name không phải bằng chứng nguồn gốc
+### 11.2. A package name does not prove origin
 
-Một package tên giống thư viện chính thức không đảm bảo do maintainer chính thức phát hành. Kiểm tra:
+A package named like an official library does not guarantee official authorship. Inspect:
 
 - Registry/namespace;
 - Repository URL;
 - Publisher/maintainer;
-- Package URL và ecosystem;
+- Package URL and ecosystem;
 - Release history;
 - Install scripts;
-- Signature/provenance;
-- Checksum hoặc integrity field trong lockfile;
-- Thay đổi bất thường giữa các release.
+- Signatures/provenance;
+- Checksums or integrity hashes in lockfiles;
+- Unusual diffs between releases.
 
 ### 11.3. Install scripts
 
-Install/build script có thể chạy với quyền của CI user. Không cấp production secret cho job cài dependency không tin cậy. Với hệ sinh thái có lifecycle scripts:
+Install/build scripts execute with the CI user's privileges. Never expose production secrets to jobs installing untrusted dependencies. In ecosystems supporting lifecycle scripts:
 
-- Review script mới hoặc script thay đổi;
-- Chạy trong sandbox/container cô lập;
-- Không expose signing key, cloud token hoặc pepper;
-- Hạn chế network egress nếu không cần;
-- Dùng cache có provenance và quyền ghi riêng;
-- Không chạy script từ untrusted pull request trong job có quyền publish.
+- Review new or modified scripts;
+- Run inside isolated sandboxes/containers;
+- Never expose signing keys, cloud tokens, or peppers;
+- Restrict unnecessary network egress;
+- Use caches with provenance and scoped write permissions;
+- Never run scripts from untrusted pull requests in jobs holding publish credentials.
 
-## 12. Signature, checksum và provenance
+## 12. Signatures, checksums, and provenance
 
-Ba khái niệm này giải quyết những câu hỏi khác nhau:
+These concepts answer distinct verification questions:
 
-| Cơ chế | Câu hỏi được trả lời | Không chứng minh |
+| Mechanism | Question answered | What it does not prove |
 | --- | --- | --- |
-| **Checksum/integrity hash** | Artifact có khớp với giá trị checksum đã biết không? | Ai tạo artifact, artifact có an toàn không |
-| **Digital signature** | Artifact/metadata có được ký bởi key được tin cậy không? | Code bên trong không có bug |
-| **Build provenance/attestation** | Artifact được tạo từ source/build process nào theo claim đã ký? | Build process/source chắc chắn không bị compromise |
-| **SBOM** | Artifact khai báo những thành phần nào? | Không có lỗ hổng chưa biết hoặc package độc hại |
+| **Checksum / integrity hash** | Does the artifact match a known checksum? | Who built it, or whether the code is safe |
+| **Digital signature** | Was the artifact/metadata signed by a trusted key? | That the code inside is bug-free |
+| **Build provenance / attestation** | Which source and build process produced the artifact per signed claim? | That the source or builder itself was never compromised |
+| **SBOM** | Which components does the artifact declare? | That zero unknown flaws or trojans exist |
 
 ### 12.1. Lockfile integrity
 
-Lockfile của một số ecosystem lưu checksum/integrity cho package archive. Package manager có thể dùng trường này để phát hiện archive khác với archive đã resolve. Bảo vệ lockfile và review diff là bắt buộc; nếu attacker sửa cả lockfile và source of truth, checksum trong cùng PR không đủ làm trust anchor độc lập.
+Several ecosystems store archive checksums/integrity hashes inside lockfiles. Package managers use them to catch swapped archives. Protecting lockfiles and reviewing diffs is mandatory; if an attacker edits both the lockfile and source of truth in the same PR, checksums inside that PR are not an independent trust anchor.
 
-### 12.2. Provenance cho artifact
+### 12.2. Artifact provenance
 
-Một pipeline tốt liên kết:
+A solid pipeline binds together:
 
 - Source commit/repository;
 - Builder identity;
 - Build workflow/version;
 - Dependency lock/SBOM;
 - Artifact digest;
-- Test và scan result;
-- Signature/attestation;
-- Deployment environment.
+- Test and scan results;
+- Signatures/attestations;
+- Target deployment environment.
 
-Production chỉ nên nhận artifact đã được build và kiểm tra qua pipeline được tin cậy. Không build lại sau scan rồi deploy một artifact khác mà không scan/attest lại.
+Production should deploy only artifacts built and verified by trusted pipelines. Never rebuild after scanning and deploy the un-scanned result without re-scanning and re-attesting.
 
-### 12.3. Không nhầm package signature với code review
+### 12.3. Do not confuse package signatures with code review
 
-Chữ ký hợp lệ cho biết artifact đến từ một signer được tin cậy theo policy. Nếu signer bị chiếm hoặc maintainer phát hành code độc hại, signature vẫn hợp lệ. Cần bảo vệ signing key, review release, provenance và behavior.
+A valid signature proves the artifact came from a key trusted by policy. If that signing key is stolen or a maintainer ships malicious code, the signature remains valid. Protect signing keys, review releases, verify provenance, and inspect behavior.
 
-## 13. Vulnerability database và nguồn dữ liệu
+## 13. Vulnerability databases and advisory feeds
 
-SCA tool thường đối chiếu với nhiều nguồn advisory:
+SCA tools typically query multiple advisory feeds:
 
 - CVE/NVD;
 - GitHub Security Advisories;
 - OSV database;
 - Vendor security bulletins;
-- Distribution-specific security tracker;
-- Ecosystem registry advisory.
+- Distribution-specific security trackers;
+- Ecosystem registry advisories.
 
-### 13.1. Vì sao có thể có kết quả khác nhau?
+### 13.1. Why can scanners disagree?
 
-- Một nguồn chưa cập nhật advisory mới;
-- Package fork/backport khiến version number không phản ánh patch;
-- Ecosystem đặt tên/version khác nhau;
-- Advisory bị sửa affected range;
-- CVE được dispute/withdraw;
-- Scanner dùng snapshot database cũ;
-- Package alias hoặc PURL không khớp.
+- One feed has not ingested a newly published advisory yet;
+- Forked/backported packages carry version strings that obscure patches;
+- Ecosystems format package names or versions differently;
+- Affected version ranges in advisories are updated over time;
+- CVEs are disputed or withdrawn;
+- One scanner uses an outdated database snapshot;
+- Package aliases or PURLs fail to match.
 
-Khi hai scanner bất đồng, không chọn kết quả ít nghiêm trọng hơn theo cảm tính. Đối chiếu advisory gốc của vendor/maintainer, version thực tế và evidence của build.
+When two scanners disagree, never cherry-pick the less severe result blindly. Check the authoritative upstream vendor/maintainer advisory, actual installed version, and build evidence.
 
-### 13.2. Ghi thời điểm dữ liệu scan
+### 13.2. Timestamp scan data
 
-Report cần lưu:
+Reports should record:
 
-- Scanner name/version;
-- Vulnerability database/update timestamp;
-- Scan time;
-- Source commit hoặc artifact digest;
+- Scanner name and version;
+- Vulnerability database/feed timestamp;
+- Scan execution timestamp;
+- Source commit or artifact digest;
 - Lockfile/SBOM hash;
 - Policy version;
-- Suppression/exemption hiện hành.
+- Active suppressions/exemptions.
 
-Một scan cũ không chứng minh artifact hiện tại không có lỗ hổng mới được công bố sau ngày scan.
+An old scan does not certify an artifact against vulnerabilities disclosed after the scan date.
 
-## 14. Quy trình remediation an toàn
+## 14. Safe remediation workflow
 
-Không nên chỉ chạy lệnh “fix all” rồi deploy ngay. Với dependency trong password/auth path, patch cần được kiểm thử tương thích.
+Never blindly run "fix all" and deploy immediately. Dependencies on password/auth paths require compatibility testing.
 
-### 14.1. Các bước xử lý
+### 14.1. Remediation steps
 
-1. **Confirm:** xác nhận package, ecosystem, version và artifact thực tế bị ảnh hưởng.
-2. **Triage:** đánh giá severity, reachability, exposure, privileges, exploit evidence và impact.
-3. **Choose fix:** chọn fixed release/backport hoặc workaround được vendor hỗ trợ.
-4. **Review diff:** kiểm tra transitive updates, API/default changes, scripts, licenses và provenance.
-5. **Reproduce:** tạo fixture/test mô phỏng điều kiện lỗ hổng nếu an toàn và có thể.
-6. **Patch:** cập nhật dependency/lockfile có kiểm soát.
-7. **Test:** unit, integration, regression, compatibility, performance và security tests.
-8. **Build:** tạo artifact mới, SBOM mới, scan và ký/attest.
-9. **Deploy:** rollout theo canary/staged release, theo dõi lỗi login và resource.
-10. **Verify:** scan lại artifact deploy, xác nhận version đã sửa và code path không còn vulnerable.
-11. **Document:** đóng finding bằng evidence, commit, artifact digest và owner.
+1. **Confirm:** verify the exact affected package, ecosystem, version, and artifact.
+2. **Triage:** assess severity, reachability, exposure, privileges, exploitation evidence, and impact.
+3. **Choose fix:** select a maintainer fixed release/backport or vendor-supported workaround.
+4. **Review diff:** check transitive updates, API/default changes, scripts, licenses, and provenance.
+5. **Reproduce:** build synthetic fixtures/tests simulating the vulnerable condition when safe and feasible.
+6. **Patch:** update dependencies and lockfiles under review.
+7. **Test:** run unit, integration, regression, compatibility, performance, and security tests.
+8. **Build:** produce a fresh artifact, new SBOM, scan, and sign/attest.
+9. **Deploy:** roll out via canary/staged deployment while monitoring login errors and resources.
+10. **Verify:** rescan the deployed artifact, confirm fixed versions, and verify the vulnerable path is closed.
+11. **Document:** close findings with evidence, commit, artifact digest, and owner.
 
-### 14.2. Chọn phiên bản nâng cấp
+### 14.2. Selecting upgrade versions
 
-Ưu tiên:
+Prefer:
 
-- Fixed version do maintainer/vendor chỉ định;
-- Bản vá/backport được vendor hỗ trợ;
-- Phiên bản còn được duy trì và tương thích với runtime;
-- Phiên bản có provenance/source đáng tin cậy;
-- Dependency graph không kéo thêm rủi ro mới không được đánh giá.
+- Fixed versions designated by maintainers/vendors;
+- Vendor-supported patches/backports;
+- Actively maintained versions compatible with your runtime;
+- Releases with trustworthy provenance and sources;
+- Updates that avoid pulling in unvetted transitive risks.
 
-Tránh:
+Avoid:
 
-- Tự đoán version “có vẻ mới hơn”;
-- Cài package từ fork không rõ owner;
-- Tắt scanner để pipeline xanh;
-- Dùng version override không được test;
-- Chỉ nâng package trực tiếp nhưng giữ transitive vulnerable;
-- Cài hotfix binary thủ công mà không cập nhật SBOM/inventory.
+- Guessing a version that "looks newer";
+- Installing packages from unverified forks;
+- Disabling scanners to make pipelines green;
+- Applying untested version overrides;
+- Upgrading only direct packages while leaving transitive ones vulnerable;
+- Manually patching binaries inside containers without updating SBOMs/inventories.
 
-### 14.3. Workaround tạm thời
+### 14.3. Temporary workarounds
 
-Nếu chưa có fixed release, có thể:
+When no fixed release exists, consider:
 
-- Tắt feature/code path bị ảnh hưởng;
-- Chặn input pattern gây lỗi ở gateway/application layer;
-- Hạn chế network access hoặc quyền của process;
-- Tách workload khỏi secret/signing credentials;
-- Giảm exposure hoặc giới hạn nguồn gọi;
-- Pin về vendor-supported backport;
-- Thay dependency bằng implementation được duy trì.
+- Disabling the affected feature or code path;
+- Blocking malicious input patterns at gateways or application boundaries;
+- Restricting network access or process privileges;
+- Separating the workload from secrets or signing credentials;
+- Reducing exposure or restricting callers;
+- Pinning to a vendor-supported backport;
+- Migrating to a maintained alternative implementation.
 
-Workaround phải có owner, expiry, test và điều kiện gỡ bỏ. Input validation không phải lúc nào cũng khắc phục được memory corruption hoặc lỗi bên trong native library.
+Every workaround requires an owner, expiration date, tests, and removal criteria. Input validation alone cannot always stop memory corruption or bugs deep inside native libraries.
 
-## 15. Regression tests sau khi nâng dependency
+## 15. Regression tests after upgrading dependencies
 
-Nâng package crypto có thể thay đổi API, encoded format, cost defaults, exception behavior hoặc input boundary. Phải test cả **lỗ hổng được vá** và **hành vi xác thực vẫn tương thích**.
+Upgrading crypto packages can alter APIs, encoded formats, cost defaults, exception types, or input boundaries. Test both **the patched flaw** and **backward compatibility of authentication**.
 
-### 15.1. Test KDF compatibility
+### 15.1. KDF compatibility tests
 
-- Password đúng với verifier cũ vẫn MATCH;
-- Password sai với verifier cũ vẫn MISMATCH;
-- Verifier mới tạo ra verify được;
-- Salt mới vẫn độc lập;
-- Format/PHC/modular crypt string được parse đúng;
-- Parameters/cost không bị hạ ngoài ý muốn;
-- Legacy algorithm vẫn được xử lý trong transition policy;
-- Rehash chỉ sau MATCH;
-- CAS conflict không ghi đè password vừa reset;
-- Không có fallback yếu hơn khi parser/dependency lỗi.
+- Correct passwords still MATCH legacy verifiers;
+- Wrong passwords still MISMATCH legacy verifiers;
+- Newly generated verifiers verify cleanly;
+- New salts remain unique;
+- Formats/PHC/modular crypt strings parse accurately;
+- Parameters/costs are not silently downgraded;
+- Legacy algorithms remain handled per transition policy;
+- Rehashing occurs strictly after MATCH;
+- CAS conflicts do not overwrite recently reset passwords;
+- Errors in parsers or dependencies never fall back to weaker checks.
 
-### 15.2. Test behavior của thư viện
+### 15.2. Library behavior tests
 
-Đặc biệt kiểm tra:
+Explicitly verify:
 
-- Exception type khi password sai;
-- Exception type khi verifier malformed;
-- Behavior input quá dài/Unicode;
-- Parser duplicate/unknown parameter;
-- Default cost và API default thay đổi;
-- Constant-time compare path nếu thư viện công bố;
-- Memory allocation/concurrency;
-- Native wheel/platform/ABI;
+- Exception types thrown on wrong passwords;
+- Exception types thrown on malformed verifiers;
+- Handling of oversized and Unicode inputs;
+- Parser handling of duplicate or unknown parameters;
+- Changes in default costs or API defaults;
+- Constant-time comparison paths where documented;
+- Memory allocation and concurrency behavior;
+- Native wheel, platform, and ABI compatibility;
 - KMS/pepper adapter behavior;
-- Dependency transitive và runtime shared library.
+- Transitive dependencies and runtime shared libraries.
 
 ### 15.3. Golden test vectors
 
-Golden vector giúp phát hiện thay đổi không mong muốn:
+Golden vectors catch unintended behavioral shifts:
 
-- Encoded verifier fixture được tạo bởi version cũ;
-- Password đúng và password sai tương ứng;
-- Expected parse metadata;
-- Expected outcome;
-- Expected behavior với malformed/unsupported version.
+- Encoded verifier fixtures generated by older library versions;
+- Matching and mismatching passwords for each fixture;
+- Expected parsed metadata;
+- Expected verification outcomes;
+- Expected rejections for malformed or unsupported versions.
 
-Không dùng production password hoặc production verifier làm test vector. Verifier fixture phải được tạo bằng dữ liệu tổng hợp, có ghi rõ algorithm/version/cost.
+Never use production passwords or production verifiers as test vectors. Generate verifier fixtures from synthetic inputs and record exact algorithm, version, and cost metadata.
 
-### 15.4. Không assert hash string mới phải giống hash cũ
+### 15.4. Never assert new hash strings equal old hash strings
 
-Khi tạo verifier mới, salt ngẫu nhiên khiến encoded string khác nhau. Regression test nên assert:
+Random salts ensure newly generated verifiers produce different encoded strings every time. Regression tests should assert:
 
-- Verifier mới có format/parameters đúng policy;
-- Password đúng verify được;
-- Password sai bị từ chối;
-- Salt độc lập;
-- Không có secret bị log.
+- New verifiers conform to policy formats and parameters;
+- Correct passwords verify successfully;
+- Wrong passwords are rejected;
+- Salts are independent;
+- Zero secrets are logged.
 
-Không assert toàn bộ hash string bằng một constant nếu salt được random.
+Never compare an entire newly salted hash string against a constant.
 
-## 16. CI/CD security gate
+## 16. CI/CD security gates
 
-CI cần phát hiện dependency vulnerable trước khi artifact được publish/deploy.
+CI must catch vulnerable dependencies before artifacts are published or deployed.
 
-### 16.1. Pipeline gợi ý
+### 16.1. Recommended pipeline
 
 ```mermaid
 flowchart TD
@@ -663,349 +663,349 @@ flowchart TD
     L --> M["Runtime monitoring + scheduled rescan"]
 ```
 
-### 16.2. Gate theo policy
+### 16.2. Policy-driven gates
 
-Ví dụ policy có thể chặn:
+Policies should block:
 
-- Critical/high finding trong runtime authentication path;
-- Known exploited vulnerability trong package có exposure;
-- Package không có source/provenance được chấp nhận;
-- Lockfile không đồng bộ manifest;
-- Artifact digest không khớp SBOM/attestation;
-- Dependency license vi phạm policy;
-- Secret được phát hiện trong source/build artifact;
-- Scan không chạy hoặc dữ liệu advisory quá cũ.
+- Critical/high findings on runtime authentication paths;
+- Known exploited vulnerabilities in exposed packages;
+- Packages lacking acceptable sources or provenance;
+- Manifests out of sync with lockfiles;
+- Artifact digests mismatching SBOMs/attestations;
+- Dependencies with disallowed licenses;
+- Secrets detected in source or build artifacts;
+- Missing scans or stale advisory databases.
 
-Không nên chặn tất cả chỉ dựa một CVSS threshold mà không có cơ chế triage. Tuy nhiên, không cho phép developer tự suppress finding để qua gate mà không có owner/expiry/approval.
+Do not block blindly on a single CVSS threshold without a triage process. Equally, never allow developers to self-suppress findings past gates without an owner, expiration, and approval.
 
-### 16.3. Ví dụ pipeline shell
+### 16.3. Example pipeline shell commands
 
 ```bash
-# Ví dụ minh họa cho repository Python có requirements đã pin.
+# Illustrative example for a Python repository with pinned requirements.
 python -m pip install --upgrade pip-audit
 pip-audit -r requirements.txt
 
-# Unit/integration suite của project.
+# Project unit and integration suite.
 pytest -q
 
-# Scan container image đã build.
+# Scan the built container image.
 trivy image --scanners vuln registry.example.invalid/auth-service:ci-build
 ```
 
-Trong CI thực, pin version của scanner/tool, dùng lockfile đúng, lưu report dưới artifact, fail job khi policy không đạt và không cấp production secret cho job chạy code từ fork không tin cậy.
+In production CI, pin scanner/tool versions, target exact lockfiles, save reports as build artifacts, fail jobs on policy violations, and withhold production secrets from jobs executing untrusted fork code.
 
-### 16.4. Không để scanner tự sửa dependency trong CI
+### 16.4. Never let scanners auto-mutate dependencies in CI
 
-CI kiểm tra và báo lỗi. Việc thay version/lockfile nên qua PR có review để:
+CI verifies and reports failures. Version and lockfile updates belong in reviewed PRs so teams can:
 
-- Xem toàn bộ dependency graph thay đổi;
-- Chạy regression tests;
-- Đánh giá API/ABI compatibility;
-- Kiểm tra package provenance;
-- Có rollback path.
+- Inspect the full dependency graph diff;
+- Run regression tests;
+- Assess API/ABI compatibility;
+- Check package provenance;
+- Maintain clean rollback paths.
 
-Automated dependency bot có thể mở PR, nhưng merge/deploy vẫn cần policy và test.
+Automated dependency bots may open PRs, while merging and deploying still enforce policies and tests.
 
-## 17. Quản lý exception/suppression
+## 17. Managing exceptions and suppressions
 
-Không phải finding nào cũng có thể xử lý ngay. Suppression có thể cần thiết với false positive, vendor backport hoặc package chưa reachable. Nhưng exception phải có bằng chứng.
+Not every finding can be fixed immediately. Suppressions may be warranted for false positives, vendor backports, or unreachable code—but every exception demands evidence.
 
-### 17.1. Metadata bắt buộc
+### 17.1. Required metadata
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Finding ID | CVE/GHSA/OSV hoặc advisory ID |
-| Package/version | PURL hoặc định danh chính xác |
-| Artifact | Commit/image digest/build ID |
-| Reason | False positive, backport, unreachable hoặc accepted risk |
-| Evidence | Vendor bulletin, source path, runtime config, test result |
-| Compensating control | Network restriction, feature disabled, input bound |
-| Owner | Team/người chịu trách nhiệm |
-| Approver | Security/product owner theo policy |
-| Expiry | Ngày hết hạn bắt buộc |
-| Review trigger | Fixed release, config change hoặc advisory update |
+| Finding ID | CVE, GHSA, OSV, or advisory ID |
+| Package/version | PURL or exact identifier |
+| Artifact | Commit, image digest, or build ID |
+| Reason | False positive, backport, unreachable, or accepted risk |
+| Evidence | Vendor bulletin, source path, runtime config, test results |
+| Compensating control | Network restrictions, disabled feature, input bounds |
+| Owner | Responsible team or individual |
+| Approver | Security/product approver per policy |
+| Expiry | Mandatory expiration date |
+| Review trigger | Fixed release, config change, or advisory update |
 
-### 17.2. Exception không phải xóa finding
+### 17.2. Exceptions do not delete findings
 
-Giữ finding trong inventory, đánh dấu trạng thái exception và ngày review. Khi hết hạn, pipeline cần cảnh báo hoặc chặn release theo policy. Nếu package/version/artifact thay đổi, exception cũ không tự động áp dụng.
+Keep findings in the inventory, flagged with exception status and review dates. Upon expiration, pipelines must alert or block releases per policy. If the package, version, or artifact changes, prior exceptions must not silently carry over.
 
-### 17.3. False positive cần evidence
+### 17.3. False positives require evidence
 
-Ví dụ vendor backport: version number upstream vẫn nằm trong affected range nhưng vendor đã áp patch. Lưu advisory của vendor, package release metadata và evidence build đang dùng đúng package đã vá. Không chỉ thêm comment “false positive”.
+For example, in a vendor backport, the upstream version falls within the affected range yet the vendor applied the patch. Archive the vendor advisory, package release metadata, and evidence confirming the build uses that patched package. Never just add a `"false positive"` comment.
 
-## 18. Runtime monitoring và vulnerability response
+## 18. Runtime monitoring and vulnerability response
 
-Dependency scanner chạy trong CI không đủ vì advisory mới có thể xuất hiện sau khi release đã deploy.
+CI scanning is insufficient because new advisories are published after artifacts are deployed.
 
-### 18.1. Theo dõi liên tục
+### 18.1. Continuous monitoring
 
-- Lưu SBOM theo artifact digest đang chạy;
-- Theo dõi advisory mới cho package trong inventory;
-- Xác định workload nào dùng package affected;
-- Theo dõi image digest và version thực tế;
-- Alert khi package runtime khác artifact đã duyệt;
-- Có owner và SLA xử lý theo risk;
-- Quét lại image trong registry và deployed workload theo lịch.
+- Store SBOMs indexed by deployed artifact digest;
+- Watch new advisories affecting inventoried packages;
+- Identify which workloads run affected packages;
+- Track deployed image digests and actual runtime versions;
+- Alert if runtime packages drift from approved artifacts;
+- Assign owners and SLAs based on risk;
+- Rescan registry images and active workloads on a schedule.
 
-### 18.2. Khi có CVE mới trong production
+### 18.2. When a new CVE hits production
 
-1. Tìm artifact/service chứa package bằng SBOM/inventory;
-2. Xác minh affected range và version thực tế;
-3. Triage reachability/exposure/known exploitation;
-4. Xác định password/login/registration/reset paths bị ảnh hưởng;
-5. Chọn patch hoặc workaround;
-6. Build/test/scan/attest artifact mới;
-7. Rollout và xác minh;
-8. Kiểm tra log/telemetry có dấu hiệu exploitation;
-9. Nếu có khả năng lộ verifier/pepper/token, xử lý như credential incident riêng;
-10. Cập nhật inventory, exception và post-incident review.
+1. Locate affected artifacts/services using SBOMs and inventories;
+2. Confirm exact affected ranges and deployed versions;
+3. Triage reachability, exposure, and active exploitation;
+4. Identify impacted password, login, registration, and reset paths;
+5. Select a patch or workaround;
+6. Build, test, scan, and attest a new artifact;
+7. Roll out and verify;
+8. Inspect logs/telemetry for signs of exploitation;
+9. If verifier/pepper/token exposure is possible, trigger a dedicated credential incident;
+10. Update inventories, exceptions, and post-incident reviews.
 
-### 18.3. Lỗ hổng dependency có thể cần credential response
+### 18.3. Dependency vulnerabilities can require credential response
 
-Nếu lỗi cho phép attacker đọc memory/process hoặc DB, patch package chỉ ngăn khai thác tiếp theo; không thu hồi thông tin đã bị lấy. Đánh giá:
+If a flaw allows attackers to read process memory or databases, patching stops future exploitation—it does not undo data already stolen. Assess:
 
-- Encoded password verifier có thể đã bị lộ không?
-- Pepper/HMAC/KMS secret có thể đã bị truy cập không?
-- Session/access/refresh token có thể đã bị lấy không?
-- Có cần revoke session, rotate key hoặc buộc reset password theo risk không?
-- Backup/log/artifact có chứa secret và cần xử lý không?
+- Could encoded password verifiers have been exposed?
+- Could peppers, HMAC keys, or KMS secrets have been accessed?
+- Could session, access, or refresh tokens have been stolen?
+- Must sessions be revoked, keys rotated, or passwords force-reset based on risk?
+- Do backups, logs, or artifacts hold exposed secrets requiring cleanup?
 
-Không tự động reset mọi password chỉ vì có một CVE trong dependency. Phải dựa trên impact và evidence, đồng thời không bỏ qua credential response khi dữ liệu có thể đã bị lộ.
+Do not automatically force-reset all passwords solely because a dependency has a CVE. Base actions on impact and evidence, while never skipping credential response when secrets may have leaked.
 
-## 19. Rollback và tương thích
+## 19. Rollback and compatibility
 
-Rollback package không phải lúc nào cũng an toàn. Bản cũ có thể chứa chính lỗ hổng vừa vá; schema/verifier format mới có thể không đọc được bởi binary cũ.
+Rolling back a package is not always safe. Older versions can reintroduce the patched vulnerability, and newer schemas/verifier formats might be unreadable by older binaries.
 
-### 19.1. Trước khi upgrade
+### 19.1. Before upgrading
 
-- Xác nhận fixed version và runtime compatibility;
-- Kiểm tra release notes, API/ABI và deprecation;
-- Tạo backup/restore plan;
-- Có golden verifier fixtures cho format cũ;
-- Kiểm tra old/new binary đọc được dữ liệu trong rollout;
-- Xác định phiên bản tối thiểu được phép chạy sau migration;
-- Chuẩn bị feature flag hoặc canary nếu cần.
+- Confirm fixed versions and runtime compatibility;
+- Review release notes, API/ABI changes, and deprecations;
+- Prepare backup and restore plans;
+- Maintain golden verifier fixtures for older formats;
+- Verify old and new binaries can read records during rolling updates;
+- Define the minimum version permitted post-migration;
+- Prepare feature flags or canary rollouts if needed.
 
-### 19.2. Rollback không được hạ bảo mật âm thầm
+### 19.2. Rollbacks must not silently weaken security
 
-Nếu rollback về version vulnerable vì regression:
+If forced to roll back to a vulnerable version due to a regression:
 
-- Cô lập workload hoặc tắt feature bị ảnh hưởng;
-- Đánh giá thời gian và phạm vi rollback;
-- Không mở lại endpoint public nếu risk chưa được chấp nhận;
-- Không downgrade KDF parameters hoặc verifier format;
-- Đặt deadline khắc phục và owner;
-- Ghi exception có phê duyệt và compensating controls.
+- Isolate the workload or disable the affected feature;
+- Bound the rollback's duration and blast radius;
+- Do not reopen public endpoints without formal risk acceptance;
+- Never downgrade KDF parameters or verifier formats;
+- Assign an owner and remediation deadline;
+- Record an approved exception with compensating controls.
 
-### 19.3. Dependency update và verifier migration là hai thay đổi khác nhau
+### 19.3. Dependency updates and verifier migrations are distinct changes
 
-Nâng version thư viện Argon2id không nhất thiết phải rehash mọi tài khoản. Nếu format tương thích, có thể tiếp tục verify verifier cũ; nếu policy yêu cầu nâng cost/format, thực hiện rehash sau MATCH theo quy trình riêng. Không tạo hash mới từ candidate trước khi verify.
+Upgrading an Argon2id library does not automatically require rehashing every account. When formats remain compatible, continue verifying existing verifiers; if policy calls for higher costs or new formats, rehash after MATCH via a separate workflow. Never generate new hashes from candidates prior to verification.
 
-## 20. Test matrix tổng hợp
+## 20. Comprehensive test matrix
 
-| Nhóm | Kịch bản | Kết quả mong muốn |
+| Category | Scenario | Expected outcome |
 | --- | --- | --- |
-| Inventory | Dependency trực tiếp và bắc cầu | Tất cả được liệt kê với version/source |
-| Lockfile | Manifest/lockfile lệch | CI phát hiện và chặn theo policy |
-| SCA | Version nằm trong affected range | Finding có package/artifact rõ |
-| Triage | Vendor backport | Có evidence, không kết luận chỉ từ version |
-| Reachability | Vulnerable parser nằm trên login path | Đánh giá là exposed và ưu tiên phù hợp |
-| Crypto | Argon2id package có advisory | Xác định affected version/fixed version và verify regression |
-| Crypto | bcrypt input behavior đổi sau upgrade | Regression test phát hiện |
-| Crypto | scrypt parameters không hợp lệ | Reject trước allocation/KDF |
-| Crypto | PBKDF2 default iterations đổi | Test xác minh policy/cost rõ ràng |
-| Native | OS crypto library trong image vulnerable | Image scan phát hiện |
-| SBOM | Artifact deploy khác SBOM | Gate từ chối |
-| Provenance | Artifact không có attestation hợp lệ | Không publish/deploy |
-| Integrity | Package checksum mismatch | Install/build thất bại |
-| Supply chain | Package name gần giống dependency chính | Review/allowlist phát hiện |
-| Supply chain | Install script đọc CI secret | Sandbox/no-secret test ngăn truy cập |
-| CI | Critical finding không có exception | Release bị chặn |
-| Exception | Suppression hết hạn | Pipeline cảnh báo/chặn |
-| Upgrade | Fixed version được cài | SCA xác nhận finding đã đóng |
-| Regression | Password đúng/sai trên verifier cũ | Kết quả tương thích |
-| Regression | Rehash sau MATCH | Không đổi verifier khi MISMATCH |
-| Runtime | Image digest không khớp artifact đã scan | Deployment bị từ chối |
-| Incident | CVE mới sau release | Inventory xác định workload bị ảnh hưởng |
-| Rollback | Version cũ vulnerable | Rollback cần approval/compensating controls |
-| Credential | Dependency có khả năng lộ memory | Đánh giá verifier/pepper/token exposure |
+| Inventory | Direct and transitive dependencies | All listed with exact versions and sources |
+| Lockfile | Manifest/lockfile mismatch | CI detects and blocks per policy |
+| SCA | Version inside affected range | Finding identifies exact package and artifact |
+| Triage | Vendor backport | Documented evidence; never judged solely by version string |
+| Reachability | Vulnerable parser on login path | Classified exposed and prioritized accordingly |
+| Crypto | Argon2id package advisory | Affected/fixed versions confirmed and regression-tested |
+| Crypto | bcrypt input behavior changes after upgrade | Caught by regression tests |
+| Crypto | Invalid scrypt parameters | Rejected prior to allocation/KDF |
+| Crypto | PBKDF2 default iterations change | Tests enforce explicit policy/cost |
+| Native | Vulnerable OS crypto library in image | Detected by image scan |
+| SBOM | Deployed artifact differs from SBOM | Gate rejects deployment |
+| Provenance | Artifact lacks valid attestation | Blocked from publish/deploy |
+| Integrity | Package checksum mismatch | Install/build fails immediately |
+| Supply chain | Lookalike package name | Caught by review/allowlists |
+| Supply chain | Install script reads CI secrets | Sandbox/secret isolation prevents access |
+| CI | Unexempted critical finding | Release blocked |
+| Exception | Expired suppression | Pipeline alerts or blocks |
+| Upgrade | Fixed version installed | SCA confirms finding resolved |
+| Regression | Valid/invalid passwords against old verifiers | Compatibility preserved |
+| Regression | Rehash after MATCH | Verifiers untouched on MISMATCH |
+| Runtime | Image digest mismatches scanned artifact | Deployment rejected |
+| Incident | Post-release CVE | Inventory identifies affected workloads |
+| Rollback | Vulnerable prior version | Rollback requires approval and compensating controls |
+| Credential | Dependency capable of memory disclosure | Verifier, pepper, and token exposure assessed |
 
-## 21. Ví dụ runbook xử lý finding
+## 21. Example finding response runbook
 
 ```text
-RUNBOOK: dependency vulnerability trong password/auth service
+RUNBOOK: dependency vulnerability in password/auth service
 
-1. Nhận finding:
+1. Receive finding:
    - advisory ID, package URL, affected range
-   - scanner/database version và timestamp
+   - scanner/database version and timestamp
    - commit/image digest/SBOM reference
 
-2. Xác minh:
-   - package/version có thực sự trong artifact?
+2. Verify:
+   - is the package/version actually in the artifact?
    - direct/transitive/native/runtime?
-   - fixed release hoặc vendor backport?
-   - vulnerable function có reachable không?
-   - input attacker-controlled? process có secret gì?
+   - fixed release or vendor backport?
+   - is the vulnerable function reachable?
+   - is input attacker-controlled? what secrets does the process hold?
 
-3. Phân loại:
-   - impact tới password verify, verifier, pepper, session hay availability?
-   - exploit evidence và exposure?
+3. Classify:
+   - impact on password verify, verifiers, peppers, sessions, or availability?
+   - exploitation evidence and exposure?
    - SLA/owner/approver?
 
 4. Remediate:
    - update lockfile
    - review dependency diff/provenance
-   - run KDF/auth regression
+   - run KDF/auth regressions
    - build image + SBOM + scan + attest
 
 5. Deploy:
    - canary/staged rollout
-   - verify image digest và runtime version
-   - monitor login failures, KDF latency, memory và crashes
+   - verify image digest and runtime version
+   - monitor login failures, KDF latency, memory, and crashes
 
 6. Close:
-   - evidence fixed version
-   - scan report và artifact digest
-   - tests/approval/deployment reference
-   - close exception hoặc đặt expiry mới nếu còn risk
+   - evidence of fixed version
+   - scan report and artifact digest
+   - tests/approval/deployment references
+   - close exception or set new expiry if residual risk remains
 
-7. Nếu nghi compromise:
-   - kích hoạt credential incident response
+7. If compromise suspected:
+   - trigger credential incident response
    - revoke/rotate affected secrets
    - assess verifier/token/session exposure
 ```
 
-## 22. Bài tập tình huống kèm lời giải
+## 22. Scenario exercises with solutions
 
-### Bài 1 — Scanner không báo CVE nhưng package có maintainer lạ
+### Exercise 1 — Scanner reports zero CVEs, yet package has an unfamiliar maintainer
 
-**Đề:** Một dependency mới được thêm vào lockfile, scanner không báo lỗ hổng nhưng package vừa đổi publisher và có install script mới. Có thể merge không?
+**Prompt:** A new dependency is added to the lockfile; scanners report zero vulnerabilities, yet the package recently changed publishers and added a new install script. Can we merge?
 
-**Lời giải:** Chưa. SCA chỉ so với advisory đã biết. Review nguồn package, maintainer, release history, script và provenance; xác minh package có đúng dependency dự kiến không. Nếu không giải thích được, chặn thay đổi và dùng nguồn tin cậy.
+**Solution:** Not yet. SCA only checks against known advisories. Audit the package source, maintainer, release history, install script, and provenance; confirm it is the intended library. If unexplained, block the change and use a verified source.
 
-### Bài 2 — CVSS cao ở dev dependency
+### Exercise 2 — High CVSS in a dev dependency
 
-**Đề:** Finding critical nằm trong build plugin, không có trong runtime image, nhưng CI job chạy PR từ fork có quyền đọc signing token. Có thể đánh dấu thấp vì dev-only?
+**Prompt:** A critical finding sits inside a build plugin absent from the runtime image, yet CI runs fork PRs with access to signing tokens. Can it be downgraded as dev-only?
 
-**Lời giải:** Không. Build plugin có thể đọc secret và sửa artifact. Cô lập untrusted job, bỏ secret khỏi job đó, đánh giá reachability build và patch/disable plugin.
+**Solution:** No. Build plugins can read secrets and tamper with artifacts. Isolate untrusted jobs, strip secrets from those jobs, assess build reachability, and patch or disable the plugin.
 
-### Bài 3 — Version cũ nhưng vendor backport
+### Exercise 3 — Old version with vendor backport
 
-**Đề:** Scanner báo package version cũ nằm trong affected range; vendor nói đã backport patch. Cách đóng finding?
+**Prompt:** A scanner flags an old package version inside an affected range; the vendor states the patch was backported. How do you close the finding?
 
-**Lời giải:** Lấy advisory/vendor bulletin, xác nhận package build đúng vendor release, lưu package metadata/patch evidence và chạy test phù hợp. Tạo exception có owner/expiry nếu scanner chưa nhận diện backport.
+**Solution:** Obtain the vendor bulletin/advisory, confirm the build uses that exact vendor release, archive package metadata/patch evidence, and run relevant tests. Create a time-bound exception with an owner if the scanner cannot recognize the backport.
 
-### Bài 4 — Chỉ scan manifest
+### Exercise 4 — Scanning manifests only
 
-**Đề:** Source scan sạch nhưng production image chứa OpenSSL cũ do base image. Vì sao?
+**Prompt:** Source scans are clean, yet the production image ships an outdated OpenSSL from the base image. Why?
 
-**Lời giải:** Manifest ứng dụng không mô tả toàn bộ OS package/native library. Scan final image theo digest, cập nhật base image và rebuild.
+**Solution:** App manifests do not capture OS packages or native system libraries. Scan final images by digest, update the base image, and rebuild.
 
-### Bài 5 — Nâng Argon2 package và login lỗi
+### Exercise 5 — Upgrading Argon2 package breaks logins
 
-**Đề:** Sau upgrade, mọi verifier cũ đều bị từ chối dù password đúng. Test nào phải có trước release?
+**Prompt:** After upgrading, all legacy verifiers fail even for valid passwords. Which tests should have run pre-release?
 
-**Lời giải:** Golden fixtures tạo từ version cũ, positive/negative verify, PHC parser, exception behavior, platform/ABI và cross-version compatibility. Rollout chỉ khi current và legacy records hoạt động theo policy.
+**Solution:** Golden fixtures generated by the old version, positive/negative verifications, PHC parser checks, exception handling, platform/ABI checks, and cross-version compatibility tests. Ship only when both current and legacy records satisfy policy.
 
-### Bài 6 — Dùng npm audit fix --force
+### Exercise 6 — Running `npm audit fix --force`
 
-**Đề:** CI tự chạy force fix để pipeline xanh, làm major version đổi API nhưng tests chỉ cover happy path. Rủi ro?
+**Prompt:** CI automatically runs force-fix to turn green, bumping a major version with API changes while tests cover only the happy path. What is the risk?
 
-**Lời giải:** Có thể gây auth regression hoặc thay behavior crypto. Tạo PR riêng, review lockfile diff, update code có kiểm soát và chạy negative/legacy/performance tests trước deploy.
+**Solution:** Auth regressions or altered cryptographic behavior. Open a dedicated PR, inspect lockfile diffs, update code cleanly, and run negative, legacy, and performance tests before deploying.
 
-### Bài 7 — Advisory mới sau deploy
+### Exercise 7 — New advisory after deployment
 
-**Đề:** Image đã scan tuần trước, hôm nay công bố CVE ảnh hưởng package trong image. Scan cũ có còn đủ?
+**Prompt:** An image passed scanning last week; today a CVE is disclosed affecting a bundled package. Is last week's scan still valid?
 
-**Lời giải:** Không. Dùng SBOM/artifact digest để tìm workload bị ảnh hưởng, triage advisory mới và scan lại artifact/deployed inventory.
+**Solution:** No. Query SBOMs/artifact digests to locate affected workloads, triage the new advisory, and rescan artifacts and deployed inventories.
 
-### Bài 8 — Package transitive bị vulnerable
+### Exercise 8 — Vulnerable transitive package
 
-**Đề:** Ứng dụng không import package trực tiếp, nhưng dependency KDF kéo package parser bị lỗi. Có thể bỏ qua?
+**Prompt:** The app never imports the package directly, yet its KDF library pulls in the buggy parser. Can it be ignored?
 
-**Lời giải:** Không. Dependency transitive vẫn chạy trong process và có thể nằm trên login path. Xác định path/reachability, cập nhật parent package hoặc override được hỗ trợ rồi test.
+**Solution:** No. Transitive dependencies execute inside the process and may sit on the login path. Trace reachability, upgrade the parent package or apply a supported override, and test.
 
-### Bài 9 — SBOM không khớp image deploy
+### Exercise 9 — SBOM mismatches deployed image
 
-**Đề:** SBOM được tạo ở build A nhưng deployment dùng image tag đã bị ghi đè bằng build B. Có thể dựa vào SBOM A?
+**Prompt:** An SBOM was generated for build A, while deployment uses a tag later overwritten with build B. Can you rely on SBOM A?
 
-**Lời giải:** Không. Gắn SBOM/attestation với artifact digest và deploy theo digest immutable. Scan và ký đúng artifact sẽ chạy.
+**Solution:** No. Bind SBOMs and attestations to immutable artifact digests and deploy by digest. Scan and sign the exact artifact that runs.
 
-### Bài 10 — Lỗi KDF parser gây DoS
+### Exercise 10 — KDF parser bug triggers DoS
 
-**Đề:** Verifier trong DB có memory cost cực lớn, mỗi login request khiến process OOM. Chỉ patch package có đủ không?
+**Prompt:** A database verifier carries a massive memory cost, causing every login attempt to OOM the process. Is patching the package alone enough?
 
-**Lời giải:** Cần patch nếu có vulnerability, đồng thời validate cost bounds trước khi KDF, giới hạn input/queue/concurrency và kiểm tra dữ liệu verifier. Không để metadata không tin cậy tự quyết định tài nguyên.
+**Solution:** Patch the package if vulnerable, and also enforce cost bounds before invoking the KDF, cap inputs/queues/concurrency, and audit verifier records. Never let untrusted metadata dictate unbounded resource allocation.
 
-### Bài 11 — Package signing key bị lộ
+### Exercise 11 — Compromised package signing key
 
-**Đề:** Một maintainer key bị compromise, release package đã ký được phát hành. Chữ ký hợp lệ có chứng minh package sạch?
+**Prompt:** A maintainer's key was compromised and used to sign a release. Does a valid signature prove the package is clean?
 
-**Lời giải:** Không. Signature chỉ xác nhận signer key đã ký. Đánh giá thời gian compromise, release provenance, artifact hashes, thu hồi trust nếu cần và chuyển sang release đã xác minh.
+**Solution:** No. Signatures verify only that the key signed it. Investigate the compromise window, release provenance, and artifact hashes; revoke trust if needed and move to a verified clean release.
 
-### Bài 12 — Rollback về bản vulnerable
+### Exercise 12 — Rolling back to a vulnerable release
 
-**Đề:** Bản vá làm tăng login latency, team muốn rollback ngay về version có CVE. Điều kiện tối thiểu?
+**Prompt:** A patch increased login latency, and the team wants an immediate rollback to the CVE-affected version. What are the minimum requirements?
 
-**Lời giải:** Đánh giá exposure và exploitability, có approval/exception có hạn, compensating controls, canary/feature isolation và deadline. Không rollback âm thầm hoặc bỏ scan gate.
+**Solution:** Assess exposure and exploitability, secure time-bound exception approval, add compensating controls, use canary/feature isolation, and set a fix deadline. Never roll back silently or bypass scan gates.
 
-### Bài 13 — Dependency có CVE nhưng code path không reachable
+### Exercise 13 — CVE exists in an unreachable code path
 
-**Đề:** Scanner báo vulnerable function nhưng module không được gọi trong build hiện tại. Có thể suppress vô thời hạn?
+**Prompt:** A scanner flags a vulnerable function, yet the module is never called in the current build. Can it be suppressed permanently?
 
-**Lời giải:** Không. Lưu evidence call graph/config/build profile, xác định dynamic loading/plugin risk, owner và expiry. Review lại khi code/config thay đổi hoặc fixed release có sẵn.
+**Solution:** No. Record call-graph, config, and build-profile evidence, assess dynamic-loading/plugin risks, assign an owner, and set an expiration. Re-review whenever code/configs change or a fix ships.
 
-### Bài 14 — CVE có khả năng lộ pepper
+### Exercise 14 — CVE could expose the pepper
 
-**Đề:** Native library vulnerability có thể đọc process memory của auth service. Ngoài upgrade package, cần làm gì?
+**Prompt:** A native library flaw allows reading auth-service process memory. Besides upgrading the package, what else is required?
 
-**Lời giải:** Đánh giá process có chứa pepper, DEK, token và verifier không; xem log/telemetry và thời gian exposure. Nếu có khả năng secret bị lấy, kích hoạt credential incident response, rotate key/revoke session theo impact.
+**Solution:** Determine whether the process held peppers, DEKs, tokens, or verifiers; inspect logs/telemetry and exposure windows. If secret theft is plausible, trigger credential incident response, rotate keys, and revoke sessions based on impact.
 
-### Bài 15 — Không có fixed release
+### Exercise 15 — No fixed release available
 
-**Đề:** Dependency không còn được duy trì và chưa có bản vá. Team chỉ suppress scanner để release. Hợp lý?
+**Prompt:** A dependency is unmaintained with no patch. The team wants to suppress the scanner to ship. Is that reasonable?
 
-**Lời giải:** Không. Cô lập/tắt code path, hạn chế exposure, tìm vendor-supported fork/replacement hoặc chuyển implementation được duy trì. Exception phải có owner, expiry, evidence và compensating controls.
+**Solution:** No. Isolate or disable the code path, restrict exposure, adopt a vendor-supported fork/replacement, or migrate to a maintained implementation. Any exception needs an owner, expiration, evidence, and compensating controls.
 
-## 23. Checklist kiểm thử dependency vulnerability
+## 23. Dependency vulnerability testing checklist
 
-- [ ] Đã inventory direct, transitive, native, runtime, build, test và OS/container dependencies.
-- [ ] Manifest và lockfile được đồng bộ, review diff và dùng cho reproducible build.
-- [ ] SCA scan đúng lockfile và artifact/container image cuối cùng.
-- [ ] SBOM gắn với artifact digest, source commit, build ID và thời điểm tạo.
-- [ ] Advisory được đối chiếu với ecosystem, package identity, affected range và fixed release.
-- [ ] Triage xem severity, reachability, attacker-controlled input, exposure, privileges và exploit evidence.
-- [ ] Có kiểm tra dependency đặc thù KDF: parser, parameters, salt, CSPRNG, compare, native binding và defaults.
-- [ ] Có review package source, maintainer, release history, install scripts và registry.
-- [ ] Lockfile integrity, signature, provenance và artifact digest được xác minh theo policy.
-- [ ] Build từ untrusted PR không có production/signing/KMS secret.
-- [ ] Fixed version/backport được xác nhận từ nguồn vendor/maintainer.
-- [ ] Upgrade có review transitive diff, API/ABI, default/cost và license.
-- [ ] Regression tests bao gồm password đúng/sai, legacy verifier, malformed format, Unicode và bcrypt boundary.
-- [ ] Không rehash trước MATCH; không fallback xuống verifier yếu khi dependency lỗi.
-- [ ] Có test cost bounds, KDF concurrency, memory và DoS behavior.
-- [ ] CI gate có policy, report, owner và cơ chế xử lý finding.
-- [ ] Suppression có evidence, approver, expiry và review trigger.
-- [ ] Artifact được build, scan, ký/attest và deploy theo digest.
-- [ ] Runtime inventory được đối chiếu với SBOM; có scheduled rescan khi advisory mới xuất hiện.
-- [ ] Rollback không âm thầm đưa lại dependency vulnerable hoặc downgrade verifier policy.
-- [ ] Nếu có nguy cơ lộ verifier/pepper/token, kích hoạt credential incident response tương ứng.
-- [ ] Kết quả scan, test, artifact digest, approval và remediation được lưu để audit.
+- [ ] Inventoried direct, transitive, native, runtime, build, test, and OS/container dependencies.
+- [ ] Manifests and lockfiles stay synchronized, diff-reviewed, and used for reproducible builds.
+- [ ] SCA scans target exact lockfiles and final artifacts/container images.
+- [ ] SBOMs bind to artifact digests, source commits, build IDs, and timestamps.
+- [ ] Advisories verified by ecosystem, package identity, affected ranges, and fixed releases.
+- [ ] Triage considers severity, reachability, attacker-controlled inputs, exposure, privileges, and exploitation evidence.
+- [ ] KDF-specific dependency aspects checked: parsers, parameters, salts, CSPRNG, comparisons, native bindings, and defaults.
+- [ ] Package sources, maintainers, release histories, install scripts, and registries reviewed.
+- [ ] Lockfile integrity, signatures, provenance, and artifact digests verified per policy.
+- [ ] Untrusted PR builds isolated from production, signing, and KMS secrets.
+- [ ] Fixed versions/backports confirmed via vendor/maintainer advisories.
+- [ ] Upgrades reviewed for transitive diffs, API/ABI shifts, defaults/costs, and licenses.
+- [ ] Regression suites cover valid/invalid passwords, legacy verifiers, malformed formats, Unicode, and bcrypt boundaries.
+- [ ] Never rehash before MATCH; never fall back to weaker verifiers when dependencies fail.
+- [ ] Cost bounds, KDF concurrency, memory usage, and DoS behavior tested.
+- [ ] CI gates enforce policy, preserve reports, assign owners, and track finding resolution.
+- [ ] Suppressions include evidence, approver, expiration, and review triggers.
+- [ ] Artifacts are built, scanned, signed/attested, and deployed by digest.
+- [ ] Runtime inventories reconciled against SBOMs with scheduled rescans for new advisories.
+- [ ] Rollbacks cannot silently reintroduce vulnerable dependencies or downgrade verifier policies.
+- [ ] Potential verifier/pepper/token leaks trigger the appropriate credential incident response.
+- [ ] Scan results, tests, artifact digests, approvals, and remediations archived for auditing.
 
-**Tiêu chí hoàn thành:** Bạn thực hiện được quy trình **test dependency vulnerability** cho password hashing/auth stack: kiểm kê chính xác dependency và artifact, phát hiện và triage advisory, đánh giá code path có thể bị khai thác, kiểm tra nguồn gốc package, nâng cấp có kiểm soát, chạy regression cho verifier và login flow, đồng thời ngăn artifact chưa đạt policy đi vào production. Bạn cũng biết khi nào một finding cần patch ngay, khi nào cần workaround có hạn và khi nào phải mở credential incident vì có khả năng secret đã bị lộ.
+**Completion criteria:** You can execute an end-to-end **dependency vulnerability testing** workflow for a password hashing/auth stack: accurately inventory dependencies and artifacts, detect and triage advisories, evaluate reachable/exploitable code paths, verify package provenance, upgrade safely, run verifier and login-flow regressions, and block non-compliant artifacts from reaching production. You also know when a finding requires immediate patching, when a time-bound workaround fits, and when suspected secret exposure demands a credential incident response.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Dependency-Check](https://owasp.org/www-project-dependency-check/): phân tích dependency và đối chiếu vulnerability database.
-- [OWASP Software Component Verification Standard (SCVS)](https://owasp.org/www-project-software-component-verification-standard/): kiểm soát xác minh thành phần phần mềm.
-- [OWASP Software Supply Chain Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Software_Supply_Chain_Security_Cheat_Sheet.html): bảo vệ chuỗi cung ứng phần mềm.
-- [OWASP Vulnerable Dependency Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Vulnerable_Dependency_Management_Cheat_Sheet.html): quản lý dependency có lỗ hổng.
-- [OSV — Open Source Vulnerabilities](https://osv.dev/): cơ sở dữ liệu advisory cho package mã nguồn mở.
-- [NIST SP 800-218 — Secure Software Development Framework](https://csrc.nist.gov/pubs/sp/800/218/final): thực hành phát triển phần mềm an toàn.
-- [CycloneDX](https://cyclonedx.org/): chuẩn SBOM và supply-chain metadata.
-- [SPDX](https://spdx.dev/): chuẩn trao đổi thông tin thành phần và license.
-- [SLSA](https://slsa.dev/): framework tăng cường provenance và bảo vệ build supply chain.
-- [pip-audit](https://github.com/pypa/pip-audit): kiểm tra Python dependency theo advisory.
-- [npm audit](https://docs.npmjs.com/cli/commands/npm-audit): kiểm tra dependency trong hệ sinh thái npm.
-- [Trivy](https://trivy.dev/): quét filesystem, container image và artifact.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): yêu cầu password KDF, salt, pepper và work factor.
+- [OWASP Dependency-Check](https://owasp.org/www-project-dependency-check/): dependency analysis and vulnerability database matching.
+- [OWASP Software Component Verification Standard (SCVS)](https://owasp.org/www-project-software-component-verification-standard/): software component verification controls.
+- [OWASP Software Supply Chain Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Software_Supply_Chain_Security_Cheat_Sheet.html): protecting software supply chains.
+- [OWASP Vulnerable Dependency Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Vulnerable_Dependency_Management_Cheat_Sheet.html): managing vulnerable dependencies.
+- [OSV — Open Source Vulnerabilities](https://osv.dev/): advisory database for open-source packages.
+- [NIST SP 800-218 — Secure Software Development Framework](https://csrc.nist.gov/pubs/sp/800/218/final): secure software development practices.
+- [CycloneDX](https://cyclonedx.org/): SBOM and supply-chain metadata standard.
+- [SPDX](https://spdx.dev/): software component and license exchange standard.
+- [SLSA](https://slsa.dev/): framework for strengthening provenance and build supply-chain security.
+- [pip-audit](https://github.com/pypa/pip-audit): auditing Python dependencies against advisories.
+- [npm audit](https://docs.npmjs.com/cli/commands/npm-audit): auditing dependencies in the npm ecosystem.
+- [Trivy](https://trivy.dev/): scanning filesystems, container images, and artifacts.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDF, salt, pepper, and work factor requirements.

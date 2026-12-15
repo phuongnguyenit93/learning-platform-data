@@ -1,190 +1,190 @@
-# Thu hồi license trong Account deprovisioning
+# Reclaiming Licenses in Account Deprovisioning
 
-## 1. Thu hồi license là gì và vì sao quan trọng?
+## 1. What is License Reclamation and Why Does It Matter?
 
-Trong **Identity and Access Management (IAM)**, **thu hồi license** (*license reclamation/revocation*) là việc gỡ hoặc chấm dứt một quyền sử dụng sản phẩm, gói dịch vụ, tính năng trả phí hay suất cấp phép đã gán cho một danh tính, tài khoản hoặc workload, theo quyết định vòng đời và chính sách quản trị. Mục tiêu là **đưa trạng thái cấp phép về đúng nhu cầu thực tế**, tránh tiêu hao suất license khi không còn lý do sử dụng, đồng thời không làm mất dữ liệu nghiệp vụ hoặc tạo rủi ro truy cập trái phép.
+In **Identity and Access Management (IAM)**, **license reclamation** (*license reclamation/revocation*) is the removal or termination of a product usage right, service plan, paid feature, or licensing seat assigned to an identity, account, or workload, based on lifecycle decisions and governance policies. The goal is to **bring licensing status back into line with actual need**, avoiding wasted license seats when there is no longer a reason for use, while neither losing business data nor creating unauthorized access risks.
 
-Ví dụ: Một nhân viên nghỉ việc từng dùng bộ ứng dụng cộng tác, công cụ phân tích và phần mềm quản lý dự án. Sau khi chặn quyền truy cập, tổ chức cần xác định những license nào đang gán cho tài khoản, có dữ liệu cần bàn giao không, nguồn nào đã cấp license và thao tác nào sẽ thật sự giải phóng suất sử dụng. Chỉ vô hiệu hóa đăng nhập tại Identity Provider (IdP) **không bảo đảm** mọi license đã được thu hồi; ngược lại, gỡ license cũng **không bảo đảm** mọi cách truy cập đã bị chặn.
+For example: a departing employee previously used a collaboration suite, an analytics tool, and project management software. After blocking access rights, the organization must determine which licenses are assigned to the account, whether data needs handover, which source granted the license, and which operation will actually free the usage seat. Merely disabling login at the Identity Provider (IdP) **does not guarantee** all licenses have been reclaimed; conversely, removing a license **does not guarantee** all access methods have been blocked.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, thu hồi license thuộc giai đoạn **Account deprovisioning** và liên kết chặt với **Joiner–Mover–Leaver (JML)**. Quy trình này lấy sự kiện từ HRIS, hệ thống nhà thầu hoặc quản lý dịch vụ; phối hợp với **IdP, SSO, SCIM, RBAC/ABAC, IGA**, quản trị tài khoản dịch vụ, kiểm toán và đối soát để giảm **quyền truy cập tồn dư** lẫn **lãng phí giấy phép**.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, license reclamation belongs to the **Account deprovisioning** phase and ties closely to **Joiner–Mover–Leaver (JML)**. This process takes events from HRIS, contractor systems, or service management; coordinates with **IdP, SSO, SCIM, RBAC/ABAC, IGA**, service account governance, auditing, and reconciliation to reduce both **residual access** and **license waste**.
 
-Sau bài học, người đọc có thể phân biệt license với tài khoản và quyền truy cập, thiết kế thứ tự thu hồi an toàn, xử lý license cấp qua nhóm hoặc trực tiếp, bảo toàn dữ liệu cần thiết, xác minh suất license thực sự được giải phóng và quản lý ngoại lệ trong quy trình JML.
+After this lesson, readers will be able to distinguish licenses from accounts and access rights, design a safe reclamation order, handle group-assigned or direct licenses, preserve necessary data, verify seats are actually freed, and manage exceptions within the JML workflow.
 
-## 2. Phân biệt account, quyền truy cập, license và chi phí
+## 2. Distinguishing Account, Access Rights, License, and Cost
 
-Bốn khái niệm thường đi cùng nhau nhưng không nên đánh đồng:
+Four concepts often travel together but should not be conflated:
 
-| Khái niệm | Ví dụ | Ai thường quản lý? | Điều cần xác nhận sau Leaver |
+| Concept | Example | Who Usually Manages It? | What to Confirm After Leaver |
 | --- | --- | --- | --- |
-| **Identity** | `identityId=id-518` của một nhân viên | IAM/identity registry | Trạng thái vòng đời và sự kiện nghỉ việc chính xác |
-| **Account** | User `u-783` ở một SaaS | Ứng dụng đích, IdP hoặc provisioning connector | Account bị khóa/vô hiệu hóa theo chính sách |
-| **Entitlement** | Nhóm `report-editors`, quyền `project-admin` | IGA, application owner, API/SCIM | Không còn các quyền truy cập không được phép |
-| **License** | Suất dùng gói `COLLAB_STANDARD`, add-on `ANALYTICS_PRO` | SaaS admin, license manager hoặc IAM/IGA | Gán license đã được gỡ khi hợp lệ và trạng thái đích xác nhận |
-| **Subscription/billing** | Hợp đồng mua 500 suất theo năm | Procurement, Finance, SaaS vendor | Có thể tái sử dụng suất hoặc điều chỉnh hợp đồng theo điều kiện thương mại |
+| **Identity** | `identityId=id-518` of an employee | IAM / identity registry | Accurate lifecycle state and departure event |
+| **Account** | User `u-783` in a SaaS | Target app, IdP, or provisioning connector | Account disabled/locked per policy |
+| **Entitlement** | Group `report-editors`, permission `project-admin` | IGA, application owner, API/SCIM | No remaining unauthorized access permissions |
+| **License** | Seat for plan `COLLAB_STANDARD`, add-on `ANALYTICS_PRO` | SaaS admin, license manager, or IAM/IGA | License assignment removed when eligible and target state confirmed |
+| **Subscription/billing** | Annual contract purchasing 500 seats | Procurement, Finance, SaaS vendor | Seat can be reused or contract adjusted per commercial terms |
 
-**Thu hồi license không đồng nghĩa hoàn tiền.** Một seat đã gỡ khỏi người dùng có thể được đưa về pool để tái cấp cho người khác, nhưng chi phí hợp đồng vẫn giữ nguyên cho đến kỳ gia hạn hoặc thay đổi gói. Với license dựa trên lưu lượng hoặc mức sử dụng, chi phí có thể tính theo cơ chế khác; không nên tự giả định “gỡ một người dùng = tiết kiệm một số tiền cố định”.
+**Reclaiming a license does not equal a refund.** A seat removed from a user can be returned to the pool for reassignment to someone else, while contract billing stays unchanged until renewal or plan adjustment. For traffic- or usage-based licenses, cost may be billed under different mechanisms; never assume "removing one user = saving a fixed dollar amount."
 
-### Những trạng thái license khác nhau
+### Different License States
 
-Với một sản phẩm SaaS, có thể tồn tại:
+For a single SaaS product, there may exist:
 
-- **License đã mua/đã cam kết:** năng lực và điều kiện hợp đồng.
-- **License đã gán:** seat đang được gắn vào một tài khoản/người dùng.
-- **License có hiệu lực:** các tính năng thực sự sử dụng được theo chính sách sản phẩm.
-- **License có thể tái sử dụng:** suất đã được giải phóng và đủ điều kiện phân bổ lại.
-- **License phát sinh phí:** tiêu chí tính phí thực tế theo hợp đồng, có thể độc lập với thời điểm IAM gỡ quyền.
+- **Purchased/committed license:** contractual capacity and terms.
+- **Assigned license:** seat currently attached to an account/user.
+- **Effective license:** features actually usable per product policy.
+- **Reusable license:** seat freed and eligible for reallocation.
+- **Billable license:** actual billing criteria per contract, potentially independent of when IAM removes access.
 
-Trong thiết kế dữ liệu, không nên chỉ có cờ `hasLicense`. Hãy biết **SKU hoặc plan, nguồn gán, account đích, thời điểm hiệu lực và trạng thái quan sát được**. Một tài khoản có thể giữ nhiều license cơ sở và add-on, hoặc nhận cùng một khả năng sử dụng thông qua nhiều nhóm.
+In data design, do not rely solely on a `hasLicense` flag. Know the **SKU or plan, assignment source, target account, effective timestamp, and observed state**. One account may hold multiple base and add-on licenses, or receive the same capability through multiple groups.
 
-## 3. Những mô hình cấp phép cần nhận diện
+## 3. Licensing Models to Recognize
 
-| Mô hình | Ví dụ minh họa | Khi thu hồi cần chú ý |
+| Model | Illustrative Example | Reclamation Considerations |
 | --- | --- | --- |
-| **Named-user/assigned seat** | Một suất SaaS gán cho một user | Gỡ assignment thực tế, kiểm tra suất về pool; tài khoản có thể vẫn tồn tại |
-| **Group-based license** | Thành viên nhóm `design-users` được gán `DESIGN_PRO` | Gỡ quan hệ nhóm hoặc đổi chính sách nhóm; kiểm tra các nguồn gán khác |
-| **Add-on hoặc tier** | Người dùng có gói cơ bản và gói phân tích nâng cao | Có thể chỉ cần thu hồi add-on khi đổi vai trò; kiểm tra phụ thuộc giữa các gói |
-| **Concurrent/floating** | Chỉ giới hạn số phiên đang chạy | Kiểm tra phiên/checkout và cơ chế giải phóng ở máy chủ license; gỡ account có thể chưa đủ |
-| **Device-based** | Giấy phép gán theo thiết bị | Cần trả/gỡ khỏi thiết bị hoặc cập nhật inventory, không chỉ user account |
-| **Consumption/metered** | Tính theo request, tài nguyên hoặc mức sử dụng | Thu hồi token/quyền gọi dịch vụ và kiểm tra usage/billing; không phải luôn có seat để trả về |
-| **Service/workload-based** | License cho bot, agent, tài khoản tích hợp hoặc tài nguyên chạy nền | Kiểm tra owner, chức năng, phụ thuộc kỹ thuật, hợp đồng và phương án thay thế |
+| **Named-user / assigned seat** | One SaaS seat assigned to one user | Remove actual assignment, verify seat returns to pool; account may still exist |
+| **Group-based license** | Members of `design-users` receive `DESIGN_PRO` | Remove group relationship or change group policy; check other assignment sources |
+| **Add-on or tier** | User holds basic plan and advanced analytics plan | May only need to revoke add-on upon role change; check dependencies between plans |
+| **Concurrent / floating** | Limits only the number of running sessions | Check active sessions/checkouts and release mechanism on license server; removing account may not suffice |
+| **Device-based** | License bound to device | Must return/remove from device or update inventory, not just user account |
+| **Consumption / metered** | Billed per request, resource, or usage | Revoke tokens/service call permissions and monitor usage/billing; there may not always be a seat to return |
+| **Service / workload-based** | License for bots, agents, integration accounts, or background resources | Verify owner, function, technical dependencies, contract, and replacement plan |
 
-Các loại này có thể được kết hợp trong cùng một sản phẩm. Đối với SaaS có nhiều cấu phần, **license người dùng**, **quyền vào tenant**, **quyền ở từng workspace**, **quyền quản trị** và **định mức tính phí** có thể được quản lý ở những nơi khác nhau.
+These types can be combined within the same product. For multi-component SaaS, **user licenses**, **tenant access**, **per-workspace permissions**, **admin rights**, and **billing quotas** may be managed in separate places.
 
-## 4. Phải thu hồi license ở sự kiện nào của JML?
+## 4. Which JML Events Trigger License Reclamation?
 
-Thu hồi license không chỉ xảy ra khi người dùng nghỉ việc. Trong **Joiner–Mover–Leaver**, mỗi loại thay đổi có thể khiến tập license mong muốn biến đổi.
+License reclamation does not happen only when a user resigns. Within **Joiner–Mover–Leaver**, every type of change can alter the desired license set.
 
-| Giai đoạn | Sự kiện ví dụ | Hành động với license |
+| Phase | Example Event | License Action |
 | --- | --- | --- |
-| **Joiner** | Nhân viên mới được cấp account và gói công cụ theo vị trí | Chỉ gán những license được chính sách/owner phê duyệt; đặt hạn nếu là nhu cầu tạm |
-| **Mover** | Nhân viên đổi từ thiết kế sang kế toán | Gỡ license thiết kế không còn cần, thêm gói kế toán nếu hợp lệ, xử lý thời gian bàn giao |
-| **Leaver** | Nhân viên thôi việc hoặc nhà thầu hết hợp đồng | Chặn truy cập theo mức ưu tiên; kiểm kê, bàn giao và gỡ license theo chính sách dữ liệu/retention |
-| **Rehire** | Nhân viên cũ quay lại | Xác minh danh tính và kỳ lao động mới; cấp lại license dựa vào nhu cầu hiện tại, không tự khôi phục mọi gói cũ |
-| **Access review** | Owner xác nhận người dùng không sử dụng một add-on | Xác minh nhu cầu, thông báo và gỡ license nếu không có căn cứ duy trì |
-| **Ngừng dịch vụ** | Bot tích hợp hoặc workload bị ngừng | Thu hồi quyền, credential và các license tương ứng sau khi kiểm tra phụ thuộc |
+| **Joiner** | New employee receives account and toolset per position | Assign only policy/owner-approved licenses; set expiration if temporary need |
+| **Mover** | Employee moves from Design to Accounting | Remove no-longer-needed design license, add accounting plan if valid, manage handover window |
+| **Leaver** | Employee resigns or contractor contract ends | Block access by priority; inventory, hand over, and remove license per data/retention policy |
+| **Rehire** | Former employee returns | Verify identity and new employment period; re-assign licenses based on current need, do not auto-restore all old plans |
+| **Access review** | Owner confirms user is not using an add-on | Verify need, notify, and remove license if no basis to retain |
+| **Service retirement** | Integration bot or workload is retired | Revoke permissions, credentials, and corresponding licenses after checking dependencies |
 
-**Nguồn kích hoạt phải đáng tin:** HRIS xác nhận tình trạng nhân viên; vendor/contract management xác nhận ngày kết thúc nhà thầu; sponsor và application owner xác nhận thời hạn dự án; service registry xác nhận workload đã dừng. Một tín hiệu “không đăng nhập 90 ngày” có thể là căn cứ **đề xuất rà soát**, nhưng không nhất thiết đủ để tự thu hồi license của tài khoản có nghĩa vụ nghiệp vụ hoặc giữ dữ liệu đặc thù.
+**Trigger sources must be trustworthy:** HRIS confirms employee status; vendor/contract management confirms contractor end date; sponsors and application owners confirm project duration; service registry confirms workload shutdown. A "no login for 90 days" signal can justify **proposing a review**, but is not necessarily sufficient to automatically revoke licenses of accounts with business obligations or special data retention needs.
 
-## 5. Kiến trúc điều phối thu hồi license
+## 5. Orchestration Architecture for License Reclamation
 
 ```mermaid
 flowchart TD
-    A["HRIS / Contract registry / Service registry"] -->|Sự kiện JML có thẩm quyền| B["Identity registry + IAM"]
+    A["HRIS / Contract registry / Service registry"] -->|Authoritative JML event| B["Identity registry + IAM"]
     B --> C["IGA / Access policy / License policy"]
-    D["Application owner / Data owner / Compliance"] -->|Phê duyệt ngoại lệ, bảo toàn dữ liệu| C
-    C --> E["Tính desired account, quyền và license"]
-    E --> F["Orchestrator: kế hoạch theo thứ tự phụ thuộc"]
-    F --> G["IdP / SSO / PAM: chặn truy cập, phiên, credential"]
-    F --> H["SaaS/SCIM/API: account, nhóm, license"]
-    F --> I["Quy trình bàn giao và lưu giữ dữ liệu"]
-    G --> J["Đối soát observed state"]
+    D["Application owner / Data owner / Compliance"] -->|Approve exceptions, preserve data| C
+    C --> E["Compute desired accounts, permissions, and licenses"]
+    E --> F["Orchestrator: plan by dependency order"]
+    F --> G["IdP / SSO / PAM: block access, sessions, credentials"]
+    F --> H["SaaS/SCIM/API: accounts, groups, licenses"]
+    F --> I["Data handover and retention process"]
+    G --> J["Reconcile observed state"]
     H --> J
     I --> J
-    J --> K{"Đủ điều kiện hoàn tất?"}
-    K -->|Có| L["Đóng yêu cầu + audit + cập nhật inventory"]
-    K -->|Không| M["Partial / retry / escalation / kiểm soát tạm"]
+    J --> K{"Completion criteria met?"}
+    K -->|Yes| L["Close request + audit + update inventory"]
+    K -->|No| M["Partial / retry / escalation / temporary controls"]
 ```
 
-Trong thực tế, các nhánh của sơ đồ **không nhất thiết chạy song song**. Có ứng dụng chỉ cho phép xuất hoặc chuyển dữ liệu khi license vẫn còn gán; ứng dụng khác cho phép giữ account không license để làm lưu trữ. Workflow phải biểu diễn **phụ thuộc và thời hạn** của từng hệ thống đích. Sơ đồ không áp đặt thao tác gỡ license trước hay sau khóa account cho mọi sản phẩm.
+In practice, the branches of the diagram **do not necessarily run in parallel**. Some applications allow exporting or transferring data only while the license remains assigned; others allow keeping an unlicensed account as an archive. The workflow must represent **dependencies and deadlines** for each target system. The diagram does not prescribe removing licenses before or after disabling accounts for every product.
 
-### Ba lớp trạng thái cần theo dõi
+### Three State Layers to Track
 
-1. **Desired license state:** tổ chức đã quyết định license nào được phép tồn tại sau sự kiện.
-2. **Provisioning/execution state:** yêu cầu gỡ license đã được tạo, duyệt, gửi đi, retry hay thất bại.
-3. **Observed license state:** ứng dụng hoặc license inventory hiện cho thấy assignment nào thực sự còn tồn tại và seat nào có thể tái sử dụng.
+1. **Desired license state:** which licenses the organization has decided are permitted to exist after the event.
+2. **Provisioning/execution state:** whether the license removal request has been created, approved, sent, retried, or failed.
+3. **Observed license state:** which assignments the application or license inventory currently shows as actually existing and which seats are reusable.
 
-Khi ba lớp này khác nhau, không được ghi `COMPLETED` chỉ vì một API trả thành công. Phải phân biệt rõ `APPROVED`, `SENT`, `APPLIED`, `VERIFIED` và `PARTIAL`.
+When these three layers differ, never record `COMPLETED` merely because an API returned success. Clearly distinguish `APPROVED`, `SENT`, `APPLIED`, `VERIFIED`, and `PARTIAL`.
 
-## 6. Quy trình thu hồi license an toàn
+## 6. Safe License Reclamation Process
 
-Một quy trình đầy đủ nên được xây dựng thành các giai đoạn có điều kiện rõ ràng.
+A complete workflow should be structured into stages with clear conditions.
 
-### Bước 1 — Xác nhận sự kiện và danh tính
+### Step 1 — Confirm Event and Identity
 
-Kiểm tra nguồn đã xác thực, `sourceSubjectId`, `identityId`, loại chủ thể và thời điểm hiệu lực. Đối với leaver, cần biết đây là nghỉ việc chính thức, hết hợp đồng, đình chỉ khẩn cấp hay đổi vai trò. Đừng tìm account chỉ bằng email vì email có thể đổi hoặc được tái sử dụng.
+Verify the authenticated source, `sourceSubjectId`, `identityId`, subject type, and effective timestamp. For Leaver, know whether this is a formal resignation, contract end, emergency suspension, or role change. Never search accounts solely by email, because emails can change or be reused.
 
-Sự kiện phải có mã tương quan và phiên bản để chống xử lý lặp hoặc đến muộn. Không cho phép một sự kiện joiner/mover cũ tự phục hồi quyền hoặc license đã bị thu hồi sau leaver mới hơn.
+The event must have a correlation ID and version to guard against duplicate or late-arriving processing. Never allow an old joiner/mover event to restore permissions or licenses already revoked by a newer leaver.
 
-### Bước 2 — Xác định các license đang gán và nguồn gán
+### Step 2 — Identify Assigned Licenses and Assignment Sources
 
-Tổng hợp dữ liệu từ IAM/IGA, SaaS admin API, nhóm IdP, SCIM, inventory license, workspace và các ngoại lệ quản trị cục bộ. Cần lưu cả **gán trực tiếp**, **gán qua nhóm**, **add-on** và những license không có API tự động.
+Aggregate data from IAM/IGA, SaaS admin APIs, IdP groups, SCIM, license inventories, workspaces, and local administrative exceptions. Capture **direct assignments**, **group assignments**, **add-ons**, and licenses lacking automated APIs.
 
-Ví dụ, user được gán `ANALYTICS_PRO` qua nhóm `finance-users` đồng thời được admin gán trực tiếp. Chỉ gỡ người khỏi nhóm có thể không làm mất license. Nếu mục tiêu là thu hồi hoàn toàn, cần kiểm tra tất cả các nguồn cấp hợp lệ và xử lý theo chính sách.
+For example, a user is assigned `ANALYTICS_PRO` via the `finance-users` group and simultaneously assigned directly by an admin. Simply removing the user from the group may not revoke the license. If full reclamation is the goal, check all valid grant sources and handle per policy.
 
-### Bước 3 — Phân loại mức ưu tiên bảo mật và phụ thuộc dữ liệu
+### Step 3 — Prioritize Security and Data Dependencies
 
-Đối với leaver, thường phải **chặn đăng nhập/quyền truy cập không còn hợp lệ kịp thời**, không chờ xử lý kế toán license. Tuy nhiên, **gỡ license quá sớm** ở một số sản phẩm có thể làm tính năng xuất dữ liệu, chuyển giao hộp thư/tài liệu hoặc giữ nội dung bị hạn chế. Phải hiểu cơ chế sản phẩm, thời hạn lưu và yêu cầu bảo toàn dữ liệu trước khi gỡ license.
+For a Leaver, typically **timely blocking of invalidated login/access rights** must happen without waiting for license accounting. However, **removing a license too early** in some products can restrict data export, mailbox/document handover, or content preservation. Understand product mechanisms, retention periods, and data preservation requirements before removing licenses.
 
-Tách ít nhất hai việc:
+Separate at least two tasks:
 
-- **Thu hồi khả năng truy cập:** vô hiệu hóa account hoặc cơ chế xác thực, thu hồi quyền/phiên/token theo khả năng hệ thống; ưu tiên an ninh và thời điểm leaver.
-- **Thu hồi suất license:** sau khi xác minh điều kiện giữ dữ liệu, quyền sở hữu nội dung và yêu cầu nghiệp vụ, gỡ assignment theo API hoặc quy trình được duyệt.
+- **Revoking access capability:** disable account or authentication mechanism, revoke permissions/sessions/tokens per system capability; prioritize security and Leaver effective time.
+- **Reclaiming license seat:** after verifying data retention conditions, content ownership, and business needs, remove assignment via approved API or procedure.
 
-Nếu cần trì hoãn bước thứ hai, phải tạo **ngoại lệ có owner, lý do, mốc hết hạn và quyền truy cập đã bị chặn**. Không dùng nhu cầu giữ dữ liệu làm lý do để giữ quyền đăng nhập không được phép.
+If delaying the second step is necessary, create an **exception with an owner, reason, expiration deadline, and blocked access rights**. Never use data retention needs as an excuse to keep unauthorized login rights active.
 
-### Bước 4 — Chuyển giao, giữ hoặc xử lý dữ liệu theo chính sách
+### Step 4 — Transfer, Retain, or Process Data per Policy
 
-Trước khi thu hồi license có ảnh hưởng dữ liệu, xác định nội dung cần bàn giao: tài liệu, mailbox, dashboard, workflow, lịch, báo cáo, tự động hóa hoặc bản ghi giao dịch. Người quản lý dữ liệu xác định bên nhận và thời hạn. Việc chuyển giao phải tuân thủ phân quyền, bảo vệ dữ liệu cá nhân, legal hold hoặc retention nếu áp dụng.
+Before reclaiming a license with data impact, identify content requiring handover: documents, mailboxes, dashboards, workflows, calendars, reports, automations, or transaction records. Data managers identify recipients and deadlines. Transfers must comply with authorization, personal data protection, legal holds, or retention rules where applicable.
 
-**Không mặc định xóa tài khoản để giải phóng license.** Ứng dụng có thể hỗ trợ trạng thái unlicensed/inactive, chuyển dữ liệu cho owner khác hoặc export hợp pháp. Cũng không được mặc định rằng thu hồi license sẽ giữ nguyên dữ liệu vĩnh viễn: tác động cụ thể phải được kiểm tra theo hợp đồng và tính năng của từng sản phẩm.
+**Do not delete accounts by default to free licenses.** Applications may support unlicensed/inactive states, transferring data to another owner, or lawful export. Nor should you assume removing a license preserves data permanently: specific impacts must be verified against each product's contract and features.
 
-### Bước 5 — Thực thi thao tác gỡ license
+### Step 5 — Execute License Removal
 
-Xác định đúng tài khoản đích và SKU. Nếu license được cấp qua nhóm, thay đổi membership hoặc chính sách cấp license ở nguồn chủ quản; nếu cấp trực tiếp, gỡ assignment trực tiếp. Một số hệ thống có thể có nhiều nguồn gán, add-on phụ thuộc hoặc khóa gói cơ sở: cần đảm bảo không gỡ nhầm license khác vẫn được phê duyệt.
+Identify the exact target account and SKU. If the license was granted via group, change membership or license policy at the authoritative source; if granted directly, remove the direct assignment. Some systems may have multiple grant sources, dependent add-ons, or base-plan locks: ensure you do not mistakenly remove another still-approved license.
 
-Sử dụng API chính thức, connector đã được phân quyền tối thiểu hoặc quy trình thủ công có kiểm chứng. Ghi `requestId`, `identityId`, `targetAccountId`, `licenseSku`, `assignmentSource`, trạng thái và mã kết quả, **không ghi token hoặc secret**.
+Use official APIs, least-privilege connectors, or verified manual procedures. Log `requestId`, `identityId`, `targetAccountId`, `licenseSku`, `assignmentSource`, status, and result code; **never log tokens or secrets**.
 
-### Bước 6 — Readback và đối soát
+### Step 6 — Readback and Reconciliation
 
-Sau thao tác, kiểm tra trạng thái thực tế ở ứng dụng. Nếu gỡ license có hiệu lực bất đồng bộ, chờ và kiểm tra lại theo lịch/thỏa thuận của connector; không khẳng định đã giải phóng seat khi API chỉ nhận yêu cầu. Đối soát cả quyền truy cập còn tồn dư và dữ liệu cần bàn giao.
+After the operation, check actual status in the application. If license removal takes effect asynchronously, wait and recheck per the connector's schedule/agreement; do not claim a seat is freed when the API has only accepted the request. Reconcile both residual access rights and data requiring handover.
 
-### Bước 7 — Đóng yêu cầu, cập nhật inventory và kiểm toán
+### Step 7 — Close Request, Update Inventory, and Audit
 
-Đánh dấu hoàn tất khi các điều kiện đã định nghĩa đạt: account bị chặn theo chính sách, license mục tiêu không còn gán, dữ liệu đã xử lý hợp lệ, không có lỗi connector chưa được kiểm soát và bằng chứng được lưu. License inventory được cập nhật sau xác nhận; việc tái cấp seat cho người khác phải dựa vào trạng thái đã kiểm chứng.
+Mark complete when defined conditions are met: account blocked per policy, target license no longer assigned, data handled validly, no uncontrolled connector errors, and evidence stored. License inventory is updated after confirmation; reallocating the seat to someone else must rely on verified state.
 
-## 7. Bảng quyết định thứ tự deprovisioning
+## 7. Deprovisioning Order Decision Table
 
-Không có một thứ tự cố định phù hợp với mọi SaaS. Bảng này giúp chọn kế hoạch theo rủi ro và phụ thuộc.
+No single fixed order fits every SaaS. This table helps select a plan based on risk and dependencies.
 
-| Điều kiện | Quyết định ưu tiên | Điều không nên làm |
+| Condition | Priority Decision | What Not to Do |
 | --- | --- | --- |
-| Người dùng nghỉ việc ngay lập tức | Chặn đường đăng nhập và đặc quyền theo chính sách; đánh dấu yêu cầu license cần xử lý | Chờ gỡ license xong mới chặn truy cập |
-| Ứng dụng có dữ liệu cần chuyển và mất tính năng khi unlicense | Chặn truy cập của leaver; chuyển dữ liệu bằng tài khoản/role có thẩm quyền trước khi gỡ | Gỡ license không kiểm tra khiến dữ liệu hoặc workflow gián đoạn |
-| License gán bằng nhóm tự động | Thay đổi membership/chính sách tại nguồn gán; đọc lại tại provider | Chỉ gỡ trực tiếp tại provider rồi để nhóm tự gán lại |
-| Quyền qua nhiều nhóm hoặc đường cấp | Liệt kê và xử lý từng nguồn gán được phê duyệt | Kết luận hoàn tất chỉ vì đã rời một nhóm |
-| Mover chỉ mất tính năng nâng cao | Gỡ add-on không còn cần, giữ license cơ sở còn hợp lệ | Khóa toàn bộ account khi nhân viên vẫn cần ứng dụng |
-| Guest hết hợp đồng | Chặn truy cập theo thời hạn; đánh giá dữ liệu và gỡ license/guest | Cho quyền kéo dài vì seat đã mua trước |
-| Tích hợp machine-to-machine còn hoạt động | Đánh giá owner, kỹ thuật và hợp đồng trước khi gỡ license | Thu hồi làm hỏng tích hợp production vì nhầm tài khoản máy với nhân viên nghỉ việc |
-| Hệ thống đích đang lỗi | Đặt trạng thái partial, áp biện pháp tạm và escalation | Báo license đã thu hồi khi chưa có bằng chứng |
+| User leaves immediately | Block login paths and privileges per policy; flag license request for processing | Wait for license removal before blocking access |
+| App has data to transfer and loses features when unlicensed | Block Leaver access; transfer data using authorized account/role before removal | Remove license unchecked, disrupting data or workflows |
+| License assigned via automated group | Update membership/policy at assignment source; read back at provider | Remove only directly at provider and let group re-assign it |
+| Access via multiple groups or grant paths | List and process every approved grant source | Conclude complete just because one group was left |
+| Mover only loses advanced features | Remove unneeded add-on, keep valid base license | Disable entire account when employee still needs the app |
+| Guest contract expires | Block access per deadline; assess data and remove license/guest | Extend access because seat was prepaid |
+| Machine-to-machine integration still active | Evaluate owner, technical details, and contract before removing license | Revoke and break production integration by mistaking machine account for departing employee |
+| Target system failing | Set partial status, apply temporary controls, and escalate | Report license revoked without evidence |
 
-### Trường hợp thời gian bàn giao
+### Handover Period Scenarios
 
-Nhân viên chuyển vai trò có thể vẫn cần phần mềm cũ trong giai đoạn bàn giao. Nếu được duyệt, hãy gán **thời hạn sử dụng** và lập lịch thu hồi tự động hoặc yêu cầu có kiểm chứng. Đến hạn, hệ thống cần xử lý dù người quản lý không nhớ đóng ticket; ngoại lệ gia hạn phải có phê duyệt mới.
+An employee transferring roles may still need legacy software during a handover window. If approved, assign a **usage deadline** and schedule automated revocation or a verified task. At expiration, the system must execute even if the manager forgets to close the ticket; extension exceptions require new approval.
 
-## 8. Gán license qua nhóm và gán trực tiếp
+## 8. Group-Based vs. Direct License Assignment
 
-Hai cơ chế cấp thường gặp gây nhiều sai lệch trong deprovisioning.
+Two common assignment mechanisms cause many discrepancies in deprovisioning.
 
-**Group-based licensing:** thành viên của nhóm `project-designers` được nhận `DESIGN_PRO`. Khi nhân viên ra khỏi dự án, quy trình đúng là cập nhật membership hoặc thuộc tính dẫn đến việc gán nhóm. Nếu chỉ xóa assignment trực tiếp ở SaaS nhưng người dùng vẫn thuộc nhóm cấp license, hệ thống đồng bộ có thể **gán lại** sau một chu kỳ.
+**Group-based licensing:** members of group `project-designers` receive `DESIGN_PRO`. When an employee leaves the project, the correct flow updates membership or attributes driving group assignment. If only the direct assignment in SaaS is removed while the user remains in the license-granting group, sync may **re-assign it** after one cycle.
 
-**Direct assignment:** application admin gán license `DESIGN_PRO` trực tiếp trên user. Việc rời nhóm không ảnh hưởng assignment này. Một user có thể nhận quyền từ hai nguồn, vì vậy hệ thống cần giải quyết **tính chồng lấn** theo khả năng của nhà cung cấp.
+**Direct assignment:** an application admin assigns `DESIGN_PRO` directly to the user. Leaving the group does not affect this assignment. A user may receive rights from both sources, so the system must resolve **overlaps** according to provider capabilities.
 
-| Nguồn cấp | Cách phát hiện | Cách gỡ phù hợp |
+| Grant Source | How to Detect | Appropriate Removal Method |
 | --- | --- | --- |
-| Nhóm IdP | Mapping nhóm sang SKU hoặc license policy | Loại khỏi nhóm/đổi điều kiện membership và kiểm tra đồng bộ |
-| Nhóm/role ngay trong SaaS | License policy hoặc membership của ứng dụng | Cập nhật ở SaaS qua API hoặc console |
-| Gán trực tiếp | Assignment record ở SaaS admin/license portal | Gỡ assignment theo account và SKU được duyệt |
-| Quyền theo workspace | Workspace membership quyết định plan hoặc seat | Xóa/đổi role membership theo chính sách workspace |
-| Workflow đặc biệt | Ngoại lệ có hạn từ IGA/ticket | Chấm dứt ngoại lệ và xử lý nguồn cấp liên quan |
-| Không rõ nguồn cấp | Inventory báo seat nhưng IAM không có record | Đối soát, tìm owner và nguồn điều khiển; không gỡ tùy tiện |
+| IdP group | Group-to-SKU mapping or license policy | Remove from group / change membership rule and verify sync |
+| In-SaaS group/role | Application license policy or membership | Update in SaaS via API or console |
+| Direct assignment | Assignment record in SaaS admin / license portal | Remove assignment for approved account and SKU |
+| Workspace access | Workspace membership determines plan or seat | Remove/change role membership per workspace policy |
+| Special workflow | Time-bound exception from IGA/ticket | Terminate exception and handle related grant source |
+| Unknown grant source | Inventory reports seat but IAM has no record | Reconcile, find owner and controlling source; do not remove blindly |
 
-**Một hệ thống duy nhất nên là nơi chủ quản cho từng quan hệ cấp phát.** Nếu IAM và quản trị SaaS cùng tùy ý sửa assignment mà không đồng bộ quyết định, “drift” sẽ lặp lại sau mỗi chu kỳ.
+**A single system should be authoritative for each provisioning relationship.** If IAM and SaaS admins both modify assignments arbitrarily without syncing decisions, "drift" will recur every cycle.
 
-## 9. SCIM, IdP, SSO và license: quan hệ không đồng nhất
+## 9. SCIM, IdP, SSO, and Licenses: Heterogeneous Relationships
 
-**SCIM** là giao thức quản lý tài nguyên danh tính phổ biến qua REST, với các thao tác đối với User/Group và thuộc tính như `active`. SCIM **không định nghĩa chung cho mọi sản phẩm một thao tác chuẩn bắt buộc “reclaim license SKU X”**. Nhiều SaaS có API license riêng, hoặc license được suy ra từ nhóm/role; một số connector tích hợp quy tắc nội bộ.
+**SCIM** is a common REST protocol for identity resource management, with operations for User/Group and attributes such as `active`. SCIM **does not universally define a mandatory standard operation "reclaim license SKU X" across all products**. Many SaaS tools have dedicated license APIs, or licenses are inferred from groups/roles; some connectors embed internal rules.
 
-Ví dụ một yêu cầu SCIM PATCH vô hiệu hóa user (minh họa):
+Illustrative example of a SCIM PATCH request disabling a user:
 
 ```http
 PATCH /scim/v2/Users/sp-user-518 HTTP/1.1
@@ -198,17 +198,17 @@ Content-Type: application/scim+json
 }
 ```
 
-Yêu cầu trên thay trạng thái account **nếu provider hỗ trợ và diễn giải theo quy ước**, nhưng không mặc nhiên chứng minh seat license đã được giải phóng hoặc mọi phiên/token đã mất hiệu lực. Phải đọc tài liệu sản phẩm và kiểm tra assignment riêng.
+This request changes account status **if the provider supports and interprets it per convention**, but does not automatically prove the license seat has been freed or all sessions/tokens invalidated. Read product documentation and check assignments separately.
 
-**IdP và SSO:** vô hiệu hóa tài khoản ở IdP có thể ngăn đăng nhập mới qua SSO, nhưng ứng dụng SaaS vẫn có thể giữ account, license, session hoặc API token. Với federation OIDC/SAML, tổ chức tiếp nhận còn phải xử lý guest và quyền cục bộ theo hợp đồng tin cậy.
+**IdP and SSO:** disabling an account in the IdP can prevent new logins via SSO, yet the SaaS application may still retain the account, license, sessions, or API tokens. With OIDC/SAML federation, the relying organization must also handle guests and local permissions per the trust agreement.
 
-**RBAC/ABAC:** chính sách vai trò và thuộc tính có thể quyết định license cần dùng cho từng chức danh/dự án, nhưng chỉ là **nguồn tạo desired state**. Một license đang gán không đồng nghĩa người đó vẫn được phép truy cập tài nguyên; runtime authorization tại ứng dụng vẫn cần kiểm soát.
+**RBAC/ABAC:** role and attribute policies can determine which licenses are needed per title/project, but serve only as the **source generating desired state**. An assigned license does not mean that person is still permitted to access resources; runtime authorization at the application still needs enforcement.
 
-**PAM:** quyền quản trị có thể được cấp tạm và cần thu hồi sớm hơn chu kỳ license. Không để một seat paid trở thành căn cứ duy trì vai trò quản trị production sau sự kiện mover/leaver.
+**PAM:** administrative rights may be granted temporarily and need revocation earlier than the license cycle. Never let a paid seat become justification for maintaining production admin roles after a mover/leaver event.
 
-## 10. Thiết kế dữ liệu cho yêu cầu thu hồi license
+## 10. Data Design for License Reclamation Requests
 
-Một yêu cầu deprovisioning cần xác định **đúng đối tượng, đúng quyền cấp phép, đúng nguồn cấp và thời hạn**. Dưới đây là schema **nghiệp vụ minh họa**, không phải mẫu API chung của vendor:
+A deprovisioning request must identify **exact subject, exact licensing entitlement, exact grant source, and deadline**. Below is an **illustrative business schema**, not a universal vendor API template:
 
 ```json
 {
@@ -236,36 +236,36 @@ Một yêu cầu deprovisioning cần xác định **đúng đối tượng, đ�
 }
 ```
 
-Ví dụ trên phân biệt **trạng thái thu hồi truy cập** và **trạng thái thu hồi license**. Nếu ứng dụng cần giữ license cho thao tác bàn giao dữ liệu, `accessRevocation=BLOCKED` vẫn phải có hiệu lực theo chính sách leaver; yêu cầu không được đánh dấu hoàn tất toàn bộ khi `licenseReclamation` đang chờ.
+The example above separates **access revocation status** from **license reclamation status**. If the application must keep a license for data handover operations, `accessRevocation=BLOCKED` must still be enforced per Leaver policy; the request must not be marked fully complete while `licenseReclamation` is waiting.
 
-| Trường dữ liệu | Lý do cần thiết |
+| Data Field | Why It Is Needed |
 | --- | --- |
-| `identityId`, `targetAccountId` | Liên kết danh tính chuẩn với account đích, tránh gỡ sai người |
-| `sourceEventId` và version | Giải trình quyết định, chống retry hoặc sự kiện đến sai thứ tự |
-| `licenseSku`, `assignmentSources` | Biết gói nào và qua đường cấp nào phải thu hồi |
-| `effectiveAt` | Phân biệt yêu cầu được tạo sớm với thời điểm có hiệu lực |
-| `dataDisposition` | Theo dõi bàn giao, retention hoặc legal hold theo quyết định có thẩm quyền |
-| `accessRevocation` | Kiểm soát đường truy cập trong thời gian xử lý license |
-| `licenseReclamation` | Thể hiện tiến độ gỡ assignment và xác nhận seat |
-| `policyVersion`, actor/approval refs | Chứng minh quy tắc và người chịu trách nhiệm tại thời điểm quyết định |
+| `identityId`, `targetAccountId` | Links canonical identity to target account, avoiding removing the wrong person |
+| `sourceEventId` and version | Explains decision, guards against retries or out-of-order events |
+| `licenseSku`, `assignmentSources` | Identifies which plan and via which grant paths to revoke |
+| `effectiveAt` | Distinguishes early request creation from effective time |
+| `dataDisposition` | Tracks handover, retention, or legal hold per authoritative decision |
+| `accessRevocation` | Controls access paths during license processing |
+| `licenseReclamation` | Reflects assignment removal progress and seat confirmation |
+| `policyVersion`, actor/approval refs | Proves rules and accountable parties at decision time |
 
-**Không dùng địa chỉ email làm khóa gỡ license duy nhất.** Nếu email bị đổi hoặc tái sử dụng, việc gọi API theo email có thể gỡ nhầm license của người khác. Cần ánh xạ account ID có kiểm chứng và xử lý mơ hồ trước khi thực thi.
+**Never use email address as the sole license-removal key.** If an email changes or is reused, API calls by email can revoke the wrong person's license. Use verified account ID mappings and resolve ambiguity before execution.
 
-## 11. Thu hồi license chịu lỗi và tính lặp an toàn
+## 11. Fault-Tolerant License Reclamation and Idempotency
 
-Quy trình thường trải qua nhiều hệ thống: HRIS phát sự kiện, IAM quyết định, connector gọi API, SaaS cập nhật bất đồng bộ, inventory đọc lại. Do đó phải thiết kế cho **retry, timeout, race condition và sự kiện đến muộn**.
+Processes typically span multiple systems: HRIS emits events, IAM decides, connectors call APIs, SaaS updates asynchronously, and inventory reads back. Design must therefore account for **retries, timeouts, race conditions, and late-arriving events**.
 
 ### Idempotency
 
-Một yêu cầu `revoke license` có thể được gửi lại vì phản hồi API bị mất. Nên lưu yêu cầu theo `requestId` và trạng thái đã quan sát, dùng cách kiểm tra **license hiện còn gán không** trước khi gọi lại. Việc gỡ assignment đã biến mất có thể là trạng thái đích đã đạt, không phải lỗi cần tái tạo tài khoản.
+A `revoke license` request may be resent because an API response was lost. Store requests by `requestId` and observed state, checking **whether the license is still currently assigned** before retrying. Removing an assignment that is already gone can indicate the target state was reached, not an error requiring account recreation.
 
-**Nhưng idempotent theo request là chưa đủ.** Nếu một grant mới hợp lệ được duyệt sau mover/rejoiner, yêu cầu revoke cũ đến muộn không được gỡ license vừa cấp cho một quan hệ mới. Cần đối chiếu `identityId`, `sourceVersion`, quyết định hiện hành, hiệu lực và **generation/epoch** của lifecycle khi phù hợp.
+**However, per-request idempotency is not enough.** If a valid new grant is approved after mover/rejoiner, a late-arriving old revoke request must not remove a license just issued for a new relationship. Reconcile `identityId`, `sourceVersion`, current decision, effective time, and lifecycle **generation/epoch** where appropriate.
 
-### Xử lý thay đổi đồng thời
+### Handling Concurrent Changes
 
-Ví dụ lúc 10:00 hệ thống thu hồi license cũ theo Mover; lúc 10:01 người dùng được cấp license mới theo vai trò khác. Hai tác vụ có thể cùng sửa assignment. Bộ điều phối nên tuần tự hóa hoặc dùng cơ chế kiểm soát đồng thời theo **(targetAccountId, licenseSku)**, so sánh lại desired state mới nhất trước mỗi bước quan trọng và đọc lại kết quả.
+For example, at 10:00 the system revokes an old license per Mover; at 10:01 the user is granted a new license for another role. Two tasks may modify the assignment concurrently. The orchestrator should serialize or apply concurrency control per **(targetAccountId, licenseSku)**, re-comparing the latest desired state before each critical step and reading back the outcome.
 
-### Pseudocode luồng thu hồi
+### Reclamation Flow Pseudocode
 
 ```text
 reclaimLicense(event, identityId, target, sku):
@@ -302,176 +302,176 @@ reclaimLicense(event, identityId, target, sku):
     return PARTIAL
 ```
 
-Đoạn mã trên là **giả mã**, không xử lý mọi tính năng từng vendor. Những ngoại lệ có thể do yêu cầu giữ dữ liệu, nhóm được tái gán, gói phụ thuộc hoặc quyền ứng dụng không đồng bộ. Trong triển khai thật, cần thiết kế transaction/outbox, giới hạn lần thử, rate limit, bảo vệ credential của connector và kiểm soát người duyệt. Khi xảy ra lỗi, phải giữ thông tin để phục hồi **không nhân đôi hoặc ghi đè quyết định mới**.
+The code above is **pseudocode**, not handling every vendor feature. Exceptions may stem from data retention requirements, reassigned groups, dependent plans, or asynchronous app permissions. Real implementations need transaction/outbox design, retry limits, rate limits, connector credential protection, and approver controls. On failure, preserve state for recovery **without duplicating or overwriting newer decisions**.
 
-### Những mã trạng thái nên tách biệt
+### Status Codes That Should Be Separated
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `REQUESTED` | Đã nhận sự kiện yêu cầu thu hồi |
-| `VALIDATED` | Đã kiểm tra danh tính, nguồn, phạm vi và quyền quyết định |
-| `WAITING_FOR_DATA_DISPOSITION` | Tài khoản đã bị kiểm soát truy cập; còn công việc bàn giao/retention |
-| `APPROVED` | Điều kiện gỡ license đã được chấp thuận |
-| `SENT` | Đã yêu cầu nguồn gán hoặc SaaS gỡ assignment |
-| `APPLIED` | API/connector báo đã xử lý, chưa chắc inventory đã phản ánh |
-| `VERIFIED` | Observed state xác nhận không còn assignment theo phạm vi yêu cầu |
-| `PARTIAL` | Một hay nhiều đường cấp/đích còn khác desired state |
-| `FAILED` | Không thể tiến hành, cần can thiệp có người chịu trách nhiệm |
+| `REQUESTED` | Revocation request event received |
+| `VALIDATED` | Identity, source, scope, and decision authority verified |
+| `WAITING_FOR_DATA_DISPOSITION` | Account access controlled; handover/retention work remains |
+| `APPROVED` | License removal conditions approved |
+| `SENT` | Authoritative grant source or SaaS asked to remove assignment |
+| `APPLIED` | API/connector reported processed, inventory may not reflect yet |
+| `VERIFIED` | Observed state confirms no assignment remains within request scope |
+| `PARTIAL` | One or more grant paths/targets still differ from desired state |
+| `FAILED` | Cannot proceed, requires intervention by an accountable person |
 
-Trạng thái nên gắn với **từng license/đích**, đồng thời tổng hợp theo yêu cầu JML. Nếu một nhân viên có bốn license và một license chưa được giải phóng, deprovisioning của phần license là **partial**, kể cả ba gói khác đã hoàn tất.
+Statuses should be tracked **per license/target**, as well as aggregated per JML request. If an employee has four licenses and one has not yet been freed, deprovisioning for the license portion is **partial**, even if the other three plans are complete.
 
-## 12. Đối soát license: xác nhận đã thu hồi thật sự
+## 12. License Reconciliation: Confirming Actual Reclamation
 
-Một luồng thành công cần phân biệt ba phép kiểm tra:
+A successful workflow must distinguish three checks:
 
-1. **Assignment:** license mục tiêu còn được gán cho account nào không? Có nguồn khác tự gán lại không?
-2. **Access:** account có còn phiên, token, quyền trực tiếp hoặc đường truy cập không được phép nào không?
-3. **Capacity/billing:** seat đã về pool có thể cấp lại chưa? Trạng thái chi phí/hợp đồng có thật sự thay đổi không?
+1. **Assignment:** is the target license still assigned to any account? Is another source automatically reassigning it?
+2. **Access:** does the account still have sessions, tokens, direct permissions, or unauthorized access paths?
+3. **Capacity/billing:** has the seat returned to the reusable pool? Has cost/contract status actually changed?
 
-| Desired state | Quan sát thực tế | Diễn giải/hướng xử lý |
+| Desired State | Actual Observation | Interpretation / Handling |
 | --- | --- | --- |
-| Không còn SKU `DESIGN_PRO` | Assignment biến mất; pool tăng một seat theo dữ liệu vendor | License đã thu hồi; cần kiểm tra quyền truy cập liên quan riêng |
-| Không còn SKU `DESIGN_PRO` | Assignment trực tiếp đã xóa nhưng vẫn gán qua nhóm | Chưa hoàn tất; xử lý nhóm và đối soát lại |
-| Account đã bị khóa | SaaS vẫn báo license có hiệu lực | Truy cập có thể bị chặn nhưng license chưa được reclaim |
-| Account không còn license | SaaS vẫn cho truy cập bằng session/token khác | Có rủi ro truy cập tồn dư; xử lý ở luồng an ninh |
-| License đã gỡ | Báo cáo billing chưa giảm | Có thể do hợp đồng/cách tính phí; cần đối chiếu với procurement, không sửa số liệu tùy ý |
-| License giữ tạm vì legal hold hoặc bàn giao | Tài khoản bị chặn, ngoại lệ còn hạn và owner | Trạng thái hợp lệ tạm thời, phải rà soát trước hạn |
-| License quota vẫn đầy | Vendor chưa đồng bộ hoặc có license khác chiếm chỗ | Kiểm tra trạng thái và quy tắc tính suất, không tự suy lỗi API |
+| No SKU `DESIGN_PRO` | Assignment gone; pool increased by one seat per vendor data | License reclaimed; check related access rights separately |
+| No SKU `DESIGN_PRO` | Direct assignment deleted but still assigned via group | Incomplete; handle group and reconcile again |
+| Account disabled | SaaS still reports license active | Access may be blocked, yet license has not been reclaimed |
+| Account has no license | SaaS still allows access via another session/token | Residual access risk; handle in security workflow |
+| License removed | Billing report has not decreased | May be due to contract/billing model; reconcile with procurement, do not alter figures arbitrarily |
+| License held temporarily due to legal hold or handover | Account blocked, exception within deadline and has owner | Valid temporary state, must review before deadline |
+| License quota still full | Vendor not yet synced or other licenses occupy seats | Check status and seat-counting rules, do not assume API error |
 
-### Reconciliation theo chu kỳ
+### Periodic Reconciliation
 
-Dù có workflow tự động, nên định kỳ đối chiếu **người/đối tác/đơn vị còn hoạt động**, **account đích**, **license assignment**, **source group** và **ngoại lệ còn hiệu lực**. Báo cáo hữu ích gồm license gán cho leaver, license của guest hết hạn, add-on không còn vai trò tương ứng, seat không có owner và license đã gỡ theo IAM nhưng vẫn có ở SaaS.
+Even with automated workflows, periodically reconcile **active personnel/partners/units**, **target accounts**, **license assignments**, **source groups**, and **active exceptions**. Useful reports include licenses assigned to Leavers, expired guest licenses, add-ons without matching roles, ownerless seats, and licenses removed in IAM that still exist in SaaS.
 
-Đối với ứng dụng legacy không có API đọc trạng thái, phải có quy trình xuất báo cáo hoặc xác nhận có bằng chứng do người có quyền thực hiện. **Trạng thái ticket “Closed” một mình chưa chứng minh license đã thật sự thu hồi**.
+For legacy applications lacking status-read APIs, establish a report-export procedure or evidence-backed confirmation by an authorized person. **Ticket status "Closed" alone does not prove a license was actually reclaimed.**
 
-## 13. Dữ liệu, retention, legal hold và sự phụ thuộc chức năng
+## 13. Data, Retention, Legal Hold, and Functional Dependencies
 
-Đây là phần dễ bị bỏ sót khi tối ưu license. Một số ứng dụng liên kết khả năng quản trị dữ liệu với license hoặc trạng thái account. Khi thu hồi, cần xác định:
+This is easily missed when optimizing licenses. Some applications tie data management capabilities to licenses or account status. Upon reclamation, identify:
 
-- **Tài liệu và nội dung:** ai là owner mới của file, dashboard, workspace, notebook, lịch hoặc báo cáo?
-- **Workflow/automation:** nhiệm vụ nào chạy dưới account của người rời tổ chức và có ngừng nếu license bị gỡ không?
-- **Mail và giao tiếp:** mailbox, lịch hẹn hoặc lưu trữ liên quan có chính sách bàn giao hay lưu giữ nào?
-- **Retention và eDiscovery:** có chính sách lưu trữ, điều tra, legal hold hoặc nghĩa vụ pháp lý đang áp dụng không?
-- **Dữ liệu cá nhân:** có cần giảm thời gian giữ bản sao, phân quyền người xem và xóa đúng hạn theo chính sách không?
+- **Documents and content:** who is the new owner of files, dashboards, workspaces, notebooks, calendars, or reports?
+- **Workflows/automation:** which tasks run under the departing person's account and will stop if the license is removed?
+- **Mail and communication:** do relevant mailboxes, appointments, or archives have handover or retention policies?
+- **Retention and eDiscovery:** are archival policies, investigations, legal holds, or legal obligations active?
+- **Personal data:** do copy retention periods, viewer permissions, and timely deletion need adjustment per policy?
 
-Không có câu trả lời chung “phải giữ license trong 30/60/90 ngày”: thời hạn phụ thuộc hợp đồng, sản phẩm, chính sách dữ liệu và pháp lý. Quy trình phải tham chiếu đến chính sách hiện hành và quyết định owner có thẩm quyền, **không tự suy ra một hạn cố định**.
+There is no universal answer like "must keep licenses for 30/60/90 days": durations depend on contracts, products, data policies, and legal rules. Workflows must reference active policy and authorized owner decisions, **never inferring a hardcoded duration**.
 
-### Ngoại lệ giữ license nhưng chặn truy cập
+### Exception: Keeping License While Blocking Access
 
-Một ứng dụng có thể yêu cầu giữ license để chuyển dữ liệu, dù người dùng đã nghỉ việc. Trong trường hợp đó:
+An application may require keeping a license to transfer data, even though the user has resigned. In that case:
 
-1. Chặn truy cập của người rời tổ chức theo chính sách an ninh.
-2. Gán người chịu trách nhiệm và mục đích giữ license rõ ràng.
-3. Chỉ cho người quản trị/bên nhận đã được phép xử lý dữ liệu cần thiết.
-4. Đặt hạn chót, cảnh báo và cơ chế gia hạn có phê duyệt.
-5. Xác minh chuyển giao/retention hoàn tất rồi gỡ license và đối soát.
+1. Block the departing person's access per security policy.
+2. Assign an accountable person and clear purpose for retaining the license.
+3. Allow only authorized administrators/recipients to process necessary data.
+4. Set a firm deadline, alerts, and an approved extension mechanism.
+5. Verify transfer/retention completion, then remove the license and reconcile.
 
-Không nên chia sẻ mật khẩu của người đã nghỉ việc để truy cập dữ liệu. Dùng khả năng chuyển giao hoặc quyền quản trị được nhà cung cấp cho phép và kiểm toán các thao tác.
+Do not share the departing person's password to access data. Use provider-permitted transfer capabilities or administrative rights and audit all actions.
 
-## 14. Service account, bot và danh tính bên ngoài
+## 14. Service Accounts, Bots, and External Identities
 
-### Workload/service account
+### Workload / Service Accounts
 
-Không phải mọi license thuộc về một cá nhân. Một số sản phẩm tính phí cho bot, agent, tài khoản tích hợp, tenant hoặc workload. Một service account có thể giữ license cần thiết cho quy trình sản xuất; xóa seat khi **người tạo ban đầu nghỉ việc** có thể làm hỏng dịch vụ.
+Not every license belongs to an individual. Some products bill for bots, agents, integration accounts, tenants, or workloads. A service account may hold a license essential to production processes; deleting the seat when the **original creator resigns** can break services.
 
-Cần kiểm tra:
+Verify:
 
-- Workload/dịch vụ có tiếp tục vận hành không?
-- **Service owner** hiện tại là ai, có người thay thế và hợp đồng/chi phí còn được duyệt không?
-- License gắn với account, tenant, thiết bị hay dung lượng xử lý?
-- Nếu workload dừng, những credential, secret, API key và quyền tích hợp nào phải thu hồi cùng license?
-- Nếu chỉ đổi owner, có cần đổi assignment hay chỉ thay hồ sơ trách nhiệm/chi phí?
+- Does the workload/service continue operating?
+- Who is the current **service owner**, is there a successor, and are contract/costs still approved?
+- Is the license bound to an account, tenant, device, or processing capacity?
+- If the workload stops, which credentials, secrets, API keys, and integration permissions must be revoked alongside the license?
+- If only the owner changes, does the assignment need changing or only accountability/cost records?
 
-Sự kiện **leaver của nhân viên sở hữu** trước hết kích hoạt chuyển giao trách nhiệm của service account; **leaver của workload** mới là căn cứ xem xét deprovisioning danh tính dịch vụ khi không còn nhu cầu.
+A **human owner's leaver** event first triggers transferring accountability of the service account; a **workload leaver** is the basis for considering deprovisioning the service identity when no longer needed.
 
-### External identity, nhà thầu và guest
+### External Identities, Contractors, and Guests
 
-Đối với nhà thầu B2B, nguồn có thẩm quyền có thể là hợp đồng, sponsor hoặc hệ thống quản trị đối tác. Khi hợp đồng hết hạn, tổ chức tiếp nhận không nên chờ IdP bên ngoài xóa user mới thu hồi quyền truy cập và license ở tenant của mình.
+For B2B contractors, the authoritative source may be a contract, sponsor, or partner management system. When a contract expires, the host organization should not wait for the external IdP to delete the user before revoking access and licenses in its own tenant.
 
-Ví dụ, một guest thuộc `partnerId=vendor-b` có license phân tích. Nếu guest vẫn đăng nhập được ở IdP của đối tác sau khi hợp đồng với tổ chức tiếp nhận kết thúc, tổ chức tiếp nhận vẫn phải **chặn quyền cục bộ**, xử lý dữ liệu và thu hồi license đúng hạn; đó là hai trách nhiệm độc lập.
+For example, a guest from `partnerId=vendor-b` holds an analytics license. If the guest can still log into the partner's IdP after the contract with the host organization ends, the host organization must still **block local rights**, handle data, and reclaim the license on time; those are two independent responsibilities.
 
-## 15. Bảo mật, kiểm toán và thước đo chất lượng
+## 15. Security, Auditing, and Quality Metrics
 
-### Audit trail cần lưu những gì?
+### What Should the Audit Trail Store?
 
-Một quyết định thu hồi license phải truy được từ sự kiện đầu vào tới trạng thái cuối:
+A license reclamation decision must be traceable from input event to final state:
 
-- Nguồn sự kiện JML đáng tin, thời gian nhận, thời gian hiệu lực và phiên bản.
-- `identityId`, account ID tại provider, application ID, SKU và nguồn assignment.
-- Chính sách/phiên bản, lý do, approver, owner dữ liệu, quyết định giữ tạm hoặc chuyển giao.
-- Thao tác theo nguồn gán, mã request/correlation ID, thời điểm gửi, kết quả và lỗi.
-- Kết quả đối soát assignment, trạng thái truy cập, năng lực seat đã giải phóng, trạng thái ticket và ngoại lệ.
-- Thời điểm đóng, người chịu trách nhiệm nếu chưa hoàn tất và kỳ rà soát tiếp theo.
+- Trusted JML event source, received time, effective time, and version.
+- `identityId`, provider account ID, application ID, SKU, and assignment source.
+- Policy/version, reason, approver, data owner, temporary hold or transfer decision.
+- Operations per grant source, request/correlation ID, sent timestamp, outcome, and errors.
+- Assignment reconciliation result, access state, freed seat capacity, ticket status, and exceptions.
+- Closure timestamp, accountable person if incomplete, and next review cycle.
 
-**Không ghi access token, mật khẩu, khóa bí mật hoặc dữ liệu cá nhân không cần thiết vào log.** Dashboard tối ưu chi phí thường chỉ cần số liệu tổng hợp và tham chiếu có phân quyền, không cần chứa bản sao tài liệu định danh.
+**Never log access tokens, passwords, secret keys, or unnecessary personal data.** Cost-optimization dashboards typically need only aggregated metrics and access-controlled references, not copies of identity documents.
 
-### Các chỉ số vận hành
+### Operational Metrics
 
-| Chỉ số | Diễn giải |
+| Metric | Explanation |
 | --- | --- |
-| **License reclaim completion rate** | Tỷ lệ license thuộc diện phải thu hồi đã xác nhận không còn assignment |
-| **Time to reclaim** | Thời gian từ mốc cần thu hồi đến khi observed state đạt yêu cầu |
-| **Leaver with paid license** | Số danh tính đã leaver vẫn giữ paid seat, tách ngoại lệ được duyệt và chưa xử lý |
-| **Stale license assignments** | Gán license không còn lý do nghiệp vụ hoặc không khớp desired state |
-| **Partial/failure backlog** | Số yêu cầu lỗi, tuổi yêu cầu và hệ thống đích bị ảnh hưởng |
-| **Seat reuse rate** | Tỷ lệ suất đã giải phóng được tái phân bổ theo chính sách |
-| **Potential avoidable cost** | Ước tính cơ hội tối ưu theo giá và hợp đồng, **không tự coi là khoản tiết kiệm đã thực hiện** |
-| **Retention exception overdue** | License được giữ do dữ liệu/ngoại lệ nhưng đã quá hạn rà soát |
+| **License reclaim completion rate** | Percentage of licenses due for reclamation confirmed to have no remaining assignment |
+| **Time to reclaim** | Time from mandatory reclamation milestone until observed state meets requirements |
+| **Leaver with paid license** | Number of Leaver identities still holding paid seats, separating approved exceptions from unhandled cases |
+| **Stale license assignments** | License assignments lacking business justification or mismatching desired state |
+| **Partial/failure backlog** | Number of failed requests, request age, and affected target systems |
+| **Seat reuse rate** | Percentage of freed seats reallocated per policy |
+| **Potential avoidable cost** | Estimated optimization opportunity based on pricing and contracts, **not automatically treated as realized savings** |
+| **Retention exception overdue** | Licenses retained for data/exceptions that are past review deadline |
 
-Các mục tiêu phải theo mức độ rủi ro và điều khoản thương mại; không nên áp một thời gian reclaim chung cho cả SaaS quản lý tài liệu, công cụ thiết kế, ứng dụng đặc quyền và license theo thiết bị.
+Targets must reflect risk levels and commercial terms; do not apply a single reclaim duration across document management SaaS, design tools, privileged apps, and device-based licenses.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-**Lỗi 1 — Vô hiệu hóa IdP rồi coi như đã thu hồi license.** Ứng dụng có thể vẫn gán paid seat; cần kiểm tra assignment tại vendor.
+**Mistake 1 — Disabling IdP and assuming licenses are reclaimed.** Applications may still have paid seats assigned; assignments must be checked at the vendor.
 
-**Lỗi 2 — Gỡ license trước khi biết ảnh hưởng dữ liệu.** Có thể làm gián đoạn chuyển giao hoặc lưu trữ; cần kế hoạch retention có owner nhưng vẫn chặn truy cập không hợp lệ.
+**Mistake 2 — Removing licenses before knowing data impact.** Can disrupt transfers or archiving; requires a retention plan with an owner while still blocking invalid access.
 
-**Lỗi 3 — Chỉ gỡ assignment trực tiếp trong khi nhóm đang tự gán lại.** Phải tìm đúng nguồn cấp và đối soát sau đồng bộ.
+**Mistake 3 — Removing only direct assignment while a group re-assigns it.** Find the exact grant source and reconcile after sync.
 
-**Lỗi 4 — Xóa account ngay để tiết kiệm.** Xóa account có thể gây tác động dữ liệu và workflow khác gỡ license; cần đánh giá khả năng unlicensed/inactive của từng sản phẩm.
+**Mistake 4 — Deleting accounts immediately to save money.** Deleting accounts can have different data and workflow impacts than removing licenses; evaluate each product's unlicensed/inactive capabilities.
 
-**Lỗi 5 — Lấy email làm khóa thực thi.** Email thay đổi hoặc tái sử dụng có thể khiến gỡ nhầm user; dùng ánh xạ account đích ổn định.
+**Mistake 5 — Using email as the execution key.** Email changes or reuse can remove the wrong user; use stable target account mappings.
 
-**Lỗi 6 — Gỡ mọi license khi nhân viên đổi phòng.** Người đó vẫn có thể cần license cơ bản; Mover yêu cầu tính lại desired state, chỉ gỡ phần không còn cần.
+**Mistake 6 — Removing all licenses when an employee changes departments.** The person may still need baseline licenses; Mover requires recomputing desired state and removing only what is no longer needed.
 
-**Lỗi 7 — Đánh dấu hoàn tất khi connector trả HTTP thành công.** Phải kiểm tra assignment và seat sau khi provider cập nhật.
+**Mistake 7 — Marking complete when connector returns HTTP success.** Verify assignments and seats after the provider updates.
 
-**Lỗi 8 — Không xử lý license của service account.** Tài khoản máy có owner và vòng đời riêng; bỏ qua tạo chi phí tồn dư, nhưng gỡ nhầm có thể gây sự cố sản xuất.
+**Mistake 8 — Neglecting service account licenses.** Machine accounts have their own owners and lifecycles; ignoring them creates residual costs, while blind removal can cause production outages.
 
-**Lỗi 9 — Coi license được reclaim đồng nghĩa chi phí hóa đơn giảm ngay.** Hợp đồng có thể cam kết trước; phân biệt seat có thể tái dùng, năng lực đã mua và chi phí thực tế.
+**Mistake 9 — Treating reclaimed licenses as immediate billing reduction.** Contracts may be pre-committed; distinguish reusable seats, purchased capacity, and actual billing.
 
-**Lỗi 10 — Sự kiện cũ gỡ license vừa cấp cho rehire.** Phải áp dụng version, quyết định hiện hành và xử lý đồng thời an toàn.
+**Mistake 10 — Stale event removing a license just granted to a rehire.** Enforce versioning, current decisions, and safe concurrency handling.
 
-## 17. Tình huống đầy đủ: leaver có dữ liệu cần bàn giao
+## 17. Complete Scenario: Leaver With Data Requiring Handover
 
-Nhân viên An có tài khoản IdP `idp-518` và account `sp-user-518` tại ứng dụng cộng tác. Hai license được gán là `COLLAB_STANDARD` (qua nhóm `all-employees`) và `ANALYTICS_PRO` (gán trực tiếp). An nghỉ việc vào ngày 01/12/2026; một dashboard quan trọng và nhiều tài liệu đang thuộc quyền sở hữu của account này.
+Employee An has IdP account `idp-518` and account `sp-user-518` in a collaboration app. Two assigned licenses are `COLLAB_STANDARD` (via group `all-employees`) and `ANALYTICS_PRO` (direct assignment). An resigns on 01/12/2026; a critical dashboard and multiple documents are owned by this account.
 
-**Giai đoạn 1 — Xác nhận leaver.** HRIS phát sự kiện có định danh nhân viên ổn định và ngày hiệu lực. IAM liên kết tới `identityId=id-518`, xác nhận phiên bản không cũ và chặn truy cập theo quy định khi leaver có hiệu lực. Tài khoản SaaS và mọi con đường truy cập liên quan được xử lý theo chính sách, không chờ gỡ license.
+**Stage 1 — Confirm leaver.** HRIS emits an event with stable employee identifier and effective date. IAM correlates to `identityId=id-518`, confirms version is not stale, and blocks access per policy when the leaver takes effect. The SaaS account and all related access paths are handled per policy without waiting for license removal.
 
-**Giai đoạn 2 — Kiểm kê license và dữ liệu.** Connector báo `COLLAB_STANDARD` được cấp qua nhóm, `ANALYTICS_PRO` cấp trực tiếp. Data owner xác định dashboard cần chuyển cho nhóm Finance. Ứng dụng yêu cầu một cấu hình nhất định để hoàn tất bàn giao; nhóm quản trị lập ngoại lệ giữ license cần thiết trong thời gian ngắn, có người chịu trách nhiệm và hạn phê duyệt. Không cho An tiếp tục đăng nhập.
+**Stage 2 — Inventory licenses and data.** The connector reports `COLLAB_STANDARD` is granted via group, `ANALYTICS_PRO` directly. The data owner determines the dashboard must transfer to the Finance team. The app requires a specific configuration to complete handover; the admin team establishes a short-term exception keeping the needed license, with an accountable person and approval deadline. An is not permitted to continue logging in.
 
-**Giai đoạn 3 — Thu hồi.** Sau khi dashboard được bàn giao và xác minh, bộ điều phối loại account khỏi nhóm cấp `COLLAB_STANDARD` và gỡ `ANALYTICS_PRO` trực tiếp. Nếu provider xử lý chậm, workflow ở `SENT` hoặc `PARTIAL`, chưa coi seat là trống.
+**Stage 3 — Reclamation.** After the dashboard is handed over and verified, the orchestrator removes the account from the group granting `COLLAB_STANDARD` and removes `ANALYTICS_PRO` directly. If the provider processes slowly, the workflow stays in `SENT` or `PARTIAL`, not yet treating the seats as free.
 
-**Giai đoạn 4 — Đối soát.** API đọc lại account và xác nhận hai assignment không còn, inventory cập nhật năng lực có thể tái sử dụng. Nếu gói `COLLAB_STANDARD` xuất hiện lại, hệ thống kiểm tra các nhóm hoặc chính sách còn gán và khắc phục. Log liên kết `sourceEventId`, `identityId`, SKU, owner, ngoại lệ dữ liệu và từng kết quả.
+**Stage 4 — Reconciliation.** The API reads back the account and confirms both assignments are gone; inventory updates reusable capacity. If `COLLAB_STANDARD` reappears, the system checks remaining granting groups or policies and remediates. Logs link `sourceEventId`, `identityId`, SKU, owner, data exception, and each outcome.
 
-**Giai đoạn 5 — Báo cáo tài chính.** License được đưa về pool theo dữ liệu provider. Bộ phận mua sắm đối chiếu hợp đồng để quyết định phân bổ lại hoặc giảm số lượng ở lần gia hạn. Không ghi nhận “tiết kiệm ngay hai suất” nếu hợp đồng vẫn tính phí đến kỳ tiếp theo.
+**Stage 5 — Financial reporting.** Licenses return to the pool per provider data. Procurement reviews the contract to decide reallocation or quantity reduction at the next renewal. Do not report "immediate savings of two seats" if the contract still bills through the next term.
 
-Tình huống cho thấy **thu hồi license là hoạt động có ràng buộc kỹ thuật, nghiệp vụ, dữ liệu và thương mại**. Chỉ khi các ràng buộc được kiểm soát, tổ chức mới giảm được chi phí dư thừa mà không mở lại đường truy cập hoặc làm gián đoạn dữ liệu.
+This scenario shows that **license reclamation is an activity constrained by technical, business, data, and commercial factors**. Only when these constraints are controlled can the organization reduce excess costs without reopening access paths or disrupting data.
 
-## 18. Checklist triển khai thu hồi license
+## 18. License Reclamation Implementation Checklist
 
-1. **Đúng danh tính:** sự kiện JML có nguồn có thẩm quyền, `identityId` và account ID đích đã xác minh chưa?
-2. **Đúng mục tiêu:** cần chặn account, thu hồi entitlement, gỡ license, hủy subscription hay nhiều thao tác khác nhau?
-3. **Đúng nguồn cấp:** license đến từ group, direct assignment, workspace, device hay chính sách tự động? Có nhiều nguồn gán đồng thời không?
-4. **Đúng thời điểm:** thời điểm chặn truy cập và thời điểm gỡ license khác nhau thế nào, có ngày hiệu lực/ngoại lệ không?
-5. **An toàn dữ liệu:** có nội dung, workflow, legal hold hoặc retention cần xử lý trước khi unlicense không? Ai phê duyệt và chịu trách nhiệm?
-6. **RBAC/ABAC:** Mover có tính lại license và quyền cần giữ/bỏ từ vai trò/thuộc tính đã được xác minh không?
-7. **IdP/SSO:** đã xử lý các đường đăng nhập, phiên, token và đặc quyền độc lập với thao tác gỡ license chưa?
-8. **SCIM/API:** connector thực sự hỗ trợ thao tác license nào, và phản hồi có thể xác minh ở provider không?
-9. **Chịu lỗi:** retry, timeout, version, xử lý đồng thời, gán lại qua nhóm và rehire có cơ chế an toàn không?
-10. **Service account:** workload và owner có còn hợp lệ, việc gỡ license có ảnh hưởng dịch vụ đang chạy không?
-11. **Đối soát:** license không còn gán ở tất cả nguồn cấp, account/đường truy cập không hợp lệ đã bị chặn và seat có thể tái dùng đã được xác nhận chưa?
-12. **Kiểm toán:** có nguồn sự kiện, policy, quyết định, owner, kết quả, ngoại lệ và lịch xử lý đến khi hoàn tất không?
-13. **Chi phí:** đã phân biệt license trả về pool với tiết kiệm hóa đơn thực tế theo hợp đồng chưa?
+1. **Right identity:** does the JML event have an authoritative source, with `identityId` and target account ID verified?
+2. **Right target:** do we need to block the account, revoke entitlements, remove licenses, cancel subscriptions, or multiple distinct actions?
+3. **Right grant source:** do licenses come from groups, direct assignments, workspaces, devices, or automated policies? Are multiple grant sources active simultaneously?
+4. **Right timing:** how do access-blocking time and license-removal time differ, and are there effective dates/exceptions?
+5. **Data safety:** is there content, workflows, legal holds, or retention to process before unlicensing? Who approves and is accountable?
+6. **RBAC/ABAC:** does Mover recompute licenses and permissions to keep/remove from verified roles/attributes?
+7. **IdP/SSO:** have login paths, sessions, tokens, and privileges been handled independently of license removal?
+8. **SCIM/API:** which license operations does the connector genuinely support, and can responses be verified at the provider?
+9. **Fault tolerance:** are retries, timeouts, versioning, concurrency handling, group re-assignment, and rehires safely handled?
+10. **Service accounts:** are workloads and owners still valid, and will removing licenses affect running services?
+11. **Reconciliation:** are licenses no longer assigned across all grant sources, invalid accounts/access paths blocked, and reusable seats confirmed?
+12. **Auditing:** are event source, policy, decision, owner, outcomes, exceptions, and resolution schedules tracked to completion?
+13. **Cost:** have licenses returned to the pool been distinguished from actual invoice savings under the contract?
 
-**Thu hồi license trong Account deprovisioning không chỉ là thao tác bỏ một ô chọn ở giao diện quản trị.** Đây là quá trình xác nhận nhu cầu không còn, ngăn quyền truy cập trái phép, xử lý dữ liệu có trách nhiệm, gỡ đúng nguồn cấp phép và đối soát kết quả thực tế. Khi được kết nối với JML, IdP, SSO, SCIM, RBAC/ABAC, quản lý service account và kiểm toán, hoạt động này giúp tổ chức vừa giảm cấp phép dư thừa vừa hạn chế quyền truy cập tồn dư.
+**Reclaiming licenses in Account deprovisioning is not merely unchecking a box in an admin UI.** It is the process of confirming need has ended, preventing unauthorized access, handling data responsibly, removing the right licensing sources, and reconciling actual outcomes. Connected with JML, IdP, SSO, SCIM, RBAC/ABAC, service account management, and auditing, this activity enables organizations to reduce redundant licensing while curbing residual access.

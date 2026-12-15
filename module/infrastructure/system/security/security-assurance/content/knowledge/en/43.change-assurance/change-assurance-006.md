@@ -1,279 +1,279 @@
-# Emergency change: Bảo đảm an toàn cho thay đổi khẩn cấp
+# Emergency change: Assuring safety for urgent changes
 
-## 1. Emergency change là gì?
+## 1. What is an emergency change?
 
-Trong **Change assurance**, tổ chức cần chứng minh rằng những thay đổi đối với hệ thống được nhận diện, đánh giá rủi ro, phê duyệt, thực hiện và kiểm chứng theo mức độ ảnh hưởng đến bảo mật và hoạt động. Khi sự cố nghiêm trọng xảy ra hoặc mối đe dọa đòi hỏi can thiệp ngay, quy trình thay đổi thông thường có thể không đáp ứng được thời gian cần thiết.
+In **Change assurance**, organizations must demonstrate that system changes are identified, risk-assessed, approved, executed, and verified commensurate with their security and operational impact. When a severe incident strikes or an active threat demands immediate intervention, standard change workflows may not meet required response timelines.
 
-**Emergency change** (thay đổi khẩn cấp) là thay đổi cần được triển khai trong thời gian rất ngắn nhằm xử lý hoặc ngăn chặn ảnh hưởng nghiêm trọng, với quy trình đánh giá và phê duyệt **được rút gọn theo chính sách nhưng vẫn có trách nhiệm và bằng chứng**. Nó có thể liên quan đến cấu hình, ứng dụng, hạ tầng, mạng, IAM, khóa/chứng thư hoặc security controls.
+An **emergency change** is a change requiring deployment within a very short timeframe to contain or prevent severe impact, using an assessment and approval workflow that is **streamlined per policy while retaining accountability and evidence**. It may involve configurations, applications, infrastructure, networking, IAM, keys/certificates, or security controls.
 
-Ví dụ:
+Examples:
 
-- Chặn khẩn cấp một đường truy cập đang bị khai thác trên API công khai.
-- Thu hồi khóa truy cập bị lộ và luân chuyển thông tin xác thực liên quan.
-- Triển khai bản vá ngoài lịch vì lỗ hổng nghiêm trọng đang bị khai thác trên dịch vụ trọng yếu.
-- Chuyển lưu lượng sang vùng hoạt động an toàn để giảm tác động từ sự cố nghiêm trọng.
-- Điều chỉnh gấp rule tường lửa hoặc WAF để chặn kỹ thuật tấn công đã quan sát thấy.
+- Urgently blocking an actively exploited access path on a public API.
+- Revoking a compromised access key and rotating associated credentials.
+- Deploying an out-of-band patch for an actively exploited critical vulnerability on a vital service.
+- Shifting traffic to a safe operating zone to limit severe incident impact.
+- Rapidly adjusting firewall or WAF rules to block observed attack techniques.
 
-Không phải thay đổi nào được yêu cầu “làm ngay” cũng là emergency change. Một yêu cầu kinh doanh bị quên lịch, tính năng ra mắt muộn hoặc cấu hình thường lệ muốn bỏ qua cửa sổ change không tự đủ điều kiện. Cần có **nguy cơ hoặc tác động đủ nghiêm trọng**, lập luận về hậu quả nếu chờ quy trình chuẩn và người có thẩm quyền xác nhận phân loại.
+Not every request marked "do this now" qualifies as an emergency change. A missed business schedule, late feature launch, or routine config update wanting to skip a change window does not qualify by itself. There must be **sufficiently severe threat or impact**, a clear argument on consequences of waiting for standard workflow, and authoritative confirmation of the classification.
 
-Emergency change thường đi cùng quá trình **incident response** nhưng không đồng nhất với incident. Incident management tập trung phát hiện, điều phối và khôi phục sau sự cố; change management kiểm soát hành động thay đổi cấu hình/hệ thống để ứng phó. Một incident có thể cần nhiều change; một emergency change phòng ngừa có thể xảy ra trước khi incident thực sự phát sinh.
+Emergency changes often accompany **incident response**, yet are not identical to incidents. Incident management focuses on detection, coordination, and recovery; change management controls the action of modifying configurations/systems in response. One incident may require multiple changes; a preventive emergency change may occur before an actual incident materializes.
 
-**Điểm cốt lõi của Security Assurance:** tăng tốc triển khai không được đồng nghĩa với mất khả năng trả lời các câu hỏi: thay đổi gì, vì sao khẩn cấp, ai quyết định, rủi ro nào được chấp nhận, điều gì đã xảy ra trên hệ thống thật và bằng chứng nào chứng minh kết quả.
+**Core Security Assurance point:** accelerating deployment must never mean losing the ability to answer what changed, why it was urgent, who decided, what risk was accepted, what happened on the live system, and what evidence proves the outcome.
 
-## 2. Mục tiêu bảo đảm đối với emergency change
+## 2. Assurance objectives for emergency changes
 
-Quy trình phải cân bằng hai loại rủi ro: **rủi ro nếu trì hoãn** và **rủi ro do chính thay đổi gây ra**.
+The workflow must balance two types of risk: **risk of delaying** and **risk introduced by the change itself**.
 
-| Mục tiêu | Câu hỏi assurance | Bằng chứng cần giữ |
+| Objective | Assurance question | Evidence to preserve |
 | --- | --- | --- |
-| Tính khẩn cấp có căn cứ | Nếu chờ lịch change thông thường, điều gì có thể xảy ra? | Sự kiện bảo mật, incident ticket, cảnh báo, đánh giá tác động, thời điểm phát hiện |
-| Phạm vi được giới hạn | Thay đổi đúng tài sản, môi trường, cấu hình và luồng cần thiết chưa? | Asset ID, service owner, diff, phạm vi triển khai, dependency |
-| Quyết định đúng thẩm quyền | Ai yêu cầu, ai đánh giá, ai phê duyệt và dựa vào rủi ro nào? | Emergency change record, log chấp thuận, phiên bản quyết định, thời điểm |
-| Tác động được kiểm soát | Có giảm thiểu khả năng gián đoạn, mất dữ liệu hoặc mở thêm lỗ hổng không? | Phân tích rủi ro ngắn, kế hoạch kiểm tra, backup, rollback, monitoring |
-| Thực thi có thể truy vết | Ai đã triển khai gì, ở đâu, lúc nào, bằng quyền gì? | Git commit, artifact digest, pipeline run, change log, privileged session log |
-| Kết quả được kiểm chứng | Thay đổi có đạt mục tiêu và không làm yếu security controls ngoài phạm vi? | Test result, health check, control verification, log và số liệu trước/sau |
-| Hậu kiểm và khắc phục tồn đọng | Các bước nào phải thực hiện thêm khi tình hình ổn định? | Post-implementation review, finding, action item, owner, due date |
+| Justified urgency | If we wait for the regular change schedule, what could happen? | Security events, incident tickets, alerts, impact assessment, detection timestamp |
+| Bounded scope | Does the change touch only required assets, environments, configs, and flows? | Asset IDs, service owner, diffs, deployment scope, dependencies |
+| Authorized decisions | Who requested, assessed, and approved, and under what risk? | Emergency change record, approval logs, decision versions, timestamps |
+| Controlled impact | Are disruption, data loss, or new vulnerabilities mitigated? | Brief risk analysis, check plan, backups, rollback, monitoring |
+| Traceable execution | Who deployed what, where, when, and with what privileges? | Git commits, artifact digests, pipeline runs, change logs, privileged session logs |
+| Verified outcome | Did the change meet its goal without weakening out-of-scope security controls? | Test results, health checks, control verification, before/after logs and metrics |
+| Post-review and open items | Which follow-up actions must finish once stabilized? | Post-implementation review, findings, action items, owners, due dates |
 
-Đây là tập mục tiêu thực hành, không phải yêu cầu số ngày hay sơ đồ phê duyệt áp dụng cho mọi tổ chức. Chính sách nội bộ cần quyết định ngưỡng emergency, mức rủi ro có thể chấp nhận, cấp phê duyệt, hình thức báo cáo và thời hạn hậu kiểm.
+These are practical objectives, not rigid day counts or org charts applicable to all entities. Internal policy must set emergency thresholds, acceptable risk levels, approval tiers, reporting formats, and post-review deadlines.
 
-### 2.1. Ba lớp bằng chứng
+### 2.1. Three layers of evidence
 
-Có thể tổ chức bằng chứng theo ba thời điểm:
+Evidence can be structured across three timeframes:
 
-1. **Trước thay đổi:** căn cứ khẩn cấp, phạm vi, đánh giá tác động, phương án hành động, tiêu chí đạt/dừng và người chấp thuận.
-2. **Trong thay đổi:** ai thực hiện, diff và phiên bản thực tế, mốc triển khai, kết quả kiểm tra tức thời, sự kiện phát sinh, quyết định rollback.
-3. **Sau thay đổi:** kiểm chứng độc lập khi phù hợp, theo dõi ổn định, kết quả khắc phục rủi ro, PIR và các nhiệm vụ còn mở.
+1. **Before change:** emergency justification, scope, impact assessment, action plan, pass/stop criteria, and approver.
+2. **During change:** executor, actual diff and version, deployment timestamps, immediate check results, emerging events, rollback decisions.
+3. **After change:** independent verification where suitable, stability monitoring, risk remediation results, PIR, and open tasks.
 
-Khi hệ thống đang chịu tấn công và không đủ thời gian điền đầy đủ biểu mẫu, có thể ghi nhận thông tin tối thiểu qua kênh được phê duyệt, rồi hoàn thiện hồ sơ theo SLA hậu kiểm. Không được dựng lại bằng chứng giả như thể quyết định đã xảy ra trước thời điểm thực tế.
+When under active attack without time for full forms, capture minimal details via an approved channel, then complete records within the post-review SLA. Never fabricate evidence to make decisions appear earlier than they actually occurred.
 
-## 3. Điều kiện phân loại emergency change
+## 3. Conditions for classifying an emergency change
 
-### 3.1. Những tín hiệu điển hình
+### 3.1. Typical triggers
 
-- Hoạt động đang bị gián đoạn nghiêm trọng, mất khả năng phục vụ dịch vụ trọng yếu hoặc có nguy cơ lan rộng.
-- Bằng chứng có hoạt động khai thác lỗ hổng nghiêm trọng trên hệ thống chịu ảnh hưởng, đòi hỏi giảm thiểu ngay.
-- Thông tin xác thực đặc quyền đã bị lộ hoặc nghi ngờ bị chiếm dụng và cần thu hồi quyền.
-- Kiểm soát an ninh trọng yếu bị vô hiệu hóa, tạo khoảng trống phơi nhiễm không thể chờ lịch thay đổi thông thường.
-- Hạ tầng sắp hết hạn chứng thư/khóa gây nguy cơ gián đoạn nghiêm trọng trước khi quy trình chuẩn có thể hoàn tất.
+- Operations face severe disruption, outage of a critical service, or risk of cascading spread.
+- Evidence of active exploitation of a severe vulnerability on affected systems requiring immediate mitigation.
+- Privileged credentials are exposed or suspected compromised and require immediate revocation.
+- Critical security controls are disabled, creating an exposure gap that cannot wait for normal change schedules.
+- Infrastructure certificates/keys face imminent expiration risking severe outage before normal workflows can finish.
 
-### 3.2. Đặt câu hỏi trước khi kích hoạt
+### 3.2. Questions to answer before activation
 
-Người đề xuất và người có quyền quyết định cần trả lời tối thiểu:
+The requester and decision maker should answer at minimum:
 
-1. **Hậu quả nếu không làm ngay là gì?** Định lượng hoặc mô tả cụ thể ảnh hưởng đến tính bí mật, toàn vẹn, sẵn sàng và mục tiêu kinh doanh.
-2. **Vì sao không thể chờ quy trình chuẩn?** Nêu thời gian còn lại đến khi xảy ra tác động, dấu hiệu khai thác hoặc mất dịch vụ.
-3. **Thay đổi nhỏ nhất có thể giải quyết vấn đề là gì?** Ưu tiên khoanh vùng, kiểm soát tạm thời hoặc chỉnh sửa mục tiêu rõ ràng.
-4. **Rủi ro khi triển khai ngay là gì?** Xác định blast radius, phụ thuộc, ảnh hưởng dữ liệu, khả năng gián đoạn và nguy cơ tạo lỗi bảo mật mới.
-5. **Ai có thể chấp thuận trong thời gian này?** Dùng người/nhóm trực sẵn theo ma trận thẩm quyền.
-6. **Khi nào phải dừng hoặc rollback?** Gắn điều kiện có thể quan sát thay vì chỉ dựa vào cảm giác.
+1. **What happens if we do not act now?** Quantify or specifically describe impacts on confidentiality, integrity, availability, and business objectives.
+2. **Why can this not wait for the standard workflow?** State remaining time before impact, exploitation signs, or service outage.
+3. **What is the smallest change that solves the issue?** Prioritize isolation, temporary controls, or tightly scoped targeted edits.
+4. **What are the risks of deploying immediately?** Identify blast radius, dependencies, data impact, outage risk, and risks of introducing new security bugs.
+5. **Who can approve right now?** Engage on-call staff per the delegation/authority matrix.
+6. **When must we stop or roll back?** Tie to observable signals rather than intuition.
 
-Một phân loại emergency cần ghi cả **mức khẩn cấp** lẫn **độ rủi ro của thay đổi**. Hai thuộc tính khác nhau: có thay đổi khẩn cấp rất nhỏ và có thay đổi khẩn cấp tác động rộng. Loại sau đòi hỏi thêm sự tham gia và giám sát tương xứng, dù không thể tổ chức đầy đủ phiên họp CAB thường lệ.
+An emergency classification must record both **urgency** and **change risk level**. These are distinct attributes: an urgent change can be tiny or wide-reaching. Wide-reaching urgent changes require proportional involvement and oversight, even without a full regular CAB meeting.
 
-### 3.3. Ví dụ quyết định
+### 3.3. Decision examples
 
-| Tình huống | Đánh giá gợi ý | Lý do |
+| Situation | Suggested classification | Rationale |
 | --- | --- | --- |
-| Phát hiện API public bị khai thác và cần chặn đường truy cập trong vài phút | Emergency change | Chờ lịch triển khai có thể khiến dữ liệu tiếp tục bị truy cập trái phép |
-| Triển khai tính năng mới kịp chiến dịch nhưng không có đe dọa/sự cố nghiêm trọng | Normal change | Gấp về tiến độ chưa đủ là tình huống khẩn cấp kỹ thuật |
-| Chứng thư production sắp hết hạn trong vài giờ, dịch vụ trọng yếu sẽ ngừng kết nối | Có thể là emergency change | Tùy mức ảnh hưởng và thời gian xử lý; cần bằng chứng và đánh giá tác động |
-| Thay đổi cấu hình theo lịch thường kỳ có cửa sổ bảo trì | Standard/normal change theo chính sách | Có thời gian đánh giá, kiểm thử và phê duyệt thông thường |
+| Public API under active exploit requiring access block in minutes | Emergency change | Waiting for regular schedule allows continued unauthorized data access |
+| Launching new feature for marketing campaign with no severe threat/incident | Normal change | Schedule pressure alone is not a technical emergency |
+| Production cert expiring in hours, threatening critical service connections | Potentially emergency change | Depends on impact and turnaround time; needs evidence and impact review |
+| Routine configuration update with scheduled maintenance window | Standard/normal change per policy | Ample time for standard assessment, testing, and approval |
 
-## 4. Trách nhiệm và thẩm quyền trong tình huống khẩn cấp
+## 4. Roles and authority in emergencies
 
-Tổ chức nên định nghĩa rõ vai trò trước khi có sự cố. Một mô hình tham khảo:
+Organizations should define roles before incidents occur. Reference model:
 
-| Vai trò | Nhiệm vụ | Bằng chứng/phân tách |
+| Role | Responsibility | Evidence/separation |
 | --- | --- | --- |
-| Requester hoặc incident responder | Mô tả trigger, hậu quả trì hoãn, thay đổi đề xuất | Incident/cảnh báo và emergency request |
-| Change owner | Phối hợp phạm vi, phương án triển khai, tiêu chí thành công, rollback và cập nhật ticket | Change record có người chịu trách nhiệm |
-| Implementer (SRE/Ops/Dev) | Triển khai trong phạm vi đã chấp thuận, ghi diff và kết quả thực tế | Lịch sử triển khai, actor, pipeline và log |
-| Emergency approver / ECAB theo chính sách | Xem xét nhanh tính khẩn cấp, rủi ro và phương án giảm thiểu trước triển khai nếu khả thi | Log chấp thuận gắn với bản đề xuất cụ thể |
-| Service/asset owner | Xác nhận tác động nghiệp vụ, blast radius và kế hoạch phục hồi | Đánh giá tác động/communication |
-| Security reviewer / Security Assurance | Kiểm tra rủi ro bảo mật, điều kiện giảm thiểu, bằng chứng và hậu kiểm | Nhận xét bảo mật, kết quả kiểm chứng và findings |
-| Incident commander (nếu có) | Điều phối ưu tiên, liên lạc và các thay đổi trong quá trình ứng cứu | Incident timeline, quyết định điều phối |
-| Independent verifier / reviewer | Đánh giá kết quả sau triển khai theo mức rủi ro | Test report, kết quả đối chiếu/nhận xét |
+| Requester or incident responder | Describes trigger, delay impact, proposed change | Incident/alerts and emergency request |
+| Change owner | Coordinates scope, rollout plan, success criteria, rollback, ticket updates | Change record with accountable owner |
+| Implementer (SRE/Ops/Dev) | Executes within approved scope, records diff and actual outcomes | Deployment history, actor, pipeline, and logs |
+| Emergency approver / ECAB per policy | Rapidly reviews urgency, risk, and mitigations pre-deploy if feasible | Approval log bound to exact proposal |
+| Service/asset owner | Confirms business impact, blast radius, and recovery plan | Impact assessment/communications |
+| Security reviewer / Security Assurance | Verifies security risk, mitigations, evidence, and post-review | Security review, verification outputs, findings |
+| Incident commander (if applicable) | Coordinates priorities, comms, and changes during response | Incident timeline, coordination decisions |
+| Independent verifier / reviewer | Evaluates post-deploy outcomes per risk level | Test reports, reconciliation results/notes |
 
-**Phê duyệt rút gọn vẫn là phê duyệt.** Có thể dùng kênh trực, cuộc gọi có biên bản, công cụ ITSM hoặc xác nhận điện tử phù hợp chính sách. Cần ghi được **người quyết định, thời điểm, phiên bản phạm vi, điều kiện và lý do**.
+**Streamlined approval is still approval.** Organizations may use on-call channels, recorded calls, ITSM tools, or policy-compliant electronic confirmations. Capture **decision maker, timestamp, scope version, conditions, and rationale**.
 
-Nếu xử lý ngay để ngăn thiệt hại và không thể lấy phê duyệt trước theo cơ chế ngoại lệ mà tổ chức đã định nghĩa, phải có: người được ủy quyền thực hiện, giới hạn phạm vi và thời gian, ghi lại sự kiện thực, thông báo/escalation tức thời và quy trình phê duyệt/hậu kiểm theo đúng quy định. Không dùng tình huống khẩn cấp như giấy phép tự ý thay đổi mọi thứ.
+If acting immediately to prevent damage without prior approval under an organization-defined exception path, ensure: authorized executor, bounded scope and duration, recording of actual events, immediate notification/escalation, and compliant post-approval/review workflows. Never treat emergencies as a blank check to change anything arbitrarily.
 
-Phân tách trách nhiệm đặc biệt quan trọng khi cấp quyền cao. Khi một người vừa đề xuất vừa triển khai do nhân sự trực hạn chế, nên bổ sung kiểm tra độc lập càng sớm càng phù hợp, cùng audit log không thể dễ dàng chỉnh sửa.
+Separation of duties matters especially for high privileges. When limited on-call staffing forces one person to both propose and implement, add independent review as soon as feasible alongside tamper-resistant audit logs.
 
-## 5. Hồ sơ thay đổi khẩn cấp tối thiểu
+## 5. Minimum emergency change record
 
-Trong tình huống gấp, hệ thống cần mẫu biểu ngắn đủ để ra quyết định và kết nối bằng chứng sau đó.
+Under time pressure, systems need concise templates sufficient to make decisions and link evidence afterward.
 
-| Trường | Ví dụ/nội dung kỳ vọng |
+| Field | Example/expected content |
 | --- | --- |
 | `emergency_change_id` | `ECHG-2026-042` |
-| `linked_incident_id` | `INC-2026-018` hoặc cảnh báo/lỗ hổng kích hoạt |
-| `reason_for_emergency` | Hoạt động khai thác đã xác nhận, đang ảnh hưởng dịch vụ public |
-| `asset_and_scope` | Dịch vụ, cluster, vùng, endpoint, môi trường cụ thể |
-| `risk_if_delayed` | Tác động đến dữ liệu/dịch vụ nếu chờ đến lịch chuẩn |
-| `implementation_risk` | Lỗi rule chặn nhầm, mất kết nối đối tác, tác động dependencies |
-| `minimal_action` | Rule WAF chặn đường khai thác trên endpoint được chỉ định |
-| `approver_and_decision` | Danh tính/role, thời điểm, lý do, phạm vi và điều kiện |
-| `test_and_success_criteria` | Health, regression trọng yếu, xác minh giảm phơi nhiễm |
-| `stop_and_rollback` | Điều kiện dừng, owner rollback, phiên bản trước/snapshot |
-| `execution_window` | Thời gian triển khai, thời điểm giám sát sau thay đổi |
-| `evidence_refs` | Incident timeline, commit, pipeline, log, test report |
-| `follow_up_and_PIR` | Owner, hạn xử lý gốc, hạn review và vấn đề còn mở |
+| `linked_incident_id` | `INC-2026-018` or triggering alert/vulnerability |
+| `reason_for_emergency` | Confirmed exploitation affecting public service |
+| `asset_and_scope` | Specific service, cluster, region, endpoint, environment |
+| `risk_if_delayed` | Data/service impact if waiting for standard schedule |
+| `implementation_risk` | Rule false-positive blocks, broken partner traffic, dependency impact |
+| `minimal_action` | WAF rule blocking exploit path on designated endpoint |
+| `approver_and_decision` | Identity/role, timestamp, rationale, scope, and conditions |
+| `test_and_success_criteria` | Health, critical regressions, verified exposure reduction |
+| `stop_and_rollback` | Stop conditions, rollback owner, prior version/snapshot |
+| `execution_window` | Deployment timing, post-change observation window |
+| `evidence_refs` | Incident timeline, commits, pipelines, logs, test reports |
+| `follow_up_and_PIR` | Owner, root-cause fix deadline, review deadline, open issues |
 
-**Quy tắc dữ liệu:** lưu timestamp có múi giờ; giữ định danh tài sản và liên kết incident/change/finding; không đưa secret, token hoặc khóa riêng vào ticket hay log. Mỗi lần thay đổi scope hoặc giải pháp sau khi duyệt phải được ghi nhận và đánh giá lại theo mức độ ảnh hưởng; không mặc định phê duyệt cũ bao trùm phương án mới.
+**Data hygiene rules:** store timestamps with timezones; maintain asset IDs and links across incidents/changes/findings; never store secrets, tokens, or private keys in tickets or logs. Any scope or solution revision post-approval must be recorded and reassessed per impact; never assume prior approval covers a revised approach.
 
-## 6. Quy trình emergency change từ kích hoạt đến hậu kiểm
+## 6. Emergency change workflow from trigger to post-review
 
 ```mermaid
 flowchart TD
-    A["Phát hiện sự cố hoặc đe dọa cần can thiệp"] --> B["Xác nhận tiêu chí emergency và mở change record"]
-    B --> C["Đánh giá rủi ro nhanh, phạm vi và phương án tối thiểu"]
-    C --> D{"Đã đủ quyết định theo quy trình khẩn cấp?"}
-    D -->|"Chưa"| E["Bổ sung đánh giá hoặc leo thang theo cơ chế trực"]
+    A["Detect incident or threat needing intervention"] --> B["Verify emergency criteria and open change record"]
+    B --> C["Rapid risk assessment, scope, and minimal approach"]
+    C --> D{"Decision complete per urgent workflow?"}
+    D -->|"No"| E["Supplement assessment or escalate via on-call path"]
     E --> C
-    D -->|"Có"| F["Ghi phê duyệt và điều kiện; chuẩn bị backup, test, rollback"]
-    F --> G["Triển khai có giám sát và audit trail"]
-    G --> H{"Health/security check đạt?"}
-    H -->|"Không"| I["Dừng, rollback hoặc chuyển phương án ứng cứu"]
-    I --> J["Đánh giá lại rủi ro và ghi sự kiện"]
+    D -->|"Yes"| F["Record approval and conditions; prep backup, checks, rollback"]
+    F --> G["Deploy with monitoring and audit trail"]
+    G --> H{"Health/security checks pass?"}
+    H -->|"No"| I["Halt, roll back, or switch response plan"]
+    I --> J["Reassess risk and log events"]
     J --> C
-    H -->|"Đạt"| K["Giám sát ổn định và xác nhận tác động"]
-    K --> L["Hậu kiểm: review, bằng chứng, cập nhật finding và hành động còn lại"]
-    L --> M{"Đáp ứng điều kiện đóng?"}
-    M -->|"Chưa"| N["Giao việc bổ sung, owner và hạn"]
+    H -->|"Pass"| K["Monitor stability and confirm impact"]
+    K --> L["Post-review: inspect evidence, update findings and open actions"]
+    L --> M{"Closure criteria met?"}
+    M -->|"No"| N["Assign supplemental tasks, owner, and deadline"]
     N --> L
-    M -->|"Có"| O["Đóng change, giữ lịch sử và lessons learned"]
+    M -->|"Yes"| O["Close change, retain history and lessons learned"]
 ```
 
-### Giai đoạn A — Nhận diện và ghi nhận
+### Phase A — Identification and intake
 
-Xác định nguồn trigger: sự kiện SIEM, incident, vulnerability intelligence đáng tin cậy, cảnh báo chứng thư hoặc lỗi hạ tầng. Gắn mốc **phát hiện**, **quyết định** và **triển khai**; vì các mốc này có thể khác nhau, không nên chỉ lưu thời điểm mở ticket.
+Identify the trigger source: SIEM event, incident, credible vulnerability intelligence, certificate alert, or infrastructure fault. Capture timestamps for **detection**, **decision**, and **deployment**; since these differ, do not store only ticket creation time.
 
-Xác định các hệ thống liên quan, ai đang sử dụng, mức độ quan trọng và tác động bảo mật. Đối với một cuộc tấn công đang diễn ra, cần phối hợp với người điều phối incident để tránh thay đổi làm mất bằng chứng điều tra hoặc cản trở biện pháp ứng cứu khác.
+Identify related systems, active consumers, criticality, and security impact. During an active attack, coordinate with the incident coordinator so changes do not destroy forensic evidence or interfere with other response actions.
 
-### Giai đoạn B — Đánh giá rủi ro rút gọn
+### Phase B — Streamlined risk assessment
 
-Đánh giá theo những điểm không thể bỏ qua:
+Assess non-negotiable dimensions:
 
-- **CIA và an toàn dữ liệu:** thay đổi có thể lộ dữ liệu, giảm toàn vẹn hoặc gián đoạn hệ thống nào?
-- **Blast radius:** phạm vi node, khu vực, tài khoản, ứng dụng, phụ thuộc/đối tác; có thể rollout một phần không?
-- **Phương án thay thế:** cô lập, rate limit, chặn tạm, vô hiệu hóa tính năng, xoay khóa hoặc bản vá.
-- **Tác động phụ:** rule có thể chặn nhầm người dùng hợp lệ, quyền mới có thể quá rộng, bản vá có thể làm lỗi hợp đồng API.
-- **Khả năng kiểm chứng:** tín hiệu nào cho biết đã giảm rủi ro, tín hiệu nào buộc dừng/rollback?
-- **Bằng chứng và rollback:** có snapshot, cấu hình trước thay đổi, bản phát hành được ký/kiểm tra, người chịu trách nhiệm phục hồi không?
+- **CIA and data safety:** could the change expose data, break integrity, or disrupt systems?
+- **Blast radius:** affected nodes, regions, accounts, apps, dependencies/partners; can rollout be phased?
+- **Alternatives:** isolation, rate limiting, temporary blocking, feature disablement, key rotation, or patching.
+- **Side effects:** rules blocking legitimate users, overly broad new privileges, patches breaking API contracts.
+- **Verifiability:** which signals show risk fell, and which force a halt/rollback?
+- **Evidence and rollback:** are snapshots, pre-change configs, signed/tested releases, and recovery owners available?
 
-Phân tích có thể dài vài phút trong tình huống cần xử lý ngay, nhưng vẫn cần nội dung rõ và có người nhận trách nhiệm. Nếu một kiểm soát tối thiểu không khả thi, phải ghi nhận lý do cùng biện pháp bù trừ.
+Analysis may take only minutes during urgent action, yet still requires clear content and ownership. If a minimum control is infeasible, record the reason alongside compensating measures.
 
-### Giai đoạn C — Phê duyệt, chuẩn bị và liên lạc
+### Phase C — Approval, preparation, and communication
 
-Đối chiếu phương án với phạm vi được duyệt, thống nhất thời gian tiến hành và đầu mối liên lạc. Chuẩn bị lệnh/automation và xác nhận người có quyền thực hiện. Nếu dùng cơ chế emergency access, kiểm soát cấp quyền theo thời hạn, chỉ dùng khi cần, ghi đầy đủ session và thu hồi sau khi xong.
+Verify the plan against approved scope, align on execution timing, and confirm contacts. Prepare commands/automation and verify executor privileges. If emergency access is needed, bound grants by expiry, use only as needed, log full sessions, and revoke afterward.
 
-Có người giám sát độc lập hoặc kênh liên lạc rõ nếu quy mô sự cố cho phép. Xác định trước thông điệp cập nhật cho người chịu ảnh hưởng nếu thay đổi có thể gây gián đoạn.
+Include an independent observer or clear communication channel when incident scale allows. Draft updates for impacted stakeholders beforehand if disruption is possible.
 
-### Giai đoạn D — Triển khai và quan sát
+### Phase D — Deployment and observation
 
-Ưu tiên cơ chế vốn đã có độ tin cậy: pipeline deploy đã kiểm soát, IaC/GitOps, cấu hình theo phiên bản, canary hoặc rollout tuần tự. Tránh thay đổi thủ công trực tiếp trên nhiều máy khi có phương án đã được tự động hóa an toàn.
+Prefer trusted mechanisms: controlled deployment pipelines, IaC/GitOps, versioned configs, canaries, or sequential rollouts. Avoid manual edits across many hosts when safe automation exists.
 
-Khi buộc phải thao tác tay, ghi lại actor, quyền, lệnh hoặc loại thay đổi, phiên bản trước/sau, node chịu ảnh hưởng, thời gian và kết quả. Không sao chép token hoặc dữ liệu nhạy cảm vào log; thay vào đó dùng tham chiếu bí mật và metadata an toàn.
+When manual intervention is unavoidable, log actor, privileges, commands or edit type, before/after versions, affected nodes, timestamps, and outcomes. Never copy tokens or sensitive data into logs; use secret references and safe metadata instead.
 
-### Giai đoạn E — Kiểm chứng và quyết định tiếp tục
+### Phase E — Verification and continuation decision
 
-Cần kiểm tra đồng thời **mục tiêu ứng cứu** và **tác động ngoài ý muốn**. Một dịch vụ “trả HTTP 200” chưa chứng minh rằng cuộc tấn công đã bị ngăn chặn, dữ liệu còn đúng hoặc security controls vẫn hoạt động.
+Verify both the **response objective** and **unintended side effects**. A service returning "HTTP 200" does not prove the attack stopped, data stayed intact, or security controls remain active.
 
-Nếu không đạt tiêu chí, dừng rollout, thực hiện rollback khi phù hợp hoặc chuyển sang phương án giảm thiểu khác. Rollback cũng có rủi ro: nếu cấu hình trước thay đổi không an toàn và đang bị khai thác, hoàn nguyên máy móc có thể mở lại lỗ hổng. Người điều phối phải lựa chọn **phục hồi an toàn** thay vì chỉ khôi phục trạng thái cũ.
+If criteria fail, halt rollout, roll back where suitable, or pivot to another mitigation. Rollback carries risk too: if pre-change config was insecure and actively exploited, mechanical reversion can reopen the vulnerability. Coordinators must pick **safe recovery** rather than blindly restoring prior state.
 
-## 7. Những kiểm soát bảo mật cần giữ dù thời gian gấp
+## 7. Security controls to retain even under time pressure
 
-| Kiểm soát | Cách áp dụng thực tế cho emergency change | Bằng chứng |
+| Control | Practical emergency-change application | Evidence |
 | --- | --- | --- |
-| Xác thực và phân quyền | Dùng tài khoản định danh, quyền tối thiểu đủ dùng, có thời hạn; break-glass theo quy trình riêng | IAM audit event, thời điểm cấp/thu hồi quyền |
-| Phê duyệt rút gọn | Chỉ định approver trực, ghi rõ phiên bản phạm vi và điều kiện | Decision record và timestamp |
-| Kiểm soát phiên bản | Lưu diff, commit, artifact digest, cấu hình trước/sau | Git, pipeline, bản snapshot được kiểm soát |
-| Kiểm tra thay đổi | Lint, test trọng yếu, security scanning nhanh và policy checks còn khả thi | Pipeline/test report; lý do bỏ qua kiểm tra nào |
-| Phân đoạn triển khai | Canary, từng cụm hoặc chặn ở lớp biên với phạm vi hẹp khi khả thi | Deployment log và kết quả đo tại mỗi bước |
-| Backup/rollback | Chuẩn bị rollback có thể thực hiện; test phục hồi mức phù hợp | Backup ID, phương án phục hồi, kết quả thử |
-| Giám sát | Theo dõi error rate, latency, tính sẵn sàng, security telemetry và log sự kiện | Dashboard snapshot, alert log |
-| Bảo toàn bằng chứng | Giữ timeline incident, tránh xóa dấu vết hoặc cấu hình gốc không cần thiết | Log lưu trữ, ticket, chain of custody nếu áp dụng |
-| Rà soát sau triển khai | Review độc lập điều kiện, rủi ro và sai lệch quy trình | PIR, approvals, action items có hạn |
+| Authentication & authorization | Named accounts, minimal sufficient privileges, time-bound; dedicated break-glass flow | IAM audit events, grant/revoke timestamps |
+| Streamlined approval | Designated on-call approver, explicit scope version and conditions | Decision record and timestamps |
+| Version control | Retain diffs, commits, artifact digests, before/after configs | Git, pipeline, controlled snapshots |
+| Change validation | Linting, critical tests, fast security scans, feasible policy checks | Pipeline/test reports; rationale for any skipped checks |
+| Segmented rollout | Canary, per-cluster, or narrow edge blocks when feasible | Deployment logs and per-step measurements |
+| Backup/rollback | Prepare executable rollback; proportional recovery checks | Backup IDs, recovery plan, test outputs |
+| Monitoring | Watch error rates, latency, availability, security telemetry, event logs | Dashboard snapshots, alert logs |
+| Evidence preservation | Preserve incident timeline, avoid wiping traces or original configs | Archived logs, tickets, chain of custody if needed |
+| Post-deployment review | Independent review of conditions, risks, and process deviations | PIR, approvals, deadline-bound action items |
 
-**Không nên tắt toàn bộ quality gate để đi nhanh.** Có thể điều chỉnh mức kiểm tra theo khả năng và rủi ro, nhưng phải ghi rõ kiểm tra nào đã chạy, kiểm tra nào tạm hoãn, vì sao và khi nào sẽ bù kiểm tra. Một bước scan tốn thời gian có thể được dời sang hậu kiểm theo thẩm quyền; kiểm tra cấu hình hoặc test tối thiểu nhằm ngăn gián đoạn lớn có thể vẫn là điều kiện bắt buộc.
+**Never disable all quality gates just to go fast.** Testing depth may adapt to feasibility and risk, yet clearly record which checks ran, which were deferred, why, and when they will be made up. A slow scan might be deferred to post-review under authority; basic config checks or critical smoke tests preventing major outages may remain mandatory.
 
-### 7.1. Break-glass và quyền truy cập khẩn cấp
+### 7.1. Break-glass and emergency access
 
-Cơ chế **break-glass** cho phép truy cập đặc biệt khi quy trình cấp quyền thông thường không còn đáp ứng được tình huống. Cần quy định trước:
+**Break-glass** grants special access when normal provisioning cannot meet urgent needs. Predefine:
 
-- Ai được kích hoạt và trong loại tình huống nào.
-- Xác thực, ghi log, cảnh báo và giám sát phiên truy cập.
-- Giới hạn quyền/tài nguyên/thời gian, ghi lý do và liên kết emergency change ID.
-- Thu hồi hoặc hết hạn tự động sau khi kết thúc và rà soát mọi hành động quan trọng.
-- Cách xử lý khi quy trình tự động gặp sự cố hoặc người phê duyệt trực không liên lạc được.
+- Who can activate it and in what situations.
+- Authentication, logging, alerting, and session monitoring.
+- Privilege/resource/time limits, justification logging, and emergency change ID binding.
+- Automatic revocation or expiration afterward and review of all critical actions.
+- Fallback when automation fails or designated on-call approvers are unreachable.
 
-Không coi break-glass là lựa chọn thường xuyên cho các tác vụ vận hành; lạm dụng sẽ làm suy yếu phân tách nhiệm vụ và khả năng truy vết.
+Never treat break-glass as a routine operational option; abuse erodes separation of duties and traceability.
 
-## 8. Kế hoạch kiểm thử, giám sát và rollback
+## 8. Testing, monitoring, and rollback planning
 
-### 8.1. Đặt tiêu chí đạt, dừng và hoàn nguyên
+### 8.1. Setting pass, stop, and backout criteria
 
-Ví dụ thay đổi khẩn cấp rule WAF chống truy cập trái phép:
+Example of an urgent WAF rule change blocking unauthorized access:
 
-| Loại | Tiêu chí minh họa | Hành động |
+| Type | Illustrative criterion | Action |
 | --- | --- | --- |
-| Mục tiêu bảo mật | Request mang mẫu khai thác đã biết bị chặn tại lớp biên | Giữ rule nếu không gây tác động không chấp nhận được |
-| Ảnh hưởng nghiệp vụ | Giao dịch hợp lệ của API quan trọng tiếp tục thành công | Nếu lỗi tăng vượt ngưỡng, dừng mở rộng rule và đánh giá |
-| Vùng triển khai | Chỉ tác động endpoint và môi trường đã được duyệt | Nếu vượt scope, dừng và sửa phạm vi |
-| Quan sát | Log cho thấy số request bị chặn, nguyên nhân và tỷ lệ false positive | Điều chỉnh có phê duyệt phạm vi nếu cần |
-| Kế hoạch khôi phục | Có rule cũ/backup và tùy chọn giảm thiểu thay thế | Rollback có kiểm soát hoặc chuyển sang biện pháp cô lập khác |
+| Security objective | Requests carrying known exploit pattern blocked at edge | Keep rule if side effects stay acceptable |
+| Business impact | Valid transactions on critical APIs keep succeeding | If errors spike past threshold, pause expansion and assess |
+| Deployment zone | Impacts only approved endpoints and environments | If exceeding scope, stop and fix targeting |
+| Observability | Logs show blocked counts, reasons, and false-positive rate | Tune within approved scope if needed |
+| Recovery plan | Old rule/backup and alternate mitigations ready | Controlled rollback or switch to another isolation measure |
 
-Các ngưỡng như lỗi 5xx, tỷ lệ false positive, latency và thời gian ổn định phải dựa trên baseline dịch vụ. Không tự đặt giá trị cố định cho mọi hệ thống. Bằng chứng nên có cả số liệu **trước** và **sau** thay đổi trong cùng khoảng so sánh hợp lý.
+Thresholds like 5xx errors, false-positive rates, latency, and stability duration must derive from the service's baseline. Never hardcode uniform values across all systems. Evidence should pair **before** and **after** metrics over comparable intervals.
 
-### 8.2. Xác minh hiệu quả security control
+### 8.2. Verifying security control effectiveness
 
-Sau triển khai, cần xác định:
+Post-deployment, determine:
 
-1. Nguyên nhân hoặc đường tấn công được nhắm tới đã bị hạn chế như dự kiến chưa?
-2. Các đường truy cập khác có còn tạo ra cùng rủi ro không?
-3. Logging, detection, authentication, authorization và mã hóa còn hoạt động trên những luồng trọng yếu không?
-4. Người dùng/dịch vụ hợp lệ có bị chặn sai hoặc mất dữ liệu không?
-5. Kết quả có được một reviewer đủ độc lập và am hiểu bối cảnh kiểm tra theo chính sách không?
+1. Has the targeted root cause or attack path been constrained as intended?
+2. Do alternate access paths still expose the same risk?
+3. Do logging, detection, authentication, authorization, and encryption still function on critical flows?
+4. Are valid users/services wrongly blocked or losing data?
+5. Were results reviewed by a sufficiently independent, context-aware reviewer per policy?
 
-Một emergency change có thể chỉ là **mitigation tạm thời**. Chẳng hạn rule WAF làm giảm khả năng khai thác nhưng lỗi xác thực trong mã nguồn vẫn tồn tại. Không đóng finding gốc như “đã sửa triệt để” chỉ dựa trên việc rule đang hoạt động; cần kế hoạch remediation và kiểm chứng riêng.
+An emergency change may provide only **temporary mitigation**. A WAF rule reduces exploitation while the underlying authorization bug in code remains. Never close the underlying finding as "fully fixed" based solely on an active rule; maintain a dedicated remediation and verification plan.
 
-### 8.3. Khi rollback không phù hợp
+### 8.3. When rollback is inappropriate
 
-Ví dụ vừa thu hồi access key đã bị lộ: hoàn nguyên key có thể khôi phục hoạt động nhưng đồng thời tái mở đường tấn công. Hãy ưu tiên phương án phục hồi chức năng an toàn như cấp khóa mới, chuyển lưu lượng, giới hạn chức năng hoặc triển khai bản sửa bổ sung. Ghi rõ lý do không áp dụng rollback cũ và người đã quyết định.
+Suppose an exposed access key was just revoked: restoring the key might resume operations yet simultaneously reopen the attacker's path. Prefer safe functional recovery such as issuing a new key, rerouting traffic, throttling features, or deploying an additional fix. Clearly record why old rollback was skipped and who decided.
 
-## 9. Ví dụ tình huống từ phát hiện đến kết luận assurance
+## 9. End-to-end scenario: from detection to assurance conclusion
 
-Giả sử ứng dụng đặt hàng công khai đang bị khai thác lỗi bypass authorization. Nhóm bảo mật xác nhận request của kẻ tấn công truy cập dữ liệu đơn hàng của người dùng khác. Bản vá ứng dụng cần thêm thời gian xây dựng và kiểm thử, còn đội vận hành có thể nhanh chóng bật một rule ở gateway nhằm chặn mẫu truy cập nguy hiểm.
+Suppose a public ordering application is suffering active authorization bypass exploitation. Security confirms attacker requests are reading other users' order data. An application patch requires time to build and test, whereas ops can rapidly deploy a gateway rule blocking the dangerous access pattern.
 
-### 9.1. Timeline minh họa (ngày 28/11/2026, UTC+07:00)
+### 9.1. Illustrative timeline (Nov 28, 2026, UTC+07:00)
 
-| Thời gian | Hoạt động | Bằng chứng |
+| Time | Activity | Evidence |
 | --- | --- | --- |
-| 09:00 | SOC phát hiện chuỗi request bất thường; mở incident và lưu log liên quan | `INC-031`, alert `AL-822` |
-| 09:08 | Incident commander xác nhận rủi ro lộ dữ liệu và đề xuất emergency change | Triage note, phạm vi endpoint |
-| 09:15 | SRE, service owner và security reviewer thống nhất biện pháp giảm thiểu tạm thời | Impact note, rule diff dự kiến, rollback plan |
-| 09:20 | Emergency approver chấp thuận rule ở gateway theo scope cụ thể | `ECHG-042`, decision event |
-| 09:27 | Pipeline áp dụng rule trên nhóm endpoint đã duyệt | Pipeline run, digest và change log |
-| 09:33 | Kiểm tra request tấn công bị chặn và đường truy cập hợp lệ vẫn hoạt động | Test result, gateway log, API health |
-| 09:45 | Giám sát ổn định và giao nhiệm vụ sửa lỗi authorization gốc | Monitoring snapshot, `FIND-118` |
-| 30/11 | Review sau thay đổi; đánh giá việc tuân thủ, tác động, thiếu sót và remediation | PIR record, action items |
+| 09:00 | SOC detects anomalous request sequence; opens incident and preserves logs | `INC-031`, alert `AL-822` |
+| 09:08 | Incident commander confirms data exposure risk and proposes emergency change | Triage note, endpoint scope |
+| 09:15 | SRE, service owner, and security reviewer align on interim mitigation | Impact note, intended rule diff, rollback plan |
+| 09:20 | Emergency approver authorizes gateway rule for defined scope | `ECHG-042`, decision event |
+| 09:27 | Pipeline applies rule to approved endpoints | Pipeline run, digest, and change log |
+| 09:33 | Verifies attack requests are blocked while valid paths keep working | Test results, gateway logs, API health |
+| 09:45 | Monitors stability and assigns root authorization fix | Monitoring snapshot, `FIND-118` |
+| Nov 30 | Post-change review; assesses compliance, impacts, gaps, and remediation | PIR record, action items |
 
-Phần thời gian và mã tài liệu trên đều là **giả định để học cách quản lý bằng chứng**, không phải sự kiện có thật.
+All timestamps and document IDs above are **hypothetical for learning evidence management**, not real events.
 
-### 9.2. Quyết định và rủi ro còn lại
+### 9.2. Decision and residual risk
 
-Mục tiêu đã đạt: rule làm giảm khai thác trực tiếp qua đường truy cập được xác định, dịch vụ không ghi nhận lỗi bất thường trong khoảng quan sát. Tuy nhiên:
+Objective achieved: the rule curtails direct exploitation via the identified path, and the service records no abnormal errors during observation. However:
 
-- Chưa có bằng chứng mã nguồn đã sửa căn nguyên lỗi authorization.
-- Cần kiểm thử thêm khả năng bypass ở các endpoint khác.
-- Rule tại gateway có thể bị vô hiệu hóa hoặc thay đổi sau này.
-- Hành động tạm thời có thể gây chặn nhầm trong những luồng chưa được kiểm tra.
+- No evidence yet proves source code fixed the underlying authorization flaw.
+- Bypass possibilities on other endpoints need further testing.
+- The gateway rule could be accidentally disabled or altered later.
+- The temporary action could cause false blocks on untested flows.
 
-Vì vậy, kết luận assurance nên là: **emergency mitigation đã triển khai và kiểm chứng trong phạm vi X tại thời điểm Y; rủi ro tồn dư và nhiệm vụ remediation gốc vẫn đang được theo dõi**. Nếu tổ chức cần một ngoại lệ cho trạng thái chưa đáp ứng control, tạo hồ sơ exception theo đúng quy trình và thời hạn; không coi phê duyệt emergency change tự động là chấp nhận rủi ro lâu dài.
+Thus, the assurance conclusion should state: **emergency mitigation deployed and verified within scope X at time Y; residual risk and underlying remediation tasks remain tracked**. If the organization needs an exception for unmet control state, create a formal exception record with policy-compliant workflow and expiry; never treat emergency approval as long-term risk acceptance.
 
-## 10. Ví dụ cấu trúc bản ghi change có thể truy vết
+## 10. Traceable emergency change record structure
 
-Bản ghi dưới đây chỉ minh họa dữ liệu tối thiểu để kết nối ticket, phê duyệt và bằng chứng thực thi. Các `evidence_ref` trỏ đến kho có kiểm soát truy cập:
+The record below illustrates only minimal data connecting ticket, approval, and execution evidence. Each `evidence_ref` points to an access-controlled store:
 
 ```json
 {
@@ -316,101 +316,101 @@ Bản ghi dưới đây chỉ minh họa dữ liệu tối thiểu để kết n
 }
 ```
 
-Trạng thái `MITIGATION_APPLIED` thể hiện biện pháp giảm thiểu đã hoạt động theo điều kiện kiểm tra, không khẳng định lỗ hổng gốc đã khắc phục hoàn toàn.
+The `MITIGATION_APPLIED` status indicates the mitigation works under tested conditions without claiming the root vulnerability is completely resolved.
 
-Trong hệ thống thực, nên tách lịch sử sự kiện khỏi bản ghi tổng hợp. Ví dụ `REQUESTED`, `RISK_REVIEWED`, `APPROVED`, `DEPLOYMENT_STARTED`, `DEPLOYMENT_COMPLETED`, `VERIFICATION_PASSED`, `ROLLBACK_TRIGGERED`, `PIR_COMPLETED`. Mỗi event ghi timestamp, actor, scope/version, kết quả, giải thích và tham chiếu bằng chứng.
+In real systems, separate event history from summary records—e.g., `REQUESTED`, `RISK_REVIEWED`, `APPROVED`, `DEPLOYMENT_STARTED`, `DEPLOYMENT_COMPLETED`, `VERIFICATION_PASSED`, `ROLLBACK_TRIGGERED`, `PIR_COMPLETED`. Each event captures timestamp, actor, scope/version, result, explanation, and evidence references.
 
-Để kiểm toán lại một sự kiện quá khứ, các bản ghi cần giữ **phiên bản theo thời điểm**: không thể dùng trạng thái hiện tại của rule hay pipeline để mặc định chứng minh nó đã ở trạng thái đó khi ứng cứu.
+To audit a past event, records must retain **point-in-time versions**: current rule or pipeline state cannot automatically prove what state existed during the response.
 
-## 11. Post-implementation review (PIR) và hoàn thiện bằng chứng
+## 11. Post-implementation review (PIR) and completing evidence
 
-PIR là bước quan trọng của emergency change. Thay đổi có thể đã giúp dập sự cố, nhưng tổ chức cần đánh giá liệu cách làm có phù hợp với chuẩn kiểm soát, tạo rủi ro mới hoặc để lại nhiệm vụ chưa hoàn tất hay không.
+PIR is an essential step for emergency changes. The change may have stopped the incident, yet the organization must evaluate whether execution complied with control standards, introduced new risks, or left incomplete tasks.
 
-### 11.1. Câu hỏi hậu kiểm
+### 11.1. Post-review questions
 
-1. Phân loại emergency có căn cứ không? Nếu thực tế đủ thời gian dùng normal change, vì sao đã đi đường khẩn cấp?
-2. Ai phê duyệt, phạm vi có đúng thẩm quyền và có khác với phạm vi triển khai thực tế không?
-3. Những bước đánh giá/test nào được rút gọn? Có bước nào không được chạy mà chưa có biện pháp bù trừ?
-4. Thay đổi có đạt mục tiêu phục hồi hoặc giảm thiểu đã đặt ra không? Bằng chứng nào đo điều đó?
-5. Có incident phụ, mất dữ liệu, vi phạm quyền truy cập hoặc tác động khách hàng nào không?
-6. Quyền break-glass đã được thu hồi chưa? Có sự kiện truy cập bất thường hay thay đổi ngoài scope không?
-7. Có cần mở finding, remediation task, problem record hoặc exception mới không?
-8. Giải pháp tạm có kế hoạch loại bỏ hoặc thay bằng cách sửa tận gốc chưa?
+1. Was the emergency classification justified? If time actually allowed normal change workflow, why did it take the urgent path?
+2. Who approved, did scope match authority, and did it differ from actual deployed scope?
+3. Which assessment/test steps were streamlined? Were any skipped without compensating measures?
+4. Did the change meet its stated recovery or mitigation goal? What evidence measures it?
+5. Did any secondary incidents, data loss, access violations, or customer impacts occur?
+6. Have break-glass privileges been revoked? Were there anomalous access events or out-of-scope edits?
+7. Must new findings, remediation tasks, problem records, or exceptions be opened?
+8. Is there a plan to retire the temporary workaround or replace it with a root-cause fix?
 
-Cần ghi rõ người tham gia PIR, thời điểm, kết luận, rủi ro còn lại, owner và hạn xử lý. Thời hạn hoàn thành PIR do chính sách tổ chức quy định; các mốc như “trong 24 giờ” hay “trong 72 giờ” chỉ nên dùng nếu được tổ chức chấp nhận và có khả năng thực thi.
+Clearly log PIR participants, timestamp, conclusions, residual risks, owners, and due dates. PIR completion deadlines are governed by organizational policy; timeframes like "within 24 hours" or "within 72 hours" should be used only if organizationally adopted and operationally feasible.
 
-### 11.2. Điều kiện đóng emergency change
+### 11.2. Emergency change closure conditions
 
-Một checklist đóng change nên yêu cầu:
+A closure checklist should require:
 
-- Có lý do khẩn cấp và bản ghi phê duyệt hoặc biên bản cơ chế khẩn theo chính sách.
-- Thay đổi triển khai đúng phạm vi, có log thao tác và bằng chứng phiên bản thực tế.
-- Kết quả kiểm thử và giám sát chứng minh mục tiêu đạt hoặc mô tả rõ failure/rollback.
-- Quyền khẩn cấp đã thu hồi, kiểm soát tạm thời được theo dõi; dữ liệu nhạy cảm/bí mật không bị phơi bày trong log.
-- PIR hoàn thành hoặc có kế hoạch/owner/hạn được theo dõi theo chính sách.
-- Finding/incident/exception liên quan được liên kết và có hành động cho rủi ro tồn dư.
+- Emergency rationale and approval record or emergency-mechanism minutes per policy.
+- Change deployed within scope, with action logs and actual version evidence.
+- Test and monitoring outputs proving goals were met or detailing failures/rollback.
+- Emergency privileges revoked, temporary controls tracked; sensitive data/secrets absent from logs.
+- PIR completed or scheduled with tracked owner and due date per policy.
+- Linked findings/incidents/exceptions and actions for residual risk.
 
-Không nên đóng change chỉ vì pipeline trả `SUCCESS`: pipeline thành công thể hiện các bước tự động đã chạy, chưa đủ chứng minh tính đúng đắn hoặc mức an toàn của hệ thống sau thay đổi.
+Do not close a change just because the pipeline returned `SUCCESS`: pipeline success shows automated steps ran, not correctness or system safety post-change.
 
-## 12. Chỉ số quản trị và dashboard
+## 12. Governance metrics and dashboards
 
-| Chỉ số | Diễn giải | Điểm cần lưu ý |
+| Metric | Interpretation | Watchouts |
 | --- | --- | --- |
-| Số emergency change theo kỳ | Đếm change ID được phân loại khẩn cấp | Phân theo dịch vụ, loại trigger, đội và mức rủi ro |
-| Tỷ lệ emergency/total change | Số emergency change / tổng số change trong cùng kỳ | Tăng có thể do đe dọa thật hoặc lạm dụng phân loại |
-| Emergency change success rate | Số change đạt tiêu chí đã đặt / số change đã triển khai | Định nghĩa rõ success, tránh chỉ dựa trên trạng thái ticket |
-| Emergency change failure rate | Số change gây sự cố, phải rollback hoặc không đạt kiểm chứng / số change đã triển khai | Theo dõi độ ổn định và tác động ngoài ý muốn |
-| Approval evidence completeness | Tỷ lệ hồ sơ có quyết định, người và timestamp theo chính sách | Không dùng để đánh giá chỉ riêng tốc độ |
-| Security validation completeness | Tỷ lệ change có kiểm chứng security control phù hợp | Phân biệt mục tiêu mitigation với remediation |
-| PIR completion on time | Tỷ lệ change đến hạn PIR đã hoàn thành PIR đúng hạn | Mẫu số là change đến hạn review trong kỳ |
-| Break-glass review/closure | Tỷ lệ phiên quyền khẩn được thu hồi và rà soát đúng hạn | Theo dõi quyền tồn đọng và session thiếu log |
-| Open follow-up risk | Số finding, exception, action sau emergency còn mở và quá hạn | Quan trọng để giảm rủi ro lâu dài |
-| Repeated emergency changes | Số lần cùng loại emergency lặp lại tại một dịch vụ | Tìm nguyên nhân hệ thống như thiếu capacity, patching, certificate automation |
+| Emergency changes per period | Count of change IDs classified as emergency | Break down by service, trigger type, team, and risk level |
+| Emergency/total change ratio | Emergency changes / total changes in same period | Rising ratio may reflect real threats or classification abuse |
+| Emergency change success rate | Changes meeting defined criteria / deployed changes | Define success clearly; avoid relying solely on ticket status |
+| Emergency change failure rate | Changes causing incidents, requiring rollback, or failing verification / deployed changes | Tracks stability and unintended impacts |
+| Approval evidence completeness | Share of records having decision, actor, and timestamp per policy | Do not judge by speed alone |
+| Security validation completeness | Share of changes with appropriate security control verification | Distinguish mitigation vs. remediation goals |
+| PIR completion on time | Share of changes due for PIR completed on time | Denominator is changes due for review in the period |
+| Break-glass review/closure | Share of urgent access sessions revoked and reviewed on time | Watch lingering privileges and unlogged sessions |
+| Open follow-up risk | Count of open and overdue post-emergency findings, exceptions, actions | Essential for long-term risk reduction |
+| Repeated emergency changes | Count of recurring emergencies of the same type on a service | Hunt systemic causes like capacity, patching, certificate automation |
 
-Không đặt mục tiêu “bằng mọi giá phải giảm số emergency change” vì có thể khiến đội tránh khai báo tình huống khẩn cấp có thật. Phải phân tích **nguyên nhân**, **chất lượng quyết định** và **tác động** thay vì tối ưu một con số.
+Never set a target to "cut emergency change counts at all costs," which pressures teams to hide real emergencies. Analyze **root causes**, **decision quality**, and **impact** rather than gaming one number.
 
-Dashboard có thể chia theo ba góc nhìn: trực vận hành xem change đang diễn ra và điều kiện dừng; Security Assurance xem bằng chứng, phê duyệt, kiểm chứng còn thiếu; lãnh đạo xem mức phơi nhiễm, lỗi lặp lại và các hành động giảm rủi ro dài hạn.
+Dashboards can serve three perspectives: on-call operations watching active changes and stop triggers; Security Assurance checking missing evidence, approvals, and verification; leadership tracking exposure, repeat failures, and long-term risk reduction.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-**1. Gọi mọi việc gấp là emergency.** Điều này làm quy trình khẩn bị lạm dụng và giảm chất lượng chuẩn bị. Cần định nghĩa tiêu chí dựa trên tác động/rủi ro, kiểm tra phân loại trong PIR.
+**1. Calling every urgent task an emergency.** This causes urgent workflows to be abused and degrades preparation. Define impact/risk criteria and audit classifications in PIR.
 
-**2. Lấy lý do khẩn cấp để triển khai ngoài mọi kiểm soát.** Thực tế vẫn cần scope, trách nhiệm, quyết định và dấu vết triển khai tương xứng. Dùng cơ chế trực, phê duyệt rút gọn và audit trail.
+**2. Using emergency as an excuse to bypass all controls.** Scope, accountability, decisions, and proportional deployment trails remain mandatory. Use on-call delegation, streamlined approvals, and audit trails.
 
-**3. Bỏ qua kiểm tra vì “triển khai càng sớm càng tốt”.** Thay đổi bảo mật sai có thể phá vỡ giao dịch, mở quyền quá rộng hoặc xóa log điều tra. Tối thiểu phải có tiêu chí thành công/dừng, health check, kiểm chứng bảo mật, kế hoạch phục hồi an toàn.
+**3. Skipping checks to "deploy as fast as possible."** A bad security change can break transactions, over-grant privileges, or wipe investigative logs. At minimum, keep pass/stop criteria, health checks, security verification, and safe recovery plans.
 
-**4. Rollback trả về trạng thái đang bị khai thác.** Khôi phục cấu hình cũ đôi khi khiến hệ thống lại mất an toàn. Hãy có phương án thay thế như cô lập, tắt luồng truy cập, chuyển traffic hoặc khôi phục bằng bản cấu hình an toàn.
+**4. Rolling back to an actively exploited state.** Restoring an old configuration sometimes puts the system back into danger. Prepare alternatives like isolation, disabling access paths, shifting traffic, or restoring a safe configuration.
 
-**5. Coi mitigation là xử lý dứt điểm.** Chặn ở WAF chưa có nghĩa lỗi trong mã nguồn đã hết. Cần liên kết finding, giám sát biện pháp tạm và triển khai remediation có kiểm chứng.
+**5. Treating mitigation as permanent remediation.** Blocking at the WAF does not erase the source-code flaw. Link findings, monitor interim measures, and execute verified remediation.
 
-**6. Hậu kiểm chỉ là ký xác nhận.** Nếu không ghi căn cứ phân loại, điều kiện phê duyệt, tác động phụ và nhiệm vụ cải thiện, tổ chức không học được từ sự cố và không chứng minh được quá trình assurance.
+**6. Turning post-review into rubber-stamp sign-off.** Without recording classification grounds, approval conditions, side effects, and improvement tasks, the organization neither learns from incidents nor proves assurance.
 
-**7. Quên thu hồi quyền khẩn cấp.** Phiên break-glass bị bỏ mở trở thành bề mặt tấn công mới. Cần timeout, thu hồi và rà soát log.
+**7. Forgetting to revoke emergency privileges.** Leftover break-glass sessions become new attack surfaces. Enforce timeouts, revocation, and log reviews.
 
-**8. Ghi đè hiện trạng để làm đẹp báo cáo.** Xóa lỗi test, sửa thời điểm approval hay chỉ lưu phiên bản cuối làm mất tính tin cậy của bằng chứng. Ghi event thật, giữ lịch sử và giải thích nguyên nhân rõ ràng.
+**8. Altering historical state to polish reports.** Deleting test failures, backdating approvals, or saving only the final version destroys evidence credibility. Record real events, preserve history, and explain causes transparently.
 
-## 14. Bài tập vận dụng
+## 14. Applied exercise
 
-Vào lúc **14:10 ngày 28/11/2026 (UTC+07:00)**, SOC nhận cảnh báo rằng credential của một tài khoản máy dịch vụ production có thể đã bị lộ. Tài khoản này đang được dùng để gọi API đối tác. Nếu thu hồi ngay, tích hợp có thể gián đoạn trong 20–40 phút; nếu chờ cửa sổ deploy cuối ngày, người tấn công có thêm thời gian dùng credential.
+At **14:10 on November 28, 2026 (UTC+07:00)**, the SOC receives an alert that credentials for a production machine service account may be exposed. The account calls a partner API. Immediate revocation could disrupt integration for 20–40 minutes; waiting for the end-of-day deploy window gives attackers extra time to abuse the credential.
 
-Nhóm vận hành đề xuất một emergency change: thu hồi credential cũ, phát hành credential mới qua secret manager, cập nhật workload, kiểm tra tích hợp và tăng giám sát truy cập. Cần hoàn tất trong khung giờ ứng cứu.
+Operations proposes an emergency change: revoke the old credential, issue a new credential via the secret manager, update workloads, test integration, and heighten access monitoring within the response window.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao yêu cầu này có thể được phân loại emergency change? Rủi ro khi trì hoãn và rủi ro do thay đổi là gì?
-2. Phạm vi tối thiểu, người phê duyệt và các điều kiện an toàn nào cần có trước triển khai?
-3. Đâu là kiểm tra thành công và phương án phục hồi phù hợp nếu ứng dụng không kết nối được với đối tác?
-4. Những bằng chứng và hành động hậu kiểm nào phải lưu?
+1. Why can this request be classified as an emergency change? What are the risks of delaying vs. risks of changing?
+2. What minimal scope, approvers, and pre-deployment safety conditions are required?
+3. What are appropriate success checks and recovery options if the app fails to connect to the partner?
+4. Which evidence and post-review actions must be preserved?
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- **Phân loại:** credential có nguy cơ lộ, có thể bị lợi dụng ngay trên production; thời gian chờ làm tăng phơi nhiễm. Thay đổi có nguy cơ gián đoạn tích hợp và lỗi luân chuyển bí mật.
-- **Phạm vi và quyết định:** chỉ tài khoản/secret/workload chịu ảnh hưởng; ghi emergency change ID liên kết incident, service owner, risk và emergency approver theo ma trận. Chuẩn bị secret mới trong hệ thống quản lý bí mật, kế hoạch cập nhật client, kiểm tra quyền tối thiểu và giới hạn thời gian thao tác đặc quyền.
-- **Kiểm chứng:** credential cũ thực sự mất hiệu lực; credential mới hoạt động; không bị lộ vào log; API tích hợp đạt smoke test; log cho thấy không có truy cập bất thường. Nếu lỗi, ưu tiên cấp lại hoặc cấu hình đúng credential mới, chuyển sang kênh xử lý an toàn; **không phục hồi credential đã nghi lộ**.
-- **Bằng chứng và hậu kiểm:** phê duyệt, timestamp, secret version ID (không có giá trị secret), deployment log, test report, revoke event, tình trạng người dùng bị ảnh hưởng, rà soát truy cập đặc quyền, PIR và cải tiến luân chuyển secret tự động.
+- **Classification:** credential faces exposure risk and immediate abuse potential in production; delay widens exposure. Changing risks breaking integration and secret-rotation errors.
+- **Scope and decision:** limit to impacted account/secret/workloads; assign emergency change ID linked to incident, service owner, risk, and emergency approver per matrix. Stage the new secret in the secret manager, plan client updates, enforce least privilege, and time-box privileged actions.
+- **Verification:** old credential truly invalidated; new credential works; not leaked into logs; integration API passes smoke tests; logs show no anomalous access. On failure, prioritize re-issuing or properly configuring the new credential and switching to safe channels; **never restore the suspected compromised credential**.
+- **Evidence and post-review:** approvals, timestamps, secret version IDs (never secret values), deployment logs, test reports, revocation events, impacted user status, privileged access review, PIR, and automated secret-rotation improvements.
 
-Bài học từ tình huống: quy trình nhanh có thể vẫn được kiểm soát tốt khi **quyết định có căn cứ, thay đổi được giới hạn, bảo mật được kiểm chứng và lịch sử được lưu đầy đủ**.
+Scenario lesson: rapid workflows stay well-controlled when **decisions are justified, changes are bounded, security is verified, and history is completely preserved**.
 
 ---
 
-**Ghi nhớ:** Emergency change là một con đường xử lý thay đổi khẩn cấp có quản trị. Giá trị của nó nằm ở việc cho phép ứng phó nhanh **và** duy trì bằng chứng về lý do, thẩm quyền, rủi ro, thực thi, kiểm chứng và xử lý tồn đọng. Đây là yêu cầu cốt lõi để Security Assurance hoạt động liên tục khi hệ thống gặp sự cố hoặc đe dọa nghiêm trọng.
+**Key takeaway:** Emergency change is a governed fast-track path for urgent changes. Its value lies in enabling rapid response **while** preserving evidence of rationale, authority, risk, execution, verification, and follow-up. This is essential for Security Assurance to function continuously during severe incidents or threats.

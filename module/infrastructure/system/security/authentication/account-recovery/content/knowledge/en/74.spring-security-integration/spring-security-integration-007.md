@@ -1,64 +1,64 @@
-# Spring Security test support trong luồng khôi phục tài khoản
+# Spring Security Test Support in Account Recovery Flows
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Một endpoint khôi phục trả về `204 No Content` chưa đủ chứng minh tài khoản được bảo vệ đúng. Request có thể đã bỏ qua filter chain, một principal giả có thể đang che lỗi đăng nhập, hoặc session ở request tiếp theo vẫn giữ quyền mà người dùng đáng lẽ chưa được có.
+A recovery endpoint returning `204 No Content` is not sufficient proof that an account is properly protected. The request might have bypassed the filter chain, a mock principal might be masking login bugs, or the session on the next request might still retain privileges the user should not yet have.
 
-Trong module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, bài học này sử dụng Spring Security Test để quan sát ranh giới giữa HTTP, danh tính và nghiệp vụ recovery. Bối cảnh gồm người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mục tiêu là kiểm tra ai được gọi một thao tác, bằng chứng nào được kiểm tra tại đâu, và quyền truy cập còn lại sau thao tác đó.
+In the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, this lesson uses Spring Security Test to inspect the boundaries between HTTP, identity, and recovery business logic. The context covers users who lost their password, MFA, passkey, or authentication device. The goal is verifying who may invoke an operation, what proof is verified where, and what access remains afterward.
 
-Sau bài học, bạn cần làm được các việc sau:
+After this lesson, you should be able to:
 
-- Gắn Spring Security vào MockMvc và xác nhận request thực sự đi qua cấu hình bảo mật cần kiểm tra.
-- Chọn đúng công cụ để tạo anonymous request, principal giả, hoặc request xác thực bằng cơ chế thật.
-- Kiểm thử CSRF độc lập với recovery proof và quyền hạn của người dùng.
-- Kiểm tra request bị từ chối trước khi nghiệp vụ gây tác dụng phụ.
-- Kiểm tra method security qua Spring bean được proxy.
-- Theo dõi quyền qua nhiều request để phát hiện tự đăng nhập, lưu context sai hoặc thu hồi session không đầy đủ.
-- Xác định phần nào cần service và persistence thật thay vì chỉ dùng mock.
+- Attach Spring Security to MockMvc and confirm requests actually traverse the security configuration under test.
+- Choose the right tool to create anonymous requests, mock principals, or requests authenticated via real mechanisms.
+- Test CSRF independently of recovery proofs and user authorities.
+- Verify requests are rejected before business logic triggers side effects.
+- Test method security through real Spring-proxied beans.
+- Track privileges across multiple requests to catch auto-login, improper context saving, or incomplete session revocation.
+- Identify which parts require real services and persistence instead of mocks alone.
 
-Ví dụ dùng Java 17+, Servlet MVC, JUnit Jupiter và API Spring Security **6.5**. Đây là mốc API để đọc ví dụ, không phải tuyên bố về phiên bản mới nhất hay yêu cầu nâng cấp hệ thống. Khi áp dụng, dùng dependency được BOM của dự án quản lý và đọc tài liệu đúng dòng phiên bản.
+Examples use Java 17+, Servlet MVC, JUnit Jupiter, and Spring Security **6.5** APIs. This is a reference baseline for reading the examples, not a claim about the latest release or a mandate to upgrade systems. When applying, use dependencies managed by your project's BOM and consult documentation for your exact release line.
 
-## 2. Viết yêu cầu bảo mật trước khi viết test
+## 2. Write Security Requirements Before Writing Tests
 
-Giả sử ứng dụng có chính sách sau:
+Suppose the application has the following policy:
 
-1. Người chưa đăng nhập được khởi tạo recovery và gửi bằng chứng hoàn tất recovery.
-2. Hai endpoint này vẫn áp dụng CSRF trong giao diện web dùng session/cookie.
-3. Hoàn tất đặt lại mật khẩu không tự tạo phiên đăng nhập đầy đủ.
-4. Quyền duyệt hồ sơ recovery dành cho nhân viên hỗ trợ không đồng nghĩa với quyền dùng tài khoản của người được hỗ trợ.
-5. Bằng chứng recovery chỉ được dùng đúng mục đích, đúng đối tượng, đúng thời hạn và đúng số lần.
+1. Unauthenticated users may initiate recovery and submit proof to complete recovery.
+2. Both endpoints still enforce CSRF in web interfaces using sessions/cookies.
+3. Completing a password reset does not automatically establish a full login session.
+4. Support staff permission to review recovery cases does not equate to permission to use the supported user's account.
+5. Recovery proof is valid only for its intended purpose, target subject, lifetime, and usage count.
 
-Đây là chính sách minh họa của bài học. Một hệ thống cho phép đăng nhập sau recovery phải có bộ test riêng cho yêu cầu xác thực, session fixation và quyền được cấp; không thể đổi một assertion rồi xem như hai chính sách tương đương.
+This is the lesson's illustrative policy. A system that permits logging in after recovery must have a dedicated test suite for authentication requirements, session fixation, and granted authorities; you cannot flip one assertion and treat the two policies as equivalent.
 
-| Bất biến cần giữ | Dấu hiệu quan sát ở HTTP | Bằng chứng cần quan sát thêm |
+| Invariant to Maintain | HTTP Signal to Observe | Additional Evidence to Observe |
 | --- | --- | --- |
-| Anonymous có thể bắt đầu recovery | Request hợp lệ nhận phản hồi đã công bố | Không bị chuyển sang trang đăng nhập; không tạo full authentication |
-| CSRF không hợp lệ bị chặn | Với cấu hình mẫu: `403` | Recovery service chưa được gọi |
-| Proof không hợp lệ không đổi credential | Phản hồi lỗi theo contract | Credential, token và trạng thái tài khoản không bị cập nhật trái phép |
-| Recovery không trở thành đăng nhập đầy đủ | Request tiếp theo tới tài nguyên bảo vệ bị từ chối | Không có context đầy đủ được lưu vào session hoặc credential khác |
-| Quyền hỗ trợ có phạm vi riêng | Reviewer được vào endpoint hỗ trợ nhưng không vào profile người dùng | Kiểm tra object/tenant ở nghiệp vụ thật |
-| Proof dùng một lần | Lần dùng lại không được hoàn tất | Một lần chuyển trạng thái thành công trong persistence |
+| Anonymous users can initiate recovery | Valid request receives published response | Not redirected to login; no full authentication created |
+| Invalid CSRF is blocked | Under sample config: `403` | Recovery service was not invoked |
+| Invalid proof does not change credentials | Error response per contract | Credentials, tokens, and account state unchanged |
+| Recovery does not become full sign-in | Next request to protected resource is rejected | No full context persisted into session or other credentials |
+| Support privileges stay separately scoped | Reviewer accesses support endpoints but not user profile | Real business checks on object/tenant |
+| Single-use proof | Reuse attempt does not complete | Exactly one state transition persisted |
 
-Mã trạng thái phải gắn với cấu hình cụ thể. API có entry point trả `401` sẽ khác ứng dụng form login chuyển hướng `302`. `403` cũng có thể phát sinh từ CSRF hoặc authorization; cần kiểm tra tầng nào đã từ chối trước khi kết luận.
+Status codes must align with the concrete configuration. An API whose entry point returns `401` differs from a form-login app redirecting `302`. A `403` can also originate from either CSRF or authorization; verify which layer rejected the request before drawing conclusions.
 
-## 3. Spring Security Test đứng ở đâu trong kiến trúc kiểm thử?
+## 3. Where Does Spring Security Test Sit in the Testing Architecture?
 
-Một mô hình hữu ích cho recovery là chia kiểm thử theo ranh giới thực thi:
+A useful model for recovery splits tests by execution boundary:
 
 ```mermaid
 flowchart TD
-    A[Unit test policy và state machine] --> B[MVC test với security filter chain]
-    B --> C[Integration test service và persistence thật]
-    C --> D[HTTP hoặc browser test nhiều request]
-    A --> E[Thời hạn, mục đích, trạng thái hợp lệ]
-    B --> F[CSRF, matcher, principal, HTTP contract]
-    C --> G[Consume một lần, transaction, revoke credential]
-    D --> H[Cookie, redirect, session và hành vi trình duyệt]
+    A[Unit tests for policy and state machine] --> B[MVC tests with security filter chain]
+    B --> C[Integration tests with real service and persistence]
+    C --> D[Multi-request HTTP or browser tests]
+    A --> E[Expiration, purpose, valid state transitions]
+    B --> F[CSRF, matchers, principals, HTTP contract]
+    C --> G[Single-use consume, transactions, credential revocation]
+    D --> H[Cookies, redirects, sessions, and browser behavior]
 ```
 
-Các tầng bổ sung cho nhau. MockMvc có filter chain thích hợp để bắt lỗi matcher hoặc thiếu CSRF. Nó không tự tạo ra bằng chứng về tính nguyên tử của câu lệnh cập nhật token trong cơ sở dữ liệu. Một test dùng service mock cũng không chứng minh provider email, MFA hay passkey đang hoạt động.
+These layers complement one another. MockMvc with the filter chain catches matcher bugs or missing CSRF. It does not prove the atomicity of a database token-update statement. A test with mocked services also does not prove email, MFA, or passkey providers actually work.
 
-Hãy ghi rõ ranh giới ngay trong tên hoặc mô tả test:
+State the boundary explicitly in test names or descriptions:
 
 ```text
 MVC: csrf_invalid_does_not_invoke_recovery_service
@@ -67,11 +67,11 @@ PERSISTENCE: concurrent_consumption_has_exactly_one_winner
 HTTP: old_browser_session_cannot_access_profile_after_revocation
 ```
 
-Tên test chứa điều kiện và kết quả giúp tránh việc gắn nhãn “security integration” cho một test chỉ gọi controller trực tiếp.
+Test names stating precondition and outcome avoid labeling a test that merely calls a controller directly as "security integration."
 
-## 4. Chuẩn bị thư viện và nối filter chain
+## 4. Prepare Dependencies and Attach the Filter Chain
 
-Trong dự án đã quản lý dependency Spring, thêm thư viện test phù hợp. Ví dụ Gradle sau chỉ minh họa dependency, giả định phiên bản được BOM quản lý:
+In a project already managing Spring dependencies, add the appropriate test libraries. The Gradle example below illustrates dependencies assuming versions are managed by a BOM:
 
 ```groovy
 dependencies {
@@ -87,9 +87,9 @@ test {
 }
 ```
 
-Ứng dụng mẫu còn cần thư viện MVC, Security và JSON tương ứng. Với Spring Boot, starter test và dependency quản lý sẵn thường cung cấp một phần các thư viện này. Không ghép ngẫu nhiên `spring-security-test` từ một dòng khác với runtime.
+The sample application also requires matching MVC, Security, and JSON libraries. In Spring Boot, starter-test and managed dependencies usually supply part of these libraries. Never mix `spring-security-test` from a different release line than runtime.
 
-Khi tự dựng MockMvc từ web application context, dùng cấu hình tích hợp sau:
+When building MockMvc manually from a web application context, apply the integration configurer:
 
 ```java
 import static org.springframework.security.test.web.servlet.setup
@@ -100,35 +100,35 @@ mockMvc = MockMvcBuilders.webAppContextSetup(webContext)
         .build();
 ```
 
-`springSecurity()` nối hỗ trợ Spring Security Test với MockMvc, bao gồm filter bảo mật và hỗ trợ test context. Vì vậy, gọi controller trực tiếp hoặc dựng `standaloneSetup` mà thiếu cấu hình filter tương ứng không cung cấp cùng bằng chứng. Xem [thiết lập MockMvc với Spring Security](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/setup.html).
+`springSecurity()` wires Spring Security Test support into MockMvc, including the security filter and test context support. Calling a controller directly or building `standaloneSetup` without matching filter setup does not yield the same evidence. See [MockMvc Setup with Spring Security](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/setup.html).
 
-Nếu framework đã tự cấu hình MockMvc, xác minh filter đang được bật và cấu hình ứng dụng thực sự được nạp. Không thêm filter lần thứ hai chỉ vì muốn “chắc chắn”. Một cách quan sát hữu ích là gửi request thiếu CSRF vào endpoint có bảo vệ và xác nhận service không được gọi.
+If your framework auto-configures MockMvc, verify the filter is enabled and the application's real configuration is loaded. Do not add the filter a second time just to "be sure." A useful sanity check is sending a request without CSRF to a protected endpoint and confirming the service is never called.
 
-Với nhiều `SecurityFilterChain`, test phải nạp đúng tập cấu hình và gửi request vào từng nhóm đường dẫn liên quan. Một chain thử nghiệm bắt mọi request có thể che lỗi thứ tự hoặc lỗi `securityMatcher` ở cấu hình triển khai thật.
+With multiple `SecurityFilterChain` beans, tests must load the exact configuration set and target every relevant route group. A permissive test chain matching everything can mask ordering bugs or `securityMatcher` errors in production configuration.
 
-## 5. Phân biệt công cụ tạo danh tính trong test
+## 5. Distinguish Identity-Creation Tools in Tests
 
-| Công cụ | Test nhận được gì? | Không thể suy ra điều gì chỉ từ công cụ này? |
+| Tool | What the Test Receives | What Cannot Be Inferred From This Tool Alone |
 | --- | --- | --- |
-| `anonymous()` | Request mang ngữ cảnh anonymous để kiểm tra đường công khai | Proof recovery đã hợp lệ |
-| `user("alice")` | Principal giả theo request | Mật khẩu của Alice đã được kiểm tra |
-| `@WithMockUser` | Security context giả cho test | Account có tồn tại hoặc provider xác thực đã chạy |
-| `authentication(auth)` | Authentication do test tạo | Token ngoài hệ thống đã được xác minh chữ ký hay tiêu thụ |
-| `@WithUserDetails` | Principal nạp từ `UserDetailsService` trong context | Một lần đăng nhập bằng credential đã thành công |
-| `@WithSecurityContext` | Context tùy biến do factory của test tạo | Context có cùng nguồn gốc tin cậy như context production |
-| `httpBasic(...)` hoặc `formLogin(...)` | Request mang credential qua giao thức tương ứng | Provider, repository hay hệ thống bên ngoài không bị mock ở phía sau |
+| `anonymous()` | Request carrying anonymous context to test public routes | Recovery proof is valid |
+| `user("alice")` | Per-request mock principal | Alice's password was verified |
+| `@WithMockUser` | Mock security context for test | Account exists or auth provider ran |
+| `authentication(auth)` | Test-constructed Authentication | External token signature was verified or consumed |
+| `@WithUserDetails` | Principal loaded from `UserDetailsService` in context | A credential-based login succeeded |
+| `@WithSecurityContext` | Custom context built by a test factory | Context shares production provenance and trust |
+| `httpBasic(...)` or `formLogin(...)` | Request carrying credentials via the respective protocol | Backend providers, repositories, or external systems are unmocked |
 
-`user(...)`, `anonymous()` và `authentication(...)` là request post-processor. Chúng giúp đặt điều kiện đầu vào để kiểm tra authorization; không nên được dùng làm bằng chứng rằng cơ chế đăng nhập đã hoạt động. Xem [chạy MockMvc với danh tính trong test](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/authentication.html).
+`user(...)`, `anonymous()`, and `authentication(...)` are request post-processors. They establish input preconditions for authorization testing; they must not be cited as proof that the login mechanism works. See [Running MockMvc with Test Identities](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/authentication.html).
 
-`@WithMockUser` mặc định dùng principal loại `User` của Spring Security. `roles = "SUPPORT"` tạo authority có tiền tố `ROLE_`; với quyền ứng dụng như `RECOVERY_REVIEW`, dùng `authorities`. `@WithUserDetails` yêu cầu người dùng tồn tại trong `UserDetailsService` được chọn. `@WithSecurityContext` phù hợp khi cần principal tùy biến. Xem [test context và method security](https://docs.spring.io/spring-security/reference/6.5/servlet/test/method.html).
+`@WithMockUser` defaults to Spring Security's `User` principal. `roles = "SUPPORT"` adds the `ROLE_` prefix; for application authorities like `RECOVERY_REVIEW`, use `authorities`. `@WithUserDetails` requires the user to exist in the selected `UserDetailsService`. `@WithSecurityContext` fits cases requiring custom principals. See [Testing Context and Method Security](https://docs.spring.io/spring-security/reference/6.5/servlet/test/method.html).
 
-Một nhầm lẫn nguy hiểm là dùng `@WithMockUser` cho mọi test hoàn tất recovery. Điều này làm test bắt đầu với người đã được xác thực, trong khi tình huống cần bảo vệ lại là người đang mất phương thức xác thực. Mỗi test phải xác định rõ người gọi đang anonymous, có phiên đầy đủ hay chỉ có quyền recovery hạn chế.
+A dangerous mistake is placing `@WithMockUser` on every recovery completion test. That starts the test with an already-authenticated user, whereas the scenario needing protection is a user who lost their authentication method. Every test must explicitly specify whether the caller is anonymous, holds a full session, or holds only limited recovery privileges.
 
-## 6. Một fixture MVC nhỏ để nhìn rõ các ranh giới
+## 6. A Small MVC Fixture to See the Boundaries Clearly
 
-Các đoạn mã trong mục này là một ứng dụng minh họa độc lập. Các type đặt cùng package; mỗi public type nằm trong file Java tương ứng. Chúng không phải bản triển khai recovery hoàn chỉnh. Trong test của sản phẩm, thay cấu hình minh họa bằng cấu hình thật và chỉ mock những dependency đúng với ranh giới test đã chọn.
+Code snippets in this section form a standalone illustrative application. Types belong to the same package; each public type goes in its own Java file. They are not a complete recovery implementation. In product tests, replace the illustrative configuration with real configuration and mock only dependencies aligned with the chosen test boundary.
 
-### 6.1. Cấu hình bảo mật mẫu
+### 6.1. Sample Security Configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -168,13 +168,13 @@ public class RecoverySecurityConfig {
 }
 ```
 
-Fixture này chủ động không cấu hình một phương thức login: các test MVC phía dưới cung cấp principal giả khi kiểm tra authorization. Nó không mô phỏng đăng nhập thật. Entry point được chọn để trường hợp anonymous truy cập profile trả `401` dễ quan sát.
+This fixture intentionally omits login configuration: MVC tests below supply mock principals when checking authorization. It does not simulate real sign-in. The entry point is chosen so anonymous access to profile returns an easily observable `401`.
 
-`permitAll()` cho phép qua bước authorization của các endpoint recovery; request vẫn đi qua các filter còn lại. Custom filter nằm trước bước authorization cũng cần xử lý đúng đường recovery công khai. Các quy tắc matcher và thứ tự xử lý được mô tả trong [request authorization của Spring Security](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/authorize-http-requests.html).
+`permitAll()` lets requests pass authorization on the recovery endpoints; requests still pass through remaining filters. Custom filters placed before authorization must also handle public recovery paths properly. Matcher rules and evaluation order are described in [Spring Security Request Authorization](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/authorize-http-requests.html).
 
-Authority `ACCOUNT_SESSION` trong ví dụ là quy ước ứng dụng để phân biệt quyền đầy đủ. Production phải có cơ chế đáng tin cậy để cấp quyền đó; client hoặc recovery proof không được tự quyết định danh sách authority.
+The `ACCOUNT_SESSION` authority in the example is an application convention distinguishing full privileges. Production must have a trustworthy mechanism issuing that authority; clients or recovery proofs must never dictate authority lists.
 
-### 6.2. Contract nghiệp vụ và controller mẫu
+### 6.2. Sample Business Contract and Controller
 
 ```java
 public interface RecoveryOperations {
@@ -261,11 +261,11 @@ public class RecoveryController {
 }
 ```
 
-Endpoint hỗ trợ chỉ trả dữ liệu minh họa để quan sát rule HTTP. Nó chưa kiểm tra tenant, quyền trên từng hồ sơ hay phê duyệt thủ công. Interface `RecoveryOperations` là vị trí thay thế giữa mock ở MVC test và implementation thật ở integration test.
+The support endpoint returns illustrative data solely to observe HTTP rules. It does not yet check tenant, per-case access, or manual approval. The `RecoveryOperations` interface is the seam swapped between mocks in MVC tests and real implementations in integration tests.
 
-Validation độ dài, định dạng input, password policy, rate limit, lưu hash của proof, transaction và phát thông báo không được triển khai trong fixture này. Test sản phẩm cần bao phủ chúng ở tầng thực thi tương ứng. Việc che `toString()` chỉ giảm một nguồn rò rỉ do log DTO; nó không che request body trong HTTP logger hoặc log của Mockito.
+Length and format validation, password policy, rate limiting, proof hash storage, transactions, and notifications are omitted from this fixture. Product tests must cover them at their respective execution layers. Redacting `toString()` reduces only one DTO logging leak path; it does not redact request bodies in HTTP loggers or Mockito failure output.
 
-### 6.3. Bean dùng riêng cho MVC test
+### 6.3. Dedicated Beans for MVC Tests
 
 ```java
 import static org.mockito.Mockito.mock;
@@ -289,11 +289,11 @@ public class RecoveryMvcFixture {
 }
 ```
 
-Mock chỉ tồn tại ở seam nghiệp vụ. Security filter chain, request mapping, exception handler và JSON conversion vẫn chạy qua web context của test. Classpath cần có JSON converter, chẳng hạn Jackson phù hợp với dòng Spring đang dùng.
+The mock exists only at the business seam. The security filter chain, request mappings, exception handlers, and JSON conversion still run inside the test web context. A JSON converter such as Jackson compatible with the Spring release line must be on the classpath.
 
-## 7. Test đường công khai và CSRF
+## 7. Testing Public Paths and CSRF
 
-### 7.1. Khung test
+### 7.1. Test Skeleton
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -356,13 +356,13 @@ class RecoveryMvcSecurityTest {
             .build();
     }
 
-    // Các method test ở những mục dưới được đặt trong class này.
+    // Test methods from the subsections below belong in this class.
 }
 ```
 
-Mock thuộc application context nên có thể sống qua nhiều method. Ví dụ reset mock trước mỗi test và chạy các method tuần tự. Nếu nhiều class dùng chung context này và được chạy song song, vẫn cần cấu hình cô lập hoặc khóa tài nguyên chung; `SAME_THREAD` trên một class không tự giải quyết chia sẻ mock với class khác.
+The mock lives in the application context and can span multiple test methods. The example resets the mock before each test and executes methods sequentially. If multiple classes share this context in parallel runs, configure isolation or locking on the shared resource; `SAME_THREAD` on one class does not protect against sharing mocks with another class.
 
-### 7.2. Anonymous được bắt đầu recovery khi có CSRF hợp lệ
+### 7.2. Anonymous Users Can Start Recovery with Valid CSRF
 
 ```java
 @Test
@@ -384,9 +384,9 @@ void anonymousCanRequestRecoveryWithValidCsrf() throws Exception {
 }
 ```
 
-Test đồng thời quan sát đường anonymous, response contract và việc service được gọi đúng input. Nó không chứng minh identifier tồn tại hay thư recovery đã được gửi. Đặc biệt, service mock nhận mọi giá trị không phải bằng chứng chống account enumeration.
+This test simultaneously verifies the anonymous path, response contract, and service invocation with the right input. It does not prove the identifier exists or that a recovery email was sent. In particular, a mocked service accepting any value is not proof against account enumeration.
 
-### 7.3. Thiếu CSRF phải bị chặn trước nghiệp vụ
+### 7.3. Missing CSRF Must Be Blocked Before Business Logic
 
 ```java
 @Test
@@ -403,7 +403,7 @@ void missingCsrfDoesNotReachRecoveryService() throws Exception {
 }
 ```
 
-### 7.4. CSRF sai cũng phải bị chặn
+### 7.4. Invalid CSRF Must Also Be Blocked
 
 ```java
 @Test
@@ -421,24 +421,24 @@ void invalidCsrfDoesNotReachRecoveryService() throws Exception {
 }
 ```
 
-Spring Security Test cung cấp `csrf()` cho token hợp lệ, `csrf().asHeader()` để gửi qua header và `csrf().useInvalidToken()` cho trường hợp token sai. Đây là các công cụ tạo điều kiện kiểm thử CSRF. Xem [kiểm thử với CSRF protection](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/csrf.html).
+Spring Security Test provides `csrf()` for a valid token, `csrf().asHeader()` to send it via header, and `csrf().useInvalidToken()` for invalid-token cases. These are test-precondition helpers for testing CSRF. See [Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/csrf.html).
 
-CSRF token và recovery proof có hai mục đích khác nhau. Trong thiết kế mẫu, CSRF bảo vệ request web theo chính sách của ứng dụng; recovery proof chứng minh quyền thực hiện hành động recovery cụ thể. Một giá trị hợp lệ không thay thế cho giá trị kia.
+CSRF tokens and recovery proofs serve two distinct purposes. In the sample design, CSRF protects web requests per application policy; recovery proof authorizes executing a specific recovery action. One valid value does not substitute for the other.
 
-Nếu kiểm tra proof hết hạn mà quên CSRF, request có thể bị chặn trước khi validator proof chạy. Test sẽ xanh dù validator hết hạn bị lỗi. Vì vậy, mỗi test âm nên giữ các điều kiện không liên quan ở trạng thái hợp lệ.
+If you test an expired proof while forgetting CSRF, the request can be blocked before the proof validator ever runs. The test passes green even if the expiration validator is broken. Therefore, each negative test should keep unrelated preconditions valid.
 
-| CSRF | Recovery proof | Tầng cần được quan sát |
+| CSRF | Recovery Proof | Layer to Observe |
 | --- | --- | --- |
-| Thiếu hoặc sai | Bất kỳ | Filter từ chối; không gọi nghiệp vụ |
-| Hợp lệ | Không hợp lệ | Nghiệp vụ từ chối; không đổi credential |
-| Hợp lệ | Hợp lệ | Nghiệp vụ hoàn tất theo policy |
-| Hợp lệ | Đã dùng | Nghiệp vụ từ chối lần dùng lại |
+| Missing or invalid | Any | Filter rejects; business logic not called |
+| Valid | Invalid | Business logic rejects; credentials unchanged |
+| Valid | Valid | Business logic completes per policy |
+| Valid | Already used | Business logic rejects reuse |
 
-Với browser flow thật, cần thêm test lấy token theo cách giao diện sử dụng rồi gửi lại cùng session/cookie. Helper `csrf()` không tự chứng minh trang web đã render token đúng, JavaScript đọc đúng cookie, hoặc reverse proxy đã giữ đúng header. CSRF mặc định áp dụng cho các HTTP method không an toàn; cách lưu và gửi token phụ thuộc cấu hình. Xem [CSRF trong Servlet application](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
+For real browser flows, add tests fetching the token the way the UI actually does and submitting it back with the same session/cookies. The `csrf()` helper does not prove web pages render tokens properly, JavaScript reads cookies properly, or reverse proxies preserve headers. CSRF applies by default to unsafe HTTP methods; storage and transmission depend on configuration. See [CSRF in Servlet Applications](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html).
 
-## 8. Kiểm tra proof và quyền truy cập mà không đánh đồng chúng
+## 8. Testing Proof and Access Privileges Without Conflating Them
 
-### 8.1. Service báo proof bị từ chối
+### 8.1. Service Reports Proof Rejected
 
 ```java
 @Test
@@ -461,11 +461,11 @@ void rejectedProofReturnsGenericFailureWithoutAuthentication() throws Exception 
 }
 ```
 
-Test này chứng minh controller chuyển lỗi nghiệp vụ sang phản hồi mẫu và không tạo authenticated result. Nó chưa chứng minh vì sao proof bị từ chối. Các trường hợp hết hạn, sai mục đích, sai account, sai tenant và dùng lại cần chạy implementation validator thật.
+This test proves the controller translates the business error into the sample failure response and creates no authenticated result. It does not prove why the proof was rejected. Cases for expiration, wrong purpose, wrong account, wrong tenant, and reuse must exercise the real validator implementation.
 
-Không nên cấu hình mock trả lỗi cho một chuỗi tên `expired-token` rồi ghi nhận đã kiểm thử thời hạn token. Tên fixture chỉ thể hiện ý định, còn bằng chứng thời hạn phải đến từ thời gian phát hành, thời gian hết hạn, clock và validator.
+Do not stub a mock to throw for a string named `expired-token` and record that token expiration was tested. Fixture names only express intent; proof of expiration must come from issuance time, expiration time, clock, and the validator.
 
-### 8.2. Chỉ có quyền recovery không được đọc profile
+### 8.2. Recovery-Only Privilege Cannot Read Profile
 
 ```java
 @Test
@@ -479,9 +479,9 @@ void recoveryOnlyAuthorityCannotReadAccountProfile() throws Exception {
 }
 ```
 
-Principal giả ở đây đã có authentication nhưng thiếu `ACCOUNT_SESSION`. Kết quả cần quan sát là `403`. Một rule chỉ dùng `.authenticated()` cho profile sẽ không phân biệt được mức quyền minh họa này, nên đây là test có khả năng bắt thay đổi cấu hình gây mở quyền.
+The mock principal here is authenticated yet lacks `ACCOUNT_SESSION`. The expected outcome is `403`. A rule checking only `.authenticated()` on profile would fail to distinguish this illustrative privilege level, so this test catches privilege-widening configuration regressions.
 
-### 8.3. Quyền reviewer không trở thành quyền tài khoản
+### 8.3. Reviewer Privileges Do Not Become Account Privileges
 
 ```java
 @Test
@@ -499,11 +499,11 @@ void reviewerCanReadSupportCaseButCannotReadAccountProfile() throws Exception {
 }
 ```
 
-Hai request đều chủ động đặt principal vì mục tiêu của test là so sánh rule authorization theo request. Cách này không phù hợp để kiểm tra context có được lưu vào session hay không; mục tiếp theo sử dụng request kế tiếp không chèn user.
+Both requests explicitly attach principals because the test's goal is comparing per-request authorization rules. This approach is unsuitable for testing whether context is saved to the session; the next section runs a follow-up request without injecting a user.
 
-Ở hệ thống thật, thêm các ca reviewer sai tenant, thiếu quyền trên hồ sơ cụ thể và reviewer là chủ tài khoản đang recovery nếu chính sách yêu cầu phân tách nhiệm vụ. Authority chung chỉ là điều kiện đầu vào, chưa phải quyền trên mọi object.
+In real systems, add cases where a reviewer has the wrong tenant, lacks permission on a specific case, or is the owner of the account under recovery if policy mandates separation of duties. Broad authority is only an entry condition, not permission over every object.
 
-### 8.4. Positive control cho tài nguyên được bảo vệ
+### 8.4. Positive Control for Protected Resources
 
 ```java
 @Test
@@ -516,16 +516,16 @@ void fullAccountAuthorityCanReadProfile() throws Exception {
 }
 ```
 
-Positive control giúp phân biệt test âm có giá trị với một endpoint hỏng luôn trả lỗi. Nếu cả người hợp lệ cũng bị chặn, việc người không hợp lệ bị chặn chưa chứng minh rule hoạt động đúng.
+A positive control distinguishes meaningful negative tests from a broken endpoint that always returns errors. If legitimate callers are also blocked, blocking unauthorized callers does not prove the authorization rule works.
 
-## 9. Theo dõi SecurityContext qua request tiếp theo
+## 9. Tracking SecurityContext Across Subsequent Requests
 
-`authenticated()` và `unauthenticated()` cung cấp assertion về trạng thái authentication của kết quả MockMvc. Chúng có ích hơn việc chỉ đọc status khi cần kiểm tra tác động lên danh tính. Tuy vậy, kết quả của một request chưa mô tả đủ trạng thái phiên trong tương lai. Xem [SecurityMockMvcResultMatchers](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/result-matchers.html).
+`authenticated()` and `unauthenticated()` provide assertions on the MockMvc result's authentication state. They are stronger than checking status alone when verifying identity effects. Even so, one request's outcome does not fully describe future session state. See [SecurityMockMvcResultMatchers](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/result-matchers.html).
 
-Với policy không tự đăng nhập sau đặt lại mật khẩu, kiểm tra thêm request vào profile bằng session mà trình duyệt có thể tiếp tục mang theo:
+With a policy that does not auto-login after password reset, follow up with a request to profile using whatever session the browser might carry forward:
 
 ```java
-// Thêm import vào class RecoveryMvcSecurityTest:
+// Add imports to RecoveryMvcSecurityTest:
 // import org.springframework.mock.web.MockHttpSession;
 // import org.springframework.test.web.servlet.MvcResult;
 // import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -560,29 +560,29 @@ void completionDoesNotGrantProfileAccessToNextRequest() throws Exception {
 }
 ```
 
-Request kế tiếp không dùng `user()`, `authentication()`, `@WithMockUser` hoặc default request có principal. Đây là điều kiện quan trọng: chèn một principal mới sẽ thay đổi trạng thái cần quan sát và che lỗi lưu hoặc xóa context.
+The follow-up request does not use `user()`, `authentication()`, `@WithMockUser`, or default requests carrying principals. That condition is critical: injecting a new principal alters the state under observation and masks context saving or clearing bugs.
 
-Do fixture đang mock `RecoveryOperations`, test trên kiểm tra đường HTTP hiện có với seam nghiệp vụ được thay thế. Để phát hiện code production trong service hoặc success handler tự đăng nhập sau recovery, chạy cùng kịch bản với bean thật. Nếu hệ thống phát cookie xác thực, JWT hoặc refresh token ở response, còn phải kiểm tra các credential đó và thử sử dụng ở request tiếp theo.
+Because this fixture mocks `RecoveryOperations`, the test verifies the HTTP path with the business seam mocked. To catch production code inside a service or success handler auto-logging in after recovery, run the same scenario with real beans. If the system issues auth cookies, JWTs, or refresh tokens in responses, inspect those credentials too and try reusing them in subsequent requests.
 
-Spring Security 6 có thay đổi liên quan việc lưu `SecurityContext` và gọi chiến lược quản lý session. Code tự xác thực trong controller/filter cần được kiểm tra với repository và session strategy thực tế, thay vì chỉ kiểm tra `SecurityContextHolder` trong cùng thread. Xem [authentication persistence và session management](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/session-management.html).
+Spring Security 6 introduced changes around saving `SecurityContext` and invoking session management strategies. Self-authenticating code in controllers or filters must be tested with real repositories and session strategies rather than merely checking `SecurityContextHolder` on the same thread. See [Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/session-management.html).
 
-### Trường hợp hệ thống chủ động đăng nhập sau recovery
+### When the System Intentionally Logs In After Recovery
 
-Nếu policy cho phép đăng nhập, test phải bắt đầu bằng anonymous và đi qua cơ chế recovery thật. Sau thành công cần quan sát đồng thời:
+If policy allows sign-in, tests must start anonymous and traverse the real recovery mechanism. After success, simultaneously verify:
 
-- Account và tenant của principal đúng với proof đã xác minh.
-- Authority phù hợp với mức đảm bảo vừa đạt được; quyền nhạy cảm vẫn yêu cầu step-up nếu policy quy định.
-- Authentication được lưu và khôi phục ở request kế tiếp theo cấu hình thực tế.
-- Session cũ không bị giữ nguyên theo cách vi phạm chính sách chống session fixation.
-- Proof đã bị consume và các credential/session cần thu hồi không tiếp tục hoạt động.
+- The principal's account and tenant match the verified proof.
+- Authorities match only the assurance level just achieved; sensitive privileges still require step-up if policy dictates.
+- Authentication is persisted and restored on the next request per actual configuration.
+- Old sessions are not retained in violation of session fixation policy.
+- Proof was consumed and credentials/sessions slated for revocation stop working.
 
-Không dùng assertion “đã authenticated” để thay thế toàn bộ những yêu cầu này. Ví dụ mất MFA nhưng đặt lại được mật khẩu không tự chứng minh người dùng đã đạt mức xác thực MFA.
+Never use an "authenticated" assertion to replace all of those requirements. For instance, losing MFA and resetting a password does not prove the user reached MFA-level assurance.
 
-## 10. Kiểm tra method security qua proxy thật
+## 10. Testing Method Security Through Real Proxies
 
-HTTP authorization bảo vệ đường vào MVC, còn service có thể được gọi từ đường khác. Khi nghiệp vụ dùng `@PreAuthorize`, cần kiểm tra trên bean do Spring quản lý và bật method security. Việc khởi tạo `new Service(...)` trong unit test không kích hoạt advice của Spring AOP. Xem [cấu hình method security](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/method-security.html).
+HTTP authorization guards MVC entry points, while services may be called from other paths. When business logic uses `@PreAuthorize`, test against Spring-managed beans with method security enabled. Instantiating `new Service(...)` in a unit test does not trigger Spring AOP advice. See [Method Security Configuration](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/method-security.html).
 
-Ví dụ dưới dùng context riêng, không dùng cấu hình MVC ở trên:
+The example below uses a separate context without the MVC configuration above:
 
 ```java
 public interface RecoveryReviewRepository {
@@ -671,15 +671,15 @@ class RecoveryReviewMethodSecurityTest {
 }
 ```
 
-Test âm giữ một authentication hợp lệ nhưng không có quyền cần thiết. Điều này tập trung kiểm tra authorization, thay vì trộn với trường hợp hoàn toàn không có authentication. Với test thiếu authentication, chọn assertion exception phù hợp với contract của tầng service.
+The negative test retains a valid authentication lacking the required authority. This isolates authorization testing instead of mixing it with completely unauthenticated calls. For missing-authentication tests, assert the exception matching the service layer's contract.
 
-Rule trong ví dụ chỉ kiểm tra authority. Đối với dữ liệu nhiều tenant, cần bổ sung policy theo principal và hồ sơ, rồi kiểm tra reviewer đúng authority nhưng sai tenant vẫn bị chặn. Không thay repository bằng mock luôn trả dữ liệu khi mục tiêu là kiểm tra câu truy vấn đã giới hạn tenant hay chưa.
+The rule in the example checks only the authority. For multi-tenant data, add policies based on principal and case, and verify a reviewer with the right authority but wrong tenant is still blocked. Do not replace the repository with a mock that always returns rows when the goal is verifying the query enforces tenant scoping.
 
-Cũng cần kiểm tra đường gọi production. Một public method có annotation nhưng được gọi nội bộ qua `this` có thể không đi qua proxy như lời gọi từ bean khác. Test gọi bean proxy thành công không tự chứng minh mọi đường gọi nội bộ đã có cùng ranh giới.
+Also inspect production call paths. An annotated public method called internally via `this` may bypass the proxy unlike calls from another bean. A test calling the proxied bean successfully does not prove all internal callers cross the same boundary.
 
-## 11. Principal tùy biến cho account, tenant và quyền recovery
+## 11. Custom Principals for Account, Tenant, and Recovery Privileges
 
-Một ứng dụng có thể dùng principal chứa account ID bất biến và tenant ID. Dùng username giả mặc định sẽ không mô phỏng được điều kiện ấy. Có thể tạo authentication test bằng principal đúng kiểu:
+An application may use principals holding immutable account IDs and tenant IDs. Default mock usernames will not simulate those conditions. You can construct test authentications using the exact principal type:
 
 ```java
 import java.security.Principal;
@@ -709,7 +709,7 @@ public record RecoverySubject(UUID accountId, String tenantId)
 ```
 
 ```java
-// Dùng trong một MVC test đã nối springSecurity():
+// Used in an MVC test wired with springSecurity():
 // import static org.springframework.security.test.web.servlet.request
 //     .SecurityMockMvcRequestPostProcessors.authentication;
 
@@ -720,20 +720,20 @@ mvc.perform(get("/account/profile").with(authentication(limited)))
     .andExpect(status().isForbidden());
 ```
 
-Tên `forRecoveryOnly` chỉ nói test đã tạo principal có authority hạn chế. Factory này không xác minh recovery proof. Không đưa helper test này vào đường xử lý request thật hoặc dùng trường `tenantId` do client cung cấp làm danh tính tin cậy.
+The name `forRecoveryOnly` states only that the test created a principal with limited authority. This factory does not verify recovery proof. Never put such test helpers on real request paths or treat client-supplied `tenantId` values as trusted identity.
 
-Nếu dùng lặp lại nhiều nơi, gói việc tạo context vào annotation riêng với `@WithSecurityContext`. Factory nên có default quyền tối thiểu và yêu cầu account/tenant rõ ràng; tránh default thành admin. Khi cần principal được nạp từ dữ liệu người dùng thật, cân nhắc `@WithUserDetails` và chuẩn bị fixture trước thời điểm listener nạp user.
+If reused widely, wrap context creation in a custom annotation using `@WithSecurityContext`. Factories should default to minimal privileges and require explicit account/tenant values; avoid defaulting to admin. When principals must load from real user data, consider `@WithUserDetails` and prepare fixtures before the listener loads the user.
 
-Với policy dựa trên mức đảm bảo, các biến thể fixture nên thể hiện dữ liệu mà policy thực sự đọc: loại authentication, authority, trạng thái step-up hoặc claim đã được server xác minh. Chỉ thêm một chuỗi `MFA_COMPLETE` vào fixture không chứng minh quá trình MFA đã diễn ra.
+For assurance-based policies, fixture variants should reflect the exact fields policy inspects: authentication type, authorities, step-up state, or server-verified claims. Merely sticking an `MFA_COMPLETE` string into a fixture does not prove MFA ran.
 
-## 12. Khi nào cần kiểm thử đăng nhập bằng cơ chế thật?
+## 12. When Must Sign-In Be Tested via Real Mechanisms?
 
-Authorization test hỏi: “Với danh tính và quyền này, request có được phép không?”. Authentication test hỏi: “Credential được xử lý có tạo đúng danh tính và quyền không?”. Cả hai cần cho recovery nhưng không thể dùng thay nhau.
+Authorization tests ask: "Given this identity and these authorities, is the request allowed?". Authentication tests ask: "Do processed credentials produce the right identity and authorities?". Recovery needs both, and neither replaces the other.
 
-Ví dụ ứng dụng thực sự bật form login tại `/login`, test sau đi qua request login thay vì chèn user:
+For example, if the application enables form login at `/login`, the following test goes through the login request instead of injecting a user:
 
 ```java
-// Chạy trong context có form login và user store thật cho mục tiêu test.
+// Run in a context with form login and a real user store for the test target.
 // import static org.springframework.security.test.web.servlet.request
 //     .SecurityMockMvcRequestBuilders.formLogin;
 // import static org.springframework.security.test.web.servlet.response
@@ -745,137 +745,137 @@ mvc.perform(formLogin("/login")
     .andExpect(authenticated().withUsername("learner"));
 ```
 
-`formLogin(...)` tạo request form phù hợp, bao gồm CSRF hợp lệ theo helper. Nếu ứng dụng đổi URL hoặc tên tham số, helper phải được cấu hình tương ứng. Xem [test form based authentication](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/form-login.html).
+`formLogin(...)` builds a form login request including valid CSRF via the helper. If the application changes the URL or parameter names, configure the helper accordingly. See [Testing Form-Based Authentication](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/form-login.html).
 
-Một request dùng `httpBasic(...)` đưa credential vào HTTP Basic header để filter xử lý, thay vì dựng authenticated principal trực tiếp. Chỉ dùng khi hệ thống thực sự hỗ trợ cơ chế này; không bật thêm Basic trong sản phẩm chỉ để viết test dễ hơn. Xem [test HTTP Basic authentication](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/http-basic.html).
+A request using `httpBasic(...)` puts credentials into the HTTP Basic header for filter processing rather than injecting an authenticated principal directly. Use it only when the system actually supports Basic auth; never enable Basic auth in the product merely to simplify tests. See [Testing HTTP Basic Authentication](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/http-basic.html).
 
-Sau recovery mật khẩu, một integration test có ý nghĩa sẽ tạo user bằng password encoder thật, thực hiện recovery bằng proof do dịch vụ thật phát hành, rồi thử đăng nhập bằng mật khẩu cũ và mới. Nếu chính sách còn yêu cầu MFA, thành công của bước mật khẩu mới chỉ chứng minh bước đó; test tiếp phải kiểm tra giới hạn quyền trước khi hoàn tất MFA.
+After password recovery, a meaningful integration test creates a user with the real password encoder, runs recovery with a proof issued by the real service, and attempts logging in with both old and new passwords. If policy still requires MFA, success of the new-password step proves only that step; follow-up assertions must verify privilege restrictions before MFA completes.
 
-Với passkey hoặc thiết bị xác thực, test authorization có thể dùng principal mô phỏng để kiểm tra quyền. Kiểm tra xác minh challenge, ceremony, user verification hay ràng buộc credential phải đi qua implementation tương ứng và fixture giao thức thích hợp. Một `@WithMockUser` không thay thế được những kiểm tra ấy.
+For passkeys or authentication devices, authorization tests may use simulated principals to check permissions. Testing challenge verification, ceremonies, user verification, or credential bindings must exercise the real implementation and protocol fixtures. `@WithMockUser` cannot substitute for those checks.
 
-## 13. Những bất biến cần service và persistence thật
+## 13. Invariants Requiring Real Services and Persistence
 
-Spring Security Test giúp tạo và quan sát ngữ cảnh HTTP/danh tính. Các bất biến recovery dưới đây còn phụ thuộc vào triển khai nghiệp vụ:
+Spring Security Test helps construct and observe HTTP/identity context. The recovery invariants below also depend on business implementation:
 
-| Tình huống | Dữ liệu cần chuẩn bị | Điều cần xác nhận ngoài status |
+| Scenario | Fixture Data Needed | What to Assert Beyond Status |
 | --- | --- | --- |
-| Proof hết hạn | Proof có `expiresAt` xác định và clock điều khiển được | Không đổi credential; trạng thái proof được xử lý đúng contract |
-| Proof dùng lại | Một proof đã consume thành công | Lần hai không có lần đổi credential hoặc side effect thành công mới |
-| Proof sai mục đích | Proof cấp cho một hành động khác | Không dùng được để đổi mật khẩu, gỡ MFA hoặc đổi email |
-| Proof sai account/tenant | Hai account hoặc hai tenant độc lập | Không ảnh hưởng account/tenant ngoài phạm vi proof |
-| Hai request đồng thời | Cùng một proof, hai transaction riêng | Chính xác một lần chuyển trạng thái được commit |
-| MFA recovery | Account có MFA và policy cụ thể | Chỉ factor được phê duyệt thay đổi; không tự nâng mức đảm bảo |
-| Passkey recovery | Account có nhiều credential | Credential khác không bị xóa nhầm; credential bị thu hồi không dùng lại |
-| Thu hồi session | Nhiều phiên hoặc refresh credential đã cấp | Từng loại credential cũ bị từ chối theo policy và thời điểm cam kết |
-| Giới hạn thử sai | Counter và clock điều khiển được | Không vượt budget; có xử lý đúng reset window và phạm vi account/tenant |
+| Expired proof | Proof with explicit `expiresAt` and controllable clock | Credentials unchanged; proof state handled per contract |
+| Reused proof | An already-consumed proof | Second attempt causes no second credential change or success side effect |
+| Wrong-purpose proof | Proof issued for a different action | Cannot reset password, remove MFA, or change email |
+| Wrong-account/tenant proof | Two independent accounts or tenants | No impact on accounts/tenants outside proof scope |
+| Two concurrent requests | Same proof, two separate transactions | Exactly one state transition commits |
+| MFA recovery | Account with MFA and concrete policy | Only approved factor changes; assurance level not auto-elevated |
+| Passkey recovery | Account with multiple credentials | Other credentials not mistakenly deleted; revoked credential unusable |
+| Session revocation | Multiple active sessions or issued refresh credentials | Each old credential type rejected per policy and commit point |
+| Attempt rate limiting | Controllable counters and clock | Does not exceed budget; properly handles reset windows and account/tenant scope |
 
-### 13.1. Kiểm tra thời hạn bằng clock
+### 13.1. Testing Expiration Using Clock
 
-Inject `Clock` vào service thay vì gọi thời gian hệ thống rải rác. Khi kiểm tra hết hạn, cố định thời điểm và bao phủ ngay trước, đúng tại và ngay sau `expiresAt` theo quy ước đã chọn. Test phải biết điều kiện hết hạn là `now >= expiresAt` hay một contract khác; không dựa vào độ trễ thực thi.
+Inject `Clock` into services instead of calling system time arbitrarily across the codebase. When testing expiration, fix timestamps and cover just before, exactly at, and just after `expiresAt` per the chosen convention. Tests must know whether expiration is `now >= expiresAt` or another contract, never relying on execution timing jitter.
 
-Không dùng `Thread.sleep()` để chờ token hết hạn. Cách đó vừa chậm vừa tạo lỗi không ổn định khi CI bị tải nặng. Một clock điều khiển được còn giúp test lockout, delay recovery và giới hạn gửi lại thông báo.
+Never use `Thread.sleep()` to wait for tokens to expire. That is slow and introduces flakiness when CI is under heavy load. A controllable clock also makes testing lockouts, recovery delays, and notification resend cooldowns straightforward.
 
-### 13.2. Kiểm tra dùng một lần ở mức commit
+### 13.2. Testing Single-Use at Commit Level
 
-Kịch bản tuần tự tối thiểu:
+Minimal sequential scenario:
 
-1. Phát hành proof bằng service thật cho account fixture.
-2. Gửi lần hoàn tất đầu với request web hợp lệ.
-3. Đọc lại credential và trạng thái proof sau transaction.
-4. Gửi lại cùng proof bằng request hợp lệ mới.
-5. Xác nhận credential không đổi lần thứ hai và không phát sinh event thành công mới.
+1. Issue proof using the real service for a fixture account.
+2. Send the first completion request as a valid web request.
+3. Re-read credential and proof state after the transaction.
+4. Resend the exact same proof in a fresh valid request.
+5. Verify credentials do not change a second time and no second success event is emitted.
 
-Nếu client retry có idempotency key, tách contract retry cùng operation khỏi việc dùng proof cho operation khác. Phản hồi lặp lại có thể được thiết kế khác nhau, nhưng không được có lần thực thi nhạy cảm thứ hai.
+If client retries use an idempotency key, separate the retry contract for the same operation from reusing a proof for another operation. Repeated responses may be designed differently, yet a second sensitive execution must never happen.
 
-Kịch bản đồng thời cần hai transaction thực sự cùng cạnh tranh dữ liệu. Đồng bộ điểm bắt đầu bằng barrier/latch, dùng connection riêng và kiểm tra kết quả commit. Test chỉ gọi hai thread vào mock hoặc repository in-memory không có cùng điều kiện khóa với production chưa đủ chứng minh tính nguyên tử.
+Concurrency scenarios require two transactions genuinely contending on the data. Synchronize start points using a barrier/latch, use separate connections, and inspect commit outcomes. Firing two threads at a mock or in-memory repository without production locking does not prove atomicity.
 
-Nếu test dùng transaction bao ngoài tự rollback, chú ý transaction chạy trên thread test khác với các transaction ở worker thread. Spring test transaction thường gắn với thread hiện tại; cấu hình isolation và cleanup phải phù hợp với cách test thực thi. Xem [transaction trong Spring TestContext](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/tx.html).
+If tests wrap methods in an auto-rolling-back outer transaction, note that the test thread's transaction differs from worker-thread transactions. Spring test transactions typically bind to the current thread; isolation and cleanup must match how the test executes. See [Transactions in Spring TestContext](https://docs.spring.io/spring-framework/reference/6.2/testing/testcontext-framework/tx.html).
 
-### 13.3. Kiểm tra session bị thu hồi
+### 13.3. Testing Revoked Sessions
 
-Một kịch bản thực tế có thể dùng hai browser session A và B của cùng account. Thực hiện recovery từ C, rồi dùng lại từng session cũ mà không chèn principal mới. Nếu hệ thống có refresh token, remember-me hoặc phiên ở ứng dụng khác, kiểm tra từng loại theo chính sách thu hồi; xóa một `HttpSession` cục bộ không tự chứng minh mọi credential đã mất hiệu lực.
+A realistic scenario uses two browser sessions A and B for the same account. Perform recovery from C, then reuse each old session without injecting a new principal. If the system uses refresh tokens, remember-me, or other-app sessions, test each type per revocation policy; deleting one local `HttpSession` does not prove every credential lost validity.
 
-Khi có cache hoặc nhiều node, làm rõ thời điểm hiệu lực mà hệ thống cam kết. Test nên quan sát request ở node hoặc storage liên quan. Tránh gọi trực tiếp một map session trong test rồi kết luận toàn bộ cụm đã thu hồi phiên thành công.
+When caches or multiple nodes exist, clarify the effective timing the system commits to. Tests should send requests to the relevant nodes or storage. Avoid mutating a session map directly in a test and concluding the entire cluster revoked sessions successfully.
 
-## 14. Phản hồi, side effect và dữ liệu nhạy cảm
+## 14. Responses, Side Effects, and Sensitive Data
 
-Một response không chứa proof vẫn có thể làm rò rỉ proof qua log, URL chuyển hướng hoặc failure report của test. Đối với recovery, thiết kế assertion nên bao phủ cả bề mặt phản hồi lẫn tác dụng phụ quan trọng.
+A response omitting the proof can still leak it through logs, redirect URLs, or test failure reports. For recovery, assertions should cover both response surfaces and critical side effects.
 
-Các kiểm tra phù hợp tùy kiến trúc gồm:
+Appropriate checks per architecture include:
 
-- Response và redirect không đưa raw proof, password hoặc recovery code vào vị trí không được phép.
-- Audit dùng correlation ID và mã kết quả đã chuẩn hóa, không chép request body chứa bí mật.
-- Request bị filter từ chối không gửi thư, không đổi credential và không consume proof.
-- Lỗi nghiệp vụ không vô tình trả stack trace hoặc identifier nhạy cảm qua error handler.
-- Thông báo khởi tạo recovery có contract công khai nhất quán cho identifier tồn tại và không tồn tại.
+- Responses and redirects never expose raw proofs, passwords, or recovery codes in disallowed places.
+- Audit records use correlation IDs and normalized outcome codes, never copying request bodies containing secrets.
+- Requests rejected by filters send no emails, mutate no credentials, and consume no proofs.
+- Business errors never accidentally return stack traces or sensitive identifiers through error handlers.
+- Recovery initiation responses maintain a consistent public contract for existing and non-existing identifiers.
 
-Không log toàn bộ `MockMvc` request/response trên mọi test chứa password hoặc proof. Nếu dùng output chẩn đoán trong CI, chuẩn bị fixture giả, giới hạn dữ liệu in ra và áp dụng redaction cho các trường nhạy cảm. Domain DTO đã che `toString()` không đảm bảo công cụ HTTP đã che raw JSON.
+Do not dump full `MockMvc` requests/responses across every test containing passwords or proofs. When diagnostic output is enabled in CI, use dummy fixtures, restrict printed payloads, and redact sensitive fields. A domain DTO with redacted `toString()` does not guarantee HTTP logging tools redact raw JSON.
 
-Đối với account enumeration, so sánh status, body và header là bước kiểm tra contract. Nó chưa đủ chứng minh không có side channel về thời gian hoặc quota. Các phép đo thời gian cần môi trường và phương pháp phù hợp; một assertion thời gian đơn lẻ trên CI thường khó giải thích và không nên được xem là chứng cứ tuyệt đối.
+For account enumeration, comparing status, body, and headers is a contract check. It does not prove absence of timing or quota side channels. Timing measurements require suitable environments and methodology; a single timing assertion in CI is hard to interpret and should not be treated as definitive proof.
 
-## 15. Async, cleanup và tính độc lập của test
+## 15. Async, Cleanup, and Test Independence
 
-Recovery thường phát email, ghi audit hoặc thực hiện tác vụ trên executor. Khi test phụ thuộc tác vụ bất đồng bộ, chờ một sự kiện quan sát được với timeout có giới hạn, hoặc dùng cơ chế điều phối của test. Không giả định request trả về nghĩa là mọi side effect đã commit.
+Recovery often sends emails, writes audits, or runs jobs on executors. When tests depend on async work, wait on an observable event with a bounded timeout or use test coordination hooks. Never assume returning an HTTP response means all side effects have committed.
 
-Đối với MVC async, test cần theo dõi async result và dispatch tiếp theo trước khi assertion cuối. Với messaging, ưu tiên quan sát event/outbox đã được lưu và kiểm tra consumer ở test riêng, thay vì gọi provider ngoài thật trong mọi MVC test.
+For MVC async flows, follow the async result and subsequent dispatch before final assertions. With messaging, prefer observing persisted events/outbox records and testing consumers separately, rather than calling real external providers in every MVC test.
 
-Security context cũng có vòng đời. Các listener của Spring Security Test quản lý context của test theo tích hợp tương ứng. Nếu tự đặt context trong unit test, chủ động dọn trong `finally` hoặc teardown. Khi chuyển việc sang thread khác, cần kiểm tra chiến lược truyền context được ứng dụng dùng; không giả định `ThreadLocal` tự đi theo mọi executor.
+Security contexts also have lifecycles. Spring Security Test listeners manage test contexts per integration setup. When manually setting context in unit tests, always clean up inside `finally` or teardown. When offloading work to other threads, check the application's context-propagation strategy; never assume `ThreadLocal` follows every executor automatically.
 
-Ví dụ cleanup cho unit test tự quản lý context:
+Cleanup example for unit tests managing context manually:
 
 ```java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
 context.setAuthentication(testAuthentication);
 try {
     SecurityContextHolder.setContext(context);
-    // Gọi phần logic thực sự đọc context trong thread này.
+    // Invoke logic that actually reads context on this thread.
 } finally {
     SecurityContextHolder.clearContext();
 }
 ```
 
-Ở đây `SecurityContext`, `SecurityContextHolder` là các type thuộc `org.springframework.security.core.context`; `testAuthentication` là fixture của test. Đoạn mã không thay thế test qua proxy hay filter chain.
+Here `SecurityContext` and `SecurityContextHolder` are types from `org.springframework.security.core.context`; `testAuthentication` is a test fixture. This snippet does not replace testing through proxies or filter chains.
 
-Mỗi test cần dữ liệu account/proof riêng hoặc cơ chế reset rõ ràng. Tránh dùng một proof toàn cục cho nhiều test vì thứ tự consume sẽ làm test phụ thuộc nhau. Với test song song, fixture dùng cùng username, tenant hoặc rate-limit key có thể tranh chấp dù mỗi test có security context riêng.
+Each test needs isolated account/proof fixtures or explicit reset logic. Avoid sharing one global proof across tests, as consumption order creates test coupling. In parallel runs, fixtures sharing the same username, tenant, or rate-limit key can collide even when each test has its own security context.
 
-## 16. Những test xanh nhưng ít giá trị và cách sửa
+## 16. Green Tests with Low Value and How to Fix Them
 
-| Cách viết test | Vì sao có thể bỏ sót lỗi? | Cách làm rõ bằng chứng |
+| How the Test Is Written | Why Bugs Can Slip Through | How to Strengthen the Evidence |
 | --- | --- | --- |
-| Gọi thẳng controller rồi nhận `204` | Không chạy filter chain | Thêm MVC test có cấu hình security cần kiểm tra |
-| Tắt filter để xử lý một lỗi `403` | Có thể đã bỏ chính hàng rào cần kiểm tra | Xác định lỗi CSRF hay authorization, chuẩn bị input hợp lệ tương ứng |
-| Dùng mock user cho test đăng nhập | Không kiểm tra credential/provider | Đi qua request xác thực thật ở suite phù hợp |
-| Test proof sai nhưng thiếu CSRF | Request bị chặn trước validator | Cho CSRF hợp lệ và quan sát service/DB |
-| Chỉ assert status lỗi | Nghiệp vụ có thể đã gây tác dụng phụ | Assert không gọi service hoặc đọc lại state/event |
-| Chèn user vào mọi request của flow session | Không còn quan sát việc lưu/khôi phục context | Request tiếp theo chỉ mang session/cookie nhận được |
-| Mock toàn bộ service có `@PreAuthorize` | Không kiểm tra method advice thật | Autowire bean thật, mock dependency bên dưới |
-| Thử lại proof trên mock đã cấu hình lỗi lần hai | Kết quả do test định sẵn | Kiểm tra consume bằng service và persistence thật |
-| Chỉ test anonymous bị chặn | Endpoint có thể đang hỏng với mọi người | Thêm positive control người có quyền |
-| Nạp security config “dễ hơn” trong test sản phẩm | Khác matcher và filter production | Nạp cấu hình thật; tách dependency ngoài ở seam cần thiết |
+| Calling controller directly and getting `204` | Filter chain never ran | Add MVC test with security config under test |
+| Disabling filters to fix a `403` | May have removed the very barrier under test | Identify CSRF vs authorization error; supply matching valid input |
+| Using mock user for login tests | Does not verify credentials/providers | Run real authentication requests in appropriate suite |
+| Testing invalid proof without CSRF | Request blocked before validator | Supply valid CSRF and observe service/DB |
+| Asserting only error status | Business logic might have caused side effects | Assert service not invoked or inspect state/events |
+| Injecting user on every request in a session flow | Stops observing context persistence/restoration | Follow-up request carries only received session/cookie |
+| Mocking an entire `@PreAuthorize` service | Real method advice never runs | Autowire real bean, mock downstream dependencies |
+| Retrying proof against a mock configured to fail twice | Outcome was hardcoded by the test | Verify consumption with real service and persistence |
+| Testing only that anonymous is blocked | Endpoint might be broken for everyone | Add positive control for authorized user |
+| Loading an "easier" security config in product tests | Differs from production matchers and filters | Load real config; isolate external deps at needed seams |
 
-Khi một test thất bại, chẩn đoán theo thứ tự ranh giới: chain nào nhận request, filter nào từ chối, controller có chạy chưa, service có chạy chưa, transaction đã commit chưa, và context nào còn ở request tiếp theo. Cách này chính xác hơn việc thay đổi đồng thời CSRF, role và status mong đợi cho đến khi test xanh.
+When a test fails, diagnose sequentially across boundaries: which chain received the request, which filter rejected it, did the controller run, did the service run, did the transaction commit, and what context remained on the next request. This is far more accurate than tweaking CSRF, roles, and expected statuses simultaneously until the test turns green.
 
-## 17. Bài thực hành
+## 17. Practice Exercise
 
-Giả sử ứng dụng có ba nhóm quyền: anonymous, `RECOVERY_ONLY` và `ACCOUNT_SESSION`; nhân viên hỗ trợ có `RECOVERY_REVIEW`. Policy yêu cầu người khôi phục mật khẩu đăng nhập lại và hoàn tất MFA trước khi thao tác nhạy cảm.
+Suppose an application has three privilege groups: anonymous, `RECOVERY_ONLY`, and `ACCOUNT_SESSION`; support staff hold `RECOVERY_REVIEW`. Policy requires users recovering a password to sign in again and complete MFA before sensitive operations.
 
-Hãy bổ sung bộ test theo trình tự sau:
+Build out a test suite in the following sequence:
 
-1. Chứng minh anonymous gửi yêu cầu recovery hợp lệ mà không bị redirect login.
-2. Chứng minh thiếu hoặc sai CSRF không chạm service với các endpoint áp dụng CSRF.
-3. Chứng minh service từ chối proof sai mà response không tạo authentication.
-4. Dùng service thật để kiểm tra proof hết hạn, dùng lại và sai mục đích.
-5. Chứng minh `RECOVERY_ONLY` không truy cập profile hoặc thao tác thay đổi factor.
-6. Sau khi hoàn tất recovery, gửi request mới chỉ bằng session/cookie đã nhận và xác nhận phải đăng nhập lại.
-7. Đăng nhập bằng credential mới qua cơ chế thật; xác nhận credential cũ thất bại và chưa vượt qua yêu cầu MFA.
-8. Tạo hai phiên cũ và chứng minh chính sách thu hồi hoạt động trên cả hai sau recovery.
-9. Kiểm tra reviewer có quyền chung nhưng sai tenant không đọc hoặc phê duyệt hồ sơ.
-10. Cho hai transaction dùng cùng proof đồng thời và xác nhận chỉ một lần thay đổi credential được commit.
+1. Prove anonymous callers submit valid recovery requests without being redirected to login.
+2. Prove missing or invalid CSRF never reaches the service on CSRF-protected endpoints.
+3. Prove the service rejects bad proofs without responses creating authentication.
+4. Use the real service to test expired, reused, and wrong-purpose proofs.
+5. Prove `RECOVERY_ONLY` cannot access profile or factor-modification actions.
+6. After recovery completes, send a fresh request carrying only the received session/cookie and confirm re-authentication is required.
+7. Sign in with the new credential through the real mechanism; confirm old credentials fail and MFA requirements are not yet bypassed.
+8. Create two old sessions and prove revocation policy acts on both after recovery.
+9. Verify a reviewer with broad authority but wrong tenant cannot read or approve a case.
+10. Have two transactions consume the same proof concurrently and confirm exactly one credential change commits.
 
-Với mỗi test, ghi lại ba điều: điều kiện tin cậy được dựng bằng fixture, thành phần chạy thật và bất biến quan sát được. Nếu bằng chứng chỉ đến từ mock, giới hạn kết luận ở ranh giới mock đó.
+For each test, document three things: trust preconditions constructed by fixtures, components running for real, and invariants observed. If evidence comes only from mocks, bound claims to that mock seam.
 
-## 18. Ghi nhớ khi áp dụng
+## 18. Takeaways for Practical Use
 
-Spring Security Test hữu ích nhất khi test dựng chính xác điều kiện về danh tính và để đúng hàng rào bảo mật chạy thật. Trong account recovery, ba câu hỏi cần được trả lời riêng là: request có được đi vào không, proof có cho phép hành động này không, và sau hành động đó người gọi còn quyền gì.
+Spring Security Test is most effective when tests construct identity preconditions accurately and let real security barriers execute. In account recovery, three questions must be answered separately: is the request allowed in, does the proof authorize this action, and what privileges does the caller retain afterward.
 
-Một bộ test vững chắc kết hợp filter chain thật cho ranh giới HTTP, bean proxy thật cho method security, persistence thật cho tính dùng một lần và request kế tiếp cho vòng đời session. Cách kết hợp này giúp phát hiện lỗi cấu hình lẫn lỗi chuyển trạng thái khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực.
+A solid suite combines real filter chains for HTTP boundaries, real bean proxies for method security, real persistence for single-use guarantees, and follow-up requests for session lifecycles. This combination catches both configuration mistakes and state-transition bugs when users lose passwords, MFA, passkeys, or authentication devices.

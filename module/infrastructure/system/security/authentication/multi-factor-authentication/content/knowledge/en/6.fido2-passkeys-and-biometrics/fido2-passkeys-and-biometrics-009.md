@@ -1,614 +1,614 @@
-# Phân biệt chống phát lại, chống lừa đảo và bảo vệ thiết bị bị đánh cắp
+# Distinguishing Replay Resistance, Phishing Resistance, and Stolen-Device Protection
 
-## 1. Ba mối đe dọa, ba lớp phòng vệ khác nhau
+## 1. Three Threats, Three Different Defensive Layers
 
-Một hệ thống cho phép đăng nhập bằng **FIDO2/WebAuthn hoặc passkey** thường được mô tả là “an toàn hơn mật khẩu và OTP”. Nhưng phải hỏi: an toàn **trước kiểu tấn công nào**, nhờ cơ chế nào, và **còn thiếu điều gì**?
+A system supporting **FIDO2/WebAuthn or passkey** sign-in is often described as "more secure than passwords and OTPs." Yet one must ask: secure **against which type of attack**, through what mechanism, and **what is still missing**?
 
-Hãy xét ba tình huống độc lập:
+Consider three independent scenarios:
 
-1. Một người thu được **phản hồi đăng nhập hợp lệ của hôm qua** và gửi lại nguyên văn hôm nay. Đây là **tấn công phát lại** (*replay*).
-2. Một người dựng trang `https://login-example.com` để giả mạo `https://login.example.com`, dụ nạn nhân xác thực. Đây là **lừa đảo giả mạo dịch vụ** (*phishing/verifier impersonation*).
-3. Một người nhặt được điện thoại hoặc khóa bảo mật của chủ tài khoản. Đây là **mất quyền kiểm soát thiết bị xác thực**, có thể dẫn tới **sử dụng trái phép authenticator**.
+1. Someone captures **yesterday's valid login response** and submits it verbatim today. That is a **replay attack**.
+2. Someone sets up `https://login-example.com` to spoof `https://login.example.com`, tricking a victim into authenticating. That is **phishing / verifier impersonation**.
+3. Someone picks up the account owner's phone or security key. That is **loss of control over the authenticating device**, which can lead to **unauthorized authenticator use**.
 
-Ba tình huống có thể xảy ra riêng lẻ hoặc kết hợp; biện pháp ngăn tình huống này **không tự động** ngăn tình huống kia.
+These three scenarios can occur separately or together; defenses stopping one **do not automatically** stop the others.
 
-| Mối đe dọa | Câu hỏi cốt lõi | Cơ chế bảo vệ chính | Điều cơ chế đó **không** tự bảo đảm |
+| Threat | Core Question | Primary Defense Mechanism | What That Mechanism Does **Not** Guarantee |
 |---|---|---|---|
-| **Replay** | Phản hồi xác thực cũ có dùng lại được? | Thử thách ngẫu nhiên mới (*challenge/nonce*), chữ ký mật mã, trạng thái thử thách chỉ dùng một lần | Không xác minh người đang cầm thiết bị là ai |
-| **Phishing** | Trang giả có lấy được bằng chứng hợp lệ cho trang thật? | Khóa gắn với **RP ID**, kiểm tra **origin** và chữ ký phía máy chủ (*verifier-name binding*) | Không chặn mọi lừa đảo nghiệp vụ hoặc đánh cắp phiên sau đăng nhập |
-| **Trộm thiết bị** | Người nhặt được điện thoại/khóa có dùng được passkey? | **User verification (UV)** bằng PIN/sinh trắc và bảo vệ khóa trên thiết bị; thu hồi credential khi mất | Không an toàn nếu PIN lộ, thiết bị đang bị chiếm hoặc khôi phục tài khoản quá yếu |
+| **Replay** | Can an old auth response be reused? | Fresh random challenge (*challenge/nonce*), cryptographic signature, single-use challenge state | Does not verify who is holding the device |
+| **Phishing** | Can a fake site obtain valid evidence for the real site? | Key bound to **RP ID**, server-side checks of **origin** and signature (*verifier-name binding*) | Does not block all business-logic scams or post-login session theft |
+| **Device theft** | Can whoever found the phone/key use the passkey? | **User verification (UV)** via PIN/biometrics and on-device key protection; credential revocation on loss | Unsafe if PIN is leaked, device is compromised, or account recovery is overly weak |
 
-Bài thuộc chương **FIDO2, passkey và sinh trắc học** trong module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, nhằm **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Nội dung là **bảo mật chung**, không yêu cầu biết ngôn ngữ lập trình hoặc lựa chọn một sản phẩm cụ thể.
+This lesson belongs to the **FIDO2, Passkeys, and Biometrics** chapter in the `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` module, aimed at **understanding the nature of multi-factor authentication and related factors**. The content covers **general security**, requiring no specific programming language or vendor selection.
 
-> **Ghi nhớ:** **Replay resistance** xác minh tính *mới* của lần đăng nhập; **phishing resistance** xác minh bằng chứng chỉ có hiệu lực với *đúng dịch vụ*; **bảo vệ thiết bị bị đánh cắp** xác minh người sử dụng authenticator *có được phép kích hoạt nó không*. Cả ba đều cần đi cùng quản lý phiên, quyền và khôi phục tài khoản.
+> **Key takeaway:** **Replay resistance** verifies the *freshness* of a login attempt; **phishing resistance** verifies evidence is valid only for the *right service*; **stolen-device protection** verifies whether the person using the authenticator *is authorized to activate it*. All three must work alongside session, privilege, and account recovery management.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt replay, phishing giả mạo verifier, trộm authenticator và chiếm phiên.
-2. Giải thích sơ đồ đăng ký và đăng nhập bằng khóa công khai trong FIDO2/WebAuthn.
-3. Chỉ rõ vai trò của **challenge**, **chữ ký**, **credential ID**, **RP ID** và **origin**.
-4. Hiểu vì sao một chữ ký đúng nhưng thuộc yêu cầu **đã kết thúc** vẫn phải bị từ chối.
-5. Phân biệt **User Presence (UP)** với **User Verification (UV)**; biết khi nào chỉ “chạm khóa” chưa đủ.
-6. Giải thích sinh trắc học nằm ở đâu trong passkey và vì sao máy chủ thường **không nhận dữ liệu vân tay/khuôn mặt**.
-7. Đánh giá rủi ro của **passkey đồng bộ** và **passkey gắn thiết bị** khi mất máy hoặc tài khoản đồng bộ bị chiếm.
-8. Xử lý các giới hạn về đánh cắp cookie, phần mềm độc hại, account recovery và SMS fallback.
-9. Đề xuất chính sách cho tài khoản thông thường và tài khoản đặc quyền.
-10. Thiết kế checklist kiểm thử ba nhóm phòng vệ mà không đánh đồng chúng.
+1. Distinguish replay, verifier-impersonation phishing, authenticator theft, and session hijacking.
+2. Explain public-key registration and sign-in diagrams in FIDO2/WebAuthn.
+3. Identify the exact roles of **challenge**, **signature**, **credential ID**, **RP ID**, and **origin**.
+4. Understand why a valid signature belonging to an **already finished** request must still be rejected.
+5. Distinguish **User Presence (UP)** from **User Verification (UV)**; know when merely "touching a key" is insufficient.
+6. Explain where biometrics reside in passkeys and why servers generally **do not receive fingerprint/facial data**.
+7. Assess risks of **synced passkeys** and **device-bound passkeys** when a device is lost or a sync account is compromised.
+8. Address limitations regarding cookie theft, malware, account recovery, and SMS fallback.
+9. Propose policies for standard accounts and privileged accounts.
+10. Design a testing checklist covering all three defensive groups without conflating them.
 
-## 3. Thuật ngữ nền tảng: FIDO2, WebAuthn, CTAP, passkey
+## 3. Foundational Terms: FIDO2, WebAuthn, CTAP, Passkey
 
-| Thuật ngữ | Ý nghĩa thực tế |
+| Term | Practical Meaning |
 |---|---|
-| **FIDO2** | Hệ sinh thái xác thực khóa công khai, thường dựa trên **WebAuthn** và **CTAP** |
-| **WebAuthn** | Chuẩn giao tiếp để website/ứng dụng (*Relying Party – RP*) đăng ký và xác thực credential khóa công khai |
-| **CTAP** | Giao thức giao tiếp giữa máy khách và authenticator bên ngoài, chẳng hạn khóa bảo mật qua USB/NFC/Bluetooth |
-| **Passkey** | Credential FIDO dựa trên khóa mật mã, dùng để đăng nhập không cần gõ mật khẩu theo trải nghiệm phù hợp |
-| **Authenticator** | Thành phần lưu hoặc sử dụng khóa riêng và thực hiện yêu cầu xác thực; có thể nằm trong thiết bị hoặc là khóa rời |
-| **Platform authenticator** | Authenticator gắn với nền tảng như điện thoại, laptop hoặc hệ thống bảo mật của thiết bị |
-| **Roaming/cross-platform authenticator** | Authenticator dùng với nhiều thiết bị khách, ví dụ khóa bảo mật rời |
-| **Relying Party (RP)** | Dịch vụ dựa vào kết quả WebAuthn để xác thực người dùng |
-| **RP ID** | Định danh phạm vi của RP, thường là tên miền DNS được phép sử dụng credential |
-| **Origin** | Nguồn gốc web gồm giao thức, host và cổng, chẳng hạn `https://login.example.com` |
-| **User Presence (UP)** | Có tương tác hiện diện của người dùng, ví dụ chạm khóa |
-| **User Verification (UV)** | Authenticator đã kiểm tra yếu tố kích hoạt như PIN hoặc sinh trắc theo cơ chế của nó |
+| **FIDO2** | Public-key authentication ecosystem, typically built on **WebAuthn** and **CTAP** |
+| **WebAuthn** | Communication standard for websites/apps (*Relying Party – RP*) to register and authenticate public-key credentials |
+| **CTAP** | Communication protocol between client and external authenticators, such as security keys over USB/NFC/Bluetooth |
+| **Passkey** | FIDO credential based on cryptographic keys, used to sign in without typing passwords via user-friendly flows |
+| **Authenticator** | Component storing or using private keys and fulfilling auth requests; may reside inside a device or be a roaming key |
+| **Platform authenticator** | Authenticator built into a platform such as a phone, laptop, or device security subsystem |
+| **Roaming/cross-platform authenticator** | Authenticator usable across multiple client devices, e.g., a portable security key |
+| **Relying Party (RP)** | Service relying on WebAuthn results to authenticate users |
+| **RP ID** | Scope identifier of the RP, usually the DNS domain permitted to use the credential |
+| **Origin** | Web origin comprising scheme, host, and port, such as `https://login.example.com` |
+| **User Presence (UP)** | User presence interaction occurred, e.g., touching a key |
+| **User Verification (UV)** | Authenticator verified an activation factor like PIN or biometrics via its mechanism |
 
-**Không nhầm:** FIDO2 không có nghĩa mỗi lần đăng nhập đều dùng hai yếu tố; **passkey** không đồng nghĩa mọi khóa riêng đều được giữ vĩnh viễn trên một thiết bị; và **sinh trắc học** không phải thứ WebAuthn tự động gửi lên máy chủ.
+**Do not confuse:** FIDO2 does not mean every login uses two factors; **passkey** does not mean every private key stays permanently on one device; and **biometrics** are not automatically sent by WebAuthn to the server.
 
-Một authenticator mật mã có thể hoạt động theo chế độ **một yếu tố** (chỉ chứng minh sở hữu khóa) hoặc **nhiều yếu tố** (khóa cộng kiểm tra PIN/sinh trắc tại authenticator) tùy loại authenticator và chính sách của RP.
+A cryptographic authenticator can operate in **single-factor** mode (proving key possession only) or **multi-factor** mode (key plus PIN/biometric check at the authenticator) depending on authenticator type and RP policy.
 
-## 4. Mô hình khóa công khai: điểm khác với OTP
+## 4. Public-Key Model: How It Differs from OTP
 
-Khi đăng ký WebAuthn, authenticator tạo hoặc quản lý một **cặp khóa công khai–riêng** cho RP. Dịch vụ lưu **khóa công khai** và định danh credential tương ứng. Khi đăng nhập, authenticator dùng **khóa riêng** để tạo một chữ ký cho yêu cầu mới, còn RP dùng khóa công khai đã lưu để kiểm tra.
+During WebAuthn registration, the authenticator generates or manages a **public–private key pair** for the RP. The service stores the **public key** and corresponding credential identifier. At sign-in, the authenticator uses the **private key** to create a signature for a fresh request, while the RP uses the stored public key to verify it.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> C["Trình duyệt / ứng dụng khách"]
-    C --> A["Authenticator<br/>giữ hoặc sử dụng khóa riêng"]
-    C <-->|"HTTPS + thử thách"| R["Relying Party<br/>giữ khóa công khai"]
-    A -->|"Chữ ký + dữ liệu xác thực"| C
+    U["User"] --> C["Browser / client app"]
+    C --> A["Authenticator<br/>holds or uses private key"]
+    C <-->|"HTTPS + challenge"| R["Relying Party<br/>holds public key"]
+    A -->|"Signature + auth data"| C
     C -->|"Assertion"| R
-    R --> V["Kiểm tra challenge, origin,<br/>RP ID, chữ ký, UP/UV"]
-    V --> S["Cấp phiên nếu hợp lệ"]
+    R --> V["Verify challenge, origin,<br/>RP ID, signature, UP/UV"]
+    V --> S["Issue session if valid"]
 ~~~
 
-Cách tiếp cận này khác mật khẩu hay TOTP theo hai điểm:
+This approach differs from passwords or TOTP in two ways:
 
-- RP **không cần giữ bí mật khóa riêng** của người dùng. Lộ cơ sở dữ liệu chứa khóa công khai đơn thuần không cho phép giả tạo chữ ký hợp lệ.
-- Phản hồi được tạo cho **một thử thách và một RP cụ thể**, không phải một mã dùng chung có thể nhập lên bất kỳ trang nào.
+- The RP **does not need to hold the user's secret private key**. Simply leaking a database containing public keys does not allow forging valid signatures.
+- Responses are generated for **a specific challenge and specific RP**, not a shared code that can be entered on any site.
 
-**Tuy nhiên:** nếu cơ sở dữ liệu RP bị sửa trái phép (ví dụ kẻ gian thay khóa công khai đăng ký), hoặc nếu luồng **thêm credential mới** bị chiếm, ưu thế mật mã không bù được lỗi quản trị tài khoản. Hệ thống vẫn cần bảo vệ enrollment, quyền, nhật ký và phục hồi.
+**However:** if the RP database is modified without authorization (e.g., an attacker swaps a registered public key), or if the **new-credential enrollment** flow is hijacked, cryptographic advantages cannot compensate for account-governance flaws. The system must still protect enrollment, permissions, logs, and recovery.
 
-### Đăng ký và đăng nhập là hai nghi thức khác nhau
+### Registration and Authentication Are Two Different Ceremonies
 
-- **Registration:** gắn credential mới vào tài khoản; RP nhận khóa công khai và metadata thích hợp. Đây là thao tác nhạy cảm vì quyết định *ai có thể xác thực về sau*.
-- **Authentication:** RP thử kiểm chứng một credential **đã được đăng ký**; chữ ký đúng chỉ chứng minh quyền kiểm soát khóa tương ứng, trong phạm vi chính sách đã đặt.
+- **Registration:** binds a new credential to an account; RP receives the public key and relevant metadata. This is a sensitive operation because it decides *who can authenticate later*.
+- **Authentication:** RP attempts to verify a **registered** credential; a valid signature only proves control over the corresponding key within defined policy bounds.
 
-Một người có thể có **nhiều passkey/khóa** cho một tài khoản; đồng thời một passkey đồng bộ có thể dùng được trên nhiều thiết bị. Không suy luận số credential luôn bằng số thiết bị vật lý.
+One person may have **multiple passkeys/keys** for an account; at the same time, one synced passkey may work across multiple devices. Do not infer credential count always equals physical device count.
 
-## 5. Luồng đăng nhập WebAuthn: các kiểm tra quan trọng
+## 5. WebAuthn Sign-In Flow: Critical Checks
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt/khách
+    participant U as User
+    participant B as Browser/client
     participant R as Relying Party
     participant A as Authenticator
-    U->>B: Yêu cầu đăng nhập
-    B->>R: Bắt đầu xác thực
-    R->>R: Tạo challenge ngẫu nhiên C1<br/>gắn với yêu cầu/phiên
-    R-->>B: C1, RP ID, chính sách UV...
-    B->>A: Yêu cầu sử dụng credential cho RP ID
-    A->>U: Kiểm tra UP và/hoặc UV theo yêu cầu
-    U->>A: Chạm khóa / PIN / sinh trắc
-    A-->>B: Chữ ký và authenticatorData
+    U->>B: Request sign-in
+    B->>R: Start authentication
+    R->>R: Generate random challenge C1<br/>bound to request/session
+    R-->>B: C1, RP ID, UV policy...
+    B->>A: Request credential use for RP ID
+    A->>U: Check UP and/or UV as required
+    U->>A: Touch key / PIN / biometric
+    A-->>B: Signature and authenticatorData
     B->>R: Assertion + clientDataJSON
-    R->>R: Kiểm tra C1, origin, RP ID,<br/>chữ ký, UP/UV và trạng thái
-    R-->>B: Thành công / từ chối
+    R->>R: Verify C1, origin, RP ID,<br/>signature, UP/UV, and state
+    R-->>B: Success / reject
 ~~~
 
-Trong WebAuthn, authenticator ký dữ liệu gồm **authenticatorData** và **bản băm của clientDataJSON**; clientDataJSON chứa **challenge**, **origin** và loại nghi thức liên quan. RP không nên chỉ xem một field “success” do trình duyệt gửi lên.
+In WebAuthn, the authenticator signs data comprising **authenticatorData** and the **hash of clientDataJSON**; clientDataJSON holds the **challenge**, **origin**, and relevant ceremony type. The RP must not just inspect a "success" field sent by the browser.
 
-Để chấp nhận một *authentication assertion*, RP cần kiểm tra ít nhất các phần thích hợp của chuẩn:
+To accept an *authentication assertion*, the RP must check at minimum the relevant parts of the standard:
 
-1. **Credential:** định danh credential được đăng ký cho tài khoản cần xác thực; khóa công khai lấy từ bản ghi tin cậy của RP.
-2. **Type:** `clientDataJSON.type` phù hợp nghi thức đăng nhập (ví dụ `webauthn.get`).
-3. **Challenge:** trùng thử thách ngẫu nhiên do RP phát cho yêu cầu này, chưa hết hạn, chưa bị hủy hoặc dùng lại.
-4. **Origin:** thuộc tập origin mà RP **thật sự tin cậy**, không lấy một origin tùy ý do client khai báo làm chuẩn.
-5. **RP ID:** `rpIdHash` trong dữ liệu authenticator khớp RP ID dự kiến.
-6. **Cross-origin context:** nếu có iframe/nhúng đa origin, xác minh thêm `crossOrigin`, `topOrigin` theo chính sách và chuẩn.
-7. **Signature:** chữ ký hợp lệ với khóa công khai của credential đó trên dữ liệu đã được định nghĩa.
-8. **UP/UV:** kiểm tra cờ hiện diện, và kiểm tra **UV nếu chính sách yêu cầu**.
-9. **State/risk:** xử lý challenge chỉ một lần, ghi audit, đánh giá các tín hiệu liên quan như sign counter hoặc backup state nếu có.
-10. **Session:** chỉ cấp hoặc làm mới phiên sau khi toàn bộ kiểm tra thành công; không coi xác thực thành công là quyền được thực hiện mọi hành động.
+1. **Credential:** credential ID is registered to the account being authenticated; public key is fetched from the RP's trusted record.
+2. **Type:** `clientDataJSON.type` matches the login ceremony (e.g., `webauthn.get`).
+3. **Challenge:** matches the random challenge issued by the RP for this request, unexpired, uncanceled, and unused.
+4. **Origin:** belongs to the set of origins **genuinely trusted** by the RP, never trusting an arbitrary client-declared origin as ground truth.
+5. **RP ID:** `rpIdHash` in authenticator data matches the expected RP ID.
+6. **Cross-origin context:** if iframes/cross-origin embedding exist, also verify `crossOrigin` and `topOrigin` per policy and standard.
+7. **Signature:** valid signature under that credential's public key over the specification-defined data.
+8. **UP/UV:** verify presence flag, and verify **UV if required by policy**.
+9. **State/risk:** consume challenge once only, log audit records, evaluate signals like sign counter or backup state if applicable.
+10. **Session:** issue or refresh the session only after all checks succeed; do not equate successful authentication with permission to perform every action.
 
-Tài liệu chuẩn: [W3C WebAuthn Level 3 – Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion). Các bước trên tóm tắt để học, không thay thế quy trình xác minh đầy đủ của đặc tả và thư viện được kiểm thử.
+Standard reference: [W3C WebAuthn Level 3 – Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion). The steps above summarize for study and do not replace full specification verification procedures and tested libraries.
 
-## 6. Chống phát lại: tính mới của challenge và kết quả chỉ dùng một lần
+## 6. Replay Resistance: Challenge Freshness and Single-Use Outcomes
 
-**Replay** là gửi lại một thông điệp xác thực đã được chấp nhận trong quá khứ để mong được xác thực lần nữa.
+**Replay** is resending an authentication message accepted in the past hoping to be authenticated again.
 
-### Tình huống
+### Scenario
 
-Ngày thứ Hai, RP phát challenge `C1`. Authenticator ký phản hồi chứa `C1` và đăng nhập thành công. Thứ Ba, một người sao chép nguyên phản hồi đó gửi lại.
+On Monday, the RP issues challenge `C1`. The authenticator signs a response containing `C1` and sign-in succeeds. On Tuesday, someone copies that exact response and submits it again.
 
-Nếu RP của thứ Ba đang chờ challenge `C2` **khác C1**, chữ ký cho C1 dù hợp lệ về mật mã **không** đáp ứng yêu cầu mới. Đây là cốt lõi của **replay resistance**.
+If Tuesday's RP is expecting challenge `C2` **different from C1**, the signature for C1—though cryptographically valid—**does not** satisfy the new request. This is the core of **replay resistance**.
 
 ~~~mermaid
 flowchart TD
-    O["Assertion cũ<br/>chứa C1 + chữ ký hợp lệ"] --> V{"RP đang chờ gì?"}
-    V -->|"C2 khác C1"| N["TỪ CHỐI:<br/>không khớp challenge"]
-    V -->|"C1 còn tồn tại"| Q{"C1 đã tiêu thụ / hết hạn?"}
-    Q -- Có --> N2["TỪ CHỐI:<br/>đã dùng hoặc hết hạn"]
-    Q -- Không --> K["Tiếp tục kiểm tra các điều kiện khác"]
+    O["Old assertion<br/>contains C1 + valid signature"] --> V{"What is RP expecting?"}
+    V -->|"C2 differs from C1"| N["REJECT:<br/>challenge mismatch"]
+    V -->|"C1 still exists"| Q{"C1 consumed / expired?"}
+    Q -- Yes --> N2["REJECT:<br/>already used or expired"]
+    Q -- No --> K["Continue checking other conditions"]
 ~~~
 
-### Những điều kiện thực thi quan trọng
+### Important Enforcement Conditions
 
-- **Sinh mới, không đoán được:** RP tạo challenge với entropy đủ cao từ nguồn ngẫu nhiên bảo mật; không dùng counter tuần tự dễ dự đoán hoặc một giá trị cố định.
-- **Gắn với yêu cầu:** challenge được gắn với phiên và ngữ cảnh xác thực mà RP kỳ vọng, không chấp nhận response của phiên khác.
-- **Có hạn dùng:** thử thách chỉ tồn tại một khoảng thời gian được định nghĩa cho nghi thức, sau đó hết hiệu lực.
-- **Tiêu thụ nguyên tử:** khi một phản hồi đã được chấp nhận, trạng thái challenge chuyển thành **đã dùng** trước khi cấp thêm phiên/quyền; hai yêu cầu đồng thời không được cùng “thắng”.
-- **Không cấp mới vô hạn:** khi tạo yêu cầu mới, hệ thống có chính sách giới hạn phát challenge và chống abuse; không coi việc có challenge mới là quyền truy cập.
-- **Kiểm tra đầy đủ:** challenge chỉ là **một điều kiện**; origin, RP ID, signature, cờ UV/UP và credential vẫn phải đúng.
+- **Freshly generated, unpredictable:** RP generates challenges with sufficient entropy from a secure random source; never use predictable sequential counters or a static value.
+- **Request-bound:** challenge is bound to the session and auth context expected by the RP, rejecting responses from other sessions.
+- **Time-limited:** challenges remain valid only for a defined window for the ceremony, expiring afterward.
+- **Atomic consumption:** once a response is accepted, challenge state transitions to **consumed** before issuing sessions/privileges; two concurrent requests must not both "win."
+- **Bounded issuance:** when creating new requests, rate-limit challenge issuance and prevent abuse; never treat obtaining a fresh challenge as access permission.
+- **Full verification:** challenge is just **one condition**; origin, RP ID, signature, UV/UP flags, and credential must still pass.
 
-### Vì sao HTTPS chưa đủ?
+### Why Is HTTPS Not Enough?
 
-HTTPS bảo vệ kênh truyền, nhưng **replay resistance của WebAuthn** đến từ challenge mới được bao gồm trong dữ liệu ký và được kiểm tra bởi RP. Nếu RP chấp nhận lại một phản hồi đã từng thành công, chỉ có HTTPS không sửa được lỗi trạng thái đó.
+HTTPS protects the transport channel, whereas **WebAuthn's replay resistance** comes from the fresh challenge included in signed data and verified by the RP. If the RP accepts a previously successful response again, HTTPS alone cannot fix that stateful logic flaw.
 
-### Sign counter có phải bộ chống replay chính?
+### Is Sign Counter the Primary Replay Defense?
 
-**Không.** WebAuthn có `signCount`; một số authenticator tăng bộ đếm sau mỗi lần dùng. Khi bộ đếm mới không tăng, đó có thể là **tín hiệu** credential bị sao chép, lỗi thiết bị hoặc race condition; **không phải bằng chứng chắc chắn** về một cuộc tấn công.
+**No.** WebAuthn has `signCount`; some authenticators increment the counter on each use. When a new counter fails to increment, it can be a **signal** of credential cloning, device bugs, or race conditions; it is **not definitive proof** of an attack.
 
-Nhiều passkey đồng bộ có signCount bằng **0** hoặc không cung cấp khả năng so tăng hữu ích giữa các thiết bị. RP **không được thay challenge freshness bằng signCount**, cũng không nên tự khóa toàn bộ passkey hợp lệ chỉ vì kỳ vọng sai rằng bộ đếm phải tăng mỗi lần đăng nhập.
+Many synced passkeys report a `signCount` of **0** or fail to provide useful cross-device monotonicity. RPs **must not replace challenge freshness with signCount**, nor automatically lock out all valid passkey users due to false expectations that counters must increment every login.
 
-## 7. Chống lừa đảo: RP ID và origin bảo vệ phạm vi sử dụng khóa
+## 7. Phishing Resistance: RP ID and Origin Scope Key Usage
 
-Giả sử dịch vụ thật ở:
+Suppose the real service is at:
 
-- **Origin hợp lệ:** `https://login.example.com`.
-- **RP ID:** `example.com` (nếu đây là phạm vi được RP lựa chọn và cho phép).
-- **Trang giả:** `https://login-example.com`.
+- **Valid origin:** `https://login.example.com`.
+- **RP ID:** `example.com` (if this is the scope chosen and permitted by the RP).
+- **Fake site:** `https://login-example.com`.
 
-Tên miền trang giả có thể nhìn tương tự, nhưng **không nằm trong phạm vi RP ID** của dịch vụ thật. Trình duyệt/nền tảng kiểm soát quyền gọi credential theo RP ID, và authenticator cũng kiểm tra phạm vi credential. Nếu trang giả yêu cầu credential của `example.com`, luồng WebAuthn đúng chuẩn **không tạo phản hồi xác thực hợp lệ cho RP thật** từ origin không được phép.
+The fake domain may look similar, yet **does not fall within the real service's RP ID scope**. Browsers/platforms restrict credential calls by RP ID, and authenticators also check credential scope. If the fake site requests credentials for `example.com`, a compliant WebAuthn flow **will not produce a valid auth response for the real RP** from an unauthorized origin.
 
-Đây là **verifier-name binding**: bằng chứng mật mã gắn với định danh dịch vụ, không phải mã sáu chữ số mà người dùng có thể tự nhập nhầm vào trang lừa đảo.
+This is **verifier-name binding**: cryptographic evidence tied to the service identifier, rather than a six-digit code a user might mistakenly type into a phishing page.
 
-### Vai trò của hai giá trị thường nhầm
+### Roles of Commonly Confused Values
 
-| Giá trị | Nghĩa | Kiểm tra |
+| Value | Meaning | Verification |
 |---|---|---|
-| **Origin** | Nguồn gốc trang/ứng dụng đang gọi xác thực; thường là scheme + hostname + port | RP đối chiếu với **allowlist tin cậy** |
-| **RP ID** | Định danh miền mà credential được phép sử dụng; không bao gồm scheme/port | Browser/authenticator áp quy tắc phạm vi; RP kiểm tra `rpIdHash` |
-| **Credential ID** | Tham chiếu tới một public-key credential đã đăng ký | RP tìm đúng khóa công khai và tài khoản liên quan |
-| **Challenge** | Giá trị ngẫu nhiên mới cho yêu cầu hiện tại | RP kiểm tra freshness và một lần sử dụng |
+| **Origin** | Origin of the page/app requesting authentication; usually scheme + hostname + port | RP matches against a **trusted allowlist** |
+| **RP ID** | Domain identifier within which credentials may be used; excludes scheme/port | Browser/authenticator enforce scope rules; RP verifies `rpIdHash` |
+| **Credential ID** | Reference to a registered public-key credential | RP locates exact public key and associated account |
+| **Challenge** | Fresh random value for current request | RP checks freshness and single-use |
 
-Một RP ID có thể là một tên miền đăng ký được của các subdomain hợp lệ. Điều đó **không có nghĩa** RP phải chấp nhận assertion từ *mọi* subdomain: RP vẫn phải kiểm tra origin theo chính sách chính xác. Một subdomain bị chiếm hoặc cấu hình origin quá rộng có thể làm tăng rủi ro.
+An RP ID may be a registrable domain covering valid subdomains. That **does not mean** the RP must accept assertions from *every* subdomain: the RP must still verify exact origins per policy. A taken-over subdomain or overly broad origin config can elevate risk.
 
-### Ba lớp phải phối hợp
+### Three Layers Must Work Together
 
-1. **Trình duyệt/ứng dụng khách** kiểm soát nguồn gốc đang yêu cầu credential và phạm vi RP ID.
-2. **Authenticator** sử dụng khóa trong phạm vi RP ID được gắn với credential.
-3. **RP server** kiểm tra `origin`, `rpIdHash`, chữ ký và challenge; không bỏ qua việc này chỉ vì “trình duyệt đã xử lý”.
+1. **Browser/client app** controls which origin is requesting credentials and RP ID scope.
+2. **Authenticator** uses keys within the RP ID scope bound to the credential.
+3. **RP server** verifies `origin`, `rpIdHash`, signature, and challenge; never skip this assuming "the browser handled it."
 
-**Không chỉ tin phía client.** Một ứng dụng máy chủ triển khai WebAuthn sai – chẳng hạn chấp nhận mọi `origin` hoặc bỏ kiểm tra chữ ký – có thể làm mất lợi thế chống phishing dù giao diện hiển thị logo passkey.
+**Do not trust the client side alone.** A server implementing WebAuthn poorly—such as accepting any `origin` or skipping signature checks—can forfeit phishing resistance even if the UI displays a passkey logo.
 
-## 8. Vì sao OTP và OOB vẫn khác WebAuthn trước phishing?
+## 8. Why Do OTP and OOB Still Differ from WebAuthn Against Phishing?
 
-Ở OTP/TOTP/SMS, người dùng **đọc một mã rồi nhập thủ công**. Trang giả có thể nhận mã và chuyển tiếp gần như ngay lập tức sang trang thật trong cửa sổ hiệu lực. Thêm thiết bị thứ hai hoặc mã có hạn dùng ngắn không tự buộc mã vào **đúng tên miền**.
+In OTP/TOTP/SMS, users **read a code and type it manually**. A fake site can capture the code and relay it almost instantly to the real site within the validity window. Adding a second device or short code TTL does not automatically bind the code to the **right domain**.
 
-WebAuthn sử dụng khóa được chọn theo RP ID và chữ ký có dữ liệu ngữ cảnh do client lập ra, kết hợp kiểm tra origin/RP ID tại RP. Vì vậy, trang giả ở tên miền khác **không thể chỉ bằng cách lấy một mã do người dùng nhập mà tạo assertion cho tên miền thật**.
+WebAuthn uses keys selected by RP ID and signatures covering client-constructed context data, paired with RP-side origin/RP ID verification. Hence a fake site on another domain **cannot create an assertion for the real domain merely by capturing a user-typed code**.
 
-| Phương thức | Chống replay? | Chống phishing relay kiểu trang giả? | Điều kiện lưu ý |
+| Method | Replay resistant? | Resists fake-site phishing relay? | Notes |
 |---|---|---|---|
-| TOTP đúng chuẩn, verifier chống dùng lại | Có, nếu dùng một lần | **Không** | Trang giả có thể nhận mã mới và chuyển tiếp |
-| SMS OTP có hạn dùng và trạng thái tiêu thụ | Có, nếu cấu hình đúng | **Không** | Thêm nguy cơ SIM swap/chiếm số |
-| Push approval/number matching | Phụ thuộc thiết kế thử thách | **Không mặc nhiên** | Có thể bị điều hướng hoặc lừa người dùng duyệt |
-| WebAuthn/FIDO2 được triển khai đúng | **Có** | **Có**, đối với giả mạo verifier/origin | RP phải kiểm tra origin, RP ID, signature và các điều kiện khác |
-| Passkey trên nhiều thiết bị | **Có** | **Có**, khi đúng giao thức | Cần xem rủi ro đồng bộ khóa/khôi phục và UV |
+| Proper TOTP, single-use verifier | Yes, if single-use | **No** | Fake site can capture fresh code and relay |
+| Expiring, consumed SMS OTP | Yes, if properly configured | **No** | Adds SIM swap / number hijacking risks |
+| Push approval / number matching | Depends on challenge design | **Not by default** | Can be steered or socially engineered into approving |
+| Properly implemented WebAuthn/FIDO2 | **Yes** | **Yes**, against verifier/origin impersonation | RP must verify origin, RP ID, signature, and other conditions |
+| Multi-device passkeys | **Yes** | **Yes**, when protocol-compliant | Must assess key sync/recovery and UV risks |
 
-Một phương thức **phishing-resistant** không có nghĩa người dùng sẽ không bao giờ bị lừa làm việc khác; nó có nghĩa **giao thức xác thực** hạn chế việc tiết lộ/chuyển bằng chứng hợp lệ cho verifier giả mạo mà không cần người dùng tự nhận diện trang giả.
+A **phishing-resistant** method does not mean users can never be tricked into doing something else; it means the **authentication protocol** limits leaking/relaying valid evidence to an imposter verifier without relying on the user to spot fake sites visually.
 
-## 9. Giới hạn của khả năng chống phishing
+## 9. Limits of Phishing Resistance
 
-FIDO2/WebAuthn không phải một giải pháp chống mọi loại gian lận.
+FIDO2/WebAuthn is not a silver bullet against all fraud.
 
-### 9.1. Cookie/phiên đã bị chiếm
+### 9.1. Hijacked Cookies/Sessions
 
-Nếu malware lấy được **cookie phiên hợp lệ** *sau* khi người dùng đã đăng nhập bằng passkey, ứng dụng có thể tiếp tục chấp nhận phiên cho đến khi token bị thu hồi/hết hạn theo chính sách. WebAuthn không tự ngăn mọi hình thức sử dụng lại session cookie đã bị đánh cắp.
+If malware steals a **valid session cookie** *after* the user signed in with a passkey, the application may continue accepting the session until tokens are revoked/expired per policy. WebAuthn does not automatically stop all reuse of stolen session cookies.
 
-Cần bảo vệ endpoint, cookie và session, có cơ chế revoke và step-up cho tác vụ rủi ro cao.
+Endpoint, cookie, and session protection, revocation mechanisms, and step-up for high-risk actions remain necessary.
 
-### 9.2. Người dùng bị lừa thao tác **ngay trên website thật**
+### 9.2. Users Tricked Into Acting **Directly on the Real Website**
 
-Kẻ gian có thể dụ người dùng đăng nhập vào **đúng trang thật** rồi tự thực hiện hành động không mong muốn, chẳng hạn gửi nhầm thông tin hoặc phê duyệt một giao dịch sai. Origin binding chỉ xác nhận **đúng dịch vụ**, không chứng minh người dùng hiểu và chấp thuận nội dung mọi hành động.
+Fraudsters can lure users to sign in to the **actual real site** and manually perform unwanted actions, such as submitting wrong info or approving a bad transaction. Origin binding only confirms the **right service**, not that the user understood and consented to the content of every action.
 
-Cần phân quyền, hiển thị nội dung giao dịch rõ ràng, xác nhận độc lập khi rủi ro cao và giám sát bất thường.
+Authorization, clear transaction content display, independent confirmation for high risks, and anomaly monitoring are needed.
 
-### 9.3. Xâm nhập thiết bị hoặc ứng dụng trình duyệt
+### 9.3. Compromised Endpoint or Browser Application
 
-Một endpoint bị malware kiểm soát có thể chiếm phiên, thao tác giao diện, lạm dụng quyền của ứng dụng hoặc đánh cắp dữ liệu **sau khi xác thực**. Phishing-resistant MFA không thay thế bảo vệ hệ điều hành, quản lý thiết bị và an toàn ứng dụng.
+A malware-controlled endpoint can hijack sessions, manipulate the UI, abuse app permissions, or steal data **post-authentication**. Phishing-resistant MFA does not replace OS protection, device management, and application security.
 
-### 9.4. Đường đăng nhập phụ yếu hơn
+### 9.4. Weaker Secondary Login Paths
 
-Nếu dịch vụ có passkey nhưng vẫn cho **reset bằng SMS hoặc email đã bị chiếm**, tấn công có thể đi qua đường khôi phục. Bảo mật tổng thể chỉ mạnh khi **đăng ký, thay passkey, recovery và quyền truy cập phụ** đều được kiểm soát.
+If a service supports passkeys yet still allows **resetting via compromised SMS or email**, attacks can route through recovery. Overall security is only strong when **enrollment, passkey replacement, recovery, and secondary access** are all controlled.
 
-## 10. Trộm thiết bị: yếu tố rủi ro hoàn toàn khác phishing
+## 10. Device Theft: A Completely Different Risk Factor from Phishing
 
-Đánh cắp điện thoại/khóa bảo mật khác với tạo một website giả. Trong trường hợp này, kẻ gian **có thể nắm giữ authenticator vật lý thật** hoặc một thiết bị có bản sao credential đồng bộ.
+Stealing a phone/security key differs from building a fake website. Here, the attacker **physically holds the real authenticator** or a device holding synced credential copies.
 
-Các kịch bản cần tách:
+Scenarios to separate:
 
-| Tình huống | Rủi ro | Điều phải kiểm tra |
+| Scenario | Risk | What Must Be Checked |
 |---|---|---|
-| Mất điện thoại **đang khóa** | Kẻ nhặt có thiết bị, nhưng chưa chắc kích hoạt được passkey | Khóa màn hình, UV, bảo vệ khóa, đường recovery |
-| Mất điện thoại **đã mở khóa** | Có thể truy cập phiên mở, ứng dụng hoặc một số luồng passkey | RP có yêu cầu UV lại? Có phiên/token nào đang sống? |
-| Trộm khóa bảo mật **chỉ yêu cầu chạm** | Người nhặt có thể có yếu tố sở hữu và chạm khóa | Có yêu cầu PIN/UV hoặc thêm yếu tố khác không? |
-| Trộm khóa bảo mật **có UV bắt buộc** | Người nhặt cần vượt bước PIN/sinh trắc | PIN có bị lộ, quyền thử PIN có bị giới hạn không? |
-| Mất một máy chứa passkey đồng bộ | Credential có thể còn ở các thiết bị hợp lệ khác | Bảo vệ tài khoản đồng bộ, kiểm kê bản sao, revoke credential |
-| Tài khoản đồng bộ bị chiếm | Kẻ gian có thể tìm cách đưa passkey sang thiết bị do mình kiểm soát tùy cơ chế nhà cung cấp | Bảo mật sync fabric, khôi phục và đăng ký thiết bị mới |
-| Chủ tài khoản bị lộ **PIN thiết bị** | UV bằng PIN có thể không còn bảo vệ đầy đủ | Thay PIN, khóa/thu hồi authenticator, bảo vệ phiên |
-| Kẻ xấu chiếm phiên RP nhưng không có thiết bị | Có thể hành động bằng phiên hiện hữu | Session controls, step-up, revoke token |
+| Lost **locked** phone | Finder has device, yet may not activate passkey | Screen lock, UV, key protection, recovery path |
+| Lost **unlocked** phone | Can access open sessions, apps, or some passkey flows | Does RP re-require UV? Are sessions/tokens alive? |
+| Stolen **touch-only** security key | Finder may hold possession factor and touch key | Is PIN/UV or another factor required? |
+| Stolen security key **with mandatory UV** | Finder must bypass PIN/biometric step | Was PIN exposed, are PIN retries rate-limited? |
+| Lost one machine holding synced passkeys | Credentials may remain on other valid devices | Sync account protection, copy inventory, credential revocation |
+| Sync account compromised | Attacker may try pushing passkeys to their own device per provider mechanism | Sync fabric security, recovery, and new-device registration |
+| Account owner leaked **device PIN** | PIN-based UV may no longer sufficiently protect | Change PIN, lock/revoke authenticator, protect sessions |
+| Attacker hijacks RP session without device | Can act using existing session | Session controls, step-up, token revocation |
 
-**Không kết luận “mất điện thoại là mất passkey” hoặc “mất điện thoại không ảnh hưởng vì passkey chống phishing”.** Hãy đánh giá trạng thái thiết bị, phương thức UV, phiên đang hoạt động, khả năng đồng bộ và thu hồi.
+**Never conclude "losing a phone means losing the passkey" or "losing a phone doesn't matter because passkeys resist phishing."** Assess device lock state, UV method, active sessions, sync capability, and revocation.
 
-## 11. User Presence (UP) khác User Verification (UV)
+## 11. User Presence (UP) Differs from User Verification (UV)
 
-Đây là khác biệt quan trọng nhất khi đánh giá **thiết bị bị đánh cắp**.
+This is the single most important distinction when evaluating **stolen devices**.
 
-### UP — Có hành động thể hiện sự hiện diện
+### UP — Action Indicating Presence
 
-Ví dụ chạm vào nút cảm ứng của khóa bảo mật. UP cho biết có tương tác thực tế với authenticator trong nghi thức. Nó **không chứng minh người chạm là chủ sở hữu hợp pháp**.
+For example, touching the capacitive button on a security key. UP shows physical interaction with the authenticator during the ceremony. It **does not prove the toucher is the legitimate owner**.
 
-Một khóa FIDO2 cấu hình chỉ cần **chạm** có thể cung cấp xác thực khóa công khai chống phishing và replay, nhưng **người đang cầm khóa bị đánh cắp cũng có thể chạm** nếu không có lớp xác thực khác.
+A FIDO2 key configured for **touch-only** can provide phishing-resistant and replay-resistant public-key authentication, yet **someone holding a stolen key can also touch it** if no other verification layer exists.
 
-### UV — Có kiểm tra người sử dụng authenticator
+### UV — Checking the Authenticator User
 
-Ví dụ:
+Examples:
 
-- Nhập **PIN** của khóa bảo mật.
-- Dùng **vân tay/khuôn mặt** qua bộ phận xác thực tại thiết bị.
-- Dùng cơ chế user verification được authenticator hỗ trợ theo chính sách.
+- Entering a security key's **PIN**.
+- Using **fingerprint/face** via the device's verification subsystem.
+- Using an authenticator-supported user verification mechanism per policy.
 
-Khi RP yêu cầu `userVerification: required`, nó phải **xác minh cờ UV** trong dữ liệu authenticator được bảo vệ bởi chữ ký. Chỉ truyền yêu cầu phía client mà không kiểm tra kết quả ở máy chủ là **không đủ**.
+When the RP requests `userVerification: required`, it must **verify the UV flag** inside signature-protected authenticator data. Passing the option client-side without checking the server-side result is **insufficient**.
 
-| Tình huống | UP | UV | Nhận định |
+| Scenario | UP | UV | Assessment |
 |---|---|---|---|
-| Chạm khóa USB không có bước PIN/sinh trắc | Có thể `true` | Có thể `false` | Chứng minh tương tác/kiểm soát khóa; chưa chứng minh người dùng đã được kiểm tra |
-| Chạm khóa rồi nhập PIN đúng | `true` | `true` khi authenticator báo hợp lệ | Tăng bảo vệ nếu khóa bị lấy |
-| Điện thoại xác minh sinh trắc đúng khi dùng passkey | `true` hoặc theo nghi thức | `true` khi hoàn tất đúng | Sinh trắc được dùng để kích hoạt khóa cục bộ |
-| Máy đã mở khóa từ lâu, không có UV cho lần đăng nhập | Có thể có | Không được mặc định `true` | RP phải dựa vào tín hiệu UV thật, không suy đoán từ màn hình |
-| WebAuthn server bỏ kiểm tra UV dù policy bắt buộc | Không chắc | Không được thực thi | Thất bại kiểm soát phía RP |
+| Touch USB key with no PIN/biometric step | May be `true` | May be `false` | Proves interaction/key control; does not prove user was verified |
+| Touch key then enter right PIN | `true` | `true` when authenticator reports valid | Increases protection if key is stolen |
+| Phone verifies right biometric when using passkey | `true` or per ceremony | `true` upon proper completion | Biometric used to activate key locally |
+| Machine unlocked long ago, no UV for this login | Possibly present | Must not default to `true` | RP must rely on real UV signal, not guess from screen state |
+| WebAuthn server skips UV check despite required policy | Uncertain | Not enforced | RP-side control failure |
 
-Một passkey có UV đáp ứng **mô hình sở hữu khóa + yếu tố kích hoạt** trong các điều kiện phù hợp. Nhưng mức bảo đảm cuối cùng còn phụ thuộc loại authenticator, lưu trữ khóa, quá trình gắn tài khoản, sync/recovery và yêu cầu của hệ thống.
+A passkey with UV satisfies the **key possession + activation factor** model under proper conditions. Yet final assurance still depends on authenticator type, key storage, account binding, sync/recovery, and system requirements.
 
-## 12. Sinh trắc học trong FIDO2/passkey được dùng như thế nào?
+## 12. How Are Biometrics Used in FIDO2/Passkeys?
 
-**Sinh trắc học không phải một mật khẩu vân tay gửi qua Internet.** Trong luồng passkey điển hình:
+**Biometrics are not a fingerprint password sent over the Internet.** In a typical passkey flow:
 
-1. Authenticator giữ hoặc có khả năng sử dụng **khóa riêng** tương ứng với credential.
-2. Người dùng chạm cảm biến vân tay/khuôn mặt hoặc nhập PIN **trên thiết bị**.
-3. Cơ chế cục bộ đánh giá việc kích hoạt được phép hay không.
-4. Authenticator tạo chữ ký WebAuthn và đặt tín hiệu **UV** nếu đã xác minh người dùng thành công.
-5. RP xác minh chữ ký và cờ UV, **không nhận ảnh khuôn mặt hoặc mẫu vân tay thô** qua giao thức WebAuthn.
+1. Authenticator holds or can access the **private key** corresponding to the credential.
+2. User touches the fingerprint/face sensor or enters a PIN **on the device**.
+3. Local mechanism evaluates whether activation is permitted.
+4. Authenticator generates the WebAuthn signature and sets the **UV** signal if user verification succeeded.
+5. RP verifies the signature and UV flag, **without receiving facial photos or raw fingerprint templates** via WebAuthn.
 
-### Vì sao điều này hữu ích khi mất thiết bị?
+### Why Is This Helpful When a Device Is Lost?
 
-Người nhặt được điện thoại không tự có vân tay của chủ thiết bị. Nếu credential đòi UV và cơ chế chống đoán PIN được bảo vệ tốt, việc chỉ cầm thiết bị **thường chưa đủ** để xác thực.
+Someone who finds a phone does not automatically have the owner's fingerprint. If the credential requires UV and PIN-guessing defenses are well protected, merely holding the device is **typically insufficient** to authenticate.
 
-Tuy nhiên, không tuyệt đối hóa:
+However, do not absolutize:
 
-- **PIN có thể bị nhìn trộm hoặc tiết lộ**; không phải mọi thiết bị đều có bảo vệ tương đương.
-- Người dùng có thể đăng ký **nhiều khuôn mặt/vân tay** trên cùng thiết bị, cần kiểm soát ai có quyền thêm chúng.
-- Cảm biến sinh trắc có tỷ lệ sai và có thể bị tấn công giả mạo tùy năng lực thiết bị.
-- Một số thiết bị có các đường **fallback PIN** khi sinh trắc không hoạt động.
-- Thiết bị đã bị chiếm ở mức hệ điều hành hoặc một ứng dụng có quyền cao có thể gây rủi ro khác ngoài nghi thức WebAuthn.
-- **Khóa màn hình** đã mở trước đó không phải bằng chứng đủ để RP tự nhận định cờ UV.
+- **PINs can be shoulder-surfed or disclosed**; not all devices have equivalent protection.
+- Users may enroll **multiple faces/fingerprints** on one device; who can add them must be controlled.
+- Biometric sensors have error rates and may face spoofing attacks depending on device capability.
+- Some devices have **fallback PIN** paths when biometrics fail.
+- A device compromised at OS level or by a high-privilege app poses risks outside the WebAuthn ceremony.
+- A previously unlocked **lock screen** is not sufficient evidence for the RP to assume a UV flag.
 
-Theo NIST, **đặc điểm sinh trắc không được xem là authenticator độc lập khi đứng một mình**; nó cần được kết hợp với một authenticator vật lý/khóa trong mô hình phù hợp. Cần đánh giá cả bảo vệ dữ liệu sinh trắc, khả năng tiếp cận và phương án PIN hợp lệ.
+According to NIST, **a biometric trait is not considered a standalone authenticator on its own**; it must be combined with a physical/key authenticator in an appropriate model. Biometric data protection, accessibility, and valid PIN options must all be evaluated.
 
-## 13. Passkey đồng bộ và passkey gắn thiết bị: đánh đổi khác nhau
+## 13. Synced Passkeys and Device-Bound Passkeys: Different Trade-Offs
 
-FIDO Alliance phân biệt:
+The FIDO Alliance distinguishes:
 
-- **Device-bound passkey:** credential được giữ trên một authenticator, ví dụ một khóa bảo mật, **không được đồng bộ ra thiết bị khác** theo mô hình đó.
-- **Synced passkey:** credential có thể được **đồng bộ/khôi phục** qua một cơ chế quản lý khóa (*sync fabric*) của nhà cung cấp, để dùng trên các thiết bị được ủy quyền.
+- **Device-bound passkey:** credential held on a single authenticator, e.g., a security key, **not synced to other devices** under that model.
+- **Synced passkey:** credential that can be **synced/recovered** via a provider's key-management mechanism (*sync fabric*) for use across authorized devices.
 
-Cả hai có thể cung cấp **chống replay và phishing** khi dùng WebAuthn đúng cách. Khác biệt lớn là **quản lý khóa, phục hồi, rủi ro bị sao chép/đưa sang thiết bị khác và mức bảo đảm**.
+Both can provide **replay and phishing resistance** when using WebAuthn properly. The big differences are **key management, recovery, risk of copying/moving to other devices, and assurance level**.
 
-| Khía cạnh | Device-bound | Synced |
+| Aspect | Device-Bound | Synced |
 |---|---|---|
-| Trải nghiệm mất thiết bị | Thường cần khóa dự phòng hoặc recovery | Có thể đăng nhập từ thiết bị đã đồng bộ khác |
-| Khả năng xuất/chuyển khóa | Theo thiết kế không rời authenticator | Có cơ chế chuyển/khôi phục khóa trong hệ thống đồng bộ |
-| Phạm vi cần bảo vệ | Thiết bị/khóa và PIN/UV | Thiết bị, PIN/UV, **tài khoản và cơ chế đồng bộ/khôi phục** |
-| Khi một thiết bị bị lấy | Cần bảo vệ và thu hồi credential tương ứng | Cần xem bản sao, trạng thái sync, tài khoản sync và credential |
-| Phù hợp với AAL3 theo NIST | Có thể, **nếu** đáp ứng toàn bộ yêu cầu về khóa không xuất được và phần cứng | **Không**: khóa đồng bộ có tính xuất được, không đáp ứng AAL3 |
-| Khả năng chống phishing | Có nếu đúng WebAuthn | Có nếu đúng WebAuthn |
-| Bảo vệ trước mất PIN/chiếm phiên | Không tự loại bỏ | Không tự loại bỏ |
+| Device-loss experience | Usually needs backup key or recovery | Can sign in from another synced device |
+| Key export/transfer capability | By design does not leave authenticator | Has key transfer/recovery mechanism inside sync system |
+| Scope requiring protection | Device/key and PIN/UV | Device, PIN/UV, **sync account, and sync/recovery mechanism** |
+| When one device is stolen | Protect and revoke corresponding credential | Assess copies, sync state, sync account, and credential |
+| Eligibility for NIST AAL3 | Possible, **if** all non-exportable key and hardware rules are met | **No**: synced keys are exportable, failing AAL3 |
+| Phishing resistance | Yes if proper WebAuthn | Yes if proper WebAuthn |
+| Protection against lost PIN/session theft | Not automatically eliminated | Not automatically eliminated |
 
-**Không suy luận “synced passkey = kém an toàn cho mọi người”.** Đồng bộ giúp người dùng giảm phụ thuộc SMS recovery và tránh mất hết khả năng đăng nhập khi một thiết bị hỏng. Nhưng với tài khoản quyền cao hoặc yêu cầu bảo đảm rất cao, mô hình **device-bound, non-exportable** có thể phù hợp hơn.
+**Do not infer "synced passkey = unsafe for everyone."** Syncing reduces reliance on SMS recovery and avoids complete lockouts when a device breaks. Yet for high-privilege accounts or very high assurance needs, a **device-bound, non-exportable** model may be more suitable.
 
-### Trạng thái backup và bộ đếm trong WebAuthn
+### Backup State and Counter in WebAuthn
 
-WebAuthn có các cờ:
+WebAuthn has flags:
 
-- **BE – Backup Eligibility:** credential có thể được sao lưu/đồng bộ theo khả năng đã khai báo.
-- **BS – Backup State:** credential đang ở trạng thái được sao lưu theo thông tin authenticator cung cấp.
-- **signCount:** bộ đếm có thể hỗ trợ nhận biết một số bất thường nhưng không nhất thiết tăng trong passkey đồng bộ.
+- **BE – Backup Eligibility:** credential is eligible for backup/sync per declared capability.
+- **BS – Backup State:** credential is currently backed up per authenticator-supplied info.
+- **signCount:** counter that can help spot certain anomalies, though not necessarily incrementing in synced passkeys.
 
-RP có thể dùng các tín hiệu này trong chính sách rủi ro, **nhưng không được xem chúng như bằng chứng duy nhất** về thiết bị cụ thể đang cầm khóa hoặc về việc credential chắc chắn không thể bị sao chép. Cũng không nên dùng signCount thay cho kiểm tra challenge.
+RPs can use these signals in risk policies, **yet must not treat them as sole proof** of which specific device holds the key or that a credential definitely cannot be copied. Nor should signCount replace challenge verification.
 
-## 14. Mức bảo đảm theo NIST: AAL2 và AAL3 không giống nhau
+## 14. NIST Assurance Levels: AAL2 and AAL3 Are Not Alike
 
-NIST SP 800-63B-4 phân biệt **Authentication Assurance Levels** theo yêu cầu bảo đảm.
+NIST SP 800-63B-4 distinguishes **Authentication Assurance Levels** by assurance requirements.
 
-**AAL2** yêu cầu xác thực đa yếu tố phù hợp, replay resistance và các điều kiện mật mã/phiên tương ứng. NIST mô tả **syncable WebAuthn authenticators** có thể phù hợp AAL2 khi đáp ứng các yêu cầu áp dụng, gồm **UV**; không phải chỉ thấy nhãn “passkey” là đủ tự kết luận.
+**AAL2** requires appropriate multi-factor authentication, replay resistance, and corresponding cryptographic/session conditions. NIST describes **syncable WebAuthn authenticators** as potentially suitable for AAL2 when meeting applicable rules, including **UV**; merely seeing a "passkey" label is not enough to conclude compliance.
 
-**AAL3** có yêu cầu mạnh hơn: authenticator dùng khóa riêng **không xuất được (*non-exportable*)**, bảo vệ phần cứng, chống phishing và đáp ứng các điều kiện khác. **Synced passkeys không đáp ứng AAL3** theo NIST vì mô hình đồng bộ làm khóa có khả năng xuất/chuyển.
+**AAL3** has stronger requirements: authenticator uses **non-exportable** private keys, hardware protection, phishing resistance, and meets other conditions. **Synced passkeys do not satisfy AAL3** per NIST because the sync model makes keys exportable/transferable.
 
-| Câu hỏi | Cách đánh giá |
+| Question | How to Evaluate |
 |---|---|
-| Có chữ ký WebAuthn hợp lệ? | Chưa đủ để xác nhận MFA; cần xem UV/yếu tố kết hợp |
-| Cờ UV thực sự được xác minh? | Một phần quan trọng để xác nhận yếu tố kích hoạt |
-| Khóa có thể đồng bộ/xuất? | Phù hợp một số mức bảo đảm, **không đủ** cho AAL3 |
-| Authenticator có phần cứng bảo vệ khóa? | Quan trọng cho trường hợp yêu cầu khóa không xuất được |
-| Đã kiểm tra origin/RP ID và chống replay? | Bắt buộc để nhận đúng lợi ích của WebAuthn |
-| Đã bảo vệ enrollment/recovery và phiên? | Phải có để duy trì mức bảo đảm ngoài bước chữ ký |
+| Valid WebAuthn signature? | Insufficient to confirm MFA; check UV/combined factors |
+| UV flag actually verified? | An important part of confirming the activation factor |
+| Can the key be synced/exported? | Suitable for some assurance levels, **insufficient** for AAL3 |
+| Does authenticator have key-protection hardware? | Important when non-exportable keys are required |
+| Origin/RP ID and replay protection verified? | Mandatory to realize WebAuthn's core benefits |
+| Enrollment/recovery and sessions protected? | Required to preserve assurance outside the signature step |
 
-Không áp dụng ngưỡng AAL của NIST như một “chứng nhận tự động” cho tất cả dịch vụ. Tổ chức phải chọn mức bảo đảm theo **rủi ro, yêu cầu và điều kiện triển khai thực tế**.
+Do not apply NIST AAL thresholds as an "automatic stamp" across all services. Organizations must choose assurance levels based on **risk, requirements, and actual deployment conditions**.
 
-Nguồn: [NIST SP 800-63B-4 – Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
+Source: [NIST SP 800-63B-4 – Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
 
-## 15. Đăng ký passkey mới là một sự kiện bảo mật nhạy cảm
+## 15. Registering a New Passkey Is a Sensitive Security Event
 
-Một kẻ tấn công không cần phá mật mã FIDO2 nếu có thể **đăng ký passkey của mình vào tài khoản người khác** qua một phiên đã chiếm hoặc đường recovery yếu.
+An attacker need not break FIDO2 cryptography if they can **register their own passkey onto someone else's account** via a hijacked session or weak recovery path.
 
-Quy trình đăng ký/thêm credential nên:
+Credential registration/addition workflows should:
 
-1. Xác định tài khoản và danh tính phù hợp, đặc biệt ở lần đăng ký đầu tiên.
-2. Với tài khoản đang hoạt động, yêu cầu **reauthentication/step-up** tương xứng khi thêm credential mới.
-3. Xác minh `origin`, RP ID, challenge đăng ký và các điều kiện WebAuthn.
-4. Chỉ nhận credential sau khi hoàn tất giao thức đăng ký và lưu khóa công khai/credential ID chính xác.
-5. Thông báo việc thêm credential qua một **kênh đã xác minh trước**, không chỉ kênh vừa thay.
-6. Ghi nhật ký thời điểm, loại credential, nguồn yêu cầu, chính sách đã áp dụng; không log khóa riêng, PIN, dữ liệu sinh trắc.
-7. Cho người dùng kiểm kê, đặt nhãn và thu hồi các credential không còn sử dụng.
+1. Identify the account and verify identity appropriately, especially at initial enrollment.
+2. For active accounts, require commensurate **re-authentication/step-up** when adding new credentials.
+3. Verify `origin`, RP ID, registration challenge, and WebAuthn conditions.
+4. Accept the credential only after completing the registration protocol and accurately storing public key/credential ID.
+5. Notify of credential addition via a **pre-verified channel**, not just the newly altered channel.
+6. Log timestamp, credential type, request source, and applied policy; never log private keys, PINs, or biometric data.
+7. Let users inventory, label, and revoke unused credentials.
 
-**Không dùng email nhận link đơn giản làm bằng chứng danh tính mạnh** khi cấp tài khoản đặc quyền; điều kiện bootstrap cần được thiết kế theo rủi ro.
+**Never use a simple emailed link as strong identity proof** when provisioning privileged accounts; bootstrapping conditions must be risk-designed.
 
-## 16. Mất điện thoại/khóa: quy trình ứng phó an toàn
+## 16. Lost Phone/Key: Safe Incident Response Workflow
 
-Khi một thiết bị dùng passkey bị mất, **đừng chỉ đổi mật khẩu**: tài khoản có thể không dùng mật khẩu và rủi ro có thể nằm ở credential, phiên, tài khoản đồng bộ hoặc kênh khôi phục.
+When a device used for passkeys is lost, **do not just change the password**: the account may be passwordless, and risk may lie in credentials, sessions, sync accounts, or recovery channels.
 
-### Với người dùng
+### For Users
 
-1. Dùng **thiết bị và kênh đáng tin** để vào trang quản lý tài khoản, tránh link khẩn cấp trong tin nhắn lạ.
-2. Báo mất thiết bị và **khóa thiết bị/định vị/xóa từ xa** nếu nhà sản xuất/nền tảng hỗ trợ; không giả định xóa từ xa có hiệu lực ngay khi thiết bị offline.
-3. Kiểm tra danh sách **passkey/khóa bảo mật đã đăng ký** và thu hồi credential có nguy cơ. Với passkey đồng bộ, đánh giá liệu thu hồi credential có ảnh hưởng các thiết bị còn lại hay không.
-4. Thu hồi **các phiên và token** đáng ngờ, kiểm tra thiết bị đăng nhập mới và hành động nhạy cảm gần thời điểm sự cố.
-5. Bảo vệ **tài khoản đồng bộ** và kênh recovery nếu passkey của bạn được sync; kiểm tra thiết bị được ủy quyền.
-6. Đăng ký passkey/khóa dự phòng mới bằng quy trình có xác minh, tránh phụ thuộc hoàn toàn vào SMS yếu.
-7. Theo dõi thông báo, giao dịch và hoạt động bất thường; liên hệ dịch vụ tài chính/đơn vị liên quan khi cần.
+1. Use a **trusted remaining device and channel** to access account settings, avoiding urgent links in strange messages.
+2. Report the lost device and **lock/locate/remote-wipe** if supported by the vendor/platform; do not assume remote wipe executes immediately while offline.
+3. Review the list of **registered passkeys/security keys** and revoke at-risk credentials. With synced passkeys, assess whether revoking a credential impacts remaining devices.
+4. Revoke suspicious **sessions and tokens**, checking recent device logins and sensitive actions around the incident time.
+5. Protect the **sync account** and recovery channels if passkeys sync; audit authorized devices.
+6. Register a new backup passkey/key via a verified flow, avoiding total reliance on weak SMS.
+7. Monitor alerts, transactions, and unusual activity; contact financial/relevant services if needed.
 
-### Với tổ chức/IdP
+### For Organizations/IdPs
 
-| Giai đoạn | Hành động |
+| Stage | Action |
 |---|---|
-| **Xác minh** | Người báo mất thiết bị là chủ danh tính hay người được ủy quyền? |
-| **Khoanh vùng** | Credential nào, tài khoản nào, thiết bị nào, loại synced/device-bound? |
-| **Ngăn chặn** | Revoke credential theo khả năng, khóa/tạm hạn chế truy cập, thu hồi phiên/token liên quan |
-| **Kiểm tra** | Có login lạ, thêm credential mới, đổi phương thức recovery, quyền hoặc giao dịch? |
-| **Khôi phục** | Cấp phương thức mới qua identity proofing/reauthentication phù hợp |
-| **Hậu kiểm** | Thử credential đã thu hồi bị từ chối; các phiên cũ được xử lý theo chính sách |
-| **Bài học** | Review quyền, alert, chính sách UV, sync, recovery và thời hạn phiên |
+| **Verify** | Is the person reporting the lost device the identity owner or authorized party? |
+| **Scope** | Which credential, which account, which device, synced or device-bound type? |
+| **Contain** | Revoke credential where possible, lock/temporarily restrict access, revoke related sessions/tokens |
+| **Investigate** | Any strange logins, new credentials added, recovery changes, privileges, or transactions? |
+| **Recover** | Provision new methods via appropriate identity proofing/re-authentication |
+| **Post-check** | Test revoked credential is rejected; old sessions handled per policy |
+| **Lessons** | Review permissions, alerts, UV policies, sync, recovery, and session lifetimes |
 
-**Chú ý riêng với synced passkey:** nhiều thiết bị có thể dùng cùng một credential. RP đôi khi **không thể thu hồi chỉ một bản sao đã đồng bộ** mà vẫn giữ các bản sao cùng credential hoạt động. Khi rủi ro cao, có thể cần **thu hồi credential đó tại RP rồi đăng ký credential mới** và bảo vệ hệ thống đồng bộ; lựa chọn cụ thể phụ thuộc nền tảng.
+**Special note on synced passkeys:** multiple devices may share the same credential. RPs sometimes **cannot revoke just one synced copy** while keeping other copies of the same credential active. When risk is high, it may be necessary to **revoke that credential at the RP then register a new credential** while securing the sync system; exact options depend on platform.
 
-## 17. Lỗi đường khôi phục: cách phá hỏng một thiết kế FIDO2 tốt
+## 17. Recovery Flaws: How to Ruin a Good FIDO2 Design
 
-Giả sử nhân viên quản trị chỉ được đăng nhập bằng khóa bảo mật có PIN. Nhưng bộ phận hỗ trợ cho phép **bỏ khóa và đăng ký khóa mới** chỉ sau một cuộc gọi cung cấp ngày sinh và mã OTP gửi SMS.
+Suppose admin staff can only sign in with a PIN-protected security key. Yet support allows **removing the key and registering a new one** after a phone call providing date of birth and an SMS OTP code.
 
-Trong mô hình này, **đường recovery có thể yếu hơn đăng nhập bình thường**. Người tấn công sẽ không cần đánh cắp khóa hoặc tạo trang phishing lấy chữ ký; họ có thể nhắm vào thủ tục hỗ trợ.
+In this model, the **recovery path is weaker than normal sign-in**. Attackers will not need to steal keys or build phishing sites for signatures; they can target support procedures.
 
-### Chính sách recovery cần xét
+### Recovery Policies to Review
 
-- Có **khóa/passkey dự phòng** đã đăng ký từ trước không?
-- Nếu tất cả thiết bị mất, **chứng minh danh tính** được thực hiện như thế nào, qua ai và kênh nào?
-- Ai có quyền **xóa credential**, cấp quyền tạm, thêm authenticator; có cần phê duyệt kép cho quyền cao?
-- Có **thông báo độc lập**, thời hạn sử dụng đường tạm và kiểm tra sự kiện bất thường không?
-- Khi khôi phục, có **thu hồi credential nghi bị chiếm và phiên cũ** không?
-- Có yêu cầu **MFA/UV tương đương** với mức rủi ro sau khi khôi phục không?
+- Is there a pre-registered **backup key/passkey**?
+- If all devices are lost, how is **identity proofing** performed, by whom, and over which channel?
+- Who has authority to **delete credentials**, grant temporary access, or add authenticators; is dual approval needed for high privilege?
+- Are there **independent alerts**, temporary path expiration, and anomaly monitoring?
+- Upon recovery, are **suspected compromised credentials and old sessions revoked**?
+- Is **commensurate MFA/UV** required according to post-recovery risk?
 
-**Nguyên tắc:** recovery phải là một **quy trình xác thực và quản trị danh tính được kiểm soát**, không phải nút “bỏ qua MFA” vô điều kiện.
+**Principle:** recovery must be a **controlled authentication and identity-governance workflow**, not an unconditional "skip MFA" button.
 
-## 18. Tình huống thực tế A — Gửi lại chữ ký đăng nhập cũ
+## 18. Real-World Scenario A — Replaying an Old Login Signature
 
-**Bối cảnh:** Dịch vụ dùng passkey. Một phản hồi WebAuthn cũ được thu lại từ môi trường kiểm thử. Người kiểm thử được cấp phép thử gửi lại nguyên dữ liệu ấy để xem máy chủ xử lý thế nào.
+**Context:** A service uses passkeys. An old WebAuthn response was captured from a test environment. An authorized tester replays that exact payload to see how the server handles it.
 
-**Kết quả đúng:** RP đang chờ challenge mới, không chấp nhận phản hồi chứa challenge cũ. Nếu cùng một challenge vô tình vẫn đang active, trạng thái **đã dùng** phải ngăn lần xác thực thành công thứ hai.
+**Correct outcome:** The RP is waiting for a fresh challenge and rejects the response containing the old challenge. Even if the same challenge happened to remain active, **consumed** state must block a second successful authentication.
 
-**Bài học:** chữ ký “đúng về mật mã” **chưa đủ**. Cần đúng challenge và vòng đời thử thách. `signCount` không thay được cơ chế này.
+**Lesson:** a "cryptographically valid" signature **is not enough**. Accurate challenge and challenge lifecycle are needed. `signCount` does not replace this mechanism.
 
-## 19. Tình huống thực tế B — Trang giả trông giống hệ thống nhân sự
+## 19. Real-World Scenario B — Fake Site Resembling HR System
 
-**Bối cảnh:** Nhân viên B được dẫn tới `https://hr-example.com` trong khi dịch vụ thật nằm ở `https://hr.example.com` và dùng RP ID `example.com`.
+**Context:** Employee B is lured to `https://hr-example.com` while the real service lives at `https://hr.example.com` with RP ID `example.com`.
 
-**Kết quả đúng:** trình duyệt/authenticator không tạo assertion hợp lệ cho RP thật từ origin giả; RP thật cũng từ chối origin lạ nếu có phản hồi được chuyển tới.
+**Correct outcome:** browser/authenticator will not create a valid assertion for the real RP from the fake origin; the real RP also rejects unknown origins if any response is forwarded.
 
-**Bài học:** phishing resistance của WebAuthn đến từ **phạm vi khóa và kiểm tra nguồn gốc**, không phải khả năng người dùng nhận diện bằng mắt. Nhưng nếu B bị lừa làm một hành động sai **trên trang thật**, kiểm soát khác vẫn cần tham gia.
+**Lesson:** WebAuthn's phishing resistance stems from **key scoping and origin checks**, not users' visual recognition ability. Yet if B is tricked into doing a wrong action **on the real site**, other controls must still engage.
 
-## 20. Tình huống thực tế C — Nhặt được khóa bảo mật nhưng không biết PIN
+## 20. Real-World Scenario C — Finding a Security Key Without Knowing the PIN
 
-**Bối cảnh:** Quản trị viên C làm mất khóa FIDO2 vật lý. RP yêu cầu user verification. Người nhặt được khóa có thể chạm nút nhưng không biết PIN.
+**Context:** Admin C loses a physical FIDO2 key. The RP requires user verification. The finder can touch the button yet does not know the PIN.
 
-**Nhận định:** việc sở hữu và chạm khóa **chưa đủ** nếu RP thực thi UV và authenticator chống đoán PIN phù hợp. Ngược lại, nếu RP chỉ yêu cầu UP, người nhặt khóa có thể có cơ hội dùng authenticator dù không biết chủ sở hữu là ai, nhất là khi tài khoản không đòi yếu tố bổ sung.
+**Assessment:** possessing and touching the key is **insufficient** if the RP enforces UV and the authenticator properly resists PIN guessing. Conversely, if the RP only requires UP, the finder may have a chance to use the authenticator without knowing the owner, especially if the account lacks an additional factor.
 
-**Bài học:** **chống replay và chống phishing vẫn có thể hoạt động**, nhưng chúng không thay lớp kiểm tra người dùng khi khóa bị trộm.
+**Lesson:** **replay resistance and phishing resistance may still work**, yet they do not replace user checks when a key is stolen.
 
-## 21. Tình huống thực tế D — Mất điện thoại có passkey đồng bộ
+## 21. Real-World Scenario D — Losing a Phone with Synced Passkeys
 
-**Bối cảnh:** Người dùng D mất điện thoại nhưng vẫn có passkey trên laptop đã đồng bộ; họ muốn tiếp tục đăng nhập.
+**Context:** User D loses their phone yet still has the passkey on a synced laptop; they want to keep signing in.
 
-**Mặt tích cực:** có thể không cần reset qua SMS, giảm nguy cơ khóa tài khoản.
+**Positive side:** may avoid SMS resets, reducing account lockout risk.
 
-**Rủi ro:** điện thoại mất có thể còn phiên mở; kẻ gian có thể biết PIN; tài khoản đồng bộ có thể bị tấn công. Nếu credential là loại đồng bộ, người dùng/RP cần hiểu việc thu hồi có thể ảnh hưởng **tất cả bản sao của credential**.
+**Risk:** the lost phone may still have open sessions; an attacker might know the PIN; the sync account could be targeted. If the credential is synced, user/RP must understand revocation may affect **all copies of that credential**.
 
-**Bài học:** **khả năng phục hồi** và **khả năng chống trộm thiết bị** phải được thiết kế cùng nhau, không xem đồng bộ khóa là tốt hoặc xấu tuyệt đối.
+**Lesson:** **recoverability** and **stolen-device resistance** must be engineered together, rather than viewing key syncing as purely good or purely bad.
 
-## 22. Tình huống thực tế E — Passkey an toàn, phiên web bị lấy
+## 22. Real-World Scenario E — Safe Passkey, Stolen Web Session
 
-**Bối cảnh:** Người dùng E hoàn thành passkey có UV trên trang thật. Sau đó máy tính bị mã độc và cookie phiên của ứng dụng bị sao chép.
+**Context:** User E completes a passkey login with UV on the real site. Afterward the PC gets malware and the app's session cookie is copied.
 
-**Nguy cơ:** phiên có thể bị dùng lại mà không cần tạo WebAuthn assertion mới. Hệ thống có thể vẫn phản hồi rằng **MFA đã thành công** trước đó.
+**Risk:** the session can be reused without generating a new WebAuthn assertion. The system may still record that **MFA succeeded** earlier.
 
-**Bài học:** bảo vệ phiên và thiết bị, token revocation và step-up cho thao tác nhạy cảm là các kiểm soát riêng. **Không dùng “có passkey” làm câu trả lời cho mọi dạng chiếm đoạt tài khoản**.
+**Lesson:** session and device protection, token revocation, and step-up for sensitive actions are separate controls. **Never use "has passkey" as the answer for every form of account takeover.**
 
-## 23. Kiểm thử âm tính và tiêu chí nghiệm thu
+## 23. Negative Testing and Acceptance Criteria
 
-Các test sau chỉ được thực hiện với **tài khoản thử nghiệm và hệ thống có quyền kiểm thử**, không dùng credential hoặc thiết bị người khác.
+The tests below must only run against **test accounts and systems authorized for testing**, never using someone else's credentials or devices.
 
-| Trường hợp thử | Kỳ vọng |
+| Test Case | Expected Result |
 |---|---|
-| Assertion ký đúng nhưng chứa **challenge cũ** | Từ chối |
-| Gửi lại assertion đã thành công | Từ chối, không tạo thêm phiên |
-| Hai yêu cầu đồng thời cùng tiêu thụ một challenge | Tối đa một yêu cầu thành công |
-| Đúng chữ ký nhưng sai **origin** | Từ chối |
-| Đúng khóa nhưng sai **RP ID/rpIdHash** | Từ chối |
-| `clientDataJSON.type` không phải loại nghi thức mong đợi | Từ chối |
-| Sai credential ID/khóa công khai không gắn với tài khoản | Từ chối |
-| Cấu hình cần UV nhưng assertion có `UV=false` | Từ chối |
-| Chỉ UP bằng cách chạm khóa trong luồng buộc UV | Không đủ để hoàn tất |
-| signCount bằng 0 ở credential đồng bộ hợp lệ | Không tự coi là replay nếu challenge và các kiểm tra khác đúng |
-| Thiết bị/khóa bị báo mất và credential đã thu hồi | Không được đăng nhập mới bằng credential đó |
-| Phiên cũ sau khi báo mất | Bị xử lý theo quy trình thu hồi/session policy đã định |
-| Thêm passkey mới từ phiên rủi ro cao | Cần reauthentication/step-up và audit phù hợp |
-| Recovery chỉ bằng SMS yếu trong tài khoản yêu cầu FIDO2 | Không được âm thầm hạ bảo đảm xác thực |
-| RP nhận assertion từ subdomain không nằm trong allowlist | Từ chối nếu origin không được phê duyệt |
-| Phiên web bị chiếm sau xác thực | Phải có kiểm soát riêng ngoài WebAuthn: detect, revoke, step-up |
+| Properly signed assertion containing an **old challenge** | Reject |
+| Re-submitting an already-successful assertion | Reject, issue no additional session |
+| Two concurrent requests trying to consume one challenge | At most one succeeds |
+| Valid signature yet wrong **origin** | Reject |
+| Valid key yet wrong **RP ID/rpIdHash** | Reject |
+| `clientDataJSON.type` is not the expected ceremony type | Reject |
+| Wrong credential ID / public key not bound to account | Reject |
+| Config requires UV yet assertion has `UV=false` | Reject |
+| UP-only by touching key in a UV-mandatory flow | Insufficient to complete |
+| signCount equals 0 on valid synced credential | Do not automatically treat as replay when challenge and other checks pass |
+| Device/key reported lost and credential revoked | Disallow new logins with that credential |
+| Old sessions after loss report | Handled per defined revocation/session policy |
+| Adding new passkey from high-risk session | Requires appropriate re-authentication/step-up and audit |
+| Recovery via weak SMS-only on an FIDO2-required account | Must not silently downgrade authentication assurance |
+| RP receives assertion from subdomain not in allowlist | Reject if origin is unapproved |
+| Web session hijacked post-auth | Must have controls outside WebAuthn: detect, revoke, step-up |
 
-**Ba tiêu chí trọng yếu:** (a) phản hồi **cũ** không thể đăng nhập; (b) **trang giả** không thể lấy bằng chứng hợp lệ cho RP thật; (c) **người giữ thiết bị bị mất** không được bỏ qua UV/chính sách và phải có đường thu hồi hiệu quả.
+**Three essential criteria:** (a) **old** responses cannot sign in; (b) **fake sites** cannot obtain valid evidence for the real RP; (c) **holders of lost devices** cannot bypass UV/policy and effective revocation paths exist.
 
-## 24. Ma trận chính sách theo mức rủi ro
+## 24. Risk-Based Policy Matrix
 
-| Nhóm sử dụng | Phương án xác thực đáng cân nhắc | Lớp kiểm soát bổ sung |
+| User Group | Auth Option to Consider | Supplemental Control Layers |
 |---|---|---|
-| Người dùng phổ thông | Passkey có UV và dự phòng phù hợp | Bảo vệ thiết bị, cập nhật OS, quản lý phiên |
-| Nhân viên truy cập dữ liệu nhạy cảm | FIDO2/passkey có UV, đánh giá mức bảo đảm và đồng bộ | Step-up, kiểm tra quyền, cảnh báo thiết bị lạ |
-| Quản trị viên đặc quyền | Khóa bảo mật **device-bound, non-exportable**, UV bắt buộc theo yêu cầu bảo đảm | PAM, cấp quyền đúng thời hạn, phê duyệt và giám sát |
-| Tài khoản dùng ở thiết bị chung | Authenticator cá nhân hoặc mô hình tách danh tính phù hợp | Không để passkey/phiên ở tài khoản dùng chung |
-| Người dùng có nhu cầu tiếp cận khác nhau | Cho phép PIN/sinh trắc/thiết bị phù hợp chính sách | Có lựa chọn phục hồi an toàn, không buộc dùng một loại cảm biến |
-| Người dùng mất thiết bị | Credential dự phòng hoặc recovery được kiểm soát | Revoke thiết bị/credential, session và thông báo |
-| Tài khoản khẩn cấp | Cơ chế truy cập khẩn cấp được quản trị riêng | Chủ sở hữu rõ, cảnh báo, thử định kỳ và không dùng hằng ngày |
+| General consumers | Passkey with UV and suitable backup | Device protection, OS updates, session management |
+| Employees accessing sensitive data | FIDO2/passkey with UV, assessing assurance and sync | Step-up, permission checks, unfamiliar-device alerts |
+| Privileged administrators | **Device-bound, non-exportable** security key, mandatory UV per assurance | PAM, just-in-time privileges, approvals, and monitoring |
+| Accounts on shared devices | Personal authenticators or proper identity isolation | Never store passkeys/sessions in shared OS accounts |
+| Users with diverse accessibility needs | Allow policy-compliant PIN/biometrics/devices | Secure recovery options, avoid forcing one sensor type |
+| Users losing devices | Backup credential or controlled recovery | Revoke device/credential, sessions, and alert |
+| Emergency / break-glass accounts | Separately governed emergency access mechanism | Clear owner, alerts, periodic drills, not for daily use |
 
-**Không có chính sách “một kích thước cho mọi trường hợp”.** Hệ thống cần đánh giá tài sản, mức quyền, khả năng phục hồi, thiết bị được quản lý và rủi ro về khôi phục. Một passkey đồng bộ có thể rất phù hợp cho người dùng phổ thông; một credential gắn thiết bị có thể cần thiết khi mục tiêu là mức bảo đảm cao nhất.
+**No "one size fits all" policy exists.** Systems must assess assets, privilege levels, recoverability, managed devices, and recovery risks. A synced passkey can fit general users very well; a device-bound credential may be necessary when targeting the highest assurance.
 
-## 25. Những ngộ nhận dễ dẫn tới thiết kế sai
+## 25. Misconceptions Leading to Design Flaws
 
-| Nhận định | Đánh giá | Giải thích |
+| Claim | Verdict | Explanation |
 |---|---|---|
-| “Chữ ký đúng là đủ đăng nhập, không cần challenge mới.” | **Sai** | Phải chống replay và kiểm tra trạng thái yêu cầu |
-| “Sign counter là cơ chế chống replay chính.” | **Sai** | Challenge freshness và xác minh nghi thức mới là trọng tâm |
-| “Khóa FIDO2 chống phishing vì mã dài hơn OTP.” | **Sai lý do** | Sức mạnh đến từ khóa công khai và ràng buộc với RP/origin |
-| “Người dùng thấy trang giống website thật thì passkey sẽ chạy.” | **Không đúng chung** | Tên miền giả không tự dùng được credential của RP thật |
-| “Dùng passkey thì không bao giờ bị đánh cắp phiên.” | **Sai** | Cookie/token sau xác thực vẫn cần bảo vệ |
-| “Chạm khóa bảo mật xác minh đúng chủ sở hữu.” | **Sai** | Chạm là UP, không đồng nghĩa UV |
-| “Mọi lần mở khóa màn hình đều tạo UV hợp lệ cho WebAuthn.” | **Sai** | RP phải kiểm tra UV trong assertion theo chính sách |
-| “Sinh trắc phải gửi lên server để đối chiếu.” | **Sai trong luồng chuẩn** | Việc đối chiếu của passkey thông thường diễn ra cục bộ |
-| “Mọi passkey chỉ tồn tại trên một máy.” | **Sai** | Có loại synced và device-bound |
-| “Passkey đồng bộ tự động đạt AAL3.” | **Sai** | NIST AAL3 đòi khóa không xuất được và các điều kiện khác |
-| “Mất một máy có passkey đồng bộ phải luôn mất tài khoản.” | **Sai** | Có thể có bản sao hợp lệ và recovery an toàn |
-| “PIN bị lộ không ảnh hưởng vì WebAuthn chống phishing.” | **Sai** | Trộm thiết bị + PIN là mô hình đe dọa khác |
-| “Xóa passkey trên điện thoại mất là mọi phiên web tự chết.” | **Sai** | Cần xử lý session/token riêng |
-| “Phục hồi tài khoản bằng SMS không ảnh hưởng vì đăng nhập thường có FIDO2.” | **Sai** | Đường recovery yếu có thể vô hiệu hóa lợi ích phương thức mạnh |
+| "A valid signature is enough to log in, no fresh challenge needed." | **False** | Must prevent replay and check request state |
+| "Sign counter is the primary replay defense." | **False** | Challenge freshness and ceremony verification are central |
+| "FIDO2 keys resist phishing because codes are longer than OTPs." | **Wrong reason** | Strength comes from public keys and RP/origin binding |
+| "If a site looks identical to the real site, passkeys will run." | **Generally false** | Fake domains cannot arbitrarily use the real RP's credentials |
+| "Passkey users never suffer session theft." | **False** | Post-auth cookies/tokens still require protection |
+| "Touching a security key verifies the rightful owner." | **False** | Touch is UP, not synonymous with UV |
+| "Every screen unlock produces valid UV for WebAuthn." | **False** | RP must verify UV inside assertions per policy |
+| "Biometrics must be sent to the server for comparison." | **False in standard flows** | Typical passkey matching happens locally |
+| "Every passkey exists on only one machine." | **False** | Both synced and device-bound types exist |
+| "Synced passkeys automatically meet AAL3." | **False** | NIST AAL3 requires non-exportable keys and other conditions |
+| "Losing one synced-passkey device always loses the account." | **False** | Valid copies and secure recovery may exist |
+| "Exposed PIN has no impact because WebAuthn resists phishing." | **False** | Device theft + PIN is a different threat model |
+| "Deleting a passkey on a lost phone kills all web sessions." | **False** | Sessions/tokens must be handled separately |
+| "SMS account recovery doesn't matter since login uses FIDO2." | **False** | Weak recovery paths can nullify strong login methods |
 
-## 26. Bài tập tự đánh giá
+## 26. Self-Assessment Exercises
 
-### Bài 1 — Phân loại ba mối đe dọa
+### Exercise 1 — Classifying Three Threats
 
-Có ba log sự kiện: (A) nhận assertion cũ với challenge của hôm trước; (B) truy cập từ tên miền trông giống dịch vụ thật; (C) yêu cầu dùng khóa bảo mật bị mất.
+Given three event logs: (A) receiving an old assertion with yesterday's challenge; (B) access from a lookalike domain; (C) request using a lost security key.
 
-**Yêu cầu:** chỉ rõ tình huống nào là replay, phishing, thiết bị bị đánh cắp; kiểm soát quyết định nào phải hoạt động ở mỗi trường hợp.
+**Task:** identify which scenario is replay, phishing, or stolen device; which decisive control must operate in each case.
 
-### Bài 2 — Replay và signCount
+### Exercise 2 — Replay and signCount
 
-Một passkey đồng bộ có `signCount=0` ở mọi lần xác thực. RP sinh challenge mới mỗi lần, kiểm tra origin, RP ID, chữ ký và UV đầy đủ.
+A synced passkey has `signCount=0` on every authentication. The RP generates a fresh challenge each time and fully checks origin, RP ID, signature, and UV.
 
-**Yêu cầu:** có được kết luận mọi lần đăng nhập là replay không? Giải thích vì sao signCount không thay được challenge.
+**Task:** can every login be concluded as a replay? Explain why signCount cannot replace challenge.
 
-### Bài 3 — Trang giả và phạm vi RP ID
+### Exercise 3 — Fake Site and RP ID Scope
 
-Dịch vụ thật tại `https://login.example.com` có RP ID `example.com`. Một trang giả tại `https://login-example.com` cố yêu cầu passkey dùng cho RP thật.
+Real service at `https://login.example.com` has RP ID `example.com`. A fake site at `https://login-example.com` tries requesting the passkey used for the real RP.
 
-**Yêu cầu:** giải thích các kiểm tra tại browser/authenticator và RP; vì sao chỉ kiểm tra chữ ký mà bỏ origin là sai.
+**Task:** explain checks at browser/authenticator and RP; why checking only signature while skipping origin is wrong.
 
-### Bài 4 — Khóa bảo mật có UP nhưng không có UV
+### Exercise 4 — Security Key with UP but No UV
 
-Một tài khoản admin cho phép đăng nhập bằng khóa chỉ cần chạm. Khóa bị mất.
+An admin account allows signing in with a touch-only key. The key is lost.
 
-**Yêu cầu:** xác định điều gì có thể vẫn an toàn trước replay/phishing, điều gì chưa an toàn trước trộm khóa, và sửa chính sách UV như thế nào.
+**Task:** determine what might remain safe against replay/phishing, what is unsafe against key theft, and how to fix UV policy.
 
-### Bài 5 — Mất điện thoại đồng bộ
+### Exercise 5 — Lost Synced Phone
 
-Điện thoại bị mất nhưng người dùng còn laptop chứa passkey đồng bộ. Tài khoản cloud lưu trữ passkey có dấu hiệu đăng nhập lạ.
+Phone is lost yet user still has a laptop with the synced passkey. The cloud account holding passkeys shows unfamiliar login signs.
 
-**Yêu cầu:** đề xuất thứ tự bảo vệ cloud/sync account, thiết bị, credential RP, phiên/token và recovery; phân biệt việc thu hồi *một credential* với quản lý các *bản sao của nó*.
+**Task:** propose an order for securing cloud/sync account, device, RP credentials, sessions/tokens, and recovery; distinguish revoking *one credential* from managing its *copies*.
 
-### Bài 6 — PIN và sinh trắc
+### Exercise 6 — PIN and Biometrics
 
-Một người cho rằng “máy chủ không nhận vân tay nên sinh trắc không hề tham gia xác thực”.
+Someone argues "the server doesn't receive fingerprints so biometrics aren't involved in authentication at all."
 
-**Yêu cầu:** giải thích vai trò kích hoạt khóa cục bộ, cờ UV và ý nghĩa của sở hữu authenticator cộng PIN/sinh trắc.
+**Task:** explain local key activation, UV flag, and the meaning of possessing an authenticator plus PIN/biometrics.
 
-### Bài 7 — Cookie bị đánh cắp
+### Exercise 7 — Stolen Cookie
 
-Người dùng đăng nhập bằng passkey an toàn, sau đó trình duyệt bị chiếm cookie.
+A user signs in securely with a passkey, then the browser's cookie is hijacked.
 
-**Yêu cầu:** giải thích vì sao ba kiểm tra challenge/RP ID/UV có thể đã thành công nhưng sự cố vẫn xảy ra; đề xuất session controls.
+**Task:** explain why challenge/RP ID/UV checks could all succeed yet an incident still happens; propose session controls.
 
-### Bài 8 — Recovery qua SMS
+### Exercise 8 — Recovery via SMS
 
-Ứng dụng bắt buộc khóa FIDO2 có PIN cho nhân viên đặc quyền, nhưng bộ phận hỗ trợ có thể cấp lại credential bằng mã SMS.
+An app requires PIN-protected FIDO2 keys for privileged staff, yet support can reissue credentials using SMS codes.
 
-**Yêu cầu:** mô tả điểm yếu vòng đời, đề xuất xác minh danh tính, phê duyệt, thông báo và thu hồi không làm giảm mức bảo đảm.
+**Task:** describe the lifecycle weakness and propose identity verification, approvals, alerts, and revocation without lowering assurance.
 
-## 27. Câu hỏi ôn tập ngắn
+## 27. Short Review Questions
 
-1. Replay resistance, phishing resistance và thiết bị chống trộm giải quyết ba vấn đề gì?
-2. Challenge được sinh ở đâu và dùng để làm gì?
-3. Một chữ ký đúng nhưng challenge cũ có được chấp nhận không?
-4. `origin` khác `RP ID` ở điểm nào?
-5. Vì sao WebAuthn cần kiểm tra cả `rpIdHash` và `origin`?
-6. Hai thiết bị trả cùng một mã OTP có mặc nhiên phishing-resistant không?
-7. `UP=true` có chứng minh đúng chủ thiết bị không?
-8. `UV=true` cho biết điều gì, và RP phải làm gì khi yêu cầu UV?
-9. Dữ liệu sinh trắc thô có cần gửi đến RP trong WebAuthn không?
-10. Synced passkey khác device-bound passkey ở đâu?
-11. Vì sao synced passkey không phù hợp AAL3 theo NIST?
-12. Vì sao signCount bằng 0 không tự chứng minh bị replay?
-13. Phương thức chống phishing có tự bảo vệ session cookie bị trộm không?
-14. Nếu kẻ xấu lấy cả khóa bảo mật và PIN, nguy cơ nào tăng?
-15. Tại sao quy trình gắn credential mới là một mục tiêu tấn công quan trọng?
-16. Khi mất điện thoại có passkey, chỉ cần xóa app có đủ không?
-17. Khi nào cần thu hồi cả phiên/token sau sự cố?
-18. Một QR dùng để xác thực bằng passkey có phải lúc nào cũng là bằng chứng chống phishing không?
+1. What three problems do replay resistance, phishing resistance, and stolen-device protection address?
+2. Where is a challenge generated and what is it used for?
+3. Should a valid signature with an old challenge be accepted?
+4. How does `origin` differ from `RP ID`?
+5. Why must WebAuthn verify both `rpIdHash` and `origin`?
+6. Are two devices returning the same OTP code automatically phishing-resistant?
+7. Does `UP=true` prove the rightful device owner?
+8. What does `UV=true` tell you, and what must the RP do when requiring UV?
+9. Must raw biometric data be sent to the RP in WebAuthn?
+10. How do synced passkeys differ from device-bound passkeys?
+11. Why are synced passkeys unsuitable for NIST AAL3?
+12. Why does `signCount` equal to 0 not prove replay?
+13. Does a phishing-resistant method automatically protect stolen session cookies?
+14. If an attacker obtains both the security key and PIN, which risk rises?
+15. Why is the new-credential binding workflow an important attack target?
+16. When losing a phone with passkeys, is deleting the app alone enough?
+17. When should sessions/tokens also be revoked after an incident?
+18. Is a QR code used for passkey authentication always phishing-resistant proof on its own?
 
-**Gợi ý:** (1) tính mới/đúng dịch vụ/đúng người kích hoạt; (2) RP sinh ngẫu nhiên mới; (3) không; (4) origin gồm scheme/host/port, RP ID xác định phạm vi credential theo miền; (5) bảo vệ khóa và nguồn trang yêu cầu; (6) không; (7) không; (8) có kiểm tra người dùng cục bộ, RP phải xác minh cờ ký; (9) không; (10) có/không có cơ chế đồng bộ khóa; (11) không đáp ứng yêu cầu khóa không xuất được; (12) có credential đồng bộ không cung cấp counter tăng; (13) không; (14) người cầm khóa có thể vượt UV PIN; (15) có thể gắn khóa kẻ gian vào tài khoản; (16) không; (17) khi nghi có chiếm phiên/token, mất thiết bị hoặc thay credential nhạy cảm; (18) không, phụ thuộc giao thức/nguồn gốc và cách kiểm tra.
+**Hints:** (1) freshness/right service/right activator; (2) RP generates fresh random value; (3) no; (4) origin includes scheme/host/port, RP ID scopes credentials by domain; (5) protects keys and requesting page origin; (6) no; (7) no; (8) local user check occurred, RP must verify signed flag; (9) no; (10) presence/absence of key sync mechanism; (11) fails non-exportable key rule; (12) synced credentials may lack incrementing counters; (13) no; (14) holder can pass PIN UV; (15) attacker can attach own key to account; (16) no; (17) when session/token theft, device loss, or sensitive credential change is suspected; (18) no, depends on protocol/origin and verification.
 
-## 28. Kết luận
+## 28. Conclusion
 
-Ba khả năng bảo vệ cần được đánh giá **tách biệt**:
+Three protective capabilities must be evaluated **separately**:
 
-- **Chống phát lại:** WebAuthn dùng challenge ngẫu nhiên mới trong dữ liệu được ký, RP kiểm tra yêu cầu và chỉ chấp nhận một lần. Không lấy sign counter làm điều kiện duy nhất.
-- **Chống lừa đảo giả mạo:** credential bị giới hạn bởi RP ID; RP xác minh origin, RP ID, chữ ký. Đây là lợi thế mật mã khác với việc nhập OTP thủ công trên một trang web.
-- **Bảo vệ thiết bị bị đánh cắp:** cần **UV có hiệu lực** (PIN/sinh trắc hoặc cơ chế tương đương), bảo vệ khóa, bảo mật thiết bị/tài khoản đồng bộ, khả năng thu hồi credential và quy trình khôi phục đáng tin.
+- **Replay resistance:** WebAuthn puts a fresh random challenge in signed data; the RP verifies the request and accepts it once only. Never use sign counter as the sole condition.
+- **Phishing resistance:** credentials are scoped by RP ID; RP verifies origin, RP ID, and signature. This is a cryptographic advantage distinct from typing OTPs manually on a webpage.
+- **Stolen-device protection:** requires **effective UV** (PIN/biometrics or equivalent), key protection, device/sync-account security, credential revocation capability, and trustworthy recovery workflows.
 
-Tính chống phishing **không tự phòng ngừa** malware, cookie bị lấy, người dùng bị lừa duyệt hành động trên website thật hay helpdesk cấp lại passkey sai người. Một chương trình MFA đáng tin cậy phải kết hợp **nghi thức mật mã, thiết bị, phiên, quyền, vòng đời credential và recovery**.
+Phishing resistance **does not automatically prevent** malware, stolen cookies, users tricked into approving actions on the real website, or help desk issuing passkeys to the wrong person. A trustworthy MFA program must combine **cryptographic protocols, devices, sessions, privileges, credential lifecycle, and recovery**.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [W3C – Web Authentication Level 3](https://www.w3.org/TR/webauthn-3/): thuật ngữ RP ID/origin, `clientDataJSON`, `authenticatorData`, `UP/UV`, `BE/BS`, `signCount` và quy trình xác minh assertion.
-- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): chống phát lại, verifier-name binding, bảo vệ khóa và vòng đời authenticator.
-- [NIST SP 800-63B-4 – Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): yêu cầu AAL2/AAL3, UV, phishing resistance và non-exportable keys.
-- [NIST SP 800-63B-4 – Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): khóa xuất được/không xuất được, sinh trắc, bảo vệ khi mất thiết bị và đồng bộ.
-- [FIDO Alliance – Passkeys](https://fidoalliance.org/passkeys/): phân biệt synced/device-bound passkeys, xác thực mật mã và xử lý sinh trắc tại thiết bị.
-- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): yếu tố MFA, bảo vệ thiết bị, khôi phục và thay đổi phương thức xác thực.
+- [W3C – Web Authentication Level 3](https://www.w3.org/TR/webauthn-3/): RP ID/origin terms, `clientDataJSON`, `authenticatorData`, `UP/UV`, `BE/BS`, `signCount`, and assertion verification procedures.
+- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): replay resistance, verifier-name binding, key protection, and authenticator lifecycle.
+- [NIST SP 800-63B-4 – Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL2/AAL3 requirements, UV, phishing resistance, and non-exportable keys.
+- [NIST SP 800-63B-4 – Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): exportable/non-exportable keys, biometrics, stolen-device protection, and syncing.
+- [FIDO Alliance – Passkeys](https://fidoalliance.org/passkeys/): distinguishing synced/device-bound passkeys, cryptographic authentication, and on-device biometric processing.
+- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA factors, device protection, recovery, and changing authentication methods.

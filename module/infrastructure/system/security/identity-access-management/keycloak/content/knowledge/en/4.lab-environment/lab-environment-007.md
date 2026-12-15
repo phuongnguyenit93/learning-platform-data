@@ -1,100 +1,100 @@
-# Khám phá discovery document cùng các endpoint
+# Exploring the Discovery Document and Endpoints
 
-Một ứng dụng OIDC cần biết gửi người dùng đến đâu để đăng nhập, đổi authorization code ở đâu và lấy khóa công khai ở đâu để xác minh phản hồi. Thay vì cấu hình riêng từng URL bằng cách đoán đường dẫn, ứng dụng có thể đọc **discovery document** của một issuer đã được tin cậy.
+An OIDC application needs to know where to send users to sign in, where to exchange authorization codes, and where to fetch public keys to verify responses. Instead of configuring each URL individually by guessing paths, an application can read the **discovery document** of a trusted issuer.
 
-Bài học thuộc chương **Môi trường thực hành**, sử dụng request HTTP và PowerShell để quan sát discovery, JWKS và vai trò của các endpoint Keycloak. Phần thực hành chính chỉ đọc metadata công khai, không cần mật khẩu quản trị, client secret hoặc access token. Những bước phụ thuộc client đã đăng ký được chỉ rõ riêng.
+This lesson belongs to the **Lab Environment** chapter and uses HTTP requests and PowerShell to observe discovery, JWKS, and the roles of Keycloak endpoints. The main practice only reads public metadata, requiring no admin password, client secret, or access token. Steps that depend on a registered client are marked separately.
 
-## 1. Mục tiêu thực hành
+## 1. Practice objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Tạo URL discovery từ issuer của một realm Keycloak đã biết.
-- Đọc và kiểm tra các trường quan trọng trong JSON metadata.
-- Phân biệt endpoint công khai để lấy metadata với endpoint cần token hoặc xác thực client.
-- Lấy JWKS và giải thích các thuộc tính khóa công khai thường gặp.
-- Phân biệt thông tin server quảng bá với khả năng được phép của một client cụ thể.
-- Khoanh vùng lỗi hostname, HTTPS, base path và realm qua discovery.
-- Giải thích vì sao tải được metadata chưa chứng minh một vòng đăng nhập đã đúng.
+- Construct the discovery URL from a known Keycloak realm issuer.
+- Read and verify key fields in the JSON metadata.
+- Distinguish public metadata endpoints from endpoints requiring tokens or client authentication.
+- Fetch JWKS and explain common public key properties.
+- Distinguish capabilities advertised by the server from what a specific client is permitted to use.
+- Isolate hostname, HTTPS, base path, and realm errors via discovery.
+- Explain why successfully fetching metadata does not prove a login cycle is configured properly.
 
-Các nguyên tắc được trình bày độc lập với ngôn ngữ lập trình của ứng dụng. Trong tích hợp thật, nên dùng thư viện OIDC phù hợp để xử lý discovery, kiểm tra phản hồi và quản lý khóa theo giao thức.
+The principles are presented independently of application programming language. In real integrations, use a suitable OIDC library to handle discovery, response validation, and key management per the protocol.
 
-## 2. Discovery document trả lời câu hỏi gì?
+## 2. What questions does the discovery document answer?
 
-Discovery document là JSON mô tả nhà cung cấp OIDC: định danh issuer, địa chỉ endpoint và các khả năng giao thức được quảng bá.
+The discovery document is a JSON document describing the OIDC provider: issuer identifier, endpoint addresses, and advertised protocol capabilities.
 
-Nó trả lời những câu hỏi như:
+It answers questions such as:
 
 ```text
-Ai phát hành kết quả xác thực?       → issuer
-Người dùng bắt đầu đăng nhập ở đâu?  → authorization_endpoint
-Client đổi code ở đâu?              → token_endpoint
-Lấy bộ khóa công khai ở đâu?        → jwks_uri
-Những thuật toán nào được quảng bá? → các danh sách *_supported
+Who issues authentication results?    -> issuer
+Where do users start sign-in?         -> authorization_endpoint
+Where does the client exchange codes? -> token_endpoint
+Where to fetch the public key set?    -> jwks_uri
+Which algorithms are advertised?      -> *_supported lists
 ```
 
-Nó không phải:
+It is not:
 
-- Danh sách user hoặc client của realm.
-- Token chứng minh một người dùng đã đăng nhập.
-- Toàn bộ chính sách phân quyền nghiệp vụ.
-- Bản cấu hình đầy đủ cho một client cụ thể.
-- Endpoint quản trị để sửa realm.
+- A list of users or clients in the realm.
+- A token proving a user has signed in.
+- The full business authorization policy.
+- A complete configuration for a specific client.
+- An administrative endpoint for modifying the realm.
 
-OIDC Discovery định nghĩa metadata và cách lấy cấu hình nhà cung cấp từ issuer. [Đặc tả OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html).
+OIDC Discovery defines metadata and how to retrieve provider configuration from an issuer. [OpenID Connect Discovery 1.0 Specification](https://openid.net/specs/openid-connect-discovery-1_0.html).
 
-Một cách đọc hữu ích là coi discovery như bản đồ giao thức được server công bố. Bản đồ chỉ đáng tin trong ngữ cảnh issuer và kênh truyền đã được xác định đúng; nó không tự chọn thay ứng dụng một nhà cung cấp đáng tin.
+A useful mental model is to treat discovery as a protocol map published by the server. The map is only trustworthy when the issuer and transport channel are properly established; it does not choose a trusted provider on the application's behalf.
 
-## 3. Chuẩn bị issuer và môi trường
+## 3. Prepare the issuer and environment
 
-Giả sử lab có:
+Assume the lab has:
 
 ```text
-URL gốc Keycloak: http://localhost:8080
-Realm đã tồn tại: acme-lab
-Issuer dự kiến: http://localhost:8080/realms/acme-lab
+Keycloak base URL: http://localhost:8080
+Existing realm: acme-lab
+Expected issuer: http://localhost:8080/realms/acme-lab
 Discovery URL: http://localhost:8080/realms/acme-lab/.well-known/openid-configuration
 ```
 
-HTTP chỉ được dùng ở đây cho lab cục bộ. Với môi trường truy cập qua mạng, sử dụng HTTPS và hostname đã cấu hình, chẳng hạn:
+HTTP is used here only for a local lab. For network-accessible environments, use HTTPS and the configured hostname, such as:
 
 ```text
 https://sso.example.com/realms/acme
 ```
 
-Không cần đổi sang `master` chỉ để tìm một realm trả được JSON. Nếu realm lab chưa tồn tại, hoàn tất bước cấp phát realm bằng quy trình quản trị của môi trường trước; bài học này không tạo realm thay người vận hành.
+Do not switch to `master` just to find a realm that returns JSON. If the lab realm does not exist yet, complete realm provisioning through the environment's administrative workflow first; this lesson does not create realms on the operator's behalf.
 
-### 3.1. Issuer không phải URL gốc của máy chủ
+### 3.1. The issuer is not the server's root URL
 
-Trong ví dụ:
+In the example:
 
 ```text
-http://localhost:8080                  URL gốc
-http://localhost:8080/realms/acme-lab  Issuer của realm
+http://localhost:8080                  Root URL
+http://localhost:8080/realms/acme-lab  Realm issuer
 ```
 
-Đưa URL gốc vào chỗ thư viện yêu cầu issuer có thể làm thư viện tạo sai đường discovery hoặc so sánh sai `iss`.
+Passing the root URL where a library expects an issuer can cause the library to build the wrong discovery path or fail `iss` comparisons.
 
-Hai realm trên cùng hostname thường có issuer khác nhau vì phần đường dẫn realm khác nhau. Không lấy việc “cùng máy Keycloak” làm lý do để API tin token của mọi realm trên máy đó.
+Two realms on the same hostname usually have different issuers because their realm path segments differ. Do not use "same Keycloak server" as a reason for an API to trust tokens from every realm on that server.
 
-### 3.2. Base path là một phần URL
+### 3.2. Base path is part of the URL
 
-Nếu hệ thống công bố Keycloak dưới `/identity`, issuer có thể là:
+If the system publishes Keycloak under `/identity`, the issuer can be:
 
 ```text
 https://sso.example.com/identity/realms/acme
 ```
 
-Discovery tương ứng nằm tại:
+Corresponding discovery sits at:
 
 ```text
 https://sso.example.com/identity/realms/acme/.well-known/openid-configuration
 ```
 
-Không tự thêm `/auth` từ một hướng dẫn cũ. Đường dẫn cần theo cấu hình thật, không theo trí nhớ về phiên bản khác.
+Do not manually insert `/auth` from an outdated guide. Paths must match actual configuration, not memory of another version.
 
-## 4. Bước 1 — Gửi request discovery không có credential
+## 4. Step 1 — Send a discovery request without credentials
 
-Request HTTP minh họa:
+Illustrative HTTP request:
 
 ```http
 GET /realms/acme-lab/.well-known/openid-configuration HTTP/1.1
@@ -102,7 +102,7 @@ Host: localhost:8080
 Accept: application/json
 ```
 
-Với PowerShell:
+With PowerShell:
 
 ```powershell
 $issuer = 'http://localhost:8080/realms/acme-lab'
@@ -114,17 +114,17 @@ $discovery | Select-Object `
     userinfo_endpoint, jwks_uri, end_session_endpoint
 ```
 
-Nếu muốn xem cả status code và header bằng curl trên Windows:
+If you want to view both status code and headers with curl on Windows:
 
 ```powershell
 curl.exe --include --header "Accept: application/json" $discoveryUrl
 ```
 
-Dùng `curl.exe` để gọi chương trình curl trên Windows; một số phiên PowerShell có alias `curl` với hành vi khác. Trên hệ điều hành khác có curl, dùng tên lệnh tương ứng.
+Use `curl.exe` to call the curl binary on Windows; some PowerShell sessions define a `curl` alias with different behavior. On other operating systems with curl, use the standard command name.
 
-### 4.1. Kết quả mong đợi
+### 4.1. Expected outcome
 
-Phản hồi thành công thường có status `200` và nội dung JSON. Ví dụ rút gọn, không phải toàn bộ phản hồi:
+A successful response typically returns status `200` and JSON content. A shortened example, not the full response:
 
 ```json
 {
@@ -137,28 +137,28 @@ Phản hồi thành công thường có status `200` và nội dung JSON. Ví d�
 }
 ```
 
-Keycloak công bố discovery theo đường `/realms/{realm-name}/.well-known/openid-configuration`; từ đó client có thể tìm các endpoint liên quan thay vì tự ghép từng URL. [Discovery và endpoint OIDC của Keycloak](https://www.keycloak.org/securing-apps/oidc-layers).
+Keycloak publishes discovery under `/realms/{realm-name}/.well-known/openid-configuration`; from there clients can locate related endpoints rather than assembling each URL manually. [Keycloak OIDC discovery and endpoints](https://www.keycloak.org/securing-apps/oidc-layers).
 
-Không yêu cầu mọi phản hồi phải có đúng số trường hoặc thứ tự như ví dụ. JSON có thể chứa nhiều trường bổ sung theo phiên bản và cấu hình.
+Do not require every response to have the exact same field count or ordering as the example. The JSON may contain many additional fields depending on version and configuration.
 
-### 4.2. Nếu trả về HTML
+### 4.2. If HTML is returned
 
-Một status `200` với HTML chưa phải kết quả discovery hợp lệ. Có thể request đã đến trang của reverse proxy, một trang đăng nhập trung gian hoặc giao diện ứng dụng khác.
+A status `200` with HTML is not a valid discovery result. The request may have reached a reverse proxy page, an intermediate login page, or another application UI.
 
-Kiểm tra:
+Check:
 
-1. URL cuối cùng và các lần chuyển hướng.
-2. `Content-Type` và cấu trúc nội dung.
-3. Realm, base path và hostname có đúng không.
-4. Proxy có đưa request vào đúng backend không.
+1. Final URL and any redirects.
+2. `Content-Type` and response body structure.
+3. Whether realm, base path, and hostname are correct.
+4. Whether the proxy routes the request to the right backend.
 
-Không coi việc trình duyệt hiển thị một trang có logo Keycloak là bằng chứng request metadata đã đúng.
+Do not treat a browser rendering a page with a Keycloak logo as proof that the metadata request succeeded.
 
-## 5. Bước 2 — Kiểm tra issuer trước khi dùng endpoint
+## 5. Step 2 — Verify the issuer before using endpoints
 
-Theo OIDC Discovery, giá trị `issuer` trong metadata phải khớp issuer dùng để lấy cấu hình và phù hợp với `iss` của ID token được phát hành từ nguồn đó. Sự trùng khớp này là một kiểm tra giao thức, không phải so sánh “hai URL có trỏ về cùng máy không”. [Quy tắc xác minh cấu hình OIDC](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfigurationValidation).
+Per OIDC Discovery, the `issuer` value in metadata must match the issuer used to fetch the configuration and correspond to `iss` in ID tokens issued by that source. This match is a protocol check, not a comparison of "do two URLs point to the same machine." [OIDC Provider Configuration Validation rules](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfigurationValidation).
 
-Ví dụ kiểm tra chính xác chuỗi trong lab:
+Example exact string check in the lab:
 
 ```powershell
 $issuerMatches = [string]::Equals(
@@ -168,62 +168,62 @@ $issuerMatches = [string]::Equals(
 )
 
 if (-not $issuerMatches) {
-    throw 'Issuer trong discovery khong khop issuer du kien'
+    throw 'Discovery issuer does not match expected issuer'
 }
 ```
 
-Đừng tự xóa path, đổi HTTP thành HTTPS hoặc bỏ dấu `/` cuối chỉ để kết quả so sánh thành công. Trước hết phải biết cấu hình chuẩn của issuer là gì và sửa sai lệch ở nơi tạo ra nó.
+Do not strip paths, swap HTTP to HTTPS, or trim trailing `/` characters just to make the comparison pass. First determine what the canonical issuer configuration is and fix the discrepancy at its source.
 
-### 5.1. Những cặp URL cần phân biệt
+### 5.1. Pairs of URLs to distinguish
 
 ```text
 https://sso.example.com/realms/acme
 https://sso.example.com/realms/partners
 ```
 
-Hai realm khác nhau.
+Two different realms.
 
 ```text
 https://sso.example.com/realms/acme
 http://keycloak-internal:8080/realms/acme
 ```
 
-Hai giá trị issuer khác nhau, dù mạng có thể đưa đến cùng cụm.
+Two different issuer values, even though the network may route both to the same cluster.
 
 ```text
 https://sso.example.com/identity/realms/acme
 https://sso.example.com/realms/acme
 ```
 
-Khác base path.
+Different base paths.
 
-Trong production, nếu discovery quảng bá hostname nội bộ hoặc scheme không đúng, cần kiểm tra cấu hình hostname và proxy. Không chữa bằng cách bỏ kiểm tra issuer trong thư viện ứng dụng.
+In production, if discovery advertises an internal hostname or wrong scheme, inspect hostname and proxy configuration. Do not patch it by disabling issuer verification in application libraries.
 
-### 5.2. Tin issuer từ nguồn nào?
+### 5.2. Where should the issuer be trusted from?
 
-Issuer nên đến từ cấu hình triển khai đáng tin, danh sách provider được phép hoặc quy trình đăng ký tenant có kiểm soát. Không nhận URL tùy ý từ query string rồi cho backend tải discovery và tin mọi endpoint mà URL đó trả về.
+The issuer should come from trusted deployment configuration, an allowlist of permitted providers, or a controlled tenant-registration workflow. Never accept an arbitrary URL from a query string and have the backend fetch discovery and trust whatever endpoints that URL returns.
 
-Ngoài việc tin nhầm danh tính, cơ chế tải URL tùy ý có thể khiến backend truy cập các đích mạng ngoài dự kiến. Một trình xử lý đa tenant phải kiểm soát nguồn issuer và chính sách kết nối, thay vì chỉ kiểm tra JSON có trường `issuer`.
+Beyond trusting the wrong identity, fetching arbitrary URLs can cause the backend to reach unintended network destinations. A multi-tenant handler must control issuer sources and outbound connection policies rather than merely checking whether the JSON has an `issuer` field.
 
-## 6. Bước 3 — Đọc nhóm trường có ý nghĩa khác nhau
+## 6. Step 3 — Read field groups with different meanings
 
-### 6.1. Địa chỉ endpoint
+### 6.1. Endpoint addresses
 
-| Trường | Câu hỏi được trả lời |
+| Field | Question answered |
 |---|---|
-| `authorization_endpoint` | Trình duyệt bắt đầu luồng đăng nhập ở đâu? |
-| `token_endpoint` | Client gửi yêu cầu đổi code hoặc refresh ở đâu? |
-| `userinfo_endpoint` | Lấy thông tin người dùng theo giao thức ở đâu? |
-| `jwks_uri` | Bộ khóa công khai được công bố ở đâu? |
-| `end_session_endpoint` | Điểm tham gia đăng xuất do bên ứng dụng khởi tạo ở đâu? |
-| `introspection_endpoint` | Kiểm tra trạng thái token qua server ở đâu, nếu được công bố? |
-| `revocation_endpoint` | Gửi yêu cầu thu hồi token ở đâu, nếu được công bố? |
+| `authorization_endpoint` | Where does the browser start the login flow? |
+| `token_endpoint` | Where does the client send code-exchange or refresh requests? |
+| `userinfo_endpoint` | Where to fetch user info per the protocol? |
+| `jwks_uri` | Where is the public key set published? |
+| `end_session_endpoint` | Where is the application-initiated logout endpoint? |
+| `introspection_endpoint` | Where to check token state via server, if published? |
+| `revocation_endpoint` | Where to send token revocation requests, if published? |
 
-Những trường không bắt buộc có thể vắng mặt. Không xây script yêu cầu mọi nhà cung cấp OIDC đều phải có toàn bộ các trường trong bảng.
+Optional fields may be absent. Do not write scripts assuming every OIDC provider must expose every field in the table.
 
-### 6.2. Khả năng được quảng bá
+### 6.2. Advertised capabilities
 
-Quan sát các danh sách:
+Inspect the lists:
 
 ```powershell
 $discovery.response_types_supported
@@ -234,83 +234,83 @@ $discovery.id_token_signing_alg_values_supported
 $discovery.scopes_supported
 ```
 
-Chúng có thể giúp trả lời:
+They can help answer:
 
-- Server có quảng bá `code` cho response type không?
-- Server có quảng bá PKCE `S256` không?
-- Những cách xác thực client nào được quảng bá ở token endpoint?
-- Những thuật toán ký ID token nào có trong metadata?
-- Những scope nào được server công bố?
+- Does the server advertise `code` as a response type?
+- Does the server advertise PKCE `S256`?
+- Which client authentication methods are advertised at the token endpoint?
+- Which ID token signing algorithms appear in metadata?
+- Which scopes are published by the server?
 
-Một trường không xuất hiện cần được diễn giải theo đặc tả và khả năng của nhà cung cấp. Không mặc định mọi trường vắng mặt có nghĩa toàn bộ tính năng đã tắt hoặc toàn bộ tính năng đều được phép.
+An omitted field must be interpreted per the specification and provider capabilities. Do not assume an absent field automatically means all features are disabled or all features are allowed.
 
-### 6.3. Metadata server không phải quyền client
+### 6.3. Server metadata is not client authorization
 
-Giả sử metadata có một grant type trong danh sách. Điều đó không chứng minh `learning-web` được phép dùng grant type đó. Client còn có cấu hình riêng, thông tin xác thực, chính sách và khả năng giao thức tương ứng.
+Suppose metadata includes a grant type in its list. That does not prove `learning-web` is allowed to use that grant type. Clients also have their own configuration, credentials, policies, and protocol capabilities.
 
-Tương tự:
+Similarly:
 
-- Scope có trong `scopes_supported` không chứng minh token nào cũng sẽ chứa claim mong muốn.
-- Thuật toán được hỗ trợ không có nghĩa ứng dụng nên chấp nhận mọi thuật toán tùy theo token gửi đến.
-- Endpoint đăng ký client, nếu có, không chứng minh mọi người được đăng ký client vô điều kiện.
-- Discovery truy cập được không chứng minh tài khoản quản trị đã được phân quyền đúng.
+- A scope appearing in `scopes_supported` does not guarantee every token will contain the desired claims.
+- Supported algorithms do not mean an application should blindly accept whichever algorithm an incoming token specifies.
+- A client registration endpoint, if present, does not mean anyone is unconditionally allowed to register clients.
+- Reachable discovery does not prove administrative accounts are properly authorized.
 
-Một bản báo cáo tốt viết “server quảng bá X” khi chỉ quan sát metadata, và chỉ viết “client Y sử dụng được X” khi đã có kiểm thử client phù hợp.
+A good report writes "the server advertises X" when observing metadata alone, and only writes "client Y can use X" after appropriate client testing.
 
-## 7. Bước 4 — Lập bản đồ endpoint theo chủ thể gọi
+## 7. Step 4 — Map endpoints by calling party
 
 ```mermaid
 flowchart LR
-    APP[Ứng dụng / thư viện OIDC] --> D[Discovery]
+    APP[Application / OIDC library] --> D[Discovery]
     D --> A[Authorization endpoint]
     D --> T[Token endpoint]
     D --> J[JWKS]
     D --> U[UserInfo]
     D --> L[Logout]
-    B[Trình duyệt] --> A
-    C[Client xử lý giao thức] --> T
-    V[Bên xác minh token] --> J
+    B[Browser] --> A
+    C[Protocol client] --> T
+    V[Token verifier] --> J
     C --> U
     B --> L
 ```
 
-Sơ đồ chỉ thể hiện vai trò thường gặp. Vị trí chạy client có thể ở backend, ứng dụng di động hoặc trình duyệt tùy kiến trúc.
+The diagram only shows common roles. Where the client runs can be a backend, mobile app, or browser depending on the architecture.
 
-| Endpoint thường gặp của Keycloak | Cách gọi điển hình | Có cần thông tin xác thực gì? |
+| Common Keycloak endpoint | Typical invocation | Credentials needed? |
 |---|---|---|
-| `/.well-known/openid-configuration` dưới issuer | `GET` | Thông thường không cần phiên người dùng |
-| `/protocol/openid-connect/certs` dưới issuer | `GET` | Thông thường không cần token |
-| `/protocol/openid-connect/auth` dưới issuer | Điều hướng trình duyệt với tham số giao thức | Cần request đúng client; có thể yêu cầu người dùng xác thực |
-| `/protocol/openid-connect/token` dưới issuer | `POST` | Phụ thuộc grant và loại client |
-| `/protocol/openid-connect/userinfo` dưới issuer | `GET` hoặc `POST` theo hỗ trợ giao thức | Access token phù hợp |
-| `/protocol/openid-connect/token/introspect` dưới issuer | `POST` | Xác thực client và token cần kiểm tra theo chính sách |
-| `/protocol/openid-connect/revoke` dưới issuer | `POST` | Tham số token và yêu cầu xác thực liên quan |
-| `/protocol/openid-connect/logout` dưới issuer | Yêu cầu logout theo luồng được hỗ trợ | Các tham số và ngữ cảnh phiên phù hợp |
+| `/.well-known/openid-configuration` under issuer | `GET` | Normally no user session needed |
+| `/protocol/openid-connect/certs` under issuer | `GET` | Normally no token needed |
+| `/protocol/openid-connect/auth` under issuer | Browser navigation with protocol parameters | Needs valid client request; may require user authentication |
+| `/protocol/openid-connect/token` under issuer | `POST` | Depends on grant and client type |
+| `/protocol/openid-connect/userinfo` under issuer | `GET` or `POST` as supported by protocol | Valid access token |
+| `/protocol/openid-connect/token/introspect` under issuer | `POST` | Client authentication and token to inspect per policy |
+| `/protocol/openid-connect/revoke` under issuer | `POST` | Token parameter and relevant authentication requirements |
+| `/protocol/openid-connect/logout` under issuer | Logout request per supported flow | Appropriate parameters and session context |
 
-Tài liệu Keycloak mô tả vai trò các endpoint này, bao gồm việc UserInfo dùng bearer token và introspection được gọi bởi confidential client. [Tham chiếu endpoint Keycloak](https://www.keycloak.org/securing-apps/oidc-layers).
+Keycloak documentation describes these endpoint roles, including UserInfo using a bearer token and introspection being called by a confidential client. [Keycloak endpoint reference](https://www.keycloak.org/securing-apps/oidc-layers).
 
-Không hiểu “endpoint truy cập được từ Internet” thành “endpoint cho phép thao tác không cần xác thực”. Với endpoint được bảo vệ, một phản hồi từ chối đúng chính sách có thể là kết quả mong đợi.
+Do not equate "endpoint reachable from the Internet" with "endpoint allows unauthenticated operations." For protected endpoints, a policy-compliant rejection response may be the expected result.
 
-## 8. Bước 5 — Đọc JWKS
+## 8. Step 5 — Read JWKS
 
-Sau khi issuer và nguồn metadata đã được xác nhận trong lab, lấy URL từ `jwks_uri`:
+Once the issuer and metadata source are confirmed in the lab, retrieve the URL from `jwks_uri`:
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace([string]$discovery.jwks_uri)) {
-    throw 'Discovery khong co jwks_uri'
+    throw 'Discovery does not contain jwks_uri'
 }
 
 $jwks = Invoke-RestMethod -Uri $discovery.jwks_uri -Method Get
 $jwks.keys | Select-Object kid, kty, use, alg
 ```
 
-Ví dụ cấu trúc rút gọn, các chuỗi khóa là placeholder:
+Shortened structural example, where key strings are placeholders:
 
 ```json
 {
   "keys": [
     {
-      "kid": "key-id-minh-hoa",
+      "kid": "sample-key-id",
       "kty": "RSA",
       "use": "sig",
       "alg": "RS256",
@@ -321,189 +321,189 @@ Ví dụ cấu trúc rút gọn, các chuỗi khóa là placeholder:
 }
 ```
 
-### 8.1. Đọc các thuộc tính
+### 8.1. Reading the properties
 
-| Thuộc tính | Ý nghĩa định hướng |
+| Property | Indicative meaning |
 |---|---|
-| `kid` | Định danh giúp lựa chọn khóa phù hợp trong ngữ cảnh bộ khóa |
-| `kty` | Loại khóa, ví dụ RSA hoặc EC |
-| `use` | Mục đích sử dụng, ví dụ ký hoặc mã hóa nếu được công bố |
-| `alg` | Thuật toán gắn với khóa nếu được công bố |
-| Các trường vật liệu khóa | Thành phần công khai theo loại khóa |
+| `kid` | Identifier helping select the right key within a key set |
+| `kty` | Key type, such as RSA or EC |
+| `use` | Intended usage, such as signing or encryption if published |
+| `alg` | Algorithm bound to the key if published |
+| Key material fields | Public components specific to the key type |
 
-Một realm có thể công bố nhiều khóa. Không chọn khóa đầu tiên chỉ vì ví dụ lab chỉ có một dòng. Cũng không giả định mọi khóa đều dùng để xác minh cùng loại token theo cùng chính sách.
+A realm may publish multiple keys. Do not pick the first key simply because the lab example showed one entry. Nor assume every key is used to verify the same token types under the same policy.
 
-Định dạng JWK/JWKS được chuẩn hóa; các trường thay đổi theo loại khóa và mục đích. [RFC 7517 về JSON Web Key](https://www.rfc-editor.org/rfc/rfc7517).
+The JWK/JWKS format is standardized; fields vary by key type and purpose. [RFC 7517 on JSON Web Key](https://www.rfc-editor.org/rfc/rfc7517).
 
-### 8.2. Public key không phải private key
+### 8.2. Public key is not private key
 
-JWKS công khai hỗ trợ các bên nhận xác minh chữ ký. Nó không cung cấp quyền ký token thay Keycloak.
+Public JWKS enables recipients to verify signatures. It does not grant the ability to sign tokens on Keycloak's behalf.
 
-Phân biệt:
+Distinguish:
 
 ```text
-Khóa công khai → có thể công bố cho bên xác minh
-Khóa riêng    → phải được bảo vệ ở bên có quyền ký
+Public key  -> can be published to verifiers
+Private key -> must be protected by the party authorized to sign
 ```
 
-Việc lấy được JWKS không phải lỗ hổng tự thân. Cần kiểm tra nó đúng issuer và không chứa vật liệu bí mật không được phép công bố.
+Being able to fetch JWKS is not a vulnerability in itself. Verify that it belongs to the right issuer and contains no secret material that must not be published.
 
-### 8.3. Tải được khóa chưa phải xác minh token
+### 8.3. Fetching keys is not token verification
 
-Đọc JWKS mới hoàn thành việc lấy đầu vào cho một phần kiểm tra. Một bên xác minh token còn phải áp dụng chính sách thuật toán, chữ ký, issuer, audience, thời gian và các ràng buộc của loại token được xử lý.
+Reading JWKS only completes retrieving inputs for one part of validation. A token verifier must still enforce algorithm policy, signature, issuer, audience, timestamps, and constraints specific to the token type being processed.
 
-Giải mã Base64URL của JWT để nhìn thấy JSON cũng chưa thực hiện các kiểm tra đó. Không dùng thao tác “đọc được payload” làm tiêu chí token hợp lệ.
+Base64URL-decoding a JWT to view JSON also performs none of those checks. Never use "able to read the payload" as the criterion for a valid token.
 
-`kid` trong header là dữ liệu cần xử lý trong ngữ cảnh tin cậy, không phải một URL hoặc quyền tự chọn bất kỳ khóa nào từ Internet. Việc chọn khóa và thuật toán nên do thư viện phù hợp thực hiện với cấu hình được kiểm soát.
+`kid` in the header is data to process within a trust context, not a URL or permission to fetch arbitrary keys from the Internet. Key selection and algorithm handling should be performed by an appropriate library under controlled configuration.
 
-### 8.4. Key rotation và cache
+### 8.4. Key rotation and caching
 
-Khi khóa ký thay đổi, bộ khóa có thể chứa nhiều khóa để hỗ trợ các token đang trong vòng đời. Ứng dụng cần có chính sách cache và cập nhật phù hợp với thư viện và metadata; không giữ một khóa chép tay trong cấu hình vô thời hạn.
+When signing keys rotate, the key set may contain multiple keys to support active in-flight tokens. Applications need a caching and refresh policy suited to the library and metadata; never hardcode a manually copied key in configuration indefinitely.
 
-Cũng không tải lại toàn bộ discovery và JWKS một cách không kiểm soát ở mỗi request chỉ để tránh cache. Kiến trúc phải cân bằng độ mới, tải mạng và khả năng tiếp tục xác minh trong các tình huống gián đoạn theo chính sách đã chọn.
+Nor should you re-fetch discovery and JWKS uncontrollably on every single request just to avoid caching. The architecture must balance freshness, network load, and continued verification capability during transient outages according to chosen policy.
 
-## 9. Bước 6 — Quan sát endpoint được bảo vệ mà không gửi secret
+## 9. Step 6 — Observe a protected endpoint without sending secrets
 
-Có thể gửi request không có token tới UserInfo của chính môi trường lab để nhận biết ranh giới xác thực:
+You can send a request without a token to your own lab environment's UserInfo endpoint to see the authentication boundary:
 
 ```powershell
 curl.exe --include $discovery.userinfo_endpoint
 ```
 
-Kết quả thông thường là một phản hồi từ chối, chẳng hạn `401`, vì request không có bearer token. Mã và nội dung chính xác còn phụ thuộc đường proxy và implementation; cần ghi lại quan sát thật, không sửa báo cáo cho giống ví dụ.
+The typical result is a rejection response, such as `401`, because the request lacks a bearer token. Exact status code and body depend on proxy routing and implementation; record actual observations rather than altering reports to match an example.
 
-Điều có thể kết luận khi quan sát được phản hồi từ chối đúng nguồn:
-
-```text
-Request đã tới đường endpoint này và đang bị từ chối theo điều kiện quan sát.
-```
-
-Điều chưa thể kết luận:
+What you can conclude when observing a rejection from the right source:
 
 ```text
-Một access token hợp lệ chắc chắn sẽ trả mọi claim ứng dụng mong muốn.
-Toàn bộ phân quyền nghiệp vụ đã đúng.
-Mọi luồng đăng nhập hoặc logout đều đã thành công.
+The request reached this endpoint path and is being rejected under the observed conditions.
 ```
 
-Không gửi password quản trị đến UserInfo hoặc token endpoint để “thử kết nối”. Credential quản trị không phải phép kiểm tra mạng dùng chung.
+What you cannot yet conclude:
 
-Bài thực hành chính cũng không cần gọi introspection hoặc revocation bằng token thật. Đây là các thao tác phụ thuộc client và chính sách; revocation còn có thể làm thay đổi khả năng sử dụng token được gửi vào.
+```text
+A valid access token will definitely return every claim the application expects.
+All business authorization is correct.
+All login or logout flows succeed.
+```
 
-## 10. Bước mở rộng — Gắn endpoint vào một luồng client đã đăng ký
+Never send an administrator password to UserInfo or the token endpoint to "test connectivity." Admin credentials are not a general-purpose network probe.
 
-Chỉ thực hiện khi lab đã có client thử nghiệm, callback hợp lệ và thư viện OIDC phù hợp.
+The main lab exercise also does not need to call introspection or revocation with real tokens. Those operations depend on client configuration and policies; revocation can also alter the usability of the submitted token.
 
-Một Authorization Code Flow sẽ nối các điểm như sau:
+## 10. Extension step — Connect endpoints to a registered client flow
+
+Only perform this when the lab already has a test client, valid callback, and appropriate OIDC library.
+
+An Authorization Code Flow connects the points as follows:
 
 ```mermaid
 sequenceDiagram
-    participant C as Client ứng dụng
-    participant B as Trình duyệt
+    participant C as Application client
+    participant B as Browser
     participant K as Keycloak
-    C->>K: GET discovery từ issuer tin cậy
+    C->>K: GET discovery from trusted issuer
     K-->>C: Metadata
-    C-->>B: Điều hướng đến authorization_endpoint
-    B->>K: Request code flow có ngữ cảnh bảo vệ
-    K-->>B: Xác thực / tái sử dụng phiên theo chính sách
-    K-->>B: Redirect về callback ứng dụng với code
+    C-->>B: Redirect to authorization_endpoint
+    B->>K: Code flow request with protective context
+    K-->>B: Authenticate / reuse session per policy
+    K-->>B: Redirect to app callback with code
     B->>C: Callback
-    C->>K: POST token_endpoint, đổi code theo cấu hình client
+    C->>K: POST token_endpoint, exchange code per client config
     K-->>C: Token response
-    C->>K: Lấy JWKS khi cần theo chính sách cache
-    C->>C: Kiểm tra phản hồi OIDC
+    C->>K: Fetch JWKS as needed per cache policy
+    C->>C: Validate OIDC response
 ```
 
-Trong sơ đồ này, callback là URL do ứng dụng sở hữu. Discovery không thay thế việc đăng ký callback và không tự cung cấp một endpoint callback cho ứng dụng.
+In this diagram, the callback is a URL owned by the application. Discovery does not replace registering the callback and does not provide a callback endpoint for the application itself.
 
-Nếu client là public client, không nhúng client secret vào mã phát cho người dùng. Nếu client là confidential client, việc xác thực client được thực hiện ở vị trí có khả năng giữ credential theo kiến trúc. Những quyết định đó phải phù hợp luồng và thư viện đang dùng.
+If the client is a public client, never embed a client secret into code distributed to users. If the client is a confidential client, client authentication occurs at a location capable of keeping the credential confidential per the architecture. Those decisions must match the flow and library in use.
 
-Mục tiêu của bước mở rộng là gắn mỗi request vào đúng endpoint, không tự viết một bộ xử lý giao thức đầy đủ từ các URL đã đọc được.
+The goal of the extension step is mapping each request to the right endpoint, not writing a complete custom protocol handler from scratch out of the read URLs.
 
-## 11. Những endpoint ngoài phạm vi discovery OIDC
+## 11. Endpoints outside OIDC discovery scope
 
-Keycloak còn có các giao diện và endpoint khác:
+Keycloak also provides other UIs and endpoints:
 
 ```text
-/admin/...                         Giao diện và API quản trị theo đường tương ứng
+/admin/...                         Admin UI and API under corresponding paths
 /realms/acme/account/               Account Console
-/realms/acme/protocol/saml/...       Giao thức và metadata SAML theo chức năng
-Management interface               Health và metrics khi được cấu hình
+/realms/acme/protocol/saml/...       SAML protocol and metadata per feature
+Management interface               Health and metrics when configured
 ```
 
-OIDC discovery không phải mục lục đầy đủ của toàn bộ server. Không suy ra rằng một chức năng không có trong discovery thì Keycloak không có chức năng đó.
+OIDC discovery is not a complete directory of the entire server. Do not infer that because a feature is absent from discovery, Keycloak lacks that feature.
 
-SAML dùng metadata và hợp đồng khác với OIDC. Account Console là giao diện tự phục vụ. Admin REST API là giao diện quản trị có phân quyền. Health/metrics thuộc vận hành, không phải endpoint dùng để phát hành token cho ứng dụng.
+SAML uses different metadata and contracts than OIDC. Account Console is a self-service UI. Admin REST API is an authorized administrative interface. Health/metrics belong to operations, not token issuance for applications.
 
-Cũng cần phân biệt OIDC discovery với các vị trí metadata OAuth khác. RFC 8414 quy định metadata authorization server và quy tắc tạo URL riêng; không tự thay `openid-configuration` bằng một suffix khác rồi giả định mọi quy tắc đường dẫn vẫn giống nhau. [RFC 8414 về authorization server metadata](https://www.rfc-editor.org/info/rfc8414/).
+Also distinguish OIDC discovery from other OAuth metadata locations. RFC 8414 specifies authorization server metadata and its own URL construction rules; do not arbitrarily swap `openid-configuration` for another suffix and assume all path rules remain identical. [RFC 8414 on Authorization Server Metadata](https://www.rfc-editor.org/info/rfc8414/).
 
-## 12. Chẩn đoán qua discovery và request HTTP
+## 12. Diagnosing via discovery and HTTP requests
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Hành động phù hợp |
+| Symptom | Hypothesis to check | Appropriate action |
 |---|---|---|
-| Không kết nối được | Server chưa chạy, cổng sai, DNS hoặc firewall | Kiểm tra đúng đường mạng từ chủ thể gọi |
-| `404` | Realm hoặc base path sai | Đối chiếu URL chuẩn, không tự đổi realm tùy ý |
-| `200` nhưng là HTML | Request đi nhầm dịch vụ hoặc bị chuyển hướng | Xem header, URL cuối và rule proxy |
-| Issuer khác cấu hình ứng dụng | Scheme, hostname, path hoặc realm sai | Sửa nguồn cấu hình/hostname tương ứng |
-| Metadata có hostname nội bộ | Cấu hình công bố URL chưa đúng | Đối chiếu hostname và proxy header |
-| JWKS không tải được | `jwks_uri` sai, mạng backend hoặc TLS lỗi | Kiểm tra từ chính môi trường ứng dụng |
-| UserInfo từ chối request không token | Endpoint đang yêu cầu xác thực | Ghi nhận đúng, không mở quyền để đổi thành `200` |
-| Token endpoint không hoạt động khi mở trong trình duyệt | Dùng sai method hoặc thiếu tham số | Dùng client/thư viện và request đúng giao thức |
-| Tải metadata được nhưng đăng nhập lỗi | Client, callback, flow hoặc chính sách | Điều tra request đăng nhập riêng |
-| Ứng dụng báo khóa không tìm thấy | Cache cũ, issuer sai hoặc rotation | Đối chiếu `kid`, bộ khóa đúng nguồn và hành vi thư viện |
+| Cannot connect | Server not running, wrong port, DNS, or firewall | Verify the exact network path from the caller |
+| `404` | Wrong realm or base path | Cross-check canonical URL; do not switch realms arbitrarily |
+| `200` but returns HTML | Request reached wrong service or got redirected | Inspect headers, final URL, and proxy rules |
+| Issuer differs from app config | Wrong scheme, hostname, path, or realm | Fix the corresponding config/hostname source |
+| Metadata has internal hostname | Published URL configuration is incorrect | Check hostname and proxy headers |
+| JWKS fails to load | Wrong `jwks_uri`, backend network, or TLS error | Test directly from the application's own environment |
+| UserInfo rejects tokenless request | Endpoint is enforcing authentication | Record accurately; do not open permissions to get `200` |
+| Token endpoint fails when opened in browser | Wrong HTTP method or missing parameters | Use proper client/library and protocol request |
+| Metadata loads but sign-in fails | Client, callback, flow, or policy | Investigate the login request separately |
+| Application reports key not found | Stale cache, wrong issuer, or rotation | Check `kid`, key set from right source, and library behavior |
 
-Phân biệt vị trí thực hiện request. `localhost` bên trong container ứng dụng là chính container đó, không phải máy chạy Keycloak ở bên ngoài. Một URL hoạt động trong trình duyệt trên host chưa chắc hoạt động từ backend, Pod hoặc thiết bị di động.
+Distinguish where requests originate. `localhost` inside an application container refers to that container itself, not the machine running Keycloak outside it. A URL that works in the host's browser is not guaranteed to work from a backend, Pod, or mobile device.
 
-Nếu cần URL nội bộ cho đường backend, thiết kế phải giữ nhất quán issuer và các endpoint được hỗ trợ. Không thay hàng loạt chuỗi URL trong metadata rồi bỏ qua ràng buộc giao thức.
+If internal URLs are needed for backend paths, the design must keep the issuer and supported endpoints consistent. Do not bulk-rewrite URL strings inside metadata while ignoring protocol constraints.
 
-## 13. Mẫu ghi kết quả thực hành
+## 13. Lab result recording template
 
-Ghi lại những giá trị quan sát được, không điền password hoặc token:
+Record observed values without filling in passwords or tokens:
 
 ```text
-Phiên bản Keycloak:
-Ngày kiểm tra:
-Môi trường thực hiện request:
-Issuer dự kiến:
+Keycloak version:
+Test date:
+Environment making the request:
+Expected issuer:
 Discovery URL:
-HTTP status và Content-Type:
-Issuer trả về có khớp chính xác không:
+HTTP status and Content-Type:
+Does returned issuer match exactly:
 Authorization endpoint:
 Token endpoint:
 JWKS URI:
-Số khóa quan sát được:
-Các loại khóa / thuật toán công bố:
-PKCE method được quảng bá:
-Kết quả request UserInfo không token:
-Các sai lệch hoặc điều chưa kiểm chứng:
+Number of keys observed:
+Published key types / algorithms:
+Advertised PKCE methods:
+Result of tokenless UserInfo request:
+Discrepancies or unverified items:
 ```
 
-Nếu chỉ thực hiện discovery và JWKS, ghi rõ chưa kiểm thử vòng code flow, refresh, logout hoặc quyền truy cập API. Báo cáo đúng phạm vi giúp người đọc không nhầm kiểm tra kết nối thành kiểm chứng bảo mật đầy đủ.
+If you only executed discovery and JWKS, explicitly note that the code flow, refresh, logout, or API authorization were not tested yet. Accurately scoping the report prevents readers from mistaking a connectivity check for full security verification.
 
-Không cần đưa toàn bộ payload khóa hoặc toàn bộ response vào báo cáo nếu một bảng trường đã đủ thể hiện kết luận. Nếu response có dữ liệu ngoài mong đợi, xác định và làm sạch trước khi chia sẻ.
+There is no need to paste the entire key payload or entire response into the report if a field summary table conveys the findings. If a response contains unexpected data, identify and sanitize it before sharing.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion criteria
 
-Bài thực hành hoàn tất khi người học:
+The lab is complete when the learner:
 
-1. Tải được JSON discovery từ issuer lab đã biết và xác nhận nguồn.
-2. Kiểm tra được `issuer` khớp chính xác với giá trị dự kiến.
-3. Chỉ ra ít nhất authorization, token và JWKS endpoint trong phản hồi.
-4. Phân loại được endpoint nào có thể đọc không credential và endpoint nào cần ngữ cảnh bảo vệ.
-5. Tải JWKS và giải thích được `kid`, `kty` cùng mục đích của khóa công khai.
-6. Giải thích được giới hạn của danh sách khả năng server quảng bá.
-7. Ghi kết quả thực tế và các bước chưa kiểm chứng mà không lộ secret.
+1. Fetches discovery JSON from a known lab issuer and confirms the source.
+2. Verifies `issuer` matches the expected value exactly.
+3. Identifies at least the authorization, token, and JWKS endpoints in the response.
+4. Classifies which endpoints can be read without credentials and which require a protected context.
+5. Fetches JWKS and explains `kid`, `kty`, and the purpose of public keys.
+6. Explains the limits of the server's advertised capability lists.
+7. Records actual results and unverified steps without leaking secrets.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Issuer của realm khác URL gốc máy chủ như thế nào?
-2. Vì sao `200 OK` chưa đủ chứng minh bạn đã nhận discovery hợp lệ?
-3. Hai URL trỏ về cùng cụm máy chủ có thể được xem là cùng issuer tùy ý không?
-4. Có `authorization_code` trong metadata đã đủ chứng minh một client được phép dùng flow đó chưa?
-5. Lấy được JWKS còn thiếu những kiểm tra nào trước khi chấp nhận một token?
-6. Vì sao không thể dùng khóa đầu tiên trong mảng `keys` cho mọi token?
-7. Request UserInfo không token bị từ chối cho biết điều gì và chưa cho biết điều gì?
-8. Nếu discovery đúng trong trình duyệt nhưng backend không tải được, cần xem khác biệt môi trường mạng nào?
-9. Tại sao discovery OIDC không thể thay thế tài liệu Admin REST API hoặc metadata SAML?
+1. How does a realm's issuer differ from the server's root URL?
+2. Why is `200 OK` insufficient to prove you received valid discovery metadata?
+3. Can two URLs pointing to the same cluster arbitrarily be treated as the same issuer?
+4. Does seeing `authorization_code` in metadata prove a specific client is permitted to use that flow?
+5. After fetching JWKS, what checks are still missing before accepting a token?
+6. Why can't you always use the first key in the `keys` array for every token?
+7. What does a rejected tokenless UserInfo request tell you, and what does it not tell you?
+8. If discovery works in the browser but the backend fails to fetch it, what network environment differences should be checked?
+9. Why can't OIDC discovery replace Admin REST API documentation or SAML metadata?
 
-Discovery giúp biến một tập URL rời rạc thành hợp đồng có cấu trúc. Giá trị thực hành nằm ở việc biết nguồn nào được tin, trường nào mô tả khả năng và kiểm chứng nào vẫn phải thực hiện ở bước tích hợp tiếp theo.
+Discovery turns a scattered set of URLs into a structured contract. Its practical value lies in knowing which source is trusted, which fields describe capabilities, and which verifications still belong to the next integration step.

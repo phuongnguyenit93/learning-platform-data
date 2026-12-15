@@ -1,313 +1,313 @@
 # UAC policy
 
-## Mục tiêu của bài học
+## Lesson objectives
 
-User Account Control (UAC) là thành phần kiểm soát nâng quyền trên Windows. Trong Endpoint PAM, cấu hình UAC giúp xác định cách hệ điều hành xử lý một yêu cầu chạy chương trình với quyền quản trị: yêu cầu đồng ý, yêu cầu credential quản trị hoặc từ chối yêu cầu.
+User Account Control (UAC) is an elevation control component on Windows. In Endpoint PAM, UAC configuration helps determine how the operating system handles a request to run a program with administrative privileges: requiring consent, requiring administrative credentials, or denying the request.
 
-Một chính sách UAC tốt phải đi cùng việc loại bỏ local admin thường trực, cấp quyền tối thiểu cho đúng tác vụ, kiểm soát credential và thu thập bằng chứng. Bật UAC nhưng vẫn để mọi người dùng giữ local admin không giải quyết được toàn bộ bài toán quản lý đặc quyền.
+A sound UAC policy must pair with removing standing local admin, granting least privilege for the exact task, controlling credentials, and collecting evidence. Enabling UAC while leaving every user as a local admin does not solve the full privileged access management problem.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt đăng nhập bằng tài khoản quản trị với chạy một tiến trình đã được nâng quyền.
-- Giải thích sự khác nhau giữa consent prompt và credential prompt.
-- Chọn hành vi UAC phù hợp cho máy người dùng, máy quản trị và tình huống hỗ trợ.
-- Kết hợp UAC với cơ chế nâng quyền theo ứng dụng hoặc theo tác vụ của Endpoint PAM.
-- Thiết kế kiểm thử, ghi nhận ngoại lệ và thu thập bằng chứng để kiểm toán.
+- Distinguish signing in with an administrative account from running an elevated process.
+- Explain the difference between a consent prompt and a credential prompt.
+- Select appropriate UAC behavior for user machines, admin machines, and support scenarios.
+- Combine UAC with Endpoint PAM's application-based or task-based elevation mechanisms.
+- Design tests, record exceptions, and collect evidence for auditing.
 
-Phạm vi bài học là chính sách UAC cho endpoint Windows trong chương Endpoint PAM. UAC không thay thế vault, JIT/JEA, kiểm soát ứng dụng, giám sát phiên hay quy trình break-glass của hệ thống PAM.
+The scope of this lesson is UAC policy for Windows endpoints within the Endpoint PAM chapter. UAC does not replace a PAM system's vault, JIT/JEA, application control, session monitoring, or break-glass procedures.
 
-## 1. Tình huống mở đầu: nhiều hộp thoại chưa chắc kiểm soát tốt
+## 1. Opening scenario: frequent prompts do not mean good control
 
-Một doanh nghiệp có 600 laptop Windows. Người dùng đều thuộc nhóm local Administrators vì trước đây cần tự cài phần mềm. UAC đã bật và thường xuyên xuất hiện hộp thoại hỏi đồng ý. Khi gặp hộp thoại, phần lớn người dùng chọn “Yes” theo thói quen.
+An enterprise has 600 Windows laptops. Users all belong to the local Administrators group because they previously needed to install software themselves. UAC is enabled and frequently displays consent dialogs. When prompted, most users click "Yes" out of habit.
 
-Bộ phận bảo mật đề xuất tăng số lần hiện hộp thoại. Trong khi đó, nhóm Endpoint PAM phát hiện ba vấn đề quan trọng hơn:
+Security proposes increasing prompt frequency. Meanwhile, the Endpoint PAM team uncovers three more important problems:
 
-1. Quyền quản trị tồn tại liên tục dù người dùng chỉ cần nâng quyền vài tác vụ mỗi tháng.
-2. Người dùng được đồng ý nâng quyền cho nhiều chương trình ngoài danh mục đã duyệt.
-3. Nhật ký không liên kết rõ ứng dụng, phiên bản, người dùng, yêu cầu hỗ trợ và lý do nghiệp vụ.
+1. Administrative privileges exist continuously even though users only need elevation for a few tasks per month.
+2. Users are allowed to approve elevation for many programs outside the approved catalog.
+3. Logs do not clearly link application, version, user, support ticket, and business justification.
 
-UAC vẫn có ích: nó hỗ trợ phân tách quá trình làm việc thông thường với quá trình nâng quyền và làm rõ thời điểm cần quyết định. Tuy nhiên, nút “Yes” không phải là phê duyệt nghiệp vụ của tổ chức.
+UAC still helps: it separates routine working contexts from elevation contexts and highlights when a decision occurs. However, clicking "Yes" is not an organizational business approval.
 
-Hướng xử lý phù hợp là loại bỏ local admin thường trực, áp dụng chính sách UAC nhất quán và cung cấp một luồng nâng quyền có giới hạn thông qua Endpoint PAM.
+The right approach is removing standing local admin, applying a consistent UAC policy, and providing a constrained elevation workflow through Endpoint PAM.
 
-> Câu hỏi thiết kế không chỉ là “có hiện hộp thoại không”, mà là “ai được thực hiện tác vụ đặc quyền nào, bằng cơ chế gì và để lại bằng chứng nào”.
+> The design question is not merely "does a prompt appear?", but "who may perform which privileged task, via what mechanism, and leaving what evidence?"
 
-## 2. Nền tảng: access token và Admin Approval Mode
+## 2. Foundation: access tokens and Admin Approval Mode
 
-### 2.1 Access token xác định ngữ cảnh quyền của tiến trình
+### 2.1 Access tokens define the process privilege context
 
-Khi xử lý truy cập vào tài nguyên, Windows sử dụng ngữ cảnh bảo mật của tiến trình hoặc luồng thực thi. Access token chứa các thông tin như danh tính, nhóm và đặc quyền liên quan.
+When handling resource access, Windows uses the security context of a process or execution thread. An access token holds details such as identity, groups, and relevant privileges.
 
-Trong cấu hình UAC thông thường với Admin Approval Mode, một thành viên nhóm Administrators có thể làm việc bằng token đã được lọc thay vì sử dụng đầy đủ quyền quản trị cho mọi chương trình. Khi thực hiện nâng quyền thành công, chương trình được khởi chạy với token quản trị phù hợp.
+In standard UAC configurations with Admin Approval Mode, a member of the Administrators group can work with a filtered token instead of using full administrative privileges for every program. Upon successful elevation, the program launches with an appropriate administrative token.
 
-Điều này tạo ra sự khác biệt giữa:
+This creates a distinction among:
 
-- Tài khoản có tư cách thành viên Administrators.
-- Một tiến trình cụ thể đang chạy với quyền đã nâng.
-- Một người dùng tiêu chuẩn không có sẵn quyền quản trị để tự đồng ý sử dụng.
+- An account holding Administrators membership.
+- A specific process currently running with elevated privileges.
+- A standard user lacking pre-existing administrative privileges to self-consent.
 
-Hành vi của tài khoản Administrator tích hợp và một số cấu hình đặc biệt có thể khác, nên phải được đánh giá riêng trong chính sách.
+Behavior of the built-in Administrator account and certain special configurations may differ and must be evaluated separately in policy.
 
-### 2.2 Elevation không phải thay đổi toàn bộ phiên làm việc
+### 2.2 Elevation is not changing the entire logon session
 
-Nếu một quản trị viên mở một công cụ bằng “Run as administrator”, các cửa sổ khác không tự động trở thành cửa sổ quản trị. Chương trình vừa nâng quyền và các tiến trình khác vẫn có ngữ cảnh thực thi riêng.
+If an administrator opens a tool with "Run as administrator," other windows do not automatically become administrative windows. The newly elevated program and other processes maintain separate execution contexts.
 
-Tuy nhiên, phạm vi tác động của chương trình đã nâng có thể lớn. Nếu nó tạo tiến trình con, chạy script, nạp plugin hoặc gọi công cụ khác, chuỗi thực thi có thể tiếp tục mang quyền cao, tùy cách chương trình tạo tiến trình và token được sử dụng.
+However, an elevated program's impact scope can be large. If it spawns child processes, runs scripts, loads plugins, or invokes other tools, the execution chain may continue carrying high privileges depending on how processes are created and which tokens are used.
 
-Vì vậy, cho phép nâng quyền một chương trình không chỉ là cho phép mở giao diện của chương trình đó. Cần kiểm tra các chức năng mà chương trình có thể thực hiện sau khi nâng quyền.
+Thus, permitting a program to elevate is not just letting its UI open. Inspect the functions the program can perform after elevation.
 
-### 2.3 Người dùng tiêu chuẩn và quản trị viên gặp yêu cầu khác nhau
+### 2.3 Standard users and administrators face different prompt requirements
 
-| Ngữ cảnh | Nguồn quyền quản trị | Hành vi cần xem xét |
+| Context | Source of admin privilege | Behavior to examine |
 |---|---|---|
-| Quản trị viên đang dùng token đã lọc | Quyền quản trị của chính tài khoản đó | Có thể được hỏi đồng ý hoặc nhập credential tùy chính sách |
-| Người dùng tiêu chuẩn | Không có quyền quản trị sẵn để tự đồng ý | Có thể bị từ chối hoặc phải cung cấp credential của tài khoản quản trị |
-| Tác vụ được Endpoint PAM broker thực hiện | Cơ chế agent hoặc dịch vụ được tổ chức cho phép | Phải tuân thủ rule, phạm vi tác vụ và cơ chế ghi log riêng |
-| Service hoặc scheduled task chạy bằng danh tính đặc quyền | Cấu hình của service hoặc task | Không thể giả định sẽ xuất hiện hộp thoại UAC tương tác |
+| Administrator using filtered token | That account's own admin privileges | May be prompted for consent or credentials per policy |
+| Standard user | No standing admin privileges to self-consent | May be denied or required to supply admin account credentials |
+| Task executed by Endpoint PAM broker | Organization-authorized agent or service mechanism | Must obey dedicated rules, task scope, and logging |
+| Service or scheduled task running as privileged identity | Service or task configuration | Cannot assume an interactive UAC prompt will appear |
 
-Một tác vụ chạy quyền SYSTEM thông qua service không trở nên an toàn chỉ vì UAC đang bật. Service đó cần được bảo vệ và kiểm soát theo mô hình đặc quyền của chính nó.
+A task running as SYSTEM via a service does not become safe merely because UAC is enabled. That service must be protected and controlled under its own privilege model.
 
-## 3. Consent prompt và credential prompt
+## 3. Consent prompt and credential prompt
 
-### 3.1 Consent prompt: đồng ý sử dụng quyền đã có
+### 3.1 Consent prompt: agreeing to use privileges already held
 
-Consent prompt yêu cầu người dùng xác nhận một hoạt động nâng quyền khi ngữ cảnh và chính sách cho phép. Với quản trị viên đang dùng token đã lọc, đây thường là quyết định sử dụng quyền quản trị của chính tài khoản.
+A consent prompt asks the user to confirm an elevation activity when context and policy allow. For administrators using a filtered token, this is usually deciding to exercise their own account's administrative privileges.
 
-Hộp thoại có thể hiển thị tên chương trình, publisher và thông tin nguồn. Các chi tiết đó hỗ trợ nhận biết yêu cầu, nhưng không chứng minh rằng hoạt động đã được chủ ứng dụng hoặc bộ phận bảo mật phê duyệt.
+The dialog may display program name, publisher, and source details. Those details help recognize the request, but do not prove the activity was approved by the application owner or security team.
 
-Một chương trình có chữ ký hợp lệ vẫn có thể:
+A validly signed program can still:
 
-- Thực hiện chức năng vượt nhu cầu công việc.
-- Nhận tham số nguy hiểm.
-- Nạp nội dung không được kiểm soát.
-- Có lỗ hổng hoặc bị sử dụng sai mục đích.
+- Perform functions beyond the work need.
+- Accept dangerous parameters.
+- Load uncontrolled content.
+- Contain vulnerabilities or be misused.
 
-### 3.2 Credential prompt: cần credential của danh tính quản trị
+### 3.2 Credential prompt: requiring credentials of an administrative identity
 
-Credential prompt yêu cầu cung cấp credential phù hợp để chạy chương trình bằng danh tính có quyền cần thiết. Khi người dùng tiêu chuẩn nhập credential của một tài khoản quản trị khác, tiến trình nâng quyền có thể chạy dưới danh tính đó.
+A credential prompt requires providing appropriate credentials to run the program under an identity holding the necessary privileges. When a standard user enters credentials of another administrative account, the elevated process can run under that identity.
 
-Điểm này ảnh hưởng trực tiếp đến điều tra:
+This directly impacts investigation:
 
-- Người đăng nhập tương tác có thể là nhân viên A.
-- Danh tính chạy tiến trình nâng quyền có thể là tài khoản hỗ trợ B.
-- Người phê duyệt yêu cầu trong Endpoint PAM có thể là quản lý C.
+- The interactive logged-on user may be Employee A.
+- The identity running the elevated process may be Support Account B.
+- The approver in Endpoint PAM may be Manager C.
 
-Ba vai trò này cần được phân biệt trong bằng chứng. Chỉ lưu tên tài khoản quản trị B sẽ không đủ để trả lời ai yêu cầu và tại sao tác vụ được thực hiện.
+These three roles must be distinguished in evidence. Storing only Admin Account B's name fails to answer who requested and why the task occurred.
 
-Credential prompt cũng không phải lý do để phát mật khẩu local admin dùng chung cho người dùng. Nếu tổ chức cần luồng này, credential phải được quản lý qua PAM/vault và cơ chế cấp phát, giới hạn thời gian, kiểm toán, luân chuyển phù hợp.
+A credential prompt is also not an excuse to hand out shared local admin passwords to users. If an organization needs this flow, credentials must be managed via PAM/vault with appropriate issuance, time limits, auditing, and rotation.
 
-### 3.3 Secure desktop bảo vệ tương tác với prompt
+### 3.3 Secure desktop protects prompt interaction
 
-Secure desktop tách giao diện yêu cầu nâng quyền khỏi desktop tương tác thông thường. Nó giúp hạn chế khả năng chương trình thông thường cùng desktop can thiệp vào giao diện prompt.
+Secure desktop isolates the elevation prompt interface from the ordinary interactive desktop. It helps limit the ability of ordinary programs on the same desktop to interfere with the prompt UI.
 
-Secure desktop có giới hạn:
+Secure desktop has limitations:
 
-- Nó không biến một yêu cầu nâng quyền nguy hiểm thành yêu cầu an toàn.
-- Nó không xác minh mục đích nghiệp vụ của tác vụ.
-- Nó không khôi phục độ tin cậy cho endpoint đã bị kiểm soát ở mức đặc quyền cao.
-- Nó không loại bỏ hoàn toàn khả năng người dùng bị lừa bởi giao diện giả mạo bên ngoài luồng thật.
+- It does not turn a dangerous elevation request into a safe one.
+- It does not verify the business purpose of the task.
+- It does not restore trust on an endpoint already compromised at high privilege.
+- It does not completely eliminate users being tricked by fake UI outside the real flow.
 
-Không hướng dẫn người dùng suy luận chỉ từ hiệu ứng làm tối màn hình. Người dùng cần bắt đầu tác vụ từ nguồn đã biết, nhận diện yêu cầu dự kiến và dừng lại nếu yêu cầu xuất hiện bất ngờ.
+Do not train users to draw conclusions solely from screen dimming. Users must start tasks from known sources, recognize expected prompts, and stop if unexpected prompts appear.
 
-## 4. UAC giải quyết phần nào của Endpoint PAM?
+## 4. Which part of Endpoint PAM does UAC solve?
 
-UAC hỗ trợ một số kiểm soát quan trọng:
+UAC supports several important controls:
 
-- Duy trì ngữ cảnh làm việc thông thường với quyền hạn chế hơn cho quản trị viên khi cấu hình phù hợp.
-- Đặt một bước xử lý tại thời điểm chương trình yêu cầu nâng quyền.
-- Áp dụng hành vi nâng quyền thống nhất cho từng nhóm endpoint.
-- Hỗ trợ người dùng nhận biết thay đổi ngữ cảnh quyền.
+- Maintaining routine work context with reduced privileges for administrators when properly configured.
+- Placing a handling gate when a program requests elevation.
+- Enforcing consistent elevation behavior per endpoint group.
+- Helping users notice privilege context shifts.
 
-Những yêu cầu sau cần cơ chế bổ sung:
+The following requirements need additional mechanisms:
 
-| Yêu cầu PAM | Vì sao riêng UAC chưa đủ | Kiểm soát bổ sung |
+| PAM requirement | Why UAC alone is insufficient | Additional controls |
 |---|---|---|
-| Chỉ nâng quyền cho một ứng dụng nghiệp vụ | Đồng ý tại prompt không giới hạn đầy đủ chức năng ứng dụng | Rule ứng dụng, publisher/hash, đường dẫn và tham số |
-| Quyền chỉ tồn tại 15 phút | Prompt không phải bộ quản lý vòng đời quyền | JIT và cơ chế thu hồi đã kiểm thử |
-| Phải có ticket hợp lệ | UAC không xác minh ticket nghiệp vụ | Workflow phê duyệt và liên kết ticket |
-| Không tiết lộ mật khẩu quản trị | Credential prompt vẫn cần giải pháp quản lý credential | Vault, broker hoặc cơ chế nâng quyền không trao mật khẩu |
-| Ghi rõ ai yêu cầu, ai phê duyệt | Danh tính tiến trình chưa phản ánh đầy đủ quy trình | Log tương quan từ Endpoint PAM |
-| Ngăn một chương trình không được phép chạy | UAC không phải chính sách cho phép ứng dụng toàn diện | Application control và bảo vệ endpoint |
+| Elevate only one business application | Consenting at prompt does not fully restrict app features | App rules, publisher/hash, path, and parameters |
+| Privileges exist for only 15 minutes | Prompts are not privilege lifecycle managers | JIT and tested revocation mechanisms |
+| Must have a valid ticket | UAC does not verify business tickets | Approval workflows and ticket linking |
+| Do not expose admin passwords | Credential prompts still need credential solutions | Vault, broker, or passwordless elevation mechanisms |
+| Clearly log requester and approver | Process identity alone does not reflect full workflow | Correlated logs from Endpoint PAM |
+| Prevent unauthorized programs from running | UAC is not a comprehensive app allow policy | Application control and endpoint protection |
 
-Không sử dụng UAC như ranh giới bảo mật đủ để cô lập mã độc khỏi quyền quản trị của cùng một người dùng vốn đã là local admin. Loại bỏ quyền quản trị thường trực vẫn là bước nền tảng.
+Do not treat UAC as a sufficient security boundary to isolate malware from administrative privileges of the same user who is already a local admin. Removing standing administrative privileges remains the foundational step.
 
-## 5. Các nhóm chính sách UAC cần đánh giá
+## 5. UAC policy groups to evaluate
 
-Trên máy quản lý bằng Group Policy, các thiết lập UAC thường nằm trong nhóm Security Options của chính sách bảo mật máy tính. Có thể quản lý một số thiết lập tương ứng qua nền tảng quản trị endpoint khác. Tên hiển thị và khả năng áp dụng cần được đối chiếu với Windows và công cụ quản trị đang sử dụng.
+On machines managed via Group Policy, UAC settings typically live under Security Options of computer security policy. Corresponding settings may be managed via other endpoint management platforms. Display names and applicability must be cross-checked against the Windows version and management tool in use.
 
 ### 5.1 Run all administrators in Admin Approval Mode
 
-Thiết lập này chi phối việc sử dụng UAC và Admin Approval Mode cho quản trị viên. Baseline cần duy trì UAC hoạt động; không tắt cơ chế chỉ để một ứng dụng cũ chạy được.
+This setting governs using UAC and Admin Approval Mode for administrators. Baselines should keep UAC active; do not disable the mechanism just to make one legacy application run.
 
-Thay đổi trạng thái nền tảng của UAC có thể cần khởi động lại để có hiệu lực đầy đủ. Kế hoạch triển khai phải ghi rõ thời điểm áp dụng, yêu cầu khởi động lại và cách kiểm tra sau đó.
+Changing UAC's foundational state may require a reboot to take full effect. Deployment plans must state timing, reboot requirements, and post-change verification.
 
-Nếu ứng dụng chỉ hoạt động khi tắt UAC, cần điều tra:
+If an application works only with UAC disabled, investigate:
 
-- Ứng dụng đang ghi vào tài nguyên hệ thống nào?
-- Chức năng nào thực sự cần quyền cao?
-- Có thể sửa đường dẫn dữ liệu, ACL hoặc đóng gói lại không?
-- Có thể tách phần cài đặt khỏi phần chạy hằng ngày không?
+- Which system resources is the app writing to?
+- Which features genuinely require high privileges?
+- Can data paths, ACLs, or packaging be fixed?
+- Can installation be separated from daily execution?
 
-Tắt UAC toàn máy để khắc phục một lỗi ứng dụng làm mở rộng ngoại lệ vượt xa ứng dụng đó.
+Turning off UAC machine-wide to work around one application bug widens the exception far beyond that application.
 
 ### 5.2 Behavior of the elevation prompt for administrators
 
-Nhóm lựa chọn này điều khiển cách quản trị viên trong Admin Approval Mode được xử lý khi nâng quyền, chẳng hạn hỏi đồng ý, hỏi credential hoặc nâng quyền không cần hỏi trong một số cấu hình.
+This option group controls how administrators in Admin Approval Mode are handled upon elevation, such as prompting for consent, prompting for credentials, or elevating without prompting in certain configurations.
 
-Cần đánh giá cả mức kiểm soát lẫn khả năng vận hành:
+Evaluate both control strength and operability:
 
-- Hỏi đồng ý có thể phù hợp với quản trị viên sử dụng tài khoản quản trị riêng trên máy quản trị được kiểm soát.
-- Hỏi credential tạo yêu cầu xác thực tại thời điểm nâng quyền, nhưng không tự tạo phê duyệt theo tác vụ hoặc cơ chế chống đánh cắp credential toàn diện.
-- Nâng quyền không cần hỏi làm mất bước tương tác quan trọng và thường không phù hợp với baseline endpoint người dùng.
+- Prompting for consent may fit administrators using separate admin accounts on controlled admin workstations.
+- Prompting for credentials forces authentication at elevation time, though it does not by itself create per-task approval or comprehensive credential-theft protection.
+- Elevating without prompting removes an important interactive step and is usually unsuitable for user endpoint baselines.
 
-Một số lựa chọn phân biệt chương trình Windows với chương trình khác. Không suy luận rằng mọi hoạt động nâng quyền đều phải có prompt giống nhau hoặc mọi chương trình được hệ điều hành tin cậy đều an toàn trong mọi chuỗi thực thi.
+Some choices distinguish Windows programs from other programs. Do not infer that all elevations must look identical or that every OS-trusted program is safe across all execution chains.
 
 ### 5.3 Behavior of the elevation prompt for standard users
 
-Có hai định hướng thường gặp:
+Two common approaches exist:
 
-**Tự động từ chối yêu cầu nâng quyền**
+**Automatically deny elevation requests**
 
-Phù hợp khi người dùng tiêu chuẩn phải gửi yêu cầu qua Endpoint PAM hoặc cổng hỗ trợ. Cần bảo đảm luồng nâng quyền thay thế thực sự hoạt động; nếu chỉ chặn mà chưa có luồng hợp lệ, người dùng sẽ bị gián đoạn.
+Suitable when standard users must submit requests via Endpoint PAM or a support portal. Ensure the alternative elevation flow actually works; blocking without a valid path disrupts users.
 
-**Yêu cầu credential**
+**Prompt for credentials**
 
-Phù hợp với một số mô hình hỗ trợ được kiểm soát. Người hỗ trợ hoặc luồng PAM cung cấp danh tính quản trị theo quy trình được duyệt.
+Suitable for certain controlled support models. Support staff or PAM flows supply administrative identity per approved workflow.
 
-Không cung cấp một mật khẩu quản trị dùng chung để người dùng tự xử lý tất cả các prompt. Hành động đó đưa quyền quản trị thường trực trở lại dưới hình thức khác.
+Never distribute a shared admin password so users can handle all prompts themselves. That reintroduces standing administrative privileges in another form.
 
 ### 5.4 Switch to the secure desktop when prompting for elevation
 
-Baseline thường cần giữ secure desktop cho prompt tương tác. Khi công cụ hỗ trợ từ xa không xử lý được giao diện này, phải kiểm tra cơ chế hỗ trợ chính thức của công cụ, phân quyền operator và quyền điều khiển phiên.
+Baselines usually should keep secure desktop for interactive prompts. When remote support tools cannot interact with this interface, check the tool's official support mode, operator roles, and session controls.
 
-Không coi việc tắt secure desktop trên toàn bộ laptop là phương án mặc định để giải quyết lỗi chia sẻ màn hình. Nếu cần ngoại lệ, xác định phạm vi endpoint, lý do, biện pháp bù và ngày hết hạn.
+Do not disable secure desktop across all laptops as a default fix for screen-sharing issues. If an exception is needed, document endpoint scope, justification, compensating controls, and expiration date.
 
 ### 5.5 Admin Approval Mode for the Built-in Administrator account
 
-Tài khoản Administrator tích hợp cần được quản lý riêng. Trạng thái của tài khoản, chính sách Admin Approval Mode và cơ chế credential recovery đều ảnh hưởng đến luồng khẩn cấp.
+The built-in Administrator account must be managed separately. Account status, Admin Approval Mode policy, and credential recovery mechanisms all affect emergency workflows.
 
-Không dùng tài khoản này cho công việc thường ngày chỉ để tránh prompt. Trong mô hình break-glass, cần có:
+Do not use this account for daily work merely to avoid prompts. In a break-glass model, establish:
 
-- Chủ sở hữu tài khoản và điều kiện được sử dụng.
-- Credential khác nhau giữa các endpoint và được quản lý an toàn.
-- Bằng chứng truy xuất và sử dụng.
-- Luân chuyển credential sau sử dụng khi quy trình yêu cầu.
-- Kiểm tra trạng thái quyền và chính sách sau khi kết thúc.
+- Account owner and usage conditions.
+- Unique credentials per endpoint, securely managed.
+- Retrieval and usage evidence.
+- Post-use credential rotation when required by process.
+- Post-incident verification of privilege and policy states.
 
 ### 5.6 Detect application installations and prompt for elevation
 
-Cơ chế phát hiện cài đặt có thể hỗ trợ một số ứng dụng cài đặt cũ. Không dùng nó làm danh mục cho phép cài phần mềm.
+Installer detection can assist some legacy installers. Do not treat it as an approved software catalog.
 
-Cách đóng gói, manifest và cơ chế triển khai ảnh hưởng đến hành vi yêu cầu nâng quyền. Một tệp không hiện prompt không đồng nghĩa nó vô hại; một tệp hiện prompt cũng không đồng nghĩa nó là installer được duyệt.
+Packaging, manifests, and deployment mechanisms affect elevation prompt behavior. A file showing no prompt does not mean it is harmless; a file showing a prompt does not mean it is an approved installer.
 
-Ưu tiên phân phối phần mềm bằng kênh quản trị được kiểm soát, với gói cài đặt và nguồn nội dung đã được xác minh.
+Prefer distributing software via controlled management channels with verified packages and content sources.
 
-### 5.7 Chữ ký số, UIAccess và tương thích ứng dụng
+### 5.7 Digital signatures, UIAccess, and application compatibility
 
-Các chính sách liên quan đến xác thực chữ ký, UIAccess hoặc virtualization cần được đánh giá trong baseline tương thích:
+Policies regarding signature enforcement, UIAccess, or virtualization must be assessed in compatibility baselines:
 
-- Yêu cầu chữ ký có thể giảm một số đường chạy ngoài kiểm soát nhưng không thay thế allowlist theo tác vụ.
-- Chương trình UIAccess có khả năng tương tác đặc biệt với giao diện; không nới chính sách hoặc vị trí cài đặt chỉ để bỏ qua quy trình hỗ trợ.
-- Virtualization cho file/registry hỗ trợ một số hành vi ứng dụng cũ; nó không phải quyền ghi thật vào tài nguyên hệ thống và không bảo đảm áp dụng cho mọi ứng dụng.
+- Requiring signatures can reduce some uncontrolled execution paths, but does not replace task-based allowlisting.
+- UIAccess programs have special UI interaction capabilities; do not loosen policies or install locations just to bypass support procedures.
+- File/registry virtualization aids certain legacy app behaviors; it is not real write permission to system resources and is not guaranteed for every application.
 
-Nếu thay đổi các chính sách này, dùng pilot với ứng dụng đại diện. Không gom mọi thiết lập UAC thành một nút “bật bảo mật cao” rồi triển khai khi chưa biết tác động.
+When changing these policies, pilot with representative applications. Do not bundle all UAC settings into a "high security toggle" and deploy without knowing the impact.
 
-## 6. Chọn baseline theo nhóm endpoint
+## 6. Choosing baselines by endpoint group
 
-Bảng dưới là ví dụ thiết kế để thảo luận, không phải cấu hình chung cho mọi tổ chức.
+The table below is an illustrative design example for discussion, not a universal configuration for all organizations.
 
-| Nhóm endpoint | Mô hình tài khoản | Định hướng UAC | Luồng nâng quyền hợp lệ |
+| Endpoint group | Account model | UAC direction | Valid elevation flow |
 |---|---|---|---|
-| Laptop nhân viên | Người dùng tiêu chuẩn | UAC bật; standard-user elevation theo baseline đã chọn | Endpoint PAM cho tác vụ cụ thể hoặc triển khai phần mềm tập trung |
-| Máy phát triển | Người dùng tiêu chuẩn cho công việc hằng ngày | UAC bật; tránh admin thường trực chỉ vì cần nhiều công cụ | Rule cho công cụ/tác vụ có giới hạn, môi trường phát triển tách biệt |
-| Máy quản trị chuyên dụng | Tài khoản quản trị riêng, được kiểm soát | Admin Approval Mode và prompt theo baseline máy quản trị | Tác vụ quản trị gắn với quyền đã cấp, ghi log và giới hạn đích |
-| Máy hỗ trợ kỹ thuật | Tài khoản hỗ trợ tách biệt | UAC và secure desktop được kiểm thử với công cụ remote | Workflow hỗ trợ có ticket và phân quyền operator |
-| Kiosk hoặc endpoint chuyên dụng | Danh tính vận hành hạn chế | Hạn chế nâng quyền tương tác | Kênh bảo trì được kiểm soát và quy trình khẩn cấp |
+| Employee laptops | Standard user | UAC enabled; standard-user elevation per chosen baseline | Endpoint PAM for specific tasks or central software deployment |
+| Developer machines | Standard user for daily work | UAC enabled; avoid standing admin solely for needing many tools | Rules for restricted tools/tasks, isolated dev environments |
+| Dedicated admin workstations | Separate, controlled admin accounts | Admin Approval Mode and prompts per admin workstation baseline | Admin tasks tied to granted privileges, logged and target-scoped |
+| Technical support machines | Separate support accounts | UAC and secure desktop tested with remote tools | Support workflows with tickets and operator RBAC |
+| Kiosks or specialized endpoints | Restricted operational identities | Restrict interactive elevation | Controlled maintenance channel and emergency procedures |
 
-### 6.1 Chốt các quyết định trước khi chọn giá trị cấu hình
+### 6.1 Finalizing decisions before choosing config values
 
-Một bản baseline cần trả lời tối thiểu:
+A baseline should answer at minimum:
 
-1. Nhóm người nào vẫn có quyền quản trị và vì sao?
-2. Người dùng tiêu chuẩn được nhập credential quản trị hay phải qua broker?
-3. Tác vụ nào được cho phép mà không cần người phê duyệt trực tiếp mỗi lần?
-4. Tác vụ nào cần ticket, lý do và phê duyệt?
-5. Khi endpoint offline hoặc agent lỗi, cơ chế hỗ trợ là gì?
-6. Ai chịu trách nhiệm kiểm thử sau cập nhật Windows, agent và ứng dụng?
-7. Dữ liệu nào chứng minh tác vụ đã diễn ra theo đúng chính sách?
+1. Which groups still retain administrative privileges and why?
+2. May standard users enter admin credentials, or must they go through a broker?
+3. Which tasks are allowed without direct human approval each time?
+4. Which tasks require a ticket, justification, and approval?
+5. When endpoints are offline or the agent errors, what is the support mechanism?
+6. Who is responsible for testing after Windows, agent, and application updates?
+7. What data proves tasks occurred under policy?
 
-Nếu những câu hỏi này chưa có câu trả lời, việc chọn một giá trị registry chưa tạo thành chính sách PAM hoàn chỉnh.
+If these questions remain unanswered, picking a registry value does not constitute a complete PAM policy.
 
-### 6.2 Tránh xung đột giữa các nguồn quản trị
+### 6.2 Avoiding conflicts across management sources
 
-Một endpoint có thể nhận cấu hình từ domain Group Policy, local policy, MDM hoặc công cụ bảo mật. Không suy luận đơn giản rằng nguồn nào “luôn thắng” trong mọi trường hợp; thứ tự và khả năng áp dụng phụ thuộc thiết lập và cơ chế quản lý cụ thể.
+An endpoint may receive configurations from domain Group Policy, local policy, MDM, or security tools. Do not assume simply that one source "always wins" in every case; precedence and applicability depend on exact settings and management mechanisms.
 
-Nên chỉ định nguồn quản trị chính cho từng thiết lập, sau đó kiểm tra:
+Designate a primary management source per setting, then verify:
 
-- Endpoint có nằm đúng nhóm nhận chính sách không?
-- Giá trị cấu hình dự kiến có trở thành cấu hình hiệu lực không?
-- Có công cụ remediation nào tự đổi lại không?
-- Có yêu cầu khởi động lại hoặc đăng nhập lại chưa hoàn tất không?
-- Chính sách ngoại lệ có vô tình áp dụng cho nhóm rộng hơn không?
+- Is the endpoint in the right policy-receiving group?
+- Did the intended config value become the effective configuration?
+- Is any remediation tool flipping it back?
+- Is a pending reboot or re-logon incomplete?
+- Did an exception policy unintentionally target a broader group?
 
-## 7. Kết hợp UAC với Endpoint PAM theo tác vụ
+## 7. Combining UAC with task-based Endpoint PAM
 
-### 7.1 Luồng nâng quyền có kiểm soát
+### 7.1 Controlled elevation flow
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng tiêu chuẩn cần tác vụ đặc quyền] --> B[Endpoint PAM đánh giá yêu cầu]
-    B --> C{Khớp rule hợp lệ?}
-    C -->|Không| D[Từ chối hoặc chuyển phê duyệt]
-    C -->|Có| E[Kiểm tra ứng dụng, nội dung và phạm vi]
-    E --> F[Thực thi bằng cơ chế nâng quyền đã thiết kế]
-    F --> G[Ghi danh tính, tác vụ và kết quả]
-    G --> H[Thu hồi quyền hoặc kết thúc phiên đặc quyền]
+    A[Standard user needs privileged task] --> B[Endpoint PAM evaluates request]
+    B --> C{Matches valid rule?}
+    C -->|No| D[Deny or route for approval]
+    C -->|Yes| E[Verify application, content, and scope]
+    E --> F[Execute via designed elevation mechanism]
+    F --> G[Record identity, task, and outcome]
+    G --> H[Revoke privileges or end privileged session]
 ~~~
 
-Sơ đồ mô tả luồng logic. Không phải sản phẩm Endpoint PAM nào cũng dùng cùng cơ chế token hoặc hiển thị cùng prompt. Cần kiểm thử cơ chế thực tế thay vì giả định rằng mọi lần agent nâng quyền đều phải hiện hộp thoại UAC chuẩn.
+The diagram shows the logical flow. Not every Endpoint PAM product uses the same token mechanism or shows the same prompt. Test the real mechanism instead of assuming every agent elevation must display a standard UAC dialog.
 
-Nếu standard-user elevation bị từ chối, luồng broker có thể vẫn hoạt động khi nó sử dụng dịch vụ được phân quyền để thực thi tác vụ. Đây phải là hành vi được thiết kế và kiểm thử, không phải một giả định để triển khai.
+If standard-user elevation is set to deny, a broker flow may still work when using a privileged service to execute tasks. This must be designed and tested behavior, not a deployment assumption.
 
-### 7.2 Rule phải bao quát những gì chương trình sẽ chạy
+### 7.2 Rules must cover what the program will run
 
-Ví dụ doanh nghiệp cho phép nâng quyền công cụ cấu hình VPN:
+For example, an enterprise permits elevating a VPN configuration tool:
 
-- Binary được phát hành qua kênh quản trị.
-- Đường dẫn cài đặt được bảo vệ khỏi ghi sửa bởi người dùng tiêu chuẩn.
-- Publisher hoặc hash được kiểm tra phù hợp với vòng đời cập nhật.
-- Tham số chỉ cho phép thao tác đã duyệt.
-- Không cho người dùng chọn script hoặc plugin tùy ý để chạy dưới quyền cao.
-- Rule có owner và phạm vi nhóm endpoint rõ ràng.
+- Binary released via management channel.
+- Installation path protected from standard-user modification.
+- Publisher or hash checked aligned with update lifecycle.
+- Parameters permit only approved operations.
+- Users cannot choose arbitrary scripts or plugins to run with high privileges.
+- Rule has a clear owner and endpoint group scope.
 
-Chỉ khớp tên “vpn-config.exe” là quá yếu. Người dùng có thể đặt một tệp khác cùng tên ở thư mục họ kiểm soát. Ngay cả khi binary gốc được bảo vệ, cấu hình, thư viện hoặc script mà nó nạp vẫn có thể là đầu vào nguy hiểm.
+Matching only the name `"vpn-config.exe"` is too weak. Users can place a different file of the same name in a folder they control. Even when the base binary is protected, configs, libraries, or scripts it loads can still be dangerous inputs.
 
-### 7.3 Hạn chế nâng quyền trình thông dịch và công cụ tổng quát
+### 7.3 Restricting elevation of interpreters and general tools
 
-Cho phép nâng quyền PowerShell, Command Prompt hoặc một trình thông dịch với tham số tùy ý thường mở ra phạm vi quyền lớn hơn một tác vụ nghiệp vụ cụ thể.
+Permitting elevation of PowerShell, Command Prompt, or an interpreter with arbitrary parameters usually opens a privilege scope far larger than a specific business task.
 
-Nếu nhu cầu là đổi một cấu hình mạng xác định, cân nhắc:
+If the need is changing a defined network setting, consider:
 
-- Một hành động được broker cung cấp với tham số đã kiểm tra.
-- Một gói thay đổi được ký và triển khai qua kênh quản trị.
-- Một giao diện tác vụ hạn chế thay cho shell quản trị đầy đủ.
-- Một phiên đặc quyền ngắn được phê duyệt và ghi nhận khi thật sự cần shell.
+- A broker-provided action with validated parameters.
+- A signed change package deployed via management channel.
+- A restricted task interface instead of a full admin shell.
+- A short, approved, logged privileged session when a shell is genuinely unavoidable.
 
-Không dùng sự xuất hiện của prompt UAC làm bằng chứng rằng một shell quản trị rộng đã được giới hạn đúng mức.
+Do not use the appearance of a UAC prompt as evidence that a broad administrative shell was adequately restricted.
 
-### 7.4 JIT không kết thúc chỉ bằng việc xóa thành viên nhóm
+### 7.4 JIT does not end merely by removing group membership
 
-Nếu tổ chức dùng cơ chế tạm thêm người dùng vào Administrators, cần xử lý vòng đời token và tiến trình đang chạy. Token đã tạo không tự động được thay đổi chỉ vì thành viên nhóm trong cấu hình đã bị xóa.
+If an organization temporarily adds users to Administrators, handle active token lifecycles and running processes. Already-created tokens do not automatically change simply because configured group membership was removed.
 
-Điều kiện kết thúc phải được thiết kế theo cơ chế thực tế, chẳng hạn kết thúc tiến trình đặc quyền, yêu cầu đăng xuất hoặc áp dụng cơ chế thu hồi của agent đã được xác minh.
+Termination conditions must match actual mechanisms, such as killing privileged processes, forcing sign-out, or applying verified agent revocation.
 
-“Đã xóa khỏi nhóm” và “không còn khả năng tiếp tục sử dụng quyền đã cấp” là hai kết quả cần kiểm tra riêng.
+"Removed from group" and "no longer able to continue using granted privileges" are two outcomes to verify separately.
 
-## 8. Kiểm tra trạng thái bằng thao tác chỉ đọc
+## 8. Checking state with read-only operations
 
-Các ví dụ sau phục vụ quan sát trên máy kiểm thử được phép quản trị. Chúng không thay đổi policy.
+The following examples serve for observation on authorized test machines. They do not modify policies.
 
-### 8.1 Quan sát ngữ cảnh tiến trình hiện tại
+### 8.1 Observing current process context
 
 ~~~powershell
 whoami /user
@@ -315,13 +315,13 @@ whoami /groups
 whoami /priv
 ~~~
 
-Thực hiện trong cửa sổ thông thường và một cửa sổ đã được nâng quyền hợp lệ, sau đó so sánh nhóm, trạng thái nhóm và đặc quyền.
+Run in both a normal window and a legitimately elevated window, then compare groups, group attributes, and privileges.
 
-Không kết luận chỉ từ việc tên “Administrators” có xuất hiện trong kết quả hay không. Nhóm có thể xuất hiện với trạng thái không cho phép sử dụng như một nhóm được bật để cấp quyền, chẳng hạn deny-only trong token đã lọc.
+Do not conclude solely from whether `"Administrators"` appears in the output. The group can appear in a state that does not permit using it as an enabled granting group, such as `deny-only` in a filtered token.
 
-Tên hiển thị có thể khác theo ngôn ngữ hệ điều hành. Khi xây dựng kiểm tra tự động, nên sử dụng định danh ổn định thích hợp thay vì chỉ so khớp tên nhóm được bản địa hóa.
+Display names can differ by OS language. When building automated checks, use appropriate stable identifiers instead of matching only localized group names.
 
-### 8.2 Đọc các giá trị UAC liên quan
+### 8.2 Reading relevant UAC values
 
 ~~~powershell
 $uacPolicyPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
@@ -334,290 +334,290 @@ Get-ItemProperty -LiteralPath $uacPolicyPath |
                   FilterAdministratorToken
 ~~~
 
-Đây là ảnh chụp cấu hình cục bộ, không phải bằng chứng duy nhất về toàn bộ hành vi thực thi.
+This is a local configuration snapshot, not sole proof of full runtime behavior.
 
-Lưu ý khi diễn giải:
+Notes for interpretation:
 
-- EnableLUA và PromptOnSecureDesktop là những giá trị quan trọng để kiểm tra trạng thái UAC và secure desktop.
-- Các giá trị hành vi prompt cần được ánh xạ đúng với lựa chọn policy của môi trường.
-- Giá trị không có trong kết quả không tự động có nghĩa “đã tắt”; cần xét mặc định và nguồn cấu hình.
-- Có thể tồn tại thay đổi chưa hoàn tất hiệu lực do yêu cầu khởi động lại.
-- Endpoint PAM có thể có chính sách nâng quyền bổ sung ngoài các giá trị này.
+- `EnableLUA` and `PromptOnSecureDesktop` are key values to inspect UAC and secure desktop status.
+- Prompt behavior values must be mapped accurately to the environment's policy choices.
+- A missing value in output does not automatically mean "disabled"; account for defaults and configuration sources.
+- Changes may exist pending full effect due to reboot requirements.
+- Endpoint PAM may enforce additional elevation policies outside these values.
 
-Không sửa registry trực tiếp để “chữa nhanh” trên máy sản xuất nếu tổ chức đang quản lý các thiết lập đó qua policy.
+Do not edit the registry directly as a "quick fix" on production machines if the organization manages those settings via policy.
 
-### 8.3 Đối chiếu nguồn chính sách
+### 8.3 Cross-checking policy sources
 
-Trên endpoint dùng Group Policy, có thể quan sát báo cáo văn bản:
+On Group Policy-managed endpoints, view the text report:
 
 ~~~powershell
 gpresult /scope computer /r
 ~~~
 
-Quyền cần thiết và thông tin hiển thị phụ thuộc ngữ cảnh chạy. Kết quả này hỗ trợ xác định chính sách máy tính được áp dụng, nhưng không thay thế kiểm tra chi tiết từng thiết lập và thử hành vi nâng quyền.
+Required privileges and visible details depend on execution context. This output helps identify applied computer policies, but does not replace checking individual settings and testing elevation behavior.
 
-Với MDM hoặc công cụ quản trị khác, thu thập báo cáo cấu hình hiệu lực tương ứng. Không dùng riêng báo cáo Group Policy để khẳng định mọi chính sách quản trị endpoint đều đúng.
+For MDM or other management tools, collect the corresponding effective configuration report. Do not rely solely on Group Policy reports to assert all endpoint management policies are right.
 
-## 9. Kế hoạch triển khai theo từng vòng
+## 9. Ring-based deployment plan
 
-### 9.1 Chuẩn bị
+### 9.1 Preparation
 
-Lập danh sách các tác vụ đang cần local admin và phân biệt:
+List tasks currently needing local admin and separate:
 
-- Cài đặt hoặc cập nhật phần mềm.
-- Chạy ứng dụng hằng ngày.
-- Thay đổi cấu hình hệ thống.
-- Hỗ trợ từ xa.
-- Bảo trì thiết bị hoặc driver.
-- Khôi phục khi agent hoặc kết nối mạng gặp sự cố.
+- Installing or updating software.
+- Running daily applications.
+- Changing system configuration.
+- Remote support.
+- Device or driver maintenance.
+- Recovery when the agent or network connectivity fails.
 
-Mỗi tác vụ cần owner và phương án xử lý. Không mặc định rằng “chạy ứng dụng” cần cùng quyền với “cài đặt ứng dụng”.
+Each task needs an owner and a handling plan. Do not assume "running the app" needs the same privileges as "installing the app."
 
 ### 9.2 Pilot
 
-Chọn nhóm máy có ứng dụng và điều kiện đại diện: người dùng thông thường, lập trình viên, người làm việc từ xa, máy ít kết nối mạng và máy có công cụ hỗ trợ.
+Pick a machine group with representative apps and conditions: general users, developers, remote workers, low-connectivity machines, and machines using support tools.
 
-Thực hiện thay đổi qua kênh quản trị dự kiến dùng thật. Pilot bằng sửa registry thủ công có thể không phát hiện lỗi phạm vi áp dụng hoặc xung đột chính sách.
+Make changes via the intended production management channel. Piloting via manual registry edits may miss scoping errors or policy conflicts.
 
-### 9.3 Mở rộng
+### 9.3 Expansion
 
-Chỉ mở rộng khi các trường hợp bắt buộc đã có kết quả rõ ràng:
+Expand only when mandatory cases have clear results:
 
-- Công việc thông thường vẫn chạy dưới quyền tiêu chuẩn.
-- Tác vụ đã duyệt thực thi được qua luồng PAM.
-- Tác vụ ngoài phạm vi bị chặn hoặc yêu cầu phê duyệt đúng.
-- Hỗ trợ từ xa hoạt động với secure desktop theo thiết kế.
-- Luồng khẩn cấp được diễn tập.
-- Log đủ để tái dựng một yêu cầu.
+- Routine work still runs at standard privileges.
+- Approved tasks execute via the PAM flow.
+- Out-of-scope tasks are blocked or properly routed for approval.
+- Remote support works with secure desktop as designed.
+- Emergency flow has been rehearsed.
+- Logs suffice to reconstruct a request.
 
-### 9.4 Rollback có kiểm soát
+### 9.4 Controlled rollback
 
-Rollback cần chỉ rõ phiên bản baseline, phạm vi endpoint, người thực hiện và thời điểm hết hiệu lực. Với thay đổi cần reboot, phải có cách xác nhận endpoint đã hoàn tất reboot.
+Rollback plans must specify baseline version, endpoint scope, operator, and expiration time. For changes needing reboots, have a way to verify endpoints completed rebooting.
 
-Không mặc định rollback nghĩa là cấp lại local admin cho toàn bộ người dùng hoặc tắt UAC. Có thể rollback một rule, một nhóm triển khai hoặc một thay đổi tương thích ứng dụng cụ thể.
+Do not assume rollback means restoring local admin to everyone or disabling UAC. You can roll back a single rule, a deployment group, or a specific app compatibility change.
 
-## 10. Ma trận kiểm thử tối thiểu
+## 10. Minimum test matrix
 
-| Mã | Điều kiện và thao tác | Kết quả cần chứng minh |
+| ID | Condition and action | Result to prove |
 |---|---|---|
-| UAC-01 | Người dùng tiêu chuẩn mở ứng dụng thường | Ứng dụng chạy bình thường, không đòi quyền cao không cần thiết |
-| UAC-02 | Người dùng tiêu chuẩn yêu cầu nâng quyền ngoài rule | Bị từ chối hoặc đi vào luồng phê duyệt đã quy định |
-| UAC-03 | Ứng dụng được duyệt nâng quyền qua Endpoint PAM | Chạy được đúng tác vụ và có log tương quan |
-| UAC-04 | Đổi tên một tệp ngoài nguồn tin cậy thành tên ứng dụng được phép | Không được cấp quyền chỉ vì trùng tên |
-| UAC-05 | Chạy ứng dụng được phép từ vị trí người dùng ghi được | Không được cấp quyền nếu rule yêu cầu vị trí cài đặt được bảo vệ |
-| UAC-06 | Truyền tham số ngoài phạm vi cho công cụ được nâng | Bị từ chối hoặc bị giới hạn theo thiết kế |
-| UAC-07 | Quản trị viên hợp lệ yêu cầu nâng quyền tương tác | Prompt và secure desktop phù hợp baseline |
-| UAC-08 | Kết thúc khoảng thời gian JIT | Không còn tiến trình hoặc phiên giữ quyền ngoài thời hạn cho phép |
-| UAC-09 | Hỗ trợ từ xa gặp prompt trên secure desktop | Operator xử lý được bằng luồng đã duyệt, có bằng chứng hỗ trợ |
-| UAC-10 | Endpoint offline hoặc agent gặp lỗi | Luồng khẩn cấp đúng chính sách; không tự chuyển sang cho phép mọi yêu cầu |
-| UAC-11 | Ứng dụng cập nhật phiên bản | Rule tiếp tục đúng phạm vi hoặc từ chối có kiểm soát, không mở rộng ngoài dự kiến |
-| UAC-12 | Kiểm tra sau reboot và đồng bộ policy | Cấu hình hiệu lực khớp baseline và không bị nguồn khác ghi đè |
+| UAC-01 | Standard user opens regular app | App runs normally without unnecessary high privileges |
+| UAC-02 | Standard user requests elevation outside rules | Denied or routed into defined approval flow |
+| UAC-03 | Approved app elevated via Endpoint PAM | Runs exact task with correlated logs |
+| UAC-04 | File from untrusted source renamed to allowed app name | Not granted privilege solely from name collision |
+| UAC-05 | Approved app launched from user-writable location | Not granted privilege if rule requires protected install path |
+| UAC-06 | Out-of-scope parameters passed to elevated tool | Denied or restricted per design |
+| UAC-07 | Valid admin requests interactive elevation | Prompt and secure desktop match baseline |
+| UAC-08 | JIT window ends | No processes or sessions retain privileges past allowed duration |
+| UAC-09 | Remote support encounters secure desktop prompt | Operator handles via approved flow with support evidence |
+| UAC-10 | Offline endpoint or agent failure | Emergency flow follows policy; does not auto-allow all requests |
+| UAC-11 | Application updates version | Rule stays scoped or denies cleanly without unintended expansion |
+| UAC-12 | Check after reboot and policy sync | Effective config matches baseline without being overwritten |
 
-Các thử nghiệm tệp thay thế, tham số và ứng dụng phải thực hiện bằng dữ liệu kiểm thử lành tính trong môi trường được phép. Mục đích là xác minh giới hạn rule, không cần triển khai mã khai thác.
+Tests involving swapped files, parameters, and apps must use benign test data in an authorized environment. The goal is verifying rule boundaries, not deploying exploit code.
 
-Mỗi ca kiểm thử cần lưu người thực hiện, endpoint, phiên bản Windows, phiên bản agent, phiên bản policy, thời điểm, kết quả dự kiến và kết quả thực tế.
+Each test case must record tester, endpoint, Windows version, agent version, policy version, timestamp, expected result, and actual result.
 
-## 11. Nhật ký và bằng chứng phục vụ kiểm toán
+## 11. Logs and audit evidence
 
-### 11.1 Những dữ liệu nên liên kết
+### 11.1 Data to correlate
 
-Đối với một lần nâng quyền được Endpoint PAM quản lý, cố gắng liên kết các trường sau:
+For an Endpoint PAM-managed elevation, strive to correlate these fields:
 
-| Nhóm thông tin | Ví dụ dữ liệu |
+| Information group | Example data |
 |---|---|
-| Người yêu cầu | User, thiết bị, phiên đăng nhập |
-| Phê duyệt | Approver, ticket, lý do, thời gian và thời hạn |
-| Đối tượng thực thi | Tên ứng dụng, đường dẫn, publisher, hash hoặc phiên bản |
-| Quyết định | Rule ID, phiên bản policy, cho phép hoặc từ chối |
-| Ngữ cảnh quyền | Danh tính chạy tiến trình và cơ chế nâng quyền |
-| Kết quả | Bắt đầu, kết thúc, lỗi, tiến trình liên quan khi có |
-| Thu hồi | Thời điểm quyền hết hạn và bằng chứng kết thúc tác vụ |
+| Requester | User, device, logon session |
+| Approval | Approver, ticket, reason, timestamp, and duration |
+| Execution target | App name, path, publisher, hash, or version |
+| Decision | Rule ID, policy version, allow or deny |
+| Privilege context | Process execution identity and elevation mechanism |
+| Outcome | Start, end, errors, related processes when available |
+| Revocation | Privilege expiry timestamp and task termination evidence |
 
-Không phải nguồn log nào cũng có toàn bộ trường. Xác định dữ liệu nào do agent, Windows, hệ thống ticket hoặc vault cung cấp và tương quan bằng định danh thích hợp.
+Not every log source has all fields. Identify what data comes from the agent, Windows, ticketing system, or vault, and correlate with appropriate identifiers.
 
-### 11.2 Log Windows cần được cấu hình phù hợp
+### 11.2 Windows logs need proper configuration
 
-Nhật ký tạo tiến trình, khi bật chính sách audit tương ứng, có thể hỗ trợ quan sát danh tính và ngữ cảnh thực thi. Một số thông tin chi tiết chỉ có khi cấu hình audit bổ sung được bật.
+Process creation logs, when corresponding audit policies are enabled, aid observing execution identity and context. Certain details appear only when extra audit configurations are enabled.
 
-Không giả định rằng mặc định Windows ghi một bản ghi đầy đủ cho mọi hộp thoại UAC, bao gồm cả người phê duyệt và ticket. Luồng phê duyệt nghiệp vụ cần bằng chứng từ hệ thống quản lý yêu cầu hoặc Endpoint PAM.
+Do not assume Windows by default logs a complete record for every UAC dialog including approver and ticket. Business approval flows need evidence from the request management or Endpoint PAM system.
 
-Command line có thể chứa dữ liệu nhạy cảm. Không truyền mật khẩu vào tham số để tiện audit; áp dụng phân quyền truy cập, bảo vệ log và chính sách lưu giữ phù hợp.
+Command lines can contain sensitive data. Do not pass passwords in arguments for audit convenience; apply appropriate access permissions, log protection, and retention policies.
 
-### 11.3 Câu hỏi kiểm toán cần trả lời được
+### 11.3 Audit questions to answer
 
-Một mẫu kiểm toán tốt có thể yêu cầu tái dựng:
+A good audit sample may ask to reconstruct:
 
-> Trên laptop FIN-042, vì sao công cụ cấu hình mạng được nâng quyền lúc 10:15, ai yêu cầu, rule nào cho phép, chương trình nào thực sự chạy và khi nào quyền kết thúc?
+> On laptop FIN-042, why was the network config tool elevated at 10:15, who requested it, which rule permitted it, which program actually ran, and when did the privileges end?
 
-Ảnh chụp hộp thoại UAC không đủ để trả lời toàn bộ câu hỏi. Cần liên kết cấu hình hiệu lực, quyết định PAM và kết quả thực thi.
+A screenshot of a UAC dialog cannot answer all those questions. Correlate effective configuration, PAM decisions, and execution results.
 
-## 12. Xử lý các lỗi vận hành thường gặp
+## 12. Handling common operational issues
 
-### 12.1 “Không có prompt, vậy UAC bị tắt?”
+### 12.1 "No prompt appeared, so is UAC disabled?"
 
-Không thể kết luận chỉ từ một lần không thấy prompt.
+Do not conclude that from a single missing prompt.
 
-Các khả năng gồm:
+Possibilities include:
 
-- Chương trình không yêu cầu quyền cao.
-- Chương trình đã được mở từ một tiến trình có quyền cao.
-- Service hoặc agent thực hiện tác vụ bằng cơ chế riêng.
-- Chính sách prompt có hành vi khác dự kiến.
-- Chương trình từ chối thao tác hoặc sử dụng vị trí dữ liệu khác thay vì thực hiện nâng quyền.
+- The program did not request high privileges.
+- The program was opened from an already-elevated process.
+- A service or agent executed the task via its own mechanism.
+- Prompt policy behavior differs from expectation.
+- The program declined the operation or used another data location instead of elevating.
 
-Cần quan sát token, cấu hình hiệu lực, tiến trình cha và log Endpoint PAM để xác định nguyên nhân.
+Inspect tokens, effective configuration, parent processes, and Endpoint PAM logs to determine the cause.
 
-### 12.2 “Nhập mật khẩu quản trị rồi nhưng ứng dụng vẫn lỗi”
+### 12.2 "Entered admin password yet the app still errors"
 
-Nâng quyền không sửa được mọi lỗi. Nguyên nhân có thể là quyền trên tài nguyên mạng, policy ứng dụng, application control, driver, cấu hình hoặc dữ liệu theo người dùng.
+Elevation does not fix every error. Causes may include network resource permissions, app policies, application control, drivers, configs, or per-user data.
 
-Khi chạy dưới danh tính quản trị khác, ứng dụng có thể dùng profile, credential mạng và thư mục dữ liệu khác. Đừng giải quyết bằng cách tiếp tục mở rộng quyền khi chưa xác định tài nguyên bị từ chối.
+When running under another admin identity, the app may use a different profile, network credentials, and data folders. Do not troubleshoot by expanding privileges further before identifying which resource denied access.
 
-### 12.3 “Ứng dụng chỉ lỗi sau khi bỏ local admin”
+### 12.3 "App only fails after removing local admin"
 
-Xác định thao tác cụ thể gây lỗi và phân loại:
+Pinpoint the exact failing operation and classify:
 
-1. Có thể sửa ACL ở một thư mục dữ liệu giới hạn không?
-2. Có thể chuyển cấu hình khỏi vùng hệ thống không?
-3. Có phần nào chỉ cần chạy một lần lúc cài đặt không?
-4. Có thể tạo tác vụ nâng quyền có giới hạn không?
-5. Nếu vẫn cần ngoại lệ, phạm vi và thời hạn nhỏ nhất là gì?
+1. Can ACLs on a restricted data folder be fixed?
+2. Can configuration move out of system areas?
+3. Does part of it only need a one-time run at installation?
+4. Can a restricted elevation task be created?
+5. If an exception is still required, what is the smallest scope and duration?
 
-Không cấp quyền ghi rộng vào thư mục chương trình hoặc service để làm ứng dụng chạy. Nếu một thành phần được nâng quyền nạp nội dung từ vùng người dùng ghi được, thay đổi ACL có thể tạo đường chiếm quyền.
+Do not grant broad write permission to program or service folders just to make the app run. If an elevated component loads content from user-writable space, ACL edits can create privilege escalation paths.
 
-### 12.4 “Remote support không bấm được prompt”
+### 12.4 "Remote support cannot click the prompt"
 
-Kiểm tra công cụ có hỗ trợ secure desktop theo chế độ vận hành được phép hay không, operator có đúng quyền hay không và phiên hỗ trợ có đi đúng kênh không.
+Check whether the tool supports secure desktop in an approved operational mode, whether the operator has the right permissions, and whether the support session uses the right channel.
 
-Nếu cần cơ chế hỗ trợ khác, ghi nhận ngoại lệ và kiểm thử lại. Tránh để một hạn chế của công cụ trở thành nguyên nhân nới UAC cho mọi endpoint.
+If another support mechanism is needed, document the exception and retest. Avoid letting one tool limitation cause loosening UAC for every endpoint.
 
-### 12.5 “Policy đúng trong console nhưng máy chạy khác”
+### 12.5 "Policy looks right in console yet machine behaves differently"
 
-Kiểm tra đúng thiết bị, nhóm đích, lần đồng bộ gần nhất, nguồn cấu hình cạnh tranh, trạng thái reboot và phiên token hiện tại.
+Verify right device, target group, last sync time, competing config sources, reboot state, and current session tokens.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- Giá trị được quản trị viên khai báo.
-- Giá trị cục bộ đang quan sát.
-- Hành vi thực tế trong một phiên cụ thể.
+- Value declared by the administrator.
+- Local value currently observed.
+- Actual behavior inside a specific session.
 
-Ba lớp này có thể chưa đồng nhất tại thời điểm đang xử lý sự cố.
+These three layers may be out of sync during troubleshooting.
 
-## 13. Ngoại lệ và break-glass
+## 13. Exceptions and break-glass
 
-Một ngoại lệ UAC nên có hồ sơ tối thiểu:
+A UAC exception should have a minimum record:
 
-- Ứng dụng hoặc tác vụ cụ thể và lý do chưa xử lý theo baseline.
-- Owner nghiệp vụ và owner kỹ thuật.
-- Nhóm endpoint được áp dụng.
-- Thay đổi chính xác so với baseline.
-- Rủi ro thực tế và biện pháp bù.
-- Ngày hết hạn và tiêu chí đóng ngoại lệ.
-- Kết quả kiểm thử và người duyệt.
+- Specific app or task and reason baseline handling is not yet possible.
+- Business owner and technical owner.
+- Target endpoint group.
+- Exact deviation from baseline.
+- Actual risk and compensating controls.
+- Expiration date and closure criteria.
+- Test results and approver.
 
-Ví dụ, một công cụ bảo trì thiết bị cũ cần nâng quyền trên 12 máy chuyên dụng trong 30 ngày. Phương án có thể là rule giới hạn cho công cụ đó, điều kiện người vận hành và khoảng thời gian bảo trì, đi kèm giám sát. Không cần suy rộng thành quyền quản trị thường trực cho toàn bộ bộ phận.
+For example, a legacy equipment maintenance tool needs elevation on 12 specialized machines for 30 days. The plan can be a restricted rule for that tool, operator conditions, and maintenance windows, accompanied by monitoring. No need to generalize into standing admin privileges for the whole department.
 
-Break-glass cần được thiết kế trước khi agent hoặc kết nối mạng gặp sự cố. Nếu có credential local recovery, phải quản lý an toàn, xác định ai được truy xuất, theo dõi sử dụng và xử lý credential sau khi kết thúc. Endpoint offline cũng cần tạo hoặc giữ bằng chứng theo khả năng của cơ chế đã chọn, rồi đồng bộ khi khôi phục kết nối.
+Break-glass must be designed before agents or network connectivity fail. If local recovery credentials exist, manage them securely, define who may retrieve them, monitor usage, and handle credentials afterward. Offline endpoints also must generate or buffer evidence per chosen mechanism capabilities, syncing when connectivity recovers.
 
-Sau sự kiện, kiểm tra endpoint đã trở lại baseline, tiến trình đặc quyền đã kết thúc và ngoại lệ tạm đã được gỡ.
+After the event, verify the endpoint returned to baseline, privileged processes terminated, and temporary exceptions were removed.
 
-## 14. Ví dụ hoàn chỉnh: nâng quyền công cụ cấu hình VPN
+## 14. Complete example: elevating a VPN configuration tool
 
-### 14.1 Yêu cầu nghiệp vụ
+### 14.1 Business requirement
 
-Nhân viên đôi khi cần sửa cấu hình VPN theo một mẫu được công ty cung cấp. Công cụ có phần cần quyền hệ thống, nhưng người dùng không cần shell quản trị hay quyền cài phần mềm tùy ý.
+Employees occasionally need to modify VPN settings using a company-supplied template. Parts of the tool require system privileges, though users do not need an admin shell or arbitrary software installation rights.
 
-### 14.2 Thiết kế
+### 14.2 Design
 
-- Người dùng làm việc hằng ngày bằng tài khoản tiêu chuẩn.
-- UAC hoạt động theo baseline của laptop nhân viên.
-- Yêu cầu nâng quyền thông thường ngoài luồng được xử lý theo policy standard user.
-- Endpoint PAM chỉ cho phép công cụ VPN được quản lý trong đường dẫn bảo vệ.
-- Rule xác minh danh tính tệp và chỉ cho phép nhóm tham số được duyệt.
-- Mẫu cấu hình được phân phối qua kênh tin cậy; người dùng không chọn script tùy ý.
-- Log liên kết user, endpoint, rule, phiên bản công cụ và kết quả.
-- Tác vụ kết thúc sau khi áp dụng cấu hình; không để lại cửa sổ quản trị tổng quát.
+- Users work daily with standard accounts.
+- UAC operates per employee laptop baseline.
+- Out-of-band elevation requests follow standard-user policy.
+- Endpoint PAM allows only the managed VPN tool in a protected path.
+- Rule verifies file identity and permits only approved parameter sets.
+- Config templates distribute via trusted channels; users do not pick arbitrary scripts.
+- Logs correlate user, endpoint, rule, tool version, and outcome.
+- Task ends after applying config; leaves no general-purpose admin window open.
 
-Nếu agent dùng broker để thực thi, phải xác nhận cách broker tương tác với baseline UAC trên đúng nhóm máy. Không dựa vào giả định “rule đã có thì mọi cấu hình UAC đều tương thích”.
+If the agent uses a broker to execute, confirm how the broker interacts with the UAC baseline on that exact machine group. Do not rely on assuming "once a rule exists, all UAC configs are compatible."
 
-### 14.3 Kiểm chứng
+### 14.3 Validation
 
-Thử cả luồng hợp lệ và các biến thể:
+Test both valid flow and variants:
 
-1. Công cụ đúng nguồn, đúng phiên bản, tham số hợp lệ: cho phép.
-2. Công cụ cùng tên trong Downloads: từ chối.
-3. Công cụ hợp lệ nhưng tham số yêu cầu chạy chương trình khác: từ chối.
-4. Người dùng ngoài nhóm được phép: từ chối hoặc yêu cầu phê duyệt.
-5. Máy offline: tuân theo policy offline đã thiết kế, không tự cho phép mọi tác vụ.
-6. Agent lỗi: chuyển sang hỗ trợ hoặc break-glass có kiểm soát.
-7. Sau tác vụ: không còn tiến trình đặc quyền ngoài dự kiến.
+1. Tool from right source, right version, valid parameters: allowed.
+2. Same-named tool in Downloads: denied.
+3. Valid tool but parameter requests running another program: denied.
+4. User outside permitted group: denied or requires approval.
+5. Offline machine: follows designed offline policy, does not auto-allow all tasks.
+6. Agent error: routes to support or controlled break-glass.
+7. Post-task: no unexpected privileged processes remain.
 
-### 14.4 Bằng chứng hoàn thành
+### 14.4 Completion evidence
 
-Hồ sơ triển khai có baseline UAC, rule Endpoint PAM, kết quả các ca kiểm thử, log một lần thực thi mẫu và hướng dẫn hỗ trợ. Số lượng prompt không phải tiêu chí thành công chính; tiêu chí là tác vụ hợp lệ chạy được trong phạm vi quyền đã xác định.
+The deployment dossier includes the UAC baseline, Endpoint PAM rules, test case results, sample execution logs, and support instructions. Prompt count is not the primary success metric; the criterion is valid tasks running within defined privilege boundaries.
 
-## 15. Bài thực hành
+## 15. Lab exercise
 
-Trong một máy kiểm thử được phép quản trị, xây dựng phương án UAC cho hai nhóm: nhân viên tiêu chuẩn và kỹ thuật viên hỗ trợ.
+On an authorized test machine, build a UAC plan for two groups: standard employees and support technicians.
 
-### Phần A — Phân tích
+### Part A — Analysis
 
-Ghi nhận mô hình tài khoản, các tác vụ cần quyền cao, luồng credential và công cụ hỗ trợ từ xa. Chọn hành vi standard-user elevation và giải thích vì sao phù hợp với luồng Endpoint PAM.
+Document account model, tasks requiring high privileges, credential flows, and remote support tools. Choose standard-user elevation behavior and explain why it suits the Endpoint PAM flow.
 
-### Phần B — Quan sát
+### Part B — Observation
 
-Sử dụng các lệnh chỉ đọc trong bài để so sánh ngữ cảnh tiến trình thường với tiến trình được nâng quyền hợp lệ. Ghi nhận cấu hình UAC và nguồn quản trị chính sách. Không thay đổi cấu hình ngoài phạm vi được giao.
+Use the read-only commands from the lesson to compare a standard process context with a legitimately elevated process. Record UAC configuration and policy management sources. Do not modify configurations outside assigned scope.
 
-### Phần C — Thiết kế rule
+### Part C — Rule design
 
-Chọn một công cụ nghiệp vụ giả định và mô tả:
+Pick a hypothetical business tool and describe:
 
-- Tệp hoặc publisher được tin cậy.
-- Vị trí cài đặt và quyền ghi.
-- Tham số được phép.
-- Người dùng và endpoint được áp dụng.
-- Điều kiện phê duyệt hoặc thời hạn.
-- Các trường log cần có.
-- Hành vi khi offline và cách thu hồi quyền.
+- Trusted file or publisher.
+- Install location and write permissions.
+- Permitted parameters.
+- Target users and endpoints.
+- Approval conditions or expiration.
+- Required log fields.
+- Offline behavior and privilege revocation method.
 
-### Phần D — Kiểm thử và bàn giao
+### Part D — Testing and handover
 
-Chọn ít nhất sáu ca trong ma trận kiểm thử, gồm luồng hợp lệ, luồng bị từ chối, hỗ trợ từ xa và thu hồi quyền.
+Select at least six cases from the test matrix covering allowed flow, denied flow, remote support, and privilege revocation.
 
-Đầu ra là một bản baseline có lý do lựa chọn, một rule mô tả được phạm vi, kết quả kiểm thử và một mẫu bằng chứng tái dựng được tác vụ. Không dùng ảnh chụp prompt làm đầu ra duy nhất.
+The output is a baseline document with selection rationale, a rule describing scope, test outcomes, and sample evidence reconstructing the task. Do not use a screenshot of a prompt as the sole output.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-**1. Người dùng thấy consent prompt mỗi ngày có đồng nghĩa tổ chức đã quản lý đặc quyền tốt không?**
+**1. Users seeing a consent prompt daily means the organization manages privileges well, right?**
 
-Không. Cần đánh giá quyền thường trực, phạm vi chương trình được nâng, phê duyệt, vòng đời quyền và bằng chứng. Tần suất prompt không phản ánh đầy đủ những yếu tố này.
+No. Evaluate standing privileges, elevated program scope, approvals, privilege lifecycle, and evidence. Prompt frequency does not fully reflect those factors.
 
-**2. Người dùng tiêu chuẩn có thể tự đồng ý để sử dụng quyền quản trị như một thành viên Administrators không?**
+**2. Can a standard user self-consent to use admin privileges like an Administrators member?**
 
-Không. Họ không có sẵn quyền quản trị đó. Luồng có thể yêu cầu credential của danh tính quản trị, bị từ chối hoặc sử dụng cơ chế broker đã được tổ chức cho phép.
+No. They lack standing admin privileges. Flows may ask for an admin identity's credentials, deny, or use an organization-authorized broker mechanism.
 
-**3. Secure desktop có chứng minh ứng dụng được yêu cầu nâng quyền là an toàn không?**
+**3. Does secure desktop prove the application requesting elevation is safe?**
 
-Không. Nó bảo vệ một phần tương tác với prompt. Độ tin cậy của ứng dụng, nội dung được nạp và mục đích tác vụ vẫn cần kiểm soát riêng.
+No. It partially protects prompt interaction. Application trustworthiness, loaded content, and task purpose still need separate controls.
 
-**4. Xóa người dùng khỏi nhóm Administrators sau 15 phút đã bảo đảm thu hồi mọi quyền chưa?**
+**4. Does removing a user from Administrators after 15 minutes guarantee all privileges are revoked?**
 
-Chưa. Cần kiểm tra token, tiến trình và phiên đã được tạo trước đó. Cơ chế thu hồi phải được thiết kế và kiểm thử.
+Not yet. Check previously created tokens, processes, and sessions. Revocation mechanisms must be designed and tested.
 
-**5. Một ứng dụng có chữ ký hợp lệ có nên được nâng quyền với mọi tham số không?**
+**5. Should a validly signed application be elevated with any parameters?**
 
-Không. Chữ ký giúp xác minh nguồn hoặc tính toàn vẹn theo cơ chế tương ứng, nhưng không giới hạn toàn bộ chức năng và đầu vào của ứng dụng.
+No. Signatures help verify origin or integrity per corresponding mechanisms, but do not restrict all features and inputs of the app.
 
-**6. Vì sao tài khoản chạy tiến trình chưa đủ để xác định người yêu cầu?**
+**6. Why is the account running the process insufficient to identify the requester?**
 
-Vì tiến trình có thể chạy bằng tài khoản hỗ trợ hoặc danh tính broker khác với người đăng nhập. Cần tương quan user, ticket, approver và rule.
+Because the process can run under a support account or broker identity different from the logged-on person. Correlate user, ticket, approver, and rule.
 
-**7. Khi ứng dụng chỉ chạy được sau khi tắt UAC, bước tiếp theo là gì?**
+**7. When an app only works after disabling UAC, what is the next step?**
 
-Phân tích tác vụ và tài nguyên cần quyền, kiểm tra khả năng sửa ứng dụng hoặc đóng gói, rồi thiết kế nâng quyền có giới hạn. Không coi tắt UAC toàn máy là kết luận mặc định.
+Analyze the task and resources needing privileges, check possibilities for fixing or packaging the app, then design restricted elevation. Do not treat turning off UAC machine-wide as the default conclusion.
 
-## 17. Điểm cần ghi nhớ
+## 17. Key takeaways
 
-UAC policy là một phần của kiểm soát nâng quyền trên endpoint Windows. Hiệu quả của nó phụ thuộc vào mô hình tài khoản, hành vi prompt, secure desktop và cách phối hợp với công cụ quản trị endpoint.
+UAC policy is one part of elevation control on Windows endpoints. Its effectiveness depends on account models, prompt behavior, secure desktop, and coordination with endpoint management tools.
 
-Trong Endpoint PAM, ưu tiên quyền tiêu chuẩn cho công việc hằng ngày, nâng quyền theo đúng tác vụ, bảo vệ credential và kiểm chứng việc thu hồi. Một baseline có thể vận hành được phải có luồng hỗ trợ, ngoại lệ có thời hạn, kiểm thử thực tế và bằng chứng đủ để giải thích từng lần sử dụng quyền quản trị.
+In Endpoint PAM, prioritize standard privileges for daily work, task-exact elevation, credential protection, and verified revocation. An operable baseline requires support workflows, time-bound exceptions, realistic testing, and sufficient evidence to explain each use of administrative privilege.

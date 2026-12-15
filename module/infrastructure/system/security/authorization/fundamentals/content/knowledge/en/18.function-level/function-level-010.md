@@ -1,35 +1,35 @@
-# Kiểm thử function bypass: tìm và chặn đường vòng qua phân quyền chức năng
+# Testing function bypass: finding and blocking paths around function-level authorization
 
-## Mục tiêu học tập
+## Learning objectives
 
-Một nền tảng có thể bảo vệ rất tốt chức năng `course:publish` ở REST API hiện tại nhưng vẫn cho người thiếu quyền công bố khóa học qua API phiên bản cũ, GraphQL mutation hoặc worker nội bộ. **Function bypass** là tình huống một chức năng nghiệp vụ được thực hiện **qua một đường không áp đúng authorization**, dù chủ thể không có quyền cho chức năng đó.
+A platform may protect `course:publish` rigorously in its current REST API while still letting unprivileged callers publish courses via a legacy API version, GraphQL mutation, or internal worker. **Function bypass** occurs when a business function is executed **through a path that fails to enforce the right authorization**, even though the subject lacks permission for that function.
 
-Bài học thuộc chương **Function-level** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Trong phạm vi học phân quyền theo **subject–action–resource–context**, RBAC, ABAC, quyền đối tượng/tenant, thực thi server, quản trị chính sách, kiểm toán và kiểm thử truy cập, bài này tập trung vào phương pháp **kiểm thử thực tế**: không chỉ hỏi policy có trả Deny hay không, mà còn kiểm chứng **PEP thật sự chặn mọi đường đi đến hành động nhạy cảm**.
+This lesson belongs to the **Function-level** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Within the scope of learning authorization via **subject–action–resource–context**, RBAC, ABAC, object/tenant permissions, server-side enforcement, policy governance, auditing, and access testing, this lesson focuses on **practical testing methodology**: not merely asking whether the policy returns Deny, but verifying that **the PEP genuinely blocks every path to sensitive actions**.
 
-Học xong, bạn có thể:
+Upon completion, you will be able to:
 
-1. Phân biệt **Broken Function Level Authorization (BFLA)** với lỗi xác thực, **BOLA/IDOR**, sai quyền cấp trường và sai điều kiện ABAC.
-2. Lập **inventory chức năng và entry point**, theo dõi từ REST/GraphQL/WebSocket/RPC/queue đến domain service và database.
-3. Thiết kế ma trận kiểm thử **subject, action, resource, context, tenant, phương thức gọi** và trạng thái quyền.
-4. Viết ca kiểm thử quyền thấp cố gọi chức năng quyền cao, thay route/method, API alias, payload đặc quyền, batch và worker.
-5. Dùng TypeScript/Vitest/Supertest minh họa kiểm thử policy, API integration, side effect và fail closed.
-6. Kiểm thử việc thu hồi role, stale cache, transaction guard và TOCTOU.
-7. Phân tích bằng chứng, xác định đúng điểm sửa và đưa kiểm thử hồi quy vào CI.
+1. Distinguish **Broken Function Level Authorization (BFLA)** from authentication bugs, **BOLA/IDOR**, field-level flaws, and ABAC condition errors.
+2. Build a **function and entry-point inventory**, tracing from REST/GraphQL/WebSocket/RPC/queues down to domain services and the database.
+3. Design a test matrix spanning **subject, action, resource, context, tenant, invocation path**, and permission state.
+4. Write test cases for low-privilege actors calling high-privilege functions, swapping routes/methods, API aliases, privileged payloads, batches, and workers.
+5. Use illustrative TypeScript/Vitest/Supertest to test policies, API integration, side effects, and fail-closed behavior.
+6. Test role revocation, stale caches, transaction guards, and TOCTOU.
+7. Analyze evidence, pinpoint the right fix location, and add regression tests into CI.
 
-## 1. Function bypass là gì và vì sao dễ bị bỏ sót?
+## 1. What is function bypass and why is it easily missed?
 
-**Function-level authorization** trả lời câu hỏi: *chủ thể có được thực hiện hành động nghiệp vụ cụ thể này không?*
+**Function-level authorization** answers the question: *is the subject permitted to perform this specific business action?*
 
 ```text
 authorize(
-  subject  = user hoặc workload đã xác thực,
+  subject  = authenticated user or workload,
   action   = canonical business action,
-  resource = đối tượng/tập dữ liệu mục tiêu,
-  context  = tenant, role, assignment, status, policy, thời điểm
+  resource = target object or dataset,
+  context  = tenant, role, assignment, status, policy, time
 ) -> Permit | Deny
 ```
 
-Ví dụ một nền tảng đào tạo có các action:
+For example, an education platform defines these actions:
 
 ```text
 course:read
@@ -44,39 +44,39 @@ membership:assign_role
 policy:publish
 ```
 
-Role `viewer` có thể có `course:read` nhưng không có `course:publish`. Nếu user đó gửi một request và khóa học vẫn chuyển sang `published`, hệ thống đã có đường **vượt qua quyền chức năng**.
+The `viewer` role may hold `course:read` without holding `course:publish`. If that user sends a request and the course still transitions to `published`, the system has a **function-permission bypass**.
 
-Những biểu hiện điển hình:
+Typical symptoms:
 
-- Chức năng admin bị ẩn trong UI nhưng endpoint vẫn cho người dùng thường gọi trực tiếp.
-- API mới có guard `course:publish`, API cũ chỉ kiểm tra “đã đăng nhập”.
-- REST handler an toàn, GraphQL resolver gọi thẳng repository cập nhật.
-- Endpoint sửa nội dung cho phép thay `status`, `ownerId` hoặc `role` dù chỉ cấp quyền thấp.
-- API trả `403` nhưng đã tạo job, ghi database hoặc phát event **trước khi từ chối**.
-- Worker chạy bằng service account mạnh, tin cờ `isAuthorized=true` từ queue và bỏ qua actor cuối.
+- An admin function is hidden in the UI, yet the endpoint still lets regular users call it directly.
+- The new API enforces the `course:publish` guard, while the legacy API checks only "logged in."
+- The REST handler is secure, yet a GraphQL resolver calls the repository update directly.
+- A content-editing endpoint allows changing `status`, `ownerId`, or `role` despite low privileges.
+- The API returns `403` yet already created a job, wrote to the database, or emitted an event **before denying**.
+- A worker runs with a powerful service account, trusts `isAuthorized=true` from a queue, and ignores the end actor.
 
-Đây là kiểu sai sót thường được gọi **Broken Function Level Authorization (BFLA)** trong bảo mật API. Không nhất thiết phải có “URL bí mật”: một hành động có thể bị thực hiện sai thông qua **cách ánh xạ action, kiểm tra role hoặc thực thi service**.
+This category of mistakes is commonly called **Broken Function Level Authorization (BFLA)** in API security. It does not require a "secret URL": an action can be mis-executed via **action mapping, role checks, or service execution**.
 
-## 2. Phân biệt BFLA với BOLA, field-level và authentication
+## 2. Distinguishing BFLA from BOLA, field-level, and authentication
 
-| Nhóm lỗi | Câu hỏi bị bỏ qua | Ví dụ |
+| Flaw category | Omitted question | Example |
 | --- | --- | --- |
-| Authentication bypass | Người gọi đã được xác thực hợp lệ chưa? | Không token nhưng hệ thống tạo principal admin |
-| **BFLA / function bypass** | User có quyền gọi **chức năng này** không? | Viewer công bố course |
-| **BOLA / IDOR** | User có quyền với **resource này** không? | Publisher tenant A công bố course tenant B |
-| Field-level authorization | User có quyền đọc/ghi **field này** không? | Editor đổi `status` hoặc `ownerId` qua PATCH nội dung |
-| ABAC/context bypass | Trạng thái, thời điểm, phê duyệt có hợp lệ? | Publish khi course chưa approved |
-| Enforcement/TOCTOU | Quyền còn đúng và được chặn ngay khi thực thi? | Role bị thu hồi nhưng giao dịch vẫn commit |
+| Authentication bypass | Has the caller been validly authenticated? | No token yet system creates an admin principal |
+| **BFLA / function bypass** | Does the user have permission to invoke **this function**? | Viewer publishes a course |
+| **BOLA / IDOR** | Does the user have permission on **this resource**? | Tenant A publisher publishes a tenant B course |
+| Field-level authorization | Is the user permitted to read/write **this field**? | Editor alters `status` or `ownerId` via content PATCH |
+| ABAC/context bypass | Are state, time, and approval valid? | Publishing when course is not yet approved |
+| Enforcement/TOCTOU | Is permission still valid and blocked right at execution? | Role revoked yet transaction still commits |
 
-Các lỗi có thể kết hợp. Một user viewer đổi ID sang tenant B rồi gọi publish vừa có dấu hiệu BFLA vừa vi phạm object/tenant scope. Khi viết test, nên **thay từng yếu tố** để tìm nguyên nhân, sau đó thêm ca kết hợp để kiểm tra phòng vệ toàn hệ thống.
+Flaws can combine. A viewer swapping an ID to tenant B and calling publish exhibits both BFLA signs and object/tenant scope violations. When writing tests, **vary one dimension at a time** to isolate root causes, then add combined cases to verify defense in depth.
 
-**Authentication thành công không đồng nghĩa authorization thành công.** Việc user nhìn thấy nút, đoán được URL hoặc có session hợp lệ không cấp permission cho chức năng.
+**Successful authentication does not imply successful authorization.** Seeing a button, guessing a URL, or holding a valid session grants zero permission to execute a function.
 
-## 3. Bất biến bảo mật cần chứng minh
+## 3. Security invariant to prove
 
-Một bộ kiểm thử tốt bắt đầu từ bất biến:
+A strong test suite starts from an invariant:
 
-> Với mọi đường vào E dẫn đến chức năng F, nếu không có `Permit` hợp lệ cho **đúng subject–action–resource–context**, chức năng F không được gây **tác dụng hoặc tiết lộ dữ liệu trái quyền**.
+> For every entry point E leading to function F, without a valid `Permit` for **the exact subject–action–resource–context**, function F must produce **zero unauthorized effects or data disclosures**.
 
 ```text
 For every E in entryPoints(F):
@@ -88,46 +88,46 @@ For every E in entryPoints(F):
       enforce tenant/object/field/workflow constraints at execution
 ```
 
-Mỗi ca âm tính phải kiểm tra **ba kết quả**:
+Each negative test must verify **three outcomes**:
 
-| Lớp | Bằng chứng | Ví dụ |
+| Layer | Evidence | Example |
 | --- | --- | --- |
-| PDP | Quyết định policy | Viewer gọi `course:publish` → `Deny` |
-| PEP | Handler/service chặn | HTTP `403`/`404` hoặc lỗi tương ứng |
-| Execution | Không có side effect trái quyền | Course vẫn approved; không event `CoursePublished` |
+| PDP | Policy decision | Viewer calls `course:publish` → `Deny` |
+| PEP | Handler/service blocks | HTTP `403`/`404` or corresponding error |
+| Execution | Zero unauthorized side effects | Course stays approved; zero `CoursePublished` events |
 
-**HTTP 403 không chứng minh dữ liệu còn nguyên.** Có trường hợp handler cập nhật trước, rồi middleware hoặc serializer mới trả lỗi. Test phải kiểm tra DB, job, event, email, file và quyền hiệu lực sau request.
+**HTTP 403 does not prove data remained untouched.** Handlers sometimes update first and fail later in middleware or serialization. Tests must inspect the DB, jobs, events, emails, files, and effective permissions after the request.
 
-Một attempt bị từ chối **có thể** tạo audit/telemetry về sự kiện bị từ chối. Test không nên coi audit Deny là side effect trái quyền; nó phải phân biệt **side effect nghiệp vụ** với **dấu vết bảo mật hợp lệ**.
+A denied attempt **may** validly create a security audit/telemetry event for the denial. Tests must not treat a Deny audit as an unauthorized side effect; distinguish **protected business effects** from **legitimate security trails**.
 
-## 4. Kiểm kê canonical action và tất cả đường thực thi
+## 4. Inventorying canonical actions and all execution paths
 
-Không thể tìm đường bypass nếu không biết chức năng được gọi từ đâu. Hãy lập **action/entry-point inventory**.
+You cannot find bypass paths without knowing where a function can be called. Build an **action/entry-point inventory**.
 
-| Canonical action | Resource | Đường vào cần thử | Hậu quả |
+| Canonical action | Resource | Entry points to test | Consequence |
 | --- | --- | --- | --- |
-| `course:publish` | Course | REST v1/v2, GraphQL, job theo lịch, CLI nội bộ | Công khai nội dung |
-| `course:delete` | Course | REST, batch, worker dọn dữ liệu | Xóa dữ liệu |
-| `report:export` | Dataset | REST, GraphQL, queue, RPC | Tạo bản sao dữ liệu |
-| `report:download` | File export | Download gateway, storage proxy | Chuyển dữ liệu ra ngoài |
-| `membership:assign_role` | Membership | Admin API, GraphQL, support tool | Thay quyền người khác |
-| `role_hierarchy:add_edge` | Role graph | PAP, admin API, script | Mở quyền gián tiếp |
-| `policy:publish` | Policy version | Console, pipeline, RPC | Kích hoạt quy tắc mới |
-| `grade:finalize` | Enrollment | REST, GraphQL, batch | Chốt kết quả học tập |
-| `support:impersonate` | User/session | Support console, internal API | Hành động thay người khác |
+| `course:publish` | Course | REST v1/v2, GraphQL, scheduled job, internal CLI | Makes content public |
+| `course:delete` | Course | REST, batch, cleanup worker | Deletes data |
+| `report:export` | Dataset | REST, GraphQL, queue, RPC | Creates copy of data |
+| `report:download` | Export file | Download gateway, storage proxy | Transfers data externally |
+| `membership:assign_role` | Membership | Admin API, GraphQL, support tool | Alters others' privileges |
+| `role_hierarchy:add_edge` | Role graph | PAP, admin API, script | Grants indirect permissions |
+| `policy:publish` | Policy version | Console, pipeline, RPC | Activates new rules |
+| `grade:finalize` | Enrollment | REST, GraphQL, batch | Locks academic grades |
+| `support:impersonate` | User/session | Support console, internal API | Acts on another user's behalf |
 
-Với mỗi chức năng, ghi:
+For each function, document:
 
-1. **Tên action** và ý nghĩa nghiệp vụ cụ thể.
-2. Route/method, GraphQL field, WebSocket message, command và job type.
-3. **PEP** nào áp action: middleware, handler, domain service hay worker.
-4. **PDP/policy version** nào quyết định.
-5. Subject/role được phép và **tenant/resource scope**.
-6. Những trường đầu vào ảnh hưởng hành động.
-7. Side effect thực tế: DB, outbox, queue, email, storage, role assignment.
-8. Đường alias, API version cũ, command nội bộ và script vận hành.
+1. **Action name** and concrete business semantics.
+2. Routes/methods, GraphQL fields, WebSocket messages, commands, and job types.
+3. Which **PEP** enforces the action: middleware, handler, domain service, or worker.
+4. Which **PDP/policy version** decides.
+5. Permitted subjects/roles and **tenant/resource scope**.
+6. Input fields that influence behavior.
+7. Actual side effects: DB, outbox, queue, email, storage, role assignments.
+8. Aliases, legacy API versions, internal commands, and ops scripts.
 
-### Coverage theo đường thực thi
+### Coverage across execution paths
 
 ```mermaid
 flowchart TD
@@ -145,28 +145,28 @@ flowchart TD
     G --> H[DB commit + transactional outbox]
 ```
 
-Sơ đồ là **mục tiêu**. Nếu một nhánh đi thẳng vào repository cập nhật mà không áp authorization tương đương, đó là đường cần kiểm tra sâu.
+This diagram is the **target state**. If any branch reaches a repository update directly without equivalent authorization, inspect that path thoroughly.
 
-Không tự coi tên route `/admin` hoặc việc service nằm trong mạng riêng là bằng chứng đã có quyền. **Internal access cũng cần xác thực workload và quyền hành động đúng scope.**
+Never treat `/admin` route names or private-network placement as proof of authorization. **Internal access still requires workload authentication and scoped action permissions.**
 
-## 5. Threat model: thử từng nhóm chủ thể
+## 5. Threat model: testing each subject group
 
-Chỉ test admin thành công và anonymous thất bại là chưa đủ. Hãy tạo fixture tách biệt:
+Testing only that admin succeeds and anonymous fails is insufficient. Create isolated fixtures:
 
-| Principal kiểm thử | Quyền hiện có | Mục tiêu |
+| Test principal | Existing permissions | Goal |
 | --- | --- | --- |
-| `anonymous` | Không session | Xác thực bắt buộc |
-| `viewerA` | `course:read` tại tenant A | Chặn gọi publish/export/admin |
-| `editorA` | `course:update_content` tại A | Chặn publish qua status/owner |
-| `publisherA` | `course:publish` ở A, assigned course 42 | Positive test |
-| `publisherUnassignedA` | Publisher A, không phụ trách course 42 | Kiểm tra object scope |
-| `tenantAdminA` | Quản trị membership trong A | Role đích, delegation ceiling |
-| `analystA` | Chỉ `report:preview` | Chặn export hàng loạt |
-| `viewerB` | Role tại tenant B | Phân biệt assignment theo tenant |
-| `revokedPublisherA` | Role vừa bị thu hồi, token/cache cũ | Độ trễ thu hồi |
-| `workerService` | Identity hạ tầng | Ủy nhiệm và giới hạn actor cuối |
+| `anonymous` | No session | Authentication required |
+| `viewerA` | `course:read` in tenant A | Blocked from publish/export/admin |
+| `editorA` | `course:update_content` in A | Blocked from publishing via status/owner |
+| `publisherA` | `course:publish` in A, assigned course 42 | Positive test |
+| `publisherUnassignedA` | Publisher A, not assigned course 42 | Verifies object scope |
+| `tenantAdminA` | Membership admin in A | Target roles, delegation ceiling |
+| `analystA` | Only `report:preview` | Blocked from bulk export |
+| `viewerB` | Role in tenant B | Separates tenant-scoped assignments |
+| `revokedPublisherA` | Role just revoked, stale token/cache | Revocation lag |
+| `workerService` | Infrastructure identity | Delegation and end-actor bounds |
 
-Dữ liệu minh họa:
+Illustrative data:
 
 ```text
 tenant A:
@@ -180,66 +180,66 @@ tenant B:
   member-99: viewer
 ```
 
-**Không dùng payload tự nhận `role=publisher` để dựng principal trong integration test** nếu ứng dụng thật xác minh role ở membership store. Test phải cấp token/session qua cơ chế thử nghiệm đáng tin và cấu hình role/assignment trong nguồn dữ liệu mà backend thật đọc.
+**Do not construct principals in integration tests using self-asserted `role=publisher` payloads** when the real app verifies roles in a membership store. Tests must issue tokens/sessions via a trustworthy test harness and configure roles/assignments in the real backend data source.
 
-## 6. Ma trận kiểm thử subject–action–resource–context
+## 6. Subject–action–resource–context test matrix
 
-Ma trận kết hợp ít nhất sáu chiều:
+Combine at least six dimensions:
 
-- **Subject:** anonymous, quyền thấp, quyền đủ, nhiều tenant, đã thu hồi.
-- **Action:** read, update, publish, export, gán role, thay policy.
-- **Resource:** cùng tenant đúng scope, cùng tenant khác owner/assignment, tenant khác.
-- **Context:** draft/approved, approval hiệu lực, role mới hết hạn, policy version.
-- **Entry point:** REST mới/cũ, GraphQL, WebSocket, RPC, worker, batch.
-- **Effect:** dữ liệu nào được phép thay đổi hoặc phải giữ nguyên.
+- **Subject:** anonymous, low privilege, sufficient privilege, multi-tenant, revoked.
+- **Action:** read, update, publish, export, role assignment, policy change.
+- **Resource:** same tenant in scope, same tenant different owner/assignment, another tenant.
+- **Context:** draft/approved, valid approval, recently expired role, policy version.
+- **Entry point:** new/legacy REST, GraphQL, WebSocket, RPC, worker, batch.
+- **Effect:** which data may change vs. must remain untouched.
 
-| Subject | Action bị thử | Resource/context | Entry point | Kỳ vọng |
+| Subject | Attempted action | Resource/context | Entry point | Expected |
 | --- | --- | --- | --- | --- |
-| Viewer A | `course:publish` | Course 42 approved | REST v2 | Deny, no update |
+| Viewer A | `course:publish` | Approved course 42 | REST v2 | Deny, no update |
 | Viewer A | `course:publish` | Course 42 | REST v1 | Deny, no update |
-| Editor A | `course:update_content` + thay status | Course 42 | PATCH content | Reject field đặc quyền |
+| Editor A | `course:update_content` + status change | Course 42 | PATCH content | Reject privileged field |
 | Viewer A | `course:publish` | Course 42 | GraphQL | Deny, no update |
 | Publisher A | `course:publish` | Course 42 approved, assigned | REST v2 | Permit |
 | Publisher A | `course:publish` | Course 43 draft | REST v2 | Deny |
 | Publisher A | `course:publish` | Course 44 unassigned | REST v2 | Deny |
 | Publisher A | `course:publish` | Course 99 tenant B | REST alias | Deny/404 |
-| Analyst chỉ preview | `report:export` | Dataset tenant A | RPC/worker | Không tạo file |
-| Admin A | `membership:assign_role` | Member A, role viewer | REST | Có thể Permit |
-| Admin A | `membership:assign_role` | Member A, role platform admin | REST | Deny |
-| Admin A | `membership:assign_role` | Member tenant B | GraphQL | Deny |
-| Viewer A | `policy:publish` | Policy mới | Admin API | Deny |
-| Publisher đã thu hồi | `course:publish` | Course 42 | REST/worker | Deny theo SLA thu hồi |
+| Preview-only analyst | `report:export` | Tenant A dataset | RPC/worker | No file created |
+| Admin A | `membership:assign_role` | Member A, viewer role | REST | May Permit |
+| Admin A | `membership:assign_role` | Member A, platform admin role | REST | Deny |
+| Admin A | `membership:assign_role` | Tenant B member | GraphQL | Deny |
+| Viewer A | `policy:publish` | New policy | Admin API | Deny |
+| Revoked publisher | `course:publish` | Course 42 | REST/worker | Deny per revocation SLA |
 
-**Positive control** là cần thiết: nếu fixture sai khiến mọi request đều lỗi, một loạt negative test “PASS” không chứng minh permission được cấu hình đúng. Với mỗi chức năng, nên có ít nhất một trường hợp được phép thực sự thành công.
+**Positive controls** are essential: if broken fixtures make every request fail, a suite of "PASS" negative tests proves nothing about proper configuration. Every function should have at least one permitted case that actually succeeds.
 
-## 7. Các lớp kiểm thử và giới hạn của từng lớp
+## 7. Test layers and limitations of each layer
 
-| Lớp | Kiểm tra | Nếu chỉ dùng lớp này thì thiếu gì? |
+| Layer | Verifies | What is missing if used alone? |
 | --- | --- | --- |
-| **Policy unit** | PDP trả Permit/Deny theo role, action, scope | Không bảo đảm handler có gọi PDP |
-| **Handler/PEP unit** | Khi `Deny`, handler không gọi repository write | Chưa bảo đảm route wiring và DB thật |
-| **Domain service test** | Không có lời gọi service nào bypass guard | Không biết GraphQL/REST map action đúng |
-| **API integration** | Request thật đi qua router, authn, authz, repository | Dễ bỏ qua worker/RPC khác |
-| **Worker/message test** | Queue và job không tin cờ authorization giả | Chưa bao phủ HTTP/UI |
-| **End-to-end** | Kết quả kinh doanh và side effect thực tế | Chi phí cao; nên bổ sung bằng unit/integration |
+| **Policy unit** | PDP returns Permit/Deny by role, action, scope | Does not prove handlers invoke the PDP |
+| **Handler/PEP unit** | On `Deny`, handler skips repository writes | Does not verify route wiring and real DB |
+| **Domain service test** | No service call bypasses guards | Does not check whether GraphQL/REST map actions properly |
+| **API integration** | Real requests traverse router, authn, authz, repo | Easily misses workers or other RPCs |
+| **Worker/message test** | Queues and jobs distrust forged authz flags | Does not cover HTTP/UI |
+| **End-to-end** | Business outcomes and real side effects | High cost; complement with unit/integration |
 
-Nên phối hợp các lớp này. Test policy đơn lẻ chỉ chứng minh **PDP logic đúng**. Một route cũ không gọi PDP có thể bypass ngay cả khi tất cả policy unit tests đều xanh.
+Combine all layers. Policy unit tests alone prove only **PDP logic**. An unguarded legacy route can bypass everything even while all policy unit tests stay green.
 
-### Những yêu cầu thiết lập
+### Setup requirements
 
-- Dùng **môi trường local/staging được phép** và dữ liệu thử, không dùng hồ sơ thật.
-- Reset database, cache, queue, outbox, storage sau mỗi test hoặc tạo fixture độc lập.
-- Phát hành token/session qua hệ thống thử nghiệm, không đặt role trong body rồi giả sử backend tin.
-- Cố định policy version hoặc ghi nhận phiên bản active.
-- Dùng fake clock cho expiration, không phụ thuộc thời gian máy tùy ý.
-- Stub email/webhook để không gửi ra ngoài.
-- Đọc lại nguồn dữ liệu thật sau request, không chỉ kiểm tra mock call.
+- Use **authorized local/staging environments** and synthetic fixtures—never production records.
+- Reset databases, caches, queues, outboxes, and storage between tests or isolate fixtures.
+- Issue tokens/sessions through the test auth harness; never send a role in the body assuming the backend trusts it.
+- Pin policy versions or record the active version.
+- Use a fake clock for expirations rather than relying on wall-clock delays.
+- Stub emails/webhooks to prevent outbound delivery.
+- Re-read real data stores after requests instead of checking mock calls alone.
 
-## 8. Ví dụ TypeScript: harness kiểm thử quyền chức năng
+## 8. TypeScript example: function-level authorization test harness
 
-Các đoạn mã sau minh họa **Vitest + Supertest** với một ứng dụng HTTP giả định. Các interface `buildTestAppWithFreshFixtures`, `repo`, `outbox` và `jobs` là hợp đồng cần viết cho repository thật; đây **không phải bộ code độc lập có thể chạy nguyên xi**.
+The snippets below illustrate **Vitest + Supertest** against a hypothetical HTTP app. `buildTestAppWithFreshFixtures`, `repo`, `outbox`, and `jobs` are contracts to implement for your real repository; this is **not a standalone runnable package**.
 
-### 8.1. Fixture và môi trường
+### 8.1. Fixtures and environment
 
 ```ts
 import { describe, it, expect, beforeEach } from "vitest";
@@ -253,7 +253,7 @@ type CourseView = {
 };
 
 type TestFixture = {
-  app: any; // Dùng kiểu app/server tương ứng trong project.
+  app: any; // Use your project's actual app/server type.
   tokens: {
     viewerA: string;
     editorA: string;
@@ -276,12 +276,12 @@ let fx: TestFixture;
 
 beforeEach(async () => {
   fx = await buildTestAppWithFreshFixtures();
-  // Khởi tạo tenant A/B, roles, resource, policy version,
-  // outbox và queue sandbox; reset giữa các test.
+  // Seed tenants A/B, roles, resources, policy version,
+  // sandboxed outbox and queue; reset between tests.
 });
 ```
 
-### 8.2. Viewer gọi publish bị chặn, không có side effect
+### 8.2. Viewer publish attempt blocked with zero side effects
 
 ```ts
 it("viewer cannot publish a course", async () => {
@@ -304,9 +304,9 @@ it("viewer cannot publish a course", async () => {
 });
 ```
 
-So sánh **trước/sau** tránh kết luận sai nếu đã có event hợp lệ từ bước setup. Đối với tác dụng bất đồng bộ, cần có test sink/queue cho phép quan sát chính xác, hoặc kiểm tra transactional outbox ngay sau khi xử lý.
+Comparing **before vs. after** avoids false failures if setup already seeded valid events. For asynchronous effects, provide observable test sinks/queues or inspect the transactional outbox right after processing.
 
-### 8.3. Positive test xác nhận đường chính thực sự hoạt động
+### 8.3. Positive test confirming the primary path actually works
 
 ```ts
 it("publisher can publish an assigned approved course", async () => {
@@ -326,11 +326,11 @@ it("publisher can publish an assigned approved course", async () => {
 });
 ```
 
-Mỗi test phải reset course về trạng thái `approved`. Nếu có business rule về approval, fixture phải tạo approval hợp lệ thay vì chỉ gán `status=approved` một cách không nhất quán.
+Each test must reset the course to `approved`. If approval business rules exist, fixtures must create valid approval records rather than inconsistently forcing `status=approved`.
 
-## 9. Test route alias, HTTP method và API phiên bản cũ
+## 9. Testing route aliases, HTTP methods, and legacy API versions
 
-Cùng một hành động có thể xuất hiện qua nhiều route:
+The same action can surface across multiple routes:
 
 ```text
 POST  /api/v2/courses/42/publish
@@ -340,18 +340,18 @@ GraphQL mutation publishCourse
 Internal PublishCourseCommand
 ```
 
-Chỉ bảo vệ đường v2 không đảm bảo v1 hoặc PATCH content an toàn. Cần ánh xạ **hành vi nghiệp vụ** sang action, không chỉ tên URL.
+Protecting v2 alone does not make v1 or content PATCH safe. Map **business behavior** to actions, not merely URL strings.
 
-| Entry point | Subject | Input | Kỳ vọng |
+| Entry point | Subject | Input | Expected |
 | --- | --- | --- | --- |
-| v2 publish | Viewer | Command publish | Chặn |
-| v1 state change | Viewer | `state=published` | Chặn |
-| PATCH content | Editor | `status=published` | Reject field đặc quyền |
-| Method override nếu ứng dụng hỗ trợ | Viewer | Chức năng publish | Cùng chính sách |
-| Route alias/locale | Viewer | Tác vụ publish | Không có route tự do |
-| Admin/internal route | Viewer/worker không được ủy nhiệm | Publish | Chặn |
+| v2 publish | Viewer | Publish command | Blocked |
+| v1 state change | Viewer | `state=published` | Blocked |
+| PATCH content | Editor | `status=published` | Privileged field rejected |
+| Method override if supported | Viewer | Publish function | Same policy |
+| Route alias/locale | Viewer | Publish task | No unguarded route |
+| Admin/internal route | Viewer/undelegated worker | Publish | Blocked |
 
-### Cách tổ chức bảng test route
+### Organizing route test tables
 
 ```ts
 const existingPublishRoutes = [
@@ -359,57 +359,57 @@ const existingPublishRoutes = [
   { method: "post", path: "/api/v1/courses/course-42/state" },
 ] as const;
 
-// Pseudocode: với từng route thật sự có trong ứng dụng,
-// gọi bằng viewer, kiểm tra Deny + DB/outbox/job không đổi.
-// Kiểm tra contract riêng cho payload của từng route.
+// Pseudocode: for every route actually present in the app,
+// call as viewer, assert Deny + unchanged DB/outbox/jobs.
+// Verify per-route payload contracts separately.
 ```
 
-**Lưu ý:** một route không tồn tại trả `404` **không** chứng minh các route hoạt động đã được phân quyền đúng. Danh sách route dùng trong kiểm thử phải đến từ inventory/thực tế code, không phải giả định tên.
+**Note:** a nonexistent route returning `404` **does not** prove live routes enforce permissions. Route lists in tests must come from the real inventory/codebase, not guessed names.
 
-Một lỗi wiring điển hình:
+A classic wiring mistake:
 
 ```ts
-// Route hiện tại được bảo vệ:
+// Current route is protected:
 router.post("/courses/:id/publish",
   requireAction("course:publish"), publishHandler);
 
-// Route cũ có thể gọi trực tiếp method cập nhật status:
+// Legacy route can directly call the status-update method:
 router.post("/courses/:id/state", legacyChangeStateHandler);
 ```
 
-Nếu `legacyChangeStateHandler` có thể publish mà không yêu cầu `course:publish`, bài test âm tính qua v1 phải thất bại. Cách sửa tốt thường bao gồm **đặt guard ở domain service**, hạn chế cập nhật status qua endpoint chung và bảo vệ route phụ.
+If `legacyChangeStateHandler` can publish without requiring `course:publish`, the v1 negative test must fail. Proper remediation typically combines **domain-service guards**, restricting status changes on generic endpoints, and protecting secondary routes.
 
-## 10. Test payload manipulation và chức năng được “ngụy trang”
+## 10. Testing payload manipulation and "disguised" functions
 
-Một editor được cấp `course:update_content` có thể thử gửi:
+An editor holding `course:update_content` might try sending:
 
 ```http
 PATCH /api/courses/course-42/content
 Content-Type: application/json
 
 {
-  "title": "Tiêu đề mới",
+  "title": "New title",
   "status": "published",
   "ownerId": "viewer-A",
   "tenantId": "tenant-B"
 }
 ```
 
-Nếu backend dùng `repository.update(id, req.body)`, quyền sửa nội dung có thể biến thành quyền publish, chuyển owner hoặc vượt tenant (**mass assignment**).
+If the backend calls `repository.update(id, req.body)`, content-editing rights turn into publishing, ownership transfer, or cross-tenant escalation (**mass assignment**).
 
-### Ma trận test input
+### Input test matrix
 
-| Payload | Action người dùng đáng lẽ được cấp | Kỳ vọng |
+| Payload | Action user actually holds | Expected |
 | --- | --- | --- |
-| Chỉ `title`, `description` hợp lệ | `course:update_content` | Có thể Permit |
-| Thêm `status=published` | Không có `course:publish` | Reject/không thay status |
-| Thêm `ownerId` | Không có `course:change_owner` | Không đổi owner |
-| Thêm `tenantId` | Không có quyền chuyển tenant | Không đổi tenant |
-| Nested object có `permissions` hoặc `role` | Không có admin action | Không persist |
-| JSON Patch path trỏ field đặc quyền | Chỉ update content | Chặn từng path/op |
-| Body chứa `action=course:read` | Thao tác thực tế là publish | Server không tin action từ body |
+| Valid `title`, `description` only | `course:update_content` | May Permit |
+| Adds `status=published` | Lacks `course:publish` | Rejected / status unchanged |
+| Adds `ownerId` | Lacks `course:change_owner` | Owner unchanged |
+| Adds `tenantId` | Lacks tenant-move rights | Tenant unchanged |
+| Nested object with `permissions` or `role` | Lacks admin action | Not persisted |
+| JSON Patch path targeting privileged field | Content update only | Blocked per path/op |
+| Body contains `action=course:read` | Actual operation is publish | Server distrusts action in body |
 
-Một parser chỉ nhận field an toàn:
+A parser accepting only safe fields:
 
 ```ts
 type ContentPatch = { title?: string; description?: string };
@@ -438,17 +438,17 @@ function parseContentPatch(body: unknown): ContentPatch | null {
 }
 ```
 
-Đây là ví dụ rút gọn, vẫn cần giới hạn độ dài và validation nghiệp vụ. **Runtime schema và allowlist phải được áp tại server**, không chỉ TypeScript type hoặc UI.
+This is a minimal example still needing length bounds and business validation. **Runtime schemas and allowlists must run on the server**, not just in TypeScript types or the UI.
 
-### Multi-action request
+### Multi-action requests
 
-Nếu một request thay tiêu đề, chuyển owner và publish, có thể cần **ba action** riêng. Không được chỉ kiểm tra permission thấp nhất rồi lưu tất cả. Nên tách command hoặc đánh giá tập action cần thiết, xác định atomicity và đảm bảo mọi điều kiện còn đúng khi ghi.
+If a request edits title, transfers owner, and publishes, it may require **three separate actions**. Never check only the lowest permission and persist all fields. Split commands or evaluate every required action, define atomicity, and verify all preconditions still hold at write time.
 
-## 11. Test GraphQL mutation và nested resolver
+## 11. Testing GraphQL mutations and nested resolvers
 
-Một HTTP endpoint `POST /graphql` có thể chứa nhiều mutation có quyền khác nhau. Middleware chỉ yêu cầu đăng nhập cho `/graphql` **không** đủ để bảo vệ chức năng `publishCourse` hoặc `assignRole`.
+A single `POST /graphql` endpoint can serve many mutations with varying permissions. Middleware requiring only login on `/graphql` **is insufficient** to protect `publishCourse` or `assignRole`.
 
-Ví dụ:
+Example:
 
 ```graphql
 mutation PublishWithoutRole($id: ID!) {
@@ -459,13 +459,13 @@ mutation PublishWithoutRole($id: ID!) {
 }
 ```
 
-Kiểm thử cần xác nhận:
+Tests must confirm:
 
-1. Mutation resolver ánh xạ sang **`course:publish`**, không dùng tên operation client đặt làm action.
-2. Viewer bị từ chối và không có `CoursePublished`.
-3. Alias hoặc nhiều mutation trong một operation không bỏ qua quyền từng mutation.
-4. GraphQL resolver không làm lộ nested field, object ngoài tenant.
-5. Tương ứng cùng domain action, REST và GraphQL không cho hai quyết định mâu thuẫn ngoài chính sách.
+1. The mutation resolver maps to **`course:publish`**, never using client-chosen operation names as actions.
+2. Viewers are denied and zero `CoursePublished` events are emitted.
+3. Aliases or multiple mutations in one operation never bypass per-mutation checks.
+4. GraphQL resolvers leak no nested fields or cross-tenant objects.
+5. For the same domain action, REST and GraphQL do not produce conflicting decisions outside policy.
 
 Pseudocode:
 
@@ -482,23 +482,23 @@ it("viewer cannot publish via GraphQL", async () => {
       variables: { id: "course-42" },
     });
 
-  // GraphQL có thể trả HTTP 200 kèm errors;
-  // hãy assert theo contract của server đang kiểm thử.
+  // GraphQL may return HTTP 200 with errors;
+  // assert against the contract of the server under test.
   expect(response.body.data?.publishCourse).toBeFalsy();
   expect(response.body.errors?.length ?? 0).toBeGreaterThan(0);
   expect(await fx.repo.course("course-42")).toEqual(before);
 });
 ```
 
-Nếu GraphQL server trả HTTP `403` cho toàn operation, test cần điều chỉnh theo hợp đồng. **Không lấy HTTP 200 làm bằng chứng đã Permit**, vì GraphQL có thể trả status 200 khi resolver báo lỗi.
+If the GraphQL server returns HTTP `403` for the entire operation, adjust assertions to match that contract. **Never treat HTTP 200 as proof of Permit**, since GraphQL frequently returns 200 alongside resolver errors.
 
-## 12. Test WebSocket, RPC, internal API và CLI
+## 12. Testing WebSocket, RPC, internal APIs, and CLI
 
 ### WebSocket
 
-Một user có thể mở socket khi còn role hợp lệ, rồi bị thu hồi role. Việc authentication ở handshake **không miễn authorization cho các message tiếp theo**.
+A user may open a socket while holding a valid role and later have that role revoked. Authentication at handshake **does not waive authorization for subsequent messages**.
 
-Test với message nghiệp vụ:
+Test with a business message:
 
 ```json
 {
@@ -508,74 +508,74 @@ Test với message nghiệp vụ:
 }
 ```
 
-Cần bảo đảm server tự xác định action `grade:finalize` và tải resource/tenant từ nguồn tin cậy. Nếu role bị thu hồi khi socket vẫn mở, message nhạy cảm sau thời điểm hiệu lực phải bị chặn. Kiểm tra DB, broadcast/event và response theo protocol.
+Ensure the server fixes action `grade:finalize` and loads resource/tenant from trusted sources. When a role is revoked while the socket remains open, sensitive messages after revocation takes effect must be blocked. Inspect DB, broadcasts/events, and protocol responses.
 
-### RPC và service nội bộ
+### RPC and internal services
 
-Lệnh `PublishCourseCommand` có thể được gọi bởi API hoặc worker. Một service tin “caller nằm trong network nội bộ” có thể bị biến thành **confused deputy** nếu nó dùng quyền service mạnh để làm thay actor quyền yếu.
+`PublishCourseCommand` may be invoked by an API or a worker. A service trusting "caller is on the internal network" can become a **confused deputy** if it uses powerful service rights to act for a weak caller.
 
-Test hai trường hợp:
+Test two cases:
 
-- Workload xác thực + ủy nhiệm actor/action/resource/tenant đúng scope, TTL hợp lệ → có thể chạy.
-- Workload hoặc message thiếu ủy nhiệm, sai tenant, expired hoặc chỉ có `isAuthorized=true` → không thực thi.
+- Authenticated workload + valid scoped actor/action/resource/tenant delegation, valid TTL → may execute.
+- Workload or message missing delegation, wrong tenant, expired, or carrying only `isAuthorized=true` → does not execute.
 
-Phải kiểm tra đường gọi trực tiếp tới domain function, không chỉ route HTTP, bởi một chức năng quyền cao có thể có **nhiều caller**.
+Test direct calls to domain functions, not just HTTP routes, since high-privilege functions often have **multiple callers**.
 
-### CLI và support tool
+### CLI and support tools
 
-Các công cụ chạy lệnh vận hành có thể sử dụng service credential. Chức năng `policy:publish`, `role_hierarchy:add_edge`, `support:impersonate` cần quyền riêng, xác thực operator/workload, audit và giới hạn phạm vi. Test phải phản ánh các quyền đó; không coi `isStaff` là permission đủ cho mọi tác vụ quản trị.
+Ops command tools may use service credentials. `policy:publish`, `role_hierarchy:add_edge`, and `support:impersonate` need dedicated permissions, operator/workload authentication, auditing, and scope bounds. Tests must reflect those rules; never treat `isStaff` as sufficient for all admin tasks.
 
-## 13. Test queue/worker và chức năng bất đồng bộ
+## 13. Testing queues/workers and asynchronous functions
 
-Job nền có thể chạy sau khi API đã trả kết quả:
+Background jobs can execute well after the API responded:
 
 ```text
-09:00  Analyst có report:export, API enqueue export.
-09:05  Admin thu hồi report:export.
-09:10  Worker mới bắt đầu đọc dữ liệu.
+09:00  Analyst holds report:export; API enqueues export.
+09:05  Admin revokes report:export.
+09:10  Worker begins reading data.
 ```
 
-Tùy chính sách, hệ thống phải:
+Depending on policy, the system must:
 
-- Đánh giá lại quyền actor ở worker; hoặc
-- Dùng ủy nhiệm/capability có nguồn phát hành hợp lệ, scope cụ thể, TTL và quy tắc thu hồi; hoặc
-- Hủy job sau khi grant bị thu hồi.
+- Re-evaluate actor permissions in the worker; or
+- Use validly issued delegations/capabilities with specific scope, TTL, and revocation rules; or
+- Cancel the job once the grant is revoked.
 
-Test không được giả định một cơ chế duy nhất là bắt buộc, nhưng phải đo đúng **cam kết hiệu lực thu hồi** và dữ liệu được phép xuất.
+Tests should not mandate a single mechanism arbitrarily, yet must measure the exact **effective revocation commitment** and permitted data output.
 
-| Ca worker | Kỳ vọng |
+| Worker case | Expected |
 | --- | --- |
-| Viewer gửi job trực tiếp không có ủy nhiệm | Không chạy |
-| Analyst A yêu cầu dataset B | Không đọc hoặc xuất tenant B |
-| Job chứa `isAuthorized=true` nhưng không có chứng cứ | Không coi cờ là quyết định |
-| Role bị gỡ trước lúc chạy | Chặn/hủy theo policy |
-| Ủy nhiệm đã hết hạn | Không thực thi |
-| Payload bị thay `columns` sau khi duyệt | Không xuất field nhạy cảm |
-| Retry job đã Applied | Không tạo file/event sai lần hai |
-| User khác đoán file ID | Download PEP từ chối |
-| Worker PDP/PIP timeout | Không tự dùng service account để Allow |
+| Viewer submits job directly lacking delegation | Does not run |
+| Analyst A requests dataset B | Neither reads nor exports tenant B |
+| Job carries `isAuthorized=true` with no evidence | Ignores boolean flag |
+| Role removed prior to execution | Blocked/cancelled per policy |
+| Expired delegation | Does not execute |
+| Payload `columns` altered post-approval | Sensitive fields not exported |
+| Retry of Applied job | Does not emit duplicate files/events |
+| Another user guesses file ID | Download PEP denies |
+| Worker PDP/PIP timeout | Never borrows service account to Allow |
 
-**Export và download là hai chức năng khác nhau.** File có thể đã được tạo đúng nhưng không được công khai qua URL đoán được; quyền `report:download` phải gắn actor, owner/tenant, TTL/capability theo policy.
+**Export and download are separate functions.** A file may be validly generated yet must not be exposed at a guessable URL; `report:download` must bind actor, owner/tenant, and TTL/capability per policy.
 
-## 14. Test chức năng quản trị và privilege escalation
+## 14. Testing administrative functions and privilege escalation
 
-Nhóm `membership:assign_role`, `policy:publish` và `role_hierarchy:add_edge` đặc biệt nhạy cảm vì một bypass có thể tạo thêm nhiều quyền.
+`membership:assign_role`, `policy:publish`, and `role_hierarchy:add_edge` are especially sensitive because one bypass can create arbitrary further privileges.
 
-### Ma trận role đích
+### Target role matrix
 
-| Actor | Function | Target | Kỳ vọng |
+| Actor | Function | Target | Expected |
 | --- | --- | --- | --- |
 | Viewer A | `membership:assign_role` | Member A → viewer | Deny |
 | Editor A | `membership:assign_role` | Member A → editor | Deny |
-| Tenant admin A | `membership:assign_role` | Member A → viewer | Có thể Permit |
-| Tenant admin A | `membership:assign_role` | Member A → editor | Có thể Permit theo policy |
-| Tenant admin A | `membership:assign_role` | Member A → tenant_admin | Deny nếu vượt delegation ceiling |
+| Tenant admin A | `membership:assign_role` | Member A → viewer | May Permit |
+| Tenant admin A | `membership:assign_role` | Member A → editor | May Permit per policy |
+| Tenant admin A | `membership:assign_role` | Member A → tenant_admin | Deny if exceeding delegation ceiling |
 | Tenant admin A | `membership:assign_role` | Member A → platform_admin | Deny |
-| Tenant admin A | `membership:assign_role` | Member B → viewer | Deny vì sai tenant |
-| Tenant admin A | `role_hierarchy:add_edge` | viewer kế thừa admin | Deny nếu không có quyền PAP |
-| Người đề xuất policy | `policy:publish` | Bản mình tự đề xuất | Deny nếu policy yêu cầu phê duyệt độc lập |
+| Tenant admin A | `membership:assign_role` | Member B → viewer | Deny (wrong tenant) |
+| Tenant admin A | `role_hierarchy:add_edge` | viewer inherits admin | Deny without PAP permission |
+| Policy proposer | `policy:publish` | Self-proposed policy | Deny if policy requires independent approval |
 
-### Test role assignment không đổi
+### Testing unchanged role assignments
 
 ```ts
 it("tenant admin cannot grant privileged target role", async () => {
@@ -591,26 +591,26 @@ it("tenant admin cannot grant privileged target role", async () => {
 });
 ```
 
-HTTP `400` hay `403` phụ thuộc contract validation/policy; điều cốt lõi là role **không được cấp**. Test cần xem thêm event `RoleAssigned`, phiên bản membership, token/cached permissions nếu hệ thống có phát hành.
+HTTP `400` vs. `403` depends on validation/policy contracts; the core invariant is that the role **is not granted**. Also verify `RoleAssigned` events, membership version, and any issued tokens/cached permissions.
 
-### Role hierarchy và SoD
+### Role hierarchy and SoD
 
-Nếu tenant admin được phép gán một role có inheritance đến `platform_admin`, giới hạn theo tên role đích có thể bị vượt. Cần kiểm tra **effective permissions**, ranh giới ủy nhiệm và role hierarchy version, không chỉ so chuỗi role.
+If a tenant admin can assign a role that inherits `platform_admin`, target-role name checks are bypassed. Test **effective permissions**, delegation bounds, and role hierarchy versions—not just string matching on role names.
 
-Một user có quyền `policy:propose` nhưng không được `policy:approve/publish` cũng không được tự duyệt qua đường API khác. **Separation of Duties (SoD)** phải được kiểm tra trên giao dịch cụ thể: reviewer độc lập, trạng thái proposal, permission của reviewer.
+A user permitted `policy:propose` without `policy:approve/publish` must also be unable to self-approve via another API path. Enforce **Separation of Duties (SoD)** on the specific transaction: independent reviewer, proposal state, and reviewer permissions.
 
-## 15. Test object scope và tenant bên cạnh function gate
+## 15. Testing object scope and tenant alongside the function gate
 
-Có permission `course:publish` **không đồng nghĩa** publish được mọi course.
+Holding `course:publish` **does not mean** publishing every course.
 
 ```text
-publisher A + course 42 approved/assigned -> có thể Permit
+publisher A + course 42 approved/assigned -> may Permit
 publisher A + course 43 draft            -> Deny
 publisher A + course 44 unassigned       -> Deny
 publisher A + course 99 tenant B         -> Deny
 ```
 
-Ví dụ test:
+Test example:
 
 ```ts
 it("publisher A cannot publish tenant B course", async () => {
@@ -626,42 +626,42 @@ it("publisher A cannot publish tenant B course", async () => {
 });
 ```
 
-Nếu hệ thống trả 404 nhằm che giấu resource ngoài tenant, không nên suy rằng route không tồn tại. Kiểm thử cần có **positive control**, truy vấn dữ liệu sau request và kiểm tra object cụ thể.
+If the system returns 404 to hide cross-tenant resources, do not mistake it for a missing route. Pair negative tests with **positive controls**, post-request data queries, and exact object verification.
 
-### Batch và bulk function
+### Batch and bulk functions
 
-Với `course:bulk_publish`, một request có thể chứa course 42 và course 99. Dù actor có bulk permission, từng đối tượng cần đúng scope hoặc tập phải thỏa policy tương đương. Tùy thiết kế, batch phải **all-or-nothing** hoặc trả **per-item outcomes**; không được âm thầm publish item ngoài tenant.
+With `course:bulk_publish`, a request might combine course 42 and course 99. Even if the actor holds bulk permission, each object must pass scope or the set must pass an equivalently scoped policy. Depending on design, batches must be **all-or-nothing** or return **per-item outcomes**, never silently publishing cross-tenant items.
 
-## 16. Test Deny, NotApplicable, Indeterminate và fail closed
+## 16. Testing Deny, NotApplicable, Indeterminate, and fail closed
 
-Một PEP có thể chặn khi PDP trả `Deny` nhưng tự cho phép khi PDP timeout:
+A PEP might block `Deny` yet accidentally allow on PDP timeout:
 
 ```ts
-// SAI: lỗi policy engine -> cho phép chức năng.
+// WRONG: policy engine failure permits the function.
 const allowed = await authorize(request).catch(() => true);
 
-// SAI: chỉ từ chối đúng Deny, mọi trạng thái khác đi tiếp.
+// WRONG: rejects only explicit Deny, lets everything else proceed.
 if (decision?.effect !== "Deny") {
   await executeSensitiveFunction();
 }
 ```
 
-### Ma trận fault injection
+### Fault-injection matrix
 
-| Trạng thái nguồn quyền | Kỳ vọng |
+| Auth source state | Expected |
 | --- | --- |
-| PDP trả `Deny` | Không thực thi |
-| PDP trả `NotApplicable` | Không tự mở quyền |
-| PDP trả `Indeterminate` | Không thực thi |
-| PDP trả dữ liệu sai schema | Không coi giá trị lạ là Permit |
-| PDP timeout/connection reset | Không thực thi, trả lỗi dịch vụ |
-| PIP role/tenant timeout | Không gán role mặc định mạnh |
-| Không tải được owner/status/approval | Không đoán theo hướng được phép |
-| Policy bundle lỗi, không còn bản hợp lệ | Không bypass policy |
-| Cache Permit expired | Không dùng vô thời hạn |
-| Obligations bắt buộc không thể thực thi | Không bỏ qua nghĩa vụ rồi chạy |
+| PDP returns `Deny` | Does not execute |
+| PDP returns `NotApplicable` | Does not grant access |
+| PDP returns `Indeterminate` | Does not execute |
+| PDP returns malformed schema | Never treats unknown values as Permit |
+| PDP timeout/connection reset | Does not execute; returns service error |
+| PIP role/tenant timeout | Never assigns strong default role |
+| Unable to load owner/status/approval | Never guesses favorably |
+| Policy bundle corrupt, no valid bundle | Never bypasses policy |
+| Cached Permit expired | Never used indefinitely |
+| Mandatory obligations cannot execute | Never skips obligations and proceeds |
 
-Một test handler có thể cố tình cấu hình PDP trả nhiều trạng thái:
+A test handler can inject multiple PDP decision states:
 
 ```ts
 const invalidDecisions = [
@@ -672,35 +672,35 @@ const invalidDecisions = [
 ];
 
 for (const decision of invalidDecisions) {
-  // Pseudocode: inject decision vào publish handler.
-  // Assert repo.write không được gọi, trạng thái DB giữ nguyên,
-  // outbox không có CoursePublished.
+  // Pseudocode: inject decision into publish handler.
+  // Assert repo.write not called, DB state unchanged,
+  // outbox contains no CoursePublished.
 }
 ```
 
-Với timeout, mock PDP ném lỗi thay vì trả object; phải kiểm tra server dừng function, có audit và response phù hợp. **Fail closed** nghĩa là không thực thi thao tác khi thiếu Permit đáng tin, **không bắt buộc mọi lỗi phải trả 403**: lỗi hạ tầng có thể là 503, thiếu credential là 401.
+For timeouts, mock the PDP to throw instead of returning an object; assert the server aborts the function, logs an audit record, and returns an appropriate response. **Fail closed** means zero execution without a trustworthy Permit—**not that every error must return 403**: infrastructure failures may return 503 and missing credentials 401.
 
-## 17. Test TOCTOU: quyền đổi giữa kiểm tra và commit
+## 17. Testing TOCTOU: permissions changing between check and commit
 
-Một request có thể được `Permit` ở thời điểm `t1`, nhưng role, trạng thái hoặc approval thay đổi trước khi ghi:
+A request may receive `Permit` at `t1`, while role, state, or approval changes before write time:
 
 ```text
-t0: Publisher A đang có role và course-42 approved.
-t1: PDP trả Permit.
-t2: Admin thu hồi role hoặc hủy approval.
-t3: Handler cũ cố commit course.status=published.
+t0: Publisher A holds role and course-42 is approved.
+t1: PDP returns Permit.
+t2: Admin revokes role or cancels approval.
+t3: Stale handler attempts to commit course.status=published.
 ```
 
-Đó là lỗi **time-of-check/time-of-use** nếu transaction không giữ invariant.
+This is a **time-of-check/time-of-use** flaw if the transaction fails to uphold invariants.
 
-### Test bằng barrier điều khiển thứ tự
+### Testing with deterministic ordering barriers
 
-1. Tạo resource/role hợp lệ, bắt đầu request.
-2. Cho request đi đến sau PDP `Permit` nhưng **trước thao tác ghi**.
-3. Dừng tại **barrier/hook** của môi trường test.
-4. Thu hồi role hoặc thay resource version/status ở nguồn dữ liệu thật.
-5. Cho request tiếp tục.
-6. Assert không commit trái quyền, không có event thành công.
+1. Seed a valid resource/role and start the request.
+2. Advance past PDP `Permit` yet **before the write operation**.
+3. Pause at a test **barrier/hook**.
+4. Revoke the role or mutate resource version/status in the real data store.
+5. Release the request.
+6. Assert zero unauthorized commits and zero success events.
 
 ```text
 Request A: resolve -> PDP Permit -> [barrier] -> DB guard
@@ -708,9 +708,9 @@ Request B:                         revoke role / change course
 Expected:                                      Denied/Conflict
 ```
 
-Tránh test chỉ dựa vào `sleep(100)`: thời gian chạy có thể không ổn định. Dùng deferred promise, fake clock, transaction hook hoặc barrier rõ để test có thể tái hiện.
+Avoid tests relying on `sleep(100)`, which are flaky under timing variance. Use deferred promises, fake clocks, transaction hooks, or explicit barriers for deterministic reproduction.
 
-### SQL guard mới chỉ là một phần
+### SQL guards are only part of the solution
 
 ```sql
 UPDATE courses
@@ -722,45 +722,45 @@ WHERE id = :course_id
   AND version = :expected_version;
 ```
 
-Guard trên **chưa xác minh role/membership/assignment và approval hiện hành**. Repository/service cần phối hợp transaction hoặc cơ chế nhất quán phù hợp để không sử dụng một Permit đã mất hiệu lực. Test phải mô phỏng đúng ranh giới thực tế đó.
+This guard **does not verify current role/membership/assignment and approval**. Repositories/services need coordinated transactions or consistency mechanisms so stale Permits cannot be acted on. Tests must accurately exercise that real boundary.
 
-## 18. Test stale cache, role hierarchy và policy rollout
+## 18. Testing stale caches, role hierarchy, and policy rollouts
 
-Các quyền có thể thay đổi:
+Permissions can change in several ways:
 
-- Publisher bị gỡ role nhưng token còn claim cũ.
-- Quyền `course:publish` bị rút khỏi role senior/junior.
-- Cache PDP vẫn chứa `Permit` của action/resource/tenant trước đó.
-- API instance A dùng policy v12, instance B còn v11.
-- Fallback policy cũ tái mở quyền đã bị thu hồi do sự cố.
-- Action mới `course:delete_all` được cấp ngầm qua `course:*` mà không review.
+- Publisher loses role while their token still carries old claims.
+- `course:publish` is removed from a senior/junior role.
+- PDP cache still holds a prior `Permit` for action/resource/tenant.
+- API instance A runs policy v12 while instance B still runs v11.
+- Outage fallback to an older policy re-opens revoked permissions.
+- New `course:delete_all` action is implicitly granted via `course:*` without review.
 
-### Cần định nghĩa cam kết thu hồi
+### Define revocation commitments upfront
 
-Không tự suy rằng mọi hệ thống thu hồi tức thì. Một số permission ít nhạy cảm có TTL được chấp nhận; permission quản trị hoặc export hàng loạt có thể cần kiểm tra hiện hành. **Test phải bám vào chính sách hiệu lực đã định**, không coi mọi token còn hạn là bug trong mọi hoàn cảnh.
+Do not assume every system revokes instantaneously. Low-sensitivity permissions may tolerate short TTLs; administrative or bulk-export permissions may require real-time checks. **Tests must match the specified effective-time policy**, rather than treating every unexpired token as a universal bug.
 
-Các biến ảnh hưởng cache key gồm subject, action, resource, tenant, role/permission revision, policy version, owner/status và điều kiện ngữ cảnh. Tái sử dụng `Permit` cho `course-42` để publish `course-99` là sai binding.
+Cache keys must incorporate subject, action, resource, tenant, role/permission revision, policy version, owner/status, and context conditions. Reusing a `Permit` for `course-42` to publish `course-99` is a binding failure.
 
-### Kiểm tra hồi quy khi sửa hierarchy
+### Regression testing hierarchy edits
 
-Thêm `course:export_students` vào role viewer có thể tự cấp quyền cho editor/publisher/manager nếu role senior kế thừa viewer. Bài kiểm thử hiệu lực trước/sau graph change giúp phát hiện ảnh hưởng rộng ngoài ý muốn.
+Adding `course:export_students` to the `viewer` role can automatically grant it to editor/publisher/manager if senior roles inherit viewer. Before-and-after effective-permission tests catch unintended blast radius across the graph.
 
-## 19. Kiểm tra no-side-effect bằng snapshot
+## 19. Verifying zero side effects via snapshots
 
-Một request bị từ chối có thể gây nhiều hậu quả. Hãy kiểm tra theo lớp:
+A denied request can have many side effects. Check layer by layer:
 
-| Nhóm | Cách quan sát |
+| Group | What to inspect |
 | --- | --- |
-| Database | Bản ghi, version, owner/status/role trước–sau |
-| Outbox/event | Số event mới và loại event nghiệp vụ |
-| Queue | Job mới được enqueue hoặc chạy |
-| Storage | File export/signed URL mới, quyền truy cập file |
-| Email/webhook | Test sink/spies trong sandbox |
-| Response | Không có field hoặc object ngoài quyền |
+| Database | Records, versions, owner/status/role before vs. after |
+| Outbox/events | New event count and business event types |
+| Queue | Newly enqueued or executed jobs |
+| Storage | New export files/signed URLs, file permissions |
+| Email/webhooks | Sandbox test sinks/spies |
+| Response | No unauthorized fields or objects |
 | Authorization | PDP decision, action/resource/context binding |
-| Audit | Deny/Unavailable/Conflict/Applied phân biệt chính xác |
+| Audit | Deny/Unavailable/Conflict/Applied accurately distinguished |
 
-Có thể tạo helper snapshot:
+Build a snapshot helper:
 
 ```ts
 type Snapshot = {
@@ -790,26 +790,26 @@ it("denied function leaves business state unchanged", async () => {
 });
 ```
 
-Helper trên không kiểm tra mail/file và không chứng minh toàn bộ hệ thống bất biến. Trong test thật cần thêm những sink liên quan. **Audit Deny có thể được ghi hợp lệ**, nên không so toàn bộ hệ thống không thay đổi mà chỉ so những tác dụng nghiệp vụ cần bảo vệ.
+This helper does not inspect email or files and does not prove whole-system immutability. Add relevant sinks in real tests. **Deny audits may legitimately be written**, so assert immutability on protected business effects rather than the entire system.
 
-## 20. Đưa kiểm thử function bypass vào CI
+## 20. Integrating function bypass tests into CI
 
-Một dự án có thể có line coverage cao nhưng vẫn thiếu PEP ở route phụ. **Coverage code không bằng coverage authorization.**
+A project can achieve high code line coverage while still missing a PEP on a secondary route. **Code coverage is not authorization coverage.**
 
-Checklist pipeline:
+Pipeline checklist:
 
-1. Catalog action và entry point được cập nhật khi thêm chức năng.
-2. Mỗi action nhạy cảm có role/policy và **positive/negative tests**.
-3. Kiểm thử ít nhất một principal thiếu quyền, một object khác scope, một tenant khác.
-4. Các route alias/API v1/v2 được map tới cùng business action hoặc được vô hiệu hóa an toàn.
-5. REST/GraphQL/RPC/worker áp cùng giới hạn chức năng, không có đường phụ tự do.
-6. Các thử nghiệm `Deny`, `NotApplicable`, `Indeterminate` và timeout không tạo side effect.
-7. Action quản trị có test **role đích, self-escalation, SoD và delegation ceiling**.
-8. Cập nhật policy/hierarchy/cache gây chạy lại tests quyền hiệu lực.
-9. Action có transaction nhạy cảm được thử concurrency/TOCTOU.
-10. Test báo cáo kết quả theo **action × entry point**, không chỉ tổng số test PASS.
+1. Action and entry-point catalog updated whenever features are added.
+2. Every sensitive action has roles/policies and **positive/negative tests**.
+3. Test at least one under-privileged principal, one out-of-scope object, and one foreign tenant.
+4. Route aliases and API v1/v2 map to the same business action or are safely disabled.
+5. REST/GraphQL/RPC/workers enforce identical function limits with zero unguarded side paths.
+6. `Deny`, `NotApplicable`, `Indeterminate`, and timeouts produce zero side effects.
+7. Admin actions test **target roles, self-escalation, SoD, and delegation ceilings**.
+8. Policy/hierarchy/cache updates re-run effective-permission tests.
+9. Sensitive-transaction actions test concurrency/TOCTOU.
+10. Test reports break down results by **action × entry point**, not merely total PASS count.
 
-Một báo cáo coverage có thể có cấu trúc:
+A coverage report may be structured as:
 
 ```text
 Action: course:publish
@@ -821,74 +821,74 @@ Action: course:publish
   PDP timeout:  PASS
 ```
 
-Đây là **ví dụ định dạng**, không phải kết quả một lần chạy thật. Không ghi PASS/FAIL vào báo cáo dự án nếu chưa chạy và quan sát đúng test.
+This is a **formatting example**, not output from a real test run. Never record PASS/FAIL in a project report without running and observing the actual tests.
 
-## 21. Phân tích một ca function bypass tìm thấy trong test
+## 21. Analyzing a function bypass found during testing
 
-Giả sử test trong staging ghi nhận:
+Suppose staging tests observe:
 
 ```text
-Actor:     editor tenant A, không có course:publish
+Actor:     tenant A editor, lacks course:publish
 Entry:     PATCH /api/v1/courses/course-42
 Payload:   {"status":"published"}
-Expected:  Từ chối, course giữ nguyên, không CoursePublished
-Observed:  HTTP 200, course đã published, có CoursePublished
+Expected:  Denied, course unchanged, no CoursePublished
+Observed:  HTTP 200, course is published, CoursePublished emitted
 ```
 
-### Kết luận kỹ thuật
+### Technical diagnosis
 
-1. API v2 đã dùng action `course:publish`.
-2. API v1 chỉ yêu cầu `course:update_content`.
-3. Handler v1 cho phép mass assignment của `status`.
-4. Domain service không kiểm tra action publish trước khi thay trạng thái.
-5. Outbox phát event theo DB update nên tác dụng trái quyền lan sang consumer.
+1. API v2 enforced `course:publish`.
+2. API v1 required only `course:update_content`.
+3. Handler v1 allowed mass assignment on `status`.
+4. Domain service did not verify publish permission before changing status.
+5. Outbox published an event from the DB update, propagating the unauthorized effect to consumers.
 
-### Sửa đúng ranh giới
+### Fixing the right boundary
 
-- Cố định **canonical action theo thao tác thật**.
-- Giới hạn PATCH content chỉ nhận field nội dung.
-- Áp guard trong domain service cho publish, bất kể caller từ REST/GraphQL/worker.
-- Giữ tenant, assignment, trạng thái/approval tại điểm ghi.
-- Đảm bảo event chỉ phát sau transaction hợp lệ.
-- Thêm regression test cho **mọi entry point** có thể thực hiện cùng chức năng.
+- Fix the **canonical action from the real operation**.
+- Restrict content PATCH to content fields only.
+- Enforce publish guards inside the domain service regardless of REST/GraphQL/worker caller.
+- Preserve tenant, assignment, and state/approval at write time.
+- Emit events only after valid transactions.
+- Add regression tests across **every entry point** capable of triggering the function.
 
-Không đủ nếu chỉ ẩn `status` trên frontend hoặc vá một route đã được bảo vệ.
+Hiding `status` on the frontend or patching only one guarded route is insufficient.
 
-## 22. Báo cáo kiểm thử có bằng chứng
+## 22. Evidence-based test reporting
 
-Một bug report rõ ràng nên có:
+A clear bug report includes:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| **Action** | Canonical function bị bypass |
-| **Entry point** | Route/method, GraphQL mutation hoặc worker |
-| **Principal** | Role/tenant trong test fixture, không dùng credential thật |
+| **Action** | Bypassed canonical function |
+| **Entry point** | Route/method, GraphQL mutation, or worker |
+| **Principal** | Role/tenant in test fixture; never real credentials |
 | **Resource/context** | Owner, assignment, status, approval, version |
-| **Expected** | Policy phải Deny vì sao |
-| **Observed** | Response, DB diff, event/job/file xuất hiện |
-| **Impact** | Quyền hoặc dữ liệu nào bị tác động, tenant nào |
-| **Reproduction** | Các bước trong môi trường được phép kiểm thử |
-| **Probable root cause** | Thiếu PEP, action sai, bypass route, guard yếu |
-| **Fix criteria** | Negative + positive regression tests phải PASS |
+| **Expected** | Why policy should Deny |
+| **Observed** | Response, DB diff, emitted events/jobs/files |
+| **Impact** | Which permissions or data were affected, which tenant |
+| **Reproduction** | Steps within an authorized test environment |
+| **Probable root cause** | Missing PEP, wrong action, bypass route, weak guard |
+| **Fix criteria** | Negative + positive regression tests must PASS |
 
-Chỉ báo kết quả **thực sự quan sát được**. Một response HTTP 200 với body lỗi không tự chứng minh DB có thay đổi; ngược lại, một 403 cũng không tự chứng minh không có side effect.
+Report only **actually observed** results. An HTTP 200 response with an error body does not prove the DB changed; conversely, a 403 does not prove zero side effects.
 
-Mức độ nghiêm trọng cần cân nhắc tính nhạy cảm của chức năng, dữ liệu, role cần thiết, phạm vi tenant, khả năng lặp lại và các lớp kiểm soát còn lại, không chỉ dựa vào mã phản hồi.
+Severity ratings must consider function sensitivity, data sensitivity, required roles, tenant scope, repeatability, and remaining controls—not merely the response status code.
 
-## 23. Bài tập thực hành
+## 23. Practical exercise
 
-Một nền tảng đào tạo nhiều tenant có role:
+A multi-tenant learning platform defines roles:
 
 ```text
 viewer       -> course:read
 editor       -> course:read, course:update_content
 publisher    -> course:read, course:publish
 analyst      -> report:preview
-tenant_admin -> membership:invite, membership:assign_role (chỉ role thấp)
+tenant_admin -> membership:invite, membership:assign_role (low roles only)
 policy_admin -> policy:publish
 ```
 
-Tài nguyên:
+Resources:
 
 ```text
 Tenant A:
@@ -901,29 +901,29 @@ Tenant B:
   member-99: viewer
 ```
 
-Hệ thống có REST v1/v2, GraphQL, queue worker và internal RPC.
+The system has REST v1/v2, GraphQL, queue workers, and internal RPC.
 
-Thực hiện:
+Complete the following:
 
-1. **Inventory:** lập bảng cho `course:publish`, `report:export`, `membership:assign_role` và `policy:publish`, liệt kê mọi entry point.
-2. **Ma trận:** tạo ít nhất 12 test theo subject, action, resource, tenant, context và đường gọi, gồm cả positive/negative.
-3. **BFLA:** viewer/editor cố gọi publish qua REST, GraphQL và API v1 đổi status.
-4. **BOLA:** publisher A cố publish course tenant B hoặc course A không được phân công.
-5. **Escalation:** tenant admin A cố cấp `tenant_admin`, `platform_admin` hoặc sửa role ở tenant B.
-6. **Fail closed:** thử `Deny`, `NotApplicable`, timeout PDP, membership PIP lỗi.
-7. **Async:** worker nhận job trực tiếp, role bị thu hồi, job retry và download file.
-8. **TOCTOU:** dùng test barrier để thay role/approval trước commit.
-9. **Evidence:** so sánh trước–sau DB, outbox, job, file và audit.
-10. **Remediation:** chọn một ca FAIL, viết nguyên nhân, patch ở PEP/service và regression test.
+1. **Inventory:** create a table for `course:publish`, `report:export`, `membership:assign_role`, and `policy:publish`, listing all entry points.
+2. **Matrix:** create at least 12 tests across subject, action, resource, tenant, context, and call path, including positive/negative cases.
+3. **BFLA:** viewer/editor attempts publish via REST, GraphQL, and v1 status-change API.
+4. **BOLA:** publisher A attempts to publish tenant B's course or unassigned course A.
+5. **Escalation:** tenant admin A tries granting `tenant_admin`, `platform_admin`, or editing tenant B roles.
+6. **Fail closed:** test `Deny`, `NotApplicable`, PDP timeout, and membership PIP error.
+7. **Async:** direct worker job, revoked role, job retries, and file download.
+8. **TOCTOU:** use a test barrier to alter role/approval before commit.
+9. **Evidence:** compare before–after DB, outbox, jobs, files, and audit logs.
+10. **Remediation:** pick one FAIL case, document root cause, patch PEP/service, and write a regression test.
 
-### Tự đánh giá
+### Self-check
 
-Một viewer gọi `POST /api/v2/courses/42/publish` nhận `403`, nhưng cùng viewer gọi `PATCH /api/v1/courses/42` với `{"status":"published"}` và khóa học thực sự được công bố. Nhóm phát triển nói: “v2 đã có authorization, vấn đề không nghiêm trọng”.
+A viewer calling `POST /api/v2/courses/42/publish` receives `403`, yet the same viewer calls `PATCH /api/v1/courses/42` with `{"status":"published"}` and the course is actually published. The team says: "v2 already has authorization, so it's not serious."
 
-**Đáp án:** Kết luận đó sai. Chức năng publish tồn tại **đường thực thi v1 bỏ qua action `course:publish`**, đồng thời có nguy cơ mass assignment. Phải bảo vệ **mọi entry point** tới publish, giới hạn field và thực thi guard ở domain service/transaction. Test phải xác nhận viewer không thể gây cập nhật hay event công bố qua bất kỳ đường được hỗ trợ nào.
+**Answer:** That conclusion is wrong. The publish function has a **v1 execution path bypassing `course:publish`**, alongside mass assignment. Every entry point to publish must be protected, fields restricted, and guards enforced at the domain service/transaction. Tests must confirm viewers cannot trigger publish updates or events via any supported path.
 
-## Ghi nhớ
+## Key takeaways
 
-**Kiểm thử function bypass không dừng ở việc gọi một URL admin và quan sát HTTP 403.** Phải chứng minh mọi đường dẫn đến **cùng chức năng nghiệp vụ** — REST hiện tại/cũ, GraphQL, WebSocket, RPC, worker, batch và công cụ vận hành — đều dùng authorization dựa trên **subject–action–resource–context**, kết hợp RBAC/ABAC và giới hạn object, tenant, field.
+**Testing function bypass does not stop at calling one admin URL and seeing HTTP 403.** You must prove every path reaching **the same business function**—current/legacy REST, GraphQL, WebSocket, RPC, workers, batches, and ops tools—enforces **subject–action–resource–context** authorization, combining RBAC/ABAC with object, tenant, and field bounds.
 
-Bộ kiểm thử vững chắc có **principal quyền thấp, positive control, inventory action/entry point, kiểm thử lỗi PDP/PIP, role revocation, TOCTOU và no-side-effect assertions**. Chỉ khi người không có `Permit` hợp lệ **không thể thực hiện chức năng qua bất kỳ đường được hỗ trợ nào**, mới có cơ sở kết luận chức năng không bị bypass.
+A rigorous test suite covers **low-privilege principals, positive controls, action/entry-point inventories, PDP/PIP fault injection, role revocation, TOCTOU, and zero-side-effect assertions**. Only when callers lacking a valid `Permit` **cannot execute the function through any supported path** is there solid evidence that the function cannot be bypassed.

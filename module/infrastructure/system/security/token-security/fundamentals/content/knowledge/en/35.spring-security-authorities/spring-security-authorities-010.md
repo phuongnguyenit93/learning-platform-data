@@ -1,23 +1,23 @@
-# Request matcher theo scope
+# Scope-Based Request Matchers
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một API dùng **Spring Security OAuth2 Resource Server** để nhận access token do authorization server cấp. Khi access token mang scope `orders:read`, `orders:write` và `orders:delete`, resource server cần biết yêu cầu HTTP nào được thực hiện với từng scope. Cơ chế `authorizeHttpRequests` kết hợp `requestMatchers` và `hasAuthority` là một cách khai báo chính sách như vậy.
+An API uses **Spring Security OAuth2 Resource Server** to accept access tokens issued by an authorization server. When an access token carries scopes `orders:read`, `orders:write`, and `orders:delete`, the resource server needs to know which HTTP requests are allowed for each scope. Combining `authorizeHttpRequests` with `requestMatchers` and `hasAuthority` is one way to declare such a policy.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích luồng từ **access token** đến **GrantedAuthority**, phân biệt scope, authority và role.
-- Viết request matcher theo **HTTP method + đường dẫn** cho API đọc, tạo, sửa và xóa.
-- Hiểu thứ tự áp dụng matcher, nguyên tắc mặc định từ chối, cách yêu cầu một hoặc nhiều scope và sự khác biệt giữa `401` và `403`.
-- Bảo đảm issuer, audience, thời hạn và chữ ký/trạng thái token được xác minh **trước** khi tin vào authority.
-- Phối hợp bảo vệ HTTP endpoint với phân quyền trên từng tài nguyên, chủ sở hữu và tenant.
-- Kiểm thử policy, nhận diện lỗi cấu hình thường gặp và giới hạn của scope khi access token bị đánh cắp hoặc phát lại.
+- Explain the flow from **access token** to **GrantedAuthority**, distinguishing scope, authority, and role.
+- Write request matchers by **HTTP method + path** for read, create, update, and delete APIs.
+- Understand matcher ordering, default-deny principles, how to require one or multiple scopes, and the difference between `401` and `403`.
+- Ensure issuer, audience, expiration, and token signature/status are verified **before** trusting authorities.
+- Combine HTTP endpoint protection with per-resource, owner, and tenant authorization.
+- Test policies, identify common misconfigurations, and recognize the limits of scopes when access tokens are stolen or replayed.
 
-Bài viết nằm trong nhóm **Spring Security authorities** của chương trình về mô hình tin cậy và vòng đời token bảo mật. Trọng tâm là quyết định phân quyền ở **resource server**; authorization server chịu trách nhiệm cấp token và những scope được chấp thuận.
+This article sits in the **Spring Security authorities** group of the curriculum on trust models and secure token lifecycles. The focus is authorization decisions at the **resource server**; the authorization server is responsible for issuing tokens and approved scopes.
 
-## 2. Scope đi vào Spring Security như thế nào?
+## 2. How Do Scopes Enter Spring Security?
 
-Giả sử một client `orders-web` dùng OAuth 2.0 để nhận access token có quyền đọc đơn hàng. Nó gọi:
+Suppose a client `orders-web` uses OAuth 2.0 to obtain an access token with permission to read orders. It calls:
 
 ```http
 GET /api/orders/123 HTTP/1.1
@@ -26,33 +26,33 @@ Authorization: Bearer <ACCESS_TOKEN>
 Accept: application/json
 ```
 
-Resource server xử lý theo chuỗi:
+The resource server processes it in sequence:
 
 ```mermaid
 flowchart TD
-    C["Client gửi request kèm Bearer access token"] --> F["Spring Security filter chain"]
-    F --> V{"Token hợp lệ và dành cho API này?"}
-    V -->|Không| E401["Từ chối xác thực: thường 401"]
-    V -->|Có| A["Tạo Authentication và ánh xạ scope thành authorities"]
-    A --> M["Tìm request matcher theo method + path"]
-    M --> P{"Có authority mà matcher yêu cầu?"}
-    P -->|Không| E403["Từ chối phân quyền: thường 403"]
-    P -->|Có| O{"Có quyền với tài nguyên/tenant cụ thể?"}
-    O -->|Không| NO["Từ chối theo chính sách nghiệp vụ"]
-    O -->|Có| YES["Controller/service xử lý request"]
+    C["Client sends request with Bearer access token"] --> F["Spring Security filter chain"]
+    F --> V{"Token valid and intended for this API?"}
+    V -->|No| E401["Authentication rejected: typically 401"]
+    V -->|Yes| A["Build Authentication and map scopes to authorities"]
+    A --> M["Find request matcher by method + path"]
+    M --> P{"Has authority required by matcher?"}
+    P -->|No| E403["Authorization rejected: typically 403"]
+    P -->|Yes| O{"Authorized for specific resource/tenant?"}
+    O -->|No| NO["Reject per business policy"]
+    O -->|Yes| YES["Controller/service handles request"]
 ```
 
-Quá trình có ba quyết định riêng:
+The process involves three distinct decisions:
 
-1. **Xác thực token:** nó có chữ ký/trạng thái hợp lệ, chưa hết hạn, issuer đáng tin cậy và audience của API hay không?
-2. **Phân quyền request:** endpoint mà client gọi đòi hỏi authority nào, ví dụ `SCOPE_orders:read`?
-3. **Phân quyền đối tượng:** người dùng hoặc service trong token có được xem **đơn hàng 123** không?
+1. **Token authentication:** Is its signature/status valid, unexpired, from a trusted issuer, and targeted to this API's audience?
+2. **Request authorization:** Which authority does the called endpoint require, such as `SCOPE_orders:read`?
+3. **Object authorization:** Is the user or service in the token permitted to view **order 123**?
 
-Không được tự giải mã JWT rồi tin vào trường `scope`: payload JWT có thể đọc/sửa trước khi chữ ký được xác minh. Với opaque token, phải kiểm tra bằng introspection hoặc bộ xác minh đáng tin cậy theo hợp đồng với authorization server.
+Never decode a JWT manually and trust the `scope` field: a JWT payload can be read or forged before signature verification. For opaque tokens, validate via introspection or a trusted verifier per the authorization server contract.
 
-### 2.1. Scope là phạm vi do authorization server cấp
+### 2.1. Scope Is the Scope of Access Granted by the Authorization Server
 
-Payload JWT access token **minh họa**:
+**Illustrative** JWT access token payload:
 
 ```json
 {
@@ -66,9 +66,9 @@ Payload JWT access token **minh họa**:
 }
 ```
 
-Đây không phải token ký hoàn chỉnh và các thời điểm chỉ để minh họa. Authorization server quyết định scope thực sự dựa trên client, grant, quyền của người dùng và chính sách. Client không được tự nâng scope qua request parameter hoặc header tự tạo.
+This is not a complete signed token and the timestamps are illustrative only. The authorization server determines actual scopes based on client, grant, user permissions, and policy. Clients cannot elevate their own scopes via request parameters or forged headers.
 
-Một số authorization server dùng claim `scp` dạng mảng:
+Some authorization servers use an array-format `scp` claim:
 
 ```json
 {
@@ -76,51 +76,51 @@ Một số authorization server dùng claim `scp` dạng mảng:
 }
 ```
 
-Cần có hợp đồng AS–RS về claim chứa scope, ý nghĩa từng scope và định dạng dữ liệu. Không giả định mọi token từ mọi issuer đều có cùng ngữ nghĩa.
+Establish an AS–RS contract regarding which claim holds scopes, what each scope means, and the data format. Do not assume tokens from all issuers share identical semantics.
 
-### 2.2. Scope được đổi thành GrantedAuthority
+### 2.2. Scopes Are Converted to GrantedAuthority
 
-Trong Spring Security Resource Server cho JWT, `JwtGrantedAuthoritiesConverter` mặc định nhận diện các claim scope thông dụng như `scope` và `scp`, rồi thêm tiền tố `SCOPE_` cho mỗi giá trị.
+In Spring Security Resource Server for JWTs, `JwtGrantedAuthoritiesConverter` recognizes common scope claims such as `scope` and `scp` by default, prepending `SCOPE_` to each value.
 
-| Scope đã cấp | Authority mặc định |
+| Granted Scope | Default Authority |
 | --- | --- |
 | `orders:read` | `SCOPE_orders:read` |
 | `orders:write` | `SCOPE_orders:write` |
 | `orders:delete` | `SCOPE_orders:delete` |
 | `reports:export` | `SCOPE_reports:export` |
 
-Vì thế, điều kiện thông dụng là:
+Thus, the standard condition is:
 
 ```java
 .hasAuthority("SCOPE_orders:read")
 ```
 
-| Điều kiện Spring Security | Ý nghĩa |
+| Spring Security Condition | Meaning |
 | --- | --- |
-| `hasAuthority("SCOPE_orders:read")` | Tập authorities chứa đúng chuỗi `SCOPE_orders:read`. |
-| `hasAnyAuthority("SCOPE_orders:read", "SCOPE_orders:admin")` | Có ít nhất một authority được liệt kê (**OR**). |
-| `hasRole("ADMIN")` | Theo quy ước mặc định, yêu cầu authority `ROLE_ADMIN`. |
-| `authenticated()` | Request có Authentication hợp lệ, chưa đòi hỏi scope cụ thể. |
-| `permitAll()` | Cho qua request khớp rule đó; chỉ nên dùng cho endpoint chủ đích public. |
-| `denyAll()` | Từ chối request khớp rule đó. |
+| `hasAuthority("SCOPE_orders:read")` | Authorities collection contains the exact string `SCOPE_orders:read`. |
+| `hasAnyAuthority("SCOPE_orders:read", "SCOPE_orders:admin")` | Has at least one listed authority (**OR**). |
+| `hasRole("ADMIN")` | Under default conventions, requires the `ROLE_ADMIN` authority. |
+| `authenticated()` | Request has a valid `Authentication`, without yet requiring a specific scope. |
+| `permitAll()` | Allows matching requests through; use only for intentionally public endpoints. |
+| `denyAll()` | Denies matching requests. |
 
-**Scope không phải role.** `hasRole("orders:read")` mặc định sẽ tìm `ROLE_orders:read`, không tương đương `SCOPE_orders:read`. `hasAuthority("orders:read")` cũng không khớp khi converter đang thêm tiền tố `SCOPE_`.
+**Scope is not role.** `hasRole("orders:read")` defaults to looking for `ROLE_orders:read`, which does not match `SCOPE_orders:read`. `hasAuthority("orders:read")` also fails to match when the converter prepends `SCOPE_`.
 
-Nếu dự án tự đổi prefix hoặc claim qua converter, request matcher phải dùng đúng tên authority sau chuyển đổi. Spring Security không tự suy ra rằng `orders:write` bao hàm `orders:read` hay `orders:admin` bao hàm mọi scope.
+If the project customizes the prefix or claim via a converter, request matchers must use the exact resulting authority names. Spring Security does not automatically infer that `orders:write` implies `orders:read` or that `orders:admin` implies all scopes.
 
-### 2.3. Authentication khác nhau giữa JWT và opaque token
+### 2.3. Authentication Differs Between JWT and Opaque Tokens
 
-Với JWT, framework thường tạo `JwtAuthenticationToken` sau khi kiểm chữ ký và claims. Với opaque access token, framework có thể tạo `BearerTokenAuthentication` dựa trên kết quả introspection hợp lệ. Mỗi Authentication chứa tập `GrantedAuthority` để `hasAuthority` kiểm tra.
+With JWTs, the framework typically creates `JwtAuthenticationToken` after verifying signatures and claims. With opaque access tokens, the framework can create `BearerTokenAuthentication` from valid introspection results. Both `Authentication` types hold a collection of `GrantedAuthority` instances for `hasAuthority` to check.
 
-Hai định dạng token có thể dùng **cùng rule** `SCOPE_orders:read` nếu chuyển đổi scope thành authority nhất quán. Nhưng AS và resource server phải thống nhất metadata, audience và kiểu token được chấp nhận; `active: true` của introspection không tự chứng minh client được truy cập API hoặc bản ghi cụ thể.
+Both token formats can share the **same** `SCOPE_orders:read` rule if scope-to-authority conversion is consistent. Still, the AS and resource server must agree on metadata, audience, and accepted token types; `active: true` from introspection does not automatically prove the client may access the API or a specific record.
 
-## 3. Request matcher quyết định trên method và path
+## 3. Request Matchers Decide by Method and Path
 
-Trong DSL `authorizeHttpRequests`, `requestMatchers` chọn nhóm request dựa trên HTTP method, đường dẫn hoặc matcher tường minh. Khi khớp một rule, Spring Security áp điều kiện `hasAuthority`, `hasAnyAuthority`, `authenticated`, `permitAll` hoặc điều kiện khác được khai báo.
+In the `authorizeHttpRequests` DSL, `requestMatchers` selects groups of requests by HTTP method, path, or explicit matcher. When a rule matches, Spring Security applies `hasAuthority`, `hasAnyAuthority`, `authenticated`, `permitAll`, or whatever condition is declared.
 
-Ví dụ chính sách:
+Example policy:
 
-| Request | Scope cần có |
+| Request | Required Scope |
 | --- | --- |
 | `GET /api/orders` | `orders:read` |
 | `GET /api/orders/{id}` | `orders:read` |
@@ -128,12 +128,12 @@ Ví dụ chính sách:
 | `PUT /api/orders/{id}` | `orders:write` |
 | `PATCH /api/orders/{id}` | `orders:write` |
 | `DELETE /api/orders/{id}` | `orders:delete` |
-| `GET /actuator/health` | Public nếu cố ý công khai |
-| Request khác chưa khai báo | Mặc định từ chối |
+| `GET /actuator/health` | Public if intentionally exposed |
+| Other undeclared requests | Deny by default |
 
-### 3.1. Thứ tự matcher: rule đầu tiên khớp
+### 3.1. Matcher Ordering: First Match Wins
 
-`authorizeHttpRequests` áp rule đầu tiên khớp với request. Vì thế, cấu hình sau nguy hiểm:
+`authorizeHttpRequests` applies the first rule that matches the request. Consequently, this configuration is dangerous:
 
 ```java
 .requestMatchers("/api/**").authenticated()
@@ -141,9 +141,9 @@ Ví dụ chính sách:
     .hasAuthority("SCOPE_orders:delete")
 ```
 
-Rule `/api/**` khớp trước, nên rule DELETE phía sau không được đánh giá. Token có xác thực nhưng không mang `orders:delete` có thể qua bước request authorization.
+The `/api/**` rule matches first, so the subsequent DELETE rule is never evaluated. An authenticated token lacking `orders:delete` can pass request authorization.
 
-Sửa bằng cách đặt rule cụ thể trước và chọn fallback an toàn:
+Fix by placing specific rules first and choosing a safe fallback:
 
 ```java
 .requestMatchers(HttpMethod.DELETE, "/api/orders/**")
@@ -151,20 +151,20 @@ Sửa bằng cách đặt rule cụ thể trước và chọn fallback an toàn:
 .anyRequest().denyAll()
 ```
 
-Khi API cần scope cụ thể, `denyAll` là fallback hữu ích: endpoint mới sẽ không tự mở quyền chỉ vì người gọi có một token bất kỳ.
+When an API requires specific scopes, `denyAll` is a helpful fallback: new endpoints will not accidentally open up just because a caller holds any valid token.
 
-### 3.2. Đặt HTTP method vào matcher
+### 3.2. Including the HTTP Method in Matchers
 
-Rule chỉ theo đường dẫn:
+A path-only rule:
 
 ```java
 .requestMatchers("/api/orders/**")
     .hasAuthority("SCOPE_orders:read")
 ```
 
-có thể khớp cả `GET`, `PUT` và `DELETE` trên những đường dẫn đó. Nó không phân biệt đọc với sửa/xóa.
+matches `GET`, `PUT`, and `DELETE` on those paths. It does not distinguish reading from modifying or deleting.
 
-Rule có method:
+Method-aware rules:
 
 ```java
 .requestMatchers(HttpMethod.GET, "/api/orders/**")
@@ -173,25 +173,25 @@ Rule có method:
     .hasAuthority("SCOPE_orders:delete")
 ```
 
-sẽ kiểm hai nhóm hành động khác nhau. Hãy lập bảng đầy đủ cho `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` và `OPTIONS` theo yêu cầu thực tế. Đừng tự giả định mọi matcher đều tự áp GET cho HEAD, hoặc cho phép `OPTIONS /**` tùy tiện để sửa CORS; preflight phải được xử lý bằng cấu hình CORS nhất quán với chính sách nguồn gốc.
+enforce distinct checks for the two action classes. Document a complete table for `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, and `OPTIONS` per actual requirements. Never assume every matcher applies GET rules to HEAD automatically, or allow `OPTIONS /**` indiscriminately to fix CORS; preflight requests must be handled via CORS configuration aligned with origin policy.
 
-### 3.3. Chú ý ngữ nghĩa đường dẫn
+### 3.3. Mind Path Semantics
 
-`/api/orders`, `/api/orders/` và `/api/orders/123` có thể có cách khớp khác nhau tùy cấu hình Spring MVC/Security và phiên bản. Kiểm thử dấu slash cuối, segment được encode, context path, servlet path và URL không thuộc API nhưng có tiền tố gần giống.
+`/api/orders`, `/api/orders/`, and `/api/orders/123` may match differently depending on Spring MVC/Security settings and version. Test trailing slashes, encoded segments, context paths, servlet paths, and non-API URLs sharing a similar prefix.
 
-Tránh tự viết so sánh như:
+Avoid hand-rolled checks like:
 
 ```java
 request.getRequestURI().startsWith("/api/orders")
 ```
 
-Nó có thể khớp nhầm `/api/orders-export`. Ưu tiên matcher phù hợp với cơ chế routing của ứng dụng; nếu hệ thống có nhiều `SecurityFilterChain`, xem xét cả thứ tự chain và các `securityMatcher`. Một request đi qua chain khác có thể không chịu rule bạn nghĩ là đang bảo vệ nó.
+It can mistakenly match `/api/orders-export`. Prefer matchers aligned with the application's routing mechanism; if the system has multiple `SecurityFilterChain` beans, also inspect chain ordering and `securityMatcher` definitions. A request entering a different chain may bypass the rules you think are protecting it.
 
-## 4. Cấu hình Resource Server nhận JWT và áp scope
+## 4. Configuring Resource Server for JWT and Enforcing Scopes
 
-Giả định API `orders-api` nhận JWT access token từ `https://auth.example.test`. Token phải có audience `orders-api` và được kiểm tra thời hạn/chữ ký.
+Assume the `orders-api` accepts JWT access tokens from `https://auth.example.test`. Tokens must carry audience `orders-api` and undergo expiration/signature checks.
 
-Trong Spring Boot 3 / Spring Security 6, dự án cần `spring-boot-starter-oauth2-resource-server`. Ví dụ `application.yml`:
+In Spring Boot 3 / Spring Security 6, the project needs `spring-boot-starter-oauth2-resource-server`. Example `application.yml`:
 
 ```yaml
 spring:
@@ -203,9 +203,9 @@ spring:
           audiences: orders-api
 ```
 
-Thuộc tính `audiences` được hỗ trợ trong các phiên bản Spring Boot tương ứng để kiểm tra `aud`. Nếu phiên bản dùng không hỗ trợ, cấu hình `JwtDecoder` và một `OAuth2TokenValidator<Jwt>` riêng để **bắt buộc** kiểm audience. Cấu hình issuer **không thay thế** audience validation.
+The `audiences` property is supported in matching Spring Boot versions to validate `aud`. If your version does not support it, configure `JwtDecoder` with a custom `OAuth2TokenValidator<Jwt>` to **mandate** audience validation. Configuring the issuer **does not replace** audience validation.
 
-### 4.1. Ví dụ SecurityFilterChain cho API đơn hàng
+### 4.1. SecurityFilterChain Example for the Orders API
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -257,20 +257,20 @@ public class OrdersApiSecurityConfig {
 }
 ```
 
-Cách cấu hình này có các đặc tính:
+This configuration has the following properties:
 
-1. **GET** chỉ được qua bước kiểm scope nếu Authentication có `SCOPE_orders:read`.
-2. **POST/PUT/PATCH** cần `SCOPE_orders:write`, còn **DELETE** cần `SCOPE_orders:delete`.
-3. Health check GET được khai báo public; các HTTP request khác không được cho phép ngầm.
-4. Mỗi matcher được đọc **theo thứ tự**, từ chuyên biệt đến fallback.
-5. `oauth2ResourceServer(...jwt(...))` xác thực Bearer JWT trước khi tạo Authentication và authorities.
-6. `@EnableMethodSecurity` cho phép bảo vệ service bằng `@PreAuthorize`, bổ sung kiểm tra nghiệp vụ.
+1. **GET** passes the scope check only if Authentication has `SCOPE_orders:read`.
+2. **POST/PUT/PATCH** require `SCOPE_orders:write`, while **DELETE** requires `SCOPE_orders:delete`.
+3. Health-check GET is declared public; other HTTP requests are not implicitly allowed.
+4. Matchers are evaluated **in order**, from specific rules to the fallback.
+5. `oauth2ResourceServer(...jwt(...))` verifies the Bearer JWT before building Authentication and authorities.
+6. `@EnableMethodSecurity` enables protecting services with `@PreAuthorize` to add business-level checks.
 
-`STATELESS` là lựa chọn cho API không duy trì HTTP session xác thực. Trong ví dụ, `csrf(...disable)` chỉ hợp lý vì API được giả định **chỉ xác thực bằng Bearer token trong header Authorization**, không dùng cookie tự động đính kèm để xác thực thao tác ghi. Nếu cùng ứng dụng dùng session/cookie authentication, cần giữ hoặc cấu hình CSRF protection phù hợp; không sao chép lệnh tắt CSRF sang mọi ứng dụng.
+`STATELESS` is the choice for APIs that do not maintain an authenticated HTTP session. In the example, `csrf(...disable)` makes sense only because the API is assumed to **authenticate solely via Bearer tokens in the Authorization header**, without auto-attached cookies authenticating state-changing operations. If the same application uses session/cookie authentication, retain or configure appropriate CSRF protection; do not copy the CSRF-disabling call into every application.
 
-### 4.2. Request nào đi qua?
+### 4.2. Which Requests Pass?
 
-Giả sử JWT đã xác thực hợp lệ với:
+Suppose a validly verified JWT carries:
 
 ```json
 {
@@ -280,23 +280,23 @@ Giả sử JWT đã xác thực hợp lệ với:
 }
 ```
 
-Sau chuyển đổi mặc định, Authentication có `SCOPE_orders:read`.
+After default conversion, Authentication contains `SCOPE_orders:read`.
 
-| HTTP request | Kết quả kiểm tra request | Giải thích |
+| HTTP Request | Request Check Outcome | Explanation |
 | --- | --- | --- |
-| `GET /api/orders` | Qua bước kiểm scope | Có `SCOPE_orders:read`. |
-| `GET /api/orders/123` | Qua bước kiểm scope | Phải kiểm chủ sở hữu đơn hàng tiếp. |
-| `POST /api/orders` | Từ chối phân quyền, thường `403` | Thiếu `SCOPE_orders:write`. |
-| `PATCH /api/orders/123` | Từ chối phân quyền, thường `403` | Thiếu `SCOPE_orders:write`. |
-| `DELETE /api/orders/123` | Từ chối phân quyền, thường `403` | Thiếu `SCOPE_orders:delete`. |
-| `GET /api/admin/audit` | Bị `denyAll` từ chối | Chưa được khai báo. |
-| `GET /actuator/health` | Cho qua theo `permitAll` | Đã chủ động công khai. |
+| `GET /api/orders` | Passes scope check | Has `SCOPE_orders:read`. |
+| `GET /api/orders/123` | Passes scope check | Must still check order owner. |
+| `POST /api/orders` | Authorization denied, typically `403` | Missing `SCOPE_orders:write`. |
+| `PATCH /api/orders/123` | Authorization denied, typically `403` | Missing `SCOPE_orders:write`. |
+| `DELETE /api/orders/123` | Authorization denied, typically `403` | Missing `SCOPE_orders:delete`. |
+| `GET /api/admin/audit` | Denied by `denyAll` | Not declared. |
+| `GET /actuator/health` | Allowed by `permitAll` | Intentionally public. |
 
-Bảng chỉ nói về **lớp phân quyền HTTP**. Controller/service vẫn có thể trả `404` nếu bản ghi không tồn tại, `409` khi xung đột nghiệp vụ hoặc từ chối theo chính sách đối tượng.
+This table covers only the **HTTP authorization layer**. The controller/service can still return `404` if the record does not exist, `409` on business conflicts, or deny per object policy.
 
-### 4.3. Nếu phải tự kiểm tra audience
+### 4.3. If Audience Must Be Validated Manually
 
-Có thể dùng một JWT decoder tường minh trong ứng dụng cần kiểm soát validator. Ví dụ sau lược bỏ import và dùng URL giả định:
+An explicit JWT decoder can be used in applications needing direct validator control. The following example omits imports and uses hypothetical URLs:
 
 ```java
 @Bean
@@ -314,7 +314,7 @@ JwtDecoder jwtDecoder() {
         jwt.getAudience().contains("orders-api")
             ? OAuth2TokenValidatorResult.success()
             : OAuth2TokenValidatorResult.failure(
-                new OAuth2Error("invalid_token", "Sai audience", null));
+                new OAuth2Error("invalid_token", "Invalid audience", null));
 
     decoder.setJwtValidator(
         new DelegatingOAuth2TokenValidator<>(defaultChecks, audienceCheck));
@@ -323,49 +323,49 @@ JwtDecoder jwtDecoder() {
 }
 ```
 
-Khóa JWKS phải đến từ **issuer đáng tin cậy** đã cấu hình, không phải URL lấy từ token chưa được xác thực. Đối với access-token JWT profile cụ thể, có thể cần kiểm thêm loại token, `typ` và các điều kiện profile phù hợp. Không nhận một JWT có chữ ký hợp lệ của issuer đúng nhưng dành cho resource server khác.
+The JWKS keys must come from the configured **trusted issuer**, never from a URL extracted from an unverified token. For specific access-token JWT profiles, you may also need to validate token type, `typ`, and profile requirements. Never accept a JWT validly signed by the right issuer if it was intended for another resource server.
 
-## 5. Yêu cầu một hoặc nhiều scope
+## 5. Requiring One or Multiple Scopes
 
-### 5.1. OR: một trong nhiều authority
+### 5.1. OR: One of Several Authorities
 
-Ví dụ endpoint báo cáo cho phép `reports:read` hoặc `reports:admin`:
+For example, a reports endpoint allowing either `reports:read` or `reports:admin`:
 
 ```java
 .requestMatchers(HttpMethod.GET, "/api/reports/**")
     .hasAnyAuthority("SCOPE_reports:read", "SCOPE_reports:admin")
 ```
 
-`hasAnyAuthority` yêu cầu **ít nhất một** authority trong danh sách. Nó không đòi hỏi đồng thời cả hai. Tên `admin` ở đây chỉ là scope do AS phát hành và API công nhận; Spring không tự cấp quyền dựa vào từ “admin” trong tên.
+`hasAnyAuthority` requires **at least one** authority in the list. It does not require both simultaneously. The name `admin` here is just a scope issued by the AS and recognized by the API; Spring does not automatically grant privileges because of the word "admin" in the name.
 
-### 5.2. AND: bắt buộc cả hai scope
+### 5.2. AND: Requiring Both Scopes
 
-Giả sử một dịch vụ xuất dữ liệu nhạy cảm đòi hỏi `reports:read` **và** `personal-data:export`. Với `@EnableMethodSecurity`, có thể viết:
+Suppose a sensitive data-export service requires `reports:read` **and** `personal-data:export`. With `@EnableMethodSecurity`, you can write:
 
 ```java
 @PreAuthorize(
     "hasAuthority('SCOPE_reports:read') and " +
     "hasAuthority('SCOPE_personal-data:export')")
 public byte[] exportPersonalReport(UUID reportId) {
-    // Đọc dữ liệu, kiểm quyền trên reportId và tạo báo cáo.
+    // Load data, check permissions on reportId, and generate the report.
     // ...
 }
 ```
 
-Cần nhớ dấu `and` trong SpEL là **AND**, còn `hasAnyAuthority` là **OR**. Nếu muốn điều kiện kết hợp ngay tại lớp request, có thể dùng các `AuthorizationManager` kết hợp theo API được phiên bản Spring Security hỗ trợ và kiểm thử hành vi.
+Remember `and` in SpEL means **AND**, whereas `hasAnyAuthority` means **OR**. To enforce combined conditions directly at the request layer, compose `AuthorizationManager` instances using the API supported by your Spring Security version and test the behavior.
 
-### 5.3. Scope ghi không mặc nhiên có quyền đọc
+### 5.3. Write Scope Does Not Automatically Imply Read Permission
 
-Spring Security không mặc định suy ra `orders:write` bao hàm `orders:read`. Nếu chính sách muốn người có quyền ghi được đọc, bạn cần quyết định rõ:
+Spring Security does not assume `orders:write` implies `orders:read`. If policy wants writers to be able to read, decide explicitly:
 
-- AS cấp thêm `orders:read` cho các client/người dùng được phép.
-- Hoặc rule GET cho phép `hasAnyAuthority("SCOPE_orders:read", "SCOPE_orders:write")`.
+- Have the AS also grant `orders:read` to eligible clients/users.
+- Or have the GET rule allow `hasAnyAuthority("SCOPE_orders:read", "SCOPE_orders:write")`.
 
-Không tự tạo quy tắc ngầm khác nhau giữa request matcher, controller và service.
+Do not create inconsistent implicit rules across request matchers, controllers, and services.
 
-## 6. Scope không đủ để bảo vệ từng đơn hàng
+## 6. Scope Alone Is Not Enough to Protect Individual Orders
 
-Xét token JWT đã xác thực:
+Consider a verified JWT token:
 
 ```json
 {
@@ -375,15 +375,15 @@ Xét token JWT đã xác thực:
 }
 ```
 
-Token này có thể qua matcher `GET /api/orders/**`. Nhưng request `GET /api/orders/999` phải bị từ chối nếu đơn hàng `999` thuộc `user-99` và `user-42` không có quyền được ủy quyền phù hợp.
+This token can pass the `GET /api/orders/**` matcher. Yet `GET /api/orders/999` must be denied if order `999` belongs to `user-99` and `user-42` lacks proper delegated authorization.
 
-Đây là ranh giới giữa:
+This marks the boundary between:
 
-- **Scope/authority:** có quyền gọi loại thao tác “đọc đơn hàng”.
-- **Object-level authorization:** có quyền đọc **đơn hàng cụ thể** này hay không.
-- **Tenant isolation:** dữ liệu có thuộc đúng tổ chức/tenant được phép hay không.
+- **Scope/authority:** permission to invoke the "read orders" category of operations.
+- **Object-level authorization:** permission to read **this specific order**.
+- **Tenant isolation:** whether the data belongs to the permitted organization/tenant.
 
-Một cách dùng method security:
+One way to use method security:
 
 ```java
 @Service
@@ -405,7 +405,7 @@ public class OrderQueryService {
 }
 ```
 
-Bean `orderAccess` có thể kiểm quyền ở database:
+The `orderAccess` bean can check permissions against the database:
 
 ```java
 @Component("orderAccess")
@@ -430,40 +430,40 @@ public class OrderAccess {
 }
 ```
 
-Ví dụ giả định `authentication.getName()` được ánh xạ từ `sub` đã xác thực. Với JWT converter tùy chỉnh, opaque token hoặc token machine-to-machine, cần xác nhận principal đại diện cho user hay service và có nên kết hợp issuer/tenant để định danh duy nhất không. Không tin `userId`/`tenantId` do client tự gửi để quyết định ai được phép.
+This example assumes `authentication.getName()` maps from the verified `sub`. With custom JWT converters, opaque tokens, or machine-to-machine tokens, verify whether the principal represents a user or a service and whether issuer/tenant should be combined for unique identification. Never trust client-sent `userId`/`tenantId` values to decide who is authorized.
 
-**Lưu ý:** `@PreAuthorize` chỉ có hiệu lực khi method security được bật và lời gọi đi qua Spring proxy. Các cuộc gọi trực tiếp giữa phương thức trong cùng bean (*self-invocation*) có thể bỏ qua interception. Hãy kiểm thử luồng controller → service thật, tránh chỉ test gọi method trực tiếp.
+**Note:** `@PreAuthorize` takes effect only when method security is enabled and the invocation passes through a Spring proxy. Direct calls between methods inside the same bean (*self-invocation*) can bypass interception. Test real controller → service paths rather than only invoking the method directly.
 
-## 7. HTTP 401 và 403 khi kiểm tra scope
+## 7. HTTP 401 and 403 When Checking Scopes
 
-| Tình huống | HTTP điển hình | Lý do |
+| Scenario | Typical HTTP | Reason |
 | --- | --- | --- |
-| Không có Bearer token ở endpoint được bảo vệ | `401 Unauthorized` | Chưa xác thực. |
-| JWT hết hạn, chữ ký sai, issuer sai, audience sai | `401 Unauthorized` | Không tạo Authentication được tin cậy. |
-| Opaque token có `active: false` | `401 Unauthorized` | AS không xác nhận token còn hiệu lực. |
-| Token hợp lệ, thiếu scope cần cho method/path | `403 Forbidden` | Đã xác thực nhưng chưa đủ quyền. |
-| Token đủ scope nhưng không sở hữu đối tượng | `403` hoặc `404` theo chính sách | Đã qua request matcher nhưng không có quyền trên tài nguyên. |
-| Introspection timeout hoặc AS không khả dụng | Lỗi xác thực/dịch vụ phù hợp triển khai; không cấp quyền | Không đủ bằng chứng để tin token. |
+| No Bearer token on a protected endpoint | `401 Unauthorized` | Unauthenticated. |
+| Expired JWT, bad signature, wrong issuer, wrong audience | `401 Unauthorized` | Does not establish a trusted Authentication. |
+| Opaque token with `active: false` | `401 Unauthorized` | AS did not confirm the token is active. |
+| Valid token lacking the scope needed for method/path | `403 Forbidden` | Authenticated but insufficient privileges. |
+| Token has enough scope yet does not own the object | `403` or `404` per policy | Passed request matcher but lacks rights on the resource. |
+| Introspection timeout or AS unavailable | Appropriate auth/service error per deployment; grant no access | Insufficient evidence to trust the token. |
 
-Ví dụ thiếu token:
+Missing-token example:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer realm="orders-api"
 ```
 
-Ví dụ token hợp lệ nhưng thiếu `orders:delete`:
+Valid token missing `orders:delete` example:
 
 ```http
 HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer error="insufficient_scope", scope="orders:delete"
 ```
 
-Header thực tế phụ thuộc `AuthenticationEntryPoint`, `AccessDeniedHandler` và cấu hình framework. Không trả full token, thông tin khóa, stack trace, claims nhạy cảm hoặc secret introspection trong response; log an toàn chỉ nên chứa correlation ID, loại lỗi và thông tin cần thiết đã được lọc.
+Actual headers depend on `AuthenticationEntryPoint`, `AccessDeniedHandler`, and framework configuration. Never return full tokens, key details, stack traces, sensitive claims, or introspection secrets in responses; safe logs should contain only correlation IDs, error categories, and sanitized necessary fields.
 
-## 8. Opaque token và request matcher
+## 8. Opaque Tokens and Request Matchers
 
-Nếu authorization server phát hành **opaque access token**, API có thể dùng introspection. Ví dụ `application.yml`:
+If the authorization server issues **opaque access tokens**, the API can use introspection. Example `application.yml`:
 
 ```yaml
 spring:
@@ -476,7 +476,7 @@ spring:
           client-secret: ${RS_INTROSPECTION_SECRET}
 ```
 
-Trong `SecurityFilterChain`, thay cấu hình xác minh JWT bằng:
+In `SecurityFilterChain`, replace JWT verification configuration with:
 
 ```java
 .oauth2ResourceServer(oauth2 ->
@@ -484,7 +484,7 @@ Trong `SecurityFilterChain`, thay cấu hình xác minh JWT bằng:
 )
 ```
 
-Ví dụ AS có thể trả metadata introspection:
+Example introspection metadata returned by the AS:
 
 ```json
 {
@@ -498,13 +498,13 @@ Ví dụ AS có thể trả metadata introspection:
 }
 ```
 
-Spring Security có thể chuyển scope thành `SCOPE_orders:read` và áp **cùng** matcher. Nhưng `active: true` không đủ để kết luận API được cấp quyền: RS cần xác minh issuer/audience, token type, scope, chủ thể và những điều kiện khác theo hợp đồng. Nếu metadata bắt buộc thiếu, không mặc định chấp nhận token.
+Spring Security can convert scopes to `SCOPE_orders:read` and enforce the **same** matchers. However, `active: true` is not enough to conclude the API is authorized: the RS must verify issuer/audience, token type, scopes, subject, and other contractual conditions. If mandatory metadata is missing, never accept the token by default.
 
-Revocation và lưu trữ token ảnh hưởng thời gian token bị lộ còn dùng được. Khi AS thu hồi opaque token, introspection mới có thể trả `active: false`; cache introspection có thể kéo dài thời gian nhận biết. Khi AS thu hồi JWT đã ký, RS chỉ kiểm chữ ký và `exp` có thể vẫn chấp nhận token đến lúc hết hạn. Nếu yêu cầu cắt quyền nhanh, cần TTL ngắn, introspection/denylist hoặc cơ chế đồng bộ trạng thái thu hồi phù hợp. Scope matcher chỉ giới hạn thao tác của Bearer token, **không tự chống replay**.
+Revocation and token storage affect how long a leaked token remains usable. When the AS revokes an opaque token, fresh introspection can return `active: false`; caching introspection results can extend the detection window. When the AS revokes a signed JWT, an RS that checks only signatures and `exp` may keep accepting the token until expiry. If fast access revocation is required, use short TTLs, introspection/denylists, or an appropriate revocation-state sync mechanism. Scope matchers only restrict operations on a Bearer token; **they do not prevent replay on their own**.
 
-## 9. Khi cần converter authority tùy chỉnh
+## 9. When a Custom Authority Converter Is Needed
 
-Nếu authorization server dùng claim `permissions` thay vì `scope`:
+If the authorization server uses a `permissions` claim instead of `scope`:
 
 ```json
 {
@@ -512,7 +512,7 @@ Nếu authorization server dùng claim `permissions` thay vì `scope`:
 }
 ```
 
-Bạn có thể tạo converter cho JWT:
+You can create a converter for JWTs:
 
 ```java
 @Bean
@@ -529,7 +529,7 @@ JwtAuthenticationConverter jwtAuthenticationConverter() {
 }
 ```
 
-Và nối nó vào JWT authentication:
+And wire it into JWT authentication:
 
 ```java
 .oauth2ResourceServer(oauth2 ->
@@ -538,34 +538,34 @@ Và nối nó vào JWT authentication:
 )
 ```
 
-Lúc đó `permissions = ["orders:read"]` trở thành `SCOPE_orders:read`. Tuy nhiên claim `permissions` **không mặc nhiên là OAuth scope**. Chỉ áp cách ánh xạ này khi AS/RS đã định nghĩa cùng ngữ nghĩa; nếu là quyền nội bộ khác, có thể chọn prefix khác như `PERM_` và sửa matcher. Tránh gộp `scope`, `permissions` và `roles` không kiểm soát từ nhiều issuer, vì có thể nâng quyền ngoài dự kiến.
+Then `permissions = ["orders:read"]` becomes `SCOPE_orders:read`. However, a `permissions` claim **is not inherently an OAuth scope**. Apply this mapping only when AS/RS have defined identical semantics; if it represents distinct internal permissions, consider another prefix like `PERM_` and update matchers accordingly. Avoid blindly merging `scope`, `permissions`, and `roles` across multiple issuers, which can escalate privileges unexpectedly.
 
-Converter cho JWT và opaque token có cách cấu hình khác nhau. Khi hệ thống chấp nhận cả hai định dạng, test thực tế để bảo đảm authorities thống nhất và không lấy scope từ dữ liệu không đáng tin cậy.
+Converters for JWTs and opaque tokens have different configuration points. When a system accepts both formats, test empirically to ensure authorities remain consistent and never pull scopes from untrusted data.
 
-## 10. Kiểm thử request matcher theo scope
+## 10. Testing Scope-Based Request Matchers
 
-Một bộ kiểm thử cần kiểm **chính sách HTTP**, **token validation** và **phân quyền đối tượng** riêng biệt.
+A test suite should test **HTTP policy**, **token validation**, and **object authorization** separately.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| `GET /api/orders` với token đúng audience và scope `orders:read` | Qua kiểm tra scope. |
-| `POST /api/orders` chỉ với `orders:read` | `403` do thiếu `orders:write`. |
-| `DELETE /api/orders/123` chỉ với `orders:write` | `403` do thiếu `orders:delete`. |
-| `DELETE /api/orders/123` với `orders:delete` | Qua scope, vẫn kiểm quyền trên đơn hàng. |
-| `GET /api/orders/123` chỉ với `orders:write` | Bị từ chối nếu không khai báo quan hệ bao hàm. |
-| `GET /api/admin/audit` với token hợp lệ bất kỳ | Bị fallback `denyAll` từ chối. |
-| `GET /actuator/health` không có token | `permitAll` khi route public đã cấu hình đúng. |
-| Thiếu Bearer token ở API cần bảo vệ | Thường `401`. |
-| JWT sai chữ ký hoặc hết hạn | Thường `401` trước khi đến matcher. |
-| JWT scope đúng nhưng `aud = profile-api` | Bị từ chối do audience sai. |
-| Opaque token `active: false` | Bị từ chối xác thực. |
-| Token đúng scope nhưng `sub` không có quyền với đơn hàng | Bị từ chối ở chính sách đối tượng. |
-| URL `/api/orders-export` hoặc trailing slash/encoded path | Không bị khớp nhầm quyền của endpoint khác. |
-| CORS preflight từ frontend | Được xử lý có kiểm soát, không mở quyền API ngoài ý muốn. |
+| `GET /api/orders` with right-audience token and scope `orders:read` | Passes scope check. |
+| `POST /api/orders` with only `orders:read` | `403` due to missing `orders:write`. |
+| `DELETE /api/orders/123` with only `orders:write` | `403` due to missing `orders:delete`. |
+| `DELETE /api/orders/123` with `orders:delete` | Passes scope; still enforces order permissions. |
+| `GET /api/orders/123` with only `orders:write` | Denied unless an inclusion relationship is explicitly configured. |
+| `GET /api/admin/audit` with any valid token | Denied by fallback `denyAll`. |
+| `GET /actuator/health` without a token | `permitAll` when the public route is properly configured. |
+| Missing Bearer token on protected API | Typically `401`. |
+| JWT with bad signature or expired | Typically `401` before reaching matchers. |
+| JWT with right scope yet `aud = profile-api` | Rejected for wrong audience. |
+| Opaque token with `active: false` | Authentication rejected. |
+| Token with right scope yet `sub` lacks rights to the order | Denied at object policy. |
+| URL `/api/orders-export` or trailing slash/encoded path | Does not mistakenly match permissions of another endpoint. |
+| CORS preflight from frontend | Handled cleanly without unintentionally opening API access. |
 
-### 10.1. Test lớp request authorization với MockMvc
+### 10.1. Testing the Request Authorization Layer with MockMvc
 
-Với `spring-security-test`, `jwt()` tạo Authentication thử nghiệm và chỉ định authorities, giúp xác minh luật matcher mà không cần gọi issuer. Ví dụ sau cần controller cùng cấu hình test thích hợp:
+With `spring-security-test`, `jwt()` builds a test Authentication with specified authorities, verifying matcher rules without calling an issuer. The example below requires a controller and matching test configuration:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -595,57 +595,57 @@ class OrdersScopeSecurityTest {
 }
 ```
 
-Đoạn kiểm thử minh họa cần nằm trong lớp test có cấu hình `@SpringBootTest` + `@AutoConfigureMockMvc` hoặc test slice tương ứng, controller và dependencies phù hợp. **`jwt()` mock bỏ qua việc xác minh chữ ký, issuer, audience và expiration**, nên cần thêm integration test thật với JWT ký của môi trường test hoặc mock JWKS/introspection endpoint.
+This illustrative snippet needs to reside in a test class configured with `@SpringBootTest` + `@AutoConfigureMockMvc` or an equivalent test slice, along with the controller and dependencies. **`jwt()` mocks bypass signature, issuer, audience, and expiration checks**, so add true integration tests using test-signed JWTs or mock JWKS/introspection endpoints.
 
-### 10.2. Kiểm thứ tự matcher bằng thử nghiệm âm tính
+### 10.2. Testing Matcher Order with Negative Tests
 
-Gửi `DELETE /api/orders/123` với Authentication có `SCOPE_orders:read` nhưng không có `SCOPE_orders:delete`. Kết quả **phải bị từ chối** ở request authorization. Nếu được cho qua, hãy kiểm xem một rule rộng như `/api/**.authenticated()` có đứng trước matcher DELETE hoặc matcher thiếu method hay không.
+Send `DELETE /api/orders/123` with an Authentication carrying `SCOPE_orders:read` but not `SCOPE_orders:delete`. The result **must be rejected** by request authorization. If it passes, inspect whether a broad rule like `/api/**.authenticated()` precedes the DELETE matcher or whether a matcher omits the HTTP method.
 
-Sau khi thêm endpoint hoặc đổi routing, kiểm lại cả fallback `denyAll` và các trường hợp `HEAD`, `OPTIONS` nếu ứng dụng hỗ trợ. Request matcher là một phần của hợp đồng bảo mật API, cần thay đổi đồng bộ với controller mappings.
+Whenever adding endpoints or changing routing, re-verify both the `denyAll` fallback and `HEAD`/`OPTIONS` cases if supported by the application. Request matchers are part of the API security contract and must evolve in lockstep with controller mappings.
 
-## 11. Sai sót thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `hasAuthority("orders:read")` với converter mặc định | Không khớp `SCOPE_orders:read`, gây từ chối không mong muốn. | Dùng đúng authority, test converter. |
-| Dùng `hasRole("orders:read")` | Tự thêm tiền tố `ROLE_`, không đúng scope. | Dùng `hasAuthority("SCOPE_orders:read")`. |
-| Matcher chỉ theo path cho cả GET/DELETE | Token chỉ đọc có thể vượt qua bước kiểm scope thao tác ghi. | Phân biệt rõ HTTP method. |
-| Rule `/api/**` quá rộng đứng trước rule cụ thể | Rule cụ thể không được đánh giá. | Sắp xếp rule cụ thể trước. |
-| Dùng `authenticated()` làm fallback vô điều kiện | API mới có thể chỉ cần bất kỳ token hợp lệ. | Cân nhắc `denyAll` cho API yêu cầu scope. |
-| Decode JWT rồi tin scope | Kẻ tấn công sửa claim có thể lấy quyền nếu không verify. | Bắt buộc kiểm chữ ký, issuer, audience, time. |
-| Không kiểm `aud` | Token cho API khác bị dùng sai. | Chặn token không dành cho resource server này. |
-| Có scope `orders:read` thì xem được mọi đơn hàng | Lộ dữ liệu người khác hoặc tenant khác. | Kiểm quyền ở service/domain theo từng bản ghi. |
-| Mặc định `write` bao hàm `read` | Quy tắc phân quyền không nhất quán. | Khai báo OR/AND hoặc cấp đủ scope rõ ràng. |
-| Bật `@PreAuthorize` nhưng không bật method security | Bỏ qua bước kiểm quyền dịch vụ. | Dùng `@EnableMethodSecurity`, test qua proxy. |
-| Tắt CSRF trong ứng dụng dùng cookie auth | Rủi ro CSRF với thao tác thay đổi trạng thái. | Áp CSRF theo mô hình xác thực thực tế. |
-| Token bị thu hồi nhưng RS chỉ kiểm JWT cục bộ | Token còn hạn có thể tiếp tục dùng. | TTL ngắn và cơ chế kiểm trạng thái bổ sung khi cần. |
-| Log access token khi debug lỗi 403 | Token bị đọc trộm và phát lại. | Redact token; log dữ liệu tối thiểu. |
+| Using `hasAuthority("orders:read")` with default converter | Does not match `SCOPE_orders:read`, causing unexpected denials. | Use the exact authority name and test the converter. |
+| Using `hasRole("orders:read")` | Prepends `ROLE_`, inappropriate for scopes. | Use `hasAuthority("SCOPE_orders:read")`. |
+| Path-only matcher covering both GET and DELETE | Read-only token can pass write-operation scope checks. | Distinguish HTTP methods explicitly. |
+| Broad `/api/**` rule placed before specific rules | Specific rules are never evaluated. | Order specific rules first. |
+| Using `authenticated()` as an unconditional fallback | New APIs might require only any valid token. | Consider `denyAll` for APIs requiring scopes. |
+| Decoding JWT and trusting scope without verification | Attackers can tamper with claims to gain privileges. | Mandate signature, issuer, audience, and time verification. |
+| Not checking `aud` | Tokens issued for other APIs are misused. | Reject tokens not intended for this resource server. |
+| Having `orders:read` scope allows viewing all orders | Exposes other users' or tenants' data. | Check permissions at service/domain level per record. |
+| Assuming `write` implies `read` | Inconsistent authorization rules. | Declare OR/AND explicitly or issue sufficient scopes clearly. |
+| Adding `@PreAuthorize` without enabling method security | Service permission checks are bypassed. | Add `@EnableMethodSecurity` and test through proxy. |
+| Disabling CSRF in an app using cookie auth | CSRF risk on state-changing operations. | Apply CSRF matching the actual authentication model. |
+| Token revoked yet RS checks JWT locally | Unexpired tokens remain usable. | Short TTLs and additional state checks when needed. |
+| Logging access tokens while debugging 403 errors | Tokens can be stolen and replayed. | Redact tokens; log minimal data. |
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercise
 
-API hóa đơn có:
+An invoices API has:
 
-- `GET /api/invoices/{id}` đòi hỏi `invoices:read`.
-- `POST /api/invoices` đòi hỏi `invoices:write`.
-- `DELETE /api/invoices/{id}` đòi hỏi `invoices:delete`.
+- `GET /api/invoices/{id}` requires `invoices:read`.
+- `POST /api/invoices` requires `invoices:write`.
+- `DELETE /api/invoices/{id}` requires `invoices:delete`.
 
-Authorization server cấp access token có `aud = invoices-api`, `sub = user-7` và `scope = "invoices:read invoices:write"`. Hóa đơn `invoice-12` thuộc `user-9`.
+The authorization server issues an access token with `aud = invoices-api`, `sub = user-7`, and `scope = "invoices:read invoices:write"`. Invoice `invoice-12` belongs to `user-9`.
 
-**Câu hỏi 1: Matcher bảo vệ đọc hóa đơn?**
+**Question 1: Matcher protecting invoice reads?**
 
 ```java
 .requestMatchers(HttpMethod.GET, "/api/invoices/**")
     .hasAuthority("SCOPE_invoices:read")
 ```
 
-Nếu API có route `GET /api/invoices`, thêm route đó vào matcher tương ứng.
+If the API also exposes `GET /api/invoices`, include that route in the corresponding matcher.
 
-**Câu hỏi 2: Có thể DELETE invoice-12 không?** Không. Token không chứa `SCOPE_invoices:delete`.
+**Question 2: Can it DELETE invoice-12?** No. The token does not contain `SCOPE_invoices:delete`.
 
-**Câu hỏi 3: Có thể GET invoice-12 không?** Token đủ scope đọc nên qua bước request matcher, nhưng subject `user-7` không sở hữu `invoice-12`. Service phải từ chối nếu không có chính sách ủy quyền khác.
+**Question 3: Can it GET invoice-12?** The token has enough read scope to pass the request matcher, yet subject `user-7` does not own `invoice-12`. The service must deny it unless another authorization policy applies.
 
-**Câu hỏi 4: Nếu token có audience `orders-api` thì sao?** API `invoices-api` phải từ chối token trước khi thực hiện request authorization, dù scope có chữ `invoices:read`.
+**Question 4: What if the token has audience `orders-api`?** `invoices-api` must reject the token before performing request authorization, even though the scope says `invoices:read`.
 
-**Câu hỏi 5: Scope matcher có chặn token bị đánh cắp và replay không?** Không tự làm được. Nó chỉ giới hạn thao tác của ai đang nắm Bearer token. Muốn giảm rủi ro cần HTTPS, bảo vệ lưu trữ token, TTL phù hợp, thu hồi và cơ chế ràng buộc bên gửi (DPoP/mTLS) khi hệ thống hỗ trợ.
+**Question 5: Do scope matchers stop stolen and replayed tokens?** Not on their own. They only restrict what someone holding the Bearer token can invoke. To reduce risk, enforce HTTPS, protect token storage, use appropriate TTLs, support revocation, and use sender-constraining mechanisms (DPoP/mTLS) when supported by the system.
 
-**Ghi nhớ:** `requestMatchers(HttpMethod, path).hasAuthority("SCOPE_...")` biến scope **đã được xác minh** thành quy tắc HTTP cụ thể. Hãy kiểm tra đúng method/path, xếp rule theo thứ tự, chặn route chưa khai báo và luôn phân quyền trên từng tài nguyên ngoài scope.
+**Key takeaway:** `requestMatchers(HttpMethod, path).hasAuthority("SCOPE_...")` turns **verified** scopes into concrete HTTP rules. Check exact methods/paths, order rules carefully, block undeclared routes, and always authorize per resource beyond scopes.

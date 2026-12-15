@@ -1,196 +1,196 @@
-# Case study: Đăng nhập bằng password
+# Case Study: Password-Based Login
 
-## 1. Bối cảnh
+## 1. Context
 
-Công ty giả định An Phú có một cổng nhân viên dùng trên trình duyệt để xem thông tin cá nhân, tra cứu tài liệu nội bộ và gửi yêu cầu nghiệp vụ. Nhân viên đăng nhập bằng email công ty và password. Một số nhóm, chẳng hạn quản trị viên hoặc nhân viên truy cập dữ liệu nhạy cảm, phải hoàn tất MFA theo policy sau khi password được xác minh.
+The fictional company An Phu has a browser-based employee portal for viewing personal information, looking up internal documents, and submitting business requests. Employees log in with their corporate email and password. Certain groups, such as administrators or employees accessing sensitive data, must complete MFA according to policy after their password is verified.
 
-Hệ thống hiện tại có ba vấn đề:
+The current system has three issues:
 
-- Login endpoint trả lỗi khác nhau cho email không tồn tại và password sai, khiến người ngoài có thể dò tài khoản.
-- Password được lưu bằng hash cũ với cost thấp; các request sai liên tục làm CPU tăng cao.
-- Sau đăng nhập, session ID không được xoay và cookie chưa có đầy đủ thuộc tính bảo vệ.
+- The login endpoint returns different errors for a non-existent email versus a wrong password, allowing outsiders to enumerate accounts.
+- Passwords are stored using an old hash with a low cost; continuous failed requests cause high CPU usage.
+- After login, the session ID is not rotated, and cookies lack full protective attributes.
 
-Nhóm kỹ thuật cần thiết kế lại luồng đăng nhập password, giữ trải nghiệm quen thuộc cho nhân viên và giảm nguy cơ account takeover, enumeration, brute force, credential stuffing và session hijacking.
+The engineering team needs to redesign the password login flow, preserve a familiar experience for employees, and reduce the risks of account takeover, enumeration, brute force, credential stuffing, and session hijacking.
 
-Case study này tập trung vào một ứng dụng web dùng password. Nó cũng chỉ ra vị trí cần nối với MFA, account recovery và session lifecycle trong module SECURITY_AUTHENTICATION_FUNDAMENTALS.
+This case study focuses on a password-based web application. It also points out where to connect with MFA, account recovery, and session lifecycle in the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module.
 
-## 2. Mục tiêu và phạm vi
+## 2. Objectives and Scope
 
-### Mục tiêu
+### Objectives
 
-1. Chỉ cấp session sau khi password được xác minh và mọi factor bắt buộc đã hoàn tất.
-2. Không để response công khai tiết lộ email có tồn tại hay không.
-3. Bảo vệ password verifier trước database disclosure.
-4. Giới hạn tốc độ và concurrency trước các bước tốn tài nguyên.
-5. Chống replay, session fixation và CSRF trong luồng browser.
-6. Ghi đủ sự kiện bảo mật để phát hiện abuse nhưng không log bí mật.
-7. Có quy trình password reset và thu hồi session an toàn.
+1. Issue a session only after the password is verified and all required factors are completed.
+2. Do not let public responses disclose whether an email exists.
+3. Protect password verifiers against database disclosure.
+4. Limit rate and concurrency before resource-intensive steps.
+5. Defend against replay, session fixation, and CSRF in browser flows.
+6. Log sufficient security events to detect abuse without logging secrets.
+7. Establish a secure password reset and session revocation process.
 
-### Phạm vi
+### Scope
 
 - Browser-based employee portal.
-- Email công ty làm account identifier.
-- Password verification phía server.
-- MFA step-up theo nhóm người dùng hoặc risk policy.
-- Server-side session với cookie.
-- Password reset qua kênh liên hệ đã xác minh.
-- Audit, monitoring và rate limiting.
+- Corporate email as the account identifier.
+- Server-side password verification.
+- MFA step-up by user group or risk policy.
+- Server-side session with cookies.
+- Password reset via verified contact channel.
+- Auditing, monitoring, and rate limiting.
 
-### Ngoài phạm vi
+### Out of Scope
 
-- Đăng nhập không mật khẩu bằng passkey.
-- Federation SAML/OIDC với IdP bên ngoài.
-- Workload identity và API key.
-- Thiết kế chi tiết hệ thống HR hoặc provisioning tài khoản.
+- Passwordless login using passkeys.
+- SAML/OIDC federation with external IdPs.
+- Workload identity and API keys.
+- Detailed design of the HR system or account provisioning.
 
-Các phần ngoài phạm vi có thể được tích hợp sau, nhưng phải giữ nguyên các ranh giới tin cậy và nguyên tắc bảo vệ session/credential được nêu trong case study.
+Out-of-scope components may be integrated later, provided they preserve the trust boundaries and session/credential protection principles outlined in this case study.
 
-## 3. Yêu cầu bảo mật và giả định
+## 3. Security Requirements and Assumptions
 
-| Yêu cầu | Thiết kế được chọn | Lý do |
+| Requirement | Chosen Design | Rationale |
 | --- | --- | --- |
-| Confidentiality | TLS cho mọi request login/reset; không ghi password vào log. | Bảo vệ credential trên đường truyền và trong vận hành. |
-| Password storage | Password hashing chuyên dụng, salt ngẫu nhiên riêng cho từng account. | Làm chậm offline guessing khi verifier bị lộ. |
-| Authentication response | Generic error cho các trường hợp không xác thực được. | Giảm account enumeration. |
-| Online abuse | Rate limit theo source, account hint, tenant và global capacity. | Giảm brute force, spraying và overload. |
-| MFA | Bắt buộc theo policy; không tự downgrade khi provider lỗi. | Giữ assurance cho nhóm và thao tác rủi ro cao. |
-| Session | Xoay session ID sau authentication, cookie bảo vệ và timeout. | Giảm session fixation và chiếm session kéo dài. |
-| Recovery | Token ngẫu nhiên, ngắn hạn, dùng một lần và gửi qua kênh đã xác minh. | Tránh biến reset thành đường bypass login. |
-| Audit | Ghi event và kết quả, không ghi secret. | Hỗ trợ phát hiện và điều tra. |
+| Confidentiality | TLS for all login/reset requests; never write passwords to logs. | Protects credentials in transit and during operations. |
+| Password storage | Purpose-built password hashing with a unique random salt per account. | Slows down offline guessing if verifiers are leaked. |
+| Authentication response | Generic error for all unauthenticated outcomes. | Reduces account enumeration. |
+| Online abuse | Rate limiting by source, account hint, tenant, and global capacity. | Mitigates brute force, spraying, and overload. |
+| MFA | Mandatory per policy; do not automatically downgrade on provider failure. | Preserves assurance for high-risk groups and operations. |
+| Session | Rotate session ID after authentication, protected cookies, and timeouts. | Reduces session fixation and prolonged session hijacking. |
+| Recovery | Random, short-lived, single-use token sent via a verified channel. | Prevents reset from becoming a login bypass path. |
+| Audit | Log events and outcomes without logging secrets. | Supports detection and investigation. |
 
-Giả định:
+Assumptions:
 
-- Mỗi nhân viên có một account nội bộ với email đã được xác minh qua quy trình onboarding.
-- Email là identifier để tìm account, không phải secret.
-- Ứng dụng có HTTPS và domain chính thức được kiểm soát.
-- Password verifier được truy cập qua authentication service; client không truy cập database.
-- Policy engine hoặc cấu hình nội bộ xác định nhóm nào cần MFA.
-- Đội vận hành có thể thu hồi session và vô hiệu hóa account khi phát hiện compromise.
+- Each employee has an internal account with an email verified through the onboarding process.
+- Email is an identifier to look up an account, not a secret.
+- The application uses HTTPS and controls its official domain.
+- Password verifiers are accessed through the authentication service; clients never access the database.
+- A policy engine or internal configuration determines which groups require MFA.
+- The operations team can revoke sessions and disable accounts when compromise is detected.
 
-## 4. Actor, asset và trust boundary
+## 4. Actors, Assets, and Trust Boundaries
 
-### Actor
+### Actors
 
-| Actor | Trách nhiệm |
+| Actor | Responsibility |
 | --- | --- |
-| Nhân viên | Nhập email và password; hoàn tất MFA nếu được yêu cầu. |
-| Browser | Gửi login request và giữ session cookie. |
-| Web application | Điều phối login, tạo session và phục vụ portal. |
-| Authentication service | Tìm account, xác minh password và áp dụng login policy. |
-| Credential database | Lưu account reference, password verifier và trạng thái account. |
-| MFA service | Tạo và xác minh challenge/factor khi policy yêu cầu. |
-| Session store | Lưu trạng thái session và hỗ trợ thu hồi. |
-| Email provider | Gửi thông báo hoặc password reset link tới địa chỉ đã xác minh. |
-| Security monitoring | Nhận event đã loại secret để phát hiện abuse. |
+| Employee | Enters email and password; completes MFA if required. |
+| Browser | Sends login requests and stores the session cookie. |
+| Web application | Orchestrates login, creates sessions, and serves the portal. |
+| Authentication service | Looks up accounts, verifies passwords, and enforces login policy. |
+| Credential database | Stores account references, password verifiers, and account state. |
+| MFA service | Issues and verifies challenges/factors when required by policy. |
+| Session store | Stores session state and supports revocation. |
+| Email provider | Sends notifications or password reset links to verified addresses. |
+| Security monitoring | Receives secret-scrubbed events to detect abuse. |
 
-### Asset
+### Assets
 
-- Email/account identifier và internal subject ID.
-- Password do người dùng gửi trong request.
-- Password verifier, salt và pepper reference nếu có.
-- MFA seed hoặc factor reference, challenge và recovery metadata.
-- Pre-authentication transaction và session ID.
-- Session cookie, CSRF token và reset token.
-- Audit event, login history và risk signal.
+- Email/account identifier and internal subject ID.
+- Password submitted by the user in the request.
+- Password verifier, salt, and pepper reference if applicable.
+- MFA seed or factor reference, challenge, and recovery metadata.
+- Pre-authentication transaction and session ID.
+- Session cookie, CSRF token, and reset token.
+- Audit events, login history, and risk signals.
 
-### Trust boundary
+### Trust Boundaries
 
-1. Browser và public network sang web application.
-2. Web application sang authentication service.
-3. Authentication service sang credential database.
-4. Authentication service sang MFA provider.
-5. Web application sang session store.
-6. Recovery service sang email provider.
-7. Các service nội bộ sang log/monitoring pipeline.
+1. Browser and public network to web application.
+2. Web application to authentication service.
+3. Authentication service to credential database.
+4. Authentication service to MFA provider.
+5. Web application to session store.
+6. Recovery service to email provider.
+7. Internal services to log/monitoring pipeline.
 
-TLS bảo vệ kênh truyền nhưng không thay thế xác minh principal hoặc authorization. Request từ browser luôn là dữ liệu không đáng tin cho tới khi server xác minh.
+TLS protects the transport channel but does not replace principal verification or authorization. Requests from a browser are always untrusted data until verified by the server.
 
-## 5. Kiến trúc luồng đăng nhập
+## 5. Login Flow Architecture
 
-Thiết kế dùng password verification ở server. Browser không tự xác minh password và không nhận password verifier.
+The design uses server-side password verification. The browser never verifies passwords itself and never receives the password verifier.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Nhân viên
+    participant U as Employee
     participant B as Browser
     participant W as Web App
     participant A as Auth Service
     participant DB as Credential DB
     participant M as MFA Service
     participant S as Session Store
-    U->>B: Nhập email và password
-    B->>W: POST /login qua TLS
-    W->>A: Yêu cầu xác thực
-    A->>A: Kiểm tra kích thước, định dạng và quota
-    A->>DB: Tìm account theo identifier đã chuẩn hóa
-    DB-->>A: Account + verifier hoặc không tìm thấy
-    A->>A: Verify password thật hoặc dummy verifier
-    A->>A: Kiểm tra account state và policy
-    alt MFA bắt buộc
-        A->>M: Tạo/kiểm tra MFA challenge
-        M-->>A: Factor đã xác minh
+    U->>B: Enter email and password
+    B->>W: POST /login over TLS
+    W->>A: Request authentication
+    A->>A: Check size, format, and quota
+    A->>DB: Look up account by normalized identifier
+    DB-->>A: Account + verifier or not found
+    A->>A: Verify real password or dummy verifier
+    A->>A: Check account state and policy
+    alt MFA required
+        A->>M: Create/verify MFA challenge
+        M-->>A: Factor verified
     end
     A-->>W: Authentication result
-    W->>S: Tạo session ID mới
-    S-->>W: Session đã lưu
+    W->>S: Create new session ID
+    S-->>W: Session saved
     W-->>B: Set-Cookie session
-    B-->>U: Hiển thị portal
+    B-->>U: Display portal
 ~~~
 
-Sơ đồ mô tả luồng khái niệm. Trong triển khai, có thể tách bước MFA thành nhiều request và dùng pre-authentication transaction riêng. Session đầy đủ chỉ được tạo sau khi tất cả factor bắt buộc hoàn tất.
+The diagram illustrates the conceptual flow. In implementation, the MFA step may be split into multiple requests and use a dedicated pre-authentication transaction. A full session is only created after all required factors are completed.
 
-## 6. Account identifier và chuẩn hóa input
+## 6. Account Identifiers and Input Normalization
 
-Email công ty được dùng làm account identifier. Hệ thống cần thống nhất quy tắc chuẩn hóa để cùng một địa chỉ không tạo ra nhiều account hoặc nhiều rate-limit key.
+Corporate email is used as the account identifier. The system must standardize normalization rules so that the same address does not create multiple accounts or multiple rate-limit keys.
 
-Các bước:
+Steps:
 
-1. Kiểm tra content type và giới hạn kích thước request body.
-2. Từ chối identifier rỗng, quá dài hoặc sai định dạng cơ bản.
-3. Áp dụng quy tắc canonicalization thống nhất với quy trình provisioning.
-4. Không tự ý thay đổi phần local-part theo quy tắc riêng của nhà cung cấp email nếu hệ thống chưa quy định.
-5. Dùng internal subject ID làm khóa principal ổn định sau khi tìm thấy account.
+1. Validate content type and enforce request body size limits.
+2. Reject empty, overly long, or basically malformed identifiers.
+3. Apply canonicalization rules consistent with the provisioning process.
+4. Do not arbitrarily alter the local-part according to email-provider-specific rules unless the system explicitly specifies it.
+5. Use the internal subject ID as the stable principal key after locating the account.
 
-Không dùng email làm secret hoặc bằng chứng danh tính. Việc biết email không đủ để reset password hay thay đổi MFA.
+Never use email as a secret or proof of identity. Knowing an email is insufficient to reset a password or modify MFA.
 
-## 7. Lưu password an toàn
+## 7. Secure Password Storage
 
-### 7.1. Password verifier
+### 7.1. Password Verifier
 
-Khi nhân viên tạo hoặc đổi password, server tạo verifier bằng password hashing algorithm chuyên dụng, chẳng hạn Argon2id hoặc một lựa chọn phù hợp với nền tảng và policy hiện hành. Mỗi account có salt ngẫu nhiên riêng. Hệ thống lưu verifier cùng thuật toán và tham số để có thể xác minh và nâng cấp sau này.
+When an employee creates or changes a password, the server generates a verifier using a purpose-built password hashing algorithm, such as Argon2id or an option suitable for the platform and current policy. Each account has its own random salt. The system stores the verifier along with the algorithm and parameters so it can be verified and upgraded later.
 
-Không lưu password plaintext, không mã hóa password bằng khóa có thể giải mã lại và không dùng hash nhanh tổng quát như SHA-256 đơn lẻ để lưu password.
+Never store plaintext passwords, never encrypt passwords with a decryptable key, and never use a general-purpose fast hash such as standalone SHA-256 to store passwords.
 
-### 7.2. Cost parameters
+### 7.2. Cost Parameters
 
-Cost cần được benchmark trên phần cứng production để chống offline guessing nhưng không làm login hợp lệ quá chậm. Tham số nên được cấu hình và version hóa. Khi đăng nhập thành công với verifier cũ, hệ thống có thể rehash bằng tham số mới rồi cập nhật có kiểm soát.
+Cost parameters must be benchmarked on production hardware to resist offline guessing without making legitimate logins too slow. Parameters should be configurable and versioned. Upon successful login with an older verifier, the system can rehash with new parameters and perform a controlled update.
 
-Không giảm cost tự động trong lúc overload. Điều đó giải quyết áp lực CPU bằng cách làm yếu password storage. Hãy dùng admission control và giới hạn concurrency.
+Never automatically lower cost during overload. Doing so trades CPU pressure for weakened password storage. Use admission control and concurrency limits instead.
 
-### 7.3. Pepper và secret management
+### 7.3. Pepper and Secret Management
 
-Một số kiến trúc có thể dùng pepper bổ sung được quản lý ngoài database, chẳng hạn trong KMS/HSM. Nếu áp dụng:
+Some architectures may use an additional pepper managed outside the database, such as in a KMS/HSM. If applied:
 
-- Không lưu pepper cùng database verifier.
-- Chỉ authentication service được quyền dùng key theo policy.
-- Có kế hoạch rotation và xử lý verifier trong giai đoạn chuyển đổi.
-- Không để pepper xuất hiện trong log, environment dump hoặc source control.
+- Never store the pepper alongside the database verifier.
+- Only the authentication service is authorized to use the key per policy.
+- Maintain a rotation plan and handle verifiers during transition periods.
+- Never let the pepper appear in logs, environment dumps, or source control.
 
-Pepper là lớp phòng thủ bổ sung, không thay salt riêng và password hashing chuyên dụng.
+A pepper is an additional defense layer; it does not replace per-account salts and purpose-built password hashing.
 
-### 7.4. Password policy
+### 7.4. Password Policy
 
-- Cho phép passphrase dài và password manager.
-- Cho phép paste/autofill để khuyến khích mật khẩu mạnh.
-- Không cắt cụt password âm thầm.
-- Chặn password phổ biến hoặc đã biết bị lộ theo nguồn dữ liệu được phê duyệt.
-- Không áp dụng quy tắc thành phần ký tự phức tạp mà không có đánh giá usability/security.
-- Không bắt buộc đổi password định kỳ nếu không có dấu hiệu compromise hoặc yêu cầu cụ thể.
-- Hỗ trợ đổi password và thu hồi session khi người dùng nghi ngờ bị lộ.
+- Allow long passphrases and password managers.
+- Allow paste/autofill to encourage strong passwords.
+- Never silently truncate passwords.
+- Block common or known breached passwords according to approved data sources.
+- Do not impose complex character-composition rules without a usability/security evaluation.
+- Do not force periodic password rotation without signs of compromise or specific requirements.
+- Support password changes and session revocation when a user suspects exposure.
 
-## 8. Login request và phản hồi
+## 8. Login Request and Response
 
-Ví dụ request:
+Example request:
 
 ~~~http
 POST /login
@@ -202,7 +202,7 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ phản hồi khi không xác thực được:
+Example response on authentication failure:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -210,26 +210,26 @@ Content-Type: application/json
 
 {
   "error": "authentication_failed",
-  "message": "Thông tin đăng nhập không hợp lệ."
+  "message": "Invalid login credentials."
 }
 ~~~
 
-Không trả riêng các thông báo như “email không tồn tại”, “password sai”, “account bị khóa” hoặc “chưa đăng ký MFA” cho caller chưa xác thực. Các lý do chi tiết có thể được ghi vào audit nội bộ với quyền truy cập hạn chế.
+Never return distinct messages such as "email does not exist", "wrong password", "account is locked", or "MFA not enrolled" to an unauthenticated caller. Detailed reasons may be recorded in internal audits with restricted access.
 
-Khi vượt quota, có thể trả 429 Too Many Requests hoặc phản hồi tạm thời phù hợp theo policy. Cần tránh để khác biệt này tiết lộ account tồn tại; quota nên áp dụng cả với account hint không tồn tại.
+When a quota is exceeded, the server may return `429 Too Many Requests` or an appropriate temporary response per policy. Avoid letting this difference reveal account existence; quotas should apply even to non-existent account hints.
 
-## 9. Password verification và timing protection
+## 9. Password Verification and Timing Protection
 
-Nếu account không tồn tại, trả lỗi ngay sẽ nhanh hơn nhánh account tồn tại cần chạy password hash. Attacker có thể đo timing để dò email hợp lệ.
+If an account does not exist, returning an error immediately is faster than the existing-account branch that runs password hashing. An attacker could measure timing to probe valid emails.
 
-Thiết kế dùng dummy verifier:
+Design using a dummy verifier:
 
-1. Tìm account theo identifier đã chuẩn hóa.
-2. Nếu tìm thấy, lấy verifier thật.
-3. Nếu không tìm thấy, dùng dummy verifier đã tạo sẵn với cùng scheme và cost.
-4. Chạy password verification trong cả hai trường hợp.
-5. Chỉ chấp nhận nếu account tồn tại, password đúng và account state cho phép.
-6. Trả cùng response cho các trường hợp không xác thực được.
+1. Look up the account by normalized identifier.
+2. If found, retrieve the real verifier.
+3. If not found, use a pre-generated dummy verifier with the same scheme and cost.
+4. Execute password verification in both cases.
+5. Accept only if the account exists, the password matches, and the account state permits login.
+6. Return the same response for all unauthenticated cases.
 
 ~~~ts
 async function verifyLogin(email: string, password: string) {
@@ -248,184 +248,184 @@ async function verifyLogin(email: string, password: string) {
 }
 ~~~
 
-Đây là pseudocode, không phải mã production. Dummy verifier phải được tạo sẵn với cùng thuật toán và cost tương đương verifier thật. Không ghi password, verifier hoặc giá trị secret vào log. Việc cân bằng password verification không làm mọi request có thời gian giống hệt nhau; cần kết hợp rate limit và kiểm thử phân phối latency.
+This is pseudocode, not production code. The dummy verifier must be pre-generated with the same algorithm and equivalent cost as real verifiers. Never log passwords, verifiers, or secret values. Balancing password verification does not make every request take identical time; combine it with rate limiting and latency distribution testing.
 
-## 10. Rate limiting và chống online guessing
+## 10. Rate Limiting and Online Guessing Defense
 
-Hệ thống phối hợp nhiều lớp quota:
+The system coordinates multiple quota layers:
 
-| Chiều giới hạn | Mục đích |
+| Limit Dimension | Purpose |
 | --- | --- |
-| Source/network | Giảm burst từ một nguồn; lưu ý NAT/VPN có thể dùng chung. |
-| Account hint | Giảm brute force vào một identifier; áp dụng cả account không tồn tại. |
-| Tenant/client | Tránh một tổ chức hoặc ứng dụng chiếm hết capacity. |
-| Device/pre-auth session | Bổ sung tín hiệu lạm dụng nhưng không coi fingerprint là định danh chắc chắn. |
-| Global KDF concurrency | Giữ CPU/memory trong giới hạn đã benchmark. |
-| MFA/recovery endpoint | Chống OTP guessing, push fatigue, SMS pumping và email bombing. |
+| Source/network | Reduces bursts from a single source; note that NAT/VPN may be shared. |
+| Account hint | Mitigates brute force against a single identifier; applies to non-existent accounts too. |
+| Tenant/client | Prevents one organization or application from exhausting capacity. |
+| Device/pre-auth session | Adds abuse signals without treating fingerprints as definitive identity. |
+| Global KDF concurrency | Keeps CPU/memory within benchmarked limits. |
+| MFA/recovery endpoint | Defends against OTP guessing, push fatigue, SMS pumping, and email bombing. |
 
-Ưu tiên progressive throttling/cooldown thay vì khóa cứng account sau vài lần sai. Account lockout cứng có thể bị attacker lợi dụng để gây denial of service cho nạn nhân.
+Prefer progressive throttling/cooldown over permanent hard account lockouts after a few failed attempts. Hard account lockouts can be abused by attackers to cause denial of service for victims.
 
-Quota phải được kiểm tra trước bước KDF tốn tài nguyên. KDF worker pool và queue cần giới hạn; không xếp request vô hạn để chờ password hashing.
+Quotas must be checked before the resource-intensive KDF step. The KDF worker pool and queue must be bounded; never queue requests indefinitely waiting for password hashing.
 
-## 11. Xử lý account state và MFA policy
+## 11. Account State Handling and MFA Policy
 
-Sau khi password đúng, hệ thống kiểm tra:
+After the password is correct, the system checks:
 
-- Account active hay disabled.
-- Có yêu cầu đổi password hoặc xử lý credential compromise không.
-- Principal thuộc nhóm cần MFA bắt buộc không.
-- Risk policy có yêu cầu step-up do thiết bị mới, vị trí bất thường hoặc thao tác nhạy cảm không.
-- Pre-auth transaction còn hiệu lực và chưa được dùng không.
+- Whether the account is active or disabled.
+- Whether a password change or credential compromise action is required.
+- Whether the principal belongs to a group requiring mandatory MFA.
+- Whether risk policy requires step-up due to a new device, unusual location, or sensitive operation.
+- Whether the pre-auth transaction is still valid and unused.
 
-Nếu MFA bắt buộc, server tạo challenge gắn với principal, login transaction, purpose và thời hạn. Session đầy đủ chưa được cấp cho tới khi factor hợp lệ được xác minh.
+If MFA is required, the server creates a challenge bound to the principal, login transaction, purpose, and expiration. A full session is not issued until a valid factor is verified.
 
-Không tự động bỏ MFA nếu provider không khả dụng. Có thể dùng factor dự phòng đã đăng ký và được policy cho phép; nếu không có phương án phù hợp, từ chối tạm thời.
+Never automatically drop MFA if the provider is unavailable. Approved and enrolled backup factors may be used per policy; if no suitable option exists, fail closed temporarily.
 
-## 12. Pre-authentication transaction
+## 12. Pre-Authentication Transaction
 
-Khi password đúng nhưng MFA còn chờ, hệ thống cần một trạng thái tạm thời:
+When the password is valid but MFA is still pending, the system needs a temporary state:
 
-- Transaction ID ngẫu nhiên, khó đoán.
-- Gắn với browser/session khởi tạo login.
-- Gắn với subject và mục đích đăng nhập.
-- Có expiry ngắn.
-- Có giới hạn số lần thử và số challenge.
-- Không có quyền truy cập tài nguyên nghiệp vụ.
-- Chỉ có thể chuyển sang authenticated state sau khi factor bắt buộc hoàn tất.
+- Random, unpredictable transaction ID.
+- Bound to the browser/session that initiated login.
+- Bound to the subject and login purpose.
+- Short expiry.
+- Bounded attempt and challenge counts.
+- No access to business resources.
+- Can transition to authenticated state only after required factors complete.
 
-Không dùng session đầy đủ rồi chỉ đánh dấu MFA pending ở client. Server phải kiểm tra trạng thái transaction ở mọi endpoint được bảo vệ.
+Never issue a full session and merely mark MFA as pending on the client. The server must check transaction state on every protected endpoint.
 
-## 13. Tạo và bảo vệ session
+## 13. Session Creation and Protection
 
-Sau khi password và MFA policy hoàn tất:
+After password and MFA policy complete:
 
-1. Tạo session ID mới bằng CSPRNG.
-2. Lưu session phía server trước khi gửi cookie.
-3. Xoay hoặc vô hiệu hóa pre-authentication session ID.
-4. Gắn session với subject, assurance level, thời điểm xác thực và expiry.
-5. Gửi cookie với thuộc tính phù hợp.
+1. Generate a new session ID using a CSPRNG.
+2. Store the session server-side before sending the cookie.
+3. Rotate or invalidate the pre-authentication session ID.
+4. Bind the session to subject, assurance level, authentication time, and expiry.
+5. Send the cookie with appropriate attributes.
 
-Cookie minh họa:
+Illustrative cookie:
 
 ~~~http
 Set-Cookie: __Host-employee_session=<opaque-random-value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Giải thích:
+Explanation:
 
-- Secure: chỉ gửi qua HTTPS.
-- HttpOnly: JavaScript không đọc trực tiếp cookie.
-- SameSite: giảm một số rủi ro CSRF; giá trị cần phù hợp luồng ứng dụng.
-- Prefix __Host-: hỗ trợ ràng buộc cookie với host, yêu cầu Secure, Path=/ và không có Domain attribute trong trình duyệt hỗ trợ.
+- `Secure`: sent only over HTTPS.
+- `HttpOnly`: JavaScript cannot directly read the cookie.
+- `SameSite`: reduces certain CSRF risks; value must fit application flows.
+- `__Host-` prefix: helps bind the cookie to the host, requiring `Secure`, `Path=/`, and no `Domain` attribute in supporting browsers.
 
-Cookie không thay thế CSRF protection cho mọi thiết kế. Với state-changing request, ứng dụng cần CSRF token hoặc cơ chế tương đương và kiểm tra Origin/Fetch Metadata theo kiến trúc.
+Cookies do not replace CSRF protection for all designs. For state-changing requests, the application requires a CSRF token or equivalent mechanism and Origin/Fetch Metadata checks per architecture.
 
-## 14. Session lifecycle
+## 14. Session Lifecycle
 
-Session cần có:
+Sessions must include:
 
-- Idle timeout và absolute lifetime.
-- Session rotation sau login, MFA step-up và thay đổi quyền.
-- Thu hồi khi logout, password reset, account disable hoặc phát hiện compromise.
-- Giới hạn số session đồng thời theo policy.
-- Cơ chế kiểm tra session version/revocation state nếu cần thu hồi diện rộng.
-- Không ghi session ID/cookie vào log.
+- Idle timeout and absolute lifetime.
+- Session rotation after login, MFA step-up, and privilege changes.
+- Revocation upon logout, password reset, account disablement, or detected compromise.
+- Concurrent session limits per policy.
+- Session version/revocation state check mechanism if broad revocation is needed.
+- No logging of session IDs/cookies.
 
-Logout phải xóa cookie phía browser và thu hồi record server-side. Chỉ xóa cookie không đảm bảo session đã bị vô hiệu hóa.
+Logout must clear the browser cookie and revoke the server-side record. Clearing only the cookie does not guarantee the session is invalidated.
 
-Khi password được đổi hoặc reset, policy có thể thu hồi toàn bộ session và refresh token hiện có, hoặc yêu cầu re-authentication. Quyết định phải nhất quán và được audit.
+When a password is changed or reset, policy may revoke all existing sessions and refresh tokens, or require re-authentication. The decision must be consistent and audited.
 
-## 15. Password reset và recovery
+## 15. Password Reset and Recovery
 
-Password reset là một phần của authentication protocol, không phải chức năng phụ. Nếu reset yếu hơn login, attacker sẽ đi qua recovery để chiếm account.
+Password reset is part of the authentication protocol, not an auxiliary feature. If reset is weaker than login, attackers will go through recovery to take over accounts.
 
-Luồng đề xuất:
+Recommended flow:
 
-1. Người dùng gửi email account identifier.
-2. Server trả thông báo chung, không tiết lộ account có tồn tại.
-3. Nếu account hợp lệ, tạo reset token ngẫu nhiên, purpose-bound và thời hạn ngắn.
-4. Lưu verifier/hash của reset token, không lưu token plaintext nếu kiến trúc cho phép.
-5. Gửi link qua email đã xác minh bằng queue/outbox.
-6. Khi người dùng mở link, kiểm tra token, expiry, purpose và trạng thái chưa dùng.
-7. Yêu cầu password mới theo policy và cập nhật verifier.
-8. Tiêu thụ reset token nguyên tử.
-9. Thu hồi session/token theo policy và gửi thông báo bảo mật.
-10. Ghi audit event nhưng không ghi reset token hoặc password.
+1. User submits their email account identifier.
+2. Server returns a generic message without revealing whether the account exists.
+3. If the account is eligible, generate a random, purpose-bound, short-lived reset token.
+4. Store a verifier/hash of the reset token rather than plaintext token if architecture allows.
+5. Send the link to the verified email via queue/outbox.
+6. When the user opens the link, verify token, expiry, purpose, and unused state.
+7. Require a new password conforming to policy and update the verifier.
+8. Atomically consume the reset token.
+9. Revoke sessions/tokens per policy and send a security notification.
+10. Record an audit event without logging the reset token or password.
 
-Không cho phép support agent hỏi password hoặc OTP. Thay đổi email recovery hoặc MFA factor phải có xác minh mạnh và audit riêng.
+Never allow support agents to ask for passwords or OTPs. Changing recovery email or MFA factors requires strong verification and separate auditing.
 
-## 16. Threat analysis
+## 16. Threat Analysis
 
-| Threat | Cách khai thác | Kiểm soát |
+| Threat | Exploitation Method | Controls |
 | --- | --- | --- |
-| Brute force | Thử nhiều password cho một account. | Per-account/source quota, progressive throttling, MFA và monitoring. |
-| Credential stuffing | Dùng password/email từ breach khác. | Chặn password đã lộ theo policy, rate limit, risk signal và MFA. |
-| Password spraying | Thử một số password phổ biến trên nhiều account. | Source/global detection, breached-password controls và anomaly monitoring. |
-| Account enumeration | Phân biệt account tồn tại qua message/status/timing. | Generic response, dummy verifier, quota cho mọi account hint và timing tests. |
-| Password database disclosure | Lấy verifier để crack offline. | Argon2id/scheme phù hợp, salt riêng, cost benchmark, least privilege và backup protection. |
-| Phishing | Dụ người dùng nhập password vào site giả. | Domain education, password manager, MFA chống phishing/passkey theo roadmap. |
-| Session fixation | Ép nạn nhân dùng session ID do attacker biết. | Xoay session ID sau login và step-up. |
-| Session hijacking | Đánh cắp cookie/token. | TLS, Secure/HttpOnly, XSS prevention, short lifetime, revoke và endpoint protection. |
-| CSRF | Dùng browser nạn nhân gửi request có cookie. | SameSite, CSRF token, Origin/Fetch Metadata và method policy. |
-| Reset abuse | Dùng recovery để chiếm account hoặc spam email. | One-time token, verified channel, generic response, quota và audit. |
-| KDF exhaustion | Gửi nhiều password sai để làm cạn CPU/memory. | Admission control trước KDF, bounded worker pool và load shedding. |
-| MFA downgrade | Bỏ factor khi provider lỗi. | Không fail open; fallback chỉ theo policy và audit. |
+| Brute force | Trying many passwords against one account. | Per-account/source quota, progressive throttling, MFA, and monitoring. |
+| Credential stuffing | Using passwords/emails from other breaches. | Block breached passwords per policy, rate limits, risk signals, and MFA. |
+| Password spraying | Trying a few common passwords across many accounts. | Source/global detection, breached-password controls, and anomaly monitoring. |
+| Account enumeration | Distinguishing existing accounts via message/status/timing. | Generic response, dummy verifier, quotas for all account hints, and timing tests. |
+| Password database disclosure | Stealing verifiers to crack offline. | Argon2id/suitable scheme, unique salt, benchmarked cost, least privilege, and backup protection. |
+| Phishing | Tricking users into entering passwords on fake sites. | Domain education, password managers, phishing-resistant MFA/passkeys on roadmap. |
+| Session fixation | Forcing a victim to use an attacker-known session ID. | Rotate session ID after login and step-up. |
+| Session hijacking | Stealing cookies/tokens. | TLS, Secure/HttpOnly, XSS prevention, short lifetime, revocation, and endpoint protection. |
+| CSRF | Using the victim's browser to send authenticated cookie requests. | SameSite, CSRF tokens, Origin/Fetch Metadata, and method policy. |
+| Reset abuse | Using recovery to hijack accounts or spam emails. | One-time token, verified channel, generic response, quotas, and auditing. |
+| KDF exhaustion | Sending many wrong passwords to exhaust CPU/memory. | Admission control before KDF, bounded worker pool, and load shedding. |
+| MFA downgrade | Skipping factor when provider fails. | No fail-open; fallback only per policy and audited. |
 
-Không một biện pháp đơn lẻ xử lý tất cả threat. Password hashing bảo vệ dữ liệu lưu trữ nhưng không ngăn phishing; MFA giảm tác động của password bị lộ nhưng session vẫn có thể bị chiếm; rate limit giảm guessing nhưng không thay authorization.
+No single measure handles all threats. Password hashing protects stored data but does not prevent phishing; MFA reduces the impact of a leaked password but sessions can still be hijacked; rate limiting reduces guessing but does not replace authorization.
 
-## 17. Monitoring và audit events
+## 17. Monitoring and Audit Events
 
-Các event cần ghi:
+Events to record:
 
-| Event | Trường nên ghi |
+| Event | Fields to Record |
 | --- | --- |
-| Login attempt | Event ID, timestamp, principal reference giả danh, source category và outcome. |
-| Password verification | Success/failure category, verifier version; không ghi password/verifier. |
-| Rate limit decision | Endpoint, quota dimension, decision và retry window phù hợp. |
-| MFA challenge | Factor type, challenge reference, outcome và expiry; không ghi OTP/seed. |
-| Session creation | Session reference, subject, assurance, create time và expiry. |
-| Session revoke | Session reference, actor/reason và timestamp. |
-| Password reset | Request reference, verified channel category, outcome và session revocation result. |
-| Account state change | Actor, target subject, reason/reference và before/after state theo policy. |
+| Login attempt | Event ID, timestamp, pseudonymous principal reference, source category, and outcome. |
+| Password verification | Success/failure category, verifier version; never log password/verifier. |
+| Rate limit decision | Endpoint, quota dimension, decision, and appropriate retry window. |
+| MFA challenge | Factor type, challenge reference, outcome, and expiry; never log OTP/seed. |
+| Session creation | Session reference, subject, assurance, creation time, and expiry. |
+| Session revoke | Session reference, actor/reason, and timestamp. |
+| Password reset | Request reference, verified channel category, outcome, and session revocation result. |
+| Account state change | Actor, target subject, reason/reference, and before/after state per policy. |
 
-Monitoring nên phát hiện:
+Monitoring should detect:
 
-- Tỷ lệ password failure tăng bất thường.
-- Nhiều account hint khác nhau từ một nguồn.
-- Một account bị thử từ nhiều nguồn.
-- KDF queue depth hoặc CPU/memory vượt ngưỡng.
-- MFA challenge/resend tăng đột biến.
-- Session được tạo từ thiết bị hoặc risk context bất thường.
-- Reset request tăng hoặc tập trung vào một domain.
-- Nhiều lần đổi password/factor sau một login mới.
+- Unusual spikes in password failure rates.
+- Many different account hints from a single source.
+- One account targeted from many sources.
+- KDF queue depth or CPU/memory exceeding thresholds.
+- Sudden spikes in MFA challenges/resends.
+- Sessions created from unusual devices or risk contexts.
+- Increases in reset requests or concentration on a single domain.
+- Multiple password/factor changes shortly after a new login.
 
-Không log password, OTP, recovery code, raw session cookie, access token hoặc reset token. Dùng reference/pseudonymous identifier để liên kết event.
+Never log passwords, OTPs, recovery codes, raw session cookies, access tokens, or reset tokens. Use references/pseudonymous identifiers to correlate events.
 
-## 18. Bộ kiểm thử chấp nhận
+## 18. Acceptance Test Suite
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Account hợp lệ, password đúng, không yêu cầu MFA | Session mới được tạo sau khi verifier thành công. |
-| T02 | Account hợp lệ, password sai | Generic authentication failure; không có session. |
-| T03 | Email không tồn tại | Response công khai tương đương nhánh password sai; dummy verifier được chạy. |
-| T04 | Account disabled, password đúng | Không cấp session; response không tiết lộ trạng thái cho caller chưa xác thực. |
-| T05 | Password đúng, MFA bắt buộc | Chỉ tạo pre-auth transaction; chưa truy cập portal. |
-| T06 | MFA sai/hết hạn/replay | Không hoàn tất login; challenge được giới hạn và tiêu thụ đúng policy. |
-| T07 | Rate limit bị vượt | Từ chối có kiểm soát; không chạy KDF không cần thiết. |
-| T08 | KDF worker pool đầy | Early reject hoặc 503 phù hợp; queue không tăng vô hạn. |
-| T09 | Login thành công với session ID cũ | Session ID được xoay; ID cũ không còn quyền. |
-| T10 | Cookie bị gửi qua HTTP | Cookie Secure không được browser gửi qua kênh không an toàn. |
-| T11 | CSRF request từ origin không tin cậy | Request thay đổi trạng thái bị từ chối. |
-| T12 | Password reset token hết hạn hoặc đã dùng | Từ chối; token không thể replay. |
-| T13 | Password reset thành công | Verifier mới được lưu; session/token cũ được thu hồi theo policy. |
-| T14 | Login event được ghi log | Không có password, OTP, token hoặc cookie trong event. |
-| T15 | Email không tồn tại và email tồn tại được đo timing | Không có khác biệt ổn định đủ để enumerate trong điều kiện test. |
+| T01 | Valid account, correct password, no MFA required | New session created after verifier succeeds. |
+| T02 | Valid account, wrong password | Generic authentication failure; no session created. |
+| T03 | Non-existent email | Public response equivalent to wrong password branch; dummy verifier executed. |
+| T04 | Disabled account, correct password | No session issued; response does not reveal status to unauthenticated caller. |
+| T05 | Correct password, MFA required | Only pre-auth transaction created; no portal access yet. |
+| T06 | Wrong/expired/replayed MFA | Login does not complete; challenge bounded and consumed per policy. |
+| T07 | Rate limit exceeded | Controlled rejection; unnecessary KDF skipped. |
+| T08 | KDF worker pool full | Early reject or appropriate 503; queue does not grow unbounded. |
+| T09 | Successful login with an old session ID | Session ID rotated; old ID no longer has privileges. |
+| T10 | Cookie sent over HTTP | Secure cookie not sent by browser over insecure channel. |
+| T11 | CSRF request from untrusted origin | State-changing request rejected. |
+| T12 | Expired or already-used password reset token | Rejected; token cannot be replayed. |
+| T13 | Successful password reset | New verifier stored; old sessions/tokens revoked per policy. |
+| T14 | Login event logged | No password, OTP, token, or cookie in event. |
+| T15 | Non-existent and existing emails timed | No stable difference sufficient to enumerate under test conditions. |
 
-Kiểm thử timing cần dùng nhiều mẫu, xen kẽ các nhóm input và so sánh phân phối latency trong staging. Không kết luận từ một request đơn lẻ.
+Timing tests must use many samples, interleave input groups, and compare latency distributions in staging. Never draw conclusions from a single request.
 
-## 19. Ví dụ policy đăng nhập
+## 19. Example Login Policy
 
-Một cấu hình khái niệm:
+A conceptual configuration:
 
 ~~~json
 {
@@ -465,70 +465,70 @@ Một cấu hình khái niệm:
 }
 ~~~
 
-Đây là ví dụ policy để thảo luận, không phải cấu hình copy trực tiếp. Thuật toán, cost, quota, session lifetime và yêu cầu MFA phải được benchmark, threat model và phê duyệt theo môi trường thật.
+This is an example policy for discussion, not a copy-paste configuration. Algorithms, costs, quotas, session lifetimes, and MFA requirements must be benchmarked, threat-modeled, and approved for the actual environment.
 
-## 20. Triển khai theo giai đoạn
+## 20. Phased Rollout
 
-Để giảm rủi ro khi chuyển hệ thống đang chạy:
+To reduce risk when migrating a live system:
 
-1. **Inventory:** xác định nơi lưu verifier, login endpoint, session, recovery và các consumer liên quan.
-2. **Measure:** đo latency/cost KDF, login failure, database load và traffic theo tenant.
-3. **Harden storage:** chuyển verifier sang scheme/cost được phê duyệt; hỗ trợ rehash sau login thành công.
-4. **Normalize responses:** dùng generic error, dummy verifier và test account enumeration.
-5. **Add abuse controls:** triển khai layered rate limit, bounded KDF pool và alert.
-6. **Harden session:** xoay session ID, cookie attributes, timeout và revoke.
-7. **Integrate MFA policy:** yêu cầu factor cho nhóm cần thiết, kiểm thử fallback và step-up.
-8. **Harden recovery:** one-time token, verified channel, quota và session invalidation.
-9. **Canary rollout:** triển khai theo nhóm nhỏ, theo dõi latency, false positive và login success.
-10. **Review and tune:** điều chỉnh capacity/threshold theo dữ liệu, không giảm yêu cầu bảo mật để cải thiện số liệu ngắn hạn.
+1. **Inventory:** identify where verifiers are stored, login endpoints, sessions, recovery, and related consumers.
+2. **Measure:** measure KDF latency/cost, login failures, database load, and traffic per tenant.
+3. **Harden storage:** migrate verifiers to an approved scheme/cost; support rehashing upon successful login.
+4. **Normalize responses:** use generic errors, dummy verifiers, and test account enumeration.
+5. **Add abuse controls:** deploy layered rate limits, bounded KDF pools, and alerts.
+6. **Harden session:** rotate session IDs, cookie attributes, timeouts, and revocation.
+7. **Integrate MFA policy:** require factors for needed groups, test fallbacks and step-up.
+8. **Harden recovery:** one-time tokens, verified channels, quotas, and session invalidation.
+9. **Canary rollout:** deploy to a small group; monitor latency, false positives, and login success.
+10. **Review and tune:** adjust capacity/thresholds based on data; never weaken security requirements to improve short-term metrics.
 
-Mọi thay đổi cần có rollback plan. Không đổi đồng thời password hashing, session format và recovery semantics nếu chưa có migration path và khả năng tương thích được kiểm thử.
+Every change must have a rollback plan. Do not simultaneously change password hashing, session formats, and recovery semantics without tested migration paths and compatibility.
 
-## 21. Các lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Lưu password plaintext hoặc mã hóa có thể giải mã | Database breach làm lộ password trực tiếp. | Password hashing chuyên dụng, salt riêng và access control. |
-| Dùng hash nhanh đơn lẻ | Offline guessing nhanh khi verifier bị lộ. | Dùng password hashing scheme có cost phù hợp. |
-| Response khác nhau cho email miss/password sai | Account enumeration. | Generic response và dummy verifier. |
-| Hash password trước rate limit | Bot có thể làm cạn KDF capacity. | Admission control và bounded worker pool trước KDF. |
-| Khóa account vĩnh viễn sau vài lần sai | Attacker có thể khóa tài khoản nạn nhân. | Progressive throttling và recovery an toàn. |
-| Cấp session trước khi MFA xong | User có thể truy cập khi factor bắt buộc chưa hoàn tất. | Pre-auth transaction không có quyền nghiệp vụ. |
-| Không xoay session ID sau login | Session fixation. | Regenerate và revoke ID cũ. |
-| Cookie thiếu Secure/HttpOnly/SameSite phù hợp | Tăng rủi ro lộ cookie hoặc CSRF. | Cookie hardening và CSRF protection theo kiến trúc. |
-| Reset token sống lâu hoặc dùng nhiều lần | Token bị replay để chiếm account. | Token ngẫu nhiên, ngắn hạn, purpose-bound và atomic one-time use. |
-| Log request body login/reset | Credential và token bị lưu trong telemetry. | Redaction trước ingestion và log schema allowlist. |
-| Tự bỏ MFA khi provider lỗi | Downgrade assurance. | Factor dự phòng được phê duyệt hoặc từ chối tạm thời. |
-| Không thu hồi session sau reset/compromise | Attacker giữ session cũ sau khi password đổi. | Session/token revocation theo policy và xác minh kết quả. |
+| Storing plaintext or decryptable encrypted passwords | Database breach exposes passwords directly. | Purpose-built password hashing, unique salt, and access control. |
+| Using a standalone fast hash | Fast offline guessing when verifiers leak. | Use a password hashing scheme with appropriate cost. |
+| Different responses for missing email vs. wrong password | Account enumeration. | Generic response and dummy verifier. |
+| Hashing password before rate limiting | Bots can exhaust KDF capacity. | Admission control and bounded worker pool before KDF. |
+| Permanently locking accounts after a few wrong attempts | Attackers can lock victims' accounts. | Progressive throttling and secure recovery. |
+| Issuing a session before MFA completes | Users can access resources before required factors complete. | Pre-auth transaction with no business permissions. |
+| Not rotating session ID after login | Session fixation. | Regenerate and revoke old ID. |
+| Cookies missing appropriate Secure/HttpOnly/SameSite | Increased risk of cookie exposure or CSRF. | Cookie hardening and CSRF protection per architecture. |
+| Long-lived or multi-use reset tokens | Tokens replayed to take over accounts. | Random, short-lived, purpose-bound, atomic one-time use tokens. |
+| Logging login/reset request bodies | Credentials and tokens saved in telemetry. | Pre-ingestion redaction and log schema allowlist. |
+| Automatically dropping MFA when provider fails | Downgrade of assurance. | Approved backup factor or temporary denial. |
+| Not revoking sessions after reset/compromise | Attackers retain old sessions after password change. | Policy-based session/token revocation and result verification. |
 
-## 22. Bài tập phân tích case study
+## 22. Case Study Analysis Exercises
 
-1. Nếu attacker dùng 10.000 email ngẫu nhiên, những lớp nào ngăn account enumeration và KDF exhaustion?
-2. Nếu một nhân viên dùng password đúng nhưng MFA provider đang lỗi, hệ thống nên trả trạng thái nào và vì sao?
-3. Nếu password reset email bị gửi chậm, làm thế nào tránh response timing tiết lộ account tồn tại?
-4. Nếu session store ghi thành công nhưng response Set-Cookie bị mất, lần retry tiếp theo cần xử lý thế nào để tránh session mồ côi hoặc session trùng?
-5. Nếu password verifier cũ có cost thấp, làm sao nâng cấp mà không buộc toàn bộ nhân viên reset password cùng lúc?
-6. Nếu một account bị credential stuffing nhưng người dùng hợp lệ cũng đăng nhập từ cùng NAT, quota cần kết hợp những chiều nào?
-7. Những event nào cần có để điều tra login bất thường mà không lưu password, OTP hoặc session cookie?
+1. If an attacker tries 10,000 random emails, which layers prevent account enumeration and KDF exhaustion?
+2. If an employee enters the correct password but the MFA provider is down, what status should the system return and why?
+3. If password reset emails are sent slowly, how do you avoid response timing revealing whether an account exists?
+4. If the session store write succeeds but the `Set-Cookie` response is lost, how should the next retry be handled to avoid orphan or duplicate sessions?
+5. If legacy password verifiers have a low cost, how do you upgrade them without forcing all employees to reset their passwords at once?
+6. If an account is targeted by credential stuffing while legitimate users also log in from the same NAT, which quota dimensions should be combined?
+7. Which events are needed to investigate anomalous logins without storing passwords, OTPs, or session cookies?
 
-## 23. Checklist tổng kết
+## 23. Summary Checklist
 
-Trước khi đưa password login vào production, nhóm triển khai cần xác nhận:
+Before taking password login to production, the implementation team should confirm:
 
-- [ ] Account identifier được chuẩn hóa nhất quán và không bị coi là secret.
-- [ ] Password chỉ truyền qua TLS và không xuất hiện trong log/telemetry.
-- [ ] Verifier dùng password hashing chuyên dụng, salt riêng và cost được benchmark.
-- [ ] Có quy trình nâng cấp verifier khi password được xác minh thành công.
-- [ ] Unknown account dùng dummy verifier và generic failure response.
-- [ ] Rate limit nhiều chiều được áp dụng trước KDF.
-- [ ] KDF concurrency/queue có giới hạn và overload được xử lý có kiểm soát.
-- [ ] Account lockout không tạo ra denial of service dễ dàng.
-- [ ] MFA policy được áp dụng ở server và không tự downgrade.
-- [ ] Session chỉ được tạo sau khi mọi factor bắt buộc hoàn tất.
-- [ ] Session ID được xoay; cookie được harden; CSRF được xử lý.
-- [ ] Logout, password reset và account disable có cơ chế thu hồi session.
-- [ ] Reset token ngẫu nhiên, ngắn hạn, purpose-bound và one-time.
-- [ ] Audit đủ để điều tra nhưng không chứa credential/token/cookie.
-- [ ] Có test cho brute force, stuffing, enumeration, timing, MFA failure, KDF overload, CSRF và session fixation.
+- [ ] Account identifiers are normalized consistently and not treated as secrets.
+- [ ] Passwords are transmitted only over TLS and never appear in logs/telemetry.
+- [ ] Verifiers use purpose-built password hashing, unique salts, and benchmarked cost.
+- [ ] A process exists to upgrade verifiers upon successful password verification.
+- [ ] Unknown accounts use a dummy verifier and generic failure response.
+- [ ] Multi-dimensional rate limiting is enforced before KDF.
+- [ ] KDF concurrency/queue is bounded and overload is handled gracefully.
+- [ ] Account lockouts do not create an easy denial-of-service vector.
+- [ ] MFA policy is enforced server-side and never automatically downgraded.
+- [ ] Sessions are created only after all required factors complete.
+- [ ] Session IDs are rotated; cookies are hardened; CSRF is addressed.
+- [ ] Logout, password reset, and account disablement include session revocation.
+- [ ] Reset tokens are random, short-lived, purpose-bound, and one-time use.
+- [ ] Audits are sufficient for investigation without containing credentials/tokens/cookies.
+- [ ] Tests cover brute force, stuffing, enumeration, timing, MFA failure, KDF overload, CSRF, and session fixation.
 
-**Kết luận:** Một luồng đăng nhập password an toàn không chỉ so sánh password với verifier. Nó phải bảo vệ credential khi truyền và lưu, cân bằng nhánh lỗi để tránh enumeration, giới hạn chi phí online guessing, áp dụng MFA theo policy, tạo session mới sau khi xác thực hoàn tất và thu hồi session khi account thay đổi trạng thái. Password reset, monitoring và overload control là một phần của cùng ranh giới bảo mật; nếu một mắt xích yếu, attacker có thể đi vòng qua login chính.
+**Conclusion:** A secure password login flow does more than compare a password against a verifier. It must protect credentials in transit and at rest, balance failure branches to prevent enumeration, limit online guessing costs, enforce MFA per policy, issue a new session after authentication completes, and revoke sessions when account state changes. Password reset, monitoring, and overload control are part of the same security boundary; if one link is weak, attackers can bypass the primary login.

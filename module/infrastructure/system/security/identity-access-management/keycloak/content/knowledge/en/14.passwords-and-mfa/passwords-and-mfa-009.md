@@ -1,179 +1,179 @@
-# MFA có điều kiện và bước xác thực tăng cường
+# Conditional MFA and step-up authentication
 
-Không phải mọi hành động trong một hệ thống đều cần cùng mức xác thực. Người dùng có thể xem danh sách khóa học bằng phiên thông thường, nhưng khi xuất dữ liệu cá nhân, đổi phương thức khôi phục hoặc thực hiện thao tác quản trị, hệ thống cần bằng chứng mạnh hơn hoặc mới hơn.
+Not every action in a system needs the same level of authentication. A user may browse course catalogs with a standard session, yet when exporting personal data, changing recovery methods, or performing administrative tasks, the system requires stronger or fresher evidence.
 
-**MFA có điều kiện** quyết định khi nào yêu cầu thêm yếu tố. **Step-up authentication**, hay xác thực tăng cường, đưa một phiên hoặc một yêu cầu đang có tới mức xác thực phù hợp hơn với tài nguyên và hành động sắp thực hiện.
+**Conditional MFA** decides when to require additional factors. **Step-up authentication** elevates an active session or request to an authentication level appropriate for the resource and upcoming action.
 
-Hai cơ chế có thể phối hợp, nhưng không đồng nhất. Một nhóm OTP có điều kiện trong flow không tự tạo ra hợp đồng để API biết người dùng đã đạt mức nào. Ngược lại, thêm tham số yêu cầu mức xác thực không bảo vệ được API nếu API vẫn chấp nhận token chưa đủ điều kiện.
+The two mechanisms can work together, but they are not identical. A conditional OTP group in a flow does not automatically establish a contract telling an API what level the user achieved. Conversely, adding an authentication-level request parameter does not protect an API if the API still accepts tokens that do not meet those conditions.
 
-Bài học trình bày cách thiết kế cả chính sách lẫn đường thực thi trong Keycloak, áp dụng cho ứng dụng ở nhiều ngôn ngữ và giao thức tích hợp phù hợp.
+This lesson explains how to design both the policy and the enforcement path in Keycloak, applicable to applications in any language and appropriate integration protocols.
 
-## 1. Tách điều kiện kích hoạt, bằng chứng và quyết định truy cập
+## 1. Separating trigger conditions, proof, and access decisions
 
-Một thiết kế hoàn chỉnh cần trả lời ba câu hỏi:
+A complete design must answer three questions:
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 |---|---|
-| Khi nào cần tăng cường? | Người dùng thực hiện xuất bảng điểm toàn trường |
-| Bằng chứng nào đáp ứng? | Mật khẩu và OTP đã được cấp, hoặc phương thức khác theo profile đã thống nhất |
-| Ai từ chối nếu chưa đạt? | Backend/API của chức năng xuất dữ liệu |
+| When is step-up needed? | User exports school-wide transcripts |
+| What proof satisfies it? | Password and issued OTP, or another method per agreed profile |
+| Who rejects if unmet? | Backend/API of the export feature |
 
-Nếu chỉ có điều kiện ở giao diện, người gửi request trực tiếp có thể đi vòng. Nếu chỉ có API từ chối mà client không biết khởi tạo xác thực tăng cường, người dùng hợp lệ không có đường tiếp tục rõ ràng.
+If conditions exist only in the UI, direct callers can bypass them. If only the API rejects without the client knowing how to initiate step-up authentication, legitimate users have no clear path to proceed.
 
-Ví dụ chính sách dùng trong bài:
+Example policy used in this lesson:
 
 ```text
-Xem khóa học: chấp nhận ngữ cảnh xác thực cơ bản.
-Xuất dữ liệu nhạy cảm: yêu cầu ngữ cảnh xác thực nâng cao còn mới.
-Thay yếu tố MFA: yêu cầu chính sách xác thực lại riêng cho thao tác credential.
-Không đủ bằng chứng: chưa cho thực hiện thao tác, có thể khởi tạo step-up.
+View courses: accept basic authentication context.
+Export sensitive data: require fresh elevated authentication context.
+Change MFA factor: require dedicated re-authentication policy for credential operations.
+Insufficient proof: block action; may initiate step-up.
 ```
 
-Đây là chính sách minh họa. Tên mức, phương thức chấp nhận và thời hạn phải do tổ chức định nghĩa theo rủi ro và khả năng triển khai.
+This is an illustrative policy. Level names, accepted methods, and lifetimes must be defined by the organization based on risk and deployment capabilities.
 
-## 2. MFA có điều kiện là cổng áp dụng một nhóm bước
+## 2. Conditional MFA is a gate applying a group of steps
 
-Trong một authentication flow, subflow Conditional có thể dùng điều kiện để xác định nhóm bước có được áp dụng hay không. Các tín hiệu có thể liên quan đến role, thuộc tính người dùng, credential đã cấu hình hoặc ngữ cảnh được cơ chế tương ứng hỗ trợ.
+Within an authentication flow, a Conditional subflow can evaluate conditions to decide whether a group of steps applies. Signals may relate to roles, user attributes, configured credentials, or supported context.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 Interactive Login
-├── Xác thực yếu tố đầu tiên             REQUIRED
-└── Extra Factor for Operators          CONDITIONAL
-    ├── Điều kiện role operator         REQUIRED
-    └── Xác thực yếu tố thứ hai          REQUIRED
+├── First-factor authentication             REQUIRED
+└── Extra Factor for Operators              CONDITIONAL
+    ├── Operator role condition             REQUIRED
+    └── Second-factor authentication        REQUIRED
 ```
 
-Cây này nói rằng nhóm yếu tố thứ hai được áp dụng khi điều kiện thỏa. Nó không tự nói người thiếu role bị cấm đăng nhập. Một điều kiện sai có thể làm cả nhóm bị bỏ qua.
+This tree states that the second-factor group applies when the condition holds. It does not say users lacking the role are barred from logging in. A misconfigured condition can cause the entire group to be skipped.
 
-Tương tự, Condition - User Configured có thể tạo hành vi “hỏi yếu tố nếu người dùng đã cấu hình”. Điều đó khác với chính sách “ai chưa có yếu tố phải bị từ chối hoặc hoàn tất onboarding”.
+Similarly, `Condition - User Configured` can create "prompt for a factor if the user already configured one." That differs from "anyone lacking a factor must be rejected or finish onboarding."
 
-Tài liệu Keycloak mô tả các conditional flow và minh họa rằng một nhóm 2FA có điều kiện có thể không chạy khi chưa có credential phù hợp. [Conditional flows trong Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Keycloak documentation describes conditional flows and illustrates that a conditional 2FA group may not execute when no suitable credential exists. [Conditional flows in Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
 
-### Điều kiện không phải bằng chứng xác thực
+### Conditions are not authentication proof
 
-Role operator quyết định có cần hỏi thêm hay không; nó không chứng minh người dùng sở hữu yếu tố thứ hai. Một attribute `mfa_required=true` cũng là dữ liệu điều khiển chính sách, không phải kết quả đã hoàn tất MFA.
+The `operator` role determines whether to prompt further; it does not prove the user possesses a second factor. Likewise, an attribute `mfa_required=true` is policy control data, not evidence that MFA completed.
 
-Do đó, cần tách dữ liệu đầu vào của quyết định khỏi kết quả xác thực được nhà cung cấp danh tính phát hành sau khi các nghĩa vụ đã hoàn tất.
+Therefore, separate decision inputs from the authentication outcome issued by the identity provider after obligations are satisfied.
 
-## 3. Chỉ dùng tín hiệu có nguồn tin cậy phù hợp
+## 3. Use only signals with trustworthy sources
 
-Một điều kiện có giá trị bảo mật khi người dùng không thể tùy ý sửa nó để tránh thử thách.
+A condition provides security value only if users cannot arbitrarily alter it to dodge challenges.
 
-| Tín hiệu | Điều cần kiểm soát |
+| Signal | What to control |
 |---|---|
-| Role hoặc group | Ai được gán, kế thừa và ánh xạ từ nguồn ngoài? |
-| Thuộc tính người dùng | Có cho người dùng tự sửa giá trị làm bỏ MFA không? |
-| Client và scope | Client nào được yêu cầu, scope nào được cấp và ai kiểm tra? |
-| Địa chỉ mạng | Có đi qua proxy tin cậy và header được xử lý đúng không? |
-| Thông tin thiết bị | Có bằng chứng được xác minh hay chỉ là chuỗi do trình duyệt tự báo? |
-| Ngữ cảnh rủi ro | Ai tính, bảo vệ tính toàn vẹn và quyết định khi không tính được? |
+| Role or group | Who assigns, inherits, and maps from external sources? |
+| User attribute | Can users self-edit values to skip MFA? |
+| Client and scope | Which client can request, which scopes are granted, and who checks? |
+| Network address | Does traffic traverse trusted proxies and are headers handled properly? |
+| Device info | Is there verified proof or only a browser-reported string? |
+| Risk context | Who computes it, protects integrity, and decides when unavailable? |
 
-Không coi User-Agent hoặc một cờ JavaScript như bằng chứng thiết bị đáng tin. Cũng không tin một header “bỏ OTP” nếu người dùng có thể gửi trực tiếp header đó đến hệ thống.
+Never treat `User-Agent` or a JavaScript flag as trustworthy device proof. Nor should you trust a "skip OTP" header if callers can send that header directly to the system.
 
-Nếu dùng thuộc tính hồ sơ để kích hoạt hoặc bỏ qua MFA, kiểm tra quyền chỉnh sửa thuộc tính ở User Profile và các đường cập nhật tài khoản. Một chính sách đúng trên sơ đồ vẫn có thể yếu nếu người dùng tự đặt `skip_mfa=true` qua một API khác.
+If profile attributes trigger or bypass MFA, inspect edit permissions in User Profile and all account-update paths. A policy that looks sound on a diagram can fail if users can set `skip_mfa=true` via another API.
 
-Keycloak có những điều kiện và điểm tích hợp cụ thể, nhưng không nên suy rằng mọi realm tự có một bộ đánh giá rủi ro hoàn chỉnh. Các điều kiện dựa trên thiết bị, hành vi hoặc thông tin ngoài cần có nguồn dữ liệu và cơ chế hỗ trợ được triển khai rõ ràng.
+Keycloak provides specific conditions and extension points, but do not assume every realm ships with a full risk-scoring engine. Conditions based on device posture, behavior, or external telemetry require explicit data sources and supported mechanisms.
 
-## 4. Step-up giải quyết yêu cầu mới của một phiên đang có
+## 4. Step-up resolves new requirements for an existing session
 
-Người dùng đã đăng nhập chưa có nghĩa mọi hành động tiếp theo đều đáp ứng điều kiện. Step-up thường bắt đầu khi một tài nguyên hoặc hành động cần mức xác thực khác với mức hiện tại.
+Being logged in does not mean every subsequent action satisfies requirements. Step-up typically starts when a resource or action demands a different authentication context than the current one.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant C as Ứng dụng
-    participant A as API nhạy cảm
+    actor U as User
+    participant C as Application
+    participant A as Sensitive API
     participant K as Keycloak
-    U->>C: Yêu cầu xuất dữ liệu
-    C->>A: Gửi request với token hiện có
-    A->>A: Kiểm tra quyền và ngữ cảnh xác thực
-    A-->>C: Chưa đủ điều kiện, cần step-up
-    C-->>U: Điều hướng tới yêu cầu xác thực tăng cường
-    U->>K: Yêu cầu mức/ngữ cảnh cần thiết
-    K-->>U: Thử thách bổ sung nếu còn thiếu
-    U->>K: Hoàn tất bằng chứng
-    K-->>C: Kết quả giao thức và token mới nếu hợp lệ
-    C->>A: Gửi lại request với kết quả phù hợp
-    A->>A: Kiểm tra lại quyền, mức và độ mới
-    A-->>C: Thực hiện thao tác nếu mọi điều kiện đạt
+    U->>C: Request data export
+    C->>A: Send request with current token
+    A->>A: Verify permissions and authentication context
+    A-->>C: Insufficient conditions; step-up required
+    C-->>U: Redirect to step-up authentication request
+    U->>K: Request required level/context
+    K-->>U: Additional challenge if still missing
+    U->>K: Complete proof
+    K-->>C: Protocol outcome and new token if valid
+    C->>A: Retry request with qualifying result
+    A->>A: Re-check permissions, level, and recency
+    A-->>C: Execute action if all conditions pass
 ```
 
-Quy trình có hai điểm quyết định ở API: trước và sau step-up. API không nên tin một thông báo từ client như “MFA đã xong” mà không kiểm tra bằng chứng đáng tin cậy.
+The flow has two API decision points: before and after step-up. The API must never trust a client claim like "MFA done" without verifying trustworthy proof.
 
-Một phiên có thể chỉ cần bổ sung OTP nếu yếu tố đầu tiên vẫn được chấp nhận theo chính sách. Trong trường hợp khác, cần xác thực lại cả một phần hoặc toàn bộ quy trình vì trạng thái trước đó đã quá cũ.
+A session may need only an added OTP if the first factor remains acceptable under policy. In other cases, partial or full re-authentication is required because prior state is too old.
 
-## 5. Phân biệt ACR, LoA, AMR và thời gian xác thực
+## 5. Distinguishing ACR, LoA, AMR, and authentication time
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| ACR | Tham chiếu tới một lớp/ngữ cảnh xác thực theo hợp đồng của hệ thống |
-| LoA trong Keycloak | Giá trị mức dạng số dùng trong cơ chế điều kiện và ánh xạ của Keycloak |
-| AMR | Tham chiếu các phương thức xác thực đã thực hiện theo cấu hình phát hành |
-| `auth_time` | Thời điểm xác thực được biểu diễn theo profile và kết quả giao thức |
-| `iat` | Thời điểm phát hành token, không đồng nghĩa vừa có tương tác xác thực |
+| ACR | Reference to an authentication class/context under the system's contract |
+| LoA in Keycloak | Numeric level value used inside Keycloak's conditional and mapping mechanics |
+| AMR | References to authentication methods performed per issuance config |
+| `auth_time` | Authentication timestamp represented per profile and protocol output |
+| `iat` | Token issuance time; not equivalent to fresh interactive authentication |
 
-Trong Keycloak, ACR có thể được ánh xạ sang LoA để điều khiển flow. Quản trị viên phải giữ ý nghĩa của ánh xạ nhất quán giữa các client và đường xác thực. [ACR và step-up của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html).
+In Keycloak, ACR values can map to LoA to drive flows. Administrators must keep mapping semantics consistent across clients and login paths. [Keycloak ACR and step-up](https://www.keycloak.org/docs/latest/server_admin/index.html).
 
-Ví dụ hợp đồng nội bộ:
+Example internal contract:
 
-| ACR minh họa | LoA nội bộ | Ý nghĩa do tổ chức định nghĩa |
+| Illustrative ACR | Internal LoA | Organization-defined meaning |
 |---|---:|---|
-| `urn:academy:basic` | 1 | Xác thực cơ bản theo flow đã thống nhất |
-| `urn:academy:elevated` | 2 | Bổ sung bằng chứng bắt buộc cho ngữ cảnh nâng cao |
+| `urn:academy:basic` | 1 | Basic authentication per agreed flow |
+| `urn:academy:elevated` | 2 | Required additional proof for elevated context |
 
-Các chuỗi và số trong bảng là ví dụ. LoA 2 nội bộ không tự đồng nghĩa NIST AAL2 hoặc một mức pháp lý/chứng nhận khác. Cũng không có quy tắc chung rằng chuỗi ACR nhìn “cao hơn” luôn có bảo đảm mạnh hơn ở mọi tổ chức.
+Strings and numbers in this table are examples. Internal LoA 2 does not automatically equal NIST AAL2 or any formal regulatory/certification level. Nor is there a universal rule that a "higher-looking" ACR string always means stronger assurance across organizations.
 
-AMR giúp mô tả phương thức khi đã được cấu hình phù hợp, nhưng một ứng dụng không nên tự suy mức bảo đảm chỉ bằng việc đếm số phần tử AMR. Hai phương thức có thể cùng một loại yếu tố hoặc không đáp ứng yêu cầu của hành động.
+AMR helps describe methods when configured appropriately, but applications should not infer assurance simply by counting AMR array elements. Two methods could belong to the same factor type or fail to meet action requirements.
 
-### Phát hành token mới không làm xác thực mới hơn
+### Issuing a fresh token does not make authentication fresher
 
-Một token mới do refresh có thể có `iat` mới mà người dùng chưa nhập thêm bất kỳ yếu tố nào. Không dùng `iat` như đồng hồ cho “OTP vừa được xác minh”.
+A refreshed token can carry a recent `iat` without the user entering any new factor. Never use `iat` as a clock for "OTP was just verified."
 
-Nếu API yêu cầu một yếu tố cụ thể còn mới, cần một hợp đồng về thông tin thời gian hoặc cơ chế xác minh trạng thái đủ đáp ứng yêu cầu đó. `auth_time` cũng không nên bị diễn giải tùy ý thành thời điểm của từng yếu tố nếu triển khai chưa có cam kết và kiểm thử tương ứng.
+If an API requires a specific factor to be recent, define a contract for timing data or state verification meeting that requirement. Likewise, `auth_time` must not be stretched into meaning per-factor timestamps unless the deployment explicitly commits to and tests that behavior.
 
-## 6. Tổ chức flow theo mức xác thực
+## 6. Organizing flows by authentication level
 
-Một mô hình ý định đơn giản:
+A simple intent model:
 
 ```text
-Ngữ cảnh mức 1
-  → hoàn tất những phương thức tối thiểu cho xác thực cơ bản
+Level 1 context
+  → complete minimum methods for basic authentication
 
-Ngữ cảnh mức 2
-  → đáp ứng mức 1
-  → hoàn tất bằng chứng bổ sung theo chính sách
+Level 2 context
+  → satisfy Level 1
+  → complete additional proof per policy
 ```
 
-Keycloak hỗ trợ Conditional - Level Of Authentication trong cấu hình step-up. Cơ chế xem mức được yêu cầu, mức đã đạt và thời hạn liên quan để quyết định bước còn cần thực hiện.
+Keycloak supports `Conditional - Level Of Authentication` in step-up configurations. The mechanism compares the requested level, previously achieved level, and associated time limits to decide which steps still need to run.
 
-Với mô hình mức lũy tiến, cần sắp xếp và cấu hình để mức cao giữ các nghĩa vụ của mức thấp. Tài liệu Keycloak lưu ý cơ chế LoA condition phù hợp với kiểu mỗi mức bao gồm yêu cầu trước đó; khi các ngữ cảnh dùng những phương thức khác nhau, có thể cần cách chọn flow theo ACR thay vì ép chúng vào một thang số đơn giản. [Thiết kế mức step-up Keycloak](https://www.keycloak.org/docs/26.7.0/server_admin/).
+With progressive levels, order and configure steps so higher levels preserve obligations of lower levels. Keycloak documentation notes that LoA conditions fit cumulative models where each level includes prior requirements; when contexts require distinct methods, flow selection by ACR may fit better than forcing everything onto one numeric ladder. [Keycloak step-up level design](https://www.keycloak.org/docs/26.7.0/server_admin/).
 
-### Không chỉ đặt Cookie và OTP tùy ý
+### Do not arrange Cookie and OTP arbitrarily
 
-Một Cookie execution có thể cho phép dùng lại SSO. Nếu chỉ thêm một OTP Form trong nhánh không được đi qua, yêu cầu cao hơn chưa chắc được thực thi.
+A Cookie execution can allow SSO reuse. Simply placing an OTP Form inside an unreached branch will not enforce higher requirements.
 
-Cần dùng cấu trúc step-up được hỗ trợ, ánh xạ mức và cơ chế chọn flow phù hợp. Đồng thời xác nhận request thật sự yêu cầu mức cần thiết và token trả về phản ánh kết quả đúng.
+Use supported step-up structures, level mappings, and flow selection mechanisms. Also confirm requests genuinely ask for the required level and returned tokens reflect the right outcome.
 
-Không trộn Required và Alternative ngang cấp rồi đọc nó thành “thử SSO, sau đó thêm OTP nếu cần”. Requirement và cấu trúc subflow phải thể hiện đúng quan hệ.
+Never mix sibling Required and Alternative executions and read them as "try SSO, then add OTP if needed." Requirements and subflow hierarchy must express exact logical relationships.
 
-### Credential thiếu cần chính sách rõ ràng
+### Missing credentials need explicit policy
 
-Người chưa có yếu tố thứ hai có thể được đưa sang đăng ký trong một số cấu hình. Nếu ngữ cảnh nâng cao yêu cầu credential đã được cấp từ trước, không coi tự đăng ký ngay trong lượt đó là bằng chứng tương đương.
+Users lacking a second factor may be routed to enrollment in some configurations. If an elevated context demands a pre-issued credential, do not treat self-enrollment in that exact turn as equivalent proof.
 
-Cần định nghĩa riêng đường onboarding, đường xác thực bằng credential đã có và đường khôi phục khi mất yếu tố.
+Define separate paths for onboarding, authenticating with existing credentials, and recovering lost factors.
 
-## 7. Yêu cầu ACR bằng OIDC và kiểm tra kết quả
+## 7. Requesting ACR via OIDC and validating outcomes
 
-Có hai ý nghĩa thường bị nhầm:
+Two behaviors are often confused:
 
-- `acr_values` thông thường thể hiện các ACR mà client yêu cầu theo thứ tự ưu tiên.
-- Một yêu cầu `acr` là Essential Claim trong `claims`, với giá trị cụ thể và được nhà cung cấp hỗ trợ, thể hiện điều kiện bắt buộc theo cơ chế đó.
+- Standard `acr_values` expresses preferred ACR values requested by the client in priority order.
+- An `acr` claim marked Essential inside `claims`, with specific values supported by the provider, expresses a mandatory condition under that mechanism.
 
-OIDC quy định nếu yêu cầu ACR essential cụ thể không thể được đáp ứng thì không được coi đó là một xác thực thành công theo yêu cầu này. Chỉ gửi một giá trị ưu tiên rồi bỏ qua ACR trả về không tạo ra bảo đảm tương đương. [Yêu cầu ACR trong OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html).
+OIDC specifies that if a specific essential ACR requirement cannot be met, it must not be treated as a successful authentication for that request. Sending a preference parameter alone and ignoring the returned ACR provides no equivalent guarantee. [ACR requirements in OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html).
 
-Ví dụ phần `claims` minh họa:
+Illustrative `claims` fragment:
 
 ```json
 {
@@ -186,44 +186,44 @@ Ví dụ phần `claims` minh họa:
 }
 ```
 
-Đây chỉ là một phần của request. Thư viện OIDC vẫn cần tạo và kiểm tra giao dịch hợp lệ, gồm redirect URI, state, nonce khi sử dụng và PKCE theo loại client/profile.
+This is only part of the request. OIDC libraries must still create and validate the transaction properly, including redirect URI, state, nonce where used, and PKCE per client/profile.
 
-### ID token không phải access token gọi API
+### ID token is not the access token sent to APIs
 
-Ví dụ JSON yêu cầu claim trong ID token. API được bảo vệ thường nhận access token, nên phải xác định thông tin ngữ cảnh nào được phát hành hoặc tham chiếu trong access token và được API tin cậy.
+The JSON example requests a claim in the ID token. Protected APIs typically receive access tokens, so determine which context info is issued or referenced in access tokens and trusted by APIs.
 
-Trong Keycloak, kiểm tra protocol mapper/client scope liên quan đến ACR và cấu hình phát hành claims. Không giả định thông tin trong ID token tự xuất hiện giống hệt trong access token của mọi client.
+In Keycloak, check protocol mappers and client scopes related to ACR and claim issuance. Do not assume ID token claims appear identically in access tokens across every client.
 
-Sau khi nhận kết quả, client và API phải kiểm tra giá trị thực tế theo hợp đồng, không lấy giá trị mà client từng yêu cầu làm bằng chứng rằng hệ thống đã cấp đúng.
+Upon receiving results, both client and API must verify actual values against the contract—never treat what the client requested as proof that the system granted it.
 
-## 8. Độ mạnh và độ mới là hai chiều độc lập
+## 8. Strength and recency are independent dimensions
 
-Một người dùng có thể đã hoàn tất MFA từ nhiều giờ trước. Tùy thao tác, mức đó có thể đủ về loại bằng chứng nhưng quá cũ về thời gian.
+A user may have completed MFA hours ago. Depending on the operation, that level may suffice in proof type yet be too stale in age.
 
-Ngược lại, người vừa nhập lại mật khẩu có bằng chứng mới nhưng vẫn chưa đủ loại yếu tố cho chính sách yêu cầu MFA.
+Conversely, someone who just re-entered a password has fresh proof yet still lacks the factor variety required for an MFA policy.
 
-| Tình trạng | Điều có thể còn thiếu |
+| State | What may still be missing |
 |---|---|
-| Mức cơ bản, mới | Bằng chứng bổ sung |
-| Mức nâng cao, còn mới | Có thể đáp ứng nếu quyền và điều kiện khác hợp lệ |
-| Mức nâng cao, quá cũ | Xác thực lại theo chính sách độ mới |
-| Token vừa refresh nhưng không có tương tác mới | Không được suy là bằng chứng người dùng mới |
+| Basic level, fresh | Additional proof |
+| Elevated level, fresh | May satisfy if permissions and other conditions hold |
+| Elevated level, too old | Re-authentication per recency policy |
+| Just-refreshed token without new interaction | Must not be treated as fresh user evidence |
 
-Keycloak có Max Age trong điều kiện mức xác thực để giới hạn thời gian mức đó còn được dùng lại trong các yêu cầu tương ứng. Cần phân biệt cấu hình này với `max_age` của request OIDC, hạn token, hạn SSO và hạn giao dịch ứng dụng.
+Keycloak provides Max Age in authentication-level conditions to bound how long an achieved level remains reusable in matching requests. Distinguish this setting from OIDC request `max_age`, token lifetimes, SSO session lifetimes, and application transaction timeouts.
 
-`prompt=login` yêu cầu tương tác xác thực lại theo cơ chế OIDC; bản thân nó không nói chính xác loại yếu tố nào phải được dùng. Nếu cần MFA hoặc một phương thức cụ thể, chính sách flow và ngữ cảnh vẫn phải diễn đạt điều đó.
+`prompt=login` requests interactive re-authentication under OIDC; by itself, it does not dictate which factor types must be used. If MFA or a specific method is needed, flow and context policies must still express that requirement.
 
-### Hết hạn mức ở Keycloak không tự sửa token cũ
+### Level expiration in Keycloak does not alter old tokens
 
-Một access token đã được phát hành vẫn là dữ liệu có nội dung cũ. Nếu API xác minh token cục bộ, cần biết làm thế nào giới hạn thời gian của ngữ cảnh được áp dụng ở API: claim thời gian theo hợp đồng, kiểm tra trạng thái phù hợp, hạn token hoặc một cơ chế được thiết kế khác.
+An already-issued access token retains its previous payload. If an API validates tokens locally, specify how context time bounds are enforced at the API: agreed timing claims, appropriate state checks, short token lifetimes, or another designed mechanism.
 
-Không mặc định mức trong phiên Keycloak hết hiệu lực là mọi bản sao token cũ lập tức tự thay đổi ACR. Đây là phần cần kiểm thử đầu cuối, đặc biệt với thao tác yêu cầu độ mới ngắn.
+Do not assume a level expiring in the Keycloak session immediately mutates ACR inside cached token copies. Verify this end-to-end, especially for operations demanding short recency windows.
 
-## 9. API có thể phát tín hiệu cần step-up
+## 9. APIs can signal when step-up is needed
 
-RFC 9470 mô tả cách resource server báo token chưa đáp ứng điều kiện xác thực bằng lỗi `insufficient_user_authentication`, kèm `acr_values` hoặc `max_age` trong challenge phù hợp. Client dùng thông tin đó để khởi tạo yêu cầu mới và sau đó API kiểm tra lại. [OAuth Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470.html).
+RFC 9470 describes how a resource server signals that a token lacks required authentication conditions using error `insufficient_user_authentication`, paired with `acr_values` or `max_age` in the challenge. The client uses that information to initiate a new request, after which the API re-validates. [OAuth Step Up Authentication Challenge Protocol](https://www.rfc-editor.org/rfc/rfc9470.html).
 
-Ví dụ tự tạo theo cơ chế này:
+Self-constructed example following this mechanism:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -231,96 +231,96 @@ WWW-Authenticate: Bearer error="insufficient_user_authentication", acr_values="u
 Cache-Control: no-store
 ```
 
-Không mặc định mọi adapter hoặc API tích hợp Keycloak tự động thực hiện đầy đủ RFC này. Cần xác nhận resource server, client và nhà cung cấp danh tính hỗ trợ hợp đồng đã chọn.
+Do not assume every adapter or Keycloak-integrated API implements this full RFC automatically. Confirm resource server, client, and identity provider support for your chosen contract.
 
-Ở tầng quyết định truy cập, có thể mô tả trách nhiệm như sau:
+At the access decision layer, responsibilities can be expressed as:
 
 ```text
-kiểm tra token hợp lệ và dành cho API này
-kiểm tra quyền thực hiện hành động trên đối tượng
-kiểm tra ngữ cảnh xác thực được chấp nhận
-kiểm tra độ mới theo hợp đồng đã thống nhất
-nếu thiếu điều kiện xác thực:
-    chưa thực hiện thao tác
-    trả yêu cầu step-up theo giao thức tích hợp
-nếu mọi điều kiện đều đạt:
-    thực hiện thao tác theo chính sách nghiệp vụ
+verify token is valid and intended for this API
+verify permission to perform action on target object
+verify acceptable authentication context
+verify recency per agreed contract
+if authentication conditions are missing:
+    do not execute action
+    return step-up requirement per integration protocol
+if all conditions pass:
+    execute action per business policy
 ```
 
-Step-up không cấp role hoặc quyền sở hữu đối tượng còn thiếu. Người dùng đạt MFA nhưng không có quyền xuất dữ liệu vẫn phải bị từ chối.
+Step-up never grants missing roles or object ownership. A user who passes MFA but lacks export permission must still be denied.
 
-## 10. Bảo vệ hành động sau khi người dùng quay về
+## 10. Protecting the action after the user returns
 
-Hoàn tất một ngữ cảnh xác thực mạnh hơn không tự chứng minh người dùng đã phê duyệt chính xác mọi giao dịch mà client có thể gửi sau đó.
+Completing a stronger authentication context does not prove the user approved every arbitrary transaction the client might send afterward.
 
-Ví dụ, người dùng bấm xuất báo cáo của lớp A, hoàn tất step-up, rồi client gửi yêu cầu xuất toàn trường. API vẫn phải kiểm tra quyền, tham số và chính sách của thao tác thực sự.
+For example, a user clicks export for class A, completes step-up, and a client submits an export for the whole school. The API must still validate authorization, parameters, and policy on the actual action.
 
-Ứng dụng cần quản lý hành động chờ theo cách phù hợp:
+Applications should manage pending actions appropriately:
 
-- Giữ thông tin đích quay về và thao tác chờ trong ngữ cảnh được kiểm soát.
-- Không tin một URL tùy ý hoặc dữ liệu nhạy cảm không được bảo vệ trong state.
-- Kiểm tra lại tham số và quyền tại thời điểm thực hiện.
-- Tránh tự gửi lặp thao tác có tác dụng khi callback bị tải lại.
-- Phân biệt callback của các giao dịch step-up đồng thời ở nhiều tab.
+- Keep return targets and pending operations within controlled context.
+- Do not trust arbitrary redirect URLs or unprotected sensitive state.
+- Re-validate parameters and permissions at execution time.
+- Prevent duplicate side effects if the callback is reloaded.
+- Isolate callbacks across concurrent step-up flows in multiple tabs.
 
-Nếu cần xác nhận nội dung giao dịch cụ thể, phải thiết kế cơ chế phù hợp cho mục đích đó. Không quảng bá một lần MFA chung là chữ ký ràng buộc với số tiền, tập dữ liệu hoặc đối tượng mà giao thức chưa hề gắn vào bằng chứng.
+If confirming exact transaction details is required, design a dedicated mechanism for transaction binding. Do not market generic MFA as a cryptographic signature bound to amounts, datasets, or objects that the protocol never bound to the proof.
 
-Token mức thấp đã phát hành cũng không tự biến thành token mức cao. Client phải sử dụng kết quả mới hợp lệ đúng ngữ cảnh; các đường còn giữ token cũ vẫn phải chịu kiểm tra ở API.
+Low-level tokens already issued do not upgrade themselves into high-level tokens. Clients must use the new context-valid result, while paths still presenting old tokens remain blocked by the API.
 
-## 11. IdP bên ngoài và đường khôi phục
+## 11. External IdPs and recovery paths
 
-Nếu Keycloak liên kết một IdP, việc IdP trả đăng nhập thành công không tự chứng minh ngữ cảnh đó tương đương mức MFA nội bộ.
+When Keycloak brokers an external IdP, a successful IdP login does not prove that context matches internal MFA standards.
 
-Cần xác định:
+Determine:
 
-- Có tin những giá trị ngữ cảnh do IdP phát hành không?
-- Nguồn đó có được xác minh theo giao thức và cấu hình tin cậy không?
-- Ý nghĩa của ngữ cảnh upstream có khớp chính sách nội bộ không?
-- Keycloak cần yêu cầu bổ sung sau broker ở flow nào?
-- Giá trị được phát hành xuống client có phản ánh bằng chứng thực sự không?
+- Are context values asserted by the IdP trusted?
+- Is that source verified under protocol and trust configuration?
+- Does upstream context semantics match internal policy?
+- In which flows must Keycloak require supplemental steps post-broker?
+- Do claims issued downstream reflect true evidence?
 
-Không gán mọi đăng nhập từ IdP thành mức cao nhất chỉ vì dùng SSO liên kết.
+Never assign the highest level to every IdP login merely because federated SSO is used.
 
-Đường khôi phục cũng cần giữ ý nghĩa các mức. Nếu fallback chỉ có bằng chứng yếu hơn nhưng token vẫn được gắn ACR của mức nâng cao như bình thường, API không còn cách phân biệt.
+Recovery paths must preserve level semantics too. If a fallback carries weaker proof yet issued tokens still receive the normal elevated ACR, APIs lose any way to tell them apart.
 
-Đăng ký yếu tố mới, đặt lại OTP hoặc dùng quy trình hỗ trợ phải được bảo vệ theo chính sách credential. Không hạ requirement hoặc bỏ điều kiện trên toàn realm để giúp một trường hợp mất thiết bị vượt qua step-up.
+Adding new factors, resetting OTP, or using support workflows must follow credential protection policies. Never lower requirements or disable realm-wide conditions just to let one user with a lost device bypass step-up.
 
-## 12. Ma trận kiểm thử tránh hạ mức ngoài ý định
+## 12. Test matrix to prevent unintended downgrades
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to prove |
 |---|---|
-| Người dùng mức cơ bản truy cập chức năng cơ bản | Hoạt động theo chính sách, không tăng cường thừa |
-| Token mức cơ bản gọi thẳng API nhạy cảm | API từ chối dù không đi qua giao diện |
-| Step-up từ mức cơ bản | Bổ sung đúng nghĩa vụ và phát kết quả đúng |
-| Mức nâng cao còn mới | Được dùng lại chỉ trong phạm vi cho phép |
-| Mức nâng cao quá cũ | Có yêu cầu xác thực lại phù hợp |
-| Token vừa refresh | Không dùng iat mới để giả bằng chứng mới |
-| Yêu cầu ACR không hỗ trợ | Không coi kết quả mức thấp là đã đáp ứng điều kiện bắt buộc |
-| Chỉ gửi acr_values ưu tiên | Client/API vẫn kiểm tra kết quả thực tế |
-| Người dùng chưa có yếu tố | Không skip nhóm hoặc tự enrollment trái chính sách |
-| Điều kiện dựa vào attribute | Người dùng không tự sửa dữ liệu để bỏ MFA |
-| Client khác có mapping khác | Cùng mức không mang ý nghĩa yếu hơn ngoài hợp đồng |
-| IdP ngoài chỉ có xác thực cơ bản | Không tự được gắn mức nâng cao |
-| Hủy hoặc lỗi step-up | Không thực hiện thao tác nhạy cảm |
-| Callback cũ hoặc nhiều tab | Không ghi đè nhầm kết quả, danh tính hoặc hành động chờ |
-| Fallback và recovery | Mức được phát hành phản ánh đúng bằng chứng |
-| Người đủ MFA nhưng thiếu quyền | Vẫn bị từ chối về phân quyền |
+| Basic-level user accesses basic features | Works per policy without unnecessary step-up |
+| Basic-level token calls sensitive API directly | API rejects even when bypassing UI |
+| Step-up from basic level | Satisfies missing obligation and issues right result |
+| Elevated level still fresh | Reusable only within permitted scope |
+| Elevated level too stale | Triggers appropriate re-authentication |
+| Just-refreshed token | Does not use fresh `iat` to fake fresh authentication |
+| Unsupported ACR requested | Lower-level result not treated as meeting essential requirement |
+| Only preference `acr_values` sent | Client/API still validates returned outcome |
+| User lacking factor | Does not skip group or self-enroll against policy |
+| Attribute-driven condition | User cannot edit own attribute to skip MFA |
+| Another client with different mapping | Same level carries no weaker meaning outside contract |
+| External IdP with basic auth only | Not automatically tagged with elevated level |
+| Canceled or failed step-up | Sensitive action does not run |
+| Old callback or multi-tab race | Does not overwrite result, identity, or pending action |
+| Fallback and recovery | Issued level accurately reflects proof used |
+| MFA satisfied but lacking permission | Still rejected on authorization |
 
-Khi đo độ mới, dùng thời gian có kiểm soát hoặc ghi nhận các mốc đủ chính xác. Cần phân biệt thời điểm đạt yếu tố, thời điểm phát token và thời điểm API đưa ra quyết định.
+When measuring recency, use controlled time or sufficiently precise timestamps. Distinguish factor completion time, token issuance time, and API evaluation time.
 
-Bằng chứng kiểm thử nên gồm request yêu cầu ngữ cảnh đã làm sạch, flow thực tế, trạng thái credential/SSO ban đầu, claims được phát hành và quyết định của API. Không ghi OTP, token hoặc secret thô vào log.
+Test evidence should include sanitized context requests, actual flow traversed, initial credential/SSO state, issued claims, and API decision. Never log raw OTPs, tokens, or secrets.
 
-## 13. Chẩn đoán theo điểm thiếu trong hợp đồng
+## 13. Diagnosing gaps in the contract
 
-| Triệu chứng | Câu hỏi cần kiểm tra |
+| Symptom | Questions to check |
 |---|---|
-| Không hỏi thêm yếu tố | Request có yêu cầu đúng ACR và flow có xử lý mức đó không? |
-| Hỏi MFA xong API vẫn từ chối | Access token có ngữ cảnh mà API kỳ vọng và đúng audience không? |
-| Chỉ UI chặn, gọi API trực tiếp vẫn được | API đã thực thi yêu cầu mức/độ mới chưa? |
-| Người chưa có OTP vẫn thành công | Condition hoặc enrollment đang tạo đường khác với chính sách không? |
-| Refresh làm cửa sổ mới lại ngoài ý muốn | Có nhầm iat với thời điểm xác thực không? |
-| Một client ít yêu cầu hơn nhưng đạt cùng mức | Mapping và ý nghĩa LoA giữa client có nhất quán không? |
-| Retry step-up lặp vô hạn | Client có kiểm tra mức thực tế và dừng khi không đáp ứng được không? |
-| Recovery xong có mọi quyền nâng cao | Đường khôi phục có phát hành ngữ cảnh mạnh hơn bằng chứng không? |
+| No extra factor prompted | Did the request ask for the right ACR, and does the flow handle that level? |
+| API still rejects after MFA prompt | Does the access token hold the expected context and audience? |
+| Only UI blocks; direct API calls work | Does the API enforce level and recency checks? |
+| User without OTP still succeeds | Is a condition or enrollment creating an unintended path? |
+| Refresh resets recency window unintentionally | Was `iat` confused with authentication time? |
+| One client needs fewer steps for same level | Are LoA mappings and semantics consistent across clients? |
+| Infinite step-up retry loop | Does the client check actual returned level and stop if unachievable? |
+| Recovery grants all elevated access | Is the recovery path emitting a stronger context than its proof? |
 
-MFA có điều kiện giúp áp dụng thử thách đúng đối tượng và ngữ cảnh. Step-up giúp một yêu cầu đang có đạt loại bằng chứng và độ mới cần thiết. Để chúng bảo vệ được thao tác nhạy cảm, Keycloak, client và API phải cùng thực hiện một hợp đồng rõ ràng về điều kiện kích hoạt, nghĩa vụ xác thực, thông tin kết quả và quyết định truy cập.
+Conditional MFA applies challenges to the right subjects and contexts. Step-up elevates active requests to the required proof type and recency. For them to protect sensitive operations, Keycloak, clients, and APIs must share an explicit contract covering triggers, authentication obligations, outcome claims, and access decisions.

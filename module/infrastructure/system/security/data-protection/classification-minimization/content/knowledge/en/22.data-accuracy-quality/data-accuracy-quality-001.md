@@ -1,345 +1,345 @@
 # Data accuracy
 
-## 1. Data accuracy là gì và vì sao liên quan đến bảo vệ dữ liệu?
+## 1. What is data accuracy and why does it relate to data protection?
 
-**Data accuracy (độ chính xác dữ liệu)** là mức độ dữ liệu **phản ánh đúng sự thật, sự kiện hoặc trạng thái mà nó được dùng để đại diện**, trong một **ngữ cảnh và thời điểm xác định**. Độ chính xác không chỉ có nghĩa một chuỗi ký tự được nhập đúng định dạng. Một địa chỉ có đủ số nhà, đường và mã bưu chính vẫn có thể là **địa chỉ cũ**; số điện thoại hợp lệ về cú pháp vẫn có thể thuộc **người khác**; một nhãn “đã xác minh” vẫn có thể xuất phát từ phép đối chiếu sai đối tượng.
+**Data accuracy** is the degree to which data **correctly reflects the fact, event, or state it is used to represent**, within a **defined context and point in time**. Accuracy does not merely mean a string is entered in a valid format. An address with a complete street number, street name, and postal code can still be an **old address**; a syntactically valid phone number can still belong to **someone else**; a "verified" label can still come from matching against the wrong subject.
 
-Bài **“Data accuracy”** thuộc chương **Accuracy và chất lượng** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Phạm vi module là thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến mục đích và phạm vi chia sẻ; thực hành masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử xuyên suốt vòng đời. Trong phạm vi đó, data accuracy là một yêu cầu **vừa về chất lượng nghiệp vụ, vừa về quyền riêng tư và tính toàn vẹn**: dữ liệu sai có thể dẫn tới giao nhầm đơn, tiết lộ hồ sơ cho sai người, từ chối dịch vụ, phân loại nhầm mức nhạy cảm, giữ quá hạn hoặc tạo suy luận bất lợi về cá nhân.
+The **"Data accuracy"** lesson belongs to the **Accuracy and quality** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module's scope is designing data classification and minimization policies from inventory and sensitivity tagging to purpose and sharing scope; practicing masking, collection limitation, retention, data deletion, and protecting logs, copies, and test data throughout the lifecycle. Within that scope, data accuracy is a requirement for **both business quality and privacy/integrity**: inaccurate data can lead to misdelivered orders, disclosing records to the wrong person, denial of service, misclassifying sensitivity levels, over-retention, or creating adverse inferences about individuals.
 
-**Tình huống mở đầu:** khách hàng cập nhật số liên hệ trước giờ giao hàng. Database đã ghi số mới, nhưng event cũ trong queue, cache của nhân viên giao và file export của đối tác vẫn giữ số trước đó. Nếu người giao gọi số cũ rồi đọc thông tin đơn, đây không chỉ là “lỗi dữ liệu” mà có thể là **tiết lộ thông tin cho người không còn phù hợp**. Thiết kế data accuracy phải trả lời: nguồn nào đáng tin, sửa thế nào, nơi nào cần được cập nhật, quyền của từng bên ra sao và bằng chứng nào cho thấy sửa đổi có hiệu lực.
+**Opening scenario:** a customer updates their contact number before delivery. The database records the new number, but old events in the queue, the courier's cache, and the partner export file still hold the previous number. If the courier calls the old number and reads out order details, this is not merely a "data bug" but can be **disclosing information to someone no longer appropriate**. Data accuracy design must answer: which source is trustworthy, how to correct it, where updates must be propagated, what permissions each party has, and what evidence shows the correction has taken effect.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **accuracy** với validity, completeness, consistency, timeliness, uniqueness, precision và authenticity.
-2. Định nghĩa **độ chính xác phù hợp mục đích** cho từng nhóm trường và quyết định, không áp một tiêu chí cho mọi dữ liệu.
-3. Thiết kế cơ chế ghi nhận **nguồn, thời điểm, độ tin cậy, trạng thái xác minh và version** mà không thu thêm bằng chứng cá nhân quá mức.
-4. Thiết kế quy trình **phát hiện sai lệch, xác minh, sửa, phản đối và lan truyền thay đổi** có phân quyền.
-5. Xử lý tính chính xác của dữ liệu cá nhân, nhãn phân loại, dữ liệu suy luận, OCR, RAG/AI, log và bản sao.
-6. Thiết kế data quality rules, chỉ số đo, test phủ định, kiểm soát retention và phục hồi backup.
-7. Vận dụng một tình huống thực tế về giao nhận và hỗ trợ khách hàng.
+1. Distinguish **accuracy** from validity, completeness, consistency, timeliness, uniqueness, precision, and authenticity.
+2. Define **fit-for-purpose accuracy** for each group of fields and decisions, without applying a single criterion to all data.
+3. Design mechanisms to record **source, timestamp, confidence, verification status, and version** without over-collecting personal evidence.
+4. Design role-authorized workflows for **discrepancy detection, verification, correction, dispute, and change propagation**.
+5. Handle the accuracy of personal data, classification labels, inferred data, OCR, RAG/AI, logs, and copies.
+6. Design data quality rules, metrics, negative tests, retention controls, and backup recovery.
+7. Apply a practical scenario involving delivery and customer support.
 
-## 2. Accuracy khác những chiều chất lượng dữ liệu nào?
+## 2. Which data quality dimensions differ from accuracy?
 
-Nói “data quality tốt” quá chung chung nếu không chỉ ra **dữ liệu tốt ở chiều nào**. Một giá trị có thể hợp lệ về định dạng nhưng sai về sự thật, hoặc đúng tại thời điểm trước nhưng đã lỗi thời.
+Saying "good data quality" is too vague without specifying **along which dimension the data is good**. A value can be valid in format yet factually wrong, or true at an earlier time yet outdated.
 
-| Chiều chất lượng | Câu hỏi kiểm tra | Ví dụ |
+| Quality dimension | Check question | Example |
 | --- | --- | --- |
-| **Accuracy – chính xác** | Giá trị mô tả đúng đối tượng/trạng thái thực ở thời điểm phù hợp không? | Số liên hệ thực sự thuộc người nhận của đơn hiện tại |
-| **Validity – hợp lệ** | Giá trị tuân theo schema/format/ràng buộc không? | Chuỗi số điện thoại đúng cấu trúc được chấp nhận |
-| **Completeness – đầy đủ** | Có đủ thông tin cần cho mục đích không? | Đơn giao tận nhà có đủ chi tiết địa chỉ cần thiết |
-| **Consistency – nhất quán** | Các bản ghi/nguồn có mâu thuẫn không? | CRM và hệ thống giao nhận cùng trạng thái địa chỉ hiện hành |
-| **Timeliness/Freshness – cập nhật** | Giá trị có đủ mới để sử dụng không? | Trạng thái giao được cập nhật trước khi gọi hỗ trợ |
-| **Uniqueness – duy nhất** | Có nhiều record cùng một thực thể không? | Không tạo hai khách hàng do khác cách viết tên |
-| **Precision – độ chi tiết** | Giá trị có độ phân giải phù hợp không? | Tháng sinh thay vì ngày giờ sinh chính xác khi chỉ cần tuổi theo tháng |
-| **Integrity – toàn vẹn** | Giá trị/quan hệ có bị sửa, mất hoặc sai cấu trúc trái phép không? | Transaction không bị đổi số tiền sau khi chốt |
-| **Authenticity – tính xác thực nguồn** | Dữ liệu/nguồn có đúng người hoặc hệ thống được công nhận không? | Event do service được xác thực phát ra |
-| **Lineage/Provenance – nguồn gốc** | Dữ liệu xuất phát, được biến đổi và kiểm tra từ đâu? | Trạng thái giao lấy từ event của carrier nào, version nào |
+| **Accuracy** | Does the value describe the real object/state at the appropriate time? | The contact number actually belongs to the recipient of the current order |
+| **Validity** | Does the value conform to schema/format/constraints? | A phone number string with valid structure is accepted |
+| **Completeness** | Is enough information present for the purpose? | A home-delivery order has sufficient required address details |
+| **Consistency** | Do records/sources contradict one another? | CRM and the delivery system hold the same current address state |
+| **Timeliness/Freshness** | Is the value fresh enough for use? | Delivery status is updated before making a support call |
+| **Uniqueness** | Are there multiple records for the same entity? | Not creating two customers due to differences in name spelling |
+| **Precision** | Does the value have the appropriate resolution? | Birth month instead of exact birth date and time when only age in months is needed |
+| **Integrity** | Are values/relationships protected from unauthorized modification, loss, or structural corruption? | Transaction amount is not altered after settlement |
+| **Authenticity** | Does the data/source come from the recognized person or system? | Event emitted by an authenticated service |
+| **Lineage/Provenance** | Where did the data originate, how was it transformed, and how was it checked? | Delivery status taken from which carrier's event and which version |
 
-**Accuracy không thể được chứng minh chỉ bằng regex, NOT NULL, checksum hay chữ ký số.** Regex kiểm tra cấu trúc, NOT NULL kiểm tra sự hiện diện, checksum/chữ ký giúp phát hiện sai lệch hoặc xác thực nguồn/đường truyền theo cơ chế tương ứng; nhưng một giá trị **được cung cấp một cách xác thực vẫn có thể sai thực tế**.
+**Accuracy cannot be proven solely by regex, NOT NULL, checksums, or digital signatures.** Regex checks structure, NOT NULL checks presence, and checksums/signatures help detect tampering or authenticate source/transit under their respective mechanisms; however, a value **supplied authentically can still be factually wrong**.
 
-### 2.1. Phân biệt “đúng trong hồ sơ” với “đúng ngoài đời”
+### 2.1. Distinguish "true in the record" from "true in the real world"
 
-Một sự kiện đã xảy ra có thể cần giữ **bản lịch sử bất biến** ngay cả khi dữ liệu hiện tại đã thay đổi. Ví dụ, địa chỉ trên hóa đơn đã phát hành có thể là **địa chỉ được ghi nhận tại thời điểm xuất hóa đơn**, không được âm thầm sửa thay thế mọi bản lịch sử. Trong khi đó, chức năng giao hàng ngày mai cần **địa chỉ giao hiện tại đã xác minh**. Hai giá trị khác nhau không nhất thiết mâu thuẫn nếu **ngữ cảnh và thời điểm** khác nhau.
+An event that already occurred may need an **immutable historical record** even when current data has changed. For example, the address on an issued invoice may be the **address recorded at the time of invoicing**, which must not be silently overwritten across all historical records. Meanwhile, tomorrow's delivery function needs the **verified current delivery address**. Two differing values are not necessarily contradictory if their **context and point in time** differ.
 
-### 2.2. Accuracy không đồng nghĩa “thu ở độ chính xác tối đa”
+### 2.2. Accuracy does not mean "collecting at maximum precision"
 
-Nếu một tính năng chỉ cần xác định người dùng **đủ tuổi theo một ngưỡng**, việc thu và giữ toàn bộ ngày/tháng/năm sinh có thể không cần thiết nếu có phương án phù hợp để xác minh kết quả. **Data minimization giới hạn độ chi tiết**, trong khi **accuracy yêu cầu kết quả đúng ở độ chi tiết cần thiết**. Không biến nhu cầu độ chính xác thành lý do lưu thêm tọa độ GPS, ảnh giấy tờ hoặc lịch sử liên hệ vô thời hạn.
+If a feature only needs to determine whether a user **meets an age threshold**, collecting and retaining the full day/month/year of birth may be unnecessary if an appropriate method exists to verify the result. **Data minimization limits granularity**, whereas **accuracy requires the right result at the required granularity**. Do not turn accuracy needs into a justification for storing extra GPS coordinates, identity document photos, or indefinite contact history.
 
-## 3. Accuracy phụ thuộc mục đích và hậu quả của sai số
+## 3. Accuracy depends on purpose and the consequences of error
 
-Không tồn tại một “accuracy score” chuẩn phù hợp mọi trường hợp. Độ chính xác cần được quy định theo **mục đích xử lý và mức tác động của kết quả sai**.
+There is no single standard "accuracy score" that fits every case. Accuracy must be specified according to **processing purpose and the impact of an erroneous result**.
 
-| Use case | Trường/khẳng định quan trọng | Sai số gây hậu quả gì? | Yêu cầu kiểm soát ví dụ |
+| Use case | Critical fields/assertions | What harm does an error cause? | Example control requirements |
 | --- | --- | --- | --- |
-| **Giao hàng** | Địa chỉ, liên hệ, trạng thái phân công | Giao nhầm, gọi sai người, tiết lộ đơn | Xác nhận theo đơn, version, chống stale cache |
-| **Thanh toán/đối soát** | Số tiền, tiền tệ, trạng thái quyết toán | Mất tiền, ghi sổ sai, tranh chấp | Nguồn giao dịch đáng tin, idempotency, reconcile |
-| **Hỗ trợ khách hàng** | Liên kết ticket–khách hàng, lịch sử sự kiện | Trả lời nhầm hồ sơ, rò dữ liệu tenant | Object authorization, actor/record binding |
-| **Quyền truy cập** | Tenant, role, assignment, trạng thái tài khoản | Cấp sai quyền hoặc từ chối sai | Nguồn IAM, kiểm tra tại thời điểm dùng |
-| **Phân loại dữ liệu** | Label, category, nội dung nguồn | Bảo vệ thiếu/quá mức, vi phạm chia sẻ | Review, provenance, effective protection |
-| **Retention/xóa** | Ngày bắt đầu giữ, mục đích, legal hold | Xóa nhầm hoặc giữ quá hạn | Version policy, kiểm tra ngoại lệ, audit |
-| **BI/đo lường** | Chỉ số, kỳ, định nghĩa mẫu số | Quyết định kinh doanh sai | Metric definition, reconciliation, caveat |
-| **AI/RAG** | Nguồn trích, câu trả lời, nhãn suy luận | Hallucination, gán sai sự thật về cá nhân | Grounding, authorization, output verification |
-| **Thông tin liên hệ** | Người sở hữu kênh, thời điểm cập nhật | Gửi dữ liệu đến người khác | Reverification theo rủi ro, hạn dùng và quyền |
+| **Delivery** | Address, contact, assignment status | Misdelivery, calling wrong person, order disclosure | Per-order confirmation, versioning, stale-cache prevention |
+| **Payment/reconciliation** | Amount, currency, settlement status | Financial loss, ledger errors, disputes | Authoritative transaction source, idempotency, reconciliation |
+| **Customer support** | Ticket–customer link, event history | Replying to wrong record, cross-tenant data leak | Object authorization, actor/record binding |
+| **Access permissions** | Tenant, role, assignment, account state | Wrongful access grant or wrongful denial | IAM source, check at time of use |
+| **Data classification** | Label, category, source content | Under-/over-protection, sharing violations | Review, provenance, effective protection |
+| **Retention/deletion** | Retention start date, purpose, legal hold | Premature deletion or over-retention | Policy versioning, exception checks, audit |
+| **BI/measurement** | Metric, period, denominator definition | Wrong business decisions | Metric definition, reconciliation, caveats |
+| **AI/RAG** | Cited source, answer, inferred label | Hallucination, attributing false facts about individuals | Grounding, authorization, output verification |
+| **Contact information** | Channel owner, update timestamp | Sending data to someone else | Risk-based reverification, expiration, and permissions |
 
-### 3.1. Đặt accuracy objective có thể kiểm chứng
+### 3.1. Set verifiable accuracy objectives
 
-Thay vì “địa chỉ phải đúng 100%”, yêu cầu tốt hơn là: “Địa chỉ giao phải được người đặt hoặc người nhận xác nhận cho **đơn đang xử lý**, có thời điểm xác nhận; khi thay đổi trước giao, mọi consumer cần sử dụng version hợp lệ; các bản cũ không được dùng để liên hệ.” Mục tiêu này mô tả được **sự kiện xác minh, phạm vi, trạng thái, điểm thực thi và cách kiểm thử**, không đưa ra hứa hẹn tuyệt đối thiếu căn cứ.
+Instead of "addresses must be 100% accurate", a better requirement is: "The delivery address must be confirmed by the placer or recipient for the **active order**, with confirmation timestamp; when changed before delivery, all consumers must use a valid version; old versions must not be used for contact." This objective specifies the **verification event, scope, state, enforcement point, and how to test it**, rather than making unfounded absolute promises.
 
-### 3.2. Phân loại dữ liệu theo rủi ro từ sai lệch
+### 3.2. Classify data by the risk of inaccuracy
 
-Một trường không mang tính bí mật cao vẫn có thể có **tác động toàn vẹn lớn**: số tiền trả, kết quả đánh giá hoặc trạng thái “đã xóa” là ví dụ. Vì vậy cần xét **confidentiality, integrity, availability, purpose và hậu quả đối với người liên quan**, thay vì chỉ dựa vào nhãn bí mật. Khi dữ liệu phục vụ quyết định quan trọng, sai lệch nhỏ cũng có thể đòi hỏi xác minh mạnh và cơ chế khiếu nại/sửa.
+A field without high secrecy can still have **high integrity impact**: payment amount, evaluation result, or "deleted" status are examples. Therefore, consider **confidentiality, integrity, availability, purpose, and consequences for affected individuals**, rather than relying solely on a secrecy label. When data supports significant decisions, even small discrepancies may require strong verification and a mechanism for dispute/correction.
 
-## 4. Nguồn gây sai lệch trong vòng đời dữ liệu
+## 4. Sources of inaccuracy across the data lifecycle
 
-Lỗi accuracy có thể xuất hiện ở mọi điểm, không chỉ lúc nhập liệu.
+Accuracy errors can arise at any point, not only during data entry.
 
-| Điểm phát sinh | Tình huống sai thường gặp | Biện pháp ngăn/phát hiện |
+| Origin point | Common error scenario | Prevention/detection measures |
 | --- | --- | --- |
-| **Thu thập trực tiếp** | Người nhập nhầm hoặc copy từ hồ sơ khác | UX rõ đối tượng, validate và xác nhận trường cần |
-| **Thu thập gián tiếp** | Đối tác gửi bản cũ hoặc không rõ nguồn | Source contract, provenance, freshness và kiểm tra quyền |
-| **Chuẩn hóa** | Biến đổi dấu, tên, đơn vị hoặc timezone sai | Canonical representation, test locale/timezone |
-| **Mapping/ETL** | Join nhầm khóa, nhầm tenant, đổi cột | Schema contract, referential integrity, row-count reconciliation |
-| **Dedup/merge** | Gộp hai người cùng tên thành một | ID có thẩm quyền, threshold, review khi mơ hồ |
-| **Event/message** | Event đến muộn, trùng hoặc sai thứ tự | Version, idempotency, event time vs processing time |
-| **Cache/search** | Bản cũ còn được phục vụ sau cập nhật | TTL, invalidation, authorization và propagation test |
-| **OCR/ASR** | Nhận nhầm ký tự, đơn vị tiền hoặc tên người | Confidence với kiểm chứng nội dung, human review |
-| **AI inference** | Sinh thông tin không có trong nguồn, trộn tenant | Grounding, scope check, structured output verification |
-| **Thao tác thủ công** | User sửa sai hồ sơ khác hoặc quyền vượt phạm vi | Role/record checks, phê duyệt, change history |
-| **Export/đối tác** | Người nhận tiếp tục dùng file cũ | Version/expiry, correction notice và hạn chia sẻ |
-| **Backup/restore** | Phục hồi snapshot cũ ghi đè giá trị đã sửa | Reapply corrections, deletion/ACL, reconciliation |
-| **Dữ liệu thử nghiệm** | Fixture mang số thật, lỗi mô phỏng được chép production | Synthetic data và policy riêng cho test |
+| **Direct collection** | User enters typo or copies from another record | Clear subject UX, validation, and confirming required fields |
+| **Indirect collection** | Partner sends outdated version or unclear source | Source contract, provenance, freshness, and permission checks |
+| **Normalization** | Wrong diacritics, name, unit, or timezone conversion | Canonical representation, locale/timezone tests |
+| **Mapping/ETL** | Wrong key join, wrong tenant, swapped columns | Schema contract, referential integrity, row-count reconciliation |
+| **Dedup/merge** | Merging two people with the same name into one | Authoritative ID, thresholds, review when ambiguous |
+| **Event/message** | Late, duplicate, or out-of-order events | Versioning, idempotency, event time vs. processing time |
+| **Cache/search** | Old version still served after update | TTL, invalidation, authorization, and propagation tests |
+| **OCR/ASR** | Misread characters, currency units, or person names | Confidence with content verification, human review |
+| **AI inference** | Generating facts not in sources, mixing tenants | Grounding, scope checks, structured output verification |
+| **Manual operations** | User edits wrong record or exceeds role scope | Role/record checks, approval, change history |
+| **Export/partner** | Recipient continues using old file | Version/expiry, correction notice, and sharing limits |
+| **Backup/restore** | Restoring old snapshot overwrites corrected value | Reapply corrections, deletion/ACL, reconciliation |
+| **Test data** | Fixtures carry real numbers, simulated bugs copied from production | Synthetic data and dedicated test policy |
 
-### 4.1. “Sai” có thể nằm trong liên kết chứ không ở giá trị
+### 4.1. "Wrong" can lie in the link rather than the value
 
-Tên “Nguyễn A”, số “012...” hay địa chỉ đều có thể đúng riêng rẽ, nhưng **liên kết chúng với sai customer ID** làm toàn bộ record sai về đối tượng. Đây là một lý do phải kiểm tra **identity resolution, tenant, foreign key, join và quan hệ giữa record**, không chỉ chạy validation trên từng field.
+The name "Nguyen A", number "012...", or address may each be individually valid, yet **linking them to the wrong customer ID** makes the entire record wrong about the subject. This is one reason to check **identity resolution, tenant, foreign keys, joins, and inter-record relationships**, rather than only running validation on individual fields.
 
-## 5. Hình thành data accuracy policy từ inventory
+## 5. Forming a data accuracy policy from inventory
 
-Bước đầu là liệt kê dữ liệu theo **mục đích, nguồn, mức tác động, tính biến động và phương pháp xác minh**, thay vì kiểm tra mọi trường bằng một quy tắc giống nhau.
+The first step is cataloging data by **purpose, source, impact level, volatility, and verification method**, rather than checking every field with the same rule.
 
-| Thuộc tính của field | Câu hỏi |
+| Field attribute | Question |
 | --- | --- |
-| Asset ID, field ID và data owner | Ai quyết định cách hiểu, mục đích và quy tắc accuracy? |
-| Data category và label | Có PII, secret, dữ liệu đặc biệt hay nhãn nhạy cảm không? |
-| Business purpose | Quyết định nào dựa vào trường này? |
-| Source of record | Hệ thống nào có trách nhiệm cung cấp giá trị được dùng cho mục đích đó? |
-| Verification source | Bằng chứng nào có thể xác minh giá trị mà không thu quá mức? |
-| Valid time / observed time | Giá trị đúng cho thời điểm nào? Ghi nhận lúc nào? |
-| Freshness requirement | Trước khi dùng cần kiểm tra lại sau bao lâu hoặc sự kiện nào? |
-| Correction authority | Ai được đề nghị, xác minh và phê duyệt sửa? |
-| Propagation scope | API, event, cache, index, AI, report, đối tác nào dùng bản này? |
-| Retention và deletion | Bản hiện hành, lịch sử, evidence và backup giữ theo căn cứ gì? |
+| Asset ID, field ID, and data owner | Who decides semantics, purpose, and accuracy rules? |
+| Data category and label | Does it contain PII, secrets, special data, or sensitive labels? |
+| Business purpose | Which decisions depend on this field? |
+| Source of record | Which system is responsible for providing the value used for that purpose? |
+| Verification source | What evidence can verify the value without over-collection? |
+| Valid time / observed time | For what point in time is the value valid? When was it observed? |
+| Freshness requirement | After how long or which event must it be rechecked before use? |
+| Correction authority | Who can propose, verify, and approve corrections? |
+| Propagation scope | Which APIs, events, caches, indexes, AI, reports, or partners use this copy? |
+| Retention and deletion | Under what basis are current copy, history, evidence, and backups retained? |
 
-**Đừng tạo bản sao giấy tờ nhạy cảm trong data catalog** chỉ để chứng minh một trường đã được xác minh. Lưu **verification method, thời điểm, reviewer/processor reference và kết quả tối thiểu** khi phù hợp; bản chứng cứ gốc nếu thực sự cần phải nằm trong kho có quyền và retention riêng.
+**Do not create copies of sensitive documents inside the data catalog** just to prove a field was verified. Store **verification method, timestamp, reviewer/processor reference, and minimal outcome** where appropriate; if original evidence is truly needed, it must reside in a store with separate permissions and retention.
 
-## 6. Source of truth, source of record và nguồn xác minh
+## 6. Source of truth, source of record, and verification sources
 
-Một hệ thống có thể được gọi là “source of truth” cho một miền nhưng **không phải nguồn đáng tin cho mọi khẳng định**. CRM có thể là nơi quản lý địa chỉ khách đã khai, carrier là nơi phát sinh trạng thái giao, còn cổng thanh toán là nguồn đối soát giao dịch. Điều quan trọng là **định nghĩa nguồn theo thuộc tính, mục đích, thời điểm và trạng thái**.
+A system may be called a "source of truth" for one domain yet **not be an authoritative source for every assertion**. CRM may manage customer-declared addresses, the carrier generates delivery statuses, and the payment gateway is the source for transaction reconciliation. What matters is **defining authority by attribute, purpose, point in time, and state**.
 
-### 6.1. Ma trận quyền của nguồn
+### 6.1. Source authority matrix
 
-| Thuộc tính | Nguồn quản lý chính minh họa | Nguồn tham chiếu | Không được tự làm |
+| Attribute | Illustrative primary managing source | Reference source | Must not do unilaterally |
 | --- | --- | --- | --- |
-| Tên hiển thị người dùng | Profile service | Người dùng khai báo | Tự coi là tên pháp lý đã xác minh |
-| Địa chỉ giao của một đơn | Order/shipment record có xác nhận | Người nhận hoặc đối tác theo quy trình | Ghi đè bằng địa chỉ profile chung |
-| Trạng thái vận chuyển | Carrier event được xác thực | Order projection | Tin webhook giả mạo hay event cũ |
-| Số tiền đã quyết toán | Ledger/settlement record | Payment gateway có kiểm tra | Lấy một UI display không version làm chứng cứ |
-| Quyền Support | IAM + assignment system | Ticket service | Tin role do frontend gửi |
-| Nhãn tài liệu | Catalog/policy + quyết định có thẩm quyền | Content scanner, data owner | Lấy nhãn tự khai của client để công khai file |
+| User display name | Profile service | User-declared | Treat as verified legal name |
+| Delivery address of an order | Confirmed order/shipment record | Recipient or partner per workflow | Overwrite with general profile address |
+| Shipping status | Authenticated carrier event | Order projection | Trust forged webhooks or stale events |
+| Settled amount | Ledger/settlement record | Checked payment gateway | Use an unversioned UI display as evidence |
+| Support permissions | IAM + assignment system | Ticket service | Trust roles sent by frontend |
+| Document label | Catalog/policy + authoritative decision | Content scanner, data owner | Use client self-declared label to make file public |
 
-### 6.2. Không biến nguồn xác minh thành nơi thu quá mức
+### 6.2. Do not turn verification sources into over-collection points
 
-Chẳng hạn, xác nhận số điện thoại có thể dùng một cơ chế chứng minh **người đang kiểm soát kênh liên hệ** mà không cần thu giấy tờ tùy thân nếu tính năng không yêu cầu. Nhưng xác minh kênh **không chứng minh mọi khẳng định khác về danh tính**. Cần diễn đạt đúng assurance level: “đã xác nhận khả năng nhận mã tại thời điểm T” khác “số này thuộc về người đó vĩnh viễn”.
+For instance, verifying a phone number can use a mechanism proving **someone currently controls the contact channel** without collecting identity documents if the feature does not require them. However, channel verification **does not prove every other identity claim**. State the assurance level accurately: "confirmed ability to receive a code at time T" differs from "this number belongs to that person permanently."
 
-### 6.3. Chọn nguồn qua tiêu chí quản trị
+### 6.3. Select sources using governance criteria
 
-Một nguồn đáng tin phải có **ownership, quy tắc cập nhật, cơ chế xác thực, quyền truy cập, định nghĩa thời điểm, provenance, cách sửa và xử lý xung đột**. Đừng ưu tiên chỉ vì “bảng này cập nhật cuối cùng” hoặc “AI confidence cao”.
+A trustworthy source must have **ownership, update rules, authentication mechanisms, access controls, time semantics, provenance, correction procedures, and conflict handling**. Do not prioritize a source merely because "this table was updated last" or "AI confidence is high."
 
-## 7. Provenance: muốn biết đúng hay sai cần biết dữ liệu từ đâu
+## 7. Provenance: knowing right from wrong requires knowing where data came from
 
-**Data provenance** ghi nhận nguồn và đường biến đổi. Nó giúp điều tra khi dữ liệu hiện hành bị nghi ngờ sai, nhưng bản thân provenance **không bảo đảm giá trị đúng**.
+**Data provenance** records origin and transformation lineage. It aids investigation when current data is suspected wrong, though provenance itself **does not guarantee the value is correct**.
 
 ~~~mermaid
 flowchart TD
-    ENTRY[Nguồn khai báo hoặc sự kiện có quyền] --> VALIDATE[Kiểm tra schema và context]
-    VALIDATE --> VERIFY[Đối chiếu theo purpose và rủi ro]
-    VERIFY --> DECISION{Đủ căn cứ để dùng?}
-    DECISION -->|Không| REVIEW[Chờ review / giới hạn xử lý]
-    DECISION -->|Có| CANON[(Record có value, valid time, version, provenance)]
-    CANON --> API[API projection có quyền]
-    CANON --> EVENT[Event tối thiểu có version]
+    ENTRY[Declared source or authorized event] --> VALIDATE[Validate schema and context]
+    VALIDATE --> VERIFY[Verify by purpose and risk]
+    VERIFY --> DECISION{Sufficient basis to use?}
+    DECISION -->|No| REVIEW[Pending review / restrict processing]
+    DECISION -->|Yes| CANON[(Record with value, valid time, version, provenance)]
+    CANON --> API[Authorized API projection]
+    CANON --> EVENT[Minimal versioned event]
     CANON --> DERIVED[Index, search, report, AI context]
-    API --> MONITOR[Phát hiện drift và khiếu nại]
+    API --> MONITOR[Detect drift and disputes]
     EVENT --> MONITOR
     DERIVED --> MONITOR
-    MONITOR --> CORRECT[Xác minh sửa hoặc bác bỏ yêu cầu]
+    MONITOR --> CORRECT[Verify correction or reject request]
     CORRECT --> CANON
-    CORRECT --> PROPAGATE[Đồng bộ/cảnh báo bản dẫn xuất và nơi nhận]
+    CORRECT --> PROPAGATE[Sync/notify derived copies and recipients]
     PROPAGATE --> EVENT
     PROPAGATE --> DERIVED
 ~~~
 
-### 7.1. Metadata theo trường, không phải chỉ theo toàn bảng
+### 7.1. Field-level metadata, not just table-wide
 
-Một record có thể chứa email tự khai, địa chỉ đã xác nhận theo đơn và trạng thái thanh toán có bằng chứng đối soát. Một cờ `verified: true` ở cấp customer **không cho biết trường nào đã được xác minh cho khẳng định nào**. Nên cân nhắc **field-level verification state**, hoặc nhóm field theo phương pháp/nguồn xác minh, nhưng tránh tạo quá nhiều metadata có thể tái nhận dạng.
+A record may contain a self-declared email, an order-confirmed address, and a reconciled payment status. A customer-level `verified: true` flag **does not indicate which field was verified for which assertion**. Consider **field-level verification state**, or grouping fields by verification method/source, while avoiding excessive metadata that could enable re-identification.
 
-### 7.2. Event time khác processing time
+### 7.2. Event time differs from processing time
 
-- **Event/valid time:** khi sự việc xảy ra hoặc khoảng thời gian giá trị được coi là đúng.
-- **Observed/received time:** khi một service nhận hoặc quan sát dữ liệu.
-- **Recorded/transaction time:** khi hệ thống ghi thay đổi.
-- **Effective time:** khi quyết định hoặc chính sách bắt đầu áp dụng.
+- **Event/valid time:** when the event occurred or the interval during which the value is considered valid.
+- **Observed/received time:** when a service received or observed the data.
+- **Recorded/transaction time:** when the system persisted the change.
+- **Effective time:** when a decision or policy takes effect.
 
-Một carrier có thể gửi event giao hàng xảy ra lúc 10:00 nhưng broker nhận lúc 10:15; event đến sau bản “Đã hủy” ghi lúc 10:05. Nếu chỉ chọn bản có **received_at** mới nhất, trạng thái cuối có thể sai. Cần **quy tắc nghiệp vụ, version/ordering và xử lý xung đột**, không chỉ so timestamp.
+A carrier might emit a delivery event that occurred at 10:00, yet the broker receives it at 10:15—arriving after a "Cancelled" record written at 10:05. Selecting solely by the latest **received_at** can corrupt the final state. **Domain business rules, versioning/ordering, and conflict resolution** are required, not just timestamp comparison.
 
-## 8. Thu thập chính xác nhưng tối thiểu
+## 8. Accurate yet minimal collection
 
-**Privacy by design** đòi giảm dữ liệu thừa ngay tại điểm thu. Accuracy cũng có thể được tăng bằng UX tốt mà không cần thêm trường nhạy cảm.
+**Privacy by design** requires reducing superfluous data at collection time. Accuracy can also be improved through good UX without adding sensitive fields.
 
-| Vấn đề ở form | Cải tiến phù hợp |
+| Form issue | Appropriate improvement |
 | --- | --- |
-| Địa chỉ được copy từ đơn cũ nhưng không chắc còn đúng | Hiển thị bản tóm tắt, yêu cầu xác nhận cho đơn hiện tại khi cần |
-| Một trường “họ tên” được hiểu lẫn tên hiển thị và tên pháp lý | Đặt nhãn/mô tả rõ mục đích; chỉ thu tên pháp lý khi thực sự cần |
-| Ngày tháng nhập tự do dẫn tới nhầm 01/02 | Định dạng địa phương rõ và lưu chuẩn nhất quán |
-| Trường bắt buộc dù không dùng tính năng | Chỉ yêu cầu theo ngữ cảnh chức năng |
-| Người dùng nhập ghi chú tự do có thông tin thứ ba | Hướng dẫn tránh nhập nội dung nhạy cảm không liên quan, giới hạn độ dài |
-| Tự điền vị trí GPS chính xác khi chỉ cần tỉnh | Đưa lựa chọn nhập thủ công, chỉ dùng độ chính xác cần |
-| Số liên hệ không được xác minh | Áp cơ chế xác nhận phù hợp với rủi ro và thông báo rõ trạng thái |
-| OCR từ ảnh giấy tờ nhận nhầm ký tự | Hiển thị giá trị trích để kiểm tra, xác minh trường quan trọng |
-| Dữ liệu lấy từ đối tác cũ | Hiển thị nguồn và thời điểm, refresh theo policy |
+| Address copied from old order without knowing if still valid | Show summary, request confirmation for current order when needed |
+| Single "full name" field conflates display name and legal name | Label/describe purpose clearly; collect legal name only when truly needed |
+| Free-form date entry causes 01/02 confusion | Clear locale formatting and consistent canonical storage |
+| Field marked required even when feature is unused | Require only by functional context |
+| User enters third-party info in free-text notes | Guide against entering unrelated sensitive content, limit length |
+| Auto-filling exact GPS location when only province is needed | Offer manual input, use only needed precision |
+| Unverified contact number | Apply risk-appropriate confirmation and display status clearly |
+| OCR from document photo misreads characters | Display extracted values for review, verify critical fields |
+| Data pulled from old partner | Display source and timestamp, refresh per policy |
 
-### 8.1. Validation không phải verification
+### 8.1. Validation is not verification
 
-**Validation** thường xác nhận dữ liệu đáp ứng format, khoảng, giá trị và quy tắc nội bộ. **Verification** xác nhận một khẳng định dựa trên nguồn hoặc bằng chứng phù hợp. Một trường có thể PASS validation nhưng **UNVERIFIED**. Quy trình tốt không gộp cả hai thành một boolean “valid”, vì consumer có thể hiểu sai mức bảo đảm.
+**Validation** typically confirms data satisfies format, range, value, and internal rules. **Verification** confirms an assertion against an appropriate source or evidence. A field can PASS validation yet remain **UNVERIFIED**. Good workflows do not collapse both into a single "valid" boolean, as consumers may misinterpret the assurance level.
 
-### 8.2. Phát hiện dữ liệu sai không phải quyền thu tài liệu không giới hạn
+### 8.2. Detecting inaccurate data is not license for unlimited document collection
 
-Khi phát hiện tên hoặc địa chỉ có vẻ không nhất quán, hệ thống có thể cần hỏi lại người dùng hoặc xem nguồn nghiệp vụ liên quan. Không tự yêu cầu ảnh giấy tờ, vị trí GPS, số điện thoại người thân và dữ liệu lịch sử nếu chỉ cần xác nhận một địa chỉ giao. **Phương pháp xác minh phải tương xứng với hậu quả và sự cần thiết**, đồng thời bảo vệ thông tin chứng minh.
+When an apparent inconsistency in name or address is detected, the system may need to ask the user or consult relevant business sources. Do not automatically demand identity document photos, GPS coordinates, relatives' phone numbers, and historical data merely to confirm a delivery address. **Verification methods must be proportionate to consequences and necessity**, while protecting supporting evidence.
 
-## 9. Kiểm tra accuracy: quy tắc cần có mức độ và lý do
+## 9. Checking accuracy: rules need levels and rationale
 
-Một bộ kiểm tra có thể chia thành:
+A check suite can be divided into:
 
-1. **Syntactic validation:** kiểu dữ liệu, độ dài, format, dấu Unicode, đơn vị.
-2. **Semantic validation:** giá trị hợp lý với nghiệp vụ, ví dụ số tiền không âm trong trường hợp quy định.
-3. **Referential validation:** khóa liên kết đúng record/tenant, ID thuộc tài sản hợp lệ.
-4. **Cross-source reconciliation:** đối chiếu nguồn được duyệt, có thời điểm và quy tắc giải quyết khác biệt.
+1. **Syntactic validation:** data type, length, format, Unicode normalization, units.
+2. **Semantic validation:** business-plausible values, e.g., non-negative amount where prescribed.
+3. **Referential validation:** foreign keys link to the right record/tenant, IDs belong to valid assets.
+4. **Cross-source reconciliation:** comparing approved sources with timestamps and discrepancy resolution rules.
 5. **Temporal checks:** timestamp, version, expiry, valid_from/valid_to, freshness.
-6. **Plausibility/anomaly:** tín hiệu bất thường cần review, **không tự kết luận sai**.
-7. **Human attestation/review:** người có thẩm quyền xác minh khi không thể tự động, với bằng chứng vừa đủ.
-8. **Outcome verification:** đối chiếu tác động thực của quy trình, ví dụ giao đúng địa chỉ được xác nhận.
+6. **Plausibility/anomaly:** unusual signals requiring review, **without automatically concluding inaccuracy**.
+7. **Human attestation/review:** authorized reviewer verifies when automation cannot, using proportionate evidence.
+8. **Outcome verification:** checking real-world workflow outcomes, e.g., delivery to the confirmed address.
 
-### 9.1. Không biến “anomaly” thành sự thật
+### 9.1. Do not turn an "anomaly" into fact
 
-Một detector phát hiện hai người cùng số điện thoại có thể nêu **POSSIBLE_DUPLICATE**, không có quyền tự hợp nhất hồ sơ. Một mô hình dự đoán địa chỉ sai có thể chuyển **REVIEW_REQUIRED**, không tự thay địa chỉ từ nguồn khác. Cần cơ chế **false positive, false negative, phản đối và khôi phục sửa nhầm**.
+A detector finding two people sharing a phone number can raise **POSSIBLE_DUPLICATE**, not automatically merge records. A model predicting an address is wrong can route to **REVIEW_REQUIRED**, not automatically replace the address from another source. Mechanisms for **false positives, false negatives, disputes, and rollback of erroneous edits** are needed.
 
-### 9.2. Xác định tolerance khi tính toán
+### 9.2. Define calculation tolerance
 
-Với số tiền, đơn vị tiền, tỷ giá, làm tròn và thời điểm là phần của định nghĩa accuracy. Với các chỉ số đo lường, phải xác định **tolerance hoặc miền chấp nhận** theo yêu cầu ứng dụng. Không áp so sánh bằng nhau tuyệt đối cho dữ liệu đo có sai số tự nhiên; cũng không dùng tolerance tùy ý cho khoản tiền yêu cầu hạch toán chính xác theo quy tắc đơn vị.
+For monetary amounts, currency units, exchange rates, rounding, and point in time are part of the accuracy definition. For measurement metrics, define **tolerance or acceptance bounds** per application requirements. Do not apply exact equality comparisons to measurements with natural error; likewise, do not apply arbitrary tolerances to financial amounts requiring exact unit-level accounting rules.
 
-## 10. Quy trình sửa dữ liệu có thể truy vết
+## 10. Traceable data correction workflow
 
-Một correction workflow tốt không phải “mọi user có quyền edit mọi field”. Cần phân biệt **requester, subject, reviewer, nguồn điều chỉnh, hệ thống ghi chuẩn và downstream consumers**.
+A good correction workflow is not "every user can edit every field." Distinguish **requester, subject, reviewer, correction source, system of record, and downstream consumers**.
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện sai hoặc yêu cầu sửa] --> B[Xác thực requester, asset và phạm vi]
-    B --> C[Đối chiếu nguồn, thời điểm và category]
-    C --> D{Có đủ bằng chứng và thẩm quyền?}
-    D -->|Chưa| E[Giới hạn sử dụng khi cần, yêu cầu bổ sung tối thiểu]
+    A[Error detected or correction requested] --> B[Authenticate requester, asset, and scope]
+    B --> C[Check source, timestamp, and category]
+    C --> D{Sufficient evidence and authority?}
+    D -->|Not yet| E[Restrict use if needed, request minimal supplement]
     E --> C
-    D -->|Không phù hợp| F[Quyết định có lý do và kênh xem xét lại]
-    D -->|Có| G[Chọn update, append correction hoặc version mới]
-    G --> H[Kiểm tra ràng buộc, tính đúng và audit tối thiểu]
-    H --> I[Commit qua source of record]
-    I --> J[Phát correction event có version và scope]
-    J --> K[API cache search message report AI và bên nhận]
-    K --> L[Reconcile, kiểm tra không dùng bản stale]
-    L --> M[Thông báo kết quả theo chính sách, lưu bằng chứng phù hợp]
+    D -->|Not appropriate| F[Decision with reason and review channel]
+    D -->|Yes| G[Choose update, append correction, or new version]
+    G --> H[Check constraints, correctness, and minimal audit]
+    H --> I[Commit via source of record]
+    I --> J[Emit versioned and scoped correction event]
+    J --> K[API cache search message report AI and recipients]
+    K --> L[Reconcile, verify no stale copy used]
+    L --> M[Notify outcome per policy, store appropriate evidence]
 ~~~
 
-### 10.1. Các trạng thái minh họa
+### 10.1. Illustrative statuses
 
-| Status | Ý nghĩa | Điều không được tự suy |
+| Status | Meaning | What must not be assumed |
 | --- | --- | --- |
-| **REPORTED** | Có người hoặc công cụ báo sai | Khẳng định sai đã được chứng minh |
-| **UNDER_REVIEW** | Đang đối chiếu bằng chứng và quyền | Được phép tiếp tục mọi quyết định tự động |
-| **DISPUTED** | Có tranh chấp/chưa có kết luận | Tự xóa nguồn hoặc khẳng định một bên đúng |
-| **VERIFIED_CORRECT** | Có căn cứ giá trị hiện hành phù hợp mục đích | Đúng mãi mãi với mọi mục đích khác |
-| **CORRECTION_APPROVED** | Đã quyết định sửa trong phạm vi được giao | Mọi bản sao downstream đã được sửa |
-| **PROPAGATING** | Đang cập nhật downstream | Hệ thống có thể phục vụ bản cũ trong cửa sổ cần kiểm soát |
-| **COMPLETED_VERIFIED** | Các điểm cần thiết đã có bằng chứng xử lý | Mọi bản đã tải bên ngoài đều thu hồi được |
-| **REJECTED_WITH_REASON** | Đề nghị không có căn cứ/không đủ thẩm quyền | Cá nhân không còn quyền phản hồi, khiếu nại theo quy định áp dụng |
+| **REPORTED** | Someone or a tool reported an error | Inaccuracy is already proven |
+| **UNDER_REVIEW** | Checking evidence and authority | All automated decisions may continue unrestricted |
+| **DISPUTED** | Contested/no conclusion yet | Deleting a source or asserting one side is right |
+| **VERIFIED_CORRECT** | Basis exists that current value fits purpose | Correct forever for all other purposes |
+| **CORRECTION_APPROVED** | Correction decided within granted scope | All downstream copies are already updated |
+| **PROPAGATING** | Updating downstream | System may serve stale copy within controlled window |
+| **COMPLETED_VERIFIED** | Required points have processing evidence | Every externally downloaded copy is revocable |
+| **REJECTED_WITH_REASON** | Request lacks basis or authority | Individual loses feedback/appeal rights under applicable rules |
 
-### 10.2. Phân biệt sửa giá trị và sửa câu chuyện lịch sử
+### 10.2. Distinguish correcting current values from rewriting historical facts
 
-Nếu một khoản thanh toán đã được ghi nhận sai, một nghiệp vụ có thể yêu cầu **entry điều chỉnh** thay vì sửa một cách không truy vết vào ledger lịch sử. Nếu người dùng thay địa chỉ cho đơn tương lai, cần **giá trị hiện hành** mới nhưng vẫn có thể có hồ sơ về địa chỉ được sử dụng tại thời điểm giao cũ khi có căn cứ giữ. Không được đồng nhất **bảo toàn lịch sử hợp lệ** với việc dùng bản cũ để ra quyết định hiện tại.
+If a payment was recorded incorrectly, business rules may require an **adjusting entry** rather than an untraceable edit to historical ledger entries. If a user changes their address for future orders, a new **current value** is needed while retaining a record of the address used at the time of an old delivery where retention basis exists. Do not conflate **preserving valid history** with using old data for current decisions.
 
-### 10.3. Correction audit không cần lưu mọi bản PII
+### 10.3. Correction audits do not need to store all PII
 
-Chỉ giữ **field ID, asset/version, loại thay đổi, actor/approver ref, nguồn xác minh, thời gian, reason code và bằng chứng cần thiết**. Nếu chính sách yêu cầu giữ old/new value, dữ liệu đó cần quyền và thời hạn riêng; không đẩy raw PII vào log chung hoặc ticket support để minh họa sai lệch.
+Retain only **field ID, asset/version, change type, actor/approver ref, verification source, timestamp, reason code, and necessary evidence**. If policy requires retaining old/new values, that data needs separate access controls and retention; do not push raw PII into general logs or support tickets to illustrate discrepancies.
 
-## 11. Accuracy và quyền sửa dữ liệu cá nhân
+## 11. Accuracy and the right to rectify personal data
 
-Trong nhiều khung pháp luật về bảo vệ dữ liệu, **tính chính xác và khả năng yêu cầu sửa** là vấn đề quan trọng. Nhưng phạm vi quyền, thời hạn đáp ứng, ngoại lệ, yêu cầu xác minh và nghĩa vụ thông báo bên nhận **phụ thuộc luật áp dụng và vai trò tổ chức**. Không mặc định mọi tranh chấp có cùng quy trình, cũng không dùng một tuyên bố trên UI thay cho đánh giá của bộ phận có thẩm quyền.
+In many data protection frameworks, **accuracy and the ability to request rectification** are core concerns. However, the scope of rights, response deadlines, exceptions, verification requirements, and obligations to notify recipients **depend on applicable law and organizational role**. Do not assume every dispute follows the same workflow, nor substitute a UI disclaimer for assessment by authorized functions.
 
-Một workflow hợp lý cần:
+A sound workflow needs:
 
-- **Xác thực người yêu cầu** tương xứng với rủi ro mà không thu thêm định danh quá mức.
-- **Xác định loại khẳng định**: sai thực tế, sai ngữ cảnh, thiếu thông tin, lỗi thời hay bất đồng ý kiến.
-- **Xác định nguồn có thẩm quyền** và dữ liệu cần thiết để kiểm tra đề nghị.
-- **Quyết định sửa/ghi bổ sung/hạn chế sử dụng/chuyển review** theo điều kiện thực tế.
-- **Lan truyền sửa đổi** tới những nơi nhận cần điều chỉnh và ghi lại hạn chế khi không thể thu hồi.
-- **Phản hồi trạng thái có lý do** qua kênh an toàn và xử lý khiếu nại khi phù hợp.
-- **Đảm bảo hồ sơ yêu cầu và bằng chứng** có nhãn, quyền và retention riêng.
+- **Requester authentication** proportionate to risk without collecting excessive identification.
+- **Assertion classification**: factual inaccuracy, wrong context, incomplete information, outdated, or disagreement of opinion.
+- **Identifying authoritative sources** and the data needed to evaluate the request.
+- **Deciding to rectify/annotate/restrict processing/escalate to review** based on actual conditions.
+- **Propagating corrections** to recipients needing adjustment and recording limitations where revocation is impossible.
+- **Communicating reasoned status** via a secure channel and handling appeals where appropriate.
+- **Ensuring request records and evidence** carry separate labels, permissions, and retention.
 
-### 11.1. Accuracy không cho phép thay một nhận định bằng một nhận định khác thiếu căn cứ
+### 11.1. Accuracy does not permit replacing one opinion with another unsubstantiated opinion
 
-Dữ liệu có thể là **khẳng định khách quan**, **quan sát có thời điểm**, hoặc **đánh giá/ý kiến chuyên môn**. Một bản ghi “nhân viên X đánh giá rủi ro cao tại thời điểm T” có thể đúng ở nghĩa đã có nhận định đó, nhưng **không chứng minh đối tượng thực sự có rủi ro cao**. Khi có tranh chấp, cần tách **fact, opinion, confidence và provenance**, đồng thời có cơ chế bổ sung phản hồi hoặc sửa đánh giá theo quy trình được ủy quyền.
+Data can be an **objective assertion**, a **time-bound observation**, or a **professional assessment/opinion**. A record stating "staff X assessed high risk at time T" can be accurate in the sense that the assessment occurred, yet **not prove the subject actually carries high risk**. When disputed, separate **fact, opinion, confidence, and provenance**, while providing mechanisms to append a statement or revise the assessment via authorized procedures.
 
-### 11.2. Sửa lỗi cần tránh tạo bản sao lộ dữ liệu
+### 11.2. Corrections must avoid creating leaky copies
 
-Đừng yêu cầu người dùng gửi lại **toàn bộ hồ sơ giấy tờ** chỉ vì một ký tự trong địa chỉ nếu có phương án xác minh ít dữ liệu hơn. Đừng gửi old/new address trong email nhóm nội bộ hoặc toàn bộ payload correction qua event chung. Việc sửa cũng là **hoạt động xử lý dữ liệu**, phải áp minimization, label-based access và retention.
+Do not ask users to re-submit **full identity document packets** over a single character typo in an address if lower-data verification exists. Do not send old/new addresses in internal group emails or full correction payloads over broad event topics. Correction itself is a **data processing activity** and must apply minimization, label-based access, and retention.
 
-## 12. Sửa ở nguồn rồi làm gì với các bản sao?
+## 12. After correcting at the source, what happens to copies?
 
-Một giá trị mới đúng tại nguồn không tự làm các consumer dùng bản đúng. **Correction propagation** là một phần của accuracy governance.
+A new accurate value at the source does not automatically make consumers use the right version. **Correction propagation** is part of accuracy governance.
 
-| Điểm nhận | Rủi ro sau correction | Cách xử lý |
+| Target | Post-correction risk | Handling approach |
 | --- | --- | --- |
-| **API/cache** | TTL dài trả bản cũ sau sửa | Invalidate theo asset/version, kiểm tra đọc lại |
-| **Mobile/offline client** | Ứng dụng vẫn lưu địa chỉ cũ | Sync với version, báo conflict, bảo vệ bản local |
-| **Message broker** | Event cũ được retry hoặc replay sau sửa | Version/idempotency, consumer áp quy tắc thời gian đúng |
-| **Search/preview/OCR** | Index/snippet hiển thị nội dung cũ | Reindex/invalidate, giữ ACL và lifecycle |
-| **BI/warehouse** | Báo cáo tiếp tục tính dữ liệu sai | Recompute khi mục đích yêu cầu, version và note kỳ |
-| **AI/RAG** | Chunk, embedding, prompt cache từ nguồn cũ | Update/delete dẫn xuất, output kiểm tra lại |
-| **Export đã tạo** | File cũ vẫn được chia sẻ | Expiry, replacement version, thông báo bên nhận phù hợp |
-| **Đối tác/SaaS** | Bản sao ngoài tổ chức không được sửa | Correction notice/contract, scope và bằng chứng |
-| **Log/audit** | Log lịch sử chứa trạng thái cũ | Không rewrite sự kiện audit trái mục đích; hạn truy cập, chú thích correction |
-| **Backup** | Restore làm mất correction | Replay nhật ký correction và reconciliation trước mở hệ thống |
-| **Test/staging** | Fixture dựa vào bản production cũ | Synthetic/migration phù hợp, tránh tái dùng PII thật |
+| **API/cache** | Long TTL serves old version after correction | Invalidate by asset/version, read-back verification |
+| **Mobile/offline client** | App still stores old address | Versioned sync, conflict notification, protect local copy |
+| **Message broker** | Old events retried or replayed after correction | Version/idempotency, consumers apply proper temporal rules |
+| **Search/preview/OCR** | Index/snippet shows old content | Reindex/invalidate, preserve ACL and lifecycle |
+| **BI/warehouse** | Reports keep computing on wrong data | Recompute when purpose requires, version and note period |
+| **AI/RAG** | Chunks, embeddings, prompt caches from old source | Update/delete derivatives, re-verify outputs |
+| **Generated exports** | Old files remain shared | Expiry, replacement version, notify appropriate recipients |
+| **Partners/SaaS** | External copies not updated | Correction notice/contract, scope and evidence |
+| **Logs/audit** | Historical logs contain old state | Do not rewrite audit events against purpose; restrict access, annotate correction |
+| **Backups** | Restore loses corrections | Replay correction log and reconcile before reopening system |
+| **Test/staging** | Fixtures based on old production copies | Appropriate synthetic/migration, avoid reusing real PII |
 
-### 12.1. Không gửi correction event rộng hơn dữ liệu gốc
+### 12.1. Do not emit correction events broader than the source data
 
-Một correction event nên chứa **asset ref, field/category cần sửa, version, loại hành động và dữ liệu tối thiểu phù hợp người nhận**. Consumer chỉ cần biết “làm mới” có thể nhận **invalidate event** thay vì new/old value. Nếu một consumer được phép cần giá trị mới, có thể gọi API nguồn kiểm tra quyền ở thời điểm sử dụng. Event trên broker có thể được sao chép tới DLQ, replay và backup; tránh đưa thông tin nhạy cảm không cần vào payload.
+A correction event should contain **asset ref, field/category to correct, version, action type, and minimal data appropriate for the recipient**. Consumers that only need to know "refresh" can receive an **invalidation event** instead of new/old values. If an authorized consumer needs the new value, it can call the source API with runtime authorization checks. Broker events may be copied to DLQs, replays, and backups; avoid placing unnecessary sensitive details in payloads.
 
-### 12.2. “Đồng bộ hoàn tất” cần được định nghĩa
+### 12.2. "Sync complete" must be defined
 
-Một hệ thống phân tán có thể có **eventual consistency**. Không nên hứa mọi bản copy cập nhật tức thì; hãy xác định **SLO propagation, người nhận bắt buộc, trạng thái chờ và cách tránh dùng bản stale cho tác vụ nhạy cảm**. Với quyết định rủi ro cao, có thể cần đọc trực tiếp nguồn hoặc từ chối quyết định cho tới khi version đạt ngưỡng cần thiết.
+A distributed system may exhibit **eventual consistency**. Do not promise all copies update instantaneously; define **propagation SLOs, mandatory recipients, pending states, and how to prevent stale copies from serving sensitive tasks**. For high-risk decisions, it may be necessary to read directly from the source or block the decision until the required version threshold is reached.
 
-## 13. Temporal accuracy, versioning và reconciliation
+## 13. Temporal accuracy, versioning, and reconciliation
 
-Với những trường thay đổi theo thời gian, một bộ dữ liệu tốt nên nói rõ **giá trị này đúng lúc nào**.
+For fields that change over time, a good dataset should state **when this value was valid**.
 
-### 13.1. Ví dụ ba phiên bản
+### 13.1. Three-version example
 
-| Version | Thời điểm có hiệu lực | Giá trị địa chỉ | Ý nghĩa |
+| Version | Effective time | Address value | Meaning |
 | --- | --- | --- | --- |
-| v12 | Trước 09:00 | Địa chỉ A | Địa chỉ đơn được ghi ban đầu |
-| v13 | Từ 09:00 | Địa chỉ B | Người nhận đã đổi trước khi giao |
-| v14 | Từ 09:30 | Địa chỉ B + hướng dẫn cổng | Bổ sung chỉ dẫn, không phải đổi nhà |
+| v12 | Before 09:00 | Address A | Initially recorded order address |
+| v13 | From 09:00 | Address B | Recipient changed before delivery |
+| v14 | From 09:30 | Address B + gate instructions | Added instructions, not a move |
 
-Nếu event v12 đến consumer **sau** v14 do retry, không được ghi đè địa chỉ hiện hành về A. Nhưng khi đối soát “bản nào đã được gửi cho shipper lúc 08:45?”, version v12 **vẫn có ý nghĩa lịch sử**. Không trộn **latest recorded, latest observed và valid-at-time**.
+If a v12 event reaches a consumer **after** v14 due to retry, the current address must not be overwritten back to A. Yet when reconciling "which version was sent to the courier at 08:45?", version v12 **still holds historical meaning**. Do not conflate **latest recorded, latest observed, and valid-at-time**.
 
-### 13.2. Các chiến lược ứng dụng
+### 13.2. Application strategies
 
-- **Optimistic concurrency/version check:** ngăn cập nhật cũ đè thay đổi mới.
-- **Idempotency:** xử lý event trùng không tạo nhiều thay đổi.
-- **Business ordering:** áp thứ tự trạng thái hợp lệ theo domain, không chỉ timestamp.
-- **Reconciliation job:** đối chiếu bản chiếu và nguồn tin cậy theo lịch phù hợp.
-- **Read-your-writes hoặc strong read khi cần:** người sửa thấy kết quả; quyết định nhạy cảm không đọc bản quá cũ.
-- **Conflict queue:** trường hợp mâu thuẫn vượt quy tắc tự động được review.
-- **Compensating event:** ghi điều chỉnh có dấu vết thay vì xóa lịch sử khi cần chứng cứ.
+- **Optimistic concurrency/version check:** prevent stale updates from overwriting newer changes.
+- **Idempotency:** processing duplicate events does not create multiple changes.
+- **Business ordering:** apply valid domain state ordering, not timestamps alone.
+- **Reconciliation job:** compare projections against authoritative sources on an appropriate schedule.
+- **Read-your-writes or strong read when needed:** editors see their result; sensitive decisions do not read overly stale copies.
+- **Conflict queue:** conflicts exceeding automated rules are routed for review.
+- **Compensating event:** record traceable adjustments instead of deleting history when evidence is required.
 
-### 13.3. Không đặt accuracy của AI trên event stream cũ mà không kiểm tra
+### 13.3. Do not base AI accuracy on stale event streams without checking
 
-Một AI assistant trả lời “đơn đang giao” từ cache hôm qua trong khi shipment đã hủy là **sai về thời điểm**. Prompt cần nguồn dữ liệu có thời điểm, freshness và version; câu trả lời nên mô tả **“cập nhật lần cuối lúc...”** nếu phù hợp, và không bịa trạng thái hiện hành khi nguồn không truy cập được.
+An AI assistant replying "order in transit" from yesterday's cache when the shipment was already cancelled is **temporally inaccurate**. Prompts need sources carrying timestamp, freshness, and version; answers should state **"last updated at..."** where appropriate, and must not fabricate current status when the source is unreachable.
 
-## 14. Metadata YAML cho một accuracy record
+## 14. Metadata YAML for an accuracy record
 
-Mẫu dưới đây mô tả **địa chỉ giao của một shipment**. Tên bảng, policy và ID chỉ là **ví dụ phục vụ học**, không phải cấu hình hệ thống thật.
+The template below describes the **delivery address of a shipment**. Table, policy, and ID names are **learning examples**, not real system configurations.
 
 ~~~yaml
 asset_id: shipment.SHP-204.delivery_contact
@@ -402,11 +402,11 @@ review_triggers:
   - restoration_from_backup
 ~~~
 
-**Giải thích:** `value_ref` trỏ tới kho dữ liệu thật có quyền; record quản trị không giữ nguyên địa chỉ hoặc số liên hệ. `CHANNEL_CONTROL_VERIFIED` không chứng minh danh tính pháp lý, và `VERIFIED_FOR_CURRENT_SHIPMENT` không chứng minh địa chỉ đúng cho mọi đơn sau này. `source_version`, `valid_from` và `verification_method_ref` cho phép consumer hiểu **phạm vi của khẳng định**. Những tên có tiền tố `approved-` chỉ là **reference giả định**, không tự chứng minh phê duyệt thật.
+**Explanation:** `value_ref` points to the actual authorized data store; the governance record does not store raw addresses or contact numbers. `CHANNEL_CONTROL_VERIFIED` does not prove legal identity, and `VERIFIED_FOR_CURRENT_SHIPMENT` does not prove the address is right for all future orders. `source_version`, `valid_from`, and `verification_method_ref` let consumers understand the **scope of the assertion**. Names prefixed with `approved-` are **hypothetical references** and do not themselves prove real approval.
 
-## 15. Mã giả: kiểm tra phiên bản và sửa an toàn
+## 15. Pseudocode: version checking and safe correction
 
-Ví dụ Python-like pseudocode mô tả **quyền sửa, kiểm tra phiên bản, ghi provenance và lan truyền tối thiểu**. Nó không thay thế các kiểm soát xác minh danh tính, bảo vệ dữ liệu hoặc transaction cụ thể trong production.
+Python-like pseudocode illustrating **correction authorization, version checking, provenance recording, and minimal propagation**. It does not replace concrete identity verification, data protection, or transaction controls in production.
 
 ~~~python
 def request_address_correction(
@@ -426,7 +426,7 @@ def request_address_correction(
     if not services.validation.address_format_valid(proposed_address):
         return {"status": "INVALID_INPUT"}
 
-    # Format hợp lệ chưa chứng minh địa chỉ thật sự đúng.
+    # Valid format does not prove the address is actually accurate.
     evidence = services.verification.verify_for_current_shipment(
         identity, asset, proposed_address,
         method=policy.approved_verification_method,
@@ -450,7 +450,7 @@ def request_address_correction(
             verification_ref=evidence.safe_reference,
             valid_from=services.clock.now(),
         )
-        # Sự kiện outbox không đưa raw address lên topic rộng.
+        # Outbox event does not place raw address on broad topic.
         services.outbox.add({
             "event_type": "ShipmentContactCorrected",
             "asset_ref": asset.safe_reference,
@@ -483,294 +483,294 @@ def apply_correction_event(event, consumer, services):
     )
 ~~~
 
-### 15.1. Điều mã giả chưa bảo đảm
+### 15.1. What the pseudocode does not guarantee
 
-- Không mô tả đầy đủ **tính nguyên tử giữa database và outbox**, retry, idempotency, thay quyền trong lúc sửa, deadlock hoặc xử lý job thất bại.
-- Không chứng minh `verify_for_current_shipment` có độ tin cậy đủ với mọi địa chỉ; phương thức xác minh cần review theo rủi ro.
-- Quy tắc dùng version phải xử lý **equal version, out-of-order, correction backdated, snapshot/replay và trạng thái xóa**.
-- Consumer phải kiểm tra **tenant, record, purpose, category** từ nguồn tin cậy; không tin `policy_ref` do client tự viết.
-- Khi dữ liệu đã rời hệ thống qua file tải hoặc bên nhận, invalidation không tự thu hồi mọi bản sao; cần workflow và nghĩa vụ riêng.
+- Does not fully cover **atomicity between database and outbox**, retries, idempotency, permission changes mid-correction, deadlocks, or failed job handling.
+- Does not prove `verify_for_current_shipment` provides sufficient reliability for all addresses; verification methods need risk-based review.
+- Versioning rules must handle **equal versions, out-of-order, backdated corrections, snapshot/replay, and deletion state**.
+- Consumers must verify **tenant, record, purpose, and category** from trusted sources; never trust client-supplied `policy_ref`.
+- Once data has left the system via downloads or recipients, invalidation cannot recall all copies; separate workflows and obligations are required.
 
-**Đặc biệt:** đừng đưa old/new address vào sự kiện broker có nhiều subscriber chỉ để giúp debug. Những consumer cần giá trị mới có thể gọi endpoint nguồn có quyền; còn consumer chỉ cần refresh thì event không cần chứa raw PII.
+**Specifically:** do not put old/new addresses into multi-subscriber broker events merely to aid debugging. Consumers needing the new value can call an authorized source endpoint; for consumers only needing a refresh, the event need not contain raw PII.
 
-## 16. Accuracy trong phân loại nhãn và giới hạn truy cập
+## 16. Accuracy in classification labels and access restrictions
 
-Một nhãn dữ liệu được gán nhầm ảnh hưởng tới cả bảo mật và tính sẵn có nghiệp vụ:
+A misassigned data label impacts both security and business availability:
 
-| Lỗi accuracy của classification | Hệ quả | Biện pháp |
+| Classification accuracy error | Consequence | Mitigation |
 | --- | --- | --- |
-| File chứa secret nhưng nhãn INTERNAL | Chia sẻ/đưa vào log quá rộng | Effective protection tạm nghiêm hơn, review, incident khi cần |
-| Tài liệu đã phát hành nhưng vẫn gắn RESTRICTED | Cản trở truy cập hợp lệ | Phê duyệt bản phát hành riêng, sửa nhãn có bằng chứng |
-| Nhãn từ nguồn bị mất khi copy/ETL | Consumer áp default thấp hơn | Lineage và label propagation, kiểm tra tại ranh giới |
-| Detector false positive | Review backlog và người dùng tìm đường vòng | Confidence, human review theo rủi ro, feedback |
-| Detector false negative | Tài sản nhạy cảm có thể bị phát hành | Sample audit, negative test, nhãn tạm khi chưa rõ |
-| AI tự suy ra “đã được duyệt” từ văn bản | Vượt authority | Approval registry có chữ ký/quyền, không tin output model |
+| File contains secrets but labeled INTERNAL | Shared/logged too broadly | Stricter interim effective protection, review, incident response if needed |
+| Published document still tagged RESTRICTED | Blocks legitimate access | Dedicated release approval, relabel with evidence |
+| Source label lost during copy/ETL | Consumer applies lower default | Lineage and label propagation, boundary checks |
+| Detector false positive | Review backlog and users finding workarounds | Confidence, risk-based human review, feedback |
+| Detector false negative | Sensitive assets could be released | Sample audits, negative tests, interim label when unclear |
+| AI infers "approved" from text | Authority bypass | Signed/authorized approval registry, never trust model output |
 
-**Accuracy của label không đồng nghĩa độ chính xác của toàn bộ dữ liệu bên trong.** Ví dụ document có nhãn CONFIDENTIAL đúng nhưng số tiền của hóa đơn bên trong sai. Hai loại review phải được phân biệt: **phân loại mức bảo vệ** và **xác minh sự thật nghiệp vụ**.
+**Label accuracy does not equal accuracy of all data inside.** For example, a document can have the right CONFIDENTIAL label while the invoice amount inside is wrong. Distinguish two types of review: **protection-level classification** and **business-fact verification**.
 
-### 16.1. Hạn quyền không làm “sửa dữ liệu” bị vô hiệu
+### 16.1. Restricted permissions do not void "data correction"
 
-Một user có thể **đề nghị sửa** dữ liệu cá nhân của mình nhưng không có quyền chỉnh trực tiếp kho nghiệp vụ. Thiết kế một workflow xác thực và review thay vì mở toàn bộ quyền update. Ngược lại, việc dữ liệu bị gắn RESTRICTED không tự cho phép từ chối mọi yêu cầu có cơ sở hợp lệ; xử lý theo thẩm quyền và nghĩa vụ áp dụng.
+A user may **request correction** of their personal data without having direct write access to business stores. Design an authentication and review workflow rather than opening broad update permissions. Conversely, a RESTRICTED label does not automatically justify rejecting all well-founded requests; handle them according to applicable authority and obligations.
 
-## 17. Accuracy của dữ liệu phi cấu trúc và OCR
+## 17. Accuracy of unstructured data and OCR
 
-Các tệp PDF, ảnh, email, hợp đồng, ghi âm và hội thoại chứa **sự thật, nhận định, dữ liệu nhúng và biến thể văn bản**; rất khó đánh giá bằng một trường “is_accurate”.
+PDFs, images, emails, contracts, audio recordings, and chats contain **facts, opinions, embedded data, and textual variants**; they are hard to evaluate with a single "is_accurate" field.
 
-### 17.1. Tách bản gốc, trích xuất và diễn giải
+### 17.1. Separate original, extraction, and interpretation
 
-| Tầng | Ví dụ | Accuracy cần kiểm chứng |
+| Layer | Example | Accuracy to verify |
 | --- | --- | --- |
-| **Bản gốc** | Ảnh hóa đơn hoặc audio cuộc gọi | Nguồn, thời điểm, toàn vẹn, có phải đúng file không? |
-| **Extraction** | OCR đọc số tiền | Ký tự/số/đơn vị có đúng với file và trang không? |
-| **Normalization** | Chuyển “1.250.000 đ” thành số | Dấu phân cách, currency, decimal/locale |
-| **Interpretation** | “Khách hàng đã thanh toán đủ” | Có căn cứ từ giao dịch, hay model tự suy luận? |
-| **Decision** | Đánh dấu đơn đã thanh toán | Dựa trên nguồn nghiệp vụ và policy, không chỉ OCR |
-| **Derived summary** | Tóm tắt ticket | Có bỏ sót hoặc thêm sự thật không? |
+| **Original** | Invoice photo or call audio | Source, timestamp, integrity—is it the right file? |
+| **Extraction** | OCR reads monetary amount | Do characters/digits/units match the file and page? |
+| **Normalization** | Converting "1.250.000 đ" to number | Separators, currency, decimal/locale |
+| **Interpretation** | "Customer paid in full" | Grounded in transactions, or model inference? |
+| **Decision** | Mark order as paid | Based on business source and policy, not OCR alone |
+| **Derived summary** | Ticket summary | Did it omit or invent facts? |
 
-### 17.2. Confidence không phải xác suất đúng đã hiệu chuẩn
+### 17.2. Confidence is not calibrated probability of correctness
 
-Một model OCR trả `confidence=0.97` **không tự có nghĩa 97% mọi giá trị đều đúng**. Độ tin cậy cần được đánh giá trên dữ liệu đại diện và loại lỗi. Với số tiền, danh tính hoặc thông tin quan trọng, cân nhắc **cross-check với nguồn giao dịch, schema constraints và human review**. Khi thiếu căn cứ, trả **UNKNOWN/NEEDS_REVIEW** sẽ phù hợp hơn tự sửa bằng phỏng đoán.
+An OCR model returning `confidence=0.97` **does not automatically mean 97% of values are accurate**. Confidence must be evaluated on representative data and error modes. For monetary amounts, identities, or critical data, consider **cross-checking against transaction sources, schema constraints, and human review**. When evidence is lacking, returning **UNKNOWN/NEEDS_REVIEW** is better than guessing fixes.
 
-### 17.3. Lưu cả nguồn khi thực sự cần chứng minh?
+### 17.3. Store originals only when truly needed as proof
 
-Giữ file gốc để đối soát có thể là cần thiết trong một quy trình hợp lệ, nhưng không được mặc định giữ mọi ảnh giấy tờ vĩnh viễn. Nếu chỉ cần kết quả OCR, cân nhắc xóa raw file theo lịch phù hợp; nếu cần bản chứng cứ, phải có **mục đích, nhãn, quyền, retention và deletion workflow riêng**. Không ghi raw file hoặc transcript vào log và staging để QA tùy tiện.
+Retaining original files for reconciliation may be necessary in a valid workflow, but do not keep every document photo forever by default. If only OCR results are needed, consider deleting raw files on an appropriate schedule; if evidential copies are required, enforce **separate purpose, labels, permissions, retention, and deletion workflows**. Never put raw files or transcripts into logs or staging for ad-hoc QA.
 
-## 18. Accuracy của AI/RAG, embedding và dữ liệu suy luận
+## 18. Accuracy of AI/RAG, embeddings, and inferred data
 
-AI đặt ra ba câu hỏi tách biệt: **(1) input có đúng và được phép không? (2) kết quả có được chứng minh từ nguồn không? (3) kết quả có được dùng đúng quyền và hậu quả không?**
+AI raises three distinct questions: **(1) are inputs accurate and authorized? (2) are outputs grounded in sources? (3) are outputs used with proper authority and consequence?**
 
-| Vấn đề | Cách có thể sai | Kiểm soát |
+| Issue | How it can go wrong | Control |
 | --- | --- | --- |
-| RAG retrieval stale | Chunk cũ trong index sau khi nguồn sửa | Invalidation, version, freshness, ACL |
-| RAG cross-tenant | Lấy tài liệu tương tự nhưng không được phép | Authorization trước khi chunk vào model |
-| Hallucination | Model tạo sự kiện không có trong nguồn | Output schema, citations và kiểm tra với record nguồn |
-| Incorrect entity linking | Trộn hai khách hàng cùng tên | Record ID đáng tin, object-level authz |
-| Biased or inaccurate inference | Gán nhãn thuộc tính cá nhân không đủ căn cứ | Eval, human review, cách phản đối và sửa |
-| Tool overreach | Tool trả full profile khi chỉ cần trạng thái | Tool DTO theo purpose, field/record scope |
-| Training data lỗi thời | Model học từ dữ liệu cũ hoặc đã bị sửa | Dataset provenance, version, review/retrain khi cần |
-| Derived summary stale | Summary cũ vẫn được dùng sau sửa ticket | Version dependency, invalidation hoặc regeneration |
-| Model output quoted as fact | Người dùng coi câu trả lời AI là chứng cứ xác minh | Phân biệt generated claim với verified source |
+| Stale RAG retrieval | Old chunks in index after source correction | Invalidation, versioning, freshness, ACL |
+| Cross-tenant RAG | Retrieving similar but unauthorized documents | Authorization before chunks reach model |
+| Hallucination | Model fabricates facts absent from sources | Output schemas, citations, and source record checks |
+| Incorrect entity linking | Mixing two customers with the same name | Authoritative record IDs, object-level authz |
+| Biased or inaccurate inference | Assigning personal attributes without sufficient basis | Evals, human review, dispute and correction paths |
+| Tool overreach | Tool returns full profile when only status is needed | Purpose-scoped tool DTOs, field/record scope |
+| Outdated training data | Model learned from old or corrected data | Dataset provenance, versioning, review/retrain as needed |
+| Stale derived summary | Old summary still used after ticket edit | Version dependency, invalidation or regeneration |
+| Model output quoted as fact | Users treat AI answers as verified evidence | Distinguish generated claims from verified sources |
 
-### 18.1. Mã tham chiếu nguồn quan trọng hơn câu trả lời có vẻ tự tin
+### 18.1. Source references matter more than confident phrasing
 
-Khi AI nói “khách hàng đã nhận hàng”, cần kiểm tra **event nào xác nhận**, thuộc đơn nào, ở thời điểm nào và actor có quyền xem không. Nếu nguồn đang mâu thuẫn, câu trả lời nên thể hiện **trạng thái chưa xác minh** hoặc chuyển review khi phù hợp, thay vì bịa một câu chắc chắn.
+When AI says "customer received the package", verify **which event confirms it**, for which order, at what time, and whether the actor is authorized to view it. If sources conflict, the response should indicate **unverified status** or escalate to review when appropriate, rather than fabricating certainty.
 
-### 18.2. Sửa dữ liệu nguồn rồi phải rà soát bản dẫn xuất
+### 18.2. Review derived copies after correcting source data
 
-Một ticket được sửa có thể đã sinh **embedding, chunk, summary, training/evaluation samples, cached response và feedback**. Không phải mọi trường hợp cần xây lại model; nhưng cần biết **bản nào còn chứa claim sai và mục đích nào dùng claim đó**. Không tuyên bố “AI đã quên” chỉ vì xóa văn bản trong một trang. Với fine-tuning, ảnh hưởng trong trọng số model có đặc tính khác dữ liệu nguồn; phải đánh giá kỹ thuật và nghĩa vụ thực tế.
+An edited ticket may have generated **embeddings, chunks, summaries, training/evaluation samples, cached responses, and feedback**. Not every case requires rebuilding a model; however, you must know **which copies still hold false claims and which purposes consume those claims**. Do not claim "the AI forgot" just because text was deleted from one page. With fine-tuning, effects in model weights behave differently from source records; assess technical realities and practical obligations.
 
-### 18.3. Tránh thu quá mức để “sửa hallucination”
+### 18.3. Avoid over-collection to "fix hallucinations"
 
-Mở rộng prompt từ một ticket sang toàn bộ dữ liệu khách hàng không phải giải pháp mặc định. Cách phù hợp là **bổ sung đúng nguồn đã xác minh và phần context thiếu**, kiểm tra tool result và output. Đo accuracy của câu trả lời song song với **sensitive fields sent** và quyền truy cập, không chỉ tăng top-k hoặc kích thước prompt.
+Expanding a prompt from one ticket to all customer data is not a default solution. The proper approach is **supplying the right verified sources and missing context**, checking tool results and outputs. Measure answer accuracy alongside **sensitive fields sent** and access permissions, rather than merely increasing top-k or prompt size.
 
-## 19. Đo độ chính xác như thế nào?
+## 19. How is accuracy measured?
 
-Một metric accuracy phải định nghĩa **mẫu số**, **tiêu chí ground truth**, **cách lấy mẫu** và **những trường hợp không thể xác minh**. Nếu chỉ đếm các bản ghi đã được review dễ dàng, kết quả có thể quá lạc quan.
+An accuracy metric must define the **denominator**, **ground-truth criteria**, **sampling method**, and **unverifiable cases**. Counting only records that were easy to review can produce overly optimistic results.
 
-### 19.1. Các chỉ số minh họa
+### 19.1. Illustrative metrics
 
-| Chỉ số | Cách đo gợi ý | Cần cẩn trọng |
+| Metric | Suggested measurement | Caveats |
 | --- | --- | --- |
-| **Verified accuracy rate** | Giá trị xác minh đúng / giá trị được kiểm tra theo mẫu | Sample bias, phương thức xác minh và scope |
-| **Disputed-record rate** | Record đang tranh chấp / record thuộc miền theo kỳ | Ít khiếu nại không có nghĩa tất cả đều đúng |
-| **Correction rate** | Record được sửa có căn cứ / record thuộc phạm vi | Rate cao có thể do UX hoặc khả năng phát hiện tốt hơn |
-| **Time-to-correct** | Từ nhận yêu cầu hợp lệ đến quyết định/sửa | Tách trường rủi ro cao và dữ liệu cần xác minh phức tạp |
-| **Propagation latency** | Từ commit nguồn đến consumer bắt đầu dùng version mới | Một consumer chậm có thể tạo lộ dữ liệu |
-| **Stale-read rate** | Lần sử dụng version lỗi thời ngoài policy / lượt đọc cần freshness | Phải định nghĩa “lỗi thời” theo mục đích |
-| **Reconciliation mismatch** | Bản ghi có sai khác với nguồn tham chiếu hợp lệ / tổng được đối chiếu | Khác thời điểm không luôn là lỗi |
-| **False merge rate** | Thực thể bị gộp nhầm / các merge được kiểm chứng | Đo cả tác động tới người bị ảnh hưởng |
-| **False correction rate** | Sửa nhầm phải rollback / các correction đã được duyệt | Không tăng rào cản quá mức khiến sửa đúng bị trì hoãn |
-| **Unverified-critical-field rate** | Trường quan trọng chưa đủ trạng thái xác minh / trường cần kiểm | Không giả định mọi trường đều cần xác minh mạnh |
-| **AI factuality on allowed set** | Claim AI đối chiếu đúng nguồn được phép / claim được kiểm | Khác với syntactic schema validity |
-| **Data minimization adherence** | Trường đã có necessity / trường thực được thu, dùng, truyền | Đừng mở rộng thu thập để có metric accuracy |
+| **Verified accuracy rate** | Verified accurate values / sampled checked values | Sample bias, verification method, and scope |
+| **Disputed-record rate** | Disputed records / records in domain per period | Few complaints does not mean all data is accurate |
+| **Correction rate** | Substantiated corrected records / records in scope | High rate may reflect better UX or detection |
+| **Time-to-correct** | Valid request receipt to decision/correction | Separate high-risk fields from complex verifications |
+| **Propagation latency** | Source commit to consumer adopting new version | One slow consumer can cause data exposure |
+| **Stale-read rate** | Uses of out-of-policy stale version / reads requiring freshness | Must define "stale" per purpose |
+| **Reconciliation mismatch** | Records differing from valid reference / total reconciled | Timing differences are not always errors |
+| **False merge rate** | Erroneously merged entities / verified merges | Measure impact on affected individuals too |
+| **False correction rate** | Erroneous edits rolled back / approved corrections | Do not raise barriers so high that valid edits stall |
+| **Unverified-critical-field rate** | Critical fields lacking sufficient verification / fields needing checks | Do not assume all fields need strong verification |
+| **AI factuality on allowed set** | AI claims matching authorized sources / checked claims | Distinct from syntactic schema validity |
+| **Data minimization adherence** | Fields with necessity / fields actually collected, used, transmitted | Do not expand collection to measure accuracy |
 
-### 19.2. Ví dụ tính tỷ lệ, không nhầm mẫu số
+### 19.2. Rate calculation example without denominator confusion
 
-Giả sử kiểm tra **200** địa chỉ giao theo phương pháp được duyệt: **176** trường hợp đúng, **14** sai, **10** chưa đủ thông tin xác minh. Nếu tính tỷ lệ trên **các trường hợp có kết luận**, accuracy quan sát là **176 / 190 ≈ 92,6%**; nếu báo tỷ lệ đúng trên **toàn bộ mẫu**, kết quả là **176 / 200 = 88%**. Cần công bố rõ **10 trường hợp chưa thể xác minh**, không lặng lẽ loại chúng khỏi báo cáo và tuyên bố dữ liệu “92,6% đúng” cho toàn hệ thống.
+Suppose **200** delivery addresses are checked via an approved method: **176** are accurate, **14** are inaccurate, and **10** lack sufficient info to verify. Computed over **conclusive cases**, observed accuracy is **176 / 190 ≈ 92.6%**; reported over the **full sample**, the result is **176 / 200 = 88%**. Disclose the **10 unverifiable cases** explicitly rather than silently dropping them and claiming the system is "92.6% accurate" overall.
 
-Các con số chỉ là **ví dụ**, không phải KPI tiêu chuẩn hay mục tiêu chất lượng cho mọi tổ chức. Với quyết định có ảnh hưởng lớn, cần xem thêm **loại lỗi, mức độ nghiêm trọng, bias của mẫu và khả năng khắc phục**, không chỉ một tỷ lệ chung.
+These numbers are **examples**, not standard KPIs or quality targets for every organization. For high-impact decisions, examine **error types, severity, sample bias, and remediability**, not just a single aggregate percentage.
 
-### 19.3. Đặt ngưỡng cảnh báo có lý do
+### 19.3. Set alert thresholds with rationale
 
-Ngưỡng freshness, tolerance, mismatch hoặc SLA cần dựa trên **nghiệp vụ, rủi ro, tải hệ thống, nghĩa vụ và bằng chứng**. Trạng thái giao trong một chuyến giao đang diễn ra có thể cần cập nhật thường xuyên hơn một địa chỉ liên hệ phục vụ thông báo định kỳ. Không sao chép một con số “5 phút” cho mọi hệ thống mà không đánh giá ý nghĩa.
+Thresholds for freshness, tolerance, mismatch, or SLA should reflect **business needs, risk, system load, obligations, and evidence**. Delivery status during an active trip may need more frequent updates than a contact address used for periodic notices. Do not copy an arbitrary "5 minutes" across all systems without evaluating its meaning.
 
-## 20. Kiểm thử accuracy và data minimization end-to-end
+## 20. End-to-end testing of accuracy and data minimization
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test scenario | Expected outcome |
 | --- | --- |
-| Nhập số điện thoại đúng format nhưng không thuộc người nhận hiện tại | Không gán trạng thái identity verified chỉ từ regex |
-| Người dùng đổi địa chỉ cho một đơn đang xử lý | Có quyền, valid time, version và propagation |
-| Client giả `verification_status=VERIFIED` | Backend dùng trạng thái xác minh từ nguồn tin cậy |
-| User tenant A sửa record của tenant B | DENY, không lộ metadata nhạy cảm |
-| Hai khách có cùng tên | Dedup không tự merge nếu thiếu căn cứ |
-| Event địa chỉ cũ đến sau event mới | Consumer không ghi đè version hiện hành sai |
-| Event correction bị gửi lặp | Idempotent, không tạo nhiều hành động hoặc thông báo sai |
-| Số tiền được chuyển đơn vị/locale | Không sai dấu thập phân, tiền tệ hoặc timezone |
-| Carrier báo trạng thái mâu thuẫn | Có quy tắc xử lý hoặc REVIEW_REQUIRED, không chọn tùy tiện |
-| Cache chưa invalidate sau correction | Đường đọc quan trọng không dùng bản stale trái policy |
-| Search vẫn trả snippet cũ chứa PII | Có reindex/ACL và kiểm tra correction propagation |
-| RAG dùng chunk của tài liệu đã sửa | Context không dùng claim stale và vẫn đúng quyền |
-| AI trả sự kiện không có nguồn | Output không tự được nâng thành verified record |
-| OCR đọc sai số tiền với confidence cao | Cross-check/human review khi policy yêu cầu |
-| Nhân viên Support yêu cầu giấy tờ không cần để sửa địa chỉ | Workflow ưu tiên phương án xác minh ít dữ liệu |
-| Sửa nhãn nhầm làm hạ quyền tài liệu | Chặn đường chia sẻ chưa được phê duyệt, audit theo scope |
-| DLQ chứa old/new PII trong correction event | Lỗi contract bị phát hiện, không lưu raw vô cớ |
-| Export CSV sau khi người dùng sửa dữ liệu | Bản export mới dùng version hợp lệ, field scope đúng |
-| Đối tác vẫn dùng số điện thoại cũ | Có correction notice hoặc chặn/refetch theo hợp đồng |
-| Backup restore trước correction | Reapply corrections, ACL, label và xóa trước mở truy cập |
-| Data test dùng snapshot production | Ngăn hoặc xử lý ngoại lệ hợp lệ; synthetic mặc định |
-| Log request correction chứa giá trị thô | Negative test thất bại, sửa logging |
-| Yêu cầu sửa bị từ chối | Có reason và kênh xem xét lại theo nghĩa vụ áp dụng |
-| Mở rộng kiểm tra accuracy bằng AI provider mới | Cần review purpose, data exposure và recipient trước khi bật |
+| Enter valid-format phone number not belonging to current recipient | Do not set identity-verified state from regex alone |
+| User changes address for an active order | Authorization, valid time, version, and propagation |
+| Client spoofs `verification_status=VERIFIED` | Backend uses verification state from trusted source |
+| Tenant A user edits Tenant B record | DENY without leaking sensitive metadata |
+| Two customers with identical names | Dedup does not auto-merge without basis |
+| Stale address event arrives after newer event | Consumer does not overwrite current version improperly |
+| Correction event delivered twice | Idempotent, no duplicate actions or wrong notifications |
+| Monetary amount converted across units/locales | No decimal, currency, or timezone errors |
+| Carrier reports conflicting statuses | Deterministic handling or REVIEW_REQUIRED, no arbitrary choice |
+| Cache not invalidated after correction | Critical read paths do not serve out-of-policy stale copies |
+| Search still returns old snippet with PII | Reindex/ACL and correction propagation checks |
+| RAG uses chunk from edited document | Context excludes stale claims and enforces permissions |
+| AI outputs event absent from sources | Output is not promoted to verified record |
+| OCR misreads amount with high confidence | Cross-check/human review when policy requires |
+| Support staff demands unnecessary documents to fix address | Workflow prefers lower-data verification methods |
+| Misclassification fix lowers or restricts document permissions | Block unapproved sharing paths, scoped audit |
+| DLQ holds old/new PII in correction event | Contract violation caught, no gratuitous raw storage |
+| CSV export after user edits data | New export uses valid version and proper field scope |
+| Partner still uses old phone number | Correction notice or block/refetch per contract |
+| Backup restored from before correction | Reapply corrections, ACLs, labels, and deletions before opening access |
+| Test data uses production snapshot | Prevent or enforce valid exception; synthetic by default |
+| Correction request logs contain raw values | Negative test fails, fix logging |
+| Correction request rejected | Reason provided plus review channel per applicable obligations |
+| Extending accuracy checks with new AI provider | Review purpose, data exposure, and recipient before enabling |
 
-### 20.1. Kiểm thử vận hành
+### 20.1. Operational testing
 
-Bên cạnh correctness, phải đo **latency, event backlog, retry, xác suất conflict, tải của nguồn xác minh, thời gian khôi phục, số ticket review quá hạn và tỷ lệ nghiệp vụ hoàn thành**. Một yêu cầu xác minh quá phức tạp có thể khiến người dùng bỏ cuộc hoặc chuyển sang kênh không được kiểm soát; cần cân bằng rủi ro và nhu cầu hợp lệ, không bỏ tính chính xác.
+Beyond correctness, measure **latency, event backlog, retries, conflict rate, verification-source load, recovery time, overdue review tickets, and business completion rate**. Overly complex verification can drive users to abandon flows or use uncontrolled channels; balance risk against legitimate needs without sacrificing accuracy.
 
-## 21. Governance: ai chịu trách nhiệm khi dữ liệu sai?
+## 21. Governance: who is accountable when data is wrong?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Business/Product owner** | Định nghĩa độ đúng phù hợp mục đích, tác động của sai số |
-| **Data owner** | Chấp thuận quy tắc accuracy, nguồn và quyền sửa trong phạm vi |
+| **Business/Product owner** | Define fit-for-purpose accuracy and impact of errors |
+| **Data owner** | Approve accuracy rules, sources, and correction authority in scope |
 | **Data steward** | Field definitions, inventory, provenance, DQ rules, reconciliation |
-| **Data producer** | Gửi giá trị đúng theo contract và xác thực nguồn |
-| **Data consumer** | Kiểm tra version, purpose, scope; không tự dùng bản stale |
-| **Security** | Ngăn sửa trái phép, kiểm soát tính toàn vẹn và lộ dữ liệu khi correction |
-| **Privacy/Legal/Compliance** | Nghĩa vụ accuracy, quyền sửa và thông báo bên nhận khi áp dụng |
-| **Engineering/Data platform** | Schema, validation, concurrency, correction event, lineage |
-| **AI/ML team** | Eval, nguồn trích, kiểm soát suy luận, phiên bản index/dataset |
-| **SRE/Operations** | Metrics, DLQ, cache, backup restore, incident, propagation SLO |
-| **Reviewer được ủy quyền** | Phân xử trường mơ hồ, có lý do và bằng chứng vừa đủ |
-| **Đối tác/bên nhận** | Sử dụng phiên bản/thuộc tính đúng và phản hồi correction theo thỏa thuận |
+| **Data producer** | Emit accurate values per contract and authenticate sources |
+| **Data consumer** | Check version, purpose, scope; avoid unauthorized stale copies |
+| **Security** | Prevent unauthorized edits, protect integrity and prevent leaks during corrections |
+| **Privacy/Legal/Compliance** | Accuracy obligations, rectification rights, and recipient notifications where applicable |
+| **Engineering/Data platform** | Schemas, validation, concurrency, correction events, lineage |
+| **AI/ML team** | Evals, grounding citations, inference controls, index/dataset versioning |
+| **SRE/Operations** | Metrics, DLQs, caches, backup restores, incidents, propagation SLOs |
+| **Authorized reviewer** | Adjudicate ambiguous cases with rationale and proportionate evidence |
+| **Partner/recipient** | Use right version/attributes and act on corrections per agreement |
 
-### 21.1. Các trigger cần đánh giá lại
+### 21.1. Reassessment triggers
 
-- Thay data source, biểu mẫu nhập, định nghĩa trường, locale hoặc đơn vị.
-- Thêm partner/provider, consumer, SDK, API, CDC hoặc topic mới.
-- Thêm AI inference, RAG, OCR, training hoặc score dẫn xuất.
-- Đổi mục đích, label/category, rule xác minh, thời hạn lưu hoặc phạm vi quyền.
-- Có nhiều yêu cầu sửa cùng loại, merge nhầm, mismatch, khiếu nại hoặc sự cố.
-- Cập nhật schema, thay quy tắc version/order, cơ chế cache hoặc restore.
-- Thay nghĩa vụ áp dụng, kênh hỗ trợ cá nhân hoặc quy trình xử lý dispute.
+- Changes to data sources, input forms, field definitions, locales, or units.
+- Adding new partners/providers, consumers, SDKs, APIs, CDC streams, or topics.
+- Adding AI inference, RAG, OCR, training, or derived scores.
+- Changing purpose, labels/categories, verification rules, retention periods, or permission scopes.
+- Spikes in same-type correction requests, false merges, mismatches, complaints, or incidents.
+- Schema updates, version/ordering rule changes, caching changes, or restores.
+- Changes in applicable obligations, individual support channels, or dispute procedures.
 
-### 21.2. Dữ liệu không đủ tin cậy phải được dùng thế nào?
+### 21.2. How should insufficiently trusted data be handled?
 
-Không phải mọi dữ liệu chưa verified đều phải xóa hoặc cấm hoàn toàn. Có thể lưu **trạng thái, nguồn và giới hạn sử dụng**: dùng làm gợi ý UX nhưng **không đủ làm căn cứ cho quyết định rủi ro cao**, hoặc yêu cầu xác nhận trước khi gửi cho đối tác. Hãy ghi rõ chính sách theo purpose; đừng mặc định “UNVERIFIED = PUBLIC” hoặc “UNVERIFIED = FALSE”.
+Not all unverified data must be deleted or banned outright. You can record **status, source, and usage limits**: use as UX hints while **insufficient for high-risk decisions**, or require confirmation before sending to partners. Document policies per purpose; never default to "UNVERIFIED = PUBLIC" or "UNVERIFIED = FALSE."
 
-## 22. Case study: sai số liên hệ trong quy trình giao hàng
+## 22. Case study: contact inaccuracy in a delivery workflow
 
-**Bối cảnh:** một nền tảng có CustomerProfile, OrderService, ShipmentService, Broker, carrier API và Support AI. Người nhận sửa số điện thoại trên **đơn SHP-204** vào lúc 09:00. UI lưu số mới ở CustomerProfile nhưng **ShipmentService vẫn giữ số cũ** vì hệ thống chỉ cập nhật hồ sơ chung. Event `ShipmentAssigned` chứa nguyên customer object đi tới carrier, DLQ và BI. Cache của Support giữ 24 giờ. Một agent AI dùng RAG index ticket cũ để trả lời. Số cũ giờ thuộc người khác; carrier đã gửi SMS tiết lộ chi tiết đơn. Đối tác chưa có cơ chế nhận correction; staging replay event production.
+**Context:** a platform has CustomerProfile, OrderService, ShipmentService, Broker, carrier API, and Support AI. The recipient updates their phone number on **order SHP-204** at 09:00. The UI saves the new number in CustomerProfile, but **ShipmentService keeps the old number** because the system only updated the general profile. The `ShipmentAssigned` event carries the entire customer object to the carrier, DLQ, and BI. Support's cache retains entries for 24 hours. An AI agent queries a RAG index of old tickets to answer. The old number now belongs to someone else; the carrier sent an SMS disclosing order details. The partner lacks a correction mechanism; staging replays production events.
 
-### 22.1. Tìm lỗi ở từng tầng
+### 22.1. Identifying errors at each layer
 
-| Tầng | Lỗi | Thay đổi cần thiết |
+| Layer | Error | Required change |
 | --- | --- | --- |
-| **Khái niệm dữ liệu** | Lẫn liên hệ profile với liên hệ của đơn | Field definition và source of record theo use case |
-| **Thu thập** | UI cho sửa nhưng không nói rõ đơn nào áp dụng | Giao diện hiển thị scope, xác nhận đúng đơn |
-| **Ghi cập nhật** | Chỉ sửa CustomerProfile, không cập nhật Shipment | Correction transaction/workflow theo domain |
-| **Event** | Gửi full object thay DTO tối thiểu | Gửi invalidate/version và field theo recipient được phép |
-| **Consumer/Carrier** | Không kiểm tra version và quyền assignment | Revalidate khi liên hệ, xử lý correction và revoke |
-| **Cache/Search** | Dữ liệu cũ không bị invalidate | Version-aware TTL/reindex |
-| **Support AI** | Sử dụng ticket cũ như dữ liệu hiện hành | Grounding từ shipment status/contact đúng quyền |
-| **BI** | Nhận số điện thoại không phục vụ báo cáo | Bỏ PII khỏi event và warehouse |
-| **DLQ/backup** | Giữ payload cũ không rõ hạn | Retention, ACL, replay/restore control |
-| **Staging** | Dùng PII production | Synthetic test data và loại đường copy mặc định |
+| **Data concepts** | Conflating profile contact with order contact | Field definitions and source of record by use case |
+| **Collection** | UI allows editing without clarifying which order applies | UI shows scope, confirms target order |
+| **Write update** | Only updates CustomerProfile, not Shipment | Domain-scoped correction transaction/workflow |
+| **Event** | Emits full object instead of minimal DTO | Send invalidation/version and fields per authorized recipient |
+| **Consumer/Carrier** | Does not check version or assignment authorization | Revalidate at contact time, handle corrections and revocations |
+| **Cache/Search** | Old data not invalidated | Version-aware TTL/reindex |
+| **Support AI** | Uses old tickets as current truth | Ground in authorized current shipment status/contact |
+| **BI** | Receives phone numbers unneeded for reporting | Strip PII from events and warehouse |
+| **DLQ/backup** | Keeps old payloads indefinitely | Retention, ACL, replay/restore controls |
+| **Staging** | Uses production PII | Synthetic test data and remove default copy paths |
 
-### 22.2. Thiết kế đề xuất
+### 22.2. Proposed design
 
-1. Tách **contact cho profile** và **contact cho shipment cụ thể**, kèm định nghĩa ai được sửa và thời điểm hiệu lực.
-2. Khi người nhận gửi đề nghị sửa, xác minh quyền đối với shipment và bằng chứng phù hợp; không tự yêu cầu giấy tờ nếu chỉ cần xác nhận kênh.
-3. Commit thay đổi ở nguồn nghiệp vụ với **version tăng**; ghi verification method và time, không log raw số.
-4. Gửi `ShipmentContactCorrected` **không chứa toàn bộ profile** tới consumer cần invalidate; carrier tra cứu liên hệ hợp lệ theo quyền hoặc nhận DTO tối thiểu qua kênh phù hợp.
-5. Chặn consumer dùng event v12 khi nguồn đã v14; có idempotency và reconciliation.
-6. Giảm TTL cache, invalidation search/index, xem xét summary AI cũ có cần tái sinh hoặc đánh dấu không còn hợp lệ.
-7. Điều phối xử lý với bên nhận, đánh giá sự cố rò dữ liệu và nghĩa vụ thông báo khi áp dụng.
-8. Kiểm tra retention/xóa của DLQ, BI, export, log, test và backup; không giả định xóa source đã xóa mọi bản.
-9. Dùng negative tests cho sai tenant, client giả verified, event trễ, full profile trong log, replay cũ và backup restore.
-10. Đo **time-to-correct, propagation lag, stale-use, leakage incidents và tỷ lệ giao thành công** để tránh bảo mật làm gián đoạn công việc hợp lệ.
+1. Separate **profile contact** from **shipment-specific contact**, defining edit authority and effective time.
+2. When the recipient submits a correction, verify shipment authority and appropriate evidence; do not demand identity docs when channel confirmation suffices.
+3. Commit changes at the authoritative business source with **incremented version**; record verification method and time without logging raw numbers.
+4. Emit `ShipmentContactCorrected` **without the full profile** to consumers needing invalidation; carriers query valid contacts per permissions or receive minimal DTOs via an authorized channel.
+5. Prevent consumers from applying v12 events when the source is at v14; ensure idempotency and reconciliation.
+6. Reduce cache TTL, invalidate search/indexes, and check whether old AI summaries must be regenerated or marked invalid.
+7. Coordinate remediation with recipients, assess the data leak incident, and evaluate notification obligations where applicable.
+8. Audit retention/deletion across DLQs, BI, exports, logs, test environments, and backups; do not assume source deletion clears all copies.
+9. Run negative tests for wrong tenant, client-spoofed verified status, late events, full profiles in logs, stale replays, and backup restores.
+10. Track **time-to-correct, propagation lag, stale-use, leakage incidents, and delivery success rate** so security controls do not break legitimate operations.
 
-### 22.3. Kết luận từ tình huống
+### 22.3. Takeaways from the scenario
 
-Sai số liên hệ không phải lỗi riêng của một ô form. Nó có thể lan thành **lỗi định danh người nhận, sai sharing policy, sử dụng sai mục đích và bản sao khó thu hồi**. Data accuracy phải gắn với **nguồn có thẩm quyền, version, identity/tenant checks, correction workflow và data minimization** ở toàn bộ pipeline.
+Contact inaccuracy is not an isolated form-field bug. It can cascade into **recipient misidentification, sharing policy breaches, out-of-purpose use, and hard-to-recall copies**. Data accuracy must be tied to **authoritative sources, versioning, identity/tenant checks, correction workflows, and data minimization** across the entire pipeline.
 
-## 23. Bài tập thực hành
+## 23. Practice exercise
 
-**Đề bài.** Một nền tảng quản lý nhân sự sử dụng email cá nhân và địa chỉ để gửi thông báo. Dữ liệu do người dùng tự nhập, đội HR chỉnh sửa bằng CSV import, một SaaS tính lương nhận bản export hàng tuần, search index cập nhật 24 giờ/lần và dashboard AI tạo tóm tắt hồ sơ. Có hai nhân viên trùng tên; một file CSV đã gộp nhầm ID và hai hồ sơ bị liên kết. Hệ thống có trường `verified=true` ở cấp record dù chưa xác minh email hiện hành, nhưng không có `valid_at`, provenance, correction history hoặc xử lý bên nhận. Một người yêu cầu sửa địa chỉ và giải thích lý do hai hồ sơ bị gộp.
+**Prompt.** An HR management platform uses personal emails and addresses to send notifications. Data is user-entered, edited by HR via CSV imports, sent in weekly exports to a payroll SaaS, indexed for search every 24 hours, and summarized by an AI dashboard. Two employees share the same name; a CSV import mismatched IDs and linked the two records. The system has a record-level `verified=true` flag even though the current email has not been verified, and lacks `valid_at`, provenance, correction history, or recipient handling. One person requests an address correction and an explanation for why the two records were merged.
 
-### 23.1. Câu hỏi
+### 23.1. Questions
 
-1. Phân biệt lỗi **accuracy, validity, uniqueness, timeliness, integrity** trong bối cảnh này.
-2. Xác định nguồn phù hợp cho **email liên hệ hiện hành, dữ liệu tính lương lịch sử và trạng thái tài khoản**.
-3. Vì sao không thể sửa bằng cách gán cùng một `verified=true` cho toàn record?
-4. Thiết kế correction workflow cho hồ sơ bị merge nhầm, gồm phân quyền và bằng chứng tối thiểu.
-5. Liệt kê bản sao/consumer cần được cập nhật hoặc rà soát.
-6. Thiết kế DTO/export tối thiểu cho SaaS tính lương theo mục đích thực tế.
-7. Đề xuất quy tắc versioning và cách xử lý file CSV import lỗi hoặc event cũ đến muộn.
-8. Nêu ít nhất tám negative tests và bộ metric thể hiện cả accuracy lẫn privacy.
-9. Xác định trường hợp cần người có thẩm quyền hoặc privacy/legal đánh giá, thay vì AI tự hợp nhất/sửa.
+1. Distinguish **accuracy, validity, uniqueness, timeliness, and integrity** errors in this context.
+2. Identify appropriate sources for **current contact email, historical payroll data, and account status**.
+3. Why can this not be fixed by setting a single `verified=true` across the entire record?
+4. Design a correction workflow for the erroneously merged records, including authorization and minimal evidence.
+5. List copies/consumers that must be updated or reviewed.
+6. Design a minimal DTO/export for the payroll SaaS aligned with actual purpose.
+7. Propose versioning rules and handling for malformed CSV imports or late-arriving old events.
+8. List at least eight negative tests and a metric suite covering both accuracy and privacy.
+9. Identify cases requiring authorized humans or privacy/legal review rather than AI auto-merging/editing.
 
-### 23.2. Đáp án định hướng
+### 23.2. Guided answers
 
-**Các chiều chất lượng:** email đúng format không bảo đảm đúng người (validity ≠ accuracy); hai nhân viên cùng tên không là duplicate (uniqueness); search 24 giờ có thể stale (timeliness); một file CSV join nhầm ID làm hỏng quan hệ (integrity và accuracy). Trường `verified=true` không cho biết trường nào, nguồn nào, thời điểm nào được xác minh.
+**Quality dimensions:** valid email format does not guarantee the right person (validity ≠ accuracy); two employees sharing a name are not duplicates (uniqueness); 24-hour search indexing can go stale (timeliness); a CSV joining the wrong ID corrupts relationships (integrity and accuracy). A `verified=true` flag does not show which field, source, or timestamp was verified.
 
-**Nguồn và thời gian:** email liên hệ hiện hành cần cơ chế cập nhật/xác nhận theo purpose; dữ liệu tính lương có thể cần giữ snapshot lịch sử được duyệt; trạng thái tài khoản nằm ở IAM/HR source có thẩm quyền. Không lấy file CSV mới nhất làm sự thật cho mọi trường.
+**Sources and time:** current contact email needs purpose-aligned update/confirmation; payroll data may require approved historical snapshots; account status lives in authoritative IAM/HR sources. Do not treat the latest CSV file as truth for all fields.
 
-**Correction:** xác định hai asset riêng và phạm vi ảnh hưởng, bảo vệ quyền của người yêu cầu, đối chiếu nguồn phù hợp, khôi phục các liên kết sai có version/provenance, không sửa bằng thao tác bulk thiếu review. Chỉ lưu bằng chứng cần thiết và có đường xem xét lại.
+**Correction:** identify the two distinct assets and impact scope, protect the requester's rights, verify against appropriate sources, restore broken links with versioning/provenance, and avoid unreviewed bulk edits. Store only necessary evidence and provide a review channel.
 
-**Downstream:** payroll SaaS, HR API, notification service, search index, cache, báo cáo AI, event queue/DLQ, export, log, staging và backup. Không phải mọi nơi đều cần raw new value; một số chỉ cần invalidate hoặc refetch theo quyền.
+**Downstream:** payroll SaaS, HR API, notification service, search index, caches, AI reports, event queues/DLQs, exports, logs, staging, and backups. Not every target needs raw new values; some only need invalidation or authorized refetching.
 
-**Minimization:** SaaS tính lương chỉ nhận trường cần theo hợp đồng và nghĩa vụ đã duyệt, trong phạm vi nhân viên và kỳ hợp lệ; không tự đưa hồ sơ sức khỏe, nội dung hỗ trợ hoặc địa chỉ cá nhân nếu không liên quan. Version và lịch giữ riêng cho file export.
+**Minimization:** the payroll SaaS receives only fields required by contract and approved obligations, scoped to eligible employees and periods; do not include health records, support content, or personal addresses if irrelevant. Apply separate versioning and retention to export files.
 
-**Test:** hai người trùng tên không merge; CSV sai tenant/ID bị chặn; client tự đặt verified; sửa old version gây conflict; event cũ không ghi đè; AI summary không khẳng định hồ sơ sai; cache stale có chặn đối với tác vụ nhạy cảm; export thêm field ngoài allowlist bị chặn; log không chứa full PII; restore không hồi sinh liên kết sai. Metric gồm mismatch, time-to-correct, propagation latency, false merge, stale-use, accuracy mẫu và số bản sao nhạy cảm.
+**Tests:** identical names do not auto-merge; wrong tenant/ID CSV blocked; client-set verified ignored; editing stale version triggers conflict; stale events do not overwrite; AI summary does not assert erroneous profile facts; stale cache blocked for sensitive tasks; exports outside field allowlist blocked; logs contain no full PII; restores do not resurrect bad links. Metrics include mismatch, time-to-correct, propagation latency, false merges, stale-use, sample accuracy, and sensitive copy counts.
 
-**Review:** HR/data owner chịu trách nhiệm nghĩa nghiệp vụ; steward quản lý schema và nguồn; Security xem quyền/tính toàn vẹn; Privacy/Legal kiểm tra nghĩa vụ và quyền của người liên quan; người có thẩm quyền xác minh những trường mơ hồ, không để mô hình tự sửa hồ sơ quan trọng.
+**Review:** HR/data owners hold business semantics responsibility; stewards manage schemas and sources; Security reviews permissions/integrity; Privacy/Legal checks obligations and individual rights; authorized reviewers verify ambiguous cases rather than letting models auto-edit critical records.
 
-## 24. Những hiểu lầm thường gặp
+## 24. Common misconceptions
 
-| Hiểu lầm | Vì sao sai | Phương án phù hợp |
+| Misconception | Why it is wrong | Proper approach |
 | --- | --- | --- |
-| “Đúng regex là dữ liệu đúng” | Cú pháp không chứng minh đúng người/đúng sự thật | Tách validation với verification |
-| “Có chữ ký số nghĩa là mọi giá trị đúng” | Chữ ký xác thực nguồn/toàn vẹn theo cơ chế, nguồn có thể nhập sai | Provenance + nghiệp vụ xác minh |
-| “Bản mới nhất theo received_at là đúng” | Event có thể đến trễ hoặc backdated | Valid time, version và domain ordering |
-| “Thu giấy tờ nhiều hơn làm accuracy cao hơn” | Tăng dữ liệu nhạy cảm mà chưa chắc cần | Xác minh tối thiểu theo hậu quả |
-| “AI confidence cao nên không cần review” | Confidence không tự được hiệu chuẩn cho mọi ca | Eval, threshold có căn cứ, human review |
-| “Một cờ verified cho mọi field là đủ” | Trường khác nguồn/thời điểm/assurance | Verification scope và provenance |
-| “Xóa bản sai cũ là luôn đúng” | Có bản lịch sử hợp lệ cần giữ theo mục đích/nghĩa vụ | Version/correction record và retention |
-| “Sửa ở database nghĩa là mọi người dùng bản mới” | Cache, event, export, đối tác, AI/BI còn stale | Propagation/reconciliation và evidence |
-| “Một người được sửa hồ sơ mình thì được sửa mọi record” | Quyền theo subject/tenant/field/action | Workflow có xác thực và review |
-| “Dữ liệu đã nén/mã hóa thì an toàn để gửi khi correction” | Consumer vẫn có thể nhận raw PII và bản sao | Event DTO tối thiểu, người nhận có quyền |
-| “Accuracy tốt nghĩa là luôn thu tối đa độ chi tiết” | Độ chi tiết dư làm tăng rủi ro | Fit-for-purpose precision |
-| “Không có khiếu nại nghĩa là accuracy 100%” | Người dùng có thể chưa biết sai hoặc khó phản hồi | Sampling, reconciliation, đường sửa rõ |
-| “Xóa chatbot history là model đã quên” | Embedding, cache, train/eval, provider và backup có thể còn | Data map, deletion workflow, kiểm chứng |
-| “Cứ tự động sửa mọi anomaly” | False positive có thể gây hại lớn | Review, rollback và audit khi cần |
+| "Passes regex means accurate data" | Syntax does not prove right person or fact | Separate validation from verification |
+| "Digital signature means every value is true" | Signatures authenticate source/integrity under their mechanism; the source may enter errors | Provenance + business verification |
+| "Latest by received_at is accurate" | Events can arrive late or be backdated | Valid time, versioning, and domain ordering |
+| "Collecting more documents increases accuracy" | Increases sensitive data without guaranteed need | Minimal verification proportionate to consequences |
+| "High AI confidence needs no review" | Confidence is not automatically calibrated across cases | Evals, justified thresholds, human review |
+| "One verified flag covers all fields" | Fields differ in source, time, and assurance | Verification scope and provenance |
+| "Deleting old wrong records is always right" | Valid historical records may need retention for purpose/obligations | Versioning/correction records and retention |
+| "Updating the database means everyone uses the new version" | Caches, events, exports, partners, AI/BI stay stale | Propagation/reconciliation and evidence |
+| "Someone allowed to edit their profile can edit any record" | Authority is scoped by subject/tenant/field/action | Authenticated and reviewed workflow |
+| "Compressed/encrypted data is safe to send in corrections" | Consumers may still receive raw PII and extra copies | Minimal event DTOs, authorized recipients |
+| "Good accuracy means always collecting maximum precision" | Excess precision increases risk | Fit-for-purpose precision |
+| "No complaints means 100% accuracy" | Users may be unaware of errors or unable to report | Sampling, reconciliation, clear correction channels |
+| "Deleting chatbot history means the model forgot" | Embeddings, caches, train/eval sets, providers, and backups may remain | Data maps, deletion workflows, verification |
+| "Auto-fix every detected anomaly" | False positives can cause severe harm | Review, rollback, and audit as needed |
 
-## 25. Checklist triển khai Data accuracy
+## 25. Data accuracy implementation checklist
 
-- [ ] Đã định nghĩa **accuracy theo use case và hậu quả**; không dùng một điểm chung cho mọi trường.
-- [ ] Phân biệt accuracy, validity, completeness, consistency, timeliness, uniqueness và integrity.
-- [ ] Có **field-purpose matrix**, xác định giá trị/độ chi tiết thực sự cần.
-- [ ] Mỗi trường quan trọng có owner, định nghĩa, source of record và nguồn xác minh phù hợp.
-- [ ] Có source version, valid/event time và observed/recorded time khi nghiệp vụ cần.
-- [ ] Không coi một cờ verified chung là đủ cho mọi trường hoặc mọi mục đích.
-- [ ] Validation, verification, dispute và correction có trạng thái khác nhau.
-- [ ] Không lấy confidence của detector/AI làm sự thật mà không hiệu chuẩn và kiểm chứng.
-- [ ] Identity resolution, join và dedup được kiểm thử trên trường hợp tên trùng, tenant khác và record mơ hồ.
-- [ ] Correction workflow có quyền, mục đích, chứng cứ tối thiểu, lý do và cơ chế xem xét lại.
-- [ ] Những sửa đổi quan trọng được version/transaction/append correction phù hợp với nghĩa vụ giữ.
-- [ ] Correction event **không gửi raw PII rộng hơn mức người nhận cần**.
-- [ ] Consumer xử lý idempotent, event trễ, race và stale version theo domain.
-- [ ] API, cache, search, index, message, BI, AI/RAG, đối tác và export có cơ chế xử lý correction.
-- [ ] Có SLO/kiểm tra propagation; dữ liệu stale không được dùng cho tác vụ rủi ro cao trái policy.
-- [ ] Accuracy của nhãn phân loại được review riêng với accuracy của nội dung nghiệp vụ.
-- [ ] Dữ liệu OCR/ASR/AI có phân biệt nguồn, trích xuất, suy luận và verified fact.
-- [ ] Privacy notice, điều kiện xử lý, quyền sửa, chia sẻ và retention được review khi áp dụng.
-- [ ] Không thu thêm ảnh giấy tờ/biometric/GPS chỉ để khắc phục lỗi form nếu có cách ít dữ liệu hơn.
-- [ ] Log, tracing, DLQ và ticket review không lưu old/new PII thừa.
-- [ ] Retention/xóa áp vào dữ liệu hiện hành, lịch sử, evidence, bản dẫn xuất và bên nhận theo chính sách.
-- [ ] Backup/restore có bước áp lại correction, quyền, nhãn và xóa trước khi mở hệ thống.
-- [ ] Staging/test dùng synthetic data; có test lỗi nhập, race, trễ event, sai tenant và phản đối.
-- [ ] Metrics nêu rõ mẫu số, nguồn kiểm tra, trường hợp chưa xác minh và giới hạn của kết quả.
-- [ ] Có owner, review trigger và xử lý sự cố khi độ chính xác sai gây hậu quả hoặc lộ dữ liệu.
+- [ ] Defined **accuracy by use case and impact**; no single generic score across all fields.
+- [ ] Distinguished accuracy, validity, completeness, consistency, timeliness, uniqueness, and integrity.
+- [ ] Maintained a **field-purpose matrix** specifying values and granularity actually needed.
+- [ ] Each critical field has an owner, definition, source of record, and appropriate verification source.
+- [ ] Source versions, valid/event times, and observed/recorded times tracked where business requires.
+- [ ] Do not treat a single generic verified flag as sufficient across all fields or purposes.
+- [ ] Validation, verification, dispute, and correction have distinct states.
+- [ ] Do not treat detector/AI confidence as truth without calibration and verification.
+- [ ] Identity resolution, joins, and dedup tested on identical names, cross-tenant data, and ambiguous records.
+- [ ] Correction workflow enforces authority, purpose, minimal evidence, rationale, and review mechanisms.
+- [ ] Significant edits are versioned/transactional/append-corrected consistently with retention obligations.
+- [ ] Correction events **do not broadcast raw PII beyond what recipients need**.
+- [ ] Consumers handle idempotency, late events, races, and stale versions per domain rules.
+- [ ] APIs, caches, search, indexes, messages, BI, AI/RAG, partners, and exports handle corrections.
+- [ ] Propagation SLOs/checks exist; stale data is not used for high-risk tasks against policy.
+- [ ] Classification label accuracy reviewed separately from business content accuracy.
+- [ ] OCR/ASR/AI pipelines distinguish original source, extraction, inference, and verified fact.
+- [ ] Privacy notices, processing conditions, rectification rights, sharing, and retention reviewed where applicable.
+- [ ] Do not collect extra document photos/biometrics/GPS just to fix form errors when lower-data options exist.
+- [ ] Logs, traces, DLQs, and review tickets do not store superfluous old/new PII.
+- [ ] Retention/deletion applied to current data, history, evidence, derived copies, and recipients per policy.
+- [ ] Backup/restore includes steps to reapply corrections, permissions, labels, and deletions before opening access.
+- [ ] Staging/test uses synthetic data; tested for input errors, races, late events, wrong tenants, and disputes.
+- [ ] Metrics specify denominators, verification sources, unverifiable cases, and limitations.
+- [ ] Clear owners, review triggers, and incident handling when inaccuracy causes harm or data leaks.
 
-**Ghi nhớ:** Data accuracy không phải chỉ là **cột đúng định dạng hoặc một cờ verified**. Nó là khả năng chứng minh một giá trị, quan hệ hoặc nhận định **đúng đối tượng, đúng mục đích và đúng thời điểm**, với nguồn gốc, mức xác minh và cơ chế xử lý sai lệch phù hợp. Trong hệ thống được thiết kế theo classification và minimization, giữ dữ liệu chính xác phải đi cùng **không thu thêm thông tin không cần, không sửa vượt quyền, không lan truyền bản sai, không giữ bản cũ vô hạn và không dùng kết quả AI chưa được xác minh như sự thật**. Thành công được đo bằng tính đúng của nghiệp vụ, khả năng sửa, mức dữ liệu phơi lộ và bằng chứng thực thi toàn vòng đời.
+**Takeaway:** Data accuracy is not merely **a validly formatted column or a verified flag**. It is the ability to demonstrate that a value, relationship, or assertion is **right for the subject, right for the purpose, and right for the point in time**, backed by appropriate provenance, verification level, and discrepancy handling. In systems designed around classification and minimization, maintaining accurate data must go hand in hand with **not collecting unneeded info, not editing beyond authority, not propagating bad copies, not retaining old copies indefinitely, and not treating unverified AI outputs as fact**. Success is measured by business correctness, remediability, exposure footprint, and lifecycle enforcement evidence.

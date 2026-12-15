@@ -1,86 +1,86 @@
-# Bài học sau sự cố — Post-incident review cho HMAC request authentication
+# Post-incident lessons — Post-incident review for HMAC request authentication
 
-## 1. Mục tiêu của giai đoạn học hỏi sau sự cố
+## 1. Objectives of the post-incident learning phase
 
-**Incident response** không kết thúc ở thời điểm hệ thống hết báo động hoặc tỷ lệ HTTP `401` trở lại bình thường. Sau khi đã cô lập rủi ro, khôi phục dịch vụ và bảo quản bằng chứng, đội ngũ cần thực hiện **post-incident review (PIR)** để trả lời: điều gì đã thực sự xảy ra, vì sao cơ chế phòng vệ không phát hiện hoặc ngăn chặn sớm hơn, và cần chứng minh điều gì để sự cố tương tự khó tái diễn.
+**Incident response** does not end when alerts quiet down or HTTP `401` rates return to normal. After containing risk, restoring service, and preserving evidence, the team must conduct a **post-incident review (PIR)** to answer: what actually happened, why defenses didn't detect or stop it sooner, and what must be proven so similar incidents are unlikely to recur.
 
-Trong module **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`**, hợp đồng HMAC dựa trên shared secret và canonical request gồm HTTP method, URI, các header hoặc body theo quy tắc ký. Timestamp/nonce chống phát lại; key rotation giới hạn vòng đời credential; proxy/gateway có thể làm biến đổi request; xác thực bằng HMAC và phân quyền là hai lớp riêng. Vì vậy bài học sau sự cố phải đánh giá **toàn bộ chuỗi xử lý request**, không chỉ hàm tính HMAC.
+In the **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`** module, the HMAC contract relies on shared secrets and canonical requests covering HTTP method, URI, headers, or body per signing rules. Timestamps/nonces prevent replay; key rotation bounds credential lifetimes; proxies/gateways can alter requests; HMAC authentication and authorization are two separate layers. Therefore, post-incident lessons must assess the **entire request processing chain**, not just the HMAC computation function.
 
-Kết quả mong đợi của một PIR có chất lượng:
+Expected outputs of a quality PIR:
 
-- Dòng thời gian có bằng chứng, nêu rõ sự kiện **đã xác minh**, giả thuyết và phần còn chưa biết.
-- Phạm vi ảnh hưởng tới client/tenant, endpoint, dữ liệu, giao dịch và độ sẵn sàng của dịch vụ.
-- Nguyên nhân trực tiếp, điều kiện góp phần, các lớp kiểm soát đã thất bại và vì sao phát hiện bị chậm.
-- Các hành động khắc phục có **owner, ưu tiên, hạn hoàn thành, tiêu chí nghiệm thu và bằng chứng kiểm thử**.
-- Một bộ test hồi quy liên kết trực tiếp với lỗi đã tìm thấy, gồm unit, integration và kiểm thử qua gateway khi cần.
-- Kết quả đánh giá lại rủi ro còn lại, người chấp nhận rủi ro và thời điểm rà soát lại.
+- An evidence-backed timeline clearly separating **verified** events, hypotheses, and remaining unknowns.
+- Impact scope across clients/tenants, endpoints, data, transactions, and service availability.
+- Direct cause, contributing conditions, failed control layers, and why detection lagged.
+- Remediation actions with **owners, priorities, due dates, acceptance criteria, and test evidence**.
+- A regression test suite tied directly to discovered bugs, spanning unit, integration, and gateway tests as needed.
+- Residual risk reassessment, risk acceptor, and review date.
 
-PIR nên tập trung vào điều kiện hệ thống và quyết định có thể kiểm tra, **không quy lỗi cho cá nhân**. Một người cấu hình sai gateway có thể là tác nhân khởi phát; việc không có hợp đồng canonicalization, test xuyên gateway và cảnh báo theo mã lỗi mới là những khoảng trống có thể sửa để hệ thống bền vững hơn.
+PIRs should focus on systemic conditions and verifiable decisions, **not blaming individuals**. One person misconfiguring a gateway may be the trigger; lacking a canonicalization contract, cross-gateway tests, and reason-coded alerts are the fixable gaps that make the system more resilient.
 
-## 2. Phân biệt phục hồi sự cố và rút ra bài học
+## 2. Distinguishing incident recovery from lessons learned
 
-| Công việc | Trong khi ứng phó | Sau khi hệ thống đã ổn định |
+| Workstream | During response | Once the system has stabilized |
 | --- | --- | --- |
-| Ưu tiên | Giảm nguy cơ, ngăn request không hợp lệ, khôi phục dịch vụ | Hiểu nguyên nhân và giảm khả năng tái diễn |
-| Bằng chứng | Giữ log/audit, timestamp, cấu hình, mẫu lỗi | Đối chiếu, xác minh giả thuyết, hoàn thiện timeline |
-| Shared secret | Revoke/suspend nếu nghi lộ; cấp lại theo mức độ khẩn cấp | Kiểm tra vòng đời secret, phạm vi quyền, cache và chính sách thu hồi |
-| HMAC mismatch | Tạm dừng thay đổi, xử lý drift giữa client và server | Chốt contract, thêm test vectors và kiểm thử qua proxy |
-| Replay | Chặn nonce trùng, đảm bảo replay store hoạt động | Kiểm tra tính nguyên tử, TTL, namespace và hành vi khi store lỗi |
-| Quyền truy cập | Chặn thao tác nguy hiểm và side effect | Đánh giá quyền tối thiểu của principal đã xác thực |
-| Hoàn thành | Dịch vụ ổn định theo tiêu chí containment/recovery | Hành động cải tiến được giao, xác minh và theo dõi |
+| Priority | Reduce risk, block invalid requests, restore service | Understand causes and reduce recurrence likelihood |
+| Evidence | Preserve logs/audits, timestamps, configs, error samples | Correlate, verify hypotheses, finalize timeline |
+| Shared secrets | Revoke/suspend if exposure suspected; reissue by urgency | Audit secret lifecycle, permission scope, caches, revocation policies |
+| HMAC mismatches | Freeze changes, handle client/server drift | Lock down contract, add test vectors, and test through proxies |
+| Replay | Block duplicate nonces, keep replay store running | Audit atomicity, TTL, namespacing, and store-failure behavior |
+| Access permissions | Block dangerous actions and side effects | Review least privilege of authenticated principals |
+| Completion | Service stable per containment/recovery criteria | Improvement actions assigned, verified, and tracked |
 
-Nếu incident liên quan **secret compromise**, PIR không thay thế các hành động thu hồi credential khẩn cấp: phải đảm bảo secret lộ không còn được chấp nhận trước khi xem xét các hoạt động cải tiến dài hạn. Với incident do canonicalization mismatch, **không** giải quyết bằng cách tắt HMAC hoặc tự động thử nhiều secret/thuật toán đến khi một chữ ký khớp.
+If an incident involves **secret compromise**, a PIR does not substitute for emergency credential revocation: ensure the exposed secret is no longer accepted before addressing long-term improvements. For canonicalization mismatch incidents, **never** resolve them by disabling HMAC or automatically trying multiple secrets/algorithms until one matches.
 
-## 3. Một tình huống xuyên suốt: gateway đổi URI sau khi client ký
+## 3. Running scenario: gateway alters URI after client signing
 
-Xét một ví dụ giả định. Đối tác gọi API đã được bảo vệ bằng HMAC:
+Consider a hypothetical example. A partner calls an HMAC-protected API:
 
 ```http
 POST /v1/orders?customer=a%2Fb HTTP/1.1
 X-Key-Id: client-42
-X-Timestamp: <thoi-gian-hien-tai>
-X-Nonce: <nonce-moi>
+X-Timestamp: <current-timestamp>
+X-Nonce: <fresh-nonce>
 X-Signature: <signature>
 
 {"sku":"A1","quantity":2}
 ```
 
-Theo hợp đồng ký minh họa, client ký **request-target đúng dạng percent-encoded đã thống nhất**: `/v1/orders?customer=a%2Fb`. Sau một thay đổi cấu hình, gateway chuyển tiếp một URI đã decode thành `/v1/orders?customer=a/b` nhưng backend vẫn dựng canonical request từ URI nhận được. Chữ ký HMAC của client khi đó không khớp.
+Per the illustrative signing contract, the client signs the **exact agreed percent-encoded request-target**: `/v1/orders?customer=a%2Fb`. After a config change, the gateway forwards a decoded URI `/v1/orders?customer=a/b`, while the backend builds its canonical request from the received URI. The client's HMAC signature then fails to match.
 
-Đây là **sự cố tương thích canonicalization**: server có thể từ chối nhiều request hợp lệ. Trong khi đó, một đội vận hành phản ứng bằng cách tạm cho phép thử cả URI đã decode và chưa decode để phục hồi nhanh có thể vô tình tạo hai cách diễn giải request, mở rộng bề mặt nhầm lẫn về chữ ký. PIR cần xem xét cả **nguyên nhân phát sinh lỗi** lẫn **rủi ro do biện pháp khắc phục tạm thời**.
+This is a **canonicalization compatibility incident**: the server may reject many valid requests. Meanwhile, an ops team reacting by temporarily allowing both decoded and undecoded URIs for quick recovery could accidentally create two interpretations of a request, widening signature confusion surfaces. The PIR must examine both the **originating bug** and **risks from temporary mitigations**.
 
-Kịch bản này là ví dụ học tập, **không phải mô tả một sự cố thật**. Tất cả mốc thời gian và kết quả bên dưới là giả định.
+This scenario is a learning example, **not a description of a real incident**. All timelines and results below are hypothetical.
 
-### Timeline minh họa
+### Illustrative timeline
 
-| Mốc tương đối | Sự kiện | Bằng chứng cần kiểm tra |
+| Relative milestone | Event | Evidence to verify |
 | --- | --- | --- |
-| `T-1` | Triển khai cấu hình gateway mới | Change record, diff cấu hình, phiên bản gateway |
-| `T0` | Tỷ lệ `INVALID_SIGNATURE` trên route tăng | Dashboard và log xác thực theo route/client |
-| `T+5` | Client hợp lệ bắt đầu retry; một số retry bị `NONCE_REPLAY` | Correlation ID, nonce/retry policy, replay store |
-| `T+12` | On-call phát hiện tăng `401` và điều tra | Alert/event timeline, trao đổi incident |
-| `T+20` | Rollback biến đổi URI ở gateway | Revision cấu hình, xác nhận thay đổi có hiệu lực |
-| `T+30` | Positive request qua gateway thành công | Test vector/client probe, log verifier |
-| `T+60` | Đối soát đơn hàng trong thời gian gián đoạn | Business audit, idempotency records, queue/dead-letter |
+| `T-1` | New gateway config deployed | Change record, config diff, gateway version |
+| `T0` | `INVALID_SIGNATURE` rate spikes on route | Dashboard and authentication logs by route/client |
+| `T+5` | Legitimate clients start retrying; some retries hit `NONCE_REPLAY` | Correlation IDs, nonce/retry policy, replay store |
+| `T+12` | On-call detects `401` spike and investigates | Alert/event timeline, incident communications |
+| `T+20` | Gateway URI transform rolled back | Config revision, confirmation change took effect |
+| `T+30` | Positive requests through gateway succeed | Test vectors/client probes, verifier logs |
+| `T+60` | Reconcile orders during disruption window | Business audits, idempotency records, queues/dead-letters |
 
-Phân biệt rõ **thời điểm sự kiện xảy ra**, **thời điểm hệ thống ghi nhận** và **thời điểm nhóm vận hành biết đến**; lệch đồng hồ giữa các node có thể làm sai thứ tự. Các mốc `T+...` chỉ là mẫu cách lập timeline, không phải SLA.
+Clearly distinguish **when an event occurred**, **when the system recorded it**, and **when operations learned of it**; clock skew across nodes can scramble ordering. `T+...` offsets are timeline examples only, not SLAs.
 
-## 4. Thu thập bằng chứng mà không làm lộ thêm dữ liệu nhạy cảm
+## 4. Collecting evidence without exposing more sensitive data
 
-HMAC có một đặc thù: chi tiết hữu ích cho debug thường nằm gần **shared secret**, chữ ký, header và body. Nếu ghi lại toàn bộ request để điều tra, sự cố vận hành có thể biến thành sự cố lộ credential hoặc dữ liệu cá nhân.
+HMAC has a specific trait: useful debugging details sit close to **shared secrets**, signatures, headers, and bodies. Logging full requests for investigation can turn an operational incident into a credential or personal-data breach.
 
-Nên ưu tiên:
+Prioritize:
 
-1. **Metadata của credential:** client/tenant, `keyId`, profile thuật toán, trạng thái key, policy revision và thời điểm thay đổi. Không sao chép shared secret vào báo cáo PIR.
-2. **Sự kiện xác thực:** route template, phương thức, kết quả, mã lỗi nội bộ, thời gian xử lý và region/gateway node. Không đưa nguyên văn signature hay toàn bộ header xác thực vào log.
-3. **Dấu vết về canonicalization:** loại thay đổi quan sát được như `RAW_TARGET_DIFFERENCE`, `BODY_DIGEST_DIFFERENCE`, `HEADER_DUPLICATE`; trong môi trường test có thể đối chiếu digest có kiểm soát. Không mặc định rằng một hash của payload nhạy cảm đã đủ ẩn danh.
-4. **Audit thay đổi:** phiên bản cấu hình proxy/backend, bản build, feature flag, chính sách key rotation và thời gian propagation.
-5. **Kết quả nghiệp vụ:** request nào đã tạo side effect, giao dịch nào thất bại hay retry, có double processing hoặc mâu thuẫn idempotency hay không.
-6. **Chỉ dấu bảo mật:** truy cập secret store, request hợp lệ khác hành vi thông thường, nonce duplicate xuyên node và key đã revoke vẫn được chấp nhận.
+1. **Credential metadata:** client/tenant, `keyId`, algorithm profile, key state, policy revision, and change timestamps. Never copy shared secrets into PIR reports.
+2. **Authentication events:** route template, method, outcome, internal error codes, latency, and region/gateway node. Never put verbatim signatures or full auth headers into logs.
+3. **Canonicalization traces:** observed change classes like `RAW_TARGET_DIFFERENCE`, `BODY_DIGEST_DIFFERENCE`, `HEADER_DUPLICATE`; in test environments, compare controlled digests. Never assume a hash of a sensitive payload is automatically anonymous.
+4. **Change audits:** proxy/backend config versions, build IDs, feature flags, key rotation policies, and propagation times.
+5. **Business outcomes:** which requests produced side effects, which transactions failed or retried, whether double processing or idempotency conflicts occurred.
+6. **Security indicators:** secret store accesses, valid requests deviating from normal behavior, cross-node duplicate nonces, and revoked keys still accepted.
 
-Phải biết **giới hạn của bằng chứng**. Khi một shared secret đã bị lộ, HMAC hợp lệ không chứng minh request đến từ client hợp pháp: bất kỳ ai giữ secret có thể ký request mới. Ngược lại, số lượng `401` tăng không tự động chứng minh có tấn công; có thể là drift về clock, URI, encoding hoặc key registry.
+Know the **limits of evidence**. When a shared secret leaked, a valid HMAC does not prove a request came from the legitimate client: anyone holding the secret can sign new requests. Conversely, rising `401` counts do not automatically prove an attack; it may be drift in clocks, URIs, encoding, or the key registry.
 
-### Mẫu dòng sự kiện an toàn
+### Safe event record example
 
 ```json
 {
@@ -97,73 +97,73 @@ Phải biết **giới hạn của bằng chứng**. Khi một shared secret đ�
 }
 ```
 
-Đây là dữ liệu mẫu, không bao gồm secret hoặc chữ ký đầy đủ. Với môi trường sản xuất, các trường định danh cũng phải có quyền truy cập, thời gian lưu và quy tắc ẩn danh phù hợp.
+This is sample data, excluding secrets or full signatures. In production, identifier fields must also have appropriate access controls, retention, and anonymization rules.
 
-## 5. Phân tích nguyên nhân: từ triệu chứng tới lỗ hổng hệ thống
+## 5. Root cause analysis: from symptom to systemic gap
 
-**Triệu chứng** trong tình huống là nhiều request nhận `401`. **Nguyên nhân kỹ thuật trực tiếp** là client và verifier dựng canonical URI khác nhau sau thay đổi gateway. Nhưng chỉ kết luận “gateway thay URI” là chưa đủ để quyết định cách ngăn tái diễn.
+The **symptom** in this scenario is many requests receiving `401`. The **direct technical cause** is client and verifier building different canonical URIs after a gateway change. Concluding only "gateway changed the URI" is insufficient to decide how to prevent recurrence.
 
-Một sơ đồ nhân quả minh họa:
+Illustrative causal diagram:
 
 ```mermaid
 flowchart TD
-    A["Cấu hình gateway thay đổi URI"] --> B["Client ký raw target, backend verify transformed target"]
+    A["Gateway config alters URI"] --> B["Client signs raw target, backend verifies transformed target"]
     B --> C["HMAC signature mismatch"]
-    C --> D["Request hợp lệ bị 401"]
-    E["Thiếu contract byte-level cho URI"] --> B
-    F["Thiếu integration test xuyên gateway"] --> G["Lỗi lọt qua trước deploy"]
+    C --> D["Valid requests get 401"]
+    E["Missing byte-level URI contract"] --> B
+    F["Missing cross-gateway integration tests"] --> G["Bug slips through pre-deploy"]
     G --> D
-    H["Cảnh báo chỉ dựa tổng 401"] --> I["Phát hiện muộn nguyên nhân"]
+    H["Alerts only on total 401s"] --> I["Late root-cause detection"]
     D --> I
-    J["Retry cùng nonce, thiếu idempotency"] --> K["Tăng tải và rủi ro xử lý trùng"]
+    J["Retries with same nonce, lacking idempotency"] --> K["Extra load and duplicate processing risk"]
     D --> J
 ```
 
-### Ví dụ chuỗi “5 Whys”
+### Example "5 Whys" chain
 
-- **Vì sao nhiều client hợp lệ bị từ chối?** Chữ ký server tính khác chữ ký client.
-- **Vì sao chữ ký khác?** Canonical URI server dùng khác URI phía ký.
-- **Vì sao URI khác?** Gateway chuyển đổi percent-encoding trước khi backend verify.
-- **Vì sao thay đổi này được triển khai?** Kiểm thử trước phát hành không chạy request HMAC end-to-end qua gateway với ký tự percent-encoded.
-- **Vì sao không có phép thử đó?** Hợp đồng ký chưa định nghĩa rõ byte URI được bảo vệ và chưa có người sở hữu bộ cross-component test vectors.
+- **Why were many legitimate clients rejected?** The server's computed signature differed from the client's.
+- **Why did the signatures differ?** The canonical URI used by the server differed from the signed URI.
+- **Why did the URIs differ?** The gateway transformed percent-encoding before backend verification.
+- **Why was this change deployed?** Pre-release testing did not run end-to-end HMAC requests through the gateway with percent-encoded characters.
+- **Why wasn't that test present?** The signing contract did not explicitly define protected URI bytes and nobody owned cross-component test vectors.
 
-“5 Whys” chỉ là một cách khám phá **các điều kiện có thể góp phần**, không phải bằng chứng rằng mọi sự cố đều có đúng một nguyên nhân cuối cùng. Nếu audit hoặc packet trace không xác nhận gateway rewrite, phải ghi nhận đây là **giả thuyết** và điều tra thêm trước khi chốt.
+"5 Whys" is just one way to explore **possible contributing conditions**, not proof that every incident has a single final root cause. If audits or packet traces do not confirm a gateway rewrite, record it as a **hypothesis** and investigate further before concluding.
 
-### Ma trận các cơ chế bảo vệ
+### Defense mechanism matrix
 
-| Cơ chế | Câu hỏi sau sự cố | Tín hiệu cần kiểm chứng |
+| Mechanism | Post-incident question | Signals to verify |
 | --- | --- | --- |
-| Canonical method/URI | Client, gateway và server có ký cùng byte/chuẩn hóa không? | Golden vector và request trace trong test |
-| Header đã ký | Header có bị đổi case/value, trim, gộp duplicate? | Parser contract, case/duplicate test |
-| Body digest | Server lấy đúng body bytes trước business deserialize không? | Raw-body mutation test |
-| Timestamp | Clock skew có gây từ chối sai, overflow hoặc chấp nhận quá cũ không? | Time-window boundary test |
-| Nonce | Store có atomic reserve, shared giữa node và fail-closed theo policy không? | Concurrent replay test, fault injection |
-| Key rotation | Key cũ/new, key ID/profile và trạng thái revoke có nhất quán không? | Key lifecycle test trên mọi node |
-| Proxy/gateway | Có tuyến bypass hay rewrite khác môi trường test không? | Differential gateway test |
-| Authorization | HMAC hợp lệ có dẫn đến quyền quá rộng hoặc side effect trước auth không? | Forbidden-resource và handler-not-called test |
+| Canonical method/URI | Do client, gateway, and server sign the same bytes/normalization? | Golden vectors and request traces in tests |
+| Signed headers | Were headers changed in case/value, trimmed, or duplicates merged? | Parser contract, case/duplicate tests |
+| Body digest | Does the server read exact body bytes before business deserialization? | Raw-body mutation tests |
+| Timestamp | Can clock skew cause false denials, overflows, or accepting overly old requests? | Time-window boundary tests |
+| Nonce | Does the store have atomic reservations, cross-node sharing, and fail-closed policy? | Concurrent replay tests, fault injection |
+| Key rotation | Are old/new keys, key IDs/profiles, and revocation states consistent? | Key lifecycle tests across all nodes |
+| Proxy/gateway | Are there bypass paths or rewrites differing from test environments? | Differential gateway tests |
+| Authorization | Could a valid HMAC yield overly broad rights or side effects pre-auth? | Forbidden-resource and handler-not-called tests |
 
-## 6. Chuyển phát hiện thành hành động có thể nghiệm thu
+## 6. Turning findings into verifiable action items
 
-Một hành động PIR tốt phải nêu **thay đổi gì, ai phụ trách, cách kiểm tra hiệu quả, và bao giờ xem lại**. “Tăng monitoring” hoặc “cẩn thận khi deploy” là quá mơ hồ.
+A good PIR action item states **what changes, who owns it, how effectiveness is tested, and when it is reviewed**. "Add more monitoring" or "be careful during deploys" is too vague.
 
-| Ưu tiên | Hành động từ tình huống | Owner theo vai trò | Tiêu chí nghiệm thu |
+| Priority | Action from scenario | Role owner | Acceptance criteria |
 | --- | --- | --- | --- |
-| P0 | Đảm bảo gateway ngừng rewrite sai hoặc verifier dùng canonical target đã được hợp đồng ký xác định | Gateway + Security | Request hợp lệ qua toàn bộ tuyến thành công; signed target bị sửa bị từ chối |
-| P0 | Loại bỏ workaround thử nhiều canonical URI, nhiều key hoặc nhiều thuật toán | Security | Negative test chứng minh một request chỉ có **một** cách verify được phép |
-| P1 | Công bố signature contract versioned gồm path/query, percent-encoding, header/body, LF, charset | API owner | Có đặc tả byte-level và test vectors chung cho SDK/backend |
-| P1 | Đưa gateway HMAC integration test vào CI/release gate | QA + Platform | Corpus có encoded path, duplicate header, body bytes, proxy rewrite |
-| P1 | Tách telemetry `INVALID_SIGNATURE`, `STALE_TIMESTAMP`, `NONCE_REPLAY`, `KEY_REVOKED` | Observability | Có dashboard và alert phân loại theo route/client/region |
-| P1 | Kiểm thử replay store atomic và retry/idempotency khi HTTP 401/timeout | Backend + SRE | Một nonce chỉ được chấp nhận một lần trong phạm vi được quy định; không double side effect |
-| P2 | Diễn tập key compromise/revocation và khả năng cập nhật cache xuyên region | Security + Operations | Key `REVOKED` ký đúng vẫn bị từ chối trên mọi verifier |
-| P2 | Cập nhật runbook và hướng dẫn client xử lý lỗi xác thực | Incident lead + API owner | Diễn tập xác định đúng nguyên nhân mà không cần in secret/signature ra log |
+| P0 | Ensure gateway stops improper rewriting or verifier uses signed contract's canonical target | Gateway + Security | Valid requests pass across all paths; altered signed targets rejected |
+| P0 | Remove workarounds trying multiple canonical URIs, keys, or algorithms | Security | Negative test proves each request has **one** allowed verification path |
+| P1 | Publish versioned signature contract covering path/query, percent-encoding, headers/body, LF, charset | API owner | Byte-level spec and shared test vectors exist for SDK/backend |
+| P1 | Add gateway HMAC integration tests to CI/release gate | QA + Platform | Corpus covers encoded paths, duplicate headers, body bytes, proxy rewrites |
+| P1 | Separate telemetry for `INVALID_SIGNATURE`, `STALE_TIMESTAMP`, `NONCE_REPLAY`, `KEY_REVOKED` | Observability | Dashboards and alerts classify by route/client/region |
+| P1 | Test atomic replay store and retry/idempotency on HTTP 401/timeouts | Backend + SRE | One nonce accepted at most once in defined scope; zero double side effects |
+| P2 | Drill key compromise/revocation and cross-region cache updates | Security + Operations | Validly signed `REVOKED` key rejected at every verifier |
+| P2 | Update runbooks and client authentication-error guides | Incident lead + API owner | Drill diagnoses root cause without printing secrets/signatures to logs |
 
-Các mức `P0/P1/P2` ở đây là **ví dụ tương đối**, không phải thời hạn cố định hay SLA áp dụng cho mọi tổ chức. Trong backlog thực tế, mỗi hành động cần có incident ID, người chịu trách nhiệm cụ thể, ngày hạn, phụ thuộc, trạng thái và link bằng chứng. Owner của đầu việc kỹ thuật phải xác nhận phép thử áp dụng được với đúng HTTP stack đang chạy.
+Here `P0/P1/P2` levels are **relative examples**, not fixed timelines or universal SLAs. In real backlogs, every action item needs an incident ID, named owner, due date, dependencies, status, and evidence links. Technical owners must confirm tests apply to the actual HTTP stack in production.
 
-Mỗi hành động cần giải quyết một **đường lỗi** được tìm thấy. Nếu tìm thấy hai lỗi độc lập, chẳng hạn gateway rewrite và nonce store không atomic, phải có **hai action items và hai phép thử**; một fix cho canonicalization không chứng minh được chống replay.
+Each action must address a discovered **failure path**. If two independent bugs are found—say, gateway rewriting and a non-atomic nonce store—create **two action items and two tests**; fixing canonicalization does not prove anti-replay works.
 
-## 7. Ví dụ kiểm thử hồi quy Java 17 + JUnit 5
+## 7. Java 17 + JUnit 5 regression test example
 
-Đoạn mã sau minh họa bài học về **canonical request phải nhất quán theo byte**. Hợp đồng thử nghiệm gồm: method viết hoa, raw request-target theo dạng đã thỏa thuận (path và query), timestamp epoch seconds, nonce và lowercase SHA-256 của **body bytes**; các trường được nối bằng LF, không có LF cuối. HMAC dùng `HmacSHA256`. Đây là **fixture độc lập với HTTP framework**, không phải một security filter production.
+The snippet below illustrates the lesson that **canonical requests must match byte-for-byte**. The test contract includes: uppercase method, agreed raw request-target (path and query), epoch-seconds timestamp, nonce, and lowercase SHA-256 of **body bytes**, joined by LF with no trailing LF. HMAC uses `HmacSHA256`. This is an **HTTP-framework-independent fixture**, not a production security filter.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -225,7 +225,7 @@ class CanonicalizationIncidentRegressionTest {
     @Test
     void canonicalStringMatchesIndependentGoldenFixture()
             throws GeneralSecurityException {
-        // SHA-256 của body rỗng là một hằng số chuẩn đã biết.
+        // SHA-256 of an empty body is a standard known constant.
         String expected = "POST\n"
                 + "/v1/orders?customer=a%2Fb\n"
                 + TIMESTAMP + "\n"
@@ -259,130 +259,130 @@ class CanonicalizationIncidentRegressionTest {
 }
 ```
 
-**Giới hạn quan trọng:** Trong unit test trên, signer và verifier cùng dùng hàm `canonical()`, nên cả hai có thể mắc cùng một lỗi. Assert `canonicalStringMatchesIndependentGoldenFixture` đặt ra một byte-level oracle cho trường hợp body rỗng; dự án thật còn cần **test vector độc lập từ client SDK khác triển khai**, gồm body Unicode/nhị phân, query nhiều giá trị, dấu `%` và phân tách URI.
+**Important limitation:** In the unit test above, signer and verifier call the same `canonical()` helper, so both could share the same bug. `canonicalStringMatchesIndependentGoldenFixture` asserts a byte-level oracle for an empty body; real projects also need **independent test vectors from separately implemented client SDKs**, including Unicode/binary bodies, multi-value queries, `%` characters, and URI delimiters.
 
-Timestamp cố định trong unit test **không** phù hợp để chạy trên HTTP verifier có kiểm tra thời gian. Integration test phải dùng timestamp đang hợp lệ và **nonce mới** cho mỗi request được gửi vào replay store. Nếu dùng lại nonce từ positive control, negative case có thể bị chặn bởi replay thay vì vì sai canonical URI, tạo kết luận giả.
+A fixed timestamp in unit tests is **unsuitable** for live HTTP verifiers checking time freshness. Integration tests must use currently valid timestamps and **fresh nonces** for every request sent into a replay store. Reusing a nonce from a positive control can cause a negative case to be rejected for replay rather than wrong canonical URI, giving a false conclusion.
 
-### Integration test cần chạy qua gateway thật
+### Integration tests must run through the real gateway
 
-Bên cạnh unit test, dựng hai request độc lập qua đúng đường đi production-like:
+Alongside unit tests, build independent requests across a production-like path:
 
-- **Positive:** client ký URI đúng hợp đồng, body đúng; kỳ vọng bước HMAC thành công rồi mới xét quyền của endpoint.
-- **Negative:** client ký URI A với nonce mới, nhưng gateway/test proxy làm URI gửi đến verifier thành B (A và B khác canonical bytes); giữ chữ ký cho A. Kỳ vọng `INVALID_SIGNATURE` và không gọi nghiệp vụ.
-- **Policy:** sửa key ID/profile nhưng giữ chữ ký, phải từ chối; key `REVOKED` ký đúng vẫn bị chặn nếu incident có liên quan tới key lifecycle.
-- **Anti-replay:** hai request giống nonce sau khi được ký hợp lệ, gửi đồng thời vào nhiều node; chỉ một request có thể qua bước reserve nonce trong phạm vi được định nghĩa.
-- **Authorization:** request đã xác thực nhưng thiếu quyền trên resource phải bị từ chối ở authorization, không gây side effect.
+- **Positive:** client signs URI per contract with valid body; expect HMAC to pass before endpoint authorization checks.
+- **Negative:** client signs URI A with a fresh nonce, while gateway/test proxy transforms the URI sent to the verifier into B (A and B differ in canonical bytes); keep signature for A. Expect `INVALID_SIGNATURE` and no business invocation.
+- **Policy:** alter key ID/profile while keeping signature—must reject; validly signed `REVOKED` key remains blocked if the incident involves key lifecycle.
+- **Anti-replay:** two same-nonce validly signed requests sent concurrently to multiple nodes; at most one passes nonce reservation within the defined scope.
+- **Authorization:** authenticated request lacking resource permissions is denied at authorization with zero side effects.
 
-Nếu gateway **hợp lệ** phải normalize URI trước khi ký, hợp đồng phải định nghĩa đúng dạng đó để client/server thống nhất. Nếu cần bảo toàn URI gốc qua proxy, chỉ nhận dữ liệu từ header nội bộ **được thiết lập bởi gateway đáng tin cậy sau khi loại bỏ header cùng tên do client gửi**; không dùng `X-Original-URI` do client tự truyền làm bằng chứng đầu vào để verify.
+If the gateway **legitimately** must normalize URIs before verification, the contract must specify that exact normalized form so client and server agree. If the original URI must be preserved across a proxy, accept it only from internal headers **set by a trusted gateway after stripping client-sent headers of the same name**; never treat client-sent `X-Original-URI` as verified input.
 
-## 8. Những bài học thường gặp trong sự cố HMAC
+## 8. Common lessons across HMAC incidents
 
-### 8.1. Chuẩn hóa request phải là hợp đồng, không phải hành vi ngầm của framework
+### 8.1. Request canonicalization must be a contract, not implicit framework behavior
 
-HTTP libraries, servlet container, WebFlux và gateway có thể xử lý path, percent-encoding, query order, whitespace hoặc JSON theo cách khác nhau. Một điểm khác byte trong thành phần đã ký có thể làm request hợp lệ bị từ chối. Giải pháp là chốt canonicalization và tạo test vectors **xuyên client SDK, gateway và backend**.
+HTTP libraries, servlet containers, WebFlux, and gateways can treat paths, percent-encoding, query ordering, whitespace, or JSON differently. A single-byte mismatch in signed components can reject valid requests. Lock down canonicalization and maintain test vectors **across client SDKs, gateways, and backends**.
 
-Khi chuyển đổi hợp đồng canonical, phải quản lý **signature profile/version** rõ ràng, không thêm fallback tự thử biến thể đến khi khớp.
+When migrating canonical contracts, manage **signature profiles/versions** explicitly rather than adding fallbacks that try variants until one matches.
 
-### 8.2. Timestamp/nonce chống replay nhưng không sửa được secret compromise
+### 8.2. Timestamp/nonce stop replays but cannot fix secret compromise
 
-Nếu shared secret bị lộ, kẻ tấn công có thể tạo timestamp và nonce mới và tính HMAC hợp lệ. Bài học là **khả năng revoke nhanh**, secret tách theo tenant/client, key ID có vòng đời và thử negative với **HMAC đúng từ secret đã bị thu hồi**. Giữ secret cũ ở `VERIFY_ONLY` khi đã compromise vẫn có thể cho phép kẻ tấn công ký request mới.
+If a shared secret leaks, an attacker can generate fresh timestamps and nonces and compute valid HMACs. The lesson is **fast revocation capability**, tenant/client-isolated secrets, lifecycle-managed key IDs, and negative testing with **valid HMACs from revoked secrets**. Keeping a compromised old secret in `VERIFY_ONLY` still lets attackers sign new requests.
 
-### 8.3. Key rotation cần chính sách trên toàn hệ thống
+### 8.3. Key rotation needs system-wide policy enforcement
 
-Không được kết luận rotation hoàn tất chỉ vì client chuyển sang key mới. Xem xét gateway, backend, region, node cache, worker phụ trợ và đường bypass gateway. Mỗi verifier phải từ chối key đã `REVOKED`. Rollback cấu hình không được vô tình hồi sinh key cũ.
+Never declare rotation finished merely because the client switched to a new key. Check gateways, backends, regions, node caches, auxiliary workers, and gateway bypass paths. Every verifier must reject `REVOKED` keys. Config rollbacks must never accidentally resurrect old keys.
 
-### 8.4. Replay store phải có thao tác nguyên tử và phạm vi khóa hợp lý
+### 8.4. Replay stores need atomic operations and sensible key scopes
 
-Chống replay bằng `check then put` không nguyên tử có thể cho hai request đồng thời đều vượt qua. Thiết kế cần `put-if-absent`/atomic reservation với TTL, xử lý partition/failure theo policy và xác định namespace theo principal/tenant, thay vì mặc định chỉ theo version hay key ID. Phải cân nhắc retry idempotent của client khi response bị mất.
+Non-atomic `check then put` anti-replay lets two concurrent requests slip through. Designs need `put-if-absent`/atomic reservations with TTLs, policy-driven partition/failure handling, and namespaces scoped by principal/tenant rather than defaulting only to key version or key ID. Account for idempotent client retries when responses are lost.
 
-### 8.5. HMAC authentication khác authorization
+### 8.5. HMAC authentication differs from authorization
 
-HMAC hợp lệ chứng minh bên gửi có thể dùng credential còn hiệu lực, **không** chứng minh được mọi hành động đều được cho phép. Sau PIR nên rà soát scope, tenant isolation và nguyên tắc quyền tối thiểu. Nếu một request bị `403` sau khi xác thực đúng, đó có thể là hoạt động phân quyền chính xác, không phải HMAC mismatch.
+A valid HMAC proves the sender could use an active credential—it **does not** prove every action is permitted. Post-PIR, review scopes, tenant isolation, and least-privilege rules. A `403` after valid authentication may be proper authorization enforcement, not an HMAC mismatch.
 
-### 8.6. HTTP status không đủ để xác định nguyên nhân
+### 8.6. HTTP status alone cannot identify root cause
 
-Nhiều lỗi có thể cho cùng `401`. Telemetry nội bộ cần phân biệt `INVALID_SIGNATURE`, `EXPIRED_TIMESTAMP`, `NONCE_REPLAY`, `UNKNOWN_KEY`, `REVOKED_KEY` và lỗi parser. Phản hồi cho client vẫn phải theo chính sách thông tin lỗi của API, tránh tiết lộ secret hoặc sự tồn tại của credential.
+Many different failures produce `401`. Internal telemetry must distinguish `INVALID_SIGNATURE`, `EXPIRED_TIMESTAMP`, `NONCE_REPLAY`, `UNKNOWN_KEY`, `REVOKED_KEY`, and parser errors. Client-facing responses must still follow the API's error-disclosure policy to avoid leaking secrets or credential existence.
 
-## 9. Đo hiệu quả các cải tiến
+## 9. Measuring improvement effectiveness
 
-Các chỉ số PIR nên bám sát đường lỗi, có đường cơ sở trước/sau thay đổi và người chịu trách nhiệm diễn giải.
+PIR metrics should track failure paths with pre/post baselines and an owner responsible for interpreting them.
 
-| Chỉ số | Cách dùng |
+| Metric | How to use |
 | --- | --- |
-| MTTD — thời gian phát hiện | Đo từ sự kiện bất thường đầu tiên tới lúc có cảnh báo hữu ích |
-| Thời gian containment | Đo từ khi phát hiện tới lúc tác động bị cô lập/credential bị chặn |
-| Thời gian khôi phục | Đo tới khi các client hợp lệ phục hồi theo tiêu chí SLO |
-| `INVALID_SIGNATURE` theo gateway revision/client/route | Phát hiện drift canonicalization sau deploy |
-| `NONCE_REPLAY` và retry rate | Kiểm chứng retry và replay semantics có tác động tới lưu lượng hay không |
-| Key revoke propagation | Thời gian mọi node cập nhật chính sách thu hồi |
-| Tỷ lệ regression cases chạy qua gateway | Kiểm tra độ bao phủ của đúng ranh giới gây lỗi |
-| Side effects sau auth failure | Phải không có thao tác nghiệp vụ khi xác thực thất bại |
-| Action items đã nghiệm thu | Đếm theo bằng chứng kiểm thử, không chỉ theo trạng thái “đã merge” |
+| MTTD — mean time to detect | Measure from first anomalous event to actionable alert |
+| Containment time | Measure from detection until impact is isolated/credential blocked |
+| Recovery time | Measure until legitimate clients recover per SLO criteria |
+| `INVALID_SIGNATURE` by gateway revision/client/route | Detect post-deploy canonicalization drift |
+| `NONCE_REPLAY` and retry rate | Verify whether retry and replay semantics impact traffic |
+| Key revocation propagation | Time until all nodes enforce revocation policy |
+| Regression coverage through gateway | Check coverage of the exact boundary that failed |
+| Side effects after auth failure | Must have zero business mutations when authentication fails |
+| Accepted action items | Count by test evidence, not merely "PR merged" status |
 
-Không nên chọn ngưỡng cảnh báo tùy tiện cho toàn bộ hệ thống. Hãy so sánh với baseline của từng route/client/region, xác định mức ảnh hưởng chấp nhận được theo SLO và thử trên môi trường staging trước khi áp vào production. Alert phải hướng người trực tới **runbook có hành động kiểm chứng**, thay vì chỉ gửi biểu đồ.
+Never pick arbitrary global alert thresholds. Compare against per-route/client/region baselines, define acceptable impact per SLO, and test in staging before applying to production. Alerts should point responders to **runbooks with verifiable actions**, not just charts.
 
-## 10. Mẫu PIR ngắn gọn để nhóm tự điền
+## 10. Concise PIR template for teams to fill out
 
 ```markdown
-# PIR: <incident-id> — <tóm tắt hiện tượng>
+# PIR: <incident-id> — <symptom summary>
 
-## Tác động
-- Thời gian bắt đầu/kết thúc:
-- Client/tenant, route, request bị từ chối hoặc chấp nhận sai:
-- Side effects, dữ liệu và đối soát còn mở:
+## Impact
+- Start/end times:
+- Clients/tenants, routes, falsely rejected or accepted requests:
+- Open side effects, data, and reconciliations:
 
-## Timeline và bằng chứng
-| Mốc | Sự kiện | Nguồn bằng chứng | Mức chắc chắn |
-|-----|---------|------------------|--------------|
+## Timeline and evidence
+| Milestone | Event | Evidence source | Confidence |
+|-----------|-------|-----------------|------------|
 
-## Nguyên nhân và yếu tố góp phần
-- Điều kiện khởi phát:
-- Cơ chế kỹ thuật trực tiếp:
-- Điều kiện hệ thống khiến lỗi lọt qua:
-- Vì sao phát hiện chậm:
-- Những điều chưa thể kết luận:
+## Causes and contributing factors
+- Trigger condition:
+- Direct technical mechanism:
+- Systemic conditions that let the bug through:
+- Why detection lagged:
+- What remains inconclusive:
 
-## Phòng vệ đã hoạt động / không hoạt động
+## Defenses that worked / failed
 - HMAC canonicalization:
-- Timestamp và nonce:
+- Timestamp and nonce:
 - Key lookup/rotation/revocation:
 - Gateway/backend consistency:
 - Authentication versus authorization:
 
 ## Action items
-| Hành động | Owner | Mốc | Test nghiệm thu | Bằng chứng |
-|-----------|-------|-----|-----------------|------------|
+| Action | Owner | Due date | Acceptance test | Evidence |
+|--------|-------|----------|-----------------|----------|
 
-## Kiểm chứng và rủi ro còn lại
+## Verification and residual risk
 - Positive/negative regression vectors:
-- Test qua gateway, multi-node, failover:
-- Cách theo dõi effectiveness sau deploy:
-- Rủi ro còn tồn tại, người chấp nhận và ngày rà soát:
+- Gateway, multi-node, failover tests:
+- How post-deploy effectiveness is monitored:
+- Remaining risks, risk acceptor, and review date:
 ```
 
-Mẫu này là công cụ tổng hợp, không phải lý do để đưa secret hoặc payload nhạy cảm vào tài liệu công khai. Mọi nhận định phải liên kết được với bằng chứng hoặc được đánh dấu là giả thuyết.
+This template is a synthesis tool, never an excuse to put secrets or sensitive payloads into public documents. Every claim must link to evidence or be labeled as a hypothesis.
 
-## 11. Khi nào có thể coi bài học đã được thực thi?
+## 11. When can lessons be considered implemented?
 
-Tuyên bố “PIR đã họp xong” chưa đồng nghĩa hệ thống đã an toàn hơn. Cần có tiêu chí đóng cho từng cấp:
+Saying "the PIR meeting happened" does not mean the system is safer. Establish closure criteria at each level:
 
-1. **Báo cáo PIR hoàn chỉnh:** timeline nhất quán, nêu tác động, nguyên nhân, yếu tố góp phần, giới hạn bằng chứng và nguyên nhân phát hiện chậm.
-2. **Hành động có trách nhiệm rõ:** mỗi corrective/preventive action có owner, deadline, mức ưu tiên và phép nghiệm thu dựa trên hành vi thực.
-3. **Đã kiểm thử trên ranh giới liên quan:** ví dụ lỗi proxy phải được test qua proxy, lỗi nonce race cần concurrent multi-node test, lỗi revoke cần test mọi verifier.
-4. **Không còn workaround rủi ro chưa quản lý:** fallback HMAC, key legacy vẫn active, bỏ qua timestamp/nonce hoặc tắt authorization phải được loại bỏ hay ghi nhận ngoại lệ có kiểm soát và hạn chót.
-5. **Theo dõi sau phát hành:** dashboard/alert đủ phân biệt lỗi, release gate chặn lại regression và có lịch kiểm tra hiệu quả.
-6. **Rủi ro tồn đọng được ghi rõ:** lỗi chưa sửa xong hoặc bằng chứng chưa đủ phải có người quản lý và kế hoạch theo dõi; không khẳng định “đã hết nguy cơ” khi chưa xác minh.
+1. **Complete PIR report:** consistent timeline stating impact, causes, contributing factors, evidence limits, and detection delays.
+2. **Accountable action items:** every corrective/preventive action has an owner, deadline, priority, and behavior-based acceptance test.
+3. **Tested on the relevant boundary:** e.g., proxy bugs tested through the proxy, nonce races tested concurrently across nodes, revocations tested on all verifiers.
+4. **No unmanaged risky workarounds:** HMAC fallbacks, legacy active keys, skipped timestamps/nonces, or disabled authorization are removed or tracked as controlled exceptions with expiration dates.
+5. **Post-release monitoring:** dashboards/alerts distinguish error categories, release gates block regressions, and effectiveness reviews are scheduled.
+6. **Residual risks documented:** unfinished fixes or incomplete evidence have owners and tracking plans; never claim "risk eliminated" without verification.
 
-Báo cáo có thể được chốt sau khi điều tra đủ và action items được giao; **việc hoàn thành action items là một trạng thái theo dõi riêng**. Tránh giữ PIR mở vô thời hạn chỉ để chờ một thay đổi kiến trúc dài hạn, đồng thời cũng không cho phép các action trọng yếu biến mất khỏi backlog.
+Reports can close once investigation is sufficient and action items are assigned; **completing action items is tracked separately**. Avoid leaving PIRs open indefinitely waiting for a multi-quarter architecture overhaul, while never letting critical actions vanish from the backlog.
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-**Bài tập A — Đọc timeline:** Dựa trên tình huống ở mục 3, chỉ ra đâu là triệu chứng, đâu là nguyên nhân kỹ thuật và đâu là điều kiện hệ thống. Đề xuất ba bằng chứng độc lập có thể xác nhận hoặc bác bỏ giả thuyết gateway đã biến đổi URI.
+**Exercise A — Reading the timeline:** Based on section 3's scenario, identify what is the symptom, what is the direct technical cause, and what are systemic conditions. Propose three independent pieces of evidence that could confirm or refute the hypothesis that the gateway altered the URI.
 
-**Bài tập B — Viết regression test:** Mở rộng `CanonicalizationIncidentRegressionTest` với query parameter đảo thứ tự, body chứa ký tự tiếng Việt và header trùng tên khác hoa/thường. Với mỗi biến thể, nêu rõ theo hợp đồng nào thì phải từ chối và theo hợp đồng nào có thể tương đương.
+**Exercise B — Writing regression tests:** Extend `CanonicalizationIncidentRegressionTest` with reordered query parameters, a body containing Vietnamese characters, and duplicate headers differing in case. For each variant, state under which contract it must be rejected and under which it could be equivalent.
 
-**Bài tập C — Replay và key rotation:** Giả sử sau sự cố một node vẫn chấp nhận key đã revoke, và hai request cùng nonce chạy song song vào hai region. Hãy tạo ma trận integration test chứng minh key policy nhất quán và atomic replay reservation, kèm assertion không có double side effect.
+**Exercise C — Replay and key rotation:** Suppose post-incident one node still accepts a revoked key, and two requests with the same nonce hit two regions concurrently. Create an integration test matrix proving consistent key policy and atomic replay reservation, with assertions confirming zero duplicate side effects.
 
-**Bài tập D — Họp PIR:** Viết một action item cho từng phát hiện: thiếu golden vectors, thiếu telemetry mã lỗi, và chưa có chặn key compromised trên toàn cluster. Mỗi action phải có owner theo vai trò, mức ưu tiên, phép thử nghiệm thu và bằng chứng kết quả.
+**Exercise D — PIR meeting:** Write one action item for each finding: missing golden vectors, missing reason-code telemetry, and lack of cluster-wide compromised-key blocking. Each action must have a role owner, priority, acceptance test, and evidence deliverable.
 
-**Thông điệp cần nhớ:** Bài học sau sự cố HMAC chỉ có giá trị khi chuyển từ **“chúng ta đã thấy lỗi”** thành **“chúng ta biết đường lỗi, đã sửa điều kiện gây lỗi và có kiểm thử độc lập chứng minh nó không tái xuất hiện”**. Một hệ thống HMAC vận hành vững cần đồng bộ canonical request, key lifecycle, timestamp/nonce, gateway, authn/authz và telemetry, với người chịu trách nhiệm rõ cho từng ranh giới.
+**Key takeaway:** Post-incident lessons for HMAC only hold value when moving from **"we saw an error"** to **"we know the failure path, fixed the enabling conditions, and have independent tests proving it won't recur"**. A resilient HMAC system aligns canonical requests, key lifecycles, timestamps/nonces, gateways, authn/authz, and telemetry—with clear ownership at every boundary.

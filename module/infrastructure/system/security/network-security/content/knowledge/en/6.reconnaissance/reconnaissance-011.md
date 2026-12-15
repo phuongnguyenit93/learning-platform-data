@@ -1,519 +1,519 @@
-# Giảm thông tin lộ ra ngoài trong giai đoạn Reconnaissance
+# Reducing external information exposure during Reconnaissance
 
-Trước khi tìm cách xâm nhập một hệ thống, đối tượng tấn công thường tiến hành **reconnaissance** (*trinh sát/thu thập thông tin*) để nhận biết doanh nghiệp sử dụng tên miền nào, dịch vụ nào mở ra Internet, phần mềm có thể thuộc phiên bản gì, ai là người quản trị và tài nguyên nào có dấu hiệu cấu hình thiếu an toàn. Nhiều dữ liệu được tổng hợp từ các nguồn công khai mà không cần gửi lưu lượng đến hệ thống đích. Vì vậy, giảm thông tin lộ ra ngoài là một phần thiết yếu của **quản lý bề mặt tấn công bên ngoài** (*External Attack Surface Management – EASM*).
+Before attempting to compromise a system, threat actors typically conduct **reconnaissance** (*information gathering*) to learn which domains an enterprise uses, which services are open to the Internet, which software versions may be running, who administers systems, and which resources show signs of insecure configuration. Much of this data can be assembled from public sources without sending traffic to the target system. Therefore, reducing external information exposure is an essential part of **External Attack Surface Management (EASM)**.
 
-Mục tiêu không phải làm hệ thống “vô hình”: tên miền, địa chỉ kết nối và nhiều siêu dữ liệu cần được công bố để dịch vụ hoạt động. Mục tiêu đúng là **chỉ công bố những gì có mục đích nghiệp vụ**, giảm thông tin giúp suy luận về nội bộ, hạn chế truy cập trái phép đến tài nguyên và phát hiện sớm khi có dữ liệu nhạy cảm bị lộ.
+The goal is not to make the system "invisible": domains, connection addresses, and various metadata must be published for services to work. The right goal is **publishing only what serves a business purpose**, reducing details that enable internal inference, restricting unauthorized access to resources, and detecting early when sensitive data leaks.
 
-Trong mô-đun **Network Security**, chủ đề này liên kết trực tiếp với phân đoạn mạng, firewall/ACL, VPN, bảo vệ DNS, Wi-Fi, hạ tầng cloud, IDS/IPS và threat modeling. Một firewall tốt không sửa được bí mật đã bị đưa vào kho mã nguồn công khai; ngược lại, che tên công nghệ trong HTTP header cũng không thể bù cho một cổng quản trị mở không xác thực. Cần đặt việc giảm lộ lọt thông tin trong kiến trúc phòng vệ nhiều lớp.
+In the **Network Security** module, this topic connects directly to network segmentation, firewalls/ACLs, VPNs, DNS security, Wi-Fi, cloud infrastructure, IDS/IPS, and threat modeling. A strong firewall cannot fix a secret committed to a public code repository; conversely, hiding a technology name in an HTTP header cannot compensate for an unauthenticated open admin port. Information-exposure reduction must sit within a defense-in-depth architecture.
 
-## 1. Hiểu đúng thông tin bị lộ trong reconnaissance
+## 1. Understanding exposed information in reconnaissance
 
-### 1.1. Reconnaissance thụ động và chủ động
+### 1.1. Passive and active reconnaissance
 
-| Hình thức | Đặc điểm | Ví dụ nguồn thông tin | Khả năng phát hiện từ hệ thống của mình |
+| Mode | Characteristics | Example information sources | Detectability from your own systems |
 | --- | --- | --- | --- |
-| **Thụ động (passive)** | Thu thập từ dữ liệu công khai hoặc bên thứ ba, thường không gửi truy vấn trực tiếp đến dịch vụ của tổ chức | Trang web công khai, tài liệu, hồ sơ mã nguồn, dữ liệu đăng ký tên miền, Certificate Transparency, công cụ tìm kiếm | Khó quan sát trực tiếp; thường cần tự giám sát nguồn công khai |
-| **Chủ động (active)** | Tương tác trực tiếp với tài sản mục tiêu để hỏi trạng thái hoặc đặc tính | Truy vấn DNS đến authoritative resolver, yêu cầu HTTP, kiểm tra cổng và dịch vụ trong phạm vi cho phép | Có thể xuất hiện trong DNS, WAF, firewall, web hoặc flow log; không phải mọi phép dò đều được ghi nhận |
+| **Passive** | Collects from public or third-party data, generally without sending direct queries to organizational services | Public websites, docs, code repos, domain registration records, Certificate Transparency, search engines | Hard to observe directly; typically requires self-monitoring public sources |
+| **Active** | Interacts directly with target assets to probe state or attributes | DNS queries to authoritative resolvers, HTTP requests, authorized port and service checks | May appear in DNS, WAF, firewall, web, or flow logs; not every probe is logged |
 
-**Thụ động không đồng nghĩa vô hại**: tài liệu công khai có thể vô tình chứa khóa API hoặc sơ đồ mạng nội bộ. **Chủ động không đồng nghĩa tấn công**: đội vận hành cũng cần kiểm kê dịch vụ và đo mức lộ diện một cách hợp pháp, có phạm vi và giới hạn tác động rõ ràng.
+**Passive does not mean harmless**: public documentation may inadvertently contain API keys or internal network diagrams. **Active does not mean attack**: operations teams also need to inventory services and measure exposure legitimately with clear scope and impact limits.
 
-### 1.2. Phân loại theo mức độ cần thiết và tác động
+### 1.2. Classifying by necessity and impact
 
-| Nhóm thông tin | Ví dụ | Xử lý phù hợp |
+| Information category | Examples | Appropriate handling |
 | --- | --- | --- |
-| **Bắt buộc công khai** | Tên miền phục vụ khách hàng, bản ghi DNS cần để định tuyến, chứng chỉ TLS của website | Giữ công khai nhưng chuẩn hóa, giảm chi tiết không cần và kiểm soát dịch vụ đứng sau |
-| **Công khai có chủ đích** | Email hỗ trợ, tài liệu API cho đối tác, trang trạng thái dịch vụ | Rà soát mục đích, độ chính xác, phạm vi người xem và nội dung nhạy cảm |
-| **Siêu dữ liệu hỗ trợ suy luận** | Tên máy theo vai trò, phiên bản framework trong header, comment HTML, thông tin người tạo trong tài liệu | Loại bỏ hoặc khái quát hóa khi không phục vụ người dùng; ưu tiên loại bỏ chi tiết có giá trị nhận dạng nội bộ |
-| **Thông tin nội bộ cần giới hạn** | Sơ đồ VLAN, IP riêng, đường dẫn build, tài liệu vận hành, danh sách tài khoản quản trị | Yêu cầu xác thực và phân quyền, tách môi trường, kiểm tra chính sách chia sẻ |
-| **Bí mật không được công khai** | Mật khẩu, private key, token truy cập, chuỗi kết nối có thông tin xác thực | Ngăn phát hành; nếu đã lộ, thu hồi/xoay vòng ngay và điều tra phạm vi sử dụng |
+| **Mandatory public** | Customer-facing domains, DNS records needed for routing, website TLS certificates | Keep public yet standardized, trim unneeded details, and secure underlying services |
+| **Intentionally public** | Support emails, partner API docs, service status pages | Review purpose, accuracy, intended audience, and sensitive content |
+| **Metadata aiding inference** | Role-based hostnames, framework versions in headers, HTML comments, document author fields | Remove or generalize when not serving users; prioritize removing internal identifiers |
+| **Internal info needing restriction** | VLAN diagrams, private IPs, build paths, runbooks, admin account lists | Require authentication and authorization, isolate environments, audit sharing policies |
+| **Secrets never to be published** | Passwords, private keys, access tokens, connection strings with credentials | Prevent release; if exposed, revoke/rotate immediately and investigate usage scope |
 
-Một địa chỉ IP riêng xuất hiện trong thông báo lỗi thường là dấu hiệu cần sửa, nhưng **IP riêng không phải bí mật tương đương mật khẩu**. Ngược lại, token có quyền truy cập thật có thể phải xử lý khẩn cấp dù xuất hiện trong một tập tin tưởng như ít người đọc.
+A private IP appearing in an error message is usually something to fix, yet **a private IP is not a secret equivalent to a password**. Conversely, a token carrying live access privileges may require emergency handling even if it appeared in an obscure file.
 
-## 2. Xác định phạm vi và bề mặt thông tin công khai
+## 2. Defining scope and the public information surface
 
-Trước khi loại bỏ thông tin, cần biết tổ chức đang sở hữu và vận hành những gì.
+Before removing information, know what the organization owns and operates.
 
 ```mermaid
 flowchart LR
-    Users["Người dùng và đối tác"]
-    Edge["DNS công khai\nCDN / WAF / LB"]
-    App["Website và API\ncông khai"]
-    Origin["Ứng dụng gốc\nvà các dịch vụ nội bộ"]
+    Users["Users and partners"]
+    Edge["Public DNS\nCDN / WAF / LB"]
+    App["Public websites\nand APIs"]
+    Origin["Origin apps\nand internal services"]
     Cloud["Cloud: object storage\nVM, container, SaaS"]
-    Dev["Repo, CI/CD,\ntài liệu và bản build"]
-    Inventory["Asset inventory\nOwner / mức nhạy cảm"]
+    Dev["Repos, CI/CD,\ndocs and builds"]
+    Inventory["Asset inventory\nOwner / sensitivity"]
     Logs["DNS, WAF, cloud,\nHTTP, flow, SIEM"]
     Users --> Edge --> App --> Origin
-    Users -. truy cập hợp lệ .-> Cloud
-    Dev -. phát hành .-> App
-    Dev -. triển khai .-> Cloud
-    Inventory -. đối chiếu .-> Edge
-    Inventory -. đối chiếu .-> App
-    Inventory -. đối chiếu .-> Cloud
-    Edge -. sự kiện .-> Logs
-    App -. sự kiện .-> Logs
-    Cloud -. sự kiện .-> Logs
+    Users -. legitimate access .-> Cloud
+    Dev -. releases .-> App
+    Dev -. deploys .-> Cloud
+    Inventory -. reconciles .-> Edge
+    Inventory -. reconciles .-> App
+    Inventory -. reconciles .-> Cloud
+    Edge -. events .-> Logs
+    App -. events .-> Logs
+    Cloud -. events .-> Logs
 ```
 
-*Đây là sơ đồ logic minh họa. Không phải mọi luồng đều đi qua cùng một WAF, và các nguồn công khai như Certificate Transparency hay kho mã bên thứ ba có thể nằm ngoài hệ thống ghi log của doanh nghiệp.*
+*This is an illustrative logical diagram. Not all flows traverse the same WAF, and public sources like Certificate Transparency or third-party repos may lie outside enterprise logging.*
 
-Lập một bảng kiểm kê tối thiểu:
+Build a minimal inventory table:
 
-| Trường | Ví dụ | Tại sao cần |
+| Field | Example | Why needed |
 | --- | --- | --- |
-| Tài sản | **portal.example.org** | Xác định chính xác thực thể cần kiểm tra |
-| Loại | Website, API, IP công khai, bucket, repo, domain, SaaS | Chọn phép kiểm kê và cấu hình phòng vệ thích hợp |
-| Môi trường | Production / staging / development | Tránh công khai nhầm môi trường thử nghiệm |
-| Chủ sở hữu | Nhóm ứng dụng / hạ tầng | Có người xử lý phát hiện |
-| Mục đích công khai | Đăng nhập khách hàng | Quyết định cần giữ hay giới hạn |
-| Thông tin có thể lộ | Header, lỗi chi tiết, tệp backup, tài liệu | Xác định rủi ro cụ thể |
-| Biện pháp hiện có | WAF, ACL, authentication, policy bucket | Gắn việc khắc phục với điểm thực thi |
-| Lần rà soát gần nhất | Ngày kiểm kê được xác nhận | Theo dõi tài sản bỏ quên và thay đổi |
+| Asset | **portal.example.org** | Identify exact entity to examine |
+| Type | Website, API, public IP, bucket, repo, domain, SaaS | Pick appropriate inventory check and defensive config |
+| Environment | Production / staging / development | Avoid exposing test environments by mistake |
+| Owner | App / infrastructure team | Ensure someone owns remediation |
+| Public purpose | Customer login | Decide whether to keep or restrict |
+| Potentially exposed info | Headers, verbose errors, backup files, docs | Identify concrete risks |
+| Existing controls | WAF, ACL, authentication, bucket policy | Tie fixes to enforcement points |
+| Last reviewed | Confirmed inventory date | Catch forgotten assets and changes |
 
-Nên bao gồm tên miền phụ, IP/ASN do tổ chức quản lý, hệ thống hosting, dịch vụ cloud, trang trạng thái, bộ tài liệu, kho mã công khai và tài sản của nhà cung cấp đã được ủy quyền. Với SaaS và bên thứ ba, cần phân biệt **tài sản do mình quản lý** với **dịch vụ chỉ đang sử dụng**, tránh thay đổi ngoài quyền.
+Include subdomains, organization-managed IPs/ASNs, hosting systems, cloud services, status pages, documentation portals, public code repos, and authorized vendor assets. For SaaS and third parties, distinguish **assets you manage** from **services you merely consume**, avoiding out-of-bounds changes.
 
-### 2.1. Luồng thông tin nào thực sự cần công khai?
+### 2.1. Which information flows actually need to be public?
 
-Đối với mỗi tài sản, trả lời bốn câu hỏi:
+For each asset, answer four questions:
 
-1. **Ai cần truy cập?** Mọi người trên Internet, khách hàng, đối tác đã xác thực hay chỉ nhân viên?
-2. **Cần biết gì?** Tên miền và endpoint chính thức, trạng thái dịch vụ hay sơ đồ nội bộ?
-3. **Cần hoạt động bằng đường nào?** HTTPS qua CDN/WAF, VPN, private link, bastion hoặc hệ thống quản trị?
-4. **Điều gì xảy ra nếu công khai nhầm?** Lộ dữ liệu, hỗ trợ giả mạo, mở rộng bề mặt tấn công, gián đoạn vận hành?
+1. **Who needs access?** Everyone on the Internet, customers, authenticated partners, or employees only?
+2. **What do they need to know?** Official domains and endpoints, service status, or internal diagrams?
+3. **Via what path should it operate?** HTTPS behind CDN/WAF, VPN, private link, bastion, or management plane?
+4. **What happens if exposed accidentally?** Data leak, spoofing aid, expanded attack surface, operational disruption?
 
-Nếu một trang tài liệu chỉ dành cho nhân viên, cách xử lý là **chuyển vào khu vực có xác thực và phân quyền**. Chỉ thêm chỉ thị không cho công cụ tìm kiếm lập chỉ mục không tạo ra lớp kiểm soát truy cập.
+If a documentation page is intended only for staff, the fix is **moving it behind authentication and authorization**. Merely telling search engines not to index it creates no access control.
 
-## 3. Giảm lộ thông tin qua DNS và tên miền
+## 3. Reducing exposure through DNS and domain names
 
-DNS là nguồn thông tin thiết yếu cho việc tìm hiểu hệ thống. Một bản ghi có thể tiết lộ tên dịch vụ, nhà cung cấp, vai trò môi trường hoặc hệ thống dự phòng. Cần giảm thông tin ngoài mục đích công khai **mà không phá vỡ khả năng phân giải**.
+DNS is a primary source for understanding a system. A single record can reveal service names, providers, environment roles, or backup systems. Reduce non-essential disclosure **without breaking name resolution**.
 
-### 3.1. Rà soát bản ghi DNS công khai
+### 3.1. Reviewing public DNS records
 
-| Đối tượng | Dữ liệu có thể suy ra | Biện pháp |
+| Target | Inferable data | Mitigation |
 | --- | --- | --- |
-| **A/AAAA** | IP công khai, dịch vụ trực tiếp hoặc nguồn origin | Chỉ xuất bản đích phục vụ người dùng; tránh đưa origin nội bộ hoặc endpoint quản trị ra DNS công khai nếu không cần |
-| **CNAME** | Tên dịch vụ trung gian, tên nhà cung cấp và đường dẫn đến hosting | Xóa alias lỗi thời; xử lý bản ghi trỏ đến dịch vụ đã hủy để giảm nguy cơ chiếm quyền subdomain |
-| **MX/TXT** | Nhà cung cấp email, chính sách email, các thông tin xác minh dịch vụ | Chỉ giữ dữ liệu cần thiết; tránh đưa thông tin nhạy cảm trong TXT mô tả tùy tiện |
-| **NS/SOA** | Nhà cung cấp DNS, authoritative name server và một số siêu dữ liệu quản trị | Dùng cấu hình chuẩn, hạn chế việc tiết lộ tên máy nội bộ không cần thiết |
-| **PTR (reverse DNS)** | Tên máy có thể phản ánh môi trường, vai trò hoặc vị trí | Đặt hostname phù hợp yêu cầu vận hành, tránh đặt tên quá chi tiết cho hệ thống công khai |
-| **SRV** | Dịch vụ và vị trí máy chủ theo giao thức | Chỉ công bố khi client ngoài Internet thực sự cần |
+| **A/AAAA** | Public IPs, direct services, or origin addresses | Publish only user-facing targets; avoid placing internal origins or admin endpoints in public DNS unnecessarily |
+| **CNAME** | Intermediary service names, provider names, hosting paths | Remove stale aliases; handle records pointing to decommissioned services to reduce subdomain takeover risk |
+| **MX/TXT** | Email providers, email policies, service verification strings | Retain only needed entries; avoid placing sensitive notes in arbitrary descriptive TXT records |
+| **NS/SOA** | DNS providers, authoritative nameservers, admin metadata | Use standard configurations; limit exposing unnecessary internal hostnames |
+| **PTR (reverse DNS)** | Hostnames that may reflect environment, role, or location | Name hosts per operational needs; avoid overly descriptive public naming |
+| **SRV** | Services and server locations by protocol | Publish only when Internet clients genuinely need it |
 
-**Không xóa TXT phục vụ xác thực tên miền, email hoặc chứng thực dịch vụ khi chưa xác minh phụ thuộc.** SPF/DKIM/DMARC giúp bảo vệ luồng email, nhưng không có mục đích làm toàn bộ DNS bí mật. DNSSEC bảo đảm tính xác thực và toàn vẹn dữ liệu DNS theo mô hình tin cậy; **DNSSEC không mã hóa hoặc che giấu bản ghi DNS công khai**.
+**Do not delete TXT records supporting domain verification, email, or service attestation without checking dependencies.** SPF/DKIM/DMARC protect email flows rather than keeping DNS secret. DNSSEC ensures DNS data authenticity and integrity under a trust model; **DNSSEC does not encrypt or hide public DNS records**.
 
-Chú ý một nguy cơ riêng của CNAME: tên miền phụ còn trỏ đến một dịch vụ cloud/SaaS đã ngừng sử dụng có thể trở thành điểm chiếm quyền nếu nhà cung cấp cho phép người khác đăng ký lại định danh tài nguyên. Quy trình hủy dịch vụ phải đồng thời dọn DNS và xác minh tài sản liên quan.
+Watch a specific CNAME hazard: a subdomain still pointing to a retired cloud/SaaS service can become a takeover target if the provider lets others re-register the resource identifier. Service retirement workflows must clean DNS simultaneously and verify linked assets.
 
-### 3.2. Split-horizon DNS và phân tách tên
+### 3.2. Split-horizon DNS and name separation
 
-**Split-horizon DNS** cung cấp câu trả lời khác nhau tùy vị trí/ngữ cảnh của resolver. Có thể dùng namespace nội bộ cho công cụ quản trị, giấu bớt tên nội bộ khỏi DNS công khai và tránh đưa IP riêng lên public zone khi không có yêu cầu nghiệp vụ.
+**Split-horizon DNS** returns different answers based on resolver location/context. Internal namespaces can serve admin tools, keeping internal names out of public DNS and avoiding private IPs in public zones without business need.
 
-Ví dụ quy hoạch:
+Example layout:
 
-| Tên | Người truy cập dự kiến | Hướng triển khai |
+| Name | Intended visitors | Deployment approach |
 | --- | --- | --- |
-| **www.example.org** | Khách hàng Internet | DNS công khai → CDN/WAF |
-| **api.example.org** | Ứng dụng/đối tác | DNS công khai → API gateway, xác thực và giới hạn truy cập |
-| **admin.corp.example.org** | Nhân viên quản trị | Resolver nội bộ + VPN/Zero Trust Access + phân quyền |
-| **metrics.corp.example.org** | Nền tảng vận hành | DNS nội bộ, private network, không mở public listener |
+| **www.example.org** | Internet customers | Public DNS → CDN/WAF |
+| **api.example.org** | Apps/partners | Public DNS → API gateway, authentication, and rate limits |
+| **admin.corp.example.org** | Admin staff | Internal resolver + VPN/Zero Trust Access + authorization |
+| **metrics.corp.example.org** | Ops platform | Internal DNS, private network, no public listener |
 
-**DNS nội bộ không phải lớp bảo vệ duy nhất.** Người ngoài có thể biết hostname từ log, thông tin trong JavaScript, tài liệu hoặc Certificate Transparency; dịch vụ quản trị vẫn cần được bảo vệ bằng định tuyến, firewall và xác thực. Nếu dùng tên nội bộ trong **chứng chỉ TLS công khai**, nhiều tên sẽ xuất hiện trong log Certificate Transparency.
+**Internal DNS is not a standalone security layer.** Outsiders may still learn hostnames from logs, JavaScript bundles, docs, or Certificate Transparency; admin services still require routing, firewall, and auth protections. Placing internal names inside **public TLS certificates** exposes many of them in Certificate Transparency logs.
 
-### 3.3. Certificate Transparency (CT) và thông tin đăng ký
+### 3.3. Certificate Transparency (CT) and registration info
 
-Khi CA cấp nhiều loại chứng chỉ TLS công khai, thông tin chứng chỉ được ghi vào các log **Certificate Transparency**. Tên trong chứng chỉ, gồm các DNS name thuộc phần Subject Alternative Name, có thể bị bên thứ ba tra cứu. Điều này hỗ trợ giám sát cấp phát chứng chỉ trái phép nhưng cũng giúp phát hiện hostname công khai.
+When CAs issue many types of public TLS certificates, certificate details are recorded in **Certificate Transparency** logs. Names inside certificates—including DNS names in Subject Alternative Name fields—can be queried by third parties. While this helps catch unauthorized issuance, it also aids discovering public hostnames.
 
-Biện pháp thiết kế:
+Design practices:
 
-- Trước khi cấp chứng chỉ, xác nhận tên đưa vào chứng chỉ phù hợp với mục đích công khai; tránh đặt tên gợi cấu trúc nội bộ hoặc vai trò đặc quyền không cần thiết.
-- Với hệ thống chỉ dùng nội bộ, cân nhắc PKI nội bộ được quản trị đúng cách khi phù hợp, thay vì cấp chứng chỉ công khai chứa hostname nội bộ.
-- Với wildcard certificate, cân nhắc vận hành và phạm vi rủi ro của khóa; wildcard **không xóa các hostname đã xuất hiện trong những nguồn khác**, và không làm dịch vụ trở nên không thể tìm thấy.
-- Giám sát CT cho domain do mình sở hữu để phát hiện chứng chỉ lạ hoặc tên chưa có trong inventory.
-- Sử dụng chế độ bảo vệ thông tin đăng ký tên miền theo dịch vụ registrar/quy định hiện hành khi có thể; vẫn bảo đảm thông tin liên hệ an ninh và sở hữu tên miền chính xác.
+- Before requesting a certificate, confirm included names fit public intent; avoid names revealing internal structure or privileged roles unnecessarily.
+- For internal-only systems, consider a properly governed internal PKI when suitable instead of issuing public certificates carrying internal hostnames.
+- For wildcard certificates, weigh key-scope risk and operations; wildcards **do not erase hostnames already appearing in other sources**, nor make services undiscoverable.
+- Monitor CT for owned domains to spot unfamiliar certificates or uninventoried names.
+- Enable registrar domain-registration privacy protections per rules where possible, while keeping security and ownership contacts accurate.
 
-**Dữ liệu từng công khai có thể tồn tại lâu dài.** Xóa bản ghi DNS hoặc đổi certificate không đảm bảo xóa lịch sử đã được bên thứ ba lưu lại. Đánh giá rủi ro phải xét cả thông tin cũ.
+**Previously public data can persist long-term.** Deleting a DNS record or swapping certificates does not guarantee third-party archives are cleared. Risk assessments must account for historical traces.
 
-## 4. Giảm lộ thông tin từ website và API
+## 4. Reducing information disclosure from websites and APIs
 
-HTTP/HTTPS thường tiết lộ tên phần mềm, phiên bản, cấu trúc đường dẫn, tài liệu kỹ thuật và thông báo lỗi. Một số dữ liệu cần thiết cho chuẩn giao thức; phần dư thừa có thể được giảm ngay từ quá trình phát triển và cấu hình edge.
+HTTP/HTTPS commonly leaks software names, versions, path structures, technical docs, and error messages. Some metadata is required by protocol standards; excess details can be trimmed during development and edge configuration.
 
-### 4.1. HTTP header và thông báo lỗi
+### 4.1. HTTP headers and error messages
 
-| Nguồn lộ thông tin | Ví dụ | Cách giảm thiểu |
+| Disclosure source | Examples | Mitigation |
 | --- | --- | --- |
-| **Server / X-Powered-By** | Tên hoặc phiên bản web server/framework | Ẩn thông tin phiên bản không cần thiết ở proxy và framework; vẫn phải vá lỗi kịp thời |
-| **Thông báo lỗi chi tiết** | Stack trace, đường dẫn thư mục, câu SQL, tên service nội bộ | Trả lỗi tổng quát với mã tương quan; lưu chi tiết trong hệ thống log được phân quyền |
-| **Trang mặc định** | Trang chào của web server hoặc console mẫu | Xóa nội dung mẫu và route không phục vụ khách hàng |
-| **Tệp build và bản đồ mã** | Source map, file debug, thông tin cấu trúc code | Cấu hình phát hành artifact có kiểm soát; không đưa dữ liệu nhạy cảm vào frontend |
-| **Tài liệu API** | Schema, endpoint thử nghiệm, mẫu token | Công khai có chủ đích hoặc yêu cầu xác thực nếu nội dung dành riêng cho đối tác/nội bộ |
-| **Trang chẩn đoán** | Health check chi tiết, metrics, debug, profiler | Phân tầng endpoint public và private, yêu cầu xác thực và giới hạn mạng |
-| **Trang directory listing** | Danh sách tệp, file backup hoặc log | Tắt liệt kê thư mục và không triển khai tệp riêng tư vào public document root |
+| **Server / X-Powered-By** | Web server/framework name or version | Hide unneeded version details at proxies and frameworks; keep patching promptly |
+| **Verbose error messages** | Stack traces, directory paths, SQL statements, internal service names | Return generic errors with correlation IDs; store details in access-controlled logs |
+| **Default pages** | Default web server splash pages or sample consoles | Remove sample content and non-customer routes |
+| **Build files and sourcemaps** | Source maps, debug files, code structure info | Control release artifacts; keep sensitive data out of frontends |
+| **API documentation** | Schemas, test endpoints, sample tokens | Publish intentionally or require auth if meant for partners/internal use |
+| **Diagnostic pages** | Detailed health checks, metrics, debug, profilers | Separate public and private endpoints; require auth and network limits |
+| **Directory listings** | File listings, backups, or log files | Disable directory indexing and keep private files out of public document roots |
 
-Ví dụ cấu hình NGINX:
+NGINX config example:
 
 ```nginx
 server {
     listen 443 ssl;
     server_name www.example.org;
 
-    # Chỉ minh họa phần giảm chi tiết phiên bản,
-    # không phải cấu hình NGINX hoàn chỉnh.
+    # Illustrates reducing version detail only;
+    # not a complete NGINX configuration.
     server_tokens off;
 
-    # Chặn một số tài nguyên nhạy cảm nếu bị đặt nhầm
-    # trong document root. Việc chính vẫn là loại chúng
-    # khỏi gói phát hành ngay từ CI/CD.
+    # Block certain sensitive paths if placed by mistake
+    # in document root. Primary defense remains excluding
+    # them from release packages in CI/CD.
     location ~ /\.(git|env)(/|$) {
         return 404;
     }
 }
 ```
 
-**Giới hạn của ví dụ:** **server_tokens off** thường loại phiên bản khỏi header/trang lỗi do NGINX tạo nhưng vẫn có thể để lại tên **nginx**, và lớp proxy/CDN khác có thể tự thêm header. Cấu hình ví dụ chưa bao gồm TLS certificate, upstream hay các route ứng dụng thực tế. Quy tắc chặn tệp chỉ là lớp phụ, **không thay thế** việc không triển khai secret/backup, kiểm tra xác thực và vá phiên bản phần mềm.
+**Limitations of the example:** **server_tokens off** typically removes versions from NGINX-generated headers/error pages yet may leave the **nginx** name, and other proxy/CDN layers can inject their own headers. This snippet omits TLS certificates, upstreams, and real app routes. File-blocking rules are a secondary layer and **do not replace** keeping secrets/backups out of deployments, checking authentication, or patching software.
 
-Đối với HTTP status code, nên tránh lỗi tiết lộ thông tin cho client, nhưng vẫn trả đúng mã phản hồi (401, 403, 404, 5xx) theo ngữ nghĩa. Che mọi lỗi thành HTTP 200 gây khó giám sát và làm sai hành vi client.
+For HTTP status codes, avoid information-leaking errors while still returning semantically accurate status codes (401, 403, 404, 5xx). Masking every error as HTTP 200 hampers monitoring and breaks client behavior.
 
-### 4.2. Các quan niệm dễ sai khi che nội dung web
+### 4.2. Common misconceptions when hiding web content
 
-- **robots.txt không phải access control.** File này đưa ra hướng dẫn cho crawler hợp tác và có thể vô tình quảng bá đường dẫn nhạy cảm.
-- **noindex không chặn truy cập trực tiếp.** Tài liệu cần bảo mật phải có xác thực và phân quyền ở máy chủ, nơi lưu trữ hoặc gateway.
-- **Ẩn header không làm mất lỗ hổng phần mềm.** Phải tiếp tục cập nhật bản vá, cấu hình tối thiểu và kiểm tra phụ thuộc.
-- **Minify hoặc obfuscate JavaScript không giữ được bí mật.** Mã được gửi xuống trình duyệt vẫn có thể bị xem xét; không đặt token dài hạn, private key hay bí mật nội bộ trong frontend.
-- **Đổi tên đường dẫn admin không đủ bảo vệ.** Phải có xác thực mạnh, RBAC, ràng buộc thiết bị/mạng khi cần và ghi log.
-- **CORS không phải cơ chế phân quyền API.** CORS chủ yếu điều khiển khả năng đọc phản hồi giữa các origin trong trình duyệt; API vẫn cần kiểm tra danh tính, quyền và dữ liệu ở server.
+- **`robots.txt` is not access control.** It gives guidance to cooperative crawlers and can inadvertently advertise sensitive paths.
+- **`noindex` does not block direct access.** Confidential documents need server, storage, or gateway authentication and authorization.
+- **Hiding headers does not remove software flaws.** Keep applying patches, minimal configs, and dependency checks.
+- **Minifying or obfuscating JavaScript does not protect secrets.** Code shipped to browsers can always be inspected; never put long-lived tokens, private keys, or internal secrets in frontends.
+- **Renaming an admin URL path is not enough protection.** Enforce strong auth, RBAC, device/network bindings when needed, and logging.
+- **CORS is not an API authorization mechanism.** CORS mainly governs cross-origin response reading in browsers; APIs still require server-side identity, permission, and data checks.
 
-Một API cần công khai endpoint đăng nhập có thể vẫn an toàn nếu có MFA, hạn chế thử xác thực, giám sát và chính sách phân quyền phù hợp. Đừng dùng việc “không tìm thấy URL” như tiêu chí duy nhất cho bảo mật.
+An API needing a public login endpoint can remain secure with MFA, authentication rate limiting, monitoring, and sound authorization policies. Never treat "hard-to-find URLs" as your primary security bar.
 
-## 5. Tránh phát hành mã nguồn, bí mật và tài liệu nội bộ
+## 5. Preventing leaks of source code, secrets, and internal docs
 
-Kho mã nguồn, pipeline CI/CD và tài liệu là nơi thông tin về kiến trúc mạng có thể rò rỉ ra ngoài qua các thao tác rất bình thường như commit nhầm, upload artifact, chụp màn hình hoặc chia sẻ link.
+Code repositories, CI/CD pipelines, and documentation frequently leak network architecture details through ordinary actions like accidental commits, artifact uploads, screenshots, or shared links.
 
-### 5.1. Kiểm soát trong vòng đời phát triển
+### 5.1. Controls across the development lifecycle
 
-1. **Phân loại nội dung.** Xác định secret, dữ liệu khách hàng, IP/hostname nội bộ, sơ đồ mạng, log và cấu hình không được public.
-2. **Đưa secret vào secret manager.** Cấp quyền theo workload/role; ưu tiên credential ngắn hạn khi khả thi; hạn chế biến môi trường và log bị in ra vô ý.
-3. **Loại bỏ tệp không cần phát hành.** Không xuất bản file cấu hình môi trường, tệp backup, history, báo cáo test chứa dữ liệu thật hoặc folder metadata của hệ thống quản lý phiên bản.
-4. **Quét trước phát hành.** Dùng secret scanning, kiểm tra dependency/artifact và xác nhận nội dung gói build; có quy tắc xử lý false positive.
-5. **Rà soát quyền kho mã và link chia sẻ.** Mọi người trong công ty không nhất thiết cần mọi tài liệu, đặc biệt là tài liệu sự cố và sơ đồ mạng quản trị.
-6. **Làm sạch dữ liệu kiểm thử.** Dùng dữ liệu tổng hợp/ẩn danh trong ví dụ, screenshot và demo; không sao chép thông tin sản xuất khi không cần.
-7. **Xem xét lịch sử.** Bí mật có thể còn trong commit cũ, tag, release artifact, issue hoặc log kể cả khi HEAD đã xóa.
+1. **Classify content.** Identify secrets, customer data, internal IPs/hostnames, network diagrams, logs, and configs forbidden from public release.
+2. **Place secrets in a secret manager.** Scope access by workload/role; prefer short-lived credentials where feasible; prevent accidental printing in env vars and logs.
+3. **Strip non-release files.** Never publish environment config files, backups, history, test reports holding live data, or VCS metadata folders.
+4. **Scan pre-release.** Run secret scanning, dependency/artifact checks, and build-package verification; define false-positive workflows.
+5. **Audit repo permissions and shared links.** Not everyone in the company needs every doc, especially incident reports and admin network diagrams.
+6. **Sanitize test data.** Use synthetic/anonymized data in examples, screenshots, and demos; avoid copying production data unnecessarily.
+7. **Check history.** Secrets can linger in old commits, tags, release artifacts, issues, or logs even after deletion from HEAD.
 
-### 5.2. Nếu đã lộ credential thì làm gì?
+### 5.2. What to do if a credential is already exposed?
 
-**Xóa token khỏi file và commit không đủ**: token vẫn có thể tồn tại trong history, cache, bản sao hoặc log. Quy trình ứng phó điển hình:
+**Deleting the token from the file and committing is not enough**: the token may persist in history, caches, forks, or logs. Typical response flow:
 
 ```mermaid
 flowchart TD
-    Found["Phát hiện secret có thể đã lộ"]
-    Confirm["Xác định loại secret,\nquyền và phạm vi lộ"]
-    Revoke["Vô hiệu hóa / xoay vòng\nsecret, ưu tiên chặn khả năng sử dụng"]
-    Assess["Rà soát log sử dụng,\nđánh giá dấu hiệu truy cập trái phép"]
-    Cleanup["Loại khỏi nguồn phát hành,\nhistory / artifact theo quy trình"]
-    Prevent["Bổ sung kiểm tra CI/CD,\nsecret management và phân quyền"]
-    Follow["Ghi nhận sự cố,\nkiểm tra lại và theo dõi"]
+    Found["Potential exposed secret detected"]
+    Confirm["Identify secret type,\npermissions, and exposure scope"]
+    Revoke["Revoke / rotate secret,\nprioritize blocking usage"]
+    Assess["Audit usage logs,\ncheck for unauthorized access"]
+    Cleanup["Remove from release sources,\nhistory / artifacts per procedure"]
+    Prevent["Add CI/CD checks,\nsecret management, and least privilege"]
+    Follow["Log incident,\nre-verify and monitor"]
     Found --> Confirm --> Revoke --> Assess --> Cleanup --> Prevent --> Follow
 ```
 
-Thứ tự thực tế có thể điều chỉnh khi cần cô lập khẩn cấp. Nếu token liên quan tới dữ liệu cá nhân hoặc hệ thống trọng yếu, kích hoạt quy trình ứng phó và thông báo phù hợp với chính sách tổ chức. **Đừng gửi nguyên secret vào ticket hoặc chat** để “chứng minh đã lộ”; dùng định danh an toàn, thông tin đã che và kho lưu bằng chứng được kiểm soát.
+Exact sequence can adjust when urgent containment is needed. If a token touches personal data or critical systems, invoke incident response and notifications per organizational policy. **Never paste raw secrets into tickets or chat** to "prove exposure"; use safe identifiers, redacted snippets, and controlled evidence stores.
 
-### 5.3. Metadata trong tài liệu công khai
+### 5.3. Metadata in public documents
 
-File PDF, tài liệu văn phòng và ảnh đôi khi chứa tác giả, tên máy, phần mềm tạo file, GPS/EXIF, comment hoặc lịch sử chỉnh sửa. Tài liệu công bố ra ngoài nên được xuất bản qua quy trình:
+PDFs, office files, and images can embed authors, hostnames, authoring tools, GPS/EXIF, comments, or revision history. Publish external documents through a review workflow:
 
-- Kiểm tra metadata và các trường ẩn có thể truy cập.
-- Xóa comment, thay đổi theo dõi, ghi chú nội bộ hoặc nội dung ẩn không cần thiết.
-- Kiểm tra hình ảnh/screenshot: tab trình duyệt, địa chỉ quản trị, thông báo, mật khẩu và danh tính nhân viên.
-- Xác nhận bản xuất sau cùng bằng cách mở lại chính file sẽ phát hành.
+- Inspect accessible metadata and hidden fields.
+- Strip comments, tracked changes, internal notes, or unnecessary hidden content.
+- Check images/screenshots: browser tabs, admin URLs, notifications, passwords, and staff identities.
+- Verify the final exported artifact by reopening the exact file to be published.
 
-**Xóa metadata không đảm bảo loại bỏ mọi dữ liệu nhạy cảm** nếu nội dung vẫn xuất hiện trong hình ảnh, text layer hay file đính kèm.
+**Stripping metadata does not guarantee removing sensitive info** if it remains visible inside images, text layers, or embedded attachments.
 
-## 6. Hạn chế lộ dịch vụ mạng và kiến trúc nội bộ
+## 6. Limiting exposure of network services and internal architecture
 
-Một dịch vụ thật sự có thể truy cập từ Internet sẽ có các đặc tính mà người ngoài quan sát được: IP, giao thức, phản hồi ở cổng dịch vụ và một phần cấu hình handshake. Vì vậy, biện pháp hiệu quả nhất là **không đặt những dịch vụ không cần Internet lên Internet**.
+A service reachable from the Internet exhibits traits outsiders can observe: IP, protocol, port replies, and partial handshake configuration. Thus, the most effective measure is **not placing services on the Internet that do not need to be there**.
 
-| Phạm vi | Dấu hiệu reconnaissance có thể thu được | Kiểm soát cần ưu tiên |
+| Scope | Reconnaissance signals obtainable | Priority controls |
 | --- | --- | --- |
-| Cổng quản trị | SSH/RDP, web console, giao diện quản trị switch/firewall | Đưa sau VPN/ZTNA/bastion, ACL nguồn, MFA, phân quyền và audit |
-| Server/app production | Port, hostname, chứng chỉ, banner, response code | Chỉ mở các cổng cần phục vụ, cập nhật vá lỗi, loại bỏ dịch vụ thừa |
-| Staging/development | Trang debug, API thử nghiệm, dữ liệu giả định | Tách môi trường, không public mặc định, dùng dữ liệu thử |
-| Kết nối giữa VLAN | Đích có thể đi đến từ vùng thấp tin cậy | Phân đoạn và mặc định deny; kiểm tra luồng theo vai trò |
-| Bảo vệ DNS/DHCP | Server resolver/relay, cấu hình phản hồi | Kiểm soát resolver, hạn chế quản trị, DHCP snooping khi thích hợp |
-| Thiết bị Wi-Fi | SSID, kiểu bảo mật và một số thông tin phát sóng | WPA2/3-Enterprise nếu phù hợp, cấu hình chứng chỉ, cô lập khách, kiểm soát AP lạ |
-| IDS/IPS/quan sát | Thiếu log ở một số nhánh hoặc zone | Bố trí cảm biến tại ranh giới cần thiết, đồng bộ thời gian và bổ sung telemetry |
+| Management ports | SSH/RDP, web consoles, switch/firewall admin UIs | Place behind VPN/ZTNA/bastion, source ACLs, MFA, RBAC, and audit |
+| Production servers/apps | Ports, hostnames, certificates, banners, status codes | Open only required ports, patch promptly, remove unneeded services |
+| Staging/development | Debug pages, test APIs, mock data | Isolate environments, keep non-public by default, use test data |
+| Inter-VLAN connectivity | Targets reachable from lower-trust zones | Segment and default-deny; enforce role-based flows |
+| DNS/DHCP protection | Resolver/relay servers, response configs | Restrict resolvers, guard admin access, DHCP snooping where appropriate |
+| Wi-Fi equipment | SSIDs, security modes, broadcast metadata | WPA2/3-Enterprise where appropriate, cert config, guest isolation, rogue AP controls |
+| IDS/IPS/visibility | Missing logs in certain branches or zones | Place sensors at key boundaries, sync clocks, expand telemetry |
 
-**Ẩn SSID không tạo bảo mật mạnh**: SSID có thể xuất hiện trong quá trình kết nối và việc ẩn tên có thể làm trải nghiệm thiết bị phức tạp hơn. Ưu tiên xác thực và mã hóa Wi-Fi đúng chuẩn, phân đoạn mạng và quản trị cấu hình.
+**Hiding an SSID does not create strong security**: SSIDs can appear during connection exchanges, and hiding names complicates client UX. Prioritize standard Wi-Fi authentication and encryption, network segmentation, and configuration governance.
 
-Tương tự, đổi cổng SSH/RDP khỏi mặc định có thể giảm nhiễu trong log nhưng không thay thế ACL/VPN, xác thực mạnh hoặc bản vá. Một hệ thống cố giấu tất cả banner nhưng vẫn cho phép đăng nhập quản trị công khai bằng mật khẩu yếu vẫn có rủi ro cao.
+Similarly, moving SSH/RDP off default ports reduces log noise yet does not replace ACLs/VPNs, strong auth, or patching. A system hiding every banner while allowing public admin logins with weak passwords remains high-risk.
 
-### 6.1. Tách đường người dùng và đường quản trị
+### 6.1. Separating user paths and administrative paths
 
 ```mermaid
 flowchart LR
     Internet["Internet"]
     Public["CDN / WAF\nPublic web/API"]
-    Access["VPN/ZTNA + MFA\nThiết bị và vai trò"]
-    App["Ứng dụng nghiệp vụ"]
+    Access["VPN/ZTNA + MFA\nDevice and role checks"]
+    App["Business application"]
     Bastion["Bastion/PAM"]
     Admin["Management zone"]
     Log["Audit log / SIEM"]
     Internet --> Public --> App
     Internet --> Access --> Bastion --> Admin
-    Public -. sự kiện .-> Log
-    Access -. sự kiện .-> Log
-    Bastion -. sự kiện .-> Log
+    Public -. events .-> Log
+    Access -. events .-> Log
+    Bastion -. events .-> Log
 ```
 
-Mô hình này hạn chế đường vào mạng quản trị. Vẫn cần rule cụ thể giữa ứng dụng và dịch vụ backend, kiểm soát truy cập từ VPN, bảo vệ bastion và quy trình thu hồi phiên.
+This model restricts ingress to the management network. Specific rules between apps and backends, VPN access controls, bastion hardening, and session revocation workflows remain essential.
 
-## 7. Hạn chế thông tin và quyền truy cập ở hạ tầng đám mây
+## 7. Limiting information and access in cloud infrastructure
 
-Cloud tạo thêm bề mặt phát hiện vì tài nguyên có thể được cấp phát/thu hồi tự động, có tên miền do nhà cung cấp quản lý hoặc được công khai khi bật một tùy chọn cấu hình.
+Cloud adds discovery surfaces because resources spin up and down automatically, carry provider-managed domains, or turn public via a single setting.
 
-| Bề mặt cloud | Sai sót điển hình | Phòng vệ |
+| Cloud surface | Typical mistake | Defense |
 | --- | --- | --- |
-| **Object storage** | Bucket/container công khai ngoài ý muốn hoặc liệt kê được tệp | Block public access mặc định theo nhu cầu, chính sách IAM tối thiểu, review ACL/bucket policy |
-| **VM và load balancer** | Port quản trị hoặc origin mở trực tiếp | Security group/NSG hạn chế nguồn, private subnet, VPN/bastion |
-| **Container/Kubernetes** | Dashboard, metrics, registry hoặc API quản trị phơi ra ngoài | Endpoint private, IAM/RBAC, chính sách ingress, xác thực, kiểm soát artifact |
-| **Serverless/API Gateway** | API debug, endpoint cũ hoặc yêu cầu không xác thực | Kiểm kê endpoint, authn/authz, giới hạn tốc độ, cấu hình môi trường |
-| **CDN/WAF** | Origin trực tiếp vẫn truy cập được, bỏ qua lớp bảo vệ edge | Restrict origin theo mạng/định danh kết nối phù hợp, TLS từ edge đến origin, log |
-| **IaC/CI/CD** | Cấu hình debug mở quyền hoặc secret nằm trong state/log | Policy as code, secret scanner, kiểm tra quyền truy cập state, review thay đổi |
-| **SaaS** | File chia sẻ bằng đường dẫn công khai, guest access quá rộng | Cấp quyền theo nhóm, giới hạn link, kiểm toán chia sẻ và vòng đời tài liệu |
+| **Object storage** | Unintentionally public bucket/container or listable files | Default block-public-access per need, least-privilege IAM, review ACL/bucket policies |
+| **VMs and load balancers** | Management port or origin opened directly | Source-restricted security groups/NSGs, private subnets, VPN/bastion |
+| **Containers/Kubernetes** | Dashboards, metrics, registries, or control-plane APIs exposed | Private endpoints, IAM/RBAC, ingress policies, auth, artifact controls |
+| **Serverless/API Gateway** | Debug APIs, legacy endpoints, or unauthenticated calls | Endpoint inventory, authn/authz, rate limits, environment config |
+| **CDN/WAF** | Direct origin still reachable, bypassing edge controls | Restrict origin by appropriate network/connection identity, edge-to-origin TLS, logging |
+| **IaC/CI/CD** | Debug configs opening access or secrets inside state/logs | Policy as code, secret scanners, state access controls, change reviews |
+| **SaaS** | Public link-shared files, overly broad guest access | Group-based permissions, link restrictions, share auditing, document lifecycle |
 
-Bật WAF trước web app **không đủ** nếu origin IP vẫn nhận kết nối tùy ý từ Internet. Cần xác minh đường đến origin bị giới hạn đúng theo thiết kế và cả những luồng cần thiết từ monitoring/backup. Mặt khác, chỉ dùng IP allowlist của một CDN có thể chưa phân biệt traffic thuộc đúng tenant hoặc phân phối đúng hostname; nên cân nhắc các cơ chế xác thực giữa edge và origin được nền tảng hỗ trợ.
+Enabling a WAF in front of a web app is **insufficient** if the origin IP still accepts arbitrary Internet connections. Verify paths to the origin are restricted per design alongside necessary monitoring/backup flows. Moreover, relying solely on a CDN's IP allowlist may not distinguish traffic from the right tenant or hostname; consider platform-supported edge-to-origin authentication mechanisms.
 
-**Metadata service của instance** là nguồn thông tin/credential nhạy cảm đối với các workload có quyền. Cần thiết kế bảo vệ SSRF, quyền IAM tối thiểu và cấu hình metadata service phù hợp nền tảng. Không dựa vào việc endpoint metadata “ít ai biết”.
+**Instance metadata services** hold sensitive info/credentials for privileged workloads. Design SSRF defenses, least-privilege IAM, and platform-appropriate metadata service settings rather than relying on the metadata endpoint being "obscure."
 
-Đưa asset cloud vào inventory tự động và phát hiện sai lệch chính sách (*configuration drift*). Mỗi lần tạo load balancer, public IP, gateway, bucket hoặc một tên miền mới cần được ghi nhận cùng chủ sở hữu và mục đích công khai.
+Feed cloud assets into automated inventories and detect configuration drift. Every new load balancer, public IP, gateway, bucket, or domain must be recorded with an owner and public purpose.
 
-## 8. Những gì không thể hoặc không nên che hoàn toàn
+## 8. What cannot or should not be hidden completely
 
-Bảo vệ bằng cách giảm thông tin công khai có giới hạn kỹ thuật và nghiệp vụ:
+Defense by reducing public info has technical and business limits:
 
-1. **Tên miền và bản ghi DNS thiết yếu** phải được công bố để Internet phân giải. Những bản ghi còn hiện diện sẽ tiếp tục là nguồn thông tin công khai.
-2. **Địa chỉ đích, giao thức và thời điểm kết nối** có thể quan sát ở nhiều điểm trên đường truyền; TLS bảo vệ nội dung phù hợp nhưng không đảm bảo ẩn toàn bộ metadata mạng.
-3. **Chứng chỉ TLS công khai** và tên miền liên quan có thể được ghi nhận trong CT. Không thể giả định xóa một hostname sẽ xóa lịch sử CT.
-4. **Thông tin pháp lý, liên hệ hỗ trợ và điều khoản dịch vụ** đôi khi phải công khai theo hợp đồng hoặc quy định. Cần công khai đúng, tránh nội dung không cần thiết.
-5. **Cảnh báo sự cố và trạng thái dịch vụ** là thông tin hữu ích cho khách hàng. Có thể công bố tình trạng và hướng dẫn xử lý mà không tiết lộ cấu hình nội bộ.
-6. **Tên hoặc phiên bản phần mềm bị che** vẫn có thể được suy luận từ hành vi giao thức; việc vá lỗ hổng và giới hạn khả năng truy cập quan trọng hơn.
+1. **Essential domains and DNS records** must be published for Internet resolution. Active records remain public data sources.
+2. **Target addresses, protocols, and connection times** can be observed along network paths; TLS protects content appropriately without hiding all network metadata.
+3. **Public TLS certificates** and associated domains may enter CT logs. Deleting a hostname cannot be assumed to erase CT history.
+4. **Legal notices, support contacts, and terms of service** may be required by contract or law. Publish accurately while avoiding unnecessary internal info.
+5. **Incident advisories and service status** help customers. Publish status and guidance without disclosing internal configuration.
+6. **Obscured software names or versions** can still be inferred from protocol behavior; patching flaws and limiting reachability matter far more.
 
-Tiêu chí ra quyết định không phải “thông tin này có thể bị thấy không?” mà là **“ai thực sự cần thấy nó, thấy trong bối cảnh nào, có gây rủi ro đáng kể không và có cách thay thế ít lộ hơn không?”**
+The decision criterion is not "could someone see this?" but **"who truly needs to see it, in what context, does it pose meaningful risk, and is there a lower-exposure alternative?"**
 
-## 9. Quy trình tự đánh giá mức lộ diện
+## 9. Self-assessment workflow for exposure levels
 
-Một nhóm bảo vệ mạng có thể vận hành chu kỳ **kiểm kê → kiểm chứng → phân loại → sửa → giám sát**. Chỉ thực hiện truy vấn trực tiếp tới tài sản thuộc phạm vi cho phép; với hệ thống của bên thứ ba, tuân theo quyền kiểm thử và chính sách dịch vụ.
+A network security team can operate an **inventory → verify → classify → fix → monitor** cycle. Run direct queries only against authorized assets; for third-party systems, obey testing permissions and service terms.
 
-### 9.1. Bước 1 — Thu thập inventory từ nguồn mình quản lý
+### 9.1. Step 1 — Collect inventory from managed sources
 
-Ưu tiên các nguồn có căn cứ sở hữu: domain registrar, DNS management, cloud asset inventory, IPAM/CMDB, danh mục ứng dụng, API gateway, hệ thống CI/CD và các dịch vụ đã khai báo. Sau đó đối chiếu với tài sản nhìn thấy công khai. Không bắt đầu bằng danh sách hostname đoán mò rồi coi tất cả đều thuộc tổ chức.
+Prioritize sources with proof of ownership: domain registrars, DNS management, cloud asset inventory, IPAM/CMDB, app catalogs, API gateways, CI/CD systems, and declared services. Then compare against publicly visible assets. Never start with a list of guessed hostnames and assume all belong to the organization.
 
-Có thể dùng các câu hỏi kiểm kê:
+Useful inventory questions:
 
-- Có tên miền phụ **không có owner** hoặc không còn nghiệp vụ?
-- Có IP/cổng công khai **không nằm trong danh sách cho phép**?
-- Có web app môi trường thử nghiệm hoặc API cũ còn route công khai?
-- Có domain trỏ đến dịch vụ SaaS đã hủy?
-- Có chứng chỉ mới cấp cho hostname chưa được ghi trong inventory?
-- Có tài nguyên storage hay tài liệu chuyển từ private sang public mà không qua phê duyệt?
+- Are there subdomains **without owners** or business purpose?
+- Are there public IPs/ports **outside the approved list**?
+- Are test-environment web apps or old APIs still routed publicly?
+- Do domains point to retired SaaS services?
+- Were new certificates issued for hostnames missing from inventory?
+- Did storage resources or documents flip from private to public without approval?
 
-### 9.2. Bước 2 — Kiểm tra tín hiệu công khai với mục tiêu minh họa
+### 9.2. Step 2 — Check public signals on an illustrative target
 
-Các lệnh dưới đây minh họa **kiểm tra đọc** trên tên miền dùng làm ví dụ; thay địa chỉ bằng **domain thuộc quyền quản trị và được phép kiểm tra** khi áp dụng. Chúng không chứng minh một tài nguyên an toàn nếu không phát hiện vấn đề.
+The commands below illustrate **read checks** on an example domain; replace targets with **domains you manage and are authorized to test** when applying. Finding no issues does not prove a resource is secure.
 
 ```bash
-# Kiểm tra các bản ghi công khai có liên quan
+# Check relevant public records
 dig example.org A
 dig example.org AAAA
 dig example.org MX
 dig example.org NS
 dig example.org TXT
 
-# Kiểm tra một số header trên endpoint được phép quản trị
+# Check selected headers on an authorized managed endpoint
 curl -I https://www.example.org
 
-# Xác minh một đường dẫn thật sự cần kiểm tra
-# bằng phương pháp đọc, không gửi dữ liệu nhạy cảm
+# Verify a path genuinely needing review
+# using read methods without sending sensitive data
 curl -I https://www.example.org/health
 ```
 
-Tùy hệ điều hành, công cụ **dig** có thể cần cài thêm. Một số endpoint không hỗ trợ phương thức **HEAD**, trả mã khác với **GET**, hoặc đi qua nhiều lớp proxy; vì vậy cần đối chiếu kết quả với cấu hình thực tế. Không đưa cookie, bearer token hay API key thật vào lịch sử dòng lệnh, script hoặc ảnh chụp màn hình.
+Depending on OS, **dig** may need installation. Some endpoints do not support **HEAD**, return different codes than **GET**, or sit behind multiple proxy layers; verify results against actual config. Never put real cookies, bearer tokens, or API keys in shell history, scripts, or screenshots.
 
-**Lưu ý:** Truy vấn DNS công khai cho thấy dữ liệu DNS đang được xuất bản, không đủ để phát hiện mọi DNS name trước đây, hệ thống chỉ có IP công khai hay tài nguyên cloud. HTTP header từ CDN cũng có thể khác origin. Inventory phải kết hợp nhiều nguồn hợp pháp.
+**Note:** Public DNS queries show currently published DNS data—insufficient to catch all past DNS names, IP-only systems, or cloud resources. CDN HTTP headers may also differ from origins. Inventories must combine multiple legitimate sources.
 
-### 9.3. Bước 3 — Phân loại và ghi phát hiện
+### 9.3. Step 3 — Classify and document findings
 
-Mỗi phát hiện nên có:
+Each finding should contain:
 
-| Trường | Nội dung ví dụ |
+| Field | Example content |
 | --- | --- |
 | Asset | **stage-api.example.org** |
-| Bằng chứng | URL/header hoặc cấu hình xác nhận, timestamp, môi trường |
-| Loại lộ diện | API staging có thể truy cập công khai |
-| Mức độ | Trung bình/cao tùy dữ liệu và quyền truy cập |
-| Mức chắc chắn | Đã xác minh bằng cấu hình hoặc chỉ là quan sát ban đầu |
-| Biện pháp | Chuyển staging về private access; chặn luồng công khai |
-| Chủ sở hữu | Đội API và Cloud |
-| Thời hạn | Theo SLA nội bộ |
-| Tiêu chí đóng | Public route bị từ chối; đường truy cập hợp lệ nội bộ vẫn dùng được |
+| Evidence | Confirming URL/header or config, timestamp, environment |
+| Exposure type | Publicly reachable staging API |
+| Severity | Medium/high depending on data and access |
+| Certainty | Config-verified or initial observation |
+| Mitigation | Move staging to private access; block public route |
+| Owner | API and Cloud teams |
+| Due date | Per internal SLA |
+| Closure criteria | Public route denied; legitimate internal paths remain functional |
 
-Phân biệt **phát hiện** với **lỗ hổng đã xác nhận**. Header lộ tên phần mềm có thể chỉ là ưu tiên thấp; unauthenticated metrics tiết lộ credential hoặc cấu hình nhạy cảm có thể là vấn đề nghiêm trọng hơn. Khi chưa xác định quyền truy cập hoặc nội dung thực tế, ghi rõ giả định thay vì khẳng định bị xâm nhập.
+Distinguish **findings** from **confirmed vulnerabilities**. A header exposing a software name may be low priority; unauthenticated metrics exposing credentials or sensitive config may be severe. Where access or real content is unverified, state assumptions rather than claiming compromise.
 
-### 9.4. Bước 4 — Ưu tiên theo tác động
+### 9.4. Step 4 — Prioritize by impact
 
-Một mô hình đánh giá đơn giản dựa trên:
+A simple evaluation model weighs:
 
-- **Mức độ nhạy cảm:** secret, dữ liệu cá nhân, cấu hình quản trị hay chỉ tên công nghệ.
-- **Khả năng tiếp cận:** có thực sự công khai và truy cập được không; có cần đăng nhập hay đường nội bộ?
-- **Khả năng lợi dụng:** thông tin có cho phép vượt kiểm soát hoặc liên kết với một điểm yếu khác?
-- **Quy mô ảnh hưởng:** một môi trường thử nghiệm hay nhiều hệ thống trọng yếu?
-- **Khả năng khắc phục:** có thể thu hồi token, thay quyền ACL hoặc phải thiết kế lại nghiệp vụ?
+- **Sensitivity:** secrets, personal data, admin configs, or merely tech stack names.
+- **Reachability:** truly public and reachable, or gated behind login or internal paths?
+- **Leverageability:** does the info allow bypassing controls or chaining with another flaw?
+- **Blast radius:** single test environment or multiple critical systems?
+- **Remediability:** revoke a token, adjust ACLs, or redesign business flows?
 
-Ví dụ bảng ưu tiên minh họa:
+Illustrative priority table:
 
-| Phát hiện | Ưu tiên tham khảo | Lý do |
+| Finding | Reference priority | Rationale |
 | --- | --- | --- |
-| API key còn hiệu lực xuất hiện trong repo công khai | **Khẩn cấp** | Bí mật có thể bị sử dụng ngay; cần thu hồi/xoay vòng, xem log |
-| Console quản trị cloud mở Internet không cần thiết | **Cao** | Bề mặt quản trị nhạy cảm; giới hạn mạng và xác thực |
-| File backup chứa cấu hình nội bộ có thể tải công khai | **Cao** | Lộ cấu hình, credential hoặc dữ liệu; cần xác minh nội dung |
-| Subdomain cũ còn trỏ đến tài nguyên SaaS đã xóa | **Cao/trung bình tùy xác minh** | Có thể có nguy cơ takeover nếu điều kiện nhà cung cấp thỏa |
-| Header thể hiện tên web server nhưng không hiện phiên bản | **Thấp** | Thường chỉ cung cấp dữ liệu chung; ưu tiên xử lý bề mặt tấn công thực tế trước |
+| Valid API key appears in public repo | **Urgent** | Secret may be used immediately; revoke/rotate and audit logs |
+| Cloud admin console unnecessarily open to Internet | **High** | Sensitive admin surface; restrict network and enforce auth |
+| Backup file holding internal config downloadable publicly | **High** | Exposes config, credentials, or data; verify contents |
+| Old subdomain still points to deleted SaaS resource | **High/medium pending verification** | Potential takeover risk if provider conditions hold |
+| Header shows web server name without version | **Low** | Generic info only; prioritize real attack surface first |
 
-Mức ưu tiên trên mang tính học tập, phải điều chỉnh theo mức nhạy cảm, kiểm soát đang có và quy trình rủi ro của từng tổ chức.
+Priorities above are educational and must be tuned to each organization's data sensitivity, existing controls, and risk process.
 
-### 9.5. Bước 5 — Sửa và kiểm thử lại
+### 9.5. Step 5 — Remediate and re-test
 
-Mỗi biện pháp cần có hai loại phép thử:
+Every fix needs two test types:
 
-- **Thử âm tính:** từ Internet hoặc từ vai trò không được phép, thông tin/dịch vụ nhạy cảm không còn được truy cập.
-- **Thử dương tính:** chức năng cần thiết vẫn hoạt động từ đường truy cập được phép, gồm đối tác, monitoring, chứng chỉ, email và tác vụ vận hành.
+- **Negative test:** from the Internet or unauthorized roles, sensitive info/services are no longer reachable.
+- **Positive test:** required functionality continues working along authorized paths, including partners, monitoring, certificates, email, and ops tasks.
 
-Ví dụ khi đóng public route của hệ thống **metrics**, kiểm tra rằng truy cập chưa xác thực từ ngoài bị chặn nhưng collector nội bộ vẫn đọc được qua kết nối và định danh phù hợp. Nếu chỉ thấy metric endpoint “không còn vào được” mà quên kiểm tra hệ thống giám sát, bản sửa có thể làm mất quan sát an ninh.
+For example, when closing a public route to a **metrics** system, verify unauthenticated external access is blocked while internal collectors still read via the proper connection and identity. If you only verify the metrics endpoint is "unreachable" without checking monitoring, the fix can blind security visibility.
 
-## 10. Giám sát phát hiện thông tin mới bị lộ
+## 10. Monitoring to detect newly exposed information
 
-Không thể rà soát một lần rồi ngừng: release mới, tài nguyên cloud mới, thay đổi DNS và nhân viên mới có thể tạo thêm nguồn lộ diện. Cần thu thập tín hiệu từ nhiều lớp:
+You cannot review once and stop: new releases, cloud resources, DNS changes, and new staff create fresh exposure channels. Gather signals across layers:
 
-| Tín hiệu | Nguồn quan sát | Phản ứng mong muốn |
+| Signal | Observation source | Desired response |
 | --- | --- | --- |
-| Tên miền/chứng chỉ mới | DNS inventory, CT monitoring | Đối chiếu với danh mục tài sản và owner, xác minh thay đổi có phê duyệt |
-| Dịch vụ Internet mới | Cloud asset discovery, cấu hình security group, kiểm kê IP/port được phép | Đánh giá mục đích công khai, đóng dịch vụ không cần |
-| Bí mật được phát hiện | Secret scanning trong repo, pipeline và artifact | Tạo cảnh báo riêng tư, xác minh, thu hồi/xoay vòng |
-| Storage/public share mới | Cloud configuration audit, SaaS access review | Kiểm tra ACL/chính sách public và nhu cầu chia sẻ |
-| Lỗi ứng dụng phơi stack trace | Application telemetry, error monitoring, synthetic test | Chặn chi tiết gửi ra client, giữ log lỗi nội bộ |
-| Request bất thường vào đường dẫn nhạy cảm | WAF/web logs, IDS/IPS | Tương quan với tài sản, mẫu truy cập và kết quả; giảm false positive |
-| Thay đổi DNS hoặc route bất ngờ | DNS change log, IaC diff, cấu hình mạng | So sánh với yêu cầu thay đổi, phát hiện drift và rollback có kiểm soát |
+| New domains/certificates | DNS inventory, CT monitoring | Cross-check asset inventory and owners; verify change approval |
+| New Internet services | Cloud asset discovery, security group configs, allowed IP/port inventories | Evaluate public purpose; close unnecessary services |
+| Exposed secrets | Secret scanning in repos, pipelines, and artifacts | Raise private alert, verify, revoke/rotate |
+| New public storage/shares | Cloud config audit, SaaS access review | Check ACLs/public policies and sharing justification |
+| App errors leaking stack traces | Application telemetry, error monitoring, synthetic tests | Block details to clients; keep internal error logs |
+| Unusual requests to sensitive paths | WAF/web logs, IDS/IPS | Correlate with assets, access patterns, and outcomes; reduce false positives |
+| Unexpected DNS or route changes | DNS change logs, IaC diffs, network configs | Compare against change requests; detect drift and roll back safely |
 
-Các nỗ lực truy vấn đến đường dẫn nhạy cảm hoặc rất nhiều lỗi 404 **không tự chứng minh tấn công thành công**. Cần tương quan log allow/deny, response, authentication, quyền sử dụng, flow và dữ liệu tài sản trước khi kết luận.
+Probing attempts at sensitive paths or bursts of 404s **do not prove a successful attack**. Correlate allow/deny logs, responses, authentication, authorization, flows, and asset data before concluding.
 
-Đặt mục tiêu đo được:
+Set measurable goals:
 
-- **Tỷ lệ tài sản public có owner và mục đích công khai**: số tài sản được xác nhận / tổng số tài sản Internet-facing đã kiểm kê.
-- **Số phát hiện lộ secret còn hiệu lực** và thời gian từ phát hiện đến thu hồi quyền.
-- **Số cổng quản trị Internet-facing ngoài danh mục cho phép**.
-- **Số subdomain/tài nguyên cloud không còn owner**.
-- **Thời gian khắc phục** các phát hiện mức cao.
-- **Tỷ lệ thay đổi DNS/cloud đã được đối chiếu inventory**.
+- **Percentage of public assets with owners and public purpose**: confirmed assets / total inventoried Internet-facing assets.
+- **Count of valid exposed secrets** and time from detection to credential revocation.
+- **Count of Internet-facing admin ports outside the approved catalog**.
+- **Count of ownerless subdomains/cloud resources**.
+- **Remediation time** for high-severity findings.
+- **Percentage of DNS/cloud changes reconciled with inventory**.
 
-Các chỉ số này cần nguồn dữ liệu tin cậy; nếu inventory bỏ sót tài sản thì tỷ lệ bao phủ có thể tạo cảm giác an toàn giả.
+These metrics depend on reliable data sources; if inventory misses assets, coverage metrics create false confidence.
 
-## 11. Mối liên hệ với threat modeling và phòng vệ nhiều lớp
+## 11. Connections to threat modeling and defense-in-depth
 
-Việc giảm lộ diện nên được ghi thành **abuse case** hoặc **misuse case** khi một thông tin có thể hỗ trợ đường tấn công cụ thể.
+Reducing exposure should be documented as **abuse cases** or **misuse cases** when disclosed info aids a specific attack path.
 
-### Case 1 — Tài liệu cấu hình bị phát hành nhầm
+### Case 1 — Configuration doc published by mistake
 
-- **Tài sản:** hệ thống quản trị và thông tin kết nối nội bộ.
-- **Điểm lộ:** file hướng dẫn cài đặt được đặt trong trang tài liệu public.
-- **Nguy cơ:** người ngoài biết đường dẫn nội bộ, tên máy, nhóm quản trị hoặc chi tiết kết nối; nếu có secret thì rủi ro tăng mạnh.
-- **Ngăn ngừa:** rà soát nội dung trước xuất bản, đưa tài liệu vào kho có SSO/RBAC, cấm secret trong tài liệu.
-- **Phát hiện:** rà soát link chia sẻ, tìm phát hành ngoài danh mục, secret scanning và phân loại tài liệu.
-- **Kiểm thử:** người dùng không được cấp quyền không đọc được nội dung; người dùng hợp lệ vẫn truy cập đúng; tài liệu đã phát hành ngoài ý muốn được thu hồi theo quy trình.
+- **Asset:** admin systems and internal connectivity details.
+- **Exposure point:** installation guide placed on a public documentation site.
+- **Threat:** outsiders learn internal paths, hostnames, admin groups, or connection details; if secrets exist, risk spikes.
+- **Prevention:** pre-publish content review, place docs behind SSO/RBAC, forbid secrets in docs.
+- **Detection:** audit shared links, detect out-of-catalog publishing, secret scanning, and doc classification.
+- **Testing:** unauthorized users cannot read content; valid users still access properly; accidentally published docs are recalled per procedure.
 
-### Case 2 — Origin vượt qua lớp edge bảo vệ
+### Case 2 — Origin reachable bypassing edge protections
 
-- **Tài sản:** web/API production, WAF và origin server.
-- **Điểm lộ:** origin có IP công khai và cho phép truy cập trực tiếp trong khi kiến trúc yêu cầu chỉ đi qua edge.
-- **Nguy cơ:** một số rule, rate limit hoặc cơ chế ghi log tại edge không được áp dụng cho luồng truy cập thẳng origin.
-- **Ngăn ngừa:** private origin khi có thể, giới hạn kết nối edge → origin, kiểm tra danh tính kết nối và quy tắc mạng.
-- **Phát hiện:** cloud flow/firewall log ghi nhận truy cập đến origin từ nguồn ngoài danh mục, thay đổi security group.
-- **Kiểm thử:** yêu cầu thử từ Internet đến origin không được chấp nhận; request qua edge vẫn hoạt động và có log đầy đủ.
+- **Asset:** production web/API, WAF, and origin server.
+- **Exposure point:** origin has a public IP allowing direct access despite architecture requiring edge transit.
+- **Threat:** edge rules, rate limits, or logging are skipped by direct-to-origin traffic.
+- **Prevention:** private origin where feasible, restrict edge → origin connections, validate connection identity and network rules.
+- **Detection:** cloud flow/firewall logs recording traffic to origin from unapproved sources, security group edits.
+- **Testing:** test requests from Internet to origin fail; requests via edge succeed and log completely.
 
-### Case 3 — Bản ghi DNS chứa tài nguyên bỏ quên
+### Case 3 — DNS record holding an orphaned resource
 
-- **Tài sản:** subdomain của ứng dụng cũ.
-- **Điểm lộ:** CNAME trỏ đến dịch vụ SaaS hoặc hosting đã ngừng dùng.
-- **Nguy cơ:** nếu nhà cung cấp cho phép chiếm lại tên tài nguyên, bên khác có thể kiểm soát nội dung gắn với tên miền.
-- **Ngăn ngừa:** dọn DNS khi hủy dịch vụ, tự động đối chiếu asset inventory và cảnh báo alias không có owner.
-- **Phát hiện:** rà soát bản ghi DNS, trạng thái tài nguyên tương ứng và quy trình hủy dịch vụ.
-- **Kiểm thử:** xác nhận tên miền đã được xóa hoặc trỏ đến dịch vụ đang được quản lý; không suy kết luận takeover chỉ từ trạng thái không phân giải.
+- **Asset:** legacy application subdomain.
+- **Exposure point:** CNAME points to a retired SaaS or hosting service.
+- **Threat:** if the provider permits re-claiming the resource name, outsiders could control content served under the domain.
+- **Prevention:** clean DNS upon service retirement, automate inventory reconciliation, alert on ownerless aliases.
+- **Detection:** audit DNS records, target resource states, and retirement workflows.
+- **Testing:** confirm domain was deleted or points to a managed service; do not infer takeover solely from resolution failure.
 
-### STRIDE liên quan
+### Relevant STRIDE mapping
 
-| STRIDE | Dạng rủi ro có thể bắt nguồn từ lộ thông tin | Lớp phòng vệ |
+| STRIDE | Risk types stemming from info disclosure | Defensive layer |
 | --- | --- | --- |
-| **S – Spoofing** | Thông tin chi tiết về nhà cung cấp, quy trình hỗ trợ giúp tạo thông điệp giả mạo thuyết phục | MFA, chống phishing, quy trình xác minh danh tính |
-| **T – Tampering** | Endpoint quản trị hoặc credential lộ giúp tiếp cận luồng sửa cấu hình | RBAC, quản lý secret, change control, audit |
-| **R – Repudiation** | Thiếu log, thiếu owner khiến khó xác định ai đổi quyền public | Audit log, đồng bộ thời gian, quy trình phê duyệt |
-| **I – Information Disclosure** | File backup, stack trace, tài liệu hoặc dữ liệu công khai ngoài ý muốn | Data classification, authz, review release, storage policy |
-| **D – Denial of Service** | Bề mặt dịch vụ không cần thiết làm tăng điểm có thể bị quá tải | Giảm service public, giới hạn truy cập, giám sát |
-| **E – Elevation of Privilege** | Tài khoản đặc quyền hoặc access token bị lộ làm tăng nguy cơ vượt quyền | Secrets management, least privilege, session control |
+| **S – Spoofing** | Details about vendors or support flows help craft convincing phishing/impersonation | MFA, anti-phishing, identity verification processes |
+| **T – Tampering** | Exposed admin endpoints or credentials enable reaching config-edit flows | RBAC, secret management, change control, audit |
+| **R – Repudiation** | Missing logs and missing owners obscure who changed public access | Audit logs, time sync, approval workflows |
+| **I – Information Disclosure** | Unintended public backups, stack traces, docs, or data | Data classification, authz, release reviews, storage policies |
+| **D – Denial of Service** | Unneeded public services expand targets for exhaustion | Reduce public services, restrict access, monitor |
+| **E – Elevation of Privilege** | Exposed privileged accounts or access tokens raise privilege-escalation risk | Secrets management, least privilege, session control |
 
-**Reconnaissance tạo thông tin, không trực tiếp xác nhận xâm nhập.** Cần mô hình hóa bước tiếp theo và kiểm soát cắt đứt đường đi để tránh đánh đồng dữ liệu công khai với một lỗ hổng có thể khai thác.
+**Reconnaissance generates information, not direct proof of compromise.** Model subsequent steps and enforce path-breaking controls rather than equating public data with an exploitable vulnerability.
 
-## 12. Tình huống thực hành: giảm dấu vết của một hệ thống bán hàng
+## 12. Practice scenario: reducing the footprint of a retail system
 
-Một doanh nghiệp vận hành:
+An enterprise operates:
 
-- **shop.example.org**: website khách hàng dùng qua CDN/WAF.
-- **api.example.org**: API public có xác thực theo vai trò.
-- **admin.example.org**: công cụ quản trị dành cho nội bộ.
-- **stage.example.org**: website thử nghiệm.
-- Một kho object storage để phân phối hình ảnh sản phẩm, cùng kho lưu log/backup nội bộ.
+- **shop.example.org**: customer website behind CDN/WAF.
+- **api.example.org**: public API with role-based authentication.
+- **admin.example.org**: internal admin tool.
+- **stage.example.org**: staging website.
+- An object storage bucket serving product images, plus an internal log/backup bucket.
 
-Trong một đợt rà soát, nhóm vận hành phát hiện:
+During a review, operations discovers:
 
-1. **stage.example.org** có thể truy cập tự do và hiển thị lỗi chi tiết.
-2. **admin.example.org** trỏ đến IP công khai của một VM, dù dự kiến chỉ truy cập qua VPN.
-3. Gói phát hành frontend có chứa đường dẫn API môi trường thử và một source map có thể tải công khai.
-4. Một object storage chứa bản sao cấu hình cũ có policy public.
-5. Các bản ghi DNS còn CNAME của dịch vụ marketing đã hủy.
+1. **stage.example.org** is freely reachable and displays verbose errors.
+2. **admin.example.org** points to a VM's public IP, despite designs intending VPN-only access.
+3. Frontend release bundles include test-environment API URLs and a publicly downloadable source map.
+4. An object storage bucket holding old config backups has a public policy.
+5. DNS records retain a CNAME for a canceled marketing service.
 
-### Kế hoạch xử lý
+### Remediation plan
 
-| Phát hiện | Hành động | Kiểm thử xác nhận |
+| Finding | Action | Verification test |
 | --- | --- | --- |
-| Staging lộ công khai | Chuyển sau private access/VPN, tắt lỗi chi tiết với client, tách dữ liệu thử | Khách Internet không vào được; QA hợp lệ vẫn sử dụng |
-| Admin VM có IP public | Chặn truy cập quản trị trực tiếp, buộc qua gateway/bastion và MFA, kiểm toán quyền | Đường ngoài bị deny có log; quản trị qua đường chuẩn hoạt động |
-| Source map và endpoint test | Điều chỉnh artifact release; loại dữ liệu không cần; kiểm tra frontend không chứa secret | Artifact public không lộ thông tin nhạy cảm; web chính hoạt động |
-| Storage sai policy | Khóa quyền public, rà soát tệp và log truy cập; thu hồi secret nếu có | Public request bị deny; ứng dụng được cấp quyền đọc đúng |
-| CNAME cũ | Xác minh dịch vụ đã hủy và dọn DNS qua quy trình thay đổi | Bản ghi cũ không còn trỏ đến tài nguyên bỏ quên; không ảnh hưởng domain đang dùng |
+| Staging publicly exposed | Move behind private access/VPN, disable verbose client errors, isolate test data | Internet users blocked; valid QA still functions |
+| Admin VM has public IP | Block direct admin access, require gateway/bastion and MFA, audit permissions | External path denied and logged; standard admin path works |
+| Source map and test endpoints | Fix release artifact config; strip unneeded data; ensure frontend holds no secrets | Public artifacts leak no sensitive info; main site works |
+| Storage misconfigured policy | Lock down public access, inspect files and access logs; revoke secrets if present | Public requests denied; authorized apps read properly |
+| Stale CNAME | Verify service canceled and clean DNS via change management | Old record no longer points to orphaned resource; active domains unaffected |
 
-Nếu xuất hiện token trong bản sao cấu hình, phải **xử lý như sự cố credential bị lộ** ngay cả khi quyền public đã bị đóng. Với tài sản public có người dùng thật, thay đổi DNS/CDN cần tính TTL, cache, ảnh hưởng dịch vụ và kế hoạch rollback.
+If tokens appear inside config backups, **treat as an exposed-credential incident** even after locking down public access. For live customer-facing assets, DNS/CDN edits must account for TTLs, caching, service impact, and rollback plans.
 
-### Kết quả mong đợi
+### Expected outcome
 
-Đội vận hành có thể giải thích rõ **tại sao một tài sản phải xuất hiện trên Internet**, chủ sở hữu của nó là ai, các cổng/endpoint nào được phép, thông tin gì được phát hành, dấu hiệu nào giám sát thay đổi và bằng chứng nào xác nhận các luồng không mong muốn đã bị chặn.
+Operations can clearly explain **why each asset must exist on the Internet**, who owns it, which ports/endpoints are allowed, what data is published, which signals monitor changes, and what evidence confirms unwanted paths are blocked.
 
-## 13. Checklist triển khai thực tế
+## 13. Practical implementation checklist
 
-Dùng checklist này trong rà soát kiến trúc, chuẩn bị release hoặc kiểm tra định kỳ:
+Use this checklist during architecture reviews, release readiness, or periodic audits:
 
-- [ ] Có inventory domain, subdomain, IP, dịch vụ công khai, cloud resource và owner rõ ràng.
-- [ ] Mỗi tài sản public có mục đích nghiệp vụ và nhóm chịu trách nhiệm.
-- [ ] DNS public không chứa tên/quy hoạch nội bộ không cần thiết; đã rà soát CNAME bỏ quên.
-- [ ] Hiểu tên miền nào có trong Certificate Transparency và không coi CT là bí mật.
-- [ ] Mạng quản trị, staging, metrics và hệ thống vận hành được bảo vệ bằng truy cập private hoặc xác thực/ACL đúng thiết kế.
-- [ ] Các port, dịch vụ và endpoint thử nghiệm không cần công khai đã bị đóng.
-- [ ] Trang lỗi client không xuất stack trace, secret hay đường dẫn nội bộ; log chi tiết chỉ ở phía vận hành.
-- [ ] Không dùng robots.txt, noindex hoặc che URL làm biện pháp phân quyền duy nhất.
-- [ ] Repo, pipeline, frontend bundle và artifact được quét secret; không phát hành backup hay tệp cấu hình nhạy cảm.
-- [ ] Đã rà soát metadata và nội dung ẩn trong tài liệu, ảnh và tệp công bố.
-- [ ] Object storage, security group và public share được kiểm tra theo nguyên tắc quyền tối thiểu.
-- [ ] Nếu có CDN/WAF, origin được bảo vệ khỏi truy cập trực tiếp ngoài thiết kế.
-- [ ] Có cảnh báo domain/chứng chỉ mới, credential lộ và cấu hình cloud thay đổi bất thường.
-- [ ] Có quy trình thu hồi/xoay vòng secret và rà soát dấu hiệu lạm dụng.
-- [ ] Mỗi thay đổi bảo mật được kiểm thử cả luồng bị chặn và luồng hợp lệ.
-- [ ] Có lịch rà soát lại và đo số tài sản chưa có owner, số phát hiện chưa xử lý, thời gian khắc phục.
+- [ ] Maintain clear inventories of domains, subdomains, IPs, public services, cloud resources, and owners.
+- [ ] Each public asset has a business purpose and accountable team.
+- [ ] Public DNS avoids unnecessary internal names/schemes; orphaned CNAMEs reviewed.
+- [ ] Understand which domains appear in Certificate Transparency and never treat CT as secret.
+- [ ] Admin networks, staging, metrics, and ops systems protected by private access or designed auth/ACLs.
+- [ ] Unnecessary test ports, services, and endpoints closed.
+- [ ] Client error pages omit stack traces, secrets, and internal paths; detailed logs stay ops-only.
+- [ ] Never rely on `robots.txt`, `noindex`, or URL obscurity as sole access control.
+- [ ] Repos, pipelines, frontend bundles, and artifacts scanned for secrets; no backups or sensitive configs released.
+- [ ] Metadata and hidden content stripped from published docs, images, and files.
+- [ ] Object storage, security groups, and public shares reviewed for least privilege.
+- [ ] Behind CDN/WAF, origins protected against unintended direct access.
+- [ ] Alerts active for new domains/certificates, leaked credentials, and anomalous cloud config changes.
+- [ ] Processes ready to revoke/rotate secrets and audit signs of abuse.
+- [ ] Every security change tested for both blocked paths and valid functional paths.
+- [ ] Recurring reviews scheduled tracking unowned assets, open findings, and remediation time.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-**Giảm thông tin lộ ra ngoài** là quá trình liên tục kết hợp **kiểm kê tài sản, giảm dữ liệu công bố không cần thiết, giới hạn dịch vụ Internet-facing, quản lý quyền truy cập, bảo vệ bí mật và giám sát thay đổi**. Thông tin cần công khai để dịch vụ hoạt động vẫn phải được công bố chính xác; dữ liệu nội bộ và bí mật phải có cơ chế bảo vệ tương xứng.
+**Reducing external information exposure** is a continuous practice combining **asset inventory, trimming unnecessary public disclosures, limiting Internet-facing services, governing access, protecting secrets, and monitoring changes**. Information needed for services to operate must still be published accurately; internal data and secrets require proportionate protection.
 
-Đánh giá thành công không dựa trên việc đối tượng bên ngoài có tìm được tên web server hay không. Thước đo thực chất là: hệ thống có những đường vào công khai đúng mục đích hay không, thông tin nhạy cảm có được bảo vệ hay không, kiểm soát truy cập có chặn các luồng trái phép không, và đội an ninh có biết khi bề mặt lộ diện thay đổi hay không. Khi các biện pháp này đi cùng threat modeling, firewall/VPN, DNS, cloud policy và giám sát IDS/IPS, reconnaissance của đối tượng tấn công sẽ khó chuyển hóa thành rủi ro vận hành có tác động cao.
+Success is not measured by whether an outsider can spot the web server name. The real measure is whether the system exposes only purposeful entry points, protects sensitive data, blocks unauthorized flows at access controls, and alerts security teams when exposure changes. Paired with threat modeling, firewalls/VPNs, DNS, cloud policies, and IDS/IPS monitoring, adversary reconnaissance becomes far harder to turn into high-impact operational risk.

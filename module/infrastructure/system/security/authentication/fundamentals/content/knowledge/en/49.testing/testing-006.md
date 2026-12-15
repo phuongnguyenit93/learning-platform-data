@@ -1,279 +1,279 @@
-# Recovery test — Kiểm thử quy trình khôi phục tài khoản an toàn
- 
-> **Chương:** Testing  
-> **Chủ đề:** Recovery test
+# Recovery test — Testing secure account recovery workflows
 
-**Recovery test** là hoạt động kiểm chứng rằng quy trình khôi phục tài khoản hoạt động đúng trong cả tình huống bình thường lẫn tình huống lỗi, đồng thời không tạo ra đường vòng để attacker chiếm quyền. Một recovery flow thường gồm nhận yêu cầu, xác định account, kiểm tra điều kiện, xác minh danh tính, approval nếu cần, phát recovery artifact, tiêu thụ artifact, thiết lập lại credential, thu hồi phiên cũ và thông báo cho chủ tài khoản. Mỗi bước đều có thể gây lỗi bảo mật hoặc làm người dùng bị khóa ngoài tài khoản.
+> **Chapter:** Testing  
+> **Topic:** Recovery test
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, recovery gắn trực tiếp với password, MFA, passkey, certificate, token, session, identity linking, tenant context và account lifecycle. Kiểm thử phải xác minh rằng recovery chứng minh đúng quyền kiểm soát danh tính, ràng buộc giao dịch với đúng subject và purpose, chống replay/race, giữ assurance phù hợp, cập nhật mọi credential/session liên quan và tạo audit evidence có thể điều tra.
+**Recovery testing** is the verification that an account recovery workflow works properly under both normal and failure conditions without creating a backdoor for attackers to seize accounts. A recovery flow typically includes receiving the request, resolving the account, checking eligibility, verifying identity, obtaining approval if needed, issuing a recovery artifact, consuming the artifact, resetting credentials, revoking old sessions, and notifying the account owner. Any step can introduce security flaws or lock legitimate users out of their accounts.
 
-Một recovery flow được coi là thành công về mặt chức năng khi người dùng hợp lệ lấy lại quyền truy cập. Nhưng chỉ được coi là an toàn khi attacker không thể dùng email enumeration, social engineering, token replay, helpdesk bypass, tenant confusion hoặc lỗi đồng bộ để chiếm tài khoản hay giữ session cũ.
+In module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, recovery ties directly to passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, tenant context, and account lifecycles. Testing must verify that recovery properly proves identity control, binds transactions to the right subject and purpose, prevents replay/races, maintains appropriate assurance, updates all related credentials/sessions, and produces investigable audit evidence.
 
-## 1. Kết quả học tập
+A recovery flow is considered functionally successful when legitimate users regain access. However, it is only secure when attackers cannot exploit email enumeration, social engineering, token replay, helpdesk bypasses, tenant confusion, or synchronization bugs to take over accounts or retain old sessions.
 
-Sau bài học, người học có thể:
+## 1. Learning outcomes
 
-1. Mô hình hóa recovery flow và các trust boundary từ yêu cầu đến hoàn tất.
-2. Xác định security invariant cho identity proofing, approval, recovery token và credential replacement.
-3. Thiết kế test case positive, negative, boundary, abuse và failure injection.
-4. Kiểm tra token/code có entropy, TTL, purpose binding, subject binding và one-time consumption.
-5. Phát hiện replay, brute force, enumeration, race condition và concurrent recovery.
-6. Kiểm thử recovery cho password, MFA, passkey, certificate và federated identity.
-7. Xác minh session, refresh token, API key và credential cũ được xử lý đúng sau recovery.
-8. Kiểm tra helpdesk, administrator-assisted recovery, approval và break-glass.
-9. Đánh giá tenant isolation, account linking, notification và audit.
-10. Xây dựng test automation, staging fixtures, chaos scenarios và production acceptance checklist.
+After this lesson, learners can:
 
-## 2. Recovery flow và phạm vi kiểm thử
+1. Model recovery flows and trust boundaries from initial request to completion.
+2. Define security invariants for identity proofing, approval, recovery tokens, and credential replacement.
+3. Design positive, negative, boundary, abuse, and failure-injection test cases.
+4. Verify tokens/codes have proper entropy, TTL, purpose binding, subject binding, and one-time consumption.
+5. Detect replay, brute force, enumeration, race conditions, and concurrent recovery issues.
+6. Test recovery for passwords, MFA, passkeys, certificates, and federated identities.
+7. Verify that old sessions, refresh tokens, API keys, and credentials are handled properly post-recovery.
+8. Test helpdesk, administrator-assisted recovery, approvals, and break-glass procedures.
+9. Evaluate tenant isolation, account linking, notifications, and auditing.
+10. Build test automation, staging fixtures, chaos scenarios, and production acceptance checklists.
 
-Recovery là một chuỗi giao dịch bảo mật, không phải một endpoint duy nhất. Mỗi bước có input, output, authority, expiry và state transition riêng.
+## 2. Recovery flow and testing scope
+
+Recovery is a chain of security transactions, not a single endpoint. Each step has its own inputs, outputs, authority, expiry, and state transitions.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng yêu cầu recovery"] --> B["Resolve account và áp dụng abuse controls"]
+    A["User requests recovery"] --> B["Resolve account and apply abuse controls"]
     B --> C["Identity proofing / factor verification"]
-    C --> D{"Đạt policy?"}
-    D -->|"Không"| E["Từ chối an toàn + audit"]
-    D -->|"Có"| F["Approval / cooldown nếu cần"]
-    F --> G["Phát recovery transaction/token"]
-    G --> H["Người dùng tiêu thụ token một lần"]
-    H --> I["Thiết lập credential/factor mới"]
-    I --> J["Thu hồi credential/session cũ theo policy"]
+    C --> D{"Meets policy?"}
+    D -->|"No"| E["Reject safely + audit"]
+    D -->|"Yes"| F["Approval / cooldown if needed"]
+    F --> G["Issue recovery transaction/token"]
+    G --> H["User consumes token once"]
+    H --> I["Set up new credential/factor"]
+    I --> J["Revoke old credentials/sessions per policy"]
     J --> K["Notification + audit + monitoring"]
 ~~~
 
-### 2.1. Các thành phần cần kiểm thử
+### 2.1. Components to test
 
-- Recovery request API và UI;
-- Account lookup và identifier normalization;
-- Identity proofing và verification factor;
-- Email/SMS/push notification provider;
-- Recovery token/code issuer và verifier;
+- Recovery request API and UI;
+- Account lookup and identifier normalization;
+- Identity proofing and verification factors;
+- Email/SMS/push notification providers;
+- Recovery token/code issuer and verifier;
 - Approval/helpdesk console;
 - Credential enrollment service;
 - Session/token revocation service;
-- Tenant membership và identity mapping;
-- Audit log, event bus và monitoring;
-- Rate limit, bot defense và abuse detection.
+- Tenant membership and identity mapping;
+- Audit logs, event bus, and monitoring;
+- Rate limiting, bot defense, and abuse detection.
 
-### 2.2. Xác định ranh giới
+### 2.2. Defining boundaries
 
-Test plan cần biết thành phần nào là nguồn authoritative cho:
-- Account identity và trạng thái;
+The test plan must identify which component is the authoritative source for:
+- Account identity and status;
 - Recovery eligibility;
-- Approval decision;
+- Approval decisions;
 - Recovery transaction state;
 - Credential registry;
-- Session/token family;
+- Session/token families;
 - Tenant membership;
 - Notification delivery;
 - Audit evidence.
 
-Không coi UI hiển thị “Recovery complete” là bằng chứng backend đã thu hồi session hoặc cập nhật credential.
+Never treat the UI showing “Recovery complete” as proof that the backend revoked sessions or updated credentials.
 
-## 3. Threat model cho account recovery
+## 3. Threat model for account recovery
 
-Attacker thường nhắm vào recovery vì đây là con đường thay thế khi không có credential chính.
+Attackers often target recovery because it serves as an alternate path when primary credentials are unavailable.
 
-| Threat | Mục tiêu | Test cần chứng minh |
+| Threat | Goal | What tests must prove |
 | --- | --- | --- |
-| Account enumeration | Tìm account tồn tại | Public response không tiết lộ account state |
-| Recovery token theft | Chiếm token từ mailbox/device/log | Token không lộ, có TTL và purpose binding |
-| Token replay | Dùng lại token đã tiêu thụ | Chỉ một lần thành công |
-| Brute force | Đoán recovery code | Rate limit và entropy đủ mạnh |
-| SIM swap/mailbox takeover | Chiếm kênh recovery | Kênh không được xem là proof duy nhất khi risk cao |
-| Helpdesk social engineering | Thuyết phục support reset account | Proofing, approval, dual control và audit |
-| Recovery race | Hai request cùng consume token | Atomic state transition |
-| Factor enrollment hijack | Thêm authenticator của attacker | Reauthentication/approval và notification |
-| Session persistence | Giữ session attacker sau reset | Revocation theo policy |
-| Tenant confusion | Khôi phục nhầm account/tenant | Subject + tenant binding |
-| Identity linking abuse | Gắn IdP của attacker vào account nạn nhân | Xác minh quyền kiểm soát cả hai identity |
-| Notification suppression | Chủ tài khoản không biết recovery lạ | Delivery/retry và audit |
-| Insider misuse | Support/admin dùng quyền quá mức | Least privilege, purpose, approval và review |
+| Account enumeration | Discover existing accounts | Public responses do not disclose account state |
+| Recovery token theft | Steal tokens from mailbox/device/logs | Tokens are not leaked, have TTL, and have purpose binding |
+| Token replay | Reuse a consumed token | Succeeds only once |
+| Brute force | Guess recovery codes | Sufficient rate limits and entropy |
+| SIM swap/mailbox takeover | Hijack recovery channel | Channel is not treated as sole proof under high risk |
+| Helpdesk social engineering | Convince support to reset an account | Proofing, approval, dual control, and audit |
+| Recovery race | Two requests consume the same token | Atomic state transitions |
+| Factor enrollment hijack | Add attacker's authenticator | Reauthentication/approval and notification |
+| Session persistence | Keep attacker sessions after reset | Revocation per policy |
+| Tenant confusion | Recover the wrong account/tenant | Subject + tenant binding |
+| Identity linking abuse | Attach attacker's IdP to victim's account | Verify control over both identities |
+| Notification suppression | Account owner misses suspicious recovery | Delivery/retries and audit |
+| Insider misuse | Support/admin abuses privileges | Least privilege, purpose, approval, and review |
 
-### 3.1. Abuse case phải có trong test plan
+### 3.1. Abuse cases required in the test plan
 
-Không chỉ kiểm thử “quên password thành công”. Cần mô phỏng người không sở hữu account, người có session cũ, attacker kiểm soát một recovery channel, support agent thiếu quyền, và hai request cạnh tranh cùng một transaction.
+Do not test only “forgot password succeeded.” Simulate non-owners, holders of old sessions, attackers controlling a recovery channel, under-privileged support agents, and two requests racing on the same transaction.
 
-### 3.2. Phân loại impact
+### 3.2. Impact classification
 
-Recovery cho user thông thường, admin, workload identity và account có dữ liệu nhạy cảm cần mức assurance khác nhau. Test phải chứng minh policy đúng với từng class, không chỉ kiểm tra một flow chung.
+Recovery for standard users, admins, workload identities, and accounts holding sensitive data requires different assurance levels. Tests must verify policies for each class rather than testing only a single generic flow.
 
-## 4. Security invariant của recovery
+## 4. Security invariants of recovery
 
-Các invariant là điều kiện luôn phải đúng bất kể UI, provider hoặc thứ tự request.
+Invariants are conditions that must always hold regardless of UI, provider, or request order.
 
-1. Recovery transaction gắn với đúng principal/account.
-2. Transaction gắn purpose cụ thể, ví dụ password reset hoặc factor replacement.
-3. Token/code chỉ có hiệu lực trong TTL và chỉ tiêu thụ một lần.
-4. Recovery không tự nâng assurance vượt quá proof đã thực hiện.
-5. Không thể thay đổi recovery channel bằng chính channel đang được thay mà không có kiểm tra độc lập.
-6. Credential mới chỉ được đăng ký sau khi proofing và approval đạt policy.
-7. Credential bị mất/compromise được revoke theo policy.
-8. Session/token cũ được xử lý theo chính sách đã công bố.
-9. Tenant membership và resource authorization được kiểm tra lại.
-10. Mọi state transition quan trọng có audit event.
-11. Public response không tạo account enumeration ngoài discoverability policy.
-12. Một lỗi notification không làm transaction trở thành hợp lệ hoặc làm lộ secret.
-13. Retry không làm token dùng nhiều lần hoặc thực hiện side effect lặp.
-14. Helpdesk/admin không thể bỏ qua proofing ngoài quy trình được phê duyệt.
+1. Recovery transactions bind to the right principal/account.
+2. Transactions bind to a specific purpose, such as password reset or factor replacement.
+3. Tokens/codes are valid only within TTL and consumed only once.
+4. Recovery does not self-elevate assurance beyond the proof actually performed.
+5. A recovery channel cannot be changed using only the channel being replaced without independent verification.
+6. New credentials are registered only after proofing and approval satisfy policy.
+7. Lost/compromised credentials are revoked per policy.
+8. Old sessions/tokens are handled per published policy.
+9. Tenant membership and resource authorization are rechecked.
+10. All critical state transitions emit audit events.
+11. Public responses do not create account enumeration beyond discoverability policy.
+12. A notification failure never makes a transaction valid or leaks secrets.
+13. Retries never allow multi-use tokens or duplicate side effects.
+14. Helpdesk/admins cannot bypass proofing outside approved procedures.
 
-## 5. Test fixture và môi trường
+## 5. Test fixtures and environments
 
-Recovery test có thể gây khóa account, revoke session hoặc thay credential. Vì vậy, dùng dữ liệu và provider sandbox riêng.
+Recovery tests can lock accounts, revoke sessions, or rotate credentials. Therefore, use dedicated sandbox data and providers.
 
-### 5.1. Fixture tối thiểu
+### 5.1. Minimum fixtures
 
-| Fixture | Mục đích |
+| Fixture | Purpose |
 | --- | --- |
-| Account active có password | Password reset happy path |
-| Account có passkey và backup key | Phục hồi authenticator |
-| Account có TOTP/recovery codes | MFA recovery |
-| Account có certificate | Certificate replacement |
-| Account bị suspended/disabled | Eligibility và policy |
-| Account không tồn tại | Enumeration |
-| Account thuộc nhiều tenant | Tenant isolation |
+| Active account with password | Password reset happy path |
+| Account with passkey and backup key | Authenticator recovery |
+| Account with TOTP/recovery codes | MFA recovery |
+| Account with certificate | Certificate replacement |
+| Suspended/disabled account | Eligibility and policy |
+| Non-existent account | Enumeration |
+| Multi-tenant account | Tenant isolation |
 | Admin account | High-assurance recovery |
 | Workload identity | Machine credential rotation |
-| Helpdesk agent theo role | Authorization và approval |
-| Session/token family đang hoạt động | Revocation verification |
-| Mail/SMS sandbox inbox | Kiểm tra notification |
-| Fake clock/test clock | TTL, expiry và boundary |
-| Audit/event collector | Kiểm tra evidence |
+| Role-scoped helpdesk agent | Authorization and approval |
+| Active session/token family | Revocation verification |
+| Mail/SMS sandbox inbox | Notification verification |
+| Fake clock/test clock | TTL, expiry, and boundaries |
+| Audit/event collector | Evidence verification |
 
-### 5.2. Tách môi trường
+### 5.2. Environment isolation
 
-- Chỉ dùng account giả lập;
-- Dùng email/SMS sink hoặc provider sandbox;
-- Không gửi recovery message tới người dùng thật;
-- Không dùng password, OTP, token hoặc private key production;
-- Không thử brute force trên production;
-- Không dùng dữ liệu cá nhân thật trong fixture;
-- Có thể reset trạng thái test giữa các case;
-- Ghi rõ test run ID và cleanup owner.
+- Use strictly synthetic accounts;
+- Use email/SMS sinks or provider sandboxes;
+- Never send recovery messages to real users;
+- Never use production passwords, OTPs, tokens, or private keys;
+- Never run brute-force tests against production;
+- Never include real personal data in fixtures;
+- Reset test state cleanly between cases;
+- Record test run IDs and cleanup owners.
 
-### 5.3. Test clock
+### 5.3. Test clocks
 
-Dùng clock abstraction để kiểm thử trước, đúng và sau expiry mà không cần chờ thật. Đồng hồ giả phải áp dụng nhất quán cho issuer và verifier; vẫn cần integration test với clock skew thực tế.
+Use clock abstractions to test before, at, and after expiry without waiting in real time. Fake clocks must apply consistently across issuers and verifiers; integration tests with realistic clock skew are still needed.
 
-## 6. Kiểm thử recovery request
+## 6. Testing recovery requests
 
 ### 6.1. Happy path
 
-1. Gửi recovery request với identifier hợp lệ.
-2. Xác nhận response contract.
-3. Kiểm tra transaction được tạo cho đúng account.
-4. Xác nhận notification được enqueue.
-5. Kiểm tra transaction có TTL, purpose và trạng thái pending.
-6. Tiếp tục flow bằng proof phù hợp.
+1. Submit a recovery request with a valid identifier.
+2. Verify the response contract.
+3. Verify a transaction is created for the right account.
+4. Verify a notification is enqueued.
+5. Verify the transaction has TTL, purpose, and pending status.
+6. Continue the flow with appropriate proof.
 
-### 6.2. Invalid và edge cases
+### 6.2. Invalid and edge cases
 
-- Identifier sai định dạng;
-- Identifier không tồn tại;
-- Account chưa verify;
-- Account disabled/suspended;
-- Account không đủ điều kiện recovery;
-- Request trùng lặp;
-- Request từ source bị throttle;
-- Account có nhiều identity/alias;
-- Identifier khác chữ hoa/thường hoặc Unicode normalization;
-- Phone number có định dạng quốc tế khác nhau.
+- Malformed identifier;
+- Non-existent identifier;
+- Unverified account;
+- Disabled/suspended account;
+- Account ineligible for recovery;
+- Duplicate requests;
+- Requests from throttled sources;
+- Accounts with multiple identities/aliases;
+- Identifiers differing by letter case or Unicode normalization;
+- Phone numbers in varying international formats.
 
 ### 6.3. Account enumeration
 
-So sánh status, body, response schema, redirect và timing giữa account tồn tại/không tồn tại. Public response cần nhất quán theo privacy policy. Không yêu cầu gửi email thật để chứng minh response giống nhau; kiểm tra queue side effect trong test harness.
+Compare status, body, response schema, redirects, and timing between existing and non-existent accounts. Public responses must stay consistent per privacy policy. Do not require sending real emails to prove parity; inspect queue side effects inside the test harness.
 
-## 7. Kiểm thử identity proofing
+## 7. Testing identity proofing
 
-Identity proofing xác định người yêu cầu có đủ bằng chứng để khôi phục account hay không. Cần phân biệt proofing với việc chỉ kiểm tra một kênh liên hệ.
+Identity proofing determines whether the requester has sufficient evidence to recover the account. Distinguish proofing from merely checking a contact channel.
 
 ### 7.1. Factor verification
 
-Test các tình huống:
-- Password hiện tại còn dùng được;
+Test scenarios:
+- Current password still works;
 - Backup passkey/security key;
-- TOTP hợp lệ/không hợp lệ;
-- Recovery code hợp lệ/đã dùng;
-- Email hoặc SMS verification;
-- Certificate hoặc smart card;
+- Valid/invalid TOTP;
+- Valid/already-used recovery code;
+- Email or SMS verification;
+- Certificate or smart card;
 - IdP assertion/federated proof;
 - Helpdesk identity proofing.
 
-### 7.2. Độc lập giữa proof và destination
+### 7.2. Independence between proof and destination
 
-Nếu người dùng đổi email rồi dùng email mới để xác minh chính việc đổi email đó, flow có thể tự chứng minh bằng dữ liệu do attacker kiểm soát. Test phải đảm bảo recovery destination mới không trở thành bằng chứng duy nhất cho quyền sở hữu account cũ.
+If a user changes an email and then uses the new email to verify that very email change, the flow proves itself using attacker-controlled data. Tests must ensure a new recovery destination cannot serve as the sole proof of owning the existing account.
 
 ### 7.3. Assurance mapping
 
-Mỗi proofing method cần mapping vào policy:
-- Factor đã đăng ký trước hay mới cung cấp;
-- Có chống phishing không;
-- Có ràng buộc với thiết bị/kênh không;
-- Có thể bị relay hoặc SIM swap không;
-- Có cần approval/cooldown không;
-- Action nào được phép sau proof.
+Each proofing method must map to policy:
+- Previously registered factor vs. newly supplied factor;
+- Whether it is phishing-resistant;
+- Whether it binds to a device/channel;
+- Whether it is vulnerable to relay or SIM swap;
+- Whether approval/cooldown is needed;
+- Which actions are permitted after proof.
 
-Không gán mức assurance cao hơn chỉ vì một factor có tên “MFA” hoặc “verified”.
+Never assign higher assurance simply because a factor is labeled “MFA” or “verified.”
 
-## 8. Kiểm thử recovery token và code
+## 8. Testing recovery tokens and codes
 
-Recovery artifact có thể là link token, numeric code, recovery code hoặc transaction handle. Nó phải được bảo vệ như credential.
+Recovery artifacts may be link tokens, numeric codes, recovery codes, or transaction handles. They must be protected as credentials.
 
-### 8.1. Thuộc tính bắt buộc
+### 8.1. Required properties
 
-- Entropy đủ cao với loại artifact;
-- Sinh bằng cryptographically secure random generator;
+- Sufficiently high entropy for the artifact type;
+- Generated by a cryptographically secure random generator;
 - Subject/account binding;
 - Purpose binding;
 - TTL;
 - One-time consumption;
-- Server-side state hoặc verifier phù hợp;
-- Không ghi secret vào log/analytics;
-- Không đặt token vào referrer hoặc third-party resource request;
-- Có thể revoke khi transaction bị hủy hoặc account state thay đổi.
+- Appropriate server-side state or verifier;
+- Never logged to logs/analytics;
+- Never placed in referrers or third-party resource requests;
+- Revocable if the transaction cancels or account state changes.
 
 ### 8.2. Token storage
 
-Nếu token có thể dùng trực tiếp, cân nhắc chỉ lưu verifier/hash phía server. So sánh constant-time khi phù hợp. Không lưu raw token trong database/log nếu không cần. Recovery URL cần tránh bị thu thập bởi analytics, proxy log, browser history hoặc referrer header.
+If a token can be used directly, consider storing only a server-side verifier/hash. Use constant-time comparison where appropriate. Never store raw tokens in databases/logs unnecessarily. Recovery URLs must avoid collection by analytics, proxy logs, browser history, or `Referer` headers.
 
 ### 8.3. Purpose binding
 
-Token reset password không được dùng để thêm passkey, thay email hoặc liên kết IdP. Nếu một transaction cho phép nhiều bước, từng step cần state và authorization riêng.
+A password reset token must not be accepted to add a passkey, change an email, or link an IdP. If a transaction permits multiple steps, each step requires separate state and authorization.
 
-### 8.4. TTL boundary
+### 8.4. TTL boundaries
 
 Test:
-- Token còn hạn một khoảng an toàn;
-- Token đúng tại ranh giới expiry;
-- Token vừa hết hạn;
-- Token hết hạn do transaction bị cancel;
-- Token bị revoke sau khi account suspended;
-- Token bị thay thế bởi transaction mới.
+- Token safely within validity period;
+- Token exactly at expiry boundary;
+- Token just expired;
+- Token expired because transaction was canceled;
+- Token revoked after account suspension;
+- Token superseded by a newer transaction.
 
-Không chỉ kiểm tra token có trường exp; verifier phải thực sự enforce expiry theo clock policy.
+Do not merely check that the token carries an `exp` field; the verifier must actually enforce expiry per clock policy.
 
-## 9. Kiểm thử one-time use và replay
+## 9. Testing one-time use and replay
 
-One-time use phải được bảo đảm ở server bằng state transition nguyên tử.
+One-time use must be guaranteed server-side via atomic state transitions.
 
-### 9.1. Test cơ bản
+### 9.1. Basic tests
 
-- Tiêu thụ token lần đầu: thành công;
-- Tiêu thụ lần thứ hai: từ chối;
-- Dùng token ở purpose khác: từ chối;
-- Dùng token với account khác: từ chối;
-- Dùng token đã revoke: từ chối;
-- Dùng token trong transaction đã hoàn tất: từ chối;
-- Dùng token từ client/session không thỏa binding: từ chối nếu policy yêu cầu.
+- First token consumption: succeeds;
+- Second consumption: rejected;
+- Using token for another purpose: rejected;
+- Using token with another account: rejected;
+- Using revoked token: rejected;
+- Using token in an already-completed transaction: rejected;
+- Using token from a client/session failing binding rules: rejected if required by policy.
 
-### 9.2. Replay qua endpoint khác
+### 9.2. Replay across different endpoints
 
-Nếu cùng token có thể gửi tới endpoint password reset và endpoint enroll MFA, test phải chứng minh chỉ endpoint/purpose đã định mới chấp nhận.
+If the same token can be submitted to both password-reset and MFA-enrollment endpoints, tests must prove only the intended endpoint/purpose accepts it.
 
 ### 9.3. Atomic consumption
 
-Hai request đồng thời có thể cùng đọc token ở trạng thái pending. Verifier phải thực hiện compare-and-set hoặc transaction tương đương để chỉ một request chuyển trạng thái pending sang consumed. Kiểm thử bằng concurrency test, không chỉ gửi hai request tuần tự.
+Two concurrent requests may both read a token in `pending` state. The verifier must perform compare-and-set or an equivalent transaction so only one request transitions `pending` to `consumed`. Verify with concurrency tests, not just two sequential requests.
 
 ~~~mermaid
 sequenceDiagram
@@ -286,337 +286,337 @@ sequenceDiagram
     S-->>B: State already consumed
 ~~~
 
-## 10. Kiểm thử rate limit và brute-force resistance
+## 10. Testing rate limits and brute-force resistance
 
-Recovery code thường có entropy thấp hơn token dài, nên cần giới hạn thử.
+Recovery codes typically carry lower entropy than long tokens, so attempt limits are essential.
 
-Kiểm tra:
-- Giới hạn theo transaction/token reference;
-- Giới hạn theo account pseudonym;
-- Giới hạn theo source/network/client;
-- Progressive delay hoặc challenge;
-- Không cho attacker khóa account nạn nhân chỉ bằng request recovery;
-- Không reset counter chỉ bằng cách tạo transaction mới;
-- Không cho nhiều endpoint có counter độc lập để vượt ngưỡng;
-- Alert khi có pattern thử nhiều code;
-- Thử từ nhiều IP nhưng cùng transaction/account.
+Verify:
+- Limits per transaction/token reference;
+- Limits per account pseudonym;
+- Limits per source/network/client;
+- Progressive delays or challenges;
+- Attackers cannot lock victims out merely by requesting recovery;
+- Counters do not reset simply by creating a new transaction;
+- Multiple endpoints do not maintain independent counters that allow exceeding thresholds;
+- Alerts fire when patterns of guessing multiple codes appear;
+- Attempts from multiple IPs targeting the same transaction/account.
 
-Rate limit không được tiết lộ account existence. Nếu request bị throttle, response cần theo contract privacy và không để header tiết lộ trạng thái account.
+Rate limits must not reveal account existence. If requests are throttled, responses must match privacy contracts and headers must not leak account state.
 
-## 11. Kiểm thử password reset
+## 11. Testing password reset
 
-Password reset thay đổi một credential có quyền xác thực trực tiếp.
+Password reset modifies a credential capable of direct authentication.
 
 ### 11.1. Positive path
 
-- Recovery proof đạt policy;
-- Token đúng subject/purpose;
-- Password mới đạt length/quality policy;
-- Password verifier được cập nhật an toàn;
-- Session/token cũ được xử lý đúng;
-- Thông báo được gửi tới kênh đã xác minh;
-- Audit ghi actor, reason và transaction reference.
+- Recovery proof satisfies policy;
+- Token matches subject/purpose;
+- New password satisfies length/quality policy;
+- Password verifier updates securely;
+- Old sessions/tokens are handled properly;
+- Notification goes to verified channels;
+- Audit records actor, reason, and transaction reference.
 
 ### 11.2. Negative path
 
-- Password mới trùng hoặc thuộc breached-password list theo policy;
-- Token sai/hết hạn/đã dùng;
-- Account bị disable giữa chừng;
-- Proofing không đạt;
-- Password update bị race với một recovery khác;
-- Database update thành công nhưng session revocation thất bại;
-- Notification provider lỗi;
-- Client retry sau timeout.
+- New password duplicates current or appears on breached-password lists per policy;
+- Wrong/expired/already-used token;
+- Account disabled mid-flow;
+- Proofing insufficient;
+- Password update races with another recovery;
+- Database update succeeds yet session revocation fails;
+- Notification provider failure;
+- Client retries after timeout.
 
-### 11.3. Không log password
+### 11.3. Never log passwords
 
-Test log redaction cả application log, reverse proxy, APM, exception, audit và support tooling. Password không được xuất hiện trong request dump hoặc test report.
+Test log redaction across application logs, reverse proxies, APM, exceptions, audits, and support tooling. Passwords must never appear in request dumps or test reports.
 
-## 12. Kiểm thử MFA recovery
+## 12. Testing MFA recovery
 
-MFA recovery có thể ảnh hưởng trực tiếp đến mức bảo đảm của account.
+MFA recovery can directly impact an account's assurance level.
 
 ### 12.1. TOTP
 
-- TOTP hợp lệ trong time step;
-- Code sai;
-- Code hết cửa sổ;
-- Code đã dùng lại nếu verifier áp dụng replay prevention;
-- Clock skew trong giới hạn;
-- Clock skew vượt giới hạn;
+- Valid TOTP within time step;
+- Wrong code;
+- Out-of-window code;
+- Reused code if verifier enforces replay prevention;
+- Clock skew within bounds;
+- Clock skew beyond bounds;
 - Secret rotation;
-- Xóa authenticator cũ sau khi thay.
+- Removal of old authenticator after replacement.
 
-### 12.2. Recovery code
+### 12.2. Recovery codes
 
-- Code hợp lệ và one-time;
-- Code đã consume;
-- Code bị revoke;
-- Code sai nhiều lần;
-- Code thuộc account khác;
-- Bộ code được rotate;
-- Không tiết lộ số lượng code còn lại trước proof phù hợp.
+- Valid, one-time code;
+- Already-consumed code;
+- Revoked code;
+- Repeated wrong codes;
+- Code belonging to another account;
+- Code set rotation;
+- Never disclose remaining code counts before proper proof.
 
 ### 12.3. Push MFA
 
-- User deny;
-- User timeout;
+- User denies;
+- User times out;
 - Push provider outage;
-- Repeated prompt;
+- Repeated prompts;
 - Number matching mismatch;
-- Approval từ device không phù hợp;
-- Challenge không gắn login transaction.
+- Approval from inappropriate device;
+- Challenge unbound to login transaction.
 
-Không xem push timeout là proof thành công. Test phải xác minh một push cũ không thể approve một transaction mới.
+Never treat a push timeout as successful proof. Tests must confirm an old push cannot approve a new transaction.
 
-## 13. Kiểm thử passkey/WebAuthn recovery
+## 13. Testing passkey/WebAuthn recovery
 
-### 13.1. Thêm passkey mới
+### 13.1. Adding a new passkey
 
-Recovery flow có thể cho phép người dùng thêm passkey sau khi proofing. Test:
-- Reauthentication/step-up theo policy;
-- Challenge mới và TTL;
-- Origin và RP ID chính xác;
-- User verification khi cần;
-- Credential ID/public key được lưu đúng account;
-- Không thêm credential nếu transaction đã hết hạn;
-- Không thể thêm passkey cho tenant/account khác;
-- Notification và audit được tạo.
+Recovery flows may let users register a new passkey after proofing. Test:
+- Reauthentication/step-up per policy;
+- Fresh challenge and TTL;
+- Exact origin and RP ID;
+- User verification when required;
+- Credential ID/public key stored for the right account;
+- Cannot add credentials if the transaction expired;
+- Cannot add passkeys to another tenant/account;
+- Notifications and audits emitted.
 
-### 13.2. Credential cũ
+### 13.2. Old credentials
 
-Nếu thiết bị bị mất hoặc compromise:
-- Revoke credential ID ở RP;
-- Kiểm tra assertion từ credential cũ bị từ chối;
-- Kiểm tra session/token liên quan theo policy;
-- Không giả định RP có thể xóa private key trên thiết bị từ xa;
-- Xử lý synced passkey ở account hệ sinh thái theo quy trình riêng.
+If a device is lost or compromised:
+- Revoke the credential ID at the RP;
+- Verify assertions from the old credential are rejected;
+- Verify related sessions/tokens per policy;
+- Never assume the RP can remotely delete private keys on devices;
+- Handle ecosystem-synced passkeys through dedicated procedures.
 
-### 13.3. Attestation và device policy
+### 13.3. Attestation and device policy
 
-Nếu tổ chức yêu cầu authenticator được quản lý, test attestation trust policy, metadata và privacy behavior. Không dùng attestation như bằng chứng identity proofing của con người.
+If the organization requires managed authenticators, test attestation trust policies, metadata, and privacy behavior. Never treat attestation as human identity proofing.
 
-## 14. Kiểm thử certificate và workload credential recovery
+## 14. Testing certificate and workload credential recovery
 
-### 14.1. Client certificate
+### 14.1. Client certificates
 
-- Certificate mới được cấp đúng principal;
-- SAN/EKU/key usage đúng policy;
-- Chain tới trust anchor;
-- Certificate cũ bị revoke;
-- Certificate hết hạn bị từ chối;
-- Private key không bị export nếu policy yêu cầu;
-- Mapping certificate sang account không bị nhầm.
+- New certificate issued to the right principal;
+- SAN/EKU/key usage comply with policy;
+- Chain reaches trust anchor;
+- Old certificate is revoked;
+- Expired certificate is rejected;
+- Private key is not exported if required by policy;
+- Certificate-to-account mappings do not mix up.
 
-### 14.2. Workload identity
+### 14.2. Workload identities
 
-- Workload được cấp credential mới qua control plane;
-- Credential cũ hết hạn/revoke;
-- Service không dùng shared static secret làm bypass;
-- Audience và scope đúng service đích;
-- mTLS peer identity đúng workload;
-- Rotation overlap có thời hạn;
-- Outage của identity control plane không khiến verifier chấp nhận certificate không tin cậy.
+- Workload receives new credentials via the control plane;
+- Old credentials expire/revoke;
+- Services do not use shared static secrets as bypasses;
+- Audience and scopes match target services;
+- mTLS peer identity matches the workload;
+- Rotation overlaps are time-bounded;
+- Identity control plane outages do not cause verifiers to accept untrusted certificates.
 
-### 14.3. Không làm đứt workload khác
+### 14.3. Avoiding disruption to other workloads
 
-Trong môi trường staging, kiểm tra rotation của một workload không ảnh hưởng service identity khác. Certificate chung hoặc key dùng chung cần được phát hiện vì tăng blast radius.
+In staging, verify rotating one workload does not affect other service identities. Shared certificates or shared keys must be flagged because they widen blast radius.
 
-## 15. Kiểm thử session và token sau recovery
+## 15. Testing sessions and tokens post-recovery
 
-Recovery thành công không đảm bảo attacker đã mất quyền nếu session cũ vẫn còn hiệu lực.
+Successful recovery does not guarantee attackers lost access if old sessions remain valid.
 
 ### 15.1. Session inventory
 
-Tạo test fixtures với:
-- Browser session;
-- Mobile session;
-- Refresh token family;
-- Remembered device;
-- API key;
-- Personal access token;
-- Federated session;
-- Workload credential nếu recovery liên quan service.
+Create test fixtures containing:
+- Browser sessions;
+- Mobile sessions;
+- Refresh token families;
+- Remembered devices;
+- API keys;
+- Personal access tokens;
+- Federated sessions;
+- Workload credentials if recovery involves services.
 
-### 15.2. Revocation policy
+### 15.2. Revocation policies
 
-Tùy loại recovery:
-- Password reset có thể revoke tất cả session hoặc session không tin cậy;
-- MFA factor removal có thể revoke session có risk;
-- Passkey compromise cần revoke credential và session liên quan;
-- Email/phone change cần step-up và thông báo;
-- Account takeover recovery thường cần revoke toàn bộ session/token family;
-- Workload key rotation cần thu hồi credential cũ.
+Depending on recovery type:
+- Password reset may revoke all sessions or untrusted sessions;
+- MFA factor removal may revoke risky sessions;
+- Passkey compromise requires revoking the credential and related sessions;
+- Email/phone changes require step-up and notification;
+- Account takeover recovery typically requires revoking all sessions/token families;
+- Workload key rotation requires revoking old credentials.
 
-Policy phải được định nghĩa trước. Test không giả định mọi recovery đều có cùng hành vi.
+Policies must be defined beforehand. Tests must not assume all recovery types share identical behavior.
 
-### 15.3. Race và propagation
+### 15.3. Races and propagation
 
-Kiểm tra:
-- Session store nhận revoke;
-- API gateway và backend cập nhật cache;
-- Refresh token rotation từ chối token cũ;
-- Event bus không mất revoke event;
-- In-flight request xử lý theo policy;
-- Logout/revocation được áp dụng trên nhiều region.
+Verify:
+- Session store receives revocations;
+- API gateway and backend update caches;
+- Refresh token rotation rejects old tokens;
+- Event bus drops no revocation events;
+- In-flight requests follow policy;
+- Logout/revocation takes effect across regions.
 
-## 16. Kiểm thử approval và helpdesk recovery
+## 16. Testing approvals and helpdesk recovery
 
-Human-assisted recovery có nguy cơ social engineering và insider misuse.
+Human-assisted recovery carries social engineering and insider misuse risks.
 
 ### 16.1. Role-based authorization
 
-- Agent không có quyền không thể khởi tạo recovery;
-- Agent không thể tự approve yêu cầu của chính mình;
-- Tenant support chỉ thao tác tenant được cấp;
-- Admin cấp cao cần dual control theo policy;
-- Approval hết hạn không được dùng;
-- Agent rời tổ chức bị revoke quyền;
-- Support action phải có case/purpose.
+- Unauthorized agents cannot initiate recovery;
+- Agents cannot self-approve their own requests;
+- Tenant support operates only within assigned tenants;
+- High-privilege admins require dual control per policy;
+- Expired approvals cannot be used;
+- Departing agents have privileges revoked;
+- Support actions require a case/purpose.
 
 ### 16.2. Separation of duties
 
-Test requester, verifier và approver là các vai trò tách biệt khi policy yêu cầu. Không cho cùng một người thực hiện toàn bộ flow có rủi ro cao.
+Test that requester, verifier, and approver are distinct roles when required by policy. Never permit one person to execute an entire high-risk flow.
 
-### 16.3. Audit và notification
+### 16.3. Audit and notification
 
-Ghi agent ID, approver ID, case ID, subject reference, tenant, purpose, timestamp và quyết định. Notification tới chủ account qua kênh đã xác minh. Không đưa recovery token hoặc bí mật vào ticket.
+Record agent ID, approver ID, case ID, subject reference, tenant, purpose, timestamp, and decision. Notify account owners via verified channels. Never place recovery tokens or secrets inside tickets.
 
-### 16.4. Không tin thông tin công khai
+### 16.4. Never trust public information
 
-Test helpdesk từ chối yêu cầu chỉ dựa trên tên, ngày sinh, chức danh, email công khai hoặc thông tin có thể tìm trên mạng. Proofing phải theo quy trình được phê duyệt.
+Test that helpdesk rejects requests backed only by names, birthdates, job titles, public emails, or online-searchable data. Proofing must follow approved procedures.
 
-## 17. Kiểm thử tenant isolation và identity linking
+## 17. Testing tenant isolation and identity linking
 
-### 17.1. Multi-tenant account
+### 17.1. Multi-tenant accounts
 
-- Recovery request cho tenant A không được đổi credential của principal khác ở tenant B;
-- Membership revoked không được phục hồi tự động;
-- Tenant suspended không được bỏ qua policy;
-- Support tenant A không thể reset account thuộc tenant B;
-- Tenant ID do client gửi không thay thế server-side mapping.
+- Recovery requests for tenant A must never alter credentials of another principal in tenant B;
+- Revoked memberships must never be restored automatically;
+- Suspended tenants must not bypass policy;
+- Support for tenant A cannot reset accounts belonging to tenant B;
+- Client-supplied tenant IDs never override server-side mappings.
 
 ### 17.2. Identity linking
 
-- Không link IdP chỉ vì email trùng;
-- Xác minh quyền kiểm soát identity hiện có và identity mới;
-- Token/assertion phải đúng issuer, audience, nonce và thời hạn;
-- Một external subject đã link account khác thì flow phải xử lý an toàn;
-- Unlink IdP không được làm mất mọi recovery method nếu policy cần dự phòng;
-- Audit ghi actor và cả hai identity reference.
+- Never link an IdP solely due to matching emails;
+- Verify control over both existing and new identities;
+- Tokens/assertions must pass issuer, audience, nonce, and validity checks;
+- External subjects already linked to another account must be handled safely;
+- Unlinking an IdP must not eliminate all recovery methods if backups are required by policy;
+- Audits record the actor and both identity references.
 
-### 17.3. Account merge
+### 17.3. Account merging
 
-Account merge là thao tác nhạy cảm. Test quyền trên cả hai account, resource ownership, tenant membership, credential migration, session revocation và khả năng rollback. Không gộp account tự động dựa vào email giống nhau.
+Account merging is sensitive. Test permissions on both accounts, resource ownership, tenant memberships, credential migrations, session revocations, and rollback capability. Never merge accounts automatically based on identical email addresses.
 
-## 18. Notification, privacy và account enumeration
+## 18. Notifications, privacy, and account enumeration
 
-### 18.1. Public response
+### 18.1. Public responses
 
-Account tồn tại/không tồn tại nên có response contract nhất quán nếu privacy policy yêu cầu. So sánh:
+Existing and non-existent accounts should share a consistent response contract when privacy policy requires it. Compare:
 - HTTP status;
 - Body/schema;
 - Headers;
-- Redirect;
-- Timing distribution;
-- CAPTCHA/rate limit behavior.
+- Redirects;
+- Timing distributions;
+- CAPTCHA/rate-limit behavior.
 
 ### 18.2. Notification delivery
 
-- Recovery request hợp lệ enqueue đúng một notification;
-- Retry không gửi vô hạn;
-- Provider outage được retry có giới hạn;
-- Không gửi tới địa chỉ do attacker vừa thay mà chưa xác minh;
-- Không chứa token trong analytics/log;
-- Người dùng có thể báo recovery không do mình khởi tạo;
-- Notification không tiết lộ dữ liệu nhạy cảm qua subject/preview.
+- Valid recovery requests enqueue exactly one notification;
+- Retries do not send infinitely;
+- Provider outages use bounded retries;
+- Never send to an address just changed by an attacker without verification;
+- Keep tokens out of analytics/logs;
+- Users can report recoveries they did not initiate;
+- Notifications do not leak sensitive data in subjects/previews.
 
-### 18.3. Privacy và retention
+### 18.3. Privacy and retention
 
-Recovery event có thể chứa identifier, source, device và proofing context. Chỉ lưu dữ liệu cần thiết, hạn chế truy cập và retention. Test quyền truy cập support/analyst và audit khi mở evidence.
+Recovery events may contain identifiers, sources, devices, and proofing context. Store only necessary data, restrict access, and enforce retention. Test support/analyst access controls and audit logging when opening evidence.
 
-## 19. Fault injection và resilience testing
+## 19. Fault injection and resilience testing
 
-Recovery phụ thuộc nhiều dịch vụ. Cần kiểm thử partial failure để không tạo state nửa vời.
+Recovery relies on multiple services. Test partial failures to prevent half-committed states.
 
-| Thành phần lỗi | Hành vi cần xác minh |
+| Failing component | Behavior to verify |
 | --- | --- |
-| Email/SMS provider outage | Transaction không tự hoàn tất; retry có giới hạn; public response vẫn an toàn |
-| Recovery store timeout | Không consume token một phần hoặc tạo session sai |
-| Database failover | State transition nhất quán, không nhân đôi credential |
-| Audit pipeline outage | Action nhạy cảm xử lý theo policy; không âm thầm mất evidence |
-| Session store outage | Không bỏ qua session validation |
-| Token revocation outage | Degraded mode hoặc fail closed theo risk |
-| IdP outage | Chỉ dùng alternate issuer đã trust hoặc từ chối |
-| Clock skew | Expiry và one-time policy vẫn nhất quán |
-| Queue redelivery | Notification/job không gây side effect lặp |
-| Region partition | Một transaction chỉ được consume theo consistency policy |
-| Approval service outage | Không tự động coi approval là granted |
-| Rate limiter outage | Fallback limit hoặc fail closed cho flow nhạy cảm |
-| Credential registry outage | Không enroll credential khi không thể xác minh account state |
+| Email/SMS provider outage | Transaction does not self-complete; bounded retries; public response stays safe |
+| Recovery store timeout | Never partially consume tokens or create wrong sessions |
+| Database failover | Consistent state transitions, no duplicate credentials |
+| Audit pipeline outage | Sensitive actions follow fail policy; never silently drop evidence |
+| Session store outage | Never skip session validation |
+| Token revocation outage | Degraded mode or fail closed per risk |
+| IdP outage | Use only trusted alternate issuers or reject |
+| Clock skew | Expiry and one-time policies remain consistent |
+| Queue redelivery | Notifications/jobs cause no duplicate side effects |
+| Region partition | A transaction is consumed only per consistency policy |
+| Approval service outage | Never automatically treat approvals as granted |
+| Rate limiter outage | Fallback limit or fail closed for sensitive flows |
+| Credential registry outage | Never enroll credentials when account state cannot be verified |
 
-### 19.1. Partial commit
+### 19.1. Partial commits
 
-Ví dụ password verifier đã cập nhật nhưng session revoke thất bại. Hệ thống cần transaction/outbox/reconciliation để đưa các bước liên quan về trạng thái nhất quán. Test phải xác minh retry không làm password reset nhiều lần hoặc để credential cũ tiếp tục hoạt động ngoài policy.
+For example, password verifier updated yet session revocation failed. The system requires transactions/outboxes/reconciliation to bring related steps to a consistent state. Tests must confirm retries do not reset passwords repeatedly or leave old credentials active outside policy.
 
 ### 19.2. Compensation
 
-Một số bước không thể rollback hoàn toàn, như email đã gửi hoặc credential đã được tạo. Thiết kế compensating action: revoke credential mới, cancel transaction, notify owner và yêu cầu điều tra.
+Some steps cannot be fully rolled back, like emails already sent or credentials already created. Design compensating actions: revoke new credentials, cancel transactions, notify owners, and trigger investigations.
 
-## 20. Concurrency, race condition và idempotency
+## 20. Concurrency, race conditions, and idempotency
 
-Các request đồng thời thường xuất hiện khi người dùng double-click, client retry hoặc attacker gửi token song song.
+Concurrent requests frequently occur from double-clicks, client retries, or attackers firing tokens in parallel.
 
 Test:
-- Hai request consume cùng token;
-- Hai password reset cùng account;
-- Hai helpdesk agent approve cùng case;
-- Factor enrollment đồng thời với factor removal;
-- Recovery và account suspension cùng lúc;
-- Recovery và session revoke cùng lúc;
-- Event revoke tới trước/sau session creation;
-- Retry sau khi client timeout nhưng server đã commit.
+- Two requests consuming the same token;
+- Two password resets for the same account;
+- Two helpdesk agents approving the same case;
+- Factor enrollment racing with factor removal;
+- Recovery concurrent with account suspension;
+- Recovery concurrent with session revocation;
+- Revocation events arriving before/after session creation;
+- Retries after client timeouts when the server already committed.
 
-Dùng idempotency key và state machine có transition nguyên tử. Không dựa vào frontend disable button để bảo vệ one-time operation.
+Use idempotency keys and state machines with atomic transitions. Never rely on frontend disabled buttons to protect one-time operations.
 
-## 21. Test automation và phân lớp kiểm thử
+## 21. Test automation and testing layers
 
-Một recovery test suite nên có nhiều tầng:
+A recovery test suite should span multiple layers:
 
-| Tầng test | Phạm vi | Mục tiêu |
+| Test layer | Scope | Objective |
 | --- | --- | --- |
-| Unit | Token verifier, state machine, policy function | Boundary, purpose, TTL và state transition |
-| Component | Recovery service + database/queue fake | Persistence, idempotency và rollback |
-| Integration | IdP, email/SMS sandbox, session service | Trust, token, notification và revocation |
-| End-to-end | Browser/mobile flow | UX, accessibility và complete journey |
+| Unit | Token verifiers, state machines, policy functions | Boundaries, purpose, TTL, and state transitions |
+| Component | Recovery service + fake database/queue | Persistence, idempotency, and rollback |
+| Integration | IdP, email/SMS sandbox, session service | Trust, tokens, notifications, and revocation |
+| End-to-end | Browser/mobile flows | UX, accessibility, and complete journeys |
 | Security negative | Replay, tampering, wrong subject/purpose | Bypass resistance |
-| Concurrency | Parallel consume/approve/update | Atomicity và race |
-| Resilience/chaos | Timeout, outage, partition, redelivery | Failure safety |
-| Regression | Known vulnerability scenarios | Ngăn tái xuất hiện lỗi |
+| Concurrency | Parallel consume/approve/update | Atomicity and races |
+| Resilience/chaos | Timeouts, outages, partitions, redelivery | Failure safety |
+| Regression | Known vulnerability scenarios | Prevent bug recurrence |
 
-### 21.1. Deterministic test
+### 21.1. Deterministic tests
 
-Dùng fake clock, seeded test data, isolated namespace và deterministic provider stub. Không dựa vào sleep dài hoặc provider Internet thật cho unit test.
+Use fake clocks, seeded test data, isolated namespaces, and deterministic provider stubs. Never depend on long sleeps or live internet providers for unit tests.
 
-### 21.2. Property-based test
+### 21.2. Property-based tests
 
-Có thể tạo nhiều combination của:
-- Token state;
-- Account state;
-- Purpose;
-- Subject;
-- Expiry;
-- Retry count;
-- Tenant;
+Generate combinations of:
+- Token states;
+- Account states;
+- Purposes;
+- Subjects;
+- Expiries;
+- Retry counts;
+- Tenants;
 - Concurrent requests.
 
-Property quan trọng: không có input nào làm transaction đã consumed chuyển lại thành pending hoặc cho phép subject khác sử dụng artifact.
+Key property: no input sequence can ever revert a `consumed` transaction back to `pending` or allow another subject to use an artifact.
 
-### 21.3. Contract test
+### 21.3. Contract tests
 
-Kiểm tra API schema, status semantics, event schema, notification contract và error mapping giữa recovery service, IdP, gateway, helpdesk và session service.
+Verify API schemas, status semantics, event schemas, notification contracts, and error mappings across the recovery service, IdP, gateway, helpdesk, and session service.
 
-## 22. Pseudocode recovery transaction an toàn
+## 22. Pseudocode for a safe recovery transaction
 
 ~~~text
 complete_recovery(token, requested_change, request_context):
@@ -646,145 +646,145 @@ complete_recovery(token, requested_change, request_context):
     return recovery_completed_without_disclosing_secrets()
 ~~~
 
-Đây là pseudocode khái niệm. Triển khai thực tế cần transaction boundary, outbox, idempotency, concurrency control, secure token comparison, password KDF, WebAuthn/PKI library đã kiểm chứng và xử lý partial failure. Không tự triển khai thuật toán mật mã.
+This is conceptual pseudocode. Real implementations need transaction boundaries, outboxes, idempotency, concurrency controls, secure token comparisons, password KDFs, vetted WebAuthn/PKI libraries, and partial-failure handling. Never implement cryptographic algorithms yourself.
 
-## 23. Test case matrix tổng hợp
+## 23. Comprehensive test case matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 | --- | --- | --- |
-| REC-001 | Account hợp lệ yêu cầu recovery | Tạo transaction pending và notification |
-| REC-002 | Identifier không tồn tại | Public response không phân biệt |
-| REC-003 | Account suspended | Không hoàn tất recovery ngoài policy |
-| REC-004 | Proof hợp lệ | Cho phép bước tiếp theo |
-| REC-005 | Proof sai | Từ chối và audit |
-| REC-006 | Proof từ channel mới chưa xác minh | Không đủ điều kiện một mình |
-| REC-007 | Token đúng subject/purpose | Chấp nhận nếu còn hạn |
-| REC-008 | Token sai subject | Từ chối |
-| REC-009 | Token sai purpose | Từ chối |
-| REC-010 | Token hết hạn | Từ chối |
-| REC-011 | Token đã revoke | Từ chối |
-| REC-012 | Token replay | Chỉ lần đầu được consume |
-| REC-013 | Hai request consume đồng thời | Chỉ một thành công |
+| REC-001 | Valid account requests recovery | Pending transaction and notification created |
+| REC-002 | Non-existent identifier | Indistinguishable public response |
+| REC-003 | Suspended account | Recovery does not complete outside policy |
+| REC-004 | Valid proof | Next step permitted |
+| REC-005 | Wrong proof | Rejected and audited |
+| REC-006 | Proof from unverified new channel | Insufficient alone |
+| REC-007 | Token with right subject/purpose | Accepted if unexpired |
+| REC-008 | Token with wrong subject | Rejected |
+| REC-009 | Token with wrong purpose | Rejected |
+| REC-010 | Expired token | Rejected |
+| REC-011 | Revoked token | Rejected |
+| REC-012 | Token replay | Consumed only on first use |
+| REC-013 | Two concurrent consume requests | Only one succeeds |
 | REC-014 | Brute force recovery code | Rate limit/challenge |
-| REC-015 | Password reset hợp lệ | Verifier đổi, audit và revoke theo policy |
-| REC-016 | Password reset sau khi account bị disable | Từ chối |
-| REC-017 | Recovery code đã dùng | Từ chối |
-| REC-018 | TOTP ngoài time window | Từ chối |
-| REC-019 | MFA push cũ được approve | Không hoàn tất transaction mới |
-| REC-020 | Thêm passkey sau recovery | RP/origin/challenge/UV đúng policy |
-| REC-021 | Assertion từ origin khác | Từ chối |
-| REC-022 | Certificate không trusted | Từ chối |
-| REC-023 | Workload credential rotation | Credential mới hoạt động, credential cũ bị xử lý |
-| REC-024 | Session cũ sau account takeover recovery | Revoke theo policy |
-| REC-025 | Refresh token cũ được reuse | Từ chối/alert |
-| REC-026 | Helpdesk agent thiếu role | DENY |
-| REC-027 | Requester tự approve | DENY nếu separation required |
-| REC-028 | Approval hết hạn | Từ chối |
-| REC-029 | Support sai tenant | DENY |
-| REC-030 | Identity link theo email trùng | Không tự động link |
-| REC-031 | Email provider outage | Không tạo trạng thái hoàn tất giả |
-| REC-032 | Audit store outage | Hành động nhạy cảm theo fail policy |
-| REC-033 | Session revoke service outage | Outbox/retry hoặc degraded policy |
-| REC-034 | Queue redelivery | Không gửi side effect vô hạn |
-| REC-035 | Client retry sau timeout | Idempotent result |
-| REC-036 | Account suspension race | Không hoàn tất nếu policy không cho phép |
-| REC-037 | Tenant membership revoke | Không khôi phục quyền membership |
-| REC-038 | Recovery notification | Gửi tới channel đã xác minh |
-| REC-039 | Log inspection | Không có password/token/OTP |
-| REC-040 | Recovery complete | Credential/session/audit state nhất quán |
+| REC-015 | Valid password reset | Verifier updated, audited, and revoked per policy |
+| REC-016 | Password reset after account disabled | Rejected |
+| REC-017 | Already-used recovery code | Rejected |
+| REC-018 | Out-of-window TOTP | Rejected |
+| REC-019 | Old MFA push approved | Does not complete new transaction |
+| REC-020 | Add passkey after recovery | RP/origin/challenge/UV follow policy |
+| REC-021 | Assertion from wrong origin | Rejected |
+| REC-022 | Untrusted certificate | Rejected |
+| REC-023 | Workload credential rotation | New credential works, old handled |
+| REC-024 | Old sessions after account takeover recovery | Revoked per policy |
+| REC-025 | Old refresh token reused | Rejected/alerted |
+| REC-026 | Helpdesk agent lacking role | DENY |
+| REC-027 | Requester self-approves | DENY if separation required |
+| REC-028 | Expired approval | Rejected |
+| REC-029 | Wrong-tenant support | DENY |
+| REC-030 | Identity link on matching email | Never auto-linked |
+| REC-031 | Email provider outage | No false completed state created |
+| REC-032 | Audit store outage | Sensitive actions follow fail policy |
+| REC-033 | Session revoke service outage | Outbox/retry or degraded policy |
+| REC-034 | Queue redelivery | No infinite side effects |
+| REC-035 | Client retry after timeout | Idempotent result |
+| REC-036 | Account suspension race | Does not complete if disallowed by policy |
+| REC-037 | Revoked tenant membership | Membership privileges not restored |
+| REC-038 | Recovery notification | Sent to verified channel |
+| REC-039 | Log inspection | No passwords/tokens/OTPs |
+| REC-040 | Recovery complete | Credential/session/audit state consistent |
 
-## 24. Đo chất lượng recovery
+## 24. Measuring recovery quality
 
-Ngoài việc test pass/fail, cần đo chất lượng và tác động vận hành.
+Beyond pass/fail tests, measure quality and operational impact.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Recovery completion rate | Tỷ lệ flow hợp lệ hoàn tất |
-| Recovery abandonment | Người dùng bỏ dở ở bước nào |
-| Proofing failure rate | Tỷ lệ proof không đạt |
-| Recovery latency | Thời gian từ request tới hoàn tất |
-| Token replay rejection | Số lần replay bị chặn |
-| Recovery abuse rate | Tỷ lệ request bị đánh dấu abuse |
-| False rejection rate | Người hợp lệ bị từ chối nhầm |
-| Session revocation latency | Thời gian revoke lan tới service |
-| Notification delivery rate | Tỷ lệ notification được provider xác nhận |
-| Helpdesk override rate | Tỷ lệ recovery cần human override |
-| Cross-tenant deny count | Số attempt truy cập sai tenant bị chặn |
-| Audit completeness | Tỷ lệ recovery transaction có đủ evidence |
+| Recovery completion rate | Proportion of valid flows completing |
+| Recovery abandonment | Where users drop off |
+| Proofing failure rate | Proportion of proofs failing |
+| Recovery latency | Time from request to completion |
+| Token replay rejections | Number of replays blocked |
+| Recovery abuse rate | Proportion of requests flagged as abuse |
+| False rejection rate | Legitimate users wrongly denied |
+| Session revocation latency | Time for revocation to reach services |
+| Notification delivery rate | Proportion confirmed by providers |
+| Helpdesk override rate | Proportion needing human overrides |
+| Cross-tenant deny count | Cross-tenant attempts blocked |
+| Audit completeness | Proportion of recovery transactions with full evidence |
 
-Không tối ưu completion rate bằng cách làm proofing yếu đi. Cần cân bằng user recovery, account security và support cost.
+Never optimize completion rate by weakening proofing. Balance user recovery, account security, and support cost.
 
-## 25. Những lỗi kiểm thử thường gặp
+## 25. Common testing mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ test happy path | Bỏ sót replay/race/bypass | Negative, abuse và concurrency suite |
-| Test token tuần tự בלבד | Không phát hiện double consume | Parallel race test |
-| Chỉ test UI | API có thể bypass | API/component/integration tests |
-| Dùng provider thật | Test flaky và gửi tin thật | Sandbox/stub |
-| Không kiểm tra session cũ | Attacker vẫn giữ quyền | Session/token inventory test |
-| Không test tenant | Cross-tenant recovery | Subject + tenant binding tests |
-| Không test notification | Owner không biết recovery lạ | Delivery/retry/privacy test |
-| Log raw token để debug | Recovery secret bị lộ | Redaction assertion |
-| Dựa vào frontend disable | Request song song vẫn consume | Server-side atomic state |
-| Không test outage | Partial state không nhất quán | Fault injection và compensation |
-| Test account production | Rủi ro khóa/đổi credential thật | Isolated staging fixtures |
-| Không cleanup fixture | Test sau phụ thuộc trạng thái cũ | Reset và cleanup owner |
-| Không test clock boundary | Token expiry sai | Fake clock + boundary integration |
-| Không review disposition | Không học từ lỗi | Test report và incident mapping |
+| Testing only happy paths | Misses replays/races/bypasses | Negative, abuse, and concurrency suites |
+| Testing tokens only sequentially | Misses double consumption | Parallel race tests |
+| Testing only the UI | APIs can be bypassed | API/component/integration tests |
+| Using live providers | Flaky tests and real messages sent | Sandboxes/stubs |
+| Not checking old sessions | Attackers retain access | Session/token inventory tests |
+| Not testing tenants | Cross-tenant recovery | Subject + tenant binding tests |
+| Not testing notifications | Owners miss unauthorized recoveries | Delivery/retry/privacy tests |
+| Logging raw tokens to debug | Recovery secrets leaked | Redaction assertions |
+| Relying on frontend disabled buttons | Parallel requests still consume | Server-side atomic state |
+| Not testing outages | Inconsistent partial states | Fault injection and compensation |
+| Testing production accounts | Risk of locking/altering real credentials | Isolated staging fixtures |
+| Not cleaning up fixtures | Subsequent tests depend on stale state | Reset and cleanup owners |
+| Not testing clock boundaries | Broken token expiry | Fake clocks + boundary integration |
+| Not reviewing dispositions | Failing to learn from defects | Test reports and incident mapping |
 
-## 26. Checklist production acceptance
+## 26. Production acceptance checklist
 
-1. **Flow model:** Recovery state machine và trust boundary được tài liệu hóa?
-2. **Eligibility:** Account state và recovery policy được kiểm tra server-side?
-3. **Proofing:** Factor và identity proofing đáp ứng assurance của action?
-4. **Subject binding:** Recovery transaction gắn đúng principal/account?
-5. **Purpose binding:** Token chỉ dùng cho đúng mục đích?
-6. **Entropy:** Token/code có entropy phù hợp và được sinh an toàn?
-7. **TTL:** Expiry được enforce ở issuer và verifier?
-8. **One-time:** Atomic consume và replay rejection hoạt động?
-9. **Abuse:** Rate limit đa chiều và không tạo lockout DoS?
-10. **Enumeration:** Public response không lộ account state?
-11. **Credential update:** Password/passkey/MFA/certificate được thay đổi đúng?
-12. **Revocation:** Credential/session/token cũ được xử lý theo policy?
-13. **Tenant:** Membership và resource authorization được kiểm tra lại?
-14. **Helpdesk:** RBAC, purpose, approval, separation of duties và audit?
-15. **Notification:** Gửi tới channel đã xác minh, retry idempotent và không lộ secret?
-16. **Privacy:** Log, APM, ticket và analytics đã redacted?
-17. **Resilience:** Outage/partial commit/retry/queue redelivery được xử lý?
-18. **Concurrency:** Parallel consume/approve/change không vượt state machine?
-19. **Observability:** Có metric abuse, completion, revocation latency và audit completeness?
-20. **Test evidence:** Có test report, fixture cleanup và owner sign-off?
+1. **Flow model:** Are the recovery state machine and trust boundaries documented?
+2. **Eligibility:** Are account state and recovery policies checked server-side?
+3. **Proofing:** Do factors and identity proofing meet the action's assurance?
+4. **Subject binding:** Are recovery transactions bound to the right principal/account?
+5. **Purpose binding:** Are tokens usable only for their intended purpose?
+6. **Entropy:** Do tokens/codes have suitable entropy and secure generation?
+7. **TTL:** Is expiry enforced by both issuer and verifier?
+8. **One-time:** Do atomic consumption and replay rejection work?
+9. **Abuse:** Are multi-dimensional rate limits in place without lockout DoS?
+10. **Enumeration:** Do public responses avoid leaking account state?
+11. **Credential update:** Are passwords/passkeys/MFA/certificates updated properly?
+12. **Revocation:** Are old credentials/sessions/tokens handled per policy?
+13. **Tenant:** Are memberships and resource authorizations rechecked?
+14. **Helpdesk:** Are RBAC, purpose, approval, separation of duties, and audits enforced?
+15. **Notification:** Sent to verified channels, idempotent retries, and no leaked secrets?
+16. **Privacy:** Are logs, APM, tickets, and analytics redacted?
+17. **Resilience:** Are outages/partial commits/retries/queue redeliveries handled?
+18. **Concurrency:** Are parallel consumes/approvals/changes prevented from breaking the state machine?
+19. **Observability:** Are metrics in place for abuse, completion, revocation latency, and audit completeness?
+20. **Test evidence:** Are test reports, fixture cleanups, and owner sign-offs complete?
 
-## 27. Bài tập tình huống
+## 27. Case study exercise
 
-Một nền tảng học tập cho phép người dùng reset password bằng link gửi email. Recovery token có TTL 24 giờ và được lưu raw trong database. Endpoint chỉ kiểm tra token đúng, không kiểm tra purpose hoặc account state. Sau khi đổi password, session trên thiết bị cũ vẫn hoạt động. Helpdesk có thể thêm passkey mới nếu người gọi cung cấp tên và email. Một số tenant có policy yêu cầu phishing-resistant MFA cho giảng viên và admin.
+A learning platform lets users reset passwords via an email link. The recovery token has a 24-hour TTL and is stored raw in the database. The endpoint checks only whether the token matches, without checking purpose or account status. After changing passwords, sessions on old devices remain active. Helpdesk staff can add a new passkey if callers supply a name and email. Some tenants have policies requiring phishing-resistant MFA for instructors and admins.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định ít nhất **mười lỗ hổng** trong recovery flow.
-2. Thiết kế lại token với entropy, verifier storage, TTL, subject/purpose binding và one-time consumption.
-3. Viết test cho replay, concurrent consume, account suspension và token purpose mismatch.
-4. Xác định credential/session/token nào phải revoke sau password reset và passkey replacement.
-5. Thiết kế helpdesk proofing, approval và tenant-scoped authorization.
-6. Đảm bảo recovery không hạ assurance của admin/giảng viên xuống email-only.
-7. Viết test cho notification, enumeration, log redaction và provider outage.
-8. Đề xuất metric để theo dõi completion, abuse, false rejection và revocation latency.
+1. Identify at least **ten vulnerabilities** in the recovery flow.
+2. Redesign the token with entropy, verifier storage, TTL, subject/purpose binding, and one-time consumption.
+3. Write tests for replay, concurrent consumption, account suspension, and token purpose mismatch.
+4. Determine which credentials/sessions/tokens must be revoked after password reset and passkey replacement.
+5. Design helpdesk proofing, approvals, and tenant-scoped authorization.
+6. Ensure recovery never downgrades admin/instructor assurance to email-only.
+7. Write tests for notifications, enumeration, log redaction, and provider outages.
+8. Propose metrics to track completion, abuse, false rejections, and revocation latency.
 
-**Gợi ý đối chiếu:** Token cần verifier, TTL ngắn, subject/purpose binding và atomic one-time use; password reset cần xử lý session cũ; helpdesk cần proofing và separation of duties; tenant policy quyết định assurance; audit và notification phải bảo vệ secret.
+**Reference guide:** Tokens need verifiers, short TTLs, subject/purpose binding, and atomic one-time use; password resets must handle old sessions; helpdesk requires proofing and separation of duties; tenant policies dictate assurance; audits and notifications must protect secrets.
 
-## 28. Ghi nhớ
+## 28. Key takeaways
 
-- **Recovery test** kiểm chứng cả chức năng khôi phục và khả năng chống chiếm tài khoản qua đường recovery.
-- Recovery là stateful security transaction gồm proofing, approval, artifact, credential change, revocation, notification và audit.
-- Token/code cần entropy, TTL, subject binding, purpose binding, one-time consumption và replay protection.
-- Concurrency test phải chứng minh chỉ một request tiêu thụ transaction; frontend không thể bảo vệ state machine.
-- Password, MFA, passkey và certificate recovery có policy và failure mode riêng.
-- Recovery thành công cần xử lý session, refresh token, API key và credential cũ theo risk.
-- Helpdesk/admin cần least privilege, purpose, approval, separation of duties và audit.
-- Tenant membership và identity linking phải được xác minh; không tự gộp account theo email.
-- Fault injection, queue retry, partial commit và provider outage cần được kiểm thử.
-- Test fixture phải cô lập; không dùng credential hoặc dữ liệu người dùng production.
-- Quality metrics cần đo completion, abuse, false rejection, latency và revocation propagation.
+- **Recovery testing** verifies both recovery functionality and resistance to account takeover via recovery paths.
+- Recovery is a stateful security transaction spanning proofing, approval, artifacts, credential updates, revocation, notifications, and auditing.
+- Tokens/codes require entropy, TTL, subject binding, purpose binding, one-time consumption, and replay protection.
+- Concurrency tests must prove only one request consumes a transaction; frontends cannot protect state machines.
+- Password, MFA, passkey, and certificate recovery each have distinct policies and failure modes.
+- Successful recovery must handle old sessions, refresh tokens, API keys, and credentials according to risk.
+- Helpdesk/admins require least privilege, purpose, approval, separation of duties, and auditing.
+- Tenant memberships and identity linking must be verified; never auto-merge accounts by email.
+- Fault injection, queue retries, partial commits, and provider outages must be tested.
+- Test fixtures must be isolated; never use production credentials or user data.
+- Quality metrics must track completion, abuse, false rejections, latency, and revocation propagation.
 
-Recovery an toàn khi **người sở hữu hợp lệ có thể khôi phục quyền truy cập bằng bằng chứng phù hợp, còn mọi token, credential, session và thao tác hỗ trợ đều bị ràng buộc với đúng account, purpose, thời hạn và policy**.
+Recovery is secure when **legitimate owners can regain access using appropriate evidence, while every token, credential, session, and support action remains bound to the right account, purpose, validity period, and policy**.

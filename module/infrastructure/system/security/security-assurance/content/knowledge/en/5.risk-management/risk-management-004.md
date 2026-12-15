@@ -1,231 +1,231 @@
-# Vulnerability (lỗ hổng bảo mật) trong quản lý rủi ro và security assurance
+# Vulnerabilities in Risk Management and Security Assurance
 
-Một công cụ quét báo rằng một thư viện của hệ thống Java có lỗ hổng nghiêm trọng. Cùng lúc đó, tester phát hiện API trả dữ liệu khách hàng mà không kiểm tra quyền trên từng bản ghi, dù API này không có cảnh báo từ scanner. Đội kỹ thuật nên sửa vấn đề nào trước? Và sau khi sửa, **bằng chứng nào đủ để kết luận rủi ro đã giảm**?
+A scanner reports that a library in a Java system has a critical vulnerability. At the same time, a tester discovers that an API returns customer data without checking record-level permissions, even though the scanner raised no alert for this API. Which issue should the engineering team fix first? And after fixing it, **what evidence is sufficient to conclude that risk has been reduced**?
 
-Để trả lời, cần hiểu đúng **vulnerability** — lỗ hổng bảo mật — và đặt việc quản lý lỗ hổng trong bối cảnh **rủi ro, mục tiêu bảo mật, security controls và security assurance**.
+To answer these questions, we need to understand **vulnerability** accurately and place vulnerability management within the context of **risk, security objectives, security controls, and security assurance**.
 
-Trong module `SECURITY_SECURITY_ASSURANCE`, mục tiêu là hình thành cách **đánh giá có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật: từ phân tích rủi ro và xác lập yêu cầu, qua thiết kế controls và kiểm thử/audit, đến khắc phục phát hiện và tái đánh giá liên tục. Vì vậy, vulnerability là điểm bắt đầu để điều tra và ra quyết định; một cảnh báo đơn lẻ không tự chứng minh rằng hệ thống đã bị xâm nhập, và một lần quét “không có lỗi” cũng không chứng minh hệ thống an toàn tuyệt đối.
+In the `SECURITY_SECURITY_ASSURANCE` module, the goal is to establish an **evidence-based assessment** showing that a system meets its security objectives: from risk analysis and requirement definition, through control design and testing/auditing, to finding remediation and continuous reassessment. Therefore, a vulnerability is a starting point for investigation and decision-making; a single alert does not prove the system has been compromised, nor does a "clean" scan prove absolute security.
 
-> **Ý chính:** Lỗ hổng là một điểm yếu có thể bị khai thác để gây ảnh hưởng bất lợi đến bảo mật. **Rủi ro** phụ thuộc thêm vào bối cảnh khai thác, khả năng xảy ra, tài sản và tác động. **Assurance** yêu cầu chứng cứ cho cả nhận định về lỗ hổng lẫn hiệu quả của hành động giảm rủi ro.
+> **Key point:** A vulnerability is a weakness that can be exploited to adversely affect security. **Risk** further depends on exploitation context, likelihood, assets, and impact. **Assurance** requires evidence for both vulnerability claims and the effectiveness of risk-reduction actions.
 
-## 1. Vulnerability là gì?
+## 1. What Is a Vulnerability?
 
-**Vulnerability (lỗ hổng bảo mật)** là điểm yếu trong thiết kế, triển khai, cấu hình, quy trình hoặc vận hành có thể bị tác nhân đe dọa khai thác, trong những điều kiện nhất định, để làm suy giảm mục tiêu bảo mật như tính bí mật, toàn vẹn, sẵn sàng hoặc tính xác thực.
+A **vulnerability** is a weakness in design, implementation, configuration, process, or operations that can be exploited by a threat actor, under certain conditions, to degrade security objectives such as confidentiality, integrity, availability, or authenticity.
 
-Một vulnerability có thể xuất phát từ:
+A vulnerability can stem from:
 
-- **Mã nguồn hoặc logic nghiệp vụ:** kiểm tra phân quyền thiếu, SQL injection, xử lý phiên sai, kiểm tra giới hạn giao dịch không đúng.
-- **Phần mềm phụ thuộc:** thư viện, runtime, máy chủ web hoặc image chứa thành phần có lỗ hổng đã biết.
-- **Cấu hình:** cổng quản trị mở công khai, IAM cấp quyền quá rộng, tắt xác minh chứng chỉ, lưu trữ không có kiểm soát truy cập.
-- **Kiến trúc và tích hợp:** sai ranh giới tin cậy, API nội bộ được gọi từ nguồn không đáng tin, hệ thống nhận webhook không xác minh nguồn.
-- **Quy trình và vận hành:** thiếu phê duyệt cấp quyền, dùng secret bị lộ, chậm thu hồi khóa, backup không được bảo vệ hoặc không được kiểm chứng khả năng khôi phục.
+- **Source code or business logic:** missing authorization checks, SQL injection, improper session handling, flawed transaction limit validation.
+- **Software dependencies:** libraries, runtimes, web servers, or container images containing components with known flaws.
+- **Configuration:** publicly exposed admin ports, overly broad IAM permissions, disabled certificate validation, storage lacking access controls.
+- **Architecture and integrations:** broken trust boundaries, internal APIs callable from untrusted sources, webhook receivers lacking source verification.
+- **Processes and operations:** missing access approvals, using leaked secrets, slow key rotation, unprotected backups or untested recovery capabilities.
 
-Không phải mọi bug đều là lỗ hổng bảo mật. Một lỗi làm căn chỉnh UI sai thường là vấn đề chất lượng sản phẩm; một lỗi cho phép đọc dữ liệu của người khác là vulnerability vì nó có thể phá vỡ tính bí mật. Mặt khác, những lỗ hổng nghiêm trọng có thể bắt nguồn từ **hành vi chương trình hoàn toàn đúng theo đặc tả chức năng**, nếu đặc tả đã thiếu yêu cầu bảo mật.
+Not every bug is a security vulnerability. A UI alignment defect is normally a product quality issue; a bug allowing one user to read another's data is a vulnerability because it can break confidentiality. Conversely, severe vulnerabilities can arise from **program behavior that completely follows functional specifications**, if those specifications omitted security requirements.
 
-### Ví dụ ngắn
+### Brief Example
 
-Một API `GET /api/orders/{orderId}` chỉ kiểm tra người dùng đã đăng nhập rồi tải đơn hàng theo `orderId`. Người dùng A có thể cung cấp ID của đơn thuộc B và nhận dữ liệu B. Đây là lỗ hổng **Broken Object Level Authorization (BOLA)**: điểm yếu nằm trong **logic kiểm tra quyền theo tài nguyên**, không nhất thiết nằm ở mật mã hoặc ở thư viện có CVE.
+An API `GET /api/orders/{orderId}` checks only whether the user is logged in, then loads the order by `orderId`. User A can supply the ID of an order belonging to B and receive B's data. This is a **Broken Object Level Authorization (BOLA)** vulnerability: the weakness lies in **resource-level authorization logic**, not necessarily in cryptography or in a library with a CVE.
 
-Nếu endpoint chỉ tồn tại trong môi trường test tách biệt, xác suất và tác động thực tế sẽ khác một endpoint production mở Internet chứa dữ liệu thanh toán. **Cùng một dạng điểm yếu có thể tạo ra mức rủi ro khác nhau** khi tài sản và khả năng tiếp cận khác nhau.
+If the endpoint exists only in an isolated test environment, real likelihood and impact differ from an Internet-facing production endpoint holding payment data. **The same type of weakness can produce different risk levels** when assets and reachability differ.
 
-## 2. Phân biệt weakness, vulnerability, threat, exploit, exposure và risk
+## 2. Distinguishing Weakness, Vulnerability, Threat, Exploit, Exposure, and Risk
 
-Những thuật ngữ này liên hệ nhau nhưng trả lời những câu hỏi khác nhau.
+These terms relate closely yet answer different questions.
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Weakness (điểm yếu)** | Sai sót hoặc đặc điểm bất lợi ở thiết kế/triển khai/quy trình, có thể dẫn tới lỗ hổng | API không có kiểm tra owner của đơn hàng |
-| **Vulnerability (lỗ hổng)** | Điểm yếu có thể bị lợi dụng trong bối cảnh nhất định để vi phạm mục tiêu bảo mật | Người dùng A có thể đọc đơn B qua API |
-| **Threat (mối đe dọa)** | Tác nhân hoặc sự kiện có khả năng gây tổn hại | Tài khoản độc hại cố lấy dữ liệu khách hàng khác |
-| **Exploit (khai thác)** | Hành động, kỹ thuật hoặc công cụ tận dụng vulnerability | Gửi yêu cầu truy xuất tài nguyên không thuộc quyền của mình |
-| **Exposure (mức phơi lộ)** | Mức độ tài sản hoặc bề mặt tấn công có thể bị tiếp cận | API truy cập công khai qua Internet |
-| **Impact (tác động)** | Thiệt hại nếu tình huống xảy ra | Lộ dữ liệu, thay đổi giao dịch, gián đoạn dịch vụ |
-| **Likelihood (khả năng xảy ra)** | Mức khả tín của việc kịch bản rủi ro thành hiện thực trong bối cảnh xác định | Phụ thuộc quyền truy cập cần có, điều kiện khai thác, sự quan tâm của đối thủ và controls hiện hữu |
-| **Risk (rủi ro)** | Khả năng một sự kiện tác động bất lợi đến mục tiêu, xem xét cả khả năng xảy ra và hậu quả | Rủi ro lộ dữ liệu khách hàng do BOLA |
-| **Finding (phát hiện)** | Điều được ghi nhận trong scan, test, audit hoặc điều tra; cần xác minh và phân loại | Scanner báo phiên bản thư viện có CVE liên quan |
+| **Weakness** | Flaw or adverse characteristic in design/implementation/process that can lead to a vulnerability | API lacks order owner validation |
+| **Vulnerability** | Weakness that can be leveraged under specific conditions to violate security objectives | User A can read B's order via API |
+| **Threat** | Actor or event with potential to cause harm | Malicious account attempting to obtain other customers' data |
+| **Exploit** | Action, technique, or tool taking advantage of a vulnerability | Sending requests to retrieve unauthorized resources |
+| **Exposure** | Degree to which an asset or attack surface is reachable | API publicly accessible over the Internet |
+| **Impact** | Damage if the scenario occurs | Data disclosure, transaction alteration, service disruption |
+| **Likelihood** | Plausibility of the risk scenario materializing in a defined context | Depends on required access, exploit conditions, adversary interest, and existing controls |
+| **Risk** | Possibility of an event adversely affecting objectives, considering both likelihood and consequences | Customer data disclosure risk due to BOLA |
+| **Finding** | Observation recorded during scans, tests, audits, or investigations; requires verification and triage | Scanner flags a library version with an associated CVE |
 
-Có thể biểu diễn chuỗi suy luận:
+The reasoning chain can be represented as:
 
 ```mermaid
 flowchart LR
-    A["Tài sản & mục tiêu bảo mật"] --> R["Kịch bản rủi ro"]
+    A["Assets & security objectives"] --> R["Risk scenario"]
     T["Threat actor / threat event"] --> R
     V["Weakness / vulnerability"] --> R
-    X["Exposure & điều kiện khai thác"] --> R
-    C["Security controls hiện hữu"] --> R
+    X["Exposure & exploit conditions"] --> R
+    C["Existing security controls"] --> R
     R --> I["Likelihood + Impact"]
-    I --> P["Ưu tiên xử lý và rủi ro còn lại"]
-    P --> E["Đánh giá bằng chứng và kiểm chứng lại"]
+    I --> P["Remediation priority and residual risk"]
+    P --> E["Evidence evaluation and re-verification"]
 ```
 
-**Finding chưa chắc là vulnerability đã xác minh.** Scanner có thể báo một package không thực sự nằm trong artefact đang chạy hoặc nhầm phiên bản. Ngược lại, lỗi logic nghiệp vụ có thể không có CVE hoặc không được scanner phát hiện. Nhóm đánh giá cần xác nhận thực tế, phạm vi và sự liên quan trước khi ra quyết định.
+**A finding is not necessarily a verified vulnerability.** A scanner might report a package not actually included in the running artifact or misidentify a version. Conversely, business logic flaws may lack CVEs or go undetected by scanners. Assessment teams must verify reality, scope, and relevance before making decisions.
 
-**Vulnerability cũng không đồng nghĩa incident.** Có lỗ hổng chưa chắc đã bị khai thác; một sự cố đang diễn ra có thể khiến việc xử lý khẩn cấp vượt ra ngoài luồng quản lý lỗ hổng thông thường.
+**A vulnerability is also not synonymous with an incident.** Having a flaw does not guarantee it has been exploited; an active incident may require emergency handling outside standard vulnerability management workflows.
 
-## 3. Định danh và chấm điểm lỗ hổng: CVE, CWE, CVSS, EPSS
+## 3. Vulnerability Identification and Scoring: CVE, CWE, CVSS, EPSS
 
-Một vài hệ thống định danh và chỉ báo giúp các nhóm nói cùng ngôn ngữ, nhưng chúng phục vụ mục đích khác nhau.
+Several naming and scoring systems help teams speak a common language, though they serve different purposes.
 
-| Khái niệm | Dùng để làm gì | Không nên hiểu là |
+| Concept | Used For | Should Not Be Interpreted As |
 |---|---|---|
-| **CVE** (Common Vulnerabilities and Exposures) | Mã định danh công khai của một lỗ hổng đã được ghi nhận | Mọi lỗ hổng đều có CVE; có mã CVE là hệ thống cụ thể chắc chắn bị ảnh hưởng |
-| **CWE** (Common Weakness Enumeration) | Phân loại các loại điểm yếu phổ biến trong thiết kế và code | Mã định danh cho một sự cố hoặc một phiên bản package cụ thể |
-| **CVSS** (Common Vulnerability Scoring System) | Phương pháp biểu diễn mức nghiêm trọng kỹ thuật dựa trên các đặc tính của lỗ hổng và, tùy mô hình, điều kiện liên quan | Tỷ lệ phần trăm rủi ro của doanh nghiệp hoặc quyền ưu tiên tự động |
-| **EPSS** (Exploit Prediction Scoring System) | Chỉ báo dự đoán khả năng một CVE được khai thác ngoài thực tế trong khoảng thời gian dự đoán của mô hình | Xác suất hệ thống của chính mình sẽ bị xâm nhập, mức tác động hoặc bằng chứng khai thác đã xảy ra |
-| **Thông tin khai thác thực tế** | Tín hiệu một lỗ hổng đã bị khai thác trên thực tế hoặc đang bị nhắm tới | Bằng chứng mọi hệ thống có cùng CVE đều đã bị xâm nhập |
+| **CVE** (Common Vulnerabilities and Exposures) | Public identifier for a documented vulnerability | Every vulnerability has a CVE; having a CVE means a specific system is definitely affected |
+| **CWE** (Common Weakness Enumeration) | Categorizing common weakness types in design and code | Identifier for a specific incident or package version |
+| **CVSS** (Common Vulnerability Scoring System) | Method representing technical severity based on vulnerability traits and, depending on model, related conditions | Enterprise risk percentage or automatic priority order |
+| **EPSS** (Exploit Prediction Scoring System) | Indicator predicting likelihood a CVE will be exploited in the wild within the model's prediction window | Probability one's own system will be breached, impact level, or proof of exploitation |
+| **In-the-wild exploitation intel** | Signal that a vulnerability has been actively exploited or targeted | Proof that every system with the same CVE has been compromised |
 
-Một **CWE** mô tả một *loại điểm yếu* (chẳng hạn kiểm soát quyền chưa phù hợp); một **CVE** nhận diện *một lỗ hổng đã được công bố*. Lỗi phân quyền nghiệp vụ trong mã riêng có thể phải sửa gấp dù không có CVE.
+A **CWE** describes a *class of weakness* (such as improper authorization); a **CVE** identifies *a published vulnerability*. Business authorization bugs in proprietary code may require urgent fixes despite having no CVE.
 
-Khi dùng **CVSS**, cần lưu *phiên bản hệ thống chấm điểm*, các vector/giả định và nguồn của điểm; bản thân điểm số kỹ thuật chưa phản ánh đầy đủ mức độ quan trọng của tài sản, tính Internet-facing, biện pháp bù đắp và tác động nghiệp vụ. Chẳng hạn, một thư viện có điểm cao nhưng không xuất hiện trong artefact production khác với một API nhạy cảm có thể bị khai thác bằng tài khoản thông thường.
+When using **CVSS**, record the *scoring system version*, vectors/assumptions, and score source; technical scores alone do not fully reflect asset criticality, Internet exposure, compensating controls, and business impact. For instance, a high-scoring library absent from production artifacts differs from a sensitive API exploitable with a standard account.
 
-Với **EPSS** hoặc tín hiệu khai thác đã quan sát, cần hiểu mục đích, ngày cập nhật và giới hạn của chỉ báo. Không sử dụng một tỷ lệ EPSS để suy ra trực tiếp số tiền mất mát, mức tác động, hay khả năng “chính tổ chức sẽ bị tấn công”.
+For **EPSS** or observed exploitation signals, understand the indicator's purpose, update date, and limitations. Never use an EPSS percentage to directly infer financial loss, impact level, or the probability that "our organization specifically will be attacked."
 
-## 4. Phân loại vulnerability theo mục tiêu bảo mật
+## 4. Categorizing Vulnerabilities by Security Objective
 
-Phân loại giúp lựa chọn controls, test cases và kỹ thuật thu thập bằng chứng.
+Categorization helps select controls, test cases, and evidence-collection techniques.
 
-| Nhóm lỗ hổng | Tác động có thể xảy ra | Ví dụ control cần đánh giá |
+| Vulnerability Category | Potential Impact | Example Controls to Evaluate |
 |---|---|---|
-| **Authentication / session** | Giả mạo danh tính, chiếm phiên | Xác minh token đúng issuer/audience, MFA phù hợp, quản lý phiên |
-| **Authorization / multi-tenancy** | Đọc hoặc sửa dữ liệu ngoài phạm vi quyền | Kiểm tra quyền theo đối tượng, chính sách từ chối mặc định, kiểm thử cross-tenant |
-| **Injection / xử lý đầu vào** | Thực thi truy vấn/lệnh trái phép, sửa dữ liệu | Parameterized queries, validation, giới hạn quyền tiến trình |
-| **Secrets / cryptography** | Lộ token, giải mã dữ liệu, giả mạo nguồn | Secret manager, quản lý và xoay vòng khóa, TLS được xác minh |
-| **Dependency / supply chain** | Khai thác điểm yếu trong thành phần thứ ba hoặc artefact | Inventory/SBOM, SCA, cập nhật dependency, provenance của bản build |
-| **Configuration / cloud / IAM** | Truy cập trái phép hoặc mở bề mặt tấn công | Least privilege, policy-as-code, kiểm tra exposure thực tế |
-| **Availability / resource exhaustion** | Gián đoạn hoặc suy giảm dịch vụ | Rate limit, quota, timeout, circuit breaker, kiểm thử tải và khả năng phục hồi |
-| **Logging / monitoring** | Không phát hiện hoặc không điều tra được hành vi xấu | Audit log, cảnh báo, retention, phân quyền log và diễn tập |
-| **Business logic** | Vượt hạn mức, thao túng quy trình thanh toán/phê duyệt | Kiểm tra trạng thái và quy tắc nghiệp vụ, giao dịch nguyên tử, idempotency |
+| **Authentication / session** | Identity spoofing, session hijacking | Verify token issuer/audience, appropriate MFA, session management |
+| **Authorization / multi-tenancy** | Reading or modifying data outside granted scope | Object-level permission checks, deny-by-default policies, cross-tenant testing |
+| **Injection / input handling** | Unauthorized query/command execution, data tampering | Parameterized queries, validation, least-privilege process permissions |
+| **Secrets / cryptography** | Token exposure, data decryption, source spoofing | Secret manager, key lifecycle and rotation, verified TLS |
+| **Dependency / supply chain** | Exploiting weaknesses in third-party components or artifacts | Inventory/SBOM, SCA, dependency updates, build provenance |
+| **Configuration / cloud / IAM** | Unauthorized access or expanded attack surface | Least privilege, policy-as-code, actual exposure checks |
+| **Availability / resource exhaustion** | Service disruption or degradation | Rate limits, quotas, timeouts, circuit breakers, load and resilience testing |
+| **Logging / monitoring** | Inability to detect or investigate malicious behavior | Audit logging, alerting, retention, log access controls, and drills |
+| **Business logic** | Bypassing limits, manipulating payment/approval workflows | State and business-rule validation, atomic transactions, idempotency |
 
-Một vulnerability có thể ảnh hưởng nhiều mục tiêu. Ví dụ chiếm quyền quản trị có thể dẫn đến lộ thông tin (**confidentiality**), sửa dữ liệu (**integrity**) và xóa tài nguyên gây gián đoạn (**availability**). Trong assurance, cần gắn từng finding với những mục tiêu thực sự bị ảnh hưởng.
+A single vulnerability can affect multiple objectives. For example, administrative takeover can cause data exposure (**confidentiality**), data alteration (**integrity**), and resource deletion causing downtime (**availability**). In assurance, map each finding to the specific objectives actually affected.
 
-## 5. Vòng đời quản lý lỗ hổng: từ phát hiện đến kiểm chứng
+## 5. Vulnerability Management Lifecycle: From Detection to Verification
 
-Quản lý vulnerability là một vòng lặp liên tục. Nó khác việc chạy scanner một lần hoặc gửi danh sách lỗi cho developer mà không theo dõi khắc phục.
+Vulnerability management is a continuous loop. It differs from running a one-off scanner or handing a bug list to developers without tracking remediation.
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê tài sản & xác định phạm vi"] --> B["Phát hiện: scan, test, review, báo cáo"]
-    B --> C["Xác minh và loại trùng / false positive"]
-    C --> D["Đánh giá exposure, exploitability, impact, controls"]
-    D --> E["Ưu tiên và chỉ định owner / thời hạn"]
-    E --> F{"Phương án xử lý?"}
-    F -- "Giảm thiểu / sửa" --> G["Patch, đổi config, sửa logic, compensating control"]
-    F -- "Tránh / chuyển giao / chấp nhận theo thẩm quyền" --> H["Ghi quyết định, rủi ro còn lại, hạn xem lại"]
-    G --> I["Re-test trên phiên bản và môi trường phù hợp"]
-    I --> J{"Bằng chứng đạt?"}
-    J -- "Chưa" --> E
-    J -- "Có" --> K["Cập nhật finding, risk register, assurance case"]
+    A["Inventory assets & define scope"] --> B["Detection: scans, tests, reviews, reports"]
+    B --> C["Verify and deduplicate / filter false positives"]
+    C --> D["Assess exposure, exploitability, impact, controls"]
+    D --> E["Prioritize and assign owner / SLA"]
+    E --> F{"Treatment option?"}
+    F -- "Mitigate / fix" --> G["Patch, config change, logic fix, compensating control"]
+    F -- "Avoid / transfer / accept per authority" --> H["Record decision, residual risk, review deadline"]
+    G --> I["Re-test on target version and environment"]
+    I --> J{"Evidence meets criteria?"}
+    J -- "No" --> E
+    J -- "Yes" --> K["Update finding, risk register, assurance case"]
     H --> K
-    K --> L["Giám sát, thay đổi, phát hiện mới"]
+    K --> L["Monitoring, changes, new detections"]
     L --> A
 ```
 
-### Bước 1 — Có inventory chính xác
+### Step 1 — Maintain an Accurate Inventory
 
-Muốn kết luận “không còn package bị ảnh hưởng”, trước tiên phải biết **thành phần nào đang thực sự chạy ở môi trường nào**. Dữ liệu nền nên có:
+To conclude "no affected packages remain," you must first know **which components are actually running in which environments**. Baseline data should include:
 
-- Tên asset, owner, chức năng nghiệp vụ và mức độ nhạy cảm của dữ liệu.
-- Môi trường (development, staging, production), khả năng truy cập từ Internet và trust boundary.
-- Ứng dụng, service, runtime, image, dependency trực tiếp/gián tiếp và phiên bản đang triển khai.
-- Danh tính và quyền tài khoản dịch vụ, cấu hình mạng và mối phụ thuộc quan trọng.
-- Bản build, commit, thời điểm phát hành và mối liên hệ với những hệ thống liên quan.
+- Asset name, owner, business function, and data sensitivity level.
+- Environment (development, staging, production), Internet reachability, and trust boundaries.
+- Applications, services, runtimes, images, direct/transitive dependencies, and deployed versions.
+- Service account identities and privileges, network configs, and critical dependencies.
+- Build, commit, release timestamp, and links to related systems.
 
-**SBOM** (Software Bill of Materials) có thể giúp theo dõi thành phần phần mềm, nhưng không tự nói toàn bộ dependency có thể được khai thác hay không. Inventory phải được cập nhật khi phát hành, thay image hoặc chuyển cấu hình, nếu không việc quét và ưu tiên sẽ bỏ sót tài sản.
+An **SBOM** (Software Bill of Materials) helps track software components, but does not automatically indicate whether dependencies are exploitable. Inventories must update upon releases, image changes, or configuration shifts; otherwise, scanning and prioritization will miss assets.
 
-### Bước 2 — Phát hiện từ nhiều nguồn
+### Step 2 — Detect from Multiple Sources
 
-| Nguồn | Mạnh ở đâu | Giới hạn cần lưu ý |
+| Source | Strengths | Limitations to Note |
 |---|---|---|
-| **SAST** | Nhận diện mẫu code rủi ro khi chưa chạy ứng dụng | Có false positive; khó hiểu toàn bộ logic nghiệp vụ và cấu hình runtime |
-| **SCA / dependency scan** | Phát hiện thành phần và phiên bản gắn với advisory đã biết | Phải xác định dependency có trong artefact nào, có đường khai thác nào và có patch không |
-| **DAST / API testing** | Quan sát hành vi ứng dụng đang chạy | Phụ thuộc phạm vi endpoint, quyền, dữ liệu kiểm thử và cấu hình |
-| **Secret scanning** | Tìm credential hoặc secret bị đưa vào code, log, artefact | Không tự kết luận secret đã bị sử dụng hay đã được thu hồi |
-| **Cloud / container / IaC scanning** | Phát hiện lỗ hổng image, sai cấu hình, IAM quá rộng | Kết quả phải đối chiếu với môi trường thực tế và chính sách sử dụng |
-| **Threat modeling / architecture review** | Nhận ra rủi ro từ luồng dữ liệu, trust boundary, thiết kế | Phụ thuộc độ đầy đủ mô hình và người review |
-| **Penetration testing** | Kiểm tra khả năng khai thác trong phạm vi và thời gian cho phép | “Không thấy” không có nghĩa toàn bộ hệ thống không có lỗ hổng |
-| **Audit, bug report, incident, disclosure** | Bổ sung bằng chứng vận hành, logic và tình huống công cụ bỏ sót | Cần xác minh tính chính xác và tác động trước khi định mức |
+| **SAST** | Identifies risky code patterns without running the application | Produces false positives; struggles with full business logic and runtime configs |
+| **SCA / dependency scan** | Detects components and versions tied to known advisories | Must verify whether dependency is in final artifact, reachable, and patchable |
+| **DAST / API testing** | Observes live running application behavior | Depends on endpoint scope, permissions, test data, and configuration |
+| **Secret scanning** | Finds credentials or secrets committed into code, logs, or artifacts | Does not automatically prove whether a secret was used or revoked |
+| **Cloud / container / IaC scanning** | Detects vulnerable images, misconfigurations, overly broad IAM | Results must be reconciled with live environments and usage policies |
+| **Threat modeling / architecture review** | Uncovers risks from data flows, trust boundaries, design | Depends on model completeness and reviewer expertise |
+| **Penetration testing** | Evaluates exploitability within authorized scope and time | "Nothing found" does not mean the entire system is vulnerability-free |
+| **Audits, bug reports, incidents, disclosures** | Adds operational, logic, and edge-case evidence missed by tools | Requires accuracy and impact verification before rating |
 
-Nguồn phát hiện hữu ích là nguồn có thể truy vết: kết quả gốc, thời điểm, phiên bản công cụ/rule, phạm vi quét, tham số và môi trường. Việc quét chỉ là **bước thu thập tín hiệu**; triage và phân tích bằng chứng quyết định có vulnerability thực tế nào cần xử lý.
+Useful detection sources are traceable: raw output, timestamp, tool/rule version, scan scope, parameters, and environment. Scanning is merely the **signal-collection step**; triage and evidence analysis determine which real vulnerabilities require action.
 
-### Bước 3 — Triage và xác minh
+### Step 3 — Triage and Verification
 
-Nhóm quản lý vulnerability cần kiểm tra:
+The vulnerability management team should verify:
 
-1. **Đúng đối tượng?** Component/endpoint/host bị báo có tồn tại trên hệ thống đang xét không?
-2. **Đúng phiên bản và cấu hình?** Advisory có áp dụng cho phiên bản, chế độ sử dụng và platform hiện tại không?
-3. **Có thể tiếp cận không?** Điều kiện khai thác cần quyền gì, đường mạng nào, đầu vào nào?
-4. **Control hiện hữu có giảm rủi ro không?** Authentication, network segmentation, validation hoặc tắt tính năng có thực sự hoạt động và có bằng chứng không?
-5. **Tác động đến mục tiêu nào?** Dữ liệu, tiền, quyền quản trị, uy tín, tính sẵn sàng?
-6. **Có bị khai thác hoặc có dấu hiệu khai thác không?** Nếu có, chuyển theo quy trình ứng phó sự cố phù hợp.
-7. **Có trùng hoặc sai lệch công cụ?** Hợp nhất bản ghi cùng nguyên nhân, lưu lý do false positive hoặc not applicable kèm evidence.
+1. **Right target?** Does the reported component/endpoint/host exist on the system under review?
+2. **Right version and configuration?** Does the advisory apply to the current version, usage mode, and platform?
+3. **Reachable?** What privileges, network paths, or inputs do exploit conditions require?
+4. **Do existing controls reduce risk?** Are authentication, network segmentation, validation, or feature toggles actually operating with evidence?
+5. **Which objectives are impacted?** Data, funds, administrative control, reputation, availability?
+6. **Is it exploited or showing signs of exploitation?** If so, route through the appropriate incident response process.
+7. **Duplicate or tool discrepancy?** Merge records sharing the same root cause; document reasons for false positives or non-applicability with evidence.
 
-Cần phân biệt **false positive** (công cụ kết luận có vấn đề nhưng xác minh không thấy vấn đề theo tiêu chí), **not applicable** (điều kiện/phiên bản không áp dụng), **accepted risk** (lỗ hổng tồn tại nhưng rủi ro được chấp nhận đúng thẩm quyền) và **remediated** (lỗ hổng đã được khắc phục, có thể tiếp tục xác minh). Đây là các trạng thái có bản chất khác nhau.
+Distinguish between **false positive** (tool flagged an issue that verification showed does not exist per criteria), **not applicable** (conditions/versions do not apply), **accepted risk** (flaw exists but risk is accepted under proper authority), and **remediated** (flaw fixed, subject to verification). These are fundamentally distinct states.
 
-## 6. Đánh giá rủi ro: vì sao severity không bằng priority?
+## 6. Risk Assessment: Why Severity Does Not Equal Priority
 
-Một vulnerability có thể có **severity cao** nhưng **rủi ro tổ chức thấp hơn** nếu điều kiện khai thác không thể đạt được trong cấu hình hiện hành; cũng có lỗ hổng logic không có CVE nhưng cần xử lý ngay vì cho phép lộ dữ liệu trên API sản xuất.
+A vulnerability can have **high severity** yet **lower organizational risk** if exploit conditions are unreachable in the active configuration; conversely, a logic bug without a CVE can warrant immediate remediation if it exposes data on a production API.
 
-Việc ưu tiên nên kết hợp:
+Prioritization should combine:
 
-| Yếu tố | Câu hỏi đánh giá | Bằng chứng phù hợp |
+| Factor | Evaluation Question | Relevant Evidence |
 |---|---|---|
-| **Độ nghiêm trọng kỹ thuật** | Nếu khai thác thành công, có thể phá vỡ bảo mật đến mức nào? | Advisory, mô tả kỹ thuật, CVSS vector khi có |
-| **Exploitability và tín hiệu khai thác** | Có đường khai thác thực tế, hành vi khai thác đã biết hoặc công cụ khả dụng không? | Kiểm thử có kiểm soát, intelligence, dấu hiệu trong log |
-| **Exposure / reachability** | Có thể đến điểm yếu qua Internet, tài khoản thấp quyền hay chỉ từ vùng được bảo vệ? | Sơ đồ mạng, IAM, reachability analysis, đường gọi |
-| **Asset criticality** | Nếu ảnh hưởng tới tài sản này, tổn thất nghiệp vụ ra sao? | Phân loại dữ liệu, BIA, service criticality |
-| **Control hiện hữu** | Những lớp phòng vệ nào đang hoạt động, đáng tin và có giới hạn gì? | Cấu hình, test, log, đánh giá control |
-| **Mức lan rộng** | Có bao nhiêu service, tenant, môi trường hoặc khách hàng bị ảnh hưởng? | Asset inventory, SBOM, bản triển khai |
-| **Khả năng sửa và rủi ro thay đổi** | Có bản vá hay biện pháp bù đắp? Sửa có gây gián đoạn không? | Kế hoạch patch/test/rollback, change assessment |
-| **Rủi ro còn lại** | Sau các hành động dự kiến, còn điểm nào chưa giải quyết? | Retest, đánh giá tác động, risk acceptance có thẩm quyền |
+| **Technical severity** | If successfully exploited, how badly could security be broken? | Advisories, technical descriptions, CVSS vector if available |
+| **Exploitability and exploit signals** | Is there a practical exploit path, known exploit behavior, or public tooling? | Controlled testing, threat intelligence, log indicators |
+| **Exposure / reachability** | Can the weakness be reached via the Internet, low-privilege accounts, or only protected zones? | Network diagrams, IAM, reachability analysis, call paths |
+| **Asset criticality** | If this asset is impacted, what is the business loss? | Data classification, BIA, service criticality |
+| **Existing controls** | Which defense layers are active, reliable, and what are their limits? | Configs, tests, logs, control assessments |
+| **Blast radius / spread** | How many services, tenants, environments, or customers are affected? | Asset inventory, SBOM, deployment records |
+| **Fixability and change risk** | Is a patch or compensating control available? Could fixing cause downtime? | Patch/test/rollback plans, change assessment |
+| **Residual risk** | After planned actions, what gaps remain unresolved? | Retests, impact evaluation, authorized risk acceptance |
 
-Một công thức định tính giúp trao đổi là:
+A qualitative expression aiding communication:
 
 ```text
-Rủi ro của kịch bản =
-  cân nhắc khả năng sự kiện xảy ra trong bối cảnh hệ thống
-  cùng mức tác động nếu sự kiện đó xảy ra
-  và hiệu quả thực tế của controls hiện hữu
+Scenario risk =
+  considering the likelihood of the event occurring in system context
+  alongside the impact if the event occurs
+  and the actual effectiveness of existing controls
 ```
 
-Đây là cách diễn đạt logic đánh giá, **không phải công thức định lượng chuẩn**. Nếu tổ chức dùng ma trận risk scoring hoặc mô hình tiền tệ, phải công bố phương pháp, thang đo, giả định và người có quyền quyết định.
+This expresses assessment logic, **not a standard quantitative formula**. If an organization uses a risk scoring matrix or monetary model, it must publish the methodology, scales, assumptions, and decision authorities.
 
-### Ví dụ ba finding cần ưu tiên
+### Example: Prioritizing Three Findings
 
-Các mức dưới đây **chỉ mang tính minh họa**, không phải kết quả đánh giá thực tế.
+The ratings below are **illustrative only**, not actual assessment results.
 
-| Finding | Severity kỹ thuật | Bối cảnh | Ưu tiên có thể đề xuất |
+| Finding | Technical Severity | Context | Suggested Priority |
 |---|---|---|---|
-| **F-01: API BOLA** | Chưa có CVSS/CVE | API production truy cập từ Internet; tài khoản thông thường có thể lấy dữ liệu đơn của tài khoản khác | **Cao/khẩn** do khả năng lạm dụng trực tiếp và tác động dữ liệu |
-| **F-02: CVE trong thư viện phụ** | Được advisory đánh giá cao | Component không có trong artefact production đang chạy; chỉ tồn tại ở cấu hình build thử nghiệm | **Cần xác minh phạm vi**, không tự động xếp cao nhất cho production |
-| **F-03: Secret trong repository** | Không phải lúc nào cũng có CVSS | Secret còn hiệu lực, có quyền ghi lên hạ tầng sản xuất | **Cao/khẩn**: thu hồi/xoay secret và điều tra phạm vi ảnh hưởng |
+| **F-01: API BOLA** | No CVSS/CVE | Internet-facing production API; standard accounts can retrieve other accounts' order data | **High/urgent** due to direct abuse potential and data impact |
+| **F-02: CVE in secondary library** | Rated high by advisory | Component absent from running production artifact; exists only in test build config | **Verify scope**, do not automatically rank highest for production |
+| **F-03: Secret in repository** | Not always CVSS-scored | Active secret with write permissions to production infrastructure | **High/urgent**: revoke/rotate secret and investigate impact scope |
 
-Kết luận xếp hạng phải được cập nhật khi xuất hiện bằng chứng mới. Nếu F-02 hóa ra đã được đóng gói và có đường khai thác trong production, ưu tiên thay đổi ngay. Nếu F-03 là secret giả đã hết hiệu lực, cách xử lý cũng khác.
+Rankings must be updated as new evidence emerges. If F-02 turns out to be packaged and reachable in production, priority shifts immediately. If F-03 is an expired dummy secret, handling also changes.
 
-**Không nên dùng thứ tự CVSS cao đến thấp làm hàng đợi duy nhất.** Cần đặt lỗ hổng vào mục tiêu bảo mật và rủi ro cụ thể của hệ thống.
+**Do not use descending CVSS order as the sole work queue.** Ground vulnerabilities in the system's specific security objectives and risks.
 
-## 7. Tình huống thực hành: BOLA trong ứng dụng Java/Spring Boot
+## 7. Practical Scenario: BOLA in a Java/Spring Boot Application
 
-Xét một dịch vụ quản lý đơn hàng. Business requirement là người dùng xem được đơn thuộc tài khoản của mình; security requirement là **không thể đọc đơn của tài khoản khác, kể cả khi đoán hoặc biết ID**.
+Consider an order management service. The business requirement is that users can view orders belonging to their own account; the security requirement is that **users cannot read orders belonging to other accounts, even if they guess or know the ID**.
 
-### 7.1. Phân tích phát hiện
+### 7.1. Analyzing the Finding
 
-Một đánh giá đã xác nhận service chỉ tìm theo `orderId` mà không ràng buộc chủ sở hữu. Đây là finding bảo mật có thể diễn giải:
+An assessment confirms the service queries by `orderId` without binding the owner. This security finding can be structured as:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
-| **Asset** | `order-service` của hệ thống bán hàng |
-| **Threat** | Người dùng đăng nhập nhưng không có quyền với đơn hàng khác |
-| **Vulnerability** | Truy vấn dữ liệu theo ID thiếu điều kiện chủ sở hữu |
-| **Security objective** | Confidentiality và authorization theo tài nguyên |
-| **Risk scenario** | Người dùng A có thể nhận dữ liệu đơn B |
-| **Requirement** | `REQ-ORD-01`: mọi yêu cầu đọc đơn chỉ trả dữ liệu trong phạm vi quyền |
-| **Control** | Xác minh principal đã được xác thực; truy vấn/ràng buộc owner tại service và dữ liệu |
-| **Acceptance criteria** | Owner hợp lệ được xem; cross-owner/anonymous không nhận dữ liệu; không lộ từ endpoint phụ |
-| **Evidence cần có** | Test theo quyền, code review, kết quả triển khai, kiểm thử hồi quy và trạng thái finding |
+| **Asset** | `order-service` of the sales platform |
+| **Threat** | Authenticated user lacking permission on another user's order |
+| **Vulnerability** | Data query by ID missing owner constraint |
+| **Security objective** | Confidentiality and resource-level authorization |
+| **Risk scenario** | User A can receive order B's data |
+| **Requirement** | `REQ-ORD-01`: every order read request returns data strictly within authorized scope |
+| **Control** | Verify authenticated principal; enforce owner query/constraint at service and data layers |
+| **Acceptance criteria** | Valid owner allowed; cross-owner/anonymous denied; no leaks via secondary endpoints |
+| **Required evidence** | Permission-based tests, code review, deployment records, regression tests, and finding status |
 
-### 7.2. Một cách thực thi quyền theo tài nguyên
+### 7.2. Enforcing Resource-Level Authorization
 
-Dưới đây là mẫu Java ở tầng service thể hiện việc **ràng buộc truy vấn dữ liệu với chủ sở hữu**. Repository có thể được triển khai bằng Spring Data hoặc một cơ chế truy cập dữ liệu khác, miễn là truy vấn thực tế áp dụng điều kiện chủ sở hữu. Mẫu minh họa control bảo vệ BOLA trong luồng đọc đơn; `authenticatedUserId` phải đến từ cơ chế xác thực đáng tin, không được tin username/owner ID do client tự gửi.
+Below is a service-layer Java pattern demonstrating **binding data queries to the owner**. The repository may be implemented with Spring Data or another data access mechanism, provided the actual query enforces the owner condition. This sample illustrates a BOLA control in an order-read flow; `authenticatedUserId` must originate from a trusted authentication mechanism—never trust a client-supplied username or owner ID.
 
 ```java
 import java.util.Optional;
@@ -255,9 +255,9 @@ final class OrderService {
 }
 ```
 
-Trong ứng dụng thật, cần ánh xạ `authenticatedUserId` từ security context đã kiểm chứng, bổ sung kiểm tra tenant khi cần, xác định cách trả `403` hoặc `404` phù hợp hợp đồng API, và bảo đảm **mọi đường đọc/export/cache/queue** áp dụng yêu cầu tương ứng. Việc lọc theo owner trong một hàm chưa chứng minh mọi API khác đều an toàn.
+In a real application, map `authenticatedUserId` from a verified security context, add tenant checks where required, define `403` vs `404` responses aligned with API contracts, and ensure **all read/export/cache/queue paths** enforce equivalent requirements. Filtering by owner in one method does not prove all other APIs are secure.
 
-Một ví dụ unit test JUnit 5/Mockito kiểm tra service **gọi repository theo người dùng hiện tại**, qua đó phát hiện một phần lỗi thiếu ràng buộc owner:
+An example JUnit 5/Mockito unit test verifying the service **queries the repository using the current user**, partially catching missing owner constraints:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -290,27 +290,27 @@ class OrderServiceTest {
 }
 ```
 
-**Phạm vi của ví dụ:** các đoạn mã chỉ minh họa policy và test ở mức unit. Cần **integration test với database, HTTP security context và thông tin quyền thực**, kiểm tra trường hợp cross-tenant, kiểm tra endpoint phụ và xác minh không có tác dụng phụ. Unit test dùng mock không chứng minh truy vấn thật hay row-level security đang được áp dụng đúng ở production.
+**Scope of the example:** these snippets illustrate policy and unit-level testing only. You still need **integration tests with a real database, HTTP security context, and real permission data**, cross-tenant checks, secondary endpoint reviews, and side-effect checks. Mocked unit tests do not prove real queries or row-level security are properly enforced in production.
 
-### 7.3. Từ bản sửa đến xác minh assurance
+### 7.3. From Fix to Assurance Verification
 
-Một chuỗi bằng chứng đầy đủ cho finding có thể gồm:
+A complete evidence chain for a finding may include:
 
-1. **Finding gốc:** mô tả kịch bản, phạm vi, tác động và cách tái hiện an toàn trong môi trường được phép.
-2. **Security requirement:** xác định `REQ-ORD-01`, tiêu chí owner/cross-owner/anonymous và phạm vi endpoint.
-3. **Code change:** PR bổ sung điều kiện owner, review luồng tin cậy, rà soát các endpoint liên quan.
-4. **Automated tests:** unit và integration test cho trường hợp được phép/bị từ chối, test hồi quy bản sửa.
-5. **Build/deployment evidence:** commit, build ID, artefact, môi trường, thời điểm và cấu hình đúng bản đã kiểm thử.
-6. **Retest:** người đánh giá hoặc nhóm có thẩm quyền xác minh lỗi gốc không còn tái hiện được trong phạm vi.
-7. **Residual risk:** nếu một API xuất báo cáo chưa được kiểm tra, kết luận chỉ giới hạn ở các endpoint đã xác minh.
+1. **Original finding:** description of scenario, scope, impact, and safe reproduction steps in an authorized environment.
+2. **Security requirement:** defining `REQ-ORD-01`, owner/cross-owner/anonymous criteria, and endpoint scope.
+3. **Code change:** PR adding owner constraints, trust-flow review, inspection of related endpoints.
+4. **Automated tests:** unit and integration tests for allowed/denied cases, regression test for the fix.
+5. **Build/deployment evidence:** commit, build ID, artifact, environment, timestamp, and configuration matching the tested build.
+6. **Retest:** assessor or authorized team verifies the original flaw is no longer reproducible within scope.
+7. **Residual risk:** if a report export API remains untested, restrict conclusions strictly to verified endpoints.
 
-Một finding **không được coi đã khắc phục chỉ vì PR được merge**. Kết luận phải gắn với phiên bản được triển khai và tiêu chí kiểm thử đã đạt.
+A finding **must not be considered remediated solely because a PR was merged**. Conclusions must tie to the deployed version and passed test criteria.
 
-## 8. Hồ sơ vulnerability và ma trận bằng chứng
+## 8. Vulnerability Records and Evidence Matrix
 
-Để duy trì tính truy vết, mỗi vulnerability nên có ID duy nhất và liên kết tới các tài sản, rủi ro, yêu cầu, control, người chịu trách nhiệm và bằng chứng.
+To maintain traceability, every vulnerability should have a unique ID linking to assets, risks, requirements, controls, accountable owners, and evidence.
 
-Một hồ sơ mẫu có thể dùng trong ticket hoặc hệ thống risk/vulnerability management:
+A sample record usable in a ticketing or risk/vulnerability management system:
 
 ```yaml
 finding_id: "VULN-ORD-004"
@@ -342,166 +342,166 @@ residual_risk: "<remaining-risks-and-coverage-gaps>"
 reassessment_trigger: "New endpoint, auth policy or tenant mapping change"
 ```
 
-**Chú ý:** YAML trên là **mẫu cấu trúc**, không phải bằng chứng có thật. Không ghi secret, token sống, dữ liệu khách hàng thô hoặc nội dung nhạy cảm vào hồ sơ phổ biến rộng rãi. Link bằng chứng cần có quyền truy cập và chính sách lưu giữ phù hợp.
+**Note:** the YAML above is a **structural template**, not real evidence. Do not record secrets, live tokens, raw customer data, or sensitive payloads in widely accessible records. Evidence links require appropriate access controls and retention policies.
 
-### Ma trận Claim – Argument – Evidence
+### Claim – Argument – Evidence Matrix
 
-| Thành phần assurance | Ví dụ đối với vulnerability BOLA |
+| Assurance Component | Example for BOLA Vulnerability |
 |---|---|
-| **Claim** | Trong phạm vi các API đã kiểm tra, người dùng không đọc được đơn của tài khoản khác |
-| **Argument** | Danh tính lấy từ nguồn đáng tin; truy vấn dữ liệu ràng buộc owner; đường đọc liên quan đều thực thi policy |
-| **Control** | Phân quyền theo đối tượng tại service và tầng dữ liệu, fail closed |
-| **Evidence** | Test âm tính/positive, code review, build, kiểm tra cấu hình, retest trong môi trường đúng |
-| **Giả định** | Principal được xác minh đúng, ánh xạ owner/tenant chính xác, cấu hình triển khai không bypass |
-| **Giới hạn** | Chỉ khẳng định trong phạm vi bản release, endpoint và kịch bản được kiểm tra |
+| **Claim** | Within tested APIs, users cannot read orders belonging to other accounts |
+| **Argument** | Identity comes from a trusted source; data queries enforce owner binding; all relevant read paths enforce policy |
+| **Control** | Object-level authorization at service and data layers, fail closed |
+| **Evidence** | Negative/positive tests, code review, build records, configuration checks, retest in target environment |
+| **Assumptions** | Principal verified accurately, owner/tenant mappings accurate, deployment config unbypassed |
+| **Limitations** | Asserted only within tested release, endpoints, and scenarios |
 
-Bằng chứng có giá trị cần **liên quan, đủ độ bao phủ, có nguồn gốc, còn hiệu lực, có thể tái kiểm tra và bảo vệ dữ liệu**. Một scanner báo `resolved` có thể là tín hiệu nhưng phải đối chiếu bản triển khai, trạng thái dependency và hành vi thực.
+Valuable evidence must be **relevant, sufficiently scoped, traceable in provenance, valid in time, repeatable, and data-protected**. A scanner reporting `resolved` can serve as a signal, yet must be reconciled with deployed builds, dependency state, and actual runtime behavior.
 
-## 9. Các phương án xử lý lỗ hổng
+## 9. Vulnerability Treatment Options
 
-Không phải vulnerability nào cũng xử lý bằng cùng một cách. Việc lựa chọn cần dựa trên **mức rủi ro thực tế, khả năng triển khai và thẩm quyền quyết định**.
+Not every vulnerability is handled identically. Selection depends on **actual risk level, implementation feasibility, and decision authority**.
 
-| Hướng xử lý | Áp dụng khi | Điều phải chứng minh |
+| Treatment Option | When Applicable | What Must Be Proven |
 |---|---|---|
-| **Remediation / fix** | Có thể sửa logic, nâng dependency, thay cấu hình hoặc thu hồi secret | Root cause được xử lý; retest đạt; thay đổi đã được triển khai đúng |
-| **Mitigation / compensating control** | Chưa thể sửa gốc ngay nhưng có thể giảm tiếp cận/tác động | Biện pháp bù đắp thực sự hoạt động, giới hạn và thời hạn rõ |
-| **Avoidance** | Có thể ngừng chức năng/loại bỏ tài sản hoặc luồng rủi ro | Đường khai thác không còn khả dụng, không tạo đường mới tương đương |
-| **Transfer / share** | Có cơ chế hợp đồng, bảo hiểm hoặc chia sẻ trách nhiệm phù hợp | Trách nhiệm được quy định; phần rủi ro còn lại vẫn được quản lý |
-| **Acceptance** | Chủ sở hữu rủi ro có thẩm quyền chấp nhận trong giới hạn chính sách | Lý do, tác động, biện pháp hiện hữu, thời hạn và trigger xem lại |
+| **Remediation / fix** | Logic can be fixed, dependency upgraded, config changed, or secret revoked | Root cause addressed; retest passed; change properly deployed |
+| **Mitigation / compensating control** | Root fix not immediately possible, but reachability/impact can be reduced | Compensating measure truly works, with clear scope limits and timeframe |
+| **Avoidance** | Risky feature/asset or flow can be retired or disabled | Exploit path no longer available, no equivalent new path created |
+| **Transfer / share** | Suitable contractual, insurance, or shared-responsibility mechanism exists | Responsibilities defined; remaining risk continues to be managed |
+| **Acceptance** | Authorized risk owner accepts within policy limits | Rationale, impact, existing controls, expiration, and review triggers |
 
-**Mitigation không nhất thiết xóa vulnerability.** Ví dụ chặn Internet bằng network policy có thể giảm exposure nhưng lỗi code vẫn tồn tại. Hồ sơ cần phản ánh **lỗ hổng còn hay không** và **rủi ro đã thay đổi ra sao**.
+**Mitigation does not necessarily remove the vulnerability.** For example, blocking Internet access via network policy reduces exposure while the code bug remains. Records must distinguish **whether the vulnerability persists** and **how risk has changed**.
 
-Nếu patch mang nguy cơ gián đoạn cao, phải xây kế hoạch test/rollback; không được lấy lý do khó triển khai để kéo dài chấp nhận rủi ro vô hạn. Khi khắc phục bằng nâng cấp dependency, kiểm tra **dependency thực tế trong image/build cuối**, chạy hồi quy chức năng và xác minh ứng dụng production dùng đúng artefact đã kiểm tra.
+If a patch carries high disruption risk, create a test/rollback plan; deployment difficulty must not excuse indefinite risk acceptance. When fixing via dependency upgrades, verify **actual dependencies inside the final image/build**, run functional regressions, and confirm production runs the exact tested artifact.
 
-### Trường hợp chưa có bản vá hoặc nghi zero-day
+### When No Patch Exists or Zero-Day Is Suspected
 
-Khi có bằng chứng về lỗ hổng mới hoặc khả năng khai thác nhưng chưa có patch:
+When evidence indicates a new vulnerability or active exploitability without an available patch:
 
-- Xác định ngay phạm vi và điểm tiếp cận bị ảnh hưởng; kiểm tra các controls ngăn chặn/giới hạn hiện hữu.
-- Áp dụng biện pháp giảm thiểu theo khuyến nghị đáng tin và phù hợp kiến trúc, chẳng hạn hạn chế đường truy cập, tắt chức năng có rủi ro hoặc tăng giám sát.
-- Tăng ưu tiên điều tra/response nếu phát hiện dấu hiệu khai thác hoặc tác động thực tế.
-- Theo dõi thông tin và bản vá từ nhà cung cấp; chuẩn bị test, rollout và rollback.
-- Ghi điều kiện ngoại lệ hoặc chấp nhận rủi ro có thời hạn và đánh giá lại khi có bằng chứng mới.
+- Immediately identify affected scope and entry points; verify existing preventive/limiting controls.
+- Apply mitigations aligned with trusted guidance and architecture, such as restricting access paths, disabling risky features, or heightening monitoring.
+- Escalate investigation/response priority if exploitation indicators or actual impact appear.
+- Track vendor advisories and patches; prepare testing, rollout, and rollback.
+- Record time-bound exceptions or risk acceptance and reassess when new evidence emerges.
 
-**Đừng đồng nhất “chưa có bản vá” với “chấp nhận được rủi ro”.** Quyết định vẫn cần thẩm quyền và biện pháp bảo vệ tương xứng.
+**Do not equate "no patch available" with "acceptable risk."** Decisions still require authority and commensurate safeguards.
 
-## 10. Kiểm chứng đã sửa: kiểm tra điều gì để đóng finding?
+## 10. Verifying the Fix: What Checks Close a Finding?
 
-Một ticket ở trạng thái `FIXED` cho biết nhóm phát triển đã thực hiện hành động, **không chứng minh vulnerability đã biến mất khỏi bản production**.
+A ticket marked `FIXED` indicates developers took action; it **does not prove the vulnerability disappeared from production**.
 
-| Lớp kiểm chứng | Câu hỏi cần trả lời | Bằng chứng |
+| Verification Layer | Question to Answer | Evidence |
 |---|---|---|
-| **Root cause** | Thay đổi có sửa nguyên nhân gốc hay chỉ xử lý một biểu hiện? | PR/diff, review thiết kế, phân tích nguyên nhân |
-| **Behavioral retest** | Trường hợp từng thất bại nay đã bị ngăn? | Test âm tính, regression test, kết quả test thủ công được ghi |
-| **Coverage** | Có đường khác cũng mắc lỗi không? | Endpoint inventory, test matrix, code review luồng liên quan |
-| **Artefact** | Bản build có chứa sửa lỗi không? | Commit SHA, dependency lockfile/SBOM, image digest |
-| **Deployment** | Môi trường bị ảnh hưởng đã chạy phiên bản sửa chưa? | Deployment event, runtime inventory, release record |
-| **Operational evidence** | Control có tiếp tục hoạt động và các hoạt động bất thường có được phát hiện? | Logs, monitoring, access review hoặc diễn tập theo nhu cầu |
-| **Residual risk** | Có giới hạn kiểm tra hoặc biện pháp bù đắp nào vẫn cần theo dõi? | Risk record, exception, người phê duyệt và hạn xem lại |
+| **Root cause** | Did the change fix the underlying cause or merely mask a symptom? | PR/diff, design review, root-cause analysis |
+| **Behavioral retest** | Are previously failing cases now prevented? | Negative tests, regression tests, documented manual test results |
+| **Coverage** | Do other paths share the same flaw? | Endpoint inventory, test matrix, code review of related flows |
+| **Artifact** | Does the build contain the fix? | Commit SHA, dependency lockfile/SBOM, image digest |
+| **Deployment** | Is the affected environment running the fixed version? | Deployment events, runtime inventory, release records |
+| **Operational evidence** | Do controls keep operating and are anomalies detected? | Logs, monitoring, access reviews, or drills as needed |
+| **Residual risk** | Are testing limits or compensating controls still requiring tracking? | Risk records, exceptions, approver, and review deadline |
 
-Ví dụ một chuỗi trạng thái rõ ràng:
+Example of a clear status progression:
 
 ```text
 NEW -> TRIAGED -> CONFIRMED -> FIX_IN_PROGRESS
     -> FIX_DEPLOYED -> RETEST_PENDING -> VERIFIED_CLOSED
                                       -> REOPENED (if failed)
 
-Các nhánh khác:
-FALSE_POSITIVE / NOT_APPLICABLE: yêu cầu lập luận và bằng chứng
-RISK_ACCEPTED: cần người có thẩm quyền, thời hạn và trigger xem lại
-MITIGATED: vulnerability có thể vẫn còn; tiếp tục quản lý rủi ro
+Other branches:
+FALSE_POSITIVE / NOT_APPLICABLE: requires rationale and evidence
+RISK_ACCEPTED: requires authorized approver, expiration, and review triggers
+MITIGATED: vulnerability may persist; continue managing risk
 ```
 
-Không nên đặt trạng thái chấp nhận rủi ro thành `VERIFIED_CLOSED` nếu tiêu chí thực chất chưa đạt. Khi retest không thể thực hiện hoặc bằng chứng thiếu, kết luận phù hợp là `INCONCLUSIVE`/chưa được kiểm chứng, nêu rõ điều gì còn thiếu.
+Never mark risk acceptance as `VERIFIED_CLOSED` when technical criteria remain unmet. When retesting cannot run or evidence is missing, the appropriate conclusion is `INCONCLUSIVE`/unverified, explicitly stating what is missing.
 
-### Ví dụ kết luận có giới hạn
+### Example Scoped Conclusion
 
-> Trong phạm vi API đọc đơn hàng của bản `release-X` đang đánh giá, kiểm thử phân quyền theo owner và kiểm tra sửa lỗi BOLA đã đạt; artefact triển khai được đối chiếu với commit đã kiểm thử. Các luồng xuất dữ liệu mới chưa có trong phạm vi retest, nên chưa có cơ sở mở rộng kết luận sang các luồng đó.
+> Within the scope of order-read APIs in the evaluated `release-X`, owner-based authorization tests and BOLA fix verification passed; deployed artifacts were reconciled against the tested commit. New data export flows were outside retest scope, so conclusions cannot yet be extended to those flows.
 
-Một kết luận như vậy đáng tin hơn “đã hết mọi lỗ hổng”, vì nó cho biết **đã chứng minh được điều gì và chưa chứng minh điều gì**.
+Such a conclusion is far more trustworthy than "all vulnerabilities resolved," because it communicates **what has been proven and what has not**.
 
-## 11. Ai làm gì trong vulnerability management?
+## 11. Who Does What in Vulnerability Management?
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibilities |
 |---|---|
-| **Developer / Tech Lead** | Xác minh code/logic, đánh giá ảnh hưởng trong ứng dụng, sửa lỗi, viết test, cung cấp bằng chứng build/retest |
-| **AppSec / Security Assurance** | Đặt yêu cầu/tiêu chí, hỗ trợ triage, threat modeling, review control, đánh giá độ mạnh bằng chứng |
-| **Platform / Operations** | Cập nhật runtime/image/config, quản lý IAM/network/secret, triển khai, giám sát, cung cấp bằng chứng môi trường |
-| **Asset Owner / Product Owner** | Làm rõ tác động nghiệp vụ, quyết định ưu tiên cùng các bên theo thẩm quyền |
-| **Risk Owner / cấp phê duyệt** | Phê duyệt phương án xử lý và chấp nhận rủi ro còn lại trong giới hạn chính sách |
-| **Auditor / independent assessor** | Kiểm tra tính đầy đủ/phù hợp của bằng chứng, xác định giới hạn, ghi finding và đánh giá khắc phục khi được giao |
-| **Incident Response / SOC** | Xử lý dấu hiệu khai thác, khoanh vùng, điều tra và giảm tác động của sự cố đang diễn ra |
+| **Developer / Tech Lead** | Verifies code/logic, assesses app impact, fixes bugs, writes tests, provides build/retest evidence |
+| **AppSec / Security Assurance** | Sets requirements/criteria, supports triage, threat modeling, control reviews, evaluates evidence strength |
+| **Platform / Operations** | Updates runtimes/images/configs, manages IAM/network/secrets, deploys, monitors, provides environment evidence |
+| **Asset Owner / Product Owner** | Clarifies business impact, determines priorities jointly under authority |
+| **Risk Owner / Approver** | Approves treatment plans and accepts residual risk within policy limits |
+| **Auditor / Independent Assessor** | Inspects evidence completeness/adequacy, identifies limits, records findings, and evaluates remediation as tasked |
+| **Incident Response / SOC** | Handles exploitation signals, contains, investigates, and mitigates active incidents |
 
-Nếu khách hàng/nhà nghiên cứu báo lỗ hổng qua kênh disclosure, tổ chức cần quy trình **tiếp nhận, phản hồi, xác minh, phối hợp khắc phục và công bố thông tin theo chính sách**. Không nên công bố chi tiết nhạy cảm trước khi có đánh giá tác động và kế hoạch xử lý phù hợp.
+If customers or researchers report flaws via disclosure channels, the organization needs processes for **intake, response, verification, coordinated remediation, and policy-aligned disclosure**. Avoid publishing sensitive details before completing impact assessment and remediation planning.
 
-**Developer không phải người tự ý thay đổi mức rủi ro được chấp nhận cho tổ chức.** Tương tự, auditor không phải chủ thể vận hành control mà mình đang đánh giá, trừ khi mô hình tổ chức có phân công và biện pháp bảo vệ độc lập tương ứng.
+**Developers are not authorized to unilaterally alter organizational risk acceptance.** Likewise, auditors should not operate the very controls they evaluate unless organizational models establish corresponding independent safeguards.
 
-## 12. Assurance liên tục trong phát triển và vận hành
+## 12. Continuous Assurance in Development and Operations
 
-Vulnerability management hữu ích nhất khi được tích hợp vào SDLC và vận hành, bởi lỗ hổng mới có thể xuất hiện sau mỗi lần thay dependency, thay cấu hình hoặc thay mô hình đe dọa.
+Vulnerability management works best when embedded into the SDLC and operations, because new flaws can emerge after every dependency update, config change, or threat-model shift.
 
-| Thời điểm | Hoạt động | Bằng chứng cần duy trì |
+| Stage | Activities | Evidence to Maintain |
 |---|---|---|
-| **Thiết kế** | Threat model, phân tích abuse cases, yêu cầu bảo mật và tiêu chí đạt | Diagram, risk register, requirement IDs |
-| **Coding / PR** | Code review theo rủi ro, SAST, secret scan, test trường hợp âm tính | PR, report theo commit, test cases |
-| **Build / CI** | SCA, inventory dependency, kiểm tra artefact và policy gate | SBOM/lockfile khi áp dụng, build ID, scan report |
-| **Pre-release** | Triage finding, kiểm tra config, quyết định chặn/cho phép release, ngoại lệ đúng thẩm quyền | Release checklist, finding state, phê duyệt |
-| **Production** | Scan và đánh giá định kỳ, giám sát exploit, cập nhật rủi ro mới | Runtime inventory, logs, ticket, incident records |
-| **Post-fix / change** | Retest, regression, xác nhận deployment và cập nhật assurance case | Bằng chứng sửa, kết quả kiểm tra lại, risk register |
+| **Design** | Threat models, abuse-case analysis, security requirements, pass criteria | Diagrams, risk register, requirement IDs |
+| **Coding / PR** | Risk-based code review, SAST, secret scanning, negative test cases | PRs, commit-linked reports, test cases |
+| **Build / CI** | SCA, dependency inventory, artifact checks, policy gates | SBOM/lockfiles where applicable, build IDs, scan reports |
+| **Pre-release** | Finding triage, config checks, release gate decisions, authorized exceptions | Release checklists, finding states, approvals |
+| **Production** | Periodic scans and assessments, exploit monitoring, updating emerging risks | Runtime inventory, logs, tickets, incident records |
+| **Post-fix / change** | Retests, regressions, deployment verification, updating assurance cases | Fix evidence, retest results, risk register |
 
-### Chỉ số nên theo dõi
+### Metrics to Track
 
-Một số metric quản lý hữu ích:
+Useful management metrics:
 
-- **Time to triage:** thời gian từ phát hiện đến khi xác minh và chỉ định owner.
-- **Time to verified remediation:** từ xác nhận lỗ hổng đến khi có bằng chứng đã sửa trong môi trường mục tiêu.
-- **Số finding vượt thời hạn theo mức rủi ro:** đo khả năng xử lý backlog theo chính sách.
-- **Tỷ lệ tài sản production có inventory còn hiệu lực:** đo phạm vi có thể quản lý và quét.
-- **Tỷ lệ finding có evidence và chủ sở hữu rõ ràng:** đo khả năng truy vết.
-- **Tỷ lệ ngoại lệ quá hạn chưa đánh giá lại:** phát hiện rủi ro tồn đọng bị quên.
-- **Tỷ lệ lỗ hổng tái xuất hiện sau sửa:** gợi ý thiếu root-cause analysis hoặc regression tests.
+- **Time to triage:** time from detection to verification and owner assignment.
+- **Time to verified remediation:** from vulnerability confirmation to verified fix evidence in the target environment.
+- **Overdue findings by risk level:** measures backlog handling against policy.
+- **Percentage of production assets with valid inventory:** measures manageable and scannable coverage.
+- **Percentage of findings with evidence and clear owners:** measures traceability.
+- **Percentage of overdue unreviewed exceptions:** surfaces forgotten lingering risks.
+- **Vulnerability recurrence rate after fixes:** suggests missing root-cause analysis or regression tests.
 
-Ví dụ tính coverage:
+Example coverage calculation:
 
 ```text
-Tỷ lệ finding rủi ro cao được kiểm chứng khắc phục (%) =
-  Số finding rủi ro cao đã VERIFIED_CLOSED trong kỳ theo tiêu chí
-  ---------------------------------------------------------------- x 100
-  Tổng số finding rủi ro cao thuộc tập được đưa vào đánh giá trong kỳ
+Verified remediation rate for high-risk findings (%) =
+  High-risk findings reaching VERIFIED_CLOSED in period per criteria
+  -------------------------------------------------------------------- x 100
+  Total high-risk findings brought into assessment during the period
 ```
 
-Cần công bố rõ **cách xác định mẫu số**, kỳ đo và định nghĩa `VERIFIED_CLOSED`. Không nên dùng tỷ lệ này như thước đo “hệ thống an toàn bao nhiêu phần trăm”; nếu nhiều tài sản chưa được quét, con số cao có thể gây hiểu nhầm.
+Explicitly publish **how the denominator is defined**, the measurement period, and the definition of `VERIFIED_CLOSED`. Avoid using this ratio as a measure of "how secure the system is in percentage terms"; if many assets go unscanned, a high figure can mislead.
 
-Một chương trình trưởng thành dùng thông tin phát hiện để **cải thiện yêu cầu và controls**. Ví dụ, nhiều lỗi BOLA tái diễn là dấu hiệu cần chuẩn hóa authorization policy, bổ sung negative tests và review trust boundary, thay vì chỉ sửa riêng từng endpoint.
+A mature program uses finding data to **improve requirements and controls**. For instance, recurring BOLA bugs signal a need to standardize authorization policies, add negative tests, and review trust boundaries rather than patching individual endpoints one by one.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu phù hợp |
+| Misconception | Proper Understanding |
 |---|---|
-| “Scanner không báo lỗi nên hệ thống không có vulnerability.” | Scanner chỉ bao phủ loại lỗ hổng, phiên bản và phạm vi được thiết lập; lỗi logic có thể bị bỏ sót |
-| “Có CVE nghĩa là hệ thống của tôi chắc chắn khai thác được.” | Phải xác minh thành phần bị ảnh hưởng, phiên bản, cách sử dụng, exposure và controls |
-| “CVSS cao thì luôn phải xếp ưu tiên số một.” | Priority còn phụ thuộc tài sản, đường khai thác, tác động, tín hiệu exploit và môi trường |
-| “Patch đã merge nghĩa là lỗ hổng đã hết.” | Cần xác minh bản deploy, retest và kiểm tra các đường xử lý liên quan |
-| “Có WAF là đã sửa lỗi code.” | WAF có thể giảm nguy cơ trong phạm vi rule, không mặc định loại bỏ root cause |
-| “Vulnerability nào cũng cần CVE.” | Nhiều lỗi logic nội bộ, sai cấu hình và thiếu kiểm soát quyền không có CVE |
-| “Không có incident tức là lỗ hổng ít nguy hiểm.” | Chưa ghi nhận khai thác không chứng minh không thể khai thác hoặc không gây tác động |
-| “False positive thì chỉ cần xóa khỏi công cụ.” | Cần ghi luận cứ xác minh, evidence và điều kiện đánh giá lại khi bối cảnh đổi |
-| “Accepted risk nghĩa là finding được sửa.” | Chấp nhận rủi ro là quyết định quản trị, không phải bằng chứng control đã đạt |
-| “Chỉ nhóm Security chịu trách nhiệm.” | Owner kỹ thuật, asset/risk owner, AppSec, Operations và auditor đều có phần việc rõ |
+| "The scanner reported no errors, so the system has no vulnerabilities." | Scanners cover only configured flaw types, versions, and scopes; logic bugs can be missed |
+| "Having a CVE means my system is definitely exploitable." | Must verify affected component, version, usage, exposure, and controls |
+| "High CVSS always gets top priority." | Priority also depends on asset value, exploit path, impact, exploit signals, and environment |
+| "Patch merged means the vulnerability is gone." | Must verify deployment, retest, and check related processing paths |
+| "Having a WAF fixes the code flaw." | A WAF may reduce risk within rule scope, without necessarily removing the root cause |
+| "Every vulnerability needs a CVE." | Many internal logic flaws, misconfigurations, and missing access controls have no CVE |
+| "No incidents means the vulnerability is low risk." | Unobserved exploitation does not prove unexploitability or lack of impact |
+| "False positives just get deleted in the tool." | Must record verification rationale, evidence, and reassessment conditions if context changes |
+| "Accepted risk means the finding is fixed." | Risk acceptance is a governance decision, not evidence a control passed |
+| "Only the Security team is responsible." | Technical owners, asset/risk owners, AppSec, Operations, and auditors all have clear roles |
 
-## 14. Checklist thực hành cho một finding mới
+## 14. Practical Checklist for a New Finding
 
-Khi nhận một vulnerability report, có thể xử lý theo danh sách:
+When receiving a vulnerability report, process it using this checklist:
 
-1. **Định danh:** nguồn phát hiện, ngày, asset, môi trường, phiên bản và finding ID.
-2. **Xác minh:** điểm yếu tồn tại thật không; có bằng chứng tái hiện trong phạm vi được phép không; có trùng cảnh báo không?
-3. **Khoanh vùng:** đường truy cập, dependency, host/service, tenant, dữ liệu và hoạt động bị ảnh hưởng.
-4. **Đặt vào mục tiêu bảo mật:** confidentiality/integrity/availability/authenticity hoặc yêu cầu khác bị đe dọa thế nào?
-5. **Đánh giá rủi ro có căn cứ:** xem severity, exploitability, exposure, impact và controls; cập nhật khi có thông tin mới.
-6. **Giao owner và phương án:** sửa, giảm thiểu, tránh, chuyển giao hoặc chấp nhận theo thẩm quyền; xác định thời hạn.
-7. **Yêu cầu bằng chứng từ đầu:** test case, PR, CI, artefact, cấu hình, release và môi trường mục tiêu.
-8. **Kiểm chứng lại:** thử tình huống gốc và đường liên quan, kiểm tra regression và xác minh deployment.
-9. **Ghi rủi ro còn lại:** giả định, hạn chế kiểm thử, ngoại lệ, owner và trigger xem lại.
-10. **Duy trì vòng lặp:** giám sát, rà soát dependency, thay đổi cấu hình và tích lũy bài học để phòng ngừa tái diễn.
+1. **Identify:** detection source, date, asset, environment, version, and finding ID.
+2. **Verify:** does the weakness genuinely exist; is there reproduction evidence within authorized scope; is it a duplicate alert?
+3. **Scope:** affected access paths, dependencies, hosts/services, tenants, data, and operations.
+4. **Map to security objectives:** how are confidentiality/integrity/availability/authenticity or other requirements threatened?
+5. **Grounded risk assessment:** examine severity, exploitability, exposure, impact, and controls; update upon new info.
+6. **Assign owner and treatment:** fix, mitigate, avoid, transfer, or accept under authority; set deadlines.
+7. **Require evidence upfront:** test cases, PRs, CI, artifacts, configs, releases, and target environment.
+8. **Re-verify:** test the original scenario and related paths, run regressions, confirm deployment.
+9. **Record residual risk:** assumptions, testing limitations, exceptions, owner, and review triggers.
+10. **Maintain the loop:** monitor, review dependencies, track config changes, and feed lessons back to prevent recurrence.
 
-**Ghi nhớ:** **Vulnerability** là điểm yếu có khả năng bị khai thác; **risk** là câu hỏi khả năng và tác động của tình huống đó với hệ thống thực; **security assurance** là quá trình lập luận và thu thập bằng chứng để đánh giá controls đã giảm rủi ro đến mức nào. Chỉ khi nối được **phát hiện → xác minh → đánh giá rủi ro → xử lý → retest → bằng chứng → rủi ro còn lại**, tổ chức mới có cơ sở nói một lỗ hổng đã được quản lý một cách đáng tin cậy.
+**Key takeaway:** A **vulnerability** is a weakness that can be exploited; **risk** asks about the likelihood and impact of that situation on a real system; **security assurance** is the process of reasoning and gathering evidence to evaluate how much controls have reduced risk. Only by connecting **detection → verification → risk assessment → treatment → retest → evidence → residual risk** does an organization have solid grounds to claim a vulnerability is reliably managed.

@@ -1,110 +1,110 @@
-# Restore vào non-production
+# Restoring into non-production
 
-Một nhóm phát triển cần khôi phục bản backup database production để tái hiện lỗi đăng nhập. Backup có bảng `auth.password_credentials` với verifier Argon2id, salt, work factor, trạng thái MFA, reset grant, refresh token và thông tin tài khoản thật. Nếu chỉ restore database rồi mở staging cho kỹ sư dùng, môi trường non-production có thể trở thành **một bản sao chứa đầy đủ tài sản xác thực của production**. Người có quyền đọc staging có thể lấy password verifier để dò đoán ngoại tuyến; một token còn hiệu lực có thể bị replay; ứng dụng staging có thể gửi email reset hoặc gọi webhook thật.
+A development team needs to restore a production database backup to reproduce a login bug. The backup contains `auth.password_credentials` with Argon2id verifiers, salts, work factors, MFA state, reset grants, refresh tokens, and real user account data. Simply restoring the database and opening staging to engineers turns non-production into **a replica containing full production authentication assets**. Anyone with staging read access can grab password verifiers for offline guessing; still-valid tokens can be replayed; and the staging app could send real reset emails or invoke live webhooks.
 
-**Restore vào non-production** là quy trình khôi phục dữ liệu backup sang development, test, QA hoặc staging với các kiểm soát để **không làm lộ, tái kích hoạt hoặc sử dụng nhầm credential và dữ liệu production**. Với module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`, đây là một phần quan trọng của vòng đời lưu và xác minh mật khẩu: password verifier, salt, tham số Argon2id/bcrypt/scrypt/PBKDF2, MFA và session state phải được xử lý đúng sau restore. Mục tiêu là tạo một môi trường đủ dữ liệu để kiểm thử hành vi, nhưng có ranh giới quyền, bí mật và kết nối riêng.
+**Restoring into non-production** is the process of restoring backup data into development, test, QA, or staging with controls ensuring **production credentials and data are never leaked, reactivated, or misused**. Within the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module, this is an essential part of the password storage and verification lifecycle: password verifiers, salts, Argon2id/bcrypt/scrypt/PBKDF2 parameters, MFA, and session state must be handled properly post-restore. The goal is providing enough realistic data to test behavior while enforcing distinct boundaries for permissions, secrets, and network connections.
 
-Bài **“Restore vào non-production”** thuộc chương **Backup và khôi phục**. Nội dung đi qua threat model, phân loại dữ liệu, thứ tự restore, làm sạch/giả danh, xử lý password hash và token, cô lập môi trường, thay secret, vô hiệu hóa outbound integrations, xác minh sau restore và ứng phó khi dữ liệu production bị lộ.
+This lesson, **"Restoring into Non-Production"**, belongs to the **Backup and Recovery** chapter. It covers threat modeling, data classification, restore ordering, sanitization/pseudonymization, handling password hashes and tokens, environment isolation, secret replacement, disabling outbound integrations, post-restore verification, and incident response when production data leaks.
 
-## 1. Vì sao restore production backup vào staging có rủi ro cao?
+## 1. Why is restoring a production backup into staging high-risk?
 
-Backup là ảnh chụp dữ liệu tại một thời điểm. Nó thường giữ nguyên cả những thông tin mà ứng dụng đã thay đổi hoặc thu hồi sau đó:
+A backup is a point-in-time snapshot. It typically retains data that the application modified or revoked afterward:
 
-- Password verifier cũ, gồm thuật toán, salt, cost và derived hash.
-- Credential version, forced-change flag, account status và security event.
-- TOTP seed, recovery code verifier, WebAuthn credential metadata và factor binding.
-- Reset token/grant, invitation token, refresh token, session ID hoặc digest của chúng.
-- API key, integration secret, webhook signing secret, OAuth refresh token và service credentials.
-- Email, số điện thoại, địa chỉ, thông tin định danh và dữ liệu hành vi thật.
-- Audit trail, lịch sử login, IP, thiết bị và metadata có thể hỗ trợ reconnaissance.
+- Old password verifiers, including algorithm, salt, cost, and derived hash.
+- Credential versions, forced-change flags, account status, and security events.
+- TOTP seeds, recovery code verifiers, WebAuthn credential metadata, and factor bindings.
+- Reset tokens/grants, invitation tokens, refresh tokens, session IDs, or their digests.
+- API keys, integration secrets, webhook signing secrets, OAuth refresh tokens, and service credentials.
+- Real emails, phone numbers, addresses, PII, and behavioral data.
+- Audit trails, login history, IPs, devices, and metadata aiding reconnaissance.
 
-**Password verifier không phải plaintext nhưng vẫn là dữ liệu nhạy cảm.** Khi một attacker có verifier và salt, họ có thể thử password offline mà không đi qua rate limiter của production. Argon2id, scrypt, bcrypt hoặc PBKDF2 với salt riêng và work factor phù hợp làm tăng chi phí đoán; chúng không biến verifier thành dữ liệu vô hại. Nếu backup được restore sang staging có nhiều developer, extension hoặc công cụ debug, phạm vi người có thể tiếp cận hash đã mở rộng.
+**Password verifiers are not plaintext, yet they remain sensitive data.** Once an attacker holds verifiers and salts, they can guess passwords offline without passing through production rate limiters. Argon2id, scrypt, bcrypt, or PBKDF2 with unique salts and proper work factors increase guessing cost; they do not make verifiers harmless. Restoring backups into staging with broad developer access, browser/IDE extensions, or debug tooling widens the circle of people who can access hashes.
 
-### Các đường rủi ro sau restore
+### Post-restore risk paths
 
-| Đường rủi ro | Ví dụ | Hậu quả |
+| Risk path | Example | Consequence |
 | --- | --- | --- |
-| **Password cracking offline** | Dev đọc bảng credential hoặc dump SQL | Có thể thử mật khẩu người dùng trên máy riêng |
-| **Session/token replay** | Staging chứa refresh token hoặc session chưa hết hạn | Có thể truy cập hệ thống thật nếu token vẫn được chấp nhận |
-| **MFA secret reuse** | TOTP seed thật được restore và hiển thị cho QA | Tạo mã dùng được cho account production |
-| **Password reset email thật** | Job staging gửi reset link đến email khách hàng | Gây nhầm lẫn, phishing-like message hoặc chiếm account nếu flow sai |
-| **Outbound API thật** | Staging gọi payment, SMS, identity provider hoặc webhook production | Tạo giao dịch/gửi thông báo/đổi dữ liệu thật |
-| **Privilege reuse** | DB role hoặc cloud secret production được copy | Staging có thể truy cập production resources |
-| **Backup leakage** | Snapshot, dump hoặc artifact restore được lưu trong thư mục chung | Tăng số bản sao dữ liệu nhạy cảm |
-| **Data re-identification** | Giả danh email nhưng giữ ID, timestamp, IP và quan hệ thật | Có thể suy ra người dùng ban đầu |
-| **Security control bị reset** | Staging xóa forced-change/MFA để tiện test | Kết quả kiểm thử không còn phản ánh hành vi bảo mật |
+| **Offline password cracking** | Developer reads credential table or SQL dump | Can test user passwords on private hardware |
+| **Session/token replay** | Staging holds unexpired refresh tokens or sessions | Can access live systems if tokens remain valid |
+| **MFA secret reuse** | Real TOTP seed restored and visible to QA | Generates valid codes for production accounts |
+| **Real password reset emails** | Staging job emails reset links to real customers | Causes confusion, phishing-like messages, or takeover if flows misroute |
+| **Real outbound API calls** | Staging calls production payment, SMS, IdP, or webhooks | Creates real transactions, sends real alerts, or alters live data |
+| **Privilege reuse** | Production DB roles or cloud secrets copied | Staging can reach production resources |
+| **Backup leakage** | Snapshots, dumps, or restore artifacts stored in shared folders | Multiplies copies of sensitive data |
+| **Data re-identification** | Masking email while keeping real IDs, timestamps, IPs, and relationships | Real users can still be inferred |
+| **Security controls disabled** | Staging clears forced-change/MFA flags for convenience | Test outcomes no longer reflect true security behavior |
 
-**Restore thành công về mặt kỹ thuật không đồng nghĩa môi trường đã an toàn để sử dụng.** Chỉ mở quyền cho người dùng non-production sau khi hoàn tất các bước cô lập, làm sạch dữ liệu, thay secret và kiểm tra.
+**Technical restore success does not mean the environment is safe to open.** Grant access to non-production users only after completing isolation, sanitization, secret replacement, and validation.
 
-## 2. Threat model và mục tiêu bảo vệ
+## 2. Threat model and protection goals
 
-Trước khi chạy restore, xác định ai có thể truy cập backup, môi trường đích và các hệ thống được kết nối:
+Before running a restore, map who can reach the backup, target environment, and connected systems:
 
-| Chủ thể | Khả năng | Kiểm soát cần có |
+| Actor | Capability | Required control |
 | --- | --- | --- |
-| Developer/QA | Đọc DB, shell, logs, artifact | Dữ liệu đã được làm sạch, least privilege, access audit |
-| CI/CD runner | Tải backup, chạy migration/seed | Workload identity riêng, ephemeral workspace, không giữ artifact lâu |
-| DBA/SRE | Restore, tạo role, cấu hình network | Approval, break-glass, audit độc lập |
-| Extension/debug tooling | Dump object, gửi telemetry | Tắt hoặc kiểm soát extension, redact và giới hạn outbound |
-| Staging application | Gọi mail/SMS/payment/OAuth | Mock/sandbox endpoint, deny egress mặc định |
-| Attacker có được backup | Thử password offline | Không dùng verifier production trong non-production nếu không thật sự cần |
-| Người có token production | Replay session/refresh token | Không copy token; revoke/rotate nếu đã restore ngoài ý muốn |
+| Developer/QA | Read DB, shell, logs, artifacts | Sanitized data, least privilege, access audits |
+| CI/CD runner | Download backups, run migrations/seeds | Dedicated workload identity, ephemeral workspace, no long-lived artifacts |
+| DBA/SRE | Restore, create roles, configure networking | Approvals, break-glass, independent audits |
+| Extensions/debug tooling | Dump objects, emit telemetry | Disable or restrict extensions, redact and limit outbound traffic |
+| Staging application | Call mail/SMS/payment/OAuth | Mock/sandbox endpoints, default-deny egress |
+| Attacker acquiring backup | Guess passwords offline | Avoid production verifiers in non-prod unless strictly justified |
+| Holder of production tokens | Replay sessions/refresh tokens | Never copy tokens; revoke/rotate in production if accidentally restored |
 
-Các mục tiêu tối thiểu:
+Minimum objectives:
 
-1. **Confidentiality:** không để người non-production đọc dữ liệu/credential production không cần thiết.
-2. **Credential isolation:** password, MFA, reset và session của staging không thể xác thực vào production.
-3. **Environment isolation:** network, IAM, secrets, databases và external integrations không trộn lẫn.
-4. **Integrity:** dữ liệu sau sanitize vẫn giữ các quan hệ cần thiết cho test, không tạo ra account/quyền ngoài ý muốn.
-5. **Traceability:** biết ai yêu cầu, ai phê duyệt, backup nào được dùng, ai restore và bước sanitization nào đã chạy.
-6. **Repeatability:** quy trình có thể chạy lại và kiểm tra, không phụ thuộc vào thao tác tay không ghi nhận.
-7. **Recoverability:** nếu restore/sanitization thất bại, môi trường đích không được mở cho người dùng và dữ liệu trung gian được xử lý an toàn.
+1. **Confidentiality:** prevent non-production users from reading unneeded production data/credentials.
+2. **Credential isolation:** staging passwords, MFA, resets, and sessions cannot authenticate against production.
+3. **Environment isolation:** networks, IAM, secrets, databases, and external integrations never mix.
+4. **Integrity:** sanitized data retains relationships needed for testing without introducing unintended accounts/privileges.
+5. **Traceability:** know who requested, who approved, which backup was used, who restored, and which sanitization steps ran.
+6. **Repeatability:** workflows can be re-executed and verified without relying on undocumented manual steps.
+7. **Recoverability:** if restore/sanitization fails, the target remains locked and intermediate data is cleaned up safely.
 
-## 3. Phân biệt loại môi trường non-production
+## 3. Distinguishing non-production environment tiers
 
-Không phải mọi môi trường non-production đều cần cùng mức dữ liệu:
+Not all non-production environments need the same level of data:
 
-| Môi trường | Mục đích | Dữ liệu phù hợp |
+| Environment | Purpose | Appropriate data |
 | --- | --- | --- |
-| **Local development** | Lập trình và debug | Synthetic data, fixture; tránh production dump |
-| **CI/unit test** | Test logic lặp lại | Synthetic deterministic data, password test không dùng thật |
-| **Integration test** | Kiểm tra DB, KDF, queue, MFA mock | Synthetic hoặc dữ liệu đã giả danh có kiểm soát |
-| **QA/UAT** | Kiểm thử quy trình gần thực tế | Dataset đã sanitize, account test và secret riêng |
-| **Staging/pre-production** | Kiểm thử cấu hình/triển khai | Dữ liệu đã giảm thiểu, token/secret riêng; không mặc định cần verifier production |
-| **Forensic/incident lab** | Điều tra sự cố đặc biệt | Có thể cần bản sao nguyên trạng nhưng là môi trường **restricted**, không phải staging thông thường |
+| **Local development** | Coding and debugging | Synthetic data, fixtures; avoid production dumps |
+| **CI/unit tests** | Repeatable logic verification | Deterministic synthetic data, non-real test passwords |
+| **Integration tests** | Testing DB, KDF, queues, mocked MFA | Synthetic or tightly pseudonymized data |
+| **QA/UAT** | Near-real workflow testing | Sanitized datasets, dedicated test accounts and secrets |
+| **Staging/pre-production** | Config/deployment validation | Minimized data, isolated tokens/secrets; no default need for production verifiers |
+| **Forensic/incident lab** | Special incident investigation | May require verbatim copies in a **restricted** environment, never routine staging |
 
-**Không dùng tên “staging” để suy ra quyền được truy cập production data.** Nếu một nhóm thật sự cần bản sao nguyên trạng để điều tra, hãy xem đó là một môi trường nhạy cảm với quyền hạn, network, logging, retention và phê duyệt riêng. Không mở nó như môi trường QA chung.
+**Never use the label "staging" to justify accessing production data.** If a team genuinely needs a verbatim copy for investigation, treat it as a restricted sensitive environment with dedicated permissions, networking, logging, retention, and approvals—not shared QA staging.
 
-## 4. Phân loại trường trước khi restore
+## 4. Field classification prior to restore
 
-Tạo inventory cho bảng, cột, object storage và các dịch vụ liên quan. Với password hashing, phân biệt những thành phần sau:
+Inventory all tables, columns, object storage, and related services. For password hashing, distinguish:
 
-| Dữ liệu | Ví dụ | Cách xử lý mặc định cho non-production |
+| Data | Example | Default non-production handling |
 | --- | --- | --- |
-| **Plaintext password** | Có trong dump lỗi, import file hoặc test fixture | Không bao giờ đưa vào; xóa khỏi artifact và điều tra nguồn |
-| **Password verifier** | Argon2id PHC, bcrypt hash, scrypt/PBKDF2 salt + derived key | Thay bằng verifier của account test hoặc synthetic credential; chỉ giữ khi có nhu cầu điều tra được duyệt |
-| **Salt** | Salt trong PHC hoặc cột riêng | Không bí mật, nhưng gắn với verifier; không cần giữ nếu thay verifier |
-| **Work factor metadata** | Argon2id `m,t,p`, bcrypt cost, scrypt `N,r,p`, PBKDF2 iterations | Có thể giữ policy/version để test migration; không cần giữ hash production |
-| **Pepper/key ID** | Phiên bản key ở secret manager | Không restore secret; dùng key riêng non-production |
-| **TOTP seed/recovery code** | MFA secret và recovery verifier | Xóa/thay bằng factor test; không giữ seed production |
-| **Password reset/invitation token** | Raw token hoặc digest | Vô hiệu hóa mọi grant production; tạo token test mới |
-| **Session/refresh token** | Session digest, refresh token family | Revoke/clear, reset session state |
-| **Account/profile PII** | Email, phone, address | Synthetic/tokenize/generalize theo mục đích và khả năng re-identification |
-| **Role/permission** | Admin, support, tenant owner | Chuyển về role non-production; không cấp quyền production |
-| **Audit/log history** | IP, user agent, actor, request metadata | Giảm thiểu, giả danh hoặc loại bỏ trường không cần |
-| **Integration credentials** | SMTP, OAuth, payment, webhook | Không restore; thay bằng sandbox/mock secret |
+| **Plaintext password** | Present in corrupt dumps, import files, or fixtures | Never import; purge from artifacts and investigate source |
+| **Password verifier** | Argon2id PHC, bcrypt hash, scrypt/PBKDF2 salt + derived key | Replace with test-account verifiers or synthetic credentials; keep only under approved investigative scope |
+| **Salt** | Salt inside PHC or separate column | Non-secret, yet tied to verifier; no need to retain when replacing verifier |
+| **Work factor metadata** | Argon2id `m,t,p`, bcrypt cost, scrypt `N,r,p`, PBKDF2 iterations | May retain policy/version to test migrations; no need to keep production hashes |
+| **Pepper/key ID** | Key version in secret manager | Do not restore secret; use separate non-production key |
+| **TOTP seed/recovery code** | MFA secrets and recovery verifiers | Delete/replace with test factors; never retain production seeds |
+| **Password reset/invitation token** | Raw token or digest | Invalidate all production grants; issue fresh test tokens |
+| **Session/refresh token** | Session digests, refresh token families | Revoke/clear, reset session state |
+| **Account/profile PII** | Email, phone, address | Synthesize/tokenize/generalize per test purpose and re-identification risk |
+| **Roles/permissions** | Admin, support, tenant owner | Map to non-production roles; never retain production admin grants |
+| **Audit/log history** | IP, user agent, actor, request metadata | Minimize, pseudonymize, or strip unneeded fields |
+| **Integration credentials** | SMTP, OAuth, payment, webhook | Never restore; replace with sandbox/mock secrets |
 
-**Không chỉ sanitize bảng `users`.** Credential có thể nằm trong schema khác, bảng lịch sử, bảng archive, queue, outbox, JSON column, cache dump hoặc object storage. Inventory cần bao gồm quan hệ và đường sao chép.
+**Do not sanitize only the `users` table.** Credentials can live in other schemas, history tables, archive tables, queues, outboxes, JSON columns, cache dumps, or object storage. Inventories must map all relationships and replication paths.
 
-## 5. Restore pipeline an toàn: cô lập trước, làm sạch trước khi mở
+## 5. Safe restore pipeline: isolate first, sanitize before opening
 
-Một trình tự tham khảo:
+A reference sequence:
 
 ```mermaid
 flowchart TD
-    A[Request restore + approval] --> B[Chọn backup, xác minh nguồn và checksum]
-    B --> C[Tạo isolated non-prod target]
-    C --> D[Restore vào network restricted]
+    A[Request restore + approval] --> B[Select backup, verify source and checksum]
+    B --> C[Provision isolated non-prod target]
+    C --> D[Restore inside restricted network]
     D --> E[Disable application workers / outbound integrations]
     E --> F[Run schema inventory + sanitization]
     F --> G[Replace credentials, sessions, MFA and secrets]
@@ -116,100 +116,100 @@ flowchart TD
     L --> M[Audit, retention and cleanup]
 ```
 
-**Thứ tự quan trọng:**
+**Ordering matters:**
 
-1. Chuẩn bị môi trường đích có network/IAM tách biệt **trước** khi nạp dữ liệu.
-2. Restore khi ứng dụng, scheduler, queue consumers và outbound workers đang **tắt hoặc bị chặn**.
-3. Chạy sanitization trước khi cấp quyền truy cập cho developer/QA hoặc bật ứng dụng.
-4. Thay/revoke token, session, MFA, secret và integration credentials.
-5. Kiểm tra bằng truy vấn và thử nghiệm kết nối âm tính rằng staging không thể xác thực vào production.
-6. Chỉ mở dịch vụ sau khi các kiểm tra bắt buộc đạt và có audit event.
+1. Prepare an isolated target with separate networking/IAM **before** loading any data.
+2. Restore while applications, schedulers, queue consumers, and outbound workers are **disabled or blocked**.
+3. Run sanitization before granting developer/QA access or starting the app.
+4. Replace/revoke tokens, sessions, MFA, secrets, and integration credentials.
+5. Verify via queries and negative connectivity tests that staging cannot authenticate against production.
+6. Open the service only after mandatory checks pass and an audit event is recorded.
 
-Nếu restore job tự động chạy startup hooks gửi email, phát event, chạy webhook hoặc xử lý queue ngay khi DB sẵn sàng, nó có thể tác động production **trước khi sanitizer kịp chạy**. Cần tắt những worker này bằng cấu hình môi trường và network policy, không dựa vào lời hứa “chúng tôi sẽ chạy sanitize ngay sau”.
+If a restore job triggers startup hooks that send emails, emit events, fire webhooks, or drain queues the moment the DB comes online, it can hit production **before the sanitizer runs**. Disable workers via environment config and network policies—never rely on promises like "we'll sanitize right afterward."
 
-## 6. Xác minh backup và chuỗi cung ứng artifact
+## 6. Verifying backups and artifact supply chains
 
-Trước restore, xác minh:
+Before restoring, verify:
 
-- Backup đến từ nguồn được phép, đúng database/tenant/snapshot/time range.
-- Checksum hoặc signature được xác minh theo quy trình, artifact không bị thay.
-- Người yêu cầu và người phê duyệt được ghi nhận.
-- Backup có phân loại dữ liệu, retention và quyền tải rõ ràng.
-- Kênh tải và nơi lưu tạm được bảo vệ, mã hóa theo policy.
-- Artifact không nằm trong thư mục public, shared drive mở rộng hoặc workspace CI có nhiều job không liên quan.
-- Bản sao tạm, file dump, WAL/PITR segments và log chứa dữ liệu credential có kế hoạch cleanup.
+- The backup comes from an authorized source, matching the exact database/tenant/snapshot/time range.
+- Checksums or signatures are verified per procedure, ensuring the artifact wasn't altered.
+- Requesters and approvers are documented.
+- The backup has clear data classification, retention, and download authorization.
+- Download channels and temporary storage are protected and encrypted per policy.
+- Artifacts do not reside in public directories, broad shared drives, or shared CI workspaces accessible to unrelated jobs.
+- Temporary copies, dump files, WAL/PITR segments, and credential-bearing logs have cleanup plans.
 
-**Checksum chứng minh tính toàn vẹn so với giá trị checksum đã biết, không chứng minh dữ liệu đã được sanitize hoặc nguồn backup có quyền sử dụng.** Nếu attacker kiểm soát cả backup và checksum, cần xác minh qua trust chain độc lập.
+**Checksums verify integrity against a known digest—they do not prove data is sanitized or that the backup source is authorized for non-prod use.** If an attacker controls both the backup and checksum, verification requires an independent trust chain.
 
-### Không đưa dump nguyên trạng vào repository
+### Never commit raw dumps to repositories
 
-Không commit SQL dump, PHC verifier, TOTP seed, reset token hoặc production PII vào Git để “mọi người có thể tái tạo staging”. Repository thường có lịch sử, clone, fork, CI artifact và nhiều bản sao. Nếu cần reproducible test, lưu **script sanitizer và synthetic fixtures**, không lưu bản dump credential thật.
+Never commit SQL dumps, PHC verifiers, TOTP seeds, reset tokens, or production PII into Git so "everyone can spin up staging." Repositories retain history, clones, forks, CI artifacts, and copies. For reproducible tests, store **sanitizer scripts and synthetic fixtures**, never real credential dumps.
 
-## 7. Cô lập môi trường đích trước khi restore
+## 7. Isolating the target environment before restore
 
-Non-production phải có boundary riêng:
+Non-production requires dedicated boundaries:
 
-| Thành phần | Kiểm soát |
+| Component | Control |
 | --- | --- |
-| **Cloud account/project/subscription** | Tách theo environment; không dùng chung quyền admin mặc định |
-| **VPC/VNet/subnet** | Không route trực tiếp vào production database hoặc internal admin endpoints |
-| **IAM/workload identity** | Role riêng, chỉ resource non-production |
-| **Database principal** | Role riêng; không copy production connection string |
-| **Secret manager/KMS** | Namespace/key riêng; không mount secret production |
-| **DNS/service discovery** | Tên miền và service endpoint non-production, tránh nhầm production |
-| **Outbound network** | Deny by default; chỉ allow sandbox/mock endpoints |
-| **Mail/SMS/push** | Sink mailbox, fake provider hoặc sandbox credentials |
-| **Payment/identity/webhook** | Mock server hoặc sandbox tenant |
-| **CI/CD** | Environment approval, ephemeral credentials, không lưu backup lâu |
-| **Monitoring/logging** | Project/tenant riêng, redaction, không phát credential production vào telemetry |
+| **Cloud account/project/subscription** | Split by environment; no shared default admin rights |
+| **VPC/VNet/subnet** | No direct routing to production databases or internal admin endpoints |
+| **IAM/workload identity** | Dedicated roles scoped solely to non-production resources |
+| **Database principal** | Dedicated roles; never copy production connection strings |
+| **Secret manager/KMS** | Separate namespaces/keys; never mount production secrets |
+| **DNS/service discovery** | Non-production domains and endpoints to prevent hitting production |
+| **Outbound network** | Deny by default; allow only approved sandbox/mock endpoints |
+| **Mail/SMS/push** | Sink mailboxes, fake providers, or sandbox credentials |
+| **Payment/identity/webhook** | Mock servers or sandbox tenants |
+| **CI/CD** | Environment approvals, ephemeral credentials, no lingering backups |
+| **Monitoring/logging** | Separate projects/tenants, redaction, never emit production credentials to telemetry |
 
 ### Egress deny-by-default
 
-Chỉ thay `SMTP_HOST` trong `.env` không đủ nếu code có đường gọi HTTP trực tiếp. Cần network egress policy ở firewall/security group/service mesh hoặc proxy cho phép rõ các đích sandbox đã duyệt. Nếu ứng dụng staging bị chiếm, attacker không nên có đường tới production DB, secret manager, payment gateway hay mail provider.
+Changing `SMTP_HOST` inside `.env` is insufficient if code can make direct HTTP calls elsewhere. Enforce network egress policies at firewalls, security groups, service meshes, or proxies allowing only approved sandbox destinations. Even if the staging app is compromised, an attacker must have no route to production DBs, secret managers, payment gateways, or mail providers.
 
-**Không chỉ dựa vào application flag `ENV=staging`**: một cấu hình sai hoặc biến môi trường bị override có thể làm app dùng production endpoint. Kết hợp IAM, network và secret boundary để lỗi cấu hình không tự mở quyền.
+**Do not rely solely on an application flag like `ENV=staging`**: a misconfiguration or overridden environment variable can point the app back to production endpoints. Combine IAM, network, and secret boundaries so config errors fail closed.
 
-## 8. Xử lý password verifier sau restore
+## 8. Handling password verifiers after restore
 
-Đây là điểm đặc thù của module password hashing.
+This is specific to the password hashing module.
 
-### Phương án mặc định: thay verifier production bằng credential test
+### Default approach: replace production verifiers with test credentials
 
-Với QA/dev/staging, thường không cần người dùng thật đăng nhập bằng password thật. Một quy trình tốt:
+In QA/dev/staging, real users generally don't need to sign in with real passwords. A solid workflow:
 
-1. Xác định tất cả bảng/cột chứa password verifier và lịch sử verifier.
-2. Thay verifier cho account test bằng hash được tạo trong **non-production** bằng Argon2id policy hiện hành.
-3. Với account không cần đăng nhập, vô hiệu hóa password credential hoặc gắn trạng thái không thể đăng nhập.
-4. Xóa/revoke reset grant, invitation token, recovery code và session cũ.
-5. Dùng password test được quản lý riêng; không tái sử dụng password production hoặc secret thật.
-6. Nếu cần test migration bcrypt/scrypt/PBKDF2, tạo fixture tổng hợp bằng các thư viện chính thức và cost được định nghĩa, không copy verifier người dùng thật.
+1. Identify all tables/columns holding password verifiers and verifier history.
+2. Replace verifiers on test accounts with hashes generated inside **non-production** using the current Argon2id policy.
+3. For accounts not needing login, disable password credentials or mark them non-loginable.
+4. Delete/revoke old reset grants, invitation tokens, recovery codes, and sessions.
+5. Use dedicated managed test passwords; never reuse production passwords or real secrets.
+6. To test bcrypt/scrypt/PBKDF2 migrations, generate synthetic fixtures using official libraries and explicit costs—never copy real user verifiers.
 
-**Không tạo một verifier chung cho mọi account test bằng cùng salt cố định.** Dùng API password hasher để sinh salt riêng từng verifier. Một số fixture có thể deterministic cho unit test nếu chỉ chứa password/hash tổng hợp và không được dùng trong môi trường có tài khoản thật; phải đánh dấu rõ là test-only.
+**Do not create one shared verifier across all test accounts using a fixed salt.** Use the password hasher API to generate unique salts per verifier. Unit-test fixtures may be deterministic only when using synthetic passwords/hashes in environments without real accounts, clearly marked test-only.
 
-### Khi nào cần giữ verifier production?
+### When might retaining production verifiers be required?
 
-Chỉ trong môi trường điều tra hoặc tương thích rất đặc biệt, khi có mục tiêu cụ thể không thể đạt bằng synthetic data. Khi đó:
+Only in highly specialized investigative or compatibility labs with specific goals unattainable via synthetic data. In such cases:
 
-- Có phê duyệt bằng văn bản, người chịu trách nhiệm và phạm vi/thời hạn.
-- Môi trường là **restricted forensic lab**, không phải staging chung.
-- Tách identity, network, storage, audit sink và quyền người đọc.
-- Mã hóa và giới hạn truy cập backup/restore; cấm export raw verifier.
-- Không chạy password cracking hoặc xử lý password người dùng ngoài phạm vi được phép.
-- Có kế hoạch destroy bản sao và backup phụ theo retention/incident hold.
-- Đánh giá rủi ro password reuse và yêu cầu đổi password nếu verifier bị truy cập trái phép.
+- Written approval, named owner, and explicit scope/expiration are mandatory.
+- The environment must be a **restricted forensic lab**, not shared staging.
+- Separate identities, networks, storage, audit sinks, and reader permissions.
+- Encrypt and restrict backup/restore access; prohibit exporting raw verifiers.
+- Prohibit password cracking or unauthorized password processing.
+- Maintain a destruction plan for copies and secondary backups aligned with retention/incident holds.
+- Assess password reuse risks and mandate password changes if verifiers suffer unauthorized access.
 
-**Đừng giữ verifier thật chỉ vì “có thể sau này cần test”.** Cần chỉ rõ test case nào đòi hỏi chúng và vì sao synthetic/metadata không đáp ứng.
+**Never retain real verifiers just because "we might need them for testing later."** Specify the exact test case requiring them and why synthetic data/metadata cannot suffice.
 
-## 9. Tạo verifier test an toàn bằng Argon2id
+## 9. Generating safe test verifiers with Argon2id
 
-Ví dụ Python dùng `argon2-cffi`. Thư viện tự sinh salt cho mỗi hash:
+Python example using `argon2-cffi`. The library generates a fresh salt per hash:
 
 ```python
 from argon2 import PasswordHasher
 from argon2.low_level import Type
 
 
-# LAB configuration: benchmark và duyệt lại trước khi dùng trong sản phẩm.
+# LAB configuration: benchmark and review before using in production.
 hasher = PasswordHasher(
     type=Type.ID,
     memory_cost=65536,  # KiB = 64 MiB
@@ -219,79 +219,79 @@ hasher = PasswordHasher(
     hash_len=32,
 )
 
-# Chỉ password tổng hợp dành cho non-production.
+# Synthetic password for non-production use only.
 test_password = "NonProd-Only-Example-Password!"
 
 test_verifier_a = hasher.hash(test_password)
 test_verifier_b = hasher.hash(test_password)
 
-# Salt ngẫu nhiên riêng làm hai verifier khác nhau.
+# Unique random salts make the two verifiers different.
 assert test_verifier_a != test_verifier_b
 assert hasher.verify(test_verifier_a, test_password)
 assert hasher.verify(test_verifier_b, test_password)
 
-# Không print verifier hoặc password vào log CI.
+# Never print verifiers or passwords to CI logs.
 ```
 
-**Không đưa `test_verifier_a` vào audit log**; bảng credential non-production cũng cần ACL và retention. Cấu hình `memory_cost=65536` chỉ là ví dụ để minh họa, không phải một chuẩn áp dụng cho mọi staging. Môi trường test có thể cần cost thấp hơn để chạy nhanh, nhưng phải đánh dấu rõ và **không được nhầm với policy production**. Với test hiệu năng/security, cần một bộ cấu hình riêng được duyệt.
+**Never write `test_verifier_a` into audit logs**; non-production credential tables still need ACLs and retention. `memory_cost=65536` is illustrative, not a universal staging standard. Test environments may use lower costs for speed, provided they are clearly labeled and **never confused with production policy**. Performance/security tests require their own approved parameter set.
 
-### Test các thuật toán legacy
+### Testing legacy algorithms
 
-Nếu cần kiểm thử migration, hãy tạo fixture bằng đúng adapter:
+For migration testing, generate fixtures using the proper adapters:
 
-- bcrypt: `bcrypt.gensalt()` và `bcrypt.hashpw()` với test password phù hợp giới hạn đầu vào của implementation.
-- scrypt: CSPRNG salt riêng và metadata `N,r,p`.
-- PBKDF2: CSPRNG salt riêng, PRF/iterations/derived key length.
-- Argon2id: PHC tự mô tả do thư viện sinh.
+- bcrypt: `bcrypt.gensalt()` and `bcrypt.hashpw()` with test passwords respecting implementation input limits.
+- scrypt: unique CSPRNG salts and `N,r,p` metadata.
+- PBKDF2: unique CSPRNG salts, PRF, iterations, and derived key length.
+- Argon2id: self-describing PHC strings generated by the library.
 
-Không tạo hash giả bằng cách đổi prefix hoặc sửa tham số PHC. Không coi một chuỗi trông giống `$argon2id$...` là verifier hợp lệ.
+Never forge hashes by altering prefixes or editing PHC parameters. Never assume any string shaped like `$argon2id$...` is a valid verifier.
 
-## 10. Sanitization: thay credential, không chỉ xóa password hash
+## 10. Sanitization: replace credentials, don't just wipe password hashes
 
-Một bản restore an toàn cần xử lý **toàn bộ vòng đời xác thực**, không chỉ password verifier:
+A safe restore handles the **entire authentication lifecycle**, not just password verifiers:
 
-| Thành phần | Hành động sau restore |
+| Component | Action after restore |
 | --- | --- |
-| Password verifier | Thay bằng verifier test riêng hoặc vô hiệu hóa credential |
-| Credential version | Đặt version non-production mới theo schema/policy |
-| Password change timestamp | Ghi nhận mốc tạo credential test, không giả vờ user vừa đổi password thật |
-| Forced-change/compromise flags | Giữ nếu cần test; nếu reset trạng thái cho fixture, phải có policy và account test rõ |
-| MFA binding | Xóa/thay binding production; tạo authenticator test mới |
-| TOTP secret | Thay bằng secret test chỉ có ở non-production |
-| Recovery codes | Vô hiệu hóa; sinh bộ test mới nếu cần |
-| Reset/invitation grants | Xóa/revoke toàn bộ grant đã restore |
-| Sessions/refresh tokens | Thu hồi, xóa hoặc đổi session namespace |
-| API/OAuth/webhook secrets | Thay bằng secret non-production; revoke bản production nếu có khả năng đã lộ |
-| Service accounts/DB roles | Thay bằng principal non-production và quyền tối thiểu |
-| Audit trail | Giữ phần cần cho test sau khi giả danh/giảm thiểu; không để token/hash cũ tồn tại |
+| Password verifier | Replace with dedicated test verifiers or disable credentials |
+| Credential version | Set new non-production versions per schema/policy |
+| Password change timestamp | Record test-credential creation time; don't pretend users changed real passwords |
+| Forced-change/compromise flags | Keep if testing those flows; resetting flags for fixtures requires explicit policy and test accounts |
+| MFA bindings | Delete/replace production bindings; enroll fresh test authenticators |
+| TOTP secrets | Replace with non-production-only test secrets |
+| Recovery codes | Invalidate; generate fresh test sets if needed |
+| Reset/invitation grants | Delete/revoke all restored grants |
+| Sessions/refresh tokens | Revoke, delete, or change session namespaces |
+| API/OAuth/webhook secrets | Replace with non-production secrets; revoke production secrets if exposure is possible |
+| Service accounts/DB roles | Replace with least-privilege non-production principals |
+| Audit trails | Retain test-relevant records after pseudonymization/minimization; purge old tokens/hashes |
 
-**Đừng chỉ xóa cột password_verifier rồi giữ reset token và refresh token.** Kẻ có token vẫn có thể truy cập production dù password đã bị thay. Ngược lại, xóa mọi credential nhưng vẫn giữ production MFA seed hoặc API key cũng không giải quyết rủi ro.
+**Do not wipe only `password_verifier` while leaving reset tokens and refresh tokens intact.** Anyone holding those tokens could still access production even with changed passwords. Conversely, wiping credentials while leaving production MFA seeds or API keys still leaves severe exposure.
 
-### Thứ tự làm sạch trong môi trường đã quarantine
+### Sanitization order inside a quarantined environment
 
-1. Chặn app/worker và egress.
-2. Tạo account/service role non-production; đổi DB password/connection secret.
-3. Thu hồi hoặc xóa session/refresh token/reset/invitation/recovery grants.
-4. Thay password verifier và MFA credential cho account test; disable account không dùng.
-5. Thay integration secret, webhook signing keys, OAuth client secrets, API keys.
-6. Giả danh PII, audit identifiers, email/phone và dữ liệu liên kết.
-7. Đặt auth epoch/session version mới theo policy và xác minh mọi token cũ bị từ chối.
-8. Chạy kiểm tra tìm credential/secret còn sót; chỉ sau đó mới bật ứng dụng.
+1. Block app/workers and egress.
+2. Provision non-production accounts/service roles; rotate DB passwords/connection secrets.
+3. Revoke or delete restored sessions, refresh tokens, and reset/invitation/recovery grants.
+4. Replace password verifiers and MFA credentials for test accounts; disable unused accounts.
+5. Replace integration secrets, webhook signing keys, OAuth client secrets, and API keys.
+6. Pseudonymize PII, audit identifiers, emails/phones, and linked fields.
+7. Advance auth epochs/session versions per policy and verify all old tokens fail.
+8. Scan for leftover credentials/secrets; only then start the application.
 
-Nếu có một hệ thống token opaque hoặc JWT được xác minh bởi production, **đổi auth_epoch trong database non-production không làm production tự biết token đã được copy**. Cần không copy token, và nếu token production có thể đã bị lộ ra ngoài, xử lý thu hồi tại production theo incident policy.
+If opaque tokens or JWTs are verified by production, **incrementing `auth_epoch` in a non-production DB does not notify production that tokens were copied**. Never copy tokens in the first place, and if production tokens may have leaked, revoke them in production per incident policy.
 
-## 11. SQL minh họa: làm sạch credential trong transaction
+## 11. SQL illustration: sanitizing credentials within a transaction
 
-Schema thực tế khác nhau giữa ứng dụng, vì vậy ví dụ dưới chỉ minh họa **ý tưởng và thứ tự**, không phải script chạy nguyên trạng trên mọi database. Giả định có các bảng password, MFA, session và reset grant:
+Real schemas vary across applications, so this example illustrates **intent and ordering**, not a drop-in script for every database. Assume tables exist for passwords, MFA, sessions, and reset grants:
 
 ```sql
--- Chạy trong DB non-production đã quarantine.
--- Trước khi chạy, xác minh đúng database/cluster và backup nguồn.
--- Không dùng connection string production.
+-- Run inside the quarantined non-production DB.
+-- Before running, verify exact database/cluster and backup source.
+-- Never use a production connection string.
 
 BEGIN;
 
--- 1. Vô hiệu hóa các grant/reset/session đã restore.
+-- 1. Invalidate restored grants/resets/sessions.
 UPDATE auth.password_reset_grants
 SET consumed_at = CURRENT_TIMESTAMP,
     revoked_at = CURRENT_TIMESTAMP
@@ -305,15 +305,15 @@ UPDATE auth.login_sessions
 SET revoked_at = CURRENT_TIMESTAMP
 WHERE revoked_at IS NULL;
 
--- 2. Gỡ MFA binding production.
--- Không giữ TOTP secret cũ để QA "tiện đăng nhập".
+-- 2. Remove production MFA bindings.
+-- Do not keep old TOTP secrets for QA "login convenience."
 DELETE FROM auth.totp_credentials;
 DELETE FROM auth.webauthn_credentials;
 DELETE FROM auth.recovery_code_verifiers;
 
--- 3. Mỗi account test có verifier riêng được tạo trong non-production.
--- test_fixture_credentials được tạo từ synthetic password fixtures;
--- mỗi lần hasher.hash() tự sinh salt riêng cho từng account.
+-- 3. Each test account receives its own verifier generated in non-production.
+-- test_fixture_credentials are generated from synthetic password fixtures;
+-- each hasher.hash() call produces a unique salt per account.
 UPDATE auth.password_credentials AS pc
 SET password_verifier = fixture.password_verifier,
     input_policy = fixture.input_policy,
@@ -322,16 +322,16 @@ SET password_verifier = fixture.password_verifier,
 FROM test_fixture_credentials AS fixture
 WHERE pc.account_id = fixture.account_id;
 
--- 4. Disable password credential cho account không cần đăng nhập.
+-- 4. Disable password credentials for accounts not used for login.
 UPDATE auth.accounts
 SET password_login_disabled = TRUE
 WHERE account_id NOT IN (
     SELECT account_id FROM test_fixture_accounts
 );
 
--- Loại bỏ verifier production khỏi account không cần đăng nhập.
--- Nếu schema cần giữ credential row, thay bằng cơ chế disabled/NULL
--- đã được thiết kế; không để PHC production nằm lại chỉ vì account bị khóa.
+-- Remove production verifiers from non-loginable accounts.
+-- If schema requires keeping credential rows, replace using a designed
+-- disabled/NULL pattern; never leave production PHCs behind just because an account is disabled.
 DELETE FROM auth.password_credentials AS pc
 WHERE NOT EXISTS (
     SELECT 1
@@ -339,14 +339,14 @@ WHERE NOT EXISTS (
     WHERE fixture.account_id = pc.account_id
 );
 
--- Chỉ bật password login cho account fixture đã được duyệt.
+-- Enable password login solely for approved fixture accounts.
 UPDATE auth.accounts
 SET password_login_disabled = FALSE
 WHERE account_id IN (
     SELECT account_id FROM test_fixture_accounts
 );
 
--- 5. Reset session epoch để mọi fixture bắt đầu từ state mới.
+-- 5. Reset session epochs so all fixtures start from a clean state.
 UPDATE auth.account_security_state
 SET auth_epoch = auth_epoch + 1,
     security_event_version = security_event_version + 1
@@ -357,126 +357,126 @@ WHERE account_id IN (
 COMMIT;
 ```
 
-**Các lưu ý bắt buộc trước khi chuyển ví dụ thành script thật:**
+**Mandatory checks before adapting this example into a real script:**
 
-- Tên bảng/cột, khóa ngoại, thứ tự update/delete và chính sách giữ lịch sử phải được điều chỉnh theo schema thực tế.
-- Không giả định test_fixture_accounts tồn tại hoặc có thể được xác định chỉ bằng email pattern; danh sách account test cần được quản lý đáng tin cậy.
-- Mỗi fixture.password_verifier phải là verifier hợp lệ được tạo bằng password hashing library; **không dùng chung một PHC/salt cho mọi account** và không nhận verifier do client tự cung cấp.
-- Account không dùng phải không còn password verifier production trong current table; chỉ đặt cờ disabled mà giữ PHC cũ vẫn để lại dữ liệu có thể dò đoán offline.
-- Nếu schema có foreign key/partition/audit trigger, cần hiểu cascade và event side effects. Có thể cần disable worker, không tùy tiện disable trigger bảo mật.
-- Transaction lớn có thể tạo lock/bloat; chia batch theo kế hoạch nếu cần, nhưng giữ môi trường quarantine xuyên suốt.
-- Không log SQL bind values có chứa PHC. Query log/debug logging phải được cấu hình/redact trước.
-- Nếu transaction thất bại, không mở app. Giữ trạng thái quarantine, sửa script và chạy lại theo quy trình idempotent đã thiết kế.
-- Một số bảng history/archive có thể vẫn giữ verifier/token cũ; cần inventory và xử lý chúng, không chỉ bảng current state.
+- Table/column names, foreign keys, update/delete ordering, and history retention rules must fit the actual schema.
+- Do not assume `test_fixture_accounts` exists or can be inferred solely from email patterns; test accounts must be reliably managed.
+- Every `fixture.password_verifier` must be a valid verifier generated by a password hashing library; **never share one PHC/salt across all accounts** and never accept client-supplied verifiers.
+- Inactive accounts must retain zero production password verifiers in current tables; flipping a disabled flag while leaving old PHCs behind still leaves offline-crackable material.
+- If schemas use foreign keys, partitions, or audit triggers, understand cascades and event side effects. You may disable workers, but never casually disable security triggers.
+- Large transactions cause locks/bloat; batch carefully if needed while keeping the environment quarantined throughout.
+- Never log SQL bind values containing PHCs. Configure/redact query and debug logs beforehand.
+- If a transaction fails, do not open the app. Stay quarantined, fix the script, and re-run using an idempotent workflow.
+- History/archive tables may also hold old verifiers/tokens; inventory and sanitize them too, not only current-state tables.
 
-### Vì sao không dùng TRUNCATE toàn bộ bảng auth?
+### Why not TRUNCATE every auth table?
 
-TRUNCATE có thể phá foreign key, audit trail, identity mapping và fixture quan hệ cần cho test. Một số bảng cần giữ schema/record để kiểm thử; một số dữ liệu phải được thay hoặc disable chứ không xóa. Hãy quyết định theo **data classification và test requirement**, sau đó dùng thao tác có kiểm tra số dòng và audit. Không dùng lệnh xóa rộng chỉ để “chắc chắn sạch”.
+`TRUNCATE` can break foreign keys, audit trails, identity mappings, and relational fixtures needed for tests. Some tables need records preserved for testing, while specific values must be replaced or disabled rather than wiped. Decide based on **data classification and test requirements**, then execute with row-count verification and auditing. Avoid blanket deletes just to "make sure it's clean."
 
-## 12. Token, session và reset grant: vô hiệu hóa có chủ đích
+## 12. Tokens, sessions, and reset grants: intentional invalidation
 
-Một số token có thể tiếp tục hợp lệ sau khi restore vì chữ ký/secret của chúng vẫn đúng:
+Some tokens stay valid after restore because their signatures/secrets still match:
 
-| Loại token/state | Rủi ro khi restore | Xử lý non-production |
+| Token/state type | Risk on restore | Non-production handling |
 | --- | --- | --- |
-| Opaque session token | Session thật còn sống trong DB hoặc session store | Revoke/clear; đổi signing/session secret; không copy token |
-| JWT access token | Có thể được verify offline bằng production signing key cho tới exp | Không restore signing key; dùng issuer/audience/key riêng; reject token production |
-| Refresh token | Có thể đổi lấy access token mới | Revoke toàn bộ family; rotate client secret |
-| Password reset token | Có thể đặt lại password account thật | Mark consumed/revoked; đổi token HMAC/pepper nếu dùng |
-| Invitation/enrollment token | Có thể kích hoạt account thật | Revoke và tạo invitation test mới |
-| Recovery code | Có thể bypass một factor | Xóa verifier hoặc tạo bộ test mới |
-| API key/service token | Có thể gọi API production | Không restore; revoke nếu có nguy cơ lộ |
-| Webhook signing secret | Staging có thể tạo chữ ký được production tin | Thay secret và endpoint riêng |
+| Opaque session token | Real sessions stay alive in DB or session store | Revoke/clear; rotate signing/session secrets; don't copy tokens |
+| JWT access token | Offline-verifiable under production signing keys until `exp` | Never restore signing keys; use distinct issuer/audience/keys; reject prod tokens |
+| Refresh token | Redeemable for new access tokens | Revoke entire families; rotate client secrets |
+| Password reset token | Can reset real account passwords | Mark consumed/revoked; rotate token HMAC/pepper if used |
+| Invitation/enrollment token | Can activate real accounts | Revoke and issue fresh test invitations |
+| Recovery code | Can bypass an auth factor | Wipe verifiers or generate fresh test codes |
+| API key/service token | Can invoke production APIs | Never restore; revoke in prod if exposure is possible |
+| Webhook signing secret | Staging can forge signatures trusted by production | Replace secrets and isolate endpoints |
 
-**Xóa record session trong DB staging không vô hiệu hóa token production** nếu token được ký bằng secret production và resource server production vẫn chấp nhận. Cách an toàn là **không mang signing/verification secret production sang staging**, dùng key/issuer/audience riêng và không để staging kết nối production identity service. Nếu token production bị copy, thực hiện revocation/rotation ở production theo thiết kế token.
+**Deleting session rows in staging DB does not invalidate production tokens** if tokens are signed with production secrets and accepted by production resource servers. The safe path is **never bringing production signing/verification keys into staging**, enforcing distinct keys/issuers/audiences, and blocking staging from reaching production identity services. If production tokens were copied, execute revocation/rotation in production per token design.
 
-### Kiểm tra JWT isolation
+### Testing JWT isolation
 
-Một kiểm tra sau restore nên chứng minh:
+Post-restore checks should prove:
 
-- Staging chỉ tin issuer và key non-production.
-- Production không tin issuer/key staging.
-- Audience staging và production khác nhau, được kiểm tra ở resource server.
-- Signing private key production không có trong filesystem, env, secret manager mount hoặc CI artifact non-production.
-- JWKS/cache key không trộn lẫn environment.
-- Access/refresh token đã restore không tạo được session ở staging hoặc production.
+- Staging trusts only non-production issuers and keys.
+- Production rejects staging issuers/keys.
+- Staging and production audiences differ and are enforced by resource servers.
+- Production private signing keys do not exist on filesystems, env vars, secret mounts, or non-production CI artifacts.
+- JWKS/key caches never cross environment boundaries.
+- Restored access/refresh tokens fail to establish sessions in either staging or production.
 
-Không chỉ đổi JWT_SECRET trong một file config mà quên key trong secret manager, Kubernetes secret, CI variables, backup table hoặc một service khác.
+Do not swap `JWT_SECRET` in one config file while overlooking keys in secret managers, Kubernetes secrets, CI variables, backup tables, or other microservices.
 
-## 13. MFA và authenticator sau restore
+## 13. MFA and authenticators after restore
 
-MFA thường có dữ liệu nhiều loại:
+MFA spans multiple data types:
 
-- TOTP shared secret cần được giữ bí mật.
-- WebAuthn credential ID và public key metadata có thể được dùng để nhận diện authenticator; private key thường ở authenticator của người dùng, nhưng binding production vẫn không nên được xem là fixture đăng nhập staging.
-- Recovery code thường được lưu dưới dạng verifier/hash; chúng là credential dùng một lần.
-- Trạng thái mfa_enabled, mfa_required, factor_set_version và trusted-device metadata ảnh hưởng luồng xác thực.
+- TOTP shared secrets must remain confidential.
+- WebAuthn credential IDs and public key metadata identify authenticators; private keys reside on user authenticators, yet production bindings still shouldn't serve as staging login fixtures.
+- Recovery codes are usually stored as verifiers/hashes and act as single-use credentials.
+- `mfa_enabled`, `mfa_required`, `factor_set_version`, and trusted-device metadata govern authentication flows.
 
-Mặc định:
+Defaults:
 
-1. **Không giữ TOTP seed production** trong staging.
-2. Xóa/revoke recovery code và token enroll đã restore.
-3. Gỡ binding WebAuthn production khỏi account test hoặc thay bằng credential test được đăng ký trên origin non-production.
-4. Dùng MFA sandbox/test authenticator riêng.
-5. Nếu test migration MFA, tạo fixture tổng hợp và kiểm thử parser/state transition, không copy seed thật.
-6. Kiểm tra forced MFA và recovery policy không bị tắt ngoài ý muốn.
+1. **Never keep production TOTP seeds** in staging.
+2. Delete/revoke restored recovery codes and enrollment tokens.
+3. Unbind production WebAuthn credentials from test accounts or replace with test credentials registered on non-production origins.
+4. Use dedicated MFA sandbox/test authenticators.
+5. For MFA migration testing, generate synthetic fixtures and test parsers/state transitions—never copy real seeds.
+6. Verify forced-MFA and recovery policies aren't disabled unintentionally.
 
-### TOTP seed và mã test
+### TOTP seeds and test codes
 
-Không đưa TOTP seed vào .env chung, source code, issue tracker hoặc audit log. Nếu test cần seed cố định cho vector unit test, dùng **test-only fixture** không liên quan tài khoản thật và chỉ chạy trong môi trường test cô lập. Production seed phải được bảo vệ bằng secret management/encryption phù hợp; backup có chứa seed vẫn là tài sản nhạy cảm.
+Never commit TOTP seeds to shared `.env` files, source code, issue trackers, or audit logs. If unit tests need fixed vector seeds, use **test-only fixtures** unrelated to real accounts inside isolated test suites. Production seeds require proper secret management/encryption; backups holding them remain sensitive assets.
 
-Nếu staging gửi mã TOTP qua kênh thật hoặc dùng identity provider production, test có thể vô tình kích hoạt factor của người dùng thật. Tách issuer, account, origin, redirect URI và endpoint cho non-production.
+If staging sends TOTP codes via live channels or shares the production IdP, tests could inadvertently trigger real users' factors. Separate issuers, accounts, origins, redirect URIs, and endpoints for non-production.
 
-## 14. Secret và integration: thay toàn bộ, không chỉ database password
+## 14. Secrets and integrations: replace everything, not just DB passwords
 
-Sau restore, ứng dụng có thể lấy secret từ nhiều nguồn ngoài database:
+Post-restore, apps pull secrets from many places outside the database:
 
-| Nguồn | Secret/endpoint cần thay |
+| Source | Secrets/endpoints to replace |
 | --- | --- |
-| Environment variables | DB URL, SMTP, OAuth, JWT signing, API key |
-| Secret manager | KMS key alias, pepper, service credential, webhook key |
-| Kubernetes/containers | Secret objects, service account, mounted files |
-| CI/CD | Environment variables, deploy token, artifact credentials |
-| Database tables | Integration secret, OAuth refresh token, webhook signing secret |
-| Queue/outbox | Pending messages có thể gửi reset/email/payment |
-| Config repository | Endpoint, DNS, issuer, redirect URI, bucket name |
-| Monitoring/telemetry | Export destination, error-reporting DSN, log credentials |
-| Backup/restore tooling | Cloud credentials và temporary download links |
+| Environment variables | DB URLs, SMTP, OAuth, JWT signing, API keys |
+| Secret manager | KMS key aliases, peppers, service credentials, webhook keys |
+| Kubernetes/containers | Secret objects, service accounts, mounted files |
+| CI/CD | Environment variables, deploy tokens, artifact credentials |
+| Database tables | Integration secrets, OAuth refresh tokens, webhook signing secrets |
+| Queues/outboxes | Pending messages capable of firing resets/emails/payments |
+| Config repositories | Endpoints, DNS, issuers, redirect URIs, bucket names |
+| Monitoring/telemetry | Export targets, error-reporting DSNs, log credentials |
+| Backup/restore tooling | Cloud credentials and temporary download links |
 
-**Không copy production pepper sang staging** chỉ để xác minh password hash thật. Nếu test cần pepper behavior, tạo key riêng non-production và verifier test mới bằng key đó. Pepper không thay salt, và không thể rotate pepper cho verifier cũ bằng cách sửa metadata mà không có password đúng hoặc quy trình reset.
+**Never copy the production pepper into staging** just to verify real password hashes. To test pepper behavior, create a non-production key and generate new test verifiers under it. Peppers do not replace salts, and you cannot rotate peppers on old verifiers merely by editing metadata without the valid password or a reset flow.
 
 ### Disable outbound side effects
 
-Tối thiểu phải kiểm soát:
+At a minimum, lock down:
 
-- Email/SMS/push: sink hoặc sandbox; không gửi tới user thật.
-- Payment/billing: sandbox credentials, không có route tới production endpoint.
-- Webhook: URL allowlist; không replay event production.
-- OAuth/SSO: client ID/secret, redirect URI, issuer và tenant riêng.
-- Identity proofing/KYC: mock hoặc sandbox account.
-- Analytics/telemetry: project riêng, không gửi PII/hash.
-- Queue consumer/scheduler: tắt trong restore, bật lại sau sanitization và kiểm tra.
+- Email/SMS/push: sinks or sandboxes; zero deliveries to real users.
+- Payment/billing: sandbox credentials with zero routing to production endpoints.
+- Webhooks: URL allowlists; never replay production events.
+- OAuth/SSO: dedicated client IDs/secrets, redirect URIs, issuers, and tenants.
+- Identity proofing/KYC: mock or sandbox accounts.
+- Analytics/telemetry: separate projects; zero PII/hash forwarding.
+- Queue consumers/schedulers: disabled during restore, re-enabled only after sanitization and verification.
 
-**Không chỉ purge queue sau khi app đã chạy.** Consumer có thể đã xử lý một message trước khi purge; cần chặn worker/network trước restore.
+**Do not merely purge queues after starting the app.** Consumers can drain messages before the purge executes; block workers and networks before restoring.
 
-## 15. PII sanitization và giả danh có kiểm soát
+## 15. PII sanitization and controlled pseudonymization
 
-Credential không phải dữ liệu duy nhất cần bảo vệ. Email/phone/ID có thể giúp attacker thử password reuse hoặc gửi phishing. Cần xác định dữ liệu tối thiểu để tái hiện bug:
+Credentials aren't the only data needing protection. Emails/phones/IDs help attackers attempt password reuse or phishing. Determine the minimum data needed to reproduce bugs:
 
-| Kỹ thuật | Mục đích | Giới hạn |
+| Technique | Purpose | Limitation |
 | --- | --- | --- |
-| **Synthetic data** | Sinh account/tenant/order hoàn toàn giả | Có thể không tái hiện phân phối dữ liệu production |
-| **Tokenization** | Thay identifier bằng token ổn định để giữ quan hệ | Mapping vault vẫn là dữ liệu nhạy cảm; tách quyền |
-| **Pseudonymization** | Thay email/ID bằng giá trị giả nhưng nhất quán | Vẫn có thể re-identify qua metadata/quan hệ |
-| **Generalization** | Làm thô timestamp/tuổi/địa chỉ/khu vực | Có thể giảm độ chính xác của test |
-| **Suppression** | Xóa cột/record không cần | Có thể phá foreign key hoặc test coverage |
-| **Masking** | Che một phần giá trị hiển thị | Giá trị gốc vẫn tồn tại trong DB, không đủ nếu mục tiêu là giảm quyền đọc |
+| **Synthetic data** | Generate fully fake accounts/tenants/orders | May not mirror production data distributions |
+| **Tokenization** | Swap identifiers for consistent tokens to preserve joins | Mapping vault remains sensitive; isolate permissions |
+| **Pseudonymization** | Replace emails/IDs with consistent fake values | Still re-identifiable via metadata/relationships |
+| **Generalization** | Coarsen timestamps/ages/addresses/regions | May reduce test precision |
+| **Suppression** | Drop unneeded columns/records | May break foreign keys or test coverage |
+| **Masking** | Partially hide displayed values | Raw values remain in DB; inadequate against direct read access |
 
-**Masking giao diện không phải sanitization dữ liệu.** Nếu cột vẫn chứa email thật và developer có quyền SQL, họ có thể đọc nguyên giá trị. Phải thay hoặc xóa dữ liệu ở storage layer theo mục tiêu, không chỉ hiển thị p***@example.com.
+**UI masking is not data sanitization.** If a column still holds real emails and developers have SQL access, they read raw values. Replace or remove data at the storage layer based on risk, rather than merely rendering `p***@example.com`.
 
-### Duy trì quan hệ dữ liệu mà không giữ danh tính thật
+### Preserving data relationships without real identities
 
-Ví dụ, thay email bằng một giá trị tổng hợp ổn định:
+For example, replace emails with stable synthetic values:
 
 ```text
 Production:
@@ -485,369 +485,369 @@ Production:
     tenant_id = 51
 
 Non-production:
-    account_id = 9182 (hoặc ID test được ánh xạ)
+    account_id = 9182 (or mapped test ID)
     email = user-0009182@example.test
-    tenant_id = 51 (hoặc tenant giả)
+    tenant_id = 51 (or synthetic tenant)
 ```
 
-Đây chỉ là minh họa. Nếu giữ account ID, timestamp, IP, tổ chức và lịch sử liên quan, vẫn có thể nhận diện người thật. Domain .test dành cho kiểm thử; không dùng domain có thể gửi tới hộp thư khách hàng. Với identifier cần khớp giữa bảng, dùng mapping/tokenization có kiểm soát và **không đưa mapping secret vào staging**.
+This is illustrative. Keeping real account IDs, timestamps, IPs, organizations, and linked histories can still identify real people. The `.test` domain is reserved for testing; never use domains that can route to real customer inboxes. For identifiers that must join across tables, use controlled mapping/tokenization and **never bring the mapping secret into staging**.
 
-## 16. Phân quyền sau restore
+## 16. Post-restore access control
 
-Không restore nguyên trạng các DB role, grants hoặc application permissions từ production rồi cấp quyền rộng cho nhóm test:
+Never restore production DB roles, grants, or app permissions verbatim and open them broadly to test teams:
 
-1. Tạo principal database non-production riêng.
-2. Thu hồi quyền superuser/owner không cần thiết và quyền truy cập production.
-3. Tách read/write role; không cấp quyền đọc password_verifier cho reporting/helpdesk.
-4. Tạo role QA/developer theo nhiệm vụ; hạn chế export và backup download.
-5. Không dùng production workload identity hoặc service account trong pod staging.
-6. Kiểm tra quyền cloud, KMS, object storage, queue, cache, secret manager và CI runner.
-7. Bật audit cho thao tác restore, sanitize, quyền và export.
+1. Create dedicated non-production database principals.
+2. Revoke unnecessary superuser/owner rights and any production access paths.
+3. Separate read/write roles; deny reporting/helpdesk roles read access to `password_verifier`.
+4. Provision task-scoped QA/developer roles; restrict exports and backup downloads.
+5. Never reuse production workload identities or service accounts inside staging pods.
+6. Audit cloud, KMS, object storage, queue, cache, secret manager, and CI runner permissions.
+7. Enable auditing for restore, sanitization, permission changes, and exports.
 
-Nếu ứng dụng cần test luồng đăng nhập, chỉ auth service non-production nên đọc verifier test. Nhóm QA có thể gọi endpoint test, không cần xem trực tiếp PHC hoặc TOTP seed. **Không dùng quyền DBA để debug một lỗi application login** khi có thể thu thập mã lỗi và trace đã khử nhạy cảm.
+When testing login flows, only the non-production auth service needs to read test verifiers. QA can hit test endpoints without directly viewing PHCs or TOTP seeds. **Do not use DBA access to debug application login bugs** when redacted error codes and traces suffice.
 
-## 17. Thứ tự restore database và dữ liệu phụ thuộc
+## 17. Restore ordering for databases and dependent stores
 
-Một hệ thống có thể lưu credential ở DB chính, MFA ở schema riêng, session trong Redis, reset grants ở DB khác, file audit ở object storage và token ở queue. Restore từng nguồn độc lập có thể tạo trạng thái không nhất quán.
+Systems often store credentials in the primary DB, MFA in a separate schema, sessions in Redis, reset grants in another DB, audit files in object storage, and tokens in queues. Restoring sources independently can leave inconsistent state.
 
-Một kế hoạch:
+A phased plan:
 
-| Thứ tự | Nguồn | Hành động |
+| Order | Source | Action |
 | --- | --- | --- |
-| 1 | Schema/database | Restore vào target cô lập, không bật app |
-| 2 | Credential tables | Inventory verifier, version, input policy, status |
-| 3 | MFA/recovery | Revoke/replace factor và grants |
-| 4 | Session/refresh store | Clear/revoke; đổi key namespace |
-| 5 | Queue/outbox/scheduler | Không replay production events; purge/transform theo policy |
-| 6 | Object storage | Tách bucket/prefix và ACL; sanitize file/exports |
-| 7 | Audit/log | Giảm thiểu/giả danh; giữ integrity nếu dùng để test |
-| 8 | Integration/config | Thay secret, issuer, endpoint và credentials |
-| 9 | Identity/role | Tạo account/role non-production và least privilege |
-| 10 | Validation | Cross-check không còn production access/token/secret |
+| 1 | Schema/database | Restore into isolated target with app stopped |
+| 2 | Credential tables | Inventory verifiers, versions, input policies, statuses |
+| 3 | MFA/recovery | Revoke/replace factors and grants |
+| 4 | Session/refresh store | Clear/revoke; switch key namespaces |
+| 5 | Queue/outbox/scheduler | Do not replay production events; purge/transform per policy |
+| 6 | Object storage | Separate buckets/prefixes and ACLs; sanitize files/exports |
+| 7 | Audit/logs | Minimize/pseudonymize; retain integrity if needed for tests |
+| 8 | Integrations/config | Replace secrets, issuers, endpoints, and credentials |
+| 9 | Identity/roles | Provision least-privilege non-production accounts/roles |
+| 10 | Validation | Cross-check zero remaining production access/tokens/secrets |
 
-**Không phải mọi bảng phải được restore từ cùng timestamp.** Nếu database restore tới thời điểm T1 nhưng Redis snapshot tới T0 hoặc JWT signing key hiện tại khác backup, trạng thái có thể mâu thuẫn. Cần quyết định dữ liệu nào là authoritative và **sanitization sẽ đưa tất cả về một trạng thái test mới** thay vì cố replay nguyên vẹn credential production.
+**Not every table needs restoring from the exact same timestamp.** Restoring the DB to T1 while Redis sits at T0 or current JWT signing keys differ from the backup creates inconsistencies. Define which data is authoritative and let **sanitization reset everything into a clean test state** rather than replaying live production credentials verbatim.
 
-### Không replay outbox production
+### Do not replay production outboxes
 
-Outbox có thể chứa event PASSWORD_RESET, SEND_EMAIL, PAYMENT_CAPTURE, WEBHOOK_DELIVER chưa được xử lý tại thời điểm backup. Khi restore, worker staging có thể đọc và thực thi chúng.
+Outboxes may hold `PASSWORD_RESET`, `SEND_EMAIL`, `PAYMENT_CAPTURE`, or `WEBHOOK_DELIVER` events pending at backup time. Upon restore, staging workers could pick them up and fire them.
 
-- Tắt consumer trước restore.
-- Xóa/đánh dấu các event external side-effect là không được phát trong non-production.
-- Chỉ tạo event test mới trong namespace non-production.
-- Không gửi token/password trong payload audit/outbox.
-- Kiểm tra retry/dead-letter queues và scheduled jobs, không chỉ bảng queue chính.
+- Disable consumers before restoring.
+- Delete or flag external side-effect events as non-dispatchable in non-production.
+- Generate only fresh test events inside non-production namespaces.
+- Never place tokens/passwords inside audit/outbox payloads.
+- Inspect retry/dead-letter queues and scheduled jobs, not just the primary queue table.
 
-## 18. Quy trình vận hành mẫu: runbook từng bước
+## 18. Sample operational workflow: step-by-step runbook
 
-### Trước khi restore
+### Before restore
 
-- [ ] Xác định môi trường đích, mục tiêu test và data scope tối thiểu.
-- [ ] Có owner, requester, approver và ticket.
-- [ ] Chọn backup đã xác minh nguồn/checksum/signature.
-- [ ] Chuẩn bị cloud project, VPC, IAM, DB, KMS và secret manager non-production.
-- [ ] Cấu hình egress deny-by-default và endpoint sandbox.
-- [ ] Tắt application workers, scheduler, email/SMS, webhook, payment và queue consumers.
-- [ ] Chuẩn bị sanitizer versioned, test data và kiểm tra số dòng.
-- [ ] Xác định bảng credential, MFA, session, reset, audit, archive, CDC và backup phụ.
+- [ ] Define target environment, test goals, and minimal data scope.
+- [ ] Confirm owner, requester, approver, and ticket.
+- [ ] Select a backup with verified source/checksum/signature.
+- [ ] Prepare non-production cloud project, VPC, IAM, DB, KMS, and secret manager.
+- [ ] Enforce default-deny egress and sandbox endpoints.
+- [ ] Disable application workers, schedulers, email/SMS, webhooks, payments, and queue consumers.
+- [ ] Prepare versioned sanitizer, test data, and row-count checks.
+- [ ] Identify credential, MFA, session, reset, audit, archive, CDC, and secondary backup tables.
 
-### Trong khi restore
+### During restore
 
-- [ ] Tải backup qua kênh được phép vào storage tạm mã hóa.
-- [ ] Ghi audit metadata: backup ID, source, requester, approver, target, start time.
-- [ ] Restore vào database non-production chưa mở cho developer.
-- [ ] Xác nhận DB principal và endpoint là non-production.
-- [ ] Chạy schema inventory và sanitizer theo transaction/batch có kiểm soát.
-- [ ] Thay verifier account test bằng hash mới sinh tại non-production.
-- [ ] Revoke session, refresh, reset, invitation và recovery grants.
-- [ ] Thay MFA binding và integration credentials.
-- [ ] Giả danh PII, role và tenant theo test scope.
-- [ ] Xóa/transform outbox, queue, retry và scheduled side effects.
+- [ ] Download backup via approved channel into encrypted temporary storage.
+- [ ] Record audit metadata: backup ID, source, requester, approver, target, start time.
+- [ ] Restore into non-production DB closed to developers.
+- [ ] Verify DB principal and endpoint are non-production.
+- [ ] Run schema inventory and sanitizer inside controlled transactions/batches.
+- [ ] Replace test-account verifiers with hashes freshly generated in non-production.
+- [ ] Revoke sessions, refresh, reset, invitation, and recovery grants.
+- [ ] Replace MFA bindings and integration credentials.
+- [ ] Pseudonymize PII, roles, and tenants per test scope.
+- [ ] Clear/transform outboxes, queues, retries, and scheduled side effects.
 
-### Sau khi restore
+### After restore
 
-- [ ] Quét credential/secret còn sót theo schema và secret scanning phù hợp.
-- [ ] Kiểm tra staging không kết nối production DB/IdP/KMS/mail/payment/webhook.
-- [ ] Xác minh token production bị từ chối trong staging; token staging bị từ chối trong production.
-- [ ] Test login account tổng hợp, password sai, MFA, reset và forced-change.
-- [ ] Kiểm tra password verifier chỉ do auth service non-production đọc.
-- [ ] Kiểm tra audit/log không chứa plaintext, PHC, pepper, TOTP seed hoặc token.
-- [ ] Chạy functional/security smoke tests và lưu kết quả.
-- [ ] Phê duyệt mở quyền QA/developer có scope và thời hạn.
-- [ ] Xóa artifact tạm theo retention, trừ khi có legal/incident hold.
+- [ ] Scan for leftover credentials/secrets using schema-aware checks and secret scanners.
+- [ ] Confirm staging cannot reach production DB/IdP/KMS/mail/payment/webhooks.
+- [ ] Verify production tokens fail in staging; staging tokens fail in production.
+- [ ] Test synthetic account logins, wrong passwords, MFA, resets, and forced changes.
+- [ ] Confirm password verifiers are readable only by the non-production auth service.
+- [ ] Confirm audits/logs exclude plaintext, PHCs, peppers, TOTP seeds, or tokens.
+- [ ] Run functional/security smoke tests and archive results.
+- [ ] Approve scoped, time-bound QA/developer access.
+- [ ] Delete temporary artifacts per retention unless under legal/incident hold.
 
-## 19. Xác minh sau restore: kiểm tra dương và âm
+## 19. Post-restore verification: positive and negative tests
 
-Một quy trình chỉ kiểm tra “staging login thành công” là chưa đủ. Cần cả:
+Checking only "staging login works" is insufficient. Include both:
 
-**Kiểm tra dương (positive):**
+**Positive tests:**
 
-- Account test đăng nhập bằng password test và verifier test.
-- MFA test hoạt động theo origin/issuer non-production.
-- Password change/reset tạo verifier mới, salt riêng và credential version đúng.
-- Lazy rehash theo policy non-production không ghi đè password mới.
-- Audit ghi đúng event metadata mà không lưu secret.
-- Các quan hệ tenant/role/fixture cần cho test vẫn hợp lệ.
+- Test accounts sign in using test passwords and test verifiers.
+- Test MFA works under non-production origins/issuers.
+- Password changes/resets create new verifiers, unique salts, and correct credential versions.
+- Lazy rehashing under non-production policy never overwrites concurrent password changes.
+- Audits record expected event metadata without storing secrets.
+- Tenant/role/fixture relationships needed for tests remain intact.
 
-**Kiểm tra âm (negative):**
+**Negative tests:**
 
-- Không có session/refresh/reset token production nào được chấp nhận.
-- Không có signing key, pepper, TOTP seed hoặc API key production trong env/filesystem/secret manager mount.
-- Staging không kết nối production DB, identity provider, mail, payment, SMS hoặc webhook.
-- Developer/reporting/helpdesk không đọc được password verifier nếu không thuộc role auth cần thiết.
-- Queue không replay event production.
-- Không còn raw production email/phone/IP/hash trong các bảng/exports cần sanitize.
-- Backup/dump tạm không nằm ở vị trí có quyền rộng.
+- Zero restored production sessions/refresh/reset tokens are accepted.
+- Zero production signing keys, peppers, TOTP seeds, or API keys exist in env vars, filesystems, or secret mounts.
+- Staging cannot connect to production DBs, identity providers, mail, payment, SMS, or webhooks.
+- Developers/reporting/helpdesk cannot read password verifiers unless holding dedicated auth roles.
+- Queues do not replay production events.
+- Zero raw production emails/phones/IPs/hashes remain in tables/exports slated for sanitization.
+- Temporary backups/dumps are not left in broad-access locations.
 
-### SQL kiểm tra mẫu
+### Sample SQL verification queries
 
-Tên bảng và cột dưới đây là minh họa; điều chỉnh theo schema thực tế:
+Table and column names below are illustrative; adapt to your schema:
 
 ```sql
--- Số password credential còn tồn tại; phân loại theo policy.
+-- Count remaining password credentials grouped by policy.
 SELECT input_policy, COUNT(*)
 FROM auth.password_credentials
 GROUP BY input_policy;
 
--- Không xuất giá trị verifier. Chỉ đếm các record chưa được gắn
--- trạng thái test theo quy ước non-production.
+-- Do not output verifier values. Only count records lacking
+-- the non-production test marker convention.
 SELECT COUNT(*) AS unexpected_credentials
 FROM auth.password_credentials pc
 JOIN auth.accounts a USING (account_id)
 WHERE a.environment_tag <> 'NONPROD_TEST';
 
--- Grant/session còn active sau sanitization.
+-- Grants/sessions still active post-sanitization.
 SELECT
   (SELECT COUNT(*) FROM auth.password_reset_grants
    WHERE revoked_at IS NULL AND consumed_at IS NULL) AS active_reset_grants,
   (SELECT COUNT(*) FROM auth.refresh_sessions
    WHERE revoked_at IS NULL) AS active_refresh_sessions;
 
--- Không SELECT PHC, TOTP seed hoặc token vào terminal/log.
+-- Never SELECT PHCs, TOTP seeds, or tokens to terminals/logs.
 ```
 
-**Không đưa kết quả chứa email, account ID hoặc PHC vào kênh chat/log rộng.** Query chỉ trả số lượng/metadata tổng hợp. Điều kiện environment_tag chỉ có ý nghĩa nếu tag được tạo/kiểm soát đáng tin; không thay thế data inventory hoặc kiểm tra PII.
+**Never post query results containing emails, account IDs, or PHCs into broad chat/log channels.** Queries should return aggregate counts/metadata only. An `environment_tag` check is only meaningful if tags are reliably managed; it never replaces data inventories or PII checks.
 
-### Secret scanning không thay thế schema-aware validation
+### Secret scanning does not replace schema-aware validation
 
-Secret scanner có thể tìm chuỗi trông giống API key hoặc token, nhưng không chắc nhận diện mọi Argon2id PHC, TOTP seed đã mã hóa, opaque session digest hoặc dữ liệu giả danh có thể re-identify. Kết hợp:
+Secret scanners catch strings shaped like API keys or tokens, yet may miss Argon2id PHCs, encrypted TOTP seeds, opaque session digests, or insufficiently pseudonymized records. Combine:
 
-- Query/schema inventory cho cột auth và bảng history.
-- Scanner trên filesystem, env, config, dump, logs và CI artifacts.
-- Kiểm tra IAM/network để xác nhận không có đường production.
-- Thử token/key test trong môi trường cô lập để xác nhận issuer/audience separation.
-- Kiểm tra sample đã giả danh với data owner/privacy reviewer nếu phù hợp.
+- Schema/query inventories over auth columns and history tables.
+- Scanners across filesystems, env vars, configs, dumps, logs, and CI artifacts.
+- IAM/network checks proving zero routes to production.
+- Test tokens/keys in isolated environments verifying issuer/audience separation.
+- Reviewing pseudonymized samples with data owners/privacy reviewers when appropriate.
 
-## 20. Khôi phục phục vụ điều tra: khi nào cần dữ liệu nguyên trạng?
+## 20. Investigative restores: when is verbatim data required?
 
-Đôi khi điều tra incident cần khôi phục snapshot nguyên trạng để xác định verifier bị sửa, reset grant bị tạo hoặc account state thay đổi. Đó là trường hợp khác với staging.
+Incident investigations occasionally require restoring a verbatim snapshot to inspect tampered verifiers, unauthorized reset grants, or modified account state. That is distinct from staging.
 
-Một forensic lab nên có:
+A forensic lab should enforce:
 
-- Phê duyệt incident commander/data owner và phạm vi điều tra.
-- Snapshot chỉ đọc hoặc bản sao làm việc có checksum/chain-of-custody.
-- Tài khoản/role chuyên biệt, quyền theo thời hạn và audit mọi lần đọc/export.
-- Network cô lập, không có production egress, không bật ứng dụng/worker.
-- Secret access chỉ theo need-to-know; pepper/key không tự động restore từ backup vào mọi công cụ.
-- Log sink tách biệt và bảo vệ integrity.
-- Quy trình kết thúc: preserve evidence theo legal hold, xóa working copy và bản sao tạm khi được phép.
+- Incident commander / data owner approval and defined investigation scope.
+- Read-only snapshots or working copies with checksums and chain-of-custody.
+- Dedicated accounts/roles, time-bound access, and audits on all reads/exports.
+- Isolated network, zero production egress, and no running apps/workers.
+- Need-to-know secret access; never automatically mount production peppers/keys into arbitrary tools.
+- Separate, integrity-protected log sinks.
+- Closure procedure: preserve evidence under legal hold, purge working copies and temp replicas once authorized.
 
-**Không sanitize bản evidence gốc nếu việc đó làm mất chứng cứ.** Tạo working copy và giữ bản gốc theo quy trình chứng cứ; chỉ dùng dữ liệu nguyên trạng trong lab hạn chế, không chuyển sang QA/staging chung.
+**Never sanitize original evidence if doing so destroys forensic proof.** Work from verified copies while preserving originals under chain-of-custody; confine verbatim data to restricted labs, never shared QA/staging.
 
-## 21. Nếu phát hiện verifier production đã bị restore hoặc lộ
+## 21. Discovering that production verifiers were restored or leaked
 
-Phản ứng phụ thuộc dữ liệu nào đã ra khỏi boundary:
+Response depends on what crossed the boundary:
 
-1. **Cô lập môi trường non-production** và chặn truy cập/download/export.
-2. Xác định backup, snapshot, dump, CI artifacts, local copies và người/service đã đọc.
-3. Kiểm tra có password verifier, plaintext password, pepper, TOTP seed, reset/refresh token hoặc signing key không.
-4. Nếu chỉ có verifier bị lộ: đánh giá thuật toán/cost, password policy, account privilege, password reuse và mức exposure; lập kế hoạch theo rủi ro.
-5. Nếu plaintext password hoặc password-equivalent secret bị lộ: xử lý như credential compromise, yêu cầu thay bí mật theo policy và thu hồi session/factor liên quan.
-6. Nếu TOTP seed, reset token, refresh token hoặc signing key bị lộ: revoke/rotate theo cơ chế của từng loại; không chỉ thay password verifier.
-7. Nếu pepper bị lộ cùng database: xử lý key compromise theo kế hoạch secret rotation/recovery, xác định có thể verify/migrate ra sao.
-8. Bảo toàn audit/control-plane evidence, kiểm tra backup/CDC/replica và các đường sao chép.
-9. Thông báo cho security/data owner/privacy/legal theo quy trình; không tự kết luận nghĩa vụ thông báo pháp lý khi chưa đánh giá.
-10. Sau containment, rebuild non-production từ pipeline sạch và xác minh bằng negative tests.
+1. **Quarantine the non-production environment** and block all access/downloads/exports.
+2. Identify involved backups, snapshots, dumps, CI artifacts, local copies, and every human/service reader.
+3. Check whether password verifiers, plaintext passwords, peppers, TOTP seeds, reset/refresh tokens, or signing keys were present.
+4. If only verifiers leaked: evaluate algorithms/costs, password policies, account privileges, password reuse, and exposure scope; execute a risk-based plan.
+5. If plaintext passwords or password-equivalent secrets leaked: treat as credential compromise, mandate secret changes per policy, and revoke related sessions/factors.
+6. If TOTP seeds, reset tokens, refresh tokens, or signing keys leaked: revoke/rotate per each mechanism; replacing password verifiers alone is insufficient.
+7. If peppers leaked alongside the database: execute key-compromise response per secret rotation/recovery plans, determining verification/migration paths.
+8. Preserve audit/control-plane evidence and check backups/CDC/replicas and copy paths.
+9. Notify security/data owners/privacy/legal per procedure; do not unilaterally judge legal notification duties without formal assessment.
+10. Post-containment, rebuild non-production from a clean pipeline and verify with negative tests.
 
-**Rehash cùng password không khắc phục việc mật khẩu rõ đã bị lộ.** Nếu attacker biết password, đổi Argon2id memory cost từ 19 MiB lên 64 MiB chỉ làm verifier mới đắt hơn để đoán; nó không làm password cũ trở nên bí mật. Cần một password khác và xử lý session/MFA/token theo loại compromise.
+**Rehashing the same password does not remediate exposed plaintext.** If an attacker knows the password, raising Argon2id memory from 19 MiB to 64 MiB only makes a new verifier costlier to guess; it does not make the exposed password secret again. Users need new passwords alongside appropriate session/MFA/token actions.
 
-## 22. Quan sát, audit và retention của bản restore
+## 22. Observability, auditing, and restore retention
 
-Restore/sanitize cũng là hoạt động đặc quyền và cần audit:
+Restores and sanitizations are privileged actions requiring auditing:
 
-| Event | Metadata nên ghi | Không ghi |
+| Event | Metadata to record | Do not record |
 | --- | --- | --- |
 | Backup requested/approved | Request ID, actor, backup ref, purpose, approver | Credential data |
-| Backup downloaded | Workload identity, source/target, bytes, time | URL có signed token, secret |
-| Restore started/completed | Target environment, DB instance ref, backup ID, result | SQL dump, PHC |
-| Sanitization run | Script/version, row counts, checksum of result metadata | Raw before/after record |
-| Credential replacement | Count, algorithm/policy ID, status | Password, verifier, salt+hash |
-| Token/session revocation | Count, token family/type, epoch/version | Raw token |
-| Secret rotation | Secret identifier/version, actor, outcome | Secret value |
+| Backup downloaded | Workload identity, source/target, bytes, timestamp | Signed URL tokens, secrets |
+| Restore started/completed | Target environment, DB instance ref, backup ID, result | SQL dumps, PHCs |
+| Sanitization run | Script/version, row counts, result metadata checksum | Raw before/after records |
+| Credential replacement | Counts, algorithm/policy ID, status | Passwords, verifiers, salt+hash |
+| Token/session revocation | Counts, token family/type, epoch/version | Raw tokens |
+| Secret rotation | Secret identifier/version, actor, outcome | Secret values |
 | Egress/network check | Policy version, allowed destinations, test result | Credentials |
 | Access granted | Actor, role, scope, expiry, approver | Unnecessary PII |
-| Temporary artifact deleted | Artifact reference, deletion result, time | Content of artifact |
+| Temporary artifact deleted | Artifact reference, deletion outcome, timestamp | Artifact contents |
 
-Log restore phải được lưu ngoài DB được restore hoặc gửi tới sink có quyền tách biệt. Nếu attacker/insider có quyền sửa staging DB, họ không nên có quyền xóa audit ghi nhận ai đã tải backup và ai đã chạy sanitizer.
+Restore logs must live outside the restored DB or ship to a sink with separate permissions. Anyone with rights to modify the staging DB must never have rights to delete audits proving who downloaded the backup or ran the sanitizer.
 
-Retention cần theo chính sách dữ liệu và yêu cầu áp dụng. Bản dump/working copy có thể cần thời hạn ngắn; forensic evidence có thể có legal hold. **Không đặt một TTL chung cho mọi loại artifact** và không xóa bằng chứng đang bị yêu cầu bảo toàn.
+Retention must follow data policies and regulatory obligations. Dumps/working copies warrant short TTLs; forensic evidence may carry legal holds. **Never apply a single blanket TTL across all artifact types** and never delete evidence placed under preservation hold.
 
-## 23. Các sai lầm thường gặp
+## 23. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Restore xong rồi mới cô lập network | App có thể gọi production ngay khi khởi động | Tạo boundary trước restore |
-| Chỉ thay DB connection string | Các secret/endpoint khác vẫn trỏ production | IAM, egress, KMS, DNS và secret boundary |
-| Chỉ xóa password hash | Token/MFA/session production vẫn còn | Sanitization toàn bộ auth lifecycle |
-| Giữ verifier thật để tiện QA | Tăng người đọc hash, offline cracking risk | Synthetic/test credentials |
-| Copy production pepper sang staging | Mở rộng bí mật và phạm vi compromise | Key riêng non-production |
-| Chỉ mask email trên UI | Raw PII vẫn ở DB | Thay/suppress dữ liệu ở storage |
-| Restore rồi bật queue consumer ngay | Replay reset/payment/webhook thật | Disable worker trước restore, transform outbox |
-| Giữ JWT signing key production | Token production có thể được staging verify/forge | Key/issuer/audience riêng |
-| Xóa session DB nhưng giữ refresh token khác | Token có thể cấp session mới | Revoke token family và secret phù hợp |
-| Giữ TOTP seed production | Có thể tạo OTP thật cho account thật | Thay factor, test secret riêng |
-| Hash tất cả account test bằng một salt | Vi phạm salt uniqueness và dễ lộ quan hệ | Dùng hasher tự sinh salt riêng |
-| Sửa prefix PHC để tạo fixture | Verifier giả, test sai và có thể lỗi login | Tạo fixture bằng API chính thức |
-| Bỏ forced-change/MFA để test dễ | Kiểm thử sai security state | Fixture policy riêng, giữ test coverage |
-| Dùng quyền DBA chung cho QA | Developer có thể đọc/export credential | Least privilege và audit |
-| Chỉ quét bảng users | Bỏ sót archive, history, queue, JSON, cache | Inventory toàn data lineage |
-| Xóa outbox nhưng không tắt consumer | Event có thể đã gửi trước khi xóa | Chặn worker/egress trước restore |
-| Không kiểm tra backup/CI artifact | Dump vẫn nằm ở nơi quyền rộng | Cleanup và retention kiểm soát |
-| Cho rằng checksum nghĩa là safe | Artifact toàn vẹn nhưng vẫn chứa credential thật | Integrity check + classification + sanitization |
-| Rehash password đã lộ và coi incident đóng | Attacker vẫn biết bí mật cũ | Thay password thật, revoke session/token |
-| Restore forensic snapshot vào staging chung | Evidence trở thành data source rộng | Restricted forensic lab |
-| Không kiểm tra restore rollback | Dump/WAL/temp artifact vẫn còn | Cleanup toàn bộ bản sao và xác minh deletion |
+| Isolating networks only after restore | App can hit production immediately on boot | Build boundaries before restoring |
+| Changing only DB connection strings | Other secrets/endpoints still target production | Enforce IAM, egress, KMS, DNS, and secret boundaries |
+| Wiping only password hashes | Production tokens/MFA/sessions remain | Sanitize the entire auth lifecycle |
+| Keeping real verifiers for QA convenience | Expands hash readers, offline cracking risk | Use synthetic/test credentials |
+| Copying production peppers to staging | Widens secret footprint and compromise impact | Use dedicated non-production keys |
+| Masking emails only in UI | Raw PII stays in DB | Replace/suppress data at storage layer |
+| Starting queue consumers immediately post-restore | Replays real resets/payments/webhooks | Disable workers pre-restore, transform outbox |
+| Keeping production JWT signing keys | Production tokens accepted/forgeable in staging | Separate keys/issuers/audiences |
+| Deleting DB sessions while keeping other refresh tokens | Tokens still mint new sessions | Revoke token families and associated secrets |
+| Keeping production TOTP seeds | Real OTPs can be generated for live accounts | Replace factors with dedicated test secrets |
+| Hashing all test accounts with one salt | Breaks salt uniqueness and reveals equal passwords | Let hasher generate unique salts |
+| Editing PHC prefixes to craft fixtures | Invalid verifiers, misleading tests, login bugs | Generate fixtures via official APIs |
+| Stripping forced-change/MFA for easy testing | Tests miss real security states | Dedicated fixture policies keeping coverage |
+| Sharing DBA privileges with QA | Developers can read/export credentials | Least privilege and auditing |
+| Scanning only the `users` table | Misses archives, history, queues, JSON, caches | Inventory full data lineage |
+| Deleting outbox without stopping consumers | Events fire before deletion completes | Block workers/egress before restoring |
+| Ignoring backups/CI artifacts | Dumps linger in permissive storage | Enforce cleanup and controlled retention |
+| Assuming valid checksum means safe data | Intact artifact still holds real credentials | Integrity check + classification + sanitization |
+| Rehashing a leaked password and closing the incident | Attacker still knows old secret | Change actual passwords, revoke sessions/tokens |
+| Restoring forensic snapshots into shared staging | Evidence becomes broadly accessible | Restricted forensic lab |
+| Skipping cleanup after failed restores | Dumps/WAL/temp artifacts linger | Clean up all copies and verify deletion |
 
-## 24. Tình huống thực tế
+## 24. Real-world scenarios
 
-### Tình huống A — Staging login được bằng password production
+### Scenario A — Staging accepts production passwords
 
-QA phát hiện có thể đăng nhập staging bằng password thật của khách hàng sau restore.
+QA discovers they can log into staging using real customer passwords after a restore.
 
-**Phân tích:** verifier production vẫn được giữ và ứng dụng staging đang xác minh chúng. Cần quarantine, thay verifier bằng account test, revoke session/grant/MFA liên quan và kiểm tra ai đã có quyền đọc database. Nếu verifier đã bị truy cập, đánh giá nguy cơ offline cracking; không chỉ đổi config.
+**Analysis:** production verifiers were retained and the staging app is verifying against them. Quarantine staging, replace verifiers with test accounts, revoke related sessions/grants/MFA, and audit who had DB read access. If verifiers were accessed, evaluate offline cracking exposure; do not merely tweak configs.
 
-### Tình huống B — Staging gửi reset email đến khách hàng
+### Scenario B — Staging emails reset links to customers
 
-Sau restore, scheduler chạy job pending và gửi hàng nghìn reset link.
+After restore, a scheduler runs pending jobs and sends thousands of reset links.
 
-**Phân tích:** worker/outbound chưa bị chặn trước restore. Dừng job, xác định token nào được phát, thu hồi grant/session nếu cần, kiểm tra mail provider logs và dựng lại môi trường với egress deny-by-default cùng sink mailbox.
+**Analysis:** workers/outbound paths weren't blocked prior to restore. Stop jobs, identify issued tokens, revoke grants/sessions if needed, inspect mail provider logs, and rebuild with default-deny egress plus a sink mailbox.
 
-### Tình huống C — Production JWT được staging chấp nhận
+### Scenario C — Production JWT accepted by staging
 
-Developer dùng access token production để gọi API staging vì hai môi trường dùng chung signing secret và issuer.
+A developer uses a production access token to call staging APIs because both environments share signing secrets and issuers.
 
-**Phân tích:** token boundary không được tách. Dùng issuer/audience/key riêng, không restore private signing key, kiểm tra resource server và cache JWKS, thử cả hai chiều staging↔production.
+**Analysis:** token boundaries aren't isolated. Enforce separate issuers/audiences/keys, never restore private signing keys, verify resource servers and JWKS caches, and test both directions (staging <-> production).
 
-### Tình huống D — Hash production bị copy vào CI artifact
+### Scenario D — Production hashes copied into CI artifacts
 
-Một pipeline tạo dump để integration test và upload artifact không giới hạn retention. Nhiều contributor có thể download.
+A pipeline creates a dump for integration tests and uploads an unlimited-retention artifact downloadable by many contributors.
 
-**Phân tích:** CI artifact trở thành kho verifier. Thu hồi quyền và xóa các bản sao theo incident/retention policy, điều tra download history, thay pipeline bằng synthetic data hoặc sanitizer trước khi upload, hạn chế artifact access.
+**Analysis:** CI artifacts became a verifier store. Revoke access and delete copies per incident/retention policy, investigate download logs, switch pipelines to synthetic data or pre-upload sanitization, and lock down artifact access.
 
-### Tình huống E — Xóa password nhưng giữ TOTP seed
+### Scenario E — Password wiped, TOTP seed left behind
 
-Một script reset cột password_verifier nhưng không xóa bảng totp_credentials.
+A script clears `password_verifier` yet leaves `totp_credentials` untouched.
 
-**Phân tích:** staging vẫn chứa factor production và có thể dùng để test/chiếm account nếu endpoint còn kết nối IdP thật. Thay/gỡ MFA binding, recovery codes và token; không chỉ xử lý password.
+**Analysis:** staging still holds production factors usable for testing/takeover if endpoints still connect to live IdPs. Replace/remove MFA bindings, recovery codes, and tokens; never sanitize passwords alone.
 
-### Tình huống F — Backup có reset grant chưa tiêu thụ
+### Scenario F — Backup contains unredeemed reset grants
 
-Snapshot được tạo trước khi token reset hết hạn. Staging restore và chạy lại grant.
+A snapshot predates reset token expiration. Staging restores and processes the grants.
 
-**Phân tích:** grant có thể còn hợp lệ ở môi trường gắn nhầm identity/secret. Revoke toàn bộ token/grant đã restore, dùng token test mới và key riêng non-production; xác minh token production bị từ chối.
+**Analysis:** grants might validate if miswired to shared identities/secrets. Revoke all restored tokens/grants, issue fresh test tokens under non-production keys, and verify production tokens fail.
 
-### Tình huống G — Dữ liệu được mask nhưng vẫn re-identify
+### Scenario G — Masked data remains re-identifiable
 
-Email được thay bằng user-123@example.test, nhưng account ID, IP, timestamp, tenant và lịch sử giao dịch thật được giữ nguyên.
+Emails are rewritten to `user-123@example.test`, while real account IDs, IPs, timestamps, tenants, and transaction histories remain verbatim.
 
-**Phân tích:** pseudonymization chưa loại khả năng nhận diện. Đánh giá dữ liệu kết hợp và giảm thiểu các trường liên kết, thay tenant/account IDs nếu test không cần, giới hạn quyền và review với data owner.
+**Analysis:** pseudonymization did not eliminate re-identification. Evaluate linked fields, minimize or replace tenant/account IDs unless required by tests, restrict access, and review with data owners.
 
-### Tình huống H — Restore forensic backup cho QA
+### Scenario H — Forensic backup restored for QA
 
-Incident team cần bản gốc để điều tra verifier bị thay, nhưng file được copy vào staging chung.
+The incident team needs verbatim data to inspect a tampered verifier, so the file is copied into shared staging.
 
-**Phân tích:** trộn forensic evidence với môi trường dùng chung. Giữ bản evidence nguyên trạng trong restricted lab, tạo working copy có chain-of-custody, không bật app/outbound và chỉ cấp quyền điều tra theo thời hạn.
+**Analysis:** mixes forensic evidence with a multi-user environment. Keep original evidence untouched in a restricted lab, create working copies under chain-of-custody, disable apps/outbound traffic, and grant time-bound investigative access only.
 
-### Tình huống I — Production pepper được mount từ secret manager
+### Scenario I — Production pepper mounted from secret manager
 
-Database staging đã sanitize nhưng pod vẫn dùng secret name chung, nên đọc pepper production.
+The staging DB is sanitized, yet pods reference a shared secret name and read the production pepper.
 
-**Phân tích:** dữ liệu DB sạch không đủ khi secret boundary còn chung. Tách secret namespace, workload identity, KMS policy và kiểm tra quyền truy cập thực tế; rotate pepper production nếu có bằng chứng đã lộ.
+**Analysis:** clean DB data isn't enough if secret boundaries overlap. Separate secret namespaces, workload identities, and KMS policies, verify effective permissions, and rotate the production pepper if exposure is evidenced.
 
-### Tình huống J — Queue replay tạo giao dịch thanh toán
+### Scenario J — Queue replay triggers real payments
 
-Worker staging tiêu thụ pending outbox event từ backup và gọi payment production.
+Staging workers consume pending outbox events from a backup and call the production payment gateway.
 
-**Phân tích:** tắt consumer và egress trước restore, transform/drop external side-effect events và chỉ dùng sandbox payment credentials. Kiểm tra cả retry/dead-letter/scheduled jobs.
+**Analysis:** disable consumers and egress before restoring, transform/drop external side-effect events, and use sandbox payment credentials exclusively. Check retry, dead-letter, and scheduled queues too.
 
-### Tình huống K — Rehash password test dùng salt cố định
+### Scenario K — Test password rehashed with a fixed salt
 
-Một script tạo cùng một PHC cho mọi account test để seed nhanh.
+A script generates a single PHC string for every test account to speed up seeding.
 
-**Phân tích:** không mô phỏng đúng salt lifecycle và làm các verifier trùng. Dùng password hasher sinh salt riêng; nếu cần fixture deterministic cho unit test, giới hạn trong test harness không có account thật và ghi rõ mục đích.
+**Analysis:** fails to model unique salt lifecycles and produces identical verifiers. Use the password hasher to generate unique salts; if unit tests need deterministic fixtures, confine them to harnesses with zero real accounts and document their purpose.
 
-### Tình huống L — Restore rollback nhưng artifact vẫn tồn tại
+### Scenario L — Failed restore rolled back, artifacts remain
 
-Restore job thất bại, DB đích bị xóa nhưng dump, WAL, temp file và CI artifact vẫn còn.
+A restore job fails and drops the target DB, yet dumps, WAL segments, temp files, and CI artifacts persist.
 
-**Phân tích:** cleanup phải bao phủ mọi bản sao và log. Theo dõi artifact inventory, deletion result, retention/legal hold và quyền download; không coi drop database là xóa toàn bộ dữ liệu.
+**Analysis:** cleanup must cover every copy and log. Track artifact inventories, deletion statuses, retention/legal holds, and download permissions; dropping a DB does not erase all extracted data.
 
-## 25. Bộ kiểm thử sau restore
+## 25. Post-restore verification suite
 
-Các kiểm tra sau đây dùng synthetic account và môi trường cô lập:
+The following checks use synthetic accounts and isolated environments:
 
 ```text
-01. Backup source/checksum/approval hợp lệ trước restore.
-02. Target DB, cloud project, VPC và IAM là non-production.
-03. App workers/scheduler/queue consumers bị disable trước restore.
-04. Egress tới production DB/IdP/mail/payment/webhook bị chặn.
-05. Production DB credentials không tồn tại trong environment/secret mounts.
-06. Production KMS/pepper/signing key không truy cập được từ staging.
-07. Verifier production không còn trong current credential tables theo policy.
-08. Verifier production không còn trong archive/history/JSON/cache dump.
-09. Account test có verifier Argon2id mới, salt riêng và verify đúng.
-10. Hai account test cùng password có verifier khác nhau do salt riêng.
-11. Account không dùng được disable password login.
-12. bcrypt/scrypt/PBKDF2 fixture được tạo bằng API đúng, không sửa prefix.
-13. Password test không được ghi vào log, trace hoặc CI artifact.
-14. Reset/invitation grants đã restore bị revoke/consumed.
-15. Session/refresh token đã restore không tạo phiên mới.
-16. JWT production bị từ chối bởi staging issuer/audience/key policy.
-17. JWT staging bị production từ chối.
-18. TOTP seed production không còn; test MFA dùng secret riêng.
-19. WebAuthn production binding không thể đăng nhập staging test account.
-20. Recovery code production không thể dùng trong staging.
-21. Forced-change/MFA-required flags được giữ hoặc reset đúng fixture policy.
-22. Role/admin privilege production không được copy sang account QA.
-23. DB reporting/helpdesk không đọc được password verifier.
-24. Audit restore/sanitization có actor, approval, backup ID và kết quả.
-25. Audit event không chứa password, PHC, pepper, TOTP seed hoặc token.
-26. Outbox production không được replay.
-27. Retry/dead-letter/scheduled events không tạo external side effect.
-28. Email/SMS chỉ đi tới sink/sandbox.
-29. Payment/identity/webhook chỉ dùng endpoint sandbox/mock.
-30. PII/email/phone/IP được xử lý theo data scope.
-31. Pseudonymization không để lộ mapping secret trong staging.
-32. Backup/dump/WAL/temp artifacts có ACL và cleanup policy.
-33. Restore job thất bại thì target vẫn quarantined.
-34. Sanitizer chạy lại không tạo thêm account/credential sai (idempotency).
-35. Credential version/auth epoch sau sanitize đúng trạng thái test.
-36. Password reset test tạo salt mới và revoke session test cũ.
-37. Lazy rehash test không ghi đè password đã đổi đồng thời.
-38. KDF cost/preflight phù hợp budget non-production.
-39. CI artifact không chứa raw dump hoặc production verifier.
-40. Negative network tests chứng minh staging không truy cập production.
-41. Developer/QA chỉ có role/scope được duyệt.
-42. Forensic evidence (nếu có) nằm riêng, read-only/restricted và audit đủ.
-43. Secret scanning/schema inventory không phát hiện credential production ngoài exception được duyệt.
-44. Monitoring/audit sink non-production không gửi dữ liệu nhạy cảm sang project production.
-45. Sign-off và quyền mở môi trường được ghi nhận.
+01. Backup source, checksum, and approval validated prior to restore.
+02. Target DB, cloud project, VPC, and IAM are strictly non-production.
+03. App workers, schedulers, and queue consumers disabled pre-restore.
+04. Egress to production DB/IdP/mail/payment/webhooks blocked.
+05. Zero production DB credentials in environment variables or secret mounts.
+06. Production KMS, peppers, and signing keys unreachable from staging.
+07. Zero production verifiers remaining in current credential tables per policy.
+08. Zero production verifiers remaining in archive, history, JSON, or cache dumps.
+09. Test accounts have fresh Argon2id verifiers with unique salts and verify cleanly.
+10. Two test accounts sharing a password have distinct verifiers due to unique salts.
+11. Unused accounts have password login disabled.
+12. bcrypt/scrypt/PBKDF2 fixtures created via official APIs, without edited prefixes.
+13. Test passwords never logged in app logs, traces, or CI artifacts.
+14. Restored reset and invitation grants marked revoked/consumed.
+15. Restored sessions and refresh tokens cannot establish new sessions.
+16. Production JWTs rejected by staging issuer/audience/key policies.
+17. Staging JWTs rejected by production.
+18. Production TOTP seeds removed; test MFA uses dedicated secrets.
+19. Production WebAuthn bindings cannot sign into staging test accounts.
+20. Production recovery codes rejected in staging.
+21. Forced-change and MFA-required flags preserved or reset per fixture policy.
+22. Production admin roles/privileges not copied onto QA accounts.
+23. DB reporting/helpdesk roles cannot read password verifiers.
+24. Restore/sanitization audit captures actor, approval, backup ID, and outcome.
+25. Audit events exclude passwords, PHCs, peppers, TOTP seeds, or tokens.
+26. Production outbox events not replayed.
+27. Retry, dead-letter, and scheduled events produce zero external side effects.
+28. Email/SMS routed exclusively to sinks/sandboxes.
+29. Payment/identity/webhooks point solely to sandbox/mock endpoints.
+30. PII/email/phone/IP fields sanitized per data scope.
+31. Pseudonymization mapping secrets excluded from staging.
+32. Backups, dumps, WALs, and temp artifacts have ACLs and cleanup policies.
+33. Failed restore jobs leave the target quarantined.
+34. Re-running sanitizer creates no duplicate/corrupt accounts or credentials (idempotency).
+35. Post-sanitization credential versions/auth epochs match test baseline.
+36. Password reset test generates fresh salt and revokes old test sessions.
+37. Lazy rehash test never overwrites concurrent password changes.
+38. KDF costs/preflights fit non-production resource budgets.
+39. CI artifacts contain zero raw dumps or production verifiers.
+40. Negative network tests prove staging cannot reach production.
+41. Developers/QA hold only approved roles and scopes.
+42. Forensic evidence (if any) isolated, read-only/restricted, and fully audited.
+43. Secret scanning and schema inventories find zero unapproved production credentials.
+44. Non-production monitoring/audit sinks forward no sensitive data to production projects.
+45. Sign-off and environment release authorization recorded.
 ```
 
-## 26. Sanitizer có thể chạy lại và phải fail closed
+## 26. Sanitizers must be repeatable and fail closed
 
-Một restore pipeline thường bị gián đoạn bởi timeout, worker restart, DB failover hoặc lỗi một bước thay secret. Nếu sanitizer chỉ là một script chạy một lần không có trạng thái, người vận hành có thể không biết bước nào đã hoàn tất, bước nào chạy dở và liệu ứng dụng đã được mở trước khi dữ liệu sạch hay chưa.
+Restore pipelines frequently hit timeouts, worker restarts, DB failovers, or secret-replacement errors. If a sanitizer is an unstateful one-shot script, operators cannot tell which steps finished, which broke mid-flight, or whether the app opened before cleaning completed.
 
-Hãy mô hình hóa restore như một state machine:
+Model restores as a state machine:
 
 ```text
 REQUESTED
@@ -860,30 +860,30 @@ REQUESTED
   -> VALIDATED
   -> RELEASED
 
-Bất kỳ lỗi bắt buộc nào:
+On any mandatory failure:
   -> QUARANTINED_FAILED
   -> INVESTIGATION / RETRY / DESTROY
 ```
 
-**Chỉ state RELEASED mới cho phép developer/QA truy cập ứng dụng.** Không suy ra trạng thái từ việc database đang online hoặc deployment health check trả HTTP 200.
+**Only the `RELEASED` state permits developer/QA application access.** Never infer readiness just because the database is online or deployment health checks return HTTP 200.
 
-### Nguyên tắc idempotency
+### Idempotency principles
 
-- Mỗi lần restore có một **restore run ID** và backup reference riêng.
-- Sanitizer có version, checksum/script revision và danh sách bước.
-- Mỗi bước ghi trạng thái/row count/kết quả vào control plane audit; không ghi raw record.
-- Thay verifier test dùng mapping fixture theo account; chạy lại cùng run không được tạo account trùng hoặc thay credential ngoài scope.
-- Revoke session/grant là thao tác có thể chạy lại mà không tái kích hoạt token.
-- Secret rotation dùng version và trạng thái xác nhận; không ghi secret value vào audit.
-- Outbox/queue transform có event ID/dedup; không gửi lại side effect production.
-- Nếu một bước có kết quả không chắc chắn, **giữ quarantine và kiểm tra state**, không giả định bước đó thất bại hay thành công.
+- Every restore carries a unique **restore run ID** and backup reference.
+- Sanitizers track version, checksum/script revision, and step inventory.
+- Each step logs state, row counts, and outcomes to the control-plane audit without logging raw records.
+- Test-verifier replacement uses per-account fixture mappings; re-running the same run must not create duplicate accounts or alter out-of-scope credentials.
+- Session/grant revocation must be repeatable without reactivating tokens.
+- Secret rotations track versions and confirmation status without logging secret values.
+- Outbox/queue transformations use event IDs/deduplication so production side effects never fire.
+- If any step's outcome is uncertain, **stay quarantined and inspect state** rather than assuming success or failure.
 
-### Pseudocode điều phối restore
+### Restore orchestration pseudocode
 
 ```python
 def run_nonprod_restore(run, services):
-    # Pseudocode: mọi API là interface được triển khai riêng.
-    # Không chứa backup bytes, password hoặc secret trong audit event.
+    # Pseudocode: all APIs represent separately implemented interfaces.
+    # Never include backup bytes, passwords, or secrets in audit events.
     if not services.approvals.is_valid(run.approval_id, run.target):
         raise PermissionError("restore approval invalid")
 
@@ -898,7 +898,7 @@ def run_nonprod_restore(run, services):
     )
     services.state.transition(run.id, "RESTORED_QUARANTINED")
 
-    # Sanitizer phải idempotent theo run ID và scope.
+    # Sanitizer must be idempotent per run ID and scope.
     services.state.transition(run.id, "SANITIZING")
     services.sanitizer.apply_versioned_plan(
         run_id=run.id,
@@ -914,53 +914,53 @@ def run_nonprod_restore(run, services):
         raise RuntimeError("non-production restore validation failed")
 
     services.state.transition(run.id, "VALIDATED")
-    # Chỉ release sau khi approval/validation và audit acknowledgment.
+    # Release only after approval/validation and audit acknowledgment.
     services.audit.require_release_event(run.id, run.target)
     services.access.grant_scoped_access(run.target, run.approved_roles)
     services.state.transition(run.id, "RELEASED")
 ```
 
-Pseudocode không phải thư viện restore chạy được. Production implementation cần transaction, locking theo restore run, retry có giới hạn, timeout, audit sink, quyền gọi từng service và cách xử lý partial failure. **Không cho một job bất kỳ tự gọi `grant_scoped_access`**; release phải được bảo vệ bởi approval và validator độc lập.
+This pseudocode is not an executable restore library. Production implementations require transactions, per-run locking, bounded retries, timeouts, audit sinks, service-specific authorization, and partial-failure handling. **Never allow arbitrary jobs to invoke `grant_scoped_access`**; release must be gated by independent approvals and validators.
 
-### Nếu sanitizer thất bại giữa chừng
+### If sanitization fails mid-run
 
-1. Giữ target network-isolated và workers disabled.
-2. Ghi nhận run ID, bước cuối thành công, error code và số lượng record tổng hợp.
-3. Không ghi exception/request body chứa PHC, PII, token hoặc secret vào log.
-4. Kiểm tra trạng thái transaction và các side effect bên ngoài đã xảy ra chưa.
-5. Nếu có thể retry, chạy lại theo idempotent step; nếu không chắc, hủy target và tạo lại từ backup đã xác minh.
-6. Không mở quyền truy cập cho tới khi toàn bộ negative tests đạt.
+1. Keep the target network-isolated and workers disabled.
+2. Record run ID, last completed step, error code, and aggregate record counts.
+3. Never log exceptions or request bodies containing PHCs, PII, tokens, or secrets.
+4. Check transaction status and whether any external side effects occurred.
+5. If retryable, re-run idempotent steps; if uncertain, destroy the target and rebuild from the verified backup.
+6. Keep access locked until every negative test passes.
 
-**Idempotent không có nghĩa “mọi lệnh SQL chạy lại an toàn”.** Một lần gửi email, tạo payment hoặc phát reset token có thể không idempotent nếu không có event ID/dedup. Vì vậy cách phòng ngừa tốt nhất là **không bật consumer/outbound trước khi sanitization xong**.
+**Idempotency does not mean "every SQL statement is safe to re-run."** Email dispatches, payments, or reset-token generation may not be idempotent without event IDs/dedup. Hence, the best safeguard is **never starting consumers or outbound paths until sanitization completes**.
 
-## 27. Ghi nhớ
+## 27. Key takeaways
 
-- **Restore production backup vào non-production là một thao tác xử lý dữ liệu nhạy cảm**, không chỉ là lệnh phục hồi DB. Backup có thể giữ password verifier, MFA, reset/session token, pepper references, PII và pending side effects.
-- **Cô lập trước, restore sau, sanitize trước khi mở.** Network, IAM, secret manager, DB principal, workers, queues, mail/payment/webhooks phải được tách trước khi nạp dữ liệu.
-- **Password verifier vẫn nhạy cảm dù không phải plaintext.** Không mặc định giữ hash production trong staging; dùng synthetic/test credentials và salt riêng cho từng verifier.
-- **Xử lý toàn bộ authentication lifecycle:** password, MFA, recovery, reset, session, refresh, JWT signing, auth epoch, API key và service credential.
-- **Không chỉ mask giao diện hoặc xóa một cột.** Sanitization phải xét schema, history, archive, JSON, Redis, queue, CDC, backup, log và artifact.
-- **Thay secret và endpoint, không dùng production key ở staging.** Egress deny-by-default và IAM/network boundary bảo vệ trước lỗi cấu hình.
-- **Outbox/queue có thể replay side effects.** Tắt consumers trước restore, transform event và chỉ bật sau khi xác minh.
-- **Verifier test được tạo bằng password hashing API**, không sửa prefix/cost hoặc dùng salt cố định. Argon2id/scrypt/bcrypt/PBKDF2 fixture cần đúng adapter và metadata.
-- **Restore forensic khác staging.** Nếu cần bản sao nguyên trạng, dùng restricted lab, approval, chain-of-custody, audit và retention riêng.
-- **Nếu verifier hoặc password/token production bị lộ, xử lý theo loại compromise.** Rehash cùng password đã lộ không làm bí mật cũ an toàn; có thể cần đổi password, revoke session, rotate factor/key và điều tra backup/CDC.
+- **Restoring production backups into non-production is a sensitive data operation**, not just a DB command. Backups retain password verifiers, MFA, reset/session tokens, pepper references, PII, and pending side effects.
+- **Isolate first, restore second, sanitize before opening.** Networks, IAM, secret managers, DB principals, workers, queues, and mail/payment/webhooks must be segregated before loading data.
+- **Password verifiers remain sensitive despite not being plaintext.** Never keep production hashes in staging by default; use synthetic/test credentials with unique salts per verifier.
+- **Cover the entire authentication lifecycle:** passwords, MFA, recovery, resets, sessions, refresh tokens, JWT signing, auth epochs, API keys, and service credentials.
+- **Do not rely solely on UI masking or dropping one column.** Sanitization must span schemas, history, archives, JSON, Redis, queues, CDC, backups, logs, and artifacts.
+- **Replace secrets and endpoints; keep production keys out of staging.** Default-deny egress and IAM/network boundaries catch misconfigurations.
+- **Outboxes/queues can replay side effects.** Disable consumers before restoring, transform events, and re-enable only after verification.
+- **Generate test verifiers via password hashing APIs**, never by editing prefixes/costs or fixing salts. Argon2id/scrypt/bcrypt/PBKDF2 fixtures require matching adapters and metadata.
+- **Forensic restores are distinct from staging.** When verbatim copies are justified, enforce restricted labs, approvals, chain-of-custody, auditing, and dedicated retention.
+- **If production verifiers or passwords/tokens leak, respond according to compromise type.** Rehashing an exposed password does not make it secret again; change passwords, revoke sessions, rotate factors/keys, and trace backups/CDC.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): lưu verifier, salt, pepper, Argon2id/scrypt/bcrypt/PBKDF2 và work factor.
-- [OWASP — Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html): phân quyền, bảo vệ database, kết nối và backup.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): vòng đời secret, rotation và phân quyền.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle, invalidation và bảo vệ token/cookie.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset token, một lần dùng, recovery và session invalidation.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): tránh ghi secret, bảo vệ log và audit trail.
-- [NIST SP 800-34 Rev. 1 — Contingency Planning Guide](https://csrc.nist.gov/pubs/sp/800/34/r1/upd1/final): lập kế hoạch dự phòng, backup, recovery và kiểm thử khôi phục.
-- [NIST SP 800-88 Rev. 2 — Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final): sanitization và xử lý media chứa dữ liệu nhạy cảm.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): password verifier, authenticator và vòng đời xác thực.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): Argon2id và các tham số memory/time/parallelism.
-- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): scrypt và tham số memory-hard.
-- [RFC 8018 — PKCS #5 Password-Based Cryptography Specification](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2, salt và iterations.
-- [PostgreSQL — Backup and Restore](https://www.postgresql.org/docs/current/backup.html): phương pháp backup/restore và lưu ý khôi phục database.
-- [PostgreSQL — pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html): tạo dump logic và lựa chọn restore.
-- [PostgreSQL — pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html): khôi phục archive và điều khiển thứ tự thao tác.
-- [Unicode Standard Annex #15](https://www.unicode.org/reports/tr15/): Unicode normalization nếu cần giữ input policy nhất quán trong fixture.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): verifier storage, salts, peppers, Argon2id/scrypt/bcrypt/PBKDF2, and work factors.
+- [OWASP — Database Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html): access control, database hardening, connections, and backups.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret lifecycles, rotation, and permissions.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle, invalidation, and token/cookie protection.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset tokens, single-use semantics, recovery, and session invalidation.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): avoiding secret logging, log protection, and audit trails.
+- [NIST SP 800-34 Rev. 1 — Contingency Planning Guide](https://csrc.nist.gov/pubs/sp/800/34/r1/upd1/final): contingency planning, backup, recovery, and recovery testing.
+- [NIST SP 800-88 Rev. 2 — Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final): sanitization and handling media containing sensitive data.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): password verifiers, authenticators, and authentication lifecycles.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): Argon2id and memory/time/parallelism parameters.
+- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): scrypt and memory-hard parameters.
+- [RFC 8018 — PKCS #5 Password-Based Cryptography Specification](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2, salts, and iterations.
+- [PostgreSQL — Backup and Restore](https://www.postgresql.org/docs/current/backup.html): backup/restore approaches and database recovery considerations.
+- [PostgreSQL — pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html): logical dumps and restore options.
+- [PostgreSQL — pg_restore](https://www.postgresql.org/docs/current/app-pgrestore.html): archive recovery and operation ordering.
+- [Unicode Standard Annex #15](https://www.unicode.org/reports/tr15/): Unicode normalization for maintaining consistent input policies in fixtures.

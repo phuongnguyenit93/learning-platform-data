@@ -1,35 +1,35 @@
-# Thêm metric và audit an toàn
+# Add Secure Metrics and Auditing
 
-## 1. Mục tiêu dự án
+## 1. Project Objectives
 
-Trong dự án này, bạn sẽ bổ sung **metrics và security audit** cho một OAuth 2.0 Resource Server quản lý đơn hàng. API xác minh access token, kiểm tra scope và tenant, sau đó cho phép hoặc từ chối thao tác. Ta cần quan sát được những quyết định đó để vận hành và điều tra sự cố.
+In this project, you will add **metrics and security auditing** to an OAuth 2.0 Resource Server managing orders. The API verifies access tokens, checks scopes and tenants, and then allows or denies operations. We need visibility into these decisions for operations and incident investigation.
 
-Kết quả cần hoàn thành:
+Outcomes to complete:
 
-- Đếm số lần authentication thất bại theo nhóm nguyên nhân.
-- Đếm quyết định authorization allow/deny theo service, route, scope class và reason code.
-- Đo latency của bước introspection nếu API dùng opaque token.
-- Ghi audit event có cấu trúc cho các sự kiện bảo mật cần lưu.
-- Không ghi raw JWT, opaque token, refresh token, Authorization header, client secret hoặc claims nhạy cảm.
-- Giữ metric labels có cardinality thấp và tập giá trị được kiểm soát.
-- Kiểm thử được cả metric, audit event, redaction và hành vi khi telemetry backend gặp lỗi.
-- Tạo dashboard và alert để phát hiện thay đổi bất thường.
+- Count authentication failures grouped by cause category.
+- Count authorization allow/deny decisions by service, route, scope class, and reason code.
+- Measure introspection latency if the API uses opaque tokens.
+- Emit structured audit events for security events that must be retained.
+- Never log raw JWTs, opaque tokens, refresh tokens, Authorization headers, client secrets, or sensitive claims.
+- Keep metric labels low-cardinality with a controlled value set.
+- Test metrics, audit events, redaction, and behavior when the telemetry backend fails.
+- Build dashboards and alerts to detect abnormal changes.
 
-Dự án thuộc module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**: bạn sẽ nối quá trình phát hành và xác minh token với scope, audience, tenant, thu hồi và quyền truy cập API.
+This project belongs to the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module: you will connect token issuance and validation with scopes, audiences, tenants, revocation, and API access control.
 
-**Phân biệt ngay từ đầu:** metrics giúp quan sát xu hướng tổng hợp; audit lưu lại sự kiện có ý nghĩa bảo mật để điều tra và chứng minh hoạt động. Một hệ thống có metrics tốt chưa chắc đã có audit đầy đủ, và log thông thường chưa chắc là audit log đáng tin cậy.
+**Distinguish from the start:** metrics reveal aggregate trends; auditing preserves security-significant events for investigation and accountability. A system with good metrics does not automatically have complete auditing, and ordinary logs are not necessarily trustworthy audit logs.
 
-## 2. Bối cảnh và kiến trúc
+## 2. Context and Architecture
 
-Giả sử hệ thống có:
+Assume the system has:
 
-- Authorization Server phát hành JWT access token hoặc opaque access token.
-- Gateway chuyển request tới `orders-api`.
-- `orders-api` xác minh token, kiểm tra `orders:read` hoặc `orders:write`.
-- Policy kiểm tra tenant và quyền trên đơn hàng.
-- Prometheus thu metrics; hệ thống log tập trung/SIEM nhận security audit event.
+- An Authorization Server issuing JWT access tokens or opaque access tokens.
+- A Gateway forwarding requests to `orders-api`.
+- `orders-api` validating tokens and checking `orders:read` or `orders:write`.
+- Policies checking tenant and order-level permissions.
+- Prometheus scraping metrics; a centralized log/SIEM system receiving security audit events.
 
-Luồng xử lý:
+Processing flow:
 
 ```mermaid
 flowchart LR
@@ -45,29 +45,29 @@ flowchart LR
     PR --> DB["Dashboard and alerts"]
 ```
 
-Metrics và audit được phát ra tại điểm hệ thống đã có quyết định xác thực hoặc phân quyền. Không decode token ở một logging filter rồi ghi toàn bộ claims để suy ra quyết định sau đó.
+Metrics and audits are emitted at the point where the system has already reached an authentication or authorization decision. Never decode a token in a logging filter to dump all claims and infer decisions afterward.
 
-### 2.1. Phân biệt các lớp kết quả
+### 2.1. Distinguishing Outcome Classes
 
-| Sự kiện | Nhóm | Ví dụ reason code |
+| Event | Category | Example Reason Code |
 |---|---|---|
-| Không có Bearer token | Authentication failure | `missing_credential` |
-| JWT sai chữ ký | Authentication failure | `invalid_signature` |
-| Issuer/audience không khớp | Authentication failure | `issuer_mismatch` / `audience_mismatch` |
-| Token hết hạn hoặc opaque token inactive | Authentication failure | `expired_token` / `inactive_token` |
+| No Bearer token | Authentication failure | `missing_credential` |
+| Invalid JWT signature | Authentication failure | `invalid_signature` |
+| Issuer/audience mismatch | Authentication failure | `issuer_mismatch` / `audience_mismatch` |
+| Expired token or inactive opaque token | Authentication failure | `expired_token` / `inactive_token` |
 | Introspection/JWKS dependency timeout | Dependency failure | `introspection_timeout` / `jwks_unavailable` |
-| Token hợp lệ nhưng thiếu scope | Authorization denial | `missing_scope` |
-| Tenant không khớp | Authorization denial | `tenant_mismatch` |
-| Không có quyền trên đơn hàng cụ thể | Authorization denial | `resource_denied` |
-| Request được phép | Authorization allow | `allowed` |
+| Valid token missing scope | Authorization denial | `missing_scope` |
+| Tenant mismatch | Authorization denial | `tenant_mismatch` |
+| No permission on specific order | Authorization denial | `resource_denied` |
+| Permitted request | Authorization allow | `allowed` |
 
-Không gộp tất cả thành một metric `token_invalid_total`. Một token inactive là kết quả xác thực; introspection timeout là lỗi dependency; thiếu scope là quyết định phân quyền. Ba tình huống cần được dashboard và xử lý khác nhau.
+Do not collapse everything into a single `token_invalid_total` metric. An inactive token is an authentication outcome; an introspection timeout is a dependency error; a missing scope is an authorization decision. These three scenarios require different dashboards and responses.
 
-## 3. Chuẩn bị dự án
+## 3. Project Setup
 
-Ví dụ sử dụng Java 17+, Spring Boot 3.x, Spring Security 6.x, Micrometer và Prometheus. Điều chỉnh version theo project đang dùng.
+Examples use Java 17+, Spring Boot 3.x, Spring Security 6.x, Micrometer, and Prometheus. Adjust versions to match your active project.
 
-Các dependency Maven thường cần:
+Typical Maven dependencies required:
 
 ```xml
 <dependencies>
@@ -97,9 +97,9 @@ Các dependency Maven thường cần:
 </dependencies>
 ```
 
-Nếu project đã có actuator, resource server hoặc test dependency, không thêm trùng. Không đưa secret hoặc signing key vào file cấu hình được commit.
+If the project already includes actuator, resource server, or test dependencies, do not duplicate them. Never put secrets or signing keys into committed configuration files.
 
-Cấu hình expose endpoint Prometheus trong môi trường local:
+Configuration to expose the Prometheus endpoint in a local environment:
 
 ```yaml
 management:
@@ -109,61 +109,61 @@ management:
         include: health,info,prometheus
 ```
 
-Chỉ expose endpoint metrics qua management network hoặc cơ chế authentication phù hợp. Không public toàn bộ Actuator endpoints ra Internet; đặc biệt không expose `env`, `configprops` hoặc thông tin nội bộ không cần thiết.
+Expose metrics endpoints only over a management network or behind appropriate authentication. Never expose all Actuator endpoints to the public Internet; in particular, never expose `env`, `configprops`, or unnecessary internal details.
 
-## 4. Thiết kế metric trước khi viết code
+## 4. Design Metrics Before Writing Code
 
-Metric cần trả lời câu hỏi vận hành cụ thể. Bắt đầu với một tập nhỏ:
+Metrics must answer concrete operational questions. Start with a small set:
 
-| Metric logic | Loại | Mục đích |
+| Logical Metric | Type | Purpose |
 |---|---|---|
-| `security.authentication.failures` | Counter | Đếm authentication failure theo reason và token format |
-| `security.authorization.decisions` | Counter | Đếm allow/deny theo route, scope class và reason |
-| `security.authorization.duration` | Timer | Đo thời gian policy evaluation |
-| `security.token.introspection.duration` | Timer | Đo latency introspection opaque token |
-| `security.jwks.refresh` | Counter | Đếm JWKS refresh success/failure nếu service tự quản lý resolver |
-| `security.audit.publish.failures` | Counter | Đếm lỗi đưa audit event tới sink |
+| `security.authentication.failures` | Counter | Count authentication failures by reason and token format |
+| `security.authorization.decisions` | Counter | Count allow/deny by route, scope class, and reason |
+| `security.authorization.duration` | Timer | Measure policy evaluation duration |
+| `security.token.introspection.duration` | Timer | Measure opaque token introspection latency |
+| `security.jwks.refresh` | Counter | Count JWKS refresh successes/failures if the service manages its own resolver |
+| `security.audit.publish.failures` | Counter | Count failures publishing audit events to the sink |
 
-Tên metric được Micrometer registry chuyển đổi theo naming convention. Với Prometheus, tên xuất ra thường được chuẩn hóa thành dạng snake_case và Counter có hậu tố `_total`; hãy kiểm tra tên thực tế tại `/actuator/prometheus`.
+Metric names are transformed by the Micrometer registry according to naming conventions. With Prometheus, exported names are normally normalized to snake_case and Counters receive a `_total` suffix; check actual names at `/actuator/prometheus`.
 
-### 4.1. Chọn label có cardinality thấp
+### 4.1. Choosing Low-Cardinality Labels
 
-Những label thường phù hợp nếu lấy từ enum hoặc registry cấu hình:
+Labels that are usually safe when sourced from enums or configuration registries:
 
-- `service`: tên service cố định.
-- `route`: route ID đã chuẩn hóa, ví dụ `orders-read`.
-- `outcome`: `allow` hoặc `deny`.
-- `reason`: tập reason code hữu hạn.
-- `scope_class`: nhóm scope đã đăng ký, ví dụ `orders-read`.
-- `client_type`: `web-app`, `workload` hoặc `partner-app`.
-- `token_format`: `jwt`, `opaque` hoặc `unknown`.
-- `region`: vùng triển khai được cấu hình.
+- `service`: fixed service name.
+- `route`: normalized route ID, e.g., `orders-read`.
+- `outcome`: `allow` or `deny`.
+- `reason`: bounded set of reason codes.
+- `scope_class`: registered scope group, e.g., `orders-read`.
+- `client_type`: `web-app`, `workload`, or `partner-app`.
+- `token_format`: `jwt`, `opaque`, or `unknown`.
+- `region`: configured deployment region.
 
-Không dùng các giá trị sau làm metric label:
+Never use the following values as metric labels:
 
-- Raw JWT, opaque token, refresh token, `jti` hoặc session ID.
-- User ID, email, subject hoặc client ID riêng lẻ.
-- Request ID, trace ID hoặc correlation ID.
-- Tenant ID nếu số lượng tenant lớn hoặc thay đổi liên tục.
-- URL đầy đủ có path parameter/query string.
-- Exception message hoặc scope string tùy ý do caller gửi.
+- Raw JWTs, opaque tokens, refresh tokens, `jti`, or session IDs.
+- User IDs, emails, subjects, or individual client IDs.
+- Request IDs, trace IDs, or correlation IDs.
+- Tenant IDs if tenant counts are large or continuously changing.
+- Full URLs containing path parameters or query strings.
+- Exception messages or arbitrary caller-supplied scope strings.
 
-Cardinality cao làm tăng số time series, RAM, index, chi phí lưu trữ và query latency. Các định danh này cũng có thể tiết lộ hành vi hoặc danh tính. Nếu cần điều tra một request/tenant cụ thể, dùng audit event hoặc trace có kiểm soát quyền truy cập, không biến chúng thành metric label.
+High cardinality inflates time-series counts, RAM, indexes, storage cost, and query latency. Such identifiers can also expose user behavior or identity. When investigating a specific request or tenant, use access-controlled audit events or traces rather than turning them into metric labels.
 
-### 4.2. Metric không phải audit
+### 4.2. Metrics Are Not Audits
 
-Counter có thể bị reset khi process restart, scrape có thể mất mẫu và aggregation làm mất chi tiết từng sự kiện. Vì vậy:
+Counters can reset on process restarts, scrapes can miss samples, and aggregation loses individual event detail. Therefore:
 
-- Dùng metrics để xem xu hướng, tỷ lệ, latency và alert.
-- Dùng audit event để lưu sự kiện cần truy vết theo chính sách.
-- Không dùng Prometheus làm kho audit.
-- Không cho rằng một counter tăng một đơn vị là bằng chứng đủ cho một hành động cụ thể.
+- Use metrics to observe trends, rates, latencies, and alerts.
+- Use audit events to retain traceable records per policy.
+- Never use Prometheus as an audit store.
+- Never treat a counter incrementing by one as sufficient proof of a specific action.
 
-## 5. Tạo taxonomy bằng enum
+## 5. Build a Taxonomy Using Enums
 
-Tránh truyền chuỗi tự do từ request vào metrics. Tạo enum hoặc registry để giữ tập giá trị hữu hạn.
+Avoid passing free-form strings from requests into metrics. Create enums or registries to keep value sets bounded.
 
-Ví dụ:
+Example:
 
 ```java
 public enum AuthOutcome {
@@ -216,19 +216,19 @@ public enum TokenFormat {
 }
 ```
 
-Tạo enum tương tự cho `AuthnFailureReason`, `RouteId`, `ScopeClass` và `ClientType`. Ví dụ `RouteId.ORDERS_READ` map cố định thành `orders-read`; không lấy raw URI như `/orders/12345` làm route label.
+Create similar enums for `AuthnFailureReason`, `RouteId`, `ScopeClass`, and `ClientType`. For example, `RouteId.ORDERS_READ` maps fixedly to `orders-read`; never take raw URIs like `/orders/12345` as route labels.
 
-Một taxonomy tốt cần:
+A good taxonomy needs:
 
-- Tên ngắn, ổn định, có tài liệu.
-- Phân biệt authentication, authorization và dependency failure.
-- Không nhét exception message vào reason code.
-- Có `none` hoặc giá trị cố định cho chiều không áp dụng.
-- Được review khi thêm route, scope class hoặc loại token mới.
+- Short, stable, documented names.
+- Separation between authentication, authorization, and dependency failures.
+- No exception messages stuffed into reason codes.
+- `none` or a fixed value for inapplicable dimensions.
+- Review whenever adding new routes, scope classes, or token types.
 
-## 6. Implement SecurityMetrics với Micrometer
+## 6. Implement SecurityMetrics with Micrometer
 
-Tạo một component chỉ chịu trách nhiệm ghi metric:
+Create a component dedicated solely to recording metrics:
 
 ```java
 @Component
@@ -292,13 +292,13 @@ public final class SecurityMetrics {
 }
 ```
 
-Đây là skeleton có thể tích hợp vào Spring Boot/Micrometer. Các enum được định nghĩa ở phần trước và cần bổ sung các enum còn lại. Nếu metric có nhiều tag combination, số time series tăng theo tích của các giá trị; giữ route, scope class và client type ở quy mô được kiểm soát.
+This is a skeleton ready for Spring Boot/Micrometer integration. The enums defined earlier must be completed with the remaining enums. When a metric has many tag combinations, time-series counts grow as the Cartesian product of their values; keep routes, scope classes, and client types tightly controlled.
 
-Không truyền `principal.getName()`, `tenantId`, raw `scope` hoặc exception message vào `tag()`. Không bắt lỗi metric rồi cho phép request trái policy. Nếu metrics registry tạm lỗi, quyết định authorization vẫn phải dựa trên policy; telemetry không được trở thành cơ chế cấp quyền.
+Never pass `principal.getName()`, `tenantId`, raw `scope`, or exception messages into `tag()`. Never catch metric errors and allow a request against policy. If the metrics registry temporarily fails, authorization decisions must still follow policy; telemetry must never become a permission-granting mechanism.
 
-## 7. Đặt instrumentation tại điểm quyết định authorization
+## 7. Place Instrumentation at the Authorization Decision Point
 
-Đo tại nơi policy thực sự quyết định allow/deny. Ví dụ một service kiểm tra scope và tenant:
+Measure where policy actually decides allow/deny. Example of a service checking scope and tenant:
 
 ```java
 public AuthorizationDecision checkOrderRead(
@@ -336,23 +336,23 @@ public AuthorizationDecision checkOrderRead(
 }
 ```
 
-`VerifiedPrincipal` phải được tạo sau khi token đã được xác minh bởi Resource Server. Không tạo principal bằng cách decode payload trong controller.
+`VerifiedPrincipal` must be constructed only after the token has been verified by the Resource Server. Never build a principal by decoding the payload in a controller.
 
-Thứ tự quan trọng:
+Ordering matters:
 
-1. Authentication filter xác minh token.
-2. Resource Server xây dựng verified principal.
-3. Authorization policy kiểm tra scope, tenant và resource.
-4. Recorder ghi quyết định đã được policy đưa ra.
-5. Nếu deny, dừng request; nếu allow, tiếp tục nghiệp vụ.
+1. Authentication filter verifies the token.
+2. Resource Server constructs the verified principal.
+3. Authorization policy checks scope, tenant, and resource.
+4. Recorder records the decision made by the policy.
+5. If denied, halt the request; if allowed, proceed with business logic.
 
-Không ghi `allow` trước khi kiểm tra object ownership hoặc tenant. Nếu một request đi qua nhiều policy, định nghĩa rõ metric nào đo từng policy check và metric nào đo quyết định cuối cùng để tránh đếm trùng.
+Never record `allow` before checking object ownership or tenant. If a request passes through multiple policies, explicitly define which metric measures individual policy checks and which measures the final decision to avoid double counting.
 
-## 8. Ghi authentication failure an toàn
+## 8. Safely Recording Authentication Failures
 
-Authentication failure thường xảy ra trước controller. Có thể tích hợp recorder ở `AuthenticationEntryPoint`, `AuthenticationFailureHandler`, filter hoặc adapter tương ứng của Resource Server.
+Authentication failures typically occur before controllers. Recorders can be integrated at the `AuthenticationEntryPoint`, `AuthenticationFailureHandler`, filter, or corresponding Resource Server adapter.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 @Component
@@ -389,13 +389,13 @@ public class ApiAuthenticationEntryPoint
 }
 ```
 
-`FailureReasonMapper` phải ánh xạ exception sang enum hữu hạn. Không đưa `exception.getMessage()` vào metric, response hoặc audit vì message có thể chứa URL, key ID, claim hoặc dữ liệu nhạy cảm. Ví dụ này minh họa entry point; cấu hình thực tế cần giữ đúng semantics 401/403 và phân biệt lỗi dependency như JWKS/introspection timeout nếu API cần trả 503.
+`FailureReasonMapper` must map exceptions to a bounded enum. Never put `exception.getMessage()` into metrics, responses, or audits because messages can contain URLs, key IDs, claims, or sensitive data. This example illustrates an entry point; real configurations must preserve proper 401/403 semantics and distinguish dependency errors like JWKS/introspection timeouts if the API must return 503.
 
-Nếu không thể xác định token format an toàn trước khi verify, dùng `unknown`. Không parse token chỉ để thêm label `jwt`/`opaque` nếu việc parse đó mở rộng attack surface hoặc tạo log không cần thiết.
+If token format cannot be determined safely before verification, use `unknown`. Do not parse a token solely to attach a `jwt`/`opaque` label if doing so widens the attack surface or produces unnecessary logs.
 
-## 9. Thiết kế security audit event
+## 9. Designing Security Audit Events
 
-Audit event cần một schema có cấu trúc và allowlist field. Ví dụ:
+Audit events need a structured schema and an allowlist of fields. Example:
 
 ```json
 {
@@ -413,40 +413,40 @@ Audit event cần một schema có cấu trúc và allowlist field. Ví dụ:
 }
 ```
 
-Event không chứa token, refresh token, Authorization header, secret, full JWT claims, email hoặc subject raw. `traceId` có thể giúp nối với trace đã được bảo vệ; không đưa nó vào metric label. Nếu trace context đến từ client, chỉ chấp nhận format hợp lệ và áp dụng policy để tránh client tự chèn dữ liệu tùy ý vào audit.
+Events contain no tokens, refresh tokens, Authorization headers, secrets, full JWT claims, emails, or raw subjects. `traceId` can help correlate with protected traces; never place it into metric labels. If trace context originates from the client, accept only valid formats and enforce policies to prevent clients from injecting arbitrary data into audits.
 
-Các field gợi ý:
+Suggested fields:
 
-| Field | Quy tắc |
+| Field | Rule |
 |---|---|
 | `eventType` | Enum: authentication failure, authorization decision, token lifecycle event |
-| `occurredAt` | Timestamp UTC từ clock đồng bộ |
-| `service` | Tên service cấu hình cố định |
-| `route` | Route ID đã chuẩn hóa |
-| `outcome` | Tập giá trị hữu hạn |
-| `reasonCode` | Enum; không dùng exception message |
-| `issuerId` | Alias issuer đã cấu hình, không nhất thiết là URL tùy ý |
-| `audienceClass` | Resource class đã chuẩn hóa |
-| `scopeClass` | Nhóm scope đã đăng ký |
-| `clientType` | Loại client, không phải client secret hoặc tên người dùng |
-| `traceId` | Correlation identifier đã được xác thực/chuẩn hóa nếu cần |
+| `occurredAt` | UTC timestamp from a synchronized clock |
+| `service` | Fixed configured service name |
+| `route` | Normalized Route ID |
+| `outcome` | Bounded value set |
+| `reasonCode` | Enum; never use exception messages |
+| `issuerId` | Configured issuer alias, not necessarily an arbitrary URL |
+| `audienceClass` | Normalized resource class |
+| `scopeClass` | Registered scope group |
+| `clientType` | Client category, not client secret or username |
+| `traceId` | Validated/normalized correlation identifier if needed |
 
-### 9.1. Có cần lưu subject hoặc tenant ID không?
+### 9.1. Should Subject or Tenant ID Be Stored?
 
-Mặc định không ghi subject raw, email hoặc tenant ID vào dashboard/log chung. Nếu yêu cầu điều tra hoặc compliance thực sự cần liên kết actor, hãy xác định mục đích, quyền truy cập và retention trước.
+By default, do not write raw subjects, emails, or tenant IDs to general dashboards or logs. If investigation or compliance genuinely requires linking actors, define purpose, access controls, and retention first.
 
-Các lựa chọn có kiểm soát:
+Controlled options:
 
-- Lưu audit record ở hệ thống riêng với ACL chặt, mã hóa và audit access.
-- Dùng internal actor ID chỉ trong kho audit được phân quyền.
-- Dùng pseudonymous reference tạo bằng HMAC với secret server-side nếu cần liên kết sự kiện mà không lộ định danh trực tiếp.
-- Tách mapping từ pseudonymous reference sang danh tính thật trong hệ thống có quyền hạn riêng.
+- Store audit records in a dedicated system with strict ACLs, encryption, and access auditing.
+- Use internal actor IDs only inside access-controlled audit stores.
+- Use pseudonymous references generated via HMAC with a server-side secret when event correlation is required without exposing direct identifiers.
+- Isolate the mapping from pseudonymous references to real identities in a separate system with dedicated privileges.
 
-Hash không khóa của email/user ID không bảo đảm ẩn danh. Nếu dùng HMAC fingerprint, phải quản lý key, domain separation, rotation và nguy cơ liên kết chéo. Không thêm pseudonymous ID vào Prometheus label.
+Unkeyed hashes of emails or user IDs do not guarantee anonymity. When using HMAC fingerprints, manage keys, domain separation, rotation, and cross-linking risks. Never add pseudonymous IDs to Prometheus labels.
 
-## 10. Implement audit publisher
+## 10. Implement the Audit Publisher
 
-Định nghĩa một interface để tách nghiệp vụ khỏi đích lưu:
+Define an interface to decouple business logic from the storage destination:
 
 ```java
 public interface SecurityAuditSink {
@@ -454,7 +454,7 @@ public interface SecurityAuditSink {
 }
 ```
 
-DTO chỉ chứa field đã allowlist:
+DTO containing allowlisted fields only:
 
 ```java
 public record SecurityAuditEvent(
@@ -472,7 +472,7 @@ public record SecurityAuditEvent(
 }
 ```
 
-Một sink local có thể ghi JSON line qua logger:
+A local sink can write JSON lines through a logger:
 
 ```java
 @Component
@@ -501,21 +501,21 @@ public final class JsonLineSecurityAuditSink
 }
 ```
 
-Đây là sink phục vụ lab/local. Ghi JSON ra stdout **không tự biến log thành audit storage bền vững**. Trong production, cần collector chuyển event tới kho audit/SIEM có authentication, encryption in transit/at rest, access control, retention, backup, alert khi mất event và cơ chế phát hiện sửa/xóa trái phép. Không ghi exception message chứa dữ liệu đầu vào.
+This is a sink for lab/local use. Writing JSON to stdout **does not by itself turn logs into durable audit storage**. In production, you need collectors forwarding events to an audit store/SIEM with authentication, encryption in transit and at rest, access controls, retention, backups, alerts on dropped events, and tamper-detection mechanisms. Never log exception messages containing raw input data.
 
-### 10.1. Phân biệt metrics, operational logs và audit
+### 10.1. Distinguish Metrics, Operational Logs, and Audits
 
-| Loại | Dữ liệu | Dùng cho |
+| Type | Data | Used For |
 |---|---|---|
-| Metrics | Counter, timer, bounded labels | Dashboard, SLO, alert |
-| Operational logs | Lỗi kỹ thuật đã redaction, request/trace context | Debug vận hành |
-| Security audit | Sự kiện bảo mật có schema, actor/resource context theo policy | Điều tra, compliance, accountability |
+| Metrics | Counters, timers, bounded labels | Dashboards, SLOs, alerts |
+| Operational logs | Redacted technical errors, request/trace context | Operational debugging |
+| Security audit | Schema-bound security events, policy-governed actor/resource context | Investigation, compliance, accountability |
 
-Không nên dùng cùng một chính sách retention và quyền truy cập cho cả ba. Audit có thể cần retention dài hơn nhưng quyền truy cập hẹp hơn operational logs.
+The same retention and access policies should not be applied across all three. Audits often require longer retention yet narrower read access than operational logs.
 
-## 11. Gắn metrics và audit vào một recorder
+## 11. Combine Metrics and Audits in One Recorder
 
-Tạo một lớp điều phối. Nó nhận kết quả policy đã có, cập nhật metrics và tạo audit event theo chính sách.
+Create a coordinator class. It receives the already-decided policy outcome, updates metrics, and creates audit events according to policy.
 
 ```java
 @Component
@@ -564,41 +564,41 @@ public final class AuthorizationObservationRecorder {
 }
 ```
 
-`AuthorizationObservation`, `AuditPolicy`, `IssuerId` và `AudienceClass` là các kiểu dữ liệu domain cần định nghĩa. Chúng nên dùng enum hoặc registry allowlist; không để caller truyền string tùy ý từ HTTP request.
+`AuthorizationObservation`, `AuditPolicy`, `IssuerId`, and `AudienceClass` are domain types that must be defined. They should use enums or allowlist registries; never let callers pass arbitrary strings from HTTP requests.
 
-Không nên ghi audit event cho mọi request một cách vô điều kiện nếu lưu lượng rất lớn và policy không yêu cầu. Một chính sách phổ biến là audit tất cả denial, thay đổi quyền/key/client, thao tác admin và các allow event nhạy cảm; các allow event thông thường có thể chỉ ghi metrics. Nếu compliance yêu cầu audit mọi access, phải thiết kế capacity, durability và retention tương ứng.
+Do not emit audit events unconditionally for every single request if traffic is very high and policy does not require it. A common policy is to audit all denials, permission/key/client changes, admin operations, and sensitive allow events, while normal allow events may record metrics only. If compliance requires auditing every access, size capacity, durability, and retention accordingly.
 
-## 12. Audit durability và xử lý khi sink lỗi
+## 12. Audit Durability and Sink Failure Handling
 
-Metrics thường có thể best-effort. Audit cho hành động nhạy cảm có thể phải bền vững trước khi hành động được thực hiện.
+Metrics can usually be best-effort. Auditing for sensitive actions may need to be durable before the action executes.
 
-Cần quyết định theo loại hành động:
+Decide per action category:
 
-| Hành động | Chính sách gợi ý khi audit sink lỗi |
+| Action | Suggested Policy When Audit Sink Fails |
 |---|---|
-| Request đọc thông thường | Theo policy đã phê duyệt; có thể ghi vào bounded durable queue và cảnh báo |
-| Đọc dữ liệu đặc biệt nhạy cảm | Có thể yêu cầu audit durable trước khi trả dữ liệu |
-| Thay đổi quyền, client registration hoặc signing key | Yêu cầu audit durable trước khi commit thay đổi |
-| Denial do thiếu scope | Vẫn từ chối request; ghi lỗi audit và phát alert nếu sink không nhận |
-| Security incident/key compromise | Dùng kênh incident/audit ưu tiên, không âm thầm drop |
+| Normal read request | Per approved policy; may enqueue to a bounded durable queue and alert |
+| Reading highly sensitive data | May require durable audit before returning data |
+| Changing permissions, client registrations, or signing keys | Require durable audit before committing changes |
+| Denial due to missing scope | Still deny the request; log audit failure and alert if sink rejects |
+| Security incident/key compromise | Use priority incident/audit channel; never silently drop |
 
-Nếu dùng asynchronous queue:
+If using an asynchronous queue:
 
-- Queue phải có giới hạn dung lượng.
-- Có backpressure và chính sách overflow rõ ràng.
-- Có metric cho queue depth, publish latency và dropped/failed events.
-- Không silently drop audit event.
-- Có retry bounded và dead-letter/replay procedure.
-- Gắn event ID để phát hiện duplicate khi retry.
-- Nếu yêu cầu atomicity với thay đổi dữ liệu, cân nhắc transactional outbox hoặc cơ chế tương đương.
+- The queue must have bounded capacity.
+- Define clear backpressure and overflow policies.
+- Track metrics for queue depth, publish latency, and dropped/failed events.
+- Never silently drop audit events.
+- Have bounded retries and dead-letter/replay procedures.
+- Attach event IDs to detect duplicates on retry.
+- If atomicity with data mutations is required, consider a transactional outbox or equivalent mechanism.
 
-Đừng giả định logger async luôn bảo đảm durability. Cần biết log shipper buffer ở đâu, khi process crash thì mất bao nhiêu event, và cách phát hiện gap.
+Never assume an async logger guarantees durability. You must know where the log shipper buffers, how many events are lost on a process crash, and how to detect gaps.
 
-## 13. Prometheus dashboard và PromQL
+## 13. Prometheus Dashboards and PromQL
 
-Sau khi ứng dụng chạy, mở endpoint metrics trong môi trường local được bảo vệ và tìm metric đã instrument. Tên xuất ra phụ thuộc naming convention và registry; dưới đây là query minh họa cho tên Prometheus sau chuẩn hóa.
+Once the application runs, open the protected metrics endpoint in your local environment and locate the instrumented metrics. Exported names depend on naming conventions and registry; below are illustrative PromQL queries for normalized Prometheus names.
 
-**Tốc độ authorization decision theo outcome:**
+**Authorization decision rate by outcome:**
 
 ```promql
 sum by (service, route, outcome) (
@@ -606,7 +606,7 @@ sum by (service, route, outcome) (
 )
 ```
 
-**Tỷ lệ denial theo service:**
+**Denial ratio by service:**
 
 ```promql
 sum by (service) (
@@ -621,7 +621,7 @@ clamp_min(
 )
 ```
 
-**Top reason code gây denial:**
+**Top reason codes causing denials:**
 
 ```promql
 topk(10,
@@ -631,7 +631,7 @@ topk(10,
 )
 ```
 
-**Authentication failure theo nguyên nhân:**
+**Authentication failures by cause:**
 
 ```promql
 sum by (service, reason, token_format) (
@@ -639,7 +639,7 @@ sum by (service, reason, token_format) (
 )
 ```
 
-**p95 authorization duration** (nếu Timer được export thành histogram):
+**p95 authorization duration** (when Timer is exported as a histogram):
 
 ```promql
 histogram_quantile(
@@ -650,42 +650,42 @@ histogram_quantile(
 )
 ```
 
-Query phải được điều chỉnh theo metric thực tế. Nếu histogram percentile không được bật, cần cấu hình distribution statistics phù hợp. Khi traffic bằng 0, query phải tránh chia cho 0 và dashboard nên hiển thị “no data” thay vì kết luận tỷ lệ bằng 0.
+Queries must be adjusted to match actual metrics. If histogram percentiles are not enabled, configure appropriate distribution statistics. When traffic is zero, queries must avoid division by zero and dashboards should display "no data" rather than concluding a zero rate.
 
-### 13.1. Panel đề xuất
+### 13.1. Suggested Panels
 
-| Panel | Visualization | Câu hỏi |
+| Panel | Visualization | Question |
 |---|---|---|
-| Request auth decisions | Time series allow/deny | Denial có tăng bất thường không? |
-| Denial reasons | Stacked bar/table | Lý do nào gây 403 nhiều nhất? |
-| Authentication failures | Time series theo reason | Có lỗi chữ ký, issuer hoặc expiry tăng không? |
-| Authorization latency | p50/p95/p99 | Policy có làm chậm API không? |
-| Introspection latency | p95 và error rate | Authorization Server có đáp ứng SLO không? |
-| Sensitive scope usage | Table theo scope class | Scope nhạy cảm nào đang được dùng? |
-| Audit pipeline health | Queue depth/publish errors | Có nguy cơ mất audit event không? |
+| Request auth decisions | Allow/deny time series | Are denials spiking abnormally? |
+| Denial reasons | Stacked bar/table | Which reason causes the most 403s? |
+| Authentication failures | Time series by reason | Are signature, issuer, or expiry errors rising? |
+| Authorization latency | p50/p95/p99 | Are policies slowing down the API? |
+| Introspection latency | p95 and error rate | Is the Authorization Server meeting SLOs? |
+| Sensitive scope usage | Table by scope class | Which sensitive scopes are being used? |
+| Audit pipeline health | Queue depth/publish errors | Is there a risk of losing audit events? |
 
-Không hiển thị token, subject raw hoặc tenant ID không giới hạn trên dashboard chung.
+Never display tokens, raw subjects, or unbounded tenant IDs on shared dashboards.
 
-## 14. Alerting và phản ứng
+## 14. Alerting and Response
 
-Alert phải gắn với baseline, thời gian duy trì và owner. Ví dụ:
+Alerts must be tied to baselines, sustained durations, and owners. Examples:
 
-| Alert | Điều kiện gợi ý | Hành động |
+| Alert | Suggested Condition | Action |
 |---|---|---|
-| Authorization denial spike | Denial rate vượt baseline nhiều cửa sổ | Kiểm tra release, scope policy và client configuration |
-| Invalid signature spike | Signature failures tăng đột ngột | Kiểm tra issuer/key rotation và dấu hiệu token forgery |
-| Wrong audience spike | Audience mismatch tăng | Kiểm tra client route/audience mapping |
-| Tenant mismatch spike | Tenant mismatch tăng theo route/region | Kiểm tra tenant resolution và cross-tenant probing |
-| Introspection dependency error | Timeout/5xx vượt SLO | Kiểm tra Authorization Server, network và token store |
-| Audit publish failure | Sink error hoặc queue gần đầy | Kiểm tra log pipeline và durability |
-| Sensitive permission activity | Scope class nhạy cảm được dùng bất thường | Kiểm tra client, actor và approval trail |
-| Metric cardinality growth | Số time series tăng bất thường | Kiểm tra label động bị đưa vào metrics |
+| Authorization denial spike | Denial rate exceeds baseline over multiple windows | Check releases, scope policies, and client configurations |
+| Invalid signature spike | Sudden jump in signature failures | Check issuer/key rotation and signs of token forgery |
+| Wrong audience spike | Audience mismatches increase | Check client routing/audience mapping |
+| Tenant mismatch spike | Tenant mismatches rise per route/region | Check tenant resolution and cross-tenant probing |
+| Introspection dependency error | Timeouts/5xx exceed SLO | Check Authorization Server, network, and token store |
+| Audit publish failure | Sink errors or queue near capacity | Check log pipeline and durability |
+| Sensitive permission activity | Unusual usage of sensitive scope classes | Check client, actor, and approval trail |
+| Metric cardinality growth | Abnormal increase in time series count | Check for dynamic labels introduced into metrics |
 
-Một denial đơn lẻ có thể là hành vi bình thường. Alert nên dựa trên số lượng, tỷ lệ, baseline, route nhạy cảm và nhiều tín hiệu kết hợp. Không gửi raw token hoặc PII vào alert notification.
+A single denial can be normal behavior. Alerts should rely on counts, ratios, baselines, sensitive routes, and combined signals. Never send raw tokens or PII in alert notifications.
 
-## 15. Kiểm thử bằng SimpleMeterRegistry và fake audit sink
+## 15. Testing with SimpleMeterRegistry and a Fake Audit Sink
 
-Tạo test double cho audit sink:
+Create a test double for the audit sink:
 
 ```java
 final class InMemorySecurityAuditSink implements SecurityAuditSink {
@@ -704,7 +704,7 @@ final class InMemorySecurityAuditSink implements SecurityAuditSink {
 }
 ```
 
-Test metric cho authorization denial:
+Metric test for an authorization denial:
 
 ```java
 @Test
@@ -732,7 +732,7 @@ void recordsMissingScopeDecision() {
 }
 ```
 
-Test audit event:
+Audit event test:
 
 ```java
 @Test
@@ -761,23 +761,23 @@ void publishesSafeAuditEventForDeniedRequest() {
 }
 ```
 
-Các ví dụ dùng AssertJ và JUnit; bổ sung import và cấu hình test theo project. Test này kiểm tra schema/event routing, không chứng minh log collector production lưu event bền vững.
+Examples use AssertJ and JUnit; add imports and test configuration per project. These tests verify schema and event routing, not that a production log collector persists events durably.
 
-## 16. Test redaction và metric cardinality
+## 16. Testing Redaction and Metric Cardinality
 
-Dùng một token canary giả trong test để bảo đảm giá trị không xuất hiện ở output. Không dùng token production.
+Use a dummy canary token in tests to ensure the value never appears in output. Never use production tokens.
 
-Ví dụ:
+Example:
 
-1. Gửi request với token canary vào Resource Server test.
-2. Thu log output của test appender.
-3. Kiểm tra raw token và chuỗi Authorization header không xuất hiện.
-4. Kiểm tra audit event chỉ có field allowlist.
-5. Kiểm tra metric tags không có `sub`, `jti`, token, email, request ID hoặc tenant ID.
-6. Gửi nhiều request với subject/tenant khác nhau.
-7. Xác nhận số meter không tăng theo từng subject/tenant.
+1. Send a request with the canary token to the test Resource Server.
+2. Capture log output via a test appender.
+3. Verify neither the raw token nor the Authorization header string appears.
+4. Verify audit events contain only allowlisted fields.
+5. Verify metric tags do not contain `sub`, `jti`, token, email, request ID, or tenant ID.
+6. Send multiple requests with different subjects/tenants.
+7. Confirm the meter count does not grow per subject/tenant.
 
-Test cardinality có thể kiểm tra registry:
+A cardinality test can inspect the registry:
 
 ```java
 @Test
@@ -785,7 +785,7 @@ void metricLabelsDoNotIncludeUserIdentity() {
     SimpleMeterRegistry registry = new SimpleMeterRegistry();
     SecurityMetrics metrics = new SecurityMetrics(registry);
 
-    // Gọi recorder với các enum/route cố định cho nhiều principal khác nhau.
+    // Call recorder with fixed enums/routes across many different principals.
     metrics.recordAuthorization(
             RouteId.ORDERS_READ,
             ScopeClass.ORDERS_READ,
@@ -804,107 +804,107 @@ void metricLabelsDoNotIncludeUserIdentity() {
 }
 ```
 
-Đây là kiểm tra cấu trúc label. Nên bổ sung test gửi số lượng lớn principal giả lập để phát hiện code path vô tình thêm label động. Đừng chỉ kiểm tra tên tag ở một meter nếu hệ thống có nhiều recorder khác nhau.
+This checks label structure. Add tests sending a high volume of simulated principals to catch code paths accidentally adding dynamic labels. Do not inspect tag names on only one meter if the system has multiple recorders.
 
-## 17. Integration test qua Security Filter Chain
+## 17. Integration Tests Through the Security Filter Chain
 
-Unit test cho `SecurityMetrics` và audit sink chưa chứng minh request HTTP thực tế được đo. Thêm integration test qua filter chain:
+Unit tests for `SecurityMetrics` and the audit sink do not prove actual HTTP requests are measured. Add integration tests through the filter chain:
 
-- Request không có token → authentication failure metric tăng, API trả 401.
-- JWT có chữ ký hợp lệ và đủ scope → authorization allow metric tăng.
-- JWT có chữ ký hợp lệ nhưng thiếu scope → denial metric và audit event `missing_scope`.
-- Token sai audience hoặc chữ ký → authentication failure, không tạo authorization allow event.
-- Tenant mismatch → denial event với reason code phù hợp.
-- Introspection trả `active=false` → invalid token; introspection timeout → dependency error riêng.
-- Request bị từ chối không gọi business service và không tạo side effect.
+- Request without a token → authentication failure metric increments, API returns 401.
+- JWT with valid signature and sufficient scope → authorization allow metric increments.
+- JWT with valid signature lacking scope → denial metric and `missing_scope` audit event.
+- Token with wrong audience or signature → authentication failure, no authorization allow event emitted.
+- Tenant mismatch → denial event with the corresponding reason code.
+- Introspection returning `active=false` → invalid token; introspection timeout → separate dependency error.
+- Rejected requests never invoke business services and create no side effects.
 
-Spring Security Test helper như `jwt()` tạo Authentication test và có thể bypass JWT decoder. Nó phù hợp để test authorization mapping; không dùng nó làm bằng chứng chữ ký, issuer, audience hoặc JWKS được xác minh. Muốn test authentication thực, tạo JWT ký bằng test private key và gửi qua filter chain dùng test JWKS/issuer thật.
+Spring Security Test helpers like `jwt()` create test `Authentication` instances and can bypass the JWT decoder. They are suitable for testing authorization mapping; never use them as proof that signatures, issuers, audiences, or JWKS are verified. To test real authentication, create JWTs signed with a test private key and send them through the filter chain using a real test JWKS/issuer.
 
-## 18. Test khi telemetry backend gặp lỗi
+## 18. Testing Telemetry Backend Failures
 
-Telemetry không được làm sai quyết định bảo mật. Hãy kiểm thử riêng từng đường:
+Telemetry must never alter security decisions. Test each failure path separately:
 
-| Failure | Hành vi mong đợi |
+| Failure | Expected Behavior |
 |---|---|
-| Prometheus scrape lỗi | API vẫn xác thực/phân quyền bình thường |
-| Metric registry/exporter lỗi | Không biến authorization deny thành allow |
-| Audit sink lỗi khi request đọc thông thường | Theo policy durability; ghi cảnh báo/queue failure, không âm thầm drop |
-| Audit sink lỗi trước thao tác admin nhạy cảm | Không commit nếu policy yêu cầu audit durable trước |
-| Audit queue đầy | Backpressure hoặc fail theo policy; phát metric/alert |
-| Log collector mất kết nối | Buffer/durable queue và cảnh báo; biết giới hạn mất dữ liệu |
-| Trace exporter lỗi | Không ảnh hưởng quyết định security |
-| Clock lệch | Phát hiện qua clock monitoring; audit timestamp vẫn có quy tắc rõ |
+| Prometheus scrape error | API continues authenticating/authorizing normally |
+| Metric registry/exporter error | Never turns authorization deny into allow |
+| Audit sink fails on normal read request | Follows durability policy; records warning/queue failure, never silently drops |
+| Audit sink fails before sensitive admin action | Does not commit if policy requires durable audit beforehand |
+| Audit queue full | Backpressure or fail per policy; emit metric/alert |
+| Log collector disconnected | Buffer/durable queue and alert; document data-loss bounds |
+| Trace exporter error | Does not affect security decisions |
+| Clock skew | Detected via clock monitoring; audit timestamps follow clear rules |
 
-Không bắt mọi exception từ metrics/audit rồi bỏ qua một cách im lặng. Metrics best-effort có thể không làm request fail, nhưng lỗi pipeline phải được ghi nhận. Audit quan trọng cần durability guarantee và hành vi khi không thể ghi phải được quyết định theo mức rủi ro.
+Never catch all exceptions from metrics/audits and ignore them silently. Best-effort metrics may avoid failing requests, but pipeline errors must still be tracked. Critical audits require durability guarantees, and behavior when writes fail must be decided based on risk.
 
-## 19. Bảo vệ audit pipeline trong production
+## 19. Protecting the Audit Pipeline in Production
 
-Để audit có giá trị điều tra:
+For audits to hold investigative value:
 
-- Dùng TLS/mTLS và service identity giữa ứng dụng với collector.
-- Giới hạn ai có quyền ghi, đọc, export và xóa audit event.
-- Mã hóa khi truyền và khi lưu theo yêu cầu.
-- Dùng append-only/WORM hoặc tamper-evident storage khi yêu cầu compliance cần.
-- Đồng bộ clock giữa service, collector và storage.
-- Đặt retention theo loại sự kiện và quy định áp dụng.
-- Audit việc truy cập/xuất/xóa kho audit.
-- Theo dõi queue depth, ingestion lag, dropped events và storage capacity.
-- Có backup, replay và incident runbook.
-- Tách quyền quản trị ứng dụng khỏi quyền sửa/xóa audit archive nếu có thể.
+- Use TLS/mTLS and service identity between applications and collectors.
+- Restrict who can write, read, export, and delete audit events.
+- Encrypt in transit and at rest as required.
+- Use append-only/WORM or tamper-evident storage where compliance mandates it.
+- Synchronize clocks across services, collectors, and storage.
+- Configure retention per event type and applicable regulations.
+- Audit access/exports/deletions on the audit store itself.
+- Monitor queue depth, ingestion lag, dropped events, and storage capacity.
+- Maintain backup, replay, and incident runbooks.
+- Separate application admin privileges from permissions to modify or delete audit archives whenever possible.
 
-Một JSON line trong stdout chỉ là định dạng event. Tính bất biến, độ bền và khả năng chứng minh nguồn gốc đến từ pipeline và storage policy phía sau.
+A JSON line on stdout is merely an event format. Immutability, durability, and provenance come from the pipeline and storage policies behind it.
 
-## 20. Hoàn thành dashboard và kiểm tra kết quả
+## 20. Completing the Dashboard and Verifying Results
 
-Sau khi instrument:
+After instrumenting:
 
-1. Chạy ứng dụng với Prometheus registry.
-2. Gọi endpoint orders bằng token test đủ scope.
-3. Gọi lại bằng token thiếu scope.
-4. Gửi token sai audience hoặc hết hạn.
-5. Gửi request tenant mismatch.
-6. Kiểm tra `/actuator/prometheus` trong môi trường local được bảo vệ.
-7. Kiểm tra counter tăng đúng route/outcome/reason.
-8. Kiểm tra timer có sample.
-9. Kiểm tra audit event trong log sink/test sink.
-10. Tìm raw token canary trong log output và xác nhận không xuất hiện.
-11. Chạy PromQL và xác nhận dashboard phân biệt authentication failure, authorization denial và dependency error.
-12. Giả lập audit sink lỗi và xác nhận policy durability được thực thi.
+1. Run the application with the Prometheus registry.
+2. Call orders endpoints with a test token carrying sufficient scopes.
+3. Call again with a token lacking scopes.
+4. Send a token with the wrong audience or expired lifetime.
+5. Send a tenant-mismatch request.
+6. Inspect `/actuator/prometheus` in a protected local environment.
+7. Verify counters increment with the right route/outcome/reason.
+8. Verify timers contain samples.
+9. Verify audit events in the log sink/test sink.
+10. Search log output for the raw canary token and confirm it does not appear.
+11. Run PromQL queries and confirm dashboards distinguish authentication failures, authorization denials, and dependency errors.
+12. Simulate an audit sink failure and confirm the durability policy is enforced.
 
-Kết quả mong đợi là operator có thể trả lời: API nào bị từ chối nhiều, lý do nào tăng, scope class nào được dùng, introspection có chậm không và audit pipeline có đang nhận event đầy đủ không — mà không cần đọc token hoặc claims nhạy cảm.
+The expected outcome is that operators can answer which APIs face the most denials, which reasons are rising, which scope classes are in use, whether introspection is slow, and whether the audit pipeline is receiving complete events—without needing to read tokens or sensitive claims.
 
-## 21. Checklist bàn giao
+## 21. Handover Checklist
 
-- [ ] Metric cho authentication failures có reason code hữu hạn.
-- [ ] Metric cho authorization allow/deny có route và scope class đã chuẩn hóa.
-- [ ] Timer đo authorization/introspection latency khi có áp dụng.
-- [ ] Metric labels không chứa token, user, subject, `jti`, email, request ID hoặc tenant ID không giới hạn.
-- [ ] Audit event dùng schema allowlist và timestamp UTC.
-- [ ] Audit không chứa raw token, refresh token, Authorization header, secret hoặc full claims.
-- [ ] Audit policy xác định event nào bắt buộc lưu và mức durability.
-- [ ] Audit sink lỗi có queue/backpressure/alert hoặc fail policy rõ.
-- [ ] Integration tests đi qua Security Filter Chain.
-- [ ] Test phân biệt 401, 403 và dependency 503.
-- [ ] Test redaction bằng token canary.
-- [ ] Test cardinality với nhiều principal giả lập.
-- [ ] Dashboard có allow/deny, reason, authentication failures và latency.
-- [ ] Alert có threshold, owner và runbook.
-- [ ] Management endpoints được bảo vệ.
-- [ ] Đã xác nhận telemetry outage không làm authorization fail open.
+- [ ] Metric for authentication failures uses bounded reason codes.
+- [ ] Metric for authorization allow/deny uses normalized routes and scope classes.
+- [ ] Timers measure authorization/introspection latency where applicable.
+- [ ] Metric labels contain no tokens, users, subjects, `jti`, emails, request IDs, or unbounded tenant IDs.
+- [ ] Audit events use an allowlist schema and UTC timestamps.
+- [ ] Audits contain no raw tokens, refresh tokens, Authorization headers, secrets, or full claims.
+- [ ] Audit policy defines which events must be retained and required durability levels.
+- [ ] Audit sink failures have explicit queuing/backpressure/alerts or fail policies.
+- [ ] Integration tests traverse the Security Filter Chain.
+- [ ] Tests distinguish 401, 403, and dependency 503.
+- [ ] Redaction tests use a canary token.
+- [ ] Cardinality tests cover multiple simulated principals.
+- [ ] Dashboards include allow/deny, reasons, authentication failures, and latency.
+- [ ] Alerts define thresholds, owners, and runbooks.
+- [ ] Management endpoints are protected.
+- [ ] Confirmed that telemetry outages do not cause authorization to fail open.
 
-**Nguyên tắc cốt lõi:** Metrics cho biết xu hướng của hệ thống; audit cho biết sự kiện bảo mật nào đã xảy ra theo schema và retention policy. Cả hai phải được phát tại điểm quyết định đáng tin cậy, chỉ chứa dữ liệu cần thiết và không bao giờ làm suy yếu việc xác minh token hoặc phân quyền.
+**Core principle:** Metrics reveal system trends; audits reveal which security events occurred under defined schemas and retention policies. Both must be emitted at trusted decision points, contain only necessary data, and never weaken token validation or authorization.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, scope và OAuth roles.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền Bearer token và error semantics.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims và thời hạn.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT validation và ngăn token confusion.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): introspection và token active status.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [Spring Boot Actuator — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): expose và quan sát application metrics.
-- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): ghi nhận event count.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo latency và thời lượng.
-- [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): metric naming, labels và instrumentation.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): logging an toàn, redaction và bảo vệ log.
-- [OpenTelemetry — Signals](https://opentelemetry.io/docs/concepts/signals/): metrics, logs và traces.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, scopes, and OAuth roles.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token transmission and error semantics.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims and lifetimes.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT validation and preventing token confusion.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): introspection and token active status.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [Spring Boot Actuator — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): exposing and observing application metrics.
+- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): recording event counts.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring latency and duration.
+- [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): metric naming, labels, and instrumentation.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): secure logging, redaction, and log protection.
+- [OpenTelemetry — Signals](https://opentelemetry.io/docs/concepts/signals/): metrics, logs, and traces.

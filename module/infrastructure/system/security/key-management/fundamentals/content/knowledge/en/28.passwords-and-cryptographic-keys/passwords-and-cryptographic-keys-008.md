@@ -1,433 +1,433 @@
-# Credential rotation
+# Credential Rotation
 
-Credential rotation là quá trình thay một credential đang được sử dụng bằng credential mới, chuyển các thành phần phụ thuộc sang credential mới, xác nhận hoạt động ổn định rồi vô hiệu hóa credential cũ theo chính sách. Credential có thể là mật khẩu người dùng, API key, mật khẩu database, secret của service account, private key ký số, khóa mã hóa hoặc chứng thư số.
+Credential rotation is the process of replacing an active credential with a new credential, migrating dependent components to the new credential, verifying stable operation, and disabling the old credential per policy. A credential can be a user password, API key, database password, service account secret, signing private key, encryption key, or digital certificate.
 
-Rotation là một thay đổi có ảnh hưởng trực tiếp đến khả năng xác thực và truy cập. Nếu thay secret ở nơi cấp phát nhưng chưa cập nhật tất cả consumer, hệ thống có thể mất kết nối. Nếu giữ credential cũ quá lâu, credential bị lộ vẫn có thể được sử dụng. Vì vậy, một quy trình rotation cần quản lý đồng thời danh tính, quyền, phiên bản secret, thời gian chồng lấn, cutover, thu hồi và bằng chứng kiểm tra.
+Rotation is a change that directly impacts authentication and access. Replacing a secret at the issuer without updating all consumers can break connectivity. Keeping the old credential valid for too long allows an exposed credential to remain usable. Therefore, a rotation workflow must simultaneously manage identities, permissions, secret versions, overlap windows, cutover, revocation, and verification evidence.
 
-Bài học trình bày cách thiết kế rotation cho cả người dùng và workload, phân biệt rotation với renewal, rekey, rewrap và password hashing upgrade, đồng thời đưa ra quy trình triển khai có thể kiểm soát trong hệ thống Java và môi trường KMS/secret manager.
+This lesson presents how to design rotation for both users and workloads, distinguishes rotation from renewal, rekeying, rewrapping, and password hashing upgrades, and provides controllable implementation workflows in Java systems and KMS/secret manager environments.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, người đọc cần có khả năng:
+After this lesson, readers should be able to:
 
-- Phân biệt credential, secret, key material, identity, token và certificate.
-- Giải thích mục đích của rotation và các tình huống cần thực hiện sớm.
-- Xây dựng chính sách rotation theo loại credential, mức độ nhạy cảm và thời gian bảo vệ.
-- Thiết kế quy trình chuẩn bị, phát hành, phân phối, cutover, xác minh và thu hồi.
-- Dùng khoảng thời gian chồng lấn để chuyển đổi mà không gây gián đoạn ngoài ý muốn.
-- Xử lý rotation cho user password, API key, service account, database credential, certificate và cryptographic key.
-- Quản lý phiên bản credential, consumer inventory, quyền truy cập và audit.
-- Tự động hóa rotation có kiểm soát, hỗ trợ retry, idempotency và phát hiện lỗi.
-- Thiết kế rollback an toàn và phân biệt rollback với việc tiếp tục dùng credential đã compromise.
-- Kiểm thử rotation, xác minh không còn consumer dùng credential cũ và thu hồi đúng thời điểm.
+- Distinguish credentials, secrets, key material, identities, tokens, and certificates.
+- Explain the purpose of rotation and scenarios requiring early execution.
+- Establish rotation policies by credential type, sensitivity, and protection lifetime.
+- Design workflows for preparation, issuance, distribution, cutover, verification, and revocation.
+- Use overlap windows to transition without unintended service disruption.
+- Handle rotation for user passwords, API keys, service accounts, database credentials, certificates, and cryptographic keys.
+- Manage credential versions, consumer inventories, access permissions, and auditing.
+- Automate rotation safely with retries, idempotency, and failure detection.
+- Design safe rollbacks and distinguish rollback from continuing to use a compromised credential.
+- Test rotation, verify no consumers remain on the old credential, and revoke on schedule.
 
-Bài tập trung vào quản trị vòng đời credential trong hệ thống ứng dụng. Chính sách thời hạn và thuật toán cụ thể phải tuân theo tiêu chuẩn, threat model, yêu cầu pháp lý và nhà cung cấp đang triển khai.
+This lesson focuses on credential lifecycle governance in application systems. Specific lifetimes and algorithms must comply with applicable standards, threat models, regulatory mandates, and deployed providers.
 
-## 2. Credential là gì?
+## 2. What is a credential?
 
-Credential là thông tin hoặc vật chứng được dùng để xác thực một chủ thể hoặc cho phép thực hiện một thao tác. Trong hệ thống quản lý khóa, credential có thể gắn với người dùng, service, thiết bị, ứng dụng hoặc một key operation.
+A credential is information or an artifact used to authenticate a principal or authorize performing an operation. In a key management system, a credential can be bound to a user, service, device, application, or key operation.
 
-| Loại | Ví dụ | Vai trò |
+| Type | Examples | Role |
 |---|---|---|
-| User authenticator | Password, passkey, security key | Xác thực người dùng |
-| Machine secret | API key, client secret | Xác thực ứng dụng hoặc workload |
-| Database credential | Username/password, client certificate | Cho phép kết nối database |
-| Service identity credential | Private key, workload token | Xác thực service-to-service |
-| Cryptographic key | DEK, KEK, signing key, MAC key | Mã hóa, giải mã, ký hoặc xác thực dữ liệu |
-| Certificate | X.509 server/client certificate | Gắn public key với danh tính và mục đích |
-| Session credential | Session cookie, access token, refresh token | Duy trì hoặc gia hạn phiên xác thực |
+| User authenticator | Password, passkey, security key | Authenticate users |
+| Machine secret | API key, client secret | Authenticate applications or workloads |
+| Database credential | Username/password, client certificate | Authorize database connections |
+| Service identity credential | Private key, workload token | Service-to-service authentication |
+| Cryptographic key | DEK, KEK, signing key, MAC key | Encrypt, decrypt, sign, or authenticate data |
+| Certificate | X.509 server/client certificate | Bind a public key to an identity and purpose |
+| Session credential | Session cookie, access token, refresh token | Maintain or renew an authenticated session |
 
-Không phải mọi credential đều là key. Password là bí mật do người dùng cung cấp; certificate thường chứa public key và thông tin danh tính; access token là vật mang quyền truy cập; private key là key material dùng cho thao tác mật mã.
+Not every credential is a key. A password is a user-supplied secret; a certificate typically contains a public key and identity attributes; an access token is a bearer capability; a private key is key material used for cryptographic operations.
 
-Một chính sách rotation tốt phải xác định rõ đối tượng được thay thế. Ví dụ, gia hạn certificate không nhất thiết tạo key pair mới; đổi password không đồng nghĩa đổi password hashing algorithm; thay KEK không nhất thiết phải mã hóa lại toàn bộ data ciphertext.
+A sound rotation policy must specify exactly what is being replaced. For instance, renewing a certificate does not necessarily generate a new key pair; changing a password does not mean changing the password hashing algorithm; replacing a KEK does not necessarily require re-encrypting all data ciphertexts.
 
-## 3. Rotation, renewal, rekey, rewrap và revoke
+## 3. Rotation, renewal, rekey, rewrap, and revoke
 
-Các thao tác sau liên quan nhưng không thể dùng thay thế cho nhau:
+The following operations are related yet not interchangeable:
 
-| Thao tác | Điều thay đổi | Ví dụ |
+| Operation | What changes | Example |
 |---|---|---|
-| Rotation | Credential hiện hành được thay bằng credential mới và consumer được chuyển sang | API key v1 sang v2 |
-| Renewal | Gia hạn thời hạn hiệu lực của credential hoặc certificate | Gia hạn server certificate |
-| Rekey | Tạo key material mới | Tạo signing key pair mới |
-| Rewrap | Bọc lại cùng một DEK bằng KEK khác | KEK v1 sang KEK v2, giữ nguyên data ciphertext |
-| Re-encrypt | Giải mã dữ liệu rồi mã hóa lại bằng key/algorithm mới | Chuyển ciphertext cũ sang AES-GCM |
-| Password hash upgrade | Tính lại password verifier bằng KDF/parameters mới sau khi xác thực password | PBKDF2 cost cũ sang profile mới |
-| Revoke | Làm credential không còn được chấp nhận | Thu hồi API key hoặc certificate |
-| Disable | Tạm hoặc vĩnh viễn chặn operation theo trạng thái provider/policy | Disable key trong KMS |
-| Destroy | Hủy key material theo quy trình quản trị | Hủy DEK sau khi hết dependency |
+| Rotation | Active credential is replaced with a new one and consumers migrate to it | API key v1 to v2 |
+| Renewal | Extends validity period of a credential or certificate | Renewing a server certificate |
+| Rekey | Generates new key material | Creating a new signing key pair |
+| Rewrap | Re-wraps the same DEK using a different KEK | KEK v1 to KEK v2, preserving data ciphertext |
+| Re-encrypt | Decrypts data and re-encrypts with a new key/algorithm | Migrating legacy ciphertext to AES-GCM |
+| Password hash upgrade | Recomputes password verifier with new KDF/parameters after password verification | Legacy PBKDF2 cost to new profile |
+| Revoke | Causes a credential to no longer be accepted | Revoking an API key or certificate |
+| Disable | Temporarily or permanently blocks operations per provider/policy state | Disabling a key in KMS |
+| Destroy | Destroys key material per governance workflow | Destroying a DEK after dependencies expire |
 
-Một rotation thường kết thúc bằng revoke hoặc disable credential cũ. Nhưng trong một số trường hợp, credential cũ phải tiếp tục được dùng để xác minh dữ liệu lịch sử hoặc giải mã ciphertext cũ trong thời gian lưu trữ. Khi đó cần tách quyền tạo dữ liệu mới khỏi quyền đọc/xác minh dữ liệu cũ.
+A rotation typically ends by revoking or disabling the old credential. However, in certain cases, the old credential must still be retained to verify historical data or decrypt legacy ciphertexts during retention. In such cases, separate permissions for creating new data from permissions for reading/verifying legacy data.
 
-### Ví dụ phân biệt
+### Distinguishing examples
 
-- Thay API key v1 bằng v2 là rotation.
-- Gia hạn certificate thêm một năm bằng cùng public key là renewal.
-- Phát hành certificate với key pair mới là rekey kèm renewal.
-- Bọc lại DEK bằng KEK mới là rewrap.
-- Thay DEK và mã hóa lại payload là re-encrypt.
-- Vô hiệu hóa API key bị lộ là revoke/disable khẩn cấp.
+- Replacing API key v1 with v2 is rotation.
+- Extending a certificate for another year with the same public key is renewal.
+- Issuing a certificate with a new key pair is rekeying plus renewal.
+- Re-wrapping a DEK with a new KEK is rewrapping.
+- Replacing the DEK and re-encrypting payloads is re-encryption.
+- Disabling an exposed API key is emergency revocation/disablement.
 
-## 4. Vì sao phải rotation?
+## 4. Why rotate?
 
-Credential có thể bị lộ, bị sao chép, được lưu ở quá nhiều nơi hoặc tiếp tục tồn tại sau khi chủ thể không còn cần quyền truy cập. Rotation giới hạn thời gian và phạm vi tác động của credential.
+Credentials can be leaked, copied, stored in too many places, or persist after a principal no longer requires access. Rotation limits the lifetime and blast radius of a credential.
 
-Các lý do phổ biến:
+Common reasons:
 
-- Có bằng chứng hoặc nghi ngờ credential bị lộ.
-- Nhân sự rời tổ chức hoặc thay đổi vai trò.
-- Service account, workload hoặc vendor không còn cần quyền.
-- Secret đã được dùng trong môi trường không an toàn.
-- Key đạt cryptoperiod hoặc giới hạn sử dụng theo policy.
-- Certificate sắp hết hạn hoặc cần thay key pair.
-- Thay đổi thuật toán, key size hoặc chuẩn bảo mật.
-- Có thay đổi về tenant, environment, ownership hoặc trust boundary.
-- Credential được chia sẻ quá rộng và cần tách danh tính/quyền.
-- Nhà cung cấp hoặc hệ thống yêu cầu thay đổi định kỳ theo chính sách.
+- Evidence or suspicion of credential exposure.
+- Personnel departing the organization or changing roles.
+- Service accounts, workloads, or vendors no longer needing access.
+- Secrets having been used in an insecure environment.
+- Keys reaching their cryptoperiod or policy usage limits.
+- Certificates nearing expiration or requiring key pair replacement.
+- Changes in algorithms, key sizes, or security standards.
+- Changes in tenant, environment, ownership, or trust boundary.
+- Credentials shared too broadly requiring identity/permission separation.
+- Vendors or systems mandating periodic changes per policy.
 
-Rotation không sửa được mọi hậu quả của compromise. Nếu kẻ tấn công đã lấy dữ liệu plaintext hoặc đã dùng quyền credential để thay đổi hệ thống, thay secret chỉ ngăn việc tiếp tục dùng credential cũ. Cần incident response để đánh giá dữ liệu, quyền, persistence và hành động đã xảy ra.
+Rotation does not undo all consequences of a compromise. If an attacker already exfiltrated plaintext data or abused credential permissions to alter systems, changing the secret only stops further use of the old credential. Incident response is required to assess affected data, permissions, persistence, and prior actions.
 
-## 5. Chính sách rotation không giống nhau cho mọi credential
+## 5. Rotation policies differ across credential types
 
-Không nên áp dụng một lịch xoay vòng chung cho password người dùng, API key, database secret, signing key và DEK. Mỗi loại có rủi ro, dependency và cách thu hồi khác nhau.
+Never apply a single rotation schedule uniformly across user passwords, API keys, database secrets, signing keys, and DEKs. Each category carries different risks, dependencies, and revocation mechanics.
 
-| Credential | Cách xác định rotation |
+| Credential | How rotation is determined |
 |---|---|
-| User password | Theo sự kiện compromise, nghi ngờ lộ, reset hoặc yêu cầu xác thực; không ép đổi định kỳ nếu tiêu chuẩn hiện hành không yêu cầu |
-| API key/client secret | Theo mức độ phơi lộ, quyền, thời hạn, khả năng overlap và policy |
-| Database password | Theo secret policy, access scope, khả năng tạo principal song song và vòng đời connection pool |
-| Service private key | Theo cryptoperiod, mục đích ký/xác thực, HSM policy và khả năng phân phối public key mới |
-| KEK | Theo cryptoperiod, usage limit, provider capability và dependency của wrapped DEK |
-| DEK | Theo phạm vi dữ liệu, lượng dữ liệu/operation, compromise và yêu cầu re-encryption |
-| TLS certificate | Theo thời hạn, CA policy, key reuse policy và khả năng triển khai certificate mới |
-| Access/refresh token | Theo expiry, session policy, signing key rotation và sự kiện thu hồi |
+| User password | Driven by compromise events, suspected exposure, resets, or authentication triggers; avoid forced periodic changes if current standards do not require them |
+| API key / client secret | Based on exposure risk, privilege level, expiration, overlap capability, and policy |
+| Database password | Based on secret policy, access scope, ability to create parallel principals, and connection pool lifecycles |
+| Service private key | Based on cryptoperiod, signing/authentication purpose, HSM policy, and ability to distribute new public keys |
+| KEK | Based on cryptoperiod, usage limits, provider capabilities, and wrapped DEK dependencies |
+| DEK | Based on data scope, volume of data/operations, compromise, and re-encryption requirements |
+| TLS certificate | Based on validity period, CA policy, key reuse policy, and ability to deploy new certificates |
+| Access / refresh token | Based on expiry, session policy, signing key rotation, and revocation events |
 
-Chính sách cần ghi rõ owner, mục đích, thuật toán, key ID, consumer, thời hạn, trigger, overlap window, rollback conditions và tiêu chí thu hồi. Không đặt một con số ngày cố định mà không giải thích threat model và yêu cầu vận hành.
+Policies must explicitly state the owner, purpose, algorithm, key ID, consumers, expiration, triggers, overlap window, rollback conditions, and revocation criteria. Never pick an arbitrary number of days without explaining the threat model and operational requirements.
 
-## 6. Password người dùng: đổi theo rủi ro, không ép đổi máy móc
+## 6. User passwords: change by risk, not mechanically
 
-Password người dùng khác với machine secret. Việc bắt mọi người đổi password theo lịch ngắn có thể khiến họ chọn password dễ đoán, thêm số ở cuối hoặc tái sử dụng mẫu cũ.
+User passwords differ from machine secrets. Forcing people to change passwords on short fixed schedules leads them to pick predictable passwords, append digits, or reuse older patterns.
 
-Hướng dẫn xác thực hiện đại của NIST không yêu cầu verifier ép người dùng thay password định kỳ nếu không có dấu hiệu compromise. Verifier cần yêu cầu thay đổi khi có bằng chứng password bị lộ hoặc không còn an toàn. Tổ chức phải đối chiếu phiên bản tiêu chuẩn và yêu cầu tuân thủ áp dụng cho hệ thống của mình.
+Modern NIST authentication guidance advises verifiers not to require periodic password changes unless there are indicators of compromise. Verifiers should mandate changes when evidence shows a password was exposed or is no longer secure. Organizations must verify the exact standard versions and compliance mandates applicable to their systems.
 
-Các sự kiện nên kích hoạt đổi password hoặc reset:
+Events that should trigger a password change or reset:
 
-- Có bằng chứng password nằm trong dữ liệu rò rỉ.
-- Tài khoản có dấu hiệu bị chiếm quyền.
-- Password được chia sẻ hoặc nhập vào trang giả mạo.
-- Người dùng yêu cầu thay đổi hoặc không còn kiểm soát recovery method.
-- Quản trị viên xác định credential không còn đáng tin cậy.
+- Evidence that the password appears in breached credential datasets.
+- Indicators of account takeover.
+- The password was shared or entered into a phishing site.
+- User requests a change or loses control of a recovery method.
+- Administrators determine the credential is no longer trustworthy.
 
-### Quy trình đổi password an toàn
+### Secure password change workflow
 
-1. Xác thực người dùng bằng phiên hiện tại hoặc step-up authentication phù hợp.
-2. Kiểm tra password mới theo chính sách độ dài, blocklist và kiểm soát password phổ biến/bị lộ.
-3. Tính password verifier bằng KDF được phê duyệt, salt riêng và parameters hiện hành.
-4. Ghi verifier mới nguyên tử.
-5. Thu hồi hoặc đánh dấu không còn hiệu lực các session/refresh token theo chính sách.
-6. Thông báo thay đổi qua kênh đã đăng ký, không gửi password mới.
-7. Ghi audit event không chứa password hoặc hash.
-8. Nếu đổi do compromise, điều tra hoạt động trước đó và các credential liên quan.
+1. Authenticate the user via their active session or appropriate step-up authentication.
+2. Validate the new password against length policies, blocklists, and common/breached password checks.
+3. Compute the password verifier using an approved KDF, unique salt, and current parameters.
+4. Persist the new verifier atomically.
+5. Revoke or invalidate sessions/refresh tokens per policy.
+6. Notify of the change via registered channels without sending the new password.
+7. Record an audit event containing no password or hash.
+8. If changed due to compromise, investigate prior activity and related credentials.
 
-Không lưu password plaintext để hỗ trợ rotation. Không “mã hóa password để giải mã khi cần”; password xác thực nên được lưu dưới dạng password hash thích hợp.
+Never store plaintext passwords to support rotation. Never "encrypt passwords to decrypt when needed"; authentication passwords should be stored as appropriate password hashes.
 
-### Password hash upgrade khác password rotation
+### Password hash upgrades vs. password rotation
 
-Nếu KDF hoặc cost parameter đã cũ, hệ thống có thể nâng password hash khi người dùng đăng nhập thành công: kiểm tra password bằng verifier cũ, sau đó tính verifier mới bằng password vừa nhập. Đây là nâng cấp cách lưu verifier, không phải yêu cầu người dùng đổi password.
+If the KDF or cost parameters are outdated, the system can upgrade the password hash upon a successful login: verify the password against the old verifier, then compute a new verifier using the entered password. This upgrades verifier storage, rather than forcing the user to change their password.
 
-## 7. Machine credential và API key
+## 7. Machine credentials and API keys
 
-API key hoặc client secret thường được lưu trong secret manager và được nhiều service consumer sử dụng. Việc thay secret phải phối hợp cả nơi phát hành, nơi phân phối và mọi consumer.
+API keys or client secrets are typically stored in a secret manager and used by multiple service consumers. Replacing a secret requires coordinating the issuer, distribution store, and every consumer.
 
-Một quy trình overlap phổ biến:
+A common overlap workflow:
 
-1. Tạo API key v2 với danh tính và quyền tương đương hoặc hẹp hơn v1.
-2. Lưu v2 trong secret manager với version mới.
-3. Cấp quyền đọc secret v2 cho đúng consumer.
-4. Triển khai consumer hỗ trợ v2 và xác minh kết nối.
-5. Chuyển traffic hoặc cấu hình sang v2.
-6. Theo dõi request, lỗi xác thực và consumer vẫn dùng v1.
-7. Chờ hết overlap window theo policy.
-8. Revoke v1 và xác minh mọi request dùng v1 bị từ chối.
-9. Xóa secret v1 khỏi nơi phân phối theo retention/audit policy.
+1. Create API key v2 with an identity and permissions equivalent to or narrower than v1.
+2. Store v2 in the secret manager under a new version.
+3. Grant secret v2 read access to the exact consumers.
+4. Deploy consumers supporting v2 and verify connectivity.
+5. Shift traffic or configuration to v2.
+6. Monitor requests, authentication errors, and any consumers still using v1.
+7. Wait for the policy overlap window to elapse.
+8. Revoke v1 and verify all requests using v1 are rejected.
+9. Remove secret v1 from distribution stores per retention/audit policy.
 
-Nếu API provider chỉ cho phép một key active tại một thời điểm, cần một cơ chế thay thế khác: tạo principal thứ hai, dùng key slot song song, hoặc phối hợp maintenance window. Không revoke key cũ trước khi consumer mới sẵn sàng, trừ khi key cũ đã compromise và cần containment khẩn cấp.
+If an API provider allows only one active key at a time, an alternative mechanism is needed: create a second principal, use parallel key slots, or coordinate a maintenance window. Never revoke the old key before new consumers are ready, unless the old key is compromised and emergency containment is required.
 
-### Hạn chế API key
+### Constraining API keys
 
-- Mỗi service hoặc integration có key riêng.
-- Gắn key với scope, audience, tenant và environment.
-- Không dùng một key toàn cục cho nhiều ứng dụng.
-- Không nhúng key vào source code, image container hoặc frontend.
-- Không log header Authorization hoặc secret.
-- Ưu tiên workload identity và short-lived token khi nền tảng hỗ trợ.
-- Theo dõi last-used time và từ chối key không có owner.
-- Có thể disable tức thời khi compromise.
+- Each service or integration gets its own dedicated key.
+- Bind keys to scopes, audiences, tenants, and environments.
+- Never share one global key across multiple applications.
+- Never embed keys in source code, container images, or frontends.
+- Never log `Authorization` headers or secrets.
+- Prefer workload identities and short-lived tokens when supported by the platform.
+- Track last-used timestamps and reject keys lacking an owner.
+- Ensure immediate disablement capability upon compromise.
 
 ## 8. Database credential rotation
 
-Database credential thường được giữ trong connection pool. Đổi password trong database nhưng để ứng dụng tiếp tục dùng pool cũ có thể tạo trạng thái nửa cũ nửa mới: connection hiện tại vẫn hoạt động, connection mới lại thất bại.
+Database credentials are commonly held inside connection pools. Changing a password in the database while leaving applications on an old pool can create a split state: existing connections keep working while new connections fail.
 
-Một cách triển khai an toàn là dùng hai database principal có quyền tương đương trong thời gian overlap:
+A safe implementation uses two database principals with equivalent permissions during the overlap period:
 
-1. Tạo principal mới, ví dụ `app_runtime_v2`.
-2. Cấp đúng grants cần thiết; không cấp quyền cao hơn chỉ để dễ migration.
-3. Cập nhật secret manager với credential mới.
-4. Triển khai instance ứng dụng mới hoặc refresh pool để dùng principal mới.
-5. Xác minh truy vấn, transaction, background job và health check.
-6. Chờ connection cũ được drain và xác minh không còn login mới bằng principal cũ.
-7. Revoke quyền hoặc khóa principal cũ.
-8. Xóa principal cũ theo quy trình quản trị database.
+1. Create a new principal, e.g., `app_runtime_v2`.
+2. Grant strictly required permissions; never grant elevated permissions merely to ease migration.
+3. Update the secret manager with the new credential.
+4. Deploy new application instances or refresh pools to use the new principal.
+5. Verify queries, transactions, background jobs, and health checks.
+6. Wait for old connections to drain and verify no new logins occur under the old principal.
+7. Revoke permissions or lock the old principal.
+8. Drop the old principal per database governance procedures.
 
-Một số database hỗ trợ hai password cho cùng user hoặc cơ chế password overlap riêng; hành vi phụ thuộc engine và phiên bản. Cần kiểm tra tài liệu database thay vì giả định mọi nền tảng đều hỗ trợ giống nhau.
+Some databases support dual passwords for the same user or dedicated password-overlap features; exact behavior depends on engine and version. Check database documentation rather than assuming all platforms behave identically.
 
-### Connection pool
+### Connection pools
 
-Khi thay credential:
+When rotating credentials:
 
-- Không sửa password trong một pool đang hoạt động rồi giả định mọi connection đã được thay.
-- Tạo pool mới, kiểm tra health, chuyển traffic và drain pool cũ.
-- Đặt maximum connection lifetime phù hợp để connection cũ được thay dần.
-- Bảo đảm transaction đang chạy được hoàn tất theo policy.
-- Có timeout và giới hạn retry để tránh tạo bão kết nối khi secret sai.
-- Xác minh cả worker nền, batch job, migration tool và service phụ.
+- Never edit the password in an active pool and assume all connections updated.
+- Create a new pool, run health checks, shift traffic, and drain the old pool.
+- Configure an appropriate maximum connection lifetime so older connections phase out gradually.
+- Ensure in-flight transactions complete per policy.
+- Enforce timeouts and retry limits to prevent connection storms if a secret is misconfigured.
+- Verify background workers, batch jobs, migration tools, and auxiliary services.
 
-Không giữ hai database principal có quyền cao vô thời hạn. Overlap phải có deadline và bằng chứng hoàn tất.
+Never keep two high-privilege database principals active indefinitely. Overlap windows must have a deadline and completion evidence.
 
-## 9. Rotation cho service account và workload identity
+## 9. Rotation for service accounts and workload identities
 
-Service account thường tồn tại lâu hơn một cá nhân và có thể bị sử dụng bởi nhiều deployment. Credential tĩnh kéo dài làm tăng nguy cơ lộ và khó xác định owner.
+Service accounts often outlive individuals and may be shared across multiple deployments. Long-lived static credentials increase exposure risk and obscure ownership.
 
-Các hướng cải thiện:
+Improvements:
 
-- Tách identity theo workload, namespace, environment và service.
-- Dùng workload identity hoặc federation để tránh phân phối long-lived secret.
-- Dùng token ngắn hạn có audience và scope rõ.
-- Cấp private key trong HSM hoặc signing service nếu cần chữ ký.
-- Dùng credential version và key ID để theo dõi consumer.
-- Tự động cấp phát, refresh và thu hồi theo lifecycle của workload.
-- Gắn owner và expiry cho từng service identity.
+- Separate identities by workload, namespace, environment, and service.
+- Use workload identities or federation to avoid distributing long-lived secrets.
+- Use short-lived tokens with explicit audiences and scopes.
+- Provision private keys inside an HSM or signing service when signatures are required.
+- Use credential versions and key IDs to track consumers.
+- Automate provisioning, refreshing, and revocation aligned with the workload lifecycle.
+- Assign an owner and expiration to every service identity.
 
-Nếu workload dùng client certificate, cần phối hợp phát hành certificate mới, phân phối trust chain, triển khai consumer và thu hồi certificate cũ. Nếu private key bị lộ, phải rekey và đánh giá certificate revocation; chỉ gia hạn certificate với cùng key không giải quyết compromise.
+If a workload uses client certificates, coordinate issuing the new certificate, distributing the trust chain, deploying consumers, and revoking the old certificate. If a private key is exposed, rekey and evaluate certificate revocation; renewing a certificate with the same key does not resolve a compromise.
 
 ## 10. Cryptographic key rotation
 
-Rotation cho cryptographic key phải dựa vào loại key và operation.
+Rotation for cryptographic keys must depend on key type and operation.
 
-| Loại key | Tác động khi rotation |
+| Key type | Impact during rotation |
 |---|---|
-| DEK mã hóa dữ liệu | Thường cần re-encrypt dữ liệu hoặc tạo DEK mới cho dữ liệu mới |
-| KEK bọc DEK | Có thể rewrap DEK mà không đổi data ciphertext |
-| Signing private key | Dữ liệu mới ký bằng key mới; public key cũ có thể cần giữ để verify chữ ký lịch sử |
-| MAC key | Bên tạo và xác minh MAC phải phối hợp chuyển key/version |
-| TLS private key | Cần certificate mới gắn public key mới và rollout ở các TLS terminator |
-| Password pepper | Cần chiến lược migration verifier; không thể chỉ thay pepper nếu không có password hoặc thiết kế nhiều version |
+| Data-encrypting DEK | Typically requires re-encrypting data or creating a new DEK for new data |
+| DEK-wrapping KEK | Can rewrap DEKs without modifying data ciphertexts |
+| Signing private key | New data is signed with the new key; old public keys may need retention to verify historical signatures |
+| MAC key | Creators and verifiers must coordinate key/version transitions |
+| TLS private key | Requires a new certificate bound to the new public key and rollout across TLS terminators |
+| Password pepper | Requires a verifier migration strategy; cannot simply swap peppers without the password or multi-version design |
 
-### Originator usage period và recipient usage period
+### Originator usage period and recipient usage period
 
-Một key có thể ngừng dùng để tạo dữ liệu mới nhưng vẫn cần để xử lý dữ liệu đã tạo:
+A key can cease being used to create new data while still remaining necessary to process previously created data:
 
-- Originator usage period: thời gian key được phép tạo chữ ký, MAC hoặc ciphertext mới.
-- Recipient usage period: thời gian key còn được phép xác minh, giải mã hoặc xử lý dữ liệu lịch sử.
+- Originator usage period: duration a key is allowed to generate new signatures, MACs, or ciphertexts.
+- Recipient usage period: duration a key remains allowed to verify, decrypt, or process historical data.
 
-Không đồng nhất “không còn active để encrypt/sign” với “có thể destroy ngay”. Với KEK, key cũ có thể cần quyền unwrap để phục hồi wrapped DEK; với signing key, public key cũ có thể cần để verify archive. Policy cần phân biệt quyền theo operation.
+Do not equate "no longer active for encrypt/sign" with "safe to destroy immediately." For a KEK, the old key may still need unwrap permission to recover wrapped DEKs; for a signing key, the old public key may be needed to verify archives. Policies must separate permissions by operation.
 
-### Rotation không nhất thiết phải re-encrypt tất cả
+### Rotation does not necessarily re-encrypt everything
 
-- KEK rotation thường có thể rewrap DEK.
-- DEK rotation thường cần re-encrypt dữ liệu phụ thuộc.
-- Signing key rotation chỉ đổi key dùng cho chữ ký mới; không thể tự thay chữ ký cũ.
-- Certificate renewal với cùng key không phải rekey.
-- Khi key bị compromise, phải đánh giá riêng mọi dữ liệu và chữ ký được tạo trong khoảng thời gian bị ảnh hưởng.
+- KEK rotation can usually rewrap DEKs.
+- DEK rotation typically requires re-encrypting dependent data.
+- Signing key rotation only changes the key used for new signatures; past signatures cannot be silently replaced.
+- Certificate renewal with the same key is not rekeying.
+- When a key is compromised, separately assess all data and signatures created during the exposure window.
 
-## 11. Certificate renewal và certificate rekey
+## 11. Certificate renewal and certificate rekeying
 
-Certificate có thời hạn và có thể được gia hạn trước khi hết hạn. Nhưng renewal và rekey có ý nghĩa khác nhau:
+Certificates have validity periods and can be renewed prior to expiration. However, renewal and rekeying mean different things:
 
-- Renewal: phát hành certificate mới, có thể dùng lại key pair cũ.
-- Rekey: tạo key pair mới và phát hành certificate mới chứa public key mới.
-- Revocation: CA đánh dấu certificate không còn được chấp nhận theo cơ chế thu hồi.
+- Renewal: issuing a new certificate, potentially reusing the existing key pair.
+- Rekey: generating a new key pair and issuing a new certificate containing the new public key.
+- Revocation: CA marks a certificate as no longer trusted via revocation mechanisms.
 
-Khi certificate sắp hết hạn, quy trình nên:
+When a certificate approaches expiration, the workflow should:
 
-1. Kiểm tra Subject/SAN, EKU, Key Usage, issuer và certificate policy.
-2. Xác định có cần thay key pair hay chỉ renewal.
-3. Tạo key mới nếu policy hoặc threat model yêu cầu.
-4. Tạo CSR và phát hành certificate mới.
-5. Triển khai certificate chain trên tất cả TLS terminator.
-6. Kiểm thử SNI, hostname verification và trust chain.
-7. Theo dõi handshake và consumer.
-8. Thu hồi certificate cũ nếu có lý do và policy yêu cầu.
+1. Check Subject/SAN, EKU, Key Usage, issuer, and certificate policy.
+2. Decide whether a new key pair is required or renewal suffices.
+3. Generate a new key if required by policy or threat model.
+4. Generate a CSR and issue the new certificate.
+5. Deploy the certificate chain across all TLS terminators.
+6. Test SNI, hostname verification, and trust chains.
+7. Monitor handshakes and consumers.
+8. Revoke the old certificate if warranted and required by policy.
 
-Nếu private key cũ bị lộ, renewal với cùng public key là không đủ. Cần rekey, đánh giá phạm vi sử dụng và revoke certificate cũ theo quy trình CA.
+If the old private key was compromised, renewing with the same public key is insufficient. Rekey, assess usage scope, and revoke the old certificate per CA procedures.
 
-## 12. Token, session và signing key
+## 12. Tokens, sessions, and signing keys
 
-Access token thường có thời hạn ngắn; refresh token có thời hạn dài hơn và có thể được xoay vòng khi sử dụng. Rotation của token cần gắn với session policy.
+Access tokens are typically short-lived; refresh tokens live longer and can be rotated upon use. Token rotation must align with session policy.
 
-Một số nguyên tắc:
+Key principles:
 
-- Access token ngắn hạn để giảm cửa sổ sử dụng nếu bị lộ.
-- Refresh token rotation có thể cấp token mới mỗi lần refresh và phát hiện reuse token cũ.
-- Khi phát hiện reuse, thu hồi token family hoặc session theo policy.
-- Không lưu bearer token trong log hoặc analytics.
-- Ràng buộc token với issuer, audience, scope, subject và expiry.
-- Có cơ chế logout/revoke phù hợp với kiến trúc token.
+- Short-lived access tokens limit the usage window if leaked.
+- Refresh token rotation can issue a new token on every refresh and detect reuse of old tokens.
+- Upon detecting reuse, revoke the token family or session per policy.
+- Never store bearer tokens in logs or analytics.
+- Bind tokens to issuer, audience, scope, subject, and expiry.
+- Implement logout/revocation mechanisms matching the token architecture.
 
-Với JWT ký bất đối xứng, signing key rotation cần key ID (`kid`) và overlap:
+For asymmetrically signed JWTs, signing key rotation requires key IDs (`kid`) and overlap:
 
-1. Công bố public key mới trong JWKS hoặc trust registry.
-2. Chờ consumer cập nhật và có thể xác minh key mới.
-3. Chuyển issuer sang ký token bằng private key mới.
-4. Tiếp tục công bố public key cũ trong thời gian token cũ còn hợp lệ.
-5. Khi token cũ hết hạn và không còn dependency, loại public key cũ theo policy.
+1. Publish the new public key in JWKS or the trust registry.
+2. Wait for consumers to refresh and be able to verify the new key.
+3. Switch the issuer to sign tokens with the new private key.
+4. Continue publishing the old public key while older tokens remain valid.
+5. Once old tokens expire and no dependencies remain, remove the old public key per policy.
 
-Không xóa public key cũ ngay khi bắt đầu ký bằng key mới; token đã phát hành vẫn cần xác minh. Nếu private key bị compromise, phải có quy trình khẩn cấp thu hồi token/key và đánh giá token đã phát hành.
+Never remove the old public key immediately when starting to sign with the new key; already-issued tokens still need verification. If a private key is compromised, an emergency workflow must revoke tokens/keys and assess issued tokens.
 
-## 13. Xác định overlap window
+## 13. Defining the overlap window
 
-Overlap window là khoảng thời gian credential mới và credential cũ cùng được chấp nhận theo policy để consumer chuyển đổi.
+The overlap window is the period during which both the new credential and old credential are accepted per policy so consumers can transition.
 
-Độ dài overlap phụ thuộc:
+Overlap duration depends on:
 
-- Thời gian rollout tới tất cả instance/region.
-- Cache và chu kỳ refresh secret.
-- Tuổi thọ connection pool hoặc session.
-- Thời hạn token/certificate.
-- Số consumer offline hoặc chạy theo lịch.
-- Khả năng rollback.
-- Mức độ nguy hiểm nếu credential cũ bị lộ.
+- Rollout time across all instances/regions.
+- Secret caches and refresh intervals.
+- Connection pool or session lifetimes.
+- Token/certificate validity windows.
+- Offline or scheduled batch consumers.
+- Rollback feasibility.
+- Severity of risk if the old credential is exposed.
 
-Không đặt overlap quá ngắn khiến deployment chưa hoàn tất đã revoke credential cũ. Cũng không để overlap vô hạn. Phải có deadline, metric chứng minh consumer cũ đã ngừng hoạt động và quy trình xử lý consumer chưa xác định.
+Do not set an overlap too short such that old credentials are revoked mid-deployment. Nor should overlap be infinite. Enforce a deadline, telemetry proving legacy consumers have stopped, and a procedure to handle unidentified consumers.
 
-Với credential đã compromise, không dùng overlap thông thường nếu việc tiếp tục chấp nhận credential cũ tạo rủi ro. Cần containment khẩn cấp và xử lý availability theo incident plan.
+For a compromised credential, do not use a normal overlap if continuing to accept the old credential creates risk. Execute emergency containment and manage availability per the incident plan.
 
-## 14. State machine cho rotation
+## 14. State machine for rotation
 
-Một quy trình rotation có thể mô hình hóa bằng các trạng thái:
+A rotation workflow can be modeled using states:
 
 ~~~~mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> PREPARED: Tạo credential mới
-    PREPARED --> DISTRIBUTED: Lưu và phân phối
-    DISTRIBUTED --> CUTOVER: Consumer bắt đầu dùng mới
-    CUTOVER --> VERIFYING: Kiểm tra traffic và lỗi
-    VERIFYING --> OVERLAP: Mới ổn định, giữ cũ tạm thời
-    OVERLAP --> REVOKED: Hết overlap, đủ bằng chứng
-    VERIFYING --> ROLLBACK: Phát hiện lỗi
-    ROLLBACK --> ACTIVE: Khôi phục cấu hình cũ nếu an toàn
-    ACTIVE --> EMERGENCY_REVOKE: Credential cũ bị compromise
-    PREPARED --> ABORTED: Hủy trước cutover
-    DISTRIBUTED --> ABORTED: Hủy trước cutover
+    ACTIVE --> PREPARED: Create new credential
+    PREPARED --> DISTRIBUTED: Store and distribute
+    DISTRIBUTED --> CUTOVER: Consumers start using new
+    CUTOVER --> VERIFYING: Check traffic and errors
+    VERIFYING --> OVERLAP: New stable, keep old temporarily
+    OVERLAP --> REVOKED: Overlap ended, evidence verified
+    VERIFYING --> ROLLBACK: Error detected
+    ROLLBACK --> ACTIVE: Restore old config if safe
+    ACTIVE --> EMERGENCY_REVOKE: Old credential compromised
+    PREPARED --> ABORTED: Cancel before cutover
+    DISTRIBUTED --> ABORTED: Cancel before cutover
     REVOKED --> [*]
     EMERGENCY_REVOKE --> [*]
 ~~~~
 
-Ý nghĩa các trạng thái:
+State semantics:
 
-| Trạng thái | Quy tắc |
+| State | Rule |
 |---|---|
-| ACTIVE | Credential hiện hành được dùng theo operation policy |
-| PREPARED | Credential mới đã được tạo nhưng chưa phân phối cho traffic |
-| DISTRIBUTED | Consumer được cấp quyền đọc credential mới |
-| CUTOVER | Consumer đang chuyển sang credential mới |
-| VERIFYING | Đang đo lỗi, traffic và mức sử dụng phiên bản |
-| OVERLAP | Credential cũ còn được chấp nhận trong thời hạn giới hạn |
-| REVOKED | Credential cũ không còn được chấp nhận |
-| ROLLBACK | Chuyển về credential trước đó nếu credential đó vẫn an toàn |
-| EMERGENCY_REVOKE | Thu hồi ngay vì compromise hoặc rủi ro nghiêm trọng |
-| ABORTED | Hủy lần rotation trước khi cutover hoàn tất |
+| ACTIVE | Current credential is active under operation policy |
+| PREPARED | New credential has been created, not yet distributed to traffic |
+| DISTRIBUTED | Consumers have been granted read access to the new credential |
+| CUTOVER | Consumers are transitioning to the new credential |
+| VERIFYING | Measuring errors, traffic, and version usage |
+| OVERLAP | Old credential remains accepted for a bounded period |
+| REVOKED | Old credential is no longer accepted |
+| ROLLBACK | Revert to previous credential if it remains safe |
+| EMERGENCY_REVOKE | Revoke immediately due to compromise or severe risk |
+| ABORTED | Cancel rotation before cutover completes |
 
-State machine cần được lưu bền vững. Không chỉ dùng một biến trong process vì restart, multi-region hoặc worker retry có thể làm mất trạng thái.
+The state machine must be persisted durably. Never rely solely on an in-process variable, since restarts, multi-region runs, or worker retries can lose state.
 
-## 15. Quy trình rotation chuẩn
+## 15. Standard rotation workflow
 
-Một quy trình thực tế có thể chia thành tám giai đoạn:
+A practical workflow can be divided into eight phases:
 
-### Giai đoạn 1: Inventory và chuẩn bị
+### Phase 1: Inventory and preparation
 
-- Xác định credential ID, version, owner và purpose.
-- Liệt kê mọi consumer, region, job, backup và dependency.
-- Kiểm tra policy, provider capability và quyền thao tác.
-- Đánh giá overlap window và rollback conditions.
-- Xác định tiêu chí thành công và deadline.
+- Identify credential ID, version, owner, and purpose.
+- List all consumers, regions, jobs, backups, and dependencies.
+- Check policy, provider capabilities, and operation permissions.
+- Evaluate overlap window and rollback conditions.
+- Define success criteria and deadlines.
 
-### Giai đoạn 2: Tạo credential mới
+### Phase 2: Create the new credential
 
-- Tạo secret/key mới bằng nguồn ngẫu nhiên hoặc KMS/HSM phù hợp.
-- Gắn ID/version duy nhất.
-- Áp dụng scope tối thiểu.
-- Ghi metadata và audit event.
-- Không ghi raw secret vào log hoặc ticket.
+- Generate new secret/key via an appropriate random source or KMS/HSM.
+- Assign a unique ID/version.
+- Apply least-privilege scope.
+- Record metadata and audit events.
+- Never write raw secrets to logs or tickets.
 
-### Giai đoạn 3: Phân phối có kiểm soát
+### Phase 3: Controlled distribution
 
-- Lưu credential mới vào secret manager.
-- Cấp quyền đọc cho đúng consumer.
-- Kiểm tra secret version và access policy.
-- Không phát tán qua chat, email hoặc file cấu hình không bảo vệ.
+- Store the new credential in the secret manager.
+- Grant read access strictly to authorized consumers.
+- Verify secret version and access policy.
+- Never distribute over chat, email, or unprotected config files.
 
-### Giai đoạn 4: Chuyển consumer
+### Phase 4: Migrate consumers
 
-- Deploy consumer hỗ trợ version mới.
-- Refresh secret cache hoặc connection pool theo cách có kiểm soát.
-- Dùng canary/rolling deployment nếu phù hợp.
-- Kiểm tra health, authentication success và business operation.
+- Deploy consumers supporting the new version.
+- Refresh secret caches or connection pools in a controlled manner.
+- Use canary/rolling deployments where appropriate.
+- Verify health, authentication success, and business operations.
 
-### Giai đoạn 5: Quan sát
+### Phase 5: Observe
 
-- Đếm request theo credential version.
-- Theo dõi lỗi xác thực và latency.
-- Xác định consumer vẫn dùng version cũ.
-- Kiểm tra batch job và workload ít hoạt động.
-- Không kết luận hoàn tất chỉ từ một health check.
+- Count requests by credential version.
+- Monitor authentication errors and latency.
+- Identify consumers still using the old version.
+- Check batch jobs and infrequently active workloads.
+- Do not declare completion from a single health check.
 
-### Giai đoạn 6: Thu hồi credential cũ
+### Phase 6: Revoke the old credential
 
-- Chỉ revoke khi đủ điều kiện và hết overlap.
-- Kiểm tra mọi consumer đã chuyển đổi.
-- Thu hồi ở nơi phát hành/provider.
-- Kiểm thử credential cũ bị từ chối.
-- Xóa cache và bản sao theo retention policy.
+- Revoke only after criteria are met and the overlap window expires.
+- Verify all consumers have migrated.
+- Revoke at the issuer/provider.
+- Test that the old credential is rejected.
+- Clear caches and copies per retention policy.
 
-### Giai đoạn 7: Xác minh sau rotation
+### Phase 7: Post-rotation verification
 
-- Kiểm tra operation chính và luồng phục hồi.
-- Kiểm tra audit, key usage và trạng thái provider.
-- Kiểm tra backup/DR nếu credential có liên quan.
-- Xác nhận không còn request mới bằng credential cũ.
+- Verify core operations and recovery flows.
+- Check audits, key usage, and provider state.
+- Check backups/DR if the credential is involved.
+- Confirm zero new requests use the old credential.
 
-### Giai đoạn 8: Đóng và lưu bằng chứng
+### Phase 8: Close and preserve evidence
 
-- Ghi version cũ/mới, thời điểm, owner và kết quả.
-- Ghi ngoại lệ và consumer chưa chuyển đổi.
-- Lưu audit evidence không chứa secret.
-- Cập nhật inventory và lịch rotation tiếp theo.
+- Record old/new versions, timestamps, owner, and outcome.
+- Document exceptions and unmigrated consumers.
+- Store audit evidence containing no secrets.
+- Update inventory and next rotation schedule.
 
-## 16. Triển khai an toàn với expand, migrate, contract
+## 16. Safe rollout with expand, migrate, contract
 
-Mẫu expand-migrate-contract giảm rủi ro khi nhiều service cùng phụ thuộc credential:
+The expand-migrate-contract pattern reduces risk when multiple services share a credential dependency:
 
 ~~~~mermaid
 flowchart LR
-    A[Expand: phát hành credential mới] --> B[Consumer hỗ trợ cả version cũ và mới]
-    B --> C[Migrate: chuyển traffic/consumer sang mới]
-    C --> D[Measure: xác minh không còn dùng cũ]
-    D --> E[Contract: revoke credential cũ]
+    A[Expand: issue new credential] --> B[Consumers support both old and new versions]
+    B --> C[Migrate: shift traffic/consumers to new]
+    C --> D[Measure: verify zero usage of old]
+    D --> E[Contract: revoke old credential]
 ~~~~
 
-**Expand:** cấp credential mới và cho consumer biết cách dùng nó. Hệ thống có thể tạm thời chấp nhận cả hai version.
+**Expand:** issue the new credential and teach consumers how to use it. The system temporarily accepts both versions.
 
-**Migrate:** chuyển consumer theo từng nhóm, kiểm tra lỗi và theo dõi usage. Với database, tạo principal mới và chuyển connection pool; với JWT, công bố public key mới trước khi signer bắt đầu dùng private key mới.
+**Migrate:** shift consumers in batches, monitor errors, and track usage. For databases, create a new principal and switch connection pools; for JWTs, publish the new public key before the signer starts using the new private key.
 
-**Contract:** khi đã đủ bằng chứng, thu hồi credential cũ và dọn dẹp bản sao. Bước này không được bỏ qua vì credential cũ vẫn có thể là đường truy cập hợp lệ.
+**Contract:** once sufficient evidence is gathered, revoke the old credential and clean up copies. Never skip this step, because the old credential remains a valid access path until revoked.
 
-Không triển khai contract ngay sau khi deploy một phiên bản ứng dụng. Cần xác minh các consumer ít hoạt động, cron job, region dự phòng và quy trình DR.
+Do not run the contract phase immediately after deploying one application instance. Account for low-frequency consumers, cron jobs, standby regions, and DR procedures.
 
-## 17. Java example: policy theo phiên bản credential
+## 17. Java example: policy by credential version
 
-Ví dụ sau minh họa policy tách quyền sử dụng credential mới và credential cũ. Nó không chứa secret; secret thực tế phải được lấy từ secret manager hoặc provider theo danh tính workload.
+The following example illustrates a policy separating usage permissions for new and legacy credentials. It holds no secrets; actual secrets must be fetched from a secret manager or provider via workload identity.
 
 ~~~~java
 import java.time.Instant;
@@ -489,13 +489,13 @@ public final class CredentialVersionPolicy {
 }
 ~~~~
 
-Trong ví dụ, ACTIVE được phép dùng cho operation mới; VERIFY_ONLY chỉ được dùng để xác minh trong thời hạn. PREPARED chưa được chấp nhận và REVOKED bị từ chối.
+In this example, `ACTIVE` is allowed for new operations; `VERIFY_ONLY` is allowed solely for verification within its deadline. `PREPARED` is not yet accepted and `REVOKED` is rejected.
 
-Policy production phải kiểm tra thêm purpose, tenant, audience, provider state, key usage, caller identity và authorization. Không dùng enum này làm nguồn trạng thái duy nhất nếu provider/KMS có trạng thái độc lập. Khi có xung đột, phải đối chiếu trạng thái authoritative và fail closed theo policy.
+Production policies must additionally check purpose, tenant, audience, provider state, key usage, caller identity, and authorization. Do not treat this enum as the sole source of truth if the provider/KMS tracks independent states. On conflict, reconcile against the authoritative state and fail closed per policy.
 
-## 18. Java example: chuyển cấu hình credential nguyên tử
+## 18. Java example: atomic credential configuration cutover
 
-Một ứng dụng có thể giữ reference tới phiên bản credential hiện hành. Khi secret mới đã được tạo, phân phối và kiểm tra, ứng dụng mới chuyển reference. Ví dụ sau chỉ mô phỏng metadata reference, không lưu raw secret trong AtomicReference.
+An application can hold a reference to the active credential version. Only after the new secret is created, distributed, and verified does the application swap the reference. The following example models metadata references only, without storing raw secrets inside `AtomicReference`.
 
 ~~~~java
 import java.util.Objects;
@@ -542,311 +542,310 @@ public final class ActiveCredentialReference {
 }
 ~~~~
 
-Compare-and-set tránh ghi đè một cutover khác đã xảy ra trong cùng process. Trong hệ thống nhiều instance, cần version/lease/transaction hoặc control plane có tính nhất quán phù hợp; AtomicReference cục bộ không điều phối toàn cluster.
+Compare-and-set prevents overwriting another cutover that occurred within the same process. In multi-instance systems, use versioning/leases/transactions or a control plane with appropriate consistency; a local `AtomicReference` does not coordinate across a cluster.
 
-Không xóa credential cũ ngay sau khi đổi pointer. Cần overlap, consumer telemetry, drain connection/session và revoke theo quy trình quản trị.
+Never delete the old credential immediately after swapping the pointer. Maintain overlap, consumer telemetry, connection/session draining, and governance-driven revocation.
 
-## 19. Tự động hóa rotation
+## 19. Automating rotation
 
-Tự động hóa giúp giảm thao tác thủ công và lỗi do quên thay credential, nhưng automation phải có quyền giới hạn và trạng thái bền vững.
+Automation reduces manual toil and errors from forgotten rotations, yet automation requires scoped permissions and durable state.
 
-Một rotation controller có thể thực hiện:
+A rotation controller can perform:
 
-- Đọc inventory và policy.
-- Phát hiện credential sắp hết hạn hoặc đến cryptoperiod.
-- Tạo version mới qua secret manager/KMS.
-- Cấp quyền cho consumer.
-- Gửi signal hoặc cập nhật cấu hình.
-- Chạy health check và xác minh operation.
-- Theo dõi usage cũ/mới.
-- Thu hồi credential cũ khi đủ điều kiện.
-- Ghi audit event và thông báo owner.
+- Read inventory and policies.
+- Detect credentials nearing expiration or cryptoperiod.
+- Create new versions via the secret manager/KMS.
+- Grant permissions to consumers.
+- Send signals or update configurations.
+- Run health checks and verify operations.
+- Monitor old/new usage.
+- Revoke the old credential once criteria are met.
+- Emit audit events and notify owners.
 
-### Các thuộc tính cần có
+### Required properties
 
-- **Idempotency:** chạy lại cùng một rotation không tạo vô hạn credential.
-- **Concurrency control:** hai controller không đồng thời cutover cùng một identity.
-- **Durable state:** restart không làm mất phase hiện tại.
-- **Least privilege:** controller chỉ có quyền tạo, đọc metadata và revoke đúng credential được giao.
-- **Approval gate:** key hoặc identity quan trọng có thể cần dual control.
-- **Rate limit:** tránh xoay hàng nghìn credential đồng thời và gây sự cố diện rộng.
-- **Observability:** metric theo version, consumer, region và kết quả.
-- **Safe retry:** retry không làm credential cũ bị revoke trước khi consumer mới sẵn sàng.
+- **Idempotency:** re-running the same rotation does not spawn infinite credentials.
+- **Concurrency control:** two controllers cannot simultaneously cut over the same identity.
+- **Durable state:** restarts do not lose the current phase.
+- **Least privilege:** the controller only has permissions to create, read metadata, and revoke assigned credentials.
+- **Approval gate:** critical keys or identities may require dual control.
+- **Rate limiting:** avoid rotating thousands of credentials simultaneously and causing widespread outages.
+- **Observability:** metrics per version, consumer, region, and outcome.
+- **Safe retries:** retries never revoke the old credential before new consumers are ready.
 
-Không tự động rotate toàn bộ credential trong một đợt nếu chưa đánh giá tải và blast radius. Chia batch, canary và có circuit breaker.
+Never automatically rotate every credential in a single batch without assessing load and blast radius. Use batches, canaries, and circuit breakers.
 
-## 20. Rollback và điều kiện không được rollback
+## 20. Rollback and conditions where rollback is prohibited
 
-Rollback có thể cần thiết khi credential mới không hoạt động, nhưng chỉ an toàn nếu credential cũ vẫn đáng tin cậy.
+Rollback may be necessary if a new credential fails to work, yet it is safe only if the old credential remains trustworthy.
 
-Có thể rollback khi:
+Rollback is permitted when:
 
-- Credential cũ chưa bị compromise.
-- Credential cũ vẫn còn active/accepted theo provider.
-- Chưa có policy hoặc incident yêu cầu revoke.
-- Việc quay lại không tạo downgrade.
-- Có bằng chứng và người chịu trách nhiệm phê duyệt.
+- The old credential has not been compromised.
+- The old credential remains active/accepted by the provider.
+- No policy or incident mandates revocation.
+- Reverting does not cause a security downgrade.
+- Evidence and responsible approvals exist.
 
-Không rollback sang credential cũ khi:
+Never roll back to an old credential when:
 
-- Credential cũ đã bị lộ hoặc bị đánh cắp.
-- Private key cũ bị compromise.
-- Certificate cũ đã bị revoke.
-- Policy cũ không còn đạt yêu cầu.
-- Kẻ tấn công có thể tiếp tục sử dụng credential cũ.
+- The old credential was leaked or stolen.
+- The old private key was compromised.
+- The old certificate was revoked.
+- The old policy no longer satisfies requirements.
+- Attackers could continue using the old credential.
 
-Khi credential cũ bị compromise, ưu tiên containment: revoke, chặn session/token, xoay credential liên quan và chấp nhận xử lý availability theo incident plan. Một deployment rollback không được phép khôi phục bí mật đã bị thu hồi.
+When the old credential is compromised, prioritize containment: revoke, block sessions/tokens, rotate related credentials, and handle availability impact per the incident plan. A deployment rollback must never reinstate a revoked secret.
 
-## 21. Rotation khẩn cấp khi credential bị lộ
+## 21. Emergency rotation upon credential exposure
 
-Emergency rotation có mục tiêu cô lập nhanh credential bị lộ. Không nhất thiết phải chờ overlap thông thường.
+Emergency rotation aims to rapidly isolate an exposed credential. Waiting for a normal overlap window is not necessarily required.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác định credential ID/version, loại, owner, provider và quyền liên quan.
-2. Chặn hoặc revoke credential bị lộ theo mức độ khẩn cấp.
-3. Thu hồi session/token và quyền tạm thời nếu có thể.
-4. Tạo credential mới từ nguồn tin cậy.
-5. Cập nhật consumer và xác minh luồng hoạt động.
-6. Tìm nơi credential cũ đã xuất hiện: log, CI/CD, image, repository, backup, chat hoặc endpoint.
-7. Kiểm tra hành động đã thực hiện bằng credential cũ.
-8. Xoay các credential khác có khả năng cùng bị lộ.
-9. Cập nhật audit, incident record và biện pháp ngăn tái diễn.
+1. Identify credential ID/version, type, owner, provider, and granted permissions.
+2. Block or revoke the exposed credential based on urgency.
+3. Revoke sessions/tokens and temporary permissions where possible.
+4. Generate a new credential from a trusted source.
+5. Update consumers and verify operational flows.
+6. Search everywhere the old credential appeared: logs, CI/CD, images, repositories, backups, chats, or endpoints.
+7. Audit actions taken using the old credential.
+8. Rotate other credentials that may have been exposed simultaneously.
+9. Update audit trails, incident records, and preventive controls.
 
-Không chỉ xóa secret khỏi file hoặc history rồi coi sự cố đã kết thúc. Nếu secret đã từng được commit, gửi qua log hoặc lưu trong artifact, giả định rằng nó có thể đã bị sao chép và phải revoke theo policy.
+Never merely delete a secret from a file or history and consider the incident closed. If a secret was committed, logged, or packaged in an artifact, assume it may have been copied and revoke it per policy.
 
-## 22. Rotation trong KMS/HSM và secret manager
+## 22. Rotation in KMS/HSM and secret managers
 
-KMS/HSM có thể hỗ trợ versioning, automatic rotation, key aliases, scheduled rotation hoặc operation-specific permissions. Hành vi cụ thể phụ thuộc provider.
+A KMS/HSM may support versioning, automatic rotation, key aliases, scheduled rotation, or operation-specific permissions. Exact behavior depends on the provider.
 
-Cần xác định:
+Verify:
 
-- Rotation tạo key material mới hay chỉ tạo key version?
-- Alias có tự trỏ sang version mới không?
-- Key cũ còn được phép decrypt/unwrap/verify không?
-- Ciphertext có lưu version ID hay phụ thuộc alias?
-- Có cần rewrap hoặc re-encrypt dữ liệu?
-- Backup/replica/DR có giữ đủ version không?
-- Provider có giới hạn số version, key usage hoặc thời gian giữ không?
-- Rotation có audit event và approval gate không?
+- Does rotation generate new key material or only a new key version?
+- Do aliases automatically point to the new version?
+- Is the old key still permitted for decrypt/unwrap/verify?
+- Do ciphertexts embed the version ID or rely on an alias?
+- Is rewrapping or data re-encryption required?
+- Do backups/replicas/DR retain all needed versions?
+- Does the provider cap version counts, key usage, or retention periods?
+- Does rotation emit audit events and enforce approval gates?
 
-Không giả định bật automatic rotation có nghĩa mọi ciphertext đã được chuyển sang key mới. Một số dịch vụ chỉ thay version dùng cho encryption mới, trong khi key version cũ vẫn cần để decrypt dữ liệu cũ.
+Do not assume enabling automatic rotation means all ciphertexts have moved to the new key. Some services only switch the version used for new encryptions, while older key versions remain required to decrypt legacy data.
 
-Secret manager thường lưu nhiều version. Consumer phải xác định rõ đang dùng version nào, không nên đọc một alias thay đổi mà không kiểm tra khả năng cache và rollout. Cần kiểm thử việc refresh secret, restart, failover và rollback.
+Secret managers typically store multiple versions. Consumers must specify which version they use rather than reading a shifting alias without accounting for caches and rollouts. Test secret refresh, restarts, failover, and rollback.
 
-## 23. Rotation và quyền truy cập
+## 23. Rotation and access permissions
 
-Rotation không chỉ là thay giá trị secret. Đây cũng là cơ hội giảm quyền và sửa identity design.
+Rotation is not merely swapping a secret value. It is also an opportunity to reduce privileges and fix identity design.
 
-Mỗi credential cần có:
+Every credential requires:
 
-- Owner chịu trách nhiệm.
-- Identity hoặc workload cụ thể.
-- Purpose và allowed operation.
+- An accountable owner.
+- A specific identity or workload.
+- Purpose and allowed operations.
 - Scope/resource/tenant.
 - Environment.
-- Expiry hoặc cryptoperiod.
+- Expiration or cryptoperiod.
 - Consumer inventory.
 - Secret/key version.
-- Approval và audit history.
+- Approval and audit history.
 
-Nếu một API key đang có quyền quản trị toàn hệ thống, thay key mới nhưng giữ nguyên quyền sẽ không giảm blast radius. Khi rotation, xem xét tách key theo service, giảm scope và loại bỏ quyền không còn cần.
+If an API key holds system-wide admin privileges, issuing a new key with identical privileges fails to shrink the blast radius. During rotation, consider splitting keys per service, narrowing scopes, and dropping unneeded permissions.
 
-Với signing key và encryption key, tách purpose. Không dùng cùng key material cho ký và mã hóa chỉ để tiện quản lý.
+For signing keys and encryption keys, separate purposes. Never reuse the same key material for both signing and encryption merely for administrative convenience.
 
-## 24. Audit, metrics và bằng chứng hoàn tất
+## 24. Audits, metrics, and completion evidence
 
-Một rotation được coi là hoàn tất khi có bằng chứng consumer đã chuyển sang credential mới và credential cũ không còn được chấp nhận theo policy.
+A rotation is considered complete when evidence confirms consumers migrated to the new credential and the old credential is no longer accepted per policy.
 
-Metric nên theo dõi:
+Metrics to track:
 
-- Credential được tạo theo ngày và loại.
-- Credential đến hạn hoặc quá hạn.
-- Số consumer đang dùng từng version.
-- Request authentication thành công/thất bại theo version.
-- Thời điểm last-used của credential cũ.
-- Số session/connection còn gắn credential cũ.
-- Thời gian từ PREPARED tới REVOKED.
-- Rotation thất bại, retry và rollback.
-- Số credential không có owner hoặc consumer.
-- Số secret xuất hiện trong nơi lưu trữ không được phép.
+- Credentials created per day and type.
+- Credentials approaching or past expiration.
+- Count of consumers using each version.
+- Authentication success/failure requests by version.
+- Last-used timestamp of the old credential.
+- Count of active sessions/connections still tied to the old credential.
+- Lead time from `PREPARED` to `REVOKED`.
+- Rotation failures, retries, and rollbacks.
+- Count of credentials missing owners or consumers.
+- Count of secrets detected in unauthorized storage locations.
 
-Audit event nên có:
+Audit events should include:
 
-- Credential ID/version (không có raw secret).
-- Actor/workload thực hiện.
-- Operation và lý do.
-- Thời điểm bắt đầu, cutover và revoke.
+- Credential ID/version (without raw secrets).
+- Executing actor/workload.
+- Operation and reason.
+- Start, cutover, and revocation timestamps.
 - Approval reference.
 - Provider/KMS identity.
-- Kết quả và error category.
-- Consumer coverage và bằng chứng verification.
+- Outcome and error category.
+- Consumer coverage and verification evidence.
 
-Không ghi password, API key, private key, access token hoặc secret value vào audit log. Hash của secret cũng không nên tự động ghi nếu có nguy cơ hỗ trợ dò đoán hoặc correlation không cần thiết.
+Never log passwords, API keys, private keys, access tokens, or secret values into audit logs. Secret hashes should also not be logged automatically if they risk aiding guessing or unintended correlation.
 
-## 25. Lỗi thường gặp
+## 25. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Ứng dụng lỗi ngay sau rotation | Consumer chưa nhận secret mới | Kiểm tra version, quyền đọc và rollout |
-| Một số instance hoạt động, số khác lỗi | Cache hoặc instance config không đồng nhất | Refresh theo version, canary và kiểm tra từng instance |
-| Database connection thất bại ngẫu nhiên | Pool cũ và pool mới cùng tồn tại sai cách | Tạo pool mới, health check, chuyển traffic và drain pool cũ |
-| Token mới không xác minh được | Verifier chưa có public key mới | Công bố public key trước khi signer cutover |
-| Token cũ đột ngột lỗi | Public key cũ bị xóa quá sớm | Giữ public key theo token lifetime và policy |
-| Ciphertext cũ không decrypt được | Xóa key version cũ hoặc alias đổi semantics | Khôi phục key dependency và kiểm tra version ID |
-| Rotation chạy lặp tạo nhiều secret | Thiếu idempotency/concurrency control | Dùng operation ID, state bền vững và CAS |
-| Credential cũ vẫn được dùng | Consumer ít hoạt động hoặc telemetry thiếu | Inventory cron job, DR, region và consumer offline |
-| Rollback không hoạt động | Credential cũ đã revoke hoặc compromise | Dùng incident recovery và credential mới |
-| Rotation làm lộ secret | Secret được in vào log hoặc pipeline output | Redact log, secret manager và audit access |
+| Application fails immediately after rotation | Consumers have not received the new secret | Verify version, read permissions, and rollout |
+| Some instances succeed while others fail | Inconsistent caches or instance configs | Refresh by version, canary, and inspect each instance |
+| Random database connection failures | Old and new pools coexist improperly | Build new pool, health-check, shift traffic, drain old pool |
+| New tokens fail verification | Verifiers lack the new public key | Publish public key before signer cutover |
+| Old tokens suddenly fail | Old public key removed too early | Retain public key per token lifetime and policy |
+| Legacy ciphertext fails decryption | Old key version deleted or alias semantics changed | Restore key dependency and check version IDs |
+| Repeated rotation runs spawn many secrets | Missing idempotency/concurrency control | Use operation IDs, durable state, and CAS |
+| Old credential still in use | Infrequent consumers or missing telemetry | Inventory cron jobs, DR, regions, and offline consumers |
+| Rollback fails | Old credential already revoked or compromised | Use incident recovery and a new credential |
+| Rotation leaks a secret | Secret printed to logs or pipeline output | Redact logs, use secret manager, and audit access |
 
-## 26. Tình huống thực tế
+## 26. Real-world scenarios
 
-### Tình huống A: API key của đối tác
+### Scenario A: Partner API key
 
-Một service thanh toán dùng API key v1 để gọi đối tác. Đối tác hỗ trợ hai key active đồng thời.
+A payment service uses API key v1 to call a partner. The partner supports two simultaneously active keys.
 
-Đội vận hành tạo v2, lưu vào secret manager, cấp quyền cho workload và deploy theo canary. Khi mọi instance gửi request thành công bằng v2, dashboard không còn request dùng v1 và các batch job đã chạy xong, đội vận hành revoke v1. Nếu v1 đã bị lộ, họ phải revoke ngay và phối hợp đối tác xử lý gián đoạn theo incident plan.
+Operations creates v2, stores it in the secret manager, grants workload access, and runs a canary deployment. Once all instances send requests successfully using v2, dashboards show zero v1 requests, and batch jobs finish, operations revokes v1. If v1 had been leaked, they must revoke immediately and coordinate with the partner to handle any disruption per the incident plan.
 
-### Tình huống B: Database password
+### Scenario B: Database password
 
-Một ứng dụng có 40 instance và connection pool. Đổi password trên cùng một database user khiến instance cũ không thể tạo connection mới sau khi password cũ bị vô hiệu hóa.
+An application runs 40 instances with connection pools. Changing the password on the same database user prevents old instances from opening new connections once the old password is invalidated.
 
-Giải pháp là tạo database principal v2 với grants tối thiểu, triển khai pool mới, chuyển traffic, drain pool cũ và sau đó revoke principal v1. Cần xác minh cả worker nền, cron job và disaster recovery environment.
+The solution is creating database principal v2 with least-privilege grants, deploying new pools, shifting traffic, draining old pools, and then revoking principal v1. Verify background workers, cron jobs, and disaster recovery environments as well.
 
-### Tình huống C: JWT signing key
+### Scenario C: JWT signing key
 
-Một authorization service ký JWT bằng key K1. Verifier lấy public key từ JWKS. Nếu issuer chuyển sang K2 trước khi public key K2 được phân phối, verifier sẽ từ chối token mới.
+An authorization service signs JWTs using key K1. Verifiers pull public keys from JWKS. If the issuer switches to K2 before public key K2 is distributed, verifiers reject new tokens.
 
-Quy trình đúng là công bố public key K2, đợi cache/consumer cập nhật, chuyển issuer ký bằng K2, giữ K1 cho token còn hạn rồi mới gỡ K1. Khi K1 compromise, quy trình khẩn cấp cần revoke token và key theo policy, không giữ overlap chỉ vì tiện.
+The right workflow publishes public key K2, waits for caches/consumers to refresh, switches the issuer to sign with K2, keeps K1 for remaining valid tokens, and only then removes K1. When K1 is compromised, an emergency workflow must revoke tokens and keys per policy rather than keeping overlap for convenience.
 
-### Tình huống D: KEK rotation
+### Scenario D: KEK rotation
 
-Một hệ thống dùng KEK-v1 để bọc DEK. Khi KEK-v2 được tạo, service có thể rewrap DEK sang KEK-v2 trong khi data ciphertext vẫn giữ nguyên. Tuy nhiên, KEK-v1 phải còn khả năng unwrap cho tới khi mọi wrapped DEK, backup và archive cần thiết đã được chuyển đổi. Nếu DEK bị compromise, chỉ rewrap là không đủ; phải tạo DEK mới và re-encrypt dữ liệu.
+A system uses KEK-v1 to wrap DEKs. When KEK-v2 is created, the service can rewrap DEKs to KEK-v2 while leaving data ciphertexts untouched. However, KEK-v1 must retain unwrap capability until all required wrapped DEKs, backups, and archives have migrated. If a DEK is compromised, rewrapping alone is insufficient; a new DEK must be generated and the data re-encrypted.
 
-## 27. Checklist triển khai
+## 27. Implementation checklist
 
-### Trước rotation
+### Before rotation
 
-- [ ] Có owner, purpose, identity và consumer inventory.
-- [ ] Xác định loại credential và operation phụ thuộc.
-- [ ] Xác định trigger, overlap window và deadline.
-- [ ] Kiểm tra provider/KMS/secret manager capability.
-- [ ] Có credential mới và quyền truy cập đúng scope.
-- [ ] Có kế hoạch rollback và emergency revoke.
-- [ ] Có canary, health check và telemetry.
+- [ ] Owner, purpose, identity, and consumer inventory exist.
+- [ ] Credential type and dependent operations are identified.
+- [ ] Trigger, overlap window, and deadline are defined.
+- [ ] Provider/KMS/secret manager capabilities are verified.
+- [ ] New credential and properly scoped access permissions exist.
+- [ ] Rollback and emergency revocation plans exist.
+- [ ] Canary, health checks, and telemetry are ready.
 
-### Trong rotation
+### During rotation
 
-- [ ] Credential mới được tạo và lưu an toàn.
-- [ ] Consumer nhận đúng version.
-- [ ] Không log secret value.
-- [ ] Có thể xác minh từng instance/region.
-- [ ] Connection/session/cache được refresh đúng cách.
-- [ ] Retry có idempotency và concurrency control.
-- [ ] Credential cũ chỉ được giữ trong overlap đã phê duyệt.
+- [ ] New credential is generated and stored securely.
+- [ ] Consumers receive the exact version.
+- [ ] Secret values are never logged.
+- [ ] Every instance/region can be verified.
+- [ ] Connections/sessions/caches refresh properly.
+- [ ] Retries enforce idempotency and concurrency control.
+- [ ] Old credential is retained strictly within the approved overlap.
 
-### Sau rotation
+### After rotation
 
-- [ ] Traffic mới dùng credential mới.
-- [ ] Cron job, batch, backup và DR consumer đã được kiểm tra.
-- [ ] Credential cũ đã revoke/disable đúng thời điểm.
-- [ ] Credential cũ bị từ chối trong negative test.
-- [ ] Secret cache và bản sao được xử lý.
-- [ ] Inventory, owner và expiry được cập nhật.
-- [ ] Audit evidence không chứa bí mật.
-- [ ] Có bằng chứng hoàn tất và thời hạn ngoại lệ nếu còn.
+- [ ] New traffic uses the new credential.
+- [ ] Cron jobs, batch jobs, backups, and DR consumers are verified.
+- [ ] Old credential is revoked/disabled on schedule.
+- [ ] Negative tests confirm the old credential is rejected.
+- [ ] Secret caches and lingering copies are cleaned up.
+- [ ] Inventory, owner, and expiration are updated.
+- [ ] Audit evidence contains no secrets.
+- [ ] Completion evidence and any remaining exception deadlines are documented.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-check questions
 
-**1. Credential rotation là gì?**
+**1. What is credential rotation?**
 
-Thay credential đang sử dụng bằng credential mới, chuyển consumer sang credential mới, xác minh và thu hồi credential cũ theo policy.
+Replacing an active credential with a new credential, migrating consumers to the new credential, verifying, and revoking the old credential per policy.
 
-**2. Rotation khác renewal thế nào?**
+**2. How does rotation differ from renewal?**
 
-Rotation thay credential hiện hành; renewal gia hạn thời hạn hiệu lực và có thể giữ nguyên key pair.
+Rotation replaces the active credential; renewal extends the validity period and may retain the same key pair.
 
-**3. Rotation khác rekey thế nào?**
+**3. How does rotation differ from rekeying?**
 
-Rotation là quy trình chuyển đổi tổng thể; rekey là tạo key material mới, thường là một phần của rotation.
+Rotation is the overall transition workflow; rekeying creates new key material, often as one part of rotation.
 
-**4. Rewrap có cần mã hóa lại data ciphertext không?**
+**4. Does rewrapping require re-encrypting data ciphertexts?**
 
-Không nhất thiết. Rewrap chỉ thay lớp bọc DEK bằng KEK mới; data ciphertext có thể giữ nguyên.
+Not necessarily. Rewrapping only changes the wrapping layer around the DEK using a new KEK; data ciphertexts can stay unchanged.
 
-**5. Có nên ép mọi người đổi password mỗi 30 hoặc 90 ngày không?**
+**5. Should everyone be forced to change passwords every 30 or 90 days?**
 
-Không nên áp dụng máy móc. Theo hướng dẫn xác thực hiện đại, cần đổi khi có dấu hiệu compromise hoặc sự kiện rủi ro; chính sách cụ thể phải theo tiêu chuẩn áp dụng.
+Do not enforce mechanically. Per modern authentication guidance, change passwords upon indicators of compromise or risk events; specific policies must follow applicable standards.
 
-**6. Password hash upgrade có phải password rotation không?**
+**6. Is a password hash upgrade a password rotation?**
 
-Không. Đây là thay đổi cách lưu verifier sau khi xác thực password thành công.
+No. It changes how the verifier is stored after a successful password authentication.
 
-**7. Vì sao cần overlap window?**
+**7. Why is an overlap window needed?**
 
-Để consumer chuyển sang credential mới trong khi credential cũ còn được chấp nhận có thời hạn, giảm gián đoạn.
+So consumers can migrate to the new credential while the old credential remains accepted for a bounded duration, reducing disruption.
 
-**8. Overlap có nên kéo dài vô hạn không?**
+**8. Should an overlap window last indefinitely?**
 
-Không. Cần deadline, telemetry và tiêu chí thu hồi rõ ràng.
+No. Clear deadlines, telemetry, and revocation criteria are required.
 
-**9. Khi credential cũ bị compromise có nên giữ overlap thông thường không?**
+**9. When the old credential is compromised, should a normal overlap be kept?**
 
-Không nếu việc tiếp tục chấp nhận nó tạo rủi ro. Cần containment và emergency revoke theo incident plan.
+No, if continuing to accept it introduces risk. Execute containment and emergency revocation per the incident plan.
 
-**10. Vì sao database rotation cần quan tâm connection pool?**
+**10. Why must database rotation account for connection pools?**
 
-Connection hiện tại có thể vẫn hoạt động trong khi connection mới thất bại do credential đã đổi; cần refresh pool và drain có kiểm soát.
+Existing connections may keep working while new connections fail due to the changed password; pools must be refreshed and drained in a controlled way.
 
-**11. Khi rotate JWT signing key, cần phân phối thành phần nào trước?**
+**11. When rotating a JWT signing key, which component must be distributed first?**
 
-Public key mới cần được công bố cho verifier trước khi issuer bắt đầu ký bằng private key mới.
+The new public key must be published to verifiers before the issuer starts signing with the new private key.
 
-**12. Có nên xóa public key cũ ngay khi chuyển sang signing key mới không?**
+**12. Should the old public key be deleted immediately upon switching to a new signing key?**
 
-Không. Token hoặc chữ ký cũ có thể vẫn cần được xác minh trong thời hạn và policy lưu trữ.
+No. Older tokens or signatures may still need verification within their validity and retention policies.
 
-**13. Automatic KMS rotation có tự re-encrypt mọi ciphertext không?**
+**13. Does automatic KMS rotation automatically re-encrypt all ciphertexts?**
 
-Không thể giả định như vậy. Cần kiểm tra semantics của provider và version key trong ciphertext.
+Never assume so. Check provider semantics and key versions recorded in ciphertexts.
 
-**14. Rotation có thay thế incident response không?**
+**14. Does rotation replace incident response?**
 
-Không. Nếu credential đã bị dùng trái phép, cần điều tra hành động, dữ liệu và persistence ngoài việc thay secret.
+No. If a credential was used unauthorizedly, investigate actions, data, and persistence in addition to swapping the secret.
 
-**15. Vì sao phải inventory consumer trước khi rotation?**
+**15. Why inventory consumers before rotating?**
 
-Để không bỏ sót service, cron job, region dự phòng, backup hoặc workload ít hoạt động vẫn phụ thuộc credential cũ.
+To avoid missing services, cron jobs, standby regions, backups, or low-activity workloads still relying on the old credential.
 
-**16. Khi nào rollback sang credential cũ không được phép?**
+**16. When is rolling back to an old credential prohibited?**
 
-Khi credential cũ đã compromise, revoked, bị policy cấm hoặc việc dùng lại tạo downgrade.
+When the old credential is compromised, revoked, disallowed by policy, or reusing it creates a security downgrade.
 
-**17. Idempotency giúp gì cho rotation automation?**
+**17. How does idempotency help rotation automation?**
 
-Ngăn retry tạo nhiều credential hoặc thực hiện cutover/revoke lặp ngoài ý muốn.
+It prevents retries from spawning multiple credentials or executing repeated cutover/revocation steps unintentionally.
 
-**18. Credential ID/version có được ghi vào audit không?**
+**18. Can credential IDs/versions be recorded in audits?**
 
-Có thể ghi metadata cần thiết theo policy, nhưng tuyệt đối không ghi raw secret hoặc token value.
+Necessary metadata may be recorded per policy, but raw secrets or token values must never be logged.
 
-**19. Có nên dùng cùng một API key cho nhiều service không?**
+**19. Should multiple services share one API key?**
 
-Không nên. Tách credential theo workload và scope giúp giảm blast radius và xác định owner.
+No. Separating credentials by workload and scope shrinks blast radius and clarifies ownership.
 
-**20. Khi nào rotation được coi là hoàn tất?**
+**20. When is rotation considered complete?**
 
-Khi consumer đã chuyển đổi, operation mới dùng version mới, credential cũ đã bị thu hồi đúng policy và có bằng chứng xác minh.
+When consumers have migrated, new operations use the new version, the old credential is revoked per policy, and verification evidence exists.
 
-## 29. Tài liệu tham khảo
+## 29. References
 
-- NIST SP 800-57 Part 1 — Recommendation for Key Management: cryptoperiod, key lifecycle và quản trị khóa.
-- NIST SP 800-63B-4 — Digital Identity Guidelines: Authentication and Authenticator Management; tham khảo yêu cầu hiện hành cho chính sách password.
+- NIST SP 800-57 Part 1 — Recommendation for Key Management: cryptoperiod, key lifecycle, and key governance.
+- NIST SP 800-63B-4 — Digital Identity Guidelines: Authentication and Authenticator Management; reference current requirements for password policy.
 - NIST SP 800-132 — Recommendation for Password-Based Key Derivation.
 - NIST SP 800-131A — Transitioning the Use of Cryptographic Algorithms and Key Lengths.
 - RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile.
 - RFC 7517 — JSON Web Key (JWK).
 - RFC 7519 — JSON Web Token (JWT).
 - RFC 7515 — JSON Web Signature (JWS).
-- Tài liệu chính thức của secret manager, KMS, HSM, database engine và identity provider đang triển khai; đặc biệt về versioning, overlap, revoke, cache và automatic rotation.
-
+- Official documentation of the deployed secret manager, KMS, HSM, database engine, and identity provider; specifically regarding versioning, overlap, revocation, caching, and automatic rotation.

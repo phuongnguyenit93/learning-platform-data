@@ -1,134 +1,134 @@
-# Certificate revocation — Thu hồi chứng chỉ số trong xác thực
+# Certificate Revocation — Digital Certificate Revocation in Authentication
 
-> **Chương:** Certificate authentication  
-> **Chủ đề:** Certificate revocation  
-> **Phạm vi:** Bài học thuộc module SECURITY_AUTHENTICATION_FUNDAMENTALS, tìm hiểu xác thực danh tính qua credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này tập trung vào cách một hệ thống PKI tuyên bố chứng chỉ không còn được tin cậy trước hoặc sau ngày hết hạn, cách verifier kiểm tra trạng thái thu hồi và tác động đến xác thực TLS/mTLS.
+> **Chapter:** Certificate authentication  
+> **Topic:** Certificate revocation  
+> **Scope:** This lesson belongs to the SECURITY_AUTHENTICATION_FUNDAMENTALS module, exploring identity authentication via credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. This lesson focuses on how a PKI system declares a certificate no longer trusted before or after its expiration date, how verifiers check revocation status, and the impact on TLS/mTLS authentication.
 
-## 1. Certificate revocation là gì?
+## 1. What is certificate revocation?
 
-**Certificate revocation (thu hồi chứng chỉ)** là quá trình một Certificate Authority (CA) hoặc hệ thống PKI có thẩm quyền đánh dấu một chứng chỉ đã phát hành là **không còn được chấp nhận trước thời điểm hết hạn ghi trong chứng chỉ**. Verifier kiểm tra trạng thái thu hồi để quyết định có tiếp tục tin chứng chỉ trong một lần xác thực hay không.
+**Certificate revocation** is the process by which an authoritative Certificate Authority (CA) or PKI system marks an issued certificate as **no longer acceptable before the expiration time recorded in the certificate**. Verifiers check revocation status to decide whether to continue trusting the certificate during an authentication attempt.
 
-Một chứng chỉ X.509 thường chứa public key, subject, issuer, serial number, thời hạn hiệu lực, mục đích sử dụng, các extension và chữ ký của CA. Chữ ký hợp lệ chỉ cho biết chứng chỉ được ký bởi issuer tương ứng và nội dung chưa bị sửa. Nó **không chứng minh chứng chỉ vẫn còn được phép sử dụng**. Khóa riêng có thể đã bị lộ, thiết bị có thể bị mất, nhân viên có thể rời tổ chức, hoặc CA có thể phát hiện lỗi trong quá trình cấp phát.
+An X.509 certificate typically contains a public key, subject, issuer, serial number, validity period, intended usage, extensions, and the CA's signature. A valid signature only indicates that the certificate was signed by the corresponding issuer and its content has not been modified. It **does not prove that the certificate is still permitted for use**. The private key may have been compromised, a device may have been lost, an employee may have left the organization, or the CA may have discovered an error during issuance.
 
-Ví dụ: một máy chủ nội bộ có chứng chỉ client dùng để xác thực mTLS với API. Máy chủ bị xâm nhập và khóa riêng có thể đã bị sao chép. Tổ chức yêu cầu CA thu hồi chứng chỉ đó. Từ thời điểm chính sách có hiệu lực, verifier phải từ chối chứng chỉ bị thu hồi, kể cả khi chữ ký và ngày hết hạn vẫn hợp lệ.
+For example: an internal server has a client certificate used for mTLS authentication with an API. The server is compromised and the private key may have been copied. The organization asks the CA to revoke that certificate. Once policy takes effect, verifiers must reject the revoked certificate, even if its signature and expiration date are still valid.
 
-**Thu hồi khác hết hạn:**
+**Revocation differs from expiration:**
 
-- **Expiration:** chứng chỉ tự hết hiệu lực theo trường `NotAfter`; verifier từ chối sau thời điểm đó.
-- **Revocation:** trạng thái được công bố hoặc truy vấn để báo chứng chỉ không còn được tin cậy trước khi hết hạn.
-- **Suspension/hold:** một số hệ thống có trạng thái tạm giữ (ví dụ reason code certificateHold); chứng chỉ có thể được gỡ trạng thái hold theo quy tắc PKI, khác với thu hồi vĩnh viễn.
-- **Reissuance:** cấp chứng chỉ mới không tự động thu hồi chứng chỉ cũ. Nếu khóa cũ có rủi ro, phải thu hồi rõ ràng và kiểm tra trạng thái.
+- **Expiration:** the certificate naturally expires per its `NotAfter` field; verifiers reject it after that point.
+- **Revocation:** a published or queried status announcing that the certificate is no longer trusted prior to expiration.
+- **Suspension/hold:** some systems support a temporary hold state (e.g., reason code certificateHold); the certificate can be released from hold per PKI rules, unlike permanent revocation.
+- **Reissuance:** issuing a new certificate does not automatically revoke the old certificate. If the old key carries risk, it must be explicitly revoked and its status checked.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao chứng chỉ đã ký và còn hạn vẫn có thể phải bị từ chối.
-2. Phân biệt expiration, revocation, suspension và certificate replacement.
-3. Mô tả CRL, delta CRL, OCSP và OCSP stapling.
-4. Thiết kế chính sách hard-fail/soft-fail theo rủi ro và loại dịch vụ.
-5. Hiểu thời gian phát hiện, công bố, cache và phân phối trạng thái thu hồi.
-6. Đánh giá ảnh hưởng của thu hồi đến TLS, mTLS, client authentication và hệ thống nội bộ.
-7. Xây dựng quy trình xử lý khóa riêng bị lộ, thu hồi, cấp lại, giám sát và kiểm thử.
+1. Explain why a signed and unexpired certificate may still need to be rejected.
+2. Distinguish expiration, revocation, suspension, and certificate replacement.
+3. Describe CRLs, delta CRLs, OCSP, and OCSP stapling.
+4. Design hard-fail/soft-fail policies based on risk and service type.
+5. Understand detection, publication, caching, and distribution timing for revocation status.
+6. Assess the impact of revocation on TLS, mTLS, client authentication, and internal systems.
+7. Build procedures for compromised private keys, revocation, reissuance, monitoring, and testing.
 
-## 2. Vì sao PKI cần cơ chế thu hồi?
+## 2. Why does PKI need a revocation mechanism?
 
-PKI tạo niềm tin bằng chuỗi chứng chỉ: verifier tin một trust anchor, kiểm tra các chứng chỉ trung gian và chứng chỉ cuối (leaf/end-entity) theo chính sách. Tuy nhiên, niềm tin có thể thay đổi trước khi chứng chỉ hết hạn.
+PKI establishes trust through certificate chains: the verifier trusts a trust anchor and validates intermediate certificates and the end-entity (leaf) certificate per policy. However, trust can change before a certificate expires.
 
-Các tình huống thường cần thu hồi:
+Common scenarios requiring revocation:
 
-| Tình huống | Lý do thu hồi | Hành động tiếp theo |
+| Scenario | Reason for revocation | Follow-up action |
 | --- | --- | --- |
-| Private key bị lộ hoặc nghi bị sao chép | Kẻ tấn công có thể ký hoặc xác thực như chủ sở hữu | Thu hồi nhanh, thay khóa, điều tra phạm vi ảnh hưởng. |
-| Thiết bị/máy chủ bị mất hoặc thanh lý | Không còn kiểm soát được khóa và môi trường sử dụng | Thu hồi chứng chỉ thiết bị, cấp lại nếu thiết bị mới hợp lệ. |
-| Nhân viên rời tổ chức hoặc đổi vai trò | Danh tính/ủy quyền gắn với chứng chỉ không còn phù hợp | Thu hồi chứng chỉ cá nhân hoặc thiết bị, gỡ quyền ở hệ thống liên quan. |
-| Chứng chỉ cấp nhầm subject/SAN | Danh tính trong chứng chỉ không đúng hoặc vượt phạm vi | Thu hồi và cấp lại với danh tính đã xác minh. |
-| CA phát hiện lỗi cấp phát hoặc xác minh | Chứng chỉ có thể không đáp ứng policy | Thu hồi theo quy trình CA, thông báo và thay thế. |
-| Thuật toán/khóa không còn an toàn | Khả năng bảo vệ của credential không đạt yêu cầu | Thu hồi/chuyển đổi theo kế hoạch crypto-agility. |
-| Dịch vụ hoặc workload bị decommission | Credential không còn cần thiết | Thu hồi, xóa khóa an toàn, cập nhật inventory. |
-| Chứng chỉ trung gian hoặc CA bị xâm nhập | Có thể ảnh hưởng nhiều chứng chỉ trong chuỗi | Xử lý trust anchor/intermediate, cập nhật trust store và ứng phó diện rộng. |
+| Private key compromised or suspected copied | Attacker can sign or authenticate as the owner | Revoke quickly, replace keys, investigate blast radius. |
+| Device/server lost or decommissioned | Control over key and operating environment is lost | Revoke device certificate, reissue if a replacement device is valid. |
+| Employee leaves or changes roles | Identity/delegation tied to certificate is no longer appropriate | Revoke personal or device certificate, remove access in related systems. |
+| Certificate issued with wrong subject/SAN | Identity in the certificate is wrong or over-scoped | Revoke and reissue with verified identity. |
+| CA detects issuance or verification error | Certificate may not satisfy policy | Revoke per CA procedure, notify, and replace. |
+| Algorithm/key no longer secure | Credential protection fails requirements | Revoke/migrate per crypto-agility plan. |
+| Service or workload decommissioned | Credential is no longer needed | Revoke, securely delete keys, update inventory. |
+| Intermediate certificate or CA compromised | May affect many certificates in the chain | Handle trust anchor/intermediate, update trust stores, and execute broad response. |
 
-Thu hồi là một phần của **vòng đời credential**. Nếu tổ chức chỉ phát hành và gia hạn chứng chỉ mà không có inventory, chủ sở hữu, quy trình báo mất khóa và kiểm tra trạng thái ở verifier, PKI có thể tiếp tục chấp nhận credential đã mất an toàn.
+Revocation is part of the **credential lifecycle**. If an organization only issues and renews certificates without inventory, owners, key-loss reporting processes, and verifier status checks, PKI may continue accepting compromised credentials.
 
-### Thu hồi chứng chỉ không đồng nghĩa xóa quyền ở mọi nơi
+### Revoking a certificate does not erase permissions everywhere
 
-Một chứng chỉ có thể được dùng để xác thực vào nhiều dịch vụ. Thu hồi ở CA chỉ cung cấp tín hiệu trạng thái chứng chỉ; từng relying party phải thực sự kiểm tra và thực thi tín hiệu đó. Ngoài ra, nếu ứng dụng đã tạo session hoặc token sau lần xác thực trước đó, thu hồi chứng chỉ **không tự động hủy session/token đã cấp**. Cần chính sách thu hồi phiên, token và quyền độc lập.
+A single certificate may be used to authenticate to multiple services. Revocation at the CA only provides a certificate status signal; each relying party must actually check and enforce that signal. Additionally, if an application already created a session or token after an earlier authentication, revoking the certificate **does not automatically cancel issued sessions/tokens**. Independent session, token, and permission revocation policies are required.
 
-## 3. Vị trí thu hồi trong quá trình kiểm tra chứng chỉ
+## 3. Where revocation sits in certificate verification
 
-Một verifier không nên chỉ kiểm tra chữ ký. Việc xác thực chứng chỉ thường bao gồm nhiều điều kiện:
+A verifier must not check only signatures. Certificate verification typically involves multiple conditions:
 
-1. Xây dựng và kiểm tra certification path tới trust anchor được cấu hình.
-2. Kiểm tra chữ ký từng chứng chỉ, thời hạn `NotBefore/NotAfter`, Basic Constraints, Key Usage và Extended Key Usage.
-3. Kiểm tra subject/SAN và ánh xạ danh tính theo mục đích sử dụng.
-4. Kiểm tra thuật toán, kích thước khóa, chính sách CA và các ràng buộc của relying party.
-5. Kiểm tra trạng thái thu hồi của chứng chỉ cần thiết theo policy.
-6. Chỉ sau khi toàn bộ điều kiện đạt mới chấp nhận chứng chỉ để xác thực principal.
+1. Build and validate the certification path to a configured trust anchor.
+2. Check each certificate's signature, `NotBefore/NotAfter` validity, Basic Constraints, Key Usage, and Extended Key Usage.
+3. Check subject/SAN and map identity per intended usage.
+4. Check algorithms, key sizes, CA policies, and relying-party constraints.
+5. Check revocation status of required certificates per policy.
+6. Only after all conditions pass should the certificate be accepted to authenticate the principal.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận certificate chain"] --> B["Build path tới trust anchor"]
-    B --> C{"Chữ ký và path hợp lệ?"}
-    C -- "Không" --> X["Từ chối"]
-    C -- "Có" --> D["Kiểm tra thời hạn, usage, identity"]
-    D --> E{"Các điều kiện certificate đạt?"}
-    E -- "Không" --> X
-    E -- "Có" --> F["Kiểm tra revocation theo policy"]
-    F --> G{"Trạng thái đáng tin và không bị thu hồi?"}
-    G -- "Không / revoked" --> X
-    G -- "Có" --> H["Xác thực certificate / principal"]
-    H --> I["Authorization và tạo session/token theo policy"]
+    A["Receive certificate chain"] --> B["Build path to trust anchor"]
+    B --> C{"Signatures and path valid?"}
+    C -- "No" --> X["Reject"]
+    C -- "Yes" --> D["Check validity, usage, identity"]
+    D --> E{"Certificate conditions pass?"}
+    E -- "No" --> X
+    E -- "Yes" --> F["Check revocation per policy"]
+    F --> G{"Status trusted and not revoked?"}
+    G -- "No / revoked" --> X
+    G -- "Yes" --> H["Authenticate certificate / principal"]
+    H --> I["Authorization and session/token creation per policy"]
 ~~~
 
-**Lưu ý:** không phải mọi certificate trong mọi path đều được xử lý thu hồi theo cùng cách trong mọi profile. Phạm vi kiểm tra phụ thuộc chuẩn, loại chứng chỉ, CA policy, trust anchor và ứng dụng. Verifier cần tuân thủ profile và policy đã chọn, không tự suy ra rằng chỉ kiểm tra leaf là luôn đủ hoặc luôn phải truy vấn mọi chứng chỉ trong chuỗi.
+**Note:** not every certificate in every path has revocation handled identically in every profile. Verification scope depends on standards, certificate type, CA policy, trust anchors, and applications. Verifiers must follow the selected profile and policy rather than assuming checking only the leaf is always sufficient or that every certificate in the chain must always be queried.
 
 ## 4. Certificate Revocation List (CRL)
 
-**CRL** là danh sách do CA ký, liệt kê serial number của các chứng chỉ đã bị thu hồi cùng thông tin liên quan. Client/verifier tải CRL từ điểm phân phối được công bố trong chứng chỉ (thường qua CRL Distribution Points) hoặc từ nguồn tin cậy cấu hình sẵn.
+A **CRL** is a CA-signed list enumerating serial numbers of revoked certificates along with related metadata. Clients/verifiers download the CRL from distribution points published in the certificate (typically via CRL Distribution Points) or from a preconfigured trusted source.
 
-CRL thường có:
+A CRL typically contains:
 
-- **Issuer:** CA phát hành CRL.
-- **This Update:** thời điểm CRL hiện tại được phát hành.
-- **Next Update:** thời điểm dự kiến phải có CRL mới.
-- **Revoked Certificates:** serial number và ngày thu hồi; có thể kèm reason code và extension.
-- **Signature:** chữ ký của CA/CRL issuer để verifier xác minh nguồn và tính toàn vẹn.
-- **CRL Number:** số thứ tự giúp nhận biết phiên bản, phát hiện rollback theo policy.
-- **Issuing Distribution Point:** có thể giới hạn phạm vi CRL (ví dụ loại chứng chỉ hoặc phân vùng).
+- **Issuer:** the CA issuing the CRL.
+- **This Update:** timestamp when the current CRL was issued.
+- **Next Update:** timestamp when a new CRL is expected.
+- **Revoked Certificates:** serial numbers and revocation dates; may include reason codes and extensions.
+- **Signature:** signature of the CA/CRL issuer so verifiers can confirm source and integrity.
+- **CRL Number:** sequence number identifying versions and detecting rollbacks per policy.
+- **Issuing Distribution Point:** may restrict the CRL scope (e.g., certificate types or partitions).
 
-### Cách verifier dùng CRL
+### How verifiers use CRLs
 
-1. Xác định CRL issuer phù hợp với chứng chỉ cần kiểm tra.
-2. Lấy CRL từ nguồn được phép, kiểm tra chữ ký, issuer, phạm vi và thời gian.
-3. Kiểm tra CRL có còn mới theo policy hay đã quá `NextUpdate`.
-4. Tìm serial number của chứng chỉ trong danh sách.
-5. Nếu có serial, áp dụng reason/status tương ứng và từ chối hoặc xử lý theo chính sách.
-6. Nếu không có serial trong một CRL hợp lệ và đầy đủ phạm vi, verifier có thể coi chứng chỉ không bị liệt kê là revoked tại thời điểm trạng thái CRL đó được phát hành.
+1. Identify the appropriate CRL issuer for the certificate being checked.
+2. Fetch the CRL from a permitted source; verify signature, issuer, scope, and timestamps.
+3. Check whether the CRL is still fresh per policy or past `NextUpdate`.
+4. Search for the certificate's serial number in the list.
+5. If found, apply the corresponding reason/status and reject or handle per policy.
+6. If the serial is absent from a valid, full-scope CRL, the verifier can treat the certificate as not listed as revoked as of that CRL's issuance timestamp.
 
-### Ưu điểm và giới hạn
+### Advantages and limitations
 
-| Ưu điểm | Giới hạn |
+| Advantages | Limitations |
 | --- | --- |
-| Verifier có thể tải trước và kiểm tra offline trong thời gian CRL còn mới | CRL lớn khi CA cấp nhiều chứng chỉ và thu hồi nhiều lần. |
-| Một lần tải có thể kiểm tra nhiều chứng chỉ cùng phạm vi | Trạng thái mới không đến verifier ngay lập tức; phụ thuộc lịch phát hành/phân phối. |
-| Chữ ký CRL cho phép xác minh nguồn và tính toàn vẹn | CRL quá hạn hoặc không tải được cần chính sách xử lý rõ ràng. |
-| Phù hợp môi trường mạng nội bộ/ít thay đổi hoặc cần cache | Có thể tăng băng thông, bộ nhớ và độ trễ cập nhật. |
+| Verifiers can pre-fetch and check offline while the CRL remains fresh | CRLs grow large when a CA issues many certificates and revokes frequently. |
+| One download can check many certificates within the same scope | New statuses do not reach verifiers instantaneously; depends on publication/distribution schedules. |
+| CRL signature enables source and integrity verification | Expired or unreachable CRLs require explicit handling policies. |
+| Fits internal/low-churn networks or environments requiring caching | Can increase bandwidth, memory usage, and update latency. |
 
 ### Delta CRL
 
-**Delta CRL** chỉ chứa thay đổi kể từ một CRL cơ sở (base CRL), giúp giảm kích thước truyền khi CA có nhiều chứng chỉ và danh sách thu hồi lớn. Verifier cần ghép delta CRL với đúng base CRL, kiểm tra số CRL, issuer, phạm vi và thời hạn; không được dùng delta độc lập như một danh sách đầy đủ nếu profile yêu cầu base.
+A **Delta CRL** contains only changes since a base CRL, reducing transfer size when a CA has many certificates and large revocation lists. The verifier must combine the delta CRL with the exact matching base CRL, checking CRL number, issuer, scope, and validity period; a delta must not be used standalone as a complete list if the profile requires a base.
 
-CRL partitioning hoặc indirect CRL cũng có thể được dùng trong PKI lớn. Những cơ chế này làm việc chọn đúng issuer/phạm vi quan trọng hơn; nếu verifier tải nhầm CRL hoặc bỏ sót phân vùng, kết quả “không thấy serial” không có nghĩa chứng chỉ hợp lệ.
+CRL partitioning or indirect CRLs may also be used in large PKIs. These mechanisms make selecting the right issuer/scope even more critical; if a verifier downloads the wrong CRL or misses a partition, "serial not found" does not mean the certificate is valid.
 
 ## 5. Online Certificate Status Protocol (OCSP)
 
-**OCSP** là giao thức cho phép verifier hỏi một responder về trạng thái của một chứng chỉ cụ thể thay vì tải toàn bộ CRL. Request thường xác định issuer và serial của chứng chỉ; response có trạng thái như:
+**OCSP** is a protocol allowing a verifier to query a responder for the status of a specific certificate rather than downloading an entire CRL. Requests typically identify the certificate's issuer and serial; responses return statuses such as:
 
-- **good:** responder không ghi nhận chứng chỉ bị thu hồi trong phạm vi và thời điểm phản hồi. Không nên diễn giải rộng thành “chứng chỉ chắc chắn hợp lệ trong mọi khía cạnh”.
-- **revoked:** chứng chỉ đã bị thu hồi; response có thể có thời điểm thu hồi và reason.
-- **unknown:** responder không thể xác định trạng thái theo dữ liệu hiện có.
+- **good:** the responder has no record of the certificate being revoked within its scope and at the response time. Do not over-interpret this as "the certificate is definitely valid in every respect."
+- **revoked:** the certificate has been revoked; responses may include revocation time and reason.
+- **unknown:** the responder cannot determine the status from its available data.
 
-OCSP response cần được xác minh chữ ký và danh tính responder theo quy tắc PKI. Responder có thể được CA ủy quyền (delegated responder) và chứng chỉ responder phải có mục đích phù hợp. Không tin response chỉ vì nó đến từ một URL trông giống CA.
+OCSP responses must have their signatures and responder identity verified per PKI rules. A responder may be delegated by the CA, and the responder's certificate must have the appropriate purpose. Never trust a response solely because it came from a CA-looking URL.
 
 ### OCSP request/response
 
@@ -137,176 +137,176 @@ sequenceDiagram
     participant V as Verifier
     participant O as OCSP Responder
     V->>O: OCSPRequest (issuer + serial)
-    O->>O: Tra trạng thái certificate
+    O->>O: Look up certificate status
     O-->>V: OCSPResponse (good/revoked/unknown)
     V->>V: Verify signature, responder, freshness
     V->>V: Apply hard-fail / soft-fail policy
 ~~~
 
-Các trường thời gian quan trọng gồm:
+Key timestamp fields include:
 
-- **producedAt:** khi responder tạo response.
-- **thisUpdate:** thời điểm trạng thái được xác nhận.
-- **nextUpdate:** thời điểm dự kiến có response mới, nếu có.
-- **revocationTime:** thời điểm thu hồi trong response revoked.
-- **nonce:** có thể dùng để ràng buộc request/response và giảm replay khi được hỗ trợ theo profile; việc dùng nonce có ảnh hưởng cache và khả năng triển khai.
+- **producedAt:** when the responder created the response.
+- **thisUpdate:** timestamp at which the status was confirmed.
+- **nextUpdate:** expected timestamp for a new response, if present.
+- **revocationTime:** time of revocation in a revoked response.
+- **nonce:** can bind request/response to mitigate replay when supported by profile; using nonces impacts caching and scalability.
 
-Verifier cần kiểm tra freshness theo policy, xác minh response dành cho đúng certificate/issuer, không chấp nhận response cũ hoặc bị phát lại vượt quá thời gian cho phép. `good` là một tuyên bố trạng thái của responder, không thay thế kiểm tra path, validity, usage và identity.
+Verifiers must check freshness per policy, confirm the response matches the right certificate/issuer, and reject stale or replayed responses beyond allowed windows. `good` is a status statement from the responder, not a substitute for path, validity, usage, and identity checks.
 
-### Ưu điểm và giới hạn
+### Advantages and limitations
 
-| Ưu điểm | Giới hạn |
+| Advantages | Limitations |
 | --- | --- |
-| Tra cứu trạng thái một chứng chỉ, response thường nhỏ | Verifier phụ thuộc kết nối responder hoặc cache hợp lệ. |
-| Có thể cập nhật nhanh hơn CRL nếu CA/responder phát hành kịp thời | Tạo lưu lượng truy vấn và tải cho responder. |
-| Có trạng thái rõ ràng good/revoked/unknown | Lộ metadata về chứng chỉ/dịch vụ đang truy cập cho responder tùy kiến trúc. |
-| Có thể cache response trong thời gian phù hợp | Cache cũ làm chậm nhận biết thu hồi; response mới có thể không sẵn có. |
+| Queries status of a single certificate; responses are usually small | Verifier depends on responder connectivity or valid cache. |
+| Can update faster than CRLs if CA/responder publishes promptly | Generates query traffic and load on the responder. |
+| Explicit good/revoked/unknown statuses | Exposes metadata about certificates/services being accessed to the responder depending on architecture. |
+| Responses can be cached for an appropriate period | Stale cache delays revocation awareness; fresh responses may be unavailable. |
 
 ## 6. OCSP stapling
 
-**OCSP stapling** cho phép TLS server lấy OCSP response đã ký từ responder và gửi kèm trong handshake TLS, để client không cần tự truy vấn responder trong mỗi kết nối. Server đóng vai trò cung cấp response; client vẫn phải kiểm tra chữ ký, certificate status và freshness.
+**OCSP stapling** lets a TLS server fetch a signed OCSP response from the responder and attach it during the TLS handshake, so clients do not need to query the responder directly on every connection. The server acts as the response carrier; the client must still verify the signature, certificate status, and freshness.
 
-Luồng cơ bản:
+Basic flow:
 
-1. TLS server lấy OCSP response cho chứng chỉ của mình từ responder.
-2. Server cache response hợp lệ và làm mới trước khi hết hạn.
-3. Khi handshake, server gửi response trong TLS CertificateStatus/OCSP stapling theo phiên bản TLS và profile hỗ trợ.
-4. Client xác minh response, kiểm tra nó tương ứng với certificate đang được dùng và đánh giá freshness.
-5. Nếu response revoked, client từ chối chứng chỉ. Nếu response thiếu/cũ/không hợp lệ, client áp dụng policy của mình.
+1. The TLS server retrieves an OCSP response for its certificate from the responder.
+2. The server caches the valid response and refreshes it before expiration.
+3. During the handshake, the server sends the response in TLS CertificateStatus/OCSP stapling per supported TLS version and profile.
+4. The client verifies the response, checks that it corresponds to the presented certificate, and evaluates freshness.
+5. If the response is revoked, the client rejects the certificate. If the response is missing/stale/invalid, the client applies its policy.
 
-### Lợi ích
+### Benefits
 
-- Giảm số lượng truy vấn trực tiếp từ client tới OCSP responder.
-- Giảm độ trễ và tránh một số vấn đề riêng tư khi responder không nhìn thấy từng client truy cập.
-- Cho phép server chuẩn bị response trước và phân phối qua TLS handshake.
+- Reduces direct query volume from clients to the OCSP responder.
+- Reduces latency and avoids certain privacy issues since the responder does not see each client access.
+- Allows servers to prepare responses ahead of time and distribute them over the TLS handshake.
 
-### Giới hạn
+### Limitations
 
-- Server phải chủ động làm mới response; nếu stapled response hết hạn, client có thể từ chối hoặc xử lý theo policy.
-- Không phải mọi client/server đều hỗ trợ giống nhau; phải kiểm tra hành vi thực tế.
-- Stapling response không thay thế xác minh chữ ký, freshness, chain và các điều kiện certificate khác.
-- **Must-Staple** (TLS Feature extension) có thể yêu cầu client chỉ chấp nhận khi server cung cấp status response phù hợp; cần hiểu hỗ trợ của client và profile trước khi triển khai.
-- Stapling thường áp dụng cho chứng chỉ server TLS; không nên giả định nó giải quyết mọi trường hợp thu hồi client certificate trong mTLS.
+- The server must proactively refresh responses; if a stapled response expires, clients may reject or handle per policy.
+- Not all clients/servers support it identically; actual behavior must be tested.
+- A stapled response does not replace verifying signatures, freshness, chains, and other certificate conditions.
+- **Must-Staple** (TLS Feature extension) can require clients to accept only when the server supplies an appropriate status response; understand client support and profiles before deploying.
+- Stapling typically applies to TLS server certificates; do not assume it solves every client certificate revocation case in mTLS.
 
-## 7. So sánh CRL, OCSP và OCSP stapling
+## 7. Comparing CRL, OCSP, and OCSP stapling
 
-| Tiêu chí | CRL | OCSP | OCSP stapling |
+| Criterion | CRL | OCSP | OCSP stapling |
 | --- | --- | --- | --- |
-| Cách lấy trạng thái | Tải danh sách serial đã thu hồi | Hỏi responder cho chứng chỉ cụ thể | Server gửi response OCSP đã lấy trước |
-| Dữ liệu | Danh sách có thể lớn | Response theo certificate | Response theo certificate được staple |
-| Tải mạng | Tải định kỳ, cache dùng cho nhiều cert | Có thể phát sinh truy vấn theo cert | Server làm mới; client không phải query trực tiếp |
-| Freshness | Theo thisUpdate/nextUpdate và lịch CRL | Theo response timestamps | Theo OCSP response được server cache |
-| Riêng tư | Tải danh sách có thể ít lộ từng cert đang dùng | Responder có thể thấy truy vấn cert | Giảm truy vấn trực tiếp của client |
-| Khả năng offline | Có thể kiểm tra khi CRL còn mới | Cần response đã cache hoặc stapled | Client nhận response từ server trong handshake |
-| Điểm vận hành | Kích thước, lịch phát hành, phân phối | Availability và tải responder | Làm mới/cache và tương thích client |
+| How status is obtained | Download list of revoked serials | Query responder for specific certificate | Server sends pre-fetched OCSP response |
+| Data | List that can grow large | Per-certificate response | Per-certificate stapled response |
+| Network load | Periodic download, cache shared across many certs | Can generate per-cert queries | Server refreshes; client makes no direct queries |
+| Freshness | Based on thisUpdate/nextUpdate and CRL schedule | Based on response timestamps | Based on server-cached OCSP response |
+| Privacy | Downloading list leaks less about individual cert usage | Responder may see queried certs | Reduces direct client queries |
+| Offline capability | Checkable while CRL stays fresh | Requires cached or stapled response | Client receives response from server in handshake |
+| Operational focus | Size, issuance schedule, distribution | Responder availability and load | Refresh/caching and client compatibility |
 
-Không có cơ chế nào tự bảo đảm trạng thái thu hồi được cập nhật tức thời. Độ mới phụ thuộc thời gian phát hiện, thời gian CA xử lý, thời gian phát hành trạng thái, cache, phân phối và cách verifier kiểm tra.
+No mechanism guarantees instantaneous revocation status updates on its own. Freshness depends on detection time, CA processing time, status publication time, caching, distribution, and how verifiers perform checks.
 
-## 8. Hard-fail và soft-fail khi không thể kiểm tra trạng thái
+## 8. Hard-fail and soft-fail when status cannot be checked
 
-Một quyết định khó trong revocation checking là: **verifier nên làm gì nếu không thể lấy hoặc xác minh trạng thái thu hồi?**
+A tough decision in revocation checking is: **what should the verifier do if it cannot fetch or verify revocation status?**
 
-- **Hard-fail:** nếu không thể kiểm tra trạng thái theo yêu cầu, từ chối chứng chỉ hoặc từ chối kết nối.
-- **Soft-fail:** nếu dịch vụ trạng thái không khả dụng, tiếp tục theo một chính sách ngoại lệ, có thể dựa vào response/cache còn đủ tin cậy hoặc cho phép tạm thời.
+- **Hard-fail:** if required status cannot be verified, reject the certificate or refuse the connection.
+- **Soft-fail:** if the status service is unavailable, proceed under an exception policy, potentially relying on sufficiently trusted cached responses or temporary allowance.
 
-Không có lựa chọn tuyệt đối phù hợp mọi hệ thống. Hard-fail tăng bảo vệ khi cần biết chứng chỉ có bị thu hồi không, nhưng responder/network outage có thể làm gián đoạn dịch vụ. Soft-fail tăng khả năng sẵn sàng nhưng có thể chấp nhận một chứng chỉ đã bị thu hồi trong thời gian không kiểm tra được.
+There is no single right answer for every system. Hard-fail strengthens protection when knowing revocation status is critical, though responder/network outages can disrupt availability. Soft-fail improves availability, yet risks accepting a revoked certificate during uncheckable intervals.
 
-| Bối cảnh | Hướng chính sách thường cân nhắc | Lý do |
+| Context | Typical policy direction | Rationale |
 | --- | --- | --- |
-| mTLS cho API quản trị hoặc quyền đặc biệt | Ưu tiên hard-fail hoặc nguồn trạng thái/cache được kiểm soát chặt | Chấp nhận nhầm certificate có thể mở quyền cao. |
-| Client certificate cho hệ thống nội bộ trọng yếu | Hard-fail với hạ tầng CRL/OCSP dự phòng | Cần trạng thái thu hồi đáng tin và tính sẵn sàng có thiết kế. |
-| Web browsing thông thường | Hành vi phụ thuộc browser và policy; có thể có fallback | Availability và trải nghiệm người dùng được cân bằng với rủi ro. |
-| Môi trường cô lập/offline | Dùng CRL được phân phối trước, giới hạn tuổi; từ chối khi quá cũ theo policy | Không có responder trực tuyến nên freshness phải được quản lý rõ. |
-| Hệ thống thanh toán/định danh nhạy cảm | Tránh soft-fail không giới hạn; dùng cache/replica có SLA | Cần tránh outage biến thành bypass thu hồi. |
+| mTLS for admin or privileged APIs | Prefer hard-fail or tightly controlled status/cache sources | Mistakenly accepting a certificate could open high privileges. |
+| Client certificates for critical internal systems | Hard-fail with redundant CRL/OCSP infrastructure | Requires trustworthy revocation status and engineered availability. |
+| General web browsing | Behavior depends on browser and policy; may use fallbacks | Availability and UX are balanced against risk. |
+| Isolated/offline environments | Use pre-distributed CRLs with age limits; reject when too old per policy | No online responder exists, so freshness must be explicitly governed. |
+| Sensitive payment/identity systems | Avoid unbounded soft-fail; use caches/replicas with SLAs | Prevent outages from becoming revocation bypasses. |
 
-### Soft-fail không có nghĩa bỏ qua mọi lỗi
+### Soft-fail does not mean ignoring every error
 
-Có thể phân biệt:
-- **Revoked:** phải từ chối theo policy, không được coi như lỗi mạng để soft-fail.
-- **Unknown:** responder không xác định; cần chính sách rõ, thường không nên coi như good.
-- **Unavailable/timeout:** không lấy được response; xử lý theo hard/soft-fail và freshness.
-- **Stale response:** response đã quá thời hạn chấp nhận; không dùng như trạng thái mới.
-- **Invalid signature/wrong issuer:** dữ liệu không đáng tin; không chấp nhận response đó.
+You can distinguish:
+- **Revoked:** must reject per policy; never treat as a network error to soft-fail.
+- **Unknown:** responder cannot determine status; needs explicit policy, usually should not be treated as good.
+- **Unavailable/timeout:** unable to fetch response; handle per hard/soft-fail and freshness rules.
+- **Stale response:** response past acceptable age; do not use as current status.
+- **Invalid signature/wrong issuer:** untrusted data; reject that response.
 
-Một thiết kế an toàn có thể soft-fail chỉ khi response không thể lấy do outage tạm thời, nhưng vẫn phải giới hạn thời gian và phạm vi; không soft-fail khi nhận được trạng thái revoked hoặc response giả mạo. Cần log và cảnh báo mỗi lần fallback.
+A safe design may soft-fail only when a response cannot be fetched due to a temporary outage, while still bounding duration and scope; never soft-fail on a revoked status or forged response. Every fallback must be logged and alerted.
 
-## 9. Freshness, cache và độ trễ thu hồi
+## 9. Freshness, caching, and revocation latency
 
-Thu hồi không phải sự kiện tức thời trên toàn mạng. Có nhiều mốc thời gian:
+Revocation is not an instantaneous network-wide event. There are multiple milestones:
 
 ~~~text
-T0: Private key bị lộ / thiết bị bị mất
-T1: Tổ chức phát hiện và yêu cầu thu hồi
-T2: CA xác minh yêu cầu và cập nhật trạng thái
-T3: CRL/OCSP response mới được phát hành
-T4: Cache, proxy, server và verifier nhận trạng thái mới
-T5: Các lần xác thực tiếp theo từ chối certificate
+T0: Private key compromised / device lost
+T1: Organization detects and requests revocation
+T2: CA verifies request and updates status
+T3: New CRL/OCSP response is published
+T4: Caches, proxies, servers, and verifiers receive new status
+T5: Subsequent authentications reject the certificate
 ~~~
 
-Khoảng thời gian từ T0 đến T5 là **revocation propagation window**. Trong khoảng này, một verifier có thể chưa biết chứng chỉ đã bị thu hồi. Mục tiêu vận hành là giảm cửa sổ này theo rủi ro và khả năng hạ tầng.
+The interval from T0 to T5 is the **revocation propagation window**. During this window, a verifier may not yet know the certificate has been revoked. The operational goal is to shrink this window according to risk and infrastructure capability.
 
-### Cache cần những quy tắc gì?
+### What rules does caching need?
 
-- Cache key phải gắn đúng issuer/serial và phạm vi response, không chỉ serial đơn lẻ nếu có thể trùng giữa CA.
-- Không dùng response vượt quá `nextUpdate` hoặc freshness policy.
-- Có thể cache trạng thái revoked lâu hơn trạng thái good, theo policy; trạng thái revoked không nên bị “quên” chỉ vì cache TTL ngắn.
-- Không dùng cache cũ khi đã có tín hiệu thu hồi mới hơn.
-- Đồng bộ đồng hồ server/responder; clock skew có thể làm response hợp lệ bị xem là tương lai hoặc đã cũ.
-- Khi đổi CA/issuer hoặc trust configuration, phải làm mới cache tương ứng.
-- Phân biệt cache response OCSP với cache path/certificate và cache session của ứng dụng.
+- Cache keys must bind the exact issuer/serial and response scope, not serial alone if collisions across CAs are possible.
+- Never use responses past `nextUpdate` or freshness policy.
+- Revoked status can be cached longer than good status, per policy; revoked status should not be "forgotten" merely because of a short cache TTL.
+- Never serve stale cache when a newer revocation signal exists.
+- Synchronize server/responder clocks; clock skew can cause valid responses to appear future-dated or expired.
+- Refresh corresponding caches whenever CAs/issuers or trust configurations change.
+- Distinguish OCSP response caching from path/certificate caching and application session caching.
 
-**Cache không được biến stale-good thành good vô thời hạn.** Nếu status source không khả dụng, verifier cần biết tuổi response và áp dụng hard/soft-fail đúng policy.
+**Caching must not turn stale-good into indefinitely good.** If the status source is unavailable, the verifier must know the response age and apply hard/soft-fail per policy.
 
-### CRL schedule và OCSP SLA
+### CRL schedules and OCSP SLAs
 
-CA nên công bố lịch phát hành, thisUpdate/nextUpdate, thời gian xử lý yêu cầu thu hồi và kênh khẩn cấp. Verifier nên giám sát:
-- tuổi CRL/OCSP response đang dùng,
-- thời gian từ yêu cầu thu hồi đến phát hành,
-- độ trễ phân phối tới verifier,
-- tỷ lệ timeout/unknown/stale,
-- số lần soft-fail,
-- số chứng chỉ bị từ chối vì revoked.
+CAs should publish issuance schedules, thisUpdate/nextUpdate, revocation request processing times, and emergency channels. Verifiers should monitor:
+- age of CRL/OCSP responses in use,
+- time from revocation request to publication,
+- distribution latency to verifiers,
+- timeout/unknown/stale rates,
+- soft-fail counts,
+- certificates rejected as revoked.
 
-## 10. Certificate status không thay thế các kiểm tra PKI khác
+## 10. Certificate status does not replace other PKI checks
 
-Một certificate có OCSP `good` hoặc không nằm trong CRL vẫn có thể không hợp lệ cho giao dịch:
+A certificate with OCSP `good` or absent from a CRL may still be invalid for a transaction:
 
-- Chữ ký CA không hợp lệ hoặc chain không tới trust anchor.
-- Certificate đã hết hạn hoặc chưa tới NotBefore.
-- SAN/subject không khớp hostname hoặc danh tính client mong đợi.
-- Key Usage hoặc Extended Key Usage không cho phép mục đích xác thực.
-- Basic Constraints/path length hoặc name constraints bị vi phạm.
-- Thuật toán/chính sách mật mã không được phép.
-- Certificate được cấp bởi CA không nằm trong trust store của verifier.
-- Account/identity được ánh xạ từ certificate đã bị vô hiệu ở ứng dụng, dù chứng chỉ chưa revoked.
+- Invalid CA signature or chain does not lead to a trust anchor.
+- Certificate expired or prior to NotBefore.
+- SAN/subject does not match expected hostname or client identity.
+- Key Usage or Extended Key Usage does not allow the authentication purpose.
+- Basic Constraints/path length or name constraints violated.
+- Disallowed cryptographic algorithms/policies.
+- Certificate issued by a CA not in the verifier's trust store.
+- Mapped account/identity disabled in the application, even if the certificate is not yet revoked.
 
-Revocation là **một kiểm tra trong quá trình validation**, không phải thay thế certificate path validation và application authorization.
+Revocation is **one check within validation**, not a replacement for certificate path validation and application authorization.
 
-## 11. Thu hồi trong TLS server authentication
+## 11. Revocation in TLS server authentication
 
-Khi trình duyệt hoặc client kết nối TLS tới server, server trình bày certificate chain. Client có thể kiểm tra trạng thái thu hồi bằng CRL/OCSP/stapling tùy nền tảng, trust store và policy.
+When a browser or client connects over TLS to a server, the server presents its certificate chain. The client may check revocation status using CRL/OCSP/stapling depending on platform, trust store, and policy.
 
-Nếu certificate server bị thu hồi do private key bị lộ, tổ chức cần:
-1. Ngừng sử dụng key/certificate bị ảnh hưởng.
-2. Thu hồi chứng chỉ ở CA và phát hành certificate mới với key mới.
-3. Cập nhật load balancer, reverse proxy, CDN, ingress và mọi endpoint đang dùng certificate.
-4. Kiểm tra stapling response được làm mới; không tiếp tục phát response cũ.
-5. Giám sát client rejection và các bản sao certificate cũ còn được triển khai.
-6. Nếu key bị lộ, điều tra các dịch vụ khác dùng cùng key hoặc cùng credential.
+If a server certificate is revoked due to private key compromise, the organization must:
+1. Stop using the affected key/certificate.
+2. Revoke the certificate at the CA and issue a new certificate with a new key.
+3. Update load balancers, reverse proxies, CDNs, ingresses, and every endpoint using the certificate.
+4. Confirm stapling responses are refreshed; stop serving old responses.
+5. Monitor client rejections and lingering deployments of the old certificate.
+6. If the key was exposed, investigate other services using the same key or credentials.
 
-Một số client có thể soft-fail khi không truy cập được OCSP; không nên giả định tất cả browser đều kiểm tra revocation theo cùng một cách. Hành vi phụ thuộc nền tảng, cache, policy và cơ chế như stapling/CRLite hoặc danh sách trạng thái riêng.
+Some clients may soft-fail when OCSP is unreachable; never assume every browser checks revocation identically. Behavior depends on platform, caches, policies, and mechanisms like stapling/CRLite or proprietary status lists.
 
-## 12. Thu hồi trong mTLS và client certificate authentication
+## 12. Revocation in mTLS and client certificate authentication
 
-Trong **mutual TLS (mTLS)**, cả client và server đều có thể trình bày chứng chỉ. Server xác thực client certificate, sau đó ánh xạ certificate identity tới account, device hoặc workload. Thu hồi client certificate đặc biệt quan trọng khi:
-- laptop/agent bị mất,
-- workload bị xâm nhập,
-- nhân viên rời tổ chức,
-- private key bị lộ,
-- thiết bị bị decommission,
-- certificate được cấp nhầm quyền.
+In **mutual TLS (mTLS)**, both client and server can present certificates. The server authenticates the client certificate, then maps the certificate identity to an account, device, or workload. Client certificate revocation is especially critical when:
+- a laptop/agent is lost,
+- a workload is compromised,
+- an employee leaves the organization,
+- a private key is exposed,
+- a device is decommissioned,
+- a certificate was issued with wrong permissions.
 
-Luồng mTLS:
+mTLS flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -327,146 +327,146 @@ sequenceDiagram
     end
 ~~~
 
-**Không dùng subject DN làm định danh duy nhất một cách mù quáng.** Nên xác định mapping theo issuer, serial/fingerprint hoặc SAN/URI SAN theo profile đã định; kiểm tra EKU, trust chain và trạng thái certificate. Một certificate hợp lệ vẫn không tự cấp mọi quyền API: principal phải được phân quyền theo resource và tenant.
+**Do not blindly use subject DN as a unique identifier.** Define mappings via issuer, serial/fingerprint, or SAN/URI SAN per an explicit profile; verify EKU, trust chain, and certificate status. A valid certificate still does not grant all API permissions: the principal must be authorized by resource and tenant.
 
-### Thu hồi chứng chỉ không tự thu hồi session đã tạo
+### Revoking a certificate does not automatically revoke created sessions
 
-Giả sử client mTLS đã xác thực lúc 09:00, nhận access token có thời hạn 30 phút. Lúc 09:05, CA thu hồi client certificate. Nếu API chỉ kiểm tra JWT và không ràng buộc token với trạng thái certificate, token có thể vẫn được sử dụng đến khi hết hạn hoặc bị thu hồi theo cơ chế khác.
+Suppose an mTLS client authenticated at 09:00 and received an access token valid for 30 minutes. At 09:05, the CA revokes the client certificate. If the API only verifies the JWT and does not bind the token to certificate status, the token can still be used until it expires or is revoked via another mechanism.
 
-Các lựa chọn giảm cửa sổ:
-- access token ngắn hạn,
-- certificate-bound/sender-constrained token theo kiến trúc hỗ trợ,
-- introspection hoặc trạng thái credential/session ở server,
-- revoke session/token khi nhận sự kiện thu hồi,
-- kiểm tra certificate status ở mỗi handshake mới,
-- giới hạn scope/audience và thời gian hiệu lực.
+Options to shrink this window:
+- short-lived access tokens,
+- certificate-bound/sender-constrained tokens where supported by architecture,
+- server-side introspection or credential/session state checks,
+- revoking sessions/tokens upon receiving revocation events,
+- checking certificate status on every new handshake,
+- restricting scopes/audiences and lifetimes.
 
-Không giả định revocation status được kiểm tra lại trên mỗi HTTP request nếu TLS connection được giữ lâu hoặc token độc lập với certificate.
+Do not assume revocation status is re-checked on every HTTP request if a TLS connection is long-lived or tokens are independent of the certificate.
 
-## 13. Thu hồi chứng chỉ CA và intermediate CA
+## 13. Revoking CA and intermediate CA certificates
 
-Thu hồi leaf certificate là một trường hợp; khi CA hoặc intermediate CA bị xâm nhập, phạm vi ảnh hưởng rộng hơn.
+Revoking a leaf certificate is one case; when a CA or intermediate CA is compromised, the blast radius is much wider.
 
-- Nếu **intermediate CA** bị compromise, có thể cần loại intermediate khỏi trust store, phát hành trust configuration mới, thu hồi hoặc thay thế các leaf certificate liên quan và điều tra các chứng chỉ được cấp trong thời gian rủi ro.
-- Nếu **root CA** không còn đáng tin, việc loại root khỏi trust store là thay đổi trust anchor, không chỉ là thu hồi một leaf certificate. Cần quy trình cập nhật trust store ở client/server, thiết bị và hệ thống ngoại tuyến.
-- Nếu certificate CA bị thu hồi trong một PKI hierarchy, verifier phải xử lý theo profile và path validation policy; không tự giả định OCSP/CRL của leaf là đủ.
+- If an **intermediate CA** is compromised, it may be necessary to remove the intermediate from trust stores, push new trust configurations, revoke or replace affected leaf certificates, and investigate certificates issued during the exposure window.
+- If a **root CA** is no longer trusted, removing the root from trust stores is a trust anchor change, not merely revoking a leaf certificate. Processes are needed to update trust stores on clients/servers, devices, and offline systems.
+- If a CA certificate is revoked within a PKI hierarchy, verifiers must handle it per profile and path validation policy; do not assume leaf OCSP/CRL checks alone suffice.
 
-Sự cố CA có thể cần phối hợp nhiều nhóm: PKI, security operations, platform, endpoint management, application owners và nhà cung cấp. Phải có inventory chứng chỉ, issuer, serial, subject/SAN, nơi triển khai và owner để khoanh vùng.
+CA incidents may require coordinating many teams: PKI, security operations, platform, endpoint management, application owners, and vendors. Maintain an inventory of certificates, issuers, serials, subjects/SANs, deployment locations, and owners to contain impact.
 
-## 14. Quy trình vận hành thu hồi và cấp lại
+## 14. Operational revocation and reissuance workflow
 
-Một quy trình có kiểm soát nên bao gồm:
+A controlled workflow should include:
 
-### 14.1. Phát hiện và tiếp nhận
+### 14.1. Detection and intake
 
-Nguồn yêu cầu: báo mất thiết bị, cảnh báo EDR, nhân viên rời công ty, phát hiện key leak, kiểm toán, CA notification hoặc tự động hóa từ certificate inventory. Xác định certificate cụ thể bằng issuer + serial/fingerprint; không chỉ dựa vào common name có thể trùng.
+Request sources: lost device reports, EDR alerts, employee offboarding, key leak detection, audits, CA notifications, or automation from certificate inventory. Identify the specific certificate using issuer + serial/fingerprint; never rely solely on a common name that may collide.
 
-### 14.2. Xác minh thẩm quyền
+### 14.2. Authority verification
 
-Kiểm tra người yêu cầu có quyền yêu cầu thu hồi theo policy. Với private key compromise, ưu tiên xử lý khẩn cấp theo quy trình incident response; không để quy trình phê duyệt kéo dài làm tăng cửa sổ rủi ro. Với trường hợp thay đổi thông thường, lưu bằng chứng và người phê duyệt.
+Verify that the requester has authority to request revocation per policy. For private key compromise, prioritize emergency handling under incident response; do not let slow approval chains widen the exposure window. For routine changes, record evidence and approver.
 
-### 14.3. Thu hồi tại CA
+### 14.3. Revocation at the CA
 
-CA cập nhật trạng thái, reason code và thời điểm thu hồi; phát hành CRL/OCSP response theo SLA. Nếu có nhiều CA hoặc intermediate, xác định đúng issuer và kênh status. Lưu request ID và kết quả CA để audit.
+The CA updates status, reason code, and revocation timestamp; publishes updated CRL/OCSP responses per SLA. If multiple CAs or intermediates exist, identify the exact issuer and status channel. Record the request ID and CA outcome for auditing.
 
-### 14.4. Phân phối và thực thi
+### 14.4. Distribution and enforcement
 
-- Đảm bảo CRL/OCSP mới được công bố và responder hoạt động.
-- Làm mới cache/OCSP stapling ở server.
-- Cập nhật verifier, trust store hoặc policy nếu cần.
-- Xác minh các endpoint thực sự từ chối certificate revoked.
-- Thu hồi session/token và quyền ứng dụng liên quan nếu có.
-- Vô hiệu certificate cũ trong inventory/configuration management.
+- Ensure updated CRL/OCSP responses are published and responders are operational.
+- Refresh caches/OCSP stapling on servers.
+- Update verifiers, trust stores, or policies if needed.
+- Verify endpoints actually reject the revoked certificate.
+- Revoke related sessions/tokens and application permissions if applicable.
+- Deactivate the old certificate in inventory/configuration management.
 
-### 14.5. Cấp lại credential
+### 14.5. Credential reissuance
 
-Tạo key pair mới trong môi trường an toàn, xác minh lại identity/ownership và cấp certificate mới với SAN, EKU, validity và policy tối thiểu cần thiết. Không tái sử dụng private key nghi đã bị lộ. Cập nhật secret store/HSM/device, triển khai certificate mới và kiểm tra kết nối trước khi đóng sự cố.
+Generate a new key pair in a secure environment, re-verify identity/ownership, and issue a new certificate with the minimum necessary SAN, EKU, validity, and policy. Never reuse a private key suspected of compromise. Update secret stores/HSMs/devices, deploy the new certificate, and test connectivity before closing the incident.
 
-### 14.6. Điều tra và hậu kiểm
+### 14.6. Investigation and post-incident review
 
-Xác định thời điểm compromise, hệ thống đã chấp nhận chứng chỉ trong khoảng nào, token/session nào đã được tạo, dữ liệu nào có thể bị truy cập. Lưu log không chứa private key; bổ sung phát hiện, rút ngắn propagation window hoặc cải thiện inventory/SLA.
+Determine time of compromise, which systems accepted the certificate during the window, which tokens/sessions were created, and what data may have been accessed. Preserve logs without private keys; improve detections, shorten propagation windows, or refine inventory/SLAs.
 
-## 15. Reason code và trạng thái thu hồi
+## 15. Reason codes and revocation status
 
-CRL/OCSP có thể cung cấp reason code giúp mô tả lý do thu hồi. Một số reason phổ biến trong X.509 gồm:
-- **keyCompromise:** khóa riêng có thể bị lộ.
-- **cACompromise:** khóa CA bị compromise.
-- **affiliationChanged:** quan hệ tổ chức thay đổi.
-- **superseded:** chứng chỉ được thay thế.
-- **cessationOfOperation:** ngừng hoạt động.
-- **certificateHold:** tạm giữ theo cơ chế cho phép.
-- **privilegeWithdrawn:** đặc quyền liên quan bị thu hồi.
-- **removeFromCRL:** dùng trong một số luồng xử lý delta CRL/hold theo quy tắc chuẩn.
+CRLs/OCSP can provide reason codes describing why a certificate was revoked. Common X.509 reasons include:
+- **keyCompromise:** private key may have been compromised.
+- **cACompromise:** CA key compromised.
+- **affiliationChanged:** organizational affiliation changed.
+- **superseded:** certificate replaced.
+- **cessationOfOperation:** operations ceased.
+- **certificateHold:** temporary hold under permitted mechanisms.
+- **privilegeWithdrawn:** associated privileges withdrawn.
+- **removeFromCRL:** used in certain delta CRL/hold workflows per standard rules.
 
-Không phải mọi CA hay profile đều dùng mọi reason code; ý nghĩa và khả năng đảo trạng thái phụ thuộc chuẩn và chính sách. Verifier thường không nên tự quyết định rằng một reason code “ít nghiêm trọng” cho phép tiếp tục tin certificate nếu trạng thái đã được xác định là revoked/không được chấp nhận.
+Not every CA or profile uses all reason codes; exact meaning and reversibility depend on standards and policies. Verifiers generally should not decide on their own that a "less severe" reason code permits continuing to trust a certificate once its status is determined to be revoked/unacceptable.
 
-**CertificateHold** có thể có cách xử lý khác thu hồi vĩnh viễn, nhưng phải theo đúng profile; không tự coi một serial đã bị hold rồi sau đó không xuất hiện trong CRL mới là hợp lệ nếu không kiểm tra cơ chế delta/base và trạng thái cập nhật.
+**CertificateHold** may have handling different from permanent revocation, but must follow the exact profile; never assume a serial once placed on hold and later absent from a newer CRL is valid without checking delta/base mechanisms and updated status.
 
-## 16. Kiểm thử revocation và failure modes
+## 16. Testing revocation and failure modes
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Certificate hợp lệ, không bị liệt kê trong CRL mới | Tiếp tục các bước validation khác. |
-| Certificate có serial trong CRL hợp lệ | Từ chối theo policy. |
-| CRL hết hạn/qua NextUpdate | Không coi trạng thái là fresh; áp dụng hard/soft-fail đã cấu hình. |
-| CRL chữ ký sai hoặc issuer không đúng | Từ chối CRL, không dùng như trạng thái đáng tin. |
-| Delta CRL thiếu base tương ứng | Không coi delta là danh sách đầy đủ; xử lý lỗi theo profile. |
-| OCSP trả revoked | Từ chối certificate. |
-| OCSP trả unknown | Áp dụng policy rõ; không tự coi là good. |
-| OCSP response chữ ký sai | Từ chối response. |
-| OCSP response sai serial/issuer | Từ chối response. |
-| OCSP response stale | Không dùng như trạng thái hiện hành. |
-| OCSP responder timeout | Hard-fail hoặc soft-fail có giới hạn theo policy. |
-| OCSP stapling response revoked | Client từ chối certificate server. |
-| OCSP stapling thiếu/cũ khi profile yêu cầu | Từ chối theo policy/client behavior. |
-| Certificate bị thu hồi nhưng JWT đã phát hành vẫn còn hạn | Token/session policy xử lý riêng; không giả định tự thu hồi. |
-| Client mTLS certificate revoked | Handshake hoặc xác thực bị từ chối theo policy. |
-| Certificate thay thế nhưng key cũ vẫn được dùng | Phát hiện và từ chối certificate/key cũ đã revoke. |
-| Cache status của issuer A dùng cho issuer B | Không được phép; cache key phải gắn issuer và serial/phạm vi. |
-| Clock lệch làm response có timestamp tương lai | Từ chối hoặc xử lý theo clock-skew policy; cảnh báo đồng hồ. |
-| CertificateHold được gỡ | Xử lý theo CRL/OCSP/profile và cập nhật cache đúng cách. |
-| Intermediate CA bị compromise | Áp dụng trust-store/path remediation, không chỉ kiểm tra leaf. |
+| Valid certificate, not listed in fresh CRL | Proceed to remaining validation steps. |
+| Certificate serial present in valid CRL | Reject per policy. |
+| Expired CRL / past NextUpdate | Do not treat status as fresh; apply configured hard/soft-fail. |
+| CRL with bad signature or wrong issuer | Reject CRL; do not use as trusted status. |
+| Delta CRL missing corresponding base | Do not treat delta as full list; handle error per profile. |
+| OCSP returns revoked | Reject certificate. |
+| OCSP returns unknown | Apply explicit policy; do not treat as good by default. |
+| OCSP response with bad signature | Reject response. |
+| OCSP response with wrong serial/issuer | Reject response. |
+| Stale OCSP response | Do not use as current status. |
+| OCSP responder timeout | Hard-fail or bounded soft-fail per policy. |
+| OCSP stapling response revoked | Client rejects server certificate. |
+| OCSP stapling missing/stale when profile requires it | Reject per policy/client behavior. |
+| Certificate revoked while issued JWT remains unexpired | Handled separately by token/session policy; do not assume auto-revocation. |
+| Client mTLS certificate revoked | Handshake or authentication rejected per policy. |
+| Certificate replaced yet old key still used | Detect and reject revoked old certificate/key. |
+| Issuer A's cached status used for issuer B | Disallowed; cache keys must bind issuer and serial/scope. |
+| Clock skew makes response timestamp appear in future | Reject or handle per clock-skew policy; alert on clock drift. |
+| CertificateHold lifted | Handle per CRL/OCSP/profile and update cache properly. |
+| Intermediate CA compromised | Apply trust-store/path remediation, not just leaf checks. |
 
-### Kiểm thử propagation end-to-end
+### End-to-end propagation testing
 
-1. Tạo certificate test từ CA thử nghiệm và cài vào client/server.
-2. Xác nhận handshake/xác thực thành công trước khi thu hồi.
-3. Thu hồi certificate qua CA test.
-4. Chờ trạng thái mới được phát hành, tải về và làm mới cache theo SLA thử nghiệm.
-5. Thử lại handshake/validation từ từng verifier.
-6. Xác nhận mọi verifier bắt đầu từ chối trong propagation window đã đặt.
-7. Kiểm tra token/session đã cấp trước thời điểm thu hồi có bị xử lý theo policy hay không.
-8. Khôi phục môi trường test và ghi nhận thời gian từng mốc.
+1. Issue a test certificate from a test CA and install it on client/server.
+2. Confirm handshake/authentication succeeds prior to revocation.
+3. Revoke the certificate via the test CA.
+4. Wait for new status publication, fetch, and refresh caches per test SLA.
+5. Retry handshake/validation from each verifier.
+6. Confirm every verifier begins rejecting within the target propagation window.
+7. Verify whether tokens/sessions issued before revocation are handled per policy.
+8. Restore the test environment and record timestamps for each milestone.
 
-Không thử thu hồi chứng chỉ production hoặc trust anchor nếu không có change/incident authorization phù hợp. Bài học chỉ mô tả quy trình; thao tác thật phải theo quy trình quản trị PKI của tổ chức.
+Never attempt to revoke production certificates or trust anchors without proper change/incident authorization. This lesson describes the process; real operations must follow the organization's PKI governance procedures.
 
-## 17. Thiết kế chính sách hard-fail/soft-fail theo rủi ro
+## 17. Designing risk-based hard-fail/soft-fail policies
 
-Một policy cần xác định rõ:
-- loại certificate (server TLS, client mTLS, user certificate, code signing, CA/intermediate),
-- tài sản và mức quyền nếu certificate được chấp nhận nhầm,
-- nguồn trạng thái (CRL, OCSP, stapling, cache nội bộ),
-- tuổi tối đa của trạng thái được chấp nhận,
-- xử lý revoked, unknown, stale, invalid và unavailable,
-- timeout, retry, failover và cache behavior,
-- cách giám sát và cảnh báo,
-- ảnh hưởng đến session/token đã phát hành.
+A policy must clearly specify:
+- certificate types (server TLS, client mTLS, user certificate, code signing, CA/intermediate),
+- assets and privilege levels if a certificate is mistakenly accepted,
+- status sources (CRL, OCSP, stapling, internal cache),
+- maximum acceptable age of status data,
+- handling of revoked, unknown, stale, invalid, and unavailable states,
+- timeouts, retries, failovers, and cache behavior,
+- monitoring and alerting methods,
+- impact on already-issued sessions/tokens.
 
-Ví dụ policy minh họa:
+Illustrative policy examples:
 
-| Certificate | Trạng thái | Hướng xử lý minh họa |
+| Certificate | Status | Illustrative handling |
 | --- | --- | --- |
-| Client cert cho API quản trị | Revoked | Hard deny; thu hồi session/token liên quan. |
-| Client cert cho API quản trị | OCSP unavailable nhưng cache còn fresh trong SLA | Có thể dùng cache đã xác minh theo policy; cảnh báo trạng thái responder. |
-| Client cert cho API quản trị | Chỉ có stale status | Từ chối hoặc chuyển quy trình dự phòng được phê duyệt; không dùng vô hạn. |
-| Server certificate public web | OCSP response unavailable | Hành vi tùy client/browser; server duy trì stapling fresh và certificate rotation. |
-| Certificate thiết bị trong mạng cô lập | Không thể truy vấn OCSP | Dùng CRL phân phối nội bộ với tuổi tối đa và quy trình cập nhật rõ. |
-| Certificate workload có quyền đọc dữ liệu nhạy cảm | Unknown | Không tự coi là good; dùng fail-closed hoặc quy trình xử lý riêng. |
+| Client cert for admin API | Revoked | Hard deny; revoke related sessions/tokens. |
+| Client cert for admin API | OCSP unavailable, but cache still fresh within SLA | May use verified cache per policy; alert on responder status. |
+| Client cert for admin API | Only stale status available | Reject or switch to approved fallback workflow; never use indefinitely. |
+| Public web server certificate | OCSP response unavailable | Behavior depends on client/browser; server maintains fresh stapling and certificate rotation. |
+| Device certificate in isolated network | Cannot query OCSP | Use internally distributed CRLs with explicit max age and update workflow. |
+| Workload certificate with sensitive read access | Unknown | Never treat as good; use fail-closed or dedicated handling workflow. |
 
-Bảng này là gợi ý thiết kế, không phải yêu cầu chung của mọi tiêu chuẩn. Quyết định cuối cùng cần xem threat model, khả năng sẵn sàng, chuẩn áp dụng và rủi ro vận hành.
+This table is a design guide, not a universal requirement across all standards. Final decisions must consider the threat model, availability requirements, applicable standards, and operational risks.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-**Certificate revocation cho verifier biết một chứng chỉ đã bị mất niềm tin trước khi hết hạn.** CRL cung cấp danh sách thu hồi có thể tải và cache; OCSP cung cấp trạng thái theo từng chứng chỉ; OCSP stapling giúp server gửi response cho client trong TLS. Dù dùng cơ chế nào, verifier vẫn phải kiểm tra chữ ký response, issuer/phạm vi, freshness và áp dụng chính sách hard-fail/soft-fail rõ ràng.
+**Certificate revocation tells verifiers that a certificate has lost trust before its expiration.** CRLs provide downloadable, cacheable revocation lists; OCSP provides per-certificate status; OCSP stapling lets servers deliver responses to clients during TLS. Regardless of the mechanism used, verifiers must validate response signatures, issuer/scope, and freshness, and apply explicit hard-fail/soft-fail policies.
 
-Thu hồi chỉ hiệu quả khi toàn bộ chuỗi vận hành hoạt động: phát hiện, xác minh yêu cầu, cập nhật CA, phân phối trạng thái, làm mới cache, thực thi ở verifier, thu hồi session/token liên quan và cấp credential mới. Khi review hệ thống, hãy hỏi: **Ai có quyền thu hồi? Verifier biết trạng thái mới trong bao lâu? Nếu OCSP/CRL không khả dụng thì hệ thống làm gì? Chứng chỉ bị thu hồi có thể vẫn dùng qua session/token cũ không? Làm sao chứng minh mọi endpoint đã ngừng tin credential đó?**
+Revocation is only effective when the entire operational chain works: detection, request verification, CA update, status distribution, cache refresh, verifier enforcement, revocation of related sessions/tokens, and reissuance of new credentials. When reviewing a system, ask: **Who is authorized to revoke? How soon do verifiers learn the new status? What does the system do if OCSP/CRL is unavailable? Can a revoked certificate still be used via old sessions/tokens? How do you prove every endpoint has stopped trusting that credential?**

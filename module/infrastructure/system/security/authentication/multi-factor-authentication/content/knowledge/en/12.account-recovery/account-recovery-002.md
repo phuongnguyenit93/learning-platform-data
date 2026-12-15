@@ -1,415 +1,415 @@
-# Khôi phục khi mất điện thoại, khóa bảo mật hoặc toàn bộ yếu tố
+# Recovering from Lost Phones, Security Keys, or All Factors
 
-## 1. Tình huống: mất thiết bị không được biến thành mất bảo mật
+## 1. Scenario: Losing a Device Must Not Turn into Losing Security
 
-Một người dùng có mật khẩu, ứng dụng TOTP và thông báo push trên điện thoại. Điện thoại bị mất khi đi công tác. Người đó không còn nhận được mã SMS, cũng không mở được ứng dụng xác thực. Một nhân viên khác làm mất khóa bảo mật FIDO2, nhưng vẫn giữ **khóa dự phòng đã đăng ký**. Tài khoản quản trị của người thứ ba lại mất **tất cả** phương thức đủ mức bảo đảm.
+A user has a password, a TOTP app, and push notifications on their phone. The phone is lost during a business trip. They can no longer receive SMS codes or open the authenticator app. Another employee loses a FIDO2 security key, but still has a **registered backup key**. A third person's administrative account loses **all** methods meeting the required assurance level.
 
-Ba tình huống này không thể xử lý bằng cùng một nút **“Tắt MFA để đăng nhập”**. Người còn authenticator phù hợp có thể xác thực bằng phương thức đã đăng ký. Người mất toàn bộ yếu tố phải trải qua **khôi phục tài khoản (account recovery)**. Nếu có dấu hiệu trộm cắp hoặc lộ bí mật, hệ thống còn phải **đình chỉ hoặc thu hồi authenticator và phiên** nhằm bảo vệ tài khoản trước khi cấp thiết bị mới.
+These three situations cannot be handled with the same **“Disable MFA to sign in”** button. Someone who still has a suitable authenticator can authenticate using the registered method. Someone who loses all factors must go through **account recovery**. If there are signs of theft or secret exposure, the system must also **suspend or revoke authenticators and sessions** to protect the account before provisioning a new device.
 
-Bài học thuộc chương **Khôi phục quyền truy cập** trong chủ đề **Xác thực đa yếu tố (MFA)**, giúp hiểu bản chất xác thực, quyền kiểm soát thiết bị và các yếu tố liên quan. Đây là **kiến thức an ninh xác thực nói chung**, không liên quan một ngôn ngữ lập trình hay sản phẩm cụ thể.
+This lesson belongs to the **Access Recovery** chapter in the **Multi-Factor Authentication (MFA)** topic, helping understand the nature of authentication, device control, and related factors. This is **general authentication security knowledge**, unrelated to any specific programming language or product.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-- Phân loại trường hợp mất điện thoại, mất khóa vật lý, mất toàn bộ authenticator và chỉ mất kết nối dịch vụ.
-- Chọn đúng giữa **authenticator dự phòng**, **đình chỉ yếu tố bị mất** và **account recovery**.
-- Hiểu bốn lớp phương pháp khôi phục cùng yêu cầu IAL/AAL của NIST SP 800-63B-4.
-- Thiết kế quy trình helpdesk không bị lợi dụng để gỡ MFA, thay email hoặc gắn thiết bị của kẻ tấn công.
-- Lập runbook thu hồi khóa, kiểm tra phiên, thông báo, đăng ký lại và diễn tập với người dùng có điều kiện khác nhau.
+- Classify cases of lost phone, lost hardware key, loss of all authenticators, and mere service connectivity loss.
+- Choose correctly between **backup authenticators**, **suspending lost factors**, and **account recovery**.
+- Understand the four classes of recovery methods and IAL/AAL requirements of NIST SP 800-63B-4.
+- Design helpdesk workflows that cannot be abused to strip MFA, change emails, or bind an attacker's device.
+- Build runbooks for key revocation, session inspection, notification, re-enrollment, and tabletop exercises with users under different conditions.
 
-## 2. Chẩn đoán trước: mất gì và còn kiểm soát được gì?
+## 2. Diagnose First: What Was Lost and What Remains Under Control?
 
-“Không đăng nhập được” chỉ là **triệu chứng**. Việc đầu tiên là xác định thứ gì bị mất hoặc lỗi, có còn dấu hiệu kiểm soát nào không và có nghi ngờ tấn công không.
+“Cannot sign in” is only a **symptom**. The first step is identifying what was lost or failed, whether any signs of control remain, and whether an attack is suspected.
 
-| Tình trạng | Câu hỏi cần làm rõ | Loại xử lý có khả năng phù hợp |
+| Condition | Questions to clarify | Potentially appropriate handling |
 |---|---|---|
-| **Điện thoại mất/hỏng** | Các phương thức SMS, push, TOTP, passkey có cùng nằm trên điện thoại không? Còn thiết bị/khóa dự phòng không? | Dùng authenticator còn lại đủ mức; thu hồi thành phần trên thiết bị mất; nếu không còn thì recovery |
-| **Mất khóa FIDO2** | Có khóa thứ hai, passkey hoặc authenticator khác đã gắn và được chính sách cho phép không? | Xác thực bằng backup đủ mức, thu hồi credential của khóa mất, gắn khóa mới |
-| **Mất tất cả yếu tố đủ mức** | Còn saved recovery code, recovery contact, kênh recovery được xác minh hoặc điều kiện identity proofing không? | Quy trình **account recovery** có kiểm soát |
-| **Quên mật khẩu nhưng còn authenticator khác** | Có thể xác thực ở mức cần để thay mật khẩu không? | **Gắn/thay authenticator** theo quy định, không nhất thiết là account recovery |
-| **Chỉ không nhận SMS/push** | Authenticator vẫn còn nhưng mất sóng, hết pin, nhà cung cấp thông báo lỗi hay IdP ngừng hoạt động? | Khắc phục kênh hoặc dùng phương thức khác đã đăng ký, không vội thu hồi yếu tố |
-| **Có dấu hiệu bị chiếm** | Thấy thông báo MFA lạ, SIM swap, email đổi bất thường, authenticator mới không nhận ra? | Ưu tiên bảo vệ tài khoản, phiên và yếu tố bị nghi lộ; điều tra trước khi cấp lại |
+| **Phone lost/broken** | Are SMS, push, TOTP, and passkey all on the phone? Is there a backup device/key? | Use remaining sufficient authenticator; revoke components on lost device; if none remain, run recovery |
+| **Lost FIDO2 key** | Is there a second key, passkey, or other bound authenticator allowed by policy? | Authenticate via sufficient backup, revoke lost key's credential, bind new key |
+| **Lost all sufficient factors** | Are saved recovery codes, recovery contacts, verified recovery channels, or identity proofing conditions available? | Controlled **account recovery** workflow |
+| **Forgot password, other authenticator remains** | Can the user authenticate at the level needed to change the password? | **Bind/replace authenticator** per policy, not necessarily account recovery |
+| **Only not receiving SMS/push** | Authenticator still exists, but out of signal, dead battery, provider error, or IdP outage? | Troubleshoot channel or use another registered method; do not rush to revoke factor |
+| **Signs of compromise** | Unfamiliar MFA prompts, SIM swap, unusual email change, unrecognized new authenticator? | Prioritize protecting account, sessions, and suspected exposed factors; investigate before re-issuing |
 
-Không yêu cầu người dùng cung cấp **mật khẩu, OTP, seed TOTP, PIN khóa bảo mật, recovery code hay session token** cho nhân viên hỗ trợ. Cũng không gửi liên kết đăng nhập bất ngờ để người dùng “thử xác minh”; hãy dùng giao diện và kênh hỗ trợ tin cậy.
+Never ask users for **passwords, OTPs, TOTP seeds, security key PINs, recovery codes, or session tokens** for support staff. Also never send unexpected sign-in links for users to “test verification”; use trusted interfaces and support channels.
 
-### 2.1. Báo mất không có nghĩa được cấp lại quyền ngay
+### 2.1. Reporting Loss Does Not Mean Immediate Access Restoration
 
-Theo **NIST SP 800-63B-4 (2025)**, việc **báo mất/đánh cắp/hỏng/compromise** có thể dùng một phương thức báo cáo riêng, nhẹ hơn việc khôi phục quyền đầy đủ; chuẩn cho phép một yếu tố trong các phương án nhất định để **báo sự cố** và đình chỉ authenticator. Điều đó **không có nghĩa** người vừa báo mất được đăng nhập ngay vào tài nguyên AAL2/AAL3.
+According to **NIST SP 800-63B-4 (2025)**, **reporting lost/stolen/damaged/compromised authenticators** can use a dedicated reporting method that is lighter than full access restoration; the standard permits a single factor under certain options to **report the incident** and suspend the authenticator. That **does not mean** someone who just reported a loss gets immediately signed into AAL2/AAL3 resources.
 
-Hệ thống nên hỗ trợ **đình chỉ/thu hồi nhanh** khi nghi yếu tố bị đánh cắp, nhưng chỉ cho phép **gắn yếu tố mới hoặc phục hồi quyền truy cập** sau khi vượt qua mức xác minh tương ứng. Việc tách hai quyết định giúp tránh tình trạng trì hoãn khóa thiết bị nguy hiểm chỉ vì người dùng chưa đủ bằng chứng để khôi phục.
+The system should support **rapid suspension/revocation** when factor theft is suspected, while only allowing **binding new factors or restoring access** after passing the corresponding verification level. Separating these two decisions avoids delaying locking a dangerous device just because the user does not yet have enough evidence for recovery.
 
-## 3. Sơ đồ quyết định từ sự cố đến khôi phục
+## 3. Decision Flowchart from Incident to Recovery
 
 ```mermaid
 flowchart TD
-  A[Người dùng không hoàn tất MFA] --> B{Có dấu hiệu mất cắp / compromise?}
-  B -->|Có| C[Ưu tiên đình chỉ yếu tố nghi mất, đánh giá phiên và cảnh báo]
-  B -->|Không| D[Kiểm tra kênh, thiết bị, verifier và chính sách]
+  A[User cannot complete MFA] --> B{Signs of theft / compromise?}
+  B -->|Yes| C[Prioritize suspending suspected lost factor, review sessions, and alert]
+  B -->|No| D[Check channel, device, verifier, and policy]
   C --> D
-  D --> E{Verifier / IdP còn hoạt động?}
-  E -->|Không| F[Kế hoạch xử lý gián đoạn dịch vụ, không bỏ MFA]
-  E -->|Có| G{Còn authenticator đã gắn và đủ AAL?}
-  G -->|Có| H[Đăng nhập bằng backup hợp lệ]
-  G -->|Không| I[Account recovery riêng]
-  I --> J{Đủ bằng chứng theo IAL / AAL?}
-  J -->|Không| K[Chưa khôi phục quyền; hướng dẫn hỗ trợ và điều tra]
-  J -->|Có| L[Gắn authenticator mới bằng quy trình an toàn]
+  D --> E{Verifier / IdP operational?}
+  E -->|No| F[Service outage response plan, do not bypass MFA]
+  E -->|Yes| G{Bound authenticator with sufficient AAL remains?}
+  G -->|Yes| H[Sign in with valid backup]
+  G -->|No| I[Separate account recovery]
+  I --> J{Sufficient evidence per IAL / AAL?}
+  J -->|No| K[Do not restore access; guide support and investigate]
+  J -->|Yes| L[Bind new authenticator via secure workflow]
   H --> L
-  L --> M[Thu hồi yếu tố cũ khi cần, xử lý phiên, thông báo và audit]
+  L --> M[Revoke old factors as needed, handle sessions, notify, and audit]
 ```
 
-Tại nhánh **backup**, có thể không cần account recovery vì người dùng **đã tự xác thực được**. Tại nhánh **recovery**, không tuyên bố một mã recovery đã hoàn thành một lần MFA bình thường ở AAL cao; nó là bằng chứng cho **quy trình phục hồi**, sau đó mới gắn authenticator để sử dụng lâu dài.
+On the **backup** branch, account recovery may not be needed because the user **can still authenticate themselves**. On the **recovery** branch, do not claim a recovery code has completed a normal high-AAL MFA event; it is evidence for the **recovery process**, after which an authenticator is bound for ongoing use.
 
-## 4. Khôi phục khi mất điện thoại
+## 4. Recovering from a Lost Phone
 
-Điện thoại thường tập trung nhiều chức năng: nhận SMS, app TOTP, app push, passkey, email recovery và công cụ quản lý mật khẩu. Khi điện thoại bị mất, hãy phân biệt các yếu tố đó thay vì giả định mọi thứ tự biến mất hoặc tự đồng bộ an toàn.
+Phones often concentrate multiple functions: SMS reception, TOTP app, push app, passkeys, recovery email, and password managers. When a phone is lost, distinguish those elements rather than assuming everything disappears or safely syncs automatically.
 
-| Phương thức trên điện thoại | Điều xảy ra khi mất điện thoại | Cần kiểm tra trước khi khôi phục |
+| Method on phone | What happens when phone is lost | What to check before recovery |
 |---|---|---|
-| **SMS/voice OTP** | Không còn nhận mã ở số/SIM cũ; có nguy cơ SIM swap hoặc chuyển số trái phép | Quyền kiểm soát số, thay SIM của nhà mạng, phương thức dự phòng đã đăng ký và rủi ro PSTN |
-| **TOTP app** | Không có mã nếu seed chỉ ở thiết bị mất | Có backup/di chuyển seed qua cơ chế được tổ chức cho phép hay không; nếu nghi lộ seed phải tạo seed mới |
-| **Push app** | Không nhận được hoặc không thể chấp thuận yêu cầu trên thiết bị cũ | Trạng thái đăng ký, các thiết bị đã gắn và lịch sử phê duyệt bất thường |
-| **Passkey gắn thiết bị** | Private key có thể không còn truy cập được nếu mất thiết bị | Có credential khác đã đăng ký hoặc passkey đồng bộ hợp lệ trên thiết bị còn lại không |
-| **Passkey đồng bộ** | Có thể dùng từ thiết bị khác được phép trong cùng hệ sinh thái | Rủi ro **tài khoản đồng bộ/recovery của nhà cung cấp** bị chiếm, yêu cầu user verification và AAL |
-| **Email và recovery code cùng lưu trên điện thoại** | Kẻ lấy thiết bị có thể có thêm đường truy cập hoặc người dùng mất cả phương tiện dự phòng | Khóa màn hình, trạng thái phiên email, nơi lưu mã, khả năng truy xuất dữ liệu trên thiết bị mất |
+| **SMS/voice OTP** | Can no longer receive codes on old number/SIM; risk of SIM swap or unauthorized porting | Control of number, carrier SIM replacement, registered backup methods, and PSTN risks |
+| **TOTP app** | No codes if the seed only lived on the lost device | Whether seed backup/migration exists via an organization-allowed mechanism; if seed exposure is suspected, generate a new seed |
+| **Push app** | Cannot receive or approve prompts on old device | Registration state, bound devices, and anomalous approval history |
+| **Device-bound passkey** | Private key may no longer be accessible if device is lost | Whether another credential is registered or a valid synced passkey exists on a remaining device |
+| **Synced passkey** | May be usable from another authorized device in the same ecosystem | Risk of **provider sync/recovery account** compromise, user verification, and AAL requirements |
+| **Email and recovery codes stored on same phone** | Someone taking the device may gain extra access paths or user loses backup media too | Screen lock, email session state, code storage location, ability to extract data on lost device |
 
-### 4.1. Khi còn phương thức độc lập
+### 4.1. When an Independent Method Remains
 
-Người dùng đã đăng ký khóa bảo mật ở nhà, passkey trên máy tính khác hoặc token OTP ngoài điện thoại. Quy trình hợp lý là:
+The user registered a security key kept at home, a passkey on another computer, or an OTP token outside the phone. A sound workflow is:
 
-1. **Không dùng đường reset yếu ngay.** Kiểm tra authenticator dự phòng còn hợp lệ và được dùng cho quyền/AAL yêu cầu.
-2. Xác thực bằng phương thức đó trên **địa chỉ dịch vụ tin cậy**; nếu tài khoản có đặc quyền, không hạ xuống SMS/email khi chính sách yêu cầu chống phishing.
-3. Kiểm tra danh sách authenticator, **đình chỉ/thu hồi các credential gắn với điện thoại bị mất** khi có nguy cơ bị chiếm.
-4. Đăng ký thiết bị/authenticator mới, xác minh thử thách đầu tiên, lưu sự kiện và nhận thông báo độc lập.
-5. Kiểm tra phiên đáng ngờ, kênh recovery và thông tin liên hệ; thu hồi session/token khi có nguy cơ compromise.
+1. **Do not jump immediately to a weak reset path.** Check remaining valid backup authenticators permitted for the required permissions/AAL.
+2. Authenticate with that method at a **trusted service address**; for privileged accounts, do not downgrade to SMS/email when policy requires phishing resistance.
+3. Review the authenticator list, **suspend/revoke credentials bound to the lost phone** if compromise risk exists.
+4. Register the new device/authenticator, verify the initial challenge, log the event, and send an independent notification.
+5. Inspect suspicious sessions, recovery channels, and contact details; revoke sessions/tokens when compromise risk exists.
 
-**Khóa điện thoại từ xa hoặc xóa dữ liệu từ xa** có thể giảm rủi ro, nhưng **không thay thế việc thu hồi credential và phiên tại dịch vụ**. Tương tự, việc thay SIM không tự khiến các passkey, seed TOTP hoặc cookie cũ mất hiệu lực.
+**Remote phone lock or remote wipe** can reduce risk, but **does not replace revoking credentials and sessions at the service**. Similarly, replacing a SIM does not automatically invalidate passkeys, TOTP seeds, or old cookies.
 
-### 4.2. Khi mọi lựa chọn nằm trên cùng điện thoại
+### 4.2. When All Options Are on the Same Phone
 
-Mật khẩu + SMS + TOTP + push trên cùng một máy tạo ra **nhiều cơ chế nhưng một điểm lỗi vật lý chung**. Nếu không còn backup được chấp nhận, người dùng phải vào **account recovery**. Không nên ép họ khôi phục email hoặc chuyển SIM trước rồi tự cho rằng như vậy đã khôi phục AAL2.
+Password + SMS + TOTP + push on the same device create **multiple mechanisms sharing a single physical point of failure**. If no acceptable backup remains, the user must enter **account recovery**. Do not force them to recover email or port a SIM first and then assume that alone restores AAL2.
 
-**Điểm phòng ngừa:** tại lúc đăng ký MFA, khuyến khích người dùng giữ thêm **authenticator thứ hai có đường phụ thuộc khác** (ví dụ khóa FIDO2 được cất an toàn) và phương án recovery được chuẩn bị trước. Hai thiết bị dùng chung tài khoản đồng bộ vẫn có thể chia sẻ một điểm lỗi ở hệ sinh thái cloud.
+**Preventive measure:** during MFA enrollment, encourage users to maintain a **second authenticator with a different dependency path** (such as a securely stored FIDO2 key) and pre-prepared recovery options. Two devices sharing the same sync account may still share a single point of failure in the cloud ecosystem.
 
-## 5. Khôi phục khi mất khóa bảo mật FIDO2/WebAuthn
+## 5. Recovering from a Lost FIDO2/WebAuthn Security Key
 
-Khóa bảo mật FIDO2 có thể chứa private key được dùng để chứng minh quyền kiểm soát một credential; khi sử dụng với WebAuthn đúng cách, xác thực được ràng buộc với bên xác minh, khác với mã OTP nhập tay.
+A FIDO2 security key can hold private keys used to prove control of a credential; when properly used with WebAuthn, authentication is bound to the relying party, unlike manually entered OTP codes.
 
-### 5.1. Còn khóa/passkey dự phòng đã đăng ký
+### 5.1. Registered Backup Key/Passkey Remains
 
-Ví dụ, nhân viên dùng khóa A hằng ngày, khóa B được cất trong tủ an toàn và **đã đăng ký với cùng tài khoản**. Khi mất A, có thể dùng B để xác thực **nếu B đáp ứng chính sách hiện hành**. Sau đó thu hồi credential của A, đăng ký khóa thay thế và thử đăng nhập.
+For example, an employee uses key A daily, while key B is stored in a secure cabinet and **already registered with the same account**. When A is lost, B can be used to authenticate **if B meets current policy**. Then revoke A's credential, register a replacement key, and test signing in.
 
-Không thể chỉ **mua khóa mới** rồi mang đến đăng nhập ngay: khóa mới chưa có public-key credential được gắn với tài khoản. Việc gắn mới là **sự kiện nhạy cảm** và cần xác thực theo yêu cầu binding, thông báo độc lập và quản lý vòng đời.
+One cannot simply **buy a new key** and immediately sign in with it: the new key has no public-key credential bound to the account. New binding is a **sensitive event** requiring authentication per binding rules, independent notification, and lifecycle management.
 
-### 5.2. Mất khóa duy nhất
+### 5.2. Losing the Only Key
 
-Nếu tài khoản không còn authenticator nào đủ yêu cầu, đây là trường hợp **recovery**, không phải cơ hội chuyển mặc định từ FIDO2 sang mã email/SMS để hưởng toàn bộ quyền. Với tài khoản **AAL3 hoặc có chính sách bắt buộc phishing-resistant**, phương thức fallback vào cùng tài nguyên phải được đánh giá đặc biệt cẩn thận để tránh **downgrade**.
+If the account has no remaining authenticator meeting requirements, this is a **recovery** case, not an opportunity to default from FIDO2 to email/SMS codes granting full privileges. For **AAL3 accounts or accounts with mandatory phishing-resistant policies**, fallback methods into the same resources must be evaluated particularly carefully to prevent **downgrade**.
 
-Nếu chỉ là khóa vật lý bị thất lạc mà không có bằng chứng lấy cắp private key, vẫn nên **coi yếu tố bị mất có khả năng compromise** theo hướng dẫn NIST và đình chỉ/thu hồi. **Một PIN trên khóa không đủ để trì hoãn vô thời hạn việc thu hồi**. Đồng thời, nếu khóa dùng cho nhiều dịch vụ, việc thu hồi credential cần xem **từng dịch vụ/RP liên quan**; thao tác ở một dịch vụ không nhất thiết vô hiệu hóa mọi credential ở nơi khác.
+Even if a hardware key was merely misplaced with no evidence of private key extraction, still **treat the lost factor as potentially compromised** per NIST guidance and suspend/revoke it. **A PIN on the key is not sufficient to delay revocation indefinitely.** Additionally, if the key was used across multiple services, credential revocation must consider **each relevant service/RP**; an action at one service does not necessarily disable credentials elsewhere.
 
-### 5.3. Tránh nhầm device-bound key với passkey đồng bộ
+### 5.3. Avoid Confusing Device-Bound Keys with Synced Passkeys
 
-Một passkey được **đồng bộ** có thể tồn tại trên thiết bị khác, nên mất một điện thoại chưa chắc là mất mọi credential. Tuy nhiên, mất quyền tài khoản đồng bộ hoặc kênh recovery của nhà cung cấp có thể ảnh hưởng nhiều bản sao. Ngược lại, credential **device-bound** thường không có bản sao có thể chuyển sang khóa mới. Cần hỏi **credential nào còn được đăng ký và có thể sử dụng**, không chỉ hỏi người dùng còn nhìn thấy biểu tượng passkey hay không.
+A **synced** passkey may exist on another device, so losing one phone does not necessarily mean losing all credentials. However, losing control of the sync account or provider recovery channel can affect multiple copies. Conversely, **device-bound** credentials typically have no transferable copy for a new key. Ask **which registered credentials remain usable**, rather than just asking whether the user still sees a passkey icon.
 
-## 6. Khi mất toàn bộ yếu tố: đây là account recovery
+## 6. Losing All Factors: This Is Account Recovery
 
-**Account recovery** là quá trình phục hồi quyền kiểm soát khi người dùng không còn authenticator cần thiết để xác thực ở **mức AAL mong muốn**. Theo **NIST SP 800-63B-4 (2025)**, recovery là quy trình riêng so với đăng nhập hằng ngày; có thể gồm bằng chứng chuẩn bị trước, người liên hệ đáng tin hoặc xác minh lại danh tính. Sau khi hoàn tất mới **gắn một hay nhiều authenticator mới**. Mỗi sự kiện recovery phải được **thông báo** để chủ tài khoản có thể phát hiện việc khôi phục trái phép.
+**Account recovery** is the process of restoring control when a user no longer holds the authenticators required to authenticate at the **desired AAL**. Per **NIST SP 800-63B-4 (2025)**, recovery is distinct from daily sign-in; it may involve pre-established evidence, trusted contacts, or re-verifying identity. Only upon completion are **one or more new authenticators bound**. Every recovery event must trigger **notification** so the account owner can detect unauthorized recovery.
 
-NIST ghi nhận **bốn lớp phương thức chính**:
+NIST identifies **four main method classes**:
 
-| Phương thức | Cơ chế | Điểm cần kiểm soát |
+| Method | Mechanism | Control points |
 |---|---|---|
-| **Saved recovery code** | Mã ngẫu nhiên người dùng nhận trước và tự cất giữ an toàn | Bí mật dài hạn, hash khi lưu tại dịch vụ, giới hạn thử, chỉ dùng một lần |
-| **Issued recovery code** | Mã được cấp khi cần và gửi tới một địa chỉ recovery **đã đăng ký/xác minh** | Quyền kiểm soát kênh, thời hạn hiệu lực, chống đoán mã, không tự là MFA login |
-| **Recovery contact** | Người liên hệ đã được chỉ định trước nhận mã theo quy trình và chuyển cho chủ tài khoản | Mạo danh, cấu kết, số liên hệ đã đổi, cách quản lý liên hệ |
-| **Repeated identity proofing** | Lặp một phần xác minh danh tính đã thực hiện trước đó | Chỉ phù hợp khi tài khoản **đã được identity-proofing**; phải đối chiếu danh tính với hồ sơ ban đầu |
+| **Saved recovery code** | Random code received in advance and safely stored by the user | Long-term secret, hashed at rest in service, attempt limits, single-use |
+| **Issued recovery code** | Code issued on demand and sent to a **registered/verified** recovery address | Channel control, expiration window, guessing resistance, not an MFA login by itself |
+| **Recovery contact** | Pre-designated contact receives a code per workflow and relays it to the account owner | Impersonation, collusion, changed contact numbers, contact management |
+| **Repeated identity proofing** | Repeating parts of previously performed identity proofing | Only applicable when the account **was previously identity-proofed**; must match identity against original record |
 
-NIST cho phép CSP thiết kế thêm phương án ứng dụng cụ thể (ví dụ tương tác với nhân viên hỗ trợ), nhưng **phải đánh giá rủi ro và ghi tài liệu**. Việc một tổ chức dùng NIST làm tham chiếu không có nghĩa mọi sản phẩm phải triển khai cả bốn phương thức; phải xác định **tập phương thức và tổ hợp đủ yêu cầu** cho loại tài khoản đang phục hồi.
+NIST allows CSPs to design additional application-specific options (e.g., interacting with support agents), provided they **perform risk assessments and document them**. An organization referencing NIST does not mean every product must deploy all four methods; it must define the **eligible methods and required combinations** for the account type being recovered.
 
-### 6.1. Mã lưu sẵn khác mã vừa gửi qua email/SMS
+### 6.1. Saved Codes Differ from Codes Just Sent via Email/SMS
 
-| Đặc tính NIST 2025 | Saved recovery code | Issued recovery code |
+| NIST 2025 property | Saved recovery code | Issued recovery code |
 |---|---|---|
-| Nguồn tạo mã | Bộ sinh ngẫu nhiên được phê duyệt, **ít nhất 64 bit** | Bộ sinh ngẫu nhiên được phê duyệt, **ít nhất sáu chữ số thập phân hoặc tương đương** |
-| Cách người dùng nhận | Được cấp trước, lưu ngoại tuyến tại nơi an toàn | Được gửi khi cần tới địa chỉ recovery đã đăng ký/xác minh |
-| Lưu/xác minh | Dịch vụ lưu **hash một chiều** và giới hạn lượt thử | Giới hạn lượt thử, hiệu lực theo kênh, bảo vệ trạng thái mã |
-| Sau khi sử dụng | **Vô hiệu hóa mã cũ và cấp mã lưu sẵn mới** | Không được dùng như credential vô thời hạn; thực thi đúng hạn và quy trình recovery |
-| Thời hạn | Quản lý theo vòng đời và chính sách, không phải OTP vài giây | **SMS/voice tối đa 10 phút**, **email tối đa 24 giờ**; thư bưu chính có mốc riêng |
+| Code generation source | Approved random generator, **at least 64 bits** | Approved random generator, **at least six decimal digits or equivalent** |
+| How user receives it | Issued in advance, stored offline in a secure location | Sent on demand to a registered/verified recovery address |
+| Storage/verification | Service stores **one-way hash** and limits attempts | Attempt limits, channel-based validity, code state protection |
+| After use | **Invalidate old code and issue new saved code** | Must not serve as an indefinite credential; enforce expiration and recovery workflow |
+| Expiration | Managed by lifecycle and policy, not a few-second OTP | **SMS/voice max 10 minutes**, **email max 24 hours**; postal mail has separate bounds |
 
-Một saved recovery code có 64 bit ngẫu nhiên **không đồng nghĩa** gõ 64 chữ số. Độ mạnh được đo bằng **entropy nguồn ngẫu nhiên**; cách biểu diễn có thể là chuỗi có thể in, mã QR hoặc dạng khác. Không tự phát hành chuỗi dễ đoán như ngày sinh, mã nhân viên hay câu trả lời cho câu hỏi bảo mật.
+A saved recovery code with 64 bits of randomness **does not mean** typing 64 digits. Strength is measured by **random source entropy**; representation may be printable strings, QR codes, or other formats. Do not issue predictable strings like birth dates, employee IDs, or security question answers.
 
-**Lưu ý về email:** NIST **không cho dùng email như out-of-band authenticator cho đăng nhập** theo SP 800-63B-4, nhưng **mã khôi phục được cấp qua email** là một quy trình riêng được chuẩn mô tả. Được phép dùng email cho một bước recovery **không đồng nghĩa** một mã email đơn lẻ đủ phục hồi mọi tài khoản AAL2/AAL3.
+**Note on email:** NIST **prohibits using email as an out-of-band authenticator for login** under SP 800-63B-4, whereas **recovery codes issued via email** are a distinct workflow described in the standard. Permitting email for a recovery step **does not mean** a single email code suffices to recover every AAL2/AAL3 account.
 
-### 6.2. Khôi phục theo AAL và IAL: không áp một công thức cho mọi người
+### 6.2. Recovery by AAL and IAL: Do Not Apply One Formula to Everyone
 
-**AAL** (*Authentication Assurance Level*) nói về mức bảo đảm xác thực; **IAL** (*Identity Assurance Level*) nói về mức bảo đảm đã xác minh danh tính. Yêu cầu recovery NIST phụ thuộc **AAL tối đa của tài khoản** và **IAL nếu đã có identity proofing**, không chỉ mức AAL cuối cùng được người dùng sử dụng.
+**AAL** (*Authentication Assurance Level*) refers to authentication assurance; **IAL** (*Identity Assurance Level*) refers to identity proofing assurance. NIST recovery requirements depend on the **maximum AAL of the account** and **IAL if identity-proofed**, not just the last AAL the user happened to use.
 
-| Loại tài khoản theo NIST 2025 | Yêu cầu recovery cần biết |
+| Account category per NIST 2025 | Recovery requirements to know |
 |---|---|
-| **Chưa identity-proofing** | Không thể lấy *repeated identity proofing* làm đường có sẵn; cần saved/issued recovery code hoặc recovery contact theo quy định |
-| **AAL tối đa là AAL2** | Phải dùng **(1)** hai recovery code từ **hai phương pháp khác nhau** trong nhóm saved/issued/contact; **hoặc (2)** một recovery code cộng một **single-factor authenticator còn được gắn**; **hoặc (3)** lặp identity proofing khi tài khoản đã proofing |
-| **Có thể xác thực AAL3, đã proofing ở IAL1 hoặc IAL2** | Yêu cầu recovery **giống AAL2** theo quy định NIST hiện hành |
-| **Có thể xác thực AAL3, đã proofing ở IAL3** | NIST yêu cầu **so khớp sinh trắc thành công** với đặc trưng đã thu trong lần identity proofing **trực tiếp có người giám sát tại chỗ** ban đầu; có thể còn cần xuất trình bằng chứng đã dùng |
+| **Not identity-proofed** | Cannot use *repeated identity proofing* as an available path; requires saved/issued recovery codes or recovery contacts per rules |
+| **Maximum AAL is AAL2** | Must use **(1)** two recovery codes from **two different methods** among saved/issued/contact; **or (2)** one recovery code plus a **still-bound single-factor authenticator**; **or (3)** repeated identity proofing when already proofed |
+| **Capable of AAL3 authentication, proofed at IAL1 or IAL2** | Recovery requirements are the **same as AAL2** under current NIST provisions |
+| **Capable of AAL3 authentication, proofed at IAL3** | NIST requires **successful biometric comparison** against biometrics collected during the initial **on-site attended** identity proofing; may also require presenting previously used evidence |
 
-**Không tự suy rằng mọi tài khoản AAL3 bắt buộc dùng sinh trắc**. Quy định so khớp đặc biệt ở dòng cuối áp dụng cho trường hợp **AAL3 kết hợp IAL3** được mô tả trong NIST. Khi tổ chức sử dụng khung khác hoặc có yêu cầu bảo vệ dữ liệu sinh trắc, phải đối chiếu nghĩa vụ pháp lý, chính sách và chuẩn áp dụng; không tự thu thập sinh trắc chỉ vì người dùng quên khóa.
+**Do not assume every AAL3 account requires biometrics**. The special matching requirement in the last row applies specifically to **AAL3 combined with IAL3** as described in NIST. When organizations use other frameworks or have biometric data protection obligations, they must check legal obligations, policies, and applicable standards; do not collect biometrics merely because a user forgot a key.
 
-**Ví dụ:** tài khoản AAL2 có saved code và một issued code gửi tới địa chỉ recovery đã đăng ký có thể thỏa nhánh **hai phương pháp khác nhau**, nếu toàn bộ điều kiện từng phương thức được đáp ứng. **Hai mã cùng được gửi qua email** không phải hai phương pháp độc lập chỉ vì chúng có hai giá trị. Nếu người dùng còn một single-factor authenticator đã gắn, một recovery code có thể đi cùng authenticator đó theo nhánh riêng. Đây là quy định phục hồi **tài khoản**, không phải lời tuyên bố rằng từng mã đã đạt AAL2 cho phiên đăng nhập.
+**Example:** an AAL2 account with a saved code and an issued code sent to a registered recovery address can satisfy the **two different methods** branch, if all conditions of each method are met. **Two codes both sent via email** are not two independent methods just because they are two values. If the user still has a bound single-factor authenticator, one recovery code can accompany that authenticator under the separate branch. These are **account recovery** rules, not a statement that each code achieved AAL2 for a sign-in session.
 
-## 7. Quy trình recovery an toàn từ yêu cầu đến tái đăng ký
+## 7. Secure Recovery Workflow from Request to Re-enrollment
 
 ```mermaid
 sequenceDiagram
-  participant U as Người yêu cầu
-  participant C as Dịch vụ / CSP
-  participant R as Phương thức recovery
-  participant N as Kênh thông báo độc lập
-  U->>C: Báo mất toàn bộ authenticator cần thiết
-  C->>C: Kiểm tra tài khoản, rủi ro và phương pháp đủ IAL/AAL
-  C->>R: Phát hành/kiểm chứng bằng chứng recovery theo chính sách
-  R-->>C: Kết quả đủ phương pháp, còn hạn, chưa dùng
-  C->>C: Xác minh tổ hợp; hạn chế thử và chống dùng lại
-  C-->>U: Cho phép bắt đầu binding authenticator mới có kiểm soát
-  U->>C: Gắn authenticator mới qua giao thức được bảo vệ
-  C->>C: Kiểm tra proof of possession và cập nhật ràng buộc
-  C-->>N: Gửi thông báo recovery và thay authenticator
-  C-->>U: Hướng dẫn kiểm tra phiên, thiết bị, liên hệ dự phòng
+  participant U as Requester
+  participant C as Service / CSP
+  participant R as Recovery Method
+  participant N as Independent Notification Channel
+  U->>C: Report loss of all required authenticators
+  C->>C: Check account, risk, and IAL/AAL-eligible methods
+  C->>R: Issue/verify recovery evidence per policy
+  R-->>C: Result: sufficient methods, unexpired, unused
+  C->>C: Verify combination; rate limit and prevent reuse
+  C-->>U: Allow controlled binding of new authenticator
+  U->>C: Bind new authenticator via protected protocol
+  C->>C: Verify proof of possession and update binding
+  C-->>N: Send recovery and authenticator-change notification
+  C-->>U: Instruct to inspect sessions, devices, and backup contacts
 ```
 
-Quy trình chi tiết nên đi theo các bước:
+The detailed workflow should follow these steps:
 
-1. **Tiếp nhận yêu cầu qua kênh tin cậy.** Không dựa chỉ vào địa chỉ người gửi, caller ID, ảnh giấy tờ không kiểm chứng hoặc cảm giác cấp bách của người gọi.
-2. **Phân loại mức AAL/IAL tối đa và nguy cơ chiếm quyền.** Kiểm tra có yêu cầu đổi email, SIM swap, push lạ hoặc thao tác cấp quyền gần đây không.
-3. **Chọn phương pháp recovery đủ điều kiện.** Chỉ nhận những bằng chứng đã đăng ký hoặc phương pháp identity proofing đúng mức; không thay đổi yêu cầu để phù hợp thứ người gọi tình cờ có.
-4. **Kiểm tra bằng chứng đúng tài khoản, còn hạn, chưa dùng, đủ tổ hợp.** Giới hạn số lần thử, không hiển thị mã trong log/hỗ trợ, không cho một mã hoàn tất nhiều yêu cầu.
-5. **Chốt kết quả recovery và mở quy trình binding.** Việc khôi phục chỉ nhằm thiết lập lại quyền kiểm soát; không tự cấp toàn bộ quyền đặc biệt dựa trên một ticket trợ giúp.
-6. **Gắn authenticator mới và xác minh sử dụng.** Kiểm tra khóa/WebAuthn, app TOTP hoặc thiết bị theo chính sách, xác nhận đúng tài khoản và thử đăng nhập thực sự.
-7. **Đình chỉ/thu hồi authenticator bị mất, xử lý phiên và token.** Nếu nghi bị chiếm, thu hồi phiên cũ, link reset và trạng thái có nguy cơ bị lạm dụng; đối chiếu quyền hiệu lực.
-8. **Gửi thông báo và audit.** Cảnh báo trên các kênh thông báo hợp lệ, hướng dẫn báo cáo nếu sự kiện không do chủ tài khoản thực hiện.
+1. **Receive request via trusted channel.** Do not rely solely on sender address, caller ID, unverified ID photos, or the caller's sense of urgency.
+2. **Classify max AAL/IAL and takeover risk.** Check for recent email changes, SIM swaps, odd push prompts, or privilege-granting actions.
+3. **Select eligible recovery methods.** Accept only pre-registered evidence or matching-level identity proofing methods; do not alter requirements to match whatever the caller happens to have.
+4. **Verify evidence belongs to the right account, is unexpired, unused, and satisfies the combination.** Limit attempts, keep codes out of logs/support, and prevent one code from completing multiple requests.
+5. **Finalize recovery outcome and open binding workflow.** Recovery aims only to re-establish control; do not automatically grant all special privileges based on a help ticket.
+6. **Bind new authenticator and verify usage.** Verify key/WebAuthn, TOTP app, or device per policy, confirm account match, and perform a real login test.
+7. **Suspend/revoke lost authenticators and handle sessions/tokens.** If compromise is suspected, revoke old sessions, reset links, and abusable state; reconcile effective permissions.
+8. **Notify and audit.** Alert across valid notification channels and provide instructions to report if the event was not initiated by the account owner.
 
-**Không tự động đăng nhập bằng quyền đầy đủ chỉ sau khi đổi mật khẩu.** Theo hướng dẫn OWASP, quy trình đặt lại mật khẩu không nên tự đăng nhập người dùng; sau recovery, cần kiểm soát session và credential cũ để kẻ xấu không tiếp tục sử dụng quyền đã chiếm.
+**Do not automatically sign in with full privileges right after a password change.** Per OWASP guidance, password reset flows should not auto-login users; after recovery, inspect and control old sessions and credentials so attackers cannot continue using previously captured access.
 
-## 8. Helpdesk: điểm dễ bị lừa nhất khi người dùng mất mọi yếu tố
+## 8. Helpdesk: The Easiest Point to Deceive When Users Lose All Factors
 
-Kẻ tấn công có thể cố tình tạo áp lực: *“Tôi là quản trị viên, đã mất điện thoại, hãy gỡ MFA ngay vì hệ thống đang lỗi.”* Một quy trình hỗ trợ dễ dãi biến thao tác **đổi yếu tố xác thực** thành đường tắt chiếm tài khoản.
+Attackers may deliberately apply pressure: *“I am an admin, I lost my phone, strip MFA right now because production is down.”* A lenient support workflow turns **changing authentication factors** into a shortcut for account takeover.
 
-| Mánh khóe hoặc sai sót | Vì sao nguy hiểm | Kiểm soát phù hợp |
+| Trick or mistake | Why it is dangerous | Appropriate control |
 |---|---|---|
-| Người gọi biết họ tên, ngày sinh, mã nhân viên | Dữ liệu có thể đã lộ, không chứng minh kiểm soát yếu tố | Sử dụng bằng chứng recovery/identity proofing được phê duyệt |
-| Email từ địa chỉ quen thuộc yêu cầu đổi MFA | Email có thể bị chiếm hoặc giả mạo | Không coi email đơn lẻ là lệnh cấp lại quyền cao |
-| Tự xưng lãnh đạo/khẩn cấp | Tạo áp lực bỏ bước và làm sai quy trình | Quy trình ngoại lệ được phê duyệt, phân quyền và ghi audit |
-| Helpdesk cấp ngay một passkey mới của người gọi | Kẻ xấu có authenticator đăng ký lâu dài | Kiểm chứng recovery **trước binding**, gửi thông báo độc lập |
-| Nhân viên hỏi mã OTP/recovery code qua điện thoại | Có thể đánh cắp bí mật hoặc lưu trong ticket | Để người dùng nhập trực tiếp qua giao diện tin cậy; log kết quả, không log mã |
-| Thay địa chỉ recovery trước khi xác minh | Chuyển kênh nhận mã về kẻ tấn công | Bảo vệ đổi địa chỉ bằng xác thực tương ứng và cảnh báo liên hệ cũ |
+| Caller knows full name, DOB, employee ID | Data may already be leaked, does not prove factor control | Use approved recovery/identity proofing evidence |
+| Email from a familiar address requesting MFA change | Email may be hijacked or spoofed | Do not treat a single email as an authorization for high-privilege re-issuance |
+| Claiming executive status/emergency | Pressures skipping steps and violating process | Pre-approved exception workflow, RBAC, and auditing |
+| Helpdesk immediately binds caller's new passkey | Adversary gains a persistent registered authenticator | Verify recovery **before binding**, send independent notifications |
+| Staff asks for OTP/recovery code over the phone | Could steal secret or store it in a ticket | Have user enter directly via trusted UI; log outcome, not code |
+| Changing recovery address prior to verification | Diverts code delivery channel to attacker | Protect address changes with appropriate auth and alert old contacts |
 
-Đối với tài khoản đặc quyền, nên cân nhắc **phê duyệt nhiều người, giới hạn thời gian, giám sát và xác minh tăng cường** theo đánh giá rủi ro. Các kiểm soát này là **biện pháp bổ sung**, không được tuyên bố thay cho yêu cầu recovery cụ thể của chuẩn đang áp dụng.
+For privileged accounts, consider **multi-person approval, time bounds, monitoring, and enhanced verification** based on risk assessment. These controls are **supplementary measures**, not claimed replacements for specific recovery requirements of an applicable standard.
 
-### 8.1. Mô hình trạng thái riêng cho recovery
+### 8.1. Dedicated State Model for Recovery
 
 ```text
-NORMAL_AUTH          : Người dùng có authenticator hợp lệ.
-LOSS_REPORTED        : Yếu tố nghi mất đã được báo; cần đình chỉ khi phù hợp.
-RECOVERY_PENDING     : Đang kiểm tra đủ bằng chứng recovery; CHƯA cấp quyền.
-RECOVERY_VERIFIED    : Đủ điều kiện bắt đầu gắn authenticator mới.
-AUTHENTICATOR_BOUND  : Đã kiểm chứng authenticator mới, cập nhật vòng đời.
-RECOVERY_CLOSED      : Thông báo, xử lý phiên cũ, audit và theo dõi bất thường.
+NORMAL_AUTH          : User has valid authenticators.
+LOSS_REPORTED        : Suspected lost factor reported; suspend when appropriate.
+RECOVERY_PENDING     : Checking sufficient recovery evidence; NO privileges granted yet.
+RECOVERY_VERIFIED    : Eligible to start binding a new authenticator.
+AUTHENTICATOR_BOUND  : New authenticator verified, lifecycle updated.
+RECOVERY_CLOSED      : Notified, old sessions handled, audited, and monitored for anomalies.
 
-Không được chuyển từ RECOVERY_PENDING thẳng sang full admin session
-chỉ vì người dùng gửi email hoặc nhân viên hỗ trợ bấm phê duyệt.
+Must not transition directly from RECOVERY_PENDING to full admin session
+just because the user sent an email or a support agent clicked approve.
 ```
 
-Tên trạng thái chỉ là ví dụ thiết kế, không phải field bắt buộc của NIST. Các chuyển trạng thái phải có **điều kiện kiểm tra ở phía hệ thống**, không tin cờ `recovered=true` hoặc `mfa_disabled=true` do client tự gửi.
+State names are design examples only, not mandatory NIST fields. State transitions must enforce **server-side validation checks**, never trusting client-supplied flags like `recovered=true` or `mfa_disabled=true`.
 
-## 9. Thu hồi authenticator, phiên và token sau sự cố
+## 9. Revoking Old Authenticators, Sessions, and Tokens After an Incident
 
-Sau khi có bằng chứng mất thiết bị hoặc chiếm quyền, mục tiêu không chỉ là **đăng nhập lại được** mà còn phải bảo đảm **kẻ tấn công không tiếp tục truy cập**.
+After evidence of device loss or compromise, the goal is not only **getting back in** but also ensuring **an attacker cannot retain access**.
 
-| Đối tượng | Cần xử lý gì? | Vì sao? |
+| Object | What needs handling? | Why? |
 |---|---|---|
-| **Authenticator mất/compromise** | Đình chỉ hoặc vô hiệu hóa credential gắn với tài khoản | Ngăn khóa/token/seed cũ tạo bằng chứng mới |
-| **OTP seed bị nghi sao chép** | Tạo seed mới, hủy seed cũ; không chỉ chuyển app sang điện thoại mới | Bản sao bị lộ vẫn tạo được OTP hợp lệ |
-| **Khóa WebAuthn** | Thu hồi credential ID/public key tương ứng trên các dịch vụ liên quan | Xóa khóa khỏi thiết bị không tự thu hồi credential phía RP |
-| **Session cookie, access/refresh token** | Kiểm tra phiên lạ, thu hồi/giảm thời hạn theo nguy cơ và năng lực hệ thống | Kẻ xấu có thể giữ phiên đã lập dù MFA cũ bị xóa |
-| **Recovery code/link đang chờ** | Vô hiệu hóa sau dùng và các mã/đường cũ có nguy cơ bị lợi dụng | Ngăn tái khôi phục trái phép |
-| **Liên hệ recovery và quyền** | Kiểm tra email, số, người liên hệ, role, thiết bị được tin cậy | Phát hiện thay đổi do kẻ đã chiếm tài khoản thực hiện |
+| **Lost/compromised authenticator** | Suspend or disable the credential bound to the account | Prevent old key/token/seed from generating new proofs |
+| **Suspected copied OTP seed** | Generate new seed, destroy old seed; don't just move app to new phone | Exposed copy can still generate valid OTPs |
+| **WebAuthn key** | Revoke corresponding credential ID/public key on relevant services | Deleting key from device does not revoke credential at RP |
+| **Session cookies, access/refresh tokens** | Inspect unfamiliar sessions, revoke/shorten lifetime per risk and system capability | Adversary may hold an existing session even if old MFA is removed |
+| **Pending recovery codes/links** | Invalidate after use and retire old abusable codes/paths | Prevent unauthorized re-recovery |
+| **Recovery contacts and permissions** | Check email, phone, contacts, roles, trusted devices | Detect changes made by an attacker who occupied the account |
 
-**Đình chỉ** có thể tạm thời và đảo ngược được theo quy trình; **thu hồi/vô hiệu hóa** làm credential không còn dùng để xác thực. Nếu người dùng tìm lại điện thoại, không tự bật lại authenticator đã bị xác định compromise chỉ vì máy vẫn bật được. Cần xác minh lại quyền kiểm soát và đánh giá rủi ro trước khi quyết định.
+**Suspension** may be temporary and reversible per policy; **revocation/invalidation** renders the credential unusable for authentication. If a user finds their phone again, do not automatically re-enable an authenticator marked compromised just because the phone still powers on. Re-verify control and assess risk before deciding.
 
-### 9.1. Account recovery phải có thông báo độc lập
+### 9.1. Account Recovery Must Include Independent Notification
 
-NIST 2025 yêu cầu sự kiện recovery phải tạo thông báo cho chủ tài khoản hoặc người được chỉ định. CSP phải hỗ trợ **ít nhất hai địa chỉ thông báo** trên mỗi tài khoản; thông báo được gửi theo quy tắc của chuẩn, bao gồm những điều kiện đặc biệt về **địa chỉ bưu chính đối với recovery AAL3**. Nếu chỉ có một kênh thông báo trùng kênh nhận recovery code, có rủi ro người dùng không nhận được cảnh báo độc lập — NIST quy định gửi thư bưu chính trong những tình huống nhất định.
+NIST 2025 requires recovery events to generate notifications to the account holder or designated party. CSPs must support **at least two notification addresses** per account; notifications are sent according to standard rules, including special conditions on **postal addresses for AAL3 recovery**. If there is only one notification channel matching the channel that received an issued recovery code, there is a risk the user will not receive an independent alert—NIST specifies sending postal mail in certain situations.
 
-Thông báo nên nêu loại thay đổi, thời gian, hành động cần làm khi **không phải do chủ tài khoản khởi tạo** và thông tin liên hệ tin cậy. Không gửi recovery code, seed, session secret hoặc dữ liệu riêng quá mức qua kênh thông báo.
+Notifications should state the type of change, timestamp, action to take when **not initiated by the account owner**, and trusted contact details. Do not send recovery codes, seeds, session secrets, or excessive private data via notification channels.
 
-## 10. Khả dụng và khả năng tiếp cận khi khôi phục
+## 10. Usability and Accessibility During Recovery
 
-Một quy trình khôi phục chỉ hữu ích nếu người dùng hợp pháp **thực sự thực hiện được**. Những người không có smartphone, không thể dùng sinh trắc, gặp khó khăn khi chép mã hoặc không tiếp cận được kênh hỗ trợ phải có lựa chọn phù hợp mà **không cần hạ mức xác minh một cách tùy tiện**.
+A recovery process is only useful if legitimate users **can actually complete it**. Those without smartphones, unable to use biometrics, struggling to transcribe codes, or unable to access support channels must have suitable options without **arbitrarily lowering verification standards**.
 
-| Rào cản | Hướng cải thiện |
+| Barrier | Improvement path |
 |---|---|
-| Không có smartphone hoặc điện thoại đã mất | Chuẩn bị authenticator dự phòng ngoài điện thoại, recovery code lưu an toàn, kênh liên hệ độc lập |
-| Không nghe được mã thoại | Cung cấp phương thức không phụ thuộc nghe âm thanh theo chính sách |
-| Khó nhập mã ngắn trong thời gian giới hạn | Hỗ trợ copy/paste, autofill, bàn phím, screen reader và hướng dẫn rõ ràng; vẫn giữ hạn mã đúng chuẩn |
-| Không thể dùng một cơ chế sinh trắc | Với **đăng nhập**, cân nhắc PIN/activation secret hoặc authenticator khác đủ mức; **recovery IAL3/AAL3 theo NIST** có yêu cầu riêng cần đánh giá đúng phạm vi và nghĩa vụ |
-| Không thể đến điểm hỗ trợ trực tiếp | Chọn phương pháp recovery phù hợp tài khoản và mức bảo đảm, hỗ trợ từ xa khi chuẩn/chính sách cho phép |
-| Mất mọi thiết bị khi đi công tác | Có hướng dẫn liên hệ hỗ trợ chính thức, xác minh qua bằng chứng đã chuẩn bị trước và xử lý sự cố theo thời hạn phù hợp |
+| No smartphone or phone lost | Prepare non-phone backup authenticators, securely stored recovery codes, independent contact channels |
+| Cannot hear voice codes | Provide non-audio-dependent methods per policy |
+| Hard to enter short codes within time limits | Support copy/paste, autofill, keyboard navigation, screen readers, and clear guidance; retain standard code lifetimes |
+| Cannot use a biometric mechanism | For **login**, consider PIN/activation secrets or another sufficient authenticator; **NIST IAL3/AAL3 recovery** has specific rules requiring scoped evaluation of obligations |
+| Cannot visit an in-person support desk | Choose recovery methods suited to account and assurance level, supporting remote paths when standards/policies allow |
+| Lost all devices while traveling | Provide guidance for contacting official support, verifying via pre-prepared evidence, and incident handling within appropriate timeframes |
 
-Đừng yêu cầu người dùng công khai tình trạng sức khỏe hoặc chia sẻ mẫu sinh trắc chỉ để được đưa sang một phương thức giao diện khác. Các kiểm thử theo **WCAG 2.2 Accessible Authentication** cần xem cả **đăng ký, đăng nhập, khôi phục và thông báo**, không chỉ ô nhập mật khẩu.
+Do not require users to disclose medical conditions or share biometric templates just to switch to an accessible interface method. Testing under **WCAG 2.2 Accessible Authentication** must cover **enrollment, login, recovery, and notification**, not just password fields.
 
-**Cân bằng đúng:** thời gian khôi phục có thể lâu hơn đăng nhập thường ngày nếu không còn bằng chứng tin cậy. Khả dụng không có nghĩa mọi trường hợp đều được cấp quyền ngay; phải có **quy trình rõ, công bằng, tiếp cận được và an toàn**.
+**Right balance:** recovery may take longer than everyday login if no trusted evidence remains. Accessibility does not mean every case receives instant access; there must be a **clear, fair, accessible, and secure process**.
 
-## 11. Chuẩn bị trước sự cố để ít phải recovery
+## 11. Preparing Before an Incident to Reduce Recovery Needs
 
-NIST khuyến khích người dùng duy trì **ít nhất hai cách xác thực riêng** và yêu cầu CSP cho phép gắn nhiều authenticator. Khi người dùng còn truy cập, việc chuẩn bị dự phòng thường dễ kiểm soát hơn xác minh lại sau khi mất mọi thứ.
+NIST encourages users to maintain **at least two distinct authentication methods** and requires CSPs to permit binding multiple authenticators. Preparing backups while the user still has access is usually far easier to govern than re-verifying after everything is lost.
 
-Một danh sách chuẩn bị thực tế:
+A practical preparation checklist:
 
-1. **Gắn phương thức dự phòng đủ AAL** và thử đăng nhập thành công bằng nó, không chỉ ghi nhận đã thêm thiết bị.
-2. **Giảm điểm lỗi chung:** không cất khóa chính và khóa dự phòng trong cùng túi, không lưu mọi recovery code trên điện thoại dễ mất, không đặt toàn bộ passkey/seed dưới một tài khoản đồng bộ có recovery yếu.
-3. **Cất saved recovery code đúng cách** nếu dịch vụ hỗ trợ; chọn nơi an toàn, riêng với thiết bị chính và dễ tìm khi cần; không chia sẻ với helpdesk.
-4. **Duy trì địa chỉ recovery/thông báo còn kiểm soát được** và cập nhật bằng phiên xác thực phù hợp, không thay đổi qua yêu cầu không được kiểm chứng.
-5. **Biết đường báo mất và hỗ trợ chính thức.** Cảnh giác với người gọi mạo danh đề nghị “nhập mã để vô hiệu hóa MFA”.
-6. **Rà soát định kỳ** danh sách authenticator, phiên, thiết bị đã đăng ký và quyền; thu hồi cái không dùng hoặc không còn tin cậy.
+1. **Bind a backup method meeting AAL** and test signing in with it, rather than merely noting a device was added.
+2. **Reduce common points of failure:** do not keep primary and backup keys in the same bag, do not store all recovery codes on a phone prone to loss, and do not place all passkeys/seeds under one sync account with weak recovery.
+3. **Store saved recovery codes properly** if supported by the service; choose a safe place separate from the primary device and easy to locate when needed; never share with helpdesk.
+4. **Maintain controllable recovery/notification addresses** and update them via properly authenticated sessions, never through unverified requests.
+5. **Know official loss-reporting and support paths.** Stay alert against impersonators proposing “enter a code to disable MFA.”
+6. **Periodically review** bound authenticators, sessions, registered devices, and permissions; revoke unused or untrusted ones.
 
-**Hai phương thức dự phòng không nhất thiết độc lập:** SMS, TOTP và push cùng trên một điện thoại đều có thể cùng mất; hai passkey đồng bộ qua cùng tài khoản cloud có thể cùng chịu rủi ro ở hệ sinh thái đồng bộ. Khi chọn backup, đánh giá **điểm lỗi chung** chứ không chỉ số phương thức hiển thị trên màn hình.
+**Two backup methods are not necessarily independent:** SMS, TOTP, and push on one phone can all be lost together; two passkeys synced through the same cloud account may share ecosystem risk. When selecting backups, evaluate **common points of failure**, not just the count of methods shown on screen.
 
-## 12. Runbook cho đội hỗ trợ và vận hành
+## 12. Runbook for Support and Operations Teams
 
-| Giai đoạn | Việc cần làm | Tiêu chí hoàn thành |
+| Phase | Tasks | Completion criteria |
 |---|---|---|
-| **1. Tiếp nhận** | Xác định phạm vi sự cố, liên hệ qua kênh tin cậy, không thu bí mật qua ticket | Không làm lộ credential, có hồ sơ yêu cầu |
-| **2. Bảo vệ** | Với nghi mất cắp/compromise: đình chỉ yếu tố, đánh giá phiên và sự kiện bất thường | Credential có nguy cơ không tiếp tục được lạm dụng |
-| **3. Phân nhánh** | Có authenticator đã gắn đủ mức hay đã mất mọi yếu tố? | Chọn chính xác *backup authentication* hoặc *account recovery* |
-| **4. Kiểm tra** | Xác định AAL tối đa, IAL, bằng chứng recovery được phép; áp dụng chống thử sai | Đáp ứng đúng tổ hợp yêu cầu trước khi gắn mới |
-| **5. Cấp lại** | Binding authenticator mới, xác minh quyền kiểm soát, cấp quyền theo chính sách | Thiết bị mới hoạt động, không có đường vào trái phép |
-| **6. Dọn trạng thái** | Thu hồi yếu tố mất, phiên/refresh token đáng ngờ, recovery link cũ, thay đổi trái phép | Không còn credential đã xác định nguy hiểm |
-| **7. Thông báo** | Gửi cảnh báo và kênh phản hồi theo chính sách, lưu audit không chứa secret | Chủ tài khoản có khả năng phát hiện recovery giả |
-| **8. Rà soát** | Kiểm tra nguyên nhân, thời gian xử lý, lỗi tiếp cận và giải pháp phòng ngừa | Giảm lặp sự cố và đường helpdesk yếu |
+| **1. Intake** | Scope the incident, contact via trusted channel, collect no secrets in tickets | No credential leaks, request logged |
+| **2. Protect** | For suspected theft/compromise: suspend factors, inspect sessions and anomalous events | At-risk credentials cannot continue being abused |
+| **3. Branch** | Does a bound sufficient authenticator remain or are all factors lost? | Accurately select *backup authentication* or *account recovery* |
+| **4. Verify** | Determine max AAL, IAL, eligible recovery evidence; enforce attempt limits | Required combination satisfied prior to new binding |
+| **5. Re-issue** | Bind new authenticator, verify proof of control, grant access per policy | New device operational, no unauthorized entry paths |
+| **6. Clean state** | Revoke lost factors, suspicious sessions/refresh tokens, old recovery links, unauthorized changes | No known compromised credentials remain |
+| **7. Notify** | Send alerts and response path per policy, log secret-free audits | Account owner able to detect fake recoveries |
+| **8. Review** | Inspect root cause, resolution time, accessibility friction, and preventive measures | Reduced recurring incidents and weak helpdesk paths |
 
-Nếu **IdP/verifier bị lỗi diện rộng**, việc app TOTP vẫn hiển thị mã hoặc khóa FIDO còn nguyên **không giúp dịch vụ từ xa xác minh hoặc cấp phiên khi verifier không hoạt động**. Đây là **incident hạ tầng xác thực**, cần kế hoạch khôi phục dịch vụ và quyền khẩn cấp được kiểm soát; không tự bỏ MFA trên diện rộng.
+If the **IdP/verifier suffers a widespread outage**, having a TOTP app still display codes or an intact FIDO key **does not help a remote service verify or issue sessions when the verifier is down**. That is an **authentication infrastructure incident**, requiring a service recovery plan and controlled emergency access—not disabling MFA broadly.
 
-## 13. Ma trận kiểm thử phục hồi an toàn
+## 13. Secure Recovery Test Matrix
 
-Chỉ dùng **tài khoản thử nghiệm và môi trường được phép**. Các phép thử nhằm chứng minh quy trình không vô tình trở thành đường chiếm tài khoản.
+Use only **test accounts and authorized environments**. Tests aim to prove the workflow does not inadvertently become an account takeover vector.
 
-| Ca thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Mất điện thoại nhưng còn khóa dự phòng đủ mức | Đăng nhập bằng khóa, thu hồi đúng yếu tố trên điện thoại, đăng ký lại an toàn |
-| Mất khóa FIDO2 chính nhưng còn khóa phụ đủ mức | Dùng khóa phụ; không tự chuyển sang SMS yếu |
-| Mất hết yếu tố, tài khoản AAL2 chỉ có **một mã email** | Không cho khôi phục bằng một mã email đơn độc theo nhánh AAL2 NIST |
-| Recovery AAL2 bằng **saved code + issued code** đúng hai phương pháp | Chỉ thành công khi cả hai hợp lệ, đúng tài khoản, chưa dùng, còn điều kiện khác đạt |
-| Recovery AAL2 có một recovery code + single-factor authenticator còn gắn | Xác minh đủ cả hai thành phần theo quy định |
-| Tài khoản AAL3/IAL3 thiếu yêu cầu so khớp sinh trắc ban đầu | Không tuyên bố recovery đủ chuẩn theo NIST bằng mã email thay thế |
-| Dùng lại saved recovery code đã thành công | Từ chối, mã cũ không dùng được; cấp mã mới theo quy định |
-| Nhập sai issued code nhiều lần | Rate limit, không đoán vô hạn hoặc cấp quyền ngầm |
-| Helpdesk đổi email recovery theo cuộc gọi không xác minh | Từ chối; không chuyển kênh nhận mã sang người gọi |
-| Khôi phục xong nhưng session bị chiếm vẫn hoạt động | Phát hiện và thu hồi phiên/credential nguy hiểm theo policy |
-| Người dùng không nhận một kênh thông báo | Có nhiều địa chỉ, quy tắc gửi cảnh báo và lối báo sự kiện giả |
-| Hệ thống chấp nhận cờ `recovery_success=true` từ client | Phải từ chối; trạng thái recovery chỉ do server xác minh |
-| Cùng một mã recovery gửi đồng thời hai request | Chỉ một lần dùng thành công theo chính sách; không có race tạo hai kết quả |
+| Lost phone, sufficient backup key remains | Sign in with key, revoke exact phone factors, safely re-enroll |
+| Lost primary FIDO2 key, sufficient secondary key remains | Use secondary key; do not auto-downgrade to weak SMS |
+| Lost all factors, AAL2 account has only **one email code** | Disallow recovery with a lone email code under NIST AAL2 branch |
+| AAL2 recovery via **saved code + issued code** (two distinct methods) | Succeeds only when both are valid, right account, unused, and other criteria met |
+| AAL2 recovery with one recovery code + bound single-factor authenticator | Verify both components completely per rules |
+| AAL3/IAL3 account lacking initial biometric match requirement | Do not claim NIST-compliant recovery using a replacement email code |
+| Reusing a previously succeeded saved recovery code | Rejected, old code unusable; new code issued per rules |
+| Multiple wrong issued codes entered | Rate limited, no unlimited guessing or silent privilege grant |
+| Helpdesk changes recovery email from unverified phone call | Rejected; code channel is not switched to caller |
+| Recovery finishes while hijacked session stays active | Risky sessions/credentials detected and revoked per policy |
+| User cannot receive one notification channel | Multiple addresses exist, alert rules apply, and fake-event reporting path works |
+| System accepts `recovery_success=true` flag from client | Must reject; recovery state verified strictly server-side |
+| Same recovery code sent in two concurrent requests | At most one use succeeds per policy; no race yields two outcomes |
 
-**Bằng chứng kiểm thử** nên ghi nhận loại phương pháp, quyết định, thời điểm và mã tham chiếu đã ẩn thông tin nhạy cảm; không lưu mã khôi phục thực, token phiên, seed hoặc số giấy tờ cá nhân trong báo cáo.
+**Test evidence** should record method types, decisions, timestamps, and masked reference IDs; never store real recovery codes, session tokens, seeds, or personal ID numbers in reports.
 
-## 14. Tình huống phân tích
+## 14. Scenario Analysis
 
-### Tình huống A — Điện thoại mất, vẫn còn khóa dự phòng
+### Scenario A — Phone Lost, Backup Key Remains
 
-Người dùng mất smartphone chứa TOTP và push. Tài khoản đã có **khóa bảo mật thứ hai** đủ mức, được giữ ở nhà.
+A user loses a smartphone holding TOTP and push. The account already has a **second security key** meeting policy, kept at home.
 
-**Cách xử lý:** dùng khóa dự phòng để đăng nhập, kiểm tra phiên và các authenticator, thu hồi app/credential trên điện thoại mất, đăng ký thiết bị mới qua binding đúng quy trình và nhận thông báo. **Không cần chuyển thẳng sang account recovery** vì vẫn có phương thức xác thực phù hợp.
+**Handling:** sign in using the backup key, inspect sessions and authenticators, revoke the app/credentials on the lost phone, register a new device through proper binding, and receive notifications. **No need to jump straight to account recovery** since a valid authentication method remains.
 
-### Tình huống B — Khóa admin mất, bộ phận hỗ trợ muốn gửi OTP email
+### Scenario B — Admin Key Lost, Support Wants to Send Email OTP
 
-Quản trị viên dùng khóa FIDO2 đáp ứng chính sách chống phishing. Khóa duy nhất bị thất lạc; nhân viên hỗ trợ đề xuất gửi một mã email để mở toàn bộ quyền ngay.
+An administrator uses a FIDO2 key satisfying phishing-resistant policy. Their sole key is misplaced; a support agent proposes emailing a code to immediately unlock full access.
 
-**Rủi ro:** đường recovery yếu hơn đăng nhập chính; kẻ tấn công có thể cố tình chọn nó. **Cách xử lý:** đình chỉ/thu hồi khóa mất khi phù hợp, áp dụng đúng recovery theo **AAL tối đa/IAL** và yêu cầu nội bộ, gắn khóa mới đủ điều kiện rồi mới khôi phục quyền quản trị theo quy trình. **Không tuyên bố email code một mình đạt AAL3**.
+**Risk:** the recovery path is weaker than primary login; attackers may deliberately target it. **Handling:** suspend/revoke the lost key as appropriate, execute recovery matching **max AAL/IAL** and internal policy, bind a new compliant key, and only then restore administrative privileges per workflow. **Never claim an email code alone satisfies AAL3.**
 
-### Tình huống C — Kẻ xấu chiếm email và làm giả báo mất
+### Scenario C — Adversary Hijacks Email and Fakes Loss Report
 
-Một tài khoản có email recovery đã bị chiếm. Kẻ tấn công gửi yêu cầu thay MFA, biết số điện thoại và một số thông tin nhân sự của nạn nhân.
+An account's recovery email has been compromised. The attacker requests an MFA reset, knowing the victim's phone number and some HR data.
 
-**Cách xử lý:** đừng tin email/caller ID như bằng chứng độc lập; không cho thay recovery address trước khi xác minh. Dùng các phương pháp đã được đăng ký từ trước và đủ tổ hợp recovery; thông báo qua các kênh liên hệ khác, theo dõi thay đổi authenticator và phiên.
+**Handling:** do not trust email/caller ID as independent proof; disallow changing recovery addresses prior to verification. Require pre-registered methods satisfying the recovery combination; notify across alternative contact channels, and monitor authenticator and session changes.
 
-### Tình huống D — Tài khoản bị chiếm trước khi chủ tài khoản báo mất
+### Scenario D — Account Compromised Before Owner Reports Loss
 
-Người dùng tìm lại quyền vào tài khoản nhờ recovery, nhưng phát hiện có một passkey lạ, email recovery mới và phiên từ thiết bị không quen thuộc.
+A user regains access through recovery, but discovers an unfamiliar passkey, a new recovery email, and a session from an unknown device.
 
-**Cách xử lý:** khôi phục không kết thúc ở bước đăng nhập lại. Kiểm tra toàn bộ **authenticator, recovery address, quyền, phiên và token**; thu hồi credential trái phép, vô hiệu hóa phiên nghi ngờ, ghi nhận sự cố, thông báo và tăng kiểm soát chống tái chiếm.
+**Handling:** recovery does not end at signing back in. Inspect all **authenticators, recovery addresses, permissions, sessions, and tokens**; revoke unauthorized credentials, invalidate suspicious sessions, log an incident, notify, and strengthen anti-takeover controls.
 
-## 15. Những ngộ nhận cần tránh
+## 15. Misconceptions to Avoid
 
-| Ngộ nhận | Điều đúng cần nhớ |
+| Misconception | Correct fact to remember |
 |---|---|
-| “Quên điện thoại thì chỉ việc tắt MFA vài phút” | Cần backup đủ mức hoặc recovery theo chính sách; bypass là lỗ hổng |
-| “Có SMS, TOTP, push nghĩa là có ba dự phòng độc lập” | Nếu cùng một điện thoại, cả ba có thể cùng mất |
-| “Khóa FIDO2 mới mua dùng được ngay” | Credential phải được gắn và xác minh với đúng tài khoản trước khi dùng |
-| “Mã email khôi phục là MFA AAL2/AAL3” | Recovery riêng; email không phải out-of-band authenticator login theo NIST 2025 |
-| “Một recovery code đủ khôi phục mọi tài khoản” | Tổ hợp recovery phụ thuộc AAL tối đa và IAL, đặc biệt với AAL2/AAL3 |
-| “AAL3 luôn bắt buộc sinh trắc khi recovery” | Quy định NIST đặc biệt về so khớp sinh trắc áp dụng cho AAL3 **kết hợp IAL3** |
-| “Chỉ cần thay mật khẩu là an toàn” | Kẻ xấu có thể giữ phiên, passkey lạ hoặc kênh recovery đã bị thay |
-| “Tìm lại điện thoại thì bật lại ngay” | Thiết bị/seed có thể đã bị xâm phạm; phải đánh giá trước khi tin cậy |
-| “Đã báo mất thì phải được quyền admin ngay” | Báo mất để chặn yếu tố và khôi phục quyền là **hai quyết định khác nhau** |
-| “Helpdesk biết tên nhân viên là xác thực được” | Dữ liệu cá nhân phổ biến không thay phương pháp recovery được bảo vệ |
+| “Forgot phone so just turn off MFA for a few minutes” | Requires sufficient backup or policy-compliant recovery; bypassing is a vulnerability |
+| “Having SMS, TOTP, and push means three independent backups” | On one phone, all three can be lost together |
+| “A newly purchased FIDO2 key works immediately” | Credential must be bound and verified against the exact account before use |
+| “Email recovery code equals AAL2/AAL3 MFA” | Recovery is separate; email is not an out-of-band login authenticator per NIST 2025 |
+| “One recovery code recovers any account” | Recovery combinations depend on max AAL and IAL, especially for AAL2/AAL3 |
+| “AAL3 always mandates biometrics during recovery” | NIST's special biometric matching rule applies to AAL3 **combined with IAL3** |
+| “Changing the password alone makes it safe” | Attackers may hold sessions, rogue passkeys, or altered recovery channels |
+| “Found the phone, just re-enable immediately” | Device/seed may have been compromised; must evaluate before trusting |
+| “Reported loss means instant admin privileges” | Reporting loss to block a factor and restoring privileges are **two separate decisions** |
+| “Helpdesk knowing employee name verifies identity” | Common personal data does not replace protected recovery methods |
 
-## 16. Bài tập tự đánh giá
+## 16. Self-Assessment Exercises
 
-### Bài 1 — Chọn giữa backup và recovery
+### Exercise 1 — Choosing Between Backup and Recovery
 
-Nhân viên mất điện thoại chứa TOTP/push, nhưng có một khóa FIDO2 đã đăng ký và còn hoạt động. Đây là **account recovery** hay xác thực bằng **authenticator dự phòng**? Cần làm gì sau khi truy cập lại?
+An employee loses a phone holding TOTP/push, but has a registered and functioning FIDO2 key. Is this **account recovery** or authenticating with a **backup authenticator**? What should happen after regaining access?
 
-**Đáp án định hướng:** dùng backup đủ mức; thu hồi yếu tố gắn với điện thoại bị mất, đăng ký thiết bị mới đúng quy trình, kiểm tra phiên và kênh recovery. Không cần kích hoạt recovery nếu người dùng vẫn xác thực được theo chính sách.
+**Guided answer:** use the sufficient backup; revoke factors bound to the lost phone, register a new device via proper workflow, and inspect sessions and recovery channels. No need to invoke recovery if the user can still authenticate per policy.
 
-### Bài 2 — Vì sao hai mã email không đủ cho AAL2?
+### Exercise 2 — Why Two Email Codes Do Not Suffice for AAL2
 
-Một tài khoản có AAL tối đa là AAL2, không còn authenticator. Helpdesk gửi hai mã qua cùng một địa chỉ email và gọi đó là “hai yếu tố khôi phục”. Hãy đối chiếu yêu cầu NIST.
+An account has max AAL2 and no remaining authenticators. Helpdesk sends two codes to the same email address and calls them “two recovery factors.” Check against NIST requirements.
 
-**Đáp án:** nhánh recovery AAL2 dùng **hai mã từ hai phương pháp khác nhau**, hoặc một mã cộng một single-factor authenticator vẫn gắn, hoặc reproofing nếu đã proofing. Hai mã cùng phương pháp issued qua email không đáp ứng nhánh **hai phương pháp khác nhau**.
+**Answer:** the AAL2 recovery branch uses **two codes from two different methods**, or one code plus a still-bound single-factor authenticator, or reproofing if previously proofed. Two codes both from the issued-via-email method do not satisfy **two different methods**.
 
-### Bài 3 — Mất khóa ở tài khoản AAL3/IAL3
+### Exercise 3 — Lost Key on an AAL3/IAL3 Account
 
-Một tài khoản được xác minh danh tính ở **IAL3** và có thể xác thực **AAL3**. Người dùng mất toàn bộ khóa. Một nhân viên đề xuất chỉ nhận ảnh giấy tờ qua email. Tại sao quy trình này chưa đáp ứng NIST 2025?
+An account was identity-proofed at **IAL3** and can authenticate at **AAL3**. The user loses all keys. An agent suggests just accepting an ID photo over email. Why does this fail NIST 2025?
 
-**Đáp án:** trường hợp AAL3/IAL3 có yêu cầu **so khớp sinh trắc với mẫu thu tại lần identity proofing trực tiếp có người giám sát ban đầu** theo NIST; có thể yêu cầu thêm bằng chứng. Ảnh giấy tờ gửi email không thay điều kiện đó.
+**Answer:** AAL3/IAL3 requires **biometric comparison against samples captured during the initial on-site attended identity proofing** per NIST; additional evidence may also be required. Emailing ID photos does not satisfy that requirement.
 
-### Bài 4 — Phản ứng khi mất thiết bị nhưng nghi bị chiếm tài khoản
+### Exercise 4 — Responding to Device Loss with Suspected Takeover
 
-Người dùng mất điện thoại; sau đó thấy email báo có authenticator mới và nhiều phiên đăng nhập lạ. Hãy liệt kê ít nhất bốn đối tượng cần kiểm tra sau recovery.
+A user loses their phone; afterward they see emails announcing a new authenticator and unfamiliar login sessions. List at least four items to inspect post-recovery.
 
-**Đáp án:** authenticator đã gắn, phiên và token còn hoạt động, email/số liên hệ recovery, quyền truy cập và lịch sử thay đổi; thu hồi yếu tố hoặc phiên trái phép, gửi cảnh báo và audit.
+**Answer:** bound authenticators, active sessions and tokens, recovery email/phone contacts, access permissions and change history; revoke unauthorized factors or sessions, send alerts, and audit.
 
-### Bài 5 — Thiết kế đường báo mất cho người không còn MFA
+### Exercise 5 — Designing Loss Reporting for Users Without MFA
 
-Một người mất điện thoại không thể hoàn tất AAL2, nhưng cần báo ngay để chặn authenticator. Có nhất thiết đợi phục hồi toàn bộ quyền mới xử lý báo mất không?
+Someone loses their phone and cannot complete AAL2, yet needs to report immediately to block their authenticator. Must they wait until full access is restored before processing the loss report?
 
-**Đáp án:** không. NIST có cơ chế **báo mất/đình chỉ riêng** với điều kiện xác minh phù hợp; việc báo mất **không cấp quyền tài khoản**. Nên chặn rủi ro sớm, sau đó recovery theo IAL/AAL để gắn mới.
+**Answer:** no. NIST has a **separate loss-reporting/suspension mechanism** with appropriate verification conditions; reporting loss **grants no account privileges**. Mitigate risk early, then run IAL/AAL recovery to bind new factors.
 
-### Bài 6 — Chuẩn bị từ trước
+### Exercise 6 — Advance Preparation
 
-Đề xuất phương án cho người dùng thường xuyên đi công tác, có điện thoại thông minh nhưng hay mất sóng và khó chép mã ngắn. Phương án nào vừa giảm mất quyền truy cập vừa giữ bảo đảm?
+Propose a setup for a frequent business traveler who owns a smartphone but often loses cell signal and finds typing short codes difficult. What reduces lockout risk while preserving assurance?
 
-**Gợi ý:** cân nhắc passkey/WebAuthn với user verification và một khóa/thiết bị dự phòng độc lập phù hợp, kiểm thử khả năng tiếp cận, lưu recovery code an toàn; không phụ thuộc độc nhất SMS/push. Verifier vẫn cần kết nối để hoàn thành xác thực từ xa.
+**Hint:** consider passkeys/WebAuthn with user verification and a suitable independent backup key/device, test accessibility, store recovery codes safely; avoid relying solely on SMS/push. Note that the verifier still needs connectivity to complete remote authentication.
 
-## 17. Checklist triển khai khôi phục quyền truy cập
+## 17. Access Recovery Implementation Checklist
 
-- [ ] Phân biệt **mất kênh**, **mất authenticator**, **mất toàn bộ yếu tố** và **nghi bị chiếm tài khoản**.
-- [ ] Có đường **báo mất để đình chỉ yếu tố** trước khi hoàn tất phục hồi quyền truy cập.
-- [ ] Người dùng có backup đã gắn đủ mức thì dùng backup; không tự kích hoạt recovery không cần thiết.
-- [ ] Tài khoản thiếu toàn bộ yếu tố chỉ vào **recovery** qua phương pháp và tổ hợp phù hợp IAL/AAL.
-- [ ] Saved code có entropy đúng yêu cầu, được hash ở verifier, giới hạn thử, dùng một lần và cấp mã mới sau khi dùng.
-- [ ] Issued code có hạn theo kênh, giới hạn thử và được gửi đến địa chỉ recovery đã xác minh.
-- [ ] Recovery contact và repeated identity proofing chỉ dùng khi điều kiện áp dụng được đáp ứng.
-- [ ] Với AAL2 và AAL3/IAL3, đã kiểm tra **quy định phục hồi cụ thể**, không dùng một mã email chung cho mọi tài khoản.
-- [ ] Helpdesk không thu OTP/seed/PIN/recovery code qua ticket hay điện thoại; không đổi liên hệ trước xác minh.
-- [ ] Binding thiết bị mới được kiểm chứng đúng người/thiết bị, lưu sự kiện và thông báo độc lập.
-- [ ] Authenticator mất hoặc nghi lộ được thu hồi; phiên/token và yếu tố khôi phục cũ được đánh giá lại.
-- [ ] Có ít nhất hai địa chỉ thông báo và thực hiện quy tắc thông báo khôi phục theo chuẩn/chính sách áp dụng.
-- [ ] Recovery có lối tiếp cận phù hợp cho người không có smartphone hoặc cần công cụ trợ năng.
-- [ ] Đã diễn tập các ca mất điện thoại, mất khóa bảo mật, mất tất cả, recovery giả và sự cố IdP trên tài khoản lab.
-- [ ] Có ghi audit, giới hạn thử, cảnh báo, theo dõi thời gian phục hồi và quản lý ngoại lệ có thời hạn.
+- [ ] Distinguish **channel loss**, **authenticator loss**, **loss of all factors**, and **suspected account compromise**.
+- [ ] Provide a **loss-reporting path to suspend factors** prior to completing full access recovery.
+- [ ] Users with sufficient bound backups use backups; avoid unnecessarily triggering recovery.
+- [ ] Accounts missing all factors enter **recovery** via IAL/AAL-appropriate methods and combinations.
+- [ ] Saved codes have required entropy, are hashed at the verifier, rate-limited, single-use, and replaced after use.
+- [ ] Issued codes have channel-based expirations, attempt limits, and go to verified recovery addresses.
+- [ ] Recovery contacts and repeated identity proofing are used only when applicable preconditions are met.
+- [ ] For AAL2 and AAL3/IAL3, verify **specific recovery rules**, never applying a single email code across all accounts.
+- [ ] Helpdesk never collects OTPs/seeds/PINs/recovery codes via tickets or phone; never changes contacts before verification.
+- [ ] Binding new devices verifies the right person/device, logs events, and notifies independently.
+- [ ] Lost or suspected exposed authenticators are revoked; old sessions/tokens and recovery factors are re-evaluated.
+- [ ] Maintain at least two notification addresses and enforce recovery notification rules per applicable standard/policy.
+- [ ] Recovery offers accessible paths for people without smartphones or needing assistive tools.
+- [ ] Tabletop exercises run for lost phone, lost security key, all lost, fake recovery, and IdP outages on lab accounts.
+- [ ] Audit logging, attempt limits, alerts, recovery time tracking, and time-bounded exception management are in place.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): mất/hỏng/thu hồi authenticator, các phương thức recovery, yêu cầu theo IAL/AAL và thông báo tài khoản.
-- [NIST SP 800-63B-4 — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): khác biệt giữa authenticator, OTP, out-of-band và yêu cầu bảo vệ bí mật.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL1/AAL2/AAL3 và lựa chọn phương thức đáp ứng mức yêu cầu.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): thiết kế reset/recovery an toàn, tránh tự đăng nhập, xử lý phiên sau nghi chiếm tài khoản.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): recovery codes, backup factors, thay authenticator và tránh bỏ qua MFA.
-- [W3C — WCAG 2.2](https://www.w3.org/TR/WCAG22/): khả năng tiếp cận trong các luồng xác thực và khôi phục.
+- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): authenticator loss/damage/revocation, recovery methods, IAL/AAL requirements, and account notifications.
+- [NIST SP 800-63B-4 — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): differences among authenticators, OTP, out-of-band, and secret protection requirements.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL1/AAL2/AAL3 and method selection meeting required levels.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): secure reset/recovery design, avoiding auto-login, post-compromise session handling.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): recovery codes, backup factors, replacing authenticators, and avoiding MFA bypass.
+- [W3C — WCAG 2.2](https://www.w3.org/TR/WCAG22/): accessibility in authentication and recovery flows.

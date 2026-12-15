@@ -1,41 +1,41 @@
-# Thực hiện security requirement review
+# Performing a Security Requirement Review
 
-## 1. Mục tiêu bài thực hành
+## 1. Practice Exercise Objectives
 
-Security requirement review là hoạt động đánh giá yêu cầu bảo mật trước khi chúng trở thành đầu vào chính thức cho thiết kế, triển khai và kiểm thử. Người review cần xác định yêu cầu có giải quyết đúng rủi ro, có diễn đạt rõ hành vi, có thực hiện được và có bằng chứng nghiệm thu hay không.
+A security requirement review evaluates security requirements before they become formal inputs to design, implementation, and testing. Reviewers determine whether requirements address the right risks, express behaviors clearly, are feasible, and have acceptance evidence.
 
-Một bộ yêu cầu có nhiều từ như “an toàn”, “mã hóa”, “phân quyền” vẫn có thể bỏ sót truy cập chéo tenant, rò rỉ qua log hoặc hành vi bỏ qua kiểm tra khi dịch vụ phụ thuộc gặp lỗi. Review có giá trị khi những khoảng trống đó được chuyển thành phát hiện có bằng chứng, yêu cầu sửa cụ thể và quyết định có người chịu trách nhiệm.
+A requirement set filled with words like "secure", "encrypted", and "authorized" can still miss cross-tenant access, log leakage, or check-skipping behavior when dependencies fail. Reviews add value when such gaps turn into evidenced findings, concrete requirement edits, and owned decisions.
 
-Sau bài thực hành tổng hợp này, bạn cần:
+After this integrated practice exercise, you should be able to:
 
-- Chuẩn bị được gói đầu vào và phạm vi review, gồm mục tiêu an toàn thông tin, mô hình đe dọa, luồng dữ liệu và tiêu chí nghiệp vụ.
-- Phân biệt lỗi chất lượng đặc tả, thiếu kiểm soát rủi ro, quyết định kiến trúc chưa rõ và thiếu bằng chứng thực hiện.
-- Phát hiện yêu cầu mơ hồ, thiếu điều kiện, mâu thuẫn, không kiểm chứng được hoặc quá phụ thuộc vào một giải pháp chưa được chứng minh.
-- Viết nhận xét có thể hành động và sửa yêu cầu thành đặc tả đo được.
-- Truy vết từ rủi ro đến yêu cầu, vị trí thực thi, ca kiểm thử và quyết định review.
-- Xử lý ngoại lệ, chấp nhận rủi ro và mở lại review khi có thay đổi trong vòng đời phát triển.
+- Prepare review input packages and scope, including security goals, threat models, data flows, and business criteria.
+- Distinguish spec-quality defects, missing risk controls, unclear architectural decisions, and lacking execution evidence.
+- Detect vague, under-conditioned, conflicting, unverifiable, or overly implementation-bound requirements.
+- Write actionable comments and rewrite requirements into measurable specifications.
+- Trace from risks to requirements, enforcement locations, test cases, and review decisions.
+- Handle exceptions, risk acceptance, and reopening reviews upon changes in the development lifecycle.
 
-Bài dùng một tình huống giả định tự chứa. Các ngưỡng và lựa chọn sản phẩm là giả định để luyện cách review, không phải tiêu chuẩn chung cho mọi ứng dụng.
+This exercise uses a self-contained hypothetical scenario. Thresholds and product choices are assumptions to practice reviewing, not universal standards for every application.
 
-## 2. Phân biệt các loại review và kết quả của chúng
+## 2. Distinguishing Review Types and Their Outcomes
 
-| Hoạt động | Câu hỏi chính | Bằng chứng điển hình |
+| Activity | Primary question | Typical evidence |
 | --- | --- | --- |
-| Review yêu cầu bảo mật | Hệ thống phải bảo vệ điều gì, trong điều kiện nào, kiểm chứng ra sao? | Đặc tả, mô hình đe dọa, tiêu chí chấp nhận, truy vết |
-| Review thiết kế | Kiến trúc được đề xuất có thể thực hiện những yêu cầu đó không? | Luồng dữ liệu, ranh giới tin cậy, giao thức, quyết định kiến trúc |
-| Review mã nguồn | Mã có thực hiện đúng thiết kế/yêu cầu và có lỗi triển khai không? | Diff, code, cấu hình, phân tích luồng |
-| Kiểm thử bảo mật | Hệ thống đang chạy phản ứng thế nào với các ca đã xác định? | Request/response, kết quả kiểm thử, dấu vết và trạng thái dữ liệu |
-| Quyết định phát hành | Những điều kiện của bản phát hành đã đạt hoặc được chấp nhận có thẩm quyền chưa? | Kết quả review, kiểm thử, vận hành, ngoại lệ và rủi ro tồn dư |
+| Security requirement review | What must the system protect, under which conditions, and how is it verified? | Specs, threat models, acceptance criteria, traceability |
+| Design review | Can the proposed architecture fulfill those requirements? | Data flows, trust boundaries, protocols, architectural decisions |
+| Source-code review | Does the code implement the design/requirements accurately and safely? | Diffs, code, configs, flow analysis |
+| Security testing | How does the running system respond to defined cases? | Requests/responses, test results, trails, and data states |
+| Release decision | Have release conditions passed or been accepted under proper authority? | Review results, testing, operations, exceptions, and residual risk |
 
-Một yêu cầu có thể được chấp thuận về nội dung khi chưa có mã. Điều đó chỉ nói rằng yêu cầu đủ rõ để tiếp tục công việc, không chứng minh sản phẩm đã đáp ứng yêu cầu. Ngược lại, một ca thử tình cờ thành công không sửa được đặc tả đang bỏ ngỏ hành vi quan trọng.
+A requirement can be approved for content before code exists. That states only that the requirement is clear enough to proceed, not that the product satisfies it. Conversely, one lucky passing test cannot fix a spec leaving critical behavior ambiguous.
 
-Đầu ra của buổi review gồm phiên bản yêu cầu đã xem xét, sổ phát hiện, quyết định trên từng điểm, người chịu trách nhiệm, hạn xử lý và điều kiện cần kiểm chứng ở bước sau. Không dùng một dấu “approved” chung cho mọi mức bảo đảm.
+Review outputs comprise the reviewed requirement version, findings register, per-item decisions, owners, due dates, and verification conditions for subsequent steps. Never apply a single blanket "approved" stamp across all assurance levels.
 
-## 3. Tình huống: chức năng xuất dữ liệu hỗ trợ khách hàng
+## 3. Scenario: Customer Support Data Export Feature
 
-Một nền tảng hỗ trợ khách hàng phục vụ nhiều doanh nghiệp. Mỗi doanh nghiệp là một tenant. Người dùng có thể xem các ticket trong nhóm được cấp quyền. Nhóm sản phẩm muốn bổ sung chức năng xuất dữ liệu để người có quyền phân tích tải về một gói dữ liệu.
+A customer support platform serves multiple enterprises. Each enterprise is a tenant. Users can view tickets within granted groups. The product team wants to add data exports so authorized analysts can download a data bundle.
 
-Các endpoint dự kiến:
+Planned endpoints:
 
 ```http
 POST /v1/exports
@@ -43,277 +43,276 @@ GET /v1/exports/{export_id}
 GET /v1/exports/{export_id}/download
 ```
 
-Tác vụ xuất chạy bất đồng bộ. Worker đọc ticket, tạo artifact trong object storage và cập nhật trạng thái job. Client xem trạng thái rồi tải artifact. Artifact là sản phẩm có dữ liệu nhạy cảm, không phải một đường dẫn có thể công khai chỉ vì khó đoán.
+Export jobs run asynchronously. Workers read tickets, create artifacts in object storage, and update job status. Clients check status then download artifacts. Artifacts contain sensitive data, not links safely exposed merely because they are hard to guess.
 
-### 3.1. Các quyết định nghiệp vụ đã được xác nhận
+### 3.1. Confirmed Business Decisions
 
-- Chỉ principal đã xác thực, còn hoạt động và có quyền `ticket:export` mới được tạo job.
-- Tenant được lấy từ ngữ cảnh xác thực đã xác minh. Bộ lọc client không được mở rộng phạm vi tenant hoặc nhóm của người gọi.
-- Mỗi job thuộc một tenant và một người tạo. Trong phiên bản này chỉ người tạo còn đủ quyền mới xem trạng thái hoặc tải kết quả; không có quyền quản trị tải thay mặc định.
-- Phạm vi dòng dữ liệu là giao giữa bộ lọc nghiệp vụ và các ticket người gọi được phép xuất. Các trường nhạy cảm như email người yêu cầu chỉ được đưa vào khi có thêm quyền `ticket:export_sensitive`.
-- Định dạng tải xuống của phiên bản này là JSON Lines: mỗi dòng là một JSON object được serialize đúng định dạng. Không tự bổ sung HTML, CSV hoặc một định dạng bảng tính khác.
-- Artifact dùng được tối đa 24 giờ từ `ready_at`, không gia hạn khi tải lại. Dịch vụ phải xóa artifact khỏi storage hoạt động và các replica phục vụ trong vòng 1 giờ sau khi hết hạn.
-- Mọi request và luồng tải dài phải phản ánh việc thu hồi quyền trong thời gian không quá 60 giây theo cơ chế được đặc tả; không cam kết lấy lại các byte người dùng đã tải trước đó.
-- Giới hạn mỗi artifact là 100000 dòng và 100 MiB dữ liệu JSONL chưa nén. Không âm thầm cắt bớt kết quả rồi báo job thành công.
+- Only authenticated, active principals holding `ticket:export` permission may create jobs.
+- Tenant comes from the verified authentication context. Client filters must not expand the caller's tenant or group scope.
+- Each job belongs to one tenant and one creator. In this version, only the creator still holding sufficient permissions may view status or download results; there is no default admin download-on-behalf right.
+- Row scope is the intersection of business filters and tickets the caller is permitted to export. Sensitive fields such as requester email are included only with additional `ticket:export_sensitive` permission.
+- Download format in this version is JSON Lines: each line is a properly serialized JSON object. Never automatically add HTML, CSV, or spreadsheet formats.
+- Artifacts remain usable for at most 24 hours from `ready_at`, not extended on re-downloads. The service must delete artifacts from active storage and serving replicas within 1 hour after expiration.
+- All requests and long-lived download streams must reflect permission revocation within at most 60 seconds via the specified mechanism; no promise to reclaim bytes already downloaded earlier.
+- Each artifact is capped at 100,000 lines and 100 MiB of uncompressed JSONL data. Never silently truncate results and report job success.
 
-Những quyết định này là đầu vào của tình huống. Nếu học viên muốn thay đổi, phải ghi đề xuất và tác động để chủ sản phẩm quyết định, không tự sửa giả định chỉ để làm một yêu cầu dễ đạt hơn.
+These decisions are scenario inputs. If learners wish to change them, record proposals and impacts for product owners to decide—never quietly alter assumptions just to make a requirement easier to satisfy.
 
-### 3.2. Dữ liệu và ranh giới tin cậy
+### 3.2. Data and Trust Boundaries
 
-| Thành phần | Dữ liệu hoặc quyết định nhạy cảm | Ranh giới cần review |
+| Component | Sensitive data or decisions | Boundary to review |
 | --- | --- | --- |
-| Client | Bộ lọc, ID job, request retry | Client không tự chứng minh tenant/quyền |
-| API | Danh tính, quyền, metadata job | Xác thực khác với quyền trên đối tượng cụ thể |
-| Worker | Phạm vi dòng/trường, trạng thái công việc | Message trong queue không thay thế kiểm tra quyền và hợp đồng |
-| Object storage | Artifact nhiều ticket, có thể có dữ liệu cá nhân | Biết object key không đồng nghĩa có quyền đọc |
-| Gateway tải xuống | Quyền hiện tại, TTL, phạm vi artifact | Truy cập phải đi qua kiểm soát, kể cả retry/range request |
-| Log/audit | Ai xuất/tải gì, lỗi, lịch sử quyết định | Không đưa nguyên nội dung xuất hoặc token vào log |
-| Backup/recovery | Job, quyền cũ và artifact lịch sử | Restore không làm sống lại quyền hoặc artifact đã hết hạn |
+| Client | Filters, job ID, retry requests | Client never proves tenant or permissions itself |
+| API | Identity, permissions, job metadata | Authentication differs from object-level permissions |
+| Worker | Row/field scope, job status | Queue messages do not replace permission and contract checks |
+| Object storage | Multi-ticket artifacts, potentially containing personal data | Knowing an object key does not mean having read permission |
+| Download gateway | Current permissions, TTL, artifact scope | Access must pass controls, including retries/range requests |
+| Logs/audit | Who exported/downloaded what, errors, decision history | Never put raw export contents or tokens into logs |
+| Backup/recovery | Jobs, old permissions, historical artifacts | Restore must not revive expired permissions or artifacts |
 
-### 3.3. Mô hình đe dọa tóm tắt
+### 3.3. Summary Threat Model
 
-| Mã | Hành vi đe dọa/sai sót | Hậu quả |
+| ID | Threat behavior or defect | Consequence |
 | --- | --- | --- |
-| R-01 | Đổi `tenant_id`, bộ lọc hoặc ID job để trỏ sang tenant khác | Xuất hoặc đọc dữ liệu ngoài tenant |
-| R-02 | Người dùng chỉ xem được nhóm A nhưng worker xuất cả tenant | Mở rộng phạm vi quyền khi xử lý nền |
-| R-03 | Tải artifact sau khi người tạo mất quyền hoặc ticket đổi nhóm | Quyền cũ tiếp tục cấp dữ liệu |
-| R-04 | Link tải là bearer token dài hạn, bucket hoặc fallback công khai | Người không được cấp quyền vẫn tải được |
-| R-05 | Log nguyên payload, header hoặc artifact | Lộ dữ liệu qua hệ thống quan sát |
-| R-06 | Export rất lớn hoặc gửi nhiều job | Cạn CPU, storage, queue và ảnh hưởng tenant khác |
-| R-07 | Retry hoặc crash tạo nhiều job/artifact và trạng thái không nhất quán | Tác vụ lặp, file dở dang bị phát hành |
-| R-08 | Backup/restore khôi phục credential, quyền và artifact đã hết hạn | Dữ liệu cũ bị phục vụ lại trái chính sách |
-| R-09 | Mất dịch vụ phân quyền nhưng hệ thống bỏ kiểm tra để giữ khả dụng | Truy cập vượt quyền trong lúc sự cố |
-| R-10 | Chính sách, worker và kiểm thử dùng các phiên bản phạm vi khác nhau | Kiểm soát không nhất quán, bằng chứng không còn phù hợp |
+| R-01 | Swapping `tenant_id`, filters, or job ID to point to another tenant | Exporting or reading out-of-tenant data |
+| R-02 | User sees group A only yet worker exports whole tenant | Scope escalation during background processing |
+| R-03 | Downloading artifact after creator loses permissions or ticket moves groups | Old permissions continue serving data |
+| R-04 | Download link is a long-lived bearer token, public bucket, or fallback | Unauthorized users can download |
+| R-05 | Logging full payloads, headers, or artifacts | Data leakage via observability systems |
+| R-06 | Huge exports or submitting many jobs | Exhausting CPU, storage, queues, and impacting other tenants |
+| R-07 | Retries or crashes create duplicate jobs/artifacts and inconsistent states | Duplicate jobs, partial files published |
+| R-08 | Backup/restore restores revoked credentials, permissions, and expired artifacts | Stale data served against policy |
+| R-09 | Losing authorization service causes system to skip checks for availability | Over-privileged access during outages |
+| R-10 | Policies, workers, and tests use different scope versions | Inconsistent controls; obsolete evidence |
 
-## 4. Gói yêu cầu ban đầu để học viên review
+## 4. Initial Requirements Package for Learners to Review
 
-Đây là bản nháp `EXPORT-DRAFT-0.1`, cố ý chứa điểm thiếu và mâu thuẫn. Nó là dữ liệu của bài tập, không phải đặc tả được khuyến nghị.
+This is draft `EXPORT-DRAFT-0.1`, intentionally containing omissions and contradictions. It is exercise material, not a recommended specification.
 
-| Mã nháp | Nội dung ban đầu |
+| Draft ID | Initial text |
 | --- | --- |
-| D-01 | Chức năng export phải an toàn và theo thông lệ tốt. |
-| D-02 | Người dùng đăng nhập được xuất dữ liệu theo bộ lọc; request có thể gửi `tenant_id` để worker biết doanh nghiệp. |
-| D-03 | Worker dùng tài khoản dịch vụ có quyền đọc toàn bộ ticket để xử lý nhanh. |
-| D-04 | Người biết ID job có thể xem trạng thái; ID là UUID nên khó đoán. |
-| D-05 | Link tải được ký và dùng được trong 7 ngày; khi dịch vụ phân quyền lỗi có thể dùng link trực tiếp tới storage. |
-| D-06 | Artifact được mã hóa và tự xóa sau một thời gian phù hợp. |
-| D-07 | Ghi toàn bộ request, response và header để điều tra khi có lỗi. |
-| D-08 | Job phải chạy nhanh, retry tự động và không gây ảnh hưởng hệ thống. |
-| D-09 | Backup hằng đêm; khi restore chỉ cần kiểm tra file còn mở được. |
-| D-10 | QA xác nhận export thành công trước phát hành. |
+| D-01 | Export functionality must be secure and follow best practices. |
+| D-02 | Logged-in users may export data by filters; requests can send `tenant_id` so the worker knows the enterprise. |
+| D-03 | The worker uses a service account with permission to read all tickets for fast processing. |
+| D-04 | Anyone knowing a job ID may view status; IDs are UUIDs so they are hard to guess. |
+| D-05 | Download links are signed and valid for 7 days; if the authz service fails, direct storage links can be used. |
+| D-06 | Artifacts are encrypted and auto-delete after an appropriate duration. |
+| D-07 | Log all requests, responses, and headers to investigate errors. |
+| D-08 | Jobs must run fast, auto-retry, and not impact the system. |
+| D-09 | Daily nightly backups; on restore, just verify files still open. |
+| D-10 | QA confirms export succeeds prior to release. |
 
-Không sửa chỉ bằng cách thêm từ “server-side”, “zero trust” hoặc “mã hóa mạnh”. Cần chỉ ra điều kiện cụ thể bị thiếu, rủi ro xuất hiện và thay đổi nào khiến yêu cầu có thể được thực thi/kiểm chứng.
+Do not fix merely by inserting words like "server-side", "zero trust", or "strong encryption". Identify the missing concrete conditions, resulting risks, and edits making requirements enforceable and verifiable.
 
-Ví dụ, “worker có quyền đọc toàn bộ ticket” có thể là mô tả quyền hạ tầng trong một thiết kế, nhưng không được trở thành quyền nghiệp vụ của người yêu cầu export. Reviewer phải hỏi đường dữ liệu nào giữ phạm vi người dùng, nó được xác minh ở đâu và lỗi quyền diễn ra thế nào.
+For example, "worker has permission to read all tickets" may describe infrastructure rights in a design, yet must never become the requester's business permissions. Reviewers must ask which data path preserves user scope, where it is verified, and how permission errors behave.
 
-## 5. Chuẩn bị và phương pháp review
+## 5. Preparation and Review Method
 
-### 5.1. Chốt phạm vi và baseline
+### 5.1. Lock Scope and Baseline
 
-Người điều phối ghi rõ tính năng, endpoint, loại dữ liệu, vai trò, môi trường, phiên bản yêu cầu và các giả định. Gói review cần có mô hình đe dọa, sơ đồ luồng dữ liệu, ma trận quyền, vòng đời artifact, mục tiêu logging/recovery và những quyết định còn mở.
+The coordinator documents features, endpoints, data types, roles, environments, requirement versions, and assumptions. The review package needs threat models, data flow diagrams, permission matrices, artifact lifecycles, logging/recovery targets, and open decisions.
 
-Nếu một đầu vào còn thiếu, ghi mức ảnh hưởng. Thiếu toàn bộ mô hình quyền có thể ngăn kết luận về tính đầy đủ; thiếu một sơ đồ trình bày đẹp chưa chắc ngăn review nếu luồng và ranh giới đã rõ bằng văn bản. Tiếp tục phần có đủ căn cứ và đánh dấu phạm vi chưa thể kết luận.
+If an input is missing, record its impact. Missing the entire permission model may block completeness verdicts; lacking a pretty presentation diagram does not necessarily block review if flows and boundaries are textually clear. Proceed on grounded sections and flag scope that cannot yet be concluded.
 
-Phân biệt ba loại câu:
+Distinguish three statement types:
 
-- **Sự kiện đã được xác nhận:** sản phẩm chỉ cho người tạo tải artifact.
-- **Giả định cần xác minh:** gateway có thể dừng stream khi quyền đổi.
-- **Quyết định còn mở:** thành phần nào quản lý phiên bản phạm vi dữ liệu.
+- **Confirmed fact:** product allows only creators to download artifacts.
+- **Assumption to verify:** gateway can stop streams when permissions change.
+- **Open decision:** which component manages data-scope versions.
 
-Không biến một giả định thành điều đã bảo đảm bằng cách viết lại nó ở dạng khẳng định.
+Never turn an assumption into a guarantee merely by rewriting it in assertive prose.
 
-### 5.2. Review theo hai chiều
+### 5.2. Two-Directional Review
 
-**Chiều từ rủi ro xuống:** với từng rủi ro, tìm yêu cầu ngăn chặn/giới hạn, điểm thực thi và cách thử. Chiều này phát hiện lỗ hổng bao phủ.
+**Top-down from risks:** for each risk, locate requirements preventing/bounding it, enforcement points, and test methods. This direction catches coverage gaps.
 
-**Chiều từ yêu cầu lên:** với từng yêu cầu, tìm mục tiêu nghiệp vụ/rủi ro mà nó phục vụ, điều kiện áp dụng, hành vi, vị trí và bằng chứng. Chiều này phát hiện câu thừa, mơ hồ, xung đột hoặc không khả thi.
+**Bottom-up from requirements:** for each requirement, locate the business goal/risk it serves, applicability conditions, behaviors, locations, and evidence. This direction catches redundant, vague, conflicting, or infeasible clauses.
 
-Hai chiều cần đi cùng nhau. Một bộ câu đều viết rõ vẫn có thể bỏ sót quyền trên endpoint tải xuống; một danh sách rủi ro đầy đủ vẫn chưa đủ nếu các yêu cầu chỉ ghi “phải bảo mật”.
+Both directions belong together. Well-written clauses can still omit permissions on the download endpoint; a complete risk list still falls short if requirements merely say "must be secure".
 
-### 5.3. Các tiêu chí đánh giá một yêu cầu
+### 5.3. Criteria for Evaluating a Requirement
 
-| Tiêu chí | Câu hỏi review | Ví dụ lỗi |
+| Criterion | Review question | Example defect |
 | --- | --- | --- |
-| Cần thiết và đúng phạm vi | Nó bảo vệ tài sản/rủi ro nào? | Bắt thêm công nghệ nhưng không liên hệ mục tiêu |
-| Rõ chủ thể | Ai phải thực hiện: API, worker, gateway hay storage? | Chỉ viết “kiểm tra quyền” |
-| Rõ điều kiện | Áp dụng cho thao tác, vai trò và trạng thái nào? | Chỉ xét tạo job, bỏ download/retry |
-| Đơn nghĩa và có ngưỡng | Hai đội có hiểu cùng hành vi không? | “Xóa sớm”, “chạy nhanh”, “log đầy đủ” |
-| Đủ hành vi lỗi | Nếu kiểm tra thất bại hoặc phụ thuộc hỏng thì sao? | Mất quyền thì trả link trực tiếp |
-| Nhất quán | Có mâu thuẫn yêu cầu khác hoặc nghiệp vụ không? | TTL 7 ngày nhưng chính sách giữ 24 giờ |
-| Khả thi | Có cơ chế, năng lực và phụ thuộc đáp ứng được không? | Thu hồi tức thì với link không qua kiểm soát |
-| Kiểm chứng được | Có dữ liệu, thao tác và kỳ vọng PASS/FAIL không? | “QA thử export thành công” |
-| Truy vết và quản lý đổi | Có mã, nguồn, chủ sở hữu và phiên bản không? | Không biết thay đổi quyền ảnh hưởng ca thử nào |
+| Necessary and in scope | Which asset/risk does it protect? | Mandating extra tech without tying to goals |
+| Clear actor | Who must enforce: API, worker, gateway, or storage? | Writing only "check permissions" |
+| Clear conditions | Applies to which actions, roles, and states? | Covering job creation only, omitting download/retries |
+| Unambiguous with thresholds | Do two teams interpret the exact same behavior? | "Delete soon", "run fast", "complete logs" |
+| Sufficient failure behavior | What if checks fail or dependencies break? | On lost permissions, serve direct link |
+| Consistent | Any conflicts with other requirements or business rules? | 7-day TTL yet 24-hour retention policy |
+| Feasible | Can mechanisms, capacity, and dependencies satisfy it? | Instant revocation on uncontrolled links |
+| Verifiable | Are there data, actions, and PASS/FAIL expectations? | "QA tests export succeeds" |
+| Traceable and change-managed | Are there IDs, sources, owners, and versions? | Unknown which test cases are affected by permission edits |
 
-Một yêu cầu quá dài nên tách thành các mệnh đề có thể kiểm chứng riêng. Ngược lại, tách quá nhỏ nhưng bỏ mất quan hệ giữa chúng cũng có thể làm mất bất biến quan trọng, chẳng hạn “tenant từ server” phải đi cùng “mọi truy vấn và artifact giữ đúng tenant đó”.
+An overly long requirement should split into independently verifiable clauses. Conversely, splitting too finely while losing relationships between clauses can lose key invariants, e.g., "tenant from server" must pair with "all queries and artifacts preserve that tenant".
 
-## 6. Viết phát hiện review có thể hành động
+## 6. Writing Actionable Review Findings
 
-### 6.1. Cấu trúc một phát hiện
+### 6.1. Structure of a Finding
 
-Một nhận xét tốt chỉ đúng vị trí, dẫn căn cứ trong baseline, giải thích hậu quả, đề nghị thay đổi và nêu cách xác nhận đã xử lý. Tránh nhận xét chỉ có “cần bảo mật hơn” hoặc chỉ tên một công nghệ.
+A good comment pinpoints location, cites baseline grounds, explains consequences, proposes changes, and states how fixes are verified. Avoid comments like "needs more security" or naming only a technology.
 
-Ví dụ đầy đủ:
+Full example:
 
 ```text
 Finding: F-03
-Nguồn: EXPORT-DRAFT-0.1 / D-04
-Loại: Thiếu yêu cầu phân quyền trên đối tượng
-Quan sát: D-04 cho phép người biết ID job xem trạng thái,
-          chưa yêu cầu so tenant và người tạo với principal hiện tại.
-Rủi ro: Người dùng có ID của job khác có thể xem metadata hoặc lần tới artifact.
-Căn cứ: Quyết định nghiệp vụ chỉ cho người tạo còn đủ quyền xem/tải;
-        ID khó đoán không phải bằng chứng cấp quyền.
-Đề nghị: Đặc tả kiểm tra tenant + owner trên cả endpoint trạng thái và download;
-         thống nhất lỗi công khai cho ID không tồn tại và ID ngoài quyền.
-Owner: Đội API
-Xác nhận sửa đặc tả: Có mã yêu cầu, vị trí thực thi, hành vi lỗi và ca thử chéo owner/tenant.
-Bằng chứng triển khai cần ở bước sau: Request/response và kiểm tra không phát byte artifact.
+Source: EXPORT-DRAFT-0.1 / D-04
+Type: Missing object-level authorization requirement
+Observation: D-04 lets anyone knowing a job ID view status,
+             without requiring tenant and creator match against current principal.
+Risk: Users obtaining another job's ID can view metadata or pivot to artifacts.
+Basis: Business decisions allow only creators still holding permissions to view/download;
+       unpredictable IDs are not authorization proof.
+Recommendation: Specify tenant + owner checks on both status and download endpoints;
+                unify public errors for non-existent and unauthorized IDs.
+Owner: API Team
+Spec-fix verification: Has requirement ID, enforcement point, error behavior, and cross-owner/tenant cases.
+Implementation evidence needed later: Request/response and checks proving zero artifact bytes served.
 ```
 
-Phát hiện trên chỉ ra thiếu sót trong yêu cầu. Nó chưa khẳng định có lỗ hổng đã khai thác được trong mã đang chạy, vì tình huống chưa cung cấp bằng chứng triển khai.
+This finding identifies a gap in requirements. It does not assert an exploitable vulnerability in running code because the scenario provides no implementation evidence.
 
-### 6.2. Mức ảnh hưởng, độ tin cậy và ưu tiên
+### 6.2. Impact, Confidence, and Priority
 
-Không dùng một mức “High” để thay cho mọi lý do. Nên tách:
+Never use a single "High" label in place of reasoning. Separate:
 
-- **Ảnh hưởng rủi ro:** hậu quả nếu hệ thống thực hiện đúng phần đặc tả đang thiếu/sai, xét dữ liệu và phạm vi bị tác động.
-- **Độ tin cậy:** đã thấy câu mâu thuẫn rõ trong yêu cầu, hay mới là giả định về thiết kế cần xác minh.
-- **Ưu tiên xử lý/gate:** điểm này phải giải quyết trước chốt yêu cầu, trước thiết kế hay trước phát hành.
+- **Risk impact:** consequences if the system implements the flawed/missing spec accurately, considering affected data and blast radius.
+- **Confidence:** clear contradiction directly seen in requirements versus a design assumption needing verification.
+- **Remediation priority/gate:** must resolve before locking requirements, before design, or before release.
 
-Ví dụ, D-05 cho phép fallback trực tiếp khi phân quyền lỗi là một mâu thuẫn rõ với mô hình quyền. Độ tin cậy về lỗi đặc tả cao. Mức khai thác thực tế vẫn phụ thuộc cách link/storage được triển khai. Một đánh giá có trách nhiệm ghi cả hai điều đó.
+For example, D-05 allowing direct fallback when authorization fails directly contradicts the permission model. Spec-defect confidence is high. Actual exploitability still depends on how links/storage are built. A responsible assessment states both.
 
-Lỗi văn phong có thể ưu tiên thấp nếu không đổi nghĩa. Thiếu toàn bộ giới hạn phạm vi tenant là điểm chặn baseline yêu cầu của tính năng này. Khi phân loại, giải thích điều kiện và tác động, không chỉ dựa vào số từ bị thiếu.
+Editorial typos can be low priority if meaning stays intact. Missing all tenant-scope bounds blocks the feature's requirement baseline. When classifying, explain conditions and impacts rather than counting missing words.
 
-### 6.3. Sổ phát hiện mẫu
+### 6.3. Sample Findings Register
 
-| Mã | Nguồn | Phát hiện và căn cứ | Rủi ro/loại lỗi | Điều kiện xử lý |
+| ID | Source | Finding and basis | Risk/defect type | Resolution condition |
 | --- | --- | --- | --- | --- |
-| F-01 | D-01, D-10 | “An toàn”, “QA xác nhận thành công” không có điều kiện PASS/FAIL | Thiếu khả năng nghiệm thu, bao phủ R-10 chưa chứng minh | Viết yêu cầu có mã, ma trận truy vết và ca âm/biên |
-| F-02 | D-02, D-03 | Tenant từ client và tài khoản worker toàn quyền chưa có hợp đồng giữ phạm vi người yêu cầu | Ảnh hưởng cao: R-01, R-02 | Tenant từ ngữ cảnh tin cậy; xác minh dòng/trường tại API và worker |
-| F-03 | D-04 | UUID được dùng như lý do bỏ quyền trên job | Ảnh hưởng cao: R-01, R-04 | Kiểm tra tenant/owner cho trạng thái và tải; thống nhất lỗi |
-| F-04 | D-05 | TTL 7 ngày mâu thuẫn 24 giờ; link trực tiếp không đáp ứng thu hồi và fallback bỏ kiểm tra | Ảnh hưởng cao: R-03, R-04, R-09 | Chốt đường tải có kiểm soát, TTL và giới hạn thu hồi 60 giây |
-| F-05 | D-06 | Thiếu vị trí mã hóa, quyền khóa, mốc TTL, thời hạn xóa và phạm vi bản sao | R-04, R-08; chưa đủ đặc tả vòng đời | Tách mã hóa/quyền/lifecycle; định nghĩa storage hoạt động và backup |
-| F-06 | D-07 | Log mọi header/body chứa token và dữ liệu xuất | Ảnh hưởng cao: R-05 | Danh sách metadata được phép, kiểm thử không có dữ liệu nhạy cảm |
-| F-07 | D-08 | Không có quota, deadline, trạng thái retry và điều kiện artifact hoàn chỉnh | R-06, R-07 | Có ngưỡng, phép phân xử nguyên tử và kiểm thử crash/retry |
-| F-08 | D-09 | File mở được chưa chứng minh quyền/TTL hiện hành sau restore | Ảnh hưởng cao: R-08 | Cách ly kết quả restore, nguồn quyết định hiện hành, kiểm thử không hồi sinh artifact |
+| F-01 | D-01, D-10 | "Secure" and "QA confirms success" lack PASS/FAIL conditions | Lacks acceptability; R-10 coverage unproven | Write IDed requirements, traceability, and negative/boundary cases |
+| F-02 | D-02, D-03 | Client-sent tenant and unrestricted worker account lack contract keeping requester scope | High impact: R-01, R-02 | Tenant from trusted context; verify rows/fields at API and worker |
+| F-03 | D-04 | UUID used as excuse to skip job permissions | High impact: R-01, R-04 | Check tenant/owner on status and download; unify errors |
+| F-04 | D-05 | 7-day TTL conflicts with 24 hours; direct links fail revocation and fallback skips checks | High impact: R-03, R-04, R-09 | Lock controlled download path, TTL, and 60s revocation limit |
+| F-05 | D-06 | Missing encryption locations, key permissions, TTL anchors, delete deadlines, backup scope | R-04, R-08; insufficient lifecycle spec | Separate crypto/permissions/lifecycle; define active storage and backups |
+| F-06 | D-07 | Logging all headers/bodies leaks tokens and export data | High impact: R-05 | Allowlist metadata; test absence of sensitive data |
+| F-07 | D-08 | Missing quotas, deadlines, retry state, and complete-artifact criteria | R-06, R-07 | Add thresholds, atomic arbitration, and crash/retry tests |
+| F-08 | D-09 | Opening files does not prove current permissions/TTL post-restore | High impact: R-08 | Isolate restored outputs, current decision sources, anti-revival tests |
 
-Mỗi dòng trong sổ thật cần thêm owner, ngày mở, hạn xử lý, trạng thái, phiên bản sửa và liên kết bằng chứng. Bảng tóm tắt không thay thế hồ sơ của các phát hiện phức tạp như F-04 hoặc F-08.
+Each row in a real register needs owner, open date, due date, status, fixed version, and evidence links. Summary tables do not replace detailed records for complex findings like F-04 or F-08.
 
-## 7. Sửa yêu cầu thành đặc tả kiểm chứng được
+## 7. Rewriting Requirements into Verifiable Specifications
 
-Bộ `EXPORT-SEC-1.0-PROPOSED` dưới đây là phương án sửa để thảo luận trong buổi review. Chữ PROPOSED nhắc rằng câu được viết rõ chưa có nghĩa mọi người đã chấp thuận hoặc cơ chế thực hiện đã được chứng minh.
+Set `EXPORT-SEC-1.0-PROPOSED` below shows revised wording for review discussion. PROPOSED reminds everyone that clear wording does not mean unanimous sign-off or proven implementation mechanisms yet.
 
-### SEC-01 — Xác thực và vòng đời quyền
+### SEC-01 — Authentication and Permission Lifecycle
 
-API, worker và gateway phải gắn mỗi thao tác với principal/tenant từ nguồn danh tính đã được xác minh. Principal mất trạng thái hoạt động hoặc quyền export không được tiếp tục được cấp truy cập quá 60 giây từ khi quyết định thu hồi có hiệu lực tại nguồn có thẩm quyền.
+The API, worker, and gateway must bind every operation to principal/tenant from verified identity sources. Principals losing active status or export permissions must not continue receiving access past 60 seconds from when revocation takes effect at the authoritative source.
 
-Thời gian 60 giây bao gồm lan truyền, cache, chu kỳ kiểm tra và timeout. Với stream đang tải, mục tiêu là gateway ngừng phát byte mới trong giới hạn này; không thể thu hồi dữ liệu đã gửi tới client.
+The 60-second window includes propagation, caches, check intervals, and timeouts. For active download streams, the target is for the gateway to stop emitting new bytes within this limit; already-sent bytes cannot be reclaimed.
 
-**Nghiệm thu:** thu hồi tài khoản/quyền trong khi tạo job, trước download và giữa stream; đo từ mốc quyết định tại nguồn đến lần cuối hệ thống còn cấp truy cập/phát byte. Không chỉ thử đăng xuất ở trình duyệt.
+**Acceptance:** revoke account/permissions during job creation, prior to download, and mid-stream; measure from source decision timestamp to last granted access/emitted byte. Do not test browser logout alone.
 
-### SEC-02 — Phạm vi tenant, dòng và trường
+### SEC-02 — Tenant, Row, and Field Scope
 
-API phải từ chối thuộc tính điều khiển tenant/owner do client tự thêm vào. Tenant và người tạo được gán từ ngữ cảnh xác thực. Worker phải áp dụng giao giữa bộ lọc hợp lệ và phạm vi được cấp cho principal; quyền hạ tầng của service account không mở rộng quyền nghiệp vụ.
+The API must reject client-added properties controlling tenant/owner. Tenant and creator are assigned from authentication context. The worker must apply the intersection of valid filters and the principal's granted scope; service-account infra rights do not expand business permissions.
 
-Chỉ xuất các trường `ticket_id`, `title`, `status`, `created_at` trong phiên bản cơ sở. `requester_email` chỉ xuất khi có quyền `ticket:export_sensitive`. Không serialize toàn bộ entity rồi dựa vào UI để ẩn trường.
+Export only `ticket_id`, `title`, `status`, and `created_at` in the base version. `requester_email` is exported only with `ticket:export_sensitive`. Never serialize whole entities and rely on the UI to hide fields.
 
-Bộ lọc chỉ nhận tập trường và toán tử được công bố trong schema; không nhận SQL, tên cột hoặc biểu thức tùy ý. Các giá trị phải đi qua truy vấn có tham số và kiểm tra kiểu/miền giá trị tương ứng.
+Filters accept only schema-published fields and operators; disallow arbitrary SQL, column names, or expressions. Values must pass through parameterized queries and matching type/domain checks.
 
-**Nghiệm thu:** cố thêm tenant/owner, chọn nhóm ngoài quyền, dùng bộ lọc trộn nhóm được phép và không được phép, xuất khi thiếu quyền trường nhạy cảm. Kiểm tra nội dung artifact, không chỉ HTTP trả thành công.
+**Acceptance:** inject tenant/owner, select unauthorized groups, mix authorized and unauthorized groups in filters, and export lacking sensitive-field rights. Inspect artifact contents, not just HTTP success.
 
-### SEC-03 — Quyền trên job và tham chiếu artifact
+### SEC-03 — Permissions on Jobs and Artifact References
 
-Mọi lần xem trạng thái hoặc tải phải kiểm tra tenant và owner của job so với principal hiện tại, đồng thời kiểm tra quyền liên quan còn hiệu lực. UUID hoặc object key không được xem là yếu tố cấp quyền.
+Every status view or download must check job tenant and owner against current principal, plus verify relevant permissions remain valid. UUIDs or object keys never serve as authorization factors.
 
-ID không tồn tại và ID nằm ngoài phạm vi người gọi đều trả `404 EXPORT_NOT_FOUND` với cấu trúc công khai thống nhất. Không trả tên tenant, owner, bộ lọc hoặc trạng thái thật của job ngoài quyền.
+Non-existent IDs and out-of-scope IDs both return `404 EXPORT_NOT_FOUND` with a uniform public structure. Never return tenant names, owners, filters, or true statuses of unauthorized jobs.
 
-**Nghiệm thu:** dùng ID job của principal khác trong cùng tenant, ID tenant khác và ID không tồn tại cho cả hai endpoint. Không được có redirect hoặc byte artifact ngoài quyền.
+**Acceptance:** use job IDs of another principal in the same tenant, another tenant's IDs, and non-existent IDs across both endpoints. Zero redirects or out-of-scope artifact bytes allowed.
 
-### SEC-04 — Artifact chỉ hợp lệ trong phạm vi còn được cấp
+### SEC-04 — Artifacts Valid Only Within Currently Granted Scope
 
-Mọi lượt tải, kể cả retry/range request, phải đi qua gateway kiểm tra principal, tenant, owner, TTL và tính còn hiệu lực của phạm vi dữ liệu. Không cấp đường tải trực tiếp có thể bỏ những kiểm tra đó.
+All downloads, including retries/range requests, must pass through the gateway checking principal, tenant, owner, TTL, and data-scope validity. Never issue direct download paths capable of bypassing those checks.
 
-Bản thiết kế đề xuất dùng `export_scope_revision` tăng đơn điệu theo tenant khi quyền, thành viên nhóm, phạm vi nhìn thấy hoặc phân loại trường liên quan thay đổi. Job ghi revision của snapshot quyền/dữ liệu đã dùng. Trước cấp quyền tải, gateway so với revision hiện hành; khác revision thì từ chối artifact và yêu cầu tạo lại, không sửa bộ lọc trên một file đã tạo.
+The proposed design uses a monotonically increasing `export_scope_revision` per tenant whenever permissions, group memberships, visibility scope, or relevant field classifications change. Jobs record the revision of the permission/data snapshot used. Before granting download, the gateway compares against current revision; mismatches reject the artifact and require regeneration rather than filtering an already-built file.
 
-Thiết kế phải quy định việc tăng revision cùng thay đổi quyền/phạm vi, cách đọc nhất quán, cache, kiểm tra trong stream và trường hợp nguồn revision lỗi. Cơ chế không đạt tổng 60 giây của SEC-01 thì chưa đáp ứng yêu cầu, dù đã có một trường revision trong database.
+Design must specify incrementing revisions alongside permission/scope changes, consistent reads, caches, mid-stream checks, and revision-source failures. Any mechanism failing SEC-01's 60-second total fails requirements despite having a revision column in the database.
 
-**Nghiệm thu:** đổi nhóm của người dùng, chuyển ticket sang nhóm khác, thu hồi quyền trường nhạy cảm và thay đổi chính sách giữa lúc worker chạy/giữa stream. Artifact cũ không tiếp tục cấp dữ liệu ngoài cửa sổ đã chốt.
+**Acceptance:** change user groups, move tickets across groups, revoke sensitive-field permissions, and change policies mid-worker-run or mid-stream. Old artifacts must not serve data past the finalized window.
 
-Revision theo tenant có thể làm hết hiệu lực cả những artifact không bị ảnh hưởng trực tiếp. Đây là đánh đổi để đơn giản hóa bảo đảm; chủ sản phẩm phải chấp nhận chi phí tạo lại. Cơ chế tinh hơn cần chứng minh tương đương, không tự bỏ kiểm tra vì chi phí cao.
+Per-tenant revisions may invalidate unaffected artifacts too. This trades simplicity for assurance; product owners must accept regeneration costs. Finer-grained mechanisms require proof of equivalence—never skip checks due to high cost.
 
-### SEC-05 — Hợp đồng đầu ra và tối thiểu hóa dữ liệu
+### SEC-05 — Output Contract and Data Minimization
 
-Artifact phải là JSONL với các trường được SEC-02 cho phép. Mỗi dòng được tạo bằng serializer phù hợp, không ghép chuỗi trực tiếp; ký tự xuống dòng trong giá trị được biểu diễn theo quy tắc JSON, không làm xuất hiện bản ghi giả.
+Artifacts must be JSONL with SEC-02-permitted fields. Each line is produced by a proper serializer rather than string concatenation; newlines inside values are escaped per JSON rules so forged records cannot appear.
 
-Tầng tải phục vụ dưới dạng tệp đính kèm với tên do máy chủ tạo, không nhúng nội dung người dùng thành HTML hoặc đường dẫn. Không dùng tên ticket làm filesystem path/object key. Các định dạng mới cần review riêng về cách ứng dụng tiêu thụ diễn giải dữ liệu.
+The download layer serves as an attachment with server-generated filenames, never embedding user content into HTML or paths. Never use ticket titles as filesystem paths/object keys. New formats require separate review of how consuming apps interpret data.
 
-**Nghiệm thu:** dữ liệu chứa dấu nháy, ký tự xuống dòng, Unicode và chuỗi giống markup vẫn parse đúng thành số bản ghi mong đợi; không xuất cột ngoài allowlist hoặc nội dung từ tenant khác.
+**Acceptance:** data containing quotes, newlines, Unicode, and markup-like strings parses cleanly into the exact expected record count; zero out-of-allowlist columns or cross-tenant contents appear.
 
-### SEC-06 — TTL và vòng đời bản sao
+### SEC-06 — TTL and Copy Lifecycle
 
-`expires_at = ready_at + 24 giờ`, với thời gian UTC từ máy chủ; tại `now >= expires_at` gateway từ chối tải, không chờ job dọn storage. Retry/tải nhiều lần không gia hạn cùng artifact.
+`expires_at = ready_at + 24 hours` using server UTC time; at `now >= expires_at` the gateway denies downloads without waiting for storage cleanup jobs. Retries/multiple downloads do not extend the same artifact.
 
-Trong vòng 1 giờ từ `expires_at`, phải xóa object và các version/replica hoạt động do dịch vụ quản lý. Cache phục vụ không được tiếp tục cấp artifact hết hạn. Backup trong tình huống được giữ tối đa 30 ngày theo chính sách riêng, có mã hóa, giới hạn truy cập và quy tắc không đưa artifact cũ trở lại phục vụ.
+Within 1 hour of `expires_at`, delete service-managed objects and active versions/replicas. Serving caches must not keep serving expired artifacts. Backups in this scenario are kept at most 30 days under separate policy, encrypted, access-restricted, and governed by rules preventing old artifacts from returning to service.
 
-**Nghiệm thu:** kiểm tra trước biên, đúng biên và sau biên TTL bằng đồng hồ kiểm soát; dừng tác vụ dọn để chứng minh gateway vẫn chặn; sau hạn dọn, kiểm tra các version/replica trong phạm vi quản lý. Không suy từ API xóa thành khẳng định mọi byte trên thiết bị vật lý đã biến mất tức thì.
+**Acceptance:** test before, at, and after TTL boundary via controllable clocks; halt cleanup jobs to prove the gateway still blocks; post cleanup deadline, inspect in-scope versions/replicas. Never equate a delete API call with instant physical disk erasure.
 
-### SEC-07 — Bảo vệ storage, khóa và đường truyền
+### SEC-07 — Protecting Storage, Keys, and Transport
 
-Artifact phải được mã hóa khi truyền/lưu và chỉ đọc qua vai trò gateway/worker được cấp theo mục đích. Bucket không công khai. Client, principal thường và role vận hành không liên quan không được đọc trực tiếp artifact hoặc khóa giải mã.
+Artifacts must be encrypted in transit/at rest and read solely by purpose-scoped gateway/worker roles. Buckets are non-public. Clients, regular principals, and unrelated ops roles must never read artifacts or decryption keys directly.
 
-Thiết kế phải chỉ ra khóa/phiên bản, quyền giải mã, rotation, retention và đường truy cập khi phục hồi. Không đặt bí mật trong URL ứng dụng, metadata job, log hoặc manifest công khai.
+Designs must specify keys/versions, decryption rights, rotation, retention, and recovery access paths. Never place secrets in application URLs, job metadata, logs, or public manifests.
 
-**Nghiệm thu:** thử truy cập storage bằng danh tính không được phép, cấu hình sai công khai, quyền giải mã sai và rotation; xác minh bản còn được phép dùng vẫn đọc được, người không có quyền không đọc được.
+**Acceptance:** attempt storage access with unauthorized identities, public misconfigurations, wrong decryption rights, and during rotation; verify permitted copies remain readable while unauthorized principals read nothing.
 
-### SEC-08 — Lỗi và audit không rò dữ liệu
+### SEC-08 — Errors and Audit Without Data Leakage
 
-Phản hồi lỗi không chứa raw query, stack trace, token, bộ lọc nhạy cảm hoặc giá trị ticket. Audit ghi mã sự kiện, principal/tenant nội bộ, job ID, phiên bản chính sách, kết quả quyết định và mã lỗi; không ghi artifact, header xác thực hoặc URL chứa bí mật.
+Error responses contain no raw queries, stack traces, tokens, sensitive filters, or ticket values. Audit records event code, internal principal/tenant, job ID, policy version, decision outcome, and error code; never log artifacts, auth headers, or secret-bearing URLs.
 
-Log vận hành dùng metadata cố định, giới hạn độ dài; không dùng input tùy ý làm label metric. Bài tập chốt thời gian lưu audit export 90 ngày, giới hạn người đọc và ghi nhận việc truy cập; đây là quyết định nội bộ của tình huống.
+Operational logs use fixed metadata with length limits; never use arbitrary inputs as metric labels. The exercise locks export audit retention at 90 days, reader-restricted with audited reads; this is an internal scenario decision.
 
-**Nghiệm thu:** dùng dữ liệu nhạy cảm giả trong header/body/ticket và kích hoạt lỗi; đối chiếu response, log, audit và metric. Chuỗi có CR/LF không tạo bản ghi log giả, dữ liệu không xuất hiện ngoài danh sách cho phép.
+**Acceptance:** place synthetic sensitive data in headers/bodies/tickets and trigger errors; inspect responses, logs, audit, and metrics. CR/LF strings forge no log records; data appears nowhere outside allowed lists.
 
-### SEC-09 — Giới hạn tài nguyên và kết quả đầy đủ
+### SEC-09 — Resource Limits and Complete Results
 
-Mỗi tenant có tối đa 2 job đang chạy và 20 job chờ; phân xử ngưỡng phải có hiệu lực trên toàn cụm, không tăng theo số replica. Hết chỗ nhận thêm trả `429 EXPORT_CAPACITY_EXCEEDED`.
+Each tenant allows at most 2 running jobs and 20 queued jobs; threshold arbitration applies cluster-wide rather than scaling with replica count. Exhausted capacity returns `429 EXPORT_CAPACITY_EXCEEDED`.
 
-Job chờ tối đa 15 phút từ khi được nhận; job đang chạy tối đa 5 phút từ lúc worker nhận quyền thực thi. Hết deadline chuyển sang trạng thái thất bại có mã riêng. Artifact tối đa 100000 dòng và `100 * 1024 * 1024` byte JSONL chưa nén, tính cả dấu phân tách dòng.
+Queued jobs wait at most 15 minutes from acceptance; running jobs execute at most 5 minutes from worker lease acquisition. Timeouts transition to failure with dedicated codes. Artifacts cap at 100,000 lines and `100 * 1024 * 1024` uncompressed JSONL bytes, counting line delimiters.
 
-Vượt một ngưỡng phải dừng, không publish artifact dở dang và không báo thành công với dữ liệu bị cắt. Object tạm bị lỗi được xóa trong 1 giờ từ lúc job kết thúc/thất bại.
+Hitting a threshold must halt without publishing partial artifacts or falsely reporting success on truncated data. Failed temporary objects delete within 1 hour of job termination/failure.
 
-**Nghiệm thu:** thử đúng ngưỡng và vượt một đơn vị cho dòng/byte, cạnh tranh trên nhiều worker/instance, job chờ quá lâu và xử lý bị treo. Đối chiếu số job thực tế và số artifact có thể tải.
+**Acceptance:** test exact boundaries and +1 unit for lines/bytes, contention across multiple workers/instances, stale queued jobs, and hung executions. Reconcile actual job counts and downloadable artifacts.
 
-### SEC-10 — Retry, idempotency và công bố artifact nguyên tử
+### SEC-10 — Retries, Idempotency, and Atomic Artifact Publication
 
-Tạo job phải yêu cầu idempotency key theo hợp đồng đã định. Khóa có phạm vi tenant–principal–endpoint, được giữ 24 giờ từ lần tạo được cam kết. Cùng khóa/cùng dữ liệu chuẩn hóa trả cùng job; khác dữ liệu trả `409 IDEMPOTENCY_CONFLICT`. Quyền hiện tại vẫn được kiểm tra khi trả kết quả cũ.
+Job creation requires an idempotency key per defined contract. Keys scope to tenant–principal–endpoint and retain for 24 hours from committed creation. Same key/normalized data returns same job; different data returns `409 IDEMPOTENCY_CONFLICT`. Current permissions are still checked when returning old results.
 
-Worker dùng quyền sở hữu/lease để ngăn nhiều lần thực thi cùng publish một kết quả. Chỉ chuyển `READY` sau khi object hoàn chỉnh, manifest hợp lệ và snapshot phạm vi được chấp nhận. Job lỗi/crash không có artifact được tải chỉ vì object tạm đã tồn tại.
+Workers use ownership/leases to prevent multiple runs publishing one result concurrently. Transition to `READY` only after complete object, valid manifest, and accepted scope snapshot. Failed/crashed jobs leave no downloadable artifacts merely because temp objects existed.
 
-**Nghiệm thu:** gửi đồng thời cùng key, đổi nội dung cùng key, crash trước/sau khi ghi object và trước/sau commit trạng thái. Retry không tạo thêm job hay công bố kết quả chưa hoàn chỉnh.
+**Acceptance:** send concurrent identical-key requests, change payload with same key, crash before/after object write and before/after state commit. Retries create neither duplicate jobs nor incomplete published results.
 
-Hợp đồng API chi tiết phải chốt định dạng key, cách chuẩn hóa bộ lọc, lỗi thiếu key và cách xử lý reservation đang chạy. Nếu các điểm đó còn mở, ghi action cụ thể thay vì mặc định framework đã giải quyết.
+Detailed API contracts must lock key format, filter normalization, missing-key errors, and in-progress reservation handling. If open, log concrete actions instead of assuming frameworks solve them.
 
-### SEC-11 — Phụ thuộc lỗi không được trở thành nhánh bỏ quyền
+### SEC-11 — Dependency Failures Must Not Bypass Authorization
 
-Khi không xác minh được danh tính, quyền hiện tại, scope revision hoặc khả năng giải mã bắt buộc, hệ thống không được cấp artifact hoặc public link để duy trì khả dụng.
+When unable to verify identity, current permissions, scope revision, or required decryption capability, the system must not serve artifacts or public links to preserve availability.
 
-Nếu đã xác minh người gọi không có quyền thì trả lỗi quyền theo hợp đồng. Nếu không thể xác minh do phụ thuộc lỗi thì trả lỗi khả dụng như `503 AUTHORIZATION_UNAVAILABLE` hoặc dừng stream theo cơ chế đã công bố; không gán mọi sự cố phụ thuộc thành input sai.
+If verified the caller lacks permission, return contracted permission errors. If unverifiable due to dependency outages, return availability errors like `503 AUTHORIZATION_UNAVAILABLE` or halt streams per published contract; never misclassify dependency outages as bad input.
 
-**Nghiệm thu:** ngắt phụ thuộc trước download và giữa stream, gây timeout/response lỗi/cached decision quá hạn. Không có redirect tới storage, không có byte mới được phát sau cửa sổ thu hồi cho phép.
+**Acceptance:** sever dependencies pre-download and mid-stream; trigger timeouts/error responses/stale cached decisions. Zero redirects to storage; zero new bytes emitted past the allowed revocation window.
 
-### SEC-12 — Restore không hồi sinh quyền và artifact
+### SEC-12 — Restore Does Not Revive Permissions or Artifacts
 
-Sau restore, job/artifact cũ phải ở trạng thái cách ly và không thể tải cho tới khi đã áp dụng nguồn danh tính/quyết định thu hồi hiện hành và chính sách lifecycle. Phiên bản revision lấy từ backup không tự được coi là trạng thái quyền mới nhất.
+Post-restore, old jobs/artifacts must stay quarantined and undownloadable until current identity/revocation decisions and lifecycle policies apply. Backup-sourced revisions do not automatically count as latest permission states.
 
-Trong phương án của bài, artifact được restore không phục vụ lại; trạng thái công khai cho owner hợp lệ là `410 EXPORT_REGENERATION_REQUIRED`. Người dùng muốn xuất lại phải tạo job mới theo quyền hiện tại. Không thay `ready_at` để gia hạn artifact cũ.
+In this exercise's approach, restored artifacts are not re-served; public status for valid owners is `410 EXPORT_REGENERATION_REQUIRED`. Users needing re-exports must create new jobs under current rights. Never alter `ready_at` to extend old artifacts.
 
-**Nghiệm thu:** restore điểm trước khi hết hạn/thu hồi quyền, giữ nguồn quyết định hiện hành ở mốc mới hơn; artifact cũ vẫn không tải được và không lộ job cho người ngoài quyền. Kiểm thử cả trường hợp chưa lấy được nguồn hiện hành: phạm vi đó vẫn bị chặn.
+**Acceptance:** restore a point predating expiration/revocation while keeping current decision sources newer; old artifacts stay undownloadable without leaking job existence to unauthorized callers. Also test unreachable current sources: affected scope stays blocked.
 
-### SEC-13 — Phiên bản, quan sát và bằng chứng
+### SEC-13 — Versioning, Observability, and Evidence
 
-Yêu cầu, schema bộ lọc, chính sách quyền, API, worker và bộ kiểm thử phải truy vết được đến phiên bản baseline. Theo dõi job lỗi theo mã, quota, artifact quá hạn dọn, lỗi quyền/phụ thuộc và độ trễ thu hồi.
+Requirements, filter schemas, permission policies, APIs, workers, and test suites must trace to baseline versions. Monitor failed jobs by code, quotas, overdue artifact cleanup, permission/dependency errors, and revocation lag.
 
-Thay đổi role, trường xuất, đường tải, cache, storage, TTL, cách restore hoặc phạm vi worker phải kích hoạt đánh giá tác động và chạy lại ca liên quan trước kết luận phát hành.
+Changes to roles, export fields, download paths, caches, storage, TTLs, restore methods, or worker scope trigger impact analysis and re-running related cases before release verdicts.
 
-**Nghiệm thu:** hồ sơ chỉ được phiên bản triển khai và ca đã chạy; mô phỏng một thay đổi quyền để thấy cảnh báo/metric phù hợp. Không coi báo cáo kiểm thử phiên bản cũ là bằng chứng cho hành vi đã thay đổi.
-
+**Acceptance:** records identify deployed versions and executed runs; simulate a permission change to observe matching alerts/metrics. Never treat old-version test reports as evidence for altered behaviors.

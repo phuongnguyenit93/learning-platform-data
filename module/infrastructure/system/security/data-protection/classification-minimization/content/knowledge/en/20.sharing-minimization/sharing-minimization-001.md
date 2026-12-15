@@ -1,332 +1,332 @@
 # Data sharing purpose
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **data sharing purpose (mục đích chia sẻ dữ liệu)**: tại sao một tập dữ liệu được chuyển cho **một bên nhận cụ thể**, để thực hiện **một hoạt động đã xác định**, trong **phạm vi và thời gian cần thiết**.
-- Phân biệt mục đích chia sẻ với **mục đích thu thập ban đầu**, **căn cứ/điều kiện xử lý**, **căn cứ hợp đồng**, **lý do kỹ thuật của API**, **nhãn phân loại** và **quyền truy cập**; không thay thế khái niệm này bằng một câu “để hỗ trợ hoạt động kinh doanh”.
-- Lập ma trận **purpose → recipient → data fields → row scope → action → thời điểm → retention → onward sharing**, từ đó xác định dữ liệu nào cần, dữ liệu nào phải loại và dữ liệu nào cần đánh giá bổ sung.
-- Thiết kế **purpose-bound sharing** cho API, event/message, export CSV, dashboard/BI, tích hợp nhà cung cấp, support ticket và đường sao chép dữ liệu; biết khi nào dùng **projection, aggregation, masking, pseudonymization** hoặc không chia sẻ.
-- Xác định yêu cầu phê duyệt, phân quyền, kiểm chứng bên nhận, điều kiện xử lý, metadata, giới hạn mục đích sử dụng tiếp theo và quản lý thay đổi.
-- Quản lý vòng đời bản chia sẻ: nhật ký metadata, bản sao, cache, log, retry/DLQ, archive, backup, vendor, dữ liệu kiểm thử, retention và yêu cầu xóa/hạn chế xử lý hợp lệ.
-- Thực hành kiểm tra **chỉ chuyển đúng dữ liệu cho đúng bên nhận và đúng mục đích**, có bằng chứng kỹ thuật và quản trị, thay vì chỉ dựa vào tuyên bố trong tài liệu.
+- Explain **data sharing purpose**: why a dataset is transferred to **a specific recipient**, to perform **a defined activity**, within **the necessary scope and duration**.
+- Distinguish sharing purpose from **original collection purpose**, **processing basis/conditions**, **contractual basis**, **technical reason for an API**, **classification labels**, and **access permissions**; without replacing this concept with a phrase like "to support business operations."
+- Build a **purpose → recipient → data fields → row scope → action → timing → retention → onward sharing** matrix, thereby identifying which data is needed, which data must be excluded, and which data requires additional assessment.
+- Design **purpose-bound sharing** for APIs, events/messages, CSV exports, dashboards/BI, vendor integrations, support tickets, and data replication paths; know when to use **projection, aggregation, masking, pseudonymization**, or not share at all.
+- Determine requirements for approval, authorization, recipient verification, processing conditions, metadata, secondary-use restrictions, and change management.
+- Manage the lifecycle of shared copies: metadata logs, copies, caches, logs, retry/DLQ, archives, backups, vendors, test data, retention, and valid deletion/restriction-of-processing requests.
+- Practice verifying that **only the right data is transferred to the right recipient and for the right purpose**, with technical and governance evidence, rather than relying solely on statements in documentation.
 
-## 1. Data sharing purpose là gì?
+## 1. What is data sharing purpose?
 
-**Data sharing purpose** là **mục tiêu xử lý cụ thể và được xác định trước** mà việc cung cấp, chuyển, mở quyền truy cập hoặc cho phép sử dụng dữ liệu cho một bên nhận nhằm thực hiện. Mục đích phải đủ rõ để đánh giá **bên nhận có thật sự cần dữ liệu nào, dùng vào việc gì, trong bao lâu và có được chuyển tiếp không**.
+**Data sharing purpose** is **the specific, predefined processing objective** for which providing, transferring, granting access to, or permitting the use of data to a recipient is intended. The purpose must be clear enough to assess **what data the recipient genuinely needs, what they will use it for, for how long, and whether it may be transferred onward**.
 
-Ví dụ, một cửa hàng trực tuyến gửi thông tin đơn hàng cho đơn vị vận chuyển để **giao kiện hàng đang xử lý**. Mục đích này có thể cần tên, địa chỉ nhận, số liên hệ phù hợp và mã vận đơn; nó **không tự động bao gồm** việc gửi ngày sinh, lịch sử tìm kiếm, điểm đánh giá gian lận, sở thích tiếp thị hoặc toàn bộ hồ sơ khách hàng.
+For example, an online store sends order information to a shipping carrier to **deliver a package currently being processed**. This purpose may require the name, delivery address, appropriate contact number, and tracking number; it **does not automatically include** sending date of birth, search history, fraud risk score, marketing preferences, or the entire customer profile.
 
-Ví dụ về statement có phạm vi:
+Example of a scoped statement:
 
-> “Chia sẻ thông tin người nhận và vận đơn cần thiết cho đối tác vận chuyển đã được phê duyệt, nhằm điều phối và hoàn tất việc giao những đơn đang thuộc trách nhiệm của đối tác, chỉ trong khoảng thời gian cần cho quy trình giao nhận và các nghĩa vụ áp dụng.”
+> "Share the recipient and shipment information necessary for an approved shipping partner, in order to coordinate and complete the delivery of orders currently assigned to that partner, solely for the duration required for the delivery workflow and applicable obligations."
 
-Statement trên còn cần đối chiếu dữ liệu thật, điều kiện xử lý, hợp đồng và chính sách; nó không phải bằng chứng tự động cho phép chuyển bất kỳ trường nào.
+The statement above still needs to be checked against actual data, processing conditions, contracts, and policies; it is not automatic evidence permitting the transfer of any field.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, chủ đề thuộc chương **Minimization chia sẻ** vì định nghĩa mục đích là điều kiện để thiết kế **giảm số trường, số bản ghi, số bên nhận, số bản sao và thời gian dữ liệu tồn tại ngoài nguồn**. Phân loại/label, masking, quyền, log, backup, dữ liệu test, retention và xóa là các kiểm soát liên kết sau khi biết **tại sao dữ liệu phải đi ra ngoài một ranh giới**.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, this topic belongs to the **Sharing Minimization** chapter because defining purpose is the prerequisite for designing **reductions in the number of fields, records, recipients, copies, and the time data exists outside its source**. Classification/labels, masking, permissions, logs, backups, test data, retention, and deletion are linked controls applied after knowing **why data must cross a boundary**.
 
-> **Nguyên tắc:** Việc một hệ thống **có dữ liệu** không có nghĩa mọi bên nhận đều **cần dữ liệu đó**. Mỗi đường chia sẻ phải có mục đích và tập dữ liệu tối thiểu của riêng nó.
+> **Principle:** The fact that a system **has data** does not mean every recipient **needs that data**. Every sharing path must have its own purpose and minimal dataset.
 
-### 1.1. “Sharing” rộng hơn gửi file cho bên ngoài
+### 1.1. "Sharing" is broader than sending a file externally
 
-Trong bài này, *chia sẻ dữ liệu* được xem ở cả:
+In this lesson, *data sharing* is considered across:
 
-- **Nội bộ tổ chức:** team hỗ trợ xem dữ liệu từ team đơn hàng; service analytics nhận event; bộ phận BI tải dữ liệu từ warehouse.
-- **Giữa các hệ thống:** Checkout API gọi Shipping API, một topic được nhiều consumer subscribe, ETL copy dữ liệu sang search index.
-- **Với bên ngoài:** đơn vị vận chuyển, cổng thanh toán, nhà cung cấp email, đơn vị quan sát hệ thống, đối tác phân tích.
-- **Qua bản xuất và quyền truy cập:** tải CSV, tạo link chia sẻ, cung cấp dashboard, gửi tệp qua ticket, mở truy cập object storage hoặc cho đối tác gọi API.
-- **Sao chép hỗ trợ vận hành:** tạo bản cho staging/test, điều tra sự cố, backup hoặc archive; không phải mọi luồng này là “chia sẻ cho bên thứ ba”, nhưng đều có **đích và phạm vi truy cập** cần đánh giá.
+- **Internal to the organization:** a support team viewing data from the orders team; an analytics service receiving events; a BI department loading data from a warehouse.
+- **Between systems:** Checkout API calling Shipping API, a topic subscribed to by multiple consumers, ETL copying data into a search index.
+- **With external parties:** shipping carriers, payment gateways, email providers, observability providers, analytics partners.
+- **Via exports and access grants:** downloading CSVs, generating share links, providing dashboards, sending files via tickets, opening access to object storage, or allowing partners to call APIs.
+- **Operational copies:** creating copies for staging/test, incident investigation, backup, or archive; not all of these flows are "sharing with a third party," but all have **destinations and access scopes** that require assessment.
 
-Đường truyền không phải chỉ có HTTP request: cache, queue, retry, dead-letter queue, log và bản sao cũng có thể khiến dữ liệu đến nơi khác mục đích ban đầu.
+Transmission paths are not limited to HTTP requests: caches, queues, retries, dead-letter queues, logs, and copies can also cause data to reach places outside its original purpose.
 
-### 1.2. Một mục đích rõ phải kiểm chứng được
+### 1.2. A clear purpose must be verifiable
 
-“Cải thiện sản phẩm”, “phân tích”, “hỗ trợ đối tác”, “vận hành” thường **quá rộng** nếu dùng làm lý do cho mọi trường và mọi người nhận.
+"Product improvement," "analytics," "partner support," and "operations" are usually **too broad** if used as justification for all fields and all recipients.
 
-Một mục đích có thể kiểm chứng tốt hơn:
+Better verifiable purposes:
 
-- “Tính số lượng đơn được giao thành công theo tuần, theo đơn vị vận chuyển.”
-- “Gửi trạng thái thanh toán và mã giao dịch cần thiết để đối soát một kỳ cụ thể.”
-- “Liên hệ người nhận để xử lý việc giao một vận đơn được phân công.”
-- “Ghi event thay đổi quyền của tài khoản quản trị để phát hiện và điều tra thao tác bất thường.”
+- "Calculate the count of successfully delivered orders per week, by shipping carrier."
+- "Send payment status and transaction IDs required for reconciliation of a specific period."
+- "Contact the recipient to handle the delivery of an assigned shipment."
+- "Record privilege-change events for administrative accounts to detect and investigate anomalous actions."
 
-Những câu này giúp đặt câu hỏi **trường nào là cần, trường nào có thể tổng hợp và khi nào không còn lý do giữ dữ liệu**.
+These statements enable asking **which fields are necessary, which fields can be aggregated, and when there is no longer a reason to retain the data**.
 
-## 2. Phân biệt các khái niệm không thể thay thế nhau
+## 2. Distinguishing non-interchangeable concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 |---|---|---|
-| **Collection purpose** | Vì sao thu dữ liệu ở nguồn? | Thu địa chỉ để xử lý đơn giao hàng |
-| **Data sharing purpose** | Vì sao chuyển hoặc mở dữ liệu cho bên nhận này? | Cho carrier giao đơn đã được phân công |
-| **Recipient purpose / permitted use** | Bên nhận được phép dùng dữ liệu để làm gì? | Sắp tuyến, giao hàng và xử lý hoàn trả theo thỏa thuận |
-| **Legal basis / processing condition** | Hoạt động xử lý/chia sẻ có điều kiện pháp lý nào? | Phải đánh giá theo luật, vai trò và bối cảnh áp dụng |
-| **Classification label** | Dữ liệu cần mức bảo vệ gì? | `CONFIDENTIAL` hoặc `RESTRICTED` theo chính sách mẫu |
-| **Authorization** | Ai được xem/chuyển/thay đổi dữ liệu nào? | Shipping Worker chỉ đọc đơn do mình xử lý |
-| **Data category** | Thông tin thuộc nhóm nào? | Contact, location, transaction, behavioral data |
-| **Retention purpose** | Giữ bản sao tới khi nào và vì sao? | Hỗ trợ giao nhận/đối soát/nghĩa vụ được xác định |
-| **Onward sharing** | Bên nhận có chuyển dữ liệu tiếp cho ai? | Carrier chuyển trường tối thiểu tới đơn vị giao chặng cuối |
-| **Audit/evidence** | Chứng minh gì đã được duyệt và thực hiện? | Policy version, recipient, field set, decision, outcome |
+| **Collection purpose** | Why is data collected at the source? | Collect address to fulfill a delivery order |
+| **Data sharing purpose** | Why is data transferred or opened to this recipient? | Allow carrier to deliver assigned orders |
+| **Recipient purpose / permitted use** | What is the recipient permitted to use the data for? | Plan routes, deliver goods, and handle returns per agreement |
+| **Legal basis / processing condition** | What legal condition applies to the processing/sharing activity? | Must be assessed by law, role, and applicable context |
+| **Classification label** | What level of protection does the data require? | `CONFIDENTIAL` or `RESTRICTED` per sample policy |
+| **Authorization** | Who may view/transfer/modify which data? | Shipping Worker reads only orders it processes |
+| **Data category** | Which group does the information belong to? | Contact, location, transaction, behavioral data |
+| **Retention purpose** | Until when and why is a copy kept? | Support delivery/reconciliation/defined obligations |
+| **Onward sharing** | Does the recipient transfer data onward to anyone? | Carrier transfers minimal fields to last-mile delivery unit |
+| **Audit/evidence** | What proves what was approved and executed? | Policy version, recipient, field set, decision, outcome |
 
-**Purpose không phải authorization.** Một dịch vụ biết mục đích `P-DELIVERY` vẫn không tự được phép đọc đơn bất kỳ; phải kiểm tra service identity, tenant, order, field và người nhận.
+**Purpose is not authorization.** A service knowing the `P-DELIVERY` purpose is still not automatically permitted to read arbitrary orders; service identity, tenant, order, fields, and recipient must be verified.
 
-**Purpose không phải legal basis.** Một statement “để gửi quảng cáo” không tự tạo điều kiện xử lý hợp pháp. Ngược lại, có một điều kiện xử lý được xác định cũng không cho phép thu/chia sẻ vô hạn ngoài phạm vi cần thiết. Những nghĩa vụ cụ thể như minh bạch, thỏa thuận, chuyển dữ liệu ra nước ngoài, quyền của chủ thể dữ liệu hoặc thông báo sự cố cần được đánh giá theo bối cảnh, không suy một quy tắc pháp lý áp dụng cho mọi trường hợp.
+**Purpose is not legal basis.** A statement "to send advertising" does not itself establish a lawful processing condition. Conversely, having a defined processing condition does not permit unlimited collection/sharing beyond what is necessary. Specific obligations such as transparency, consent, cross-border data transfers, data subject rights, or incident notification must be assessed in context rather than assuming one legal rule applies to all cases.
 
-### 2.1. Cùng một trường có thể phục vụ nhiều mục đích
+### 2.1. The same field can serve multiple purposes
 
-Số điện thoại người nhận có thể cần cho giao hàng, hỗ trợ sau giao hoặc xác minh một giao dịch. Những mục đích này **không tự cho phép** nhà vận chuyển dùng số để marketing hoặc đội BI đọc số khi chỉ cần thống kê.
+A recipient's phone number may be needed for delivery, post-delivery support, or transaction verification. These purposes **do not automatically allow** a carrier to use the number for marketing or a BI team to read the number when only statistics are needed.
 
-Thiết kế nên lưu mỗi **purpose** độc lập với danh sách **field được phép và recipient**, thay vì một cờ `share_phone=true` áp dụng cho mọi bên.
+Designs should store each **purpose** independently with its list of **permitted fields and recipients**, rather than a single `share_phone=true` flag applied across all parties.
 
-### 2.2. “Service provider” không phải giấy phép chuyển mọi thứ
+### 2.2. "Service provider" is not a license to transfer everything
 
-Việc thuê bên xử lý hoặc ký hợp đồng không làm mọi trường trong hồ sơ khách hàng trở thành cần thiết. Cần đánh giá **vai trò, nghĩa vụ và ranh giới sử dụng** theo quy định/hợp đồng, đồng thời có **field minimization, access control và lifecycle** tương ứng.
+Engaging a processor or signing a contract does not make every field in a customer profile necessary. **Roles, obligations, and usage boundaries** must be evaluated under applicable rules/contracts, paired with corresponding **field minimization, access control, and lifecycle**.
 
-Không dùng cách gọi “đối tác đã ký NDA” làm căn cứ đủ để gửi nguyên database.
+Do not use "the partner signed an NDA" as sufficient basis to send an entire database.
 
-## 3. Purpose statement phải có những thành phần gì?
+## 3. What components must a purpose statement have?
 
-Một statement dùng được trong thiết kế nên mô tả **ai – làm gì – trên dữ liệu nào – cho đối tượng nào – trong hoàn cảnh và thời gian nào – với giới hạn gì**.
+An actionable statement in design should describe **who – does what – on what data – for which subjects – under what circumstances and timeframe – with what limitations**.
 
-### 3.1. Mẫu soạn mục đích chia sẻ
+### 3.1. Template for drafting a sharing purpose
 
-Có thể dùng cấu trúc:
+You can use the structure:
 
-> “Chia sẻ **[nhóm dữ liệu hoặc tập trường]** về **[đối tượng/bản ghi trong phạm vi]** cho **[bên nhận đã xác định]** để **[hành động và kết quả cụ thể]**, trong **[sự kiện/khoảng thời gian áp dụng]**; chỉ cho phép **[cách sử dụng/chuyển tiếp đã xác định]**, theo **[điều kiện xử lý/chính sách cần thẩm định]**.”
+> "Share **[data category or field set]** about **[in-scope subjects/records]** with **[identified recipient]** in order to **[specific action and outcome]**, during **[applicable event/timeframe]**; permitting only **[defined use/onward transfer]**, subject to **[processing conditions/policies requiring review]**."
 
-Ví dụ:
+Example:
 
-> “Cung cấp mã vận đơn, địa chỉ giao và số liên hệ của các đơn đang được phân công cho Carrier A qua API giao hàng, để điều phối và hoàn tất giao nhận, không dùng cho quảng cáo hoặc phân tích hành vi; giới hạn quyền, chuyển tiếp và lưu giữ theo thỏa thuận và chính sách được phê duyệt.”
+> "Provide the tracking code, delivery address, and contact number of orders currently assigned to Carrier A via the delivery API, to coordinate and complete delivery, not for advertising or behavioral analytics; restricting permissions, onward transfer, and retention in accordance with approved agreements and policies."
 
-### 3.2. Dấu hiệu statement còn quá rộng
+### 3.2. Signs a statement is still too broad
 
-| Statement chưa đủ | Vấn đề | Cách thu hẹp |
+| Insufficient statement | Issue | How to narrow |
 |---|---|---|
-| “Phục vụ hoạt động” | Không biết hoạt động nào | Gắn workflow, đầu ra và sự kiện |
-| “Cho tất cả đối tác liên quan” | Không có recipient cụ thể | Liệt kê từng nhóm đối tác/recipient ID |
-| “Dữ liệu khách hàng cần thiết” | Không xác định field | Lập field allowlist và row scope |
-| “Dùng để analytics” | Không biết câu hỏi phân tích | Chỉ rõ metric, cohort, kỳ, mức tổng hợp |
-| “Giữ khi còn hữu ích” | Không có điều kiện hết hạn | Retention trigger và rule được phê duyệt |
-| “Chia sẻ khi được phép” | Không nói phép do ai cấp, dựa trên gì | Xác định người có thẩm quyền, control và căn cứ review |
-| “Để cải thiện dịch vụ” | Có thể mở rộng từ vận hành sang profiling | Ghi rõ chức năng, dữ liệu, người nhận và giới hạn |
+| "Support operations" | Unclear which operation | Tie to workflow, output, and event |
+| "For all relevant partners" | No specific recipient | List each partner group/recipient ID |
+| "Necessary customer data" | Fields undefined | Establish field allowlist and row scope |
+| "For analytics" | Unclear analytical question | Specify metric, cohort, period, aggregation level |
+| "Keep while useful" | No expiration condition | Approved retention trigger and rule |
+| "Share when permitted" | Does not state who grants permission or on what basis | Specify authority, controls, and review basis |
+| "To improve services" | Can expand from operations into profiling | State specific function, data, recipient, and limits |
 
-Một purpose đủ cụ thể phải cho phép **từ chối một trường không liên quan**. Nếu mọi dữ liệu đều có thể được giải thích là phục vụ statement, cần viết lại.
+A sufficiently specific purpose must make it possible to **reject an unrelated field**. If any data can be explained as serving the statement, it needs to be rewritten.
 
-### 3.3. Purpose ID không thay thế mô tả
+### 3.3. A Purpose ID does not replace a description
 
-Một mã như `P-SHIPMENT-FULFILLMENT` giúp hệ thống truy chiếu chính sách nhưng **không đủ để người review hiểu**. Registry nên ghi mô tả, owner, điều kiện áp dụng, liên kết field/recipient, policy version, thời điểm hiệu lực và trạng thái phê duyệt.
+A code like `P-SHIPMENT-FULFILLMENT` helps systems look up policies but **is not enough for reviewers to understand**. A registry should record the description, owner, applicability conditions, field/recipient links, policy version, effective time, and approval status.
 
-Không gắn một `purpose_id` chung cho toàn bộ marketing, thanh toán, vận chuyển, điều tra lỗi và hỗ trợ chỉ vì chúng đều phục vụ “khách hàng”.
+Do not attach one shared `purpose_id` to all of marketing, payments, shipping, error investigation, and support just because they all serve "customers."
 
-## 4. Điều kiện tiên quyết: data inventory, classification và data map
+## 4. Prerequisites: data inventory, classification, and data map
 
-Một nhóm chỉ có thể tối thiểu hóa chia sẻ nếu biết **nguồn nào giữ dữ liệu, loại dữ liệu nào hiện diện và đường đi thực tế ra sao**.
+A team can only minimize sharing if it knows **which sources hold data, what types of data are present, and what the actual paths look like**.
 
-### 4.1. Tài sản cần kiểm kê
+### 4.1. Assets to inventory
 
-Tối thiểu cần nhận diện:
+At a minimum, identify:
 
-- Database/table/field chứa thông tin gốc.
-- Dịch vụ/API và event producer đọc dữ liệu nguồn.
-- Topic/queue/DLQ, connector và những consumer được subscribe.
-- API gateway, reverse proxy, cache và search index.
-- Export service, kho lưu file, link tải, email attachment.
-- Data warehouse, BI, dashboard và công cụ analytics.
-- Log, trace, APM, error reporting, SIEM, collector và vendor observability.
-- Object archive, snapshot, backup và bản restore.
-- Staging/test, synthetic fixtures và các ngoại lệ dùng dữ liệu production.
-- Đối tác ngoài tổ chức, bên nhận tiếp theo nếu có và nơi họ lưu.
+- Source databases/tables/fields containing original information.
+- Services/APIs and event producers reading source data.
+- Topics/queues/DLQs, connectors, and subscribed consumers.
+- API gateways, reverse proxies, caches, and search indexes.
+- Export services, file stores, download links, email attachments.
+- Data warehouses, BI, dashboards, and analytics tools.
+- Logs, traces, APM, error reporting, SIEM, collectors, and observability vendors.
+- Object archives, snapshots, backups, and restore copies.
+- Staging/test, synthetic fixtures, and exceptions using production data.
+- External partners, onward recipients if any, and where they store data.
 
-### 4.2. Data category và nhãn ảnh hưởng quyết định thế nào?
+### 4.2. How do data categories and labels affect decisions?
 
-Một payload có thể chứa:
+A payload may contain:
 
-| Data category | Ví dụ | Câu hỏi khi chia sẻ |
+| Data category | Examples | Question when sharing |
 |---|---|---|
-| **Personal data trực tiếp** | Tên, email, điện thoại, địa chỉ | Bên nhận có cần nhìn giá trị thật không? |
-| **Định danh gián tiếp** | Customer ID, order ref, session ID, IP | Có thể liên kết người qua bảng/nguồn khác không? |
-| **Financial/transaction** | Mã giao dịch, giá trị đơn, phương thức thanh toán | Bên nhận cần amount, status hay full history? |
-| **Behavioral/inferred** | Clickstream, preference, propensity score | Purpose có thật sự cần theo người và độ chi tiết này? |
-| **Free text** | Ghi chú giao, mô tả khiếu nại | Có thể chứa thông tin nhạy cảm không dự đoán được |
-| **Credential/secret** | API token, cookie, OTP, private key | Không đưa vào payload chia sẻ không cần thiết; quản trị riêng |
-| **Business confidential** | Giá mua, thuật toán nội bộ, quyền quản trị | Có bị lộ thông tin kinh doanh hoặc cơ chế bảo vệ không? |
+| **Direct personal data** | Name, email, phone, address | Does the recipient need to see raw values? |
+| **Indirect identifiers** | Customer ID, order ref, session ID, IP | Can a person be linked via other tables/sources? |
+| **Financial/transaction** | Transaction ID, order value, payment method | Does the recipient need amount, status, or full history? |
+| **Behavioral/inferred** | Clickstream, preference, propensity score | Does the purpose truly need per-person data at this granularity? |
+| **Free text** | Delivery notes, complaint descriptions | May contain unpredictable sensitive information |
+| **Credential/secret** | API token, cookie, OTP, private key | Do not include in sharing payloads unnecessarily; govern separately |
+| **Business confidential** | Purchase price, internal algorithms, admin permissions | Could business secrets or protection mechanisms be exposed? |
 
-Nhãn như `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` là **ví dụ của taxonomy nội bộ**, không phải chuẩn pháp lý chung. Một tập có thể là personal data ngay cả khi chỉ chứa pseudonym hoặc mã đơn liên kết được.
+Labels such as `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` are **examples of internal taxonomies**, not universal legal standards. A dataset can still be personal data even if it only contains pseudonyms or linkable order codes.
 
-**Không dùng nhãn thấp để tự cho phép chia sẻ.** Việc chuyển dữ liệu đã được phân loại còn phụ thuộc purpose, người nhận, trường, bản ghi, thẩm quyền và điều kiện xử lý.
+**Do not use a low label to automatically permit sharing.** Transferring classified data still depends on purpose, recipient, fields, records, authority, and processing conditions.
 
-### 4.3. Data flow phải mô tả field chứ không chỉ service
+### 4.3. Data flows must describe fields, not just services
 
-Sơ đồ “Order DB → Shipping API → Carrier” chưa trả lời:
+A diagram "Order DB → Shipping API → Carrier" does not answer:
 
-- Trường nào được lấy từ Order DB?
-- Có thêm dữ liệu từ Customer Profile không?
-- API có trả toàn bộ customer object?
-- Partner A có nhận đủ địa chỉ, Partner B chỉ nhận mã vùng?
-- Log/gateway có lưu raw request trước khi gửi?
-- Bản copy có vòng đời và nơi lưu nào?
+- Which fields are retrieved from Order DB?
+- Is additional data pulled from Customer Profile?
+- Does the API return the entire customer object?
+- Does Partner A receive the full address while Partner B only receives a region code?
+- Do logs/gateways store the raw request before sending?
+- What lifecycle and storage locations do copies have?
 
-Cần **field-level lineage** ở mức độ phù hợp rủi ro, đặc biệt khi chia sẻ dữ liệu cá nhân, dữ liệu nhạy cảm hoặc số lượng lớn.
+**Field-level lineage** is needed at a level commensurate with risk, especially when sharing personal data, sensitive data, or high volumes.
 
-## 5. Ma trận purpose – recipient – field – scope
+## 5. Purpose – recipient – field – scope matrix
 
-Đây là công cụ quan trọng nhất để chuyển tuyên bố mục đích thành quyết định có thể kiểm tra.
+This is the most important tool for turning purpose statements into verifiable decisions.
 
-### 5.1. Ví dụ cho nền tảng bán hàng
+### 5.1. Example for an e-commerce platform
 
-| Purpose ID | Bên nhận | Kết quả cần đạt | Tập trường cân nhắc | Dữ liệu không tự được phép gửi |
+| Purpose ID | Recipient | Desired outcome | Candidate field set | Data not automatically permitted to send |
 |---|---|---|---|---|
-| `P-DELIVERY` | Carrier đã được duyệt | Giao đơn được phân công | Shipment ref, tên/địa chỉ/số liên hệ cần cho giao nhận | Ngày sinh, lịch sử duyệt web, điểm marketing |
-| `P-PAYMENT-SETTLEMENT` | Payment provider | Xử lý/đối soát giao dịch | Mã giao dịch, amount, currency, trạng thái, trường cần theo tích hợp | Toàn bộ hồ sơ khách, ghi chú giao hàng |
-| `P-TRANSACTIONAL-NOTICE` | Email provider | Gửi thông báo đơn hàng | Địa chỉ email của người nhận, nội dung thông báo tối thiểu | Lịch sử mua nhiều năm, hồ sơ profiling |
-| `P-SUPPORT-CASE` | Công cụ hỗ trợ được duyệt | Xử lý một ticket cụ thể | Case ref, order ref, dữ liệu cần cho tình huống sau khi xét quyền | Full database, token, dữ liệu của đơn không liên quan |
-| `P-OPERATIONS-METRICS` | BI nội bộ | Tính tỷ lệ giao thành công | Carrier code, kỳ, tổng số, trạng thái | Tên, điện thoại, địa chỉ nếu không cần |
-| `P-SECURITY-AUDIT` | SIEM/Security | Phát hiện/thẩm tra thay đổi quyền | Actor ref, action, resource ref, outcome, thời gian phù hợp | Password, session token, full request body |
-| `P-OPTIONAL-MARKETING` | Đối tác marketing được duyệt nếu phù hợp | Thực hiện một chiến dịch xác định | Chỉ trường, người nhận, điều kiện xử lý đã review | Tự động nhận dữ liệu chỉ vì đã có email ở checkout |
+| `P-DELIVERY` | Approved carrier | Deliver assigned orders | Shipment ref, recipient name/address/contact needed for delivery | Date of birth, browsing history, marketing scores |
+| `P-PAYMENT-SETTLEMENT` | Payment provider | Process/reconcile transactions | Transaction ID, amount, currency, status, integration-required fields | Full customer profile, delivery notes |
+| `P-TRANSACTIONAL-NOTICE` | Email provider | Send order notifications | Recipient email address, minimal notification content | Multi-year purchase history, profiling data |
+| `P-SUPPORT-CASE` | Approved support tool | Handle a specific ticket | Case ref, order ref, data needed for the scenario after permission checks | Full database, tokens, data for unrelated orders |
+| `P-OPERATIONS-METRICS` | Internal BI | Calculate delivery success rate | Carrier code, period, totals, status | Name, phone, address if not needed |
+| `P-SECURITY-AUDIT` | SIEM/Security | Detect/audit privilege changes | Actor ref, action, resource ref, outcome, appropriate timestamp | Passwords, session tokens, full request body |
+| `P-OPTIONAL-MARKETING` | Approved marketing partner if appropriate | Execute a defined campaign | Only reviewed fields, recipients, and processing conditions | Automatically receiving data just because email was collected at checkout |
 
-Bảng là **minh họa thiết kế**, không tự khẳng định các chuyển giao trên đã được pháp luật cho phép. Mỗi dòng phải được đánh giá theo bối cảnh và chính sách tổ chức.
+This table is a **design illustration**, not an assertion that the above transfers are legally permitted. Each row must be assessed against context and organizational policy.
 
-### 5.2. Mỗi dòng phải có row scope
+### 5.2. Every row must have a row scope
 
-Ngay cả khi Carrier A được nhận số điện thoại để giao hàng, họ **không cần số điện thoại của mọi khách**. Row scope có thể là:
+Even when Carrier A is permitted to receive phone numbers for delivery, it **does not need the phone number of every customer**. Row scope may be:
 
-- Các đơn đang được **phân công** cho Carrier A.
-- Các đơn trong trạng thái **đang điều phối/giao/hoàn trả** thuộc mục đích đã định.
-- Những trường hợp được phép xử lý theo **vùng/khách hàng/tenant** phù hợp.
-- Một **khoảng thời gian** hoặc cửa sổ sự kiện cụ thể.
+- Orders currently **assigned** to Carrier A.
+- Orders in **dispatching/delivering/return** states belonging to the defined purpose.
+- Cases permitted for processing by appropriate **region/customer/tenant**.
+- A specific **time window** or event window.
 
-Việc lọc field mà không lọc **record** có thể vẫn là chia sẻ quá mức.
+Filtering fields without filtering **records** can still result in excessive sharing.
 
-### 5.3. Thời điểm chia sẻ cũng là một giới hạn
+### 5.3. Sharing timing is also a boundary
 
-Không phải trường nào cần ở mọi bước:
+Not every field is needed at every step:
 
-| Giai đoạn | Có thể cần | Chưa chắc cần |
+| Stage | May be needed | Not necessarily needed |
 |---|---|---|
-| Ước lượng phí giao | Vùng/khối lượng hoặc địa chỉ đã giảm độ chi tiết | Tên đầy đủ, số điện thoại người nhận |
-| Tạo yêu cầu vận chuyển | Mã đơn, thông tin cần tạo vận đơn | Hồ sơ marketing, lịch sử tìm kiếm |
-| Điều phối giao chặng cuối | Thông tin liên lạc/giao nhận cần thực tế | Toàn bộ chi tiết thanh toán |
-| Đối soát phí vận chuyển | Mã vận đơn, trạng thái, chi phí liên quan | Số điện thoại và ghi chú riêng tư |
-| Báo cáo vận hành hàng tuần | Chỉ số tổng hợp | Raw danh sách người nhận |
+| Delivery fee estimation | Region/weight or reduced-precision address | Full name, recipient phone number |
+| Create shipping request | Order ID, info needed to create waybill | Marketing profile, search history |
+| Last-mile delivery coordination | Actual contact/delivery info needed | Full payment details |
+| Shipping fee reconciliation | Tracking number, status, related cost | Phone number and private notes |
+| Weekly operations report | Aggregated metrics | Raw recipient list |
 
-**Just-in-time sharing** có thể giúp giảm thời gian đối tác giữ thông tin định danh. Tuy nhiên, cần thiết kế độ tin cậy, retry và khả năng hỗ trợ nghiệp vụ thực tế.
+**Just-in-time sharing** can help reduce how long partners hold identifying information. However, reliability, retries, and practical operational support must be designed for.
 
-## 6. Purpose không thay thế đánh giá điều kiện xử lý
+## 6. Purpose does not replace assessment of processing conditions
 
-Mục đích rõ là một phần cần thiết của governance, nhưng **không tự chứng minh một hoạt động xử lý hoặc chia sẻ được phép**.
+A clear purpose is a necessary part of governance, but **it does not by itself prove a processing or sharing activity is permitted**.
 
-### 6.1. Những nhóm vấn đề cần xem riêng
+### 6.1. Areas requiring separate review
 
-1. Hoạt động xử lý có **điều kiện/căn cứ hợp lệ** theo quy định áp dụng không?
-2. Chủ thể dữ liệu có cần được **cung cấp thông tin**, có lựa chọn/quyền nào liên quan không?
-3. Những dữ liệu cụ thể có thuộc **nhóm cần bảo vệ đặc biệt** trong bối cảnh đó không?
-4. Tổ chức và bên nhận đảm nhận vai trò nào trong hoạt động xử lý? Vai trò theo pháp luật **không suy được chỉ từ tên hợp đồng**.
-5. Có điều kiện **chia sẻ/chuyển quốc tế, bên xử lý phụ, lưu tại bên thứ ba hoặc bảo mật chuyên ngành** cần thẩm định không?
-6. Có nghĩa vụ **retention, an ninh, thông báo, kiểm toán hoặc xử lý yêu cầu của cá nhân** không?
-7. Mục đích mới có tương thích với mục đích ban đầu hay cần một quá trình đánh giá bổ sung?
+1. Does the processing activity have a **valid legal basis/condition** under applicable regulations?
+2. Do data subjects need to be **informed**, and are any choices/rights involved?
+3. Does specific data belong to **categories requiring special protection** in that context?
+4. What roles do the organization and recipient hold in the processing activity? Legal roles **cannot be inferred solely from a contract title**.
+5. Are there conditions for **cross-border sharing/transfer, subprocessors, third-party storage, or sector-specific security** requiring assessment?
+6. Are there obligations for **retention, security, notification, audit, or handling individual requests**?
+7. Is a new purpose compatible with the original purpose, or does it require an additional assessment process?
 
-Không có công thức chung “mọi chia sẻ dữ liệu cá nhân đều cần consent” hoặc “đã có hợp đồng thì không cần đánh giá thêm”. Quyết định cụ thể tùy hệ quy định, tổ chức và hoạt động; cần sự tham gia của bộ phận có thẩm quyền khi cần.
+There is no universal rule that "all personal data sharing requires consent" or "having a contract eliminates further assessment." Specific decisions depend on the regulatory regime, organization, and activity; appropriate authorities/specialists must be involved when needed.
 
-### 6.2. Consent và purpose phải được quản trị chính xác khi có áp dụng
+### 6.2. Consent and purpose must be governed accurately where applicable
 
-Nếu một mục đích dựa trên lựa chọn của người dùng theo điều kiện áp dụng, cần biết:
+If a purpose relies on user choice under applicable conditions, it is necessary to know:
 
-- Lựa chọn liên quan **mục đích nào**, bên nhận/nhóm bên nhận nào, dữ liệu nào?
-- Lựa chọn có được ghi nhận đúng nguồn/thời điểm/phiên bản?
-- Trạng thái `UNSET`, `OPTED_IN`, `OPTED_OUT` có bị nhầm với default UI/DB không?
-- Khi lựa chọn thay đổi hoặc bị rút, downstream và bản sao nào cần xử lý theo chính sách?
-- Có cơ chế ngăn một chiến dịch cũ tiếp tục dùng danh sách không còn phù hợp không?
+- Which **purpose**, which recipient/recipient group, and which data does the choice cover?
+- Was the choice recorded with the accurate source/timestamp/version?
+- Are `UNSET`, `OPTED_IN`, and `OPTED_OUT` states confused with UI/DB defaults?
+- When a choice changes or is withdrawn, which downstream systems and copies must be handled per policy?
+- Is there a mechanism preventing an old campaign from continuing to use a list that is no longer valid?
 
-**Không dùng cờ `consent=true` do client tự khai để bỏ qua kiểm tra nguồn và phạm vi**, và không mặc định mỗi nghiệp vụ cần consent thay vì điều kiện xử lý khác.
+**Do not use a client-asserted `consent=true` flag to bypass source and scope checks**, and do not assume every business workflow requires consent instead of another processing condition.
 
-### 6.3. “Nội bộ” cũng cần purpose
+### 6.3. "Internal" also needs a purpose
 
-Một team BI trong cùng công ty có thể được phép xem **chỉ số đơn hàng**, nhưng điều đó không có nghĩa mọi analyst được xem raw số điện thoại. Purpose, least privilege và minimization vẫn áp dụng cho chia sẻ giữa đơn vị nội bộ.
+A BI team in the same company may be permitted to view **order metrics**, but that does not mean every analyst may view raw phone numbers. Purpose, least privilege, and minimization still apply to sharing between internal units.
 
-## 7. Quy trình phê duyệt một đường chia sẻ
+## 7. Approval workflow for a sharing path
 
-### Bước 1 — Đăng ký yêu cầu
+### Step 1 — Register the request
 
-Ghi bên đề xuất, business owner, recipient, nguồn dữ liệu, purpose statement, công việc đầu ra và thời điểm dự kiến. Nếu purpose chưa cụ thể, chuyển về trạng thái `NEEDS_CLARIFICATION` thay vì mở quyền.
+Record the requester, business owner, recipient, data source, purpose statement, expected output, and planned timeframe. If the purpose is not yet specific, move it to `NEEDS_CLARIFICATION` instead of granting access.
 
-### Bước 2 — Xác định nhóm dữ liệu và mức phân loại
+### Step 2 — Identify data categories and classification levels
 
-Từ inventory/metadata, xác minh các data categories, mức nhãn, field tự do, định danh trực tiếp/gián tiếp, secret và khả năng liên kết từ nguồn bổ sung.
+From inventory/metadata, verify data categories, label levels, free-text fields, direct/indirect identifiers, secrets, and linkability from additional sources.
 
-Nếu chưa biết liệu payload có chứa dữ liệu nhạy cảm, phải **kiểm tra contract, schema và code path**, không giả định “chỉ là metadata kỹ thuật”.
+If it is unknown whether a payload contains sensitive data, **inspect contracts, schemas, and code paths**, rather than assuming it is "just technical metadata."
 
-### Bước 3 — Lập phép thử tính cần thiết
+### Step 3 — Conduct a necessity test
 
-Đối với **từng field**, hỏi:
+For **each field**, ask:
 
-- Nếu bỏ field này, bên nhận có còn hoàn thành mục đích không?
-- Nếu thay bằng **trạng thái, mã tham chiếu, giá trị rút gọn hoặc aggregate**, có đủ không?
-- Nếu bên nhận chỉ cần một **bản ghi/nhóm dữ liệu**, vì sao cần gửi cả bảng?
-- Nếu cần dữ liệu có định danh, có thể chỉ gửi **lúc dùng** không?
-- Nếu cần trong một tháng, vì sao endpoint hoặc export cung cấp toàn bộ lịch sử?
+- If this field is removed, can the recipient still fulfill the purpose?
+- If replaced with **a status, reference ID, truncated value, or aggregate**, is that sufficient?
+- If the recipient only needs one **record/data group**, why send the entire table?
+- If identifying data is needed, can it be sent only **at the time of use**?
+- If needed for one month, why does the endpoint or export provide the entire history?
 
-Đây là **field-to-purpose justification**: cơ sở để nói “không” với các cột dư.
+This is **field-to-purpose justification**: the basis for saying "no" to excess columns.
 
-### Bước 4 — Đánh giá bên nhận và điều kiện xử lý
+### Step 4 — Assess the recipient and processing conditions
 
-Xác định danh tính bên nhận, quan hệ pháp lý/hợp đồng phù hợp, hoạt động được phép, bảo vệ cần thiết, vai trò, ranh giới chuyển tiếp, vùng lưu, khả năng đáp ứng quyền/yêu cầu xóa và sự cố.
+Identify recipient identity, appropriate legal/contractual relationship, permitted activities, required protections, roles, onward transfer boundaries, storage regions, ability to fulfill rights/deletion requests, and incident handling.
 
-Không thể chỉ kiểm tra địa chỉ email hoặc hostname để biết bên nhận được phép dùng dữ liệu cho mục đích nào.
+Checking only an email address or hostname cannot tell you what purposes a recipient is allowed to use data for.
 
-### Bước 5 — Thiết kế control kỹ thuật
+### Step 5 — Design technical controls
 
-Chọn bộ trường/row scope, cơ chế xác thực, authorization, nơi thực thi policy, bảo vệ đường truyền/lưu, masking/pseudonymization, giới hạn export, TTL/lifecycle và cách audit metadata.
+Select the field set/row scope, authentication mechanism, authorization, policy enforcement point, transport/storage protection, masking/pseudonymization, export limits, TTL/lifecycle, and metadata auditing approach.
 
-### Bước 6 — Review/phê duyệt và version
+### Step 6 — Review/approval and versioning
 
-Phê duyệt bởi người có thẩm quyền theo chính sách; có thể cần Security, Privacy/Legal, Data Governance và owner bên nhận tùy mức rủi ro. Đổi purpose/recipient/scope phải tạo version và trigger review.
+Approve through authorized roles per policy; this may require Security, Privacy/Legal, Data Governance, and the recipient owner depending on risk. Changing purpose/recipient/scope must create a new version and trigger review.
 
-### Bước 7 — Kiểm thử đường thực tế
+### Step 7 — Test the actual path
 
-Test happy path, lỗi, timeout/retry, client cũ, trường bị thiếu, truy cập sai quyền, thay đổi payload, export, collector/log và vendor. Chỉ phê duyệt về mặt tài liệu **không chứng minh enforcement hoạt động**.
+Test happy paths, errors, timeouts/retries, older clients, missing fields, unauthorized access, payload changes, exports, collectors/logs, and vendors. Approval on paper alone **does not prove enforcement works**.
 
-### Bước 8 — Duy trì và kết thúc
+### Step 8 — Maintain and terminate
 
-Kiểm tra định kỳ drift, thay đổi consumer, dữ liệu mới, thời điểm kết thúc hợp đồng/mục đích, thu hồi quyền, retention/xóa và bản sao tồn đọng. Việc dừng API không tự xóa những dữ liệu đã gửi trước đó.
+Periodically check for drift, consumer changes, new data, contract/purpose end dates, permission revocation, retention/deletion, and lingering copies. Stopping an API does not automatically delete data sent earlier.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu chia sẻ] --> B[Purpose + recipient + owner]
-    B --> C[Inventory và classification]
+    A[Sharing request] --> B[Purpose + recipient + owner]
+    B --> C[Inventory and classification]
     C --> D[Field/row/time minimization]
-    D --> E[Đánh giá điều kiện, hợp đồng, onward use]
-    E --> F{Được phê duyệt?}
-    F -->|Không / thiếu chứng cứ| N[Chặn hoặc yêu cầu bổ sung]
-    F -->|Có| G[Policy + contract + IAM + lifecycle]
-    G --> H[Test API/event/export và downstream]
-    H --> I{Kết quả đạt?}
-    I -->|Không| D
-    I -->|Có| J[Triển khai, giám sát, lưu bằng chứng]
-    J --> K[Trigger thay đổi hoặc kết thúc purpose]
+    D --> E[Assess conditions, contract, onward use]
+    E --> F{Approved?}
+    F -->|No / missing evidence| N[Block or request clarification]
+    F -->|Yes| G[Policy + contract + IAM + lifecycle]
+    G --> H[Test API/event/export and downstream]
+    H --> I{Checks pass?}
+    I -->|No| D
+    I -->|Yes| J[Deploy, monitor, retain evidence]
+    J --> K[Change trigger or end of purpose]
     K --> B
 ```
 
-Sơ đồ minh họa quy trình, không phải quy tắc pháp lý cố định hoặc chứng nhận hệ thống đã đạt.
+The diagram illustrates the workflow; it is not a fixed legal rule or certification that a system is compliant.
 
-## 8. Field minimization, row minimization và recipient minimization
+## 8. Field minimization, row minimization, and recipient minimization
 
-Để biến mục đích thành tập dữ liệu, cần xét **ba chiều chính và thời gian**.
+Turning a purpose into a dataset requires examining **three primary dimensions plus time**.
 
 ### 8.1. Field minimization
 
-Chỉ chọn cột cần thiết. Ví dụ **không dùng**:
+Select only necessary columns. For example, **do not use**:
 
 ```sql
--- Tránh: chia sẻ mọi cột trong customer profile.
+-- Avoid: sharing every column in customer profile.
 SELECT *
 FROM customers
 WHERE customer_id = :customer_id;
 ```
 
-Thay bằng projection cho mục đích giao hàng:
+Replace with a projection for delivery purposes:
 
 ```sql
--- Minh họa: truy vấn dữ liệu tối thiểu theo một đơn được phân công.
+-- Illustrative: query minimal data for an assigned shipment.
 SELECT
     s.shipment_ref,
     s.recipient_name,
@@ -339,63 +339,63 @@ WHERE a.carrier_ref = :authorized_carrier
   AND a.status IN ('ASSIGNED', 'IN_TRANSIT');
 ```
 
-Đây là **SQL minh họa**, chưa thay thế xác thực service, tenant isolation, policy row/column, kiểm soát mục đích, concurrency hoặc review điều kiện chia sẻ thực tế.
+This is **illustrative SQL** and does not replace service authentication, tenant isolation, row/column policies, purpose controls, concurrency handling, or review of actual sharing conditions.
 
 ### 8.2. Row minimization
 
-Giới hạn **bản ghi** theo:
+Restrict **records** by:
 
-- Carrier hoặc đối tác thực sự được phân công.
-- Tenant, khách hoặc nhóm đối tượng trong phạm vi actor.
-- Mã đơn hoặc case đang xử lý.
-- Trạng thái nghiệp vụ và khoảng thời gian cần.
-- Quy mô batch tối đa, phân trang và hạn mức đọc/export.
+- The carrier or partner actually assigned.
+- The tenant, customer, or subject group within the actor's scope.
+- The specific order or case being handled.
+- Business status and required time range.
+- Maximum batch size, pagination, and read/export quotas.
 
-Hạn chế số cột mà cho xem mọi bản ghi vẫn có thể là **chia sẻ dữ liệu cá nhân hàng loạt ngoài nhu cầu**.
+Restricting columns while exposing every record can still be **bulk sharing of personal data beyond necessity**.
 
 ### 8.3. Recipient minimization
 
-Không gửi cùng một topic chứa payload khách hàng cho mọi consumer chỉ vì công nghệ cho phép fan-out. Thiết lập danh sách **recipient ID/consumer group được phê duyệt** cho từng purpose.
+Do not send the same topic containing customer payloads to every consumer just because technology allows fan-out. Establish an **approved recipient ID/consumer group list** for each purpose.
 
-Ví dụ, Shipping Worker được nhận địa chỉ; Analytics Worker chỉ nhận trạng thái và chỉ số tổng hợp. Nếu cần hai mục đích, có thể dùng **hai event contract khác nhau** để bảo vệ giới hạn field.
+For example, Shipping Worker receives addresses; Analytics Worker receives only statuses and aggregated metrics. If two purposes are needed, **two separate event contracts** can be used to protect field boundaries.
 
 ### 8.4. Time minimization
 
-Bên nhận chỉ cần số liên hệ trong quá trình giao đơn có thể không cần giữ mãi trong kho phân tích. Thiết kế nên gồm:
+A recipient that only needs a contact number during shipment delivery may not need to retain it indefinitely in an analytics store. Design should include:
 
-- Sự kiện **kích hoạt chia sẻ**.
-- Thời điểm **kết thúc nhu cầu** hoặc mốc retention.
-- Quy tắc **hết hạn link/file/token truy cập**.
-- Retention riêng cho bản đã nhận và ngoại lệ hợp lệ.
-- Khả năng kiểm chứng việc **ngừng chia sẻ và xử lý bản sao**.
+- The event **activating sharing**.
+- The point when **need ends** or the retention milestone.
+- Rules for **expiration of links/files/access tokens**.
+- Distinct retention for received copies and valid exceptions.
+- Verifiability of **stopping sharing and handling copies**.
 
-Không tự đặt số ngày chung cho mọi loại giao dịch hoặc áp một quy tắc “xóa ngay lập tức” nếu có yêu cầu lưu giữ hợp lệ chưa được đánh giá.
+Do not set one arbitrary day count for every transaction type or apply an "immediate deletion" rule if valid retention requirements have not been evaluated.
 
-## 9. Purpose-bound sharing trên API và service
+## 9. Purpose-bound sharing on APIs and services
 
-Một API phục vụ nhiều mục đích không nên trả **một DTO giàu dữ liệu** cho mọi caller.
+An API serving multiple purposes should not return **one data-rich DTO** to every caller.
 
-### 9.1. Tránh trả nguyên entity
+### 9.1. Avoid returning raw entities
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```java
-// Ví dụ lỗi về ranh giới dữ liệu:
+// Data boundary anti-pattern example:
 @GetMapping("/orders/{id}")
 public CustomerOrderEntity getOrder(@PathVariable String id) {
     return orderRepository.findById(id).orElseThrow();
 }
 
-// Nếu Entity chứa email, lịch sử giao dịch, địa chỉ, preferences,
-// API có thể trả field ngoài mục đích của bên gọi.
+// If Entity contains email, transaction history, address, preferences,
+// the API may return fields outside the caller's purpose.
 ```
 
-Đây là ví dụ minh họa lỗi thiết kế API, không phải một controller đầy đủ.
+This is an illustrative API design flaw, not a complete controller.
 
-### 9.2. Dùng DTO theo purpose
+### 9.2. Use purpose-specific DTOs
 
 ```java
-// DTO mô tả phần dữ liệu được duyệt cho mục đích giao hàng.
+// DTO describing the data approved for the delivery purpose.
 public record CarrierShipmentDto(
     String shipmentRef,
     String recipientName,
@@ -407,8 +407,8 @@ public CarrierShipmentDto readAssignedShipment(
         AuthenticatedService caller,
         String requestedShipmentRef) {
 
-    // Phải kiểm tra danh tính service, carrier/tenant, mục đích,
-    // trạng thái phân công và quyền theo bản ghi ở server.
+    // Must check service identity, carrier/tenant, purpose,
+    // assignment state, and record-level permission on the server.
     authorization.requireAssignedCarrier(
         caller,
         requestedShipmentRef,
@@ -427,34 +427,34 @@ public CarrierShipmentDto readAssignedShipment(
 }
 ```
 
-`AuthenticatedService`, `authorization` và `repository` là thành phần **giả định**. Một implementation cần xử lý lỗi, concurrency, thay đổi phân công, rate limiting, audit metadata, token/secret, API versioning và bảo mật kênh truyền.
+`AuthenticatedService`, `authorization`, and `repository` are **hypothetical** components. A production implementation must handle errors, concurrency, assignment changes, rate limiting, audit metadata, tokens/secrets, API versioning, and transport security.
 
-**Không tin `purpose_id=P-DELIVERY` do client tự khai** nếu caller chưa được cấp quyền cho mục đích ấy. Purpose phải được đối chiếu từ danh tính workload, chính sách hiện hành và context nghiệp vụ.
+**Do not trust client-asserted `purpose_id=P-DELIVERY`** if the caller has not been authorized for that purpose. Purpose must be checked against workload identity, active policies, and business context.
 
-### 9.3. OAuth scope và API key chưa đủ
+### 9.3. OAuth scopes and API keys are not enough
 
-Một token có scope `shipments.read` giúp giới hạn loại thao tác, nhưng chưa chắc bảo đảm:
+A token with scope `shipments.read` restricts the operation type, but does not guarantee:
 
-- Bên gọi đọc **chỉ đơn của chính mình**.
-- Endpoint không trả trường marketing/financial ngoài purpose.
-- Người gọi chỉ được export batch đúng khối lượng.
-- Bên nhận không sử dụng tiếp dữ liệu ngoài điều kiện đã duyệt.
+- The caller reads **only its own orders**.
+- The endpoint does not return marketing/financial fields outside the purpose.
+- The caller only exports batches within approved volume.
+- The recipient does not reuse data beyond approved conditions.
 
-Cần **object-level authorization, field-level controls, purpose/recipient constraints và quan sát thực tế**. Không dùng API key chung cho nhiều đối tác nếu việc đó làm mất khả năng phân biệt recipient.
+**Object-level authorization, field-level controls, purpose/recipient constraints, and runtime observability** are required. Do not share one API key across multiple partners if doing so eliminates the ability to distinguish recipients.
 
-### 9.4. Purpose đổi thì contract có thể phải đổi
+### 9.4. When purpose changes, the contract may need to change
 
-Giả sử Carrier A nhận dữ liệu để giao hàng. Một feature mới yêu cầu “đánh giá trải nghiệm giao hàng” bằng lịch sử người nhận. Đây có thể là **purpose mới**, không tự thừa kế toàn bộ quyền đã cấp cho vận chuyển.
+Suppose Carrier A receives data to deliver orders. A new feature asks to "evaluate delivery experience" using recipient history. This may be a **new purpose**, not automatically inheriting all permissions granted for shipping.
 
-Cần review field, recipient, điều kiện xử lý, độ liên kết, thời gian, bản sao và cách tiếp cận ít dữ liệu hơn như **aggregate hoặc survey có cơ chế phù hợp**.
+Review fields, recipients, processing conditions, linkability, duration, copies, and lower-data alternatives such as **aggregates or opt-in surveys**.
 
-## 10. Purpose-bound sharing trên event, queue và data pipeline
+## 10. Purpose-bound sharing on events, queues, and data pipelines
 
-Các kiến trúc event-driven dễ tạo **chia sẻ ngoài dự kiến** khi một event giàu thông tin được subscribe bởi nhiều consumer.
+Event-driven architectures easily create **unintended sharing** when a data-rich event is subscribed to by many consumers.
 
-### 10.1. Tránh “customer object” trong event
+### 10.1. Avoid "customer objects" in events
 
-Không nên phát:
+Do not emit:
 
 ```json
 {
@@ -472,11 +472,11 @@ Không nên phát:
 }
 ```
 
-Các giá trị trên là giả lập. Event kiểu này có thể đến analytics, fraud service, search index và log collector dù mỗi consumer cần dữ liệu khác nhau.
+The values above are synthetic. An event like this can reach analytics, fraud services, search indexes, and log collectors even though each consumer needs different data.
 
-Một thiết kế tốt hơn là phân tách **event thông báo nghiệp vụ** và **command/payload chỉ dành cho bên thực sự cần**.
+A better design separates **business notification events** from **commands/payloads intended only for parties that genuinely need them**.
 
-### 10.2. Minh họa hai contract theo mục đích
+### 10.2. Illustrating two purpose-specific contracts
 
 ```json
 {
@@ -498,30 +498,30 @@ Một thiết kế tốt hơn là phân tách **event thông báo nghiệp vụ*
 }
 ```
 
-Command trên **chỉ chứa tham chiếu**, để Shipping Worker đã được xác thực và phân quyền **truy xuất đúng field và đơn** khi cần. Đây là một lựa chọn thiết kế; trong một số tích hợp, payload có đủ field tối thiểu và kênh bảo vệ có thể phù hợp hơn. Quyết định phải dựa trên yêu cầu độ tin cậy, độ trễ, bảo mật và quyền thực tế.
+The command above **contains only a reference**, so an authenticated and authorized Shipping Worker **fetches the exact fields and order** when needed. This is one design option; in some integrations, a payload containing minimal fields over a protected channel may be more suitable. The decision must be based on reliability, latency, security, and actual permissions.
 
-### 10.3. Header purpose không phải nguồn tin cậy duy nhất
+### 10.3. A purpose header is not a single source of truth
 
-Header `purpose_ref` hoặc `recipient_ref` có thể hỗ trợ routing và policy, nhưng producer không đáng tin có thể **tự gắn purpose khác để vượt giới hạn**. Consumer/authorization layer cần xác thực service identity, contract, topic/queue policy, tenant và quyền sử dụng purpose.
+A `purpose_ref` or `recipient_ref` header can assist routing and policy, but an untrusted producer could **attach a different purpose to bypass limits**. The consumer/authorization layer must verify service identity, contract, topic/queue policy, tenant, and permission to use the purpose.
 
-Trong retry/DLQ, message có thể bị biến đổi, mất header hoặc được replay sau khi hợp đồng chia sẻ đã hết hiệu lực. Cần test **khi nào từ chối, khi nào tái xác thực quyền và khi nào xóa bản tạm**.
+In retry/DLQ flows, messages may be altered, lose headers, or be replayed after a sharing agreement expires. Test **when to reject, when to re-verify permissions, and when to purge temporary copies**.
 
-### 10.4. Schema evolution phải kích hoạt review
+### 10.4. Schema evolution must trigger review
 
-Thêm `recipient_email` hoặc `customer_id` vào event đã được nhiều bên nhận có thể **mở rộng chia sẻ** ngay cả khi tên event giữ nguyên. Review không chỉ dựa vào version string; cần kiểm tra **field diff, consumer list, purpose mapping và log/SDK downstream**.
+Adding `recipient_email` or `customer_id` to an event already received by many parties can **expand sharing** even if the event name remains unchanged. Reviews cannot rely solely on version strings; **field diffs, consumer lists, purpose mappings, and downstream logs/SDKs** must be checked.
 
-Không dùng serializer mặc định thêm toàn bộ field của entity vào event vì nó “tiện bảo trì”.
+Do not use a default serializer that includes all entity fields in an event because it is "easy to maintain."
 
-## 11. Sharing cho BI, dashboard và báo cáo
+## 11. Sharing for BI, dashboards, and reports
 
-Dữ liệu chia sẻ để đo lường thường có thể **giảm đáng kể** trước khi đến người nhận.
+Data shared for measurement can often be **significantly reduced** before reaching recipients.
 
-### 11.1. Aggregate trước khi chia sẻ khi có thể
+### 11.1. Aggregate before sharing when possible
 
-Nếu đối tác chỉ cần tỷ lệ giao đúng hẹn theo tuần:
+If a partner only needs weekly on-time delivery rates:
 
 ```sql
--- Ví dụ chỉ tính thống kê, không chuyển hồ sơ người nhận.
+-- Statistical-only example, without transferring recipient profiles.
 SELECT
     carrier_code,
     delivery_week,
@@ -532,95 +532,95 @@ WHERE delivery_week BETWEEN :from_week AND :to_week
 GROUP BY carrier_code, delivery_week;
 ```
 
-SQL là mẫu khái niệm, tên bảng và trường giả định. Người thiết kế vẫn phải đánh giá **nhóm quá nhỏ, drill-down và khả năng suy ngược một cá nhân**, cũng như truy cập nguồn của job tạo dữ liệu.
+This SQL is a conceptual pattern with hypothetical table and column names. Designers must still assess **small groups, drill-down, and the ability to infer an individual**, as well as source access for the job producing the data.
 
-### 11.2. Pseudonymization không tự cho phép chia sẻ
+### 11.2. Pseudonymization does not automatically permit sharing
 
-Nếu đối tác cần theo dõi retention của một cohort, có thể cân nhắc pseudonym theo **recipient/purpose/time scope**; nhưng dữ liệu pseudonymized vẫn có thể liên kết về cá nhân qua thông tin bổ sung hoặc thuộc tính hiếm.
+If a partner needs to track cohort retention, pseudonyms scoped by **recipient/purpose/time scope** may be considered; however, pseudonymized data can still be linked back to individuals via auxiliary information or rare attributes.
 
-Không dùng một `global_user_hash` chung cho mọi đối tác. Cần kiểm soát field, row, join và retention, và đánh giá liệu **chỉ gửi aggregate** có đủ không.
+Do not use a shared `global_user_hash` across all partners. Field, row, join, and retention controls are needed, along with evaluating whether **sending only aggregates** suffices.
 
-### 11.3. Dashboard hiển thị ít không đồng nghĩa API ít dữ liệu
+### 11.3. A minimal dashboard display does not mean the API returns minimal data
 
-Một dashboard chỉ vẽ biểu đồ nhưng API nền trả toàn bộ dữ liệu cá nhân rồi frontend tự tổng hợp vẫn là **chia sẻ nhiều hơn cần thiết tới client**.
+A dashboard that only renders charts while its backing API returns full personal data for the frontend to aggregate is still **excessive sharing to the client**.
 
-Nên thực hiện aggregation/projection ở server, kiểm tra API download, query console, cache và file CSV. Quyền xem dashboard không mặc định đi kèm quyền export raw dataset.
+Perform aggregation/projection on the server, and check download APIs, query consoles, caches, and CSV files. Permission to view a dashboard does not imply permission to export raw datasets.
 
-## 12. Bên nhận ngoài tổ chức, onward sharing và nhà cung cấp
+## 12. External recipients, onward sharing, and vendors
 
-### 12.1. Đối tác có thể có nhiều lớp bên nhận
+### 12.1. Partners may have multiple layers of recipients
 
-Một đối tác vận chuyển có thể dùng đơn vị giao chặng cuối; nhà cung cấp email có thể dùng hạ tầng phụ; hệ phân tích có thể có data processing subservice. Điều đó tạo câu hỏi **ai tiếp tục có thể nhận dữ liệu và mục đích có được giữ đúng không**.
+A shipping partner may use last-mile subcontractors; an email provider may use sub-infrastructure; an analytics system may have data processing subservices. This raises the question of **who else may receive the data and whether the purpose remains intact**.
 
-Cần có danh sách hoặc cơ chế quản trị:
+A list or governance mechanism is needed for:
 
-- Recipient và nhóm subrecipient được phép.
-- Phạm vi dữ liệu, điều kiện chuyển tiếp, mục đích được phép.
-- Bảo vệ phù hợp khi truyền/lưu và quyền truy cập ở bên nhận.
-- Vị trí lưu/luồng chuyển quốc tế nếu cần đánh giá.
-- Thời gian lưu và cách xử lý khi hợp đồng/purpose chấm dứt.
-- Cơ chế trả lời yêu cầu hợp lệ, xóa/hạn chế, điều tra sự cố.
-- Bằng chứng và đầu mối chịu trách nhiệm.
+- Permitted recipients and subrecipient groups.
+- Data scope, onward transfer conditions, and permitted purposes.
+- Appropriate protections in transit/at rest and access controls at the recipient.
+- Storage locations/international transfer flows if assessment is required.
+- Retention period and handling when the contract/purpose terminates.
+- Mechanisms for responding to valid requests, deletion/restriction, and incident investigation.
+- Evidence and accountable contacts.
 
-Không khẳng định “ký NDA” là đủ cho tất cả những yêu cầu này.
+Do not claim "signing an NDA" satisfies all of these requirements.
 
-### 12.2. Ranh giới permitted use
+### 12.2. Permitted use boundaries
 
-Ví dụ, Carrier A nhận số điện thoại để liên hệ giao hàng. Mục đích đó **không mặc nhiên cho phép** Carrier A gửi quảng cáo, lập hồ sơ hành vi hay bán danh sách số cho bên khác.
+For example, Carrier A receives phone numbers to coordinate delivery. That purpose **does not implicitly permit** Carrier A to send advertisements, build behavioral profiles, or sell phone lists to other parties.
 
-Cần chuyển sự giới hạn thành **điều kiện sử dụng và kiểm soát có thể thực hiện**: hợp đồng/điều kiện phù hợp, quyền, giới hạn export, kênh trao đổi, retention, phối hợp xử lý sự cố và cách kết thúc.
+Restrictions must be translated into **enforceable usage conditions and controls**: appropriate contracts/terms, permissions, export limits, exchange channels, retention, incident coordination, and termination procedures.
 
-Công nghệ phía bên gửi **không thể một mình ngăn mọi hành vi sau khi bên nhận đã giải mã và lấy dữ liệu**. Cần đánh giá đối tác và các biện pháp tổ chức/hợp đồng phù hợp.
+Sender-side technology **alone cannot prevent every action after a recipient has decrypted and retrieved data**. Partner assessment and appropriate organizational/contractual measures are required.
 
-### 12.3. “Purpose creep” trong chuỗi đối tác
+### 12.3. "Purpose creep" in partner chains
 
-*Purpose creep* là tình trạng dữ liệu được chia sẻ cho mục đích A, rồi dần được dùng cho B/C mà **không có đánh giá/phê duyệt phù hợp**.
+*Purpose creep* occurs when data is shared for purpose A and gradually becomes used for B/C without **appropriate assessment/approval**.
 
-Ví dụ:
+Example:
 
-1. Ban đầu gửi dữ liệu để giao một đơn.
-2. Sau đó dùng dữ liệu để đo năng suất nhân viên giao.
-3. Tiếp theo ghép với mua sắm để dự báo khả năng mua lại.
-4. Cuối cùng chuyển dữ liệu cho đối tác quảng cáo.
+1. Initially sent data to deliver an order.
+2. Later used the data to measure driver productivity.
+3. Next combined it with purchase data to predict repeat buying.
+4. Finally transferred the data to an advertising partner.
 
-Mỗi bước có thể thay đổi **purpose, dữ liệu cần, nguồn liên kết, người nhận, điều kiện xử lý, quyền và thời hạn**. Không thể suy “đã có dữ liệu nên cứ tái sử dụng”.
+Each step can change **purpose, required data, linked sources, recipients, processing conditions, permissions, and duration**. One cannot assume "since we already have the data, just reuse it."
 
-## 13. Chia sẻ một phần thay vì toàn bộ dữ liệu
+## 13. Sharing partial data instead of full datasets
 
-Một công cụ hữu ích là thiết kế **data reduction strategy theo mục đích**, không phải áp một kỹ thuật duy nhất cho mọi bên.
+A useful practice is designing a **purpose-specific data reduction strategy**, rather than applying a single technique to every party.
 
-| Nhu cầu của bên nhận | Kỹ thuật cần cân nhắc | Rủi ro cần kiểm tra |
+| Recipient need | Technique to consider | Risks to verify |
 |---|---|---|
-| Biết số đơn theo khu vực | Aggregation, làm tròn/giảm độ chính xác nếu phù hợp | Nhóm rất nhỏ và khả năng suy ngược |
-| Tìm một lỗi vận hành | Error code, request ref có kiểm soát | ID còn liên kết về cá nhân |
-| Giao một đơn | Field projection, row scope, just-in-time | Bên nhận giữ quá lâu hoặc chuyển tiếp |
-| Hiển thị một phần liên hệ | Masking theo quyền ở server | Bản rõ vẫn ở API khác/cache/log |
-| Nối event trong một phạm vi | Pseudonym scoped | Token ổn định tạo hồ sơ, mapping lộ |
-| Xác minh trạng thái thanh toán | Transaction ref và status | Full payment details hoặc credential không cần |
-| Đào tạo/kiểm thử tích hợp | Synthetic data hoặc fixture được duyệt | Synthetic vô tình sao chép người thật |
-| Đối chiếu nhiều nguồn | Dịch vụ join có quyền hoặc kết quả tổng hợp | Global ID và join ngoài mục đích |
+| Know order count by region | Aggregation, rounding/reduced precision if suitable | Very small groups and inference risk |
+| Locate an operational error | Error code, controlled request ref | ID still linkable to an individual |
+| Deliver an order | Field projection, row scope, just-in-time | Recipient retains too long or transfers onward |
+| Display partial contact | Server-side role-based masking | Cleartext still in other APIs/caches/logs |
+| Correlate events within a scope | Scoped pseudonym | Stable token enables profiling, mapping leaks |
+| Verify payment status | Transaction ref and status | Full payment details or unnecessary credentials |
+| Training/integration testing | Synthetic data or approved fixtures | Synthetic accidentally copies real people |
+| Reconcile multiple sources | Authorized join service or aggregated output | Global IDs and out-of-purpose joins |
 
-### 13.1. “Ít dữ liệu” không phải chỉ làm mờ một vài ký tự
+### 13.1. "Less data" is not just obscuring a few characters
 
-Masking điện thoại trước khi gửi một tập gồm hàng triệu lịch sử hành vi có thể vẫn là chia sẻ quá mức. Dữ liệu gián tiếp, thời gian chính xác, vị trí hoặc đặc trưng hiếm có thể cho phép nhận diện.
+Masking a phone number before sending a dataset of millions of behavioral history events can still be over-sharing. Indirect data, exact timestamps, locations, or rare characteristics can enable identification.
 
-Cần xét **field, row, scope thời gian, số bên nhận và khả năng kết hợp**; không đánh giá dựa trên mỗi cột trực tiếp định danh.
+Consider **fields, rows, time scope, number of recipients, and combinability**; do not assess based solely on direct identifier columns.
 
-### 13.2. Token không phải giấy phép truy cập
+### 13.2. A token is not an access license
 
-Một order token hoặc pseudonym không nên được dùng làm bằng chứng rằng người biết mã là chủ thể có quyền. API vẫn phải xác thực actor và kiểm tra quyền theo đơn/tenant/purpose.
+An order token or pseudonym should not be treated as proof that whoever knows the code is authorized. The API must still authenticate the actor and check permissions by order/tenant/purpose.
 
-### 13.3. Chọn không chia sẻ là một kết quả hợp lệ
+### 13.3. Choosing not to share is a valid outcome
 
-Khi câu hỏi nghiệp vụ có thể giải quyết bằng chỉ số tổng hợp nội bộ hoặc một quyết định trả về dạng `ALLOW/DENY`, không cần chuyển toàn bộ dữ liệu nguồn cho bên nhận.
+When a business question can be answered with internal aggregated metrics or a decision returned as `ALLOW/DENY`, there is no need to transfer the full source dataset to the recipient.
 
-Thiết kế tốt nên có nhánh **NO_SHARE / SHARE_DERIVED_ONLY / SHARE_MINIMUM_FIELDS** thay vì chỉ “share full” hoặc “không làm được tính năng”.
+Good design includes **NO_SHARE / SHARE_DERIVED_ONLY / SHARE_MINIMUM_FIELDS** branches rather than only "share full" or "cannot build feature."
 
-## 14. Metadata và policy cho data sharing purpose
+## 14. Metadata and policies for data sharing purpose
 
-Một record có cấu trúc giúp nối **mục đích**, **bên nhận**, **data categories** và **biện pháp thực thi**.
+A structured record connects **purpose**, **recipient**, **data categories**, and **enforcement measures**.
 
-### 14.1. YAML minh họa
+### 14.1. Illustrative YAML
 
 ```yaml
 sharing_id: SHARE-SHIPPING-CARRIER-A
@@ -697,39 +697,39 @@ governance:
     - sdk_or_api_schema_change
 ```
 
-YAML là **mô hình tài liệu**, không phải policy engine thực thi. Các ID, nhãn và tên partner hoàn toàn giả lập. Những tham chiếu `approved_*` phải có quyết định thực tế; không tự xem tên trường là bằng chứng đã được phê duyệt hoặc phù hợp pháp lý.
+This YAML is a **documentation model**, not an executable policy engine. All IDs, labels, and partner names are entirely synthetic. References starting with `approved_*` must correspond to actual decisions; do not treat field names themselves as proof of approval or legal compliance.
 
-### 14.2. Metadata phải bao gồm bản chia sẻ
+### 14.2. Metadata must include shared copies
 
-Nên ghi liên kết `sharing_id` tới:
+Link `sharing_id` to:
 
-- `source_asset_id` và `destination_asset_id`.
-- `purpose_id`, `recipient_id` và nhóm người có quyền.
-- `field_contract_version` và `row_scope_policy`.
-- Cách truyền, nơi lưu, quyền, masking/pseudonymization/aggregation nếu dùng.
-- Retention, deletion, backup, export và owner.
-- `review_status`, `last_verified_at`, open findings và trigger thay đổi.
+- `source_asset_id` and `destination_asset_id`.
+- `purpose_id`, `recipient_id`, and authorized user groups.
+- `field_contract_version` and `row_scope_policy`.
+- Transmission method, storage locations, permissions, and masking/pseudonymization/aggregation if used.
+- Retention, deletion, backup, export, and owner.
+- `review_status`, `last_verified_at`, open findings, and change triggers.
 
-**Không lưu raw số điện thoại hoặc nội dung giao dịch thật trong hồ sơ phê duyệt** chỉ để chứng minh đã nhận diện data category. Metadata cũng có thể nhạy cảm, cần giới hạn quyền.
+**Do not store raw phone numbers or real transaction details in approval records** merely to prove data categories were identified. Metadata can also be sensitive and needs restricted access.
 
-### 14.3. Phân biệt approved và verified
+### 14.3. Distinguishing approved from verified
 
-Một sharing agreement có thể **được phê duyệt về mặt nghiệp vụ** nhưng exporter thực tế vẫn chứa cột dư. Nên ghi riêng:
+A sharing agreement may be **business-approved** while the actual exporter still outputs excess columns. Track separately:
 
-- `APPROVED`: quyết định chia sẻ đã được người có thẩm quyền thông qua theo phạm vi.
-- `DEPLOYED`: control/contract đã được triển khai.
-- `VERIFIED`: test/audit xác nhận trong **môi trường, phiên bản và phạm vi cụ thể**.
-- `STALE`: có thay đổi nên cần đánh giá lại.
+- `APPROVED`: sharing decision passed by an authorized party within scope.
+- `DEPLOYED`: control/contract has been deployed.
+- `VERIFIED`: tests/audits confirm enforcement in a **specific environment, version, and scope**.
+- `STALE`: changes occurred requiring re-evaluation.
 
-Không tuyên bố `VERIFIED` chỉ vì checkbox “approved” được đánh dấu.
+Do not declare `VERIFIED` merely because an "approved" checkbox is checked.
 
-## 15. Thiết kế điểm thực thi policy
+## 15. Designing policy enforcement points
 
-### 15.1. Từ source tới recipient
+### 15.1. From source to recipient
 
 ```mermaid
 flowchart LR
-    O[(Nguồn dữ liệu)] --> A[Business API]
+    O[(Data source)] --> A[Business API]
     R[(Purpose/Sharing Registry)] --> P[Policy Decision]
     I[Identity + Role + Tenant] --> P
     A --> P
@@ -738,13 +738,13 @@ flowchart LR
     F -->|Approved payload| X[Gateway / Export]
     X --> C[Approved Recipient]
     X --> L[(Audit metadata)]
-    X --> Q[(Retry / DLQ theo policy)]
+    X --> Q[(Retry / DLQ per policy)]
     C --> T[(Recipient retention / copies)]
 ```
 
-Sơ đồ nhấn mạnh **policy được xét trước khi payload rời ranh giới**. Nếu chỉ hiển thị purpose trong dashboard nhưng đường API trả raw entity, thiết kế chưa thực thi giới hạn.
+The diagram emphasizes that **policy is evaluated before the payload leaves the boundary**. If purpose is only displayed in a dashboard while the API path returns raw entities, the design does not enforce limits.
 
-### 15.2. Pseudocode quyết định chia sẻ
+### 15.2. Sharing decision pseudocode
 
 ```text
 shareData(actor, recipient, asset, requestedPurpose, requestedRows):
@@ -767,17 +767,17 @@ shareData(actor, recipient, asset, requestedPurpose, requestedRows):
     )
 ```
 
-Đây là **pseudocode**, không phải implementation đầy đủ. Hệ thống cần xử lý **idempotency, concurrency, mất kết nối, version, retry, TOCTOU**, giới hạn batch, auth ở điểm nhận và trường hợp bên nhận đã lưu một phần dữ liệu trước khi request lỗi.
+This is **pseudocode**, not a full implementation. Systems must handle **idempotency, concurrency, disconnections, versioning, retries, TOCTOU**, batch limits, authentication at the receiving endpoint, and cases where a recipient has saved partial data before a request failed.
 
-### 15.3. Đừng tự tin vào kiểm tra chỉ ở frontend
+### 15.3. Do not rely on frontend-only checks
 
-Một dialog nói “Chỉ xuất để giao hàng” không chặn người dùng gọi endpoint export trực tiếp. Enforcement phải ở server hoặc service gateway/policy enforcement point có kiểm chứng.
+A dialog stating "Export for delivery only" does not stop a user from calling the export endpoint directly. Enforcement must be at the server or service gateway/policy enforcement point with verification.
 
-Client gửi `purpose_id` có thể giúp mô tả thao tác nhưng **không phải bằng chứng đủ về quyền hoặc điều kiện xử lý**.
+A client sending `purpose_id` can help describe an operation, but **is not sufficient evidence of permissions or processing conditions**.
 
-### 15.4. Quyền thay đổi sharing policy
+### 15.4. Permissions to modify sharing policies
 
-Người tạo yêu cầu chia sẻ không nên mặc định tự cấp quyền cho mình hoặc hạ nhãn để mở rộng payload. Tùy rủi ro, có thể tách:
+The person requesting a sharing flow should not by default grant themselves permission or downgrade labels to expand a payload. Depending on risk, separate:
 
 - `propose_sharing_policy`;
 - `approve_sharing_policy`;
@@ -786,49 +786,49 @@ Người tạo yêu cầu chia sẻ không nên mặc định tự cấp quyền
 - `execute_export`;
 - `view_audit_metadata`.
 
-Cần ghi lịch sử thay đổi và xem việc nâng phạm vi field/record/recipient như **thay đổi có tác động bảo mật và dữ liệu**.
+Maintain a change history and treat expanding field/record/recipient scope as **a change with security and data impact**.
 
-## 16. Log, trace và bằng chứng chia sẻ
+## 16. Logs, traces, and sharing evidence
 
-Nhu cầu chứng minh một lần chia sẻ **không đòi hỏi lưu lại toàn bộ payload đã gửi**.
+The need to prove a share occurred **does not require storing the entire payload sent**.
 
-### 16.1. Metadata audit hữu ích
+### 16.1. Useful audit metadata
 
-| Trường | Công dụng | Lưu ý |
+| Field | Use | Note |
 |---|---|---|
-| `sharing_id`, `purpose_id` | Liên hệ quyết định được phê duyệt | Không chứa bí mật hoặc thông tin cá nhân dư |
-| `recipient_id` | Biết bên nào đã nhận | Giới hạn quyền xem metadata đối tác |
-| `source_asset_id` | Xác định nguồn/contract | Có thể tiết lộ cấu trúc nội bộ |
-| `field_contract_version` | Xác định những field thuộc bộ được duyệt | Không phải log tất cả giá trị |
-| `record_count` | Kiểm tra quy mô đã chuyển | Không tự đồng nhất với số người |
-| `request_ref` / `transfer_ref` | Tra cứu hành động, retry, kết quả | Cần bảo vệ nếu liên kết được người |
-| `actor_ref` / `service_ref` | Ai thực hiện theo quyền? | Tránh biến token thành credential |
-| `outcome` / `error_code` | Thành công, bị từ chối, lỗi | Không log raw response |
-| `occurred_at` | Khi nào chia sẻ? | Độ chính xác và retention theo mục đích |
+| `sharing_id`, `purpose_id` | Link to approved decision | Do not include secrets or excess personal info |
+| `recipient_id` | Identify who received it | Restrict access to partner metadata |
+| `source_asset_id` | Identify source/contract | May reveal internal structure |
+| `field_contract_version` | Identify approved fields | Do not log all field values |
+| `record_count` | Verify transferred volume | Do not equate directly with person count |
+| `request_ref` / `transfer_ref` | Trace action, retry, outcome | Protect if linkable to individuals |
+| `actor_ref` / `service_ref` | Who acted under what authority? | Avoid turning tokens into credentials |
+| `outcome` / `error_code` | Success, denied, error | Do not log raw response |
+| `occurred_at` | When was it shared? | Precision and retention per purpose |
 
-Một audit log có thể cần tính toàn vẹn và retention riêng; không vì giảm payload mà xóa các trường **actor/action/recipient/outcome** cần cho điều tra theo policy.
+An audit log may require integrity protection and its own retention; do not strip **actor/action/recipient/outcome** fields needed for policy investigations in the name of payload reduction.
 
-### 16.2. Những nguồn dễ tự lưu payload
+### 16.2. Sources that easily capture raw payloads
 
-- HTTP body logging ở gateway, reverse proxy hoặc client library.
-- Exception message chứa request/response, full URL với query hoặc SQL parameters.
-- Event retry, DLQ, collector log trước redaction.
+- HTTP body logging at gateways, reverse proxies, or client libraries.
+- Exception messages containing requests/responses, full URLs with queries, or SQL parameters.
+- Event retries, DLQs, and collector logs prior to redaction.
 - Tracing span attributes, baggage, APM/error reporting.
-- File tạm của exporter, CSV sau download, ticket hỗ trợ.
-- Bản debug ở staging dùng production dữ liệu.
-- Backup và snapshot của index/cache hoặc object.
+- Temporary exporter files, post-download CSVs, support tickets.
+- Debug copies in staging using production data.
+- Backups and snapshots of indexes/caches or objects.
 
-**Mã hóa log at rest không hợp thức hóa dữ liệu được ghi thừa**; ưu tiên không tạo bản sao raw ở nguồn phát.
+**Encrypting logs at rest does not legitimize excessively logged data**; prioritize avoiding creating raw copies at the source.
 
-### 16.3. Không lấy nguyên payload làm “bằng chứng chuyển thành công”
+### 16.3. Do not use full payloads as "proof of successful transfer"
 
-Nếu cần chứng minh đúng schema, dùng **contract test, fixture giả lập, mã contract, record count, checksum/manifest phù hợp và audit metadata**. Không đưa bản CSV chứa khách hàng thật vào ticket của nhóm review.
+To prove schema compliance, use **contract tests, synthetic fixtures, contract IDs, record counts, appropriate checksums/manifests, and audit metadata**. Do not attach CSVs containing real customers into review team tickets.
 
-## 17. Retention, xóa và giới hạn sử dụng sau khi chia sẻ
+## 17. Retention, deletion, and usage limits after sharing
 
-Một payload đã đến recipient có **vòng đời độc lập với bảng gốc**. Bên gửi cần biết phạm vi yêu cầu, trách nhiệm và khả năng kiểm chứng đối với bản nhận.
+A payload that reaches a recipient has **a lifecycle independent of the source table**. The sender needs to understand scope requirements, responsibilities, and verification capabilities for received copies.
 
-### 17.1. Những điểm lưu cần định danh
+### 17.1. Storage points to identify
 
 ```mermaid
 flowchart TD
@@ -838,217 +838,217 @@ flowchart TD
     A --> L[(Sender Log / Transfer Audit)]
     A --> Q[(Retry / DLQ)]
     R --> C[(Recipient DB / Cache)]
-    R --> E[Onward Recipient nếu được duyệt]
+    R --> E[Onward Recipient if approved]
     C --> B[(Recipient Backup)]
     A --> X[(Sender Archive / Export)]
     X --> T[(Sender Backup)]
 ```
 
-Mỗi node có thể cần **retention, quyền, owner và deletion/expiry path**. Thay đổi contract hôm nay không tự sửa các bản đã gửi theo version cũ.
+Each node may require **retention, permissions, an owner, and a deletion/expiry path**. Changing a contract today does not retroactively fix copies sent under older versions.
 
-### 17.2. Retention theo purpose, không mặc định theo nhãn
+### 17.2. Retention by purpose, not by label alone
 
-Một số dữ liệu giao hàng cần giữ đủ để xử lý khiếu nại, đối soát hoặc nghĩa vụ được xác định; một số bản cache tạm chỉ cần tồn tại trong quy trình giao nhận. Không có một số ngày retention chung cho mọi recipient.
+Some delivery data must be kept long enough to handle complaints, reconciliation, or defined obligations; some temporary caches only need to exist during the delivery workflow. There is no single retention day count across all recipients.
 
-Nhãn `RESTRICTED` chỉ mô tả mức bảo vệ; **không tự xác định phải giữ ngắn hay dài**. Quyết định retention cần xét mục đích, nghĩa vụ, tính cần thiết, khả năng phục hồi, các bản sao và quyền dữ liệu liên quan.
+A `RESTRICTED` label only describes protection level; **it does not determine whether retention should be short or long**. Retention decisions must consider purpose, obligations, necessity, recoverability, copies, and related data rights.
 
-### 17.3. Khi mục đích kết thúc
+### 17.3. When the purpose ends
 
-Quy trình tham khảo:
+Reference process:
 
-1. Nhận trigger kết thúc purpose/hợp đồng/đơn, hoặc yêu cầu hợp lệ liên quan dữ liệu.
-2. Xác minh phạm vi, căn cứ xử lý, nghĩa vụ/ngoại lệ và quyền quyết định.
-3. Dùng data map xác định bên nhận, bản export, cache, log, queue, archive, backup, subrecipient.
-4. Gửi yêu cầu ngừng sử dụng, xóa/hạn chế/sửa hoặc hành động thích hợp theo chính sách.
-5. Kiểm tra trạng thái thực hiện, xử lý retry và ngoại lệ còn mở.
-6. Lưu bằng chứng metadata cần thiết, không tạo một bản raw dữ liệu mới.
-7. Khi restore backup cũ, **tái áp dụng trạng thái đã hết hạn hoặc yêu cầu xóa cần thiết** trước khi dữ liệu được đưa vào sử dụng.
+1. Receive an end-of-purpose/contract/order trigger, or a valid data-related request.
+2. Verify scope, processing basis, obligations/exceptions, and decision authority.
+3. Use the data map to identify recipients, exports, caches, logs, queues, archives, backups, and subrecipients.
+4. Send requests to cease use, delete/restrict/rectify, or take appropriate action per policy.
+5. Check execution status, handle retries and open exceptions.
+6. Retain necessary metadata evidence without creating a new raw copy of the data.
+7. When restoring old backups, **reapply expired states or necessary deletion requests** before data is put into use.
 
-Không hứa “xóa khỏi mọi backup ngay lập tức” khi kiến trúc/ngoại lệ pháp lý không hỗ trợ; phải ghi giới hạn, kiểm soát và kế hoạch cụ thể.
+Do not promise "immediate deletion from all backups" when architecture or legal exceptions do not support it; document limits, controls, and specific plans.
 
-### 17.4. Chấm dứt tích hợp không đồng nghĩa thu hồi dữ liệu đã chia sẻ
+### 17.4. Terminating an integration does not revoke already-shared data
 
-Vô hiệu hóa API key và đóng endpoint chỉ chặn **chia sẻ mới**. Bên nhận có thể vẫn giữ file, cache, backup, bản xuất hoặc dữ liệu đã chuyển tiếp.
+Disabling API keys and closing endpoints only stops **new sharing**. Recipients may still hold files, caches, backups, exports, or onward-transferred data.
 
-Offboarding phải bao gồm **recipient inventory, quyền còn hiệu lực, việc ngừng mục đích, lifecycle bản cũ và xác minh hoàn tất** trong phạm vi được phép kiểm tra.
+Offboarding must include **recipient inventory, active permissions, ceasing purpose, legacy copy lifecycle, and completion verification** within permitted audit scope.
 
-## 18. Thay đổi purpose, sử dụng lại và ngoại lệ
+## 18. Changing purpose, reuse, and exceptions
 
-### 18.1. Phân biệt sửa cùng mục đích với purpose mới
+### 18.1. Distinguishing adjustments within the same purpose from a new purpose
 
-Sửa mã carrier để tối ưu điều phối trong cùng workflow có thể là thay đổi kỹ thuật; nhưng dùng lịch sử giao hàng để lập hồ sơ sở thích mua sắm có thể là **mục đích xử lý khác**.
+Changing a carrier code to optimize dispatch within the same workflow may be a technical change; using delivery history to profile shopping preferences may be a **different processing purpose**.
 
-Không tự quyết định tương thích chỉ vì cùng một bộ phận quản lý. Cần review:
+Do not assume compatibility merely because the same department manages both. Review:
 
-- Mục đích ban đầu và thông tin đã được cung cấp.
-- Kỳ vọng hợp lý và tác động đối với đối tượng dữ liệu.
-- Loại/độ nhạy dữ liệu, khả năng kết hợp hoặc suy luận.
-- Bên nhận mới, cách sử dụng mới và các bản sao.
-- Điều kiện xử lý, nghĩa vụ minh bạch và biện pháp bảo vệ liên quan.
-- Khả năng đáp ứng bằng dữ liệu tổng hợp hoặc đã giảm thêm.
+- Original purpose and information previously provided.
+- Reasonable expectations and impact on data subjects.
+- Data types/sensitivity, combinability, or inference potential.
+- New recipients, new uses, and copies.
+- Processing conditions, transparency obligations, and related safeguards.
+- Feasibility of fulfilling with aggregated or further reduced data.
 
-Những tiêu chí pháp lý cụ thể phải được thẩm định theo quy định và trách nhiệm áp dụng.
+Specific legal criteria must be vetted against applicable rules and responsibilities.
 
-### 18.2. Ngoại lệ điều tra sự cố
+### 18.2. Incident investigation exceptions
 
-Khi cần dữ liệu chi tiết để điều tra một sự cố cụ thể, không nên mặc định bật xuất raw payload cho toàn bộ hệ thống. Một ngoại lệ có thể yêu cầu:
+When detailed data is needed to investigate a specific incident, do not default to enabling raw payload exports system-wide. An exception may require:
 
-- Incident/case ID và purpose rõ.
-- Bộ field/bản ghi cần, phạm vi người xử lý, thời hạn.
-- Người có thẩm quyền và review theo mức rủi ro.
-- Kho điều tra hạn quyền, cơ chế mã hóa/masking phù hợp.
-- Nhật ký metadata về truy cập/đổi mục đích.
-- Kế hoạch xử lý bản sao và kết thúc ngoại lệ.
+- Incident/case ID and clear purpose.
+- Required field/record set, handler scope, and expiration.
+- Authorized approver and risk-based review.
+- Restricted investigation store with appropriate encryption/masking.
+- Metadata log of access/purpose changes.
+- Plan for copy handling and exception closure.
 
-Việc có yêu cầu điều tra không tự cho phép người không có quyền đọc mọi dữ liệu cá nhân hoặc dùng dữ liệu cho mục đích khác.
+Having an investigation request does not authorize unauthorized staff to read all personal data or use it for other purposes.
 
-### 18.3. Yêu cầu từ cơ quan có thẩm quyền
+### 18.3. Requests from competent authorities
 
-Đây là trường hợp cần quy trình chuyên biệt xác minh tính xác thực, phạm vi, thẩm quyền, nghĩa vụ và dữ liệu cần cung cấp theo quy định áp dụng. Không thiết kế endpoint “government=true → export all” hoặc giả định mọi yêu cầu đều cho phép chuyển toàn bộ dataset.
+This is a case requiring a dedicated process to verify authenticity, scope, authority, obligations, and data to provide under applicable regulations. Do not build a `government=true → export all` endpoint or assume every request permits transferring the entire dataset.
 
-Bộ phận có thẩm quyền phải đánh giá yêu cầu cụ thể, giới hạn phạm vi và ghi bằng chứng phù hợp, trong đó vẫn chú ý các nghĩa vụ bảo mật liên quan.
+Authorized teams must assess each specific request, limit scope, and record appropriate evidence while still observing related confidentiality obligations.
 
-## 19. Rủi ro thực tế cần kiểm tra
+## 19. Practical risks to check
 
 ### 19.1. Purpose creep
 
-Mục đích `P-DELIVERY` được dùng lại cho marketing hoặc profiling. Cần review khi thêm field, recipient, workflow và consumer mới.
+The `P-DELIVERY` purpose is reused for marketing or profiling. Review whenever adding fields, recipients, workflows, and new consumers.
 
 ### 19.2. Over-sharing by convenience
 
-Developer trả nguyên entity hoặc dùng `SELECT *` vì dễ bảo trì. Giải pháp: **DTO/projection theo purpose, schema diff review và test giới hạn field**.
+Developers return full entities or use `SELECT *` for maintainability. Solution: **purpose-specific DTOs/projections, schema diff reviews, and field-limit tests**.
 
 ### 19.3. Over-sharing by volume
 
-Một caller được đọc một đơn nhưng API cho export 100.000 đơn. Giải pháp: **row-level authorization, giới hạn batch, phân trang và giám sát**.
+A caller authorized to read one order can export 100,000 orders via an API. Solution: **row-level authorization, batch limits, pagination, and monitoring**.
 
 ### 19.4. Hidden downstream recipients
 
-Event được broadcast tới analytics, vendor APM hoặc debug collector không có trong registry. Giải pháp: kiểm tra **subscriber, SDK, data map, log và các bản sao**.
+Events are broadcast to analytics, vendor APM, or debug collectors missing from the registry. Solution: check **subscribers, SDKs, data maps, logs, and copies**.
 
 ### 19.5. Cross-purpose joins
 
-Pseudonym hoặc customer ID ổn định cho phép BI kết hợp dữ liệu giao hàng, thanh toán và hành vi ngoài mục đích. Giải pháp: **scope theo purpose**, hạn quyền mapping, giảm field và kiểm soát join.
+Stable pseudonyms or customer IDs allow BI to join delivery, payment, and behavioral data outside purpose. Solution: **purpose-scoped identifiers**, restricted mapping permissions, reduced fields, and join controls.
 
 ### 19.6. Policy drift
 
-Người review phê duyệt contract v1 nhưng v2 thêm số điện thoại hoặc full URL. Giải pháp: field diff, versioning, owner review và test downstream trước release.
+Reviewers approve contract v1, while v2 adds phone numbers or full URLs. Solution: field diffs, versioning, owner review, and downstream tests prior to release.
 
 ### 19.7. Shadow exports
 
-Nhân viên tải CSV rồi gửi qua email/ticket không có trong data map. Giải pháp: tách **quyền xem và quyền export**, giới hạn link, giám sát nơi nhận và quy trình điều tra có quyền.
+Staff download CSVs and send them via email/tickets outside the data map. Solution: separate **view and export permissions**, restrict links, monitor destinations, and establish authorized investigation workflows.
 
 ### 19.8. Default sharing
 
-Một checkbox hoặc cấu hình SDK bật tự động chia sẻ mọi event; client không chọn vẫn gửi dữ liệu. Giải pháp: **default value review**, purpose/recipient binding và kiểm tra payload thực.
+A checkbox or SDK setting automatically enables sharing all events; data is sent even if the client made no selection. Solution: **default value review**, purpose/recipient binding, and inspecting actual payloads.
 
 ### 19.9. Stale recipient access
 
-Hợp đồng kết thúc nhưng API key, service account, bucket policy hoặc webhook vẫn còn. Giải pháp: offboarding và thu hồi quyền **cả phía sender lẫn destination**, rà soát bản cũ.
+A contract ends, yet API keys, service accounts, bucket policies, or webhooks remain active. Solution: offboarding and revoking permissions **on both sender and destination sides**, plus reviewing legacy copies.
 
-### 19.10. Reidentification from “safe” output
+### 19.10. Reidentification from "safe" output
 
-Một báo cáo aggregate nhóm rất nhỏ hoặc pseudonym lâu dài vẫn có thể lộ cá nhân. Giải pháp: đánh giá khả năng kết hợp, nhóm nhỏ, độ chính xác và quyền drill-down.
+An aggregated report with very small groups or long-lived pseudonyms can still expose individuals. Solution: assess combinability, small groups, precision, and drill-down permissions.
 
-## 20. Kiểm thử data sharing purpose
+## 20. Testing data sharing purpose
 
-Một kiểm thử đạt không chỉ chứng minh API có phản hồi đúng, mà còn chứng minh **bên nhận không nhận thêm dữ liệu ngoài mục đích**.
+A passing test proves not only that an API responds correctly, but also that **the recipient does not receive extra data outside the purpose**.
 
 ### 20.1. Test matrix
 
-| Kiểm tra | Tình huống | Kết quả mong đợi |
+| Check | Scenario | Expected result |
 |---|---|---|
-| **Approved purpose** | Carrier hợp lệ yêu cầu đơn được phân công | Chỉ field và row scope đúng policy |
-| **Unapproved purpose** | Client tự gửi `purpose=P-MARKETING` | Không mở rộng data scope nếu chưa được cấp quyền |
-| **Recipient isolation** | Carrier A yêu cầu đơn của Carrier B | Bị từ chối, không rò existence/details ngoài chính sách |
-| **Field allowlist** | Entity nguồn thêm `birth_date` | Response/event không tự thêm trường mới |
-| **Row minimization** | Yêu cầu export ngoài tập được phân công | Bị từ chối hoặc giảm về phạm vi được phép |
-| **Time/phase scope** | Carrier gọi sau khi workflow kết thúc | Chỉ hành vi cho phép theo policy vòng đời |
-| **Direct API bypass** | Bỏ qua dialog export, gọi endpoint | Server vẫn áp quyền/field/recipient policy |
-| **Schema evolution** | Version mới có cột `marketingPreferences` | Build/test hoặc review phát hiện sai lệch |
-| **Event fan-out** | Consumer không nằm trong danh sách được duyệt | Không nhận payload chứa dữ liệu ngoài scope |
-| **Retry/DLQ** | Message lỗi được retry nhiều lần | Không tạo raw copy hoặc chuyển recipient không hợp lệ |
-| **SDK/log tracing** | Exception có marker nhạy cảm giả | Không lộ raw body/secret ở gateway, log, APM |
-| **BI reporting** | Dashboard chỉ cần số đếm | Không truyền dữ liệu cá nhân đầy đủ tới client |
-| **Missing/stale policy** | Registry không có bản policy còn hiệu lực | Fallback thận trọng, không tự “allow all” |
-| **Onward transfer** | Bên nhận định chuyển sang bên phụ | Có quy trình/điều kiện review hoặc bị ngăn theo chính sách |
-| **Recipient offboarding** | Đối tác chấm dứt hợp đồng | Thu hồi quyền, dừng luồng mới, quản trị bản cũ |
-| **Retention/deletion** | Purpose kết thúc/yêu cầu hợp lệ | Xử lý bản sao, vendor, cache, backup theo workflow |
-| **Restore** | Phục hồi snapshot cũ | Không hồi sinh quyền/dữ liệu đã hết hạn/xóa hợp lệ ngoài chính sách |
-| **Staging/test** | Kiểm thử tích hợp | Synthetic data hoặc ngoại lệ có kiểm soát, không gửi thật cho vendor |
+| **Approved purpose** | Valid carrier requests assigned order | Only fields and row scope matching policy |
+| **Unapproved purpose** | Client self-sends `purpose=P-MARKETING` | Does not expand data scope without granted permission |
+| **Recipient isolation** | Carrier A requests Carrier B's order | Denied; no existence/details leaked outside policy |
+| **Field allowlist** | Source entity adds `birth_date` | Response/event does not automatically add new field |
+| **Row minimization** | Request exports outside assigned set | Denied or reduced to permitted scope |
+| **Time/phase scope** | Carrier calls after workflow ends | Only actions allowed by lifecycle policy |
+| **Direct API bypass** | Bypass export dialog, call endpoint | Server still enforces permission/field/recipient policy |
+| **Schema evolution** | New version has `marketingPreferences` column | Build/tests or review detect discrepancy |
+| **Event fan-out** | Consumer not on approved list | Does not receive payload with out-of-scope data |
+| **Retry/DLQ** | Failed message retried multiple times | Does not create raw copies or route to invalid recipients |
+| **SDK/log tracing** | Exception contains synthetic sensitive marker | Does not expose raw body/secrets in gateway, logs, APM |
+| **BI reporting** | Dashboard only needs counts | Does not transmit full personal data to client |
+| **Missing/stale policy** | Registry has no active policy version | Conservative fallback; never auto-"allow all" |
+| **Onward transfer** | Recipient attempts transfer to subparty | Review process/conditions enforced or blocked per policy |
+| **Recipient offboarding** | Partner terminates contract | Revoke permissions, stop new flows, manage legacy copies |
+| **Retention/deletion** | Purpose ends / valid request | Process copies, vendor, cache, backup per workflow |
+| **Restore** | Restore old snapshot | Does not resurrect expired/validly deleted access/data outside policy |
+| **Staging/test** | Integration testing | Synthetic data or controlled exception; no real data sent to vendor |
 
-### 20.2. Kết quả cần đối chiếu ở từng lớp
+### 20.2. Results to verify at each layer
 
-- **Code review:** controller, DTO, serializers, event schema, query và export service.
+- **Code review:** controllers, DTOs, serializers, event schemas, queries, and export services.
 - **Policy review:** owner, purpose, recipient, row/field scope, change history.
-- **Integration test:** caller identity, tenant, assignment, retry, DLQ, client cũ và vendor mapping.
-- **Data inspection có quyền:** kết quả thực tại recipient hoặc simulated receiver trong môi trường thử.
-- **Access/IAM test:** danh tính không được phép bị từ chối ở cả API và storage.
-- **Lifecycle test:** cache/index/file/download/backup có retention, xử lý kết thúc purpose.
-- **Audit verification:** log chỉ ghi metadata, đủ truy vết mà không lưu raw dữ liệu nhạy cảm.
+- **Integration tests:** caller identity, tenant, assignment, retries, DLQs, legacy clients, and vendor mappings.
+- **Authorized data inspection:** actual output at the recipient or simulated receiver in a test environment.
+- **Access/IAM tests:** unauthorized identities denied at both API and storage.
+- **Lifecycle tests:** caches/indexes/files/downloads/backups have retention and end-of-purpose handling.
+- **Audit verification:** logs record metadata only, sufficient for traceability without storing raw sensitive data.
 
-Một test trên môi trường staging **không tự chứng minh cấu hình production tương đương**. Bằng chứng nên có version, môi trường, ngày, phạm vi, phương pháp, owner và hạn chế đã biết.
+A test in staging **does not prove production configuration is equivalent**. Evidence should state version, environment, date, scope, method, owner, and known limitations.
 
-### 20.3. Metrics quản trị
+### 20.3. Governance metrics
 
-Có thể theo dõi:
+Track:
 
-- Tỷ lệ sharing flows có purpose, recipient và owner.
-- Tỷ lệ flow có **field allowlist và row scope** được duyệt.
-- Số luồng dùng raw entity/`SELECT *` cần sửa.
-- Số recipient/subrecipient chưa được review hoặc đã hết hiệu lực.
-- Số thay đổi schema làm tăng tập field chia sẻ.
-- Số trường hợp client/API export vượt phạm vi bị phát hiện.
-- Số bản copy, vendor hoặc môi trường test chưa có retention/deletion path.
-- Tỷ lệ kiểm thử purpose/row/field enforcement thành công.
-- Số trường hợp purpose creep hoặc quyền cũ chưa thu hồi.
+- Percentage of sharing flows with defined purpose, recipient, and owner.
+- Percentage of flows with approved **field allowlists and row scopes**.
+- Number of flows using raw entities/`SELECT *` needing remediation.
+- Number of unreviewed or expired recipients/subrecipients.
+- Number of schema changes increasing the shared field set.
+- Number of detected out-of-scope client/API exports.
+- Number of copies, vendors, or test environments lacking retention/deletion paths.
+- Pass rate of purpose/row/field enforcement tests.
+- Incidents of purpose creep or unrevoked stale permissions.
 
-Chỉ số “100% flow có purpose ID” không nói lên mục đích đủ cụ thể hay dữ liệu đã được giảm. Phải **kiểm chứng tính cần thiết và luồng thật**.
+A metric of "100% of flows have a purpose ID" does not show whether purposes are specific enough or whether data was actually reduced. **Necessity and real flows must be verified**.
 
-## 21. Case study: giao hàng, đối soát và chiến dịch tiếp thị
+## 21. Case study: delivery, reconciliation, and marketing campaign
 
-### 21.1. Hệ thống giả định
+### 21.1. Hypothetical system
 
-Một nền tảng thương mại điện tử có:
+An e-commerce platform has:
 
-- `orders`: order ref, customer ref, giá trị đơn, trạng thái.
-- `shipping_details`: tên, điện thoại, địa chỉ, ghi chú giao.
-- `payments`: mã giao dịch, amount, status.
-- `customer_profiles`: email, lịch sử mua, preferences.
+- `orders`: order ref, customer ref, order value, status.
+- `shipping_details`: name, phone, address, delivery notes.
+- `payments`: transaction ID, amount, status.
+- `customer_profiles`: email, purchase history, preferences.
 - `web_events`: session, page, event, device reference.
-- `exports`: file CSV từng gửi cho vendor.
-- API gateway, event bus, log collector, backup và staging.
+- `exports`: CSV files previously sent to vendors.
+- API gateway, event bus, log collector, backup, and staging.
 
-Các bên nhận gồm Carrier A, Payment Provider B, Email Service C, đội BI và một Agency đề xuất phân tích hiệu quả chiến dịch.
+Recipients include Carrier A, Payment Provider B, Email Service C, the BI team, and an Agency proposing campaign effectiveness analysis.
 
-### 21.2. Thiết kế ban đầu dễ sai
+### 21.2. Error-prone initial design
 
-Một event `OrderCompleted` chứa toàn bộ `customerProfile` và `shippingDetails`; mọi consumer được subscribe. Đội BI xuất mọi field, còn Agency yêu cầu nhận email, lịch sử mua, số điện thoại, địa chỉ và clickstream để “tối ưu tăng trưởng”.
+An `OrderCompleted` event contains full `customerProfile` and `shippingDetails`; all consumers subscribe. The BI team exports all fields, while the Agency requests emails, purchase history, phone numbers, addresses, and clickstream data to "optimize growth."
 
-Vấn đề:
+Issues:
 
-1. **Purpose không đủ cụ thể** cho Agency.
-2. Nhiều consumer **không cần dữ liệu định danh**.
-3. Không có row scope theo đơn/campaign.
-4. Event và raw CSV tạo bản sao trong queue, log, warehouse, file và vendor.
-5. Không rõ onward sharing và retention.
-6. Những lựa chọn/điều kiện xử lý cho hoạt động tiếp thị chưa được đánh giá.
+1. **Purpose is not specific enough** for the Agency.
+2. Many consumers **do not need identifying data**.
+3. No row scope by order/campaign.
+4. Events and raw CSVs create copies in queues, logs, warehouses, files, and vendors.
+5. Onward sharing and retention are unclear.
+6. Choices/processing conditions for marketing activities have not been assessed.
 
-### 21.3. Thiết kế lại theo mục đích
+### 21.3. Purpose-based redesign
 
-| Recipient | Purpose | Payload tối thiểu để đánh giá | Quy tắc bổ sung |
+| Recipient | Purpose | Minimal payload to evaluate | Additional rules |
 |---|---|---|---|
-| Carrier A | Hoàn tất giao hàng được phân công | Shipment ref, tên/liên hệ/địa chỉ cần giao | Row theo assignment; không dùng cho mục đích khác |
-| Payment Provider B | Xử lý và đối soát giao dịch | Transaction ref, amount, currency, status và field đặc thù cần theo tích hợp | Không gửi ghi chú giao/behavioral history |
-| Email Service C | Gửi thông báo giao dịch đã xác định | Email đích, template, dữ liệu tối thiểu cho thông báo | Không tự đồng bộ toàn bộ profile |
-| BI nội bộ | Thống kê vận hành | Aggregate theo kỳ/carrier/status | Không tự cho phép drill-down raw |
-| Agency | Mục tiêu chiến dịch cần làm rõ | Ưu tiên số liệu tổng hợp hoặc tập giảm dữ liệu sau review | Không nhận raw profile theo đề nghị rộng ban đầu |
-| Log Collector | Điều tra lỗi/giám sát | Error code, request ref, service, duration | Không raw body, headers chứa secret hoặc địa chỉ |
-| Staging | Kiểm thử tích hợp | Synthetic fixtures có quan hệ giả | Không cần gửi dữ liệu production cho vendor thử nghiệm |
+| Carrier A | Complete assigned delivery | Shipment ref, recipient name/contact/address needed for delivery | Rows by assignment; no other use |
+| Payment Provider B | Process and reconcile transactions | Transaction ref, amount, currency, status, integration-specific fields | Do not send delivery notes/behavioral history |
+| Email Service C | Send defined transactional notices | Target email, template, minimal notice data | Do not auto-sync full profile |
+| Internal BI | Operational statistics | Aggregates by period/carrier/status | Do not permit raw drill-down by default |
+| Agency | Campaign objective needing clarification | Prefer aggregated metrics or reduced dataset after review | Do not send raw profiles per broad initial request |
+| Log Collector | Error investigation/monitoring | Error code, request ref, service, duration | No raw body, secret-bearing headers, or addresses |
+| Staging | Integration testing | Synthetic fixtures with fake relationships | No need to send production data to vendor for testing |
 
-Không có kết luận rằng Agency luôn được/không được nhận dữ liệu; mọi trường hợp phải được **đánh giá purpose, điều kiện xử lý, quyền, người nhận và mức cần thiết**. Trong khi chưa đủ thông tin, chưa mở rộng luồng.
+There is no assumption that the Agency is always allowed/disallowed to receive data; every case must **evaluate purpose, processing conditions, permissions, recipients, and necessity**. Until sufficient information exists, do not open the flow.
 
-### 21.4. Sơ đồ luồng sau khi giảm chia sẻ
+### 21.4. Flow diagram after sharing minimization
 
 ```mermaid
 flowchart TD
@@ -1058,135 +1058,135 @@ flowchart TD
     S --> C[Approved Carrier]
     P --> M[Payment Provider]
     A --> B[(BI Metrics)]
-    B --> G[Campaign Report nếu được duyệt]
+    B --> G[Campaign Report if approved]
     O --> N[Transactional Notice Projection]
     N --> E[Email Provider]
     S --> L[(Audit metadata)]
     P --> L
     N --> L
-    O --> T[(Backup theo policy)]
+    O --> T[(Backup per policy)]
     O --> X[Synthetic Test Generator]
     X --> Z[Test / Staging]
 ```
 
-**Projection** là nơi loại field và giới hạn row trước chia sẻ. Sơ đồ không loại bỏ nhu cầu xác thực, IAM, truyền an toàn, retention và kiểm soát các bản sao ở mỗi bên nhận.
+**Projection** is where fields are dropped and rows are limited before sharing. The diagram does not remove the need for authentication, IAM, secure transport, retention, and copy controls at each recipient.
 
-### 21.5. Kịch bản thay đổi
+### 21.5. Change scenario
 
-Sau một quý, Carrier A muốn dùng số điện thoại người nhận để khảo sát trải nghiệm giao hàng ngoài quá trình xác nhận giao. Đây có thể là **mục đích mới** dù dữ liệu giống nhau.
+After one quarter, Carrier A wants to use recipient phone numbers to conduct delivery experience surveys outside delivery confirmation. This may be a **new purpose** even though the data is identical.
 
-Quy trình cần:
+Required process:
 
-1. Ghi purpose mới và mục tiêu khảo sát.
-2. Xác định liệu có thể dùng kênh tổng hợp hoặc cơ chế khách tự lựa chọn thay vì cung cấp toàn bộ số điện thoại.
-3. Đánh giá điều kiện xử lý, nội dung thông tin cho chủ thể, vai trò và quyền liên quan.
-4. Xem lại field, row/time scope, bên nhận, onward sharing và retention.
-5. Phê duyệt và tạo contract/version khác nếu phù hợp.
-6. Kiểm thử và lưu bằng chứng; không tái sử dụng token hoặc endpoint cũ để bypass.
+1. Record the new purpose and survey objective.
+2. Determine whether an aggregate channel or customer opt-in mechanism can be used instead of providing all phone numbers.
+3. Assess processing conditions, subject notices, roles, and related permissions.
+4. Review fields, row/time scope, recipients, onward sharing, and retention.
+5. Approve and create a separate contract/version if appropriate.
+6. Test and store evidence; do not reuse old tokens or endpoints to bypass checks.
 
-## 22. Bài thực hành: đánh giá yêu cầu chia sẻ dữ liệu khách hàng
+## 22. Practical exercise: evaluating a customer data sharing request
 
-**Tình huống:** Nhóm Product muốn ra mắt tính năng “Theo dõi giao hàng và tối ưu trải nghiệm”. Ba hệ thống/bên nhận đề xuất nhận dữ liệu:
+**Scenario:** The Product team wants to launch a "Delivery Tracking & Experience Optimization" feature. Three systems/recipients propose receiving data:
 
-- Carrier: muốn tên, email, điện thoại, địa chỉ, lịch sử mua và ngày sinh cho mọi đơn.
-- BI: muốn dữ liệu raw giao hàng theo từng người để tính tỷ lệ thành công theo tuần.
-- Agency: muốn email, clickstream và toàn bộ lịch sử giao dịch để đánh giá hiệu quả chiến dịch.
+- Carrier: wants name, email, phone, address, purchase history, and date of birth for all orders.
+- BI: wants raw per-person delivery data to calculate weekly success rates.
+- Agency: wants email, clickstream, and full transaction history to evaluate campaign effectiveness.
 
-Hệ thống hiện có export CSV, event bus, log request body, object archive, backup và staging từ bản sao production.
+The system currently has CSV exports, an event bus, request body logging, object archives, backups, and staging built from production copies.
 
-### 22.1. Nhiệm vụ
+### 22.1. Tasks
 
-1. Viết **mỗi bên một purpose statement** rõ ràng. Với yêu cầu chưa đủ thông tin, đánh dấu `NEEDS_REVIEW` thay vì chấp thuận mặc định.
-2. Lập ma trận **recipient/purpose → allowed fields → excluded fields → row/time scope** và giải thích từng trường được giữ.
-3. Chỉ ra điểm khác nhau giữa **purpose giao hàng**, **analytics vận hành** và **marketing**; vì sao không được dùng chung một data contract.
-4. Đánh giá xem BI cần **raw records**, pseudonym, hay chỉ **aggregate**; kiểm tra nhóm nhỏ và khả năng drill-down.
-5. Lập data map từ database nguồn tới API, event bus, CSV, log, archive, vendor, backup và staging.
-6. Xác định những điều kiện/đầu mối cần thẩm định trước khi chuyển cho Agency, kể cả khả năng sử dụng lại hoặc onward sharing.
-7. Thiết kế ranh giới truy cập: danh tính carrier, đơn được phân công, role, purpose, field, export limit và thời gian.
-8. Đề xuất event schemas thay cho việc serialize toàn bộ customer object.
-9. Đề xuất retention/deletion và cách dừng luồng khi bên nhận kết thúc hợp đồng hoặc mục đích.
-10. Viết ít nhất **tám test case** để chứng minh API, event, export, log, retry, backup và vendor không nhận dữ liệu thừa.
+1. Write a clear **purpose statement for each party**. For requests lacking detail, mark `NEEDS_REVIEW` rather than approving by default.
+2. Build a **recipient/purpose → allowed fields → excluded fields → row/time scope** matrix and justify every retained field.
+3. Explain the differences between **delivery purpose**, **operational analytics**, and **marketing**; explain why one shared data contract must not be used.
+4. Assess whether BI needs **raw records**, pseudonyms, or only **aggregates**; check small groups and drill-down capabilities.
+5. Create a data map from source database to APIs, event bus, CSVs, logs, archives, vendors, backups, and staging.
+6. Identify conditions/contacts requiring review before transferring to the Agency, including reuse or onward sharing risks.
+7. Design access boundaries: carrier identity, assigned orders, roles, purpose, fields, export limits, and duration.
+8. Propose event schemas to replace serializing the full customer object.
+9. Propose retention/deletion and how to stop flows when a recipient ends its contract or purpose.
+10. Write at least **eight test cases** proving APIs, events, exports, logs, retries, backups, and vendors do not receive excess data.
 
-### 22.2. Gợi ý lời giải
+### 22.2. Suggested solution
 
-**Purpose statement cho carrier:** “Chia sẻ trường nhận diện và liên hệ tối thiểu cho đơn đang được phân công để tạo vận đơn, điều phối và hoàn tất giao hàng”. Không tự bao gồm lịch sử mua, ngày sinh hay marketing preferences.
+**Purpose statement for carrier:** "Share minimal identification and contact fields for assigned orders to create waybills, coordinate, and complete delivery." Does not automatically include purchase history, date of birth, or marketing preferences.
 
-**Purpose statement cho BI:** “Tổng hợp số lượng và tỷ lệ giao thành công theo tuần/carrier”. Nếu chỉ cần chỉ số này, **không chuyển email, điện thoại hoặc địa chỉ** cho dashboard; đánh giá nhóm nhỏ/đầu ra trước mở quyền.
+**Purpose statement for BI:** "Aggregate weekly delivery counts and success rates by carrier." If only these metrics are needed, **do not pass emails, phone numbers, or addresses** to the dashboard; assess small groups/outputs before opening access.
 
-**Agency:** “Đo hiệu quả chiến dịch” còn quá rộng; cần hỏi metric, đối tượng, giai đoạn, nguồn sự kiện, người nhận, điều kiện xử lý, khả năng thay bằng aggregate và yêu cầu onward use. Chưa có căn cứ để gửi toàn bộ lịch sử giao dịch hoặc dữ liệu định danh theo đề xuất.
+**Agency:** "Measure campaign effectiveness" is too broad; ask for metrics, target cohort, period, event sources, recipients, processing conditions, whether aggregates can substitute, and onward use requirements. There is no basis to send full transaction history or identifying data as initially proposed.
 
-**Một ma trận rút gọn:**
+**A condensed matrix:**
 
-| Recipient | Field có thể cần | Field loại hoặc chờ review |
+| Recipient | Potentially needed fields | Excluded or pending review fields |
 |---|---|---|
-| Carrier | Shipment ref, name, phone, address cho đơn được phân công | Ngày sinh, lịch sử mua, clickstream; email chỉ khi có lý do rõ |
+| Carrier | Shipment ref, name, phone, address for assigned orders | Date of birth, purchase history, clickstream; email only with clear reason |
 | BI | Carrier code, week, shipment count, successful count | Name, phone, address, raw customer ID |
-| Agency | Chỉ số chiến dịch tổng hợp sau khi đánh giá | Raw email/clickstream/history chưa có review cụ thể |
+| Agency | Aggregated campaign metrics after assessment | Raw email/clickstream/history without specific review |
 
-**Kiểm thử trọng yếu:** Carrier A không đọc đơn của Carrier B; backend không trả field ngoài allowlist; client không tự chọn purpose để vượt quyền; event mới không fan-out raw data; direct export API không bypass UI; log/SDK không lưu raw request; hợp đồng/permission của vendor được thu hồi khi offboard; bản cũ được quản trị theo retention/deletion workflow.
+**Key tests:** Carrier A cannot read Carrier B's orders; backend does not return fields outside allowlist; client cannot self-select purpose to bypass permissions; new events do not fan out raw data; direct export API does not bypass UI; logs/SDKs do not store raw requests; vendor contracts/permissions are revoked upon offboarding; old copies are managed per retention/deletion workflow.
 
-### 22.3. Tiêu chí tự chấm
+### 22.3. Self-assessment criteria
 
-Bài đạt khi người review có thể biết rõ:
+The submission passes if a reviewer can clearly determine:
 
-- **Dữ liệu nào, cho ai, để làm gì, với hành động và đầu ra gì?**
-- **Vì sao field/row/time này là tối thiểu?**
-- **Điều kiện xử lý, quyền, hợp đồng và onward sharing còn cần xác minh điều gì?**
-- **Làm sao biết đường thực tế tuân thủ quyết định, không chỉ tài liệu?**
-- **Điều gì xảy ra khi purpose kết thúc hoặc thay đổi?**
+- **What data, for whom, for what purpose, with what actions and outputs?**
+- **Why are these fields/rows/timeframes minimal?**
+- **What processing conditions, permissions, contracts, and onward sharing still require verification?**
+- **How do we know actual paths comply with decisions, not just documentation?**
+- **What happens when the purpose ends or changes?**
 
-Không cần bịa thời hạn pháp lý, khẳng định có sẵn căn cứ hợp pháp, hoặc đưa dữ liệu người thật vào bài làm.
+Do not fabricate legal deadlines, claim ready-made legal bases exist, or put real customer data into the exercise.
 
-## 23. Sai lầm thường gặp
+## 23. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| “Có mục đích kinh doanh là được chia sẻ toàn bộ.” | Mục đích quá rộng không giới hạn field/recipient | Viết outcome rõ, mapping field-to-purpose |
-| “Hợp đồng hoặc NDA tự cho phép mọi dữ liệu.” | Thiếu đánh giá điều kiện xử lý, tính cần thiết và người nhận | Review pháp lý/hợp đồng và technical controls riêng |
-| “Đã thu cho checkout thì được dùng cho marketing.” | Purpose creep, sai giới hạn xử lý | Đánh giá purpose mới, điều kiện và quyền |
-| “Một DTO đầy đủ dùng cho mọi service.” | Rò field không cần tới consumer | DTO/projection theo use case |
-| “Filter cột là đủ, không cần filter bản ghi.” | Bên nhận đọc quá nhiều người/đơn | Row scope/tenant/assignment/period |
-| “Bên nhận chỉ xem được, không thể export.” | Có thể dùng API, CSV, screenshot hoặc SDK | Kiểm soát server-side, quyền export và bản sao |
-| “Có pseudonym thì muốn chia sẻ bao nhiêu cũng được.” | Vẫn có thể profile hoặc tái nhận diện | Scope theo purpose, field minimization, retention |
-| “Consent checkbox = mọi purpose được phép.” | Sai phạm vi lựa chọn, nguồn và điều kiện xử lý | Quản trị theo purpose, xác minh tình trạng và luật áp dụng |
-| “Một purpose ID trong request là đáng tin.” | Client giả mạo purpose để vượt policy | Bind với danh tính, registry và quyền backend |
-| “Event bus là nội bộ nên mọi consumer đều được đọc.” | Fan-out dữ liệu ngoài purpose | Subscriber review, topic ACL, event contract |
-| “Log raw transfer để kiểm toán.” | Tạo bản sao nhạy cảm trong collector/vendor | Audit metadata và schema test |
-| “Đổi contract là xóa được bản cũ.” | Export/cache/backup vẫn còn dữ liệu | Data map và remediation lifecycle |
-| “Ngừng API key là đủ khi offboard.” | Recipient vẫn giữ dữ liệu cũ hoặc subrecipient | Theo dõi bản đã nhận, retention/xóa, xác nhận |
-| “Báo cáo tổng hợp luôn PUBLIC.” | Nhóm nhỏ và drill-down có thể suy ngược | Re-identification review và quyền |
-| “Mỗi mục đích phải giữ một bản raw riêng.” | Nhân đôi dữ liệu, tăng nguy cơ | Projection/tổng hợp và chia sẻ theo nhu cầu |
-| “Test một response là chứng minh toàn luồng.” | SDK, DLQ, log, vendor có thể nhận thêm | End-to-end verification với môi trường/version |
-| “Mọi chia sẻ cá nhân đều luôn cần consent.” | Kết luận pháp lý không dựa vào ngữ cảnh | Thẩm định điều kiện xử lý theo hoạt động và quy định |
-| “Mức RESTRICTED nghĩa là không thể chia sẻ.” | Nhầm nhãn với cấm tuyệt đối | Áp policy, quyền, mục đích và kiểm soát tương ứng |
-| “Cùng công ty thì không cần purpose.” | Over-access nội bộ, BI xem raw data | Purpose và least privilege cho mọi ranh giới |
-| “Retention có thể áp một số ngày cho mọi recipient.” | Bỏ qua mục đích, nghĩa vụ, backup và bản copy | Policy vòng đời riêng có phê duyệt |
+| "Having a business purpose justifies sharing everything." | Overly broad purpose fails to bound fields/recipients | Write specific outcomes, map field-to-purpose |
+| "A contract or NDA automatically permits all data." | Lacks assessment of processing conditions, necessity, and recipients | Separate legal/contract review and technical controls |
+| "Collected at checkout means it can be used for marketing." | Purpose creep, invalid processing boundaries | Assess new purpose, conditions, and permissions |
+| "One full DTO for every service." | Unneeded fields leak to consumers | Use-case-specific DTOs/projections |
+| "Column filtering is enough; no need to filter records." | Recipient reads too many people/orders | Row scope/tenant/assignment/period |
+| "Recipient can only view, not export." | Can use API, CSV, screenshots, or SDKs | Server-side controls, export permissions, and copy governance |
+| "With pseudonyms, share as much as desired." | Profiling or re-identification still possible | Purpose scoping, field minimization, retention |
+| "Consent checkbox = all purposes allowed." | Wrong choice scope, source, and processing conditions | Govern per purpose, verify state and applicable law |
+| "A purpose ID in the request is trustworthy." | Client spoofs purpose to bypass policy | Bind to identity, registry, and backend permissions |
+| "Event bus is internal so all consumers can read." | Out-of-purpose data fan-out | Subscriber review, topic ACLs, event contracts |
+| "Log raw transfers for audit." | Creates sensitive copies in collectors/vendors | Audit metadata and schema tests |
+| "Changing contract deletes old copies." | Exports/caches/backups still contain data | Data map and remediation lifecycle |
+| "Revoking API key suffices for offboarding." | Recipient retains old data or subrecipients | Track received copies, retention/deletion, confirmation |
+| "Aggregated reports are always PUBLIC." | Small groups and drill-downs allow inference | Re-identification review and permissions |
+| "Each purpose must keep its own raw copy." | Duplicates data, increases risk | Projections/aggregates and need-based sharing |
+| "Testing one response proves the whole flow." | SDKs, DLQs, logs, vendors may receive more | End-to-end verification per environment/version |
+| "All personal data sharing always needs consent." | Legal conclusion ignores context | Assess processing conditions by activity and regulation |
+| "RESTRICTED level means impossible to share." | Confuses label with absolute prohibition | Apply policy, permissions, purpose, and corresponding controls |
+| "Same company means no purpose needed." | Internal over-access, BI viewing raw data | Purpose and least privilege across every boundary |
+| "One day-count retention fits all recipients." | Ignores purpose, obligations, backups, and copies | Dedicated approved lifecycle policy |
 
-## 24. Checklist thiết kế Data sharing purpose
+## 24. Data sharing purpose design checklist
 
-- [ ] Có purpose statement **cụ thể, kiểm chứng được**, không chỉ “vì kinh doanh/analytics”.
-- [ ] Có `purpose_id`, business owner, nguồn và recipient/nhóm recipient xác định.
-- [ ] Đã phân biệt purpose ban đầu, purpose bên nhận, điều kiện xử lý, nhãn và quyền.
-- [ ] Đã kiểm kê data categories, trường tự do, định danh trực tiếp/gián tiếp, secret và dữ liệu suy luận.
-- [ ] Đã lập **field-to-purpose** mapping và loại những field không cần.
-- [ ] Đã xác định **row scope**, tenant, đối tượng/đơn được phân công, batch size và khoảng thời gian.
-- [ ] Đã xem có thể dùng **aggregation, masking, pseudonymization** hoặc không chia sẻ không.
-- [ ] Đã định danh người nhận, quyền, khả năng onward sharing và bên thứ ba liên quan.
-- [ ] Các nghĩa vụ, điều kiện xử lý, hợp đồng và chuyển dữ liệu cần thiết đã được đầu mối có thẩm quyền thẩm định.
-- [ ] API sử dụng DTO/projection theo purpose, không trả raw entity/`SELECT *` cho mọi caller.
-- [ ] Server kiểm tra service identity, object, role, purpose, recipient và quyền export.
-- [ ] Không tin `purpose_id`, classification hoặc recipient do client tự khai thiếu xác minh.
-- [ ] Event/queue/DLQ có schema/consumer allowlist, không fan-out payload rộng.
-- [ ] Export có field/row limit, thời hạn, nơi nhận và quyền download riêng.
-- [ ] BI/dashboard giảm độ chi tiết ở server, kiểm tra nhóm nhỏ và quyền drill-down.
-- [ ] Log, gateway, tracing, APM và audit không tạo raw copy dữ liệu chuyển giao.
-- [ ] Mapping/data flow bao phủ cache, index, archive, backup, vendor và staging/test.
-- [ ] Bên nhận có quy tắc retention, ngừng mục đích, xóa/hạn chế và xử lý bản sao.
-- [ ] Có quy trình offboarding để thu hồi quyền và kiểm tra dữ liệu đã gửi.
-- [ ] Có trigger review khi thêm field/consumer/recipient/purpose hoặc thay đổi contract/retention.
-- [ ] Phê duyệt nghiệp vụ và xác minh kỹ thuật có trạng thái/bằng chứng riêng.
-- [ ] Đã test happy path, wrong recipient, wrong object, schema change, retry, export, log và lifecycle.
-- [ ] Dùng dữ liệu synthetic khi kiểm thử; không đưa hồ sơ khách thật vào tài liệu review.
-- [ ] Có owner, policy version, lịch sử phê duyệt, trạng thái finding và lịch đánh giá lại.
+- [ ] Purpose statement is **specific and verifiable**, not just "for business/analytics."
+- [ ] Defined `purpose_id`, business owner, source, and recipient/recipient group.
+- [ ] Original purpose, recipient purpose, processing conditions, labels, and permissions are distinguished.
+- [ ] Data categories, free-text fields, direct/indirect identifiers, secrets, and inferred data are inventoried.
+- [ ] **Field-to-purpose** mapping established and unneeded fields excluded.
+- [ ] **Row scope**, tenant, assigned objects/orders, batch size, and time window defined.
+- [ ] Evaluated whether **aggregation, masking, pseudonymization**, or not sharing is feasible.
+- [ ] Recipients, permissions, onward sharing possibility, and related third parties identified.
+- [ ] Necessary obligations, processing conditions, contracts, and transfers vetted by authorized contacts.
+- [ ] APIs use purpose-specific DTOs/projections, not raw entities/`SELECT *` for all callers.
+- [ ] Server checks service identity, object, role, purpose, recipient, and export permissions.
+- [ ] Unverified client-asserted `purpose_id`, classification, or recipient is not trusted.
+- [ ] Events/queues/DLQs have schema/consumer allowlists without broad payload fan-out.
+- [ ] Exports have field/row limits, expiration, destination, and separate download permissions.
+- [ ] BI/dashboards reduce granularity server-side, checking small groups and drill-down permissions.
+- [ ] Logs, gateways, tracing, APM, and audits do not create raw copies of transferred data.
+- [ ] Data map/flows cover caches, indexes, archives, backups, vendors, and staging/test.
+- [ ] Recipients have rules for retention, purpose termination, deletion/restriction, and copy handling.
+- [ ] Offboarding process exists to revoke access and verify previously sent data.
+- [ ] Review triggers exist when adding fields/consumers/recipients/purposes or changing contracts/retention.
+- [ ] Business approval and technical verification have separate statuses/evidence.
+- [ ] Tested happy paths, wrong recipients, wrong objects, schema changes, retries, exports, logs, and lifecycle.
+- [ ] Synthetic data used for testing; real customer records omitted from review documents.
+- [ ] Owner, policy version, approval history, finding statuses, and re-evaluation schedule recorded.
 
-**Ghi nhớ:** **Data sharing purpose là ranh giới giúp quyết định dữ liệu nào thật sự phải rời một hệ thống hoặc được mở cho một người nhận**. Một mục đích chia sẻ rõ phải dẫn tới **recipient cụ thể, bộ trường và bản ghi tối thiểu, quyền theo ngữ cảnh, kiểm soát chuyển tiếp và vòng đời bản sao**. Chỉ khi kết hợp **data classification, field/row/time minimization, enforcement ở API/event/export, quản lý log/backup/test, retention và xóa có kiểm chứng**, việc chia sẻ mới thực sự đi đúng mục đích thay vì chỉ có một câu mô tả trong hồ sơ.
+**Key takeaway:** **Data sharing purpose is the boundary that determines what data must actually leave a system or be opened to a recipient**. A clear sharing purpose must lead to **specific recipients, minimal fields and records, contextual permissions, onward transfer controls, and copy lifecycle management**. Only by combining **data classification, field/row/time minimization, API/event/export enforcement, log/backup/test management, and verifiable retention and deletion** does sharing truly stay within purpose rather than existing merely as a sentence in documentation.

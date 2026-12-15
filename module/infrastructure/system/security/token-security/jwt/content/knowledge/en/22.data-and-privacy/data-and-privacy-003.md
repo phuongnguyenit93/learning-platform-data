@@ -1,27 +1,27 @@
-# Không chứa mật khẩu, bí mật ứng dụng hoặc khóa riêng trong token
+# Do Not Store Passwords, Application Secrets, or Private Keys in Tokens
 
-## 1. Nguyên tắc: token mang claims, không phải kho lưu credential
+## 1. Principle: Tokens Carry Claims, Not Credential Vaults
 
-JSON Web Token (JWT) thường được dùng để mang claims về chủ thể, issuer, audience, thời hạn, scope hoặc ngữ cảnh ủy quyền. JWT cũng chính là một credential trong nhiều hệ thống: ai sở hữu bearer access token có thể sử dụng nó trong phạm vi và thời hạn được cấp.
+JSON Web Tokens (JWTs) are commonly used to carry claims about a subject, issuer, audience, expiration, scope, or authorization context. In many systems, a JWT is also a credential in its own right: anyone possessing a bearer access token can use it within its granted scope and lifetime.
 
-Vì vậy, đưa thêm mật khẩu, bí mật ứng dụng hoặc khóa riêng vào payload/header của JWT làm tăng đáng kể hậu quả khi token bị lộ. Người nhận token có thể lấy được credential bên trong, còn token có thể được sao chép qua nhiều nơi như browser, mobile app, proxy, gateway, queue, cache, log, tracing, backup và hệ thống hỗ trợ.
+Therefore, placing additional passwords, application secrets, or private keys into a JWT payload or header dramatically increases the impact of token exposure. Any recipient of the token can extract the embedded credentials, and tokens may be copied across many places such as browsers, mobile apps, proxies, gateways, queues, caches, logs, tracing, backups, and support systems.
 
-Các dữ liệu tuyệt đối không nên nhúng vào token gồm:
+Data that must never be embedded in tokens includes:
 
-- Mật khẩu người dùng, mật khẩu đã băm hoặc thông tin xác minh mật khẩu.
-- Client secret, API key, database password và credential của dịch vụ.
-- Khóa riêng dùng để ký hoặc giải mã.
-- HMAC shared secret và các khóa đối xứng dùng để bảo vệ hệ thống.
-- Mã OTP, seed MFA, recovery code và credential dùng một lần.
-- Refresh token hoặc credential dài hạn khác được nhúng vào một token khác.
+- User passwords, hashed passwords, or password verification data.
+- Client secrets, API keys, database passwords, and service credentials.
+- Private keys used for signing or decryption.
+- HMAC shared secrets and symmetric keys used to protect systems.
+- OTP codes, MFA seeds, recovery codes, and one-time credentials.
+- Refresh tokens or other long-lived credentials embedded inside another token.
 
-**JWT nên mang thông tin cần thiết để bên nhận đưa ra quyết định; credential bí mật phải được quản lý trong cơ chế lưu trữ và cấp phát credential chuyên dụng.**
+**A JWT should carry only the information recipients need to make decisions; secret credentials must be managed in dedicated credential storage and issuance mechanisms.**
 
-## 2. Hiểu đúng những gì JWT bảo vệ
+## 2. Understanding What JWT Actually Protects
 
-### 2.1. JWS ký dữ liệu nhưng không mã hóa payload
+### 2.1. JWS Signs Data Without Encrypting the Payload
 
-JWT thường được tuần tự hóa dưới dạng JWS Compact Serialization với ba phần:
+JWTs are typically serialized using JWS Compact Serialization with three parts:
 
 ~~~text
 BASE64URL(protected-header)
@@ -31,76 +31,76 @@ BASE64URL(payload)
 BASE64URL(signature)
 ~~~
 
-Header và payload được mã hóa Base64URL để biểu diễn dữ liệu. Base64URL không phải mã hóa bảo mật. Bất kỳ ai có token đều có thể giải mã hai phần này và đọc nội dung mà không cần khóa ký.
+The header and payload are Base64URL-encoded for data representation. Base64URL is not cryptographic encryption. Anyone holding the token can decode these two parts and read the content without the signing key.
 
-JWS cung cấp tính toàn vẹn và xác thực nguồn ký theo khóa xác minh. Chữ ký giúp phát hiện dữ liệu bị sửa, nhưng không che giấu claims. Do đó, một mật khẩu hoặc secret trong payload vẫn có thể bị đọc bởi bất kỳ bên nào lấy được token.
+JWS provides integrity and signing-origin authentication relative to a verification key. The signature detects tampered data, but does not hide claims. Consequently, a password or secret in the payload can still be read by any party obtaining the token.
 
-### 2.2. JWE mã hóa nội dung nhưng không biến token thành kho bí mật an toàn
+### 2.2. JWE Encrypts Content, but Does Not Turn a Token into a Safe Secret Vault
 
-JSON Web Encryption (JWE) bảo vệ tính bí mật của nội dung bằng mã hóa. Chỉ bên có khả năng giải mã phù hợp mới đọc được plaintext.
+JSON Web Encryption (JWE) protects content confidentiality via encryption. Only parties with the appropriate decryption capability can read the plaintext.
 
-Tuy nhiên, JWE không phải lý do để đưa mật khẩu, API key hoặc private key vào token:
+However, JWE is not a justification for putting passwords, API keys, or private keys into tokens:
 
-- Bên nhận có quyền giải mã sẽ nhìn thấy credential.
-- Token vẫn có thể được lưu ở queue, cache, log hoặc backup.
-- Credential bên trong có thể bị lộ khi endpoint giải mã, máy chủ hoặc khóa giải mã bị xâm phạm.
-- Token có thể được chuyển tiếp đến nhiều thành phần hơn dự kiến.
-- Việc xoay/thu hồi credential bên trong khó hơn quản lý reference đến credential trong vault.
+- Authorized decrypting recipients will see the credentials.
+- Tokens can still be stored in queues, caches, logs, or backups.
+- Embedded credentials can be exposed if the decrypting endpoint, server, or decryption key is compromised.
+- Tokens may be forwarded to more components than anticipated.
+- Rotating/revoking embedded credentials is harder than managing references to credentials in a vault.
 
-Mã hóa giảm khả năng đọc nội dung khi token bị chặn ở một số vị trí; nó không thay thế quản lý credential, giới hạn quyền truy cập hoặc vòng đời bí mật.
+Encryption reduces content readability if a token is intercepted in transit or certain locations; it does not replace credential management, access restrictions, or secret lifecycles.
 
-### 2.3. Nested JWT không làm thay đổi nguyên tắc
+### 2.3. Nested JWTs Do Not Change the Principle
 
-Nested JWT có thể kết hợp JWS và JWE, ví dụ ký trước rồi mã hóa. Cách này cung cấp các lớp bảo vệ phù hợp với profile, nhưng không biến credential nhúng bên trong thành dữ liệu nên được phát hành.
+A nested JWT can combine JWS and JWE, such as signing first and then encrypting. This provides layered protection matching a profile, but does not make embedded credentials appropriate to issue.
 
-Nếu plaintext chứa một private key hoặc mật khẩu, bên có quyền giải mã vẫn có thể lấy được nó. Không đặt credential vào token chỉ vì token đang được mã hóa hoặc ký nhiều lớp.
+If the plaintext contains a private key or password, any party authorized to decrypt can still retrieve it. Never place credentials in tokens simply because the token is encrypted or multi-layered.
 
-## 3. Phân biệt claims với credential bí mật
+## 3. Distinguishing Claims from Secret Credentials
 
-Claims mô tả chủ thể, ngữ cảnh hoặc quyền mà issuer muốn bên nhận sử dụng. Credential bí mật là dữ liệu có thể được dùng trực tiếp để xác thực, ký, giải mã hoặc lấy quyền.
+Claims describe the subject, context, or permissions an issuer wants the recipient to use. Secret credentials are data that can be used directly to authenticate, sign, decrypt, or obtain privileges.
 
-| Dữ liệu | Vai trò | Có nên đưa vào JWT? |
+| Data | Role | Should It Be Included in a JWT? |
 | --- | --- | --- |
-| Subject ID | Định danh chủ thể trong issuer | Có thể, nếu cần cho consumer |
-| Issuer và audience | Xác định nguồn phát hành và bên nhận | Có, theo profile |
-| Expiration | Giới hạn thời gian token | Có, theo profile |
-| Scope/permission | Mô tả phạm vi quyền đã cấp | Có thể, nếu đúng audience và tối thiểu |
-| Tenant/resource ID | Ngữ cảnh tài nguyên | Có thể, nếu cần và không làm lộ dữ liệu quá mức |
-| Password | Bí mật xác thực người dùng | Không |
-| Password hash | Dữ liệu xác minh password có giá trị cao | Không |
-| Client secret/API key | Credential xác thực ứng dụng/dịch vụ | Không |
-| Private signing key | Khả năng tạo chữ ký | Không |
-| HMAC secret | Bí mật dùng chung để tạo/xác minh MAC | Không |
-| Private decryption key | Khả năng giải mã dữ liệu | Không |
-| OTP seed/recovery code | Bí mật khôi phục hoặc xác thực đa yếu tố | Không |
-| Refresh token | Credential dài hạn để lấy access token mới | Không nhúng vào access token/JWT khác |
+| Subject ID | Identifies the subject within the issuer | Possibly, if needed by the consumer |
+| Issuer and audience | Identifies the issuing source and intended recipient | Yes, per profile |
+| Expiration | Limits token lifetime | Yes, per profile |
+| Scope/permission | Describes granted permission boundaries | Possibly, if properly scoped to audience and minimal |
+| Tenant/resource ID | Resource context | Possibly, if needed and not over-exposing data |
+| Password | User authentication secret | No |
+| Password hash | High-value password verification data | No |
+| Client secret/API key | Application/service authentication credential | No |
+| Private signing key | Capability to create signatures | No |
+| HMAC secret | Shared secret to create/verify MACs | No |
+| Private decryption key | Capability to decrypt data | No |
+| OTP seed/recovery code | Multi-factor authentication or recovery secret | No |
+| Refresh token | Long-lived credential to obtain new access tokens | Never embed inside an access token or other JWT |
 
-Một claim như scope hoặc role vẫn là dữ liệu nhạy cảm theo ngữ cảnh. Dù không phải secret có thể dùng trực tiếp để đăng nhập, nó có thể tiết lộ quyền, cấu trúc nội bộ hoặc thông tin riêng tư. Chỉ đưa claim mà consumer thực sự cần.
+Claims like scope or role remain contextually sensitive data. Although not secrets usable directly to log in, they can disclose permissions, internal structure, or private details. Include only claims the consumer genuinely needs.
 
-## 4. Không đưa mật khẩu hoặc password hash vào token
+## 4. Do Not Put Passwords or Password Hashes in Tokens
 
-### 4.1. Mật khẩu là credential xác thực
+### 4.1. Passwords Are Authentication Credentials
 
-Mật khẩu được dùng để chứng minh người dùng biết một bí mật. Nếu JWT chứa mật khẩu, bất kỳ nơi nào đọc được token đều có thể lấy mật khẩu đó và thử xác thực trực tiếp với hệ thống khác.
+A password proves that the user knows a secret. If a JWT contains a password, any party able to read the token can extract that password and attempt direct authentication against other systems.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Đưa password vào claim để worker đăng nhập thay người dùng.
-- Đưa password vào JWT mã hóa rồi gửi qua nhiều dịch vụ.
-- Đưa password tạm thời hoặc mật khẩu mặc định vào token bootstrap.
-- Đưa password vào header tùy biến hoặc trường metadata của token.
+- Putting a password in a claim so a worker can log in on the user's behalf.
+- Putting a password in an encrypted JWT sent across multiple services.
+- Putting a temporary or default password into a bootstrap token.
+- Putting a password in a custom header or token metadata field.
 
-Không có trường hợp thông thường nào cần resource server lấy mật khẩu từ access token. Sau khi xác thực, issuer nên phát hành token với subject và claims cần thiết; consumer không cần biết mật khẩu gốc.
+There is no normal scenario in which a resource server needs to obtain a user's password from an access token. After authentication, the issuer should issue a token with the subject and necessary claims; consumers do not need the original password.
 
-### 4.2. Password hash cũng không phù hợp
+### 4.2. Password Hashes Are Equally Inappropriate
 
-Password hash thường được lưu ở hệ thống xác thực để kiểm tra mật khẩu. Hash có salt và thuật toán phù hợp vẫn là dữ liệu có giá trị cao: kẻ tấn công có thể thực hiện password cracking offline mà không cần gửi request đến hệ thống.
+Password hashes are stored in authentication systems to verify passwords. Even salted hashes using proper algorithms remain high-value data: attackers can perform offline password cracking without sending requests to the system.
 
-Đưa password hash vào JWT làm lộ dữ liệu xác minh mật khẩu đến mọi nơi nhận token. Không nhúng hash, salt, password verifier hoặc thông tin nội bộ của quy trình xác thực vào claims.
+Putting a password hash in a JWT exposes password verification material everywhere the token travels. Never embed hashes, salts, password verifiers, or internal authentication workflow details in claims.
 
-### 4.3. Cách thiết kế đúng
+### 4.3. Proper Design
 
-Sau khi xác thực thành công, token chỉ cần chứa định danh chủ thể và các claims theo profile:
+After successful authentication, the token only needs the subject identifier and profile claims:
 
 ~~~json
 {
@@ -112,15 +112,15 @@ Sau khi xác thực thành công, token chỉ cần chứa định danh chủ th
 }
 ~~~
 
-API dùng subject để xác định principal và dùng scope/policy để kiểm tra quyền. Khi cần xác thực lại, client thực hiện flow đăng nhập phù hợp với authorization server; API không lấy password từ JWT.
+The API uses the subject to identify the principal and uses scope/policy to check permissions. When re-authentication is required, the client executes the appropriate login flow with the authorization server; the API does not extract passwords from JWTs.
 
-## 5. Không nhúng client secret, API key hoặc credential của dịch vụ
+## 5. Do Not Embed Client Secrets, API Keys, or Service Credentials
 
-### 5.1. Client secret và API key
+### 5.1. Client Secrets and API Keys
 
-Client secret và API key thường cho phép ứng dụng hoặc dịch vụ xác thực trực tiếp với một hệ thống. Nếu nhúng chúng vào JWT, token trở thành phương tiện phân phối credential đến tất cả consumer có thể đọc token.
+Client secrets and API keys typically allow an application or service to authenticate directly to a system. Embedding them in a JWT turns the token into a credential distribution vehicle to every consumer able to read it.
 
-Ví dụ không an toàn:
+Insecure example:
 
 ~~~json
 {
@@ -131,39 +131,39 @@ Ví dụ không an toàn:
 }
 ~~~
 
-Consumer không nên nhận các credential này. Nếu worker cần gọi dịch vụ phân tích, nó phải lấy credential của chính workload từ secret manager hoặc dùng workload identity/token riêng có audience phù hợp.
+Consumers should not receive these credentials. If the worker needs to call an analytics service, it should obtain its own workload credentials from a secret manager or use workload identity / a dedicated token with the proper audience.
 
-### 5.2. Không dùng token làm nơi chuyển tiếp bí mật
+### 5.2. Do Not Use Tokens as Secret Relays
 
-Một số thiết kế đưa credential vào JWT để tránh phải cấu hình secret store cho từng dịch vụ. Cách này chuyển vấn đề quản lý bí mật sang mọi nơi nhận token và làm tăng bề mặt lộ lọt:
+Some designs put credentials into JWTs to avoid configuring a secret store for each service. This shifts the secret management problem to every place receiving the token and widens the leak surface:
 
-- Token có thể được lưu trong cache hoặc queue.
-- Token có thể bị ghi vào log hoặc trace khi debug.
-- Consumer không cần credential vẫn có thể đọc token.
-- Credential có thể bị sao chép sang môi trường khác.
-- Khi secret bị xoay, token cũ vẫn mang giá trị secret cũ cho đến khi bị xóa/thu hồi ở mọi nơi.
+- Tokens can be stored in caches or queues.
+- Tokens can be written to logs or traces during debugging.
+- Consumers that do not need the credentials can still read the token.
+- Credentials can be copied across environments.
+- When a secret is rotated, old tokens still carry the old secret until purged/revoked everywhere.
 
-Token không phải secret manager, vault, key store hay kênh bootstrap credential.
+Tokens are not secret managers, vaults, key stores, or credential bootstrap channels.
 
-### 5.3. Cách cung cấp credential cho workload
+### 5.3. How to Provision Credentials for Workloads
 
-Tùy nền tảng và trust boundary, có thể dùng:
+Depending on the platform and trust boundaries, use:
 
-- Workload identity để cấp danh tính cho service mà không phân phối secret tĩnh.
-- Client credentials với secret được giữ trong secret manager và token có thời hạn ngắn.
-- Private-key JWT hoặc mutual TLS để xác thực client theo cấu hình tin cậy.
-- Secret manager/KMS/HSM để lưu, truy xuất và xoay credential.
-- Token exchange để cấp token hẹp cho audience/resource đích khi cần delegation.
+- Workload identity to grant services an identity without distributing static secrets.
+- Client credentials with secrets stored in a secret manager and short-lived tokens.
+- Private-key JWT or mutual TLS to authenticate clients per trusted configuration.
+- Secret manager/KMS/HSM to store, retrieve, and rotate credentials.
+- Token exchange to issue narrowly scoped tokens for the target audience/resource when delegation is needed.
 
-Dù chọn cơ chế nào, token được cấp cho worker chỉ nên có quyền và thời hạn cần thiết. Không nhúng credential gốc dùng để tạo token vào chính token đó.
+Whichever mechanism is chosen, tokens issued to a worker should carry only the necessary permissions and lifetime. Do not embed the root credential used to mint the token inside the token itself.
 
-## 6. Tuyệt đối không đưa private key hoặc HMAC secret vào token
+## 6. Never Put Private Keys or HMAC Secrets in Tokens
 
-### 6.1. Private signing key có thể tạo token giả
+### 6.1. Private Signing Keys Can Forge Tokens
 
-Khóa riêng ký JWT là credential có giá trị rất cao. Nếu attacker lấy được khóa riêng, họ có thể tạo chữ ký mới mà verifier tin cậy, từ đó giả mạo claims theo phạm vi issuer/key.
+JWT signing private keys are extremely high-value credentials. If an attacker obtains a private key, they can forge new signatures trusted by verifiers, thereby spoofing claims across the issuer/key scope.
 
-Ví dụ một JWK RSA có thể chứa các tham số công khai như:
+For example, an RSA JWK may contain public parameters such as:
 
 ~~~json
 {
@@ -174,82 +174,82 @@ Ví dụ một JWK RSA có thể chứa các tham số công khai như:
 }
 ~~~
 
-Các tham số công khai như modulus và exponent có thể được công bố để xác minh chữ ký. Tham số private như d, p, q, dp, dq, qi không được đưa vào JWT hoặc JWKS công khai.
+Public parameters like modulus and exponent may be published to verify signatures. Private parameters such as d, p, q, dp, dq, and qi must never be placed in JWTs or public JWKS.
 
-Đối với EC, tham số tọa độ công khai x/y có thể được phân phối; tham số private d phải được bảo vệ. Với khóa đối xứng JWK, giá trị k chính là secret và không được công bố trong token/header/JWKS công khai.
+For EC keys, public coordinates x/y may be distributed; private parameter d must be protected. For symmetric JWKs, the value k is the secret itself and must never be published in tokens, headers, or public JWKS.
 
-### 6.2. HMAC secret không được nhúng vào JWT
+### 6.2. HMAC Secrets Must Never Be Embedded in JWTs
 
-Với HS256, HS384 hoặc HS512, issuer và verifier dùng chung một secret. Nếu secret xuất hiện trong token, bất kỳ bên nào đọc được token đều có thể tạo MAC hợp lệ và giả mạo token.
+With HS256, HS384, or HS512, the issuer and verifier share a single secret. If that secret appears in a token, any party able to read the token can compute valid MACs and forge tokens.
 
-Đây là lỗi nghiêm trọng hơn việc chỉ lộ một claim nhạy cảm: attacker có thể tạo token mới với nội dung tùy ý trong phạm vi verifier tin secret đó.
+This flaw is more severe than leaking a single sensitive claim: an attacker can mint arbitrary new tokens accepted by any verifier trusting that secret.
 
-Không đưa HMAC secret vào payload, JOSE header, JWK hoặc một claim mã hóa Base64URL. Không có cách đổi tên trường hay mã hóa biểu diễn nào làm cho secret trở nên an toàn khi nó vẫn được phân phối cùng token.
+Never place an HMAC secret in the payload, JOSE header, JWK, or a Base64URL-encoded claim. No field renaming or representation encoding makes a secret safe if it is distributed inside the token.
 
-### 6.3. Public key có thể xuất hiện trong một số profile
+### 6.3. Public Keys May Appear in Certain Profiles
 
-Không phải mọi key material đều là bí mật. Một số profile có thể mang public JWK trong JOSE header, ví dụ DPoP dùng public key để verifier xác minh proof và tính thumbprint. Certificate chain công khai cũng có thể xuất hiện trong header theo profile.
+Not all key material is secret. Some profiles may carry a public JWK in the JOSE header—for example, DPoP uses a public key so the verifier can check the proof and compute its thumbprint. Public certificate chains may also appear in headers per profile.
 
-Điều kiện:
+Conditions:
 
-- Chỉ chứa tham số công khai, không có private parameter hoặc symmetric secret.
-- Verifier phải áp dụng đúng profile và kiểm tra thuật toán/key type.
-- Public key do token tự mang không tự chứng minh issuer đáng tin; trust/binding phải được xác lập theo giao thức.
-- Không dùng public key trong token để tự động thay thế trust anchor đã cấu hình.
+- Include only public parameters, never private parameters or symmetric secrets.
+- The verifier must enforce the exact profile and validate algorithm/key type.
+- A self-contained public key in a token does not by itself prove a trusted issuer; trust/binding must be established per protocol.
+- Never let a token-embedded public key automatically replace a configured trust anchor.
 
-Public key có thể được công bố; private key và shared secret thì không.
+Public keys may be published; private keys and shared secrets must not.
 
-## 7. Không nhúng OTP seed, recovery code hoặc bí mật MFA
+## 7. Do Not Embed OTP Seeds, Recovery Codes, or MFA Secrets
 
-Các dữ liệu sau có thể cho phép attacker vượt qua bước xác thực đa yếu tố hoặc khôi phục tài khoản:
+The following data can allow an attacker to bypass multi-factor authentication or recover accounts:
 
-- TOTP/HOTP shared secret hoặc seed.
-- Recovery code/backup code.
-- Mã xác minh dùng một lần còn hiệu lực.
-- Secret dùng để đăng ký thiết bị hoặc khôi phục MFA.
-- Credential reset password hoặc link token có khả năng đổi thông tin xác thực.
+- TOTP/HOTP shared secrets or seeds.
+- Recovery codes/backup codes.
+- Active one-time verification codes.
+- Secrets used for device enrollment or MFA recovery.
+- Password reset credentials or link tokens capable of changing authentication factors.
 
-Không đưa chúng vào access token, ID Token, message JWT hoặc claim tùy biến. Nếu client cần hoàn tất một flow xác minh, hãy dùng protocol endpoint và credential dùng một lần với audience, thời hạn, trạng thái tiêu thụ và khả năng thu hồi rõ ràng.
+Do not place them in access tokens, ID Tokens, message JWTs, or custom claims. If a client must complete a verification flow, use protocol endpoints and one-time credentials with clear audience, lifetime, consumption state, and revocation capability.
 
-Một claim như mfa=true hoặc amr có thể mô tả phương thức/độ mạnh xác thực theo profile. Nó không phải seed MFA và không cho phép consumer tạo mã OTP.
+Claims such as mfa=true or amr may describe the authentication method or strength per profile. They are not MFA seeds and do not allow consumers to generate OTP codes.
 
-## 8. Refresh token và access token không được lồng credential vào nhau
+## 8. Refresh Tokens and Access Tokens Must Not Nest Credentials in One Another
 
-Refresh token thường có thời hạn dài và quyền cấp access token mới. Nó là credential có giá trị cao, dù được biểu diễn bằng chuỗi opaque hay JWT.
+Refresh tokens typically have long lifetimes and authority to obtain new access tokens. They are high-value credentials, whether represented as opaque strings or JWTs.
 
-Không nhúng refresh token vào access token hoặc ID Token để worker/client có thể lấy lại sau. Nếu access token bị lộ, attacker khi đó có thể lấy luôn credential dài hạn và kéo dài quyền truy cập.
+Never embed a refresh token inside an access token or ID Token so a worker/client can retrieve it later. If the access token leaks, an attacker would also obtain the long-lived credential and prolong unauthorized access.
 
-Thay vào đó:
+Instead:
 
-- Client lưu refresh token theo chính sách bảo vệ phù hợp với loại client.
-- Authorization server quản lý trạng thái, rotation/reuse detection hoặc sender constraint theo threat model.
-- Worker dùng workload identity hoặc delegated authorization được cấp riêng.
-- Khi cần token mới cho resource khác, sử dụng flow/token exchange được authorization server hỗ trợ.
+- Clients store refresh tokens according to storage protection policies suitable for the client type.
+- Authorization servers manage state, rotation/reuse detection, or sender constraints per threat model.
+- Workers use workload identity or separately issued delegated authorization.
+- When a new token is needed for another resource, use flows/token exchange supported by the authorization server.
 
-Không đặt refresh token trong JWT claim, custom header hoặc payload mã hóa chỉ để giảm số lần gọi token endpoint.
+Never place a refresh token in a JWT claim, custom header, or encrypted payload merely to reduce calls to the token endpoint.
 
-## 9. Không nhầm dữ liệu nhạy cảm với khóa ký của chính JWT
+## 9. Do Not Confuse Sensitive Data with the JWT's Own Signing Key
 
-Một JWT được ký bằng private key hoặc HMAC secret, nhưng khóa dùng để ký không nằm trong token. Verifier nhận token và sử dụng khóa được lấy từ trust configuration hoặc JWKS phù hợp.
+A JWT is signed using a private key or HMAC secret, yet the signing key itself never resides inside the token. The verifier receives the token and uses a key obtained from trust configuration or the appropriate JWKS.
 
-Phân biệt:
+Distinction:
 
-| Thành phần | Vị trí đúng |
+| Component | Proper Location |
 | --- | --- |
-| JWT payload claims | Trong token, chỉ gồm thông tin consumer cần |
-| JWS signature | Trong token, được tạo bằng khóa ký |
-| Public verification key | JWKS/metadata hoặc trust store phù hợp |
-| Private signing key | KMS/HSM hoặc kho khóa được bảo vệ tại issuer |
-| HMAC shared secret | Secret manager/key store được giới hạn cho issuer và verifier được phép |
-| Private decryption key | KMS/HSM hoặc kho khóa của recipient |
-| Client secret/API key | Secret manager hoặc cơ chế workload identity |
-| User password/password hash | Hệ thống xác thực chuyên dụng |
+| JWT payload claims | Inside the token, containing only info the consumer needs |
+| JWS signature | Inside the token, generated using the signing key |
+| Public verification key | JWKS/metadata or appropriate trust store |
+| Private signing key | KMS/HSM or protected key store at the issuer |
+| HMAC shared secret | Secret manager/key store restricted to authorized issuer and verifiers |
+| Private decryption key | KMS/HSM or recipient's key store |
+| Client secret/API key | Secret manager or workload identity mechanism |
+| User password/password hash | Dedicated authentication system |
 
-Không thêm private key vào payload để verifier có thể tự xác minh; điều đó làm lộ khả năng ký. Không thêm HMAC secret để verifier có thể tự kiểm tra; verifier phải lấy secret từ cấu hình tin cậy riêng.
+Never add a private key to the payload so a verifier can verify it; that exposes the signing capability. Never add an HMAC secret so a verifier can check it itself; the verifier must obtain the secret from separate trusted configuration.
 
-## 10. Ví dụ payload: từ thiết kế nguy hiểm sang thiết kế tối thiểu
+## 10. Payload Examples: From Dangerous Design to Minimal Design
 
-### 10.1. Payload nguy hiểm
+### 10.1. Dangerous Payload
 
 ~~~json
 {
@@ -266,9 +266,9 @@ Không thêm private key vào payload để verifier có thể tự xác minh; �
 }
 ~~~
 
-Payload này trộn claims định danh với credential có thể xác thực hoặc cấp quyền trực tiếp. Nếu token bị lộ, attacker có thể lấy nhiều bí mật có giá trị cao. Nếu token được mã hóa, mọi recipient có thể giải mã vẫn nhận được toàn bộ credential.
+This payload mixes identity claims with credentials capable of authenticating or granting privileges directly. If the token leaks, an attacker can harvest multiple high-value secrets. Even if the token is encrypted, every recipient able to decrypt still receives all those credentials.
 
-### 10.2. Payload tối thiểu hơn
+### 10.2. More Minimal Payload
 
 ~~~json
 {
@@ -280,108 +280,108 @@ Payload này trộn claims định danh với credential có thể xác thực h
 }
 ~~~
 
-Consumer dùng subject để xác định principal, audience để xác định token dành cho dịch vụ nào, thời hạn để giới hạn vòng đời và scope để kiểm tra loại thao tác. Credential của database, client hoặc issuer được lấy qua cơ chế riêng.
+The consumer uses the subject to identify the principal, audience to confirm which service the token targets, expiration to bound lifetime, and scope to check operation permissions. Database, client, or issuer credentials are obtained through separate mechanisms.
 
-Đây chỉ là ví dụ minh họa. Schema thực tế phải tuân theo token profile, issuer, audience và nhu cầu của consumer; không thêm claim chỉ vì có sẵn dữ liệu trong hệ thống.
+This is an illustrative example only. Actual schemas must conform to the token profile, issuer, audience, and consumer needs; never add claims merely because data exists in the system.
 
-## 11. JWT header cũng là nơi có thể vô tình làm lộ bí mật
+## 11. JWT Headers Can Also Inadvertently Leak Secrets
 
-Không chỉ payload mới cần kiểm tra. JOSE header cũng có thể bị đọc khi token là JWS:
+The payload is not the only part to inspect. The JOSE header is also readable when the token is a JWS:
 
-- Không đặt secret trong trường tùy biến.
-- Không đưa private JWK vào header.
-- Không nhúng private key trong trường x5c hoặc certificate metadata.
-- Không đưa credential vào kid, typ, cty hoặc trường header khác.
-- Không dùng URL tùy ý trong jku/x5u để trỏ tới kho khóa bí mật.
+- Do not place secrets in custom header fields.
+- Do not put private JWKs in the header.
+- Do not embed private keys in x5c or certificate metadata.
+- Do not put credentials in kid, typ, cty, or other header fields.
+- Do not use arbitrary URLs in jku/x5u pointing to secret key stores.
 
-kid chỉ nên là định danh khóa, không chứa secret hoặc dữ liệu nội bộ nhạy cảm. jwk nếu profile cho phép nên chỉ chứa public key. Các tham số khóa riêng phải được loại bỏ trước khi public key được công bố.
+kid should be solely a key identifier, containing no secrets or sensitive internal data. jwk, if allowed by the profile, must contain only public keys. All private key parameters must be stripped before public keys are published.
 
-## 12. Claims tối thiểu hóa và bảo vệ dữ liệu cá nhân
+## 12. Claim Minimization and Protecting Personal Data
 
-Không phải mọi dữ liệu không phải secret đều nên đưa vào JWT. Claims có thể chứa dữ liệu cá nhân hoặc thông tin nội bộ:
+Not all non-secret data belongs in a JWT. Claims can contain personal data or internal details:
 
-- Email, số điện thoại, địa chỉ hoặc ngày sinh.
-- Nhóm người dùng, vai trò, tenant và cấu trúc tổ chức.
-- Mã nhân viên, mã khách hàng hoặc định danh nội bộ.
-- Trạng thái tài khoản, rủi ro hoặc thông tin thiết bị.
-- Chi tiết giao dịch hoặc dữ liệu nghiệp vụ.
+- Email, phone number, address, or birth date.
+- User groups, roles, tenants, and organizational structure.
+- Employee IDs, customer IDs, or internal identifiers.
+- Account status, risk scores, or device details.
+- Transaction details or business data.
 
-Các thông tin này có thể bị đọc nếu token là JWS, hoặc bị lộ qua recipient/log/cache nếu token là JWE. Payload lớn cũng làm tăng băng thông, giới hạn header/cookie và nguy cơ bị ghi vào hệ thống quan sát.
+This information can be read if the token is a JWS, or exposed via recipients/logs/caches if the token is a JWE. Large payloads also increase bandwidth, risk hitting header/cookie size limits, and heighten exposure in observability systems.
 
-Áp dụng nguyên tắc data minimization:
+Apply the data minimization principle:
 
-1. Xác định consumer thực sự cần dữ liệu nào.
-2. Chỉ phát hành claims cần thiết cho đúng audience.
-3. Dùng định danh/reference khi consumer có thể truy vấn dữ liệu từ nguồn có kiểm soát.
-4. Tránh nhúng dữ liệu thay đổi nhanh nếu consumer có thể lấy trạng thái hiện hành.
-5. Đặt thời hạn token phù hợp với độ nhạy và độ mới của dữ liệu.
-6. Đánh giá việc tiết lộ claim ngay cả khi token chỉ được gửi qua TLS.
+1. Identify which data the consumer genuinely needs.
+2. Issue only required claims for the exact audience.
+3. Use identifiers/references when the consumer can query data from an access-controlled source.
+4. Avoid embedding rapidly changing data if consumers can retrieve current state.
+5. Set token lifetimes matching data sensitivity and freshness.
+6. Evaluate claim exposure even when tokens travel solely over TLS.
 
-Nếu claim có thể làm lộ dữ liệu nhạy cảm hoặc tạo rủi ro liên kết danh tính, hãy cân nhắc pseudonymous identifier hoặc reference thay vì dữ liệu trực tiếp.
+If a claim could expose sensitive data or create identity-linking risks, consider pseudonymous identifiers or references instead of direct data.
 
-## 13. Quản lý credential đúng nơi
+## 13. Managing Credentials in the Right Places
 
-| Loại credential | Cơ chế quản lý phù hợp |
+| Credential Type | Appropriate Management Mechanism |
 | --- | --- |
-| User password | Hệ thống xác thực; lưu password hash bằng thuật toán chuyên dụng, salt riêng và tham số phù hợp |
-| Client secret/API key | Secret manager, giới hạn quyền đọc, rotation và audit |
-| Private signing key | KMS/HSM hoặc dịch vụ ký; hạn chế export và quyền sử dụng |
-| HMAC secret | Secret manager/key store; phân phối tối thiểu đến verifier cần thiết |
-| Private decryption key | KMS/HSM hoặc kho khóa của recipient |
-| OTP seed/recovery material | Kho MFA/credential riêng với kiểm soát truy cập và lifecycle |
-| Refresh token | Kho lưu trữ phía client phù hợp và trạng thái/rotation phía authorization server |
-| Job delegation reference | Kho trạng thái server-side, gắn với job, actor, workload, scope và deadline |
+| User password | Authentication system; store password hashes using dedicated algorithms, unique salts, and proper parameters |
+| Client secret/API key | Secret manager with restricted read access, rotation, and auditing |
+| Private signing key | KMS/HSM or signing service; restrict export and usage permissions |
+| HMAC secret | Secret manager/key store; minimal distribution to required verifiers |
+| Private decryption key | KMS/HSM or recipient's key store |
+| OTP seed/recovery material | Separate MFA/credential store with access controls and lifecycle management |
+| Refresh token | Appropriate client-side storage and server-side state/rotation at authorization server |
+| Job delegation reference | Server-side state store bound to job, actor, workload, scope, and deadline |
 
-Credential store phải có phân quyền, audit, backup/restore và quy trình rotation/revocation. Không sao chép bí mật vào JWT chỉ để các dịch vụ truy cập thuận tiện hơn.
+Credential stores must enforce access controls, auditing, backup/restore, and rotation/revocation procedures. Never copy secrets into JWTs solely for convenient service access.
 
-## 14. Giảm rò rỉ token và credential qua hệ thống trung gian
+## 14. Reducing Token and Credential Leakage Through Intermediary Systems
 
-Ngay cả JWT không chứa secret vẫn là credential có giá trị. Cần bảo vệ token trên toàn đường đi:
+Even a JWT containing no embedded secrets is still a high-value credential. Protect tokens along the entire path:
 
-- Chỉ truyền qua TLS và không gửi token qua URL query string.
-- Không ghi Authorization header, cookie hoặc raw JWT vào application log.
-- Redact token trong tracing, APM, crash report, analytics và support ticket.
-- Giới hạn quyền đọc message queue, DLQ, cache, backup và database có lưu token.
-- Đặt retention ngắn cho bản sao không cần thiết.
-- Không gửi token qua chat, email hoặc tài liệu vận hành thông thường.
-- Giới hạn audience, scope và thời hạn token.
-- Có cơ chế thu hồi token/session khi phát hiện lộ lọt.
+- Transmit only over TLS and never send tokens via URL query strings.
+- Never log Authorization headers, cookies, or raw JWTs in application logs.
+- Redact tokens in tracing, APM, crash reports, analytics, and support tickets.
+- Restrict read access to message queues, DLQs, caches, backups, and databases storing tokens.
+- Set short retention periods for unnecessary copies.
+- Never send tokens via chat, email, or routine operational documents.
+- Limit audience, scope, and token lifetime.
+- Maintain mechanisms to revoke tokens/sessions when leakage is detected.
 
-Token trong URL đặc biệt dễ bị lộ qua browser history, reverse proxy log, referrer và công cụ analytics. Không dùng URL để vận chuyển bearer credential trừ khi một giao thức cụ thể quy định cách xử lý an toàn và đã được đánh giá.
+Tokens in URLs are especially prone to leakage via browser history, reverse proxy logs, referrers, and analytics tools. Never use URLs to transport bearer credentials unless a specific protocol defines safe handling and has been thoroughly evaluated.
 
-## 15. Khi secret đã bị đưa vào token: xử lý như một sự cố credential
+## 15. When a Secret Has Been Placed in a Token: Handle It as a Credential Incident
 
-Nếu phát hiện một JWT có password, client secret, API key, HMAC secret hoặc private key, hãy coi dữ liệu đó có thể đã bị lộ. Chữ ký JWT hợp lệ không làm bí mật an toàn hơn.
+If a JWT is found to contain a password, client secret, API key, HMAC secret, or private key, treat that data as potentially compromised. A valid JWT signature does not make an embedded secret safe.
 
-Quy trình xử lý nên gồm:
+Response procedure should include:
 
-1. Xác định loại credential, issuer, token profile, audience và thời gian token được phát hành.
-2. Xác định token đã đi qua những client, API, queue, log, trace, backup và môi trường nào.
-3. Thu hồi token hoặc phiên chứa credential theo cơ chế phù hợp.
-4. Xoay credential bị lộ: đổi password, revoke API key/client secret, thay HMAC secret hoặc thu hồi private key.
-5. Nếu private signing key bị lộ, thu hồi key ID tương ứng và xử lý mọi token được ký bằng khóa đó theo quy trình key compromise.
-6. Xóa/redact bản sao credential khỏi log, queue, cache và nơi lưu trữ có thể kiểm soát; bảo toàn bằng chứng cần cho điều tra theo quy trình.
-7. Kiểm tra log truy cập để xác định credential có bị sử dụng trái phép không.
-8. Phát hành token/schema mới không chứa credential và bổ sung kiểm tra ngăn tái diễn.
+1. Identify the credential type, issuer, token profile, audience, and issuance timeframe.
+2. Identify every client, API, queue, log, trace, backup, and environment the token traversed.
+3. Revoke tokens or sessions containing the credential using appropriate mechanisms.
+4. Rotate the exposed credential: change passwords, revoke API keys/client secrets, replace HMAC secrets, or revoke private keys.
+5. If a private signing key was exposed, revoke its key ID and handle all tokens signed by that key under key-compromise procedures.
+6. Purge/redact copies of the credential from controllable logs, queues, caches, and storage; preserve evidence needed for investigation per procedure.
+7. Review access logs to determine whether the credential was used without authorization.
+8. Issue new tokens/schemas without credentials and add controls to prevent recurrence.
 
-Không mặc định mọi secret nằm trong token đều có nghĩa khóa ký JWT cũng bị lộ. Nếu chỉ lộ một API key trong payload, cần thu hồi API key đó và token chứa nó; chỉ thu hồi signing key khi chính khóa ký bị xâm phạm hoặc có căn cứ cho rằng attacker có thể tạo token giả.
+Do not assume every secret inside a token means the JWT signing key itself was compromised. If only an API key leaked inside a payload, revoke that API key and the containing token; revoke the signing key only if the signing key itself was compromised or there is reason to believe an attacker could forge tokens.
 
-## 16. Kiểm tra tự động để ngăn credential lọt vào token
+## 16. Automated Checks to Prevent Credentials from Entering Tokens
 
-Có thể bổ sung kiểm tra trong quy trình phát hành token, kiểm thử và CI:
+Checks can be added to token issuance pipelines, tests, and CI:
 
-- Allowlist claim được phép phát hành theo token profile.
-- Schema validation để từ chối trường không được định nghĩa.
-- Denylist tên trường rủi ro như password, secret, private_key, api_key, access_token, refresh_token.
-- Kiểm tra dữ liệu nhạy cảm trong JOSE header và payload trước khi ký.
-- Secret scanning trên log, fixture, token mẫu và artifact kiểm thử.
-- Kiểm tra không có JWK private parameter trong JWKS công khai hoặc token header.
-- Kiểm tra token không xuất hiện trong URL, log, trace và DLQ.
-- Giới hạn kích thước payload và số lượng claims.
+- Allowlist permissible claims per token profile.
+- Schema validation to reject undefined fields.
+- Denylist risky field names such as password, secret, private_key, api_key, access_token, and refresh_token.
+- Scan for sensitive data in JOSE headers and payloads prior to signing.
+- Run secret scanning across logs, fixtures, sample tokens, and test artifacts.
+- Verify no JWK private parameters appear in public JWKS or token headers.
+- Verify tokens do not appear in URLs, logs, traces, or DLQs.
+- Enforce limits on payload size and claim counts.
 
-Denylist theo tên trường chỉ là lớp phòng vệ bổ sung. Một secret có thể được đặt dưới tên tùy biến hoặc mã hóa thành chuỗi khác; kiểm soát chính phải là schema/allowlist và nguồn dữ liệu claims có thẩm quyền.
+Field-name denylists are only a supplementary defense layer. A secret could be placed under a custom field name or encoded into another string; primary controls must be schema/allowlists and authoritative claim data sources.
 
-Ví dụ kiểm tra ở tầng phát hành:
+Example check at the issuance layer:
 
 ~~~text
 claims = buildClaims(subject, audience, permissions)
@@ -393,61 +393,61 @@ assert header contains no private key or shared secret
 token = sign(claims, configuredSigningKey)
 ~~~
 
-Không đưa secret vào claims rồi trông chờ scanner phát hiện ở bước cuối. Nên thiết kế API tạo token chỉ nhận các trường được phép và không nhận một object cấu hình tùy ý chứa credential.
+Do not place secrets into claims and rely on scanners catching them at the final step. Design token-minting APIs to accept only explicitly allowed fields rather than arbitrary configuration objects containing credentials.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Nghĩ Base64URL là mã hóa | Ai có token cũng đọc được payload JWS | Xem payload JWS là dữ liệu có thể công khai với người giữ token |
-| Đưa password vào claim | Lộ credential đăng nhập | Chỉ đưa subject và claims cần thiết |
-| Đưa password hash vào token | Tạo điều kiện password cracking offline | Giữ password verifier trong hệ thống xác thực |
-| Đưa client secret/API key vào payload | Mọi consumer đọc token có thể lấy credential | Secret manager và workload identity |
-| Nhúng private signing key | Attacker có thể tạo token giả | KMS/HSM và phân phối public key riêng |
-| Đưa HMAC secret vào header | Người đọc token có thể ký token mới | Giữ shared secret ngoài token |
-| Nghĩ JWE cho phép nhúng mọi bí mật | Recipient giải mã vẫn lấy được credential | Không dùng token làm secret transport |
-| Đưa OTP seed/recovery code vào JWT | Có thể vượt MFA hoặc khôi phục tài khoản | Kho MFA và flow one-time riêng |
-| Nhúng refresh token vào access token | Lộ access token kéo theo credential dài hạn | Quản lý refresh token riêng |
-| Ghi raw JWT vào log | Mở rộng nơi có thể sử dụng bearer token | Redaction và logging an toàn |
-| Dùng denylist tên trường làm kiểm soát duy nhất | Secret đổi tên có thể lọt qua | Allowlist schema và kiểm soát nguồn claims |
+| Thinking Base64URL is encryption | Anyone holding the token can read the JWS payload | Treat JWS payloads as readable by any token holder |
+| Putting passwords in claims | Exposes login credentials | Include only subject and necessary claims |
+| Putting password hashes in tokens | Enables offline password cracking | Keep password verifiers in the authentication system |
+| Putting client secrets/API keys in payloads | Every token consumer can extract credentials | Use secret managers and workload identity |
+| Embedding private signing keys | Attackers can forge tokens | Use KMS/HSM and distribute public keys separately |
+| Putting HMAC secrets in headers | Any token reader can sign new tokens | Keep shared secrets outside tokens |
+| Thinking JWE allows embedding any secret | Decrypting recipients still obtain credentials | Never use tokens as secret transport |
+| Putting OTP seeds/recovery codes in JWTs | Enables MFA bypass or account takeover | Use separate MFA stores and one-time flows |
+| Embedding refresh tokens in access tokens | Access token leaks expose long-lived credentials | Manage refresh tokens separately |
+| Logging raw JWTs | Widens exposure of usable bearer tokens | Redaction and secure logging |
+| Using field-name denylists as the sole control | Renamed secrets slip through | Allowlist schemas and control claim sources |
 
-## 18. Tình huống tự kiểm tra
+## 18. Self-Check Scenario
 
-Một hệ thống phát hành JWT access token cho report worker. Để worker gọi dịch vụ lưu trữ, nhóm phát triển thêm các claims chứa storage API key và database password. Token được ký bằng RS256, có thời hạn 10 phút và gửi qua queue. Nhóm cho rằng token an toàn vì chỉ worker có public key để xác minh.
+A system issues JWT access tokens to a report worker. To allow the worker to call a storage service, the development team adds claims containing the storage API key and database password. The token is signed with RS256, has a 10-minute lifetime, and is sent through a queue. The team believes the token is safe because only the worker holds the public key to verify it.
 
-**Câu hỏi 1:** Việc dùng RS256 có làm API key và database password trong payload được bảo mật không?
+**Question 1:** Does using RS256 keep the API key and database password in the payload confidential?
 
-**Trả lời:** Không. RS256 ký payload chứ không mã hóa nó. Bất kỳ thành phần nào đọc được token đều có thể Base64URL decode và lấy các credential.
+**Answer:** No. RS256 signs the payload; it does not encrypt it. Any component able to read the token can Base64URL-decode it and extract the credentials.
 
-**Câu hỏi 2:** Nếu đổi sang JWE thì có thể giữ nguyên thiết kế không?
+**Question 2:** If they switch to JWE, can the rest of the design remain unchanged?
 
-**Trả lời:** Không nên. JWE chỉ giới hạn bên có thể giải mã; worker và mọi recipient có quyền giải mã vẫn nhìn thấy credential. Queue, cache, log và backup cũng làm tăng nơi lưu token. Worker nên dùng workload identity hoặc lấy credential cần thiết từ secret manager.
+**Answer:** No. JWE only restricts which parties can decrypt; the worker and any authorized decrypting recipient still see the credentials. Queues, caches, logs, and backups also multiply token storage locations. The worker should use workload identity or retrieve necessary credentials from a secret manager.
 
-**Câu hỏi 3:** Nếu header chứa public JWK để xác minh DPoP proof thì có vi phạm nguyên tắc không?
+**Question 3:** If the header contains a public JWK to verify a DPoP proof, does that violate this principle?
 
-**Trả lời:** Không, nếu profile yêu cầu public JWK và header chỉ chứa tham số công khai. Private parameter và shared secret tuyệt đối không được đưa vào token. Verifier vẫn phải kiểm tra proof binding và áp dụng đúng profile.
+**Answer:** No, provided the profile requires a public JWK and the header contains only public parameters. Private parameters and shared secrets must never be placed in tokens. The verifier must still validate proof binding and enforce the exact profile.
 
-**Câu hỏi 4:** Nếu API key đã xuất hiện trong token được phát hành và ký hợp lệ, chỉ thu hồi token có đủ không?
+**Question 4:** If an API key has already appeared in an issued and validly signed token, is revoking only the token sufficient?
 
-**Trả lời:** Không nên giả định như vậy. API key có thể đã bị sao chép và sử dụng độc lập. Cần revoke/rotate API key, thu hồi token chứa nó, điều tra nơi token đã đi qua và loại bỏ bản sao có thể kiểm soát.
+**Answer:** Do not assume so. The API key may have already been copied and used independently. You must revoke/rotate the API key, revoke the containing token, investigate where the token traveled, and purge controllable copies.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-JWT là phương tiện mang claims và bản thân bearer token đã là một credential. Không nhúng password, password hash, client secret, API key, HMAC secret, private signing/decryption key, OTP seed, recovery code hoặc refresh token vào payload hay JOSE header.
+JWTs are vehicles for carrying claims, and bearer tokens themselves are already credentials. Never embed passwords, password hashes, client secrets, API keys, HMAC secrets, private signing/decryption keys, OTP seeds, recovery codes, or refresh tokens in payloads or JOSE headers.
 
-JWS ký nhưng không mã hóa payload; Base64URL chỉ là encoding. JWE bảo vệ tính bí mật cho recipient nhưng không biến token thành kho lưu credential. Public key có thể xuất hiện trong một số profile; private key và shared secret thì không.
+JWS signs without encrypting the payload; Base64URL is merely encoding. JWE protects confidentiality for recipients but does not turn a token into a credential vault. Public keys may appear in certain profiles; private keys and shared secrets never belong there.
 
-Giữ bí mật trong secret manager/KMS/HSM hoặc hệ thống xác thực chuyên dụng. Giữ JWT tối thiểu theo audience và purpose, bảo vệ token khỏi log/queue/URL, và có quy trình thu hồi/rotation khi phát hiện lộ lọt.
+Keep secrets in a secret manager/KMS/HSM or dedicated authentication system. Keep JWTs minimal by audience and purpose, protect tokens from logs/queues/URLs, and maintain revocation/rotation procedures when exposure occurs.
 
-**Nếu một dữ liệu có thể được dùng trực tiếp để đăng nhập, ký, giải mã hoặc lấy quyền, đừng đưa nó vào JWT.**
+**If a piece of data can be used directly to log in, sign, decrypt, or obtain privileges, never put it in a JWT.**
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cấu trúc JWS, protected header và chữ ký.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): mã hóa nội dung JOSE.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): tham số khóa công khai/riêng và JWKS.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán chữ ký, MAC và mã hóa.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set và cấu trúc JWT.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành an toàn khi tạo và xác minh JWT.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sử dụng public JWK trong proof và ràng buộc token với khóa của client.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ access token, refresh token và credential trong OAuth.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS structure, protected headers, and signatures.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JOSE content encryption.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): public/private key parameters and JWKS.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): signature, MAC, and encryption algorithms.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set and JWT structure.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): secure practices for creating and verifying JWTs.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): using public JWKs in proofs and binding tokens to client keys.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting access tokens, refresh tokens, and credentials in OAuth.

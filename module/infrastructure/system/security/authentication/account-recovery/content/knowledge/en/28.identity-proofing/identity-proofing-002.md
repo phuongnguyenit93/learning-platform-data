@@ -1,239 +1,239 @@
-# Bằng chứng xác minh danh tính trong khôi phục tài khoản
+# Identity proofing evidence in account recovery
 
-## 1. Bằng chứng cần trả lời câu hỏi nào?
+## 1. Which questions must evidence answer?
 
-Trong chương **Identity Proofing** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bài học này giải thích cách lựa chọn, kiểm tra và sử dụng **identity proofing evidence** khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực.
+In the **Identity Proofing** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this lesson explains how to select, verify, and use **identity proofing evidence** when a user loses their password, MFA, passkey, or authentication device.
 
-Một người gửi ảnh giấy tờ thật chưa chắc là chủ giấy tờ. Một người là chủ giấy tờ cũng chưa chắc là chủ tài khoản cần khôi phục. Vì vậy, quyết định recovery cần làm rõ các quan hệ sau:
+Someone submitting a photo of a genuine document is not necessarily the document holder. Someone who is the document holder is also not necessarily the owner of the account needing recovery. Therefore, a recovery decision must clarify the following relationships:
 
-1. Danh tính được khai báo có tồn tại và đủ phân biệt trong phạm vi dịch vụ không?
-2. Bằng chứng và các thuộc tính được cung cấp có đáng tin cậy không?
-3. Người đang yêu cầu có liên hệ được kiểm chứng với danh tính đó không?
-4. Danh tính đó đã có liên hệ đáng tin cậy với tài khoản cần khôi phục từ trước chưa?
+1. Does the claimed identity exist and is it sufficiently distinguishable within the service scope?
+2. Are the provided evidence and attributes trustworthy?
+3. Does the requester have a verifiable link to that identity?
+4. Did that identity already have a trustworthy link to the account needing recovery before the incident?
 
-Ví dụ xuyên suốt: **Mai mất điện thoại chứa MFA và không còn mã khôi phục**. Dịch vụ từng xác minh danh tính của Mai khi tạo tài khoản. Mai có giấy tờ được cấp lại và đề nghị đối chiếu danh tính. Backend cần kiểm tra giấy tờ mới, xác minh người xuất trình và nối kết quả với hồ sơ danh tính trước sự cố. Không thể chỉ so tên hiển thị rồi cho đặt lại mọi yếu tố xác thực.
+Running example: **Mai loses the phone holding her MFA and no longer has recovery codes**. The service previously proofed Mai's identity when creating the account. Mai has a reissued document and requests identity verification. The backend must verify the new document, verify the presenter, and match the result against the pre-incident identity record. It cannot simply compare display names and allow resetting all authentication factors.
 
-Sau bài học, bạn có thể phân loại các loại bằng chứng, nhận diện quan hệ phụ thuộc giữa chúng, thiết kế kết quả xác minh có nguồn gốc và giới hạn phạm vi, đồng thời bảo vệ dữ liệu nhạy cảm trong quá trình recovery.
+After this lesson, you will be able to classify types of evidence, identify dependencies among them, design verification results with provenance and scoped boundaries, and protect sensitive data during recovery.
 
-Các bảng, tên trường, trạng thái và mã giả trong bài là mô hình thiết kế minh họa. Chúng không tự tạo thành một quy trình đạt chuẩn hay một tuyên bố tuân thủ pháp luật.
+The tables, field names, statuses, and pseudocode in this lesson are illustrative design models. They do not by themselves constitute a compliant process or a statement of legal compliance.
 
-## 2. Phân biệt resolution, validation, verification và liên kết tài khoản
+## 2. Distinguishing resolution, validation, verification, and account linkage
 
-NIST mô tả identity proofing qua ba phần: **resolution** để phân biệt danh tính, **validation** để kiểm tra bằng chứng và thuộc tính, **verification** để nối người xuất trình với danh tính đã được kiểm tra. Xem [NIST SP 800-63A-4, Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/).
+NIST describes identity proofing through three parts: **resolution** to distinguish an identity, **validation** to check evidence and attributes, and **verification** to bind the presenter to the validated identity. See [NIST SP 800-63A-4, Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/).
 
-| Phần việc | Câu hỏi | Ví dụ kết quả |
+| Work item | Question | Example outcome |
 | --- | --- | --- |
-| Identity resolution | Có đủ dữ liệu để phân biệt danh tính trong quần thể phục vụ không? | Xác định một danh tính cụ thể, xử lý trường hợp trùng tên |
-| Evidence và attribute validation | Nguồn và nội dung có thật, chính xác, có thể chấp nhận không? | Kết quả kiểm tra giấy tờ, chữ ký số hoặc đối chiếu nguồn được phép |
-| Identity verification | Người đang tham gia có phải người gắn với danh tính đã được kiểm tra không? | Kết quả xác minh quyền sở hữu bằng chứng hoặc đối chiếu phù hợp |
-| Liên kết với tài khoản cũ | Danh tính này có phải danh tính đã gắn với tài khoản trước sự cố không? | Khớp với hồ sơ gốc đã được xác minh, có nguồn gốc và phiên bản |
+| Identity resolution | Is there enough data to distinguish an identity within the served population? | Identify a specific identity, handle name collisions |
+| Evidence and attribute validation | Are the source and content authentic, accurate, and acceptable? | Results of document checks, digital signatures, or authorized source lookups |
+| Identity verification | Is the participating person the individual bound to the validated evidence? | Proof of evidence possession or appropriate comparison result |
+| Linkage to existing account | Is this identity the one bound to the account before the incident? | Match with the originally verified record, with provenance and version |
 
-Phần liên kết tài khoản là yêu cầu của bài toán recovery. Nó không được thay bằng việc người yêu cầu tự nói “đây là tài khoản của tôi”.
+Account linkage is a requirement of the recovery problem. It cannot be replaced by the requester stating “this is my account”.
 
 ```mermaid
 flowchart TD
-    A[Người yêu cầu và danh tính khai báo] --> B[Thu thập bằng chứng cần thiết]
-    B --> C[Kiểm tra nguồn, tính toàn vẹn và thuộc tính]
-    C --> D[Xác minh liên hệ giữa người yêu cầu và danh tính]
-    D --> E[Đối chiếu liên kết tài khoản có từ trước]
-    E --> F[Đánh giá policy và rủi ro hiện hành]
-    F --> G[Cho phép bước recovery có phạm vi giới hạn]
-    F --> H[Yêu cầu bổ sung, xét duyệt hoặc từ chối]
+    A[Requester and claimed identity] --> B[Collect required evidence]
+    B --> C[Check source, integrity, and attributes]
+    C --> D[Verify link between requester and identity]
+    D --> E[Match against pre-existing account link]
+    E --> F[Evaluate current policy and risk]
+    F --> G[Allow scoped recovery step]
+    F --> H[Request supplement, review, or reject]
 ```
 
-Không bước nào trong sơ đồ mặc nhiên tạo session đầy quyền. Kết quả identity proofing là một đầu vào cho quyết định recovery; việc gắn credential mới, thu hồi quyền cũ và tái xác thực là các quyết định tiếp theo.
+No step in the diagram implicitly creates a full-privilege session. The identity proofing result is an input to the recovery decision; binding a new credential, revoking old rights, and re-authentication are subsequent decisions.
 
-## 3. Những loại bằng chứng dễ bị gộp nhầm
+## 3. Types of evidence commonly conflated
 
-Trong giao tiếp thông thường, mọi thông tin người dùng gửi đều có thể bị gọi là “bằng chứng”. Trong thiết kế bảo mật, cần ghi rõ thông tin đó chứng minh được điều gì.
+In casual communication, anything a user submits might be called “evidence”. In security design, it is necessary to specify what that information actually proves.
 
-| Loại thông tin | Có thể hỗ trợ điều gì? | Giới hạn quan trọng |
+| Type of information | What it can support | Important limitations |
 | --- | --- | --- |
-| Giấy tờ danh tính vật lý được chấp nhận | Thuộc tính danh tính và nguồn phát hành | Ảnh chụp chưa tự chứng minh giấy tờ thật hoặc người gửi là chủ giấy tờ |
-| Bằng chứng danh tính số có bảo vệ mật mã | Nguồn, tính toàn vẹn và các thuộc tính được issuer khẳng định | Cần đánh giá issuer, hiệu lực, cách xuất trình và liên kết người giữ |
-| Hồ sơ identity proofing trước sự cố | Điểm đối chiếu danh tính với tài khoản | Cần biết hồ sơ được xác minh bằng cách nào và có bị thay đổi trái phép không |
-| Passkey hoặc yếu tố còn dùng được | Quyền kiểm soát credential đã gắn với tài khoản | Không mặc nhiên chứng minh danh tính ngoài đời nếu tài khoản chưa từng có liên kết đó |
-| Mã khôi phục đã thiết lập | Quyền tham gia nhánh recovery theo policy | Là bí mật recovery, không phải giấy tờ danh tính; cần tiêu thụ đúng cách |
-| Quyền kiểm soát email hoặc số điện thoại | Khả năng nhận phản hồi ở một kênh cụ thể | Kênh có thể bị chiếm, tái cấp hoặc vừa bị thay đổi |
-| Lịch sử giao dịch, hóa đơn, mã đơn hàng | Liên hệ với hoạt động tài khoản khi được đối chiếu từ nguồn nội bộ | Ảnh chụp và thông tin rò rỉ có thể bị người khác sử dụng |
-| IP, cookie hoặc dấu vết thiết bị | Ngữ cảnh và tín hiệu rủi ro | Có thể bị chia sẻ, sao chép hoặc thay đổi; không đủ để tự xác minh danh tính |
-| Tên, ngày sinh, địa chỉ, thông tin công khai | Hỗ trợ tìm hồ sơ hoặc giải quyết mâu thuẫn | Biết một thuộc tính không chứng minh là người mang thuộc tính đó |
-| Lời trình bày với nhân viên hỗ trợ | Giải thích hoàn cảnh và định tuyến hỗ trợ | Một câu chuyện thuyết phục không thay thế phép kiểm tra được quy định |
+| Accepted physical identity document | Identity attributes and issuing source | A photo alone does not prove the document is genuine or the sender is the owner |
+| Cryptographically protected digital identity evidence | Source, integrity, and issuer-asserted attributes | Requires evaluating issuer, validity, presentation method, and holder binding |
+| Pre-incident identity proofing record | Reference point linking identity to the account | Must know how the record was verified and whether it was altered without authorization |
+| Usable passkey or authentication factor | Control over a credential already bound to the account | Does not implicitly prove real-world identity if the account never had that linkage |
+| Established recovery code | Right to participate in a recovery branch per policy | It is a recovery secret, not an identity document; must be consumed properly |
+| Control over email or phone number | Ability to receive responses on a specific channel | Channel may be hijacked, recycled, or recently changed |
+| Transaction history, invoices, order IDs | Association with account activity when matched against internal sources | Screenshots and leaked info can be used by others |
+| IP, cookies, or device fingerprints | Context and risk signals | Can be shared, copied, or altered; insufficient to verify identity alone |
+| Name, date of birth, address, public info | Assists record lookup or conflict resolution | Knowing an attribute does not prove being the person with that attribute |
+| Statements to support personnel | Explaining circumstances and routing support | A convincing story does not replace defined checks |
 
-Ảnh giấy tờ và ảnh selfie thường phục vụ hai phần khác nhau của cùng một phương án xác minh. Không tự đếm chúng thành hai nguồn bằng chứng độc lập chỉ vì có hai file.
+A document photo and a selfie typically serve two different parts of the same verification scheme. Do not count them as two independent evidence sources simply because there are two files.
 
-Tương tự, xác thực bằng passkey mạnh có thể đủ cho một nhánh quản lý credential mà không cần hỏi giấy tờ. Thu thập thêm dữ liệu danh tính khi không cần thiết làm tăng gánh nặng và hậu quả nếu dữ liệu bị lộ.
+Similarly, authenticating with a strong passkey may suffice for a credential management branch without asking for documents. Collecting extra identity data when unnecessary increases burden and the impact if data is exposed.
 
-## 4. Đánh giá độ mạnh theo khả năng kiểm chứng
+## 4. Evaluating strength by verifiability
 
-Độ phân giải ảnh, số trang tài liệu hoặc vẻ trang trọng của giấy tờ không phải thước đo đầy đủ. Một chính sách bằng chứng cần đánh giá ít nhất các chiều sau:
+Image resolution, number of document pages, or the official appearance of a document are not complete metrics. An evidence policy must evaluate at least the following dimensions:
 
-- **Nguồn phát hành:** ai đưa ra khẳng định, quy trình phát hành có đáng tin cho mục đích này không?
-- **Tính xác thực:** có thể phát hiện tài liệu giả hoặc bị sửa bằng phương thức phù hợp không?
-- **Độ chính xác:** các thuộc tính quan trọng có thể được kiểm tra qua nguồn được phép không?
-- **Khả năng xác minh người xuất trình:** cơ chế nào nối người đang tham gia với chủ thể trên bằng chứng?
-- **Tính phù hợp theo thời gian:** bằng chứng, khóa xác minh và thông tin liên quan có còn được policy chấp nhận không?
-- **Liên kết lịch sử:** bằng chứng giúp nối với tài khoản trước sự cố bằng cách nào?
-- **Phạm vi xâm phạm:** nó có phụ thuộc vào thiết bị, email hoặc nhà cung cấp đang bị nghi chiếm không?
+- **Issuing source:** who makes the assertion, and is the issuance process trustworthy for this purpose?
+- **Authenticity:** can forged or altered documents be detected by an appropriate method?
+- **Accuracy:** can critical attributes be verified against an authorized source?
+- **Presenter verification capability:** what mechanism links the participating person to the subject on the evidence?
+- **Temporal suitability:** are the evidence, verification keys, and related information still accepted by policy?
+- **Historical linkage:** how does the evidence help connect to the pre-incident account?
+- **Compromise scope:** does it depend on a device, email, or provider suspected of being compromised?
 
-NIST phân loại bằng chứng thành `FAIR`, `STRONG`, `SUPERIOR` theo điều kiện cụ thể; độ mạnh phụ thuộc cả quy trình phát hành và khả năng kiểm tra. Không tự gán mức chỉ từ tên loại giấy tờ. Xem [NIST, Evidence Strength Requirements](https://pages.nist.gov/800-63-4/sp800-63a/proofing/#evidence-strength-requirements).
+NIST classifies evidence into `FAIR`, `STRONG`, and `SUPERIOR` under specific conditions; strength depends on both the issuance process and verification capability. Do not assign a level based solely on the document type name. See [NIST, Evidence Strength Requirements](https://pages.nist.gov/800-63-4/sp800-63a/proofing/#evidence-strength-requirements).
 
-Một hộ chiếu có chip được kiểm tra chữ ký bằng chuỗi tin cậy phù hợp khác với một ảnh chụp trang hộ chiếu. Tên loại tài liệu giống nhau không làm hai phương án có cùng khả năng phát hiện giả mạo.
+A chipped passport whose signature is verified through a proper trust chain differs from a photo of a passport page. Having the same document type name does not give both approaches the same forgery-detection capability.
 
-**IAL** mô tả mức bảo đảm về danh tính; **AAL** mô tả mức bảo đảm của xác thực. Gửi giấy tờ không tự tạo một lần xác thực MFA, và xác thực MFA không tự chứng minh danh tính ngoài đời. Nếu sản phẩm tuyên bố đáp ứng một mức cụ thể, phải đối chiếu toàn bộ yêu cầu của quy trình tương ứng thay vì dựa vào bảng minh họa trong bài.
+**IAL** describes identity assurance; **AAL** describes authentication assurance. Submitting a document does not create an MFA authentication event, and MFA authentication does not prove real-world identity. If a product claims conformance to a specific level, all requirements of the corresponding process must be checked rather than relying on illustrative tables in this lesson.
 
-## 5. Kiểm tra bằng chứng và thuộc tính
+## 5. Validating evidence and attributes
 
-### 5.1. Tách trích xuất dữ liệu khỏi kiểm chứng
+### 5.1. Separate data extraction from verification
 
-OCR trả về tên và số giấy tờ chỉ cho biết hệ thống đã đọc được ký tự. Nó không chứng minh giấy tờ do đúng cơ quan cấp, chưa bị sửa hoặc thuộc về người gửi.
+OCR returning a name and document number only shows that the system read characters. It does not prove the document was issued by the right authority, is unaltered, or belongs to the sender.
 
-Tương tự, một QR code đọc được chỉ cho biết có dữ liệu theo một định dạng. Nếu nội dung cần chữ ký số hoặc truy vấn nguồn, phải thực hiện các kiểm tra đó. Không tin một URL hoặc nhãn “đã xác thực” nằm trong ảnh do người dùng tải lên.
+Similarly, a readable QR code only indicates data exists in a certain format. If the content requires a digital signature or source lookup, those checks must be performed. Do not trust a URL or “verified” label embedded inside a user-uploaded image.
 
-### 5.2. Chọn phương thức phù hợp với vật mang bằng chứng
+### 5.2. Choose methods suited to the evidence carrier
 
-Với tài liệu vật lý, có thể cần kiểm tra đặc điểm bảo an qua công nghệ phù hợp hoặc nhân sự được đào tạo. Một ảnh quá mờ không cho phép kết luận tài liệu giả, nhưng cũng không đủ để chấp nhận nếu thiếu đặc điểm bắt buộc.
+For physical documents, checking security features through appropriate technology or trained personnel may be needed. An overly blurry photo does not allow concluding a document is fake, nor is it sufficient for acceptance if mandatory features are missing.
 
-Với bằng chứng số, cần kiểm tra cơ chế bảo vệ nội dung, khóa hoặc chuỗi tin cậy, nguồn phát hành, thời hạn và trạng thái khi cơ chế đó yêu cầu. Một chữ ký đúng bằng khóa do chính người yêu cầu đưa ra chưa tạo lòng tin với issuer.
+For digital evidence, content protection mechanisms, keys or trust chains, issuing source, expiration, and status must be checked where required by the mechanism. A valid signature made with a key provided by the requester themselves creates no trust in the issuer.
 
-Nếu đối chiếu thuộc tính qua dịch vụ khác, nguồn cần được xác định trước, truy cập qua kênh được bảo vệ và có quyền sử dụng cho mục đích đã nêu. Không suy diễn rằng một kết quả tìm kiếm công khai là nguồn xác minh có thẩm quyền.
+If cross-checking attributes through another service, the source must be pre-identified, accessed over a protected channel, and authorized for the stated purpose. Do not assume a public search result is an authoritative verification source.
 
-### 5.3. Ghi rõ giới hạn của kết quả
+### 5.3. Record limitations of the result
 
-Kết quả nên phân biệt:
+Results should distinguish:
 
-- Dữ liệu đọc được nhưng chưa kiểm tra.
-- Đã kiểm tra cấu trúc hoặc một số đặc điểm tài liệu.
-- Đã kiểm tra nguồn và tính toàn vẹn theo một cơ chế cụ thể.
-- Đã đối chiếu các thuộc tính bắt buộc.
-- Chưa kết luận vì thiếu chất lượng, lỗi nguồn hoặc không hỗ trợ định dạng.
+- Data read but not yet verified.
+- Structure or certain document features checked.
+- Source and integrity checked via a specific mechanism.
+- Mandatory attributes cross-checked.
+- Inconclusive due to insufficient quality, source error, or unsupported format.
 
-Một boolean `documentValid = true` dễ làm service sau hiểu nhầm rằng tất cả những việc trên đều đã hoàn tất.
+A boolean `documentValid = true` easily misleads downstream services into assuming all of the above were completed.
 
-### 5.4. Giấy tờ hết hạn hoặc được cấp lại
+### 5.4. Expired or reissued documents
 
-Không nên gộp “hết hạn sử dụng hành chính” với “không còn giá trị thông tin trong mọi tình huống”. Policy phải quy định rõ tài liệu nào được chấp nhận, cách xử lý tài liệu cũ, việc thay số định danh và nguồn kiểm tra cần thiết.
+Do not conflate “administratively expired” with “holding no informational value in any situation”. Policy must specify which documents are accepted, how older documents are handled, identifier number changes, and required verification sources.
 
-Nếu policy yêu cầu tài liệu hiện hành mà người dùng chỉ có tài liệu cũ, kết quả có thể là cần phương án khác hoặc xét duyệt. Nhân viên không tự nới quy tắc vì hình ảnh trông quen thuộc; cũng không tự xóa liên kết lịch sử chỉ vì số tài liệu mới khác số cũ.
+If policy requires a current document and the user only has an old one, the outcome may require an alternative method or review. Staff must not arbitrarily relax rules because a photo looks familiar; nor should they delete historical linkage solely because a new document number differs from the old one.
 
-## 6. Xác minh người xuất trình và bằng chứng số
+## 6. Verifying the presenter and digital evidence
 
-### 6.1. Tài liệu thật có thể bị người khác sử dụng
+### 6.1. Genuine documents can be used by someone else
 
-Kẻ tấn công có thể có bản scan thật từ một vụ rò rỉ. Vì vậy, xác thực tài liệu và xác minh người xuất trình cần được ghi thành các kết quả riêng.
+An attacker may possess a genuine scan from a data breach. Therefore, document validation and presenter verification must be recorded as separate outcomes.
 
-Trong phương án dùng ảnh khuôn mặt, hệ thống cần xác định ảnh tham chiếu đến từ nguồn nào, chất lượng có phù hợp không, cách thu nhận mẫu hiện tại và cơ chế giảm giả mạo. Điểm so khớp chỉ là kết quả của một phép so sánh với ngưỡng và điều kiện cụ thể.
+In a facial image scheme, the system must identify where the reference photo comes from, whether quality is adequate, how the current sample is captured, and what spoofing-mitigation mechanisms exist. A match score is only the result of a comparison under a specific threshold and conditions.
 
-Liveness hoặc presentation attack detection có thể giảm một số kiểu giả mạo, nhưng không bảo đảm tuyệt đối trước deepfake, ảnh chèn vào pipeline hoặc thiết bị bị kiểm soát. Một tín hiệu “có người thật” cũng không chứng minh đó là chủ tài khoản.
+Liveness or presentation attack detection can reduce certain types of spoofing, but provides no absolute guarantee against deepfakes, pipeline injection, or controlled devices. A “real person present” signal also does not prove that person is the account owner.
 
-Không nên tự viết một phép so ảnh đơn giản rồi gọi kết quả là xác minh danh tính hoàn chỉnh. Cần lựa chọn phương án được đánh giá, định nghĩa lỗi và có đường hỗ trợ phù hợp khi người dùng không thực hiện được.
+Do not build a naive image comparison and call the result complete identity verification. Select an evaluated method, define failure modes, and provide suitable support paths when users cannot complete it.
 
-### 6.2. Chữ ký số xác minh nguồn, không tự xác minh mọi khẳng định
+### 6.2. Digital signatures verify source, not every claim automatically
 
-W3C lưu ý rằng kiểm chứng một verifiable credential không đồng nghĩa xác định mọi khẳng định trong đó là đúng. Verifier còn phải áp dụng quy tắc tin cậy với issuer, chủ thể và nội dung. Xem [W3C Verifiable Credentials Data Model v2.0](https://www.w3.org/TR/vc-data-model-2.0/#terminology).
+W3C notes that verifying a verifiable credential is not synonymous with determining all claims in it are true. A verifier must also apply trust rules to the issuer, subject, and content. See [W3C Verifiable Credentials Data Model v2.0](https://www.w3.org/TR/vc-data-model-2.0/#terminology).
 
-Ví dụ, một issuer có thể được tin để xác nhận tư cách học viên nhưng không được tin để xác nhận số định danh pháp lý. Một credential đúng chữ ký từ issuer ngoài tập được chấp nhận không đáp ứng policy chỉ vì định dạng kỹ thuật hợp lệ.
+For example, an issuer might be trusted to assert student status but not trusted to assert a legal national ID number. A validly signed credential from an issuer outside the accepted set does not meet policy merely because its technical format is valid.
 
-Người giữ credential không luôn là chủ thể mà credential mô tả. Quy trình xuất trình cần xác định holder binding hoặc quyền xuất trình thích hợp, tính mới của phiên và biện pháp chống phát lại theo giao thức được dùng. Không suy ra các thuộc tính này chỉ từ việc người dùng sở hữu một file.
+The holder of a credential is not always the subject it describes. The presentation flow must verify holder binding or proper presentation authority, session freshness, and anti-replay measures per the protocol used. Do not infer these properties solely from a user possessing a file.
 
-### 6.3. Không thu hẹp mọi người dùng vào một cách xác minh
+### 6.3. Do not funnel all users into one verification method
 
-Thiết bị không có camera phù hợp, điều kiện ánh sáng, thay đổi ngoại hình hoặc tài liệu không được hệ thống tự động hỗ trợ có thể làm kết quả chưa kết luận. Cần có phương án thay thế được đánh giá và giữ mức bảo đảm tương ứng, không phải nút bỏ qua.
+Devices lacking suitable cameras, lighting conditions, appearance changes, or documents unsupported by automation can yield inconclusive results. Evaluated alternative methods maintaining corresponding assurance are needed, not a bypass button.
 
-Một bước xét duyệt thủ công phải có tiêu chí, nhân sự đủ quyền và dấu vết quyết định. Chuyển sang thủ công không biến mọi kiểm tra còn thiếu thành đã đạt.
+A manual review step must have criteria, authorized personnel, and a decision trail. Routing to manual review does not turn missing checks into passes.
 
-## 7. Liên kết với tài khoản trước sự cố
+## 7. Linking to the pre-incident account
 
-Đây là ranh giới quan trọng nhất khi áp dụng identity evidence vào recovery.
+This is the most critical boundary when applying identity evidence to recovery.
 
-### 7.1. Tài khoản từng được xác minh danh tính
+### 7.1. Accounts with prior identity proofing
 
-Hệ thống cần một liên kết đã thiết lập trước đó, ví dụ định danh nội bộ của hồ sơ danh tính hoặc subject ổn định từ dịch vụ proofing đã được chấp nhận. Kết quả mới phải được đối chiếu với liên kết đó, theo quy tắc xử lý thay đổi chính đáng.
+The system needs a previously established link, such as an internal identifier of the identity record or a stable subject from an accepted proofing service. The new result must be matched against that link under rules for handling legitimate changes.
 
-Trong ví dụ của Mai, ảnh giấy tờ mới và kết quả xác minh người xuất trình chỉ tạo đầu vào. Backend còn cần xác nhận danh tính mới được đối chiếu đúng với hồ sơ đã gắn vào tài khoản từ trước khi mất MFA.
+In Mai's example, the new document photo and presenter verification result only provide inputs. The backend also needs to confirm the newly verified identity matches the record attached to the account before MFA loss.
 
-NIST cho phép nhánh lặp lại identity proofing dựa trên danh tính đã được xác minh trước đó; tài khoản chưa từng identity-proofed không có sẵn cơ sở để dùng reproofing như một nhánh recovery theo mô hình này. Xem [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-recovery).
+NIST permits repeating identity proofing based on a previously proofed identity; accounts that have never been identity-proofed do not have a baseline to use reproofing as a recovery branch under this model. See [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-recovery).
 
-### 7.2. Tài khoản dùng bí danh hoặc chưa từng có liên kết danh tính
+### 7.2. Pseudonymous accounts or accounts without prior identity linkage
 
-Giả sử tài khoản `mayxanh` chỉ có email và tên hiển thị. Một người gửi giấy tờ hợp lệ mang tên Nguyễn Văn An không tự chứng minh tài khoản đó thuộc về An, kể cả khi tên hiển thị hiện tại trùng tên.
+Suppose the account `mayxanh` only has an email and display name. Someone submitting a valid document bearing the name Nguyen Van An does not prove the account belongs to An, even if the current display name matches.
 
-Quy trình cần dựa vào các phương án recovery đã thiết lập hoặc bằng chứng liên hệ tài khoản phù hợp với policy. Không được tạo liên kết danh tính mới từ lời khai trong recovery rồi dùng chính liên kết vừa tạo để kết luận đã khớp chủ tài khoản cũ.
+The process must rely on established recovery options or account-association evidence aligned with policy. Do not create a new identity link from claims made during recovery and then use that newly created link to conclude a match with the old account owner.
 
-### 7.3. Tài khoản tổ chức
+### 7.3. Organizational accounts
 
-Với tài khoản doanh nghiệp, nguồn nhân sự hoặc quản trị danh tính tổ chức có thể là một phần của quy trình được thiết lập trước. Cần kiểm tra đúng đơn vị, trạng thái nhân sự, người phê duyệt và phạm vi ủy quyền.
+For enterprise accounts, HR sources or organizational identity governance may be part of a pre-established process. Correct organizational unit, employment status, approver, and delegation scope must be checked.
 
-Thông tin nhân viên công khai hoặc một email mang logo công ty chưa đủ. Danh tính của người gọi helpdesk và thẩm quyền khôi phục tài khoản phải được kiểm tra qua kênh độc lập đã được quy định.
+Public employee information or an email with a company logo is insufficient. The identity of a helpdesk caller and their authority to recover the account must be checked through a defined independent channel.
 
-### 7.4. Xử lý thay đổi tên và giấy tờ
+### 7.4. Handling name and document changes
 
-Tên có dấu, thứ tự họ tên, phiên âm hoặc thay đổi tên có thể gây khác biệt hợp lệ. Không dùng phép so chuỗi duy nhất để quyết định; cũng không bỏ dấu và gộp mọi hồ sơ giống nhau rồi tự coi là cùng một người.
+Diacritics, name order, transliteration, or legal name changes can cause legitimate differences. Do not use a single string comparison to decide; nor should you strip diacritics, merge all similar records, and assume they are the same person.
 
-Liên kết nên dựa vào định danh được quản lý cùng các thuộc tính cần thiết. Những mâu thuẫn còn lại cần quy trình giải quyết có bằng chứng và lịch sử, không cho người yêu cầu sửa trực tiếp hồ sơ gốc để làm kết quả mới khớp.
+Linkage should rely on managed identifiers along with necessary attributes. Remaining conflicts require a resolution process with evidence and history, without allowing the requester to directly edit the baseline record to force a match.
 
-## 8. Kết hợp bằng chứng mà không cộng điểm mù quáng
+## 8. Combining evidence without blind score addition
 
-Ba ảnh chụp được lấy từ cùng một hộp thư bị chiếm không trở thành ba nguồn độc lập. Một hóa đơn và email xác nhận hóa đơn có thể cùng bắt nguồn từ một giao dịch và cùng được truy cập bằng một session đã bị đánh cắp.
+Three screenshots taken from the same compromised mailbox do not become three independent sources. An invoice and an order confirmation email may stem from the same transaction and be accessed through the same stolen session.
 
-Nên đánh giá quan hệ phụ thuộc theo các câu hỏi:
+Dependency relationships should be evaluated using these questions:
 
-- Cùng một kẻ tấn công có thể thu được tất cả bằng chứng qua một nguồn không?
-- Các khẳng định có xuất phát từ những đơn vị khác nhau nhưng cùng dữ liệu gốc không?
-- Có bằng chứng nào được thiết lập trước sự cố và không phụ thuộc vào kênh đang bị nghi lộ không?
-- Bằng chứng mới có chỉ lặp lại thông tin do người yêu cầu tự khai không?
-- Có mâu thuẫn quan trọng nào chưa được giải quyết không?
+- Could the same attacker obtain all this evidence via a single source?
+- Do the assertions originate from different entities yet rely on the same underlying source data?
+- Is there evidence established before the incident that does not depend on the channel suspected of compromise?
+- Does the new evidence merely repeat information self-asserted by the requester?
+- Are there significant unresolved conflicts?
 
-| Bộ thông tin | Cách hiểu phù hợp |
+| Information set | Appropriate interpretation |
 | --- | --- |
-| Hai bản scan của cùng một giấy tờ | Hai bản biểu diễn của một nguồn, không phải hai bằng chứng độc lập |
-| Scan giấy tờ và selfie | Đầu vào cho kiểm tra tài liệu và kiểm tra người xuất trình; cần đánh giá cả phương án |
-| Email và SMS cùng nhận trên điện thoại bị mất | Có thể cùng chịu tác động của sự cố; không tự coi là hai miền an toàn |
-| Kết quả proofing mới và hồ sơ gốc trước sự cố | Có thể hỗ trợ liên kết danh tính nếu cả nguồn và cơ chế đối chiếu đều đáng tin |
-| Hóa đơn do người dùng gửi và dữ liệu giao dịch server | Có thể đối chiếu nội dung, nhưng quyền biết giao dịch chưa chắc đủ cho việc thay MFA |
-| Tên, ngày sinh và địa chỉ | Thuộc tính hỗ trợ resolution; không nên cộng thành quyền sở hữu tài khoản |
+| Two scans of the same document | Two representations of one source, not two independent pieces of evidence |
+| Document scan and selfie | Inputs for document validation and presenter verification; evaluate the overall scheme |
+| Email and SMS received on the same lost phone | May share the same incident impact; do not treat as two separate security domains |
+| New proofing result and pre-incident baseline record | Can support identity linkage if both source and matching mechanism are trustworthy |
+| User-submitted invoice and server transaction data | Can verify content, though knowing a transaction may not suffice to replace MFA |
+| Name, date of birth, and address | Attributes supporting resolution; should not be summed into account ownership |
 
-Một điểm rủi ro tổng hợp có thể giúp định tuyến, nhưng không được bù cho điều kiện bắt buộc còn thiếu. Ví dụ, IP quen thuộc và lịch sử sử dụng dài không làm chữ ký issuer sai trở thành đúng.
+An aggregate risk score can assist routing, but must not compensate for a missing mandatory condition. For instance, a familiar IP and long usage history do not make an invalid issuer signature valid.
 
-Nên có các cổng kiểm tra tách biệt: nguồn được chấp nhận, validation đạt yêu cầu, người xuất trình được xác minh, liên kết tài khoản có trước, ngữ cảnh hiện hành và policy cho phép. Điểm số chỉ hỗ trợ bên trong một quyết định đã định nghĩa rõ.
+Separate verification gates should be enforced: accepted source, sufficient validation, verified presenter, pre-existing account link, current context, and policy permission. Scores only assist inside a well-defined decision.
 
-## 9. Quy trình thu thập và đánh giá bằng chứng
+## 9. Evidence collection and evaluation workflow
 
-### Bước 1: Chọn nhánh recovery trước khi hỏi dữ liệu
+### Step 1: Select the recovery branch before asking for data
 
-Xác định tài khoản có cơ sở dùng reproofing không, quyền cần khôi phục là gì và còn phương tiện an toàn nào khác. Nếu passkey dự phòng đủ cho nhánh hiện tại, không mặc định bắt người dùng gửi giấy tờ.
+Determine whether the account has a basis for reproofing, what permissions need recovery, and what other secure methods remain. If a backup passkey suffices for the current branch, do not force the user to submit documents by default.
 
-### Bước 2: Thông báo yêu cầu tối thiểu
+### Step 2: Communicate minimum requirements
 
-Giải thích loại bằng chứng được chấp nhận, dữ liệu cần có, mục đích, phương án thay thế và cách gửi qua kênh chính thức. Không yêu cầu mật khẩu, recovery code hoặc ảnh giấy tờ trong hộp chat hỗ trợ không được thiết kế để tiếp nhận chúng.
+Explain accepted evidence types, required data, purpose, alternative options, and how to submit via official channels. Do not request passwords, recovery codes, or document photos in a support chat box not designed to handle them.
 
-### Bước 3: Tạo hồ sơ và phiên bản yêu cầu
+### Step 3: Create a case and request version
 
-Gắn việc thu thập với `recoveryCaseId`, phiên người yêu cầu, mục đích, thời hạn và policy. Mỗi lần thay bộ bằng chứng cần có phiên bản để kết quả từ bộ cũ không bị dùng nhầm cho bộ mới.
+Bind collection to `recoveryCaseId`, requester session, purpose, expiration, and policy. Each change of evidence set requires a version so results from an old set are not misapplied to a new one.
 
-### Bước 4: Tiếp nhận qua kênh có kiểm soát
+### Step 4: Intake through a controlled channel
 
-Kiểm tra quyền tải lên, loại và kích thước file, định dạng thực tế, nội dung nguy hiểm và nơi lưu. Tài liệu chưa được kiểm tra không được mở trực tiếp như nội dung tin cậy trên miền ứng dụng chính.
+Verify upload permissions, file type and size, actual format, malicious content, and storage location. Unchecked documents must not be opened directly as trusted content on the main application origin.
 
-### Bước 5: Validation và verification
+### Step 5: Validation and verification
 
-Gọi thành phần kiểm tra thích hợp, lưu tham chiếu kết quả, phương thức, thời gian và giới hạn. Lỗi nhà cung cấp hoặc ảnh không đọc được là kết quả chưa kết luận, không phải tự động đạt hoặc tự động gian lận.
+Invoke appropriate verification components, storing result references, method, timestamps, and limitations. Provider errors or unreadable photos are inconclusive outcomes, not automatic passes or automatic fraud.
 
-### Bước 6: Đối chiếu liên kết có từ trước
+### Step 6: Match against pre-existing linkage
 
-Tải hồ sơ gốc ở trạng thái trước thay đổi đáng ngờ, kiểm tra nguồn và xử lý mâu thuẫn. Không để dữ liệu vừa do người yêu cầu bổ sung trở thành điểm đối chiếu duy nhất.
+Load the baseline record in its state prior to suspicious changes, verify provenance, and handle conflicts. Do not let data just added by the requester become the sole matching reference.
 
-### Bước 7: Chốt quyết định theo trạng thái hiện hành
+### Step 7: Finalize decision based on current state
 
-Trước khi phê duyệt, kiểm tra hồ sơ chưa hủy, evidence set và policy vẫn phù hợp, kết quả chưa quá cũ, tài khoản chưa có sự kiện làm vô hiệu quyết định. Callback tới muộn không được tự khôi phục một hồ sơ đã đóng.
+Before approving, verify the case is not canceled, the evidence set and policy remain valid, results are not stale, and no account event has invalidated the decision. Late callbacks must not revive a closed case.
 
-### Bước 8: Cấp đúng quyền tiếp theo
+### Step 8: Grant the right next permission
 
-Nếu đạt yêu cầu, cấp quyền giới hạn cho bước gắn lại credential đã được phê duyệt. Tiếp tục kiểm soát token dùng một lần, session, thông báo và tái xác thực theo luồng recovery. Không trả session đầy quyền chỉ từ một nhãn `identity_verified`.
+If requirements are met, grant scoped permission for the approved credential rebinding step. Continue enforcing single-use tokens, session controls, notifications, and re-authentication per the recovery flow. Do not issue a full-privilege session based solely on an `identity_verified` label.
 
-## 10. Lưu nguồn gốc của kết quả
+## 10. Recording result provenance
 
-Một result phục vụ quyết định cần diễn đạt rõ đã kiểm tra những gì. Ví dụ dưới đây không chứa ảnh, số giấy tờ hoặc bí mật thật:
+A decision-supporting result must clearly express what was checked. The example below contains no real photos, document numbers, or secrets:
 
 ```json
 {
@@ -258,13 +258,13 @@ Một result phục vụ quyết định cần diễn đạt rõ đã kiểm tra
 }
 ```
 
-Đây là bản ghi do backend tạo sau khi xác minh các kết quả đáng tin cậy. Client không được gửi JSON tương tự để tự tuyên bố đã qua kiểm tra.
+This is a backend-generated record after verifying trusted outcomes. The client must not send similar JSON to self-declare that checks passed.
 
-Một `providerReference` giúp truy vết nhưng không tự mang quyền. Cần xác minh kết quả đến từ đúng nhà cung cấp qua cơ chế bảo vệ của họ, gắn đúng giao dịch, không bị phát lại và không bị thay subject trong lúc ánh xạ.
+A `providerReference` aids traceability but carries no authority on its own. The system must verify the result originated from the right provider via their protection mechanism, is bound to the right transaction, is not replayed, and did not have its subject swapped during mapping.
 
-HMAC hoặc digest có thể hỗ trợ kiểm tra tính toàn vẹn và tương quan, nhưng không chứng minh tài liệu là thật hoặc người gửi là chủ tài khoản. Hash một ảnh giả chỉ tạo một định danh ổn định cho ảnh giả đó.
+HMAC or digests can support integrity and correlation checks, but do not prove a document is genuine or the sender is the account owner. Hashing a fake photo only creates a stable identifier for that fake photo.
 
-### Mã giả Java cho các điều kiện bắt buộc
+### Java pseudocode for mandatory conditions
 
 ```java
 RecoveryDecision evaluate(
@@ -302,113 +302,113 @@ RecoveryDecision evaluate(
 }
 ```
 
-Đây là mã giả theo cú pháp Java. `TrustedProofingResult` phải do adapter xác minh kết quả nhà cung cấp hoặc bộ phận kiểm tra được ủy quyền tạo, không phải DTO nhận trực tiếp từ request. Hàm đánh giá không tự thực hiện OCR, kiểm tra chữ ký hay so sinh trắc học.
+This is Java-syntax pseudocode. `TrustedProofingResult` must be constructed by an adapter verifying provider outcomes or an authorized inspection component, not a DTO accepted directly from a request. The evaluation function does not perform OCR, signature checking, or biometric comparison itself.
 
-Khi áp dụng quyết định, backend cần đọc trạng thái hiện hành và ghi chuyển trạng thái bằng giao dịch hoặc cơ chế version phù hợp. Kết quả `ELIGIBLE` đã tính trước không được bỏ qua một lần hủy recovery xảy ra sau đó.
+When applying the decision, the backend must read the current state and record state transitions using transactions or appropriate versioning. A pre-computed `ELIGIBLE` result must not bypass a recovery cancellation occurring afterward.
 
-## 11. Xử lý mâu thuẫn và kết quả chưa kết luận
+## 11. Handling conflicts and inconclusive outcomes
 
-| Tình huống | Diễn giải ban đầu | Hướng xử lý |
+| Situation | Initial interpretation | Handling direction |
 | --- | --- | --- |
-| Ảnh mờ, mất góc hoặc không đọc được | Không đủ chất lượng để kiểm tra | Hướng dẫn gửi lại phần cần thiết hoặc dùng phương án khác |
-| Nhà cung cấp không trả kết quả | Lỗi hoặc chưa biết kết quả | Chờ/tra cứu qua kênh server, giữ nguyên giới hạn quyền |
-| Tên khác do phiên âm hoặc thay đổi hợp lệ | Có mâu thuẫn cần giải quyết | Đối chiếu theo policy và lịch sử, không tự gộp tài khoản |
-| Số giấy tờ thay sau cấp lại | Có thể là thay đổi hợp lệ | Kiểm tra liên kết danh tính và nguồn xác nhận phù hợp |
-| Phát hiện sửa nội dung đã được xác nhận | Vấn đề về tính toàn vẹn | Từ chối bằng chứng và xử lý theo quy trình chống gian lận |
-| Danh tính mới hợp lệ nhưng không nối được với tài khoản | Chưa chứng minh quyền đối với tài khoản cũ | Không chuyển quyền; yêu cầu nhánh recovery phù hợp |
-| Callback thuộc evidence set cũ | Ngữ cảnh đã bị thay | Không áp dụng vào bộ bằng chứng mới |
-| Người dùng không có tài liệu được chấp nhận | Khoảng trống của phương án hiện tại | Chuyển phương án thay thế hoặc xử lý ngoại lệ có kiểm soát |
+| Blurry, cropped, or unreadable photo | Insufficient quality to check | Guide resubmission of needed parts or use an alternative method |
+| Provider returns no result | Error or unknown outcome | Wait/poll via server channel, keep permission restrictions intact |
+| Name differs due to transliteration or valid change | Conflict requiring resolution | Match per policy and history; do not auto-merge accounts |
+| Document number changed after reissuance | Potentially legitimate change | Check identity linkage and appropriate verification source |
+| Confirmed content tampering detected | Integrity issue | Reject evidence and handle under anti-fraud workflow |
+| Valid new identity cannot link to account | Ownership of old account unproven | Do not transfer rights; require appropriate recovery branch |
+| Callback belongs to old evidence set | Context has changed | Do not apply to the new evidence set |
+| User lacks accepted documents | Gap in current method | Switch to alternative method or controlled exception handling |
 
-Không nên biến mọi kết quả `INCONCLUSIVE` thành `REJECTED_FOR_FRAUD`. Cách phân loại sai vừa gây khó cho người dùng hợp lệ vừa làm dữ liệu vận hành không phản ánh đúng nguyên nhân.
+Do not turn every `INCONCLUSIVE` outcome into `REJECTED_FOR_FRAUD`. Misclassification both burdens legitimate users and distorts operational data.
 
-Nhân viên hỗ trợ cần thấy lý do đủ để xử lý, nhưng không nên được xem hoặc tải mọi tài liệu của mọi hồ sơ. Với quyết định rủi ro cao, có thể áp dụng phân tách nhiệm vụ hoặc phê duyệt bổ sung theo policy. Một ghi chú “đã kiểm tra qua điện thoại” không thay thế các kết quả bắt buộc.
+Support staff need enough reason details to act, but should not be able to view or download all documents of every case. For high-risk decisions, separation of duties or additional approval may apply per policy. A note saying “verified by phone” does not replace mandatory checks.
 
-## 12. Bảo vệ bằng chứng và dữ liệu cá nhân
+## 12. Protecting evidence and personal data
 
-Giấy tờ, ảnh khuôn mặt, video và thuộc tính định danh là dữ liệu có thể gây thiệt hại lâu dài nếu bị lộ. Việc thu thập nhiều hơn không luôn làm recovery an toàn hơn.
+Documents, facial photos, videos, and identity attributes can cause lasting harm if exposed. Collecting more does not always make recovery safer.
 
-NIST yêu cầu đánh giá rủi ro riêng tư, giới hạn dữ liệu cần thiết và thông báo mục đích thu thập. Việc lưu giữ và xử lý qua bên thứ ba cũng nằm trong phạm vi đánh giá. Xem [NIST, General Privacy Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#general-privacy-requirements).
+NIST requires privacy risk assessment, limiting data to what is necessary, and notice of collection purpose. Third-party retention and processing also fall within scope. See [NIST, General Privacy Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#general-privacy-requirements).
 
-### 12.1. Thu thập có mục đích
+### 12.1. Purposeful collection
 
-Chỉ yêu cầu thuộc tính mà phương án cần để kiểm tra và liên kết tài khoản. Nêu rõ phần nào cần nhìn thấy và phần nào có thể che nếu policy và phương thức validation cho phép. Không hướng dẫn che tùy ý những vùng bảo an mà quy trình bắt buộc phải kiểm tra.
+Request only attributes the scheme needs for verification and account linkage. Clearly state which parts must be visible and which can be masked if allowed by policy and validation method. Do not instruct arbitrary masking of security features that the process must inspect.
 
-Không lấy lý do recovery để thu thêm dữ liệu cho quảng cáo hoặc phân tích hành vi ngoài mục đích đã xác định. Việc đồng ý tải ảnh lên không tự giải quyết mọi vấn đề về xử lý dữ liệu.
+Do not use recovery as a pretext to collect extra data for advertising or behavioral analytics outside the defined purpose. Consent to upload a photo does not automatically resolve all data-processing issues.
 
-### 12.2. Lưu trữ và truy cập
+### 12.2. Storage and access
 
-Tách kho tài liệu khỏi log và dữ liệu session thông thường; mã hóa truyền tải và lưu trữ, giới hạn quyền theo vai trò và hồ sơ. URL tải/xem nếu được cấp phải có phạm vi và thời hạn thích hợp; không đưa URL có quyền truy cập vào analytics hoặc kênh công khai.
+Separate document storage from logs and regular session data; encrypt in transit and at rest, and restrict access by role and case. View/download URLs, if issued, must be scoped and time-limited; do not send access URLs to analytics or public channels.
 
-Các bản preview, file tạm, kết quả OCR, bản sao tại nhà cung cấp và bản backup cũng cần chính sách. Xóa hàng tham chiếu trong database không đồng nghĩa dữ liệu đã biến mất ở mọi nơi.
+Previews, temporary files, OCR outputs, copies at providers, and backups also require policies. Deleting a reference row in the database does not mean data has disappeared everywhere.
 
-Ưu tiên giữ kết quả tối thiểu và tham chiếu cần thiết khi không có lý do giữ bản thô. Thời gian lưu phải được xác định theo mục đích, yêu cầu áp dụng và khả năng giải quyết tranh chấp; không dùng một con số minh họa làm quy tắc pháp lý chung.
+Prefer keeping minimal results and necessary references when there is no reason to keep raw files. Retention periods must be defined by purpose, applicable requirements, and dispute-resolution needs; do not treat an illustrative number as a universal legal rule.
 
-### 12.3. Log và định danh tương quan
+### 12.3. Logs and correlation identifiers
 
-Audit log nên ghi loại kiểm tra, thời gian, mã lý do, phiên bản policy và định danh tham chiếu nội bộ. Không ghi ảnh, video, số giấy tờ đầy đủ, mẫu sinh trắc học, OTP, recovery token hoặc bí mật phiên.
+Audit logs should record check type, timestamp, reason code, policy version, and internal reference IDs. Do not log photos, videos, full document numbers, biometric templates, OTPs, recovery tokens, or session secrets.
 
-Hash số định danh không tự làm dữ liệu vô danh, nhất là khi không gian giá trị dễ dò hoặc có thể liên kết qua nhiều nguồn. Một mã tham chiếu giả danh vẫn cần được quản lý như dữ liệu có khả năng liên hệ với cá nhân.
+Hashing an identifier number does not automatically make it anonymous, especially when the value space is guessable or linkable across sources. A pseudonymous reference still must be managed as data potentially linkable to an individual.
 
-## 13. Chống lạm dụng và gian lận trong kênh evidence
+## 13. Anti-abuse and anti-fraud in the evidence channel
 
-Các rủi ro cần đưa vào mô hình đe dọa gồm sử dụng tài liệu bị đánh cắp, chỉnh sửa thuộc tính, phát lại kết quả proofing, chèn ảnh/video giả, đánh lừa helpdesk và lạm dụng quyền nhân viên.
+Threats to include in the threat model cover use of stolen documents, attribute tampering, proofing result replay, fake photo/video injection, helpdesk social engineering, and insider privilege abuse.
 
-Biện pháp bảo vệ cần gắn vào từng điểm:
+Controls must be placed at each point:
 
-- **Tại tiếp nhận:** giới hạn số yêu cầu, dung lượng và tần suất; kiểm tra nội dung nguy hiểm; chống người dùng truy cập evidence của hồ sơ khác.
-- **Tại nhà cung cấp:** xác thực kết quả, ràng buộc giao dịch và subject, xử lý callback trùng hoặc đến muộn, không tin trường `verified` từ client.
-- **Tại quyết định:** đối chiếu evidence set, phiên bản hồ sơ, liên kết tài khoản và policy hiện hành; không cộng điểm để bỏ qua điều kiện bắt buộc.
-- **Tại cấp quyền:** grant ngắn hạn, đúng hồ sơ và thao tác; không cho một result dùng mở khóa nhiều tài khoản không được phép.
-- **Tại hỗ trợ:** kiểm soát truy cập, phân tách nhiệm vụ khi cần và audit các lần xem, tải hoặc thay đổi quyết định.
+- **At intake:** rate, size, and frequency limits; malicious content scanning; preventing users from accessing another case's evidence.
+- **At provider:** result authentication, transaction and subject binding, duplicate or late callback handling, never trusting a client `verified` field.
+- **At decision:** checking evidence set, case version, account link, and current policy; never summing scores to bypass mandatory conditions.
+- **At authorization:** short-lived grants scoped to the specific case and action; preventing one result from unlocking multiple unauthorized accounts.
+- **At support:** access control, separation of duties where needed, and auditing of views, downloads, or decision overrides.
 
-Rate limit chỉ theo IP có thể bỏ sót tấn công phân tán và ảnh hưởng người dùng dùng chung mạng. Cần các giới hạn phù hợp theo hồ sơ, tài khoản, nguồn và nhà cung cấp; không khóa toàn bộ tài khoản chỉ từ một yêu cầu công khai chưa xác minh.
+IP-only rate limiting can miss distributed attacks and impact users sharing networks. Appropriate limits are needed per case, account, source, and provider; do not lock an entire account based solely on an unverified public request.
 
-Không đưa chi tiết như số giấy tờ đang khớp, địa chỉ gốc hoặc hồ sơ danh tính tồn tại vào response công khai. Luồng recovery không được trở thành công cụ tra cứu dữ liệu cá nhân.
+Do not return details such as matching document numbers, original addresses, or existence of an identity record in public responses. The recovery flow must not become a personal-data lookup tool.
 
-Một yêu cầu đáng ngờ có thể cần giữ lại dấu vết điều tra trong phạm vi được phép, nhưng không phải lý do mặc định lưu mọi tài liệu vĩnh viễn hoặc tự động gửi toàn bộ nội dung cho nhiều bên.
+A suspicious request may justify keeping investigative trails within permitted limits, but is not a reason to retain all documents permanently by default or automatically broadcast full contents to multiple parties.
 
-## 14. Ba tình huống áp dụng
+## 14. Three applied scenarios
 
-### Tình huống A: Mai có hồ sơ danh tính từ trước
+### Scenario A: Mai has a pre-existing identity record
 
-Mai mất toàn bộ yếu tố thông thường và đi vào nhánh reproofing đã được sản phẩm thiết kế. Backend:
+Mai loses all regular factors and enters the product's designed reproofing branch. The backend:
 
-1. Xác định hồ sơ và liên kết danh tính trước sự cố.
-2. Chọn bộ bằng chứng phù hợp, giải thích cách gửi và dữ liệu cần thiết.
-3. Kiểm tra nguồn, nội dung và người xuất trình theo phương án được chấp nhận.
-4. Đối chiếu danh tính đã kiểm tra với liên kết tài khoản gốc.
-5. Đánh giá dấu hiệu chiếm đoạt, mâu thuẫn và trạng thái recovery hiện hành.
-6. Nếu đạt, cấp quyền giới hạn để gắn lại credential, rồi tiếp tục các bước kiểm soát session và tái xác thực.
+1. Identifies the case and pre-incident identity linkage.
+2. Selects an appropriate evidence set, explaining how to submit and what data is needed.
+3. Validates source, content, and presenter per the accepted scheme.
+4. Matches the verified identity against the original account link.
+5. Evaluates takeover indicators, conflicts, and current recovery state.
+6. If passed, grants scoped permission to rebind a credential, then proceeds to session controls and re-authentication.
 
-Nếu email hiện tại vừa bị thay bởi kẻ tấn công, việc Mai nhận được mã ở email đó không được coi là căn cứ độc lập để hợp thức hóa toàn bộ hồ sơ.
+If the current email was recently changed by an attacker, Mai receiving a code at that email must not be treated as an independent basis to validate the entire case.
 
-### Tình huống B: An gửi giấy tờ cho tài khoản bí danh
+### Scenario B: An submits a document for a pseudonymous account
 
-Tài khoản `mayxanh` chưa từng được liên kết với danh tính ngoài đời. Giấy tờ của An được xác minh là thật và An là người trên giấy tờ, nhưng hệ thống vẫn chưa biết An có phải chủ tài khoản `mayxanh` hay không.
+The account `mayxanh` was never linked to a real-world identity. An's document is verified as genuine and An is the person on the document, but the system still does not know whether An owns the `mayxanh` account.
 
-Kết quả đúng là ghi nhận phạm vi đã chứng minh, giữ giới hạn và chuyển sang phương án chứng minh quan hệ tài khoản được policy chấp nhận. Không tự đặt tên pháp lý của An vào hồ sơ rồi kết luận khôi phục thành công.
+The right outcome is to record the proven scope, maintain restrictions, and transition to an account-relationship verification method accepted by policy. Do not insert An's legal name into the profile and declare recovery successful.
 
-### Tình huống C: Giấy tờ đúng, nguồn kết quả sai
+### Scenario C: Valid document, wrong result source
 
-Một request gửi `providerReference` cùng trạng thái “đã xác minh”, nhưng callback không được xác thực hoặc không khớp giao dịch do backend tạo. Hệ thống không được dùng kết quả đó để cấp quyền, dù dữ liệu trông giống một response thật của nhà cung cấp.
+A request sends a `providerReference` along with a “verified” status, but the callback is unauthenticated or mismatches any backend-created transaction. The system must not use that result to grant permissions, even if the data resembles a real provider response.
 
-Cần lấy kết quả qua kênh đáng tin cậy hoặc xác minh bằng cơ chế đã tích hợp. Chỉ khi nguồn, nội dung và ngữ cảnh đều hợp lệ mới chuyển sang đánh giá policy.
+Results must be retrieved via a trusted channel or verified by the integrated mechanism. Only when source, content, and context are all valid should policy evaluation proceed.
 
-## 15. Tiêu chí nghiệm thu hành vi
+## 15. Behavioral acceptance criteria
 
-Các tiêu chí sau phục vụ việc triển khai và kiểm chứng sau này; chúng không phải tuyên bố một hệ thống cụ thể đã được kiểm thử:
+The following criteria are for future implementation and verification; they are not claims that any specific system has been tested:
 
-1. Bản scan đọc được bằng OCR không tự được coi là bằng chứng đã validation đầy đủ.
-2. Giấy tờ thật nhưng chưa xác minh người xuất trình không đủ để tự hoàn tất recovery.
-3. Người có danh tính hợp lệ nhưng không nối được với tài khoản cũ không được chuyển quyền tài khoản.
-4. Dữ liệu danh tính vừa thêm trong recovery không trở thành điểm đối chiếu duy nhất cho chính recovery đó.
-5. Hai bản tài liệu cùng nguồn không được tự đếm như hai miền bằng chứng độc lập.
-6. Callback của hồ sơ khác, subject khác hoặc evidence set cũ không được áp dụng.
-7. Kết quả timeout hoặc chưa kết luận không được xử lý như thành công hoặc gian lận đã xác nhận.
-8. Tài liệu bị thay sau khi kiểm tra làm kết quả cũ không còn áp dụng cho nội dung mới.
-9. Nhân viên không có quyền với hồ sơ không thể xem tài liệu bằng cách thay ID hoặc dùng URL cũ.
-10. Identity proofing thành công chỉ cấp bước recovery đúng phạm vi; không tự phát session đầy quyền.
-11. Hủy hồ sơ hoặc thay đổi policy bắt buộc trước khi cấp quyền được kiểm tra lại tại backend.
-12. Log và hệ thống quan sát không chứa bí mật recovery hoặc dữ liệu evidence thô ngoài phạm vi đã thiết kế.
+1. An OCR-readable scan is not automatically treated as fully validated evidence.
+2. A genuine document without presenter verification cannot complete recovery alone.
+3. A person with a valid identity that cannot be linked to the old account is not granted account permissions.
+4. Identity data newly added during recovery does not become the sole matching point for that same recovery.
+5. Two document copies from the same source are not counted as two independent evidence domains.
+6. Callbacks for another case, another subject, or an old evidence set are not applied.
+7. Timeouts or inconclusive outcomes are not treated as success or confirmed fraud.
+8. Replacing a document after checking invalidates applying the old result to the new content.
+9. Staff unauthorized for a case cannot view documents by swapping IDs or reusing old URLs.
+10. Successful identity proofing only grants the properly scoped recovery step; it does not issue a full-privilege session.
+11. Case cancellation or mandatory policy changes before authorization are re-checked on the backend.
+12. Logs and observability systems contain no recovery secrets or raw evidence data outside the designed scope.
 
-Một hồ sơ evidence hữu ích phải cho phép giải thích **khẳng định nào đã được kiểm tra, bằng nguồn và phương thức nào, gắn với người và tài khoản nào, còn thiếu điều kiện gì và quyết định đó cho phép bước tiếp theo nào**. Sự rõ ràng này giúp dùng identity proofing đúng vai trò trong recovery mà không tạo thêm đường chiếm đoạt tài khoản hoặc một kho dữ liệu cá nhân không cần thiết.
+A useful evidence record must allow explaining **which claim was checked, by what source and method, bound to which person and account, what conditions remain missing, and which next step the decision permits**. This clarity allows identity proofing to play its proper role in recovery without creating another account-takeover path or an unnecessary repository of personal data.

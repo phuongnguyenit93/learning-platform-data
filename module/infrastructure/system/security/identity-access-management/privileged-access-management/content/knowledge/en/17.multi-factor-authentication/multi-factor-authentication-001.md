@@ -1,343 +1,343 @@
-# MFA cho PAM portal
+# MFA for the PAM Portal
 
-## 1. Vì sao cổng PAM cần xác thực đa yếu tố?
+## 1. Why Does the PAM Portal Need Multi-Factor Authentication?
 
-PAM portal là điểm vào để người vận hành yêu cầu quyền, mở phiên quản trị, sử dụng credential và thực hiện các thao tác quản lý truy cập đặc quyền. Một tài khoản bị chiếm ở đây có thể tạo ra ảnh hưởng lớn hơn một tài khoản chỉ dùng để đọc thông tin thông thường.
+The PAM portal is the entry point for operators to request permissions, open administrative sessions, use credentials, and perform privileged access management operations. A compromised account here can have a far greater impact than an ordinary read-only account.
 
-Tùy vai trò được cấp, người dùng portal có thể:
+Depending on the assigned role, portal users can:
 
-- Yêu cầu hoặc kích hoạt quyền quản trị tạm thời.
-- Mở phiên SSH, RDP hoặc phiên quản trị ứng dụng qua PAM.
-- Checkout một credential từ vault.
-- Phê duyệt yêu cầu truy cập của người khác.
-- Thay đổi chính sách, phân công người duyệt hoặc cấu hình ghi nhận phiên.
-- Đăng ký yếu tố xác thực mới hoặc khôi phục tài khoản.
+- Request or activate temporary administrative permissions.
+- Open SSH, RDP, or application administrative sessions through PAM.
+- Check out a credential from the vault.
+- Approve access requests from other users.
+- Modify policies, assign approvers, or configure session recording.
+- Enroll new authentication factors or recover accounts.
 
-**MFA — Multi-Factor Authentication** yêu cầu xác thực dựa trên nhiều loại yếu tố khác nhau. Trong bối cảnh PAM, mục tiêu là giảm khả năng một mật khẩu bị lộ hoặc một yếu tố bị chiếm đoạt riêng lẻ đủ để mở đường đến quyền đặc quyền.
+**MFA — Multi-Factor Authentication** requires authentication based on multiple distinct factor categories. In the PAM context, the goal is to reduce the likelihood that a single exposed password or compromised factor is sufficient to open a path to privileged access.
 
-Tuy nhiên, MFA không tự quyết định người dùng được truy cập tài nguyên nào. Một người xác thực thành công vẫn phải qua kiểm tra vai trò, phê duyệt, cửa sổ thời gian và điều kiện cấp quyền. MFA cũng không làm cho một máy trạm đã bị kiểm soát trở thành môi trường an toàn.
+However, MFA alone does not decide which resources a user is allowed to access. An authenticated user must still pass role checks, approvals, time windows, and entitlement conditions. Nor does MFA turn an already compromised workstation into a secure environment.
 
-Ví dụ, một kỹ sư có thể đăng nhập portal bằng phương thức MFA mạnh nhưng vẫn bị từ chối mở phiên production vì yêu cầu chưa được chủ hệ thống phê duyệt. Ngược lại, một yêu cầu đã được duyệt cũng không cho phép bỏ qua MFA bắt buộc khi kích hoạt.
+For example, an engineer may sign in to the portal using a strong MFA method and still be denied a production session because the request has not been approved by the system owner. Conversely, an approved request does not allow bypassing mandatory MFA at activation time.
 
-## 2. Hiểu đúng yếu tố xác thực
+## 2. Understanding Authentication Factors Properly
 
-### 2.1. Nhiều bước không nhất thiết là nhiều yếu tố
+### 2.1. Multiple Steps Are Not Necessarily Multiple Factors
 
-Các nhóm yếu tố thường được diễn giải như sau:
+Factor categories are commonly interpreted as follows:
 
-| Nhóm yếu tố | Ý nghĩa | Ví dụ |
+| Factor Category | Meaning | Examples |
 |---|---|---|
-| Điều người dùng biết | Bí mật được người dùng ghi nhớ | Mật khẩu, PIN trong một cơ chế phù hợp |
-| Vật người dùng sở hữu | Thiết bị hoặc khóa mà người dùng kiểm soát | Security key, ứng dụng tạo OTP, authenticator có khóa mật mã |
-| Đặc điểm của người dùng | Đặc điểm sinh trắc được cơ chế xác thực sử dụng | Vân tay hoặc nhận diện khuôn mặt trong một authenticator phù hợp |
+| Something the user knows | A secret memorized by the user | Password, PIN within an appropriate mechanism |
+| Something the user has | A device or key controlled by the user | Security key, OTP generator app, authenticator with cryptographic keys |
+| Something the user is | A biometric trait used by an authentication mechanism | Fingerprint or facial recognition within an appropriate authenticator |
 
-Mật khẩu cộng câu hỏi bí mật vẫn chủ yếu dựa trên kiến thức, không tạo ra sự độc lập như hai loại yếu tố khác nhau. Nhập cùng một mật khẩu ở hai màn hình cũng không phải MFA.
+A password plus a security question still relies primarily on knowledge and does not provide the independence of two distinct factor types. Entering the same password on two separate screens is not MFA either.
 
-Vị trí IP, quốc gia, thời gian truy cập và trạng thái thiết bị là tín hiệu ngữ cảnh hữu ích. Chúng không tự trở thành một yếu tố xác thực chỉ vì được đưa vào chính sách rủi ro.
+IP location, country, access time, and device posture are useful contextual signals. They do not automatically become an authentication factor simply by being included in a risk policy.
 
-Một thiết bị được quản lý cũng không tự chứng minh rằng người đang thao tác chính là người được cấp quyền. Cần hiểu cơ chế xác thực của thiết bị và người dùng, thay vì đồng nhất “thiết bị đạt chính sách” với “người dùng đã MFA”.
+A managed device also does not automatically prove that the person currently operating it is the authorized user. It is necessary to understand both the device authentication mechanism and the user authentication mechanism, rather than equating "compliant device" with "user has completed MFA".
 
-### 2.2. Passwordless có thể là MFA, nhưng cần hiểu cơ chế
+### 2.2. Passwordless Can Be MFA, but the Mechanism Must Be Understood
 
-Một authenticator có thể kết hợp khóa mật mã do thiết bị kiểm soát với bước xác minh người dùng cục bộ bằng PIN hoặc sinh trắc. Khi được thiết kế, cấu hình và kiểm tra phù hợp, một lần tương tác có thể đáp ứng nhiều yếu tố mà không cần gửi mật khẩu đến portal.
+An authenticator can combine a device-controlled cryptographic key with a local user verification step using a PIN or biometrics. When properly designed, configured, and verified, a single interaction can satisfy multiple factors without sending a password to the portal.
 
-Với passkey hoặc security key, cần phân biệt:
+With passkeys or security keys, it is necessary to distinguish:
 
-- **User presence:** có một tương tác thể hiện sự hiện diện, chẳng hạn chạm vào khóa.
-- **User verification:** authenticator đã thực hiện xác minh người dùng theo cơ chế được hỗ trợ.
+- **User presence:** an interaction indicating physical presence, such as touching the key.
+- **User verification:** the authenticator has performed user verification according to a supported mechanism.
 
-Một thao tác chạm không tự đồng nghĩa đã xác minh bằng PIN hoặc sinh trắc. Nếu chính sách yêu cầu user verification, hệ thống phải yêu cầu và kiểm tra kết quả tương ứng, không chỉ dựa vào tên phương thức.
+A touch gesture does not automatically imply verification via PIN or biometrics. If policy requires user verification, the system must request and verify the corresponding result rather than relying solely on the method name.
 
-Sinh trắc trong một authenticator thông thường được dùng để mở khóa việc sử dụng khóa cục bộ; portal không cần nhận dữ liệu vân tay để xác thực bằng cơ chế đó.
+Biometrics in an authenticator are typically used to unlock local key usage; the portal does not need to receive fingerprint data to authenticate using that mechanism.
 
-Việc gọi một phương thức là “passwordless”, “passkey” hoặc “hardware key” chưa đủ để kết luận mức bảo đảm. Cần xem cách khóa được lưu, cách xác minh người dùng, khả năng khôi phục, đồng bộ nếu có và khả năng đáp ứng chính sách của tổ chức.
+Calling a method "passwordless", "passkey", or "hardware key" is not enough to conclude its assurance level. One must examine how the key is stored, how the user is verified, recovery options, synchronization (if any), and whether it meets organizational policy.
 
-## 3. Những rủi ro cần xét tại PAM portal
+## 3. Risks to Consider at the PAM Portal
 
-### 3.1. Mật khẩu bị lộ
+### 3.1. Exposed Passwords
 
-Mật khẩu có thể bị tái sử dụng, đoán, lấy từ một dịch vụ khác hoặc thu qua trang giả. Một yếu tố bổ sung độc lập giúp giảm nguy cơ dùng riêng mật khẩu để đăng nhập.
+Passwords can be reused, guessed, leaked from another service, or harvested via a phishing page. An independent additional factor helps reduce the risk of logging in with an exposed password alone.
 
-MFA không thay thế việc chống dò mật khẩu, bảo vệ mật khẩu lưu trữ, vô hiệu hóa tài khoản không còn sử dụng hoặc giám sát hành vi đăng nhập bất thường.
+MFA does not replace password guessing protection, protecting stored passwords, disabling unused accounts, or monitoring anomalous sign-in behavior.
 
-### 3.2. Phishing và chuyển tiếp mã xác thực
+### 3.2. Phishing and Authentication Code Relaying
 
-Mã OTP có thể bị người dùng nhập vào một trang giả rồi bị chuyển tiếp đến hệ thống thật khi còn hiệu lực. Phương thức có thêm OTP không mặc nhiên có khả năng chống phishing.
+An OTP code can be entered by a user into a fake site and relayed in real time to the legitimate system while still valid. A method that merely adds an OTP is not inherently phishing-resistant.
 
-Các cơ chế xác thực mật mã được ràng buộc đúng với dịch vụ nhận xác thực, như một triển khai WebAuthn phù hợp, giúp ngăn việc dùng kết quả xác thực cho một dịch vụ giả mạo khác. Khả năng này vẫn phụ thuộc vào cấu hình đúng và không bảo vệ mọi hành động trên một endpoint đã bị kiểm soát.
+Cryptographic authentication mechanisms properly bound to the relying service, such as an appropriate WebAuthn implementation, help prevent authentication outputs from being used against a spoofed service. This capability still depends on proper configuration and does not protect every action on an already compromised endpoint.
 
-Đối với tài khoản có thể quản trị chính sách PAM, mở kho credential nhạy cảm hoặc truy cập production, nên thiết kế chính sách ưu tiên hoặc yêu cầu phương thức chống phishing phù hợp với rủi ro.
+For accounts capable of administering PAM policies, opening sensitive credential vaults, or accessing production, policies should prioritize or require phishing-resistant methods commensurate with the risk.
 
-### 3.3. MFA fatigue và người dùng duyệt nhầm
+### 3.3. MFA Fatigue and Accidental User Approvals
 
-Nếu một phương thức gửi thông báo chấp thuận liên tục, người dùng có thể đồng ý để ngừng bị làm phiền hoặc tưởng đó là yêu cầu của chính mình.
+If a method sends repeated approval notifications, a user may approve one just to stop the distraction or mistake it for their own request.
 
-Giảm rủi ro bằng cách giới hạn yêu cầu, phát hiện các chuỗi thất bại, hiển thị ngữ cảnh và sử dụng cơ chế xác nhận phù hợp. Number matching có thể giảm một số kiểu duyệt nhầm, nhưng không nên coi mọi hình thức number matching là tương đương với cơ chế xác thực mật mã chống phishing.
+Reduce this risk by rate-limiting requests, detecting failure sequences, displaying context, and using appropriate confirmation mechanisms. Number matching can reduce certain types of accidental approvals, but not every form of number matching should be treated as equivalent to a cryptographic phishing-resistant authentication mechanism.
 
-Không huấn luyện người dùng chấp thuận thông báo bất ngờ. Một yêu cầu xác thực không do họ khởi tạo cần được từ chối và báo theo quy trình.
+Do not train users to approve unexpected notifications. An authentication request they did not initiate must be denied and reported according to procedure.
 
-### 3.4. Chiếm phiên sau khi MFA đã thành công
+### 3.4. Session Hijacking After Successful MFA
 
-Kẻ tấn công có thể không cần thực hiện lại MFA nếu lấy được cookie phiên hoặc token còn hiệu lực. Vì vậy, portal cần kiểm soát vòng đời phiên, bảo vệ token và yêu cầu xác thực lại ở các điểm phù hợp.
+An attacker may not need to perform MFA again if they obtain a valid session cookie or token. Therefore, the portal must control session lifecycles, protect tokens, and require reauthentication at appropriate points.
 
-Một trang hiển thị biểu tượng “MFA thành công” không có nghĩa mọi thao tác tiếp theo đều an toàn vô thời hạn.
+A page showing an "MFA succeeded" indicator does not mean all subsequent operations are safe indefinitely.
 
-### 3.5. Đường bỏ qua qua API, trang quản trị hoặc tài khoản cục bộ
+### 3.5. Bypass Paths via APIs, Admin Pages, or Local Accounts
 
-MFA chỉ trên giao diện web chính không đủ nếu cùng quyền đó có thể được thực hiện bằng một đường đăng nhập khác yếu hơn.
+MFA on the main web UI alone is insufficient if the same privileges can be exercised through a weaker login path.
 
-Cần xác định các đường thuộc phạm vi:
+All paths in scope must be identified:
 
-- Portal dành cho người vận hành.
-- Giao diện quản trị PAM.
-- API phục vụ người dùng tương tác.
-- CLI hoặc ứng dụng đi kèm.
-- Trang đăng ký và khôi phục MFA.
-- Đăng nhập cục bộ dùng khi federation gặp sự cố.
+- Portal for operators.
+- PAM administration interface.
+- APIs serving interactive users.
+- Companion CLI or client applications.
+- MFA enrollment and recovery pages.
+- Local login used when federation encounters an outage.
 
-Mỗi đường có thể có cơ chế khác nhau, nhưng không được vô tình tạo một đường đến cùng quyền đặc quyền mà bỏ qua mức xác thực bắt buộc.
+Each path may have a different mechanism, but none may inadvertently create a path to the same privileged access that bypasses the required authentication level.
 
-## 4. Chọn phương thức MFA theo rủi ro
+## 4. Choosing MFA Methods by Risk
 
-Bảng dưới đây so sánh ở mức khái niệm; khả năng thực tế phụ thuộc vào triển khai và cấu hình.
+The table below compares methods at a conceptual level; actual capabilities depend on implementation and configuration.
 
-| Phương thức | Đặc điểm hữu ích | Điểm cần xem xét trong PAM |
+| Method | Useful Characteristics | Considerations in PAM |
 |---|---|---|
-| Security key hoặc passkey dùng cơ chế chống phishing phù hợp | Xác thực bằng khóa mật mã, có thể ràng buộc với dịch vụ | Kiểm tra user verification, vòng đời khóa, khôi phục và mức bảo đảm yêu cầu |
-| Ứng dụng tạo OTP | Dùng được khi không cần nhận mã qua mạng di động | Mã có thể bị chuyển tiếp qua phishing; bảo vệ quá trình đăng ký và secret |
-| Push approval | Trải nghiệm thuận tiện | Rủi ro fatigue, duyệt nhầm và cơ chế hiển thị ngữ cảnh |
-| SMS OTP | Dễ tiếp cận ở một số môi trường | Rủi ro liên quan số điện thoại, chiếm số và phishing; cần đánh giá trước khi dùng cho đặc quyền |
-| Mã khôi phục | Hữu ích khi mất authenticator | Là bí mật có thể dùng để lấy lại truy cập; cần bảo vệ và giới hạn chặt |
-| Chứng thư hoặc khóa trên thiết bị | Có thể cung cấp bằng chứng sở hữu khóa | Cần xác định khóa đại diện cho thiết bị, người dùng hay cả hai và cách kết hợp yếu tố còn lại |
+| Security key or passkey using an appropriate phishing-resistant mechanism | Authenticates using cryptographic keys, can be bound to the service | Check user verification, key lifecycle, recovery, and required assurance level |
+| OTP generator app | Usable without receiving codes over a cellular network | Codes can be relayed via phishing; protect the enrollment process and secret |
+| Push approval | Convenient user experience | Fatigue risk, accidental approval, and context display mechanism |
+| SMS OTP | Accessible in some environments | Risks involving phone numbers, SIM swapping/hijacking, and phishing; must be evaluated before use for privileged access |
+| Recovery codes | Useful when an authenticator is lost | Secrets that can restore access; must be tightly protected and restricted |
+| Device certificate or key | Can provide proof of key possession | Must clarify whether the key represents the device, the user, or both, and how the remaining factor is combined |
 
-Một chính sách mạnh không chỉ xem phương thức đăng nhập chính. Nó phải xem cả đường dự phòng. Nếu người dùng có thể chuyển từ security key sang một cơ chế khôi phục dễ bị lạm dụng mà không kiểm soát bổ sung, mức bảo đảm thực tế có thể bị hạ xuống theo đường đó.
+A strong policy does not look only at the primary sign-in method. It must also examine fallback paths. If a user can switch from a security key to an easily abused recovery mechanism without additional controls, the effective assurance level may be downgraded along that path.
 
-Không đặt cùng một quy tắc cho mọi danh tính mà thiếu phân loại. Người quản trị nền tảng PAM, người phê duyệt quyền production và người chỉ xem trạng thái yêu cầu có thể có mức rủi ro khác nhau. Dù vậy, các quyền đặc quyền cần được xác định rõ để không bị xếp nhầm vào nhóm ít rủi ro.
+Do not apply the exact same rule to every identity without classification. PAM platform administrators, production access approvers, and users who only view request statuses may have different risk levels. Even so, privileged permissions must be clearly identified so they are not misclassified into a low-risk group.
 
-## 5. Đặt MFA ở đâu trong kiến trúc?
+## 5. Where Does MFA Sit in the Architecture?
 
-### 5.1. Xác thực trực tiếp và xác thực qua IdP
+### 5.1. Direct Authentication vs. Authentication via an IdP
 
-Portal có thể tự thực hiện xác thực hoặc tin cậy một nhà cung cấp danh tính (Identity Provider — IdP).
+The portal can perform authentication itself or trust an Identity Provider (IdP).
 
-Trong mô hình qua IdP:
+In the IdP-based model:
 
-1. Người dùng bắt đầu đăng nhập portal.
-2. Portal chuyển người dùng tới IdP theo giao thức được cấu hình.
-3. IdP xác thực theo chính sách, bao gồm MFA khi cần.
-4. Portal nhận và kiểm tra bằng chứng xác thực.
-5. Portal tạo phiên của chính nó nếu mức xác thực đáp ứng yêu cầu.
-6. Mọi quyết định truy cập tiếp theo vẫn được kiểm tra theo chính sách PAM.
+1. The user initiates sign-in to the portal.
+2. The portal redirects the user to the IdP according to the configured protocol.
+3. The IdP authenticates according to policy, including MFA when required.
+4. The portal receives and validates the authentication evidence.
+5. The portal creates its own session if the authentication level meets requirements.
+6. Every subsequent access decision is still evaluated against PAM policy.
 
-Không suy ra rằng “đăng nhập qua SSO” luôn có nghĩa “đã MFA”. Một phiên IdP có thể được thiết lập trước đó bằng phương thức yếu hơn, đã quá lâu hoặc theo chính sách khác.
+Do not infer that "signed in via SSO" always means "MFA completed". An IdP session may have been established earlier with a weaker method, too long ago, or under a different policy.
 
-### 5.2. Portal phải kiểm tra bằng chứng đáng tin cậy
+### 5.2. The Portal Must Verify Trustworthy Evidence
 
-Tùy giao thức, portal cần kiểm tra các thuộc tính bảo mật tương ứng, chẳng hạn:
+Depending on the protocol, the portal must check the corresponding security properties, such as:
 
-- Bên phát hành có đúng IdP hoặc tenant được tin cậy không.
-- Chữ ký và khóa kiểm chứng có hợp lệ không.
-- Bằng chứng có đúng đối tượng nhận và đúng luồng đăng nhập không.
-- Thời hạn và các ràng buộc thời gian có hợp lệ không.
-- Cơ chế liên kết yêu cầu, chống giả mạo luồng và chống sử dụng lại có được thực hiện không.
-- Phương thức hoặc mức xác thực được xác nhận có đáp ứng chính sách không.
-- Thời điểm xác thực thực sự có đủ mới không.
+- Whether the issuer matches the trusted IdP or tenant.
+- Whether the signature and verification keys are valid.
+- Whether the evidence is intended for the right audience and login flow.
+- Whether expiration and time constraints are valid.
+- Whether request binding, flow anti-forgery, and replay protection mechanisms are enforced.
+- Whether the asserted authentication method or level satisfies policy.
+- Whether the actual time of authentication is sufficiently fresh.
 
-Tên claim hoặc cách biểu diễn phụ thuộc giao thức và sản phẩm. Với federation, cần thống nhất ý nghĩa của mức xác thực và dữ liệu phương thức giữa IdP và portal. Không chỉ nhìn thấy một chuỗi có tên “mfa” rồi coi mọi loại xác thực là tương đương.
+Claim names or representations depend on the protocol and product. With federation, the meaning of authentication levels and method data must be agreed upon between the IdP and the portal. Do not simply see a string named "mfa" and treat all authentication types as equivalent.
 
-Thời điểm portal tạo cookie mới cũng không chứng minh người dùng vừa thực hiện lại MFA. Portal có thể vừa tạo phiên từ một phiên SSO đã cũ. Chính sách freshness cần dựa trên bằng chứng thời điểm xác thực phù hợp, không dựa riêng vào lúc mở trang.
+The timestamp when the portal creates a new cookie also does not prove the user just performed MFA again. The portal may have just created a session from an older SSO session. Freshness policies must rely on appropriate evidence of authentication time, not solely on when the page was opened.
 
-### 5.3. Không tin dữ liệu xác thực từ trình duyệt
+### 5.3. Do Not Trust Authentication Data from the Browser
 
-Những dữ liệu sau không phải bằng chứng đủ:
+The following data is not sufficient evidence:
 
 ~~~text
 localStorage["mfa_passed"] = true
-Một checkbox "đã xác thực" do trình duyệt gửi lên
-Một query parameter mfa=true
-Một header do client có thể tự thêm
-Một trường trong biểu mẫu cho biết thời gian MFA
+A "verified" checkbox submitted by the browser
+A query parameter mfa=true
+A header that the client can add itself
+A form field indicating the MFA timestamp
 ~~~
 
-Trạng thái xác thực phải được xác lập hoặc kiểm chứng phía máy chủ từ nguồn tin cậy. Nếu dùng proxy để chuyển thông tin xác thực, cần bảo vệ ranh giới tin cậy, loại bỏ header do bên ngoài giả mạo và không cho truy cập vòng qua proxy tới backend.
+Authentication state must be established or verified server-side from a trusted source. If a proxy is used to forward authentication information, the trust boundary must be protected, externally spoofed headers must be stripped, and direct access bypassing the proxy to the backend must be blocked.
 
-## 6. Phân biệt MFA đăng nhập với step-up cho thao tác nhạy cảm
+## 6. Distinguishing Login MFA from Step-Up for Sensitive Operations
 
-### 6.1. Một lần đăng nhập không bao phủ mọi hành động
+### 6.1. One Sign-In Does Not Cover Every Action
 
-Một phiên portal có thể tồn tại nhiều giờ. Trong khoảng đó, người dùng có thể chuyển từ đọc yêu cầu sang checkout credential hoặc thay đổi chính sách.
+A portal session can last for several hours. During that span, a user may move from reading requests to checking out credentials or modifying policies.
 
-**Step-up authentication** là yêu cầu xác thực bổ sung hoặc mới hơn khi hành động cần mức bảo đảm cao hơn trạng thái hiện có.
+**Step-up authentication** is requiring additional or fresher authentication when an action needs a higher assurance level than the current state provides.
 
-Ví dụ các hành động đáng xem xét step-up:
+Examples of actions worth considering for step-up:
 
-| Hành động | Lý do |
+| Action | Reason |
 |---|---|
-| Checkout credential có thể xem hoặc sao chép | Bí mật có thể được sử dụng ngoài kênh giám sát |
-| Mở phiên đặc quyền trên tài nguyên quan trọng | Tác động trực tiếp tới hệ thống nhạy cảm |
-| Phê duyệt quyền rủi ro cao | Quyết định có thể cấp đặc quyền cho người khác |
-| Thay đổi chính sách MFA hoặc workflow | Có thể làm yếu kiểm soát cho nhiều tài khoản |
-| Thêm authenticator mới hoặc khôi phục tài khoản | Có thể thiết lập khả năng truy cập lâu dài |
-| Thay đổi cấu hình ghi nhận phiên hoặc vault | Có thể ảnh hưởng bằng chứng và bảo vệ credential |
+| Checking out a viewable or copyable credential | The secret can be used outside monitored channels |
+| Opening a privileged session on a critical resource | Direct impact on sensitive systems |
+| Approving high-risk permissions | The decision can grant privileges to others |
+| Changing MFA policies or workflows | Can weaken controls for many accounts |
+| Adding a new authenticator or recovering an account | Can establish long-term access capability |
+| Changing session recording or vault configuration | Can affect evidence and credential protection |
 
-Step-up không có nghĩa là hỏi MFA trước từng cú nhấp chuột. Cần cân bằng giữa mức bảo đảm, độ mới của xác thực, rủi ro hành động và khả năng vận hành để tránh làm người dùng phản xạ chấp thuận.
+Step-up does not mean prompting for MFA before every click. It is necessary to balance assurance level, authentication freshness, action risk, and operational usability to avoid conditioning users into reflexive approval.
 
-### 6.2. Ràng buộc với hành động phía máy chủ
+### 6.2. Server-Side Binding to the Action
 
-Khi yêu cầu step-up, portal nên xác định rõ người dùng, loại hành động, phạm vi tài nguyên và thời hạn sử dụng kết quả.
+When requiring step-up, the portal should clearly identify the user, action type, resource scope, and validity period of the result.
 
-Ví dụ, một lần step-up cho “xem credential của tài khoản A” không nên được mặc nhiên dùng để “tắt MFA cho toàn bộ nhóm quản trị”.
+For example, a step-up for "view credential of account A" should not implicitly be usable to "disable MFA for the entire admin group".
 
-Một mô hình triển khai có thể:
+An implementation model can:
 
-1. Tạo yêu cầu hành động phía máy chủ với định danh và phiên bản.
-2. Yêu cầu mức xác thực phù hợp.
-3. Liên kết kết quả thành công với danh tính, phiên và yêu cầu hành động đó.
-4. Kiểm tra lại quyền, phê duyệt và phạm vi trước khi thực thi.
-5. Giới hạn thời gian và số lần sử dụng kết quả theo chính sách.
+1. Create a server-side action request with an identifier and version.
+2. Require the appropriate authentication level.
+3. Bind the successful result to that identity, session, and action request.
+4. Re-verify permissions, approvals, and scope before execution.
+5. Limit the validity duration and usage count of the result according to policy.
 
-Đây là ràng buộc ở tầng ứng dụng. Việc chỉ sử dụng WebAuthn không tự bảo đảm người dùng đã đọc hoặc phê duyệt toàn bộ nội dung nghiệp vụ của một giao dịch. Không tuyên bố có xác nhận giao dịch đáng tin cậy nếu kiến trúc chưa cung cấp và kiểm chứng khả năng đó.
+This is application-layer binding. Simply using WebAuthn does not automatically guarantee the user read or approved the entire business payload of a transaction. Do not claim trustworthy transaction confirmation unless the architecture provides and verifies that capability.
 
-### 6.3. MFA và phê duyệt là hai điều kiện riêng
+### 6.3. MFA and Approval Are Two Separate Conditions
 
-Một người có thể vừa thực hiện MFA nhưng không phải người có thẩm quyền phê duyệt. Ngược lại, một người là chủ hệ thống có thể cần MFA mới đủ để thực hiện quyết định nhạy cảm.
+A person may have just completed MFA yet lack the authority to approve. Conversely, a system owner may still need fresh MFA to make a sensitive decision.
 
-Logic nên là:
+The logic should be:
 
 ~~~text
-Được thực hiện hành động
-    = danh tính hợp lệ
-    VÀ mức xác thực phù hợp, còn đủ mới
-    VÀ được phép thực hiện loại hành động
-    VÀ đủ phê duyệt nếu hành động yêu cầu
-    VÀ đúng tài nguyên, thời gian và điều kiện ngữ cảnh
+Allowed to perform action
+    = valid identity
+    AND appropriate authentication level, sufficiently fresh
+    AND authorized to perform the action type
+    AND sufficient approvals if the action requires them
+    AND valid resource, time, and contextual conditions
 ~~~
 
-Không dùng một thành công MFA để thay thế bất kỳ điều kiện cấp quyền nào trong biểu thức.
+Do not use a successful MFA check to substitute for any authorization condition in the expression.
 
-## 7. Luồng đăng nhập và mở phiên đặc quyền
+## 7. Sign-In and Privileged Session Opening Flow
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng mở PAM portal] --> B[Xác thực tại IdP hoặc bộ xác thực được quản lý]
-    B --> C[Portal kiểm tra bằng chứng và mức xác thực]
-    C --> D{Đạt chính sách đăng nhập?}
-    D -- Không --> E[Từ chối hoặc yêu cầu phương thức phù hợp]
-    D -- Có --> F[Tạo phiên portal có giới hạn]
-    F --> G[Yêu cầu hành động đặc quyền]
-    G --> H[Kiểm tra quyền, phê duyệt, thời gian và rủi ro]
-    H --> I{Cần xác thực mới hoặc mạnh hơn?}
-    I -- Có --> J[Thực hiện step-up và kiểm tra kết quả]
-    J --> K[Đánh giá lại điều kiện trước khi thực thi]
-    I -- Không --> K
-    K --> L{Mọi điều kiện còn hợp lệ?}
-    L -- Không --> M[Từ chối và ghi lý do]
-    L -- Có --> N[Cấp lease hoặc phiên đích có thời hạn]
-    N --> O[Giám sát, hết hạn và thu hồi]
+    A[User opens PAM portal] --> B[Authenticate at IdP or managed authenticator]
+    B --> C[Portal verifies evidence and authentication level]
+    C --> D{Meets sign-in policy?}
+    D -- No --> E[Deny or require appropriate method]
+    D -- Yes --> F[Create bounded portal session]
+    F --> G[Request privileged action]
+    G --> H[Check permissions, approval, time, and risk]
+    H --> I{Needs fresher or stronger authentication?}
+    I -- Yes --> J[Perform step-up and verify result]
+    J --> K[Re-evaluate conditions before execution]
+    I -- No --> K
+    K --> L{All conditions still valid?}
+    L -- No --> M[Deny and record reason]
+    L -- Yes --> N[Issue time-bounded lease or target session]
+    N --> O[Monitor, expire, and revoke]
 ~~~
 
-Trong luồng này có ít nhất ba vòng đời khác nhau:
+There are at least three distinct lifecycles in this flow:
 
-- Phiên đăng nhập tại IdP.
-- Phiên web của PAM portal.
-- Phiên hoặc lease truy cập hệ thống đích.
+- The login session at the IdP.
+- The web session of the PAM portal.
+- The session or lease accessing the target system.
 
-Đăng xuất một lớp không nhất thiết kết thúc ngay mọi lớp còn lại. Kiến trúc phải quy định cách truyền tín hiệu hủy và cách thu hồi phiên đích. Đặc biệt, đã khóa tài khoản portal không có nghĩa credential từng checkout tự biến mất khỏi hệ thống đích.
+Signing out of one layer does not necessarily terminate all remaining layers immediately. The architecture must define how revocation signals are propagated and how target sessions are terminated. In particular, locking a portal account does not mean previously checked-out credentials automatically disappear from target systems.
 
-Nếu portal dùng token cho API, token đó có thời hạn, phạm vi và cơ chế thu hồi riêng. Một bearer token bị lấy cắp có thể được sử dụng trong phạm vi của nó cho đến khi hết hạn hoặc bị chặn theo cơ chế thực thi. Không nên coi bước MFA khi phát hành token là bảo vệ đầy đủ cho mọi lần sử dụng token về sau.
+If the portal uses tokens for APIs, those tokens have their own lifetime, scope, and revocation mechanism. A stolen bearer token can be used within its scope until it expires or is blocked by an enforcement mechanism. The MFA step when issuing the token should not be treated as complete protection for every subsequent use of the token.
 
-## 8. Quản lý phiên sau khi MFA thành công
+## 8. Session Management After Successful MFA
 
-### 8.1. Giới hạn phiên và freshness
+### 8.1. Session Limits and Freshness
 
-Cần phân biệt:
+It is necessary to distinguish:
 
-| Giới hạn | Điều được kiểm soát |
+| Limit | What Is Controlled |
 |---|---|
-| Thời lượng phiên tuyệt đối | Phiên portal tồn tại tối đa bao lâu |
-| Idle timeout | Phiên không hoạt động bao lâu thì hết |
-| Tuổi của bằng chứng xác thực | Lần xác thực phù hợp đã xảy ra cách đây bao lâu |
-| Hạn sử dụng kết quả step-up | Kết quả có thể hỗ trợ hành động trong khoảng nào |
-| Thời hạn quyền trên đích | Quyền đặc quyền thực sự tồn tại đến khi nào |
+| Absolute session lifetime | Maximum duration a portal session may exist |
+| Idle timeout | How long an inactive session takes to expire |
+| Age of authentication evidence | How long ago an appropriate authentication occurred |
+| Step-up result validity | Window during which the result can support an action |
+| Target privilege duration | Until when the privileged access actually exists |
 
-Hoạt động liên tục có thể tránh idle timeout nhưng không được tự kéo dài thời lượng tuyệt đối hoặc làm mới tuổi MFA.
+Continuous activity can prevent an idle timeout, but it must not automatically extend the absolute lifetime or refresh the MFA age.
 
-Các thời lượng phải được lựa chọn theo rủi ro. Chẳng hạn, một tổ chức có thể cho phiên portal tồn tại vài giờ nhưng yêu cầu xác thực rất gần thời điểm checkout một credential quan trọng. Đó là một lựa chọn chính sách, không phải giá trị chuẩn cho mọi PAM.
+Durations must be chosen based on risk. For instance, an organization may allow a portal session to last several hours while requiring authentication very close to the moment of checking out a critical credential. That is a policy choice, not a standard value for every PAM deployment.
 
-### 8.2. Bảo vệ cookie và token
+### 8.2. Protecting Cookies and Tokens
 
-Với phiên trình duyệt, cần bảo vệ đường truyền và cấu hình cookie phù hợp, bao gồm các thuộc tính như Secure, HttpOnly và SameSite khi áp dụng. Cấu hình phải được kiểm thử với luồng federation thực tế; một thuộc tính cookie không thay thế kiểm soát giả mạo yêu cầu.
+For browser sessions, transport security and proper cookie configuration are required, including attributes such as `Secure`, `HttpOnly`, and `SameSite` where applicable. Configurations must be tested against actual federation flows; a cookie attribute does not replace request forgery controls.
 
-Các điểm thiết kế khác gồm:
+Other design points include:
 
-- Không đặt token hoặc thông tin phiên trong URL dễ bị ghi vào lịch sử và log.
-- Không ghi credential, OTP, recovery code hoặc token có thể dùng lại vào log.
-- Bảo vệ thao tác thay đổi trạng thái khỏi CSRF theo kiến trúc ứng dụng.
-- Đổi định danh phiên khi chuyển từ chưa xác thực sang đã xác thực và khi cần để chống session fixation.
-- Hạn chế lưu bí mật phía trình duyệt và phòng ngừa việc mã độc trong ứng dụng đọc chúng.
-- Thu hồi hoặc giới hạn các phiên liên quan khi xảy ra sự kiện tài khoản nghiêm trọng.
+- Do not place tokens or session information in URLs where they can be recorded in browser history and logs.
+- Do not log credentials, OTPs, recovery codes, or reusable tokens.
+- Protect state-changing operations against CSRF according to the application architecture.
+- Rotate session identifiers when transitioning from unauthenticated to authenticated and when needed to prevent session fixation.
+- Minimize storing secrets client-side in the browser and prevent malicious code within the application from reading them.
+- Revoke or restrict related sessions when a severe account event occurs.
 
-HttpOnly giảm khả năng JavaScript đọc cookie, nhưng không ngăn hoàn toàn một mã độc đang chạy trong trang thực hiện hành động bằng phiên của người dùng. Bảo vệ ứng dụng và endpoint vẫn cần thiết.
+`HttpOnly` reduces the ability of JavaScript to read cookies, but it does not completely prevent malicious code running inside the page from performing actions using the user's session. Application and endpoint protection remain necessary.
 
-### 8.3. Tín hiệu rủi ro và thu hồi
+### 8.3. Risk Signals and Revocation
 
-Khi phát hiện mất authenticator, tài khoản bị chiếm hoặc thiết bị không còn đáng tin cậy, tổ chức có thể cần:
+When a lost authenticator, compromised account, or untrusted device is detected, the organization may need to:
 
-- Chặn đăng nhập mới.
-- Hủy phiên portal và token liên quan.
-- Thu hồi quyền JIT hoặc lease đang hoạt động theo chính sách.
-- Xử lý credential đã được cấp và khả năng truy cập trực tiếp.
-- Kiểm tra phiên đích còn tồn tại.
-- Lưu bằng chứng và thông báo cho người chịu trách nhiệm.
+- Block new sign-ins.
+- Invalidate portal sessions and related tokens.
+- Revoke active JIT privileges or leases according to policy.
+- Handle previously issued credentials and direct access capabilities.
+- Inspect remaining target sessions.
+- Preserve evidence and notify responsible owners.
 
-Không khẳng định thu hồi tức thì nếu các thành phần chỉ cập nhật trạng thái theo chu kỳ. Cần xác định độ trễ thực thi, giám sát thất bại và kiểm chứng trạng thái trên các điểm kiểm soát.
+Do not claim immediate revocation if components only synchronize state periodically. Enforcement latency, failure monitoring, and state verification across control points must be defined.
 
-## 9. Vòng đời authenticator: đăng ký, thay đổi và khôi phục
+## 9. Authenticator Lifecycle: Enrollment, Modification, and Recovery
 
-### 9.1. Đăng ký ban đầu là một bước thiết lập quyền
+### 9.1. Initial Enrollment Is a Privilege-Establishing Step
 
-Nếu một người chỉ cần biết mật khẩu là có thể đăng ký authenticator đầu tiên cho tài khoản quản trị, kẻ đã lấy mật khẩu có thể tự thiết lập yếu tố thứ hai của mình.
+If someone only needs to know a password to enroll the first authenticator for an administrative account, an attacker who obtains the password can set up their own second factor.
 
-Quy trình đăng ký ban đầu cần có cơ chế xác minh danh tính và phân phối quyền khởi tạo phù hợp, chẳng hạn một bước onboarding được kiểm soát. Không chỉ thiết kế màn hình đăng nhập mà bỏ qua cách tài khoản được gắn với authenticator.
+The initial enrollment process requires identity verification and appropriate bootstrap authorization, such as a controlled onboarding step. Do not design only the sign-in screen while ignoring how accounts become bound to authenticators.
 
-Nên lưu định danh authenticator, ngày đăng ký, trạng thái và thông tin cần thiết để quản lý. Không lưu dữ liệu nhạy cảm vượt nhu cầu; đối với khóa công khai, portal hoặc IdP không cần giữ private key của người dùng.
+Authenticator identifiers, enrollment dates, status, and necessary management metadata should be stored. Do not store sensitive data beyond what is needed; for public-key authenticators, the portal or IdP does not need to hold the user's private key.
 
-### 9.2. Thêm hoặc thay authenticator
+### 9.2. Adding or Replacing an Authenticator
 
-Đây là hành động nhạy cảm vì có thể tạo một con đường truy cập mới. Quy trình nên:
+This is a sensitive action because it can create a new access path. The process should:
 
-- Yêu cầu xác thực phù hợp bằng một cơ chế còn đáng tin cậy hoặc đi qua tuyến khôi phục riêng.
-- Hiển thị rõ hành động đang thực hiện.
-- Thông báo qua kênh đã đăng ký đáng tin cậy theo chính sách.
-- Cho phép người dùng và đội hỗ trợ phát hiện đăng ký bất thường.
-- Ghi lại danh tính người thao tác và kết quả.
-- Thu hồi authenticator cũ khi bị mất hoặc bị nghi chiếm đoạt.
-- Đánh giá việc hủy các phiên và token liên quan.
+- Require appropriate authentication using a still-trusted mechanism or go through a dedicated recovery path.
+- Clearly display the action being performed.
+- Notify via trusted registered channels according to policy.
+- Enable users and support teams to detect anomalous enrollments.
+- Record the identity of the actor and the outcome.
+- Revoke old authenticators when lost or suspected of compromise.
+- Evaluate invalidating related sessions and tokens.
 
-Không để một phiên portal cũ, không còn đủ mức bảo đảm, tự thêm yếu tố mới rồi tiếp tục thao tác đặc quyền.
+Do not allow an old portal session that no longer has sufficient assurance to add a new factor and then continue privileged operations.
 
-### 9.3. Khôi phục không được là cửa sau
+### 9.3. Recovery Must Not Be a Backdoor
 
-Mất điện thoại hoặc security key là tình huống vận hành bình thường và cần quy trình từ trước.
+Losing a phone or security key is a normal operational scenario and requires a pre-established procedure.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Xác minh người yêu cầu khôi phục bằng cách tương xứng với giá trị tài khoản.
-- Không chỉ dựa vào một email hoặc thông tin dễ biết như chức danh.
-- Không để cùng một người vừa yêu cầu vừa tự duyệt ngoại lệ nếu chính sách cần độc lập.
-- Giới hạn phạm vi và thời hạn của quyền khôi phục tạm thời.
-- Buộc đăng ký lại authenticator theo quy trình và chấm dứt ngoại lệ sau đó.
-- Thông báo, ghi bằng chứng và hậu kiểm trường hợp nhạy cảm.
+- Verify the person requesting recovery in a manner commensurate with the account's value.
+- Do not rely solely on an email or easily discoverable information such as job title.
+- Do not allow the same person to both request and self-approve exceptions if policy requires independence.
+- Limit the scope and duration of temporary recovery access.
+- Enforce re-enrollment of an authenticator per procedure and terminate the exception afterward.
+- Notify, record evidence, and perform post-audit on sensitive cases.
 
-Nếu dùng recovery code, cần quản lý như bí mật: đủ khó đoán, bảo vệ khi phát hành và lưu giữ, tránh ghi log, dùng một lần theo thiết kế và vô hiệu hóa mã đã dùng. Phía xác minh có thể lưu giá trị kiểm chứng phù hợp thay vì lưu mã có thể khôi phục trực tiếp.
+If recovery codes are used, they must be managed as secrets: sufficiently unpredictable, protected during issuance and storage, excluded from logs, single-use by design, and invalidated once used. The verifier can store an appropriate verification value rather than storing recoverable plaintext codes.
 
-Một tài khoản quản trị không nên được hỗ trợ bằng cách “tắt MFA vĩnh viễn cho tiện”. Nếu phải có ngoại lệ, ngoại lệ phải có giới hạn và khả năng theo dõi.
+An administrative account should never be supported by "permanently disabling MFA for convenience". If an exception is unavoidable, it must be bounded and auditable.
 
-## 10. Chính sách và logic minh họa
+## 10. Illustrative Policy and Logic
 
-### 10.1. Mô hình chính sách
+### 10.1. Policy Model
 
-Cấu hình dưới đây là mô hình trao đổi thiết kế, không phải cú pháp của một sản phẩm PAM cụ thể. Các thời lượng chỉ để minh họa:
+The configuration below is a design discussion model, not the syntax of a specific PAM product. Durations are illustrative only:
 
 ~~~yaml
 pam_portal_authentication:
@@ -371,9 +371,9 @@ pam_portal_authentication:
     emergency_route: "separately-controlled-break-glass"
 ~~~
 
-Chính sách không được chỉ nằm trong tài liệu. Cần ánh xạ từng điều kiện sang thành phần thực thi: IdP, backend portal, API gateway, dịch vụ cấp quyền hoặc điểm kiểm soát tương ứng.
+Policies must not exist only in documentation. Each condition must be mapped to an enforcement component: IdP, portal backend, API gateway, authorization service, or corresponding control point.
 
-### 10.2. Mã giả cho một hành động đặc quyền
+### 10.2. Pseudocode for a Privileged Action
 
 ~~~text
 perform_sensitive_action(session_id, action_id):
@@ -404,112 +404,112 @@ perform_sensitive_action(session_id, action_id):
     audit_result_without_secrets()
 ~~~
 
-Các hàm trên là khái niệm, không thay thế triển khai xác minh giao thức hoặc mật mã. Những kiểm tra phiên bản và trạng thái cần được thiết kế để tránh khoảng đua giữa kiểm tra và thực thi.
+The functions above are conceptual and do not replace protocol or cryptographic verification implementations. Version and state checks must be designed to avoid race conditions between check and execution.
 
-Portal cũng cần phân biệt bằng chứng xác thực người dùng với token cấp quyền gọi API. Không dùng một loại token cho mục đích khác chỉ vì nó có chữ ký hợp lệ.
+The portal must also distinguish user authentication evidence from API authorization tokens. Do not repurpose one token type for another solely because it carries a valid signature.
 
-### 10.3. Danh tính máy không dùng quy trình người dùng
+### 10.3. Machine Identities Do Not Use Human Workflows
 
-Dịch vụ tự động thường không có người để nhận OTP hoặc bấm push ở mỗi lần chạy. Không nên giải quyết bằng cách chia sẻ một điện thoại giữa các tiến trình hoặc lưu OTP seed cùng mật khẩu trong script.
+Automated services typically do not have a human available to receive an OTP or approve a push on every run. This should not be solved by sharing a phone across processes or storing an OTP seed alongside a password in a script.
 
-Đối với workload, cần mô hình xác thực danh tính máy phù hợp, credential ngắn hạn, quyền tối thiểu, ràng buộc phạm vi và khả năng thu hồi. Người tạo hoặc thay đổi cấu hình đó vẫn có thể cần MFA khi thao tác trên portal.
+For workloads, use an appropriate machine identity authentication model, short-lived credentials, least privilege, scope binding, and revocation capability. Humans creating or modifying those configurations may still require MFA when operating on the portal.
 
-Việc không dùng MFA tương tác cho một workload không có nghĩa tài khoản người dùng có thể được đổi tên thành “service” để bỏ qua kiểm soát.
+Not using interactive MFA for a workload does not mean a human user account can be renamed to "service" to bypass controls.
 
-## 11. Khi IdP hoặc dịch vụ MFA không khả dụng
+## 11. When the IdP or MFA Service Is Unavailable
 
-Một sự cố dịch vụ xác thực không nên làm portal tự hạ từ MFA xuống mật khẩu mà không có quy trình.
+An authentication service outage should not cause the portal to silently downgrade from MFA to password-only without an explicit procedure.
 
-Cần xác định trước:
+It must be defined in advance:
 
-- Có cho phép các phiên đã xác thực tiếp tục đến hạn hiện tại không.
-- Hành động nào vẫn cần step-up và sẽ bị chặn khi không thực hiện được.
-- Có chấp nhận bằng chứng xác thực còn đủ mới từ phiên hiện hữu không.
-- Khi nào phải từ chối mọi hành động đặc quyền mới.
-- Tuyến break-glass nào được phép hoạt động khi hệ thống phụ thuộc bị lỗi.
-- Cách giám sát, thông báo và kiểm tra lại sau sự cố.
+- Whether already-authenticated sessions are allowed to continue until their current expiration.
+- Which actions still require step-up and will be blocked when it cannot be performed.
+- Whether sufficiently fresh authentication evidence from an existing session is accepted.
+- When all new privileged actions must be denied.
+- Which break-glass route is permitted to operate when dependent systems fail.
+- How monitoring, notification, and post-incident review are handled.
 
-Không thể coi lỗi xác thực là kết quả “đã MFA”. Trạng thái không xác định phải được xử lý theo chính sách, không chuyển thành cho phép mặc định.
+Authentication errors cannot be treated as an "MFA passed" outcome. Unknown states must be handled according to policy, not converted into a default allow.
 
-Nếu có tài khoản break-glass cục bộ, cần bảo vệ credential, giới hạn người được sử dụng, cảnh báo khi sử dụng, giới hạn thời gian và hậu kiểm. Tài khoản này không nên là đường đăng nhập thường ngày.
+If local break-glass accounts exist, their credentials must be protected, usage restricted to authorized personnel, alerted upon use, time-bounded, and audited afterward. Such accounts must not be routine daily login paths.
 
-Việc khôi phục dịch vụ cũng cần kiểm tra các ngoại lệ còn tồn tại, authenticator đã thay đổi và phiên được tạo trong giai đoạn sự cố. Không để ngoại lệ tạm thời kéo dài sau khi nguyên nhân đã được xử lý.
+Service recovery must also include checking remaining exceptions, modified authenticators, and sessions created during the outage. Do not leave temporary exceptions active after the underlying cause has been resolved.
 
-## 12. Bằng chứng vận hành và giám sát
+## 12. Operational Evidence and Monitoring
 
-### 12.1. Ghi điều cần chứng minh, không ghi bí mật
+### 12.1. Log What Needs to Be Proven, Not Secrets
 
-Các sự kiện hữu ích gồm:
+Useful events include:
 
-| Sự kiện | Dữ liệu gợi ý |
+| Event | Suggested Data |
 |---|---|
-| Đăng nhập thành công hoặc thất bại | Danh tính, thời điểm, nguồn xác thực, kết quả và lý do phù hợp |
-| Đánh giá mức xác thực | Mức hoặc loại phương thức theo mô hình đã thống nhất, tuổi xác thực và chính sách áp dụng |
-| Step-up | Hành động, tài nguyên, thời điểm yêu cầu, kết quả và liên kết tới quyết định |
-| Thay đổi authenticator | Người thao tác, định danh authenticator, thời điểm, loại thay đổi |
-| Khôi phục hoặc ngoại lệ | Hồ sơ xử lý, người có thẩm quyền, phạm vi và hạn kết thúc |
-| Thu hồi phiên | Nguyên nhân, thành phần thực thi, thời điểm và kết quả |
-| Thực thi quyền PAM | Yêu cầu, phê duyệt, lease hoặc phiên đích và kết quả cấp hoặc từ chối |
+| Successful or failed sign-in | Identity, timestamp, authentication source, outcome, and appropriate reason |
+| Authentication level evaluation | Method level or type per agreed model, authentication age, and applicable policy |
+| Step-up | Action, resource, request timestamp, outcome, and link to decision |
+| Authenticator change | Actor, authenticator identifier, timestamp, change type |
+| Recovery or exception | Case record, authorizing person, scope, and expiration |
+| Session revocation | Reason, enforcing component, timestamp, and outcome |
+| PAM privilege execution | Request, approval, target lease or session, and grant or deny outcome |
 
-Dùng định danh tương quan phù hợp để liên kết sự kiện. Không đưa cookie phiên thô, access token, OTP hoặc recovery code vào log nhằm tiện đối chiếu.
+Use appropriate correlation identifiers to link events. Do not include raw session cookies, access tokens, OTPs, or recovery codes in logs for correlation convenience.
 
-Đồng hồ giữa các thành phần cần đủ nhất quán để xác định thứ tự sự kiện và đánh giá freshness. Nếu có độ trễ hoặc lệch thời gian, bằng chứng phải được diễn giải trong giới hạn đó.
+Clocks across components must be sufficiently consistent to establish event ordering and evaluate freshness. If delays or clock skew exist, evidence must be interpreted within those bounds.
 
-### 12.2. Những tín hiệu đáng điều tra
+### 12.2. Signals Worth Investigating
 
-- Nhiều yêu cầu MFA không thành công hoặc bị người dùng từ chối liên tiếp.
-- Đăng ký authenticator mới ngay trước một thao tác đặc quyền.
-- Khôi phục tài khoản rồi checkout nhiều credential.
-- Thay đổi chính sách để cho phép phương thức yếu hơn.
-- Đăng nhập qua một đường cục bộ ít được sử dụng.
-- Hành động đặc quyền xuất hiện mà không có bằng chứng xác thực tương ứng.
-- Sử dụng phiên hoặc token sau sự kiện đáng lẽ phải thu hồi.
-- Ngoại lệ hết hạn nhưng vẫn có thể đăng nhập hoặc thực hiện hành động.
+- Multiple consecutive failed MFA attempts or user-rejected requests.
+- Enrollment of a new authenticator immediately prior to a privileged operation.
+- Account recovery followed by checking out multiple credentials.
+- Policy changes that allow weaker methods.
+- Sign-in via a rarely used local path.
+- Privileged actions appearing without corresponding authentication evidence.
+- Session or token usage after an event that should have triggered revocation.
+- Expired exceptions that still allow sign-in or action execution.
 
-Không dùng một tín hiệu đơn lẻ như địa chỉ IP mới để kết luận chắc chắn tài khoản đã bị chiếm. Kết hợp dữ liệu và điều tra theo ngữ cảnh, đồng thời áp dụng các biện pháp hạn chế phù hợp với mức rủi ro.
+Do not use a single signal such as a new IP address to conclude with certainty that an account has been compromised. Combine data and investigate in context while applying mitigation measures appropriate to the risk level.
 
-## 13. Tình huống: SSO thành công nhưng chưa đủ để checkout credential
+## 13. Scenario: Successful SSO Is Not Enough to Check Out a Credential
 
-Một kỹ sư đã đăng nhập hệ thống công ty từ đầu buổi sáng. Chiều cùng ngày, kỹ sư mở PAM portal để xử lý sự cố production.
+An engineer signed in to corporate systems early in the morning. Later that afternoon, the engineer opens the PAM portal to handle a production incident.
 
-Nếu portal chỉ kiểm tra rằng IdP trả về thành công, nó có thể tạo phiên từ một lần xác thực cũ hoặc không đạt mức bảo đảm cần cho quyền PAM.
+If the portal only checks that the IdP returned success, it may create a session from an old authentication or one that does not meet the assurance level required for PAM privileges.
 
-Một luồng phù hợp hơn:
+A better flow:
 
-1. Portal xác minh bằng chứng từ đúng IdP, đúng đối tượng nhận và đúng luồng.
-2. Portal kiểm tra mức và thời điểm xác thực theo chính sách đăng nhập.
-3. Nếu chưa đạt, portal yêu cầu phương thức phù hợp rồi mới tạo phiên.
-4. Kỹ sư gửi yêu cầu truy cập, được chủ hệ thống phê duyệt cho tài nguyên và khoảng thời gian cụ thể.
-5. Khi kỹ sư chọn checkout credential, backend kiểm tra yêu cầu, quyền, thời gian và tuổi của xác thực.
-6. Nếu bằng chứng đã quá cũ cho hành động này, portal yêu cầu step-up.
-7. Kết quả step-up được liên kết với hành động phía máy chủ; trước khi cấp credential, backend kiểm tra lại các điều kiện.
-8. Credential hoặc lease được cấp có thời hạn và việc sử dụng được ghi nhận theo chính sách.
+1. The portal verifies evidence from the right IdP, right audience, and right flow.
+2. The portal checks authentication level and timestamp against the sign-in policy.
+3. If insufficient, the portal requires an appropriate method before creating the session.
+4. The engineer submits an access request and receives approval from the system owner for a specific resource and time window.
+5. When the engineer selects credential checkout, the backend checks the request, permissions, time window, and authentication age.
+6. If the evidence is too old for this action, the portal requires step-up.
+7. The step-up result is bound to the server-side action; before issuing the credential, the backend re-verifies conditions.
+8. A time-bounded credential or lease is issued, and usage is recorded per policy.
 
-Nếu người dùng mất authenticator ở bước 6, quy trình phải chuyển sang tuyến khôi phục hoặc khẩn cấp được kiểm soát. Nhân viên hỗ trợ không được coi sự hiện diện của một phiên SSO là lý do đủ để tắt MFA và cấp quyền ngay.
+If the user loses their authenticator at step 6, the process must transition to a controlled recovery or emergency path. Support staff must not treat the presence of an SSO session as sufficient reason to disable MFA and grant access immediately.
 
-Sau khi kết thúc, việc đóng phiên portal và việc chấm dứt quyền trên đích phải được xử lý theo các vòng đời tương ứng. MFA tại portal không tự thu hồi một mật khẩu đã được tiết lộ.
+After completion, closing the portal session and terminating target privileges must follow their respective lifecycles. MFA at the portal does not automatically revoke a password that has already been disclosed.
 
-## 14. Kiểm chứng trước khi triển khai
+## 14. Pre-Deployment Verification
 
-Kiểm thử cần bao phủ cả trường hợp thành công, đường thất bại và các đường truy cập thay thế.
+Testing must cover success cases, failure paths, and alternative access paths.
 
-| Ca kiểm thử | Kết quả cần đạt |
+| Test Case | Expected Outcome |
 |---|---|
-| Chỉ có mật khẩu khi chính sách yêu cầu MFA | Không tạo được phiên có mức bảo đảm bắt buộc |
-| Có phiên SSO cũ | Không tự được coi là vừa thực hiện MFA |
-| Có bằng chứng từ sai issuer hoặc đối tượng nhận | Bị từ chối |
-| Client gửi mfa=true hoặc sửa trạng thái cục bộ | Không làm thay đổi trạng thái tin cậy phía máy chủ |
-| Phương thức không đáp ứng yêu cầu chống phishing | Không được dùng cho nhóm hành động yêu cầu mức đó |
-| User presence đạt nhưng user verification bắt buộc chưa đạt | Không được coi là đủ điều kiện |
-| Checkout credential khi xác thực đã quá cũ | Yêu cầu xác thực mới phù hợp |
-| Step-up xong nhưng hành động đổi tài nguyên hoặc quyền | Không tái sử dụng kết quả ngoài phạm vi đã ràng buộc |
-| API hoặc CLI thực hiện hành động tương đương | Áp dụng mức bảo đảm và cấp quyền phù hợp, không tạo đường bỏ qua |
-| Phiên hết hạn nhưng cookie vẫn còn trên trình duyệt | Backend từ chối |
-| Thêm authenticator từ phiên không đủ bảo đảm | Bị chặn hoặc chuyển sang tuyến xác minh phù hợp |
-| Recovery code đã dùng lại được gửi lần nữa | Bị từ chối theo thiết kế dùng một lần |
-| Dịch vụ MFA không khả dụng | Không tự hạ yêu cầu xác thực cho luồng thường |
-| Tài khoản bị khóa hoặc yếu tố bị báo mất | Các hành động và phiên liên quan được xử lý theo chính sách thu hồi |
-| Đăng xuất portal khi có phiên đích đang chạy | Kết quả đúng với chính sách đã công bố và có bằng chứng |
-| Log được kiểm tra sau các ca trên | Không chứa OTP, token, cookie hoặc credential có thể dùng lại |
+| Password only when policy requires MFA | Fails to create a session at the required assurance level |
+| Existing old SSO session | Not automatically treated as having just completed MFA |
+| Evidence from wrong issuer or audience | Rejected |
+| Client sends `mfa=true` or modifies local state | Does not alter server-side trusted state |
+| Method does not meet phishing-resistance requirement | Cannot be used for action groups requiring that level |
+| User presence met but required user verification not met | Not treated as eligible |
+| Credential checkout when authentication is too old | Requires appropriate fresh authentication |
+| Step-up completed but action changes resource or permissions | Result is not reused outside its bound scope |
+| API or CLI performing equivalent action | Enforces appropriate assurance level and authorization, creating no bypass path |
+| Session expired while cookie remains in browser | Rejected by backend |
+| Adding an authenticator from an insufficiently assured session | Blocked or routed to an appropriate verification path |
+| Previously used recovery code submitted again | Rejected per single-use design |
+| MFA service unavailable | Does not automatically downgrade authentication requirements for normal flows |
+| Account locked or factor reported lost | Related actions and sessions handled per revocation policy |
+| Portal sign-out while a target session is running | Outcome matches published policy with supporting evidence |
+| Logs inspected after the above cases | Contain no reusable OTPs, tokens, cookies, or credentials |
 
-MFA cho PAM portal cần được triển khai như một phần của chuỗi kiểm soát truy cập đặc quyền. Giá trị của nó nằm ở bằng chứng xác thực đáng tin cậy, mức bảo đảm phù hợp với hành động, phiên được giới hạn và quy trình khôi phục không làm mất các ràng buộc đã thiết kế.
+MFA for the PAM portal must be implemented as part of the privileged access control chain. Its value lies in trustworthy authentication evidence, assurance levels matched to actions, bounded sessions, and recovery workflows that preserve designed constraints.

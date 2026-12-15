@@ -1,23 +1,23 @@
-# SpEL injection: không để dữ liệu trở thành biểu thức thực thi trong Spring
+# SpEL injection: preventing data from becoming executable expressions in Spring
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **Spring Expression Language (SpEL)**, những nơi Spring có thể đánh giá biểu thức và vì sao dữ liệu do client kiểm soát không được trở thành **expression source**.
-2. Phân biệt **literal/value**, **SpEL expression**, **template expression** và **evaluation context**, đặc biệt khi sử dụng `SpelExpressionParser`, `@Value`, `@PreAuthorize` hoặc một tích hợp của Spring.
-3. Nhận diện luồng không an toàn `parseExpression(userInput)` và các biến thể nối chuỗi dữ liệu vào biểu thức, kể cả biểu thức được lưu trong database rồi chạy ở một job khác.
-4. Thay việc biên dịch expression từ client bằng **biểu thức cố định + biến `#name`**, hoặc tốt hơn là API có kiểu/DSL giới hạn khi tính năng chỉ cần lọc và lựa chọn nghiệp vụ.
-5. Giải thích sự khác biệt giữa `StandardEvaluationContext` và `SimpleEvaluationContext`, cùng giới hạn của việc hạn chế truy cập type, method, bean, property, constructor và object graph.
-6. Thiết kế authorization, schema validation, giới hạn tài nguyên, logging và kiểm thử xác minh dữ liệu không được nâng thành code ở bất kỳ tầng nào.
+1. Explain **Spring Expression Language (SpEL)**, where Spring can evaluate expressions, and why client-controlled data must not become the **expression source**.
+2. Distinguish **literal/value**, **SpEL expression**, **template expression**, and **evaluation context**, especially when using `SpelExpressionParser`, `@Value`, `@PreAuthorize`, or a Spring integration.
+3. Identify unsafe `parseExpression(userInput)` flows and variants that concatenate data into expressions, including expressions stored in a database and executed later in another job.
+4. Replace client-compiled expressions with **fixed expressions + `#name` variables**, or better yet a typed API/restricted DSL when the feature only needs business filtering and selection.
+5. Explain the difference between `StandardEvaluationContext` and `SimpleEvaluationContext`, along with the limits of restricting access to types, methods, beans, properties, constructors, and object graphs.
+6. Design authorization, schema validation, resource limits, logging, and tests verifying that data is never promoted to code at any layer.
 
-Bài thuộc chương **Expression injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module nghiên cứu injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi, bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS, prompt injection và các biện pháp tham số hóa, output encoding, kiểm thử, phòng vệ theo ngữ cảnh. Chủ đề trực tiếp của bài này là **SpEL injection**: giữ cú pháp biểu thức Spring ở nguồn đáng tin, không đưa chuỗi từ request, tài liệu, cấu hình người dùng hay hệ thống khác vào bộ đánh giá biểu thức như mã có thẩm quyền.
+This lesson belongs to the **Expression injection** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module examines injection when untrusted data is interpreted as commands, queries, or execution syntax, covering SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, prompt injection, as well as parameterization, output encoding, testing, and context-specific defenses. The direct topic of this lesson is **SpEL injection**: keeping Spring expression syntax in trusted sources, and not feeding strings from requests, documents, user configs, or other systems into the expression evaluator as authoritative code.
 
-## 1. SpEL là gì và tại sao injection có thể xảy ra?
+## 1. What is SpEL and why can injection happen?
 
-**SpEL** là một ngôn ngữ biểu thức được Spring Framework sử dụng trong những ngữ cảnh như cấu hình, truy cập thuộc tính object, điều kiện, lựa chọn dữ liệu và quy tắc bảo mật. Tập tính năng thực tế phụ thuộc **phiên bản Spring**, parser, evaluation context và thành phần tích hợp.
+**SpEL** is an expression language used by the Spring Framework in contexts such as configuration, object property access, conditions, data selection, and security rules. The exact feature set depends on the **Spring version**, parser, evaluation context, and integrating component.
 
-Ví dụ SpEL đơn giản:
+Simple SpEL examples:
 
 ~~~text
 1 + 2
@@ -27,54 +27,54 @@ active and score >= 10
 name == #requestedName
 ~~~
 
-Không nên coi SpEL chỉ là một “filter string” vô hại. Khi được dùng với một evaluation context giàu khả năng, ngôn ngữ biểu thức có thể hỗ trợ tham chiếu kiểu, gọi method, truy cập property, gọi constructor hoặc truy cập Spring bean nếu context cho phép.
+SpEL should not be treated as a harmless "filter string." When used with a feature-rich evaluation context, the expression language can support type references, method invocations, property access, constructor calls, or Spring bean access if the context permits it.
 
-Một ứng dụng có thể có nhu cầu hợp lệ: “lọc tài khoản theo tên”. Nếu backend viết **một biểu thức cố định** rồi truyền tên cần tìm dưới dạng giá trị, dữ liệu không làm đổi cú pháp. Ngược lại, nếu backend nhận nguyên expression từ request và gọi `parseExpression`, người dùng đã được quyền quyết định **cái gì sẽ được tính toán**.
+An application may have a legitimate requirement: "filter accounts by name." If the backend writes **a fixed expression** and passes the target name as a value, data does not alter syntax. Conversely, if the backend takes the entire expression from a request and calls `parseExpression`, the user has been given control over **what gets computed**.
 
-### Dấu hiệu nhận diện quan trọng
+### Key indicator
 
 ~~~java
-// Cần nghi ngờ khi expressionSource lấy từ nguồn chưa đáng tin.
+// Suspicious when expressionSource comes from an untrusted source.
 Expression expression = parser.parseExpression(expressionSource);
 Object result = expression.getValue(context, rootObject);
 ~~~
 
-Điểm nguy hiểm không nằm ở từ khóa `parseExpression` tự thân: SpEL là tính năng hợp pháp của Spring. Nó nằm ở **nguồn của expressionSource** và **quyền mà evaluation context trao cho expression**.
+The danger does not lie in the `parseExpression` keyword itself: SpEL is a legitimate Spring feature. It lies in the **origin of `expressionSource`** and the **privileges the evaluation context grants to the expression**.
 
-## 2. Các thành phần trong một lần đánh giá SpEL
+## 2. Components in a SpEL evaluation
 
 ~~~mermaid
 flowchart TD
-    A["HTTP / JSON / dữ liệu đã lưu"] --> B["Parse + validate schema"]
-    B --> C["Giá trị dữ liệu"]
-    D["Biểu thức SpEL cố định do code duyệt"] --> E["SpEL parser"]
+    A["HTTP / JSON / stored data"] --> B["Parse + validate schema"]
+    B --> C["Data values"]
+    D["Fixed SpEL expression approved by code"] --> E["SpEL parser"]
     E --> F["Compiled/parsed Expression"]
-    C --> G["Evaluation variables hoặc typed DTO"]
-    G --> H["EvaluationContext hạn chế"]
+    C --> G["Evaluation variables or typed DTO"]
+    G --> H["Restricted EvaluationContext"]
     F --> H
-    H --> I["Kết quả"]
-    J["Authorization + quyền với resources"] --> I
+    H --> I["Result"]
+    J["Authorization + resource permissions"] --> I
 ~~~
 
-Các khái niệm:
+Key concepts:
 
-| Thành phần | Mô tả | Ai được quyết định? |
+| Component | Description | Who decides? |
 |---|---|---|
-| Expression source | Chuỗi cú pháp như `name == #needle` | Code hoặc cấu hình thật sự đáng tin |
-| Parser | `SpelExpressionParser` chuyển source thành expression | Backend chọn và cấu hình |
-| Evaluation context | Giới hạn object, variables, property/method/type/bean resolution | Backend, không phải client |
-| Root object | Đối tượng làm dữ liệu đầu vào của expression | Backend chọn DTO/đối tượng đã lọc quyền |
-| Variable | Giá trị được tra qua `#name` | Có thể đến từ client **sau validation** |
-| Type/bean/method access | Khả năng gọi mã hoặc truy cập thành phần ứng dụng | Bị giới hạn theo nhu cầu; không tự cấp quyền |
-| Kết quả | Giá trị hoặc điều kiện sau đánh giá | Phải xác thực theo nghiệp vụ trước khi dùng tiếp |
+| Expression source | Syntax string like `name == #needle` | Code or genuinely trusted configuration |
+| Parser | `SpelExpressionParser` turning source into an expression | Chosen and configured by the backend |
+| Evaluation context | Limits objects, variables, property/method/type/bean resolution | Backend, not client |
+| Root object | Object serving as input data for the expression | Backend selects permission-filtered DTO/object |
+| Variable | Value looked up via `#name` | May come from client **after validation** |
+| Type/bean/method access | Ability to invoke code or access application components | Restricted as needed; does not grant authorization |
+| Result | Value or condition after evaluation | Must be validated per business logic before further use |
 
-Một expression có thể cố định nhưng **root object quá rộng** cũng mở ra rủi ro: biểu thức dù được duyệt vẫn có thể đọc thuộc tính nhạy cảm nếu backend truyền vào một service, security context hoặc entity có dữ liệu không thuộc quyền. Bảo vệ phải xét đồng thời **source, context, input và output**.
+Even with a fixed expression, an **overly broad root object** opens risk: a reviewed expression could still read sensitive properties if the backend passes a service, security context, or entity containing unauthorized data. Protection must address **source, context, input, and output** together.
 
-## 3. Thế nào là SpEL injection?
+## 3. What is SpEL injection?
 
-Một lỗ hổng thường xuất hiện khi **chuỗi có nguồn không tin cậy** được dùng làm biểu thức SpEL hoặc được nối vào một biểu thức do server tạo rồi parse lại. Khác với việc chọn một giá trị, điều này cho phép input ảnh hưởng tới **AST và hành vi của expression evaluator**.
+A vulnerability commonly arises when a **string from an untrusted source** is used as a SpEL expression or concatenated into a server-built expression and then parsed. Unlike selecting a value, this allows input to influence the **AST and behavior of the expression evaluator**.
 
-Ví dụ một endpoint dự kiến nhận `filter` với giá trị mô tả trạng thái:
+For example, an endpoint expects `filter` with a value describing status:
 
 ~~~json
 {
@@ -82,10 +82,10 @@ Ví dụ một endpoint dự kiến nhận `filter` với giá trị mô tả tr
 }
 ~~~
 
-Nhưng mã backend làm:
+But the backend code does:
 
 ~~~java
-// SAI: mọi chuỗi mà caller gửi sẽ được biên dịch như SpEL.
+// WRONG: any string sent by the caller is compiled as SpEL.
 String source = request.getFilter();
 SpelExpressionParser parser = new SpelExpressionParser();
 Expression expression = parser.parseExpression(source);
@@ -96,32 +96,32 @@ Boolean allowed = expression.getValue(
 );
 ~~~
 
-Người dùng không còn chỉ gửi trạng thái `active`; họ có thể gửi **một biểu thức khác**, chẳng hạn biểu thức boolean hay phép tính mà parser hỗ trợ. Nếu hệ thống còn cấp quyền gọi method/type/bean, bề mặt có thể rộng hơn nhiều so với thay đổi kết quả lọc.
+Users are no longer limited to sending the status `active`; they can send **a different expression**, such as a boolean expression or computation supported by the parser. If the system also permits method/type/bean calls, the surface can be much wider than altering filter results.
 
-### Ví dụ kiểm thử không gây tác động phá hoại
+### Non-destructive testing example
 
 ~~~text
-Đầu vào mong đợi: "active"
-Đầu vào trông như expression: "1 + 2"
+Expected input: "active"
+Expression-like input: "1 + 2"
 ~~~
 
-Trong đường code đang parse raw input như SpEL, chuỗi thứ hai có thể được đánh giá thành số `3` thay vì được hiểu là một giá trị status. Ví dụ này đủ chứng minh **ranh giới dữ liệu/cú pháp đã bị đảo** trong một hàm test kiểu `Object`; nó không tự chứng minh khả năng thực thi lệnh hệ điều hành.
+In a code path that parses raw input as SpEL, the second string can evaluate to the number `3` instead of being treated as a status value. This example is enough to prove the **data/syntax boundary is inverted** in an `Object`-typed test; it does not by itself prove OS command execution.
 
-Nếu code yêu cầu kết quả Boolean, biểu thức số có thể gây lỗi chuyển kiểu; điều đó không làm thiết kế an toàn. Một input khác có thể thuộc kiểu Boolean hoặc phù hợp ngữ cảnh mà application đang đánh giá.
+If the code requests a Boolean result, a numeric expression may cause a type conversion error; that does not make the design safe. Another input could be Boolean-typed or fit the context the application evaluates.
 
-## 4. Không nhầm parse expression và dùng giá trị làm variable
+## 4. Do not confuse parsing expressions with passing values as variables
 
-Hai cách viết có ý nghĩa bảo mật hoàn toàn khác nhau:
+Two ways of writing code have completely different security meanings:
 
 ~~~java
-// SAI: client được quyết định cả biểu thức.
+// WRONG: the client decides the entire expression.
 Expression e = parser.parseExpression(requestedText);
 
-// ĐÚNG HƯỚNG: expression source là hằng số do code định nghĩa.
+// RIGHT DIRECTION: expression source is a constant defined in code.
 Expression e = parser.parseExpression("name == #requestedName");
 ~~~
 
-Ở cách thứ hai, `#requestedName` là một **variable reference cố định trong cú pháp**, còn giá trị được gán riêng trong evaluation context:
+In the second approach, `#requestedName` is a **fixed variable reference in the syntax**, while the value is assigned separately in the evaluation context:
 
 ~~~java
 EvaluationContext context =
@@ -131,9 +131,9 @@ context.setVariable("requestedName", validatedName);
 Boolean matched = e.getValue(context, accountView, Boolean.class);
 ~~~
 
-Đây là một hình thức **tách dữ liệu khỏi biểu thức**, tương tự về mục tiêu với parameter binding trong SQL hoặc XPath variable binding. Tuy nhiên, **API SpEL không đồng nhất với prepared statement SQL**: không nên coi `#name` là cơ chế bảo vệ mọi chức năng của engine nếu expression source, root object hoặc context vẫn bị client kiểm soát.
+This is a form of **separating data from the expression**, similar in goal to SQL parameter binding or XPath variable binding. However, the **SpEL API is not identical to SQL prepared statements**: `#name` should not be viewed as protecting every engine feature if the expression source, root object, or context remains client-controlled.
 
-### Một giá trị chứa cú pháp vẫn chỉ là giá trị
+### A value containing syntax remains just a value
 
 ~~~text
 requestedName = "O'Neil"
@@ -141,13 +141,13 @@ requestedName = "1 + 2"
 requestedName = "name == 'alice'"
 ~~~
 
-Khi từng chuỗi được truyền dưới dạng giá trị cho biến `#requestedName`, biểu thức `name == #requestedName` chỉ so sánh `name` với **chuỗi nguyên văn**. Không có lần parse mới đối với nội dung của biến trong thiết kế này.
+When each string is passed as the value for variable `#requestedName`, the expression `name == #requestedName` only compares `name` against the **literal string**. There is no new parse of the variable's content in this design.
 
-**Cảnh báo:** nếu ở bước sau code lại lấy `context.getVariable("requestedName")`, biến thành chuỗi expression và gọi `parseExpression`, ranh giới sẽ bị phá ở bước sau. Phải kiểm tra **toàn bộ luồng dữ liệu**.
+**Warning:** if later code calls `context.getVariable("requestedName")`, treats it as an expression string, and calls `parseExpression`, the boundary is broken at that later step. You must inspect the **entire data flow**.
 
-## 5. Ví dụ Java: expression cố định + SimpleEvaluationContext
+## 5. Java example: fixed expression + SimpleEvaluationContext
 
-Ví dụ dưới dùng một DTO nhỏ, chỉ đưa vào evaluator trường dữ liệu cần so sánh. Java 17 và phiên bản Spring Framework phù hợp với các API SpEL được minh họa.
+The example below uses a small DTO, passing only the field needed for comparison into the evaluator. Java 17 and a Spring Framework version compatible with the illustrated SpEL APIs are assumed.
 
 ~~~java
 import org.springframework.expression.EvaluationContext;
@@ -156,7 +156,7 @@ import org.springframework.expression.spel.standard.SpelExpressionParser;
 import org.springframework.expression.spel.support.SimpleEvaluationContext;
 
 public final class SafeCustomerMatcher {
-    // Biểu thức do developer quyết định, không nhận từ request.
+    // Expression decided by the developer, not received from requests.
     private static final Expression NAME_EQUALS =
         new SpelExpressionParser().parseExpression(
             "name == #requestedName"
@@ -182,11 +182,11 @@ public final class SafeCustomerMatcher {
             throw new IllegalArgumentException("Invalid name");
         }
 
-        // Context chỉ hỗ trợ data binding ở mức truy cập đọc.
+        // Context supports only read-level data binding.
         EvaluationContext ctx =
             SimpleEvaluationContext.forReadOnlyDataBinding().build();
 
-        // rawName là giá trị; nó không được chèn vào expression text.
+        // rawName is a value; it is not inserted into expression text.
         ctx.setVariable("requestedName", rawName);
         Boolean result = NAME_EQUALS.getValue(
             ctx,
@@ -198,7 +198,7 @@ public final class SafeCustomerMatcher {
 }
 ~~~
 
-Ví dụ:
+Example usage:
 
 ~~~java
 SafeCustomerMatcher matcher = new SafeCustomerMatcher();
@@ -210,38 +210,38 @@ boolean second = matcher.matches(customer, "1 + 2");
 // first == true; second == false.
 ~~~
 
-Trong mã trên:
+In the code above:
 
-1. `NAME_EQUALS` được tạo **một lần từ chuỗi hằng số**.
-2. Client chỉ có khả năng cung cấp giá trị của `requestedName`, đã được kiểm tra kiểu và độ dài.
-3. DTO chỉ có property `name`; không đưa bean factory, datasource hoặc entity chứa bí mật vào root object.
-4. `SimpleEvaluationContext.forReadOnlyDataBinding()` dùng mức truy cập property phục vụ data binding và hạn chế nhiều tính năng nâng cao so với `StandardEvaluationContext`.
-5. Context mới được tạo theo lần gọi; không tái sử dụng context mutable cùng các biến khác nhau giữa nhiều request.
-6. Quyền xem customer **chưa được chứng minh** bởi `matches`. Tầng gọi phải xác nhận người dùng được truy cập customer đó trước khi đưa nó vào evaluation.
+1. `NAME_EQUALS` is created **once from a constant string**.
+2. The client can only supply the value of `requestedName`, which has been type- and length-checked.
+3. The DTO has only the `name` property; no bean factory, datasource, or secret-bearing entity is placed in the root object.
+4. `SimpleEvaluationContext.forReadOnlyDataBinding()` uses property access suited for data binding and restricts many advanced features compared to `StandardEvaluationContext`.
+5. A fresh context is created per call; do not reuse a mutable context with different variables across multiple requests.
+6. Permission to view the customer is **not proved** by `matches`. The caller layer must verify the user may access that customer before passing it into evaluation.
 
-Nếu nghiệp vụ chỉ cần so sánh tên, mã Java đơn giản `customer.getName().equals(rawName)` thường **dễ hiểu và ít rủi ro hơn SpEL**. Ví dụ dùng SpEL để chỉ ra phương pháp khi hệ thống thực sự cần language này.
+If business logic only requires comparing a name, plain Java code `customer.getName().equals(rawName)` is usually **easier to understand and lower-risk than SpEL**. The example uses SpEL to show the technique when the system genuinely needs the language.
 
-## 6. SimpleEvaluationContext và StandardEvaluationContext
+## 6. SimpleEvaluationContext and StandardEvaluationContext
 
-Spring cung cấp các mô hình evaluation context với mức năng lực khác nhau.
+Spring provides evaluation context models with different capability levels.
 
-| Khía cạnh | StandardEvaluationContext | SimpleEvaluationContext |
+| Aspect | StandardEvaluationContext | SimpleEvaluationContext |
 |---|---|---|
-| Mục đích | Đánh giá SpEL đầy đủ, linh hoạt | Tập tính năng giới hạn cho data binding |
-| Root/variables | Có | Có, trong giới hạn context |
-| Property access | Có thể cấu hình resolver | Cấu hình qua builders cho data binding / property access |
-| Type reference | Có thể khả dụng qua type locator | Không hỗ trợ các tham chiếu type như context đầy đủ |
-| Constructor invocation | Có khả năng theo cấu hình engine | Không hỗ trợ constructor references |
-| Bean references | Có thể dùng khi có BeanResolver | Không hỗ trợ bean references |
-| Method invocation | Có trong context đầy đủ | Chỉ khi cấu hình phương án cho phép, ví dụ instance methods |
-| Trường hợp nên dùng | Biểu thức đáng tin và cần tính năng đầy đủ | Biểu thức được duyệt cần quyền biểu thức hẹp |
+| Purpose | Full, flexible SpEL evaluation | Restricted feature set for data binding |
+| Root/variables | Yes | Yes, within context limits |
+| Property access | Configurable resolvers | Configured via builders for data binding / property access |
+| Type reference | Available via type locator | Does not support type references like the full context |
+| Constructor invocation | Capable depending on engine config | Does not support constructor references |
+| Bean references | Usable when a BeanResolver is present | Does not support bean references |
+| Method invocation | Present in full context | Only when explicitly configured, e.g., instance methods |
+| Recommended use case | Trusted expressions requiring full features | Approved expressions needing narrow expression privileges |
 
-`SimpleEvaluationContext` là **phòng vệ chiều sâu**, không phải chứng minh rằng mọi expression do user viết đều an toàn. Nó vẫn là một expression evaluator với quyền truy cập những property/operation đã bật. Nếu dữ liệu trong root object chứa thông tin nhạy cảm, người dùng được quyền viết expression tự do vẫn có thể ảnh hưởng cách truy xuất những thông tin đó hoặc tiêu thụ tài nguyên.
+`SimpleEvaluationContext` is **defense in depth**, not proof that arbitrary user-written expressions are safe. It remains an expression evaluator with access to enabled properties/operations. If data in the root object holds sensitive information, a user permitted to write arbitrary expressions can still influence how that information is retrieved or consume resources.
 
-### Ví dụ nguy hiểm khi dùng StandardEvaluationContext
+### Dangerous example using StandardEvaluationContext
 
 ~~~java
-// SAI nếu rawExpression đến từ client.
+// WRONG if rawExpression comes from the client.
 StandardEvaluationContext ctx =
     new StandardEvaluationContext(sensitiveService);
 
@@ -250,36 +250,36 @@ Object value = new SpelExpressionParser()
     .getValue(ctx);
 ~~~
 
-Context đầy đủ có thể hỗ trợ lời gọi method, property traversal và các tính năng khác. Trên một số môi trường, hỗ trợ type reference/constructor/bean resolver còn mở bề mặt đáng kể. Mức tác động phụ thuộc Spring version, cấu hình context, root object và quyền của tiến trình.
+The full context can support method calls, property traversal, and other features. In some environments, type reference/constructor/bean resolver support exposes a substantial surface. Actual impact depends on Spring version, context configuration, root object, and process privileges.
 
-Không nên hiểu rằng `new StandardEvaluationContext()` tự động cho mọi expression quyền đọc bất kỳ Spring bean: **bean access thường cần `BeanResolver` thích hợp**. Cũng không suy ra rằng mọi chuỗi expression là remote code execution; cần đánh giá khả năng của context thực tế.
+Do not assume `new StandardEvaluationContext()` automatically lets every expression read any Spring bean: **bean access typically requires an appropriate `BeanResolver`**. Nor should you assume every expression string equals remote code execution; evaluate the capabilities of the actual context.
 
-## 7. Những cú pháp SpEL cho thấy đây không chỉ là tìm kiếm string
+## 7. SpEL syntax showing this is not just string searching
 
-Một vài ví dụ minh họa **khả năng ngôn ngữ** theo ngữ cảnh engine hỗ trợ:
+A few examples illustrate **language capabilities** depending on what the engine context supports:
 
 ~~~text
-name                   // truy cập property trên root object
-#requestedName         // giá trị variable
-name == #requestedName // so sánh
+name                   // property access on root object
+#requestedName         // variable value
+name == #requestedName // comparison
 score > 10             // boolean expression
-T(java.lang.Math).abs(-7) // tham chiếu type và gọi method tĩnh
+T(java.lang.Math).abs(-7) // type reference and static method call
 new java.lang.String('demo') // constructor expression
 ~~~
 
-Những cú pháp cuối nhằm giải thích **tính năng của SpEL**, không phải một danh sách phép toán được phép cho client. Với `StandardEvaluationContext` có đủ resolver, chúng có thể được hỗ trợ; `SimpleEvaluationContext` giới hạn type/constructor references.
+The final syntaxes explain **SpEL features**, not a list of operations allowed for clients. With a `StandardEvaluationContext` having sufficient resolvers, they can be supported; `SimpleEvaluationContext` restricts type/constructor references.
 
-Nếu một expression được phép tham chiếu object hay class nhạy cảm, khả năng đọc property hoặc gọi method có thể làm tăng hậu quả. Vì thế:
+If an expression is allowed to reference sensitive objects or classes, property reads or method invocations can increase impact. Therefore:
 
-- Không để user kiểm soát `T(...)` type names hoặc constructor source.
-- Không cấp `BeanResolver` cho expression không cần bean.
-- Không đưa datasource, service, credentials, request/response hoặc application context vào root nếu không thực sự cần.
-- Không mở method invocation nếu chỉ cần đọc một property có kiểu.
-- Không giả định cấm một vài từ như `T(`, `new` hoặc `class` là biện pháp hoàn chỉnh.
+- Do not let users control `T(...)` type names or constructor sources.
+- Do not attach a `BeanResolver` for expressions that do not need beans.
+- Do not pass datasource, services, credentials, request/response, or application context as root unless truly needed.
+- Do not enable method invocation if only reading a typed property is required.
+- Do not assume banning a few tokens like `T(`, `new`, or `class` is a complete defense.
 
-## 8. ParserContext và template expressions: một ranh giới dễ nhầm
+## 8. ParserContext and template expressions: an easily confused boundary
 
-SpEL có thể được dùng dưới dạng **biểu thức thuần** hoặc **template expression** nhúng giữa văn bản. Ví dụ dùng parser với `ParserContext.TEMPLATE_EXPRESSION`:
+SpEL can be used as a **pure expression** or a **template expression** embedded in text. Example using the parser with `ParserContext.TEMPLATE_EXPRESSION`:
 
 ~~~java
 import org.springframework.expression.Expression;
@@ -293,12 +293,12 @@ Expression template = parser.parseExpression(
 );
 ~~~
 
-Với template parser context tiêu chuẩn, `#{...}` xác định **đoạn SpEL cần đánh giá**, còn phần văn bản ngoài delimiters là literal. Nhưng nếu **cả template source** lấy từ user, user có thể tác động tới chỗ đặt delimiters và nội dung expressions.
+With the standard template parser context, `#{...}` identifies the **SpEL segment to evaluate**, while text outside the delimiters is literal. But if the **entire template source** comes from the user, the user can influence where delimiters are placed and the expression content.
 
-Thiết kế phù hợp:
+Appropriate design:
 
 ~~~java
-// Template cố định.
+// Fixed template.
 Expression template = parser.parseExpression(
     "Hello #{#displayName}",
     new TemplateParserContext()
@@ -311,12 +311,12 @@ context.setVariable("displayName", validatedName);
 String output = template.getValue(context, String.class);
 ~~~
 
-Lúc này tên người dùng là **variable value**, không được parse lại để tìm `#{...}`. Nếu nội dung của `validatedName` là một chuỗi trông như template syntax, nó vẫn là dữ liệu khi được chèn qua variable ở lần đánh giá này.
+Here the user's name is a **variable value**, not re-parsed for `#{...}`. If `validatedName` contains a string resembling template syntax, it remains data when inserted via the variable during this evaluation.
 
-### Không tự nối template source từ request
+### Do not concatenate template sources from requests
 
 ~~~java
-// SAI nếu rawDisplayName do client điều khiển.
+// WRONG if rawDisplayName is client-controlled.
 String templateText = "Hello " + rawDisplayName;
 Expression template = parser.parseExpression(
     templateText,
@@ -324,13 +324,13 @@ Expression template = parser.parseExpression(
 );
 ~~~
 
-Nếu một giá trị chứa cú pháp template mà evaluator nhận diện, data có thể được nâng thành expression. Điều này khác với việc biểu thức cố định tham chiếu biến `#displayName`.
+If a value contains template syntax recognized by the evaluator, data can be promoted to an expression. This differs from a fixed expression referencing `#displayName`.
 
-**Lưu ý:** delimiter mặc định `#{...}` của SpEL template context không giống mọi biểu thức template của mọi hệ thống. Thymeleaf, JSP EL, Spring Security và các thành phần tích hợp có cú pháp/đường đánh giá khác nhau; phải kiểm tra chính nơi phát sinh evaluation sink.
+**Note:** the default `#{...}` delimiter of SpEL template context is not identical to every template expression across all systems. Thymeleaf, JSP EL, Spring Security, and integrations have different syntaxes/evaluation paths; inspect the exact evaluation sink.
 
-## 9. @Value và cấu hình Spring: khi nào phải xem như nguồn code?
+## 9. @Value and Spring configuration: when must it be treated as code source?
 
-Trong Spring, annotation `@Value` có thể dùng **placeholder** hoặc **SpEL**:
+In Spring, the `@Value` annotation can use a **placeholder** or **SpEL**:
 
 ~~~java
 @Value("#{2 * 3}")
@@ -340,42 +340,42 @@ private int computed;
 private String plainText;
 ~~~
 
-Cũng có cấu hình theo cơ chế **property placeholder**:
+There is also configuration via **property placeholders**:
 
 ~~~java
 @Value("${app.display-name:Default Application}")
 private String applicationName;
 ~~~
 
-Ở đây `${app.display-name:Default Application}` là cú pháp property placeholder của Spring, **không phải chính biểu thức SpEL `#{...}`**. Cần phân biệt property resolution với expression evaluation, lưu ý rằng một số tích hợp có thể xử lý nhiều giai đoạn và cách cấu hình cụ thể có thể khác giữa các phiên bản Spring.
+Here `${app.display-name:Default Application}` is Spring property placeholder syntax, **not the `#{...}` SpEL expression itself**. Distinguish property resolution from expression evaluation, noting that some integrations process multiple stages and exact configuration details can vary across Spring versions.
 
-Trong ứng dụng thực:
+In real applications:
 
-- `@Value("#{...}")` có thể được đánh giá khi Spring tạo/configure bean, tùy nơi annotation được xử lý.
-- Một chuỗi cấu hình có nội dung giống expression **không mặc định** được parse thành SpEL ở mọi API; nguy cơ xuất hiện ở **đường code biến chuỗi thành expression source**.
-- Nếu hệ thống cho tenant/admin chỉnh những cấu hình được dùng làm SpEL source, đây là một bề mặt code-selection/expression-injection cần model quyền riêng.
-- Không nên đưa input HTTP trực tiếp vào quá trình tạo/đánh giá cấu hình expression.
-- Không dùng phép thay chuỗi trong `@Value` template để ghép tên class, bean hoặc property path tùy ý từ user.
+- `@Value("#{...}")` can be evaluated when Spring creates/configures beans, depending on where the annotation is processed.
+- A config string containing expression-like content is **not by default** parsed as SpEL in every API; risk arises in **code paths that turn strings into expression sources**.
+- If the system allows tenants/admins to edit configs used as SpEL source, that is a code-selection/expression-injection surface requiring its own permission model.
+- HTTP input should not be fed directly into creating/evaluating expression configuration.
+- Do not use string substitution in `@Value` templates to assemble arbitrary class names, bean names, or property paths from users.
 
-Chọn **kiểu cấu hình có schema rõ** (enum, boolean, integer, list các lựa chọn hợp lệ) thay vì lưu nguyên SpEL string nếu nghiệp vụ chỉ cần một giá trị.
+Choose **clearly schema-typed configuration** (enum, boolean, integer, list of valid choices) instead of storing raw SpEL strings when business logic only needs a value.
 
-## 10. @PreAuthorize và biểu thức bảo mật: không trộn cú pháp với dữ liệu
+## 10. @PreAuthorize and security expressions: do not mix syntax with data
 
-Spring Security có thể dùng SpEL hoặc các biểu thức theo cơ chế method security cho annotation như `@PreAuthorize`:
+Spring Security can use SpEL or method-security expressions for annotations such as `@PreAuthorize`:
 
 ~~~java
 @PreAuthorize("hasAuthority('REPORT_EXPORT')")
 public byte[] exportReport(String reportId) {
-    // Implementation cần kiểm quyền trên chính reportId nếu chính sách yêu cầu.
+    // Implementation must check permission on reportId itself if policy requires.
     return service.export(reportId);
 }
 ~~~
 
-Biểu thức trong annotation được viết **tĩnh trong source code**, nên client không trực tiếp chọn expression source trong ví dụ. Nếu các thành phần security expression references được framework cung cấp như `authentication`, `principal` hoặc method parameters, kết quả còn phụ thuộc cấu hình security.
+The expression in the annotation is written **statically in source code**, so the client does not directly choose the expression source in this example. If security expression references provided by the framework such as `authentication`, `principal`, or method parameters are used, results also depend on security configuration.
 
-### Phân biệt kiểm tra capability và object authorization
+### Distinguishing capability checks from object authorization
 
-Một người có authority `REPORT_EXPORT` chưa chắc có quyền xuất **mọi report ID**:
+Someone holding the `REPORT_EXPORT` authority does not necessarily have permission to export **every report ID**:
 
 ~~~java
 @PreAuthorize(
@@ -387,52 +387,52 @@ public byte[] exportReport(String reportId) {
 }
 ~~~
 
-Ví dụ giả định Spring Security method security được bật, bean `reportAccess` có sẵn cho expression handler và `canExport` kiểm tra resource/tenant trên backend. Đây là **biểu thức cố định** do developer viết; `#reportId` là method argument data, không phải SpEL source do client tự tạo.
+The example assumes Spring Security method security is enabled, the `reportAccess` bean is available to the expression handler, and `canExport` checks resource/tenant on the backend. This is a **fixed expression** written by the developer; `#reportId` is method argument data, not client-generated SpEL source.
 
-Không xây annotation/security expression bằng cách nối `reportId` từ request thành string rồi parse trong một authorization evaluator tùy biến. Không dùng một biểu thức hợp lệ để suy ra user được quyền nạp mọi bean hoặc đọc mọi property. Nếu dự án sử dụng cấu trúc permission rules động do admin cấu hình, cần ranh giới và quy trình phê duyệt riêng.
+Do not build annotations/security expressions by concatenating `reportId` from the request into a string and parsing it in a custom authorization evaluator. Do not assume a valid expression allows a user to load any bean or read any property. If a project uses admin-configured dynamic permission rules, dedicated boundaries and an approval workflow are required.
 
-## 11. BeanResolver, type access và root object: hạn chế bề mặt thực thi
+## 11. BeanResolver, type access, and root object: limiting the execution surface
 
-Trong evaluation context mạnh, expression có thể truy cập properties và gọi methods; một số context được cấu hình với `BeanResolver` để tham chiếu bean. Các quyền này cần được xem như **khả năng thực thi** hơn là tiện ích string formatting.
+In a powerful evaluation context, expressions can access properties and call methods; some contexts are configured with a `BeanResolver` to reference beans. These privileges must be viewed as **execution capabilities** rather than string formatting utilities.
 
 ~~~java
-// Minh họa context có root là một đối tượng có nhiều quyền.
+// Illustrates a context whose root is an object with broad privileges.
 StandardEvaluationContext ctx =
     new StandardEvaluationContext(applicationService);
 ~~~
 
-Nếu `applicationService` có public methods thao tác file, database hoặc tài khoản, expression evaluator giàu khả năng có thể mở ra đường truy cập không dành cho người dùng. Những biện pháp giảm bề mặt:
+If `applicationService` has public methods manipulating files, databases, or accounts, a capable expression evaluator can open access paths not intended for users. Measures to reduce the surface:
 
-1. **Không truyền root object nhạy cảm.** Chuyển sang DTO chỉ chứa các field đã được phép.
-2. **Dùng SimpleEvaluationContext** theo nhu cầu data binding nếu ứng dụng cần expression đơn giản.
-3. **Không cài BeanResolver** nếu chức năng không sử dụng bean references.
-4. **Không bật method invocation tùy ý** nếu chỉ cần so sánh thuộc tính.
-5. **Không dùng StandardEvaluationContext** cho raw expression do client tự viết; tách quyền của context khỏi quyền của request.
-6. **Hạn chế type/package resolution và property access** trong những trường hợp biểu thức được tin cậy nhưng cần sandbox tương đối; phải kiểm chứng bằng test theo phiên bản.
+1. **Do not pass sensitive root objects.** Switch to a DTO containing only approved fields.
+2. **Use SimpleEvaluationContext** suited to data binding needs if the application needs simple expressions.
+3. **Do not install a BeanResolver** if the feature does not use bean references.
+4. **Do not enable arbitrary method invocation** if only property comparison is required.
+5. **Do not use StandardEvaluationContext** for client-written raw expressions; separate context privileges from request privileges.
+6. **Restrict type/package resolution and property access** when expressions are trusted yet need relative sandboxing; verify with version-specific tests.
 
-Ngay cả một context giới hạn vẫn có thể cần bảo vệ **CPU, thời gian đánh giá và số lần truy cập dữ liệu**. Chỉ dựa vào một danh sách API bị tắt mà không giới hạn nguồn dữ liệu và tài nguyên không phải một thiết kế toàn diện.
+Even a restricted context may still need protection for **CPU, evaluation time, and data access count**. Relying only on a list of disabled APIs without bounding data sources and resources is not a comprehensive design.
 
-## 12. Nối chuỗi vào biểu thức: “escape nháy” không phải binding
+## 12. String concatenation into expressions: "escaping quotes" is not binding
 
-Một lỗi phổ biến xuất hiện khi developer muốn so sánh với một tên do request cung cấp:
+A common flaw appears when developers want to compare against a request-supplied name:
 
 ~~~java
-// SAI: rawName trở thành một phần của SpEL source.
+// WRONG: rawName becomes part of the SpEL source.
 String source = "name == '" + rawName + "'";
 Expression expression = parser.parseExpression(source);
 ~~~
 
-Với dữ liệu hợp lệ như `O'Neil`, một literal được đặt trong nháy đơn đã có thể gây lỗi parse nếu không xử lý escape. Một chuỗi trông giống biểu thức còn có thể khiến parser diễn giải sai ý định ban đầu.
+With valid data like `O'Neil`, a single-quoted literal can already cause parse errors if unescaped. A string looking like an expression can make the parser misinterpret the original intent.
 
-**Tự escape các dấu nháy không phải giải pháp ưu tiên** vì:
+**Manually escaping quotes is not the preferred solution** because:
 
-- Phải biết đúng ngữ pháp literal của phiên bản SpEL, kể cả template context và các bước decoding.
-- Có thể có nhiều lớp parser; dữ liệu được escape cho một ngữ cảnh không an toàn ở ngữ cảnh khác.
-- Tên property, method hoặc type không phải string literal; escaping literal không bảo vệ chúng.
-- Nếu một thư viện tiện ích giải mã hay tái parse sau đó, escape trước có thể mất tác dụng.
-- Việc escape không kiểm quyền trên root object hoặc những method mà expression được phép gọi.
+- You must know the exact literal grammar of the SpEL version, including template contexts and decoding steps.
+- Multiple parser layers may exist; data escaped for one context is unsafe in another.
+- Property, method, or type names are not string literals; literal escaping does not protect them.
+- If a utility library decodes or re-parses later, prior escaping can be undone.
+- Escaping does not enforce permissions on the root object or methods the expression can invoke.
 
-Giải pháp là **biểu thức cố định và variable value**:
+The solution is **fixed expressions and variable values**:
 
 ~~~java
 Expression expression =
@@ -446,7 +446,7 @@ Boolean found =
     expression.getValue(context, approvedCustomerView, Boolean.class);
 ~~~
 
-Nếu logic chỉ so sánh string đơn giản, **không dùng SpEL** còn dễ review hơn:
+If the logic is only simple string comparison, **not using SpEL** is even easier to review:
 
 ~~~java
 boolean found =
@@ -456,14 +456,14 @@ boolean found =
     );
 ~~~
 
-Nguyên tắc: **chỉ dùng expression evaluator khi thật sự cần một ngôn ngữ biểu thức**, và không nâng dữ liệu lên vai trò cú pháp chỉ để tiết kiệm vài dòng code.
+Principle: **only use an expression evaluator when an expression language is genuinely required**, and do not promote data to syntax just to save a few lines of code.
 
-## 13. Vì sao blacklist và regex không giải quyết được SpEL injection?
+## 13. Why blacklists and regex do not solve SpEL injection
 
-Giả sử một API cho phép người dùng gửi raw expression, rồi backend loại vài token:
+Suppose an API allows users to submit raw expressions, and the backend strips a few tokens:
 
 ~~~java
-// SAI: ví dụ kiểm tra blacklist mang tính minh họa.
+// WRONG: illustrative blacklist check.
 if (rawExpression.contains("T(") ||
     rawExpression.contains("new ") ||
     rawExpression.contains("@")) {
@@ -472,21 +472,21 @@ if (rawExpression.contains("T(") ||
 Expression expression = parser.parseExpression(rawExpression);
 ~~~
 
-Vấn đề:
+Problems:
 
-1. SpEL là một ngôn ngữ thực sự: nhiều biểu thức **không chứa những từ khóa bị chặn** vẫn làm đổi logic.
-2. Chuỗi có thể đi qua JSON/URL decoding, Unicode escapes, normalization, template parsing hoặc nguồn dữ liệu khác trước khi được đánh giá.
-3. Một token có ý nghĩa khác nhau giữa expression string, template expression, property reference và method invocation.
-4. Phiên bản Spring và những extension/custom resolvers có thể hỗ trợ cú pháp hoặc chức năng khác.
-5. Blacklist không giải quyết quyền của root object, method, bean, type hoặc dữ liệu kết quả.
+1. SpEL is a real language: many expressions **without the blocked keywords** still alter logic.
+2. Strings can undergo JSON/URL decoding, Unicode escapes, normalization, template parsing, or other data sources before evaluation.
+3. A token has different meanings across expression strings, template expressions, property references, and method invocations.
+4. Spring versions and extensions/custom resolvers may support additional syntax or functions.
+5. Blacklists do not address permissions on the root object, methods, beans, types, or result data.
 
-Regex chỉ cho phép chữ, số hoặc dấu chấm cũng không chứng minh an toàn: một **property path hợp lệ về định dạng** vẫn có thể chỉ tới object nhạy cảm. Cần **allowlist về ngữ nghĩa**, không chỉ xác minh biểu diễn string.
+A regex allowing only letters, digits, or dots does not prove safety either: a **syntactically valid property path** can still point to a sensitive object. You need a **semantic allowlist**, not merely string representation checks.
 
-Một regex có thể là lớp **validation phụ** cho một alias nghiệp vụ như `status`, nhưng không nên được sử dụng để biện hộ cho `parseExpression(userString)`.
+A regex can act as **secondary validation** for a business alias like `status`, but should not be used to justify `parseExpression(userString)`.
 
-## 14. Nếu người dùng cần lọc động: dùng DSL có giới hạn
+## 14. If users need dynamic filtering: use a restricted DSL
 
-Nhiều ứng dụng dùng SpEL vì muốn nhận từ client một “biểu thức lọc” linh hoạt. Thực tế tính năng có thể chỉ cần:
+Many applications adopt SpEL because they want to accept a flexible "filter expression" from the client. In reality, the feature may only need:
 
 ~~~json
 {
@@ -496,7 +496,7 @@ Nhiều ứng dụng dùng SpEL vì muốn nhận từ client một “biểu th
 }
 ~~~
 
-Thay vì client gửi:
+Instead of having the client send:
 
 ~~~json
 {
@@ -504,15 +504,15 @@ Thay vì client gửi:
 }
 ~~~
 
-hãy tạo một **domain-specific language (DSL)** nhỏ với schema tường minh:
+create a small **domain-specific language (DSL)** with an explicit schema:
 
 ~~~text
 field    ∈ {status, category, priority}
 operator ∈ {eq, neq}
-value    phải đúng kiểu và enum/range theo field
+value    must match type and enum/range per field
 ~~~
 
-Sau đó server tự xử lý:
+Then the server handles it directly:
 
 ~~~java
 public record FilterRequest(
@@ -558,11 +558,11 @@ public final class SafeFilter {
 }
 ~~~
 
-`SafeItem` là DTO giả định của hệ thống với các getter `getStatus()` và `getCategory()`. Để chạy production, thêm validation theo enum/kiểu từng field, giới hạn số lượng filter, kiểm soát logic AND/OR và quyền đối với những field được phép xem. Ví dụ code **không cần gọi SpEL** vì nghiệp vụ không đòi ngôn ngữ đủ mạnh.
+`SafeItem` is a hypothetical system DTO with `getStatus()` and `getCategory()` getters. For production, add per-field enum/type validation, limit the number of filters, control AND/OR logic, and check permissions for viewable fields. The code example **does not need SpEL** because the business logic does not demand a full expression language.
 
-### Nếu cần nhiều điều kiện
+### If multiple conditions are needed
 
-Thay vì chuỗi SpEL tự do, định nghĩa cấu trúc JSON rõ ràng:
+Instead of free-form SpEL strings, define a clear JSON structure:
 
 ~~~json
 {
@@ -573,26 +573,26 @@ Thay vì chuỗi SpEL tự do, định nghĩa cấu trúc JSON rõ ràng:
 }
 ~~~
 
-Server cần giới hạn độ sâu AST, số node, field, operators, kiểu và chi phí truy vấn; kết hợp bộ lọc người dùng với **authorization scope** bắt buộc. Có thể biên dịch DSL thành Java predicate, Criteria API, MongoDB filter builder hoặc expression **do server kiểm soát**. Không xây SpEL source bằng cách nối raw JSON field/operator để “chuyển đổi” DSL.
+The server must limit AST depth, node count, fields, operators, types, and query cost; combine user filters with a mandatory **authorization scope**. You can compile the DSL into Java predicates, Criteria API, MongoDB filter builders, or **server-controlled** expressions. Do not construct SpEL source by concatenating raw JSON fields/operators to "translate" the DSL.
 
-## 15. Nếu bắt buộc chọn expression: map exact key sang biểu thức tĩnh
+## 15. If selecting an expression is unavoidable: map exact keys to static expressions
 
-Một hệ thống có thể cần 3 quy tắc được duyệt:
+A system might need 3 approved rules:
 
-| Key client | Ý nghĩa nghiệp vụ | Biểu thức do server sở hữu |
+| Client key | Business meaning | Server-owned expression |
 |---|---|---|
-| `isActive` | Tài khoản đang hoạt động | `active == true` |
-| `hasScore` | Điểm đạt ngưỡng | `score >= #minimumScore` |
-| `nameMatch` | Tên bằng chuỗi yêu cầu | `name == #requestedName` |
+| `isActive` | Account is active | `active == true` |
+| `hasScore` | Score meets threshold | `score >= #minimumScore` |
+| `nameMatch` | Name equals requested string | `name == #requestedName` |
 
-Không làm:
+Do not do:
 
 ~~~java
-// SAI: client tự chọn expression source.
+// WRONG: the client chooses the expression source.
 Expression selected = parser.parseExpression(request.getExpression());
 ~~~
 
-Hãy dùng exact mapping:
+Use exact mapping:
 
 ~~~java
 import java.util.Map;
@@ -623,22 +623,22 @@ public final class ExpressionRegistry {
 }
 ~~~
 
-Các expressions được parse **từ chuỗi hằng số** khi khởi tạo registry. Việc đưa values cho `#minimumScore` hoặc `#requestedName` phải theo type/schema tương ứng và sử dụng evaluation context hạn chế. Nếu người dùng không có quyền dùng rule `hasScore`, backend phải kiểm **quyền** ngoài việc key tồn tại trong map.
+Expressions are parsed **from constant strings** when initializing the registry. Supplying values for `#minimumScore` or `#requestedName` must follow corresponding types/schemas and use a restricted evaluation context. If a user lacks permission to use the `hasScore` rule, the backend must check **authorization** in addition to the key existing in the map.
 
-Không lấy `request.rule` rồi tự nối `"." + request.field` vào expression, không thêm package prefix và không fallback sang `parseExpression(request.rule)` nếu key không được tìm thấy.
+Do not take `request.rule` and concatenate `"." + request.field` into the expression, do not prepend a package prefix, and do not fall back to `parseExpression(request.rule)` if the key is not found.
 
-## 16. Không để client chọn object graph để evaluation
+## 16. Do not let clients choose the object graph for evaluation
 
-Giả sử expression source đã cố định:
+Suppose the expression source is already fixed:
 
 ~~~text
 name == #requestedName
 ~~~
 
-Nhưng code lại đưa một entity rất lớn làm root object:
+Yet the code passes a huge entity as the root object:
 
 ~~~java
-// Cần xem xét: service/entity có thể chứa nhiều dữ liệu hơn expression cần.
+// Worth reviewing: service/entity may contain more data than the expression needs.
 Expression expression = parser.parseExpression(
     "name == #requestedName"
 );
@@ -649,9 +649,9 @@ Boolean result = expression.getValue(
 );
 ~~~
 
-Nếu expression hoàn toàn cố định như ví dụ này, bản thân nó không cho user tự duyệt các field khác. Nhưng thiết kế **root object quá rộng** làm gia tăng tác động khi expression hoặc framework thay đổi, khi có custom resolver/method, hoặc khi có bug cho phép chọn biểu thức khác.
+If the expression is completely fixed as in this example, it does not by itself let the user browse other fields. However, designing an **overly broad root object** magnifies impact when expressions or frameworks change, when custom resolvers/methods exist, or if a bug allows selecting a different expression.
 
-Ưu tiên tạo DTO nhỏ:
+Prefer creating a small DTO:
 
 ~~~java
 public final class CustomerNameView {
@@ -667,73 +667,73 @@ public final class CustomerNameView {
 }
 ~~~
 
-Quy tắc:
+Rules:
 
-- Đánh giá trên dữ liệu đã được **ủy quyền** để đọc.
-- Chỉ đưa các property thực sự cần thiết.
-- Không truyền `ApplicationContext`, repository, service có quyền ghi, file handle, credential hoặc object từ request vào root nếu không cần.
-- Đừng chuyển raw HTTP object thành `EvaluationContext` cho expression do user chọn.
-- Nếu expression cần gọi method, cân nhắc thay bằng pure function của backend với input/output có kiểu.
+- Evaluate on data already **authorized** for reading.
+- Include only truly necessary properties.
+- Do not pass `ApplicationContext`, repositories, write-capable services, file handles, credentials, or request objects into the root unnecessarily.
+- Do not turn raw HTTP objects into an `EvaluationContext` for user-selected expressions.
+- If an expression needs to call a method, consider replacing it with a backend pure function with typed input/output.
 
-**Bảo vệ bằng context không thể thay kiểm tra permission**; DTO chứa dữ liệu đúng kiểu nhưng thuộc tenant khác vẫn là rò rỉ quyền.
+**Context protection cannot replace permission checks**; a DTO containing correctly typed data from another tenant is still an authorization leak.
 
-## 17. Type resolution, property access, assignment và side effects
+## 17. Type resolution, property access, assignment, and side effects
 
-SpEL có ngữ pháp cho property references, method invocation, type references và các thao tác khác phụ thuộc context. Trong một số trường hợp, expression còn có thể gán giá trị cho property hoặc ảnh hưởng object state nếu evaluator và accessor cho phép.
+SpEL has syntax for property references, method invocations, type references, and other operations depending on context. In some cases, expressions can also assign values to properties or affect object state if the evaluator and accessors allow it.
 
-### Rủi ro cần đánh giá
+### Risks to evaluate
 
-| Khả năng | Ví dụ bề mặt | Hướng giảm rủi ro |
+| Capability | Example surface | Risk mitigation |
 |---|---|---|
-| Property traversal | Đọc nested properties trên object root | DTO nhỏ, accessor hạn chế |
-| Method invocation | Gọi method public có side effects | Không bật nếu không cần; factory/pure data API |
-| Type reference | Tham chiếu type trong runtime | Context hạn chế, expression tĩnh |
-| Constructor | Tạo object trong evaluation | Không cho biểu thức người dùng chọn constructor |
-| Bean access | Tham chiếu bean nếu BeanResolver có mặt | Không cấu hình nếu không cần |
-| Assignment | Thay đổi property/variable nếu context cho phép | Read-only context, immutable DTO |
-| Collection/projection | Duyệt nhiều phần tử lớn | Giới hạn input và độ phức tạp |
-| Expression chaining | Truy cập nhiều tầng object | Giới hạn object graph và AST |
+| Property traversal | Reading nested properties on root object | Small DTO, restricted accessors |
+| Method invocation | Calling public methods with side effects | Disable if unneeded; factory/pure data API |
+| Type reference | Referencing types at runtime | Restricted context, static expressions |
+| Constructor | Instantiating objects during evaluation | Do not let user expressions choose constructors |
+| Bean access | Referencing beans if BeanResolver is present | Do not configure unless needed |
+| Assignment | Modifying properties/variables if context allows | Read-only context, immutable DTO |
+| Collection/projection | Iterating over many large elements | Input and complexity limits |
+| Expression chaining | Accessing multiple object layers | Bound object graph and AST |
 
-Một số kiểm soát kỹ thuật có thể tùy chỉnh:
+Technical controls that can be customized:
 
-- PropertyAccessors và MethodResolvers do server định nghĩa.
-- TypeLocator/constructor resolvers theo policy.
-- BeanResolver chỉ nếu biểu thức được tin cậy cần sử dụng bean.
-- Chế độ read-only data binding cho những trường hợp chỉ cần đọc property.
-- Không expose extension functions hoặc object root có khả năng thực hiện I/O.
+- Server-defined PropertyAccessors and MethodResolvers.
+- Policy-driven TypeLocator/constructor resolvers.
+- BeanResolver only if trusted expressions require beans.
+- Read-only data binding mode when only property reads are needed.
+- Do not expose extension functions or root objects capable of I/O.
 
-Tuy nhiên, **không nên thử biến StandardEvaluationContext thành sandbox tổng quát cho raw SpEL từ internet** chỉ bằng cách tắt vài resolver. Một biểu thức dù chỉ đọc dữ liệu vẫn có thể gây tốn tài nguyên hoặc truy cập thuộc tính không được phép nếu mô hình dữ liệu quá rộng. Giải pháp dễ kiểm soát hơn thường là **không nhận raw SpEL từ client**.
+However, **do not try to turn StandardEvaluationContext into a general sandbox for raw SpEL from the internet** simply by disabling a few resolvers. Even a read-only expression can consume excessive resources or access unauthorized properties if the data model is too broad. The easier-to-verify solution is usually **not accepting raw SpEL from clients**.
 
-## 18. Spring Data, Security, Integration và template: kiểm tra đúng sink
+## 18. Spring Data, Security, Integration, and templates: inspect the exact sink
 
-Trong hệ sinh thái Spring, SpEL được các framework tích hợp với cách sử dụng khác nhau. Có nơi biểu thức được khai báo ở source code, có nơi cấu hình được tải từ file/database, có nơi chỉ nội suy giá trị trong một đoạn query hay template.
+Across the Spring ecosystem, SpEL is integrated by frameworks in different ways. In some places expressions are declared in source code, in others configuration is loaded from files/databases, and in others values are merely interpolated into a query or template.
 
-Ví dụ những vị trí nên rà soát:
+Examples of places to review:
 
-| Thành phần | Khả năng xuất hiện SpEL | Câu hỏi cần hỏi |
+| Component | Possibility of SpEL | Question to ask |
 |---|---|---|
-| Spring Core `SpelExpressionParser` | Parse một source string | Source string từ đâu, context cho phép gì? |
-| Spring `@Value` | Cấu hình expression trong bean definitions | Ai được sửa cấu hình, khi nào evaluate? |
-| Spring Security `@PreAuthorize` | Authorization expression được khai báo | Expression có cố định và kiểm resource không? |
-| Spring Data | Một số cơ chế query có hỗ trợ expression | Đoạn nào là expression source, đoạn nào chỉ là bound parameter? |
-| Spring Integration | Một số router/filter/transformer dùng expression | Có nạp rule do user tạo và context có quyền gì? |
-| Template/email/report subsystem | Có thể dùng SpEL hoặc language khác | Template source có đáng tin không? Delimiters nào được parse? |
+| Spring Core `SpelExpressionParser` | Parses a source string | Where does the source string come from, and what does the context allow? |
+| Spring `@Value` | Expression configuration in bean definitions | Who can edit config, and when is it evaluated? |
+| Spring Security `@PreAuthorize` | Declared authorization expression | Is the expression fixed and does it check the resource? |
+| Spring Data | Some query mechanisms support expressions | Which part is expression source, and which is only a bound parameter? |
+| Spring Integration | Some routers/filters/transformers use expressions | Are user-created rules loaded and what privileges does the context have? |
+| Template/email/report subsystem | May use SpEL or another language | Is the template source trusted? Which delimiters are parsed? |
 
-**Không kết luận mọi nơi có chuỗi `#{...}` đều là cùng một sink.** Một thư viện có thể coi ký tự đó là literal, thư viện khác đánh giá SpEL, hoặc chỉ đánh giá trong cấu hình cụ thể. Phải xác định code path từ **nguồn dữ liệu** tới **parser thực sự**.
+**Do not conclude that every place with `#{...}` is the same sink.** One library may treat those characters as literals, another evaluates SpEL, or only evaluates under specific configuration. You must trace the code path from **data source** to the **actual parser**.
 
-### Một ví dụ Spring Data cần phân biệt
+### A Spring Data distinction to note
 
-Một repository query có thể sử dụng parameter binding với driver/ORM để truyền giá trị. Đó là **khả năng của tầng query**, khác với việc framework có hỗ trợ SpEL để tính một phần biểu thức. Không nên:
+A repository query can use parameter binding with the driver/ORM to pass values. That is a **query-layer capability**, distinct from whether the framework supports SpEL to compute part of an expression. Do not:
 
-1. Tạo SQL/HQL query text bằng cách nối input.
-2. Tạo SpEL source bằng cách nối input rồi để nó sinh query text.
-3. Cho client chọn tên property, entity hoặc method expression tùy ý.
+1. Build SQL/HQL query text by concatenating input.
+2. Build SpEL source by concatenating input and letting it generate query text.
+3. Let clients choose arbitrary property names, entities, or method expressions.
 
-Nếu tính năng là tìm kiếm dữ liệu, ưu tiên builder/parameter binding và authorization của hệ database. SpEL variables không biến một chuỗi SQL động trở thành prepared statement; đó là **hai ranh giới khác nhau**.
+If the feature is searching data, prefer builders/parameter binding and database authorization. SpEL variables do not turn a dynamic SQL string into a prepared statement; those are **two different boundaries**.
 
-## 19. Output encoding và SpEL injection là hai vấn đề khác nhau
+## 19. Output encoding and SpEL injection are two separate issues
 
-Giả sử SpEL template cố định tạo một chuỗi hiển thị:
+Suppose a fixed SpEL template produces a display string:
 
 ~~~java
 Expression template = parser.parseExpression(
@@ -743,22 +743,22 @@ Expression template = parser.parseExpression(
 String message = template.getValue(context, String.class);
 ~~~
 
-Biến `#displayName` được truyền như giá trị nên không thay đổi cú pháp SpEL. Tuy nhiên, `message` có thể chứa ký tự như `<`, `>`, `&` từ input; nếu sau đó frontend đưa chuỗi vào **HTML markup** không được encode, vẫn có nguy cơ XSS.
+The `#displayName` variable is passed as a value so it does not alter SpEL syntax. However, `message` may contain characters like `<`, `>`, `&` from input; if the frontend later inserts the string into unencoded **HTML markup**, XSS risk remains.
 
-| Ranh giới | Phòng vệ |
+| Boundary | Defense |
 |---|---|
-| Dữ liệu → SpEL evaluator | Expression cố định + variable binding |
-| Kết quả → HTML text | HTML output encoding hoặc DOM text APIs |
-| Kết quả → HTML attribute | Encoding phù hợp attribute và dấu nháy |
-| Kết quả → SQL | SQL parameter binding |
-| Kết quả → OS process | Argument list + option/permission policy |
-| Kết quả → LLM/agent | Dữ liệu không tự thành instruction; quyền tool ở backend |
+| Data → SpEL evaluator | Fixed expression + variable binding |
+| Result → HTML text | HTML output encoding or DOM text APIs |
+| Result → HTML attribute | Attribute-appropriate encoding and quoting |
+| Result → SQL | SQL parameter binding |
+| Result → OS process | Argument list + option/permission policy |
+| Result → LLM/agent | Data does not become instruction; tool permissions in backend |
 
-Không dùng HTML encoding để chống SpEL injection: HTML entities và cú pháp SpEL khác nhau. Ngược lại, SpEL variable binding không tự encode HTML output.
+Do not use HTML encoding to prevent SpEL injection: HTML entities and SpEL syntax are different. Conversely, SpEL variable binding does not automatically HTML-encode output.
 
-## 20. Second-order SpEL injection: dữ liệu đã lưu sau này thành biểu thức
+## 20. Second-order SpEL injection: stored data later becoming an expression
 
-Một hệ thống có thể lưu “tên điều kiện”, “bộ lọc” hoặc “email template” vào database:
+A system may store "condition names," "filters," or "email templates" in a database:
 
 ~~~json
 {
@@ -768,26 +768,26 @@ Một hệ thống có thể lưu “tên điều kiện”, “bộ lọc” ho
 }
 ~~~
 
-Lúc lưu, các trường có thể được ghi bằng prepared SQL statement hoàn toàn an toàn. Nhưng một job chạy sau đó có thể viết:
+At write time, fields may be saved completely safely using a prepared SQL statement. Yet a job running later might write:
 
 ~~~java
-// SAI: expressionSource lấy từ database không trở thành đáng tin.
+// WRONG: expressionSource retrieved from database does not become trusted.
 String expressionSource = persistedRule.getFilter();
 Expression expression =
     new SpelExpressionParser().parseExpression(expressionSource);
 Object result = expression.getValue(context, customer);
 ~~~
 
-Đây là **second-order SpEL injection/unsafe expression evaluation**: lỗ hổng xuất hiện khi dữ liệu được **đọc lại** và đưa vào parser, không nhất thiết lúc lưu.
+This is **second-order SpEL injection / unsafe expression evaluation**: the vulnerability manifests when data is **read back** and passed to the parser, not necessarily when stored.
 
-Giải pháp:
+Solution:
 
 ~~~java
-// Rule lưu alias nghiệp vụ, không lưu arbitrary SpEL source.
+// Rule stores a business alias, not arbitrary SpEL source.
 String ruleKey = persistedRule.getRuleKey();
 Expression expression = ExpressionRegistry.select(ruleKey);
 
-// Context chỉ chứa dữ liệu mà job đã được quyền xử lý.
+// Context contains only data the job is authorized to process.
 EvaluationContext context =
     SimpleEvaluationContext.forReadOnlyDataBinding().build();
 context.setVariable("requestedName", validatedStoredName);
@@ -796,17 +796,17 @@ Boolean accepted =
     expression.getValue(context, authorizedCustomerView, Boolean.class);
 ~~~
 
-Job phải kiểm tra:
+The job must verify:
 
-1. Rule key thuộc allowlist **hiện hành**; config cũ có thể chứa alias đã bị thu hồi.
-2. Người/tenant sở hữu job vẫn có quyền dùng rule và truy cập dữ liệu tại **thời điểm thực thi**.
-3. Giá trị dữ liệu vẫn đúng schema; không tin rằng database chỉ chứa đầu vào từ API mới.
-4. Template expression source, nếu cần, được chọn từ template đã được duyệt, không từ chuỗi người dùng lưu sẵn.
-5. Không có fallback từ lookup rule thất bại sang `parseExpression(rawStoredRule)`.
+1. The rule key belongs to the **current** allowlist; old configs may hold revoked aliases.
+2. The user/tenant owning the job still has permission to use the rule and access the data at **execution time**.
+3. Data values still match the schema; do not assume the database only holds inputs from the latest API.
+4. Template expression sources, if needed, are chosen from approved templates, not pre-stored user strings.
+5. There is no fallback from a failed rule lookup to `parseExpression(rawStoredRule)`.
 
-## 21. Canonicalization: validate sau khi parse, không nâng độ tin cậy
+## 21. Canonicalization: validate after parsing, do not elevate trust
 
-Một request HTTP, JSON hoặc file có thể biểu diễn cùng ký tự theo nhiều cách. Ví dụ:
+An HTTP request, JSON, or file can represent the same characters in multiple ways. For example:
 
 ~~~json
 {
@@ -814,44 +814,44 @@ Một request HTTP, JSON hoặc file có thể biểu diễn cùng ký tự theo
 }
 ~~~
 
-Sau JSON parsing, `displayName` trở thành chuỗi `O'Neil`. Nếu một lớp kiểm tra raw JSON tìm literal dấu nháy trước parse, kết quả có thể khác giá trị thực sự được truyền tới expression evaluator.
+After JSON parsing, `displayName` becomes the string `O'Neil`. If a check inspects raw JSON looking for literal quotes before parsing, the result can differ from the value actually passed to the expression evaluator.
 
-Quy tắc:
+Rules:
 
-1. Parse theo đúng giao thức; xác định **giá trị sau parse** mà ứng dụng sử dụng.
-2. Validate kiểu `string`, enum, length, số, boolean và nested object theo hợp đồng.
-3. Không decode lần hai sau validation trừ khi thiết kế giao thức yêu cầu và quy tắc được kiểm soát.
-4. Không loại bỏ/escape ký tự có ý nghĩa chỉ để tạo cảm giác an toàn; bind dưới dạng giá trị.
-5. Với alias nghiệp vụ, canonicalization phải có quy tắc rõ và **không đổi alias thành expression source**.
-6. Nếu dữ liệu từ XML, queue, CSV hoặc database sau này được đưa sang SpEL, coi đó vẫn là nguồn không tin cậy.
+1. Parse strictly per protocol; identify the **post-parse value** the application uses.
+2. Validate type `string`, enum, length, number, boolean, and nested objects per contract.
+3. Do not decode a second time after validation unless protocol design requires it and rules are controlled.
+4. Do not strip/escape meaningful characters just to feel safe; bind them as values.
+5. For business aliases, canonicalization must follow clear rules and **never turn an alias into an expression source**.
+6. If data from XML, queues, CSV, or databases later feeds into SpEL, treat it as still untrusted.
 
-Ví dụ string `"1 + 2"` có thể là **tên hiển thị hợp lệ** và không cần bị cấm. Vấn đề xảy ra khi ứng dụng gọi `parseExpression` trên nó, không phải sự tồn tại của dấu `+`.
+For instance, the string `"1 + 2"` can be a **valid display name** and need not be banned. The problem happens when the application calls `parseExpression` on it, not because the `+` character exists.
 
-## 22. Kiểm soát tài nguyên và độ phức tạp của expression
+## 22. Controlling resources and expression complexity
 
-Ngay cả một biểu thức không có khả năng gọi method nhạy cảm vẫn có thể tiêu tốn CPU hoặc bộ nhớ nếu được phép duyệt nhiều phần tử, thực hiện thao tác lặp gián tiếp hoặc xử lý object graph lớn. Việc parse/evaluate expression trong một request hot path còn có thể tăng độ trễ và tạo tải lớn khi nhiều request đồng thời.
+Even an expression unable to call sensitive methods can consume CPU or memory if permitted to iterate many elements, perform indirect loops, or traverse a large object graph. Parsing/evaluating expressions on a request hot path can also increase latency and create heavy load under concurrent requests.
 
-Những điều cần xem xét:
+Considerations:
 
-- **Giới hạn số biểu thức được phép:** registry chỉ chứa vài expression đã kiểm thử sẽ dễ kiểm soát hơn một language đầy đủ.
-- **Giới hạn input:** độ dài string, số phần tử collection, kích thước DTO, depth và số rule trong một request.
-- **Giới hạn output:** không cho kết quả là tập object quá lớn hoặc toàn bộ entity nhạy cảm.
-- **Cache parsed expressions cố định:** tránh parse lặp lại source không đổi; cache không phải chỗ lưu raw expression từ user.
-- **Không bật tính năng cần nhiều quyền** như method/constructor/bean access khi không cần.
-- **Giới hạn thời gian và tài nguyên:** timeout ở HTTP layer không nhất thiết dừng được mọi phép tính bên trong một thread; khi cần thực thi logic cấu hình phức tạp, cân nhắc worker tách biệt, deadline và quota có thể thực thi thực sự.
-- **Kiểm thử chi phí:** dữ liệu đầu vào lớn hoặc nhiều nested collection có thể làm biểu thức chậm dù không tạo ra command injection.
+- **Limit the number of allowed expressions:** a registry containing a few tested expressions is far easier to control than a full language.
+- **Limit inputs:** string length, collection element count, DTO size, depth, and rules per request.
+- **Limit outputs:** do not allow results to be huge object sets or entire sensitive entities.
+- **Cache fixed parsed expressions:** avoid repeatedly parsing unchanging sources; the cache is not a place to store raw user expressions.
+- **Do not enable high-privilege features** such as method/constructor/bean access when unneeded.
+- **Time and resource limits:** an HTTP-layer timeout does not necessarily stop every computation inside a thread; when running complex config logic, consider isolated workers, enforceable deadlines, and quotas.
+- **Cost testing:** large inputs or deeply nested collections can slow down expressions even without command injection.
 
-### SpEL compilation không phải cơ chế bảo mật
+### SpEL compilation is not a security mechanism
 
-Một số phiên bản Spring hỗ trợ chế độ biên dịch biểu thức nhằm tối ưu hiệu năng trong những trường hợp tương thích. **Biên dịch không làm một expression không tin cậy trở nên an toàn.** Nguồn expression và quyền context vẫn phải được kiểm soát. Không sử dụng việc compiled/cached như chứng cứ đã parameterize.
+Some Spring versions support an expression compilation mode to optimize performance in compatible cases. **Compilation does not make an untrusted expression safe.** Expression source and context permissions must still be controlled. Do not cite compiled/cached status as evidence of parameterization.
 
-### Reuse parsed expression và reuse evaluation context khác nhau
+### Reusing parsed expressions vs. reusing evaluation contexts
 
-`Expression` được tạo từ **source cố định** có thể được giữ để tái sử dụng nếu API và cách sử dụng phù hợp. Ngược lại, một `EvaluationContext` lưu variables/root objects mutable theo request không nên được chia sẻ tùy tiện giữa nhiều tenant/user hoặc threads. Nếu context bị tái sử dụng sai, giá trị của request này có thể ảnh hưởng request khác dù expression không bị injection.
+An `Expression` created from a **fixed source** can be retained for reuse if the API and usage permit. Conversely, a mutable `EvaluationContext` storing per-request variables/root objects should not be arbitrarily shared across tenants/users or threads. If a context is improperly reused, values from one request can leak into another even without expression injection.
 
-## 23. Kiểm thử tự động: giá trị không được parse lại
+## 23. Automated testing: values must not be re-parsed
 
-Ví dụ JUnit 5 kiểm tra `SafeCustomerMatcher` ở mục 5. Giả định các class được khai báo cùng module test hoặc import đúng package.
+JUnit 5 example testing `SafeCustomerMatcher` from section 5. Assumes classes are declared in the same test module or properly imported.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -910,9 +910,9 @@ class SafeCustomerMatcherTest {
 }
 ~~~
 
-Các test này chứng minh **biểu thức cố định chỉ so sánh giá trị nguyên văn** theo API được thiết kế. Chúng chưa chứng minh toàn hệ thống không có `parseExpression(userInput)` ở endpoint, job hay framework khác. Cần thêm test tích hợp tại source-to-sink boundary.
+These tests prove the **fixed expression only compares literal values** per the designed API. They do not prove the rest of the system lacks `parseExpression(userInput)` in another endpoint, job, or framework. Integration tests at source-to-sink boundaries are still required.
 
-### Kiểm tra rule alias và không có fallback
+### Testing rule aliases and absence of fallback
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -957,11 +957,11 @@ class ExpressionRegistryTest {
 }
 ~~~
 
-Trong các unit test này, chuỗi `T(java.lang.Math).abs(-7)` là một ví dụ **vô hại để kiểm tra rằng expression-looking text không được coi là rule alias**. Không cần thử thực thi payload gây hại hoặc đụng đến hệ thống production.
+In these unit tests, the string `T(java.lang.Math).abs(-7)` is a **benign example checking that expression-looking text is not treated as a rule alias**. There is no need to run harmful payloads or touch production systems.
 
-### Negative test cho capability của SimpleEvaluationContext
+### Negative test for SimpleEvaluationContext capabilities
 
-Nếu dự án đặt tiêu chuẩn rằng context dùng cho user-facing filters không được resolve type references, có thể viết test về **capability**:
+If a project sets a standard that contexts used for user-facing filters must not resolve type references, a **capability** test can be written:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -990,129 +990,129 @@ class EvaluationContextCapabilityTest {
 }
 ~~~
 
-Test này đánh giá **một đặc tính** của context trong Spring version đang dùng. Nó không có nghĩa chỉ cần chọn `SimpleEvaluationContext` là có thể nhận và thực thi tùy ý mọi expression của người dùng. Nguyên tắc chính vẫn là không cho nguồn không tin cậy quyết định expression source.
+This test evaluates **one specific property** of the context in the current Spring version. It does not mean choosing `SimpleEvaluationContext` alone makes it safe to accept and execute arbitrary user expressions. The main principle remains preventing untrusted sources from determining the expression source.
 
-## 24. Ma trận kiểm thử SpEL injection và authorization
+## 24. SpEL injection and authorization test matrix
 
-| Tình huống | Giá trị hoặc đường đi | Kết quả mong đợi |
+| Scenario | Value or path | Expected outcome |
 |---|---|---|
-| So sánh bình thường | `requestedName = "alice"` | Chỉ khớp tên tương ứng |
-| Tên có dấu nháy | `O'Neil` | Không lỗi parse, vẫn so sánh nguyên văn |
-| Chuỗi nhìn giống biểu thức | `1 + 2` | Không được đánh giá như phép cộng |
-| Chuỗi giống predicate | `name == 'alice'` | Không đổi source/logic |
-| Alias không tồn tại | `rule="custom"` | Từ chối, không parse raw rule |
-| Alias trùng cú pháp SpEL | `rule="T(...)"` | Bị từ chối như unknown alias |
-| User gửi type expression | Một field data có `T(...)` | Không có quyền type resolution từ giá trị |
-| User gửi template delimiter | `displayName` có `#{...}` | Chỉ là chuỗi, không parse lần hai |
-| Root object nhiều field | Có trường secret/PII | Evaluator chỉ nhận DTO có quyền |
-| Bean reference | Expression ngoài danh sách muốn tham chiếu bean | Không được đưa vào evaluator |
-| Method có side effects | Handler có method ghi file/DB | Không được gọi qua user expression |
-| JSON escape | `O\u0027Neil` | Parse rồi bind giá trị nguyên văn |
-| Kiểu sai | Object/array thay string | Schema từ chối |
-| Input dài bất thường | Chuỗi vượt giới hạn | Từ chối trước evaluation |
-| Boolean string | `"false"` thay boolean | Schema xử lý đúng kiểu, không truthiness ngầm |
-| Tenant khác | Cùng tên, khác tenant | Không đánh giá/đọc resource ngoài quyền |
-| Rule cần quyền cao | Alias hợp lệ nhưng user thiếu capability | Từ chối trước khi chạy |
-| Spring Security | `reportId` thuộc tenant khác | Authorization check thất bại |
-| Cấu hình đã lưu | String từ DB được dùng lại trong job | Revalidate, chọn rule từ registry |
-| Plugin/context tùy biến | Custom method/property resolver được bật | Chỉ mở khả năng đã review |
-| Nhiều request đồng thời | Values khác nhau trên shared service | Không lẫn variables giữa user |
-| Đầu ra HTML | Tên chứa HTML markup | Output encoding phù hợp |
-| Dữ liệu lớn | Collection/root có số phần tử lớn | Có hạn mức/điều kiện dữ liệu |
+| Normal comparison | `requestedName = "alice"` | Matches only the corresponding name |
+| Name with apostrophe | `O'Neil` | No parse error, still compared literally |
+| Expression-looking string | `1 + 2` | Not evaluated as addition |
+| Predicate-looking string | `name == 'alice'` | Does not alter source/logic |
+| Nonexistent alias | `rule="custom"` | Rejected, does not parse raw rule |
+| Alias matching SpEL syntax | `rule="T(...)"` | Rejected as unknown alias |
+| User submits type expression | Data field contains `T(...)` | No type resolution capability from value |
+| User submits template delimiter | `displayName` contains `#{...}` | Remains string, not parsed a second time |
+| Root object with many fields | Contains secret/PII fields | Evaluator receives only authorized DTO |
+| Bean reference | Out-of-list expression tries to reference bean | Not passed to evaluator |
+| Method with side effects | Handler has file/DB write method | Cannot be invoked via user expression |
+| JSON escape | `O\u0027Neil` | Parsed then bound literally |
+| Wrong type | Object/array instead of string | Rejected by schema |
+| Unusually long input | String exceeds limit | Rejected before evaluation |
+| Boolean string | `"false"` instead of boolean | Schema handles strict type, no implicit truthiness |
+| Different tenant | Same name, different tenant | Does not evaluate/read unauthorized resource |
+| Privileged rule | Valid alias but user lacks capability | Rejected before execution |
+| Spring Security | `reportId` belongs to another tenant | Authorization check fails |
+| Stored config | DB string reused in job | Revalidated, rule selected from registry |
+| Custom plugin/context | Custom method/property resolver enabled | Only reviewed capabilities exposed |
+| Concurrent requests | Different values on shared service | No variable cross-contamination between users |
+| HTML output | Name contains HTML markup | Appropriate output encoding |
+| Large data | Collection/root has many elements | Quotas/data bounds enforced |
 
-### Bất biến cốt lõi cần assert
+### Core invariants to assert
 
-1. **Expression source không phụ thuộc vào request, dữ liệu đã lưu hoặc output của mô hình AI.**
-2. Biến từ client chỉ được truyền như **giá trị** qua API context, không qua string interpolation vào source.
-3. **Các rules được chọn từ exact allowlist**; không có fallback sang parser nhận arbitrary text.
-4. **EvaluationContext có quyền tối thiểu**, không lộ service/database/bean không cần thiết.
-5. **Authorization được kiểm tra độc lập**, trước khi lấy dữ liệu nhạy cảm hoặc chạy action đặc quyền.
-6. Output được bảo vệ theo sink tiếp theo; SpEL binding không tự ngăn XSS, SQL hay shell injection.
+1. **The expression source does not depend on requests, stored data, or AI model output.**
+2. Client variables are passed only as **values** through context APIs, never via string interpolation into source.
+3. **Rules are selected from an exact allowlist**; no fallback to a parser accepting arbitrary text.
+4. **EvaluationContext holds minimal privileges**, exposing no unnecessary services/databases/beans.
+5. **Authorization is checked independently**, before retrieving sensitive data or running privileged actions.
+6. Output is protected per downstream sink; SpEL binding does not automatically prevent XSS, SQL, or shell injection.
 
-## 25. Kiểm thử tích hợp ở những nơi Spring tự đánh giá expression
+## 25. Integration testing where Spring evaluates expressions automatically
 
-SpEL có thể được đánh giá gián tiếp qua framework. Một số kiểm thử unit của parser không đủ để chứng minh request đi đúng đường. Hãy kiểm tra những vị trí sau tùy stack:
+SpEL can be evaluated indirectly by the framework. Parser unit tests alone do not prove requests take the right path. Check these locations depending on your stack:
 
-**Spring Security:** tạo fixture gồm hai tenant, một user có quyền đọc, một user có quyền export và report thuộc tenant khác. Kiểm tra `@PreAuthorize` hoặc permission evaluator không cấp quyền chỉ vì `reportId` hợp lệ về định dạng. Đừng chỉ assert mã HTTP: xem record/field nào được đọc hoặc xuất.
+**Spring Security:** create a fixture with two tenants, one user with read permission, one with export permission, and a report belonging to another tenant. Verify `@PreAuthorize` or permission evaluators do not grant access just because `reportId` is validly formatted. Do not assert HTTP status codes alone: inspect which records/fields are read or exported.
 
-**Spring `@Value` và configuration:** nếu một phần cấu hình được cấp từ database/config service, xác định chuỗi nào là literal, chuỗi nào được Spring đánh giá như SpEL và ai có thể thay đổi cấu hình. Kiểm tra config sai không làm nạp type/bean hoặc chạy expression ngoài danh sách.
+**Spring `@Value` and configuration:** if part of configuration comes from a database/config service, identify which strings are literals, which are evaluated by Spring as SpEL, and who can modify configs. Verify bad configs cannot load types/beans or run unapproved expressions.
 
-**Spring Data:** bảo đảm tham số tìm kiếm đi qua cơ chế bind của ORM/database; nếu có SpEL trong query definition, expression source phải nằm trong code đáng tin và không lắp raw user input vào HQL/SQL text sau đánh giá.
+**Spring Data:** ensure search parameters go through ORM/database binding; if SpEL is used in query definitions, the expression source must reside in trusted code and never assemble raw user input into HQL/SQL text after evaluation.
 
-**Template/report/email:** nếu template được admin quản lý, phân biệt tài khoản có quyền sửa template source với người chỉ nhập nội dung. Test tên người dùng chứa chuỗi giống `#{...}` không bị parser đánh giá lần hai, và HTML output được encode.
+**Templates/reports/emails:** if templates are admin-managed, distinguish accounts permitted to edit template sources from users entering content only. Test that user names containing `#{...}`-like strings are not re-evaluated by the parser, and that HTML output is encoded.
 
-**Scheduled jobs:** rule ID/config được lưu phải được kiểm tra lại theo allowlist và quyền hiện hành trước khi chạy. Test trường hợp rule đã bị disable, role bị thu hồi và dataset chuyển tenant.
+**Scheduled jobs:** stored rule IDs/configs must be rechecked against the allowlist and current permissions before running. Test cases where rules are disabled, roles revoked, and datasets transferred across tenants.
 
-Với những component sử dụng cú pháp expression riêng hoặc khác phiên bản, không sao chép nguyên test SpEL parser rồi suy ra thành phần đó cũng có cùng capabilities. Xác minh framework thực sự gọi evaluator nào, với context/root nào.
+For components using distinct expression syntax or different versions, do not copy SpEL parser tests verbatim and assume identical capabilities. Verify which evaluator the framework actually calls, and with which context/root.
 
-## 26. Điều tra và quan sát vận hành
+## 26. Investigation and operational observability
 
-Khi nghi ngờ SpEL injection:
+When SpEL injection is suspected:
 
-1. Xác định **source** của chuỗi được parse: HTTP body, query string, header, database, queue, log, config, template hoặc output từ một thành phần khác.
-2. Tìm **sink** gọi `parseExpression`, `Expression.getValue`, template evaluator hoặc tính năng expression của framework.
-3. Kiểm tra code có nối `"..." + untrustedValue + "..."`, string formatting hoặc replace trước lúc parse không.
-4. Xác định evaluation context: `StandardEvaluationContext`, `SimpleEvaluationContext`, root object, variables, property/method/type resolvers và BeanResolver.
-5. Quan sát quyền của tiến trình và các resource có thể truy cập từ object graph hoặc bean.
-6. Kiểm tra cách expression được đánh giá trong background jobs, khi retry và khi cache.
-7. Kiểm tra tác động thực: record nào bị đọc/ghi, service nào được gọi, output gì được phát ra; không chỉ dựa vào lỗi SpEL parser.
+1. Identify the **source** of the parsed string: HTTP body, query string, header, database, queue, log, config, template, or output from another component.
+2. Locate the **sink** calling `parseExpression`, `Expression.getValue`, template evaluators, or framework expression features.
+3. Check whether code concatenates `"..." + untrustedValue + "..."`, uses string formatting, or performs replacements before parsing.
+4. Identify the evaluation context: `StandardEvaluationContext`, `SimpleEvaluationContext`, root object, variables, property/method/type resolvers, and BeanResolver.
+5. Inspect process privileges and resources reachable from the object graph or beans.
+6. Check how expressions are evaluated in background jobs, during retries, and when cached.
+7. Assess actual impact: which records are read/written, which services are invoked, what output is emitted; do not rely solely on SpEL parser errors.
 
 ### Logging
 
-Ghi correlation ID, endpoint/job, **rule alias**, version của rule, policy, kết quả allowlist hit/miss, loại lỗi, thời gian evaluation và số bản ghi có ảnh hưởng. Tránh log raw expression từ user, thông tin cá nhân, credential hoặc full object graph. Nếu cần log để điều tra, dùng cơ chế truy cập audit và che dữ liệu nhạy cảm.
+Record correlation ID, endpoint/job, **rule alias**, rule version, policy, allowlist hit/miss outcome, error category, evaluation duration, and affected record count. Avoid logging raw user expressions, personal data, credentials, or full object graphs. If logging is needed for investigation, use audited access controls and mask sensitive data.
 
-Không trả nguyên stack trace, tên bean, tên class nội bộ, đường dẫn filesystem hoặc biểu thức bảo mật cho client. Lỗi unknown alias nên có thông điệp API ngắn gọn, ổn định.
+Never return raw stack traces, bean names, internal class names, filesystem paths, or security expressions to clients. Unknown alias errors should return short, stable API messages.
 
-### Khi phát hiện source không tin cậy đang được parse
+### When an untrusted source is found being parsed
 
-Hành động ưu tiên là **cắt đường dữ liệu tới parser**: chuyển sang alias/DSL có schema hoặc biểu thức tĩnh và variables. Sau đó rà soát các context khác sử dụng cùng cấu hình, kiểm tra khả năng hành vi đã xảy ra, hạn chế quyền runtime và thêm regression tests. Việc chỉ cài đặt một blacklist tạm thời không giải quyết gốc của ranh giới bị sai.
+The top priority is to **cut the data path to the parser**: switch to schema-backed aliases/DSLs or static expressions and variables. Then review other contexts sharing the same configuration, investigate whether abuse occurred, restrict runtime privileges, and add regression tests. Deploying a temporary blacklist does not fix the root cause of a broken boundary.
 
-## 27. Sai lầm thường gặp và cách sửa
+## 27. Common mistakes and fixes
 
-| Sai lầm | Vấn đề | Hướng sửa |
+| Mistake | Problem | Fix |
 |---|---|---|
-| `parseExpression(request.expression)` | Client quyết định SpEL AST | Không nhận raw expression; dùng alias/DSL |
-| `parseExpression("name=='" + x + "'")` | Dữ liệu bị ghép thành source | `name == #requestedName` + setVariable |
-| Chặn vài ký tự/từ khóa | Không bao phủ ngữ pháp và context | Cố định source, validate values |
-| Coi `SimpleEvaluationContext` là sandbox tổng quát | Vẫn có khả năng đọc/compute theo cấu hình | Expression allowlist + context hạn chế |
-| Coi `StandardEvaluationContext` là chỉ xử lý string | Có thể có method/type/bean capabilities | Không dùng với raw user expression |
-| Cho input quyết định property path | Hợp lệ về cú pháp vẫn có thể đọc field nhạy cảm | Allowlist field hoặc typed DTO |
-| Đưa `ApplicationContext` làm root | Phơi khả năng của các object có quyền cao | Root DTO tối thiểu |
-| Cho user chọn `BeanResolver` hoặc type resolver | Mở rộng vùng mã có thể truy cập | Resolver do server kiểm soát, giới hạn nhu cầu |
-| Dùng `@PreAuthorize` nhưng chỉ kiểm role | Không bảo vệ object/resource ID | Kiểm tenant/owner/ACL riêng |
-| Dùng SpEL binding rồi ghép kết quả vào SQL | SQL vẫn có thể bị injection | Prepared SQL/ORM parameter binding |
-| Dùng template cố định nhưng output thành HTML raw | XSS ở sink sau | Output encoding đúng ngữ cảnh |
-| Tin rule lấy từ database | Second-order injection | Revalidate alias, không parse stored source |
-| Thêm fallback khi unknown alias | Mở lại arbitrary expression execution | Fail closed |
-| Chỉ kiểm HTTP 200/400 | Có thể đã đọc resource hoặc gây side effects | Assert dữ liệu và hành động thực |
-| Share mutable context giữa request | Lẫn dữ liệu/variables | Context theo lời gọi hoặc scope đúng |
+| `parseExpression(request.expression)` | Client dictates SpEL AST | Do not accept raw expressions; use aliases/DSL |
+| `parseExpression("name=='" + x + "'")` | Data concatenated into source | `name == #requestedName` + `setVariable` |
+| Blocking a few characters/keywords | Does not cover grammar and context | Fix source, validate values |
+| Treating `SimpleEvaluationContext` as a general sandbox | Still reads/computes per config | Expression allowlist + restricted context |
+| Treating `StandardEvaluationContext` as string-only | May expose method/type/bean capabilities | Do not use with raw user expressions |
+| Letting input choose property path | Syntactically valid paths can still read sensitive fields | Field allowlist or typed DTO |
+| Passing `ApplicationContext` as root | Exposes high-privilege objects | Minimal root DTO |
+| Letting users choose `BeanResolver` or type resolver | Expands reachable code area | Server-controlled resolvers limited to need |
+| Using `@PreAuthorize` with role checks only | Does not protect object/resource ID | Check tenant/owner/ACL separately |
+| Using SpEL binding then concatenating result into SQL | SQL can still be injected | Prepared SQL/ORM parameter binding |
+| Using fixed template with raw HTML output | XSS at downstream sink | Contextual output encoding |
+| Trusting rules loaded from database | Second-order injection | Revalidate alias, do not parse stored source |
+| Adding fallback on unknown alias | Re-opens arbitrary expression execution | Fail closed |
+| Checking only HTTP 200/400 | Resources may have been read or side effects triggered | Assert actual data and actions |
+| Sharing mutable context across requests | Cross-contaminates data/variables | Per-invocation context or proper scope |
 
-## 28. Checklist code review SpEL injection
+## 28. SpEL injection code review checklist
 
-1. Có endpoint/job nào nhận chuỗi có tên `expression`, `formula`, `condition`, `rule`, `template` hoặc `filter` không?
-2. Chuỗi đó có đi tới `SpelExpressionParser.parseExpression` hoặc evaluator tương đương không?
-3. Expression source có phải hằng số/registry được code review hay được nối từ input?
-4. Nếu dữ liệu cần tham gia expression, có dùng variables qua `EvaluationContext` thay vì string replacement không?
-5. Schema có từ chối object/array/null khi field cần string không?
-6. Có allowlist chính xác cho rule keys, fields, operators và template IDs không?
-7. Unknown alias có **fail closed** hay fallback sang raw parser?
-8. Root object có chứa secret, repository, service hoặc các field chưa được phép đọc không?
-9. Evaluation context có bật type/method/constructor/bean access không cần thiết không?
-10. Có dùng `StandardEvaluationContext` ở source không tin cậy không? Nếu có, vì sao chưa chuyển thiết kế?
-11. Dùng `SimpleEvaluationContext` có phù hợp tính năng và có test hạn chế capability không?
-12. Có expression references từ `@Value`, Spring Security, Spring Data, Integration hoặc template framework không? Đường dữ liệu cụ thể là gì?
-13. Authorization có kiểm tra action/resource/tenant độc lập với expression result không?
-14. Có expression/templating source lấy từ database hoặc queue và được đánh giá lần hai không?
-15. Có bước URL/JSON/XML decode hoặc canonicalization sau validation không?
-16. Kết quả expression có đi tiếp vào SQL, shell, HTML hoặc LLM mà không được bảo vệ ngữ cảnh không?
-17. Có giới hạn root size, số rule, thời gian và độ phức tạp đánh giá không?
-18. Có test tên có nháy, chuỗi giống SpEL, alias lạ, quyền tenant và rule bị thu hồi không?
-19. Logging/error handling có tránh lộ nội bộ bean/classpath/secret không?
-20. Mã nguồn và cấu hình có quy định rõ ai được sửa **expression source** và ai chỉ được nhập **variable values** không?
+1. Are there endpoints/jobs accepting strings named `expression`, `formula`, `condition`, `rule`, `template`, or `filter`?
+2. Does that string reach `SpelExpressionParser.parseExpression` or an equivalent evaluator?
+3. Is the expression source a code-reviewed constant/registry entry, or concatenated from input?
+4. When data participates in an expression, are variables passed via `EvaluationContext` rather than string replacement?
+5. Does the schema reject objects/arrays/nulls when a field requires a string?
+6. Are there exact allowlists for rule keys, fields, operators, and template IDs?
+7. Do unknown aliases **fail closed**, or do they fall back to the raw parser?
+8. Does the root object contain secrets, repositories, services, or unauthorized readable fields?
+9. Does the evaluation context enable unnecessary type/method/constructor/bean access?
+10. Is `StandardEvaluationContext` used with untrusted sources? If so, why has the design not been migrated?
+11. Is `SimpleEvaluationContext` appropriate for the feature and covered by capability-restriction tests?
+12. Are there expression references in `@Value`, Spring Security, Spring Data, Integration, or template frameworks? What is the exact data flow?
+13. Does authorization check action/resource/tenant independently of expression results?
+14. Are expression/templating sources loaded from a database or queue and evaluated a second time?
+15. Are there URL/JSON/XML decode or canonicalization steps after validation?
+16. Does expression output flow into SQL, shell, HTML, or LLMs without context-specific protection?
+17. Are root size, rule count, execution time, and evaluation complexity bounded?
+18. Are there tests for names with quotes, SpEL-like strings, unknown aliases, tenant permissions, and revoked rules?
+19. Do logging/error handling avoid leaking bean/classpath/secret internals?
+20. Do code and configuration clearly separate who may edit **expression sources** from who may only supply **variable values**?
 
-## 29. Bài tập tình huống: bộ lọc khách hàng cho hệ thống đa tenant
+## 29. Scenario exercise: customer filter for a multi-tenant system
 
-Một ứng dụng Spring Boot cho phép nhân viên tìm tài khoản của **tenant hiện tại**, với một số bộ lọc được công bố:
+A Spring Boot application lets staff search accounts in the **current tenant**, using several published filters:
 
 ~~~json
 {
@@ -1121,61 +1121,61 @@ Một ứng dụng Spring Boot cho phép nhân viên tìm tài khoản của **t
 }
 ~~~
 
-Chính sách:
+Policy:
 
-- Nhân viên phải được xác thực và thuộc tenant đang hoạt động.
-- Người dùng chỉ được tìm tài khoản mà mình có quyền đọc.
-- Rule hợp lệ gồm `nameMatch`, `isActive` và `minScore`; mỗi rule có schema/kiểu dữ liệu riêng.
-- Không có API nhận raw SpEL `expression`, tên class, tên bean hoặc property path ngoài allowlist.
-- Với rule `nameMatch`, dữ liệu được so sánh nguyên văn, kể cả dấu nháy đơn và chuỗi trông giống SpEL.
-- Đối với report hoặc export có quyền cao hơn, không tự dùng kết quả rule để thay thế kiểm tra permission.
+- Staff must be authenticated and belong to an active tenant.
+- Users may only search accounts they are authorized to read.
+- Valid rules are `nameMatch`, `isActive`, and `minScore`; each rule has its own schema/data type.
+- No API accepts raw SpEL `expression`, class names, bean names, or property paths outside the allowlist.
+- For `nameMatch`, data is compared literally, including single quotes and SpEL-like strings.
+- For higher-privilege reports or exports, rule results must not replace permission checks.
 
-### Bài tập thực hành
+### Practice tasks
 
-1. Thiết kế DTO request với `rule` enum/alias và `value` được validate theo rule. Từ chối unknown fields.
-2. Viết registry exact key → expression cố định hoặc Java predicates. Giải thích khi nào **không cần SpEL**.
-3. Nếu dùng SpEL, tạo `SimpleEvaluationContext.forReadOnlyDataBinding()`, root DTO nhỏ và variables `#requestedName`, `#minimumScore`.
-4. Không gọi `parseExpression` trên input từ request; không ghép `value` vào string expression.
-5. Lấy `tenantId` từ session/membership đã xác minh, lọc dữ liệu ở tầng truy vấn có authorization scope **trước** khi đánh giá rule.
-6. Test `O'Neil`, `1 + 2`, chuỗi giống predicate, `rule="T(java.lang.Math).abs(-7)"`, null, object, input quá dài và sai kiểu.
-7. Dùng fixture hai tenant có cùng tên người dùng; xác nhận không có kết quả cross-tenant dù rule match.
-8. Xây job chạy rule đã lưu; khi quyền bị thu hồi hoặc rule bị disable, job phải từ chối thay vì fallback sang raw expression.
-9. Giả sử kết quả hiển thị trong HTML: giải thích output encoding cần thiết dù variable binding đúng.
-10. Đề xuất cách ghi metric/trace mà không log thông tin cá nhân hoặc expression source không tin cậy.
+1. Design a request DTO with a `rule` enum/alias and `value` validated per rule. Reject unknown fields.
+2. Write an exact-key registry mapping to fixed expressions or Java predicates. Explain when **SpEL is unnecessary**.
+3. If using SpEL, create `SimpleEvaluationContext.forReadOnlyDataBinding()`, a small root DTO, and `#requestedName`, `#minimumScore` variables.
+4. Never call `parseExpression` on request input; never concatenate `value` into an expression string.
+5. Derive `tenantId` from the verified session/membership, filtering data at the query layer with authorization scope **before** evaluating rules.
+6. Test `O'Neil`, `1 + 2`, predicate-like strings, `rule="T(java.lang.Math).abs(-7)"`, null, objects, oversized input, and wrong types.
+7. Use a two-tenant fixture with identical user names; verify zero cross-tenant results even when rules match.
+8. Build a job running stored rules; when permissions are revoked or rules disabled, the job must reject rather than fall back to raw expressions.
+9. Assuming results render in HTML: explain why output encoding is still needed despite proper variable binding.
+10. Propose how to record metrics/traces without logging personal data or untrusted expression sources.
 
-### Tiêu chí đánh giá
+### Evaluation criteria
 
-Một lời giải đạt yêu cầu phải xác định:
+A satisfactory solution must identify:
 
-- Phần nào là **source expression** và tại sao nó đáng tin.
-- Phần nào là **variable value** và cách validate theo schema.
-- Các capability của **evaluation context** và object root.
-- **Authorization** cho tenant, action và tài nguyên.
-- Regression tests bảo đảm input có cú pháp SpEL chỉ là dữ liệu, không phát sinh execution ngoài chức năng.
+- Which part is the **expression source** and why it is trusted.
+- Which part is the **variable value** and how it is schema-validated.
+- Capabilities of the **evaluation context** and root object.
+- **Authorization** for tenant, action, and resource.
+- Regression tests ensuring inputs containing SpEL syntax remain data and cause no out-of-scope execution.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-1. SpEL là gì? Vì sao nó không chỉ là một ngôn ngữ tìm kiếm chuỗi?
-2. Điều gì nguy hiểm khi gọi `parseExpression(req.body.expression)`?
-3. Phân biệt `parseExpression("name == #value")` với `parseExpression("name == '" + value + "'")`.
-4. `SimpleEvaluationContext` khác `StandardEvaluationContext` về những khả năng nào?
-5. `SimpleEvaluationContext` có tự cho phép nhận mọi raw expression từ Internet không?
-6. Vì sao `BeanResolver` và root object có nhiều service là bề mặt cần hạn chế?
-7. Type reference và constructor syntax có thể quan trọng ra sao khi xem xét trust boundary?
-8. Khi nào có thể dùng Java predicates thay cho SpEL?
-9. Tại sao kiểm tra chỉ chữ/số trong tên property không thay thế field allowlist?
-10. `@Value` luôn đánh giá mọi chuỗi cấu hình như SpEL hay không?
-11. Trong `@PreAuthorize`, vì sao kiểm tra role chưa đủ cho quyền trên một report ID?
-12. Template parser khác gì expression parser thuần, và input `#{...}` cần được xử lý thế nào?
-13. Rule được lưu bằng SQL prepared statement có mặc nhiên an toàn khi sau này truyền vào SpEL parser không?
-14. Nếu `#displayName` được bind an toàn, tại sao output HTML vẫn cần encoding?
-15. Biên dịch/cache expression có phải một cơ chế ngăn injection không?
-16. Vì sao một `EvaluationContext` mutable dùng chung nhiều request có thể gây lỗi?
-17. Những test nào chứng minh một string `1 + 2` không được tính như biểu thức?
-18. Làm sao phát hiện framework đã đánh giá expression dù code không trực tiếp gọi `parseExpression`?
-19. Nếu hệ thống thật sự cần công cụ quy tắc do quản trị viên cấu hình, cần tách role và sandbox như thế nào?
-20. Bằng chứng nào đủ để kết luận dữ liệu, expression source, context và authorization được kiểm soát ở toàn bộ luồng?
+1. What is SpEL? Why is it not just a string-searching language?
+2. What is dangerous about calling `parseExpression(req.body.expression)`?
+3. Distinguish `parseExpression("name == #value")` from `parseExpression("name == '" + value + "'")`.
+4. Which capabilities differ between `SimpleEvaluationContext` and `StandardEvaluationContext`?
+5. Does `SimpleEvaluationContext` make it safe to accept any raw expression from the Internet?
+6. Why are `BeanResolver` and service-laden root objects surfaces that must be restricted?
+7. How can type references and constructor syntax matter when examining trust boundaries?
+8. When can Java predicates replace SpEL?
+9. Why does checking alphanumeric characters in a property name not replace a field allowlist?
+10. Does `@Value` always evaluate every configuration string as SpEL?
+11. In `@PreAuthorize`, why is checking a role insufficient for authorizing a specific report ID?
+12. How does a template parser differ from a pure expression parser, and how should `#{...}` inputs be handled?
+13. Is a rule saved using a SQL prepared statement automatically safe when later passed to a SpEL parser?
+14. If `#displayName` is safely bound, why does HTML output still require encoding?
+15. Is compiling/caching expressions a mechanism that prevents injection?
+16. Why can a mutable `EvaluationContext` shared across multiple requests cause bugs?
+17. What tests prove a string `1 + 2` is not evaluated as an expression?
+18. How do you detect when a framework evaluates expressions even if code does not call `parseExpression` directly?
+19. If a system genuinely needs an admin-configurable rule engine, how should roles and sandboxing be separated?
+20. What evidence suffices to conclude that data, expression sources, contexts, and authorization are controlled end to end?
 
-## Kết luận
+## Conclusion
 
-**SpEL injection** xuất hiện khi dữ liệu không tin cậy được trao quyền quyết định **source của biểu thức** mà Spring sẽ phân tích và đánh giá. Cách bảo vệ mạnh nhất là **không chấp nhận raw SpEL từ client**, ưu tiên logic có kiểu/DSL giới hạn; nếu cần SpEL, chọn expression từ code hoặc registry đã duyệt và truyền giá trị bằng `#variables` qua evaluation context được giới hạn. **StandardEvaluationContext** có thể cung cấp nhiều khả năng hơn cần thiết; **SimpleEvaluationContext** giúp thu hẹp bề mặt nhưng không thay cho source allowlist, data scope và authorization. Mỗi nơi dữ liệu đi tiếp—database, HTML, shell, template khác hoặc agent—lại phải được bảo vệ theo ngữ cảnh riêng. Chỉ khi kiểm tra cả **nguồn biểu thức, quyền của evaluator, quyền dữ liệu và kết quả thực thi** thì hệ thống mới giữ được ranh giới giữa dữ liệu và mã đáng tin.
+**SpEL injection** occurs when untrusted data is granted power over the **source of an expression** that Spring parses and evaluates. The strongest defense is **not accepting raw SpEL from clients**, favoring typed logic or a restricted DSL; when SpEL is needed, select expressions from code or an approved registry and pass values via `#variables` through a constrained evaluation context. **`StandardEvaluationContext`** can provide more capabilities than necessary; **`SimpleEvaluationContext`** narrows the surface but does not replace a source allowlist, data scoping, and authorization. Everywhere data flows next—databases, HTML, shells, other templates, or agents—it must be protected according to that context. Only by verifying **expression source, evaluator privileges, data permissions, and execution outcomes** can a system preserve the boundary between data and trusted code.

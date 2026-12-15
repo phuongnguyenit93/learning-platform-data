@@ -1,343 +1,343 @@
-# Endpoint inventory
+# Endpoint Inventory
 
-Một hệ thống có thể có hàng trăm giao diện để nhận yêu cầu, dữ liệu hoặc thao tác: route của ứng dụng web, API, webhook, cổng quản trị, dịch vụ mạng, điểm cuối xác thực, endpoint của cloud và giao diện do đối tác cung cấp. Những giao diện này là nơi tác nhân tương tác với hệ thống và có thể trở thành điểm bắt đầu của một đường tấn công.
+A system can have hundreds of interfaces for receiving requests, data, or operations: web application routes, APIs, webhooks, management ports, network services, authentication endpoints, cloud endpoints, and partner-provided interfaces. These interfaces are where actors interact with the system and can become the starting point of an attack path.
 
-**Endpoint inventory** là danh mục có cấu trúc về các endpoint mà hệ thống cung cấp, sử dụng hoặc có thể tiếp cận. Danh mục cần mô tả endpoint nằm ở đâu, phục vụ chức năng gì, ai sở hữu, ai có thể gọi, dữ liệu và quyền nào đi qua, kết nối tới thành phần nào và kiểm soát bảo mật nào đang áp dụng. Đây là một phần cốt lõi của attack surface inventory trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**.
+An **endpoint inventory** is a structured catalog of the endpoints a system provides, uses, or can reach. The catalog must describe where each endpoint resides, what function it serves, who owns it, who can invoke it, what data and permissions pass through it, which components it connects to, and which security controls apply. This is a core part of the attack surface inventory in the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module.
 
-Trong bài này, “endpoint” chủ yếu chỉ giao diện hoặc điểm cuối dịch vụ, chẳng hạn API route, URL, cổng mạng, webhook hay giao diện quản trị. Cần phân biệt nghĩa này với **endpoint device** trong quản lý thiết bị đầu cuối, vốn chỉ laptop, desktop hoặc máy chủ được bảo vệ bằng EDR. Thiết bị có thể là host asset; các endpoint dịch vụ chạy trên host hoặc được cung cấp qua nền tảng là những điểm tương tác cần kiểm kê riêng.
+In this lesson, "endpoint" primarily refers to a service interface or termination point—such as an API route, URL, network port, webhook, or administrative interface. This meaning must be distinguished from an **endpoint device** in endpoint management, which refers to laptops, desktops, or servers protected by EDR. Devices may be host assets; service endpoints running on hosts or exposed through platforms are interaction points that must be inventoried separately.
 
-## 1. Endpoint là gì và vì sao cần kiểm kê?
+## 1. What Is an Endpoint and Why Inventory It?
 
-Endpoint là địa chỉ hoặc giao diện cụ thể mà qua đó một hệ thống nhận hoặc gửi yêu cầu, dữ liệu, sự kiện hay lệnh. Endpoint có thể được truy cập qua HTTP(S), giao thức mạng, kênh quản trị, cơ chế định danh hoặc giao diện điều khiển cloud.
+An endpoint is a specific address or interface through which a system receives or sends requests, data, events, or commands. An endpoint can be accessed via HTTP(S), network protocols, administrative channels, identity mechanisms, or cloud control interfaces.
 
-Ví dụ:
+Examples:
 
-- POST /api/v1/orders tạo đơn hàng trong ứng dụng.
-- https://api.example.test/v1/customers/{id} trả về thông tin khách hàng theo quyền.
-- Webhook nhận trạng thái thanh toán từ nhà cung cấp.
-- Cổng SSH hoặc RDP dùng để quản trị host.
-- Endpoint OAuth callback tiếp nhận kết quả xác thực từ identity provider.
-- Kubernetes API server hoặc cloud management API điều khiển tài nguyên.
-- Endpoint health hoặc metrics cung cấp trạng thái dịch vụ cho hệ thống giám sát.
+- `POST /api/v1/orders` creates an order in the application.
+- `https://api.example.test/v1/customers/{id}` returns customer information based on permissions.
+- A webhook receiving payment status from a provider.
+- An SSH or RDP port used to administer a host.
+- An OAuth callback endpoint receiving authentication results from an identity provider.
+- A Kubernetes API server or cloud management API controlling resources.
+- A health or metrics endpoint providing service status to a monitoring system.
 
-Mỗi endpoint có thể mở ra một tập hành động và tài nguyên khác nhau. Một endpoint chỉ trả về trạng thái sống có thể có tác động nhỏ; endpoint quản trị có thể thay đổi cấu hình, tạo tài khoản hoặc triển khai mã. Endpoint công khai có yêu cầu đăng nhập vẫn là điểm có thể được Internet tiếp cận và cần được kiểm soát.
+Each endpoint can expose a different set of actions and resources. An endpoint that only returns liveness status may have minor impact; an administrative endpoint may alter configurations, create accounts, or deploy code. A public endpoint that requires login is still reachable from the Internet and must be controlled.
 
-Nếu danh mục endpoint thiếu hoặc lỗi thời, tổ chức có thể:
+If the endpoint catalog is incomplete or outdated, the organization may:
 
-- Bỏ sót route cũ, endpoint thử nghiệm hoặc giao diện quản trị còn hoạt động.
-- Không biết endpoint nào nhận dữ liệu nhạy cảm hoặc có quyền thực hiện thao tác quan trọng.
-- Không xác định được nhóm chịu trách nhiệm khi phát hiện lỗ hổng.
-- Kiểm thử sai phạm vi hoặc bỏ qua một điểm vào đang được sử dụng.
-- Không phát hiện endpoint mới được thêm qua bản phát hành, cấu hình cloud hoặc tích hợp đối tác.
-- Giữ lại endpoint và thông tin xác thực sau khi chức năng hoặc nhà cung cấp đã ngừng sử dụng.
+- Miss legacy routes, test endpoints, or administrative interfaces that remain active.
+- Not know which endpoints accept sensitive data or have permissions for critical operations.
+- Fail to identify the accountable team when a vulnerability is discovered.
+- Test the wrong scope or omit an entry point currently in use.
+- Miss new endpoints added via releases, cloud configurations, or partner integrations.
+- Leave behind endpoints and credentials after a feature or vendor is retired.
 
-Endpoint inventory giúp chuyển câu hỏi “hệ thống có những điểm vào nào?” thành một danh sách có thể xác minh, phân loại, giao owner, gia cố và theo dõi thay đổi.
+An endpoint inventory turns the question "what entry points does the system have?" into a list that can be verified, classified, assigned an owner, hardened, and tracked for changes.
 
-## 2. Những nhóm endpoint cần đưa vào inventory
+## 2. Endpoint Categories to Include in the Inventory
 
-Không nên chỉ thu thập API công khai. Endpoint có thể tồn tại ở lớp ứng dụng, mạng, cloud, danh tính, vận hành và chuỗi cung ứng.
+Collection should not be limited to public APIs. Endpoints can exist at the application, network, cloud, identity, operations, and supply chain layers.
 
-| Nhóm | Ví dụ | Nội dung cần chú ý |
+| Category | Examples | Details to Pay Attention To |
 |---|---|---|
-| Web application | Trang đăng nhập, đăng ký, tìm kiếm, tải tệp, trang quản trị | URL/path, HTTP method, phiên, vai trò và dữ liệu đầu vào/đầu ra |
-| API | REST, GraphQL, gRPC, RPC, WebSocket | Route, operation, schema, xác thực, phân quyền, giới hạn và phiên bản |
-| Webhook và callback | Sự kiện thanh toán, thông báo giao hàng, OAuth callback | Nguồn gửi, chữ ký, chống phát lại, tính lặp và cách xử lý dữ liệu |
-| Network service | SSH, RDP, DNS, SMTP, database listener, file sharing | IP, port, protocol, nguồn được phép, danh tính và vùng mạng |
-| Identity endpoint | SSO, token, authorization, password reset, MFA enrollment | Luồng xác thực, redirect URI, scope, token, khôi phục và chống lạm dụng |
-| Cloud/control plane | Cloud API, Kubernetes API, dashboard, metadata service | Quyền IAM, phạm vi tài nguyên, nguồn truy cập và khả năng thay đổi hạ tầng |
-| Management interface | Admin console, bastion, remote support, hypervisor interface | Quyền đặc quyền, MFA, phê duyệt, ghi log và phân đoạn mạng |
-| Monitoring/diagnostic | Health, readiness, metrics, tracing, debug, profiling | Thông tin lộ ra, quyền truy cập và khả năng làm lộ cấu hình hoặc dữ liệu |
-| Build/deploy | CI trigger, artifact registry API, package registry, deployment endpoint | Ai có thể kích hoạt, nguồn mã, secrets, artifact và quyền triển khai |
-| Third-party integration | API nhà cung cấp, SaaS connector, endpoint đồng bộ dữ liệu | Chủ sở hữu quan hệ, dữ liệu trao đổi, quyền và trách nhiệm hai bên |
+| Web application | Login, registration, search, file upload, admin pages | URL/path, HTTP method, session, roles, and input/output data |
+| API | REST, GraphQL, gRPC, RPC, WebSocket | Route, operation, schema, authentication, authorization, limits, and version |
+| Webhook and callback | Payment events, shipping notifications, OAuth callbacks | Sender source, signature, replay protection, idempotency, and data handling |
+| Network service | SSH, RDP, DNS, SMTP, database listener, file sharing | IP, port, protocol, allowed sources, identity, and network zone |
+| Identity endpoint | SSO, token, authorization, password reset, MFA enrollment | Authentication flow, redirect URI, scope, tokens, recovery, and abuse prevention |
+| Cloud/control plane | Cloud API, Kubernetes API, dashboard, metadata service | IAM permissions, resource scope, access sources, and infrastructure modification capability |
+| Management interface | Admin console, bastion, remote support, hypervisor interface | Privileges, MFA, approvals, logging, and network segmentation |
+| Monitoring/diagnostic | Health, readiness, metrics, tracing, debug, profiling | Exposed information, access permissions, and potential leakage of config or data |
+| Build/deploy | CI triggers, artifact registry APIs, package registries, deployment endpoints | Who can trigger, code sources, secrets, artifacts, and deployment permissions |
+| Third-party integration | Vendor APIs, SaaS connectors, data sync endpoints | Relationship owner, data exchanged, permissions, and mutual responsibilities |
 
-Một endpoint có thể thuộc nhiều nhóm. Ví dụ, endpoint webhook là API nhận dữ liệu từ đối tác; endpoint OAuth callback vừa là giao diện ứng dụng vừa nằm trong luồng danh tính. Hãy gắn nhiều nhãn khi cần, nhưng giữ một bản ghi chuẩn cho cùng một endpoint để tránh đếm trùng.
+One endpoint may belong to multiple categories. For example, a webhook endpoint is an API receiving data from a partner; an OAuth callback endpoint is both an application interface and part of an identity flow. Apply multiple tags when needed, while maintaining one canonical record for the same endpoint to avoid double counting.
 
-## 3. Phạm vi và cấu trúc bản ghi
+## 3. Scope and Record Structure
 
-Trước khi thu thập, xác định rõ hệ thống, môi trường, tài khoản cloud, miền mạng, sản phẩm, phiên bản API và các bên tích hợp nằm trong phạm vi. Cần quyết định inventory ghi nhận endpoint đang hoạt động, endpoint được khai báo nhưng chưa triển khai, hay cả hai. Hai trạng thái này nên được phân biệt rõ.
+Before collecting data, define the systems, environments, cloud accounts, network domains, products, API versions, and integrated parties in scope. Decide whether the inventory records active endpoints, declared-but-undeployed endpoints, or both. These two states should be clearly distinguished.
 
-### 3.1. Các trường cốt lõi
+### 3.1. Core Fields
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Endpoint ID | Mã định danh ổn định trong inventory |
-| Tên và mô tả | Tên dễ nhận biết và chức năng nghiệp vụ |
-| Địa chỉ | URL, hostname, IP, port, path hoặc tên operation |
-| Giao thức | HTTP(S), gRPC, TCP, UDP, SSH, RDP hoặc giao thức khác |
-| Method/operation | GET, POST, mutation, RPC method, lệnh hoặc thao tác được hỗ trợ |
-| Hệ thống và thành phần | Ứng dụng, dịch vụ, gateway, host, cluster hoặc cloud resource |
-| Môi trường | Production, staging, development, test hoặc lab |
-| Mức phơi bày | Internet-facing, partner-facing, internal, management hoặc restricted |
-| Chủ sở hữu | Business owner, technical owner và nhóm vận hành |
-| Xác thực và phân quyền | Cơ chế xác thực, danh tính được chấp nhận, vai trò và quyền |
-| Dữ liệu | Loại dữ liệu nhận, trả về, xử lý hoặc chuyển tiếp |
-| Phụ thuộc | Dịch vụ, cơ sở dữ liệu, queue, API hoặc nhà cung cấp được gọi |
-| Kiểm soát | WAF, gateway policy, validation, rate limit, logging, monitoring và network rule |
-| Trạng thái | Discovered, verified, approved, deprecated, disabled hoặc removed |
-| Nguồn và thời điểm | Nguồn phát hiện, lần xác minh gần nhất và độ tin cậy |
+| Endpoint ID | Stable identifier in the inventory |
+| Name and description | Recognizable name and business function |
+| Address | URL, hostname, IP, port, path, or operation name |
+| Protocol | HTTP(S), gRPC, TCP, UDP, SSH, RDP, or other protocol |
+| Method/operation | GET, POST, mutation, RPC method, command, or supported operation |
+| System and component | Application, service, gateway, host, cluster, or cloud resource |
+| Environment | Production, staging, development, test, or lab |
+| Exposure level | Internet-facing, partner-facing, internal, management, or restricted |
+| Owner | Business owner, technical owner, and operations team |
+| Authentication and authorization | Authentication mechanism, accepted identities, roles, and permissions |
+| Data | Data types received, returned, processed, or forwarded |
+| Dependencies | Called services, databases, queues, APIs, or providers |
+| Controls | WAF, gateway policy, validation, rate limit, logging, monitoring, and network rules |
+| Status | Discovered, verified, approved, deprecated, disabled, or removed |
+| Source and timestamps | Discovery source, last verification time, and confidence |
 
-Không phải endpoint nào cũng có method hoặc URL. Với dịch vụ TCP, có thể ghi protocol/port; với GraphQL, ghi endpoint cùng operation và quyền tương ứng; với cloud API, ghi service, action và resource scope; với endpoint quản trị, ghi giao diện và cơ chế truy cập.
+Not every endpoint has an HTTP method or URL. For TCP services, record protocol/port; for GraphQL, record the endpoint along with operations and corresponding permissions; for cloud APIs, record service, action, and resource scope; for administrative endpoints, record the interface and access mechanism.
 
-### 3.2. Ví dụ bản ghi endpoint
+### 3.2. Example Endpoint Record
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative Value |
 |---|---|
 | Endpoint ID | EP-PROD-014 |
-| Tên | Tạo đơn hàng |
-| Địa chỉ | POST /api/v1/orders |
-| Thành phần | Order API qua API Gateway |
-| Môi trường/phơi bày | Production / Internet-facing |
-| Xác thực | Access token của người dùng |
-| Phân quyền | Chỉ tạo đơn trong ngữ cảnh tài khoản hiện tại |
-| Dữ liệu | Địa chỉ giao hàng, sản phẩm, thông tin đơn |
-| Phụ thuộc | Order service, inventory service, database |
-| Kiểm soát | Schema validation, object-level authorization, rate limit, audit log |
-| Chủ sở hữu | Nhóm Order Platform |
-| Trạng thái | Verified |
+| Name | Create order |
+| Address | POST /api/v1/orders |
+| Component | Order API via API Gateway |
+| Environment/exposure | Production / Internet-facing |
+| Authentication | User access token |
+| Authorization | Create orders only within current account context |
+| Data | Shipping address, products, order details |
+| Dependencies | Order service, inventory service, database |
+| Controls | Schema validation, object-level authorization, rate limit, audit log |
+| Owner | Order Platform Team |
+| Status | Verified |
 
-Đây là ví dụ về cách ghi nhận, không phải cấu hình bảo mật mặc định cho mọi API. Các giá trị trong inventory phải lấy từ hệ thống thực tế và được owner xác minh.
+This is an example of how to record data, not a default security configuration for every API. Inventory values must come from the actual system and be verified by the owner.
 
-## 4. Khám phá endpoint từ nhiều nguồn
+## 4. Discovering Endpoints from Multiple Sources
 
-Endpoint có thể được khai báo trong mã, tạo ra khi triển khai hoặc xuất hiện từ cấu hình nền tảng. Do đó, nên kết hợp nguồn thiết kế với nguồn runtime.
+Endpoints can be declared in code, created during deployment, or emerge from platform configurations. Therefore, combine design-time sources with runtime sources.
 
-| Nguồn | Có thể phát hiện | Điểm cần xác minh |
+| Source | Discoverable Items | Points to Verify |
 |---|---|---|
-| API gateway và reverse proxy | Route, method, hostname, policy và lưu lượng | Route nào đang bật, route nào chỉ tồn tại trong cấu hình cũ |
-| OpenAPI/Swagger, GraphQL schema, gRPC descriptors | API operation, schema và phiên bản | Định nghĩa có khớp runtime không; operation nào bị ẩn hoặc không còn dùng |
-| Mã nguồn và framework routing | Route được khai báo, controller, middleware và callback | Điều kiện bật theo cấu hình, feature flag và môi trường |
-| WAF, CDN và load balancer | Hostname, path, rule và lưu lượng vào | Endpoint sau proxy, đường vòng tránh gateway và cấu hình nguồn |
-| Cloud inventory và network scan được phê duyệt | IP, port, listener, load balancer và service | Chủ sở hữu, chức năng và nguồn truy cập hợp lệ |
-| Service mesh và orchestrator | Service, ingress, route, port và kết nối service-to-service | Endpoint nội bộ, policy mạng và workload đang chạy |
-| IAM/identity provider | Redirect URI, token endpoint, SSO, SCIM và federation | Client nào sử dụng, scope và luồng đăng nhập |
-| CI/CD và artifact registry | Trigger, webhook, package/image API và deployment interface | Ai có thể kích hoạt và quyền của pipeline |
-| Log và telemetry | Endpoint thực sự được gọi, nguồn gọi và lỗi | Log có đủ mẫu, thời gian lưu và định danh request không |
-| Tài liệu nhà cung cấp | API và endpoint tích hợp được công bố | Phiên bản đang sử dụng và cấu hình tenant thực tế |
+| API gateway and reverse proxy | Routes, methods, hostnames, policies, and traffic | Which routes are enabled vs. existing only in legacy config |
+| OpenAPI/Swagger, GraphQL schema, gRPC descriptors | API operations, schemas, and versions | Whether definitions match runtime; hidden or unused operations |
+| Source code and framework routing | Declared routes, controllers, middleware, and callbacks | Activation conditions by config, feature flags, and environment |
+| WAF, CDN, and load balancer | Hostnames, paths, rules, and inbound traffic | Endpoints behind proxies, gateway bypass paths, and origin configs |
+| Cloud inventory and approved network scans | IPs, ports, listeners, load balancers, and services | Owner, function, and valid access sources |
+| Service mesh and orchestrator | Services, ingresses, routes, ports, and service-to-service connections | Internal endpoints, network policies, and running workloads |
+| IAM/identity provider | Redirect URIs, token endpoints, SSO, SCIM, and federation | Which clients use them, scopes, and login flows |
+| CI/CD and artifact registry | Triggers, webhooks, package/image APIs, and deployment interfaces | Who can trigger them and pipeline permissions |
+| Logs and telemetry | Actually invoked endpoints, callers, and errors | Whether logs have sufficient sampling, retention, and request IDs |
+| Vendor documentation | Published integration APIs and endpoints | Version in use and actual tenant configuration |
 
-### Quy trình khám phá
+### Discovery Process
 
-1. Chọn phạm vi và liệt kê các hệ thống nguồn có thẩm quyền.
-2. Trích xuất endpoint từ cấu hình gateway, schema, mã nguồn và nền tảng runtime.
-3. Chuẩn hóa hostname, path, method, port, protocol, service và environment.
-4. Gắn endpoint với ứng dụng, host, workload, cloud resource và owner.
-5. Đối chiếu endpoint được khai báo với endpoint quan sát trong runtime.
-6. Xác minh các endpoint không rõ nguồn, không có owner, ít được sử dụng hoặc xuất hiện ngoài quy trình.
-7. Lưu nguồn, thời điểm và mức độ tin cậy cho mỗi bản ghi.
+1. Choose the scope and list authoritative source systems.
+2. Extract endpoints from gateway configs, schemas, source code, and runtime platforms.
+3. Normalize hostname, path, method, port, protocol, service, and environment.
+4. Link endpoints to applications, hosts, workloads, cloud resources, and owners.
+5. Reconcile declared endpoints against runtime-observed endpoints.
+6. Verify endpoints with unknown sources, no owners, low usage, or out-of-process creation.
+7. Store source, timestamp, and confidence level for each record.
 
-Không nên coi một endpoint không xuất hiện trong log là endpoint không tồn tại. Nó có thể ít được gọi, chỉ được sử dụng trong tình huống khẩn cấp, hoặc log chưa bao phủ gateway và mạng tương ứng. Ngược lại, một route xuất hiện trong schema không có nghĩa nó đang được triển khai và truy cập được. Cần xác minh trạng thái thực tế.
+An endpoint absent from logs should not be assumed nonexistent. It may be rarely invoked, used only in emergencies, or logs may not cover the relevant gateway or network. Conversely, a route appearing in a schema does not mean it is deployed and reachable. Verify actual state.
 
-## 5. Chuẩn hóa, khử trùng lặp và quản lý phiên bản
+## 5. Normalization, Deduplication, and Version Management
 
-Các hệ thống khác nhau có thể ghi cùng một endpoint theo nhiều cách. Ví dụ:
+Different systems can record the same endpoint in multiple ways. For example:
 
-- URL đầy đủ gồm hostname và path.
-- Hostname riêng trong một trường, path riêng trong trường khác.
-- Route ở gateway và route nội bộ của service phía sau.
-- Một operation có tên trong GraphQL hoặc RPC.
+- A full URL with hostname and path.
+- Hostname in one field and path in another.
+- A gateway route and an internal backend service route.
+- A named operation in GraphQL or RPC.
 
-Để tránh tạo nhiều bản ghi cho cùng một điểm, hãy xác định danh tính endpoint dựa trên ngữ cảnh. Với HTTP, khóa đối chiếu có thể kết hợp ứng dụng, môi trường, hostname, method và path chuẩn hóa. Với dịch vụ mạng, dùng thành phần, môi trường, địa chỉ hoặc service identity, port và protocol. Với API operation, thêm tên operation hoặc schema version khi cần.
+To avoid creating multiple records for the same point, determine endpoint identity based on context. For HTTP, a reconciliation key can combine application, environment, hostname, method, and normalized path. For network services, use component, environment, address or service identity, port, and protocol. For API operations, include operation name or schema version when needed.
 
-Các nguyên tắc chuẩn hóa:
+Normalization principles:
 
-- Chuẩn hóa chữ hoa/chữ thường theo quy tắc của giao thức và ứng dụng; không tự ý thay đổi path có phân biệt chữ hoa/chữ thường.
-- Phân biệt hostname công khai, hostname nội bộ và hostname của upstream.
-- Ghi rõ path parameter, query parameter và phần giá trị mẫu; tránh lưu token hoặc dữ liệu cá nhân thực tế trong URL.
-- Phân biệt endpoint logic với từng địa chỉ triển khai ở production, staging hoặc region khác nhau.
-- Ghi nhận version và trạng thái deprecation; không gộp API v1 và v2 nếu quyền hoặc hành vi khác nhau.
-- Giữ quan hệ giữa endpoint gateway và endpoint upstream để nhìn thấy đường chuyển tiếp.
+- Normalize case sensitivity according to protocol and application rules; do not arbitrarily alter case-sensitive paths.
+- Distinguish public hostnames, internal hostnames, and upstream hostnames.
+- Clearly note path parameters, query parameters, and placeholder values; avoid storing real tokens or personal data in URLs.
+- Distinguish a logical endpoint from individual deployment addresses across production, staging, or different regions.
+- Record version and deprecation status; do not merge API v1 and v2 if permissions or behaviors differ.
+- Preserve relationships between gateway endpoints and upstream endpoints to show forwarding paths.
 
-Nếu hai endpoint có cùng địa chỉ nhưng khác method, xác thực hoặc chức năng, chúng cần được phân biệt. Một route GET /accounts/{id} và DELETE /accounts/{id} có tác động khác nhau dù dùng chung path.
+If two endpoints share the same address but differ in method, authentication, or function, they must be kept distinct. `GET /accounts/{id}` and `DELETE /accounts/{id}` have different impacts despite sharing a path.
 
-## 6. Phân loại mức phơi bày và mức nhạy cảm
+## 6. Classifying Exposure and Sensitivity
 
-### 6.1. Mức phơi bày
+### 6.1. Exposure Levels
 
-- **Internet-facing:** có thể được gọi từ Internet, trực tiếp hoặc qua CDN, WAF, gateway.
-- **Partner-facing:** chỉ dành cho hệ thống hoặc danh tính đối tác đã xác định.
-- **Internal:** chỉ có thể truy cập từ mạng hoặc workload nội bộ.
-- **Management:** cung cấp khả năng quản trị hoặc thay đổi cấu hình.
-- **Restricted:** chỉ dành cho vùng hoặc danh tính được kiểm soát đặc biệt.
+- **Internet-facing:** callable from the Internet, directly or via CDN, WAF, or gateway.
+- **Partner-facing:** restricted to identified partner systems or identities.
+- **Internal:** reachable only from internal networks or internal workloads.
+- **Management:** provides administrative or configuration-modification capabilities.
+- **Restricted:** limited to specially controlled zones or identities.
 
-Phân loại theo đường truy cập thực tế. Một endpoint không có DNS công khai vẫn có thể bị gọi qua IP, VPN, peering hoặc một dịch vụ trung gian. Endpoint “internal” cũng có thể bị tiếp cận sau khi một workload nội bộ bị xâm nhập.
+Classify by actual access paths. An endpoint without public DNS may still be callable via IP, VPN, peering, or an intermediary service. An "internal" endpoint can also be reached after an internal workload is compromised.
 
-### 6.2. Mức nhạy cảm và tác động
+### 6.2. Sensitivity and Impact
 
-Đánh giá chức năng, dữ liệu và quyền mà endpoint cung cấp:
+Assess the functions, data, and permissions an endpoint provides:
 
-| Nhóm tác động | Ví dụ | Câu hỏi |
+| Impact Group | Examples | Questions |
 |---|---|---|
-| Thông tin công khai | Trang trạng thái, nội dung tĩnh | Có vô tình lộ metadata, phiên bản hoặc thông tin nội bộ không? |
-| Dữ liệu người dùng | Hồ sơ, đơn hàng, lịch sử giao dịch | Có kiểm tra quyền trên từng đối tượng và từng trường không? |
-| Dữ liệu nhạy cảm | Hồ sơ cá nhân, tài chính, bí mật nghiệp vụ | Có giới hạn trường, ghi log an toàn và bảo vệ dữ liệu không? |
-| Thao tác nghiệp vụ | Tạo thanh toán, hủy đơn, hoàn tiền | Có kiểm tra trạng thái, quyền, tính lặp và chống lạm dụng không? |
-| Quản trị | Tạo tài khoản, thay đổi role, cấu hình hệ thống | Có MFA, phê duyệt, giới hạn nguồn và audit log không? |
-| Điều khiển hạ tầng | Triển khai, quản lý cluster, IAM hoặc network | Có tách quyền, kiểm soát thay đổi và xác minh nguồn thực thi không? |
+| Public information | Status pages, static content | Could metadata, versions, or internal information be leaked accidentally? |
+| User data | Profiles, orders, transaction history | Are permissions checked per object and per field? |
+| Sensitive data | Personal records, financial data, business secrets | Are fields restricted, logging safe, and data protected? |
+| Business operations | Creating payments, canceling orders, refunds | Are state, permissions, idempotency, and anti-abuse controls checked? |
+| Administration | Creating accounts, changing roles, system configuration | Are MFA, approvals, source restrictions, and audit logs enforced? |
+| Infrastructure control | Deployment, cluster management, IAM, or network | Are separation of duties, change control, and execution source verification in place? |
 
-Mức rủi ro tăng khi endpoint dễ tiếp cận, xử lý dữ liệu quan trọng, có quyền lớn hoặc kết nối tới nhiều thành phần. Một endpoint nội bộ có quyền triển khai production có thể cần ưu tiên cao hơn một endpoint công khai chỉ trả nội dung tĩnh.
+Risk increases when an endpoint is easily reachable, processes critical data, holds broad privileges, or connects to many components. An internal endpoint with production deployment permissions may require higher priority than a public endpoint returning only static content.
 
-## 7. Đánh giá kiểm soát bảo mật theo endpoint
+## 7. Evaluating Security Controls by Endpoint
 
-Inventory cần ghi nhận kiểm soát đang áp dụng và bằng chứng xác minh, không chỉ ghi “có bảo mật”. Các câu hỏi dưới đây giúp đánh giá endpoint theo chức năng.
+The inventory should record applied controls and verification evidence rather than simply stating "secured". The following questions help evaluate endpoints by function.
 
-### Xác thực và phân quyền
+### Authentication and Authorization
 
-- Endpoint có yêu cầu xác thực khi chức năng hoặc dữ liệu cần bảo vệ không?
-- Có kiểm tra quyền ở từng tài nguyên và từng thao tác, thay vì chỉ kiểm tra người dùng đã đăng nhập?
-- Danh tính dịch vụ được xác thực giữa các thành phần như thế nào?
-- Token có scope, audience, thời hạn và khả năng thu hồi phù hợp không?
-- Luồng đăng nhập, reset mật khẩu, MFA và OAuth callback có kiểm tra trạng thái và redirect URI không?
+- Does the endpoint require authentication when the function or data requires protection?
+- Are permissions checked per resource and per operation, rather than only checking that a user is logged in?
+- How are service identities authenticated between components?
+- Do tokens have appropriate scopes, audiences, lifetimes, and revocation capabilities?
+- Do login, password reset, MFA, and OAuth callback flows validate state and redirect URIs?
 
-### Kiểm tra dữ liệu và xử lý yêu cầu
+### Data Validation and Request Processing
 
-- Có xác thực schema, kiểu dữ liệu, độ dài, kích thước và định dạng không?
-- Có kiểm soát upload, download, file type, archive và nội dung do người dùng cung cấp không?
-- Có giới hạn query complexity, pagination, batch size và thời gian xử lý không?
-- Có kiểm tra dữ liệu đầu ra trước khi chuyển sang hệ thống khác không?
-- Có xử lý an toàn lỗi, exception và thông tin debug không?
+- Are schema, data types, length, size, and format validated?
+- Are upload, download, file type, archive, and user-supplied contents controlled?
+- Are query complexity, pagination, batch size, and processing timeouts bounded?
+- Is output data checked before passing to downstream systems?
+- Are errors, exceptions, and debug information handled safely?
 
-### Giới hạn lạm dụng và tính sẵn sàng
+### Abuse Limits and Availability
 
-- Có rate limit, quota, concurrency limit hoặc giới hạn theo danh tính/tenant không?
-- Có bảo vệ khỏi request lặp, replay, brute force và tự động hóa lạm dụng không?
-- Có timeout, circuit breaker và giới hạn tài nguyên phù hợp không?
-- Có theo dõi lưu lượng bất thường, tỷ lệ lỗi và thay đổi đột ngột về nguồn gọi không?
+- Are rate limits, quotas, concurrency limits, or per-identity/tenant limits applied?
+- Is protection against repeated requests, replay, brute force, and automated abuse in place?
+- Are appropriate timeouts, circuit breakers, and resource limits configured?
+- Are abnormal traffic, error rates, and sudden shifts in callers monitored?
 
-### Mạng, cấu hình và vận hành
+### Network, Configuration, and Operations
 
-- Endpoint có đi qua gateway, WAF hoặc proxy theo thiết kế không?
-- Có đường truy cập trực tiếp tới upstream bỏ qua kiểm soát trung tâm không?
-- Có tắt debug, test route và giao diện không cần thiết trong production không?
-- Endpoint có log request ID, danh tính và kết quả mà không ghi lộ secrets hoặc dữ liệu nhạy cảm không?
-- Có owner, lịch rà soát và quy trình thu hồi rõ ràng không?
+- Does the endpoint route through the gateway, WAF, or proxy as designed?
+- Are there direct paths to the upstream bypassing central controls?
+- Are debug, test routes, and unnecessary interfaces disabled in production?
+- Does the endpoint log request ID, identity, and outcome without exposing secrets or sensitive data?
+- Are owner, review schedule, and retirement process clearly defined?
 
-Một kiểm soát chỉ nên được đánh dấu đã xác minh khi có bằng chứng phù hợp, chẳng hạn policy gateway, cấu hình IAM, kết quả kiểm thử được phê duyệt hoặc log thể hiện hành vi. Tên sản phẩm bảo mật trong kiến trúc chưa đủ để chứng minh policy đang bật cho endpoint cụ thể.
+A control should be marked verified only with appropriate evidence, such as gateway policy, IAM configuration, approved test results, or logs demonstrating behavior. Naming a security product in an architecture diagram is insufficient to prove a policy is enabled for a specific endpoint.
 
-## 8. Theo endpoint qua luồng dữ liệu và đường tấn công
+## 8. Tracing Endpoints Through Data Flows and Attack Paths
 
-Endpoint thường là một mắt xích trong luồng xử lý. Để đánh giá tác động, hãy liên kết endpoint với nguồn gọi, gateway, service, host, danh tính, dữ liệu và hệ thống đích.
+An endpoint is usually a link in a processing chain. To assess impact, connect the endpoint to its callers, gateways, services, hosts, identities, data, and target systems.
 
-Với mỗi endpoint, trả lời:
+For each endpoint, answer:
 
-1. Ai hoặc hệ thống nào có thể gọi endpoint?
-2. Yêu cầu đi qua proxy, gateway, WAF hoặc service mesh nào?
-3. Endpoint chạy trên host, workload hoặc nền tảng nào?
-4. Endpoint sử dụng danh tính và quyền gì khi xử lý yêu cầu?
-5. Dữ liệu được đọc, ghi hoặc gửi tới đâu?
-6. Những endpoint hoặc dịch vụ nào được gọi tiếp?
-7. Có ranh giới tin cậy nào bị vượt qua trong quá trình xử lý?
-8. Log nào có thể chứng minh đường đi và giúp điều tra?
+1. Who or which systems can call the endpoint?
+2. Which proxies, gateways, WAFs, or service meshes do requests traverse?
+3. On which host, workload, or platform does the endpoint run?
+4. Which identities and permissions does the endpoint use while processing requests?
+5. Where is data read, written, or sent?
+6. Which downstream endpoints or services are called next?
+7. Which trust boundaries are crossed during processing?
+8. Which logs can prove the path and aid investigation?
 
-Ví dụ, endpoint nhận tệp có thể nối tới hàng đợi, worker, kho đối tượng và dịch vụ quét nội dung. Nếu inventory chỉ ghi URL nhận tệp mà không ghi worker và quyền truy cập kho, nhóm sẽ không thấy toàn bộ tác động của điểm vào.
+For example, a file-upload endpoint may connect to a queue, worker, object store, and content-scanning service. If the inventory records only the upload URL without the worker and storage permissions, the team will miss the full impact of the entry point.
 
 ~~~~mermaid
 flowchart LR
-    U["Người dùng / đối tác"] --> W["WAF / API Gateway"]
-    W --> E["Endpoint upload"]
+    U["User / partner"] --> W["WAF / API Gateway"]
+    W --> E["Upload endpoint"]
     E --> Q["Queue"]
     Q --> R["Worker"]
     R --> S["Object storage"]
     R --> D["Metadata database"]
-    R --> AV["Dịch vụ quét tệp"]
+    R --> AV["File scanning service"]
     classDef external fill:#fff4e5,stroke:#b7791f,color:#553300
     classDef internal fill:#eaf2ff,stroke:#4776b8,color:#16365c
     class U external
     class W,E,Q,R,S,D,AV internal
 ~~~~
 
-Đây là sơ đồ minh họa. Khi triển khai inventory, thay các thành phần bằng endpoint và dịch vụ thực tế, ghi lại quyền của từng danh tính và xác minh luồng bằng cấu hình hoặc telemetry.
+This is an illustrative diagram. When implementing the inventory, replace components with actual endpoints and services, record the permissions of each identity, and verify flows with configuration or telemetry.
 
-## 9. Ưu tiên xử lý endpoint
+## 9. Prioritizing Endpoint Remediation
 
-Không phải mọi endpoint đều cần cùng mức độ kiểm tra. Có thể đánh giá theo các yếu tố:
+Not all endpoints require the same level of scrutiny. Evaluation can use these factors:
 
-| Yếu tố | Dấu hiệu cần ưu tiên |
+| Factor | Priority Indicators |
 |---|---|
-| Khả năng tiếp cận | Endpoint công khai, có thể gọi ẩn danh hoặc từ nhiều nguồn |
-| Chức năng | Thực hiện thao tác tài chính, quản trị, thay đổi quyền hoặc triển khai |
-| Dữ liệu | Đọc/ghi dữ liệu cá nhân, tài chính, secrets hoặc dữ liệu nghiệp vụ quan trọng |
-| Quyền | Dùng service identity rộng, quyền quản trị hoặc quyền truy cập nhiều tenant |
-| Kết nối | Có thể gọi nhiều dịch vụ, truy cập mạng quản trị hoặc kho dữ liệu |
-| Kiểm soát | Thiếu xác thực, object-level authorization, validation, rate limit hoặc logging |
-| Tính không chắc chắn | Không rõ owner, trạng thái, nguồn phát hiện hoặc lần xác minh gần nhất |
+| Reachability | Public endpoint, callable anonymously or from many sources |
+| Function | Performs financial, administrative, permission-changing, or deployment operations |
+| Data | Reads/writes personal data, financial data, secrets, or critical business data |
+| Permissions | Uses broad service identity, administrative rights, or cross-tenant access |
+| Connectivity | Can invoke many services, access management networks, or reach data stores |
+| Controls | Lacks authentication, object-level authorization, validation, rate limiting, or logging |
+| Uncertainty | Unknown owner, status, discovery source, or last verification time |
 
-Ví dụ:
+Examples:
 
-| Endpoint | Nhận định | Hướng ưu tiên |
+| Endpoint | Assessment | Priority Direction |
 |---|---|---|
-| POST /admin/users công khai và tạo tài khoản đặc quyền | Có thể thay đổi danh tính và quyền | Xác minh ngay xác thực, role check, giới hạn nguồn, phê duyệt và audit log |
-| Webhook thanh toán chưa xác minh chữ ký | Có thể nhận sự kiện giả mạo | Bổ sung xác minh chữ ký, chống replay, đối chiếu giao dịch và giới hạn thao tác |
-| GET /health công khai chỉ trả trạng thái tối thiểu | Chức năng hạn chế nhưng vẫn cần xem xét thông tin lộ | Kiểm tra phản hồi, loại bỏ metadata không cần và giám sát thay đổi |
-| API tìm kiếm có thể trả dữ liệu của tenant khác | Có nguy cơ truy cập chéo tenant | Kiểm tra phân quyền theo tenant và object, bổ sung kiểm thử phù hợp |
-| Endpoint debug cũ vẫn hoạt động trong production | Có thể lộ cấu hình hoặc hỗ trợ thao tác ngoài dự kiến | Tắt hoặc giới hạn truy cập, xác minh không còn phụ thuộc |
+| Public `POST /admin/users` creating privileged accounts | Can alter identities and permissions | Immediately verify authentication, role checks, source restrictions, approvals, and audit logs |
+| Payment webhook without signature verification | Can accept forged events | Add signature verification, replay protection, transaction reconciliation, and operation limits |
+| Public `GET /health` returning minimal status | Limited function but still needs review for leaked info | Inspect response, remove unnecessary metadata, and monitor changes |
+| Search API potentially returning another tenant's data | Risk of cross-tenant access | Check tenant- and object-level authorization; add appropriate tests |
+| Legacy debug endpoint still active in production | Could expose configuration or enable unintended operations | Disable or restrict access; verify no dependencies remain |
 
-Ghi rõ lý do ưu tiên, bằng chứng, owner, hành động, thời hạn và tiêu chí hoàn tất. Nếu chưa thể xử lý ngay, áp dụng biện pháp tạm thời như giới hạn nguồn gọi, tắt method không cần, thu hẹp quyền hoặc tăng giám sát theo quy trình thay đổi.
+Record priority rationale, evidence, owner, action, deadline, and completion criteria. If immediate remediation is not possible, apply interim mitigations such as restricting caller sources, disabling unnecessary methods, narrowing permissions, or increasing monitoring via change management.
 
-## 10. Vòng đời endpoint và quản lý thay đổi
+## 10. Endpoint Lifecycle and Change Management
 
-Endpoint có thể được thêm, sửa, thay thế hoặc xóa trong mỗi lần phát hành. Inventory cần phản ánh những thay đổi này để tránh giữ điểm vào cũ hoặc bỏ sót điểm vào mới.
+Endpoints can be added, modified, replaced, or deleted in every release. The inventory must reflect these changes to avoid retaining legacy entry points or missing new ones.
 
-| Sự kiện | Việc cần cập nhật |
+| Event | Inventory Updates Needed |
 |---|---|
-| Thêm route/API | Tạo bản ghi, gắn owner, môi trường, quyền, dữ liệu và kiểm soát |
-| Thay đổi method/schema | Đánh giá lại hành vi, dữ liệu, quyền và khả năng tương thích |
-| Thêm hostname hoặc gateway | Cập nhật mức phơi bày, DNS, upstream và policy |
-| Thêm webhook/đối tác | Ghi nguồn gửi, xác thực, dữ liệu và trách nhiệm hai bên |
-| Thay đổi IAM hoặc token scope | Đánh giá lại quyền và đường truy cập |
-| Chuyển phiên bản API | Ghi trạng thái version cũ, thời hạn deprecation và phụ thuộc còn dùng |
-| Ngừng chức năng | Tắt route, xác minh không còn truy cập và thu hồi secrets/callback |
+| Adding a route/API | Create record; assign owner, environment, permissions, data, and controls |
+| Changing method/schema | Re-evaluate behavior, data, permissions, and compatibility |
+| Adding hostname or gateway | Update exposure level, DNS, upstream, and policy |
+| Adding webhook/partner | Record sender, authentication, data, and mutual responsibilities |
+| Changing IAM or token scope | Re-evaluate permissions and access paths |
+| Migrating API version | Record old version status, deprecation deadline, and remaining dependencies |
+| Retiring functionality | Disable route, verify no remaining access, and revoke secrets/callbacks |
 
-Nên gắn cập nhật inventory với quy trình pull request, API review, IaC change, change management và release. Các endpoint mới cần có owner và kiểm soát tối thiểu trước khi đưa vào production. Với endpoint cũ, xác minh lưu lượng và phụ thuộc trước khi tắt để tránh ảnh hưởng dịch vụ.
+Tie inventory updates to pull requests, API reviews, IaC changes, change management, and release workflows. New endpoints require an owner and baseline controls before entering production. For legacy endpoints, verify traffic and dependencies before disabling to avoid service disruption.
 
-Một endpoint chỉ được đánh dấu removed sau khi xác minh rằng route hoặc listener đã ngừng hoạt động, đường truy cập phụ đã được xử lý và thông tin xác thực hoặc cấu hình liên quan đã được thu hồi. Nếu endpoint chỉ được đánh dấu deprecated, cần ghi ngày kết thúc hỗ trợ và hệ thống còn phụ thuộc.
+An endpoint should be marked `removed` only after verifying that the route or listener is stopped, secondary access paths are handled, and related credentials or configurations are revoked. If an endpoint is only marked `deprecated`, record its end-of-support date and dependent systems.
 
-## 11. Kiểm thử có phạm vi và bằng chứng
+## 11. Scoped Testing and Evidence
 
-Endpoint inventory là cơ sở để lập kế hoạch kiểm thử bảo mật. Trước khi kiểm thử, xác định endpoint, môi trường, phương pháp, nguồn kiểm thử, tài khoản và giới hạn tải được cho phép. Đối với endpoint của nhà cung cấp hoặc đối tác, cần có phạm vi và ủy quyền phù hợp từ bên chịu trách nhiệm.
+The endpoint inventory provides the basis for security test planning. Before testing, define permitted endpoints, environments, methods, test sources, accounts, and load limits. For vendor or partner endpoints, obtain appropriate scope and authorization from the responsible party.
 
-Các hoạt động xác minh thường gặp:
+Common verification activities:
 
-- Đối chiếu route và method với API specification.
-- Kiểm tra yêu cầu xác thực và phân quyền bằng tài khoản thử phù hợp.
-- Xác minh quyền truy cập đối tượng và ranh giới tenant.
-- Kiểm tra validation, giới hạn kích thước, rate limit và cách xử lý lỗi.
-- Xác minh chữ ký webhook, chống replay và xử lý sự kiện lặp trong môi trường thử.
-- Kiểm tra endpoint debug, health và metrics có lộ thông tin vượt nhu cầu không.
-- Đối chiếu log gateway, ứng dụng và dịch vụ đích bằng request ID.
+- Reconcile routes and methods against API specifications.
+- Check authentication and authorization requirements using appropriate test accounts.
+- Verify object-level access permissions and tenant boundaries.
+- Test validation, size limits, rate limits, and error handling.
+- Verify webhook signatures, replay protection, and duplicate event handling in a test environment.
+- Check whether debug, health, and metrics endpoints leak unnecessary information.
+- Correlate gateway, application, and target service logs by request ID.
 
-Không tự ý quét hoặc khai thác endpoint ngoài phạm vi được phê duyệt. Với kiểm thử có khả năng thay đổi dữ liệu, tạo giao dịch hoặc ảnh hưởng tính sẵn sàng, cần dùng môi trường và dữ liệu thử được chỉ định.
+Do not scan or exploit endpoints outside approved scope. For tests capable of modifying data, generating transactions, or affecting availability, use designated test environments and test data.
 
-Mỗi kết quả nên ghi endpoint ID, thời điểm, môi trường, tài khoản/role thử, phương pháp, kết quả, bằng chứng và trạng thái khắc phục. Nếu kiểm thử không thực hiện được, ghi rõ giới hạn thay vì coi endpoint đã đạt.
+Each result should record endpoint ID, timestamp, environment, test account/role, method, result, evidence, and remediation status. If a test cannot be performed, record the limitation rather than marking the endpoint as passed.
 
-## 12. Ví dụ áp dụng: inventory cho API đặt hàng
+## 12. Applied Example: Inventory for an Ordering API
 
-Một ứng dụng đặt hàng có các endpoint sau trong production:
+An ordering application has the following endpoints in production:
 
-| Endpoint | Chức năng | Phơi bày | Nội dung cần xác minh |
+| Endpoint | Function | Exposure | Items to Verify |
 |---|---|---|---|
-| POST /api/v1/auth/login | Đăng nhập | Internet-facing | Chống brute force, giới hạn tốc độ, MFA/step-up theo rủi ro |
-| POST /api/v1/orders | Tạo đơn hàng | Internet-facing | Xác thực, quyền tài khoản, validation và chống gửi lặp |
-| GET /api/v1/orders/{id} | Xem đơn hàng | Internet-facing | Kiểm tra quyền sở hữu đối tượng và dữ liệu trả về |
-| POST /webhooks/payment | Nhận trạng thái thanh toán | Partner-facing qua Internet | Chữ ký, replay, idempotency và đối chiếu giao dịch |
-| GET /internal/metrics | Metrics dịch vụ | Internal | Phân đoạn mạng và giới hạn dữ liệu nhạy cảm trong metric |
-| POST /admin/refunds | Hoàn tiền | Management | Vai trò đặc quyền, phê duyệt, audit log và giới hạn giao dịch |
+| POST /api/v1/auth/login | Login | Internet-facing | Brute-force protection, rate limiting, risk-based MFA/step-up |
+| POST /api/v1/orders | Create order | Internet-facing | Authentication, account permissions, validation, and duplicate submission prevention |
+| GET /api/v1/orders/{id} | View order | Internet-facing | Object ownership checks and returned data fields |
+| POST /webhooks/payment | Receive payment status | Partner-facing via Internet | Signature, replay, idempotency, and transaction reconciliation |
+| GET /internal/metrics | Service metrics | Internal | Network segmentation and limiting sensitive data in metrics |
+| POST /admin/refunds | Refund | Management | Privileged role, approval, audit logging, and transaction limits |
 
-Nhóm kỹ thuật lấy danh sách từ API gateway, OpenAPI, log runtime và cấu hình mạng. Sau khi chuẩn hóa, họ nhận thấy /internal/metrics có thể truy cập từ một subnet rộng hơn dự kiến, endpoint xem đơn hàng thiếu kiểm tra quyền theo đối tượng và webhook chưa có bằng chứng xác minh chữ ký. Các vấn đề được gắn owner và ưu tiên theo dữ liệu, quyền và khả năng tiếp cận.
+The engineering team extracts lists from the API gateway, OpenAPI, runtime logs, and network configurations. After normalization, they discover `/internal/metrics` is reachable from a broader subnet than intended, the order-view endpoint lacks object-level authorization checks, and the webhook lacks signature verification evidence. Issues are assigned owners and prioritized by data, permissions, and reachability.
 
-Nhóm cập nhật inventory sau khi sửa cấu hình, sau đó kiểm tra lại từ môi trường được phép. Họ lưu bằng chứng rằng metrics chỉ được truy cập từ hệ thống giám sát, người dùng không thể xem đơn của tài khoản khác và webhook chỉ chấp nhận sự kiện có xác thực hợp lệ. Inventory cũng ghi lại ngày xác minh và nguồn bằng chứng để hỗ trợ lần rà soát tiếp theo.
+The team updates the inventory after fixing configurations, then re-tests from authorized environments. They store evidence that metrics are accessible only from the monitoring system, users cannot view orders belonging to other accounts, and the webhook accepts only validly authenticated events. The inventory also records verification dates and evidence sources to support the next review.
 
-## 13. Danh sách tự kiểm tra
+## 13. Self-Check List
 
-Trước khi coi endpoint inventory đã đủ dùng, hãy kiểm tra:
+Before considering the endpoint inventory sufficient, verify:
 
-1. Phạm vi đã bao gồm ứng dụng, API, webhook, network, identity, cloud, quản trị và tích hợp chưa?
-2. Mỗi endpoint có địa chỉ hoặc định danh, giao thức, method/operation và môi trường rõ ràng không?
-3. Endpoint đã được liên kết với hệ thống, host/workload và owner chưa?
-4. Đã ghi mức phơi bày, chức năng, dữ liệu và quyền mà endpoint cung cấp chưa?
-5. Đã biết endpoint nhận yêu cầu từ đâu và gọi tiếp tới thành phần nào chưa?
-6. Các kiểm soát xác thực, phân quyền, validation, rate limit và logging có bằng chứng không?
-7. Đã đối chiếu endpoint khai báo với trạng thái runtime và điều tra sai lệch chưa?
-8. Endpoint cũ, endpoint debug và endpoint thử nghiệm có trạng thái vòng đời rõ ràng không?
-9. Kiểm thử đã được giới hạn đúng phạm vi, có owner và lưu bằng chứng chưa?
-10. Thay đổi từ code, gateway, cloud và nhà cung cấp có cập nhật inventory không?
+1. Does the scope cover applications, APIs, webhooks, networks, identities, cloud, administration, and integrations?
+2. Does each endpoint have a clear address or identifier, protocol, method/operation, and environment?
+3. Is each endpoint linked to a system, host/workload, and owner?
+4. Have exposure level, function, data, and permissions provided by the endpoint been recorded?
+5. Is it clear where the endpoint receives requests from and which downstream components it calls?
+6. Do authentication, authorization, validation, rate limiting, and logging controls have supporting evidence?
+7. Have declared endpoints been reconciled against runtime state and discrepancies investigated?
+8. Do legacy endpoints, debug endpoints, and test endpoints have clear lifecycle statuses?
+9. Is testing properly scoped, owned, and documented with evidence?
+10. Do code, gateway, cloud, and vendor changes update the inventory?
 
-Nếu chưa thể trả lời, hãy ghi rõ khoảng trống, nguồn cần xác minh và người chịu trách nhiệm. Một endpoint inventory có giá trị phải giúp đội ngũ tìm đúng điểm tương tác, hiểu dữ liệu và quyền phía sau, nhận diện đường tấn công và chứng minh rằng các thay đổi bảo mật đã được xác minh.
+If any item cannot be answered, record the gap, sources needing verification, and accountable owner. A valuable endpoint inventory enables teams to locate interaction points, understand underlying data and permissions, identify attack paths, and prove that security changes have been verified.

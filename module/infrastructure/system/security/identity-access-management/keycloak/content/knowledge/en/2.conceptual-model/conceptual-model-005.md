@@ -1,88 +1,88 @@
-# Client scope, protocol mapper và claims
+# Client Scope, Protocol Mapper, and Claims
 
-Một user có nhiều thuộc tính và role, nhưng mỗi client chỉ nên nhận những thông tin cần cho mục đích của nó. Trong Keycloak, **client scope** tổ chức cấu hình dùng chung, **protocol mapper** quyết định cách ánh xạ dữ liệu ra thông điệp giao thức, còn **claim** là thông tin thực sự xuất hiện trong token hoặc phản hồi.
+A user has many attributes and roles, yet each client should receive only the information needed for its purpose. In Keycloak, **client scopes** organize shared configuration, **protocol mappers** determine how data is mapped into protocol messages, and **claims** are the pieces of information that actually appear in tokens or responses.
 
-Ví dụ, `learning-portal` cần biết tên và ngôn ngữ ưu tiên để hiển thị giao diện. `course-api` cần định danh chủ thể, audience và quyền phục vụ việc truy cập khóa học. Một ứng dụng báo cáo khác có thể cần mã phòng ban. Không nên mặc định cả ba bên đều nhận toàn bộ hồ sơ và toàn bộ role của người dùng.
+For example, `learning-portal` needs to know the user's name and preferred language to render the UI. `course-api` needs the subject identifier, audience, and permissions for accessing courses. Another reporting application may need a department code. You should not assume all three parties should receive the user's entire profile and every role.
 
-## 1. Ba khái niệm nằm ở các bước khác nhau
+## 1. Three concepts at different steps
 
-| Khái niệm | Bản chất | Ví dụ |
+| Concept | Nature | Example |
 |---|---|---|
-| Client scope | Đối tượng cấu hình ở realm có thể liên kết với client, chứa mapper và role scope mapping | `training_context` |
-| Protocol mapper | Quy tắc tạo hoặc chuyển thông tin sang đầu ra giao thức | Đọc user attribute `department` và đưa vào claim `department` |
-| Claim | Một thông tin trong thông điệp/token đã tạo | `"department": "engineering"` |
+| Client scope | A realm-level configuration object linkable to clients, containing mappers and role scope mappings | `training_context` |
+| Protocol mapper | A rule that produces or transforms data into protocol output | Read user attribute `department` and emit it into claim `department` |
+| Claim | A piece of information inside a generated message or token | `"department": "engineering"` |
 
 ```mermaid
 flowchart LR
-    U[Thuộc tính và role của user] --> M[Protocol mapper có hiệu lực]
-    C[Client và các client scope áp dụng] --> M
-    M --> AT[Claims trong access token]
-    M --> IT[Claims trong ID token]
-    M --> UI[Thông tin trong UserInfo]
+    U[User attributes and roles] --> M[Effective protocol mappers]
+    C[Client and applied client scopes] --> M
+    M --> AT[Claims in access token]
+    M --> IT[Claims in ID token]
+    M --> UI[Information in UserInfo]
 ```
 
-Sơ đồ biểu diễn các đầu ra có thể có. Một mapper không mặc nhiên ghi vào cả ba nơi; đầu ra phụ thuộc loại mapper, cấu hình và loại token được phát hành.
+This diagram shows possible outputs. A mapper does not by default write to all three targets; the output depends on the mapper type, configuration, and the type of token issued.
 
-Một claim JWT là cặp tên/giá trị. Các tên như `iss`, `sub`, `aud`, `exp` có nghĩa được chuẩn hóa; claim tùy biến cần có hợp đồng rõ ràng giữa bên phát hành và bên sử dụng. [RFC 7519 §4 — JWT Claims](https://www.rfc-editor.org/rfc/rfc7519.html#section-4).
+A JWT claim is a name/value pair. Names such as `iss`, `sub`, `aud`, and `exp` have standardized meanings; custom claims require a clear contract between issuer and consumer. [RFC 7519 §4 — JWT Claims](https://www.rfc-editor.org/rfc/rfc7519.html#section-4).
 
-## 2. Client scope khác tham số scope của một yêu cầu
+## 2. A client scope differs from a request's scope parameter
 
-Trong Keycloak, client scope là một đối tượng quản trị có thể dùng chung cho nhiều client. Trong OAuth/OIDC, tham số `scope` là chuỗi các giá trị được client gửi trong một yêu cầu giao thức. Hai khái niệm liên quan nhưng không đồng nhất.
+In Keycloak, a client scope is an administrative object that can be shared across multiple clients. In OAuth/OIDC, the `scope` parameter is the string of values sent by a client in a protocol request. The two concepts are related but not identical.
 
-Ví dụ yêu cầu đăng nhập OIDC có phần tham số:
+Example of the parameter portion of an OIDC login request:
 
 ```text
 scope=openid profile training_context
 ```
 
-Khi truyền trên URL, các dấu cách phải được mã hóa đúng bởi thư viện giao thức. `openid` đánh dấu yêu cầu OIDC; `profile` là scope chuẩn để yêu cầu một nhóm thông tin hồ sơ. Nó không có nghĩa “đưa mọi thuộc tính tùy biến của user vào mọi token”. [OpenID Connect Core — Requesting Claims using Scope Values](https://openid.net/specs/openid-connect-core-1_0.html#ScopeClaims).
+When passed in a URL, spaces must be properly encoded by the protocol library. `openid` marks an OIDC request; `profile` is a standard scope requesting a set of profile information. It does not mean "put every custom user attribute into every token." [OpenID Connect Core — Requesting Claims using Scope Values](https://openid.net/specs/openid-connect-core-1_0.html#ScopeClaims).
 
-`training_context` trong ví dụ là client scope do hệ thống tự thiết kế. Để nó có tác dụng, cần tạo cấu hình phù hợp, liên kết đúng client và đáp ứng các điều kiện áp dụng. Chỉ thêm một chuỗi vào URL không tự tạo mapper, không tự đọc database và không tự cấp quyền nghiệp vụ.
+`training_context` in the example is a custom client scope designed by the system. For it to take effect, you must create the corresponding configuration, link it to the right client, and satisfy applicable conditions. Merely appending a string to a URL does not create mappers, read a database, or grant business permissions.
 
-## 3. Default, optional và cấu hình riêng của client
+## 3. Default, optional, and dedicated client configuration
 
 ### Default client scope
 
-Default client scope được áp dụng khi phát hành thông điệp tương ứng cho client mà nó đã được liên kết, theo điều kiện áp dụng. Với OIDC, việc áp dụng mapper của default scope không phụ thuộc client có ghi tên scope đó trong yêu cầu hay không.
+A default client scope is applied when issuing corresponding messages for a client it is linked to, subject to applicable conditions. For OIDC, applying a default scope's mappers does not depend on whether the client lists that scope name in the request.
 
 ### Optional client scope
 
-Optional client scope dành cho OIDC, được áp dụng khi client yêu cầu nó qua tham số `scope` và các điều kiện cho phép được đáp ứng. “Optional” mô tả cách kích hoạt cấu hình, không có nghĩa mọi client hay mọi user đều được sử dụng scope đó.
+An optional client scope is for OIDC and is applied when the client requests it via the `scope` parameter and eligibility conditions are satisfied. "Optional" describes how the configuration is triggered, not that every client or every user is allowed to use that scope.
 
 ### Dedicated client scope
 
-Giao diện Keycloak cũng trình bày phần dedicated scope cho mapper và role scope mapping gắn trực tiếp với một client. Đây là cấu hình riêng của client, khác với một client scope dùng chung được nhiều client liên kết. Các khác biệt và cơ chế liên kết được mô tả trong [Keycloak — Client scopes](https://www.keycloak.org/docs/latest/server_admin/#_client_scopes).
+The Keycloak UI also presents a dedicated scope section for mappers and role scope mappings attached directly to a single client. This is a client-specific configuration, distinct from a shared client scope linked by multiple clients. These differences and linking mechanisms are described in [Keycloak — Client scopes](https://www.keycloak.org/docs/latest/server_admin/#_client_scopes).
 
-Ví dụ cấu hình do bài học giả định:
+Example configuration assumed by this lesson:
 
-| Cấu hình của `learning-portal` | Kiểu liên kết | Ý định thiết kế |
+| Configuration on `learning-portal` | Link type | Design intent |
 |---|---|---|
-| `profile` | Default | Cung cấp nhóm thông tin hồ sơ đã thống nhất |
-| `training_context` | Optional | Chỉ đưa ngữ cảnh đào tạo khi client có yêu cầu |
-| Mapper riêng cho client | Dedicated | Cung cấp một thông tin chỉ client này cần |
+| `profile` | Default | Provide an agreed set of profile information |
+| `training_context` | Optional | Include training context only when requested by the client |
+| Client-specific mapper | Dedicated | Provide information needed only by this client |
 
-Nếu yêu cầu không có `training_context`, mapper chỉ nằm trong optional scope đó không được áp dụng vì yêu cầu ấy. Nếu cùng một claim vẫn xuất hiện, cần kiểm tra mapper khác ở dedicated/default scope trước khi kết luận optional scope bị lỗi.
+If a request omits `training_context`, mappers residing solely in that optional scope are not applied by that request. If the same claim still appears, check other mappers in dedicated or default scopes before concluding that optional scopes are broken.
 
-Việc một scope được chọn làm realm default để gắn cho client mới cũng khác với việc nó đã được gắn cho mọi client hiện có. Khi khảo sát một client cụ thể, hãy kiểm tra liên kết thực tế của chính client đó.
+Setting a scope as a realm default for new clients is also different from already having it attached to every existing client. When inspecting a specific client, verify the actual links on that client itself.
 
-## 4. Protocol mapper là một quy tắc chuyển dữ liệu có chủ đích
+## 4. A protocol mapper is an intentional data-transformation rule
 
-Một mapper cần trả lời ít nhất các câu hỏi sau:
+A mapper should answer at least the following questions:
 
-| Câu hỏi | Ví dụ trong hệ thống đào tạo |
+| Question | Example in the training system |
 |---|---|
-| Nguồn dữ liệu là gì? | User attribute `department` do hệ thống nhân sự quản lý |
-| Tên đầu ra là gì? | Claim `department` |
-| Kiểu dữ liệu nào? | Chuỗi đơn, không phải mảng |
-| Đưa vào đâu? | Access token cho API cần dữ liệu này |
-| Bên nào cần và được phép nhận? | Client được liên kết với scope phù hợp |
-| Khi thiếu dữ liệu thì sao? | Claim có thể không xuất hiện; API xử lý theo hợp đồng đã chọn |
+| What is the data source? | User attribute `department` managed by the HR system |
+| What is the output name? | Claim `department` |
+| What data type? | Single string, not an array |
+| Where is it emitted? | Access token for APIs that need this data |
+| Who needs and is allowed to receive it? | Clients linked to the appropriate scope |
+| What if the data is missing? | The claim may be omitted; the API handles it per the chosen contract |
 
-Các kiểu ánh xạ có thể đọc thuộc tính người dùng, role hoặc tạo thông tin cố định/audience theo loại mapper được hỗ trợ. Không nên dùng mapper cố định để biểu diễn một điều kiện nghiệp vụ thay đổi theo user nếu mọi token đều nhận cùng giá trị.
+Mapper types can read user attributes, roles, or emit static/audience values according to supported mapper types. Do not use a static mapper to represent a business condition that varies by user if every token receives the same value.
 
-### Tên và kiểu dữ liệu là hợp đồng
+### Claim name and data type are a contract
 
-Hai payload sau khác nhau:
+These two payloads are different:
 
 ```json
 {"department": "engineering"}
@@ -92,43 +92,43 @@ Hai payload sau khác nhau:
 {"department": ["engineering"]}
 ```
 
-Nếu API chờ mảng mà nhận chuỗi, nó có thể từ chối hoặc diễn giải sai dữ liệu. Tương tự, `employeeCode`, `employee_code` và `employee.code` có thể được hiểu theo các cấu trúc khác nhau. Đừng sửa tên claim hoặc kiểu dữ liệu dùng chung mà không kiểm tra các bên tiêu thụ.
+If an API expects an array and receives a string, it may reject or misinterpret the data. Similarly, `employeeCode`, `employee_code`, and `employee.code` may be interpreted according to different structures. Do not alter shared claim names or data types without checking all consumers.
 
-### Các đầu ra không thay thế nhau
+### Outputs are not interchangeable
 
-ID token phục vụ client OIDC xử lý kết quả xác thực. Access token phục vụ truy cập tài nguyên được bảo vệ. UserInfo là phản hồi của endpoint tương ứng. Thấy claim trong ID token không chứng minh API sẽ nhận nó trong access token.
+An ID token serves the OIDC client handling authentication results. An access token serves access to protected resources. UserInfo is the response from the corresponding endpoint. Seeing a claim in an ID token does not prove an API will receive it in an access token.
 
-Ví dụ, mapper có thể được cấu hình để gửi tên hiển thị cho client nhưng không gửi tên đó trong access token. Đây có thể là lựa chọn có chủ đích, không phải dữ liệu hồ sơ bị mất.
+For instance, a mapper may be configured to send the display name to the client but omit it from the access token. That may be an intentional choice rather than missing profile data.
 
-## 5. Role scope mapping không cấp role mới cho user
+## 5. Role scope mapping does not grant new roles to a user
 
-Role mapping của user thể hiện user có những role nào. Role scope mapping giới hạn các role được đưa vào token trong ngữ cảnh client/scope tương ứng. Nó không tự cấp cho user một role mà user chưa có.
+User role mappings represent which roles a user has. Role scope mappings constrain which roles are included in tokens within the corresponding client/scope context. They never grant a user a role that the user does not already hold.
 
-Để hình dung, giả sử:
+To visualize, suppose:
 
 ```text
-Role có hiệu lực của An:             learner, instructor, billing-admin
-Role client đào tạo được phép nhận:  learner, instructor
-Kết quả mong muốn trong token:       learner, instructor
+An's effective roles:                  learner, instructor, billing-admin
+Roles training client is allowed:      learner, instructor
+Desired result in token:               learner, instructor
 ```
 
-Đây là mô hình rút gọn. Kết quả thực tế còn phụ thuộc role composite, các scope có hiệu lực, mapper role và cấu hình giới hạn của client. Cần đánh giá cấu hình thực tế; không chỉ nhìn một danh sách role riêng lẻ. [Keycloak — Role scope mappings](https://www.keycloak.org/docs/latest/server_admin/#_role_scope_mappings).
+This is a simplified model. Actual output also depends on composite roles, effective scopes, role mappers, and client restriction settings. Evaluate the real configuration; do not inspect only a single role list in isolation. [Keycloak — Role scope mappings](https://www.keycloak.org/docs/latest/server_admin/#_role_scope_mappings).
 
-Một điểm dễ bỏ sót là điều kiện dùng client scope: nếu scope có role scope mappings, quyền áp dụng scope có thể phụ thuộc giao của các role đó với role của user, có xét composite. Vì vậy, hai user dùng cùng client và cùng chuỗi `scope` vẫn có thể nhận kết quả khác nhau theo cấu hình.
+An easily missed detail is the eligibility condition for using a client scope: if a scope has role scope mappings, permission to apply that scope can depend on the intersection of those roles with the user's roles, taking composites into account. Thus, two users using the same client and the same `scope` string can still receive different outputs depending on configuration.
 
-Các thiết lập cho phép phạm vi role rộng, chẳng hạn `Full Scope Allowed` ở những phiên bản còn cung cấp, phải được đọc đúng theo tài liệu phiên bản triển khai. Không nên coi token chứa toàn bộ role của user là kết quả mong muốn mặc định cho mọi client.
+Settings that enable broad role scoping, such as `Full Scope Allowed` in versions that provide it, must be read accurately against the deployed version's documentation. A token containing all of a user's roles should not be treated as the default desired output for every client.
 
-## 6. Ví dụ trọn vẹn với optional scope
+## 6. Complete example with an optional scope
 
-Giả sử hệ thống thống nhất:
+Suppose the system agrees on the following:
 
-1. An có user attribute `department=engineering` từ một nguồn được quản lý.
-2. `training_context` chứa mapper đọc thuộc tính đó.
-3. Mapper xuất `department` dạng chuỗi vào access token.
-4. Scope được liên kết dưới dạng optional với `learning-portal` và An được phép sử dụng.
-5. Audience cho `course-api` và các mapper role được cấu hình riêng đúng yêu cầu.
+1. An has user attribute `department=engineering` from a managed source.
+2. `training_context` contains a mapper reading that attribute.
+3. The mapper outputs `department` as a string into the access token.
+4. The scope is linked as optional to `learning-portal`, and An is permitted to use it.
+5. The audience for `course-api` and role mappers are configured separately as required.
 
-Khi client yêu cầu `openid profile training_context`, một phần payload access token **minh họa** có thể là:
+When the client requests `openid profile training_context`, an **illustrative** partial access token payload might look like:
 
 ```json
 {
@@ -145,38 +145,38 @@ Khi client yêu cầu `openid profile training_context`, một phần payload ac
 }
 ```
 
-Đây là phần payload giả định đã lược bỏ các trường khác, không phải token có chữ ký hoặc một mẫu token hoàn chỉnh dùng để gọi API. Claim role dạng lồng nhau phụ thuộc mapper thực tế; role `course-editor` không tự sinh từ `department`.
+This is a hypothetical partial payload with other fields omitted, not a signed token or a complete template for calling an API. Nested role claims depend on the actual mappers; the `course-editor` role is not generated automatically from `department`.
 
-Nếu `training_context` không được yêu cầu và không có mapper khác tạo `department`, claim này không xuất hiện do optional scope đó. Nếu mapper chỉ xuất vào ID token, access token cũng không có claim như ví dụ.
+If `training_context` is not requested and no other mapper emits `department`, this claim will not appear from that optional scope. If the mapper emits only to the ID token, the access token will likewise not contain the claim shown in the example.
 
-Tên scope có xuất hiện trong claim `scope` còn phụ thuộc cấu hình **Include in token scope**. Vì thế, “không thấy tên scope trong payload” và “mapper của scope không chạy” không phải hai kết luận tương đương. [Keycloak — Include in token scope](https://www.keycloak.org/docs/26.5.7/server_admin/index.html#_client_scopes).
+Whether the scope name appears in the `scope` claim also depends on the **Include in token scope** setting. Therefore, "the scope name is missing from the payload" and "the scope's mapper did not run" are not equivalent conclusions. [Keycloak — Include in token scope](https://www.keycloak.org/docs/26.5.7/server_admin/index.html#_client_scopes).
 
-## 7. Claims là thông tin có phạm vi tin cậy và thời điểm
+## 7. Claims are point-in-time information with a trust scope
 
-Một claim có chữ ký hợp lệ cho biết bên phát hành đã đưa giá trị đó vào token. Bên nhận vẫn phải kiểm tra issuer, audience, thời hạn và các điều kiện xác minh phù hợp trước khi sử dụng.
+A claim with a valid signature tells you that the issuer placed that value into the token. The recipient must still verify the issuer, audience, expiration, and applicable validation conditions before using it.
 
-Mức tin cậy của giá trị còn phụ thuộc nguồn. Nếu An tự sửa được thuộc tính `department`, ứng dụng không nên dùng nó làm căn cứ duy nhất để cấp quyền quản lý phòng ban. Mapper đưa dữ liệu vào token không tự biến dữ liệu tự khai báo thành dữ liệu được kiểm chứng.
+The trustworthiness of a value also depends on its source. If An can edit the `department` attribute themselves, an application should not rely on it as the sole basis for granting department-management privileges. Having a mapper copy data into a token does not automatically turn self-asserted data into verified data.
 
-Token đã phát hành cũng là ảnh chụp thông tin tại một thời điểm. Sửa role hoặc thuộc tính sau đó không viết lại payload của token cũ. Ứng dụng cần hiểu độ trễ có thể chấp nhận của dữ liệu dùng để phân quyền và cơ chế làm mới/thu hồi mà hệ thống thực sự áp dụng.
+An issued token is also a snapshot at a point in time. Updating roles or attributes afterward does not rewrite the payload of older tokens. Applications must understand the acceptable staleness of data used for authorization and the refresh/revocation mechanisms the system actually enforces.
 
-Không đưa password, OTP secret hoặc dữ liệu không cần cho bên nhận vào claim. Token thường được chuyển qua nhiều thành phần, nên mỗi claim mới đều làm tăng số nơi phải bảo vệ dữ liệu đó.
+Never place passwords, OTP secrets, or data unnecessary for the recipient into claims. Tokens typically pass through multiple components, so every new claim increases the number of places where that data must be protected.
 
-## 8. Cách kiểm tra khi claim thiếu hoặc sai
+## 8. How to troubleshoot when a claim is missing or wrong
 
-Keycloak có chức năng Evaluate ở cấu hình client scope để quan sát mapper và role scope mapping có hiệu lực, đồng thời mô phỏng đầu ra cho user/ngữ cảnh được chọn. Kết quả mô phỏng cần được đối chiếu với yêu cầu và token thực tế của ứng dụng. [Keycloak — Evaluating Client Scopes](https://www.keycloak.org/docs/latest/server_admin/#_client_scopes).
+Keycloak provides an Evaluate feature under client scope configuration to inspect effective mappers and role scope mappings, as well as simulate outputs for a selected user/context. Simulated results should be cross-checked against actual application requests and tokens. [Keycloak — Evaluating Client Scopes](https://www.keycloak.org/docs/latest/server_admin/#_client_scopes).
 
-Một thứ tự điều tra hữu ích:
+A useful investigation order:
 
-| Bước | Câu hỏi |
+| Step | Question |
 |---|---|
-| Xác định đầu ra | Đang nhìn ID token, access token hay UserInfo? |
-| Xác định client/realm | Có đang kiểm tra đúng nơi phát hành và client thực tế không? |
-| Kiểm tra liên kết | Scope là default, optional hay cấu hình dedicated? |
-| Kiểm tra yêu cầu | Optional scope có được gửi đúng trong yêu cầu đăng nhập không? |
-| Kiểm tra dữ liệu | User được chọn có thuộc tính/role cần thiết và có quyền dùng scope không? |
-| Kiểm tra mapper | Nguồn, tên claim, kiểu dữ liệu và đầu ra đã đúng chưa? |
-| Kiểm tra hiệu lực | Có mapper khác ghi cùng claim hoặc token cũ từ trước khi thay cấu hình không? |
+| Identify the output | Are you looking at the ID token, access token, or UserInfo? |
+| Identify client/realm | Are you inspecting the actual issuer and client? |
+| Check the link | Is the scope default, optional, or dedicated? |
+| Check the request | Was the optional scope sent properly in the login request? |
+| Check the data | Does the selected user have the required attribute/role and permission to use the scope? |
+| Check the mapper | Are the source, claim name, data type, and output target correct? |
+| Check precedence/timing | Is another mapper writing the same claim, or is this an old token from before the config change? |
 
-Với SAML, client scope và mapper cũng có thể tổ chức cấu hình dùng chung cho thông điệp SAML, nhưng không nên áp cơ chế optional scope của yêu cầu OIDC sang SAML như thể hai giao thức giống nhau.
+With SAML, client scopes and mappers can also organize shared configuration for SAML messages, but you must not apply OIDC request optional-scope mechanics to SAML as though the two protocols were identical.
 
-Khi thiết kế một claim, hãy đi từ nhu cầu của bên nhận về nguồn dữ liệu: bên nào cần thông tin, dữ liệu do ai quản lý, mapper nào tạo đầu ra và client scope nào làm cấu hình đó có hiệu lực. Cách làm này giữ hợp đồng token rõ ràng và tránh nhầm việc yêu cầu một scope với việc được cấp quyền thực hiện một hành động nghiệp vụ.
+When designing a claim, work backward from the recipient's needs to the data source: who needs the information, who manages the data, which mapper produces the output, and which client scope makes that configuration active. Doing so keeps token contracts clear and avoids confusing requesting a scope with being granted permission to perform a business action.

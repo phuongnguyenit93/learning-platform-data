@@ -1,67 +1,67 @@
-# Không phụ thuộc behavior không chuẩn
+# Avoid Relying on Non-Standard Behavior
 
-Khi lập trình mật mã với Java, ứng dụng cần dựa trên **hành vi được đặc tả và được tài liệu hóa**, thay vì dựa vào những chi tiết tình cờ quan sát được ở một JDK, Security provider hoặc thiết bị cụ thể. Một đoạn code có thể chạy đúng trên máy phát triển nhưng thất bại sau khi nâng JDK, đổi provider, chuyển từ file keystore sang HSM hoặc triển khai trên hệ điều hành khác nếu nó phụ thuộc vào mặc định, alias riêng, định dạng nội bộ hay cách xử lý chưa được bảo đảm.
+When programming cryptography in Java, applications must rely on **specified and documented behavior**, rather than incidental details observed in a particular JDK, Security provider, or device. Code may pass on a developer machine yet fail after upgrading the JDK, switching providers, moving from a file keystore to an HSM, or deploying to another OS if it depends on defaults, proprietary aliases, internal formats, or unguaranteed behaviors.
 
-Trong Java Cryptography Architecture (JCA), cùng một API có thể được triển khai bởi nhiều provider. API chuẩn tạo khả năng thay thế, nhưng không cam kết mọi provider hỗ trợ cùng thuật toán, tham số, loại key, định dạng hoặc tính năng mở rộng. Vì vậy, ứng dụng phải xác định rõ hợp đồng mật mã cần dùng, kiểm tra khả năng hỗ trợ trên môi trường đích và xử lý trường hợp không tương thích một cách có chủ đích.
+In the Java Cryptography Architecture (JCA), the same API can be backed by multiple providers. Standard APIs enable substitutability, yet do not promise every provider supports identical algorithms, parameters, key types, formats, or extensions. Consequently, applications must define their cryptographic contract explicitly, verify support in target environments, and handle incompatibilities deliberately.
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chương **Algorithm và provider**. Nội dung liên kết tính portable của ứng dụng với vòng đời khóa: tạo, cấp phát, lưu trữ, sử dụng, backup, xoay vòng, thu hồi và hủy; đồng thời xét mật mã đối xứng, bất đối xứng, chữ ký số, certificate/PKI, KMS/HSM, kiểm soát truy cập và kiểm toán.
+This lesson falls under **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chapter **Algorithm and Provider**. It connects application portability to the key lifecycle—generation, distribution, storage, usage, backup, rotation, revocation, and destruction—covering symmetric cryptography, asymmetric cryptography, digital signatures, certificates/PKI, KMS/HSM, access control, and auditing.
 
-## 1. Behavior chuẩn và behavior phụ thuộc implementation
+## 1. Specified Behavior vs. Implementation-Dependent Behavior
 
-Khi đọc một API hoặc giao thức, cần phân biệt:
+When reading an API or protocol, distinguish:
 
-| Loại behavior | Ý nghĩa | Cách sử dụng |
+| Behavior type | Meaning | Usage rule |
 |---|---|---|
-| Được đặc tả (specified) | Hợp đồng được định nghĩa trong Java API, JCA specification, chuẩn thuật toán hoặc giao thức | Có thể dựa vào trong phạm vi phiên bản và điều kiện được nêu. |
-| Được tài liệu hóa riêng (documented extension) | Tính năng do provider hoặc nhà cung cấp bổ sung và có tài liệu cam kết | Chỉ dùng khi chấp nhận phụ thuộc provider/phiên bản đó. |
-| Phụ thuộc implementation (implementation-specific) | Hành vi do một JDK/provider/thiết bị lựa chọn và không được chuẩn chung bảo đảm | Không dùng làm hợp đồng portable; phải cô lập và kiểm tra rõ. |
-| Không được đặc tả đầy đủ (unspecified) | Chuẩn không quy định một kết quả duy nhất cho trường hợp đó | Không suy luận một kết quả cụ thể từ thử nghiệm trên một môi trường. |
-| Không hợp lệ hoặc không được hỗ trợ | Đầu vào/operation vi phạm hợp đồng hoặc provider không cung cấp chức năng | Xử lý lỗi rõ ràng; không âm thầm đổi sang thuật toán khác. |
+| Specified | Contract defined in the Java API, JCA spec, algorithm standard, or protocol | Safe to rely on within stated versions and conditions. |
+| Documented extension | Feature added by a provider or vendor with documented guarantees | Use only when accepting dependency on that provider/version. |
+| Implementation-specific | Behavior chosen by a single JDK/provider/device and not guaranteed universally | Never use as a portable contract; isolate and test explicitly. |
+| Unspecified | Standard does not mandate a single outcome for that case | Never infer a universal result from testing one environment. |
+| Invalid or unsupported | Input/operation violates contract or provider lacks the capability | Fail explicitly; never silently switch to another algorithm. |
 
-"Không chuẩn" không có nghĩa mọi extension của provider đều xấu. Một tính năng HSM riêng có thể cần thiết. Vấn đề xuất hiện khi ứng dụng dựa vào extension đó mà không khai báo ràng buộc, hoặc nhầm hành vi của một implementation với bảo đảm chung của Java.
+"Non-standard" does not mean every provider extension is bad. A specialized HSM feature may be necessary. Problems arise when applications depend on that extension silently without declaring constraints, or mistake one implementation's behavior for a universal Java guarantee.
 
-Ví dụ, nếu một ứng dụng chỉ chạy được vì provider đầu tiên trong danh sách tình cờ hỗ trợ alias nội bộ, ứng dụng đang phụ thuộc vào cấu hình runtime cụ thể. Khi thứ tự provider thay đổi, tên alias không còn được nhận diện và ứng dụng có thể dừng hoạt động.
+For example, if an application works only because the first provider in the list happens to support a proprietary alias, it depends on a concrete runtime configuration. Once provider order shifts, the alias disappears and the application breaks.
 
-## 2. Vì sao phụ thuộc behavior không chuẩn nguy hiểm?
+## 2. Why Relying on Non-Standard Behavior Is Dangerous
 
-Phụ thuộc ngầm có thể tạo ra nhiều loại sự cố:
+Implicit dependencies cause several categories of incidents:
 
-- **Lỗi sau nâng cấp:** JDK hoặc provider thay đổi mặc định, loại bỏ alias cũ hay siết chặt thuật toán yếu.
-- **Sai khác môi trường:** máy phát triển có provider hoặc native library mà production không có.
-- **Sai khác kết quả:** hai provider diễn giải tham số mặc định khác nhau hoặc xuất dữ liệu theo encoding khác nhau.
-- **Mất khả năng khôi phục:** keystore/backup chỉ đọc được bằng một provider hoặc phiên bản không còn được cài đặt.
-- **Fallback ngoài ý muốn:** HSM lỗi nhưng ứng dụng tự chuyển sang software provider, làm private key rời khỏi ranh giới bảo vệ.
-- **Giảm mức bảo mật:** ứng dụng dựa vào mode/padding mặc định hoặc thuật toán cũ vẫn được provider hỗ trợ.
-- **Khó kiểm toán:** log chỉ ghi tên thuật toán chung mà không ghi provider, phiên bản, key ID và tham số thực tế.
+- **Post-upgrade failures:** JDK or provider updates alter defaults, drop legacy aliases, or tighten weak algorithms.
+- **Environment drift:** developer machines carry providers or native libraries absent in production.
+- **Divergent outputs:** two providers interpret default parameters differently or serialize data with different encodings.
+- **Lost recoverability:** keystores/backups can only be read by a provider or version no longer installed.
+- **Unintended fallbacks:** HSM fails and the application silently drops to a software provider, pulling private keys outside the protection boundary.
+- **Weakened security:** the application relies on default modes/paddings or older algorithms still offered by a provider.
+- **Broken auditing:** logs capture only generic algorithm names without actual provider, version, key ID, and parameters.
 
-Trong quản lý khóa, một khác biệt nhỏ về cách tạo, serialize hoặc chọn key có thể làm mất khả năng giải mã dữ liệu lịch sử hoặc làm chữ ký không thể xác minh. Vì vậy, tính tương thích cần được thiết kế cùng lúc với bảo mật và vòng đời khóa.
+In key management, a minor discrepancy in how keys are generated, serialized, or selected can render historical data undecryptable or signatures unverifiable. Portability must therefore be designed alongside security and the key lifecycle.
 
-## 3. Đọc hợp đồng trước khi dựa vào hành vi
+## 3. Read the Contract Before Relying on Behavior
 
-Nguồn xác định behavior nên được ưu tiên theo đúng phạm vi:
+Determine authoritative behavior from sources in priority order:
 
-1. Java API Specification của đúng phiên bản JDK.
-2. JCA/JCE, JSSE và Java Standard Algorithm Names documentation.
-3. Chuẩn mật mã/giao thức được hệ thống sử dụng, ví dụ RFC hoặc tiêu chuẩn tương ứng.
-4. Tài liệu provider, HSM/KMS và native library nếu ứng dụng dùng extension riêng.
-5. Kiểm thử trên đúng runtime để xác nhận behavior đã được tài liệu hóa.
+1. Java API Specification for the exact JDK version.
+2. JCA/JCE, JSSE, and Java Standard Algorithm Names documentation.
+3. Cryptographic/protocol standards used by the system, such as RFCs or relevant standards.
+4. Provider, HSM/KMS, and native library documentation if using dedicated extensions.
+5. Runtime verification on the exact target environment confirming documented behavior.
 
-Một thử nghiệm thành công chỉ chứng minh một tổ hợp JDK/provider/cấu hình đã chạy trong điều kiện thử nghiệm. Nó không tự biến behavior đó thành cam kết của mọi phiên bản.
+A passing test proves only that a single combination of JDK/provider/config succeeded under test conditions. It does not convert observed behavior into a cross-version guarantee.
 
-Khi tài liệu không nói rõ một chi tiết, không tự suy ra từ cách implementation hiện tại hoạt động. Hãy chọn một cách sử dụng được chuẩn định nghĩa, hoặc ghi nhận rõ phụ thuộc và tạo kiểm thử tương thích riêng.
+When docs leave a detail unspecified, never extrapolate from how the current implementation behaves. Choose a standardized usage pattern, or document the dependency explicitly with dedicated compatibility tests.
 
-## 4. Không phụ thuộc vào provider mặc định một cách vô thức
+## 4. Do Not Blindly Rely on the Default Provider
 
-JCA cho phép tạo engine object mà không chỉ định provider:
+JCA lets you obtain engine objects without specifying a provider:
 
 ~~~java
 Signature signature = Signature.getInstance("SHA256withRSA");
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 ~~~
 
-Trong trường hợp này, JCA lựa chọn provider theo danh sách và quy tắc của runtime. Cách gọi này có thể phù hợp nếu ứng dụng chấp nhận provider đã được quản trị tập trung và mọi provider trong runtime đều nằm trong danh sách tin cậy.
+Here, JCA selects a provider using runtime lists and selection rules. This works if the application accepts centrally governed providers and every registered provider in the runtime is trusted.
 
-Nếu ứng dụng bắt buộc thao tác phải chạy trong HSM, hoặc phải dùng một module đã được phê duyệt, không nên dựa vào provider mặc định. Hãy kiểm tra provider được cấu hình và chỉ định rõ:
+If the application mandates running inside an HSM or an approved module, never rely on the default provider. Look up the configured provider and pass it explicitly:
 
 ~~~java
 Provider hsmProvider = Security.getProvider("ApprovedHsmProvider");
@@ -73,13 +73,13 @@ Signature signer =
         Signature.getInstance("SHA256withRSA", hsmProvider);
 ~~~
 
-Tên provider trong ví dụ là cấu hình minh họa. Ứng dụng phải dùng đúng provider đã được phê duyệt cho môi trường của mình. Nếu provider bắt buộc không sẵn sàng, xử lý lỗi theo policy; không tự động dùng provider phần mềm để tiếp tục ký.
+The provider name in this snippet is illustrative. Production systems must use the exact approved provider for their environment. If the mandatory provider is unavailable, handle the error per policy; never fall back automatically to a software provider to keep signing.
 
-## 5. Không dựa vào thứ tự provider như một hợp đồng ngầm
+## 5. Do Not Treat Provider Order as an Implicit Contract
 
-Danh sách provider có thể được cấu hình trong java.security hoặc thay đổi bằng Security.addProvider, insertProviderAt và removeProvider. Thứ tự ảnh hưởng đến quá trình tìm implementation khi ứng dụng không chỉ định provider.
+Provider lists can be configured in java.security or altered via Security.addProvider, insertProviderAt, and removeProvider. Order governs implementation lookup when callers omit a provider.
 
-Không nên viết logic kiểu:
+Never write logic such as:
 
 ~~~java
 Provider provider = Security.getProviders()[0];
@@ -87,48 +87,48 @@ Signature signature =
         Signature.getInstance("SHA256withRSA", provider);
 ~~~
 
-Provider đứng đầu có thể khác giữa JDK, bản phân phối, container hoặc cấu hình bảo mật. Hãy tìm provider theo tên đã cấu hình, kiểm tra service cần dùng và ghi nhận phiên bản thực tế.
+The top provider can differ across JDKs, distributions, containers, or security configurations. Look up providers by configured name, check required services, and record actual versions.
 
-Không thêm hoặc gỡ provider theo từng request. Provider list là cấu hình bảo mật dùng chung trong JVM; thay đổi động có thể khiến các thành phần khác nhau chọn implementation khác nhau. Nên đăng ký provider ở bootstrap và quản lý thay đổi qua quy trình review, kiểm thử và rollback.
+Never add or remove providers per request. The provider list is JVM-wide shared security configuration; dynamic mutations can cause different components to select conflicting implementations. Register providers during bootstrap and govern changes via review, testing, and rollback.
 
-## 6. Không dùng alias riêng của provider như tên chuẩn
+## 6. Do Not Use Provider-Specific Aliases as Standard Names
 
-Một provider có thể công bố canonical name và các alias tương thích. Alias riêng có thể bị đổi hoặc không tồn tại trong provider khác.
+A provider may publish a canonical name alongside compatibility aliases. Proprietary aliases may disappear or be absent in other providers.
 
-Ví dụ, code nên ưu tiên tên chuẩn được Java/provider documentation công bố:
+Prefer standard names published in Java/provider documentation:
 
 ~~~java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
 Signature signature = Signature.getInstance("SHA256withRSA");
 ~~~
 
-Không tự suy ra alias chỉ từ cách viết. Một tên được một provider chấp nhận có thể không được provider khác hỗ trợ. Khi buộc phải dùng alias do vendor cung cấp, hãy ghi rõ provider, phiên bản và tài liệu hỗ trợ; kiểm tra alias trong startup health check.
+Never guess aliases from naming conventions. A name accepted by one provider may fail on another. When a vendor-supplied alias is unavoidable, document provider, version, and supporting documentation, and verify it in startup health checks.
 
-Tên thuật toán cũng phải đi cùng engine class. SHA-256 trong MessageDigest là digest; SHA256withRSA trong Signature là chữ ký; AES/GCM/NoPadding trong Cipher là transformation. Không dùng một chuỗi tên ở sai service type.
+Algorithm names also belong to specific engine classes. SHA-256 in MessageDigest is a digest; SHA256withRSA in Signature is a signature; AES/GCM/NoPadding in Cipher is a transformation. Never pass a name string to the wrong service type.
 
-## 7. Không phụ thuộc vào transformation mặc định của Cipher
+## 7. Do Not Rely on Cipher's Default Transformation
 
-Không nên gọi:
+Avoid calling:
 
 ~~~java
 Cipher cipher = Cipher.getInstance("AES");
 ~~~
 
-Tên ngắn có thể để mode và padding phụ thuộc vào provider hoặc quy tắc của implementation. Khi cần mã hóa dữ liệu mới, chỉ định transformation đầy đủ:
+Short names leave mode and padding up to provider defaults or implementation rules. When encrypting new data, specify the complete transformation:
 
 ~~~java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 ~~~
 
-Ngoài transformation, phải chỉ định tham số cần thiết như nonce/IV và tag length. Với AES-GCM, nonce không được tái sử dụng với cùng key. Nếu nhiều instance cùng mã hóa bằng một key, cần một chiến lược bảo đảm uniqueness xuyên instance và sau khôi phục.
+Beyond transformation, supply required parameters such as nonce/IV and tag length. For AES-GCM, nonces must never repeat under the same key. If multiple instances encrypt under one key, establish a uniqueness strategy spanning instances and recovery restores.
 
-Không giả định provider sẽ tự sinh IV giống nhau hoặc dùng cùng độ dài IV/tag nếu ứng dụng không truyền tham số. Ghi rõ tham số trong format dữ liệu và kiểm thử cả quá trình giải mã ở provider khác.
+Never assume providers generate identical IVs automatically or apply identical IV/tag lengths if parameters are omitted. Specify parameters in the data format and test decryption across different providers.
 
-## 8. Không dựa vào padding hoặc tham số OAEP mặc định
+## 8. Do Not Rely on Default Padding or OAEP Parameters
 
-RSA-OAEP có các tham số như hash, MGF, hash cho MGF1 và label. Chỉ chọn tên transformation chưa chắc đã làm rõ mọi tham số cần tương thích giữa các provider.
+RSA-OAEP carries parameters including hash, MGF, MGF1 hash, and label. Naming only the transformation does not always clarify every parameter needed for cross-provider interoperability.
 
-Ví dụ, truyền tham số tường minh:
+Pass explicit parameters:
 
 ~~~java
 OAEPParameterSpec oaep = new OAEPParameterSpec(
@@ -142,13 +142,13 @@ Cipher cipher = Cipher.getInstance(
 cipher.init(Cipher.ENCRYPT_MODE, recipientPublicKey, oaep);
 ~~~
 
-Tương tự, RSA-PSS cần xác định hash, MGF, MGF digest và salt length. Không dựa vào PSS default của provider vì hai phía có thể chọn tham số khác nhau.
+Similarly, RSA-PSS requires specifying hash, MGF, MGF digest, and salt length. Never rely on a provider's PSS defaults, as peers may pick differing values.
 
-Với CBC, phải quy định IV và padding rõ ràng; CBC không tự cung cấp xác thực dữ liệu. Với GCM, quy định nonce, tag length và cách lưu authentication tag. Các tham số cần trở thành một phần của protocol/data format có version.
+For CBC, explicitly define IV and padding; CBC provides no built-in data authentication. For GCM, specify nonce, tag length, and authentication tag framing. Make parameters an explicit part of the versioned protocol/data format.
 
-## 9. Không dựa vào key size hoặc curve mặc định
+## 9. Do Not Rely on Default Key Sizes or Curves
 
-Một số API cho phép gọi initialize mà không truyền key size hoặc parameter spec. Khi đó provider có thể dùng mặc định:
+Some APIs allow calling initialize without passing a key size or parameter spec, letting the provider pick defaults:
 
 ~~~java
 KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
@@ -157,7 +157,7 @@ generator.initialize(3072, random);
 KeyPair pair = generator.generateKeyPair();
 ~~~
 
-Ví dụ trên nêu rõ key size. Với EC, nên chỉ định named curve hoặc ECParameterSpec theo profile được phê duyệt:
+This snippet specifies key size explicitly. For EC, specify a named curve or ECParameterSpec per approved profile:
 
 ~~~java
 KeyPairGenerator ec = KeyPairGenerator.getInstance("EC");
@@ -165,36 +165,36 @@ ec.initialize(new ECGenParameterSpec("secp256r1"), random);
 KeyPair ecPair = ec.generateKeyPair();
 ~~~
 
-Tên curve phải được hỗ trợ bởi provider và phù hợp với policy. Không dựa vào curve mặc định của provider hoặc hệ điều hành.
+Curve names must be supported by the provider and meet policy. Never rely on provider or OS default curves.
 
-Key size và curve phải phù hợp với thuật toán, thời hạn sử dụng, tiêu chuẩn nội bộ và khả năng tương thích của hệ thống nhận. Ghi nhận thông tin này trong key inventory cùng key ID/version.
+Key sizes and curves must align with the algorithm, usage lifetime, internal standards, and recipient compatibility. Record these details in the key inventory alongside key ID/version.
 
-## 10. Không nhầm hỗ trợ thuật toán với bảo đảm được phép sử dụng
+## 10. Do Not Confuse Algorithm Support with Authorization to Use
 
-Một provider liệt kê thuật toán không có nghĩa thuật toán đó phù hợp cho mọi trường hợp. Provider có thể tiếp tục hỗ trợ thuật toán legacy để đọc dữ liệu cũ, trong khi security policy của tổ chức không cho phép dùng nó để tạo dữ liệu mới.
+A provider listing an algorithm does not mean it fits every scenario. Providers often keep legacy algorithms to read old data while organizational security policy forbids using them for new data.
 
-Ví dụ:
+Examples:
 
-- MD5 hoặc SHA-1 có thể còn xuất hiện trong hệ thống cũ nhưng không nên chọn cho thiết kế mới cần chống va chạm.
-- RSA PKCS#1 v1.5 có thể tồn tại vì tương thích; profile mới có thể yêu cầu RSA-PSS.
-- DES/3DES có thể được provider hỗ trợ vì dữ liệu legacy nhưng không phù hợp cho mã hóa mới.
-- ECB có thể được triển khai nhưng không phù hợp để mã hóa dữ liệu có cấu trúc lặp.
+- MD5 or SHA-1 may appear in legacy systems but are unsuitable for new collision-resistant designs.
+- RSA PKCS#1 v1.5 may exist for compatibility while new profiles mandate RSA-PSS.
+- DES/3DES may remain in providers for legacy data but are unfit for new encryption.
+- ECB may be implemented yet unsuitable for encrypting structured or repeating data.
 
-Phải phân biệt "provider hỗ trợ" với "policy cho phép". Kiểm tra cả Java security properties, chính sách TLS/certificate, yêu cầu FIPS nếu có và policy của KMS/HSM.
+Separate "supported by provider" from "permitted by policy." Check Java security properties, TLS/certificate policies, FIPS mandates if applicable, and KMS/HSM policies.
 
-## 11. Không dựa vào provider-specific key object
+## 11. Do Not Rely on Provider-Specific Key Objects
 
-Các interface PrivateKey, PublicKey và SecretKey là hợp đồng API. Provider có thể trả về lớp triển khai riêng. Không ép kiểu key object sang class nội bộ của provider nếu ứng dụng không bị ràng buộc rõ ràng với provider đó.
+PrivateKey, PublicKey, and SecretKey interfaces define the API contract. Providers return concrete internal implementations. Never cast key objects to a vendor's internal class unless the application is explicitly coupled to that provider.
 
-Không nên giả định mọi private key đều có thể export:
+Never assume every private key is exportable:
 
 ~~~java
 byte[] encoded = privateKey.getEncoded();
 ~~~
 
-getEncoded() có thể trả về null nếu khóa không exportable hoặc provider không cung cấp encoding. Với HSM-backed key, object Java có thể chỉ đại diện cho handle đến khóa trong thiết bị.
+getEncoded() can return null when a key is non-exportable or the provider omits encoding. For HSM-backed keys, the Java object may simply wrap a device key handle.
 
-Ứng dụng nên sử dụng key object trực tiếp qua engine tương ứng:
+Pass key objects directly into matching engines:
 
 ~~~java
 Signature signer = Signature.getInstance("SHA256withRSA", hsmProvider);
@@ -203,46 +203,46 @@ signer.update(message);
 byte[] signed = signer.sign();
 ~~~
 
-Provider của key object và provider thực hiện operation phải tương thích. Nếu key object gắn với HSM, dùng provider có khả năng thao tác với key đó; không export private key sang provider phần mềm để né lỗi tương thích.
+The key object's provider and the executing engine's provider must be compatible. If a key belongs to an HSM, use a provider able to access that key; never export private keys into software providers to bypass compatibility issues.
 
-## 12. Không dựa vào định dạng nội bộ của key hoặc chữ ký
+## 12. Do Not Rely on Internal Formats of Keys or Signatures
 
-Không tự phân tích private key bằng cách giả định cấu trúc byte hoặc class triển khai. Khi cần serialize, dùng chuẩn được xác định như PKCS#8 cho private key, X.509 SubjectPublicKeyInfo cho public key hoặc PKCS#12 cho container, và chỉ khi provider cho phép export.
+Never parse private keys by assuming internal byte layouts or implementation classes. When serialization is required and policy permits export, use defined standards such as PKCS#8 for private keys, X.509 SubjectPublicKeyInfo for public keys, or PKCS#12 for containers.
 
-Đối với chữ ký, không giả định mọi thuật toán tạo cùng định dạng:
+For signatures, never assume all algorithms emit identical formats:
 
-- RSA signature thường có độ dài liên quan đến modulus.
-- ECDSA signature trong nhiều API/format được mã hóa dạng ASN.1 DER, nhưng hệ thống khác có thể yêu cầu dạng fixed-width r || s.
-- Ed25519 có độ dài chữ ký xác định theo thuật toán.
+- RSA signatures typically have lengths tied to modulus size.
+- ECDSA signatures in many APIs/formats are ASN.1 DER encoded, whereas other systems expect fixed-width r || s.
+- Ed25519 has a fixed algorithm-defined signature length.
 
-Nếu chữ ký được gửi qua API hoặc lưu trữ lâu dài, phải định nghĩa encoding trong protocol. Không dùng toString() của key/certificate/signature object làm định dạng trao đổi.
+When sending signatures over APIs or storing them long-term, define the exact encoding in the protocol. Never use toString() of key, certificate, or signature objects as an interchange format.
 
-Với certificate, dùng CertificateFactory hoặc thư viện ASN.1 phù hợp để phân tích X.509; không cắt chuỗi PEM bằng giả định rằng mọi file đều có đúng một certificate hoặc một thứ tự cố định.
+For certificates, parse X.509 using CertificateFactory or proper ASN.1 libraries; never slice PEM text assuming every file contains exactly one certificate or a fixed ordering.
 
-## 13. Không dựa vào default charset hoặc cách chuyển byte
+## 13. Do Not Rely on Default Charsets or Implicit Byte Conversions
 
-Mật mã xử lý byte, còn dữ liệu ứng dụng thường là text. Không dùng charset mặc định của JVM khi chuyển chuỗi sang byte:
+Cryptography operates on bytes, while applications often handle text. Never rely on the JVM's default charset when converting strings to bytes:
 
 ~~~java
 byte[] message = text.getBytes();
 ~~~
 
-Hãy chỉ định encoding rõ ràng:
+Always specify encoding explicitly:
 
 ~~~java
 byte[] message = text.getBytes(StandardCharsets.UTF_8);
 String restored = new String(message, StandardCharsets.UTF_8);
 ~~~
 
-Hai hệ thống dùng charset khác nhau có thể tạo byte sequence khác nhau từ cùng chuỗi, khiến digest hoặc chữ ký không khớp. Với dữ liệu cấu trúc, cần xác định cả encoding, normalization, thứ tự field, canonicalization và serialization version trước khi băm hoặc ký.
+Systems with different default charsets produce different byte sequences from the same string, breaking digests or signatures. For structured data, define encoding, normalization, field ordering, canonicalization, and serialization versions before hashing or signing.
 
-Không giả định thứ tự byte của số nguyên, cách biểu diễn timestamp hoặc thứ tự thuộc tính JSON/XML là giống nhau giữa mọi thư viện. Dữ liệu được ký phải có canonical representation được hai phía thống nhất.
+Never assume integer byte order, timestamp formatting, or JSON/XML key ordering match across libraries. Signed data requires a canonical representation agreed upon by both parties.
 
-## 14. Không dựa vào default SecureRandom hoặc cách seed thủ công
+## 14. Do Not Rely on Default SecureRandom or Manual Seeding
 
-SecureRandom là API chuẩn cho số ngẫu nhiên mật mã. Không thay bằng java.util.Random, timestamp, UUID tự chế hoặc bộ sinh số ngẫu nhiên của ứng dụng.
+SecureRandom is the standard API for cryptographic randomness. Never substitute java.util.Random, timestamps, homemade UUIDs, or application-level PRNGs.
 
-Không tự seed SecureRandom bằng giá trị dễ đoán như thời gian hiện tại:
+Never manually seed SecureRandom with predictable values like current time:
 
 ~~~java
 SecureRandom random = new SecureRandom();
@@ -250,15 +250,15 @@ byte[] nonce = new byte[12];
 random.nextBytes(nonce);
 ~~~
 
-Để provider/JDK quản lý nguồn entropy theo nền tảng thường an toàn hơn việc tự cung cấp seed yếu. Không gọi setSeed với dữ liệu có entropy thấp với niềm tin rằng điều đó làm random mạnh hơn.
+Letting the provider/JDK manage platform entropy sources is safer than injecting weak seeds. Never call setSeed with low-entropy data thinking it strengthens randomness.
 
-Nếu policy yêu cầu DRBG hoặc nguồn ngẫu nhiên cụ thể, chọn algorithm/provider theo tài liệu JDK và module đã phê duyệt, kiểm tra availability ở startup và không fallback âm thầm.
+When policy requires a specific DRBG or random source, choose algorithms/providers per JDK docs and approved modules, verify availability at startup, and avoid silent fallbacks.
 
-## 15. Không dựa vào thread-safety của engine object
+## 15. Do Not Rely on Thread-Safety of Engine Objects
 
-Không nên chia sẻ một instance Cipher, Signature, Mac hoặc MessageDigest giữa nhiều thread nếu tài liệu API/provider không cam kết thread-safe. Nhiều engine object có trạng thái nội bộ thay đổi qua init, update, doFinal, sign hoặc verify.
+Do not share a single Cipher, Signature, Mac, or MessageDigest instance across threads unless API/provider docs explicitly guarantee thread-safety. Most engine objects mutate internal state across init, update, doFinal, sign, or verify.
 
-Một pattern an toàn hơn là tạo instance theo operation hoặc dùng pool có reset/ownership rõ ràng:
+Safer pattern: instantiate per operation or use a pool with explicit reset and ownership:
 
 ~~~java
 byte[] encrypt(SecretKey key, byte[] nonce, byte[] plaintext)
@@ -272,38 +272,38 @@ byte[] encrypt(SecretKey key, byte[] nonce, byte[] plaintext)
 }
 ~~~
 
-Không giả định engine object có thể được dùng lại sau mọi exception. Nếu tái sử dụng, phải gọi init lại theo hợp đồng và kiểm tra trạng thái; cách đơn giản là tạo object mới cho operation nhạy cảm khi chi phí cho phép.
+Never assume an engine object stays reusable after every exception. If reusing, re-call init per contract and verify state; instantiating fresh objects for sensitive operations is simpler where performance allows.
 
-## 16. Không dựa vào việc engine tự reset giống nhau sau lỗi
+## 16. Do Not Rely on Uniform Engine Auto-Reset After Errors
 
-Các engine có lifecycle riêng. Ví dụ, MessageDigest.digest() hoàn tất digest và đưa object về trạng thái ban đầu theo hợp đồng API; Cipher.doFinal() kết thúc operation nhưng việc tiếp tục dùng object cần tuân theo quy tắc init và state của Cipher.
+Each engine has its own lifecycle. For example, MessageDigest.digest() completes the digest and resets the object per API contract; Cipher.doFinal() completes the operation, while subsequent reuse must follow Cipher init and state rules.
 
-Không dựa vào việc provider cụ thể tự reset hoặc giữ state sau một exception. Hãy gọi init với key/parameters đúng cho operation tiếp theo, hoặc tạo engine object mới. Với signature, cần xác định rõ khi nào gọi initSign/initVerify và không trộn dữ liệu giữa hai operation.
+Never assume a given provider auto-resets or preserves state identically after exceptions. Re-initialize with the proper key/parameters for the next operation, or instantiate a fresh engine object. For signatures, track initSign/initVerify transitions explicitly and never mix data across operations.
 
-Đối với HSM/KMS provider, một lỗi network có thể làm trạng thái session không rõ ràng. Không tự tiếp tục dùng object cũ nếu provider yêu cầu tạo session mới hoặc đăng nhập lại.
+With HSM/KMS providers, network failures can leave session state indeterminate. Never blindly reuse stale objects if the provider requires reopening sessions or re-authenticating.
 
-## 17. Không suy luận lỗi chỉ từ exception message
+## 17. Do Not Infer Error Causes Solely from Exception Messages
 
-Exception message có thể thay đổi theo JDK, provider, locale hoặc native library. Không viết logic dựa vào chuỗi message như "Invalid key" hay "Bad padding".
+Exception messages vary across JDKs, providers, locales, and native libraries. Never branch logic on message strings like "Invalid key" or "Bad padding."
 
-Hãy xử lý theo loại exception và operation:
+Handle errors by exception type and operation:
 
-| Exception | Ý nghĩa cần xem xét |
+| Exception | Meaning to evaluate |
 |---|---|
-| NoSuchAlgorithmException | Runtime/provider không tìm thấy service/algorithm được yêu cầu. |
-| NoSuchProviderException | Provider được chỉ định không có hoặc không được đăng ký. |
-| InvalidKeyException | Key không hợp lệ hoặc không tương thích với operation/provider. |
-| InvalidAlgorithmParameterException | Tham số không hợp lệ hoặc không được hỗ trợ. |
-| UnrecoverableKeyException | Không thể lấy key entry, có thể do password hoặc backend. |
-| BadPaddingException | Padding/authentication hoặc dữ liệu đầu vào không hợp lệ theo operation; không dùng message để phân biệt chắc chắn nguyên nhân. |
-| AEADBadTagException | Xác thực AEAD thất bại, ví dụ tag không khớp. |
-| ProviderException | Lỗi từ provider hoặc backend; cần xem cause và tài liệu vendor. |
+| NoSuchAlgorithmException | Runtime/provider lacks the requested service/algorithm. |
+| NoSuchProviderException | Specified provider is absent or unregistered. |
+| InvalidKeyException | Key is invalid or incompatible with the operation/provider. |
+| InvalidAlgorithmParameterException | Parameters are invalid or unsupported. |
+| UnrecoverableKeyException | Key entry retrieval failed, potentially due to password or backend. |
+| BadPaddingException | Invalid padding/authentication or input for the operation; never parse message strings to distinguish causes reliably. |
+| AEADBadTagException | AEAD authentication failed, e.g., tag mismatch. |
+| ProviderException | Provider or backend error; inspect cause and vendor documentation. |
 
-Không bắt Exception rồi bỏ qua và không fallback sang thuật toán yếu. Log loại exception, operation, provider, key ID đã phân loại và correlation ID; không log password, plaintext hoặc key bytes.
+Never catch and ignore Exception, and never fall back to weak algorithms. Log exception class, operation, provider, classified key ID, and correlation ID; never log passwords, plaintext, or key bytes.
 
-## 18. Không biến lỗi provider thành fallback bảo mật yếu
+## 18. Do Not Turn Provider Errors into Weak Security Fallbacks
 
-Một anti-pattern là:
+An anti-pattern is:
 
 ~~~java
 try {
@@ -313,79 +313,79 @@ try {
 }
 ~~~
 
-Nếu policy yêu cầu private key luôn ở HSM, fallback trên làm thay đổi ranh giới bảo vệ và có thể đưa khóa ra ngoài mà không được phê duyệt.
+If policy mandates private keys stay inside the HSM, this fallback breaches the protection boundary and risks unauthorized key exposure.
 
-Fallback chỉ hợp lệ khi kiến trúc đã xác định trước nhiều backend tương đương về security properties, quyền, thuật toán và audit. Cần ghi nhận backend được chọn, có health check và quy tắc fail-closed khi không đáp ứng điều kiện.
+Fallbacks are valid only when architecture pre-defines equivalent backends sharing identical security properties, permissions, algorithms, and auditing. Log the selected backend, enforce health checks, and fail closed when conditions are unmet.
 
-Đối với thao tác mã hóa, giải mã hoặc ký, retry cũng cần idempotency và kiểm soát trạng thái. Không retry vô hạn một operation có thể tiêu thụ quota hoặc tạo side effect ở KMS/HSM.
+For encryption, decryption, or signing, retries also require idempotency and state controls. Never infinitely retry an operation that consumes quotas or creates KMS/HSM side effects.
 
-## 19. Không dựa vào alias hoặc default KeyStore type
+## 19. Do Not Rely on Aliases or Default KeyStore Types
 
-Không nên dùng:
+Avoid:
 
 ~~~java
 KeyStore keyStore = KeyStore.getInstance(KeyStore.getDefaultType());
 ~~~
 
-nếu ứng dụng cần định dạng hoặc backend cụ thể. Default type có thể phụ thuộc cấu hình JDK và môi trường. Hãy chọn type rõ ràng:
+when the application expects a concrete format or backend. Default type depends on JDK and environment configuration. Specify types explicitly:
 
 ~~~java
 KeyStore keyStore = KeyStore.getInstance("PKCS12");
 ~~~
 
-Alias chỉ có ý nghĩa trong phạm vi một keystore/provider. Không dùng alias như định danh toàn cục cho key material. Inventory cần ghi store/provider, key ID, version, owner, purpose và certificate fingerprint nếu có.
+Aliases are scoped to a single keystore/provider. Never use aliases as global identifiers for key material. Inventories must record store/provider, key ID, version, owner, purpose, and certificate fingerprint if present.
 
-Không giả định setKeyEntry, deleteEntry, load hoặc store có cùng semantics trên file PKCS#12, JKS và HSM/PKCS#11. Kiểm tra tài liệu provider, đặc biệt về mật khẩu entry, exportability, backup và persistence.
+Never assume setKeyEntry, deleteEntry, load, or store share identical semantics across PKCS#12 files, JKS, and HSM/PKCS#11. Consult provider docs, particularly around entry passwords, exportability, backups, and persistence.
 
-## 20. Không dựa vào default TLS configuration
+## 20. Do Not Rely on Default TLS Configurations
 
-Không coi SSLContext.getInstance("TLS") là cam kết rằng mọi protocol/cipher sẽ giống nhau giữa các JDK. Runtime có thể vô hiệu hóa protocol hoặc thuật toán cũ theo security properties; provider và trust store cũng có thể khác.
+Do not treat SSLContext.getInstance("TLS") as a promise that protocols/ciphers stay uniform across JDKs. Runtimes disable legacy protocols or algorithms via security properties; providers and trust stores can also differ.
 
-Ứng dụng cần:
+Applications must:
 
-- Xác định protocol tối thiểu/tối đa theo policy.
-- Dùng KeyManager/TrustManager được cấu hình rõ ràng.
-- Bật hostname verification cho client.
-- Kiểm tra certificate chain, SAN, thời hạn và revocation policy.
-- Không dùng trust-all manager hoặc tắt xác minh hostname.
-- Kiểm tra cipher suites và signature schemes trên runtime mục tiêu.
-- Kiểm thử handshake với các phiên bản client/server cần hỗ trợ.
+- Set minimum/maximum protocol versions per policy.
+- Use explicitly configured KeyManager/TrustManager instances.
+- Enable client hostname verification.
+- Validate certificate chains, SANs, validity periods, and revocation policies.
+- Never deploy trust-all managers or disable hostname verification.
+- Verify cipher suites and signature schemes on the target runtime.
+- Test handshakes across all supported client/server versions.
 
-Không dựa vào cipher suite mặc định hoặc thứ tự thương lượng quan sát được trên máy phát triển làm hợp đồng triển khai. TLS là giao thức có nhiều thành phần; không nhầm tên cipher suite với Cipher transformation của JCA.
+Never treat default cipher suites or negotiation orders seen on a dev laptop as a deployment contract. TLS spans multiple components; never confuse TLS cipher suite names with JCA Cipher transformations.
 
-## 21. Không dựa vào tên provider để tuyên bố FIPS
+## 21. Do Not Rely on Provider Names to Claim FIPS
 
-Provider có tên chứa "FIPS" hoặc tài liệu quảng bá tuân thủ không tự chứng minh ứng dụng đang hoạt động trong phạm vi chứng nhận.
+A provider having "FIPS" in its name or marketing compliance docs does not prove an application operates within certified scope.
 
-Nếu có yêu cầu FIPS, phải xác minh:
+When FIPS is required, verify:
 
-- Cryptographic module và số chứng nhận cụ thể.
-- Phiên bản module, binary, firmware và môi trường vận hành nằm trong phạm vi chứng nhận.
-- Security policy và chế độ hoạt động được cấu hình đúng.
-- Operation, thuật toán, key size và cách quản lý key nằm trong phạm vi được phép.
-- Ứng dụng không fallback sang provider khác ngoài module được phê duyệt.
-- Có bằng chứng vận hành và kiểm toán.
+- Exact cryptographic module and validation certificate number.
+- Module version, binary, firmware, and operational environment covered by certification.
+- Properly configured security policy and operational mode.
+- Operations, algorithms, key sizes, and key management staying within allowed scope.
+- Zero fallback to providers outside the approved module.
+- Operational and audit evidence.
 
-FIPS là thuộc tính của module trong cấu hình và môi trường xác định, không phải nhãn chung cho toàn bộ ứng dụng hoặc mọi thuật toán mà provider công bố.
+FIPS is a property of a module in a defined configuration and environment, not a blanket label for an entire application or every algorithm a provider advertises.
 
-## 22. Không dựa vào hành vi riêng khi serialize hoặc backup key
+## 22. Do Not Rely on Proprietary Behavior When Serializing or Backing Up Keys
 
-Không giả định file keystore có thể được di chuyển nguyên trạng giữa mọi JDK/provider/HSM. Một số file có thể phụ thuộc thuật toán PBE, MAC, provider-specific attribute hoặc phiên bản định dạng.
+Never assume a keystore file transfers seamlessly across every JDK/provider/HSM. Some files rely on proprietary PBE algorithms, MACs, provider-specific attributes, or format versions.
 
-Khi cần portability:
+When portability is needed:
 
-1. Chọn định dạng chuẩn được các hệ thống đích hỗ trợ.
-2. Kiểm tra key type, certificate chain, attributes và thuật toán bảo vệ.
-3. Chỉ export private key khi policy cho phép.
-4. Giữ metadata key ID/version và purpose độc lập với alias.
-5. Kiểm thử import/restore trên đúng provider đích.
-6. Xác minh bằng operation mật mã thực tế, không chỉ kiểm tra file mở được.
+1. Choose standard formats supported by all target systems.
+2. Verify key types, certificate chains, attributes, and protection algorithms.
+3. Export private keys only when policy permits.
+4. Keep key ID/version and purpose metadata independent of aliases.
+5. Test import/restore on the exact target provider.
+6. Verify with real cryptographic operations, not merely opening the file.
 
-Với HSM non-exportable, dùng cơ chế backup/clone/restore chính thức của nhà cung cấp. Không tìm cách trích xuất vật liệu khóa để tạo bản backup "portable" nếu điều đó phá vỡ policy.
+For non-exportable HSMs, use official vendor backup/clone/restore mechanisms. Never attempt to extract raw key material to build "portable" backups if doing so breaks policy.
 
-## 23. Ghi nhận contract của thuật toán và provider
+## 23. Documenting Algorithm and Provider Contracts
 
-Mỗi operation nhạy cảm nên có metadata đủ để tái hiện cấu hình và kiểm toán:
+Each sensitive operation should carry metadata sufficient to reproduce configurations and support audits:
 
 ~~~yaml
 operation: encrypt
@@ -402,109 +402,109 @@ serialization:
   textEncoding: UTF-8
 ~~~
 
-Đây là metadata minh họa, không chứa key material hoặc secret. Giá trị thực tế phải được chọn theo provider, policy và protocol của hệ thống.
+This is illustrative metadata containing no key material or secrets. Real values must match your system's provider, policy, and protocol.
 
-Audit event nên ghi principal, operation, provider/version, key ID/version, parameters quan trọng, thời điểm, kết quả và request ID. Không ghi password, private key bytes, DEK dạng rõ hoặc plaintext nhạy cảm.
+Audit events should record principal, operation, provider/version, key ID/version, key parameters, timestamp, outcome, and request ID. Never log passwords, private key bytes, plaintext DEKs, or sensitive plaintext.
 
-## 24. Kiểm thử tương thích giữa JDK và provider
+## 24. Compatibility Testing Across JDKs and Providers
 
-Một ma trận kiểm thử nên bao gồm các tổ hợp thực sự được hỗ trợ:
+A test matrix should cover all genuinely supported combinations:
 
-| Trục kiểm thử | Câu hỏi |
+| Test axis | Questions |
 |---|---|
-| JDK vendor/version | Runtime mục tiêu có cùng API và security properties không? |
-| Provider/version | Service và alias cần dùng có tồn tại không? |
-| Key source | Key tạo bởi provider này có dùng được ở provider kia không? |
-| Algorithm/parameters | Transformation, curve, padding, nonce, tag và PSS/OAEP parameters có tương thích không? |
-| Encoding | Certificate, key, signature và ciphertext có định dạng trao đổi thống nhất không? |
-| Security policy | Thuật toán có bị disabled hoặc bị policy từ chối không? |
-| Backend failure | HSM/KMS timeout, mất kết nối hoặc quota được xử lý ra sao? |
-| Lifecycle | Rotation, old-key decrypt, backup/restore và destruction có hoạt động không? |
+| JDK vendor/version | Does the target runtime share identical APIs and security properties? |
+| Provider/version | Do required services and aliases exist? |
+| Key origin | Does a key created by provider A work in provider B? |
+| Algorithm/parameters | Are transformation, curve, padding, nonce, tag, and PSS/OAEP parameters compatible? |
+| Encoding | Do certificates, keys, signatures, and ciphertexts share agreed interchange formats? |
+| Security policy | Are algorithms disabled or rejected by policy? |
+| Backend failure | How are HSM/KMS timeouts, disconnects, or quotas handled? |
+| Lifecycle | Do rotation, old-key decryption, backup/restore, and destruction work? |
 
-Kiểm thử nên có:
+Testing should include:
 
-- Known-answer tests cho digest, MAC, cipher và signature.
-- Negative tests với key sai, tag sai, padding sai và parameters không hợp lệ.
-- Interoperability tests giữa producer và consumer dùng provider khác nhau.
-- Regression tests sau khi nâng JDK/provider.
-- Recovery tests với bản backup đã tạo ở phiên bản trước.
-- Kiểm tra audit để chắc chắn operation đi qua backend được yêu cầu.
+- Known-answer tests for digests, MACs, ciphers, and signatures.
+- Negative tests for wrong keys, bad tags, invalid padding, and invalid parameters.
+- Interoperability tests between producers and consumers running different providers.
+- Regression tests after JDK/provider upgrades.
+- Recovery tests restoring backups made under prior versions.
+- Audit checks confirming operations traverse the mandated backend.
 
-Không dùng khóa production hoặc dữ liệu khách hàng thật để chạy test vector. Dùng khóa thử, dữ liệu tổng hợp và môi trường được phê duyệt.
+Never run test vectors using production keys or live customer data. Use test keys, synthetic data, and approved test environments.
 
-## 25. Quy trình nâng cấp JDK hoặc provider
+## 25. JDK or Provider Upgrade Procedure
 
-Trước khi nâng cấp:
+Before upgrading:
 
-1. Lập danh sách engine class, algorithm name, provider, key type và parameters đang dùng.
-2. Ghi nhận JDK/provider version và security properties hiện tại.
-3. Kiểm tra release notes và thay đổi tương thích của nhà cung cấp.
-4. Chạy bộ test trên runtime mới, gồm negative và interoperability cases.
-5. Thử đọc keystore/backup cũ và xác minh operation với key version cần giữ.
-6. Kiểm tra TLS handshake, certificate path và algorithm constraints.
-7. Đánh giá latency/error behavior khi provider kết nối HSM/KMS.
-8. Triển khai canary, quan sát audit và có kế hoạch rollback.
-9. Chỉ loại bỏ runtime cũ khi đã xác minh dữ liệu và quy trình DR vẫn truy cập được.
+1. Catalog active engine classes, algorithm names, providers, key types, and parameters.
+2. Record current JDK/provider versions and security properties.
+3. Inspect vendor release notes and compatibility changes.
+4. Run the test suite on the new runtime, including negative and interoperability cases.
+5. Test reading legacy keystores/backups and operating on retained key versions.
+6. Verify TLS handshakes, certificate paths, and algorithm constraints.
+7. Measure latency/error behavior when providers connect to HSM/KMS.
+8. Deploy canary, monitor audits, and retain a tested rollback plan.
+9. Decommission the old runtime only after verifying data and DR paths remain accessible.
 
-Không thay provider hoặc JDK trực tiếp trên production chỉ vì môi trường thử nghiệm không báo lỗi. Cần có bằng chứng cho toàn bộ operation quan trọng và các đường khôi phục.
+Never swap providers or JDKs directly in production simply because dev tests passed. Gather evidence for all critical operations and recovery paths.
 
-## 26. Ví dụ thực tế: ứng dụng chuyển từ software provider sang HSM
+## 26. Practical Example: Migrating an Application from a Software Provider to an HSM
 
-Một dịch vụ trước đây ký tài liệu bằng private key trong PKCS#12. Tổ chức chuyển sang HSM để private key không còn export được.
+A service previously signed documents using a private key inside PKCS#12. The organization moves to an HSM so private keys become non-exportable.
 
-Các thay đổi cần xác định:
+Changes to specify:
 
-1. Chọn HSM provider và version được phê duyệt.
-2. Tạo key pair mới bên trong HSM nếu yêu cầu bảo đảm khóa chưa từng rời thiết bị.
-3. Cấp certificate mới cho public key mới.
-4. Cập nhật alias/key ID và inventory.
-5. Chỉ định provider HSM cho Signature operation.
-6. Kiểm thử signature encoding và xác minh với các consumer hiện có.
-7. Xác minh private key cũ chỉ còn được dùng cho dữ liệu/chữ ký lịch sử trong phạm vi được duyệt.
-8. Định nghĩa hành vi khi HSM mất kết nối; không fallback sang file private key cũ để ký mới.
-9. Diễn tập backup/restore HSM, rotation và destruction theo quy trình vendor.
-10. Ghi audit provider, key ID/version, principal và operation.
+1. Select an approved HSM provider and version.
+2. Generate a new key pair inside the HSM if keys must never have left hardware.
+3. Issue a new certificate for the new public key.
+4. Update aliases/key IDs and inventory.
+5. Pin the HSM provider explicitly for Signature operations.
+6. Test signature encoding and verification against existing consumers.
+7. Restrict the old private key strictly to historical data/signatures within approved scope.
+8. Define HSM disconnect handling; never fall back to the old private key file for new signings.
+9. Rehearse HSM backup/restore, rotation, and destruction per vendor procedures.
+10. Audit provider, key ID/version, principal, and operation.
 
-Nếu ứng dụng trước đây dựa vào getEncoded() để export private key hoặc dựa vào provider mặc định, quá trình chuyển đổi sẽ làm lộ những phụ thuộc đó. Cần sửa contract trước khi chuyển backend.
+If the application previously relied on getEncoded() to export private keys or relied on the default provider, migration exposes those assumptions. Fix the contract before switching backends.
 
-## 27. Những lỗi thường gặp
+## 27. Common Mistakes
 
-- Dùng mặc định của provider mà không biết nó là gì.
-- Dựa vào provider đứng đầu danh sách.
-- Dùng alias riêng thay cho tên thuật toán chuẩn.
-- Không ghi rõ mode, padding, nonce, IV, tag hoặc PSS/OAEP parameters.
-- Dựa vào key size, curve hoặc SecureRandom default không được kiểm tra.
-- Ép kiểu key object sang implementation class của vendor.
-- Giả định mọi key đều export được qua getEncoded().
-- Dựa vào định dạng byte nội bộ của chữ ký hoặc certificate.
-- Dùng charset mặc định khi băm/ký dữ liệu text.
-- Chia sẻ Cipher/Signature/Mac object giữa nhiều thread.
-- Dựa vào state sau exception hoặc tự reset engine theo phỏng đoán.
-- Phân loại lỗi bằng exception message.
-- Fallback từ HSM sang software key khi backend lỗi.
-- Coi provider hỗ trợ thuật toán là bằng chứng thuật toán được policy cho phép.
-- Coi tên provider có chữ FIPS là bằng chứng tuân thủ.
-- Không kiểm thử tương thích sau khi nâng JDK/provider.
+- Relying on provider defaults without knowing what they are.
+- Relying on whichever provider sits first in the list.
+- Using proprietary aliases instead of standard algorithm names.
+- Omitting mode, padding, nonce, IV, tag, or PSS/OAEP parameters.
+- Relying on unverified default key sizes, curves, or SecureRandom settings.
+- Casting key objects to vendor implementation classes.
+- Assuming all keys are exportable via getEncoded().
+- Relying on internal byte formats of signatures or certificates.
+- Using default charsets when hashing/signing text data.
+- Sharing Cipher/Signature/Mac instances across threads.
+- Relying on post-exception state or guessing how engines auto-reset.
+- Classifying errors via exception message text.
+- Falling back from HSM to software keys upon backend errors.
+- Treating provider algorithm support as proof policy allows it.
+- Treating "FIPS" in a provider name as proof of compliance.
+- Skipping compatibility tests after upgrading JDK/providers.
 
-## 28. Checklist tránh phụ thuộc behavior không chuẩn
+## 28. Checklist to Avoid Relying on Non-Standard Behavior
 
-Trước khi phát hành một ứng dụng mật mã, hãy xác nhận:
+Before releasing a cryptographic application, confirm:
 
-- [ ] Đã phân biệt behavior được đặc tả, extension được tài liệu hóa và behavior phụ thuộc implementation.
-- [ ] Đã chọn tên engine/service và algorithm chuẩn.
-- [ ] Provider bắt buộc được chỉ định hoặc danh sách provider cho phép được quản trị rõ.
-- [ ] Không phụ thuộc vào thứ tự provider tình cờ hoặc alias riêng không được ghi nhận.
-- [ ] Cipher transformation và mọi tham số quan trọng được chỉ định rõ.
-- [ ] Key size, curve, PSS/OAEP, nonce, IV và tag length phù hợp policy.
-- [ ] Không dựa vào default charset hoặc serialization không canonical.
-- [ ] Không giả định key object exportable hoặc dùng được với mọi provider.
-- [ ] Engine object được quản lý state và concurrency theo tài liệu.
-- [ ] Exception được xử lý theo loại và operation, không theo message.
-- [ ] Không có fallback làm thay đổi ranh giới bảo vệ khóa ngoài policy.
-- [ ] TLS hostname, chain, protocol và algorithm constraints được xác minh.
-- [ ] FIPS/compliance được kiểm tra theo module và cấu hình cụ thể.
-- [ ] Keystore, backup và key version được kiểm thử trên runtime đích.
-- [ ] Có interoperability, negative, regression và recovery tests.
-- [ ] Audit ghi provider/version, key ID/version, principal và operation.
+- [ ] Specified behavior, documented extensions, and implementation-specific behavior are clearly distinguished.
+- [ ] Standard engine/service and algorithm names are selected.
+- [ ] Mandatory providers are pinned explicitly or allowed provider lists are governed.
+- [ ] No reliance on incidental provider ordering or undocumented proprietary aliases exists.
+- [ ] Cipher transformations and all critical parameters are explicitly specified.
+- [ ] Key size, curve, PSS/OAEP, nonce, IV, and tag length comply with policy.
+- [ ] No reliance on default charsets or non-canonical serialization exists.
+- [ ] No assumptions that key objects are exportable or portable across arbitrary providers exist.
+- [ ] Engine object state and concurrency are managed per specification.
+- [ ] Exceptions are handled by type and operation, never by message text.
+- [ ] No fallback alters key protection boundaries outside policy.
+- [ ] TLS hostnames, chains, protocols, and algorithm constraints are verified.
+- [ ] FIPS/compliance is verified against the concrete module and configuration.
+- [ ] Keystores, backups, and key versions are tested on the target runtime.
+- [ ] Interoperability, negative, regression, and recovery tests are in place.
+- [ ] Audits log provider/version, key ID/version, principal, and operation.
 
-Không phụ thuộc behavior không chuẩn là cách giữ cho ứng dụng Java có hợp đồng mật mã rõ ràng qua các lần nâng cấp và thay đổi backend. Hãy dùng API và tên thuật toán được đặc tả, chỉ rõ tham số quan trọng, quản lý provider có chủ đích và kiểm thử trên đúng môi trường. Khi một extension riêng là bắt buộc, ghi nhận nó như một phụ thuộc được quản trị cùng phiên bản, policy, kiểm thử và kế hoạch phục hồi.
+Avoiding reliance on non-standard behavior keeps Java applications bound to explicit cryptographic contracts across upgrades and backend changes. Use specified APIs and standard algorithm names, specify critical parameters, govern providers deliberately, and test on target environments. Whenever a vendor extension is mandatory, document it as a managed dependency alongside its version, policy, tests, and recovery plan.

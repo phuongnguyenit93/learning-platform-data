@@ -1,294 +1,294 @@
-# Phê duyệt và ghi nhận rủi ro còn lại trong DPIA/PIA
+# Approval and Recording Residual Risk in DPIA/PIA
 
-> **Chương:** DPIA và PIA  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, minh bạch, quyền của chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** DPIA and PIA  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy throughout the entire personal data lifecycle, from purpose specification, minimization, transparency, and data subject rights to Privacy by Design, managing sharing, retention, deletion, and privacy impact assessments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **rủi ro còn lại (residual risk)** là gì và phân biệt với rủi ro ban đầu, lỗ hổng kiểm soát và mức độ tuân thủ pháp luật.
-2. Ghi lại một rủi ro quyền riêng tư dưới dạng **kịch bản, chủ thể bị ảnh hưởng, hậu quả, bằng chứng, biện pháp đã triển khai và mức rủi ro còn lại**.
-3. Thiết lập các **tiêu chí ra quyết định và tuyến phê duyệt** tương xứng với mức rủi ro, vai trò quản lý và nghĩa vụ pháp lý.
-4. Phân biệt **chấp nhận có điều kiện, yêu cầu giảm thiểu thêm, thay đổi phạm vi, tạm dừng hoặc không triển khai** và biết khi nào phải chuyển đánh giá cho bộ phận pháp chế/quyền riêng tư.
-5. Tổ chức **risk register, hồ sơ phê duyệt, người chịu trách nhiệm, thời hạn, bằng chứng kiểm chứng và lịch đánh giá lại** có khả năng kiểm toán.
-6. Liên hệ kết quả DPIA/PIA với Privacy by Design, quyền của chủ thể dữ liệu, quản lý chia sẻ, lưu giữ, xóa và theo dõi rủi ro sau khi sản phẩm vận hành.
+1. Explain what **residual risk** is and distinguish it from initial risk, control gaps, and legal compliance levels.
+2. Document a privacy risk as a **scenario, affected subjects, consequences, evidence, deployed safeguards, and residual risk level**.
+3. Establish **decision criteria and approval chains** commensurate with risk level, governance roles, and legal obligations.
+4. Distinguish **conditional acceptance, requiring further mitigation, changing scope, pausing, or not deploying** and know when to escalate to legal/privacy teams.
+5. Organize an auditable **risk register, approval records, owners, deadlines, verification evidence, and re-assessment schedules**.
+6. Connect DPIA/PIA outcomes to Privacy by Design, data subject rights, sharing management, retention, deletion, and post-launch risk monitoring.
 
-## 2. Vì sao DPIA/PIA cần một quyết định phê duyệt chính thức?
+## 2. Why Does a DPIA/PIA Need a Formal Approval Decision?
 
-DPIA (**Data Protection Impact Assessment**, đánh giá tác động bảo vệ dữ liệu) và PIA (**Privacy Impact Assessment**, đánh giá tác động quyền riêng tư) là các phương pháp giúp tổ chức xác định cách xử lý dữ liệu ảnh hưởng tới cá nhân, đánh giá rủi ro và lựa chọn biện pháp xử lý. Tên gọi, phạm vi và điều kiện bắt buộc có thể khác nhau theo pháp luật, ngành và chính sách tổ chức.
+DPIA (**Data Protection Impact Assessment**) and PIA (**Privacy Impact Assessment**) are methodologies helping organizations determine how data processing affects individuals, evaluate risks, and choose treatment measures. Terminology, scope, and mandatory conditions may vary by law, industry, and organizational policy.
 
-Một báo cáo DPIA/PIA chỉ liệt kê rủi ro chưa đủ để hướng dẫn đội sản phẩm. Sau đánh giá, tổ chức cần trả lời:
+A DPIA/PIA report that merely lists risks is insufficient to guide product teams. After assessment, the organization must answer:
 
-- Dự án đang đề nghị **được phép triển khai hoạt động xử lý nào**, cho nhóm người nào, tại địa điểm và thời điểm nào?
-- Rủi ro nào đã được giảm thực sự bằng biện pháp đã triển khai hoặc được xác minh?
-- Rủi ro nào **vẫn còn tồn tại**, ảnh hưởng đến ai và mức độ nghiêm trọng ra sao?
-- Ai có thẩm quyền quyết định, dựa trên dữ liệu và quy định nào?
-- Nếu chấp nhận rủi ro có điều kiện, **điều kiện trước khi ra mắt**, người chịu trách nhiệm và hạn chót là gì?
-- Khi thiết kế, luật, nhà cung cấp hoặc số lượng người dùng thay đổi, **ai sẽ mở lại đánh giá**?
+- Which **processing activity is the project requesting to deploy**, for which groups, where, and when?
+- Which risks have actually been reduced by implemented or verified safeguards?
+- Which risks **still remain**, whom do they affect, and how severe are they?
+- Who holds decision authority, based on what data and rules?
+- If risk is conditionally accepted, what are the **pre-launch conditions**, accountable owners, and deadlines?
+- When design, laws, vendors, or user volumes change, **who will reopen the assessment**?
 
-Kết quả phê duyệt phải là **một quyết định có căn cứ và phạm vi**, không phải chữ ký mang tính hình thức. Nó không miễn trừ nghĩa vụ pháp luật và không thay cho việc thiết kế kiểm soát thực tế.
+The approval result must be a **reasoned, scoped decision**, not a rubber-stamp signature. It neither waives legal obligations nor replaces designing real controls.
 
-### 2.1. Ai là người được bảo vệ?
+### 2.1. Who Is Being Protected?
 
-DPIA/PIA quan tâm tới ảnh hưởng lên **quyền và tự do của cá nhân**, chẳng hạn mất quyền kiểm soát dữ liệu, bị phân biệt đối xử, theo dõi không mong muốn, bị lừa đảo, thiệt hại tài chính, tiết lộ thông tin riêng tư hoặc gặp nguy cơ về an toàn.
+DPIA/PIA focuses on impacts to **individuals' rights and freedoms**, such as loss of data control, discrimination, unwanted tracking, fraud, financial loss, exposure of private info, or safety hazards.
 
-Thiệt hại của doanh nghiệp như tiền phạt, tổn hại thương hiệu và gián đoạn hoạt động có thể cần đưa vào quản trị doanh nghiệp, nhưng **không được dùng thay** mức độ ảnh hưởng lên chủ thể dữ liệu khi đánh giá rủi ro quyền riêng tư.
+Business damages such as fines, brand harm, and operational disruption may belong in enterprise governance, yet **must never substitute for** impact severity on data subjects when assessing privacy risks.
 
-## 3. Rủi ro ban đầu, kiểm soát và rủi ro còn lại
+## 3. Initial Risk, Controls, and Residual Risk
 
-**Rủi ro ban đầu (inherent risk)** là mức rủi ro của kịch bản xử lý **trước khi tính đến các biện pháp kiểm soát đang được xem xét trong đánh giá**. **Rủi ro còn lại (residual risk)** là mức rủi ro **sau khi xem xét các kiểm soát đã có hiệu lực trong điều kiện và phạm vi được nêu rõ**.
+**Initial (inherent) risk** is the risk level of a processing scenario **before accounting for the controls being evaluated in the assessment**. **Residual risk** is the risk level **after accounting for effective controls operating under clearly stated conditions and scope**.
 
-Ví dụ hư cấu: ứng dụng giao hàng lưu vị trí GPS của khách mỗi vài giây và gửi lịch sử cho đối tác phân tích. Rủi ro ban đầu là có thể suy ra nơi ở, lịch trình và hành vi cá nhân. Nhóm thiết kế đổi sang lấy một vị trí khi khách bấm “Tìm điểm nhận”, chuyển thành mã khu vực trên thiết bị, không gửi tọa độ thô cho đối tác và xóa dữ liệu tạm sau tác vụ. Rủi ro giảm đáng kể, nhưng vẫn có thể còn rủi ro liên kết mã khu vực với tài khoản hoặc lưu log không đúng cấu hình.
+Fictional example: a delivery app logs customer GPS every few seconds and sends history to an analytics partner. Initial risk is that residence, routines, and personal behavior can be inferred. The design team switches to capturing one location when the user taps "Find pickup point," converting it to a zone code on-device, omitting raw coordinates from partners, and deleting temp data after the task. Risk drops substantially, yet residual risk may remain of linking zone codes to accounts or misconfigured logging.
 
-| Khái niệm | Ví dụ | Vai trò trong phê duyệt |
+| Concept | Example | Role in Approval |
 |---|---|---|
-| **Nguồn nguy cơ / kịch bản** | Đối tác dùng lịch sử vị trí để lập hồ sơ khách hàng | Mô tả sự kiện có thể gây tác động |
-| **Rủi ro ban đầu** | Lộ hành trình và địa điểm nhạy cảm ở quy mô lớn | Giúp hiểu mức độ cần giảm thiểu |
-| **Biện pháp dự kiến** | Chuyển sang dữ liệu khu vực, chặn chia sẻ GPS, giới hạn lưu | Kế hoạch hành động chưa tự chứng minh hiệu quả |
-| **Biện pháp đã triển khai và kiểm chứng** | API không gửi tọa độ; test, cấu hình và kiểm tra log đạt | Cơ sở để đánh giá rủi ro sau kiểm soát |
-| **Rủi ro còn lại** | Có thể suy ra vùng hoạt động của cá nhân trong một số nhóm nhỏ | Đối tượng của quyết định chấp nhận/giảm thêm/dừng |
-| **Bất định** | Chưa có log từ SDK bên thứ ba | Làm giảm độ tin cậy; có thể ngăn việc phê duyệt |
+| **Threat source / scenario** | Partner uses location history to profile customers | Describes event capable of causing impact |
+| **Initial risk** | Exposure of routes and sensitive venues at large scale | Helps gauge degree of mitigation needed |
+| **Planned measures** | Switch to zone data, block GPS sharing, cap retention | Action plan not yet self-proving effectiveness |
+| **Implemented and verified measures** | API sends no coordinates; tests, configs, and log checks pass | Basis for assessing post-control risk |
+| **Residual risk** | Individual activity zones inferable in small cohorts | Subject of accept / reduce further / halt decision |
+| **Uncertainty** | Logs from third-party SDK not yet inspected | Reduces confidence; may block approval |
 
-### 3.1. Phân biệt “đã triển khai” với “dự kiến sẽ triển khai”
+### 3.1. Distinguishing "Implemented" from "Planned for Implementation"
 
-Một biện pháp mới được lên kế hoạch nhưng chưa hoàn tất không nên mặc nhiên được coi là kiểm soát hiệu quả trong mức rủi ro còn lại **tại thời điểm hiện tại**.
+A newly planned measure not yet completed should not automatically count as an effective control in **current** residual risk.
 
-Có thể ghi hai trạng thái:
+Two states may be recorded:
 
-- **Residual risk hiện tại:** Sau các biện pháp đã vận hành và có bằng chứng.
-- **Residual risk mục tiêu:** Dự kiến sau khi những việc còn tồn đọng được hoàn thành và kiểm chứng.
+- **Current residual risk:** After controls already operating and evidenced.
+- **Target residual risk:** Expected after remaining items are completed and verified.
 
-Nếu phê duyệt chỉ có hiệu lực khi đạt rủi ro mục tiêu, phải ghi rõ **điều kiện chưa được ra mắt** trước khi biện pháp đạt yêu cầu. Không dùng rủi ro mục tiêu để mô tả hệ thống hiện tại.
+If approval takes effect only upon reaching target risk, state clearly the **pre-launch blocking condition** until measures pass. Never use target risk to describe the current system.
 
-### 3.2. Rủi ro còn lại không phải “rủi ro đã hết”
+### 3.2. Residual Risk Is Not "Zero Risk"
 
-Mã hóa, phân quyền và giả danh hóa giúp giảm một số kịch bản, nhưng thường còn rủi ro do người có quyền hợp lệ dùng sai mục đích, truy cập quá rộng, khả năng liên kết dữ liệu, lỗi cấu hình hoặc thay đổi bối cảnh. DPIA/PIA cần mô tả **điều gì vẫn có thể xảy ra**, dù kiểm soát được triển khai tốt.
+Encryption, authorization, and pseudonymization reduce some scenarios, yet risks often persist from misuse by authorized users, overly broad access, data linkability, misconfigurations, or shifting contexts. DPIA/PIA must describe **what can still happen**, even when controls are well implemented.
 
-## 4. Mô tả rủi ro dưới dạng kịch bản kiểm chứng được
+## 4. Describing Risks as Verifiable Scenarios
 
-Một câu như “Có rủi ro lộ PII” quá rộng để phê duyệt. Hãy viết theo cấu trúc:
+A phrase like "Risk of PII leak" is too broad for approval. Write using the structure:
 
-> **Trong bối cảnh [hoạt động xử lý], [sự kiện/nguyên nhân] có thể dẫn đến [tác động lên nhóm chủ thể] thông qua [đường dữ liệu], vì [điểm yếu hoặc đặc điểm].**
+> **In the context of [processing activity], [event/cause] may lead to [impact on subject group] via [data path], due to [weakness or characteristic].**
 
-Ví dụ:
+Example:
 
-> Khi hệ thống gửi toàn bộ lịch sử vị trí tới SDK phân tích, bên nhận có thể liên kết các điểm dừng với tài khoản và suy ra nơi ở của khách; khách có thể bị theo dõi ngoài mục đích tìm kiếm điểm nhận hàng.
+> When the system sends full location history to the analytics SDK, the recipient can link stops to accounts and infer customers' residences; customers may be tracked beyond the purpose of finding pickup points.
 
-Mỗi rủi ro nên có:
+Each risk should include:
 
-1. **ID riêng và tên ngắn:** Ví dụ `PRIV-LOC-04`.
-2. **Mục đích và luồng dữ liệu:** Dữ liệu thu ở đâu, xử lý thế nào, chuyển cho ai.
-3. **Nhóm chủ thể:** Khách hàng, trẻ em, nhân viên, người nhận hàng, người thứ ba.
-4. **Dữ liệu liên quan:** Tọa độ, số định danh, lịch sử sự kiện, nội dung tài liệu hoặc dữ liệu suy luận.
-5. **Kịch bản gây hại:** Sự kiện, khả năng liên kết, đối tượng truy cập, hậu quả.
-6. **Mức rủi ro ban đầu:** Cách đánh giá và lý do.
-7. **Kiểm soát và bằng chứng:** Ai triển khai, đã kiểm tra ra sao, giới hạn kiểm tra.
-8. **Mức rủi ro còn lại và độ tin cậy:** Kể cả phần chưa chứng minh.
-9. **Quyết định và điều kiện:** Chấp nhận theo phạm vi hay cần xử lý thêm.
-10. **Owner, hạn chót, người phê duyệt, ngày đánh giá lại:** Để theo dõi sau quyết định.
+1. **Unique ID and short name:** e.g., `PRIV-LOC-04`.
+2. **Purpose and data flow:** where data is collected, how processed, to whom transferred.
+3. **Subject groups:** customers, children, employees, recipients, third parties.
+4. **Involved data:** coordinates, identifiers, event history, document text, or inferred data.
+5. **Harm scenario:** event, linkability, accessors, consequences.
+6. **Initial risk level:** assessment method and rationale.
+7. **Controls and evidence:** who implemented, how tested, testing limits.
+8. **Residual risk level and confidence:** including unverified aspects.
+9. **Decision and conditions:** accept within scope or require further treatment.
+10. **Owner, deadline, approver, re-assessment date:** for post-decision tracking.
 
-### 4.1. Bản ghi phải đủ cụ thể để hành động
+### 4.1. Records Must Be Concrete Enough to Act Upon
 
-Viết “phân quyền theo nguyên tắc tối thiểu” chưa chứng minh quyền thật sự tối thiểu. Một bản ghi tốt hơn nói:
+Writing "least-privilege authorization" does not prove permissions are actually minimal. A better record states:
 
-> API xem báo cáo sử dụng quyền theo từng tenant và từng bản ghi; 12 trường hợp thử truy cập chéo tenant đều bị từ chối. Quyền của tài khoản hỗ trợ bên thứ ba còn chờ xác minh khi thực hiện xuất CSV.
+> Reporting API enforces per-tenant and per-record permissions; 12 cross-tenant access tests were denied. Third-party support account permissions remain pending verification for CSV exports.
 
-Cách viết này chỉ ra **đã kiểm chứng cái gì** và **chưa kiểm chứng cái gì**.
+This phrasing shows **what is verified** and **what remains unverified**.
 
-## 5. Đánh giá khả năng xảy ra, mức độ tác động và độ tin cậy
+## 5. Assessing Likelihood, Impact Severity, and Confidence
 
-Tổ chức có thể dùng ma trận định tính hoặc thang điểm, nhưng phải **quy định tiêu chí trước** và áp dụng nhất quán. Không có công thức phổ quát chứng nhận một hoạt động xử lý an toàn hoặc hợp pháp.
+Organizations may use qualitative matrices or rating scales, but must **define criteria upfront** and apply them consistently. There is no universal formula certifying a processing activity as safe or lawful.
 
-### 5.1. Đánh giá tác động đối với cá nhân
+### 5.1. Assessing Impact on Individuals
 
-| Mức minh họa | Diễn giải theo ảnh hưởng tới người | Ví dụ |
+| Illustrative Level | Interpretation by Effect on People | Example |
 |---|---|---|
-| **Thấp** | Bất tiện nhỏ, dễ khắc phục, ít kéo dài | Hiển thị sai một tùy chọn không nhạy cảm trong thời gian ngắn |
-| **Trung bình** | Mất quyền kiểm soát ở mức đáng kể hoặc ảnh hưởng cần nỗ lực xử lý | Dữ liệu liên hệ bị chia sẻ nhầm cho nhóm có quyền giới hạn |
-| **Cao** | Có thể gây thiệt hại nghiêm trọng, kéo dài hoặc khó đảo ngược | Lộ hồ sơ sức khỏe gắn định danh, theo dõi vị trí trẻ, lộ thông tin xác thực dẫn tới chiếm tài khoản |
+| **Low** | Minor inconvenience, easily fixed, short-lived | Brief wrong display of a non-sensitive preference |
+| **Medium** | Significant loss of control or impact requiring effort to remediate | Contact details mistakenly shared with a restricted-access team |
+| **High** | May cause severe, lasting, or hard-to-reverse harm | Exposure of identifiable health records, tracking children's location, credential leaks leading to account takeover |
 
-Đây chỉ là **thước đo thực hành minh họa**, không phải chuẩn pháp lý. Cần xem nhóm chủ thể dễ bị tổn thương, quy mô xử lý, khả năng nhận diện, loại dữ liệu, thời gian lưu, đối tượng nhận và bối cảnh cụ thể.
+These are **illustrative practical gauges**, not legal standards. Weigh vulnerable subject groups, processing scale, identifiability, data categories, retention duration, recipients, and specific context.
 
-### 5.2. Đánh giá khả năng xảy ra
+### 5.2. Assessing Likelihood
 
-Không nên chỉ dựa trên câu “chưa từng có sự cố” hoặc “đã ký hợp đồng”. Xem xét:
+Do not rely merely on "no incidents so far" or "contract signed." Examine:
 
-- Mức độ phơi lộ của bề mặt dữ liệu và số lượng người có quyền.
-- Quyền mặc định, mức chi tiết, khả năng trích xuất hàng loạt và giới hạn truy vấn.
-- Dữ liệu có thể được liên kết với nguồn khác đến đâu.
-- Độ phức tạp tích hợp, thay đổi cấu hình và kiểm soát nhà cung cấp.
-- Bằng chứng thực nghiệm: kiểm thử truy cập, đánh giá cấu hình, kiểm tra lưu lượng, audit.
-- Khoảng trống: chưa kiểm tra SDK, không biết luồng dữ liệu nền hoặc thiếu log.
+- Exposure of the data surface and headcount with access.
+- Default permissions, granularity, bulk extraction capability, and query limits.
+- Extent to which data can be linked with other sources.
+- Integration complexity, config drift, and vendor controls.
+- Empirical evidence: access tests, config reviews, traffic inspections, audits.
+- Gaps: uninspected SDKs, unknown background flows, or missing logs.
 
-**Độ tin cậy** nên được ghi riêng với mức rủi ro. Một kịch bản “chưa biết vì thiếu bằng chứng” không tự động được xếp “khả năng thấp”.
+**Confidence** should be recorded separately from risk level. An "unknown due to missing evidence" scenario must not automatically default to "low likelihood."
 
-### 5.3. Ma trận định tính tham khảo
+### 5.3. Reference Qualitative Matrix
 
-| Khả năng \ Tác động | Thấp | Trung bình | Cao |
+| Likelihood \ Impact | Low | Medium | High |
 |---|---|---|---|
-| **Thấp** | Thấp | Thấp–trung bình | Trung bình–cao |
-| **Trung bình** | Thấp–trung bình | Trung bình | Cao |
-| **Cao** | Trung bình | Cao | Cao |
+| **Low** | Low | Low–medium | Medium–high |
+| **Medium** | Low–medium | Medium | High |
+| **High** | Medium | High | High |
 
-Ma trận chỉ hỗ trợ **xếp ưu tiên theo phương pháp đã thỏa thuận**; tổ chức phải định nghĩa ý nghĩa các mức và tuyến quyết định. Số học như `3 × 4 = 12` không có ý nghĩa chính xác nếu thang đo là các nhãn chủ quan. Tránh dùng màu sắc hoặc điểm tổng làm lý do duy nhất để cho qua kịch bản gây hậu quả đặc biệt nghiêm trọng.
+A matrix only supports **prioritization under an agreed method**; organizations must define level meanings and decision paths. Arithmetic like `3 × 4 = 12` lacks exact meaning when scales are subjective labels. Avoid using colors or sum scores as the sole excuse to pass scenarios causing exceptionally severe consequences.
 
-### 5.4. Khi thiếu bằng chứng, ghi nhận bất định
+### 5.4. When Evidence Is Missing, Record Uncertainty
 
-Ví dụ:
+Example:
 
 ~~~text
-Rủi ro: SDK bên thứ ba có thể nhận định danh thiết bị khi người dùng từ chối.
-Khả năng: Chưa xác định chắc.
-Tác động dự kiến: Cao nếu tạo hồ sơ hành vi liên kết với trẻ.
-Bằng chứng: Có kết quả kiểm thử trình duyệt; chưa kiểm chứng luồng backend.
-Quyết định tại thời điểm này: Chưa phê duyệt triển khai SDK.
-Việc tiếp theo: Kiểm tra server-side forwarding, hợp đồng và cấu hình SDK.
+Risk: Third-party SDK may capture device IDs when users opt out.
+Likelihood: Not yet certain.
+Expected impact: High if building behavioral profiles linked to children.
+Evidence: Browser test results exist; backend flow not yet verified.
+Decision at this time: Do not approve SDK deployment.
+Next steps: Check server-side forwarding, contracts, and SDK configs.
 ~~~
 
-Việc ghi **“chưa đủ căn cứ”** là kết luận có giá trị quản trị. Không nên chuyển phần chưa biết sang “thấp” để đạt mức chấp nhận.
+Recording **"insufficient evidence"** is a valuable governance conclusion. Never convert unknowns into "low" to hit acceptance thresholds.
 
-## 6. Rủi ro quyền riêng tư khác với điểm đạt/không đạt pháp lý
+## 6. Privacy Risk Differs from Legal Pass/Fail
 
-Có ít nhất hai câu hỏi song song:
+At least two parallel questions exist:
 
-1. **Nghĩa vụ và nguyên tắc pháp lý đã được đáp ứng chưa?** Ví dụ cơ sở xử lý hợp lệ, thông báo rõ ràng, mục đích cụ thể, giảm thu thập, thời hạn lưu, quyền chủ thể, yêu cầu chia sẻ xuyên biên giới nếu áp dụng.
-2. **Ngay cả khi các nghĩa vụ đã được xem xét, còn rủi ro gây hại nào đối với cá nhân?** Ví dụ rủi ro tái nhận diện, bị theo dõi, quyết định thiếu công bằng, truy cập nội bộ ngoài mục đích.
+1. **Have legal duties and principles been satisfied?** E.g., valid processing basis, clear notice, specific purpose, minimization, retention limit, subject rights, cross-border sharing rules if applicable.
+2. **Even when obligations are addressed, what risks of harm to individuals remain?** E.g., re-identification, surveillance, unfair decisions, internal off-purpose access.
 
-Không được “chấp nhận” một hoạt động xử lý **không có cơ sở pháp lý bắt buộc** chỉ vì quản lý đồng ý với rủi ro. Tương tự, việc có căn cứ xử lý theo luật không tự chứng minh mọi rủi ro còn lại đều ở mức có thể chấp nhận.
+One must never "accept" a processing activity **lacking a mandatory legal basis** simply because management accepts the risk. Likewise, having a legal processing basis does not automatically prove all residual risks are acceptable.
 
-**Quy tắc quyết định:** Nghĩa vụ pháp lý bắt buộc, điều kiện thông báo/tham vấn, yêu cầu hợp đồng hoặc chính sách cấm có hiệu lực phải được xử lý riêng. Phê duyệt rủi ro nội bộ không phải giấy phép bỏ qua chúng.
+**Decision rule:** Mandatory legal obligations, notice/consultation conditions, contract rules, or active prohibitions must be handled separately. Internal risk approval is not a license to bypass them.
 
-## 7. Cần những bằng chứng gì trước khi trình phê duyệt?
+## 7. What Evidence Is Needed Before Submitting for Approval?
 
-Hồ sơ nên có **đủ bằng chứng liên kết từ thiết kế tới thực thi**.
+The dossier should link **sufficient evidence from design through execution**.
 
-| Kiểm soát được đề xuất | Bằng chứng có thể chấp nhận để xem xét | Những gì vẫn cần lưu ý |
+| Proposed Control | Acceptable Evidence for Review | Caveats to Watch |
 |---|---|---|
-| **Giảm dữ liệu thu thập** | Data flow, schema trước/sau, request sample với dữ liệu giả, kiểm thử API | Log và SDK có thể còn gửi dữ liệu thừa |
-| **Phân quyền** | Ma trận quyền, kiểm thử truy cập trái quyền, kết quả rà soát vai trò, cấu hình production | Quyền của tài khoản dịch vụ hoặc đối tác có thể khác môi trường test |
-| **Mã hóa** | Thiết kế lưu/truyền, quản lý khóa, kiểm tra cấu hình và quyền giải mã | Bên có khóa/quyền hợp lệ vẫn có thể truy cập |
-| **Giả danh hóa** | Cách tạo mã, quản lý bảng ánh xạ/khóa, phân quyền tái liên kết, giới hạn thời gian | Dữ liệu thường vẫn có thể liên kết với cá nhân |
-| **Che dữ liệu trên UI** | Payload API không chứa dữ liệu gốc khi không có quyền, test DOM/copy/export | Chỉ che bằng CSS không bảo vệ phản hồi mạng |
-| **Giới hạn bên nhận** | Bản đồ dữ liệu/SDK, cấu hình chia sẻ, hợp đồng và kết quả kiểm thử lưu lượng | Nhà cung cấp có thể có chức năng mặc định hoặc luồng server-side |
-| **Lưu giữ và xóa** | TTL cấu hình, job xóa, kiểm thử trên bản sao, quy trình backup và đối tác | “Đã có chính sách” không chứng minh việc xóa thực sự xảy ra |
-| **Quyền của chủ thể dữ liệu** | Quy trình yêu cầu, kiểm thử tra cứu/xóa/sửa, thời gian phản hồi theo nghĩa vụ áp dụng | Trường hợp dữ liệu giả danh, nhiều hệ thống hoặc tranh chấp thẩm quyền |
-| **Giám sát và ứng cứu** | Alert, audit event tối thiểu, diễn tập sự cố, phân quyền log | Log có thể tạo thêm rủi ro quyền riêng tư |
+| **Data minimization** | Data flows, before/after schemas, synthetic request samples, API tests | Logs and SDKs might still emit excess data |
+| **Authorization** | Permission matrix, unauthorized-access tests, role review results, prod configs | Service accounts or partner permissions may differ from test envs |
+| **Encryption** | Transit/at-rest design, key management, config and decrypt-right checks | Holders of valid keys/permissions can still access |
+| **Pseudonymization** | ID generation method, mapping/key governance, re-linkage rights, expiry | Data is often still linkable to individuals |
+| **UI masking** | API payloads exclude raw data when unauthorized, DOM/copy/export tests | CSS hiding alone does not protect network responses |
+| **Recipient limits** | Data/SDK map, sharing configs, contracts, and traffic test results | Vendors may have default features or server-side flows |
+| **Retention and deletion** | Configured TTLs, deletion jobs, copy tests, backup and partner workflows | "Policy exists" does not prove deletion actually runs |
+| **Data subject rights** | Request workflow, lookup/delete/edit tests, response times per applicable duties | Cases involving pseudonymous data, multi-system sync, or authority disputes |
+| **Monitoring and response** | Alerts, minimal audit events, incident drills, log access control | Logs themselves can create new privacy risks |
 
-### 7.1. Tiêu chí chất lượng bằng chứng
+### 7.1. Evidence Quality Criteria
 
-Một chứng cứ tốt phải rõ: **nguồn, môi trường, phiên bản hệ thống, thời điểm, người kiểm tra, phạm vi, kết quả và giới hạn**. Không tự coi ảnh chụp giao diện staging là bằng chứng cấu hình production. Cũng không dùng kết quả kiểm thử một trình duyệt để kết luận mọi nền tảng đều giống nhau.
+Good evidence specifies: **source, environment, system version, timestamp, tester, scope, result, and limits**. Never treat staging UI screenshots as proof of production configs. Nor use one browser's test results to conclude all platforms behave identically.
 
-### 7.2. Bằng chứng phải được bảo vệ
+### 7.2. Evidence Must Be Protected
 
-Tệp DPIA/PIA có thể chứa sơ đồ hạ tầng, danh sách vendor, dữ liệu nhạy cảm giả lập và kịch bản lạm dụng. Cần giới hạn người truy cập, tránh chèn dữ liệu cá nhân thật nếu không cần, sử dụng định danh tham chiếu đối với bằng chứng có rủi ro và quản lý thời hạn lưu phù hợp.
+DPIA/PIA files can hold infrastructure diagrams, vendor lists, synthetic sensitive data, and abuse scenarios. Restrict viewer access, avoid inserting real personal data unnecessarily, use reference IDs for risky artifacts, and manage appropriate retention periods.
 
-## 8. Quyết định phê duyệt: các trạng thái cần phân biệt
+## 8. Approval Decisions: States to Distinguish
 
-Một hệ thống quản trị có thể sử dụng các trạng thái sau; tên cụ thể tùy chính sách:
+A governance system may use the following states; exact names depend on policy:
 
-| Trạng thái | Ý nghĩa và điều kiện | Hành động tiếp theo |
+| Status | Meaning and Conditions | Next Action |
 |---|---|---|
-| **Chưa đủ thông tin** | Còn khoảng trống lớn về luồng dữ liệu, nhóm người hoặc kiểm soát | Bổ sung đánh giá; chưa coi là đã phê duyệt |
-| **Cần giảm thiểu thêm** | Rủi ro còn lại vượt mức được phép hoặc có thể giảm thêm hợp lý | Sửa thiết kế, triển khai/kiểm thử biện pháp |
-| **Phê duyệt có điều kiện** | Có điều kiện cụ thể, có thể kiểm chứng, có người chịu trách nhiệm | Hoàn tất điều kiện **trước mốc đã xác định**, nhất là trước khi chạy xử lý tương ứng |
-| **Được chấp nhận trong phạm vi** | Rủi ro còn lại đáp ứng tiêu chí và các nghĩa vụ bắt buộc đã được xem xét | Triển khai đúng phạm vi, giám sát và đánh giá lại |
-| **Tạm dừng / không phê duyệt** | Rủi ro không thể chấp nhận, chưa đủ cơ sở hoặc có trở ngại pháp lý | Không triển khai hoạt động xử lý đang xét |
-| **Cần tham vấn hoặc chuyển cấp** | Rủi ro cao còn lại, yêu cầu pháp lý đặc biệt hoặc thẩm quyền vượt cấp | Chuyển nhóm quyền riêng tư/pháp chế/cơ quan có thẩm quyền khi luật yêu cầu |
+| **Insufficient information** | Major gaps remain regarding data flows, subject groups, or controls | Supplement assessment; do not treat as approved |
+| **Further mitigation required** | Residual risk exceeds permitted threshold or can reasonably be reduced further | Revise design, implement/test measures |
+| **Conditional approval** | Specific, verifiable conditions with accountable owners | Complete conditions **before defined milestone**, especially before running corresponding processing |
+| **Accepted within scope** | Residual risk meets criteria and mandatory obligations addressed | Deploy strictly within scope, monitor, and re-assess |
+| **Paused / not approved** | Unacceptable risk, insufficient basis, or legal blockers | Do not deploy the processing activity under review |
+| **Consultation or escalation required** | High residual risk, special legal requirements, or authority above tier | Escalate to privacy/legal/competent authority when law requires |
 
-Phê duyệt có điều kiện cần phân loại rõ **điều kiện phải hoàn thành trước khi phát hành** và **việc theo dõi được phép hoàn thành sau phát hành**. Không dùng một dòng “sẽ khắc phục sau” mơ hồ để hợp thức hóa việc đưa dữ liệu nhạy cảm vào hoạt động khi chưa có kiểm soát cần thiết.
+Conditional approvals must clearly split **pre-release mandatory conditions** from **post-release monitoring tasks**. Never use a vague line like "fix later" to legitimize launching sensitive data operations without needed controls.
 
-### 8.1. Chấp nhận rủi ro không đồng nghĩa chuyển giao trách nhiệm
+### 8.1. Risk Acceptance Does Not Transfer Accountability
 
-Một hợp đồng yêu cầu nhà cung cấp bồi thường hoặc mua bảo hiểm có thể giảm **thiệt hại tài chính của doanh nghiệp**. Nó không làm biến mất nguy cơ một người bị theo dõi, lộ hồ sơ sức khỏe hay mất khả năng thực hiện quyền dữ liệu. Rủi ro đối với chủ thể vẫn phải được xử lý và ghi nhận.
+A contract requiring vendor indemnification or insurance reduces **enterprise financial loss**. It does not erase the risk of an individual being tracked, having health records exposed, or losing data rights. Risks to data subjects must still be treated and documented.
 
-### 8.2. Không nên “chấp nhận chung chung”
+### 8.2. Avoid "Blanket Acceptance"
 
-Một quyết định không đủ cụ thể:
+An insufficiently specific decision:
 
-> Chấp nhận rủi ro quyền riêng tư của dự án.
+> Accept project privacy risks.
 
-Một quyết định rõ hơn:
+A clearer decision:
 
-> Chấp nhận rủi ro còn lại `PRIV-AN-03` ở mức trung bình đối với thống kê sử dụng theo nhóm trên phiên bản v2.1, giới hạn cho tài khoản trưởng thành tại thị trường X; việc xuất dữ liệu cấp cá nhân cho đối tác chưa được phê duyệt. Tự động mở lại đánh giá nếu thêm đối tác hoặc tăng thời hạn lưu.
+> Accept residual risk `PRIV-AN-03` at medium level for group usage stats in v2.1, limited to adult accounts in market X; exporting individual-level data to partners is not approved. Automatically reopen assessment if adding partners or extending retention.
 
-Ví dụ chỉ minh họa cách diễn đạt; thẩm quyền và mức chấp nhận phải do chính sách tổ chức xác định.
+The example illustrates phrasing only; authority and tolerance thresholds must follow organizational policy.
 
-## 9. Ai tư vấn, ai chịu trách nhiệm và ai có quyền phê duyệt?
+## 9. Who Advises, Who Is Accountable, and Who Holds Approval Authority?
 
-DPIA/PIA cần tách **người đề xuất xử lý**, **người tư vấn/chất vấn**, **người triển khai kiểm soát** và **người chịu trách nhiệm chấp nhận quyết định**.
+DPIA/PIA must separate the **proposer of processing**, **advisor/challenger**, **control implementer**, and **decision-accepting authority**.
 
-| Vai trò | Trách nhiệm điển hình | Điểm cần giữ ranh giới |
+| Role | Typical Responsibilities | Boundary to Maintain |
 |---|---|---|
-| **Chủ sản phẩm / chủ hoạt động xử lý** | Mô tả mục đích, lợi ích, luồng dữ liệu, phương án và ưu tiên | Không tự xác nhận kiểm soát chưa được kiểm chứng |
-| **Kỹ sư / chủ kiểm soát** | Thiết kế, triển khai, cung cấp bằng chứng, vận hành biện pháp | Không coi “đã phát triển xong” là đã đạt rủi ro mục tiêu |
-| **Đội an ninh và quản trị dữ liệu** | Đánh giá truy cập, mã hóa, log, backup, nhà cung cấp và kiểm thử | Chứng cứ an ninh không bao trùm toàn bộ ảnh hưởng quyền riêng tư |
-| **Privacy/DPO hoặc bộ phận tương đương** | Tư vấn về quyền, nguyên tắc, nguy cơ với chủ thể, tính đầy đủ DPIA/PIA và điểm cần chuyển cấp | Vai trò cụ thể phụ thuộc luật và tổ chức; tư vấn không nhất thiết là người chịu trách nhiệm cuối |
-| **Pháp chế/tuân thủ** | Đánh giá nghĩa vụ bắt buộc, thông báo, tham vấn, hợp đồng, chuyển dữ liệu | Không chỉ đánh giá bằng mức điểm risk score |
-| **Người có thẩm quyền phê duyệt** | Ra quyết định trong phạm vi trách nhiệm và ngưỡng được giao | Không thể phê duyệt vượt quyền hoặc miễn trách nhiệm pháp lý |
-| **Kiểm toán/đánh giá độc lập** | Kiểm tra bằng chứng, tính nhất quán và hiệu lực quy trình | Không thay thế chủ thể chịu trách nhiệm vận hành |
+| **Product owner / processing activity owner** | Describe purpose, benefits, data flows, options, and priorities | Do not self-certify unverified controls |
+| **Engineers / control owners** | Design, implement, supply evidence, operate measures | Do not treat "dev complete" as achieving target risk |
+| **Security and data governance teams** | Assess access, encryption, logs, backups, vendors, and testing | Security evidence does not cover all privacy impacts |
+| **Privacy/DPO or equivalent** | Advise on rights, principles, subject hazards, DPIA/PIA completeness, and escalations | Exact role depends on law and org; advisor is not automatically final risk owner |
+| **Legal/compliance** | Assess mandatory duties, notices, consultation, contracts, data transfers | Do not assess solely via risk scores |
+| **Approving authority** | Decide within assigned accountability and thresholds | Cannot approve beyond authority or waive legal duties |
+| **Independent audit/review** | Inspect evidence, consistency, and process efficacy | Does not replace operational accountability |
 
-Theo GDPR, **bên kiểm soát dữ liệu (controller)** có trách nhiệm thực hiện DPIA khi đáp ứng điều kiện; Điều 35(2) yêu cầu tìm ý kiến của DPO nếu có chỉ định. DPO có vai trò tư vấn và giám sát theo quy định, không mặc nhiên là người duy nhất quyết định chấp nhận rủi ro thay controller. Cơ cấu phê duyệt nội bộ cụ thể phải phản ánh trách nhiệm pháp lý và chính sách tổ chức.
+Under GDPR, the **data controller** is responsible for conducting a DPIA when conditions apply; Article 35(2) requires seeking the DPO's advice where designated. The DPO acts in an advisory and monitoring capacity under the regulation, not by default as the sole risk-acceptance decision maker on the controller's behalf. Specific internal approval structures must reflect legal duties and org policy.
 
-### 9.1. Ghi nhận ý kiến bất đồng
+### 9.1. Recording Dissenting Opinions
 
-Nếu bộ phận quyền riêng tư/DPO nêu rủi ro chưa được xử lý nhưng bên quyết định vẫn đề xuất triển khai, **không xóa hoặc sửa mất ý kiến đó**. Hồ sơ nên ghi nội dung phản đối, bằng chứng, lý do quyết định và bước chuyển cấp theo chính sách. Ý kiến phản biện là thông tin quan trọng khi đánh giá lại sau này.
+If privacy/DPO flags an unaddressed risk yet decision makers still propose deploying, **do not delete or edit away that opinion**. The record should capture the objection, evidence, decision rationale, and policy escalation steps. Dissenting views are critical inputs during future re-assessments.
 
-## 10. Rủi ro còn lại ở mức cao: không chỉ ký ngoại lệ
+## 10. High Residual Risk: Not Solved by Simply Signing an Exception
 
-Một tình huống đặc biệt là sau các biện pháp dự kiến, hoạt động xử lý vẫn có thể tạo **rủi ro cao đối với quyền và tự do của cá nhân**.
+A special case occurs when, even after envisaged safeguards, processing still poses a **high risk to individuals' rights and freedoms**.
 
-Trong phạm vi **GDPR**, Điều 36 quy định cơ chế **tham vấn trước với cơ quan giám sát** khi DPIA theo Điều 35 cho thấy hoạt động xử lý vẫn dẫn tới rủi ro cao nếu controller không thực hiện biện pháp giảm thiểu phù hợp; cách áp dụng phải được pháp chế/DPO xác định dựa trên trường hợp, luật và hướng dẫn có hiệu lực. Không nên xem đây là thủ tục “đóng dấu mọi DPIA có điểm cao” theo một ma trận nội bộ bất kỳ.
+Within **GDPR**, Article 36 sets out **prior consultation with the supervisory authority** when an Article 35 DPIA indicates processing would result in a high risk in the absence of measures taken by the controller to mitigate the risk; applicability must be determined by legal/DPO based on the case, effective laws, and guidance. Do not treat this as a routine "rubber-stamp every high-score DPIA" under arbitrary internal matrices.
 
-Điểm thực hành:
+Practical points:
 
-1. Xác định rủi ro cao là **rủi ro trước kiểm soát**, **rủi ro sau kiểm soát đã chứng minh** hay **rủi ro dự kiến sau kế hoạch**.
-2. Tìm biện pháp giảm thêm, thay đổi thiết kế, giảm đối tượng hoặc thu hẹp loại dữ liệu.
-3. Nếu vẫn có rủi ro cao thuộc trường hợp cần tham vấn, **chưa triển khai hoạt động xử lý tương ứng** trước khi thực hiện quy trình theo yêu cầu pháp luật.
-4. Ghi lại quyết định chuyển cấp, căn cứ, tài liệu gửi, tình trạng tham vấn và những yêu cầu/điều kiện liên quan.
-5. Không dùng chữ ký lãnh đạo, hợp đồng với đối tác hoặc tuyên bố “người dùng đã đồng ý” như lý do chung để bỏ qua biện pháp bắt buộc.
+1. Clarify whether high risk is **pre-control risk**, **post-evidenced-control risk**, or **projected post-plan risk**.
+2. Seek further mitigation, redesign, reduce subjects, or narrow data types.
+3. If high risk remains triggering mandatory consultation, **do not deploy the corresponding processing** before completing statutory procedures.
+4. Record the escalation decision, rationale, submitted docs, consultation status, and related requirements/conditions.
+5. Do not use executive sign-off, partner contracts, or claims that "users consented" as blanket excuses to skip mandatory safeguards.
 
-Ở các quốc gia khác, nghĩa vụ đánh giá tác động, nộp hồ sơ và thông báo/tham vấn có thể khác đáng kể. **Không sao chép ngưỡng hoặc thủ tục của GDPR thành quy tắc mặc định toàn cầu**.
+In other jurisdictions, impact assessment duties, filings, and notifications/consultations can differ markedly. **Do not copy GDPR thresholds or procedures as global defaults.**
 
-## 11. Mẫu risk register có thể kiểm toán
+## 11. Auditable Risk Register Template
 
-Một sổ đăng ký rủi ro (*risk register*) không cần nhiều trường trang trí; nó cần đủ trường để truy ngược nguồn đánh giá, người quyết định và trạng thái xử lý.
+A risk register needs no decorative fields; it needs enough fields to trace assessment provenance, decision makers, and treatment status.
 
-| ID | Kịch bản rủi ro | Chủ thể / tác động | Rủi ro ban đầu | Biện pháp đã kiểm chứng | Rủi ro còn lại | Quyết định / Owner |
+| ID | Risk Scenario | Subject / Impact | Initial Risk | Verified Safeguards | Residual Risk | Decision / Owner |
 |---|---|---|---|---|---|---|
-| PRIV-01 | SDK phân tích nhận vị trí chính xác ngoài mục đích | Người dùng, suy ra địa điểm nhạy cảm | Cao | SDK không nhận tọa độ trong test; đã loại field khỏi API | Trung bình, còn cần theo dõi cấu hình vendor | Chấp nhận theo phạm vi; Product Owner |
-| PRIV-02 | Nhân viên hỗ trợ xuất danh sách hồ sơ hàng loạt | Khách hàng, rò dữ liệu liên hệ | Cao | Phân quyền theo tenant, giới hạn xuất và audit đã thử | Trung bình | Chấp nhận có điều kiện kiểm tra quyền tài khoản dịch vụ; Data Owner |
-| PRIV-03 | Thời hạn dữ liệu bản sao không xác định | Người dùng, dữ liệu lưu ngoài mục đích | Cao | Mới có chính sách giấy tờ, chưa xác minh job xóa | Cao/chưa đủ chứng cứ | Chưa phê duyệt; Engineering Owner |
+| PRIV-01 | Analytics SDK receives exact location off-purpose | Users, inferring sensitive locations | High | SDK received no coordinates in tests; field stripped from API | Medium, ongoing vendor config monitoring needed | Accept within scope; Product Owner |
+| PRIV-02 | Support staff bulk-export profile lists | Customers, contact data leak | High | Tenant isolation, export cap, and audits tested | Medium | Conditional acceptance pending service-account permission check; Data Owner |
+| PRIV-03 | Copy data retention undefined | Users, data kept beyond purpose | High | Paper policy only, deletion job unverified | High / insufficient evidence | Not approved; Engineering Owner |
 
-**Lưu ý:** Tên, mức và quyết định trong bảng hoàn toàn giả định. Rủi ro `PRIV-03` không nên được đánh giá xuống thấp chỉ vì dự án hứa sẽ viết một job xóa trong tương lai.
+**Note:** Names, levels, and decisions in the table are entirely fictional. Risk `PRIV-03` must not be rated down simply because the project promises to write a deletion job later.
 
-### 11.1. Hồ sơ chi tiết cho một dòng rủi ro
+### 11.1. Detailed Record for One Risk Row
 
 ~~~yaml
-# Ví dụ minh họa, không phải biểu mẫu pháp lý bắt buộc.
+# Illustrative example, not a mandatory legal form.
 assessment:
   id: DPIA-DEMO-2026-007
   version: 2
-  processing_activity: "Phân tích hành vi sử dụng ứng dụng"
-  scope: "Phiên bản ứng dụng 2.1, người trưởng thành, thị trường thử nghiệm X"
+  processing_activity: "App usage behavior analytics"
+  scope: "App v2.1, adults, pilot market X"
   date_utc: "2026-11-30T04:00:00Z"
 
 risk:
   id: PRIV-02
-  scenario: "Nhân viên hỗ trợ có thể tải dữ liệu khách hàng ngoài phạm vi"
-  affected_people: "Người dùng ứng dụng thuộc những tenant liên quan"
-  potential_harm: "Tiết lộ lịch sử giao dịch và dữ liệu liên hệ"
+  scenario: "Support staff can download out-of-scope customer data"
+  affected_people: "App users in relevant tenants"
+  potential_harm: "Exposure of transaction history and contact info"
   inherent:
     likelihood: high
     impact: high
     confidence: medium
   controls:
     - id: CTRL-RBAC-01
-      description: "Phân quyền theo tenant và đối tượng"
+      description: "Per-tenant and per-object authorization"
       status: verified
       evidence_ref: "restricted://evidence/rbac-test-v2"
     - id: CTRL-EXPORT-02
-      description: "Rà soát tài khoản dịch vụ phục vụ export"
+      description: "Review export service accounts"
       status: pending
       owner_role: "Platform engineering"
       due_date: "2026-12-10"
@@ -299,254 +299,254 @@ risk:
     confidence: medium
   residual_target:
     rating: medium
-    conditional_on: ["CTRL-EXPORT-02 được triển khai và thử nghiệm"]
+    conditional_on: ["CTRL-EXPORT-02 implemented and tested"]
   decision:
     status: "not_approved_for_launch"
-    rationale: "Kiểm soát xuất dữ liệu chưa được chứng minh"
+    rationale: "Export control not yet evidenced"
     approving_role: "Controller-appointed risk authority"
     decided_at_utc: "2026-11-30T05:00:00Z"
-    conditions_before_launch: ["Hoàn thành CTRL-EXPORT-02 và cập nhật DPIA"]
+    conditions_before_launch: ["Complete CTRL-EXPORT-02 and update DPIA"]
   next_review:
-    trigger: "Kiểm chứng export hoặc thay đổi hệ thống hỗ trợ"
+    trigger: "Export verification or support system changes"
     owner_role: "Privacy program manager"
 ~~~
 
-**Điểm quan trọng của ví dụ:** `residual_current` vẫn là **cao**; `residual_target` là mức **dự kiến**. `status: not_approved_for_launch` giúp tránh hiểu nhầm rằng một bản ghi có người phê duyệt đã đồng nghĩa được ra mắt.
+**Key takeaway of the example:** `residual_current` remains **high**; `residual_target` is **projected**. `status: not_approved_for_launch` prevents misunderstanding a record with an approver as already cleared for launch.
 
-### 11.2. Quản lý phiên bản và lịch sử quyết định
+### 11.2. Version and Decision History Management
 
-Đừng ghi đè kết luận cũ khi có biện pháp mới. Cần biết ở phiên bản 1 dự án ra sao, phiên bản 2 kiểm soát nào hoàn thành và ai thay đổi quyết định. Nếu không lưu lịch sử, tổ chức khó giải thích tại sao một quyết định từng phù hợp rồi không còn phù hợp sau khi thay nhà cung cấp hoặc mở rộng dữ liệu.
+Do not overwrite old conclusions when new measures arrive. One must see how version 1 looked, which controls finished in version 2, and who altered decisions. Without history, organizations struggle to explain why a once-appropriate decision stopped fitting after switching vendors or expanding data.
 
-## 12. Hồ sơ phê duyệt: một quyết định cần ghi gì?
+## 12. Approval Record: What Must a Decision Document?
 
-Một bản **decision record** rõ ràng nên có:
+A clear **decision record** should include:
 
-- **Thông tin quyết định:** Mã DPIA/PIA, phiên bản, ngày giờ, người và vai trò phê duyệt.
-- **Phạm vi được phép:** Hệ thống, bản phát hành, nhóm người, quốc gia, mục đích, loại dữ liệu, bên nhận và thời hạn.
-- **Tóm tắt rủi ro:** ID rủi ro, hậu quả và mức còn lại; trường hợp đặc biệt nghiêm trọng cần mô tả riêng.
-- **Bằng chứng:** Tài liệu kiến trúc, kiểm thử, đánh giá vendor, kết quả rà soát quyền và luồng dữ liệu.
-- **Điều kiện và giới hạn:** Việc phải làm trước launch, giới hạn số người dùng, feature flag, điều kiện tắt hoặc rollback.
-- **Quan điểm tư vấn:** Ý kiến của DPO/privacy, an ninh, pháp chế; các ý kiến chưa thống nhất.
-- **Nghĩa vụ đặc thù:** Kết luận có cần tham vấn/đăng ký/thông báo hoặc yêu cầu khác theo luật áp dụng.
-- **Chủ sở hữu rủi ro:** Người chịu trách nhiệm theo dõi sau phê duyệt.
-- **Thời điểm hoặc sự kiện đánh giá lại:** Ngày rà soát định kỳ và các trigger thay đổi.
-- **Trạng thái cuối:** Được phép, được phép có điều kiện, tạm dừng, từ chối hoặc chuyển cấp.
+- **Decision info:** DPIA/PIA ID, version, timestamp, approver name and role.
+- **Permitted scope:** systems, release, subject groups, countries, purposes, data types, recipients, and duration.
+- **Risk summary:** risk IDs, consequences, and residual levels; exceptionally severe cases described separately.
+- **Evidence:** architecture docs, tests, vendor assessments, permission reviews, and data flows.
+- **Conditions and limits:** pre-launch tasks, user caps, feature flags, shutoff or rollback conditions.
+- **Advisory views:** DPO/privacy, security, legal opinions; unresolved disagreements.
+- **Special duties:** conclusions on consultation/registration/notification or other requirements under applicable law.
+- **Risk owner:** person accountable for post-approval tracking.
+- **Re-assessment timing or events:** periodic review dates and change triggers.
+- **Final status:** approved, conditionally approved, paused, rejected, or escalated.
 
-Không lưu một chữ ký không gắn với **phiên bản đánh giá và phạm vi cụ thể**. Nếu đối tác hoặc tập dữ liệu thay đổi sau đó, chữ ký cũ không tự động áp dụng.
+Never store a signature disconnected from a **specific assessment version and scope**. If partners or datasets change later, the old signature does not automatically carry over.
 
-### 12.1. Phê duyệt có thời hạn và điều kiện hết hiệu lực
+### 12.1. Time-Bounded Approvals and Expiry Conditions
 
-Có thể quy định một quyết định hết hiệu lực khi: hết thời hạn, mở rộng quy mô, đổi mục đích, đổi bên nhận, dữ liệu nhạy cảm mới, thay kiến trúc, xuất hiện sự cố, kiểm soát ngừng hoạt động hoặc cơ sở pháp lý thay đổi. Không nên cấp ngoại lệ mở vô thời hạn mà thiếu đánh giá lại.
+Decisions may specify expiry upon: time elapsed, scale expansion, purpose change, recipient change, new sensitive data, architecture shift, incidents, control failure, or legal basis changes. Avoid granting open-ended exemptions without re-assessment.
 
-### 12.2. Phân biệt người thực hiện, người kiểm tra và người chấp thuận
+### 12.2. Separating Implementer, Verifier, and Approver
 
-Ví dụ, nhóm phát triển triển khai tính năng xóa, QA thử nghiệm và privacy rà soát tác động; người có thẩm quyền cuối cùng phê duyệt trong phạm vi được giao. Việc phân tách giúp hạn chế tình trạng **tự chấm đạt cho kiểm soát của chính mình** trong tình huống có rủi ro đáng kể.
+For example, developers build deletion features, QA tests them, and privacy reviews impacts; an ultimate authority approves within assigned scope. Separation helps prevent **self-grading one's own controls** in significant-risk situations.
 
-## 13. Luồng phê duyệt từ đánh giá đến vận hành
+## 13. Approval Flow from Assessment to Operations
 
 ~~~mermaid
 flowchart TD
-    A["Xác định hoạt động xử lý, mục đích và phạm vi DPIA/PIA"] --> B["Xác định rủi ro đối với cá nhân"]
-    B --> C["Thiết kế và triển khai kiểm soát"]
-    C --> D["Thu thập bằng chứng, đánh giá rủi ro còn lại hiện tại"]
-    D --> E{"Hồ sơ đầy đủ và đáng tin cậy?"}
-    E -->|Không| F["Bổ sung bằng chứng hoặc kiểm soát"]
+    A["Define processing activity, purpose, and DPIA/PIA scope"] --> B["Identify risks to individuals"]
+    B --> C["Design and implement controls"]
+    C --> D["Collect evidence, assess current residual risk"]
+    D --> E{"Dossier complete and reliable?"}
+    E -->|No| F["Supplement evidence or controls"]
     F --> D
-    E -->|Có| G{"Đã đáp ứng nghĩa vụ bắt buộc?"}
-    G -->|Chưa| H["Tạm dừng, sửa phương án và chuyển pháp chế/privacy"]
+    E -->|Yes| G{"Mandatory obligations satisfied?"}
+    G -->|No| H["Pause, revise plan, and escalate to legal/privacy"]
     H --> C
-    G -->|Có| I{"Rủi ro còn lại trong mức có thể chấp nhận?"}
-    I -->|Không| J["Giảm thêm, đổi thiết kế hoặc đánh giá yêu cầu tham vấn"]
+    G -->|Yes| I{"Residual risk within acceptable level?"}
+    I -->|No| J["Mitigate further, redesign, or evaluate consultation duty"]
     J --> C
-    I -->|Có, có điều kiện| K["Ghi điều kiện rõ và cổng kiểm chứng trước launch"]
-    I -->|Có, đủ cơ sở| L["Phê duyệt theo phạm vi, thời hạn, trách nhiệm"]
-    K --> M{"Điều kiện phải hoàn thành đã đạt?"}
-    M -->|Chưa| K
-    M -->|Rồi| L
-    L --> N["Giám sát, kiểm toán, lưu giữ/xóa, quyền dữ liệu"]
-    N --> O{"Có thay đổi hoặc rủi ro mới?"}
-    O -->|Có| B
-    O -->|Không| N
+    I -->|Yes, conditionally| K["Record clear conditions and pre-launch verification gate"]
+    I -->|Yes, sufficiently justified| L["Approve by scope, duration, accountability"]
+    K --> M{"Mandatory completion conditions met?"}
+    M -->|No| K
+    M -->|Yes| L
+    L --> N["Monitor, audit, retain/delete, data rights"]
+    N --> O{"Changes or new risks?"}
+    O -->|Yes| B
+    O -->|No| N
 ~~~
 
-**Chú ý:** Sơ đồ minh họa quy trình quản trị; nếu luật yêu cầu tham vấn trước, hồ sơ cần qua đúng quy trình đó **trước khi hoạt động xử lý liên quan được triển khai**. Không dùng nhánh chấp nhận của nội bộ để vượt yêu cầu pháp lý.
+**Note:** Diagram illustrates governance flow; if law requires prior consultation, the dossier must go through that exact process **before the relevant processing activity is deployed**. Never use an internal acceptance branch to bypass legal requirements.
 
-## 14. Vai trò của rủi ro còn lại trong quyết định sản phẩm
+## 14. Role of Residual Risk in Product Decisions
 
-### 14.1. Tối thiểu hóa trước khi bổ sung kiểm soát phức tạp
+### 14.1. Minimize Before Adding Complex Controls
 
-Nếu chỉ cần đếm lượt sử dụng theo tuần, không nhất thiết phải lưu toàn bộ lịch sử hành vi cấp người rồi áp thêm hàng loạt công cụ bảo vệ. Loại bỏ trường, giảm độ chính xác hoặc dùng thống kê tổng hợp có thể **giảm nguồn tạo rủi ro** hiệu quả hơn việc chấp nhận một kho dữ liệu quá chi tiết.
+If only weekly usage counts are needed, avoid storing full user-level behavioral histories layered with complex protections. Dropping fields, lowering precision, or using aggregated stats can **eliminate risk sources** more effectively than accepting an overly granular data warehouse.
 
-### 14.2. Chấp nhận có điều kiện không phải cách trì hoãn mọi việc
+### 14.2. Conditional Acceptance Is Not a Blanket Excuse to Defer Everything
 
-Ví dụ có thể hợp lý: dự án vận hành với tập người dùng nhỏ, chỉ có dữ liệu giả hoặc dữ liệu đã tổng hợp, trong khi hoàn thiện kiểm thử một công cụ phân tích trước khi mở tính năng thu dữ liệu cấp người. Điều kiện phải giới hạn **chính phần hoạt động chưa được kiểm soát**.
+Potentially reasonable example: piloting with a small user group using synthetic or aggregated data while finishing analytics tool testing before enabling user-level collection. Conditions must bound **the exact unverified portion**.
 
-Ví dụ không phù hợp: cho phép SDK thu vị trí chính xác của mọi khách hàng ngay lập tức, chỉ vì nhóm phát triển cam kết giảm mức chi tiết trong một bản cập nhật tương lai.
+Inappropriate example: letting an SDK capture exact location from all customers immediately simply because developers promise to lower granularity in a future update.
 
-### 14.3. Thay đổi mục đích cần đánh giá lại
+### 14.3. Purpose Changes Require Re-Assessment
 
-Một DPIA/PIA đã phê duyệt cho mục đích “điều phối chuyến xe” không mặc nhiên phê duyệt dùng lịch sử vị trí để đánh giá hành vi học sinh hoặc lập hồ sơ quảng cáo. Việc dùng mới có thể thay đổi nhóm người chịu ảnh hưởng, hệ quả và nghĩa vụ thông báo. Phải quay lại phạm vi đánh giá.
+A DPIA/PIA approved for "dispatching rides" does not automatically approve using location history to evaluate student behavior or build ad profiles. New uses can alter affected groups, impacts, and notice duties. Return to assessment scoping.
 
-## 15. Tình huống thực hành: ứng dụng theo dõi chuyến xe học sinh
+## 15. Practice Scenario: Student Bus Tracking App
 
-**Bối cảnh giả định:** Một trường cung cấp ứng dụng cho phụ huynh xem chuyến xe đưa đón. Phương án ban đầu thu GPS từ điện thoại học sinh cả ngày, lưu 12 tháng và cho nhân viên trường xem lịch sử chi tiết.
+**Hypothetical context:** A school provides an app for parents to track shuttle buses. Initial proposal captures GPS from students' phones all day, stores 12 months, and lets school staff view detailed history.
 
-### 15.1. Xác định rủi ro ban đầu
+### 15.1. Identifying Initial Risks
 
-- **R1 — Theo dõi lịch trình:** Tọa độ liên tục có thể tiết lộ nhà ở, trường học và nơi trẻ sinh hoạt; tác động có thể nghiêm trọng.
-- **R2 — Truy cập sai người:** Người không còn quyền giám hộ hoặc nhân viên khác vẫn có thể xem vị trí.
-- **R3 — Lưu giữ quá mức:** Lịch sử dài hạn làm tăng hậu quả khi dữ liệu bị truy cập trái phép.
-- **R4 — Sai lệch dữ liệu:** GPS điện thoại không chứng minh trẻ đã lên xe, có thể tạo cảnh báo sai hoặc phán đoán thiếu căn cứ.
+- **R1 — Route tracking:** Continuous coordinates can reveal homes, schools, and where children spend time; impact can be severe.
+- **R2 — Unauthorized access:** Ex-guardians or unrelated staff might still view locations.
+- **R3 — Excessive retention:** Long-term history amplifies harm upon unauthorized access.
+- **R4 — Data inaccuracy:** Phone GPS does not prove the child boarded the bus, risking false alerts or flawed judgments.
 
-### 15.2. Biện pháp Privacy by Design
+### 15.2. Privacy by Design Measures
 
-Nhóm dự án đổi thiết kế:
+The project team revises design:
 
-1. Dùng vị trí **của phương tiện trong chuyến** và trạng thái đón/trả được xác nhận, thay vì thu GPS điện thoại của trẻ liên tục.
-2. Phụ huynh chỉ xem chuyến liên quan đến trẻ mà họ có quan hệ hợp lệ; quyền được kiểm tra trên máy chủ.
-3. Hiển thị trạng thái “đã đến điểm đón/đã đến trường” nếu đủ mục đích; hạn chế tọa độ thời gian thực.
-4. Kết thúc khả năng xem vị trí khi chuyến xe hoàn thành.
-5. Giới hạn lưu vị trí chi tiết ngắn hơn theo mục đích được phê duyệt, có job xóa và kiểm tra bản sao.
-6. Tách nhật ký vận hành khỏi dữ liệu định vị và kiểm soát nhà cung cấp bản đồ.
-7. Cung cấp cơ chế xác minh, sửa cảnh báo sai và xử lý trường hợp quan hệ giám hộ thay đổi.
+1. Use **vehicle location during active trips** and confirmed pickup/drop-off status instead of continuous child phone GPS.
+2. Parents view only trips involving children with valid relationships; permissions verified server-side.
+3. Display "arrived at stop / arrived at school" status if sufficient for purpose; limit real-time coordinates.
+4. End location visibility when the trip finishes.
+5. Limit detailed location retention shorter per approved purpose, with deletion jobs and copy checks.
+6. Separate operational logs from location data and govern map vendors.
+7. Provide verification, false-alert correction, and guardianship-change handling workflows.
 
-### 15.3. Đánh giá và quyết định ví dụ
+### 15.3. Example Assessment and Decision
 
-| Rủi ro | Ban đầu | Kiểm soát đã có bằng chứng | Còn lại | Quyết định mẫu |
+| Risk | Initial | Evidenced Controls | Residual | Sample Decision |
 |---|---|---|---|---|
-| R1 — Theo dõi trẻ | Cao | Không thu GPS trẻ; chuyến xe tự hết hiệu lực; API chỉ trả trạng thái cần thiết | Trung bình | Xem xét chấp nhận trong phạm vi chuyến |
-| R2 — Xem sai quyền | Cao | Kiểm thử phân quyền từng chuyến và quan hệ giám hộ đạt | Trung bình | Theo dõi định kỳ quan hệ và audit |
-| R3 — Lưu quá lâu | Cao | Đã thiết kế TTL nhưng job xóa chưa kiểm chứng | Cao/chưa đủ bằng chứng | **Chưa phê duyệt** lưu dữ liệu thực theo phương án |
-| R4 — Cảnh báo sai | Trung bình–cao | Có sự kiện xác nhận độc lập với GPS, cơ chế sửa | Thấp–trung bình | Chấp nhận theo tiêu chí kiểm thử đã duyệt |
+| R1 — Tracking children | High | No child GPS captured; trip auto-expires; API returns status only as needed | Medium | Consider accepting within trip scope |
+| R2 — Wrong-permission viewing | High | Per-trip auth and guardianship tests passed | Medium | Monitor relationships periodically and audit |
+| R3 — Over-long retention | High | TTL designed yet deletion job unverified | High / insufficient evidence | **Not approved** to store real data under plan |
+| R4 — False alerts | Medium–high | Independent confirmation event separate from GPS, fix flow | Low–medium | Accept per approved test criteria |
 
-**Kết quả:** Nếu R3 là điều kiện bắt buộc trước khi vận hành, người phê duyệt không thể coi toàn bộ sản phẩm đã sẵn sàng chỉ vì ba kịch bản còn lại đã được xử lý. Có thể giới hạn một bản thử nghiệm sử dụng dữ liệu giả hoặc phương án không tạo lịch sử chờ kiểm chứng; quyết định phải nêu đúng phạm vi đó.
+**Outcome:** If R3 is a mandatory pre-operational condition, approvers cannot deem the whole product ready simply because the other three scenarios are handled. A trial using synthetic data or a non-history design may be scoped while awaiting verification; the decision must state that exact boundary.
 
-### 15.4. Mẫu câu phê duyệt có điều kiện
+### 15.4. Sample Conditional Approval Statement
 
-> Cho phép thử nghiệm tính năng trạng thái chuyến xe bằng dữ liệu giả, tối đa trong phạm vi nhóm QA. Chưa cho phép vận hành với dữ liệu trẻ em thật cho đến khi hoàn tất và kiểm chứng kiểm soát thời hạn lưu, rà soát quyền của người giám hộ và cập nhật DPIA. Quyết định được rà soát lại khi các bằng chứng được đính kèm.
+> Permit testing the trip-status feature using synthetic data, restricted to the QA team. Do not authorize operating with real children's data until retention controls are completed and verified, guardian permissions reviewed, and the DPIA updated. Decision to be re-reviewed once evidence is attached.
 
-Câu này phân biệt rõ **điều gì được phép thực hiện ngay** và **điều gì vẫn bị chặn**.
+This phrasing clearly separates **what is permitted now** from **what remains blocked**.
 
-## 16. Ghi nhận rủi ro sau khi ra mắt: vận hành là một phần của phê duyệt
+## 16. Tracking Risk Post-Launch: Operations Are Part of Approval
 
-Một số kiểm soát có thể giảm hiệu quả theo thời gian. Ví dụ: tài khoản hỗ trợ được cấp thêm quyền, vendor SDK phát hành tính năng mới, hệ thống ngừng job xóa, hoặc dữ liệu mới làm tăng khả năng tái nhận diện.
+Some controls degrade over time. For instance, support accounts gain broader rights, vendor SDKs ship new features, deletion jobs stall, or new datasets raise re-identification risk.
 
-Để giữ quyết định còn hiệu lực, cần giám sát:
+To keep decisions valid, monitor:
 
-| Tín hiệu | Điều cần theo dõi | Khi nào cần xem lại |
+| Signal | What to Monitor | When to Review |
 |---|---|---|
-| **Thay đổi trường dữ liệu** | Thêm số định danh, vị trí, dữ liệu trẻ em, sự kiện chi tiết | Trước khi trường đi vào thu thập thực |
-| **Thay đổi mục đích** | Dữ liệu phục vụ analytics chuyển sang marketing hoặc chấm điểm | Trước khi sử dụng mới |
-| **Thay đổi bên nhận** | Vendor mới, chia sẻ xuyên biên giới, API mới | Trước khi tích hợp hoặc chia sẻ |
-| **Quyền truy cập** | Vai trò mới, quyền hàng loạt, tài khoản dịch vụ | Khi cấu hình thay đổi hoặc phát hiện sai lệch |
-| **Lưu giữ/xóa** | Job không chạy, bản sao không được dọn, thời hạn bị kéo dài | Ngay khi phát hiện sai lệch đáng kể |
-| **Sự cố và phản ánh người dùng** | Khiếu nại, truy cập bất thường, nhầm thông báo | Khi có dấu hiệu hậu quả chưa đánh giá |
-| **Công nghệ và dữ liệu phụ trợ** | Mô hình AI mới, nguồn liên kết mới, cơ chế định danh mới | Khi nguy cơ tái nhận diện hoặc suy luận tăng |
-| **Quy định hoặc chính sách** | Nghĩa vụ mới, thay đổi phạm vi pháp lý | Theo quy trình cập nhật tuân thủ |
+| **Data field changes** | Adding IDs, location, children's data, granular events | Before fields enter live collection |
+| **Purpose changes** | Analytics data repurposed to marketing or scoring | Before new usage |
+| **Recipient changes** | New vendors, cross-border sharing, new APIs | Before integration or sharing |
+| **Access permissions** | New roles, bulk rights, service accounts | When configs change or drift detected |
+| **Retention/deletion** | Jobs fail, copies unpurged, durations extended | Immediately upon notable deviation |
+| **Incidents and user reports** | Complaints, anomalous access, misrouted alerts | Upon signs of unassessed harm |
+| **Tech and auxiliary data** | New AI models, new join sources, new IDs | When re-identification or inference risk rises |
+| **Regulations or policies** | New obligations, legal scope shifts | Per compliance update workflow |
 
-### 16.1. Lập chỉ số để biết kiểm soát có còn hoạt động
+### 16.1. Defining Metrics to Verify Controls Stay Active
 
-Có thể theo dõi số trường PII xuất hiện trái phép trong log, số lần API truy cập sai quyền bị từ chối, số job xóa trễ, số quyền tồn đọng của nhân viên nghỉ việc, số lần vendor thay đổi cấu hình mà chưa đánh giá hoặc số yêu cầu quyền dữ liệu quá hạn.
+Track unauthorized PII fields appearing in logs, denied unauthorized API calls, overdue deletion jobs, lingering permissions of departed staff, unreviewed vendor config changes, or overdue data-rights requests.
 
-**Tránh biến giám sát quyền riêng tư thành hoạt động thu thập thêm dữ liệu cá nhân không cần thiết.** Chỉ dùng metric và log tối thiểu, giới hạn quyền người xem và thời hạn lưu.
+**Avoid turning privacy monitoring into collecting unnecessary new personal data.** Use minimal metrics and logs, restrict viewer permissions, and limit retention.
 
-### 16.2. Review theo lịch và theo sự kiện
+### 16.2. Scheduled and Event-Driven Reviews
 
-Một số tổ chức đặt lịch rà soát định kỳ; ngoài lịch, những thay đổi có ý nghĩa phải tạo **trigger** đánh giá lại ngay. Không có chu kỳ cố định dùng được cho mọi hoạt động. Mức rủi ro, thay đổi công nghệ, nhóm chủ thể và điều kiện pháp lý quyết định mức độ thường xuyên.
+Some organizations set periodic review schedules; outside schedules, meaningful changes must **trigger** immediate re-assessment. No single fixed interval fits all activities. Risk level, tech shifts, subject groups, and legal conditions dictate frequency.
 
-## 17. Mối liên hệ với thông báo, quyền chủ thể và lưu giữ dữ liệu
+## 17. Connection to Transparency, Subject Rights, and Data Retention
 
-Phê duyệt rủi ro không thể tách khỏi các nghĩa vụ liên quan đến cá nhân:
+Risk approval cannot be isolated from duties toward individuals:
 
-- **Thông báo minh bạch:** DPIA/PIA có thể kết luận rủi ro hiểu nhầm mục đích thấp hơn sau khi thông báo được viết rõ và giao diện thử nghiệm được cải thiện. Phải kiểm tra nội dung và cách trình bày thực tế.
-- **Quyền truy cập, chỉnh sửa, xóa, phản đối và các quyền áp dụng khác:** Kiểm chứng quy trình vận hành, bao gồm dữ liệu trong vendor, bản sao, token và dữ liệu phái sinh.
-- **Giảm thu thập:** Không sử dụng mức rủi ro “đã được chấp nhận” để giữ dữ liệu không cần cho mục đích.
-- **Chia sẻ:** Quyết định phê duyệt phải mô tả bên nhận, mục đích của họ và quyền truy cập; mở rộng bên nhận có thể làm quyết định hết hiệu lực.
-- **Lưu giữ và xóa:** Có bằng chứng thời hạn được cấu hình và thực thi; xử lý bản sao dự phòng, log và tệp export theo quy định áp dụng.
-- **Ứng cứu sự cố:** Khi xảy ra vi phạm, đánh giá lại các giả định về khả năng xảy ra, mức độ tác động và hiệu quả kiểm soát; không sử dụng phê duyệt DPIA trước đó để né tránh điều tra hoặc nghĩa vụ thông báo.
+- **Transparent notice:** DPIA/PIA may conclude lower purpose-misunderstanding risk after notices are clarified and UI tested. Verify actual copy and presentation.
+- **Rights of access, rectification, erasure, objection, and other applicable rights:** Verify operational flows, including data at vendors, copies, tokens, and derived data.
+- **Data minimization:** Never use an "accepted" risk level to retain data unneeded for the purpose.
+- **Sharing:** Approval decisions must describe recipients, their purposes, and access; expanding recipients can invalidate the decision.
+- **Retention and deletion:** Evidence configured and enforced durations; handle backup copies, logs, and exports per applicable rules.
+- **Incident response:** Upon breaches, re-evaluate assumptions on likelihood, impact, and control efficacy; never use prior DPIA approval to evade investigations or notification duties.
 
-Một hệ thống có thể đạt điểm rủi ro thấp tại thời điểm đánh giá, nhưng nếu thêm mục đích xử lý hoặc mất một kiểm soát quan trọng thì **quyết định cũ phải được xem xét lại**.
+A system may score low risk at assessment time, yet adding a processing purpose or losing a key control requires **revisiting the old decision**.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-- **“Có chữ ký quản lý nghĩa là tuân thủ pháp luật.”** Sai: phê duyệt nội bộ không làm biến mất nghĩa vụ bắt buộc.
-- **“Control đã có trong backlog nên được tính là đã giảm rủi ro.”** Sai: tách mức hiện tại và mức mục tiêu; đánh giá bằng bằng chứng.
-- **“Chỉ cần một risk score tổng cho cả DPIA.”** Sai: có thể che khuất một kịch bản rất nghiêm trọng, đặc biệt với dữ liệu trẻ em hoặc dữ liệu nhạy cảm.
-- **“Rủi ro với doanh nghiệp thấp là rủi ro riêng tư thấp.”** Sai: cần xét tác động đến cá nhân.
-- **“DPO phê duyệt thay mọi vai trò khác.”** Không mặc định đúng: trách nhiệm controller và vai trò tư vấn phải được xác định theo luật và cơ cấu tổ chức.
-- **“Đã có hợp đồng xử lý dữ liệu thì đối tác không còn là rủi ro.”** Sai: vẫn cần kiểm chứng dữ liệu thực tế, quyền truy cập và hành vi kỹ thuật.
-- **“Dữ liệu đã mã hóa hoặc giả danh thì không còn quyền riêng tư phải bảo vệ.”** Sai: khả năng giải mã, liên kết và truy cập hợp lệ vẫn cần đánh giá.
-- **“Đã đồng ý thì chấp nhận được mọi hình thức theo dõi.”** Sai: mục đích, phạm vi, tính hợp lệ và các nghĩa vụ khác vẫn có hiệu lực.
-- **“Bằng chứng từ môi trường thử nghiệm đủ cho mọi điều kiện vận hành.”** Sai: phải ghi giới hạn và kiểm tra cấu hình triển khai thực tế.
-- **“Không cần ghi nhận ý kiến phản đối nếu cuối cùng vẫn phê duyệt.”** Sai: thiếu lịch sử ý kiến làm giảm trách nhiệm giải trình.
-- **“DPIA đã làm một lần thì dùng mãi.”** Sai: thay đổi dữ liệu, mục đích, công nghệ hoặc bên nhận có thể làm rủi ro khác đi.
-- **“Rủi ro còn lại ở mức cao chỉ cần ký ngoại lệ.”** Sai: phải xem biện pháp giảm thêm và nghĩa vụ chuyển cấp/tham vấn nếu áp dụng.
+- **"Management signature means legal compliance."** False: internal approval does not erase statutory obligations.
+- **"Control is in backlog so risk already dropped."** False: separate current from target levels; assess by evidence.
+- **"One total risk score suffices for the whole DPIA."** False: can mask a very severe scenario, especially with children's or sensitive data.
+- **"Low business risk means low privacy risk."** False: must examine impacts on individuals.
+- **"DPO approves on behalf of all other roles."** Not true by default: controller accountability and advisory roles follow law and org structure.
+- **"Once a DPA is signed, the partner poses zero risk."** False: must verify actual data, permissions, and technical behavior.
+- **"Encrypted or pseudonymized data has no privacy left to protect."** False: decryption, linkability, and authorized access still require assessment.
+- **"Consent permits any form of tracking."** False: purpose, scope, validity, and other obligations still apply.
+- **"Test-environment evidence suffices for all operating conditions."** False: must record limits and check live deployment configs.
+- **"No need to log objections if ultimately approved."** False: lacking opinion history erodes accountability.
+- **"One DPIA lasts forever."** False: changes in data, purpose, tech, or recipients alter risk.
+- **"High residual risk just needs signing an exception."** False: must evaluate further mitigation and escalation/consultation duties if applicable.
 
-## 19. Bài tập thực hành
+## 19. Practical Exercises
 
-### Bài tập A — Rủi ro hiện tại hay mục tiêu?
+### Exercise A — Current or Target Risk?
 
-Một dự án đang lưu địa chỉ khách hàng trong log truy cập. Nhóm phát triển hứa sẽ che các địa chỉ đó trong bản cập nhật kế tiếp; QA chưa kiểm chứng. Báo cáo DPIA ghi “rủi ro còn lại: thấp” vì “đã có kế hoạch masking”.
+A project logs customer addresses in access logs. Developers promise to mask addresses in the next update; QA has not verified yet. The DPIA report marks "residual risk: low" because "masking is planned."
 
-**Yêu cầu:** Chỉ ra lỗi phương pháp và viết lại kết luận.
+**Task:** Point out the methodological flaw and rewrite the conclusion.
 
-**Gợi ý:** Hiện tại chưa chứng minh việc log đã che; rủi ro còn lại phải phản ánh cấu hình đang có. Có thể ghi “mục tiêu thấp sau khi biện pháp được triển khai và kiểm chứng”, cùng điều kiện trước phát hành và người chịu trách nhiệm.
+**Hint:** Masked logs are currently unverified; residual risk must reflect active configuration. Write "target low after control is implemented and verified," plus pre-release conditions and owner.
 
-### Bài tập B — Đủ chứng cứ để chấp nhận?
+### Exercise B — Sufficient Evidence to Accept?
 
-Nhóm hỗ trợ nói “không còn ai tải dữ liệu người khác” nhưng chưa thử API export, trong khi chức năng xem giao diện đã được phân quyền đúng.
+Support says "nobody downloads others' data anymore" yet has not tested the export API, while UI views are properly authorized.
 
-**Yêu cầu:** Liệt kê bằng chứng cần bổ sung và trạng thái phê duyệt phù hợp.
+**Task:** List needed supplemental evidence and proper approval status.
 
-**Gợi ý:** Kiểm thử API export theo tenant/bản ghi, rà soát tài khoản dịch vụ, audit và giới hạn trích xuất. Đánh giá mức bất định là chưa rõ; chưa phê duyệt luồng export nếu kiểm soát quan trọng chưa đạt.
+**Hint:** Test export API per tenant/record, review service accounts, audits, and extraction caps. Rate uncertainty as unclear; do not approve export flow while key controls remain unverified.
 
-### Bài tập C — Ai chịu trách nhiệm phê duyệt?
+### Exercise C — Who Holds Approval Authority?
 
-Chủ sản phẩm, nhóm an ninh và DPO có các nhận định khác nhau về tính cần thiết của lịch sử vị trí. Chủ sản phẩm muốn dùng một chữ ký duy nhất để đóng DPIA.
+Product owner, security, and DPO disagree on necessity of location history. Product owner wants to use a single signature to close the DPIA.
 
-**Yêu cầu:** Thiết kế quy trình phản biện, quyền quyết định và lưu ý pháp lý.
+**Task:** Design the challenge workflow, decision authority, and legal notes.
 
-**Gợi ý:** Ghi từng quan điểm và bằng chứng; xác định controller/người có thẩm quyền; tư vấn DPO và pháp chế; đánh giá nghĩa vụ bắt buộc, rủi ro còn lại và việc giảm thiểu; lưu quyết định theo phạm vi.
+**Hint:** Record each view and evidence; identify controller/authorized person; consult DPO and legal; assess mandatory duties, residual risk, and mitigation; record scoped decision.
 
-### Bài tập D — Khi nào cần mở lại?
+### Exercise D — When to Reopen?
 
-Một DPIA đã phê duyệt analytics tổng hợp. Sau sáu tháng, dự án thêm SDK quảng cáo và chia sẻ ID ổn định xuyên dịch vụ cho một đối tác mới.
+A DPIA approved aggregated analytics. Six months later, the project adds an ad SDK and shares persistent cross-service IDs with a new partner.
 
-**Yêu cầu:** Vì sao quyết định cũ có thể không còn áp dụng? Cần cập nhật những gì?
+**Task:** Why may the old decision no longer apply? What needs updating?
 
-**Gợi ý:** Mục đích, bên nhận, khả năng liên kết và thời hạn lưu có thể đã đổi. Cần lập lại data flow, đánh giá nguy cơ theo dõi cá nhân, nghĩa vụ thông báo/quyền dữ liệu, hiệu quả kiểm soát và phê duyệt theo phạm vi mới.
+**Hint:** Purpose, recipients, linkability, and retention may have changed. Rebuild data flows, assess individual tracking risks, notice/data-rights duties, control effectiveness, and re-approve under new scope.
 
-## 20. Checklist trước khi ký phê duyệt
+## 20. Pre-Sign-Off Checklist
 
-- [ ] Đã xác định mục đích, cơ sở xử lý, phạm vi dữ liệu, nhóm chủ thể và bên nhận.
-- [ ] Đã lập đầy đủ các kịch bản rủi ro đối với cá nhân, gồm trường hợp trẻ em hoặc dữ liệu nhạy cảm khi liên quan.
-- [ ] Rủi ro ban đầu và rủi ro còn lại được đánh giá theo phương pháp nhất quán, có lý do.
-- [ ] Đã tách **kiểm soát triển khai/đã kiểm chứng** khỏi kiểm soát mới lên kế hoạch.
-- [ ] Có bằng chứng theo phiên bản, môi trường, thời điểm, người kiểm tra và giới hạn.
-- [ ] Khoảng trống và độ bất định được ghi rõ; không tự diễn giải thiếu bằng chứng thành rủi ro thấp.
-- [ ] Có chủ thể chịu trách nhiệm cho từng rủi ro, hành động, hạn chót và việc đánh giá lại.
-- [ ] Đã rà soát nghĩa vụ pháp luật bắt buộc và yêu cầu tham vấn/chuyển cấp theo phạm vi áp dụng.
-- [ ] Có ý kiến của Privacy/DPO, pháp chế, an ninh và các nhóm cần thiết; bất đồng không bị xóa.
-- [ ] Quyết định ghi **mức rủi ro được chấp nhận, phạm vi, điều kiện, thời hạn và thẩm quyền**.
-- [ ] Điều kiện phải hoàn thành trước khi vận hành được gắn với cổng kiểm chứng cụ thể.
-- [ ] Không dùng phê duyệt nội bộ để hợp thức hóa hoạt động xử lý trái quy định hoặc ngoài mục đích.
-- [ ] Đã xem xét thông báo minh bạch, quyền của chủ thể, chia sẻ, lưu giữ và xóa trong thực tế.
-- [ ] Có kế hoạch giám sát hiệu lực kiểm soát, xử lý sự cố và mở lại đánh giá khi thay đổi.
-- [ ] Hồ sơ DPIA/PIA và bằng chứng được bảo vệ, quản lý phiên bản và kiểm soát truy cập.
-- [ ] Việc phê duyệt cuối cùng đúng vai trò, được ghi nhận ngày giờ, không bị hiểu là áp dụng vô hạn.
+- [ ] Purpose, processing basis, data scope, subject groups, and recipients identified.
+- [ ] Risk scenarios for individuals fully mapped, including children or sensitive data where relevant.
+- [ ] Initial and residual risk assessed consistently with rationale.
+- [ ] **Implemented/verified controls** separated from merely planned controls.
+- [ ] Evidence specifies version, environment, timestamp, tester, and limits.
+- [ ] Gaps and uncertainty recorded clearly; missing evidence never treated as low risk.
+- [ ] Accountable owners assigned for each risk, action, deadline, and re-assessment.
+- [ ] Mandatory legal duties and consultation/escalation triggers reviewed within applicable scope.
+- [ ] Input gathered from Privacy/DPO, legal, security, and needed groups; dissent preserved.
+- [ ] Decision records **accepted risk level, scope, conditions, duration, and authority**.
+- [ ] Pre-operational mandatory conditions tied to concrete verification gates.
+- [ ] Internal approval never used to legitimize non-compliant or off-purpose processing.
+- [ ] Transparent notices, subject rights, sharing, retention, and deletion reviewed in practice.
+- [ ] Plans exist to monitor control efficacy, handle incidents, and reopen assessments upon changes.
+- [ ] DPIA/PIA dossiers and evidence protected, version-controlled, and access-restricted.
+- [ ] Final approval matches proper role, timestamped, and not treated as indefinite.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-**Rủi ro còn lại là rủi ro vẫn có thể ảnh hưởng đến cá nhân sau các biện pháp đã thực sự triển khai và được đánh giá.** DPIA/PIA chỉ hữu ích khi quyết định cuối cùng nối được kịch bản gây hại, bằng chứng kiểm soát, giới hạn pháp lý, thẩm quyền và kế hoạch theo dõi.
+**Residual risk is risk that can still affect individuals after safeguards have actually been deployed and evaluated.** A DPIA/PIA is useful only when the final decision connects harm scenarios, control evidence, legal boundaries, authority, and monitoring plans.
 
-Một quyết định tốt ghi rõ **được làm gì, chưa được làm gì, vì sao, ai chịu trách nhiệm và khi nào phải đánh giá lại**. Nếu kiểm soát quan trọng chưa có bằng chứng hoặc rủi ro còn lại vượt mức được phép, cần sửa thiết kế, giảm phạm vi, tạm dừng hoặc chuyển cấp theo quy định. Đây là một phần thực hành của Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và bảo vệ quyền của chủ thể dữ liệu trong học phần SECURITY_DATA_PROTECTION_PRIVACY.
+A good decision clearly states **what is permitted, what is not yet permitted, why, who is accountable, and when to re-assess**. If critical controls lack evidence or residual risk exceeds allowed levels, revise design, narrow scope, pause, or escalate per rules. This is part of practicing Privacy by Design, managing sharing, retention, deletion, and protecting data subject rights in the `SECURITY_DATA_PROTECTION_PRIVACY` module.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- **Quy định (EU) 2016/679 (GDPR)** — Điều 5 (nguyên tắc xử lý), Điều 24–25 (trách nhiệm controller và bảo vệ dữ liệu theo thiết kế), Điều 35 (DPIA), Điều 36 (tham vấn trước), Điều 39 (nhiệm vụ DPO): https://eur-lex.europa.eu/eli/reg/2016/679/oj
-- **European Data Protection Board / WP29 — Guidelines on Data Protection Impact Assessment (WP248 rev.01):** nhận diện xử lý có khả năng gây rủi ro cao và cách tổ chức DPIA trong phạm vi GDPR: https://ec.europa.eu/newsroom/article29/items/611236
-- **ICO — Data protection impact assessments:** tài liệu hướng dẫn thực hiện, tài liệu hóa và rà soát DPIA trong phạm vi luật liên quan: https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/accountability-and-governance/guide-to-accountability-and-governance/data-protection-impact-assessments/
-- **NIST Privacy Framework:** phương pháp xác định, đánh giá và quản trị rủi ro quyền riêng tư: https://www.nist.gov/privacy-framework
-- **ISO/IEC 29134 — Guidelines for privacy impact assessment:** hướng dẫn phương pháp PIA; cần đối chiếu phiên bản và điều kiện tiếp cận tài liệu của tổ chức tiêu chuẩn hóa.
+- **Regulation (EU) 2016/679 (GDPR)** — Article 5 (principles), Articles 24–25 (controller responsibility and data protection by design), Article 35 (DPIA), Article 36 (prior consultation), Article 39 (DPO tasks): https://eur-lex.europa.eu/eli/reg/2016/679/oj
+- **European Data Protection Board / WP29 — Guidelines on Data Protection Impact Assessment (WP248 rev.01):** identifying high-risk processing and organizing DPIAs within GDPR scope: https://ec.europa.eu/newsroom/article29/items/611236
+- **ICO — Data protection impact assessments:** guidance on conducting, documenting, and reviewing DPIAs under relevant law: https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/accountability-and-governance/guide-to-accountability-and-governance/data-protection-impact-assessments/
+- **NIST Privacy Framework:** methodology for identifying, assessing, and governing privacy risks: https://www.nist.gov/privacy-framework
+- **ISO/IEC 29134 — Guidelines for privacy impact assessment:** PIA methodology guidance; verify version and access terms from the standards organization.
 
-Đây là bài học về phương pháp và trách nhiệm giải trình, không thay thế tư vấn pháp lý. Mọi nghĩa vụ tham vấn, phê duyệt, thông báo hoặc thời hạn cụ thể phải được kiểm tra theo văn bản có hiệu lực tại quốc gia, ngành và thời điểm triển khai.
+This lesson covers methodology and accountability, not legal advice. All specific consultation, approval, notification, or timeline duties must be verified against effective laws in the deployment country, industry, and timeframe.

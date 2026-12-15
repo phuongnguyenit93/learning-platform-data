@@ -1,256 +1,256 @@
-# Tách nhiệm vụ giữa người yêu cầu và người duyệt trong vận hành mạng an toàn
+# Segregation of Duties Between Requester and Approver in Secure Network Operations
 
-## 1. Vì sao phải tách người yêu cầu và người duyệt?
+## 1. Why Must Requester and Approver Be Separated?
 
-Một kỹ sư mạng nhận đề nghị mở kết nối từ subnet ứng dụng đến cơ sở dữ liệu, sửa chính sách VPN, thêm ngoại lệ DNS hoặc tắt tạm một rule IDS/IPS. Thao tác kỹ thuật có thể chỉ mất vài phút, nhưng thay đổi ấy có thể mở thêm đường cho kẻ tấn công, làm mất khả năng giám sát, gián đoạn dịch vụ hoặc gây khó khăn khi điều tra.
+A network engineer receives a request to open connectivity from an application subnet to a database, modify a VPN policy, add a DNS exception, or temporarily disable an IDS/IPS rule. The technical edit may take only a few minutes, yet that change can open a path for attackers, blind monitoring, disrupt service, or hinder investigations.
 
-Nếu **một người vừa tạo đề nghị, tự phê duyệt, tự đưa lên production và tự xác nhận thành công**, tổ chức thiếu điểm kiểm soát độc lập để phát hiện sai phạm vi, xung đột lợi ích, sai mục đích hoặc cấu hình nguy hiểm. Đây là rủi ro của việc thiếu **Segregation/Separation of Duties (SoD) — phân tách nhiệm vụ**.
+If **one person creates the request, approves it themselves, pushes it to production, and marks it verified**, the organization lacks an independent control point to catch scope mistakes, conflicts of interest, invalid purposes, or dangerous configurations. This is the risk of lacking **Segregation/Separation of Duties (SoD)**.
 
-**Tách nhiệm vụ giữa người yêu cầu và người duyệt** nghĩa là một thay đổi có rủi ro phải được **người có thẩm quyền độc lập với người đề xuất** đánh giá và cho phép trước khi được thực hiện. Người duyệt cần có đủ thông tin để quyết định, không chỉ bấm nút “Approve” theo thói quen.
+**Separating requester and approver duties** means that a change carrying risk must be evaluated and authorized by **an authority independent of the proposer** before implementation. The approver must have enough context to make an informed decision, not merely click “Approve” out of habit.
 
-Chủ đề này thuộc chương **Quản trị vận hành mạng an toàn** trong module **SECURITY_NETWORK_SECURITY**, phục vụ quản lý cấu hình và vận hành các lớp phòng vệ như phân đoạn mạng, firewall, VPN/ZTNA, IDS/IPS, bảo vệ DNS, thiết bị Wi-Fi, hệ thống cloud, kênh quản trị và mạng giám sát xâm nhập.
+This topic belongs to the **Secure Network Operations Governance** chapter in the **SECURITY_NETWORK_SECURITY** module, supporting configuration management and operations across network defense layers such as segmentation, firewalls, VPN/ZTNA, IDS/IPS, DNS protection, Wi-Fi appliances, cloud infrastructure, management channels, and intrusion monitoring networks.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Hiểu mục đích, giới hạn và cách thiết kế SoD, maker-checker, four-eyes và dual control.
-- Phân biệt vai trò **người yêu cầu, người sở hữu tài sản, người đánh giá, người phê duyệt, người triển khai, người xác minh và người kiểm toán**.
-- Thiết kế quy trình phê duyệt thay đổi firewall, ACL, VPN, DNS, IDS/IPS, cloud network và tài khoản đặc quyền.
-- Áp dụng RBAC, ABAC, IAM, PAM, GitOps/IaC, policy-as-code và audit để ngăn tự duyệt, sửa nội dung sau duyệt hoặc bỏ qua workflow.
-- Xác định trường hợp cần hai người, hai nhóm độc lập hoặc cơ chế phê duyệt tự động theo chính sách đã được thẩm định.
-- Xử lý thay đổi khẩn cấp, nhóm nhỏ, làm việc ngoài giờ và ngoại lệ mà không biến “khẩn cấp” thành đường tắt thường trực.
-- Đo lường hiệu quả kiểm soát thông qua bằng chứng, thời gian xử lý, vi phạm chính sách và tỷ lệ thay đổi thất bại.
+- Understand the purpose, limits, and design of SoD, maker-checker, four-eyes, and dual control.
+- Distinguish the roles of **requester, asset owner, reviewer, approver, implementer, verifier, and auditor**.
+- Design approval workflows for changes to firewalls, ACLs, VPN, DNS, IDS/IPS, cloud networking, and privileged accounts.
+- Apply RBAC, ABAC, IAM, PAM, GitOps/IaC, policy-as-code, and auditing to prevent self-approval, post-approval payload tampering, or workflow bypasses.
+- Identify when two individuals, two independent teams, or automated approval against pre-approved policy are appropriate.
+- Handle emergency changes, small teams, after-hours work, and exceptions without turning “emergency” into a permanent shortcut.
+- Measure control effectiveness via evidence, turnaround times, policy violations, and change failure rates.
 
-> **Nguyên tắc:** Người yêu cầu phải trình bày **mục tiêu và thay đổi đề xuất**; người duyệt phải đánh giá **sự cần thiết, phạm vi và rủi ro**; người triển khai chỉ áp dụng **đúng phiên bản đã được duyệt**; người xác minh kiểm tra **trạng thái thực tế và hậu quả**.
+> **Principle:** The requester must present **the goal and proposed change**; the approver must evaluate **necessity, scope, and risk**; the implementer must apply **only the exact approved version**; the verifier checks **actual state and side effects**.
 
-## 2. Thuật ngữ: SoD, maker-checker, four-eyes, dual control
+## 2. Terminology: SoD, Maker-Checker, Four-Eyes, Dual Control
 
-Các khái niệm có liên quan nhưng không hoàn toàn đồng nghĩa:
+These related concepts are not identical:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ trong vận hành mạng |
+| Term | Meaning | Example in Network Operations |
 |---|---|---|
-| **Separation of Duties (SoD)** | Phân tách các chức năng có thể tạo xung đột hoặc cho phép một người tự hoàn thành chuỗi hành động rủi ro | Người tạo firewall rule không được tự duyệt rule đó |
-| **Maker-checker** | Người tạo thay đổi và người kiểm tra/phê duyệt là hai chủ thể khác nhau | Kỹ sư tạo pull request; reviewer độc lập xem diff và phê duyệt |
-| **Four-eyes principle** | Một hành động quan trọng được ít nhất hai người xem xét hoặc xác nhận | Điều chỉnh route/ACL quản trị cần người thứ hai xác nhận |
-| **Dual control** | Hành động chỉ thực hiện khi có sự tham gia hoặc ủy quyền của ít nhất hai chủ thể, đôi khi đồng thời | Mở khóa thao tác đặc biệt bằng hai quyền tách biệt |
-| **Least privilege** | Mỗi người chỉ có quyền cần thiết trong thời gian cần thiết | Người yêu cầu được tạo ticket nhưng không có quyền push production |
-| **Peer review** | Đánh giá kỹ thuật bởi người khác; có thể là một bước SoD | Kiểm tra ACL có làm lộ subnet quản trị hay không |
-| **Change approval** | Quyết định cho phép triển khai một thay đổi trong điều kiện cụ thể | Asset owner và security approver duyệt mở cổng trong 24 giờ |
-| **Post-change verification** | Xác minh kết quả và tác dụng ngoài dự kiến sau khi áp dụng | Kiểm tra traffic đúng kỳ vọng, IDS/IPS logs và rollback readiness |
+| **Separation of Duties (SoD)** | Separating functions that could create conflicts or let one individual complete a risky action chain alone | The creator of a firewall rule cannot approve that same rule |
+| **Maker-checker** | The change author and the reviewer/approver are two distinct principals | An engineer opens a pull request; an independent reviewer inspects the diff and approves |
+| **Four-eyes principle** | A critical action is reviewed or confirmed by at least two people | Modifying management routes/ACLs requires confirmation by a second person |
+| **Dual control** | An action executes only with participation or authorization from at least two principals, sometimes simultaneously | Unlocking a sensitive operation using two separate credentials/authorizations |
+| **Least privilege** | Each principal holds only the permissions needed for the duration needed | A requester can file tickets but lacks permission to push to production |
+| **Peer review** | Technical evaluation by someone else; can serve as an SoD step | Checking whether an ACL exposes the management subnet |
+| **Change approval** | Formal decision authorizing deployment under defined conditions | Asset owner and security approver sign off on opening a port for 24 hours |
+| **Post-change verification** | Verifying actual outcome and unintended side effects after deployment | Checking expected traffic, IDS/IPS logs, and rollback readiness |
 
-**Điểm phân biệt quan trọng:** Two-person review không mặc nhiên đảm bảo SoD nếu cả hai dùng chung tài khoản, cùng có quyền bypass kiểm soát hoặc người yêu cầu có thể tự sửa danh sách người duyệt. Ngược lại, SoD không bắt buộc phải có hai người thao tác cùng lúc trên thiết bị; có thể dùng quy trình một người yêu cầu, người khác phê duyệt và hệ thống tự triển khai sau khi kiểm tra.
+**Important distinction:** Two-person review does not automatically guarantee SoD if both share an account, both can bypass controls, or the requester can edit the approver list. Conversely, SoD does not require two people typing on a device simultaneously; one person can request, another can approve, and automation can deploy after verification.
 
-SoD là **một kiểm soát quản trị kết hợp kỹ thuật**. Nó không đảm bảo thay đổi sẽ luôn đúng, không ngăn tuyệt đối thông đồng, không thay thế kiểm thử cấu hình hoặc điều tra khi có sự cố.
+SoD is **a combined governance and technical control**. It does not guarantee a change will always be error-free, does not wholly prevent collusion, and does not replace configuration testing or incident investigation.
 
-## 3. Rủi ro nếu thiếu phân tách nhiệm vụ
+## 3. Risks When Segregation of Duties Is Missing
 
-### 3.1. Các trường hợp điển hình
+### 3.1. Typical Failure Cases
 
-1. **Firewall:** kỹ sư tự thêm rule cho phép `0.0.0.0/0` tới cổng quản trị và tự phê duyệt; nhầm một CIDR có thể biến mạng quản trị thành tài sản public.
-2. **VPN/ZTNA:** người quản trị tự nâng quyền mình vào nhóm quản trị hạ tầng mà không có xác minh nhu cầu.
-3. **IDS/IPS:** người trực tắt signature gây false positive nhưng cũng làm mất lớp phát hiện tấn công khác; không có độc lập đánh giá phạm vi.
-4. **DNS security:** một cá nhân tự allowlist domain mới rồi đánh dấu là ngoại lệ vĩnh viễn, không có owner và hạn hết hiệu lực.
-5. **Cloud:** người có quyền tạo security group đồng thời được sửa rule và xóa audit logs, làm khó truy vết.
-6. **Routing:** một thay đổi BGP hoặc static route sai có thể hút traffic qua mạng không được giám sát.
-7. **Wi-Fi/NAC:** người vận hành tự nới policy SSID guest để truy cập nội bộ, vượt phân đoạn.
-8. **Certificate/secret:** một người vừa cấp, phê duyệt, phân phối và thu hồi chứng chỉ dành cho controller trọng yếu.
+1. **Firewall:** an engineer adds a rule allowing `0.0.0.0/0` to management ports and self-approves; one mistyped CIDR turns a management network into a public target.
+2. **VPN/ZTNA:** an administrator elevates themselves into an infrastructure admin group without validated need.
+3. **IDS/IPS:** an on-call engineer disables a noisy signature causing false positives, blinding detection of real attacks without independent scope review.
+4. **DNS security:** an individual allowlists a new domain and marks it permanent with no owner and no expiration.
+5. **Cloud:** someone authorized to create security groups can also edit rules and delete audit logs, obscuring accountability.
+6. **Routing:** a mistaken BGP or static route pulls traffic away from monitored inspection paths.
+7. **Wi-Fi/NAC:** an operator loosens guest SSID policy to reach internal services, bypassing segmentation.
+8. **Certificates/secrets:** one individual issues, approves, distributes, and revokes certificates for critical controllers.
 
-Không nên đồng nhất mọi thao tác với cùng mức rủi ro. Đổi nhãn mô tả thiết bị có thể đủ theo change chuẩn hóa; mở đường từ Internet vào management plane lại cần kiểm soát chặt hơn.
+Not every operation carries equal risk. Updating a device description label may fit a standard change; opening Internet access to the management plane demands tighter controls.
 
-### 3.2. SoD giảm rủi ro gì?
+### 3.2. Which Risks Does SoD Mitigate?
 
-| Nguy cơ | Tác dụng của phê duyệt độc lập | Kiểm soát vẫn cần bổ sung |
+| Risk | Effect of Independent Approval | Additional Controls Still Needed |
 |---|---|---|
-| Sai cấu hình do vô ý | Reviewer phát hiện nhầm source/destination, port, thứ tự rule | Lint, test policy, canary, rollback |
-| Mở rộng đặc quyền ngoài nhu cầu | Người duyệt yêu cầu business justification và phạm vi tối thiểu | IAM least privilege, JIT, access review |
-| Thay đổi không có chủ sở hữu | Buộc xác định owner, ticket, thời hạn và người chịu rủi ro | CMDB, inventory, định kỳ rà soát |
-| Tự phê duyệt hành vi gian lận | Yêu cầu chủ thể độc lập chấp thuận | Chống bypass, audit bất biến, giám sát độc lập |
-| Sai khác giữa điều được duyệt và điều triển khai | Gắn approval vào exact diff/version | CI/CD gates, artifact signing, deployment attestation |
-| Thiếu trách nhiệm khi sự cố | Có record ai đề nghị, ai duyệt, ai thực hiện | Change logs, NTP, SIEM, chain of custody |
-| Khó thu hồi ngoại lệ | Người duyệt đặt expiry, điều kiện đóng, review | Tự động hết hạn, reconciliation |
+| Accidental misconfiguration | Reviewer catches wrong source/destination, port, or rule order | Linting, policy tests, canary, rollback |
+| Unnecessary privilege creep | Approver demands business justification and minimal scope | IAM least privilege, JIT, access reviews |
+| Ownerless changes | Forces owner, ticket, expiration, and risk acceptor | CMDB, inventory, periodic reviews |
+| Self-approved fraud/abuse | Requires independent principal sign-off | Anti-bypass, immutable audit, independent monitoring |
+| Divergence between approved and deployed | Binds approval to exact diff/version | CI/CD gates, artifact signing, deployment attestation |
+| Missing incident accountability | Records who requested, approved, and executed | Change logs, NTP, SIEM, chain of custody |
+| Lingering unrevoked exceptions | Approver sets expiration, closure criteria, and review | Auto-expiration, reconciliation |
 
-**Mục đích SoD không phải tạo càng nhiều chữ ký càng tốt** mà là tạo một kiểm tra độc lập, có khả năng tác động đến quyết định trước khi rủi ro được đưa vào môi trường thực.
+**The goal of SoD is not maximizing signatures**, but establishing an independent check capable of shaping decisions before risk enters live environments.
 
-## 4. Các vai trò trong một thay đổi mạng
+## 4. Roles in a Network Change
 
-Một quy trình được kiểm soát thường có nhiều vai trò logic:
+A controlled workflow commonly separates several logical roles:
 
-| Vai trò | Quyền và trách nhiệm chính | Không nên tự làm |
+| Role | Key Privileges and Duties | What They Should Not Do Alone |
 |---|---|---|
-| **Requester / Maker — Người yêu cầu** | Nêu nhu cầu kinh doanh, tài sản, rule đề xuất, thời hạn, tác động và thông tin kiểm thử | Tự phê duyệt thay đổi của mình |
-| **Service/Asset Owner** | Xác nhận tài sản, mục đích, SLO, quyền sở hữu luồng và phạm vi chấp nhận | Phê duyệt rủi ro của hệ thống không thuộc thẩm quyền |
-| **Technical Reviewer** | Kiểm tra logic cấu hình, thứ tự rule, NAT, route, security impact, rollback | Bỏ qua cảnh báo vì tin người yêu cầu |
-| **Security Approver / Risk Owner** | Xem xét rủi ro, ngoại lệ và tác động đến guardrails; chấp thuận hoặc từ chối theo thẩm quyền | Tự cấp quyền vượt phạm vi role hoặc tự sửa bằng chứng duyệt |
-| **Change Manager / CAB** | Điều phối lịch, phụ thuộc, blackout window, xung đột thay đổi | Thay thế toàn bộ kiểm tra chuyên môn bằng dấu duyệt hình thức |
-| **Implementer / Deployer** | Thực thi đúng phiên bản, ghi nhật ký, theo dõi canary và rollback | Tự đổi nội dung sau phê duyệt rồi triển khai mà không duyệt lại |
-| **Verifier / Validator** | Kiểm tra actual state, traffic, monitoring, drift và impact sau thay đổi | Tự báo PASS nếu chưa có chứng cứ |
-| **Auditor / SOC** | Giám sát việc tuân thủ, phát hiện bypass, kiểm tra trail và sự kiện trái phép | Tự xóa/chỉnh audit về hoạt động mình cần kiểm tra |
+| **Requester / Maker** | States business need, assets, proposed rules, duration, impact, and test info | Self-approve their own change |
+| **Service/Asset Owner** | Confirms asset, purpose, SLO, flow ownership, and acceptable scope | Approve risk for systems outside their authority |
+| **Technical Reviewer** | Checks config logic, rule order, NAT, routing, security impact, rollback | Rubber-stamp alerts out of trust in the requester |
+| **Security Approver / Risk Owner** | Evaluates risk, exceptions, and guardrail impact; approves or rejects within authority | Exceed role bounds or alter approval evidence |
+| **Change Manager / CAB** | Coordinates schedules, dependencies, blackout windows, and conflicting changes | Replace substantive technical review with formalistic stamps |
+| **Implementer / Deployer** | Executes the exact approved version, logs steps, watches canary, rolls back | Alter payload post-approval and deploy without re-approval |
+| **Verifier / Validator** | Checks live state, traffic, monitoring, drift, and post-change impact | Mark PASS without evidence |
+| **Auditor / SOC** | Monitors compliance, detects bypasses, audits trails and unauthorized events | Delete or alter audit records of activities under review |
 
-Một người có thể là **requester của ticket A** và **approver của ticket B** nếu hai thay đổi thực sự độc lập, họ đủ thẩm quyền và chính sách cho phép. SoD không nhất thiết cấm một người sở hữu nhiều vai trò trong mọi tình huống; điều cần ngăn là **cặp quyền xung đột trên cùng đối tượng/quy trình**.
+One person may be **requester on ticket A** and **approver on ticket B** if the two changes are genuinely independent, they hold proper authority, and policy allows it. SoD does not necessarily forbid one individual from holding multiple roles in every context; what must be blocked is **conflicting privileges on the same object or workflow**.
 
-### 4.1. RACI tham khảo
+### 4.1. Sample RACI
 
-| Hoạt động | Requester | Asset Owner | Security Approver | Implementer | Verifier |
+| Activity | Requester | Asset Owner | Security Approver | Implementer | Verifier |
 |---|---|---|---|---|---|
-| Xác định mục tiêu nghiệp vụ | R | A | C | C | I |
-| Đánh giá ảnh hưởng dịch vụ | C | A/R | C | R | C |
-| Đánh giá rủi ro bảo mật | C | C | A/R | C | C |
-| Phê duyệt triển khai | I | A/C theo chính sách | A theo mức rủi ro | I | I |
-| Thực hiện thay đổi | I | I | I | A/R | I |
-| Kiểm tra sau thay đổi | C | A/C | C | R | R |
-| Chấp nhận ngoại lệ tồn đọng | I | A hoặc C | A hoặc R theo governance | I | C |
+| Define business objective | R | A | C | C | I |
+| Assess service impact | C | A/R | C | R | C |
+| Assess security risk | C | C | A/R | C | C |
+| Approve deployment | I | A/C per policy | A by risk tier | I | I |
+| Execute change | I | I | I | A/R | I |
+| Post-change verification | C | A/C | C | R | R |
+| Accept residual exception | I | A or C | A or R per governance | I | C |
 
-*R: Responsible; A: Accountable; C: Consulted; I: Informed.* Ma trận chỉ minh họa. Tổ chức cần xác định chính xác một chủ thể **chịu trách nhiệm cuối** cho từng quyết định, tránh phê duyệt kép mơ hồ dẫn tới không ai thực sự chịu trách nhiệm.
+*R: Responsible; A: Accountable; C: Consulted; I: Informed.* This matrix is illustrative. Organizations must assign a clear single **Accountable** party for each decision to avoid ambiguous dual sign-off where no one owns the outcome.
 
-### 4.2. Independence không chỉ là khác tên người
+### 4.2. Independence Means More Than Different Names
 
-Sự độc lập cần được xác minh theo thực tế:
+Real independence must be verifiable:
 
-- Người yêu cầu và người duyệt dùng **tài khoản định danh riêng**; tài khoản chia sẻ không phù hợp để xác minh danh tính.
-- Người yêu cầu **không thể tự gán vai trò approver** hoặc sửa nhóm IAM/Code Owners liên quan tới ticket của mình.
-- Người duyệt có **thẩm quyền và năng lực đánh giá rủi ro**, không chỉ là đồng nghiệp được chọn ngẫu nhiên.
-- Nếu hai người cùng chịu áp lực kết quả hoặc xung đột lợi ích lớn, tổ chức có thể cần reviewer từ nhóm Security/Risk độc lập.
-- Người triển khai không thể dùng quyền admin bypass policy thường xuyên mà không tạo alert và review riêng.
-- Audit trail do hệ thống có ranh giới quyền bảo vệ, không chỉ là một dòng comment có thể bị xóa.
+- Requester and approver use **distinct individual accounts**; shared accounts cannot prove identity.
+- Requesters **cannot assign themselves as approvers** or edit IAM/Code Owners groups governing their own tickets.
+- Approvers hold **authority and competence to assess risk**, not merely a random peer's click.
+- When two peers share delivery pressure or strong conflicts of interest, involve an independent Security/Risk reviewer.
+- Implementers cannot routinely use admin privileges to bypass policy gates without triggering alerts and dedicated reviews.
+- Audit trails are protected by system permission boundaries, not an editable comment field.
 
-## 5. Quy trình chuẩn: từ yêu cầu đến xác minh
+## 5. Standard Workflow: From Request to Verification
 
 ~~~mermaid
 flowchart TD
-    A["Requester tạo change request"] --> B["Kiểm tra scope, owner, thông tin bắt buộc"]
-    B --> C["Phân loại rủi ro và xác định approver"]
-    C --> D["Technical/security review và policy checks"]
-    D --> E{"Đủ thông tin, đúng baseline?"}
-    E -->|"Không"| F["Trả lại requester để chỉnh sửa"]
+    A["Requester creates change request"] --> B["Validate scope, owner, mandatory fields"]
+    B --> C["Classify risk and assign approvers"]
+    C --> D["Technical/security review and policy checks"]
+    D --> E{"Complete info, meets baseline?"}
+    E -->|"No"| F["Return to requester for revision"]
     F --> B
-    E -->|"Có"| G["Approver độc lập xét exact change version"]
+    E -->|"Yes"| G["Independent approver reviews exact change version"]
     G --> H{"Approve?"}
-    H -->|"Reject"| I["Ghi lý do; không triển khai"]
-    H -->|"Approve"| J["Đóng dấu version/hash, TTL và điều kiện"]
-    J --> K["Deployment gate kiểm tra approval còn hiệu lực"]
-    K --> L["Implementer/automation triển khai đúng artifact"]
+    H -->|"Reject"| I["Record rationale; do not deploy"]
+    H -->|"Approve"| J["Stamp version/hash, TTL, and conditions"]
+    J --> K["Deployment gate verifies active approval"]
+    K --> L["Implementer/automation deploys exact artifact"]
     L --> M["Post-change verification: config, traffic, logs"]
-    M --> N{"Pass và trong phạm vi?"}
-    N -->|"Không"| O["Pause/rollback theo runbook, mở incident nếu cần"]
-    N -->|"Có"| P["Ghi evidence, owner, expiry, đóng ticket"]
+    M --> N{"Passes and within scope?"}
+    N -->|"No"| O["Pause/rollback per runbook; open incident if needed"]
+    N -->|"Yes"| P["Record evidence, owner, expiry; close ticket"]
 ~~~
 
-### 5.1. Bước 1 — Đề nghị đủ ngữ cảnh
+### 5.1. Step 1 — Propose with Sufficient Context
 
-Một yêu cầu mở firewall rule nên có tối thiểu:
+A firewall rule request should include at minimum:
 
-- **Change ID**, người yêu cầu, asset/service owner và business justification.
-- **Source và destination** theo asset ID/CIDR/FQDN phù hợp, ingress/egress zone, port, protocol, hướng lưu lượng.
-- **Policy hiện tại và policy đề xuất**, thay đổi cụ thể ở mức diff (bao gồm thứ tự rule, NAT, IPv4/IPv6).
-- **Phân loại dữ liệu**, môi trường (lab/staging/prod) và tài sản phụ thuộc.
-- **Khoảng thời gian** cần rule, expiry cho ngoại lệ, cửa sổ thực hiện UTC.
-- **Tác động/rủi ro**, biện pháp giảm thiểu, thay đổi đồng thời và người theo dõi.
-- **Kế hoạch test**, acceptance criteria, rollback, chỉ số vận hành cần giám sát.
-- **Evidence links** tới inventory, threat model hoặc kiến trúc liên quan.
+- **Change ID**, requester, asset/service owner, and business justification.
+- **Source and destination** by asset ID/CIDR/FQDN as appropriate, ingress/egress zone, port, protocol, and traffic direction.
+- **Current policy and proposed policy**, exact diff (including rule order, NAT, IPv4/IPv6).
+- **Data classification**, environment (lab/staging/prod), and dependent assets.
+- **Duration** needed, expiration for exceptions, and UTC execution window.
+- **Impact/risk**, mitigations, concurrent changes, and observers.
+- **Test plan**, acceptance criteria, rollback, and operational metrics to watch.
+- **Evidence links** to inventory, threat models, or architecture diagrams.
 
-Yêu cầu “mở mạng cho ứng dụng chạy” là chưa đủ. Cần xác định **dịch vụ nào, từ đâu đến đâu, tại sao, trong bao lâu**; tránh rule `any-any` được phê duyệt chỉ vì thiếu thông tin.
+“Open network so the app runs” is never enough. Define **which service, from where to where, why, and for how long**, preventing `any-any` rules from slipping through due to vague requests.
 
-### 5.2. Bước 2 — Phân loại mức rủi ro
+### 5.2. Step 2 — Classify Risk Tier
 
-Có thể dùng các lớp:
+Illustrative tiers:
 
-| Phân loại | Ví dụ | Phương thức phê duyệt gợi ý |
+| Tier | Example | Suggested Approval Mechanism |
 |---|---|---|
-| **Standard/pre-approved** | Thay đổi lặp lại có mẫu chuẩn, tác động thấp, đã được phê duyệt phương pháp | Workflow tự động theo policy, kiểm tra điều kiện, audit; không phải tự duyệt tự do |
-| **Normal/medium** | Cho phép service nội bộ qua segment đã quản lý, thêm nguồn monitoring | Asset owner và reviewer độc lập theo ma trận |
-| **High risk** | Mở cổng từ Internet, thay management plane, bypass security control | Security/risk approver có thẩm quyền, có thể cần hai cấp duyệt |
-| **Emergency** | Khôi phục dịch vụ khẩn, vá chặn luồng nguy hiểm đang diễn ra | Quy trình khẩn cấp có giới hạn và review hậu kiểm |
-| **Prohibited** | Tắt toàn bộ audit để “giảm tải”, mở mọi subnet không lý do | Từ chối; chỉ có thể xử lý qua quy trình ngoại lệ đặc biệt có thẩm quyền nếu pháp luật/chính sách cho phép |
+| **Standard/pre-approved** | Repeatable templated change, low impact, pre-approved methodology | Automated workflow enforcing policy checks and audit; not unvalidated self-approval |
+| **Normal/medium** | Allow internal service across managed segments; add monitoring source | Asset owner and independent reviewer per matrix |
+| **High risk** | Expose port to Internet, alter management plane, bypass security control | Authorized Security/risk approver, potentially two approval tiers |
+| **Emergency** | Urgent service recovery, emergency block of active malicious flow | Bounded emergency workflow with mandatory post-review |
+| **Prohibited** | Disable all auditing to “save load,” open all subnets without cause | Reject; admissible only via formal executive/risk exception if legally/policy permitted |
 
-Đây là cách chia minh họa. Mỗi tổ chức phải xác định điều kiện chính xác bằng risk appetite, phân loại dữ liệu, regulatory requirements và khả năng chịu lỗi.
+This classification is illustrative. Each organization must set exact thresholds using risk appetite, data classification, regulatory obligations, and fault tolerance.
 
-### 5.3. Bước 3 — Người duyệt đánh giá
+### 5.3. Step 3 — Approver Evaluation
 
-Reviewer/approver nên đặt những câu hỏi:
+Reviewers/approvers should ask:
 
-1. Đúng asset owner, business need, tài sản được phép và phạm vi?
-2. Có phương án **ít quyền hơn**: source cụ thể, port cụ thể, TTL ngắn hơn, access via bastion/ZTNA, mTLS?
-3. Có ảnh hưởng segment nhạy cảm, customer data, DNS/DHCP, monitoring, IDS/IPS hay đường quản trị?
-4. Có policy trùng lặp, shadowed rule, rule trước đó đã cho phép, NAT hoặc route bỏ sót?
-5. Có rủi ro tạo bypass qua IPv6, VPN split tunnel, cloud security groups, Wi-Fi guest?
-6. Có cần hai bên phê duyệt: owner của source **và** owner của destination, hoặc cả Security?
-7. Có test case cho **traffic được phép** và **traffic phải bị chặn**?
-8. Có kế hoạch rollback và kênh OOB nếu vô tình khóa quản trị?
-9. Hạn hiệu lực và cách thu hồi ngoại lệ có rõ?
-10. Nội dung duyệt có đúng **diff/version** sẽ đưa vào production không?
+1. Are the asset owner, business need, authorized assets, and scope accurate?
+2. Is a **lower-privilege option** available: narrower source, narrower port, shorter TTL, access via bastion/ZTNA, or mTLS?
+3. Does it affect sensitive segments, customer data, DNS/DHCP, monitoring, IDS/IPS, or management paths?
+4. Are there duplicate rules, shadowed rules, pre-existing allows, or overlooked NAT/routing effects?
+5. Could it create bypasses via IPv6, VPN split tunneling, cloud security groups, or guest Wi-Fi?
+6. Is dual approval needed: source owner **and** destination owner, or Security as well?
+7. Are test cases included for both **permitted traffic** and **blocked traffic**?
+8. Are rollback steps and an OOB channel ready if management is accidentally locked out?
+9. Are expiration and exception revocation steps explicit?
+10. Does the approved item match the **exact diff/version** going to production?
 
-**Approval phải gắn với một yêu cầu có nội dung xác định**, không chỉ với tên ticket. Nếu người yêu cầu sửa source từ một /32 thành /0 sau khi được duyệt, quyết định phê duyệt cũ không còn áp dụng.
+**Approval must bind to specific content**, not merely a ticket number. If the requester widens a source from `/32` to `/0` after approval, the prior approval is void.
 
-### 5.4. Bước 4 — Thực hiện đúng bản đã duyệt
+### 5.4. Step 4 — Execute Only the Approved Version
 
-Trước lúc triển khai, hệ thống hoặc implementer cần xác minh:
+Prior to deployment, the system or implementer must verify:
 
-- Ticket vẫn ở trạng thái **approved**, chưa hết hạn/chưa bị revoke.
-- Người yêu cầu và người duyệt **khác danh tính độc lập**, và người duyệt đủ quyền.
-- Đích, phạm vi, môi trường, time window và artifact hash khớp với bản được duyệt.
-- Không có commit mới, config drift hoặc thay đổi phụ thuộc làm đánh giá rủi ro lỗi thời.
-- Không có incident đang diễn ra, freeze window hoặc điều kiện dừng liên quan.
-- Công cụ triển khai có quyền **tối thiểu**, ghi log và khả năng rollback.
+- The ticket remains **approved**, unexpired, and unrevoked.
+- Requester and approver are **distinct independent identities**, and the approver holds sufficient authority.
+- Target, scope, environment, time window, and artifact hash match the approved record.
+- No new commits, config drift, or dependency shifts have invalidated the risk assessment.
+- No active incident, freeze window, or stop condition blocks rollout.
+- The deployment tool operates with **least privilege**, audit logging, and rollback support.
 
-Automation chỉ nên triển khai **artifact đã được kiểm tra**, không tái tính thay đổi với input chưa được phê duyệt rồi âm thầm mở rộng phạm vi.
+Automation should deploy only **verified artifacts**, never recompute configurations from unapproved inputs and silently broaden scope.
 
-### 5.5. Bước 5 — Kiểm tra sau thay đổi
+### 5.5. Step 5 — Post-Change Verification
 
-Kết quả “lệnh chạy thành công” không đủ. Kiểm tra:
+“Command succeeded” is insufficient. Verify:
 
-- **Desired vs actual:** config effective trên đúng firewall/device/region/tenant, kể cả rule order và backend.
-- **Traffic đúng kỳ vọng:** kết nối hợp lệ chạy, kết nối trái policy vẫn bị deny; kiểm tra từ các source zone liên quan.
-- **Khả năng giám sát:** firewall/IDS/IPS/DNS/VPN logs, alert, NTP, SIEM ingestion không bị mất ngoài dự kiến.
-- **Độ ổn định:** latency, packet loss, session table, CPU, client error rate và ứng dụng.
-- **Thời hạn ngoại lệ:** auto-expiry/revert hoặc review có owner và thời gian.
-- **Bằng chứng:** người kiểm tra, UTC, phiên bản cấu hình, test ID, outcome, sai lệch và quyết định đóng/rollback.
+- **Desired vs. actual:** effective configuration on the exact firewall/device/region/tenant, including rule order and backends.
+- **Expected traffic:** authorized connections work and policy-prohibited connections stay denied; test from relevant source zones.
+- **Observability:** firewall/IDS/IPS/DNS/VPN logs, alerts, NTP, and SIEM ingestion experience no unintended loss.
+- **Stability:** latency, packet loss, session tables, CPU, client error rates, and application behavior.
+- **Exception lifetime:** auto-expiry/revert or scheduled review with owner and date.
+- **Evidence:** verifier identity, UTC timestamp, config version, test IDs, outcomes, discrepancies, and close/rollback decision.
 
-## 6. SoD thực sự phải được cưỡng chế bằng quyền
+## 6. SoD Must Be Enforced Through Access Controls
 
-Một checklist giấy không đủ nếu người yêu cầu vẫn có quyền tự deploy và tự sửa audit. Thiết kế quyền nên ngăn **toxic combinations** — những tổ hợp quyền cho phép một chủ thể tự hoàn thành chuỗi rủi ro.
+A paper checklist fails if a requester still holds permissions to self-deploy and alter audit logs. Permission architecture must prevent **toxic combinations**—privilege pairings that let a single principal complete an unreviewed high-risk chain.
 
-### 6.1. Ma trận các cặp quyền xung đột
+### 6.1. Toxic Permission Combinations Matrix
 
-| Cặp quyền nguy hiểm | Ví dụ lạm dụng | Cơ chế hạn chế |
+| Toxic Combination | Abuse Example | Restraining Mechanism |
 |---|---|---|
-| Create change + Approve same change | Người đề xuất tự chấp thuận | Workflow kiểm tra identity, policy `requester != approver` |
-| Approve + Edit approved payload | Sửa CIDR/port sau khi duyệt | Immutable revision, digest, revoke approval khi đổi |
-| Create access + Grant own role | Tự nâng lên network-admin | PAM/IAM role separation, JIT, approval bên ngoài |
-| Deploy production + Disable audit | Thay rule và che log | Tách quyền log storage, alerts từ SIEM/Cloud Audit |
-| Manage approval group + Self-approve | Tự thêm mình vào nhóm reviewers | Quản trị entitlement độc lập, access review |
-| Modify CI/CD pipeline + Bypass gate | Bỏ review để chạy pipeline | Protected branch, signed builds, restricted runner permissions |
-| Update firewall + Change evidence | Tự thay thiết bị và xóa config diff | Off-device audit, immutable/retained evidence |
-| Create + Approve + Close risk exception | Đưa ngoại lệ thành vĩnh viễn | Risk owner độc lập, TTL, review định kỳ |
+| Create change + Approve same change | Proposer self-approves | Workflow identity check, `requester != approver` policy |
+| Approve + Edit approved payload | Widen CIDR/port post-approval | Immutable revision, digest binding, invalidate approval on edit |
+| Create access + Grant own role | Elevate self to network-admin | PAM/IAM role separation, JIT, external approval |
+| Deploy production + Disable audit | Alter rule and erase logs | Separate log-storage privileges, SIEM/Cloud Audit alerts |
+| Manage approval group + Self-approve | Add self to reviewers group | Independent entitlement admin, access reviews |
+| Modify CI/CD pipeline + Bypass gate | Strip reviews to run pipeline | Protected branches, signed builds, restricted runner perms |
+| Update firewall + Alter evidence | Modify device and delete config diff | Off-device audit, immutable/retained evidence |
+| Create + Approve + Close risk exception | Make temporary exception permanent | Independent risk owner, TTL, periodic review |
 
-Không phải mọi cặp trên đều tuyệt đối cấm trong mọi tổ chức; nhưng nếu chấp nhận kết hợp quyền vì giới hạn nhân lực, phải **ghi nhận rủi ro và kiểm soát bù trừ** có thể kiểm toán, không xem là mặc nhiên đủ SoD.
+Not every pairing is strictly forbidden in every organization; however, if small staffing forces combined privileges, **document the risk and auditable compensating controls**—never pretend full SoD exists.
 
-### 6.2. RBAC, ABAC và phân tách động
+### 6.2. RBAC, ABAC, and Dynamic Separation
 
-- **RBAC (Role-Based Access Control):** requester, approver, implementer, auditor có role riêng; giảm khả năng người duyệt được chọn tùy tiện.
-- **ABAC (Attribute-Based Access Control):** quyết định còn dựa vào asset owner, risk tier, site, environment, dữ liệu nhạy cảm, thời điểm và mối quan hệ với requester.
-- **Static SoD:** một user không thể đồng thời sở hữu hai role xung đột trong cùng phạm vi.
-- **Dynamic SoD:** một user có thể sở hữu nhiều role trong tổ chức nhưng **không được thực hiện hai hành động xung đột trên cùng ticket/artifact hoặc cùng chuỗi giao dịch**.
-- **PAM/JIT:** cấp quyền deploy production chỉ sau khi approval còn hiệu lực, cho thời gian ngắn; ghi session và thu hồi tự động.
-- **Identity lifecycle:** khi chuyển nhóm/nghỉ việc, thu hồi role, cert, token, VPN/ZTNA membership và các phiên còn tồn tại.
+- **RBAC (Role-Based Access Control):** separate roles for requester, approver, implementer, and auditor; prevents arbitrary approver selection.
+- **ABAC (Attribute-Based Access Control):** evaluates asset owner, risk tier, site, environment, data sensitivity, time, and relationship to requester.
+- **Static SoD:** a single user cannot hold two conflicting roles simultaneously within the same scope.
+- **Dynamic SoD:** a user may hold multiple roles across the organization, yet **cannot perform two conflicting actions on the same ticket/artifact or transaction chain**.
+- **PAM/JIT:** grants production deployment privileges only against a valid approval, for a short window, with session recording and auto-revocation.
+- **Identity lifecycle:** upon transfer or departure, revoke roles, certificates, tokens, VPN/ZTNA memberships, and active sessions.
 
-Chỉ so sánh `created_by != approved_by` chưa đủ nếu một người có nhiều tài khoản hoặc service account dùng chung. Cần ràng buộc danh tính với chủ thể thật qua IdP và không để một người tự chi phối cả hệ thống định danh lẫn approval workflow.
+Checking `created_by != approved_by` alone fails if one individual owns multiple accounts or shared service accounts. Bind identities to real principals via the IdP and prevent any individual from controlling both identity management and approval workflows.
 
-### 6.3. Quyền phê duyệt là quyền đặc biệt
+### 6.3. Approval Authority Is a Privileged Permission
 
-Người được quyền Approve có thể làm thay đổi ranh giới an ninh mà không trực tiếp cấu hình. Do đó:
+Anyone empowered to approve can alter security boundaries without touching a CLI. Therefore:
 
-- Cấp approver role theo **phạm vi tài sản và loại rủi ro**, không gắn vĩnh viễn cho mọi nhân viên senior.
-- Yêu cầu MFA/step-up authentication khi duyệt thay đổi nhạy cảm nếu nền tảng hỗ trợ.
-- Giới hạn approver delegation; ghi lại ủy quyền, owner, thời gian và lý do.
-- Theo dõi tỷ lệ approve quá nhanh/không có review, phê duyệt hàng loạt và các cặp người liên tục duyệt cho nhau.
-- Thu hồi quyền khi thay vai trò và thực hiện access certification định kỳ.
+- Scope approver roles by **asset scope and risk tier**, rather than granting blanket approval rights to every senior staff member.
+- Require MFA/step-up authentication for sensitive approvals where platforms support it.
+- Constrain approver delegation; record delegate, owner, timeframe, and reason.
+- Monitor rubber-stamping (instant approvals without review), bulk approvals, and reciprocal pairs approving solely for each other.
+- Revoke approval rights on role change and perform periodic access certifications.
 
-**Một người ký tên trên ticket** không tự động tạo ra kiểm soát độc lập nếu họ không có thẩm quyền hoặc không xem được bản diff và mức rủi ro.
+**A signature on a ticket** does not provide independent oversight if the signer lacks authority or never saw the diff and risk impact.
 
-## 7. Liên kết quyết định phê duyệt với đúng nội dung triển khai
+## 7. Binding Approval Decisions to Exact Deployment Content
 
-Một lỗi nguy hiểm là **approve lúc T1, thay đổi cấu hình lúc T2**, nhưng hệ thống vẫn hiển thị “approved”. Phải ngăn phê duyệt của phiên bản cũ được dùng cho payload mới.
+A classic failure is **approve at T1, alter config at T2**, while the system still displays “approved.” Approvals for older revisions must never authorize modified payloads.
 
-### 7.1. Mô hình dữ liệu thay đổi
+### 7.1. Change Data Model
 
 ~~~yaml
 change_id: CHG-NET-2026-005
@@ -260,24 +260,24 @@ requester:
 asset_owner: "team:payments"
 risk:
   tier: high
-  rationale: "Mở cổng giữa hai segment có phân quyền"
+  rationale: "Open port between two segmented zones"
 environment: production
 target:
   device_group: "firewall-east"
   scope: "app-zone to db-zone"
 change_artifact:
   revision: "rev-4"
-  sha256: "<digest của nội dung triển khai đã được tạo>"
+  sha256: "<digest of generated deployment payload>"
   type: "policy-diff"
   repository_ref: "protected-repo/changes/CHG-NET-2026-005"
 approvals:
   - principal_id: "idp:user:security-approver-2"
     decision: approved
     bound_revision: "rev-4"
-    bound_sha256: "<cùng digest của nội dung>"
+    bound_sha256: "<same payload digest>"
     approved_at_utc: "2026-11-28T09:00:00Z"
     valid_until_utc: "2026-11-28T10:00:00Z"
-    justification: "Phạm vi, owner và rollback đã được xác minh"
+    justification: "Scope, owner, and rollback verified"
 deployment:
   status: pending
   only_if_exact_artifact_matches: true
@@ -286,11 +286,11 @@ deployment:
   require_audit: true
 ~~~
 
-Đây là **mẫu thông tin học tập**, không phải một sự kiện thật hoặc schema của một sản phẩm cụ thể; hash chỉ có giá trị khi được tính từ đúng canonical representation của artifact và được kiểm tra tại deployment gate.
+This is an **instructional model**, not a real event or vendor schema; hashes only hold value when computed over a canonical artifact representation and verified at the deployment gate.
 
-### 7.2. Điều kiện bắt buộc của deployment gate
+### 7.2. Mandatory Deployment Gate Conditions
 
-Một logic chính sách minh họa:
+Illustrative policy logic:
 
 ~~~text
 function mayDeploy(change, approval, actor, now):
@@ -313,322 +313,322 @@ On any failed requirement:
     log_decision_with_reason()
 ~~~
 
-Mẫu giả mã không giải quyết mọi kiểm tra an ninh: phải có cơ chế định danh đáng tin cậy, bảo vệ secret, replay protection, phòng ngừa race condition, đảm bảo trạng thái gate và artifact được xác minh lại **ngay lúc áp dụng**, không chỉ lúc request đi vào hàng đợi.
+Pseudocode does not cover every security check: reliable identity, secret protection, replay protection, and race-condition prevention are required so gate status and artifact integrity are re-verified **at apply time**, not only when queued.
 
-### 7.3. Re-approval và thay đổi sau duyệt
+### 7.3. Re-Approval and Post-Approval Edits
 
-Nếu sửa:
+Modifying any of the following:
 
-- Source/destination, CIDR, cổng, protocol, NAT/route.
-- Environment, account/region, vùng mạng hoặc nhóm thiết bị.
-- Độ rộng của privilege, thời hạn, hướng kết nối.
-- Rule precedence, cách bypass IDS/IPS hoặc DNS filtering.
-- Cấu hình ứng dụng làm thay đổi tác động bảo mật.
+- Source/destination, CIDR, port, protocol, NAT/routing.
+- Environment, account/region, network zone, or device group.
+- Privilege breadth, duration, or traffic direction.
+- Rule precedence, IDS/IPS bypasses, or DNS filtering rules.
+- Application configurations that change security exposure.
 
-...thì approval thường phải bị **invalidate** và trở về bước review. Đừng dựa hoàn toàn vào nhãn “minor change”; quyết định có cần duyệt lại nên do chính sách áp theo **risk và semantic diff**.
+...must **invalidate** prior approvals and return to review. Never rely purely on a “minor change” label; base re-approval requirements on **risk and semantic diff**.
 
-Một thay đổi comment thuần túy có thể được xử lý khác nếu policy có quy định, nhưng hệ thống phải xác định artifact nào được bind tới approval, các phần nào ảnh hưởng hành vi và cách audit. Nếu không kiểm soát chắc semantic diff, chọn hướng an toàn là yêu cầu duyệt lại.
+Purely cosmetic comment changes may be handled differently if policy defines it, provided the system clearly tracks which artifact is bound to approval, which fields affect behavior, and how auditing occurs. Without reliable semantic diffing, the safe choice is requiring re-approval.
 
-## 8. Áp dụng trong GitOps, IaC và CI/CD
+## 8. Applying SoD in GitOps, IaC, and CI/CD
 
-Nhiều tổ chức quản lý firewall policies, cloud security groups, Kubernetes NetworkPolicy hoặc DNS config dưới dạng code. **Pull request (PR) + protected branch + deployment pipeline** có thể thực thi SoD tốt nếu được thiết kế cẩn thận.
+Many organizations manage firewall policies, cloud security groups, Kubernetes NetworkPolicies, or DNS configs as code. **Pull requests (PRs) + protected branches + deployment pipelines** can enforce SoD effectively when carefully engineered.
 
-### 8.1. Luồng GitOps an toàn
+### 8.1. Secure GitOps Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Engineer tạo branch và PR"] --> B["Automated lint / policy-as-code / diff"]
-    B --> C{"Có vi phạm guardrail?"}
-    C -->|"Có"| D["Block và yêu cầu sửa"]
-    C -->|"Không"| E["Owner + security reviewer độc lập"]
-    E --> F{"Phê duyệt commit hiện tại?"}
-    F -->|"Không"| G["Reject / request changes"]
-    F -->|"Có"| H["Protected merge; commit/release reference"]
-    H --> I["CI/CD kiểm tra approval và artifact provenance"]
-    I --> J["Deploy canary/waves bằng service identity"]
+    A["Engineer creates branch and PR"] --> B["Automated lint / policy-as-code / diff"]
+    B --> C{"Violates guardrails?"}
+    C -->|"Yes"| D["Block and require fix"]
+    C -->|"No"| E["Owner + independent security reviewer"]
+    E --> F{"Approve current commit?"}
+    F -->|"No"| G["Reject / request changes"]
+    F -->|"Yes"| H["Protected merge; commit/release reference"]
+    H --> I["CI/CD verifies approval and artifact provenance"]
+    I --> J["Deploy canary/waves using service identity"]
     J --> K["Post-change policy/traffic tests"]
     K --> L["Config hash, applied version, audit, close"]
 ~~~
 
-**Các điều kiện quan trọng:**
+**Critical requirements:**
 
-- PR author không được self-approve; reviewer được chọn theo Code Owners/asset ownership và đủ thẩm quyền.
-- Push commit mới sau approval phải làm mất hiệu lực review khi policy yêu cầu; hệ thống không được giữ “approved” trên nội dung đã đổi.
-- Branch protection ngăn force-push, bypass, tự merge khi chưa đủ review/check, và ngăn sửa pipeline/Code Owners chỉ để vượt kiểm soát.
-- Pipeline runner/service identity chỉ có quyền cần thiết cho từng environment, không có credential admin chung lộ ở build logs.
-- Artifact được deploy có ID/hash xác định; pipeline không lấy cấu hình ngoài repo chưa review và gộp vào runtime mà không kiểm soát.
-- Config actual trên thiết bị/cloud cần được đối chiếu sau triển khai; merge PR thành công không đồng nghĩa enforcement đã cập nhật.
-- Ngay cả admin có quyền emergency bypass cũng phải có audit riêng, giới hạn và review hậu kiểm.
+- PR authors cannot self-approve; reviewers are assigned via Code Owners/asset ownership with proper authority.
+- Pushing new commits after approval must invalidate prior reviews per policy; the system must never keep “approved” on modified content.
+- Branch protections block force-pushes, gate bypasses, unapproved merges, and edits to pipeline/Code Owners files aimed at circumventing controls.
+- Pipeline runners/service identities hold only environment-scoped least privilege, with no shared admin credentials leaked in build logs.
+- Deployed artifacts carry verifiable IDs/hashes; pipelines must not pull unreviewed external configs at runtime.
+- Live config on devices/cloud must be reconciled post-deployment; merging a PR does not guarantee enforcement updated.
+- Even admins with emergency bypass authority must generate dedicated audits, tight bounds, and mandatory post-reviews.
 
-### 8.2. Hai lớp kiểm soát: phòng ngừa và phát hiện
+### 8.2. Two Control Layers: Preventive and Detective
 
-**Preventive controls:** policy gate, RBAC/IAM, branch protection, two-person review, restricted API token và change binding ngăn hành động trái quy trình ngay tại thời điểm thực hiện.
+**Preventive controls:** policy gates, RBAC/IAM, branch protections, two-person reviews, scoped API tokens, and change binding block non-compliant actions before execution.
 
-**Detective controls:** log kiểm tra hằng ngày, config drift detection, cảnh báo thay đổi production ngoài pipeline, đối chiếu SIEM, access review và kiểm toán độc lập phát hiện bypass, lỗi hoặc thông đồng.
+**Detective controls:** daily log reviews, config drift detection, alerts on out-of-pipeline production changes, SIEM correlation, access reviews, and independent audits catch bypasses, defects, or collusion.
 
-Không nên chỉ dựa vào phòng ngừa: tài khoản admin đột xuất, backdoor API, cấu hình tay trên thiết bị hoặc thay đổi cloud console có thể tạo đường đi khác. Cần đối chiếu **desired state (source of truth)** và **observed actual state**.
+Never rely on preventive controls alone: ad-hoc admin accounts, backdoor APIs, manual device edits, or cloud console changes can create alternate paths. Reconcile **desired state (source of truth)** against **observed actual state**.
 
-## 9. Quy trình phê duyệt theo từng lớp phòng vệ
+## 9. Approval Workflows by Defense Layer
 
-### 9.1. Firewall, ACL và phân đoạn mạng
+### 9.1. Firewalls, ACLs, and Network Segmentation
 
-**Ví dụ yêu cầu:** `app-prod` được truy cập `db-prod` qua `5432/tcp` để chạy workload mới.
+**Sample request:** `app-prod` needs to reach `db-prod` on `5432/tcp` for a new workload.
 
-Người yêu cầu cần chứng minh:
+The requester must demonstrate:
 
-- Source/destination là tài sản cụ thể và có owner xác nhận.
-- Chỉ mở port/protocol cần thiết, không dùng any-any.
-- NAT, routing, stateful rules, cloud security groups và IPv6 được đánh giá.
-- Đã thử từ source zone phù hợp, có kế hoạch test allow/deny và rollback.
-- Hạn áp dụng/tồn tại rõ; nếu là ngoại lệ tạm thời phải có expiry.
+- Source and destination are specific assets confirmed by owners.
+- Only required ports/protocols are opened; no `any-any`.
+- NAT, routing, stateful rules, cloud security groups, and IPv6 are assessed.
+- Testing from the right source zone, allow/deny test plan, and rollback exist.
+- Duration is explicit; temporary exceptions include expiration.
 
-Người duyệt (asset/security approver) kiểm tra mục đích, rủi ro di chuyển ngang, độ rộng của rule, dữ liệu nhạy cảm, policy xung đột và phương án ít quyền hơn. Implementer kiểm tra approved diff, áp dụng canary nếu có thể; verifier so rule actual và traffic/logs.
+Approvers (asset/security) review purpose, lateral movement risk, rule breadth, data sensitivity, conflicting policies, and lower-privilege alternatives. Implementers verify the approved diff and use canary rollout where possible; verifiers check live rules, traffic, and logs.
 
-**Điểm dễ lỗi:** người duyệt chỉ xem dòng “Mở 5432” mà không nhìn source CIDR bị mở rộng từ `10.40.2.0/28` lên `10.0.0.0/8`.
+**Common pitfall:** the reviewer reads only “Open 5432” and misses that the source CIDR widened from `10.40.2.0/28` to `10.0.0.0/8`.
 
-### 9.2. VPN/ZTNA và quyền quản trị
+### 9.2. VPN/ZTNA and Administrative Access
 
-**Yêu cầu:** cấp một nhóm kỹ thuật quyền truy cập mạng quản trị trong thời gian xử lý sự cố.
+**Request:** grant an engineering team management network access during incident handling.
 
-- Requester/asset owner mô tả nhóm người, thiết bị và thời hạn.
-- Approver độc lập xác minh nhu cầu, vai trò, MFA, device posture, bastion và audit.
-- IAM/PAM cấp quyền **time-bound**; không để người yêu cầu tự gán vai trò approval hoặc tự nâng quyền tài khoản mình.
-- Sau sự kiện, kiểm tra quyền đã thu hồi, session bị đóng khi cần và audit đầy đủ.
+- Requester/asset owner specifies users, devices, and duration.
+- Independent approver verifies need, roles, MFA, device posture, bastion usage, and auditing.
+- IAM/PAM grants **time-bound** access; never let the requester assign themselves approval rights or elevate their own account.
+- Afterward, verify permissions revoked, sessions closed where required, and full audit trail retained.
 
-Đặc biệt cần tách quyền **thêm user vào nhóm approver** khỏi quyền **duyệt quyền truy cập**. Nếu người quản lý IAM có thể tự sửa role và tự duyệt grant, phải có kiểm soát bù trừ độc lập và giám sát.
+In particular, separate permission to **add users to approver groups** from permission to **approve access grants**. If an IAM admin can edit roles and self-approve grants, independent compensating controls and monitoring are mandatory.
 
-### 9.3. IDS/IPS, WAF và hệ thống phát hiện
+### 9.3. IDS/IPS, WAF, and Detection Systems
 
-**Yêu cầu:** giảm mức block của một signature vì gây false positive.
+**Request:** downgrade a blocking signature due to false positives.
 
-- Evidence: alert, thời gian, loại traffic, tỷ lệ false positive, mức ảnh hưởng.
-- Reviewer Security đánh giá liệu tắt/bypass signature có làm mất phát hiện của kỹ thuật tấn công khác không.
-- Ưu tiên exception hẹp theo application/host/path/timeout; không tắt toàn bộ IPS nếu có lựa chọn an toàn hơn.
-- Người duyệt xác định thời hạn và điều kiện giám sát bù trừ.
-- Post-change: theo dõi false positive và true-positive detection coverage; không chỉ nhìn CPU giảm.
+- Evidence: alerts, timestamps, traffic samples, false-positive rate, and impact.
+- Security reviewer checks whether disabling/bypassing the signature blinds detection of other attack techniques.
+- Prefer narrow exceptions scoped by application/host/path/timeout; never turn off the entire IPS when safer options exist.
+- Approver sets expiration and compensating monitoring conditions.
+- Post-change: monitor both false positives and true-positive detection coverage, not merely reduced CPU load.
 
-**Một lệnh toggle signature trong giao diện quản trị** vẫn là thay đổi chính sách an ninh, có thể cần phê duyệt độc lập dù thao tác cực kỳ đơn giản.
+**Toggling a single signature in a GUI** remains a security policy change requiring independent approval despite being a one-click operation.
 
-### 9.4. DNS filtering và resolver
+### 9.4. DNS Filtering and Resolvers
 
-**Yêu cầu:** allowlist một domain đang bị chặn.
+**Request:** allowlist a currently blocked domain.
 
-- Xác minh domain/FQDN, chủ ứng dụng, chức năng nghiệp vụ và mức nguy hiểm được cảnh báo.
-- Phân biệt domain gốc với toàn bộ subdomain; tránh wildcard vô tình mở rộng phạm vi.
-- Kiểm tra split DNS, DNSSEC/DoH/DoT, TTL, cache, policy của từng mạng/tenant.
-- Nếu chấp nhận exception, đặt owner, hạn review/expiry và ghi cách giám sát kết nối ra ngoài.
-- Post-change đối chiếu query logs, phản hồi resolver và hành vi từ nhiều client zone.
+- Verify the domain/FQDN, application owner, business function, and triggered threat category.
+- Distinguish the apex/exact host from all subdomains; avoid unintended wildcard expansion.
+- Check split DNS, DNSSEC/DoH/DoT, TTLs, caching, and per-network/tenant policies.
+- If approved as an exception, assign an owner, expiration/review date, and outbound connection monitoring.
+- Post-change, reconcile query logs, resolver responses, and behavior across multiple client zones.
 
-### 9.5. Wireless, NAC và guest network
+### 9.5. Wireless, NAC, and Guest Networks
 
-**Yêu cầu:** cho phép thiết bị của nhà thầu trong guest Wi-Fi truy cập dịch vụ nội bộ.
+**Request:** allow contractor devices on guest Wi-Fi to reach an internal service.
 
-Đây là thay đổi boundary giữa khách và nội bộ. Requester cần xác định thiết bị/nhà thầu, mục đích, loại dữ liệu, thời hạn; approver của tài sản nội bộ và Security đánh giá phân đoạn, 802.1X/NAC, client isolation, network policy, ACL và phương án cấp truy cập tối thiểu. Implementer không tự chuyển SSID guest sang VLAN nội bộ; verifier kiểm tra từ chính mạng guest và xác nhận các đường khác vẫn bị chặn.
+This crosses the guest-to-internal boundary. The requester identifies the devices/contractors, purpose, data type, and duration; internal asset owners and Security review segmentation, 802.1X/NAC, client isolation, network policies, ACLs, and least-privilege access options. Implementers must never bridge a guest SSID into an internal VLAN; verifiers test from the actual guest network and confirm other internal paths remain blocked.
 
-### 9.6. Cloud, Kubernetes và IaC
+### 9.6. Cloud, Kubernetes, and IaC
 
-**Yêu cầu:** thay security group, firewall policy, API gateway, Kubernetes NetworkPolicy hoặc IAM role để một workload kết nối dịch vụ khác.
+**Request:** update security groups, firewall policies, API gateways, Kubernetes NetworkPolicies, or IAM roles so a workload can reach another service.
 
-Phải xem xét:
+Evaluate:
 
-- Account/subscription/project, VPC/VNet, region, namespace, label selector và owner.
-- Network exposure do route table, load balancer, NAT, transit gateway hoặc service mesh.
-- Quyền của service account/CI runner, cloud console direct-edit, Terraform state và cơ chế drift.
-- Quản lý PR/plan/approval theo exact revision; tránh `terraform apply` với plan đã đổi sau duyệt.
-- Kiểm tra **actual state** sau apply ở những vùng/cluster phù hợp, không chỉ log pipeline.
+- Account/subscription/project, VPC/VNet, region, namespace, label selectors, and owners.
+- Network exposure via route tables, load balancers, NAT, transit gateways, or service meshes.
+- Service account/CI runner privileges, direct cloud console edits, Terraform state access, and drift controls.
+- PR/plan/approval pinned to the exact revision; avoid `terraform apply` when the plan changed post-approval.
+- Verify **actual state** post-apply in target regions/clusters, not just pipeline logs.
 
-Dữ liệu cloud có thể động: IP, pod, endpoint, label, target group thay đổi theo thời gian. Approval phải bind đúng tài sản hoặc tập điều kiện được xác định, và có cơ chế xác minh lại khi môi trường đã thay đổi đáng kể.
+Cloud attributes are dynamic: IPs, pods, endpoints, labels, and target groups change over time. Bind approvals to defined assets or conditions and re-verify when the environment shifts significantly.
 
-## 10. Phê duyệt dựa trên rủi ro, không chỉ dựa trên số chữ ký
+## 10. Risk-Based Approval, Not Signature Counting
 
-Không phải mọi thay đổi đều cần CAB họp. Quy trình quá chậm có thể khuyến khích bypass, còn phê duyệt tự động thiếu ranh giới làm suy yếu SoD. Một mô hình cân bằng:
+Not every change warrants a full CAB meeting. Overly slow workflows incentivize bypasses, whereas unbounded auto-approvals undermine SoD. A balanced model:
 
-1. **Standard changes:** mẫu được người có thẩm quyền duyệt *trước*, policy-as-code kiểm tra các guardrails, automation triển khai và log theo mỗi lần. Người yêu cầu không tự do chọn đầu vào ngoài mẫu.
-2. **Normal changes:** người yêu cầu tạo diff; reviewer/owner độc lập xem xét trong SLA; triển khai sau khi đủ approval.
-3. **High-impact changes:** thêm Security/Risk owner, hai lớp duyệt hoặc thay đổi phải qua canary/maintenance window.
-4. **Emergency changes:** quy trình riêng để giảm thời gian chờ, có người chịu trách nhiệm, điều kiện dừng và review hồi tố bắt buộc.
-5. **Unauthorized changes:** mọi thay đổi ngoài workflow đều bị phát hiện, phân loại và điều tra; không tự động hợp thức hóa hậu kiểm.
+1. **Standard changes:** templates pre-approved by authorized roles, enforced by policy-as-code guardrails, deployed and logged automatically per run. Requesters cannot supply unconstrained inputs outside the template.
+2. **Normal changes:** requester produces a diff; independent reviewers/owners inspect within SLA; deploy once approvals complete.
+3. **High-impact changes:** add Security/Risk owners, two approval layers, or require canary/maintenance-window rollout.
+4. **Emergency changes:** dedicated fast-track with clear accountability, stop conditions, and mandatory retroactive review.
+5. **Unauthorized changes:** all out-of-workflow edits are detected, classified, and investigated; never rubber-stamped retroactively.
 
-**SoD có thể được thỏa mãn bằng kiểm soát tự động đã được người độc lập thiết kế, phê duyệt và quản lý** cho những thao tác chuẩn hóa tác động thấp. Nhưng robot không “độc lập” nếu chính requester có thể sửa luật robot hoặc tắt approval gate cho ticket của mình.
+**SoD can be satisfied via automated controls designed, approved, and governed by independent roles** for low-impact standardized operations. Yet automation is not “independent” if the requester can alter the automation's rules or disable approval gates on their own ticket.
 
-### 10.1. Approval SLA và escalation
+### 10.1. Approval SLAs and Escalation
 
-Cần có:
+Maintain:
 
-- SLA phản hồi theo risk tier và giờ hỗ trợ.
-- Approver dự phòng khi người chính nghỉ hoặc mất liên lạc.
-- Quy tắc chuyển cấp nếu ticket bị treo, không tự động chuyển thành approved sau thời gian chờ.
-- Thông tin tối thiểu để người duyệt ra quyết định, tránh yêu cầu đi qua quá nhiều người nhưng không ai xem chi tiết.
-- Trạng thái `requested`, `needs-info`, `approved`, `rejected`, `deployed`, `verified`, `expired`, `rolled-back` được ghi rõ, không gộp lại thành “done”.
+- Response SLAs by risk tier and support hours.
+- Backup approvers when primaries are on leave or unreachable.
+- Escalation rules for stalled tickets—never auto-approve on timeout.
+- Minimal decision-ready context for approvers, avoiding bloated approval chains where nobody reads details.
+- Distinct statuses `requested`, `needs-info`, `approved`, `rejected`, `deployed`, `verified`, `expired`, `rolled-back` instead of collapsing everything into “done.”
 
-Có thể đo thời gian chờ approval và mức độ ảnh hưởng đến vận hành để cải thiện workflow, thay vì mở đường tắt thiếu kiểm soát.
+Measure approval wait times and operational impact to improve workflows rather than opening unguarded shortcuts.
 
-## 11. Trường hợp khẩn cấp: vẫn phải có ranh giới
+## 11. Emergency Cases: Boundaries Still Apply
 
-Trong incident response, một rule firewall sai cần được rollback ngay hoặc một đường kết nối thiết yếu cần mở tạm để khôi phục hệ thống. Khi đó chờ CAB đầy đủ có thể làm tác động tăng lên. Tổ chức cần **Emergency Change Procedure** được phê duyệt trước.
+During incident response, a broken firewall rule may need immediate rollback or an essential path may need temporary opening to restore service. Waiting for a full CAB may worsen impact. Organizations need a pre-approved **Emergency Change Procedure**.
 
-### 11.1. Luồng đề xuất
+### 11.1. Recommended Flow
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện sự cố / nguy cơ cần xử lý ngay"] --> B["Xác thực severity, impact và owner"]
-    B --> C{"Có approver on-call đủ thẩm quyền?"}
-    C -->|"Có"| D["Đánh giá nhanh, duyệt scope và TTL nhỏ nhất"]
-    C -->|"Không"| E["Break-glass theo chính sách đã phê duyệt"]
-    E --> F["Ghi actor, lý do, giới hạn và cảnh báo độc lập"]
-    D --> G["Triển khai giới hạn; ưu tiên rollback an toàn"]
+    A["Detect incident / urgent threat"] --> B["Verify severity, impact, and owner"]
+    B --> C{"Authorized on-call approver available?"}
+    C -->|"Yes"| D["Fast review; approve minimal scope and TTL"]
+    C -->|"No"| E["Break-glass per pre-approved policy"]
+    E --> F["Log actor, rationale, bounds, and independent alert"]
+    D --> G["Bounded deployment; prefer safe rollback"]
     F --> G
-    G --> H["Theo dõi liên tục tác động và bảo vệ logs"]
-    H --> I["Review hồi tố bởi người độc lập trong hạn chính sách"]
-    I --> J["Thu hồi exception, cập nhật runbook và action items"]
+    G --> H["Continuously monitor impact and protect logs"]
+    H --> I["Retroactive review by independent reviewer within policy deadline"]
+    I --> J["Revoke exception; update runbook and action items"]
 ~~~
 
-**Điểm cần giữ:**
+**Essentials to preserve:**
 
-- Chỉ dùng emergency khi tiêu chí severity/impact thực sự đạt, ghi incident ID.
-- Duyệt nhanh bởi người trực độc lập nếu khả thi; khi không thể, break-glass phải dựa trên **ủy quyền đã thiết lập trước**, quyền tạm, cảnh báo và bắt buộc xem xét sau.
-- Hành động phải tối thiểu, có thời hạn, có rollback và monitoring; không tự mở rộng quyền vượt yêu cầu khắc phục.
-- Giữ lịch sử ai gọi break-glass, ai thực hiện, lệnh/config, thời điểm UTC, lý do, tác động và người review hậu kiểm.
-- Khi ổn định, người độc lập đánh giá sự cần thiết, các thay đổi phát sinh và rủi ro còn lại; ngoại lệ không được để tồn tại vô hạn.
+- Invoke emergency track only when severity/impact criteria genuinely trigger, recording the incident ID.
+- Obtain rapid approval from an independent on-call approver whenever feasible; otherwise, break-glass must rely on **pre-established delegation**, temporary privileges, real-time alerts, and mandatory post-review.
+- Actions must be minimal, time-bounded, rollback-ready, and monitored; never expand scope beyond immediate remediation.
+- Retain records of who invoked break-glass, who executed, commands/configs, UTC timestamps, rationale, impact, and post-reviewers.
+- Once stable, an independent party reviews necessity, resulting changes, and residual risk; exceptions must never linger indefinitely.
 
-**Phê duyệt hồi tố không biến một hành động trái phép thành được phép tại thời điểm diễn ra.** Vì vậy cần quy trình khẩn cấp với giới hạn/phạm vi được tổ chức chấp thuận từ trước. Nếu người thực hiện đã vượt quyền, phải ghi nhận và xử lý đúng quy trình, không chỉnh timestamp hoặc tự tạo approval giả.
+**Retroactive approval does not make an unauthorized act authorized at the time it occurred.** That is why pre-approved emergency bounds and procedures are essential. If an actor exceeded authority, record and address it transparently—never forge timestamps or fabricate approvals.
 
-### 11.2. “Tách nhiệm vụ” khi chỉ có một người trực
+### 11.2. “Segregation of Duties” with a Single On-Call Engineer
 
-Các đội nhỏ hoặc ca trực đêm có thể không có người thứ hai ngay lúc cần sửa. Một số cách giảm rủi ro:
+Small teams or night shifts may lack a second engineer immediately at hand. Ways to mitigate risk:
 
-- Trực on-call theo **hai tuyến** (operations và security/risk) hoặc approver luân phiên ngoài giờ.
-- Chuẩn hóa emergency action được phép trước: chỉ rollback về last-known-good, giới hạn thiết bị, TTL và điều kiện cụ thể.
-- Dùng PAM/JIT cấp quyền ngắn hạn với ticket/incident binding, bật session recording và gửi alert tới kênh độc lập.
-- Hạn chế quyền trực tiếp ở production, yêu cầu **review độc lập sau thay đổi** trong hạn chính sách.
-- Phân loại rõ đây là **compensating control**, không báo cáo là SoD đầy đủ nếu cùng một người vẫn thực hiện mọi bước.
-- Thu hẹp scope của người trực và giảm số lần ngoại lệ bằng tự động hóa/rule chuẩn.
+- Staff **two-line** on-call rotations (operations and security/risk) or rotating off-hours approvers.
+- Pre-approve standard emergency actions: e.g., rollback to last-known-good only, bounded by device, TTL, and criteria.
+- Use PAM/JIT for short-lived privileges tied to an incident/ticket, with session recording and alerts to an independent channel.
+- Restrict standing production write rights and require **independent post-change review** within policy timelines.
+- Label this explicitly as a **compensating control**, never claiming full SoD when one individual performed every step.
+- Narrow on-call blast radius and reduce ad-hoc exceptions through automation and standardized templates.
 
-Một người có nhiều tài khoản không trở thành “hai người” chỉ vì đăng nhập lần lượt bằng hai danh tính.
+One person logging in sequentially under two different accounts does not constitute “two people.”
 
-## 12. Ngoại lệ, ủy quyền và xung đột lợi ích
+## 12. Exceptions, Delegation, and Conflicts of Interest
 
-### 12.1. Delegation có điều kiện
+### 12.1. Conditional Delegation
 
-Người duyệt chính có thể ủy quyền cho người khác trong thời gian vắng mặt. Việc ủy quyền phải ghi:
+Primary approvers may delegate authority during absences. Delegation records must capture:
 
-- Người ủy quyền, người nhận, nhóm tài sản và risk tier được phép.
-- Khoảng thời gian, lý do và người kiểm tra ủy quyền.
-- Những loại thay đổi không được duyệt thay.
-- Giới hạn xung đột: approver được ủy quyền không được là requester của cùng ticket.
-- Việc thu hồi quyền khi hết hạn; audit cho quyết định được duyệt bằng quyền ủy quyền.
+- Delegator, delegate, covered asset groups, and permitted risk tiers.
+- Timeframe, rationale, and who verifies the delegation.
+- Change types excluded from delegation.
+- Conflict rule: a delegated approver cannot be the requester on the same ticket.
+- Revocation upon expiry; auditing of decisions made under delegated authority.
 
-Không cho phép requester tự chọn bất kỳ người nào rồi hệ thống tự cấp quyền approver cho họ.
+Never let a requester pick an arbitrary colleague and have the system automatically grant them approver permissions.
 
-### 12.2. Vấn đề “hai người duyệt cho nhau”
+### 12.2. The “Mutual Approval” Pattern
 
-Ví dụ kỹ sư A tạo ticket X và kỹ sư B duyệt; B tạo ticket Y và A duyệt. Điều này **không tự động là vi phạm** nếu hai thay đổi độc lập và cả hai có thẩm quyền. Nhưng một mạng phê duyệt lặp lại, cùng lợi ích hoặc không có bằng chứng review có thể là tín hiệu cần giám sát.
+Suppose engineer A files ticket X and engineer B approves; B files ticket Y and A approves. This is **not automatically a violation** if the two changes are independent and both hold authority. However, a closed, repetitive approval loop or approvals lacking real review evidence warrant oversight.
 
-Kiểm soát bổ sung:
+Additional controls:
 
-- Kiểm tra risk owner độc lập cho thay đổi nhạy cảm.
-- Theo dõi approval time, số lần reject/request changes và tỷ lệ self-bypass.
-- Random audit, phân tích approval graph và config drift.
-- Rotation người kiểm duyệt khi phù hợp, nhưng không để người thiếu chuyên môn thay reviewer kỹ thuật.
-- Phân tách quyền quản trị nhóm approver khỏi quyền thay đổi production.
+- Require an independent risk owner for sensitive changes.
+- Monitor approval turnaround times, rejection/change-request rates, and self-bypass rates.
+- Conduct random audits, approval-graph analysis, and config drift checks.
+- Rotate reviewers where practical, without substituting unqualified staff for technical reviewers.
+- Separate administration of approver groups from production deployment privileges.
 
-### 12.3. Quy tắc xử lý khi người duyệt cũng là người hưởng lợi
+### 12.3. Rules When the Approver Is Also the Beneficiary
 
-Nếu người duyệt là chủ thể sẽ được cấp quyền đặc biệt hoặc là owner duy nhất của hệ thống bị thay đổi, cần đánh giá có xung đột lợi ích hay không. Chính sách có thể yêu cầu approver khác cấp cao/độc lập, thêm security risk review hoặc đưa quyết định qua cơ chế risk acceptance. Không để người được cấp quyền tự duyệt chính quyền của mình.
+If an approver would personally receive elevated access or is the sole owner of the modified system, evaluate potential conflict of interest. Policy may require a higher-level or independent approver, added security risk review, or formal risk acceptance. Never allow the recipient of privileges to approve their own access.
 
-## 13. Audit, bằng chứng và khả năng kiểm tra độc lập
+## 13. Auditing, Evidence, and Independent Verification
 
-Một chuỗi phê duyệt đáng tin cần ghi đủ **ai, khi nào, đã duyệt chính xác điều gì, theo quyền nào và trạng thái kết quả ra sao**.
+A trustworthy approval chain must capture **who, when, what exact content was approved, under which authority, and what outcome occurred**.
 
-| Bằng chứng | Nội dung cần ghi |
+| Evidence | Required Details |
 |---|---|
 | Request | Ticket/change ID, requester identity, business reason, owner, source/destination, risk |
-| Review | Reviewer identity, tài liệu/diff đã xem, comments, test results, quyết định |
-| Approval | Approver identity, quyền tại lúc duyệt, revision/hash, UTC, điều kiện, TTL |
-| Deployment | Service/implementer identity, artifact ID, UTC, target scope, kết quả và lỗi |
+| Review | Reviewer identity, artifacts/diffs inspected, comments, test outcomes, decision |
+| Approval | Approver identity, authority at approval time, revision/hash, UTC, conditions, TTL |
+| Deployment | Service/implementer identity, artifact ID, UTC, target scope, results and errors |
 | Actual state | Config version/hash, applied rule, policy precedence, asset/region |
-| Validation | Người xác minh, test ID, nguồn thử, allow/deny, performance và monitoring |
-| Exception | Người chấp nhận rủi ro, phạm vi, lý do, expiry và review |
-| Emergency | Incident ID, break-glass event, quyền tạm, alert, review hồi tố |
-| Closure | Kết quả khôi phục/rollback, approval đóng ticket, action items |
+| Validation | Verifier identity, test IDs, test source, allow/deny, performance and monitoring |
+| Exception | Risk acceptor, scope, rationale, expiration, and review |
+| Emergency | Incident ID, break-glass event, temporary privileges, alerts, retroactive review |
+| Closure | Recovery/rollback outcome, ticket closure sign-off, action items |
 
-### 13.1. Những thuộc tính của audit trail
+### 13.1. Properties of an Audit Trail
 
-- **Tamper resistance:** audit lưu ở ranh giới quyền độc lập, versioning/immutability phù hợp, ghi thay đổi/xóa quyền.
-- **Time integrity:** UTC, NTP/clock skew và sự khác nhau giữa event time, ingest time, collection time.
-- **Identity binding:** liên kết user/service identity với chủ thể có trách nhiệm; không chỉ IP hoặc tài khoản shared admin.
-- **Traceability:** kết nối request → approval → exact artifact → deployment → observed state → verification.
-- **Confidentiality:** tránh ghi token, private key, credential hoặc cấu hình nhạy cảm ra ticket/CI logs không kiểm soát.
-- **Retention:** theo mục đích, luật và chính sách; có review legal hold khi cần, không giữ dữ liệu mãi vì “dùng để audit”.
+- **Tamper resistance:** store audits behind independent permission boundaries with appropriate versioning/immutability, logging privilege edits/deletions.
+- **Time integrity:** UTC, NTP/clock skew tracking, and distinguishing event time, ingest time, and collection time.
+- **Identity binding:** tie user/service identities to accountable principals, never just IPs or shared admin logins.
+- **Traceability:** link request → approval → exact artifact → deployment → observed state → verification.
+- **Confidentiality:** keep tokens, private keys, credentials, and sensitive configs out of general tickets/CI logs.
+- **Retention:** align with purpose, legal obligations, and policy, supporting legal holds without hoarding data forever “for audit.”
 
-Một comment “đã duyệt” không chứng minh quyền người duyệt, nội dung tại thời điểm duyệt hoặc việc hệ thống đã áp đúng. Cần log từ workflow, IAM, CI/CD và thiết bị đích.
+A comment saying “approved” does not prove approver authority, exact approved content, or accurate enforcement. Correlate logs across workflow, IAM, CI/CD, and target appliances.
 
-### 13.2. Cảnh báo nên có
+### 13.2. Recommended Alerts
 
-- Self-approval hoặc approval bởi tài khoản cùng chủ thể.
-- Tài khoản không có quyền vẫn tạo approval record.
-- Deployment khi chưa approved, khi approval hết hạn hoặc digest thay đổi.
-- Truy cập trực tiếp API/console production bỏ qua pipeline.
-- Người triển khai tự thay Code Owners, branch protection, approver group hoặc policy gate.
-- Bật break-glass nhiều lần ngoài lịch/sự cố, quyền không thu hồi.
-- Thay policy nhưng không có matching change ID hoặc missing deployment audit.
-- Exception quá hạn, không có owner hoặc tự gia hạn lặp lại.
-- Thay đổi config từ tài khoản có quyền sửa audit collector/log retention.
+- Self-approval or approval by another account tied to the same person.
+- Approval records created by accounts lacking approval rights.
+- Deployment occurring without approval, on expired approval, or with mismatched digest.
+- Direct production API/console access bypassing the pipeline.
+- Implementers modifying Code Owners, branch protections, approver groups, or policy gates.
+- Repeated break-glass activation outside incidents/schedules, or unrevoked emergency privileges.
+- Policy changes lacking a matching change ID or missing deployment audit.
+- Overdue exceptions, ownerless exceptions, or repeated automated renewals.
+- Config changes originating from accounts authorized to alter audit collectors or log retention.
 
-Cần kiểm tra alert thật có được triage, tránh tạo quá nhiều cảnh báo hình thức khiến SOC bỏ qua bất thường có giá trị.
+Verify that real alerts are triaged; avoid noisy rubber-stamp alerts that desensitize SOC analysts.
 
-## 14. Đo hiệu quả kiểm soát SoD
+## 14. Measuring SoD Control Effectiveness
 
-Một tổ chức có thể có hàng nghìn ticket “Approved” nhưng vẫn không biết kiểm soát có hiệu quả. Theo dõi chỉ số phù hợp:
+An organization can have thousands of “Approved” tickets and still lack effective control. Track meaningful metrics:
 
-| Chỉ số | Ý nghĩa | Cách diễn giải thận trọng |
+| Metric | Meaning | Careful Interpretation |
 |---|---|---|
-| % change cần approval có approval hợp lệ | Coverage của workflow | Ticket số lượng lớn không chứng minh review có chất lượng |
-| % change self-approval bị ngăn | Mức độ thực thi rule | Bị chặn nhiều có thể do UX/rule sai hoặc cố bypass |
-| % deployment khớp approved revision/hash | Tính toàn vẹn từ duyệt đến triển khai | Cần đo trên artifact thực tế, không chỉ PR |
-| % change ngoài pipeline được phát hiện | Hiệu quả kiểm soát drift | Không biết tổng bypass thì tỷ lệ có thể chưa chính xác |
-| Thời gian review p50/p95 | Độ trễ phối hợp | Phân loại theo risk, không đánh đổi mọi kiểm soát lấy tốc độ |
-| Change failure rate | Tỷ lệ thay đổi dẫn đến incident/rollback | So theo độ phức tạp, loại dịch vụ và traffic |
-| Emergency/break-glass frequency | Mức độ sử dụng đường khẩn | Tăng bất thường cần phân tích nguyên nhân và phạm vi |
-| Exception overdue rate | Khả năng thu hồi ngoại lệ | Đo cả ngoại lệ được gia hạn hợp lệ và tồn đọng |
-| % change có post-check PASS | Mức độ xác minh sau triển khai | PASS không đủ nếu test thiếu đường trái policy |
-| Audit completeness | Mức độ liên kết request–approve–deploy–verify | Kiểm tra định kỳ mẫu record đầy đủ và tính tin cậy |
+| % of in-scope changes with valid approval | Workflow coverage | High ticket count does not prove review quality |
+| % of self-approvals blocked | Rule enforcement rate | High block counts may reflect poor UX/rules or bypass attempts |
+| % of deployments matching approved revision/hash | Integrity from approval to deploy | Measure against actual deployed artifacts, not just PRs |
+| % of out-of-pipeline changes detected | Drift control effectiveness | Unknown undetected bypasses limit accuracy |
+| Review cycle time p50/p95 | Coordination latency | Slice by risk tier; never trade controls for raw speed |
+| Change failure rate | Share of changes causing incidents/rollbacks | Normalize by complexity, service type, and traffic |
+| Emergency/break-glass frequency | Reliance on expedited paths | Spikes require root-cause and scope analysis |
+| Exception overdue rate | Discipline in retiring exceptions | Track both valid renewals and overdue backlog |
+| % of changes with post-check PASS | Verification thoroughness | PASS is incomplete if negative tests were skipped |
+| Audit completeness | End-to-end linkage request–approve–deploy–verify | Periodically sample records for completeness and integrity |
 
-### 14.1. Công thức tham khảo
+### 14.1. Reference Formulas
 
 ~~~text
 Approval compliance rate =
-  Số change thuộc phạm vi có approval hợp lệ trước deploy
-  / Tổng số change trong phạm vi cần approval
+  In-scope changes with valid pre-deployment approval
+  / Total in-scope changes requiring approval
 
 Artifact binding rate =
-  Số deployment khớp đúng revision/hash đã duyệt
-  / Tổng số deployment cần binding
+  Deployments matching the exact approved revision/hash
+  / Total deployments requiring binding
 
 Emergency review completion rate =
-  Số emergency change được review độc lập đúng hạn
-  / Tổng số emergency change
+  Emergency changes independently reviewed on time
+  / Total emergency changes
 
 Exception expiry compliance =
-  Số exception đã hết hiệu lực hoặc được tái phê duyệt hợp lệ
-  / Tổng số exception đến hạn review
+  Exceptions expired or validly re-approved on time
+  / Total exceptions due for review
 ~~~
 
-Nên báo cáo kèm mẫu số, thời gian, risk tier, nguồn dữ liệu và sai số có thể có. Không lấy việc có approval làm thước đo duy nhất của an toàn; cần kết hợp sự cố, misconfiguration, exposure, độ trễ phát hiện và chất lượng xác minh.
+Report metrics alongside denominators, time windows, risk tiers, data sources, and known measurement gaps. Never treat approval rates as the sole security metric; pair them with incidents, misconfigurations, exposure, detection latency, and verification quality.
 
-## 15. Case study: quy tắc firewall phục vụ ứng dụng thanh toán
+## 15. Case Study: Firewall Rule for a Payments Application
 
-### 15.1. Bối cảnh giả định
+### 15.1. Hypothetical Context
 
-Đội ứng dụng cần cho máy ứng dụng thanh toán trong segment `10.40.2.0/28` kết nối cơ sở dữ liệu tại `10.40.8.10` qua `5432/tcp`. Quy tắc hiện tại chặn kết nối này. Một kỹ sư đề nghị mở rule vào 09:00 UTC và thực hiện canary sau giờ thấp điểm.
+The application team needs payment app nodes in segment `10.40.2.0/28` to reach a database at `10.40.8.10` on `5432/tcp`. Current policy blocks this traffic. An engineer proposes opening the rule at 09:00 UTC with a canary rollout off-peak.
 
-Đây là **tình huống học tập** với địa chỉ private minh họa, không mô tả hệ thống thật và không có lệnh thay đổi production.
+This is a **learning scenario** using illustrative private addresses; it does not describe a real system or provide production change commands.
 
-### 15.2. Đề nghị ban đầu
+### 15.2. Initial Proposal
 
 ~~~yaml
 change_id: CHG-NET-2026-005
-purpose: "Cho phép ứng dụng thanh toán truy cập DB"
+purpose: "Allow payments app to access DB"
 requester: "network-engineer-17"
 service_owner: "payments-owner"
 environment: "production"
@@ -638,7 +638,7 @@ requested_rule:
   protocol: "TCP"
   destination_port: 5432
   action: "ALLOW"
-reason: "Workload cần kết nối DB qua mạng nội bộ"
+reason: "Workloads need DB access over internal network"
 expected_duration: "persistent unless reviewed"
 test:
   permitted: "app subnet -> DB:5432"
@@ -647,166 +647,166 @@ rollback: "restore prior approved policy revision"
 status: "DRAFT_EXAMPLE"
 ~~~
 
-**Vấn đề cần review:** nguồn là cả subnet chứ không phải các workload cụ thể; DB yêu cầu TLS/mTLS hay kiểm soát identity nào? Rule precedence có vô tình cho phép user subnet qua NAT? Change có thể thay bằng identity-based policy không? “Persistent unless reviewed” cần owner và kỳ review; môi trường production cần hiểu rủi ro trước khi approve.
+**Review findings:** the source is an entire subnet rather than specific workloads; what TLS/mTLS or identity controls does the DB enforce? Could rule precedence accidentally allow user subnets via NAT? Can an identity-based policy replace raw CIDRs? “Persistent unless reviewed” needs an owner and review interval; production requires explicit risk understanding before approval.
 
-### 15.3. Dòng xử lý theo SoD
+### 15.3. SoD Workflow Execution
 
-1. **Requester** tạo ticket và policy diff, đính kèm đường mạng và thông tin owner.
-2. **Payments owner** xác nhận nhu cầu nghiệp vụ, scope của DB, thời gian và dữ liệu liên quan.
-3. **Security approver độc lập** đánh giá CIDR/port, segmentation, TLS, NAT, hướng kết nối, quy tắc deny và rủi ro lộ dữ liệu.
-4. **Technical reviewer** kiểm tra syntax, thứ tự rule, cloud/security group tương ứng, khả năng rollback, output policy-as-code và test.
-5. Hệ thống **đóng dấu revision/hash** của cấu hình được phê duyệt, giới hạn cửa sổ triển khai.
-6. **Deploy service** áp đúng artifact trong đợt canary, không có quyền sửa approval hoặc audit logs.
-7. **Verifier** kiểm tra connection hợp lệ và không hợp lệ, config effective trên firewall, logs IDS/IPS và tình trạng ứng dụng.
-8. **Ticket** được đóng sau khi owner xác nhận và lưu evidence; trường hợp lỗi thì rollback, ghi incident nếu có tác động.
+1. **Requester** creates the ticket and policy diff, attaching network paths and owner details.
+2. **Payments owner** confirms business need, DB scope, timing, and data involved.
+3. **Independent security approver** evaluates CIDRs/ports, segmentation, TLS, NAT, direction, deny boundaries, and data exposure risk.
+4. **Technical reviewer** verifies syntax, rule order, matching cloud/security groups, rollback readiness, policy-as-code output, and tests.
+5. System **stamps the revision/hash** of the approved configuration and locks the deployment window.
+6. **Deploy service** applies the exact artifact in a canary wave without privileges to edit approvals or audit logs.
+7. **Verifier** checks permitted and denied connections, effective firewall config, IDS/IPS logs, and application health.
+8. **Ticket** closes after owner confirmation and evidence archival; if anything fails, roll back and log an incident if impacted.
 
-### 15.4. Lỗi bị phát hiện
+### 15.4. Defect Caught by the Gate
 
-Sau khi approval cho revision `rev-2`, requester cập nhật `source_cidr` thành `10.40.0.0/16` ở `rev-3` nhằm “đỡ phải sửa nhiều lần”. Hệ thống CI/CD phát hiện **artifact hash không khớp approval**, chặn triển khai và yêu cầu duyệt lại.
+After approval on revision `rev-2`, the requester alters `source_cidr` to `10.40.0.0/16` in `rev-3` “to avoid editing it again later.” The CI/CD pipeline detects an **artifact hash mismatch against the approval**, blocks deployment, and requires re-approval.
 
-Đây là giá trị quan trọng của SoD: **reviewer không chỉ là người khác, quyết định còn bị ràng buộc với chính xác nội dung được phép**.
+This demonstrates the core value of SoD: **the reviewer is not merely a second person—the approval is bound to the exact authorized content**.
 
-### 15.5. Nếu vẫn xảy ra sự cố?
+### 15.5. What If an Incident Still Occurs?
 
-Giả sử rule được duyệt đúng nhưng làm gián đoạn kết nối do thứ tự policy và NAT:
+Suppose an accurately approved rule disrupts connectivity due to policy ordering and NAT:
 
-- Kích hoạt stop condition và rollback theo runbook.
-- Giữ log, config diff, mốc UTC, phiên bản triển khai, người thực hiện và kết quả khôi phục.
-- Post-incident review xem cả test coverage, rule ordering, quality của approval và bước xác minh.
-- Cập nhật policy-as-code test và playbook; không kết luận chỉ cần thêm một chữ ký là đủ.
+- Trigger stop conditions and roll back per runbook.
+- Preserve logs, config diffs, UTC timestamps, deployed version, actor, and recovery outcomes.
+- Post-incident review examines test coverage, rule ordering, approval quality, and verification steps.
+- Update policy-as-code tests and playbooks rather than concluding “just add another signature.”
 
-SoD chỉ là một mắt xích trong change management và defense in depth.
+SoD is one link within change management and defense in depth.
 
-## 16. Case study ngắn: thay đổi ngoại lệ IDS/IPS trong sự cố
+## 16. Mini Case Study: IDS/IPS Exception During an Incident
 
-Một ứng dụng kinh doanh bị IPS chặn nhầm, đội vận hành muốn vô hiệu hóa toàn bộ policy IPS.
+A business application is falsely blocked by IPS, and operations wants to disable the entire IPS policy.
 
-**Cách xử lý không phù hợp:** engineer tạo ticket, tự duyệt, tắt sensor, thông báo “đã khôi phục dịch vụ”, không đặt hạn và không có bằng chứng.
+**Improper handling:** an engineer opens a ticket, self-approves, disables the sensor, declares “service restored,” sets no expiration, and records no evidence.
 
-**Cách xử lý có SoD theo rủi ro:**
+**Risk-aligned SoD handling:**
 
-1. Incident commander xác nhận mức độ khẩn và service owner; kỹ sư đưa log mẫu, signature ID và luồng cụ thể.
-2. Security/on-call approver độc lập cân nhắc exception hẹp hơn theo source/app/zone/signature, chỉ trong khoảng cần thiết.
-3. Nếu có thể, triển khai ở chế độ phát hiện cho đúng signature, **không tắt toàn bộ sensor**; xác định cách thu alert và thời hạn.
-4. Gắn incident ID với change revision, quyền JIT, audit và monitor hiệu quả.
-5. Sau phục hồi, người khác đánh giá false positive, rủi ro mất detection, thu hồi exception khi đủ điều kiện và tạo action item.
-6. Nếu bắt buộc break-glass do không liên lạc được approver, thực hiện chỉ trong pre-authorized emergency scope, lưu bằng chứng và review độc lập hồi tố.
+1. Incident commander confirms urgency and engages the service owner; the engineer provides log samples, signature ID, and exact flow.
+2. Independent security/on-call approver evaluates a narrower exception scoped by source/app/zone/signature for the minimum duration.
+3. If feasible, switch only that signature to detection mode **without disabling the entire sensor**; specify alert collection and expiration.
+4. Link the incident ID to the change revision, JIT privilege, audit, and effectiveness monitoring.
+5. Post-recovery, another reviewer investigates the false positive, evaluates detection gaps, revokes the exception when ready, and files follow-up actions.
+6. If break-glass is unavoidable because no approver can be reached, act strictly within pre-authorized emergency bounds, preserve evidence, and complete independent retroactive review.
 
-Quy trình này bảo vệ **availability** nhưng không tùy tiện làm suy yếu **detection integrity**.
+This protects **availability** without recklessly undermining **detection integrity**.
 
-## 17. Các tình huống sai lệch thường gặp
+## 17. Common Failure Modes
 
-| Tình huống | Vấn đề | Cách cải thiện |
+| Situation | Problem | Improvement |
 |---|---|---|
-| Ticket có chữ “Approved”, không có reviewer identity | Không kiểm chứng được ai đã quyết định | Enforce named identity và immutable decision log |
-| Requester tự thêm mình vào approver group | SoD bị bypass qua IAM | Tách entitlement admin, access review độc lập |
-| Người duyệt khác tên nhưng cùng shared account | Không quy trách nhiệm | Cá nhân hóa danh tính, MFA, loại bỏ shared admin |
-| Approval trước commit mới | Duyệt một nội dung, deploy nội dung khác | Invalidate approval on change, bind digest |
-| Approver chỉ thấy mô tả chung, không thấy diff | Thiếu cơ sở đánh giá rủi ro | Hiển thị semantic diff, test, owner và impact |
-| Deployment thành công nhưng rule thực tế khác | Missing reconciliation/rollback | Verify applied state, config hash và traffic |
-| Emergency được dùng cho hầu hết tickets | Bypass trở thành vận hành thường xuyên | Sửa SLA, on-call backup, giám sát emergency |
-| Hai nhân viên liên tục duyệt cho nhau tức thì | Dấu hiệu reviewer không độc lập thực chất | Risk-based audit và rotation/cross-team approval |
-| Người duyệt không hiểu service/cloud topology | Review hình thức, bỏ sót NAT/IPv6/VPC | Reviewer có chuyên môn hoặc thêm domain expert |
-| Pipeline cho phép admin bypass không có log | Cổng kiểm soát không cưỡng chế | Protected branches, PAM, independent alert, review |
-| Requester chọn policy expiry rất dài | Ngoại lệ không được thu hồi | Bắt buộc TTL/review theo risk |
-| Quyền thực thi gắn với role vĩnh viễn | Có thể deploy không cần ticket | JIT deploy permission và gate theo change |
-| Audit log chứa secret/private key | Kiểm toán tạo rủi ro rò rỉ mới | Redact, secret vault, phân quyền audit |
-| Người kiểm tra chỉ thử đường allow | Không thấy mở quá rộng | Test cả denied paths, IPv4/IPv6, nhiều zone |
+| Ticket reads “Approved” with no reviewer identity | Unverifiable who decided | Enforce named identities and immutable decision logs |
+| Requester adds themselves to approver group | SoD bypassed via IAM | Separate entitlement administration; run independent access reviews |
+| Different names using the same shared account | No individual accountability | Individualize identities, enforce MFA, eliminate shared admins |
+| Approval granted before a new commit | One version approved, another deployed | Invalidate approval on edit; bind to digest |
+| Approver sees only prose summary, not the diff | Insufficient basis to judge risk | Display semantic diff, tests, owner, and impact |
+| Deployment reports success but live rule differs | Missing reconciliation/rollback | Verify applied state, config hash, and live traffic |
+| Emergency track used for routine tickets | Bypass becomes normal operations | Fix SLAs, staff backup on-call, audit emergency usage |
+| Two engineers rubber-stamp each other instantly | Signals lack of real independence | Risk-based audits and cross-team reviewer rotation |
+| Approver lacks service/cloud topology context | Superficial review misses NAT/IPv6/VPC | Assign qualified reviewers or add domain experts |
+| Pipeline lets admins bypass unlogged | Enforcement gate has holes | Protected branches, PAM, independent alerts, reviews |
+| Requester sets multi-year policy expiration | Exceptions never retire | Enforce risk-based TTL/review ceilings |
+| Execution privilege sits in a standing role | Can deploy without tickets | Use JIT deployment privileges gated by change approval |
+| Audit logs capture secrets/private keys | Auditing creates new exposure risk | Redact, use secret vaults, restrict audit access |
+| Verifier tests only allow paths | Unintended over-permission missed | Test denied paths, IPv4/IPv6, and multiple zones |
 
-## 18. Runbook chuẩn hóa cho vận hành mạng
+## 18. Standardized Runbook for Network Operations
 
 ~~~text
 PREPARE
-  1. Xác định asset/service owner, ticket ID và mục đích.
-  2. Thu baseline và mô tả policy diff, nguồn/đích/cổng/vùng.
-  3. Ghi rủi ro, thời hạn, ảnh hưởng, kế hoạch test và rollback.
+  1. Identify asset/service owner, ticket ID, and purpose.
+  2. Capture baseline and describe policy diff, source/dest/port/zone.
+  3. Record risk, duration, impact, test plan, and rollback.
 
 REVIEW
-  4. Workflow chọn approver theo quyền/risk/asset ownership.
-  5. Chặn requester == approver và các quyền xung đột liên quan.
-  6. Technical/security review; yêu cầu bổ sung khi thiếu thông tin.
-  7. Quyết định approve/reject với danh tính, UTC và revision/hash.
+  4. Workflow selects approver by authority/risk/asset ownership.
+  5. Block requester == approver and conflicting privilege pairs.
+  6. Technical/security review; return for info if incomplete.
+  7. Record approve/reject with identity, UTC timestamp, and revision/hash.
 
 DEPLOY
-  8. Kiểm tra approval còn hiệu lực, không có diff/asset scope thay đổi.
-  9. Cấp quyền deploy có hạn và triển khai đúng artifact được duyệt.
- 10. Theo dõi canary, logs, policy convergence và stop conditions.
+  8. Verify approval remains valid with unchanged diff/asset scope.
+  9. Grant time-bounded deploy privilege and deploy the approved artifact.
+ 10. Monitor canary, logs, policy convergence, and stop conditions.
 
 VERIFY
- 11. Đối chiếu desired vs applied; thử allow/deny từ các vùng.
- 12. Kiểm tra tài nguyên, SLO, IDS/IPS, DNS, VPN và audit events.
- 13. Khi lỗi: pause, rollback, ghi incident và thông báo owner.
+ 11. Reconcile desired vs. applied; test allow/deny across zones.
+ 12. Check resources, SLOs, IDS/IPS, DNS, VPN, and audit events.
+ 13. On failure: pause, roll back, log incident, notify owners.
 
 CLOSE
- 14. Thu hồi quyền JIT/exception, đóng tài khoản/session thử.
- 15. Lưu evidence, owner sign-off và retention/expiry.
- 16. Rà soát KPI, bypass attempts, review quality và action items.
+ 14. Revoke JIT/exception access; close test accounts/sessions.
+ 15. Archive evidence, owner sign-off, and retention/expiry.
+ 16. Review KPIs, bypass attempts, review quality, and action items.
 ~~~
 
-### 18.1. Checklist trước khi duyệt
+### 18.1. Pre-Approval Checklist
 
-- [ ] Requester, approver và asset owner có danh tính/tư cách rõ; không có tự duyệt.
-- [ ] Đúng tài sản, zone, tenant, account, source/destination, port/protocol.
-- [ ] Có business reason và phương án ít quyền hơn được xem xét.
-- [ ] Có security assessment bao gồm NAT, route, IPv6, dữ liệu nhạy cảm.
-- [ ] Có diff/version/hash của nội dung sẽ triển khai.
-- [ ] Có test allow **và** deny, rollback, maintenance window, người theo dõi.
-- [ ] Có hạn hiệu lực, owner và cách thu hồi nếu là ngoại lệ.
-- [ ] Approver có đủ thẩm quyền và đã thấy bằng chứng để quyết định.
+- [ ] Requester, approver, and asset owner identities/roles are clear; no self-approval.
+- [ ] Asset, zone, tenant, account, source/destination, port/protocol are accurate.
+- [ ] Business rationale exists and lower-privilege alternatives were evaluated.
+- [ ] Security assessment covers NAT, routing, IPv6, and sensitive data.
+- [ ] Diff/version/hash of the exact deployment payload is attached.
+- [ ] Allow **and** deny tests, rollback, maintenance window, and observers are defined.
+- [ ] Expiration, owner, and revocation steps exist for any exception.
+- [ ] Approver holds proper authority and viewed complete supporting evidence.
 
-### 18.2. Checklist khi triển khai và xác minh
+### 18.2. Deployment and Verification Checklist
 
-- [ ] CI/CD/PAM đã kiểm tra approval, danh tính, phiên bản, expiry và scope.
-- [ ] Không có bypass qua console/API hoặc admin role không được giám sát.
-- [ ] Triển khai bằng danh tính được cấp quyền tối thiểu, có audit.
-- [ ] Config thực tế khớp bản được duyệt, có version/hash hoặc snapshot.
-- [ ] Các luồng cần mở thực sự hoạt động; các luồng ngoài scope vẫn bị chặn.
-- [ ] Không ảnh hưởng bất thường đến firewall, VPN, DNS, IDS/IPS và dịch vụ.
-- [ ] Thu hồi exception/JIT khi đến hạn; kiểm tra log không chứa bí mật.
-- [ ] Kết quả được xác nhận bởi người phù hợp và đóng ticket có traceability.
+- [ ] CI/CD/PAM verified approval, identity, version, expiration, and scope.
+- [ ] No unmonitored console/API or admin role bypass occurred.
+- [ ] Deployed using a least-privilege audited identity.
+- [ ] Live config matches approved content by version/hash or snapshot.
+- [ ] Permitted flows work; out-of-scope flows remain blocked.
+- [ ] No abnormal impact on firewalls, VPN, DNS, IDS/IPS, or services.
+- [ ] Exceptions/JIT revoked on time; logs verified free of secrets.
+- [ ] Outcome confirmed by appropriate owners and ticket closed with full traceability.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1. Hai tài khoản khác nhau đều thuộc cùng một người, một tài khoản tạo ticket và tài khoản kia duyệt. Đã đảm bảo SoD chưa?**
+**1. Two distinct accounts belong to the same person; one creates the ticket and the other approves. Is SoD satisfied?**
 
-Chưa. SoD dựa trên **chủ thể độc lập có thẩm quyền**, không chỉ khác username. IdP/audit phải ngăn một người tạo và tự phê duyệt bằng hai tài khoản; cần thiết kế quản lý service account và delegation phù hợp.
+No. SoD requires **distinct independent principals with authority**, not merely different usernames. IdP/auditing must prevent one person from requesting and self-approving across two accounts; govern service accounts and delegation properly.
 
-**2. Người duyệt đồng ý mở cổng 443 cho một /32, nhưng trước triển khai requester đổi thành /16. Approval cũ còn hiệu lực không?**
+**2. An approver authorizes opening port 443 to a `/32`, then before deployment the requester edits it to `/16`. Does the old approval remain valid?**
 
-Không nên còn hiệu lực. Nội dung thay đổi đã mở rộng phạm vi; cần tính lại diff/hash và phê duyệt lại theo risk.
+It must not remain valid. Scope expanded; recompute the diff/hash and require fresh risk-based approval.
 
-**3. Có phải mọi thao tác vận hành đều cần hai người ký không?**
+**3. Must every operational action carry two human signatures?**
 
-Không. Standard change tác động thấp có thể được xử lý bằng policy chuẩn đã được phê duyệt trước và automation có guardrails/audit. Các thay đổi ảnh hưởng quyền hoặc mạng nhạy cảm cần approval độc lập theo chính sách.
+No. Low-impact standard changes can use pre-approved templates and automated guardrails/auditing. Changes altering privileges or sensitive networks require independent approval per policy.
 
-**4. Vì sao người duyệt phải hiểu ứng dụng và topology, không chỉ xem port?**
+**4. Why must an approver understand applications and topology rather than just checking port numbers?**
 
-Cùng một cổng có thể kết nối tới subnet rộng, management zone hoặc dịch vụ dữ liệu nhạy cảm. NAT, route, IPv6, proxy và thứ tự rule có thể tạo tác động vượt dòng mô tả.
+The same port can reach broad subnets, management zones, or sensitive data services. NAT, routing, IPv6, proxies, and rule order can create impacts far beyond a one-line summary.
 
-**5. Break-glass được dùng ban đêm có nghĩa là SoD đã được đáp ứng?**
+**5. Does using break-glass at night mean SoD was satisfied?**
 
-Không tự động. Đó có thể là ngoại lệ/kiểm soát bù trừ; cần pre-authorized emergency scope, JIT, audit, cảnh báo, giới hạn tác động và review độc lập sau khi ổn định.
+Not automatically. It may be an exception/compensating control; it requires pre-authorized emergency scope, JIT, auditing, alerts, bounded impact, and independent post-stabilization review.
 
-**6. Một GitOps PR có hai approval nhưng runner có quyền sửa cả policy nguồn và log, vậy đã đủ an toàn?**
+**6. A GitOps PR has two approvals, yet the runner can edit both source policy and logs—is that safe enough?**
 
-Chưa. Cần bảo vệ branch/pipeline, hạn chế runner, tách quyền audit, bind exact artifact và phát hiện thay đổi production ngoài đường triển khai chuẩn.
+No. Protect branches/pipelines, constrain runners, separate audit privileges, bind exact artifacts, and detect production edits made outside the standard pipeline.
 
-**7. Sau deploy firewall rule, thiết bị báo “success”. Có thể đóng ticket ngay không?**
+**7. After deploying a firewall rule, the appliance returns “success.” Can the ticket close immediately?**
 
-Chưa. Cần xác minh applied config, luồng hợp lệ và luồng bị cấm, log, availability và rollback readiness. Success của API không thay thế post-change verification.
+No. Verify applied config, permitted and denied flows, logs, availability, and rollback readiness. API success never replaces post-change verification.
 
-**8. Người duyệt không phản hồi đúng SLA. Có nên tự động chuyển ticket thành approved?**
+**8. An approver misses the SLA. Should the ticket auto-approve on timeout?**
 
-Không mặc định. Cần escalation tới approver dự phòng hoặc quy trình emergency đúng điều kiện. Timeout không phải là quyết định chấp nhận rủi ro.
+No by default. Escalate to backup approvers or follow qualified emergency procedures. A timeout is never a risk-acceptance decision.
 
-**9. SoD có ngăn hoàn toàn việc hai người thông đồng không?**
+**9. Does SoD completely prevent two people from colluding?**
 
-Không. Cần kết hợp audit độc lập, least privilege, risk review, access certification, monitoring và kiểm thử thực tế. SoD giảm khả năng một người hành động một mình và tăng trách nhiệm, nhưng không phải kiểm soát tuyệt đối.
+No. Pair SoD with independent audits, least privilege, risk reviews, access certifications, monitoring, and live testing. SoD prevents unilateral action and establishes accountability, rather than serving as an absolute control.
 
-**10. Tại sao cần phân biệt “approved revision” và “applied revision”?**
+**10. Why distinguish “approved revision” from “applied revision”?**
 
-Vì thiết bị hoặc pipeline có thể triển khai phiên bản khác, triển khai một phần hoặc rollback. Audit phải chứng minh **nội dung được duyệt** chính là **nội dung có hiệu lực**, hoặc giải thích sai khác.
+Because appliances or pipelines can deploy a different version, partially deploy, or roll back. Auditing must prove **what was approved** equals **what is enforced**, or explain any discrepancy.
 
 ---
 
-**Ghi nhớ:** Phân tách nhiệm vụ không đơn thuần là yêu cầu thêm một chữ ký. Đây là việc tổ chức **quyền yêu cầu, quyền phê duyệt và quyền triển khai theo ranh giới độc lập**, gắn phê duyệt với **đúng nội dung/thời hạn**, kiểm soát các đường bypass và chứng minh **trạng thái vận hành thực tế** sau thay đổi. Khi được kết hợp với RBAC/PAM, GitOps, audit, kiểm thử và xử lý khẩn cấp đúng quy trình, SoD làm giảm rủi ro thay đổi mạng sai hoặc không được phép mà vẫn hỗ trợ vận hành an toàn.
+**Key takeaway:** Segregation of Duties is not merely adding a second signature. It means structuring **requesting, approving, and deploying authority across independent boundaries**, binding approvals to **exact content and timeframes**, blocking bypasses, and proving **actual post-change operational state**. Combined with RBAC/PAM, GitOps, auditing, testing, and disciplined emergency handling, SoD lowers the risk of erroneous or unauthorized network changes while supporting safe operations.

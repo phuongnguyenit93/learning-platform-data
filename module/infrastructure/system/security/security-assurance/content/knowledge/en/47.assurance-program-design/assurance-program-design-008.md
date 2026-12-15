@@ -1,83 +1,83 @@
-# Xác định escalation: Thiết kế cơ chế chuyển cấp rủi ro và bằng chứng trong chương trình Security Assurance
+# Defining Escalation: Designing Risk and Evidence Escalation Mechanisms in a Security Assurance Program
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **escalation** (chuyển cấp xử lý/quyết định) trong một **security assurance program** và phân biệt nó với **alerting, notification, incident declaration, risk acceptance, exception approval** và báo cáo định kỳ.
-- Xác định **khi nào một finding, control failure, evidence gap, overdue action hoặc thay đổi trọng yếu** phải được chuyển từ cấp vận hành lên cấp có thẩm quyền cao hơn.
-- Thiết kế các **escalation triggers** dựa trên **tác động nghiệp vụ, rủi ro, điều kiện bắt buộc, mức tin cậy của bằng chứng, độ khẩn cấp, phạm vi và thời gian tồn tại**; tránh coi mọi cảnh báo đều cùng mức.
-- Xây dựng **severity/urgency matrix** và **hard gates** phù hợp risk appetite, nghĩa vụ và đặc điểm từng business service mà không tự bịa một SLA dùng cho mọi tổ chức.
-- Phân vai **detection owner, control owner, service owner, risk owner, assurance reviewer, incident commander, on-call/deputy và decision authority** với quyền quyết định rõ.
-- Thiết kế **routing, acknowledgment, escalation khi không phản hồi, out-of-hours coverage, handoff, retry và fallback** có kiểm soát.
-- Kết nối quy trình escalation với **incident response, change assurance, exception management, compliance/privacy, third-party assurance, BCP/DR và remediation**.
-- Chuẩn hóa **evidence package**, lịch sử quyết định, điều kiện đóng/mở lại, review độc lập và báo cáo lãnh đạo.
-- Tạo **escalation policy và event record** minh họa bằng YAML, pseudocode và truy vấn PostgreSQL read-only phục vụ kiểm tra các trường hợp chưa có acknowledgment.
-- Phân tích case study và đánh giá chương trình qua các chỉ số **time to acknowledge/decision, missed routing, critical findings overdue, unresolved risk, evidence quality và false escalations**.
+- Explain **escalation** (raising issues/decisions to higher authority) in a **security assurance program** and distinguish it from **alerting, notification, incident declaration, risk acceptance, exception approval**, and periodic reporting.
+- Determine **when a finding, control failure, evidence gap, overdue action, or material change** must escalate from operational teams to higher authority.
+- Design **escalation triggers** grounded in **business impact, risk, mandatory conditions, evidence confidence, urgency, scope, and duration**, avoiding treating every alert identically.
+- Build a **severity/urgency matrix** and **hard gates** aligned with risk appetite, obligations, and each business service's profile without fabricating universal SLAs.
+- Assign **detection owners, control owners, service owners, risk owners, assurance reviewers, incident commanders, on-call/deputies, and decision authorities** with clear decision rights.
+- Design **routing, acknowledgment, non-response escalation, out-of-hours coverage, handoffs, retries, and fallbacks** under governance.
+- Connect escalation workflows with **incident response, change assurance, exception management, compliance/privacy, third-party assurance, BCP/DR, and remediation**.
+- Standardize **evidence packages**, decision histories, closure/reopen criteria, independent reviews, and executive reporting.
+- Produce illustrative **escalation policies and event records** using YAML, pseudocode, and read-only PostgreSQL queries to detect unacknowledged cases.
+- Analyze case studies and evaluate the program via **time to acknowledge/decision, missed routing, overdue critical findings, unresolved risk, evidence quality, and false escalations**.
 
-Bài thuộc chương **Thiết kế chương trình assurance** của dịch vụ `SECURITY_SECURITY_ASSURANCE`. Dịch vụ hướng đến việc xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit và khắc phục phát hiện; assurance phải diễn ra **liên tục** trong phát triển và vận hành.
+This lesson belongs to the **Assurance Program Design** chapter of service `SECURITY_SECURITY_ASSURANCE`. The service focuses on establishing **evidence-based** evaluation that systems satisfy security objectives—spanning risk analysis, requirements, and security controls through testing, audits, and finding remediation—continuously across development and operations.
 
-Trong ngữ cảnh này, escalation không phải “gửi thêm một email có chữ khẩn”. Nó là **một cơ chế quản trị có điều kiện**, giúp **vấn đề đúng mức rủi ro** được đưa tới **người có quyền xử lý hoặc quyết định**, tại **thời điểm thích hợp**, kèm **bằng chứng, lựa chọn hành động và trách nhiệm theo dõi đến kết quả**.
+In this context, escalation is not "sending another email marked urgent." It is a **conditional governance mechanism** ensuring **issues commensurate with risk** reach **people holding authority to fix or decide**, at the **right time**, complete with **evidence, action options, and accountability through verified outcomes**.
 
-## 2. Escalation là gì?
+## 2. What Is Escalation?
 
-**Escalation** là việc **chuyển một vấn đề, rủi ro hoặc yêu cầu quyết định từ cấp xử lý hiện hành tới một cấp, vai trò hay quy trình có thẩm quyền/năng lực phù hợp hơn**, khi thỏa điều kiện đã được xác lập.
+**Escalation** is the process of **transferring an issue, risk, or decision request from the current handling level to a tier, role, or workflow with higher authority or capability** when defined conditions are met.
 
-Một escalation thường xảy ra khi:
+Escalation typically occurs when:
 
-- Mức tác động vượt khả năng xử lý của team hiện tại.
-- Control failure ảnh hưởng **business service trọng yếu** hoặc một **hard gate** bắt buộc.
-- Rủi ro vượt ngưỡng được phê duyệt hoặc có dấu hiệu sẽ vượt trước hạn.
-- Remediation quá hạn, owner không có nguồn lực hoặc không phản hồi.
-- Một **exception** hết hạn, mất hiệu lực hoặc vi phạm các điều kiện bù trừ.
-- Bằng chứng còn thiếu/không đáng tin trên **mục tiêu bảo mật trọng yếu**.
-- Cần quyết định giữa nhiều phương án có **trade-off** về confidentiality, integrity, availability, chi phí hoặc liên tục kinh doanh.
-- Có khả năng phát sinh nghĩa vụ thông báo, tham vấn legal/privacy hoặc customer/vendor.
-- Xuất hiện dấu hiệu sự cố cần **incident response**, thay vì để ở hàng đợi assurance thông thường.
+- Impact exceeds the current team's handling authority.
+- A control failure affects a **critical business service** or a mandatory **hard gate**.
+- Risk breaches approved thresholds or threatens to breach before due dates.
+- Remediation goes overdue, owners lack resources, or owners fail to respond.
+- An **exception** expires, loses validity, or violates compensating conditions.
+- Evidence is missing or untrustworthy on a **critical security objective**.
+- Decisions require **trade-offs** across confidentiality, integrity, availability, cost, or business continuity.
+- Notification obligations or legal/privacy/customer/vendor consultations may arise.
+- Indicators suggest an incident requiring **incident response**, rather than sitting in standard assurance queues.
 
-### 2.1. Đích đến của escalation
+### 2.1. Destination of Escalation
 
-Một escalation có chất lượng phải dẫn tới **một outcome đo được**:
+A high-quality escalation must yield **measurable outcomes**:
 
-1. Người nhận **thực sự nhận và xác nhận**.
-2. Vấn đề được **phân loại đúng severity, urgency, scope và confidence**.
-3. Có **decision owner** với thẩm quyền rõ.
-4. Có hành động containment, investigation, remediation, exception/risk decision hoặc chuyển quy trình phù hợp.
-5. Có **deadline, owner, bằng chứng nghiệm thu**.
-6. Nếu chưa giải quyết, có **tiếp tục chuyển cấp** hoặc giám sát theo điều kiện đã phê duyệt.
-7. Khi kết thúc, record có **lý do, kết quả kiểm chứng, residual risk và audit trail**.
+1. Recipients **genuinely receive and acknowledge**.
+2. The issue is **classified accurately by severity, urgency, scope, and confidence**.
+3. A **decision owner** holds clear authority.
+4. Actions occur: containment, investigation, remediation, exception/risk decision, or workflow transfer.
+5. **Deadlines, owners, and acceptance evidence** are established.
+6. If unresolved, **further upward escalation** or governed monitoring follows.
+7. Upon closure, records preserve **rationale, verification results, residual risk, and audit trails**.
 
-“Đã gửi thông báo” không đồng nghĩa “đã escalation thành công”, và “người nhận đã đọc” không đồng nghĩa “rủi ro đã được xử lý”.
+"Notification sent" does not mean "escalation succeeded," and "recipient read it" does not mean "risk was treated."
 
-## 3. Phân biệt alert, notification, escalation và incident
+## 3. Distinguishing Alert, Notification, Escalation, and Incident
 
-Các thuật ngữ dễ bị dùng thay nhau nhưng có ngữ nghĩa khác.
+These terms are often conflated despite distinct semantics.
 
-| Hoạt động | Mục tiêu | Điều kiện bắt đầu | Outcome mong muốn | Không tự chứng minh |
+| Activity | Purpose | Starting Condition | Desired Outcome | Does Not Automatically Prove |
 |---|---|---|---|---|
-| **Alert** | Báo tín hiệu từ detector/metric | Rule, event, anomaly | Có người/công cụ triage | Sự cố đã xác nhận |
-| **Notification** | Chuyển thông tin tới người liên quan | Sự kiện hoặc lịch báo cáo | Người nhận được thông báo | Có quyết định hoặc trách nhiệm nhận xử lý |
-| **Technical escalation** | Nhờ nhóm chuyên môn đủ năng lực | Lỗi vượt khả năng team đầu | Chuyên gia tiếp nhận/chẩn đoán | Có quyền chấp nhận rủi ro |
-| **Management/risk escalation** | Chuyển quyết định về ưu tiên/rủi ro/nguồn lực | Material risk, overdue, conflict | Người có thẩm quyền quyết định | Control đã đạt |
-| **Incident activation** | Khởi động quy trình ứng cứu theo tiêu chí | Nghi hoặc xác nhận security incident | Điều phối containment, investigation, recovery | Nghĩa vụ thông báo đã được đánh giá đầy đủ |
-| **Compliance/legal notification** | Thực hiện nghĩa vụ thông báo theo quy định/hợp đồng | Điều kiện áp dụng do người có thẩm quyền xác định | Thông báo đủ người, đúng hạn và nội dung | Chỉ cần gửi báo nội bộ |
-| **Exception approval** | Cho phép một sai lệch có điều kiện nếu được phép | Review rủi ro và thẩm quyền | Approved scope/expiry/compensating controls | Requirement hoặc control PASS |
-| **Periodic reporting** | Cập nhật xu hướng/rủi ro cho quản trị | Lịch tuần/tháng/quý | Theo dõi và quyết định định kỳ | Có thể chờ đến kỳ báo cáo đối với vấn đề khẩn |
+| **Alert** | Emit signal from detector/metric | Rules, events, anomalies | Person/tool triages | Incident is confirmed |
+| **Notification** | Deliver information to stakeholders | Events or reporting schedules | Recipients informed | Decisions made or ownership accepted |
+| **Technical escalation** | Engage specialized technical teams | Issue exceeds initial team's skill/scope | Specialists accept/diagnose | Authority to accept risk |
+| **Management/risk escalation** | Escalate priority/risk/resource decisions | Material risk, overdue items, conflicts | Authorized party decides | Controls passed |
+| **Incident activation** | Trigger incident response per criteria | Suspected or confirmed security incident | Coordinated containment, investigation, recovery | Notification obligations fully assessed |
+| **Compliance/legal notification** | Fulfill statutory/contractual notice obligations | Applicability confirmed by authorized roles | Right parties notified on time with right content | Internal alert alone suffices |
+| **Exception approval** | Permit conditional deviation where allowed | Risk review and authority | Approved scope/expiry/compensating controls | Requirement or control PASS |
+| **Periodic reporting** | Update governance on trends/risks | Weekly/monthly/quarterly cadence | Periodic tracking and decisions | Urgent issues can wait for next cycle |
 
-Một **critical IAM regression** có thể đồng thời:
-- Sinh alert tới SOC.
-- Kích hoạt incident response nếu có dấu hiệu lạm dụng.
-- Chuyển cấp tới security/risk leadership vì impact và quyền quyết định.
-- Thông báo tới legal/privacy nếu có dữ liệu liên quan.
-- Dẫn đến freeze release và yêu cầu re-test control.
+A **critical IAM regression** can simultaneously:
+- Fire an alert to SOC.
+- Trigger incident response if signs of abuse appear.
+- Escalate to security/risk leadership due to impact and authority.
+- Notify legal/privacy if customer data is implicated.
+- Freeze releases and demand control retesting.
 
-Đó là những **luồng phối hợp**, không phải một thao tác chuyển trạng thái chung.
+These are **coordinated parallel workflows**, not one generic status transition.
 
-## 4. Vì sao escalation là control thiết yếu của assurance program?
+## 4. Why Is Escalation an Essential Assurance Program Control?
 
-Security assurance tạo ra kết quả đánh giá. Nếu không có **cơ chế chuyển kết quả thành hành động và quyết định**, tổ chức có thể biết mình không đáp ứng mục tiêu bảo mật nhưng vẫn tiếp tục vận hành không kiểm soát.
+Security assurance produces assessment verdicts. Without a **mechanism translating verdicts into action and decisions**, an organization can know it is failing security objectives yet keep operating unchecked.
 
-### 4.1. Chuỗi khép kín
+### 4.1. Closed-Loop Flow
 
 ```mermaid
 flowchart TD
@@ -96,295 +96,295 @@ flowchart TD
     L --> B
 ```
 
-### 4.2. Hai failure modes đối nghịch
+### 4.2. Two Opposite Failure Modes
 
-**Escalation quá ít (under-escalation):** material findings bị chôn trong backlog, expired exceptions không ai xem, audit source down được hiểu là không có incident, hoặc release tiếp tục dù hard gate FAIL.
+**Under-escalation:** material findings get buried in backlogs, expired exceptions go unreviewed, downed audit sources look like zero incidents, or releases proceed despite failing hard gates.
 
-**Escalation quá nhiều (over-escalation):** mọi alert đều gửi đến CISO/CEO, recipient fatigue tăng, on-call mất ưu tiên, false positive chiếm thời gian và sự kiện thật bị bỏ lỡ.
+**Over-escalation:** every alert pages CISO/CEO, recipient fatigue climbs, on-call loses prioritization, false positives consume time, and real incidents are missed.
 
-Thiết kế đúng không có nghĩa luôn chuyển lên cấp cao nhất. Nó nghĩa là **đúng kịch bản, đúng cấp, đủ thông tin, đúng hạn và có phản hồi**.
+Good design does not mean always routing to the highest executive. It means **right scenario, right tier, sufficient information, on time, and verified response**.
 
-## 5. Xác định đối tượng và decision rights trước khi đặt ngưỡng
+## 5. Defining Stakeholders and Decision Rights Before Setting Thresholds
 
-Không thể định nghĩa escalation chỉ bằng một bảng màu. Cần xác định **ai sở hữu rủi ro và ai có quyền quyết định**.
+Escalation cannot be defined solely with a color table. Establish **who owns risk and who holds decision authority**.
 
-### 5.1. Các vai trò điển hình
+### 5.1. Typical Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Detection / assessment source owner** | Phát hiện, giữ record, cung cấp source health và limitations |
-| **Security assurance analyst/reviewer** | Xác định claim/control bị ảnh hưởng; đánh giá evidence và mức chắc chắn |
-| **Control owner** | Định nghĩa baseline, test criteria, remediation path |
-| **Service/business owner** | Đánh giá tác động tới customer journey, SLA, tài sản, dữ liệu |
-| **Platform/SRE/on-call** | Triage hệ thống, containment vận hành, khả năng khôi phục |
-| **Incident commander** | Điều phối khi đã kích hoạt quy trình incident |
-| **Risk owner** | Chịu trách nhiệm quyết định residual risk theo thẩm quyền |
-| **CISO/security leadership** | Chỉ đạo rủi ro bảo mật, ưu tiên và nguồn lực trong phạm vi được giao |
-| **CTO/CIO/engineering leadership** | Quyết định ưu tiên kỹ thuật, release, platform resources |
-| **Compliance/legal/privacy** | Xác định nghĩa vụ và điều kiện báo cáo/thông báo có liên quan |
-| **Vendor owner/procurement** | Kích hoạt hỗ trợ nhà cung cấp, SLA/hợp đồng, access và dependency |
-| **Board/risk committee** | Giám sát/ra quyết định chiến lược theo cơ cấu quản trị |
-| **Deputy / secondary on-call** | Nhận chuyển cấp khi primary không phản hồi |
+| **Detection / assessment source owner** | Detects, retains records, supplies source health and limitations |
+| **Security assurance analyst/reviewer** | Identifies impacted claims/controls; evaluates evidence and confidence |
+| **Control owner** | Defines baselines, test criteria, remediation paths |
+| **Service/business owner** | Assesses customer-journey impact, SLAs, assets, and data |
+| **Platform/SRE/on-call** | System triage, operational containment, recoverability |
+| **Incident commander** | Coordinates once incident response activates |
+| **Risk owner** | Accountable for residual risk decisions within authority |
+| **CISO/security leadership** | Directs security risk, priorities, and resources within mandate |
+| **CTO/CIO/engineering leadership** | Decides engineering priorities, releases, platform resources |
+| **Compliance/legal/privacy** | Determines applicable obligations and reporting/notice rules |
+| **Vendor owner/procurement** | Activates vendor support, SLAs/contracts, access, and dependencies |
+| **Board/risk committee** | Strategic oversight and decisions per governance charter |
+| **Deputy / secondary on-call** | Absorbs escalations when primary fails to respond |
 
-Một tổ chức nhỏ có thể kiêm nhiệm, nhưng **không vì kiêm nhiệm mà gán quyền chấp nhận rủi ro tùy ý**. Các quyết định có thẩm quyền phải dựa trên chính sách thực tế và nghĩa vụ áp dụng.
+Small organizations may combine roles, yet **combining roles must never mean arbitrary risk-acceptance authority**. Authorized decisions must follow actual policies and applicable obligations.
 
-### 5.2. Quyền cần phân biệt
+### 5.2. Authorities to Distinguish
 
-- Quyền **xem evidence**.
-- Quyền **triage và phân loại**.
-- Quyền **đề xuất hoặc kích hoạt containment** theo playbook.
-- Quyền **phê duyệt thay đổi khẩn cấp**.
-- Quyền **chấp nhận residual risk/exception** nếu được phép.
-- Quyền **kích hoạt thông báo pháp lý/hợp đồng**.
-- Quyền **đóng finding/incident/assurance issue sau verification**.
+- Authority to **view evidence**.
+- Authority to **triage and classify**.
+- Authority to **propose or trigger containment** per playbooks.
+- Authority to **approve emergency changes**.
+- Authority to **accept residual risk/exceptions** where permitted.
+- Authority to **trigger legal/contractual notifications**.
+- Authority to **close findings/incidents/assurance issues post-verification**.
 
-Một engineer có thể có quyền thực thi rollback nhưng **không tự có quyền chấp nhận rủi ro pháp lý**, và người nhận escalation có thể là đầu mối điều phối chứ không phải final approver.
+An engineer may hold rollback authority yet **lack authority to accept legal risk**, and an escalation recipient may act as coordinator rather than final approver.
 
-## 6. Định nghĩa escalation policy như một hợp đồng quyết định
+## 6. Defining Escalation Policy as a Decision Contract
 
-Một policy hiệu quả cần có các thành phần **tái lập được**, thay vì chỉ ghi “báo cấp trên khi nghiêm trọng”.
+An effective policy needs **reproducible components**, rather than saying "notify management when severe."
 
-### 6.1. Cấu phần tối thiểu
+### 6.1. Minimum Components
 
-1. **Purpose:** rủi ro nào policy đang bảo vệ?
-2. **Scope:** services, assets, controls, môi trường, region, dữ liệu, vendors.
-3. **Trigger sources:** assessment results, incident signals, changes, exceptions, deadlines.
-4. **Trigger semantics:** điều kiện logic, threshold, cửa sổ quan sát và cách xử lý thiếu dữ liệu.
+1. **Purpose:** which risks does the policy guard against?
+2. **Scope:** services, assets, controls, environments, regions, data, vendors.
+3. **Trigger sources:** assessment outcomes, incident signals, changes, exceptions, deadlines.
+4. **Trigger semantics:** logic conditions, thresholds, observation windows, missing-data handling.
 5. **Severity/urgency classification:** impact, urgency, confidence, materiality.
-6. **Decision rights:** technical recipient, risk authority, legal/compliance paths.
-7. **Acknowledgment contract:** xác nhận đã nhận, primary/deputy và fallback.
-8. **Response/decision expectations:** yêu cầu triage, quyết định và hành động theo deadline.
+6. **Decision rights:** technical recipients, risk authorities, legal/compliance paths.
+7. **Acknowledgment contract:** confirmed receipt, primary/deputy, and fallbacks.
+8. **Response/decision expectations:** triage, decision, and action deadlines.
 9. **Required evidence:** what/where/when/expected/observed/quality/limitations.
-10. **Communication:** kênh chính, kênh dự phòng, phân loại dữ liệu nhạy cảm.
-11. **Escalation aging:** nếu không được nhận/xử lý đúng kỳ phải chuyển tiếp.
-12. **Override/emergency path:** có thể ưu tiên containment khi nguy cơ cấp bách, giữ audit.
-13. **Closure/reopen:** điều kiện hoàn tất có kiểm chứng.
-14. **Governance:** version, owner, phê duyệt, kỳ review và audit trail.
+10. **Communication:** primary/alternate channels, sensitive data classification.
+11. **Escalation aging:** automatic onward escalation if unacknowledged/unhandled on time.
+12. **Override/emergency path:** prioritize containment on urgent hazards while keeping audit trails.
+13. **Closure/reopen:** verifiable completion criteria.
+14. **Governance:** version, owner, approvals, review cadence, and audit trails.
 
-### 6.2. Một rule tốt cần trả lời
+### 6.2. What a Strong Rule Answers
 
-> “Nếu **điều kiện X** xảy ra trên **tập Y** trong **cửa sổ Z**, với **mức tác động/tin cậy W**, hệ thống phải tạo record, **liên hệ vai trò A** qua **kênh B**, yêu cầu acknowledgment trước **mốc C**, nếu chưa nhận phải chuyển tới **D**; người quyết định **E** chọn phương án, rồi **F** kiểm lại evidence.”
+> "If **condition X** occurs on **set Y** within **window Z**, with **impact/confidence W**, the system must create a record, **contact role A** via **channel B**, require acknowledgment by **milestone C**, and escalate to **D** if unacknowledged; decision maker **E** selects action, then **F** re-verifies evidence."
 
-Khi một trong những trường này thiếu, chương trình có thể biết cần escalation nhưng không biết **làm gì tiếp**.
+Whenever any element is missing, the program may know escalation is needed yet remain unable to **drive next steps**.
 
-## 7. Các nhóm trigger cần thiết
+## 7. Required Trigger Categories
 
-Một hệ thống assurance nên nhận trigger từ nhiều nguồn, không chỉ SOC alerts.
+An assurance system should accept triggers from many sources, not SOC alerts alone.
 
-| Nhóm trigger | Ví dụ | Vì sao cần chuyển cấp |
+| Trigger Category | Example | Why Escalation Is Needed |
 |---|---|---|
-| **Control FAIL** | Tenant-isolation negative test cho thấy đọc dữ liệu chéo tenant | Có vi phạm mục tiêu bảo mật |
-| **Hard gate không đạt** | Key management/audit/security release gate FAIL | Không thể tuyên bố release/service đáp ứng điều kiện bắt buộc |
-| **Control UNKNOWN trọng yếu** | Không còn telemetry cho privileged actions trên critical service | Thiếu cơ sở đưa quyết định an toàn |
-| **High-impact finding** | Effective IAM admin quyền rộng production | Đường lạm dụng có tác động cao |
-| **Overdue remediation** | Lỗ hổng quan trọng quá hạn theo policy đã phê duyệt | Khả năng xử lý hiện tại không đáp ứng |
-| **Exception expiry/violation** | Compensating control dừng hoặc approval hết hạn | Không còn cơ sở vận hành sai lệch có điều kiện |
-| **Change assurance failure** | Canary authorization FAIL sau release | Cần stop rollout hoặc quyết định thay đổi |
-| **Threat/incident evidence** | Dấu hiệu credential abuse hoặc data exfiltration | Có thể cần incident response và containment |
-| **DR/BCP gap** | Dịch vụ critical diễn tập vượt RTO hoặc thiếu KMS restore | Rủi ro gián đoạn nghiệp vụ |
-| **Third-party assurance gap** | Provider mất dịch vụ; không có kênh incident notice hoặc proof | Shared dependency và nghĩa vụ cần review |
-| **Data protection/privacy** | Export trái phân quyền, retention/consent gap | Cần đánh giá quyền riêng tư/nghĩa vụ |
-| **Assurance coverage drift** | New production account không có owner/assessment | Mẫu số và mức bảo đảm không đầy đủ |
-| **Source/evidence integrity failure** | Evidence hash mismatch, collector bị can thiệp | Kết luận dựa vào nguồn không tin cậy |
-| **Risk appetite breach** | Material risk vượt tolerance được duyệt | Cần thẩm quyền ngoài nhóm vận hành |
-| **Repeated failure** | Cùng control FAIL sau nhiều re-test | Remediation chiến thuật không xử lý nguyên nhân |
+| **Control FAIL** | Tenant-isolation negative test reveals cross-tenant read | Security objective violated |
+| **Hard gate failure** | Mandatory key management/audit/security release gate FAILS | Cannot declare release/service meets mandatory criteria |
+| **Critical control UNKNOWN** | Lost telemetry for privileged actions on critical service | Lacks basis for safe decisions |
+| **High-impact finding** | Broad production IAM effective admin rights | High-impact abuse path |
+| **Overdue remediation** | Critical vulnerability past approved policy deadline | Current handling capacity insufficient |
+| **Exception expiry/violation** | Compensating control stops or approval expires | Conditional deviation no longer valid |
+| **Change assurance failure** | Post-release authorization canary FAILS | Must halt rollout or decide change action |
+| **Threat/incident evidence** | Signs of credential abuse or data exfiltration | May require incident response and containment |
+| **DR/BCP gap** | Critical service drill misses RTO or lacks KMS restore | Business continuity risk |
+| **Third-party assurance gap** | Provider outage; missing incident notice channel or proof | Shared dependencies and obligations need review |
+| **Data protection/privacy** | Unauthorized export, retention/consent gap | Needs privacy/obligation assessment |
+| **Assurance coverage drift** | New production account lacks owner/assessment | Incomplete denominator and assurance |
+| **Source/evidence integrity failure** | Evidence hash mismatch, collector tampered | Conclusions rely on untrusted sources |
+| **Risk appetite breach** | Material risk exceeds approved tolerance | Needs authority above ops team |
+| **Repeated failure** | Same control FAILS across multiple retests | Tactical fixes miss root cause |
 
-### 7.1. Trigger không nhất thiết là incident
+### 7.1. Triggers Are Not Automatically Incidents
 
-“Collector IAM trả lỗi 403” là **evidence coverage gap**: chưa đủ cơ sở nói có compromise. Tuy nhiên, nếu yêu cầu audit bắt buộc không đạt, đây có thể đồng thời là **control FAIL** về logging/monitoring. Escalation nên nêu **mức chắc chắn và điều chưa biết**, không thổi phồng thành đã bị xâm nhập.
+"IAM collector returned 403" is an **evidence coverage gap**: insufficient basis to claim compromise. However, if mandatory auditing fails, it may simultaneously be a **control FAIL** for logging/monitoring. Escalations must state **confidence levels and unknowns** without inflating gaps into confirmed breaches.
 
-### 7.2. Một trigger có thể tạo nhiều nhánh
+### 7.2. One Trigger Can Spawn Multiple Branches
 
-Ví dụ vendor thông báo sự cố liên quan tenant data:
-- Vendor management xác minh thông báo và scope.
-- Security/IR đánh giá containment và customer-side grants.
-- Privacy/legal xác định cần đánh giá các nghĩa vụ nào.
-- Business/BCP đánh giá dependency và continuity.
-- Risk authority giải quyết quyết định ngoài appetite.
-- Assurance reviewer cập nhật các claims/evidence affected.
+For example, a vendor notifies of a tenant-data incident:
+- Vendor management verifies notice and scope.
+- Security/IR assesses containment and customer-side grants.
+- Privacy/legal determines applicable obligations.
+- Business/BCP assesses dependencies and continuity.
+- Risk authority resolves out-of-tolerance decisions.
+- Assurance reviewers update affected claims/evidence.
 
-Các nhánh cần liên kết **cùng incident/finding ID**, tránh mỗi nhóm tạo một câu chuyện không nhất quán.
+Branches must link under the **same incident/finding ID** so teams do not build contradictory narratives.
 
-## 8. Severity, urgency, confidence và materiality khác nhau
+## 8. Severity, Urgency, Confidence, and Materiality Are Distinct
 
-Một sai lầm là dùng **một điểm severity duy nhất** cho mọi quyết định.
+Using **one single severity score** for every decision is a major mistake.
 
-### 8.1. Các chiều đánh giá
+### 8.1. Assessment Dimensions
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 |---|---|
-| **Impact** | Thiệt hại hoặc nguy cơ với confidentiality, integrity, availability, nghĩa vụ và khách hàng? |
-| **Exposure / likelihood** | Đường tác động có hiện hữu và khả năng xảy ra theo mô hình đã định? |
-| **Urgency** | Nếu chờ đến sáng mai/tuần sau, hậu quả có tăng hay mất cơ hội containment? |
-| **Confidence** | Bằng chứng là confirmed, probable, suspected hay unknown? |
-| **Scope** | Bao nhiêu assets/services/users/data classes và environment liên quan? |
-| **Business criticality** | Business service được BIA xếp mức nào? |
-| **Control criticality** | Đây là hard gate, detective control hay supporting documentation? |
-| **Duration** | Sai lệch kéo dài bao lâu; có approaching deadline? |
-| **Regulatory/contract implications** | Có nghĩa vụ cần đánh giá bởi bộ phận phù hợp? |
-| **Compensating controls** | Có hoạt động thực tế và đã được xác minh? |
-| **Recoverability** | Có thể revert/contain nhanh mà không tạo tác động khác không? |
+| **Impact** | Harm or exposure to confidentiality, integrity, availability, obligations, and customers? |
+| **Exposure / likelihood** | Is the path actively reachable and plausible under the threat model? |
+| **Urgency** | If delayed until tomorrow or next week, does harm grow or containment opportunity vanish? |
+| **Confidence** | Is evidence confirmed, probable, suspected, or unknown? |
+| **Scope** | How many assets/services/users/data classes and environments are involved? |
+| **Business criticality** | How does BIA rate the business service? |
+| **Control criticality** | Is this a hard gate, detective control, or supporting documentation? |
+| **Duration** | How long has the deviation persisted; is a deadline approaching? |
+| **Regulatory/contract implications** | Are there obligations requiring evaluation by authorized teams? |
+| **Compensating controls** | Are they actively operating and verified? |
+| **Recoverability** | Can it be reverted/contained rapidly without collateral impact? |
 
-### 8.2. Severity và urgency có thể lệch nhau
+### 8.2. Severity and Urgency Can Diverge
 
-- Một **finding high-impact** trên hệ thống cô lập, có control bù và kế hoạch hiệu lực có thể cần **management risk review** nhưng chưa phải incident cấp bách.
-- Một **credential bị lộ và đang được sử dụng** dù phạm vi nhỏ có thể đòi **containment ngay**.
-- Một **expiry deadline** còn 6 giờ trên exception critical nhưng chưa hoàn tất review có thể cần chuyển cấp trước khi vi phạm approval.
-- Một kết quả `UNKNOWN` cho log coverage của production critical service có thể yêu cầu **urgent verification**, dù chưa xác nhận attack.
+- A **high-impact finding** on an isolated system with verified compensating controls and an active plan may require **management risk review**, not an emergency incident page.
+- A **leaked credential actively in use**, even on a small scope, demands **immediate containment**.
+- A critical exception **6 hours from expiry** without completed review may need escalation before violating approval bounds.
+- An `UNKNOWN` log-coverage result on a critical production service may require **urgent verification**, even without confirmed attacks.
 
-Mỗi policy cần mô tả **điều kiện** chứ không suy severity chỉ từ số lượng máy hoặc tuổi ticket.
+Policies must specify **explicit conditions**, rather than deriving severity solely from host counts or ticket age.
 
-### 8.3. Confidence không phải yếu tố để bỏ qua sự kiện nghiêm trọng
+### 8.3. Confidence Must Never Suppress Severe Signals
 
-Không được tự ghi “low confidence = low priority”. Một tín hiệu chưa được xác nhận nhưng **có khả năng mất dữ liệu nhạy cảm trên diện rộng** vẫn có thể cần **triage khẩn**; thông điệp phải ghi rõ `SUSPECTED`, chưa khẳng định breach.
+Never map "low confidence = low priority." An unconfirmed signal suggesting **potential broad sensitive-data loss** may still demand **urgent triage**; mark the message `SUSPECTED`, never claiming a confirmed breach.
 
-## 9. Phân tầng escalation minh họa, không phải tiêu chuẩn bắt buộc
+## 9. Illustrative Escalation Tiers (Not Mandatory Standards)
 
-Một tổ chức có thể dùng các tầng `E0–E3` hoặc tên khác. Ví dụ dưới đây **chỉ minh họa cách thiết kế**, không phải SLA pháp lý hay mức độ chính thức của một framework.
+Organizations may use tiers `E0–E3` or other names. The table below **illustrates design structure only**, not legal SLAs or official framework levels.
 
-| Tầng | Tình huống đại diện | Routing chính | Hành động mong đợi |
+| Tier | Representative Scenario | Primary Routing | Expected Action |
 |---|---|---|---|
-| **E0 — Routine action** | Finding tác động thấp, owner xử lý đúng hạn, evidence đầy đủ | Control/service owner | Remediation queue, tracking và re-test |
-| **E1 — Assurance concern** | Coverage gap, near-threshold risk, action có nguy cơ trễ | Assurance lead + control owner | Triage, bổ sung evidence/plan, review theo kỳ rút ngắn |
-| **E2 — Material risk / decision** | Critical control FAIL, overdue high-impact, exception hết hạn trên service trọng yếu | Security/risk leadership, business owner | Quyết định ưu tiên/containment/release/exception đúng thẩm quyền |
-| **E3 — Urgent or emergency** | Confirmed unsafe exposure, nghi sự cố tác động lớn, critical hard gate đòi quyết định tức thời | Incident command/on-call + leadership + nhánh liên quan | Containment, emergency change/incident process, thông báo phối hợp |
+| **E0 — Routine action** | Low-impact finding, on-time owner, sufficient evidence | Control/service owner | Remediation queue, tracking, and retest |
+| **E1 — Assurance concern** | Coverage gap, near-threshold risk, action nearing deadline | Assurance lead + control owner | Triage, gather evidence/plans, shortened review cycle |
+| **E2 — Material risk / decision** | Critical control FAIL, overdue high-impact, expired exception on critical service | Security/risk leadership, business owner | Authorized priority/containment/release/exception decision |
+| **E3 — Urgent or emergency** | Confirmed unsafe exposure, suspected high-impact incident, critical hard gate needing immediate choice | Incident command/on-call + leadership + relevant branches | Containment, emergency change/incident process, coordinated notices |
 
-**E3 không đồng nghĩa mọi sự kiện đã được xác nhận là breach**; đó là **đường xử lý khẩn**. Khi nguồn tín hiệu chưa chắc chắn, phải ghi mức tin cậy và nhiệm vụ xác minh.
+**E3 does not mean every event is a confirmed breach**; it is the **urgent handling path**. When signal sources carry uncertainty, state confidence and verification tasks.
 
-### 9.1. Ví dụ ngưỡng theo policy, không suy diễn SLA
+### 9.1. Policy Threshold Examples (Do Not Infer Universal SLAs)
 
-Một tổ chức có thể quyết định:
-- E3: yêu cầu xác nhận trong **10 phút**.
-- E2: trong **1 giờ**.
-- E1: trong **một ngày làm việc**.
+An organization might decide:
+- E3: acknowledgment required within **10 minutes**.
+- E2: within **1 hour**.
+- E1: within **one business day**.
 
-**Đây là số giả định cho bài tập**, không phải quy tắc bắt buộc. Khi thiết kế thật, thời hạn phải dựa vào **risk appetite, business impact, năng lực on-call, incident handling và nghĩa vụ có liên quan**, được phê duyệt và kiểm thử bằng tabletop/on-call drills.
+**These are hypothetical exercise numbers**, not mandatory rules. In real designs, intervals must reflect **risk appetite, business impact, on-call capacity, incident handling, and applicable obligations**, approved and tested via tabletop/on-call drills.
 
-### 9.2. Hard gates cần thắng “điểm trung bình”
+### 9.2. Hard Gates Must Override "Average Scores"
 
-Nếu một release có 99 security checks PASS nhưng một **tenant-isolation negative test FAIL**, không dùng 99% PASS để giữ E0. Phải review **hard gate** theo scope và policy; khi có dữ liệu đáng tin về lộ chéo tenant, có thể cần incident/urgent route.
+If a release passes 99 security checks while one **tenant-isolation negative test FAILS**, never use 99% PASS to keep it at E0. Evaluate the **hard gate** per scope and policy; credible cross-tenant exposure evidence may require urgent/incident routing.
 
-## 10. Đặt trigger theo rủi ro, không theo màu dashboard
+## 10. Base Triggers on Risk, Not Dashboard Colors
 
-Một dashboard có thể dùng màu nhưng màu chỉ là **cách hiển thị kết quả của một rule**.
+Dashboards may use colors, yet color is merely **a visual rendering of a rule outcome**.
 
-### 10.1. Phương pháp thiết kế
+### 10.1. Design Method
 
-1. Liệt kê **security objectives và business services**.
-2. Xác định threat scenarios và mức chịu đựng rủi ro.
-3. Định nghĩa **mandatory controls/hard gates**.
-4. Xác định metric/assessment và ngưỡng ý nghĩa.
-5. Lập **population và evidence requirements**.
-6. Tách `FAIL`, `UNKNOWN`, `NOT_TESTED`, `STALE`, `EXCEPTION_APPROVED`.
-7. Mô tả **trigger sớm** (early warning) và **trigger bắt buộc** (hard escalation).
-8. Chỉ ra ai nhận, ai quyết định và thời gian xử lý.
-9. Kiểm thử bằng các tình huống bình thường, biên, missing source và sự cố thật.
-10. Phiên bản hóa và review sau các thay đổi lớn.
+1. Enumerate **security objectives and business services**.
+2. Identify threat scenarios and risk tolerance.
+3. Define **mandatory controls/hard gates**.
+4. Define meaningful metrics/assessments and thresholds.
+5. Establish **populations and evidence requirements**.
+6. Separate `FAIL`, `UNKNOWN`, `NOT_TESTED`, `STALE`, `EXCEPTION_APPROVED`.
+7. Specify **early warnings** and **hard escalation triggers**.
+8. Define recipients, decision makers, and handling windows.
+9. Test across normal, boundary, missing-source, and real-incident scenarios.
+10. Version and review after major changes.
 
-### 10.2. Ví dụ requirement về least privilege
+### 10.2. Least-Privilege Requirement Example
 
-**Rule quá yếu:** “Khi tỷ lệ IAM compliance dưới 90% thì escalate.”
+**Too weak:** "Escalate when IAM compliance rate falls below 90%."
 
-Nó có thể bỏ qua một admin privilege nguy hiểm trên đúng hệ thống thanh toán, dù tổng thể còn 99%.
+This can miss a dangerous admin privilege directly on the payment system while overall rate sits at 99%.
 
-**Rule tốt hơn:**
-- Nếu có **confirmed unauthorized privileged access** trên production critical asset → chuyển cấp theo risk/incident route ngay theo mức tác động.
-- Nếu **collector thiếu nguồn** cho admin grants trên account critical → E1/E2 để xác minh; không coi thiếu dữ liệu là PASS.
-- Nếu **high-risk finding quá hạn** → chuyển tới risk owner có thẩm quyền.
-- Nếu tỷ lệ coverage giảm dưới ngưỡng tổ chức phê duyệt → mở problem về coverage và phân tích scope.
-- Mọi rule phải dẫn đến **evidence, owner và outcome**.
+**Stronger rules:**
+- **Confirmed unauthorized privileged access** on a critical production asset → escalate immediately via risk/incident route per impact.
+- **Collector missing source** for admin grants on critical accounts → E1/E2 to verify; never treat missing data as PASS.
+- **High-risk finding overdue** → escalate to authorized risk owner.
+- Coverage drops below org-approved floor → open coverage issue and analyze scope.
+- Every rule must resolve to **evidence, owner, and outcome**.
 
-## 11. Quy tắc riêng cho FAIL, UNKNOWN và NOT_TESTED
+## 11. Dedicated Rules for FAIL, UNKNOWN, and NOT_TESTED
 
-### 11.1. Khi có FAIL
+### 11.1. On FAIL
 
-FAIL là một **assertion bị phản chứng** trong phạm vi kiểm. Escalation phải xét:
-- Tác động của security objective.
-- Criticality và exposure.
-- Có attack hoặc incident dấu hiệu liên quan không?
-- Mức chắc chắn của test và source.
-- Compensating controls còn hiệu lực không?
-- Có release/change đang lan rộng không?
-- Có cần containment/rollback/rollforward?
-- Ai là risk owner và đúng deadline nào?
+FAIL is a **refuted assertion** within inspected scope. Escalation must weigh:
+- Impact on security objectives.
+- Criticality and exposure.
+- Related attack or incident indicators.
+- Confidence of tests and sources.
+- Whether compensating controls remain active.
+- Whether a release/change is actively rolling out.
+- Need for containment/rollback/rollforward.
+- Risk owner and exact deadlines.
 
-### 11.2. Khi có UNKNOWN
+### 11.2. On UNKNOWN
 
-UNKNOWN không tự là control FAIL, nhưng **thiếu khả năng kết luận trên một điều kiện trọng yếu** cũng là nguy cơ quản trị. Nếu hệ thống không biết audit sources có đầy đủ không, team không thể tuyên bố detection được đảm bảo. Nên:
-- Tạo **evidence-gap record**.
-- Chỉ rõ claims bị ảnh hưởng và business services.
-- Gắn source owner và kiểm data collection.
-- Quy định thời hạn khôi phục quan sát tương xứng rủi ro.
-- Khi quá hạn hoặc liên quan hard gate, **chuyển cấp** để quyết định việc tạm dừng release, bổ sung kiểm soát hoặc chịu rủi ro.
+UNKNOWN is not automatically a control FAIL, yet **inability to conclude on a critical condition** is a governance risk. If the system cannot tell whether audit sources are complete, teams cannot claim detection is assured. Therefore:
+- Create an **evidence-gap record**.
+- Identify affected claims and business services.
+- Assign source owner and check data collection.
+- Set a visibility-restoration deadline commensurate with risk.
+- When overdue or tied to hard gates, **escalate** to decide release pauses, supplemental controls, or risk acceptance.
 
-### 11.3. Khi có NOT_TESTED
+### 11.3. On NOT_TESTED
 
-Một test chưa được thực hiện khác test FAIL. Nếu gate bắt buộc phải PASS trước production release mà `NOT_TESTED`, policy có thể quy định **hold rollout** cho tới khi kiểm hoặc có xử lý ngoại lệ hợp lệ (nếu được phép). Không “PASS tạm” chỉ để giao hàng kịp.
+An unexecuted test differs from a FAIL. If a gate must PASS before production release yet sits at `NOT_TESTED`, policy may require **holding rollout** until tested or granted a valid exception (where permitted). Never grant a "temporary PASS" just to ship on schedule.
 
-### 11.4. Khi có bằng chứng mâu thuẫn
+### 11.4. On Conflicting Evidence
 
-Nếu collector A báo PASS, negative test độc lập báo FAIL:
-- Giữ cả hai artifacts và source provenance.
-- Xác minh scope/time/release.
-- Không lấy trạng thái mới nhất thay tự động.
-- Ưu tiên **kiểm chứng material violation** và khi cần escalates theo impact.
-- Cập nhật conclusion khi đã reconcile, có audit trail.
+If collector A reports PASS while an independent negative test reports FAIL:
+- Retain both artifacts and source provenance.
+- Verify scope/time/release.
+- Never automatically pick whichever arrived last.
+- Prioritize **verifying material violations** and escalate by impact as needed.
+- Update conclusions once reconciled, preserving audit trails.
 
-## 12. Thiết kế route theo subject và thẩm quyền
+## 12. Designing Routes by Subject and Authority
 
-Một escalation có thể cần **technical routing** và **governance routing** đồng thời.
+An escalation may require **technical routing** and **governance routing** simultaneously.
 
-### 12.1. Ví dụ route theo loại vấn đề
+### 12.1. Routing Examples by Issue Type
 
-| Vấn đề | Nhóm kỹ thuật xử lý | Người quyết định/giám sát |
+| Issue | Technical Handling Team | Decision Maker / Oversight |
 |---|---|---|
-| IAM privilege broadening | Identity/cloud security, SRE | Security leadership/risk owner theo materiality |
-| Logging collector mất | Logging/platform/SOC | Assurance/control owner; risk owner nếu critical |
-| Authorization regression sau release | Application team, AppSec, incident team | Change authority, incident commander, risk leadership |
-| DR drill vượt RTO | DR/BCM, database, SRE | Business service owner và continuity/risk authority |
-| Vendor support credential không thu hồi | Vendor owner, IAM, security | Third-party risk owner; legal/privacy nếu nghĩa vụ |
-| Privacy-sensitive data export | IR/data owner, privacy engineering | Privacy/legal authority và incident process |
-| Exception hết hạn | Exception owner, control owner | Approver/risk owner có thẩm quyền |
-| Security requirement mapping gap | Compliance/control owner | Assurance/compliance owner, risk nếu material |
+| IAM privilege broadening | Identity/cloud security, SRE | Security leadership / risk owner per materiality |
+| Logging collector outage | Logging/platform/SOC | Assurance/control owner; risk owner if critical |
+| Post-release authorization regression | Application team, AppSec, incident team | Change authority, incident commander, risk leadership |
+| DR drill misses RTO | DR/BCM, database, SRE | Business service owner and continuity/risk authority |
+| Vendor support credential unrevoked | Vendor owner, IAM, security | Third-party risk owner; legal/privacy if obligations apply |
+| Privacy-sensitive data export | IR/data owner, privacy engineering | Privacy/legal authority and incident process |
+| Expired exception | Exception owner, control owner | Authorized approver/risk owner |
+| Security requirement mapping gap | Compliance/control owner | Assurance/compliance owner; risk if material |
 
-Routing theo **người chịu trách nhiệm hiện hành**, không chỉ theo một tên cá nhân cũ trong spreadsheet. Danh bạ phải có **primary, deputy, on-call rotation và escalation chain**.
+Route to **current accountable roles**, not stale individual names in spreadsheets. Directories need **primary, deputy, on-call rotations, and escalation chains**.
 
-### 12.2. Một vấn đề nhiều bên không được “mồ côi”
+### 12.2. Multi-Team Issues Must Not Become Orphaned
 
-Chỉ định **accountable case owner** để:
-- Điều phối các nhóm.
-- Giữ một timeline và issue ID.
-- Theo dõi acknowledgment của từng nhánh.
-- Gom quyết định và blockers.
-- Chỉ đóng khi thỏa điều kiện chung hoặc đã chuyển ownership rõ.
+Assign an **accountable case owner** to:
+- Coordinate across teams.
+- Maintain a single timeline and issue ID.
+- Track acknowledgments across branches.
+- Consolidate decisions and blockers.
+- Close only when shared criteria are met or ownership formally transfers.
 
-Chuyển việc sang đội khác **không tự xóa trách nhiệm theo dõi** của đầu mối đã escalation.
+Forwarding work to another team **does not erase follow-up accountability** for the escalating point of contact.
 
-## 13. RACI và segregation of duties
+## 13. RACI and Segregation of Duties
 
-Ví dụ ma trận dưới đây có thể điều chỉnh theo tổ chức.
+Adapt the example matrix below to each organization.
 
-| Hoạt động | Assurance reviewer | Control owner | On-call/IR | Risk owner | Decision authority |
+| Activity | Assurance Reviewer | Control Owner | On-Call / IR | Risk Owner | Decision Authority |
 |---|---|---|---|---|---|
-| Phát hiện/ghi evidence | R | C | C | I | I |
-| Xác minh assertion/scope | R | A/C | C | I | I |
-| Phân loại severity/urgency | R | C | C/R khi incident | A theo risk process | I |
-| Kích hoạt technical escalation | R | R | R | I | I |
-| Kích hoạt incident process | C | C | A/R theo playbook | I | I |
-| Phê duyệt residual risk | C | C | I | A/R theo thẩm quyền | A nếu governance yêu cầu |
-| Quyết định hold/release/rollback | C | C/R | R | C | A/R theo change authority |
-| Re-test và xác minh khắc phục | A/R | R | C | I | I |
-| Đóng escalation case | R | C | C | C | A theo mức độ |
+| Detect / record evidence | R | C | C | I | I |
+| Verify assertion / scope | R | A/C | C | I | I |
+| Classify severity / urgency | R | C | C/R on incident | A per risk process | I |
+| Trigger technical escalation | R | R | R | I | I |
+| Activate incident process | C | C | A/R per playbook | I | I |
+| Approve residual risk | C | C | I | A/R within authority | A if governance requires |
+| Decide hold / release / rollback | C | C/R | R | C | A/R per change authority |
+| Retest and verify remediation | A/R | R | C | I | I |
+| Close escalation case | R | C | C | C | A by tier |
 
-`R` = thực hiện, `A` = accountable, `C` = tham vấn, `I` = được thông báo. Với một quyết định cần có **một cơ chế xác định người chịu trách nhiệm cuối**; không nhất thiết một con người duy nhất cho mọi bước. Điều quan trọng là tránh:
-- Người triển khai thay đổi **tự duyệt** kết quả high-risk mà không kiểm độc lập.
-- Người không có thẩm quyền **chấp nhận rủi ro pháp lý/hợp đồng**.
-- Incident commander bị bypass bởi nhiều nhóm thao tác cùng lúc.
-- Assurance team chỉ chuyển ticket rồi không xem kết quả re-test.
+`R` = responsible, `A` = accountable, `C` = consulted, `I` = informed. Decisions need a **clear mechanism designating final accountability**, not necessarily one individual for all steps. Prevent:
+- Change implementers **self-approving** high-risk outcomes without independent checks.
+- Unauthorized parties **accepting legal/contractual risks**.
+- Incident commanders being bypassed by multiple teams acting concurrently.
+- Assurance teams tossing tickets over the wall without inspecting retests.
 
-## 14. Quy trình escalation end-to-end
+## 14. End-to-End Escalation Workflow
 
-### 14.1. Sơ đồ điều phối
+### 14.1. Orchestration Diagram
 
 ```mermaid
 flowchart TD
@@ -409,384 +409,384 @@ flowchart TD
     P --> Q["Monitor for change, drift, recurrence"]
 ```
 
-### 14.2. Trình tự thực hành
+### 14.2. Operational Sequence
 
-**Bước 1 — Ghi nhận trigger.** Thu source, event/observation time, asset/service IDs, control/requirement refs, môi trường, result và confidence. Không chỉnh sự thật để khớp severity mong muốn.
+**Step 1 — Record trigger.** Capture source, event/observation time, asset/service IDs, control/requirement refs, environment, outcome, and confidence. Never alter facts to match a desired severity.
 
-**Bước 2 — Chống rủi ro tức thời nếu cần.** Khi có nguy cơ cấp bách, thực hiện containment theo playbook/authority hiện hành; việc phân loại hoặc đính kèm đủ form không được làm chậm những biện pháp an toàn đã được ủy quyền.
+**Step 2 — Immediate safety action if required.** On urgent hazards, execute containment within existing playbooks/authority; classification or paperwork must never delay authorized safety measures.
 
-**Bước 3 — Xác định scope và materiality.** Business/service owner, data categories, customers, external dependencies, hard gates và impact.
+**Step 3 — Determine scope and materiality.** Business/service owners, data categories, customers, external dependencies, hard gates, and impact.
 
-**Bước 4 — Đối chiếu rule/version.** Chọn escalation tier/routing đúng; nếu rule không bao quát sự kiện, áp dụng manual review path có ghi lý do, không tự “không có rule = không có rủi ro”.
+**Step 4 — Match rules/versions.** Pick the right escalation tier/routing; if rules omit the event, route to manual review with rationale—never assume "no rule = no risk."
 
-**Bước 5 — Tạo case record.** Gắn event IDs, sources, findings/incident/change/exception links, timestamps và responsible owner; deduplicate theo điều kiện được định nghĩa.
+**Step 5 — Create case record.** Bind event IDs, sources, finding/incident/change/exception links, timestamps, and responsible owners; deduplicate per defined rules.
 
-**Bước 6 — Gửi route và yêu cầu acknowledgment.** Primary nhận trên kênh được kiểm soát, có backup và fallback.
+**Step 6 — Route and demand acknowledgment.** Notify primary over controlled channels, with backups and fallbacks.
 
-**Bước 7 — Nhận phản hồi và quyết định.** Chỉ định action owner, decision authority, deadline, stop conditions, lựa chọn, trade-offs, nghĩa vụ cần đánh giá.
+**Step 7 — Receive response and decide.** Assign action owner, decision authority, deadline, stop conditions, options, trade-offs, and obligations to assess.
 
-**Bước 8 — Theo dõi tới kết quả.** Remediation, containment, risk decision hoặc transfer to incident process; theo dõi aging và chuyển tiếp nếu bế tắc.
+**Step 8 — Track through outcome.** Remediation, containment, risk decision, or transfer to incident response; monitor aging and escalate stalemates.
 
-**Bước 9 — Re-test.** Đánh giá lại control/claim trên đúng scope, runtime và kỳ; ghi FAIL/UNKNOWN còn lại.
+**Step 9 — Retest.** Re-evaluate control/claim on exact scope, runtime, and period; record remaining FAIL/UNKNOWN.
 
-**Bước 10 — Kết thúc có căn cứ.** Record decision, evidence, residual risk và các hồ sơ liên kết; đặt reopen triggers.
+**Step 10 — Substantiated closure.** Record decision, evidence, residual risk, and linked records; set reopen triggers.
 
-### 14.3. Không chờ đủ thông tin mới chuyển cấp mọi trường hợp
+### 14.3. Do Not Always Wait for Complete Information Before Escalating
 
-Có thể cần **preliminary escalation** khi impact cao nhưng dữ liệu còn chưa đủ. Khi đó ghi:
-- Điều đã xác nhận.
-- Điều đang nghi ngờ.
-- Điều chưa biết.
-- Biện pháp an toàn tạm thời.
-- Ai đang xác minh và mốc cập nhật tiếp.
+**Preliminary escalation** may be needed when potential impact is high despite incomplete data. State clearly:
+- What is confirmed.
+- What is suspected.
+- What remains unknown.
+- Temporary safeguards applied.
+- Who is verifying and the next update milestone.
 
-Không chuyển preliminary statement thành “confirmed breach” chỉ vì nó đã được gửi tới lãnh đạo.
+Never turn a preliminary statement into a "confirmed breach" simply because it went to leadership.
 
-## 15. Alert routing, acknowledgment và chuyển cấp khi không ai trả lời
+## 15. Alert Routing, Acknowledgment, and Escalation on Non-Response
 
-Một thông báo chỉ có giá trị nếu đến **đúng người có khả năng hành động** và có bằng chứng acknowledgment.
+Notifications have value only when reaching **someone able to act** with proof of acknowledgment.
 
-### 15.1. Hợp đồng acknowledgment
+### 15.1. Acknowledgment Contract
 
-Mỗi tier nên mô tả:
+Each tier should specify:
 - `primary_recipient_role`.
 - `secondary/deputy_role`.
-- `notification_channel` và alternate channel.
-- `acknowledgment_target` theo policy.
-- `acknowledgment_definition`: người nhận bấm nhận, nhận ownership và nêu next action.
+- `notification_channel` and alternate channel.
+- `acknowledgment_target` per policy.
+- `acknowledgment_definition`: recipient confirms receipt, accepts ownership, and states next action.
 - `retry/escalation_schedule`.
 - `unreachable_fallback`.
 - `business_hours/out_of_hours_policy`.
-- `handoff_owner` khi chuyển ca.
-- `communication_classification` để tránh lộ chi tiết bảo mật.
+- `handoff_owner` at shift changes.
+- `communication_classification` to prevent leaking security details.
 
-### 15.2. Một ví dụ giả định
+### 15.2. Hypothetical Example
 
-E2 được gửi lúc 09:00 UTC. Policy nội bộ minh họa:
-- Primary acknowledgment trong **30 phút**.
-- Nếu chưa có ack 09:30 → chuyển deputy.
-- Nếu 09:45 vẫn không ai nhận → chuyển risk/security leader trực.
-- Nếu có dấu hiệu active compromise lúc 09:10 → **không đợi 09:30**, kích hoạt incident path ngay.
+An E2 triggers at 09:00 UTC. Illustrative internal policy:
+- Primary acknowledgment within **30 minutes**.
+- If unacknowledged at 09:30 → route to deputy.
+- If still unacknowledged at 09:45 → escalate to on-call risk/security leader.
+- If signs of active compromise appear at 09:10 → **do not wait until 09:30**; activate incident path immediately.
 
-Các khoảng thời gian này là **ví dụ đào tạo**; phải được thiết kế theo nhu cầu và năng lực thật, không copy thành SLA tự động.
+These intervals are **training examples**; design around real needs and capacities rather than copying them as automatic SLAs.
 
-### 15.3. “Acknowledged” khác “Resolved”
+### 15.3. "Acknowledged" Differs from "Resolved"
 
-- **Delivered:** hệ thống gửi được.
-- **Seen:** người nhận có thể đã xem.
-- **Acknowledged:** người nhận đồng ý sở hữu bước tiếp theo.
-- **Triage completed:** đã xác minh impact/scope và đề xuất.
-- **Decision made:** người có thẩm quyền chọn hành động.
-- **Action implemented:** công việc được thực thi.
-- **Verified:** control/risk outcome đạt assertion.
-- **Closed:** hồ sơ được kết thúc theo closure reason và linkage.
+- **Delivered:** system transmitted message.
+- **Seen:** recipient may have opened it.
+- **Acknowledged:** recipient accepted ownership of next step.
+- **Triage completed:** impact/scope verified and options proposed.
+- **Decision made:** authorized role selected action.
+- **Action implemented:** work executed.
+- **Verified:** control/risk outcome satisfied assertions.
+- **Closed:** record closed with closure reason and linkages.
 
-Không dùng một nút `ACK` để tự điền `RESOLVED`.
+Never let an `ACK` button auto-populate `RESOLVED`.
 
-## 16. Cadence và thời gian: Đo đúng các mốc
+## 16. Cadence and Timing: Measuring Milestones Accurately
 
-Khi thiết kế escalation, cần ghi timestamps có timezone/UTC và ngữ nghĩa rõ.
+When designing escalation, record UTC/offset-aware timestamps with crisp semantics.
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 |---|---|
-| `event_occurred_at` | Sự kiện hoặc vi phạm thực sự bắt đầu (nếu biết) |
-| `detected_at` | Hệ thống/người phát hiện tín hiệu |
-| `assessment_created_at` | Bắt đầu hồ sơ assurance assessment |
-| `escalation_triggered_at` | Rule/manual decision xác định cần chuyển cấp |
-| `notification_sent_at` | Thông báo được gửi qua kênh |
-| `delivered_at` | Kênh xác nhận giao tin nếu khả dụng |
-| `acknowledged_at` | Người nhận xác nhận sở hữu hành động |
-| `triaged_at` | Triage phân loại xong theo định nghĩa |
-| `decision_at` | Người có thẩm quyền ra quyết định |
-| `containment_at` | Biện pháp giới hạn tác động thực thi có kết quả |
-| `remediation_at` | Thay đổi khắc phục được triển khai |
-| `verified_at` | Control/claim được kiểm lại đủ điều kiện |
-| `closed_at` | Hồ sơ escalation đóng có lý do |
-| `report_cutoff_at` | Mốc khóa dữ liệu báo cáo |
+| `event_occurred_at` | When the event or violation actually began (if known) |
+| `detected_at` | When system/person detected the signal |
+| `assessment_created_at` | When the assurance assessment record started |
+| `escalation_triggered_at` | When rule/manual decision determined escalation was needed |
+| `notification_sent_at` | When notice was dispatched via channel |
+| `delivered_at` | When channel confirmed delivery if available |
+| `acknowledged_at` | When recipient confirmed action ownership |
+| `triaged_at` | When triage classification completed per definition |
+| `decision_at` | When authorized person made decision |
+| `containment_at` | When impact-limiting measure took effect |
+| `remediation_at` | When corrective change deployed |
+| `verified_at` | When control/claim passed re-verification |
+| `closed_at` | When escalation record closed with reason |
+| `report_cutoff_at` | Data freeze timestamp for reporting |
 
-### 16.1. Các phép đo không nên gộp
+### 16.1. Metrics That Must Not Be Conflated
 
 - **Time to escalate:** `escalation_triggered_at − detected_at`.
 - **Notification latency:** `notification_sent_at − escalation_triggered_at`.
-- **Time to acknowledge:** `acknowledged_at − notification_sent_at` hoặc mốc do policy xác định.
+- **Time to acknowledge:** `acknowledged_at − notification_sent_at` or policy-defined start.
 - **Time to decision:** `decision_at − escalation_triggered_at`.
 - **Time to verification:** `verified_at − escalation_triggered_at`.
 
-Không dùng `delivered_at` thay `acknowledged_at`. Nếu timestamp thiếu, đánh dấu `UNKNOWN`; không tính 0 phút.
+Never substitute `delivered_at` for `acknowledged_at`. When timestamps are missing, mark `UNKNOWN`; never count as 0 minutes.
 
-### 16.2. Kỳ báo cáo và deadline khác nhau
+### 16.2. Reporting Periods Differ from Deadlines
 
-Một report tháng có thể hiển thị tình trạng E2, nhưng **không thay thế** thông báo ngoài chu kỳ khi điều kiện đòi hành động sớm. Nếu một sự kiện xảy ra vào cuối kỳ, cần policy xử lý **cutoff, late-arriving evidence, backfill và historical restatement**.
+A monthly report may summarize E2 statuses, yet **never replaces** out-of-band notification when conditions demand immediate action. For events near period-end, maintain policies for **cutoffs, late-arriving evidence, backfills, and historical restatements**.
 
-### 16.3. Clock và timezone
+### 16.3. Clocks and Timezones
 
-Nên lưu offset-aware timestamps chuẩn hóa UTC, phân biệt **giờ làm việc** với **đồng hồ liên tục** và công bố calendar/timezone áp dụng. Một acknowledgment target “trong 2 giờ” phải nói rõ đó là 2 giờ liên tục hay 2 giờ làm việc. Các trường hợp daylight-saving của đối tác, handoff xuyên khu vực và holiday calendar có thể ảnh hưởng deadline; không để hệ thống tự suy mặc định.
+Store UTC-normalized offset-aware timestamps, distinguish **business hours** from **wall-clock hours**, and publish applicable calendars/timezones. An acknowledgment target of "within 2 hours" must specify 2 wall-clock hours vs. 2 business hours. Partner daylight-saving shifts, cross-region handoffs, and holiday calendars all affect deadlines; never let systems guess defaults.
 
-## 17. Risk appetite, tolerance và escalation thresholds
+## 17. Risk Appetite, Tolerance, and Escalation Thresholds
 
-Tổ chức cần biết **ngưỡng đã được chấp nhận** mới có thể nói điều gì vượt ngưỡng.
+Organizations must know **what is approved as acceptable** before declaring what breaches thresholds.
 
-### 17.1. Phân biệt khái niệm
+### 17.1. Conceptual Distinctions
 
-- **Risk appetite:** mức/loại rủi ro tổ chức sẵn sàng nhận để đạt mục tiêu.
-- **Risk tolerance:** giới hạn dao động có thể chấp nhận trong hoạt động hoặc metric.
-- **Control threshold:** điều kiện cụ thể của kiểm soát hoặc phép thử.
-- **Materiality:** mức tác động khiến vấn đề phải đưa lên cấp quản trị phù hợp.
-- **Escalation threshold:** điều kiện chuyển cấp hoặc yêu cầu phản hồi.
-- **Evidence threshold:** điều kiện đủ để kết luận PASS/FAIL/UNKNOWN.
+- **Risk appetite:** amount/type of risk the organization is willing to pursue/retain for objectives.
+- **Risk tolerance:** acceptable variation bounds in operations or metrics.
+- **Control threshold:** specific pass/fail condition of a control or test.
+- **Materiality:** impact level requiring escalation to appropriate governance tiers.
+- **Escalation threshold:** condition triggering onward routing or response requirements.
+- **Evidence threshold:** sufficiency criteria to conclude PASS/FAIL/UNKNOWN.
 
-Không lấy ngưỡng kỹ thuật ngẫu nhiên như “90% checklist xanh” thay cho toàn bộ risk appetite.
+Never substitute an arbitrary technical target like "90% green checklist" for overall risk appetite.
 
-### 17.2. Ví dụ ba loại ngưỡng
+### 17.2. Examples of Three Threshold Types
 
-- **Ngưỡng hiệu lực:** privileged grant trái baseline trên tài sản critical là hard gate cần review.
-- **Ngưỡng visibility:** số accounts chưa có audit verification vượt mức chương trình cho phép → escalation về evidence coverage.
-- **Ngưỡng thời gian:** high-risk finding chưa re-test trước deadline được phê duyệt → escalation về capacity/ownership.
+- **Effectiveness threshold:** out-of-baseline privileged grant on a critical asset is a hard gate requiring review.
+- **Visibility threshold:** unverified audit-coverage accounts exceed program tolerance → escalate evidence coverage.
+- **Temporal threshold:** high-risk finding remains un-retested past approved deadline → escalate capacity/ownership.
 
-Mỗi ngưỡng cần **chủ phê duyệt, ngày áp dụng, mục tiêu liên quan, phạm vi, cách đo và điều kiện thay đổi**.
+Each threshold requires **approver, effective date, linked objectives, scope, measurement method, and change conditions**.
 
-### 17.3. Không cho phép ngoại lệ tự động làm mất trigger
+### 17.3. Exceptions Must Not Automatically Silence Triggers
 
-Nếu có `EXCEPTION_APPROVED` còn hiệu lực:
-- Control có thể vẫn lệch baseline.
-- Compensating controls phải được giám sát.
-- Risk owner phải đúng thẩm quyền.
-- Scope/expiry/conditions phải khớp.
-- Nguy cơ tăng hoặc biện pháp bù thất bại có thể **kích hoạt escalation mới**.
-- Phê duyệt ngoại lệ nội bộ không thay nghĩa vụ pháp lý/hợp đồng.
+If an active `EXCEPTION_APPROVED` exists:
+- The control may still deviate from baseline.
+- Compensating controls must remain monitored.
+- Risk owner must hold proper authority.
+- Scope/expiry/conditions must match.
+- Rising risk or failing compensations can **trigger fresh escalation**.
+- Internal exception approvals never override legal/contractual obligations.
 
-## 18. Exception, overdue remediation và repeated failures
+## 18. Exceptions, Overdue Remediation, and Repeated Failures
 
-### 18.1. Tại sao expired exception phải được nhìn thấy?
+### 18.1. Why Expired Exceptions Must Stay Visible
 
-Hết hạn là kết thúc **quyền sai lệch có điều kiện**, không phải bằng chứng sai lệch biến mất. Nếu control vẫn chưa đạt, hệ thống cần:
-- Hiển thị `EXPIRED_UNRESOLVED` hoặc trạng thái tương đương.
-- Tạo escalation tới risk/exception owner.
-- Xác định biện pháp containment nếu cần.
-- Đánh giá gia hạn mới theo đúng thẩm quyền **nếu policy/nghĩa vụ cho phép**.
-- Không tự đóng hoặc gia hạn hồi tố.
+Expiration ends **conditional permission to deviate**; it does not make the deviation vanish. If the control still fails, the system must:
+- Surface `EXPIRED_UNRESOLVED` or equivalent.
+- Trigger escalation to risk/exception owners.
+- Evaluate containment if needed.
+- Assess fresh renewal with proper authority **if policy/obligations allow**.
+- Never auto-close or retroactively extend.
 
-### 18.2. Repeated deadline breaches
+### 18.2. Repeated Deadline Breaches
 
-Một team có thể liên tục cập nhật due date để finding không bao giờ hiện quá hạn. Policy nên lưu:
+Teams may repeatedly push due dates so findings never show overdue. Policies should preserve:
 - **Original due date**.
-- Lịch sử revised due dates và người phê duyệt.
-- Risk changes/reassessment.
-- Những lần trễ và nguyên nhân.
-- Biện pháp bù và kiểm chứng.
-- Ngưỡng chuyển cấp sau các lần gia hạn hoặc blockers lặp lại.
+- History of revised due dates and approvers.
+- Risk changes/reassessments.
+- Missed milestones and root causes.
+- Compensating measures and verification.
+- Escalation triggers after repeated extensions or recurring blockers.
 
-Một report “0 findings overdue” nhưng mọi ticket đã được kéo hạn nhiều lần có thể là **false assurance**.
+A report showing "0 overdue findings" while tickets were extended multiple times is **false assurance**.
 
-### 18.3. Remediation đã làm nhưng chưa verify
+### 18.3. Remediation Implemented Yet Unverified
 
-Pull request merge, IaC applied hay vendor xác nhận resolved là **action evidence**, chưa chứng minh control vận hành. Nếu đã đến deadline mà `PENDING_VALIDATION` trên hard gate, escalation có thể cần nhấn mạnh **thiếu independent re-test**, không chỉ yêu cầu team báo “đã xong”.
+A merged PR, applied IaC, or vendor claiming "resolved" is **action evidence**, not proof the control operates. If a hard gate hits its deadline in `PENDING_VALIDATION`, escalation should highlight **missing independent retesting** rather than merely asking if the team finished.
 
-## 19. Change assurance và escalation trước production release
+## 19. Change Assurance and Pre-Production Release Escalation
 
-Một chương trình assurance phải có cơ chế **stop-the-line** hoặc hold gate khi thay đổi tạo rủi ro vượt ngưỡng.
+An assurance program needs **stop-the-line** or hold gates when changes introduce out-of-tolerance risk.
 
-### 19.1. Triggers quan trọng trong release
+### 19.1. Critical Release Triggers
 
 - Required security test `FAIL`.
-- Required test `NOT_TESTED` hoặc bị skip trái policy.
-- Artifact đang chạy khác digest đã scan/attest.
-- Runtime IAM/network không phù hợp baseline.
-- Negative authorization test cho thấy cross-tenant access.
-- Secret/key rotation tạo mất khả năng decrypt dữ liệu.
-- Logging/audit coverage mất ở release mới.
-- Rollback target có vulnerability cũ nghiêm trọng.
-- Database migration không có phương án preserve/reconcile dữ liệu.
-- Critical dependency chưa được kiểm trên môi trường thực.
+- Required test `NOT_TESTED` or skipped against policy.
+- Running artifact differs from scanned/attested digest.
+- Runtime IAM/network violates baseline.
+- Negative authorization test reveals cross-tenant access.
+- Secret/key rotation breaks data decryption.
+- Logging/audit coverage drops in the new release.
+- Rollback target carries a severe legacy vulnerability.
+- Database migration lacks data preservation/reconciliation plans.
+- Critical dependency remains untested in realistic environments.
 
-### 19.2. Escalation quyết định phương án, không tự là rollback
+### 19.2. Escalation Decides the Action—It Is Not Rollback Itself
 
-Một trigger có thể dẫn đến:
+A trigger may result in:
 - **Hold rollout**.
-- Disable feature hoặc giảm traffic.
-- Rollback sang **target an toàn** đã được kiểm.
+- Disable feature or throttle traffic.
+- Rollback to a verified **safe target**.
 - Rollforward/hotfix.
-- Activate incident/DR process.
-- Risk exception có điều kiện nếu được phép và đúng authority.
-- Yêu cầu thêm evidence hoặc re-test.
+- Activate incident/DR processes.
+- Conditional risk exception if allowed and properly authorized.
+- Request supplemental evidence or retests.
 
-Không dùng escalated ticket làm lý do tự thực thi thao tác nguy hiểm trên production. **Execution authority** phải rõ trong runbook.
+Never use an escalated ticket as justification to unilaterally run risky production operations. **Execution authority** must be explicit in runbooks.
 
-### 19.3. Example decision request
+### 19.3. Example Decision Request
 
-> “Canary release `orders-api v3.4` có negative test FAIL cho tenant isolation trên export route. Đề nghị change authority xác nhận hold rollout, AppSec/IR đánh giá khả năng đã lộ dữ liệu, và platform team triển khai phương án cô lập hoặc safe recovery. Không được dùng tổng điểm CI 99% PASS để bỏ qua hard gate. Re-test phải gồm route bị lỗi, cache path, runtime digest và audit coverage.”
+> "Canary release `orders-api v3.4` failed its tenant-isolation negative test on the export route. Requesting change authority to confirm holding rollout, AppSec/IR to assess potential data exposure, and platform team to execute isolation or safe recovery. The 99% overall CI PASS rate must not override this hard gate. Retests must cover the failing route, cache path, runtime digest, and audit coverage."
 
-## 20. Detection/incident response: Escalation không làm chậm containment
+## 20. Detection / Incident Response: Escalation Must Not Delay Containment
 
-Assurance program có thể phát hiện một control failure nhưng **đường xử lý sự cố** phải được kích hoạt khi thỏa các tiêu chí incident của tổ chức.
+An assurance program may uncover a control failure, yet **incident response paths** must activate whenever organizational incident criteria are met.
 
-### 20.1. Nguyên tắc phối hợp
+### 20.1. Coordination Principles
 
-- Khi có **dấu hiệu active compromise**, chuyển ngay tới incident process theo playbook; không đợi review tuần.
-- Assurance giữ evidence về **control/test failures và coverage gaps**, liên kết incident ID.
-- Incident commander điều phối containment và forensic preservation.
-- Risk/management escalation xử lý quyết định vượt thẩm quyền, resource allocation hoặc business trade-offs.
-- Privacy/legal phân tích applicability và nghĩa vụ thông báo; không để kỹ thuật tự tuyên bố có/không có breach pháp lý.
-- Sau remediation, assurance thực hiện re-test các control objectives bị ảnh hưởng.
+- On **signs of active compromise**, transfer immediately to incident response per playbooks; never wait for weekly reviews.
+- Assurance retains evidence of **control/test failures and coverage gaps**, linked by incident ID.
+- Incident commander coordinates containment and forensic preservation.
+- Risk/management escalation handles out-of-authority decisions, resource allocation, and business trade-offs.
+- Privacy/legal analyzes applicability and notice obligations; never let engineering unilaterally declare legal breach/non-breach.
+- Post-remediation, assurance retests impacted control objectives.
 
-### 20.2. “No alerts” không có nghĩa “không incident”
+### 20.2. "No Alerts" Does Not Mean "No Incident"
 
-Nếu audit source đã im lặng, dashboard không phát hiện sự cố chỉ nói **khả năng quan sát bị suy giảm**. Có thể phải:
-- Kiểm collector/source health.
-- Backfill theo nguồn và retention.
-- Đánh giá time gap.
-- Điều tra bằng nguồn độc lập nếu risk cao.
-- Chuyển cấp nếu required visibility không đạt hoặc có signs of abuse.
+If audit sources went silent, a clean dashboard proves only **degraded visibility**. You may need to:
+- Check collector/source health.
+- Backfill from sources and retention stores.
+- Evaluate the blind time window.
+- Investigate via independent sources if risk is high.
+- Escalate if required visibility fails or signs of abuse emerge.
 
-### 20.3. Mức tin cậy khi báo cáo sơ bộ
+### 20.3. Confidence Levels in Preliminary Reports
 
-Ví dụ:
-- **Confirmed:** negative test cho thấy đọc chéo tenant trong test scope.
-- **Suspected:** dấu hiệu request đáng ngờ tới resource bị lỗi.
-- **Unknown:** đã xảy ra truy cập khách hàng thực hay chưa, vì log thiếu.
+Example:
+- **Confirmed:** negative test showed cross-tenant read within test scope.
+- **Suspected:** suspicious requests hit the defective resource.
+- **Unknown:** whether real customer access occurred, because logs are missing.
 
-Một escalation tốt giữ ba lớp này tách biệt để người quyết định không đánh đồng **vulnerability**, **attempt** và **confirmed data disclosure**.
+Strong escalations keep these three layers distinct so decision makers never conflate **vulnerability**, **attempt**, and **confirmed data disclosure**.
 
-## 21. Compliance, privacy và nghĩa vụ thông báo
+## 21. Compliance, Privacy, and Notification Obligations
 
-Một escalation nội bộ **không tự thay thế** quy trình báo cáo bên ngoài theo luật hoặc hợp đồng.
+An internal escalation **does not replace** external reporting required by law or contract.
 
-### 21.1. Khi nào phải gọi compliance/legal/privacy?
+### 21.1. When Must Compliance / Legal / Privacy Be Engaged?
 
-Có thể cần involvement khi:
-- Có nghi vấn dữ liệu cá nhân hoặc dữ liệu nhạy cảm bị truy cập/sử dụng ngoài phạm vi.
-- Nghĩa vụ hợp đồng có thể bị vi phạm.
-- Có yêu cầu thông báo regulator, customer hoặc partner.
-- Một external audit/control criterion không đạt.
-- Cần xác định xử lý legal hold, evidence retention hoặc forensic disclosure.
-- Một exception nội bộ đụng tới yêu cầu không được phép waive.
+Involvement may be required when:
+- Personal or sensitive data may have been accessed or used beyond scope.
+- Contractual obligations may be breached.
+- Regulator, customer, or partner notifications may apply.
+- An external audit/control criterion fails.
+- Legal hold, evidence retention, or forensic disclosure rules apply.
+- An internal exception touches non-waivable requirements.
 
-### 21.2. Không đưa deadline pháp lý “mặc định”
+### 21.2. Never Invent "Default" Legal Deadlines
 
-Các thời hạn thông báo phụ thuộc **quốc gia, loại dữ liệu, vai trò pháp lý, ngành, hợp đồng và tình tiết sự kiện**. Vì vậy policy assurance phải:
-- Lưu `obligation_source_ref` và version.
-- Giao owner xác định applicability.
-- Ghi `legal_notification_clock_start` khi đã được xác định đúng nghĩa.
-- Phân biệt **internal detection time** với **legal awareness trigger** theo nguồn nghĩa vụ.
-- Có escalation sớm đủ để bộ phận thẩm quyền kịp đánh giá.
-- Không tự bịa “mọi sự cố đều phải báo trong X giờ”.
+Notification timelines depend on **jurisdiction, data types, legal roles, sector, contracts, and event facts**. Assurance policies must:
+- Store `obligation_source_ref` and version.
+- Assign owners to confirm applicability.
+- Record `legal_notification_clock_start` once properly determined.
+- Distinguish **internal detection time** from **legal awareness triggers** per obligation source.
+- Escalate early enough for authorized functions to assess promptly.
+- Never fabricate "all incidents must be reported within X hours."
 
-### 21.3. Bảo vệ thông tin trong đường escalation
+### 21.3. Protecting Sensitive Data in Escalation Channels
 
-Một thông báo chứa exploit details, tokens, dữ liệu khách hàng hoặc nội dung forensic có thể tăng rủi ro. Cần:
-- Gửi **summary tối thiểu** qua kênh phù hợp.
-- Lưu evidence chi tiết trong kho có quyền.
+Notices containing exploit details, tokens, customer data, or forensics can amplify risk. Therefore:
+- Send **minimum necessary summaries** over approved channels.
+- Store detailed evidence in access-controlled repositories.
 - Redact secrets/PII.
-- Gắn case ID và link có kiểm soát.
-- Quản lý những người được biết và lịch sử truy cập.
-- Duy trì integrity/retention khi liên quan điều tra.
+- Attach case IDs and controlled links.
+- Govern need-to-know lists and access logs.
+- Preserve integrity/retention during investigations.
 
-## 22. Third-party assurance và escalation phụ thuộc nhà cung cấp
+## 22. Third-Party Assurance and Vendor-Dependency Escalation
 
-Vendor có thể là nguồn incident hoặc bottleneck khiến tổ chức không đạt assurance objectives.
+Vendors can be incident sources or bottlenecks blocking assurance objectives.
 
-### 22.1. Các tình huống
+### 22.1. Scenarios
 
-- Vendor support account chưa thu hồi đúng hạn.
-- Nhà cung cấp mất audit/incident notification channel.
-- Assurance report hết kỳ hoặc không bao phủ sản phẩm/region đang dùng.
-- Critical supplier có high-risk finding không remediation.
-- Vendor incident có khả năng ảnh hưởng dữ liệu khách hàng.
-- Cloud/IdP/payment dependency suy giảm làm nhiều services cùng rủi ro.
-- Subprocessor/nth-party thay đổi mà customer chưa đánh giá.
-- Có concentration risk và không có exit/degraded mode đã kiểm.
+- Vendor support accounts not revoked on time.
+- Provider loses audit/incident notification channels.
+- Assurance report expired or omits the active product/region.
+- Critical supplier holds unresolved high-risk findings.
+- Vendor incident potentially impacts customer data.
+- Cloud/IdP/payment dependency degrades, putting multiple services at risk.
+- Subprocessor/nth-party changes without customer evaluation.
+- Concentration risk lacks tested exit/degraded modes.
 
-### 22.2. Route trách nhiệm
+### 22.2. Responsibility Routing
 
-Một escalation vendor nên có:
-- **Vendor owner** điều phối contact/contract.
-- **Security/IR** kiểm customer-side exposure, tokens, IAM và data.
-- **Business/BCP** đánh giá continuity, downtime, alternatives.
-- **Legal/privacy** đánh giá nghĩa vụ/communications theo thẩm quyền.
-- **Risk owner** quyết định các trade-offs vượt tolerance.
-- **Assurance reviewer** đánh giá evidence vendor trong scope/kỳ, không dùng một certificate để khẳng định customer controls.
+A vendor escalation should engage:
+- **Vendor owner** coordinating contacts/contracts.
+- **Security/IR** checking customer-side exposure, tokens, IAM, and data.
+- **Business/BCP** evaluating continuity, downtime, alternatives.
+- **Legal/privacy** assessing obligations/communications within authority.
+- **Risk owner** deciding out-of-tolerance trade-offs.
+- **Assurance reviewer** evaluating scoped/in-period vendor evidence, never using one certificate to prove customer controls.
 
-### 22.3. Không coi email vendor là đủ
+### 22.3. Vendor Emails Are Insufficient
 
-“Resolved” có thể chỉ là vendor statement. Cần xác định:
-- Vấn đề nào đã xử lý?
-- Tenant/customer data có bị ảnh hưởng?
-- Quyền/cấu hình ở customer side còn không?
-- Có logs/attestation/verification phù hợp?
-- Cần re-test các controls nào?
-- Những điều chưa biết được theo dõi bởi ai?
+"Resolved" may be merely a vendor claim. Determine:
+- Which exact issue was fixed?
+- Was tenant/customer data affected?
+- Are customer-side permissions/configs still exposed?
+- Are logs/attestations/verifications adequate?
+- Which controls require retesting?
+- Who tracks remaining unknowns?
 
-Escalation chỉ hoàn tất khi có **quyết định, action và bằng chứng phù hợp**, không chỉ vì vendor trả lời email.
+Escalations conclude only with **decisions, actions, and adequate evidence**—not simply because a vendor replied.
 
-## 23. Business continuity, DR và escalation theo BIA
+## 23. Business Continuity, DR, and BIA-Driven Escalation
 
-RTO/RPO, recovery dependencies và minimum business service giúp định nghĩa **materiality**.
+RTO/RPO, recovery dependencies, and minimum business services define **materiality**.
 
-### 23.1. Trường hợp điển hình
+### 23.1. Typical Scenario
 
-Một dịch vụ critical có RTO mục tiêu **60 phút** (giả định từ BIA). DR drill cho kết quả:
-- Database restore sau **25 phút**.
-- API health sau **38 phút**.
-- Business checkout và security audit gates đạt sau **92 phút**.
+A critical service has a target RTO of **60 minutes** (hypothetical BIA). A DR drill yields:
+- Database restore in **25 minutes**.
+- API health in **38 minutes**.
+- Business checkout and mandatory security audit gates pass at **92 minutes**.
 
-Nếu BIA định nghĩa recovery là **minimum checkout service với security gates bắt buộc**, observed recovery **92 phút** và **không đạt RTO 60 phút** trong kịch bản test. Checklist “DR performed = YES” không đủ. Kết quả cần:
+If BIA defines recovery as **minimum checkout service with mandatory security gates**, observed recovery is **92 minutes**, **failing the 60-minute RTO** in the test scenario. A "DR performed = YES" checkbox is insufficient. The outcome requires:
 - Control/assurance finding.
-- Business/BCM owner.
-- Risk review theo tác động.
-- Remediation plan và mốc integrated re-test.
-- Quyết định về compensating/degraded mode nếu cần.
-- Escalation nếu readiness không phù hợp mục tiêu đã được phê duyệt.
+- Business/BCM owner engagement.
+- Impact-based risk review.
+- Remediation plan and integrated retest milestone.
+- Decision on compensating/degraded modes if needed.
+- Escalation when readiness misses approved targets.
 
-### 23.2. Không mọi fail của test đều incident production
+### 23.2. Not Every Test Failure Is a Production Incident
 
-Một DR drill thất bại không đồng nghĩa production hiện đang down. Nhưng nó có thể chỉ ra **rủi ro recovery không chấp nhận được** và cần management escalation. Nếu trong lúc diễn tập có data corruption hoặc outage thực, có thể kích hoạt incident path riêng.
+A failed DR drill does not mean production is currently down. However, it can reveal **unacceptable recovery risk** demanding management escalation. If data corruption or real outages occur during drills, trigger the incident path separately.
 
-### 23.3. Shared dependencies
+### 23.3. Shared Dependencies
 
-Hai dịch vụ “độc lập” có thể cùng dựa vào một KMS, IdP hoặc DNS control plane. Một failure với shared dependency có thể làm tổng impact lớn hơn từng service riêng. Khi định escalation tier cần xem **blast radius theo dependency graph**, không chỉ số lượng tickets.
+Two "independent" services may share a single KMS, IdP, or DNS control plane. A shared-dependency failure can create aggregate impact larger than any single service. Tier escalations using **dependency-graph blast radius**, not just ticket counts.
 
-## 24. Evidence package tối thiểu cho một escalation
+## 24. Minimum Evidence Package for an Escalation
 
-Một người nhận escalation không nên phải đọc 200 dòng logs để hiểu **điều gì cần quyết định**, nhưng hồ sơ phải đủ để reviewer truy ngược.
+Escalation recipients should not wade through 200 log lines to see **what needs deciding**, yet records must let reviewers trace back to raw proof.
 
-### 24.1. Bốn lớp thông tin
+### 24.1. Four Information Layers
 
-**Lớp 1 — Executive summary**
-- Vấn đề gì; business/security objective bị tác động.
+**Layer 1 — Executive summary**
+- What happened; affected business/security objectives.
 - Confirmed/suspected/unknown.
-- Severity/urgency và lý do.
-- Nguy cơ nếu chờ.
-- Action/decision requested, owner, deadline.
+- Severity/urgency and rationale.
+- Risk of waiting.
+- Requested action/decision, owner, deadline.
 
-**Lớp 2 — Assessment context**
-- Service/asset IDs, environment, population và scope.
-- Requirement/control refs và version.
+**Layer 2 — Assessment context**
+- Service/asset IDs, environment, population, and scope.
+- Requirement/control refs and versions.
 - Expected/observed, test method.
 - Evidence coverage/freshness/source health.
-- Tác động/compensating controls, linked findings/exceptions.
+- Impact/compensating controls, linked findings/exceptions.
 
-**Lớp 3 — Supporting evidence**
+**Layer 3 — Supporting evidence**
 - Event/test IDs, raw artifact references.
-- Source, timestamps, collector/test version.
-- Integrity/provenance và known limitations.
+- Sources, timestamps, collector/test versions.
+- Integrity/provenance and known limitations.
 - Change/incident/DR/vendor links.
 
-**Lớp 4 — Decision and follow-up**
+**Layer 4 — Decision and follow-up**
 - Recipients/acknowledgments.
-- Alternative actions và trade-offs.
-- Decision authority, rationale, when.
-- Remediation/containment owners và re-test criteria.
+- Alternative actions and trade-offs.
+- Decision authority, rationale, timestamp.
+- Remediation/containment owners and retest criteria.
 - Residual risk, closure/reopen triggers.
 
-### 24.2. Ví dụ một thông điệp ngắn
+### 24.2. Short Message Example
 
-> “E2 — **production privileged access**: test `IAM-LP-01` xác nhận service principal `svc-export` có effective write scope vượt baseline trên account critical A lúc 10:12 UTC. Chưa có bằng chứng lạm dụng; đây là **confirmed control failure**, không phải confirmed breach. Đề nghị Identity Platform hạn chế quyền theo change process và kiểm token/session; Security Assurance chạy negative tests sau sửa. Risk owner cần quyết định biện pháp tạm nếu không hoàn tất trước deadline được duyệt. Evidence: `EV-102/EV-103`; case: `ESC-057`.”
+> "E2 — **production privileged access**: test `IAM-LP-01` confirmed production service principal `svc-export` holds effective write scope exceeding baseline on critical account A at 10:12 UTC. No evidence of misuse exists; this is a **confirmed control failure**, not a confirmed breach. Requesting Identity Platform to constrain permissions via change process and inspect tokens/sessions; Security Assurance will run post-fix negative tests. Risk owner must decide temporary safeguards if not resolved before approved deadline. Evidence: `EV-102/EV-103`; case: `ESC-057`."
 
-Thông điệp mẫu không có IDs thực hay phê duyệt thực; khi triển khai phải dùng dữ liệu và nguồn đáng tin.
+Sample messages carry no real IDs or approvals; production implementations must use live trustworthy data and sources.
 
-## 25. Tạo dữ liệu policy và event record bằng YAML
+## 25. Modeling Policy and Event Records in YAML
 
-YAML sau là **mô hình minh họa để thiết kế**, không phải một policy hay record đã được phê duyệt. Các khoảng acknowledgment là **giả định**, không phải SLA chuẩn.
+The YAML below is an **illustrative design model**, not an approved policy or live record. Acknowledgment intervals are **hypothetical**, not standard SLAs.
 
 ```yaml
 policy:
@@ -893,20 +893,20 @@ event:
     verified_at: null
 ```
 
-### 25.1. Lưu ý về schema
+### 25.1. Schema Notes
 
-- `policy.status: DRAFT_FOR_APPROVAL` nghĩa là **chưa là policy đang áp dụng**.
-- `ack_target_minutes_example` là số giả định trong bài học.
-- `event.escalation_tier: E2` không tự chứng minh đã gửi hoặc đã có acknowledgment.
-- `assessment_status: FAIL` là ví dụ **confirmed control failure**; `evidence_limitations` ghi chưa có bằng chứng credential bị lạm dụng.
-- `evidence://` là references minh họa, **không phải artifacts có thật**.
-- `decision_requested` khác `decision_made`; một yêu cầu không phải phê duyệt.
-- `linked_incident_ref: null` không chứng minh không xảy ra sự cố; nó chỉ nói record chưa liên kết incident.
-- Record thật cần audit history, access controls, schema validation và các timestamps qua từng state transition.
+- `policy.status: DRAFT_FOR_APPROVAL` means **not yet an active policy**.
+- `ack_target_minutes_example` is a hypothetical classroom number.
+- `event.escalation_tier: E2` does not prove dispatch or acknowledgment occurred.
+- `assessment_status: FAIL` illustrates a **confirmed control failure**; `evidence_limitations` notes no evidence of credential misuse.
+- `evidence://` are illustrative references, **not real artifacts**.
+- `decision_requested` differs from `decision_made`; a request is not an approval.
+- `linked_incident_ref: null` does not prove no incident occurred; it only states no incident is linked yet.
+- Real records need audit history, access controls, schema validation, and timestamps across every state transition.
 
-## 26. Pseudocode kiểm điều kiện chuyển cấp
+## 26. Pseudocode for Evaluating Escalation Conditions
 
-Pseudocode này mô tả **logic điều phối**, không thao tác production và không thay incident/legal approval.
+This pseudocode depicts **orchestration logic**; it does not mutate production or replace incident/legal approvals.
 
 ```text
 input:
@@ -961,23 +961,23 @@ close_only_when_closure_criteria_are_met_and_verified()
 
 ### 26.1. Guardrails
 
-- Không để `COLLECTOR_ERROR` tự suy ra `INCIDENT_CONFIRMED`.
-- Không bỏ một `FAIL` đã xác nhận chỉ vì có thêm `UNKNOWN` ở assets khác.
-- Không tăng quyền cho collector hoặc tự chạy fix nguy hiểm khi bị 403.
-- Không tự cho `EXCEPTION_APPROVED` thành `PASS`.
-- Không auto-accept residual risk khi người nhận bấm ACK.
-- Không tự tạo legal notification từ một heuristic không có review/thẩm quyền.
-- Không tự đóng case khi chỉ có PR merge hoặc pipeline success.
-- Không ngưng escalation khẩn chỉ vì hệ thống ticket đang lỗi; cần fallback được duyệt.
+- Never let `COLLECTOR_ERROR` infer `INCIDENT_CONFIRMED`.
+- Never drop a confirmed `FAIL` just because other assets have `UNKNOWN`.
+- Never escalate collector privileges or run risky auto-fixes on 403 errors.
+- Never turn `EXCEPTION_APPROVED` into `PASS`.
+- Never auto-accept residual risk when recipients click ACK.
+- Never generate legal notifications from unreviewed heuristics without authority.
+- Never auto-close cases on PR merge or green pipelines alone.
+- Never halt urgent escalations because ticketing is down; maintain approved fallbacks.
 
-## 27. SQL read-only tìm escalation chưa acknowledgment hoặc quá hạn
+## 27. Read-Only SQL to Find Unacknowledged or Overdue Escalations
 
-Ví dụ giả định có hai bảng đã được quản trị:
+Hypothetical managed tables:
 
 - `escalation_cases(case_id, policy_tier, case_status, triggered_at, assigned_owner, acknowledged_at, decision_at)`.
 - `escalation_tier_policy(policy_tier, ack_target_minutes, active)`.
 
-Query PostgreSQL sau liệt kê các case **chưa acknowledged và có thể đã vượt deadline**, kể cả trường hợp **thiếu policy hoặc owner** để không bỏ qua vì join/filter.
+The PostgreSQL query below lists cases **unacknowledged and potentially overdue**, including rows **missing policy or owner** so joins/filters do not silently drop them.
 
 ```sql
 WITH active_cases AS (
@@ -1044,472 +1044,472 @@ ORDER BY
     case_id;
 ```
 
-### 27.1. Giới hạn của truy vấn
+### 27.1. Query Limitations
 
-- Query giả định **acknowledgment target tính bằng phút liên tục**. Nếu E1 dùng giờ làm việc, cần calendar và timezone/business-hours logic riêng; không dùng công thức này cho mọi tier.
-- `ack_target_minutes` chỉ có giá trị khi policy rule **được phê duyệt và đúng phiên bản**. Schema ví dụ chưa lưu policy version, effective date và route overrides.
-- Nếu case chưa được tạo vì rule không chạy, query **không thể thấy**; cần đối chiếu **source triggers vs escalation cases** và alert pipeline health.
-- Nếu `case_status` NULL, dùng `NOT IN` đơn độc có thể loại record; truy vấn minh họa **giữ lại và gắn nhãn `MISSING_CASE_STATUS`**. Hệ thống thật cần thêm constraint và data-quality checks để không phát sinh trường hợp này.
-- Một ACK có thể xảy ra sau deadline; truy vấn hiện phân loại `ACKNOWLEDGED`, không đánh dấu **late acknowledged**. Khi đo SLA cần so timestamps và lưu history.
-- Một case có owner và acknowledgment nhưng chưa quyết định vẫn có thể quá hạn **decision target**; cần query/metric khác.
-- `CANCELLED_APPROVED` không có nghĩa risk được khắc phục; phải giữ cancellation reason, authority, linked risk.
-- Query này **không tự gửi thông báo hoặc phê duyệt**; đó là logic kiểm toán minh họa.
+- Query assumes **acknowledgment targets in continuous minutes**. If E1 uses business hours, dedicated calendar and timezone/business-hours logic is required; do not apply one formula to all tiers.
+- `ack_target_minutes` holds only when policy rules are **approved and properly versioned**. The sample schema omits policy versions, effective dates, and route overrides.
+- If a case was never created because a rule failed to execute, this query **cannot see it**; reconcile **source triggers vs. escalation cases** and alert pipeline health.
+- When `case_status` is NULL, bare `NOT IN` drops the row; this illustrative query **retains and labels it `MISSING_CASE_STATUS`**. Production systems need constraints and data-quality checks preventing this state.
+- An ACK may occur past deadline; the query classifies `ACKNOWLEDGED` without flagging **late acknowledged**. SLA measurement requires comparing timestamps and storing history.
+- A case with an owner and acknowledgment yet no decision may still miss its **decision target**; track via separate queries/metrics.
+- `CANCELLED_APPROVED` does not mean risk was fixed; retain cancellation reasons, authority, and linked risks.
+- This query **does not dispatch notices or approvals**; it is illustrative audit logic.
 
-### 27.2. Mở rộng để kiểm coverage
+### 27.2. Extending for Coverage Audits
 
-Một audit chất lượng còn đối soát:
-1. **Số trigger events** đủ điều kiện trong kỳ.
-2. **Số cases** được tạo từ các events đó.
-3. **Số gửi thành công** qua route đúng.
-4. **Số ACK đúng hạn**.
-5. **Số quyết định đúng quyền**.
-6. **Số hành động đã re-test PASS**.
-7. **Số case có rủi ro chưa giải quyết**.
-8. **Số policy exceptions và fallback đã kích hoạt**.
+A quality audit also reconciles:
+1. Eligible **trigger events** in period.
+2. **Cases** created from those events.
+3. **Successful deliveries** on right routes.
+4. **On-time ACKs**.
+5. **Authorized decisions**.
+6. **Actions retested PASS**.
+7. **Cases with unresolved risk**.
+8. **Policy exceptions and fallback activations**.
 
-Không để query đẹp về các case hiện có che việc **những trigger chưa từng được biến thành case**.
+Never let tidy queries over existing cases conceal **triggers that never turned into cases**.
 
-## 28. Chuẩn hóa thông điệp escalation
+## 28. Standardizing Escalation Messages
 
-Một escalation phải **ngắn đủ để đọc nhanh**, nhưng không mất bằng chứng và giới hạn.
+An escalation must be **concise enough to read quickly** without losing evidence and limitations.
 
-### 28.1. Cấu trúc What – So what – Now what
+### 28.1. What – So What – Now What Structure
 
-**What — Quan sát**
-> “IAM permission review phát hiện service principal production có effective grant vượt baseline `IAM-LP-01` tại một account critical.”
+**What — Observation**
+> "IAM permission review found a production service principal holds effective grants exceeding baseline `IAM-LP-01` in a critical account."
 
-**So what — Rủi ro và độ tin cậy**
-> “Đây là control failure đã xác nhận trong scope kiểm; nguy cơ misuse ảnh hưởng dữ liệu khách hàng. Chưa có bằng chứng chứng minh đã bị khai thác; tình trạng các sessions liên quan còn cần kiểm.”
+**So what — Risk and confidence**
+> "This is a confirmed control failure within inspected scope; misuse could expose customer data. No evidence confirms exploitation yet; related session states still require verification."
 
-**Now what — Hành động/decision**
-> “Yêu cầu Identity Platform đánh giá và hạn chế quyền theo change process, chạy negative test và session review; Risk Owner xác định biện pháp tạm nếu deadline không đạt. Case owner cập nhật evidence trước kỳ phản hồi được duyệt.”
+**Now what — Action/decision**
+> "Identity Platform must evaluate and restrict grants via change process, run negative tests, and inspect sessions; Risk Owner must define temporary safeguards if the approved deadline is missed. Case owner updates evidence prior to the approved response checkpoint."
 
-### 28.2. Không được viết
+### 28.2. What Never to Write
 
-- “Hệ thống chắc chắn đã bị hack” khi chỉ thấy cấu hình sai.
-- “Không có rủi ro” khi dữ liệu thiếu.
-- “Đã khắc phục” khi chỉ đóng ticket.
-- “Tuân thủ 100%” vì có approved exception.
-- “Thời hạn pháp lý X giờ” khi applicability chưa được kiểm.
-- “Đã giao cho team khác” thay vì ghi ai đã **acknowledge ownership**.
+- "System was definitely hacked" when only misconfiguration is seen.
+- "Zero risk" when data is missing.
+- "Remediated" when a ticket merely closed.
+- "100% compliant" because an exception was approved.
+- "Legal deadline X hours" without checking applicability.
+- "Assigned to another team" instead of recording who **acknowledged ownership**.
 
-### 28.3. Thông điệp điều hành và bản kỹ thuật
+### 28.3. Executive vs. Technical Messages
 
-Một senior executive thường cần **business impact, evidence confidence, options, decision requested, deadline và owner**. Technical responders cần **asset IDs, logs, assertions và reproduction details**. Cần tách hai mức thông tin, cấp quyền phù hợp và liên kết cùng case ID.
+Senior executives typically need **business impact, evidence confidence, options, decision requested, deadlines, and owners**. Technical responders need **asset IDs, logs, assertions, and reproduction details**. Separate these two tiers with appropriate access controls linked to the same case ID.
 
-## 29. Trạng thái của escalation case và điều kiện đóng
+## 29. Escalation Case States and Closure Criteria
 
-Một case nên có state transitions minh bạch.
+Cases need transparent state transitions.
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `TRIGGER_RECORDED` | Có sự kiện/assessment đủ để xem rule |
-| `TRIAGE_IN_PROGRESS` | Đang xác định scope, confidence, impact |
-| `ESCALATION_REQUIRED` | Rule/authority xác nhận cần chuyển cấp |
-| `ROUTED` | Đã gửi tới recipient/kênh được quy định |
-| `AWAITING_ACK` | Chưa có acknowledgment theo định nghĩa |
-| `ACKNOWLEDGED` | Người nhận đã sở hữu bước tiếp theo |
-| `DECISION_PENDING` | Cần phê duyệt/điều phối |
-| `ACTION_IN_PROGRESS` | Containment/remediation/risk action đang làm |
-| `PENDING_VERIFICATION` | Đã có action nhưng chưa đủ evidence hiệu lực |
-| `RESOLVED_VERIFIED` | Điều kiện kết thúc đã được kiểm đạt |
-| `TRANSFERRED_LINKED` | Hồ sơ chuyển sang incident/risk/exception khác có ownership rõ |
-| `CANCELLED_WITH_RATIONALE` | Triage bác trigger/không còn phù hợp, có reviewer và evidence |
-| `REOPENED` | Evidence mới, drift hoặc relapse làm invalid kết luận |
-| `DEGRADED_ROUTING` | Không tới người nhận/kênh, cần fallback |
+| `TRIGGER_RECORDED` | Event/assessment sufficient to evaluate rules |
+| `TRIAGE_IN_PROGRESS` | Determining scope, confidence, impact |
+| `ESCALATION_REQUIRED` | Rule/authority confirms escalation needed |
+| `ROUTED` | Dispatched to specified recipients/channels |
+| `AWAITING_ACK` | Pending defined acknowledgment |
+| `ACKNOWLEDGED` | Recipient accepted ownership of next step |
+| `DECISION_PENDING` | Requires approval/coordination |
+| `ACTION_IN_PROGRESS` | Containment/remediation/risk action underway |
+| `PENDING_VERIFICATION` | Action taken yet insufficient effectiveness evidence |
+| `RESOLVED_VERIFIED` | Closure assertions verified passing |
+| `TRANSFERRED_LINKED` | Handed to incident/risk/exception workflow with clear ownership |
+| `CANCELLED_WITH_RATIONALE` | Triage refuted trigger/irrelevant, with reviewer and evidence |
+| `REOPENED` | New evidence, drift, or relapse invalidated conclusion |
+| `DEGRADED_ROUTING` | Failed to reach recipient/channel; fallback needed |
 
-### 29.1. Những điều không đủ để đóng
+### 29.1. Insufficient Conditions for Closure
 
-- Người nhận ACK.
-- Ticket được gán owner.
-- PR merge thành công.
-- Pipeline CI/CD xanh.
-- Vendor trả lời email.
-- Một ngoại lệ được phê duyệt.
-- Deadline được dời.
-- Incident được đóng hành chính khi finding control vẫn còn.
-- Không có alert mới trong lúc source logging bị lỗi.
+- Recipient ACKed.
+- Ticket assigned an owner.
+- PR merged cleanly.
+- CI/CD pipeline turned green.
+- Vendor replied by email.
+- An exception was approved.
+- Deadlines were extended.
+- Incident closed administratively while control findings persist.
+- Zero new alerts while log sources were down.
 
-### 29.2. Các kiểu kết thúc
+### 29.2. Closure Types
 
-**Risk resolved:** có remediation và verification phù hợp.
+**Risk resolved:** appropriate remediation and verification completed.
 
-**False trigger / no issue:** có bằng chứng hợp lệ bác giả định ban đầu, giữ timeline.
+**False trigger / no issue:** valid evidence refutes initial hypothesis; timeline retained.
 
-**Transferred:** issue chuyển sang incident/risk register với owner và deadlines, case escalation đóng về mặt điều phối **nhưng risk chưa biến mất**.
+**Transferred:** issue moved to incident/risk register with owners and deadlines; escalation case closes for routing **yet risk has not vanished**.
 
-**Risk accepted:** quyết định theo thẩm quyền và điều kiện cho phép; **control không tự PASS**.
+**Risk accepted:** authorized decision under permitted conditions; **control does not become PASS**.
 
-Mỗi closure reason phải được dùng đúng trong metrics và report, không trộn “transferred” vào “remediated”.
+Every closure reason must stay distinct in metrics and reports—never lump "transferred" into "remediated."
 
-## 30. Quản trị escalation policy theo thời gian
+## 30. Governing Escalation Policy Over Time
 
-Security assurance thay đổi cùng hệ thống và threat model. Rule được duyệt hôm nay có thể không còn phù hợp sau khi mở rộng cloud accounts hoặc thêm dữ liệu nhạy cảm.
+Security assurance evolves alongside systems and threat models. Rules approved today may cease fitting after adding cloud accounts or sensitive data.
 
-### 30.1. Khi nào review lại?
+### 30.1. When to Re-Review
 
-- Sau significant security incident hoặc near miss.
-- Sau release/platform change làm đổi controls/dependencies.
-- Sau drift/coverage failure làm mất khả năng phát hiện.
-- Khi risk appetite, BIA, service tier hoặc policy baseline đổi.
-- Khi onboarding vendor hoặc data processing purpose mới.
-- Sau khi một route/primary/deputy không đáp ứng.
-- Khi escalations quá nhiều/nhiễu khiến on-call fatigue.
-- Khi audits chỉ ra missed findings hoặc false PASS.
-- Khi deadline/contract obligation được cập nhật.
+- After significant security incidents or near misses.
+- After releases/platform changes altering controls/dependencies.
+- After drift/coverage failures causing lost visibility.
+- When risk appetite, BIA, service tiers, or policy baselines shift.
+- When onboarding new vendors or data-processing purposes.
+- When a route/primary/deputy fails to respond.
+- When noisy escalations drive on-call fatigue.
+- When audits uncover missed findings or false PASSes.
+- When deadlines/contractual obligations update.
 
-### 30.2. Versioned policy và historical reproducibility
+### 30.2. Versioned Policy and Historical Reproducibility
 
-Lưu:
-- Rule ID, policy version và effective date.
-- Owner/approver.
-- Thay đổi conditions/severity/recipient/deadline.
-- Impact analysis đối với open cases.
-- Quy tắc áp dụng cho events tới muộn.
-- Kết quả thử những scenarios quan trọng.
-- Approval/audit log.
+Retain:
+- Rule IDs, policy versions, and effective dates.
+- Owners/approvers.
+- Changes to conditions/severities/recipients/deadlines.
+- Impact analysis on open cases.
+- Rules for late-arriving events.
+- Test results across critical scenarios.
+- Approval/audit logs.
 
-Nếu một policy đổi ngưỡng hôm nay, không tự ghi lại toàn bộ lịch sử như thể rule mới đã áp dụng trong kỳ cũ. Có thể cần **restatement có revision** khi phát hiện lỗi, nhưng phải giữ căn cứ và timeline.
+If a threshold changes today, never rewrite history as if the new rule applied to past periods. When defects are discovered, publish **versioned restatements** while preserving rationale and timelines.
 
-## 31. Kiểm thử escalation như một control thực sự
+## 31. Testing Escalation Like a Real Control
 
-Một policy viết rất tốt vẫn có thể thất bại khi on-call contact hết hiệu lực, webhook hỏng hoặc người nhận không biết quyền của mình.
+Even a well-written policy fails if on-call contacts go stale, webhooks break, or recipients do not understand their authority.
 
-### 31.1. Ma trận kiểm thử
+### 31.1. Test Matrix
 
-| Test ID | Kịch bản | Expected |
+| Test ID | Scenario | Expected |
 |---|---|---|
-| `ESC-T01` | Critical hard gate FAIL | Case/tier/route đúng policy, không bị điểm tổng che |
-| `ESC-T02` | Evidence thiếu trên critical source | UNKNOWN + data-quality triage, không tự PASS |
-| `ESC-T03` | Confirmed low-impact routine finding | Vào E0/E1 đúng policy, không spam E3 |
-| `ESC-T04` | Suspected active compromise | Emergency/IR path hoạt động, ghi confidence |
-| `ESC-T05` | Primary không ACK đúng hạn | Deputy/fallback được kích hoạt và audit |
-| `ESC-T06` | Secondary cũng không phản hồi | Upward escalation/fallback không làm mất case |
-| `ESC-T07` | Event trùng từ hai collectors | Deduplicate nhưng giữ source IDs |
-| `ESC-T08` | Hai critical findings trên cùng service | Giữ impact riêng và aggregate có lý do |
-| `ESC-T09` | Exception hết hạn nhưng control chưa sửa | EXPIRED_UNRESOLVED → risk owner |
-| `ESC-T10` | PR merge nhưng re-test chưa chạy | PENDING_VERIFICATION, case không tự đóng |
-| `ESC-T11` | Case bị đóng nhầm, evidence mới FAIL | Reopen/linked record và escalation mới |
-| `ESC-T12` | Out-of-hours + timezone shift | On-call/fallback vẫn đến đúng người |
-| `ESC-T13` | Legal applicability chưa xác định | Consult legal/privacy, không bịa deadline |
-| `ESC-T14` | Collector mất quyền, không ghi events | Pipeline health alert và coverage gap |
-| `ESC-T15` | Database/routing service outage | Alternative notification path có kiểm thử |
-| `ESC-T16` | Customer data trong evidence attachment | Redaction/access controls trước khi chia sẻ |
+| `ESC-T01` | Critical hard gate FAILS | Case/tier/route match policy; never masked by aggregate scores |
+| `ESC-T02` | Evidence missing on critical source | UNKNOWN + data-quality triage; never auto-PASS |
+| `ESC-T03` | Confirmed low-impact routine finding | Routes to E0/E1 per policy; does not spam E3 |
+| `ESC-T04` | Suspected active compromise | Emergency/IR path activates; confidence recorded |
+| `ESC-T05` | Primary misses ACK deadline | Deputy/fallback activates and is audited |
+| `ESC-T06` | Secondary also unresponsive | Upward escalation/fallback prevents dropped cases |
+| `ESC-T07` | Duplicate events from two collectors | Deduplicated while retaining source IDs |
+| `ESC-T08` | Two critical findings on same service | Individual impacts preserved; justified aggregation |
+| `ESC-T09` | Exception expires while control remains unfixed | `EXPIRED_UNRESOLVED` → risk owner |
+| `ESC-T10` | PR merged yet retest unexecuted | `PENDING_VERIFICATION`; case stays open |
+| `ESC-T11` | Case closed erroneously; fresh evidence FAILS | Reopen/linked record and fresh escalation |
+| `ESC-T12` | Out-of-hours + timezone shift | On-call/fallback still reaches right person |
+| `ESC-T13` | Legal applicability undetermined | Consult legal/privacy; never fabricate deadlines |
+| `ESC-T14` | Collector loses permissions, emits no events | Pipeline health alert and coverage gap |
+| `ESC-T15` | Database/routing service outage | Tested alternative notification path works |
+| `ESC-T16` | Customer data inside evidence attachment | Redaction/access controls enforced prior to sharing |
 
-### 31.2. Có thể dùng tabletop nhưng không dừng ở đó
+### 31.2. Tabletops Are Useful, Not Sufficient Alone
 
-Tabletop kiểm **vai trò, thẩm quyền, lựa chọn và thông điệp**. Để chứng minh operating effectiveness của routing, cần **delivery/ACK drill, failover contact test**, record từ các cases thật, và kiểm expected vs observed. Một slide “đã thực hiện tabletop” không đủ chứng minh pager gửi tới người trực trong sự cố thật.
+Tabletops test **roles, authorities, choices, and messaging**. Proving routing operating effectiveness requires **delivery/ACK drills, failover contact tests**, records from real cases, and expected-vs.-observed checks. A slide saying "tabletop completed" does not prove pagers reach on-call responders during real incidents.
 
-### 31.3. Đảm bảo an toàn khi thử
+### 31.3. Ensuring Safety During Tests
 
-Không tạo incident thật hoặc làm hại production để kiểm escalation. Dùng synthetic events/canaries được phép, giới hạn blast radius, phối hợp SOC/on-call để tránh false incident, rồi ghi test tags và đánh giá kết quả trong phạm vi bài thử.
+Never manufacture real incidents or harm production to test escalations. Use authorized synthetic events/canaries, bound blast radius, coordinate with SOC/on-call to avoid false incidents, tag tests clearly, and evaluate outcomes strictly within test scope.
 
-## 32. Metrics đánh giá escalation program
+## 32. Metrics for Evaluating Escalation Programs
 
-Không nên đo chỉ bằng “số lần đã escalated”. Con số tăng có thể do rủi ro tăng hoặc do detection coverage tốt hơn.
+Never measure solely by "number of escalations sent." Higher counts can mean rising risk or better detection coverage.
 
-| Chỉ số | Cách định nghĩa gợi ý | Rủi ro diễn giải |
+| Metric | Suggested Definition | Interpretation Risk |
 |---|---|---|
-| **Trigger-to-case coverage** | Eligible triggers có case / tổng eligible triggers | Nếu trigger source mất, denominator thiếu |
-| **Routing correctness** | Cases gửi đúng role/tier / cases đã kiểm | Đúng kênh chưa chắc được đọc |
-| **Acknowledgment within target** | ACK đúng hạn / eligible cases | Cần timezone/calendar và missing states |
-| **Time to decision** | Decision time − trigger time trên cases hợp lệ | Median tốt có thể che tail rất lớn |
-| **Unacknowledged aging** | Thời gian cases chưa nhận | Không gộp với resolved |
-| **Fallback activation success** | Fallback đạt theo drill/case / số fallback hợp lệ | Có thể ít mẫu |
-| **Missed material escalations** | Material triggers không được chuyển đúng policy | Khó đo nếu không audit source độc lập |
-| **Unresolved risk past due** | High-impact cases vượt hạn xử lý theo policy | Không che bằng due-date extension |
-| **Evidence sufficiency at escalation** | Cases có provenance/scope/confidence đủ | Đủ metadata chưa chắc đúng |
-| **Verified action closure** | Cases có re-test PASS/closure đúng reason | ACK và ticket Done khác verified |
-| **False escalation / misrouting** | Cases bác trigger hoặc sai route có review | “Giảm số false” không được làm mất detection |
-| **Repeat/escalation bounce** | Cases phải chuyển nhiều vòng do owner không rõ | Tăng communication delay |
-| **Time to containment** | Trên incidents thuộc scope phù hợp | Không thay incident-specific metrics |
-| **Risk decision transparency** | Cases có decision owner/rationale/risk record | Người duyệt có thể không đúng thẩm quyền |
-| **Source health and unknowns** | Coverage/freshness của evidence sources | Không được coi thiếu nguồn là zero incidents |
+| **Trigger-to-case coverage** | Eligible triggers with cases / total eligible triggers | If trigger source dies, denominator shrinks |
+| **Routing correctness** | Cases routed to right role/tier / inspected cases | Right channel does not guarantee reading |
+| **Acknowledgment within target** | Timely ACKs / eligible cases | Requires timezone/calendar and missing-state handling |
+| **Time to decision** | Decision time − trigger time on valid cases | Good medians can hide huge tails |
+| **Unacknowledged aging** | Age of unacknowledged cases | Never merge with resolved |
+| **Fallback activation success** | Successful fallbacks in drills/cases / eligible fallbacks | Small sample sizes possible |
+| **Missed material escalations** | Material triggers un-escalated per policy | Hard to measure without independent source audits |
+| **Unresolved risk past due** | High-impact cases past policy deadlines | Never mask via due-date extensions |
+| **Evidence sufficiency at escalation** | Cases with adequate provenance/scope/confidence | Complete metadata does not guarantee accuracy |
+| **Verified action closure** | Cases with passing retest and right closure reason | ACK and ticket Done differ from verified |
+| **False escalation / misrouting** | Reviewed cases with refuted triggers or wrong routes | Cutting "false" alarms must not blind detection |
+| **Repeat/escalation bounce** | Cases bounced across teams due to unclear owners | Increases communication lag |
+| **Time to containment** | On applicable in-scope incidents | Does not replace incident-specific metrics |
+| **Risk decision transparency** | Cases with decision owner/rationale/risk record | Approvers may still lack authority |
+| **Source health and unknowns** | Coverage/freshness of evidence sources | Missing sources never equal zero incidents |
 
-### 32.1. Ví dụ số học
+### 32.1. Numerical Example
 
-Trong một quý giả định:
-- Có **80 eligible material triggers** được đối soát từ sources.
-- **76** được tạo case đúng; 4 bị missed.
-- Trong 76 cases, **68** có ACK đúng target theo lịch áp dụng.
-- **5** ACK trễ; **3** chưa ACK tại cutoff.
-- **50** hoàn tất action nhưng chỉ **39** có verification đạt; 11 còn pending.
-- **12** case chuyển tiếp sang incident/risk workflow, vẫn có owner.
-- **14** case khác đang xử lý.
+In a hypothetical quarter:
+- **80 eligible material triggers** reconciled from sources.
+- **76** properly generated cases; 4 missed.
+- Among 76 cases, **68** acknowledged within applicable policy targets.
+- **5** acknowledged late; **3** unacknowledged at cutoff.
+- **50** completed actions, yet only **39** passed verification; 11 remain pending.
+- **12** cases transferred to incident/risk workflows with owners.
+- **14** other cases remain in progress.
 
-Có thể báo:
+You can report:
 - **Trigger-to-case coverage:** 76/80 = **95%**.
-- **ACK đúng hạn trong cases đã tạo:** 68/76 ≈ **89,5%**.
-- **ACK trễ:** 5/76 ≈ **6,6%**.
-- **Chưa ACK:** 3/76 ≈ **3,9%**.
-- **Verified action closure:** 39/76 ≈ **51,3%** nếu định nghĩa denominator theo cases tạo trong kỳ.
+- **On-time ACK among created cases:** 68/76 ≈ **89.5%**.
+- **Late ACK:** 5/76 ≈ **6.6%**.
+- **Unacknowledged:** 3/76 ≈ **3.9%**.
+- **Verified action closure:** 39/76 ≈ **51.3%** if denominator is period-created cases.
 
-Các nhóm 68 + 5 + 3 = 76; 39 + 11 + 12 + 14 = 76 trong ví dụ phân loại lifecycle tại cutoff. **Không được mặc nhiên cộng nhóm “đã có action” với nhóm transferred nếu các tập có thể trùng**; ví dụ đã giả định các nhóm là rời nhau để luyện số học.
+In this lifecycle snapshot at cutoff, `68 + 5 + 3 = 76` and `39 + 11 + 12 + 14 = 76`. **Never automatically sum "actioned" and "transferred" if sets overlap**; this example assumed disjoint categories for arithmetic illustration.
 
-### 32.2. Không tối ưu “zero escalations”
+### 32.2. Do Not Optimize for "Zero Escalations"
 
-Một chương trình báo 0 escalations có thể vì controls tốt, nhưng cũng có thể vì:
-- Không có detector.
-- Collector down.
-- Mọi findings bị gán low severity.
-- Team ngại báo cáo.
-- Policy không có trigger cho unknowns.
-- Owner chuyển sai hoặc tự xóa tickets.
+A program reporting 0 escalations may have strong controls—or it may have:
+- No detectors.
+- Downed collectors.
+- All findings downgraded to low severity.
+- Fear of reporting.
+- Policies lacking triggers for unknowns.
+- Wrong owner routing or deleted tickets.
 
-Metric cần đi cùng **source health, sampling, independent audit và controls coverage**, không chỉ số lượng escalations.
+Pair metrics with **source health, sampling, independent audits, and control coverage**, never escalation counts alone.
 
-## 33. Case study: Mất audit coverage và release IAM trên dịch vụ critical
+## 33. Case Study: Audit Coverage Loss and IAM Release on a Critical Service
 
-**Bối cảnh giả định:** công ty vận hành một nền tảng giao dịch nhiều tenant. Dịch vụ `checkout` được BIA đánh giá critical; security objectives gồm **tenant isolation, least privilege, auditability và recoverability**.
+**Hypothetical context:** a company operates a multi-tenant transaction platform. Service `checkout` is rated critical by BIA; security objectives cover **tenant isolation, least privilege, auditability, and recoverability**.
 
-Một release mới thay IAM role và event pipeline. Chương trình assurance có hai nguồn tự động: cloud IAM collector và audit canary.
+A new release changes IAM roles and the event pipeline. The assurance program relies on two automated sources: a cloud IAM collector and an audit canary.
 
 ### 33.1. Timeline
 
-- **09:00:** release bắt đầu ở production canary.
-- **09:05:** IAM collector thấy role `svc-checkout` có permission rộng hơn baseline trên account `prod-a`.
-- **09:07:** collector đánh giá một control FAIL, source confidence high trong scope kiểm.
-- **09:09:** audit canary trên `prod-a` không thấy ở protected sink.
-- **09:11:** source health ghi collector audit đang mất access; chưa rõ sự kiện trong giai đoạn gap.
-- **09:12:** assurance engine tạo `F-IAM-021` và `F-AUDIT-008`, liên kết release.
-- **09:13:** đội release thấy overall deployment health xanh, đề xuất tăng canary 10% lên 50%.
-- **09:15:** hard-gate escalation policy chặn tăng traffic, gửi E2 tới Security/Risk Lead và change authority.
-- **09:18:** on-call nhận và mở joint triage; IAM team xem effective grants, SOC đánh giá evidence gap.
-- **09:22:** negative test được phép xác minh service role có một đường write không mong muốn; vẫn **chưa có bằng chứng bị khai thác**.
-- **09:27:** business owner đề nghị phục hồi release ngay; AppSec đề xuất feature disable hoặc safe rollforward.
-- **09:32:** change authority quyết định giữ canary, không mở traffic mới, đồng thời sửa permission và audit access.
-- **09:40:** IAM configuration patch được triển khai; release vẫn ở canary.
-- **09:48:** effective access tests đã PASS trên role được kiểm, session/token review còn đang thực hiện.
-- **10:02:** audit canary đến protected sink; evidence về khoảng gap trước đó vẫn chưa đầy đủ.
-- **10:10:** assurance reviewer nhận diện IAM re-test coverage chưa bao gồm một cross-account role; tổng control còn `UNKNOWN`.
-- **10:25:** team bổ sung cross-account test PASS, source health được khôi phục, risk review cập nhật.
-- **10:30:** security/change authority phê duyệt resume rollout theo điều kiện và monitoring; phần audit gap trong khoảng trước được theo dõi riêng.
+- **09:00:** release starts in production canary.
+- **09:05:** IAM collector detects role `svc-checkout` holds permissions wider than baseline on account `prod-a`.
+- **09:07:** collector evaluates control FAIL, high source confidence within inspected scope.
+- **09:09:** audit canary on `prod-a` fails to appear at protected sink.
+- **09:11:** source health reports the audit collector lost access; events during the gap remain unknown.
+- **09:12:** assurance engine opens `F-IAM-021` and `F-AUDIT-008`, linked to the release.
+- **09:13:** release team sees overall deployment health green and proposes expanding canary from 10% to 50%.
+- **09:15:** hard-gate escalation policy blocks traffic expansion, routing E2 to Security/Risk Lead and change authority.
+- **09:18:** on-call acknowledges and opens joint triage; IAM inspects effective grants, SOC assesses the evidence gap.
+- **09:22:** authorized negative test confirms the service role holds an unintended write path; **still no evidence of exploitation**.
+- **09:27:** business owner asks to restore release velocity immediately; AppSec proposes feature disablement or safe rollforward.
+- **09:32:** change authority decides to hold canary without expanding traffic while fixing permissions and audit access.
+- **09:40:** IAM configuration patch deploys; release remains in canary.
+- **09:48:** effective access tests PASS on inspected role; session/token review still underway.
+- **10:02:** audit canary reaches protected sink; evidence covering the prior outage window remains incomplete.
+- **10:10:** assurance reviewer spots IAM retest scope missed a cross-account role; overall control stays `UNKNOWN`.
+- **10:25:** team adds passing cross-account test, source health restores, risk review updates.
+- **10:30:** security/change authority approves resuming rollout conditionally with monitoring; prior audit outage gap tracked separately.
 
-Toàn bộ timeline là **giả lập phục vụ học tập**; không phải một incident thật, thời hạn chuẩn hoặc hướng dẫn thay đổi production.
+This entire timeline is **simulated for training**; it is neither a real incident, standard timeframe, nor production change guide.
 
-### 33.2. Nếu không có escalation policy
+### 33.2. Without an Escalation Policy
 
-- Deployment health xanh có thể khiến team mở traffic.
-- IAM control FAIL bị xem như một item checklist nhỏ.
-- Audit collector mất source làm dashboard “0 alerts” trông an toàn.
-- Service owner có thể quyết định dựa trên availability mà thiếu confidentiality risk.
-- Ticket được đóng ngay sau patch dù token/session và cross-account path chưa kiểm.
-- Assurance report sau cùng tuyên bố PASS mà không ghi khoảng thiếu log.
+- Green deployment health could have driven traffic expansion.
+- IAM control FAIL treated as a minor checklist item.
+- Lost audit collector makes a "0 alerts" dashboard look safe.
+- Service owner might decide based solely on availability, missing confidentiality risk.
+- Tickets close right after patching while token/session and cross-account paths go untested.
+- Final assurance report declares PASS while omitting the log outage.
 
-### 33.3. Escalation đúng cách phải làm gì?
+### 33.3. What Proper Escalation Achieves
 
-| Thành phần | Quyết định/hoạt động |
+| Component | Decision / Activity |
 |---|---|
 | Trigger | Mandatory IAM hard-gate FAIL + audit source UNKNOWN |
 | Scope | Checkout production canary, account `prod-a`, dependencies |
 | Confidence | IAM violation confirmed; misuse unknown; audit gap confirmed |
 | Routing | Security risk lead, change authority, IAM/SOC/AppSec |
-| Urgency | Material change đang rollout, cần giữ blast radius |
-| Initial action | Hold rollout, xác minh effective access và nguồn audit |
-| Decision | Safe remediation path có approvals, không tự rollback vào bản yếu |
-| Evidence | IAM policy/effective permissions, negative tests, audit canary, release IDs |
-| Follow-up | Session/token review, cross-account checks, log gap investigation |
-| Closure | Re-test đủ scope và risk review; giữ case gap còn UNKNOWN nếu cần |
-| Monitoring | Policy drift, audit health, canary outcome và release gates |
+| Urgency | Material change rolling out; must contain blast radius |
+| Initial action | Hold rollout, verify effective access and audit sources |
+| Decision | Approved safe remediation path, avoiding blind rollback to weaker version |
+| Evidence | IAM policies/effective permissions, negative tests, audit canaries, release IDs |
+| Follow-up | Session/token review, cross-account checks, log-gap investigation |
+| Closure | Full-scope retests and risk review; keep historical gap UNKNOWN if needed |
+| Monitoring | Policy drift, audit health, canary outcomes, release gates |
 
-### 33.4. Ba kết luận khác nhau
+### 33.4. Three Distinct Conclusions
 
-**Đã xác nhận:** quyền hiệu lực vượt baseline trong test scope và audit collector không thấy event trong gap được kiểm.
+**Confirmed:** effective privileges exceeded baseline in tested scope, and audit collector missed events during the checked gap.
 
-**Chưa biết:** có ai đã sử dụng quyền sai hay không, mức data impact thực tế và sự kiện nào bị bỏ trong giai đoạn thiếu log.
+**Unknown:** whether anyone abused the excessive privilege, actual data impact, and what events were lost during the outage window.
 
-**Đã xử lý có bằng chứng:** permission và audit path được sửa trên scope kiểm; một số câu hỏi quá khứ có thể vẫn cần điều tra, không tự biến thành PASS.
+**Treated with evidence:** permissions and audit path fixed within tested scope; historical questions may still require investigation rather than turning into PASS.
 
-### 33.5. Bài học
+### 33.5. Lesson
 
-Một escalation có hiệu quả **đã thay đổi quyết định rollout** trên cơ sở control evidence, không chỉ tạo thêm thông báo. Nó xác định **owner, thẩm quyền, scope, điều kiện nghiệm thu và residual risk**. Đó chính là giá trị của assurance program design.
+Effective escalation **changed the rollout decision** based on control evidence rather than merely generating another notification. It established **owners, authorities, scope, acceptance criteria, and residual risk**. That is the core value of assurance program design.
 
-## 34. Case study: DR drill FAIL và escalation bị giữ ở hàng đợi thường
+## 34. Case Study: DR Drill FAILS Yet Escalation Sits in Routine Queue
 
-**Bối cảnh giả lập:** dịch vụ thanh toán có RTO mục tiêu 45 phút theo BIA nội bộ. Bài DR exercise báo “runbook executed” và được đánh dấu hoàn thành trong checklist.
+**Hypothetical context:** a payment service has a 45-minute RTO target under internal BIA. A DR exercise reports "runbook executed" and gets marked complete on a checklist.
 
-Chi tiết:
-- VM/API bắt đầu phản hồi sau 28 phút.
-- Data reconciliation lỗi vì payment queue replay trùng.
-- KMS access ở recovery region cần manual emergency grant.
-- Minimum payment business journey ổn định sau 86 phút.
-- Audit source từ recovery site chỉ onboard sau khi hoàn tất test.
-- DR owner đưa finding vào backlog với priority medium vì “dịch vụ vẫn đang production healthy”.
+Details:
+- VM/API began responding after 28 minutes.
+- Data reconciliation failed due to duplicate payment queue replay.
+- KMS access in the recovery region needed manual emergency grants.
+- Minimum payment business journey stabilized at 86 minutes.
+- Audit sources from the recovery site were onboarded only after the test finished.
+- DR owner put the finding in backlog at medium priority because "production is healthy."
 
-### 34.1. Sai ở đâu?
+### 34.1. Where Did It Go Wrong?
 
-- Mục tiêu **business recovery** chưa đạt; chỉ API health tốt.
-- Data integrity và audit security gates không đạt trong bài test.
-- Finding liên quan một **service critical**, không thể đánh giá chỉ theo tình trạng production hiện tại.
-- Checklist “đã diễn tập” không chứng minh **readiness**.
-- Không có risk decision hoặc mốc integrated re-test.
+- **Business recovery** goal failed; only API health was fast.
+- Data integrity and audit security gates failed during the test.
+- Finding affects a **critical service** and cannot be downgraded merely because production is currently healthy.
+- "Drill executed" checklists do not prove **readiness**.
+- Lacked risk decisions or integrated retest milestones.
 
-### 34.2. Escalation phù hợp
+### 34.2. Appropriate Escalation
 
-- Assurance reviewer ghi **test failure** theo assertion về RTO, integrity, audit/KMS.
-- Business/DR owner đánh giá mức tác động và dependencies.
-- Chuyển cấp tới BCP/risk leadership theo ngưỡng đã phê duyệt, nêu một rủi ro khả năng khôi phục chưa đạt.
-- Data/platform teams tạo remediation actions có owner/deadline.
-- Xác định compensating/degraded mode trong thời gian chờ sửa theo đúng thẩm quyền.
-- Chạy lại **integrated DR drill**, không chỉ recheck VM.
-- Báo kết quả có actual timeline và evidence, không chỉ checklist xanh.
+- Assurance reviewer records **test failures** against RTO, integrity, and audit/KMS assertions.
+- Business/DR owner evaluates impact and dependencies.
+- Escalate to BCP/risk leadership per approved thresholds, noting unachieved recovery readiness risk.
+- Data/platform teams create remediation actions with owners/deadlines.
+- Define compensating/degraded modes pending fixes with proper authority.
+- Re-run **integrated DR drills**, not just VM checks.
+- Report actual timelines and evidence, never just green checklists.
 
-### 34.3. Không thổi phồng thành sự cố thật
+### 34.3. Do Not Inflate into a Live Incident
 
-Một DR drill FAIL cho thấy **rủi ro sẵn sàng phục hồi**, không tự chứng minh production đang bị tấn công hoặc outage. Escalation phải phản ánh đúng bản chất, nhưng không giảm nhẹ chỉ vì chưa xảy ra sự cố thật.
+A failed DR drill reveals **recovery readiness risk**, not a live production attack or outage. Escalations must reflect actual nature without downplaying risk just because no live outage occurred yet.
 
-## 35. Bài tập thực hành: Thiết kế escalation policy
+## 35. Practical Exercise: Designing an Escalation Policy
 
-**Tình huống:** một tổ chức triển khai continuous security assurance cho 30 business services, trong đó 8 critical. Quy trình hiện tại chỉ gửi email cho control owner và không có tier, deputy, acknowledgment hoặc exception aging.
+**Scenario:** an enterprise runs continuous security assurance across 30 business services, 8 of which are critical. Current workflows merely email control owners without tiers, deputies, acknowledgments, or exception aging.
 
-Các tình huống giả định:
+Hypothetical scenarios:
 
-| Mã | Tín hiệu |
+| Code | Signal |
 |---|---|
-| A | Một negative test xác nhận cross-tenant read trong release canary của dịch vụ critical |
-| B | Cloud account mới chưa onboard audit, chưa xác định có hành vi sai |
-| C | Finding mức thấp trên staging có owner và remediation đúng hạn |
-| D | High-impact privileged grant trên production được xác minh, chưa có dấu hiệu misuse |
-| E | Exception cho một legacy service hết hạn hôm qua, control còn lệch baseline |
-| F | Security scanner bị skip nhưng CI pipeline tổng thể báo thành công và release đang chuẩn bị triển khai |
-| G | Vendor xử lý dữ liệu nhạy cảm thông báo incident nhưng chưa nêu customer scope |
-| H | DR drill critical service mất 90 phút, target RTO 60 phút, thiếu integrity check |
-| I | Primary on-call không ACK sau deadline nội bộ; deputy contact trong registry đã lỗi thời |
-| J | Audit collector không có events hai ngày do lỗi 403 nhưng dashboard ghi zero incidents |
-| K | Một finding được đánh dấu fixed sau PR merge, chưa re-test runtime |
-| L | Một nguồn alert báo nghi token misuse; forensic scope chưa xác định |
-| M | Risk owner yêu cầu chấp nhận rủi ro thay vì sửa, nhưng exception ảnh hưởng nghĩa vụ hợp đồng |
-| N | Một alert bị lặp 100 lần do collector replay cùng source_event_id |
-| O | CISO đang họp nhưng một data-integrity hard gate FAIL trên dịch vụ thanh toán |
+| A | Negative test confirms cross-tenant read in canary release of a critical service |
+| B | New cloud account lacks audit onboarding; no confirmed malicious activity |
+| C | Low-severity staging finding with owner and on-time remediation |
+| D | High-impact production privileged grant verified; no signs of misuse |
+| E | Exception for a legacy service expired yesterday; control still deviates from baseline |
+| F | Security scanner skipped while overall CI pipeline reports success and release awaits deploy |
+| G | Sensitive-data vendor notifies of an incident without specifying customer scope |
+| H | Critical-service DR drill took 90 minutes vs. 60-minute RTO target, lacking integrity checks |
+| I | Primary on-call misses internal ACK deadline; registry deputy contact is stale |
+| J | Audit collector has zero events for two days due to 403 error while dashboard shows zero incidents |
+| K | Finding marked fixed after PR merge; runtime retest not yet run |
+| L | Alert source reports suspected token misuse; forensic scope undetermined |
+| M | Risk owner requests risk acceptance instead of fixing, yet exception impacts contractual obligations |
+| N | One alert repeats 100 times due to collector replaying same `source_event_id` |
+| O | CISO is in a meeting while a data-integrity hard gate FAILS on the payment service |
 
-### 35.1. Nhiệm vụ
+### 35.1. Tasks
 
-1. Với A–O, xác định **trigger, evidence confidence, impact, urgency** và phân loại route minh họa E0–E3, có giả định rõ.
-2. Phân biệt tín hiệu nào nên kích hoạt **incident response**, tín hiệu nào chỉ là **assurance/risk escalation** và trường hợp phải làm đồng thời.
-3. Thiết kế **ít nhất 10 escalation rules**, mỗi rule có condition, scope, tier, owner, ack target và fallback.
-4. Tạo **RACI** cho assurance reviewer, control owner, IR, change authority, risk owner và legal/privacy.
-5. Tạo **case record** cho A có expected/observed, asset/release IDs, source, timestamps, evidence limitations và decision requested.
-6. Với B/J, giải thích tại sao thiếu audit có thể khiến **logging control FAIL** nhưng các claims về hành vi attacker vẫn **UNKNOWN**.
-7. Với E/M, phân biệt **expired exception, renewal, risk acceptance và compliance obligation**.
-8. Với F, thiết kế **hold-the-line security gate** không tự chuyển skipped test thành PASS.
-9. Với G, thiết kế **vendor + IR + privacy/legal + business** routing, giữ mức “scope unknown”.
-10. Với H, viết executive escalation brief tách **runbook executed**, **RTO FAIL**, **integrity UNKNOWN** và quyết định cần.
-11. Với I/O, xây fallback tree có primary, deputy, tertiary, emergency path và out-of-hours handling.
-12. Với K, nêu bằng chứng cần có để chuyển `PENDING_VERIFICATION` sang `RESOLVED_VERIFIED`.
-13. Với N, đề xuất deduplication theo `source_event_id` nhưng không xóa distinct affected assets hoặc incidents.
-14. Thiết kế ít nhất 8 **negative-path tests** cho routing/ACK, missing source, deadline, wrong authority và duplicate events.
-15. Đề xuất dashboard có **trigger-to-case coverage, on-time acknowledgment, open critical risks, verified closure và data source health**.
-16. Với số liệu ví dụ 80 eligible triggers, 76 cases và 68 ACK đúng hạn, tính đúng hai tỷ lệ; nêu lý do không gọi đó là “tỷ lệ security compliant”.
-17. Viết mẫu YAML cho policy E2 và một event record ở `AWAITING_ACK`, không tự tạo phê duyệt.
-18. Soạn một executive brief 200–300 từ, trong đó có **what / so what / now what**, degree of confidence, deadline và owner.
-19. Thiết kế điều kiện **close và reopen** cho vấn đề IAM đã khắc phục nhưng evidence mới cho thấy cross-account trust còn quyền.
-20. Nêu cách **review policy sau near miss** khi issue critical không được chuyển cấp vì rule chỉ dựa trên “tỷ lệ checklist PASS”.
+1. For A–O, identify **trigger, evidence confidence, impact, urgency**, and classify under illustrative routes E0–E3 with clear assumptions.
+2. Distinguish which signals trigger **incident response**, which are purely **assurance/risk escalations**, and which demand both concurrently.
+3. Design **at least 10 escalation rules**, each with condition, scope, tier, owner, ack target, and fallback.
+4. Build a **RACI** for assurance reviewer, control owner, IR, change authority, risk owner, and legal/privacy.
+5. Create a **case record** for A with expected/observed, asset/release IDs, sources, timestamps, evidence limitations, and decision requested.
+6. For B/J, explain why missing audits can make the **logging control FAIL** while attacker-behavior claims remain **UNKNOWN**.
+7. For E/M, distinguish **expired exceptions, renewals, risk acceptance, and compliance obligations**.
+8. For F, design a **hold-the-line security gate** that never turns skipped tests into PASS.
+9. For G, design **vendor + IR + privacy/legal + business** routing while keeping "scope unknown."
+10. For H, write an executive escalation brief separating **runbook executed**, **RTO FAIL**, **integrity UNKNOWN**, and needed decisions.
+11. For I/O, build a fallback tree with primary, deputy, tertiary, emergency paths, and out-of-hours handling.
+12. For K, specify evidence needed to move from `PENDING_VERIFICATION` to `RESOLVED_VERIFIED`.
+13. For N, propose deduplication by `source_event_id` without erasing distinct affected assets or incidents.
+14. Design at least 8 **negative-path tests** for routing/ACK, missing sources, deadlines, wrong authority, and duplicate events.
+15. Propose a dashboard showing **trigger-to-case coverage, on-time acknowledgment, open critical risks, verified closure, and data-source health**.
+16. With 80 eligible triggers, 76 cases, and 68 on-time ACKs, compute both percentages and explain why neither is a "security compliance rate."
+17. Write a YAML policy for E2 and an event record in `AWAITING_ACK` without fabricating approvals.
+18. Draft a 200–300 word executive brief containing **what / so what / now what**, confidence level, deadlines, and owners.
+19. Design **close and reopen** criteria for a fixed IAM issue where fresh evidence reveals lingering cross-account trust privileges.
+20. Explain how to **review policy after a near miss** when a critical issue escaped escalation because rules checked only "checklist PASS percentage."
 
-### 35.2. Gợi ý tự đánh giá
+### 35.2. Self-Assessment Key
 
-- **A:** hard gate FAIL, có thể cần hold rollout và incident assessment; chưa tự xác nhận customer breach.
-- **B:** coverage gap, phải xác minh và đánh giá criticality, không tự nói có attack.
-- **C:** routine action nếu thật sự low-risk và trong phạm vi xử lý.
-- **D:** material IAM control failure cần risk/security review, không suy misuse.
-- **E:** expiry không tự giải quyết control; cần risk/exception owner và deadline.
-- **F:** security test `NOT_TESTED` theo policy; không dùng pipeline overall success thay gate.
-- **G:** vendor declaration có hạn chế, customer impact chưa biết; không tự công bố dữ liệu đã lộ.
-- **H:** RTO là 90 > 60 trong giả định; cần integrated business/security re-test.
-- **I/O:** không để escalation ngừng vì một cá nhân vắng; fallback có audit.
+- **A:** hard gate FAIL; may require rollout hold and incident assessment; do not declare confirmed customer breach yet.
+- **B:** coverage gap; verify and assess criticality; never assert an attack occurred.
+- **C:** routine action if genuinely low-risk and within handling bounds.
+- **D:** material IAM control failure needing risk/security review; do not assume misuse.
+- **E:** expiry does not resolve the control; needs risk/exception owner and deadline.
+- **F:** security test `NOT_TESTED` per policy; never substitute overall pipeline success for gate.
+- **G:** vendor notice is limited, customer impact unknown; never declare data leaked prematurely.
+- **H:** RTO is 90 > 60 in hypothesis; needs integrated business/security retest.
+- **I/O:** never let escalations stall because one individual is away; fallbacks must be audited.
 - **J:** missing logs ≠ zero events.
-- **K:** PR merge khác re-test PASS.
-- **L:** suspected token misuse có thể cần triage nhanh và preservation.
-- **M:** risk acceptance nội bộ không tự thay đổi hợp đồng.
-- **N:** dedupe không che nhiều incidents/affected scopes.
-- **Tỷ lệ:** 76/80 = 95% trigger-to-case; 68/76 ≈ 89,5% ACK đúng hạn trên cases đã tạo.
+- **K:** PR merge differs from passing retest.
+- **L:** suspected token misuse may need rapid triage and preservation.
+- **M:** internal risk acceptance does not alter contracts.
+- **N:** dedupe must not mask distinct incidents/affected scopes.
+- **Rates:** 76/80 = 95% trigger-to-case; 68/76 ≈ 89.5% on-time ACK on created cases.
 
-Một bài làm tốt phải **ra được quyết định có trách nhiệm**, không chỉ phân màu các alert.
+Strong answers must **drive accountable decisions**, not merely color-code alerts.
 
-## 36. Những anti-pattern trong thiết kế escalation
+## 36. Anti-Patterns in Escalation Design
 
-1. **Mọi cảnh báo đều đến CISO:** gây alert fatigue và chậm xử lý sự kiện thật.
-2. **Không có ngưỡng theo risk:** severity dựa tên team hoặc cảm nhận.
-3. **Chỉ dựa điểm % checklist:** một hard gate FAIL bị che.
-4. **Không phân biệt FAIL/UNKNOWN:** thiếu bằng chứng bị coi an toàn hoặc breach chắc chắn.
-5. **Không có expected population:** cloud account/cluster mới bị bỏ.
-6. **Không có acknowledgment:** gửi tin xong coi như xử lý.
-7. **ACK tự đóng issue:** rủi ro còn tồn tại nhưng dashboard xanh.
-8. **Chỉ có một người nhận:** người vắng làm route chết.
-9. **Deputy contact stale:** backup tồn tại trên giấy.
-10. **Không có out-of-hours policy:** sự cố critical chờ tới giờ làm việc.
-11. **Không tách urgency với impact:** case cần phản ứng nhanh bị trì hoãn.
-12. **Không ghi confidence:** suspected issue được kể như confirmed breach.
-13. **Không có decision rights:** người nhận không có quyền xử lý.
-14. **Không tách notification và approval:** email được hiểu là chấp thuận.
-15. **Chỉ chuyển technical ticket:** thiếu risk/business owner khi cần trade-off.
-16. **Quên incident activation:** chỉ xử lý như finding backlog dù có active compromise.
-17. **Tự quy định deadline pháp lý chung:** sai applicability và nghĩa vụ.
-18. **Không link vendor/customer controls:** third-party issue mất owner.
-19. **Không ghi policy version:** lịch sử khó tái lập.
-20. **Ngưỡng hardcode không có phê duyệt:** quyết định không phù hợp appetite.
-21. **Làm đẹp thời gian bằng cách đổi detected_at:** metric không đáng tin.
-22. **Bỏ cases missing timestamp/owner khỏi report:** under-escalation bị che.
-23. **Không đối soát event sources với cases:** những trigger không sinh ticket biến mất.
-24. **Tự auto-close sau PR merge:** chưa chứng minh operating effectiveness.
-25. **Gia hạn exception/due date để né escalation:** overdue thực bị xóa.
-26. **Không giữ source health:** thiếu logs được coi zero attacks.
-27. **Không tách current risk khỏi closure hành chính:** transferred case bị tính mitigated.
-28. **Không có communication classification:** evidence nhạy cảm bị gửi rộng.
-29. **Không giữ negative evidence:** case investigation không minh bạch.
-30. **Không theo dõi decisions:** nhận cảnh báo nhưng không biết quyết định nào.
-31. **Không kiểm dead-letter/retry/fallback:** route lỗi âm thầm.
-32. **Không test chính escalation policy:** sơ đồ đẹp nhưng không vận hành.
-33. **Không review sau incident/near miss:** lặp lại missed escalation.
-34. **Chỉ đo số lần gửi page:** không đo risk reduction hay re-test.
-35. **Không cho phép manual override có audit:** rule thiếu case bất thường.
-36. **Cho phép override không điều kiện:** mọi người có thể giảm tier để né trách nhiệm.
+1. **Routing every alert to the CISO:** causes alert fatigue and slows real incident response.
+2. **No risk-based thresholds:** severity driven by team names or gut feelings.
+3. **Relying solely on checklist % scores:** masks individual hard-gate FAILs.
+4. **Failing to separate FAIL from UNKNOWN:** missing evidence treated as safe or guaranteed breach.
+5. **No expected population:** new cloud accounts/clusters omitted.
+6. **No acknowledgment:** sending messages mistaken for handling.
+7. **ACK auto-closes issues:** risk persists while dashboards go green.
+8. **Single recipient only:** one absence kills the route.
+9. **Stale deputy contacts:** backups exist only on paper.
+10. **No out-of-hours policy:** critical incidents wait for office hours.
+11. **Conflating urgency with impact:** fast-moving issues stall.
+12. **Omitting confidence:** suspected issues reported as confirmed breaches.
+13. **Lacking decision rights:** recipients lack authority to act.
+14. **Conflating notifications with approvals:** emails treated as consent.
+15. **Technical-only ticketing:** omits risk/business owners when trade-offs exist.
+16. **Forgetting incident activation:** treating active compromise as backlog findings.
+17. **Inventing universal legal deadlines:** wrong applicability and obligations.
+18. **Failing to link vendor/customer controls:** third-party issues become ownerless.
+19. **Not recording policy versions:** history unreproducible.
+20. **Hardcoding thresholds without approval:** decisions misaligned with appetite.
+21. **Massaging times by editing `detected_at`:** untrustworthy metrics.
+22. **Dropping cases missing timestamps/owners from reports:** under-escalation masked.
+23. **Not reconciling event sources with cases:** un-ticketed triggers vanish.
+24. **Auto-closing after PR merges:** operating effectiveness unproven.
+25. **Extending exceptions/due dates to dodge escalation:** real overdue items erased.
+26. **Ignoring source health:** missing logs treated as zero attacks.
+27. **Conflating live risk with administrative closure:** transferred cases counted mitigated.
+28. **Lacking communication classification:** sensitive evidence broadcast widely.
+29. **Dropping negative evidence:** investigations lack transparency.
+30. **Not tracking decisions:** alerts received with unknown decisions.
+31. **Not checking dead-letter/retry/fallbacks:** routes silently break.
+32. **Never testing escalation policy itself:** pretty diagrams fail in live runs.
+33. **No post-incident/near-miss reviews:** missed escalations repeat.
+34. **Counting pages sent only:** ignores risk reduction and retests.
+35. **Forbidding audited manual overrides:** rules miss unusual cases.
+36. **Allowing unconditional overrides:** teams downgrade tiers to dodge accountability.
 
-## 37. Checklist thiết kế và vận hành escalation
+## 37. Escalation Design and Operations Checklist
 
-### 37.1. Trước khi triển khai
+### 37.1. Pre-Deployment
 
-- [ ] Security objectives, hard gates và risk appetite đã có nguồn phê duyệt.
-- [ ] Scope/business service/asset population rõ và có owner.
-- [ ] Triggers có logic và nguồn evidence phù hợp.
-- [ ] Severity, urgency, confidence và materiality được tách.
-- [ ] PASS/FAIL/UNKNOWN/NOT_TESTED/EXCEPTION có ngữ nghĩa nhất quán.
-- [ ] Primary/deputy/on-call/tertiary và authority đã định danh.
-- [ ] Acknowledgment, decision và remediation deadlines rõ clock/calendar.
-- [ ] Có emergency, incident, compliance/legal, vendor và DR branching.
-- [ ] Communication channels có phân quyền, audit và fallback.
-- [ ] Policy có ID/version/effective date/reviewer.
-- [ ] Rule có điều kiện xử lý missing fields, duplicates và telemetry loss.
-- [ ] Đã test cả failure paths và out-of-hours cases.
+- [ ] Security objectives, hard gates, and risk appetite have approved sources.
+- [ ] Scope/business services/asset populations are clear and owned.
+- [ ] Triggers have sound logic and evidence sources.
+- [ ] Severity, urgency, confidence, and materiality separated.
+- [ ] PASS/FAIL/UNKNOWN/NOT_TESTED/EXCEPTION share consistent semantics.
+- [ ] Primary/deputy/on-call/tertiary and authorities identified.
+- [ ] Acknowledgment, decision, and remediation deadlines clarify clocks/calendars.
+- [ ] Emergency, incident, compliance/legal, vendor, and DR branches exist.
+- [ ] Communication channels are access-controlled, audited, and backed by fallbacks.
+- [ ] Policies carry ID/version/effective date/reviewer.
+- [ ] Rules handle missing fields, duplicates, and telemetry loss.
+- [ ] Failure paths and out-of-hours scenarios tested.
 
-### 37.2. Khi escalation xảy ra
+### 37.2. When Escalation Occurs
 
-- [ ] Event/assessment có source, IDs, time, scope và confidence.
-- [ ] Control/requirement, expected/observed và evidence refs được liên kết.
-- [ ] Tác động và unknowns được nói rõ, không suy diễn.
-- [ ] Case owner/routing/tier đúng policy.
-- [ ] Có ACK của người nhận, không chỉ delivered.
-- [ ] Quyết định ghi thẩm quyền, phương án và trade-offs.
-- [ ] Emergency containment không bị chờ giấy tờ khi đã được ủy quyền.
-- [ ] Remediation có owner, due, acceptance/re-test criteria.
-- [ ] Nếu quá hạn/no response, fallback kích hoạt đúng.
-- [ ] Incidents, exceptions, risks và findings liên kết hai chiều.
+- [ ] Event/assessment carries source, IDs, time, scope, and confidence.
+- [ ] Control/requirement, expected/observed, and evidence refs linked.
+- [ ] Impact and unknowns clearly stated without speculation.
+- [ ] Case owner/routing/tier match policy.
+- [ ] Recipient ACK obtained, not merely delivery confirmation.
+- [ ] Decisions record authority, options, and trade-offs.
+- [ ] Authorized emergency containment never waits on paperwork.
+- [ ] Remediation has owner, due date, and acceptance/retest criteria.
+- [ ] On overdue/non-response, fallback triggers properly.
+- [ ] Incidents, exceptions, risks, and findings link bidirectionally.
 
-### 37.3. Khi kết thúc và báo cáo
+### 37.3. At Closure and Reporting
 
-- [ ] Closure reason phân biệt resolved, false trigger, transferred, risk accepted.
-- [ ] Control đã được re-test đúng scope/baseline hoặc vẫn được gắn UNKNOWN/FAIL.
-- [ ] Residual risk có owner và điều kiện giám sát.
-- [ ] Không ghi đè lịch sử, ACK/decision/evidence còn audit được.
-- [ ] Trigger-to-case coverage được kiểm với nguồn độc lập.
-- [ ] Dashboard công bố N, thời gian, deadline, overdue và confidence.
-- [ ] Material cases nổi bật dù tỷ lệ tổng xanh.
-- [ ] Review policy/routing sau near miss hoặc thay đổi đáng kể.
-- [ ] Reopen khi drift, threat/evidence mới hoặc quyết định cũ không còn phù hợp.
+- [ ] Closure reasons distinguish resolved, false trigger, transferred, risk accepted.
+- [ ] Controls retested against right scope/baseline or kept UNKNOWN/FAIL.
+- [ ] Residual risk has owner and monitoring conditions.
+- [ ] History preserved intact; ACK/decisions/evidence auditable.
+- [ ] Trigger-to-case coverage reconciled against independent sources.
+- [ ] Dashboards disclose N, durations, deadlines, overdue items, and confidence.
+- [ ] Material cases remain prominent even when aggregate percentages are green.
+- [ ] Policies/routing reviewed after near misses or significant changes.
+- [ ] Reopen on drift, new threats/evidence, or invalidated decisions.
 
-## 38. Tổng kết
+## 38. Summary
 
-**Xác định escalation** là thiết kế **cơ chế đưa đúng vấn đề bảo mật và khoảng trống bằng chứng tới đúng người có quyền xử lý/quyết định, vào đúng thời điểm, theo quy trình có thể kiểm chứng**. Một hệ thống security assurance giỏi phát hiện nhưng không chuyển cấp được rủi ro trọng yếu sẽ vẫn thất bại ở mục tiêu bảo vệ nghiệp vụ.
+**Defining escalation** means designing **mechanisms that route the right security issues and evidence gaps to the right people holding remediation or decision authority, at the right time, through verifiable workflows**. A security assurance system that excels at detection yet fails to escalate material risks still fails its business-protection goal.
 
-Trong `SECURITY_SECURITY_ASSURANCE`, escalation phải bắt đầu từ **business/security objectives và evidence**, không từ màu dashboard. Nó cần phân biệt **control FAIL, evidence UNKNOWN, incident nghi ngờ, ngoại lệ hết hạn, remediation quá hạn và nghĩa vụ phải đánh giá**; xác định **severity, urgency, confidence, owner, authority, communication, acknowledgment và fallback**; rồi dẫn đến **quyết định có trách nhiệm, khắc phục, re-test và theo dõi residual risk**.
+In `SECURITY_SECURITY_ASSURANCE`, escalation must start from **business/security objectives and evidence**, never dashboard colors. It must distinguish **control FAIL, evidence UNKNOWN, suspected incidents, expired exceptions, overdue remediation, and obligations needing assessment**; define **severity, urgency, confidence, owners, authorities, communications, acknowledgments, and fallbacks**; and drive **accountable decisions, remediation, retests, and residual-risk tracking**.
 
-Một escalation được coi hữu hiệu không phải vì đã gửi nhiều thông báo hoặc đã nhận nhiều ACK, mà vì nó tạo ra **đường trách nhiệm minh bạch từ trigger đến quyết định và kết quả có bằng chứng**, đồng thời vẫn giữ rõ **điều gì được xác nhận, điều gì chưa biết và hành động tiếp theo là gì**.
+An escalation is effective not because many alerts fired or many ACKs arrived, but because it creates **a transparent chain of accountability from trigger to decision and evidence-backed outcomes**, while keeping crystal clear **what is confirmed, what remains unknown, and what happens next**.

@@ -1,49 +1,49 @@
-# Recovery orchestration boundary — Ranh giới điều phối khôi phục tài khoản
+# Recovery orchestration boundary — Boundaries of account recovery orchestration
 
-## 1. Điều phối luồng khôi phục là trách nhiệm gì?
+## 1. What responsibility is recovery flow orchestration?
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, một yêu cầu lấy lại quyền truy cập có thể liên quan đến mật khẩu, MFA, passkey, thiết bị xác thực, bằng chứng danh tính và các session đang hoạt động. Các thành phần xử lý những dữ liệu này thường có chủ sở hữu khác nhau.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, a request to regain access may involve passwords, MFA, passkeys, authentication devices, identity evidence, and active sessions. The components handling these pieces of data often have different owners.
 
-**Recovery orchestration boundary** là ranh giới xác định bộ điều phối khôi phục được giữ trạng thái nào, gửi lệnh nào, tin kết quả nào và dựa vào đâu để chuyển sang bước tiếp theo.
+The **Recovery orchestration boundary** defines which state the recovery orchestrator may hold, which commands it may send, which results it may trust, and on what basis it may advance to the next step.
 
-Bộ điều phối trả lời các câu hỏi như:
+The orchestrator answers questions such as:
 
-- Hồ sơ này đang chờ bằng chứng, chờ quyết định hay đang thực thi thay đổi?
-- Bước nào đã có kết quả được xác nhận và bước nào cần tra cứu lại?
-- Khi dịch vụ phụ thuộc lỗi, có thể thử lại thao tác nào?
-- Khi người dùng hủy hoặc hồ sơ hết hạn, còn hành động nào được phép tiếp tục?
+- Is this case waiting for evidence, waiting for a decision, or executing a change?
+- Which steps have confirmed outcomes and which require querying again?
+- When a dependent service fails, which operations may be retried?
+- When a user cancels or a case expires, which actions remain permitted to continue?
 
-Quyết định “cho phép thay MFA” và thao tác ghi thay đổi MFA cần có chủ thể thực thi chính sách rõ ràng. Việc một workflow đã chạy đến bước cuối không tự tạo quyền sửa tài khoản.
+The decision to "allow replacing MFA" and the write operation applying the MFA change require clear policy enforcement owners. The fact that a workflow reached its final step does not create permission to modify an account.
 
-Mục tiêu của bài là thiết kế sự phối hợp giữa các miền sao cho mất phản hồi, chạy lại workflow, sự kiện trùng hoặc hồ sơ cạnh tranh không trở thành đường chiếm đoạt tài khoản. Những ranh giới dưới đây là một mô hình thiết kế minh họa; chúng có thể được triển khai trong nhiều dịch vụ hoặc trong các module có giao diện nội bộ chặt chẽ.
+This lesson aims to design cross-domain coordination so lost responses, workflow replays, duplicate events, or competing cases do not become account takeover vectors. The boundaries below form an illustrative design model; they may be deployed across multiple services or inside modules with strict internal interfaces.
 
-## 2. Phân biệt ba loại quyền quyết định
+## 2. Distinguishing three kinds of decision authority
 
-Một thiết kế dễ kiểm soát tách ba trách nhiệm:
+An auditable design separates three responsibilities:
 
-| Trách nhiệm | Câu hỏi cần trả lời | Ví dụ đầu ra |
+| Responsibility | Question to answer | Example output |
 |---|---|---|
-| Điều phối tiến trình | Bước tiếp theo là gì dựa trên kết quả đã có? | Yêu cầu đánh giá hồ sơ, tra cứu trạng thái thao tác |
-| Đánh giá và cho phép | Bằng chứng và rủi ro có đủ cho thao tác cụ thể không? | Quyết định cho phép thay đúng yếu tố bị mất |
-| Thực thi thay đổi | Quyền này còn hiệu lực tại lúc ghi và thay đổi nào được phép? | Tiêu thụ quyền, cập nhật credential, ghi kết quả |
+| Progress orchestration | What is the next step given confirmed outcomes? | Request case evaluation, query operation status |
+| Evaluation and authorization | Are evidence and risk sufficient for a specific operation? | Decision permitting replacement of the exact lost factor |
+| Change execution | Is this authorization still valid at write time and which changes are allowed? | Consume authorization, update credential, persist outcome |
 
-Nếu gộp cả ba thành một hàm có quyền ghi mọi cơ sở dữ liệu, bộ điều phối trở thành điểm có khả năng sửa tài khoản ngoài quy tắc của từng miền.
+Merging all three into one function with write access to every database turns the orchestrator into a point capable of mutating accounts outside each domain's rules.
 
-Tách trách nhiệm không có nghĩa mỗi trách nhiệm phải là một microservice riêng. Điểm cần giữ là quyền sở hữu dữ liệu, hợp đồng gọi và nơi cưỡng chế các điều kiện bảo mật.
+Separating responsibilities does not mean each one must be a separate microservice. What must be preserved is data ownership, call contracts, and where security preconditions are enforced.
 
-Ví dụ, dịch vụ Identity có thể chứa module thực thi recovery grant, còn logic đánh giá rủi ro nằm ở một module khác. Bộ điều phối chỉ gửi tham chiếu quyết định và yêu cầu thao tác; Identity vẫn kiểm tra grant, chủ thể, phạm vi, trạng thái hiện tại và phiên bản credential tại thời điểm ghi.
+For example, the Identity service may contain the module executing recovery grants, while risk scoring logic sits in another module. The orchestrator passes only the decision reference and operation request; Identity still verifies the grant, subject, scope, current state, and credential version at write time.
 
-## 3. Bản đồ ranh giới và dữ liệu sở hữu
+## 3. Boundary map and data ownership
 
-Một sơ đồ logic cho luồng khôi phục:
+A logical diagram for the recovery flow:
 
 ```mermaid
 flowchart LR
-    U[Người yêu cầu] --> API[Recovery API]
+    U[Requester] --> API[Recovery API]
     API --> O[Recovery Orchestrator]
-    O --> V[Challenge và Evidence Verification]
+    O --> V[Challenge and Evidence Verification]
     O --> P[Recovery Policy]
-    P --> I[Identity và Recovery Authorization]
+    P --> I[Identity and Recovery Authorization]
     O --> I
     I --> S[Session Enforcement]
     O --> N[Notification]
@@ -51,124 +51,124 @@ flowchart LR
     O --> A
 ```
 
-Sơ đồ biểu diễn giao tiếp logic, không yêu cầu tất cả lời gọi đều đồng bộ. Chẳng hạn, Identity có thể phát sự kiện cho session enforcement và audit qua outbox, còn bộ điều phối theo dõi kết quả qua API hoặc sự kiện.
+The diagram represents logical communication rather than requiring every call to be synchronous. For instance, Identity can publish events for session enforcement and audit via an outbox, while the orchestrator tracks results via APIs or events.
 
-Một phân công dữ liệu có thể như sau:
+A possible data allocation:
 
-| Thành phần | Dữ liệu sở hữu | Quyền mà bộ điều phối nên có |
+| Component | Owned data | Permissions the orchestrator should hold |
 |---|---|---|
-| Recovery Orchestrator | Hồ sơ, trạng thái tiến trình, liên kết bước, lịch retry | Đọc/ghi dữ liệu tiến trình của chính nó |
-| Challenge Verification | Challenge, hạn, số lần thử, kết quả tiêu thụ | Tạo challenge theo chính sách, nhận kết quả đã xác thực |
-| Evidence Verification | Bằng chứng, phiên bản, kết quả kiểm tra | Gửi yêu cầu và tham chiếu; hạn chế quyền đọc dữ liệu gốc |
-| Recovery Policy | Yêu cầu bằng chứng, quyết định, phiên bản chính sách | Yêu cầu đánh giá, đọc quyết định theo quyền |
-| Identity | Credential, authorization grant, phiên bản bảo mật tài khoản | Gọi thao tác recovery chuyên biệt; không ghi trực tiếp bảng |
-| Session Enforcement | Session, refresh token hoặc cơ chế kiểm tra hiệu lực | Yêu cầu/quan sát tác động theo hợp đồng |
-| Notification | Mẫu, trạng thái gửi, quyền truy cập kênh giao nhận | Yêu cầu thông báo đến đích được phép |
-| Audit | Sự kiện kiểm toán theo chính sách lưu giữ | Ghi sự kiện cần thiết, không sửa lịch sử tùy ý |
+| Recovery Orchestrator | Cases, progress states, step links, retry schedules | Read/write its own progress data |
+| Challenge Verification | Challenges, expirations, attempt counts, consumption outcomes | Request challenges per policy, receive verified outcomes |
+| Evidence Verification | Evidence items, versions, verification results | Submit requests and references; restricted from reading raw data |
+| Recovery Policy | Evidence requirements, decisions, policy versions | Request evaluation, read decisions as authorized |
+| Identity | Credentials, authorization grants, account security versions | Invoke dedicated recovery operations; never directly write tables |
+| Session Enforcement | Sessions, refresh tokens, or validity check mechanisms | Request/observe effects per contract |
+| Notification | Templates, delivery statuses, delivery channel access | Request notifications to permitted destinations |
+| Audit | Audit events per retention policy | Write required events; never arbitrarily alter history |
 
-Trong mô hình này, orchestrator lưu `challengeRef`, `evidenceSetRef`, `decisionRef` hoặc `operationId`. Nó không cần giữ bản rõ OTP, ảnh giấy tờ, mật khẩu mới hoặc private key.
+In this model, the orchestrator stores `challengeRef`, `evidenceSetRef`, `decisionRef`, or `operationId`. It does not need plaintext OTPs, document photos, new passwords, or private keys.
 
-Cụ thể với đổi mật khẩu, giao diện có thể gửi mật khẩu trực tiếp đến endpoint được Identity quản lý. Với đăng ký passkey, quá trình xác minh đăng ký và lưu credential thuộc miền xác thực. Workflow chỉ cần biết bước đó đã tạo ra một kết quả hợp lệ, gắn với đúng chủ thể và mục đích.
+Specifically for password changes, the UI can submit the new password directly to an endpoint managed by Identity. For passkey registration, registration verification and credential storage belong to the authentication domain. The workflow only needs to know that the step produced a valid outcome bound to the exact subject and purpose.
 
-## 4. Các bất biến cần giữ qua mọi dịch vụ
+## 4. Invariants to preserve across all services
 
-Một luồng recovery cần các điều kiện luôn đúng, kể cả khi có lỗi mạng:
+A recovery flow requires conditions that always hold, even under network failures:
 
-1. Mỗi thao tác thay đổi credential chỉ áp dụng cho đúng tenant, tài khoản, hồ sơ và mục đích đã được cho phép.
-2. Một kết quả xác minh chỉ có giá trị cho bộ bằng chứng và phiên bản mà nó thực sự đánh giá.
-3. Quyền khôi phục có hạn, có phạm vi và được kiểm tra khi thực thi.
-4. Một quyền một lần không thể tạo ra hai thay đổi bảo mật khác nhau.
-5. Retry của cùng thao tác không được trở thành yêu cầu thay đổi mới.
-6. Hồ sơ bị hủy hoặc hết hạn không được mở lại chỉ vì có sự kiện đến muộn.
-7. Trạng thái thành công của workflow phải dựa trên kết quả từ miền sở hữu thay đổi.
-8. Tác động lên session phải có tiêu chí hoàn tất rõ ràng.
-9. Không tiết lộ sự tồn tại tài khoản hoặc chi tiết xác minh cho người chưa có quyền.
-10. Quyền truy cập giữa dịch vụ không thay thế quyền nghiệp vụ của hồ sơ.
+1. Each credential-changing operation applies only to the exact authorized tenant, account, case, and purpose.
+2. A verification result is valid only for the evidence set and version it actually evaluated.
+3. Recovery authorizations are time-bounded, scoped, and checked at execution time.
+4. One single-use authorization cannot produce two distinct security changes.
+5. Retrying the same operation must not become a new change request.
+6. Canceled or expired cases must not reopen merely due to late-arriving events.
+7. Workflow success states must rest on outcomes from the change-owning domain.
+8. Session effects must have explicit completion criteria.
+9. Account existence or verification details must not leak to unauthorized callers.
+10. Inter-service access permissions do not substitute for case-level business authorization.
 
-Điểm cuối đặc biệt quan trọng: workload identity của orchestrator chứng minh dịch vụ nào đang gọi. Nó không chứng minh tài khoản nào cũng được phép reset. Identity cần cả quyền của caller lẫn quyền của thao tác recovery cụ thể.
+The last point is especially critical: the orchestrator's workload identity proves which service is calling. It does not prove every account is eligible to reset. Identity requires both caller authorization and specific recovery operation authorization.
 
-### Ví dụ phạm vi thao tác
+### Example operation scoping
 
-`RESET_PASSWORD`, `REPLACE_LOST_MFA`, `REMOVE_LOST_PASSKEY` và `REGISTER_REPLACEMENT_PASSKEY` có thể cần bằng chứng hoặc điều kiện khác nhau. Không dùng một cờ `recoveryApproved=true` cho mọi thao tác.
+`RESET_PASSWORD`, `REPLACE_LOST_MFA`, `REMOVE_LOST_PASSKEY`, and `REGISTER_REPLACEMENT_PASSKEY` may require different evidence or preconditions. Never use a single `recoveryApproved=true` flag for all operations.
 
-Tương tự, được thay thiết bị MFA không mặc nhiên được đổi email khôi phục, thêm người được ủy quyền hoặc truy cập dữ liệu thanh toán. Nếu quy trình cần nhiều thay đổi, chính sách phải thể hiện rõ tập hành động và thứ tự được phép.
+Similarly, permission to replace an MFA device does not implicitly allow changing recovery email, adding delegates, or accessing billing data. If a workflow requires multiple mutations, policy must specify the permitted set of actions and order.
 
-## 5. Một luồng khôi phục mẫu
+## 5. A sample recovery flow
 
-Giả sử người dùng mất điện thoại chứa MFA. Họ còn một kênh khôi phục đã đăng ký nhưng chính sách yêu cầu thêm bằng chứng trước khi thay yếu tố xác thực.
+Suppose a user loses their phone containing MFA. They still have a registered recovery channel, yet policy requires additional evidence before replacing an authentication factor.
 
-### Bước 1: Tiếp nhận yêu cầu
+### Step 1: Request intake
 
-Recovery API kiểm tra đầu vào và giới hạn lạm dụng trước khi mở công việc tốn tài nguyên. Phản hồi công khai cần được thiết kế để hạn chế dò tài khoản.
+The Recovery API validates inputs and enforces abuse limits before starting expensive work. Public responses must be designed to limit account enumeration.
 
-Bộ điều phối tạo hồ sơ nội bộ, thời hạn và phiên bản tiến trình. Không vô hiệu hóa MFA hiện tại chỉ vì có yêu cầu công khai; nếu làm vậy, kẻ tấn công có thể gây gián đoạn bằng cách liên tục mở recovery.
+The orchestrator creates an internal case, deadline, and progress version. Never disable existing MFA merely because a public request arrived; doing so lets attackers cause denial of service by repeatedly initiating recovery.
 
-OWASP khuyến nghị phản hồi nhất quán khi yêu cầu reset mật khẩu, token có hạn và dùng một lần, cùng cơ chế chống gửi yêu cầu quá mức. Đây là nền tảng cho bước tiếp nhận; khôi phục MFA hoặc passkey vẫn cần chính sách chuyên biệt. Xem [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends consistent responses on password reset requests, expiring single-use tokens, and rate limiting against excessive requests. That forms the baseline for intake; MFA or passkey recovery still requires specialized policies. See [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-### Bước 2: Thu thập kết quả xác minh
+### Step 2: Collecting verification results
 
-Bộ điều phối yêu cầu các thành phần chuyên trách thực hiện challenge và đánh giá bằng chứng. Mỗi yêu cầu có định danh ổn định và liên kết với hồ sơ.
+The orchestrator asks specialized components to run challenges and evaluate evidence. Each request carries a stable identifier linked to the case.
 
-`EmailDelivered` chỉ nói về kết quả giao nhận trong phạm vi hợp đồng. `ChallengeVerified` có thể nói challenge đã được chứng minh. Hai sự kiện này không tương đương.
+`EmailDelivered` only describes delivery results within contract bounds. `ChallengeVerified` may indicate a challenge was proven. Those two events are not equivalent.
 
-Khi bằng chứng thay đổi, cần một phiên bản mới. Kết quả đánh giá ảnh cũ không được dùng để phê duyệt ảnh mới chỉ vì cùng `caseId`.
+When evidence changes, a new version is needed. An evaluation result for an old photo must not approve a new photo simply because they share `caseId`.
 
-### Bước 3: Đánh giá quyền thực hiện
+### Step 3: Evaluating execution authority
 
-Policy đánh giá thao tác được yêu cầu, bộ bằng chứng, bối cảnh rủi ro và điều kiện hiện hành. Kết quả cho phép cần gắn với phiên bản cụ thể thay vì một kết luận chung không có hạn.
+Policy evaluates the requested operation, evidence set, risk context, and current preconditions. Approval results must bind to a specific version rather than an unbounded generic conclusion.
 
-Trong mô hình của bài, Identity lưu bản ghi authorization grant có thẩm quyền cho việc thực thi. Việc kích hoạt grant dựa trên quyết định từ chủ thể được phép; orchestrator không được tự tạo một grant hợp lệ bằng cách gửi JSON có trường `approved=true`.
+In this lesson's model, Identity stores an authoritative authorization grant for execution. Activating the grant relies on a decision from an authorized principal; the orchestrator cannot forge a valid grant by sending JSON containing `approved=true`.
 
-### Bước 4: Chuẩn bị yếu tố thay thế
+### Step 4: Preparing the replacement factor
 
-Nếu người dùng đăng ký yếu tố mới, miền Identity thực hiện challenge hoặc thủ tục chứng minh cần thiết và tạo một bản ghi chuẩn bị.
+If the user enrolls a new factor, the Identity domain conducts the required challenge or proof procedure and creates a prepared record.
 
-Bản ghi chuẩn bị phải gắn với tài khoản, hồ sơ, mục đích và thời hạn. Một chuỗi `newCredentialRef` do client nhập không được tin là bằng chứng sở hữu yếu tố mới.
+The prepared record must bind to the account, case, purpose, and expiration. A client-supplied `newCredentialRef` string must never be trusted as proof of possessing the new factor.
 
-Không cần đưa secret của yếu tố mới vào lịch sử workflow. Đặc biệt, không ghi OTP seed, mật khẩu hoặc recovery token vào tham số activity được hệ thống điều phối tự động lưu.
+Secrets of the new factor do not belong in workflow history. In particular, never log OTP seeds, passwords, or recovery tokens into activity parameters automatically persisted by orchestration engines.
 
-### Bước 5: Thực thi thay đổi
+### Step 5: Executing the change
 
-Orchestrator gửi lệnh chuyên biệt đến Identity, tham chiếu grant và bản ghi yếu tố mới. Identity kiểm tra quyền hiện hành rồi thực hiện thay đổi trong ranh giới giao dịch của chính nó.
+The orchestrator sends a dedicated command to Identity referencing the grant and prepared factor record. Identity verifies current authorization and executes the change within its own transaction boundary.
 
-Kết quả cần có định danh thao tác và phiên bản bảo mật mới để có thể tra cứu sau khi mất phản hồi.
+The result needs an operation identifier and new security version so it can be queried after lost responses.
 
-### Bước 6: Xác nhận tác động bảo mật
+### Step 6: Confirming security effects
 
-Bộ điều phối theo dõi các điều kiện bắt buộc như vô hiệu hóa yếu tố bị mất và áp dụng chính sách đối với session cũ.
+The orchestrator tracks mandatory preconditions such as disabling the lost factor and enforcing policy on old sessions.
 
-Nếu thay credential thành công nhưng chưa chứng minh session cũ đã bị chặn theo mục tiêu đã đặt, tiến trình phải phản ánh phần việc còn lại. Không dùng thông báo “Khôi phục hoàn tất” để che trạng thái chưa rõ.
+If credential change succeeds while old sessions have not yet been proven blocked per target, progress must reflect remaining work. Never mask uncertain states behind a "Recovery completed" notice.
 
-### Bước 7: Kết thúc và thông báo
+### Step 7: Finalization and notification
 
-Thông báo được gửi đến những kênh mà chính sách cho phép. Đích thông báo cần được phân giải từ dữ liệu có thẩm quyền; không nhận tùy ý một email mới từ request rồi coi đó là kênh đáng tin để nhận cảnh báo bảo mật.
+Notifications go to channels permitted by policy. Notification destinations must resolve from authoritative data; never accept an arbitrary new email from the request and treat it as a trusted channel for security alerts.
 
-Một hồ sơ hoàn tất cũng không mặc nhiên cấp session đăng nhập đầy đủ. Nếu thiết kế yêu cầu đăng nhập lại, người dùng đi qua luồng xác thực thông thường với yếu tố đã được thiết lập.
+A completed case also does not implicitly issue a full login session. If design requires re-authentication, the user goes through standard authentication with the newly established factor.
 
-## 6. Trạng thái tiến trình và trạng thái bảo mật
+## 6. Progress state vs. security state
 
-Nên phân biệt trạng thái mà orchestrator biết với trạng thái có thẩm quyền tại Identity.
+Distinguish state known by the orchestrator from authoritative state at Identity.
 
 ```mermaid
 stateDiagram-v2
     [*] --> CollectingEvidence
-    CollectingEvidence --> Evaluating: Đủ đầu vào
-    Evaluating --> AwaitingUserAction: Được phép chuẩn bị yếu tố mới
-    Evaluating --> Rejected: Không đủ điều kiện
-    AwaitingUserAction --> Applying: Yêu cầu thực thi hợp lệ
-    Applying --> ApplyOutcomeUnknown: Không có phản hồi chắc chắn
-    ApplyOutcomeUnknown --> Applying: Chủ sở hữu cho phép retry cùng operation
-    ApplyOutcomeUnknown --> SecurityEffectsPending: Tra cứu xác nhận đã commit
-    Applying --> SecurityEffectsPending: Xác nhận đã commit
-    SecurityEffectsPending --> Completed: Đạt điều kiện hoàn tất bảo mật
-    CollectingEvidence --> Cancelled: Hủy
-    Evaluating --> Cancelled: Hủy trước điểm commit
-    AwaitingUserAction --> Expired: Hết hạn
+    CollectingEvidence --> Evaluating: Sufficient inputs
+    Evaluating --> AwaitingUserAction: Permitted to prepare new factor
+    Evaluating --> Rejected: Ineligible
+    AwaitingUserAction --> Applying: Valid execution request
+    Applying --> ApplyOutcomeUnknown: No deterministic response
+    ApplyOutcomeUnknown --> Applying: Owner permits retrying same operation
+    ApplyOutcomeUnknown --> SecurityEffectsPending: Lookup confirms committed
+    Applying --> SecurityEffectsPending: Confirmed committed
+    SecurityEffectsPending --> Completed: Security completion criteria met
+    CollectingEvidence --> Cancelled: Cancel
+    Evaluating --> Cancelled: Cancel before commit point
+    AwaitingUserAction --> Expired: Expired
 ```
 
-Sơ đồ lược bớt một số nhánh lỗi để thể hiện điểm quan trọng: timeout khi ghi không đủ để kết luận thay đổi đã thất bại.
+The diagram omits several failure branches to highlight a key point: a write timeout is insufficient to conclude the mutation failed.
 
-Ví dụ dữ liệu tiến trình:
+Example progress data:
 
 ```json
 {
@@ -185,15 +185,15 @@ Ví dụ dữ liệu tiến trình:
 }
 ```
 
-Đây là ví dụ nội bộ, không phải payload trả nguyên vẹn cho người yêu cầu công khai. `subjectRef` không phải secret, nhưng vẫn là dữ liệu cần kiểm soát truy cập.
+This is an internal example, not a payload returned verbatim to public requesters. `subjectRef` is not a secret, yet still requires access control.
 
-Một thay đổi `workflowVersion` giúp phát hiện hai tiến trình cùng cập nhật hồ sơ. Nó không thay thế kiểm tra phiên bản credential hoặc grant trong Identity. Mỗi ranh giới cần xử lý cạnh tranh đối với dữ liệu mà nó sở hữu.
+Updating `workflowVersion` detects two processes updating the same case concurrently. It does not replace credential or grant version checks inside Identity. Each boundary must handle concurrency on the data it owns.
 
-## 7. Hợp đồng command và event
+## 7. Command and event contracts
 
-### 7.1. Command yêu cầu thực hiện một hành động
+### 7.1. Command requesting an action
 
-Ví dụ hợp đồng nội bộ:
+Illustrative internal contract:
 
 ```json
 {
@@ -209,20 +209,20 @@ Ví dụ hợp đồng nội bộ:
 }
 ```
 
-Identity không chấp nhận command chỉ vì các trường có đủ. Nó phải kiểm tra:
+Identity does not accept a command merely because all fields are present. It must check:
 
-- Caller được phép gọi loại thao tác này.
-- Grant thuộc đúng tenant, chủ thể, hồ sơ và action.
-- Grant còn hiệu lực, chưa bị hủy và chưa bị tiêu thụ cho thao tác khác.
-- `expectedCredentialVersion` phù hợp trạng thái hiện hành.
-- Yếu tố chuẩn bị thực sự được tạo cho đúng chủ thể và recovery context.
-- Điều kiện thực thi bổ sung của miền vẫn được đáp ứng.
+- The caller is authorized to invoke this operation type.
+- The grant belongs to the exact tenant, subject, case, and action.
+- The grant is active, unrevoked, and unconsumed by another operation.
+- `expectedCredentialVersion` matches current state.
+- The prepared factor was genuinely created for the right subject and recovery context.
+- Additional domain execution preconditions remain satisfied.
 
-`operationId` dùng cho idempotency, không phải credential. `authorizationRef` cũng không nên được coi là bí mật tự mang toàn bộ quyền; nếu sử dụng capability dạng bearer thay vì tham chiếu, cần thiết kế riêng về bảo mật token, audience, scope, hạn và tiêu thụ.
+`operationId` serves idempotency, not credentialing. `authorizationRef` also should not be treated as a bearer secret carrying full authority on its own; if using a bearer capability rather than a reference, dedicated design is required for token security, audience, scope, expiration, and consumption.
 
-### 7.2. Event thông báo một sự kiện đã xảy ra
+### 7.2. Event announcing an occurred event
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -239,23 +239,23 @@ Ví dụ:
 }
 ```
 
-Consumer chỉ sử dụng event khi nguồn phát được xác thực và được phép phát loại sự kiện tương ứng. Trường `producer` trong JSON không tự chứng minh nguồn.
+Consumers use the event only when the producer is authenticated and authorized to emit that event type. The `producer` field in JSON does not self-prove origin.
 
-Event cần đủ thông tin liên kết kết quả với command, nhưng không chứa mật khẩu, OTP, tài liệu gốc hoặc token khôi phục. Correlation ID và trace ID hỗ trợ quan sát; chúng không tạo quyền chuyển trạng thái.
+Events must carry enough info to link outcomes back to commands without containing passwords, OTPs, source documents, or recovery tokens. Correlation IDs and trace IDs aid observability; they grant no permission to transition states.
 
-Khi có event cũ hoặc sai thứ tự, orchestrator cần dựa vào định danh thao tác, phiên bản theo nguồn và trạng thái hiện hành. Không áp dụng quy tắc “event đến sau cùng luôn thắng” trên toàn hệ thống, vì các dịch vụ không có một thứ tự toàn cục tự nhiên.
+When stale or out-of-order events arrive, the orchestrator must rely on operation identifiers, source-scoped versions, and current state. Never apply a global "last event wins" rule across the system, because independent services share no natural global ordering.
 
-## 8. Điểm commit và giao dịch trong miền Identity
+## 8. Commit point and transactions in the Identity domain
 
-Điểm nhạy cảm nhất là lúc quyền được tiêu thụ và credential được thay đổi. Nếu làm thành hai thao tác không có tính nguyên tử, có thể xảy ra:
+The most sensitive point is when authorization is consumed and credentials change. Executing them as two non-atomic operations can lead to:
 
-- Đã đổi credential nhưng grant vẫn dùng được.
-- Đã tiêu thụ grant nhưng không có kết quả để tra cứu.
-- Hai tiến trình cùng vượt kiểm tra “chưa dùng” rồi cùng thay đổi tài khoản.
+- Credentials changed, yet the grant remains usable.
+- Grant consumed, yet no result exists to query.
+- Two processes passing the "unused" check concurrently and mutating the account twice.
 
-Trong mô hình minh họa, Identity giữ grant, dữ liệu credential liên quan, kết quả thao tác và outbox trong cùng ranh giới giao dịch có thể bảo đảm tính nguyên tử cần thiết.
+In the illustrative model, Identity keeps the grant, related credential data, operation results, and outbox within the same transaction boundary to guarantee required atomicity.
 
-Đoạn Java giả mã sau chỉ mô tả thứ tự kiểm tra và ghi; các repository, phương thức và cơ chế khóa là giao diện minh họa:
+The Java pseudocode below only depicts check and write ordering; repositories, methods, and locking mechanisms are illustrative interfaces:
 
 ```java
 RecoveryResult applyRecovery(
@@ -265,7 +265,7 @@ RecoveryResult applyRecovery(
     access.requireRecoveryExecutionPermission(caller, command.tenantId());
 
     return identityTransaction.execute(() -> {
-        // Cùng quy tắc khóa được dùng ở đường cancel/revoke.
+        // Same locking discipline used on the cancel/revoke path.
         RecoveryGrant grant = grants.lock(command.authorizationRef());
         grant.requireBoundContext(command, caller);
 
@@ -300,197 +300,197 @@ RecoveryResult applyRecovery(
 }
 ```
 
-Các điều kiện để giả mã có ý nghĩa:
+Conditions for this pseudocode to be meaningful:
 
-- Tất cả dữ liệu được ghi ở đây thuộc cùng giao dịch Identity; `@Transactional` bên orchestrator không mở rộng sang cơ sở dữ liệu dịch vụ khác.
-- Có ràng buộc duy nhất phù hợp cho kết quả thao tác, cùng cơ chế khóa hoặc so sánh phiên bản để xử lý cạnh tranh.
-- Hash yêu cầu được tính từ biểu diễn chuẩn hóa của các trường nghiệp vụ; không tin hash do client gửi.
-- Đường trả kết quả cũ vẫn kiểm tra quyền truy cập và ngữ cảnh. Grant đã hết hạn sau khi commit có thể cho phép tra cứu kết quả cũ theo hợp đồng, nhưng không cho phép thay đổi mới.
-- Việc thay yếu tố và tăng security epoch chỉ có tác dụng bảo vệ session khi cơ chế xác thực phía sau thực sự cưỡng chế epoch đó.
-- Mọi đường hủy, thu hồi hoặc thực thi cần quy tắc cạnh tranh nhất quán đối với bản ghi có thẩm quyền.
+- All data written here belongs to the same Identity transaction; `@Transactional` in the orchestrator does not span across another service's database.
+- Appropriate unique constraints exist for operation results alongside locking or version checks for concurrency.
+- The request hash is computed from a canonical representation of business fields; never trust a client-supplied hash.
+- Returning stored results still checks access permissions and context. A grant that expired post-commit may allow querying the old result per contract, but never allows a new mutation.
+- Replacing the factor and advancing security epoch protects sessions only if downstream authentication mechanisms actually enforce that epoch.
+- All cancel, revoke, or execute paths must follow consistent concurrency rules on the authoritative record.
 
-Nếu kiến trúc hiện tại đặt grant, credential và khóa thu hồi ở ba dịch vụ khác nhau, không thể giả định có giao dịch như ví dụ. Cần xác định lại miền sở hữu hoặc thiết kế protocol có các điều kiện và trạng thái trung gian rõ ràng.
+If the current architecture places grants, credentials, and revocation locks in three separate services, you cannot assume a transaction like the example. Ownership boundaries must be re-evaluated or a protocol with explicit preconditions and intermediate states designed.
 
-### Hủy và thực thi cạnh tranh thế nào?
+### How do cancel and execute race?
 
-Cờ `cancelled=true` trong database orchestrator chưa đủ để chặn một command đã đến Identity.
+A `cancelled=true` flag in the orchestrator's database does not stop a command already dispatched to Identity.
 
-Trong mô hình này, hiệu lực hủy được quyết định ở bản ghi authorization của Identity:
+In this model, cancellation effectiveness is decided at Identity's authorization record:
 
-- Nếu hủy được ghi trước theo cơ chế tuần tự hóa của chủ sở hữu, thực thi phải bị từ chối.
-- Nếu thực thi đã commit trước, hủy không được báo rằng thay đổi chưa xảy ra.
-- Nếu chưa rõ thứ tự, orchestrator tra cứu kết quả từ Identity.
+- If cancellation is recorded first under the owner's serialization mechanism, execution must be rejected.
+- If execution committed first, cancellation must not report that the change never occurred.
+- If ordering is unclear, the orchestrator queries Identity for the outcome.
 
-Một quyết định thu hồi ở Policy chưa được chuyển đến Identity cũng không bảo đảm chặn tức thời. Nếu nghiệp vụ đòi hỏi thứ tự chặt chẽ hơn, thao tác thu hồi và commit phải có cơ chế phân xử chung hoặc protocol được thiết kế cho yêu cầu đó. Không thể giải quyết bằng cách chỉ tăng tốc hàng đợi.
+A revocation decision at Policy not yet propagated to Identity also cannot guarantee instant blocking. If business requirements demand tighter ordering, revocation and commit must share an arbitration mechanism or a protocol designed for that requirement. Simply speeding up queues cannot solve it.
 
-## 9. Retry, outbox và phục hồi sau lỗi
+## 9. Retries, outbox, and failure recovery
 
-### 9.1. Retry cần giữ nguyên ý nghĩa nghiệp vụ
+### 9.1. Retries must preserve business semantics
 
-Giả sử Identity đã commit nhưng phản hồi bị mất. Nếu orchestrator tạo operation mới, cùng một thao tác của người dùng có thể bị hiểu thành yêu cầu mới.
+Suppose Identity committed, yet the response was lost. If the orchestrator creates a new operation, the same user action could be interpreted as a new request.
 
-Quy trình phù hợp hơn:
+A sounder flow:
 
-1. Giữ nguyên `operationId` và dữ liệu nghiệp vụ đã chốt.
-2. Chuyển sang trạng thái chưa rõ kết quả.
-3. Tra cứu trạng thái tại Identity hoặc thử lại cùng command theo hợp đồng.
-4. Nếu kết quả đã tồn tại, dùng lại kết quả đó.
-5. Nếu yêu cầu cùng ID nhưng dữ liệu khác, từ chối thay vì đoán ý người gọi.
+1. Preserve the same `operationId` and locked business payload.
+2. Transition to an indeterminate-outcome state.
+3. Query status at Identity or retry the same command per contract.
+4. If a result already exists, reuse that result.
+5. If a request reuses an ID with different data, reject rather than guessing the caller's intent.
 
-Kết quả “không tìm thấy” từ một bản sao đọc bị trễ chưa chắc chứng minh thao tác chưa commit. API tra cứu cần nêu nguồn đọc và ý nghĩa của trạng thái. Nếu chủ sở hữu chưa thể kết luận, trả trạng thái chưa xác định phù hợp hơn là hướng dẫn tạo thao tác mới.
+A "not found" response from a lagging read replica does not prove the operation failed to commit. Lookup APIs must state read consistency and status semantics. When the owner cannot yet conclude, returning an indeterminate state is better than instructing callers to create a new operation.
 
-Retry nên có giới hạn, backoff, jitter và điểm chuyển sang xử lý vận hành. Lỗi quyền, sai chủ thể hoặc grant đã bị hủy không phải lỗi tạm thời để retry vô hạn.
+Retries should have limits, backoff, jitter, and escalation to operational handling. Permission failures, wrong subjects, or revoked grants are not transient errors to retry forever.
 
-### 9.2. Lưu trạng thái và công việc cần gửi
+### 9.2. Persisting state and outbound work
 
-Transactional outbox giải quyết khoảng trống khi cập nhật database và gửi message là hai thao tác riêng: dữ liệu nghiệp vụ và bản ghi outbox được ghi trong cùng giao dịch; bộ phát gửi sau commit. Consumer vẫn cần xử lý message trùng. Xem [Transactional Outbox Pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+Transactional outbox solves the gap when updating a database and sending a message are two separate steps: business data and an outbox row are written in the same transaction; a publisher sends after commit. Consumers still must handle duplicate messages. See [Transactional Outbox Pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-Áp dụng vào recovery có hai chỗ riêng:
+Applied to recovery, two separate places exist:
 
-- Orchestrator lưu bước tiến trình và command cần phát trong giao dịch của nó.
-- Identity lưu kết quả thay đổi và event tương ứng trong giao dịch của nó.
+- The orchestrator saves progress steps and outbound commands in its transaction.
+- Identity saves change outcomes and corresponding events in its transaction.
 
-Outbox của orchestrator không bảo đảm command chỉ chạy một lần tại Identity. Outbox của Identity cũng không chứng minh mọi resource server đã chặn session cũ. Mỗi kết quả cần điều kiện hoàn tất tại ranh giới tương ứng.
+The orchestrator's outbox does not guarantee a command runs only once at Identity. Identity's outbox also does not prove every resource server blocked old sessions. Each outcome needs completion criteria at its corresponding boundary.
 
-### 9.3. Chạy lại workflow không được tái tạo quyền
+### 9.3. Workflow replay must not regenerate authority
 
-Khi workflow khởi động lại, nó phải phục hồi trạng thái đã lưu và đối chiếu các thao tác đang dang dở. Không phát OTP mới, mở grant mới hoặc bỏ thời hạn chỉ vì worker đổi máy.
+When a workflow restarts, it must recover persisted state and reconcile in-flight operations. Never issue fresh OTPs, open new grants, or bypass deadlines simply because a worker moved hosts.
 
-Nếu dùng workflow engine có khả năng replay, cần tuân thủ mô hình của engine cho thời gian, sinh ID và side effect. Dữ liệu lịch sử workflow cũng cần được đánh giá về secret và thời hạn lưu, vì engine có thể giữ tham số và kết quả activity lâu hơn một request HTTP thông thường.
+If using a replay-capable workflow engine, follow the engine's model for time, ID generation, and side effects. Workflow history data must also be evaluated for secrets and retention windows, because engines often retain activity inputs and outputs longer than typical HTTP requests.
 
-Một tác vụ đối soát định kỳ trong hệ thống có thể tìm các hồ sơ mắc ở `APPLY_OUTCOME_UNKNOWN` hoặc `SECURITY_EFFECTS_PENDING`, rồi đọc kết quả từ miền sở hữu. Đây là cơ chế vận hành của sản phẩm, không phải quyền tự phê duyệt lại hồ sơ.
+A periodic reconciliation job can scan cases stuck in `APPLY_OUTCOME_UNKNOWN` or `SECURITY_EFFECTS_PENDING` and read outcomes from owning domains. This is a product operational mechanism, not permission to re-approve cases automatically.
 
-## 10. Saga và giới hạn của thao tác bù
+## 10. Sagas and the limits of compensating actions
 
-Saga orchestration phối hợp nhiều giao dịch cục bộ và có thể dùng thao tác bù khi một bước thất bại. Mô hình này không tự cung cấp tính cô lập như một giao dịch đơn; participant cần xử lý idempotency và cạnh tranh. Xem [Saga Orchestration Pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/saga-orchestration.html).
+Saga orchestration coordinates multiple local transactions and may run compensating actions when a step fails. This model does not automatically provide single-transaction isolation; participants must handle idempotency and concurrency. See [Saga Orchestration Pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/saga-orchestration.html).
 
-Với khôi phục tài khoản, không phải tác động nào cũng được phép đảo ngược:
+In account recovery, not every effect is permissible to reverse:
 
-| Tác động | Cách xử lý lỗi tiếp theo có thể phù hợp |
+| Effect | Appropriate subsequent failure handling |
 |---|---|
-| Đã tạo challenge chưa dùng | Hủy hoặc để hết hạn theo chính sách |
-| Đã tạo yếu tố chuẩn bị, chưa kích hoạt | Thu hồi và dọn dữ liệu chuẩn bị |
-| Đã gửi thông báo | Ghi nhận trạng thái; không thể thu hồi việc người nhận đã đọc |
-| Đã loại bỏ yếu tố bị mất | Tiếp tục xử lý an toàn, không tự kích hoạt lại yếu tố nghi bị chiếm |
-| Đã thu hồi session cũ | Giữ trạng thái thu hồi; không tạo lại session để rollback |
-| Đã commit thay credential nhưng gửi email lỗi | Retry thông báo, giữ kết quả thay đổi đã được xác nhận |
+| Unused challenge created | Cancel or allow to expire per policy |
+| Prepared factor created, not activated | Revoke and clean up prepared data |
+| Notification sent | Record status; cannot un-read what recipient saw |
+| Lost factor removed | Proceed to safer state; never reactivate suspected compromised factor |
+| Old sessions revoked | Preserve revoked state; never recreate sessions to roll back |
+| Credential change committed, email failed | Retry notification; preserve confirmed mutation result |
 
-Ví dụ, bước gửi thông báo thất bại không phải lý do khôi phục mật khẩu cũ. Đối với tài khoản có dấu hiệu bị chiếm đoạt, làm sống lại trạng thái cũ còn có thể trả quyền cho kẻ tấn công.
+For instance, a notification failure is no reason to restore an old password. On accounts showing compromise indicators, reviving old state can even hand control back to an attacker.
 
-Sau điểm commit bảo mật, hướng xử lý thường là tiến tới trạng thái an toàn hơn, tra cứu kết quả và can thiệp có kiểm soát. Nếu cần một thay đổi sửa sai, đó phải là thao tác nghiệp vụ mới có quyền hạn và audit riêng, không phải một lời gọi rollback tổng quát.
+Past the security commit point, the path forward moves toward safer states, queries results, and applies controlled intervention. If a corrective change is ever needed, it must be a new business operation with dedicated authorization and auditing, not a generic rollback call.
 
-## 11. Session boundary và định nghĩa hoàn tất
+## 11. Session boundary and definition of completion
 
-Đổi mật khẩu hoặc thay MFA không tự chứng minh session đã bị thu hồi. Ví dụ, access token tự chứa có thể vẫn qua kiểm tra chữ ký trong thời gian còn hạn nếu resource server không kiểm tra trạng thái thu hồi.
+Changing a password or replacing MFA does not by itself prove sessions were revoked. For example, self-contained access tokens may keep passing signature verification until expiration if resource servers do not check revocation state.
 
-Một hợp đồng về session cần chỉ ra:
+A session contract must specify:
 
-- Session hoặc token nào bị tác động: phiên của yếu tố bị mất, refresh token, toàn bộ phiên hay một tập được xác định.
-- Thành phần nào ra quyết định và thành phần nào cưỡng chế.
-- Độ trễ tối đa được chấp nhận.
-- Cách xử lý khi không đọc được trạng thái thu hồi.
-- Điều kiện để recovery được coi là hoàn tất.
+- Which sessions or tokens are affected: sessions tied to the lost factor, refresh tokens, all sessions, or a defined subset.
+- Which component decides and which enforces.
+- Maximum tolerable lag.
+- Behavior when revocation state is unreadable.
+- Criteria for recovery to be considered complete.
 
-Nếu dùng `securityEpoch`, token hoặc session mang epoch lúc cấp, còn thành phần xác thực đối chiếu với giá trị có thẩm quyền theo thiết kế. Tăng epoch trong database chưa tạo ra hiệu lực tức thời ở nơi chỉ đọc cache cũ.
+If using `securityEpoch`, tokens or sessions carry the epoch at issuance, while verifiers check against the authoritative value per design. Incrementing an epoch in a database creates no instant effect at places reading stale caches.
 
-Nếu yêu cầu là chặn ngay tại thời điểm commit, mọi đường truy cập liên quan phải có cơ chế kiểm tra đủ mạnh để đáp ứng yêu cầu đó. Nếu thiết kế chấp nhận một cửa sổ trễ, phải thể hiện và đánh giá cửa sổ đó; không gọi là “thu hồi tức thời”.
+If blocking is required immediately at commit time, all relevant access paths must use enforcement mechanisms strong enough to satisfy that requirement. If the design tolerates a lag window, that window must be explicit and evaluated; do not call it "instant revocation."
 
-Tùy yêu cầu nghiệp vụ, trạng thái có thể gồm:
+Depending on business needs, states may include:
 
-- `CHANGE_COMMITTED`: thay đổi credential đã được xác nhận.
-- `SECURITY_EFFECTS_PENDING`: còn điều kiện cưỡng chế bắt buộc chưa xác nhận.
-- `COMPLETED`: đã đáp ứng định nghĩa hoàn tất của chính sách.
-- `NOTIFICATION_PENDING`: thông báo còn retry, có thể là tác vụ phụ tùy chính sách.
+- `CHANGE_COMMITTED`: credential change confirmed.
+- `SECURITY_EFFECTS_PENDING`: mandatory enforcement preconditions not yet confirmed.
+- `COMPLETED`: policy completion definition satisfied.
+- `NOTIFICATION_PENDING`: notification retrying; may be an auxiliary task per policy.
 
-Không bắt buộc mọi thông báo phụ đều chặn hoàn tất. Ngược lại, điều kiện bảo mật bắt buộc không được chuyển thành “tác vụ phụ” chỉ để giảm độ trễ.
+Not every secondary notification must block completion. Conversely, mandatory security conditions must never be downgraded to "auxiliary tasks" just to reduce latency.
 
-## 12. Bảo vệ chính bộ điều phối
+## 12. Protecting the orchestrator itself
 
-Một orchestrator bị chiếm quyền có thể gửi hàng loạt command hợp lệ về cú pháp. Vì vậy, giảm quyền của nó có giá trị ngay cả khi mọi kết nối đều nằm trong mạng nội bộ.
+A compromised orchestrator can dispatch waves of syntactically valid commands. Therefore, minimizing its privileges adds value even when all connections stay within an internal network.
 
-Các lựa chọn thiết kế cần xem xét:
+Design options to consider:
 
-- Chỉ cho gọi các API recovery chuyên biệt, không cấp quyền sửa credential tổng quát.
-- Ràng buộc tenant, chủ thể, hồ sơ và action tại dịch vụ nhận.
-- Phân quyền loại event được phát và loại command được tiêu thụ.
-- Kiểm tra callback của nhà cung cấp ở thành phần biên có trách nhiệm xác minh nguồn, liên kết hồ sơ và chống phát lại.
-- Không dùng bộ điều phối làm kho tổng hợp mọi secret hoặc dữ liệu danh tính.
-- Hạn chế số hồ sơ, số challenge, công việc xác minh và notification mà một nguồn có thể gây ra.
-- Thiết kế chức năng vận hành để không thể sửa state thành `APPROVED` rồi tự động vượt kiểm tra của Identity.
+- Permit calling only dedicated recovery APIs, never broad credential modification privileges.
+- Bind tenant, subject, case, and action at receiving services.
+- Authorize which event types may be emitted and which command types consumed.
+- Validate provider callbacks at an edge component responsible for origin verification, case binding, and replay protection.
+- Avoid using the orchestrator as a central store for all secrets or identity data.
+- Bound the number of cases, challenges, verification tasks, and notifications one source can trigger.
+- Design operational tools so mutating state to `APPROVED` cannot automatically bypass Identity's checks.
 
-Cần kiểm soát từng lần truy cập hồ sơ, kể cả khi client đã giữ `caseId`. ID khó đoán có thể giảm khả năng dò nhưng không thay thế authorization.
+Every case access must be authorized even if a client holds `caseId`. Unpredictable IDs reduce guessing yet do not replace authorization.
 
-Giao diện hỗ trợ cũng phải đi qua các ranh giới này. Nhân viên được yêu cầu đánh giá hoặc chuyển hồ sơ không mặc nhiên có quyền đổi MFA. Quyết định thủ công cần gắn với người thực hiện, lý do, phạm vi và điều kiện thực thi.
+Support UIs must also traverse these boundaries. Staff asked to review or transfer cases do not implicitly hold authority to swap MFA. Manual decisions must bind to actor, reason, scope, and execution preconditions.
 
-## 13. Quan sát và vận hành qua ranh giới
+## 13. Cross-boundary observability and operations
 
-Một hồ sơ cần được theo dõi xuyên dịch vụ mà không rải dữ liệu nhạy cảm khắp log.
+A case must be traceable across services without scattering sensitive data across logs.
 
-Thông tin thường hữu ích gồm `caseId`, `operationId`, tên bước, mã kết quả, số lần retry và phiên bản trạng thái. Các định danh nội bộ vẫn cần quyền đọc và thời hạn lưu phù hợp.
+Typically useful info includes `caseId`, `operationId`, step name, outcome code, retry count, and state version. Internal identifiers still require read permissions and appropriate retention windows.
 
-Không ghi mật khẩu, OTP, token, nội dung giấy tờ hoặc toàn bộ dữ liệu phản hồi của nhà cung cấp chỉ để tiện chẩn đoán. Audit về quyết định có thể lưu tham chiếu bằng chứng và phiên bản cần thiết, còn dữ liệu gốc ở miền có trách nhiệm bảo vệ nó.
+Do not log passwords, OTPs, tokens, document contents, or full provider responses for diagnostic convenience. Decision audits can store evidence references and needed versions while raw data stays protected in its owning domain.
 
-Các chỉ số có thể giúp phát hiện ranh giới đang có vấn đề:
+Metrics that help spot boundary issues:
 
-| Chỉ số | Ý nghĩa cần điều tra |
+| Metric | What to investigate |
 |---|---|
-| Số hồ sơ ở trạng thái chưa rõ kết quả | Khả năng mất phản hồi hoặc khó tra cứu commit |
-| Thời gian chờ sau khi đã đổi credential | Session enforcement hoặc điều kiện bảo mật còn chậm |
-| Tỷ lệ command bị từ chối do phiên bản | Hồ sơ cạnh tranh hoặc dữ liệu stale |
-| Số event trùng bị bỏ qua | Hành vi giao nhận; tăng đột biến cần xem pipeline |
-| Số grant bị dùng sai ngữ cảnh | Lỗi tích hợp hoặc dấu hiệu lạm dụng |
-| Tuổi bản ghi outbox chưa gửi | Nguy cơ backlog làm tiến trình hoặc thông báo bị trễ |
+| Cases in indeterminate outcome state | Possible lost responses or commit-lookup friction |
+| Wait time after credential change | Slow session enforcement or security preconditions |
+| Rate of commands rejected due to version | Competing cases or stale data |
+| Duplicate events ignored | Delivery behavior; spikes warrant pipeline inspection |
+| Grants used out of context | Integration bugs or abuse indicators |
+| Age of unsent outbox records | Backlog risk delaying progress or notifications |
 
-Runbook cần chỉ rõ khi nào được retry cùng operation, khi nào cần tra cứu Identity và ai có quyền xử lý ngoại lệ. Việc chỉnh database tiến trình để “đẩy qua bước lỗi” không phải một cơ chế phục hồi an toàn.
+Runbooks must specify when retrying the same operation is allowed, when Identity must be queried, and who is authorized to handle exceptions. Editing workflow databases to "push past a failed step" is not a safe recovery mechanism.
 
-## 14. Tình huống cạnh tranh và kiểm tra thiết kế
+## 14. Concurrency scenarios and design verification
 
-### Tình huống A: Hai hồ sơ cùng thay MFA
+### Scenario A: Two cases replace MFA concurrently
 
-Hồ sơ A và B đều được đánh giá dựa trên `credentialVersion=8`. A commit trước, nâng phiên bản thành 9. B không được tiếp tục thay MFA dựa trên điều kiện cũ.
+Cases A and B are both evaluated against `credentialVersion=8`. A commits first, bumping the version to 9. B must not proceed to replace MFA based on stale preconditions.
 
-Tùy chính sách, B bị từ chối hoặc phải được đánh giá lại. Orchestrator không tự sửa `expectedCredentialVersion` thành 9 rồi retry, vì làm vậy biến một quyết định cũ thành quyền áp dụng cho trạng thái mới.
+Depending on policy, B is rejected or must be re-evaluated. The orchestrator never rewrites `expectedCredentialVersion` to 9 and retries, because doing so converts an old decision into authorization for a new state.
 
-### Tình huống B: Hủy ở UI nhưng command đã gửi
+### Scenario B: UI cancel while command is already in flight
 
-Người dùng bấm hủy trong lúc Identity thực thi. Recovery API có thể phản hồi “đang xử lý yêu cầu hủy” khi chưa có kết luận.
+The user clicks cancel while Identity is executing. The Recovery API can reply "processing cancel request" while indeterminate.
 
-Kết quả cuối dựa trên bản ghi có thẩm quyền: hủy thắng thì không commit; commit thắng thì báo đúng việc đã xảy ra và áp dụng đường xử lý sau commit nếu cần. Không hứa “đã hủy mọi thay đổi” chỉ vì UI đã đóng màn hình.
+The final outcome depends on the authoritative record: if cancel won, no commit occurred; if commit won, report accurately what happened and run post-commit handling if needed. Never promise "all changes canceled" just because the UI closed the screen.
 
-### Tình huống C: Sự kiện xác minh cũ đến sau
+### Scenario C: Stale verification event arrives late
 
-Kết quả cho `evidenceSetVersion=3` đến khi hồ sơ đã chuyển sang phiên bản 4. Bộ điều phối không dùng sự kiện đó để phê duyệt phiên bản 4.
+A result for `evidenceSetVersion=3` arrives after the case moved to version 4. The orchestrator does not use that event to approve version 4.
 
-Có thể lưu dấu vết sự kiện cũ và bỏ qua về mặt chuyển trạng thái hoặc yêu cầu đối soát. Bản ghi đến muộn cũng không mở lại hồ sơ đã kết thúc.
+It may record the stale event trail and ignore it for state transitions, or trigger reconciliation. Late records also never reopen already-closed cases.
 
-### Các kiểm tra cần có ở triển khai
+### Checks needed in implementation
 
-| Kịch bản | Kết quả thiết kế cần đạt |
+| Scenario | Required design outcome |
 |---|---|
-| Identity commit rồi mất phản hồi | Tra cứu hoặc retry cùng operation trả kết quả cũ |
-| Cùng operation ID, payload khác | Từ chối, không tạo thay đổi thứ hai |
-| Command giao lặp đồng thời | Tối đa một hiệu ứng nghiệp vụ tương ứng |
-| Giả event thành công từ producer không có quyền | Không chuyển hồ sơ sang thành công |
-| Grant đúng nhưng tenant hoặc action sai | Từ chối tại miền thực thi |
-| Authorization hết hạn khi còn nằm trong queue | Kiểm tra lại lúc thực thi và từ chối nếu không hợp lệ |
-| Orchestrator restart giữa hai bước | Khôi phục tiến trình, không tự cấp lại quyền |
-| Notification lỗi sau commit | Không phục hồi credential hoặc session cũ |
-| Session cache chưa nhận thay đổi | Phản ánh đúng giới hạn cưỡng chế và trạng thái hoàn tất |
-| Cờ hủy chỉ tồn tại ở orchestrator | Chưa được coi là chặn thực thi có hiệu lực |
-| Người vận hành sửa state workflow | Không vượt được kiểm tra grant tại Identity |
+| Identity commits, then response is lost | Querying or retrying same operation returns stored result |
+| Same operation ID, different payload | Rejected; produces no second mutation |
+| Concurrent duplicate command delivery | At most one corresponding business effect |
+| Spoofed success event from unauthorized producer | Does not transition case to succeeded |
+| Valid grant, wrong tenant or action | Rejected at executing domain |
+| Authorization expires while queued | Re-checked at execution time and rejected if invalid |
+| Orchestrator restarts between steps | Recovers progress without minting fresh authority |
+| Notification fails post-commit | Does not restore old credentials or sessions |
+| Session cache has not received update | Accurately reflects enforcement limits and completion state |
+| Cancel flag exists only in orchestrator | Not yet considered an effective execution block |
+| Operator edits workflow state | Cannot bypass grant verification at Identity |
 
-## 15. Bài tập áp dụng
+## 15. Practice exercise
 
-Thiết kế một luồng cho người mất thiết bị MFA nhưng còn kênh khôi phục đã đăng ký. Hệ thống gồm Recovery, Verification, Policy, Identity, Session và Notification; có thể gộp triển khai nhưng phải giữ hợp đồng và ownership rõ.
+Design a flow for a user who lost their MFA device yet retains a registered recovery channel. The system consists of Recovery, Verification, Policy, Identity, Session, and Notification; deployments may be combined while keeping contracts and ownership clear.
 
-Hãy tạo:
+Produce:
 
-1. Bảng dữ liệu mà mỗi miền sở hữu và quyền của orchestrator đối với từng miền.
-2. Command thay MFA và event xác nhận, chỉ rõ trường nào là định danh, trường nào có ý nghĩa authorization.
-3. Máy trạng thái có nhánh chưa rõ kết quả khi mất phản hồi.
-4. Điểm commit, cơ chế idempotency và quy tắc cạnh tranh giữa hủy với thực thi.
-5. Định nghĩa hoàn tất khi session cũ phải bị chặn.
-6. Cách xử lý hai hồ sơ cùng được duyệt dựa trên một phiên bản credential.
-7. Runbook cho trường hợp thay đổi đã commit nhưng thông báo hoặc session enforcement đang lỗi.
+1. A table of data owned by each domain and orchestrator permissions per domain.
+2. The MFA replacement command and confirmation event, specifying which fields are identifiers and which carry authorization semantics.
+3. A state machine including an indeterminate-outcome branch for lost responses.
+4. The commit point, idempotency mechanism, and concurrency rules between cancel and execute.
+5. Definition of completion when old sessions must be blocked.
+6. Handling for two cases approved against the same credential version.
+7. A runbook for when mutation committed while notifications or session enforcement are failing.
 
-Lời giải cần chứng minh được quyền thay đổi tài khoản vẫn được kiểm tra ở miền thực thi, còn bộ điều phối có thể tiếp tục và phục hồi tiến trình mà không tự mở rộng quyền của hồ sơ.
+The solution must demonstrate that account mutation authority remains checked at the executing domain, while the orchestrator can continue and recover progress without expanding a case's privileges on its own.

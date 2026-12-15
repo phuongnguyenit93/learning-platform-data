@@ -1,44 +1,44 @@
-# Resource limit khi deserialize: chặn khuếch đại tài nguyên trước, trong và sau khi giải tuần tự hóa
+# Resource Limits During Deserialization: Stopping Resource Amplification Before, During, and After Deserialization
 
-> **Chương:** Deserialization  
-> **Bài học:** Resource limit khi deserialize  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Nội dung bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Deserialization  
+> **Lesson:** Resource limits during deserialization  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — studying injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax. Covers SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-specific defenses.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Mô tả **deserialization** là quá trình biến một biểu diễn dữ liệu thành giá trị, đối tượng hoặc object graph trong bộ nhớ; nhận biết những bước tiêu tốn tài nguyên trước khi nghiệp vụ được chạy.
-2. Phân biệt **serialized bytes**, **decompressed bytes**, **decoded text**, **parser tokens**, **độ sâu lồng nhau**, **số node/reference**, **số phần tử collection**, **object allocations** và **tài nguyên downstream**.
-3. Giải thích vì sao một input nhỏ có thể dẫn đến **CPU/memory exhaustion**, stack overflow, blocking I/O, mở rộng alias/entity hoặc quá nhiều object dù không thực thi mã độc.
-4. Thiết kế bộ giới hạn theo **nhiều pha**: kích thước upload, giải nén có trần, parser limits khi đọc, schema/type/shape, quotas và cô lập tiến trình.
-5. Hiểu ranh giới của các API cụ thể: Python `json`/`pickle`, Java Jackson và `ObjectInputFilter`, .NET `System.Text.Json`, Node.js `JSON.parse`, YAML aliases, XML entities và binary formats.
-6. Viết ví dụ defensive code và **kiểm thử có giới hạn nhỏ**; không cần tạo deserialization bomb thực sự.
-7. Đảm bảo timeout/cancellation, multi-tenant fairness, retries, logs và giám sát phù hợp.
-8. Phân biệt **resource-limit DoS** với **unsafe deserialization leading to code execution**, cũng như injection ở các sink phía sau.
+1. Describe **deserialization** as converting a data representation into values, objects, or object graphs in memory; recognize steps consuming resources before business logic runs.
+2. Distinguish **serialized bytes**, **decompressed bytes**, **decoded text**, **parser tokens**, **nesting depth**, **node/reference counts**, **collection element counts**, **object allocations**, and **downstream resources**.
+3. Explain why a small input can lead to **CPU/memory exhaustion**, stack overflow, blocking I/O, alias/entity expansion, or excessive object allocation even without executing malicious code.
+4. Design **multi-phase** limiters: upload size, capped decompression, parse-time parser limits, schema/type/shape bounds, quotas, and process isolation.
+5. Understand boundaries of specific APIs: Python `json`/`pickle`, Java Jackson and `ObjectInputFilter`, .NET `System.Text.Json`, Node.js `JSON.parse`, YAML aliases, XML entities, and binary formats.
+6. Write defensive code examples and **small bounded tests**, without building actual deserialization bombs.
+7. Ensure appropriate timeouts/cancellation, multi-tenant fairness, retries, logs, and monitoring.
+8. Distinguish **resource-limit DoS** from **unsafe deserialization leading to code execution**, as well as injection at downstream sinks.
 
-## 1. Deserialize là gì và vì sao tốn tài nguyên?
+## 1. What Is Deserialization and Why Does It Consume Resources?
 
-**Serialization** chuyển dữ liệu trong bộ nhớ thành một representation có thể lưu hoặc truyền: JSON, XML, YAML, Protocol Buffers, MessagePack, Java serialized object stream, .NET-specific binary formats, v.v.
+**Serialization** converts in-memory data into a storable or transmittable representation: JSON, XML, YAML, Protocol Buffers, MessagePack, Java serialized object streams, .NET-specific binary formats, etc.
 
-**Deserialization** làm chiều ngược lại:
+**Deserialization** performs the reverse:
 
 ```text
-Bytes trên network/đĩa/queue
+Bytes on network/disk/queue
           |
           v
       Decode/parse
           |
           v
-  Values, collections, objects
+   Values, collections, objects
           |
           v
-  Business logic / DB / renderer
+   Business logic / DB / renderer
 ```
 
-Một parser có thể cấp phát string, array, dictionary, objects, buffers hoặc các cấu trúc tham chiếu trước khi ứng dụng nhìn thấy dữ liệu cuối. Một file trông “nhỏ” chưa chắc chỉ cần ít bộ nhớ: **biểu diễn nguồn và biểu diễn đích có chi phí khác nhau**.
+A parser can allocate strings, arrays, dictionaries, objects, buffers, or reference structures before the application ever sees the final data. A "small-looking" file does not guarantee low memory cost: **source representation and target representation have different costs**.
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 {
@@ -49,47 +49,47 @@ Ví dụ JSON:
 }
 ```
 
-Parser không chỉ giữ raw bytes; nó có thể tạo map cho object gốc, array, hai object con, các chuỗi và số. Với input lớn/lồng sâu hoặc có nhiều phần tử, số lượng allocations tăng nhanh.
+The parser does not just hold raw bytes; it may allocate a map for the root object, an array, two child objects, strings, and numbers. With large, deeply nested, or element-heavy inputs, allocation counts climb rapidly.
 
-**Resource limit khi deserialize** là việc bảo đảm không nguồn ít tin cậy nào có thể khiến parser và pipeline sử dụng **CPU, RAM, stack, I/O, thời gian hoặc concurrency** ngoài ngân sách dịch vụ cho phép.
+**Resource limits during deserialization** mean ensuring no low-trust source can force parsers and pipelines to consume **CPU, RAM, stack, I/O, time, or concurrency** beyond the service's permitted budget.
 
-## 2. Vì sao đây là vấn đề bảo mật?
+## 2. Why Is This a Security Issue?
 
-Một request có thể không chứa code hay SQL injection nhưng vẫn gây **denial of service (DoS)** nếu parsing chiếm quá nhiều tài nguyên.
+A request need not carry code or SQL injection to cause **denial of service (DoS)** if parsing consumes excessive resources.
 
-Hậu quả có thể gồm:
+Potential consequences include:
 
-- API worker bị treo/chậm do parse CPU-bound.
-- Tăng RAM và garbage collection, rồi bị OOM kill.
-- Stack exhaustion hoặc recursion errors với cấu trúc lồng sâu.
-- Tạo collection/object graph lớn gây nghẽn allocator.
-- Giải nén nhiều hơn khả năng chịu tải.
-- Đọc external resource hoặc schema/DTD ngoài ý định.
-- Tạo quá nhiều tasks khi ánh xạ objects sang downstream work.
-- Queue backlog, retries hàng loạt và ảnh hưởng giữa tenants.
-- Tốn chi phí tài nguyên/cloud do input nhỏ lặp nhiều lần.
+- API workers hanging/slowing down due to CPU-bound parsing.
+- RAM and garbage collection spikes, followed by OOM kills.
+- Stack exhaustion or recursion errors from deeply nested structures.
+- Large collection/object graph allocations stalling the allocator.
+- Decompressing far beyond sustainable capacity.
+- Unintended external resource or schema/DTD reads.
+- Spawning too many downstream tasks when mapping objects into work.
+- Queue backlogs, cascading retries, and cross-tenant impact.
+- High cloud/resource costs from small inputs repeated many times.
 
-Một giới hạn đủ tốt cần ngăn **single-message explosion** lẫn **aggregate exhaustion** bởi hàng trăm requests hợp lệ về byte size.
+Adequate limits must prevent both **single-message explosion** and **aggregate exhaustion** from hundreds of byte-size-valid requests.
 
-**Deserialization DoS** không nhất thiết có RCE; việc parser không thực thi code **không có nghĩa** nó không thể bị ép xử lý cấu trúc tốn tài nguyên.
+**Deserialization DoS** does not require RCE; a parser that cannot execute code **is not immune** to being forced to process resource-expensive structures.
 
-## 3. Phân biệt unsafe deserialization và resource-exhaustion DoS
+## 3. Distinguishing Unsafe Deserialization from Resource-Exhaustion DoS
 
-| Nhóm lỗi | Cơ chế | Biện pháp trọng tâm |
+| Flaw Category | Mechanism | Core Mitigation |
 |---|---|---|
-| **Unsafe object deserialization** | Object metadata/hook/gadget khi khôi phục đối tượng có thể gây side effects/code execution tùy format và runtime | Tránh native object serialization từ nguồn ngoài; type allowlist, isolation |
-| **Parser resource exhaustion** | Số bytes/tokens/depth/allocations lớn hoặc công việc parser không cân xứng | Budgets trước và trong parse, format limits |
-| **Decompression bomb** | Nội dung nén nhỏ mở rộng thành bytes lớn | Giới hạn compressed và decompressed bytes, quota |
-| **XML entity expansion** | Entity references/DTD làm mở rộng text | Reject DTD khi không cần; entity/expansion limits |
-| **YAML alias amplification** | Alias/graph references tạo structure phức tạp hoặc vòng lặp | Alias/depth/node limits, safe schema và traversal hữu hạn |
-| **Business amplification** | Một array hợp lệ tạo quá nhiều DB writes/notifications | Per-request items/work limits và authorization |
-| **Secondary injection** | Data đã deserialize bị ghép vào SQL/template/command/HTML | Bind/escape theo sink mới, không liên quan trực tiếp tới parser limits |
+| **Unsafe object deserialization** | Object metadata/hooks/gadgets during restoration can cause side effects/code execution depending on format and runtime | Avoid native object serialization from external sources; type allowlists, isolation |
+| **Parser resource exhaustion** | Large byte/token/depth/allocation counts or disproportionate parser work | Pre-parse and in-parse budgets, format limits |
+| **Decompression bomb** | Small compressed content expands into huge byte volumes | Cap compressed and decompressed bytes, quotas |
+| **XML entity expansion** | DTD entity references expand text | Reject DTDs when unneeded; entity/expansion limits |
+| **YAML alias amplification** | Alias/graph references create complex structures or loops | Alias/depth/node limits, safe schemas, finite traversal |
+| **Business amplification** | One valid array triggers excessive DB writes/notifications | Per-request item/work limits and authorization |
+| **Secondary injection** | Deserialized data concatenated into SQL/templates/commands/HTML | Bind/escape per new sink; separate from parser limits |
 
-Một ứng dụng có thể dùng JSON typed DTO, không có object gadgets, nhưng vẫn mất dịch vụ vì parse mảng hàng trăm nghìn phần tử. Ngược lại, input rất nhỏ trong một **native deserializer không an toàn** có thể có rủi ro khác mà memory limits không giải quyết được.
+An application may use JSON typed DTOs with zero object gadgets yet still lose availability parsing an array of hundreds of thousands of elements. Conversely, tiny inputs into an **unsafe native deserializer** pose distinct risks that memory limits cannot solve.
 
-Do đó bài này tập trung vào **resource budget**, đồng thời yêu cầu không biến budget thành “giấy chứng nhận an toàn” cho format có khả năng kích hoạt code.
+This lesson therefore focuses on **resource budgets**, while warning never to treat budgets as a "safety certificate" for formats capable of triggering code.
 
-## 4. Threat model: ranh giới từ dữ liệu đến workload
+## 4. Threat Model: Boundary from Data to Workload
 
 ```text
 HTTP / queue / upload / cache / DB / object storage
@@ -121,25 +121,25 @@ HTTP / queue / upload / cache / DB / object storage
             Response / job outcome
 ```
 
-Mỗi bước có thể tiêu thụ tài nguyên **trước khi bước tiếp theo kịp reject**. Một max length check trên DTO sau khi deserialize có ích cho nghiệp vụ, nhưng đã quá muộn nếu parser đã cấp phát hàng triệu nodes.
+Each step can consume resources **before the next step can reject**. A max-length check on a DTO after deserialization helps business rules, yet arrives too late if the parser already allocated millions of nodes.
 
-Nguồn ít tin cậy có thể là:
+Low-trust sources include:
 
-- HTTP body, multipart upload.
-- Websocket/message bus frames.
-- Webhook của bên thứ ba.
-- JSON/XML/YAML config import.
-- Serialized cache entry hoặc session token.
-- Database record do người dùng nhập từ trước.
-- Redis/queue payload được tái phát nhiều lần.
-- File nén chứa dữ liệu serialized.
-- Nội dung do công cụ AI sinh hoặc phản hồi API ngoài.
+- HTTP bodies, multipart uploads.
+- WebSocket/message bus frames.
+- Third-party webhooks.
+- JSON/XML/YAML config imports.
+- Serialized cache entries or session tokens.
+- Database records previously entered by users.
+- Redis/queue payloads replayed multiple times.
+- Compressed files holding serialized data.
+- AI-tool-generated content or external API responses.
 
-**“Từ server của mình” không đồng nghĩa trusted** nếu dữ liệu đó bắt nguồn từ user hoặc hệ thống đối tác.
+**"From our own server" does not mean trusted** if the data originated from a user or partner system.
 
-## 5. Có ít nhất bốn kích thước khác nhau
+## 5. There Are at Least Four Distinct Sizes
 
-Một hệ thống nhận body JSON nén có thể trải qua:
+A system accepting a compressed JSON body may pass through:
 
 ```text
 HTTP compressed body             20 KiB
@@ -148,51 +148,51 @@ HTTP compressed body             20 KiB
 Decompressed bytes              600 KiB
               |
               v
-Decoded code points / tokens     nhiều nghìn
+Decoded code points / tokens     many thousands
               |
               v
-In-memory objects/strings        nhiều MiB
+In-memory objects/strings        many MiB
               |
               v
-Downstream rows/reports          có thể lớn hơn
+Downstream rows/reports          potentially larger
 ```
 
-Số liệu chỉ minh họa, không phải hệ số khuếch đại cố định.
+Numbers are illustrative, not fixed amplification ratios.
 
-Các giới hạn cần tách:
+Separate these limits:
 
-1. **Input bytes:** lượng dữ liệu phải đọc từ transport.
-2. **Decompressed bytes:** lượng bytes sau gzip/ZIP/deflate hoặc nhiều lớp nén.
+1. **Input bytes:** data read from transport.
+2. **Decompressed bytes:** bytes after gzip/ZIP/deflate or multi-layer compression.
 3. **Parsed structure:** nodes, depth, strings, arrays, maps, references, object count.
-4. **Business expansion:** số DB rows, files, emails, events, rendered pages hoặc outbound requests.
+4. **Business expansion:** DB rows, files, emails, events, rendered pages, or outbound requests.
 
-Một giới hạn chỉ ở tầng 1 không tự khống chế tầng 2–4. **Các giới hạn phải được kiểm tra trước khi nguồn tài nguyên tương ứng bị tiêu thụ quá mức.**
+Limiting only Layer 1 does not control Layers 2–4. **Limits must be checked before the corresponding resource is over-consumed.**
 
-## 6. Bảng ngân sách đa chiều
+## 6. Multi-Dimensional Budget Table
 
-| Ngân sách | Điều cần đo | Nên enforce ở đâu |
+| Budget | What to Measure | Where to Enforce |
 |---|---|---|
-| Request/message bytes | Số bytes thực đọc | Proxy, body reader, queue consumer |
-| Compressed size | Kích thước stream nén | Network/attachment reader |
-| Decompressed size | Bytes thực xuất ra | Decompressor streaming |
-| Expansion ratio | Tỷ lệ giải nén nếu cần | Decompression policy cùng trần tuyệt đối |
-| Nesting depth | Độ sâu array/map/object | Parser hoặc event/token reader |
-| Total nodes/tokens | Tổng node/events/object count | Streaming parser / quota-aware decoder |
-| String length | Bytes/chars của từng string | Parser/string reader, thêm schema |
-| Number digits | Chữ số literal số | Number parser/token constraints |
-| Array length | Số item trong từng collection | Parser/container builder |
-| Map entries | Số key/value entries | Parser/schema builder |
-| Alias/reference count | Số alias/refs/cycles | YAML/object graph/filter |
+| Request/message bytes | Actual bytes read | Proxy, body reader, queue consumer |
+| Compressed size | Compressed stream size | Network/attachment reader |
+| Decompressed size | Actual bytes emitted | Streaming decompressor |
+| Expansion ratio | Decompression ratio if needed | Decompression policy plus absolute ceiling |
+| Nesting depth | Array/map/object depth | Parser or event/token reader |
+| Total nodes/tokens | Total nodes/events/object count | Streaming parser / quota-aware decoder |
+| String length | Bytes/chars per string | Parser/string reader, plus schema |
+| Number digits | Numeric literal digits | Number parser/token constraints |
+| Array length | Items per collection | Parser/container builder |
+| Map entries | Key/value entries | Parser/schema builder |
+| Alias/reference count | Aliases/refs/cycles | YAML/object graph/filter |
 | Memory | RAM/heap/allocations | Worker/process/container |
-| CPU/elapsed time | Thời gian parse và conversion | Deadline có cơ chế cắt execution |
-| Concurrency | Số jobs parse đồng thời | Queue/worker pool/rate limiting |
-| Downstream operations | Rows, files, mails, RPCs | Business service transaction/quotas |
+| CPU/elapsed time | Parse and conversion duration | Deadline with execution-termination mechanism |
+| Concurrency | Concurrent parsing jobs | Queue/worker pool/rate limiting |
+| Downstream operations | Rows, files, emails, RPCs | Business service transactions/quotas |
 
-Giá trị ngân sách phụ thuộc dữ liệu hợp lệ và SLA của sản phẩm. **Không sao chép con số ví dụ vào production** khi chưa quan sát kích thước hợp lệ và mức chịu tải.
+Budget values depend on valid data and product SLAs. **Never copy illustrative numbers into production** without observing legitimate sizes and load tolerance.
 
-## 7. Ví dụ về budget có phân tầng
+## 7. Example of a Tiered Budget
 
-Giả sử endpoint chỉ nhận metadata nhỏ cho một đơn hàng. Một chính sách **minh họa**:
+Suppose an endpoint accepts only small metadata for an order. An **illustrative** policy:
 
 ```text
 compressed_request_bytes     <= 128 KiB
@@ -207,24 +207,24 @@ per-job CPU/wall budget      <= deployment-specific
 concurrent_parsers_per_node  <= deployment-specific
 ```
 
-Các giá trị không phải chuẩn phổ quát. Với sản phẩm cần upload 100 MB tài liệu, thiết kế khác hẳn: chunking, streaming parser, batch quotas và isolated workers.
+These values are not universal standards. A product supporting 100 MB document uploads requires a completely different design: chunking, streaming parsers, batch quotas, and isolated workers.
 
-Cần chú ý:
+Consider:
 
-- `max_string_length` theo **ký tự hay UTF-8 bytes**?
-- `max_total_nodes` tính alias references ra sao?
-- “100 items” là trong mỗi array hay trong toàn batch?
-- Deadline có thực sự dừng parser CPU-bound không?
-- Parser có thể tạo toàn bộ object trước khi bạn đếm không?
-- Có giới hạn số requests cùng lúc và queue retries không?
+- Is `max_string_length` measured in **characters or UTF-8 bytes**?
+- How does `max_total_nodes` count alias references?
+- Is "100 items" per array or across the whole batch?
+- Does the deadline actually stop a CPU-bound parser?
+- Does the parser instantiate the whole object before you can count?
+- Are concurrent requests and queue retries bounded?
 
-**Một bảng limit được viết ra chưa phải bằng chứng đã được enforce ở đúng stage.**
+**A written limit table is not proof it is enforced at the proper stage.**
 
-## 8. Trước khi parse: giới hạn actual bytes, không chỉ Content-Length
+## 8. Before Parsing: Limit Actual Bytes, Not Just `Content-Length`
 
-Một HTTP client có thể không gửi `Content-Length` hoặc body có thể được truyền streaming/chunked. Proxy/framework cũng có thể thấy body sau một số transforms.
+An HTTP client may omit `Content-Length`, or the body may arrive via streaming/chunked transfer. Proxies/frameworks may also see the body after transformations.
 
-Không nên chỉ viết:
+Avoid writing solely:
 
 ```text
 if Content-Length > MAX:
@@ -233,22 +233,22 @@ else:
     read_all_body()
 ```
 
-vì header có thể thiếu hoặc không mô tả kích thước mà ứng dụng sau giải nén thực sự xử lý.
+because the header may be absent or fail to reflect the size the application actually processes after decompression.
 
-Hướng đúng:
+Right approach:
 
-- Cấu hình request body limit ở edge/framework.
-- **Đếm bytes thực đọc**, dừng ngay khi vượt quota.
-- Không tích lũy toàn bộ stream vào memory trước khi kiểm tra.
-- Xử lý read timeout, slow clients và transport cancellation.
-- Giới hạn multipart file và từng part nếu có upload.
-- Nếu có proxy decompress, biết chính xác stage nào áp giới hạn.
+- Configure request body limits at the edge/framework.
+- **Count actual bytes read**, stopping immediately when exceeding quota.
+- Never buffer the entire stream in memory before checking.
+- Handle read timeouts, slow clients, and transport cancellation.
+- Limit multipart files and individual parts if uploads exist.
+- If a proxy decompresses, know exactly which stage applies the limit.
 
-**Đừng phụ thuộc một header tự khai để chứng minh input nằm trong ngân sách.** Parser chỉ được nhận dữ liệu sau khi reader đã thực sự enforce trần bytes.
+**Do not rely on a self-declared header to prove input is within budget.** The parser may receive data only after the reader has actually enforced the byte ceiling.
 
-## 9. Python: đọc stream với trần bytes thật
+## 9. Python: Reading Streams with an Actual Byte Ceiling
 
-Ví dụ cho một stream binary đồng bộ:
+Example for a synchronous binary stream:
 
 ```python
 MAX_JSON_BYTES = 256_000
@@ -268,19 +268,19 @@ def read_bounded(stream, max_bytes=MAX_JSON_BYTES) -> bytes:
     return data
 ```
 
-Điểm chính:
+Key points:
 
-- `read(max_bytes + 1)` chỉ yêu cầu tối đa **một byte vượt trần** để xác định input quá lớn.
-- `stream` phải là một binary stream có semantics đọc phù hợp; một số stream trả ít bytes hơn yêu cầu dù chưa EOF. Nếu dùng network stream, cần xử lý **loop tới EOF/budget**, không coi một lần đọc ngắn là đã hoàn tất.
-- Với web framework, thường nên sử dụng body-size limiting API của framework và kiểm tra giới hạn thực tế của middleware.
-- Hàm không tự giới hạn **thời gian read**; transport-level read deadlines vẫn cần.
-- Không gọi `stream.read()` không giới hạn trước rồi mới xét `len`.
+- `read(max_bytes + 1)` requests at most **one byte past the ceiling** to detect oversized input.
+- `stream` must be a binary stream with matching read semantics; some streams return fewer bytes than requested before EOF. On network streams, **loop until EOF/budget**, never treating a short read as completion.
+- In web frameworks, generally use the framework's body-size limiting API and verify the middleware's actual ceiling.
+- This function does not bound **read time**; transport-level read deadlines are still needed.
+- Never call unbounded `stream.read()` first and inspect `len` afterward.
 
-Trong môi trường có stream trả short read, triển khai production nên đếm bytes qua các chunks và dừng tại EOF hoặc khi vượt quota.
+Where streams can return short reads, production implementations should count bytes across chunks and stop at EOF or upon exceeding quota.
 
-## 10. Bản đọc theo chunks để xử lý short-read
+## 10. Chunked Reading Version to Handle Short Reads
 
-Một hàm tổng quát hơn:
+A more general function:
 
 ```python
 class PayloadTooLarge(ValueError):
@@ -311,31 +311,31 @@ def read_bounded_chunks(stream, max_bytes: int) -> bytes:
     return b"".join(chunks)
 ```
 
-Trong loop, nếu vượt hạn mức sẽ reject mà **không tiếp tục đọc toàn bộ** input. Mỗi chunk bị chặn bởi phần ngân sách còn lại cộng một byte.
+Inside the loop, exceeding the limit rejects **without reading the rest** of the input. Each chunk is capped at remaining budget plus one byte.
 
-Lưu ý:
+Notes:
 
-- `read()` có thể block; cần timeout ở transport.
-- Những stream đặc biệt có thể báo no-data tạm thời bằng kết quả khác, không phải EOF; dùng API phù hợp với async/nonblocking I/O.
-- Danh sách chunks và `join` có thể tạo **bản sao** dữ liệu tối đa gấp đôi tại một thời điểm; cân nhắc stream parser để tránh buffering nếu payload lớn.
-- Giới hạn này chỉ kiểm soát **raw bytes**, chưa phải object allocations.
+- `read()` may block; enforce timeouts at the transport layer.
+- Special streams may signal temporary no-data differently from EOF; use APIs suited to async/nonblocking I/O.
+- The chunk list and `join` can temporarily hold up to **twice** the data copy in memory; consider streaming parsers to avoid buffering on large payloads.
+- This cap controls **raw bytes** only, not object allocations.
 
-## 11. Giải nén phải có trần output riêng
+## 11. Decompression Must Have Its Own Output Ceiling
 
-Một request nén nhỏ có thể giải nén thành dữ liệu lớn. Điều này có thể xảy ra trước khi JSON/XML parser nhìn thấy input.
+A small compressed request can decompress into huge data. This can happen before JSON/XML parsers ever inspect the input.
 
-Không nên:
+Avoid:
 
 ```python
-# Không phù hợp với compressed data từ nguồn ngoài:
+# Unsuitable for compressed data from external sources:
 decoded = gzip.decompress(compressed)
 if len(decoded) > MAX:
     reject()
 ```
 
-Hàm decompress toàn bộ đã có thể cấp phát rất nhiều memory **trước khi** kiểm tra `len`.
+Decompressing everything first can allocate huge amounts of memory **before** checking `len`.
 
-Mẫu giới hạn dữ liệu đầu ra:
+Output-bounded pattern:
 
 ```python
 import gzip
@@ -357,36 +357,36 @@ def decompress_gzip_bounded(compressed: bytes) -> bytes:
     return decoded
 ```
 
-Hàm dùng `GzipFile.read(max + 1)` để đặt trần **output mà ứng dụng yêu cầu**; sau đó phải đưa output tới parser có limits riêng.
+The function uses `GzipFile.read(max + 1)` to cap **the output requested by the application**; subsequently, pass output into a parser with its own limits.
 
-**Cảnh báo:** behavior xác minh checksum/truncated data có thể cần đọc tới EOF theo format/library, và một decompressor có thể cấp phát buffer nội bộ khác với kích thước trả về. Với security boundary nghiêm ngặt, dùng streaming decompression API được kiểm thử, trần output **trong quá trình sinh bytes**, timeout và process quotas.
+**Warning:** checksum verification/truncated-data handling may need to read to EOF depending on format/library, and a decompressor may allocate internal buffers larger than the returned size. For strict security boundaries, use tested streaming decompression APIs enforcing output ceilings **while emitting bytes**, timeouts, and process quotas.
 
-## 12. Expansion ratio không thay trần tuyệt đối
+## 12. Expansion Ratio Does Not Replace an Absolute Ceiling
 
-Có thể thêm giới hạn tỷ lệ:
+A ratio limit can be added:
 
 \[
 \text{ratio} = \frac{\text{decompressed bytes}}{\max(1, \text{compressed bytes})}
 \]
 
-Ví dụ reject nếu output quá lớn so với input. Nhưng chỉ dùng ratio có hai vấn đề:
+For example, reject if output is disproportionately large compared to input. Yet relying on ratio alone has two flaws:
 
-1. Một compressed input **khá lớn** với ratio thấp vẫn giải nén thành output lớn vượt RAM.
-2. Một input hợp lệ có tỷ lệ nén rất cao (ví dụ text lặp) có thể bị reject dù output vẫn nằm trong trần absolute an toàn.
+1. A **fairly large** compressed input with a low ratio still expands into output exceeding RAM.
+2. Legitimate highly compressible input (e.g., repetitive text) may be rejected even when output sits safely below an absolute ceiling.
 
-Do đó trong nhiều sản phẩm:
+Therefore in many products:
 
-- **Decompressed bytes absolute cap** là giới hạn chính.
-- **Ratio cap** có thể là lớp bổ sung, tùy workload.
-- **Compressed bytes cap** giới hạn network/storage input.
-- **CPU/time cap** bảo vệ khi thuật toán giải nén tốn CPU hoặc input bất thường.
-- **Nested archives** phải có cumulative budget theo toàn bộ cây, không reset limit mỗi entry.
+- **Absolute decompressed bytes cap** is the primary limit.
+- **Ratio cap** can serve as an extra layer depending on workload.
+- **Compressed bytes cap** bounds network/storage input.
+- **CPU/time cap** protects when decompression is CPU-heavy or input is abnormal.
+- **Nested archives** must enforce a cumulative budget across the entire tree rather than resetting limits per entry.
 
-Không dùng tỷ lệ như một bằng chứng toán học rằng memory allocations sau parse luôn thấp.
+Never treat a ratio as mathematical proof that post-parse memory allocations stay low.
 
-## 13. ZIP/TAR: giới hạn toàn bộ archive, không chỉ một entry
+## 13. ZIP/TAR: Bound the Whole Archive, Not Just Single Entries
 
-Khi import ZIP có các file JSON/XML:
+When importing a ZIP containing JSON/XML files:
 
 ```text
 archive.zip
@@ -397,53 +397,53 @@ archive.zip
     +-- ...
 ```
 
-Một policy chỉ kiểm tra “mỗi file nhỏ hơn 1 MiB” có thể vẫn cho **hàng nghìn entries**, khiến tổng extraction vài GB.
+A policy checking only "each file under 1 MiB" can still allow **thousands of entries**, summing to several GBs extracted.
 
-Cần giới hạn:
+Limit:
 
 - Total compressed input bytes.
-- Số entries.
-- Tổng decompressed bytes **cộng dồn**.
-- Max bytes mỗi entry.
-- Tổng độ sâu của archive lồng nhau.
-- Thời gian giải nén và giải mã.
-- Tên entry/path: path traversal, absolute path, symlink, overwrite.
-- Số files/processes/temporary storage.
-- Nội dung JSON/XML bên trong tiếp tục có parser limits.
+- Entry count.
+- **Cumulative** total decompressed bytes.
+- Max bytes per entry.
+- Total nesting depth of nested archives.
+- Decompression and decoding time.
+- Entry names/paths: path traversal, absolute paths, symlinks, overwrites.
+- File/process/temporary storage counts.
+- Inner JSON/XML contents must still enforce parser limits.
 
-**Archive path traversal và decompression DoS là hai vấn đề riêng**. Một extractor có output bytes budget vẫn cần path confinement; một extractor chặn `../` vẫn cần tổng decompressed budget.
+**Archive path traversal and decompression DoS are separate issues**. An extractor with an output byte budget still needs path confinement; an extractor blocking `../` still needs a total decompressed budget.
 
-## 14. Độ sâu lồng nhau (nesting depth)
+## 14. Nesting Depth
 
-Một JSON hợp lệ có thể lồng array/object nhiều tầng:
+Valid JSON can nest arrays/objects many levels deep:
 
 ```json
 {"a": {"b": {"c": [1, 2]}}}
 ```
 
-Nếu độ sâu rất lớn, parser hoặc bước mapping/validation có thể:
+When depth is huge, the parser or mapping/validation step may:
 
-- Dùng call stack theo recursive descent.
-- Tạo nhiều frames và objects.
-- Chạm recursion/stack limits.
-- Mất thời gian duyệt cấu trúc.
-- Tạo output render recursion vô hạn nếu có cycles ở graph formats khác.
+- Consume call stack via recursive descent.
+- Allocate many frames and objects.
+- Hit recursion/stack limits.
+- Spend excessive time traversing the structure.
+- Cause infinite output-rendering recursion if cycles exist in graph formats.
 
-**Depth limit** phải ưu tiên được enforce **trong lúc parse**, trước khi engine xây xong toàn object graph. Một hàm đệ quy `validate_depth(parsed)` chỉ chạy sau parse có thể đã quá muộn.
+**Depth limits** should ideally be enforced **during parsing**, before the engine constructs the full object graph. A recursive `validate_depth(parsed)` running post-parse may arrive too late.
 
-Hãy xác định rõ parser tính depth theo array/object nesting, root level và một số token đặc biệt như thế nào; không giả định con số “32” luôn có cùng nghĩa giữa Jackson, .NET, XML và YAML.
+Know exactly how your parser counts depth across array/object nesting, root levels, and special tokens; do not assume "32" means the exact same thing across Jackson, .NET, XML, and YAML.
 
-## 15. Tổng số node khác với độ sâu
+## 15. Total Node Count Differs from Depth
 
-Một JSON nông vẫn có thể chứa số lượng phần tử cực lớn:
+Shallow JSON can still hold a massive number of elements:
 
 ```json
 {"items": [1, 2, 3, 4, 5]}
 ```
 
-Nếu `items` có rất nhiều phần tử nhưng nesting depth chỉ là 2, **depth limit không bảo vệ số allocations**.
+If `items` holds vast elements at nesting depth 2, **depth limits do not bound allocation counts**.
 
-Các budgets cần độc lập:
+Independent budgets needed:
 
 - Max depth.
 - Max nodes/tokens.
@@ -454,44 +454,44 @@ Các budgets cần độc lập:
 - Max decoded output bytes.
 - Max business records/actions.
 
-Ở một streaming parser, ứng dụng có thể đếm tokens/events rồi reject trước khi đưa vào collection. Nếu dùng DOM/tree decoder, kết quả được xây **trước** khi post-parse traversal được chạy; khi ấy cần raw byte cap đủ chặt hoặc parser có khả năng limit nội tại.
+In a streaming parser, the application can count tokens/events and reject before inserting into collections. With DOM/tree decoders, the result is constructed **before** post-parse traversal runs; in that case, enforce a tight raw byte cap or a parser with built-in limits.
 
-## 16. Strings và numbers cũng có thể gây chi phí
+## 16. Strings and Numbers Can Also Incur Cost
 
-Một JSON có thể có một string rất dài:
+JSON may carry a very long string:
 
 ```json
-{"description": "nội dung..."}
+{"description": "content..."}
 ```
 
-Hoặc một literal số có nhiều chữ số, exponents lớn hoặc định dạng cần xử lý tốn chi phí.
+Or a numeric literal with many digits, huge exponents, or expensive-to-parse formatting.
 
-Rủi ro:
+Risks:
 
-- Chuyển UTF-8 sang Unicode string có allocation khác raw bytes.
-- String duplication/copying khi framework map DTO.
-- Unicode normalization hoặc regex chạy trên string dài.
-- Parsing big integers/decimals tốn CPU và RAM.
-- Converters tùy biến có thể thực hiện I/O hoặc tính toán nặng.
-- Logs/debug output vô tình nhân đôi nội dung.
-- Vòng render/SQL thao tác trên text dài ngoài quota.
+- Converting UTF-8 to Unicode strings allocates differently from raw bytes.
+- String duplication/copying during framework DTO mapping.
+- Unicode normalization or regex running over long strings.
+- Parsing big integers/decimals burning CPU and RAM.
+- Custom converters performing I/O or heavy computation.
+- Logs/debug output inadvertently duplicating content.
+- Render loops/SQL operating on out-of-quota long text.
 
-Cần kiểm tra:
+Check:
 
-1. Max string bytes/chars **trong parser khi có hỗ trợ**.
+1. Max string bytes/chars **in the parser where supported**.
 2. Max numeric literal length.
-3. Chính sách numeric ranges/types của DTO.
+3. DTO numeric range/type policies.
 4. Max cumulative string bytes.
-5. Input encoding và invalid UTF sequences.
+5. Input encoding and invalid UTF sequences.
 6. Downstream field constraints.
 
-**Số chữ số của JSON number không đồng nghĩa độ lớn số học**; ví dụ exponents có thể nhỏ về số bytes nhưng vượt range. Cần xử lý cả **lexical limits** và **semantic range**.
+**The digit count of a JSON number does not equal its arithmetic magnitude**; exponents can use few bytes yet overflow ranges. Handle both **lexical limits** and **semantic ranges**.
 
-## 17. Object graph, references, alias và cycle
+## 17. Object Graphs, References, Aliases, and Cycles
 
-Không phải mọi serialization format chỉ mô tả cây đơn giản. Một số hỗ trợ **shared references** hoặc **cycles**.
+Not all serialization formats describe simple trees. Some support **shared references** or **cycles**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 root
@@ -503,22 +503,22 @@ object A ----> object B
   +---------------+
 ```
 
-Một deserializer có thể cần:
+A deserializer may involve:
 
-- Bảng mapping object identifiers/references.
-- Số lượng objects lớn.
-- Cycles trong graph.
-- Allocations cho arrays/collections.
-- Hook/converter logic khi rehydrate.
-- Recursive traversal sau parse có nguy cơ chạy vô hạn nếu không có `visited` set.
+- Mapping tables for object identifiers/references.
+- Large object counts.
+- Cycles in the graph.
+- Array/collection allocations.
+- Hook/converter logic during rehydration.
+- Post-parse recursive traversal risking infinite loops without a `visited` set.
 
-**Depth limit trên đường duyệt cây không đủ để tính chi phí graph có cycles.** Cần giới hạn số unique objects, references, edges và cấu trúc nào được phép.
+**A tree-traversal depth limit does not measure the cost of graphs with cycles.** Bound unique objects, references, edges, and permitted structures.
 
-Với JSON thuần không có identity references theo chuẩn, parser tạo tree. Nhưng các frameworks có thể hỗ trợ special reference metadata hoặc custom converters; khi đó phải review policy của layer đó.
+Plain JSON has no standard identity references, so parsers construct trees. Yet frameworks may support special reference metadata or custom converters; review that layer's policy when used.
 
-## 18. YAML aliases: safe loader không nhất thiết là resource limit
+## 18. YAML Aliases: Safe Loaders Are Not Automatically Resource Limits
 
-YAML hỗ trợ anchors và aliases. Một dạng đơn giản:
+YAML supports anchors and aliases. A simple form:
 
 ```yaml
 defaults: &defaults
@@ -528,23 +528,23 @@ service_a: *defaults
 service_b: *defaults
 ```
 
-Đây là tính năng hợp lệ. Tuy nhiên aliases có thể tạo **cấu trúc chia sẻ phức tạp**, chains hoặc cycles tùy parser/representation.
+This is a valid feature. However, aliases can build **complex shared structures**, chains, or cycles depending on parser/representation.
 
-Lưu ý:
+Notes:
 
-- `safe_load` thường giảm rủi ro khởi tạo Python objects tùy ý, nhưng **không mặc nhiên đặt mọi limit alias, depth, node và thời gian**.
-- Alias có thể không copy toàn bộ subgraph ngay khi parse; memory/CPU khuếch đại có thể xảy ra **sau đó** khi ứng dụng deep copy, serialize lại hoặc flatten.
-- Một tree traversal không có cycle detection có thể treo vô hạn với graph có references.
-- Cần loader/streaming APIs có alias/depth limits phù hợp, hoặc **chính sách không cho anchors/aliases** nếu config contract không cần.
-- Không tin YAML chỉ vì file do build pipeline tạo; nó có thể bắt nguồn từ một bản ghi/config user đã sửa.
+- `safe_load` generally reduces arbitrary Python object instantiation risk, yet **does not automatically enforce all alias, depth, node, and time limits**.
+- Aliases might not copy subgraphs immediately upon parsing; memory/CPU amplification can happen **later** when the application deep-copies, re-serializes, or flattens.
+- Tree traversal without cycle detection can hang infinitely on reference graphs.
+- Use loader/streaming APIs with appropriate alias/depth limits, or **a policy forbidding anchors/aliases** if the config contract does not need them.
+- Never trust YAML merely because a build pipeline generated it; it may originate from a user-edited record/config.
 
-Nếu nghiệp vụ chỉ cần một subset YAML nhỏ, **giới hạn subset** dễ review hơn hỗ trợ toàn bộ tính năng YAML.
+If the business needs only a small subset of YAML, **restricting the subset** is easier to review than supporting full YAML features.
 
-## 19. XML entity expansion và deserialization budgets
+## 19. XML Entity Expansion and Deserialization Budgets
 
-Với XML, DTD/entities có thể khiến output lớn hơn input do **entity expansion**, kể cả khi network đã bị chặn.
+In XML, DTDs/entities can make output far larger than input via **entity expansion**, even when networking is blocked.
 
-Ví dụ nhỏ để hiểu semantics, không phải payload gây tải:
+Tiny example to understand semantics, not a load-generating payload:
 
 ```xml
 <!DOCTYPE data [
@@ -554,70 +554,70 @@ Ví dụ nhỏ để hiểu semantics, không phải payload gây tải:
 <data>&b;</data>
 ```
 
-Nếu parser cho phép DTD và expansion, text sau parse có thể dài hơn source representation tại vị trí reference. Các biến thể nhiều tầng hoặc lặp entity có thể tạo CPU/memory pressure lớn.
+If the parser allows DTDs and expansion, post-parse text can outgrow the source representation at reference sites. Multi-level or repeated entity variants can generate severe CPU/memory pressure.
 
-Phòng vệ:
+Defenses:
 
-- Với XML API không cần DTD, **reject DOCTYPE**.
-- Disable external general/parameter entities và external DTD loads.
-- Đặt entity expansion limits nếu bắt buộc dùng DTD.
-- Giới hạn overall bytes, depth, nodes và text length.
-- Kiểm soát XInclude, schema imports và XSLT resource loading ở từng stage.
-- Áp CPU/memory quotas và test parser version thực tế.
+- For XML APIs not needing DTDs, **reject DOCTYPE**.
+- Disable external general/parameter entities and external DTD loads.
+- Set entity expansion limits if DTDs are strictly mandatory.
+- Limit overall bytes, depth, nodes, and text lengths.
+- Control XInclude, schema imports, and XSLT resource loading at every stage.
+- Enforce CPU/memory quotas and test the exact parser version.
 
-**Giới hạn JSON depth không tự bảo vệ XML parser.** Mỗi format có những cơ chế khuếch đại riêng.
+**JSON depth limits do not protect XML parsers.** Each format has its own amplification mechanisms.
 
-## 20. JSON không có YAML aliases nhưng vẫn có DoS
+## 20. JSON Lacks YAML Aliases Yet Still Suffers DoS
 
-JSON cơ bản không định nghĩa references/cycles như một phần giá trị chuẩn. Điều đó giảm một loại rủi ro, nhưng JSON vẫn có thể gây:
+Basic JSON defines no references/cycles as standard values. That eliminates one risk class, yet JSON can still cause:
 
-- Nesting depth rất lớn.
-- Array/object có nhiều phần tử.
-- String lớn hoặc nhiều string nhỏ.
-- Numeric conversions đắt.
-- UTF decoding errors và pathological Unicode.
-- Business workload amplification sau parse.
-- Duplicate keys gây khác biệt semantics giữa parsers.
-- Custom polymorphic type handling hoặc converters theo framework.
+- Huge nesting depth.
+- Arrays/objects with massive element counts.
+- Huge strings or hordes of tiny strings.
+- Expensive numeric conversions.
+- UTF decoding errors and pathological Unicode.
+- Post-parse business workload amplification.
+- Duplicate keys causing semantic divergence across parsers.
+- Framework-specific custom polymorphic type handling or converters.
 - Parser recursion/stack exhaustion.
 
-**JSON an toàn hơn native object deserialization ở khía cạnh không mặc định rehydrate arbitrary runtime classes, nhưng không “miễn nhiễm DoS”.**
+**JSON is safer than native object deserialization in not rehydrating arbitrary runtime classes by default, yet is not "DoS-proof."**
 
-Khi dùng JSON DTO typed, kiểm tra độ sâu và số lượng khi parse; sau đó validate schema/authorization. Nếu payload lớn theo nghiệp vụ, chọn streaming/event parser thay vì tree load vô điều kiện.
+When using typed JSON DTOs, check depth and counts during parsing, then validate schemas/authorization. If payloads are legitimately large, choose streaming/event parsers over unconditional tree loads.
 
-## 21. Duplicate keys và những khác biệt parser
+## 21. Duplicate Keys and Parser Discrepancies
 
-Một JSON object có thể chứa key lặp:
+A JSON object may contain duplicate keys:
 
 ```json
 {"role": "viewer", "role": "admin"}
 ```
 
-Đây không phải trực tiếp là resource bomb, nhưng duplicate keys có thể gây **schema confusion** nếu gateway, validator và business service diễn giải khác nhau.
+This is not directly a resource bomb, yet duplicate keys can cause **schema confusion** if gateways, validators, and business services interpret them differently.
 
-Ví dụ rủi ro:
+Risk example:
 
-1. Gateway/validator lấy **giá trị đầu tiên**.
-2. Application parser lấy **giá trị cuối**.
-3. Hệ thống kiểm tra một role nhưng dùng một role khác.
+1. Gateway/validator reads the **first value**.
+2. Application parser reads the **last value**.
+3. The system checks one role yet acts on another.
 
-Về resource budgets, nhiều key trùng cũng có thể được parser xử lý từng lần dù map cuối chỉ giữ một entry.
+Regarding resource budgets, numerous duplicate keys can still be processed individually by the parser even though the final map retains only one entry.
 
-Phòng vệ:
+Defenses:
 
-- Có chính sách **reject duplicate keys** với message metadata có yêu cầu nhất quán.
-- Dùng parser có option báo duplicate, hoặc streaming token validation.
-- Đặt max properties/tokens trên **raw token stream**, không chỉ đếm keys trong object cuối.
-- Test gateway + application parse thống nhất.
-- Không giả định `dict`/map sau parse bảo toàn số lần key xuất hiện.
+- Enforce a **reject duplicate keys** policy on message metadata requiring unambiguous interpretation.
+- Use parsers with duplicate-reporting options, or streaming token validation.
+- Enforce max properties/tokens on the **raw token stream**, not only counting keys in the final object.
+- Test gateway + application parsing together for consistency.
+- Never assume a post-parse `dict`/map preserves how many times a key appeared.
 
-Đây là ví dụ cho thấy **limits và schema interpretation** cần được thực hiện ở điểm tương thích với cách parser xử lý.
+This illustrates why **limits and schema interpretation** must operate consistently with how parsers process input.
 
-## 22. Python json.loads: kiểm soát bytes trước rồi mới parse
+## 22. Python `json.loads`: Cap Bytes First, Then Parse
 
-Python stdlib `json.loads` là API tiện dụng để tạo object trong bộ nhớ, không cung cấp đầy đủ options để đặt **max depth/total nodes trong quá trình parse**.
+Python stdlib `json.loads` is a convenient API for building in-memory objects, lacking built-in options for **max depth/total nodes during parsing**.
 
-Có thể dựng một wrapper cho **payload nhỏ, có byte cap chặt**:
+A wrapper can be built for **small payloads with a tight byte cap**:
 
 ```python
 import json
@@ -673,13 +673,13 @@ def parse_small_json(raw: bytes):
         raise InvalidPayload("Invalid JSON") from exc
 ```
 
-Trong ví dụ, `parse_int` và `parse_float` đặt giới hạn lexical cho số; `parse_constant` chặn các giá trị non-standard như NaN/Infinity do Python JSON decoder có thể nhận mặc định.
+In this example, `parse_int` and `parse_float` enforce lexical limits on numbers; `parse_constant` blocks non-standard values like NaN/Infinity that Python's JSON decoder accepts by default.
 
-**Giới hạn quan trọng:** `json.loads` **vẫn phải xây phần lớn hoặc toàn bộ tree trước khi ứng dụng có thể kiểm tra tổng nodes/depth**. Wrapper này phù hợp khi raw bytes được giới hạn đủ nhỏ để chấp nhận worst-case parser memory. Với payload lớn hoặc người gửi đối kháng cao, cần **streaming parser có limits trong lúc đọc**, không chỉ post-parse validation.
+**Critical limitation:** `json.loads` **still constructs most or all of the tree before the application can check total nodes/depth**. This wrapper fits when raw bytes are capped small enough to tolerate worst-case parser memory. For large payloads or highly adversarial senders, use a **streaming parser enforcing limits while reading**, rather than post-parse validation alone.
 
-## 23. Python: kiểm tra depth/nodes sau parse là defense-in-depth
+## 23. Python: Post-Parse Depth/Node Checks Are Defense in Depth
 
-Với tree JSON nhỏ đã được byte-cap, ta có thể kiểm tra cấu trúc sau parse:
+For small byte-capped JSON trees, structure can be checked post-parse:
 
 ```python
 class InvalidPayload(ValueError):
@@ -720,13 +720,13 @@ def validate_tree_budget(root,
     return root
 ```
 
-**Caveat lớn:** đây là **post-parse** validator; không thể ngăn allocations đã xảy ra trong `json.loads`. Nó ngăn dữ liệu vượt contract đi vào business logic và giúp giới hạn downstream work sau khi parser hoàn thành.
+**Major caveat:** this is a **post-parse** validator; it cannot prevent allocations already made inside `json.loads`. It stops out-of-contract data from entering business logic and bounds downstream work after the parser finishes.
 
-Với JSON thuần tree, không có cycles. **Không áp nguyên hàm này lên YAML/object graph có aliases/cycles** mà không thêm cơ chế nhận diện nodes đã thăm và edge budgets.
+Plain JSON trees have no cycles. **Never apply this function as-is to YAML/object graphs with aliases/cycles** without adding visited-node tracking and edge budgets.
 
-## 24. Python: tạo một boundary có hai mức bảo vệ
+## 24. Python: Building a Two-Tier Protected Boundary
 
-Kết hợp:
+Combining both:
 
 ```python
 def parse_small_business_payload(raw: bytes):
@@ -751,7 +751,7 @@ def parse_small_business_payload(raw: bytes):
     return data
 ```
 
-Một request pipeline đúng:
+A proper request pipeline:
 
 ```text
 HTTP size cap
@@ -772,27 +772,27 @@ Exact schema/type checks
 Authorization / transactional business logic
 ```
 
-Đối với dữ liệu nhỏ, cách kết hợp byte cap rất hẹp + parser + post validation có thể hợp lý và dễ duy trì. Với payload lớn, depth/node limits cần **được enforce trước hoặc trong parser** bằng streaming/event parser hoặc library có native constraints.
+For small data, combining a very tight byte cap + parser + post validation can be practical and maintainable. For large payloads, depth/node limits must be **enforced before or inside the parser** via streaming/event parsers or libraries with native constraints.
 
-## 25. Python pickle: không dùng với dữ liệu không tin cậy
+## 25. Python Pickle: Do Not Use with Untrusted Data
 
-`pickle` của Python là **native object serialization** có thể khôi phục objects theo các cơ chế rộng hơn JSON. Với dữ liệu từ người dùng hoặc nguồn không hoàn toàn đáng tin:
+Python's `pickle` is **native object serialization** capable of restoring objects via broader mechanisms than JSON. For data from users or non-fully-trusted sources:
 
-- **Không gọi `pickle.loads`/`pickle.load`** để chuyển dữ liệu ngoài thành objects.
-- Không dựa vào `len(payload) <= MAX` để gọi pickle an toàn.
-- Không xem một lớp validation sau deserialize là đủ; side effects có thể đã xảy ra trước đó.
-- Chữ ký/MAC có thể xác thực integrity nếu key được bảo vệ, nhưng không tự giải quyết bug/DoS trong một định dạng phức tạp hoặc khả năng trusted producer bị xâm phạm.
-- Chuyển sang schema-driven formats và typed DTO khi có thể.
+- **Never call `pickle.loads`/`pickle.load`** to convert external data into objects.
+- Never rely on `len(payload) <= MAX` to call pickle safely.
+- Never treat a post-deserialization validation layer as sufficient; side effects may have already run earlier.
+- Signatures/MACs can verify integrity when keys are protected, yet do not resolve bugs/DoS in a complex format or compromised trusted producers.
+- Migrate to schema-driven formats and typed DTOs whenever possible.
 
-Nếu hệ thống legacy buộc phải dùng native format từ nguồn có tính tin cậy cao, cần **tách trust boundary, process isolation, format/type policy và resource limits** theo threat model. Không có một hàm `safe_pickle_loads` phổ quát chỉ nhờ xóa một số classes.
+If a legacy system must use native formats from high-trust sources, **separate trust boundaries, isolate processes, enforce format/type policies, and apply resource limits** per threat model. No universal `safe_pickle_loads` exists merely by removing a few classes.
 
-**Resource budget không phải mitigation đầy đủ cho unsafe deserialization có khả năng thực thi code.**
+**Resource budgets are not sufficient mitigation for unsafe deserialization capable of executing code.**
 
-## 26. Java Jackson: StreamReadConstraints cho JSON parser
+## 26. Java Jackson: `StreamReadConstraints` for JSON Parsers
 
-Trong các phiên bản Jackson hiện đại hỗ trợ `StreamReadConstraints`, có thể cấu hình giới hạn cấu trúc **trong quá trình parser đọc JSON**.
+In modern Jackson versions supporting `StreamReadConstraints`, structural limits can be configured **while the parser reads JSON**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -816,28 +816,28 @@ mapper.configure(
     true
 );
 
-// raw phải được đọc từ body có byte limit chặt
-// và giải nén có trần trước bước này.
+// raw must be read from a tightly byte-capped body
+// with bounded decompression prior to this step.
 OrderRequest dto = mapper.readValue(raw, OrderRequest.class);
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-1. Cài đặt constraints **trước khi parser hoạt động**.
-2. `maxNestingDepth`, `maxStringLength`, `maxNumberLength` kiểm soát những chiều cụ thể của JSON tokenization theo Jackson version.
-3. Chúng **không tự đặt giới hạn tổng số array elements, properties, object instances hay công việc business**.
-4. DTO `OrderRequest` phải có schema validation riêng cho `items.size()`, field lengths và ranges.
-5. `raw` phải được byte-cap từ transport; đoạn này không hiển thị HTTP reader.
-6. Các Jackson versions có API/default limits khác nhau; phải pin/test version deployment.
-7. Không dùng untrusted polymorphic type metadata để cho caller chọn arbitrary runtime class.
+1. Configure constraints **before the parser runs**.
+2. `maxNestingDepth`, `maxStringLength`, and `maxNumberLength` bound specific dimensions of JSON tokenization per Jackson version.
+3. They **do not automatically cap total array elements, properties, object instances, or business work**.
+4. The `OrderRequest` DTO must still enforce its own schema validation on `items.size()`, field lengths, and ranges.
+5. `raw` must be byte-capped at transport; this snippet omits the HTTP reader.
+6. Jackson versions vary in APIs/default limits; pin and test your deployed version.
+7. Never use untrusted polymorphic type metadata allowing callers to pick arbitrary runtime classes.
 
-Một byte cap ở trước + parser constraints trong Jackson + DTO validation sau là ba lớp độc lập.
+An upstream byte cap + Jackson parser constraints + post-parse DTO validation form three independent layers.
 
-## 27. Java: ObjectInputFilter cho native serialization
+## 27. Java: `ObjectInputFilter` for Native Serialization
 
-Java native serialization (`ObjectInputStream`) có threat model nguy hiểm hơn JSON typed DTO. Nếu một hệ thống legacy còn dùng nó cho dữ liệu từ boundary không hoàn toàn tin cậy, `ObjectInputFilter` (JEP 290) cung cấp khả năng lọc theo **độ sâu, số references, số bytes, chiều dài arrays và classes**.
+Java native serialization (`ObjectInputStream`) has a far more dangerous threat model than typed JSON DTOs. If a legacy system still uses it across partially trusted boundaries, `ObjectInputFilter` (JEP 290) provides filtering on **depth, references, bytes, array lengths, and classes**.
 
-Ví dụ policy **minh họa, mặc định từ chối classes không được duyệt**:
+Illustrative policy example, **rejecting unapproved classes by default**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -867,8 +867,8 @@ public final class LegacyReader {
                     return ObjectInputFilter.Status.UNDECIDED;
                 }
 
-                // SafeRecord phải là DTO do hệ thống sở hữu,
-                // không có custom deserialization hooks.
+                // SafeRecord must be a system-owned DTO
+                // with no custom deserialization hooks.
                 if (type == SafeRecord.class ||
                     type == String.class ||
                     type == SafeRecord[].class) {
@@ -891,30 +891,30 @@ public final class LegacyReader {
 }
 ```
 
-**Cảnh báo an toàn và tính đầy đủ:**
+**Safety and completeness warnings:**
 
-- `SafeRecord` là **DTO giả định**, không được định nghĩa trong snippet; ví dụ chỉ minh họa chỗ đặt filter.
-- Filter chỉ thấy những callbacks mà implementation cung cấp; **không phải mọi `String` hay primitive value đều phát sinh callback class như bạn tưởng**.
-- `streamBytes()` là thông tin do stream báo trong filter, **không thay trần actual raw input bytes**.
-- Object graph chứa collections/arrays/primitive types khác sẽ cần thiết kế allowlist thực tế và tests.
-- Một class được phép vẫn có thể có **custom hooks hoặc nguy cơ logic**; allowlist không tự tạo an toàn.
-- Nhiều runtime components, streams và libraries có đường deserialization khác cần kiểm tra riêng.
-- **Ưu tiên loại bỏ native object deserialization khỏi untrusted boundary**. Filter là lớp giảm tác động cho trường hợp bắt buộc, không phải giải pháp thay thế an toàn tuyệt đối.
+- `SafeRecord` is a **hypothetical DTO** undefined in the snippet; the example only shows filter placement.
+- Filters see only the callbacks emitted by the implementation; **not every `String` or primitive value triggers a class callback as you might assume**.
+- `streamBytes()` is reported by the stream inside the filter; **it does not replace an actual raw input byte ceiling**.
+- Object graphs carrying other collections/arrays/primitives require practical allowlist design and testing.
+- An allowed class can still carry **custom hooks or logic flaws**; an allowlist alone does not guarantee safety.
+- Other runtime components, streams, and libraries may have separate deserialization paths needing individual checks.
+- **Prefer removing native object deserialization from untrusted boundaries.** Filters mitigate impact when unavoidable, not an absolute substitute.
 
-## 28. Java ObjectInputFilter không thay lọc object graph business
+## 28. Java `ObjectInputFilter` Does Not Replace Business Object-Graph Filtering
 
-Một bộ lọc Java native stream có thể giới hạn **các thuộc tính mà parser quan sát**. Nhưng sau `readObject()`, cần kiểm tra:
+A Java native stream filter can bound **properties observed by the parser**. Yet after `readObject()`, verify:
 
-- Kiểu root có đúng DTO theo contract?
-- Có danh sách con vượt số lượng nghiệp vụ cho phép?
-- Có cyclic graph/reference bất thường?
-- Có field chứa text quá dài hoặc số ngoài range?
-- Có lazy initialization, hooks, custom `readObject` hoặc converter tốn tài nguyên?
-- Root object có chứa một type được phép nhưng **phân quyền dữ liệu** không đúng?
+- Does the root type match the contract DTO?
+- Does any child list exceed permitted business counts?
+- Are there abnormal cyclic graphs/references?
+- Do fields hold overlong text or out-of-range numbers?
+- Are there expensive lazy initializers, hooks, custom `readObject`, or converters?
+- Does the root object hold an allowed type yet **wrong data authorization**?
 
-Một object có thể vượt budget trong **traversal/render**, dù parser hoàn thành.
+An object can exceed budgets during **traversal/rendering**, even when parsing finishes.
 
-Ví dụ nếu `SafeRecord` gồm `items`, kiểm tra:
+For example, if `SafeRecord` has `items`, check:
 
 ```java
 SafeRecord record = (SafeRecord) value;
@@ -927,13 +927,13 @@ if (record.items() == null ||
 }
 ```
 
-Đây là **post-parse validation**: cần kết hợp filters/byte cap/process isolation trước đó. Nếu các cấu trúc tùy ý vẫn được phép, chỉ duyệt chúng sau parse có thể khiến memory/CPU đã bị dùng quá mức.
+This is **post-parse validation**: combine it with prior filters/byte caps/process isolation. If arbitrary structures remain permitted, traversing them only post-parse means memory/CPU may already have been over-consumed.
 
-**Không bỏ qua cảnh báo về native serialization chỉ vì giới hạn `maxdepth`/`maxrefs` đã cấu hình.** Giảm quyền và chuyển sang schema-driven serialization khi có thể.
+**Do not dismiss warnings about native serialization merely because `maxdepth`/`maxrefs` are configured.** Reduce privileges and migrate to schema-driven serialization whenever feasible.
 
-## 29. Java Jackson: đếm streaming tokens trước khi xây DTO
+## 29. Java Jackson: Count Streaming Tokens Before Building DTOs
 
-Nếu nghiệp vụ yêu cầu giới hạn **tổng số tokens** ngoài các giới hạn depth/string/number, có thể thực hiện **một lượt preflight streaming** trên input nhỏ đã byte-cap:
+If business requirements demand limiting **total token counts** beyond depth/string/number caps, run a **streaming preflight pass** over small byte-capped inputs:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -962,21 +962,21 @@ public static void checkTokenBudget(
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Dùng **cùng `JsonFactory` đã đặt `StreamReadConstraints`** như phần trước.
-- `raw` phải có byte limit từ upstream.
-- Sau preflight, mới parse sang typed DTO bằng `ObjectMapper`; hai lượt parse có CPU cost, cần đo và phù hợp với payload nhỏ.
-- Mỗi token không nhất thiết tương ứng một object instance; định nghĩa budget nhất quán.
-- Có thể cần reject duplicate keys bằng parser setting phù hợp.
-- Nếu payload lớn, ưu tiên **một lượt streaming parse + token/state counters + materialization có giới hạn**, không parse toàn bộ hai lần.
-- Kiểm tra error handling và không fallback sang parser vô hạn khi preflight thất bại.
+- Reuse **the same `JsonFactory` configured with `StreamReadConstraints`** from the earlier section.
+- `raw` must already be byte-capped upstream.
+- After preflight, parse into the typed DTO via `ObjectMapper`; parsing twice carries CPU cost, so measure it and limit to small payloads.
+- Each token does not necessarily equal one object instance; define budgets consistently.
+- You may also need to reject duplicate keys via the appropriate parser setting.
+- For large payloads, prefer **single-pass streaming parse + token/state counters + bounded materialization**, rather than parsing everything twice.
+- Verify error handling and never fall back to an unbounded parser when preflight fails.
 
-**Mục tiêu là chặn trước object allocation**, không phải thêm một traversal sau khi DTO được dựng xong.
+**The goal is blocking prior to object allocation**, rather than adding another traversal after the DTO is already built.
 
-## 30. Java: parse typed DTO vẫn cần schema chặt
+## 30. Java: Parsing Typed DTOs Still Needs Strict Schemas
 
-Một DTO JSON có thể chứa một collection:
+A JSON DTO may contain a collection:
 
 ```java
 public record OrderRequest(
@@ -990,7 +990,7 @@ public record LineItem(
 ) {}
 ```
 
-Sau Jackson mapping, một validator cần kiểm tra:
+After Jackson mapping, a validator should check:
 
 ```java
 public static void validate(OrderRequest order) {
@@ -1018,21 +1018,21 @@ public static void validate(OrderRequest order) {
 }
 ```
 
-Điểm cần nhớ:
+Points to remember:
 
-- `List.size()` được kiểm tra sau mapping; để chặn **mảng quá lớn trước allocation**, cần token/event-level limits hoặc bounded input thực sự nhỏ.
-- Nếu một order được phép có 100 items, tổng order trong một batch vẫn phải có quota.
-- DTO không cho caller chọn arbitrary class; tránh bật polymorphic default typing rộng cho dữ liệu ngoài.
-- Mọi field dùng để ghi DB, tạo email hoặc gọi API ngoài vẫn cần authorization và business limits.
-- Với Java record/bean có custom setters/converters, review chi phí và side effects của các hooks này.
+- `List.size()` is checked post-mapping; to stop **huge arrays before allocation**, enforce token/event-level limits or keep raw inputs genuinely small.
+- Even if one order allows 100 items, total orders in a batch still need quotas.
+- DTOs must not let callers pick arbitrary classes; avoid enabling broad polymorphic default typing for external data.
+- Any field used to write DBs, send emails, or call external APIs still needs authorization and business limits.
+- For Java records/beans with custom setters/converters, review costs and side effects of those hooks.
 
-**Schema validation là điều kiện để dữ liệu tham gia nghiệp vụ; parser resource limits là điều kiện để schema validation có cơ hội chạy an toàn.**
+**Schema validation lets data enter business logic; parser resource limits let schema validation run safely.**
 
-## 31. .NET System.Text.Json: MaxDepth và byte cap
+## 31. .NET `System.Text.Json`: `MaxDepth` and Byte Caps
 
-`System.Text.Json` có `JsonSerializerOptions.MaxDepth` và `JsonReaderOptions.MaxDepth` cho phép giới hạn nesting theo API.
+`System.Text.Json` provides `JsonSerializerOptions.MaxDepth` and `JsonReaderOptions.MaxDepth` to bound nesting via the API.
 
-Ví dụ C#:
+C# example:
 
 ```csharp
 using System;
@@ -1078,20 +1078,20 @@ public static class SafeJson
 }
 ```
 
-`OrderRequest` và `ValidateOrder` là các thành phần DTO/business policy giả định. Điểm kỹ thuật:
+`OrderRequest` and `ValidateOrder` are hypothetical DTO/business-policy components. Technical points:
 
-- `MaxDepth` phải đặt **trước khi deserialize**.
-- `raw.Length` là byte cap; nếu body từng được giải nén, giới hạn bytes phải áp lên **dữ liệu sau giải nén**.
-- `MaxDepth` không giới hạn số item ở array nông, số properties hoặc độ dài string.
-- `ValidateOrder` là hậu kiểm và không thay parser-internal limits.
-- Cần kiểm soát polymorphic configuration và custom converters theo version/runtime.
-- Không dùng unsafe legacy binary deserializers từ untrusted data chỉ vì hệ thống đang chạy .NET hiện đại.
+- `MaxDepth` must be set **before deserializing**.
+- `raw.Length` is a byte cap; if the body was decompressed, enforce byte limits on **post-decompression data**.
+- `MaxDepth` does not limit shallow array item counts, property counts, or string lengths.
+- `ValidateOrder` is post-parse and does not replace parser-internal limits.
+- Control polymorphic configs and custom converters per version/runtime.
+- Never use unsafe legacy binary deserializers on untrusted data simply because the system runs modern .NET.
 
-Đối với API có stream lớn, xem xét `Utf8JsonReader`/streaming approach với budget counters, thay vì nạp một array khổng lồ vào memory.
+For APIs handling large streams, consider `Utf8JsonReader`/streaming approaches with budget counters instead of loading massive arrays into memory.
 
-## 32. .NET Utf8JsonReader: đếm tokens trong quá trình đọc
+## 32. .NET `Utf8JsonReader`: Counting Tokens While Reading
 
-Một ví dụ concept-level với UTF-8 JSON bytes **đã được byte-cap**:
+A concept-level example over UTF-8 JSON bytes **already byte-capped**:
 
 ```csharp
 using System;
@@ -1123,27 +1123,27 @@ public static void ValidateTokenBudget(
         if (reader.TokenType == JsonTokenType.String &&
             reader.HasValueSequence)
         {
-            // Khi dùng nhiều segments, đo độ dài từ
-            // ValueSequence/reader API phù hợp.
+            // When spanning multiple segments, measure length via
+            // ValueSequence/corresponding reader APIs.
         }
     }
 }
 ```
 
-Đây là một lượt **token preflight**, không phải code đầy đủ tính max-string bytes. Với payload gồm một span liên tục, `HasValueSequence` thường không phải nhánh chính. Thực tế cần kiểm tra `ValueSpan`, decoded length và string semantics theo API trước khi cấp phát string lớn.
+This is a **token preflight** pass, not complete code for measuring max-string bytes. For single contiguous spans, `HasValueSequence` is typically not the main branch. In practice, check `ValueSpan`, decoded lengths, and API string semantics before allocating large strings.
 
-Quan trọng:
+Important:
 
-1. `Utf8JsonReader` có depth limit.
-2. Node/token count là budget bổ sung do ứng dụng đếm.
-3. Độ dài raw bytes phải được giới hạn upstream.
-4. Nếu parser nạp nguyên bytes trước, raw buffer đã tồn tại; cân nhắc streaming từ pipeline cho dữ liệu lớn.
-5. Sau token preflight, vẫn cần type/schema validation và authorization.
-6. Không áp “đã kiểm token” như cam kết toàn bộ business side effects bị giới hạn.
+1. `Utf8JsonReader` enforces depth limits.
+2. Node/token counts are supplemental application-counted budgets.
+3. Raw byte lengths must be capped upstream.
+4. If the parser loads all bytes first, the raw buffer already exists; consider pipeline streaming for large payloads.
+5. After token preflight, type/schema validation and authorization remain mandatory.
+6. Never treat "tokens checked" as proof that all business side effects are bounded.
 
-## 33. Node.js Express: body limit có ích nhưng chưa đủ
+## 33. Node.js Express: Body Limits Help, Yet Are Not Enough
 
-Trong Node.js, `JSON.parse` đồng bộ tạo object graph trong bộ nhớ. Một middleware phổ biến:
+In Node.js, synchronous `JSON.parse` constructs the object graph in memory. A common middleware:
 
 ```javascript
 const express = require("express");
@@ -1156,20 +1156,20 @@ app.use(express.json({
 }));
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `limit` đặt trần body mà middleware cho phép đọc/parse, theo semantics của middleware/runtime.
-- `strict: true` giúp yêu cầu JSON root là array/object ở middleware tương ứng; **không tự validate schema**.
-- `inflate: false` từ chối compressed bodies ở middleware này nếu ứng dụng **không có yêu cầu nhận body nén**; nếu thật sự cần gzip, phải thiết kế trần decompressed bytes riêng.
-- Middleware này không có một option chung `maxArrayLength`/`maxTotalNodes` cho mọi JSON structure.
-- `JSON.parse` vẫn có thể tốn CPU/memory trước khi custom validation chạy.
-- Limit thực tế còn phụ thuộc proxy, CDN và middleware khác.
+- `limit` caps the body the middleware will read/parse per middleware/runtime semantics.
+- `strict: true` requires the JSON root to be an array/object in that middleware; **does not validate schemas automatically**.
+- `inflate: false` rejects compressed bodies in this middleware when the application **has no need to accept compressed bodies**; if gzip is genuinely needed, design dedicated decompressed-byte ceilings.
+- This middleware provides no general `maxArrayLength`/`maxTotalNodes` option across all JSON structures.
+- `JSON.parse` can still burn CPU/memory before custom validation executes.
+- Effective limits also depend on proxies, CDNs, and other middleware.
 
-**Không dùng `JSON.parse(req.rawBody)` ở route khác để bypass body-size middleware**, và không để một plugin tự parse nội dung không giới hạn.
+**Never call `JSON.parse(req.rawBody)` on another route to bypass body-size middleware**, and never let a plugin parse unbounded contents.
 
-## 34. Node.js: iterative post-parse budget checker
+## 34. Node.js: Iterative Post-Parse Budget Checker
 
-Với body nhỏ đã có byte cap từ middleware, có thể hạn chế graph trước nghiệp vụ:
+For small bodies already byte-capped by middleware, graphs can be bounded prior to business logic:
 
 ```javascript
 function validateJsonTreeBudget(root) {
@@ -1229,13 +1229,13 @@ function validateJsonTreeBudget(root) {
 }
 ```
 
-**Hạn chế phải ghi rõ:** `validateJsonTreeBudget` chạy **sau `JSON.parse`**. Nó không thể ngăn memory/cpu mà parser đã tiêu thụ. Kết hợp body cap rất hẹp và chọn **streaming token parser có limits khi đọc** cho payload lớn.
+**Limitation to note explicitly:** `validateJsonTreeBudget` runs **after `JSON.parse`**. It cannot prevent memory/CPU already consumed by the parser. Pair it with a very tight body cap, and choose a **streaming token parser with read-time limits** for large payloads.
 
-`JSON.parse` bình thường không tạo circular references từ JSON text, nên code không có `visited Set`. **Không dùng hàm này cho arbitrary JavaScript object graph có cycles** mà không bổ sung cycle/edge handling.
+Standard `JSON.parse` does not produce circular references from JSON text, so the snippet omits a `visited Set`. **Never use this function on arbitrary JavaScript object graphs containing cycles** without adding cycle/edge handling.
 
-## 35. Node.js: nhận typed shape, không chuyển mọi object sang công việc
+## 35. Node.js: Accept Typed Shapes, Never Turn Arbitrary Objects into Work
 
-Một route chỉ xử lý request schema cụ thể:
+A route processing only a concrete request schema:
 
 ```javascript
 app.post("/api/orders/import", (req, res) => {
@@ -1262,8 +1262,8 @@ app.post("/api/orders/import", (req, res) => {
       });
     }
 
-    // Còn phải validate từng item và authorization
-    // trước khi tạo DB writes hoặc queue jobs.
+    // Still must validate every item and authorization
+    // before generating DB writes or queue jobs.
     return res.status(202).json({
       status: "VALIDATED_SHAPE"
     });
@@ -1275,47 +1275,47 @@ app.post("/api/orders/import", (req, res) => {
 });
 ```
 
-Đây là **minh họa shape validation**, không phải endpoint tạo order hoàn chỉnh. Không trả 202 cho nghiệp vụ chưa thực hiện nếu API contract yêu cầu khác; ví dụ dùng giá trị `VALIDATED_SHAPE` để nhấn mạnh bước demo.
+This is a **shape validation illustration**, not a complete order-creation endpoint. Never return 202 for unperformed business actions if the API contract requires otherwise; the example uses `VALIDATED_SHAPE` to emphasize the demo step.
 
-Cần nhớ:
+Remember:
 
-- JSON body parser có thể reject trước route → xử lý lỗi tập trung `413`/`400` theo middleware.
-- Object shape hợp lệ chưa xác nhận tenant/order ownership.
-- Không tự động enqueue hàng loạt tasks từ `items` nếu chưa có quota.
-- Không pass toàn bộ `req.body` vào ORM/model constructors không kiểm soát.
-- Nếu cần streaming large batch, thiết kế item-by-item handling với aggregate budget.
+- JSON body parsers may reject before the route -> handle `413`/`400` centrally per middleware.
+- Valid object shape does not confirm tenant/order ownership.
+- Never automatically enqueue batches of tasks from `items` without quotas.
+- Never pass all of `req.body` into uncontrolled ORM/model constructors.
+- If streaming large batches is required, design item-by-item processing with an aggregate budget.
 
-## 36. Binary formats: Protocol Buffers và MessagePack
+## 36. Binary Formats: Protocol Buffers and MessagePack
 
-Binary formats có thể tiết kiệm bytes, nhưng **tiết kiệm trên wire không đảm bảo số objects ít**.
+Binary formats save wire bytes, yet **wire compactness does not guarantee small object counts**.
 
-Với Protocol Buffers, cần xem:
+For Protocol Buffers, inspect:
 
-- Max message bytes ở transport và decoder.
-- Nesting/recursion limits theo API/version.
-- Repeated fields với số item cực lớn.
-- Strings/bytes fields kích thước lớn.
-- Unknown fields và cách runtime lưu/bỏ chúng.
-- Maps và nested messages.
-- Schema evolution và field cardinality.
-- Decompression nếu message bị nén trước.
+- Max message bytes at transport and decoder.
+- Nesting/recursion limits per API/version.
+- Repeated fields with huge item counts.
+- Large strings/bytes fields.
+- Unknown fields and how the runtime retains/ignores them.
+- Maps and nested messages.
+- Schema evolution and field cardinality.
+- Decompression if messages are pre-compressed.
 
-Với MessagePack/CBOR, cần xem:
+For MessagePack/CBOR, inspect:
 
 - Max array/map length.
 - Max string/bin/ext size.
 - Nesting depth.
 - Type extension hooks/custom decoders.
 - Total bytes/nodes.
-- Có cho references/object tags hoặc custom classes không.
+- Whether references/object tags or custom classes are permitted.
 
-Một số SDK có options tương ứng nhưng **tên API và mức bảo vệ khác theo phiên bản**. Chỉ bật một `maxMessageSize` ở gRPC **không tự chặn mọi nested/repeated structure** sau khi codec giải mã.
+Some SDKs expose corresponding options, yet **API names and protections vary by version**. Enabling `maxMessageSize` on gRPC alone **does not block all nested/repeated structures** after the codec decodes.
 
-**Schema-driven binary format giảm một số rủi ro type construction nhưng vẫn cần resource budgets đa chiều**.
+**Schema-driven binary formats reduce certain type-construction risks yet still require multi-dimensional resource budgets.**
 
-## 37. gRPC: giới hạn message size và tổng công việc
+## 37. gRPC: Limit Message Size and Total Work
 
-Một gRPC service có thể nhận một message protobuf được thiết kế hợp lệ. Tuy vậy:
+A gRPC service may accept a valid protobuf message. Still:
 
 ```text
 client
@@ -1333,23 +1333,23 @@ repeated items / nested messages
 N database writes / downstream RPC calls
 ```
 
-Cần đặt:
+Enforce:
 
-1. Max inbound message bytes ở server.
-2. Max decoded collections/records theo business policy.
-3. Deadline và cancellation propagation.
-4. Per-tenant concurrency/requests quotas.
-5. Max downstream calls và batch sizes.
-6. Idempotency và retry policy, tránh duplicate work.
-7. Observability cho số records và parse latency.
+1. Max inbound message bytes on the server.
+2. Max decoded collections/records per business policy.
+3. Deadlines and cancellation propagation.
+4. Per-tenant concurrency/request quotas.
+5. Max downstream calls and batch sizes.
+6. Idempotency and retry policies avoiding duplicate work.
+7. Observability for record counts and parse latency.
 
-**gRPC transport deadline không tự chứng minh đã hủy mọi CPU-bound work của application**. Nếu parser/converter không kiểm tra cancellation, job có thể tiếp tục chạy dù client đã timeout.
+**A gRPC transport deadline does not guarantee all CPU-bound application work is cancelled.** If parsers/converters ignore cancellation, jobs can keep running even after clients time out.
 
-Cần test cả large repeated fields, deeply nested data và legitimate high-volume batches với streaming/server-side quotas.
+Test large repeated fields, deeply nested data, and legitimate high-volume batches using streaming/server-side quotas.
 
-## 38. Streaming deserialization: hạn chế trước khi materialize
+## 38. Streaming Deserialization: Constrain Before Materializing
 
-Một streaming/event parser xử lý tokens theo dòng dữ liệu và có thể dừng trước khi dựng toàn bộ object graph:
+A streaming/event parser processes tokens along the data stream and can halt before building the full object graph:
 
 ```text
 Byte-capped input stream
@@ -1371,9 +1371,9 @@ Schema/authorization
 Bounded business processing
 ```
 
-Các counter nên được cập nhật **trước khi cấp phát hoặc lưu node kế tiếp** nếu API cho phép.
+Counters should be updated **before allocating or storing the next node** wherever the API allows.
 
-Ví dụ pseudo-code:
+Pseudocode example:
 
 ```text
 for token in parser:
@@ -1397,58 +1397,58 @@ for token in parser:
         depth -= 1
 ```
 
-Đây là algorithm sketch. Implementation cần stack counters cho **từng container**, xử lý duplicate keys, null, arrays, Unicode/scalar representations và parser-specific events. Không tự giả định mọi thư viện streaming trả token trước khi allocate toàn bộ string.
+This is an algorithm sketch. Implementations need per-container stack counters and must handle duplicate keys, nulls, arrays, Unicode/scalar representations, and parser-specific events. Never assume every streaming library yields tokens prior to allocating full strings.
 
-## 39. Streaming không tự bảo đảm memory constant
+## 39. Streaming Does Not Automatically Guarantee Constant Memory
 
-Một ứng dụng có thể dùng `JsonParser`/`Utf8JsonReader` nhưng vẫn:
+An application can use `JsonParser`/`Utf8JsonReader` yet still:
 
-- Append mọi token vào một `List`.
-- Gộp toàn bộ text vào `StringBuilder`.
-- Giữ references tới mọi object đã đọc.
-- Enqueue vô hạn công việc downstream.
-- Ghi log nội dung đầy đủ.
-- Đọc trước toàn file vào RAM.
-- Deep copy mỗi record nhiều lần.
-- Tạo per-item async tasks không giới hạn.
+- Append every token to a `List`.
+- Concatenate all text into a `StringBuilder`.
+- Hold references to every read object.
+- Enqueue unbounded downstream work.
+- Log full contents.
+- Read the whole file into RAM upfront.
+- Deep-copy every record multiple times.
+- Spawn unbounded per-item async tasks.
 
-Khi đó parser API là streaming nhưng **pipeline vẫn memory-amplifying**.
+The parser API is streaming, yet **the pipeline remains memory-amplifying**.
 
-Một thiết kế đúng cần đo:
+A sound design measures:
 
-- Max records đang giữ trong memory.
+- Max records held in memory simultaneously.
 - Max per-record byte size.
 - Max total records/batch.
-- Size của queue/buffer giữa stages.
-- Backpressure và tốc độ downstream.
-- Timeout/cancellation.
-- Transaction boundaries, partial failure và retry.
+- Queue/buffer sizes between stages.
+- Backpressure and downstream throughput.
+- Timeouts/cancellation.
+- Transaction boundaries, partial failures, and retries.
 
-**Streaming là khả năng kỹ thuật; bounded pipeline là cam kết kiến trúc.**
+**Streaming is a technical capability; a bounded pipeline is an architectural commitment.**
 
-## 40. JSON Lines / NDJSON: per-record và aggregate budgets
+## 40. JSON Lines / NDJSON: Per-Record and Aggregate Budgets
 
-Với dữ liệu rất lớn, một số hệ thống dùng **JSON Lines/NDJSON** (mỗi dòng là một JSON value/record theo contract).
+For very large datasets, some systems use **JSON Lines/NDJSON** (each line is one JSON value/record per contract).
 
-Điểm mạnh:
+Strengths:
 
-- Có thể giới hạn **bytes mỗi dòng/record**.
-- Parse và validate từng record.
-- Không cần dựng toàn batch trong RAM.
-- Có thể dừng khi số records vượt trần.
+- Can bound **bytes per line/record**.
+- Parse and validate one record at a time.
+- Avoid holding the entire batch in RAM.
+- Stop once record count exceeds a ceiling.
 
-Nhưng vẫn cần:
+Still require:
 
-- Max total bytes cho toàn stream.
-- Max number of records.
-- Max single line bytes.
+- Max total bytes across the stream.
+- Max record count.
+- Max single-line bytes.
 - Max nesting/objects per record.
 - Max business work per batch.
-- Rate limiting và backpressure.
-- Quy định newline/encoding cụ thể.
-- Idempotency/partial commit strategy.
+- Rate limiting and backpressure.
+- Explicit newline/encoding rules.
+- Idempotency/partial-commit strategies.
 
-Ví dụ:
+Example:
 
 ```text
 max_line_bytes       = 32 KiB
@@ -1457,115 +1457,115 @@ max_total_bytes      = 8 MiB
 max_inflight_records = 8
 ```
 
-Các con số chỉ minh họa. Một line 32 KiB không tự bảo đảm JSON parser có depth hạn chế; vẫn cần kiểm tra parse-time structure theo use case.
+Numbers are illustrative. A 32 KiB line does not guarantee JSON parser depth is bounded; parse-time structural checks still apply per use case.
 
-## 41. Parser timeout và cancellation: đừng nhầm deadline với dừng CPU
+## 41. Parser Timeouts and Cancellation: Do Not Confuse Deadlines with Halting CPU
 
-Một request có HTTP timeout 2 giây không nhất thiết khiến parser đang CPU-bound **dừng tại thời điểm đó**:
+A 2-second HTTP timeout does not necessarily make a CPU-bound parser **stop at that moment**:
 
-- Java `Thread.interrupt()` có thể không cắt được một đoạn parser/regex đồng bộ.
-- JavaScript main event loop đang bị block có thể làm timers/Promise timeout chạy muộn.
-- Python thread cancellation không có cơ chế phổ quát để buộc dừng một hàm C extension đang chạy.
-- .NET `CancellationToken` chỉ có tác dụng khi thao tác tương ứng **kiểm tra cancellation**.
-- Một reverse proxy trả 504 không đồng nghĩa backend worker đã ngừng parse.
+- Java `Thread.interrupt()` may fail to interrupt synchronous parsers/regexes.
+- Blocking JavaScript's main event loop delays timers/Promise timeouts.
+- Python thread cancellation has no universal mechanism to forcibly stop a running C extension.
+- .NET `CancellationToken` takes effect only when the operation **checks cancellation**.
+- A reverse proxy returning 504 does not mean the backend worker stopped parsing.
 
-Với input đối kháng có yêu cầu latency cứng:
+For adversarial inputs with hard latency requirements:
 
-1. Chọn parser/format ít khả năng amplification.
-2. Đặt **parser-internal limits** để reject sớm.
-3. Giới hạn raw/decompressed bytes.
-4. Tách parse vào **worker process/container có quota** nếu cần.
-5. Có khả năng kill worker an toàn khi vượt deadline.
-6. Áp concurrency limits và process recycling có kiểm soát.
-7. Có retry policy không tự khuếch đại thất bại.
+1. Pick parsers/formats less prone to amplification.
+2. Enforce **parser-internal limits** for early rejection.
+3. Limit raw/decompressed bytes.
+4. Isolate parsing into **quota-bounded worker processes/containers** if necessary.
+5. Maintain safe worker termination on deadline expiry.
+6. Enforce concurrency limits and controlled process recycling.
+7. Ensure retry policies do not amplify failures.
 
-**Không dùng một `Promise.race` rồi tuyên bố đã giới hạn CPU của `JSON.parse` đồng bộ.**
+**Never wrap synchronous `JSON.parse` in `Promise.race` and claim CPU usage is bounded.**
 
-## 42. Concurrency và multi-tenant fairness
+## 42. Concurrency and Multi-Tenant Fairness
 
-Ngay cả khi mỗi message có byte/nodes/depth limit, nhiều requests đồng thời có thể vượt tổng ngân sách.
+Even when each message obeys byte/node/depth limits, concurrent requests can exceed total budgets.
 
-Ví dụ:
+Example:
 
 ```text
-Một request: parse dùng 30 MiB tạm thời
-100 requests đồng thời: có thể cần vài GiB
+One request: parsing uses 30 MiB temporarily
+100 concurrent requests: may require several GiB
 ```
 
-Con số chỉ minh họa; actual allocations tùy runtime. Cần thêm:
+Numbers are illustrative; actual allocations depend on runtime. Also enforce:
 
 - Max concurrent parsers/process.
 - Per-tenant in-flight jobs.
-- Per-user/IP rate limiting khi phù hợp.
-- Request admission control khi memory pressure cao.
+- Per-user/IP rate limiting where appropriate.
+- Request admission control under memory pressure.
 - Queue length/buffer bounds.
-- CPU/memory quota theo worker/tenant.
-- Fair scheduling giữa workload lớn và nhỏ.
-- Circuit breaker khi downstream không theo kịp.
-- Số retries và exponential backoff có jitter.
+- Worker/tenant CPU/memory quotas.
+- Fair scheduling between large and small workloads.
+- Circuit breakers when downstream falls behind.
+- Bounded retries and exponential backoff with jitter.
 
-Một khách hàng được phép gửi batch lớn không nên làm những tenant khác bị starvation.
+A customer allowed to send large batches must not starve other tenants.
 
-**Per-request limit là cục bộ; service-level concurrency limit là bảo vệ tổng thể.**
+**Per-request limits are local; service-level concurrency limits protect the system as a whole.**
 
-## 43. Garbage collection và đỉnh bộ nhớ
+## 43. Garbage Collection and Peak Memory
 
-Object graph có thể tiêu tốn memory cao hơn raw JSON nhiều lần do:
+An object graph can occupy many times more memory than raw JSON due to:
 
-- Object headers/pointers và alignment.
+- Object headers/pointers and alignment.
 - Dictionary/hash table capacity.
-- Strings/UTF representation.
+- String/UTF representations.
 - Temporary parser buffers.
-- Copies khi DTO mapping/validation.
-- Object churn và garbage collection.
-- Logs/caches/retries giữ references lâu.
-- Một phần memory chưa được GC giải phóng ngay khi request kết thúc.
+- Copies during DTO mapping/validation.
+- Object churn and garbage collection.
+- Logs/caches/retries holding references long-term.
+- Memory not immediately reclaimed by GC when a request ends.
 
-Đừng lập ngân sách RAM bằng công thức `heapBytes == inputBytes`.
+Never budget RAM using `heapBytes == inputBytes`.
 
-Nên đo với các payload **đại diện và bounded**:
+Measure with **representative, bounded** payloads:
 
 1. Raw input bytes.
 2. Peak resident memory/heap.
 3. Allocations per operation.
-4. GC pause/time.
-5. Parse latency P50/P95/P99.
-6. Đồng thời số parse jobs.
-7. Rejected payload resource cost.
+4. GC pauses/duration.
+5. P50/P95/P99 parse latency.
+6. Concurrent parse job counts.
+7. Resource cost of rejected payloads.
 
-**Một payload bị reject sau 10 giây và 2 GiB peak memory vẫn là phòng vệ thất bại**, dù API trả `400` cuối cùng.
+**A payload rejected after 10 seconds and 2 GiB peak memory is still a defensive failure**, even if the API ultimately returns `400`.
 
-## 44. Resource budgets trong custom converters và hooks
+## 44. Resource Budgets in Custom Converters and Hooks
 
-Không phải mọi chi phí nằm trong parser chính. Một deserializer có thể gọi:
+Not all cost sits in the main parser. A deserializer can invoke:
 
-- Custom field converter.
-- Polymorphic type resolver.
+- Custom field converters.
+- Polymorphic type resolvers.
 - Object constructors/setters.
 - Post-deserialization callbacks.
 - Schema validation hooks.
-- Date/time parsing hoặc locale conversion.
-- Regex/normalization cho text.
-- Remote lookups hoặc DB access (nên tránh ở parse stage).
-- Decryption/decompression cho embedded fields.
+- Date/time parsing or locale conversions.
+- Text regexes/normalization.
+- Remote lookups or DB access (avoid at parse stage).
+- Decryption/decompression for embedded fields.
 
-Những callbacks này có thể tốn tài nguyên hoặc side effects trước business authorization.
+These callbacks can consume resources or cause side effects prior to business authorization.
 
-Phòng vệ:
+Defenses:
 
-- Giảm custom hooks khi input ít tin cậy.
-- Tách **parse data** khỏi **business enrichment**.
-- Không thực hiện I/O trong constructors/deserialization callbacks.
-- Giới hạn work per item và tổng số items.
-- Cấm attacker-controlled polymorphic class selectors.
-- Đặt deadlines/budgets bao trùm cả conversions.
-- Review các API tự động gọi code khi object được dựng.
+- Minimize custom hooks on low-trust inputs.
+- Separate **parsing data** from **business enrichment**.
+- Never perform I/O in constructors/deserialization callbacks.
+- Limit work per item and total item counts.
+- Forbid attacker-controlled polymorphic class selectors.
+- Apply deadlines/budgets covering conversions as well.
+- Audit APIs that auto-invoke code when instantiating objects.
 
-**“JSON không thực thi mã” không đồng nghĩa custom converter ứng dụng không thể thực hiện hành động nguy hiểm.** Đó là code của ứng dụng chạy trên dữ liệu vừa parse và cần giới hạn quyền.
+**"JSON does not execute code" does not mean application custom converters cannot execute dangerous actions.** That is application code running on newly parsed data and requires privilege restrictions.
 
-## 45. Schema validation là rào chắn nghiệp vụ, không thay parse limits
+## 45. Schema Validation Is a Business Guardrail, Not a Replacement for Parse Limits
 
-Một JSON Schema hoặc DTO validator có thể xác định:
+A JSON Schema or DTO validator may specify:
 
 ```text
 items: max 50
@@ -1574,9 +1574,9 @@ quantity: 1..1000
 allow unknown properties: false
 ```
 
-Nhưng nhiều validators chỉ được gọi **sau khi parser đã tạo object graph**.
+Yet many validators are invoked **only after the parser has already constructed the object graph**.
 
-Thiết kế nhiều lớp:
+Multi-layered design:
 
 ```text
 raw byte cap
@@ -1594,13 +1594,13 @@ authorization
 business work quota
 ```
 
-Nếu JSON Schema validator hỗ trợ streaming trực tiếp, có thể kiểm tra một số constraints trong quá trình parse; phải hiểu chính xác implementation.
+If a JSON Schema validator supports direct streaming, some constraints may be checked during parsing; verify the exact implementation.
 
-Đồng thời chú ý: một **schema quá phức tạp** với nhiều nhánh/refs/regex cũng có thể tiêu tốn CPU dù parser an toàn. Xem recursion, validation regex ReDoS và remote schema resolution nếu có.
+Also note: an **overly complex schema** with many branches/refs/regexes can burn CPU even when the parser is safe. Inspect recursion, validation regex ReDoS, and remote schema resolution if present.
 
-## 46. Tại sao chỉ đếm nodes sau parse dễ sai với graphs?
+## 46. Why Post-Parse Node Counting Easily Misbehaves on Graphs
 
-Với JSON chuẩn, tree traversal sau parse là tương đối trực tiếp. Nhưng với YAML aliases hoặc object identity references:
+For standard JSON, post-parse tree traversal is relatively straightforward. With YAML aliases or object identity references:
 
 ```text
 root:
@@ -1608,53 +1608,53 @@ root:
   right -> same node X
 ```
 
-Đếm **unique objects** và **traversal visits** cho các câu hỏi khác nhau:
+Counting **unique objects** and **traversal visits** answers different questions:
 
-- Unique object count liên quan memory allocations.
-- Edge/reference count liên quan các liên kết cần xử lý.
-- Traversal visits liên quan CPU của algorithm downstream.
-- Một cycle có thể làm recursive renderer chạy vô hạn nếu không có detection.
+- Unique object count relates to memory allocations.
+- Edge/reference count relates to links requiring processing.
+- Traversal visits relate to downstream algorithm CPU.
+- A cycle can make recursive renderers loop forever without detection.
 
-Một validator có `visited Set` có thể chỉ duyệt mỗi object một lần để tránh loop, nhưng nếu downstream flatten graph theo **mọi đường đi**, vẫn có thể khuếch đại. Cần quy định **graph semantics** hoặc reject cycles/alias structures ngoài contract.
+A validator using a `visited Set` may visit each object once to avoid looping, yet if downstream flattens the graph across **all paths**, amplification still occurs. Define **graph semantics** or reject cycles/alias structures outside the contract.
 
-Không dùng generic recursive walker không có cycle handling cho mọi format và coi đó là một “resource limit”.
+Never use a generic recursive walker lacking cycle handling across arbitrary formats and call it a "resource limit."
 
-## 47. Retry, idempotency và DLQ có thể khuếch đại tấn công
+## 47. Retries, Idempotency, and DLQs Can Amplify Attacks
 
-Một queue consumer có thể parse cùng payload lỗi nhiều lần:
+A queue consumer might parse the same failing payload repeatedly:
 
 ```text
 Poison message
       |
       v
-Deserialize → timeout / OOM
+Deserialize -> timeout / OOM
       |
       v
 Automatic retry
       |
       v
-Deserialize lại
+Deserialize again
       |
       v
 Retry storm / queue backlog
 ```
 
-Phòng vệ:
+Defenses:
 
-- Phân biệt **permanent invalid input** với transient infrastructure errors.
-- Không retry vô hạn khi payload vi phạm size/depth/schema.
-- Thiết lập max attempts và dead-letter queue.
-- Backoff/jitter cho lỗi tạm.
-- Quotas theo producer/tenant.
-- Khi cần lưu poison message để điều tra, giới hạn bytes/permissions và không parse tự động lặp.
-- Idempotency cho downstream work khi retry sau partial failure.
-- Alert dựa trên error class và resource usage, không dựa vào raw payload log.
+- Distinguish **permanent invalid input** from transient infrastructure errors.
+- Never retry infinitely when payloads violate size/depth/schema limits.
+- Configure max attempts and dead-letter queues.
+- Use backoff/jitter for temporary errors.
+- Enforce per-producer/tenant quotas.
+- When saving poison messages for investigation, cap bytes/permissions and never auto-reparse repeatedly.
+- Enforce idempotency for downstream work when retrying after partial failures.
+- Alert on error classes and resource usage rather than raw payload logs.
 
-**Một lần deserialize thất bại không nên biến thành hàng nghìn lượt deserialize thất bại khác** vì retry policy.
+**One failed deserialization should never turn into thousands of additional failed deserializations** due to retry policies.
 
-## 48. Error handling và thông tin quan sát
+## 48. Error Handling and Observability
 
-Các lỗi parser/resource có thể gồm:
+Parser/resource errors can include:
 
 - Input too large.
 - Invalid compression.
@@ -1667,52 +1667,52 @@ Các lỗi parser/resource có thể gồm:
 - Conversion error.
 - Memory pressure/worker terminated.
 
-Ở HTTP API, tùy contract có thể dùng:
+On HTTP APIs, depending on contract, use:
 
-- `400`/`422` cho input không hợp lệ về syntax/schema.
-- `413` cho payload vượt kích thước.
-- `429` khi bị giới hạn tần suất/tenant quota.
-- `503`/`Retry-After` cho overload tạm có kiểm soát.
+- `400`/`422` for syntax/schema-invalid input.
+- `413` for payloads exceeding size limits.
+- `429` when rate/tenant quotas are exceeded.
+- `503`/`Retry-After` for controlled temporary overload.
 
-Không có một status duy nhất bắt buộc cho mọi hệ thống; cần nhất quán và không tiết lộ parser internals.
+No single status code is mandatory for all systems; stay consistent and do not expose parser internals.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
   "error": {
     "code": "DESERIALIZATION_LIMIT_EXCEEDED",
-    "message": "Dữ liệu vượt giới hạn xử lý cho phép.",
+    "message": "Input exceeded permitted processing limits.",
     "requestId": "opaque-request-id"
   }
 }
 ```
 
-Tránh phản chiếu raw payload, secret, filesystem paths, class names nhạy cảm hoặc stack trace ra response.
+Avoid reflecting raw payloads, secrets, filesystem paths, sensitive class names, or stack traces in responses.
 
-## 49. Logging và metrics: không tạo thêm resource bomb
+## 49. Logging and Metrics: Never Create Another Resource Bomb
 
-Một payload bị reject đã quá lớn; đừng ghi nó nguyên vẹn vào logs:
+A rejected payload is already oversized; never log it verbatim:
 
 ```python
 # Anti-pattern:
 logger.error("Rejected payload: %s", raw_payload)
 ```
 
-Tác hại:
+Harm caused:
 
-- Copy thêm nhiều bytes.
-- Tốn CPU/IO.
-- Vượt log quotas.
-- Lộ PII/secrets.
-- Tạo log injection nếu có newline/control chars.
-- Gây high-cardinality metrics nếu raw input là label.
+- Copies large extra byte volumes.
+- Burns CPU/I/O.
+- Exceeds log quotas.
+- Exposes PII/secrets.
+- Causes log injection via newlines/control characters.
+- Creates high-cardinality metrics if raw input becomes a label.
 
-Nên ghi **metadata có trần**:
+Log **capped metadata**:
 
 ```text
 request_id
-tenant_id (đã được cấp quyền xem log)
+tenant_id (authorized for log visibility)
 content_type
 compressed_bytes
 decompressed_bytes
@@ -1723,13 +1723,13 @@ parse_elapsed_ms
 worker_resource_budget_id
 ```
 
-Không log raw token, cookie, credentials hoặc toàn bộ object graph. Với audit cần lưu bằng chứng, dùng encrypted/quarantined storage có permissions/retention và trần bytes phù hợp.
+Never log raw tokens, cookies, credentials, or entire object graphs. For forensic audits needing evidence, use encrypted/quarantined storage with appropriate permissions, retention, and byte caps.
 
-**Error handling phải nhẹ hơn thao tác bị chặn**, không phải vô tình parse/serialize payload thêm lần nữa để tạo log.
+**Error handling must be lighter than the blocked operation**, never inadvertently re-parsing/re-serializing payloads just to build logs.
 
-## 50. Unit test Python: byte cap, numbers và duplicate keys
+## 50. Python Unit Tests: Byte Caps, Numbers, and Duplicate Keys
 
-Với `parse_small_json` ở phần 22:
+Using `parse_small_json` from section 22:
 
 ```python
 import pytest
@@ -1766,13 +1766,13 @@ def test_byte_cap_rejected_before_parse():
         parse_small_json(b"x" * 64_001)
 ```
 
-Một lỗi trong ví dụ trên cần nhìn kỹ: `parse_small_json` hiện **không tự đổi mọi lỗi thành `InvalidPayload`**. Chẳng hạn `json.loads` có thể ném `ValueError` khác từ decoder/convert. Trong code production, nên chuẩn hóa lỗi parser theo API contract mà không bắt `Exception` rồi nuốt mọi tình huống OOM/bug.
+Note one nuance in the snippet above: `parse_small_json` currently **does not convert every error into `InvalidPayload`**. For instance, `json.loads` can raise another `ValueError` from decoding/conversion. In production code, normalize parser errors per API contract without writing `except Exception` and swallowing OOMs/bugs.
 
-**Test oracle phải gắn với exact exception/error code mà wrapper cam kết**, không viết `except Exception: pass` khiến test thành công vì bất kỳ lỗi nào.
+**Test oracles must match the exact exception/error code promised by the wrapper**, rather than writing `except Exception: pass` where tests pass on any error.
 
-## 51. Unit test Python: depth và collection budgets
+## 51. Python Unit Tests: Depth and Collection Budgets
 
-Với `validate_tree_budget` từ phần 23:
+Using `validate_tree_budget` from section 23:
 
 ```python
 import pytest
@@ -1807,78 +1807,78 @@ def test_basic_shape_accepted():
     assert validate_tree_budget(data) is data
 ```
 
-Các fixtures chỉ có 26 tầng và 101 items — đủ để xác nhận limit behavior, **không phải payload gây tải**.
+These fixtures use only 26 levels and 101 items — enough to verify limit behavior, **not load-generating payloads**.
 
-Với JSON thật, nên test cả trước bước parse, ví dụ một body quá byte limit phải bị reject **mà không gọi decoder**. Sử dụng mock/spy để xác nhận ordering.
+For real JSON, also test before parsing—e.g., an over-byte-limit body must be rejected **without invoking the decoder**. Use mocks/spies to assert ordering.
 
-## 52. Java/Node/.NET: test parser configuration chứ không chỉ DTO
+## 52. Java/Node/.NET: Test Parser Configurations, Not Just DTOs
 
-Một bộ test chung nên kiểm tra:
+A shared test suite should verify:
 
-| Loại test | Mục tiêu |
+| Test Type | Objective |
 |---|---|
-| Parser config initialized | Depth/string/number constraints được áp trước parse |
-| Body-size middleware | Request lớn bị dừng trước materialization |
-| Compressed body policy | Không bị giải nén vô hạn |
-| Deep nesting nhỏ | Parser reject theo max depth |
-| Long string nhỏ | Parser/string budget reject |
-| Repeated shallow array | Item/node cap hoạt động |
-| Duplicate keys | Chính sách nhất quán giữa gateway và app |
-| Polymorphic selector | Không gọi arbitrary class/converter |
-| Native object graph | ObjectInputFilter/type allowlist hiệu lực |
-| Parser error handling | Không có fallback parser không limits |
-| Streaming mode | Không tích lũy mọi record |
-| Timeout/cancellation | Worker thực sự dừng, không chỉ client timeout |
-| Multi-tenant load | Tenant nhỏ vẫn được phục vụ trong quota |
+| Parser config initialized | Depth/string/number constraints enforced prior to parsing |
+| Body-size middleware | Oversized requests stopped before materialization |
+| Compressed body policy | No unbounded decompression |
+| Small deep nesting | Parser rejects at max depth |
+| Small long string | Parser/string budget rejects |
+| Repeated shallow array | Item/node cap activates |
+| Duplicate keys | Consistent policy between gateway and app |
+| Polymorphic selector | Zero arbitrary class/converter calls |
+| Native object graph | `ObjectInputFilter`/type allowlist effective |
+| Parser error handling | Zero fallback to unbounded parsers |
+| Streaming mode | Does not accumulate all records |
+| Timeout/cancellation | Worker actually halts, not only client timeout |
+| Multi-tenant load | Small tenants stay served within quota |
 
-Đặc biệt với Java Jackson, test phải dùng đúng `JsonFactory`/`ObjectMapper` được ứng dụng inject. Một test tạo factory an toàn riêng trong unit nhưng controller lại dùng default mapper là **false confidence**.
+Especially in Java Jackson, tests must use the exact `JsonFactory`/`ObjectMapper` injected by the application. Constructing a separate safe factory in unit tests while controllers use a default mapper gives **false confidence**.
 
-Với .NET, kiểm tra options của `JsonSerializer`/`Utf8JsonReader` ở mỗi endpoint. Với Node, kiểm tra tất cả routes, kể cả plugins/raw-body/GraphQL/WebSocket handlers.
+In .NET, verify options on `JsonSerializer`/`Utf8JsonReader` at every endpoint. In Node, verify all routes, including plugins/raw-body/GraphQL/WebSocket handlers.
 
-## 53. Ma trận positive/negative tests cho deserialize limits
+## 53. Positive/Negative Testing Matrix for Deserialization Limits
 
-| Fixture | Kỳ vọng | Giới hạn liên quan |
+| Fixture | Expected Outcome | Related Limit |
 |---|---|---|
-| JSON object nhỏ hợp lệ | Accepted | Positive control |
-| JSON primitive ngoài contract | Reject | Schema/root type |
+| Small valid JSON object | Accepted | Positive control |
+| Out-of-contract JSON primitive | Reject | Schema/root type |
 | Invalid UTF-8 | Reject | Decoder |
 | Missing required field | Reject | Schema |
-| Duplicate key | Reject theo policy | Parser semantics |
-| Raw bytes vượt trần 1 byte | Reject trước parse | Input bytes |
-| Compressed nhỏ, output vượt trần 1 byte | Reject trước JSON parse | Decompressed bytes |
-| JSON depth vượt trần 1 | Reject | Depth |
-| Array 101 items, limit 100 | Reject | Collection cardinality |
-| Object 51 keys, limit 50 | Reject | Map properties |
-| String dài hơn quota | Reject | Scalar bytes/chars |
-| Integer literal quá dài | Reject | Numeric parser |
-| Exponent tạo non-finite value | Reject | Numeric semantic range |
-| XML có DTD dù schema không cần | Reject | DTD/entity policy |
-| YAML alias graph có cycle | Reject hoặc bounded traversal | Graph references |
-| Archive quá nhiều entries | Reject | Archive aggregate |
-| File ID không thuộc tenant | Reject | Authorization |
-| Một item sinh quá nhiều jobs | Reject | Business work |
-| Queue poison message | DLQ sau bounded attempts | Retries |
-| Nhiều requests nhỏ đồng thời | Fair scheduling | Concurrency |
-| Cancel job đang parse | Stop theo engine/process contract | Deadline |
-| Runtime/library nâng phiên bản | Regression suite PASS | Configuration drift |
+| Duplicate key | Reject per policy | Parser semantics |
+| Raw bytes 1 byte over ceiling | Reject before parsing | Input bytes |
+| Small compressed, output 1 byte over ceiling | Reject before JSON parse | Decompressed bytes |
+| JSON depth 1 level over ceiling | Reject | Depth |
+| Array with 101 items, limit 100 | Reject | Collection cardinality |
+| Object with 51 keys, limit 50 | Reject | Map properties |
+| String exceeding quota | Reject | Scalar bytes/chars |
+| Overlong integer literal | Reject | Numeric parser |
+| Exponent yielding non-finite value | Reject | Numeric semantic range |
+| XML with DTD when schema forbids | Reject | DTD/entity policy |
+| Cyclic YAML alias graph | Reject or bounded traversal | Graph references |
+| Archive with too many entries | Reject | Archive aggregate |
+| File ID belonging to another tenant | Reject | Authorization |
+| Single item spawning too many jobs | Reject | Business work |
+| Poison queue message | DLQ after bounded attempts | Retries |
+| Many small concurrent requests | Fair scheduling | Concurrency |
+| Cancel in-flight parse job | Stops per engine/process contract | Deadline |
+| Runtime/library version upgrade | Regression suite PASS | Configuration drift |
 
-Negative fixtures nên **nhỏ nhất đủ kích hoạt giới hạn**; không tạo nhiều tầng/GB data để thử trên máy chung.
+Negative fixtures should be **the smallest size needed to trigger the limit**; avoid generating huge nesting levels or GBs of data on shared machines.
 
-## 54. Property-based testing và fuzz có ngân sách
+## 54. Property-Based Testing and Budgeted Fuzzing
 
-Property-based tests hữu ích để kiểm tra kết hợp nhiều loại structure, nhưng **fuzzer tự nó có thể tạo DoS** nếu không được giới hạn.
+Property-based tests are useful for exploring structural combinations, yet **fuzzers themselves can cause DoS** if left unbounded.
 
-Chọn:
+Choose:
 
-- Random seed cố định khi tái hiện case.
-- Max input bytes cực nhỏ cho unit.
-- Max nesting khoảng ngưỡng chính sách + 1.
-- Max object keys/array items khoảng ngưỡng + 1.
-- Max test cases và per-case runtime.
-- Không bật giải nén/deserialize native untrusted formats ngoài sandbox.
-- Không ghi raw cases nhạy cảm vào log.
-- Shrink failing case thành fixture nhỏ.
-- Differential tests khi nhiều lớp parser khác nhau (gateway + app).
+- Fixed random seeds for reproducibility.
+- Very small max input bytes for units.
+- Max nesting around policy threshold + 1.
+- Max object keys/array items around policy threshold + 1.
+- Max test cases and per-case runtime.
+- Disable untrusted native decompression/deserialization outside sandboxes.
+- Never write sensitive raw cases into logs.
+- Shrink failing cases into small fixtures.
+- Differential tests across multiple parser layers (gateway + app).
 
 Properties:
 
@@ -1898,30 +1898,30 @@ If input is rejected:
   response/logs disclose no raw payload
 ```
 
-**Performance fuzzing phải chạy trong môi trường cô lập với quota và deadline thực sự hiệu lực.** Đừng hướng test tới production hoặc shared database.
+**Performance fuzzing must run in isolated environments with genuinely enforced quotas and deadlines.** Never point tests at production or shared databases.
 
-## 55. Kiểm thử hiệu năng không dùng “deserialization bomb”
+## 55. Performance Testing Without Using "Deserialization Bombs"
 
-Để đánh giá cải thiện:
+To evaluate improvements:
 
-1. Chọn input đại diện từ **dữ liệu hợp lệ đã ẩn thông tin** hoặc fixture tổng hợp nhỏ.
-2. Xác định các ranh giới budget (ví dụ 32 KiB, 64 KiB; depth 23–25).
-3. Dùng cả positive và negative test.
-4. Chạy trong isolated process với CPU/memory cap.
-5. Đo peak memory, parse duration, allocations và GC.
-6. Đo trường hợp reject: **nó phải fail sớm và nhẹ**.
-7. Tách thời gian body read, decompression, parse, DTO validation và business stage.
-8. Kiểm tra concurrency thay vì chỉ một request.
-9. Dừng khi một test đạt trần; không tăng payload tiếp.
-10. Kiểm tra lại semantics và side effects, không chỉ benchmark.
+1. Pick representative inputs from **anonymized valid data** or small synthetic fixtures.
+2. Identify budget boundaries (e.g., 32 KiB, 64 KiB; depth 23–25).
+3. Include both positive and negative tests.
+4. Run inside an isolated process with CPU/memory caps.
+5. Measure peak memory, parse duration, allocations, and GC.
+6. Measure rejection cases: **they must fail fast and cheaply**.
+7. Separate timings for body read, decompression, parsing, DTO validation, and business stages.
+8. Test concurrency rather than single requests alone.
+9. Stop once a test hits the ceiling; do not scale payloads further.
+10. Re-check semantics and side effects, not benchmarks alone.
 
-Ví dụ chỉ cần tạo một array có **101 items khi quota là 100** để chứng minh parser/validator enforce đúng limit. Không cần tạo một array hàng triệu items.
+For instance, creating an array with **101 items when the quota is 100** suffices to prove the parser/validator enforces the limit. There is no need to build an array of millions of items.
 
-Một test “request trả `413`” chưa đủ: cần biết **parser đã được gọi trước đó chưa**, memory/CPU có tăng bất thường không và worker có thực sự giải phóng tài nguyên không.
+A test asserting "request returns `413`" is insufficient: verify **whether the parser ran beforehand**, whether memory/CPU spiked abnormally, and whether the worker properly released resources.
 
-## 56. Kiểm tra giới hạn ở đúng stage
+## 56. Enforcing Limits at the Right Stage
 
-Một lỗi rất thường gặp:
+A very common mistake:
 
 ```text
 Incoming bytes
@@ -1933,48 +1933,48 @@ Deserialize full object graph
 if len(items) > 100: reject
 ```
 
-Nếu array gồm rất nhiều items, câu lệnh kiểm tra đã đến **sau** cấp phát.
+If the array holds vast items, that check arrives **after** allocation.
 
-So sánh:
+Comparison:
 
-| Quy tắc | Enforce muộn | Enforce sớm |
+| Rule | Enforced Late | Enforced Early |
 |---|---|---|
-| Raw bytes | `len(full_body)` sau đọc vô hạn | Bounded reader/edge limit |
+| Raw bytes | `len(full_body)` after unbounded read | Bounded reader/edge limit |
 | Decompressed bytes | `len(gzip.decompress(...))` | Bounded decompressor output |
-| Nesting | Recursive walk sau load | Parser max depth |
-| Scalar size | `len(field)` sau tạo string | Parser scalar length limit |
-| Node count | Walk DTO sau materialization | Event/token counter |
+| Nesting | Recursive walk post-load | Parser max depth |
+| Scalar size | `len(field)` after string creation | Parser scalar length limit |
+| Node count | Walk DTO post-materialization | Event/token counter |
 | Array items | `len(dto.items)` | Streaming collection counter |
-| Object type | Check class sau native deserialize | Tránh native format/type filter trước read |
-| Business work | Count DB writes sau commit | Authorization + per-batch quota trước effects |
+| Object type | Check class post-native deserialize | Avoid native formats / pre-read type filter |
+| Business work | Count DB writes post-commit | Authorization + per-batch quotas pre-effects |
 
-Post-parse validation vẫn cần cho schema/logic. **Nó không thể thay công cụ chặn thứ mà parser đã tiêu thụ.**
+Post-parse validation remains necessary for schemas/logic. **It cannot replace mechanisms blocking what the parser already consumed.**
 
-## 57. Content-Type và parser dispatch
+## 57. `Content-Type` and Parser Dispatch
 
-Một API hỗ trợ JSON, XML và YAML có thể chọn parser theo `Content-Type`. Nhưng:
+An API supporting JSON, XML, and YAML may pick parsers via `Content-Type`. However:
 
-- Client có thể khai báo sai MIME type.
-- Một số framework sniff content nếu không cấu hình.
-- Một endpoint có thể route `application/octet-stream` sang native deserializer không an toàn.
-- Parser tương ứng có limits/defaults khác nhau.
-- XML có DTD, YAML có aliases, JSON có deep arrays.
-- Một custom “auto detect” có thể thử **nhiều parsers liên tiếp**, nhân chi phí.
+- Clients can misdeclare MIME types.
+- Some frameworks sniff content unless configured otherwise.
+- An endpoint might route `application/octet-stream` into an unsafe native deserializer.
+- Each parser has different limits/defaults.
+- XML has DTDs, YAML has aliases, JSON has deep arrays.
+- Custom "auto-detect" logic might try **multiple parsers sequentially**, multiplying cost.
 
-Phòng vệ:
+Defenses:
 
-1. Chỉ cho phép formats mà endpoint thực sự cần.
-2. Gắn parser cố định theo **API contract**, không cho caller tùy chọn arbitrary deserializer.
-3. Chặn unsupported MIME types trước khi đọc/parse toàn body khi khả thi.
-4. Có byte/decompressed limits chung và parser-specific limits.
-5. Không fallback qua native object format khi JSON parse lỗi.
-6. Giữ lỗi chung và audit parser choice, không phản chiếu raw payload.
+1. Allow only formats the endpoint genuinely needs.
+2. Bind fixed parsers per **API contract**, never letting callers select arbitrary deserializers.
+3. Block unsupported MIME types before reading/parsing full bodies where feasible.
+4. Enforce shared byte/decompressed limits plus parser-specific limits.
+5. Never fall back to native object formats when JSON parsing fails.
+6. Keep errors generic and audit parser selection without reflecting raw payloads.
 
-**Không cho một field như `format=pickle` hoặc `typeName=...` từ client chọn arbitrary runtime deserializer.**
+**Never let a client field like `format=pickle` or `typeName=...` choose arbitrary runtime deserializers.**
 
-## 58. Business amplification sau deserialize
+## 58. Post-Deserialization Business Amplification
 
-Một request hợp lệ về JSON schema có thể chứa:
+A JSON-schema-valid request can still contain:
 
 ```json
 {
@@ -1983,28 +1983,28 @@ Một request hợp lệ về JSON schema có thể chứa:
 }
 ```
 
-Nếu service cứ mỗi recipient tạo email/DB transaction/API call, cần giới hạn **số công việc được phép**, không chỉ khả năng parse.
+If the service sends an email, runs a DB transaction, or issues an API call per recipient, limit **permitted business work**, not merely parsing capacity.
 
-Một mảng 100 recipients có thể vượt policy nếu user chỉ được gửi tới 5 người hoặc không có quyền campaign.
+An array of 100 recipients can violate policy if the user is limited to 5 recipients or lacks campaign permissions.
 
-Áp:
+Enforce:
 
-- Authorization cho action/tenant/recipient.
-- Max items per request và per day.
-- Quotas cho số outbound calls.
-- Batch size và concurrency control.
-- Idempotency để tránh gửi lại khi retry.
-- Input validation và duplicate detection.
-- Transaction boundaries nếu import.
-- Audit counts, không log toàn danh sách nhạy cảm.
+- Authorization for actions/tenants/recipients.
+- Max items per request and per day.
+- Outbound call quotas.
+- Batch sizes and concurrency controls.
+- Idempotency to avoid resending on retries.
+- Input validation and duplicate detection.
+- Transaction boundaries for imports.
+- Audit counts without logging full sensitive lists.
 
-**Một object graph nằm trong parser resource limits vẫn có thể gây DoS/abuse ở downstream** nếu business workload không được kiểm soát.
+**An object graph fitting within parser resource limits can still cause downstream DoS/abuse** if business workloads remain unbounded.
 
-## 59. Case study: webhook nén để import sản phẩm
+## 59. Case Study: Compressed Webhook for Product Import
 
-### Bối cảnh
+### Context
 
-Một dịch vụ nhận webhook JSON nén từ đối tác, giải nén, map sang DTO và cập nhật catalog:
+A service receives compressed JSON webhooks from partners, decompresses, maps to DTOs, and updates the catalog:
 
 ```text
 Partner webhook
@@ -2013,7 +2013,7 @@ Partner webhook
 HTTP handler
       |
       v
-gzip.decompress toàn bộ
+Full gzip.decompress
       |
       v
 JSON.parse / DTO mapping
@@ -2022,20 +2022,20 @@ JSON.parse / DTO mapping
 for each product: DB update
 ```
 
-Lúc đầu hệ thống chỉ có giới hạn `Content-Length` ở reverse proxy và `items.length <= 100` sau khi parse.
+Initially, the system enforced only `Content-Length` at the reverse proxy and `items.length <= 100` post-parse.
 
-### Nguyên nhân
+### Root Causes
 
-1. Không giới hạn **decompressed bytes**.
-2. Không giới hạn JSON depth/token count ở parser.
-3. Một collection có thể đã được materialize trước khi kiểm tra số items.
-4. Thư viện/converter có thể tạo nhiều temporary allocations.
-5. Worker chạy cùng process API chính, không có concurrency budget riêng.
-6. Retry webhook có thể tạo lại công việc sau timeout.
-7. Một payload lỗi được ghi đầy đủ vào log và làm tăng memory/I/O.
-8. Chưa có aggregate business budget cho DB writes.
+1. No limit on **decompressed bytes**.
+2. No JSON depth/token-count limits in the parser.
+3. Collections could materialize completely before checking item counts.
+4. Libraries/converters could generate many temporary allocations.
+5. Workers shared the main API process with no separate concurrency budget.
+6. Webhook retries could recreate work after timeouts.
+7. Failing payloads were logged verbatim, increasing memory/I/O.
+8. No aggregate business budget capped DB writes.
 
-### Thiết kế cải thiện
+### Improved Design
 
 ```text
 Authentication / webhook signature
@@ -2067,159 +2067,157 @@ Bounded worker pool + idempotency
 Transaction / audit / response
 ```
 
-### Test hồi quy
+### Regression Tests
 
-| Test | Kỳ vọng |
+| Test | Expected Outcome |
 |---|---|
-| Webhook hợp lệ nhỏ | Import đúng |
-| Sai signature | Reject trước parsing sâu nếu có thể |
-| Compressed input vượt trần | Reject |
-| Output giải nén vượt trần | Reject trước JSON parse |
-| Nesting depth vượt 1 | Parser reject |
-| Mảng sản phẩm vượt item quota | Reject không ghi DB |
-| Duplicate product IDs | Xử lý theo business contract |
-| Unknown JSON properties | Reject nếu schema nghiêm |
-| Payload có số lớn | Reject numeric range/lexical cap |
-| 100 webhook concurrent | Worker giữ quota/fairness |
-| Job cancel/timeout | Không tiếp tục tốn CPU vô hạn |
-| Provider retry cùng event | Idempotency tránh duplicate effects |
-| Error log | Chỉ ghi metadata bounded |
+| Small valid webhook | Imports properly |
+| Bad signature | Rejects before deep parsing where possible |
+| Compressed input over ceiling | Rejects |
+| Decompressed output over ceiling | Rejects before JSON parse |
+| Nesting depth 1 over limit | Parser rejects |
+| Product array over item quota | Rejects with zero DB writes |
+| Duplicate product IDs | Handled per business contract |
+| Unknown JSON properties | Rejects under strict schema |
+| Payload with oversized numbers | Rejects numeric range/lexical cap |
+| 100 concurrent webhooks | Worker preserves quotas/fairness |
+| Job cancel/timeout | Stops burning CPU indefinitely |
+| Provider retries same event | Idempotency prevents duplicate effects |
+| Error logs | Records bounded metadata only |
 
-### Bài học
+### Lessons Learned
 
-**Kích thước nhỏ trên wire không bảo đảm chi phí nhỏ khi deserialize, và parse thành công không bảo đảm công việc nghiệp vụ nằm trong quyền.** Cần ngân sách ở mọi bước và kiểm tra **thứ tự áp dụng limits**.
+**Small wire size does not guarantee small deserialization cost, and successful parsing does not guarantee business work sits within permissions.** Budgets belong at every stage, and **limit enforcement ordering** must be verified.
 
-## 60. Những hiểu nhầm thường gặp
+## 60. Common Misconceptions
 
-### “Giới hạn Content-Length là đã an toàn”
+### "Limiting `Content-Length` makes it safe"
 
-Không. Body có thể được truyền theo cách khác, giải nén thành dữ liệu lớn, rồi tạo nhiều objects hơn raw bytes.
+No. Bodies can be delivered via other transfer modes, decompress into huge data, and allocate more objects than raw bytes.
 
-### “Đặt max depth là ngăn mọi memory DoS”
+### "Setting `maxDepth` stops all memory DoS"
 
-Không. Một array nông nhưng chứa rất nhiều items vẫn có thể làm memory tăng mạnh.
+No. A shallow array holding vast items can still cause memory to spike sharply.
 
-### “Schema validator maxItems=100 ngăn parser cấp phát hơn 100 items”
+### "Schema validator `maxItems=100` stops the parser from allocating over 100 items"
 
-Không mặc nhiên. Nếu schema validation chạy **sau deserialization**, parser đã có thể cấp phát array lớn.
+Not automatically. When schema validation runs **after deserialization**, the parser may have already allocated huge arrays.
 
-### “JSON không thực thi code nên không thể là lỗ hổng DoS”
+### "JSON doesn't execute code so it cannot have DoS vulnerabilities"
 
-Sai. JSON arrays, strings, nesting, numeric parsing và business amplification có thể gây CPU/memory exhaustion.
+False. JSON arrays, strings, nesting, numeric parsing, and business amplification can cause CPU/memory exhaustion.
 
-### “YAML safe_load chặn mọi YAML bomb”
+### "YAML `safe_load` blocks all YAML bombs"
 
-Không. Safe loader giảm khả năng tạo đối tượng nguy hiểm theo policy của nó; aliases/cycles/resource limits là vấn đề riêng.
+No. Safe loaders restrict dangerous object construction per their policy; aliases/cycles/resource limits are separate concerns.
 
-### “Network bị chặn thì XML entity expansion không còn nguy hiểm”
+### "With network disabled, XML entity expansion is harmless"
 
-Sai. Internal XML entities có thể khuếch đại mà không cần truy cập network.
+False. Internal XML entities can amplify without network access.
 
-### “Dùng stream parser thì memory luôn O(1)”
+### "Using a stream parser guarantees O(1) memory"
 
-Không. Application vẫn có thể tích lũy toàn bộ tokens/objects hoặc tạo queue vô hạn.
+No. Applications can still accumulate all tokens/objects or build unbounded queues.
 
-### “Timeout ở HTTP client khiến parser dừng”
+### "HTTP client timeouts stop the parser"
 
-Không chắc. Backend có thể tiếp tục chạy; cần cancellation hoặc isolation thực sự hiệu lực.
+Not necessarily. Backends can continue running; genuine cancellation or isolation is required.
 
-### “Java ObjectInputFilter đã có maxdepth nên có thể nhận pickle hoặc Java stream từ Internet”
+### "Java `ObjectInputFilter` has `maxdepth`, so we can accept pickle or Java streams from the Internet"
 
-Không. Các native deserializers có nguy cơ code execution/hook riêng; filter không biến mọi format thành an toàn.
+No. Native deserializers carry distinct code-execution/hook risks; filters do not turn all formats safe.
 
-### “Một lỗi 400/413 chứng minh không có amplification”
+### "A 400/413 response proves zero amplification"
 
-Không. Cần biết bao nhiêu CPU/RAM đã tiêu tốn **trước khi trả lỗi**.
+No. Measure how much CPU/RAM was spent **before returning the error**.
 
-### “Input bytes nhỏ thì không cần giới hạn concurrency”
+### "Small input bytes mean concurrency limits are unnecessary"
 
-Sai. Nhiều request nhỏ đồng thời vẫn có thể làm nghẽn worker, queue hoặc downstream.
+False. Many small concurrent requests can still saturate workers, queues, or downstream services.
 
-### “Dữ liệu từ DB/cache luôn đáng tin”
+### "Data from DB/cache is always trustworthy"
 
-Sai. Dữ liệu đã lưu có thể bắt nguồn từ input chưa tin cậy và gây **second-order deserialization** khi đọc lại.
+False. Persisted data can originate from untrusted input and cause **second-order deserialization** when re-read.
 
-### “Bật một flag secure processing đủ cho mọi parser”
+### "Enabling one `secure processing` flag suffices for all parsers"
 
-Không. JSON, XML, YAML, Protobuf và native objects có semantics và limits khác nhau.
+No. JSON, XML, YAML, Protobuf, and native objects have distinct semantics and limits.
 
-### “Chỉ cần reject payload lớn, còn retry vô hạn không sao”
+### "Just reject oversized payloads; infinite retries don't matter"
 
-Sai. Poison messages có thể khuếch đại CPU qua retry storm dù mỗi lần đều bị reject.
+False. Poison messages can amplify CPU via retry storms even when rejected every time.
 
-## 61. Checklist triển khai Resource limit khi deserialize
+## 61. Resource Limits During Deserialization Implementation Checklist
 
-- [ ] Xác định tất cả nguồn serialized data: HTTP, upload, queue, cache, DB, object storage và webhook.
-- [ ] Đã xác định format/parser/version được dùng ở từng entrypoint.
-- [ ] Không cho client chọn arbitrary native deserializer hoặc runtime type.
-- [ ] Với untrusted data, ưu tiên typed/schema-driven formats thay native object streams.
-- [ ] Request/message reader đếm **actual bytes**, không chỉ tin `Content-Length`.
-- [ ] Có trần compressed bytes nếu nhận dữ liệu nén.
-- [ ] Decompressor có **absolute output byte cap trong khi giải nén**.
-- [ ] Nested archives có cumulative bytes/entries/depth limits.
-- [ ] Parser có max nesting depth khi API hỗ trợ.
-- [ ] Có max total nodes/tokens nếu workload yêu cầu.
-- [ ] Có max strings/scalar bytes và numeric literal lengths.
-- [ ] Có max array items/map properties/repeated fields.
-- [ ] Có chính sách duplicate keys và parser consistency giữa gateway/app.
-- [ ] Với YAML, có alias/reference/cycle policy và graph traversal an toàn.
-- [ ] Với XML, reject DTD/entities không cần và giới hạn expansion.
-- [ ] Với Java native streams, tránh dùng với untrusted input; nếu legacy cần filters/type allowlist và isolation.
-- [ ] Với Jackson, `StreamReadConstraints` được dùng đúng `JsonFactory` của route.
-- [ ] Với .NET, `MaxDepth`/reader constraints được cấu hình trước parse.
-- [ ] Với Node, body middleware có limit, không có raw `JSON.parse` bypass.
-- [ ] Không coi post-parse validation là thay thế parser-level budgets.
-- [ ] Có schema/DTO validation và type/range checks sau parser.
-- [ ] Custom converters/hooks không thực hiện I/O ngoài ý định hoặc work vô hạn.
-- [ ] Có authorization và budget cho business side effects sau parse.
-- [ ] Streaming pipeline không giữ mọi item trong memory.
-- [ ] Có parse cancellation hoặc worker process có thể được dừng khi quá hạn.
-- [ ] Có memory/CPU limits và concurrent parser quotas theo node/tenant.
-- [ ] Queue retries có max attempts/DLQ; không retry vô hạn poison message.
-- [ ] Error responses không phản chiếu raw data/class names/stack trace.
-- [ ] Logging/metrics bounded, không tạo high-cardinality labels từ payload.
-- [ ] Test positive control: payload hợp lệ nhỏ được xử lý đúng.
-- [ ] Test byte/decompressed depth/string/number/item/token thresholds ±1.
-- [ ] Test actual parser invocation không xảy ra khi preparse limit bị vi phạm.
-- [ ] Test denied input không tạo DB writes/emails/queue events.
-- [ ] Test queue retry/idempotency và multi-tenant fairness.
-- [ ] Test performance bounded, không dùng payload bomb trên host chung.
-- [ ] Có regression tests khi nâng runtime, parser, proxy hoặc serializer.
-- [ ] Có dashboards về parse errors, rejection latency, memory peak và concurrency.
+- [ ] Identify all serialized data sources: HTTP, uploads, queues, caches, DBs, object storage, and webhooks.
+- [ ] Identify the exact format/parser/version used at each entry point.
+- [ ] Never allow clients to select arbitrary native deserializers or runtime types.
+- [ ] For untrusted data, prefer typed/schema-driven formats over native object streams.
+- [ ] Request/message readers count **actual bytes**, never trusting `Content-Length` alone.
+- [ ] Cap compressed bytes when accepting compressed payloads.
+- [ ] Decompressors enforce **absolute output byte ceilings while decompressing**.
+- [ ] Nested archives enforce cumulative byte/entry/depth limits.
+- [ ] Parsers enforce max nesting depth where supported by APIs.
+- [ ] Enforce max total nodes/tokens if required by workload.
+- [ ] Enforce max string/scalar bytes and numeric literal lengths.
+- [ ] Enforce max array items/map properties/repeated fields.
+- [ ] Enforce duplicate-key policies and parser consistency between gateway/app.
+- [ ] For YAML, enforce alias/reference/cycle policies and safe graph traversal.
+- [ ] For XML, reject unneeded DTDs/entities and cap expansion.
+- [ ] For Java native streams, avoid on untrusted input; if legacy requires it, enforce filters/type allowlists and isolation.
+- [ ] For Jackson, configure `StreamReadConstraints` on each route's actual `JsonFactory`.
+- [ ] For .NET, configure `MaxDepth`/reader constraints prior to parsing.
+- [ ] For Node, enforce body-limit middleware with zero raw `JSON.parse` bypasses.
+- [ ] Never treat post-parse validation as a substitute for parser-level budgets.
+- [ ] Enforce schema/DTO validation and type/range checks after parsing.
+- [ ] Custom converters/hooks perform zero unintended I/O or unbounded work.
+- [ ] Enforce authorization and budgets for post-parse business side effects.
+- [ ] Streaming pipelines do not retain all items in memory.
+- [ ] Enforce parse cancellation or terminable worker processes on timeout.
+- [ ] Enforce memory/CPU limits and concurrent parser quotas per node/tenant.
+- [ ] Queue retries enforce max attempts/DLQs; never infinitely retry poison messages.
+- [ ] Error responses never reflect raw data/class names/stack traces.
+- [ ] Logging/metrics are bounded, creating no high-cardinality labels from payloads.
+- [ ] Positive control tests: small valid payloads succeed properly.
+- [ ] Threshold +/-1 tests for byte/decompressed/depth/string/number/item/token limits.
+- [ ] Tests verify parser invocation never occurs when preparse limits fail.
+- [ ] Tests verify rejected inputs generate zero DB writes/emails/queue events.
+- [ ] Tests verify queue retry/idempotency and multi-tenant fairness.
+- [ ] Performance tests remain bounded without running bombs on shared hosts.
+- [ ] Maintain regression tests across runtime, parser, proxy, and serializer upgrades.
+- [ ] Maintain dashboards for parse errors, rejection latency, peak memory, and concurrency.
 
-## 62. Liên hệ với các nhóm injection khác
+## 62. Connection to Other Injection Categories
 
-Resource limit khi deserialize là một ví dụ về việc **dữ liệu ít tin cậy có thể làm interpreter tiêu thụ tài nguyên hoặc vượt quyền**, kể cả khi parser không thực thi command.
+Resource limits during deserialization illustrate how **low-trust data can force an interpreter to exhaust resources or bypass boundaries**, even when the parser executes no commands.
 
-| Nhóm | Sink/parser | Biện pháp cốt lõi |
+| Category | Sink/Parser | Core Mitigation |
 |---|---|---|
-| **Deserialization resource DoS** | JSON/YAML/XML/binary/native decoder | Byte/depth/node/reference/CPU limits, isolation |
-| **Unsafe object deserialization** | Native object rehydration | Tránh untrusted native formats, type allowlist, privilege reduction |
-| **XML entity expansion/XXE** | XML DTD/entity processor | Reject DTD, disable external resolution, expansion caps |
-| **YAML alias amplification** | YAML graph construction | Alias/reference policy, graph limits |
-| **Regex ReDoS** | Regex matcher/validator | Simplify ambiguous patterns, bounded input, engine policy |
-| **SQL injection** | Database SQL parser | Prepared statements/parameter binding |
-| **NoSQL injection** | Query operator structure | Schema/DSL allowlists |
-| **OS command/argument injection** | Shell/CLI parser | Fixed executable/argv, operand validation |
+| **Deserialization resource DoS** | JSON/YAML/XML/binary/native decoders | Byte/depth/node/reference/CPU limits, isolation |
+| **Unsafe object deserialization** | Native object rehydration | Avoid untrusted native formats, type allowlists, privilege reduction |
+| **XML entity expansion/XXE** | XML DTD/entity processors | Reject DTD, disable external resolution, expansion caps |
+| **YAML alias amplification** | YAML graph construction | Alias/reference policies, graph limits |
+| **Regex ReDoS** | Regex matchers/validators | Simplify ambiguous patterns, bounded input, engine policies |
+| **SQL injection** | Database SQL parsers | Prepared statements/parameter binding |
+| **NoSQL injection** | Query operator structures | Schema/DSL allowlists |
+| **OS command/argument injection** | Shell/CLI parsers | Fixed executable/argv, operand validation |
 | **LDAP/XPath injection** | LDAP/XML query grammars | Field binding, context-specific escaping |
-| **Template injection/SSTI** | Template source compiler | Trusted templates, data binding |
-| **XSS/HTML injection** | Browser/HTML interpreter | Contextual output encoding, safe DOM APIs |
-| **Header/CRLF injection** | HTTP/email metadata grammar | Structured header APIs, field validation |
-| **CSV formula injection** | Spreadsheet formula parser | Formula-safe export policy |
-| **Prompt injection** | LLM/agent/tool workflow | Instruction/data separation, authorized tools |
+| **Template injection/SSTI** | Template source compilers | Trusted templates, data binding |
+| **XSS/HTML injection** | Browser/HTML interpreters | Contextual output encoding, safe DOM APIs |
+| **Header/CRLF injection** | HTTP/email metadata grammars | Structured header APIs, field validation |
+| **CSV formula injection** | Spreadsheet formula parsers | Formula-safe export policies |
+| **Prompt injection** | LLM/agent/tool workflows | Instruction/data separation, authorized tools |
 
-Một JSON request có thể nằm dưới parser limits nhưng vẫn chứa string bị ghép vào SQL query, HTML page hoặc shell command. **Deserialization limits chỉ bảo vệ ngân sách xử lý; data vẫn cần validation và encoding/binding theo từng sink sau đó.**
+A JSON request can sit well below parser limits yet carry strings concatenated into SQL queries, HTML pages, or shell commands. **Deserialization limits protect only the processing budget; data still requires validation and per-sink encoding/binding downstream.**
 
-## 63. Tổng kết
+## 63. Summary
 
-**Resource limit khi deserialize** là cách bảo đảm một message từ nguồn ít tin cậy không thể ép service dùng **bytes, CPU, RAM, stack, references hoặc số lượng công việc** ngoài ngân sách — trước, trong hoặc sau khi chuyển serialized data thành object graph.
+**Resource limits during deserialization** ensure messages from low-trust sources cannot force services to spend **bytes, CPU, RAM, stack, references, or work counts** outside budget — before, during, or after turning serialized data into object graphs.
 
-Ba nguyên tắc quan trọng nhất:
+Three most critical principles:
 
-1. **Giới hạn đúng stage:** đọc bytes có trần; giải nén có trần output; parser có giới hạn depth/tokens/scalars/collections; business logic có hạn mức items/side effects. Kiểm tra sau parse không thể xóa allocations đã xảy ra trước đó.
-2. **Hiểu đúng format và engine:** JSON, YAML aliases, XML entities, Protobuf/MessagePack và Java/Python native serialization có những cơ chế amplification và quyền khác nhau; không tồn tại một flag chung bảo vệ mọi trường hợp.
-3. **Giới hạn theo tổng hệ thống:** timeout phải thực sự dừng công việc, worker có CPU/memory quotas, concurrency và retries hữu hạn, logs nhẹ và tests dùng fixtures nhỏ để xác nhận rejection xảy ra sớm.
+1. **Limit at the right stage:** read bytes with a ceiling; decompress with an output ceiling; enforce parser depth/token/scalar/collection limits; cap business item counts and side effects. Post-parse checks cannot undo allocations that already occurred.
+2. **Know the exact format and engine:** JSON, YAML aliases, XML entities, Protobuf/MessagePack, and Java/Python native serialization each have distinct amplification and privilege mechanisms; no single flag protects all cases.
+3. **Bound the whole system:** timeouts must genuinely halt work, workers need CPU/memory quotas, concurrency and retries must be finite, logs must stay lightweight, and tests should use small fixtures confirming early rejection.
 
-Một pipeline tốt không chỉ trả về lỗi khi thấy input bất thường; nó phải **thất bại đủ sớm, đủ nhẹ, không tạo side effects và không làm người dùng khác mất khả năng phục vụ**. Đây là cách đưa resource limits thành một phần thiết kế phòng ngừa injection và deserialization có kiểm soát.
-
-
+A solid pipeline does not merely return errors on abnormal input; it must **fail early enough, cheaply enough, cause zero side effects, and prevent denying service to other users**. This integrates resource limits cleanly into injection prevention and controlled deserialization design.

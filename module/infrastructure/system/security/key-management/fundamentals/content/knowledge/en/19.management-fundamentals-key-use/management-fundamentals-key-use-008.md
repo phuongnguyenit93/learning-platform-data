@@ -1,59 +1,59 @@
-# Concurrent key use — Sử dụng khóa mật mã an toàn khi nhiều tác vụ chạy đồng thời
+# Concurrent key use — Using cryptographic keys safely across concurrent operations
 
-> **Chương:** Key use  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy, kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán nhằm thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Key use  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — understanding the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction, connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key-protection systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **concurrent key use** là gì ở cấp thread, process, container, machine, region, batch job và KMS/HSM.
-2. Phân biệt **chia sẻ key material** với **chia sẻ đối tượng mật mã có trạng thái**; nhận biết điều gì có thể dùng lại, điều gì cần tách theo thao tác.
-3. Phân tích tại sao **AES-GCM key + nonce/IV bị lặp** dưới tải đồng thời có thể gây tổn hại nghiêm trọng cả bí mật và tính toàn vẹn dữ liệu.
-4. Thiết kế **nonce allocation** cho một khóa AEAD dùng chung: random IV có giới hạn, bộ đếm bền vững, reservation theo block, cấp phát theo shard và cơ chế chống reuse sau failover.
-5. Xác định **cryptoperiod, usage limits và key version** theo tổng tải toàn hệ thống, không chỉ theo một worker.
-6. Sử dụng an toàn Java JCA với `Cipher`, `Mac`, `Signature`, `SecretKey` và `SecureRandom` trong môi trường nhiều thread.
-7. Xử lý các tình huống KMS/HSM: **key handle, session pool, quotas, rate limiting, grant revocation, audit và partial failures**.
-8. Giải thích race condition giữa **encrypt/rotate/decrypt**, cache khóa, alias đổi đích, decrypt-only key và distributed rollback.
-9. Thiết kế idempotency, transaction và observability để tránh dữ liệu mới bị mã hóa bằng khóa/nonce cũ trong retry.
-10. Tạo checklist, negative tests, runbook sự cố và các biện pháp kiểm soát phù hợp với data classification, IAM và key inventory.
+1. Explain what **concurrent key use** means across threads, processes, containers, machines, regions, batch jobs, and KMS/HSM.
+2. Distinguish **sharing key material** from **sharing stateful cryptographic objects**; identify what can be reused and what must stay isolated per operation.
+3. Analyze why repeating **AES-GCM key + nonce/IV** under concurrent load severely compromises both data confidentiality and integrity.
+4. Design **nonce allocation** for a shared AEAD key: bounded random IVs, durable counters, block reservations, sharded allocation, and post-failover anti-reuse controls.
+5. Scope **cryptoperiods, usage limits, and key versions** across total system-wide load rather than a single worker.
+6. Safely use Java JCA primitives (`Cipher`, `Mac`, `Signature`, `SecretKey`, and `SecureRandom`) in multi-threaded environments.
+7. Handle KMS/HSM concurrency scenarios: **key handles, session pools, quotas, rate limiting, grant revocation, auditing, and partial failures**.
+8. Explain race conditions among **encrypt/rotate/decrypt**, key caching, shifting aliases, decrypt-only keys, and distributed rollbacks.
+9. Design idempotency, transactions, and observability to prevent encrypting new data under stale keys/nonces during retries.
+10. Create checklists, negative tests, incident runbooks, and controls aligned with data classification, IAM, and key inventory.
 
-## 2. Concurrent key use là gì?
+## 2. What is concurrent key use?
 
-**Concurrent key use** là tình huống **hai hoặc nhiều thao tác mật mã sử dụng cùng key material hoặc cùng key resource trong các khoảng thời gian chồng lấn nhau**. Các thao tác có thể xảy ra trong cùng JVM, nhiều pods Kubernetes, các worker async, nhiều data centers hoặc thông qua một KMS/HSM.
+**Concurrent key use** occurs when **two or more cryptographic operations use the same key material or key resource during overlapping time windows**. Operations can overlap inside a single JVM, across Kubernetes pods, async workers, multiple data centers, or through a KMS/HSM.
 
-Ví dụ:
+Examples:
 
-- 100 threads đồng thời mã hóa hóa đơn bằng **cùng một AES-GCM DEK**.
-- Hai pods tự cấp **nonce/counter** cho cùng key mà không phối hợp.
-- Hàng nghìn requests cùng dùng HMAC key để kiểm tra token.
-- Nhiều workers ký tài liệu bằng cùng private key trong HSM.
-- Một key alias chuyển từ `v1` sang `v2` khi batch mã hóa đang chạy.
-- KMS access grant bị thu hồi nhưng nhiều service còn cache plaintext DEK.
-- Replica được khôi phục từ snapshot cũ và tiếp tục dùng counter/DRBG state trước đây.
+- 100 threads concurrently encrypting invoices with **the same AES-GCM DEK**.
+- Two pods independently allocating **nonces/counters** for the same key without coordination.
+- Thousands of requests validating tokens concurrently using one HMAC key.
+- Multiple workers signing documents with the same private key inside an HSM.
+- A key alias switching from `v1` to `v2` mid-batch while encryption runs.
+- A KMS access grant being revoked while several services still cache the plaintext DEK.
+- A replica restoring from an old snapshot and reusing prior counter/DRBG state.
 
-Việc nhiều thao tác dùng cùng key **không tự động là lỗi**. Nhiều thuật toán hỗ trợ các lần dùng có kiểm soát dưới cùng key. Vấn đề là **trạng thái riêng của mỗi phép toán, uniqueness requirements, usage limits, authorization và vòng đời khóa** có thể bị vi phạm khi các thao tác chạy đồng thời.
+Multiple operations sharing a key **is not automatically a bug**. Many algorithms support controlled multi-invocation usage under one key. Trouble starts when **per-operation state, uniqueness invariants, usage limits, authorization, and key lifecycle** break down under concurrent execution.
 
-### 2.1. Ba lớp trạng thái không nên trộn
+### 2.1. Three state layers never to mix
 
-| Lớp | Ví dụ | Cần điều phối thế nào? |
+| Layer | Examples | How to coordinate? |
 | --- | --- | --- |
-| **Key material / key handle** | AES key, HMAC key, KMS key reference | Có thể cùng tham chiếu theo policy; giới hạn purpose và cryptoperiod |
-| **Per-operation crypto state** | `Cipher` instance, GCM nonce/counter, `Mac`/`Signature` state | Tách biệt mỗi invocation/thread; không chia sẻ mutable instance |
-| **Global key-use state** | Tổng invocation count, next nonce, active version, grants, ownership | Điều phối bền vững xuyên tiến trình/region, audit và enforcement |
+| **Key material / key handle** | AES key, HMAC key, KMS key reference | May be referenced concurrently per policy; restrict purpose and cryptoperiod |
+| **Per-operation crypto state** | `Cipher` instance, GCM nonce/counter, `Mac`/`Signature` state | Isolate per invocation/thread; never share mutable instances |
+| **Global key-use state** | Total invocation count, next nonce, active version, grants, ownership | Coordinate durably across processes/regions, audit, and enforce |
 
-Một lỗi thường gặp là **khóa có thể dùng chung** nên lập trình viên suy ra **`Cipher` hoặc bộ đếm nonce trong RAM cũng có thể dùng chung**. Hai kết luận này không tương đương.
+A frequent mistake is reasoning that because **a key may be shared**, **`Cipher` instances or in-RAM nonce counters may also be shared**. Those two claims are not equivalent.
 
-### 2.2. Concurrent use không giống concurrent key generation
+### 2.2. Concurrent use differs from concurrent key generation
 
-- **Concurrent key generation:** nhiều worker sinh **khóa mới**, cần entropy/CSPRNG đáng tin, uniqueness và provisioning.
-- **Concurrent key use:** nhiều worker sử dụng **cùng khóa hiện hữu**, cần uniqueness của tham số theo mỗi invocation, usage limits và policy.
+- **Concurrent key generation:** multiple workers generating **new keys**, requiring reliable entropy/CSPRNGs, uniqueness, and provisioning.
+- **Concurrent key use:** multiple workers using **the same existing key**, requiring per-invocation parameter uniqueness, usage limits, and policies.
 
-Có thể có cả hai cùng lúc. Ví dụ KMS sinh DEK per object song song, rồi mỗi worker mã hóa một object. Khi **mỗi DEK thực sự độc lập và chỉ dùng một lần**, việc quản lý nonce dễ hơn so với một global DEK dùng cho hàng tỷ lần mã hóa, dù vẫn cần bảo vệ key và trạng thái.
+Both can happen together—for example, KMS generating per-object DEKs in parallel while each worker encrypts one object. When **each DEK is genuinely independent and used once**, nonce coordination is far simpler than sharing one global DEK across billions of encryptions, though keys and state still need protection.
 
-## 3. Ví dụ gây lỗi: hai worker dùng cùng AES-GCM key + nonce
+## 3. Failure scenario: two workers reuse the same AES-GCM key + nonce
 
-Giả sử hệ thống có cùng **DEK K** và bộ đếm IV bắt đầu từ 0 ở mỗi process.
+Suppose a system shares **DEK K** and starts IV counters at 0 inside each process.
 
 ```mermaid
 sequenceDiagram
@@ -69,65 +69,65 @@ sequenceDiagram
     B->>B: localCounter=0, nonce=N0
     A->>A: Encrypt(P1, K, N0)
     B->>B: Encrypt(P2, K, N0)
-    Note over A,B: Cùng cặp K+N0 được dùng hai lần
+    Note over A,B: Identical K+N0 pair used twice
 ```
 
-Từng pod có thể pass unit test và `Cipher.doFinal()` không báo lỗi. Nhưng **cặp key + IV của AES-GCM bị lặp**, phá giả định bảo mật cốt lõi. GCM dựa trên CTR mode và authentication; nonce reuse có thể tiết lộ quan hệ giữa plaintext và tạo điều kiện tấn công integrity.
+Each pod passes unit tests and `Cipher.doFinal()` raises no error. Yet **the AES-GCM key + IV pair repeats**, shattering the core security assumption. Because GCM builds on CTR mode and GHASH authentication, nonce reuse leaks plaintext relationships and enables integrity attacks.
 
-**Tăng độ dài key lên AES-256, bật TLS hoặc đặt KEK trong HSM không sửa được lỗi reuse nonce tại data encryption layer.**
+**Upgrading to AES-256, enabling TLS, or putting the KEK in an HSM will not fix nonce reuse at the data encryption layer.**
 
-### 3.1. Điều phải là duy nhất
+### 3.1. What must remain unique
 
-Với AES-GCM, các invocation mã hóa dưới **cùng key** phải dùng IV/nonce theo construction và giới hạn bảo đảm uniqueness của chuẩn.
+Under AES-GCM, encryption invocations sharing **the same key** must construct IVs/nonces guaranteeing uniqueness per standard bounds.
 
-- Cùng **nonce** dưới **hai DEK độc lập thật sự** không phải cùng một vi phạm như reuse dưới một DEK.
-- Cùng **DEK** dưới **hai nonce khác nhau hợp lệ** có thể được phép trong cryptoperiod, giới hạn invocation và data size.
-- Cùng **DEK + nonce** để mã hóa hai plaintext khác nhau là tình huống nguy hiểm.
-- Không được suy ra **thread ID** hay **request ID** tự động tạo nonce duy nhất xuyên restart/region.
+- Using the same **nonce** under **two genuinely independent DEKs** is not the same violation as single-DEK reuse.
+- Using the same **DEK** with **two distinct valid nonces** is permitted within cryptoperiod, invocation, and data-volume limits.
+- Using the same **DEK + nonce** to encrypt two distinct plaintexts is a severe security failure.
+- Never assume **thread IDs** or **request IDs** automatically yield unique nonces across restarts or regions.
 
-### 3.2. Nonce thường không bí mật
+### 3.2. Nonces are typically not secret
 
-Nonce có thể lưu cạnh ciphertext. Nhiệm vụ của nó là bảo đảm **uniqueness/other mode-specific requirements**, không phải che giấu như secret key. Còn DEK phải bí mật.
+Nonces can be persisted alongside ciphertexts. Their job is preserving **uniqueness and mode-specific constraints**, not secrecy like a secret key. Only the DEK must stay secret.
 
 ```text
-DEK:        32 byte AES-256, bí mật
-GCM nonce:  12 byte trong một profile phổ biến, thường không bí mật
-AAD:        context có xác thực, thường không bí mật
+DEK:        32-byte AES-256, secret
+GCM nonce:  12 bytes in standard profile, typically non-secret
+AAD:        authenticated context, typically non-secret
 Ciphertext: ciphertext + authentication tag
 ```
 
-Một GCM nonce có 12 byte **không phải** khóa AES. Một UUID hay timestamp cũng không phải một thiết kế nonce an toàn chỉ vì “khó trùng trong unit test”.
+A 12-byte GCM nonce **is not an AES key**. Nor are UUIDs or timestamps safe nonce designs merely because "they didn't collide in unit tests."
 
-## 4. Thread safety và cryptographic safety khác nhau
+## 4. Thread safety differs from cryptographic safety
 
-### 4.1. Thread-safe API chưa đủ an toàn giao thức
+### 4.1. Thread-safe APIs do not ensure protocol safety
 
-Một counter `AtomicLong` có thể cấp số duy nhất giữa các threads **trong một process**. Tuy vậy:
+An `AtomicLong` counter issues unique numbers across threads **within one process**. However:
 
-- Pod A và B có **hai AtomicLong khác nhau**.
-- Sau restart counter có thể bắt đầu lại từ 0.
-- Restore snapshot có thể đưa counter lùi về giá trị cũ.
-- Deploy nhiều region không chia sẻ trạng thái.
-- Một key version có thể được load đồng thời dưới các alias khác nhau.
+- Pod A and Pod B hold **two separate `AtomicLong`s**.
+- Restarts can reset counters back to 0.
+- Snapshot restores can roll counters backward.
+- Multi-region deployments share no process memory.
+- One key version may be loaded concurrently under different aliases.
 
-Vì vậy một đoạn code có **thread-safety ở JVM** vẫn có thể **cryptographic key/nonce collision** ở cấp distributed system.
+Hence code with **JVM thread-safety** can still cause **distributed cryptographic key/nonce collisions**.
 
-### 4.2. Cryptographic safety chưa đủ bảo đảm dữ liệu nhất quán
+### 4.2. Cryptographic safety alone does not ensure data consistency
 
-Ngược lại, dù mỗi worker có nonce riêng, các tác vụ đồng thời vẫn có thể:
+Even when every worker gets a unique nonce, concurrent tasks can still:
 
-- Ghi đè ciphertext/nonce mới bằng row cũ.
-- Chọn wrong key version khi alias rotate.
-- Dùng dữ liệu AAD sai object/tenant.
-- Mã hóa dữ liệu mới bằng retired key.
-- Import wrapped DEK hai lần do retry.
-- Bỏ qua quyền đọc khi decrypt-only grant vừa bị revoke.
+- Overwrite a newer ciphertext/nonce with a stale row.
+- Pick the wrong key version mid-alias rotation.
+- Construct AAD with the wrong object/tenant.
+- Encrypt new data with a retired key.
+- Import wrapped DEKs twice on retries.
+- Bypass read revocation when a decrypt-only grant just expired.
 
-Cần cả **crypto correctness, data consistency, authorization và key lifecycle**.
+You need **crypto correctness, data consistency, authorization, and key lifecycle** working together.
 
-### 4.3. Một thao tác mã hóa phải gắn đầy đủ metadata
+### 4.3. Every encryption must bind complete metadata
 
-Bản ghi an toàn nên ràng buộc:
+A safe record ties together:
 
 ```text
 keyMaterialVersion / canonical key ID
@@ -139,139 +139,139 @@ object version / write revision
 cryptoperiod / key use policy
 ```
 
-Nếu key ID/nonce/ciphertext được ghi ở những transaction khác nhau, có thể tạo tổ hợp không decrypt được hoặc mất integrity khi có race.
+Persisting key ID, nonce, and ciphertext across separate transactions invites races producing undecryptable or corrupted metadata combinations.
 
-## 5. Những kiểu primitive và rủi ro concurrency
+## 5. Primitives and their concurrency risks
 
-| Primitive / thao tác | Có thể dùng cùng key trong nhiều invocation? | Kiểm soát concurrency trọng tâm |
+| Primitive / operation | Reusable across concurrent calls? | Primary concurrency control |
 | --- | --- | --- |
-| **AES-GCM / GCM AEAD** | Có, trong giới hạn thuật toán/key policy | **IV uniqueness** dưới cùng key, invocation/data limits, tag verification |
-| **ChaCha20-Poly1305** | Có, theo profile | Không lặp nonce dưới cùng key; counter/limits riêng |
-| **AES-CBC với PKCS#7** | Có trong profile phù hợp, nhưng không có authentication | IV đúng mode; cân nhắc AEAD thay thế, tránh padding oracle |
-| **AES-CTR** | Có khi dùng counter ranges không trùng | Không lặp keystream (key+counter blocks) |
-| **AES-SIV / misuse-resistant AEAD** | Tùy profile, có thuộc tính chịu lỗi nonce tốt hơn | Vẫn tuân constraints; không dùng làm cớ bỏ key policy |
-| **HMAC** | Có | Không chia sẻ mutable `Mac` instance; key purpose, protocol context và replay |
-| **RSA-PSS signatures** | Có | Một `Signature`/operation; RNG salt đúng profile, key usage limits |
-| **ECDSA signatures** | Có | Ephemeral nonce `k` an toàn/không bị reuse giữa signatures; library chuẩn |
-| **Ed25519/EdDSA** | Có theo scheme | Provider/state per operation, policy; không tự dựng nonce |
-| **KMS/HSM Wrap/Unwrap** | Có theo quotas và permission | Session isolation, rate limit, key state/rotation, audit |
-| **Key derivation (HKDF)** | Có thể dẫn xuất nhiều child keys | Domain separation/context uniqueness và key schedule đúng |
-| **TLS session traffic keys** | Do giao thức quản lý | Thư viện TLS phụ trách counters/key update; không lấy raw key tự dùng |
+| **AES-GCM / GCM AEAD** | Yes, within algorithm/key policy limits | **IV uniqueness** per key, invocation/data limits, tag verification |
+| **ChaCha20-Poly1305** | Yes, per profile | Never repeat nonces per key; distinct counters/limits |
+| **AES-CBC with PKCS#7** | Yes under matching profile, yet lacks auth | Mode-compliant IVs; prefer AEAD instead, guard against padding oracles |
+| **AES-CTR** | Yes with disjoint counter ranges | Never repeat keystream (`key + counter` blocks) |
+| **AES-SIV / misuse-resistant AEAD** | Profile-dependent, tolerates reuse better | Still follow constraints; never excuse skipping key policy |
+| **HMAC** | Yes | Never share mutable `Mac` instances; enforce purpose, context, anti-replay |
+| **RSA-PSS signatures** | Yes | One `Signature` per operation; compliant RNG salt, usage limits |
+| **ECDSA signatures** | Yes | Safe ephemeral nonce `k`/never reused across signatures; vetted library |
+| **Ed25519/EdDSA** | Yes per scheme | Per-operation provider/state, policy; never invent custom nonces |
+| **KMS/HSM Wrap/Unwrap** | Yes within quotas and permissions | Session isolation, rate limits, key state/rotation, auditing |
+| **Key derivation (HKDF)** | Can derive multiple child keys | Domain separation/context uniqueness and proper key schedule |
+| **TLS session traffic keys** | Protocol-managed | TLS library owns counters/key updates; never extract raw keys manually |
 
-**Không áp cùng một công thức nonce, counter, padding hoặc key use limit cho mọi primitive.** Ví dụ một key HMAC có thể được dùng xác minh nhiều messages mà không có nonce kiểu GCM, nhưng business protocol có thể vẫn cần **anti-replay**.
+**Never apply the same nonce, counter, padding, or usage-limit rule across all primitives.** An HMAC key can verify many messages without a GCM-style nonce, though the business protocol may still need **anti-replay**.
 
-### 5.1. HMAC: cùng key, khác state
+### 5.1. HMAC: shared key, isolated state
 
-Nhiều requests có thể tạo HMAC dưới cùng secret và cùng algorithm nếu đúng policy. Để tránh race:
+Multiple requests can compute HMACs under the same secret and algorithm when policy permits. To avoid races:
 
-- Mỗi operation sử dụng **`Mac` instance riêng** hoặc pool được thiết kế chặt.
-- Không gọi `update` / `doFinal` trên cùng mutable `Mac` từ hai threads.
-- Tách key cho các mục đích khác nhau bằng KDF/keys riêng nếu cần.
-- Nếu cùng message + key cho cùng MAC, output giống nhau là bình thường.
-- **HMAC không tự chống replay** một thông điệp hợp lệ cũ.
+- Give each operation its **own `Mac` instance** or strictly isolated pool.
+- Never call `update` / `doFinal` on the same mutable `Mac` across threads.
+- Separate keys across purposes via independent KDFs or keys if needed.
+- Identical `(key, message)` producing identical MAC output is expected.
+- **HMAC does not block replay** of previously valid messages.
 
-### 5.2. Chữ ký số: key dùng chung, operation state phải đúng
+### 5.2. Digital signatures: shared key, proper operation state
 
-Một private signing key có thể phục vụ nhiều requests, nhưng:
+One private signing key can serve concurrent requests, provided:
 
-- Không chia sẻ mutable `Signature` instance giữa threads.
-- RSA-PSS cần salt generation và digest/MGF parameters đúng profile.
-- **ECDSA nonce tái sử dụng** giữa các thông điệp có thể làm lộ private key; không tự tạo `k` từ timestamp/thread ID.
-- EdDSA có cách tạo giá trị mỗi chữ ký theo scheme chuẩn; không tùy tiện áp chiến lược random nonce của ECDSA.
-- HSM signing queue/session pools phải được điều phối theo API/provider.
-- Authorization, audit và key purpose phải áp dụng cho **từng yêu cầu ký**, không chỉ lúc khởi động app.
+- Mutable `Signature` instances are never shared across threads.
+- RSA-PSS uses proper salt generation and profile-compliant digest/MGF parameters.
+- **Reusing ECDSA nonces** across signatures leaks the private key; never derive `k` from timestamps or thread IDs.
+- EdDSA computes per-signature values deterministically per standard; never bolt ECDSA's random-nonce logic onto it.
+- HSM signing queues/session pools obey vendor API semantics.
+- Authorization, auditing, and key purpose are evaluated **per sign request**, not just at startup.
 
-## 6. AES-GCM nonce: lựa chọn construction
+## 6. AES-GCM nonces: choosing a construction
 
-### 6.1. Nonce 96 bit
+### 6.1. 96-bit nonces
 
-Trong GCM, **IV dài 96 bit** là lựa chọn phổ biến với đường xử lý được chuẩn hóa và tối ưu. Tuy nhiên, **độ dài 96 bit không tự chứng minh uniqueness**.
+In GCM, a **96-bit IV** is the standardized, fast-path choice. Still, **96-bit length does not guarantee uniqueness on its own**.
 
-Hai cách tiếp cận lớn trong NIST SP 800-38D:
+NIST SP 800-38D outlines two broad approaches:
 
-- **Deterministic construction:** cấu trúc gồm phần cố định và invocation field, quản lý uniqueness toàn bộ instantiations của một key.
-- **RBG-based construction:** IV từ random bit generator theo yêu cầu và giới hạn của chuẩn, có xác suất va chạm phải quản lý.
+- **Deterministic construction:** fixed field plus invocation field, guaranteeing uniqueness across all instantiations of a key.
+- **RBG-based construction:** random IVs from an approved bit generator within standard limits, managing collision probabilities.
 
-**Không trộn hai IV constructions cho cùng key một cách tùy tiện.** Chọn profile nhất quán và giữ invariant toàn hệ thống.
+**Never mix two IV constructions under the same key arbitrarily.** Keep one consistent profile and maintain system-wide invariants.
 
-### 6.2. Random nonce có xác suất trùng
+### 6.2. Random nonces carry collision probabilities
 
-Nếu IV là 96 bit uniformly random và độc lập, với `q` lần sinh, xấp xỉ xác suất va chạm kiểu birthday khi `q` còn nhỏ so với không gian:
+With independent, uniformly random 96-bit IVs over `q` generations (for `q` small relative to space size), the birthday collision approximation is:
 
 \[
 P_{\mathrm{collision}} \approx \frac{q(q-1)}{2^{97}}.
 \]
 
-Đây là **xấp xỉ**, không phải giấy phép cho một hạn mức invocation cụ thể. NIST SP 800-38D đặt các giới hạn/điều kiện theo IV construction; hệ thống phải tuân chuẩn và có **giới hạn vận hành bảo thủ** theo key, đặc biệt khi nhiều nodes cùng mã hóa.
+This is an **approximation**, not permission for an arbitrary invocation budget. NIST SP 800-38D specifies bounds/conditions per IV construction; comply with the standard and set **conservative operational limits** per key, especially with multiple concurrent encrypting nodes.
 
-Quan trọng: số `q` là **tổng lần mã hóa của tất cả workers sử dụng cùng key material**, không phải số lần của riêng một JVM.
+Crucially, `q` equals **total encryptions across all workers sharing that key material**, not per-JVM volume.
 
 ### 6.3. Deterministic IV: fixed field + invocation field
 
-Một ví dụ thiết kế nội bộ cho **96-bit IV**:
+An internal design example for a **96-bit IV**:
 
 ```text
-IV = fixed_field(32 bit) || invocation_counter(64 bit)
+IV = fixed_field(32 bits) || invocation_counter(64 bits)
 ```
 
-Lưu ý:
+Notes:
 
-- Đây là **một lựa chọn phân bổ bit minh họa**, không phải bố cục bắt buộc duy nhất của NIST.
-- Fixed field có thể là giá trị được gán/kiểm soát cho key hoặc instantiation theo thiết kế, **không chỉ lấy hostname bị trùng**.
-- Mọi invocation dưới cùng key cần **cặp fixed field + invocation field không trùng**.
-- Counter phải đủ bền vững hoặc được phân vùng sao cho không reuse sau crash/failover.
-- Không cho overflow hoặc quay vòng.
-- Cần đảm bảo vùng/shard khác không dùng cùng fixed field với overlapping counters.
-- Usage limits và chính sách cryptoperiod vẫn áp dụng dù counter chưa hết miền 64 bit.
+- This is **one illustrative bit split**, not the sole NIST-mandated layout.
+- The fixed field should be explicitly assigned/governed per key or instantiation—**never just hashed from potentially duplicate hostnames**.
+- Every invocation under the key needs a **unique `(fixed_field, invocation_field)` pair**.
+- Counters must be durable or partitioned against resets on crash/failover.
+- Prevent overflow or wrap-around.
+- Ensure no other region/shard reuses the same fixed field with overlapping counters.
+- Usage limits and cryptoperiods apply long before exhausting 64 bits.
 
-### 6.4. Tách domain theo key version
+### 6.4. Separating domains by key version
 
-Một counter của key `v1` và counter của key `v2` có thể đều bắt đầu từ 0 **nếu v1 và v2 là key material độc lập** và việc versioning chính xác. Nhưng:
+Counters for `v1` and `v2` can each start at 0 **only if `v1` and `v2` hold independent key material** and versioning is strict. Watch out:
 
-- Đổi **alias** mà thực tế vẫn dùng key material cũ không tạo domain mới.
-- Một KMS key rotation có thể có semantics khác nhau giữa providers.
-- Nonce allocation domain phải gắn **actual cryptographic key identity**, không chỉ tên service.
-- Metadata decrypt cần lưu đúng key identity/version hoặc wrapped DEK.
+- Switching an **alias** over identical key material creates no new domain.
+- KMS rotation semantics differ across providers.
+- Nonce allocation domains must bind to **actual cryptographic key identity**, not service names.
+- Decryption metadata must record exact key identity/version or wrapped DEK.
 
-### 6.5. “UUID cho nonce” không đủ là một phương pháp
+### 6.5. "Use a UUID as nonce" is not a complete method
 
-Một UUID version 4 thường gồm 128 bit với các bit phiên bản/variant cố định; cắt 12 byte hoặc hash nó không tự chứng minh thỏa **RBG-based IV requirements và invocation limits**. Nếu dùng random IV, sinh trực tiếp từ approved CSPRNG theo profile và giới hạn số invocation, không tự dùng request ID hoặc timestamp làm “randomness”.
+UUID v4 embeds fixed version/variant bits inside 128 bits; truncating to 12 bytes or hashing it does not prove compliance with **RBG-based IV requirements and invocation limits**. For random IVs, draw directly from an approved CSPRNG within invocation bounds rather than repurposing request IDs or timestamps.
 
-## 7. Điều phối nonce trên nhiều threads, pods và regions
+## 7. Coordinating nonces across threads, pods, and regions
 
-### 7.1. Phạm vi process-local
+### 7.1. Process-local scope
 
-Trong **một process** có một key cố định và một bộ đếm atomically incremented, việc cấp số có thể được đồng bộ giữa threads. Nhưng invariant đó **chỉ giữ trong process**, không bảo đảm an toàn khi:
+Inside **one process** with one fixed key and an atomically incremented counter, threads stay synchronized. That invariant **breaks outside that process**, failing when:
 
-- Spawn process thứ hai với cùng key.
-- Pod restart.
-- VM snapshot restore/fork.
-- DR failover.
-- Scale-out multi-region.
-- Counter state bị reset thủ công.
+- Spawning a second process with the same key.
+- Restarting a pod.
+- Restoring/forking a VM snapshot.
+- Failing over to DR.
+- Scaling out multi-region.
+- Manually resetting counter state.
 
 ```java
-// CHỈ LÀ PROCESS-LOCAL, KHÔNG ĐỦ cho multi-pod nếu cùng DEK.
+// PROCESS-LOCAL ONLY; INSUFFICIENT for multi-pod shared DEKs.
 private static final java.util.concurrent.atomic.AtomicLong COUNTER =
     new java.util.concurrent.atomic.AtomicLong(0L);
 
-// Hai replicas đều có COUNTER=0 và cùng DEK -> có thể trùng nonce.
+// Two replicas both start at COUNTER=0 with the same DEK -> nonce collisions.
 ```
 
 ### 7.2. Global durable allocator
 
-Một cách tiếp cận là có **bộ cấp phát nonce trung tâm bền vững** cho mỗi actual key identity, ví dụ database transaction/counter service có tính nhất quán phù hợp.
+One pattern uses a **central durable nonce allocator** per actual key identity—for instance, a strongly consistent database transaction/counter service.
 
-Yêu cầu:
+Requirements:
 
-1. Cấp **unique counter/range** dưới mỗi key identity.
-2. Commit reservation **trước** khi sử dụng counter để encrypt nếu operation có thể tồn tại ngoài transaction.
-3. Không cấp lại counters đã reservation dù worker crash hoặc không dùng hết.
-4. Không restore counter xuống giá trị đã cấp trước đó.
-5. Hạn chế authorization đối với thao tác cấp và reset counter.
-6. Không reuse cùng prefix/counter ranges giữa các regions.
-7. Có quỹ hạn mức/cryptoperiod và policy xử lý counter exhaustion.
-8. Kiểm soát thay key material/alias đồng thời với allocation.
+1. Issue **unique counters/ranges** per key identity.
+2. Commit reservations **before** encrypting whenever operations can persist beyond transactions.
+3. Never reissue reserved counters even if a worker crashes unused.
+4. Never restore counters backward to previously issued values.
+5. Restrict authorization to issue and reset counters.
+6. Never share prefixes/counter ranges across regions.
+7. Enforce quota/cryptoperiod caps and exhaustion handling.
+8. Guard against simultaneous key material/alias changes during allocation.
 
 ```mermaid
 flowchart TD
@@ -287,57 +287,57 @@ flowchart TD
     R3 --> E3["AEAD Encrypt(K, IV_C)"]
 ```
 
-### 7.3. Phân vùng counters theo worker/region
+### 7.3. Partitioning counters by worker/region
 
-Có thể cấp **fixed fields/prefixes độc lập**, hoặc các counter ranges không giao nhau cho từng worker/region. Nhưng việc gán prefix cũng là một bài toán distributed uniqueness.
+You can assign **independent fixed fields/prefixes** or disjoint counter ranges per worker/region, though prefix assignment itself becomes a distributed uniqueness problem.
 
-Không dùng:
+Avoid:
 
 ```text
-prefix = hash(hostname) lấy 32 bit
-counter = 0 khi process boot
+prefix = 32-bit hash(hostname)
+counter = 0 on process boot
 ```
 
-mà không chứng minh các prefix/counter domains **không trùng trên toàn bộ lifetime của key**. Hostname có thể thay, clone VM có thể giữ cùng hostname, hash có thể collision, counter sau restart có thể reset.
+unless you prove prefixes/counter domains **never collide over the key's entire lifetime**. Hostnames change, cloned VMs keep identical hostnames, hashes collide, and counters reset on restarts.
 
-### 7.4. Reservation theo block và gaps
+### 7.4. Block reservations and gaps
 
-Để giảm chi phí cấp phát per-invocation:
+To reduce per-invocation coordination overhead:
 
 ```text
 Allocator:
-  atomic reserve [1000, 1999] for worker A
-  atomic reserve [2000, 2999] for worker B
+  atomically reserve [1000, 1999] for worker A
+  atomically reserve [2000, 2999] for worker B
 
 Worker A:
-  use 1000..1135, crash
-  1136..1999 remain unused but MUST NOT be reallocated
+  uses 1000..1135, crashes
+  1136..1999 remain unused and MUST NOT be reallocated
 
 Worker B:
-  use 2000..all its values
+  uses 2000..end of its block
 ```
 
-**Khoảng trống (gaps) an toàn hơn tái sử dụng một nonce**. Reservation phải được commit bền vững trước khi cấp range cho worker; trong failover phải ngăn worker cũ và mới sở hữu các ranges chồng lấn.
+**Gaps are safe; reusing a nonce is fatal.** Reservations must durably commit before handing ranges to workers, and failovers must block stale and promoted workers from holding overlapping ranges.
 
-### 7.5. Fencing tokens và stale workers
+### 7.5. Fencing tokens and stale workers
 
-Nếu cluster dùng lease để phân phối quyền cấp counters hoặc encrypt, worker mất lease nhưng vẫn đang chạy có thể tiếp tục dùng key. **Lease expiration một mình không bảo đảm fencing**. Hệ thống cần:
+If a cluster relies on leases for counter allocation or encryption, a worker whose lease expired might still be running and encrypting. **Lease expiration alone provides no fencing.** Systems need:
 
-- Monotonically increasing fencing token.
-- Kiểm tra token tại storage/counter service được tin cậy.
-- Chặn stale writer hoặc bảo đảm ranges cấp cho các workers hoàn toàn disjoint.
-- Quy tắc restart/DR tránh cấp lại ranges cũ.
-- Key version và prefix ownership được ghi bền vững.
+- Monotonically increasing fencing tokens.
+- Token verification at the trusted storage/counter service.
+- Blocking stale writers or ensuring strictly disjoint worker ranges.
+- Restart/DR safeguards against reissuing prior ranges.
+- Durable persistence of key versions and prefix ownership.
 
-Nếu không thể bảo đảm điều phối toàn hệ thống, **DEK riêng cho từng object/batch nhỏ** có thể là lựa chọn giảm độ phức tạp hơn.
+If cluster-wide coordination proves too fragile, **per-object or small-batch DEKs** can meaningfully reduce complexity.
 
-## 8. Gợi ý thay kiến trúc: DEK per object
+## 8. Architectural alternative: per-object DEKs
 
-Một cách tránh chia sẻ cùng DEK cho vô số workers là **sinh DEK mới cho mỗi object**, bọc DEK bằng KEK trong KMS/HSM và lưu wrapped DEK cùng ciphertext.
+To avoid sharing one DEK across countless concurrent workers, **generate a fresh DEK per object**, wrap it under a KMS/HSM KEK, and store the wrapped DEK alongside the ciphertext.
 
 ```mermaid
 flowchart TB
-    A["Nhiều worker song song"] --> B["KMS GenerateDataKey / approved CSPRNG"]
+    A["Concurrent workers"] --> B["KMS GenerateDataKey / approved CSPRNG"]
     B --> K1["DEK-object-1"]
     B --> K2["DEK-object-2"]
     B --> K3["DEK-object-3"]
@@ -349,70 +349,70 @@ flowchart TB
     E3 --> S
 ```
 
-### 8.1. Lợi ích
+### 8.1. Benefits
 
-- Tách nonce domains theo **key riêng**.
-- Blast radius nếu lộ một DEK thường nhỏ hơn.
-- Dễ rotate/re-encrypt một object.
-- Ít phụ thuộc vào global nonce counter đối với **một invocation per DEK**.
-- Có thể xử lý song song tự nhiên, nếu KMS throughput/limits đáp ứng.
+- Isolates nonce domains per **dedicated key**.
+- Shrinks blast radius if a single DEK leaks.
+- Simplifies rotating/re-encrypting individual objects.
+- Reduces reliance on global nonce counters for **single-invocation-per-DEK** objects.
+- Parallelizes naturally when KMS throughput/quotas support it.
 
-### 8.2. Đánh đổi
+### 8.2. Trade-offs
 
-- Nhiều wrapped DEKs và metadata.
-- Nhiều KMS requests hoặc key generations.
-- Recovery phải giữ KEK, wrapped DEK, key references.
-- Plaintext DEK có thể đi vào application memory nếu KMS API trả nó.
-- Nếu một object có **nhiều chunks**, cùng DEK được dùng nhiều invocation, vẫn cần nonce allocation hoặc authenticated chunking scheme.
-- Nếu retry tái sử dụng DEK để encrypt khác plaintext, phải kiểm soát nonce mới.
+- More wrapped DEKs and metadata overhead.
+- Higher KMS request volume or key generation cost.
+- Recovery requires keeping KEKs, wrapped DEKs, and key references intact.
+- Plaintext DEKs may enter application RAM when KMS returns them.
+- If an object splits into **multiple chunks** sharing one DEK, nonce allocation or an authenticated chunking scheme is still mandatory.
+- If retries reuse a DEK to encrypt modified plaintext, a new nonce is still mandatory.
 
-Không phải mọi bài toán đều cần DEK per object, nhưng đây là **một lựa chọn để giảm rủi ro concurrency** thường hữu ích cho dữ liệu at rest.
+Not every problem demands per-object DEKs, yet it is a valuable **concurrency risk-reduction pattern** for data at rest.
 
-## 9. Java JCA: đừng chia sẻ mutable Cipher/Mac/Signature
+## 9. Java JCA: never share mutable `Cipher`/`Mac`/`Signature`
 
-### 9.1. `Cipher` có trạng thái mỗi phép toán
+### 9.1. `Cipher` holds per-operation state
 
-Một `Cipher` đi qua các bước `init`, `updateAAD`, `update`, `doFinal`; state của nó gồm key, mode, IV, buffer và cơ chế padding/AEAD. Dùng chung một instance trên nhiều threads có thể dẫn tới:
+A `Cipher` steps through `init`, `updateAAD`, `update`, and `doFinal`, holding key, mode, IV, buffers, and padding/AEAD state. Sharing one instance across threads causes:
 
-- Một thread đổi key/mode trước khi thread kia kết thúc.
-- AAD được đưa vào sai message.
-- Buffer/counter bị lẫn.
-- Lỗi interleaving khó tái hiện.
-- Nhầm ciphertext/nonce/tag metadata.
+- One thread overwriting another's key/mode mid-operation.
+- AAD fed into the wrong message.
+- Corrupted internal buffers/counters.
+- Heisenbug interleaving failures.
+- Mismatched ciphertext/nonce/tag metadata.
 
-**Không chia sẻ một `Cipher` mutable giữa các requests.** Tạo instance mới per operation, hoặc dùng cơ chế quản lý instance isolation được thẩm định.
+**Never share mutable `Cipher` instances across requests.** Instantiate per operation or use a rigorously isolated management mechanism.
 
-### 9.2. `Mac` và `Signature` cũng có trạng thái
+### 9.2. `Mac` and `Signature` are stateful too
 
-`Mac.init/update/doFinal` và `Signature.initSign/update/sign` không nên gọi đồng thời trên **cùng một instance** từ nhiều threads.
+Never call `Mac.init/update/doFinal` or `Signature.initSign/update/sign` concurrently on **the same instance** across threads.
 
-Một `SecretKey` reference có thể được nhiều operations sử dụng nếu provider/key usage policy hỗ trợ, nhưng **mỗi operation có crypto object riêng**. Điều này không làm mất invariant global nonce/usage counts.
+An immutable `SecretKey` reference may be passed to concurrent operations when policy/provider permits, provided **every operation creates its own crypto instance**. This does not waive global nonce or usage-count invariants.
 
-### 9.3. `SecureRandom` là trường hợp khác
+### 9.3. `SecureRandom` is a different case
 
-`SecureRandom` là API JCA với cơ chế thread-safe theo contract của Java platform (providers có thể tự khai báo thread safety; implementation có synchronization theo quy tắc JDK). Nhưng:
+`SecureRandom` is documented as thread-safe under Java platform contracts (providers declare thread safety and JDK implementations synchronize appropriately). Still:
 
-- **Thread safety không chứng minh entropy hoặc provider assurance**.
-- Có thể có contention/latency khi rất nhiều threads cùng gọi.
-- Provider/DRBG state khi fork/snapshot cần được đánh giá theo môi trường.
-- Không tự seed bằng timestamp hoặc cố định vì mục tiêu deterministic test.
-- Không giả định `SecureRandom.getInstanceStrong()` luôn phù hợp hơn cho mọi workload về blocking/throughput.
+- **Thread safety does not prove entropy quality or provider assurance.**
+- High concurrency can introduce lock contention/latency.
+- Provider/DRBG state across VM forks/snapshots requires environmental verification.
+- Never seed manually with timestamps or fixed seeds outside isolated non-prod tests.
+- Never assume `SecureRandom.getInstanceStrong()` fits every workload without evaluating blocking/throughput.
 
-### 9.4. Dùng key object trong nhiều threads
+### 9.4. Using key objects across threads
 
-Một `SecretKey` immutable hoặc key handle có thể được chuyển tới nhiều operations theo API/provider. Nhưng hãy tránh:
+An immutable `SecretKey` or key handle can serve concurrent operations per API/provider rules. Avoid:
 
-- Đưa raw `byte[]` chứa key cho nhiều consumers rồi cho phép sửa nó.
-- Gọi `getEncoded()` để copy raw key qua shared caches/logs.
-- Dùng cùng key cho AES-GCM và HMAC không có domain separation.
-- Giả định HSM key handle có thể dùng bởi mọi session/thread mà không có provider restrictions.
-- Cho key bị rotate trong lúc operation đang tham chiếu metadata cũ mà không gắn version vào kết quả.
+- Passing mutable raw key `byte[]` arrays to multiple consumers.
+- Calling `getEncoded()` to copy raw keys into shared caches or logs.
+- Reusing one key for AES-GCM and HMAC without domain separation.
+- Assuming an HSM key handle works freely across all threads/sessions without provider limits.
+- Letting keys rotate mid-flight while operations emit unversioned metadata.
 
-## 10. Java 17: safe per-invocation AES-GCM với nonce allocator
+## 10. Java 17: safe per-invocation AES-GCM with a nonce allocator
 
-Mã sau minh họa **tách per-operation `Cipher`**, còn **nonce allocator** là một dependency với contract bảo mật mạnh. Mục tiêu là phân biệt **thread safety trong Java** và **global nonce uniqueness**.
+The example below separates **per-operation `Cipher` creation** while delegating **nonce uniqueness** to a strongly contracted `DurableNonceAllocator`. The aim is separating **Java thread safety** from **global nonce uniqueness**.
 
-Các interface `DurableNonceAllocator`, `KeyResolver` và `AccessPolicy` là ranh giới cần triển khai/thẩm định trong production; đoạn mã này **không tự bảo đảm an toàn phân tán**.
+Interfaces `DurableNonceAllocator`, `KeyResolver`, and `AccessPolicy` define trust boundaries requiring real vetted implementations in production; this snippet **does not guarantee distributed safety by itself**.
 
 ```java
 import java.nio.ByteBuffer;
@@ -446,7 +446,7 @@ public final class ConcurrentGcmService {
             byte[] ciphertextAndTag) {}
 
     public interface KeyResolver {
-        // Phải trả đúng key material cho ref được ghim phiên bản.
+        // Must return exact key material pinned to the versioned ref.
         KeyBinding currentEncryptKey(String trustedTenant)
                 throws Exception;
 
@@ -455,9 +455,9 @@ public final class ConcurrentGcmService {
     }
 
     public interface DurableNonceAllocator {
-        // Contract: 12 byte không trùng với MỌI invocation
-        // mã hóa dưới actual key material, across all workers/regions.
-        // Đã reserve/commit bền vững trước khi trả về.
+        // Contract: 12 bytes unique across ALL encryption invocations
+        // under actual key material, across all workers/regions.
+        // Durably reserved/committed prior to returning.
         byte[] reserveUniqueIv(KeyRef keyRef) throws Exception;
     }
 
@@ -492,13 +492,13 @@ public final class ConcurrentGcmService {
         policy.requireAllowedKey(trustedTenant, ref);
 
         // Provider must return a policy-approved AES-256 key;
-        // getEncoded() có thể null nếu key là HSM handle.
+        // getEncoded() may be null when key is an HSM handle.
         byte[] iv = nonces.reserveUniqueIv(ref);
         if (iv == null || iv.length != IV_BYTES) {
             throw new GeneralSecurityException("Invalid IV");
         }
 
-        // Cipher RIÊNG cho mỗi invocation; không chia sẻ instance.
+        // Dedicated Cipher per invocation; never share instances.
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE,
             selected.key(), new GCMParameterSpec(TAG_BITS, iv));
@@ -534,7 +534,7 @@ public final class ConcurrentGcmService {
         cipher.updateAAD(
             aad(trustedTenant, record.objectId(), record.keyRef()));
 
-        // doFinal chỉ return khi AEAD tag được xác minh.
+        // doFinal returns only after AEAD tag verification succeeds.
         return cipher.doFinal(record.ciphertextAndTag());
     }
 
@@ -563,33 +563,33 @@ public final class ConcurrentGcmService {
 }
 ```
 
-### 10.1. Điều đoạn code này giải quyết
+### 10.1. What the code solves
 
-- **Mỗi call có `Cipher` riêng**, không interleave mutable crypto state.
-- Key selection trả **key version đã ghim** (pinned) thay vì chỉ alias biến động.
-- IV do một service cấp với contract uniqueness **theo actual key identity**.
-- AAD gắn tenant/object/key reference/purpose theo byte format xác định.
-- Decrypt sử dụng historical key matching record, không tự dùng alias đang active.
-- AEAD tag được verify ở `doFinal`, không trả plaintext một phần.
+- **Dedicated `Cipher` per call**, avoiding interleaved mutable crypto state.
+- Key selection returns a **pinned key version** instead of a shifting alias.
+- IVs come from an allocator contracted for uniqueness **per actual key identity**.
+- AAD binds tenant/object/key reference/purpose deterministically.
+- Decrypt resolves the historical key matching the record instead of active aliases.
+- AEAD tags verify inside `doFinal`, returning no partial plaintext.
 
-### 10.2. Điều đoạn code chưa giải quyết
+### 10.2. What the code leaves unsolved
 
-1. Không có implementation của **distributed durable nonce allocator**; chính đó là thành phần quyết định an toàn. Không dùng `AtomicLong` local thay thế khi nhiều replicas cùng key.
-2. Không có storage transaction, concurrency revision/optimistic locking hoặc persistence của ciphertext+metadata.
-3. `KeyResolver` phải validate key material version, policy và cryptoperiod thực tế.
-4. `AccessPolicy` là interface, chưa có business authorization; không coi là sẵn an toàn.
-5. `byte[]` trong record là mutable; production cần defensive copies, input size limits.
-6. Không có max invocation count enforcement, key usage monitoring hoặc global quota.
-7. Không có KMS/HSM session management, latency/backoff/audit.
-8. Không có rollback/fork/snapshot handling của allocator/DR.
-9. Nếu decrypt chunked streaming, phải có authenticated chunk framing/sequence/nonce scheme riêng.
-10. Không có data retention/rotation handling hoặc key revoke response.
+1. No implementation of the **distributed durable nonce allocator**—the actual safety-critical component. Never swap in local `AtomicLong` when replicas share a key.
+2. No storage transactions, concurrency revisions/optimistic locking, or atomic ciphertext+metadata persistence.
+3. `KeyResolver` must validate real key material versions, policies, and cryptoperiods.
+4. `AccessPolicy` is only an interface lacking real business authorization; never assume safety upfront.
+5. `byte[]` inside records is mutable; production needs defensive copying and input bounds.
+6. No max invocation cap enforcement, usage monitoring, or global quotas.
+7. No KMS/HSM session management, latency/backoff handling, or auditing.
+8. No allocator/DR rollback, fork, or snapshot protections.
+9. Chunked streaming decryption requires a dedicated authenticated framing/sequence/nonce protocol.
+10. No data retention/rotation workflows or revocation response.
 
-**Đây là minh họa cấu trúc đúng hướng, không phải bằng chứng hệ thống production đã đạt bảo đảm cryptographic concurrency.**
+**This illustrates proper structure, not proof that a production deployment meets cryptographic concurrency guarantees.**
 
-## 11. Java: HMAC và chữ ký khi nhiều threads dùng chung key
+## 11. Java: HMAC and digital signatures across concurrent threads
 
-### 11.1. Một `Mac` mới cho mỗi operation
+### 11.1. A fresh `Mac` per operation
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -600,8 +600,8 @@ import javax.crypto.SecretKey;
 public final class ConcurrentHmac {
     private ConcurrentHmac() {}
 
-    // SecretKey có thể dùng chung theo policy;
-    // mutable Mac instance KHÔNG được chia sẻ giữa threads.
+    // SecretKey may be shared per policy;
+    // mutable Mac instances MUST NOT be shared across threads.
     public static byte[] compute(SecretKey hmacKey, String message)
             throws GeneralSecurityException {
 
@@ -612,9 +612,9 @@ public final class ConcurrentHmac {
 }
 ```
 
-Cùng key + message cho HMAC cho cùng MAC là hành vi bình thường. Tuy nhiên một protocol xác thực request có thể cần **nonce/timestamp/request ID + replay cache**, không phải do HMAC tự cung cấp.
+Producing identical MAC output for identical key + message is normal. Request-authentication protocols may still need **nonces/timestamps/request IDs + replay caches**, which HMAC alone never provides.
 
-### 11.2. Một `Signature` mới cho mỗi operation
+### 11.2. A fresh `Signature` per operation
 
 ```java
 import java.security.GeneralSecurityException;
@@ -643,37 +643,37 @@ public final class ConcurrentSigner {
 }
 ```
 
-Đoạn này chỉ minh họa **per-operation state và PSS parameters**, không phải một signing service hoàn chỉnh. Production cần validate private key, key strength, issuer identity, purpose, access policy, provenance, audit và provider/HSM capabilities. Không chia sẻ `Signature` mutable giữa threads.
+This demonstrates only **per-operation state and PSS parameters**, not a full signing service. Production must validate private keys, key strength, issuer identity, purpose, access policies, provenance, audits, and provider/HSM constraints. Never share mutable `Signature` instances across threads.
 
-### 11.3. ECDSA nonce khi ký song song
+### 11.3. ECDSA nonces under concurrent signing
 
-Khi cùng EC private key ký đồng thời:
+When one EC private key signs concurrently:
 
-- Mỗi signature phải được tạo bằng cơ chế nonce/ephemeral scalar an toàn theo scheme.
-- **Reuse `k`** giữa các signatures có thể khiến private key bị suy ra.
-- Không tự cấp `k = currentTimeMillis()` hay `k = threadId`.
-- Dùng JCA/provider/hardware implementation được thẩm định; deterministic ECDSA profile chỉ khi được phép và đúng chuẩn.
-- Cần phân biệt **ECDSA signature nonce** với **AES-GCM IV**; hai giá trị đều không được xử lý bằng một thuật toán cấp phát tùy tiện.
+- Every signature must generate its nonce/ephemeral scalar safely per scheme.
+- **Reusing `k`** across signatures allows extracting the private key.
+- Never derive `k` from `currentTimeMillis()` or `threadId`.
+- Use vetted JCA/provider/hardware implementations; deterministic ECDSA profiles only when approved and compliant.
+- Distinguish **ECDSA signature nonces** from **AES-GCM IVs**—neither tolerates ad-hoc allocation.
 
 
-## 12. PostgreSQL: ví dụ cấp phát counter bền vững theo key
+## 12. PostgreSQL: example durable per-key counter allocator
 
-Một triển khai có thể dùng **transaction của PostgreSQL** để reserve invocation counters cho một GCM key. Mục đích chính là **ngăn hai worker nhận cùng counter** khi tất cả cùng dùng một bộ cấp phát được bảo vệ.
+An implementation can use **PostgreSQL transactions** to reserve invocation counters for a GCM key, primarily **preventing two workers from drawing the same counter** when all honor one protected allocator.
 
-**Giả định thiết kế:**
+**Design assumptions:**
 
-- Một key reference tương ứng đúng **một version của actual AES key material**, không phải alias động.
-- IV có 96 bit, gồm **fixed field 32 bit** và **invocation field 64 bit** trong profile này.
-- Một hàng counter duy nhất được quản trị cho toàn bộ lifetime của actual key.
-- Transaction reservation phải được **commit trước khi mã hóa**.
-- Bộ cấp phát có quyền từ chối khi hết hạn mức; không chỉ dựa vào tràn số.
-- Một rollback DB/snapshot phải được xử lý bằng cơ chế **reconciliation với high-water mark ngoài snapshot hoặc ngừng sử dụng key cũ**, không được tiếp tục cấp lại counter.
+- One key reference maps to exactly **one version of actual AES key material**, never a mutable alias.
+- IVs are 96 bits: **32-bit fixed field** plus **64-bit invocation field** in this profile.
+- One counter row governs the actual key's entire lifetime.
+- Reservation transactions **commit before encryption runs**.
+- The allocator enforces policy limits explicitly rather than relying on integer overflow.
+- DB/snapshot rollbacks are handled via **reconciliation against external monotonic high-watermarks or retiring the old key**, never continuing to reissue old counters.
 
-### 12.1. Schema minh họa
+### 12.1. Illustrative schema
 
 ```sql
--- PostgreSQL: bảng quản lý nonce domain theo actual key identity.
--- Không lưu raw AES key, chỉ giữ opaque key reference và state.
+-- PostgreSQL: table managing nonce domains by actual key identity.
+-- Stores no raw AES keys, only opaque key references and states.
 CREATE TABLE gcm_nonce_cursor (
     key_material_ref  TEXT PRIMARY KEY,
     fixed_field       BYTEA NOT NULL,
@@ -689,15 +689,15 @@ CREATE TABLE gcm_nonce_cursor (
 );
 ```
 
-`policy_limit` phải được tính theo **cryptographic usage constraints và thiết kế**. Không đặt nó bằng `BIGINT` maximum chỉ vì column còn chứa được số lớn. Số counter duy nhất có thể cấp không phải giới hạn an toàn duy nhất của GCM.
+`policy_limit` must match **cryptographic usage constraints and design**. Never set it to `BIGINT` max merely because the column fits large integers. Available unique counters are not GCM's sole security limit.
 
-Nếu một key có nhiều independent IV fixed fields, schema phải **mở rộng với ownership và uniqueness** cho từng field/range. Ví dụ này cố ý dùng **một fixed field và một row per key** để dễ thấy invariant.
+If one key uses multiple independent IV fixed fields, expand the schema to track **ownership and uniqueness** per field/range. This example intentionally uses **one fixed field and one row per key** to highlight the core invariant.
 
-### 12.2. Cấp một counter atomically
+### 12.2. Atomically allocating one counter
 
 ```sql
--- :key_material_ref là bind parameter của ứng dụng,
--- không phải cú pháp chạy trực tiếp trong psql.
+-- :key_material_ref is an application bind parameter,
+-- not direct interactive psql syntax.
 UPDATE gcm_nonce_cursor
 SET next_counter = next_counter + 1,
     updated_at = CURRENT_TIMESTAMP
@@ -707,42 +707,42 @@ WHERE key_material_ref = :key_material_ref
 RETURNING fixed_field, next_counter - 1 AS allocated_counter;
 ```
 
-Với PostgreSQL, cập nhật cùng một row được serialize theo row-lock/transaction semantics. Khi có nhiều transactions đồng thời, mỗi update thành công sẽ nhận một giá trị khác nhau **nếu các transactions commit và mọi writer tuân cùng allocator**.
+In PostgreSQL, updates to the same row serialize via row locks and transaction semantics. Under concurrent updates, each committed transaction yields a distinct value **provided transactions commit before use and every writer uses this same allocator**.
 
-Nhưng lưu ý cực kỳ quan trọng:
+Crucial warning:
 
-> **Bộ cấp phát không được trả một counter để worker mã hóa dữ liệu rồi rollback transaction reservation.** Nếu rollback, counter đó có thể được cấp lại trong tương lai.
+> **The allocator must never hand out a counter for a worker to encrypt and then roll back the reservation transaction.** Rolling back permits future transactions to reissue that counter.
 
-Cách sử dụng an toàn ở mức khái niệm:
+Conceptual safe sequence:
 
 ```text
 BEGIN TRANSACTION
   UPDATE ... RETURNING counter = C
 COMMIT
-  (xác nhận commit thành công, bền vững)
+  (confirm durable commit succeeded)
 THEN
   IV = fixedField || encode_uint64_be(C)
   AEAD_ENCRYPT(actualKeyVersion, IV, plaintext, AAD)
 ```
 
-Nếu commit outcome bất định, **không được giả định counter chưa được cấp và dùng lại nó**. Xử lý theo trạng thái đã commit hoặc bỏ counter đó và reserve mới. Gaps không phá nonce uniqueness; reuse mới phá.
+If commit outcome is ambiguous, **never assume the counter went unused and reuse it**. Reconcile committed state or burn the slot and reserve anew. Gaps never break nonce uniqueness; reuse does.
 
-### 12.3. Counter cấp xong chưa chắc được sử dụng
+### 12.3. Allocated counters might go unused
 
-Ví dụ worker reserve `C=1234` rồi crash trước khi mã hóa:
+Suppose a worker reserves `C=1234` and crashes before encrypting:
 
-- `1234` trở thành unused gap.
-- Recovery không nên cấp lại `1234`.
-- Invocation count/reservation metrics có thể khác số ciphertext được lưu.
-- Không lấy “max nonce trong database ciphertext” làm source duy nhất vì ciphertext có thể được lưu ở object store/backup khác.
+- `1234` becomes an unused gap.
+- Recovery must never reissue `1234`.
+- Reservation metrics will differ slightly from stored ciphertext counts.
+- Never use `MAX(nonce)` in a ciphertext table as the sole truth when ciphertexts reside in object stores or backups.
 
-Nếu có nhiều ciphertext/versions ngoài DB, **high-water mark của allocator phải bền vững và không lùi sau restore**.
+When ciphertexts/versions live outside the DB, **the allocator's high-watermark must persist durably and never regress on restore**.
 
-### 12.4. Reserve một block counter
+### 12.4. Reserving a counter block
 
 ```sql
--- Reserve một range [old_next, old_next + block_size - 1].
--- Thực thi trong transaction và COMMIT trước khi giao range.
+-- Reserve range [old_next, old_next + block_size - 1].
+-- Execute inside a transaction and COMMIT before handing out the range.
 UPDATE gcm_nonce_cursor
 SET next_counter = next_counter + :block_size,
     updated_at = CURRENT_TIMESTAMP
@@ -756,11 +756,11 @@ RETURNING
     next_counter - 1           AS range_end;
 ```
 
-Sau khi commit, worker sở hữu range đã reserve. Nếu worker crash khi chưa dùng hết range, các giá trị còn lại **không được tái phân phối**.
+Once committed, the worker owns the reserved range. If it crashes partway through, remaining counters **must never be redistributed**.
 
-**Không đủ để chỉ lưu range trong memory:** cần quản lý stale workers, fencing/ownership và tính toàn vẹn của key version/prefix. Nếu DR khôi phục DB snapshot trước khi block được cấp, một instance mới có thể reserve trùng range trước đây — phải có **DR anti-rollback strategy**.
+**Storing ranges in memory alone is insufficient:** manage stale workers, fencing/ownership, and key-version/prefix integrity. If DR restores a snapshot predating a block grant, a new node could reserve overlapping values—requiring a **DR anti-rollback strategy**.
 
-### 12.5. Chuyển counter sang byte IV
+### 12.5. Encoding counters into IV bytes
 
 ```java
 import java.nio.ByteBuffer;
@@ -769,8 +769,8 @@ import java.util.Arrays;
 public final class GcmIvEncoding {
     private GcmIvEncoding() {}
 
-    // fixedField do hệ thống provisioning quản lý cho actual key;
-    // counter đã được reserve+commit, không âm và trong policy limit.
+    // fixedField managed by provisioning for the actual key;
+    // counter already reserved+committed, non-negative, within limit.
     public static byte[] encode(byte[] fixedField, long counter) {
         if (fixedField == null || fixedField.length != 4
                 || counter < 0) {
@@ -779,50 +779,50 @@ public final class GcmIvEncoding {
 
         ByteBuffer out = ByteBuffer.allocate(12);
         out.put(fixedField);
-        out.putLong(counter); // big-endian mặc định của ByteBuffer
+        out.putLong(counter); // ByteBuffer defaults to big-endian
         return out.array();
     }
 }
 ```
 
-`long` của Java là signed, do đó sample chỉ dùng miền counter không âm nhỏ hơn \(2^{63}\). Chính sách phải dừng **sớm hơn khi cryptographic usage limits yêu cầu**. Nếu phải khai thác một miền unsigned 64-bit rộng hơn, cần thiết kế encoding/overflow/limit riêng và review; không đổi `long` thành âm rồi kỳ vọng counter hợp lệ.
+Java `long` is signed, so this sample uses only non-negative counters below \(2^{63}\). Policy must halt **much earlier per cryptographic usage bounds**. Utilizing full unsigned 64-bit spaces requires explicit encoding/overflow/bound checks and review—never flip `long` negative expecting valid counters.
 
-### 12.6. Giới hạn của database allocator
+### 12.6. Limitations of a database allocator
 
-PostgreSQL giúp serialize row updates, nhưng **không tự bảo đảm**:
+PostgreSQL serializes row updates, yet **does not automatically ensure**:
 
-- Mọi môi trường dùng đúng một primary/state.
-- Failover/snapshot không gây regression.
-- Không có rogue writer bypass allocator.
-- Key alias/version là canonical.
-- Data AEAD nonce/IV không bị reuse bởi một service khác dùng cùng key.
-- Prefix/domain là duy nhất across regions.
-- Tất cả operations chịu invocation limit.
-- Old encryption workers bị dừng sau key rotation.
+- Every environment hits a single primary/state.
+- Failovers/snapshots never regress state.
+- Rogue writers cannot bypass the allocator.
+- Key aliases/versions remain canonical.
+- Another service sharing the key doesn't reuse data AEAD nonces/IVs.
+- Prefixes/domains remain unique across regions.
+- All operations obey invocation budgets.
+- Old encryption workers stop upon key rotation.
 
-Bộ cấp phát **là một phần của thiết kế**, không thay kiểm thử failure modes và quản trị key lifecycle.
+The allocator **is just one component**, never a substitute for failure-mode testing and key lifecycle governance.
 
-## 13. Key usage limits phải tính trên toàn bộ hệ thống
+## 13. Key usage limits must span the entire system
 
-### 13.1. Một key có hạn mức toàn cục, không phải từng worker
+### 13.1. A key has a global budget, not per-worker budgets
 
-Ví dụ 50 pods, mỗi pod gửi 1 triệu AES-GCM encryptions dưới **cùng key**. Tổng usage là 50 triệu lần. Nếu mỗi pod chỉ lưu “đã dùng 1 triệu” và tự cho rằng còn nhiều budget, hệ thống có thể vượt **global invocation limit**.
+Suppose 50 pods each run 1 million AES-GCM encryptions under **one shared key**. Total usage is 50 million. If each pod checks only "1 million locally used" and assumes ample budget remains, the fleet can breach the **global invocation limit**.
 
-Cần theo dõi:
+Track:
 
-- Tổng encryption invocations per actual key version.
-- Số lượng bytes/blocks theo giới hạn primitive.
-- Phương pháp IV construction và random collision budget.
-- Cryptoperiod, data sensitivity và risk acceptance.
-- Encryption vs decryption count (không nhất thiết có cùng kiểu giới hạn).
+- Total encryption invocations per actual key version.
+- Bytes/blocks against primitive bounds.
+- IV construction method and random collision budgets.
+- Cryptoperiod, data sensitivity, and risk acceptance.
+- Encryption vs. decryption counts (often subject to different limits).
 - Data key scope (per-message, per-object, per-batch, per-tenant).
-- Giới hạn provider/HSM, hardware usage và key strength.
+- Provider/HSM limits, hardware capacities, and key strength.
 
-### 13.2. Nonce range chưa hết không chứng minh key còn an toàn
+### 13.2. Remaining nonce space does not prove a key is still safe
 
-Một counter 64 bit có không gian rất lớn nhưng **GCM có các giới hạn an toàn dựa trên authentication forgery bounds, IV construction, invocation count và tổng dữ liệu**. Không dùng `Long.MAX_VALUE` làm giới hạn mật mã.
+A 64-bit counter space is vast, yet **GCM security bounds depend on authentication forgery probability, IV construction, invocation counts, and total volume**. Never treat `Long.MAX_VALUE` as a cryptographic cap.
 
-Bộ đếm và policy có thể đặt:
+Conceptual budget check:
 
 ```text
 remaining_encryption_budget =
@@ -834,34 +834,34 @@ remaining_encryption_budget =
     )
 ```
 
-Đây là mô hình **kiểm soát khái niệm**; các đại lượng có đơn vị khác nhau, nên một implementation thật phải so **từng constraint độc lập**, không dùng `min` trực tiếp giữa số lần, thời gian và byte. Mục tiêu là **mọi ràng buộc đều phải thỏa**.
+This is a **conceptual model**; quantities carry different units, so real implementations evaluate **each constraint independently** rather than calling `min` across counts, seconds, and bytes. The invariant is **every constraint must hold**.
 
 ### 13.3. Early rotation
 
-Đừng đợi:
+Never wait for:
 
-- Counter tràn số.
-- KMS trả “key disabled”.
-- HSM báo quota exhausted.
-- Một nonce collision được phát hiện.
-- Key đã quá tuổi mà data streaming vẫn đang hoạt động.
+- Counter overflow.
+- KMS returning "key disabled."
+- HSM reporting exhausted quotas.
+- A detected nonce collision.
+- Key expiration mid-stream.
 
-Cần dùng **threshold warning**, ví dụ ngưỡng vận hành nội bộ thấp hơn policy limit, để có thời gian chuyển các writer sang key mới, thử khôi phục và xử lý outlier.
+Configure **warning thresholds** below policy hard limits so teams have time to cut over writers, test recovery, and handle stragglers.
 
-### 13.4. HMAC và chữ ký có cách đếm khác
+### 13.4. HMAC and signatures count differently
 
-Không áp AES-GCM nonce counter lên HMAC, RSA-PSS hoặc Ed25519. Nhưng vẫn cần:
+Never apply AES-GCM nonce counters to HMAC, RSA-PSS, or Ed25519. Instead, enforce:
 
-- Cryptoperiod/number-of-uses theo chính sách key.
+- Policy-defined cryptoperiods and invocation limits.
 - HSM/provider quotas.
-- Rate limits chống abuse.
-- Per-operation authorization và audit.
-- Tách key purposes.
-- Chống replay ở mức giao thức nếu messages cần tính mới.
+- Anti-abuse rate limits.
+- Per-operation authorization and auditing.
+- Separated key purposes.
+- Protocol-level anti-replay when freshness matters.
 
-## 14. Rotation đồng thời với traffic: bài toán key version
+## 14. Rotation concurrent with traffic: the key version problem
 
-### 14.1. Race khi alias đổi đích
+### 14.1. Race when an alias swaps target
 
 ```mermaid
 sequenceDiagram
@@ -876,14 +876,14 @@ sequenceDiagram
     K-->>B: v2 active for new writes
     A->>A: Encrypt under cached key-v1
     A->>S: Store ciphertext with alias "current"
-    Note over A,S: Alias bây giờ trỏ v2: metadata không xác định key thực
+    Note over A,S: Alias now points to v2: metadata misidentifies real key
 ```
 
-Sai lầm chính là **ghi alias động thay cho actual key version**. Khi decrypt, app đọc alias `current` và lấy v2, nhưng ciphertext được mã hóa bằng v1.
+The core mistake is **storing a dynamic alias instead of the actual key version**. On decrypt, the app resolves `current` to v2, failing on ciphertexts encrypted under v1.
 
-### 14.2. Pin key material version cho mỗi operation
+### 14.2. Pin key material version per operation
 
-Một operation mã hóa nên được cung cấp một **immutable binding**:
+Each encryption should receive an **immutable binding**:
 
 ```text
 KeyBinding:
@@ -896,133 +896,133 @@ KeyBinding:
   approvedNonceDomain
 ```
 
-Kết quả ciphertext phải lưu reference đủ để decrypt bằng **đúng key material** và chứng minh AAD/context compatibility. Alias có thể dùng để chọn **new key khi bắt đầu**, không phải định danh duy nhất của ciphertext lịch sử.
+Stored ciphertexts must retain references identifying **the exact key material** and proving AAD/context compatibility. Aliases select the **active key at initiation**, never serving as historical ciphertext identifiers.
 
-### 14.3. Pinning không tự đóng race policy
+### 14.3. Pinning alone does not close policy races
 
-Ngay cả khi worker A đã pin v1, key owner có thể **thu hồi quyền encrypt-new của v1** trong lúc A chuẩn bị encrypt. Cần định nghĩa nhất quán:
+Even after worker A pins v1, the key owner might **revoke v1's new-encrypt rights** right before A runs Encrypt. Define consistent behavior:
 
-- Có cho phép hoàn tất những operations đã được **admit trước cutoff** không?
-- Có cần một **lease/fencing token** chứng minh quyền dùng key đến một mốc nào?
-- Key revocation khẩn cấp phải **ngắt ngay** mọi operations hay chỉ new admissions?
-- KMS có enforce key state cho mỗi operation không, hay app giữ plaintext cached DEK?
-- Có cần key usage budget check và nonce reservation **cùng một admission decision**?
+- May operations **admitted before cutoff** finish?
+- Is a **lease/fencing token** needed to bound key usage validity?
+- Must emergency revocation **abort immediately** or block only new admissions?
+- Does KMS check key state per call, or do apps hold cached plaintext DEKs?
+- Are budget checks and nonce reservations combined in **one atomic admission**?
 
-Một thay đổi alias đơn thuần không thể ngăn worker đã cache plaintext DEK tiếp tục mã hóa. Nếu yêu cầu **strict cutoff**, phải kết hợp workload fencing, shared admission gate, key custody ở KMS/HSM và các controls đảm bảo không còn stale writers.
+Merely changing an alias cannot stop workers holding cached plaintext DEKs from encrypting. For **strict cutoffs**, combine workload fencing, shared admission gates, KMS/HSM custody, and stale-writer elimination.
 
-### 14.4. Encrypt-new vs decrypt-old
+### 14.4. Encrypt-new vs. decrypt-old
 
-Rotation bình thường cần chuyển:
+Normal rotation transitions:
 
 ```text
 Key v1: ENABLED_FOR_NEW_USE
   -> DECRYPT_ONLY / HISTORICAL_USE
   -> DISABLED
-  -> DESTROYED (khi hết dependencies)
+  -> DESTROYED (once dependencies end)
 
 Key v2: PENDING
   -> ENABLED_FOR_NEW_USE
 ```
 
-Tên trạng thái là **mô hình quản trị**, không nhất thiết trùng API state của KMS. Hệ thống cần:
+State names are a **governance model** and may differ from KMS API enums. Systems should:
 
-- Dùng v2 cho encryption mới sau cutoff.
-- Cho phép v1 decrypt dữ liệu lịch sử nếu retention yêu cầu.
-- Không tự dùng v2 decrypt ciphertext dưới v1.
-- Không hủy v1 chỉ vì active alias đổi sang v2.
-- Có key usage audit và exceptions có thẩm quyền nếu cần.
+- Route all post-cutoff new encryptions to v2.
+- Permit v1 to decrypt historical data within retention.
+- Never blindly try v2 on v1 ciphertexts.
+- Never destroy v1 just because `current` moved to v2.
+- Audit key usage and govern exceptions properly.
 
-### 14.5. Rotation ở nhiều regions
+### 14.5. Multi-region rotation
 
-Một region đã switch v2 trong khi region khác vẫn dùng v1. Phải xác định đây là **rolling transition được phép** hay policy violation. Nếu rolling transition:
+One region may switch to v2 while another still runs v1. Clarify whether that is an **approved rolling transition** or a policy breach. For rolling transitions:
 
-- Mỗi ciphertext phải lưu key material identity.
-- Nonce allocators cho v1/v2 vẫn phải duy nhất.
-- Usage budgets của v1 tính trên toàn region.
-- Đọc lịch sử có key availability ở cả nơi cần.
-- Có deadline/convergence monitoring.
-- Không destroy v1 trước backup/DR và late writers reconciliation.
+- Every ciphertext carries its exact key material identity.
+- Nonce allocators for v1/v2 remain strictly unique.
+- Usage budgets for v1 aggregate globally across regions.
+- Historical read paths keep old keys accessible where needed.
+- Enforce deadlines and convergence monitoring.
+- Never destroy v1 before reconciling backups/DR and late writers.
 
-## 15. KMS/HSM concurrency: key handle, session và quotas
+## 15. KMS/HSM concurrency: key handles, sessions, and quotas
 
-### 15.1. Một key resource có thể phục vụ nhiều calls
+### 15.1. One key resource serving concurrent calls
 
-KMS/HSM thường hỗ trợ nhiều thao tác `Encrypt/Decrypt/GenerateDataKey/Sign/Wrap/Unwrap` với cùng key resource, nhưng:
+KMS/HSMs usually serve concurrent `Encrypt/Decrypt/GenerateDataKey/Sign/Wrap/Unwrap` calls against one key resource, yet:
 
-- Provider có **request rate/throughput quotas**.
-- HSM có giới hạn sessions, slots, handles hoặc concurrent operations.
-- Một **session object** có thể không được dùng đồng thời ở hai threads.
-- Multipart operation có thể giữ state trên session.
-- Latency có thể tăng theo queue depth.
-- Errors như throttling/busy có thể yêu cầu retry/backoff.
-- Key policy và state có thể thay trong lúc request đang chờ.
+- Providers enforce **request rate/throughput quotas**.
+- HSMs cap active sessions, slots, handles, or parallel executions.
+- A **session object** may forbid concurrent use by two threads.
+- Multipart operations hold session state.
+- Latency rises with queue depth.
+- Throttling/busy errors require proper retry/backoff.
+- Key policies and states can mutate while requests queue.
 
-**Không kết luận một HSM key non-exportable luôn được dùng an toàn chỉ vì `Cipher` Java đã tách per-thread.** Phải tuân theo provider session/operation semantics.
+**Never conclude a non-exportable HSM key is concurrency-safe merely because Java `Cipher` instances are per-thread.** Honor provider session/operation rules.
 
-### 15.2. Session pool
+### 15.2. Session pools
 
-Nếu ứng dụng dùng PKCS#11/HSM provider:
+When using a PKCS#11/HSM provider:
 
-- Pool các **sessions được phép** theo docs provider.
-- Không chia sẻ một session mutable giữa hai operations nếu API không cho phép.
-- Giới hạn max in-flight requests theo hardware capacity.
-- Đặt timeout/cancellation/error recovery rõ.
-- Không leak session/key handles khi exceptions.
-- Phân biệt **login state, operation state và key handles** của từng session.
-- Kiểm tra behavior khi token reset, HA failover hoặc PIN/credential rotation.
+- Pool **approved sessions** per vendor documentation.
+- Never share one mutable session concurrently across two operations if the API forbids it.
+- Cap max in-flight requests to hardware capacity.
+- Enforce clear timeouts, cancellation, and error recovery.
+- Never leak session/key handles on exceptions.
+- Distinguish **login state, operation state, and key handles** per session.
+- Test behavior on token resets, HA failovers, and PIN/credential rotations.
 
-Một **connection pool của database** không thay cho HSM session pool. Cả hai có lifecycle và failure modes khác nhau.
+A **database connection pool** does not substitute for an HSM session pool; lifecycles and failure modes differ completely.
 
-### 15.3. Một shared key handle cần policy
+### 15.3. Shared key handles need policies
 
-Khi multiple workloads có cùng HSM key handle:
+When multiple workloads share an HSM key handle:
 
-- Giới hạn per-workload IAM/grants.
-- Tách `Sign` và `Decrypt` theo key usage.
-- Có approval cho new service principal.
-- Audit operation count, source identity, key version, outcome.
-- Không export raw key để “tăng tốc” nếu policy cấm.
-- Đánh giá crypto performance/SLA và DoS khi một tenant dùng vượt quota.
+- Scope per-workload IAM/grants.
+- Separate `Sign` and `Decrypt` by key usage.
+- Require approval for onboarding new service principals.
+- Audit operation counts, source identities, key versions, and outcomes.
+- Never export raw keys to "speed things up" against policy.
+- Assess crypto throughput/SLAs and noisy-neighbor DoS across tenants.
 
-### 15.4. Key material có thể rời KMS dù KEK không export
+### 15.4. Key material can leave KMS even when KEKs are non-exportable
 
-Một API kiểu `GenerateDataKey` có thể trả **plaintext DEK + wrapped DEK**. Khi nhiều workers dùng KMS đồng thời:
+APIs like `GenerateDataKey` return **plaintext DEK + wrapped DEK**. Under concurrent KMS calls across workers:
 
-- Từng worker phải bảo vệ plaintext DEK trong RAM.
-- Không log toàn bộ KMS response.
-- Không dùng chung DEK của worker khác nếu policy là per-object.
-- Không cache vô hạn các DEK do KMS trả.
-- Khi API fail, không fallback sang weak RNG/key.
-- Audit key generation/unwrap bằng request identity, không bằng raw key bytes.
+- Each worker must guard plaintext DEKs in RAM.
+- Never log full KMS responses.
+- Never share one worker's DEK with another if policy mandates per-object DEKs.
+- Never cache KMS-issued DEKs indefinitely.
+- On API failure, never fall back to weak RNGs/keys.
+- Audit key generation/unwrapping by request identity, never raw key bytes.
 
-### 15.5. Quota exhaustion và availability
+### 15.5. Quota exhaustion and availability
 
-Hệ thống cần:
+Systems require:
 
-- Deadline/budget cho key operations.
-- Bounded queues thay vì vô hạn pending requests.
-- Backoff với jitter theo docs provider.
-- Circuit breaker/fallback **chỉ tới DR được phê duyệt**.
-- Per-tenant fairness để chống một tenant chiếm hết HSM/KMS.
-- Khả năng phát hiện key access bị revoke khác với transient throttling.
-- Không retry vô hạn khiến audit/quotas bùng nổ.
+- Clear deadlines/budgets for key calls.
+- Bounded queues rather than unbounded pending requests.
+- Exponential backoff with jitter per provider docs.
+- Circuit breakers/failover **strictly to approved DR**.
+- Per-tenant fairness to stop one tenant from starving the KMS/HSM.
+- Ability to distinguish revoked access from transient throttling.
+- Bounded retries so logs and quotas don't explode.
 
-## 16. Idempotency, retries và một encryption invocation
+## 16. Idempotency, retries, and single encryption invocations
 
-### 16.1. Retry không có nghĩa “dùng lại key+nonce một cách tùy tiện”
+### 16.1. Retrying does not mean "arbitrarily reuse key+nonce"
 
-Giả sử request encrypt timeout sau khi `doFinal` đã chạy:
+Suppose an encrypt request times out after `doFinal` already completed:
 
-- Nếu application **giữ nguyên ciphertext output** và retry **ghi lại y nguyên bytes** tới storage, đó không phải một invocation AES-GCM mới.
-- Nếu application **gọi `Cipher.encrypt` lại**, nên dùng **nonce mới** (hoặc quy trình idempotent đã được chứng minh an toàn) và ghi envelope tương ứng.
-- Nếu application gọi encrypt với **cùng key+nonce cho plaintext/AAD khác**, đó là vi phạm nghiêm trọng.
-- Nếu key version đã rotate trong lúc retry, cần quyết định có dùng v2 hay giữ object revision/old binding theo contract.
+- If the app **keeps the produced ciphertext** and retries **persisting those exact bytes** to storage, no second AES-GCM invocation happens.
+- If the app **invokes `Cipher.encrypt` again**, allocate a **fresh nonce** (or use a proven idempotent flow) and write the matching envelope.
+- Invoking encrypt with the **same key+nonce on different plaintext/AAD** is a critical security failure.
+- If the key version rotated mid-retry, follow contract rules on advancing to v2 vs. keeping the object revision's binding.
 
-Thay vì “nếu timeout thì cứ chạy lại y nguyên”, cần phân biệt **retry transport/storage** với **retry cryptographic operation**.
+Rather than "on timeout, rerun everything identically," separate **transport/storage retries** from **cryptographic operation retries**.
 
-### 16.2. Stable request ID vs cryptographic nonce
+### 16.2. Stable request ID vs. cryptographic nonce
 
-Một `idempotencyKey` là một **business identifier** để tránh tạo trùng object. Nó không nhất thiết ngẫu nhiên đều 96 bit và **không được dùng làm GCM nonce trực tiếp** nếu chưa có design được thẩm định.
+An `idempotencyKey` is a **business identifier** preventing duplicate objects. It is neither guaranteed uniformly random 96-bit nor **safe as a direct GCM nonce** without a vetted construction.
 
 ```text
 requestId: "payment-2026-00037"
@@ -1031,9 +1031,9 @@ GCM IV: unique under actual DEK per encryption invocation
 document revision: identifies the persisted envelope version
 ```
 
-Ba mục đích khác nhau, không nên đồng nhất.
+Three distinct purposes—never merge them into one value.
 
-### 16.3. Lưu envelope nguyên tử
+### 16.3. Atomic envelope persistence
 
 ```mermaid
 sequenceDiagram
@@ -1047,26 +1047,26 @@ sequenceDiagram
     A->>S: Atomic write {keyRef, IV, CT+tag, AAD format, revision}
     S-->>A: Commit or uncertain outcome
     A->>S: Check idempotency/revision on ambiguous result
-    Note over A,S: Không gọi encrypt lại với cùng key+IV cho input khác
+    Note over A,S: Never re-encrypt with same key+IV for different input
 ```
 
-Ciphertext phải được lưu cùng **IV, tag, key reference và AAD schema** của đúng invocation. Nếu một worker ghi ciphertext trước, worker khác ghi nonce sau, row có thể trở thành **không thể decrypt** hoặc chứa metadata sai.
+Persist ciphertext together with **exact IV, tag, key reference, and AAD schema** from that invocation. Writing ciphertext in one step and nonce in another risks races leaving rows undecryptable or mismatched.
 
 ### 16.4. Cross-service event processing
 
-Message queue có thể redeliver cùng event. Worker cần:
+Message queues can redeliver events. Workers need:
 
-- Message ID/idempotency state theo policy.
-- Xác thực sender và tenant/object authority.
-- Đúng key version/usage.
-- Nonce mới cho **mỗi encryption invocation thực sự**.
-- Atomic output + event ack strategy.
-- Không lộ plaintext key trong DLQ/logs.
-- Xử lý out-of-order events và stale revisions.
+- Message ID/idempotency tracking per policy.
+- Sender authentication and tenant/object authorization.
+- Exact key version and usage checks.
+- A fresh nonce for **every actual encryption invocation**.
+- Atomic output persistence and queue acknowledgement design.
+- Zero plaintext keys leaking into DLQs or logs.
+- Handling for out-of-order events and stale revisions.
 
-### 16.5. Concurrent writers và optimistic locking
+### 16.5. Concurrent writers and optimistic locking
 
-Khi hai workers cùng cập nhật một object, có thể dùng optimistic revision/CAS:
+When two workers update one object concurrently, use optimistic revisions/CAS:
 
 ```sql
 UPDATE encrypted_document
@@ -1081,263 +1081,263 @@ WHERE tenant_id = :tenant_id
 RETURNING crypto_revision;
 ```
 
-Nếu **0 rows** được cập nhật, worker không được ghi đè mù quáng. **Nonce đã dùng cho một failed compare-and-swap vẫn phải coi là đã sử dụng**, không trả về allocator để dùng lại.
+If **0 rows** update, never overwrite blindly. **The nonce consumed before the failed CAS must still stay marked used**—never return it to the allocator pool.
 
-## 17. Distributed failure: snapshot, fork và disaster recovery
+## 17. Distributed failures: snapshots, forks, and disaster recovery
 
-### 17.1. Snapshot rollback của nonce state
+### 17.1. Snapshot rollback of nonce state
 
-Tình huống:
+Scenario:
 
-1. Production allocator đã cấp counters tới `50,000`.
-2. Database snapshot chỉ ghi nhận `next_counter=40,000`.
-3. Restore snapshot lên một primary mới.
-4. Primary tiếp tục cấp `40,000` dưới **cùng DEK**.
-5. Một số ciphertext tạo trước snapshot đã tồn tại trong object store/backup.
+1. Production allocator issued counters up to `50,000`.
+2. Database snapshot captured `next_counter=40,000`.
+3. Snapshot restores onto a new primary.
+4. Primary resumes issuing `40,000` under **the same DEK**.
+5. Ciphertexts written pre-snapshot still live in object storage/backups.
 
-Các counters `40,000...` có thể bị **reuse**, vi phạm uniqueness.
+Counters `40,000...` get **reused**, breaking uniqueness.
 
-### 17.2. Những chiến lược giảm rủi ro
+### 17.2. Risk mitigation strategies
 
-- Lưu high-water mark trong **nguồn state không bị rollback cùng snapshot** và đối soát/fencing khi khôi phục.
-- **Rotate sang actual key material mới** trước khi cho phép encrypt sau một restore không thể chứng minh counter state đúng.
-- Có key-version-aware nonce domains, immutable epoch và provisioning policy.
-- Không active đồng thời primary cũ và DR primary mới với cùng domain chưa phân vùng.
-- Không dùng local volatile counter trên các clones.
-- Thử recovery với bản ciphertext ngoài database để phát hiện regression.
-- Báo alert nếu allocator state, fencing epoch hoặc key version có mismatch.
+- Persist high-watermarks in a **store immune to snapshot rollbacks**, reconciling and fencing on restore.
+- **Rotate to fresh actual key material** before permitting Encrypts after any restore lacking proven counter integrity.
+- Maintain key-version-aware nonce domains, immutable epochs, and provisioning policies.
+- Never run an old primary and a DR primary simultaneously inside one unpartitioned domain.
+- Never use volatile local counters on clones.
+- Test recovery against out-of-DB ciphertexts to catch regressions.
+- Alert on mismatches in allocator state, fencing epochs, or key versions.
 
-### 17.3. VM/container fork và RNG state
+### 17.3. VM/container forks and RNG state
 
-Nếu process image hoặc VM được clone với DRBG state giống nhau, những lần sinh random IV/key sau clone có thể cần đánh giá theo OS/JDK/provider và fork/restore semantics. Đừng tự khắc phục bằng `setSeed(System.currentTimeMillis())` hoặc entropy từ PID.
+If VM/process images clone identical DRBG states, subsequent random IV/key draws must be evaluated against OS/JDK/provider fork/restore guarantees. Never patch it with `setSeed(System.currentTimeMillis())` or PID entropy.
 
-Sử dụng platform crypto được hỗ trợ, cấu hình đúng, kiểm tra lifecycle của VM/DRBG/entropy source; nếu không thể bảo đảm uniqueness khi tái sử dụng key, cần thay key hoặc chuyển sang design nonce allocation khác.
+Use supported platform crypto configured properly and inspect VM/DRBG/entropy lifecycles; if uniqueness cannot be proven while keeping the key, rotate keys or change nonce allocation designs.
 
 ### 17.4. Multi-primary / active-active regions
 
-Hai primarys cùng cấp counters cần:
+Two primaries issuing counters simultaneously need:
 
-- Một allocator **globally strongly consistent**, hoặc
-- Fixed-field/prefix/counter partitions **disjoint được chứng minh**, hoặc
-- Các **actual data keys khác nhau** cho từng region/scope, có metadata đầy đủ và migration policy.
+- One **globally strongly consistent** allocator, or
+- Provably **disjoint fixed-field/prefix/counter partitions**, or
+- **Different actual data keys** per region/scope with full metadata and migration plans.
 
-Không có distributed lock nào bảo đảm mọi trường hợp split-brain **nếu key use tiếp tục ở hai bên** mà state/counters có thể overlap. Availability cao phải được cân bằng với key/nonce safety.
+No distributed lock preserves safety across arbitrary split-brains **if both sides keep encrypting** with overlapping state/counters. Balance high availability carefully against key/nonce safety.
 
-### 17.5. Backup/restore cần cả khóa và nonce lịch sử
+### 17.5. Backup/restore requires both historical keys and nonce state
 
-Để đọc ciphertext cũ, backup cần ciphertext, IV/tag, key references/versions, wrapped DEK/KEK và AAD format. Để **tiếp tục mã hóa mới** dưới cùng key, còn cần **nonce high-water mark và key policy** hợp lệ.
+Reading old ciphertexts requires ciphertexts, IVs/tags, key references/versions, wrapped DEKs/KEKs, and AAD formats. **Safely encrypting new data** under that key also requires **non-rolled-back nonce high-watermarks and valid key policies**.
 
-Hai mục tiêu khác nhau:
+Two distinct goals:
 
-- **Decrypt old data:** có đúng key/material/metadata.
-- **Encrypt new data safely:** ngoài key còn có uniqueness state/usage budget không rollback.
+- **Decrypt old data:** exact keys, materials, and metadata.
+- **Encrypt new data safely:** keys plus un-reverted uniqueness state and usage budgets.
 
-## 18. Cache, revoke và stale permissions
+## 18. Caching, revocation, and stale permissions
 
-### 18.1. Key cache làm thay đổi semantics của revoke
+### 18.1. Key caching alters revocation semantics
 
-Một service đã unwrap DEK plaintext và cache trong memory có thể tiếp tục decrypt/encrypt **mà không gọi KMS** sau khi KMS grant bị revoke hoặc KEK disabled.
+A service caching unwrapped plaintext DEKs in memory can keep decrypting/encrypting **without calling KMS** even after a KMS grant is revoked or a KEK is disabled.
 
-Điều này có thể phù hợp hoặc không tùy policy; phải ghi rõ:
+Document explicitly whether this is acceptable under policy:
 
-- Cache TTL và max uses.
+- Cache TTL and max uses.
 - Tenant/key/purpose isolation.
-- Invalidation khi rotate/revoke/disable.
-- Stale key handling nếu KMS unavailable.
-- Memory exposure, heap dumps, telemetry.
-- Per-operation access policy dù key cached.
-- Strict cutoff semantics nếu có yêu cầu pháp lý/sự cố.
+- Invalidation on rotate/revoke/disable.
+- Stale-key behavior during KMS outages.
+- Memory exposure, heap dumps, and telemetry.
+- Per-operation access policies despite cached keys.
+- Strict cutoff semantics if legal/incident rules demand immediate stops.
 
-### 18.2. Encryption key cache khác decryption key cache
+### 18.2. Encryption key cache vs. decryption key cache
 
-- **Encrypt-new cache** nguy hiểm nếu key đã retired, nonce allocator stale hoặc quota hết.
-- **Decrypt-old cache** có thể được cho phép trong retention để phục vụ dữ liệu cũ, nhưng IAM/tenant authorization vẫn phải kiểm tra trên từng read.
-- Một cache keyed bằng alias `current` có thể trả sai key sau rotation; nên key bằng **actual key material identity/version**.
-- Nếu key material có nhiều phiên bản, không overwrite bytes dưới một key name duy nhất.
+- **New-encryption caches** are hazardous if keys retire, nonce allocators go stale, or budgets run out.
+- **Old-decryption caches** may be acceptable within retention for historical reads, yet IAM/tenant authorization must still run on every read.
+- Caches keyed by alias `current` return stale keys post-rotation; key caches by **actual key material identity/version**.
+- Never overwrite bytes under a single key name when multiple key versions exist.
 
-### 18.3. Clock skew và policy updates
+### 18.3. Clock skew and policy updates
 
-Đừng dựa duy nhất vào clock của mỗi pod để quyết định key đã hết hạn:
+Never rely solely on per-pod clocks to decide key expiration:
 
-- Time skew giữa nodes có thể gây new writes dưới retired key.
-- Policy có thể bị revoke trước mốc schedule.
-- Cần authoritative policy/version, cutoff semantics và monitoring.
-- Nếu phép toán đã bắt đầu khi còn quyền, hệ thống phải định nghĩa rõ có cho finish hay không.
+- Clock skew lets nodes keep writing under retired keys.
+- Keys may be revoked ahead of scheduled expiry.
+- Enforce authoritative policy/versions, cutoffs, and monitoring.
+- Define whether operations already mid-flight at cutoff may finish.
 
-### 18.4. Một crypto call đã chạy không tự bị đảo ngược
+### 18.4. Executed crypto calls do not retroactively undo
 
-Thu hồi grant sau khi request đã được xử lý **không xóa ciphertext/signature vừa sinh**, và không khiến recipient quên DEK đã unwrap. Revocation kiểm soát **future authorized use**, còn historical exposure cần phân tích và có thể rekey/re-encrypt.
+Revoking a grant after a call finished **neither deletes just-produced ciphertexts/signatures** nor forces recipients to forget unwrapped DEKs. Revocation constrains **future authorized use**; prior exposure requires investigation and potential rekeying/re-encryption.
 
-## 19. Authentication, authorization và tenant isolation dưới tải
+## 19. Authentication, authorization, and tenant isolation under load
 
-### 19.1. Key use phải nằm sau object authorization
+### 19.1. Key use must follow object authorization
 
-Một request decrypt cần:
+A decrypt request must:
 
-1. Authenticate caller và xác định identity đáng tin.
+1. Authenticate caller via trusted identity.
 2. Authorize tenant + data object.
-3. Xác minh key reference/algorithm/key purpose theo registry đáng tin.
-4. Kiểm tra key operation được phép trong trạng thái hiện tại.
-5. Nếu cần, gọi KMS/HSM unwrap/decrypt.
+3. Verify key reference/algorithm/purpose against trusted registry.
+4. Confirm key state permits the operation.
+5. Call KMS/HSM unwrap/decrypt if required.
 6. Verify AEAD tag/AAD.
-7. Trả plaintext chỉ sau mọi bước thành công.
-8. Ghi audit metadata không có raw key.
+7. Return plaintext only after every check succeeds.
+8. Log audit metadata without raw keys.
 
-Không thể lấy một `tenantId` từ request chưa xác thực rồi coi đó là quyền chỉ vì AAD khớp.
+Never take an unauthenticated `tenantId` from a request and treat AAD verification as authorization.
 
-### 19.2. Concurrent access không được xuyên tenant
+### 19.2. Concurrent access must never cross tenants
 
-Cần tránh:
+Guard against:
 
-- Một shared mutable `Cipher` bị init bằng key tenant A rồi thread B dùng.
-- Cache map chỉ keyed bằng alias `active`, bỏ tenant/key version.
-- KMS role có `Decrypt` trên mọi tenant trong khi app không kiểm tra object.
-- Thread-local context giữ tenant từ request trước do cleanup lỗi.
-- AAD sai object ID/tenant do shared buffers.
-- Redis locks/counters không namespace theo actual key.
-- Queue reprocessing của tenant A dưới permission tenant B.
+- Shared mutable `Cipher` initialized with tenant A's key used by tenant B's thread.
+- Cache maps keyed only by `active` alias, dropping tenant/key version.
+- Broad KMS `Decrypt` role spanning all tenants while the app omits object checks.
+- Dirty ThreadLocals leaking tenant context from a prior request after failed cleanup.
+- Shared buffers injecting wrong object IDs/tenants into AAD.
+- Un-namespaced Redis locks/counters missing actual key IDs.
+- Queues reprocessing tenant A jobs under tenant B credentials.
 
-### 19.3. KMS authorization không tự biết end-user
+### 19.3. KMS authorization does not know end users
 
-Một KMS có thể xác thực **service role**, nhưng không tự biết **end-user** đang có quyền với object cụ thể. Application authorization và KMS IAM là **hai lớp khác nhau**. Không dùng quyền KMS rộng thay thế kiểm tra tenant/object ở business layer.
+KMS authenticates the **service role**, usually blind to which **end user** may view a specific record. Application authorization and KMS IAM are **two distinct layers**. Never substitute broad KMS permissions for business-layer tenant/object authorization.
 
-### 19.4. Rate limiting và fairness
+### 19.4. Rate limiting and fairness
 
-Một tenant có thể flood `Decrypt` hoặc `Sign` và chiếm HSM sessions/KMS quotas của toàn platform. Có thể cần:
+One tenant flooding `Decrypt` or `Sign` can starve HSM sessions/KMS quotas platform-wide. Consider:
 
-- Per-tenant concurrency limits.
+- Per-tenant concurrency caps.
 - Per-key in-flight quotas.
-- Bounded queue và deadline.
+- Bounded queues and deadlines.
 - Bulkhead isolation.
-- Circuit breaker có quan sát rõ.
-- Per-operation audit/abuse detection.
+- Observable circuit breakers.
+- Per-operation auditing and abuse detection.
 
-Không cần lưu raw keys trong metrics để xác định tenant hoặc key usage; dùng canonical key references và hashed identifiers theo data classification.
+Never dump raw keys into metrics to track tenants or usage; use canonical key references and hashed identifiers per data classification.
 
-## 20. Observability: đo đúng điều cần thiết, không log bí mật
+## 20. Observability: measure what matters without logging secrets
 
-### 20.1. Metrics theo key identity/version
+### 20.1. Metrics by key identity/version
 
-Các metrics vận hành:
+Operational metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `key_use_encrypt_total{keyRef,version}` | Tổng new encrypts để theo dõi limits |
-| `nonce_allocated_total{keyRef,version}` | Số IV/counters đã reserve |
-| `nonce_alloc_failed_total{reason}` | Lỗi quota/state/collision/fencing |
-| `key_use_decrypt_total{keyRef,version}` | Lưu lượng decrypt lịch sử |
-| `key_use_denied_total{reason}` | Policy/authorization denial |
-| `kms_operation_latency_ms` | Tình trạng provider |
-| `kms_throttle_total` | Quotas và overload |
-| `hsm_sessions_in_use` | Tình trạng pool/concurrency |
-| `rotation_stale_writer_total` | Writer dùng version quá cutoff |
-| `aead_tag_failure_total` | Lỗi integrity/tampering/key/metadata |
-| `key_version_unknown_total` | Không tìm thấy key material version |
+| `key_use_encrypt_total{keyRef,version}` | Total new encrypts against limits |
+| `nonce_allocated_total{keyRef,version}` | Reserved IVs/counters |
+| `nonce_alloc_failed_total{reason}` | Quota/state/collision/fencing failures |
+| `key_use_decrypt_total{keyRef,version}` | Historical decrypt traffic |
+| `key_use_denied_total{reason}` | Policy/authorization denials |
+| `kms_operation_latency_ms` | Provider health |
+| `kms_throttle_total` | Quotas and overload |
+| `hsm_sessions_in_use` | Pool concurrency status |
+| `rotation_stale_writer_total` | Writers still using versions past cutoff |
+| `aead_tag_failure_total` | Integrity/tampering/key/metadata errors |
+| `key_version_unknown_total` | Unrecognized key material versions |
 | `replay_or_rollback_detected_total` | Freshness/anti-replay findings |
 
-Các tên metrics là **ví dụ**; không tạo label có cardinality vô hạn cho từng object ID nếu không cần. Việc quan sát encryption invocations thực tế và nonce reservations phải tính tới **idempotency/failed calls**.
+Metric names are **illustrative**; avoid unbounded high-cardinality labels like per-object IDs unless strictly necessary. Reconcile actual encryptions and nonce reservations across **idempotency retries and failed calls**.
 
-### 20.2. Những trường không được đưa vào logs
+### 20.2. Fields forbidden from logs
 
-Không log:
+Never log:
 
 ```text
 plaintext DEK/KEK
 SecretKey.getEncoded() / Base64(rawKey)
 HSM PIN / KMS credentials
 DRBG seed/state
-plaintext payloads nhạy cảm
+sensitive plaintext payloads
 full KMS GenerateDataKey response
 unwrapped private keys
-AEAD partial plaintext
+partial AEAD plaintext
 ```
 
-Có thể log:
+Safe to log:
 
 ```text
 timestamp
 approved keyRef + materialVersion
 operation type + outcome
 workload identity
-tenant/data asset reference theo policy
+tenant/data asset reference per policy
 request correlation ID
-nonce allocation epoch/block identifier (không cần raw key)
+nonce allocation epoch/block identifier (never raw keys)
 KMS/HSM error code
 policy version / authorization decision
 ```
 
-**Đừng log tất cả nonce/ciphertext chỉ để có thể kiểm tra uniqueness**, nếu điều đó tạo rủi ro dữ liệu và telemetry volume lớn. Dùng allocator invariants, sampling/analytics phù hợp và security events.
+**Never log every nonce/ciphertext solely to verify uniqueness** if doing so risks data exposure or massive telemetry bloat. Rely on allocator invariants, targeted sampling/analytics, and security events.
 
-### 20.3. Audit phải chống mất dấu khi tải tăng
+### 20.3. Prevent audit loss under heavy load
 
-Một số KMS/HSM logs hoặc metrics có **sampling, retention, delay hoặc event coverage khác nhau**. Không mặc định mọi encryption invocation đều có log vĩnh viễn. Cần hiểu:
+KMS/HSM logs and metrics vary in **sampling, retention, lag, and event coverage**. Never assume every encryption leaves a permanent log automatically. Verify:
 
-- Logs nào do provider phát, logs nào do app phát.
-- Có event delay/partial loss trong overload không.
-- Retention/immutable storage và quyền auditor.
-- Những hoạt động chỉ chạy local với cached key có được đo không.
-- Có thể đối soát key-use counts với allocator state/storage revisions không.
+- Which logs come from the provider vs. the app.
+- Whether overload introduces lag or drops events.
+- Retention, immutability, and auditor access controls.
+- Whether local operations with cached keys are measured.
+- Whether key-use counts reconcile with allocator state and storage revisions.
 
-## 21. Chữ ký và HMAC khi có hàng nghìn lời gọi đồng thời
+## 21. Digital signatures and HMACs under thousands of concurrent calls
 
-### 21.1. Chữ ký RSA-PSS
+### 21.1. RSA-PSS signatures
 
-Một private key có thể được nhiều operations ký theo policy. Mỗi invocation cần `Signature` mới/per-operation state, PSS digest/MGF/salt length đúng, entropy source phù hợp và được phép bởi key usage.
+One private key can serve concurrent signings per policy. Each invocation needs an isolated `Signature` state, compliant PSS digest/MGF/salt settings, adequate entropy, and key-usage authorization.
 
-Không share một `Signature` instance rồi dùng `synchronized` để “khắc phục throughput” nếu đang cố đạt parallelism; có thể mất lợi ích concurrency và tạo bottleneck. Thiết kế thích hợp hơn là **operation isolation** và HSM session/quotas theo provider.
+Never wrap a shared `Signature` in `synchronized` to "fix concurrency"—that kills parallelism and creates bottlenecks. Prefer **operation isolation** with provider-appropriate HSM sessions and quotas.
 
-### 21.2. Chữ ký ECDSA
+### 21.2. ECDSA signatures
 
-**Nonce `k`** trong mỗi ECDSA signature là thuộc tính an toàn cực kỳ quan trọng. Nếu ECDSA reused nonce giữa hai chữ ký của những digest khác nhau, có thể suy ra private key. Đây không phải race về AES-GCM IV, nhưng có chung bài học: **concurrent key use cần quản lý per-operation randomness/state**.
+**Nonce `k`** per ECDSA signature is security-critical. Reusing ECDSA nonces across two signatures on distinct digests can expose the private key. Though different from AES-GCM IV races, the lesson is shared: **concurrent key use demands per-operation randomness/state discipline**.
 
-Không tự tạo `k` bằng counter/threadId/time. Dùng implementation tuân scheme, approved RNG hoặc deterministic nonce derivation theo profile được phê duyệt.
+Never invent `k` from counters, thread IDs, or time. Use standard-compliant vetted implementations, approved RNGs, or approved deterministic ECDSA profiles.
 
 ### 21.3. EdDSA
 
-Ed25519/Ed448 có scheme và encoding đặc thù; không áp “random ECDSA k per call” vào EdDSA. Việc ký song song vẫn cần:
+Ed25519/Ed448 define distinct deterministic schemes; never force ECDSA's random-`k` pattern onto EdDSA. Concurrent signing still requires:
 
-- Signature instances độc lập.
-- Correct key usage/domain separation.
-- Key handle authorization và audit.
-- Provider/session concurrency rules.
-- Không dùng cùng private key cho các mục đích tùy tiện.
+- Independent `Signature` instances.
+- Proper key usage/domain separation.
+- Key-handle authorization and auditing.
+- Provider/session concurrency compliance.
+- No arbitrary cross-purpose private key reuse.
 
-### 21.4. HMAC và replay
+### 21.4. HMAC and replay
 
-HMAC của cùng input/key cho cùng output là một tính chất bình thường, **không phải nonce collision**. Nhưng nếu HMAC dùng làm authentication cho request tài chính, attacker có thể **phát lại request+MAC hợp lệ**. Cần sequence/request ID/timestamp/nonce trong **authenticated message** và replay-state theo protocol.
+HMAC producing identical tags for identical `(key, message)` is expected, **not a nonce collision**. Yet if HMAC authenticates financial requests, attackers can **replay valid request+MAC pairs**. Embed sequences/request IDs/timestamps/nonces inside the **authenticated message** paired with protocol replay caches.
 
-Một thread-safe `Mac` implementation không tạo anti-replay tự động.
+A thread-safe `Mac` implementation does not automatically prevent replay.
 
 ### 21.5. Concurrent key derivation
 
-Nếu HKDF được dùng để dẫn xuất nhiều subkeys từ master secret, cần:
+When using HKDF to derive subkeys from a master secret:
 
-- Domain separation bằng **protocol labels** chuẩn.
-- `info` chứa purpose/tenant/session/algorithm version theo canonical encoding.
-- Không để nhiều callers dùng cùng labels và tưởng rằng output khác nhau.
-- Tránh master secret export rộng.
-- Theo dõi key schedule/cryptoperiod.
-- Không dùng HKDF để “thêm entropy” cho password yếu.
+- Separate domains using standard **protocol labels**.
+- Encode purpose/tenant/session/algorithm version canonically inside `info`.
+- Never let callers share labels assuming distinct outputs.
+- Prevent broad export of the master secret.
+- Track key schedule/cryptoperiods.
+- Never use HKDF to "add entropy" to weak passwords.
 
-## 22. Concurrent rewrap và thay KEK trong envelope encryption
+## 22. Concurrent rewrap and KEK rotation in envelope encryption
 
-Một hệ thống có hàng triệu wrapped DEKs; migration worker rewrap dưới KEK-v2 trong khi application tiếp tục decrypt/encrypt các objects.
+A system holds millions of wrapped DEKs; migration workers rewrap them under KEK-v2 while apps concurrently decrypt/encrypt objects.
 
-### 22.1. Những thao tác có thể xảy ra cùng lúc
+### 22.1. Operations happening concurrently
 
-- New object được mã hóa bằng **DEK mới**, wrapped dưới KEK-v2.
-- Old object còn wrapped DEK dưới KEK-v1, được decrypt bởi reader.
-- Migration worker rewrap **cùng DEK** từ KEK-v1 sang v2.
-- Application cập nhật object ciphertext dưới **DEK mới** vì data rotation.
-- Backup job snapshot một tập dữ liệu vào giữa quá trình migration.
+- New objects encrypt with **fresh DEKs** wrapped under KEK-v2.
+- Old objects still wrapped under KEK-v1 are decrypted by readers.
+- Migration workers rewrap **the same DEKs** from KEK-v1 to v2.
+- App updates replace object ciphertexts under **fresh DEKs** for data rotation.
+- Backups snapshot datasets mid-migration.
 
-### 22.2. Rewrap không phải re-encrypt
+### 22.2. Rewrap is not re-encrypt
 
-- **Rewrap:** DEK không đổi, data ciphertext thường không đổi, nhưng wrapped DEK/key reference thay.
-- **Re-encrypt:** DEK mới và data ciphertext/nonce/tag/AAD-related metadata có thể thay.
-- **KEK rotation:** chỉ chuyển active wrapping key cho new operations, không tự migrate all old envelopes.
+- **Rewrap:** DEK unchanged, data ciphertext typically unchanged; wrapped DEK/key reference updates.
+- **Re-encrypt:** fresh DEK and updated data ciphertext/nonce/tag/AAD metadata.
+- **KEK rotation:** switches active wrapping key for new writes without instantly migrating all old envelopes.
 
-Race khi rewrap và re-encrypt phải được kiểm soát: không cho worker rewrap một old DEK rồi **ghi đè wrapped DEK mới** của object đã re-encrypt.
+Control rewrap-vs-re-encrypt races: stop a migration worker from reading an old DEK, rewrapping it, and **overwriting the newer wrapped DEK** written concurrently by an object re-encryption.
 
 ### 22.3. Optimistic concurrency
 
@@ -1352,65 +1352,65 @@ WHERE tenant_id = :tenant_id
 RETURNING envelope_revision;
 ```
 
-Kết quả **0 rows** có thể là object thay hoặc không tồn tại; migration worker phải đọc lại và retry logic an toàn. **Không overwrite mù quáng**.
+**0 rows** updated means the record changed or disappeared; the migration worker must re-read and handle safely. **Never overwrite blindly.**
 
-### 22.4. Key alias và historical decryption
+### 22.4. Key aliases and historical decryption
 
-Bản ghi lịch sử phải giữ key reference đủ để unwrap đúng key/material version theo semantics provider. Không dùng alias `current` ở read path để tự suy rằng ciphertext cũ luôn dùng key hiện tại.
+Historical records must retain enough key-reference metadata to unwrap exact key/material versions per provider semantics. Never assume `current` on the read path resolves legacy ciphertexts.
 
-### 22.5. Khi KEK bị compromise
+### 22.5. When a KEK is compromised
 
-Rewrap có thể không đủ vì attacker đã có KEK-v1 và wrapped DEKs v1, có thể đã phục hồi plaintext DEK. Cần đánh giá **DEK exposure** và khả năng phải re-encrypt data, không chỉ cập nhật envelope metadata.
+Rewrapping alone may be insufficient if attackers already captured KEK-v1 and v1 wrapped DEKs, potentially recovering plaintext DEKs. Evaluate **DEK exposure** and re-encrypting data rather than just updating envelope wrappers.
 
-## 23. Failure modes: sự cố concurrency thường bị bỏ sót
+## 23. Failure modes: concurrency bugs often missed
 
-| Sự cố | Nguyên nhân | Hậu quả / xử lý |
+| Failure | Cause | Consequence / remediation |
 | --- | --- | --- |
-| Cùng key+IV ở 2 pods | Process-local counter reset | GCM nonce reuse; dừng key, điều tra |
-| Same counter sau restore | Snapshot rollback allocator | Collision với ciphertext cũ; rotate key/fence |
-| 2 regions cùng prefix+range | Split-brain hoặc phân vùng sai | Duplicate nonce, khó phát hiện |
-| `Cipher` instance dùng chung | Mutable state interleaving | Sai AAD/IV/ciphertext, lỗi integrity |
-| `Mac` instance dùng chung | State bị trộn | MAC sai/undefined request association |
-| `Signature` instance dùng chung | Concurrent mutable state | Signature sai, provider exceptions |
-| ECDSA nonce reuse | RNG/provider bug hoặc self-implemented k | Có thể lộ private key |
-| KMS session pool quá nhỏ | In-flight concurrency quá cao | Throttle/latency, queue buildup |
-| HSM session dùng bởi 2 threads | Vi phạm session semantics | Operation state corruption |
-| Key alias rotate trong encrypt | Alias không ghim version | Ciphertext metadata sai key |
-| Decrypt-old key bị xóa sớm | Retention dependency thiếu | Data không thể restore |
-| Stale cached DEK sau revoke | Cache không invalidated | Tiếp tục use ngoài policy |
-| Retry reuse nonce cho input khác | Crypto retry không phân biệt | AEAD security violation |
-| Storage CAS thất bại | Concurrent object write | Nonce đã dùng vẫn phải bỏ, không tái cấp |
-| Wrong tenant cache key | Cache không namespace | Cross-tenant key/data access |
-| Key budget count chỉ trong 1 pod | Thiếu global usage accounting | Vượt invocation/key limits |
-| KMS outage fallback weak key | Availability workaround sai | Keys dễ đoán và mất bảo mật |
-| Audit drop khi overload | Log pipeline throttling | Thiếu evidence, khó điều tra |
-| Worker cũ vẫn hoạt động sau lease | Không có fencing/kill | New use dưới key cũ hoặc range conflict |
-| DR region alias giống production | Key material không tương thích | Decrypt fail hoặc key confusion |
-| Same HKDF info nhiều purpose | Domain separation sai | Dẫn xuất cùng subkey ngoài ý định |
-| HMAC hợp lệ bị phát lại | Không có replay protocol | Duplicate business operation |
-| DB restore và object store lệch mốc | Ciphertext mới + nonce allocator cũ | Có thể trùng nonce sau recovery |
+| Same `key+IV` on 2 pods | Process-local counter reset | GCM nonce reuse; halt key, investigate |
+| Same counter post-restore | Snapshot rolled back allocator | Collides with prior ciphertexts; rotate key/fence |
+| 2 regions share prefix+range | Split-brain or bad partitioning | Duplicate nonces, hard to spot |
+| Shared `Cipher` instance | Mutable state interleaving | Wrong AAD/IV/ciphertext, integrity errors |
+| Shared `Mac` instance | Corrupted state | Bad MACs / crossed request association |
+| Shared `Signature` instance | Concurrent mutable state | Invalid signatures, provider errors |
+| ECDSA nonce reuse | RNG/provider bug or custom `k` | Private key recovery risk |
+| Undersized KMS session pool | High in-flight concurrency | Throttling/latency, queue pileups |
+| 1 HSM session shared by 2 threads | Violates session rules | Corrupted operation state |
+| Key alias rotates mid-encrypt | Unpinned version | Ciphertext metadata records wrong key |
+| Decrypt-old key deleted too early | Missing retention dependencies | Data unrecoverable |
+| Stale cached DEK post-revoke | Cache not invalidated | Usage persists out of policy |
+| Retry reuses nonce for new input | Crypto retry conflated | AEAD security violation |
+| Storage CAS fails | Concurrent object write | Burn consumed nonce; never reissue |
+| Wrong tenant cache key | Un-namespaced cache | Cross-tenant key/data access |
+| Key budget counted in 1 pod | Missing global accounting | Breaches invocation/key limits |
+| Weak fallback key during KMS outage | Misguided availability hack | Guessable keys, broken security |
+| Audits dropped under load | Logging backpressure | Blind spots during investigation |
+| Stale worker runs post-lease | Missing fencing/kill | Writes under old key or colliding ranges |
+| DR alias matches production name | Incompatible key material | Decryption fails or key confusion |
+| Identical HKDF `info` across purposes | Broken domain separation | Same subkey derived unintentionally |
+| Valid HMAC replayed | Missing replay protocol | Duplicate business actions |
+| DB restore out of sync with object store | New ciphertexts vs. old allocator | Post-recovery nonce collisions |
 
 
-## 24. Case study: ba vùng cùng mã hóa hóa đơn bằng một DEK
+## 24. Case study: three regions encrypting invoices with one DEK
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Một nền tảng SaaS dùng **InvoiceEncryptionService** với ba vùng triển khai:
+A SaaS platform deploys **InvoiceEncryptionService** across three regions:
 
-- **Region A:** 12 pods chạy Java 17.
-- **Region B:** 10 pods và một batch job xử lý lưu lượng đêm.
-- **Region C:** môi trường DR, thỉnh thoảng được kích hoạt để xử lý.
-- **KMS:** giữ KEK, bảo vệ DEK của hệ thống.
-- **Object storage:** lưu ciphertext hóa đơn.
-- **PostgreSQL:** lưu object metadata và nonce allocation state.
-- **SOC:** theo dõi IAM/key usage và sự cố.
+- **Region A:** 12 pods running Java 17.
+- **Region B:** 10 pods plus a nightly batch worker.
+- **Region C:** DR environment activated occasionally.
+- **KMS:** holds KEK protecting the system's DEK.
+- **Object storage:** stores encrypted invoices.
+- **PostgreSQL:** stores object metadata and nonce allocation state.
+- **SOC:** monitors IAM/key usage and incidents.
 
-Để giảm số lượt gọi KMS, team quyết định **một DEK AES-256 dùng cho tất cả các hóa đơn trong tháng**.
+To save KMS calls, the team picks **one AES-256 DEK for the entire month's invoices**.
 
-Mỗi pod thực hiện:
+Each pod runs:
 
 ```java
-// MÃ SAI trong multi-pod shared-DEK design:
+// WRONG CODE in a multi-pod shared-DEK design:
 private final java.util.concurrent.atomic.AtomicLong counter =
     new java.util.concurrent.atomic.AtomicLong(0L);
 
@@ -1420,13 +1420,13 @@ byte[] nonce = java.nio.ByteBuffer.allocate(12)
     .array();
 ```
 
-Đoạn mã có vẻ **thread-safe** trong một JVM. Nhưng tất cả 22 pods cùng dùng fixed field và counter ban đầu 0. Hệ thống tạo **nhiều ciphertext dưới cùng DEK+nonce** ngay ở phút đầu triển khai.
+The code looks **thread-safe** in one JVM. Yet all 22 pods share the fixed field and start at counter 0, emitting **colliding `(DEK, nonce)` ciphertexts** within the first minute of deployment.
 
-### 24.2. Phân tích nguyên nhân
+### 24.2. Root-cause analysis
 
 ```mermaid
 flowchart TD
-    A["Shared DEK AES-256 across regions"] --> B["Each pod uses local AtomicLong"]
+    A["Shared AES-256 DEK across regions"] --> B["Each pod uses local AtomicLong"]
     B --> C["Same fixed field + starting counter"]
     C --> D["Duplicate IVs under same key"]
     D --> E["GCM confidentiality/integrity risk"]
@@ -1436,473 +1436,473 @@ flowchart TD
     I --> D
 ```
 
-Các nguyên nhân đồng thời:
+Contributing factors:
 
-1. Thiết kế cấp phát nonce chỉ xét **thread safety**, không xét global uniqueness.
-2. Không có canonical **actual key material ID + nonce domain**.
-3. Cùng prefix cố định được dùng bởi mọi pod.
-4. Counter khởi tạo lại sau restart.
-5. Không có global invocation budget hoặc anti-rollback checkpoint.
-6. Unit test chạy một JVM nên không bộc lộ race giữa pods/regions.
-7. KMS/HSM bảo vệ KEK không kiểm soát nonce của **application-level AES-GCM**.
+1. Nonce design verified **thread safety** while ignoring global uniqueness.
+2. No canonical **actual key material ID + nonce domain**.
+3. Identical hardcoded prefix used by every pod.
+4. Counter resets on every restart.
+5. No global invocation budget or anti-rollback checkpoint.
+6. Single-JVM unit tests hid multi-pod/multi-region races.
+7. KMS/HSM protecting the KEK never sees **application-level AES-GCM nonces**.
 
-### 24.3. Hai phương án sửa
+### 24.3. Two remediation options
 
-**Phương án A — DEK riêng cho mỗi hóa đơn.**
+**Option A — Per-invoice DEK.**
 
-- Mỗi encryption object có DEK được sinh từ KMS/CSPRNG.
-- DEK plaintext chỉ tồn tại ngắn hạn trong app.
-- Dữ liệu dùng AES-GCM với IV đúng profile, không dùng lại DEK cho object khác.
-- Wrapped DEK lưu cạnh ciphertext, key ID/version và AAD schema.
-- KMS grants và rate limits phù hợp workload.
-- Không có một **global DEK** dùng trên toàn bộ fleet.
+- Every encrypted object gets its own DEK from KMS/CSPRNG.
+- Plaintext DEKs live transiently in app memory.
+- Data uses AES-GCM with profile-compliant IVs, never reusing that DEK across objects.
+- Wrapped DEK stores alongside ciphertext, key ID/version, and AAD schema.
+- KMS grants and rate limits match workload scale.
+- No **fleet-wide global DEK**.
 
-Phương án này dễ giảm nonce coordination complexity và blast radius, đổi lại **chi phí KMS, metadata và backup/restore dependencies**.
+This reduces nonce coordination complexity and blast radius, trading off **KMS cost, metadata size, and backup/restore dependency tracking**.
 
-**Phương án B — shared DEK với global durable nonce allocation.**
+**Option B — Shared DEK with global durable nonce allocation.**
 
-- Mọi workers dùng cùng actual key material phải lấy **IV từ allocator được thẩm định**.
-- Một strong-consistency counter service hoặc các fixed-field/range partitions disjoint.
-- Range reservation bền vững trước encrypt.
-- Key version ghim cùng allocator domain.
-- Quota/cryptoperiod và early rotation theo tổng workload.
-- Fencing stale workers, DR anti-rollback và audit.
-- Không cấp lại counters dù retry/CAS fail.
+- All workers sharing actual key material fetch **IVs from a vetted allocator**.
+- Use a strongly consistent counter service or proven disjoint fixed-field/range partitions.
+- Commit range reservations durably prior to encryption.
+- Pin key versions directly to allocator domains.
+- Track global quotas/cryptoperiods and early rotation.
+- Enforce stale-worker fencing, DR anti-rollback, and auditing.
+- Never reissue counters after retries or CAS failures.
 
-Phương án B phức tạp hơn và phải được đánh giá kỹ ở các tình huống active-active regions, split-brain và rollback.
+Option B is much harder and demands careful validation for active-active regions, split-brains, and rollbacks.
 
-### 24.4. Quyết định của nhóm
+### 24.4. Team decision
 
-Team chọn **DEK per invoice** cho dữ liệu restricted, dùng KMS GenerateDataKey theo provider policy. Hệ thống vẫn duy trì quota và kiểm tra nonce vì mỗi file có thể có nhiều encrypted chunks; với file lớn, nhóm dùng một **authenticated chunking format được review**, chứ không chia plaintext thành chunks và gọi GCM dưới cùng nonce.
+The team adopts **per-invoice DEKs** for restricted data via KMS `GenerateDataKey` per provider policy. They retain quotas and nonce checks because large files can span multiple chunks; for multi-chunk files, they adopt a **reviewed authenticated chunking format** rather than calling GCM across chunks under one nonce.
 
-Đối với một số batch ETL nội bộ, team dùng DEK per batch nhỏ với nonce counter allocator đã kiểm thử và **quota** riêng. Không dùng lại DEK batch cho hóa đơn online.
+For internal ETL batches, they adopt small per-batch DEKs with a tested nonce counter allocator and dedicated **quotas**, never reusing batch DEKs for online invoices.
 
-### 24.5. Thử nghiệm sau thay đổi
+### 24.5. Post-change verification
 
-- Chạy 50, 100 và 500 đồng thời encryptions trên **cùng JVM**.
-- Chạy nhiều pods trên staging với cùng key version.
-- Mô phỏng crash giữa `reserve counter` và `encrypt`.
-- Mô phỏng DB failover khi một worker còn giữ range.
-- Restore DB snapshot cũ trong khi object store còn ciphertext mới.
-- Mô phỏng alias KEK/DEK rotation giữa 10.000 requests.
-- Tắt/revoke grants giữa đang xử lý.
-- Gây KMS throttling và session exhaustion.
-- Verify ciphertext/nonce/keyRef/AAD đúng từng object.
-- Tìm raw DEK trong logs, traces, crash artifacts theo quy trình phù hợp.
-- Rà usage budgets/counters across all regions.
+- Run 50, 100, and 500 concurrent encryptions inside **one JVM**.
+- Run multiple staging pods sharing one key version.
+- Simulate crashes between `reserve counter` and `encrypt`.
+- Simulate DB failovers while a worker holds a leased range.
+- Restore stale DB snapshots alongside newer object-store ciphertexts.
+- Simulate KEK/DEK alias rotation mid-flight across 10,000 requests.
+- Revoke/disable grants mid-processing.
+- Induce KMS throttling and session exhaustion.
+- Verify ciphertext/nonce/keyRef/AAD accuracy per object.
+- Scan logs, traces, and crash artifacts for raw DEKs per security procedure.
+- Reconcile usage budgets/counters across all regions.
 
-### 24.6. Rủi ro còn lại
+### 24.6. Residual risks
 
-DEK per object giảm blast radius nhưng không loại trừ:
+Per-object DEKs shrink blast radius without eliminating:
 
-- App runtime compromise.
-- KMS role quá rộng.
-- Lỗi authorization tenant/object.
-- DEK lộ qua log/heap.
-- Nonce reuse trong streaming/chunking của cùng object.
-- Key availability khi KMS/DR region bị lỗi.
-- Old backups cần unwrap qua retired KEK.
+- App runtime compromises.
+- Overly broad KMS roles.
+- Tenant/object authorization bugs.
+- DEKs leaked via logs/heap dumps.
+- Nonce reuse inside single-object streaming/chunking.
+- Key availability failures during KMS/DR outages.
+- Old backups needing legacy KEK unwraps.
 
-**Kết luận:** Concurrent encryption phải được đánh giá ở **quy mô toàn hệ thống**, không chỉ trong một thread-safe Java class.
+**Conclusion:** Concurrent encryption must be evaluated **system-wide**, not just inside a thread-safe Java class.
 
-## 25. Incident response khi nghi ngờ nonce/key reuse
+## 25. Incident response for suspected nonce/key reuse
 
-### 25.1. Tín hiệu cảnh báo
+### 25.1. Warning signals
 
-- Hai encryption events có **cùng actual key identity và IV**.
-- Một allocator quay lại `next_counter` sau restore.
-- Một pod restart tạo lại chuỗi nonces cũ.
-- Cùng fixed field/range được gán cho hai regions.
-- Usage count vượt cryptoperiod/limit.
-- AAD/ciphertext/metadata không khớp sau retry.
-- Nhiều AEAD tag failures bất thường.
-- KMS/HSM grants/keys bị thay ngoài approval.
-- Bằng chứng plaintext DEK đã xuất vào logs hoặc cache ngoài policy.
-- Ký ECDSA với dấu hiệu reuse nonce/provider RNG bug.
+- Two encryption events sharing **actual key identity and IV**.
+- An allocator's `next_counter` regressing post-restore.
+- Pod restarts re-emitting past nonce sequences.
+- Duplicate fixed fields/ranges assigned across two regions.
+- Usage counts exceeding cryptoperiods/limits.
+- Mismatched AAD/ciphertext/metadata after retries.
+- Spikes in AEAD tag failures.
+- Unauthorized changes to KMS/HSM grants/keys.
+- Evidence of plaintext DEKs in logs or out-of-policy caches.
+- ECDSA signing showing nonce reuse or provider RNG bugs.
 
-### 25.2. Trình tự phản ứng
+### 25.2. Response sequence
 
 ```mermaid
 flowchart TD
-    A["Phát hiện trùng nonce / key use sai"] --> B["Bảo toàn evidence + scope"]
-    B --> C["Dừng new encryption dưới affected key"]
-    C --> D["Khoanh vùng keyRef/version, tenants, objects, regions"]
-    D --> E["Xác minh allocator, snapshots, KMS/IAM, logs"]
-    E --> F["Sửa nguyên nhân và thiết lập nonce domain an toàn"]
-    F --> G["Sinh actual key material mới"]
-    G --> H["Re-encrypt affected data theo risk assessment"]
-    H --> I["Restore tests, key inventory và monitoring"]
-    I --> J["Owner/SOC sign-off và notification nếu cần"]
+    A["Duplicate nonce / key misuse detected"] --> B["Preserve evidence + scope"]
+    B --> C["Halt new encryption on affected key"]
+    C --> D["Scope keyRef/version, tenants, objects, regions"]
+    D --> E["Inspect allocator, snapshots, KMS/IAM, logs"]
+    E --> F["Fix root cause & establish safe nonce domain"]
+    F --> G["Generate fresh actual key material"]
+    G --> H["Re-encrypt affected data per risk assessment"]
+    H --> I["Restore tests, key inventory, & monitoring"]
+    I --> J["Owner/SOC sign-off & notifications if required"]
 ```
 
-### 25.3. Không chỉ “reset counter”
+### 25.3. Never just "reset the counter"
 
-Nếu phát hiện GCM nonce collision, **reset counter về 0** làm tình hình tệ hơn. Chỉ tăng counter lên một số tùy ý cũng **không chứng minh** nó lớn hơn mọi giá trị đã dùng trên các regions/backups.
+When a GCM nonce collision occurs, **resetting the counter to 0** makes things worse. Bumping the counter to an arbitrary number also **fails to prove** it exceeds all values emitted across regions/backups.
 
-Các lựa chọn cần được review:
+Actions to review:
 
-- **Ngừng dùng affected key cho new encryption**.
-- Xác định high-water mark/tập invocations đã xảy ra nếu có evidence.
-- **Tạo actual DEK mới** và binding nonce domain mới.
-- Đánh giá confidentiality/integrity impact của ciphertext tạo trong khoảng lỗi.
-- Re-encrypt/migrate dữ liệu còn kiểm soát với key mới khi cần.
-- Giữ khả năng decrypt lịch sử theo retention **có kiểm soát**, không coi dữ liệu cũ tự trở lại an toàn.
-- Kiểm tra log/backup/copies do attacker có thể đã lấy.
+- **Stop new encryption under the affected key**.
+- Establish the high-watermark/set of executed invocations where evidence exists.
+- **Create a genuinely fresh DEK** bound to a clean nonce domain.
+- Assess confidentiality/integrity impact on ciphertexts created in the fault window.
+- Re-encrypt/migrate accessible data under the new key where required.
+- Retain controlled historical decrypt within retention rather than pretending old ciphertexts turned safe again.
+- Inspect logs/backups/copies an attacker might have exfiltrated.
 
-### 25.4. Lỗi cryptographic đã xảy ra không đảo ngược được
+### 25.4. Cryptographic exposure cannot be undone retroactively
 
-Nếu attacker từng có ciphertext của nhiều messages dưới cùng key+nonce, việc sửa allocator hôm nay **không làm những ciphertext cũ trở nên bí mật lại**. Cần phân tích mức độ phơi lộ và các nghĩa vụ thông báo theo luật, hợp đồng và security policy.
+If an attacker captured multiple ciphertexts under one `(key, nonce)`, fixing the allocator today **does not restore secrecy to those past ciphertexts**. Assess exposure scope and legal/contractual/policy notification duties.
 
-### 25.5. Khi signing key có nguy cơ bị lộ do ECDSA nonce reuse
+### 25.5. When ECDSA nonce reuse risks exposing a signing key
 
-Không chỉ re-sign documents bằng **cùng private key có nguy cơ lộ**. Cần:
+Never just re-sign documents with **the potentially exposed private key**. Instead:
 
-- Dừng key use, điều tra provider/RNG.
-- Đánh giá whether private key material có thể bị suy ra.
-- Rotate/revoke signing key/certificate theo trust model.
-- Rà chữ ký và hệ thống phụ thuộc.
-- Sửa nguyên nhân trước khi phát hành key/signature mới.
-- Kiểm tra audit, chain of trust, notification và lưu trữ lịch sử.
+- Stop using the key and inspect provider/RNG health.
+- Assess whether private key material could have been derived.
+- Rotate/revoke the signing key/certificate per trust model.
+- Audit issued signatures and relying systems.
+- Fix the root cause before issuing new keys/signatures.
+- Update audits, trust chains, notifications, and archival records.
 
-## 26. Runbook triển khai an toàn cho shared-key concurrency
+## 26. Safe deployment runbook for shared-key concurrency
 
-### 26.1. Trước khi triển khai
+### 26.1. Before deployment
 
-1. Xác định data asset, key owner, key purpose và mức nhạy cảm.
-2. Chọn algorithm/mode; ưu tiên AEAD đúng policy.
-3. Quyết định có thực sự cần **shared DEK** hay dùng per-object DEK.
-4. Nếu shared DEK, viết **nonce allocation invariants** thành tài liệu reviewable.
-5. Định danh **actual key material version**, không chỉ alias.
-6. Thiết kế strong-consistency state, DR anti-rollback và fencing.
-7. Đặt usage limits và cryptoperiod với global counters/thresholds.
-8. Đảm bảo `Cipher/Mac/Signature` per-operation isolation.
-9. Kiểm tra HSM/KMS session/operation semantics và quotas.
-10. Thiết kế business authorization trước key use và audit không lộ secrets.
-11. Định nghĩa retry/idempotency cho crypto operations vs storage writes.
-12. Thiết kế rotation/retired-key policy và historical decrypt.
-13. Test backup/restore cả key availability và nonce state.
-14. Thu thập approval theo key/risk policy.
+1. Identify data asset, key owner, key purpose, and sensitivity tier.
+2. Select algorithm/mode; prefer policy-approved AEAD.
+3. Decide whether a **shared DEK** is truly needed over per-object DEKs.
+4. For shared DEKs, document reviewable **nonce allocation invariants**.
+5. Identify keys by **actual key material version**, never just aliases.
+6. Engineer strongly consistent state, DR anti-rollback, and fencing.
+7. Configure global usage limits and cryptoperiod thresholds.
+8. Ensure per-operation isolation of `Cipher`/`Mac`/`Signature`.
+9. Verify HSM/KMS session/operation semantics and quotas.
+10. Enforce business authorization prior to key use and secret-free auditing.
+11. Separate crypto retries from storage-write idempotency.
+12. Define rotation/retired-key policies and historical decryption.
+13. Test backup/restore for both key availability and nonce state.
+14. Obtain approvals per key/risk policy.
 
-### 26.2. Khi rollout
+### 26.2. During rollout
 
-- Bắt đầu ở staging với **nhiều workers và key scopes thực tế**.
-- Dùng canary, theo dõi allocator monotonicity và key usage budget.
-- So sánh `keyRef/version` của actual encryption với envelope metadata.
-- Giới hạn in-flight requests trong những KMS/HSM operations đắt.
-- Kiểm tra không có stale workers sau key rotation.
-- Không cho new writers khởi động nếu allocator/registry không healthy.
-- Gắn alarms cho nonce allocation errors, budget threshold và invalid AEAD tags.
-- Không tự bật insecure fallback khi canary gặp KMS throttling.
+- Start in staging with **realistic multi-worker load and key scopes**.
+- Canary release while monitoring allocator monotonicity and key usage budgets.
+- Verify recorded envelope `keyRef`/version matches actual encryption keys.
+- Bound in-flight concurrency for expensive KMS/HSM operations.
+- Confirm zero stale writers linger after rotation.
+- Block new writers from starting if the allocator/registry is unhealthy.
+- Configure alarms for nonce allocation errors, budget thresholds, and bad AEAD tags.
+- Never toggle insecure fallbacks when a canary hits KMS throttling.
 
-### 26.3. Sau rollout
+### 26.3. After rollout
 
-- Đối soát total encryption operations, reserved counters và ciphertext objects.
-- Kiểm tra alerts và invalid key version errors.
-- Rà KMS grants, HSM sessions và cache TTL.
-- Kiểm thử restart và failover có kiểm soát.
-- Đảm bảo old key versions vẫn decrypt được theo retention.
-- Review findings/unknown dependencies và cập nhật key inventory.
-- Diễn tập emergency revoke/rotate/DR với owner và SOC.
+- Reconcile total encryption operations, reserved counters, and stored ciphertexts.
+- Monitor alerts and unknown key version errors.
+- Review KMS grants, HSM sessions, and cache TTLs.
+- Run controlled restart and failover tests.
+- Confirm old key versions still decrypt per retention.
+- Review findings/unknown dependencies and update key inventory.
+- Rehearse emergency revoke/rotate/DR drills with owners and SOC.
 
-### 26.4. Rollback deployment không đồng nghĩa rollback key state
+### 26.4. Code rollback must never roll back key state
 
-Code có thể rollback về version cũ, nhưng **nonce counters, key material, cryptoperiod và encryption versions không được rollback** một cách vô điều kiện.
+Code can roll back to an older release, yet **nonce counters, key material, cryptoperiods, and encryption versions must never roll back blindly**.
 
-Nếu application release cũ không hiểu key version/nonce protocol mới, có thể **không được phép rollback release đó** cho tới khi có compatibility plan. Không hi sinh cryptographic uniqueness chỉ để nhanh chóng khôi phục throughput.
+If an old release cannot parse a newer key version or nonce protocol, **block rolling back to that release** until a compatibility plan exists. Never sacrifice cryptographic uniqueness just to restore throughput quickly.
 
-## 27. Checklist đánh giá Concurrent key use
+## 27. Checklist for evaluating concurrent key use
 
-| Hạng mục | Câu hỏi kiểm tra | Bằng chứng |
+| Item | Verification question | Evidence |
 | --- | --- | --- |
-| **Key purpose** | Key dùng AES-GCM, HMAC, Sign hay Wrap? | Algorithm/use policy |
-| **Actual key identity** | Có ghim material version không? | KeyBinding + envelope metadata |
-| **Crypto state** | `Cipher/Mac/Signature` per operation? | Code review/concurrency tests |
-| **Nonce uniqueness** | Có đảm bảo across all workers? | IV allocation design/invariants |
-| **Fixed-field ownership** | Prefixes có độc lập và không trùng? | Provisioning registry/leases |
-| **Counter durability** | Reservation commit trước encryption? | Transaction tests |
-| **Range leasing** | Crash có tái cấp gaps/ranges không? | Fault-injection evidence |
-| **Fencing** | Stale workers bị ngăn sau lease/rotation? | Split-brain tests |
-| **DR rollback** | Counter/high-water mark không lùi? | Restore/failover tests |
-| **Usage budget** | Tổng invocations/bytes được kiểm soát? | Global metrics/quota policy |
-| **Key rotation** | Encrypt-new và decrypt-old tách rõ? | Cutover runbook |
-| **Alias** | Alias chỉ chọn key mới, không thay identity lịch sử? | Format/version tests |
-| **Cache** | TTL/scope/invalidation theo revocation? | Cache policy |
-| **Authorization** | Kiểm tra principal+tenant+object trước key use? | Negative tests |
-| **KMS grants** | Wrap/Unwrap/Decrypt/Sign phân quyền? | IAM policy review |
-| **HSM sessions** | Tuân provider thread/session semantics? | Provider integration tests |
-| **Rate limiting** | Không để tenant chiếm hết slots/quotas? | Load tests/metrics |
-| **Retry** | Không reuse key+nonce cho input khác? | Idempotency tests |
-| **Storage atomicity** | KeyRef+IV+CT/tag cùng revision? | DB transaction/CAS tests |
-| **AEAD tags** | Không trả plaintext khi verification fail? | Tampering tests |
-| **No raw key logging** | Key material có bị log/cache bất hợp lệ? | DLP/log review |
-| **Audit** | Có key-use events/exception visibility? | SOC dashboards |
-| **Incident response** | Có runbook nonce collision/key compromise? | Exercised playbook |
-| **Backup** | Restore decrypt cũ, encrypt mới an toàn? | DR evidence |
-| **Ownership** | Có owner, cryptoperiod và exception approvals? | Key inventory/RACI |
+| **Key purpose** | Is key scoped to AES-GCM, HMAC, Sign, or Wrap? | Algorithm/use policy |
+| **Actual key identity** | Are material versions pinned? | KeyBinding + envelope metadata |
+| **Crypto state** | `Cipher`/`Mac`/`Signature` per operation? | Code review / concurrency tests |
+| **Nonce uniqueness** | Guaranteed across all workers? | IV allocation design/invariants |
+| **Fixed-field ownership** | Prefixes independent and disjoint? | Provisioning registry/leases |
+| **Counter durability** | Reservations committed before encryption? | Transaction tests |
+| **Range leasing** | Crashes never reissue gaps/ranges? | Fault-injection evidence |
+| **Fencing** | Stale workers blocked post-lease/rotation? | Split-brain tests |
+| **DR rollback** | Counters/high-watermarks never regress? | Restore/failover tests |
+| **Usage budget** | Total invocations/bytes bounded? | Global metrics/quota policy |
+| **Key rotation** | Encrypt-new and decrypt-old cleanly split? | Cutover runbook |
+| **Alias** | Aliases select new keys only, never historical IDs? | Format/version tests |
+| **Cache** | TTL/scope/invalidation aligned with revocation? | Cache policy |
+| **Authorization** | Principal+tenant+object checked pre-key-use? | Negative tests |
+| **KMS grants** | Wrap/Unwrap/Decrypt/Sign scoped? | IAM policy review |
+| **HSM sessions** | Honors provider thread/session semantics? | Provider integration tests |
+| **Rate limiting** | One tenant cannot exhaust shared slots/quotas? | Load tests/metrics |
+| **Retries** | Never reuse key+nonce for modified input? | Idempotency tests |
+| **Storage atomicity** | KeyRef+IV+CT/tag share one revision? | DB transaction/CAS tests |
+| **AEAD tags** | Zero plaintext released on failed verification? | Tampering tests |
+| **No raw key logging** | Key material absent from logs/unsafe caches? | DLP/log review |
+| **Audit** | Key-use events and exceptions visible? | SOC dashboards |
+| **Incident response** | Runbooks ready for nonce collision/compromise? | Exercised playbook |
+| **Backup** | Restores decrypt old data and encrypt new safely? | DR evidence |
+| **Ownership** | Owners, cryptoperiods, and exception approvals tracked? | Key inventory/RACI |
 
-## 28. Negative tests cho nhiều luồng và hệ thống phân tán
+## 28. Negative tests for multi-threaded and distributed systems
 
-Các test này cần được thực hiện trong môi trường **test cô lập**, không phải bằng production key material hoặc tạo hàng loạt ciphertext nhạy cảm cho mục đích thống kê.
+Run these inside **isolated test environments**, never using production key material or generating masses of sensitive ciphertexts solely for testing.
 
-| Test | Mô phỏng | Kết quả mong đợi |
+| Test | Simulation | Expected result |
 | --- | --- | --- |
-| 100 threads, một JVM | Calls dùng cùng DEK và allocator hợp lệ | Không dùng chung mutable `Cipher`, nonce unique |
-| 20 pods, một DEK | Mỗi pod encrypt song song | Không trùng IV under same key |
-| Process restart | Reset volatile memory | Nonce allocator không quay lại state cũ |
-| VM snapshot clone | Clone RNG/counter state | Fail closed hoặc nonce domains/key material độc lập |
-| DR snapshot rollback | Restore allocator state cũ | Chặn new use under affected key hoặc reconcile high-water |
-| Multi-region split-brain | Hai writers độc lập | Không có overlapping fixed fields/ranges |
-| Lease expiry | Worker cũ tiếp tục chạy | Fencing/ownership ngăn conflict |
-| Range reservation crash | Crash sau commit, trước use | Unused counters không được tái cấp |
-| DB rollback | Encrypt trước khi reservation commit | Test phải phát hiện violation; design ngăn |
-| Counter overflow | Đạt threshold/limit | Từ chối cấp, rotate key |
-| Key alias rotation | Alias đổi khi nhiều requests đang encrypt | Actual key version được ghi chính xác |
-| Strict cutoff | Disable v1 khi workers cached v1 | Không new use trái policy |
-| Historical decrypt | Object v1 sau khi v2 active | Dùng đúng historical key |
-| Cache wrong tenant | Cache key không namespace | Từ chối cross-tenant |
-| HSM session contention | Share một session sai | Test phát hiện, dùng đúng session pool |
-| KMS throttling | Quota/busy responses | Backoff/fail closed, không weak fallback |
-| Partial storage write | Ciphertext commit trước metadata | Atomic operation chặn |
-| CAS conflict | Two writers update same object | Không overwrite, nonce đã dùng không tái cấp |
-| Retry after timeout | Không rõ commit đã xảy ra | Idempotency đúng, không reuse IV cho input khác |
-| Data AAD mismatch | Đổi tenant/object/version | AEAD verification fail |
-| GCM tag tampering | Đảo byte ciphertext/tag | Không trả plaintext |
-| ECDSA signer concurrency | Many signatures under same key | Provider tạo nonce đúng, no mutable state reuse |
-| HMAC replay | Phát lại request+MAC hợp lệ | Protocol replay cache/sequence từ chối khi yêu cầu |
-| KMS role revoke | Tắt quyền decrypt khi nhiều calls | Future authorized use bị chặn theo semantics |
-| Logging pressure | Load test và debug on | Không raw keys trong logs/traces |
-| Audit backpressure | Logging pipeline overload | Phát hiện audit gap, không lặng lẽ báo đủ evidence |
-| Old key deletion | Backup vẫn còn v1 ciphertext | Retirement gate chặn destroy |
-| Provider drift | Upgrade JDK/HSM client | Revalidate thread/session and algorithm profile |
-| Mixed key version | Metadata v2 nhưng ciphertext dùng v1 | Detect integrity/format error, investigate |
+| 100 threads, one JVM | Calls sharing DEK + valid allocator | No shared mutable `Cipher`; unique nonces |
+| 20 pods, one DEK | Parallel pod encryption | Zero duplicate IVs under same key |
+| Process restart | Volatile memory cleared | Nonce allocator never regresses |
+| VM snapshot clone | Cloned RNG/counter state | Fails closed or maintains independent nonce domains/keys |
+| DR snapshot rollback | Stale allocator state restored | Blocks new use on affected key or reconciles high-water |
+| Multi-region split-brain | Two independent writers | No overlapping fixed fields/ranges |
+| Lease expiry | Stale worker continues | Fencing/ownership blocks conflict |
+| Range reservation crash | Crash post-commit, pre-use | Unused counters never reissued |
+| DB rollback | Encrypt runs before reservation commit | Test catches flaw; design forbids it |
+| Counter overflow | Reaches threshold/limit | Denies allocation, triggers rotation |
+| Key alias rotation | Alias flips mid-concurrent Encrypts | Actual key version stored accurately |
+| Strict cutoff | Disable v1 while workers cached v1 | No out-of-policy new use |
+| Historical decrypt | v1 object read after v2 active | Uses exact historical key |
+| Cache wrong tenant | Un-namespaced cache key | Cross-tenant access denied |
+| HSM session contention | Improperly shared session | Detected and corrected via session pool |
+| KMS throttling | Quota/busy responses | Backoff/fail closed; no weak fallback |
+| Partial storage write | Ciphertext committed before metadata | Atomic operations prevent split writes |
+| CAS conflict | Two writers update same object | No blind overwrite; used nonce never reissued |
+| Retry after timeout | Commit outcome uncertain | Proper idempotency; never reuses IV for new input |
+| Data AAD mismatch | Altered tenant/object/version | AEAD verification fails |
+| GCM tag tampering | Flipped ciphertext/tag byte | Zero plaintext returned |
+| ECDSA signer concurrency | Concurrent signatures under one key | Provider emits safe nonces; no mutable state sharing |
+| HMAC replay | Replayed valid request+MAC | Protocol replay cache/sequence rejects as required |
+| KMS role revoke | Decrypt permission revoked mid-load | Future authorized use blocked per semantics |
+| Logging pressure | Load test with debug enabled | Zero raw keys in logs/traces |
+| Audit backpressure | Logging pipeline overloaded | Detects audit gaps rather than falsely reporting PASS |
+| Old key deletion | Backup still holds v1 ciphertexts | Retirement gate blocks destruction |
+| Provider drift | Upgraded JDK/HSM client | Revalidates thread/session and algorithm profiles |
+| Mixed key version | Metadata says v2, ciphertext uses v1 | Detects integrity/format error, triggers investigation |
 
-### 28.1. Kiểm thử không trùng IV chưa chứng minh toàn bộ an toàn
+### 28.1. Observing zero IV collisions does not prove full security
 
-Việc không tìm thấy nonce collision trong một triệu thử nghiệm **không chứng minh** hệ thống an toàn khi failover sau ba năm, khi active-active regions split-brain hoặc khi các workers bypass allocator.
+Seeing zero nonce collisions across a million test runs **does not prove** safety during a failover three years later, an active-active split-brain, or a worker bypassing the allocator.
 
-Cần phối hợp:
+Combine:
 
-- Design invariants có thể review.
+- Reviewable design invariants.
 - Provider/algorithm assurance.
 - Deterministic model-based/fault-injection tests.
-- Khôi phục từ snapshots cũ.
-- Permissions/race/rotation tests.
-- Code review của key identity + nonce allocation.
-- Monitoring key-use budgets và incident controls.
+- Restores from stale snapshots.
+- Permission/race/rotation tests.
+- Code reviews of key identity + nonce allocation.
+- Monitoring of key-use budgets and incident controls.
 
-### 28.2. Sử dụng công cụ concurrency đúng mục đích
+### 28.2. Match concurrency tools to the exact goal
 
-Load test, race detectors, stress testing và chaos engineering có thể phát hiện **thread/synchronization bugs**. Nhưng chúng không thay chứng minh **global cryptographic uniqueness**. Các bất biến phải được thể hiện bằng state machine, allocator contract, DB constraints/transactions và deployment topology phù hợp.
+Load tests, race detectors, stress tests, and chaos engineering uncover **thread/synchronization bugs**, yet cannot prove **global cryptographic uniqueness**. Express invariants in state machines, allocator contracts, DB constraints/transactions, and deployment topology.
 
-### 28.3. Không dùng production key để kiểm thử collision
+### 28.3. Never use production keys for collision testing
 
-Không ghi hàng triệu DEK/nonce/ciphertexts production ra CSV để kiểm tra. Có thể dùng key test riêng trong môi trường cô lập, synthetic payloads, metrics không bí mật và audit theo quyền.
+Never dump millions of production DEKs/nonces/ciphertexts to CSV to check for duplicates. Use dedicated test keys in isolated environments, synthetic payloads, secret-free metrics, and access-controlled audits.
 
-## 29. Bài tập tình huống và thiết kế
+## 29. Scenario and design exercises
 
-### 29.1. Tình huống A — shared key cho 10 pods
+### 29.1. Scenario A — shared key across 10 pods
 
-Mười pods dùng cùng DEK, mỗi pod có `AtomicLong(0)` và một IV prefix cố định. Hãy chỉ ra **ít nhất ba vi phạm** và đề xuất một phương án mới.
+Ten pods share one DEK, each holding `AtomicLong(0)` and a fixed IV prefix. Identify **at least three violations** and propose a redesign.
 
-**Gợi ý:** Counter trùng across pods/restart, prefix không phân vùng, không có global quota. Cân nhắc DEK per object hoặc durable allocator/range partition với version/fencing.
+**Hint:** Colliding counters across pods/restarts, unpartitioned prefix, missing global quota. Consider per-object DEKs or a durable allocator/range partition with versioning/fencing.
 
-### 29.2. Tình huống B — zero downtime rotation
+### 29.2. Scenario B — zero-downtime rotation
 
-Key v1 được chuyển sang decrypt-only, trong khi 5.000 requests đã lấy plaintext key v1 từ cache. Chủ sở hữu yêu cầu **không có encrypt-new nào dưới v1 sau cutoff**. Thiết kế cần gì?
+Key v1 transitions to decrypt-only while 5,000 in-flight requests hold cached plaintext key v1. The owner mandates **zero new encrypts under v1 post-cutoff**. What does the design need?
 
-**Gợi ý:** Admission gate/fencing, cache invalidation, boundary thực thi quyền per operation, drain/abort inflight requests theo policy và audit; đổi alias không đủ.
+**Hint:** Admission gate/fencing, cache invalidation, per-operation enforcement boundaries, draining/aborting in-flight requests per policy, and auditing—changing an alias alone fails.
 
-### 29.3. Tình huống C — khôi phục sau snapshot
+### 29.3. Scenario C — post-snapshot recovery
 
-Object storage đã có ciphertext với counter đến 90.000, nhưng DB allocator restore về 60.000. Bạn có thể cho phép encrypt tiếp bằng same key không?
+Object storage holds ciphertexts up to counter 90,000, while the DB allocator restores back to 60,000. May the system resume encrypting under the same key?
 
-**Gợi ý:** Không khi chưa chứng minh high-water mark an toàn. Reconcile với monotonic source đáng tin hoặc chuyển sang actual key material mới.
+**Hint:** Not without proving a safe high-watermark. Reconcile against a trusted monotonic source or cut over to fresh actual key material.
 
-### 29.4. Tình huống D — HSM quota
+### 29.4. Scenario D — HSM quotas
 
-Một tenant gửi 50.000 requests/giây, HSM chỉ đáp ứng một lượng nhỏ. Tại sao không nên export KEK ra app để tăng tốc?
+One tenant pushes 50,000 requests/second while the HSM supports far less. Why shouldn't you export the KEK into the app to boost speed?
 
-**Gợi ý:** Phá key custody boundary, tăng blast radius; nên có quotas, batching/throughput planning, session pool, workload isolation và được review theo policy.
+**Hint:** Breaks key custody boundaries and widens blast radius; use quotas, batching/throughput planning, session pooling, workload isolation, and policy-reviewed architecture instead.
 
-### 29.5. Tình huống E — idempotent retry
+### 29.5. Scenario E — idempotent retry
 
-Worker mã hóa dữ liệu thành công, nhưng DB commit timeout. Lần retry nên xử lý nonce/key/reference như thế nào?
+A worker encrypts data successfully, then DB commit times out. How should a retry handle nonce, key, and references?
 
-**Gợi ý:** Truy vấn idempotency/revision trước, retry lưu nguyên ciphertext nếu đã tạo và còn hợp lệ; nếu gọi encrypt lần nữa, dùng một IV mới hợp lệ và envelope tương ứng, không reuse key+IV cho payload khác.
+**Hint:** Query idempotency/revision state first; persist the already-created valid ciphertext if found; if encrypting anew, draw a fresh valid IV and matching envelope—never reuse `(key, IV)` for another payload.
 
-### 29.6. Tình huống F — HMAC authentication
+### 29.6. Scenario F — HMAC authentication
 
-Nhiều threads dùng một HMAC key cho xác thực webhook. Hệ thống vẫn nhận lại cùng event đã từng hợp lệ. Vì sao?
+Multiple threads validate webhooks using one HMAC key. The system still accepts replayed copies of previously valid events. Why?
 
-**Gợi ý:** HMAC bảo vệ tính toàn vẹn/xác thực theo secret, không tự cung cấp freshness; cần authenticated event ID/timestamp/sequence và replay handling.
+**Hint:** HMAC ensures integrity/authenticity under the shared secret without providing freshness; add authenticated event IDs/timestamps/sequences and replay handling.
 
-### 29.7. Tình huống G — ECDSA implementation
+### 29.7. Scenario G — ECDSA implementation
 
-Một nhóm tự sinh ECDSA `k` từ `System.currentTimeMillis()` để có thể debug chữ ký. Vì sao nguy hiểm hơn một lỗi thread-safety thông thường?
+A team generates ECDSA `k` from `System.currentTimeMillis()` to make signatures reproducible for debugging. Why is this far worse than a standard thread-safety bug?
 
-**Gợi ý:** Reuse/dễ đoán nonce có thể khiến private signing key bị suy ra. Chuyển sang implementation/provider đúng chuẩn và điều tra key compromise.
+**Hint:** Reusing or predicting nonces can leak the private signing key. Switch to a standard-compliant provider implementation and run key compromise response.
 
-### 29.8. Tình huống H — multi-tenant cache
+### 29.8. Scenario H — multi-tenant cache
 
-Cache DEK có key `"active"` cho tất cả tenants. Tại sao dù `ConcurrentHashMap` thread-safe vẫn không an toàn?
+A DEK cache uses key `"active"` across all tenants. Even with a thread-safe `ConcurrentHashMap`, why is this unsafe?
 
-**Gợi ý:** Identity/scope collision: tenant A có thể nhận key tenant B. Cache key phải chứa canonical key identity/tenant/purpose/version; business authorization vẫn bắt buộc.
+**Hint:** Identity/scope collision: tenant A can receive tenant B's key. Cache keys must bind canonical key identity/tenant/purpose/version, alongside mandatory business authorization.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-**Câu 1.** Concurrent key use là gì?
+**Question 1.** What is concurrent key use?
 
-**Gợi ý:** Nhiều operations dùng cùng key material/resource trong thời gian chồng lấn; có thể xuyên thread/process/region.
+**Hint:** Multiple operations using the same key material/resource over overlapping windows across threads, processes, or regions.
 
-**Câu 2.** Chia sẻ một `SecretKey` có đồng nghĩa có thể chia sẻ một `Cipher` instance không?
+**Question 2.** Does sharing a `SecretKey` mean you can share a `Cipher` instance?
 
-**Gợi ý:** Không. `Cipher` mutable, mỗi operation cần state riêng.
+**Hint:** No. `Cipher` is mutable; every operation needs isolated state.
 
-**Câu 3.** Hai pods có `AtomicLong(0)` cùng DEK đã đảm bảo nonce unique chưa?
+**Question 3.** Do two pods running `AtomicLong(0)` with the same DEK guarantee unique nonces?
 
-**Gợi ý:** Chưa, state độc lập và restart có thể gây trùng.
+**Hint:** No—independent states and restarts cause collisions.
 
-**Câu 4.** AES-GCM nonce dài 96 bit có đảm bảo không trùng không?
+**Question 4.** Does a 96-bit AES-GCM nonce guarantee zero collisions by length alone?
 
-**Gợi ý:** Không chỉ nhờ độ dài; construction/allocation và invocation limits quyết định.
+**Hint:** No; construction/allocation strategy and invocation limits govern collision safety.
 
-**Câu 5.** Cùng nonce dưới hai DEK độc lập có giống reuse nonce dưới cùng key không?
+**Question 5.** Is using the same nonce under two independent DEKs equivalent to reusing a nonce under one key?
 
-**Gợi ý:** Không. Uniqueness là **per key** theo mode, song DEKs phải thật sự khác.
+**Hint:** No. Uniqueness is **per key** per mode, provided the DEKs are truly distinct.
 
-**Câu 6.** Khi counter đã reserve và encrypt thất bại, có nên hoàn trả counter vào pool không?
+**Question 6.** If a counter is reserved and Encrypt fails, should the counter return to the pool?
 
-**Gợi ý:** Không nếu có thể đã được sử dụng; gaps an toàn hơn reuse.
+**Hint:** Not if it might have been used; gaps are safer than reuse.
 
-**Câu 7.** Tại sao phải commit reservation trước khi encrypt?
+**Question 7.** Why must reservations commit prior to encryption?
 
-**Gợi ý:** Nếu encrypt rồi rollback reservation, counter có thể được tái cấp.
+**Hint:** Encrypting first and rolling back the reservation lets future calls reissue the counter.
 
-**Câu 8.** Database allocator dùng row lock đã bảo vệ được rollback snapshot chưa?
+**Question 8.** Does row-level locking in a database allocator prevent snapshot rollbacks?
 
-**Gợi ý:** Chưa. Restore có thể đưa high-water mark lùi.
+**Hint:** No. Snapshot restores can still revert the high-watermark.
 
-**Câu 9.** Vì sao key alias `current` không đủ để decrypt dữ liệu lịch sử?
+**Question 9.** Why isn't the `current` alias sufficient to decrypt historical data?
 
-**Gợi ý:** Alias có thể đổi đích; cần actual material version/ref.
+**Hint:** Aliases change target; historical decryption needs the actual material version/ref.
 
-**Câu 10.** Rotation alias có ngay lập tức ngăn cached-key workers encrypt bằng v1 không?
+**Question 10.** Does rotating an alias instantly stop workers holding cached keys from encrypting with v1?
 
-**Gợi ý:** Không. Cần admission, cache invalidation và fencing theo policy.
+**Hint:** No. Requires admission gates, cache invalidation, and policy fencing.
 
-**Câu 11.** Chữ ký ECDSA có thể dùng một private key cho nhiều requests không?
+**Question 11.** Can one ECDSA private key sign concurrently across many requests?
 
-**Gợi ý:** Có theo policy/provider, nhưng `k` mỗi signature phải an toàn và per-operation state tách biệt.
+**Hint:** Yes per policy/provider, provided per-signature `k` is safe and per-operation state stays isolated.
 
-**Câu 12.** Reuse ECDSA nonce có thể dẫn tới điều gì?
+**Question 12.** What can ECDSA nonce reuse lead to?
 
-**Gợi ý:** Có thể làm lộ private signing key.
+**Hint:** Recovery of the private signing key.
 
-**Câu 13.** HMAC cùng key+message có tạo output giống nhau và đó có phải lỗi không?
+**Question 13.** Does HMAC produce identical output for identical key+message, and is that a bug?
 
-**Gợi ý:** Giống nhau là bình thường; chống replay là trách nhiệm protocol.
+**Hint:** Identical output is normal; replay prevention is the protocol's job.
 
-**Câu 14.** Thread-safe `SecureRandom` có chứng minh provider có entropy phù hợp không?
+**Question 14.** Does a thread-safe `SecureRandom` prove the provider has adequate entropy?
 
-**Gợi ý:** Không. Thread safety và entropy assurance khác nhau.
+**Hint:** No. Thread safety and entropy assurance are distinct properties.
 
-**Câu 15.** HSM key handle có được dùng cùng một session trên nhiều threads không?
+**Question 15.** Can one HSM key-handle session safely span multiple threads?
 
-**Gợi ý:** Phụ thuộc provider; không giả định session thread-safe.
+**Hint:** Provider-dependent; never assume sessions are thread-safe.
 
-**Câu 16.** Khi KMS throttling, có nên fallback sang key hardcoded?
+**Question 16.** When KMS throttles, should the app fall back to a hardcoded key?
 
-**Gợi ý:** Không. Backoff/fail closed/approved DR.
+**Hint:** No. Use backoff, fail closed, or approved DR.
 
-**Câu 17.** Nếu CAS cập nhật ciphertext thất bại, IV đã dùng có được tái cấp không?
+**Question 17.** If a CAS ciphertext update fails, can that IV be reissued?
 
-**Gợi ý:** Không. Một invocation đã dùng IV vẫn được tính là use.
+**Hint:** No. The invocation consumed that IV and must remain burned.
 
-**Câu 18.** Tại sao per-object DEK có thể giảm rủi ro nonce coordination?
+**Question 18.** Why can per-object DEKs simplify nonce coordination?
 
-**Gợi ý:** Key domains độc lập, ít invocations dưới mỗi DEK hơn, nhưng vẫn cần đúng mode/IV.
+**Hint:** Independent key domains and fewer invocations per DEK, though mode/IV rules still apply.
 
-**Câu 19.** DEK per object có giải quyết lỗi app authorization không?
+**Question 19.** Do per-object DEKs fix missing application authorization?
 
-**Gợi ý:** Không. KMS grants và quyền tenant/object vẫn cần.
+**Hint:** No. KMS grants and tenant/object authorization remain mandatory.
 
-**Câu 20.** Tổng số AES-GCM invocations phải đếm ở đâu?
+**Question 20.** Where must total AES-GCM invocations be counted?
 
-**Gợi ý:** Trên tất cả instances/regions dùng cùng actual key material.
+**Hint:** Across every instance/region using that exact key material.
 
-**Câu 21.** 64-bit counter còn nhiều giá trị có nghĩa cryptoperiod vô hạn không?
+**Question 21.** Does plenty of remaining 64-bit counter space mean unlimited cryptoperiod?
 
-**Gợi ý:** Không. Usage limits/forgery bounds/key policy vẫn ràng buộc.
+**Hint:** No. Usage limits, forgery bounds, and key policies still govern.
 
-**Câu 22.** Một key cache theo alias hiện tại có nguy cơ gì sau rotation?
+**Question 22.** What risk arises when caching keys by current alias across rotation?
 
-**Gợi ý:** Trả stale key hoặc sai material version; cần keying theo identity/version.
+**Hint:** Returning stale keys or wrong versions; key caches by material identity/version.
 
-**Câu 23.** Restore DB allocator về mốc cũ nhưng object store có ciphertext mới gây nguy cơ gì?
+**Question 23.** What risk occurs if a DB allocator restores to an older checkpoint while object storage holds newer ciphertexts?
 
-**Gợi ý:** Reuse IV dưới same key, dữ liệu mới/old bị ảnh hưởng.
+**Hint:** IV reuse under the same key, exposing both new and old data.
 
-**Câu 24.** Vì sao mTLS không tự chặn một worker ký sai mục đích với HSM key?
+**Question 24.** Why doesn't mTLS automatically block a worker from misusing an HSM signing key?
 
-**Gợi ý:** Cần key usage IAM/business authorization, không chỉ kênh xác thực.
+**Hint:** Needs key-usage IAM and business authorization, not just transport authentication.
 
-**Câu 25.** Thay KEK trong envelope encryption có đồng nghĩa đã thay DEK không?
+**Question 25.** Does rotating the KEK in envelope encryption replace the DEK?
 
-**Gợi ý:** Không. Rewrap có thể giữ nguyên DEK.
+**Hint:** No. Rewrapping typically leaves the DEK untouched.
 
-**Câu 26.** Non-exportable KEK trong HSM có ngăn workload có `Unwrap` rộng lạm dụng không?
+**Question 26.** Does an HSM non-exportable KEK prevent a workload with broad `Unwrap` permissions from abusing it?
 
-**Gợi ý:** Không. Cần least privilege và audit.
+**Hint:** No. Enforce least privilege and auditing.
 
-**Câu 27.** Nếu decrypted plaintext đã được trả ra trước khi AES-GCM tag verify, rủi ro gì?
+**Question 27.** What is the risk of returning decrypted plaintext before verifying the AES-GCM tag?
 
-**Gợi ý:** Dữ liệu chưa xác thực có thể bị sử dụng; cần chỉ công bố plaintext sau verification theo protocol.
+**Hint:** Unauthenticated/tampered data gets consumed; release plaintext only after verification per protocol.
 
-**Câu 28.** Có nên dùng `keyId` từ client làm căn cứ chọn KMS key cho tenant đó không?
+**Question 28.** Should a client-supplied `keyId` determine which tenant's KMS key is used?
 
-**Gợi ý:** Không; cần trusted mapping, authorization và allowlist.
+**Hint:** No; enforce trusted mappings, authorization, and allowlists.
 
-**Câu 29.** Khi phát hiện key+nonce collision trong production, có nên chỉ reset counter rồi tiếp tục?
+**Question 29.** When a `(key, nonce)` collision happens in production, can you just reset the counter and continue?
 
-**Gợi ý:** Không. Dừng affected key new use, điều tra và cân nhắc key mới/re-encrypt.
+**Hint:** No. Stop new use on the affected key, investigate, and consider fresh keys/re-encryption.
 
-**Câu 30.** Những bằng chứng nào cho thấy shared-key concurrency an toàn hơn một unit test đơn luồng?
+**Question 30.** What evidence proves shared-key concurrency is safer than a single-threaded unit test?
 
-**Gợi ý:** Global uniqueness invariant, durable allocator, failover/snapshot/fencing tests, key versioning, KMS/HSM session tests, IAM/audit và key-use budgets.
+**Hint:** Global uniqueness invariants, durable allocators, failover/snapshot/fencing tests, key versioning, KMS/HSM session tests, IAM/audits, and key-use budgets.
 
-## 31. Ghi nhớ và tài liệu tham khảo
+## 31. Key takeaways and references
 
-### 31.1. Mười điểm cốt lõi
+### 31.1. Ten core takeaways
 
-1. **Concurrent key use không tự là sai:** rủi ro xuất hiện khi per-operation state, nonce uniqueness, key scope hoặc lifecycle bị quản lý sai.
-2. **Key material có thể được dùng chung theo policy, nhưng `Cipher`, `Mac` và `Signature` mutable không nên bị chia sẻ giữa threads.**
-3. **AES-GCM cấm reuse key+nonce theo security requirements.** Một `AtomicLong` local không đủ khi có nhiều pods/regions/restart.
-4. **Nonce allocation là vấn đề phân tán và bền vững:** cần cấp phát không trùng, commit trước use, không tái cấp gaps, chống rollback/split-brain.
-5. **Key identity là actual material/version, không chỉ alias.** Ciphertext lịch sử phải trỏ về đúng key được sử dụng.
-6. **Tổng invocation/cryptoperiod/usage limits tính trên toàn bộ fleet**, không theo từng service instance.
-7. **Rotation có race condition:** pin key version, định nghĩa cutoff, admission/fencing, decrypt-only và stale cache behavior.
-8. **KMS/HSM cũng có concurrency constraints:** sessions, quotas, grants, throughput, audit; non-exportable key không ngăn lạm dụng API.
-9. **Retry và DR không được phá IV uniqueness:** không reuse key+nonce cho input khác; rollback code không kéo theo rollback counter/key state.
-10. **An toàn là kết quả của crypto + consistency + authorization + observability + key lifecycle**, không chỉ một lệnh `Cipher.doFinal` thành công.
+1. **Concurrent key use is not inherently wrong:** risk enters when per-operation state, nonce uniqueness, key scope, or lifecycle are mismanaged.
+2. **Key material may be shared per policy, yet mutable `Cipher`, `Mac`, and `Signature` instances must never be shared across threads.**
+3. **AES-GCM forbids `(key, nonce)` reuse per security rules.** A local `AtomicLong` is never enough across pods, regions, or restarts.
+4. **Nonce allocation is a distributed durability problem:** allocate without collisions, commit before use, never recycle gaps, and prevent rollbacks/split-brains.
+5. **Key identity means actual material/version, not just an alias.** Historical ciphertexts must reference the exact key used.
+6. **Total invocations, cryptoperiods, and usage limits aggregate fleet-wide**, never per single service instance.
+7. **Rotation races happen under load:** pin key versions, enforce cutoffs, admission/fencing, decrypt-only transitions, and cache invalidation.
+8. **KMS/HSM carry concurrency constraints too:** sessions, quotas, grants, throughput, and audits; non-exportable keys do not block API misuse.
+9. **Retries and DR must preserve IV uniqueness:** never reuse `(key, nonce)` for different inputs; code rollbacks must never roll back counters or key states.
+10. **Security emerges from crypto + consistency + authorization + observability + lifecycle**—never from a single succeeding `Cipher.doFinal`.
 
-### 31.2. Nguồn tài liệu chuẩn để đào sâu
+### 31.2. Authoritative references for deeper study
 
-- **NIST SP 800-38D — Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC:** yêu cầu IV construction, uniqueness, invocation limits và bảo đảm của GCM.
-- **FIPS 197 — Advanced Encryption Standard (AES):** thuật toán AES và các độ dài khóa 128/192/256 bit.
-- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** key usage, cryptoperiod, key compromise và lifecycle.
-- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** trách nhiệm owner/custodian, quản trị và quy trình.
-- **NIST SP 800-130 — A Framework for Designing Cryptographic Key Management Systems:** security boundaries, key management operations và policy.
-- **NIST SP 800-90A / 800-90B:** DRBG và entropy sources.
-- **NIST SP 800-38A — Modes of Operation:** CTR/CBC và yêu cầu mode-specific.
-- **RFC 5116 — An Interface and Algorithms for Authenticated Encryption:** mô hình AEAD và nonce requirements.
-- **RFC 8439 — ChaCha20 and Poly1305 for IETF Protocols:** key/nonce/counter usage cho ChaCha20-Poly1305.
-- **RFC 8446 — TLS 1.3:** key schedule, record protection và key update do giao thức quản lý.
-- **RFC 5869 — HKDF:** domain separation và key derivation.
-- **FIPS 186-5 — Digital Signature Standard (DSS):** các yêu cầu chữ ký số, ECDSA/EdDSA.
-- **OWASP Key Management Cheat Sheet:** key use, rotation, storage, authorization, audit và destruction.
-- **OWASP Cryptographic Storage Cheat Sheet:** AEAD, key hierarchy, DEK/KEK và dữ liệu at rest.
-- **Java Platform SE JCA/JCE Reference Guides:** `Cipher`, `Mac`, `Signature`, `SecureRandom`, `GCMParameterSpec`, `SecretKey` và provider contracts.
-- **Tài liệu PostgreSQL về transactions, locking và isolation:** cơ sở cho atomic counter reservation, nhưng không tự giải quyết DR rollback.
-- **Tài liệu KMS/HSM/PKCS#11 provider đang sử dụng:** session concurrency, key usage, IAM/grants, quotas, retry, non-exportability và audit semantics.
+- **NIST SP 800-38D — Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC:** IV construction, uniqueness, invocation limits, and GCM security guarantees.
+- **FIPS 197 — Advanced Encryption Standard (AES):** AES algorithm and 128/192/256-bit key lengths.
+- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** key usage, cryptoperiods, compromise handling, and lifecycles.
+- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** owner/custodian roles, governance, and procedures.
+- **NIST SP 800-130 — A Framework for Designing Cryptographic Key Management Systems:** security boundaries, key management operations, and policies.
+- **NIST SP 800-90A / 800-90B:** DRBGs and entropy sources.
+- **NIST SP 800-38A — Modes of Operation:** CTR/CBC and mode-specific constraints.
+- **RFC 5116 — An Interface and Algorithms for Authenticated Encryption:** AEAD model and nonce invariants.
+- **RFC 8439 — ChaCha20 and Poly1305 for IETF Protocols:** key/nonce/counter rules for ChaCha20-Poly1305.
+- **RFC 8446 — TLS 1.3:** protocol-managed key schedule, record protection, and key updates.
+- **RFC 5869 — HKDF:** domain separation and key derivation.
+- **FIPS 186-5 — Digital Signature Standard (DSS):** digital signature requirements, ECDSA/EdDSA.
+- **OWASP Key Management Cheat Sheet:** key use, rotation, storage, authorization, auditing, and destruction.
+- **OWASP Cryptographic Storage Cheat Sheet:** AEAD, key hierarchy, DEK/KEK, and data at rest.
+- **Java Platform SE JCA/JCE Reference Guides:** `Cipher`, `Mac`, `Signature`, `SecureRandom`, `GCMParameterSpec`, `SecretKey`, and provider contracts.
+- **PostgreSQL documentation on transactions, locking, and isolation:** foundation for atomic counter reservations, while recognizing it does not automatically solve DR rollbacks.
+- **Your KMS/HSM/PKCS#11 provider documentation:** session concurrency, key usage, IAM/grants, quotas, retries, non-exportability, and audit semantics.
 
-**Lưu ý:** mọi ví dụ Java, SQL, key references, counters, sơ đồ và ngưỡng minh họa đều phục vụ học tập. Triển khai production cần được thẩm định theo **thuật toán, data classification, KMS/HSM/Java provider, multi-region topology, failure model, chính sách key management và threat model**. Bài này hoàn thành nội dung STEP 4; vòng QA chuyên môn/kiểm thử tích hợp thuộc giai đoạn tiếp theo.
+**Note:** all Java snippets, SQL statements, key references, counters, diagrams, and illustrative limits exist for educational clarity. Production deployments must be vetted against **algorithms, data classification, KMS/HSM/Java providers, multi-region topologies, failure models, key management policies, and threat models**. This lesson completes STEP 4 content; expert QA and integration verification belong to the subsequent phase.

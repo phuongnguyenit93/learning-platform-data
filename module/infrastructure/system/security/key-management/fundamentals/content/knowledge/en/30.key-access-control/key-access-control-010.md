@@ -1,111 +1,111 @@
 # Destroy key permission
 
-**Destroy key permission** là quyền cho phép một principal khởi tạo hoặc thực hiện quy trình hủy key material. Đây là quyền có mức tác động rất cao vì khi key material bị hủy không thể khôi phục, dữ liệu đã mã hóa bằng key đó có thể không còn giải mã được và hệ thống có thể mất khả năng xác minh hoặc xử lý dữ liệu lịch sử.
+**Destroy key permission** is the permission allowing a principal to initiate or execute the key material destruction workflow. This is a very high-impact permission because once key material is irreversibly destroyed, data encrypted with that key may no longer be decryptable and the system may lose the ability to verify or process historical data.
 
-Trong hệ thống quản lý khóa, quyền destroy cần được kiểm soát riêng với quyền sử dụng key, quyền disable, quyền revoke, quyền schedule deletion và quyền cancel deletion. Một người có quyền quản trị ứng dụng hoặc quyền dùng key không mặc nhiên được quyền hủy key. Quyết định hủy phải dựa trên danh tính người yêu cầu, phạm vi key cụ thể, dependency, retention, legal hold, trạng thái provider, phê duyệt độc lập và bằng chứng audit.
+In a key management system, destroy permissions must be controlled separately from key usage permissions, disable, revoke, retire, schedule deletion, and cancel deletion permissions. Someone with application administration permissions or key usage permissions does not implicitly hold permission to destroy keys. The destruction decision must be based on the requester's identity, specific key scope, dependencies, retention, legal holds, provider state, independent approvals, and audit evidence.
 
-Bài học trình bày cách thiết kế authorization cho thao tác hủy key trong KMS/HSM và hệ thống tự quản lý: phân tách vai trò, least privilege, maker-checker, quorum, policy theo context, kiểm tra dependency, quy trình delayed deletion, chống race condition và kiểm thử negative authorization.
+This lesson explains how to design authorization for key destruction operations in KMS/HSM and self-managed systems: role separation, least privilege, maker-checker, quorum, context-based policies, dependency checks, delayed deletion workflows, race-condition prevention, and negative authorization testing.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, người đọc cần có khả năng:
+After this lesson, the reader should be able to:
 
-- Giải thích vì sao destroy key là một quyền đặc biệt và có blast radius lớn.
-- Phân biệt destroy với disable, revoke, retire, schedule deletion, cancel deletion và xóa metadata.
-- Mô hình hóa quyết định authorization theo principal, resource, action, context và policy.
-- Thiết kế default deny, least privilege và quyền theo key version/purpose/tenant.
-- Phân tách người yêu cầu, người phê duyệt và người thực thi.
-- Áp dụng maker-checker, dual control hoặc quorum với danh tính độc lập.
-- Kiểm tra dependency, retention, backup, restore, legal hold và khả năng đọc dữ liệu lịch sử trước khi cho phép hủy.
-- Hiểu semantics khác nhau của KMS, HSM và key store tự quản lý.
-- Dùng pending deletion/grace period và cancel permission như các kiểm soát bổ sung.
-- Ngăn TOCTOU, stale approval, alias substitution và race giữa writer với destroy workflow.
-- Ghi audit evidence và xây dựng kiểm thử cho cả allow và deny path.
+- Explain why destroying a key is a special permission with a large blast radius.
+- Distinguish destroy from disable, revoke, retire, schedule deletion, cancel deletion, and deleting metadata.
+- Model authorization decisions by principal, resource, action, context, and policy.
+- Design default deny, least privilege, and permissions by key version/purpose/tenant.
+- Separate requester, approver, and executor.
+- Apply maker-checker, dual control, or quorum with independent identities.
+- Check dependencies, retention, backup, restore, legal holds, and historical data readability before allowing destruction.
+- Understand differing semantics across KMS, HSM, and self-managed key stores.
+- Use pending deletion/grace periods and cancel permissions as supplementary controls.
+- Prevent TOCTOU, stale approvals, alias substitution, and races between writers and destroy workflows.
+- Record audit evidence and build tests for both allow and deny paths.
 
-Phạm vi chính là quyền hủy cryptographic key trong môi trường tổ chức. Các API, tên permission và trạng thái cụ thể phụ thuộc KMS/HSM/provider. Policy mẫu trong bài là mô hình khái niệm, không phải policy có thể sao chép nguyên trạng sang mọi cloud.
+The primary scope is cryptographic key destruction permissions in organizational environments. Specific APIs, permission names, and states depend on the KMS/HSM/provider. Sample policies in this lesson are conceptual models, not policies to copy verbatim to every cloud.
 
-## 2. Destroy key permission là gì?
+## 2. What is destroy key permission?
 
-Destroy key permission là quyền cho phép một principal yêu cầu, phê duyệt hoặc thực hiện thao tác làm key material không còn khả năng sử dụng theo semantics của provider.
+Destroy key permission is the permission allowing a principal to request, approve, or execute an operation that renders key material no longer usable according to provider semantics.
 
-Quyền này có thể áp dụng cho:
+This permission can apply to:
 
-- DEK dùng mã hóa dữ liệu.
-- KEK dùng wrap/unwrap DEK.
-- Signing private key.
-- MAC/HMAC key.
-- Key dùng cho key agreement hoặc derivation.
-- Recovery key hoặc key bảo vệ backup.
-- Key version cụ thể trong một logical key.
-- Toàn bộ key object và các version liên quan.
+- A DEK used to encrypt data.
+- A KEK used to wrap/unwrap DEKs.
+- A signing private key.
+- A MAC/HMAC key.
+- A key used for key agreement or derivation.
+- A recovery key or backup protection key.
+- A specific key version within a logical key.
+- An entire key object and its associated versions.
 
-Không nên biểu diễn mọi quyền này bằng một quyền chung như admin hoặc manage-key. Một principal có thể cần quyền xem metadata, disable key hoặc schedule deletion mà không được phép purge key material.
+All of these permissions should not be represented by a generic permission like `admin` or `manage-key`. A principal may need permission to view metadata, disable a key, or schedule deletion without being allowed to purge key material.
 
-### Các câu hỏi authorization
+### Authorization questions
 
-Trước khi cho phép destroy, policy cần trả lời:
+Before permitting destruction, the policy must answer:
 
-1. Ai đang yêu cầu?
-2. Người đó có identity đã xác thực và role phù hợp không?
-3. Key nào, version nào, thuộc tenant và environment nào?
-4. Action được yêu cầu là request, approve, schedule, cancel hay execute?
-5. Key đang ở trạng thái nào?
-6. Có dữ liệu hoặc backup nào còn phụ thuộc không?
-7. Có retention, legal hold hoặc recovery requirement không?
-8. Có đủ phê duyệt độc lập và còn hiệu lực không?
-9. Dependency snapshot có còn mới tại thời điểm thực thi không?
-10. Provider có xác nhận đúng key ID/version và trạng thái không?
+1. Who is making the request?
+2. Does that person have an authenticated identity and appropriate role?
+3. Which key, which version, and belonging to which tenant and environment?
+4. Is the requested action request, approve, schedule, cancel, or execute?
+5. What state is the key currently in?
+6. Is any data or backup still dependent on it?
+7. Are there retention, legal hold, or recovery requirements?
+8. Are sufficient independent approvals present and still valid?
+9. Is the dependency snapshot still fresh at execution time?
+10. Does the provider confirm the exact key ID/version and state?
 
-Một request chỉ hợp lệ khi toàn bộ điều kiện bắt buộc được thỏa mãn. Thiếu dữ liệu hoặc trạng thái không xác định phải dẫn tới từ chối hoặc tạm dừng quy trình theo policy.
+A request is valid only when every mandatory condition is satisfied. Missing data or unknown state must result in denial or pausing the workflow per policy.
 
-## 3. Phân biệt destroy, disable, revoke và delete
+## 3. Distinguishing destroy, disable, revoke, and delete
 
-Các thao tác thường bị nhầm lẫn:
+Frequently confused operations:
 
-| Thao tác | Tác động | Khả năng khôi phục |
+| Operation | Impact | Recoverability |
 |---|---|---|
-| Disable | Ngăn một số operation dùng key | Có thể enable lại nếu provider/policy cho phép |
-| Suspend | Tạm đình chỉ key theo trạng thái quản trị | Có thể resume nếu chưa revoke/compromise |
-| Revoke | Làm credential/certificate/key authorization không còn được chấp nhận | Thường cần phát hành hoặc đăng ký lại |
-| Retire | Ngừng dùng key cho operation mới, giữ quyền đọc lịch sử nếu policy cho phép | Có thể giữ decrypt/verify theo giới hạn |
-| Schedule deletion | Đưa key vào trạng thái chờ xóa theo provider | Có thể có quyền cancel trong grace period |
-| Destroy | Hủy key material theo semantics của provider | Thông thường không thể đảo ngược |
-| Delete metadata | Xóa record hoặc alias quản lý | Không đảm bảo key material đã bị hủy |
+| Disable | Prevents certain operations from using the key | Can be re-enabled if allowed by provider/policy |
+| Suspend | Temporarily pauses the key per administrative state | Can be resumed if not revoked/compromised |
+| Revoke | Causes credentials/certificates/key authorizations to no longer be accepted | Usually requires re-issuance or re-registration |
+| Retire | Stops using the key for new operations, retaining historical read access if permitted by policy | Can retain restricted decrypt/verify |
+| Schedule deletion | Places the key into pending-deletion state per provider | May allow cancel permissions during grace period |
+| Destroy | Destroys key material per provider semantics | Normally irreversible |
+| Delete metadata | Deletes management records or aliases | Does not guarantee key material has been destroyed |
 
-Disable key không đồng nghĩa destroy key. Xóa một alias hoặc bản ghi trong database cũng không chứng minh key material đã bị xóa khỏi HSM, replica hoặc backup.
+Disabling a key is not synonymous with destroying a key. Deleting an alias or database record likewise does not prove key material was erased from the HSM, replicas, or backups.
 
-Quyền request destroy có thể khác quyền execute destroy. Quyền schedule deletion cũng có thể khác quyền finalize/purge. Thiết kế policy phải ánh xạ chính xác từng action của provider.
+Permission to request destruction may differ from permission to execute destruction. Permission to schedule deletion may also differ from permission to finalize/purge. Policy design must map accurately to each provider action.
 
-## 4. Vì sao destroy cần quyền riêng?
+## 4. Why does destroy need dedicated permission?
 
-Destroy key có thể gây mất dữ liệu không thể phục hồi. Nếu attacker hoặc operator có quyền quá rộng, họ có thể:
+Destroying a key can cause irreversible data loss. If an attacker or operator holds overly broad permissions, they could:
 
-- Hủy KEK khiến hàng loạt DEK không thể unwrap.
-- Hủy DEK khiến dữ liệu tenant không thể decrypt.
-- Hủy private key cần để giải mã archive hoặc xác minh quy trình cũ.
-- Hủy key bảo vệ backup, làm mất khả năng khôi phục sau disaster.
-- Hủy signing key trước khi hoàn tất lưu trữ bằng chứng và chuyển đổi.
-- Hủy key của tenant khác do nhầm alias hoặc phạm vi.
-- Hủy key đang được ứng dụng tạo dữ liệu mới sử dụng.
-- Phá hủy khả năng điều tra incident hoặc đáp ứng legal hold.
+- Destroy a KEK, making large numbers of DEKs impossible to unwrap.
+- Destroy a DEK, making tenant data impossible to decrypt.
+- Destroy a private key needed to decrypt archives or verify legacy workflows.
+- Destroy a backup protection key, losing disaster recovery capability.
+- Destroy a signing key before completing evidence archival and migration.
+- Destroy another tenant's key due to alias or scope confusion.
+- Destroy a key currently used by applications to create new data.
+- Destroy the ability to investigate incidents or satisfy legal holds.
 
-Vì vậy, quyền destroy phải có phạm vi hẹp hơn quyền quản trị thông thường, có quy trình phê duyệt độc lập và được kiểm tra lại ngay trước thao tác tại provider.
+Therefore, destroy permission must have a narrower scope than standard administration, an independent approval workflow, and re-verification immediately before execution at the provider.
 
-## 5. Mô hình authorization: principal, resource, action và context
+## 5. Authorization model: principal, resource, action, and context
 
-Một quyết định authorization có thể mô hình hóa như sau:
+An authorization decision can be modeled as follows:
 
 ~~~~mermaid
 flowchart TD
-    P[Principal và identity]
-    R[Resource: key ID và version]
+    P[Principal and identity]
+    R[Resource: key ID and version]
     A[Action: request / approve / execute]
     C[Context: tenant, env, purpose, state]
-    L[Lifecycle và dependency gates]
-    Q[Approval và quorum]
+    L[Lifecycle and dependency gates]
+    Q[Approval and quorum]
     D{Policy decision}
-    ALLOW[Allow đúng action]
-    DENY[Deny và audit]
+    ALLOW[Allow exact action]
+    DENY[Deny and audit]
     P --> D
     R --> D
     A --> D
@@ -118,60 +118,60 @@ flowchart TD
 
 ### Principal
 
-Principal là người, workload, service account hoặc automation thực hiện hành động. Identity phải được xác thực bằng cơ chế phù hợp và gắn với tổ chức/team/tenant cụ thể.
+The principal is the user, workload, service account, or automation performing the action. Identity must be authenticated via an appropriate mechanism and tied to a specific organization/team/tenant.
 
-Không dùng display name hoặc email text do request tự gửi làm bằng chứng identity. Lấy principal ID từ identity provider hoặc security context đã xác thực.
+Do not use self-submitted display names or email text in the request as proof of identity. Obtain the principal ID from an authenticated identity provider or security context.
 
 ### Resource
 
-Resource cần được định danh chính xác, thường gồm:
+The resource must be precisely identified, typically including:
 
 - Provider/account/project.
-- Key ID bất biến.
-- Key version hoặc generation.
+- Immutable key ID.
+- Key version or generation.
 - Tenant/namespace.
 - Environment.
-- Key purpose và algorithm.
+- Key purpose and algorithm.
 - Resource owner.
 
-Không dùng alias có thể đổi đích làm đối tượng duy nhất của approval. Nếu request bắt đầu từ alias, resolve sang immutable key ID/version, lưu kết quả và xác minh alias không đổi trước khi execute.
+Do not use a mutable-target alias as the sole object of approval. If a request starts from an alias, resolve it to an immutable key ID/version, record the result, and verify the alias has not changed before execution.
 
 ### Action
 
-Tách riêng các action:
+Separate the actions:
 
-- key.destroy.request
-- key.destroy.approve
-- key.destroy.schedule
-- key.destroy.cancel
-- key.destroy.execute
-- key.destroy.audit.read
+- `key.destroy.request`
+- `key.destroy.approve`
+- `key.destroy.schedule`
+- `key.destroy.cancel`
+- `key.destroy.execute`
+- `key.destroy.audit.read`
 
-Các tên trên là action minh họa. Trong provider thực tế, dùng permission/action name theo tài liệu chính thức và ánh xạ về policy nội bộ.
+The names above are illustrative actions. In a real provider, use permission/action names from official documentation and map them to internal policies.
 
 ### Context
 
-Context có thể bao gồm tenant, environment, purpose, classification, state, reason, change ticket, thời điểm, source network, workload attestation và trạng thái dependency.
+Context can include tenant, environment, purpose, classification, state, reason, change ticket, timestamp, source network, workload attestation, and dependency status.
 
-Không dựa vào context do caller tự khai báo nếu có thể lấy từ inventory hoặc hệ thống authoritative.
+Do not rely on caller-supplied context if it can be obtained from inventory or an authoritative system.
 
-## 6. Default deny và least privilege
+## 6. Default deny and least privilege
 
-Policy destroy phải mặc định từ chối. Chỉ cấp quyền khi principal có đúng role, resource nằm trong phạm vi được giao và mọi điều kiện bổ sung được thỏa mãn.
+Destroy policies must default to deny. Grant permission only when the principal holds the right role, the resource falls within assigned scope, and all additional conditions are satisfied.
 
-Các nguyên tắc:
+Principles:
 
-- Không cấp destroy qua role Developer, ApplicationAdmin hoặc KeyUser thông thường.
-- Không dùng wildcard resource cho quyền destroy ở production.
-- Tách quyền xem metadata khỏi quyền đọc key material.
-- Tách quyền encrypt/decrypt/sign khỏi quyền destroy.
-- Cấp quyền theo key ID/version, tenant và environment.
-- Giới hạn quyền theo thời gian hoặc approval request khi phù hợp.
-- Dùng explicit deny cho key production, key root, CA, recovery và backup nếu không có quy trình chuyên biệt.
-- Không cho phép quyền thừa kế rộng từ nhóm quản trị cloud nếu không có guardrail tương ứng.
-- Rà soát định kỳ principal và role có quyền destroy.
+- Do not grant destroy through routine `Developer`, `ApplicationAdmin`, or `KeyUser` roles.
+- Do not use wildcard resources for production destroy permissions.
+- Separate metadata read permissions from reading key material.
+- Separate encrypt/decrypt/sign permissions from destroy permissions.
+- Grant permissions by key ID/version, tenant, and environment.
+- Restrict permissions by time or approval request when appropriate.
+- Use explicit deny for production, root, CA, recovery, and backup keys unless using a specialized workflow.
+- Do not allow broad inherited permissions from cloud admin groups without corresponding guardrails.
+- Periodically review principals and roles holding destroy permissions.
 
-### Ví dụ policy khái niệm
+### Conceptual policy example
 
 ~~~~yaml
 policy:
@@ -208,89 +208,89 @@ policy:
           - deletion_window_elapsed
 ~~~~
 
-Đây là policy minh họa để thảo luận cấu trúc. Nó không phải cú pháp IAM của một provider cụ thể. Khi triển khai, phải chuyển các điều kiện thành resource policy, IAM policy, key policy, approval workflow và kiểm soát ở ứng dụng tương ứng.
+This is an illustrative policy for discussing structure. It is not the IAM syntax of a specific provider. When implementing, translate conditions into the corresponding resource policy, IAM policy, key policy, approval workflow, and application controls.
 
-## 7. Phân tách quyền theo từng giai đoạn
+## 7. Separating permissions by stage
 
-Không nên để một principal tự yêu cầu, tự phê duyệt và tự thực thi destroy.
+A single principal should not self-request, self-approve, and self-execute destruction.
 
-| Vai trò | Trách nhiệm | Quyền nên có |
+| Role | Responsibilities | Permissions to grant |
 |---|---|---|
-| Key owner | Xác nhận mục đích, dependency và retention | Xem metadata, request destroy |
-| Key lifecycle operator | Chuẩn bị inventory và workflow | Tạo request, schedule theo policy |
-| Security approver | Đánh giá rủi ro và policy | Approve/reject |
-| Data owner | Xác nhận dữ liệu không còn cần key | Approve dependency/retention clearance |
-| Key custodian | Kiểm soát custody và ceremony | Tham gia quorum hoặc xác nhận |
-| Destruction executor | Thực hiện thao tác tại provider | Execute đúng request đã duyệt |
-| Auditor | Kiểm tra bằng chứng | Read audit, không có quyền destroy |
-| Break-glass operator | Xử lý tình huống khẩn cấp | Quyền tạm thời, giới hạn và audit đặc biệt |
+| Key owner | Confirm purpose, dependencies, and retention | View metadata, request destroy |
+| Key lifecycle operator | Prepare inventory and workflow | Create request, schedule per policy |
+| Security approver | Assess risk and policy | Approve/reject |
+| Data owner | Confirm data no longer needs the key | Approve dependency/retention clearance |
+| Key custodian | Control custody and ceremonies | Participate in quorum or confirm |
+| Destruction executor | Execute operation at provider | Execute exact approved request |
+| Auditor | Inspect evidence | Read audit, no destroy permissions |
+| Break-glass operator | Handle emergencies | Temporary, bounded permissions with special audit |
 
-Vai trò có thể được gộp ở tổ chức nhỏ, nhưng các key có blast radius lớn nên giữ separation of duties rõ ràng. Một người không nên vừa là requester vừa là approver cho cùng một request.
+Roles may be combined in small organizations, yet keys with a large blast radius should preserve clear separation of duties. One person should not be both requester and approver for the same request.
 
-## 8. Maker-checker, dual control và quorum
+## 8. Maker-checker, dual control, and quorum
 
-**Maker-checker** yêu cầu người tạo request khác người kiểm tra/phê duyệt.
+**Maker-checker** requires the person creating a request to differ from the person checking/approving it.
 
-**Dual control** yêu cầu nhiều người cùng tham gia để một thao tác nhạy cảm được phép thực hiện.
+**Dual control** requires multiple people to participate together before a sensitive operation is allowed to proceed.
 
-**Quorum** yêu cầu đủ số lượng approval hợp lệ trong một tập người được phép.
+**Quorum** requires a sufficient number of valid approvals from a permitted group.
 
-Một quy trình có thể yêu cầu:
+A workflow may require:
 
-- 1 requester là key owner hoặc lifecycle operator.
+- 1 requester who is the key owner or lifecycle operator.
 - 1 security approver.
-- 1 data owner xác nhận dependency và retention.
-- 1 executor riêng.
-- Với key cấp nền tảng, yêu cầu 2-of-3 hoặc 3-of-5 custodians.
+- 1 data owner confirming dependency and retention clearance.
+- 1 separate executor.
+- For platform-level keys, 2-of-3 or 3-of-5 custodians.
 
-Số lượng approver phải dựa trên blast radius và yêu cầu quản trị. Hai tài khoản do cùng một người kiểm soát không tạo ra tính độc lập thực sự.
+The number of approvers must reflect blast radius and governance requirements. Two accounts controlled by the same person do not create genuine independence.
 
-### Kiểm soát độc lập
+### Independence controls
 
-- Approver phải có identity riêng và MFA phù hợp.
-- Approval phải gắn với đúng key ID/version, action, reason và request ID.
-- Không cho phép tái sử dụng approval cho key khác hoặc lần destroy khác.
-- Approval có expiry và bị vô hiệu khi dependency snapshot thay đổi.
-- Người execute không được sửa nội dung request đã được duyệt.
-- Thay đổi key target hoặc thời gian execute cần approval mới.
-- Quorum phải được xác minh từ approval record có integrity protection.
+- Approvers must have individual identities and appropriate MFA.
+- Approvals must bind to the exact key ID/version, action, reason, and request ID.
+- Disallow reusing approvals for another key or another destroy attempt.
+- Approvals have expiration and become invalid if the dependency snapshot changes.
+- Executors cannot modify the contents of an approved request.
+- Changing the key target or execution time requires a new approval.
+- Quorum must be verified from integrity-protected approval records.
 
-Không xem một comment “đồng ý” trong ticket là approval đủ mạnh nếu hệ thống không xác thực actor, nội dung và thời điểm.
+Do not treat an “approved” comment in a ticket as sufficiently strong approval if the system does not authenticate the actor, contents, and timestamp.
 
-## 9. Những key cần kiểm soát đặc biệt
+## 9. Keys requiring special controls
 
-Không phải key nào cũng có cùng blast radius.
+Not every key shares the same blast radius.
 
-| Key type | Tác động nếu destroy sai | Kiểm soát bổ sung |
+| Key type | Impact if destroyed improperly | Additional controls |
 |---|---|---|
-| Per-object DEK | Mất dữ liệu của object | Kiểm tra object/version/backup |
-| Tenant DEK | Mất dữ liệu của một tenant | Data owner và tenant dependency scan |
-| KEK | Không unwrap được nhiều DEK | Rewrap inventory, backup và recovery test |
-| Root/master key | Có thể ảnh hưởng toàn hệ thống | Quorum, independent recovery, explicit deny |
-| Signing private key | Không tạo chữ ký mới; có thể ảnh hưởng workflow lịch sử | Lưu public key và evidence, kiểm tra purpose |
-| Decryption private key | Không giải mã được ciphertext lịch sử | Archive/recipient usage và restore dependency |
-| HMAC key | Không tạo/xác minh MAC theo policy cũ | Chuyển signer/verifier và lưu bằng chứng |
-| CA key | Ảnh hưởng cấp/revoke certificate và trust ecosystem | CA ceremony, PKI migration, trust-anchor plan |
-| Backup/recovery key | Mất khả năng restore | DR owner, restore test và escrow dependency |
+| Per-object DEK | Loss of object data | Check objects/versions/backups |
+| Tenant DEK | Loss of a tenant's data | Data owner and tenant dependency scan |
+| KEK | Cannot unwrap many DEKs | Rewrap inventory, backups, and recovery tests |
+| Root/master key | Can impact the entire system | Quorum, independent recovery, explicit deny |
+| Signing private key | Cannot generate new signatures; may impact historical workflows | Retain public key and evidence, check purpose |
+| Decryption private key | Cannot decrypt historical ciphertexts | Archive/recipient usage and restore dependencies |
+| HMAC key | Cannot generate/verify MACs under old policy | Migrate signers/verifiers and retain evidence |
+| CA key | Impacts certificate issuance/revocation and trust ecosystem | CA ceremony, PKI migration, trust-anchor plan |
+| Backup/recovery key | Loss of restore capability | DR owner, restore tests, and escrow dependencies |
 
-Public key thường không cần giữ bí mật và có thể vẫn cần lưu sau khi private key bị hủy. Tuy nhiên, việc destroy private key chỉ an toàn sau khi đã xác định mọi operation lịch sử, dữ liệu cần decrypt và bằng chứng cần verify.
+Public keys usually do not need confidentiality and may still need to be kept after the private key is destroyed. However, destroying a private key is safe only after accounting for all historical operations, data needing decryption, and evidence needing verification.
 
-## 10. Dependency gate trước khi cho phép destroy
+## 10. Dependency gate before allowing destroy
 
-Authorization không nên chỉ kiểm tra role. Nó phải kiểm tra key có còn dependency hay không.
+Authorization should not check roles alone. It must check whether the key still has dependencies.
 
-Các dependency cần rà soát:
+Dependencies to inspect:
 
-- Ciphertext đang hoạt động và các object version.
-- Wrapped DEK/EDK phụ thuộc KEK.
-- Database, object storage, file archive và message payload.
-- Backup, snapshot, replica, WAL/CDC và DR copy.
-- Offline archive, legal hold và retention period.
-- Key escrow, recovery package và disaster recovery procedure.
-- Signature, MAC hoặc certificate evidence cần xác minh.
-- Consumer/service vẫn gọi operation bằng key.
-- Derived key hoặc key material có thể tái tạo từ secret/seed khác.
-- Cache, memory dump, export và bản sao key ngoài provider.
+- Active ciphertexts and object versions.
+- Wrapped DEKs/EDKs depending on a KEK.
+- Databases, object storage, file archives, and message payloads.
+- Backups, snapshots, replicas, WAL/CDC, and DR copies.
+- Offline archives, legal holds, and retention periods.
+- Key escrow, recovery packages, and disaster recovery procedures.
+- Signatures, MACs, or certificate evidence needing verification.
+- Consumers/services still calling operations with the key.
+- Derived keys or key material reproducible from another secret/seed.
+- Caches, memory dumps, exports, and key copies outside the provider.
 
 ### Dependency graph
 
@@ -310,31 +310,31 @@ flowchart TD
     D2 --> B
 ~~~~
 
-Nếu KEK còn cần unwrap bất kỳ DEK nào trong graph, destroy KEK có thể làm dữ liệu không thể phục hồi. Nếu DEK còn cần decrypt object hoặc backup, destroy DEK cũng chưa an toàn.
+If the KEK is still needed to unwrap any DEK in the graph, destroying the KEK can render data unrecoverable. If a DEK is still needed to decrypt objects or backups, destroying the DEK is likewise unsafe.
 
-Một dependency scan phải có coverage và freshness. “Không tìm thấy dependency” chỉ có giá trị khi inventory bao gồm mọi region, archive, backup, tenant và consumer trong phạm vi.
+A dependency scan must have coverage and freshness. “No dependencies found” is valid only when the inventory covers every region, archive, backup, tenant, and consumer in scope.
 
-## 11. Retention, legal hold và data owner approval
+## 11. Retention, legal hold, and data owner approval
 
-Trước khi hủy key, cần xác nhận dữ liệu phụ thuộc đã hết retention hoặc đã được xử lý theo quyết định hợp lệ.
+Before destroying a key, confirm dependent data has passed retention or been handled under a valid decision.
 
-Các điều kiện cần kiểm tra:
+Conditions to verify:
 
-- Retention period đã kết thúc.
-- Không có legal hold, litigation hold hoặc investigation hold.
-- Data owner xác nhận không còn nhu cầu đọc/restore.
-- Backup và archive đã được xử lý.
-- Các bản sao ở region khác đã được rà soát.
-- Không có nghĩa vụ khôi phục hoặc lưu trữ theo hợp đồng.
-- Quyết định destruction có owner và evidence.
+- Retention period has ended.
+- No legal hold, litigation hold, or investigation hold exists.
+- Data owner confirms no remaining read/restore need.
+- Backups and archives have been processed.
+- Copies in other regions have been reviewed.
+- No contractual restore or archival obligations remain.
+- Destruction decision has an owner and evidence.
 
-Legal hold phải được kiểm tra từ hệ thống quản lý retention/compliance authoritative, không chỉ dựa vào checkbox do requester gửi. Nếu trạng thái hold không truy cập được hoặc không xác định, từ chối destroy cho tới khi có kết quả rõ ràng.
+Legal holds must be checked against an authoritative retention/compliance management system, not merely a checkbox submitted by the requester. If hold status is unreachable or unknown, deny destruction until a clear result is obtained.
 
-Không cho key owner tự xác nhận thay data owner khi họ không có thẩm quyền với dữ liệu.
+Do not allow the key owner to certify on behalf of the data owner when they lack authority over the data.
 
-## 12. Key lifecycle state và điều kiện được destroy
+## 12. Key lifecycle state and eligibility for destruction
 
-Một lifecycle model có thể gồm:
+A lifecycle model may include:
 
 ~~~~mermaid
 stateDiagram-v2
@@ -352,86 +352,86 @@ stateDiagram-v2
     REJECTED --> RETIRED
 ~~~~
 
-Đây là state machine khái niệm. Provider có thể dùng tên state khác, chẳng hạn enabled/disabled/pending deletion/destroyed, hoặc thực hiện ceremony riêng trong HSM.
+This is a conceptual state machine. Providers may use different state names, such as enabled/disabled/pending deletion/destroyed, or execute dedicated ceremonies in an HSM.
 
-Một key thường chỉ được đưa vào destruction workflow khi:
+A key should normally enter a destruction workflow only when:
 
-- Không còn được phép tạo dữ liệu mới.
-- Consumer đã được chuyển sang key khác hoặc ngừng hoạt động.
-- Dependency scan đã hoàn tất.
-- Retention và legal hold đã được giải quyết.
-- Backup/restore requirement đã được đáp ứng.
-- Approval/quorum còn hiệu lực.
-- Key ID/version và provider state khớp request.
-- Không có incident hoặc hold đang chặn thao tác.
+- Creating new data with it is no longer allowed.
+- Consumers have migrated to another key or been decommissioned.
+- Dependency scan is complete.
+- Retention and legal holds are resolved.
+- Backup/restore requirements are met.
+- Approvals/quorum remain valid.
+- Key ID/version and provider state match the request.
+- No active incident or hold blocks the operation.
 
-Không dựa vào trạng thái DISABLED đơn lẻ để kết luận key có thể destroy. Key disabled vẫn có thể cần decrypt/unwrap dữ liệu lịch sử.
+Do not rely on `DISABLED` state alone to conclude a key can be destroyed. A disabled key may still be needed to decrypt/unwrap historical data.
 
-## 13. Schedule deletion và grace period
+## 13. Schedule deletion and grace period
 
-Một số KMS cho phép schedule deletion với thời gian chờ. Trong khoảng này, key có thể ở trạng thái pending deletion và provider có thể cho phép cancel.
+Some KMS platforms allow scheduling deletion with a waiting period. During this window, the key enters pending-deletion state and the provider may permit cancellation.
 
-Grace period là lớp bảo vệ hữu ích nhưng không thay thế authorization trước khi schedule. Một request sai vẫn có thể làm gián đoạn workload trong thời gian chờ.
+A grace period is a useful safeguard, but does not replace pre-schedule authorization. An erroneous request can still disrupt workloads during the waiting window.
 
-Cần kiểm soát riêng:
+Control separately:
 
-- Quyền schedule deletion.
-- Quyền cancel deletion.
-- Quyền thay đổi deletion date nếu provider hỗ trợ.
-- Quyền finalize/purge nếu provider có action riêng.
-- Quyền xem trạng thái pending deletion.
-- Quyền thay đổi alias hoặc key policy trong thời gian chờ.
+- Permission to schedule deletion.
+- Permission to cancel deletion.
+- Permission to change deletion dates if supported by the provider.
+- Permission to finalize/purge if the provider has a separate action.
+- Permission to view pending-deletion state.
+- Permission to edit aliases or key policies during the waiting window.
 
-Không giả định mọi provider đều có cùng thời gian chờ hoặc khả năng cancel. Một số HSM yêu cầu quorum/ceremony; một số dịch vụ quản lý key có pending deletion; một số hệ thống tự quản lý có thể xóa ngay khi lệnh được chấp nhận.
+Do not assume every provider has the same waiting period or cancellation capability. Some HSMs require quorum/ceremonies; some key management services use pending deletion; some self-managed systems may delete immediately upon command acceptance.
 
-### Cancel deletion cũng là quyền nhạy cảm
+### Cancel deletion is also a sensitive permission
 
-Cancel có thể khôi phục key vào trạng thái hoạt động hoặc giữ key có thể dùng lại. Chỉ cấp cho role có trách nhiệm recovery, và yêu cầu lý do/audit. Không để requester tự cancel rồi schedule lặp lại nhằm né kiểm soát.
+Cancellation can restore a key to active state or keep it usable. Grant only to roles responsible for recovery, requiring justification and auditing. Never allow requesters to repeatedly cancel and reschedule to evade controls.
 
-## 14. Policy theo tenant, environment và purpose
+## 14. Policies by tenant, environment, and purpose
 
-Trong hệ thống multi-tenant, resource scope phải ràng buộc tenant. Không dùng key alias do tenant gửi để suy ra quyền.
+In multi-tenant systems, resource scope must bind the tenant. Do not use a tenant-supplied key alias to infer permissions.
 
-Ví dụ:
+Examples:
 
-| Context | Quy tắc |
+| Context | Rule |
 |---|---|
-| Development key | Có thể dùng quy trình đơn giản hơn nhưng vẫn có owner và audit |
-| Staging key | Giới hạn executor và dependency theo môi trường |
-| Production tenant DEK | Cần tenant data owner và dependency clearance |
-| Shared KEK | Cần platform owner, security approver và rewrap evidence |
-| Root/recovery key | Explicit deny mặc định, quorum và ceremony độc lập |
-| CA/signing key | PKI/signing governance riêng, kiểm tra archive và public evidence |
+| Development key | May use simpler workflows while still maintaining owner and audit |
+| Staging key | Restrict executor and dependencies by environment |
+| Production tenant DEK | Requires tenant data owner and dependency clearance |
+| Shared KEK | Requires platform owner, security approver, and rewrap evidence |
+| Root/recovery key | Explicit deny by default, quorum, and independent ceremony |
+| CA/signing key | Dedicated PKI/signing governance, archive and public evidence verification |
 
-Policy phải xác định environment từ resource registry/provider metadata, không chỉ từ tag do caller tự khai báo. Nếu key có tag tenant không khớp inventory hoặc provider, từ chối và điều tra.
+Policies must determine environment from the resource registry/provider metadata, not merely from caller-supplied tags. If a key has a tenant tag mismatching inventory or provider, deny and investigate.
 
-Key dùng chung nhiều tenant có blast radius lớn. Không cho một tenant admin destroy key dùng chung nếu không có quyền quản trị platform và approval phù hợp.
+Keys shared across multiple tenants have a large blast radius. Do not allow a single tenant admin to destroy a shared key without platform administration authority and proper approvals.
 
-## 15. Permission ở KMS, HSM và ứng dụng
+## 15. Permissions at KMS, HSM, and application
 
-Quyền destroy có thể được enforcement ở nhiều lớp:
+Destroy permissions can be enforced across multiple layers:
 
-- IAM identity policy.
-- Resource/key policy.
-- Organization policy hoặc guardrail.
-- KMS grants và role assignment.
-- HSM partition, slot, quorum hoặc operator role.
-- Application workflow và approval service.
-- Network boundary, workload identity và device attestation.
+- IAM identity policies.
+- Resource/key policies.
+- Organization policies or guardrails.
+- KMS grants and role assignments.
+- HSM partitions, slots, quorum, or operator roles.
+- Application workflows and approval services.
+- Network boundaries, workload identities, and device attestation.
 
-Các lớp này bổ sung cho nhau. Application approval không đủ nếu principal vẫn có quyền gọi API destroy trực tiếp ngoài workflow. Ngược lại, IAM deny không thay thế dependency review và data owner approval.
+These layers complement one another. Application approval is insufficient if a principal still has permission to call the destroy API directly outside the workflow. Conversely, IAM deny does not replace dependency reviews and data owner approvals.
 
-### Phân tách control plane và data plane
+### Separating control plane and data plane
 
-Data plane thực hiện encrypt/decrypt/sign/verify/wrap/unwrap. Control plane quản lý key metadata, policy, version, disable, schedule deletion và destroy.
+The data plane performs encrypt/decrypt/sign/verify/wrap/unwrap. The control plane manages key metadata, policies, versions, disabling, scheduling deletion, and destruction.
 
-Một ứng dụng có thể được cấp quyền Encrypt hoặc Decrypt mà không có quyền ScheduleDeletion. Operator quản lý key metadata có thể xem state nhưng không được export key material hoặc thực hiện cryptographic operation.
+An application may be granted `Encrypt` or `Decrypt` without permission for `ScheduleDeletion`. An operator managing key metadata may view state without being able to export key material or perform cryptographic operations.
 
-Không gán role quản trị control plane quá rộng cho workload runtime.
+Do not assign overly broad control-plane administration roles to runtime workloads.
 
-## 16. Ví dụ policy resource-scoped
+## 16. Example resource-scoped policy
 
-Policy khái niệm sau chỉ cho phép executor destroy key version cụ thể sau khi request được duyệt và dependency clearance còn mới:
+The following conceptual policy allows an executor to destroy a specific key version only after the request is approved and dependency clearance remains fresh:
 
 ~~~~yaml
 version: 1
@@ -455,59 +455,59 @@ conditions:
   exactKeyVersionMatch: true
 ~~~~
 
-Policy này minh họa các điều kiện. Trong thực tế, quorum và dependency evidence thường được xác minh bởi workflow service, còn KMS/IAM chỉ enforcement một phần action. Phải bảo đảm không có đường API khác cho phép principal bypass approval service.
+This policy illustrates the conditions. In practice, quorum and dependency evidence are typically verified by a workflow service, while KMS/IAM enforces only part of the action. Ensure no alternate API path allows principals to bypass the approval service.
 
-## 17. Approval phải gắn với request bất biến
+## 17. Approvals must bind to an immutable request
 
-Một approval không nên chỉ nói “đồng ý destroy key”. Nó cần gắn với nội dung request cụ thể.
+An approval should not merely say “approved to destroy key.” It must bind to the exact request contents.
 
-Approval record nên chứa:
+An approval record should contain:
 
-- Request ID duy nhất.
+- Unique request ID.
 - Provider/account/project.
-- Immutable key ID và version.
-- Tenant, environment và purpose.
-- Action được duyệt.
-- Lý do và change/incident reference.
-- Dependency snapshot ID và thời điểm tạo.
-- Retention/legal hold check result.
-- Người yêu cầu và người phê duyệt.
-- Quorum requirement và kết quả.
-- Thời điểm phê duyệt và expiry.
+- Immutable key ID and version.
+- Tenant, environment, and purpose.
+- Approved action.
+- Reason and change/incident reference.
+- Dependency snapshot ID and creation timestamp.
+- Retention/legal hold check results.
+- Requester and approvers.
+- Quorum requirement and result.
+- Approval timestamp and expiration.
 - Scheduled deletion time.
-- Integrity signature hoặc audit reference.
+- Integrity signature or audit reference.
 
-Nếu key ID, version, dependency snapshot hoặc action thay đổi, approval cũ phải hết hiệu lực. Không chuyển approval của key staging sang key production chỉ bằng cách đổi resource field trong request.
+If key ID, version, dependency snapshot, or action changes, old approvals must become invalid. Never transfer a staging key approval to a production key simply by changing the resource field in the request.
 
-## 18. Chống TOCTOU và stale dependency
+## 18. Preventing TOCTOU and stale dependencies
 
-TOCTOU (time-of-check to time-of-use) xảy ra khi điều kiện đúng tại lúc kiểm tra nhưng thay đổi trước khi thao tác destroy thực sự chạy.
+TOCTOU (time-of-check to time-of-use) occurs when conditions hold true at check time but change before the destroy operation actually runs.
 
-Ví dụ:
+Example:
 
-1. Workflow kiểm tra key không còn dependency.
-2. Một service cũ vẫn tạo ciphertext mới bằng key.
-3. Approval được ký.
-4. Executor thực hiện destroy theo kết quả scan cũ.
-5. Dữ liệu vừa tạo không thể giải mã.
+1. Workflow checks that the key has no dependencies.
+2. An old service continues creating new ciphertexts using the key.
+3. Approval is signed.
+4. Executor executes destroy based on the stale scan result.
+5. Newly created data cannot be decrypted.
 
-Các biện pháp:
+Countermeasures:
 
-- Đóng quyền tạo dữ liệu mới trước khi dependency scan cuối.
-- Chuyển key sang trạng thái retired/disabled theo operation policy.
-- Ghi inventory revision hoặc dependency snapshot ID.
-- Dùng compare-and-set để kiểm tra state version.
-- Recheck legal hold và retention ngay trước execute.
-- Xác minh provider key ID/version không đổi.
-- Khóa hoặc serialize destruction workflow theo resource.
-- Hủy approval nếu có dependency mới hoặc trạng thái thay đổi.
-- Có reconciliation sau thao tác.
+- Close permissions to create new data before the final dependency scan.
+- Transition the key to retired/disabled state per operational policy.
+- Record inventory revision or dependency snapshot ID.
+- Use compare-and-set to verify state version.
+- Recheck legal holds and retention immediately before execution.
+- Verify provider key ID/version have not changed.
+- Lock or serialize destruction workflows per resource.
+- Invalidate approvals if new dependencies appear or state changes.
+- Perform post-operation reconciliation.
 
-Không dựa vào một báo cáo dependency được tạo nhiều ngày trước khi execute.
+Never rely on a dependency report generated many days before execution.
 
-## 19. Java 17: policy gate trước khi destroy
+## 19. Java 17: policy gate before destroy
 
-Ví dụ sau mô phỏng authorization gate. Nó chỉ đánh giá metadata và approval; không gọi KMS/HSM và không thực hiện thao tác hủy.
+The following example models an authorization gate. It only evaluates metadata and approvals; it does not call a KMS/HSM and does not execute destruction.
 
 ~~~~java
 import java.time.Instant;
@@ -639,9 +639,9 @@ public final class KeyDestroyAuthorization {
 }
 ~~~~
 
-Đây là policy gate minh họa, không phải authorization engine production. approverIds chỉ là metadata trong ví dụ; hệ thống thật phải xác minh chữ ký/identity/role của từng approval, quorum theo policy và tính độc lập của approver. Phải đọc trạng thái authoritative từ provider và inventory ngay trước thao tác; không tin KeyFacts do client gửi. Sau khi gate thành công, adapter provider vẫn phải kiểm tra exact key ID/version và quyền API.
+This is an illustrative policy gate, not a production authorization engine. `approverIds` is only metadata in the example; real systems must verify signatures/identities/roles of each approval, quorum per policy, and approver independence. Read authoritative state from the provider and inventory immediately before execution; never trust client-submitted `KeyFacts`. After the gate passes, the provider adapter must still verify exact key ID/version and API permissions.
 
-## 20. Quy trình destroy có kiểm soát
+## 20. Controlled destroy workflow
 
 ~~~~mermaid
 sequenceDiagram
@@ -665,292 +665,291 @@ sequenceDiagram
     E->>W: Record result and evidence
 ~~~~
 
-Các bước vận hành:
+Operational steps:
 
-1. **Inventory:** xác định key ID/version, owner, purpose, provider và consumer.
-2. **Retire:** ngừng tạo dữ liệu mới bằng key; chuyển consumer sang key khác.
-3. **Dependency scan:** rà soát ciphertext, wrapped DEK, backup, archive, DR và legal hold.
-4. **Request:** requester tạo request bất biến với lý do và bằng chứng.
-5. **Approval:** approver độc lập xác nhận theo quorum.
-6. **Schedule:** executor schedule deletion nếu provider hỗ trợ grace period.
-7. **Wait/recheck:** trong thời gian chờ, theo dõi dependency mới, hold và trạng thái provider.
-8. **Execute:** thực hiện final action khi đủ điều kiện và policy cho phép.
-9. **Verify:** đọc lại provider state, kiểm tra key không còn dùng được theo semantics.
-10. **Audit:** lưu operation ID, actor, approvals, thời điểm và kết quả.
+1. **Inventory:** identify key ID/version, owner, purpose, provider, and consumers.
+2. **Retire:** stop creating new data with the key; migrate consumers to another key.
+3. **Dependency scan:** scan ciphertexts, wrapped DEKs, backups, archives, DR, and legal holds.
+4. **Request:** requester creates an immutable request with justification and evidence.
+5. **Approval:** independent approvers confirm per quorum.
+6. **Schedule:** executor schedules deletion if the provider supports a grace period.
+7. **Wait/recheck:** during waiting, monitor new dependencies, holds, and provider state.
+8. **Execute:** execute final action when all conditions and policies permit.
+9. **Verify:** re-read provider state and verify the key is no longer usable per semantics.
+10. **Audit:** record operation ID, actors, approvals, timestamps, and outcomes.
 
-Không được coi thao tác gửi API thành công là bằng chứng key đã bị destroy. Provider có thể trả về trạng thái pending deletion hoặc operation accepted. Cần theo dõi tới trạng thái cuối theo tài liệu provider.
+Do not treat a successful API submission as proof the key has been destroyed. Providers may return pending deletion or operation accepted status. Track until final state per provider documentation.
 
-## 21. Emergency destroy và break-glass
+## 21. Emergency destroy and break-glass
 
-Tình huống compromise có thể cần disable/revoke khẩn cấp, nhưng không phải mọi incident đều nên destroy key ngay. Hủy key có thể làm mất dữ liệu điều tra hoặc khả năng phục hồi.
+Compromise incidents may require emergency disable/revoke, yet not every incident should immediately destroy a key. Destroying a key can destroy forensic data or recoverability.
 
-Phân biệt:
+Distinguish:
 
-- **Containment:** disable key, chặn quyền, cô lập workload hoặc thu hồi credential.
-- **Revocation:** làm certificate/credential không còn được chấp nhận.
-- **Emergency destruction:** hủy key material khi incident policy yêu cầu và dependency/impact đã được đánh giá ở mức khẩn cấp.
-- **Forensic preservation:** giữ metadata, audit và evidence cần cho điều tra mà không tiếp tục cho phép key operation.
+- **Containment:** disable key, block permissions, isolate workloads, or revoke credentials.
+- **Revocation:** cause certificates/credentials to no longer be accepted.
+- **Emergency destruction:** destroy key material when required by incident policy and dependencies/impact have been assessed at an emergency level.
+- **Forensic preservation:** retain metadata, audits, and evidence needed for investigation without continuing to allow key operations.
 
-Break-glass policy cần:
+Break-glass policy requires:
 
-- Identity đặc biệt, MFA mạnh và thiết bị/đường truy cập được kiểm soát.
-- Approval hoặc quorum khẩn cấp phù hợp với mức độ sự cố.
-- Thời hạn quyền ngắn.
-- Scope đúng key/provider/account.
-- Ghi audit độc lập và thông báo ngay sau thao tác.
-- Review hậu kiểm bắt buộc.
-- Không dùng break-glass để bỏ qua legal hold hoặc giữ lại quyền rộng vĩnh viễn.
+- Special identity, strong MFA, and controlled access device/path.
+- Emergency approval or quorum proportional to incident severity.
+- Short permission duration.
+- Exact key/provider/account scope.
+- Independent audit recording and immediate post-operation notification.
+- Mandatory post-incident review.
+- Never using break-glass to bypass legal holds or retain permanent broad access.
 
-Khi key bị compromise, thường cần chặn operation trước và điều tra ảnh hưởng. Destroy ngay chỉ phù hợp khi có quyết định incident rõ ràng và hệ thống đã đánh giá hậu quả với ciphertext, backup và recovery.
+When a key is compromised, typically block operations first and investigate impact. Immediate destruction is appropriate only with an explicit incident decision and once consequences for ciphertexts, backups, and recovery have been evaluated.
 
-## 22. Audit và bằng chứng
+## 22. Auditing and evidence
 
-Audit cho destroy key phải trả lời được ai đã yêu cầu, ai phê duyệt, ai thực thi, key nào bị tác động và bằng chứng nào cho thấy quy trình hợp lệ.
+Auditing for key destruction must answer who requested, who approved, who executed, which key was affected, and what evidence demonstrates the workflow was valid.
 
-Các trường nên lưu:
+Fields to store:
 
-- Request ID và operation ID của provider.
-- Provider/account/project và immutable key ID/version.
-- Tenant, environment, purpose và key owner.
-- Actor ID, role, authentication context.
+- Request ID and provider operation ID.
+- Provider/account/project and immutable key ID/version.
+- Tenant, environment, purpose, and key owner.
+- Actor ID, role, and authentication context.
 - Action: request, approve, reject, schedule, cancel, execute.
-- Reason, ticket/incident/change reference.
+- Justification, ticket/incident/change reference.
 - Dependency snapshot ID/revision.
-- Retention và legal hold result.
-- Approval identities, quorum và timestamp.
-- Provider response/state và thời điểm hoàn tất.
-- Kết quả verification sau destroy.
-- Ngoại lệ, break-glass và hậu kiểm.
+- Retention and legal hold check results.
+- Approval identities, quorum, and timestamps.
+- Provider response/state and completion timestamp.
+- Post-destroy verification results.
+- Exceptions, break-glass, and post-incident reviews.
 
-Không ghi raw key material, secret value, PIN hoặc token vào audit. Log phải được bảo vệ khỏi sửa/xóa bởi chính principal có quyền destroy. Với key trọng yếu, gửi audit event sang hệ thống độc lập hoặc immutable log store.
+Do not write raw key material, secret values, PINs, or tokens into audits. Logs must be protected from modification/deletion by the principals holding destroy permissions. For critical keys, forward audit events to an independent system or immutable log store.
 
-## 23. Monitoring và cảnh báo
+## 23. Monitoring and alerting
 
-Các tín hiệu cần theo dõi:
+Signals to monitor:
 
-- Principal mới được cấp destroy permission.
-- Policy wildcard hoặc explicit deny bị thay đổi.
-- Request destroy cho production/root/KEK/CA/recovery key.
-- Request không có dependency snapshot hoặc approval quorum.
-- Approval được tạo bởi requester hoặc executor.
-- Một principal schedule nhiều key trong thời gian ngắn.
-- Alias/key version thay đổi sau approval.
-- Pending deletion sắp tới thời điểm finalize.
-- Cancel deletion bất thường hoặc lặp lại.
-- Provider state không đồng bộ với workflow.
-- Destroy request bị từ chối nhiều lần.
-- Có operation destroy ngoài change window hoặc source network dự kiến.
+- New principals granted destroy permissions.
+- Wildcard policies or explicit denies being modified.
+- Destroy requests for production/root/KEK/CA/recovery keys.
+- Requests lacking dependency snapshots or approval quorum.
+- Approvals created by the requester or executor.
+- One principal scheduling many keys within a short window.
+- Alias/key version changes after approval.
+- Pending deletions approaching finalization time.
+- Unusual or repeated deletion cancellations.
+- Provider state out of sync with workflow.
+- Repeatedly denied destroy requests.
+- Destroy operations outside expected change windows or source networks.
 
-Alert nên gửi tới security/key custodian theo mức độ, không chỉ tới chính requester. Cần có cơ chế phát hiện thay đổi policy làm tăng quyền destroy trước khi một key cụ thể bị tác động.
+Alerts should be sent to security/key custodians by severity, not solely to the requester. Maintain mechanisms to detect policy changes that escalate destroy permissions before any specific key is affected.
 
-## 24. Kiểm thử authorization cho destroy
+## 24. Testing authorization for destroy
 
-Không chỉ kiểm thử happy path. Phần lớn giá trị của destroy permission nằm ở khả năng từ chối đúng trường hợp.
+Do not test only the happy path. Most of the value of destroy permissions lies in correctly denying invalid cases.
 
-| Test | Điều kiện | Kết quả mong đợi |
+| Test | Condition | Expected outcome |
 |---|---|---|
-| Authorized request | Owner đúng, key retired, dependency cleared | Cho phép tạo request |
-| Runtime role | Workload chỉ có Encrypt/Decrypt | Từ chối destroy |
-| Developer role | Principal không có destroy role | Từ chối |
-| Wildcard scope | Request nhắm mọi key | Từ chối |
-| Wrong tenant | Key thuộc tenant khác | Từ chối |
-| Alias substitution | Alias đổi key sau approval | Từ chối và yêu cầu approval mới |
-| Wrong key version | Version không khớp request | Từ chối |
-| Active key | Key còn tạo dữ liệu mới | Từ chối |
-| Dependency exists | Còn ciphertext/backup/wrapped DEK | Từ chối |
-| Legal hold | Có hold | Từ chối |
-| Stale snapshot | Inventory revision thay đổi | Từ chối |
-| Missing quorum | Không đủ approver | Từ chối |
-| Self approval | Requester tự approve | Từ chối |
-| Executor is approver | Executor nằm trong approval set | Từ chối theo policy separation |
-| Expired approval | Approval hết hạn | Từ chối |
-| Reused approval | Approval đã dùng cho request khác | Từ chối |
-| Provider mismatch | Provider/key ID không khớp | Từ chối |
-| Pending deletion | Chưa hết grace period | Không finalize |
-| Break-glass | Không có emergency identity/approval | Từ chối |
-| Audit unavailable | Không ghi được audit bắt buộc | Fail closed theo policy |
-| Provider timeout | Không rõ trạng thái operation | Reconcile trước khi retry |
-| Duplicate execution | Retry cùng operation ID | Idempotent, không tạo action ngoài ý muốn |
+| Authorized request | Right owner, key retired, dependencies cleared | Allow creating request |
+| Runtime role | Workload only has Encrypt/Decrypt | Deny destroy |
+| Developer role | Principal lacks destroy role | Deny |
+| Wildcard scope | Request targets all keys | Deny |
+| Wrong tenant | Key belongs to another tenant | Deny |
+| Alias substitution | Alias switches key after approval | Deny and require new approval |
+| Wrong key version | Version mismatches request | Deny |
+| Active key | Key still creates new data | Deny |
+| Dependency exists | Remaining ciphertexts/backups/wrapped DEKs | Deny |
+| Legal hold | Hold active | Deny |
+| Stale snapshot | Inventory revision changed | Deny |
+| Missing quorum | Insufficient approvers | Deny |
+| Self approval | Requester self-approves | Deny |
+| Executor is approver | Executor is in approval set | Deny per separation policy |
+| Expired approval | Approval expired | Deny |
+| Reused approval | Approval already used for another request | Deny |
+| Provider mismatch | Provider/key ID mismatch | Deny |
+| Pending deletion | Grace period not elapsed | Do not finalize |
+| Break-glass | Lacking emergency identity/approval | Deny |
+| Audit unavailable | Cannot write mandatory audit | Fail closed per policy |
+| Provider timeout | Operation state unclear | Reconcile before retrying |
+| Duplicate execution | Retry same operation ID | Idempotent, no unintended action |
 
-### Kiểm thử race condition
+### Race condition tests
 
-- Tạo dependency mới ngay sau khi approval.
-- Thay alias giữa lúc request và execute.
-- Thay key policy hoặc provider state trước khi finalize.
-- Hai executor cùng thực hiện một request.
-- Cancel và finalize xảy ra đồng thời.
-- Inventory service timeout hoặc trả snapshot cũ.
-- Provider nhận request nhưng response bị mất.
+- Create new dependencies immediately after approval.
+- Change alias between request and execution.
+- Change key policy or provider state before finalization.
+- Two executors executing the same request simultaneously.
+- Cancel and finalize occurring concurrently.
+- Inventory service timing out or returning stale snapshots.
+- Provider receiving the request while the response is lost.
 
-Kết quả mong đợi là workflow phát hiện trạng thái không còn nhất quán, dừng thao tác hoặc reconcile theo operation ID. Không retry một lệnh destructive mù quáng sau timeout.
+The expected outcome is that the workflow detects the inconsistent state, halts the operation, or reconciles by operation ID. Never blindly retry a destructive command after a timeout.
 
-## 25. Lỗi thiết kế thường gặp
+## 25. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Gộp destroy vào admin role | Nhiều principal có quyền hủy key | Tách action và role |
-| Cho requester tự approve | Không có kiểm soát độc lập | Maker-checker/quorum |
-| Chỉ kiểm tra key disabled | Có thể mất quyền decrypt lịch sử | Dependency và retention gate |
-| Approval chỉ gắn alias | Alias có thể trỏ key khác | Bind immutable key ID/version |
-| Approval không hết hạn | Có thể dùng lại sau khi context đổi | Expiry và invalidation |
-| Dependency scan cũ | TOCTOU và mất dữ liệu mới | Snapshot revision và recheck |
-| Chỉ xóa metadata | Key material vẫn tồn tại | Dùng provider destruction workflow |
-| Không có cancel role | Không thể xử lý nhầm schedule deletion | Tách cancel permission |
-| Log chứa key bytes | Audit trở thành nguồn rò rỉ | Chỉ log metadata |
-| Retry destroy không idempotent | Có thể gây trạng thái không xác định | Operation ID và reconciliation |
-| Break-glass vĩnh viễn | Bỏ qua separation of duties | TTL, hậu kiểm và revoke quyền |
-| Không kiểm tra backup/DR | Không thể restore dữ liệu | Dependency inventory toàn hệ thống |
+| Bundling destroy into admin role | Many principals hold key destruction permissions | Separate actions and roles |
+| Letting requester self-approve | Lacks independent control | Maker-checker/quorum |
+| Checking only key disabled | May lose historical decryption capability | Dependency and retention gates |
+| Approval bound only to alias | Alias can point to another key | Bind immutable key ID/version |
+| Approvals without expiration | Can be reused after context changes | Expiry and invalidation |
+| Stale dependency scan | TOCTOU and loss of new data | Snapshot revision and recheck |
+| Deleting metadata only | Key material still exists | Use provider destruction workflow |
+| No cancel role | Cannot resolve mistaken scheduled deletion | Separate cancel permission |
+| Logs containing key bytes | Audits become a leakage source | Log metadata only |
+| Non-idempotent destroy retries | Can cause undefined states | Operation ID and reconciliation |
+| Permanent break-glass | Bypasses separation of duties | TTL, post-review, and permission revocation |
+| Skipping backup/DR checks | Unable to restore data | System-wide dependency inventory |
 
-## 26. Tình huống thực tế
+## 26. Practical scenarios
 
-### Tình huống A: Destroy tenant DEK
+### Scenario A: Destroying a tenant DEK
 
-Một tenant yêu cầu xóa dữ liệu sau khi hết retention. DEK của tenant được dùng cho nhiều object version và backup.
+A tenant requests data deletion after retention ends. The tenant's DEK was used for many object versions and backups.
 
-Key owner tạo destroy request, data owner xác nhận retention và legal hold, dependency service kiểm tra object store, replica, backup và archive. Security approver duyệt request, executor schedule deletion. Sau grace period, workflow kiểm tra snapshot không đổi và provider key version khớp trước khi finalize.
+The key owner creates a destroy request, the data owner confirms retention and legal holds, and the dependency service inspects object stores, replicas, backups, and archives. Security approvers approve the request, and the executor schedules deletion. After the grace period, the workflow verifies the snapshot is unchanged and provider key version matches before finalizing.
 
-Nếu còn một backup legal hold, request phải bị từ chối hoặc tạm hoãn. Không destroy chỉ vì dữ liệu chính đã bị xóa.
+If even one backup has a legal hold, the request must be denied or paused. Never destroy simply because primary data was deleted.
 
-### Tình huống B: Destroy KEK sau rewrap
+### Scenario B: Destroying a KEK after rewrap
 
-Một KEK cũ đã được thay bằng KEK mới. Trước khi destroy KEK cũ, hệ thống phải chứng minh mọi wrapped DEK cần giữ đã được rewrap, bao gồm backup, snapshot, archive và DR.
+An old KEK has been replaced with a new KEK. Before destroying the old KEK, the system must prove every retained wrapped DEK has been rewrapped, including backups, snapshots, archives, and DR.
 
-Nếu chỉ kiểm tra database hiện hành mà bỏ sót offline archive, dữ liệu cũ có thể không còn phục hồi được. Dependency snapshot phải bao phủ toàn bộ retention domain và có bằng chứng restore test.
+Checking only the live database while missing offline archives can make old data unrecoverable. The dependency snapshot must cover the entire retention domain with restore test evidence.
 
-### Tình huống C: Signing private key hết cryptoperiod
+### Scenario C: Signing private key past cryptoperiod
 
-Một signing key không còn được dùng để ký mới. Hệ thống đã chuyển signer sang key mới và giữ public key cũ để xác minh chữ ký lịch sử.
+A signing key is no longer used for new signatures. The system migrated signers to a new key and retained the old public key to verify historical signatures.
 
-Destroy private key cũ có thể phù hợp sau khi kiểm tra không còn nhu cầu ký lại hoặc decrypt bằng private key đó, archive evidence được bảo toàn và policy phê duyệt. Public key/certificate và dữ liệu audit vẫn có thể cần giữ lại.
+Destroying the old private key may be appropriate after verifying there is no remaining need to re-sign or decrypt with that private key, archive evidence is preserved, and policy approves. Public keys/certificates and audit data may still need retention.
 
-### Tình huống D: Operator cố destroy key qua API trực tiếp
+### Scenario D: Operator attempts to destroy a key via direct API
 
-Một operator có quyền schedule deletion gọi thẳng API provider mà không tạo workflow request. Nếu chỉ có approval service kiểm tra nhưng IAM vẫn cho phép direct API call, quy trình có thể bị bypass.
+An operator with schedule-deletion permission calls the provider API directly without creating a workflow request. If only the approval service checks while IAM still permits direct API calls, the workflow can be bypassed.
 
-Giải pháp là giới hạn provider permission cho workflow executor, dùng resource policy/guardrail, ghi audit độc lập và kiểm thử cả đường gọi trực tiếp.
+The solution is restricting provider permissions to the workflow executor, using resource policies/guardrails, recording independent audits, and testing direct call paths as well.
 
-## 27. Checklist triển khai
+## 27. Implementation checklist
 
-### Policy và identity
+### Policy and identity
 
-- [ ] Destroy là action riêng, không gộp vào quyền admin chung.
-- [ ] Default deny và resource scope theo immutable key ID/version.
-- [ ] Principal được xác thực và có owner rõ ràng.
-- [ ] Requester, approver và executor được phân tách.
-- [ ] Quorum dựa trên identity độc lập.
-- [ ] Approval gắn với request bất biến và có expiry.
-- [ ] Break-glass có scope, TTL và hậu kiểm.
+- [ ] Destroy is a distinct action, not bundled into general admin permissions.
+- [ ] Default deny and resource scope use immutable key ID/version.
+- [ ] Principals are authenticated and have clear owners.
+- [ ] Requester, approver, and executor are separated.
+- [ ] Quorum relies on independent identities.
+- [ ] Approvals bind to immutable requests and have expiration.
+- [ ] Break-glass has scope, TTL, and post-review.
 
-### Dependency và lifecycle
+### Dependencies and lifecycle
 
-- [ ] Key đã retired hoặc state đủ điều kiện.
-- [ ] Không còn operation mới phụ thuộc key.
-- [ ] Ciphertext, DEK, KEK, backup và archive đã được inventory.
-- [ ] Retention và legal hold đã được kiểm tra.
-- [ ] Data owner xác nhận dependency clearance.
-- [ ] Dependency snapshot còn mới tại execute.
-- [ ] Provider key ID/version khớp request.
+- [ ] Key is retired or in an eligible state.
+- [ ] No new operations depend on the key.
+- [ ] Ciphertexts, DEKs, KEKs, backups, and archives are inventoried.
+- [ ] Retention and legal holds are checked.
+- [ ] Data owner confirms dependency clearance.
+- [ ] Dependency snapshot remains fresh at execution.
+- [ ] Provider key ID/version matches the request.
 
-### Provider và vận hành
+### Provider and operations
 
-- [ ] Phân biệt schedule, cancel, finalize và destroy.
-- [ ] Hiểu grace period và provider-specific semantics.
-- [ ] IAM không cho phép bypass workflow.
-- [ ] Có operation ID và reconciliation khi timeout.
-- [ ] Audit được lưu độc lập và không chứa key material.
-- [ ] Có alert cho policy change và pending deletion.
-- [ ] Có negative test cho self-approval, wrong tenant và stale snapshot.
-- [ ] Có quy trình khôi phục/cancel nếu provider hỗ trợ và còn trong thời hạn.
+- [ ] Distinguish schedule, cancel, finalize, and destroy.
+- [ ] Understand grace periods and provider-specific semantics.
+- [ ] IAM does not allow bypassing workflows.
+- [ ] Operation IDs and timeout reconciliation exist.
+- [ ] Audits are stored independently without containing key material.
+- [ ] Alerts exist for policy changes and pending deletions.
+- [ ] Negative tests cover self-approval, wrong tenant, and stale snapshots.
+- [ ] Recovery/cancel procedures exist if supported by provider and within window.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-check questions
 
-**1. Destroy key permission là gì?**
+**1. What is destroy key permission?**
 
-Quyền yêu cầu hoặc thực hiện thao tác hủy key material theo policy và semantics của provider.
+Permission to request or execute operations that destroy key material per policy and provider semantics.
 
-**2. Vì sao destroy cần quyền riêng?**
+**2. Why does destroy need dedicated permission?**
 
-Vì thao tác có thể làm mất khả năng decrypt, unwrap, sign hoặc phục hồi dữ liệu không thể đảo ngược.
+Because the operation can irreversibly eliminate the ability to decrypt, unwrap, sign, or recover data.
 
-**3. Disable key có đồng nghĩa destroy key không?**
+**3. Does disabling a key equal destroying a key?**
 
-Không. Disable thường chặn operation nhưng key material vẫn còn và có thể được enable lại nếu policy/provider cho phép.
+No. Disabling normally blocks operations while key material remains and may be re-enabled if allowed by policy/provider.
 
-**4. Xóa alias có chứng minh key material đã bị hủy không?**
+**4. Does deleting an alias prove key material was destroyed?**
 
-Không. Alias là metadata/reference; phải xác minh provider destruction state.
+No. An alias is metadata/reference; provider destruction state must be verified.
 
-**5. Default deny có ý nghĩa gì?**
+**5. What does default deny mean?**
 
-Mọi action destroy bị từ chối trừ khi có policy allow rõ ràng và tất cả điều kiện bắt buộc được thỏa mãn.
+All destroy actions are denied unless an explicit allow policy exists and every mandatory condition is satisfied.
 
-**6. Vì sao tách requester, approver và executor?**
+**6. Why separate requester, approver, and executor?**
 
-Để một người không thể tự khởi tạo, tự duyệt và tự thực hiện thao tác có tác động lớn.
+So no single person can initiate, approve, and execute a high-impact operation alone.
 
-**7. Quorum có luôn bảo đảm dual control không?**
+**7. Does quorum always guarantee dual control?**
 
-Không nếu nhiều account cùng do một người kiểm soát hoặc identity không độc lập.
+No if multiple accounts are controlled by the same person or identities are not independent.
 
-**8. Approval phải gắn với thông tin nào?**
+**8. What details must an approval bind to?**
 
-Request ID, immutable key ID/version, provider, tenant, action, reason, dependency snapshot và expiry.
+Request ID, immutable key ID/version, provider, tenant, action, justification, dependency snapshot, and expiration.
 
-**9. Vì sao alias không nên là resource duy nhất trong approval?**
+**9. Why should an alias not be the sole resource in an approval?**
 
-Alias có thể đổi đích; approval phải ràng buộc vào key ID/version bất biến.
+Aliases can switch targets; approvals must bind to an immutable key ID/version.
 
-**10. Dependency gate kiểm tra những gì?**
+**10. What does a dependency gate inspect?**
 
-Ciphertext, wrapped DEK, backup, archive, DR, legal hold, retention và consumer còn sử dụng key.
+Ciphertexts, wrapped DEKs, backups, archives, DR, legal holds, retention, and consumers still using the key.
 
-**11. Vì sao key disabled vẫn có thể chưa được destroy?**
+**11. Why might a disabled key still not be destroyed?**
 
-Nó có thể còn cần decrypt/unwrap hoặc phục hồi dữ liệu lịch sử.
+It may still be needed to decrypt/unwrap or recover historical data.
 
-**12. Schedule deletion khác destroy thế nào?**
+**12. How does schedule deletion differ from destroy?**
 
-Schedule deletion đặt key vào trạng thái chờ xóa; destroy là trạng thái hủy cuối theo provider.
+Schedule deletion places a key into pending-deletion state; destroy is the final destruction state per provider.
 
-**13. Grace period có thay thế approval không?**
+**13. Does a grace period replace approval?**
 
-Không. Grace period chỉ là lớp bảo vệ bổ sung sau khi request đã được authorization.
+No. A grace period is only an additional safeguard after a request has been authorized.
 
-**14. Ai nên có cancel deletion permission?**
+**14. Who should hold cancel deletion permission?**
 
-Role recovery/custodian được chỉ định, có scope và audit riêng.
+A designated recovery/custodian role with dedicated scope and auditing.
 
-**15. TOCTOU trong destroy workflow là gì?**
+**15. What is TOCTOU in a destroy workflow?**
 
-Dependency hoặc key state thay đổi sau khi kiểm tra nhưng trước khi thực thi destroy.
+Dependencies or key state changing after checking but before destruction executes.
 
-**16. Cách giảm TOCTOU?**
+**16. How to reduce TOCTOU?**
 
-Dùng immutable resource ID, snapshot revision, compare-and-set và recheck ngay trước execute.
+Use immutable resource IDs, snapshot revisions, compare-and-set, and recheck immediately before execution.
 
-**17. Có nên destroy KEK ngay sau khi tạo KEK mới không?**
+**17. Should a KEK be destroyed immediately after creating a new KEK?**
 
-Không. Phải rewrap mọi DEK cần giữ và xử lý backup/archive/DR trước.
+No. All retained DEKs must be rewrapped and backups/archives/DR handled first.
 
-**18. Destroy signing private key có cần giữ public key không?**
+**18. Does destroying a signing private key require keeping the public key?**
 
-Có thể cần giữ public key/certificate và evidence để xác minh chữ ký lịch sử.
+It may be necessary to keep the public key/certificate and evidence to verify historical signatures.
 
-**19. Khi provider timeout sau lệnh destroy, có nên retry ngay không?**
+**19. When a provider times out after a destroy command, should you retry immediately?**
 
-Không. Phải reconcile operation ID và provider state trước khi retry.
+No. Reconcile the operation ID and provider state before retrying.
 
-**20. Audit destroy cần tránh ghi gì?**
+**20. What should destroy audits avoid logging?**
 
-Không ghi raw key material, secret value, PIN hoặc token; chỉ ghi metadata và evidence cần thiết.
+Do not log raw key material, secret values, PINs, or tokens; log only required metadata and evidence.
 
-## 29. Tài liệu tham khảo
+## 29. References
 
-- NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management: lifecycle, usage period, protection và destruction.
-- NIST SP 800-53 Rev. 5 — Security and Privacy Controls: access enforcement, separation of duties, least privilege và audit.
-- NIST SP 800-88 Rev. 2 — Guidelines for Media Sanitization: phân biệt key destruction/crypto erase với sanitization media.
-- ISO/IEC 27001 và ISO/IEC 27002 — kiểm soát truy cập, quản lý tài sản và quản lý khóa.
-- Tài liệu IAM, key policy, deletion scheduling, pending deletion, cancel và purge của KMS đang triển khai.
-- Tài liệu HSM về key lifecycle, operator roles, quorum, dual control và destruction ceremony.
-- Tài liệu nội bộ về data retention, legal hold, backup, recovery và incident response.
-
+- NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management: lifecycle, usage period, protection, and destruction.
+- NIST SP 800-53 Rev. 5 — Security and Privacy Controls: access enforcement, separation of duties, least privilege, and auditing.
+- NIST SP 800-88 Rev. 2 — Guidelines for Media Sanitization: distinguishing key destruction/crypto erase from media sanitization.
+- ISO/IEC 27001 and ISO/IEC 27002 — access control, asset management, and key management.
+- IAM, key policy, deletion scheduling, pending deletion, cancel, and purge documentation of the KMS in deployment.
+- HSM documentation on key lifecycle, operator roles, quorum, dual control, and destruction ceremonies.
+- Internal documentation on data retention, legal holds, backup, recovery, and incident response.

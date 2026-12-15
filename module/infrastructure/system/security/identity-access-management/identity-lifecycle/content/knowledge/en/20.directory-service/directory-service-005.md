@@ -1,176 +1,176 @@
-# Active Directory trong Directory service và quản lý vòng đời danh tính IAM
+# Active Directory in Directory Services and IAM Identity Lifecycle Management
 
-**Active Directory (AD)** là công nghệ thư mục và quản trị danh tính của Microsoft, thường được triển khai dưới dạng **Active Directory Domain Services (AD DS)** để quản lý người dùng, nhóm, máy tính, các đối tượng miền và chính sách trong môi trường Windows doanh nghiệp. AD DS hỗ trợ xác thực, tra cứu thông tin thư mục và cơ chế quản trị tập trung; vì vậy nó thường là một thành phần quan trọng trong hệ thống **Identity and Access Management (IAM)**.
+**Active Directory (AD)** is Microsoft's directory and identity management technology, commonly deployed as **Active Directory Domain Services (AD DS)** to manage users, groups, computers, domain objects, and policies in enterprise Windows environments. AD DS supports authentication, directory information lookup, and centralized administration; consequently, it is often a core component of an **Identity and Access Management (IAM)** system.
 
-Trong mô hình **Joiner–Mover–Leaver (JML)**, AD có thể là nơi tạo account nhân viên mới, cập nhật nhóm khi chuyển bộ phận, vô hiệu hóa account và thu hồi quyền khi nhân viên nghỉ việc. Tuy nhiên, **AD không tự động bao phủ mọi tài khoản SaaS, ứng dụng cục bộ, phiên SSO, API token hoặc tài khoản dịch vụ**. Để giảm quyền truy cập tồn dư, doanh nghiệp phải phối hợp AD với nguồn nhân sự có thẩm quyền, **Identity Provider (IdP)**, **SSO**, **SCIM/connector**, kiểm soát **RBAC/ABAC**, đối soát và kiểm toán.
+In the **Joiner–Mover–Leaver (JML)** model, AD may be where new employee accounts are created, groups are updated on department transfers, and accounts are disabled with permissions revoked upon departure. However, **AD does not automatically cover every SaaS account, local application, SSO session, API token, or service account**. To minimize residual access, enterprises must coordinate AD with authoritative HR sources, an **Identity Provider (IdP)**, **SSO**, **SCIM/connectors**, **RBAC/ABAC** controls, reconciliation, and auditing.
 
-## 1. AD DS là gì và giải quyết vấn đề nào?
+## 1. What Is AD DS and What Problems Does It Solve?
 
-Trước khi có quản trị thư mục tập trung, một doanh nghiệp có thể phải tạo và quản lý riêng tài khoản, nhóm hoặc quyền ở nhiều máy chủ. AD DS cung cấp một cấu trúc miền để quản lý **đối tượng danh tính** và sử dụng chúng trong xác thực, phân quyền và quản trị hệ thống.
+Before centralized directory management, an enterprise might have had to create and manage accounts, groups, or permissions separately across numerous servers. AD DS provides a domain structure to manage **identity objects** and use them in authentication, authorization, and system administration.
 
-| Nhu cầu | Cơ chế AD DS liên quan | Ví dụ |
+| Need | Related AD DS mechanism | Example |
 | --- | --- | --- |
-| Danh tính người dùng | User object và thuộc tính thư mục | Account `lan.nguyen` trong miền nội bộ |
-| Nhóm quyền | Security group và membership | Nhóm được cấp quyền truy cập thư mục chia sẻ |
-| Danh tính thiết bị | Computer object | Máy tính được tham gia domain |
-| Xác thực trong miền | Kerberos và một số cơ chế tương thích khác | Nhân viên truy cập dịch vụ nội bộ qua domain |
-| Tra cứu thư mục | LDAP/LDAPS và các API quản trị | Ứng dụng tìm account theo object ID |
-| Áp dụng chính sách | Group Policy trong phạm vi áp dụng | Cấu hình bảo mật máy tính domain-joined |
-| Quản trị vòng đời | Tạo, đổi thuộc tính, disable, chuyển OU, gỡ nhóm | Thu hồi quyền khi nhân viên chuyển vai trò |
+| User identity | User object and directory attributes | Account `lan.nguyen` in the internal domain |
+| Permission groups | Security groups and memberships | Group granted access to a shared folder |
+| Device identity | Computer object | Domain-joined workstation |
+| In-domain authentication | Kerberos and compatible mechanisms | Employee accesses internal services via domain |
+| Directory lookup | LDAP/LDAPS and management APIs | Application looks up accounts by object ID |
+| Policy enforcement | Group Policy within applicable scope | Security settings for domain-joined machines |
+| Lifecycle management | Create, update attributes, disable, move OU, remove groups | Revoking access when an employee changes roles |
 
-**Active Directory** đôi khi được dùng như tên gọi chung. Khi thiết kế, cần phân biệt **AD DS tại chỗ**, **Active Directory Federation Services (AD FS)** và **Microsoft Entra ID** (dịch vụ danh tính đám mây, trước đây gọi là Azure AD). Các sản phẩm này có thể liên kết với nhau nhưng **không phải cùng một directory hoặc cùng một cơ chế token/session**.
+**Active Directory** is sometimes used as an umbrella term. When designing systems, distinguish **on-premises AD DS**, **Active Directory Federation Services (AD FS)**, and **Microsoft Entra ID** (the cloud identity service formerly called Azure AD). These products can integrate with one another, yet **are not the same directory or the same token/session mechanism**.
 
-## 2. Các khái niệm nền tảng của Active Directory
+## 2. Foundational Active Directory Concepts
 
-| Khái niệm | Vai trò | Lưu ý |
+| Concept | Role | Notes |
 | --- | --- | --- |
-| **Domain** | Phạm vi danh tính, xác thực và quản trị theo miền | Ví dụ `corp.example` chỉ là tên minh họa |
-| **Domain Controller (DC)** | Máy chủ cung cấp dịch vụ AD DS và lưu bản sao dữ liệu miền | Nhiều DC giúp tăng khả năng sẵn sàng |
-| **Forest** | Ranh giới cấu trúc gồm một hoặc nhiều domain chia sẻ schema/configuration | Không xem mọi trust là một quan hệ cho phép tự do |
-| **Organizational Unit (OU)** | Container để tổ chức đối tượng, áp dụng GPO và ủy quyền quản trị | OU không đồng nghĩa với security group |
-| **User object** | Danh tính tài khoản người dùng | Cần xác định account có còn hợp lệ theo JML |
-| **Computer object** | Danh tính máy tính trong domain | Có vòng đời riêng với human identity |
-| **Security group** | Nhóm có thể dùng trong ACL và kiểm tra quyền | Phải xét membership lồng nhau |
-| **Group Policy Object (GPO)** | Tập cấu hình chính sách áp dụng theo scope | Không tự thay thế phân quyền ứng dụng |
-| **Trust relationship** | Quan hệ tin cậy giữa domain/forest theo cấu hình | Cần đánh giá hướng và phạm vi trust |
+| **Domain** | Scope for identities, authentication, and domain administration | For example, `corp.example` is illustrative only |
+| **Domain Controller (DC)** | Server providing AD DS services and holding a replica of domain data | Multiple DCs improve availability |
+| **Forest** | Structural boundary of one or more domains sharing schema/configuration | Never treat every trust as unrestricted permission |
+| **Organizational Unit (OU)** | Container to organize objects, apply GPOs, and delegate admin rights | An OU is not synonymous with a security group |
+| **User object** | User account identity | Must verify whether the account remains valid per JML |
+| **Computer object** | Computer identity in the domain | Has a separate lifecycle from human identities |
+| **Security group** | Group usable in ACLs and permission checks | Nested memberships must be evaluated |
+| **Group Policy Object (GPO)** | Set of policy configurations applied by scope | Does not replace application authorization |
+| **Trust relationship** | Trust between domains/forests per configuration | Direction and scope of trust must be assessed |
 
-AD DS sử dụng các định danh như **objectGUID**, **objectSID (SID)**, **distinguished name (DN)** và **userPrincipalName (UPN)**. Chúng phục vụ các mục đích khác nhau; **không nên dùng tên hiển thị hoặc email làm định danh bền vững duy nhất** khi liên kết account qua nhiều hệ thống.
+AD DS uses identifiers such as **objectGUID**, **objectSID (SID)**, **distinguished name (DN)**, and **userPrincipalName (UPN)**. They serve different purposes; **never use display name or email as the sole persistent identifier** when correlating accounts across multiple systems.
 
-Một tài khoản có thể đổi tên hoặc được chuyển OU mà identity vẫn là cùng một đối tượng. Ngược lại, xóa và tạo lại một account với tên đăng nhập cũ không có nghĩa đây là cùng đối tượng: SID/GUID và quan hệ quyền có thể thay đổi.
+An account may be renamed or moved to another OU while remaining the same underlying identity object. Conversely, deleting and recreating an account with the old login name does not mean it is the same object: SID/GUID and permission relationships may change.
 
-## 3. Active Directory xác thực như thế nào?
+## 3. How Does Active Directory Authenticate?
 
-**Kerberos** là cơ chế xác thực quan trọng trong môi trường AD DS. Người dùng hoặc máy tính có thể nhận **ticket** thông qua Key Distribution Center (KDC) trên Domain Controller, rồi trình ticket phù hợp cho dịch vụ chấp nhận Kerberos.
+**Kerberos** is a primary authentication mechanism in AD DS environments. A user or computer can obtain **tickets** through the Key Distribution Center (KDC) on a Domain Controller, then present an appropriate ticket to a service accepting Kerberos.
 
 ```mermaid
 sequenceDiagram
-    participant U as User / thiết bị
+    participant U as User / device
     participant DC as Domain Controller / KDC
-    participant S as Dịch vụ nội bộ
-    U->>DC: Yêu cầu xác thực theo Kerberos
-    DC-->>U: Cấp Ticket Granting Ticket nếu hợp lệ
-    U->>DC: Yêu cầu service ticket cho dịch vụ S
-    DC-->>U: Cấp service ticket theo chính sách
-    U->>S: Gửi service ticket
-    S-->>U: Cho phép xác thực khi ticket hợp lệ
-    S->>S: Kiểm tra ACL/quyền thao tác
+    participant S as Internal service
+    U->>DC: Kerberos authentication request
+    DC-->>U: Issues Ticket Granting Ticket if valid
+    U->>DC: Requests service ticket for service S
+    DC-->>U: Issues service ticket per policy
+    U->>S: Presents service ticket
+    S-->>U: Permits authentication if ticket is valid
+    S->>S: Checks ACL/operation permissions
 ```
 
-Sơ đồ chỉ mô tả khái niệm, không đầy đủ mọi bước mật mã Kerberos. **Xác thực thành công không đồng nghĩa được cấp mọi quyền**: dịch vụ vẫn phải kiểm tra ACL, role hoặc chính sách ứng dụng. AD cũng hỗ trợ các giao thức và tình huống kế thừa khác, trong đó **NTLM** có thể còn tồn tại; tổ chức cần đánh giá và giảm các cơ chế cũ theo khả năng ứng dụng.
+This diagram is conceptual only and omits full Kerberos cryptographic steps. **Successful authentication does not equal being granted all permissions**: the service must still enforce ACLs, roles, or application policies. AD also supports legacy protocols and scenarios where **NTLM** may still exist; organizations should evaluate and phase down legacy mechanisms as applications permit.
 
-**LDAP không đồng nghĩa Kerberos**: LDAP là giao thức truy cập thư mục, có thể được dùng để đọc thuộc tính/nhóm hoặc thực hiện bind theo phương thức phù hợp. Khi dùng LDAP, cần bảo vệ đường truyền, quyền tra cứu và credential; ưu tiên **LDAPS hoặc StartTLS đúng cấu hình** khi hỗ trợ, tránh gửi thông tin xác thực qua kết nối không được bảo vệ.
+**LDAP is not synonymous with Kerberos**: LDAP is a directory access protocol used to read attributes/groups or perform binds via supported methods. When using LDAP, protect transport, lookup permissions, and credentials; prefer **properly configured LDAPS or StartTLS** when supported, avoiding sending credentials over unprotected connections.
 
-## 4. Account, thuộc tính và nhóm trong AD
+## 4. Accounts, Attributes, and Groups in AD
 
-Một user object thường có các thuộc tính liên quan:
+A user object typically includes relevant attributes:
 
-- `sAMAccountName`: tên đăng nhập kiểu tương thích Windows cũ; có giới hạn phạm vi/định dạng.
-- `userPrincipalName`: tên đăng nhập dạng UPN; có thể thay đổi khi tổ chức đổi tên hoặc cấu trúc.
-- `objectGUID`: định danh đối tượng thường hữu ích cho liên kết nội bộ theo vòng đời của đối tượng.
-- `objectSid`: SID gắn với security principal và kiểm soát truy cập trong miền.
-- `manager`, `department`, `title`, `employeeID`: thuộc tính có thể được đồng bộ từ HR hoặc IAM nếu chính sách quy định.
-- `memberOf`: phản ánh các liên kết nhóm trực tiếp nhất định; không thay thế phép tính toàn bộ quyền hiệu lực từ nhóm lồng nhau và các cơ chế khác.
-- `userAccountControl`: tập cờ mô tả một số thuộc tính/trạng thái account; cần thao tác đúng bit và cơ chế được hỗ trợ.
+- `sAMAccountName`: legacy Windows-compatible logon name; subject to scope/format limits.
+- `userPrincipalName`: UPN-formatted logon name; may change when organizations rename or restructure.
+- `objectGUID`: object identifier typically useful for internal correlation across the object's lifecycle.
+- `objectSid`: SID bound to a security principal for domain access control.
+- `manager`, `department`, `title`, `employeeID`: attributes that may be synced from HR or IAM if policy specifies.
+- `memberOf`: reflects certain direct group links; does not replace computing full effective permissions from nested groups and other mechanisms.
+- `userAccountControl`: bitmask flags describing certain account attributes/states; must be manipulated using proper bits and supported mechanisms.
 
-**Nguồn dữ liệu có thẩm quyền khác nhau cho từng thuộc tính.** Ví dụ HRIS có thể là nguồn chính về ngày bắt đầu/kết thúc, bộ phận và người quản lý; còn AD là hệ thống lưu account/membership phục vụ xác thực. Nếu sửa thủ công thuộc tính HR tại AD mà connector liên tục đồng bộ lại, thay đổi có thể bị ghi đè và sai lệch xuất hiện trở lại.
+**Authoritative data sources differ by attribute.** For example, HRIS may be the primary source for start/end dates, department, and manager, whereas AD stores accounts/memberships for authentication. If HR attributes are edited manually in AD while a connector continuously re-syncs, edits may be overwritten and drift will reappear.
 
-### OU không phải role
+### An OU Is Not a Role
 
-**OU** tổ chức đối tượng và có thể giúp áp dụng GPO/ủy quyền quản trị. **Security group** mới thường là cơ chế được dùng làm đầu vào của ACL và các quyền dựa trên nhóm. Không nên suy rằng chỉ cần di chuyển user sang OU `Finance` thì toàn bộ ứng dụng sẽ tự cập nhật role tài chính.
+**OUs** organize objects and aid GPO/admin delegation. **Security groups** are typically the mechanism used as inputs to ACLs and group-based permissions. Do not assume that moving a user to the `Finance` OU automatically updates their finance roles across all applications.
 
-### Nhóm lồng nhau và quyền hiệu lực
+### Nested Groups and Effective Permissions
 
-Một user có thể thuộc nhóm A; A nằm trong nhóm B; B được cấp quyền trên tài nguyên. Khi đối soát, **chỉ đọc nhóm trực tiếp** có thể bỏ sót quyền kế thừa. Ngoài ra, quyền có thể được cấp trực tiếp cho SID, qua ACL, qua nhóm cục bộ trên máy hoặc cơ chế của ứng dụng.
+A user may belong to Group A; A is nested in Group B; B holds permissions on a resource. During reconciliation, **reading only direct groups** can miss inherited rights. Additionally, permissions may be granted directly to a SID, via ACLs, via local machine groups, or via application-specific mechanisms.
 
-## 5. Active Directory trong kiến trúc IAM tổng thể
+## 5. Active Directory in the Overall IAM Architecture
 
 ```mermaid
 flowchart TD
-    H[HRIS / hợp đồng / nguồn quan hệ] --> I[IAM / IGA tính trạng thái và quyền mục tiêu]
-    I --> A[AD DS: user, group, computer]
+    H[HRIS / contracts / relationship source] --> I[IAM / IGA computes target state and permissions]
+    I --> A[AD DS: users, groups, computers]
     I --> P[IdP / SSO / MFA]
     A --> P
-    I --> C[SCIM / connector]
-    C --> S[Ứng dụng SaaS và hệ thống đích]
-    A --> L[Tài nguyên on-premises / LDAP / Kerberos]
+    I --> C[SCIM / connectors]
+    C --> S[SaaS apps and target systems]
+    A --> L[On-premises resources / LDAP / Kerberos]
     P --> S
-    S --> R[Đối soát, audit và kiểm soát quyền]
+    S --> R[Reconciliation, audit, and access control]
     L --> R
     R --> I
 ```
 
-Sơ đồ nêu **những kiểu tích hợp có thể có**, không có nghĩa tất cả tổ chức đều dùng cùng một chiều đồng bộ. Có nơi đồng bộ một phần danh tính từ AD sang IdP đám mây; nơi khác chủ động quản lý quyền ở IGA và đẩy thay đổi đến cả AD lẫn ứng dụng.
+This diagram illustrates **possible integration patterns**, not that every organization uses the exact same sync direction. Some organizations sync a subset of identities from AD to a cloud IdP; others actively govern permissions in IGA and push changes to both AD and applications.
 
-**AD không phải giao thức SCIM**. Một ứng dụng có thể nhận người dùng từ AD thông qua connector, trong khi ứng dụng SaaS khác nhận account qua SCIM. Cần làm rõ hệ thống nào tạo account, hệ thống nào xác thực và hệ thống nào thực thi entitlement.
+**AD is not the SCIM protocol.** One application may pull users from AD through a connector, while another SaaS app receives accounts via SCIM. Clearly establish which system creates accounts, which authenticates, and which enforces entitlements.
 
-## 6. Joiner: tạo account và cấp quyền ban đầu
+## 6. Joiner: Account Creation and Initial Access Provisioning
 
-Một quy trình Joiner minh họa:
+An illustrative Joiner workflow:
 
-1. HR xác nhận nhân viên mới đã được identity proofing phù hợp, mã nhân viên và ngày hiệu lực.
-2. IAM tạo identity nội bộ và tính **desired state** theo chính sách.
-3. Connector tạo user trong AD với định danh ổn định, thuộc tính cần thiết và OU phù hợp.
-4. Account có thể được chuẩn bị trước nhưng chỉ được **kích hoạt theo thời điểm cho phép**.
-5. Hệ thống gán security group cơ bản dựa trên **RBAC**; quyền nhạy cảm đi qua phê duyệt.
-6. Nhân viên đăng ký authenticator/MFA tại IdP hoặc hệ thống được ủy quyền.
-7. Account và nhóm cần thiết được đồng bộ tới SaaS/ứng dụng qua SCIM hoặc connector.
-8. IAM đối soát AD và hệ thống đích, kiểm tra **đúng quyền, không cấp sớm**.
+1. HR confirms the new employee has completed appropriate identity proofing, along with employee ID and effective date.
+2. IAM creates the internal identity and computes the **desired state** per policy.
+3. The connector creates the user in AD with a stable identifier, required attributes, and appropriate OU.
+4. The account may be pre-staged, but is only **activated at the permitted time**.
+5. The system assigns baseline security groups based on **RBAC**; sensitive rights go through approvals.
+6. The employee enrolls authenticators/MFA at the IdP or delegated system.
+7. Required accounts and groups are synced to SaaS/applications via SCIM or connectors.
+8. IAM reconciles AD and target systems, verifying **right permissions, not granted early**.
 
-Ví dụ Lan gia nhập bộ phận hỗ trợ. HR xác nhận `employeeID=EMP-2077` và ngày bắt đầu. IAM tạo account AD, gán nhóm truy cập thư mục công ty và nhóm hỗ trợ phù hợp. Quyền export toàn bộ CRM không nên được cấp chỉ vì Lan thuộc OU của bộ phận hỗ trợ; cần phê duyệt và scope riêng theo chính sách.
+For example, Lan joins the support department. HR confirms `employeeID=EMP-2077` and the start date. IAM creates the AD account and assigns company directory and support groups. Full CRM export rights should not be granted just because Lan sits in the support OU; separate approval and scope per policy are required.
 
-**Đặt mật khẩu ban đầu** hoặc đăng ký MFA phải đi qua quy trình enrollment an toàn. Không gửi plaintext password qua email không bảo vệ hoặc lưu bí mật trong ticket.
+**Initial password setting** or MFA enrollment must follow a secure enrollment workflow. Never send plaintext passwords over unprotected email or store secrets in tickets.
 
-## 7. Mover: đổi bộ phận và loại bỏ quyền cũ
+## 7. Mover: Department Transfers and Removing Old Permissions
 
-Mục tiêu của Mover không phải chỉ sửa thuộc tính `department`. Quy trình cần **tính lại quyền mong muốn**, thực hiện phép so sánh và thu hồi các quyền không còn căn cứ.
+The goal of Mover is not merely editing the `department` attribute. The workflow must **recalculate desired permissions**, perform a comparison, and revoke permissions that no longer have a valid basis.
 
-| Thay đổi | Tác vụ IAM/AD | Điểm phải kiểm chứng |
+| Change | IAM/AD task | Verification point |
 | --- | --- | --- |
-| Đổi department/title/manager | Cập nhật thuộc tính từ nguồn có thẩm quyền | Thuộc tính tại AD và ứng dụng đúng ngày hiệu lực |
-| Nhận role mới | Thêm nhóm phù hợp và cấp entitlement theo phê duyệt | User thực sự có quyền cần thiết |
-| Rời role cũ | Gỡ nhóm và quyền trực tiếp không còn phù hợp | Không còn quyền cũ qua nhóm lồng nhau/ACL |
-| Đổi đơn vị/tenant | Cập nhật scope và điều kiện ABAC | Không xem được dữ liệu ngoài phạm vi mới |
-| Đổi mức nhạy cảm công việc | Áp dụng MFA/step-up nếu chính sách yêu cầu | Mức xác thực phù hợp quyền mới |
+| Change department/title/manager | Update attributes from authoritative source | Attributes in AD and apps match on effective date |
+| Receive new role | Add appropriate groups and grant approved entitlements | User actually holds required permissions |
+| Leave old role | Remove groups and direct grants no longer appropriate | No lingering old access via nested groups/ACLs |
+| Change unit/tenant | Update scope and ABAC conditions | Cannot view data outside new scope |
+| Change job sensitivity | Enforce MFA/step-up if required by policy | Assurance level matches new privileges |
 
-Ví dụ Hà chuyển từ kế toán sang phân tích dữ liệu. HR xác nhận Mover; IAM gỡ nhóm `ERP-Invoice-Approvers` và thêm `Analytics-Readers`. Nhưng nếu ERP còn một **role cục bộ** đã gán trực tiếp cho Hà, gỡ nhóm AD chưa đủ. Phải đối soát tại ERP để phát hiện quyền tồn dư.
+For example, Ha transfers from Accounting to Data Analytics. HR confirms the Mover; IAM removes `ERP-Invoice-Approvers` and adds `Analytics-Readers`. Yet if ERP still holds a **local role** assigned directly to Ha, removing the AD group is insufficient. ERP must be reconciled to detect residual access.
 
-Một số ứng dụng hoặc phiên đã tạo trước đó có thể **cache nhóm/role hoặc ticket**; do đó cần đánh giá khi nào thay đổi quyền có hiệu lực thực tế. Không khẳng định gỡ nhóm AD khiến mọi session ứng dụng và mọi ticket đã phát hành lập tức vô hiệu.
+Some applications or previously created sessions may **cache groups/roles or tickets**; therefore, evaluate when permission changes actually take effect. Never claim that removing an AD group instantly invalidates every app session and issued ticket.
 
-## 8. Leaver: disable, thu hồi quyền và bảo toàn dữ liệu
+## 8. Leaver: Disabling, Revoking Permissions, and Preserving Data
 
-Khi quan hệ lao động/hợp đồng chấm dứt, một phần quan trọng của Leaver là **vô hiệu hóa khả năng đăng nhập** và **thu hồi quyền** ở các hệ thống liên quan.
+When employment or a contract ends, a key part of Leaver is **disabling sign-in capability** and **revoking permissions** across relevant systems.
 
-| Đối tượng | Cách xử lý cần xem xét | Giới hạn |
+| Target | Handling to consider | Limitations |
 | --- | --- | --- |
-| **AD user** | Disable account theo sự kiện và thời điểm có thẩm quyền | Không tự chấm dứt mọi phiên/token ngoài AD |
-| **Security group/ACL** | Gỡ membership và quyền trực tiếp không còn hợp lệ | Kiểm tra nhóm lồng nhau và ACL cục bộ |
-| **IdP/SSO** | Ngăn đăng nhập mới, xử lý session/refresh token | App session có thể tồn tại độc lập |
-| **SaaS/app account** | Deprovision qua SCIM/connector/API | AD disable không chắc khiến app account mất hiệu lực |
-| **Credential** | Thu hồi hoặc xoay secret, chứng thư, API key liên quan | Cần xử lý tài khoản kỹ thuật được chia sẻ |
-| **Dữ liệu và tài nguyên** | Chuyển owner và lưu giữ theo chính sách | Không xóa dữ liệu nghiệp vụ tùy tiện |
+| **AD user** | Disable account per authoritative event and timestamp | Does not automatically terminate sessions/tokens outside AD |
+| **Security groups/ACLs** | Remove invalid memberships and direct permissions | Check nested groups and local ACLs |
+| **IdP/SSO** | Block new logins, handle sessions/refresh tokens | App sessions may persist independently |
+| **SaaS/app accounts** | Deprovision via SCIM/connector/API | AD disable does not guarantee app account deactivation |
+| **Credentials** | Revoke or rotate related secrets, certificates, API keys | Shared technical accounts must be handled |
+| **Data and resources** | Transfer ownership and retain per policy | Never arbitrarily delete business data |
 
-**Disable khác delete**. Một account có thể phải giữ hồ sơ, dấu vết kiểm toán và các liên kết cần thiết một thời gian trước khi xóa. Tuy nhiên, giữ bản ghi không có nghĩa phải duy trì quyền đăng nhập.
+**Disable differs from delete.** An account may need to retain its record, audit trail, and necessary references for a period before deletion. However, keeping a record does not mean keeping sign-in capability active.
 
-Với trường hợp Leaver khẩn cấp, đừng dùng khóa tạm thời do nhập sai mật khẩu thay cho disable theo lifecycle. Đồng thời, cần xác minh người đã nghỉ **không còn truy cập thực tế** thông qua session ứng dụng, token hoặc credential độc lập.
+For urgent Leaver cases, never use a temporary password-lockout triggered by failed logins in place of lifecycle disabling. Additionally, verify the departed user **retains no actual access** via app sessions, tokens, or standalone credentials.
 
-## 9. AD, IdP và SSO: phân biệt ranh giới kỹ thuật
+## 9. AD, IdP, and SSO: Distinguishing Technical Boundaries
 
-**AD DS** có thể là thư mục nền tảng cho xác thực trong miền và là nguồn thông tin cho IdP khác. **SSO** lại là trải nghiệm dùng một lần xác thực để truy cập nhiều ứng dụng; OIDC/SAML có thể được vận hành bởi IdP liên kết với AD hoặc bởi thành phần khác.
+**AD DS** can serve as the underlying directory for domain authentication and an information source for another IdP. **SSO** is the experience of authenticating once to access multiple applications; OIDC/SAML may be operated by an IdP connected to AD or by another component.
 
-Các tình huống minh họa:
+Illustrative scenarios:
 
-- **Kerberos SSO nội bộ:** máy domain-joined truy cập dịch vụ nội bộ và sử dụng ticket Kerberos phù hợp.
-- **Federated SSO:** ứng dụng SaaS nhận token OIDC hoặc assertion SAML từ IdP được cấu hình tin cậy.
-- **Đồng bộ danh tính:** một connector chuyển một tập account/thuộc tính giữa AD và nền tảng khác.
-- **Provisioning:** SCIM/API tạo, cập nhật hoặc disable account ở ứng dụng đích.
+- **Internal Kerberos SSO:** domain-joined machines access internal services using appropriate Kerberos tickets.
+- **Federated SSO:** SaaS applications accept OIDC tokens or SAML assertions from a configured trusted IdP.
+- **Identity synchronization:** a connector transfers a set of accounts/attributes between AD and another platform.
+- **Provisioning:** SCIM/APIs create, update, or disable accounts in target applications.
 
-Các cơ chế này **không đồng nhất**. Khi AD disable user, các phiên OIDC đã được tạo ở ứng dụng khác có thể còn hoạt động tùy thiết kế. Khi SCIM báo cập nhật account thành công, quyền ACL cục bộ hoặc access token cũ vẫn cần được kiểm tra.
+These mechanisms **are not identical**. When AD disables a user, existing OIDC sessions in other applications may remain active depending on design. When SCIM reports an account update succeeded, local ACLs or old access tokens still need verification.
 
-## 10. RBAC, ABAC và nhóm Active Directory
+## 10. RBAC, ABAC, and Active Directory Groups
 
-**RBAC** (*Role-Based Access Control*) gắn quyền với vai trò. AD security group thường được dùng làm một cách biểu diễn vai trò hoặc tập quyền tại hạ tầng. **ABAC** (*Attribute-Based Access Control*) còn đánh giá thuộc tính của subject, tài nguyên và bối cảnh để quyết định truy cập.
+**RBAC** (*Role-Based Access Control*) binds permissions to roles. AD security groups are commonly used as one way to represent roles or permission sets at the infrastructure layer. **ABAC** (*Attribute-Based Access Control*) also evaluates subject, resource, and context attributes to make access decisions.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 ALLOW read_customer_ticket IF
@@ -181,106 +181,106 @@ ALLOW read_customer_ticket IF
 ELSE DENY
 ```
 
-Đây là chính sách minh họa, **không phải cú pháp mặc định của AD**. AD group không tự thực thi toàn bộ điều kiện region hoặc classification trên ứng dụng. API/ứng dụng phải có **Policy Enforcement Point (PEP)** và dữ liệu thuộc tính đáng tin để kiểm tra quyền.
+This is an illustrative policy, **not default AD syntax**. AD groups do not automatically enforce application-level region or classification conditions. APIs/applications require a **Policy Enforcement Point (PEP)** and trustworthy attribute data to check permissions.
 
-**Không đồng nhất nhóm AD với quyền thực tế tại mọi SaaS**: ứng dụng có thể dùng role riêng, ACL cục bộ hoặc claim đã cache. Cần đối soát tại hệ thống đích.
+**Do not equate AD groups with actual permissions in every SaaS app**: apps may use separate roles, local ACLs, or cached claims. Reconcile at the target system.
 
-## 11. Service account, tài khoản máy và quyền đặc quyền
+## 11. Service Accounts, Machine Accounts, and Privileged Access
 
-AD không chỉ lưu tài khoản nhân viên. Nó có thể lưu **service accounts**, computer accounts và các loại đối tượng phục vụ workload. Với môi trường Windows phù hợp, **Group Managed Service Account (gMSA)** có thể giúp quản lý mật khẩu dịch vụ tốt hơn account dùng mật khẩu tĩnh thủ công, nhưng phải kiểm tra khả năng hỗ trợ của workload.
+AD stores not only employee accounts. It can store **service accounts**, computer accounts, and objects serving workloads. In appropriate Windows environments, **Group Managed Service Accounts (gMSA)** can manage service passwords better than manual static-password accounts, though workload compatibility must be checked.
 
-Quy trình quản lý service account nên xác định:
+Service account management processes should define:
 
-1. **Owner** nghiệp vụ/kỹ thuật và dịch vụ sử dụng account.
-2. **Mục đích, môi trường và quyền tối thiểu** của account.
-3. **Credential lifecycle:** cơ chế lưu, xoay vòng và thu hồi bí mật.
-4. **Không đăng nhập tương tác** nếu workload không cần và chính sách cho phép hạn chế.
-5. **Phụ thuộc:** ứng dụng, tác vụ lịch, dịch vụ Windows và tích hợp đang sử dụng.
-6. **Offboarding:** chuyển owner khi kỹ sư phụ trách nghỉ việc; thu hồi bí mật khi workload kết thúc.
+1. Business/technical **owner** and the service using the account.
+2. **Purpose, environment, and least-privilege permissions** of the account.
+3. **Credential lifecycle:** mechanisms for storing, rotating, and revoking secrets.
+4. **No interactive logon** if the workload does not need it and policy permits restriction.
+5. **Dependencies:** applications, scheduled tasks, Windows services, and integrations using it.
+6. **Offboarding:** transfer ownership when the responsible engineer leaves; revoke secrets when the workload retires.
 
-Không xóa ngay service account chỉ vì người tạo ra nó đã Leaver. Trước hết cần kiểm tra phụ thuộc và chuyển ownership, đồng thời loại bỏ quyền của cá nhân đã nghỉ khỏi công cụ quản trị, vault và môi trường triển khai.
+Never immediately delete a service account simply because its creator became a Leaver. First check dependencies and transfer ownership, while removing the departed individual's access from admin tools, vaults, and deployment environments.
 
-Tài khoản đặc quyền và nhóm như các nhóm quản trị miền cần kiểm soát chặt, phân tách account admin khỏi account thường khi thích hợp, áp dụng MFA ở các điểm hỗ trợ và quản lý truy cập đặc quyền (**PAM**) theo rủi ro. Tham gia nhóm quyền cao không phải phần mặc định của mọi Joiner.
+Privileged accounts and groups such as domain administration groups require strict controls: separating admin accounts from standard accounts where appropriate, enforcing MFA where supported, and managing privileged access (**PAM**) according to risk. Joining high-privilege groups is never part of a default Joiner workflow.
 
-## 12. Bảo vệ Active Directory ở mức vận hành
+## 12. Operational Protection of Active Directory
 
-Một môi trường AD ảnh hưởng đến nhiều ứng dụng; nếu domain bị chiếm quyền, hậu quả có thể lan rộng. Các biện pháp cần đánh giá gồm:
+An AD environment affects many applications; if a domain is compromised, the impact can spread widely. Measures to evaluate include:
 
-| Rủi ro | Hậu quả | Kiểm soát phù hợp |
+| Risk | Consequence | Appropriate control |
 | --- | --- | --- |
-| Quyền quản trị AD quá rộng | Thay đổi danh tính và quyền trên diện rộng | Least privilege, ủy quyền giới hạn, PAM, kiểm tra định kỳ |
-| Lạm dụng tài khoản dịch vụ | Truy cập dai dẳng và lan truyền đặc quyền | gMSA khi phù hợp, secret rotation, owner, giới hạn logon |
-| Dịch vụ LDAP không bảo vệ | Rò credential hoặc sửa đổi luồng | TLS, binding/signing theo cấu hình hỗ trợ, kiểm tra client |
-| Nhóm lồng nhau khó quan sát | Quyền dư sau Mover | Đối soát membership hiệu lực và ACL |
-| Trust giữa domain cấu hình rộng | Chuyển dịch ranh giới tin cậy | Rà soát trust, phân đoạn và giới hạn phạm vi |
-| Đồng bộ danh tính lỗi | Tài khoản orphan hoặc attribute drift | Monitoring connector, retry an toàn, reconciliation |
-| Quản trị viên dùng chung account | Khó truy trách nhiệm | Danh tính quản trị cá nhân, audit và kiểm soát truy cập |
-| Không kiểm chứng Leaver | Phiên và entitlement tồn dư | Disable, revoke, readback ở từng đích |
+| Overly broad AD admin rights | Widespread unauthorized identity and permission changes | Least privilege, scoped delegation, PAM, periodic reviews |
+| Service account abuse | Persistent access and privilege propagation | gMSA where suitable, secret rotation, owners, logon restrictions |
+| Unprotected LDAP services | Credential exposure or stream tampering | TLS, binding/signing per supported config, client validation |
+| Poor visibility into nested groups | Residual privileges after Mover | Reconcile effective memberships and ACLs |
+| Broadly configured domain trusts | Shifted trust boundaries | Review trusts, segment, and limit scope |
+| Broken identity sync | Orphaned accounts or attribute drift | Connector monitoring, safe retries, reconciliation |
+| Shared admin accounts | Weak accountability | Individual admin identities, auditing, and access controls |
+| Unverified Leaver | Residual sessions and entitlements | Disable, revoke, and read back at every target |
 
-**Group Policy** có thể áp dụng nhiều cấu hình bảo mật cho máy domain-joined, nhưng không thay thế chính sách ứng dụng SaaS hoặc việc thu hồi token. Ngoài ra, cần kiểm soát sao lưu, khôi phục DC, phân quyền quản trị, thời gian hệ thống và các kết nối đồng bộ có đặc quyền.
+**Group Policy** can enforce many security configurations on domain-joined machines, yet does not replace SaaS application policies or token revocation. Additionally, protect DC backups, restoration workflows, admin delegation, system time synchronization, and privileged sync connections.
 
-## 13. Account reconciliation: so sánh AD với hệ thống đích
+## 13. Account Reconciliation: Comparing AD with Target Systems
 
-Một quy trình đối soát đáng tin phải tính **desired state** từ quan hệ nhân sự, phê duyệt, RBAC/ABAC và ngoại lệ có hạn; sau đó đọc **observed state** từ AD và từng ứng dụng liên quan.
+A reliable reconciliation workflow must compute **desired state** from workforce relationships, approvals, RBAC/ABAC, and time-bound exceptions; then read **observed state** from AD and each connected application.
 
 ```text
-desired = quyền hợp lệ theo identity, ngày hiệu lực và chính sách
-actual  = quyền quan sát được tại AD + ứng dụng đích
+desired = valid permissions per identity, effective date, and policy
+actual  = observed permissions in AD + target applications
 
 missing = desired - actual
 extra   = actual - desired
 ```
 
-Mô hình trên chỉ mô tả phép đối chiếu ở mức logic. Cần chuẩn hóa account ID, nhóm lồng nhau, quyền trực tiếp, role ứng dụng và các điều kiện thời gian. **Không tự xóa mọi chênh lệch** nếu có ngoại lệ đã phê duyệt hoặc account kỹ thuật chưa xác định owner; phải điều tra đúng nguồn và mức rủi ro.
+The model above describes logical comparison only. Normalize account IDs, nested groups, direct grants, application roles, and timing conditions. **Never auto-delete every discrepancy** when approved exceptions or unowned technical accounts may exist; investigate root source and risk level properly.
 
-Ví dụ một nhân viên đã nghỉ không còn ở nhóm `Finance` của AD nhưng account ERP còn active. Nếu chỉ kiểm tra AD, báo cáo có thể nói hoàn tất; nhưng **quyền truy cập thực tế tại ERP** mới là bằng chứng cần thiết.
+For instance, a departed employee is removed from AD's `Finance` group, yet their ERP account remains active. Inspecting only AD might report completion; **actual access inside ERP** is the required evidence.
 
-## 14. Các tình huống vận hành
+## 14. Operational Scenarios
 
-### Tình huống A — Joiner có account nhưng chưa có quyền
+### Scenario A — Joiner Has an Account but Lacks Permissions
 
-IT đã tạo account AD cho Minh, nhưng Minh chưa truy cập được thư mục nhóm. Cần kiểm tra ngày hiệu lực, policy cấp quyền, security group, ACL tài nguyên, đồng bộ và thời điểm cập nhật membership được phản ánh. Không giải quyết bằng cách thêm Minh vào nhóm quản trị rộng.
+IT created an AD account for Minh, yet Minh cannot access the team folder. Check effective date, provisioning policies, security groups, resource ACLs, sync status, and when membership updates take effect. Never fix this by adding Minh to a broad admin group.
 
-### Tình huống B — Mover giữ quyền kế toán
+### Scenario B — Mover Retains Accounting Permissions
 
-Hà chuyển sang Analytics. Thuộc tính `department` đã đổi ở AD nhưng Hà vẫn thuộc nhóm kế toán do workflow không thu hồi. Cần xác định desired state, gỡ membership không còn hợp lệ, kiểm tra nhóm lồng nhau và entitlement ERP; sau đó đọc lại quyền thực tế.
+Ha transfers to Analytics. The `department` attribute updated in AD, yet Ha remains in the accounting group because the workflow failed to revoke it. Determine desired state, remove invalid memberships, check nested groups and ERP entitlements, and read back actual permissions.
 
-### Tình huống C — Leaver vẫn dùng được SaaS
+### Scenario C — Leaver Still Uses SaaS
 
-IdP liên kết với AD đã chặn đăng nhập mới, nhưng phiên CRM được tạo trước đó vẫn còn sống. Khóa AD chưa đủ; phải phối hợp revoke session/token và deprovision SaaS theo cơ chế phù hợp, đồng thời xác minh truy cập bị từ chối.
+The AD-connected IdP blocked new logins, yet a previously established CRM session remains alive. Locking AD is insufficient; coordinate session/token revocation and SaaS deprovisioning via appropriate mechanisms, and verify access is denied.
 
-### Tình huống D — Service account bị mất owner
+### Scenario D — Service Account Loses Its Owner
 
-Một service account chạy tác vụ sao lưu không có owner vì kỹ sư tạo nó đã nghỉ. Không nên xóa mù. Cần xác minh workload, giao owner mới, đánh giá credential/permission, xoay bí mật có rủi ro và lên kế hoạch thay thế nếu phù hợp.
+A service account running backup jobs lacks an owner because the engineer who created it left. Do not delete blindly. Verify the workload, assign a new owner, evaluate credentials/permissions, rotate at-risk secrets, and plan replacement if appropriate.
 
-## 15. Kiểm toán và chỉ số đánh giá
+## 15. Auditing and Evaluation Metrics
 
-AD và các hệ thống liên quan cần ghi nhận thay đổi tài khoản, nhóm, quyền đặc biệt, sự kiện xác thực đáng chú ý, thay đổi chính sách và kết quả provisioning/deprovisioning. Dấu vết cần gắn với **identity ổn định, nguồn sự kiện JML, người hoặc tiến trình thực thi, thời gian, hệ thống đích và kết quả kiểm chứng**.
+AD and related systems must log account, group, and privilege changes, notable authentication events, policy edits, and provisioning/deprovisioning results. Audit trails must tie to **stable identity, JML event source, executing person or process, timestamp, target system, and verification result**.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- **Joiner provisioning latency:** thời gian từ sự kiện hiệu lực đến khi quyền mục tiêu được cấp đúng.
-- **Mover excess entitlement count:** số nhóm/quyền cũ tồn dư sau chuyển vị trí.
-- **Leaver time to revoke:** thời gian để account và quyền tại các đích thực sự mất hiệu lực.
-- **Orphaned account rate:** tỷ lệ account thiếu identity hoặc owner hợp lệ.
-- **Privileged group membership drift:** biến động nhóm đặc quyền ngoài phê duyệt.
-- **Directory-to-app reconciliation coverage:** mức bao phủ đối soát AD với SaaS/ứng dụng.
-- **Service account ownership coverage:** tỷ lệ tài khoản kỹ thuật có owner và vòng đời rõ ràng.
+- **Joiner provisioning latency:** time from effective event until target permissions are properly granted.
+- **Mover excess entitlement count:** number of stale groups/permissions lingering after role transfer.
+- **Leaver time to revoke:** time until accounts and permissions across targets actually lose validity.
+- **Orphaned account rate:** percentage of accounts lacking a valid identity or owner.
+- **Privileged group membership drift:** unapproved changes to privileged groups.
+- **Directory-to-app reconciliation coverage:** reconciliation coverage between AD and SaaS/apps.
+- **Service account ownership coverage:** proportion of technical accounts with clear owners and lifecycles.
 
-Không ghi mật khẩu, Kerberos ticket, access token, API key hay private key thô vào log thông thường. Dữ liệu định danh cần được phân quyền, lưu trữ và xóa theo chính sách.
+Never log plaintext passwords, Kerberos tickets, access tokens, API keys, or raw private keys in ordinary logs. Identity data must be access-controlled, retained, and purged according to policy.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Tình huống 1:** User được chuyển sang OU mới. Có chắc toàn bộ quyền ứng dụng đã thay đổi theo bộ phận mới không? **Không.** OU không phải role; cần kiểm tra nhóm, ACL và entitlement ở đích.
+**Scenario 1:** A user is moved to a new OU. Are all application permissions guaranteed to change to the new department? **No.** An OU is not a role; check groups, ACLs, and target entitlements.
 
-**Tình huống 2:** Tài khoản Leaver bị disable trong AD. Có thể xem mọi session SaaS đã mất hiệu lực không? **Không.** Cần thu hồi và đối soát tại IdP/ứng dụng.
+**Scenario 2:** A Leaver account is disabled in AD. Can all SaaS sessions be assumed invalidated? **No.** Revoke and reconcile at the IdP/applications.
 
-**Tình huống 3:** Hai account có cùng tên đăng nhập qua các giai đoạn khác nhau. Có chắc chúng là cùng một đối tượng AD không? **Không.** Cần xem định danh ổn định và vòng đời của đối tượng, không chỉ tên.
+**Scenario 3:** Two accounts share the same login name across different periods. Are they definitely the same AD object? **No.** Check stable identifiers and object lifecycle, not just the name.
 
-**Tình huống 4:** Một ứng dụng cần quyền theo khu vực. Chỉ dùng security group AD là đủ cho mọi trường hợp không? **Không mặc nhiên.** Cần thiết kế RBAC/ABAC và enforcement dựa trên thuộc tính đáng tin.
+**Scenario 4:** An application requires regional permissions. Are AD security groups alone sufficient for every case? **Not by default.** Design RBAC/ABAC and enforcement using trustworthy attributes.
 
-**Tình huống 5:** Kỹ sư nghỉ việc, service account của tác vụ sản xuất vẫn hoạt động. Có nên xóa account ngay? **Không.** Cần xác minh phụ thuộc, chuyển owner, giảm quyền và quản lý credential.
+**Scenario 5:** An engineer leaves while a production job's service account continues running. Should the account be deleted immediately? **No.** Verify dependencies, transfer ownership, minimize permissions, and manage credentials.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Active Directory Domain Services** là nền tảng thư mục, tài khoản, nhóm và xác thực quan trọng trong môi trường Windows doanh nghiệp; nhưng **AD không tự thay thế toàn bộ IAM**. Trong **Joiner–Mover–Leaver**, phải phối hợp nguồn nhân sự, **AD DS, IdP/SSO, SCIM/connector, RBAC/ABAC, tài khoản dịch vụ và kiểm toán** để tạo account đúng lúc, điều chỉnh và thu hồi quyền đúng phạm vi, rồi **đối soát tại hệ thống đích** nhằm phát hiện và giảm quyền truy cập tồn dư.
+**Active Directory Domain Services** is a key directory, account, group, and authentication foundation in enterprise Windows environments; however, **AD does not replace the entire IAM system**. Within **Joiner–Mover–Leaver**, organizations must coordinate HR sources, **AD DS, IdP/SSO, SCIM/connectors, RBAC/ABAC, service accounts, and auditing** to create accounts on time, adjust and revoke permissions within proper scope, and **reconcile at target systems** to detect and eliminate residual access.

@@ -1,112 +1,112 @@
-# Service account audit
+# Service Account Audit
 
-## 1. Kiểm toán service account nhằm chứng minh điều gì?
+## 1. What Does a Service Account Audit Aim to Prove?
 
-Một service account là danh tính kỹ thuật mà ứng dụng, job hoặc pipeline sử dụng để truy cập hệ thống. Vì danh tính này có thể hoạt động liên tục và không gắn với một phiên đăng nhập tương tác của con người, việc chỉ biết tài khoản đang tồn tại chưa đủ để đánh giá an toàn.
+A service account is a technical identity used by an application, job, or pipeline to access systems. Because this identity can operate continuously without being tied to an interactive human login session, merely knowing the account exists is not enough to assess security.
 
-**Service account audit** là quá trình thu thập và đối chiếu bằng chứng để trả lời các câu hỏi về mục đích, quyền, cách sử dụng và vòng đời của danh tính kỹ thuật. Một đợt kiểm toán cần phân biệt điều đã xác minh được, điều chưa có bằng chứng và điều cần khắc phục.
+A **service account audit** is the process of collecting and reconciling evidence to answer questions about the purpose, permissions, usage, and lifecycle of a technical identity. An audit must distinguish what has been verified, what lacks evidence, and what requires remediation.
 
-Các câu hỏi chính gồm:
+Core questions include:
 
-- Tài khoản phục vụ workload nào, thuộc môi trường nào và ai chịu trách nhiệm?
-- Những quyền nào đang có hiệu lực, và chúng có phù hợp với nhiệm vụ không?
-- Ai hoặc workload nào có thể sử dụng tài khoản, tạo credential hay thay đổi policy liên quan?
-- Tài khoản đã thực hiện hành động gì, trên tài nguyên nào và với kết quả ra sao?
-- Credential được phát hành, luân chuyển, thu hồi hoặc hết hạn như thế nào?
-- Nguồn log có đủ độ bao phủ và được bảo vệ để làm bằng chứng không?
+- Which workload does the account serve, which environment does it belong to, and who is accountable?
+- Which permissions are currently effective, and do they fit the task?
+- Who or which workload can use the account, create credentials, or modify related policies?
+- What actions has the account performed, on which resources, and with what outcomes?
+- How are credentials issued, rotated, revoked, or expired?
+- Do log sources have sufficient coverage and protection to serve as evidence?
 
-Không nên đồng nhất ba hoạt động:
+Three activities should not be conflated:
 
-| Hoạt động | Mục tiêu | Ví dụ |
+| Activity | Goal | Example |
 | --- | --- | --- |
-| Ghi audit log | Lưu sự kiện làm bằng chứng | Ghi nhận thay đổi policy hoặc lần đọc dữ liệu |
-| Giám sát | Phát hiện điều cần chú ý trong hoạt động đang diễn ra | Cảnh báo một service account tạo khóa ngoài quy trình |
-| Kiểm toán | Đánh giá kiểm soát và kết luận dựa trên nhiều nguồn bằng chứng | Xác nhận tài khoản chỉ phục vụ đúng workload và đã xử lý quyền dư |
+| Audit logging | Record events as evidence | Logging a policy change or data read |
+| Monitoring | Detect noteworthy events in ongoing activity | Alerting when a service account creates a key outside process |
+| Auditing | Evaluate controls and draw conclusions from multiple evidence sources | Confirming an account serves only its intended workload and excess rights were remediated |
 
-Có log không tự chứng minh rằng quyền tối thiểu đang được thực thi. Ngược lại, một cấu hình quyền hợp lý tại thời điểm kiểm tra cũng không chứng minh rằng tài khoản luôn được sử dụng đúng trong quá khứ.
+Having logs does not automatically prove least privilege is enforced. Conversely, a reasonable permission configuration at inspection time does not prove the account was always used properly in the past.
 
-## 2. Bắt đầu từ kiểm kê danh tính và trách nhiệm
+## 2. Starting with Identity and Accountability Inventory
 
-Một danh sách tên service account là điểm khởi đầu, nhưng chưa phải hồ sơ kiểm toán. Cần nối mỗi danh tính với công việc thực tế và chủ thể chịu trách nhiệm.
+A list of service account names is a starting point, not an audit record. Each identity must be linked to actual work and an accountable party.
 
-| Thông tin | Ý nghĩa khi kiểm toán |
+| Information | Meaning during an audit |
 | --- | --- |
-| Định danh ổn định của tài khoản | Phân biệt tài khoản dù tên hiển thị thay đổi hoặc được tái sử dụng |
-| Mục đích và workload sử dụng | Đánh giá quyền có phù hợp với nhiệm vụ không |
-| Chủ sở hữu nghiệp vụ và nhóm vận hành | Xác định người giải trình và xử lý phát hiện |
-| Môi trường và phạm vi dữ liệu | Phân biệt development, staging, production và mức nhạy cảm |
-| Trạng thái vòng đời | Đang dùng, tạm dừng, chờ ngừng hoặc đã ngừng |
-| Cơ chế xác thực | Danh tính runtime, federation, impersonation hay khóa dài hạn |
-| Credential và binding liên quan | Xác định các đường sử dụng danh tính cần xem xét |
+| Stable account identifier | Distinguish accounts even if display names change or are reused |
+| Purpose and consuming workload | Evaluate whether permissions fit the mission |
+| Business owner and operating team | Identify who explains and remediates findings |
+| Environment and data scope | Distinguish development, staging, production, and sensitivity |
+| Lifecycle state | Active, suspended, pending retirement, or retired |
+| Authentication mechanism | Runtime identity, federation, impersonation, or long-lived key |
+| Related credentials and bindings | Identify identity-usage paths requiring inspection |
 
-Tên như `service-bot-01` không giải thích được nhiệm vụ. Tên như `invoice-report-prod` hỗ trợ nhận diện nhưng vẫn cần kiểm chứng bằng cấu hình workload, pipeline, hồ sơ cấp quyền và xác nhận của chủ sở hữu.
+A name like `service-bot-01` does not explain the task. A name like `invoice-report-prod` helps identification yet still requires verification against workload configs, pipelines, grant records, and owner confirmation.
 
-Nếu một tài khoản không có chủ sở hữu, đó là một phát hiện quản trị cần xử lý. Chưa thể kết luận ngay rằng tài khoản không còn dùng: nó có thể phục vụ tác vụ theo mùa, một lịch chạy hiếm hoặc một hệ thống chưa được đưa vào kiểm kê.
+If an account has no owner, that is a governance finding requiring action. One cannot immediately conclude the account is unused: it may serve a seasonal task, an infrequent schedule, or an uninventoried system.
 
-## 3. Rà soát cả quyền của tài khoản và quyền sử dụng tài khoản
+## 3. Reviewing Both Account Permissions and Permissions to Use the Account
 
-Service account vừa là principal nhận quyền, vừa có thể là đối tượng mà người hoặc workload khác được phép sử dụng. Vì vậy, chỉ xuất danh sách role gắn trực tiếp vào tài khoản sẽ bỏ sót một phần quan trọng của phạm vi kiểm toán.
+A service account is both a principal receiving permissions and potentially an object that other humans or workloads are allowed to use. Thus, merely exporting roles directly bound to the account misses an essential portion of audit scope.
 
-### Quyền mà service account có thể thực hiện
+### Permissions the service account can exercise
 
-Cần đối chiếu hành động và tài nguyên với nhiệm vụ đã xác nhận. Nguồn cấp quyền có thể gồm binding trực tiếp, nhóm, quyền kế thừa, policy của tài nguyên hoặc các cơ chế phiên của nền tảng.
+Reconcile actions and resources against confirmed duties. Permission sources can include direct bindings, groups, inherited permissions, resource policies, or platform session mechanisms.
 
-Các điểm cần xem xét là quyền quản trị IAM, quyền dữ liệu vượt nhu cầu, phạm vi tài nguyên quá rộng và khả năng chuyển sang danh tính mạnh hơn. Không đánh giá chỉ bằng tên role: một role có tên “operator” hoặc “reader” vẫn cần được xem trong ngữ cảnh quyền cụ thể và loại dữ liệu có thể tiếp cận.
+Points to examine include IAM admin permissions, excess data permissions, overly broad resource scope, and ability to transition to stronger identities. Do not judge solely by role names: a role named "operator" or "reader" must still be inspected in context of concrete permissions and accessible data types.
 
-### Chủ thể có thể sử dụng hoặc thay đổi danh tính
+### Entities able to use or alter the identity
 
-Cần xác định ai có thể nhận token, impersonate, tạo khóa, gắn service account vào workload hoặc thay đổi binding liên quan. Đồng thời xem xét ai có thể sửa mã, cấu hình triển khai hoặc pipeline chạy dưới danh tính này.
+Identify who can obtain tokens, impersonate, create keys, attach the service account to workloads, or modify related bindings. Also examine who can alter code, deployment configuration, or pipelines running under this identity.
 
-Ví dụ, một người không có quyền đọc cơ sở dữ liệu trực tiếp nhưng có thể sửa mã của job đang dùng tài khoản đọc dữ liệu. Đường kiểm soát workload đó có thể liên quan đến khả năng sử dụng quyền của service account, tùy các kiểm soát triển khai thực tế.
+For example, someone lacking direct database read permission might modify code of a job using an account that reads data. That workload-control path may affect ability to exercise the service account's permissions, depending on real deployment controls.
 
-Hồ sơ kiểm toán nên lưu thời điểm chụp cấu hình, định danh tài nguyên và nguồn policy. Muốn giải thích một hành động trong quá khứ, cần policy hoặc lịch sử thay đổi tương ứng với thời điểm đó; cấu hình hiện tại không đủ để suy ra quyền hiệu lực ở mọi thời điểm trước đây.
+Audit records should preserve configuration snapshot timestamps, resource identifiers, and policy sources. Explaining a past action requires the policies or change history applicable at that time; current configuration alone cannot deduce effective permissions at every historical point.
 
-## 4. Thu thập ba lớp sự kiện
+## 4. Collecting Three Layers of Events
 
-Một chuỗi truy cập có thể đi từ thay đổi cấu hình, qua cấp credential, tới sử dụng tài nguyên. Ba lớp này trả lời những câu hỏi khác nhau.
+An access chain can flow from configuration changes, through credential issuance, to resource usage. These three layers answer distinct questions.
 
 ```mermaid
 flowchart LR
-    A[Quản trị danh tính và policy] --> B[Cấp hoặc nhận credential]
-    B --> C[Truy cập API và dữ liệu]
-    A --> D[Kho bằng chứng tập trung]
+    A[Identity and policy administration] --> B[Credential issuance or acquisition]
+    B --> C[API and data access]
+    A --> D[Central evidence store]
     B --> D
     C --> D
-    E[Log workload và pipeline] --> D
-    D --> F[Đối chiếu và kết luận kiểm toán]
+    E[Workload and pipeline logs] --> D
+    D --> F[Audit correlation and conclusions]
 ```
 
-Sơ đồ thể hiện các nguồn bằng chứng cần kết nối. Không phải mọi lần truy cập đều có một sự kiện cấp token riêng có thể quan sát hoặc liên kết trực tiếp.
+The diagram depicts evidence sources requiring connection. Not every access produces a separate observable or directly linkable token-issuance event.
 
-| Lớp sự kiện | Ví dụ cần xem xét | Giá trị kiểm toán |
+| Event layer | Examples to inspect | Audit value |
 | --- | --- | --- |
-| Quản trị | Tạo, vô hiệu hóa, xóa tài khoản; tạo khóa; sửa role hoặc binding | Ai thay đổi khả năng truy cập và thay đổi lúc nào |
-| Credential | Nhận credential ngắn hạn, impersonation hoặc token exchange được nền tảng ghi nhận | Danh tính nào yêu cầu sử dụng service account |
-| Tài nguyên | Đọc, ghi, xóa, gọi API; thành công hoặc bị từ chối | Service account đã làm gì tại hệ thống đích |
+| Administrative | Create, disable, delete account; create key; edit role or binding | Who altered access capability and when |
+| Credential | Short-lived credential fetch, impersonation, or platform-logged token exchange | Which identity requested use of the service account |
+| Resource | Read, write, delete, API calls; succeeded or denied | What the service account did at target systems |
 
-Log của IAM không tự bao phủ mọi thao tác dữ liệu. Log của dịch vụ dữ liệu cũng không nhất thiết chứa đầy đủ quá trình cấp credential. Cần kiểm tra từng dịch vụ, loại thao tác, cấu hình thu thập và đích lưu trữ.
+IAM logs do not automatically cover all data operations. Data-service logs do not necessarily contain full credential-issuance activity either. Each service, operation type, collection setting, and storage destination must be verified.
 
-Ví dụ, Google Cloud phân loại các lời gọi của Service Account Credentials API như `GenerateAccessToken` vào Data Access audit logs. Việc thu thập các sự kiện này phụ thuộc cấu hình audit log được hỗ trợ, không nên suy luận rằng bật log quản trị là đã đủ. [Google Cloud: Service Account Credentials audit logging](https://docs.cloud.google.com/iam/docs/audit-logging/audit-logging-iamcreds)
+For example, Google Cloud classifies calls to the Service Account Credentials API such as `GenerateAccessToken` under Data Access audit logs. Collecting these events depends on supported audit log settings; one should not assume enabling admin logs is enough. [Google Cloud: Service Account Credentials audit logging](https://docs.cloud.google.com/iam/docs/audit-logging/audit-logging-iamcreds)
 
-## 5. Những trường dữ liệu giúp hình thành bằng chứng
+## 5. Data Fields That Form Usable Evidence
 
-Một bản ghi có ích cần đủ thông tin để xác định hành động và đánh giá nguồn gốc của nó. Schema cụ thể tùy hệ thống; bảng dưới là mô hình để thiết kế thu thập và chuẩn hóa.
+A useful record must contain enough data to identify an action and evaluate its origin. Exact schemas vary by system; the table below models collection and normalization design.
 
-| Nhóm trường | Nội dung hữu ích |
+| Field group | Useful content |
 | --- | --- |
-| Thời gian | Thời điểm sự kiện, thời điểm tiếp nhận và múi giờ hoặc chuẩn thời gian |
-| Định danh sự kiện | Event ID, nguồn log và phiên bản schema nếu có |
-| Danh tính hiệu lực | Principal mà hệ thống đích dùng khi xử lý yêu cầu |
-| Nguồn sử dụng danh tính | Principal khởi tạo, chuỗi delegation hoặc workload đã được xác nhận nếu nguồn log cung cấp |
-| Hành động và tài nguyên | API hoặc thao tác, định danh tài nguyên và môi trường |
-| Kết quả | Thành công, từ chối hoặc lỗi; mã lý do phù hợp |
-| Thông tin liên kết | Request ID, trace ID, session ID hoặc workload run ID nếu có căn cứ sử dụng |
-| Credential | Loại credential, định danh khóa hoặc phiên khi nền tảng cung cấp; không phải giá trị bí mật |
-| Ngữ cảnh | Địa chỉ nguồn, runtime hoặc thuộc tính policy có ích và được phép thu thập |
+| Time | Event time, ingestion time, and timezone or time standard |
+| Event identifier | Event ID, log source, and schema version if applicable |
+| Effective identity | Principal used by the target system when processing the request |
+| Identity usage source | Initiating principal, delegation chain, or verified workload if provided by log source |
+| Action and resource | API or operation, resource identifier, and environment |
+| Outcome | Success, denial, or error; appropriate reason code |
+| Correlation info | Request ID, trace ID, session ID, or workload run ID when validly grounded |
+| Credential | Credential type, key ID, or session ID when platform-provided; never secret values |
+| Context | Source address, runtime, or useful policy attributes permitted for collection |
 
-Không phải mọi trường đều luôn hiện diện. Một giá trị không có sẵn phải được giữ ở trạng thái thiếu hoặc không xác định, thay vì tự điền từ suy đoán rồi coi là bằng chứng do nền tảng phát hành.
+Not every field is always present. Unavailable values must remain missing or unknown rather than being guessed and treated as platform-issued evidence.
 
-Ví dụ bản ghi **chuẩn hóa giả định** cho một lần đọc dữ liệu:
+Example of a **hypothetical normalized** record for a data read:
 
 ```json
 {
@@ -127,57 +127,57 @@ Ví dụ bản ghi **chuẩn hóa giả định** cho một lần đọc dữ li
 }
 ```
 
-Đây không phải schema của một nhà cung cấp. `initiatingPrincipal` chỉ được điền theo bằng chứng có nguồn gốc rõ ràng; `workloadRunId` có thể cần được bổ sung từ một nguồn workload đáng tin cậy. Không được coi chuỗi do client tùy ý gửi lên là bằng chứng độc lập về người khởi tạo.
+This is not a vendor schema. `initiatingPrincipal` must only be populated from evidence with clear provenance; `workloadRunId` may need enrichment from a trustworthy workload source. Client-supplied strings must not be treated as independent proof of the initiator.
 
-## 6. Phân biệt danh tính hiệu lực và người chịu trách nhiệm
+## 6. Distinguishing Effective Identity from Accountable Human
 
-Khi API ghi nhận `sa-invoice-report-prod`, điều được xác nhận trước hết là hệ thống đã xử lý yêu cầu dưới danh tính đó. Chưa chắc log đã cho biết chính xác con người nào điều khiển yêu cầu.
+When an API logs `sa-invoice-report-prod`, what is established first is that the system processed the request under that identity. Logs may not indicate exactly which human drove the request.
 
-Có thể xảy ra các trường hợp:
+Several scenarios are possible:
 
-- Workload sử dụng danh tính được gắn vào runtime.
-- Một principal nhận credential ngắn hạn để thực hiện công việc dưới service account.
-- Nhiều tiến trình dùng chung một khóa dài hạn của tài khoản.
-- Credential bị lấy cắp và được sử dụng ngoài workload dự kiến.
+- The workload used the identity attached to its runtime.
+- A principal obtained short-lived credentials to perform work under the service account.
+- Multiple processes shared a long-lived key of the account.
+- Credentials were stolen and used outside the intended workload.
 
-Nếu nhiều nơi cùng giữ một khóa, log có thể chỉ ra service account hoặc key ID mà không phân biệt được người đang cầm khóa. Chủ sở hữu tài khoản không mặc nhiên là người thực hiện mọi hành động của tài khoản đó.
+If multiple places hold the same key, logs may show only the service account or key ID without distinguishing who held the key. The account owner is not automatically the actor behind every operation by that account.
 
-Một số nền tảng ghi thêm thông tin delegation để hỗ trợ truy vết. Chẳng hạn ví dụ audit log của Google Cloud cho thấy principal tạo credential và có trường hợp log tài nguyên chứa `serviceAccountDelegationInfo`. Khả năng có các trường này cần được kiểm tra theo dịch vụ và cơ chế xác thực cụ thể. [Google Cloud: Example logs for service accounts](https://docs.cloud.google.com/iam/docs/audit-logging/examples-service-accounts)
+Some platforms record additional delegation metadata to aid attribution. For example, Google Cloud audit log examples show the principal creating credentials and cases where resource logs include `serviceAccountDelegationInfo`. Availability of these fields must be verified per service and authentication mechanism. [Google Cloud: Example logs for service accounts](https://docs.cloud.google.com/iam/docs/audit-logging/examples-service-accounts)
 
-Khi liên kết sự kiện, cần phân biệt:
+When correlating events, distinguish:
 
-- **Liên kết trực tiếp:** các bản ghi có định danh phiên hoặc chuỗi delegation được nguồn có thẩm quyền cung cấp và hỗ trợ đối chiếu.
-- **Tương quan hỗ trợ:** cùng thời gian, runtime, job hoặc địa chỉ mạng giúp thu hẹp giả thuyết nhưng chưa tự chứng minh quan hệ nhân quả.
+- **Direct linkage:** records carrying a session identifier or delegation chain supplied and cross-referenceable by authoritative sources.
+- **Supporting correlation:** matching time, runtime, job, or network address that narrows hypotheses without proving causality alone.
 
-Địa chỉ IP không phải danh tính duy nhất của workload. NAT, proxy hoặc runner dùng chung có thể khiến nhiều tiến trình có cùng địa chỉ nguồn. Cùng một service account và hai sự kiện gần nhau cũng chưa đủ để khẳng định một token cụ thể đã tạo ra hành động thứ hai.
+An IP address is not a unique workload identity. NAT, proxies, or shared runners can cause many processes to share a source address. Sharing a service account and having two close timestamps is also insufficient to prove a specific token caused the second action.
 
-## 7. Đối chiếu dòng thời gian của một hoạt động đáng ngờ
+## 7. Reconciling a Timeline of Suspicious Activity
 
-Giả sử `sa-invoice-report-prod` có nhiệm vụ đọc dữ liệu hóa đơn và ghi báo cáo. Trong một khoảng thời gian, hệ thống quan sát được:
+Suppose `sa-invoice-report-prod` is responsible for reading invoice data and writing reports. During a window, the system observes:
 
-| Thời điểm UTC | Bằng chứng quan sát |
+| UTC time | Observed evidence |
 | --- | --- |
-| 02:00 | Một binding cấp quyền rộng hơn cho tài khoản được thay đổi |
-| 02:03 | Có sự kiện tạo khóa mới cho tài khoản |
-| 02:08 | Log tài nguyên ghi nhận nhiều lần đọc ngoài vùng dữ liệu báo cáo dự kiến |
-| 02:15 | Job báo cáo thông thường hoàn tất |
+| 02:00 | A binding granting broader permissions to the account was modified |
+| 02:03 | A new key creation event occurred for the account |
+| 02:08 | Resource logs recorded multiple reads outside the expected reporting data area |
+| 02:15 | The regular reporting job completed |
 
-Chuỗi này là lý do để điều tra, không tự động chứng minh mọi sự kiện do cùng một người hoặc cùng một credential gây ra.
+This sequence warrants investigation; it does not automatically prove all events were caused by the same person or the same credential.
 
-Quá trình đối chiếu cần làm rõ:
+Reconciliation must clarify:
 
-1. Thay đổi binding có được phê duyệt không, actor nào thực hiện và nội dung thay đổi là gì?
-2. Khóa mới thuộc tài khoản nào, ai được phép tạo, và nó có liên quan đến thay đổi triển khai hợp lệ không?
-3. Các lần đọc có thật sự vượt yêu cầu nghiệp vụ và quyền được phê duyệt không?
-4. Log truy cập có cung cấp key ID, delegation hoặc thông tin nào liên kết trực tiếp với credential đang nghi vấn không?
-5. Log workload và pipeline có xác nhận các thao tác tương ứng hay chỉ ghi nhận job đã chạy?
-6. Có khoảng trống thu thập nào khiến chưa thể kết luận không?
+1. Was the binding change approved, which actor performed it, and what changed?
+2. Which account did the new key belong to, who was permitted to create it, and does it correspond to a legitimate deployment change?
+3. Did the reads actually exceed business needs and approved permissions?
+4. Do access logs provide a key ID, delegation info, or anything directly linking them to the suspected credential?
+5. Do workload and pipeline logs confirm corresponding operations, or merely record that the job ran?
+6. Are there collection gaps preventing a firm conclusion?
 
-Một kết luận thận trọng có thể là: đã xác minh quyền bị mở rộng và dữ liệu ngoài phạm vi đã được đọc; chưa đủ bằng chứng để quy mọi lần đọc cho khóa mới. Phần chưa xác định phải được giữ trong báo cáo thay vì biến giả thuyết thành sự thật.
+A cautious conclusion might be: verified that permissions were expanded and out-of-scope data was read; insufficient evidence to attribute all reads to the new key. Unverified portions must remain explicit in the report rather than turning hypotheses into facts.
 
-## 8. Truy vấn phục vụ kiểm toán
+## 8. Queries Supporting Audits
 
-Sau khi chuẩn hóa dữ liệu vào một kho truy vấn, có thể tìm sự kiện theo danh tính và khoảng thời gian. Các câu lệnh sau là **SQL minh họa trên schema giả định**, không phải truy vấn trực tiếp của một sản phẩm. Tham số thời gian phải được xử lý theo kiểu dữ liệu và múi giờ của hệ thống thực tế.
+Once data is normalized into a query store, events can be searched by identity and time range. The following statements are **illustrative SQL on a hypothetical schema**, not direct queries for any product. Time parameters must be handled according to the actual system's data types and timezones.
 
 ```sql
 SELECT event_time, event_id, source,
@@ -190,7 +190,7 @@ WHERE effective_principal = :service_account_id
 ORDER BY event_time, event_id;
 ```
 
-Không nên chỉ lọc danh tính hiệu lực để tìm mọi thay đổi liên quan đến tài khoản. Trong sự kiện tạo khóa hoặc sửa binding, tài khoản đang được quản trị có thể nằm ở trường đối tượng đích, còn danh tính hiệu lực là người quản trị.
+Do not filter only on effective principal when searching for all changes involving an account. In key-creation or binding-edit events, the managed account may appear in the target field while the effective principal is the administrator.
 
 ```sql
 SELECT event_time, event_id, initiating_principal,
@@ -203,67 +203,67 @@ WHERE target_principal = :service_account_id
 ORDER BY event_time, event_id;
 ```
 
-Các tên action trong ví dụ là tên chuẩn hóa giả định. Một truy vấn kiểm toán thực tế còn cần biết nguồn sự kiện có trùng lặp không, sự kiện đến muộn được xử lý ra sao và trường nào biểu diễn lỗi hoặc trạng thái của thao tác dài hạn.
+Action names in the example are hypothetical normalized names. Real audit queries must also account for duplicate event sources, late-arriving events, and which fields represent errors or states of long-running operations.
 
-Khi đếm hoạt động, cần phân biệt số lần yêu cầu, số sự kiện log và số hành động nghiệp vụ. Retry có thể sinh nhiều yêu cầu; một thao tác có thể sinh nhiều bản ghi; bản ghi được chuyển tiếp nhiều lần có thể bị lặp. Không suy ra số đối tượng dữ liệu bị truy cập chỉ từ một tổng số dòng log chưa được giải thích.
+When counting activity, distinguish request count, log-event count, and business-action count. Retries can generate multiple requests; one operation can emit multiple records; repeatedly forwarded records can duplicate. Do not deduce accessed data object counts solely from an unexplained total log row count.
 
-## 9. Kiểm chứng độ bao phủ của hệ thống audit
+## 9. Verifying Audit System Coverage
 
-“Không thấy sự kiện” có thể có nhiều nguyên nhân: tài khoản không hoạt động, thao tác không được ghi log, log chưa được bật, bị lọc khỏi tuyến chuyển tiếp, đến muộn hoặc đã hết thời gian lưu.
+"No events seen" can have multiple explanations: the account was inactive, the operation is unlogged, logging was disabled, events were filtered out in forwarding, arrived late, or expired past retention.
 
-Vì vậy, cần kiểm chứng đường đi của bằng chứng bằng một số thao tác được phép và có kiểm soát trong môi trường phù hợp. Ví dụ, thực hiện một lần sử dụng credential và một truy cập dữ liệu thử nghiệm, rồi xác minh chúng xuất hiện ở nguồn và đích lưu trữ dự kiến. Không dùng thử nghiệm làm thay đổi dữ liệu production ngoài phạm vi được phê duyệt.
+Therefore, verify the evidence pipeline using controlled, authorized operations in an appropriate environment. For instance, perform a credential usage and a test data read, then verify they appear at expected sources and storage destinations. Never let tests alter production data outside approved scope.
 
-Các kiểm tra có ích gồm:
+Useful checks include:
 
-- Loại thao tác quan trọng có thực sự tạo log không, kể cả đọc dữ liệu và truy cập bị từ chối nếu dịch vụ hỗ trợ?
-- Log có đi qua đầy đủ bộ lọc, routing và pipeline thu thập không?
-- Timestamps có thể đối chiếu được và có phân biệt thời gian sự kiện với thời gian tiếp nhận không?
-- Có phát hiện được backlog, lỗi chuyển tiếp, mất nguồn hoặc thay đổi cấu hình logging không?
-- Người đọc log có đủ quyền xem nguồn cần thiết, hay đang diễn giải một tập dữ liệu bị giới hạn quyền truy cập?
+- Do critical operation types actually produce logs, including data reads and denied accesses where supported by the service?
+- Do logs pass intact through filters, routing, and collection pipelines?
+- Are timestamps correlatable, and do they distinguish event time from ingestion time?
+- Are backlogs, forwarding errors, lost sources, or logging-config changes detected?
+- Do log readers hold permission to view required sources, or are they interpreting an access-restricted subset?
 
-Không nên đánh dấu một service account là “không sử dụng trong 90 ngày” chỉ vì truy vấn 90 ngày không trả về kết quả. Kết luận phù hợp hơn là “chưa quan sát thấy hoạt động trong các nguồn và khoảng thời gian có độ bao phủ đã nêu”. Việc ngừng tài khoản vẫn cần đối chiếu lịch job, dependency và chủ sở hữu.
+Do not mark a service account "unused for 90 days" merely because a 90-day query returns no rows. A more accurate statement is "no activity observed within the stated covered sources and timeframe." Account retirement still requires checking job schedules, dependencies, and owners.
 
-## 10. Bảo vệ log và dữ liệu kiểm toán
+## 10. Protecting Logs and Audit Data
 
-Audit log là tài sản cần bảo vệ. Nó có thể chứa thông tin về cấu trúc hệ thống, danh tính, đường dẫn dữ liệu và hành động nhạy cảm.
+Audit logs are assets requiring protection. They can reveal system topology, identities, data paths, and sensitive actions.
 
-Không ghi khóa riêng, mật khẩu, header `Authorization`, access token, refresh token hoặc toàn bộ credential vào log. Khi cần đối chiếu, ưu tiên định danh khóa hoặc phiên không phải bí mật mà nền tảng cung cấp. Việc log dữ liệu nhạy cảm và bảo vệ quyền truy cập log là các nội dung được nhấn mạnh trong hướng dẫn logging của OWASP. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+Do not log private keys, passwords, `Authorization` headers, access tokens, refresh tokens, or full credentials. When correlation is needed, prefer platform-provided non-secret key or session identifiers. Logging sensitive data and protecting log access are emphasized in OWASP logging guidance. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 
-Ngoài nội dung, cần kiểm soát các khả năng sau:
+Beyond contents, control the following capabilities:
 
-- Ai được đọc, xuất, sửa cấu hình lưu trữ hoặc xóa log?
-- Workload đang được kiểm toán có thể vô hiệu nguồn log hoặc tự xóa bằng chứng của nó không?
-- Có bản lưu trữ tập trung với quyền quản trị tách biệt phù hợp không?
-- Có phát hiện thay đổi routing, thời gian lưu và quyền truy cập kho log không?
-- Bản xuất dùng cho điều tra có ghi nhận nguồn, thời gian lấy và phương thức bảo toàn không?
+- Who can read, export, alter retention settings, or delete logs?
+- Can the audited workload disable log sources or delete its own evidence?
+- Is there centralized storage with appropriately separated administrative permissions?
+- Are changes to routing, retention, and log-store access detected?
+- Do forensic exports record source, extraction time, and preservation method?
 
-Thời gian lưu cần theo nhu cầu vận hành, điều tra và chính sách áp dụng của tổ chức; không có một con số chung phù hợp cho mọi hệ thống. Nếu dùng checksum để bảo toàn bản xuất, checksum giúp phát hiện thay đổi từ thời điểm tính trở đi, không tự chứng minh dữ liệu nguồn ban đầu đã đầy đủ hay chính xác.
+Retention duration must align with operational, investigative, and organizational policy needs; no single number fits every system. If checksums are used to preserve exports, checksums detect modifications from calculation onward; they do not prove the original source data was complete or accurate.
 
-## 11. Từ phát hiện tới khắc phục có bằng chứng
+## 11. From Findings to Evidence-Backed Remediation
 
-Một báo cáo hữu ích phải biến quan sát thành việc có thể theo dõi, thay vì chỉ liệt kê danh sách tài khoản hoặc xuất toàn bộ log.
+A useful report turns observations into trackable work rather than merely listing accounts or dumping raw logs.
 
-Ví dụ một phát hiện:
+Example finding:
 
 ```text
-Đối tượng: sa-invoice-report-prod
-Quan sát: Có quyền đọc dữ liệu ngoài vùng hóa đơn đã được phê duyệt.
-Bằng chứng: Snapshot policy tại thời điểm kiểm tra và binding kế thừa liên quan.
-Rủi ro: Workload có thể tiếp cận dữ liệu ngoài nhiệm vụ nếu bị xâm nhập.
-Hành động: Thu hẹp binding tại nguồn cấp quyền phù hợp; xác minh dependency.
-Chủ sở hữu: Nhóm vận hành báo cáo và quản trị dữ liệu.
-Đóng phát hiện: Có bằng chứng policy mới, luồng hợp lệ vẫn chạy và truy cập
-ngoài phạm vi bị từ chối bởi kiểm soát phân quyền liên quan.
+Subject: sa-invoice-report-prod
+Observation: Holds read permissions on data outside the approved invoice area.
+Evidence: Policy snapshot at inspection time and related inherited bindings.
+Risk: Workload could access out-of-scope data if compromised.
+Action: Narrow bindings at the appropriate grant source; verify dependencies.
+Owner: Reporting operations and data governance teams.
+Closure criteria: Evidence of updated policy, valid flows continue working, and
+out-of-scope access is denied by the relevant authorization control.
 ```
 
-Đây là mẫu trình bày, không phải kết luận về một hệ thống thực tế. Độ ưu tiên phải dựa trên khả năng bị lợi dụng, độ nhạy cảm tài nguyên, phạm vi ảnh hưởng và các kiểm soát đang tồn tại.
+This is a reporting template, not a finding about any live system. Priority should reflect exploitability, resource sensitivity, blast radius, and existing compensating controls.
 
-Khi thu hồi khóa, giảm quyền hoặc ngừng service account, cần xác minh cả tác động vận hành và hiệu quả kiểm soát. Xóa khóa không nhất thiết vô hiệu token đã được cấp trước đó; chặn cấp credential mới không đồng nghĩa mọi phiên hiện có lập tức dừng. Cơ chế thu hồi và đánh giá policy của nền tảng quyết định cách xác minh phù hợp.
+When revoking keys, reducing permissions, or retiring service accounts, verify both operational impact and control effectiveness. Deleting a key does not necessarily invalidate previously issued tokens; blocking new credential issuance does not mean all existing sessions stop immediately. Platform revocation and policy-evaluation mechanics dictate proper verification.
 
-Chỉ đóng phát hiện khi hành động đã được thực hiện và bằng chứng kiểm tra lại đủ rõ. Nếu chấp nhận ngoại lệ, cần ghi chủ thể phê duyệt, lý do, phạm vi và điều kiện xem xét lại theo quy trình tổ chức.
+Close a finding only once remediation is executed and re-verification evidence is clear. If an exception is accepted, record the approver, justification, scope, and review criteria per organizational process.
 
-## 12. Kết quả của một đợt audit có thể giải trình
+## 12. An Accountable Audit Result
 
-Một đợt service account audit cần nêu được phạm vi tài khoản, môi trường, khoảng thời gian, nguồn dữ liệu và những giới hạn quan trọng. Với mỗi danh tính, cần nối được mục đích, chủ sở hữu, quyền hiệu lực, đường sử dụng credential và hoạt động đã quan sát.
+A service account audit must state the account scope, environments, timeframe, data sources, and key limitations. For each identity, it should link purpose, owner, effective permissions, credential-usage paths, and observed activity.
 
-Kết luận tốt không chỉ là “có audit log” hoặc “không phát hiện lỗi”. Nó chỉ ra kiểm soát nào đã được kiểm chứng, phát hiện nào đã được khắc phục và phần nào vẫn chưa đủ bằng chứng. Cách tiếp cận này giúp quản trị danh tính workload theo nguyên tắc ít quyền nhất và duy trì khả năng truy vết trong suốt vòng đời service account.
+A strong conclusion goes beyond "audit logs exist" or "no errors found." It identifies which controls were verified, which findings were remediated, and which areas still lack sufficient evidence. This approach governs workload identities under least privilege and maintains traceability throughout the service account lifecycle.

@@ -1,351 +1,351 @@
-# Unknown asset
+# Unknown Asset
 
-Trong quá trình quản lý bề mặt tấn công, tổ chức có thể phát hiện một hostname, địa chỉ IP, dịch vụ cloud, API, kho lưu trữ, repository hoặc danh tính mà chưa xác định được mục đích và người chịu trách nhiệm. Những thành phần này được gọi là **unknown asset** (tài sản chưa xác định). Chúng có thể là tài sản hợp lệ vừa được tạo, hệ thống cũ bị bỏ quên, dịch vụ do nhà cung cấp vận hành, tài nguyên thử nghiệm, bản sao dữ liệu hoặc một thành phần xuất hiện ngoài quy trình quản lý.
+During attack surface management, an organization may discover a hostname, IP address, cloud service, API, storage repository, code repository, or identity whose purpose and accountable party are not yet identified. These components are called **unknown assets**. They may be newly created valid assets, forgotten legacy systems, vendor-operated services, test resources, data copies, or components created outside management processes.
 
-Unknown asset là một khoảng trống trong khả năng quan sát và quản trị. Chỉ nhìn thấy một địa chỉ IP hoặc tên miền chưa đủ để kết luận tài sản thuộc tổ chức, đang hoạt động, chứa dữ liệu nhạy cảm hay có thể bị khai thác. Ngược lại, việc chưa có bản ghi trong CMDB cũng không chứng minh tài sản vô hại hoặc có thể bỏ qua. Cần xác minh bằng nhiều nguồn, gắn tài sản với chủ sở hữu, xác định đường truy cập và quyết định cách xử lý dựa trên bằng chứng.
+An unknown asset represents a gap in visibility and governance. Seeing only an IP address or domain name is insufficient to conclude the asset belongs to the organization, is active, holds sensitive data, or is exploitable. Conversely, lacking a CMDB record does not prove the asset is harmless or safe to ignore. Verify using multiple sources, link the asset to an owner, determine access paths, and decide actions based on evidence.
 
-Bài học này trình bày cách phát hiện, xác minh, phân loại và xử lý unknown asset trong attack surface inventory. Trọng tâm là tạo một quy trình có thể truy vết, tránh nhầm lẫn giữa tài sản chưa biết với tài sản trái phép, đồng thời ưu tiên các trường hợp có mức phơi bày và tác động cao.
+This lesson presents how to discover, verify, classify, and handle unknown assets in the attack surface inventory. The focus is on building a traceable workflow that avoids confusing unknown assets with unauthorized assets, while prioritizing cases with high exposure and impact.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích unknown asset và phân biệt nó với tài sản mồ côi, tài sản trái phép và tài sản chưa được đăng ký.
-- Nhận diện nguồn phát hiện tài sản từ cloud, DNS, mạng, danh tính, ứng dụng, endpoint, repository và nhà cung cấp.
-- Xác minh định danh, quyền sở hữu, mục đích, môi trường, dữ liệu và quan hệ phụ thuộc của tài sản.
-- Ghi nhận mức độ tin cậy của bằng chứng và trạng thái điều tra.
-- Ưu tiên xử lý theo mức phơi bày, độ nhạy cảm, quyền truy cập và tác động.
-- Chọn hành động phù hợp: đăng ký, gán chủ sở hữu, giới hạn truy cập, chuyển giao, theo dõi hoặc ngừng tài sản theo quy trình được duyệt.
-- Duy trì inventory để giảm số tài sản chưa rõ và phát hiện sớm tài sản mới.
+- Explain unknown assets and distinguish them from orphaned assets, unauthorized assets, and unregistered assets.
+- Identify asset discovery sources across cloud, DNS, networks, identities, applications, endpoints, repositories, and vendors.
+- Verify an asset's identifier, ownership, purpose, environment, data, and dependencies.
+- Record evidence confidence levels and investigation statuses.
+- Prioritize handling based on exposure, sensitivity, access permissions, and impact.
+- Choose appropriate actions: register, assign an owner, restrict access, transfer, monitor, or retire the asset through approved workflows.
+- Maintain the inventory to reduce unknown assets and detect new assets early.
 
-## 1. Unknown asset là gì?
+## 1. What Is an Unknown Asset?
 
-**Unknown asset** là một thành phần có dấu hiệu tồn tại hoặc đang được sử dụng trong môi trường công nghệ nhưng thông tin quản lý hiện có chưa đủ để xác định đầy đủ danh tính, mục đích, chủ sở hữu, trạng thái hoặc mức độ rủi ro của nó.
+An **unknown asset** is a component showing signs of existence or active use in the technology environment for which current governance information is insufficient to fully determine its identity, purpose, owner, status, or risk level.
 
-Một tài sản có thể được xem là unknown khi thiếu một hay nhiều thông tin quan trọng:
+An asset may be considered unknown when one or more critical facts are missing:
 
-- Không biết tài sản phục vụ ứng dụng hoặc quy trình nghiệp vụ nào.
-- Không xác định được chủ sở hữu hoặc nhóm vận hành.
-- Chưa biết tài sản thuộc môi trường production, staging, development hay sandbox.
-- Chưa xác minh tổ chức có quyền quản lý hoặc kiểm tra tài sản hay không.
-- Không rõ loại dữ liệu được lưu trữ hoặc truyền qua tài sản.
-- Không biết những danh tính, endpoint hoặc hệ thống nào có thể truy cập.
-- Không có thông tin về trạng thái vòng đời hoặc thời điểm rà soát gần nhất.
+- Unknown which application or business process the asset serves.
+- Accountable owner or operations team has not been identified.
+- Unknown whether the asset belongs to production, staging, development, or sandbox.
+- Unverified whether the organization holds authority to manage or test the asset.
+- Unclear what types of data are stored on or transmitted through the asset.
+- Unknown which identities, endpoints, or systems can access it.
+- Lacks lifecycle status or last review timestamp.
 
-Unknown là trạng thái hiểu biết của tổ chức tại một thời điểm. Nó không phải kết luận rằng tài sản chắc chắn nguy hiểm, bị xâm nhập hay vi phạm chính sách. Sau khi điều tra, tài sản có thể được xác nhận là hợp lệ và được bổ sung vào inventory; được xác định là tài sản mồ côi cần chuyển giao; hoặc được chuyển sang quy trình xử lý vi phạm hay sự cố nếu có bằng chứng tương ứng.
+"Unknown" describes the organization's state of knowledge at a point in time. It is not a conclusion that the asset is definitely dangerous, compromised, or policy-violating. After investigation, the asset may be confirmed valid and added to the inventory; identified as an orphaned asset needing transfer; or routed into policy-violation or incident workflows if evidence warrants.
 
-Ví dụ, công cụ cloud discovery phát hiện một bucket có tên chứa từ “backup” trong tài khoản của tổ chức. Inventory không có bản ghi tương ứng, chưa rõ ai tạo bucket và bucket có thể chứa dữ liệu cũ. Tài sản này cần được ghi nhận là unknown, xác minh tài khoản, chủ sở hữu, policy truy cập, dữ liệu và phụ thuộc trước khi quyết định giữ hay ngừng.
+For example, cloud discovery finds a bucket with "backup" in its name inside an organizational account. The inventory lacks a matching record, who created it is unclear, and it may contain old data. This asset must be recorded as `unknown`, and its account, owner, access policies, data, and dependencies verified before deciding whether to keep or retire it.
 
-## 2. Phân biệt unknown asset với các trạng thái gần giống
+## 2. Distinguishing Unknown Assets from Similar States
 
-Các thuật ngữ có thể được dùng khác nhau giữa các tổ chức. Để vận hành nhất quán, cần quy định trạng thái và điều kiện chuyển đổi rõ ràng.
+Terminology can vary across organizations. For consistent operations, define clear statuses and transition criteria.
 
-| Trạng thái | Ý nghĩa | Ví dụ | Hướng xử lý |
+| Status | Meaning | Example | Handling Direction |
 |---|---|---|---|
-| Unknown asset | Chưa đủ thông tin để xác định tài sản hoặc trách nhiệm | Hostname mới xuất hiện, chưa rõ ứng dụng | Xác minh danh tính, nguồn và chủ sở hữu |
-| Unregistered asset | Đã biết tài sản nhưng chưa có trong inventory chính thức | Máy chủ dự án đã vận hành nhưng thiếu bản ghi | Đăng ký và bổ sung metadata |
-| Orphaned asset | Tài sản từng có chủ sở hữu nhưng hiện không còn đầu mối chịu trách nhiệm | Repository của nhóm đã giải thể | Chỉ định Owner tạm thời, chuyển giao hoặc ngừng |
-| Unauthorized asset | Có bằng chứng tài sản được tạo hoặc sử dụng trái quy trình hoặc không có phê duyệt cần thiết | Dịch vụ cloud cá nhân lưu dữ liệu công ty trái chính sách | Chuyển tới quy trình quản trị hoặc xử lý vi phạm |
-| Shadow IT | Công nghệ hoặc dịch vụ được sử dụng ngoài quy trình quản lý CNTT đã thiết lập | Nhóm tự đăng ký SaaS để lưu tài liệu | Xác minh dữ liệu, quyền, hợp đồng và quyết định quản lý |
-| False positive | Dấu hiệu phát hiện không tương ứng với tài sản độc lập hoặc không thuộc phạm vi theo tiêu chí đã xác định | IP dùng chung của CDN bị nhận nhầm là máy chủ riêng | Lưu bằng chứng loại trừ và đóng cảnh báo |
+| Unknown asset | Insufficient information to determine asset or accountability | Newly appearing hostname, application unclear | Verify identity, source, and owner |
+| Unregistered asset | Asset is known but missing from the official inventory | Operational project server lacking a catalog record | Register and complete metadata |
+| Orphaned asset | Asset once had an owner but currently lacks an accountable contact | Repository belonging to a dissolved team | Designate interim owner, transfer, or retire |
+| Unauthorized asset | Evidence shows asset was created/used out of process or without required approval | Personal cloud service storing company data against policy | Route to governance or policy-violation handling |
+| Shadow IT | Technology or service used outside established IT governance processes | Team independently signs up for SaaS to store documents | Verify data, permissions, contracts, and governance decision |
+| False positive | Detection signal does not correspond to a distinct asset or falls outside defined scope criteria | Shared CDN IP mistaken for a dedicated server | Record exclusion evidence and close alert |
 
-Một tài sản có thể mang nhiều thuộc tính. Ví dụ, một dịch vụ SaaS chưa được khai báo có thể vừa là unknown vừa có dấu hiệu shadow IT. Sau khi xác minh, trạng thái unknown có thể được đóng, trong khi trạng thái shadow IT tiếp tục được xử lý theo quy trình quản trị.
+One asset can carry multiple attributes. For example, an undeclared SaaS service may be both unknown and show signs of shadow IT. After verification, the unknown status can be closed while shadow IT handling continues under governance processes.
 
-Không nên dùng trạng thái “unauthorized” chỉ vì tài sản chưa có trong CMDB. Kết luận đó cần bằng chứng về quyền sở hữu, chính sách áp dụng và cách tài sản được tạo hoặc sử dụng.
+Do not assign `unauthorized` solely because an asset is missing from the CMDB. That conclusion requires evidence regarding ownership, applicable policies, and how the asset was created or used.
 
-## 3. Vì sao unknown asset tạo ra rủi ro?
+## 3. Why Do Unknown Assets Create Risk?
 
-Tài sản chưa rõ làm giảm khả năng kiểm soát bề mặt tấn công vì tổ chức chưa biết ai cần bảo vệ, ai có thể truy cập và hành động nào cần thực hiện.
+Unknown assets weaken attack surface control because the organization does not yet know whom to protect, who can access them, or what actions are required.
 
-### 3.1. Điểm truy cập không được quản lý
+### 3.1. Unmanaged Entry Points
 
-Một API, trang quản trị hoặc dịch vụ từ xa có thể tiếp tục hoạt động sau khi dự án kết thúc. Nếu không có Owner, endpoint có thể không được vá lỗi, không có giám sát và không được đưa vào quy trình rà soát quyền.
+An API, admin page, or remote service may remain active after a project ends. Without an Owner, the endpoint may go unpatched, unmonitored, and excluded from access reviews.
 
-### 3.2. Dữ liệu không rõ nơi lưu
+### 3.2. Data in Unknown Locations
 
-Bucket, database, backup hoặc SaaS chưa được ghi nhận có thể lưu bản sao dữ liệu nhạy cảm. Nếu tổ chức không biết vị trí và chủ sở hữu, các yêu cầu về quyền truy cập, lưu trữ, mã hóa và xóa dữ liệu khó được thực hiện đầy đủ.
+Unrecorded buckets, databases, backups, or SaaS tools may hold copies of sensitive data. If the organization does not know the location and owner, requirements for access control, retention, encryption, and deletion are hard to enforce completely.
 
-### 3.3. Danh tính và quyền không có người bảo trợ
+### 3.3. Unsponsored Identities and Permissions
 
-Service account, API key hoặc role cloud có thể tồn tại sau khi workload ban đầu đã bị gỡ bỏ. Credential đó có thể giữ quyền truy cập tài nguyên khác mà không có nhóm rà soát.
+Service accounts, API keys, or cloud roles can outlive the original workload they served. Those credentials can retain access to other resources with no team reviewing them.
 
-### 3.4. Phụ thuộc và đường tấn công bị bỏ sót
+### 3.4. Missed Dependencies and Attack Paths
 
-Một tài sản chưa rõ có thể là mắt xích trong luồng dữ liệu hoặc pipeline. Ví dụ, một runner CI/CD cũ có quyền triển khai workload hoặc đọc secret. Nếu chỉ inventory ứng dụng production, đường truy cập gián tiếp này có thể không được nhận diện.
+An unknown asset may be a link in a data flow or pipeline—for instance, an old CI/CD runner holding permissions to deploy workloads or read secrets. Inventorying only production applications can miss this indirect access path.
 
-### 3.5. Khó điều phối sự cố
+### 3.5. Difficult Incident Coordination
 
-Khi có cảnh báo, nhóm vận hành có thể không biết ai xác nhận tác động nghiệp vụ hoặc có quyền tắt dịch vụ. Thời gian tìm chủ sở hữu làm chậm việc đánh giá và xử lý.
+When an alert fires, operations teams may not know who can confirm business impact or who is authorized to shut down a service. Time spent hunting for owners slows assessment and response.
 
-Mức độ ưu tiên cần dựa trên bằng chứng. Một hostname chưa rõ nhưng không hoạt động và không có quan hệ với dữ liệu quan trọng có thể được điều tra theo lịch thông thường. Một tài nguyên cloud công khai có dấu hiệu chứa dữ liệu nhạy cảm cần được chuyển xử lý khẩn cấp theo quy trình của tổ chức.
+Prioritization must be evidence-based. An inactive unknown hostname with no relationship to critical data can be investigated on a normal schedule. A public cloud resource showing signs of holding sensitive data must be escalated urgently under organizational procedures.
 
-## 4. Nguồn phát hiện unknown asset
+## 4. Discovery Sources for Unknown Assets
 
-Không có một nguồn duy nhất phản ánh đầy đủ toàn bộ tài sản. Nên kết hợp dữ liệu từ nhiều lớp và đối chiếu bằng định danh ổn định.
+No single source reflects every asset completely. Combine data across layers and reconcile via stable identifiers.
 
-| Nguồn | Dấu hiệu có thể phát hiện | Điểm cần lưu ý |
+| Source | Discoverable Signals | Points to Note |
 |---|---|---|
-| Cloud inventory và API quản trị | Account, project, VM, bucket, database, cluster, snapshot, role | Kiểm tra đủ tài khoản, vùng và subscription được quản lý |
-| DNS và certificate inventory | Hostname, record, chứng thư, subdomain mới hoặc cũ | Một hostname có thể trỏ tới CDN hoặc dịch vụ dùng chung |
-| Network discovery và flow logs | IP, port, giao thức, kết nối east-west và egress | Chỉ thực hiện discovery chủ động trong phạm vi được phê duyệt |
-| EDR và endpoint management | Máy trạm, máy chủ, agent, thiết bị không có bản ghi | Thiết bị tắt hoặc ngoài mạng có thể không xuất hiện |
-| IAM và identity provider | User, service account, role, API key, workload identity | Danh tính có thể tồn tại dù tài sản ứng dụng đã bị xóa |
-| API gateway và service mesh | API, route, service, client và lưu lượng | Có thể bỏ sót endpoint không đi qua gateway đã kiểm kê |
-| Repository và CI/CD | Repository, runner, pipeline, artifact, package | Cần liên kết tới ứng dụng và nhóm duy trì |
-| CMDB và service catalog | Bản ghi hiện có, Owner, môi trường, quan hệ dịch vụ | Dữ liệu có thể cũ hoặc thiếu tài sản tạo tự động |
-| Log, SIEM và APM | Tên host, user agent, service, kết nối và hành vi mới | Dữ liệu log cần được bảo vệ và kiểm soát truy cập |
-| Procurement và hợp đồng | SaaS, nhà cung cấp, dịch vụ thuê ngoài | Dịch vụ có thể được thanh toán qua nhiều đơn vị |
-| Bộ phận nghiệp vụ | Công cụ, thiết bị hoặc dịch vụ được dùng trong quy trình | Cần xác minh bằng chứng và chủ sở hữu thực tế |
+| Cloud inventory and management APIs | Accounts, projects, VMs, buckets, databases, clusters, snapshots, roles | Ensure coverage of all managed accounts, regions, and subscriptions |
+| DNS and certificate inventory | Hostnames, records, certificates, new or legacy subdomains | A hostname may point to a CDN or shared service |
+| Network discovery and flow logs | IPs, ports, protocols, east-west and egress connections | Perform active discovery only within approved scope |
+| EDR and endpoint management | Workstations, servers, agents, unrecorded devices | Powered-off or off-network devices may not appear |
+| IAM and identity providers | Users, service accounts, roles, API keys, workload identities | Identities can persist even after application assets are deleted |
+| API gateways and service meshes | APIs, routes, services, clients, and traffic | May miss endpoints bypassing inventoried gateways |
+| Repositories and CI/CD | Repositories, runners, pipelines, artifacts, packages | Must be linked to applications and maintaining teams |
+| CMDB and service catalogs | Existing records, Owners, environments, service relationships | Data may be stale or miss auto-provisioned assets |
+| Logs, SIEM, and APM | Hostnames, user agents, services, connections, and new behaviors | Log data must be protected and access-controlled |
+| Procurement and contracts | SaaS, vendors, outsourced services | Services may be paid for across multiple units |
+| Business units | Tools, devices, or services used in workflows | Must verify evidence and actual owners |
 
-Các nguồn cần có thông tin thời điểm thu thập, phạm vi bao phủ và giới hạn. Ví dụ, báo cáo cloud chỉ bao gồm hai tài khoản không thể được xem là inventory của toàn bộ tổ chức. Dữ liệu DNS có thể chứa bản ghi cũ, còn network flow logs chỉ phản ánh các kết nối được ghi nhận trong cửa sổ thời gian đã cấu hình.
+Sources must include collection timestamps, coverage scope, and limitations. For example, a cloud report covering only two accounts cannot represent the entire organization's inventory. DNS data may contain legacy records, while network flow logs reflect only connections recorded during configured retention windows.
 
-## 5. Phát hiện theo từng lớp tài sản
+## 5. Discovering by Asset Layer
 
-### 5.1. Domain, hostname và chứng thư
+### 5.1. Domains, Hostnames, and Certificates
 
-Dấu hiệu có thể gồm hostname mới, DNS record không có trong service catalog, chứng thư được cấp cho một tên miền chưa rõ, hoặc hostname cũ vẫn phân giải tới dịch vụ đang hoạt động.
+Signals can include new hostnames, DNS records absent from the service catalog, certificates issued for unfamiliar domains, or legacy hostnames still resolving to active services.
 
-Cần xác minh:
+Verify:
 
-- Tên đầy đủ, record type, giá trị đích và thời điểm quan sát.
-- Chủ sở hữu domain và đơn vị quản lý DNS.
-- Dịch vụ đích là hạ tầng tổ chức, CDN, SaaS hay nhà cung cấp.
-- Môi trường và ứng dụng liên quan.
-- Tình trạng chứng thư, thời hạn và đầu mối quản lý.
-- Tài sản có còn cần thiết hay là endpoint cũ.
+- Full name, record type, target value, and observation timestamp.
+- Domain owner and DNS-managing unit.
+- Whether the target service is organizational infrastructure, CDN, SaaS, or a vendor.
+- Related environment and application.
+- Certificate status, expiration, and managing contact.
+- Whether the asset is still needed or is a legacy endpoint.
 
-Không suy ra quyền sở hữu từ tên miền có chứa thương hiệu hoặc từ việc chứng thư có tên tổ chức. Hãy đối chiếu với hồ sơ domain, hợp đồng, cấu hình và chủ sở hữu có thẩm quyền.
+Do not infer ownership simply because a domain contains a brand name or a certificate carries the organization's name. Reconcile against domain records, contracts, configurations, and authoritative owners.
 
-### 5.2. IP, máy chủ và thiết bị mạng
+### 5.2. IPs, Hosts, and Network Appliances
 
-Unknown asset có thể xuất hiện dưới dạng IP mới trong flow logs, máy chủ không có agent quản lý, thiết bị mạng không có bản ghi hoặc dịch vụ lắng nghe ngoài dự kiến.
+Unknown assets can appear as new IPs in flow logs, servers missing management agents, unrecorded network devices, or unexpected listening services.
 
-Cần thu thập địa chỉ, thời điểm, nguồn phát hiện, giao thức, cổng, môi trường suy ra từ bằng chứng và quan hệ mạng. Đối chiếu với DHCP, IPAM, cloud network inventory, CMDB và hồ sơ vận hành.
+Collect address, timestamp, discovery source, protocol, port, evidence-inferred environment, and network relationships. Reconcile with DHCP, IPAM, cloud network inventories, CMDB, and operational records.
 
-Một IP công khai có thể được dùng chung bởi nhiều dịch vụ. Một địa chỉ nội bộ có thể được cấp lại cho máy khác. Vì vậy, cần ghi nhận thời điểm quan sát và định danh bổ sung trước khi gộp hoặc loại bỏ bản ghi.
+A public IP may be shared across multiple services. An internal address may be reassigned to a different machine. Therefore, record observation timestamps and supplemental identifiers before merging or retiring records.
 
-### 5.3. Cloud và tài nguyên lưu trữ
+### 5.3. Cloud and Storage Resources
 
-Tìm tài khoản hoặc project chưa được đưa vào inventory, tài nguyên không có tag Owner, bucket không rõ mục đích, snapshot cũ, database ngoài sơ đồ hoặc role liên tài khoản chưa có hồ sơ.
+Look for accounts or projects not yet inventoried, resources missing Owner tags, unclear-purpose buckets, old snapshots, off-diagram databases, or undocumented cross-account roles.
 
-Thông tin xác minh nên gồm:
+Verification details should include:
 
-- Cloud provider, account/subscription/project và region.
-- Resource ID và loại tài nguyên.
-- Tag, policy, thời điểm tạo và nhật ký thay đổi nếu có.
-- Danh tính có quyền truy cập và đường kết nối.
-- Loại dữ liệu, dung lượng hoặc nhãn phân loại đã được xác minh.
-- Quan hệ với ứng dụng, backup và các tài nguyên khác.
+- Cloud provider, account/subscription/project, and region.
+- Resource ID and resource type.
+- Tags, policies, creation timestamp, and change logs if available.
+- Identities with access permissions and connection paths.
+- Verified data types, volume, or classification labels.
+- Relationships to applications, backups, and other resources.
 
-Nếu có dấu hiệu tài nguyên công khai chứa dữ liệu nhạy cảm, hãy chuyển cảnh báo tới nhóm có thẩm quyền để áp dụng quy trình ứng phó. Không tự xóa hoặc thay đổi tài nguyên khi chưa có quyền và kế hoạch bảo toàn bằng chứng.
+If signs suggest a public resource holds sensitive data, escalate to authorized teams to execute response procedures. Do not delete or alter resources without authorization and an evidence-preservation plan.
 
-### 5.4. API, ứng dụng và dịch vụ
+### 5.4. APIs, Applications, and Services
 
-Một API có thể được phát hiện từ gateway, log, tài liệu OpenAPI, service mesh, frontend hoặc lưu lượng giữa các dịch vụ. Unknown asset có thể là route cũ, phiên bản API chưa đăng ký, endpoint thử nghiệm hoặc dịch vụ nội bộ không có Owner.
+An API can be discovered from gateways, logs, OpenAPI specs, service meshes, frontends, or inter-service traffic. Unknown assets may be legacy routes, unregistered API versions, test endpoints, or unowned internal services.
 
-Xác minh chức năng, phương thức, phiên bản, môi trường, danh tính gọi, dữ liệu xử lý, nhóm tiêu thụ và chủ sở hữu mã nguồn. Cần phân biệt endpoint có hoạt động thực tế với route chỉ còn trong tài liệu hoặc cấu hình.
+Verify function, methods, version, environment, calling identities, processed data, consuming teams, and source-code owner. Distinguish live active endpoints from routes existing only in documentation or config.
 
-### 5.5. Danh tính và credential
+### 5.5. Identities and Credentials
 
-Các dấu hiệu gồm service account không rõ ứng dụng bảo trợ, access key không có Owner, role không được tham chiếu, chứng thư dịch vụ sắp hết hạn hoặc tài khoản có hoạt động sau khi dự án đã kết thúc.
+Signals include service accounts lacking sponsoring apps, unowned access keys, unreferenced roles, expiring service certificates, or accounts active after project closure.
 
-Đối chiếu danh tính với IAM, hệ thống quản lý secret, workload, pipeline, log đăng nhập và hồ sơ cấp quyền. Ghi nhận ai bảo trợ danh tính, tài nguyên được phép truy cập, quyền hiện tại, lần sử dụng gần nhất và thời hạn credential.
+Reconcile identities against IAM, secret managers, workloads, pipelines, sign-in logs, and provisioning records. Record who sponsors the identity, permitted resources, current rights, last usage, and credential expiration.
 
-Không đưa secret, token hoặc private key vào inventory hay ticket. Chỉ ghi định danh an toàn, vị trí lưu trong hệ thống quản lý bí mật và đầu mối có quyền xử lý.
+Never place secrets, tokens, or private keys in the inventory or tickets. Record only safe identifiers, secret-management storage locations, and contacts authorized to remediate.
 
-### 5.6. Repository và chuỗi cung ứng
+### 5.6. Repositories and Supply Chain
 
-Repository, package, image, runner hoặc pipeline không rõ chủ sở hữu có thể chứa mã đang được triển khai hoặc credential có quyền rộng.
+Repositories, packages, images, runners, or pipelines lacking clear owners may hold deployed code or overly broad credentials.
 
-Đối chiếu tên repository với service catalog, nhóm sở hữu, lịch sử phát hành, manifest triển khai, registry và pipeline. Một repository không có commit gần đây chưa chắc đã không còn được sử dụng; cần kiểm tra artifact và workload đang tham chiếu tới nó trước khi quyết định ngừng.
+Reconcile repository names against service catalogs, owning teams, release history, deployment manifests, registries, and pipelines. A repository without recent commits is not necessarily unused; check artifacts and workloads referencing it before deciding to retire it.
 
-### 5.7. SaaS và nhà cung cấp
+### 5.7. SaaS and Vendors
 
-Unknown asset có thể là ứng dụng SaaS được đăng ký bằng email công ty, tích hợp OAuth, dịch vụ phân tích hoặc nền tảng hỗ trợ không có hồ sơ mua sắm.
+An unknown asset may be a SaaS application registered with a corporate email, an OAuth integration, an analytics service, or a support platform lacking procurement records.
 
-Nguồn xác minh có thể gồm procurement, hợp đồng, danh sách ứng dụng được phê duyệt, OAuth app consent, log SSO và xác nhận từ đơn vị nghiệp vụ. Cần ghi nhận dữ liệu được chia sẻ, quyền tích hợp, tài khoản quản trị, điều khoản lưu trữ và trách nhiệm của nhà cung cấp.
+Verification sources include procurement, contracts, approved app lists, OAuth app consents, SSO logs, and business-unit confirmation. Record shared data, integration permissions, admin accounts, retention terms, and vendor responsibilities.
 
-## 6. Quy trình xác minh một unknown asset
+## 6. Process for Verifying an Unknown Asset
 
-Điều tra nên tiến hành từ bằng chứng ít tác động tới các bước xác minh sâu hơn đã được cho phép. Mỗi bước cần trả lời một câu hỏi cụ thể và lưu lại nguồn dữ liệu.
+Investigation should progress from low-impact evidence toward deeper authorized verification steps. Each step must answer a specific question and preserve the data source.
 
-### Bước 1: Ghi nhận dấu hiệu phát hiện
+### Step 1: Record the Discovery Signal
 
-Tạo một bản ghi tạm thời với mã phát hiện duy nhất. Ghi nguồn phát hiện, thời điểm, định danh quan sát được, môi trường hoặc vùng liên quan, người hoặc hệ thống tạo phát hiện và lý do cần điều tra.
+Create a temporary record with a unique finding ID. Record discovery source, timestamp, observed identifier, related environment or zone, person or system generating the finding, and investigation rationale.
 
-Không gộp nhiều dấu hiệu vào một bản ghi chỉ vì chúng có tên gần giống. Giữ lại dữ liệu nguồn để có thể đối chiếu sau này.
+Do not merge multiple signals into one record merely because names look similar. Keep source data for later reconciliation.
 
-### Bước 2: Chuẩn hóa định danh
+### Step 2: Normalize Identifiers
 
-Chuẩn hóa hostname, IP, resource ID, account ID, repository URL hoặc principal ID. Lưu cả giá trị gốc và giá trị chuẩn hóa nếu nguồn có thể thay đổi cách biểu diễn.
+Normalize hostnames, IPs, resource IDs, account IDs, repository URLs, or principal IDs. Store both raw and normalized values when sources format values differently.
 
-Đối với IP động, ghi thời điểm quan sát và nguồn cấp phát. Với tài nguyên cloud, dùng resource ID và account thay vì chỉ dựa vào tên hiển thị. Với danh tính, dùng immutable ID nếu hệ thống cung cấp.
+For dynamic IPs, record observation timestamp and lease/allocation source. For cloud resources, use resource IDs and accounts instead of relying only on display names. For identities, use immutable IDs if provided by the system.
 
-### Bước 3: Đối chiếu các nguồn độc lập
+### Step 3: Reconcile Independent Sources
 
-Tìm bản ghi trùng hoặc liên quan trong CMDB, cloud inventory, DNS, IPAM, IAM, service catalog, repository và log. Ghi rõ nguồn nào xác nhận, nguồn nào mâu thuẫn và dữ liệu nào đã cũ.
+Search for matching or related records across CMDB, cloud inventories, DNS, IPAM, IAM, service catalogs, repositories, and logs. Record which sources confirm, which conflict, and which data is outdated.
 
-Nhiều bản ghi cùng sao chép từ một nguồn gốc không được xem là nhiều bằng chứng độc lập. Ví dụ, CMDB và dashboard đều lấy dữ liệu từ cùng một API có thể cùng phản ánh một sai lệch.
+Multiple records copied from a single underlying source do not count as independent evidence. For example, a CMDB and a dashboard pulling from the same API may reflect the same error.
 
-### Bước 4: Xác minh quyền sở hữu và phạm vi
+### Step 4: Verify Ownership and Scope
 
-Xác định tài sản thuộc tổ chức, nhà cung cấp hay một bên khác. Liên hệ Asset Owner hoặc đơn vị quản lý phù hợp thông qua kênh nội bộ đã được thiết lập.
+Determine whether the asset belongs to the organization, a vendor, or another party. Contact the Asset Owner or relevant managing unit through established internal channels.
 
-Nếu chưa xác định được quyền sở hữu hoặc quyền kiểm tra, không thực hiện tương tác chủ động ngoài phạm vi đã được phê duyệt. Việc phát hiện tài sản trong log hoặc DNS không tự cấp quyền quét hay khai thác tài sản đó.
+Until ownership and testing authority are confirmed, perform no active interaction outside approved scope. Discovering an asset in logs or DNS does not grant permission to scan or exploit it.
 
-### Bước 5: Xác định mục đích và trạng thái
+### Step 5: Determine Purpose and Status
 
-Hỏi tài sản phục vụ ứng dụng, quy trình hoặc dự án nào; còn hoạt động không; môi trường nào; ai sử dụng; có kế hoạch ngừng không. Xác định trạng thái vòng đời: planned, active, deprecated, retired hoặc unknown.
+Determine which application, process, or project the asset serves; whether it is active; its environment; users; and retirement plans. Determine lifecycle status: `planned`, `active`, `deprecated`, `retired`, or `unknown`.
 
-Nếu tài sản được xác nhận hợp lệ, yêu cầu bổ sung bản ghi inventory và Owner. Nếu là tài sản mồ côi, chuyển tới quy trình chỉ định chủ sở hữu tạm thời và bàn giao. Nếu có dấu hiệu vi phạm chính sách, chuyển cho chức năng có thẩm quyền đánh giá.
+If confirmed valid, require adding an inventory record and Owner. If orphaned, route to interim-owner designation and handover. If signs of policy violation exist, escalate to the appropriate governance function for evaluation.
 
-### Bước 6: Đánh giá dữ liệu, quyền và phụ thuộc
+### Step 6: Assess Data, Permissions, and Dependencies
 
-Xác định loại dữ liệu và mức phân loại đã được xác minh, các danh tính truy cập, quyền mạng, endpoint liên quan và tài sản phụ thuộc. Không truy xuất nội dung dữ liệu nhạy cảm chỉ để nhận diện tài sản nếu không có quyền và nhu cầu rõ ràng.
+Identify verified data types and classification levels, accessing identities, network permissions, related endpoints, and dependent assets. Do not access sensitive data contents solely to identify an asset without explicit authorization and clear necessity.
 
-### Bước 7: Gán trạng thái và mức ưu tiên
+### Step 7: Assign Status and Priority
 
-Đánh dấu trạng thái điều tra, độ tin cậy của bằng chứng, mức phơi bày, tác động tiềm tàng, người phụ trách và thời hạn rà soát tiếp theo. Nếu chưa đủ bằng chứng, giữ trạng thái chưa xác minh thay vì ép thành kết luận.
+Mark investigation status, evidence confidence, exposure, potential impact, handler, and next review deadline. If evidence remains insufficient, keep the status unverified rather than forcing a conclusion.
 
-### Bước 8: Quyết định và xác minh hành động
+### Step 8: Decide and Verify Action
 
-Chủ sở hữu hoặc người có thẩm quyền quyết định đăng ký, chuyển giao, giới hạn, ngừng hoặc tiếp tục theo dõi. Sau hành động, kiểm tra bằng chứng thay đổi, cập nhật inventory và đóng bản ghi điều tra khi tiêu chí hoàn tất đã đạt.
+The owner or authorized decision-maker chooses to register, transfer, restrict, retire, or continue monitoring. Afterward, verify change evidence, update the inventory, and close the investigation record once completion criteria are met.
 
-## 7. Đánh giá độ tin cậy của bằng chứng
+## 7. Evaluating Evidence Confidence
 
-Không phải mọi dấu hiệu đều có giá trị như nhau. Để tránh kết luận vội, hãy ghi nhận nguồn, tính mới và mức độ trực tiếp của bằng chứng.
+Not all signals carry equal weight. To avoid hasty conclusions, record the source, freshness, and directness of evidence.
 
-| Mức bằng chứng | Mô tả | Ví dụ |
+| Evidence Level | Description | Examples |
 |---|---|---|
-| Cao | Nguồn có thẩm quyền và định danh khớp trực tiếp | Cloud API trả resource ID trong account đã xác minh; Asset Owner xác nhận |
-| Trung bình | Nhiều dấu hiệu nhất quán nhưng còn thiếu xác nhận trực tiếp | DNS, log và service catalog cùng chỉ tới một dịch vụ |
-| Thấp | Một dấu hiệu đơn lẻ hoặc có thể bị dùng chung, lỗi thời | Một IP trong log cũ hoặc hostname suy ra từ tên |
-| Mâu thuẫn | Các nguồn đáng tin cậy đưa ra thông tin khác nhau | CMDB ghi retired nhưng cloud inventory cho thấy tài nguyên còn chạy |
+| High | Authoritative source and direct identifier match | Cloud API returns resource ID in a verified account; Asset Owner confirms |
+| Medium | Multiple consistent signals yet lacking direct confirmation | DNS, logs, and service catalog all point to the same service |
+| Low | Single signal or potentially shared/outdated | An IP in legacy logs or a hostname guessed from naming |
+| Conflicting | Trusted sources provide differing facts | CMDB marks `retired` while cloud inventory shows the resource running |
 
-Có thể dùng các trường sau để đánh giá:
+Use these criteria to evaluate:
 
-- **Source authority:** nguồn có thẩm quyền đối với loại dữ liệu đang xác minh hay không.
-- **Freshness:** dữ liệu được cập nhật lúc nào và có phù hợp với thời điểm phát hiện không.
-- **Specificity:** bằng chứng xác định chính xác tài sản hay chỉ là dấu hiệu gần đúng.
-- **Independence:** các nguồn có độc lập hay cùng sao chép một nguồn gốc.
-- **Consistency:** các trường quan trọng có nhất quán giữa nguồn không.
-- **Owner confirmation:** chủ sở hữu hoặc đơn vị quản lý đã xác nhận chưa.
+- **Source authority:** is the source authoritative for the data type being verified?
+- **Freshness:** when was the data updated and does it match the discovery time?
+- **Specificity:** does the evidence pinpoint the exact asset or only an approximate signal?
+- **Independence:** are sources independent or copying from one root source?
+- **Consistency:** do key fields agree across sources?
+- **Owner confirmation:** has the owner or managing unit confirmed?
 
-Ví dụ, một bản ghi DNS cũ có thể chỉ ra hostname từng tồn tại. Cloud inventory hiện tại và log vận hành có thể giúp xác minh hostname đó còn hoạt động hay không. Nếu hai nguồn mâu thuẫn, cần ghi nhận thời điểm và điều tra tiếp thay vì tự chọn một nguồn thuận tiện.
+For instance, an old DNS record may indicate a hostname once existed. Current cloud inventories and operational logs can verify whether it remains active. When two sources conflict, record timestamps and investigate further rather than picking whichever source is convenient.
 
-## 8. Phân loại mức độ ưu tiên
+## 8. Prioritizing Unknown Assets
 
-Không phải unknown asset nào cũng cần xử lý ngay. Ưu tiên cần phản ánh khả năng tiếp cận, dữ liệu, quyền, phạm vi ảnh hưởng và độ tin cậy của phát hiện.
+Not every unknown asset requires immediate action. Priority must reflect reachability, data, permissions, blast radius, and finding confidence.
 
-Có thể đánh giá theo các chiều sau:
+Evaluate along these dimensions:
 
-- **Exposure:** Internet, đối tác, mạng nội bộ, mạng quản trị hoặc cô lập.
-- **Data sensitivity:** có dấu hiệu xử lý dữ liệu công khai, nội bộ, bí mật hoặc dữ liệu nhạy cảm.
-- **Privilege:** có danh tính quyền rộng, quyền quản trị hoặc khả năng truy cập chéo hệ thống.
-- **Business criticality:** mức ảnh hưởng nếu tài sản bị lộ, sửa đổi hoặc ngừng hoạt động.
-- **Reachability:** tài sản có đường kết nối tới dữ liệu hoặc hệ thống quan trọng hay không.
-- **Evidence confidence:** độ tin cậy của định danh và dấu hiệu rủi ro.
-- **Detectability:** có log, cảnh báo và khả năng truy vết hay không.
+- **Exposure:** Internet, partner, internal network, management network, or isolated.
+- **Data sensitivity:** indicators of handling public, internal, confidential, or sensitive data.
+- **Privilege:** identities with broad permissions, admin rights, or cross-system access.
+- **Business criticality:** impact if the asset is exposed, altered, or disrupted.
+- **Reachability:** whether the asset connects to critical data or systems.
+- **Evidence confidence:** reliability of identification and risk signals.
+- **Detectability:** whether logs, alerts, and traceability exist.
 
-Bảng dưới đây chỉ là gợi ý sàng lọc. Quy tắc phân loại cuối cùng cần theo hệ thống quản lý rủi ro của tổ chức.
+The table below provides screening guidance only. Final classification rules must follow the organization's risk management framework.
 
-| Tình huống | Ưu tiên gợi ý | Lý do |
+| Situation | Suggested Priority | Rationale |
 |---|---|---|
-| Bucket công khai có bằng chứng chứa dữ liệu nhạy cảm | Khẩn cấp | Có khả năng truy cập dữ liệu trực tiếp từ bên ngoài |
-| Service account chưa rõ Owner có quyền quản trị nhiều tài khoản cloud | Cao | Quyền rộng và thiếu người bảo trợ làm tăng nguy cơ |
-| Hostname public mới xuất hiện, chưa rõ dịch vụ đích | Cao hoặc cần xác minh nhanh | Phơi bày công khai nhưng danh tính chưa rõ |
-| Repository cũ được pipeline production tham chiếu | Cao | Có thể tác động tới nguồn mã triển khai |
-| Máy chủ nội bộ không có bản ghi, chưa thấy dữ liệu hoặc quyền đặc biệt | Trung bình | Cần xác minh chủ sở hữu và mục đích |
-| DNS record cũ không còn phân giải và không có tham chiếu | Thấp hơn sau khi xác minh | Có thể là dấu vết lịch sử, cần bằng chứng trước khi đóng |
+| Public bucket with evidence of sensitive data | Urgent | Potential direct external access to data |
+| Unowned service account with admin rights across multiple cloud accounts | High | Broad privileges and lack of sponsor heighten risk |
+| Newly observed public hostname with unknown target service | High or needing rapid verification | Publicly exposed with unclear identity |
+| Legacy repository referenced by a production pipeline | High | Can affect deployed source code |
+| Unrecorded internal host with no observed sensitive data or special rights | Medium | Needs owner and purpose verification |
+| Legacy DNS record no longer resolving and unreferenced | Lower after verification | Likely historical artifact; verify evidence before closing |
 
-Một tài sản chưa rõ chủ sở hữu không nên tự động được chấm điểm rủi ro tối đa. Tuy nhiên, mức độ không chắc chắn có thể làm tăng ưu tiên điều tra khi tài sản phơi bày rộng hoặc có quyền đáng kể. Cần phân biệt mức ưu tiên xác minh với mức độ nghiêm trọng của một lỗ hổng đã được xác nhận.
+An asset with an unknown owner should not automatically receive the maximum risk score. However, uncertainty can elevate investigation priority when exposure is broad or permissions are significant. Distinguish investigation priority from confirmed vulnerability severity.
 
-## 9. Xử lý unknown asset theo kết quả xác minh
+## 9. Handling Unknown Assets Based on Verification Results
 
-Sau điều tra, mỗi tài sản cần có một quyết định và người chịu trách nhiệm.
+After investigation, every asset needs a decision and an accountable party.
 
-| Kết quả | Hành động | Điều kiện hoàn tất |
+| Outcome | Action | Completion Criteria |
 |---|---|---|
-| Tài sản hợp lệ, còn hoạt động | Đăng ký vào inventory và gán Owner | Đủ định danh, môi trường, mục đích, Owner và kiểm soát |
-| Tài sản hợp lệ nhưng thiếu metadata | Bổ sung bản ghi và quan hệ | Trường bắt buộc đã được xác minh |
-| Tài sản mồ côi | Chỉ định Owner tạm thời và lập kế hoạch chuyển giao | Có người tiếp nhận hoặc quyết định ngừng |
-| Tài sản không còn cần thiết | Lập kế hoạch decommission | Dữ liệu, quyền, DNS, endpoint và phụ thuộc đã được xử lý |
-| Tài sản của nhà cung cấp | Ghi nhận phụ thuộc, Owner nội bộ và ranh giới trách nhiệm | Có xác nhận hợp đồng hoặc đầu mối dịch vụ |
-| Dấu hiệu shadow IT hoặc vi phạm chính sách | Chuyển tới bộ phận quản trị, bảo mật hoặc tuân thủ có thẩm quyền | Có quyết định xử lý và hồ sơ liên quan |
-| False positive | Ghi bằng chứng loại trừ và điều chỉnh logic phát hiện | Có lý do, nguồn và ngày rà soát |
-| Chưa thể xác minh | Giữ trạng thái unknown, chỉ định người theo dõi và thời hạn | Có kế hoạch điều tra tiếp hoặc quyết định cấp quản lý |
+| Valid, active asset | Register in inventory and assign Owner | Complete identifier, environment, purpose, Owner, and controls |
+| Valid asset missing metadata | Complete record and relationships | Mandatory fields verified |
+| Orphaned asset | Assign interim Owner and plan handover | Receiving owner or retirement decision recorded |
+| Unneeded asset | Plan decommissioning | Data, permissions, DNS, endpoints, and dependencies handled |
+| Vendor asset | Record dependency, internal Owner, and responsibility boundaries | Contract confirmation or service contact present |
+| Shadow IT or policy violation | Escalate to authorized governance, security, or compliance | Remediation decision and supporting record present |
+| False positive | Record exclusion evidence and tune detection logic | Rationale, source, and review date recorded |
+| Cannot yet verify | Retain `unknown` status; assign tracker and deadline | Follow-up investigation plan or management decision recorded |
 
-Không tự ý xóa tài nguyên hoặc thu hồi quyền chỉ dựa trên tên lạ. Một tài sản tưởng như bỏ quên có thể là thành phần phục hồi thảm họa, dịch vụ kế toán hoặc hệ thống dùng chung. Trước khi thay đổi, cần xác minh phụ thuộc, chủ sở hữu, tác động và kế hoạch phục hồi theo quy trình.
+Do not arbitrarily delete resources or revoke permissions based solely on an unfamiliar name. An apparently forgotten asset may be a disaster-recovery component, accounting service, or shared system. Before making changes, verify dependencies, owner, impact, and recovery plans per process.
 
-## 10. Quy trình phối hợp và chuyển cấp
+## 10. Coordination and Escalation Workflow
 
-Một unknown asset có thể liên quan nhiều nhóm. Cần xác định đầu mối điều phối để tránh việc nhiều nhóm cùng tìm hiểu nhưng không ai chịu trách nhiệm kết luận.
+An unknown asset may span multiple teams. Designate a coordination point so multiple teams do not investigate in parallel without anyone accountable for concluding.
 
-Vai trò thường tham gia:
+Typical participating roles:
 
-- **Security / Attack Surface Management:** phát hiện, chuẩn hóa, điều tra ban đầu, đánh giá dấu hiệu rủi ro và theo dõi.
-- **Asset Owner:** xác nhận mục đích, quyền sở hữu, mức quan trọng và quyết định nghiệp vụ trong thẩm quyền.
-- **Platform / Cloud Operations:** xác minh tài nguyên, cấu hình, account và trạng thái vận hành.
-- **Network Operations:** xác minh IPAM, DNS, luồng mạng và thiết bị.
-- **IAM:** xác minh principal, role, credential và quyền truy cập.
-- **Application / Data Owner:** xác minh chức năng, dữ liệu và phụ thuộc nghiệp vụ.
-- **Procurement / Vendor Management:** xác minh hợp đồng và dịch vụ nhà cung cấp.
-- **Risk / Compliance:** xử lý trường hợp có dấu hiệu vi phạm chính sách hoặc nghĩa vụ quản lý.
+- **Security / Attack Surface Management:** discovery, normalization, initial investigation, risk-signal evaluation, and tracking.
+- **Asset Owner:** confirming purpose, ownership, criticality, and business decisions within authority.
+- **Platform / Cloud Operations:** verifying resources, configurations, accounts, and operational status.
+- **Network Operations:** verifying IPAM, DNS, network flows, and appliances.
+- **IAM:** verifying principals, roles, credentials, and access permissions.
+- **Application / Data Owner:** verifying functions, data, and business dependencies.
+- **Procurement / Vendor Management:** verifying contracts and vendor services.
+- **Risk / Compliance:** handling cases indicating policy violations or regulatory obligations.
 
-Có thể áp dụng luồng sau:
+The following workflow can be applied:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn phát hiện ghi nhận dấu hiệu"] --> B["Tạo bản ghi unknown asset"]
-    B --> C["Chuẩn hóa định danh và đối chiếu inventory"]
-    C --> D{"Đã xác định tài sản?"}
-    D -->|Có| E["Xác minh Owner, mục đích và trạng thái"]
-    D -->|Chưa| F["Thu thập thêm bằng chứng được phép"]
-    F --> G{"Có dấu hiệu rủi ro cao?"}
-    G -->|Có| H["Chuyển cấp theo quy trình an ninh"]
-    G -->|Không| I["Gán người điều tra và thời hạn"]
+    A["Discovery source records signal"] --> B["Create unknown asset record"]
+    B --> C["Normalize identifier and reconcile inventory"]
+    C --> D{"Asset identified?"}
+    D -->|Yes| E["Verify Owner, purpose, and status"]
+    D -->|No| F["Collect additional authorized evidence"]
+    F --> G{"High-risk signals?"}
+    G -->|Yes| H["Escalate per security procedure"]
+    G -->|No| I["Assign investigator and deadline"]
     H --> E
     I --> E
-    E --> J{"Kết quả xác minh"}
-    J -->|Hợp lệ| K["Đăng ký inventory và gán Owner"]
-    J -->|Mồ côi| L["Chỉ định Owner tạm thời hoặc chuyển giao"]
-    J -->|Không cần thiết| M["Lập kế hoạch ngừng tài sản"]
-    J -->|Vi phạm chính sách| N["Chuyển quy trình quản trị phù hợp"]
-    J -->|Chưa rõ| O["Giữ unknown và tiếp tục theo dõi"]
-    K --> P["Xác minh hành động và đóng bản ghi"]
+    E --> J{"Verification result"}
+    J -->|Valid| K["Register in inventory and assign Owner"]
+    J -->|Orphaned| L["Assign interim Owner or transfer"]
+    J -->|Unneeded| M["Plan asset retirement"]
+    J -->|Policy violation| N["Route to appropriate governance process"]
+    J -->|Unclear| O["Keep unknown and continue monitoring"]
+    K --> P["Verify action and close record"]
     L --> P
     M --> P
     N --> P
-    O --> Q["Rà soát lại theo thời hạn"]
+    O --> Q["Re-review on schedule"]
 ~~~
 
-Thời hạn chuyển cấp nên dựa trên mức độ phơi bày và tác động. Ví dụ, tài nguyên công khai có dấu hiệu dữ liệu nhạy cảm cần được báo ngay theo quy trình sự cố; hostname nội bộ chưa rõ chủ sở hữu có thể được xử lý theo SLA điều tra thông thường.
+Escalation timelines should reflect exposure and impact. For example, a public resource showing signs of sensitive data must be reported immediately via incident procedures; an internal hostname lacking an owner can follow standard investigation SLAs.
 
-## 11. Mẫu bản ghi unknown asset
+## 11. Unknown Asset Record Template
 
-Bản ghi cần đủ thông tin để người khác tiếp tục điều tra mà không phải bắt đầu lại. Tối thiểu nên có:
+Records must contain enough detail for another person to continue investigation without restarting from scratch. Include at minimum:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Finding ID | Mã phát hiện duy nhất |
-| Observed identifier | Hostname, IP, resource ID, principal ID hoặc repository |
-| Asset type | Loại tài sản đang nghi ngờ |
-| Discovery source | Nguồn và truy vấn hoặc báo cáo tạo ra dấu hiệu |
-| First seen / Last seen | Thời điểm đầu tiên và gần nhất quan sát |
-| Scope / environment | Phạm vi tài khoản, mạng hoặc môi trường liên quan |
-| Evidence | Dữ liệu quan sát được, tham chiếu log hoặc cấu hình |
-| Confidence | Cao, trung bình, thấp hoặc mâu thuẫn |
-| Owner status | Confirmed, candidate, unknown hoặc orphaned |
-| Exposure | Public, partner, internal, restricted hoặc isolated |
-| Data / privilege | Dữ liệu hoặc quyền đã xác minh; ghi rõ phần chưa biết |
-| Dependencies | Hệ thống liên quan đã xác minh |
-| Priority | Mức ưu tiên điều tra |
-| Assigned team | Nhóm chịu trách nhiệm tiếp tục xác minh |
-| Decision | Register, transfer, restrict, retire, escalate hoặc monitor |
-| Due date / review date | Thời hạn và ngày rà soát tiếp theo |
-| Closure evidence | Bằng chứng xác nhận quyết định đã hoàn tất |
+| Finding ID | Unique discovery identifier |
+| Observed identifier | Hostname, IP, resource ID, principal ID, or repository |
+| Asset type | Suspected asset type |
+| Discovery source | Source and query or report generating the signal |
+| First seen / Last seen | Earliest and most recent observation timestamps |
+| Scope / environment | Related account, network, or environment scope |
+| Evidence | Observed data, log references, or configurations |
+| Confidence | High, medium, low, or conflicting |
+| Owner status | Confirmed, candidate, unknown, or orphaned |
+| Exposure | Public, partner, internal, restricted, or isolated |
+| Data / privilege | Verified data or permissions; note what remains unknown |
+| Dependencies | Verified related systems |
+| Priority | Investigation priority level |
+| Assigned team | Team accountable for continuing verification |
+| Decision | Register, transfer, restrict, retire, escalate, or monitor |
+| Due date / review date | Deadline and next review date |
+| Closure evidence | Evidence confirming the decision was completed |
 
-### 11.1. Ví dụ bản ghi dạng YAML
+### 11.1. YAML Record Example
 
 ~~~yaml
 finding_id: UAS-2026-0042
@@ -384,112 +384,112 @@ decision:
   closure_evidence: []
 ~~~
 
-Các giá trị trong ví dụ chỉ minh họa cấu trúc. Không ghi secret, token, nội dung dữ liệu nhạy cảm hoặc thông tin định danh không cần thiết vào bản ghi. Các trường not_verified và unknown thể hiện điều chưa được xác minh, không phải kết luận rằng cấu hình hoặc dữ liệu chắc chắn an toàn.
+Values in the example illustrate structure only. Do not store secrets, tokens, sensitive data contents, or unnecessary identifying data in records. Fields `not_verified` and `unknown` represent unverified status, not conclusions that configurations or data are safe.
 
-## 12. Quản lý false positive và trùng lặp
+## 12. Managing False Positives and Duplicates
 
-Discovery có thể tạo nhiều bản ghi cho cùng một tài sản hoặc phát hiện những dấu hiệu không đại diện cho tài sản độc lập. Nếu không xử lý, inventory sẽ phình to và làm giảm khả năng ưu tiên.
+Discovery can generate multiple records for the same asset or surface signals not representing independent assets. Without management, the inventory bloats and weakens prioritization.
 
-### 12.1. Nhận diện trùng lặp
+### 12.1. Identifying Duplicates
 
-Có thể so sánh theo:
+Compare using:
 
-- Resource ID hoặc immutable identifier.
-- Cloud account, region và loại tài nguyên.
-- Hostname chuẩn hóa và thời điểm phân giải.
-- IP cùng thông tin cấp phát và khoảng thời gian.
-- Principal ID và hệ thống định danh.
-- Repository ID, registry và digest của artifact.
+- Resource ID or immutable identifier.
+- Cloud account, region, and resource type.
+- Normalized hostname and resolution timestamp.
+- IP with lease/allocation details and time window.
+- Principal ID and identity system.
+- Repository ID, registry, and artifact digest.
 
-Không chỉ dựa vào tên hiển thị. Hai bucket có cùng tên ở hai account khác nhau vẫn là hai tài sản riêng. Một IP có thể được cấp lại cho tài sản khác theo thời gian.
+Do not rely solely on display names. Two buckets sharing a name across two different accounts remain two distinct assets. An IP can be reassigned to another asset over time.
 
-### 12.2. Ghi nhận false positive
+### 12.2. Recording False Positives
 
-Khi xác định dấu hiệu không phải tài sản cần theo dõi, ghi rõ:
+When determining a signal is not an asset needing tracking, record:
 
-- Định danh và nguồn phát hiện ban đầu.
-- Bằng chứng loại trừ và nguồn có thẩm quyền.
-- Lý do loại trừ, ví dụ IP CDN dùng chung hoặc record lịch sử.
-- Phạm vi và thời điểm kết luận có hiệu lực.
-- Người xác minh và ngày rà soát.
-- Điều kiện khiến phát hiện cần được mở lại.
+- Original identifier and discovery source.
+- Exclusion evidence and authoritative source.
+- Exclusion rationale, e.g., shared CDN IP or historical record.
+- Effective scope and timestamp of conclusion.
+- Verifying person and review date.
+- Conditions under which the finding must be reopened.
 
-Không xóa dấu vết điều tra chỉ để làm sạch dashboard. Lưu quyết định loại trừ giúp người khác hiểu vì sao một dấu hiệu không còn được theo dõi và tránh lặp lại cùng một cuộc điều tra.
+Do not erase investigation trails merely to clean up dashboards. Preserving exclusion decisions helps others understand why a signal is no longer tracked and avoids repeating the same investigation.
 
-## 13. Giảm số lượng unknown asset một cách bền vững
+## 13. Sustainably Reducing Unknown Assets
 
-Xử lý từng phát hiện là cần thiết, nhưng tổ chức cũng cần giảm nguyên nhân tạo ra tài sản chưa rõ.
+Handling individual findings is necessary, but organizations must also reduce the root causes creating unclear assets.
 
-**Bắt buộc metadata khi tạo tài sản.** Quy trình cấp cloud resource, domain, repository, API và service account nên yêu cầu Asset ID, Owner, môi trường, mục đích và ngày rà soát.
+**Enforce metadata on asset creation.** Provisioning workflows for cloud resources, domains, repositories, APIs, and service accounts should require Asset ID, Owner, environment, purpose, and review date.
 
-**Tự động liên kết Owner.** Dùng tag, project, nhóm repository hoặc service catalog để gắn tài sản với đơn vị chịu trách nhiệm. Metadata cần có quy tắc kiểm tra và cập nhật khi chuyển giao.
+**Automate Owner linking.** Use tags, projects, repository groups, or service catalogs to tie assets to accountable units. Metadata needs validation rules and handover updates.
 
-**Đưa discovery vào quy trình thay đổi.** Khi tạo endpoint, account, role, bucket hoặc pipeline, tự động cập nhật inventory hoặc tạo nhiệm vụ xác minh nếu thiếu trường bắt buộc.
+**Embed discovery into change workflows.** When creating endpoints, accounts, roles, buckets, or pipelines, automatically update the inventory or create verification tasks if mandatory fields are missing.
 
-**Đối chiếu nhiều nguồn theo lịch.** So sánh cloud inventory, DNS, IAM, EDR, API gateway và CMDB để phát hiện tài sản mới, biến mất hoặc sai lệch.
+**Reconcile multiple sources on schedule.** Compare cloud inventories, DNS, IAM, EDR, API gateways, and CMDB to spot new, disappeared, or drifted assets.
 
-**Quản lý tài sản dùng chung và nhà cung cấp.** Ghi rõ ranh giới trách nhiệm, đầu mối nội bộ, hợp đồng và dữ liệu được chia sẻ.
+**Manage shared and vendor assets.** Document responsibility boundaries, internal contacts, contracts, and shared data.
 
-**Đưa decommission vào vòng đời.** Khi ngừng ứng dụng, cần xử lý endpoint, DNS, quyền, backup, repository, service account và dữ liệu còn lại. Việc xóa bản ghi inventory không thay thế quá trình loại bỏ tài sản thực tế.
+**Include decommissioning in the lifecycle.** When retiring an application, address remaining endpoints, DNS, permissions, backups, repositories, service accounts, and data. Deleting an inventory record does not replace decommissioning the actual asset.
 
-**Theo dõi SLA điều tra.** Mỗi unknown asset cần người phụ trách, thời hạn và trạng thái. Các trường hợp quá hạn cần được chuyển cấp.
+**Track investigation SLAs.** Every unknown asset requires an assignee, deadline, and status. Overdue cases must be escalated.
 
-## 14. Chỉ số theo dõi unknown asset
+## 14. Unknown Asset Tracking Metrics
 
-Các chỉ số giúp đánh giá chất lượng inventory và hiệu quả điều tra. Nên đo cả số lượng, tuổi tồn tại, độ phơi bày và chất lượng xác minh.
+Metrics evaluate inventory quality and investigation effectiveness. Measure volume, age, exposure, and verification quality.
 
-| Chỉ số | Cách hiểu | Ý nghĩa |
+| Metric | Interpretation | Meaning |
 |---|---|---|
-| Unknown asset count | Số tài sản đang ở trạng thái unknown | Quy mô khoảng trống inventory |
-| Unknown asset age | Thời gian từ lần đầu phát hiện đến hiện tại | Xác định tài sản tồn đọng lâu |
-| High exposure unknown count | Số unknown asset có dấu hiệu phơi bày cao | Hỗ trợ ưu tiên điều tra |
-| Owner assignment rate | Tỷ lệ unknown có nhóm hoặc Owner nhận xử lý | Đo khả năng điều phối |
-| Verification SLA attainment | Tỷ lệ được xác minh trong thời hạn | Đo tốc độ xử lý |
-| Conversion to registered assets | Tỷ lệ tài sản hợp lệ được bổ sung vào inventory | Đo hiệu quả hoàn thiện dữ liệu |
-| Orphan resolution rate | Tỷ lệ tài sản mồ côi được chuyển giao hoặc ngừng | Đo chất lượng quản lý vòng đời |
-| False-positive rate | Tỷ lệ phát hiện được xác minh là false positive | Đánh giá chất lượng nguồn và quy tắc phát hiện |
-| Reopened finding rate | Tỷ lệ bản ghi phải mở lại do kết luận thiếu căn cứ | Đo chất lượng xác minh và đóng phát hiện |
+| Unknown asset count | Count of assets currently in `unknown` status | Scale of inventory gap |
+| Unknown asset age | Time from first discovery to present | Identifies long-standing backlog assets |
+| High exposure unknown count | Unknown assets showing high exposure signals | Supports investigation prioritization |
+| Owner assignment rate | Percentage of unknown assets assigned a team or Owner | Measures coordination effectiveness |
+| Verification SLA attainment | Percentage verified within deadline | Measures processing speed |
+| Conversion to registered assets | Percentage of valid assets added to inventory | Measures data-completion effectiveness |
+| Orphan resolution rate | Percentage of orphaned assets transferred or retired | Measures lifecycle management quality |
+| False-positive rate | Percentage of findings verified as false positive | Evaluates discovery source and rule quality |
+| Reopened finding rate | Percentage of records reopened due to unfounded closures | Measures verification and closure quality |
 
-Cần xác định mẫu số, khoảng thời gian và cách tính thống nhất. Ví dụ, số unknown asset giảm có thể do inventory tốt hơn, nhưng cũng có thể do nguồn discovery ngừng thu thập. Vì vậy, nên theo dõi cùng mức bao phủ nguồn, thời điểm đồng bộ và số lượng tài sản mới được phát hiện.
+Define consistent denominators, timeframes, and formulas. For example, a drop in unknown assets may indicate a better inventory, or that a discovery source stopped collecting. Therefore, track source coverage, sync timestamps, and newly discovered asset counts alongside it.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-**Coi mọi tài sản chưa có trong CMDB là trái phép.** CMDB có thể thiếu hoặc cập nhật chậm. Xác minh quyền sở hữu và quy trình tạo tài sản trước khi kết luận.
+**Treating every asset missing from the CMDB as unauthorized.** CMDBs can be incomplete or slow to update. Verify ownership and creation workflows before concluding.
 
-**Chỉ dùng một nguồn discovery.** Mỗi công cụ có phạm vi bao phủ và giới hạn riêng. Kết hợp cloud, DNS, IAM, network, endpoint và thông tin nghiệp vụ.
+**Using only one discovery source.** Every tool has coverage scopes and blind spots. Combine cloud, DNS, IAM, network, endpoint, and business context.
 
-**Gộp tài sản theo tên hoặc IP.** Tên có thể trùng và IP có thể được cấp lại. Dùng định danh ổn định, account và thời điểm quan sát.
+**Merging assets by name or IP.** Names can collide and IPs can be reassigned. Use stable identifiers, accounts, and observation timestamps.
 
-**Tương tác chủ động khi chưa rõ quyền.** Phát hiện một hostname hoặc IP không tự cấp quyền quét. Xác minh phạm vi và phê duyệt trước khi thực hiện kiểm tra chủ động.
+**Interacting actively before authority is clear.** Discovering a hostname or IP does not grant permission to scan. Verify scope and approval before active checks.
 
-**Đánh dấu unknown là low risk.** Thiếu thông tin không đồng nghĩa tác động thấp. Xem xét mức phơi bày và quyền có thể liên quan để ưu tiên điều tra.
+**Marking unknown as low risk.** Missing information does not mean low impact. Weigh potential exposure and permissions to prioritize investigation.
 
-**Đánh dấu mọi unknown là critical.** Điều này làm nhiễu hàng đợi và khiến nhóm bỏ qua cảnh báo thực sự quan trọng. Tách mức ưu tiên điều tra khỏi mức nghiêm trọng đã xác nhận.
+**Marking every unknown as critical.** This floods queues and causes teams to miss genuinely critical alerts. Separate investigation priority from confirmed severity.
 
-**Xóa tài sản mồ côi ngay lập tức.** Tài sản có thể còn phụ thuộc hoặc chứa dữ liệu cần lưu giữ. Xác minh tác động, quyền và kế hoạch decommission.
+**Deleting orphaned assets immediately.** Assets may still have dependencies or data requiring retention. Verify impact, permissions, and decommissioning plans.
 
-**Đóng bản ghi không có bằng chứng.** Một lời xác nhận miệng hoặc tên nhóm suy đoán chưa đủ. Ghi nguồn, người xác minh và lý do kết luận.
+**Closing records without evidence.** A verbal confirmation or guessed team name is insufficient. Record source, verifier, and rationale.
 
-**Không cập nhật inventory sau điều tra.** Nếu chỉ đóng ticket mà không cập nhật nguồn inventory, cùng một tài sản có thể bị phát hiện lại và tiếp tục tạo nhiễu.
+**Failing to update the inventory after investigation.** Closing a ticket without updating inventory sources causes the same asset to be rediscovered repeatedly, generating noise.
 
-## 16. Quy trình vận hành có thể áp dụng
+## 16. Operational Workflow You Can Apply
 
-Một vòng quản lý unknown asset có thể thực hiện theo trình tự:
+An unknown-asset management cycle can follow this sequence:
 
-1. Thu thập dấu hiệu từ các nguồn discovery đã được phê duyệt.
-2. Tạo bản ghi tạm thời và lưu nguồn, thời điểm, định danh gốc.
-3. Chuẩn hóa định danh và đối chiếu với inventory hiện có.
-4. Đánh giá độ tin cậy của bằng chứng và xác định nguồn cần xác minh tiếp.
-5. Xác minh quyền sở hữu, mục đích, môi trường và trạng thái vòng đời.
-6. Xác định dữ liệu, danh tính, quyền truy cập và phụ thuộc trong phạm vi được phép.
-7. Phân loại unknown, unregistered, orphaned, unauthorized hoặc false positive theo bằng chứng.
-8. Gán nhóm chịu trách nhiệm, mức ưu tiên và thời hạn.
-9. Quyết định đăng ký, chuyển giao, giới hạn, ngừng, chuyển cấp hoặc tiếp tục theo dõi.
-10. Xác minh hành động, cập nhật inventory và lưu bằng chứng đóng.
-11. Đối chiếu lại theo lịch để phát hiện tài sản mới hoặc tái xuất hiện.
+1. Collect signals from approved discovery sources.
+2. Create temporary records preserving source, timestamp, and raw identifier.
+3. Normalize identifiers and reconcile with existing inventory.
+4. Assess evidence confidence and identify sources for follow-up verification.
+5. Verify ownership, purpose, environment, and lifecycle status.
+6. Identify data, identities, access permissions, and dependencies within authorized scope.
+7. Classify as `unknown`, `unregistered`, `orphaned`, `unauthorized`, or `false positive` per evidence.
+8. Assign accountable team, priority, and deadline.
+9. Decide to register, transfer, restrict, retire, escalate, or continue monitoring.
+10. Verify action, update inventory, and store closure evidence.
+11. Re-reconcile on schedule to catch new or re-emerging assets.
 
-Kết quả của một vòng điều tra nên gồm bản ghi tài sản có định danh, nguồn bằng chứng, trạng thái và độ tin cậy, Owner hoặc nhóm điều tra, đánh giá mức phơi bày, quyết định xử lý và bằng chứng xác nhận. Những thông tin này giúp nhóm bảo mật, hạ tầng, ứng dụng và quản trị tài sản cùng làm việc trên một dữ liệu thống nhất.
+The output of an investigation cycle should be an asset record containing identifier, evidence sources, status and confidence, Owner or investigating team, exposure assessment, remediation decision, and confirmation evidence. This information allows security, infrastructure, application, and asset management teams to work from unified data.
 
-## Kết luận
+## Conclusion
 
-Unknown asset là dấu hiệu cho thấy tổ chức chưa có đủ thông tin để quản lý một thành phần trong bề mặt tấn công. Cần ghi nhận dấu hiệu, chuẩn hóa định danh, đối chiếu nhiều nguồn, xác minh quyền sở hữu và mục đích, đánh giá dữ liệu cùng đường truy cập rồi chọn cách xử lý có người chịu trách nhiệm. Khi quy trình discovery, đăng ký tài sản, chuyển giao và decommission được liên kết với nhau, số tài sản chưa rõ sẽ giảm, inventory phản ánh sát môi trường thực tế hơn và các điểm phơi bày quan trọng được xử lý đúng ưu tiên.
+An unknown asset indicates the organization lacks sufficient information to manage a component of its attack surface. Record the signal, normalize identifiers, reconcile multiple sources, verify ownership and purpose, evaluate data and access paths, and choose an accountable handling action. When discovery, asset registration, handover, and decommissioning workflows are connected, unknown assets decrease, the inventory mirrors the real environment more closely, and critical exposures receive properly prioritized remediation.

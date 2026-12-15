@@ -1,358 +1,358 @@
-# Tránh tuyên bố pháp lý không có căn cứ
+# Avoiding Unfounded Legal Claims
 
-> **Chương:** Cơ sở xử lý  
-> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và thực hiện quyền của chủ thể dữ liệu đến quản lý chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+> **Chapter:** Lawful Basis for Processing  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification, data minimization, transparent notices, and exercising data subject rights to sharing governance, retention, deletion, and privacy impact assessment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận biết một **tuyên bố pháp lý về xử lý dữ liệu cá nhân** và phân biệt nó với mô tả kỹ thuật, ý định thiết kế, kết quả kiểm thử và quyết định tuân thủ đã được xác minh.
-2. Giải thích vì sao **cơ sở xử lý hợp lệ** phải được xác định theo hoạt động, mục đích, đối tượng dữ liệu, phạm vi pháp luật áp dụng và sự kiện thực tế; không thể suy từ việc hệ thống có mã hóa hoặc một ô chọn đồng ý.
-3. Phát hiện các câu tuyệt đối hoặc thiếu căn cứ về đồng ý, quyền của chủ thể dữ liệu, ẩn danh, chia sẻ bên thứ ba, lưu giữ/xóa và nghĩa vụ đánh giá tác động.
-4. Lập **hồ sơ bằng chứng cho một tuyên bố**: nội dung khẳng định, phạm vi, nguồn yêu cầu, bằng chứng triển khai, người chịu trách nhiệm, giới hạn và thời điểm rà soát.
-5. Viết lại phát biểu rủi ro thành thông tin **cụ thể, trung thực, có thể kiểm chứng**, tránh hứa hẹn điều mà hệ thống hoặc tổ chức chưa đáp ứng.
-6. Tích hợp bước rà soát tuyên bố pháp lý vào thiết kế sản phẩm, Privacy by Design, thay đổi mục đích và quy trình phát hành.
+1. Recognize a **legal claim about personal data processing** and distinguish it from technical descriptions, design intent, test results, and verified compliance decisions.
+2. Explain why a **valid lawful basis** must be determined by activity, purpose, data subjects, applicable legal scope, and actual facts—never inferred from system encryption or a consent checkbox.
+3. Spot absolute or unsubstantiated statements regarding consent, data subject rights, anonymization, third-party sharing, retention/deletion, and impact assessment duties.
+4. Build an **evidence record for a claim**: assertion content, scope, requirement source, implementation evidence, accountable owner, limits, and review timing.
+5. Rewrite risky statements into **specific, truthful, verifiable** phrasing, avoiding promising what the system or organization has not yet met.
+6. Integrate legal-claim review into product design, Privacy by Design, purpose changes, and release workflows.
 
-## 1. Tình huống mở đầu: tính năng đã chạy tốt, nhưng lời giới thiệu chưa chắc đúng
+## 1. Opening Scenario: The Feature Runs Well, Yet the Pitch May Be Wrong
 
-Một nền tảng học trực tuyến chuẩn bị phát hành tính năng gợi ý bài học từ lịch sử tương tác. Nhóm kỹ thuật xác nhận:
+An online learning platform prepares to launch a lesson-recommendation feature using interaction history. Engineering confirms:
 
-- Dữ liệu truyền qua HTTPS.
-- Chỉ một số tài khoản nội bộ được phép gọi API phân tích.
-- Hệ thống có tùy chọn bật/tắt gợi ý.
-- Cơ sở dữ liệu chính có một tác vụ xóa hồ sơ.
+- Data travels over HTTPS.
+- Only certain internal accounts may call the analytics API.
+- The system includes a toggle to turn recommendations on/off.
+- The primary database has a profile deletion job.
 
-Từ những kết quả đó, bản giới thiệu sản phẩm viết:
+From those findings, the product brochure writes:
 
-> “Hệ thống của chúng tôi tuân thủ hoàn toàn mọi quy định về dữ liệu cá nhân. Dữ liệu chỉ được xử lý khi người học đồng ý, luôn được ẩn danh, không bao giờ chia sẻ với bên thứ ba và sẽ bị xóa vĩnh viễn ngay khi đóng tài khoản.”
+> "Our system fully complies with all personal data regulations. Data is processed only when the learner consents, is always anonymized, is never shared with third parties, and is permanently deleted immediately upon closing the account."
 
-Đây là chuỗi tuyên bố **chưa được chứng minh**. Mỗi mệnh đề cần kiểm tra riêng:
+This is a chain of **unproven claims**. Each clause needs separate checking:
 
-| Tuyên bố | Điều nhóm kỹ thuật biết | Điều còn phải xác minh |
+| Claim | What Engineering Knows | What Still Needs Verification |
 | --- | --- | --- |
-| “Tuân thủ hoàn toàn mọi quy định” | Có HTTPS và phân quyền API | Quy định nào áp dụng? Mọi nghĩa vụ liên quan đã được đánh giá và đáp ứng chưa? |
-| “Chỉ xử lý khi đồng ý” | Có nút bật/tắt gợi ý | Các hoạt động khác như đăng nhập, ghi log, cung cấp bài học dựa trên cơ sở nào? Đồng ý được thu thập như thế nào? |
-| “Luôn được ẩn danh” | Báo cáo không hiển thị tên | Dữ liệu nguồn, mã tài khoản, IP, cookie, bản ghi sự kiện có thể liên kết đến một cá nhân không? |
-| “Không chia sẻ bên thứ ba” | API chính chỉ có nội bộ truy cập | Có nhà cung cấp hosting, gửi email, phân tích, crash reporting hoặc nhà thầu phụ nhận dữ liệu không? |
-| “Xóa vĩnh viễn ngay” | Database chính có hàm xóa | Cache, queue, báo cáo, log, backup, dữ liệu đã chuyển cho bên nhận và ngoại lệ lưu giữ được xử lý thế nào? |
+| "Fully complies with all regulations" | HTTPS and API authorization exist | Which regulations apply? Were all relevant duties evaluated and met? |
+| "Processed only upon consent" | There is a recommendation toggle | What basis covers login, logging, or delivering lessons? How is consent collected? |
+| "Always anonymized" | Reports omit names | Can source data, account IDs, IPs, cookies, or event records link back to an individual? |
+| "Never shared with third parties" | Primary API is internal-only | Do hosting, email, analytics, crash-reporting vendors, or subprocessors receive data? |
+| "Deleted permanently immediately" | Primary DB has a delete function | How are caches, queues, reports, logs, backups, recipient-held data, and retention exceptions handled? |
 
-**Bài học:** lời hứa trong sản phẩm, hợp đồng, tài liệu nội bộ và chính sách quyền riêng tư cũng là những quyết định có tác động đến con người. Một câu nói sai có thể khiến người dùng hiểu nhầm quyền lựa chọn hoặc phạm vi sử dụng dữ liệu, dù ứng dụng không gặp lỗi bảo mật.
+**Takeaway:** Promises in products, contracts, internal docs, and privacy policies are also decisions affecting people. An inaccurate statement can mislead users about their choices or data usage scope, even when the app has zero security bugs.
 
-## 2. Tuyên bố pháp lý là gì?
+## 2. What Is a Legal Claim?
 
-Trong bài này, **tuyên bố pháp lý** là phát biểu khẳng định một hoạt động xử lý, hệ thống, chính sách hoặc tổ chức **được phép**, **bắt buộc**, **đáp ứng**, **miễn trừ** hoặc **không chịu** một yêu cầu pháp lý nào đó.
+In this lesson, a **legal claim** is a statement asserting that a processing activity, system, policy, or organization is **permitted**, **mandated**, **compliant**, **exempt**, or **not subject** to a particular legal requirement.
 
-Ví dụ:
+Examples:
 
-- “Chúng tôi có cơ sở pháp lý để sử dụng lịch sử học tập cho quảng cáo.”
-- “Người dùng bắt buộc phải đồng ý với toàn bộ hoạt động phân tích.”
-- “Yêu cầu xóa luôn được hoàn thành trong đúng 24 giờ.”
-- “Hệ thống không cần đánh giá tác động quyền riêng tư.”
-- “Dữ liệu sau khi băm email không còn thuộc phạm vi bảo vệ dữ liệu cá nhân.”
+- "We have a legal basis to use learning history for advertising."
+- "Users must consent to all analytics activities."
+- "Deletion requests are always completed within exactly 24 hours."
+- "The system does not need a privacy impact assessment."
+- "After hashing emails, data is no longer within scope of personal data protection."
 
-Những phát biểu này không thể được kiểm chứng chỉ bằng việc chạy một bộ test hoặc đọc một đoạn code. Chúng cần **xác định khung pháp lý và điều kiện thực tế**, sau đó đối chiếu với quá trình xử lý đang diễn ra.
+These statements cannot be verified simply by running a test suite or reading a snippet of code. They require **identifying the legal framework and factual conditions**, then reconciling against live processing.
 
-### 2.1. Bốn loại phát biểu thường bị đánh đồng
+### 2.1. Four Statement Types Frequently Conflated
 
-| Loại phát biểu | Ví dụ | Bằng chứng phù hợp |
+| Statement Type | Example | Appropriate Evidence |
 | --- | --- | --- |
-| **Mô tả kỹ thuật** | “API kiểm tra quyền truy cập theo tài khoản.” | Cấu hình, code, kết quả thử nghiệm, log vận hành |
-| **Mô tả hoạt động thực tế** | “Hệ thống gửi sự kiện hoàn thành bài học tới dịch vụ phân tích.” | Data flow map, cấu hình SDK, request thực tế, hợp đồng nhà cung cấp |
-| **Cam kết vận hành** | “Nhóm vận hành xử lý yêu cầu xóa theo quy trình đã công bố.” | Quy trình, trách nhiệm, SLA nội bộ, hồ sơ thực hiện, xử lý ngoại lệ |
-| **Kết luận pháp lý** | “Hoạt động gửi sự kiện đó có cơ sở xử lý hợp lệ trong phạm vi áp dụng.” | Đánh giá quy định hiện hành, hoạt động và mục đích cụ thể, bằng chứng đáp ứng điều kiện, người có thẩm quyền xác nhận |
+| **Technical description** | "The API checks access rights per account." | Config, code, test results, operational logs |
+| **Actual operational description** | "The system sends lesson completion events to the analytics service." | Data flow map, SDK config, live requests, vendor contracts |
+| **Operational commitment** | "Operations handles deletion requests per published process." | SOPs, ownership, internal SLAs, execution logs, exception handling |
+| **Legal conclusion** | "Sending those events has a valid processing basis within applicable scope." | Review of effective rules, concrete activity and purpose, evidence conditions are met, confirmation by authorized authority |
 
-Các loại bằng chứng có thể hỗ trợ nhau nhưng **không thay thế nhau**. Kết quả kiểm thử mã hóa không đủ để suy ra một hoạt động quảng cáo là hợp pháp; tài liệu pháp lý được soạn tốt cũng không chứng minh rằng SDK đang thực thi đúng lời mô tả.
+Different types of evidence support one another yet **do not substitute for one another**. Encryption test results cannot make an advertising activity lawful; well-drafted legal memos do not prove an SDK actually behaves as described.
 
-### 2.2. Đừng biến kỳ vọng thiết kế thành sự thật hiện hành
+### 2.2. Do Not Turn Design Intent into Present Fact
 
-So sánh:
+Compare:
 
-- **Mục tiêu:** “Nhóm dự kiến chỉ giữ sự kiện thô trong thời hạn được phê duyệt.”
-- **Yêu cầu:** “Hệ thống phải xóa sự kiện thô theo lịch đã được xác định.”
-- **Triển khai:** “Đã thiết lập retention cho topic A và kho B.”
-- **Kiểm chứng:** “Kết quả kiểm tra ngày X xác nhận dữ liệu thử đã được xử lý theo cấu hình tại hai nơi đó.”
-- **Kết luận mở rộng:** “Tất cả dữ liệu đã được xóa vĩnh viễn ở mọi nơi.”
+- **Goal:** "Team plans to keep raw events only for the approved period."
+- **Requirement:** "System must delete raw events on the defined schedule."
+- **Implementation:** "Configured retention on topic A and store B."
+- **Verification:** "Check on date X confirmed test data was processed per config in those two places."
+- **Overbroad conclusion:** "All data has been permanently deleted everywhere."
 
-Bốn phát biểu đầu có phạm vi rõ; phát biểu cuối **không tự suy ra** từ các bằng chứng trên.
+The first four statements have clear scope; the final statement **cannot be inferred** from the evidence above.
 
-## 3. Điều gì tạo nên một căn cứ đủ vững để phát biểu?
+## 3. What Makes a Ground Solid Enough to Make a Statement?
 
-Một khẳng định về quyền riêng tư thường cần được đánh giá theo **năm lớp**.
+A privacy assertion typically requires evaluation across **five layers**.
 
-### Lớp 1 — Khung pháp lý và phạm vi áp dụng
+### Layer 1 — Legal Framework and Applicability Scope
 
-Cần xác định:
+Determine:
 
-- Những quy định nào có thể áp dụng cho hoạt động, tổ chức và cá nhân liên quan?
-- Phạm vi lãnh thổ, loại tổ chức, đối tượng dữ liệu và thời điểm áp dụng ra sao?
-- Có quy định chuyên ngành, hợp đồng hoặc nghĩa vụ khác liên quan không?
-- Có thay đổi luật, văn bản hướng dẫn, cơ chế chuyển tiếp hoặc điều kiện miễn trừ nào cần xem xét không?
+- Which regulations may apply to the activity, organization, and involved individuals?
+- What are the territorial scope, entity type, data subject scope, and effective timeframe?
+- Are sector-specific rules, contracts, or other obligations involved?
+- Are there legal amendments, guiding instruments, transition rules, or exemptions to examine?
 
-Không nên kết luận “luật ở nơi đặt máy chủ là luật duy nhất áp dụng” hay “mọi tổ chức trên toàn thế giới đều phải theo cùng một bộ quy tắc”. **Phạm vi áp dụng là vấn đề phải được xác minh**, không thể suy từ một trường cấu hình vùng triển khai.
+Never conclude "the law where servers are hosted is the only applicable law" or "every organization worldwide follows the same ruleset." **Applicability is an issue to verify**, not inferred from a deployment region config field.
 
-### Lớp 2 — Hoạt động xử lý và mục đích cụ thể
+### Layer 2 — Specific Processing Activity and Purpose
 
-Một ứng dụng có thể xử lý dữ liệu cho nhiều mục đích khác nhau: tạo tài khoản, lưu tiến độ, gửi thông báo khóa học, phát hiện truy cập bất thường, phân tích chất lượng nội dung, tạo hồ sơ hành vi và tiếp thị.
+An app can process data for many purposes: account creation, saving progress, sending course alerts, detecting anomalous access, analyzing content quality, behavioral profiling, and marketing.
 
-Không nên dùng một câu “ứng dụng đã có cơ sở xử lý” để bao phủ toàn bộ các hoạt động. Hãy mô tả:
+Never use one line—"the app has a lawful basis"—to cover everything. Describe:
 
-- **Ai** xử lý và vai trò của các bên theo quy định liên quan?
-- **Dữ liệu gì**, từ nguồn nào, liên quan đến ai?
-- **Để làm gì**, có cần thiết và tương xứng không?
-- **Thao tác nào**: thu thập, lưu, liên kết, suy luận, chia sẻ, lưu giữ hay xóa?
-- **Bên nhận nào**, tại những hệ thống và bối cảnh nào?
+- **Who** processes and what are the parties' roles under relevant rules?
+- **Which data**, from which source, concerning whom?
+- **For what purpose**, and is it necessary and proportionate?
+- **Which operations**: collect, store, link, infer, share, retain, or delete?
+- **Which recipients**, in which systems and contexts?
 
-### Lớp 3 — Cơ sở xử lý và điều kiện kèm theo
+### Layer 3 — Lawful Basis and Accompanying Conditions
 
-Một số hệ thống pháp luật có nhiều cơ sở xử lý khác nhau, chẳng hạn sự đồng ý đáp ứng điều kiện, sự cần thiết để thực hiện hợp đồng, nghĩa vụ pháp lý hoặc những cơ sở khác được quy định cụ thể. Tên gọi, phạm vi và tiêu chuẩn của các cơ sở **không đồng nhất trên mọi quốc gia**.
+Some legal systems recognize multiple bases, such as qualifying consent, necessity for contract performance, legal obligations, or other specifically defined bases. Names, scopes, and standards of bases **are not identical across all countries**.
 
-Cần tránh hai suy diễn:
+Avoid two inferences:
 
-1. **“Có sự đồng ý là mọi xử lý đều hợp pháp.”** Một sự đồng ý chỉ có ý nghĩa trong phạm vi và điều kiện áp dụng; hoạt động vẫn có thể phải đáp ứng nghĩa vụ khác.
-2. **“Không xin đồng ý tức là hoạt động bất hợp pháp.”** Một số hoạt động có thể được xử lý theo cơ sở khác khi pháp luật áp dụng cho phép và điều kiện tương ứng được đáp ứng.
+1. **"Having consent makes all processing lawful."** Consent only carries meaning within applicable scope and conditions; the activity may still face other duties.
+2. **"Not requesting consent means the activity is unlawful."** Some activities may rely on another basis when applicable law permits it and corresponding conditions are met.
 
-Nếu dữ liệu có tính nhạy cảm hoặc hoạt động có rủi ro đặc biệt, có thể phát sinh **điều kiện bổ sung**. Không được tự suy ra rằng cơ sở xử lý dữ liệu thông thường luôn đủ để xử lý dữ liệu nhạy cảm.
+If data is sensitive or processing carries heightened risk, **additional conditions** may arise. Never assume a basis for ordinary personal data always suffices for sensitive data.
 
-### Lớp 4 — Bằng chứng về thiết kế và vận hành thật
+### Layer 4 — Evidence of Design and Live Operations
 
-Một đánh giá pháp lý cần dựa trên những gì hệ thống **đang thực hiện**, không chỉ trên sơ đồ mong muốn:
+A legal assessment must rest on what the system **is actually doing**, not merely desired diagrams:
 
-- Biểu mẫu, màn hình thông báo, lựa chọn và lịch sử thay đổi.
-- Loại dữ liệu và sự kiện thật sự được ghi nhận.
-- API, SDK, log, queue, cache, data warehouse, backup và bản export.
-- Cấu hình quyền truy cập, danh sách nhà cung cấp và hợp đồng.
-- Thời hạn lưu thực tế và kết quả kiểm thử quy trình sửa/xóa.
-- Hồ sơ thực hiện quyền và quy trình xử lý sự cố khi cần.
+- Forms, notice screens, choices, and change histories.
+- Data types and events actually recorded.
+- APIs, SDKs, logs, queues, caches, data warehouses, backups, and exports.
+- Access permission configs, vendor lists, and contracts.
+- Actual retention durations and test outputs of edit/delete workflows.
+- Rights execution records and incident workflows as needed.
 
-Một bảng quy định đúng nhưng không phản ánh luồng xử lý đang chạy có thể dẫn đến **kết luận dựa trên tiền đề sai**.
+An accurate compliance table that fails to reflect running pipelines can produce **conclusions built on false premises**.
 
-### Lớp 5 — Người thẩm định, giới hạn và thời điểm hiệu lực
+### Layer 5 — Reviewer, Boundaries, and Validity Period
 
-Người viết tài liệu kỹ thuật có thể chứng minh hành vi kỹ thuật. Người phụ trách sản phẩm xác nhận mục đích nghiệp vụ. Bộ phận pháp lý/quyền riêng tư có thẩm quyền phù hợp cần đánh giá kết luận pháp lý trong phạm vi nhiệm vụ của tổ chức.
+Technical writers can substantiate technical behavior. Product owners confirm business purposes. Authorized legal/privacy teams must assess legal conclusions within organizational governance.
 
-Phát biểu cần có:
+Statements must specify:
 
-- Phạm vi hệ thống, hoạt động và phiên bản áp dụng.
-- Kết luận **đã thẩm định**, **đang chờ xác minh** hay **chưa thể khẳng định**.
-- Ngày rà soát và điều kiện làm kết luận hết hiệu lực.
-- Tài liệu, chứng cứ và các giả định liên quan.
+- Applicable system, activity, and version scope.
+- Conclusion status: **verified**, **pending verification**, or **cannot yet assert**.
+- Review date and conditions invalidating the conclusion.
+- Related docs, evidence, and assumptions.
 
-**Không tự bổ sung tên luật, thời hạn pháp lý hoặc ngoại lệ chỉ để câu văn nghe chắc chắn hơn.**
+**Never fabricate statute names, legal durations, or exceptions merely to make a sentence sound more authoritative.**
 
-## 4. Ma trận nhận diện các tuyên bố thiếu căn cứ
+## 4. Matrix for Identifying Unfounded Claims
 
-| Phát biểu dễ gây hiểu nhầm | Thiếu điều gì? | Cách diễn đạt có trách nhiệm hơn |
+| Misleading Statement | What Is Missing? | More Responsible Phrasing |
 | --- | --- | --- |
-| “Chúng tôi tuân thủ 100% mọi luật bảo vệ dữ liệu.” | Không xác định quy định, phạm vi, chứng cứ và ngày đánh giá | “Các hoạt động xử lý được rà soát theo những yêu cầu áp dụng đã xác định; phạm vi và trạng thái đánh giá được quản trị theo quy trình nội bộ.” Chỉ dùng khi thực sự có quy trình và hồ sơ. |
-| “Người dùng đồng ý khi tiếp tục sử dụng dịch vụ.” | Chưa xác định cơ sở xử lý, yêu cầu về cách thể hiện đồng ý và lựa chọn thực chất | “Hoạt động A dựa trên cơ sở đã được đánh giá và được thông báo tại điểm xử lý tương ứng.” Cần mô tả cụ thể sau thẩm định. |
-| “Đồng ý một lần là cho phép dùng dữ liệu mãi mãi.” | Bỏ qua mục đích, phạm vi và điều kiện thay đổi/rút lại | “Dữ liệu được xử lý cho những mục đích và điều kiện đã được xác định; thay đổi mục đích phải được đánh giá lại.” |
-| “Chỉ lưu mã tài khoản nên dữ liệu đã ẩn danh.” | Chưa đánh giá khả năng liên kết và tái nhận diện | “Định danh trực tiếp đã được thay bằng mã; khả năng nhận diện và biện pháp bảo vệ vẫn được đánh giá theo bối cảnh.” |
-| “Hệ thống mã hóa nên hoàn toàn tuân thủ quyền riêng tư.” | Mã hóa không quyết định mục đích, cơ sở, thời hạn hay quyền | “Mã hóa là một biện pháp bảo mật; tính phù hợp của hoạt động xử lý được đánh giá riêng.” |
-| “Không chia sẻ dữ liệu cho bất kỳ bên thứ ba nào.” | Chưa kiểm kê hosting, email, analytics, nhà thầu phụ, luồng chuyển dữ liệu | “Danh sách nhóm bên nhận và mục đích chia sẻ được mô tả theo luồng xử lý đã kiểm tra.” |
-| “Xóa tài khoản nghĩa là xóa mọi dữ liệu ngay lập tức.” | Chưa xét cache, log, backup, đối tác, ngoại lệ lưu giữ | “Yêu cầu xóa được xử lý theo điều kiện áp dụng; các hệ thống và trường hợp tiếp tục lưu có căn cứ được đánh giá và giải thích phù hợp.” |
-| “Chúng tôi không cần đánh giá tác động.” | Thiếu xác định loại xử lý, mức rủi ro, ngưỡng hoặc nghĩa vụ áp dụng | “Nhu cầu và nghĩa vụ đánh giá tác động được xác định đối với hoạt động cụ thể; kết quả cần có hồ sơ chứng minh.” |
-| “Thông báo quyền riêng tư có trên website nên đã đủ minh bạch.” | Chưa xét nội dung, thời điểm, kênh và cách người dùng hiểu | “Thông tin được cung cấp tại những điểm tương ứng với hoạt động xử lý, kèm bản mô tả chi tiết được duy trì cập nhật.” |
-| “Dữ liệu được giữ theo luật nên có thể dùng vào bất kỳ việc gì.” | Đánh đồng nghĩa vụ lưu giữ với mục đích sử dụng khác | “Dữ liệu được tiếp tục giữ khi có căn cứ, với phạm vi truy cập và mục đích sử dụng phù hợp trong thời gian lưu.” |
+| "We comply 100% with all data protection laws." | Fails to specify rules, scope, evidence, and review date | "Processing activities are reviewed against identified applicable requirements; scope and review status are governed via internal procedures." Use only when processes and records truly exist. |
+| "Users consent by continuing to use the service." | Fails to establish basis, consent expression rules, and meaningful choice | "Activity A relies on an assessed basis and is disclosed at the corresponding processing point." Describe concretely post-review. |
+| "Consenting once allows using data forever." | Ignores purpose, scope, and change/withdrawal conditions | "Data is processed for defined purposes and conditions; purpose changes require reassessment." |
+| "Only storing account IDs means data is anonymized." | Fails to assess linkability and re-identification | "Direct identifiers were replaced with IDs; identifiability and safeguards remain evaluated in context." |
+| "System is encrypted so it fully complies with privacy." | Encryption does not settle purpose, basis, retention, or rights | "Encryption is a security safeguard; processing suitability is assessed separately." |
+| "We share data with zero third parties." | Fails to inventory hosting, email, analytics, subcontractors, transfer flows | "Recipient categories and sharing purposes are described per verified processing flows." |
+| "Deleting an account means deleting all data immediately." | Ignores caches, logs, backups, partners, retention exceptions | "Deletion requests are handled per applicable conditions; systems and justified continued retention cases are assessed and explained." |
+| "We do not need an impact assessment." | Lacks identification of processing type, risk level, thresholds, or duties | "Impact assessment needs and obligations are determined for concrete activities; outcomes require supporting records." |
+| "Privacy notice on website means full transparency." | Ignores content, timing, channels, and user comprehension | "Info is provided at points matching processing activities, with detailed descriptions kept up to date." |
+| "Data kept by law can be used for anything." | Conflates retention duty with unrelated usage purposes | "Data continues to be retained where justified, within appropriate access scope and usage purpose during retention." |
 
-Những câu ở cột cuối là **mẫu phương pháp diễn đạt**, không phải mẫu cam kết có thể sao chép ngay vào sản phẩm. Chỉ phát hành khi sự thật vận hành và đánh giá pháp lý tương ứng đã được xác nhận.
+Entries in the final column are **phrasing methodology examples**, not copy-paste templates for live products. Publish only once operational reality and corresponding legal assessments are confirmed.
 
-## 5. Cơ sở xử lý: tránh khẳng định bằng một nhãn duy nhất
+## 5. Lawful Basis: Avoid Asserting via One Single Label
 
-### 5.1. Cơ sở xử lý gắn với từng hoạt động
+### 5.1. Lawful Basis Binds to Each Activity
 
-Hãy xét một nền tảng học:
+Consider a learning platform:
 
-| Hoạt động | Mục đích nghiệp vụ | Điều phải được đánh giá trước khi tuyên bố cơ sở |
+| Activity | Business Purpose | What Must Be Assessed Before Claiming a Basis |
 | --- | --- | --- |
-| Tạo tài khoản | Cung cấp chức năng đăng nhập | Trường dữ liệu cần thiết, quan hệ dịch vụ, quy định áp dụng, điều kiện liên quan |
-| Lưu tiến độ | Người học tiếp tục bài đang học | Mức cần thiết, minh bạch, quyền truy cập, thời gian lưu và cơ sở phù hợp |
-| Ghi log bảo mật | Phát hiện truy cập bất thường | Tín hiệu cần thiết, độ nhạy cảm, thời hạn log, quyền, cơ sở xử lý |
-| Gửi thông báo khóa học | Cập nhật hoạt động thuộc khóa đã đăng ký | Phân biệt thông báo dịch vụ và thông tin quảng bá; kênh nhận và điều kiện |
-| Gợi ý bài học | Cá nhân hóa nội dung học | Dữ liệu hành vi, mức độ suy luận, lựa chọn và cơ sở xử lý cho hoạt động này |
-| Quảng cáo đối tác | Tiếp thị sản phẩm khác | Mục đích mới, bên nhận, dữ liệu dùng để phân nhóm, điều kiện riêng cần thẩm định |
+| Create account | Provide login function | Necessary data fields, service relationship, applicable rules, related conditions |
+| Save progress | Learner resumes active lesson | Necessity level, transparency, access controls, retention duration, fitting basis |
+| Record security logs | Detect anomalous access | Necessary signals, sensitivity, log retention, permissions, lawful basis |
+| Send course alerts | Update on enrolled course activities | Distinguish service notices from promo info; delivery channels and conditions |
+| Lesson recommendations | Personalize learning content | Behavioral data, inference level, choices, and basis for this activity |
+| Partner ads | Market other products | New purpose, recipients, segmentation data, dedicated conditions needing review |
 
-Một sản phẩm có thể dùng **các cơ sở hoặc điều kiện xử lý khác nhau** cho các hoạt động khác nhau theo luật liên quan. Không suy rằng mọi xử lý đều phải dựa vào đồng ý; cũng không tự chọn cơ sở khác chỉ vì thu thập sự đồng ý gây bất tiện cho sản phẩm.
+A product may use **different processing bases or conditions** for different activities under relevant law. Never assume all processing must rely on consent; nor pick another basis arbitrarily just because obtaining consent is inconvenient for the product.
 
-### 5.2. Lạm dụng lập luận “cần thiết để cung cấp dịch vụ”
+### 5.2. Misusing the "Necessary to Provide the Service" Argument
 
-Việc một tính năng xuất hiện trong điều khoản dịch vụ không tự chứng minh mọi dữ liệu dùng cho tính năng đều **cần thiết** theo điều kiện của một cơ sở pháp lý cụ thể.
+Mentioning a feature in terms of service does not prove every piece of data used for that feature is **necessary** under the conditions of a specific legal basis.
 
-Ví dụ: để hiển thị bài học, ứng dụng có thể không cần vị trí GPS chính xác. Tuyên bố “GPS bắt buộc để thực hiện hợp đồng” sẽ cần giải thích thuyết phục về sự cần thiết của dữ liệu và điều kiện áp dụng; không thể dựa vào việc trường GPS được đặt là **required** trong giao diện.
+For instance, to display lessons, an app likely does not need exact GPS location. Claiming "GPS is mandatory to perform the contract" would need a compelling justification of data necessity and applicable conditions—it cannot rest on the GPS field being marked **required** in the UI.
 
-Một câu hỏi thiết kế hữu ích: **Nếu bỏ trường dữ liệu này, mục đích cốt lõi còn đạt được bằng cách ít xâm phạm hơn không?**
+A helpful design question: **Removing this field, can the core purpose still be met in a less intrusive way?**
 
-### 5.3. Đồng ý phải được mô tả theo phạm vi thực tế
+### 5.3. Consent Must Be Described Within Actual Scope
 
-Khi hoạt động dựa vào đồng ý, đội sản phẩm cần làm rõ:
+When an activity relies on consent, the product team must clarify:
 
-- Người dùng được thông báo **mục đích nào**, dữ liệu nào, bên nhận nào, ở thời điểm nào?
-- Cách thể hiện ý chí có đáp ứng điều kiện pháp lý áp dụng không?
-- Lựa chọn có được tách theo mục đích cần thiết không?
-- Trạng thái đồng ý được gắn với phiên bản thông tin/mục đích phù hợp và kiểm chứng ra sao?
-- Khi người dùng thay đổi hoặc rút lại, những luồng đang chờ, cache, SDK và bên nhận có phản ánh điều đó không?
-- Có ngoại lệ, dữ liệu cần tiếp tục lưu hoặc cơ sở khác cho các hoạt động khác không?
+- Which **purpose**, data, and recipients were disclosed to users, and when?
+- Does the manner of expressing intent meet applicable legal requirements?
+- Are choices separated per required purpose?
+- How is consent status tied to the notice/purpose version and verified?
+- When users modify or withdraw, do queued flows, caches, SDKs, and recipients reflect it?
+- Are there exceptions, data requiring continued retention, or other bases for other activities?
 
-**Một checkbox được tick** chỉ chứng minh một tương tác nếu hệ thống có ghi lại; nó không tự chứng minh việc đồng ý hợp lệ cho mọi hoạt động được viện dẫn.
+**A checked box** only proves an interaction if logged; it does not prove valid consent for every invoked activity.
 
-### 5.4. Các cơ sở khác cũng cần bằng chứng riêng
+### 5.4. Other Bases Also Need Dedicated Evidence
 
-Nếu lựa chọn một cơ sở không phải đồng ý, phải kiểm tra **điều kiện đặc thù của cơ sở đó trong pháp luật áp dụng**. Không dùng câu mẫu chung như:
+If choosing a non-consent basis, verify **specific conditions of that basis under applicable law**. Never use generic lines like:
 
-- “Mọi xử lý cần cho kinh doanh đều thuộc lợi ích hợp pháp.”
-- “Dữ liệu được sử dụng cho vận hành nên luôn được miễn yêu cầu thông báo.”
-- “Chúng tôi có hợp đồng với người dùng nên được dùng bất kỳ dữ liệu nào trong hợp đồng.”
-- “Có nghĩa vụ giữ một bản ghi thì được dùng bản ghi cho tiếp thị.”
+- "Any processing needed for business falls under legitimate interests."
+- "Data used for operations is always exempt from notice duties."
+- "We have a contract with users so we can use any data under the contract."
+- "Having an obligation to keep a record allows using the record for marketing."
 
-Ngay cả khi hoạt động có cơ sở xử lý hợp lệ, các nguyên tắc về giới hạn mục đích, tối thiểu hóa, minh bạch, bảo mật, thời hạn và quyền liên quan vẫn có thể phải được đáp ứng.
+Even when an activity has a valid lawful basis, principles of purpose limitation, minimization, transparency, security, retention, and related rights may still need fulfillment.
 
-## 6. Nhận diện bằng chứng: từ sơ đồ luật đến dữ liệu thực tế
+## 6. Identifying Evidence: From Legal Diagrams to Live Data
 
-Một hồ sơ chứng cứ tốt nên gắn **tuyên bố → hoạt động → yêu cầu → cách thực hiện → bằng chứng → người xác nhận**.
+A sound evidence record should link **claim → activity → requirement → implementation → evidence → confirmer**.
 
-### 6.1. Bản đồ chứng cứ
+### 6.1. Evidence Map
 
 ~~~~mermaid
 flowchart TD
-    A[Tuyên bố dự kiến] --> B[Phạm vi: ai, dữ liệu, hoạt động, quốc gia, thời điểm]
-    B --> C[Quy định và điều kiện áp dụng]
-    C --> D[Đánh giá mục đích, cơ sở và nghĩa vụ]
-    D --> E[Bằng chứng thiết kế và luồng dữ liệu]
-    E --> F[Bằng chứng thực thi, kiểm thử và vận hành]
-    F --> G{Đủ để xác nhận tuyên bố?}
-    G -->|Chưa| H[Thu hẹp lời mô tả, bổ sung kiểm tra hoặc chưa công bố]
-    G -->|Đủ theo phạm vi| I[Người có trách nhiệm rà soát và phê duyệt]
-    I --> J[Công bố và ghi ngày hiệu lực]
-    J --> K[Theo dõi thay đổi và rà soát lại]
+    A[Planned claim] --> B[Scope: who, data, activity, country, timeframe]
+    B --> C[Applicable regulations and conditions]
+    C --> D[Assess purpose, basis, and obligations]
+    D --> E[Design and data-flow evidence]
+    E --> F[Execution, testing, and operational evidence]
+    F --> G{Sufficient to substantiate claim?}
+    G -->|Not yet| H[Narrow wording, add checks, or hold publishing]
+    G -->|Sufficient within scope| I[Accountable authority reviews and approves]
+    I --> J[Publish and record effective date]
+    J --> K[Monitor changes and reassess]
     K --> B
 ~~~~
 
-### 6.2. Danh mục bằng chứng theo từng tuyên bố
+### 6.2. Evidence Checklist per Claim
 
-| Tuyên bố cần xác minh | Bằng chứng có thể cần | Giới hạn cần nhận biết |
+| Claim to Verify | Potentially Needed Evidence | Limits to Recognize |
 | --- | --- | --- |
-| Cơ sở xử lý của mục đích A đã xác định | Danh mục mục đích, đánh giá pháp lý, luồng dữ liệu, tài liệu quyền và điều kiện | Bản đánh giá có thể hết phù hợp khi hoạt động hoặc luật thay đổi |
-| Đồng ý được ghi nhận và áp dụng | Màn hình thông báo, log lựa chọn, phiên bản nội dung, kiểm tra đồng bộ trạng thái | Log một lượt bấm không tự chứng minh toàn bộ điều kiện đồng ý |
-| Có minh bạch về dữ liệu | Chính sách, thông báo tại điểm thu thập, danh sách SDK/bên nhận, kiểm tra UX | Chính sách có thể không phản ánh đúng luồng vận hành |
-| Dữ liệu chỉ chia sẻ theo mục đích | Data flow map, cấu hình tích hợp, hợp đồng, request/test payload, danh sách bên nhận | Nhà cung cấp có thể dùng subprocessor hoặc SDK tự gửi trường bổ sung |
-| Dữ liệu được xóa theo quy trình | Lịch lưu, job xóa, kiểm tra cache/queue/log/backup, kết quả xử lý quyền | Thử xóa database chính không chứng minh mọi bản sao đã hết |
-| Dữ liệu được ẩn danh cho báo cáo | Phương pháp xử lý, đánh giá khả năng tái nhận diện theo bối cảnh, kiểm tra nhóm nhỏ | Xóa cột tên hoặc băm ID thường không đủ |
-| Không cần PIA/DPIA chính thức trong tình huống A | Bản đánh giá nghĩa vụ theo phạm vi và loại rủi ro, người thẩm định, ngày rà soát | Kết luận có thể thay đổi khi thêm nguồn dữ liệu hoặc mục đích |
-| Quyền của cá nhân được thực hiện | Quy trình, kênh tiếp nhận, kết quả kiểm tra, xử lý ngoại lệ và bên nhận | “Có nút bấm” chưa chắc hoàn thành quyền theo pháp luật áp dụng |
+| Basis of purpose A established | Purpose catalog, legal review, data flows, rights & conditions docs | Assessment may become stale when activities or laws change |
+| Consent recorded and enforced | Notice screens, choice logs, content versions, status sync tests | Logging one click does not prove all consent conditions |
+| Transparency provided on data | Policies, just-in-time notices, SDK/recipient list, UX checks | Policies may fail to reflect live operational flows |
+| Data shared strictly per purpose | Data flow maps, integration configs, contracts, live/test payloads, recipient list | Vendors may use subprocessors or SDKs may auto-send extra fields |
+| Data deleted per procedure | Retention schedules, deletion jobs, cache/queue/log/backup checks, rights outcomes | Testing primary DB delete does not prove all copies are gone |
+| Data anonymized for reports | Processing method, contextual re-identification review, small-group checks | Dropping name column or hashing IDs is rarely enough |
+| Formal PIA/DPIA unnecessary in case A | Obligation review by scope and risk type, reviewer, review date | Conclusion can flip when adding data sources or purposes |
+| Individual rights fulfilled | Workflows, intake channels, test outputs, exception and recipient handling | "Having a button" does not guarantee fulfilling rights under applicable law |
 
-Đối với chứng cứ có dữ liệu cá nhân, chỉ lưu **định danh và chi tiết cần thiết**; không tự sao chép hồ sơ thật vào kho chứng cứ hoặc ticket rộng quyền truy cập.
+For evidence containing personal data, keep only **needed identifiers and details**; never copy real profiles into evidence stores or widely accessible tickets.
 
-## 7. Quyền của chủ thể dữ liệu: tránh các lời hứa tuyệt đối
+## 7. Data Subject Rights: Avoid Absolute Promises
 
-Quyền của cá nhân đối với dữ liệu có thể bao gồm biết, truy cập, sửa đổi, xóa, hạn chế hoặc phản đối xử lý, rút lại đồng ý và các quyền khác. **Phạm vi, điều kiện, thời hạn và ngoại lệ phụ thuộc pháp luật áp dụng và loại yêu cầu.**
+Individual data rights may include knowing, accessing, rectifying, erasing, restricting or objecting to processing, withdrawing consent, and others. **Scope, conditions, timelines, and exceptions depend on applicable law and request type.**
 
-Những tuyên bố cần thận trọng:
+Claims requiring caution:
 
-**“Mọi yêu cầu đều được đáp ứng ngay lập tức.”**  
-Có thể cần xác minh người gửi, xác định dữ liệu, đánh giá điều kiện/ngoại lệ, phối hợp với bên nhận và thực hiện ở nhiều hệ thống. Tránh đặt thời hạn công khai khi chưa xác minh thời hạn pháp lý và khả năng vận hành.
+**"Every request is fulfilled immediately."**  
+May require verifying the requester, locating data, assessing conditions/exceptions, coordinating with recipients, and executing across multiple systems. Avoid stating public timelines before verifying statutory deadlines and operational capability.
 
-**“Người dùng luôn được xóa mọi dữ liệu, không có ngoại lệ.”**  
-Một số thông tin có thể cần tiếp tục lưu theo căn cứ hoặc nghĩa vụ được áp dụng. Khi đó phải xác định phạm vi lưu, mục đích, hạn chế truy cập và cách giải thích phù hợp.
+**"Users can always delete all data, with zero exceptions."**  
+Some info may require continued retention under applicable bases or obligations. One must define retention scope, purpose, access limits, and appropriate explanations.
 
-**“Rút lại đồng ý đồng nghĩa xóa mọi hồ sơ trong hệ thống.”**  
-Rút lại đối với một hoạt động dựa vào đồng ý không tự quyết định số phận của mọi hoạt động khác được xử lý theo cơ sở hợp lệ riêng biệt. Cần tách từng mục đích.
+**"Withdrawing consent deletes all records in the system."**  
+Withdrawing for one consent-based activity does not dictate the fate of other activities processed under distinct valid bases. Separate each purpose.
 
-**“Dữ liệu đã được sửa trong hồ sơ thì mọi bản sao cũng đúng.”**  
-Log, cache, báo cáo xuất, hệ thống đối tác hoặc kết quả suy luận có thể còn chứa giá trị cũ. Phải thiết kế quy trình đồng bộ và xác minh theo phạm vi.
+**"Once data is corrected in the profile, every copy is accurate too."**  
+Logs, caches, exported reports, partner systems, or inferred outputs may still hold stale values. Design scoped sync and verification workflows.
 
-### 7.1. Ví dụ cách viết thông báo về yêu cầu xóa
+### 7.1. Example Wording on Deletion Requests
 
-**Dễ gây hiểu nhầm:** “Nhấn Xóa tài khoản để xóa ngay toàn bộ dữ liệu khỏi mọi máy chủ.”
+**Misleading:** "Click Delete Account to immediately wipe all data from all servers."
 
-**Mô tả phù hợp hơn để thẩm định:** “Khi bạn gửi yêu cầu xóa, chúng tôi xác minh và xử lý dữ liệu thuộc phạm vi yêu cầu theo quy định áp dụng. Một số thông tin có thể cần tiếp tục được lưu theo căn cứ phù hợp; chúng tôi sẽ thông tin về kết quả và ngoại lệ liên quan theo quy trình.”
+**Better phrasing for review:** "When you submit a deletion request, we verify and process data within request scope per applicable regulations. Certain information may need continued retention under an appropriate basis; we will inform you of the outcome and relevant exceptions per our workflow."
 
-Phát biểu thứ hai chỉ được dùng khi tổ chức **thực sự có quy trình phù hợp**. Nếu chưa triển khai, phải mô tả trung thực trạng thái hiện có, không biến định hướng tương lai thành cam kết.
+Use the second phrasing only when the organization **genuinely operates that workflow**. If unimplemented, accurately describe current state rather than turning future goals into commitments.
 
-## 8. Tuyên bố về chia sẻ và chuyển dữ liệu
+## 8. Claims About Data Sharing and Transfers
 
-Câu “không chia sẻ dữ liệu cho bên thứ ba” thường không chính xác nếu hệ thống dùng nhà cung cấp:
+The statement "we do not share data with any third parties" is typically inaccurate if the system uses providers for:
 
-- Hạ tầng lưu trữ, máy chủ, sao lưu hoặc giám sát.
-- Dịch vụ email, thông báo, thanh toán hoặc hỗ trợ khách hàng.
-- SDK phân tích, crash reporting hoặc tối ưu hiệu năng.
-- Công cụ BI, nền tảng AI hoặc nhà thầu phụ vận hành.
+- Hosting infrastructure, servers, backups, or monitoring.
+- Email, notification, payment, or customer support services.
+- Analytics, crash reporting, or performance optimization SDKs.
+- BI tools, AI platforms, or operational subcontractors.
 
-Điều cần làm không phải mặc nhiên khẳng định mọi đối tác là “bên thứ ba” theo cùng một cách phân loại pháp lý. Phải **xác định vai trò của từng bên theo khung áp dụng**, mục đích, quyền sử dụng, dữ liệu nhận, nơi xử lý và điều kiện chuyển dữ liệu nếu liên quan.
+What is needed is not blindly asserting every partner is a "third party" under one legal label. One must **determine each party's role under the applicable framework**, purpose, usage rights, data received, processing locations, and transfer conditions where relevant.
 
-### 8.1. Những câu không nên tự động phát hành
+### 8.1. Statements Not to Publish Automatically
 
-- “Chúng tôi không chia sẻ cho ai” khi luồng dữ liệu thực tế còn nhà cung cấp.
-- “Bên nhận chỉ xử lý theo chỉ đạo của chúng tôi” khi chưa kiểm tra hợp đồng và hoạt động.
-- “Dữ liệu không bao giờ rời khỏi quốc gia X” khi CDN, telemetry, backup hoặc nhà thầu phụ có thể xử lý ở nơi khác.
-- “Sử dụng dịch vụ cloud đã chứng nhận thì mọi lần chuyển dữ liệu đều hợp lệ.”
+- "We share with nobody" while live flows still send to vendors.
+- "Recipients process strictly on our instructions" before inspecting contracts and operations.
+- "Data never leaves country X" while CDNs, telemetry, backups, or subprocessors may process elsewhere.
+- "Using a certified cloud makes all data transfers valid."
 
-### 8.2. Thông tin nên đưa vào bản đánh giá
+### 8.2. Info to Include in Assessments
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| Bên nhận | Đơn vị pháp lý nào thực sự nhận/xử lý? |
-| Vai trò | Quan hệ và trách nhiệm của bên nhận theo quy định áp dụng là gì? |
-| Mục đích | Chỉ thực hiện dịch vụ hay có sử dụng tiếp cho mục đích riêng? |
-| Dữ liệu | Trường, định danh, metadata, dữ liệu tự động từ SDK nào đi qua? |
-| Địa điểm | Dữ liệu được xử lý/lưu/chuyển ở nơi nào theo thực tế? |
-| Bảo vệ | Phân quyền, bảo mật, hợp đồng, nhà thầu phụ và xử lý sự cố ra sao? |
-| Vòng đời | Thời hạn lưu, trả lại/xóa, bản sao, backup và quyền của cá nhân được xử lý thế nào? |
+| Recipient | Which legal entity actually receives/processes? |
+| Role | What are the recipient's relationship and duties under applicable rules? |
+| Purpose | Strictly performing the service or reusing for own purposes? |
+| Data | Which fields, IDs, metadata, or auto-captured SDK data travel through? |
+| Location | Where is data actually processed/stored/transferred? |
+| Safeguards | How are access control, security, contracts, subprocessors, and incidents handled? |
+| Lifecycle | How are retention, return/deletion, copies, backups, and individual rights handled? |
 
-## 9. Tuyên bố về ẩn danh, giả danh và bảo mật
+## 9. Claims About Anonymization, Pseudonymization, and Security
 
-### 9.1. Ẩn danh là kết luận theo bối cảnh
+### 9.1. Anonymization Is a Contextual Conclusion
 
-Xóa họ tên hoặc thay email bằng mã không tự bảo đảm một người không thể được nhận diện. Mã thiết bị, IP, thời gian và lịch sử tương tác có thể kết hợp để liên kết bản ghi với cá nhân.
+Removing full names or replacing emails with IDs does not guarantee a person cannot be identified. Device IDs, IPs, timestamps, and interaction histories can combine to link records back to an individual.
 
-Phân biệt:
+Distinguish:
 
-| Tình huống | Cách mô tả phù hợp |
+| Scenario | Appropriate Description |
 | --- | --- |
-| Thay email bằng mã nhưng giữ bảng đối chiếu | “Dữ liệu được giả danh; quyền truy cập bảng đối chiếu bị giới hạn.” |
-| Báo cáo nhóm có số lượng rất nhỏ | “Báo cáo tổng hợp; vẫn cần đánh giá rủi ro nhận diện lại.” |
-| Một quy trình xử lý được đánh giá đủ tiêu chí ẩn danh theo bối cảnh | Có thể mô tả kết quả theo phạm vi, phương pháp và kết quả đánh giá; tránh khẳng định toàn hệ thống đều ẩn danh |
-| Dữ liệu được mã hóa khi lưu/truyền | “Có sử dụng biện pháp mã hóa”; không suy ra tính ẩn danh hoặc hợp pháp của mọi hoạt động |
+| Replacing email with ID while keeping lookup table | "Data is pseudonymized; access to the mapping table is restricted." |
+| Group report with very small counts | "Aggregate report; re-identification risk still requires review." |
+| A process evaluated to meet anonymization criteria in context | Can describe outcome by scope, method, and review result; avoid claiming the whole system is anonymous |
+| Data encrypted at rest / in transit | "Encryption safeguards are applied"; do not infer anonymity or lawfulness of all operations |
 
-### 9.2. Chứng nhận và audit không bao phủ mọi tuyên bố
+### 9.2. Certifications and Audits Do Not Cover All Claims
 
-Chứng nhận, báo cáo kiểm toán hoặc kiểm thử có thể chứng minh **một phạm vi kiểm soát nhất định tại một thời điểm**, không tự động chứng minh mọi hoạt động xử lý dữ liệu hợp pháp hoặc mọi lời hứa sản phẩm đều đúng.
+Certifications, audit reports, or tests substantiate a **specific control scope at a point in time**, not automatically that every processing activity is lawful or every product promise holds true.
 
-Khi viện dẫn một báo cáo kiểm toán, cần ghi rõ phiên bản, kỳ đánh giá, phạm vi hệ thống, tiêu chuẩn, ngoại lệ và các thay đổi đáng kể sau thời điểm đánh giá. Không suy “đã có chứng nhận an toàn thông tin” thành “đã giải quyết toàn bộ quyền riêng tư”.
+When citing an audit report, specify version, audit period, system scope, standard, exceptions, and material changes post-audit. Never equate "holds an info-sec certification" with "solved all privacy obligations."
 
-## 10. Đưa rà soát tuyên bố vào quy trình phát triển sản phẩm
+## 10. Embedding Claim Review into Product Development
 
-**Privacy by Design** yêu cầu xem xét quyền riêng tư ngay khi thiết kế mục đích, dữ liệu, kiến trúc, trải nghiệm và vòng đời. Tương tự, rà soát ngôn ngữ pháp lý cần là một phần của thay đổi sản phẩm, không chỉ là bước biên tập cuối cùng.
+**Privacy by Design** requires examining privacy right when designing purposes, data, architecture, UX, and lifecycle. Likewise, reviewing legal language should be part of product changes—not merely a final copy-editing step.
 
-### 10.1. Luồng làm việc đề xuất
+### 10.1. Suggested Workflow
 
-1. **Nêu mục đích:** chủ sản phẩm mô tả nhu cầu, lợi ích người dùng, dữ liệu cần và người bị ảnh hưởng.
-2. **Lập bản đồ dữ liệu:** kỹ thuật xác định API, SDK, event, cache, log, backup, nhà cung cấp và đường xóa.
-3. **Đánh giá pháp lý:** đầu mối có thẩm quyền xác định quy định áp dụng, cơ sở xử lý, điều kiện, quyền và nghĩa vụ cần đáp ứng.
-4. **Viết các phát biểu dự kiến:** phân loại thành thông tin sự thật, cam kết vận hành hoặc kết luận pháp lý.
-5. **Liên kết bằng chứng:** mỗi câu có phạm vi, owner, trạng thái xác minh, nơi lưu hồ sơ và điều kiện rà soát lại.
-6. **Thử nghiệm thực tế:** xác nhận giao diện, request, quyền truy cập, luồng chia sẻ, thời hạn/xóa đúng với lời mô tả.
-7. **Phê duyệt phát hành:** chỉ đưa những phát biểu đã đủ chứng cứ vào UI, privacy notice, hợp đồng, FAQ, nội dung tiếp thị hoặc hồ sơ nội bộ.
-8. **Quản lý thay đổi:** thêm SDK, đổi mục đích, đối tác, dữ liệu hoặc thời gian lưu phải kích hoạt rà soát các phát biểu liên quan.
+1. **State purpose:** product owner describes need, user value, required data, and affected persons.
+2. **Map data:** engineering identifies APIs, SDKs, events, caches, logs, backups, vendors, and deletion paths.
+3. **Legal review:** authorized contact determines applicable rules, lawful basis, conditions, rights, and duties to meet.
+4. **Draft planned statements:** classify into factual descriptions, operational commitments, or legal conclusions.
+5. **Link evidence:** each statement gets scope, owner, verification status, record location, and re-review conditions.
+6. **Test in reality:** verify UI, requests, access controls, sharing flows, and retention/deletion match descriptions.
+7. **Release approval:** include only statements backed by sufficient evidence in UI, privacy notices, contracts, FAQs, marketing, or internal docs.
+8. **Change management:** adding SDKs, changing purposes, partners, data, or retention triggers review of linked statements.
 
-### 10.2. Vai trò và trách nhiệm
+### 10.2. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Product owner** | Xác nhận mục đích, phạm vi tính năng, tình huống người dùng và lời hứa sản phẩm |
-| **Engineering / Architecture** | Cung cấp cấu hình, code, luồng dữ liệu thật, biện pháp bảo vệ và kết quả thử |
-| **Security** | Đánh giá các kiểm soát an toàn và giới hạn của bằng chứng bảo mật |
-| **Data / Analytics** | Xác nhận dữ liệu đầu vào, dẫn xuất, kết hợp, chia sẻ và khả năng tái nhận diện |
-| **Privacy / Legal** | Đánh giá phạm vi quy định, cơ sở, điều kiện, ngoại lệ và phát biểu pháp lý theo thẩm quyền |
-| **UX / Content / Marketing** | Diễn đạt dễ hiểu, đúng thời điểm, không mở rộng khẳng định quá phạm vi xác minh |
-| **Operations / Support** | Xác nhận quy trình quyền, lưu giữ, xóa, xử lý sự cố và thực tế vận hành |
+| **Product owner** | Confirm purpose, feature scope, user scenarios, and product promises |
+| **Engineering / Architecture** | Provide configs, code, live data flows, safeguards, and test outputs |
+| **Security** | Assess security controls and limits of security evidence |
+| **Data / Analytics** | Confirm inputs, derived data, joins, sharing, and re-identification risk |
+| **Privacy / Legal** | Assess regulatory scope, basis, conditions, exceptions, and legal claims within authority |
+| **UX / Content / Marketing** | Write clearly, timely, without stretching assertions beyond verified scope |
+| **Operations / Support** | Confirm rights workflows, retention, deletion, incident handling, and live ops |
 
-### 10.3. Mẫu “claim register” — sổ theo dõi tuyên bố
+### 10.3. "Claim Register" Template — Tracking Claims
 
-Mỗi câu có rủi ro pháp lý hoặc cam kết xử lý dữ liệu nên được gắn một mã theo dõi. Ví dụ cấu trúc:
+Every statement carrying legal risk or data-processing commitments should get a tracking ID. Sample structure:
 
 ~~~~yaml
 claim_id: PRIVACY-CLAIM-010
-claim_text: "Dữ liệu tiến độ được dùng để gợi ý bài học."
+claim_text: "Progress data is used to recommend lessons."
 claim_type: operational_description
 scope:
   feature: lesson_recommendations
@@ -376,192 +376,192 @@ review_trigger:
   - legal_change
 ~~~~
 
-Mẫu trên **không phải cấu hình áp dụng luật hoặc chứng cứ đã hoàn tất**. Giá trị như **pending**, **false** và **draft_not_approved** có ý nghĩa quan trọng: giúp phân biệt câu đang chờ bằng chứng với câu đã được duyệt. Không ghi tên một quy định hoặc mã cơ sở xử lý nếu chưa có đánh giá phù hợp.
+The template above is **not a law-applying config or completed evidence**. Values like **pending**, **false**, and **draft_not_approved** matter: they separate statements awaiting evidence from approved ones. Never fill in a statute name or lawful basis code without proper assessment.
 
-### 10.4. Đặt điều kiện chặn phát hành khi bằng chứng chưa đủ
+### 10.4. Setting Release Gates When Evidence Is Insufficient
 
-Một quy trình có thể dùng các trạng thái:
+A workflow may use these statuses:
 
-| Trạng thái | Nghĩa | Hành động phù hợp |
+| Status | Meaning | Appropriate Action |
 | --- | --- | --- |
-| **Draft** | Câu dự kiến, chưa đối chiếu hoạt động thật | Không xuất bản như sự thật đã xác nhận |
-| **Need evidence** | Còn thiếu kiểm tra kỹ thuật, nghiệp vụ hoặc pháp lý | Phân công người bổ sung bằng chứng, thu hẹp câu nếu phù hợp |
-| **Under review** | Có bằng chứng nhưng chưa được xác nhận theo thẩm quyền | Chờ kết luận và ghi nhận giới hạn |
-| **Approved for scope** | Được xác nhận trong phạm vi, phiên bản và điều kiện cụ thể | Cho phép xuất bản đúng phạm vi đã duyệt |
-| **Needs revalidation** | Hoạt động hoặc quy định đã đổi | Rà soát lại, cập nhật/tạm dừng câu có nguy cơ không còn đúng |
-| **Retired** | Tuyên bố không còn áp dụng | Gỡ hoặc thay thế ở các nơi công bố liên quan |
+| **Draft** | Planned statement, not yet verified against live behavior | Do not publish as confirmed fact |
+| **Need evidence** | Missing technical, business, or legal verification | Assign owner to add evidence; narrow wording if suitable |
+| **Under review** | Evidence exists yet lacks authorized confirmation | Wait for conclusion and document limits |
+| **Approved for scope** | Confirmed within specific scope, version, and conditions | Permit publishing strictly within approved scope |
+| **Needs revalidation** | Activity or regulations changed | Reassess, update/pause statements risking inaccuracy |
+| **Retired** | Claim no longer applies | Remove or replace across relevant publications |
 
-Đừng gắn nhãn **Approved** vĩnh viễn. Một nhà cung cấp mới hoặc cơ chế lưu giữ mới có thể khiến câu từng đúng trở thành sai.
+Never grant permanent **Approved** status. A new vendor or retention mechanism can turn an accurate statement false.
 
-## 11. Ba ví dụ kỹ thuật dễ khiến đội sản phẩm khẳng định quá mức
+## 11. Three Technical Scenarios That Tempt Teams to Over-Claim
 
-### 11.1. Có log đồng ý nhưng luồng tùy chọn chưa dừng
+### 11.1. Consent Logs Exist Yet Optional Streams Still Run
 
-**Thiết kế:** người học có nút tắt “Cá nhân hóa từ hoạt động học tập”. UI lưu trạng thái tắt vào database. Tuy nhiên, SDK vẫn tiếp tục gửi sự kiện và consumer đang chạy theo trạng thái cũ.
+**Design:** learners have a toggle for "Personalization from learning activity." UI saves the off state to the database. However, the SDK keeps firing events and consumers still run on cached/stale state.
 
-**Tuyên bố sai:** “Khi tắt, chúng tôi ngừng ngay việc thu thập và sử dụng mọi dữ liệu cá nhân hóa.”
+**False claim:** "When turned off, we immediately stop collecting and using all personalization data."
 
-**Việc phải xác minh:** phạm vi lựa chọn áp dụng cho những loại sự kiện nào, consumer có kiểm tra trạng thái mới không, các message đã xếp hàng được xử lý thế nào, nhà cung cấp nào còn nhận sự kiện và có nghĩa vụ gì.
+**What must be verified:** which event types the choice covers, whether consumers check fresh state, how queued messages are handled, which vendors still receive events, and what obligations apply.
 
-**Cách giảm rủi ro:** sửa pipeline trước khi phát biểu; kiểm thử theo điểm thu thập, xử lý, cache, queue và bên nhận, rồi mô tả chính xác kết quả có thể thực hiện.
+**How to reduce risk:** fix the pipeline before making the statement; test across collection points, processing, caches, queues, and recipients, then state exact achievable outcomes.
 
-### 11.2. Hàm xóa thành công nhưng sự kiện có thể được replay
+### 11.2. Delete API Succeeds Yet Events Can Be Replayed
 
-**Thiết kế:** API xóa bản ghi người học ở database chính, nhưng event history chứa bản cũ, DLQ còn lỗi và backup có thể phục hồi hồ sơ.
+**Design:** a delete API removes learner records from the primary DB, yet event history holds old records, DLQs hold failed events, and backups can resurrect profiles.
 
-**Tuyên bố sai:** “Nhấn Xóa sẽ xóa không thể khôi phục ở toàn bộ hệ thống.”
+**False claim:** "Clicking Delete permanently erases across the entire system."
 
-**Việc phải xác minh:** phạm vi quyền, lịch lưu và ngoại lệ, quy trình xóa trên kho phụ, cách xử lý replay và khôi phục, trách nhiệm các nhà cung cấp.
+**What must be verified:** rights scope, retention schedules and exceptions, secondary-store deletion procedures, replay and restore handling, and vendor responsibilities.
 
-**Cách giảm rủi ro:** thiết kế kết thúc xử lý theo từng nguồn, thử dữ liệu cũ có tái xuất hiện không, theo dõi trạng thái và diễn đạt đúng giới hạn thực tế.
+**How to reduce risk:** design end-of-processing per source, test whether old data resurfaces, monitor status, and articulate real limits accurately.
 
-### 11.3. Báo cáo không có tên nhưng vẫn có thể nhận diện
+### 11.3. Reports Omit Names Yet Remain Identifiable
 
-**Thiết kế:** nhóm phân tích dùng mã tài khoản để nối lịch sử học, thời điểm đăng nhập và kết quả kiểm tra. Dashboard không hiển thị họ tên.
+**Design:** analytics joins learning history, login times, and test scores via account IDs. Dashboards hide full names.
 
-**Tuyên bố sai:** “Toàn bộ hoạt động phân tích chỉ dùng dữ liệu ẩn danh.”
+**False claim:** "All analytics strictly uses anonymous data."
 
-**Việc phải xác minh:** khả năng liên kết mã với cá nhân, quyền truy cập bảng đối chiếu, nhóm nhỏ, các lần lọc chéo, dữ liệu đầu vào cho mô hình và dữ liệu đã chia sẻ.
+**What must be verified:** linkability of IDs to individuals, lookup table permissions, small cohorts, cross-filtering, model inputs, and shared data.
 
-**Cách giảm rủi ro:** tách dữ liệu phân tích thô và báo cáo tổng hợp; chỉ tuyên bố về phần dữ liệu và phương pháp đã được đánh giá cụ thể.
+**How to reduce risk:** separate raw analytics data from aggregate reports; make claims only about specific evaluated datasets and methods.
 
-## 12. Tác động của tuyên bố sai đến người có dữ liệu
+## 12. Impact of False Claims on Data Subjects
 
-Lỗi diễn đạt pháp lý không chỉ gây rủi ro cho tổ chức. Nó còn ảnh hưởng đến **khả năng lựa chọn và hiểu biết của cá nhân**:
+Inaccurate legal wording does not only create organizational risk. It harms **individuals' choices and understanding**:
 
-- Người dùng có thể chia sẻ nhiều thông tin hơn vì tin rằng dữ liệu “đã hoàn toàn ẩn danh”.
-- Họ có thể không yêu cầu thực hiện quyền vì tưởng hệ thống “không giữ dữ liệu”.
-- Họ có thể không hiểu rằng dữ liệu được chuyển tới bên nhận khác hoặc dùng cho mục đích mới.
-- Họ có thể tin rằng xóa tài khoản là ngừng mọi xử lý tức thì, trong khi một số tác vụ và bản sao còn tồn tại.
-- Họ có thể bị đánh giá hoặc nhận gợi ý từ dữ liệu suy luận mà không biết cách phản hồi khi kết quả sai.
+- Users may share more info believing data is "completely anonymous."
+- They may skip exercising rights thinking the system "does not keep data."
+- They may not realize data goes to other recipients or powers new purposes.
+- They may trust closing an account stops all processing immediately while jobs and copies persist.
+- They may be judged or recommended things from inferred data without knowing how to challenge errors.
 
-Vì vậy, minh bạch là một yếu tố của **thiết kế lấy con người làm trung tâm**. Câu văn rõ, có căn cứ giúp cá nhân dự đoán cách dữ liệu về mình được xử lý và ra quyết định phù hợp.
+Transparency is therefore part of **human-centered design**. Clear, substantiated statements help people foresee how their data is handled and make informed decisions.
 
-## 13. Case study: chuẩn bị tuyên bố quyền riêng tư khi ra mắt tính năng gợi ý học tập
+## 13. Case Study: Preparing Privacy Claims When Launching Learning Recommendations
 
-### 13.1. Yêu cầu sản phẩm
+### 13.1. Product Requirements
 
-Nền tảng học muốn phân tích:
+A learning platform wants to analyze:
 
-1. Khóa học do người dùng đăng ký và mục tiêu họ chọn (**dữ liệu cung cấp**).
-2. Bài học đã hoàn thành, thời điểm xem và tỷ lệ làm bài (**dữ liệu quan sát**).
-3. Nhóm bài tiếp theo được hệ thống đề xuất (**dữ liệu suy luận**).
+1. Courses enrolled and user-chosen goals (**provided data**).
+2. Completed lessons, view timestamps, and quiz scores (**observed data**).
+3. Next lessons suggested by the system (**inferred data**).
 
-Nhóm dự kiến dùng một SDK phân tích, có lưu sự kiện qua message queue, kho dữ liệu và cache. Tính năng ban đầu chỉ dùng để gợi ý trên chính tài khoản người học. Sau đó đội kinh doanh đề xuất dùng nhóm sở thích để tiếp thị khóa trả phí.
+The team plans to use an analytics SDK, passing events through a message queue, data warehouse, and cache. Initially, the feature only powers recommendations inside the learner's own account. Later, Business proposes using interest segments to market paid courses.
 
-### 13.2. Bản nháp câu nói cần rà soát
+### 13.2. Draft Statements Needing Review
 
-| Câu trong bản nháp | Vấn đề | Công việc cần hoàn tất |
+| Draft Statement | Issue | Work to Complete |
 | --- | --- | --- |
-| “Chúng tôi chỉ sử dụng thông tin người học tự nhập.” | Hệ thống còn quan sát tiến độ và suy luận | Thống kê tất cả nguồn dữ liệu, sửa thông báo |
-| “Các sự kiện được xử lý ẩn danh.” | Message chứa mã tài khoản có thể liên kết | Đánh giá khả năng nhận diện, phân biệt giả danh/tổng hợp |
-| “Tất cả người dùng đã đồng ý với gợi ý.” | Chưa xác minh cách thu thập và điều kiện | Xác định cơ sở xử lý, tình trạng lựa chọn và phạm vi |
-| “Không có bên ngoài nhận dữ liệu.” | SDK có thể truyền thông tin cho nhà cung cấp | Rà soát payload, hợp đồng, bên nhận và cách sử dụng tiếp |
-| “Dữ liệu xóa ngay khi đóng tài khoản.” | Queue, kho phân tích, cache, backup có lịch riêng | Thiết kế/kiểm tra đường xóa và các ngoại lệ |
-| “Có thể dùng dữ liệu cho tiếp thị vì đã dùng cho gợi ý.” | Mục đích mới, hậu quả và điều kiện khác | Đánh giá xử lý tiếp trước khi mở dữ liệu cho tiếp thị |
+| "We only use info learners enter themselves." | System also observes progress and infers | Inventory all data sources; revise notice |
+| "Events are processed anonymously." | Messages contain linkable account IDs | Assess identifiability; distinguish pseudonymization/aggregation |
+| "All users consented to recommendations." | Unverified collection method and conditions | Determine lawful basis, choice status, and scope |
+| "No external party receives data." | SDK may transmit info to vendor | Review payloads, contracts, recipients, and further use |
+| "Data deletes immediately on account closure." | Queues, analytics warehouse, caches, backups have own schedules | Design/verify deletion paths and exceptions |
+| "Data can be used for marketing since it was used for recommendations." | New purpose, impacts, and distinct conditions | Assess further processing before opening data to marketing |
 
-### 13.3. Trình tự xử lý
+### 13.3. Processing Sequence
 
-**Bước 1 — Mô tả hành vi thật.** Kỹ thuật lập sơ đồ API, sự kiện, SDK, kho, bộ xử lý, bên nhận và thời hạn lưu. Nhóm sản phẩm xác định chính xác tính năng hoạt động cho ai.
+**Step 1 — Describe actual behavior.** Engineering diagrams APIs, events, SDKs, stores, processors, recipients, and retention limits. Product specifies exactly for whom the feature runs.
 
-**Bước 2 — Xác định dữ liệu tối thiểu.** Hỏi có cần timestamp chính xác hay chỉ ngày, có cần ID liên kết lâu dài hay có thể tính gợi ý ở phạm vi hẹp hơn, và đội nội dung có cần xem dữ liệu cấp cá nhân không.
+**Step 2 — Define minimum data.** Ask whether exact timestamps are needed or just dates, whether persistent linkable IDs are needed or narrower-scoped recommendations work, and whether content teams need individual-level data.
 
-**Bước 3 — Đánh giá cơ sở và điều kiện xử lý.** Bộ phận có thẩm quyền xác định hoạt động nào được phép theo cơ sở nào, yêu cầu minh bạch, lựa chọn, quyền của cá nhân, xử lý dữ liệu nhạy cảm nếu phát sinh và điều kiện đối với đối tác.
+**Step 3 — Assess basis and processing conditions.** Authorized leads determine which activities are permitted on which basis, transparency duties, choices, individual rights, sensitive data rules if triggered, and partner conditions.
 
-**Bước 4 — Rà soát tác động.** Đánh giá rủi ro suy luận sai, sử dụng ngoài mục đích, khó từ chối, dữ liệu tồn tại quá lâu và nhu cầu đánh giá tác động quyền riêng tư.
+**Step 4 — Review impact.** Assess risks of misinference, out-of-purpose use, hard opt-outs, over-retention, and need for a privacy impact assessment.
 
-**Bước 5 — Hoàn thiện kỹ thuật.** Điều chỉnh pipeline, giới hạn trường trong sự kiện, quyền của consumer, xử lý trạng thái lựa chọn, kiểm soát nhà cung cấp và xóa/giới hạn dữ liệu theo phạm vi.
+**Step 5 — Finalize engineering.** Adjust pipelines, bound event fields, consumer permissions, choice state handling, vendor controls, and scoped deletion/restriction.
 
-**Bước 6 — Kiểm tra và phê duyệt phát biểu.** Đối chiếu từng câu với bằng chứng thật, phạm vi và thời điểm. Câu chưa đủ chứng cứ được viết lại, thu hẹp hoặc chưa công bố.
+**Step 6 — Verify and approve statements.** Cross-check each sentence against live evidence, scope, and timing. Statements lacking proof are rewritten, narrowed, or withheld.
 
-### 13.4. Ví dụ phát biểu kết quả cần được thẩm định
+### 13.4. Sample Draft Output Requiring Verification
 
-> “Để đề xuất bài học tiếp theo, hệ thống có thể sử dụng thông tin mục tiêu do bạn chọn và tiến độ học tập được ghi nhận. Loại dữ liệu, bên nhận, thời hạn lưu và lựa chọn liên quan được trình bày trong thông báo áp dụng cho tính năng. Khi bạn yêu cầu xử lý dữ liệu, chúng tôi đánh giá và thực hiện theo các điều kiện, quyền và ngoại lệ áp dụng.”
+> "To suggest upcoming lessons, the system may use goal info you select and recorded learning progress. Data types, recipients, retention limits, and relevant choices are presented in the notice applying to this feature. When you submit a data processing request, we assess and fulfill it in accordance with applicable conditions, rights, and exceptions."
 
-Đây vẫn là **bản nháp định hướng**. Trước khi sử dụng, tổ chức phải xác nhận những từ như “có thể sử dụng”, “được trình bày” và “chúng tôi thực hiện” đúng với hệ thống và quy trình đang hoạt động, đồng thời bảo đảm nội dung bắt buộc theo quy định liên quan.
+This remains an **illustrative draft**. Before use, the organization must confirm words like "may use," "are presented," and "we fulfill" accurately match live systems and workflows, while ensuring mandatory content under relevant rules.
 
-### 13.5. Tiêu chí nghiệm thu
+### 13.5. Acceptance Criteria
 
-- Từng mục đích có danh sách trường dữ liệu, nguồn và các hệ thống nhận dữ liệu.
-- Luồng SDK, queue, cache, log, backup và bên thứ ba đã được kiểm tra.
-- Cơ sở và điều kiện xử lý của từng hoạt động được xác định bởi đầu mối có thẩm quyền.
-- Thông báo được cập nhật để phản ánh dữ liệu cung cấp, quan sát và suy luận.
-- Các trạng thái lựa chọn và quyền liên quan hoạt động đúng trên pipeline thật.
-- Không phát hành câu “100% tuân thủ”, “luôn ẩn danh”, “không bao giờ chia sẻ” hoặc “xóa ngay mọi nơi” nếu chưa có căn cứ đủ theo phạm vi.
-- Có bản lưu chứng cứ, phiên bản phát biểu và người duyệt.
-- Mục đích tiếp thị mới không được bật chỉ bằng cách tái sử dụng quyền hoặc dữ liệu của mục đích gợi ý.
+- Each purpose lists data fields, sources, and receiving systems.
+- SDK, queue, cache, log, backup, and third-party flows have been inspected.
+- Basis and processing conditions of each activity are determined by authorized contacts.
+- Notices updated to reflect provided, observed, and inferred data.
+- Choice states and related rights work properly on live pipelines.
+- Do not publish "100% compliant," "always anonymous," "never shared," or "immediately deleted everywhere" without sufficient scoped proof.
+- Stored evidence, statement versions, and approver records exist.
+- New marketing purpose is not enabled merely by reusing permissions or data from the recommendation purpose.
 
-## 14. Bài tập thực hành
+## 14. Practical Exercise
 
-Một ứng dụng sức khỏe có chức năng nhật ký hoạt động và gợi ý luyện tập. Người dùng nhập tên, email và mục tiêu; ứng dụng quan sát vị trí và cảm biến theo cấu hình; mô hình phân tích đưa ra gợi ý. Công ty tích hợp SDK giám sát lỗi và nhà cung cấp gửi thông báo. Bản giới thiệu dự kiến ghi:
+A health app provides activity logging and workout suggestions. Users enter name, email, and goals; the app observes location and sensors per configuration; an analytics model outputs suggestions. The company integrates a crash-monitoring SDK and a notification provider. The proposed description states:
 
-> “Mọi dữ liệu đều được mã hóa nên ứng dụng hoàn toàn tuân thủ mọi quy định bảo vệ dữ liệu. Khi cài đặt, người dùng đã đồng ý cho chúng tôi xử lý tất cả thông tin sức khỏe và vị trí để nâng cấp dịch vụ, quảng cáo hoặc chia sẻ với đối tác. Dữ liệu đã được ẩn danh và sẽ biến mất ngay khi gỡ ứng dụng; người dùng không cần yêu cầu xóa.”
+> "All data is encrypted, so the app fully complies with every data protection rule. Upon installing, users consented to our processing all health and location info to upgrade services, advertise, or share with partners. Data is anonymized and vanishes immediately upon uninstalling the app; users do not need to request deletion."
 
-### Câu hỏi
+### Questions
 
-1. Xác định ít nhất **sáu tuyên bố** cần kiểm chứng riêng biệt trong đoạn giới thiệu.
-2. Với từng tuyên bố, nêu **một bằng chứng kỹ thuật** và **một đánh giá pháp lý/hoạt động** cần có.
-3. Chỉ ra vì sao “người dùng đã cài đặt” không tự chứng minh việc đồng ý đáp ứng điều kiện cho mọi mục đích.
-4. Liệt kê những nguồn dữ liệu và bên nhận cần kiểm kê trước khi nói “ẩn danh” hoặc “không chia sẻ”.
-5. Nêu các thành phần có thể còn dữ liệu sau khi gỡ ứng dụng khỏi thiết bị.
-6. Viết lại đoạn mô tả theo hướng có phạm vi, minh bạch, tránh suy ra cơ sở hoặc quyền chưa được xác minh.
-7. Đề xuất cách ghi **claim register** cho câu “xóa khi gỡ ứng dụng”: trạng thái, owner, bằng chứng, giới hạn và sự kiện cần rà soát lại.
+1. Identify at least **six distinct claims** in the pitch requiring separate verification.
+2. For each claim, list **one technical proof** and **one legal/operational assessment** required.
+3. Explain why "user installed the app" does not prove consent satisfies conditions for every purpose.
+4. List data sources and recipients to inventory before saying "anonymous" or "not shared."
+5. Name components where data may persist after uninstalling the app from the device.
+6. Rewrite the description to be scoped, transparent, and avoid assuming unverified bases or rights.
+7. Propose how to record a **claim register** entry for "deletes on uninstall": status, owner, evidence, limits, and reassessment triggers.
 
 <details>
-<summary>Gợi ý đối chiếu</summary>
+<summary>Reference Check Guide</summary>
 
-- Các khẳng định cần kiểm tra gồm: mọi dữ liệu đều mã hóa, mã hóa bảo đảm tuân thủ mọi luật, cài đặt ứng dụng cấu thành đồng ý, đồng ý bao phủ dữ liệu sức khỏe/vị trí, có quyền dùng cho quảng cáo, có quyền chia sẻ cho đối tác, dữ liệu đã ẩn danh, gỡ ứng dụng làm dữ liệu biến mất và không cần cơ chế yêu cầu xóa.
-- Chứng cứ kỹ thuật có thể là cấu hình mã hóa, data flow map, schema SDK, nơi lưu và retention, thiết kế lựa chọn, log cập nhật trạng thái, kết quả xóa. Đánh giá pháp lý cần xem quy định áp dụng, phạm vi mục đích, dữ liệu có tính nhạy cảm, điều kiện cơ sở xử lý, quyền cá nhân, nghĩa vụ đối với bên nhận và kết thúc xử lý.
-- Cài đặt ứng dụng không tự mô tả cho người dùng mọi mục đích, dữ liệu và điều kiện. Cách thu thập đồng ý, nếu dùng làm cơ sở, phải đáp ứng tiêu chuẩn thực tế của luật áp dụng.
-- Nguồn có thể gồm dữ liệu người dùng nhập, cảm biến, IP, mã thiết bị, lịch sử, dữ liệu suy luận và log; bên nhận có thể gồm cloud, SDK lỗi, dịch vụ thông báo, nhà thầu phụ và các hệ thống nội bộ.
-- Gỡ ứng dụng thường chỉ tác động tới một phần dữ liệu trên thiết bị; bản ghi máy chủ, báo cáo, backup và bên nhận có thể vẫn tồn tại theo cơ chế riêng.
-- Bản viết lại cần tách mục đích nhật ký/luyện tập khỏi quảng cáo và chia sẻ; mô tả những gì hệ thống thực sự thu và xử lý, nơi người dùng xem quyền, đồng thời không đặt cam kết xóa hoặc tuân thủ tuyệt đối chưa chứng minh.
-- Claim register nên đánh dấu **draft / need evidence** tới khi có cơ sở và kiểm thử; có owner kỹ thuật và pháp lý/quyền riêng tư; rà soát khi thay đổi luồng dữ liệu, nền tảng SDK, luật hoặc tính năng xóa.
+- Claims to verify include: all data is encrypted, encryption ensures compliance with all laws, app installation constitutes consent, consent covers health/location data, right exists for ads, right exists to share with partners, data is anonymized, uninstalling deletes all data, and no deletion request mechanism is needed.
+- Technical evidence can include encryption configs, data flow maps, SDK schemas, storage and retention, choice design, status update logs, deletion outcomes. Legal review must examine applicable rules, purpose scope, sensitive data, lawful basis conditions, individual rights, recipient duties, and end of processing.
+- Installing an app does not automatically explain all purposes, data, and conditions to users. Consent collection, if used as a basis, must meet practical standards of applicable law.
+- Sources can include user-entered data, sensors, IP, device IDs, history, inferred data, and logs; recipients can include cloud, crash SDKs, notification services, subcontractors, and internal systems.
+- Uninstalling usually affects only part of device-local data; server records, reports, backups, and recipients may persist under separate mechanisms.
+- The rewrite should separate logging/workout purposes from advertising and sharing; describe what the system truly collects and processes, where users view rights, without making unproven absolute deletion or compliance promises.
+- The claim register should mark **draft / need evidence** until grounded and tested; assign technical and legal/privacy owners; review when data flows, SDK platforms, laws, or deletion features change.
 
 </details>
 
-## 15. Checklist trước khi công bố một tuyên bố về dữ liệu cá nhân
+## 15. Checklist Before Publishing a Claim About Personal Data
 
-- [ ] Có **mục đích và hoạt động xử lý cụ thể**, không sử dụng câu chung cho toàn bộ sản phẩm nếu thực tế khác nhau.
-- [ ] Đã xác định **phạm vi pháp luật, đối tượng, địa điểm và thời điểm áp dụng** hoặc ghi rõ đang chờ đánh giá.
-- [ ] **Cơ sở xử lý và điều kiện** đã được kiểm tra cho từng hoạt động, không mặc định tất cả đều dựa trên đồng ý.
-- [ ] Đã phân biệt dữ liệu người dùng cung cấp, dữ liệu quan sát, dữ liệu suy luận và dữ liệu nhận từ bên khác.
-- [ ] Tuyên bố phản ánh **luồng dữ liệu chạy thật**, gồm SDK, API, queue, cache, log, kho phân tích, backup và bên nhận.
-- [ ] Không suy từ mã hóa, phân quyền hoặc chứng nhận thành kết luận **tuân thủ mọi nghĩa vụ**.
-- [ ] Các câu “ẩn danh”, “không chia sẻ”, “xóa vĩnh viễn”, “ngay lập tức”, “100%” có bằng chứng đủ theo phạm vi hoặc đã được sửa.
-- [ ] Thông báo minh bạch đúng mục đích, dữ liệu, bên nhận, lựa chọn và quyền liên quan.
-- [ ] Thời hạn lưu/xóa và ngoại lệ được mô tả theo **khả năng thực hiện và điều kiện thật**.
-- [ ] Những thay đổi mục đích, nhà cung cấp, nguồn dữ liệu hoặc nhóm người bị ảnh hưởng được đánh giá lại trước khi dùng kết luận cũ.
-- [ ] Có người chịu trách nhiệm và hồ sơ chứng cứ về **nguồn yêu cầu, đánh giá pháp lý, triển khai, kiểm thử và phiên bản**.
-- [ ] Chỉ phát hành nội dung đã được duyệt trong đúng **phạm vi và thời điểm xác minh**.
-- [ ] Có cơ chế sửa/gỡ phát biểu không còn đúng, ở cả sản phẩm, thông báo, tài liệu đối tác và nội dung tiếp thị.
-- [ ] Đã xem xét tác động đối với **khả năng hiểu và lựa chọn của cá nhân**, không chỉ nguy cơ khiếu nại cho tổ chức.
+- [ ] Have **specific purposes and processing activities**; avoid blanket statements across the whole product if reality differs.
+- [ ] Identified **applicable legal scope, subjects, locations, and timeframes** or explicitly marked awaiting review.
+- [ ] **Lawful basis and conditions** verified per activity, without assuming everything relies on consent.
+- [ ] Distinguished user-provided data, observed data, inferred data, and third-party data.
+- [ ] Statements reflect **live running data flows**, including SDKs, APIs, queues, caches, logs, analytics warehouses, backups, and recipients.
+- [ ] Never infer **full compliance with all obligations** from encryption, access control, or certifications.
+- [ ] Phrases like "anonymous," "not shared," "permanently deleted," "immediately," or "100%" hold sufficient scoped proof or have been revised.
+- [ ] Transparency notices accurately reflect purposes, data, recipients, choices, and related rights.
+- [ ] Retention/deletion timelines and exceptions described according to **actual capability and conditions**.
+- [ ] Changes to purposes, vendors, data sources, or affected groups reassessed before reusing old conclusions.
+- [ ] Accountable owner and evidence records exist for **requirement sources, legal reviews, implementation, testing, and versions**.
+- [ ] Only publish content approved within the exact **verified scope and point in time**.
+- [ ] Mechanism exists to revise/remove statements no longer accurate across product, notices, partner docs, and marketing.
+- [ ] Considered impact on **individual comprehension and choice**, not just organizational complaint risk.
 
-## 16. Thuật ngữ cần nhớ
+## 16. Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Lawful basis / cơ sở xử lý** | Cơ sở hoặc điều kiện pháp lý cụ thể cho phép một hoạt động xử lý trong phạm vi luật áp dụng |
-| **Purpose limitation** | Xác định và giới hạn việc xử lý theo mục đích được phép |
-| **Legal claim** | Tuyên bố về tính được phép, nghĩa vụ, tuân thủ hoặc miễn trừ pháp lý |
-| **Evidence / substantiation** | Chứng cứ và lập luận đủ để hỗ trợ phát biểu trong phạm vi cụ thể |
-| **Scope** | Phạm vi hệ thống, hoạt động, người bị ảnh hưởng, pháp luật, phiên bản và thời điểm |
-| **Consent** | Sự đồng ý khi đáp ứng các điều kiện áp dụng; không tự bao phủ mọi mục đích |
-| **Data minimization** | Chỉ xử lý dữ liệu cần thiết, phù hợp và tương xứng với mục đích |
-| **Pseudonymization** | Giả danh: thay định danh nhưng vẫn có thể liên kết về cá nhân |
-| **Anonymization** | Ẩn danh khi đáp ứng yêu cầu theo tiêu chuẩn và bối cảnh cụ thể |
-| **Retention / deletion** | Giữ và kết thúc xử lý dữ liệu theo mục đích, quy định, thời hạn và ngoại lệ |
-| **PIA / DPIA** | Phương pháp đánh giá tác động và nghĩa vụ bảo vệ quyền riêng tư/dữ liệu khi áp dụng |
-| **Claim register** | Danh mục quản trị các tuyên bố, bằng chứng, phạm vi, trạng thái phê duyệt và sự kiện rà soát lại |
-| **Privacy by Design** | Đưa quyền riêng tư vào thiết kế, quy trình, dữ liệu, lựa chọn mặc định và đánh giá thay đổi ngay từ đầu |
+| **Lawful basis** | Specific legal ground or condition permitting a processing activity within applicable law |
+| **Purpose limitation** | Defining and restricting processing to permitted purposes |
+| **Legal claim** | Assertion regarding permissibility, obligation, compliance, or legal exemption |
+| **Evidence / substantiation** | Proof and reasoning sufficient to support a statement within a specific scope |
+| **Scope** | Bounds of systems, activities, affected individuals, laws, versions, and timing |
+| **Consent** | Agreement meeting applicable conditions; does not cover all purposes automatically |
+| **Data minimization** | Processing only data necessary, relevant, and proportionate to the purpose |
+| **Pseudonymization** | Replacing identifiers while remaining linkable back to an individual |
+| **Anonymization** | Anonymity meeting criteria under specific standards and context |
+| **Retention / deletion** | Keeping and terminating data processing per purpose, rules, durations, and exceptions |
+| **PIA / DPIA** | Impact assessment methods and privacy/data protection duties where applicable |
+| **Claim register** | Governance catalog tracking claims, evidence, scope, approval status, and reassessment events |
+| **Privacy by Design** | Embedding privacy into design, processes, data, defaults, and change reviews from the start |
 
-**Điều cần ghi nhớ:** lời khẳng định về quyền riêng tư phải dựa trên **phạm vi pháp lý được xác định, hoạt động xử lý cụ thể và bằng chứng vận hành thực tế**. Khi chưa đủ dữ kiện, hãy ghi rõ phần chưa xác minh, thu hẹp câu hoặc chưa công bố. Không nên dùng lời hứa tuyệt đối thay cho đánh giá cơ sở xử lý, quyền của cá nhân và vòng đời dữ liệu.
+**Key takeaway:** assertions about privacy must rest on **defined legal scope, concrete processing activities, and live operational evidence**. When facts are insufficient, note unverified parts, narrow the wording, or withhold publication. Never substitute absolute promises for assessing lawful basis, individual rights, and the data lifecycle.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — quản trị rủi ro quyền riêng tư và trách nhiệm trong tổ chức.
-- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — nguyên tắc về mục đích, minh bạch, trách nhiệm và quản lý dữ liệu cá nhân.
-- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — ví dụ một khung pháp lý có yêu cầu về cơ sở xử lý, nguyên tắc và quyền; chỉ áp dụng khi điều kiện hiệu lực và phạm vi liên quan được đáp ứng.
-- [European Data Protection Board](https://www.edpb.europa.eu/) — tài liệu hướng dẫn và diễn giải trong phạm vi bảo vệ dữ liệu của Liên minh châu Âu; cần kiểm tra tài liệu và thời điểm áp dụng cụ thể.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — organizational privacy risk and accountability governance.
+- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — principles on purpose, transparency, accountability, and personal data management.
+- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — example of a legal framework prescribing lawful bases, principles, and rights; applies only when validity conditions and relevant scope are met.
+- [European Data Protection Board](https://www.edpb.europa.eu/) — guidance and interpretation within EU data protection scope; check specific documents and effective timing.
 
-> **Lưu ý áp dụng:** đây là tài liệu đào tạo phương pháp tránh tuyên bố pháp lý thiếu căn cứ, không phải ý kiến pháp lý cho một trường hợp xác định. Không suy ra nghĩa vụ hoặc thời hạn cố định cho mọi quốc gia. Trước khi công bố một khẳng định, tổ chức phải kiểm tra pháp luật và hướng dẫn hiện hành, vai trò các bên, mục đích, dữ liệu thực tế, điều kiện áp dụng và bằng chứng kiểm chứng tương ứng.
+> **Application note:** this is training material on avoiding unfounded legal claims, not legal advice for a specific case. Never infer fixed duties or durations across all countries. Before publishing an assertion, an organization must verify current effective laws and guidance, party roles, purposes, actual data, applicable conditions, and corresponding verifiable evidence.

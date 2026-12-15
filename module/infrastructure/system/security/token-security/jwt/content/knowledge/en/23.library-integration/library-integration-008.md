@@ -1,43 +1,43 @@
-# Không tự viết thuật toán mật mã hoặc bộ xác minh chữ ký
+# Never Write Custom Cryptographic Algorithms or Signature Verifiers
 
-## 1. Vì sao không nên tự triển khai mật mã cho JWT?
+## 1. Why Should You Not Hand-Roll Cryptography for JWT?
 
-JWT thường được dùng làm credential trong các hệ thống xác thực và phân quyền. Một lỗi nhỏ trong cách xác minh chữ ký, diễn giải header, xử lý khóa hoặc kiểm tra claims có thể khiến hệ thống chấp nhận token giả, token sai mục đích hoặc token đã hết hiệu lực.
+JWTs are commonly used as credentials in authentication and authorization systems. A minor flaw in signature verification, header interpretation, key handling, or claim validation can cause a system to accept forged tokens, wrong-purpose tokens, or expired tokens.
 
-Các thuật toán mật mã như RSA, ECDSA, HMAC, EdDSA và các chế độ mã hóa xác thực đã có đặc tả cùng những chi tiết triển khai rất dễ sai. JOSE còn bổ sung quy tắc biểu diễn dữ liệu, serialization, thuật toán, khóa, header và cách liên kết các thành phần. JWT lại bổ sung quy tắc về claims và profile sử dụng.
+Cryptographic algorithms such as RSA, ECDSA, HMAC, EdDSA, and authenticated encryption modes have specifications with subtle implementation details that are easy to get wrong. JOSE adds rules for data representation, serialization, algorithms, keys, headers, and binding components together. JWT adds further rules for claims and usage profiles.
 
-Vì vậy, không nên tự viết:
+Therefore, never write your own:
 
-- Thuật toán hash, MAC, chữ ký số hoặc mã hóa.
-- Phép xác minh RSA/ECDSA/EdDSA bằng thao tác số học tự triển khai.
-- Hàm so sánh MAC/chữ ký theo cách có thể rò rỉ thời gian.
-- Bộ parse và xác minh JOSE/JWS/JWE tùy biến cho production.
-- Cơ chế tự diễn giải signing input hoặc chuyển đổi chữ ký.
-- Bộ quản lý khóa, JWKS hoặc rotation tự chế nếu có thư viện/hạ tầng đã được kiểm chứng.
+- Hash, MAC, digital signature, or encryption algorithms.
+- RSA/ECDSA/EdDSA verification via custom arithmetic operations.
+- MAC/signature comparison functions in a way that can leak timing.
+- Custom JOSE/JWS/JWE parsers and verifiers for production.
+- Custom signing-input reconstruction or signature format conversions.
+- Homegrown key management, JWKS, or rotation logic when vetted libraries/infrastructure exist.
 
-Hãy dùng thư viện mật mã và thư viện JOSE/JWT được duy trì, có kiểm thử, hỗ trợ đúng profile và được cấu hình theo policy của ứng dụng. Thư viện giảm rủi ro lỗi triển khai; nó không tự quyết định issuer nào được tin, audience nào được phép, thuật toán nào được chấp nhận hay quyền nào được cấp.
+Use maintained, tested cryptographic libraries and JOSE/JWT libraries that support the required profiles and are configured according to your application policy. A library reduces implementation bugs; it does not decide which issuers are trusted, which audiences are permitted, which algorithms are accepted, or which permissions are granted.
 
-Nội dung thuộc module Security - JSON Web Token (JWT), chương Tích hợp thư viện. Phạm vi là bảo mật JWT/JOSE tổng quát, không phụ thuộc Java, Spring Security hoặc một ngôn ngữ lập trình cụ thể.
+This content belongs to the Security - JSON Web Token (JWT) module, Library Integration chapter. The scope is general JWT/JOSE security, independent of Java, Spring Security, or any specific programming language.
 
-## 2. Phân biệt ba lớp cần dùng đúng công cụ
+## 2. Distinguishing Three Layers Requiring the Right Tools
 
-Một triển khai JWT an toàn thường có ít nhất ba lớp:
+A secure JWT implementation typically has at least three layers:
 
-| Lớp | Trách nhiệm | Công cụ phù hợp |
+| Layer | Responsibility | Appropriate Tool |
 | --- | --- | --- |
-| Primitive mật mã | Hash, MAC, chữ ký, mã hóa xác thực, sinh số ngẫu nhiên | Thư viện mật mã hoặc crypto provider đã được kiểm chứng |
-| JOSE/JWT | Serialization, Base64URL, JWS, JWE, JWK, header, signing input, thuật toán và quy tắc chuyển đổi | Thư viện JOSE/JWT được duy trì |
-| Policy ứng dụng | Issuer, audience, token profile, thời gian, claims bắt buộc, revocation, authorization | Cấu hình và logic policy của ứng dụng, dựa trên kết quả thư viện |
+| Cryptographic primitives | Hashing, MAC, signatures, authenticated encryption, random number generation | Vetted cryptographic library or crypto provider |
+| JOSE/JWT | Serialization, Base64URL, JWS, JWE, JWK, headers, signing input, algorithms, and conversion rules | Maintained JOSE/JWT library |
+| Application policy | Issuer, audience, token profile, timestamps, required claims, revocation, authorization | Application configuration and policy logic built on library output |
 
-Không nên nhầm thư viện primitive với thư viện JOSE. Một crypto API có thể cung cấp hàm SHA-256 hoặc RSA verify nhưng không nhất thiết hiểu cách JWT tạo signing input, cách ECDSA được biểu diễn trong JWS, cách xử lý protected header hoặc cách kiểm tra token profile.
+Do not confuse a primitive library with a JOSE library. A crypto API may provide SHA-256 or RSA verify functions without understanding how JWT constructs signing input, how ECDSA signatures are represented in JWS, how protected headers are processed, or how token profiles are validated.
 
-Ngược lại, một thư viện JWT có thể gọi crypto provider bên dưới để thực hiện thuật toán. Ứng dụng nên sử dụng API cấp cao của thư viện JOSE/JWT để parse, verify hoặc decrypt token, thay vì tự ghép các primitive thành một validator riêng.
+Conversely, a JWT library invokes an underlying crypto provider to execute algorithms. Applications should use the JOSE/JWT library's high-level APIs to parse, verify, or decrypt tokens rather than stitching primitives together into a custom validator.
 
-## 3. Những lỗi dễ xuất hiện khi tự viết bộ xác minh
+## 3. Bugs That Commonly Appear in Hand-Rolled Verifiers
 
-### 3.1. Xác minh sai signing input
+### 3.1. Verifying the Wrong Signing Input
 
-Với JWS Compact Serialization, chữ ký được tính trên signing input có dạng:
+In JWS Compact Serialization, the signature is computed over a signing input of the form:
 
 ~~~text
 BASE64URL(UTF8(protected-header))
@@ -45,133 +45,133 @@ BASE64URL(UTF8(protected-header))
 BASE64URL(payload)
 ~~~
 
-Đây là byte sequence cụ thể theo serialization. Không được parse JSON rồi serialize lại header hoặc payload theo cách riêng trước khi xác minh. Khoảng trắng, thứ tự thuộc tính, escape, encoding hoặc cách biểu diễn số có thể thay đổi byte sequence.
+This is an exact byte sequence per serialization. Never parse the JSON and re-serialize the header or payload in a custom way before verifying. Whitespace, property order, escaping, encoding, or number formatting can alter the byte sequence.
 
-Một validator tự viết có thể xác minh trên chuỗi đã tái tạo thay vì signing input gốc, dẫn đến sai lệch giữa các implementation hoặc bỏ qua dữ liệu đã được ký.
+A custom validator might verify over a reconstructed string instead of the original signing input, leading to cross-implementation mismatches or bypassing signed data.
 
-### 3.2. Sai quy tắc biểu diễn chữ ký
+### 3.2. Incorrect Signature Representation Rules
 
-Một số API mật mã và JOSE dùng cách biểu diễn chữ ký khác nhau. Ví dụ, ECDSA trong JWS sử dụng dạng nối cố định phần R và S theo độ dài curve; một số API mật mã truyền thống lại dùng ASN.1 DER sequence. Chuyển đổi sai độ dài, padding hoặc endian có thể khiến xác minh thất bại hoặc tạo lỗi bảo mật.
+Some cryptographic APIs and JOSE use different signature representations. For example, ECDSA in JWS uses a fixed-length concatenation of `R` and `S` matching the curve length; some traditional crypto APIs use an ASN.1 DER sequence. Incorrect length, padding, or endianness conversions can break verification or introduce security flaws.
 
-RSA-PSS còn có các tham số như hash, MGF1 và salt length phải khớp profile. Chỉ chọn “RSA verify” chung chung không đủ để xác minh mọi thuật toán RSA trong JOSE.
+RSA-PSS also involves parameters such as hash, MGF1, and salt length that must match the profile. Selecting a generic "RSA verify" operation is insufficient to validate all RSA algorithms in JOSE.
 
-Thư viện JOSE phù hợp sẽ xử lý các quy tắc chuyển đổi và tham số theo thuật toán đã chọn.
+An appropriate JOSE library handles conversions and parameters according to the selected algorithm.
 
-### 3.3. Algorithm confusion
+### 3.3. Algorithm Confusion
 
-Header alg do token gửi lên là dữ liệu chưa tin cậy. Nếu validator cho phép token tự quyết định thuật toán hoặc tự chuyển đổi giữa HMAC và chữ ký bất đối xứng, attacker có thể khai thác cách hệ thống diễn giải khóa.
+The `alg` header sent by the token is untrusted data. If a validator lets the token dictate the algorithm or switch between HMAC and asymmetric signatures, an attacker can exploit how the system interprets keys.
 
-Ví dụ, public key dùng để xác minh RSA có thể bị dùng nhầm như HMAC secret nếu ứng dụng không ràng buộc key type với thuật toán. Một số cấu hình còn vô tình cho phép thuật toán không bảo vệ chữ ký hoặc thuật toán ngoài policy.
+For example, a public key meant for RSA verification may be misused as an HMAC secret if the application fails to bind key type to algorithm. Some configurations also inadvertently allow unsigned algorithms or out-of-policy algorithms.
 
-Phòng thủ:
+Defense:
 
-- Chọn allowlist thuật toán từ cấu hình tin cậy của endpoint.
-- Không lấy danh sách thuật toán từ token.
-- Ràng buộc thuật toán với key type, key usage và issuer.
-- Không dùng chung một khóa cho các mục đích không tương thích.
-- Từ chối thuật toán không được cấu hình, kể cả khi thư viện có hỗ trợ.
+- Select the algorithm allowlist from the endpoint's trusted configuration.
+- Never take the algorithm list from the token.
+- Bind algorithms to key type, key usage, and issuer.
+- Never reuse the same key across incompatible purposes.
+- Reject unconfigured algorithms, even if supported by the library.
 
-### 3.4. Lỗi parse và diễn giải header/claims
+### 3.4. Header/Claim Parsing and Interpretation Flaws
 
-Tự viết parser có thể xử lý sai:
+Hand-rolled parsers often mishandle:
 
-- JSON member trùng lặp.
-- Kiểu dữ liệu không đúng, ví dụ exp là chuỗi thay vì NumericDate.
-- Base64URL lỗi hoặc padding không hợp lệ.
-- Header crit không được hỗ trợ.
-- Protected và unprotected header bị nhầm lẫn.
-- Serialization lồng nhau hoặc nested JWT.
-- Token quá lớn, quá sâu hoặc gây tiêu tốn CPU/bộ nhớ.
+- Duplicate JSON members.
+- Invalid data types, such as `exp` as a string instead of a `NumericDate`.
+- Malformed Base64URL or invalid padding.
+- Unsupported `crit` headers.
+- Confusing protected and unprotected headers.
+- Nested serialization or nested JWTs.
+- Oversized, overly deep, or CPU/memory-exhausting tokens.
 
-Các implementation khác nhau có thể diễn giải cùng một dữ liệu không giống nhau. Kẻ tấn công có thể lợi dụng sự không nhất quán giữa gateway, thư viện và service phía sau.
+Different implementations may interpret the exact same input differently. Attackers can exploit inconsistencies between a gateway, a library, and downstream services.
 
-### 3.5. Timing và so sánh mật mã
+### 3.5. Timing and Cryptographic Comparisons
 
-So sánh MAC hoặc dữ liệu xác thực bằng phép so sánh chuỗi thông thường có thể làm lộ thông tin qua thời gian phản hồi nếu dừng ngay tại byte đầu tiên khác nhau. Các primitive mật mã và thư viện chuyên dụng thường có API so sánh constant-time cho trường hợp cần thiết.
+Comparing MACs or authentication data using ordinary string comparison can leak information via response timing if comparison stops at the first differing byte. Cryptographic primitives and dedicated libraries typically provide constant-time comparison APIs where needed.
 
-Không tự viết hàm constant-time dựa trên suy đoán. Dùng API được tài liệu hóa của crypto library hoặc JOSE library; lưu ý compiler, runtime và môi trường thực thi có thể ảnh hưởng đến đặc tính thời gian.
+Never write a custom constant-time function based on guesswork. Use documented APIs from the crypto library or JOSE library; keep in mind that compilers, runtimes, and execution environments can affect timing characteristics.
 
-## 4. Dùng thư viện ở đúng ranh giới
+## 4. Using Libraries at the Proper Boundary
 
-Một ứng dụng thường cần kết hợp:
+An application typically combines:
 
-1. Thư viện JOSE/JWT để parse và xác minh JWS, giải mã JWE, xử lý JWK và serialization.
-2. Crypto provider hoặc KMS/HSM để thực hiện thao tác khóa khi phù hợp.
-3. Policy validator để quyết định token có phù hợp endpoint và nghiệp vụ hay không.
+1. A JOSE/JWT library to parse and verify JWS, decrypt JWE, and handle JWK and serialization.
+2. A crypto provider or KMS/HSM to perform key operations where appropriate.
+3. A policy validator to decide whether the token fits the endpoint and business rules.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JWT thô"] --> B["Endpoint chọn validation policy tin cậy"]
-    B --> C["JOSE/JWT library: parse có giới hạn"]
-    C --> D["Key resolver: lấy khóa từ trust configuration"]
+    A["Receive raw JWT"] --> B["Endpoint selects trusted validation policy"]
+    B --> C["JOSE/JWT library: bounded parse"]
+    C --> D["Key resolver: fetch key from trust configuration"]
     D --> E["JOSE/JWT library + crypto provider"]
-    E --> F["Verify JWS hoặc authenticated decrypt JWE"]
-    F --> G{"Bằng chứng mật mã hợp lệ?"}
-    G -- "Không" --> X["Từ chối"]
-    G -- "Có" --> H["Policy kiểm tra typ, iss, aud, thời gian và claims"]
-    H --> I["Kiểm tra revocation, binding và replay nếu yêu cầu"]
-    I --> J{"Tất cả kiểm tra đạt?"}
-    J -- "Không" --> X
-    J -- "Có" --> K["Tạo validated token context"]
-    K --> L["Authorization theo hành động và tài nguyên"]
+    E --> F["Verify JWS or authenticated decrypt JWE"]
+    F --> G{"Cryptographic evidence valid?"}
+    G -- "No" --> X["Reject"]
+    G -- "Yes" --> H["Policy checks typ, iss, aud, time, and claims"]
+    H --> I["Check revocation, binding, and replay if required"]
+    I --> J{"All checks pass?"}
+    J -- "No" --> X
+    J -- "Yes" --> K["Create validated token context"]
+    K --> L["Authorization by action and resource"]
 ~~~
 
-Thư viện chịu trách nhiệm xử lý JOSE và primitive đúng đặc tả. Ứng dụng chịu trách nhiệm chọn policy, nguồn khóa tin cậy, token profile, audience, claims bắt buộc, trạng thái và authorization.
+The library is responsible for handling JOSE and primitives per specification. The application is responsible for choosing policies, trusted key sources, token profiles, audiences, required claims, state checks, and authorization.
 
-Không được bỏ qua policy chỉ vì thư viện trả về kết quả “signature valid”. Xác minh chữ ký thành công chỉ là một bước trong pipeline.
+Never skip policy checks simply because the library returned "signature valid." Signature verification is only one step in the pipeline.
 
-## 5. Tiêu chí chọn thư viện JOSE/JWT
+## 5. Criteria for Selecting a JOSE/JWT Library
 
-Không chọn thư viện chỉ vì có API parse JWT hoặc vì nó phổ biến trong một bài hướng dẫn. Cần đánh giá khả năng kỹ thuật, chất lượng bảo trì và độ phù hợp với profile.
+Do not pick a library simply because it exposes a JWT parse API or appears frequently in tutorials. Evaluate technical capabilities, maintenance quality, and profile fit.
 
-| Tiêu chí | Cần kiểm tra |
+| Criterion | What to Check |
 | --- | --- |
-| Chuẩn giao thức | Hỗ trợ đúng RFC 7515, 7516, 7517, 7518, 7519 và profile ứng dụng cần dùng |
-| Thuật toán | Có allowlist, hỗ trợ thuật toán cần thiết và ràng buộc key type |
-| Serialization | Xử lý đúng Compact/JSON Serialization mà hệ thống sử dụng |
-| JWS/JWE | Verify, sign, decrypt và authenticated encryption theo profile |
-| JWK/JWKS | Parse, lọc key, key use, key_ops, kid và rotation |
-| Claims validation | Hỗ trợ hoặc cho phép kiểm tra iss, aud, exp, nbf, iat và claims tùy profile |
-| Explicit typing | Có thể áp dụng typ/token profile và validation rules tách biệt |
-| Nested JWT | Xử lý nested JWS/JWE nếu hệ thống thực sự yêu cầu |
-| Error handling | Phân loại lỗi kỹ thuật mà không làm lộ token hoặc secret |
-| Tài liệu | Có hướng dẫn cấu hình an toàn, ví dụ đầy đủ và mô tả giới hạn |
-| Kiểm thử | Có test vectors, interoperability tests, negative tests và fuzzing phù hợp |
-| Bảo trì | Có phiên bản phát hành, changelog, xử lý lỗ hổng và maintainer hoạt động |
-| Phụ thuộc | Dependency tree, license, nguồn phát hành và quy trình cập nhật minh bạch |
+| Protocol standards | Proper support for RFC 7515, 7516, 7517, 7518, 7519, and needed application profiles |
+| Algorithms | Allowlist support, required algorithms, and key-type binding |
+| Serialization | Proper handling of Compact/JSON Serializations used by the system |
+| JWS/JWE | Verify, sign, decrypt, and authenticated encryption per profile |
+| JWK/JWKS | Parsing, key filtering, `key use`, `key_ops`, `kid`, and rotation |
+| Claims validation | Supports or enables checking `iss`, `aud`, `exp`, `nbf`, `iat`, and profile claims |
+| Explicit typing | Can enforce `typ`/token profile and separate validation rules |
+| Nested JWT | Handles nested JWS/JWE if genuinely required by the system |
+| Error handling | Categorizes technical failures without leaking tokens or secrets |
+| Documentation | Secure configuration guidance, complete examples, and documented limits |
+| Testing | Test vectors, interoperability tests, negative tests, and appropriate fuzzing |
+| Maintenance | Active releases, changelogs, vulnerability handling, and active maintainers |
+| Dependencies | Transparent dependency tree, license, release source, and update process |
 
-### 5.1. Kiểm tra trạng thái bảo trì
+### 5.1. Checking Maintenance Status
 
-Trước khi chọn, hãy kiểm tra:
+Before selecting, check:
 
-- Phiên bản ổn định hiện tại và lịch phát hành.
-- Lần cập nhật bảo mật gần nhất.
-- Cách dự án công bố và xử lý CVE.
-- Các thuật toán hoặc profile đã bị deprecated.
-- Tương thích với phiên bản runtime và crypto provider mà hệ thống hỗ trợ.
-- Vấn đề mở liên quan đến parsing, key resolution, JWE hoặc algorithm confusion.
+- Current stable version and release cadence.
+- Most recent security update.
+- How the project discloses and patches CVEs.
+- Which algorithms or profiles are deprecated.
+- Compatibility with runtime versions and crypto providers supported by your system.
+- Open issues involving parsing, key resolution, JWE, or algorithm confusion.
 
-Không thể kết luận một thư viện an toàn chỉ vì nó có nhiều lượt tải, nhiều sao hoặc được dùng trong một dự án lớn. Cũng không nên tự động coi thư viện cũ là có lỗ hổng; cần xem phiên bản, advisory và cách cấu hình cụ thể.
+You cannot conclude a library is safe merely because it has high downloads, many stars, or adoption in a large project. Nor should you automatically treat an older library as vulnerable; inspect exact versions, advisories, and configuration details.
 
-### 5.2. Ưu tiên thư viện có API policy rõ
+### 5.2. Prefer Libraries with Explicit Policy APIs
 
-API tốt nên cho phép ứng dụng cấu hình rõ:
+A well-designed API lets the application configure explicitly:
 
-- Thuật toán được phép.
-- Issuer và audience mong đợi.
-- Key source tin cậy.
+- Permitted algorithms.
+- Expected issuer and audience.
+- Trusted key source.
 - Token type/profile.
-- Claims bắt buộc và quy tắc thời gian.
-- Giới hạn kích thước và serialization.
-- Cách xử lý key rotation và lỗi.
+- Mandatory claims and time rules.
+- Size and serialization limits.
+- Key rotation and error handling.
 
-Tránh API có hành vi mặc định quá rộng, tự chấp nhận mọi thuật toán, tự tải khóa từ header hoặc tự suy ra issuer từ token mà không có trust configuration.
+Avoid APIs with overly permissive defaults that accept any algorithm, fetch keys from headers, or infer issuers from tokens without a trust configuration.
 
-## 6. Cấu hình an toàn trước khi xác minh
+## 6. Secure Configuration Before Verification
 
-Validation policy phải được lấy từ endpoint hoặc cấu hình tin cậy, không lấy từ token chưa xác minh.
+Validation policy must come from the endpoint or trusted configuration, never from an unverified token.
 
-Ví dụ cấu hình khái quát:
+Conceptual configuration example:
 
 ~~~yaml
 jwtValidation:
@@ -192,160 +192,160 @@ jwtValidation:
   checkRevocation: true
 ~~~
 
-Đây là cấu hình minh họa, không phải schema chuẩn. Thuật toán và clock skew phải được lựa chọn theo policy, threat model và profile; không sao chép nguyên xi vào production.
+This is an illustrative configuration, not a standard schema. Algorithms and clock skew must be chosen according to policy, threat model, and profile; never copy verbatim into production.
 
-### 6.1. Allowlist thuật toán
+### 6.1. Algorithm Allowlist
 
-Danh sách thuật toán được cấu hình riêng cho từng token profile. Ví dụ, một API chỉ cần xác minh Access Token ký bằng RS256 hoặc ES256 thì không nên tự động chấp nhận HS256, none hoặc các thuật toán khác chỉ vì thư viện hỗ trợ.
+The algorithm list is configured separately per token profile. For instance, an API verifying Access Tokens signed with RS256 or ES256 must not automatically accept HS256, `none`, or other algorithms simply because the library supports them.
 
-Không dùng một allowlist rộng cho mọi loại token. Client assertion, ID Token, Access Token và DPoP proof có thể có yêu cầu khác nhau.
+Do not share one broad allowlist across all token types. Client assertions, ID Tokens, Access Tokens, and DPoP proofs can have different requirements.
 
-### 6.2. Key type và key usage
+### 6.2. Key Type and Key Usage
 
-Khóa phải tương thích với thuật toán và mục đích:
+Keys must match the algorithm and intended purpose:
 
-- HMAC dùng secret đối xứng; bên xác minh cũng có khả năng tạo MAC.
-- RSA/EC/OKP thường dùng cặp khóa bất đối xứng theo thuật toán tương ứng.
-- Public key chỉ được dùng trong vai trò được phép.
-- JWK use/key_ops và thuật toán phải phù hợp policy.
-- Không dùng encryption key làm signing key hoặc ngược lại nếu profile không cho phép.
+- HMAC uses a symmetric secret; the verifier can also generate MACs.
+- RSA/EC/OKP typically use asymmetric key pairs per corresponding algorithm.
+- Public keys are used only in permitted roles.
+- JWK `use`/`key_ops` and algorithms must align with policy.
+- Never use encryption keys as signing keys or vice versa unless allowed by profile.
 
-### 6.3. Giới hạn đầu vào
+### 6.3. Input Limits
 
-Trước và trong khi parse token, đặt giới hạn:
+Before and during token parsing, enforce limits on:
 
-- Kích thước token tối đa.
-- Kích thước header và payload.
-- Độ sâu nested serialization.
-- Số lượng recipient hoặc key được thử.
-- Thời gian tải JWKS và timeout mạng.
-- Số lần refresh key khi gặp kid không tồn tại.
+- Maximum token size.
+- Header and payload sizes.
+- Nested serialization depth.
+- Number of recipients or keys attempted.
+- JWKS fetch duration and network timeouts.
+- Number of key refreshes on non-existent `kid`.
 
-Giới hạn phải đủ cho token hợp lệ của hệ thống nhưng ngăn token bất thường gây cạn tài nguyên.
+Limits must accommodate valid system tokens while preventing malformed tokens from exhausting resources.
 
-## 7. Key resolver và JWKS: không tin nguồn khóa do token tự khai
+## 7. Key Resolver and JWKS: Never Trust Token-Declared Key Sources
 
-JOSE header có thể chứa kid để gợi ý khóa phù hợp. Tuy nhiên, kid không phải bằng chứng khóa thuộc issuer tin cậy. Key resolver cần được gắn với issuer và trust configuration đã biết.
+The JOSE header may contain `kid` to hint at the appropriate key. However, `kid` is not proof that the key belongs to a trusted issuer. The key resolver must be bound to a known issuer and trust configuration.
 
-Luồng phù hợp:
+Proper flow:
 
-1. Endpoint chọn issuer được tin cậy từ policy.
-2. Resolver lấy key set từ JWKS URI đã cấu hình hoặc nguồn khóa nội bộ đã xác thực.
-3. Header kid chưa xác minh chỉ dùng để tìm candidate trong key set đó.
-4. Resolver kiểm tra key type, use, key_ops, thuật toán và trạng thái.
-5. JOSE library xác minh bằng khóa phù hợp.
-6. Sau xác minh, ứng dụng kiểm tra iss khớp issuer policy.
+1. The endpoint selects a trusted issuer from policy.
+2. The resolver obtains the key set from a configured JWKS URI or verified internal key source.
+3. The unverified `kid` header is used solely to find a candidate within that key set.
+4. The resolver checks key type, `use`, `key_ops`, algorithm, and status.
+5. The JOSE library verifies using the matching key.
+6. After verification, the application confirms `iss` matches the issuer policy.
 
-Không tải khóa từ jku hoặc x5u tùy ý trong token chưa xác minh. Việc fetch URL do attacker kiểm soát có thể tạo SSRF, truy cập mạng nội bộ hoặc tin cậy một nguồn khóa giả.
+Never fetch keys from arbitrary `jku` or `x5u` URLs in an unverified token. Fetching attacker-controlled URLs can lead to SSRF, internal network probing, or trusting forged key sources.
 
-### 7.1. Xử lý kid không tồn tại
+### 7.1. Handling Non-Existent `kid`
 
-Khi kid không tìm thấy:
+When a `kid` is not found:
 
-- Có thể refresh JWKS một lần theo cache/refresh policy đã định.
-- Dùng timeout và giới hạn số lần tải.
-- Không tải URL do token chỉ định.
-- Không thử mọi khóa từ mọi issuer trong hệ thống.
-- Nếu vẫn không có khóa phù hợp, từ chối token.
+- Refresh JWKS once per defined cache/refresh policy.
+- Enforce timeouts and fetch rate limits.
+- Never fetch URLs supplied by the token.
+- Never try every key across every issuer in the system.
+- If still no matching key exists, reject the token.
 
-Không để một request có kid ngẫu nhiên kích hoạt tải JWKS không giới hạn. Điều đó có thể bị lợi dụng để gây quá tải.
+Never allow requests with random `kid` values to trigger unbounded JWKS fetches, which can be abused to overload the service.
 
-### 7.2. Rotation và cache
+### 7.2. Rotation and Caching
 
-Issuer có thể phát hành token bằng khóa mới trong khi Resource Server vẫn đang cache JWKS cũ. Cần có quy trình:
+The issuer may begin issuing tokens with a new key while the Resource Server still caches the old JWKS. Establish a procedure:
 
-- Công bố khóa mới trước khi dùng nếu giao thức/hạ tầng cho phép.
-- Hỗ trợ overlap trong thời gian chuyển tiếp.
-- Cache có TTL và refresh policy rõ.
-- Xử lý kid mới một cách có giới hạn.
-- Loại bỏ khóa cũ sau khi token ký bằng khóa đó không còn được chấp nhận.
-- Có quy trình khẩn cấp khi khóa bị compromise.
+- Publish the new key prior to use when protocol/infrastructure permits.
+- Support overlap during the transition window.
+- Maintain caches with explicit TTL and refresh policies.
+- Handle new `kid` values in a bounded manner.
+- Retire old keys once tokens signed by them are no longer accepted.
+- Maintain emergency procedures for compromised keys.
 
-Không giữ khóa cũ vô thời hạn chỉ để tương thích. Cũng không xóa khóa cũ quá sớm nếu token hợp lệ còn hạn cần được xác minh.
+Never retain old keys indefinitely just for compatibility. Conversely, never delete old keys prematurely while valid unexpired tokens still require verification.
 
-## 8. Xác minh JWS và giải mã JWE bằng thư viện
+## 8. Verifying JWS and Decrypting JWE via the Library
 
 ### 8.1. JWS
 
-Với JWS, dùng API verify của thư viện JOSE/JWT. Truyền vào:
+For JWS, use the JOSE/JWT library's verify API. Pass in:
 
-- Token nguyên gốc.
-- Key resolver hoặc khóa thuộc trust configuration.
-- Allowlist thuật toán.
-- Quy tắc serialization và profile.
+- The original raw token.
+- A key resolver or key belonging to the trust configuration.
+- The algorithm allowlist.
+- Serialization and profile rules.
 
-Sau khi thư viện báo chữ ký hợp lệ, tiếp tục kiểm tra issuer, audience, thời gian, token type và claims bắt buộc. Không tự parse payload riêng rồi bỏ qua kết quả parser/validator của thư viện.
+Once the library reports a valid signature, proceed to validate issuer, audience, timestamps, token type, and required claims. Never parse the payload separately and bypass the library's parser/validator output.
 
 ### 8.2. JWE
 
-Với JWE, dùng API decrypt/authenticated-decrypt của thư viện. Cấu hình allowlist alg và enc, recipient key, giới hạn kích thước và profile.
+For JWE, use the library's decrypt/authenticated-decrypt API. Configure `alg` and `enc` allowlists, recipient keys, size limits, and profile.
 
-Chỉ sử dụng plaintext sau khi authentication tag được xác minh thành công. Nếu JWE chứa JWS lồng, tiếp tục xác minh JWS bên trong theo issuer và profile. Giải mã thành công không tự chứng minh issuer đã phát hành token nếu mô hình mã hóa không cung cấp xác thực nguồn gửi.
+Consume plaintext only after the authentication tag verifies successfully. If the JWE wraps a nested JWS, continue verifying the inner JWS against the trusted issuer and profile. Successful decryption does not itself prove the issuer minted the token if the encryption model lacks sender authentication.
 
 ### 8.3. Nested JWT
 
-Với cấu trúc ký bên trong, mã hóa bên ngoài:
+For sign-then-encrypt structures:
 
-1. Xác minh header và policy JWE.
-2. Giải mã JWE bằng khóa recipient.
-3. Chỉ sau authenticated decryption mới xử lý payload bên trong.
-4. Xác minh JWS bằng khóa issuer tin cậy.
-5. Kiểm tra claims và profile của JWT bên trong.
+1. Verify the JWE header and policy.
+2. Decrypt the JWE with the recipient key.
+3. Process the inner payload only after authenticated decryption.
+4. Verify the JWS with the trusted issuer key.
+5. Validate claims and profile of the inner JWT.
 
-Không bỏ qua lớp ký bên trong chỉ vì lớp mã hóa ngoài hợp lệ. Cũng không chấp nhận nested structure sâu hoặc phức tạp ngoài profile đã định nghĩa.
+Never skip the inner signature layer simply because the outer encryption layer is valid. Nor should you accept deep or complex nested structures outside the defined profile.
 
-## 9. Không để thư viện tự quyết định policy nghiệp vụ
+## 9. Never Let the Library Decide Business Policy
 
-Một thư viện có thể xác minh chữ ký và hỗ trợ kiểm tra claims, nhưng ứng dụng vẫn phải xác định:
+A library can verify signatures and assist with claim checks, yet the application must still determine:
 
-- Issuer nào được tin cậy.
-- Audience nào phù hợp endpoint.
-- Token type/profile nào được chấp nhận.
-- Claim nào bắt buộc và semantics của chúng.
-- Clock skew và lifetime tối đa.
-- Có cần kiểm tra revocation, jti, session hoặc sender binding không.
-- Scope/permission nào được phép cho hành động cụ thể.
+- Which issuers are trusted.
+- Which audience matches the endpoint.
+- Which token type/profile is accepted.
+- Which claims are mandatory and their semantics.
+- Clock skew and maximum lifetime.
+- Whether revocation, `jti`, session, or sender binding checks are needed.
+- Which scopes/permissions authorize a specific action.
 
-Ví dụ, một API có thể xác minh chữ ký thành công nhưng vẫn phải từ chối token vì:
+For instance, an API may successfully verify a signature yet still reject the token because:
 
-- aud dành cho API khác.
-- iss không nằm trong trust configuration.
-- typ không phù hợp Access Token profile.
-- exp đã qua hoặc nbf chưa tới.
-- Token bị thu hồi.
-- Tenant/client binding không khớp.
-- Scope không đủ cho thao tác.
+- `aud` targets another API.
+- `iss` is absent from the trust configuration.
+- `typ` does not match the Access Token profile.
+- `exp` has passed or `nbf` is in the future.
+- The token is revoked.
+- Tenant/client bindings mismatch.
+- Scopes are insufficient for the operation.
 
-Không gom tất cả thành một boolean “valid” nếu downstream cần biết các điều kiện nào đã được kiểm tra. Tốt hơn là tạo validated token context chỉ sau khi mọi kiểm tra bắt buộc thành công.
+Do not collapse everything into a single "valid" boolean if downstream logic needs to know which conditions were verified. Better to build a validated token context only after every mandatory check passes.
 
-## 10. Xử lý lỗi an toàn
+## 10. Handling Errors Safely
 
-Lỗi từ thư viện có thể gồm token sai cú pháp, thuật toán không hỗ trợ, chữ ký sai, khóa không tìm thấy, token hết hạn, issuer/audience mismatch, JWE authentication failure hoặc lỗi tải JWKS.
+Library failures can include malformed syntax, unsupported algorithms, invalid signatures, missing keys, expired tokens, issuer/audience mismatches, JWE authentication failures, or JWKS fetch errors.
 
-Ở ranh giới bên ngoài, phản hồi nên đủ tổng quát để không tiết lộ:
+At the external boundary, responses must remain generic enough not to leak:
 
-- Token có tồn tại trong hệ thống hay không.
-- kid nào đang được tin cậy.
-- Khóa nào đã được thử.
-- Dữ liệu nào trong payload đúng/sai.
-- Chi tiết nội bộ của crypto provider.
-- Raw token, claims hoặc secret.
+- Whether a token exists in the system.
+- Which `kid`s are trusted.
+- Which keys were attempted.
+- Which specific payload fields succeeded or failed.
+- Internal crypto provider details.
+- Raw tokens, claims, or secrets.
 
-Trong log nội bộ, có thể ghi mã lỗi đã chuẩn hóa, request ID, issuer policy ID, endpoint, thời gian xử lý và loại lỗi. Không ghi Authorization header, raw JWT, private key hoặc plaintext claims nhạy cảm.
+Internal logs may capture normalized error codes, request IDs, issuer policy IDs, endpoints, processing duration, and failure categories. Never log Authorization headers, raw JWTs, private keys, or sensitive plaintext claims.
 
-Không biến lỗi kỹ thuật thành thành công:
+Never convert technical errors into success:
 
-| Lỗi | Hành vi |
+| Error | Behavior |
 | --- | --- |
-| Token parse thất bại | Từ chối |
-| Thuật toán ngoài allowlist | Từ chối |
-| Không tìm được khóa tin cậy | Từ chối |
-| Chữ ký sai | Từ chối |
-| JWE authentication tag sai | Từ chối |
-| Issuer/audience/profile sai | Từ chối |
-| JWKS hoặc revocation store bắt buộc không khả dụng | Áp dụng failure policy đã định; không giả định token hợp lệ |
+| Token parse failure | Reject |
+| Algorithm outside allowlist | Reject |
+| Trusted key not found | Reject |
+| Invalid signature | Reject |
+| Invalid JWE authentication tag | Reject |
+| Wrong issuer/audience/profile | Reject |
+| Required JWKS or revocation store unavailable | Apply defined failure policy; never assume token is valid |
 
-## 11. Mã giả tích hợp thư viện theo policy
+## 11. Policy-Driven Library Integration Pseudocode
 
 ~~~text
 function validateIncomingJwt(rawToken, endpoint):
@@ -363,7 +363,7 @@ function validateIncomingJwt(rawToken, endpoint):
         algorithm = parsedHeader.alg
     )
     require key exists
-    require key.type and key.usage are compatible with policy
+    require key.type and key.use are compatible with policy
 
     cryptographicResult = joseLibrary.verifyOrDecrypt(
         rawToken,
@@ -390,124 +390,124 @@ function validateIncomingJwt(rawToken, endpoint):
     return createImmutableValidatedTokenContext(claims, policy)
 ~~~
 
-Đây là pseudocode độc lập với ngôn ngữ. Tên hàm chỉ mô tả ranh giới trách nhiệm, không phải API của một thư viện cụ thể. Với JWE, verifyOrDecrypt phải chỉ trả plaintext sau authenticated decryption; với nested JWT, phải xác minh từng lớp theo policy.
+This is language-independent pseudocode. Function names describe responsibility boundaries, not a specific library API. For JWE, `verifyOrDecrypt` must return plaintext only after authenticated decryption; for nested JWTs, every layer must be verified per policy.
 
-## 12. Kiểm thử thư viện và tích hợp
+## 12. Testing Libraries and Integrations
 
-Không nên chỉ kiểm thử một token hợp lệ. Bộ kiểm thử cần chứng minh validator từ chối đúng các trường hợp sai và các profile không bị nhầm lẫn.
+Do not test only a single valid token. The test suite must prove the validator rejects invalid cases and prevents profile confusion.
 
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Category | Test Cases | Expected Result |
 | --- | --- | --- |
-| Positive vectors | Token hợp lệ theo từng thuật toán được cho phép | Xác minh thành công |
-| Negative signature | Chỉnh payload hoặc signature | Từ chối |
-| Algorithm | none, thuật toán ngoài allowlist, alg/key mismatch | Từ chối |
-| Key type | HMAC secret bị dùng như public key hoặc ngược lại | Từ chối |
-| ECDSA | Chữ ký sai encoding/độ dài | Từ chối an toàn |
-| RSA-PSS | Sai hash/MGF1/salt parameter | Từ chối |
-| Parsing | JSON duplicate member, Base64URL lỗi, sai kiểu claim | Từ chối theo parser/profile policy |
-| Header | crit không hỗ trợ, kid lạ, jku/x5u ngoài trust | Từ chối; không fetch nguồn tùy ý |
-| JWE | Ciphertext/tag bị sửa, alg/enc ngoài allowlist | Decrypt thất bại |
-| Nested | JWE hợp lệ nhưng JWS bên trong sai | Từ chối toàn bộ |
-| Claims | iss, aud, exp, nbf, typ hoặc required claim sai | Từ chối |
-| Key rotation | Token dùng khóa mới/cũ trong overlap | Hành vi đúng theo rotation policy |
-| JWKS outage | Timeout hoặc endpoint lỗi | Failure mode đúng, không bypass verify |
-| Resource limits | Token quá lớn hoặc nested quá sâu | Từ chối trước khi tiêu tốn tài nguyên quá mức |
-| Interoperability | Token tạo bởi implementation độc lập | Kết quả nhất quán theo RFC/profile |
-| Regression | Cập nhật thư viện | Toàn bộ negative và positive tests tiếp tục đạt |
+| Positive vectors | Valid tokens for every allowed algorithm | Verification succeeds |
+| Negative signature | Altered payload or signature | Reject |
+| Algorithm | `none`, out-of-allowlist algorithm, `alg`/key mismatch | Reject |
+| Key type | HMAC secret used as public key or vice versa | Reject |
+| ECDSA | Signature with wrong encoding/length | Reject safely |
+| RSA-PSS | Wrong hash/MGF1/salt parameter | Reject |
+| Parsing | Duplicate JSON member, malformed Base64URL, mistyped claim | Reject per parser/profile policy |
+| Header | Unsupported `crit`, unknown `kid`, untrusted `jku`/`x5u` | Reject; no arbitrary fetches |
+| JWE | Tampered ciphertext/tag, out-of-allowlist `alg`/`enc` | Decryption fails |
+| Nested | Valid JWE wrapping invalid inner JWS | Reject entire token |
+| Claims | Wrong `iss`, `aud`, `exp`, `nbf`, `typ`, or missing required claim | Reject |
+| Key rotation | Tokens with new/old keys during overlap | Behave per rotation policy |
+| JWKS outage | Timeout or endpoint error | Proper failure mode, no verification bypass |
+| Resource limits | Oversized or overly deeply nested token | Rejected before excessive resource consumption |
+| Interoperability | Tokens generated by an independent implementation | Consistent outcomes per RFC/profile |
+| Regression | Library update | All negative and positive tests continue passing |
 
-### 12.1. Dùng test vector và kiểm thử liên thông
+### 12.1. Using Test Vectors and Interoperability Testing
 
-Test vector chuẩn giúp xác nhận cách triển khai thuật toán và serialization. Interoperability test với một implementation độc lập giúp phát hiện giả định riêng của một thư viện.
+Standard test vectors confirm algorithm and serialization implementations. Interoperability tests with an independent implementation uncover library-specific assumptions.
 
-Không chỉ test token do chính ứng dụng tạo ra rồi xác minh lại bằng chính thư viện đó. Hai phía có thể cùng mắc một lỗi giống nhau và vẫn pass.
+Never test only tokens created by your own application and verified by the same library. Both sides can share the exact same bug and still pass.
 
-### 12.2. Fuzzing và kiểm thử parser
+### 12.2. Fuzzing and Parser Testing
 
-Parser JOSE là bề mặt tấn công. Nếu thư viện hỗ trợ fuzzing hoặc có kết quả fuzzing công khai, hãy xem xét. Ở cấp tích hợp, có thể fuzz các đầu vào sai định dạng trong môi trường kiểm thử để xác nhận:
+JOSE parsers are an attack surface. If the library supports fuzzing or publishes fuzzing results, review them. At the integration level, fuzz malformed inputs in test environments to verify:
 
-- Không crash hoặc treo.
-- Không tiêu tốn CPU/bộ nhớ quá mức.
-- Không truy cập URL tùy ý.
-- Không tạo context xác thực một phần.
-- Không làm lộ token hoặc secret trong lỗi.
+- No crashes or hangs.
+- No unbounded CPU/memory usage.
+- No arbitrary URL fetches.
+- No partial authentication contexts created.
+- No token or secret leakage in errors.
 
-Không chạy fuzzing trực tiếp trên production.
+Never run fuzzing directly against production.
 
-## 13. Quản lý dependency và cập nhật bảo mật
+## 13. Dependency Management and Security Updates
 
-Thư viện mật mã và JOSE nằm trên đường đi xác thực của hệ thống. Một lỗ hổng parser hoặc thuật toán có thể ảnh hưởng trực tiếp tới mọi API sử dụng nó.
+Cryptographic and JOSE libraries sit on the system's authentication path. A parser or algorithm flaw can directly affect every API using it.
 
-Quy trình quản lý:
+Management workflow:
 
-1. Pin phiên bản dependency đã đánh giá.
-2. Theo dõi security advisory và CVE của thư viện cùng crypto provider.
-3. Cập nhật bản vá bảo mật theo SLA của tổ chức.
-4. Đọc release notes để biết thay đổi về default algorithm, parser hoặc validation.
-5. Chạy lại positive/negative/interoperability tests trước khi phát hành.
-6. Có kế hoạch rollback an toàn nếu bản cập nhật gây lỗi liên thông.
-7. Kiểm tra dependency transitive và nguồn phân phối package.
+1. Pin evaluated dependency versions.
+2. Monitor security advisories and CVEs for both the library and crypto provider.
+3. Apply security patches within organizational SLAs.
+4. Read release notes for changes to default algorithms, parsers, or validation.
+5. Re-run positive/negative/interoperability tests prior to release.
+6. Maintain a safe rollback plan if an update breaks interoperability.
+7. Inspect transitive dependencies and package distribution sources.
 
-Không tự động cập nhật mọi phiên bản vào production mà không kiểm thử. Cũng không trì hoãn bản vá quan trọng vô thời hạn vì lo ngại thay đổi nhỏ. Cần quy trình đánh giá mức độ ảnh hưởng và thời gian xử lý rõ ràng.
+Never auto-upgrade every release straight to production without testing. Equally, never delay critical security patches indefinitely out of fear of minor changes. Establish clear severity assessment and remediation timelines.
 
-### 13.1. Supply-chain security
+### 13.1. Supply-Chain Security
 
-Kiểm tra:
+Verify:
 
-- Package có đúng publisher/repository chính thức không?
-- Artifact có checksum hoặc chữ ký phát hành khi dự án cung cấp không?
-- Dependency tree có package không cần thiết hoặc không còn bảo trì không?
-- License có phù hợp không?
-- Build có thể tái lập hoặc kiểm tra provenance ở mức tổ chức yêu cầu không?
-- Có cơ chế phát hiện package giả mạo hoặc dependency confusion không?
+- Does the package originate from the official publisher/repository?
+- Do artifacts include release checksums or signatures when provided by the project?
+- Does the dependency tree contain unnecessary or unmaintained packages?
+- Are licenses compatible?
+- Are builds reproducible or provenance-verified to the degree required by the organization?
+- Are safeguards in place to detect counterfeit packages or dependency confusion?
 
-Không tải thư viện từ mirror hoặc package name không xác định chỉ vì kết quả tìm kiếm đầu tiên.
+Never install a library from an unknown mirror or lookalike package name merely because it appears first in search results.
 
-## 14. Các lỗi tích hợp thường gặp
+## 14. Common Integration Pitfalls
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Tự viết RSA/ECDSA/HMAC | Lỗi thuật toán, encoding và timing | Dùng crypto library đã kiểm chứng |
-| Dùng crypto primitive nhưng tự ghép JOSE | Sai signing input, serialization hoặc key handling | Dùng JOSE/JWT library cấp cao |
-| Tin alg từ header | Algorithm confusion | Allowlist từ policy tin cậy |
-| Dùng một key cho mọi thuật toán | Key confusion và mở rộng tác động | Ràng buộc key type/use/algorithm |
-| Tự serialize JSON trước khi verify | Xác minh byte sequence khác | Verify signing input nguyên gốc qua thư viện |
-| Chỉ kiểm tra signature | Token sai issuer/audience/profile vẫn được chấp nhận | Claims và profile validation riêng |
-| Tin kid/jku/x5u tùy ý | Key substitution hoặc SSRF | Resolver gắn với trust configuration |
-| Bỏ qua JWE authentication tag | Chấp nhận plaintext bị sửa | Dùng authenticated decrypt API |
-| Log raw token khi debug | Rò rỉ bearer credential | Redact token và log mã lỗi |
-| Dùng thư viện không được duy trì | Không nhận bản vá và lỗi tương thích | Đánh giá bảo trì và advisory |
-| Dùng default quá rộng | Thuật toán hoặc token profile ngoài ý muốn được chấp nhận | Cấu hình explicit policy |
-| Không test negative cases | Không phát hiện validator chấp nhận token sai | Test vectors và regression suite |
+| Hand-rolling RSA/ECDSA/HMAC | Algorithm, encoding, and timing bugs | Use vetted crypto libraries |
+| Using crypto primitives to manually assemble JOSE | Wrong signing input, serialization, or key handling | Use high-level JOSE/JWT libraries |
+| Trusting `alg` from header | Algorithm confusion | Allowlist from trusted policy |
+| Using one key across all algorithms | Key confusion and expanded blast radius | Bind key type/use/algorithm |
+| Re-serializing JSON before verifying | Verifying a different byte sequence | Verify original signing input via library |
+| Checking only signature | Tokens with wrong issuer/audience/profile accepted | Separate claims and profile validation |
+| Trusting arbitrary `kid`/`jku`/`x5u` | Key substitution or SSRF | Resolver bound to trust configuration |
+| Skipping JWE authentication tag | Tampered plaintext accepted | Use authenticated decrypt APIs |
+| Logging raw tokens during debugging | Bearer credential leakage | Redact tokens and log error codes |
+| Using unmaintained libraries | Missing patches and compatibility bugs | Evaluate maintenance and advisories |
+| Using overly broad defaults | Unintended algorithms or token profiles accepted | Configure explicit policies |
+| Skipping negative tests | Failure to catch validator accepting bad tokens | Test vectors and regression suites |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-1. [ ] Không tự viết primitive mật mã hoặc thuật toán chữ ký.
-2. [ ] Dùng thư viện JOSE/JWT được duy trì cho serialization, parsing, verify và decrypt.
-3. [ ] Phân biệt crypto provider, JOSE library và application validation policy.
-4. [ ] Chọn thư viện theo RFC/profile cần hỗ trợ, bảo trì, tài liệu, test và advisory.
-5. [ ] Policy được chọn từ endpoint/configuration tin cậy, không từ token chưa xác minh.
-6. [ ] Allowlist thuật toán riêng cho từng token profile.
-7. [ ] Ràng buộc key type, key usage, key_ops và thuật toán.
-8. [ ] Giới hạn kích thước, độ sâu nested, thời gian xử lý và số lần tải JWKS.
-9. [ ] Key resolver chỉ dùng trust store/JWKS URI đã cấu hình; không fetch jku/x5u tùy ý.
-10. [ ] Xử lý kid, JWKS cache, rotation và emergency key revocation có giới hạn.
-11. [ ] JWS được verify trên signing input gốc; JWE chỉ dùng plaintext sau authenticated decryption.
-12. [ ] Nested JWT được xác minh đầy đủ từng lớp.
-13. [ ] Kiểm tra issuer, audience, typ/profile, thời gian và claims bắt buộc sau xác minh mật mã.
-14. [ ] Kiểm tra revocation, replay, binding và authorization theo policy.
-15. [ ] Không log token, secret hoặc plaintext claims nhạy cảm.
-16. [ ] Có positive, negative, test vector, interoperability và regression tests.
-17. [ ] Theo dõi CVE/advisory, cập nhật dependency và kiểm tra supply chain.
+1. [ ] Never write custom cryptographic primitives or signature algorithms.
+2. [ ] Use a maintained JOSE/JWT library for serialization, parsing, verification, and decryption.
+3. [ ] Separate crypto provider, JOSE library, and application validation policy.
+4. [ ] Select the library based on required RFCs/profiles, maintenance, documentation, tests, and advisories.
+5. [ ] Derive policies from trusted endpoint/configuration, never from unverified tokens.
+6. [ ] Maintain a separate algorithm allowlist per token profile.
+7. [ ] Bind key type, key usage, `key_ops`, and algorithm.
+8. [ ] Enforce limits on size, nesting depth, processing time, and JWKS fetch counts.
+9. [ ] Key resolver uses only configured trust stores/JWKS URIs; never fetches arbitrary `jku`/`x5u`.
+10. [ ] Bound `kid` handling, JWKS caching, rotation, and emergency key revocation.
+11. [ ] Verify JWS over original signing input; consume JWE plaintext only after authenticated decryption.
+12. [ ] Fully verify every layer of nested JWTs.
+13. [ ] Validate issuer, audience, `typ`/profile, timestamps, and required claims after cryptographic verification.
+14. [ ] Enforce revocation, replay, binding, and authorization checks per policy.
+15. [ ] Never log tokens, secrets, or sensitive plaintext claims.
+16. [ ] Maintain positive, negative, test vector, interoperability, and regression tests.
+17. [ ] Monitor CVEs/advisories, update dependencies, and verify supply-chain integrity.
 
-## 16. Tài liệu tiêu chuẩn liên quan
+## 16. Related Standards
 
-- **RFC 7515 — JSON Web Signature (JWS):** signing input, protected header và xác minh chữ ký.
-- **RFC 7516 — JSON Web Encryption (JWE):** mã hóa và authenticated decryption.
-- **RFC 7517 — JSON Web Key (JWK):** biểu diễn khóa và JWKS.
-- **RFC 7518 — JSON Web Algorithms (JWA):** thuật toán JOSE và quy tắc biểu diễn.
-- **RFC 7519 — JSON Web Token (JWT):** cấu trúc JWT và claims.
-- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm verification, issuer/audience validation, explicit typing và phòng token confusion.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** profile Access Token và validation tại Resource Server.
-- **RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE:** thuật toán OKP/EdDSA trong JOSE.
+- **RFC 7515 — JSON Web Signature (JWS):** signing input, protected headers, and signature verification.
+- **RFC 7516 — JSON Web Encryption (JWE):** encryption and authenticated decryption.
+- **RFC 7517 — JSON Web Key (JWK):** key representation and JWKS.
+- **RFC 7518 — JSON Web Algorithms (JWA):** JOSE algorithms and representation rules.
+- **RFC 7519 — JSON Web Token (JWT):** JWT structure and claims.
+- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm verification, issuer/audience validation, explicit typing, and preventing token confusion.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** Access Token profile and Resource Server validation.
+- **RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE:** OKP/EdDSA algorithms in JOSE.
 
-**Nguyên tắc ghi nhớ:** Dùng thư viện đã được kiểm chứng để thực hiện primitive và xử lý JOSE/JWT; không tự ghép các thao tác mật mã thành một validator. Sau khi thư viện xác minh chữ ký hoặc giải mã thành công, ứng dụng vẫn phải áp dụng policy tin cậy về issuer, audience, token profile, thời gian, trạng thái và quyền. Thư viện tốt giảm lỗi triển khai, còn cấu hình đúng mới quyết định token nào được chấp nhận.
+**Key principle:** Use vetted libraries for primitives and JOSE/JWT processing; never stitch cryptographic operations into a hand-rolled validator. Once the library successfully verifies a signature or decrypts content, the application must still enforce trust policies covering issuer, audience, token profile, timestamps, state, and permissions. A solid library reduces implementation bugs, while proper configuration determines which tokens are accepted.

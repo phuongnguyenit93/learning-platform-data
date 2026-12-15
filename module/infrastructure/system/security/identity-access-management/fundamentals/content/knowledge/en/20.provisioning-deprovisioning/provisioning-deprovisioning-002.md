@@ -1,83 +1,83 @@
-# Mover process — Điều chỉnh quyền khi thay đổi vai trò
+# Mover process — Adjusting permissions on role changes
 
-## 1. Mover process giải quyết vấn đề gì?
+## 1. What problem does the mover process solve?
 
-Lan chuyển từ nhóm mua hàng sang nhóm kiểm soát thanh toán. Lan vẫn làm việc trong cùng doanh nghiệp, vẫn dùng danh tính hiện có, nhưng những việc cần làm và dữ liệu cần tiếp cận đã thay đổi.
+Lan transfers from the purchasing team to the payment control team. Lan still works at the same enterprise and still uses the existing identity, yet the tasks to perform and data to access have changed.
 
-Nếu IAM chỉ cấp thêm quyền của nhóm mới, Lan có thể giữ cả quyền sửa thông tin thanh toán nhà cung cấp và quyền phê duyệt khoản chi. Hai quyền này có thể tạo xung đột theo quy định kiểm soát của doanh nghiệp.
+If IAM only adds permissions for the new team, Lan may retain both the permission to edit supplier payment details and the permission to approve disbursements. Those two permissions can create a conflict under the enterprise's control rules.
 
-**Mover process** là quy trình đánh giá và điều chỉnh tài khoản, thuộc tính, quan hệ và quyền truy cập khi một chủ thể thay đổi vị trí, nhiệm vụ hoặc phạm vi công việc nhưng chưa kết thúc toàn bộ quan hệ với tổ chức.
+**Mover process** is the process of evaluating and adjusting accounts, attributes, relationships, and access rights when a subject changes position, duties, or work scope without ending their entire relationship with the organization.
 
-Một thay đổi có thể là:
+A change can be:
 
-- Chuyển phòng ban hoặc nhóm dự án.
-- Thay chức danh, quản lý trực tiếp hoặc đơn vị chịu trách nhiệm.
-- Chuyển địa điểm làm việc hoặc phạm vi dữ liệu.
-- Nhận nhiệm vụ tạm thời hoặc kết thúc một nhiệm vụ kiêm nhiệm.
-- Chuyển từ nhà thầu sang nhân viên theo mô hình tổ chức.
-- Thay đổi phạm vi tenant, môi trường hoặc đặc quyền cần sử dụng.
+- Transferring departments or project teams.
+- Changing job title, direct manager, or accountable unit.
+- Changing work location or data scope.
+- Taking on a temporary assignment or ending a secondary duty.
+- Converting from contractor to employee under the organizational model.
+- Changing tenant scope, environment, or required privileges.
 
-Trong mô hình joiner–mover–leaver, mover là giai đoạn thay đổi ranh giới công việc hoặc quyền trong thời gian chủ thể còn có quan hệ tham gia. Microsoft sử dụng cách phân loại này trong tài liệu về quản trị vòng đời danh tính. [Microsoft — Lifecycle workflows](https://learn.microsoft.com/en-us/entra/id-governance/what-are-lifecycle-workflows)
+In the joiner–mover–leaver model, mover is the phase where work boundaries or permissions change while the subject still maintains an active affiliation. Microsoft uses this categorization in its identity governance lifecycle documentation. [Microsoft — Lifecycle workflows](https://learn.microsoft.com/en-us/entra/id-governance/what-are-lifecycle-workflows)
 
-Mục tiêu không phải xóa hết quyền rồi cấp lại tùy tiện. Cần đưa người dùng từ trạng thái quyền đang có sang trạng thái phù hợp với nhiệm vụ mới, đồng thời bảo toàn những quan hệ vẫn hợp lệ và thu hồi các quyền không còn căn cứ.
+The goal is not to wipe all permissions and arbitrarily re-grant them. You must transition the user from their current permission state to one matching the new duties, while preserving still-valid relationships and revoking permissions that no longer have a basis.
 
-## 2. Phân biệt mover với joiner và leaver
+## 2. Distinguishing mover from joiner and leaver
 
-| Quy trình | Thay đổi chính | Câu hỏi trọng tâm |
+| Process | Primary change | Core question |
 | --- | --- | --- |
-| Joiner | Bắt đầu một quan hệ tham gia | Danh tính nào được tạo hoặc liên kết và được cấp quyền ban đầu gì? |
-| Mover | Thay đổi một quan hệ, nhiệm vụ hoặc phạm vi đang có | Quyền nào cần giữ, thêm, gỡ hoặc xem xét lại? |
-| Leaver | Kết thúc phạm vi cần truy cập | Những đường truy cập nào phải chấm dứt và khi nào? |
+| Joiner | Starting an affiliation relationship | Which identity is created or linked, and what initial permissions are granted? |
+| Mover | Changing an existing relationship, duty, or scope | Which permissions must be kept, added, removed, or reviewed? |
+| Leaver | Ending a required access scope | Which access paths must terminate and when? |
 
-Một người có thể là mover ở một phạm vi và leaver ở phạm vi khác. Lan vẫn là nhân viên doanh nghiệp nhưng rời dự án X, nên cần kết thúc quyền dự án X trong khi tiếp tục dùng cổng nhân viên.
+One person can be a mover in one scope and a leaver in another. Lan remains an enterprise employee while leaving project X, so project X access must end while employee portal usage continues.
 
-Không nên dùng cùng một thao tác “disable user” cho mọi chuyển nhóm. Cũng không nên coi việc vẫn còn làm trong công ty là lý do giữ mọi quyền cũ.
+Do not use the same "disable user" operation for every team transfer. Neither should staying employed by the company serve as a reason to keep all old permissions.
 
-### 2.1. Thường cần giữ danh tính ổn định
+### 2.1. Stable identity is usually preserved
 
-Khi người dùng chuyển vai trò, nhiều trường hợp vẫn cần giữ principal và các liên kết hợp lệ của cùng người đó. Tạo một danh tính mới chỉ vì đổi chức danh có thể làm đứt lịch sử, tạo tài khoản trùng hoặc làm mất quan hệ dữ liệu.
+When a user changes roles, many cases still require keeping the same principal and valid links for that person. Creating a new identity solely due to a title change can break history, create duplicate accounts, or sever data relationships.
 
-Tuy nhiên, danh tính ổn định không có nghĩa giữ nguyên mọi tài khoản và quyền. Có thể cần ngừng một tài khoản đặc quyền cũ hoặc tạo tài khoản chuyên biệt mới theo kiến trúc.
+However, a stable identity does not mean keeping every account and permission intact. It may be necessary to retire an old privileged account or create a new specialized account per architecture.
 
-Nếu việc chuyển quan hệ đòi hỏi tài khoản mới, phải có quy trình liên kết và thu hồi rõ ràng, không tự nối bằng tên hiển thị hay email trùng.
+If changing relationships requires a new account, an explicit linking and revocation procedure is required—never auto-connect via matching display names or emails.
 
-### 2.2. Mover không chỉ là cập nhật hồ sơ
+### 2.2. Mover is more than updating a profile
 
-Đổi department trong directory có thể mới là một bước. Quyền tại ứng dụng cũ, nhóm cục bộ, token đã phát hành và quan hệ tới tài nguyên có thể chưa thay đổi.
+Changing a department in the directory may be only one step. Legacy app permissions, local groups, issued tokens, and resource relationships may remain unchanged.
 
-Ngược lại, nếu policy dựa trực tiếp vào thuộc tính, cập nhật department có thể làm quyền thay đổi ngay khi policy đọc giá trị mới. Cần hiểu tác động của từng đường thay vì mặc định mọi quyền chỉ nằm trong membership.
+Conversely, if policies evaluate attributes directly, updating department can alter access immediately when the policy reads the new value. You must understand the impact of every path instead of assuming all permissions reside solely in memberships.
 
-## 3. Vì sao quyền dễ tích lũy sau nhiều lần chuyển việc?
+## 3. Why do permissions easily accumulate across multiple transfers?
 
-**Privilege accumulation** là tình trạng một chủ thể giữ lại quyền từ các nhiệm vụ trước rồi tiếp tục nhận quyền mới. Sau nhiều lần chuyển, quyền thực tế có thể lớn hơn nhiều so với nhu cầu hiện tại.
+**Privilege accumulation** is the state where a subject retains permissions from previous assignments while continuing to receive new ones. After several transfers, effective access can far exceed current needs.
 
-Những nguyên nhân thường gặp:
+Common causes:
 
-| Nguyên nhân | Hệ quả |
+| Cause | Consequence |
 | --- | --- |
-| Chỉ có tác vụ cấp quyền mới | Quyền cũ không có đường thu hồi |
-| Quyền đến từ nhiều nguồn | Gỡ một nhóm nhưng vẫn còn cấp trực tiếp |
-| Không ghi lý do hoặc chủ sở hữu quyền | Không biết quyền nào gắn với nhiệm vụ đã kết thúc |
-| Ngoại lệ không có thời hạn thực thi | Quyền tạm trở thành quyền thường xuyên |
-| Ứng dụng giữ vai trò riêng | Directory đã đổi nhưng đích chưa đổi |
-| Chỉ kiểm tra lúc đăng nhập | Phiên hoặc token cũ tiếp tục mang quyền |
-| Chuyển nhóm nhiều lần liên tiếp | Sự kiện cũ có thể cấp lại trạng thái đã lỗi thời |
+| Only provisioning tasks exist for new access | Old permissions have no revocation path |
+| Permissions come from multiple sources | Removing one group leaves direct grants intact |
+| Grant reasons or owners are not recorded | Cannot tell which permissions belong to an ended duty |
+| Exceptions lack enforced expiration | Temporary permissions become permanent |
+| Applications maintain separate roles | Directory changed, but targets did not |
+| Checked only at sign-in | Old sessions or tokens continue carrying permissions |
+| Multiple consecutive transfers | Stale events can re-apply outdated states |
 
-Trong ví dụ, Lan có quyền đọc kho tài liệu toàn nhân viên, sửa tài khoản nhà cung cấp và đọc hồ sơ một đợt kiểm toán tạm thời. Khi sang nhóm thanh toán, ba quyền này có căn cứ khác nhau:
+In the example, Lan holds permission to read the company-wide document repository, edit supplier accounts, and read records for a temporary audit. Upon moving to the payment team, these three permissions have different bases:
 
-- Quyền toàn nhân viên có thể vẫn phù hợp.
-- Quyền sửa nhà cung cấp có thể phải gỡ vì nhiệm vụ cũ kết thúc.
-- Quyền kiểm toán cần được xem theo phê duyệt và thời hạn riêng.
+- Company-wide employee permission may remain appropriate.
+- Supplier editing permission may need removal because the old duty ended.
+- Audit access must be evaluated under its separate approval and expiration.
 
-Không thể quyết định đúng chỉ từ tên phòng ban mới. Cần biết nguồn cấp, mục đích và scope của từng quyền.
+Correct decisions cannot be made solely from the new department name. You must know the grant source, purpose, and scope of each permission.
 
-## 4. Nguồn khởi tạo và thời điểm có hiệu lực
+## 4. Trigger sources and effective timing
 
-Mover có thể bắt đầu từ hệ thống nhân sự, nguồn quản lý nhà thầu, thay đổi dự án hoặc một yêu cầu đã được phê duyệt. Nguồn khởi tạo phải có thẩm quyền với loại thay đổi đó.
+A mover flow can be triggered by HR systems, contractor management sources, project changes, or an approved request. The trigger source must hold authority over that type of change.
 
-HR-driven provisioning là một mô hình trong đó hệ thống nhân sự cung cấp dữ liệu nguồn cho vòng đời danh tính; tài liệu Microsoft cũng mô tả cập nhật tên, chức danh và quản lý như những tình huống cập nhật tài khoản. Đây là ví dụ triển khai, không có nghĩa HR quản lý mọi quyền của mọi ứng dụng. [Microsoft — HR-driven provisioning](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/what-is-hr-driven-provisioning)
+HR-driven provisioning is a model where HR systems supply source data for the identity lifecycle; Microsoft documentation also describes name, title, and manager updates as account update scenarios. This is an implementation example and does not mean HR governs every permission in every application. [Microsoft — HR-driven provisioning](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/what-is-hr-driven-provisioning)
 
-Một sự kiện nội bộ có thể được biểu diễn:
+An internal event might be represented as:
 
 ```json
 {
@@ -96,102 +96,102 @@ Một sự kiện nội bộ có thể được biểu diễn:
 }
 ```
 
-Đây là schema minh họa của ứng dụng, không phải định dạng chuẩn của một sản phẩm. Những field như subjectId phải được hệ thống liên kết từ nguồn tin cậy, không nhận tùy ý từ client rồi áp dụng lên tài khoản bất kỳ.
+This is an illustrative application schema, not a standard product format. Fields like `subjectId` must be linked by the system from trusted sources, not accepted arbitrarily from clients and applied to any account.
 
-### 4.1. Nhận sự kiện và có hiệu lực là hai thời điểm khác nhau
+### 4.1. Event receipt and effective time are two distinct timestamps
 
-Một quyết định chuyển việc có thể được nhập trước ngày bắt đầu. IAM có thể chuẩn bị kế hoạch, nhưng không tự cấp mọi quyền mới ngay lúc nhận nếu policy quy định chỉ có hiệu lực vào một thời điểm sau.
+A transfer decision may be entered before the start date. IAM can prepare a plan, but should not automatically grant all new permissions upon receipt if policy dictates they take effect at a later time.
 
-Cần ghi rõ múi giờ và cách xử lý thay đổi lịch. Một giá trị ngày không có giờ cần được diễn giải theo quy tắc được tổ chức thống nhất, thay vì mỗi connector tự chọn mốc khác nhau.
+Timezones and schedule-change handling must be explicit. A date-only value needs to be interpreted under an organization-wide convention rather than each connector picking a different cutoff.
 
-### 4.2. Sự kiện phải được kiểm tra lại trước khi thực hiện
+### 4.2. Events must be re-checked before execution
 
-Quyết định có thể bị hủy hoặc thay đổi trước thời điểm có hiệu lực. Một tác vụ đã xếp lịch cần xác nhận nó vẫn tương ứng với trạng thái được chấp thuận hiện tại.
+Decisions can be cancelled or modified before the effective time. A scheduled task must confirm it still corresponds to the currently approved state.
 
-Không để một kế hoạch mover cũ kích hoạt quyền khi chủ thể đã bị đình chỉ hoặc quan hệ công việc đã kết thúc. Các đường mover, leaver và đình chỉ phải có quy tắc phối hợp rõ ràng.
+Do not let an old mover plan activate permissions when the subject has already been suspended or the work relationship has ended. Mover, leaver, and suspension paths must have clear coordination rules.
 
-### 4.3. Một phiên bản không thay thế mọi kiểm tra
+### 4.3. A version number does not replace all checks
 
-Số phiên bản có thể giúp nhận biết thay đổi mới hơn nếu nguồn có bảo đảm về thứ tự. Chỉ so sánh theo miền và contract của nguồn; không đặt các bộ đếm từ hai hệ thống cạnh nhau như thể chúng cùng một chuỗi.
+Version numbers can help identify newer changes if the source guarantees ordering. Compare only within the source's domain and contract; do not place counters from two different systems side by side as if they shared one sequence.
 
-Nguồn nhân sự cũng không tự có quyền ghi mọi field quyền. Phạm vi nguồn và policy ánh xạ vẫn cần được quản lý.
+An HR source also does not automatically have authority to write every permission field. Source scope and mapping policies still require governance.
 
-## 5. Xác định phạm vi bị ảnh hưởng
+## 5. Identifying the impacted scope
 
-Mover cần kiểm kê theo chủ thể và quan hệ đang thay đổi, không chỉ mở directory rồi xem một danh sách nhóm.
+Mover requires inventorying by subject and changing relationship, not just opening a directory to view one group list.
 
-| Lớp | Ví dụ cần xem xét |
+| Layer | Examples to review |
 | --- | --- |
-| Tài khoản và liên kết | Tài khoản thường, tài khoản đặc quyền, nguồn ngoài |
-| Nhóm và vai trò | Nhóm trực tiếp, nhóm lồng nhau, vai trò tại ứng dụng |
-| Thuộc tính làm đầu vào policy | Department, project, manager, location, employment type |
-| Quyền cấp trực tiếp | Chia sẻ tài liệu, quyền repository, quyền DB |
-| Đặc quyền và ủy quyền | Quyền tạm, quyền được kích hoạt, quyền phê duyệt thay |
-| Quan hệ tài nguyên | Chủ sở hữu dự án, người duyệt, thành viên nhóm xử lý |
-| Phiên và thông tin xác thực | Phiên ứng dụng, token, API key thuộc phạm vi cần đổi |
-| Quyền ngoài hệ thống tự động | Hệ thống quản lý thủ công hoặc chưa có connector |
+| Accounts and links | Standard accounts, privileged accounts, external sources |
+| Groups and roles | Direct groups, nested groups, application-level roles |
+| Attributes used as policy inputs | Department, project, manager, location, employment type |
+| Direct grants | Document shares, repository permissions, DB permissions |
+| Privileges and delegations | Temporary permissions, eligible roles, approval delegations |
+| Resource relationships | Project owner, approver, handler group member |
+| Sessions and credentials | App sessions, tokens, API keys within the changing scope |
+| Out-of-band permissions | Manually managed systems or targets without connectors |
 
-Không nhất thiết phải thay mật khẩu hoặc đăng ký lại MFA cho mọi lần chuyển vai trò. Cần căn cứ vào sự thay đổi phạm vi, chính sách và mức rủi ro, thay vì thực hiện thao tác không liên quan chỉ vì có sự kiện mover.
+Password changes or MFA re-enrollment are not necessarily required for every role transfer. Base actions on scope changes, policy, and risk level rather than performing unrelated actions simply because a mover event occurred.
 
-### 5.1. Kiểm kê trạng thái hiện có tại đích
+### 5.1. Inventorying existing state at the target
 
-Nguồn có thể cho biết quyền đáng lẽ đã được cấp, nhưng đích có thể đang khác vì thao tác thủ công hoặc đồng bộ lỗi.
+The source may indicate what permissions should have been granted, yet the target may differ due to manual changes or sync errors.
 
-Cần phân biệt:
+Distinguish between:
 
 ```text
-Trạng thái nguồn: dữ liệu tổ chức được chấp thuận.
-Trạng thái mong muốn: tài khoản và quyền cần có theo policy.
-Trạng thái quan sát: những gì đang thực sự tồn tại ở đích.
+Source state: approved organizational data.
+Desired state: accounts and permissions required by policy.
+Observed state: what actually exists at the target.
 ```
 
-Một bản kiểm kê thiếu dữ liệu không đủ để tạo kế hoạch gỡ toàn bộ phần chưa nhìn thấy. Nếu một hệ thống trả kết quả phân trang hoặc lỗi một phần, phải ghi nhận giới hạn đó.
+An incomplete inventory is insufficient to generate a plan that removes everything unseen. If a system returns paginated results or partial errors, record that limitation.
 
-### 5.2. Phạm vi dựa trên tenant và tài nguyên
+### 5.2. Scope based on tenant and resource
 
-Quyền đọc báo cáo tenant A khác với quyền tương tự ở tenant B. Quyền sửa một repository khác với quyền sửa mọi repository.
+Reading reports in tenant A differs from the same permission in tenant B. Modifying one repository differs from modifying all repositories.
 
-Khi so sánh trước–sau, không rút quyền thành một tên vai trò chung mà bỏ scope. Nếu Lan chuyển từ quản lý dự án A sang dự án B, cùng tên project-manager vẫn có thể cần thay quan hệ tài nguyên.
+When comparing before and after, do not collapse permissions down to a generic role name while stripping scope. If Lan moves from managing project A to project B, the same `project-manager` role name may still require updating resource relationships.
 
-## 6. Phân loại quyền cần giữ, thêm, gỡ và xem xét
+## 6. Classifying permissions to keep, add, remove, and review
 
-Một kế hoạch có thể phân quyền thành bốn nhóm:
+A plan can classify permissions into four buckets:
 
-| Nhóm quyết định | Ý nghĩa | Ví dụ |
+| Decision bucket | Meaning | Example |
 | --- | --- | --- |
-| Giữ | Vẫn có căn cứ theo nhiệm vụ hoặc phê duyệt hiện hành | Quyền cổng nhân viên |
-| Thêm | Cần cho nhiệm vụ mới và đã đạt điều kiện cấp | Quyền xem hồ sơ thanh toán trong tenant-a |
-| Gỡ | Không còn căn cứ hoặc vi phạm policy sau chuyển đổi | Quyền sửa thông tin ngân hàng nhà cung cấp của nhiệm vụ cũ |
-| Xem xét | Thiếu căn cứ, ownership chưa rõ hoặc có xung đột | Quyền cấp trực tiếp từ một dự án ngoài phạm vi chuyển việc |
+| Keep | Still justified by current duties or approvals | Employee portal access |
+| Add | Needed for new duties and grant conditions met | View payment records in tenant-a |
+| Remove | No longer justified or violates policy after transfer | Edit supplier bank info from old duty |
+| Review | Missing basis, unclear ownership, or conflict exists | Direct grant from a project outside transfer scope |
 
-Quyền thủ công không tự động có nghĩa là được giữ vĩnh viễn. Nó có thể cần chủ sở hữu xác nhận hoặc cần thu hồi theo quy tắc áp dụng.
+Manual permissions do not automatically mean permanent retention. They may require owner confirmation or revocation under applicable rules.
 
-Ngược lại, không xóa mọi quyền không thuộc workflow quản lý chỉ vì workflow không biết nguồn gốc. Cần xử lý chúng qua phạm vi có thẩm quyền và ghi nhận việc chưa giải quyết; đặc biệt không tuyên bố chuyển đổi đã hoàn tất nếu còn quyền cũ bắt buộc phải gỡ.
+Conversely, do not delete every permission outside the managed workflow merely because the workflow does not know its origin. Process them through authorized scopes and track unresolved items; in particular, never declare a transfer complete if mandatory old permissions remain unrevoked.
 
-Một căn cứ giữ quyền nên trả lời được: quyền nào, scope nào, lý do hiện tại, người hoặc policy chịu trách nhiệm và thời hạn nếu có.
+A justification for keeping a permission should answer: which permission, which scope, current reason, accountable person or policy, and expiration if any.
 
-## 7. Lập kế hoạch chênh lệch quyền
+## 7. Planning the permission delta
 
-Với một tập assignment đã được kiểm kê đầy đủ và cùng nằm trong phạm vi quản lý, có thể mô tả:
-
-```text
-Giữ = hiện có giao với mong muốn.
-Gỡ = hiện có trừ mong muốn.
-Thêm = mong muốn trừ hiện có.
-```
-
-Công thức chỉ có ý nghĩa khi hai tập cùng mô hình định danh và scope. Nó không tự suy ra mong muốn, không thay phê duyệt và không chứng minh đã nhìn thấy mọi quyền.
-
-Một assignment cần đủ thông tin để phân biệt quyền:
+For a fully inventoried set of assignments within the same managed scope, we can express:
 
 ```text
-Chủ thể + ứng dụng đích + tenant + entitlement
-+ phạm vi tài nguyên + điều kiện quyền + nguồn cấp
+Keep   = current ∩ desired.
+Remove = current − desired.
+Add    = desired − current.
 ```
 
-Hai quyền có cùng tên nhưng khác tenant hoặc hạn mức không nên bị coi là tương đương.
+This formula is meaningful only when both sets share the same identity and scope model. It does not derive desired state on its own, replace approvals, or prove all permissions were observed.
 
-### 7.1. Minh họa bộ tính chênh lệch bằng Java
+An assignment needs enough fields to distinguish permissions:
+
+```text
+Subject + target application + tenant + entitlement
++ resource scope + permission constraints + grant origin
+```
+
+Two permissions sharing the same name but differing in tenant or limits must not be treated as equivalent.
+
+### 7.1. Java illustration of a diff calculator
 
 ```java
 import java.util.HashSet;
@@ -234,124 +234,124 @@ public final class MoverDiffExample {
 }
 ```
 
-Mẫu giả định dữ liệu đã được kiểm tra và chuẩn hóa. `observedOwned` và `desiredOwned` chỉ chứa assignment thuộc phạm vi mà bộ điều phối được quản lý.
+The sample assumes data has been validated and normalized. `observedOwned` and `desiredOwned` contain only assignments within the scope managed by the orchestrator.
 
-`constraintKey` đại diện cho điều kiện đã được chuẩn hóa trong mô hình mẫu. Trong triển khai thật, điều kiện và hạn mức cần cấu trúc đủ rõ; không dùng một nhãn mơ hồ để bỏ qua sự khác biệt.
+`constraintKey` represents normalized constraints in the sample model. In real implementations, conditions and limits need sufficiently clear structure; do not use a vague label to gloss over differences.
 
-Hàm không gọi ứng dụng đích và không quyết định thứ tự thực hiện. Nó cũng không xét xung đột trách nhiệm, thời điểm có hiệu lực hoặc quyền qua quan hệ tài nguyên. Những việc đó nằm ở các bước khác của mover.
+The function does not call target applications or decide execution ordering. Nor does it evaluate separation-of-duties conflicts, effective timing, or access via resource relationships. Those belong to other steps of mover.
 
-### 7.2. Gỡ một nguồn cấp chưa chắc gỡ quyền hiệu lực
+### 7.2. Removing one grant source may not remove effective access
 
-Lan có quyền đọc báo cáo qua cả nhóm phòng ban và một phê duyệt kiểm toán độc lập. Khi nguồn cấp theo phòng ban bị gỡ, quyền đọc vẫn có thể tồn tại hợp lệ qua phê duyệt kiểm toán.
+Lan holds report-reading rights through both a department group and an independent audit approval. When the department-based grant is removed, read access may still validly persist via the audit approval.
 
-Ngược lại, nếu mục tiêu yêu cầu Lan không còn quyền sửa nhà cung cấp, chỉ gỡ một nhóm chưa đủ khi một vai trò trực tiếp khác vẫn cấp cùng khả năng.
+Conversely, if the goal requires Lan to lose supplier-editing rights, removing one group is not enough when another direct role still provides the same capability.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Assignment:** bản ghi cấp quyền từ một căn cứ cụ thể.
-- **Quyền hiệu lực:** kết quả cuối cùng sau khi xét các đường cấp, điều kiện và policy.
+- **Assignment:** a grant record tied to a specific basis.
+- **Effective access:** the final outcome after evaluating all grant paths, conditions, and policies.
 
-Một hệ thống đích có thể không lưu nguồn cấp chi tiết. Khi đó, bộ quản trị cần sổ liên kết phù hợp và cách tính kết quả tổng hợp trước khi thêm hoặc gỡ quyền ở đích. Không xóa một membership còn được căn cứ khác yêu cầu chỉ vì một nguồn đã hết hạn.
+A target system might not store granular grant origins. In that case, the governance layer needs a proper link ledger and aggregation logic before adding or removing permissions at the target. Do not delete a membership still required by another basis just because one source expired.
 
-### 7.3. ABAC không luôn biểu diễn thành một danh sách assignment hữu hạn
+### 7.3. ABAC cannot always be expressed as a finite assignment list
 
-Nếu quyền phụ thuộc vào thuộc tính người dùng và tài nguyên tại thời điểm yêu cầu, thay đổi department có thể làm nhiều quyết định thay đổi mà không tạo tác vụ gỡ từng quyền.
+If access depends on user and resource attributes at request time, changing `department` can alter many authorization decisions without generating per-permission removal jobs.
 
-NIST mô tả ABAC là việc đánh giá thuộc tính của chủ thể, đối tượng, thao tác và có thể cả môi trường theo policy. Vì vậy, mover cần xem cả tác động của dữ liệu làm đầu vào cho policy, không chỉ các grant tĩnh. [NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final)
+NIST describes ABAC as evaluating attributes of subjects, objects, operations, and potentially the environment against policies. Therefore, mover must consider the impact on data serving as policy inputs, not only static grants. [NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final)
 
-## 8. Kiểm tra xung đột và xác nhận căn cứ cấp quyền
+## 8. Conflict checking and verifying grant bases
 
-Một kế hoạch thêm quyền mới có thể hợp lệ khi xét riêng nhưng tạo xung đột với quyền cũ.
+A plan to add new permissions may be valid in isolation yet create a conflict with old permissions.
 
-Ví dụ policy của doanh nghiệp:
+Example enterprise policy:
 
 ```text
-Một chủ thể không được đồng thời:
-  sửa thông tin ngân hàng nhà cung cấp
-  và phê duyệt thanh toán cho phạm vi liên quan.
+A subject must not simultaneously:
+  edit supplier bank details
+  and approve payments for the related scope.
 ```
 
-Đây là ví dụ về separation of duties, tức tách biệt trách nhiệm. Cần kiểm tra tổ hợp quyền hiệu lực, bao gồm quyền gián tiếp hoặc được cấp ở nhiều ứng dụng.
+This is an example of separation of duties. Effective permission combinations must be checked, including indirect permissions or grants spanning multiple applications.
 
-### 8.1. Người quản lý mới không nhất thiết sở hữu mọi tài nguyên
+### 8.1. The new manager does not necessarily own all resources
 
-Người quản lý mới có thể xác nhận nhu cầu công việc nhưng chưa có thẩm quyền cấp quyền tới hệ thống tài chính hoặc dữ liệu của một đơn vị khác.
+The new manager may confirm a business need without having authority to grant access to finance systems or another unit's data.
 
-Quy trình cần xác định vai trò của người quản lý, chủ sở hữu ứng dụng, chủ sở hữu dữ liệu và policy tự động. Quyền chuẩn có thể được cấp theo quy tắc; quyền nhạy cảm có thể cần bước xem xét riêng.
+The process must define the roles of managers, application owners, data owners, and automated policies. Standard permissions may be granted by rule; sensitive permissions may require a separate review step.
 
-Không biến mọi mover thành một chuỗi phê duyệt thủ công nếu policy đã đủ rõ. Cũng không bỏ qua căn cứ cho quyền đặc biệt chỉ vì nguồn sự kiện là hệ thống nhân sự.
+Do not turn every mover into a chain of manual approvals if policies are already clear. Neither should you skip justification for special permissions merely because the event originated from HR.
 
-### 8.2. Phê duyệt gắn với nội dung và thời điểm
+### 8.2. Approvals bind to content and timing
 
-Một phê duyệt nên nêu được quyền, scope, điều kiện và kế hoạch được chấp nhận. Nếu kế hoạch thay đổi đáng kể, không dùng lại phê duyệt cũ như thể nội dung vẫn giống nhau.
+An approval should specify the permissions, scope, conditions, and accepted plan. If the plan changes significantly, do not reuse an old approval as if the content remained identical.
 
-Ví dụ, người quản lý duyệt quyền đọc trong tenant-a không có nghĩa duyệt quyền phê duyệt trên toàn nền tảng. Một sự kiện sửa tenant hoặc vai trò cần được đánh giá lại theo phạm vi ảnh hưởng.
+For example, a manager approving read access in `tenant-a` does not mean approving platform-wide approval rights. An event changing tenant or role must be re-evaluated according to its impacted scope.
 
-### 8.3. Ngoại lệ chuyển tiếp phải được quản lý
+### 8.3. Transition exceptions must be governed
 
-Lan có thể cần quyền đọc hồ sơ cũ trong vài ngày để bàn giao. Ngoại lệ cần có:
+Lan may need read access to old records for a few days for handover. An exception requires:
 
-- Nhu cầu và tài nguyên cụ thể.
-- Mức quyền tối thiểu cho bàn giao.
-- Người hoặc policy có thẩm quyền chấp thuận.
-- Thời điểm bắt đầu và kết thúc.
-- Cơ chế hết hạn hoặc thu hồi có thể kiểm chứng.
-- Kiểm tra không tạo tổ hợp quyền bị cấm.
+- Specific need and resources.
+- Minimum permission level needed for handover.
+- Authorized person or policy granting approval.
+- Start and end timestamps.
+- Verifiable expiration or revocation mechanism.
+- Verification that no prohibited permission combination is created.
 
-Ghi một ngày hết hạn vào ticket không tự làm quyền biến mất. Cần tác vụ hoặc cơ chế đích thực sự thực thi điều kiện.
+Writing an expiration date into a ticket does not make permissions vanish on its own. An actual task or target mechanism must enforce the condition.
 
-## 9. Chọn thứ tự cấp và thu hồi
+## 9. Choosing the order of granting and revoking
 
-Không có một thứ tự đúng cho mọi thay đổi. Cần xét đồng thời nguy cơ quyền chồng lấn và khả năng gián đoạn công việc.
+There is no single correct order for every change. Both overlapping-privilege risk and work-disruption risk must be weighed together.
 
-| Chiến lược | Có thể phù hợp khi | Điều phải kiểm soát |
+| Strategy | Potentially suitable when | What must be controlled |
 | --- | --- | --- |
-| Gỡ trước, xác nhận rồi cấp | Không được có tổ hợp cũ–mới hoặc quyền cũ đã hết căn cứ | Khoảng tạm thiếu quyền và tác vụ khôi phục phù hợp |
-| Cấp trước rồi gỡ | Có thể chấp nhận chồng lấn được phê duyệt | Thời hạn chồng lấn và xác nhận gỡ thật |
-| Chuyển theo nhóm phụ thuộc | Các quyền cần được điều phối theo từng ứng dụng hoặc chức năng | Trạng thái giữa chừng và điều kiện mở chức năng |
-| Quyền bàn giao giới hạn | Chỉ cần một phần quyền cũ trong thời gian ngắn | Scope, mức quyền, hết hạn và xung đột |
+| Revoke first, verify, then grant | Old–new combination is prohibited or old access lost its basis | Temporary access gap and appropriate recovery tasks |
+| Grant first, then revoke | Approved overlap is acceptable | Overlap duration and confirmation of actual revocation |
+| Transition by dependency group | Permissions must be coordinated per application or function | Intermediate states and conditions to enable functions |
+| Scoped handover access | Only a subset of old access is needed briefly | Scope, privilege level, expiration, and conflicts |
 
-### 9.1. Ví dụ bắt buộc gỡ trước
+### 9.1. Mandatory revoke-first example
 
-Nếu Lan không được đồng thời sửa thông tin ngân hàng nhà cung cấp và phê duyệt thanh toán, workflow phải xác nhận quyền sửa cũ không còn hiệu lực trước khi mở quyền phê duyệt mới.
+If Lan must not simultaneously edit supplier bank details and approve payments, the workflow must verify that the old edit permission is no longer effective before enabling the new approval permission.
 
-Một phản hồi “đã nhận yêu cầu gỡ nhóm” chưa đủ cho điều kiện này. Có thể còn quyền trực tiếp hoặc phiên ứng dụng giữ vai trò cũ.
+A response saying "group removal request accepted" is insufficient for this condition. Direct roles or application sessions holding the old role might still exist.
 
-Nếu hệ thống cũ lỗi, quyền mới tạo xung đột không nên tự được cấp chỉ để workflow có nhãn hoàn tất. Cần trạng thái chờ xử lý và đường giải quyết theo policy.
+If the legacy system fails, the conflicting new permission must not be granted automatically just so the workflow gets labeled complete. Keep a pending state and follow a policy-defined resolution path.
 
-### 9.2. Không đổi nguồn chuẩn thành dữ liệu sai để điều khiển cutover
+### 9.2. Do not falsify authoritative source data to control cutover
 
-Một số policy động đọc department trực tiếp. Nếu thay thuộc tính có tác động ngay, kế hoạch phải tính đến điều đó.
+Some dynamic policies read `department` directly. If changing that attribute takes immediate effect, the plan must account for it.
 
-Có thể cần mô hình trạng thái chuẩn bị và trạng thái có hiệu lực, hoặc một kiểm soát tạm thời tại điểm thực thi theo thiết kế. Không tự ghi sai department ở nguồn nhân sự chỉ để trì hoãn một ứng dụng mà không có quy trình sở hữu dữ liệu phù hợp.
+A preparation-versus-effective state model or a temporary enforcement-point control by design may be needed. Do not deliberately record the wrong department in HR just to delay one application without proper data-ownership governance.
 
-### 9.3. Quyền sẵn sàng và quyền đang hiệu lực khác nhau
+### 9.3. Prepared permissions differ from effective permissions
 
-Hệ thống có thể chuẩn bị tài khoản hoặc cấu hình nhưng giữ quyền chưa hiệu lực cho đến mốc chuyển đổi. Cần biết công cụ có hỗ trợ cách này không.
+Systems may prepare accounts or configurations while keeping permissions inactive until the cutover mark. Know whether the tools actually support this.
 
-Không coi một field `pending` trong workflow là bằng chứng quyền ở đích chưa hoạt động. Phải kiểm tra trạng thái mà dịch vụ đích thực sự thực thi.
+Do not treat a `pending` field in a workflow as proof that target permissions are inactive. Check the state actually enforced by the target service.
 
-## 10. Workflow và trạng thái từng đích
+## 10. Workflow and per-target state
 
-Một luồng tổng quát:
+A general flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận thay đổi từ nguồn được chấp thuận"] --> B["Liên kết chủ thể và kiểm tra phiên bản"]
-    B --> C["Kiểm kê quyền và quan hệ hiện tại"]
-    C --> D["Tính trạng thái mong muốn và chênh lệch"]
-    D --> E["Kiểm tra xung đột, căn cứ và lịch hiệu lực"]
-    E --> F["Thực hiện theo thứ tự đã chọn"]
-    F --> G["Đọc lại, kiểm tra quyền hiệu lực"]
-    G --> H["Hoàn tất phạm vi hoặc giữ trạng thái cần xử lý"]
+    A["Receive change from approved source"] --> B["Link subject and check version"]
+    B --> C["Inventory current permissions and relationships"]
+    C --> D["Compute desired state and delta"]
+    D --> E["Check conflicts, basis, and effective schedule"]
+    E --> F["Execute in selected order"]
+    F --> G["Read back and verify effective access"]
+    G --> H["Complete scope or hold in action-required state"]
 ```
 
-Một bộ trạng thái nội bộ minh họa:
+An illustrative internal state set:
 
 ```text
 RECEIVED -> PLANNED -> READY -> APPLYING -> VERIFYING -> COMPLETED
 
-Các nhánh cần quản lý:
+Branches to manage:
   WAITING_FOR_EFFECTIVE_TIME
   REVIEW_REQUIRED
   RETRY_REQUIRED
@@ -360,9 +360,9 @@ Các nhánh cần quản lý:
   CANCELLED
 ```
 
-Tên trạng thái là quy ước mẫu, không phải chuẩn chung. Cần định nghĩa điều kiện của từng trạng thái thay vì chỉ hiển thị nhãn.
+State names are sample conventions, not a universal standard. Define exact conditions for each state rather than merely displaying labels.
 
-Một bản ghi theo đích có thể là:
+A per-target record might look like:
 
 ```json
 {
@@ -378,338 +378,338 @@ Một bản ghi theo đích có thể là:
 }
 ```
 
-Mẫu này cho thấy quyết định gỡ đã có nhưng quyền thực tế chưa đạt mục tiêu. Không nên báo mover hoàn tất trên toàn hệ thống khi một điều kiện bắt buộc còn ở trạng thái này.
+This sample shows the removal decision exists, but the actual permission has not yet reached the target state. Mover should not be reported complete system-wide while a mandatory condition remains in this state.
 
-### 10.1. SCIM là một cơ chế cập nhật, không phải giao dịch toàn tổ chức
+### 10.1. SCIM is an update mechanism, not an organization-wide transaction
 
-Một connector có thể dùng SCIM để cập nhật thuộc tính hoặc membership. RFC 7644 quy định tính nguyên tử của một yêu cầu PATCH trên tài nguyên tương ứng; điều đó không biến nhiều yêu cầu tới nhiều ứng dụng thành một giao dịch duy nhất. [IETF — RFC 7644, mục 3.5.2](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.5.2)
+A connector may use SCIM to update attributes or memberships. RFC 7644 specifies atomicity for a single PATCH request on the corresponding resource; that does not turn multiple requests across multiple applications into a single distributed transaction. [IETF — RFC 7644, section 3.5.2](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.5.2)
 
-Nếu đích hỗ trợ versioning, có thể dùng cơ chế điều kiện như If-Match để tránh ghi đè một phiên bản đã thay đổi. Khi điều kiện không còn khớp, cần đọc lại và đánh giá lại thay vì ép ghi theo kế hoạch cũ. [IETF — RFC 7644, mục 3.14](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.14)
+If the target supports versioning, conditional mechanisms like `If-Match` can prevent overwriting a changed version. When the condition no longer matches, read back and re-evaluate instead of forcing writes under an outdated plan. [IETF — RFC 7644, section 3.14](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.14)
 
-Cách sửa membership phải theo schema và khả năng thực tế của đích. Không tự coi mọi field nhóm trên hồ sơ người dùng là một field được phép ghi.
+Membership updates must follow the target's actual schema and capabilities. Do not assume every group field on a user profile is writable.
 
-## 11. Xử lý lặp, lỗi một phần và thay đổi đồng thời
+## 11. Handling duplicates, partial errors, and concurrent changes
 
-### 11.1. Sự kiện hoặc yêu cầu có thể đến nhiều lần
+### 11.1. Events or requests may arrive multiple times
 
-Cùng một sự kiện được gửi lại không nên làm tạo nhiều tài khoản hoặc nhiều grant không cần thiết. Cần giữ khóa tương quan của thay đổi và kiểm tra trạng thái thực tế.
+Re-delivering the same event should not create duplicate accounts or unnecessary grants. Maintain correlation keys for the change and verify actual state.
 
-Khóa xử lý lặp phải phù hợp với thao tác, đích, chủ thể và phiên bản kế hoạch. Chỉ dùng một mã user cho mọi lần mover có thể khiến một thay đổi mới bị coi nhầm là lần lặp của thay đổi cũ.
+Deduplication keys must fit the operation, target, subject, and plan version. Using only a user ID for all movers can cause a new change to be mistaken for a duplicate of an old one.
 
-### 11.2. Timeout không chứng minh thao tác thất bại tại đích
+### 11.2. Timeouts do not prove target failure
 
-Đích có thể đã gỡ quyền nhưng phản hồi bị mất. Trước khi thử lại một thao tác có thể tạo tác dụng lặp, connector cần đối soát hoặc dùng cơ chế lặp an toàn mà đích hỗ trợ.
+The target may have removed the permission while the response was lost. Before retrying an operation with potential duplicate side effects, the connector must reconcile or use safe retry mechanisms supported by the target.
 
-Không đánh dấu thành công khi chỉ gửi được request. Cũng không tự hoàn tác một bước đã đạt chỉ vì bước sau hết thời gian chờ.
+Do not mark success upon merely sending a request. Neither should you automatically undo an achieved step solely because a subsequent step timed out.
 
-### 11.3. Hoàn tác phải được kiểm tra về quyền
+### 11.3. Rollbacks must pass authorization checks
 
-Một kế hoạch cấp quyền mới thất bại không có nghĩa được phép cấp lại mọi quyền cũ. Một số quyền cũ đã hết căn cứ hoặc sẽ tạo xung đột với phần quyền mới đã có.
+Failure of a new provisioning plan does not permit blindly restoring all old permissions. Some old permissions have lost their basis or would conflict with new permissions already applied.
 
-Hướng xử lý có thể là tiếp tục đạt trạng thái mong muốn, thu hẹp quyền để chờ xử lý hoặc thực hiện một kế hoạch bù được phê duyệt. Không dùng “rollback” như thao tác khôi phục mù toàn bộ quyền trước mover.
+Recovery options include continuing toward desired state, narrowing access while awaiting resolution, or executing an approved compensation plan. Do not treat "rollback" as blindly restoring all pre-mover permissions.
 
-### 11.4. Nguồn đã có thay đổi mới hơn
+### 11.4. The source has a newer change
 
-Lan có thể được điều chuyển lại hoặc quyết định ban đầu bị hủy. Một job chậm phải biết kế hoạch của nó đã bị thay thế.
+Lan might be reassigned again or the initial decision cancelled. A slow job must recognize that its plan has been superseded.
 
-Trước tác vụ nhạy cảm, kiểm tra kế hoạch còn hiện hành, điều kiện chủ thể và trạng thái đích. Nếu có workflow leaver hoặc đình chỉ có hiệu lực, mover không được tự kích hoạt tài khoản để tiếp tục cấp quyền.
+Before sensitive tasks, verify the plan is still current, subject eligibility, and target state. If an active leaver or suspension workflow exists, mover must never re-activate the account to continue granting permissions.
 
-Nếu đích có tác vụ không đồng bộ đang chạy, hủy workflow tại nguồn chưa chắc dừng tác vụ đó. Cần theo dõi và đối soát kết quả của phần đã gửi.
+If the target runs asynchronous tasks, cancelling the source workflow does not necessarily stop them. Track and reconcile outcomes of already-dispatched work.
 
-### 11.5. Không đủ dữ liệu để lập kế hoạch
+### 11.5. Insufficient data to build a plan
 
-Khi kiểm kê lỗi hoặc nguồn policy không khả dụng, cần ghi rõ phần chưa biết. Không dùng một tập quyền rỗng do lỗi để gỡ tất cả, hoặc dùng một tập mong muốn không được xác minh để cấp mới.
+When inventory fails or the policy source is unavailable, explicitly record the unknown portion. Do not use an error-induced empty permission set to revoke everything, or an unverified desired set to grant new permissions.
 
-Có thể tiếp tục những phần độc lập đã có đủ căn cứ nếu thiết kế cho phép, nhưng phải bảo toàn các ràng buộc giữa chúng. Không chia nhỏ xử lý theo cách vô tình bỏ qua xung đột tổng thể.
+Independent parts with sufficient basis may proceed if the design allows, while preserving cross-part constraints. Do not split processing in ways that inadvertently bypass global conflict checks.
 
-## 12. Phiên, token và thông tin xác thực
+## 12. Sessions, tokens, and credentials
 
-Cập nhật nhóm hoặc vai trò có thể chưa làm mọi yêu cầu đang chạy thay đổi quyền ngay. Một token hoặc phiên có thể giữ thông tin được tạo trước khi mover có hiệu lực.
+Updating groups or roles may not immediately alter permissions on in-flight requests. A token or session may hold claims captured before mover took effect.
 
-Cần xác định cho từng đường:
+For each path, determine:
 
-- Quyền được đọc trực tiếp hay sao chép vào phiên.
-- Token có được kiểm tra trạng thái hiện hành không.
-- Cache quyền được làm mới hoặc vô hiệu hóa thế nào.
-- Phiên đặc quyền, kết nối DB hoặc phiên quản trị dài được xử lý ra sao.
-- Thông tin xác thực độc lập nào cần thu hồi hoặc chuyển quản lý.
+- Are permissions read live or copied into the session?
+- Are tokens checked against current state?
+- How are permission caches refreshed or invalidated?
+- How are privileged sessions, DB connections, or long-lived admin sessions handled?
+- Which standalone credentials must be revoked or transferred?
 
-RFC 7009 mô tả cơ chế thu hồi token OAuth; ảnh hưởng tới token liên quan phụ thuộc chính sách và hỗ trợ của authorization server. Cập nhật nhóm không tự gọi cơ chế này hoặc bảo đảm mọi resource server đã biết thay đổi. [IETF — RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html)
+RFC 7009 describes OAuth token revocation; its effect on related tokens depends on authorization server policy and support. Updating groups does not automatically invoke this mechanism or ensure every resource server knows about the change. [IETF — RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html)
 
-Introspection là một cơ chế để resource server truy vấn trạng thái và thông tin token trong các triển khai sử dụng nó. Nó không phải khả năng phải có trong mọi ứng dụng; cache kết quả cũng cần được tính vào độ trễ thu hồi. [IETF — RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html)
+Introspection allows resource servers to query token state and metadata in deployments using it. It is not guaranteed to exist in every application; cached introspection results must also be factored into revocation latency. [IETF — RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html)
 
-### 12.1. Thông tin xác thực dùng chung hoặc đã biết
+### 12.1. Shared or previously known credentials
 
-Nếu người chuyển vai trò từng biết một bí mật dùng chung, chỉ gỡ tên họ khỏi danh sách chủ sở hữu chưa làm bí mật đó ngừng sử dụng được.
+If a role-changer previously knew a shared secret, merely removing their name from the owner list does not stop that secret from being usable.
 
-Tùy trường hợp có thể cần luân chuyển, thu hồi hoặc chuyển sang danh tính riêng. Phải phối hợp với các dịch vụ đang dùng để giữ khả dụng theo kế hoạch.
+Depending on the case, rotate, revoke, or migrate to individual identities. Coordinate with active consumers to preserve planned availability.
 
-Không luân chuyển mọi bí mật của toàn tổ chức cho mọi mover. Cần xác định thông tin nào thuộc phạm vi truy cập đã mất và cơ chế nào thực sự ngăn chủ thể tiếp tục sử dụng.
+Do not rotate every secret across the entire organization for every mover. Identify which credentials fall within lost access scopes and which mechanisms genuinely block continued use.
 
-### 12.2. Kiểm tra trên cả phiên cũ và phiên mới
+### 12.2. Verify against both old and new sessions
 
-Một phép thử đăng nhập mới không đủ để chứng minh phiên cũ đã mất quyền. Với các thao tác nhạy cảm, cần kiểm tra đường truy cập mà người dùng thực sự có trước thời điểm chuyển đổi.
+A new sign-in test does not prove an old session lost access. For sensitive operations, verify the access paths the user actually held prior to the transition.
 
-Mục tiêu thu hồi phải đo từ mốc được định nghĩa tới lúc các đường bắt buộc đã đạt trạng thái mong muốn, không chỉ tới lúc request cập nhật membership được chấp nhận.
+Revocation targets must be measured from the defined cutoff until mandatory paths reach desired state, not merely until a membership update request is accepted.
 
-## 13. Ví dụ xuyên suốt: từ mua hàng sang kiểm soát thanh toán
+## 13. End-to-end example: from purchasing to payment control
 
-Lan đang làm việc trong tenant-a. Tại ngày chuyển vai trò, hệ thống quan sát được những quyền sau:
+Lan works in `tenant-a`. On the role-change date, the system observes the following permissions:
 
-| Quyền hiện có | Căn cứ | Quyết định trong ví dụ |
+| Current permission | Basis | Decision in example |
 | --- | --- | --- |
-| Đọc cổng nhân viên | Quyền cơ bản của nhân viên | Giữ |
-| Tạo đề nghị mua hàng cho đơn vị cũ | Nhiệm vụ mua hàng | Gỡ theo thời điểm chuyển |
-| Sửa thông tin ngân hàng nhà cung cấp | Nhóm nghiệp vụ cũ | Gỡ và xác minh trước khi mở quyền phê duyệt |
-| Đọc hồ sơ kiểm toán quý | Phê duyệt độc lập còn hiệu lực | Xem lại scope và hạn dùng, không tự gỡ chỉ vì đổi phòng |
-| Đọc báo cáo một dự án đã kết thúc | Cấp trực tiếp nhưng chưa có căn cứ hiện hành | Đưa vào xử lý xem xét |
-| Phê duyệt thanh toán | Chưa có | Cấp sau khi đủ điều kiện và không còn xung đột |
+| Read employee portal | Baseline employee permission | Keep |
+| Create purchase requests for old unit | Purchasing duty | Remove at transition time |
+| Edit supplier bank details | Old business group | Remove and verify before opening approval rights |
+| Read quarterly audit records | Still-valid independent approval | Review scope and expiration; do not auto-remove solely due to team move |
+| Read reports for a closed project | Direct grant without current basis | Send to review |
+| Approve payments | Not yet held | Grant after preconditions met and conflicts cleared |
 
-Các quyền và quyết định trên là dữ liệu minh họa cho policy của một doanh nghiệp giả định.
+These permissions and decisions are illustrative data for a hypothetical enterprise policy.
 
-### 13.1. Chuẩn bị
+### 13.1. Preparation
 
-Nguồn có thẩm quyền xác nhận Lan chuyển công việc từ 09:00 ngày có hiệu lực. Bộ điều phối xác định đúng principal và quan hệ, đọc quyền hiện tại ở các đích và tạo phiên bản kế hoạch.
+An authoritative source confirms Lan transfers effective at 09:00. The orchestrator identifies the right principal and relationship, reads current target permissions, and creates a plan version.
 
-Chủ sở hữu quy trình thanh toán xác nhận phạm vi mới. Khoản phê duyệt kiểm toán được xét theo căn cứ riêng; không mặc định mọi quyền theo dự án cũ đều thuộc nhiệm vụ mua hàng.
+The payment process owner confirms the new scope. The audit approval is evaluated on its own basis; do not assume all old project permissions belong to purchasing duties.
 
-Kế hoạch yêu cầu Lan không được đồng thời sửa thông tin ngân hàng nhà cung cấp và phê duyệt thanh toán trong phạm vi liên quan.
+The plan requires that Lan cannot simultaneously edit supplier bank details and approve payments within the related scope.
 
-### 13.2. Đến thời điểm chuyển
+### 13.2. At transition time
 
-Bộ điều phối kiểm tra quyết định vẫn còn hiệu lực và Lan chưa bị đình chỉ hoặc kết thúc quan hệ. Nó gửi thao tác gỡ quyền mua hàng theo thứ tự đã lập.
+The orchestrator verifies the decision remains valid and Lan is neither suspended nor terminated. It dispatches purchasing permission removal in the planned sequence.
 
-Hệ thống mua hàng xác nhận quyền tạo đề nghị đã mất. Nhưng hệ thống nhà cung cấp đang lỗi, nên quyền sửa thông tin ngân hàng chưa được xác minh là đã gỡ.
+The purchasing system confirms request-creation access is gone. However, the supplier system errors out, so bank-detail edit removal is not yet verified.
 
-Trạng thái đúng là chuyển đổi chưa hoàn tất đối với điều kiện bắt buộc đó. Quyền phê duyệt tạo xung đột vẫn chưa được mở.
+The correct state is incomplete transition for that mandatory condition. The conflicting approval permission remains withheld.
 
-### 13.3. Đích khôi phục hoạt động
+### 13.3. Target recovers
 
-Connector đọc lại và phát hiện thao tác gỡ thực ra đã thành công trước khi mất phản hồi. Nó xác nhận quyền hiệu lực, kiểm tra các đường cấp khác và tiếp tục phần kế hoạch còn hiện hành.
+The connector reads back and discovers the removal actually succeeded before the response was lost. It verifies effective access, checks other grant paths, and proceeds with the still-current remainder of the plan.
 
-Nếu quyền vẫn tồn tại do một vai trò trực tiếp, workflow không được coi mục tiêu đã đạt chỉ vì membership nhóm cũ đã mất. Cần giải quyết vai trò đó trong phạm vi có thẩm quyền.
+If the permission still persists via a direct role, the workflow must not treat the goal as met merely because the old group membership is gone. Resolve that direct role within authorized scope.
 
-### 13.4. Cấp quyền mới
+### 13.4. Granting new permissions
 
-Sau khi điều kiện xung đột được xử lý, hệ thống cấp quyền mới theo scope và điều kiện được duyệt. Kiểm tra ở ứng dụng xác nhận Lan có thể thực hiện thao tác phù hợp nhưng không được vượt tenant hoặc hạn mức.
+Once conflict conditions are cleared, the system grants new permissions per approved scope and constraints. Application checks confirm Lan can perform appropriate actions without crossing tenants or limits.
 
-Nếu kế hoạch chỉ cấp khả năng đề nghị phê duyệt, không kiểm tra bằng một thao tác thanh toán thật ngoài phạm vi diễn tập. Dữ liệu và cách kiểm tra phải được thiết kế để tránh tác động nghiệp vụ ngoài ý định.
+If the plan only grants approval-request capabilities, do not test using a real payment outside rehearsal scope. Test data and methods must avoid unintended business side effects.
 
-### 13.5. Hoàn tất
+### 13.5. Completion
 
-Workflow ghi nhận kết quả từng đích, các quyền giữ theo căn cứ riêng, phần quyền đã thu hồi và những quyết định xem xét đã được giải quyết theo tiêu chí hoàn tất.
+The workflow records per-target outcomes, permissions kept under separate bases, revoked permissions, and resolved review items against completion criteria.
 
-Nếu còn ngoại lệ bàn giao hợp lệ, báo cáo phải chỉ rõ nó và cơ chế quản lý tới hạn. Không che ngoại lệ trong một nhãn “đã gỡ mọi quyền cũ”.
+If a valid handover exception remains, reports must state it explicitly alongside its expiration enforcement. Never hide an exception under an "all old permissions removed" label.
 
-## 14. Bàn giao tài nguyên, nhiệm vụ và danh tính workload
+## 14. Handing over resources, tasks, and workload identities
 
-Mover không chỉ liên quan danh sách quyền của một người. Người đó có thể đang là chủ sở hữu hoặc người chịu trách nhiệm cho các đối tượng khác.
+Mover does not involve only one person's permission list. That person may be the owner or accountable party for other objects.
 
-Ví dụ:
+Examples:
 
-- Chủ sở hữu nhóm hoặc access package.
-- Người phê duyệt yêu cầu đang chờ.
-- Chủ sở hữu ứng dụng tích hợp.
-- Người chịu trách nhiệm service account.
-- Chủ sở hữu repository, dashboard hoặc tác vụ định kỳ.
-- Người nhận cảnh báo và yêu cầu gia hạn quyền.
+- Owner of a group or access package.
+- Approver for pending requests.
+- Owner of an integration application.
+- Accountable party for a service account.
+- Owner of a repository, dashboard, or scheduled job.
+- Recipient of alerts and access renewal prompts.
 
-Nếu chỉ gỡ quyền mà không chuyển trách nhiệm, tổ chức có thể để lại tài nguyên không có người quản lý hoặc quy trình phê duyệt bị kẹt.
+Removing permissions without transferring responsibilities can leave unmanaged resources or stalled approval queues.
 
-### 14.1. Chuyển trách nhiệm không tự chuyển mọi quyền cá nhân
+### 14.1. Transferring responsibility does not transfer all personal permissions
 
-Người tiếp nhận một dự án cần được cấp quyền theo căn cứ và phạm vi phù hợp. Không sao chép toàn bộ quyền của người chuyển đi sang người mới như một cách bàn giao nhanh.
+The person taking over a project must be granted permissions under appropriate bases and scope. Do not copy all permissions of the departing person to the incoming one as a shortcut handover.
 
-Cũng không dùng chung tài khoản cá nhân hoặc bàn giao mật khẩu của người cũ. Việc duy trì lịch sử và ownership cần cơ chế quản trị, không làm mất trách nhiệm của từng danh tính.
+Nor should personal accounts be shared or old passwords handed over. Maintaining history and ownership requires governance mechanisms, not eroding individual identity accountability.
 
-### 14.2. Workload có vòng đời riêng
+### 14.2. Workloads have their own lifecycles
 
-Lan chuyển nhóm không có nghĩa dịch vụ do Lan từng quản lý phải ngừng hoạt động. Cần chuyển trách nhiệm cho người hoặc nhóm phù hợp, xem lại quyền quản trị của Lan và các bí mật Lan từng có khả năng sử dụng.
+Lan changing teams does not mean services Lan managed must stop running. Transfer responsibility to an appropriate person or group, review Lan's admin access, and check secrets Lan could previously use.
 
-Nếu chính workload thay môi trường, phạm vi hoặc chủ sở hữu, có thể cần một quy trình điều chỉnh quyền tương tự về nguyên tắc. Nhưng nguồn bằng chứng và cách xác thực workload khác với một sự kiện điều chuyển nhân sự.
+If a workload itself changes environment, scope, or owner, a principled access-adjustment process may apply. However, evidence sources and authentication methods for workloads differ from HR transfer events.
 
-### 14.3. Dữ liệu nghiệp vụ không tự bị xóa
+### 14.3. Business data is not automatically deleted
 
-Thu hồi quyền của người chuyển vai trò không đồng nghĩa xóa các giao dịch, tài liệu hay lịch sử mà người đó tạo. Cần chính sách giữ dữ liệu và quản lý tài nguyên riêng.
+Revoking permissions of a role-changer does not mean deleting transactions, documents, or history they created. Separate data retention and resource management policies are needed.
 
-Việc chuyển quyền sở hữu cần giữ lịch sử đúng người thực hiện; không sửa tác giả của giao dịch cũ chỉ để thể hiện người đang tiếp quản công việc.
+Ownership transfers must preserve accurate historical attribution; do not rewrite the author of past transactions simply to reflect who took over the work.
 
-## 15. Các biến thể của mover
+## 15. Mover variants
 
-### 15.1. Kiêm nhiệm nhiều vai trò
+### 15.1. Holding multiple concurrent roles
 
-Một người có thể cùng lúc có hai nhiệm vụ hợp lệ. Khi một nhiệm vụ kết thúc, chỉ những quyền mất căn cứ mới được gỡ; quyền dùng chung còn được nhiệm vụ khác yêu cầu có thể được giữ.
+One person may hold two valid assignments simultaneously. When one assignment ends, only permissions losing their basis are removed; shared permissions still required by the other assignment may be kept.
 
-Cần quản lý căn cứ của từng assignment hoặc một mô hình tổng hợp tương đương. Nếu chỉ có một nhãn role duy nhất trên user, hệ thống có thể không biểu diễn đủ nhiều quan hệ đồng thời.
+Maintain grant bases per assignment or an equivalent aggregation model. A single role label on a user may be insufficient to represent multiple simultaneous relationships.
 
-Dù hai nhiệm vụ đều được chấp thuận, tổ hợp quyền vẫn phải vượt qua kiểm tra xung đột.
+Even when both assignments are approved, the combined permission set must still pass conflict checks.
 
-### 15.2. Điều chuyển tạm thời
+### 15.2. Temporary reassignments
 
-Quyền tạm cần có mốc kết thúc và cơ chế xử lý khi nhiệm vụ kéo dài hoặc bị hủy. Sau khi hết hạn, không mặc định quay về mọi quyền trước đó.
+Temporary permissions need end timestamps and handling rules if extended or cancelled. Upon expiration, do not blindly revert to all prior permissions.
 
-Trạng thái công việc có thể đã đổi trong thời gian tạm nhiệm. Khi kết thúc, cần tính lại trạng thái mong muốn theo dữ liệu và policy hiện hành thay vì phát lại một snapshot quyền cũ.
+Work status may have changed during the temporary assignment. When it ends, recompute desired state from current data and policy rather than replaying an old permission snapshot.
 
-### 15.3. Chuyển tenant hoặc đơn vị pháp nhân
+### 15.3. Changing tenants or legal entities
 
-Ranh giới này có thể yêu cầu quy trình mạnh hơn đổi nhóm trong cùng tenant. Cần xem lại tài khoản, liên kết, quyền dữ liệu và trách nhiệm của từng miền.
+This boundary may require stricter workflows than changing teams within one tenant. Review accounts, links, data permissions, and responsibilities across each domain.
 
-Không chuyển quyền và dữ liệu liên tenant chỉ vì cùng một con người. Một principal có thể cần các quan hệ độc lập hoặc một quy trình di chuyển được quản lý.
+Do not transfer cross-tenant permissions and data solely because it is the same human. One principal may require independent relationships or a governed migration workflow.
 
-### 15.4. Chuyển từ nhà thầu sang nhân viên
+### 15.4. Converting from contractor to employee
 
-Cần xác minh đó là cùng người, quan hệ cũ và mới có hiệu lực thế nào, tài khoản nào được giữ hoặc ngừng. Không tự giữ toàn bộ quyền nhà thầu như quyền cơ bản của nhân viên mới.
+Verify it is the same person, how old and new relationships take effect, and which accounts are kept or retired. Do not automatically retain all contractor permissions as baseline employee access.
 
-Nếu phải tạo tài khoản khác theo policy, cần bảo toàn liên kết hợp lệ và xử lý tài khoản cũ. Không nối tự động bằng tên hoặc email trùng rồi trao quyền đã có.
+If policy requires creating a different account, preserve valid links and handle the old account. Do not auto-connect via matching name or email and carry over existing access.
 
-## 16. Bằng chứng hoàn tất và đo lường
+## 16. Completion evidence and measurement
 
-Một workflow đã chạy hết danh sách tác vụ chưa chắc đã đạt trạng thái quyền mong muốn. Cần tiêu chí hoàn tất theo kết quả.
+A workflow finishing its task list has not necessarily achieved the desired permission state. Outcome-based completion criteria are needed.
 
-Một phạm vi có thể được coi là hoàn tất khi:
+A scope may be considered complete when:
 
-1. Quyết định chuyển đổi hiện hành được xác định đúng.
-2. Các thay đổi bắt buộc đã được xác nhận tại đích.
-3. Những quyền cũ phải thu hồi không còn hiệu lực trên các đường đã định.
-4. Quyền mới đáp ứng scope và điều kiện được cấp.
-5. Xung đột và các mục xem xét được giải quyết theo policy.
-6. Ngoại lệ hợp lệ được ghi nhận và có vòng đời thực thi.
-7. Trách nhiệm tài nguyên thuộc phạm vi bàn giao đã được xử lý.
+1. The current transition decision is accurately identified.
+2. Mandatory changes are confirmed at targets.
+3. Old permissions requiring revocation are no longer effective on defined paths.
+4. New permissions meet granted scope and constraints.
+5. Conflicts and review items are resolved per policy.
+6. Valid exceptions are recorded with enforced lifecycles.
+7. Handover-scoped resource responsibilities are addressed.
 
-### 16.1. Các mốc thời gian cần phân biệt
+### 16.1. Timestamps to distinguish
 
 ```text
-Thời điểm nguồn ghi nhận thay đổi
-Thời điểm IAM nhận thay đổi
-Thời điểm nghiệp vụ có hiệu lực
-Thời điểm gửi yêu cầu tới đích
-Thời điểm đích xác nhận trạng thái
-Thời điểm các đường truy cập bắt buộc đạt mục tiêu
+Time source recorded the change
+Time IAM received the change
+Business effective time
+Time request was sent to target
+Time target confirmed state
+Time mandatory access paths reached target state
 ```
 
-Độ trễ nghiệp vụ cần được tính theo mốc phù hợp. Một kế hoạch nhận trước ngày chuyển một tuần không có nghĩa hệ thống thu hồi chậm một tuần; nhưng thu hồi chỉ xong lâu sau mốc hiệu lực vẫn có thể vi phạm mục tiêu.
+Business latency must be measured against appropriate milestones. Receiving a plan a week before transfer does not mean the system revoked slowly by a week; however, finishing revocation long after effective time may still breach targets.
 
-### 16.2. Nhật ký quyết định
+### 16.2. Decision logs
 
-Thông tin hữu ích gồm:
+Useful fields include:
 
-- ChangeId, planVersion, chủ thể và quan hệ đang thay đổi.
-- Nguồn và phiên bản dữ liệu được sử dụng.
-- Policy hoặc mapping đã tạo trạng thái mong muốn.
-- Các quyền giữ, thêm, gỡ, xem xét và lý do.
-- Người hoặc cơ chế chấp thuận theo phạm vi.
-- Kết quả thao tác và quan sát thực tế tại từng đích.
-- Ngoại lệ, hạn dùng và kết quả thu hồi sau đó.
-- Các lỗi, lần thử lại và kế hoạch đã bị thay thế.
+- `ChangeId`, `planVersion`, subject, and changing relationship.
+- Source and data version used.
+- Policy or mapping that produced the desired state.
+- Kept, added, removed, and reviewed permissions with reasons.
+- Scoped approver or approval mechanism.
+- Operation outcomes and actual observations at each target.
+- Exceptions, expirations, and subsequent revocation results.
+- Errors, retries, and superseded plans.
 
-Không cần ghi mật khẩu, token hoặc toàn bộ hồ sơ nhân sự vào mỗi sự kiện. Dữ liệu phục vụ audit vẫn phải được giới hạn và quản lý quyền đọc.
+Passwords, tokens, or complete HR profiles need not be logged in every event. Audit data must still have restricted and governed read access.
 
-### 16.3. Những chỉ số có ý nghĩa
+### 16.3. Meaningful metrics
 
-| Chỉ số | Điều giúp nhận biết |
+| Metric | What it reveals |
 | --- | --- |
-| Độ trễ thu hồi quyền cũ bắt buộc | Khoảng tiếp tục có quyền sau khi nhiệm vụ hết hiệu lực |
-| Tỷ lệ đích còn khác trạng thái mong muốn | Công việc chưa thực sự hoàn tất |
-| Số quyền không có căn cứ hoặc owner rõ ràng | Nợ quản trị có thể tích lũy |
-| Ngoại lệ quá hạn chưa gỡ | Quyền tạm đang tồn tại ngoài kế hoạch |
-| Lần cấp lại do sự kiện cũ | Lỗi thứ tự hoặc kiểm tra kế hoạch hiện hành |
-| Chênh lệch giữa trạng thái báo cáo và quyền hiệu lực | Hạn chế của xác minh hoặc connector |
-| Thời gian xử lý các mục cần xem xét | Điểm nghẽn trong quy trình quyết định |
+| Revocation latency for mandatory old access | Window of continued access after old duty expired |
+| Rate of targets drifting from desired state | Work not truly finished |
+| Permissions without clear basis or owner | Governance debt that can accumulate |
+| Overdue unremoved exceptions | Temporary access persisting outside plan |
+| Re-grants caused by stale events | Ordering bugs or missing current-plan checks |
+| Gap between reported state and effective access | Limitations in verification or connectors |
+| Processing time for review items | Bottlenecks in decision workflows |
 
-Tốc độ cấp quyền mới không nên là thước đo duy nhất. Một hệ thống cấp rất nhanh nhưng giữ mọi quyền cũ có thể làm mover thuận tiện hơn mà tăng tích lũy đặc quyền.
+Speed of granting new permissions should not be the sole metric. A system that grants very fast while retaining every old permission makes movers convenient at the cost of escalating privilege accumulation.
 
-## 17. Ma trận kiểm tra mover
+## 17. Mover test matrix
 
-Bảng dưới là thiết kế kiểm tra, không phải kết quả đã thực hiện trên một hệ thống triển khai:
+The table below is a test design, not execution results from a deployed system:
 
-| Trường hợp | Kết quả cần kiểm chứng |
+| Case | Result to verify |
 | --- | --- |
-| Chuyển nhóm thông thường | Có quyền mới cần thiết và mất quyền cũ hết căn cứ |
-| Quyền cơ bản còn hợp lệ | Không bị xóa chỉ vì không thuộc nhóm cũ |
-| Quyền từ hai nguồn cấp | Gỡ một căn cứ không làm mất căn cứ còn được chấp thuận |
-| Quyền cũ còn qua vai trò trực tiếp | Không báo thu hồi xong chỉ nhờ gỡ nhóm |
-| Có xung đột cũ–mới | Không mở tổ hợp bị cấm trong quá trình chuyển |
-| Có ngoại lệ bàn giao | Đúng scope, thời hạn và cơ chế hết hạn |
-| Sự kiện gửi lại | Không tạo grant hoặc tài khoản trùng |
-| Timeout sau khi đích đã thực hiện | Đối soát và tiếp tục đúng, không áp dụng bù mù |
-| Một đích lỗi | Giữ trạng thái lỗi một phần và ràng buộc phụ thuộc |
-| Quyết định đổi trước ngày hiệu lực | Không áp dụng kế hoạch đã bị thay thế |
-| Leaver đến khi mover đang chạy | Không tự kích hoạt lại hoặc cấp tiếp theo kế hoạch lỗi thời |
-| Hai thay đổi liên tiếp | Kết quả cuối tương ứng với quyết định hiện hành |
-| Quyền thay đổi qua ABAC | Thuộc tính và quyết định policy thay đổi theo mục tiêu |
-| Phiên cũ và token cũ | Không giữ quyền vượt yêu cầu thu hồi |
-| Cùng tên quyền ở tenant khác | Không trộn scope |
-| Có tài nguyên cần bàn giao | Trách nhiệm được chuyển mà không chia sẻ tài khoản cá nhân |
-| Đích chưa có API | Có bằng chứng thao tác và xác minh theo quy trình được quản lý |
-| Hết tạm nhiệm | Tính lại quyền hiện hành, không trả mù toàn bộ quyền cũ |
+| Normal team transfer | Receives needed new permissions and loses baseless old ones |
+| Still-valid baseline permissions | Not deleted merely for not belonging to the old group |
+| Permission from two grant sources | Removing one basis does not drop the other still-approved basis |
+| Old permission persists via direct role | Not reported revoked solely because group membership was removed |
+| Old–new conflict exists | Prohibited combination is not opened during transition |
+| Handover exception exists | Correct scope, duration, and expiration mechanism |
+| Re-delivered event | No duplicate grants or accounts created |
+| Timeout after target succeeded | Reconciles and continues properly without blind compensation |
+| One target fails | Preserves partial-failure state and dependency constraints |
+| Decision changes before effective date | Superseded plan is not applied |
+| Leaver arrives during running mover | Does not reactivate or keep granting under stale plan |
+| Two consecutive changes | Final outcome matches current decision |
+| Access changes via ABAC | Attributes and policy decisions update per target |
+| Old sessions and tokens | Do not retain access beyond revocation requirements |
+| Same permission name in another tenant | Scopes are not mixed |
+| Resources need handover | Accountability transfers without sharing personal accounts |
+| Target lacks an API | Manual execution evidence and verification follow governed process |
+| Temporary assignment ends | Recomputes current access rather than blindly restoring old snapshot |
 
-Cần kiểm tra cả kết quả cho phép và từ chối. User làm được chức năng mới chưa chứng minh chức năng cũ đã bị gỡ.
+Test both allow and deny outcomes. A user able to use a new function does not prove the old function was removed.
 
-Một lần bị từ chối vì ứng dụng ngừng hoạt động cũng chưa chứng minh thu hồi đúng. Phép thử phải có bằng chứng về lớp ra quyết định và trạng thái tài nguyên phù hợp.
+A denial caused by an app outage also does not prove proper revocation. Tests must provide evidence of the decision layer and corresponding resource state.
 
-## 18. Quản trị automation và phạm vi connector
+## 18. Governing automation and connector scope
 
-Automation có thể tác động tới nhiều quyền từ một thay đổi thuộc tính. Cần kiểm soát cả nguồn dữ liệu lẫn logic chuyển đổi.
+Automation can affect many permissions from a single attribute change. Both data sources and transformation logic must be controlled.
 
-Những quyền quản trị đáng chú ý:
+Notable administrative privileges:
 
-| Quyền thay đổi | Ảnh hưởng có thể có |
+| Change privilege | Potential impact |
 | --- | --- |
-| Sửa thuộc tính nguồn | Thay tập vai trò hoặc phạm vi mà policy tính ra |
-| Sửa mapping phòng ban–quyền | Cấp hoặc gỡ quyền cho nhiều người |
-| Sửa phạm vi connector | Tác động sang ứng dụng hoặc tenant khác |
-| Thay điều kiện thứ tự | Cho phép tổ hợp cũ–mới ngoài policy |
-| Bỏ bước xác minh | Báo thành công dù đích chưa đạt |
-| Nới ngoại lệ hoặc hạn dùng | Kéo dài quyền của nhiệm vụ đã kết thúc |
+| Edit source attributes | Alters role sets or scopes computed by policy |
+| Edit department–permission mappings | Grants or revokes permissions for many people |
+| Edit connector scope | Impacts other applications or tenants |
+| Alter ordering constraints | Permits prohibited old–new combinations |
+| Skip verification steps | Reports success even when targets have not converged |
+| Extend exceptions or expirations | Prolongs access from ended duties |
 
-Tài khoản connector cần đủ quyền cho thao tác được giao, không mặc định có quản trị toàn bộ mọi đích. Nếu một phần cần xử lý thủ công, cần xác định người chịu trách nhiệm và bằng chứng thay vì cho automation mở quyền rộng để “tự xử lý mọi lỗi”.
+Connector accounts need enough access for assigned operations, not blanket admin over every target by default. If a part requires manual handling, assign an owner and evidence requirement rather than granting automation broad permissions to "self-fix all errors."
 
-Sau khi workflow hoàn tất, đối soát định kỳ vẫn có thể phát hiện quyền được cấp thêm thủ công hoặc trạng thái bị drift. Đối soát không thay thế yêu cầu xử lý đúng tại thời điểm chuyển đổi, nhưng bổ sung khả năng phát hiện sai lệch.
+After workflow completion, periodic reconciliation can still detect manually added permissions or drifted states. Reconciliation does not replace getting the transition right at transfer time, but adds drift-detection capability.
 
-Quy tắc quyền cần được quản lý theo phiên bản. Khi policy thay đổi, phải hiểu kế hoạch nào đã được tính bằng phiên bản cũ và khi nào cần lập lại kế hoạch.
+Permission rules must be version-managed. When policies change, know which plans were computed under old versions and when re-planning is required.
 
-## 19. Bài tập phân tích
+## 19. Analysis exercises
 
-### Tình huống 1: Chỉ cấp quyền nhóm mới
+### Scenario 1: Granting only new group permissions
 
-Mỗi lần nhân viên chuyển phòng, IAM thêm nhóm mới mà không gỡ nhóm cũ. Sau ba lần chuyển, nhân viên giữ cả quyền phát triển, triển khai và kiểm soát.
+Every time an employee changes teams, IAM adds the new group without removing old ones. After three moves, the employee holds development, deployment, and audit control permissions.
 
-**Phân tích:** Quy trình mới xử lý phần grant, chưa có quyết định giữ–gỡ dựa trên căn cứ. Cần kiểm kê quyền hiệu lực, quản lý provenance và tính trạng thái mong muốn cho nhiệm vụ hiện tại.
+**Analysis:** The process only handles grants without basis-driven keep/remove decisions. Effective access must be inventoried, provenance managed, and desired state computed for current duties.
 
-### Tình huống 2: Gỡ nhóm nhưng quyền vẫn còn
+### Scenario 2: Group removed, but permission remains
 
-Workflow đã xóa membership mua hàng. Lan vẫn sửa được thông tin nhà cung cấp vì có một vai trò được cấp trực tiếp tại ứng dụng.
+The workflow removed purchasing membership. Lan can still edit supplier details because a direct role was granted inside the application.
 
-**Phân tích:** Assignment bị gỡ không phải đường cấp duy nhất. Điều kiện hoàn tất phải xét quyền hiệu lực và xử lý vai trò trực tiếp theo phạm vi có thẩm quyền.
+**Analysis:** The removed assignment was not the only grant path. Completion criteria must examine effective access and resolve the direct role within authorized scope.
 
-### Tình huống 3: Cấp quyền mới trước khi gỡ quyền xung đột
+### Scenario 3: Granting new access before removing conflicting access
 
-Hệ thống cấp quyền phê duyệt thanh toán ngay, còn bước gỡ quyền sửa nhà cung cấp sẽ thử lại sau vì đích lỗi.
+The system grants payment approval immediately, while supplier-edit removal is queued for retry due to a target failure.
 
-**Phân tích:** Kế hoạch tạo tổ hợp quyền bị cấm trong lúc chuyển. Cần thứ tự và điều kiện xác minh trước khi mở quyền mới; lỗi đích phải giữ trạng thái cần xử lý theo policy.
+**Analysis:** The plan creates a prohibited permission combination during transition. Ordering and verification preconditions are needed before opening new access; target errors must hold the state for policy-compliant resolution.
 
-### Tình huống 4: Sự kiện mover cũ đến sau leaver
+### Scenario 4: Stale mover event arrives after leaver
 
-Một sự kiện điều chuyển bị chậm. Khi được xử lý, quan hệ công việc đã kết thúc nhưng workflow lại bật tài khoản để cấp vai trò mới.
+A transfer event is delayed. By the time it processes, the work relationship has ended, yet the workflow re-enables the account to assign the new role.
 
-**Phân tích:** Workflow thiếu kiểm tra trạng thái hiện hành và phối hợp các quy trình vòng đời. Sự kiện mover không được ghi đè đình chỉ hoặc chấm dứt đang có hiệu lực.
+**Analysis:** The workflow lacks current-state checks and lifecycle-process coordination. Mover events must never override active suspensions or terminations.
 
-### Tình huống 5: Kết thúc tạm nhiệm rồi trả quyền từ snapshot
+### Scenario 5: Temporary assignment ends and restores from snapshot
 
-Nhân viên tạm nhiệm hai tháng. Trong thời gian đó, quyền ban đầu đã thay đổi do một sự cố, nhưng khi hết tạm nhiệm hệ thống phục hồi nguyên snapshot cũ.
+An employee takes a two-month temporary assignment. During that period, initial permissions changed due to an incident, yet upon ending the temporary duty the system restores the original snapshot.
 
-**Phân tích:** Snapshot lịch sử bị dùng thay trạng thái quyền hiện hành. Cần tính lại căn cứ và policy tại lúc kết thúc, không làm sống lại quyền đã bị thu hồi.
+**Analysis:** A historical snapshot was used instead of current permission state. Recompute bases and policy at end time rather than resurrecting revoked access.
 
-### Tình huống 6: Phiên cũ còn khả năng triển khai
+### Scenario 6: Old session still retains deployment capability
 
-Directory đã gỡ nhóm triển khai. Nhân viên vẫn dùng phiên quản trị được tạo trước đó để thực hiện thao tác.
+Directory removed the deployment group. The employee still uses a previously created admin session to perform deployments.
 
-**Phân tích:** Đường thu hồi mới thay dữ liệu nguồn, chưa xử lý phiên đang giữ quyền. Cần kiểm tra kiến trúc phiên, cache và cơ chế thực thi để đạt mục tiêu thu hồi trên đường truy cập đó.
+**Analysis:** The revocation path only updated source data without addressing active sessions holding permissions. Review session architecture, caches, and enforcement mechanisms to meet revocation goals on that access path.
 
-## 20. Những điều người học cần làm được
+## 20. What learners should be able to do
 
-Người học cần mô tả được mover như một quá trình chuyển trạng thái quyền có nguồn, căn cứ, thời điểm và bằng chứng hoàn tất. Cần phân biệt cập nhật hồ sơ, gỡ assignment và mất quyền hiệu lực.
+Learners should be able to describe mover as a permission-state transition with authoritative sources, bases, timing, and completion evidence. Distinguish profile updates, assignment removals, and loss of effective access.
 
-Khi thiết kế kế hoạch, hãy chỉ rõ quyền nào giữ, thêm, gỡ hoặc cần xem xét; ràng buộc nào chi phối thứ tự; và điều gì xảy ra khi đích lỗi, sự kiện bị lặp hoặc quyết định đã thay đổi.
+When designing a plan, specify which permissions are kept, added, removed, or reviewed; which constraints govern ordering; and what happens on target errors, duplicate events, or changed decisions.
 
-Một mover process tốt giúp người dùng làm được nhiệm vụ mới mà không tích lũy quyền của mọi nhiệm vụ cũ, đồng thời giữ được danh tính, các quan hệ vẫn hợp lệ và khả năng truy vết của toàn bộ quá trình.
+A solid mover process enables users to perform new duties without accumulating permissions from every past role, while preserving identity, still-valid relationships, and full process traceability.

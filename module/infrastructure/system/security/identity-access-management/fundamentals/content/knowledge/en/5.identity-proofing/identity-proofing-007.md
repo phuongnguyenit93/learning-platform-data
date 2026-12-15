@@ -1,284 +1,284 @@
-# Remote unattended proofing
+# Remote Unattended Proofing
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-**Remote unattended proofing** là phương thức chứng minh danh tính từ xa theo tuyến tự phục vụ. Người đăng ký sử dụng thiết bị của mình để cung cấp bằng chứng và hoàn thành các kiểm tra mà không cần tương tác với nhân viên định danh trong tuyến tự động.
+**Remote unattended proofing** is a remote, self-service method of proving identity. Registrants use their own devices to supply evidence and complete checks without interacting with an identity agent in the automated path.
 
-Trong hệ thống quản lý danh tính và quyền truy cập (IAM), phương thức này thường xuất hiện khi tiếp nhận người dùng mới, nâng mức bảo đảm danh tính hoặc thực hiện một quy trình xác minh lại. Kết quả cần được gắn với đúng tài khoản trước khi hệ thống cho phép đăng ký phương tiện xác thực và sử dụng dịch vụ.
+In an Identity and Access Management (IAM) system, this method often appears when onboarding new users, elevating identity assurance levels, or running a re-verification workflow. Results must be bound to the right account before the system allows registering authenticators and using services.
 
-Bài học thuộc chương **Identity proofing**, giúp người học:
+This lesson belongs to the **Identity proofing** chapter and helps learners:
 
-- Phân biệt phương thức proofing với mức bảo đảm danh tính.
-- Tách rõ thu thập, phân giải, kiểm chứng và xác minh chủ thể.
-- Nhận diện rủi ro từ giấy tờ bị đánh cắp, ảnh giả, chèn luồng hình ảnh và tráo giao dịch.
-- Thiết kế đầu ra có thể dùng cho cấp phát tài khoản, MFA, liên kết danh tính, phân quyền và kiểm toán.
+- Distinguish proofing methods from identity assurance levels.
+- Clearly separate collection, resolution, validation, and subject verification.
+- Identify risks from stolen documents, spoofed photos, video injection, and transaction swapping.
+- Design outputs usable for account provisioning, MFA, identity federation, authorization, and auditing.
 
-Bài sử dụng NIST SP 800-63A-4, bản chính thức tháng 7/2025, làm tài liệu tham chiếu. Những sơ đồ, trạng thái và pseudocode bên dưới là ví dụ thiết kế, không phải một triển khai được chứng nhận mức IAL. [NIST — Identity Proofing and Enrollment](https://csrc.nist.gov/pubs/sp/800/63/A/4/final).
+This lesson uses NIST SP 800-63A-4, official July 2025 edition, as its reference. Diagrams, states, and pseudocode below are design examples, not an IAL-certified implementation. [NIST — Identity Proofing and Enrollment](https://csrc.nist.gov/pubs/sp/800/63/A/4/final).
 
-## 1. Hiểu đúng phương thức từ xa không giám sát
+## 1. Understanding the Remote Unattended Method Properly
 
-### 1.1. Hai trục phân loại
+### 1.1. Two Classification Axes
 
-NIST phân loại phương thức proofing theo nơi thực hiện và sự tham dự của nhân viên. Với remote unattended, resolution, validation và verification được tự động hóa; địa điểm và thiết bị không do nhà cung cấp dịch vụ chứng thực danh tính, gọi là CSP, kiểm soát. [NIST — Identity Proofing Types](https://pages.nist.gov/800-63-4/sp800-63a/proofing/#identity-proofing-types).
+NIST classifies proofing methods by location and agent attendance. For remote unattended, resolution, validation, and verification are automated; the location and device are not controlled by the Credential Service Provider, called the CSP. [NIST — Identity Proofing Types](https://pages.nist.gov/800-63-4/sp800-63a/proofing/#identity-proofing-types).
 
-| Phương thức | Bối cảnh điển hình | Điểm cần chú ý |
+| Method | Typical Context | Key Attention Point |
 | --- | --- | --- |
-| Remote unattended | Người dùng tự thao tác trên điện thoại ở nhà | Thiết bị và môi trường đầu vào nằm ngoài quyền kiểm soát của CSP |
-| Remote attended | Người dùng tham gia phiên video với nhân viên | Có tương tác trực tiếp để thực hiện các bước proofing |
-| On-site unattended | Người dùng tự thao tác tại kiosk được quản lý | Không cần nhân viên tham dự nhưng thiết bị và địa điểm do CSP kiểm soát |
-| On-site attended | Người dùng thực hiện quy trình tại địa điểm được kiểm soát, có nhân viên tham dự | Có điều kiện kiểm tra và tương tác khác với tuyến tự phục vụ tại nhà |
+| Remote unattended | User operates on their phone at home | Capture device and environment lie outside CSP control |
+| Remote attended | User joins a video session with an agent | Live interaction takes place to execute proofing steps |
+| On-site unattended | User operates at a managed kiosk | No agent attendance required, yet device and location are CSP-controlled |
+| On-site attended | User completes workflow at a controlled location with an agent present | Inspection and interaction conditions differ from home self-service |
 
-“Unattended” không loại bỏ nhu cầu quản trị, hỗ trợ, điều tra hay xử lý khiếu nại. Tổ chức vẫn cần người chịu trách nhiệm về quyết định của hệ thống và các trường hợp ngoại lệ.
+"Unattended" does not eliminate the need for governance, support, investigation, or appeals handling. Organizations still need accountable people for system decisions and exception cases.
 
-Nếu hồ sơ được chuyển sang phiên video hoặc phương thức khác, cần ghi lại tuyến thực tế đã dùng. Không nên mô tả một hồ sơ chỉ bằng tên tuyến tự động ban đầu khi kết quả cuối cùng dựa vào một quy trình bổ sung.
+If an application escalates to a video session or another method, the actual path used must be recorded. Do not describe an application solely by the initial automated path name when the final result relied on an additional workflow.
 
-### 1.2. Phương thức không phải mức bảo đảm
+### 1.2. A Method Is Not an Assurance Level
 
-**IAL — Identity Assurance Level** mô tả mức tin cậy đối với danh tính đã được chứng minh. “Remote unattended” mô tả cách tổ chức quy trình.
+**IAL — Identity Assurance Level** describes confidence in the identity that has been proven. "Remote unattended" describes how the workflow is organized.
 
-Theo 800-63A-4, IAL1 và IAL2 có thể sử dụng phương thức từ xa không giám sát nếu đáp ứng yêu cầu tương ứng; IAL3 yêu cầu on-site attended. IAL2 có các tuyến xác minh bằng sinh trắc học, không dùng so khớp sinh trắc tự động và bằng chứng số. [NIST — Identity Assurance Level Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
+Under 800-63A-4, IAL1 and IAL2 may use remote unattended methods if corresponding requirements are met; IAL3 requires on-site attended. IAL2 offers pathways using biometrics, without automated biometric matching, and digital evidence. [NIST — Identity Assurance Level Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
 
-Vì vậy, các mô tả như “có camera”, “có AI” hoặc “đã tích hợp eKYC” chưa đủ để kết luận mức IAL.
+Therefore, descriptions like "has a camera", "has AI", or "eKYC integrated" are insufficient to conclude an IAL level.
 
-Cần tách ba câu hỏi trong kiến trúc IAM:
+Three questions must be separated in IAM architecture:
 
-| Nội dung | Câu hỏi cần trả lời |
+| Topic | Question to Answer |
 | --- | --- |
-| Proofing và IAL | Người đăng ký có thực sự là người mang danh tính đã khai không? |
-| Authentication và AAL | Người đăng nhập có kiểm soát authenticator đã gắn với tài khoản không? |
-| Federation và FAL | Kết quả xác thực, thuộc tính được chuyển từ IdP đến ứng dụng có được bảo vệ phù hợp không? |
+| Proofing and IAL | Is the registrant actually the person bearing the claimed identity? |
+| Authentication and AAL | Does the person signing in control the authenticator bound to the account? |
+| Federation and FAL | Are authentication results and attributes transferred from the IdP to the app appropriately protected? |
 
-Ví dụ, nhập đúng mã OTP gửi tới số điện thoại vừa khai báo cho thấy khả năng nhận mã tại thời điểm đó. Nó không tự xác nhận toàn bộ danh tính pháp lý đã khai. Tương tự, một người đã hoàn tất proofing vẫn cần cơ chế xác thực cho những lần truy cập tiếp theo.
+For instance, entering the right OTP sent to a newly declared phone number demonstrates the ability to receive codes at that moment. It does not automatically confirm the entire declared legal identity. Similarly, someone who completed proofing still needs authentication mechanisms for subsequent accesses.
 
-## 2. Quy trình cần chứng minh điều gì?
+## 2. What Must the Process Prove?
 
-### 2.1. Resolution, validation và verification
+### 2.1. Resolution, Validation, and Verification
 
-Có thể diễn giải ba bước bằng ba câu hỏi:
+Three steps can be framed as three questions:
 
-| Bước | Câu hỏi | Lỗi nếu bỏ qua |
+| Step | Question | Consequence If Skipped |
 | --- | --- | --- |
-| Identity resolution — phân giải danh tính | Bộ thông tin này có phân biệt được một người trong quần thể phục vụ không? | Nhầm hai người trùng tên hoặc tạo nhiều hồ sơ không được nhận diện |
-| Identity validation — kiểm chứng bằng chứng và thuộc tính | Bằng chứng có xác thực, hợp lệ và thuộc tính có chính xác không? | Chấp nhận giấy tờ giả hoặc dữ liệu chỉ được tự khai |
-| Identity verification — xác minh liên hệ với người đăng ký | Người đang tham gia có phải chủ thể của bằng chứng đã kiểm chứng không? | Chấp nhận người dùng giấy tờ thật của người khác |
+| Identity resolution | Does this set of information distinguish one person in the served population? | Confusing two people with the same name or creating unrecognized duplicate records |
+| Identity validation | Is the evidence authentic and valid, and are attributes accurate? | Accepting forged documents or merely self-asserted data |
+| Identity verification | Is the participating person the subject of the validated evidence? | Accepting someone using another person's genuine document |
 
-Sau khi hoàn tất các bước proofing, hệ thống có thể ghi danh người đăng ký vào tài khoản subscriber và gắn authenticator. NIST cũng tách việc chứng minh danh tính khỏi quyết định người đó có đủ điều kiện hưởng một dịch vụ hay quyền lợi hay không. [NIST — Identity Proofing and Enrollment](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-proofing-and-enrollment).
+After completing proofing steps, the system can enroll the registrant into a subscriber account and bind authenticators. NIST also separates proving identity from determining whether that person is eligible for a service or benefit. [NIST — Identity Proofing and Enrollment](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-proofing-and-enrollment).
 
-Trong ví dụ cổng cộng tác viên, xác định đúng Minh không đồng nghĩa Minh đã được phê duyệt tham gia dự án. Cổng còn phải đối chiếu hợp đồng, đơn vị bảo trợ và phạm vi quyền.
+In the contractor portal example, accurately identifying Minh does not mean Minh has been approved to join a project. The portal still needs to check contracts, sponsoring units, and permission scopes.
 
-### 2.2. Thu thập không đồng nghĩa kiểm chứng
+### 2.2. Collection Does Not Equal Verification
 
-Một chuỗi thao tác thường gặp là chụp giấy tờ, đọc OCR và yêu cầu người dùng xác nhận nội dung. Mỗi thao tác có giá trị khác nhau:
+A common sequence is photographing a document, running OCR, and asking the user to confirm content. Each action carries different value:
 
-- Chụp ảnh tạo đầu vào cho các kiểm tra sau.
-- OCR chuyển nội dung ảnh thành dữ liệu có cấu trúc.
-- Người dùng xác nhận giúp sửa lỗi nhập hoặc lỗi nhận dạng.
-- Kiểm chứng cần cơ sở tin cậy để đánh giá tính xác thực và độ chính xác.
-- Xác minh chủ thể cần liên hệ người tham gia với bằng chứng đã kiểm chứng.
+- Capturing photos produces inputs for subsequent checks.
+- OCR converts image content into structured data.
+- User confirmation helps fix input typos or recognition errors.
+- Validation requires trusted bases to evaluate authenticity and accuracy.
+- Subject verification requires linking the participant to the validated evidence.
 
-OCR đọc được số giấy tờ không chứng minh số đó được cơ quan phát hành cấp thật. Mã QR đọc được cũng không tự chứng minh dữ liệu đáng tin: cần biết mã chứa gì, có bảo vệ mật mã hay không và kiểm tra nguồn phát hành bằng cách nào.
+OCR reading a document number does not prove that number was genuinely issued by an issuing authority. A readable QR code also does not automatically prove data trustworthiness: you must know what the code contains, whether it has cryptographic protection, and how the issuing source is checked.
 
-### 2.3. Sức mạnh bằng chứng
+### 2.3. Evidence Strength
 
-Nhãn FAIR, STRONG và SUPERIOR trong NIST phụ thuộc vào quy trình phát hành, khả năng kiểm chứng và hỗ trợ xác minh chủ thể. Một ảnh chụp có độ phân giải cao không tự nâng sức mạnh bằng chứng. [NIST — Evidence Strength Requirements](https://pages.nist.gov/800-63-4/sp800-63a/proofing/#evidence-strength-requirements).
+NIST's FAIR, STRONG, and SUPERIOR labels depend on issuance processes, validation capabilities, and support for subject verification. A high-resolution photo does not automatically elevate evidence strength. [NIST — Evidence Strength Requirements](https://pages.nist.gov/800-63-4/sp800-63a/proofing/#evidence-strength-requirements).
 
-Ở IAL2, bộ bằng chứng được quy định theo các tổ hợp: một FAIR cùng một STRONG, hai STRONG, hoặc một SUPERIOR. Mỗi tổ hợp còn phải đi cùng các bước validation và verification phù hợp; không thể chỉ đếm số ảnh tải lên. [NIST — IAL2 Evidence Collection](https://pages.nist.gov/800-63-4/sp800-63a/ial/#evidence-collection-1).
+At IAL2, evidence sets are specified in combinations: one FAIR plus one STRONG, two STRONG, or one SUPERIOR. Each combination must also accompany appropriate validation and verification steps; one cannot merely count uploaded photos. [NIST — IAL2 Evidence Collection](https://pages.nist.gov/800-63-4/sp800-63a/ial/#evidence-collection-1).
 
-Trong thiết kế sản phẩm, nên lập hồ sơ cho từng loại bằng chứng được chấp nhận:
+In product design, establish a profile for each accepted evidence type:
 
-| Nội dung hồ sơ | Câu hỏi thiết kế |
+| Profile Item | Design Question |
 | --- | --- |
-| Nguồn phát hành | Tổ chức nào phát hành và quy trình phát hành được đánh giá thế nào? |
-| Tính xác thực | Hệ thống kiểm tra đặc điểm bảo an hoặc chữ ký bằng phương pháp nào? |
-| Thuộc tính | Thuộc tính nào được lấy từ bằng chứng, thuộc tính nào cần kiểm tra bổ sung? |
-| Sở hữu bằng chứng | Người đăng ký chứng minh liên hệ với bằng chứng bằng cách nào? |
-| Giới hạn | Trường hợp nào không thể xử lý bằng ảnh hoặc thiết bị hiện có? |
+| Issuing source | Which organization issued it and how is the issuance process evaluated? |
+| Authenticity | By what method does the system check security features or signatures? |
+| Attributes | Which attributes come from the evidence, and which need supplemental checks? |
+| Evidence ownership | How does the registrant prove connection to the evidence? |
+| Limitations | Which cases cannot be processed with existing images or devices? |
 
-Ví dụ, nếu nhận giấy tờ có chip nhưng chỉ đọc phần chữ trên ảnh, hệ thống không được mặc định rằng đã kiểm tra dữ liệu mật mã trong chip.
+For example, when receiving a chipped document yet reading only text on the photo, the system must not assume it checked the cryptographic data inside the chip.
 
-## 3. Luồng minh họa cho cổng cộng tác viên
+## 3. Illustrative Flow for a Contractor Portal
 
-Giả sử tổ chức cần xác minh danh tính của cộng tác viên trước khi kích hoạt truy cập nội bộ. Cổng chọn tuyến tự phục vụ có thu thập giấy tờ và so khớp khuôn mặt cho những hồ sơ phù hợp.
+Suppose an organization needs to verify contractor identities before activating internal access. The portal chooses a self-service path with document collection and face matching for eligible applications.
 
-Số lượng bằng chứng, nguồn kiểm chứng và phương thức xác minh phải được chọn theo chính sách IAL đã phê duyệt. Sơ đồ dưới đây chỉ mô tả các giai đoạn của tuyến này.
+Evidence counts, validation sources, and verification methods must be chosen per an approved IAL policy. The diagram below describes only the stages of this path.
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu đăng ký] --> B[Thông báo dữ liệu và lựa chọn phương thức]
-    B --> C[Tạo giao dịch proofing được bảo vệ]
-    C --> D[Thu thập bằng chứng theo chính sách]
-    D --> E[Phân giải danh tính]
-    E --> F[Kiểm chứng bằng chứng và thuộc tính]
-    F --> G[Xác minh người đăng ký sở hữu bằng chứng]
-    G --> H[Đánh giá rủi ro và tổng hợp kết quả]
-    H --> I{Đủ điều kiện hoàn tất?}
-    I -->|Có| J[Ghi nhận kết quả và ghi danh]
-    J --> K[Gắn authenticator đúng chủ thể]
-    K --> L[Thông báo và kích hoạt theo chính sách]
-    I -->|Cần bổ sung| M[Thu thập lại hoặc chuyển tuyến phù hợp]
-    I -->|Không đạt| N[Đóng giao dịch và cung cấp hướng hỗ trợ]
+    A[Start registration] --> B[Data notice and method selection]
+    B --> C[Create protected proofing transaction]
+    C --> D[Collect evidence per policy]
+    D --> E[Resolve identity]
+    E --> F[Validate evidence and attributes]
+    F --> G[Verify registrant owns evidence]
+    G --> H[Evaluate risk and aggregate results]
+    H --> I{Eligible to complete?}
+    I -->|Yes| J[Record result and enroll]
+    J --> K[Bind authenticator to right subject]
+    K --> L[Notify and activate per policy]
+    I -->|Needs supplement| M[Recapture or switch to suitable path]
+    I -->|Failed| N[Close transaction and provide support guidance]
 ```
 
-Các giai đoạn có thể được sắp xếp hoặc thực hiện song song để giảm thời gian chờ. Tuy nhiên, quyết định thành công phải dựa trên kết quả đầy đủ, cùng thuộc một hồ sơ và một phiên bản chính sách.
+Stages may be reordered or executed in parallel to reduce wait times. However, success decisions must rest on complete results belonging to the same application and the same policy version.
 
-### 3.1. Chuẩn bị cho người dùng
+### 3.1. Preparing the User
 
-Trước khi bật camera, giao diện nên giải thích rõ:
+Before turning on the camera, the interface should clearly explain:
 
-- Những loại bằng chứng được chấp nhận và cần chuẩn bị.
-- Thiết bị, trình duyệt hoặc tính năng cần dùng.
-- Các bước dự kiến và khả năng phải thực hiện lại.
-- Dữ liệu nào được thu thập, mục đích và cách nhận hỗ trợ.
-- Phương thức thay thế nếu người dùng không có thiết bị hoặc bằng chứng phù hợp.
+- Which evidence types are accepted and need to be prepared.
+- Required devices, browsers, or features.
+- Expected steps and the possibility of needing retries.
+- Which data is collected, its purpose, and how to receive support.
+- Alternative methods if the user lacks suitable devices or evidence.
 
-NIST nhấn mạnh việc hướng dẫn trước, sử dụng ngôn ngữ dễ hiểu và đánh giá quy trình với người dùng đại diện. Người dùng không cần hiểu thuật ngữ IAL để chuẩn bị đúng bằng chứng. [NIST — Customer Experience Considerations](https://pages.nist.gov/800-63-4/sp800-63a/customer/).
+NIST emphasizes upfront guidance, plain language, and evaluating flows with representative users. Users do not need to understand IAL terminology to prepare the right evidence. [NIST — Customer Experience Considerations](https://pages.nist.gov/800-63-4/sp800-63a/customer/).
 
-Ví dụ thông báo phù hợp là: “Ảnh đang bị chói ở góc trên. Hãy nghiêng giấy tờ và chụp lại.” Giao diện không cần đưa mã kiểm tra nội bộ hoặc tên mô hình cho người dùng.
+An example of an appropriate message is: "Glare is covering the upper corner of the photo. Please tilt the document and take the photo again." The UI does not need to show internal check codes or model names to users.
 
-### 3.2. Thu thập và phân giải
+### 3.2. Collection and Resolution
 
-Mỗi tệp bằng chứng phải được gắn với giao dịch hiện tại, loại bằng chứng dự kiến và phiên bản của lần thu thập.
+Every evidence file must bind to the current transaction, expected evidence type, and capture version.
 
-Nếu Minh thay ảnh bị mờ bằng ảnh mới, kết quả kiểm chứng ảnh cũ không được tiếp tục dùng như kết quả của ảnh mới. Cần có tham chiếu phiên bản hoặc dấu vết toàn vẹn cho từng artifact.
+If Minh replaces a blurry photo with a new one, validation results from the old photo must not continue being used as results for the new photo. Version references or integrity trails are needed for each artifact.
 
-Đối với tên người Việt, có thể cần lưu cả dữ liệu gốc và dạng chuẩn hóa phục vụ đối chiếu. Việc bỏ dấu hoặc sắp lại tên chỉ là một bước xử lý dữ liệu; không nên tự động hợp nhất hai người chỉ vì chuỗi chuẩn hóa giống nhau.
+For Vietnamese names, storing both raw data and normalized forms for cross-checking may be needed. Stripping diacritics or reordering name parts is merely a data-processing step; do not automatically merge two people just because normalized strings match.
 
-Khi phát hiện khả năng trùng hồ sơ, hệ thống cần phân biệt tài khoản cũ, dữ liệu nhập sai và hành vi gian lận. “Tìm thấy dữ liệu giống nhau” là một tín hiệu cần xử lý, chưa phải kết luận cuối cùng.
+When potential duplicate records are detected, the system must distinguish old accounts, input typos, and fraudulent behavior. "Found identical data" is a signal to process, not a final conclusion.
 
-### 3.3. Kiểm chứng bằng chứng và thuộc tính
+### 3.3. Checking Evidence and Attributes
 
-Có thể chia kết quả thành các nhóm riêng:
+Results can be separated into distinct groups:
 
 ```text
 evidence_authenticity:
-  method: phương-pháp-kiểm-tra-đã-phê-duyệt
+  method: approved-check-method
   outcome: PASS | FAIL | INCONCLUSIVE
 
 attribute_validation:
-  source_reference: nguồn-được-phép-đối-chiếu
-  validated_attributes: tập-thuộc-tính-đã-kiểm-chứng
+  source_reference: authorized-cross-check-source
+  validated_attributes: validated-attribute-set
   outcome: PASS | FAIL | INCONCLUSIVE
 
 evidence_ownership:
-  method: phương-thức-xác-minh-chủ-thể
+  method: subject-verification-method
   outcome: PASS | FAIL | INCONCLUSIVE
 ```
 
-Không nên nén cả ba nhóm thành một giá trị `document_score` rồi dùng một ngưỡng cho mọi quyết định.
+Do not compress all three groups into one `document_score` value and use one threshold for all decisions.
 
-Ví dụ, ảnh giấy tờ có thể đọc rõ và trông đúng mẫu, nhưng nguồn đối chiếu đang ngừng hoạt động. Trạng thái phù hợp là thiếu kết quả kiểm chứng cần thiết; không phải tự động PASS vì ảnh đẹp.
+For instance, a document photo may read clearly and look properly formatted, yet the cross-check source is currently down. The right status is missing required validation result—not auto-PASS because the photo looks crisp.
 
-### 3.4. Xác minh người đang tham gia
+### 3.4. Verifying the Participating Person
 
-Với tuyến sinh trắc học minh họa, hệ thống so sánh mẫu khuôn mặt thu trong giao dịch với ảnh tham chiếu từ bằng chứng hoặc nguồn đã được kiểm chứng.
+In the illustrative biometric path, the system compares facial samples captured during the transaction against reference photos from validated evidence or sources.
 
-Cần đánh giá độc lập:
+Evaluate independently:
 
-1. Mẫu có đủ chất lượng để so sánh không?
-2. Người xuất hiện có tương ứng với ảnh tham chiếu không?
-3. Có dấu hiệu giả mạo trước cảm biến không?
-4. Có dấu hiệu thay thế hoặc chỉnh sửa dữ liệu trên đường thu thập không?
-5. Kết quả có gắn với đúng giao dịch, bằng chứng và lần thu thập không?
+1. Is the sample of sufficient quality for comparison?
+2. Does the person appearing correspond to the reference photo?
+3. Are there signs of spoofing in front of the sensor?
+4. Are there signs of data substitution or alteration along the capture path?
+5. Is the result bound to the exact transaction, evidence, and capture attempt?
 
-So khớp khuôn mặt trả lời một câu hỏi khác với tính xác thực của giấy tờ. Kết quả khuôn mặt khớp với ảnh trên giấy tờ giả vẫn không hoàn tất proofing.
+Face matching answers a different question than document authenticity. A face matching the photo on a forged document still fails to complete proofing.
 
-## 4. PAD, liveness và chèn dữ liệu hình ảnh
+## 4. PAD, Liveness, and Image Data Injection
 
-### 4.1. Hai bề mặt tấn công khác nhau
+### 4.1. Two Distinct Attack Surfaces
 
-**Presentation attack** tác động tại bộ phận thu nhận sinh trắc, chẳng hạn đưa ảnh hoặc màn hình phát lại trước camera.
+**Presentation attack** targets the biometric capture sensor, such as placing a photo or replay screen in front of the camera.
 
-**Digital injection** chèn hoặc thay dữ liệu giữa điểm thu nhận và thành phần xử lý, chẳng hạn thay luồng camera hoặc gửi media giả vào một đường tiếp nhận không được bảo vệ.
+**Digital injection** injects or substitutes data between the capture point and the processing component, such as swapping a camera stream or sending fake media into an unprotected intake path.
 
-**Liveness detection** là một nhóm kỹ thuật giúp đánh giá sự hiện diện sống. **PAD — Presentation Attack Detection** có phạm vi phát hiện tấn công trình diễn rộng hơn việc chỉ yêu cầu chớp mắt.
+**Liveness detection** is a group of techniques helping evaluate live presence. **PAD — Presentation Attack Detection** covers detecting presentation attacks more broadly than merely asking someone to blink.
 
-NIST yêu cầu PAD khi thu thập và so sánh sinh trắc từ xa, đồng thời có yêu cầu riêng về cảm biến, phân tích media bị chỉnh sửa và kênh truyền được bảo vệ. PAD hoặc một phép so khớp khuôn mặt đơn lẻ không giải quyết mọi hình thức chèn dữ liệu. [NIST — General Requirements, mục 3.1.11 và 3.14](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+NIST requires PAD for remote biometric collection and comparison, alongside specific requirements on sensors, modified-media analysis, and protected transmission channels. PAD or a single face-matching check does not address all forms of data injection. [NIST — General Requirements, Sections 3.1.11 and 3.14](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
 
-### 4.2. Cách phân tích theo lớp
+### 4.2. Analyzing by Layer
 
-| Lớp | Ví dụ mục tiêu kiểm soát |
+| Layer | Example Control Objective |
 | --- | --- |
-| Thiết bị thu nhận | Tăng tin cậy rằng đầu vào đến từ cảm biến và môi trường được hỗ trợ |
-| Phiên thu nhận | Gắn media, thử thách và kết quả với cùng lần thực hiện |
-| Xử lý media | Tìm dấu hiệu chỉnh sửa, giả mạo hoặc bất thường |
-| Sinh trắc học | Đánh giá chất lượng, PAD và so khớp theo mục đích riêng |
-| Backend | Không chấp nhận cờ “đã đạt” do trình duyệt tự khai |
-| Tổng hợp quyết định | Kết hợp kết quả bắt buộc và rủi ro theo chính sách đã định |
+| Capture device | Increase confidence that inputs originate from supported sensors and environments |
+| Capture session | Bind media, challenges, and results to the same execution |
+| Media processing | Search for signs of editing, spoofing, or anomalies |
+| Biometrics | Evaluate quality, PAD, and matching for dedicated purposes |
+| Backend | Reject browser-declared "passed" flags |
+| Decision aggregation | Combine mandatory results and risk per defined policy |
 
-Các lớp hỗ trợ nhau. Ví dụ, TLS bảo vệ kết nối nhưng không chứng minh video trước khi gửi là video thật. Một SDK được tích hợp đúng cũng chưa thay thế việc backend kiểm tra kết quả và liên kết giao dịch.
+Layers support one another. For instance, TLS protects the connection yet does not prove video prior to sending was real. A properly integrated SDK also does not replace backend verification of results and transaction binding.
 
-Yêu cầu người dùng quay đầu hoặc đọc một chuỗi ngẫu nhiên có thể là một thành phần của phương án kiểm soát. Hiệu quả của nó phải được đánh giá trước các kiểu tấn công liên quan; không nên suy ra rằng có động tác là đã chặn deepfake.
+Asking users to turn their heads or read a random string can be one component of controls. Its effectiveness must be evaluated against relevant attack types; never infer that having motion already blocks deepfakes.
 
-### 4.3. Không đồng nhất sai số mô hình với tỷ lệ gian lận
+### 4.3. Do Not Equate Model Error Rates with Fraud Rates
 
-| Chỉ số | Điều được đo |
+| Metric | What Is Measured |
 | --- | --- |
-| False match rate — FMR | So khớp nhầm hai mẫu của hai người khác nhau |
-| False non-match rate — FNMR | Không khớp hai mẫu thực sự thuộc cùng người |
-| Hiệu năng PAD | Mức nhận nhầm hoặc từ chối theo phép thử tấn công trình diễn |
-| Tỷ lệ hoàn tất | Người bắt đầu có đi hết quy trình không? |
-| Gian lận được xác nhận | Những hồ sơ gian lận đã được điều tra, xác nhận trong điều kiện đo |
+| False match rate — FMR | Erroneously matching two samples from two different people |
+| False non-match rate — FNMR | Failing to match two samples genuinely belonging to the same person |
+| PAD performance | False acceptance or rejection rates under presentation attack tests |
+| Completion rate | Do starters make it all the way through the workflow? |
+| Confirmed fraud | Fraudulent applications investigated and confirmed under measured conditions |
 
-FMR của phép so khớp không phải xác suất toàn bộ quy trình bị giả mạo. Mẫu thử, thiết bị, điều kiện ánh sáng, phân bố người dùng và số lần được thử đều ảnh hưởng cách diễn giải kết quả.
+A matcher's FMR is not the probability that the entire workflow gets spoofed. Test samples, devices, lighting conditions, user distributions, and retry allowances all affect how results are interpreted.
 
-Hệ thống cũng cần kiểm tra tác động lên các nhóm người dùng và tránh xem mọi lần không khớp là cố ý gian lận. Nếu dùng tìm kiếm sinh trắc 1:N để phát hiện trùng, NIST không cho phép từ chối ghi danh chỉ dựa vào kết quả tự động mà không có rà soát thủ công để loại trừ false positive. [NIST — Requirements for the Use of Biometrics](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics).
+Systems also need to check impacts across user groups and avoid treating every mismatch as intentional fraud. If using 1:N biometric search to detect duplicates, NIST prohibits denying enrollment based solely on automated results without manual review to rule out false positives. [NIST — Requirements for the Use of Biometrics](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics).
 
-## 5. Bảo vệ giao dịch từ lúc bắt đầu đến khi ghi danh
+## 5. Protecting Transactions from Start to Enrollment
 
-Một lỗi nghiêm trọng có thể xảy ra dù nhà cung cấp kiểm tra từng giấy tờ chính xác: kết quả của người A được gắn vào tài khoản hoặc phiên của người B.
+A critical flaw can happen even when a provider checks every document accurately: person A's result gets bound to person B's account or session.
 
-Trong ví dụ, cổng cộng tác viên tạo giao dịch phía server và liên hệ giao dịch đó với ngữ cảnh đăng ký được bảo vệ. Trình duyệt không được tự chọn tài khoản đích khi trả kết quả.
+In the example, the contractor portal creates transactions server-side and ties them to a protected registration context. The browser must never choose the target account when returning results.
 
-### 5.1. Trạng thái phía server
+### 5.1. Server-Side State
 
 ```text
 proofing_transaction:
   transaction_id: prf-82c1
   pending_registration_id: reg-1042
-  protected_context_reference: tham-chieu-ngu-canh-dang-ky
+  protected_context_reference: registration-context-reference
   policy_version: contractor-proofing-v3
   target_ial: IAL2
   evidence_manifest_version: 4
   provider_job_id: job-394a
-  required_checks: danh-sach-kiem-tra-theo-chinh-sach
-  expires_at: thoi-diem-het-han
+  required_checks: policy-check-list
+  expires_at: expiration-timestamp
   state: IN_PROGRESS
 ```
 
-`target_ial` là mục tiêu của quy trình, chưa phải mức đã đạt. Khi thất bại hoặc chưa đủ kiểm tra, hệ thống không được sao chép giá trị mục tiêu thành kết quả.
+`target_ial` is the workflow's goal, not the achieved level. When failing or lacking checks, the system must never copy the target value into the result.
 
-Một tập trạng thái minh họa:
+An illustrative state set:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| IN_PROGRESS | Đang thu thập hoặc xử lý |
-| RETRY_REQUIRED | Một bước cần thực hiện lại trong phạm vi chính sách |
-| REVIEW_REQUIRED | Cần xử lý ngoại lệ hoặc xem xét thêm |
-| PROOFED | Đã có quyết định proofing hợp lệ, chưa đồng nghĩa được truy cập dịch vụ |
-| ENROLLED | Đã ghi danh vào tài khoản và hoàn tất điều kiện tương ứng |
-| REJECTED | Không đáp ứng quy trình hiện tại |
-| EXPIRED | Giao dịch đã hết hạn |
+| IN_PROGRESS | Currently collecting or processing |
+| RETRY_REQUIRED | A step must be retried within policy scope |
+| REVIEW_REQUIRED | Requires exception handling or further review |
+| PROOFED | Valid proofing decision obtained; not yet synonymous with service access |
+| ENROLLED | Enrolled into account and completed corresponding conditions |
+| REJECTED | Did not satisfy current workflow |
+| EXPIRED | Transaction expired |
 
-Việc chuyển trạng thái cần có quy tắc rõ ràng. Một kết quả đến muộn không được tự đưa hồ sơ EXPIRED hoặc REJECTED thành ENROLLED.
+State transitions require explicit rules. A late-arriving result must never automatically turn an EXPIRED or REJECTED application into ENROLLED.
 
-### 5.2. Kết quả từ dịch vụ bên ngoài
+### 5.2. Results from External Services
 
-Nếu dùng nhà cung cấp kiểm chứng giấy tờ hoặc sinh trắc, backend phải kiểm tra nguồn kết quả theo giao thức tích hợp đã thống nhất.
+If using document or biometric checking providers, the backend must verify result sources per the agreed integration protocol.
 
-Các điểm cần thiết trong thiết kế ví dụ gồm:
+Necessary design points in the example include:
 
-- Kiểm tra tính xác thực và toàn vẹn của phản hồi hoặc webhook.
-- Đối chiếu tenant, mã công việc, giao dịch và phiên bản bằng chứng.
-- Chặn dùng lại sự kiện và xử lý lặp theo nguyên tắc idempotent.
-- Lấy kết quả cuối cùng qua kênh server đã xác thực nếu giao thức yêu cầu.
-- Không tin `success=true` do JavaScript trên trình duyệt gửi lên.
-- Giữ chính sách ra quyết định ở backend; nhà cung cấp trả kết quả thành phần không tự được cấp quyền cho người dùng.
+- Verifying authenticity and integrity of responses or webhooks.
+- Matching tenant, job ID, transaction, and evidence version.
+- Preventing event replay and handling duplicates idempotently.
+- Fetching final results over an authenticated server channel if required by protocol.
+- Never trusting `success=true` sent by browser JavaScript.
+- Keeping decision policy on the backend; a provider returning component results does not automatically grant user permissions.
 
-Nếu webhook không có tham chiếu phiên bản bằng chứng, backend có thể cần kiểm tra trạng thái công việc qua API hoặc duy trì ánh xạ công việc riêng cho mỗi lần thu thập. Mục tiêu là không sử dụng kết quả của lần chụp trước để phê duyệt lần chụp mới.
+If a webhook lacks an evidence version reference, the backend may need to poll job status via API or maintain separate job mappings per capture attempt. The goal is never using a previous capture's result to approve a new capture.
 
-### 5.3. Pseudocode tổng hợp kết quả
+### 5.3. Result Aggregation Pseudocode
 
-Đoạn dưới đây chỉ mô tả logic; các kiểm tra chuyên môn vẫn phải được triển khai theo hồ sơ IAL và công nghệ thực tế.
+The snippet below illustrates logic only; domain checks must still be implemented per the actual IAL profile and technology.
 
 ```text
 handle_provider_event(event):
@@ -328,101 +328,101 @@ handle_provider_event(event):
     commit_database_transaction()
 ```
 
-Điểm đáng chú ý là việc chuyển PROOFED không xảy ra chỉ vì webhook cuối cùng có kết quả “pass”. Backend cần kiểm tra cả tập kết quả bắt buộc.
+Notably, transitioning to PROOFED does not happen merely because the last webhook carried a "pass" result. The backend must verify the entire mandatory result set.
 
-Công việc ghi danh sau commit cũng cần idempotent để không tạo nhiều tài khoản khi hàng đợi gửi lại thông điệp. Nếu việc gửi thông báo bị lỗi, hệ thống theo dõi và thử lại theo quy trình; không được giấu lỗi bằng cách xóa dấu vết giao dịch.
+Post-commit enrollment work also needs idempotency so duplicate queue deliveries do not create multiple accounts. If sending notifications fails, the system monitors and retries per workflow; never hide errors by deleting transaction trails.
 
-### 5.4. Bảo vệ điểm chuyển sang authenticator
+### 5.4. Protecting the Transition to Authenticators
 
-Tưởng tượng Minh hoàn thành chụp giấy tờ và xác minh khuôn mặt trên điện thoại thật. Kẻ tấn công đã khởi tạo yêu cầu đăng ký ở thiết bị khác và tìm cách nhận kết quả để đăng ký khóa của mình.
+Imagine Minh finishes photographing documents and verifying her face on a real phone. An attacker initiated a registration request on another device and tries to intercept the result to register their own key.
 
-Nếu hệ thống chỉ hỏi “proofing của Minh đã thành công chưa?” rồi cho mọi phiên đang biết mã hồ sơ gắn authenticator, quy trình có thể giao tài khoản cho sai người.
+If the system asks only "did Minh's proofing succeed?" and lets any session knowing the application ID bind an authenticator, the workflow can hand the account to the wrong person.
 
-Thiết kế cần liên hệ kết quả proofing với đúng ngữ cảnh đăng ký và xác nhận việc gắn authenticator thuộc chủ thể dự kiến. Khi chuyển thiết bị hoặc hoàn tất ở phiên khác, cần cơ chế tiếp tục được bảo vệ thay vì dùng đường dẫn công khai có mã hồ sơ.
+Designs must tie proofing results to the exact registration context and confirm authenticator binding belongs to the intended subject. When switching devices or completing in another session, a protected continuation mechanism is required instead of public links carrying application IDs.
 
-NIST quy định các phương thức gắn authenticator và cách xác nhận sự hiện diện của subscriber khi việc gắn diễn ra ngoài cùng một phiên được bảo vệ. Ở IAL2, còn có yêu cầu gửi thông báo proofing tới địa chỉ đã được kiểm chứng. [NIST — IAL2 Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
+NIST specifies methods for binding authenticators and confirming subscriber presence when binding occurs outside the same protected session. At IAL2, there is also a requirement to send a proofing notification to a validated address. [NIST — IAL2 Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial/).
 
-## 6. Rủi ro gian lận và cách xử lý nhiều lớp
+## 6. Fraud Risks and Layered Handling
 
-NIST liệt kê các nhóm đe dọa như mạo danh, danh tính tổng hợp, lạm dụng bằng chứng, social engineering và tấn công hạ tầng. Các kỹ thuật AI có thể hỗ trợ hoặc mở rộng những kiểu tấn công này. [NIST — Threats and Security Considerations](https://pages.nist.gov/800-63-4/sp800-63a/security/).
+NIST lists threat groups such as impersonation, synthetic identities, evidence abuse, social engineering, and infrastructure attacks. AI techniques can assist or scale these attack types. [NIST — Threats and Security Considerations](https://pages.nist.gov/800-63-4/sp800-63a/security/).
 
-Trong cổng cộng tác viên, có thể xây dựng các tình huống thiết kế sau:
+In the contractor portal, the following design scenarios can be built:
 
-| Tình huống | Điều cần phát hiện hoặc ngăn chặn |
+| Scenario | What Must Be Detected or Prevented |
 | --- | --- |
-| Người lạ dùng ảnh giấy tờ thật của Minh | Bằng chứng thật chưa chứng minh người tham gia là Minh |
-| Một người tạo nhiều hồ sơ bằng biến thể tên | Cần phân giải, liên hệ dữ liệu và điều tra khả năng trùng |
-| Bot gửi hàng loạt yêu cầu | Cần giới hạn tốc độ theo nhiều tín hiệu và quản lý chi phí xử lý |
-| Kết quả thành công cũ được gửi lại | Giao dịch, sự kiện và quyết định cần được dùng đúng vòng đời |
-| Người dùng bị dụ làm proofing cho tài khoản do kẻ khác kiểm soát | Cần bảo vệ bàn giao tài khoản và giải thích rõ mục đích quy trình |
-| Nhân viên hỗ trợ tự bỏ qua bước bắt buộc | Cần giới hạn quyền, quy trình ngoại lệ và dấu vết phê duyệt |
+| Stranger uses photo of Minh's genuine document | Genuine evidence does not prove the participant is Minh |
+| One person creates multiple applications using name variations | Requires resolution, data linkage, and duplicate investigation |
+| Bot submits bulk requests | Requires multi-signal rate limiting and processing-cost management |
+| Old passing results replayed | Transactions, events, and decisions must follow proper lifecycles |
+| User tricked into proofing for an attacker-controlled account | Requires protecting account handoff and clearly explaining workflow purpose |
+| Support staff arbitrarily skips mandatory steps | Requires permission limits, exception workflows, and approval trails |
 
-Một địa chỉ IP bất thường có thể là tín hiệu rủi ro nhưng không tự chứng minh gian lận. Người dùng có thể sử dụng mạng doanh nghiệp, mạng di động hoặc công cụ bảo vệ riêng tư.
+An unusual IP address may be a risk signal yet does not prove fraud on its own. Users may use corporate networks, mobile networks, or privacy tools.
 
-Tương tự, retry nhiều lần có thể do thiết bị yếu hoặc khuyết tật vận động. Cần kết hợp tín hiệu và có tuyến hỗ trợ để không biến mọi khó khăn kỹ thuật thành cáo buộc gian lận.
+Similarly, multiple retries may stem from low-end devices or motor impairments. Combine signals and provide support paths so technical difficulties are not turned into fraud accusations.
 
-Thông báo thất bại nên đủ để người dùng biết bước tiếp theo, đồng thời tránh biến API thành công cụ dò dữ liệu. Ví dụ, không trả chi tiết rằng một số giấy tờ cụ thể đang khớp tên và ngày sinh nào trong nguồn đối chiếu.
+Failure messages should give users enough info for next steps while avoiding turning APIs into data-probing tools. For instance, do not return details stating which name and birth date a specific document number matches in reference sources.
 
-## 7. Ngoại lệ, khả năng tiếp cận và khiếu nại
+## 7. Exceptions, Accessibility, and Appeals
 
-### 7.1. Phân loại nguyên nhân trước khi chọn hành động
+### 7.1. Categorize Causes Before Choosing Actions
 
-| Nguyên nhân | Hướng xử lý trong ví dụ |
+| Cause | Handling Direction in Example |
 | --- | --- |
-| Ảnh mờ hoặc thiếu góc | Hướng dẫn chụp lại, giới hạn số lần hợp lý |
-| Nguồn đối chiếu tạm lỗi | Cho tiếp tục sau hoặc chuyển phương thức đã phê duyệt |
-| Bằng chứng chưa được hỗ trợ | Cung cấp lựa chọn bằng chứng hoặc tuyến khác |
-| Tên mới chưa đồng bộ giữa các nguồn | Xử lý ngoại lệ với căn cứ bổ sung |
-| Camera không dùng được | Đề xuất kênh hỗ trợ hoặc phương thức thay thế phù hợp |
-| Có dấu hiệu giả mạo | Giữ quyết định theo chính sách và chuyển quy trình điều tra khi cần |
+| Blurry or cropped photo | Guide recapture; reasonable retry limits |
+| Reference source temporarily failing | Allow continuing later or switch to an approved method |
+| Evidence not yet supported | Offer alternative evidence choices or paths |
+| New name not yet synced across sources | Exception handling with supplemental basis |
+| Camera unusable | Offer support channel or suitable alternative method |
+| Signs of forgery | Hold decision per policy and route to investigation when needed |
 
-Không nên hạ ngưỡng so khớp tùy tiện chỉ để người dùng vượt qua. Nếu chuyển phương thức, hệ thống cần ghi phương thức thực tế, các bước bổ sung và mức bảo đảm cuối cùng.
+Do not lower matching thresholds arbitrarily just to let users pass. If switching methods, the system must record the actual method, supplemental steps, and final assurance level.
 
-NIST yêu cầu cơ chế giải quyết vấn đề và khiếu nại dễ tìm, dễ dùng; quy trình có thể sử dụng trusted referee cho các trường hợp cần xử lý ngoại lệ theo điều kiện áp dụng. [NIST — General Requirements, mục 3.6 và 3.15](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+NIST requires easy-to-find, easy-to-use problem resolution and appeals mechanisms; workflows may use trusted referees for exception cases under applicable conditions. [NIST — General Requirements, Sections 3.6 and 3.15](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
 
-### 7.2. Unattended không nhất thiết tức thời
+### 7.2. Unattended Is Not Necessarily Instantaneous
 
-Một tuyến tự phục vụ có thể có thời gian chờ dịch vụ, kiểm chứng qua nguồn khác hoặc bước xác nhận không hoàn tất ngay. Không có cuộc gọi video không có nghĩa mọi hồ sơ phải được duyệt trong vài giây.
+A self-service path may involve service wait times, cross-source checks, or non-instant confirmation steps. No video call does not mean every application must be approved in seconds.
 
-Giao diện nên cho biết trạng thái đang xử lý, cần làm lại hay cần hỗ trợ. Không hiển thị “thành công” khi backend mới nhận được ảnh nhưng chưa có quyết định.
+The UI should show in-progress, retry-needed, or support-needed states. Never display "success" when the backend has only received photos without a decision yet.
 
-Ví dụ, nếu màn hình chụp xong nói “Tài khoản đã được xác minh”, người dùng có thể hiểu sai khi kết quả kiểm chứng giấy tờ còn đang chờ. Thông báo chính xác hơn là “Đã nhận thông tin. Chúng tôi đang kiểm tra hồ sơ.”
+For example, if the post-capture screen says "Account verified", users may misunderstand while document checks are still pending. A more accurate message is "Information received. We are checking your application."
 
-### 7.3. Hỗ trợ không tạo đường tắt vượt kiểm soát
+### 7.3. Support Must Not Create Shortcuts Bypassing Controls
 
-Nhân viên hỗ trợ cần có quyền phù hợp để xem tình trạng và hướng dẫn, nhưng không mặc nhiên có quyền chuyển mọi hồ sơ sang PROOFED.
+Support staff need appropriate permissions to view status and guide users, yet must not inherently hold permission to flip any application to PROOFED.
 
-Nếu có quyền phê duyệt ngoại lệ, cần xác định căn cứ được chấp nhận, người phê duyệt, giới hạn thẩm quyền và cách kiểm toán. Với trường hợp nhạy cảm, tổ chức có thể chọn phân tách người điều tra và người phê duyệt theo chính sách.
+Where exception-approval authority exists, define accepted bases, approvers, authority limits, and auditing. For sensitive cases, organizations may choose to separate investigators and approvers per policy.
 
-## 8. Quyền riêng tư và quản lý dữ liệu
+## 8. Privacy and Data Management
 
-Ảnh giấy tờ, ảnh khuôn mặt, mẫu sinh trắc và dữ liệu đối chiếu tạo ra tác động riêng tư ngay cả khi quyết định cuối cùng là từ chối.
+Document photos, facial photos, biometric templates, and reference data create privacy impacts even when the final decision is rejection.
 
-NIST nhấn mạnh giảm thiểu dữ liệu, giới hạn mục đích và thông báo rõ tại thời điểm thu thập. Việc thu thập, sử dụng sinh trắc cần sự đồng ý có hiểu biết theo yêu cầu áp dụng; một liên kết tới chính sách dài không thay thế việc giải thích dễ hiểu trong quy trình. [NIST — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a/privacy/).
+NIST emphasizes data minimization, purpose limitation, and clear notice at collection time. Collecting and using biometrics requires informed consent per applicable requirements; a link to a long policy does not replace plain explanations inside the workflow. [NIST — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a/privacy/).
 
-### 8.1. Tách dữ liệu theo mục đích
+### 8.1. Separating Data by Purpose
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý cần thiết kế |
+| Data Group | Example | Required Design Handling |
 | --- | --- | --- |
-| Media gốc | Ảnh giấy tờ, video thu nhận | Kho riêng được bảo vệ, truy cập và lưu giữ theo mục đích cụ thể |
-| Kết quả thành phần | Kết quả kiểm chứng, trạng thái so khớp | Gắn phương pháp, nguồn và phiên bản |
-| Hồ sơ proofing | Mức đạt, thời điểm, phương thức, chính sách | Dùng làm bằng chứng cho quyết định ghi danh |
-| Hồ sơ tài khoản | Định danh nội bộ, authenticator liên kết | Phục vụ xác thực và vòng đời tài khoản |
-| Audit event | Mã giao dịch, chuyển trạng thái, người thao tác | Truy vết mà không sao chép dữ liệu gốc vào log |
+| Raw media | Document photos, captured video | Dedicated protected store, accessed and retained per specific purpose |
+| Component results | Validation outcomes, matching status | Bind method, source, and version |
+| Proofing record | Achieved level, timestamp, method, policy | Serves as evidence for enrollment decision |
+| Account record | Internal identifier, linked authenticators | Serves authentication and account lifecycle |
+| Audit event | Transaction ID, state transition, actor | Traceability without copying raw data into logs |
 
-Không nên gửi toàn bộ ảnh giấy tờ tới mọi ứng dụng cần biết người dùng đã được proofing. Có thể cung cấp kết quả đã kiểm chứng và các thuộc tính thực sự cần theo thỏa thuận.
+Do not send full document photos to every application needing to know a user passed proofing. Verified results and genuinely needed attributes can be provided per agreement.
 
-### 8.2. Chính sách lưu giữ phải bao quát nhà cung cấp
+### 8.2. Retention Policies Must Cover Providers
 
-Trong ví dụ, hồ sơ thiết kế cần xác định riêng thời hạn và mục đích giữ ảnh gốc, mẫu sinh trắc, kết quả quyết định và log.
+In the example, design docs must specify separate retention periods and purposes for raw photos, biometric samples, decision results, and logs.
 
-Nếu nhà cung cấp lưu bản sao hoặc sử dụng bên xử lý phụ, việc xóa ở cơ sở dữ liệu ứng dụng chưa hoàn tất vòng đời dữ liệu. Cần làm rõ cách yêu cầu xóa, xử lý bản sao lưu và ghi nhận kết quả theo chính sách được áp dụng.
+If a provider stores copies or uses subprocessors, deleting from the application database does not complete the data lifecycle. Clarify how to request deletion, handle backups, and record results under applicable policies.
 
-Không nên tự chọn một thời hạn chung rồi gọi đó là “thời hạn NIST” cho mọi hệ thống. Tổ chức cần xác định theo mục đích, yêu cầu áp dụng và đánh giá rủi ro.
+Do not invent one uniform retention period and call it "the NIST retention period" for every system. Organizations must decide based on purpose, applicable requirements, and risk assessment.
 
-### 8.3. Giới hạn dữ liệu trong log
+### 8.3. Limiting Data in Logs
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -436,102 +436,101 @@ Một sự kiện minh họa:
 }
 ```
 
-Sự kiện không cần chứa số giấy tờ, ảnh khuôn mặt, OTP, token hay đường dẫn công khai tới media. Dữ liệu tham chiếu cũng cần phân quyền vì có thể dẫn tới hồ sơ nhạy cảm.
+The event does not need to contain document numbers, facial photos, OTPs, tokens, or public media URLs. Reference data also needs authorization because it can lead to sensitive records.
 
-## 9. Gắn kết quả với vòng đời IAM
+## 9. Connecting Results to the IAM Lifecycle
 
-### 9.1. Hồ sơ proofing cần có nguồn gốc
+### 9.1. Proofing Records Need Provenance
 
-NIST yêu cầu tài khoản subscriber ghi nhận những thông tin như phương thức proofing, các phương pháp validation và verification, mức IAL đạt được, ngoại lệ và các authenticator liên kết. [NIST — Subscriber Accounts](https://pages.nist.gov/800-63-4/sp800-63a/accounts/).
+NIST requires subscriber accounts to record details such as proofing method, validation and verification methods, achieved IAL level, exceptions, and linked authenticators. [NIST — Subscriber Accounts](https://pages.nist.gov/800-63-4/sp800-63a/accounts/).
 
-Trong cổng cộng tác viên, bản ghi kết quả nên phân biệt:
+In the contractor portal, result records should distinguish:
 
-- Mức mục tiêu và mức đã thực sự đạt.
-- Chính sách, phương thức và nguồn kết quả.
-- Thời điểm quyết định.
-- Định danh nội bộ của người dùng sau khi hoàn tất ánh xạ.
-- Trạng thái bị thu hồi, nghi ngờ hoặc cần xác minh lại nếu có.
+- Target level and level actually achieved.
+- Policy, method, and result source.
+- Decision timestamp.
+- User's internal identifier after mapping completes.
+- Revoked, suspected, or re-verification-needed status if any.
 
-Một cờ `verified=true` không cho ứng dụng biết người dùng được kiểm tra theo cách nào hoặc bằng chứng có còn phù hợp với hành động hiện tại không.
+A `verified=true` flag does not tell applications how the user was checked or whether the evidence remains suitable for the current action.
 
-### 9.2. Proofing không tự cấp quyền
+### 9.2. Proofing Does Not Automatically Grant Permissions
 
-Sau khi Minh được xác minh, cổng còn cần kiểm tra đơn vị bảo trợ và công việc được giao:
+After Minh is verified, the portal still needs to check sponsoring units and assigned work:
 
 ```text
-Cho phép xem tài liệu dự án khi:
-    tài khoản đang hoạt động
-    AND hợp đồng hoặc quan hệ cộng tác còn hiệu lực
-    AND có vai trò được cấp cho dự án
-    AND thỏa điều kiện truy cập của tài liệu
-    AND phiên và ngữ cảnh xác thực đáp ứng chính sách
+Allow viewing project documents when:
+    account is active
+    AND contract or collaboration relationship is in force
+    AND a role is granted for the project
+    AND document access conditions are satisfied
+    AND session and authentication context satisfy policy
 ```
 
-Ở đây, RBAC xác định vai trò; ABAC có thể dùng thuộc tính dự án, đơn vị, thời hạn hoặc độ nhạy tài liệu. Nguyên tắc ít quyền nhất yêu cầu cấp đúng phạm vi công việc, kể cả khi danh tính đã được xác minh ở mức cao.
+Here, RBAC determines roles; ABAC may use project, department, duration, or document sensitivity attributes. Least privilege requires granting strictly job scope, even when identity was verified at a high level.
 
-Đối với tài khoản đặc quyền, tổ chức còn cần kiểm soát phê duyệt, xác thực mạnh, thời gian cấp quyền và kiểm toán theo chính sách riêng.
+For privileged accounts, organizations also need controls on approval, strong authentication, grant duration, and auditing per separate policies.
 
-### 9.3. SSO, khôi phục và thu hồi
+### 9.3. SSO, Recovery, and Revocation
 
-Nếu IdP truyền thuộc tính bảo đảm danh tính qua OIDC hoặc SAML, ứng dụng cần hiểu ý nghĩa của thuộc tính và tin nguồn phát hành theo thỏa thuận. Một claim tự khai trên frontend không thay thế hồ sơ proofing.
+If an IdP passes identity assurance attributes via OIDC or SAML, applications need to understand attribute semantics and trust the issuer per agreement. A self-asserted frontend claim does not replace a proofing record.
 
-Khi mất authenticator, quy trình khôi phục phải xác định cách đưa tài khoản trở lại đúng chủ thể. Không nên cho rằng vài thông tin từng có trên giấy tờ là bí mật dùng được cho mọi yêu cầu khôi phục.
+When authenticators are lost, recovery workflows must specify how to return the account to the right subject. Do not treat a few facts once seen on a document as secrets usable for every recovery request.
 
-Nếu phát hiện ghi danh sai người, tổ chức cần phối hợp khóa tài khoản liên quan, thu hồi phiên hoặc token theo kiến trúc, điều tra thay đổi quyền và sửa thông tin bảo đảm đã chia sẻ. Chỉ đánh dấu “proofing không hợp lệ” trong một bảng chưa chắc ngăn được phiên ứng dụng đang hoạt động.
+If enrollment of the wrong person is discovered, the organization must coordinate locking related accounts, revoking sessions or tokens per architecture, investigating entitlement changes, and correcting shared assurance info. Merely marking "proofing invalid" in one table will not necessarily stop active application sessions.
 
-### 9.4. Ranh giới với danh tính workload
+### 9.4. Boundary with Workload Identities
 
-Quy trình này dành cho cá nhân. Một service account hoặc workload cần được xác lập bằng cơ chế quản lý danh tính máy, cấp credential và phân quyền phù hợp.
+This process applies to individuals. A service account or workload needs to be established through machine identity management, credential issuance, and appropriate authorization mechanisms.
 
-Không thể dùng việc một nhân viên đã chụp giấy tờ thành công để kết luận mọi workload do họ tạo đều đáng tin hoặc có quyền rộng. Quan hệ sở hữu và quyền của workload phải được quản lý riêng.
+One cannot use an employee having photographed a document successfully to conclude every workload they create is trustworthy or deserves broad permissions. Workload ownership and permissions must be managed separately.
 
-## 10. Kiểm thử thiết kế và đo hiệu quả
+## 10. Testing Design and Measuring Effectiveness
 
-Các tình huống dưới đây là đề xuất cho triển khai minh họa; chúng không phải kết quả kiểm thử một hệ thống đang chạy.
+The scenarios below are recommendations for the illustrative deployment; they are not test results from a running system.
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected Behavior |
 | --- | --- |
-| OCR thành công nhưng kiểm chứng bằng chứng chưa có kết quả | Không hoàn tất proofing |
-| Khuôn mặt khớp nhưng kiểm tra chống giả mạo bắt buộc thất bại | Không tự động phê duyệt |
-| Kết quả của giao dịch A gửi cho hồ sơ B | Từ chối liên kết |
-| Webhook hợp lệ được gửi lặp | Không tạo quyết định hoặc tài khoản trùng |
-| Hai webhook cùng hoàn tất một giao dịch | Chỉ một quyết định có hiệu lực |
-| Kết quả tới sau khi giao dịch hết hạn | Không tự ghi danh |
-| Đổi bằng chứng rồi nhận kết quả của phiên bản cũ | Không dùng kết quả cũ cho bằng chứng mới |
-| Nguồn đối chiếu bị ngắt | Giữ trạng thái phù hợp, không mặc định PASS |
-| Một hồ sơ có nghi vấn trùng sinh trắc | Thực hiện xử lý theo chính sách và yêu cầu rà soát liên quan |
-| Hoàn tất proofing nhưng gắn authenticator từ ngữ cảnh khác | Yêu cầu cơ chế xác nhận hợp lệ |
-| Người dùng không có camera phù hợp | Có hướng hỗ trợ hoặc tuyến thay thế |
-| Nhân viên thay đổi quyết định ngoại lệ | Có thẩm quyền và dấu vết kiểm toán |
+| OCR passes yet evidence validation lacks results | Do not complete proofing |
+| Face matches yet mandatory anti-spoofing check fails | Do not auto-approve |
+| Result from transaction A submitted for application B | Reject binding |
+| Valid webhook sent repeatedly | Do not create duplicate decisions or accounts |
+| Two webhooks concurrently complete one transaction | Only one decision takes effect |
+| Result arrives after transaction expires | Do not auto-enroll |
+| Evidence replaced, then old version result arrives | Do not apply old result to new evidence |
+| Reference source disconnected | Hold appropriate status, do not default to PASS |
+| Application raises suspected biometric duplicate | Handle per policy and require relevant review |
+| Proofing completes yet authenticator bound from another context | Require valid confirmation mechanism |
+| User lacks suitable camera | Offer support guidance or alternative path |
+| Staff changes exception decision | Requires authority and audit trail |
 
-Không chỉ theo dõi tỷ lệ PASS. Có thể theo dõi tỷ lệ hoàn tất từng bước, thời gian xử lý, số lần chụp lại, lỗi theo thiết bị, chuyển tuyến, kết quả khiếu nại và gian lận được xác nhận.
+Do not track only PASS rates. Track step completion rates, processing times, recapture counts, errors by device, path switches, appeal outcomes, and confirmed fraud.
 
-Ví dụ số liệu giả định:
+Example dummy metrics:
 
-| Mốc | Số người còn trong luồng |
+| Milestone | People Remaining in Flow |
 | --- | ---: |
-| Bắt đầu | 1.000 |
-| Thu thập thành công | 900 |
-| Hoàn tất validation | 800 |
-| Hoàn tất verification | 760 |
-| Hoàn tất enrollment | 740 |
+| Started | 1,000 |
+| Capture succeeded | 900 |
+| Validation completed | 800 |
+| Verification completed | 760 |
+| Enrollment completed | 740 |
 
-Tỷ lệ hoàn tất toàn luồng là 740/1.000 = 74%. Nếu chỉ báo cáo 740/760 ở bước cuối, nhóm vận hành có thể bỏ qua những người đã rời quy trình trước đó.
+End-to-end completion rate is 740/1,000 = 74%. Reporting only 740/760 at the final step may cause operations teams to miss users who dropped off earlier.
 
-Các số này không cho biết bao nhiêu hồ sơ là gian lận. Cần định nghĩa mẫu số, thời gian quan sát và phương pháp xác nhận gian lận trước khi so sánh các nhà cung cấp hoặc thay đổi mô hình.
+These numbers do not tell how many applications are fraudulent. Define denominators, observation windows, and fraud-confirmation methods before comparing providers or changing models.
 
-## 11. Các cách hiểu dễ dẫn đến thiết kế sai
+## 11. Misunderstandings That Commonly Lead to Flawed Designs
 
-| Cách hiểu | Điều cần điều chỉnh |
+| Misunderstanding | What Needs Correction |
 | --- | --- |
-| Unattended có nghĩa không cần người chịu trách nhiệm | Vẫn cần vận hành, xử lý ngoại lệ, điều tra và khiếu nại |
-| Có ảnh giấy tờ là đã kiểm chứng | Thu thập và OCR chưa xác nhận tính xác thực |
-| Selfie khớp là đủ | Còn bằng chứng, thuộc tính, nguồn media và liên kết giao dịch |
-| Có liveness là chống được mọi deepfake | Cần xem xét cả PAD, injection và giới hạn công nghệ |
-| Có hai ảnh là đủ hai bằng chứng | Sức mạnh và tính độc lập phải được đánh giá theo chính sách |
-| Mọi lỗi đều là gian lận | Phải phân biệt chất lượng, khả năng tiếp cận, lỗi nguồn và nghi vấn |
-| Đã proofing thì được truy cập mọi tài nguyên | Phân quyền vẫn theo phạm vi và vòng đời công việc |
-| Duyệt xong là kết thúc | Còn ghi danh, gắn authenticator, thông báo, khôi phục và thu hồi |
+| Unattended means nobody is accountable | Still needs operations, exception handling, investigation, and appeals |
+| Having a document photo means verified | Collection and OCR do not confirm authenticity |
+| Matching selfie is enough | Still requires evidence, attributes, media provenance, and transaction binding |
+| Having liveness stops all deepfakes | Must consider PAD, injection, and technical limits |
+| Two photos equal two pieces of evidence | Strength and independence must be evaluated per policy |
+| All failures are fraud | Distinguish quality, accessibility, source errors, and suspicion |
+| Passed proofing opens all resources | Authorization still follows job scope and lifecycle |
+| Approval is the end | Enrollment, authenticator binding, notification, recovery, and revocation remain |
 
-Một thiết kế remote unattended proofing có thể giải thích rõ từng kết luận: danh tính nào được xác lập, bằng chứng nào đã được kiểm chứng, người tham gia được liên hệ với bằng chứng ra sao, và kết quả được gắn vào tài khoản bằng cơ chế nào. Từ các kết luận đó, IAM mới có cơ sở để cấp phát và quản lý truy cập đúng chủ thể.
-
+A remote unattended proofing design can clearly explain each conclusion: which identity was established, which evidence was validated, how the participant was linked to the evidence, and by what mechanism the result bound to the account. From those conclusions, IAM gains a sound basis to provision and manage access for the right subject.

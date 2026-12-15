@@ -1,57 +1,57 @@
-# Execute action — Thực thi hành động sau quyết định phân quyền
+# Execute action — Executing an action after an authorization decision
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **execute action** trong authorization: từ yêu cầu thực hiện một hành động, đánh giá quyền, đến việc thực thi và ghi nhận kết quả.
-2. Phân biệt **quyền được yêu cầu hành động**, **quyết định Permit** và **hành động đã thực hiện thành công**.
-3. Thiết kế điểm thực thi quyền tại server cho từng **subject – action – resource – context**, kết hợp RBAC, ABAC, quyền cấp đối tượng và ranh giới tenant.
-4. Ngăn vượt quyền qua tham số lệnh, thay đổi trạng thái đồng thời, thực thi hàng loạt, tác vụ nền và hành động có tác dụng phụ.
-5. Xây dựng audit và kiểm thử xác nhận **không có tác dụng phụ trái phép** khi quyết định cuối cùng không phải Permit.
+1. Explain the **execute action** in authorization: from requesting an operation, evaluating permissions, to executing it and recording the outcome.
+2. Distinguish **permission to request an action**, a **Permit decision**, and **an action that executed successfully**.
+3. Design server-side enforcement points for each **subject – action – resource – context**, combining RBAC, ABAC, object-level permissions, and tenant boundaries.
+4. Prevent privilege bypass via command parameters, concurrent state changes, bulk execution, background tasks, and actions with side effects.
+5. Build audits and tests verifying **zero unauthorized side effects** when the final decision is not Permit.
 
-## 1. “Execute action” trong phân quyền nghĩa là gì?
+## 1. What does “Execute action” mean in authorization?
 
-Trong một hệ thống thông tin, **action** là thao tác mà chủ thể muốn thực hiện trên tài nguyên: đọc, sửa, xóa, duyệt, chuyển quyền sở hữu, hoàn tiền, tải tệp hoặc bắt đầu một tác vụ nền. **Execute action** là giai đoạn hệ thống **thực hiện thao tác được yêu cầu** sau khi đáp ứng những điều kiện cho phép và điều kiện nghiệp vụ liên quan.
+In an information system, an **action** is the operation a subject wants to perform on a resource: read, edit, delete, approve, transfer ownership, refund, download a file, or start a background task. **Execute action** is the phase where the system **carries out the requested operation** after satisfying allow conditions and relevant business rules.
 
-Ví dụ trong hệ thống hóa đơn nhiều doanh nghiệp:
+Example in a multi-tenant invoicing system:
 
-- **Subject:** An, thành viên có vai trò `finance_approver` của tenant `T-A`.
+- **Subject:** An, a member with the `finance_approver` role in tenant `T-A`.
 - **Action:** `invoice.approve`.
-- **Resource:** hóa đơn `INV-104`, thuộc tenant `T-A`, số tiền 8.000.000 VND.
-- **Context:** hóa đơn đang `pending`, An không phải người tạo, hạn mức phê duyệt của An đủ lớn, phiên đã đáp ứng yêu cầu xác thực bổ sung.
+- **Resource:** invoice `INV-104`, belonging to tenant `T-A`, amount 8,000,000 VND.
+- **Context:** invoice is `pending`, An is not the creator, An's approval limit is high enough, and the session satisfies step-up authentication requirements.
 
-Nếu chính sách được thỏa mãn, hệ thống có thể trả **Permit** cho yêu cầu phê duyệt. Sau đó, server mới thực hiện lệnh chuyển hóa đơn sang trạng thái `approved`, ghi nhận người duyệt và phát sinh sự kiện nghiệp vụ tương ứng.
+If the policy is satisfied, the system can return **Permit** for the approval request. Only then does the server execute the command transitioning the invoice to `approved`, record the approver, and emit the corresponding business event.
 
-**Một Permit không đồng nghĩa với việc action đã thực thi thành công.** Lệnh còn có thể thất bại do xung đột phiên bản, dữ liệu thay đổi, quy tắc nghiệp vụ bổ sung hoặc lỗi hạ tầng. Ngược lại, việc API trả mã HTTP 200 không đủ chứng minh quyền đã được kiểm tra chính xác.
+**A Permit does not mean the action executed successfully.** The command can still fail due to version conflicts, changed data, additional business rules, or infrastructure errors. Conversely, an API returning HTTP 200 is not sufficient proof that permissions were checked accurately.
 
-### Ba giai đoạn cần phân biệt
+### Three phases to distinguish
 
-| Giai đoạn | Câu hỏi | Kết quả minh họa |
+| Phase | Question | Illustrative outcome |
 | --- | --- | --- |
-| **Nhận yêu cầu** | Ai đang yêu cầu thực hiện thao tác nào trên resource nào? | An gửi `POST /invoices/INV-104/approve` |
-| **Đánh giá quyền** | Chính sách có cho phép An phê duyệt hóa đơn này, lúc này, với ngữ cảnh này không? | `Permit` hoặc `Deny` |
-| **Thực thi action** | Có thể thay đổi dữ liệu và hoàn tất tác dụng phụ theo đúng phạm vi được phép không? | Hóa đơn được duyệt, audit và outbox được ghi; hoặc từ chối/xung đột |
+| **Receive request** | Who is requesting to perform which operation on which resource? | An sends `POST /invoices/INV-104/approve` |
+| **Evaluate permission** | Does the policy allow An to approve this invoice, right now, in this context? | `Permit` or `Deny` |
+| **Execute action** | Can data be modified and side effects completed within the permitted scope? | Invoice is approved, audit and outbox are written; or rejected/conflict |
 
-**Authentication** chứng minh người gọi là An; **authorization** xác định An có được làm việc này không; **execution** thực hiện nghiệp vụ đã được cho phép. Cả ba phải thống nhất trên cùng danh tính và tài nguyên đáng tin cậy.
+**Authentication** proves the caller is An; **authorization** determines whether An is allowed to do this; **execution** carries out the permitted business operation. All three must agree on the same trusted identity and resource.
 
-## 2. Xác định action đúng với nghiệp vụ
+## 2. Defining actions aligned with business semantics
 
-Action là một **ý định nghiệp vụ** cần được phân quyền, không nhất thiết trùng với tên HTTP method hoặc một câu SQL. Ví dụ, cả `invoice.approve` và `invoice.reject` có thể dùng HTTP `POST` nhưng mang ý nghĩa và điều kiện khác nhau; `PATCH /invoices/:id` có thể được phép sửa mô tả nhưng không được phép đổi trạng thái phê duyệt.
+An action is a **business intent** that needs authorization, not necessarily identical to an HTTP method name or an SQL statement. For example, both `invoice.approve` and `invoice.reject` may use HTTP `POST` yet carry different meanings and conditions; `PATCH /invoices/:id` may be permitted to edit descriptions while forbidden from changing approval status.
 
-| Action | Điều kiện cấp quyền có thể có | Tác dụng sau khi thực thi |
+| Action | Possible authorization conditions | Effect after execution |
 | --- | --- | --- |
-| `document.read` | Được đọc tài liệu cụ thể trong tenant | Trả các trường dữ liệu được phép |
-| `document.update` | Editor active, owner, tài liệu `draft` | Thay đổi nội dung được phép |
-| `invoice.approve` | Người duyệt phù hợp, đủ hạn mức, không tự duyệt | Chuyển `pending → approved` |
-| `invoice.reject` | Người có quyền từ chối trong quy trình | Chuyển `pending → rejected`, lưu lý do |
-| `membership.grant` | Có quyền quản trị thành viên đúng tenant | Tạo quan hệ cấp quyền cho chủ thể khác |
-| `report.export` | Được truy cập tập dữ liệu đích và quyền xuất | Tạo job/xuất tệp trong phạm vi cho phép |
-| `attachment.download` | Có quyền tải tệp cụ thể | Gửi tệp hoặc phát hành URL tải có giới hạn |
+| `document.read` | Allowed to read the specific document in the tenant | Returns permitted data fields |
+| `document.update` | Active editor, owner, document `draft` | Modifies permitted content |
+| `invoice.approve` | Suitable approver, within limit, no self-approval | Transitions `pending → approved` |
+| `invoice.reject` | Authorized to reject in workflow | Transitions `pending → rejected`, saves reason |
+| `membership.grant` | Member administration permission in right tenant | Creates permission grant for another subject |
+| `report.export` | Access to target dataset and export permission | Creates job/exports file within allowed scope |
+| `attachment.download` | Permission to download the specific file | Sends file or issues scoped download URL |
 
-Hãy dùng **mã action ổn định và có ngữ nghĩa rõ ràng** trong policy, handler, audit và test. Tên nút “Duyệt” trên giao diện, URL hay HTTP method chỉ là phương tiện thể hiện; **server phải tự ánh xạ route hoặc command tới action chuẩn**, thay vì để client tự gán một tên quyền dễ dãi.
+Use **stable, semantically clear action identifiers** in policies, handlers, audits, and tests. UI button labels like “Approve”, URLs, or HTTP methods are only transport vehicles; **the server must map the route or command to the canonical action itself**, instead of letting the client assign a permissive permission name.
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /api/invoices/INV-104/approve
@@ -59,86 +59,86 @@ POST /api/invoices/INV-104/approve
 
 PATCH /api/invoices/INV-104
     -> action = invoice.updateDraft
-    -> chỉ cho sửa các trường đã được phép
+    -> only allow modifying permitted fields
 ~~~
 
-Không nên dùng quyền chung `invoice.manage` cho mọi trường hợp nếu duyệt, sửa, xóa và hoàn tiền có rủi ro khác nhau. Các action nhạy cảm như cấp quyền hoặc chuyển owner phải có policy và điểm thực thi riêng.
+Do not use a broad `invoice.manage` permission for everything if approving, editing, deleting, and refunding carry different risks. Sensitive actions such as granting permissions or transferring ownership must have dedicated policies and execution points.
 
-## 3. Đường đi từ request tới action được thực thi
+## 3. Path from request to executed action
 
-Các khái niệm thường dùng:
+Commonly used concepts:
 
-- **PEP (Policy Enforcement Point):** điểm trong server nhận và **thực thi quyết định** (ngăn hoặc cho thao tác đi tiếp).
-- **PDP (Policy Decision Point):** thành phần đánh giá policy để đưa ra kết quả.
-- **PIP (Policy Information Point):** cung cấp thuộc tính cần thiết như tenant, role, owner, trạng thái và hạn mức.
-- **PAP (Policy Administration Point):** nơi quản lý và phiên bản hóa chính sách.
+- **PEP (Policy Enforcement Point):** the server component that intercepts requests and **enforces decisions** (blocking or allowing execution to proceed).
+- **PDP (Policy Decision Point):** the component that evaluates policies to produce a result.
+- **PIP (Policy Information Point):** supplies required attributes such as tenant, role, owner, status, and limits.
+- **PAP (Policy Administration Point):** where policies are managed and versioned.
 
 ~~~mermaid
 flowchart TD
-    A["Client yêu cầu execute action"] --> B["Xác thực actor"]
-    B --> C["Ánh xạ route/command thành action chuẩn"]
-    C --> D["Resolve resource từ server, nạp context tin cậy"]
-    D --> E["PDP: đánh giá quyền của subject/action/resource/context"]
-    E --> F{"Quyết định cuối = Permit?"}
-    F -->|Không hoặc lỗi| G["Không thực thi; ghi nhận từ chối"]
-    F -->|Có| H["Validate dữ liệu thao tác và điều kiện nghiệp vụ"]
-    H --> I{"Resource còn đúng trạng thái/phiên bản?"}
-    I -->|Không| J["Từ chối hoặc conflict; không tạo tác dụng phụ"]
-    I -->|Có| K["Thực thi có ràng buộc, transaction nếu cần"]
-    K --> L["Ghi audit, outbox, phản hồi kết quả"]
+    A["Client requests execute action"] --> B["Authenticate actor"]
+    B --> C["Map route/command to canonical action"]
+    C --> D["Resolve resource on server, load trusted context"]
+    D --> E["PDP: evaluate subject/action/resource/context permissions"]
+    E --> F{"Final decision = Permit?"}
+    F -->|No or error| G["Do not execute; record denial"]
+    F -->|Yes| H["Validate operation data and business conditions"]
+    H --> I{"Resource still in valid state/version?"}
+    I -->|No| J["Deny or conflict; create no side effects"]
+    I -->|Yes| K["Execute with constraints, transaction if needed"]
+    K --> L["Write audit, outbox, return result"]
 ~~~
 
-**Chỉ thực thi khi có Permit cuối cùng rõ ràng**. Các kết quả như `Deny`, `NotApplicable`, `Indeterminate`, timeout hoặc lỗi tải policy không được biến thành cho phép. Một policy engine có thể có quy tắc kết hợp nhiều policy; PEP phải nhận **quyết định đã kết hợp**, không lấy một Permit đơn lẻ rồi bỏ qua rule cấm khác.
+**Execute only when there is an explicit final Permit.** Results such as `Deny`, `NotApplicable`, `Indeterminate`, timeouts, or policy-loading errors must never turn into allow. A policy engine may combine multiple policies; the PEP must consume the **combined decision**, not take a single Permit and ignore another forbidding rule.
 
-Nếu Permit đi kèm **nghĩa vụ bắt buộc** (*obligations*) như giới hạn trường trả về, xác thực bổ sung hay yêu cầu ghi audit, PEP phải xử lý đúng trước khi trả dữ liệu hoặc tạo tác dụng phụ tương ứng. Không đáp ứng được nghĩa vụ bắt buộc thì không coi action đã đủ điều kiện thực thi.
+If a Permit comes with mandatory **obligations** such as restricting returned fields, additional authentication, or required audit logging, the PEP must fulfill them properly before returning data or creating corresponding side effects. Failing to satisfy mandatory obligations means the action is not eligible to execute.
 
-## 4. Bốn chiều của quyền khi execute action
+## 4. Four dimensions of permission when executing an action
 
-### 4.1. Subject: ai thực sự yêu cầu?
+### 4.1. Subject: who is actually requesting?
 
-Danh tính phải đến từ phiên/token đã được server xác thực. Kiểm tra các thuộc tính có liên quan tại thời điểm quyết định: role, membership active, nhóm, quyền đã được giao và điều kiện xác thực bổ sung.
+Identity must come from a server-verified session/token. Check relevant attributes at decision time: roles, active membership, groups, delegated grants, and step-up authentication conditions.
 
-Ví dụ, role `finance_approver` của An tại tenant `T-A` không cho phép An duyệt hóa đơn tại `T-B`. Nếu An đang sử dụng phiên **impersonation** hoặc **delegation**, cần giữ cả **actor thực** lẫn **effective subject** cùng giới hạn của phiên; không dùng một trường `userId` do client gửi để giả mạo danh tính.
+For example, An's `finance_approver` role in tenant `T-A` does not allow An to approve invoices in `T-B`. If An is using an **impersonation** or **delegation** session, preserve both the **real actor** and the **effective subject** along with session restrictions; never use a client-sent `userId` field to spoof identity.
 
-### 4.2. Action: yêu cầu thay đổi gì?
+### 4.2. Action: what change is requested?
 
-Đổi mô tả hóa đơn và duyệt hóa đơn là hai thao tác khác nhau. API cập nhật thông thường không được tự ý nhận trường `status: "approved"` để đi vòng qua `invoice.approve`.
+Editing an invoice description and approving an invoice are two distinct operations. A standard update API must not accept `status: "approved"` to bypass `invoice.approve`.
 
-Với một action có nhiều tham số, có thể cần kiểm tra **từng tham số ảnh hưởng đến quyền**. Ví dụ:
+For an action with multiple parameters, **each parameter affecting authorization** may need checking. For example:
 
-- `payment.refund`: số tiền hoàn phải thuộc hạn mức và đúng giao dịch.
-- `membership.grant`: role được cấp không được cao hơn phạm vi ủy quyền của người cấp.
-- `document.share`: người nhận và mức quyền chia sẻ phải phù hợp tenant và chính sách.
-- `invoice.approve`: hạn mức và quy tắc người tạo không được tự duyệt phải dựa trên dữ liệu tin cậy.
+- `payment.refund`: refund amount must be within limit and match the transaction.
+- `membership.grant`: granted role must not exceed the grantor's delegation scope.
+- `document.share`: recipient and share level must comply with tenant and policy.
+- `invoice.approve`: limits and no-self-approval rules must rely on trusted data.
 
-### 4.3. Resource: thao tác trên đối tượng nào?
+### 4.3. Resource: which object is being acted upon?
 
-Server phải resolve resource theo ID thật, xác minh **owner/tenant/quan hệ cha–con** và các thuộc tính nhạy cảm. Biết ID hoặc sở hữu role đúng chức năng không đủ để thao tác lên đối tượng thuộc người hay tenant khác.
+The server must resolve the resource by real ID, verifying **owner/tenant/parent–child relationships** and sensitive attributes. Knowing an ID or holding a functional role is insufficient to operate on objects belonging to another user or tenant.
 
-Khi action tác động lên **tập hợp tài nguyên** (bulk update, export, phê duyệt nhiều hóa đơn), policy phải xác định tính hợp lệ **trên toàn bộ tập** hoặc có quy tắc rõ về việc cho phép một phần. Không được chỉ kiểm tra phần tử đầu tiên rồi thực thi lên tất cả.
+When an action affects a **collection of resources** (bulk update, export, multi-invoice approval), the policy must determine validity **across the entire set** or have explicit partial-allow rules. Never check only the first item and execute across all of them.
 
-### 4.4. Context: điều kiện tại thời điểm thực thi là gì?
+### 4.4. Context: what are the conditions at execution time?
 
-Context có thể gồm trạng thái resource, phiên bản dữ liệu, thời điểm, hạn mức, kênh yêu cầu, step-up authentication, tình trạng tenant và phê duyệt nhiều cấp. Những thuộc tính này có thể thay đổi trong vài mili giây giữa lúc xét quyền và lúc ghi dữ liệu, nên cần cơ chế thực thi phù hợp.
+Context may include resource status, data version, timestamp, limits, request channel, step-up authentication, tenant health, and multi-level approvals. These attributes can change within milliseconds between authorization evaluation and data write, requiring appropriate execution mechanisms.
 
-Ví dụ bảng quyết định cho `invoice.approve`:
+Example decision table for `invoice.approve`:
 
-| Điều kiện | Giá trị hợp lệ | Nếu không thỏa |
+| Condition | Valid value | If not met |
 | --- | --- | --- |
-| Actor đã xác thực | Có | Không được thực thi |
-| Membership | `active` tại tenant chứa invoice | Deny |
-| Role | Có `finance_approver` trong tenant | Deny |
-| Tách nhiệm vụ (*separation of duties*) | Actor không phải người tạo | Deny |
-| Hạn mức | Hạn mức actor đủ cho số tiền invoice | Deny |
-| Trạng thái | `pending` | Không được duyệt lại |
-| Step-up | Đạt yêu cầu policy cho action | Deny |
-| Phiên bản resource | Không bị thay đổi bất ngờ | Conflict hoặc đánh giá lại |
+| Actor authenticated | Yes | Must not execute |
+| Membership | `active` in invoice's tenant | Deny |
+| Role | Has `finance_approver` in tenant | Deny |
+| *Separation of duties* | Actor is not the creator | Deny |
+| Limit | Actor's limit covers invoice amount | Deny |
+| Status | `pending` | Cannot re-approve |
+| Step-up | Meets policy requirement for action | Deny |
+| Resource version | No unexpected modification | Conflict or re-evaluate |
 
-Đây là ví dụ chính sách nghiệp vụ; ứng dụng thực có thể đòi quy trình ký duyệt nhiều cấp, người ký thay, hạn mức theo đơn vị tiền và quy tắc quản trị khác.
+This is an illustrative business policy; real applications may require multi-tier sign-off workflows, alternate signers, per-currency limits, and other governance rules.
 
-## 5. Kiểm soát tại server: Permit rồi mới thực thi
+## 5. Server-side control: Permit first, then execute
 
-Ví dụ TypeScript sau mô tả một policy phê duyệt hóa đơn. Các thuộc tính của actor, membership, invoice và context phải được **server xác minh hoặc tải từ kho dữ liệu tin cậy**.
+The TypeScript example below describes an invoice approval policy. Attributes of the actor, membership, invoice, and context must be **verified by the server or loaded from a trusted data store**.
 
 ~~~ts
 type Subject = { id: string; authenticated: boolean };
@@ -196,13 +196,13 @@ function authorizeInvoiceApprove(
 }
 ~~~
 
-`amountMinorUnits` biểu diễn tiền theo **đơn vị nhỏ nhất của hệ tiền tệ theo quy ước ứng dụng**, để tránh dùng số thực tùy tiện cho phép so sánh tiền. Trong hệ thống có nhiều tiền tệ, phải áp dụng hạn mức theo đúng tiền tệ hoặc quy tắc quy đổi đã được kiểm soát; so sánh hai số khác tiền tệ trực tiếp sẽ sai.
+`amountMinorUnits` represents money in the **smallest currency unit per application convention**, avoiding arbitrary floating-point numbers for currency comparisons. In multi-currency systems, limits must be applied per exact currency or via controlled conversion rules; directly comparing amounts in different currencies is wrong.
 
-Hàm này **đánh giá quyền**, chưa cập nhật dữ liệu. Kết quả `Permit` chưa đủ để đảm bảo invoice vẫn là `pending` khi lệnh SQL thực sự chạy.
+This function **evaluates permission**; it does not update data. A `Permit` result alone does not guarantee the invoice is still `pending` when the SQL command actually runs.
 
-### Handler và transaction
+### Handler and transaction
 
-Ví dụ handler dưới đây minh họa cách khóa bản ghi trong transaction, đánh giá policy và gắn audit/outbox với thay đổi trạng thái. Các hàm `requireAuthenticatedSubject`, `parseApproveCommand`, `trustedStepUpContext`, `db.transaction` và response helper là thành phần minh họa, cần hiện thực theo hệ thống thực.
+The handler example below illustrates locking the record inside a transaction, evaluating policy, and binding audit/outbox writes to the state change. Functions like `requireAuthenticatedSubject`, `parseApproveCommand`, `trustedStepUpContext`, `db.transaction`, and response helpers are illustrative components to be implemented per real system.
 
 ~~~ts
 async function approveInvoice(request: Request, invoiceId: string) {
@@ -211,13 +211,13 @@ async function approveInvoice(request: Request, invoiceId: string) {
   const context = await trustedStepUpContext(request, actor);
 
   const outcome = await db.transaction(async (tx) => {
-    // Lock bản ghi invoice đến khi kết thúc transaction.
+    // Lock the invoice record until the transaction ends.
     const invoice = await tx.findInvoiceForUpdate(invoiceId);
     if (!invoice) return { kind: "notFound" } as const;
 
-    // Nạp membership tin cậy trong cùng transaction.
-    // Nếu cần bảo đảm thu hồi quyền đồng thời, sử dụng lock/cơ chế
-    // nhất quán phù hợp với việc sửa membership của hệ thống.
+    // Load trusted membership inside the same transaction.
+    // If concurrent permission revocation must be guaranteed, use locking/consistency
+    // mechanisms aligned with how the system modifies memberships.
     const membership = await tx.findMembershipForUpdate(
       actor.id, invoice.tenantId
     );
@@ -233,8 +233,8 @@ async function approveInvoice(request: Request, invoiceId: string) {
       return { kind: "denied" } as const;
     }
 
-    // Mã client gửi chỉ dùng để phát hiện xung đột phiên bản,
-    // không thể thay thế điều kiện authorize trên resource thật.
+    // Client-sent version only detects version conflicts,
+    // and cannot replace authorization conditions on the real resource.
     if (invoice.version !== command.expectedVersion) {
       return { kind: "conflict" } as const;
     }
@@ -264,17 +264,17 @@ async function approveInvoice(request: Request, invoiceId: string) {
 }
 ~~~
 
-Điểm đáng chú ý:
+Notable points:
 
-1. **Action chuẩn cố định:** handler chỉ gọi policy `invoice.approve`, không lấy action từ body do client gửi.
-2. **Tài nguyên chuẩn:** invoice và tenant được resolve tại server; role và hạn mức nạp qua membership tương ứng.
-3. **Quyền áp dụng lúc ghi:** transaction giữ bản ghi invoice và membership theo mô hình khóa thích hợp khi đánh giá và thực thi.
-4. **Cập nhật có điều kiện:** thao tác ghi vẫn kiểm tra tenant, version và `pending`, tránh cập nhật vô điều kiện.
-5. **Tác dụng phụ bền vững:** audit nghiệp vụ và outbox được ghi cùng transaction, để consumer bên ngoài thực hiện bước hậu xử lý sau khi commit.
+1. **Fixed canonical action:** the handler only invokes the `invoice.approve` policy; it never takes the action from the client-sent body.
+2. **Canonical resource:** the invoice and tenant are resolved on the server; role and limit are loaded via the corresponding membership.
+3. **Permissions enforced at write time:** the transaction holds the invoice and membership records under an appropriate locking model during evaluation and execution.
+4. **Conditional update:** the write operation still verifies tenant, version, and `pending`, avoiding unconditional updates.
+5. **Durable side effects:** business audit and outbox are written in the same transaction so external consumers perform post-processing after commit.
 
-Nếu một thuộc tính policy nằm ở dịch vụ ngoài database, transaction local không thể khóa thuộc tính đó. Cần quy định rõ thời điểm hiệu lực, phiên bản quyền, mức nhất quán và cách xử lý khi quyền bị thu hồi; không tuyên bố transaction DB đơn lẻ giải quyết mọi thay đổi đồng thời.
+If a policy attribute lives in a service outside the database, a local transaction cannot lock that attribute. Effective time, permission versions, consistency levels, and revocation handling must be clearly specified; do not claim a single DB transaction resolves every concurrent change.
 
-### SQL cập nhật có ràng buộc
+### Conditional SQL update
 
 ~~~sql
 UPDATE invoices
@@ -290,134 +290,134 @@ WHERE id = :invoice_id
 RETURNING id, tenant_id, status, version;
 ~~~
 
-Ví dụ truy vấn này bổ sung điều kiện bất biến quan trọng, nhưng vẫn **cần kiểm tra role/membership/hạn mức và step-up** trước đó trong cùng quy trình nhất quán. Không thể coi câu SQL riêng lẻ là toàn bộ authorization. Nếu `RETURNING` không có hàng, server phải trả kết quả không thành công và không phát sự kiện “approved”.
+This query example adds an important invariant check, yet **still requires checking role/membership/limits and step-up** beforehand within the same consistent workflow. An isolated SQL statement cannot serve as the entirety of authorization. If `RETURNING` returns no rows, the server must return an unsuccessful result and not emit an “approved” event.
 
-## 6. Giữ đúng ranh giới action và tham số
+## 6. Maintaining strict boundaries for actions and parameters
 
-### 6.1. Chống mass assignment và đổi action qua body
+### 6.1. Preventing mass assignment and action switching via body
 
-Giả sử role `editor` được cập nhật `invoice.note`, nhưng API sau cho phép cập nhật mọi trường:
+Suppose the `editor` role is allowed to update `invoice.note`, yet the following API allows updating any field:
 
 ~~~ts
-// Sai: kiểm tra quyền sửa ghi chú nhưng gán toàn bộ thuộc tính client.
+// Wrong: checks permission to edit notes but assigns all client attributes.
 if (canEditInvoiceNote(actor, invoice)) {
   await repository.updateInvoice(invoice.id, requestBody);
 }
 ~~~
 
-Client có thể thêm `status: "approved"`, `approvedBy`, `tenantId` hoặc `ownerId` để biến quyền sửa ghi chú thành quyền duyệt/chuyển sở hữu. **Đây là lỗi phân quyền ở cấp thuộc tính** (*Broken Object Property Level Authorization*, thường đi cùng mass assignment).
+A client can add `status: "approved"`, `approvedBy`, `tenantId`, or `ownerId` to turn note-editing permission into approval/ownership transfer permission. **This is a property-level authorization bug** (*Broken Object Property Level Authorization*, often paired with mass assignment).
 
-Giải pháp: schema đầu vào và **allowlist trường** riêng cho mỗi action; các trường nhạy cảm chỉ được thay đổi qua nghiệp vụ chuyên dụng, sau khi đánh giá policy tương ứng.
+Solution: a dedicated input schema and **field allowlist** per action; sensitive fields must only be modified through specialized business operations after evaluating the corresponding policy.
 
 ~~~ts
 const allowedChanges = validateInvoiceNoteUpdate(requestBody);
-// Hàm chỉ trả { note } với kiểu và giới hạn đã được kiểm tra.
+// Function returns only { note } with validated type and bounds.
 await repository.updateInvoiceNote(invoice.id, allowedChanges.note);
 ~~~
 
-### 6.2. Hành động trên tài nguyên con
+### 6.2. Actions on child resources
 
-`document.read` không nhất thiết cho phép `attachment.download`; `project.update` không nhất thiết cho phép thay quyền thành viên trong project. Khi execute một action trên tài nguyên con, server phải xác minh **quan hệ thực giữa resource con và cha**, owner/tenant ở từng cấp cần thiết, và policy đúng action. Đổi `attachmentId` trong URL không được tạo truy cập vượt quyền chỉ vì tài liệu cha có thể đọc.
+`document.read` does not necessarily allow `attachment.download`; `project.update` does not necessarily allow changing member permissions in the project. When executing an action on a child resource, the server must verify the **actual relationship between child and parent resources**, owner/tenant at every required level, and the policy for the exact action. Changing `attachmentId` in the URL must not grant unauthorized access just because the parent document is readable.
 
-### 6.3. Execute nhiều tài nguyên cùng lúc
+### 6.3. Executing across multiple resources simultaneously
 
-Ví dụ `POST /invoices/bulk-approve` nhận 100 invoice ID. Có hai mô hình hợp lệ nếu được thiết kế rõ:
+For example, `POST /invoices/bulk-approve` receives 100 invoice IDs. Two models are valid when clearly designed:
 
-- **All-or-nothing:** chỉ thực thi khi người gọi được phê duyệt **toàn bộ** tài nguyên và chúng đều ở trạng thái hợp lệ; bất kỳ phần tử không hợp lệ khiến giao dịch/nhóm công việc bị từ chối.
-- **Partial success:** đánh giá riêng từng invoice, chỉ xử lý invoice đủ điều kiện; kết quả trả rõ phần thành công, phần từ chối và phần xung đột; không rò dữ liệu đối tượng không được xem.
+- **All-or-nothing:** execute only when the caller is authorized to approve **all** resources and all are in a valid state; any invalid element rejects the transaction/batch.
+- **Partial success:** evaluate each invoice individually, process only eligible invoices; return clear results separating successes, denials, and conflicts without leaking data about unreadable objects.
 
-Không được suy quyền từ ID đầu tiên hoặc chỉ kiểm tra tenant của request rồi cập nhật các invoice thuộc tenant khác. Khi phải thực thi trên nhiều đối tượng, cần xử lý nhất quán thứ tự khóa, transaction, giới hạn batch và ghi audit riêng cho từng kết quả quan trọng.
+Do not infer permissions from the first ID or check only the request's tenant and then update invoices belonging to other tenants. When executing across multiple objects, consistently manage lock ordering, transactions, batch limits, and separate audit logs for each significant outcome.
 
-## 7. TOCTOU, trạng thái và tính đúng đắn nghiệp vụ
+## 7. TOCTOU, state, and business correctness
 
-**Time-of-check/time-of-use (TOCTOU)** xảy ra khi điều kiện đúng tại thời điểm kiểm tra nhưng đổi trước khi hành động thực sự chạy.
+**Time-of-check/time-of-use (TOCTOU)** occurs when a condition holds at check time but changes before the action actually runs.
 
-Ví dụ:
-
-~~~text
-10:00:00.010 - Invoice INV-104 đang pending, An có role approver.
-10:00:00.020 - Server A đánh giá Permit.
-10:00:00.030 - Server B từ chối invoice hoặc thu hồi quyền của An.
-10:00:00.040 - Server A ghi status = approved mà không kiểm tra lại.
-~~~
-
-Đây có thể dẫn đến chuyển trạng thái sai hoặc thực thi sau thu hồi. Cách giảm rủi ro tùy kiến trúc:
-
-| Rủi ro | Cơ chế phù hợp |
-| --- | --- |
-| Trạng thái invoice đổi trong lúc duyệt | Khóa row hoặc `UPDATE ... WHERE status='pending'` |
-| Hai lệnh duyệt đồng thời | Version check/compare-and-swap, transaction và giới hạn một lần chuyển trạng thái |
-| Owner hoặc tenant thay đổi | Resolve đúng dữ liệu, gắn điều kiện owner/tenant vào thao tác ghi |
-| Role/membership bị thu hồi | Đọc từ nguồn tin cậy, cơ chế khóa/version/đánh giá lại phù hợp |
-| Một action cập nhật nhiều bảng | Transaction đảm bảo thay đổi nguyên tử trong cùng database |
-| Gọi cổng thanh toán hoặc dịch vụ ngoài | Thiết kế trạng thái trung gian, idempotency, outbox/saga và xử lý lỗi rõ ràng |
-
-**Authorization và business invariants liên quan nhưng không đồng nhất.** Một người được phép duyệt hóa đơn có thể vẫn không duyệt được hóa đơn đã hủy. Không nên biểu diễn mọi lỗi nghiệp vụ thành “không có quyền”; phản hồi và audit có thể phân biệt `Deny`, `Conflict` hoặc `Validation error` để vận hành chính xác, trong giới hạn không tiết lộ thông tin nhạy cảm.
-
-## 8. Action có tác dụng phụ bên ngoài
-
-Một action có thể tạo email, giao dịch tiền, webhook, export job hoặc cập nhật hệ thống khác. Những tác dụng phụ này cần được thiết kế cùng ranh giới authorization.
-
-### 8.1. Không thực hiện tác dụng phụ trước khi Permit
+Example:
 
 ~~~text
-Sai:
-  Gửi email/hoàn tiền/thay trạng thái
-  -> Kiểm tra quyền
-  -> Phát hiện Deny nhưng tác dụng phụ đã xảy ra
-
-Đúng:
-  Xác thực -> Resolve resource -> Quyết định quyền
-  -> Kiểm tra bất biến -> Ghi trạng thái và outbox
-  -> Commit -> Consumer thực hiện tác dụng phụ có kiểm soát
+10:00:00.010 - Invoice INV-104 is pending, An has approver role.
+10:00:00.020 - Server A evaluates Permit.
+10:00:00.030 - Server B rejects the invoice or revokes An's permission.
+10:00:00.040 - Server A writes status = approved without re-checking.
 ~~~
 
-Không đặt một thao tác không thể đảo ngược trước khâu authorization. Đối với hệ thống phân tán, gửi email/webhook trực tiếp *bên trong* DB transaction có thể tạo lệch trạng thái nếu transaction rollback nhưng email đã gửi. **Transactional outbox** là một cách ghi sự kiện cùng transaction rồi phân phối sau, nhưng consumer phải được thiết kế để xử lý khả năng gửi lặp.
+This can lead to invalid state transitions or execution after revocation. Mitigations depend on architecture:
 
-### 8.2. Idempotency và retry
-
-Client có thể gửi lại `POST /payments/:id/refund` do timeout. Nếu không có bảo vệ, một action có thể bị thực thi hai lần. Với action nhạy cảm cần thiết kế **idempotency key** có phạm vi đúng actor/action/resource/tenant, khóa duy nhất hoặc bản ghi trạng thái để phát hiện yêu cầu trùng. Không được dùng idempotency key do người dùng khác tạo để đọc trái phép kết quả của họ.
-
-Khi retry, phải có quy tắc rõ về **quyền hiện tại**: việc từng được Permit không cấp một giấy phép vô thời hạn để thực thi lại hành động, đặc biệt khi quyền đã bị thu hồi. Phân biệt *trả lại kết quả của thao tác đã hoàn tất* và *thực hiện một thao tác mới*.
-
-### 8.3. Tác vụ bất đồng bộ, job nền và service account
-
-Khi user yêu cầu `report.export`:
-
-1. API xác thực người yêu cầu và đánh giá quyền tạo export.
-2. Tập resource được phép, tenant và scope được xác định bằng dữ liệu tin cậy; tham chiếu đến chủ thể và policy/version cần thiết được gắn với job.
-3. Worker chạy bằng service account **không được tự coi quyền truy cập database của mình là quyền nghiệp vụ của user**.
-4. Khi job thực sự truy vấn và xuất dữ liệu, worker phải tuân thủ chính sách đã thiết kế về hiệu lực của quyền, bao gồm khả năng tái đánh giá nếu quyền bị thu hồi.
-5. Khi user tải kết quả, API kiểm tra `export.download`, quyền sở hữu job, tenant và phạm vi được phép; signed URL nếu có phải được phát hành sau quyết định hợp lệ.
-
-Hành động **tạo job thành công** và **job xử lý thành công** là hai kết quả khác nhau. API nên báo trạng thái như `queued`, `running`, `completed`, `failed`; audit ghi cả người yêu cầu và tác nhân kỹ thuật thực thi. Với thao tác thay người dùng, cần lưu cả actor gốc và effective subject.
-
-## 9. Execute action trên nhiều điểm truy cập
-
-Một quyền nghiệp vụ có thể được kích hoạt từ REST, GraphQL mutation, gRPC, CLI nội bộ, job chạy lịch hoặc message consumer. Bảo vệ chỉ một route HTTP để các đường khác gọi thẳng vào repository là chưa đủ.
-
-Có thể đặt policy ngay tại **service/command handler** dùng chung, với PEP ở các ingress để xác thực và giới hạn yêu cầu. Khi một internal service gọi vào một service khác, cần làm rõ service có **quyền riêng** hay đang **hành động thay subject**, scope và tenant nào được truyền, và cách tin cậy danh tính xuyên dịch vụ.
-
-**Không tin “đã ở mạng nội bộ” là có toàn quyền.** Service account hoặc worker có quyền kỹ thuật rộng cần được giới hạn hành động và phạm vi dữ liệu theo nghiệp vụ.
-
-### Kết quả HTTP và an toàn thông tin
-
-| Trường hợp | Cách xử lý thường gặp |
+| Risk | Suitable mechanism |
 | --- | --- |
-| Chưa có bằng chứng xác thực hợp lệ | `401 Unauthorized` theo cơ chế API thích hợp |
-| Đã xác thực nhưng thiếu quyền | `403 Forbidden` hoặc `404` nếu cần giấu sự tồn tại |
-| Resource không tồn tại hoặc không được phép biết | `404 Not Found` theo chiến lược chống lộ thông tin |
-| Được phép nhưng trạng thái/version không phù hợp | `409 Conflict` hoặc lỗi nghiệp vụ tương ứng |
-| Hành động hợp lệ, hoàn tất đồng bộ | `200 OK`, `204 No Content` hoặc `201 Created` tùy tác dụng |
-| Tác vụ được chấp nhận xử lý bất đồng bộ | `202 Accepted` kèm cách theo dõi trạng thái có kiểm soát quyền |
+| Invoice state changes during approval | Row lock or `UPDATE ... WHERE status='pending'` |
+| Two concurrent approval commands | Version check/compare-and-swap, transaction, and single-transition guard |
+| Owner or tenant changes | Resolve fresh data, bind owner/tenant conditions to the write operation |
+| Role/membership revoked | Read from trusted source, appropriate lock/version/re-evaluation |
+| One action updates multiple tables | Transaction ensures atomic changes within the same database |
+| Calling payment gateway or external service | Intermediate states, idempotency, outbox/saga, and explicit error handling |
 
-Mã HTTP chỉ thể hiện **phản hồi API**, không thay thế audit quyết định policy. Nếu chọn `404` để che tài nguyên, tránh để message lỗi hoặc timing/metadata tiết lộ tenant, owner hoặc nội dung đối tượng trái quyền.
+**Authorization and business invariants are related but not identical.** Someone permitted to approve invoices still cannot approve a cancelled invoice. Do not represent every business error as “unauthorized”; responses and audits can distinguish `Deny`, `Conflict`, or `Validation error` for accurate operations, within limits that do not disclose sensitive information.
 
-## 10. Quản lý policy và audit việc thực thi
+## 8. Actions with external side effects
 
-Policy cần được quản lý có phiên bản, người phê duyệt và quy trình review. Khi thay đổi action mới, phải cập nhật song song **danh mục action, PDP, PEP, quyền role, kiểm thử và audit**. Nếu thêm `invoice.bulkApprove` nhưng quên điểm kiểm tra trên job mới, có thể tạo đường vượt quyền.
+An action may trigger emails, financial transactions, webhooks, export jobs, or updates to other systems. These side effects must be designed alongside authorization boundaries.
 
-### Audit nên ghi những gì?
+### 8.1. Never execute side effects before Permit
+
+~~~text
+Wrong:
+  Send email/refund/change status
+  -> Check permission
+  -> Discover Deny, but side effects already happened
+
+Right:
+  Authenticate -> Resolve resource -> Authorization decision
+  -> Check invariants -> Write state and outbox
+  -> Commit -> Consumer executes side effects in a controlled manner
+~~~
+
+Do not place an irreversible operation before the authorization step. In distributed systems, sending emails/webhooks directly *inside* a DB transaction can cause state drift if the transaction rolls back after the email was sent. **Transactional outbox** is one way to record events in the same transaction and deliver them afterward, though consumers must be designed to handle duplicate deliveries.
+
+### 8.2. Idempotency and retries
+
+Clients may retry `POST /payments/:id/refund` due to timeouts. Without protection, an action could execute twice. For sensitive actions, design an **idempotency key** scoped correctly to actor/action/resource/tenant, unique constraints, or state records to detect duplicate requests. An idempotency key created by another user must never be usable to read their results without authorization.
+
+On retry, establish clear rules regarding **current permissions**: having received a Permit once does not grant an indefinite license to re-execute an action, especially if permissions were revoked. Distinguish *returning the result of an already-completed operation* from *executing a new operation*.
+
+### 8.3. Asynchronous tasks, background jobs, and service accounts
+
+When a user requests `report.export`:
+
+1. The API authenticates the requester and evaluates permission to create the export.
+2. The allowed resource set, tenant, and scope are determined from trusted data; references to the subject and required policy/version are bound to the job.
+3. A worker running under a service account **must not treat its database access privileges as the user's business permissions**.
+4. When the job actually queries and exports data, the worker must obey the designed policy on permission validity, including re-evaluation if permissions are revoked.
+5. When the user downloads the output, the API checks `export.download`, job ownership, tenant, and allowed scope; signed URLs, if used, must be issued only after a valid decision.
+
+**Creating a job successfully** and **the job processing successfully** are two separate outcomes. The API should report statuses such as `queued`, `running`, `completed`, `failed`; audit logs record both the requester and the executing technical actor. For operations on a user's behalf, store both the original actor and the effective subject.
+
+## 9. Executing actions across multiple entry points
+
+A business operation may be triggered via REST, GraphQL mutation, gRPC, internal CLI, scheduled job, or message consumer. Protecting only one HTTP route while leaving other paths calling directly into repositories is insufficient.
+
+Policy checks can be placed right in the shared **service/command handler**, with PEPs at each ingress to authenticate and validate requests. When an internal service calls another service, clarify whether the service has **its own permissions** or is **acting on behalf of a subject**, which scopes and tenants are propagated, and how identities are trusted across services.
+
+**Never assume “being on the internal network” grants full permissions.** Service accounts or workers with broad technical access must have their actions and data scopes restricted by business rules.
+
+### HTTP outcomes and information security
+
+| Case | Common handling |
+| --- | --- |
+| No valid authentication evidence | `401 Unauthorized` per appropriate API mechanism |
+| Authenticated but lacks permission | `403 Forbidden` or `404` if existence must be hidden |
+| Resource does not exist or caller not allowed to know | `404 Not Found` per anti-disclosure strategy |
+| Permitted but state/version unsuitable | `409 Conflict` or corresponding business error |
+| Valid action, completed synchronously | `200 OK`, `204 No Content`, or `201 Created` depending on effect |
+| Task accepted for asynchronous processing | `202 Accepted` with permission-controlled status tracking |
+
+HTTP status codes only express the **API response**, not replace policy decision audits. If choosing `404` to hide resources, avoid leaking tenant, owner, or unauthorized object details via error messages or timing/metadata.
+
+## 10. Policy management and execution auditing
+
+Policies must be managed with versioning, approvers, and a review process. When adding a new action, update in parallel the **action catalog, PDP, PEP, role permissions, tests, and audit**. Adding `invoice.bulkApprove` while forgetting the check point on a new job can create an authorization bypass.
+
+### What should audits record?
 
 ~~~json
 {
@@ -437,97 +437,97 @@ Policy cần được quản lý có phiên bản, người phê duyệt và quy
 }
 ~~~
 
-Các ID và thời gian chỉ minh họa. Nên **tách decision khỏi execution outcome**:
+IDs and timestamps are illustrative. **Separate the decision from the execution outcome**:
 
-- `Deny + NotExecuted`: bị chặn trước tác dụng phụ.
-- `Permit + Succeeded`: hành động hoàn tất.
-- `Permit + Conflict`: được phép, nhưng trạng thái hoặc version không còn phù hợp.
-- `Permit + Failed`: có lỗi trong khi xử lý, phải xác định trạng thái dữ liệu/tác dụng phụ thực tế.
+- `Deny + NotExecuted`: blocked before side effects.
+- `Permit + Succeeded`: action completed.
+- `Permit + Conflict`: permitted, but state or version is no longer suitable.
+- `Permit + Failed`: error occurred during processing; actual state of data/side effects must be determined.
 
-Ghi actor, effective subject khi có impersonation, loại action, ID resource, tenant, policy/version và mã lý do ở mức phù hợp. Không ghi access token, mật khẩu, nội dung nhạy cảm hay dữ liệu thẻ thanh toán đầy đủ vào audit. Với hành động có hậu quả lớn, cần kế hoạch đối chiếu outbox và nhật ký thực thi để biết tác dụng phụ đã xảy ra hay chưa.
+Record the actor, effective subject when impersonation applies, action type, resource ID, tenant, policy/version, and reason code at an appropriate level. Never log access tokens, passwords, sensitive content, or full payment card details in audits. For high-impact actions, maintain a reconciliation plan for outbox and execution logs to verify whether side effects occurred.
 
-## 11. Các lỗ hổng thường xảy ra ở bước execute
+## 11. Common vulnerabilities at the execution step
 
-| Sai sót | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Chỉ kiểm tra authentication | Người đăng nhập làm action bất kỳ | PDP/PEP kiểm tra đúng subject, action, resource, context |
-| Chỉ kiểm tra role, bỏ resource | **BOLA/IDOR**: thao tác lên đối tượng người khác | Resolve owner/tenant, kiểm tra ở cấp đối tượng |
-| Tin `tenantId`, `ownerId`, `role` do client gửi | Truy cập chéo tenant, chiếm quyền | Nạp dữ liệu tin cậy tại server |
-| Dùng quyền sửa chung cho approve/delete | Leo thang theo action | Phân quyền riêng từng hành động nghiệp vụ |
-| Dùng `requestBody` làm update tùy ý | Mass assignment thay trạng thái, role, owner | Allowlist thuộc tính và lệnh chuyên biệt |
-| Gọi dịch vụ ngoài trước khi xét quyền | Action đã có tác dụng dù bị Deny | Kiểm tra trước; transaction/outbox cho side effects |
-| Bỏ qua kiểm tra trạng thái tại lúc ghi | TOCTOU và thực thi khi resource không còn hợp lệ | Lock/version/conditional write, transaction |
-| Một lần Permit được dùng lại mãi | Tiếp tục thực thi sau khi quyền đổi | TTL, invalidation hoặc tái đánh giá theo policy |
-| Bulk action kiểm tra mỗi phần tử đầu | Tác động lên tập resource vượt quyền | Xét từng resource hoặc kiểm tra toàn bộ tập trước |
-| Job chạy bằng service account bỏ qua user scope | Export/ghi dữ liệu sai tenant | Giữ actor/scope, kiểm tra quyền ở worker và lúc tải |
-| Retry không idempotent | Gửi tiền/hoàn tiền/xử lý trùng | Idempotency theo phạm vi và unique constraint |
-| Chỉ bảo vệ nút giao diện | API trực tiếp vẫn thực thi trái quyền | Server-side enforcement dùng chung |
+| Checking authentication only | Logged-in user performs any action | PDP/PEP verifies exact subject, action, resource, context |
+| Checking role only, omitting resource | **BOLA/IDOR**: operating on others' objects | Resolve owner/tenant, check at object level |
+| Trusting client-sent `tenantId`, `ownerId`, `role` | Cross-tenant access, privilege takeover | Load trusted data on the server |
+| Using broad edit rights for approve/delete | Action-level escalation | Separate permissions per business action |
+| Using `requestBody` for arbitrary updates | Mass assignment modifying status, role, owner | Property allowlists and dedicated commands |
+| Calling external services before authorization | Action takes effect despite Deny | Check first; transactions/outbox for side effects |
+| Skipping state checks at write time | TOCTOU and executing on invalid resource state | Locks/versions/conditional writes, transactions |
+| Reusing a single Permit indefinitely | Continuing execution after permission changes | TTL, invalidation, or policy-driven re-evaluation |
+| Bulk action checking only the first item | Modifying out-of-scope resources | Evaluate each resource or verify whole set first |
+| Service-account job ignoring user scope | Exporting/writing wrong-tenant data | Preserve actor/scope, enforce in worker and at download |
+| Non-idempotent retries | Duplicate transfers/refunds/processing | Scoped idempotency and unique constraints |
+| Protecting only UI buttons | Direct API calls still execute unauthorized | Shared server-side enforcement |
 
-## 12. Tình huống thực hành
+## 12. Practice scenario
 
-Giả sử một hệ thống có chính sách:
+Suppose a system has the following policy:
 
-- Người có role `finance_approver` **active** trong tenant được duyệt invoice `pending` của tenant đó nếu không phải người tạo, đủ hạn mức và đáp ứng step-up.
-- Người có role `finance_viewer` chỉ được xem invoice trong phạm vi tenant, không được duyệt.
-- Action `invoice.updateNote` chỉ sửa trường `note` và không có quyền chuyển trạng thái.
-- Nếu invoice đã `approved` hoặc `rejected`, không được duyệt lại.
-- Mọi request không đáp ứng chính sách hoặc thiếu dữ liệu đánh giá đều bị từ chối.
+- Users with an **active** `finance_approver` role in a tenant can approve `pending` invoices of that tenant if they are not the creator, have sufficient limit, and satisfy step-up auth.
+- Users with `finance_viewer` may only view invoices within tenant scope, never approve.
+- Action `invoice.updateNote` modifies only the `note` field and cannot change status.
+- Once an invoice is `approved` or `rejected`, it cannot be approved again.
+- Any request failing policy or missing evaluation facts is denied.
 
-**Dữ liệu ví dụ:**
+**Example data:**
 
-| Invoice | Tenant | Người tạo | Số tiền | Trạng thái |
+| Invoice | Tenant | Creator | Amount | Status |
 | --- | --- | --- | ---: | --- |
-| `I-1` | `T-A` | Lan | 4.000.000 VND | pending |
-| `I-2` | `T-A` | An | 1.000.000 VND | pending |
-| `I-3` | `T-A` | Lan | 4.000.000 VND | approved |
-| `I-4` | `T-B` | Hoa | 2.000.000 VND | pending |
-| `I-5` | `T-A` | Lan | 20.000.000 VND | pending |
+| `I-1` | `T-A` | Lan | 4,000,000 VND | pending |
+| `I-2` | `T-A` | An | 1,000,000 VND | pending |
+| `I-3` | `T-A` | Lan | 4,000,000 VND | approved |
+| `I-4` | `T-B` | Hoa | 2,000,000 VND | pending |
+| `I-5` | `T-A` | Lan | 20,000,000 VND | pending |
 
-An có role `finance_approver` active ở `T-A`, hạn mức 10.000.000 VND, đã đạt step-up; Bình chỉ có role `finance_viewer` active ở `T-A`; Hoa là approver ở `T-B`.
+An has an active `finance_approver` role in `T-A`, limit 10,000,000 VND, with step-up verified; Binh only has an active `finance_viewer` role in `T-A`; Hoa is an approver in `T-B`.
 
-| Yêu cầu | Quyết định/kết quả mong đợi | Lý do |
+| Request | Expected decision/outcome | Reason |
 | --- | --- | --- |
-| An duyệt `I-1` | **Permit; được thực thi nếu version còn đúng** | Đúng tenant, role, hạn mức, không tự duyệt |
-| An duyệt `I-2` | **Deny; không thực thi** | Tách nhiệm vụ: An là người tạo |
-| An duyệt `I-3` | **Deny; không thực thi** | Invoice không còn pending |
-| An duyệt `I-4` | **Deny; không thực thi** | Chéo tenant |
-| An duyệt `I-5` | **Deny; không thực thi** | Vượt hạn mức |
-| Bình duyệt `I-1` | **Deny; không thực thi** | Không có role duyệt |
-| An duyệt `I-1` khi step-up hết hiệu lực | **Deny; không thực thi** | Context không đạt |
-| An sửa `note` của `I-1` với quyền phù hợp | Thực thi **chỉ** trường note | Không được thay status/owner |
-| An gửi updateNote kèm `status=approved` | Trường status **không được cập nhật** | Không nâng quyền từ updateNote thành approve |
-| Hai approver cùng duyệt `I-1` | Tối đa một lần chuyển `pending → approved` | Version/lock/conditional update |
+| An approves `I-1` | **Permit; executes if version still matches** | Correct tenant, role, limit, no self-approval |
+| An approves `I-2` | **Deny; does not execute** | Separation of duties: An is the creator |
+| An approves `I-3` | **Deny; does not execute** | Invoice is no longer pending |
+| An approves `I-4` | **Deny; does not execute** | Cross-tenant |
+| An approves `I-5` | **Deny; does not execute** | Exceeds limit |
+| Binh approves `I-1` | **Deny; does not execute** | Lacks approver role |
+| An approves `I-1` with expired step-up | **Deny; does not execute** | Context condition not met |
+| An edits `note` on `I-1` with proper permission | Executes **only** on note field | Cannot modify status/owner |
+| An sends updateNote with `status=approved` | `status` field **is not updated** | No escalation from updateNote to approve |
+| Two approvers simultaneously approve `I-1` | At most one transition `pending → approved` | Version/lock/conditional update |
 
-### Câu hỏi suy luận
+### Reasoning questions
 
-1. Vì sao không thể lấy kết quả Permit của `invoice.updateNote` làm quyền thực thi `invoice.approve`?
-2. Nếu An có Permit duyệt `I-1` nhưng trước khi ghi, một request khác đã từ chối `I-1`, server nên xử lý như thế nào?
-3. Nếu API tạo job export kiểm tra tenant nhưng worker dùng tài khoản quản trị xuất toàn bộ hóa đơn, sai ở bước nào?
-4. Nếu trả `403` nhưng email thông báo “Invoice đã duyệt” vẫn được gửi, điểm thực thi nào đã thất bại?
-5. Nếu một request hoàn tiền được gửi lại ba lần do mất kết nối, cần cơ chế gì để tránh hoàn tiền lặp?
+1. Why can't a Permit result for `invoice.updateNote` authorize executing `invoice.approve`?
+2. If An gets a Permit to approve `I-1`, yet right before write another request rejects `I-1`, how should the server handle it?
+3. If the export job creation API checks the tenant, yet the worker uses an admin account to export all invoices, which step failed?
+4. If `403` is returned yet an “Invoice approved” notification email is still sent, which enforcement point failed?
+5. If a refund request is retried three times due to connection loss, what mechanism prevents duplicate refunds?
 
-**Gợi ý đối chiếu:**
+**Comparison hints:**
 
-1. Hai action có ý nghĩa và policy riêng, phải dùng đúng mã action và allowlist tham số.
-2. Không duyệt lại; thao tác ghi có điều kiện theo status/version trả 0 hàng hoặc conflict, không tạo sự kiện duyệt.
-3. Worker đã bỏ phạm vi resource/subject và dùng quyền kỹ thuật thay quyền nghiệp vụ; cần giới hạn tập dữ liệu và kiểm tra lúc xử lý/lúc tải.
-4. Tác dụng phụ đã xảy ra trước khi có Permit cuối cùng hoặc quy trình không ràng buộc với kết quả thực thi.
-5. Idempotency key có phạm vi, trạng thái giao dịch bền vững và ràng buộc duy nhất; đồng thời kiểm soát quyền cho từng lần thực thi mới.
+1. Both actions have distinct semantics and policies; canonical action codes and parameter allowlists must be enforced.
+2. Do not re-approve; conditional write checking status/version affects 0 rows or conflicts, emitting no approval event.
+3. The worker dropped resource/subject scoping and used technical privileges instead of business permissions; data must be scoped and verified at processing/download time.
+4. Side effects occurred before a final Permit or the workflow was not bound to the execution outcome.
+5. Scoped idempotency key, durable transaction state, and unique constraints; also control permissions for any new execution.
 
-### Checklist kiểm thử
+### Testing checklist
 
-Kiểm thử không chỉ xem response mà phải xác nhận **trạng thái resource, số lần side effect và audit**:
+Tests must inspect not just the response, but also **resource state, side effect count, and audits**:
 
-1. **Permit hợp lệ:** action tạo đúng thay đổi và chỉ thay các trường được phép.
-2. **Deny:** không ghi dữ liệu, không phát outbox, không gửi email/hoàn tiền và không tạo job trái quyền.
-3. **Cross-tenant/object-level:** đổi ID sang tài nguyên của tenant/user khác vẫn không thực thi.
-4. **Role và context:** membership suspended, step-up hết hiệu lực, hạn mức thấp hoặc trạng thái sai đều bị chặn.
-5. **Mass assignment:** trường `status`, `ownerId`, `tenantId` và `roles` không bị sửa qua action không có quyền.
-6. **Concurrency:** hai request cùng update; quyền bị thu hồi, trạng thái và version thay đổi gần lúc ghi.
-7. **Bulk và async:** không xử lý phần tử ngoài scope; job/export/file download được bảo vệ riêng.
-8. **Retry và idempotency:** không nhân đôi tác dụng phụ; không trả dữ liệu job cho actor khác.
-9. **Audit:** có bản ghi decision và execution outcome chính xác; actor, action, resource, tenant và policy đầy đủ.
+1. **Valid Permit:** action produces expected changes and modifies only allowed fields.
+2. **Deny:** no data written, no outbox emitted, no emails/refunds sent, no unauthorized jobs created.
+3. **Cross-tenant/object-level:** changing IDs to resources of other tenants/users still does not execute.
+4. **Role and context:** suspended membership, expired step-up, low limits, or wrong status are all blocked.
+5. **Mass assignment:** `status`, `ownerId`, `tenantId`, and `roles` cannot be changed via unprivileged actions.
+6. **Concurrency:** two requests updating simultaneously; permissions revoked, status and version modified near write time.
+7. **Bulk and async:** out-of-scope items are not processed; jobs/exports/file downloads are protected separately.
+8. **Retry and idempotency:** no duplicate side effects; job results are never returned to another actor.
+9. **Audit:** accurate decision and execution outcome logs; complete actor, action, resource, tenant, and policy details.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-**Execute action** là khâu biến một yêu cầu hợp lệ thành thao tác thực sự trên hệ thống. Một action chỉ nên được thực thi khi **subject, action, resource và context** đã được kiểm tra tại server và **quyết định cuối cùng là Permit**. Điều kiện nghiệp vụ, tham số và trạng thái tài nguyên vẫn phải được ràng buộc khi ghi; còn tác dụng phụ, job nền và retry phải tuân theo cùng phạm vi cấp quyền. Hãy tách **quyết định quyền** khỏi **kết quả thực thi**, ghi audit cho cả hai và kiểm thử rằng mọi yêu cầu bị từ chối **không gây thay đổi trái phép**.
+**Execute action** is the stage that turns a valid request into an actual system operation. An action should execute only when **subject, action, resource, and context** have been checked on the server and the **final decision is Permit**. Business conditions, parameters, and resource state must still be enforced at write time; side effects, background jobs, and retries must obey the same authorization scope. Separate the **authorization decision** from the **execution outcome**, audit both, and verify via tests that every denied request **causes no unauthorized changes**.

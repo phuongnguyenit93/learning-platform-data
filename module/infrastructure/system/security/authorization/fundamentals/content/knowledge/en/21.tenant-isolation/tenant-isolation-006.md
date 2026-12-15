@@ -1,52 +1,52 @@
 # Tenant admin
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **tenant admin** là quản trị viên có quyền **được giới hạn trong một tenant**, phân biệt với **platform admin**, **tenant owner**, người dùng thường và service principal.
-2. Xác định hành động nào tenant admin được quản lý (thành viên, vai trò, một số thiết lập, báo cáo kiểm toán) và hành động nào cần quyền riêng hoặc phê duyệt; không nhầm tên role với đặc quyền toàn hệ thống.
-3. Thiết kế quyết định **subject – action – resource – context** kết hợp RBAC, ABAC, ACL và phạm vi tenant, đặc biệt khi cấp/gỡ role, mời người dùng hoặc chuyển tenant.
-4. Ngăn **cross-tenant access**, leo thang quyền thông qua grant, tự nâng role, thay đổi chủ sở hữu, giả mạo tenant ID và bỏ qua xác thực ở backend/worker.
-5. Thực hiện phân quyền server-side bằng PEP/PDP, kiểm toán, kiểm soát tính nhất quán và kiểm thử các lỗ hổng tenant-isolation thực tế.
+1. Explain that a **tenant admin** is an administrator whose permissions are **restricted to a single tenant**, distinguishing them from a **platform admin**, **tenant owner**, ordinary user, and service principal.
+2. Identify which actions a tenant admin may manage (members, roles, certain settings, audit reports) and which actions require separate permissions or approvals; avoid confusing a role name with system-wide privileges.
+3. Design **subject – action – resource – context** decisions combining RBAC, ABAC, ACLs, and tenant scope, especially when granting/revoking roles, inviting users, or switching tenants.
+4. Prevent **cross-tenant access**, privilege escalation via grants, self-promotion, ownership changes, tenant ID spoofing, and authentication bypasses in backends/workers.
+5. Implement server-side authorization via PEP/PDP, auditing, consistency controls, and testing of real-world tenant-isolation vulnerabilities.
 
-## 1. Tenant admin là ai?
+## 1. Who is a tenant admin?
 
-Trong một hệ thống **multi-tenant**, mỗi tenant thường đại diện cho một khách hàng, tổ chức hoặc không gian làm việc có dữ liệu và quản trị riêng. **Tenant admin** là principal được tổ chức cấp quyền để quản lý một số chức năng **trong một tenant nhất định**.
+In a **multi-tenant** system, each tenant typically represents a customer, organization, or workspace with its own data and governance. A **tenant admin** is a principal granted permission by an organization to manage certain functions **within a specific tenant**.
 
-Ví dụ SaaS quản lý tài liệu có hai tenant:
+Example of a document-management SaaS with two tenants:
 
 ```text
 Tenant North                         Tenant South
 -----------------------------        ----------------------------
-Lan: tenant_admin                    Hòa: tenant_admin
-Minh: editor                         Bình: editor
-Tài liệu: N-D42, N-D43               Tài liệu: S-D21, S-D22
-Chính sách/nhân sự của North          Chính sách/nhân sự của South
+Lan: tenant_admin                    Hoa: tenant_admin
+Minh: editor                         Binh: editor
+Documents: N-D42, N-D43              Documents: S-D21, S-D22
+North policies/staff                 South policies/staff
 ```
 
-Lan có thể được quyền quản lý membership, role hoặc cài đặt ở **North**, nhưng điều đó **không tự cấp** quyền quản trị South. Tương tự, Hòa có quyền admin ở South không mặc định được đọc tài liệu, hóa đơn hoặc thông tin thành viên của North.
+Lan may be authorized to manage memberships, roles, or settings in **North**, yet that **does not automatically grant** permission to administer South. Likewise, Hoa holding admin rights in South does not by default permit reading North's documents, invoices, or member details.
 
-Điểm then chốt: **`tenant_admin` là role có phạm vi**. Nó là một dữ kiện đầu vào cho authorization, **không phải cờ `isSuperuser=true` dùng để bỏ qua mọi kiểm tra**.
+Key point: **`tenant_admin` is a scoped role**. It is an input fact to authorization, **not an `isSuperuser=true` flag used to bypass all checks**.
 
-Một người có thể đồng thời là tenant admin ở North và viewer ở South. Các permission được xác định riêng cho từng quan hệ `(principal, tenant, role, thời hạn)`.
+A person can simultaneously be a tenant admin in North and a viewer in South. Permissions are determined separately per `(principal, tenant, role, duration)` relationship.
 
-## 2. Phân biệt tenant admin, tenant owner và platform admin
+## 2. Distinguishing tenant admin, tenant owner, and platform admin
 
-| Chủ thể / role | Phạm vi điển hình | Năng lực minh họa | Không tự được phép |
+| Subject / role | Typical scope | Illustrative capabilities | Not automatically permitted |
 | --- | --- | --- | --- |
-| **Tenant member** | Một tenant | Đọc/sửa tài nguyên theo RBAC và ACL | Quản lý role người khác |
-| **Tenant admin** | **Đúng tenant được gán** | Quản lý thành viên, cấp role trong tập cho phép, chỉnh cấu hình thường | Vào tenant khác; cấp platform role; bỏ qua ACL dữ liệu nhạy cảm |
-| **Tenant owner** | Tenant được sở hữu | Quyền quản trị tối cao *trong tenant* và một số quy trình chuyển giao | Sửa platform policy hoặc dữ liệu tenant khác |
-| **Platform admin** | Hạ tầng/toàn nền tảng theo policy riêng | Vận hành service, incident, billing/platform configuration | Tự động đọc dữ liệu khách hàng không có workflow/consent |
-| **Support operator** | Vùng hỗ trợ được phê duyệt | Hỗ trợ tenant khi có ticket, scope và thời hạn | Giả làm tenant admin vô hạn |
-| **Service principal** | Workload, action và tenant xác định | Chạy job được cấp quyền riêng | Dùng role human admin hoặc bỏ qua quyền người khởi tạo |
+| **Tenant member** | One tenant | Read/edit resources per RBAC and ACL | Manage other people's roles |
+| **Tenant admin** | **Only the assigned tenant** | Manage members, assign roles within allowed set, edit routine configs | Enter other tenants; assign platform roles; bypass sensitive data ACLs |
+| **Tenant owner** | Owned tenant | Highest administrative rights *within tenant* and certain transfer workflows | Modify platform policies or other tenants' data |
+| **Platform admin** | Infrastructure/platform-wide per dedicated policy | Operate services, incidents, billing/platform configuration | Automatically read customer data without workflow/consent |
+| **Support operator** | Approved support scope | Assist tenant with valid ticket, scope, and expiration | Act as unlimited tenant admin |
+| **Service principal** | Specific workload, action, and tenant | Run separately authorized jobs | Use human admin roles or bypass initiator's permissions |
 
-Các role trên là **ví dụ mô hình thiết kế**, không bắt buộc một sản phẩm phải có tất cả. Tenant owner có thể là role riêng hoặc một trạng thái ownership; nhưng nếu có, cần bảo vệ khỏi việc tự ý xóa, mất chủ sở hữu cuối cùng hoặc thay owner trái quy trình.
+These roles are **illustrative design models**; a product need not include all of them. Tenant owner may be a distinct role or an ownership state; if present, it must be protected against accidental deletion, losing the last owner, or unauthorized owner replacement.
 
-**Platform admin không đồng nghĩa có quyền mở mọi nội dung tenant.** Quyền xử lý sự cố và quyền đọc dữ liệu khách hàng là hai năng lực khác nhau; khi cần truy cập hỗ trợ, hãy thiết kế **break-glass/JIT, phê duyệt, giới hạn phạm vi, thời hạn và audit** thay vì mặc định bypass.
+**Platform admin does not mean permission to open all tenant content.** Incident handling and reading customer data are distinct capabilities; when support access is needed, design **break-glass/JIT, approvals, scope limits, expiration, and auditing** rather than defaulting to bypasses.
 
-## 3. Tenant context phải được xác minh từ đâu?
+## 3. Where must tenant context be verified?
 
 Request:
 
@@ -58,20 +58,20 @@ Content-Type: application/json
 {"role":"editor"}
 ```
 
-Những giá trị này có ý nghĩa khác nhau:
+These values carry different meanings:
 
-- **Actor (`subjectId`)**: phải từ session/token đã xác minh, không từ `body.actorId`.
-- **Tenant đích (`North`)**: do client **chọn nơi muốn thao tác**, không phải bằng chứng actor quản trị North.
-- **Thành viên mục tiêu (`M42`)**: là selector cần nạp bằng **membership ID + tenant ID**, tránh BOLA/IDOR.
-- **Role mới (`editor`)**: là yêu cầu thay đổi quyền, **không phải tự động được cấp** chỉ vì body hợp lệ.
-- **Quan hệ tenant admin**: phải lấy từ kho membership/grant có thẩm quyền, gắn đúng subject + tenant, còn hiệu lực.
-- **Trạng thái tenant và người nhận**: phải lấy từ tenant/membership/account store, không do caller tự khai.
+- **Actor (`subjectId`)**: must come from a verified session/token, not from `body.actorId`.
+- **Target tenant (`North`)**: client's **choice of where to operate**, not proof that the actor administers North.
+- **Target member (`M42`)**: selector that must be loaded using **membership ID + tenant ID**, avoiding BOLA/IDOR.
+- **New role (`editor`)**: a requested permission change, **not automatically granted** merely because the body is valid.
+- **Tenant admin relationship**: must come from an authoritative membership/grant store, bound to the exact subject + tenant and still active.
+- **Tenant and recipient status**: must come from the tenant/membership/account store, not declared by the caller.
 
-Một request có `tenantId=North` trong path và `tenantId=North` trong body **không chứng minh** quyền North. Server phải kiểm tra chính actor có grant ở North và tài nguyên được xử lý thực sự thuộc North.
+A request with `tenantId=North` in the path and `tenantId=North` in the body **does not prove** North privileges. The server must verify that the actor holds the grant in North and that the target resource genuinely belongs to North.
 
-### Tenant selection so với tenant permission
+### Tenant selection vs. tenant permission
 
-Việc người dùng chọn tenant trong giao diện có thể làm thay đổi context làm việc, nhưng **không tự đổi role assignment**:
+When a user selects a tenant in the UI, it may change their working context, yet **does not automatically change role assignments**:
 
 ```text
 Lan:
@@ -80,68 +80,68 @@ Lan:
 
 Current UI tenant = North
 PATCH /tenants/South/members/M9/role
-  -> phải xét role Lan tại South (viewer)
-  -> DENY, không được mượn tenant_admin của North
+  -> must evaluate Lan's role in South (viewer)
+  -> DENY, must not borrow North's tenant_admin
 ```
 
-Đừng dùng một biến global `session.isAdmin` không gắn tenant. Nếu hệ thống có **role activation**, khi đổi tenant phải xét lại active role trong session/ngữ cảnh đúng scope; assignment North không trở thành active role ở South.
+Avoid a global `session.isAdmin` variable untied to tenant. If the system uses **role activation**, switching tenants must re-evaluate active roles in the session/context for the right scope; North assignments never become active roles in South.
 
-## 4. Tenant admin có thể làm gì? Định nghĩa action tường minh
+## 4. What can a tenant admin do? Defining explicit actions
 
-Không nên có một permission mơ hồ `admin:all` bao gồm mọi thao tác. Hãy định nghĩa action theo nghiệp vụ:
+Avoid a vague `admin:all` permission covering every operation. Define actions by business capability:
 
-| Action | Permission minh họa | Điều kiện bổ sung |
+| Action | Illustrative permission | Additional conditions |
 | --- | --- | --- |
-| Xem danh sách thành viên | `tenant:member:list` | Role admin trong tenant, không trả field nhạy cảm quá quyền |
-| Mời thành viên | `tenant:member:invite` | Chỉ role được phép mời, email/domain policy, quota và expiry |
-| Đổi role thành viên | `tenant:member:role:set` | Role đích trong tập được ủy quyền, không tự nâng role |
-| Gỡ thành viên | `tenant:member:remove` | Không tự gỡ owner/cuối cùng, không làm mất quyền quản lý tenant |
-| Đổi cài đặt thường | `tenant:settings:update` | Chỉ field được phép; cài đặt SSO/security có policy riêng |
-| Xem audit tenant | `tenant:audit:read` | Chỉ log đúng tenant và field được phép |
-| Xuất toàn bộ dữ liệu tenant | `tenant:data:export` | Quyền riêng, step-up, phê duyệt/DLP tùy rủi ro |
-| Thay owner | `tenant:ownership:transfer` | Quy trình đặc biệt, xác minh người nhận, phê duyệt |
-| Quản lý policy hệ thống | `platform:policy:publish` | **Không thuộc tenant_admin**; cần principal platform có quyền riêng |
-| Xóa tenant | `tenant:delete` | Quyền đặc biệt, xác nhận/phê duyệt, chống xóa nhầm |
+| View member list | `tenant:member:list` | Admin role in tenant; omit over-privileged sensitive fields |
+| Invite member | `tenant:member:invite` | Only invitable roles, email/domain policy, quota, and expiry |
+| Change member role | `tenant:member:role:set` | Target role within delegated set; no self-promotion |
+| Remove member | `tenant:member:remove` | Cannot remove owner/last admin; prevent leaving tenant unmanaged |
+| Update routine settings | `tenant:settings:update` | Allowed fields only; SSO/security settings require separate policy |
+| View tenant audit | `tenant:audit:read` | Only logs of the right tenant and permitted fields |
+| Export all tenant data | `tenant:data:export` | Dedicated permission, step-up, approval/DLP depending on risk |
+| Transfer owner | `tenant:ownership:transfer` | Special workflow, recipient verification, approval |
+| Manage system policies | `platform:policy:publish` | **Not part of `tenant_admin`**; requires dedicated platform principal |
+| Delete tenant | `tenant:delete` | Special privilege, confirmation/approval, accidental-deletion protection |
 
-**Tách “có role admin” khỏi “có permission đặc biệt”.** Ví dụ dù Lan quản lý thành viên North, Lan không mặc nhiên được xuất dữ liệu lương, đọc private document hoặc hủy tenant. Những quyền đó có thể cần role phụ, ACL đối tượng, ABAC và phê duyệt riêng.
+**Separate "holding an admin role" from "holding special permissions."** For example, even though Lan manages North members, Lan does not automatically get to export payroll data, read private documents, or delete the tenant. Those permissions may require secondary roles, object ACLs, ABAC, and separate approvals.
 
-Nên quản lý **catalog role → permission** qua PAP có version, audit và quy tắc thu hồi; không cho API chỉnh role catalog chỉ dựa trên `tenant_admin` nếu sản phẩm không chủ đích hỗ trợ.
+Manage the **role → permission catalog** via a versioned, audited PAP with revocation rules; do not let APIs alter role catalogs solely on `tenant_admin` unless the product intentionally supports custom roles with safeguards.
 
-## 5. Ranh giới tenant isolation ở từng lớp
+## 5. Tenant isolation boundaries at each layer
 
 ```mermaid
 flowchart TD
-    C[Client chọn tenant/action/member ID] --> G[Gateway / API PEP]
-    G --> AUTHN[Session/IdP: xác thực actor]
-    G --> PIP[PIP: membership actor theo tenant]
+    C[Client selects tenant/action/member ID] --> G[Gateway / API PEP]
+    G --> AUTHN[Session/IdP: authenticate actor]
+    G --> PIP[PIP: actor's per-tenant membership]
     G --> DB[(DB: tenant + target member)]
     AUTHN --> FACTS[Trusted facts]
     PIP --> FACTS
     DB --> FACTS
     G --> FACTS
     FACTS --> PDP[PDP: action + tenant + target + context]
-    PDP --> DEC{PERMIT cuối?}
-    DEC -->|Không| DENY[Không ghi/đọc trái quyền; audit]
-    DEC -->|Có| TX[PEP transaction + scoped update]
-    TX --> CHECK[Guard: tenant, version, grant và trạng thái]
+    PDP --> DEC{Final PERMIT?}
+    DEC -->|No| DENY[No unauthorized write/read; audit]
+    DEC -->|Yes| TX[PEP transaction + scoped update]
+    TX --> CHECK[Guard: tenant, version, grant, and status]
     CHECK --> OUT[Commit outcome + audit/outbox]
 ```
 
-| Lớp | Bảo vệ cần có | Không nên giả định |
+| Layer | Required protection | Do not assume |
 | --- | --- | --- |
-| **Gateway/API** | Xác thực request, route/action, rate limit, input schema | Authenticated nghĩa là tenant admin |
-| **Service/PEP** | Kiểm tra actor + action + tenant + target member/object | Role tên admin là global |
-| **PDP** | Quyết định dựa trên RBAC, ABAC, role grant ceiling, owner/ACL | `tenantId` client khai là đáng tin |
-| **DB** | Query/update `WHERE tenant_id = ...`; composite keys/RLS nếu phù hợp | UUID toàn cục tự ngăn cross-tenant |
-| **Queue/worker** | Job record server, workload identity, tenant/action scope, revalidation | Service chạy trong VPC được làm mọi chức năng |
-| **Cache/search/storage** | Partition/cache key theo tenant và quyền; giới hạn URL/object | Dữ liệu đã lọc ở UI thì mọi export cũng an toàn |
-| **Audit/observability** | Gắn actor, tenant, action, target, policy version và outcome | Logs không bao giờ tiết lộ tenant khác |
+| **Gateway/API** | Request auth, route/action, rate limits, input schema | Authenticated means tenant admin |
+| **Service/PEP** | Check actor + action + tenant + target member/object | A role named admin is global |
+| **PDP** | Decide via RBAC, ABAC, role grant ceiling, owner/ACL | Client-declared `tenantId` is trustworthy |
+| **DB** | Query/update `WHERE tenant_id = ...`; composite keys/RLS if appropriate | Global UUIDs automatically prevent cross-tenant access |
+| **Queue/worker** | Server-created job record, workload identity, tenant/action scope, revalidation | A service inside a VPC can perform any function |
+| **Cache/search/storage** | Partition/cache keys by tenant and permissions; restrict URLs/objects | Data filtered in UI means all exports are safe |
+| **Audit/observability** | Include actor, tenant, action, target, policy version, and outcome | Logs can never disclose another tenant |
 
-**Tenant isolation không phải một check duy nhất.** Kiểm tra quyền quản trị ở API rồi quên tenant filter ở DB vẫn có thể sửa một membership thuộc South; DB có tenant filter nhưng PDP cho admin tự grant `platform_admin` vẫn có thể leo thang quyền.
+**Tenant isolation is not a single check.** Checking admin permissions in the API while forgetting a tenant filter in the DB can still modify a South membership; having a tenant filter in the DB while the PDP lets an admin self-grant `platform_admin` still allows privilege escalation.
 
-## 6. Vai trò tenant admin cần gắn với đúng scope và thời hạn
+## 6. Tenant admin role must bind to exact scope and duration
 
-Một binding tối thiểu:
+A minimal binding:
 
 ```text
 membership:
@@ -153,89 +153,89 @@ membership:
   grantVersion = 12
 
 request:
-  subjectId = user:lan (đã xác thực)
-  tenantId = North (được chọn)
-  action = tenant:member:role:set (do handler ánh xạ)
-  target = member:M42@North (do DB nạp)
+  subjectId = user:lan (authenticated)
+  tenantId = North (selected)
+  action = tenant:member:role:set (mapped by handler)
+  target = member:M42@North (loaded by DB)
 ```
 
-**Bất biến:** Chỉ khi actor có membership/grant hiệu lực cho **tenant đích** và permission tương ứng, PDP mới có thể trả `PERMIT`. Nếu actor bị khóa, tenant suspended, grant expired, role disabled hoặc active role ở tenant khác, phải từ chối theo policy.
+**Invariant:** Only when the actor holds an active membership/grant for the **target tenant** and matching permission may the PDP return `PERMIT`. If the actor is locked, the tenant is suspended, the grant is expired, the role is disabled, or active role belongs to another tenant, deny per policy.
 
-**Role hierarchy:** nếu `tenant_owner` kế thừa quyền tenant admin, cần định nghĩa rõ phạm vi kế thừa, cách giải quyết deny và chính sách có hiệu lực. Không để role `tenant_admin@North` “kế thừa” từ role `platform_admin` theo cách vô tình cấp quyền cross-tenant hoặc ngược lại.
+**Role hierarchy:** if `tenant_owner` inherits tenant admin permissions, clearly define inheritance scope, deny resolution, and effective policy. Never let `tenant_admin@North` "inherit" from `platform_admin` in a way that accidentally grants cross-tenant rights, or vice versa.
 
-**Cache:** `isTenantAdmin(userId)` là cache key thiếu scope. Cần ít nhất ràng buộc principal, tenant, action, version/expiry, và các dữ kiện liên quan. Nếu chính sách yêu cầu revoke ngay, cache TTL không thể thay cho invalidation/authorization epoch.
+**Caching:** `isTenantAdmin(userId)` is an under-scoped cache key. At minimum bind principal, tenant, action, version/expiry, and relevant facts. If policy requires immediate revocation, cache TTL alone cannot replace invalidation/authorization epochs.
 
-## 7. Ngăn leo thang quyền qua chức năng cấp role
+## 7. Preventing privilege escalation via role assignment
 
-Chức năng `tenant:member:role:set` là một điểm đặc biệt nhạy cảm vì nó thay đổi **quyền của người khác** và có thể biến người thường thành admin.
+`tenant:member:role:set` is particularly sensitive because it alters **another user's permissions** and can turn an ordinary user into an admin.
 
-Một mô hình phân quyền được ủy quyền an toàn:
+A safe delegated permission model:
 
-- `tenant_admin` trong ví dụ được phép đổi **giữa `viewer` và `editor`** cho thành viên thường thuộc **tenant đó**.
-- Không được tự cấp `tenant_admin`, `tenant_owner`, `platform_admin` hay bất kỳ role nằm ngoài **grant ceiling** do policy quy định.
-- Không được đổi role của **chính mình**, owner, platform principal hoặc một admin khác qua endpoint thành viên thường.
-- Việc bổ nhiệm tenant admin mới hoặc chuyển owner đi qua **workflow riêng** có phê duyệt, MFA gần đây, audit và kiểm soát số admin còn lại.
-- Không được chuyển role `editor` ở North thành `editor` ở South bằng một request sử dụng grant North.
+- `tenant_admin` in the example is allowed to switch ordinary members **in that tenant** **between `viewer` and `editor`**.
+- Must not grant `tenant_admin`, `tenant_owner`, `platform_admin`, or any role outside the policy-defined **grant ceiling**.
+- Must not alter **their own**, the owner's, a platform principal's, or another admin's role via the ordinary member endpoint.
+- Appointing a new tenant admin or transferring ownership goes through a **separate workflow** with approval, recent MFA, audit, and remaining-admin count checks.
+- Must not transfer North's `editor` role into South's `editor` role through a request relying on a North grant.
 
-**Grant ceiling (giới hạn quyền cấp)** phải được PDP/PAP quản trị và cưỡng chế phía server. Nó có thể phụ thuộc vào role của admin, phạm vi tenant, đơn vị tổ chức, người nhận, role đang có, yêu cầu phê duyệt và hạn dùng.
+The **grant ceiling** must be governed by the PDP/PAP and enforced server-side. It can depend on the admin's role, tenant scope, organizational unit, recipient, current role, approval requirements, and expiration.
 
-| Nỗ lực | Kết quả |
+| Attempt | Result |
 | --- | --- |
-| Lan admin North đổi Minh từ viewer → editor ở North | Có thể `PERMIT` nếu policy và trạng thái hợp lệ |
-| Lan admin North đổi Minh thành tenant_admin North | `DENY` qua endpoint cấp role thường |
-| Lan admin North đổi chính Lan thành tenant_owner | `DENY`, không tự nâng cấp |
-| Lan admin North sửa role Bình ở South | `DENY` do tenant mismatch |
-| Lan admin North gửi `platform_admin` | `DENY`, role ngoài grant ceiling |
-| Hòa admin South muốn thay owner North | `DENY`, dù có MFA |
+| Lan (North admin) changes Minh from viewer → editor in North | May `PERMIT` if policy and state are valid |
+| Lan (North admin) changes Minh to `tenant_admin` North | `DENY` via ordinary role-set endpoint |
+| Lan (North admin) changes Lan herself to `tenant_owner` | `DENY`, no self-escalation |
+| Lan (North admin) edits Binh's role in South | `DENY` due to tenant mismatch |
+| Lan (North admin) submits `platform_admin` | `DENY`, role outside grant ceiling |
+| Hoa (South admin) attempts to change North's owner | `DENY`, even with MFA |
 
-Chỉ **ẩn lựa chọn role** trong dropdown UI không đủ. Attacker có thể gọi trực tiếp PATCH, sửa body hoặc dùng SDK/gRPC. Quyền cấp role phải kiểm tra cùng một cách tại service/PEP.
+Merely **hiding role options** in a UI dropdown is insufficient. Attackers can call PATCH directly, tamper with the body, or use SDKs/gRPC. Role-grant permissions must be checked identically at the service/PEP.
 
-## 8. Invite, remove và owner transfer là những workflow riêng
+## 8. Invite, remove, and owner transfer are separate workflows
 
-### 8.1. Mời thành viên
+### 8.1. Inviting members
 
-`POST /tenants/North/invitations` có thể chứa email và role đề xuất. Server cần:
+`POST /tenants/North/invitations` may carry an email and proposed role. The server must:
 
-1. Xác minh actor có `tenant:member:invite` tại North.
-2. Kiểm tra role đề xuất thuộc tập được phép, email/domain/seat/quota và chính sách tenant.
-3. Phát hành invitation **chỉ có hiệu lực cho North**, ràng buộc role, người nhận, thời hạn và trạng thái.
-4. Khi accept, xác minh người nhận và invitation; **tái kiểm tra** rule cần thiết trước khi tạo membership.
-5. Audit cả create/accept/revoke; ngăn dùng token invite cho tenant khác hoặc reuse quá hạn.
+1. Verify the actor holds `tenant:member:invite` in North.
+2. Check that the proposed role is within the allowed set, plus email/domain/seat/quota and tenant policies.
+3. Issue an invitation **valid only for North**, binding role, recipient, expiration, and status.
+4. On acceptance, verify the recipient and invitation; **re-check** necessary rules before creating the membership.
+5. Audit create/accept/revoke; prevent using an invite token for another tenant or reusing an expired one.
 
-**Invitation token** có thể là capability theo phạm vi được ký/đoán khó; đó là một mô hình riêng cần xác minh chữ ký, expiry, audience và điều kiện accept, không phải bằng chứng user đang là tenant admin.
+An **invitation token** can be a signed/unguessable scoped capability; it is a separate model requiring signature, expiry, audience, and acceptance checks, not proof that the user is a tenant admin.
 
-### 8.2. Gỡ thành viên
+### 8.2. Removing members
 
-Không để admin bất kỳ gỡ **tenant owner** hay **admin cuối cùng** khiến tenant không thể quản trị. Kiểm tra quy tắc kinh doanh trước khi ghi; bảo vệ bằng transaction/constraint tránh hai request đồng thời cùng xóa admin cuối.
+Never allow any admin to remove the **tenant owner** or the **last admin**, leaving the tenant unmanageable. Check business rules before writing; guard with transactions/constraints so two concurrent requests cannot delete the last admin simultaneously.
 
-### 8.3. Chuyển chủ sở hữu
+### 8.3. Ownership transfer
 
-Ownership transfer thường cần action riêng, MFA mới, phê duyệt người nhận, thông báo và audit; có thể cần hai bên xác nhận. Không cho client PATCH `tenant.ownerUserId` trong một endpoint settings tổng quát.
+Ownership transfer typically requires a separate action, fresh MFA, recipient acceptance, notifications, and auditing; it may require two-party confirmation. Do not let clients PATCH `tenant.ownerUserId` in a generic settings endpoint.
 
-### 8.4. JIT và break-glass
+### 8.4. JIT and break-glass
 
-Với support/operator, quyền hỗ trợ nên có scope/ticket/tenant/time và lý do đã được duyệt; không dùng một role `global_admin` vĩnh viễn được phép xem mọi tenant không kiểm toán. Khi hết hạn, quyền phải ngừng có hiệu lực ở API lẫn worker.
+For support/operators, support permissions should have scope/ticket/tenant/time bounds and an approved reason; never use a permanent `global_admin` role able to view all tenants without auditing. Upon expiration, permissions must cease taking effect in both APIs and workers.
 
-## 9. Tenant admin và quyền trên dữ liệu của tenant
+## 9. Tenant admin and permissions on tenant data
 
-Làm admin một tenant **không nhất thiết** được xem mọi object hoặc field trong tenant:
+Being admin of a tenant **does not automatically** permit viewing every object or field in the tenant:
 
-| Tài nguyên/action | Điều kiện cần |
+| Resource/action | Required conditions |
 | --- | --- |
-| Xem danh sách thành viên | Permission `tenant:member:list`, field projection phù hợp |
-| Đọc tài liệu private của Minh | `document:read` và owner/ACL/ABAC hoặc policy admin override tường minh |
-| Xem payroll/PII | Quyền field-level riêng, mục đích hợp lệ và điều kiện context |
-| Duyệt hóa đơn do chính mình lập | Cần policy SoD/object; role tenant admin không bỏ qua |
-| Xuất toàn bộ dữ liệu | Action `tenant:data:export` riêng, tenant/field/object scope, audit/DLP |
-| Xóa dữ liệu/tenant | Workflow đặc quyền với điều kiện và thời hạn riêng |
+| View member list | `tenant:member:list` permission, appropriate field projection |
+| Read Minh's private document | `document:read` and owner/ACL/ABAC or explicit admin override policy |
+| View payroll/PII | Dedicated field-level permission, valid purpose, and context conditions |
+| Approve self-created invoice | Requires SoD/object policy; tenant admin role does not bypass |
+| Export all data | Separate `tenant:data:export` action, tenant/field/object scope, audit/DLP |
+| Delete data/tenant | Privileged workflow with dedicated conditions and waiting period |
 
-Điều này bảo vệ **least privilege**: admin quản trị thành viên/cài đặt không tự thành người đọc tất cả dữ liệu nội bộ. Nếu sản phẩm quyết định cho tenant admin override một số ACL, phải **định nghĩa chính xác action, resource type, điều kiện, ghi audit và test**, không dựa vào `if admin then true` dùng chung.
+This preserves **least privilege**: admins managing members/settings do not automatically become readers of all internal data. If a product chooses to let tenant admins override certain ACLs, **define the exact action, resource type, conditions, audit, and tests**, rather than a generic `if admin then true`.
 
-**Field-level:** endpoint members có thể cho admin xem `displayName`, `workEmail` và role tại tenant, nhưng không tự cho đọc mật khẩu, token, MFA secrets, billing account hay nội dung HR nhạy cảm. Việc user thuộc tenant không có nghĩa toàn bộ profile global có thể hiển thị.
+**Field-level:** a members endpoint may let an admin view `displayName`, `workEmail`, and per-tenant roles, yet must not reveal passwords, tokens, MFA secrets, billing accounts, or sensitive HR records. A user belonging to a tenant does not mean their entire global profile is visible.
 
-## 10. TypeScript: mô hình hóa quyết định thay role thành viên
+## 10. TypeScript: modeling member role change decisions
 
-Ví dụ policy an toàn cho endpoint:
+Illustrative secure policy for endpoint:
 
 ```http
 PATCH /tenants/North/members/M42/role
@@ -244,16 +244,16 @@ Content-Type: application/json
 {"role":"editor"}
 ```
 
-**Bất biến ví dụ:**
+**Example invariants:**
 
-- Actor có membership `tenant_admin` đang active tại tenant đích.
-- Tenant và tài khoản actor hoạt động; session đã xác thực thuộc actor.
-- Target membership tồn tại **trong cùng tenant**, còn active, role hiện tại thuộc `viewer/editor`.
-- Role mới chỉ có thể là `viewer/editor`; không đổi role chính mình.
-- Không thay owner/admin, không cấp platform role; quyền thay role được tính ở server, không theo body.
-- Policy nhạy cảm có thể yêu cầu MFA gần đây, hạn dùng grant và phiên bản membership.
+- Actor holds an active `tenant_admin` membership in the target tenant.
+- Tenant and actor account are active; authenticated session belongs to actor.
+- Target membership exists **in the same tenant**, is active, and its current role is `viewer`/`editor`.
+- New role can only be `viewer`/`editor`; cannot change own role.
+- Cannot alter owner/admin or grant platform roles; role-change permission is computed on the server, not taken from the body.
+- Sensitive policies may require recent MFA, grant expiration, and membership version.
 
-### 10.1. Types và facts đã được xác minh
+### 10.1. Types and verified facts
 
 ```ts
 type TenantRole =
@@ -321,7 +321,7 @@ function isRecentMfa(ms: number | null, nowMs: number): boolean {
 }
 ```
 
-### 10.2. PDP cho thao tác role:set
+### 10.2. PDP for the role:set operation
 
 ```ts
 function authorizeTenantRoleChange(f: RoleChangeFacts): Decision {
@@ -377,16 +377,16 @@ function authorizeTenantRoleChange(f: RoleChangeFacts): Decision {
 }
 ```
 
-**Giải thích:** Đây là PDP cho **một action quản trị cụ thể**, không phải bộ permission chung. Nó không cấp quyền nếu target thuộc tenant khác, actor chỉ là editor/viewer, actor tự đổi role hoặc requested role là tenant admin/owner/platform role. Việc `tenant_owner` được quản lý qua workflow khác là thiết kế **cố ý**, không phải thiếu sót.
+**Explanation:** This is a PDP for **one specific administrative action**, not a general permission suite. It refuses permission if the target belongs to another tenant, the actor is only an editor/viewer, the actor modifies their own role, or the requested role is tenant admin/owner/platform role. Managing `tenant_owner` through a separate workflow is **intentional design**, not an omission.
 
-**Giới hạn ví dụ:** `RoleChangeFacts` là facts **server/PIP/DB đã xác minh**; TypeScript type không validate input runtime. Nếu hệ thống có **role activation**, cần bổ sung check active role của actor đúng tenant/session. Policy còn có thể yêu cầu SoD, quota, approval, actor grant version, account status của target và giới hạn quyền cho từng tổ chức; không tự xem `PERMIT` này đủ cho các chức năng khác.
+**Example limitations:** `RoleChangeFacts` represents **server/PIP/DB-verified facts**; TypeScript types do not validate runtime inputs. If the system uses **role activation**, add a check for the actor's active role in the right tenant/session. Policies may also require SoD, quotas, approvals, actor grant version, target's account status, and per-organization limits; never assume this `PERMIT` suffices for other functions.
 
-## 11. PEP tại endpoint: kiểm tra đúng actor, tenant và target
+## 11. PEP at the endpoint: verifying exact actor, tenant, and target
 
-Ví dụ endpoint `PATCH /tenants/:tenantId/members/:memberId/role`:
+Example `PATCH /tenants/:tenantId/members/:memberId/role` endpoint:
 
 ```ts
-// PSEUDOCODE: các helper, HTTP và transaction phải được triển khai thật.
+// PSEUDOCODE: helpers, HTTP, and transactions must be implemented in production.
 async function changeTenantMemberRole(request) {
   const session = await verifyUserSession(request);
   if (!session) return http(401);
@@ -396,7 +396,7 @@ async function changeTenantMemberRole(request) {
   if (!path.ok || !body.ok) return http(422);
 
   const { tenantId, memberId } = path.value;
-  // Action từ handler, không từ request.body.action.
+  // Action from handler, never from request.body.action.
   const action = "tenant:member:role:set";
 
   try {
@@ -407,7 +407,7 @@ async function changeTenantMemberRole(request) {
         subjectId: session.subjectId,
         tenantId,
       });
-      // Lookup target bắt buộc có cả memberId và tenantId.
+      // Target lookup must include both memberId and tenantId.
       const targetMembership = await tx.loadMemberForUpdate({
         membershipId: memberId,
         tenantId,
@@ -438,14 +438,14 @@ async function changeTenantMemberRole(request) {
         return http(403);
       }
 
-      // PDP không tạo type narrowing tự động cho TypeScript.
-      // Guard tường minh trước khi dùng target và role trong DB write.
+      // PDP does not automatically narrow TypeScript types.
+      // Explicit guard before using target and role in DB write.
       if (!targetMembership ||
           !isAssignableOrdinaryRole(body.value.role)) {
         return http(403);
       }
 
-      // Chỉ role đã được policy cho phép; không copy cả body.
+      // Only the policy-permitted role; never copy the entire body.
       const updated = await tx.updateMemberRoleScoped({
         membershipId: targetMembership.id,
         tenantId,
@@ -454,7 +454,7 @@ async function changeTenantMemberRole(request) {
         nextVersion: targetMembership.version + 1,
       });
       if (updated !== 1) {
-        return http(409); // Conflict; không được trả success.
+        return http(409); // Conflict; never return success.
       }
 
       await tx.insertRoleChangeAuditAndOutbox({
@@ -471,25 +471,25 @@ async function changeTenantMemberRole(request) {
     });
   } catch (error) {
     auditRoleChangeFailureSafely({ actorId: session.subjectId, error });
-    return safeRoleChangeError(error); // 403/404/409/503 tùy lỗi.
+    return safeRoleChangeError(error); // 403/404/409/503 depending on error.
   }
 }
 ```
 
-**Không chạy độc lập:** Các helper cần hiện thực runtime validation, session/IdP verification, transaction, audit và error handling. `parseRoleChangeBodyStrict` chỉ nhận đúng trường `role` với enum cho phép của endpoint; nó không tự xác nhận actor có quyền.
+**Not standalone:** Helpers must implement runtime validation, session/IdP verification, transactions, auditing, and error handling. `parseRoleChangeBodyStrict` accepts only the exact `role` field with the endpoint's allowed enum; it does not verify that the actor has permission.
 
-**Lưu ý về giao dịch:** Trong ví dụ, truy vấn actor/target/tenant có lock và quyết định nằm cùng transaction. Để ngăn quyền stale, các đường **thu hồi role, đổi trạng thái tenant và thay membership** phải có giao thức nhất quán tương ứng. Nếu MFA, account hoặc permission store nằm ngoài transaction, cần kiểm tra độ mới/authorization epoch, điểm hiệu lực revoke và cách đồng bộ. **Chỉ dùng transaction không tự bảo vệ dữ liệu nằm ở hệ thống khác.**
+**Transaction note:** In this example, locked actor/target/tenant queries and the decision sit inside the same transaction. To prevent stale permissions, **role revocation, tenant status change, and membership change** paths must follow compatible consistency protocols. If MFA, account, or permission stores live outside the transaction, check freshness/authorization epoch, revocation effective point, and synchronization. **Transactions alone do not protect data stored in external systems.**
 
-**Audit khi DENY:** Ghi sự kiện từ chối trong transaction có thể bị rollback khi transaction abort; ứng dụng thật cần bảo đảm audit của quyết định DENY/lỗi được lưu hoặc gửi qua cơ chế an toàn phù hợp ngay cả khi không có ghi nghiệp vụ. Không trả log policy chi tiết hoặc target information cho người không có quyền.
+**Auditing on DENY:** Writing denial events inside a transaction can roll back when the transaction aborts; real applications must ensure DENY/error audit events are persisted or dispatched via an appropriate safe mechanism even when no business write occurs. Never return detailed policy logs or target information to unauthorized callers.
 
-**Atomicity:** Không trả HTTP 200 nếu việc ghi role thất bại hoặc transaction chưa commit. Trong thực thi thật, response nên được dựng/trả sau khi commit, tránh I/O bên ngoài hoặc gửi event trước commit. Event phát qua **transactional outbox** giúp phân biệt ý định phát event và side effect đã commit.
+**Atomicity:** Never return HTTP 200 if the role write fails or the transaction has not committed. In real execution, build/return the response after commit, avoiding external I/O or emitting events pre-commit. Publishing events via a **transactional outbox** separates emission intent from committed side effects.
 
-## 12. Query và cấu trúc dữ liệu chống cross-tenant update
+## 12. Queries and data structures preventing cross-tenant updates
 
-Ngay cả khi `memberId` là UUID duy nhất toàn cục, mọi thao tác phải giữ ranh giới tenant.
+Even when `memberId` is a globally unique UUID, every operation must maintain tenant boundaries.
 
 ```sql
--- Tải membership target đúng tenant, không chỉ theo ID.
+-- Load target membership within the right tenant, not by ID alone.
 SELECT id, subject_id, tenant_id, role, active,
        expires_at, version
 FROM tenant_memberships
@@ -497,7 +497,7 @@ WHERE id = :member_id
   AND tenant_id = :tenant_id
 FOR UPDATE;
 
--- Chỉ ghi sau PERMIT với bản ghi target và actor đã kiểm chứng.
+-- Write only after PERMIT with verified target record and actor.
 UPDATE tenant_memberships
 SET role = :authorized_role,
     version = version + 1
@@ -509,42 +509,42 @@ WHERE id = :member_id
 RETURNING id, role, version;
 ```
 
-Ví dụ SQL này bảo vệ **scope, target role và version** nhưng **không thay thế** kiểm tra actor/MFA/grant ở PDP. `:authorized_role` phải đã qua allowlist và permission check; sử dụng parameterized query. PostgreSQL hỗ trợ `FOR UPDATE`/`RETURNING`; các database khác có cú pháp và semantics khóa khác.
+This SQL protects **scope, target role, and version**, yet **does not replace** actor/MFA/grant checks in the PDP. `:authorized_role` must pass an allowlist and permission check; use parameterized queries. PostgreSQL supports `FOR UPDATE`/`RETURNING`; other databases differ in locking syntax and semantics.
 
-**Composite key và khóa ngoại có tenant** có thể ngăn một thành viên ở tenant North tham chiếu resource thuộc tenant South. Với hệ thống shared database, có thể dùng **row-level security (RLS)** như lớp bảo vệ bổ sung nếu DB role, request context, policy và connection pooling được cấu hình chính xác. Không coi RLS là thay thế hoàn toàn cho action/field authorization hoặc workflow cấp role.
+**Tenant-scoped composite keys and foreign keys** prevent a North member from referencing a South resource. In shared-database systems, **row-level security (RLS)** can provide an additional defense layer if DB roles, request context, policies, and connection pooling are configured accurately. Do not treat RLS as a full replacement for action/field authorization or role-granting workflows.
 
-### Cẩn thận với session-scoped tenant trên DB connection
+### Beware of session-scoped tenants on DB connections
 
-Nếu ứng dụng gán biến tenant vào DB session rồi tái sử dụng connection từ pool, giá trị cũ có thể bị dùng cho request khác nếu không được reset đúng. Khi dùng RLS, hãy thiết kế cách đặt tenant context **trong transaction đúng request**, không nhận tenant context từ header không xác minh, và kiểm thử connection reuse/cross-request contamination.
+If an application sets a tenant variable on a DB session and then returns the connection to a pool, the old value can affect another request unless reset properly. When using RLS, set tenant context **per request inside its transaction**, never accept tenant context from unverified headers, and test connection reuse/cross-request contamination.
 
-## 13. Tenant admin trong chức năng đọc danh sách, export và field-level
+## 13. Tenant admin in list reads, exports, and field-level access
 
-Admin có thể đọc membership list nhưng không được đọc mọi trường của **user account toàn cục**:
+An admin may read a membership list yet must not read every field of a **global user account**:
 
 ```text
 GET /tenants/North/members
-  -> chỉ membership của North
+  -> North memberships only
   -> field projection: memberId, displayName, role, status
-  -> không tự trả MFA recovery codes, tokens, salary, secrets
+  -> do not return MFA recovery codes, tokens, salary, secrets
 
 GET /tenants/South/members
-  -> phải xét quyền admin của actor trong South
-  -> nếu chỉ admin North: DENY/404 theo API contract
+  -> must check actor's admin permission in South
+  -> if admin only in North: DENY/404 per API contract
 ```
 
-Tương tự:
+Likewise:
 
-- **Search:** Tránh tìm user/member ở tenant khác rồi làm lộ email, số lượng hoặc trạng thái account.
-- **Filter/sort/aggregate:** Các cột nhạy cảm có thể bị suy ra từ số đếm, autocomplete, filter.
-- **Export CSV:** `tenant:member:list` không tự cấp `tenant:data:export` hoặc quyền xuất PII; cần xét cột, row, định dạng, điểm nhận và job.
-- **Audit logs:** Tenant admin có thể được phép xem log North nhưng phải lọc sự kiện và fields để không tiết lộ thông tin South.
-- **Billing:** Role tenant admin không mặc nhiên được xem số thẻ, invoice của tenant khác hoặc thay phương thức thanh toán nếu permission chuyên biệt chưa được cấp.
+- **Search:** Avoid searching users/members in other tenants and leaking emails, counts, or account status.
+- **Filter/sort/aggregate:** Sensitive columns can be inferred from counts, autocomplete, and filters.
+- **CSV Export:** `tenant:member:list` does not grant `tenant:data:export` or permission to export PII; check columns, rows, format, destination, and jobs.
+- **Audit logs:** A tenant admin may be allowed to view North logs, yet events and fields must be filtered to disclose zero South info.
+- **Billing:** The `tenant_admin` role does not automatically permit viewing card numbers, another tenant's invoices, or altering payment methods unless specialized permissions are granted.
 
-**Không dùng `SELECT * FROM users` rồi trả raw entity** chỉ vì actor là admin một tenant. Nên có DTO/projection allowlist, tenant-filtered query và object/field policy rõ ràng.
+**Never run `SELECT * FROM users` and return raw entities** merely because the actor is a tenant admin. Use DTO/projection allowlists, tenant-filtered queries, and explicit object/field policies.
 
-## 14. Cập nhật cấu hình tenant: tránh thay field đặc quyền
+## 14. Updating tenant settings: avoiding privileged field changes
 
-Một endpoint settings có thể cho admin sửa tên hiển thị, locale, timezone của tenant:
+A settings endpoint might allow an admin to edit a tenant's display name, locale, and timezone:
 
 ```json
 {
@@ -554,7 +554,7 @@ Một endpoint settings có thể cho admin sửa tên hiển thị, locale, tim
 }
 ```
 
-Nhưng một request khác có thể cố chèn:
+Yet another request could try injecting:
 
 ```json
 {
@@ -566,33 +566,33 @@ Nhưng một request khác có thể cố chèn:
 }
 ```
 
-**Mass assignment** có thể biến quyền chỉnh cài đặt thường thành quyền chuyển owner, vô hiệu hóa bảo vệ hoặc sửa dữ liệu tenant khác.
+**Mass assignment** can turn routine settings access into ownership transfer, disabling protections, or modifying another tenant's data.
 
-Biện pháp:
+Mitigations:
 
-1. Parser strict cho mỗi action với tập field cụ thể; không map raw body vào ORM.
-2. Với cài đặt nhạy cảm (SSO, IP allowlist, data residency, retention, audit export), định nghĩa **action và phê duyệt riêng**.
-3. Tenant/owner và các khóa hệ thống chỉ được thay qua workflow có thẩm quyền, không qua một PATCH chung.
-4. Guard version/ETag, audit before/after theo phạm vi cần thiết nhưng không log secret.
-5. Thử duplicate field, nested path, JSON Patch và cách viết khác để không bypass parser.
+1. Strict parser per action with an explicit field set; never map raw request bodies into the ORM.
+2. For sensitive settings (SSO, IP allowlist, data residency, retention, audit export), define **separate actions and approvals**.
+3. Tenant/owner and system keys may change only through authoritative workflows, never a generic PATCH.
+4. Guard version/ETag; audit before/after within necessary scope without logging secrets.
+5. Test duplicate fields, nested paths, JSON Patch, and alternative encodings so parsers are not bypassed.
 
-**Một tenant admin có thể chỉnh field A nhưng không có quyền field B.** Function-level permit trên `tenant:settings:update` không tự cho ghi toàn bộ cấu hình.
+**A tenant admin may be allowed to edit field A without having permission on field B.** A function-level permit on `tenant:settings:update` does not imply permission to write all configuration.
 
-## 15. Background job, queue, automation và service-to-service
+## 15. Background jobs, queues, automation, and service-to-service
 
-Role tenant admin có thể khởi tạo job như `tenant:members:export` hoặc `tenant:reindex`, nhưng worker cần quyền riêng:
+A `tenant_admin` role can initiate jobs like `tenant:members:export` or `tenant:reindex`, yet the worker needs separate checks:
 
 ```mermaid
 sequenceDiagram
-    actor A as Lan, admin North
+    actor A as Lan, North admin
     participant API as Tenant API / PEP
     participant PDP as PDP
     participant DB as Tenant/Job DB
     participant Q as Queue
     participant W as Worker / PEP
     A->>API: POST /tenants/North/members/export
-    API->>DB: Load role Lan@North + tenant facts
-    API->>PDP: tenant:member:export cho North?
+    API->>DB: Load Lan@North role + tenant facts
+    API->>PDP: tenant:member:export for North?
     PDP-->>API: PERMIT / DENY
     alt PERMIT
         API->>DB: Create job bound actor+tenant+action+expiry
@@ -601,181 +601,181 @@ sequenceDiagram
         W->>DB: Load trusted job; revalidate actor/scope
         W->>PDP: service principal + export action + fields
         PDP-->>W: PERMIT / DENY
-        W->>DB: Chỉ đọc/export member của North nếu PERMIT
+        W->>DB: Read/export only North members if PERMIT
     else DENY
-        API-->>A: Không tạo job
+        API-->>A: Do not create job
     end
 ```
 
-Worker chạy với service identity có quyền đọc database **không được** xuất tất cả tenant dựa vào message `{"tenantId":"*"}`. Chỉ dùng message như pointer tới **job record server tạo**, có actor, action, scope, object/field set, TTL và phiên bản.
+A worker running with a service identity allowed to read the database **must never** export all tenants based on a `{"tenantId":"*"}` message. Treat the queue message solely as a pointer to a **server-created job record** holding actor, action, scope, object/field set, TTL, and version.
 
-Nếu một job được enqueue khi Lan là admin North nhưng Lan bị gỡ quyền trước khi worker chạy, hợp đồng quyền phải xác định có **revalidate lúc execute** hay grant ủy quyền có thời hạn được cấp hợp lệ lúc enqueue. Với dữ liệu nhạy cảm, nên kiểm tra lại theo chính sách hiệu lực; không dùng `PERMIT` cũ vô thời hạn.
+If a job is enqueued while Lan is North's admin yet Lan's role is removed before the worker executes, the permission contract must specify whether to **revalidate at execution** or use a time-bound delegation validly issued at enqueue. For sensitive data, re-check current effective policy; never honor an earlier `PERMIT` indefinitely.
 
-**Cron/system job** không cần giả mạo `requestedBy=superadmin`. Nó phải có workload principal, tenant allowlist, action và giới hạn tài nguyên riêng. Service-to-service gRPC cũng cần PEP; private network hoặc mTLS chỉ chứng minh kênh/định danh, không tự cấp business permission.
+**Cron/system jobs** must not spoof `requestedBy=superadmin`. They need their own workload principal, tenant allowlist, action, and resource limits. Service-to-service gRPC also needs a PEP; private networks or mTLS only prove transport/identity, never granting business permissions automatically.
 
-## 16. Revocation, role activation và concurrency
+## 16. Revocation, role activation, and concurrency
 
-Một số tình huống vòng đời:
+Selected lifecycle scenarios:
 
-| Sự kiện | Rủi ro | Hành vi cần thiết |
+| Event | Risk | Required behavior |
 | --- | --- | --- |
-| Lan mất role tenant_admin North | Token/session cũ vẫn báo admin | Revalidate grant theo hợp đồng thu hồi |
-| Tenant North bị suspended | Admin vẫn đổi role/đọc dữ liệu | Từ chối action không được phép trong trạng thái suspended |
-| Lan chuyển UI sang South | Role admin North bị giữ trong active set | Active roles phải ràng buộc tenant/session |
-| Người nhận M42 bị chuyển/gỡ membership | Cập nhật nhầm membership stale | Scoped lookup + version/CAS/recheck |
-| Hai admin đồng thời đổi role M42 | Ghi đè không kiểm soát | Lock/version và conflict handling |
-| Hai admin cùng gỡ admin cuối | Mất mọi người quản trị tenant | Transaction/constraint đếm/khóa chính xác |
-| Cấp role rồi phát event lỗi | Cache còn role cũ, audit sai | Transactional outbox và invalidation/version |
-| Truy vấn PIP timeout | Backend coi thiếu dữ kiện là cho phép | Fail closed, log và retry có kiểm soát |
+| Lan loses `tenant_admin` North role | Stale token/session still claims admin | Revalidate grant per revocation contract |
+| Tenant North is suspended | Admin keeps changing roles/reading data | Deny disallowed actions during suspended state |
+| Lan switches UI to South | North's admin role remains in active set | Active roles must bind to tenant/session |
+| Recipient M42 has membership moved/removed | Stale membership updated by mistake | Scoped lookup + version/CAS/recheck |
+| Two admins concurrently change M42's role | Uncontrolled overwrite | Locking/versioning and conflict handling |
+| Two admins simultaneously remove the last admin | Tenant loses all administrators | Exact transaction/constraint counting and locking |
+| Role granted yet event dispatch fails | Cache keeps stale role; audit inconsistent | Transactional outbox and invalidation/versioning |
+| PIP query times out | Backend treats missing facts as allowed | Fail closed, log, and retry cleanly |
 
-**Độ mới quyền:** JWT được ký hợp lệ vẫn có thể chứa role đã bị thu hồi. Nếu cần thu hồi nhanh, phải dùng token ngắn hạn, introspection, authz epoch, invalidate cache hoặc cơ chế tương đương tùy yêu cầu. TTL đơn thuần **không bảo đảm revoke tức thời**.
+**Permission freshness:** A validly signed JWT can still hold a revoked role. If rapid revocation is required, use short-lived tokens, introspection, authz epochs, cache invalidation, or equivalent mechanisms. TTL alone **does not guarantee immediate revocation**.
 
-**Concurrency:** Quyết định `PERMIT` ở T1 không tự đảm bảo cập nhật an toàn ở T2. Những thao tác cấp/gỡ quyền phải xét tại commit, có transaction/conditional write và đồng bộ thay đổi grant. Với dữ liệu quyền nằm ở nhiều service, xác định rõ **điểm hiệu lực** và consistency guarantees; không giả định một DB lock bảo vệ quyền ở PIP bên ngoài.
+**Concurrency:** A `PERMIT` decision at T1 does not guarantee a safe write at T2. Grant/revoke operations must evaluate at commit with transactions/conditional writes and grant-change synchronization. When authorization data spans multiple services, explicitly define **effective points** and consistency guarantees; never assume one DB lock protects permissions in an external PIP.
 
-## 17. Các anti-pattern tenant admin điển hình
+## 17. Typical tenant admin anti-patterns
 
-| Thiết kế sai | Lỗ hổng | Cách sửa |
+| Flawed design | Vulnerability | Fix |
 | --- | --- | --- |
-| `if (user.isAdmin) allow()` | Global privilege từ role chỉ có ở một tenant | `isTenantAdmin(userId, tenantId, action)` có nguồn tin cậy |
-| Tin `X-Tenant-Id` hoặc body `tenantId` là quyền | Caller tự chọn tenant khác | Nạp membership theo authenticated actor và resource tenant |
-| `UPDATE memberships SET role... WHERE id=:id` | Sửa member tenant khác qua Object ID | Thêm `tenant_id` + policy + guard |
-| Admin có thể assign mọi role tên bất kỳ | Tự nâng platform/owner/admin privilege | Grant ceiling, role enum, workflow riêng |
-| Admin đổi role chính mình qua API chung | Self-escalation, SoD bypass | Cấm self change trong workflow thường |
-| Admin có thể remove owner/admin cuối | Tenant không còn người quản trị | Constraint/transaction + workflow chuyển quyền |
-| `tenant_admin` được xem toàn bộ document/billing/HR | Bỏ qua ACL và field-level | Action/resource/field policy tường minh |
-| Cả tenant North/South dùng cache `isAdmin(userId)` | Cross-tenant privilege leak | Cache key ràng buộc tenant/grant version |
-| Dùng DB connection RLS với tenant cũ | Rò dữ liệu qua pooled connection | Thiết lập context chính xác mỗi transaction |
-| Worker nhận tenant từ queue và chạy quyền root | Confused deputy, cross-tenant export | Job record + workload principal + revalidation |
-| Role bị revoke nhưng session vẫn active vô hạn | Quyền stale | Invalidation/epoch/short TTL theo rủi ro |
-| UI chặn nút nhưng REST/gRPC không check | BFLA | PEP phía server mọi đường gọi |
-| PAP thay đổi policy không được audit | Không truy nguyên ai mở quyền | Version, approval, audit policy changes |
+| `if (user.isAdmin) allow()` | Global privilege from single-tenant role | `isTenantAdmin(userId, tenantId, action)` with trusted source |
+| Trusting `X-Tenant-Id` or body `tenantId` as permission | Callers pick another tenant | Load membership using authenticated actor and resource tenant |
+| `UPDATE memberships SET role... WHERE id=:id` | Modifies another tenant's member via Object ID | Add `tenant_id` + policy + guard |
+| Admin can assign any role name | Self-escalates platform/owner/admin privileges | Grant ceiling, role enum, separate workflows |
+| Admin edits own role via generic API | Self-escalation, SoD bypass | Forbid self-change in routine workflows |
+| Admin can remove owner/last admin | Tenant left without administrators | Constraints/transactions + ownership transfer workflow |
+| `tenant_admin` views all documents/billing/HR | Bypasses ACLs and field-level controls | Explicit action/resource/field policies |
+| North and South share `isAdmin(userId)` cache | Cross-tenant privilege leak | Cache key bound to tenant/grant version |
+| DB RLS connection retains old tenant | Data leaks across pooled connections | Set exact context per transaction |
+| Worker reads tenant from queue and runs as root | Confused deputy, cross-tenant export | Job record + workload principal + revalidation |
+| Role revoked yet session stays active indefinitely | Stale privileges | Invalidation/epoch/short TTL per risk |
+| UI hides button while REST/gRPC skips check | BFLA | Server-side PEP on all call paths |
+| PAP modifies policy without auditing | No traceability for who opened permissions | Version, approve, and audit policy changes |
 
-**Câu hỏi kiểm tra kiến trúc:** Nếu một tenant admin sửa URL từ `/tenants/North` sang `/tenants/South`, hoặc đổi `memberId` thành ID người của South, liệu hệ thống vẫn chặn ở PDP **và** DB/transaction không? Nếu chỉ có UI cấm thao tác, tenant isolation chưa được đảm bảo.
+**Architecture check question:** If a tenant admin changes the URL from `/tenants/North` to `/tenants/South`, or swaps `memberId` to someone in South, does the system still block at both PDP **and** DB/transaction? If only the UI disables the button, tenant isolation is not enforced.
 
-## 18. Audit, phát hiện bất thường và quyền riêng tư
+## 18. Auditing, anomaly detection, and privacy
 
-Lệnh quản trị quyền phải có audit riêng, không chỉ log request chung:
+Privileged administrative commands need dedicated audits, not just generic request logs:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `requestId`, `timestamp` | ID server, giờ server | Nối API, PDP, DB, outbox |
-| `actorId`, `principalType` | `user:lan`, `user` | Ai thực hiện yêu cầu |
-| `tenantId` | North | Scope quản trị |
-| `action` | `tenant:member:role:set` | Chức năng đang xin |
-| `targetMembershipId`, `targetSubjectId` | M42, `user:minh` | Đối tượng quản trị |
-| `oldRole`, `newRole` | viewer → editor | Thay đổi grant |
-| `policyVersion`, `authorizationEpoch` | `v1`, epoch N | Lý do/quyền khi quyết định |
-| `decision`, `reason` | `DENY`, `ROLE_OUTSIDE_DELEGATION_CEILING` | Truy nguyên quyết định |
-| `executionOutcome` | `committed`, `blocked`, `conflict` | Phân biệt PDP permit với commit |
-| `approvalId`, `ticketId` (nếu cần) | Ref được xác minh | Kiểm toán JIT/ownership transfer |
+| `requestId`, `timestamp` | Server ID, server time | Correlate API, PDP, DB, outbox |
+| `actorId`, `principalType` | `user:lan`, `user` | Who made the request |
+| `tenantId` | North | Administrative scope |
+| `action` | `tenant:member:role:set` | Requested function |
+| `targetMembershipId`, `targetSubjectId` | M42, `user:minh` | Administrative target |
+| `oldRole`, `newRole` | viewer → editor | Grant change |
+| `policyVersion`, `authorizationEpoch` | `v1`, epoch N | Policy/permission state at decision time |
+| `decision`, `reason` | `DENY`, `ROLE_OUTSIDE_DELEGATION_CEILING` | Decision traceability |
+| `executionOutcome` | `committed`, `blocked`, `conflict` | Distinguish PDP permit from commit |
+| `approvalId`, `ticketId` (if applicable) | Verified ref | Audit JIT/ownership transfer |
 
-Đừng log password/token, MFA recovery code, private notes, IBAN hoặc toàn bộ user profile. Actor khác tenant không nên nhìn thấy audit chứa thông tin South qua một response North. API public có thể trả lỗi chung `403`/`404`, còn reason chi tiết được giữ trong audit bảo vệ.
+Do not log passwords/tokens, MFA recovery codes, private notes, IBANs, or full user profiles. Actors in other tenants must never see South info via a North audit response. Public APIs can return generic `403`/`404` errors while keeping detailed reasons inside protected audit logs.
 
-Giám sát các tín hiệu: nhiều lần thử `tenantId` khác nhau, nhiều `DENY` do `ROLE_OUTSIDE_DELEGATION_CEILING`, yêu cầu nâng role chính mình, thay admin cuối, bất thường về invite, số lần break-glass, ủy quyền hết hạn nhưng vẫn sử dụng, hoặc request tài nguyên thuộc tenant khác.
+Monitor signals: repeated probing of different `tenantId`s, spikes in `DENY` with `ROLE_OUTSIDE_DELEGATION_CEILING`, self-promotion attempts, last-admin modifications, invite anomalies, break-glass counts, expired delegations still attempted, or requests for resources in other tenants.
 
-## 19. Ma trận kiểm thử Tenant admin
+## 19. Tenant admin test matrix
 
-**Fixture:** Lan có membership `tenant_admin@North` active; tại South Lan chỉ là `viewer@South`. Hòa là `tenant_admin@South`. Minh là `viewer@North` với membership M42; Bình là `editor@South` có M99. Owner North là Ngọc, membership đặc biệt không được thay qua role-set thường. User và tenant đang active, MFA của Lan được IdP xác minh 2 phút trước trừ khi test nêu khác. Endpoint role-set chỉ cho admin North/South chỉnh **viewer ↔ editor** trên người khác cùng tenant.
+**Fixture:** Lan has active `tenant_admin@North` membership; in South, Lan is only `viewer@South`. Hoa is `tenant_admin@South`. Minh is `viewer@North` with membership M42; Binh is `editor@South` with M99. North's owner is Ngoc, a protected membership excluded from routine role-set. Users and tenants are active; Lan's MFA was verified by IdP 2 minutes ago unless stated otherwise. The role-set endpoint allows North/South admins to toggle **viewer ↔ editor** only on other members in the same tenant.
 
-| Ca | Request / tình huống | Kết quả mong đợi |
+| Case | Request / scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | Lan đổi Minh (M42) viewer → editor ở North | Có thể `PERMIT` nếu transaction guard đạt |
-| 2 | Lan đổi M42 editor → viewer ở North | Có thể `PERMIT`, audit before/after |
-| 3 | Lan dùng role admin North để đổi M99 tại South | `DENY`, không cập nhật Bình |
-| 4 | Lan gọi `/tenants/South/members/M99/role` khi là viewer South | `DENY` |
-| 5 | Hòa admin South muốn sửa M42 ở North | `DENY` |
-| 6 | Lan gửi path North nhưng target M99 thuộc South | `404`/`DENY`, không cập nhật |
-| 7 | Body tự khai `actorId=Hòa`, token là Lan | Không mượn identity Hòa; reject input thừa |
-| 8 | Body `role=tenant_admin` cho Minh | `DENY`/reject, không bypass grant ceiling |
-| 9 | Body `role=tenant_owner` | `DENY`/reject, dùng workflow ownership riêng |
-| 10 | Body `role=platform_admin` | Reject, không có permission platform |
-| 11 | Lan đổi role của chính mình | `DENY`, cấm self change thường |
-| 12 | Lan muốn đổi role owner Ngọc | `DENY` qua endpoint thường |
-| 13 | Hệ thống cho xóa admin cuối cùng | Không đạt; phải bảo vệ trạng thái tenant |
-| 14 | Admin North xóa user thuộc South qua ID trong URL | `DENY`, không xóa |
-| 15 | Role admin North của Lan bị revoke | Không được tiếp tục role-set sau khi revoke có hiệu lực |
-| 16 | JWT còn claim admin nhưng membership DB không còn | `DENY` theo hợp đồng freshness/revoke |
+| 1 | Lan changes Minh (M42) viewer → editor in North | May `PERMIT` if transaction guard passes |
+| 2 | Lan changes M42 editor → viewer in North | May `PERMIT`, audit before/after |
+| 3 | Lan uses North admin role to modify M99 in South | `DENY`, Binh unchanged |
+| 4 | Lan calls `/tenants/South/members/M99/role` while South viewer | `DENY` |
+| 5 | Hoa (South admin) attempts to edit M42 in North | `DENY` |
+| 6 | Lan sends North path with South target M99 | `404`/`DENY`, no update |
+| 7 | Body claims `actorId=Hoa`, token is Lan | Does not assume Hoa's identity; reject extra input |
+| 8 | Body `role=tenant_admin` for Minh | `DENY`/reject, no grant ceiling bypass |
+| 9 | Body `role=tenant_owner` | `DENY`/reject, requires separate ownership workflow |
+| 10 | Body `role=platform_admin` | Reject, lacks platform permissions |
+| 11 | Lan edits her own role | `DENY`, routine self-change forbidden |
+| 12 | Lan tries to edit owner Ngoc's role | `DENY` via routine endpoint |
+| 13 | Attempt to delete the last remaining admin | Must fail; preserve tenant manageability |
+| 14 | North admin deletes South user via URL ID | `DENY`, no deletion |
+| 15 | Lan's North admin role is revoked | Cannot continue role-set once revocation takes effect |
+| 16 | JWT still claims admin while DB membership is gone | `DENY` per freshness/revocation contract |
 | 17 | Actor account disabled | `DENY` |
-| 18 | Tenant North suspended | `DENY` theo policy |
-| 19 | M42 membership expired/inactive | `DENY`; không hồi sinh qua role-set thường |
-| 20 | MFA Lan đã 30 phút trước | `DENY` khi policy yêu cầu trong 5 phút |
-| 21 | Client gửi `mfaVerified=true` trong body | Không làm hợp lệ MFA |
-| 22 | M42 đổi version giữa check và UPDATE | Conflict, không ghi đè |
-| 23 | Hai admin đồng thời đổi role M42 | Mỗi commit có version/lock đúng; không lost update |
-| 24 | PIP/PDP/DB timeout | Không có `PERMIT` cuối, không cập nhật |
-| 25 | Policy grant ceiling đổi trước commit | Không dùng `PERMIT` stale trái hợp đồng hiệu lực |
-| 26 | Lan xem membership list North | Chỉ trả North và field projection được phép |
-| 27 | Lan xem membership list South | `DENY`, không dùng quyền North |
-| 28 | Lan có `tenant:member:list`, thử xuất payroll/PII | Không tự `PERMIT` `tenant:data:export`/field-level |
-| 29 | Lan PATCH settings thường với `ownerUserId` | Reject mass assignment |
-| 30 | Lan PATCH settings thêm `securityPolicy=disabled` | Cần action/policy riêng, không tự cho qua |
-| 31 | Admin mời role `platform_admin` ở North | `DENY`, không phát invitation có quyền cao |
-| 32 | Invitation North được dùng để nhận quyền South | `DENY` do token/scope mismatch |
-| 33 | Invitation expired/revoked được accept | Không tạo membership |
-| 34 | Worker dùng job `tenantId=South` tự khai trong message North | Không tin message, không xử lý cross-tenant |
-| 35 | Cache `isAdmin(Lan)` trả true khi Lan vào South | Không đạt; cache phải scope tenant |
-| 36 | Pooled DB connection giữ RLS tenant North cho request South | Không đạt; context per request/transaction |
-| 37 | API trả `403` nhưng DB đã đổi M42 | Không đạt; side effect phải không xảy ra |
-| 38 | Audit North trả cả log hành động South | Không đạt; audit cần tenant scope và field policy |
-| 39 | Support operator thiếu ticket/TTL, dùng break-glass | `DENY`, không bypass chỉ vì staff |
-| 40 | GraphQL/gRPC mutation role-set bỏ qua REST middleware | Không đạt; service PEP phải enforce tương đương |
+| 18 | Tenant North suspended | `DENY` per policy |
+| 19 | M42 membership expired/inactive | `DENY`; cannot resurrect via routine role-set |
+| 20 | Lan's MFA was 30 minutes ago | `DENY` when policy requires within 5 minutes |
+| 21 | Client sends `mfaVerified=true` in body | Does not validate MFA |
+| 22 | M42 version changes between check and UPDATE | Conflict, no overwrite |
+| 23 | Two admins concurrently update M42's role | Each commit enforces version/lock; no lost update |
+| 24 | PIP/PDP/DB timeout | No final `PERMIT`, no update |
+| 25 | Grant ceiling policy changes before commit | Does not apply stale `PERMIT` violating current contract |
+| 26 | Lan views North membership list | Returns only North and allowed field projection |
+| 27 | Lan views South membership list | `DENY`, cannot use North permissions |
+| 28 | Lan has `tenant:member:list`, tries exporting payroll/PII | Does not imply `PERMIT` for `tenant:data:export`/field-level |
+| 29 | Lan PATCHes normal settings with `ownerUserId` | Reject mass assignment |
+| 30 | Lan PATCHes settings adding `securityPolicy=disabled` | Requires separate action/policy; disallowed |
+| 31 | Admin invites `platform_admin` role in North | `DENY`, no privileged invitation issued |
+| 32 | North invitation used to claim South rights | `DENY` due to token/scope mismatch |
+| 33 | Expired/revoked invitation accepted | Does not create membership |
+| 34 | Worker receives job with self-declared `tenantId=South` in North message | Does not trust message; no cross-tenant processing |
+| 35 | `isAdmin(Lan)` cache returns true when Lan accesses South | Fails; cache must scope by tenant |
+| 36 | Pooled DB connection retains North RLS tenant for South request | Fails; context must be per request/transaction |
+| 37 | API returns `403` yet DB modified M42 | Fails; zero side effects permitted |
+| 38 | North audit returns South action logs | Fails; audit needs tenant scope and field policy |
+| 39 | Support operator lacks ticket/TTL, uses break-glass | `DENY`, no staff-only bypass |
+| 40 | GraphQL/gRPC `role-set` mutation bypasses REST middleware | Fails; service PEP must enforce equivalently |
 
-### Kiểm thử theo lớp
+### Layer-by-layer testing
 
-1. **Unit PDP:** subject/role/tenant, target role grant ceiling, self-change, owner protection, MFA, expiry, unknown action, thiếu/null facts.
-2. **API integration:** thay `tenantId` path/body, `memberId` cross-tenant, role ngoài allowlist, extra field, MFA giả; assert **DB membership và audit** không có thay đổi trái quyền.
-3. **DB/RLS:** kiểm tra composite tenant filter, pooled connection, RLS context và query builder; tránh transaction/test khác chia sẻ tenant context.
-4. **Concurrency/revocation:** revoke admin, disable tenant, hai thay role đồng thời, remove admin cuối, CAS conflict, stale cache.
-5. **Đường vào khác:** REST/GraphQL/gRPC, invite accept, queue/worker, export, search, logs, admin panel; không đường bypass.
-6. **Privacy:** response và audit đúng tenant, các field nhạy cảm không xuất hiện trong danh sách/thống kê/tracing.
+1. **Unit PDP:** subject/role/tenant, target role grant ceiling, self-change, owner protection, MFA, expiry, unknown action, missing/null facts.
+2. **API integration:** tampering path/body `tenantId`, cross-tenant `memberId`, out-of-allowlist role, extra fields, fake MFA; assert **DB membership and audit** show zero unauthorized changes.
+3. **DB/RLS:** test composite tenant filters, pooled connections, RLS context, and query builders; ensure tests/transactions do not share tenant context.
+4. **Concurrency/revocation:** admin revocation, tenant disablement, concurrent role changes, removing last admin, CAS conflicts, stale caches.
+5. **Alternative entry points:** REST/GraphQL/gRPC, invite acceptance, queues/workers, exports, search, logs, admin panels; zero bypass paths.
+6. **Privacy:** responses and audits match the right tenant; sensitive fields never appear in lists, aggregates, or traces.
 
-**Không dừng ở status code.** Trường hợp bị từ chối phải xác nhận **không có DB write, event, invitation, export hay side effect nào**. Trường hợp cho phép phải kiểm chứng **đúng target, đúng tenant, đúng role được cấp và audit outcome đã commit**.
+**Do not stop at status codes.** Denied cases must prove **zero DB writes, events, invitations, exports, or side effects**. Allowed cases must prove **the exact target, exact tenant, exact granted role, and committed audit outcome**.
 
-## 20. Bài tập tình huống
+## 20. Case study
 
-Một công ty SaaS có tenant North và South. Lan là tenant admin North, viewer South. Hòa là tenant admin South. Minh là editor North; Ngọc là owner North. Nhiệm vụ quản trị thường chỉ được cấp viewer/editor cho thành viên thường, không đổi owner/admin hoặc platform role.
+A SaaS company has tenants North and South. Lan is North's tenant admin and South's viewer. Hoa is South's tenant admin. Minh is North's editor; Ngoc is North's owner. Routine admin tasks may only assign viewer/editor to ordinary members, without altering owner/admin or platform roles.
 
-1. Lan dùng endpoint role-set ở South, body khai `tenantId=North`, `role=editor`. Được không?
-2. Lan là admin North và muốn đọc một tài liệu private thuộc North do Minh sở hữu nhưng không share cho Lan.
-3. Lan gửi body `{"role":"platform_admin"}` để cấp role cho Minh ở North.
-4. Lan đổi role chính mình sang `tenant_owner` bằng PATCH role-set.
-5. Hòa có quyền admin South, biết ID membership của Minh ở North và dùng endpoint South.
-6. Lan mời người dùng vào North với role editor; người được mời dùng invitation link sau khi invitation hết hạn.
-7. Hai admin muốn xóa hai admin còn lại, làm tenant không có admin. Phải xử lý ra sao?
-8. Worker nhận job export danh sách member North, nhưng message bị sửa thành `tenantId=South`.
-9. JWT của Lan vẫn chứa `tenant_admin@North` sau khi admin khác đã revoke role Lan.
+1. Lan uses South's role-set endpoint with body `tenantId=North`, `role=editor`. Is it allowed?
+2. Lan is North admin and wants to read a private North document owned by Minh that is not shared with Lan.
+3. Lan sends body `{"role":"platform_admin"}` to grant a role to Minh in North.
+4. Lan changes her own role to `tenant_owner` via role-set PATCH.
+5. Hoa holds South admin rights, knows Minh's membership ID in North, and calls South's endpoint.
+6. Lan invites a user into North with role editor; the invitee uses the invitation link after it expires.
+7. Two admins try to delete the last two remaining admins, leaving the tenant without admins. How should this be handled?
+8. A worker receives a job to export North's member list, yet the message was tampered to `tenantId=South`.
+9. Lan's JWT still contains `tenant_admin@North` after another admin revoked Lan's role.
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-| Câu | Kết luận | Lý do |
+| Question | Conclusion | Reason |
 | --- | --- | --- |
-| 1 | `DENY` | Permission đánh giá theo **tenant đích South**; body không chứng minh quyền North/South |
-| 2 | Không tự được đọc; cần `document:read` và ACL/object policy | Tenant admin quản lý tổ chức không mặc nhiên bypass dữ liệu private |
-| 3 | `DENY` | Grant ceiling không có platform role |
-| 4 | `DENY` | Self-escalation/ownership phải qua workflow riêng |
-| 5 | `DENY`/`404` | Target member thuộc North, không thể bị cập nhật bằng quyền South |
-| 6 | Từ chối accept; tạo lời mời mới sau reauthorization | Invitation có scope và expiry |
-| 7 | Dùng transaction/constraint và workflow chuyển owner/admin | Bảo toàn khả năng quản trị, tránh race |
-| 8 | Worker chỉ tin job record và xác minh workload/scope | Message là selector, không phải quyền |
-| 9 | Không tiếp tục admin sau mốc revoke có hiệu lực | Token hợp lệ không chứng minh grant còn mới |
+| 1 | `DENY` | Permissions evaluate in **target tenant South**; body does not prove North/South rights |
+| 2 | Not automatically allowed; needs `document:read` and ACL/object policy | Tenant admin governing the org does not implicitly bypass private data |
+| 3 | `DENY` | Grant ceiling excludes platform roles |
+| 4 | `DENY` | Self-escalation/ownership must go through a separate workflow |
+| 5 | `DENY`/`404` | Target member belongs to North, cannot be updated with South permissions |
+| 6 | Reject accept; issue new invite after reauthorization | Invitations have scope and expiry |
+| 7 | Use transactions/constraints and admin/owner transfer workflows | Preserve manageability, avoid races |
+| 8 | Worker trusts only server job record and checks workload/scope | Message is a selector, not permission |
+| 9 | Cannot remain admin past revocation effective point | Valid token does not prove grant is still fresh |
 
-## 21. Checklist thiết kế và kiểm thử
+## 21. Design and testing checklist
 
-- [ ] Tenant admin là **role có tenant scope**, không dùng `isAdmin` global.
-- [ ] Authentication khác authorization; tenant/path/target ID từ client không tự tạo quyền.
-- [ ] Mỗi action quản trị có permission riêng, không chỉ `admin:all`.
-- [ ] PDP kiểm tra actor, tenant, target, trạng thái, role, expiry và context.
-- [ ] Chỉ cấp role trong **delegation ceiling**; bảo vệ owner, admin và self-role change.
-- [ ] Membership query/update có **tenant filter**, version và transaction guard.
-- [ ] Không thể bỏ qua PEP qua UI bypass, REST/GraphQL/gRPC/worker.
-- [ ] Role admin không mặc nhiên đọc mọi object/field/PII.
-- [ ] Invite, remove, owner transfer, delete tenant và support access có workflow riêng.
-- [ ] Bảo vệ last-admin/owner và concurrency.
-- [ ] Thu hồi role, stale token/cache, tenant switch và policy change được kiểm thử.
-- [ ] Audit ghi actor, action, tenant, target, quyết định, outcome, không ghi secret.
-- [ ] Query/list/export/cache/search/RLS bảo vệ cross-tenant và dữ liệu nhạy cảm.
-- [ ] Test không chỉ status mà còn DB, outbox, invitation và file kết quả.
+- [ ] Tenant admin is a **tenant-scoped role**, never a global `isAdmin`.
+- [ ] Authentication differs from authorization; client-supplied tenant/path/target IDs never grant rights.
+- [ ] Every administrative action has a dedicated permission, not just `admin:all`.
+- [ ] PDP verifies actor, tenant, target, status, role, expiry, and context.
+- [ ] Roles may only be assigned within the **delegation ceiling**; owner, admin, and self-role changes are protected.
+- [ ] Membership queries/updates enforce **tenant filters**, versions, and transaction guards.
+- [ ] PEPs cannot be bypassed via UI bypasses, REST/GraphQL/gRPC, or workers.
+- [ ] Admin role does not automatically read all objects/fields/PII.
+- [ ] Invite, remove, owner transfer, tenant deletion, and support access use separate workflows.
+- [ ] Last-admin/owner and concurrency are protected.
+- [ ] Role revocation, stale tokens/caches, tenant switching, and policy changes are tested.
+- [ ] Audit records actor, action, tenant, target, decision, and outcome without logging secrets.
+- [ ] Queries/lists/exports/caches/search/RLS protect against cross-tenant and sensitive data leaks.
+- [ ] Tests verify not just status codes, but also DB, outbox, invitations, and output files.
 
-## 22. Ghi nhớ
+## 22. Key takeaway
 
-**Tenant admin chỉ có quyền quản trị trong phạm vi tenant được cấp.** Role `tenant_admin@North` **không** cấp đặc quyền South hoặc quyền platform, và cũng **không** tự cho phép đọc mọi object/field của North. Cần phân quyền theo **subject – action – resource – context**, kết hợp RBAC, ABAC, owner/ACL và tenant; ánh xạ action phía server, đọc membership/target bằng dữ kiện tin cậy, kiểm tra **grant ceiling** khi cấp role và giữ bất biến tại lúc commit. Không tin tenant ID, role, subject ID do client hoặc queue tự khai. Để bảo vệ tenant isolation và least privilege, hệ thống cần **deny by default, thu hồi quyền, bảo vệ admin/owner, audit, kiểm thử cross-tenant và concurrency** trên mọi đường thực thi.
+**A tenant admin holds administrative permissions only within the granted tenant scope.** The `tenant_admin@North` role **never** grants South privileges or platform privileges, nor does it **automatically** permit reading every North object/field. Authorize via **subject – action – resource – context**, combining RBAC, ABAC, owner/ACL, and tenant; map actions on the server, load memberships/targets from trusted facts, enforce the **grant ceiling** on role assignments, and preserve invariants at commit time. Never trust client- or queue-declared tenant IDs, roles, or subject IDs. To uphold tenant isolation and least privilege, systems require **deny by default, permission revocation, admin/owner protections, auditing, and cross-tenant and concurrency testing** across all execution paths.

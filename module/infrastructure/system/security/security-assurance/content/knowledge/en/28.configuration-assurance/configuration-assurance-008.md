@@ -1,189 +1,189 @@
-# Drift detection: Phát hiện sai lệch cấu hình và bảo đảm trạng thái bảo mật liên tục
+# Drift Detection: Detecting Configuration Drift and Assuring Continuous Security Posture
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **configuration drift** và **drift detection**, phân biệt sai lệch cấu hình với thay đổi được phê duyệt, lỗi kiểm kê, sai khác tạm thời và sự thay đổi của baseline.
-- Thiết kế phép so sánh giữa **cấu hình chuẩn đã được phê duyệt**, **trạng thái mong muốn trong code** và **trạng thái hiệu lực của tài sản đang vận hành**.
-- Kết hợp kiểm tra định kỳ, theo sự kiện và policy-as-code để phát hiện sai lệch ở hạ tầng cloud, IAM, hệ điều hành, container và Kubernetes.
-- Phân loại cảnh báo theo tác động bảo mật, xử lý ngoại lệ có kiểm soát, điều tra nguyên nhân và xác minh kết quả khắc phục.
-- Xây dựng **bằng chứng assurance** có phạm vi, thời điểm, phiên bản baseline và khả năng truy vết; đo lường độ bao phủ và thời gian phát hiện.
+- Explain **configuration drift** and **drift detection**, distinguishing configuration drift from approved changes, inventory errors, transient differences, and baseline updates.
+- Design comparisons across **approved security baselines**, **desired state in code**, and **effective state of running assets**.
+- Combine periodic, event-driven, and policy-as-code checks to detect drift across cloud infrastructure, IAM, operating systems, containers, and Kubernetes.
+- Triage alerts by security impact, manage controlled exceptions, investigate root causes, and verify remediation results.
+- Build **assurance evidence** with clear scope, timestamps, baseline versions, and traceability; measure coverage and detection latency.
 
-Nội dung nằm trong chương **Configuration assurance** của dịch vụ `SECURITY_SECURITY_ASSURANCE`. Đích đến của chương trình là đánh giá **có bằng chứng** rằng hệ thống đáp ứng các mục tiêu bảo mật, đi từ rủi ro và security controls đến kiểm thử, audit, khắc phục phát hiện và giám sát liên tục trong phát triển cũng như vận hành.
+This content sits within the **Configuration assurance** chapter of the `SECURITY_SECURITY_ASSURANCE` service. The program's goal is **evidence-based** evaluation proving systems meet security objectives—from risks and security controls to testing, auditing, finding remediation, and continuous monitoring across both development and operations.
 
-## 2. Drift detection là gì và tại sao quan trọng?
+## 2. What is drift detection and why does it matter?
 
-**Configuration drift** là sự sai khác giữa trạng thái cấu hình thực tế của một tài sản và một trạng thái tham chiếu được xác định. Trong security assurance, tham chiếu nên là **baseline bảo mật đang được phê duyệt và áp dụng cho đúng tài sản, môi trường, phiên bản, thời điểm**.
+**Configuration drift** is the discrepancy between an asset's actual configuration state and a defined reference state. In security assurance, the reference should be the **approved security baseline applicable to that exact asset, environment, version, and timestamp**.
 
-**Drift detection** là quá trình thu thập dữ liệu cấu hình, chuẩn hóa, đối chiếu với tham chiếu, đánh giá sai khác và phát hiện các trường hợp có khả năng làm thay đổi mức độ an toàn của hệ thống.
+**Drift detection** is the process of collecting configuration data, normalizing it, comparing against the reference, evaluating discrepancies, and flagging cases capable of altering the system's security posture.
 
-Ví dụ: một nhóm đã triển khai security group cho máy chủ API, chỉ cho phép HTTPS từ Internet và SSH từ mạng quản trị. Khi xử lý sự cố, người vận hành mở SSH từ `0.0.0.0/0` rồi quên đóng lại. Mẫu Terraform trong Git vẫn giữ cấu hình cũ, nhưng luật mạng đang có hiệu lực trên cloud đã khác. Nếu chỉ xem repository, nhóm có thể kết luận nhầm rằng tài sản đang an toàn.
+Example: a team deployed a security group for API servers allowing HTTPS from the Internet and SSH only from the management VPN. While troubleshooting an incident, an operator opened SSH from `0.0.0.0/0` and forgot to close it. The Terraform file in Git still holds the old configuration, yet the effective cloud network rule differs. Inspecting only the repository could falsely lead the team to conclude the asset is secure.
 
-Drift detection làm rõ ba câu hỏi:
+Drift detection clarifies three questions:
 
-1. **Cái gì đã thay đổi hoặc sai khác?** Xác định tài sản, trường cấu hình, giá trị mong muốn và giá trị quan sát.
-2. **Sai khác này có ảnh hưởng bảo mật không?** Liên kết với yêu cầu, threat model, mức độ lộ diện và chính sách ngoại lệ.
-3. **Có thể chứng minh việc phát hiện và xử lý không?** Lưu lại nguồn quan sát, thời điểm, phiên bản rule, người xử lý và kết quả kiểm tra lại.
+1. **What changed or diverged?** Identify the asset, configuration field, expected value, and observed value.
+2. **Does this discrepancy have a security impact?** Link it to requirements, threat models, exposure levels, and exception policies.
+3. **Can detection and handling be proven?** Retain observation source, timestamp, rule version, handler, and re-verification results.
 
-### 2.1. Bốn trạng thái cần phân biệt
+### 2.1. Four states to distinguish
 
-| Trạng thái | Câu hỏi cần trả lời | Ví dụ |
+| State | Question to answer | Example |
 |---|---|---|
-| **Approved baseline** | Giá trị nào được security và chủ hệ thống phê duyệt? | Không mở cổng quản trị ra Internet |
-| **Declared desired state** | IaC/manifest/policy đang khai báo gì? | Terraform giới hạn SSH trong VPN CIDR |
-| **Observed state** | API, agent hoặc bộ kiểm tra nhìn thấy giá trị gì? | Security group có luật SSH từ mọi IPv4 |
-| **Effective state** | Khi các chính sách được tổng hợp, hệ thống thực sự cho phép điều gì? | Luồng SSH được route và firewall khác cho phép từ Internet |
+| **Approved baseline** | Which value did security and system owners approve? | Do not open admin ports to the Internet |
+| **Declared desired state** | What do IaC/manifests/policies declare? | Terraform restricts SSH to VPN CIDR |
+| **Observed state** | What value do APIs, agents, or checkers see? | Security group has an SSH rule from all IPv4 |
+| **Effective state** | When policies combine, what does the system actually allow? | SSH flow is permitted from the Internet by routes and other firewalls |
 
-Hai khái niệm cuối không luôn giống nhau. Ví dụ, một security group có luật mở cổng nhưng firewall ở lớp khác vẫn chặn; quyền IAM hiển thị trong một policy riêng có thể còn chịu tác động của policy kế thừa, permission boundary hoặc explicit deny. Với control trọng yếu, cần đánh giá **quyền và hành vi hiệu lực**, không chỉ so sánh một tập tin văn bản.
+The last two concepts do not always match. For instance, a security group may have an open rule while a firewall at another layer still blocks it; IAM permissions shown in a standalone policy may still be shaped by inherited policies, permission boundaries, or explicit denies. For critical controls, assess **effective permissions and behavior**, not merely text comparisons on one file.
 
-### 2.2. Phân biệt drift và các tình huống gần giống
+### 2.2. Distinguishing drift from similar situations
 
-- **Unauthorized drift:** giá trị sản xuất thay đổi ngoài quy trình hoặc trái baseline; ví dụ tắt audit log, tăng quyền IAM, mở public access.
-- **Approved change:** baseline và trạng thái mong muốn đã được duyệt, triển khai có mã thay đổi và được kiểm tra; đây là thay đổi có quản lý.
-- **Temporary deviation:** lệch có thời hạn và được phê duyệt để xử lý sự cố; vẫn cần được ghi nhận, giám sát, đóng ngoại lệ.
-- **Environmental difference:** production và development dùng các baseline khác nhau; không được lấy baseline của môi trường này để kết luận sai cho môi trường kia.
-- **Generated/runtime value:** IP pod, thời gian cập nhật, ID do nền tảng tạo có thể thay đổi bình thường; không phải mọi sai khác đều là vi phạm.
-- **Baseline evolution:** yêu cầu bảo mật được tăng cường; cấu hình cũ có thể chưa thay đổi nhưng trở nên *không tuân thủ baseline mới*. Đây là phát hiện về compliance, không nhất thiết là thay đổi trái phép của tài sản.
-- **Assessment gap:** mất quyền thu thập, nguồn dữ liệu ngắt, đối tượng không nằm trong inventory; trạng thái đúng phải là `UNKNOWN` hoặc `NOT_ASSESSED` thay vì `PASS`.
+- **Unauthorized drift:** production values change out of band or violate the baseline; e.g., disabling audit logs, escalating IAM rights, or opening public access.
+- **Approved change:** baseline and desired state are approved, deployed with a change ID, and verified; this is managed change.
+- **Temporary deviation:** time-bound, approved divergence to handle an incident; still must be recorded, monitored, and closed.
+- **Environmental difference:** production and development use different baselines; never use one environment's baseline to misclassify another.
+- **Generated/runtime values:** pod IPs, update timestamps, and platform-generated IDs change normally; not every discrepancy is a violation.
+- **Baseline evolution:** security requirements are tightened; existing configs may remain unchanged yet become *non-compliant with the new baseline*. This is a compliance finding, not necessarily an unauthorized asset modification.
+- **Assessment gap:** lost collection permissions, broken data sources, or assets absent from inventory; the accurate status is `UNKNOWN` or `NOT_ASSESSED`, never `PASS`.
 
-Vì vậy, câu “có drift” chỉ là điểm bắt đầu của điều tra; chưa đủ để kết luận nguyên nhân, mức độ nghiêm trọng hay có sự xâm nhập.
+Thus, saying "drift exists" is only the starting point of investigation; it is not enough to conclude root cause, severity, or compromise.
 
-## 3. Các nguồn gây drift trong hệ thống hiện đại
+## 3. Sources of drift in modern systems
 
-Drift có thể xuất hiện ở nhiều cấp, kể cả khi nhóm đã áp dụng Infrastructure as Code (IaC).
+Drift can appear at many levels, even when teams adopt Infrastructure as Code (IaC).
 
-| Nguồn gốc | Tình huống thực tế | Rủi ro có thể phát sinh |
+| Source | Real-world scenario | Potential risk |
 |---|---|---|
-| Thao tác thủ công | Sửa firewall rule trực tiếp trong console | Lộ cổng, mất phân đoạn mạng |
-| Thay đổi khẩn cấp | Tạm tắt xác thực hoặc logging để khắc phục lỗi | Mất kiểm soát truy cập hoặc dấu vết điều tra |
-| Automation khác cùng quản lý tài sản | Hai controller cùng thay một trường | Thay đổi lặp đi lặp lại, mất hiệu lực chính sách |
-| Triển khai không đồng nhất | Một số pod/node còn chạy cấu hình cũ | Một phần hệ thống vẫn có bề mặt tấn công |
-| Cập nhật nhà cung cấp/nền tảng | Thay đổi giá trị mặc định, phiên bản dịch vụ | Baseline cần được thẩm định lại |
-| Quyền kế thừa | Một nhóm người dùng được thêm vào vai trò rộng | Effective permission vượt mức dự kiến |
-| Tài sản mới chưa được quản lý | Tạo database hoặc tài khoản cloud ngoài pipeline | Tài sản không có baseline, không được quét |
-| Sai khác trong khôi phục sự cố | Restore snapshot cũ, thiếu một số security control | Khôi phục cả cấu hình yếu trước đây |
+| Manual edits | Modifying a firewall rule directly in the console | Exposed ports, broken network segmentation |
+| Emergency changes | Temporarily disabling auth or logging to fix an error | Lost access control or investigative audit trail |
+| Competing automation managing the same asset | Two controllers overwriting the same field | Oscillating changes, policy losing effect |
+| Non-uniform rollouts | Some pods/nodes still run older configs | Part of the system retains attack surface |
+| Provider/platform updates | Changes to default values or service versions | Baseline needs re-validation |
+| Inherited privileges | A user group added to an overly broad role | Effective permissions exceed design |
+| Unmanaged new assets | Creating databases or cloud accounts outside pipelines | Assets lack baselines and go unscanned |
+| Incident recovery discrepancies | Restoring an old snapshot lacking newer security controls | Reintroducing previously weak configurations |
 
-**Drift bảo mật nghiêm trọng** thường liên quan đến danh tính/quyền, network exposure, secrets, mã hóa, khả năng ghi log, runtime privilege, cơ chế kiểm tra an toàn và cấu hình backup. Có những sai khác chỉ ảnh hưởng đến hiệu năng hoặc vận hành; vẫn có thể cần xử lý nhưng không nên báo động bảo mật với cùng mức ưu tiên.
+**Critical security drift** typically involves identities/privileges, network exposure, secrets, encryption, logging capability, runtime privileges, security enforcement mechanisms, and backup configurations. Some discrepancies affect only performance or operations; they may still need fixing, yet should not trigger security alerts at the same priority.
 
-### 3.1. Drift theo tầng
+### 3.1. Drift by layer
 
-- **Source drift:** nội dung Git/IaC khác baseline đã phê duyệt, ví dụ người phát triển vô hiệu hóa kiểm tra TLS trong file cấu hình.
-- **Deployment drift:** release artifact hoặc tài nguyên được triển khai không còn khớp với phiên bản mong muốn.
-- **Runtime drift:** giá trị đang chạy thay đổi, ví dụ role hoặc firewall được sửa trực tiếp qua API.
-- **Effective-policy drift:** kết quả cấp quyền hoặc luồng mạng thực tế khác yêu cầu vì có tương tác nhiều policy.
+- **Source drift:** Git/IaC contents diverge from the approved baseline, e.g., a developer disables TLS verification in a config file.
+- **Deployment drift:** deployed release artifacts or resources no longer match the desired version.
+- **Runtime drift:** running values change, e.g., roles or firewalls edited directly via API.
+- **Effective-policy drift:** actual permission grants or network flows violate requirements due to multi-policy interactions.
 
-Các phép kiểm ở mỗi tầng tạo ra bằng chứng khác nhau. Một lần scan CI đạt yêu cầu chỉ nói về input tại thời điểm scan; nó không chứng minh trạng thái của tất cả tài sản đang chạy sau đó.
+Checks at each layer yield different evidence. A passing CI scan speaks only to inputs at scan time; it does not prove the state of all running assets afterward.
 
-## 4. Thiết kế baseline để drift detection có ý nghĩa
+## 4. Designing baselines so drift detection is meaningful
 
-### 4.1. Xác định nguồn chân lý và phạm vi áp dụng
+### 4.1. Identifying sources of truth and applicability scope
 
-Trong hệ thống thực, “source of truth” thường có nhiều lớp:
+In real systems, "source of truth" often spans multiple layers:
 
-- **Security policy / baseline:** định nghĩa điều gì *phải* đúng; liên kết security objective và rủi ro.
-- **IaC / GitOps:** mô tả một trạng thái mong muốn cụ thể và lịch sử thay đổi.
-- **Asset inventory:** xác định những tài sản nào thực sự tồn tại, ai sở hữu và phải áp dụng baseline nào.
-- **Runtime API/agent:** cung cấp quan sát tại thời điểm kiểm tra.
-- **Approval / exception registry:** cung cấp căn cứ giải thích khác biệt có thời hạn.
+- **Security policy / baseline:** defines what *must* hold; links security objectives and risks.
+- **IaC / GitOps:** describes a concrete desired state and change history.
+- **Asset inventory:** identifies which assets actually exist, who owns them, and which baseline applies.
+- **Runtime API/agents:** provide point-in-time observations at inspection.
+- **Approval / exception registry:** provides the basis explaining time-bound deviations.
 
-Không nên coi toàn bộ giá trị hiện tại của Git là “an toàn” nếu Git chứa một thay đổi chưa được duyệt hoặc baseline đã lỗi thời. Tương tự, không dùng runtime làm chuẩn mới chỉ vì cấu hình ấy đã tồn tại lâu ngày.
+Never treat the entire current state of Git as "safe" if Git holds an unapproved change or an outdated baseline. Likewise, never adopt runtime as the new standard simply because a configuration has persisted for a long time.
 
-Mỗi rule nên được định nghĩa với các trường tối thiểu:
+Each rule should define minimum fields:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| `rule_id` | `NET-ADMIN-001` | Định danh ổn định |
-| `objective` | Hạn chế truy cập quản trị từ Internet | Liên kết với mục tiêu bảo mật |
-| `scope` | Tài nguyên production có cổng quản trị | Xác định tài sản phải kiểm tra |
-| `expected` | SSH chỉ từ mạng quản trị được duyệt | Tiêu chí đạt |
-| `evaluation` | Đánh giá luật ingress hiệu lực và phạm vi mạng | Phép kiểm |
-| `severity` | High nếu quản trị lộ Internet | Ưu tiên phản ứng |
-| `baseline_version` | `NET-BASELINE-2026.1` | Tái hiện kết luận |
-| `owner` | Platform security / network operations | Xử lý phát hiện |
+| `rule_id` | `NET-ADMIN-001` | Stable identifier |
+| `objective` | Restrict administrative access from the Internet | Links to security objective |
+| `scope` | Production resources with administrative ports | Identifies assets requiring checks |
+| `expected` | SSH only from approved management network | Pass criteria |
+| `evaluation` | Evaluate effective ingress rules and network scope | Check logic |
+| `severity` | High if admin exposed to Internet | Response prioritization |
+| `baseline_version` | `NET-BASELINE-2026.1` | Reproducible conclusions |
+| `owner` | Platform security / network operations | Finding remediation |
 
-### 4.2. Tránh so sánh sai khi cấu hình biến động
+### 4.2. Avoiding false comparisons on dynamic configurations
 
-Trước khi so sánh, bộ phát hiện cần **canonicalization / normalization**:
+Before comparing, the detector requires **canonicalization / normalization**:
 
-1. Chọn **những trường có ý nghĩa bảo mật**, ví dụ `allowPrivilegeEscalation`, `publicAccess`, `adminCidr`.
-2. Chuẩn hóa kiểu và biểu diễn tương đương: CIDR chuẩn, chữ hoa/chữ thường khi hợp lệ, mảng luật không phân biệt thứ tự, đơn vị thời gian.
-3. Xác định ngữ nghĩa “thiếu thuộc tính”: `null`/không khai báo không mặc nhiên tương đương `false`; có thể phụ thuộc default của nền tảng.
-4. Xử lý giá trị do nền tảng tự sinh: pod IP, metadata thời gian cập nhật, resource version, trạng thái autoscaling.
-5. Đánh giá **ngoại lệ đã phê duyệt** theo ID rule/tài sản và thời hạn; giữ dấu vết ngoại lệ thay vì xóa phát hiện.
-6. Phân biệt cấu hình **đang chờ rollout** với cấu hình thực sự sai; đánh giá theo thời hạn triển khai được cho phép.
+1. Select **security-relevant fields**, e.g., `allowPrivilegeEscalation`, `publicAccess`, `adminCidr`.
+2. Normalize types and equivalent representations: canonical CIDRs, case sensitivity where valid, order-independent rule arrays, time units.
+3. Define "missing attribute" semantics: `null`/omitted is not automatically equal to `false`; it may depend on platform defaults.
+4. Handle platform-generated values: pod IPs, update timestamps, resource versions, autoscaling state.
+5. Evaluate **approved exceptions** by rule/asset ID and expiration; preserve exception trails rather than deleting findings.
+6. Distinguish configurations **pending rollout** from genuinely wrong configs; evaluate against allowed deployment windows.
 
-Ví dụ: Kubernetes có thể tự điền giá trị mặc định vào object; khác biệt của một số trường trong `kubectl get` và file YAML không phải lúc nào cũng làm sai security control. Ngược lại, nếu giá trị mặc định không đáp ứng yêu cầu, việc bỏ trống trường có thể là lỗi dù file khai báo không nêu rõ.
+Example: Kubernetes auto-populates default fields on objects; differences between `kubectl get` output and YAML files do not always break a security control. Conversely, if the default violates requirements, omitting a field can still be a defect even when the declarative file leaves it blank.
 
-### 4.3. Không để tài sản ngoài vùng giám sát
+### 4.3. Leave no assets outside monitoring
 
-Độ bao phủ là điều kiện của assurance. Một hệ thống quét chính xác 100% các máy chủ đã biết nhưng bỏ sót toàn bộ tài nguyên cloud vừa tạo vẫn không bảo đảm an toàn. Inventory nên đối chiếu nguồn độc lập như cloud asset API, Kubernetes API, CMDB và dữ liệu cấp phát hạ tầng; xác định chính sách cho tài sản chưa có owner hoặc chưa được gán baseline.
+Coverage is a prerequisite for assurance. A system scanning 100% of known servers accurately yet missing all newly provisioned cloud resources still fails to assure security. Reconcile inventory against independent sources like cloud asset APIs, Kubernetes APIs, CMDBs, and provisioning data; define policies for unowned assets or assets lacking an assigned baseline.
 
-## 5. Kiến trúc phát hiện drift
+## 5. Drift detection architecture
 
-Một pipeline có thể được thiết kế như sau:
+A pipeline can be designed as follows:
 
 ```mermaid
 flowchart TD
     A["Approved security baseline"] --> E["Rule evaluation"]
     B["Git / IaC / GitOps revision"] --> E
-    C["Asset inventory và phạm vi"] --> D["Runtime collection"]
+    C["Asset inventory and scope"] --> D["Runtime collection"]
     D --> F["Normalize / canonicalize"]
     F --> E
     G["Approved exceptions"] --> E
-    E --> H{"Kết quả?"}
+    E --> H{"Result?"}
     H -->|Compliant| I["PASS + evidence"]
-    H -->|Không đủ dữ liệu| J["UNKNOWN + coverage alert"]
-    H -->|Sai khác| K["Risk triage + finding"]
-    K --> L["Điều tra / khắc phục / ngoại lệ"]
-    L --> M["Recheck trạng thái hiệu lực"]
+    H -->|Insufficient data| J["UNKNOWN + coverage alert"]
+    H -->|Discrepancy| K["Risk triage + finding"]
+    K --> L["Investigate / remediate / exception"]
+    L --> M["Recheck effective state"]
     M --> E
 ```
 
-**Luồng kiểm tra mẫu:**
+**Sample check flow:**
 
-1. **Discover:** lấy danh sách tài sản trong phạm vi, xác định owner, môi trường, loại tài sản, phiên bản và nhãn phân loại.
-2. **Resolve:** chọn baseline/rule đúng phiên bản, cộng với các ngoại lệ còn hiệu lực.
-3. **Collect:** đọc cấu hình từ nguồn có thẩm quyền bằng quyền tối thiểu; nếu cần, dùng nhiều nguồn để kiểm tra hiệu lực.
-4. **Normalize:** loại sai khác vô nghĩa, chuẩn hóa dữ liệu và giữ lại các trường cấu hình cần đánh giá.
-5. **Evaluate:** tạo kết quả `PASS`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`; nêu rõ lý do và phạm vi.
-6. **Correlate:** đối chiếu với changelog, audit log, rollout và ticket để biết sai khác do đâu.
-7. **Respond:** ưu tiên xử lý theo rủi ro; mở finding, cảnh báo, khắc phục an toàn hoặc phê duyệt ngoại lệ.
-8. **Verify:** kiểm tra lại trạng thái thực và lưu bằng chứng đóng phát hiện.
+1. **Discover:** retrieve in-scope asset list, identifying owner, environment, asset type, version, and classification labels.
+2. **Resolve:** select the exact versioned baseline/rules plus active exceptions.
+3. **Collect:** read configurations from authoritative sources with least privilege; use multiple sources when verifying effectiveness.
+4. **Normalize:** strip meaningless differences, standardize data, and retain fields needing evaluation.
+5. **Evaluate:** emit `PASS`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE` with clear rationale and scope.
+6. **Correlate:** cross-reference changelogs, audit logs, rollouts, and tickets to explain the discrepancy.
+7. **Respond:** prioritize by risk; open findings, alert, safely remediate, or approve exceptions.
+8. **Verify:** re-inspect actual state and store finding closure evidence.
 
-Khi có cảnh báo, cần giữ **giá trị được mong đợi**, **giá trị quan sát** và **thời điểm quan sát**. Thiếu một trong ba làm suy yếu khả năng kiểm tra lại hoặc chứng minh nguyên nhân.
+When alerting, retain **expected value**, **observed value**, and **observation timestamp**. Missing any of the three weakens re-verifiability and root-cause proof.
 
-### 5.1. Các cách kích hoạt kiểm tra
+### 5.1. Check triggering modes
 
-| Cách làm | Ưu điểm | Giới hạn và lưu ý |
+| Approach | Advantages | Limitations and caveats |
 |---|---|---|
-| **Periodic snapshot / polling** | Đánh giá lại toàn bộ tài sản, phát hiện cả thay đổi bỏ lọt sự kiện | Có khoảng trống thời gian giữa các lần quét; tốn API quota |
-| **Event-driven detection** | Phát hiện nhanh khi có API change, IaC apply, IAM update | Sự kiện có thể trễ, thiếu, trùng hoặc không biểu diễn trạng thái hiệu lực |
-| **Continuous reconciliation (GitOps)** | Controller đưa trạng thái về desired state, có tín hiệu lệch | Chỉ bao phủ đối tượng/trường mà controller quản lý; không tự chứng minh desired state an toàn |
-| **Policy-as-code at deployment/admission** | Chặn cấu hình vi phạm trước khi xuất hiện ở runtime | Không phát hiện thay đổi qua đường khác hoặc tài sản đã tồn tại nếu không có re-evaluation |
-| **Behavior / reachability checks** | Kiểm tra tác động thực như cổng có thể tiếp cận hoặc quyền có hiệu lực | Có thể tốn công, ảnh hưởng tải, cần thiết kế kiểm thử an toàn |
+| **Periodic snapshot / polling** | Re-evaluates all assets, catches changes with missed events | Time gaps between scans; consumes API quotas |
+| **Event-driven detection** | Fast detection upon API changes, IaC applies, IAM updates | Events can be delayed, dropped, duplicated, or lack effective state |
+| **Continuous reconciliation (GitOps)** | Controller drives state toward desired state and signals divergence | Covers only objects/fields managed by the controller; does not prove desired state is secure |
+| **Policy-as-code at deployment/admission** | Blocks non-compliant configs before reaching runtime | Misses out-of-band changes or pre-existing assets without re-evaluation |
+| **Behavior / reachability checks** | Tests real effects such as reachable ports or effective rights | Can be costly or impact load; requires safe test design |
 
-Một chiến lược hiệu quả thường kết hợp **sự kiện để phát hiện sớm**, **snapshot định kỳ để đối soát đầy đủ**, và **kiểm tra thực tế** đối với control có rủi ro cao. Tần suất quét cần gắn với tốc độ thay đổi và tác động: thay đổi IAM quản trị có thể cần phát hiện trong vài phút, còn một cấu hình ít rủi ro có thể kiểm tra theo chu kỳ dài hơn.
+An effective strategy typically combines **events for early detection**, **periodic snapshots for full reconciliation**, and **behavioral checks** for high-risk controls. Scan cadence must match rate of change and impact: admin IAM changes may require detection within minutes, whereas lower-risk settings can use longer intervals.
 
-### 5.2. Cửa sổ nhất quán và chống nhiễu
+### 5.2. Consistency windows and noise reduction
 
-Hệ thống phân tán hiếm khi cập nhật đồng thời. Trong lúc rolling update, một phần pod có image cũ và phần khác có image mới; API cloud cũng có thể phản ánh trạng thái không đồng nhất trong thời gian ngắn.
+Distributed systems rarely update simultaneously. During rolling updates, some pods run old images while others run new ones; cloud APIs may also exhibit brief eventual consistency.
 
-Bộ phát hiện nên lưu phiên bản release, trạng thái rollout và sử dụng **grace period có giới hạn** cho những sai khác dự kiến. Đối với sai lệch cực kỳ nguy hiểm, ví dụ mở quyền quản trị công khai, không nên áp dụng grace period dài một cách mặc định. Có thể dùng cơ chế chống lặp cảnh báo theo khóa `asset_id + rule_id + baseline_version`, nhưng phải ghi nhận mọi lần quan sát và không để việc gom cảnh báo che mất sự leo thang.
+Detectors should store release versions, rollout status, and apply **bounded grace periods** for expected transient discrepancies. For extreme hazards—such as opening public administrative access—do not apply long grace periods by default. Deduplicate alerts using keys like `asset_id + rule_id + baseline_version`, while still logging every observation so deduplication does not hide escalations.
 
-## 6. Ví dụ 1: Phát hiện security group drift bằng Infrastructure as Code
+## 6. Example 1: Detecting security group drift with Infrastructure as Code
 
-**Bối cảnh:** nhóm quản lý security group của máy chủ API bằng Terraform. Baseline cho phép truy cập HTTPS qua TCP/443 từ Internet, và TCP/22 chỉ từ mạng VPN `10.8.0.0/16`. Một thay đổi thủ công vô tình thêm rule TCP/22 từ `0.0.0.0/0`.
+**Context:** A team manages API server security groups via Terraform. The baseline permits HTTPS over TCP/443 from the Internet, and TCP/22 only from the VPN network `10.8.0.0/16`. A manual edit accidentally adds a TCP/22 rule from `0.0.0.0/0`.
 
-| Thành phần | Giá trị |
+| Element | Value |
 |---|---|
-| Approved baseline | SSH chỉ từ CIDR VPN được duyệt |
-| Declared Terraform | TCP/22 từ `10.8.0.0/16` |
-| Observed security group | TCP/22 từ `10.8.0.0/16` **và** TCP/22 từ `0.0.0.0/0` |
-| Finding | Luật ingress ngoài baseline khiến cổng quản trị có thể lộ rộng hơn |
-| Hành động | Xác minh mức độ tiếp cận thực; theo quy trình, gỡ luật bất thường, điều tra audit log, quét lại |
+| Approved baseline | SSH only from approved VPN CIDR |
+| Declared Terraform | TCP/22 from `10.8.0.0/16` |
+| Observed security group | TCP/22 from `10.8.0.0/16` **and** TCP/22 from `0.0.0.0/0` |
+| Finding | Out-of-baseline ingress rule potentially widens admin port exposure |
+| Action | Verify actual reachability; remove anomalous rule via workflow, check audit logs, rescan |
 
-Cấu hình đơn giản hóa để minh họa:
+Simplified configuration for illustration:
 
 ```json
 {
@@ -201,7 +201,7 @@ Cấu hình đơn giản hóa để minh họa:
 }
 ```
 
-Đoạn Python minh họa sau so sánh hai tập luật từ một file `sg-snapshot.json`. Nó **không gọi API cloud** và **không sửa firewall**, phù hợp để học cách phát hiện giá trị ngoài phạm vi được duyệt:
+The illustrative Python snippet below compares both rule sets from `sg-snapshot.json`. It **makes no cloud API calls** and **modifies no firewalls**, making it suitable for learning how to detect out-of-scope values:
 
 ```python
 import ipaddress
@@ -232,35 +232,35 @@ print("Rules missing:", missing)
 print("Status:", "PASS" if not extra and not missing else "FAIL")
 ```
 
-Kết quả dự kiến có luật `('tcp', 22, '0.0.0.0/0')` trong `Rules unexpected` và trạng thái `FAIL`.
+Expected output shows `('tcp', 22, '0.0.0.0/0')` under `Rules unexpected` and status `FAIL`.
 
-**Giới hạn có chủ đích của ví dụ:** mã chỉ so sánh inbound IPv4 CIDR, một port và giao thức đã biết. Kiểm tra production còn cần IPv6, port range, source security group, egress, luật kế thừa, hiệu lực route/firewall khác, trường hợp không có dữ liệu và phạm vi tài nguyên. Không nên áp dụng đoạn mã ví dụ này làm bộ kiểm soát production nguyên trạng.
+**Intentional limitations of the example:** the code compares only inbound IPv4 CIDRs, single ports, and known protocols. Production checks also require IPv6, port ranges, source security groups, egress, inherited rules, other effective routes/firewalls, missing-data handling, and resource scope. Do not deploy this example snippet verbatim as a production control.
 
-### 6.1. Tích hợp với Terraform
+### 6.1. Integrating with Terraform
 
-Trong môi trường có Terraform, có thể dùng:
+In Terraform environments, you can run:
 
 ```bash
 terraform plan -refresh-only -detailed-exitcode
 ```
 
-Lệnh này **chỉ lập kế hoạch** cập nhật Terraform state theo các thay đổi quan sát ở hạ tầng từ xa, không chủ động sửa tài nguyên. Với `-detailed-exitcode`, mã thoát thường là `0` (không có thay đổi), `2` (có thay đổi dự kiến trong plan) và `1` (lỗi). Kết quả 2 ở chế độ refresh-only là tín hiệu cần xem xét trạng thái drift so với state đã lưu; **không phải kết luận mọi thay đổi đều vi phạm bảo mật**.
+This command **only plans** updating Terraform state to reflect remote infrastructure changes without actively modifying resources. With `-detailed-exitcode`, exit codes are typically `0` (no changes), `2` (planned changes present), and `1` (error). Exit code 2 in refresh-only mode signals drift relative to saved state for review; **it does not mean every change violates security**.
 
-Để thấy các thay đổi Terraform đề xuất nhằm đưa tài nguyên khớp với cấu hình hiện tại, dùng:
+To inspect changes Terraform proposes to bring resources back in line with current configs, run:
 
 ```bash
 terraform plan -detailed-exitcode
 ```
 
-Plan thông thường có thể thay đổi vì **cả chỉnh sửa cấu hình có chủ đích lẫn drift ngoài hệ thống**, nên không được coi mọi dòng plan là drift. Phải đối chiếu commit/phê duyệt, state và tài nguyên thực tế. Cả hai dạng plan có thể chứa dữ liệu nhạy cảm; lưu trữ và chia sẻ output phải theo cơ chế kiểm soát quyền truy cập.
+Standard plans can show diffs from **both intentional config edits and external drift**, so never label every plan line as drift. Reconcile commits/approvals, state, and actual resources. Both plan types can expose sensitive data; store and share outputs under access control.
 
-Tùy kiểu tài nguyên, cơ chế import/state, drift do thay đổi ngoài Terraform và các thuộc tính bị bỏ qua như `lifecycle.ignore_changes`, một số sai lệch có thể không xuất hiện trong plan như kỳ vọng. Vì thế cần bổ sung truy vấn trực tiếp và policy checks cho control quan trọng.
+Depending on resource types, import/state mechanics, out-of-band changes, and ignored attributes like `lifecycle.ignore_changes`, some drift may not appear in plans as expected. Supplement with direct queries and policy checks for critical controls.
 
-## 7. Ví dụ 2: Drift của Deployment Kubernetes
+## 7. Example 2: Kubernetes Deployment drift
 
-**Yêu cầu:** workload `payments-api` ở namespace `production` phải chạy container không đặc quyền, bật `allowPrivilegeEscalation: false` và không tự mount token của service account nếu ứng dụng không cần Kubernetes API.
+**Requirement:** workload `payments-api` in namespace `production` must run non-privileged containers with `allowPrivilegeEscalation: false` and not auto-mount service account tokens unless the app needs the Kubernetes API.
 
-Manifest đã được duyệt:
+Approved manifest:
 
 ```yaml
 apiVersion: apps/v1
@@ -287,121 +287,121 @@ spec:
             allowPrivilegeEscalation: false
 ```
 
-Đây là **mẫu rút gọn** để tập trung vào các rule cần so sánh. Digest chỉ là ký hiệu minh họa; dùng image đã build và kiểm chứng của tổ chức khi thực hành.
+This is a **condensed sample** focusing on the rules under comparison. The digest is an illustrative placeholder; use an organization-built and verified image during practice.
 
-Để tìm sai khác khai báo, người vận hành có thể dùng:
+To inspect declarative differences, an operator can run:
 
 ```bash
 kubectl diff -f deployment.yaml
 ```
 
-`kubectl diff` so sánh trạng thái mong muốn khi áp dụng manifest với đối tượng hiện có trên API server và báo sai khác theo đầu ra diff. Lệnh có thể trả mã thoát `1` khi tìm thấy sai khác và `2` khi lỗi; do đó không được quy kết mọi mã khác 0 thành lỗi thao tác. Chạy trong cluster/namespace đúng đối tượng, với quyền được cấp phù hợp.
+`kubectl diff` compares the desired state from applying the manifest against the live object on the API server and outputs a diff. It can return exit code `1` when differences exist and `2` on error; therefore, never treat every non-zero code as a command failure. Run against the right cluster/namespace with appropriate permissions.
 
-Để đánh giá workload thực tế, thu thập thêm:
+To inspect the actual workload, collect further:
 
 ```bash
 kubectl -n production get deployment payments-api -o json
 kubectl -n production get pods -l app=payments-api -o json
 ```
 
-Cần kiểm tra cả Deployment và các Pod đang tồn tại: trong một rollout, Pod cũ có thể còn cấu hình yếu dù template đã được sửa. Nếu control yêu cầu xác minh hành vi thực tế, phải kết hợp kiểm tra security admission, quyền của workload, môi trường runtime và dữ liệu khác liên quan.
+Inspect both the Deployment and existing Pods: during a rollout, older Pods may retain weak settings even after the template is fixed. When controls require verifying actual behavior, pair with security admission checks, workload permissions, runtime environment, and related data.
 
-**Không xuất bản nguyên bản output `kubectl get -o json` lên ticket hoặc dashboard công khai.** Metadata và các biến cấu hình có thể chứa thông tin nội bộ, giá trị nhạy cảm. Chỉ lưu các trường cần chứng minh, kèm cơ chế bảo vệ bằng chứng.
+**Never publish raw `kubectl get -o json` output to public tickets or dashboards.** Metadata and config variables can expose internal topology and sensitive values. Store only fields needed for proof, protected by access controls.
 
-### 7.1. So sánh một số trường liên quan
+### 7.1. Comparing relevant fields
 
-Ví dụ logic kiểm tra ở mức rule:
+Example rule-level check logic:
 
-| Rule | Expected | Observed | Kết luận |
+| Rule | Expected | Observed | Conclusion |
 |---|---|---|---|
-| `K8S-PRIV-001` | `allowPrivilegeEscalation: false` | `true` | FAIL, có thể tăng quyền trong container |
+| `K8S-PRIV-001` | `allowPrivilegeEscalation: false` | `true` | FAIL, container privilege escalation possible |
 | `K8S-ID-002` | `automountServiceAccountToken: false` | `false` | PASS |
-| `K8S-IMAGE-003` | Image trùng digest đã phê duyệt | Tag `latest` | FAIL theo baseline nếu yêu cầu cố định digest |
-| `K8S-NET-004` | Ingress chỉ qua luồng được duyệt | Chưa thu thập được NetworkPolicy | UNKNOWN, cần kiểm tra bổ sung |
+| `K8S-IMAGE-003` | Image matches approved digest | Tag `latest` | FAIL per baseline requiring pinned digests |
+| `K8S-NET-004` | Ingress only via approved flows | NetworkPolicy not collected | UNKNOWN, needs additional inspection |
 
-Một ví dụ pod có `allowPrivilegeEscalation: true` sẽ vi phạm rule ngay cả khi cluster admission cho phép tạo workload. Admission policy là hàng rào phòng ngừa; drift detection là cơ chế quan sát và đánh giá sau triển khai. Cả hai cần phối hợp với cơ chế phân quyền cập nhật workload và audit log.
+A pod with `allowPrivilegeEscalation: true` violates the rule even if cluster admission permitted its creation. Admission policies are preventive guardrails; drift detection provides post-deployment observation and evaluation. Both must pair with workload update authorization and audit logs.
 
-Trong mô hình GitOps, controller có thể tự đưa object quay về trạng thái mong muốn. Dù vậy, **sự kiện drift vẫn cần được ghi nhận và điều tra**, nhất là khi thao tác trái phép liên tục lặp lại hoặc mô hình đe dọa cho thấy kẻ tấn công có quyền thay đổi. Việc controller hòa giải thành công không có nghĩa sự kiện đã vô hại.
+In GitOps, controllers can auto-revert objects back to desired state. Even so, **drift events must still be logged and investigated**, especially if unauthorized edits recur repeatedly or the threat model indicates an attacker holds edit permissions. Successful controller reconciliation does not render the event harmless.
 
-## 8. Phát hiện drift theo sự kiện và theo lịch
+## 8. Event-driven and scheduled drift detection
 
-Một hệ thống vận hành tốt không chỉ dựa vào scan hàng ngày.
+A well-run system does not rely solely on daily scans.
 
-### 8.1. Theo sự kiện
+### 8.1. Event-driven
 
-Nhận sự kiện từ audit log cloud, Kubernetes audit, IAM audit, IaC apply, Git commit và thay đổi từ hệ thống quản trị. Ví dụ khi có sự kiện cập nhật security group:
+Ingest events from cloud audit logs, Kubernetes audits, IAM audits, IaC applies, Git commits, and management system updates. For example, on a security group update event:
 
-1. Xác định `asset_id`, tác nhân, thời điểm, kênh thay đổi và event ID.
-2. Truy vấn **trạng thái hiện tại** từ cloud API để kiểm chứng; không dùng nội dung event như bằng chứng duy nhất về trạng thái hiệu lực.
-3. Lấy baseline và danh sách ngoại lệ áp dụng cho tài sản.
-4. Đánh giá drift và mức độ rủi ro.
-5. Gửi cảnh báo, liên kết với change request, ghi bằng chứng và theo dõi tới lúc kiểm chứng khắc phục.
+1. Identify `asset_id`, actor, timestamp, change channel, and event ID.
+2. Query **current state** from the cloud API to verify; never treat event payload alone as proof of effective state.
+3. Load the baseline and approved exceptions applicable to the asset.
+4. Evaluate drift and risk severity.
+5. Alert, link to change requests, store evidence, and track through remediation verification.
 
-Sự kiện là tín hiệu khởi phát, không phải bảo đảm tuyệt đối. Event có thể trễ, tới sai thứ tự hoặc mất do hệ thống thu thập lỗi. Vì thế vẫn cần đối soát snapshot định kỳ.
+Events are triggers, not absolute guarantees. Events can arrive late, out of order, or drop due to collection failures. Periodic snapshot reconciliation remains necessary.
 
-### 8.2. Theo lịch
+### 8.2. Scheduled
 
-Tạo job định kỳ chạy trên toàn bộ tài sản trong inventory, đồng thời so danh sách inventory với cloud account/region/cluster để tìm tài sản mới. Mỗi lần quét nên ghi:
+Run periodic jobs across all inventoried assets, while cross-checking inventory against cloud accounts/regions/clusters to find new assets. Each scan should record:
 
-- Phạm vi: account, region, cluster, namespace, loại tài sản và thời điểm bắt đầu/kết thúc.
-- Phiên bản baseline, mã commit rule/policy và phiên bản collector.
-- Số tài sản đã biết, số tài sản thu thập thành công, số không truy cập được, số có ngoại lệ.
-- Kết quả theo rule và trường hợp `UNKNOWN`/`NOT_APPLICABLE`.
-- Tham chiếu evidence và các finding đã tạo hoặc cập nhật.
+- Scope: account, region, cluster, namespace, asset class, and start/end timestamps.
+- Baseline version, rule/policy commit SHA, and collector version.
+- Known assets, successfully collected assets, unreachable assets, and excepted assets.
+- Results by rule plus `UNKNOWN`/`NOT_APPLICABLE` cases.
+- Evidence references and created or updated findings.
 
-Khi collector lỗi, không được báo “không có drift”. Một hệ thống không nhìn thấy cấu hình không thể đưa ra kết luận chắc chắn về tuân thủ.
+When a collector fails, never report "no drift." A system blind to configuration cannot produce a confident compliance conclusion.
 
-### 8.3. Tối ưu chi phí và khả năng mở rộng
+### 8.3. Optimizing cost and scalability
 
-Với lượng tài sản lớn, có thể chia theo account/region, sử dụng incremental scan khi có sự kiện, cache metadata ít thay đổi và giới hạn tốc độ truy vấn API. Tuy vậy cần quét toàn phần định kỳ để phát hiện sai lệch bị bỏ sót. Khi mở rộng, nên theo dõi **detection lag** và **collection freshness** của từng nguồn, tránh tạo một dashboard đẹp nhưng số liệu đã cũ.
+At large scale, partition by account/region, run incremental scans on events, cache slowly changing metadata, and rate-limit API queries. Still run periodic full scans to catch missed discrepancies. As you scale, monitor **detection lag** and **collection freshness** per source to avoid a polished dashboard backed by stale data.
 
-## 9. Triage và xử lý drift theo mức rủi ro
+## 9. Risk-based drift triage and remediation
 
-Không nên đánh giá mọi sai khác như nhau. Một mô hình phân loại dựa trên **mức tác động nếu bị khai thác**, **mức lộ diện**, **độ tin cậy của kết quả**, **mức độ bao phủ** và **khả năng bù trừ** sẽ thực tế hơn.
+Not all discrepancies deserve equal treatment. A classification model grounded in **exploit impact**, **exposure**, **result confidence**, **coverage**, and **compensating capability** is more practical.
 
-| Loại phát hiện | Ví dụ | Hướng xử lý |
+| Finding tier | Example | Response |
 |---|---|---|
-| **Critical / High** | Public access bất thường đến dữ liệu nhạy cảm; tăng quyền IAM quản trị không phê duyệt | Xác minh và chặn tác động sớm theo playbook; điều tra nhật ký, đánh giá phạm vi |
-| **Medium** | Workload mới chưa bật một hardening control có ảnh hưởng nhưng chưa mở lộ rõ rệt | Giao owner, hạn xử lý theo SLA, kiểm chứng sau khi sửa |
-| **Low / Informational** | Trường metadata không nhạy cảm khác mẫu, nhưng không làm thay đổi control | Điều chỉnh phép so sánh hoặc cập nhật nguồn quản lý |
-| **Unknown** | Mất quyền đọc cấu hình, sự kiện thu thập thiếu, đối tượng chưa phân loại | Khôi phục telemetry/coverage, không kết luận PASS |
+| **Critical / High** | Unexpected public access to sensitive data; unapproved admin IAM escalation | Verify and contain impact promptly per playbook; inspect logs, assess scope |
+| **Medium** | New workload missing an impactful hardening control without clear public exposure | Assign owner, remediate within SLA, re-verify after fix |
+| **Low / Informational** | Non-sensitive metadata field differs from template without altering controls | Tune comparison logic or update management source |
+| **Unknown** | Lost config read permission, incomplete event collection, unclassified object | Restore telemetry/coverage; never conclude PASS |
 
-### 9.1. Quy trình phản ứng với drift đáng ngờ
+### 9.1. Playbook for suspicious drift
 
-1. **Xác nhận phát hiện:** kiểm tra collector, ID tài sản, timestamp, nguồn API và khả năng dữ liệu cũ.
-2. **Đánh giá hậu quả:** hiểu giá trị hiệu lực, dữ liệu bị ảnh hưởng, bề mặt tấn công, tài sản liên quan; nếu nghi có truy cập trái phép thì chuyển quy trình ứng phó sự cố.
-3. **Truy vết nguyên nhân:** đối chiếu event, change ticket, actor, Git commit, IaC apply, lịch bảo trì và rollout.
-4. **Cô lập hoặc khắc phục:** theo runbook và quyền đã được giao; với sai lệch nguy hiểm có thể thu hồi quyền hoặc đóng tuyến truy cập ngay.
-5. **Kiểm chứng:** thu lại cấu hình từ nguồn đáng tin cậy và kiểm tra hành vi/bề mặt tấn công nếu cần.
-6. **Ngăn tái diễn:** đưa cấu hình về Git/IaC, bổ sung guardrail/admission rule, siết phân quyền, sửa playbook, bổ sung cảnh báo.
+1. **Confirm finding:** check collector, asset ID, timestamp, API source, and potential stale data.
+2. **Assess impact:** understand effective values, affected data, attack surface, and linked assets; escalate to incident response if unauthorized access is suspected.
+3. **Trace root cause:** correlate events, change tickets, actors, Git commits, IaC applies, maintenance schedules, and rollouts.
+4. **Contain or remediate:** follow runbooks and authorized permissions; for dangerous drift, revoke privileges or close access paths immediately.
+5. **Verify:** re-collect config from authoritative sources and test behavior/attack surface if needed.
+6. **Prevent recurrence:** bring config back into Git/IaC, add guardrails/admission rules, tighten permissions, refine playbooks, and add alerts.
 
-**Tự động khắc phục (auto-remediation)** chỉ nên áp dụng khi có điều kiện kích hoạt, phạm vi, tác động và cơ chế rollback rõ ràng. Ví dụ tự động loại bỏ một public ingress rule trong một hệ thống sản xuất có thể làm gián đoạn dịch vụ nếu rule đó được mở khẩn cấp có chủ đích; cần tích hợp phê duyệt/ngoại lệ và mức độ rủi ro phù hợp.
+**Auto-remediation** should be applied only with explicit triggers, scope, impact analysis, and rollback mechanisms. For example, automatically deleting a public ingress rule in production could disrupt service if opened intentionally for an emergency; integrate approvals/exceptions and appropriate risk thresholds.
 
-### 9.2. Quản lý ngoại lệ có thời hạn
+### 9.2. Managing time-bound exceptions
 
-Một ngoại lệ có thể chứa:
+An exception record might contain:
 
 ```yaml
 exception_id: EX-2026-044
 asset_id: legacy-batch-prod
 rule_id: K8S-PRIV-001
-reason: "Workload cũ chưa tương thích với yêu cầu hardening"
+reason: "Legacy workload is not yet compatible with hardening requirement"
 compensating_controls:
-  - "Giới hạn network egress"
-  - "Tài khoản dịch vụ chỉ có quyền tối thiểu"
+  - "Restrict network egress"
+  - "Least-privilege service account"
 risk_owner: application-owner
 approved_by: security-risk-owner
 expires_at: "2026-12-31T23:59:59Z"
 remediation_ticket: SEC-1842
 ```
 
-Dữ liệu trên chỉ là ví dụ. Trong quá trình đánh giá, trường hợp có ngoại lệ nên được đánh dấu `EXCEPTION_APPROVED` hoặc một trạng thái tương đương, **không chuyển thành PASS**. Cần giám sát thời hạn và xác minh biện pháp bù trừ vẫn có hiệu lực. Ngoại lệ quá hạn phải quay lại hàng đợi triage.
+The data above is an example only. During evaluation, excepted cases should be labeled `EXCEPTION_APPROVED` or equivalent—**never converted to PASS**. Monitor expiration dates and verify compensating controls remain effective. Expired exceptions must return to the triage queue.
 
-## 10. Xây dựng bằng chứng assurance cho drift detection
+## 10. Building assurance evidence for drift detection
 
-Một cảnh báo tốt cần trả lời được: **ai, cái gì, so với chuẩn nào, sai khác ở đâu, phát hiện khi nào, có đáng tin hay không, xử lý thế nào và đã kiểm tra lại chưa?**
+A good alert answers: **who, what, against which standard, where is the discrepancy, when detected, how reliable, how handled, and was it re-verified?**
 
-Ví dụ bản ghi minh họa:
+Illustrative example record:
 
 ```json
 {
@@ -410,8 +410,8 @@ Ví dụ bản ghi minh họa:
   "environment": "production",
   "rule_id": "NET-ADMIN-001",
   "baseline_version": "NET-BASELINE-2026.1",
-  "expected": "SSH chỉ từ 10.8.0.0/16",
-  "observed": "Có thêm TCP/22 từ 0.0.0.0/0",
+  "expected": "SSH only from 10.8.0.0/16",
+  "observed": "Added TCP/22 from 0.0.0.0/0",
   "status": "FAIL",
   "detected_at": "2026-11-28T03:20:00Z",
   "collector": "cloud-config-collector/2.1",
@@ -423,107 +423,107 @@ Ví dụ bản ghi minh họa:
 }
 ```
 
-Không nên ghi dữ liệu secrets, access token hoặc toàn bộ output chứa thông tin nội bộ vào event log hay finding. Dùng bản trích tối thiểu, mã hóa, quyền xem hạn chế, thời hạn lưu giữ phù hợp và checksum/chữ ký nếu hệ thống yêu cầu bảo đảm tính toàn vẹn.
+Never write secrets, access tokens, or full outputs exposing internal details into event logs or findings. Use minimal extracts, encryption, restricted read permissions, appropriate retention periods, and checksums/signatures if system integrity policies require them.
 
-### 10.1. Đánh giá chất lượng bằng chứng
+### 10.1. Evaluating evidence quality
 
-| Thuộc tính | Câu hỏi kiểm tra |
+| Attribute | Verification question |
 |---|---|
-| **Identity** | Có đúng tài sản, account, region, cluster, namespace, instance không? |
-| **Scope** | Bộ kiểm tra có bao phủ toàn bộ loại tài sản và biến thể cần áp dụng? |
-| **Freshness** | Bằng chứng được thu thập lúc nào, còn phản ánh runtime hiện tại? |
-| **Traceability** | Có liên kết baseline version, rule ID, commit, change request? |
-| **Integrity** | Bằng chứng có bị chỉnh sửa/xóa tùy ý; có truy vết được người thay đổi? |
-| **Repeatability** | Có lưu phiên bản collector, tham số, cách chuẩn hóa, cách tính kết quả? |
-| **Resolution** | Kết quả FAIL có người chịu trách nhiệm, thời hạn, bằng chứng kiểm tra lại? |
+| **Identity** | Exact asset, account, region, cluster, namespace, and instance identified? |
+| **Scope** | Do checks cover all applicable asset types and variants? |
+| **Freshness** | When was evidence collected, and does it reflect current runtime? |
+| **Traceability** | Linked to baseline version, rule ID, commit, and change request? |
+| **Integrity** | Protected against arbitrary tampering/deletion, with modifier audit trails? |
+| **Repeatability** | Stores collector version, parameters, normalization, and evaluation logic? |
+| **Resolution** | Do FAILs have accountable owners, deadlines, and retest evidence? |
 
-Khi đóng finding, nên có **hai bộ chứng cứ**: bằng chứng phát hiện ban đầu và bằng chứng trạng thái mới sau khắc phục. Ghi thời điểm xử lý khác với thời điểm xác minh, vì tài nguyên có thể cần thời gian để rollout hoặc policy phát huy hiệu lực.
+When closing a finding, retain **two evidence sets**: initial detection evidence and post-remediation state evidence. Record remediation time separately from verification time, as resources may need time for rollouts or policy propagation.
 
-### 10.2. Kết quả kiểm tra phải có ngữ nghĩa rõ
+### 10.2. Check outcomes need clear semantics
 
-Không gộp mọi trường hợp vào hai nhãn PASS/FAIL:
+Never collapse every outcome into binary PASS/FAIL labels:
 
-- `PASS`: control đang đạt yêu cầu tại thời điểm và phạm vi kiểm tra.
-- `FAIL`: có bằng chứng sai khác vi phạm quy tắc.
-- `UNKNOWN`: chưa đủ dữ liệu đáng tin cậy để kết luận.
-- `NOT_APPLICABLE`: rule không áp dụng, có lý do rõ ràng.
-- `EXCEPTION_APPROVED`: có sai khác nhưng rủi ro được chấp nhận tạm thời theo quy trình.
-- `PENDING_ROLLOUT`: trong cửa sổ triển khai đã được phê duyệt; phải kiểm tra lại khi hết hạn.
+- `PASS`: control meets requirements at the evaluated time and scope.
+- `FAIL`: evidence confirms rule-violating discrepancy.
+- `UNKNOWN`: insufficient trustworthy data to conclude.
+- `NOT_APPLICABLE`: rule does not apply, with explicit rationale.
+- `EXCEPTION_APPROVED`: discrepancy exists yet risk is temporarily accepted under governance.
+- `PENDING_ROLLOUT`: within an approved deployment window; must re-verify upon window expiry.
 
-Bộ nhãn thực tế tùy tổ chức, nhưng ý nghĩa cần nhất quán từ collector đến dashboard, ticket và báo cáo audit.
+Exact labels vary by organization, yet semantics must remain consistent from collectors through dashboards, tickets, and audit reports.
 
-## 11. Đo lường hiệu quả drift detection
+## 11. Measuring drift detection effectiveness
 
-Các chỉ số sau hỗ trợ đánh giá chương trình assurance:
+These metrics support evaluating the assurance program:
 
-| Chỉ số | Công thức hoặc ý nghĩa | Điểm cần tránh |
+| Metric | Formula or meaning | Pitfall to avoid |
 |---|---|---|
-| **Asset coverage** | Tài sản thuộc phạm vi có collector và baseline phù hợp / tổng tài sản thuộc phạm vi | Bỏ qua tài sản chưa gắn owner |
-| **Scan success rate** | Số lần kiểm tra thành công / số lần kiểm tra cần thực hiện | Coi mất dữ liệu là PASS |
-| **Drift rate** | Số tài sản hoặc rule có FAIL / tổng tài sản hoặc rule đã kiểm tra, kèm mẫu số | So sánh tỷ lệ khi phạm vi quét thay đổi |
-| **MTTD** | Thời gian trung bình từ phát sinh drift đến phát hiện | Nhầm thời gian tạo ticket với thời gian phát hiện |
-| **MTTR** | Thời gian trung bình từ phát hiện đến sửa và xác minh xong | Đóng finding trước khi recheck |
-| **Drift recurrence** | Số sai lệch tái diễn ở cùng rule/tài sản sau khi đã sửa | Chỉ tính số ticket đang mở |
-| **Exception aging** | Số ngoại lệ còn mở, sắp hết hạn, quá hạn | Gộp ngoại lệ được duyệt vào PASS |
-| **Evidence freshness** | Độ trễ của dữ liệu so với thời điểm xem báo cáo | Hiển thị dashboard cũ như kết quả hiện tại |
+| **Asset coverage** | In-scope assets with appropriate collectors and baselines / total in-scope assets | Omitting assets lacking owners |
+| **Scan success rate** | Successful checks / required checks | Treating missing data as PASS |
+| **Drift rate** | Assets or rules with FAIL / checked assets or rules, with denominator | Comparing rates across shifting scan scopes |
+| **MTTD** | Mean time from drift occurrence to detection | Confusing ticket creation time with detection time |
+| **MTTR** | Mean time from detection to verified fix | Closing findings prior to recheck |
+| **Drift recurrence** | Discrepancies recurring on the same rule/asset after fixing | Counting only open tickets |
+| **Exception aging** | Open, expiring-soon, and overdue exceptions | Folding approved exceptions into PASS |
+| **Evidence freshness** | Data lag relative to report viewing time | Presenting stale dashboards as current state |
 
-Ví dụ: có 1.000 tài sản trong phạm vi, 850 tài sản quét thành công, 50 tài sản xuất hiện ít nhất một rule FAIL. Không được báo “95% tài sản tuân thủ” mà không nói còn **150 tài sản chưa đánh giá được**. Báo cáo chính xác là **85% coverage thành công** và **50/850 tài sản đã kiểm tra có FAIL** tại thời điểm đo; cần làm rõ trường hợp ngoại lệ và phạm vi áp dụng.
+Example: 1,000 assets are in scope; 850 scanned successfully, and 50 exhibit at least one FAIL rule. Never report "95% of assets compliant" while omitting **150 unassessed assets**. Accurate reporting states **85% successful coverage** and **50/850 checked assets with FAIL** at measurement time, clarifying exceptions and scope.
 
-Mục tiêu vận hành nên có các ngưỡng cụ thể cho tài sản rủi ro cao, chẳng hạn: phát hiện drift có tác động đến đường quản trị nhanh hơn drift metadata; độ trễ tối đa của dữ liệu; và thời hạn xử lý cảnh báo. Các ngưỡng là quyết định theo rủi ro của tổ chức, không có một số phút cố định phù hợp với mọi hệ thống.
+Operational targets should specify concrete thresholds for high-risk assets—such as detecting drift affecting management paths faster than metadata drift, maximum data lag, and alert handling SLAs. Thresholds are organizational risk decisions; no single minute figure fits every system.
 
-## 12. Những lỗi triển khai thường gặp
+## 12. Common implementation mistakes
 
-1. **Chỉ so Git với Git:** không thu thập cấu hình thực nên bỏ sót thao tác trực tiếp trên production.
-2. **So sánh nguyên văn YAML/JSON:** báo giả do thứ tự trường, giá trị mặc định hoặc metadata sinh tự động.
-3. **Bỏ qua kết quả hiệu lực:** ví dụ IAM policy khai báo tối thiểu nhưng người dùng nhận quyền bổ sung qua nhóm khác.
-4. **Không quản lý baseline version:** thay đổi rule rồi gán mọi tài sản cũ là “mới xảy ra drift”, khiến MTTD và lịch sử trở nên sai.
-5. **Không có asset inventory đáng tin:** tài sản không được quét vẫn bị bỏ khỏi mẫu số.
-6. **Chỉ dựa vào event:** miss sự kiện khi pipeline log ngắt hoặc API gửi chậm.
-7. **Chỉ dựa vào periodic scan:** sai lệch ngắn nhưng nghiêm trọng có thể mở lộ dữ liệu giữa hai lần quét.
-8. **Quá nhiều alert thiếu ngữ cảnh:** team khó xác định rủi ro thực và mất cảnh giác.
-9. **Đồng nhất ngoại lệ với đạt chuẩn:** làm ẩn rủi ro còn lại và che ngoại lệ quá hạn.
-10. **Sửa trước, kiểm chứng sau không đầy đủ:** mất bằng chứng nguyên nhân, hoặc sửa manifest nhưng quên xác minh workload đang chạy.
-11. **Hệ thống phát hiện có quyền sửa quá rộng:** tăng thiệt hại nếu automation bị chiếm quyền; tách quyền đọc và quyền sửa theo nhiệm vụ.
-12. **Tự động chốt trạng thái khi collector lỗi:** tạo báo cáo compliance sai nghiêm trọng.
+1. **Comparing Git against Git only:** omits runtime collection and misses direct edits in production.
+2. **Literal YAML/JSON text diffing:** false alerts from field ordering, defaults, or auto-generated metadata.
+3. **Ignoring effective outcomes:** e.g., declared minimal IAM policy while users gain extra rights via group membership.
+4. **Unversioned baselines:** editing rules and labeling all older assets "newly drifted," distorting MTTD and history.
+5. **Unreliable asset inventory:** unscanned assets quietly vanish from the denominator.
+6. **Relying solely on events:** misses changes when log pipelines break or APIs delay events.
+7. **Relying solely on periodic scans:** brief yet severe drift can expose data between scan cycles.
+8. **Too many context-free alerts:** teams struggle to identify real risk and suffer alert fatigue.
+9. **Equating exceptions with compliance:** hides residual risk and masks overdue exceptions.
+10. **Fixing first, verifying inadequately afterward:** loses root-cause evidence, or updates manifests while forgetting to verify running workloads.
+11. **Giving detection systems overly broad write rights:** amplifies damage if automation is compromised; separate read and remediation permissions per duty.
+12. **Auto-finalizing status on collector errors:** generates severely misleading compliance reports.
 
-## 13. Bài tập thực hành: Thiết kế chương trình phát hiện drift
+## 13. Practice exercise: Designing a drift detection program
 
-**Tình huống:** một doanh nghiệp vận hành ba nhóm tài sản:
+**Scenario:** An enterprise operates three asset groups:
 
-- 40 Kubernetes workloads; 10 workload xử lý dữ liệu cá nhân, phải kiểm soát quyền và network access chặt hơn.
-- 25 security groups trên cloud; một số đang bảo vệ database production.
-- 80 danh tính máy hoặc service accounts có thể thay đổi quyền qua nhiều nhóm vai trò.
+- 40 Kubernetes workloads; 10 process personal data and require stricter privilege and network access controls.
+- 25 cloud security groups; several protect production databases.
+- 80 machine identities or service accounts whose permissions can shift via multiple role groups.
 
-Trong một tuần, công cụ ghi nhận các sự kiện sau:
+During one week, tooling records these events:
 
-| Sự kiện | Quan sát |
+| Event | Observation |
 |---|---|
-| A | Security group của database có thêm inbound rule từ `0.0.0.0/0` |
-| B | Một Deployment giảm số replica theo cấu hình autoscaling đã phê duyệt |
-| C | Service account được thêm quyền tạo tài nguyên nhạy cảm, không có change request |
-| D | Một workload đang rolling update, vài pod còn dùng image digest cũ trong cửa sổ được phê duyệt |
-| E | Collector mất quyền đọc IAM của một account production |
+| A | A database security group adds an inbound rule from `0.0.0.0/0` |
+| B | A Deployment scales down replicas per an approved autoscaling configuration |
+| C | A service account gains permissions to create sensitive resources without a change request |
+| D | A workload undergoes a rolling update; several pods still run the old digest within the approved window |
+| E | The collector loses IAM read permissions on a production account |
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Phân loại từng sự kiện là `FAIL`, `PASS`, `PENDING_ROLLOUT`, `UNKNOWN` hoặc loại khác có giải thích; đề xuất ưu tiên.
-2. Với sự kiện A và C, chỉ ra **nguồn bằng chứng runtime** và audit log cần thu để xác minh trạng thái hiệu lực và truy vết thay đổi.
-3. Thiết kế rule ID, scope, expected value, phương pháp đánh giá, người xử lý, tần suất kiểm tra cho ít nhất ba rule.
-4. Đề xuất cơ chế phối hợp **event-driven detection** và **periodic scan** để phát hiện cả thay đổi vừa phát sinh lẫn thay đổi bị bỏ lọt.
-5. Mô tả điều kiện đóng finding: bước sửa gì, cần bằng chứng nào, ai phê duyệt nếu phải dùng ngoại lệ.
+1. Classify each event as `FAIL`, `PASS`, `PENDING_ROLLOUT`, `UNKNOWN`, or another justified category; propose priorities.
+2. For events A and C, specify the **runtime evidence sources** and audit logs needed to verify effective state and trace the change.
+3. Design rule IDs, scopes, expected values, evaluation methods, owners, and check frequencies for at least three rules.
+4. Propose how **event-driven detection** and **periodic scans** coordinate to catch both immediate changes and missed events.
+5. Describe finding closure criteria: remediation steps, required evidence, and who approves if an exception is needed.
 
-**Gợi ý tự kiểm tra:**
+**Self-assessment guidance:**
 
-- **A:** nhiều khả năng là FAIL ưu tiên cao nếu public access trái baseline; cần xác định database có thực sự tiếp cận được từ Internet và xử lý gấp.
-- **B:** thay đổi số replica trong giới hạn autoscaling đã phê duyệt thường không vi phạm baseline bảo mật; không nên báo drift chỉ vì số lượng instance khác bản tĩnh.
-- **C:** FAIL có khả năng nghiêm trọng; cần tính effective permission, xác định actor và thời điểm thay đổi, thu hồi quyền bất thường theo quy trình.
-- **D:** PENDING_ROLLOUT trong thời hạn được duyệt; hết cửa sổ mà pod cũ còn chạy cần đánh giá lại.
-- **E:** UNKNOWN/coverage failure, phải ưu tiên khôi phục khả năng quan sát; tuyệt đối không ghi PASS cho tài sản chưa quét.
+- **A:** likely high-priority FAIL if public access violates baseline; confirm whether the database is truly reachable from the Internet and handle urgently.
+- **B:** replica changes within approved autoscaling bounds normally do not violate security baselines; avoid alerting drift merely because instance counts differ from static files.
+- **C:** potentially severe FAIL; compute effective permissions, identify actor and timestamp, and revoke anomalous rights via workflow.
+- **D:** PENDING_ROLLOUT within approved window; re-evaluate if old pods persist past window expiration.
+- **E:** UNKNOWN/coverage failure; prioritize restoring visibility, and never mark unscanned assets PASS.
 
-Một lời giải tốt xác định được **mục tiêu bảo mật, sai khác có ý nghĩa, bằng chứng quan sát, chủ sở hữu và cơ chế xử lý**; nó còn chứng minh rằng sau khi sửa, trạng thái hiệu lực đã quay về ngưỡng chấp nhận.
+A strong solution identifies **security objectives, meaningful discrepancies, observed evidence, owners, and handling processes**, while also proving that post-fix effective state returned within acceptable bounds.
 
-## 14. Ghi nhớ cốt lõi
+## 14. Core takeaways
 
-Drift detection giúp thu hẹp khoảng cách giữa **“hệ thống được cấu hình an toàn trên tài liệu hoặc trong repository”** và **“hệ thống vẫn đáp ứng cấu hình bảo mật khi đang vận hành”**. Hoạt động này không chỉ là so sánh file; nó đòi hỏi baseline có phiên bản, dữ liệu runtime đúng phạm vi, đánh giá ngữ nghĩa của sai khác, phát hiện có độ bao phủ và quy trình xác minh khắc phục.
+Drift detection bridges the gap between **"a system configured securely in docs or repositories"** and **"a system continuing to enforce security configurations while operating."** It goes beyond file diffs; it demands versioned baselines, properly scoped runtime data, semantic evaluation of discrepancies, full-coverage detection, and verified remediation workflows.
 
-Trong `SECURITY_SECURITY_ASSURANCE`, mỗi kết luận về drift là một mắt xích của security assurance liên tục: từ rủi ro, security control và cấu hình mong muốn đến phép kiểm, bằng chứng kiểm chứng, phát hiện cần xử lý và xác nhận trạng thái sau sửa. Một kết luận có giá trị phải nói rõ **tài sản nào, rule/baseline nào, thời điểm nào, dữ liệu nào, trạng thái nào và rủi ro còn lại ra sao**.
+Within `SECURITY_SECURITY_ASSURANCE`, every drift conclusion is a link in continuous security assurance: from risk, security controls, and desired configuration to checks, verifiable evidence, actionable findings, and post-fix verification. A valuable conclusion states clearly **which asset, which rule/baseline, which timestamp, which data, which status, and what residual risk remains**.

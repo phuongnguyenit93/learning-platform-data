@@ -1,166 +1,166 @@
-# Subdomain discovery: khám phá tên miền con trong reconnaissance mạng
+# Subdomain discovery: discovering subdomains in network reconnaissance
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **subdomain**, **FQDN**, **DNS zone**, **delegation** và vai trò của subdomain discovery trong giai đoạn reconnaissance của an ninh mạng.
-2. Phân biệt nguồn khám phá **thụ động (passive)** và **chủ động (active)**; xây dựng quy trình kiểm kê tên miền con trong phạm vi được phép.
-3. Dùng các truy vấn DNS để xác minh bản ghi A/AAAA, CNAME, NS, MX, TXT, SRV và hiểu vì sao một tên miền xuất hiện trong dữ liệu lịch sử chưa chắc đang hoạt động.
-4. Nhận diện **wildcard DNS**, bản ghi tồn tại nhưng không có dịch vụ, CDN, split-horizon DNS, trùng lặp, kết quả lỗi và các nguyên nhân thường tạo kết luận sai.
-5. Liên hệ phát hiện với rủi ro **shadow IT**, dịch vụ bị bỏ quên, lộ bề mặt quản trị, cấu hình DNS chưa dọn dẹp và nguy cơ subdomain takeover; đề xuất xác minh và khắc phục an toàn.
-6. Tạo một bảng bằng chứng có nguồn, thời gian, trạng thái, chủ sở hữu và độ tin cậy để hỗ trợ giám sát, threat modeling và kiến trúc mạng an toàn.
+1. Explain **subdomain**, **FQDN**, **DNS zone**, **delegation**, and the role of subdomain discovery in the reconnaissance phase of network security.
+2. Distinguish **passive** and **active** discovery sources; build a subdomain inventory workflow within authorized scope.
+3. Use DNS queries to verify A/AAAA, CNAME, NS, MX, TXT, and SRV records and understand why a domain appearing in historical data may no longer be active.
+4. Identify **wildcard DNS**, records existing without live services, CDNs, split-horizon DNS, duplicates, error responses, and common causes of false conclusions.
+5. Connect findings to **shadow IT** risks, orphaned services, exposed admin surfaces, uncleaned DNS configs, and subdomain takeover risks; propose safe verification and remediation.
+6. Produce an evidence table with source, timestamp, status, owner, and confidence to support monitoring, threat modeling, and secure network architecture.
 
-## 1. Subdomain discovery là gì?
+## 1. What is subdomain discovery?
 
-**Subdomain discovery** là quá trình phát hiện các tên miền con liên quan đến một miền gốc hoặc một **DNS zone** đã xác định, rồi đánh giá xem những tên nào tồn tại, trỏ đến tài nguyên nào và có thuộc phạm vi quản lý của tổ chức hay không.
+**Subdomain discovery** is the process of uncovering subdomains associated with a root domain or defined **DNS zone**, then assessing which names exist, what resources they point to, and whether they fall under the organization's administrative scope.
 
-Ví dụ trong miền tài liệu giả định `example.test`:
+Examples in the hypothetical documentation domain `example.test`:
 
 ```text
-example.test                     Miền gốc được đưa vào phạm vi
-www.example.test                 Một tên miền con
-api.example.test                 Một tên miền con khác
-dev.api.example.test             Tên miền con ở nhiều cấp
-_dmarc.example.test              Tên DNS dùng cho bản ghi chính sách email
-example.test.attacker.invalid    KHÔNG thuộc cây DNS example.test
+example.test                     Root domain placed in scope
+www.example.test                 A subdomain
+api.example.test                 Another subdomain
+dev.api.example.test             Multi-level subdomain
+_dmarc.example.test              DNS name used for email policy records
+example.test.attacker.invalid    NOT part of the example.test DNS tree
 ```
 
-**FQDN** (*Fully Qualified Domain Name*) là tên đầy đủ tính từ một node đến root DNS, về mặt biểu diễn chuẩn có dấu chấm root ở cuối, ví dụ `api.example.test.`. Trong thực tế, giao diện và công cụ thường lược bỏ dấu chấm cuối khi hiển thị.
+**FQDN** (*Fully Qualified Domain Name*) is the complete name from a node to the DNS root; in canonical representation it carries a trailing root dot, such as `api.example.test.`. In practice, interfaces and tools often omit the trailing dot when displaying.
 
-**DNS zone** là phạm vi dữ liệu DNS do một hệ thống authoritative DNS quản lý. Một miền có thể được chia thành nhiều zone do **delegation**; ví dụ `lab.example.test` có thể có NS riêng. Vì vậy, “thuộc cây tên” và “được cùng một nhóm quản trị” không luôn trùng nhau.
+A **DNS zone** is the slice of DNS data managed by an authoritative DNS system. A domain may be split into multiple zones through **delegation**; for example, `lab.example.test` may have its own NS servers. Thus, "belonging to the name tree" and "managed by the same admin team" do not always coincide.
 
-Tên DNS cũng **không đồng nghĩa với một máy chủ duy nhất**: một tên có thể ánh xạ tới nhiều IP, một IP phục vụ nhiều hostname, một hostname là alias qua CNAME, hoặc chỉ dùng cho email/chính sách mà không có trang web.
+A DNS name also **does not equate to a single server**: one name may map to many IPs, one IP may serve many hostnames, a hostname may be a CNAME alias, or it may exist solely for email/policy with no web server.
 
-### 1.1. Vị trí trong an ninh mạng
+### 1.1. Position in network security
 
-Trong module **SECURITY_NETWORK_SECURITY**, subdomain discovery là một bước reconnaissance phục vụ **kiểm kê bề mặt tấn công**, giúp xác định những điểm cần quản lý và phòng vệ. Nó cung cấp đầu vào cho threat modeling, phân đoạn mạng, firewall, DNS security, phát hiện xâm nhập và đánh giá hạ tầng đám mây.
+In the **SECURITY_NETWORK_SECURITY** module, subdomain discovery is a reconnaissance step serving **attack surface inventory**, helping identify points that require management and defense. It feeds threat modeling, network segmentation, firewalls, DNS security, intrusion detection, and cloud infrastructure review.
 
 ```mermaid
 flowchart TD
-    A["Phạm vi miền / quyền khảo sát"] --> B["Nguồn thụ động"]
-    A --> C["Nguồn DNS chủ động có giới hạn"]
-    B --> D["Danh sách ứng viên"]
+    A["Domain scope / survey authorization"] --> B["Passive sources"]
+    A --> C["Bounded active DNS sources"]
+    B --> D["Candidate list"]
     C --> D
-    D --> E["Chuẩn hóa + loại trùng + kiểm tra phạm vi"]
-    E --> F["Xác minh DNS và trạng thái"]
-    F --> G["Liên kết tài sản + owner + mức phơi bày"]
-    G --> H["Ưu tiên rủi ro và khắc phục"]
-    H --> I["Cập nhật danh mục + giám sát định kỳ"]
+    D --> E["Normalize + deduplicate + scope check"]
+    E --> F["Verify DNS and status"]
+    F --> G["Correlate assets + owner + exposure"]
+    G --> H["Prioritize risks and remediate"]
+    H --> I["Update inventory + periodic monitoring"]
 ```
 
-Quy trình trên **phân biệt ba kết quả khác nhau**:
+The workflow **distinguishes three separate outcomes**:
 
-- **Đã thấy tên**: nguồn bên ngoài hoặc danh mục nội bộ từng đề cập hostname.
-- **Có bản ghi DNS hiện tại**: truy vấn cho một hoặc nhiều loại record thu được câu trả lời hợp lệ; không khẳng định HTTP/HTTPS đang chạy.
-- **Dịch vụ đang hoạt động**: kiểm tra ứng dụng cho thấy dịch vụ đáp ứng tại thời điểm quan sát; cần thêm xác minh chủ sở hữu và quyền quản trị.
+- **Name observed**: an external source or internal catalog previously mentioned the hostname.
+- **Current DNS record exists**: querying one or more record types returned a valid answer; does not confirm HTTP/HTTPS is running.
+- **Service active**: application checks show the service responds at observation time; still requires owner and governance verification.
 
-Từng mệnh đề phải được lưu cùng **thời điểm quan sát** và nguồn bằng chứng.
+Every statement must be stored with its **observation timestamp** and evidence source.
 
-## 2. Chuẩn bị phạm vi và điều kiện khảo sát
+## 2. Preparing scope and survey conditions
 
-Trước khi thu thập, xác định:
+Before collecting, define:
 
-| Thành phần | Cần làm rõ |
+| Component | Needs clarification |
 |---|---|
-| **Miền/zone được phép** | Miền gốc, những miền con được ủy quyền, các tên hoặc zone loại trừ. |
-| **Mục tiêu** | Kiểm kê tài sản, phát hiện dịch vụ chưa quản lý, đối chiếu DNS với CMDB, hay theo dõi thay đổi. |
-| **Quyền truy cập** | Chỉ đọc dữ liệu công khai, quyền tra cứu DNS nội bộ, API cloud, danh mục quản trị tài sản. |
-| **Giới hạn kỹ thuật** | Số truy vấn/giây, khoảng thời gian vận hành, giới hạn nhà cung cấp và kênh ghi nhận sự cố. |
-| **Dữ liệu cần lưu** | Hostname, loại record, kết quả, nguồn, timestamp, owner, ghi chú rủi ro. |
-| **Điểm dừng** | Không mở rộng quét sang hạ tầng/miền của đối tác chỉ vì có CNAME, redirect hoặc cùng IP. |
+| **Authorized domains/zones** | Root domains, delegated subdomains, excluded names or zones. |
+| **Objective** | Asset inventory, finding unmanaged services, reconciling DNS with CMDB, or tracking changes. |
+| **Access permissions** | Read-only public data, internal DNS lookup rights, cloud APIs, asset admin catalogs. |
+| **Technical limits** | Queries per second, operational time windows, provider limits, and incident reporting channels. |
+| **Data to store** | Hostname, record type, result, source, timestamp, owner, risk notes. |
+| **Stopping boundary** | Do not expand scanning into partner infrastructure/domains merely because of a CNAME, redirect, or shared IP. |
 
-Chỉ thực hiện **truy vấn chủ động** và kiểm tra dịch vụ đối với tài sản bạn sở hữu hoặc có quyền đánh giá rõ ràng. Có thể xem dữ liệu công khai theo phạm vi nghiên cứu, nhưng mọi hoạt động gửi truy vấn số lượng lớn hay thử nghiệm cấu hình đều phải tuân thủ quyền và giới hạn tương ứng.
+Run **active queries** and service checks only against assets you own or hold explicit assessment permission for. Public data may be reviewed per research scope, yet sending bulk queries or testing configurations must obey applicable authorizations and limits.
 
-Bài này sử dụng `lab.example.test` làm **môi trường mô phỏng**. Các địa chỉ `192.0.2.0/24` và `198.51.100.0/24` nằm trong dải tài liệu. Lệnh minh họa sẽ chỉ cho kết quả mô phỏng nếu bạn có lab DNS riêng; **không giả định các tên mẫu tồn tại ngoài Internet**.
+This lesson uses `lab.example.test` as a **simulated environment**. Addresses `192.0.2.0/24` and `198.51.100.0/24` are documentation ranges. Illustrative commands return simulated results only if you run your own DNS lab; **do not assume sample names exist on the public Internet**.
 
-### 2.1. Đúng miền chưa chắc đúng tổ chức
+### 2.1. Right domain does not guarantee right organization
 
-Giả sử có `shop.example.test` nhưng doanh nghiệp đã ủy quyền vận hành zone này cho một công ty khác; quyền kiểm tra có thể bị giới hạn. Ngược lại, một ứng dụng do doanh nghiệp sở hữu có thể dùng hostname thuộc miền nhà cung cấp SaaS, song miền đó **không tự động trở thành phạm vi subdomain discovery**.
+Suppose `shop.example.test` exists, yet the business delegated zone operations to another company; testing permissions may be restricted. Conversely, an organization-owned app may use a hostname under a SaaS provider's domain, yet that domain **does not automatically enter subdomain discovery scope**.
 
-Quy tắc so khớp phạm vi ở dạng văn bản phải kiểm tra **ranh giới nhãn DNS**:
+Text-based scope matching must validate **DNS label boundaries**:
 
-- `api.example.test` thuộc `example.test`.
-- `example.test` là apex của phạm vi `example.test`.
-- `example.test.evil.invalid` không thuộc `example.test`.
-- `notexample.test` không thuộc `example.test`.
+- `api.example.test` belongs to `example.test`.
+- `example.test` is the apex of the `example.test` scope.
+- `example.test.evil.invalid` does not belong to `example.test`.
+- `notexample.test` does not belong to `example.test`.
 
-Trong công cụ thật, cần chuẩn hóa chữ hoa/thường, dấu chấm cuối, tên quốc tế hóa (IDNA/Punycode) và làm rõ delegation. Không kiểm tra phạm vi bằng cách chỉ tìm chuỗi `example.test` xuất hiện ở bất kỳ vị trí nào.
+In real tooling, normalize casing, trailing dots, and internationalized names (IDNA/Punycode) and clarify delegations. Never check scope by merely searching for the substring `example.test` anywhere in a string.
 
-## 3. Thu thập thụ động (passive discovery)
+## 3. Passive discovery
 
-Phương pháp thụ động tìm tên từ những nguồn đã ghi nhận thông tin, thường **không cần gửi truy vấn tới máy chủ ứng dụng đích**. Tuy nhiên, truy cập dịch vụ tra cứu của bên thứ ba vẫn tạo lưu lượng tới nhà cung cấp dữ liệu và có thể chịu chính sách, giới hạn truy vấn.
+Passive methods find names from sources that have already recorded information, generally **without sending queries to target application servers**. However, querying third-party lookup services still generates traffic to those data providers and is subject to their policies and rate limits.
 
-| Nguồn | Tên có thể tìm được | Điểm mạnh | Giới hạn |
+| Source | Names discoverable | Strengths | Limitations |
 |---|---|---|---|
-| **Certificate Transparency (CT)** | Tên trong SAN của chứng thư TLS công khai | Có thể thấy hostname từng được cấp chứng thư | Chứng thư có thể đã hết hạn; tên có thể chưa từng phục vụ ứng dụng |
-| **Passive DNS** | DNS record và ánh xạ tên/IP được quan sát trước đây | Hữu ích cho lịch sử và thay đổi | Dữ liệu không đầy đủ, có thể cũ hoặc bị nhà cung cấp lọc |
-| **Danh mục nội bộ/CMDB** | Hostname do doanh nghiệp quản lý | Dễ liên hệ owner và mục đích | Có thể thiếu tài sản phát sinh ngoài quy trình |
-| **DNS authoritative / DNS provider API** | Các bản ghi đang được quản lý trong zone được cấp quyền | Độ chính xác cao cho zone trực tiếp quản trị | Không chứng minh dịch vụ phía sau còn chạy |
-| **Cloud/ingress inventory** | Hostname trong load balancer, ingress, API gateway, IaC | Gắn được vào tài nguyên và phiên bản triển khai | Có thể không bao gồm ứng dụng SaaS hoặc DNS bên ngoài |
-| **Tài liệu công khai, mã nguồn và liên kết web** | Hostname xuất hiện trong cấu hình công khai hoặc đường dẫn | Bổ sung các tên khó đoán | Thường chứa ví dụ, thông tin cũ hoặc host không thuộc phạm vi |
-| **Công cụ tìm kiếm, tài liệu kỹ thuật, archive** | Tên từng được công bố hoặc lập chỉ mục | Phát hiện tên bị quên khỏi danh mục | Không thể coi chỉ mục là trạng thái DNS hiện tại |
+| **Certificate Transparency (CT)** | Names in SANs of public TLS certificates | Reveals hostnames ever issued certificates | Certificates may be expired; names may never have served apps |
+| **Passive DNS** | Previously observed DNS records and name/IP mappings | Useful for history and changes | Incomplete, potentially stale, or provider-filtered |
+| **Internal catalogs / CMDB** | Enterprise-managed hostnames | Easy to tie to owner and purpose | May miss assets created outside formal workflows |
+| **Authoritative DNS / DNS provider API** | Managed records in authorized zones | High accuracy for directly managed zones | Does not prove backend services still run |
+| **Cloud / ingress inventory** | Hostnames in load balancers, ingress, API gateways, IaC | Ties to resources and deployment versions | May exclude SaaS apps or external DNS |
+| **Public docs, source code, web links** | Hostnames in public configs or paths | Adds hard-to-guess names | Often contains examples, stale info, or out-of-scope hosts |
+| **Search engines, tech docs, archives** | Previously published or indexed names | Catches names forgotten in inventories | Indexes cannot be treated as current DNS state |
 
-### 3.1. Đọc kết quả Certificate Transparency đúng cách
+### 3.1. Reading Certificate Transparency results properly
 
-CT log ghi chứng thư được công bố để tăng khả năng giám sát cấp phát chứng thư. Khi một chứng thư chứa `api.example.test` trong *Subject Alternative Name (SAN)*, ta có một **ứng viên hostname từng được khai báo trong chứng thư**.
+CT logs record published certificates to increase certificate issuance visibility. When a certificate contains `api.example.test` in its *Subject Alternative Name (SAN)*, you gain a **hostname candidate once declared in a certificate**.
 
-Điều đó **không chứng minh**:
+That **does not prove**:
 
-- Hostname hiện có DNS record.
-- Máy chủ nhận kết nối HTTPS.
-- Tên được tổ chức sở hữu hoặc cho phép khảo sát.
-- Chứng thư vẫn còn hiệu lực, được tin cậy hoặc được máy chủ đang dùng.
+- The hostname currently has a DNS record.
+- A server accepts HTTPS connections.
+- The name is owned or authorized for survey by the organization.
+- The certificate is still valid, trusted, or actively served.
 
-Một chứng thư wildcard như `*.example.test` cũng **không liệt kê được mọi subdomain cụ thể**; wildcard trong chứng thư là cơ chế đối sánh tên, không phải danh mục các host đã tồn tại.
+A wildcard certificate like `*.example.test` also **cannot enumerate concrete subdomains**; a certificate wildcard is a name-matching pattern, not a catalog of live hosts.
 
-Dữ liệu từ CT thường bị lặp qua nhiều lần cấp chứng thư. Cần tách các tên trong SAN, chuẩn hóa, loại trùng, lưu thời gian phát hiện và **không tính mỗi chứng thư là một subdomain mới**.
+CT data often repeats across renewals. Split SAN names, normalize, deduplicate, save discovery timestamps, and **do not count each certificate as a new subdomain**.
 
-### 3.2. Passive DNS là bằng chứng lịch sử
+### 3.2. Passive DNS is historical evidence
 
-Ví dụ:
+Example:
 
 ```text
 2026-09-10  old-api.example.test -> 192.0.2.30
-2026-11-28  Không còn A/AAAA tại resolver đang khảo sát
+2026-11-28  No A/AAAA remaining at surveyed resolver
 ```
 
-Kết quả thứ nhất hữu ích để phát hiện tài sản cũ, nhưng không thể suy ra ngày 28/11 hostname vẫn hoạt động. Nó cần có trạng thái **historical-only** hoặc **unverified** cho đến khi kiểm chứng.
+The first result helps surface legacy assets, yet you cannot infer on November 28 that the hostname is still active. Assign it **historical-only** or **unverified** until confirmed.
 
-DNS có thể khác nhau giữa resolver công cộng, resolver doanh nghiệp và authoritative server; cách một nhà cung cấp passive DNS quan sát cũng không phải hình ảnh đầy đủ của Internet.
+DNS can differ between public resolvers, corporate resolvers, and authoritative servers; a passive DNS provider's sensor view is also not a complete picture of the Internet.
 
-## 4. Khám phá chủ động (active discovery) trong phạm vi được phép
+## 4. Active discovery within authorized scope
 
-Khám phá chủ động gửi truy vấn DNS để xác minh tên cụ thể hoặc tạo tên ứng viên bằng một danh sách nhỏ đã được chấp thuận. Phương pháp này cần kiểm soát tần suất và nhận biết tác động tới DNS resolver/authoritative server.
+Active discovery sends DNS queries to verify specific names or test candidates from a small approved list. This method requires rate control and awareness of impact on DNS resolvers/authoritative servers.
 
-### 4.1. Truy vấn các record có ý nghĩa
+### 4.1. Querying meaningful records
 
-Giả sử bạn đã cấu hình DNS lab để phân giải zone `lab.example.test`. Một số lệnh tiêu biểu:
+Assume you configured a lab DNS server resolving `lab.example.test`. Typical commands:
 
 ```bash
-# Kiểm tra IPv4/IPv6 cho một hostname
+# Check IPv4/IPv6 for a hostname
 dig +noall +answer api.lab.example.test A
 dig +noall +answer api.lab.example.test AAAA
 
-# Xem alias; CNAME có thể trỏ tới hostname do nhà cung cấp quản lý
+# Inspect alias; CNAME may point to a provider-managed hostname
 dig +noall +answer dev.lab.example.test CNAME
 
-# Kiểm tra hạ tầng mail và delegation
+# Check mail infrastructure and delegation
 dig +noall +answer lab.example.test MX
 dig +noall +answer lab.example.test NS
 
-# Các record liên quan bảo vệ email, chứng thư và khám phá dịch vụ
+# Records for email protection, certs, and service discovery
 dig +noall +answer _dmarc.lab.example.test TXT
 dig +noall +answer lab.example.test CAA
 dig +noall +answer _sip._tcp.lab.example.test SRV
 
-# Hỏi trực tiếp DNS server do bạn quản lý trong lab
+# Query a lab DNS server you manage directly
 dig @192.0.2.53 api.lab.example.test A +noall +answer
 ```
 
-`dig +short` tiện để xem nhanh giá trị nhưng **không đủ** cho việc phân biệt NXDOMAIN, NODATA, timeout và lỗi server. Khi xác minh, dùng đầu ra đầy đủ hoặc xem `status`, `ANSWER SECTION`, `AUTHORITY SECTION` và địa chỉ resolver.
+`dig +short` is handy for quick glances yet **insufficient** to distinguish NXDOMAIN, NODATA, timeouts, and server errors. When verifying, inspect full output or check `status`, `ANSWER SECTION`, `AUTHORITY SECTION`, and resolver address.
 
-Ví dụ:
+Example:
 
 ```text
 $ dig @192.0.2.53 api.lab.example.test A +noall +answer
@@ -168,39 +168,39 @@ $ dig @192.0.2.53 api.lab.example.test A +noall +answer
 api.lab.example.test.  300  IN  A  192.0.2.20
 ```
 
-Đây là đầu ra **minh họa**: giá trị TTL 300 giây và IP mô phỏng được xây dựng cho lab. Một record A không tự chứng minh ứng dụng HTTP đang hoạt động ở địa chỉ đó.
+This is **illustrative** output: the 300-second TTL and simulated IP are built for the lab. An A record alone does not prove an HTTP application is running at that address.
 
-### 4.2. Ý nghĩa các loại DNS record đối với kiểm kê
+### 4.2. Significance of DNS record types for inventory
 
-| Record | Gợi ý khám phá | Hạn chế khi suy luận |
+| Record | Discovery hint | Inference limitations |
 |---|---|---|
-| **A / AAAA** | Hostname đang ánh xạ IPv4 / IPv6 | IP có thể thuộc CDN, proxy hoặc load balancer; không đại diện một server |
-| **CNAME** | Bí danh, đôi khi dẫn tới dịch vụ bên thứ ba | Mục tiêu CNAME không tự chứng minh tài nguyên đã được cấp phát |
-| **NS** | Tên name server, khả năng có delegation | NS không phải danh mục tất cả hostname |
-| **MX** | Hạ tầng mail liên quan tên miền | MX target có thể thuộc nhà cung cấp email bên ngoài |
-| **TXT** | Chính sách SPF/DMARC, xác minh domain, thông tin cấu hình | Có thể chứa dữ liệu nhạy cảm; không công bố hoặc xuất nguyên văn nếu không cần |
-| **SRV** | Dịch vụ và cổng được khai báo, ví dụ SIP | Bản ghi tồn tại không bảo đảm service đang lắng nghe |
-| **CAA** | Chính sách CA được phép cấp chứng thư | Không tiết lộ mọi host sử dụng TLS |
-| **HTTPS/SVCB** | Tham số dịch vụ và một số đích kết nối khác | Cần hiểu độ ưu tiên/alias và fallback của từng ứng dụng |
+| **A / AAAA** | Hostname maps to IPv4 / IPv6 | IP may belong to a CDN, proxy, or load balancer; does not represent one server |
+| **CNAME** | Alias, sometimes leading to third-party services | CNAME target does not prove the resource is currently provisioned |
+| **NS** | Nameserver names, possible delegation | NS is not a list of all hostnames |
+| **MX** | Mail infrastructure tied to the domain | MX targets may belong to external email providers |
+| **TXT** | SPF/DMARC policies, domain verification, config details | May contain sensitive details; avoid exporting verbatim unnecessarily |
+| **SRV** | Declared services and ports, e.g., SIP | Record presence does not guarantee a service is listening |
+| **CAA** | Policy of CAs allowed to issue certificates | Does not reveal all hosts using TLS |
+| **HTTPS/SVCB** | Service parameters and alternate connection endpoints | Requires understanding priority/alias and app fallback behavior |
 
-Một tên có thể **không có A/AAAA** nhưng vẫn tồn tại record TXT hoặc MX. Truy vấn `A` trả về “không có dữ liệu” không đồng nghĩa “tên hoàn toàn không tồn tại”.
+A name may **lack A/AAAA** yet still possess TXT or MX records. An `A` query returning "no data" does not mean "the name does not exist at all."
 
-### 4.3. Kiểm tra delegation và authority
+### 4.3. Checking delegation and authority
 
-Nếu doanh nghiệp có zone `team.lab.example.test` với name server riêng, hãy kiểm tra bản ghi NS tại ranh giới delegation và đối chiếu với danh mục quản trị. Dữ liệu từ recursive resolver có thể đang cache theo TTL; trong tình huống cần xác nhận trạng thái cấu hình mới nhất, tra cứu authoritative server đã xác minh thuộc quyền quản lý (theo quy trình vận hành).
+If an enterprise has a zone `team.lab.example.test` with dedicated nameservers, inspect NS records at the delegation boundary and cross-check with the admin catalog. Recursive resolver responses may be cached per TTL; when confirming the latest configuration state, query verified authoritative servers under your control (per operational procedure).
 
-**Zone transfer (AXFR)** chỉ nên dùng khi bạn là quản trị viên hoặc được phép kiểm thử máy chủ DNS tương ứng. Khả năng chuyển toàn bộ zone cho client không được phép là một vấn đề cấu hình, nhưng đa số authoritative server hợp lệ sẽ từ chối:
+**Zone transfer (AXFR)** should be used only when you are the administrator or authorized to test that DNS server. Allowing unauthorized clients to transfer a whole zone is a configuration issue, though most valid authoritative servers refuse it:
 
 ```bash
-# Chỉ trong lab / authoritative server thuộc quyền quản lý
+# Only in lab / authorized authoritative servers under your control
 dig @192.0.2.53 lab.example.test AXFR
 ```
 
-Không dùng AXFR như cách mặc định khảo sát mọi DNS server ngoài phạm vi. Cần nhớ: zone có thể cho phép AXFR giữa các secondary/primary DNS được ủy quyền mà vẫn an toàn về quyền truy cập.
+Do not use AXFR as a default sweep against out-of-scope DNS servers. Remember: a zone may legitimately allow AXFR between authorized primary/secondary DNS servers while remaining access-secure.
 
-### 4.4. Sinh ứng viên từ quy ước đặt tên
+### 4.4. Generating candidates from naming conventions
 
-Một số tên có thể xuất phát từ tài liệu, cấu hình IaC và danh mục dự án:
+Some names may come from docs, IaC configs, and project catalogs:
 
 ```text
 api.lab.example.test
@@ -212,13 +212,13 @@ staging.lab.example.test
 monitor.lab.example.test
 ```
 
-Khi được phép kiểm thử chủ động, có thể kiểm tra từng ứng viên với resolver thuộc môi trường lab. Danh sách mẫu chỉ nhằm giải thích kỹ thuật. Trong thực tế, **không suy diễn rằng tên phổ biến tồn tại**, không mở rộng sang từ điển lớn ngoài giới hạn đã thống nhất và không tăng tải lên DNS chỉ vì muốn tìm nhiều tên hơn.
+When authorized for active testing, candidates can be checked against the lab resolver. This sample list only explains the technique. In practice, **do not assume common names exist**, do not expand to large wordlists beyond agreed bounds, and do not increase DNS load merely to find more names.
 
-Với mỗi ứng viên, lưu cả kết quả âm tính, thời gian, resolver và loại truy vấn. Điều đó giúp so sánh giữa các vòng kiểm kê và điều tra các trường hợp cache hoặc DNS response không nhất quán.
+For each candidate, store negative results, timestamps, resolver, and query type. That aids comparison across inventory cycles and investigating cache or inconsistent DNS responses.
 
-## 5. Chuẩn hóa, loại trùng và kiểm tra phạm vi
+## 5. Normalization, deduplication, and scope checks
 
-Một danh sách tổng hợp có thể chứa:
+An aggregated list might contain:
 
 ```text
 API.LAB.EXAMPLE.TEST
@@ -229,21 +229,21 @@ api.lab.example.test
 example.test.evil.invalid
 ```
 
-Các bước xử lý:
+Processing steps:
 
-1. Loại khoảng trắng xung quanh; nhận diện chuỗi không hợp lệ hoặc dữ liệu dính URL, port, path.
-2. Tách hostname khỏi URL một cách có cấu trúc; không dùng cách cắt chuỗi tùy tiện.
-3. Chuẩn hóa dấu chấm cuối và chữ hoa/thường của DNS; xử lý Unicode bằng **IDNA** trước khi lưu tên so sánh.
-4. Lưu wildcard (`*`) như **một mẫu**, không phải host cụ thể.
-5. Kiểm tra thuộc phạm vi theo nhãn DNS; lưu riêng các tên ngoài phạm vi để điều tra quyền sở hữu nếu cần.
-6. Loại trùng trong cùng miền và gom các **nguồn phát hiện** vào một bản ghi.
-7. Lưu nguyên nguồn/chứng cứ và thời gian, không ghi đè phát hiện lịch sử bằng kết quả mới.
+1. Trim surrounding whitespace; spot invalid strings or entries mixed with URLs, ports, or paths.
+2. Extract hostnames from URLs structurally; never use arbitrary string slicing.
+3. Normalize trailing dots and DNS casing; handle Unicode via **IDNA** before storing comparison keys.
+4. Store wildcards (`*`) as **patterns**, not concrete hosts.
+5. Check scope by DNS label boundaries; store out-of-scope names separately if ownership investigation is warranted.
+6. Deduplicate within the same domain and merge **discovery sources** into a single record.
+7. Preserve original sources/evidence and timestamps rather than overwriting historical discoveries with new results.
 
-Ví dụ logic kiểm tra phạm vi cho tên đã chuẩn hóa về dạng ASCII/Punycode:
+Example scope-check logic for names already normalized to ASCII/Punycode:
 
 ```python
 def is_in_scope(fqdn: str, allowed_zone: str) -> bool:
-    # Hai giá trị đã được chuẩn hóa IDNA và kiểm tra tính hợp lệ.
+    # Both values are already IDNA-normalized and validated.
     fqdn = fqdn.rstrip(".").lower()
     allowed_zone = allowed_zone.rstrip(".").lower()
     return fqdn == allowed_zone or fqdn.endswith("." + allowed_zone)
@@ -253,155 +253,155 @@ assert not is_in_scope("lab.example.test.evil.invalid", "lab.example.test")
 assert not is_in_scope("notlab.example.test", "lab.example.test")
 ```
 
-Đoạn mã chỉ minh họa **so khớp hậu tố nhãn**. Một công cụ thực tế còn cần kiểm tra label DNS hợp lệ, xử lý ký tự quốc tế hóa và phân quyền theo các zone đã được ủy quyền.
+This snippet only illustrates **label-suffix matching**. Production tooling must also validate legal DNS labels, handle internationalized characters, and enforce authorization across delegated zones.
 
-## 6. Xác minh phát hiện và tránh false positive
+## 6. Verifying findings and avoiding false positives
 
-### 6.1. Hiểu các trạng thái DNS
+### 6.1. Understanding DNS response states
 
-| Kết quả | Diễn giải | Hành động kiểm tra |
+| Outcome | Interpretation | Verification action |
 |---|---|---|
-| **NOERROR có answer** | Có câu trả lời cho record đã hỏi | Kiểm tra A/AAAA/CNAME/record liên quan; đối chiếu owner |
-| **NOERROR không có answer tương ứng (NODATA)** | Tên có thể tồn tại nhưng không có loại record được hỏi | Thử record phù hợp khác, kiểm tra phần authority |
-| **NXDOMAIN** | Resolver trả lời rằng tên không tồn tại trong ngữ cảnh truy vấn đó | Đối chiếu resolver, delegation, DNS nội bộ và cache âm |
-| **SERVFAIL** | Resolver/authoritative gặp lỗi hoặc không hoàn tất việc phân giải | Xem DNSSEC, đường đi, authoritative và thời điểm thử |
-| **Timeout** | Không nhận phản hồi đúng hạn | Kiểm tra mạng, firewall, resolver và giới hạn truy vấn |
-| **REFUSED** | Server từ chối trả lời truy vấn | Kiểm tra chính sách ACL và quyền, không xem là “không tồn tại” |
+| **NOERROR with answer** | Answer exists for the queried record | Check A/AAAA/CNAME/related records; verify owner |
+| **NOERROR without matching answer (NODATA)** | Name may exist, yet lacks the queried record type | Try other relevant record types; inspect authority section |
+| **NXDOMAIN** | Resolver reports the name does not exist in that query context | Check resolver, delegation, internal DNS, and negative cache |
+| **SERVFAIL** | Resolver/authoritative failed or could not complete resolution | Check DNSSEC, network path, authoritative health, and test timing |
+| **Timeout** | No response within deadline | Check network, firewall, resolver, and rate limits |
+| **REFUSED** | Server refused to answer query | Check ACL policy and permissions; do not treat as "non-existent" |
 
-DNSSEC có thể cung cấp bằng chứng xác thực về tính toàn vẹn một số câu trả lời DNS theo chuỗi tin cậy, nhưng không xác minh doanh nghiệp nào sở hữu tài nguyên ứng dụng phía sau.
+DNSSEC can provide cryptographic integrity verification for DNS answers along a trust chain, yet does not verify which enterprise owns the underlying application resource.
 
-### 6.2. Wildcard DNS có thể làm sai lệch kết quả
+### 6.2. How wildcard DNS skews results
 
-Một zone có thể cấu hình:
+A zone may be configured with:
 
 ```dns
 *.lab.example.test. 300 IN A 192.0.2.200
 ```
 
-Lúc đó nhiều tên chưa từng được định nghĩa trực tiếp, chẳng hạn `random-a9f2.lab.example.test`, vẫn có thể nhận phản hồi A. Công cụ chỉ dựa vào “có IP” có thể **đếm sai hàng nghìn subdomain**.
+Then many undefined names, such as `random-a9f2.lab.example.test`, still receive an A response. Tools checking solely for "has an IP" can **overcount thousands of subdomains**.
 
-Quy trình xác minh hợp lý:
+Sensible verification workflow:
 
-1. Hỏi một số tên ngẫu nhiên, khó trùng với tên thật, trong **cùng vùng DNS** được phép.
-2. So sánh phản hồi A, AAAA, CNAME, TTL và hành vi đối với các tên ứng viên.
-3. Xem cấu hình DNS authoritative khi có quyền; phân biệt record explicit với kết quả được tạo bởi wildcard.
-4. Đánh dấu tên là **suspected-wildcard** nếu bằng chứng chưa đủ, thay vì khẳng định hostname là ứng dụng thực.
-5. Nếu được phép kiểm tra dịch vụ, xác nhận hostname có cấu hình ứng dụng riêng bằng dấu hiệu phù hợp, không chỉ thấy web server trả trang mặc định.
+1. Query several random names unlikely to collide with real names within the **same authorized DNS zone**.
+2. Compare A, AAAA, CNAME, TTL, and behavior against candidate names.
+3. Inspect authoritative DNS configs when authorized; separate explicit records from wildcard-synthesized answers.
+4. Mark names as **suspected-wildcard** if evidence is insufficient, instead of claiming the hostname is a real application.
+5. If authorized to probe the service, confirm the hostname has distinct application behavior via proper signals, not merely a web server returning a default page.
 
-Wildcard DNS có ngữ nghĩa cụ thể: khi một tên có node phù hợp, wildcard **không nhất thiết** áp dụng cho mọi truy vấn dưới node đó. Không thể dựa vào một cặp truy vấn để kết luận tất cả hostname là do wildcard tạo ra.
+Wildcard DNS has specific semantics: once a node exists at a name, wildcards **do not necessarily** apply to queries beneath that node. Do not rely on one pair of queries to declare all hostnames wildcard-generated.
 
-### 6.3. Các nguồn sai lệch phổ biến khác
+### 6.3. Other common sources of skew
 
-**Split-horizon DNS:** `portal.lab.example.test` có thể phân giải thành IP private khi dùng DNS doanh nghiệp nhưng không có bản ghi public; hãy ghi rõ resolver/vị trí quan sát. Không đưa tên nội bộ lên dịch vụ công khai nếu chính sách cấm.
+**Split-horizon DNS:** `portal.lab.example.test` may resolve to a private IP on corporate DNS while lacking a public record; record the resolver/vantage point. Do not push internal names to public services if policy forbids it.
 
-**CDN và shared hosting:** Nhiều tên khác nhau trỏ tới cùng dải IP hoặc cùng edge server. Không nhập chúng thành một tài sản duy nhất chỉ vì trùng IP; cũng không coi IP của CDN là tài sản doanh nghiệp sở hữu.
+**CDNs and shared hosting:** Different names point to the same IP ranges or edge servers. Do not merge them into one asset solely because IPs match; nor treat CDN IPs as enterprise-owned assets.
 
-**CNAME chain và redirect:** Tên `docs.lab.example.test` có thể CNAME đến SaaS hoặc HTTP redirect ra domain khác. Việc đó cho biết **phụ thuộc dịch vụ**, không tự cấp quyền quét miền đích.
+**CNAME chains and redirects:** `docs.lab.example.test` may CNAME to SaaS or HTTP-redirect to another domain. That shows a **service dependency**, not automatic authorization to scan the target domain.
 
-**Dữ liệu lịch sử:** Certificate, archive hoặc passive DNS có thể giữ hostname đã ngừng dùng. Ghi trạng thái `historical` và xác minh hiện tại trước khi báo cáo “host đang chạy”.
+**Historical data:** Certificates, archives, or passive DNS may retain retired hostnames. Mark `historical` and verify current state before reporting a "running host."
 
-**Tên dùng cho chính sách:** `_dmarc.lab.example.test` hoặc selector DKIM có thể là subdomain theo cấu trúc DNS nhưng không phải máy chủ web; kiểm kê theo **loại record và chức năng**, tránh áp cùng bộ kiểm tra HTTP.
+**Policy names:** `_dmarc.lab.example.test` or DKIM selectors are subdomains syntactically yet are not web servers; inventory by **record type and function**, avoiding blanket HTTP probes.
 
-**Thay đổi theo thời gian:** DNS provider, load balancer và deployment có thể đổi kết quả liên tục. Lưu TTL và thời điểm kiểm tra; không diễn giải một lần quan sát là trạng thái vĩnh viễn.
+**Temporal changes:** DNS providers, load balancers, and deployments continuously alter outputs. Store TTLs and check timestamps; never interpret a one-time observation as permanent state.
 
-## 7. Từ hostname đến dịch vụ và tài sản thực
+## 7. From hostname to real service and asset
 
-Phát hiện hostname là **bước đầu** của bản đồ bề mặt tấn công. Sau khi xác minh DNS, nối hostname với tài sản từ nguồn có thẩm quyền:
+Discovering a hostname is the **first step** of attack surface mapping. After DNS verification, link the hostname to assets from authoritative sources:
 
-| Lớp dữ liệu | Ví dụ thông tin | Có thể suy ra điều gì? |
+| Data layer | Example info | What can be inferred? |
 |---|---|---|
-| DNS | `api.lab.example.test` → A `192.0.2.20` | Có một phép ánh xạ DNS tại thời điểm truy vấn |
-| Load balancer / ingress | Virtual host, listener, backend service ID | Tên có thể được cấu hình để nhận traffic tại endpoint |
-| TLS | Chứng thư, SAN, SNI/cấu hình mTLS | Có dấu hiệu cấu hình danh tính TLS; cần kiểm tra validity |
-| Cloud inventory / IaC | Resource ID, environment, deployment owner | Khả năng truy ra chủ sở hữu và vòng đời tài nguyên |
-| HTTP/API / access log | Host, route, status, request ID | Dịch vụ có xử lý yêu cầu; cần phân biệt 200/301/403/404/default page |
-| Firewall / flow telemetry | Luồng cho phép/từ chối, 5-tuple | Đánh giá mức phơi bày và chiều kết nối |
+| DNS | `api.lab.example.test` → A `192.0.2.20` | A DNS mapping existed at query time |
+| Load balancer / ingress | Virtual host, listener, backend service ID | Name may be configured to receive traffic at the endpoint |
+| TLS | Certificate, SANs, SNI/mTLS config | Signs of TLS identity configuration; check validity |
+| Cloud inventory / IaC | Resource ID, environment, deployment owner | Traceability to owner and resource lifecycle |
+| HTTP/API / access logs | Host, route, status, request ID | Service processes requests; distinguish 200/301/403/404/default pages |
+| Firewall / flow telemetry | Allowed/denied flows, 5-tuple | Assess exposure and connection direction |
 
-Với ứng dụng HTTP trên cùng IP, giá trị **HTTP Host** và **TLS SNI** có thể quyết định virtual host được chọn. Vì vậy, kết quả kiểm tra IP trực tiếp có thể khác với kiểm tra bằng hostname. Đồng thời, chứng thư TLS hợp lệ không tự xác minh quyền sở hữu toàn bộ ứng dụng hoặc độ an toàn của dịch vụ.
+For HTTP apps sharing an IP, **HTTP Host** and **TLS SNI** values can select the virtual host. Thus, probing an IP directly may differ from probing by hostname. Likewise, a valid TLS certificate does not automatically confirm full application ownership or service security.
 
-Nếu đã được phép kiểm tra một endpoint lab:
+If authorized to probe a lab endpoint:
 
 ```bash
-# Chỉ dùng với tên trong lab có DNS và dịch vụ HTTP/TLS được cấu hình
+# Use only with lab names having configured DNS and HTTP/TLS services
 curl --head --max-time 5 https://api.lab.example.test
 ```
 
-Khi dùng HTTP HEAD, một số ứng dụng có thể không hỗ trợ phương thức này hoặc trả kết quả khác GET; kết quả cần được ghi nhận đúng như quan sát, không biến một status code thành tuyên bố “an toàn”.
+When using HTTP HEAD, some applications may not support HEAD or may behave differently than with GET; record output strictly as observed without turning a status code into a "secure" declaration.
 
-### 7.1. Đặt trạng thái theo mức độ bằng chứng
+### 7.1. Assigning statuses by evidence level
 
-Gợi ý phân loại:
+Suggested classification:
 
-- **candidate**: có trong nguồn thụ động hoặc danh sách ứng viên; chưa xác minh.
-- **dns-verified**: record được xác nhận bởi nguồn DNS đã ghi rõ tại thời điểm cụ thể.
-- **service-observed**: đã có bằng chứng dịch vụ liên quan hostname phản hồi trong phạm vi cho phép.
-- **historical-only**: từng xuất hiện nhưng hiện chưa có bằng chứng đang tồn tại.
-- **suspected-wildcard**: kết quả có thể do wildcard DNS; cần phân giải thêm.
-- **out-of-scope**: không nằm trong miền/zone hoặc quyền kiểm thử đã xác định.
+- **candidate**: found in passive sources or candidate lists; unverified.
+- **dns-verified**: record confirmed by a documented DNS source at a specific timestamp.
+- **service-observed**: evidence exists that a service linked to the hostname responded within authorized scope.
+- **historical-only**: previously observed, with no current evidence of existence.
+- **suspected-wildcard**: result may stem from wildcard DNS; needs further resolution checks.
+- **out-of-scope**: outside the defined domain/zone or authorized test scope.
 
-Các trạng thái này **không bắt buộc loại trừ nhau**. Ví dụ, tên có thể có record DNS hiện tại nhưng chưa xác định owner, hoặc vừa `dns-verified` vừa `suspected-wildcard`. Thiết kế kho dữ liệu nên lưu *bằng chứng độc lập* và nhiều nhãn, thay vì ép mọi trường hợp vào một trạng thái tuyệt đối.
+These statuses are **not mutually exclusive**. For instance, a name may have a current DNS record without an identified owner, or be both `dns-verified` and `suspected-wildcard`. Data stores should record *independent pieces of evidence* and multiple tags rather than forcing every case into one rigid status.
 
-## 8. Phân tích phát hiện dưới góc nhìn threat modeling
+## 8. Analyzing findings from a threat modeling perspective
 
-Một bản ghi DNS không tự động tạo lỗ hổng. Cần đối chiếu loại tài sản, mức tiếp xúc Internet, tính hợp lệ cấu hình và ảnh hưởng nếu bị lợi dụng.
+A DNS record does not automatically create a vulnerability. Cross-check asset type, Internet exposure, configuration validity, and impact if abused.
 
-| Phát hiện | Rủi ro cần kiểm tra | Điều kiện cần xác minh | Kiểm soát phù hợp |
+| Finding | Risk to examine | Conditions to verify | Appropriate control |
 |---|---|---|---|
-| `admin.lab.example.test` có A/AAAA public | Giao diện quản trị có thể phơi bày | Dịch vụ gì, ai có quyền truy cập, chính sách xác thực | Giới hạn truy cập, MFA/SSO, ZTNA/VPN, giám sát và hardening |
-| `staging.lab.example.test` còn được quảng bá | Môi trường thử nghiệm có thể chứa cấu hình yếu | Tài sản còn dùng không, dữ liệu có nhạy cảm không | Tách môi trường, ACL, loại bỏ khi hết vòng đời |
-| CNAME đến dịch vụ SaaS đã giải phóng | Có thể phát sinh **dangling DNS** và rủi ro takeover | Nhà cung cấp còn gán tài nguyên không, ownership hiện tại, cách provider xử lý tên chưa claim | Xóa/cập nhật CNAME cũ, quản lý vòng đời tài nguyên, giám sát drift |
-| Zone ủy quyền NS không còn rõ owner | Mất kiểm soát delegation | Ai quản lý NS, tình trạng tên miền và quy trình thay đổi | Quản trị NS/delegation tập trung, rà soát định kỳ |
-| Hostname lạ xuất hiện trong CT log | Có thể phát sinh chứng thư ngoài quy trình | Chứng thư thực sự cho tên nào, chủ thể cấp, mục đích đăng ký | Giám sát CT, đối chiếu danh mục và chính sách cấp chứng thư |
-| Tên wildcard trả về nhiều host | Báo cáo phóng đại bề mặt tấn công | Đã xác nhận wildcard hay record thực chưa | Tách wildcard khỏi discovered hosts, kiểm chứng theo ứng dụng |
-| Subdomain cũ trong passive DNS | Shadow IT hoặc tài sản bỏ quên | DNS/dịch vụ hiện nay còn không, owner và retention lịch sử | Đối soát CMDB, DNS cleanup, đóng tài nguyên dư thừa |
-| Tên nội bộ lộ trong tài liệu/CT | Tiết lộ cấu trúc, chức năng hoặc môi trường | Có thực sự nội bộ, dữ liệu đã công khai, tác động | Giảm thông tin lộ không cần thiết, bảo vệ nội dung nhạy cảm |
+| `admin.lab.example.test` has public A/AAAA | Admin UI may be exposed | What service, who has access, auth policy | Restrict access, MFA/SSO, ZTNA/VPN, monitoring, hardening |
+| `staging.lab.example.test` still advertised | Test environment may hold weak configs | Still in use, contains sensitive data? | Environment isolation, ACLs, retire at end of lifecycle |
+| CNAME to released SaaS service | Possible **dangling DNS** and takeover risk | Does provider still allocate resource, current ownership, unclaimed-name handling | Delete/update stale CNAME, resource lifecycle management, drift monitoring |
+| Delegated NS zone lacks clear owner | Loss of delegation control | Who manages NS, domain status, change workflow | Centralized NS/delegation governance, periodic review |
+| Unfamiliar hostname in CT log | Possible out-of-process cert issuance | Which names cert covers, issuer, registration purpose | CT monitoring, inventory reconciliation, issuance policy |
+| Wildcard returns many hosts | Overstated attack surface reports | Confirmed wildcard vs. explicit records? | Separate wildcards from discovered hosts; verify per application |
+| Old subdomain in passive DNS | Shadow IT or orphaned asset | Still in DNS/live service, owner, historical retention | CMDB reconciliation, DNS cleanup, decommission unused resources |
+| Internal name leaked in docs/CT | Discloses structure, role, or environment | Truly internal, data already public, impact | Reduce unnecessary disclosure, protect sensitive content |
 
-### 8.1. Dangling CNAME và subdomain takeover
+### 8.1. Dangling CNAMEs and subdomain takeover
 
-Một CNAME có thể trỏ đến hostname của nhà cung cấp bên ngoài trong khi tài nguyên liên quan đã bị xóa. Một số dịch vụ cho phép người khác tạo tài nguyên mới gắn với tên chưa được xác nhận; nếu cơ chế kiểm soát không phù hợp, cấu hình đó **có thể** dẫn đến chiếm quyền phục vụ nội dung qua subdomain.
+A CNAME may point to an external provider's hostname after the underlying resource was deleted. Some services allow others to create a new resource bound to an unverified name; if controls are inadequate, that setup **can** allow someone to serve content under the subdomain.
 
-Tuy nhiên:
+However:
 
-- **CNAME tồn tại không có nghĩa có lỗ hổng.**
-- Phản hồi **NXDOMAIN**, **404** hay thông báo “not found” ở đích **không đủ** để chứng minh takeover khả thi.
-- Cách nhà cung cấp xác minh domain, tài nguyên và ownership khác nhau.
-- Không thử nhận/claim hostname của tổ chức hoặc đối tác khác để “xác nhận” khi chưa được ủy quyền; ưu tiên rà soát tài khoản quản trị và tài liệu chính thức của provider.
+- **A CNAME existing does not mean a vulnerability exists.**
+- **NXDOMAIN**, **404**, or "not found" at the target **is insufficient** to prove takeover feasibility.
+- Providers differ in how they verify domains, resources, and ownership.
+- Never attempt to claim another team's or partner's hostname to "confirm" without authorization; prioritize reviewing admin accounts and official provider docs.
 
-Giải pháp bền vững là **dọn DNS cùng lúc giải phóng tài nguyên**, tự động hóa kiểm tra tham chiếu bị treo, phân công owner và kiểm tra cấu hình sau deployment.
+The durable fix is **cleaning DNS simultaneously with resource deprovisioning**, automating dangling-reference checks, assigning owners, and validating post-deployment configs.
 
-### 8.2. Xếp mức ưu tiên
+### 8.2. Prioritization
 
-Một cách tiếp cận thực tế là đánh giá theo:
+A practical approach evaluates:
 
-1. **Độ tin cậy phát hiện**: lịch sử, DNS hiện tại, dịch vụ phản hồi, owner xác minh.
-2. **Mức phơi bày**: Internet public, mạng đối tác, VPN-only, chỉ DNS nội bộ.
-3. **Vai trò tài sản**: admin/API/SSO/mail, dịch vụ chứa dữ liệu nhạy cảm, môi trường staging.
-4. **Mức kiểm soát hiện tại**: auth, MFA, firewall, WAF, segmentation, monitoring.
-5. **Tác động và khả năng khai thác**: có điều kiện kỹ thuật và bằng chứng cụ thể hay chỉ giả thuyết.
+1. **Finding confidence**: historical, live DNS, responding service, confirmed owner.
+2. **Exposure level**: public Internet, partner network, VPN-only, internal DNS only.
+3. **Asset role**: admin/API/SSO/mail, sensitive data services, staging environments.
+4. **Current controls**: auth, MFA, firewalls, WAF, segmentation, monitoring.
+5. **Impact and exploitability**: concrete technical conditions and evidence vs. pure hypothesis.
 
-Không xếp “critical” chỉ từ các chuỗi tên như `admin`, `prod` hoặc `internal`. **Hostname là gợi ý để điều tra**, không phải thước đo mức độ nguy hiểm.
+Never rate something "critical" merely from name strings like `admin`, `prod`, or `internal`. **Hostnames are investigative hints**, not measures of severity.
 
-## 9. Tình huống thực hành: kiểm kê lab.example.test
+## 9. Practice scenario: inventorying `lab.example.test`
 
-Giả định đội bảo mật có quyền quản trị toàn bộ `lab.example.test` và đã thu thập:
+Assume the security team holds full administrative control over `lab.example.test` and collected:
 
-| Tên được phát hiện | Nguồn | Kết quả xác minh minh họa | Nhận định ban đầu |
+| Discovered name | Source | Illustrative verification result | Initial assessment |
 |---|---|---|---|
-| `api.lab.example.test` | CMDB, authoritative DNS | A `192.0.2.20`, có cấu hình ingress | Tài sản hiện tại, cần gắn owner và kiểm soát API |
-| `vpn.lab.example.test` | DNS authoritative | A `192.0.2.21` | Ứng viên VPN, cần kiểm tra hạn chế truy cập |
-| `dev.lab.example.test` | CT, DNS authoritative | CNAME tới dịch vụ được quản lý | Cần đối chiếu tài nguyên cloud và owner |
-| `old.lab.example.test` | Passive DNS lịch sử | Không có A/AAAA trong lần tra cứu hiện tại | `historical-only`, cần kiểm tra thêm record khác |
-| `random-a9f2.lab.example.test` | Truy vấn kiểm tra wildcard | A `192.0.2.200` giống nhiều tên ngẫu nhiên | `suspected-wildcard`, không đưa vào danh sách host thực |
-| `admin.lab.example.test` | Tài liệu nội bộ | Không phân giải từ public resolver; có DNS nội bộ | Tài sản nội bộ, không kết luận public exposure |
+| `api.lab.example.test` | CMDB, authoritative DNS | A `192.0.2.20`, ingress configured | Live asset, attach owner and API controls |
+| `vpn.lab.example.test` | Authoritative DNS | A `192.0.2.21` | VPN candidate, check access restrictions |
+| `dev.lab.example.test` | CT, authoritative DNS | CNAME to managed service | Cross-check cloud resource and owner |
+| `old.lab.example.test` | Historical passive DNS | No A/AAAA in current lookup | `historical-only`, check other record types |
+| `random-a9f2.lab.example.test` | Wildcard probe query | A `192.0.2.200` matching random names | `suspected-wildcard`, exclude from live host list |
+| `admin.lab.example.test` | Internal documentation | Does not resolve publicly; exists in internal DNS | Internal asset; do not conclude public exposure |
 
-Đây là **tập dữ liệu giả định**, không phản ánh một hệ thống đang vận hành. Từ bảng này:
+This is a **hypothetical dataset**, not reflecting an operational system. From this table:
 
-- Mục tiêu **đối chiếu chủ sở hữu**: nối `api`, `vpn`, `dev` với team vận hành và tài nguyên IaC/cloud.
-- Mục tiêu **phân tích mức phơi bày**: so sánh kết quả từ DNS internal/public và firewall policy đã được phép kiểm tra.
-- Mục tiêu **giảm false positive**: tách kết quả wildcard khỏi danh sách ứng viên có host riêng.
-- Mục tiêu **quản lý vòng đời**: đánh dấu `old` là tên lịch sử, xác minh xem còn dependency hay record khác trước khi đề nghị xóa.
+- **Owner reconciliation goal**: link `api`, `vpn`, and `dev` to ops teams and IaC/cloud resources.
+- **Exposure analysis goal**: compare internal/public DNS results and authorized firewall policies.
+- **False-positive reduction goal**: separate wildcard matches from dedicated host candidates.
+- **Lifecycle management goal**: mark `old` as historical, checking for remaining dependencies or records before proposing removal.
 
-### 9.1. Mẫu bảng kết quả có thể lưu dạng CSV
+### 9.1. Sample CSV output format
 
 ```csv
 fqdn,source,observed_at_utc,record_type,record_value,verification,owner,risk_note
@@ -410,87 +410,87 @@ old.lab.example.test,passive_dns,2026-09-10T10:00:00Z,A,192.0.2.30,historical-on
 random-a9f2.lab.example.test,lab_dns,2026-11-28T04:31:00Z,A,192.0.2.200,suspected-wildcard,team-dns,do_not_count_as_host
 ```
 
-Trong sản xuất, thêm `evidence_uri` hoặc mã tham chiếu tới log/danh mục an toàn, `resolver`, `first_seen`, `last_seen`, `asset_id`, `scope_id` và trường xác minh owner. Bảo vệ các thông tin nội bộ theo phân quyền, nhất là DNS của hệ thống quản trị, tên môi trường và lịch sử địa chỉ.
+In production, add `evidence_uri` or a reference ID to secure logs/catalogs, `resolver`, `first_seen`, `last_seen`, `asset_id`, `scope_id`, and owner-verification fields. Protect internal details via access control, especially management DNS, environment names, and address history.
 
-### 9.2. Hình dung pipeline phân tích
+### 9.2. Visualizing the analysis pipeline
 
 ```text
 Input domain/zone
-   -> kiểm tra scope và quyền
-   -> nguồn passive + danh mục nội bộ
-   -> chuẩn hóa và deduplicate
-   -> chọn ứng viên được phép truy vấn
-   -> xác minh A/AAAA/CNAME/record liên quan
-   -> phát hiện wildcard + sai lệch resolver
-   -> liên kết CMDB/cloud/ingress/owner
-   -> xếp ưu tiên theo bằng chứng + tác động
-   -> báo cáo + xử lý + giám sát biến động
+   -> validate scope and authorization
+   -> passive sources + internal catalogs
+   -> normalize and deduplicate
+   -> select candidates permitted for querying
+   -> verify A/AAAA/CNAME/related records
+   -> detect wildcards + resolver discrepancies
+   -> correlate CMDB/cloud/ingress/owner
+   -> prioritize by evidence + impact
+   -> report + remediate + monitor drift
 ```
 
-Với mạng doanh nghiệp lớn, quy trình này nên tự động hóa theo **chu kỳ phù hợp**, phân tách các bước thu thập/kiểm chứng và đặt giới hạn truy vấn rõ ràng; không phải cứ chạy thường xuyên và nhiều truy vấn hơn là hiệu quả hơn.
+For large enterprise networks, automate this workflow on an **appropriate cadence**, separate collection from verification steps, and enforce clear query limits; running more frequently with higher query volume is not inherently better.
 
-## 10. Giám sát và vận hành phòng vệ
+## 10. Monitoring and defensive operations
 
-Để chuyển reconnaissance thành kiểm soát an ninh lâu dài:
+To convert reconnaissance into durable security controls:
 
-- **Giữ danh mục DNS làm nguồn quản trị**: mọi subdomain quan trọng có owner, mục đích, môi trường, thời điểm hết hạn hoặc lý do giữ lại.
-- **Đối soát với cloud/IaC**: kiểm tra DNS record trỏ tới tài nguyên đã xóa, domain chưa xác minh hoặc cấu hình đích sai.
-- **Giám sát cấp phát chứng thư**: cảnh báo tên mới hoặc yêu cầu cấp phát không khớp danh mục được phê duyệt.
-- **Quản lý delegation và zone**: rà soát NS, DNS provider, quyền thay đổi, DNSSEC khi phù hợp và quy trình thay đổi.
-- **Bảo vệ DNS/telemetry**: lưu thay đổi DNS, query logs theo chính sách, phát hiện bất thường và bảo vệ dữ liệu nhạy cảm.
-- **Tích hợp quy trình incident response**: khi xuất hiện host lạ, kiểm tra change log, đăng ký DNS, deployment, lưu lượng và danh tính thay đổi trước khi kết luận.
-- **Dọn tài sản có kiểm soát**: khi ngừng ứng dụng, cập nhật DNS, reverse proxy, chứng thư, firewall rule, secret, monitoring và CMDB theo thứ tự có kế hoạch.
+- **Keep the DNS inventory as a governance source**: every critical subdomain has an owner, purpose, environment, expiration date, or retention rationale.
+- **Reconcile with cloud/IaC**: check for DNS records pointing to deleted resources, unverified domains, or wrong target configs.
+- **Monitor certificate issuance**: alert on new names or issuance requests diverging from the approved catalog.
+- **Manage delegations and zones**: review NS, DNS providers, edit permissions, DNSSEC when appropriate, and change workflows.
+- **Protect DNS/telemetry**: store DNS changes and query logs per policy, detect anomalies, and safeguard sensitive data.
+- **Integrate with incident response**: when an unfamiliar host appears, check change logs, DNS registrations, deployments, traffic, and changer identity before concluding.
+- **Decommission assets cleanly**: when retiring apps, update DNS, reverse proxies, certificates, firewall rules, secrets, monitoring, and CMDB in planned sequence.
 
-Không nên dùng một lần chạy subdomain discovery để tuyên bố toàn bộ bề mặt tấn công đã được kiểm kê. Dữ liệu luôn phụ thuộc quyền truy cập, nguồn, thời điểm và vị trí quan sát.
+Never use a single run of subdomain discovery to claim the entire attack surface is inventoried. Data always depends on access permissions, sources, timing, and vantage points.
 
-## 11. Bài tập và đáp án
+## 11. Exercises and answers
 
-**Bài 1 — Phạm vi tên miền.** Một tổ chức cho phép kiểm tra `example.test` và toàn bộ tên con trực tiếp/gián tiếp thuộc miền đó. Tên nào nằm trong phạm vi: `api.example.test`, `api.example.test.invalid`, `example.test`, `notexample.test`?
+**Exercise 1 — Domain scope.** An organization authorizes testing `example.test` and all its direct/indirect subdomains. Which names are in scope: `api.example.test`, `api.example.test.invalid`, `example.test`, `notexample.test`?
 
-**Đáp án:** `api.example.test` và `example.test` thuộc cây tên. Hai tên còn lại không thuộc phạm vi. Tuy nhiên, vẫn phải xem loại trừ cụ thể và delegation theo quyền kiểm thử.
+**Answer:** `api.example.test` and `example.test` belong to the name tree. The other two are out of scope. Still check explicit exclusions and delegations under testing authorization.
 
-**Bài 2 — Kết luận từ CT.** CT chứa `staging.example.test` trong chứng thư cấp năm trước. Có thể báo cáo ngay rằng hệ thống staging đang mở Internet không?
+**Exercise 2 — Conclusions from CT.** CT lists `staging.example.test` in a certificate issued last year. Can you immediately report that the staging system is open to the Internet?
 
-**Đáp án:** Không. CT chỉ cung cấp dấu vết tên đã xuất hiện trên chứng thư. Cần tra cứu DNS hiện tại, xác minh dịch vụ trong phạm vi cho phép và liên hệ owner.
+**Answer:** No. CT only shows a trace of a name appearing on a certificate. Query current DNS, verify the service within authorized scope, and contact the owner.
 
-**Bài 3 — Wildcard.** Mười tên ngẫu nhiên chưa biết đều trả cùng A record `192.0.2.200`. Công cụ đang báo 10 subdomain hoạt động. Bạn xử lý thế nào?
+**Exercise 3 — Wildcards.** Ten unknown random names all return the same A record `192.0.2.200`. A tool reports 10 live subdomains. How do you handle this?
 
-**Đáp án:** Đánh dấu nghi vấn wildcard, kiểm tra thêm các record và authoritative zone, so sánh ứng viên thực với tên ngẫu nhiên. Không đếm 10 tên thành 10 tài sản nếu chưa có bằng chứng cấu hình riêng.
+**Answer:** Flag suspected wildcard, check additional records and the authoritative zone, and compare real candidates against random names. Do not count 10 names as 10 assets without evidence of distinct configurations.
 
-**Bài 4 — NXDOMAIN từ public DNS.** `admin.example.test` trả NXDOMAIN tại resolver công cộng, nhưng DNS nội bộ trả A `10.10.10.8`. Tên này có tồn tại không?
+**Exercise 4 — NXDOMAIN from public DNS.** `admin.example.test` returns NXDOMAIN at a public resolver, while internal DNS returns A `10.10.10.8`. Does this name exist?
 
-**Đáp án:** Có thể tồn tại trong **view nội bộ** và không hiện diện công khai. Lưu kết quả theo resolver/view, phân biệt DNS nội bộ với public exposure.
+**Answer:** It likely exists in the **internal view** and is absent publicly. Store results by resolver/view, distinguishing internal DNS from public exposure.
 
-**Bài 5 — Dangling CNAME.** `docs.example.test` trỏ đến hostname của một dịch vụ SaaS đã ngừng dùng. Có nên kết luận ngay “subdomain takeover confirmed” không?
+**Exercise 5 — Dangling CNAME.** `docs.example.test` points to a hostname of a retired SaaS service. Should you immediately conclude "subdomain takeover confirmed"?
 
-**Đáp án:** Không. Cần xác minh trạng thái tài nguyên, chính sách xác thực domain của provider và quyền quản trị. Khuyến nghị owner kiểm tra và dọn CNAME không còn sử dụng; không tự claim đích bên thứ ba khi chưa có quyền.
+**Answer:** No. Verify resource status, the provider's domain-verification policy, and administrative ownership. Recommend the owner inspect and clean up the unused CNAME; never claim third-party targets without authorization.
 
-**Bài 6 — Ưu tiên xử lý.** Có hai phát hiện: (A) `admin.example.test` public, có SSO/MFA và policy chỉ cho VPN; (B) `staging.example.test` public, owner chưa rõ, có dữ liệu test nhạy cảm. Nên xếp ưu tiên theo tên “admin” hay theo bằng chứng?
+**Exercise 6 — Remediation priority.** Two findings appear: (A) `admin.example.test` is public with SSO/MFA and VPN-only policy; (B) `staging.example.test` is public with unknown owner and sensitive test data. Should you prioritize by the word "admin" or by evidence?
 
-**Đáp án:** Theo **bằng chứng và tác động**. Phát hiện B có nhiều dấu hiệu cần kiểm tra gấp hơn dù tên A trông nhạy cảm. Đánh giá thực tế cần xác minh chính sách mạng, dữ liệu, quyền truy cập và owner.
+**Answer:** By **evidence and impact**. Finding B shows stronger signs of urgent review despite A's sensitive-sounding name. Real assessment requires verifying network policies, data, access permissions, and owners.
 
-## 12. Checklist khi thực hiện subdomain discovery
+## 12. Subdomain discovery checklist
 
-- [ ] Xác định miền/zone, tài sản, exclusions, quyền và giới hạn truy vấn.
-- [ ] Thu thập từ nguồn thụ động và danh mục được phép; lưu provenance và thời điểm.
-- [ ] Chuẩn hóa FQDN, IDNA, trailing dot, loại trùng và kiểm tra ranh giới nhãn DNS.
-- [ ] Phân biệt tên trong dữ liệu lịch sử với DNS record hiện có và dịch vụ đang chạy.
-- [ ] Xác minh các record liên quan: A/AAAA, CNAME, NS, MX, TXT, SRV, CAA, HTTPS/SVCB.
-- [ ] Phân biệt NXDOMAIN, NODATA, SERVFAIL, REFUSED và timeout.
-- [ ] Kiểm tra wildcard, split-horizon, cache, delegation, CNAME chain, CDN và IPv6.
-- [ ] Ghép hostname với tài nguyên thực, owner, trạng thái vòng đời và chính sách phòng vệ.
-- [ ] Chỉ đánh giá rủi ro sau khi có bằng chứng; tránh diễn giải IP/hostname thành kết luận về lỗ hổng.
-- [ ] Lưu báo cáo đủ để tái kiểm tra: source, timestamp, resolver, bằng chứng, trạng thái và giới hạn.
-- [ ] Tạo việc khắc phục cho DNS/tài sản bỏ quên và lên lịch đối soát định kỳ.
+- [ ] Define domains/zones, assets, exclusions, authorization, and query limits.
+- [ ] Collect from passive sources and authorized catalogs; record provenance and timestamps.
+- [ ] Normalize FQDNs, IDNA, trailing dots, deduplicate, and enforce DNS label boundaries.
+- [ ] Distinguish historical names from current DNS records and live services.
+- [ ] Verify relevant records: A/AAAA, CNAME, NS, MX, TXT, SRV, CAA, HTTPS/SVCB.
+- [ ] Distinguish NXDOMAIN, NODATA, SERVFAIL, REFUSED, and timeouts.
+- [ ] Check wildcards, split-horizon, caching, delegations, CNAME chains, CDNs, and IPv6.
+- [ ] Link hostnames to real resources, owners, lifecycle states, and defensive policies.
+- [ ] Assess risk only after gathering evidence; avoid equating IPs/hostnames with vulnerabilities.
+- [ ] Save reports suitable for re-verification: source, timestamp, resolver, evidence, state, and limits.
+- [ ] Create remediation tasks for orphaned DNS/assets and schedule periodic reconciliation.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [RFC 1034 — Domain Names: Concepts and Facilities](https://www.rfc-editor.org/rfc/rfc1034): cấu trúc tên miền, vùng DNS và cơ chế phân giải.
-- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): định dạng bản ghi và thông điệp DNS.
-- [RFC 8499 — DNS Terminology](https://www.rfc-editor.org/rfc/rfc8499): chuẩn hóa thuật ngữ DNS.
-- [RFC 4592 — The Role of Wildcards in the Domain Name System](https://www.rfc-editor.org/rfc/rfc4592): ý nghĩa và hành vi của wildcard DNS.
-- [RFC 9162 — Certificate Transparency Version 2.0](https://www.rfc-editor.org/rfc/rfc9162): mô hình transparency log cho chứng thư.
-- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): cách lập kế hoạch, giới hạn và đánh giá kỹ thuật an ninh.
-- [MITRE ATT&CK — Gather Victim Host Information / Gather Victim Network Information](https://attack.mitre.org/tactics/TA0043/): phân loại các hoạt động reconnaissance để phục vụ mô hình hóa mối đe dọa.
+- [RFC 1034 — Domain Names: Concepts and Facilities](https://www.rfc-editor.org/rfc/rfc1034): domain structure, DNS zones, and resolution mechanisms.
+- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): DNS record formats and message specifications.
+- [RFC 8499 — DNS Terminology](https://www.rfc-editor.org/rfc/rfc8499): standardized DNS terminology.
+- [RFC 4592 — The Role of Wildcards in the Domain Name System](https://www.rfc-editor.org/rfc/rfc4592): meaning and behavior of DNS wildcards.
+- [RFC 9162 — Certificate Transparency Version 2.0](https://www.rfc-editor.org/rfc/rfc9162): transparency log model for certificates.
+- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): planning, scoping, and evaluating security assessments.
+- [MITRE ATT&CK — Gather Victim Host Information / Gather Victim Network Information](https://attack.mitre.org/tactics/TA0043/): classification of reconnaissance activities for threat modeling.
 
-**Ghi nhớ:** *Subdomain discovery đưa ra các ứng viên tài sản và bằng chứng DNS; nó chưa xác nhận một dịch vụ đang chạy hoặc có lỗ hổng.* Một kết quả hữu ích cho an ninh mạng phải trả lời được **tên được tìm thấy từ đâu, được xác minh khi nào, thuộc quyền ai và hành động phòng vệ nào cần thực hiện**.
+**Key takeaway:** *Subdomain discovery yields asset candidates and DNS evidence; it does not confirm a service is running or vulnerable.* Useful cybersecurity output must answer **where the name was found, when it was verified, who owns it, and what defensive action is needed**.

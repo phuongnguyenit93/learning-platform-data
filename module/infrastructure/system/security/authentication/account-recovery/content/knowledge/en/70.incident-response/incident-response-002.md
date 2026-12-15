@@ -1,87 +1,87 @@
-# Emergency recovery shutdown: dừng khẩn cấp luồng khôi phục tài khoản
+# Emergency recovery shutdown: halting account recovery flows in an emergency
 
-## 1. Dừng khẩn cấp nhằm chặn quyền nào?
+## 1. Which privileges does an emergency shutdown block?
 
-**Emergency recovery shutdown** là biện pháp tạm thời ngăn các thao tác khôi phục tài khoản trong phạm vi bị ảnh hưởng bởi một sự cố. Mục tiêu là dừng việc tạo hoặc sử dụng quyền có thể bị lợi dụng để đổi mật khẩu, gỡ MFA, thêm passkey hoặc thay thiết bị xác thực, đồng thời giữ khả năng điều tra, thông báo và hỗ trợ người dùng theo một quy trình còn đáng tin cậy.
+**Emergency recovery shutdown** is a temporary measure to prevent account recovery operations within the scope affected by an incident. The goal is to stop the creation or use of privileges that could be abused to change passwords, remove MFA, add passkeys, or replace authentication devices, while preserving the ability to investigate, notify, and support users through a still-trusted process.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, recovery là đường thay đổi quyền kiểm soát tài khoản khi người dùng không còn một hoặc nhiều phương thức xác thực. Nếu đường này có lỗi xác minh hoặc bị xâm nhập, chỉ một khoảng thời gian ngắn cũng có thể tạo ra credential và session mà bên tấn công tiếp tục dùng sau khi endpoint đã đóng.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, recovery is the path to change account control when users no longer have one or more authentication methods. If this path has a verification flaw or is compromised, even a short window can generate credentials and sessions that an attacker continues using after the endpoint is closed.
 
-Ví dụ, hệ thống phát hiện một recovery grant có thể dùng để thay MFA của account khác cùng tenant. Tạm dừng gửi email reset không chặn được grant đã phát hành, endpoint hoàn tất MFA reset, worker đang xử lý hoặc giao diện hỗ trợ dùng chung service. Quyết định dừng phải chỉ rõ hành động nào cần bị chặn ở nơi quyền thực sự được thực thi.
+For example, the system detects that a recovery grant can be used to replace MFA on another account in the same tenant. Pausing password reset emails does not block already-issued grants, MFA reset completion endpoints, in-flight workers, or support interfaces sharing the same service. A shutdown decision must specify which actions must be blocked where privileges are actually enforced.
 
-[NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) đặt hoạt động ứng phó sự cố trong quản lý rủi ro, gồm chuẩn bị, phát hiện, ứng phó và phục hồi. Bài học này cụ thể hóa một biện pháp kiểm soát ở tầng ứng dụng; các trạng thái, ví dụ và tiêu chí bên dưới là thiết kế minh họa, không phải một giao thức shutdown do NIST quy định.
+[NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) places incident response within risk management, covering preparation, detection, response, and recovery. This lesson concretizes an application-layer control; the states, examples, and criteria below are illustrative designs, not a shutdown protocol prescribed by NIST.
 
-Dừng khẩn cấp không tự giải quyết nguyên nhân gốc. Nó cũng không tự thu hồi mọi session đã cấp hoặc hoàn tác thay đổi credential đã commit. Ba việc cần được quản lý riêng là **ngăn thay đổi mới**, **xử lý quyền đã tồn tại** và **khôi phục dịch vụ có điều kiện**.
+An emergency shutdown does not solve the root cause by itself. Nor does it automatically revoke all issued sessions or revert committed credential changes. Three tasks must be managed separately: **preventing new changes**, **handling existing privileges**, and **conditionally restoring service**.
 
-## 2. Chọn phạm vi dựa trên bằng chứng sự cố
+## 2. Selecting scope based on incident evidence
 
-Một nút dừng toàn hệ thống có thể cần thiết, nhưng không phải mọi sự cố đều có cùng phạm vi. Phải cân bằng khả năng chặn đường bị khai thác với ảnh hưởng tới người dùng đang cần lấy lại tài khoản.
+A system-wide kill switch may be necessary, but not every incident has the same scope. One must balance blocking the exploited path against the impact on users legitimately needing to recover their accounts.
 
-| Tình huống minh họa | Phạm vi có thể xem xét | Điều chưa được giả định |
+| Illustrative situation | Scope to consider | Unwarranted assumption |
 | --- | --- | --- |
-| Kênh gửi SMS của một nhà cung cấp bị nghi lạm dụng | Kênh phát hành và bằng chứng liên quan tới nhà cung cấp đó | Các bằng chứng SMS đã gửi đều tự mất hiệu lực |
-| Lỗi xác minh MFA reset dùng chung mọi tenant | Các thao tác MFA recovery bị lỗi trên toàn hệ thống | Chỉ tenant phát hiện đầu tiên bị ảnh hưởng |
-| Tài khoản hỗ trợ của một tenant bị chiếm | Recovery thủ công và các thay đổi đã thực hiện trong phạm vi đó | Tắt web self-service sẽ chặn được công cụ hỗ trợ |
-| Dịch vụ phát grant hoặc khóa ký bị nghi xâm nhập | Phát hành, trao đổi và sử dụng các grant có thể bị giả mạo | Đổi key phát hành mới đã chặn mọi verifier còn tin key cũ |
-| Tăng đột biến yêu cầu nhưng chưa có bằng chứng vượt quyền | Hạn chế lưu lượng hoặc cô lập nguồn theo điều tra | Tăng traffic luôn đồng nghĩa cần đóng toàn bộ recovery |
-| Không xác định được đường khai thác và có mutation trái phép đang tiếp diễn | Phạm vi rộng đủ để chặn các đường có thể thực thi cùng quyền | Hệ thống đã được chặn chỉ vì giao diện báo bảo trì |
+| One provider's SMS channel suspected of abuse | Issuance channel and evidence linked to that provider | Previously sent SMS evidence is automatically invalidated |
+| Shared MFA reset verification flaw across all tenants | Faulty MFA recovery operations system-wide | Only the first-detected tenant is affected |
+| One tenant's support account compromised | Manual recovery and changes made within that scope | Disabling web self-service blocks support tools |
+| Grant-issuing service or signing key suspected compromised | Issuance, exchange, and use of potentially forged grants | Rotating to a new issuing key blocks verifiers still trusting the old key |
+| Traffic spike without privilege-bypass evidence | Rate limiting or source isolation per investigation | High traffic always means closing all recovery |
+| Exploited path unidentified and unauthorized mutations ongoing | Scope broad enough to block paths executing the same privileges | System is blocked merely because the UI shows maintenance |
 
-Scope nên có các chiều rõ ràng: tenant, loại recovery, kênh, tập account nếu có căn cứ và các điểm thực thi trong hạ tầng. Region thường là chiều triển khai cần bao phủ; việc chỉ chặn một region không đủ nếu request có thể chuyển sang region khác.
+Scope should have clear dimensions: tenant, recovery type, channel, account set if justified, and enforcement points across infrastructure. Region is often a deployment dimension that must be covered; blocking only one region is insufficient if requests can route to another region.
 
-Khi bằng chứng cho thấy một thành phần dùng chung bị ảnh hưởng, không được giới hạn scope chỉ vì alert hiện mới thấy ở một nhóm account. Ngược lại, một IP hoặc user-agent trùng nhau chưa đủ để gộp mọi account vào cùng phạm vi thu hồi.
+When evidence shows a shared component is affected, do not restrict scope merely because alerts currently appear in only one group of accounts. Conversely, matching an IP or user-agent alone is insufficient to group all accounts into the same revocation scope.
 
-[OWASP Multifactor Authentication Cheat Sheet, phần Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) nhấn mạnh đường lấy lại quyền truy cập không được trở thành cách vượt MFA. Khi đóng một kênh, đường hỗ trợ thay thế vẫn phải giữ điều kiện xác minh phù hợp; không tự chuyển sang một phương thức yếu hơn chỉ để tiếp tục phục vụ.
+[OWASP Multifactor Authentication Cheat Sheet, Resetting MFA section](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) emphasizes that the path to regain access must not become a way to bypass MFA. When closing one channel, alternative support paths must still enforce appropriate verification conditions; do not switch to a weaker method merely to keep serving requests.
 
-## 3. Tách dừng phát hành khỏi đóng toàn bộ recovery
+## 3. Separating issuance pause from full recovery shutdown
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
-| Trạng thái | Ý nghĩa | Hành động cần kiểm soát |
+| State | Meaning | Actions requiring control |
 | --- | --- | --- |
-| `NORMAL` | Recovery hoạt động theo policy bình thường | Vẫn xác minh, giới hạn thử và single-use như thiết kế |
-| `ISSUANCE_PAUSED` | Tạm dừng tạo hoặc gửi bằng chứng mới | Chặn start/resend; bằng chứng cũ xử lý theo quyết định riêng |
-| `RECOVERY_FROZEN` | Dừng việc chấp nhận quyền recovery trong scope | Chặn xác minh cấp quyền, trao đổi grant, đổi credential và cấp recovery session |
-| `LIMITED_REOPEN` | Mở lại một tập hành động đã kiểm chứng | Chỉ cho phép scope và hành động được xác định, vẫn giữ các kiểm soát còn lại |
+| `NORMAL` | Recovery operates under normal policy | Still enforce verification, attempt limits, and single-use as designed |
+| `ISSUANCE_PAUSED` | Temporarily pause creating or sending new evidence | Block start/resend; old evidence handled by separate decision |
+| `RECOVERY_FROZEN` | Halt accepting recovery privileges within scope | Block grant verification, grant exchange, credential changes, and recovery session issuance |
+| `LIMITED_REOPEN` | Reopen a verified subset of actions | Allow only defined scope and actions, keeping remaining controls active |
 
-Tên trạng thái phải đi cùng contract. Không dùng một biến `recoveryEnabled=false` mà mỗi service tự hiểu khác nhau. Với `ISSUANCE_PAUSED`, việc token cũ còn dùng được có thể là chủ ý, nhưng phải ghi rõ rằng trạng thái này chưa tương đương đóng toàn bộ recovery.
+State names must come with a contract. Do not use a `recoveryEnabled=false` flag that each service interprets differently. Under `ISSUANCE_PAUSED`, allowing old tokens to remain usable may be intentional, but it must be documented that this state is not equivalent to closing all recovery.
 
-Trong `RECOVERY_FROZEN`, vẫn có thể cần các đường đọc trạng thái sự cố, xem receipt của operation đã hoàn tất, tiếp nhận báo cáo bị chiếm tài khoản và thực hiện thu hồi quyền để bảo vệ account. Các đường đó có authorization và giới hạn riêng; “read-only” không có nghĩa dữ liệu operation được công khai.
+During `RECOVERY_FROZEN`, paths may still be needed to read incident status, view receipts of completed operations, receive compromise reports, and execute privilege revocations to protect accounts. Those paths have their own authorization and limits; "read-only" does not mean operation data is public.
 
 ```mermaid
 stateDiagram-v2
-    NORMAL --> ISSUANCE_PAUSED: Tạm dừng phát hành theo phạm vi
-    NORMAL --> RECOVERY_FROZEN: Sự cố yêu cầu chặn sử dụng quyền
-    ISSUANCE_PAUSED --> RECOVERY_FROZEN: Mở rộng biện pháp ngăn chặn
-    RECOVERY_FROZEN --> LIMITED_REOPEN: Đạt gate phục hồi
-    LIMITED_REOPEN --> NORMAL: Xác minh mở lại đầy đủ
-    LIMITED_REOPEN --> RECOVERY_FROZEN: Phát hiện vấn đề trở lại
+    NORMAL --> ISSUANCE_PAUSED: Pause issuance by scope
+    NORMAL --> RECOVERY_FROZEN: Incident requires blocking privilege use
+    ISSUANCE_PAUSED --> RECOVERY_FROZEN: Expand containment measures
+    RECOVERY_FROZEN --> LIMITED_REOPEN: Pass recovery gates
+    LIMITED_REOPEN --> NORMAL: Verify full reopening
+    LIMITED_REOPEN --> RECOVERY_FROZEN: Issue re-detected
 ```
 
-Sơ đồ không quy định mọi sự cố phải đi qua tất cả trạng thái. Mỗi chuyển trạng thái cần lý do, người có quyền thực hiện, scope, phiên bản policy và bằng chứng readback. Một deadline xem xét quyết định không phải lệnh tự mở lại khi hết giờ.
+The diagram does not prescribe that every incident must pass through every state. Each state transition requires a reason, an authorized actor, a scope, a policy version, and readback evidence. A decision review deadline is not a command to automatically reopen upon expiry.
 
-## 4. Những đường phải nằm trong bản đồ dừng khẩn cấp
+## 4. Paths that must be on the emergency shutdown map
 
-Danh sách endpoint web thường không phải toàn bộ bề mặt thực thi. Cần xác định mọi đường có thể tạo hoặc dùng cùng quyền recovery.
+The web endpoint list is usually not the entire enforcement surface. Every path capable of creating or using the same recovery privileges must be identified.
 
-| Bề mặt | Ví dụ hành động | Kiểm soát cần có |
+| Surface | Example actions | Required control |
 | --- | --- | --- |
-| Web, mobile và API công khai | Start, resend, verify, complete | Cùng áp dụng policy hiệu lực theo scope |
-| Endpoint đổi bằng chứng lấy grant | OTP hoặc link thành recovery session | Không cấp quyền mới khi scope đã freeze |
-| Endpoint thay credential | Reset password, gỡ MFA, đăng ký lại passkey | Kiểm tra policy ở ranh giới thực thi mutation |
-| API cũ hoặc route nội bộ | Phiên bản cũ của complete recovery | Không bỏ sót chỉ vì giao diện mới không còn gọi |
-| Công cụ hỗ trợ và quản trị | Manual recovery, thay recovery address | Không tạo bypass ngoài quyết định sự cố |
-| Queue và job định kỳ | Hoàn tất hoặc tiếp tục flow bất đồng bộ | Đọc quyết định hiện tại trước khi thực thi quyền |
-| Callback của nhà cung cấp | Xác minh hoặc chuyển trạng thái sau khi gửi | Không làm flow đã dừng tự tiếp tục |
-| Verifier ở nhiều region | Chấp nhận grant hoặc session recovery | Không dùng cấu hình cũ để cấp quyền mới |
+| Web, mobile, and public APIs | Start, resend, verify, complete | Consistently apply effective policy by scope |
+| Evidence-to-grant exchange endpoints | OTP or link into recovery session | Do not issue new privileges when scope is frozen |
+| Credential mutation endpoints | Reset password, remove MFA, re-enroll passkey | Check policy at the mutation execution boundary |
+| Legacy APIs or internal routes | Older versions of complete recovery | Do not omit merely because new UIs no longer call them |
+| Support and admin tools | Manual recovery, change recovery address | Do not create bypasses outside incident decisions |
+| Queues and scheduled jobs | Complete or continue asynchronous flows | Read current decision before executing privilege |
+| Provider callbacks | Verify or transition state after delivery | Do not let stopped flows auto-resume |
+| Multi-region verifiers | Accept recovery grants or sessions | Do not use stale config to grant new privileges |
 
-Đặt chặn ở gateway có ích để giảm traffic và tác động ngay lên đường công khai. Tuy nhiên, gateway không thay thế kiểm soát trong service thực thi, đặc biệt với job và API nội bộ. Ẩn nút “Quên mật khẩu” chỉ thay đổi giao diện; client vẫn có thể gửi request trực tiếp.
+Blocking at the gateway helps reduce traffic and immediately affect public paths. However, the gateway does not replace controls inside executing services, especially for jobs and internal APIs. Hiding the "Forgot Password" button only changes the UI; clients can still send requests directly.
 
-Một lệnh dừng thường có ít nhất hai lớp: chặn tiếp nhận để giảm việc mới, và chặn cấp hoặc sử dụng quyền tại service có thẩm quyền. Việc triển khai nhiều lớp phải có cùng scope và semantics để người vận hành biết lớp nào đang có hiệu lực.
+A shutdown command usually has at least two layers: blocking intake to reduce new work, and blocking privilege issuance or usage at the authoritative service. Multi-layer enforcement must share the same scope and semantics so operators know which layer is in effect.
 
-## 5. Control plane phải còn đáng tin cậy
+## 5. The control plane must remain trustworthy
 
-**Control plane** ở đây là cơ chế quản lý trạng thái shutdown, khác với request recovery thông thường. Nó có thể nằm ở một dịch vụ policy, một kho cấu hình có kiểm soát hoặc một record trong cơ sở dữ liệu ứng dụng.
+**Control plane** here refers to the mechanism managing shutdown state, distinct from ordinary recovery requests. It may reside in a policy service, a controlled configuration store, or a record in the application database.
 
-Một record minh họa:
+An illustrative record:
 
 ```yaml
 exampleOnly: true
@@ -103,149 +103,149 @@ reviewAt: '2026-11-24T03:30:00Z'
 automaticReopen: false
 ```
 
-Các thời gian chỉ là dữ liệu ví dụ. `policyVersion` theo dõi thay đổi quyết định; `minimumAcceptedRecoveryEpoch` là cơ chế minh họa để từ chối quyền thuộc thế hệ cũ. Chúng không thay nhau: một cấu hình mới có thể giữ nguyên epoch, còn một đợt thu hồi có thể tăng epoch nhưng vẫn giữ trạng thái freeze.
+Timestamps are example data only. `policyVersion` tracks decision changes; `minimumAcceptedRecoveryEpoch` is an illustrative mechanism to reject privileges from older generations. They do not replace each other: a new configuration might keep the same epoch, whereas a revocation wave might increment the epoch while remaining in freeze mode.
 
-Không cho client recovery gửi tenant, phiên bản hoặc trạng thái dừng để tự quyết định policy. Scope phải được resolve từ ngữ cảnh tin cậy và đối chiếu với grant hoặc principal liên quan. Khi nhiều policy cùng áp dụng, quy tắc ưu tiên phải rõ ràng; một whitelist ở tenant không được vô tình vượt qua freeze toàn cục.
+Do not let recovery clients send tenant, version, or shutdown state to self-determine policy. Scope must be resolved from trusted context and reconciled against the relevant grant or principal. When multiple policies apply, precedence rules must be explicit; a tenant allowlist must not accidentally override a global freeze.
 
-Quyền kích hoạt và quyền mở lại có thể được tách để thao tác chặn diễn ra nhanh trong khi mở lại có điều kiện chặt hơn. Nếu tổ chức yêu cầu phê duyệt hai người hoặc một vai trò chuyên biệt, chuẩn bị cơ chế đó từ trước, không để việc ngăn chặn sự cố phụ thuộc vào một tài khoản hoặc kênh đang bị nghi xâm nhập.
+Activation permissions and reopening permissions can be separated so blocking happens quickly while reopening has stricter conditions. If the organization requires two-person approval or a specialized role, prepare that mechanism in advance rather than letting incident containment depend on an account or channel suspected of compromise.
 
-Audit cần ghi ai đổi, từ phiên bản nào sang phiên bản nào, scope gì, lý do và kết quả áp dụng. Sử dụng cập nhật có điều kiện theo phiên bản kỳ vọng giúp tránh hai người vận hành ghi đè quyết định của nhau. Quyền sửa audit và quyền thay policy cần được giới hạn phù hợp.
+Audits must record who made the change, from which version to which version, what scope, reason, and application result. Using conditional updates based on expected version prevents two operators from overwriting each other's decisions. Permissions to modify audit logs and change policies must be appropriately restricted.
 
-Nếu control plane không đọc được, quyết định về hành động nhạy cảm phải theo cơ chế đã định. Một lease xác nhận policy còn mới có thể có thời hạn; lease hết hạn không được tự chuyển thành `NORMAL`. Chế độ freeze bền vững cũng không được biến mất do restart process, cache bị evict hoặc một rollout đưa cấu hình mặc định cũ trở lại.
+If the control plane is unreadable, decisions for sensitive actions must follow a defined mechanism. A lease confirming policy freshness may have a timeout; an expired lease must not default back to `NORMAL`. Persistent freeze mode must also not disappear due to process restarts, cache evictions, or a rollout restoring an old default configuration.
 
-## 6. Quy trình kích hoạt và xác minh biện pháp chặn
+## 6. Activation sequence and verifying the block
 
-Một trình tự thực hiện ở mức runbook:
+A runbook-level execution sequence:
 
-1. Tạo incident reference và ghi bằng chứng ban đầu, loại quyền có nguy cơ bị lạm dụng.
-2. Chọn scope đủ để chặn các đường liên quan; xác định thao tác nào vẫn được phép để bảo vệ account và điều tra.
-3. Kích hoạt policy bằng kênh quản trị còn tin cậy, có kiểm soát phiên bản.
-4. Đọc lại trạng thái tại nguồn có thẩm quyền, ghi version và thời điểm cập nhật được xác nhận.
-5. Kiểm tra các điểm thực thi, worker và region liên quan; cô lập đường chưa áp dụng được quyết định.
-6. Đối soát request đang chạy, grant cũ và operation có kết quả chưa rõ.
-7. Chạy probe chức năng chứng minh quyền mới không còn được tạo hoặc sử dụng trong scope.
+1. Create an incident reference and record initial evidence and the privilege type at risk of abuse.
+2. Select a scope sufficient to block relevant paths; determine which operations remain permitted for account protection and investigation.
+3. Activate the policy via a still-trusted administrative channel with version control.
+4. Read back state at the authoritative source, recording the version and confirmed update timestamp.
+5. Check relevant enforcement points, workers, and regions; isolate paths that have not applied the decision.
+6. Reconcile in-flight requests, old grants, and operations with unknown outcomes.
+7. Run functional probes proving new privileges are no longer created or used within scope.
 
-Không trì hoãn việc chặn lạm dụng đang tiếp diễn chỉ để thu thập mọi log có thể có. Song song với ngăn chặn, bảo toàn các bằng chứng có nguy cơ mất như phiên bản policy, record operation và dấu vết triển khai. Không cần chép token hoặc mật khẩu thô vào hồ sơ sự cố.
+Do not delay blocking ongoing abuse merely to collect every possible log. In parallel with containment, preserve at-risk evidence such as policy versions, operation records, and deployment traces. There is no need to copy raw tokens or passwords into the incident dossier.
 
-“Lệnh cập nhật cấu hình thành công” chỉ chứng minh control plane nhận lệnh. Nó chưa chứng minh mọi điểm thực thi đã áp dụng. Cần phân biệt acknowledgement của nguồn cấu hình, acknowledgement của từng nhóm thực thi và bằng chứng hành vi ở endpoint hoặc worker.
+"Configuration update command succeeded" only proves the control plane received the command. It does not prove every enforcement point applied it. Distinguish acknowledgment from the configuration source, acknowledgment from each enforcement group, and behavioral evidence at endpoints or workers.
 
-Probe nên dùng fixture tổng hợp, định danh riêng và token kiểm thử được quản lý. Không phát một mutation thử vào account thật chỉ để kiểm tra nút dừng. Đối với queue, cần probe hoặc bằng chứng ở consumer; việc HTTP đã trả bảo trì không chứng minh job nền đã dừng cấp quyền.
+Probes should use synthetic fixtures, dedicated identifiers, and managed test tokens. Do not execute a test mutation on a real account just to verify the kill switch. For queues, probes or evidence at consumers are needed; HTTP returning maintenance does not prove background jobs stopped granting privileges.
 
-## 7. Xử lý request đang chạy và ranh giới có hiệu lực
+## 7. Handling in-flight requests and effective boundaries
 
-Một race đơn giản:
+A simple race:
 
 ```text
-t0  Request A đọc policy NORMAL
-t1  Người vận hành ghi RECOVERY_FROZEN
-t2  Gateway bắt đầu từ chối request mới
-t3  Request A dùng kết quả ở t0 để đổi credential
+t0  Request A reads policy NORMAL
+t1  Operator writes RECOVERY_FROZEN
+t2  Gateway starts rejecting new requests
+t3  Request A uses result from t0 to change credential
 ```
 
-Nếu chỉ kiểm tra đầu request, mutation ở t3 vẫn có thể xảy ra. Thêm một lần đọc policy trước khi gọi repository có thể giảm cửa sổ nhưng vẫn còn race nếu policy thay đổi giữa lần đọc đó với lúc ghi credential.
+If checked only at request start, the mutation at `t3` can still happen. Adding another policy read right before calling the repository narrows the window but still leaves a race if policy changes between that read and the credential write.
 
-[OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#28-system-should-check-each-transaction-execution-and-make-sure-it-has-been-properly-authorized) khuyến nghị có kiểm soát cuối gắn với việc thực thi giao dịch để tránh bỏ qua authorization và lỗi TOCTOU. Áp dụng vào shutdown, việc cho phép recovery cần được phối hợp với ranh giới thực thi thay đổi nhạy cảm.
+[OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#28-system-should-check-each-transaction-execution-and-make-sure-it-has-been-properly-authorized) recommends final controls tied to transaction execution to avoid authorization bypass and TOCTOU flaws. Applied to shutdown, permitting recovery must be coordinated with the execution boundary of sensitive changes.
 
-### Phân biệt các mốc thời gian
+### Distinguishing timeline milestones
 
-| Mốc | Ý nghĩa | Chưa chứng minh |
+| Milestone | Meaning | What is not yet proved |
 | --- | --- | --- |
-| `T_requested` | Người vận hành yêu cầu dừng | Policy đã được lưu |
-| `T_control_committed` | Nguồn control plane xác nhận quyết định | Mọi executor đã áp dụng |
-| `T_enforcers_confirmed` | Các điểm thực thi trong scope đã xác nhận hoặc bị cô lập | Mọi operation cũ đã có kết quả cuối |
-| `T_barrier` | Ranh giới dừng theo contract đã được chứng minh | Các thay đổi trước đó đã được thu hồi hoặc sửa chữa |
+| `T_requested` | Operator requested shutdown | Policy has been persisted |
+| `T_control_committed` | Control plane source confirmed decision | All executors have applied it |
+| `T_enforcers_confirmed` | Enforcement points in scope confirmed or isolated | All old operations have final outcomes |
+| `T_barrier` | Shutdown boundary per contract is proven | Prior changes have been revoked or remediated |
 
-Contract phải nói rõ sau mốc nào không được có thêm mutation được chấp nhận. Không lấy thời gian bấm nút làm bằng chứng tức thời cho hệ thống phân tán. Nếu thiết kế chỉ cung cấp một cửa sổ lan truyền có giới hạn, công bố và đo giới hạn đó; không mô tả nó thành dừng đồng thời tuyệt đối.
+The contract must state after which milestone no further mutations may be accepted. Do not treat button-click time as an instantaneous boundary for a distributed system. If the design only provides a bounded propagation window, publish and measure that bound; do not describe it as an absolute simultaneous stop.
 
-### Một mô hình phối hợp khi policy và mutation cùng database
+### A coordination model when policy and mutation share a database
 
-Có thể xây dựng mô hình đơn giản như sau:
+A simple model can be built as follows:
 
 ```text
-Transaction recovery:
-  Lấy khóa chia sẻ trên các record policy có liên quan
-  Resolve quyết định hiệu lực theo scope và thứ tự khóa cố định
-  Nếu được phép: xác minh quyền, consume và đổi credential
-  Commit rồi mới nhả khóa policy
+Recovery transaction:
+  Acquire shared locks on relevant policy records
+  Resolve effective decision by scope and fixed lock order
+  If allowed: verify privilege, consume, and change credential
+  Commit before releasing policy locks
 
-Transaction freeze:
-  Lấy khóa độc quyền trên record policy cần đóng
-  Chờ các transaction đang giữ khóa tương ứng kết thúc
-  Ghi trạng thái freeze và phiên bản mới
-  Commit quyết định
+Freeze transaction:
+  Acquire exclusive lock on policy records to close
+  Wait for transactions holding corresponding locks to finish
+  Write freeze state and new version
+  Commit decision
 ```
 
-Trong mô hình này, các transaction recovery đã giành quyền thực thi trước có thể hoàn tất trước khi transaction freeze lấy được khóa. Recovery bắt đầu sau quyết định freeze phải đọc trạng thái mới và bị chặn. Khi mọi đường ghi liên quan đều tuân thủ cùng cơ chế, commit của freeze có thể tạo một ranh giới rõ ràng cho các mutation ở chính database đó.
+In this model, recovery transactions that already acquired execution privileges can finish before the freeze transaction acquires the lock. Recoveries starting after the freeze decision must read the new state and be blocked. When all relevant write paths follow the same mechanism, the freeze commit can create a clear boundary for mutations in that database.
 
-Đây là mô hình đồng bộ hóa, không phải hướng dẫn dùng một loại khóa cho mọi database. Nếu có policy toàn cục, tenant và kênh, các record cần được khóa và resolve theo thứ tự thống nhất. Thiếu một hàng policy không được hiểu là cho phép khi thiết kế đòi quyết định tường minh. Giao dịch dài có thể làm lệnh freeze chờ lâu; cần hạn chế tiếp nhận sớm, deadline và phương án cô lập đường thực thi phù hợp.
+This is a synchronization model, not a prescription to use one lock type for all databases. If global, tenant, and channel policies exist, records must be locked and resolved in a consistent order. A missing policy row must not be interpreted as allowed when the design requires an explicit decision. Long transactions can make freeze commands wait; early intake throttling, deadlines, and appropriate path isolation are needed.
 
-### Khi policy ở một dịch vụ khác
+### When policy lives in another service
 
-Một flag đọc qua HTTP không tự nguyên tử với transaction credential ở database khác. Có thể cần cơ chế lease, version hoặc fencing được kiểm tra tại nơi ghi có thẩm quyền. Fencing chỉ có hiệu lực nếu writer thực sự từ chối quyền hoặc phiên bản cũ; đưa `policyVersion` vào token mà không kiểm tra khi ghi chưa tạo ra hàng rào nào.
+A flag read over HTTP is not automatically atomic with a credential transaction in another database. Leases, versions, or fencing checked at the authoritative write point may be needed. Fencing is only effective if the writer actually rejects stale privileges or versions; putting `policyVersion` into a token without checking it on write creates no barrier.
 
-Cache và lease có thể tạo cửa sổ mà một executor còn dùng quyết định cũ. Hết lease phải chặn hành động nhạy cảm theo contract, không tự cấp lease mới từ dữ liệu cũ. Nếu một region mất control plane nhưng vẫn có thể ghi credential bằng policy cache, phải đo cửa sổ đó hoặc cô lập đường ghi trước khi tuyên bố dừng đủ scope.
+Caches and leases can create a window where an executor still uses an old decision. Lease expiry must block sensitive actions per contract rather than renewing a lease from stale data. If a region loses contact with the control plane yet can still write credentials using cached policy, measure that window or isolate the write path before declaring full-scope shutdown.
 
-Không lấy việc gửi thông điệp “stop” vào queue làm bằng chứng rằng mọi message trước hoặc sau nó đã được xử lý đúng thứ tự trên mọi partition. Cần cơ chế kiểm tra ở consumer và ranh giới chấp nhận quyền của tác vụ.
+Do not treat sending a "stop" message to a queue as proof that all messages before or after it were processed in order across all partitions. Checks at the consumer and the task privilege acceptance boundary are required.
 
-### Operation đã commit nhưng người gọi chưa biết
+### Operations committed without caller awareness
 
-Request mất phản hồi có thể đã đổi credential trước khi freeze. Đối soát operation ở nguồn có thẩm quyền và cho xem receipt theo đúng authorization. Không chạy lại mutation để “hoàn tất nốt” chỉ vì client chưa nhận 200.
+A request that lost its response may have already changed the credential before the freeze. Reconcile the operation at the authoritative source and allow viewing receipts under proper authorization. Do not re-run the mutation to "finish it up" just because the client did not receive a 200.
 
-Một receipt thành công trả trong thời gian freeze không tự chứng minh có mutation mới. Cần phân biệt thời điểm trả response, thời điểm chấp nhận quyền và thời điểm commit. Ngược lại, 503 không chứng minh không có mutation nếu server đã ghi trước khi trả lỗi.
+A success receipt returned during freeze does not automatically prove a new mutation occurred. Distinguish response return time, privilege acceptance time, and commit time. Conversely, a 503 does not prove no mutation occurred if the server wrote before returning the error.
 
-## 8. Xử lý token, grant và session đã tồn tại
+## 8. Handling existing tokens, grants, and sessions
 
-Đóng recovery và thu hồi quyền cũ là hai hành động khác nhau. Runbook cần quy định rõ trạng thái nào chỉ tạm ngăn sử dụng, trạng thái nào làm bằng chứng mất hiệu lực vĩnh viễn trong vòng đời của nó.
+Closing recovery and revoking old privileges are two distinct actions. Runbooks must specify which states only pause usage temporarily and which permanently invalidate evidence within its lifecycle.
 
-| Loại quyền | Cách xử lý cần cân nhắc trong scope sự cố |
+| Privilege type | Handling to consider within incident scope |
 | --- | --- |
-| Reset token chưa dùng | Tạm chặn redeem hoặc thu hồi theo thế hệ, account hoặc incident scope |
-| OTP hoặc challenge đang mở | Chặn trao đổi thành quyền; thu hồi challenge nếu không còn đáng tin |
-| Recovery grant đã xác minh | Không cho complete trong scope freeze; đánh giá thu hồi grant liên quan |
-| Recovery session giới hạn | Chặn các endpoint có thể đổi credential hoặc tạo quyền con |
-| Recovery code lưu sẵn | Quyết định theo nguy cơ lộ code hoặc lỗi verifier, không tự vô hiệu toàn bộ khi chưa cần |
-| Full session và refresh token đã cấp | Thu hồi theo bằng chứng chiếm đoạt và policy ứng phó riêng |
-| MFA hoặc passkey do thao tác đáng ngờ thêm vào | Điều tra ownership và vô hiệu credential không còn đáng tin theo quy trình |
+| Unused reset token | Temporarily block redemption or revoke by generation, account, or incident scope |
+| Open OTP or challenge | Block exchange into privilege; revoke challenge if no longer trusted |
+| Verified recovery grant | Disallow completion within frozen scope; evaluate revoking linked grants |
+| Limited recovery session | Block endpoints capable of changing credentials or creating child privileges |
+| Stored recovery codes | Decide based on code exposure risk or verifier bug; do not auto-invalidate all unnecessarily |
+| Issued full sessions and refresh tokens | Revoke per compromise evidence and separate response policy |
+| MFA or passkey added by suspicious action | Investigate ownership and invalidate untrusted credentials per procedure |
 
-Nếu dùng epoch hoặc generation, một token chỉ được chấp nhận khi epoch trong quyền phù hợp với ngưỡng hiện tại của account hoặc scope. Việc tăng epoch phải đến được verifier; claim trong token không tự biết rằng hệ thống đã có ngưỡng mới.
+If using epochs or generations, a token is only accepted when the epoch in the privilege matches the current threshold of the account or scope. Epoch increments must reach verifiers; claims inside a token do not magically know the system has a new threshold.
 
-Một timestamp cutoff cũng cần giải quyết clock skew, nguồn thời gian và việc người phát hành bị nghi có thể tự đặt `issuedAt`. Khi issuer có thể bị xâm nhập, không nên coi timestamp do chính issuer khai báo là bằng chứng duy nhất để phân biệt token an toàn với token bị giả mạo.
+A timestamp cutoff must also address clock skew, time sources, and the risk that a suspected compromised issuer could set `issuedAt` itself. When the issuer may be compromised, issuer-declared timestamps should not be the sole evidence distinguishing safe tokens from forged ones.
 
-Chỉ rotate khóa khi tình huống và thiết kế yêu cầu. Nếu phải dừng tin cậy key cũ, phải kiểm tra verifier, cache key và các loại token cùng dùng key; thay key phát hành mà mọi verifier vẫn chấp nhận key cũ chưa thu hồi được grant đã phát. Không xóa dữ liệu điều tra hoặc làm mất khả năng xác định operation nào đã dùng key nào chỉ để dọn trạng thái.
+Only rotate keys when the situation and design require it. If old keys must stop being trusted, check verifiers, key caches, and all token types sharing the key; rotating the issuing key while verifiers still accept the old key does not revoke already-issued grants. Do not delete investigation data or lose the ability to determine which operation used which key merely to clean up state.
 
-Khi mở lại, một token đã bị thu hồi không được sống lại vì state toàn cục trở về `NORMAL`. Nếu quyết định chỉ tạm pause một tập token còn đáng tin, cần kiểm tra lại thời hạn và policy hiện tại trước khi chấp nhận; thời gian dừng không tự gia hạn token. Với bằng chứng không còn đáng tin, phát hành lại qua luồng đã được sửa và đủ điều kiện xác minh.
+Upon reopening, a revoked token must not come back to life just because global state returns to `NORMAL`. If a decision only temporarily paused a set of still-trusted tokens, re-check expiration and current policy before accepting them; pause duration does not automatically extend token lifetime. For untrusted evidence, re-issue through a fixed flow meeting verification conditions.
 
-### Full session cần quyết định riêng
+### Full sessions require a separate decision
 
-[OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#manual-session-expiration) mô tả việc vô hiệu session cần có tác động phía server; chỉ xóa cookie ở client không đủ. Trong một sự cố recovery, kiểm tra các session hoặc refresh token được cấp từ operation đáng ngờ và những credential mà bên tấn công có thể còn dùng.
+[OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#manual-session-expiration) describes that session invalidation requires server-side effect; merely deleting client cookies is insufficient. In a recovery incident, inspect sessions or refresh tokens issued from suspicious operations and credentials an attacker might still use.
 
-Dừng recovery không tự thu hồi JWT đã cấp cho các verifier xác minh offline. Cần cơ chế thu hồi hoặc cửa sổ chấp nhận theo thiết kế và bằng chứng rằng giới hạn đó được thực thi. Tránh tuyên bố account đã an toàn chỉ vì nút reset không còn hoạt động.
+Stopping recovery does not automatically revoke JWTs issued to offline-verifying verifiers. Revocation mechanisms or acceptance windows per design and proof that those limits are enforced are needed. Avoid declaring an account safe merely because the reset button no longer works.
 
-## 9. Queue, callback và đường hỗ trợ thủ công
+## 9. Queues, callbacks, and manual support paths
 
-Tác vụ đã được tiếp nhận có thể còn nằm trong queue khi hệ thống bị freeze. Cần phân loại tác vụ theo tác động:
+Already-accepted tasks may still sit in queues when the system is frozen. Tasks must be categorized by impact:
 
-| Nhóm tác vụ | Hành vi minh họa trong freeze |
+| Task category | Illustrative behavior during freeze |
 | --- | --- |
-| Cấp grant, đổi credential hoặc thêm authenticator | Không thực thi quyền mới trong scope; giữ trạng thái đủ để đối soát |
-| Gửi lại OTP hoặc link mới | Chặn nếu thuộc scope dừng phát hành |
-| Gửi thông báo bảo mật cho operation đã commit | Có thể tiếp tục qua kênh còn tin cậy |
-| Thu hồi session hoặc credential nguy hiểm | Có thể cần tiếp tục để bảo vệ account |
-| Đọc receipt và xử lý yêu cầu hỗ trợ | Giữ authorization, giới hạn dữ liệu và audit |
+| Issue grant, change credential, or add authenticator | Do not execute new privileges within scope; preserve enough state for reconciliation |
+| Resend OTP or new link | Block if within issuance-paused scope |
+| Send security notice for committed operation | May continue via still-trusted channels |
+| Revoke compromised sessions or credentials | May need to continue to protect accounts |
+| Read receipts and process support requests | Preserve authorization, data minimization, and auditing |
 
-Đừng dừng toàn bộ worker một cách máy móc nếu việc đó làm mất cả đường thu hồi session đang bị chiếm. Ngược lại, một consumer “chỉ xử lý backlog” vẫn có thể đổi mật khẩu bằng grant cũ; nó phải tuân thủ policy tại thời điểm thực thi.
+Do not mechanically stop all workers if doing so disables the path revoking compromised sessions. Conversely, a "backlog-only" consumer can still change passwords using old grants; it must enforce policy at execution time.
 
-Có thể đánh dấu công việc bị giữ vì incident hoặc đưa vào vùng cách ly có kiểm soát. Không xóa hàng loạt queue để chứng minh không còn request, vì thao tác đó có thể làm mất bằng chứng, receipt hoặc công việc bảo mật bắt buộc. Cách lưu giữ và quyền truy cập phải phù hợp với dữ liệu thực tế, đặc biệt khi payload có thông tin nhạy cảm.
+Held jobs can be flagged due to the incident or moved to controlled quarantine. Do not bulk-delete queues to prove no requests remain, as that can destroy evidence, receipts, or mandatory security work. Storage and access controls must match the actual data, especially when payloads contain sensitive information.
 
-Callback đến muộn không được tự chuyển flow từ trạng thái đã bị thu hồi sang được phép hoàn tất. Duplicate callback và retry của provider cũng cần bị ràng buộc với operation hoặc flow, thay vì tạo thêm grant sau khi dừng.
+Late callbacks must not automatically transition a flow from a revoked state back to allowed completion. Duplicate callbacks and provider retries must also be bound to the operation or flow rather than creating additional grants after shutdown.
 
-Với recovery thủ công, công cụ hỗ trợ phải kiểm tra cùng policy hoặc một cơ chế ngoại lệ đã được thiết kế riêng. Ngoại lệ không thể chỉ là nút “bỏ qua MFA” dành cho nhân viên. Một quy trình khẩn cấp được chuẩn bị trước cần có người đủ quyền, bằng chứng danh tính phù hợp, scope hẹp, hạn chế thời gian và operation có audit; nó không tự động được mở chỉ vì self-service bị đóng.
+For manual recovery, support tools must check the same policy or a separately designed exception mechanism. Exceptions cannot simply be a "bypass MFA" button for staff. A pre-prepared emergency process needs authorized personnel, appropriate identity evidence, narrow scope, time bounds, and audited operations; it must not open automatically merely because self-service is closed.
 
-Kênh hỗ trợ thay thế cần xác minh thông báo sự cố và đường liên hệ từ nguồn tin cậy. Một địa chỉ email hoặc số điện thoại mới xuất hiện trong request của người tự xưng là chủ account không được coi là kênh an toàn chỉ vì recovery đang gặp sự cố.
+Alternative support channels need to verify incident notices and contact paths from trusted sources. A new email address or phone number appearing in a request from someone claiming to be the account owner must not be treated as a safe channel just because recovery is experiencing an incident.
 
-## 10. Java minh họa quyết định policy tại một điểm kiểm tra
+## 10. Java illustration of policy decision at a check point
 
-Đoạn mã Java 17 sau chỉ biểu diễn quyết định theo **policy hiệu lực đã được resolve**. Nó không tải policy, không xác minh người dùng và không tạo cơ chế đồng bộ với transaction. Các phần đó phải được thực hiện ở hạ tầng và service có thẩm quyền.
+The following Java 17 snippet only represents a decision based on an **already-resolved effective policy**. It does not load policy, verify users, or synchronize with transactions. Those parts must be implemented in infrastructure and authoritative services.
 
 ```java
 import java.util.Objects;
@@ -299,110 +299,110 @@ final class EmergencyRecoveryPolicy {
 }
 ```
 
-`trustedAndFresh` phải được xác định từ kênh policy tin cậy và semantics về freshness đã thiết kế; không nhận từ request của client. `allowedDuringReopen` được resolve sau khi xét scope và các policy có độ ưu tiên cao hơn. Một whitelist cục bộ không có quyền ghi đè freeze đang áp dụng ở tầng khác.
+`trustedAndFresh` must be determined from a trusted policy channel and designed freshness semantics; never accept it from client requests. `allowedDuringReopen` is resolved after considering scope and higher-precedence policies. A local allowlist has no authority to override a freeze applied at another layer.
 
-Kết quả `policyAllows=true` chỉ cho phép tiếp tục các kiểm tra nghiệp vụ. Nó không chứng minh token hợp lệ, đúng account, đủ điều kiện MFA, còn thời hạn hay chưa dùng. Tương tự, `READ_RECEIPT` vẫn phải xác minh người gọi được xem đúng operation; đoạn mã không công khai receipt.
+`policyAllows=true` only permits proceeding to business checks. It does not prove a token is valid, matches the account, meets MFA conditions, is unexpired, or is unused. Similarly, `READ_RECEIPT` still requires verifying the caller is authorized to view that specific operation; the snippet does not make receipts public.
 
-`policyVersion` trong kết quả giúp quan sát quyết định. Để nó ngăn race, phiên bản hoặc quyền tương ứng phải được phối hợp với điểm ghi theo một cơ chế có thẩm quyền; không chỉ log version rồi tiếp tục ghi credential bằng snapshot cũ.
+`policyVersion` in the result aids decision observability. For it to prevent races, the version or corresponding privilege must be coordinated with the write point via an authoritative mechanism; do not merely log the version and continue writing credentials with a stale snapshot.
 
-Trong ví dụ, `ISSUANCE_PAUSED` vẫn cho các hành động khác đi qua bước policy. Đây là chủ ý để cho thấy nó khác `RECOVERY_FROZEN`. Khi sản phẩm có thêm hành động như thay recovery address, phê duyệt thủ công hoặc đăng ký passkey theo nhiều bước, cần ánh xạ đủ hành động và mặc định xử lý trường hợp chưa được mô hình hóa một cách rõ ràng.
+In the example, `ISSUANCE_PAUSED` still allows other actions past the policy check. This is intentional to show how it differs from `RECOVERY_FROZEN`. When a product adds actions such as changing recovery addresses, manual approvals, or multi-step passkey registration, all actions must be mapped and unmodeled cases must default safely and explicitly.
 
-## 11. Thông báo và bảo toàn khả năng hỗ trợ
+## 11. Communication and preserving support capability
 
-Người dùng bị mất phương thức xác thực thường ở trạng thái dễ chấp nhận một hướng dẫn khẩn cấp. Thông báo shutdown cần hướng họ tới nguồn hỗ trợ đáng tin cậy, không tạo thêm cơ hội phishing.
+Users who have lost authentication methods are often primed to follow urgent instructions. Shutdown notices must direct them to trusted support sources without creating new phishing opportunities.
 
-Thông báo công khai minh họa:
+Illustrative public notice:
 
-> Một số thao tác khôi phục tài khoản đang tạm ngừng. Bạn có thể theo dõi thông tin trên trang trạng thái chính thức hoặc dùng kênh hỗ trợ đã công bố. Nhân viên hỗ trợ không yêu cầu bạn gửi mật khẩu, OTP hoặc recovery code qua cuộc trò chuyện.
+> Some account recovery operations are temporarily unavailable. You can follow updates on our official status page or use published support channels. Support staff will never ask you to send passwords, OTPs, or recovery codes via chat.
 
-Nội dung thực tế phải đúng phạm vi: không nói mọi recovery ngừng nếu chỉ một kênh bị ảnh hưởng, và không hứa “không có tài khoản nào bị tác động” khi điều tra chưa đủ bằng chứng. Không đưa chi tiết khai thác, danh sách account, trạng thái MFA hoặc cách vượt hàng rào vào response công khai.
+Actual content must match scope: do not say all recovery is down if only one channel is affected, and do not promise "no accounts were impacted" before investigation has sufficient evidence. Do not put exploitation details, account lists, MFA statuses, or bypass instructions into public responses.
 
-Endpoint chưa xác thực vẫn cần giữ policy chống enumeration. Một account có thật và một định danh không tồn tại không nên tạo dấu hiệu khác nhau vượt phần disclosure đã được chấp nhận chỉ vì nhánh thứ nhất đi tới service đang freeze. Với người đã được phép xem operation của mình, có thể cung cấp thông tin phù hợp để phân biệt đã hoàn tất, đang đối soát hoặc phải bắt đầu lại.
+Unauthenticated endpoints must still preserve anti-enumeration policies. A real account and a nonexistent identifier must not produce differing signals beyond accepted disclosure merely because the first branch reaches a frozen service. For users authorized to view their own operation, appropriate status can distinguish completed, under reconciliation, or restart required.
 
-Không thông báo reset thành công chỉ vì yêu cầu đã được ghi nhận trước freeze. Nếu operation đã commit nhưng response bị mất, hướng dẫn kiểm tra kết quả cần dựa trên receipt đã được đối soát. Không khuyến khích bấm gửi lại liên tục hoặc tự chuyển sang một kênh mới chưa được xác minh.
+Do not report a reset succeeded merely because the request was logged before the freeze. If an operation committed but the response was lost, status instructions should rely on reconciled receipts. Do not encourage repeated resends or self-switching to an unverified new channel.
 
-Các thông báo bảo mật cho thay đổi thực sự đã xảy ra có thể cần tiếp tục qua kênh còn tin cậy. Nếu chính kênh thông báo bị nghi xâm nhập, chọn phương án liên lạc theo quy trình sự cố thay vì gửi thêm link recovery qua cùng kênh đó.
+Security notices for changes that actually occurred may need to continue over still-trusted channels. If the notification channel itself is suspected compromised, choose communication paths per incident procedure rather than sending more recovery links over that same channel.
 
-Nhóm hỗ trợ cần một hướng dẫn thống nhất: phạm vi đang dừng, hành động nào được phép, cách chuyển cấp và dữ liệu nào được thu thập. Không yêu cầu người dùng gửi ảnh chứa recovery code hoặc trích nguyên link reset vào ticket. Gắn incident reference và account reference nội bộ để liên kết vụ việc mà hạn chế sao chép secret.
+Support teams need unified guidance: which scope is paused, which actions are allowed, escalation paths, and what data to collect. Do not ask users to send screenshots containing recovery codes or paste raw reset links into tickets. Attach internal incident and account references to link cases while minimizing secret copying.
 
-## 12. Kiểm chứng shutdown bằng hành vi thực tế
+## 12. Verifying shutdown through actual behavior
 
-Một bộ kiểm chứng nên đi qua điểm thực thi có thẩm quyền, không chỉ kiểm tra giá trị flag trong dashboard.
+A verification suite should exercise authoritative enforcement points rather than merely checking dashboard flag values.
 
-| ID | Kịch bản | Bằng chứng cần đạt |
+| ID | Scenario | Required evidence |
 | --- | --- | --- |
-| S01 | Start và resend trong scope bị dừng phát hành | Không có bằng chứng mới được cấp hoặc gửi ngoài contract |
-| S02 | Dùng token đã cấp trước freeze | Không đổi credential hoặc cấp grant khi policy freeze có hiệu lực |
-| S03 | Hoàn tất bằng recovery session đã mở | Không tạo mutation hoặc quyền con ngoài quyết định hiện tại |
-| S04 | Request đọc `NORMAL`, dừng tại barrier rồi kích hoạt freeze | Kết quả tuân thủ ranh giới transaction đã định, không có mutation bị bỏ sót |
-| S05 | Message hoặc callback đến sau freeze | Consumer không dùng quyền cũ để tiếp tục flow |
-| S06 | API cũ và công cụ hỗ trợ | Cùng tuân thủ scope hoặc ngoại lệ được thiết kế tường minh |
-| S07 | Một region hoặc instance không nhận được policy mới | Hành động nhạy cảm bị chặn theo lease hoặc đường thực thi được cô lập |
-| S08 | Control plane không truy cập được | Không dùng mặc định `NORMAL` để cấp quyền |
-| S09 | Restart process hoặc evict cache trong freeze | Freeze vẫn có hiệu lực, không phát hành lại quyền |
-| S10 | Triển khai hoặc rollback phiên bản ứng dụng | Không đưa quyết định ứng phó về cấu hình cũ ngoài ý muốn |
-| S11 | Scope không bị ảnh hưởng | Hành vi đúng policy riêng, không bị mở rộng hay thu hẹp quyền bất ngờ |
-| S12 | Mở lại giới hạn rồi thử token đã thu hồi | Token vẫn không hợp lệ, quyền cũ không sống lại |
-| S13 | Tra cứu receipt của operation trước freeze | Chỉ người đủ quyền xem được, không phát sinh mutation mới |
-| S14 | Tác vụ thu hồi session đang được thực hiện | Không bị lệnh dừng recovery vô tình làm ngừng bảo vệ account |
+| S01 | Start and resend within issuance-paused scope | No new evidence issued or sent outside contract |
+| S02 | Use token issued before freeze | No credential change or grant issuance while freeze policy is effective |
+| S03 | Complete using already-open recovery session | No mutations or child privileges created outside current decision |
+| S04 | Request reads `NORMAL`, pauses at barrier, then freeze activates | Result obeys defined transaction boundary; no missed mutations |
+| S05 | Message or callback arrives after freeze | Consumer does not use old privileges to continue flow |
+| S06 | Legacy APIs and support tools | Consistently enforce scope or explicitly designed exceptions |
+| S07 | One region or instance fails to receive new policy | Sensitive actions blocked by lease or execution path isolated |
+| S08 | Control plane unreachable | Does not default to `NORMAL` to issue privileges |
+| S09 | Process restart or cache eviction during freeze | Freeze remains effective; no re-issuance of privileges |
+| S10 | Application deployment or rollback | Does not unintentionally revert response decision to old config |
+| S11 | Unaffected scope | Behaves per its own policy without unexpected privilege expansion or narrowing |
+| S12 | Limited reopen followed by testing revoked token | Token remains invalid; old privileges do not revive |
+| S13 | Look up receipt of pre-freeze operation | Only authorized caller can view; no new mutations generated |
+| S14 | In-flight session revocation task | Not accidentally halted from protecting accounts by recovery shutdown |
 
-Trong S04, cần tạo lịch xen kẽ có kiểm soát. Nếu request đã commit trước ranh giới mà contract cho phép, đó không phải lỗi của cơ chế freeze; cần tiếp tục điều tra và xử lý tác động của operation đó. Nếu mutation được chấp nhận sau ranh giới đã cam kết, đó là bằng chứng hàng rào chưa bao phủ đường thực thi.
+In S04, controlled interleaving should be constructed. If a request committed before the boundary as permitted by contract, that is not a freeze mechanism bug; the operation's impact must still be investigated and remediated. If a mutation is accepted after the committed boundary, that is evidence the barrier does not cover that execution path.
 
-Một test gửi request đồng thời từ client chưa bảo đảm nó chạm đúng thời điểm race. Có thể dùng hook kiểm thử ở ranh giới kiểm tra policy, consume hoặc commit, rồi đối chiếu với operation journal. Hook chỉ dùng trong hạ tầng kiểm thử, không tạo API bỏ qua policy cho sản phẩm.
+Sending concurrent requests from a client does not guarantee hitting the exact race window. Test hooks can be used at policy check, consume, or commit boundaries, reconciled against the operation journal. Hooks belong strictly in test infrastructure; never create policy-bypass APIs in production.
 
-Oracle nên có credential version, grant state, số operation commit, số authenticator hoặc session mới và phiên bản quyết định policy liên quan. HTTP status, số email hoặc số access log không đủ để thay các đại lượng này.
+Oracles should include credential versions, grant states, committed operation counts, new authenticators or sessions, and relevant policy decision versions. HTTP statuses, email counts, or access log counts are insufficient substitutes for these quantities.
 
-Để kiểm tra token hoặc grant cũ, dùng fixture đại diện cho các trạng thái: chưa dùng, đã dùng, đã hết hạn, bị thu hồi và đang có operation chưa rõ kết quả. Một token đã hết hạn bị từ chối không chứng minh một token còn hạn cũng bị freeze đúng cách.
+To test old tokens or grants, use fixtures representing states: unused, used, expired, revoked, and in-flight with unknown outcome. Rejecting an already-expired token does not prove an unexpired token is properly frozen.
 
-Không lấy số mutation bằng 0 trong một khoảng thời gian không có traffic làm bằng chứng chặn hiệu quả. Cần biết probe hoặc request đại diện đã tới các điểm thực thi liên quan. Nếu log bị thiếu hoặc một executor chưa quan sát được, ghi rõ phần chưa xác minh và giữ biện pháp cô lập tương ứng.
+Do not treat zero mutations during a period with no traffic as proof of effective blocking. Probes or representative requests must be known to have reached relevant enforcement points. If logs are missing or an executor is unobservable, record the unverified portion and maintain corresponding isolation.
 
-### Các chỉ số cần đặt tên rõ
+### Metrics needing clear names
 
-| Chỉ số | Ý nghĩa minh họa |
+| Metric | Illustrative meaning |
 | --- | --- |
-| Thời gian chấp nhận lệnh dừng | Từ `T_requested` đến `T_control_committed` |
-| Thời gian bao phủ thực thi | Từ yêu cầu dừng đến xác nhận executor hoặc cô lập đường còn hở |
-| Số mutation sau ranh giới cam kết | Phát hiện thay đổi mới trái contract shutdown |
-| Số operation chưa xác định | Công việc cần đối soát trước khi kết luận tác động |
-| Số token hoặc session bị thu hồi đã xác minh | Quyền cũ thực sự không còn được chấp nhận theo scope |
-| Tác động người dùng hợp lệ | Đo số lần bị chặn và khả năng tiếp cận hỗ trợ an toàn |
+| Shutdown command acceptance time | From `T_requested` to `T_control_committed` |
+| Enforcement coverage time | From shutdown request to executor confirmation or isolation of exposed paths |
+| Post-boundary mutation count | Detects new changes violating shutdown contract |
+| Unknown-outcome operation count | Work requiring reconciliation before concluding impact |
+| Verified revoked tokens or sessions | Old privileges are genuinely no longer accepted within scope |
+| Legitimate user impact | Measures blocked attempts and access to safe support |
 
-Giữ incident reference, policy version và operation reference trong log hoặc trace được kiểm soát. Tránh dùng email, token hoặc mọi operation ID làm metric label có cardinality không giới hạn. Một audit event nói “shutdown requested” không được gộp chung với “shutdown enforced”.
+Keep incident references, policy versions, and operation references in controlled logs or traces. Avoid using emails, tokens, or arbitrary operation IDs as unbounded-cardinality metric labels. An audit event saying "shutdown requested" must not be conflated with "shutdown enforced."
 
-## 13. Điều kiện mở lại và bảo toàn quyết định thu hồi
+## 13. Reopening criteria and preserving revocation decisions
 
-Mở lại là một thay đổi quyền cần có gate cụ thể. Giảm alert hoặc hết thời gian review chưa chứng minh đường khai thác đã được loại bỏ.
+Reopening is a privilege change requiring concrete gates. Decreasing alerts or an expiring review timer does not prove the exploited path has been eliminated.
 
-Một gate phục hồi có thể yêu cầu:
+A recovery gate may require:
 
-- Đã xác định phạm vi đủ để đánh giá nguyên nhân và các đường bị ảnh hưởng; phần chưa chắc chắn vẫn có biện pháp kiểm soát.
-- Lỗi xác minh hoặc đường vượt policy đã được sửa hoặc được chặn bằng biện pháp tạm thời có thể kiểm chứng.
-- Các operation chưa rõ kết quả đã được đối soát hoặc được giữ ở trạng thái không thể tự cấp quyền mới.
-- Bằng chứng, grant, authenticator hoặc session bị đánh giá không còn đáng tin đã được xử lý theo scope.
-- Probe và kiểm thử race, replay, queue, support flow đạt tiêu chí liên quan.
-- Có người chịu trách nhiệm quyết định mở lại, phạm vi theo dõi và điều kiện quay về freeze.
+- Scope sufficiently determined to evaluate root cause and affected paths; uncertain areas remain controlled.
+- Verification flaw or policy bypass fixed or blocked by verifiable temporary controls.
+- Unknown-outcome operations reconciled or held in a state unable to auto-grant new privileges.
+- Evidence, grants, authenticators, or sessions assessed as untrusted handled per scope.
+- Probes and tests for races, replay, queues, and support flows pass relevant criteria.
+- Accountable owner for the reopening decision, monitoring scope, and return-to-freeze triggers.
 
-Việc một account đã đổi password không tự chứng minh account đó sạch. Cần xem các thay đổi recovery address, MFA, passkey và session có thể đã bị thêm trong cửa sổ sự cố. Không tự hoàn nguyên toàn bộ account về một snapshot cũ: snapshot có thể chứa thông tin đã bị thay hợp lệ hoặc credential đã được xác định không còn an toàn.
+An account having changed its password does not by itself prove the account is clean. Changes to recovery addresses, MFA, passkeys, and sessions that may have been added during the incident window must be checked. Do not automatically revert an entire account to an old snapshot: the snapshot might contain legitimately changed info or credentials known to be unsafe.
 
-### Mở lại theo scope đã kiểm chứng
+### Reopening by verified scope
 
-`LIMITED_REOPEN` có thể áp dụng cho một loại recovery hoặc nhóm tenant đã đủ điều kiện, sau đó mở rộng khi có bằng chứng. Không mở một giai đoạn cuối như complete mà bỏ qua việc grant hiện có còn đáng tin hay không. Quyền mới cần được cấp qua đường xác minh đã khôi phục và policy hiện tại.
+`LIMITED_REOPEN` may apply to an eligible recovery type or tenant group, then expand as evidence warrants. Do not open a final stage like completion without checking whether existing grants remain trustworthy. New privileges should be issued via restored verification paths and current policy.
 
-Các scope đang freeze ở tầng cao hơn vẫn có hiệu lực cho tới khi được thay đổi đúng quyền. Khi cập nhật allowlist, đọc lại quyết định hiệu lực tại service; việc một record tenant đã đổi không chứng minh policy toàn cục đã cho phép.
+Scopes frozen at higher layers remain effective until modified with proper authorization. When updating allowlists, read back the effective decision at the service; a changed tenant record does not prove global policy allows it.
 
-Giữ lại epoch hoặc dấu thu hồi đã được áp dụng trong sự cố. Chuyển mode về `NORMAL` không được hạ `minimumAcceptedRecoveryEpoch`, xóa dấu consume hoặc khôi phục grant bị thu hồi. Nếu có một hành động phục hồi quyền đặc biệt, nó cần được coi là một thay đổi riêng có lý do và xác minh phù hợp.
+Retain epochs or revocation markers applied during the incident. Returning mode to `NORMAL` must not lower `minimumAcceptedRecoveryEpoch`, clear consumption marks, or restore revoked grants. If any exceptional privilege restoration occurs, it must be treated as a separate change with justification and appropriate verification.
 
-### Rollback ứng dụng không rollback quyết định sự cố
+### Application rollback does not roll back incident decisions
 
-Rollback code có thể đưa trở lại một implementation không hiểu trạng thái freeze mới hoặc một cấu hình mặc định cho phép recovery. Cần kiểm tra khả năng tương thích của policy, dữ liệu thu hồi và phiên bản triển khai trước khi coi rollback là biện pháp an toàn.
+Code rollback can reintroduce an implementation unaware of new freeze states or a default config permitting recovery. Verify compatibility of policies, revocation data, and deployment versions before treating rollback as safe.
 
-Khi phải khôi phục database từ backup, cũng cần xem backup có cũ hơn quyết định thu hồi hoặc operation đã hoàn tất không. Không để dữ liệu phục hồi làm token đã dùng hoạt động lại hoặc làm mất record incident đang chặn quyền. Cách đối soát và khôi phục các quyết định đó phải thuộc kế hoạch lưu bền và phục hồi, không chỉ là câu lệnh bật dịch vụ.
+When restoring a database from backup, also check whether the backup predates revocation decisions or completed operations. Do not let restored data reactivate used tokens or drop incident records blocking privileges. Reconciling and restoring such decisions must belong to durability and recovery plans, not just a service-start command.
 
-Sau mỗi lần mở rộng phạm vi, chạy probe chức năng và quan sát mutation, replay rejection, session và workload hỗ trợ. Nếu phát hiện đường cấp quyền trái kỳ vọng, quay về freeze theo quy trình đã chuẩn bị. Không cần đợi tất cả chỉ số khả dụng xấu đi mới xử lý một bằng chứng vượt quyền rõ ràng.
+After each scope expansion, run functional probes and observe mutations, replay rejections, sessions, and support workloads. If an unexpected privilege-granting path appears, return to freeze per prepared procedure. Do not wait for all availability metrics to degrade before acting on clear privilege-bypass evidence.
 
-## 14. Mẫu handoff sự cố có thể kiểm chứng
+## 14. Verifiable incident handoff template
 
-Mẫu dưới là **dữ liệu giả định**, minh họa cách ghi trạng thái ứng phó; không phải kết quả thao tác trên hệ thống thật:
+The template below is **synthetic data**, illustrating how to record response state; it is not output from a real system:
 
 ```yaml
 exampleOnly: true
@@ -434,32 +434,32 @@ reopen:
   nextAction: evaluate-remediation-and-recovery-gates
 ```
 
-Một handoff thực tế cần dẫn tới bằng chứng đã che secret: bản readback policy, danh sách điểm thực thi theo scope, trace probe và operation liên quan. Không cần dán toàn bộ hồ sơ account hay bearer token vào nội dung bàn giao.
+An actual handoff should reference secret-redacted evidence: policy readbacks, scoped enforcement point lists, probe traces, and relevant operations. Full account dossiers or bearer tokens need not be pasted into the handoff body.
 
-Nếu còn executor chưa xác minh, phải ghi nó và cách cô lập thay vì chỉ liệt kê các nơi đã PASS. Nếu còn operation chưa rõ kết quả, chỉ rõ người hoặc hệ thống chịu trách nhiệm đối soát; không tự coi chúng là rollback.
+If unverified executors remain, list them and their isolation method rather than listing only PASSed ones. If operations with unknown outcomes remain, assign the person or system responsible for reconciliation; do not assume they rolled back.
 
-Tách kết luận “đã ngăn cấp quyền mới trong scope” khỏi “đã xử lý hết tác động của sự cố” và “đã đủ điều kiện mở lại”. Ba kết luận này có thể đạt vào các thời điểm khác nhau và cần các bằng chứng khác nhau.
+Separate the conclusions "new privilege issuance blocked in scope," "incident impact fully remediated," and "ready to reopen." These three conclusions may be reached at different times and require different evidence.
 
-## 15. Các tình huống tự kiểm tra
+## 15. Self-check scenarios
 
-**Tình huống 1:** Đã ẩn form quên mật khẩu và chặn `/recovery/start`, nhưng link cũ vẫn complete được MFA reset. Có thể báo đã emergency shutdown toàn bộ recovery không?
+**Scenario 1:** The forgot-password form was hidden and `/recovery/start` blocked, yet old links can still complete MFA resets. Can full emergency recovery shutdown be reported?
 
-Không. Biện pháp hiện tại mới chặn một phần tiếp nhận hoặc phát hành. Cần kiểm tra endpoint sử dụng grant, recovery session, API cũ, worker và các đường hỗ trợ có thể thực thi cùng quyền.
+No. Current measures only block part of intake or issuance. One must check grant-consumption endpoints, recovery sessions, legacy APIs, workers, and support paths capable of executing the same privileges.
 
-**Tình huống 2:** Config service báo cập nhật thành công, một region mất mạng với config service vẫn dùng cache `NORMAL`. Điều gì còn thiếu?
+**Scenario 2:** The config service reports update success, while one region lost connectivity to the config service and still uses a cached `NORMAL` state. What is missing?
 
-Chưa có bằng chứng policy đã được thực thi đủ scope. Cần freshness hoặc lease có semantics rõ ràng, cơ chế kiểm tra ở nơi ghi và biện pháp cô lập executor chưa áp dụng được quyết định. Không thể lấy acknowledgement của nguồn cấu hình làm acknowledgement của mọi verifier.
+There is no proof policy was enforced across full scope. Clear freshness or lease semantics, checks at write points, and isolation for executors that have not applied the decision are needed. Configuration source acknowledgment cannot substitute for acknowledgment by all verifiers.
 
-**Tình huống 3:** Request trả receipt thành công sau khi freeze, nhưng operation đã commit trước ranh giới dừng. Đây có chắc là hàng rào bị vượt không?
+**Scenario 3:** A request returns a success receipt after the freeze, but the operation committed before the shutdown boundary. Was the barrier definitely bypassed?
 
-Không. Cần đối chiếu thời điểm commit và quyết định quyền với contract. Trả lại receipt đúng quyền không phải mutation mới. Tuy vậy, operation trước ranh giới vẫn cần được đánh giá tác động nếu nó thuộc cửa sổ sự cố.
+No. Commit time and privilege decision must be reconciled against the contract. Returning an authorized receipt is not a new mutation. However, pre-boundary operations must still have their impact evaluated if they fall within the incident window.
 
-**Tình huống 4:** Mở lại bằng cách khôi phục policy version cũ và epoch cũ vì đó là cấu hình trước sự cố. Có vấn đề gì?
+**Scenario 4:** Reopening by restoring the old policy version and old epoch because that was the pre-incident configuration. What is the problem?
 
-Cách làm đó có thể làm sống lại grant hoặc token đã bị thu hồi. Mở lại cần một quyết định mới giữ các dấu thu hồi còn hiệu lực, thay vì hoàn tác toàn bộ trạng thái bảo mật về thời điểm trước khi phát hiện sự cố.
+That approach can revive revoked grants or tokens. Reopening requires a new decision keeping revocation markers effective, rather than reverting all security state to before incident detection.
 
-**Tình huống 5:** Nhân viên hỗ trợ được cho phép bỏ MFA vì người dùng không thể self-service trong lúc freeze. Đây có phải đường dự phòng đủ an toàn không?
+**Scenario 5:** Support staff are allowed to bypass MFA because users cannot self-serve during freeze. Is this a sufficiently safe fallback path?
 
-Chưa đủ. Đường dự phòng phải có quy trình xác minh và quyền vận hành được thiết kế trước, scope rõ ràng và audit theo operation. Nếu việc đóng self-service chỉ chuyển khai thác sang công cụ hỗ trợ, mục tiêu ngăn chặn chưa đạt.
+Insufficient. Fallback paths must have pre-designed verification procedures and operational permissions, clear scope, and per-operation auditing. If closing self-service merely shifts exploitation to support tools, the containment goal has not been met.
 
-Emergency recovery shutdown có hiệu lực khi quyết định dừng chạm tới nơi tạo và sử dụng quyền, các operation đang chạy được đối soát, quyền cũ được xử lý có căn cứ và việc mở lại không xóa bỏ kết quả ngăn chặn đã đạt. Đó là những thuộc tính cần được chuẩn bị và kiểm chứng trước khi một sự cố thực tế buộc hệ thống phải dùng tới nút dừng.
+Emergency recovery shutdown is effective when the stop decision reaches where privileges are created and used, in-flight operations are reconciled, old privileges are handled on a sound basis, and reopening does not erase containment results already achieved. Those are properties that must be prepared and verified before a real incident forces the system to pull the kill switch.

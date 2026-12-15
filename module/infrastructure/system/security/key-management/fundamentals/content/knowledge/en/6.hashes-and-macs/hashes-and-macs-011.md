@@ -1,164 +1,164 @@
-# Preimage resistance: tính kháng tìm ảnh ngược của hàm băm mật mã
+# Preimage resistance: one-way inversion resistance of cryptographic hash functions
 
-> **Chương:** Hash và MAC  
+> **Chapter:** Hashes and MACs  
 > **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS
 
-**Preimage resistance (tính kháng tìm ảnh ngược)** là thuộc tính của một **hàm băm mật mã** khiến việc tìm được một đầu vào phù hợp từ **giá trị băm đã biết** trở nên khó khả thi về mặt tính toán. Đây là một trong những nền tảng để xây dựng hệ thống kiểm tra tính toàn vẹn, hàm dẫn xuất khóa, mã xác thực thông điệp và chữ ký số. Tuy nhiên, thuộc tính này thường bị hiểu sai thành “có hash thì không bao giờ tìm được dữ liệu gốc”, hoặc “dùng SHA-256 là đủ an toàn cho mật khẩu”.
+**Preimage resistance** is the property of a **cryptographic hash function** that makes finding a matching input from a **known hash value** computationally infeasible. It is one of the foundations for building integrity verification systems, key derivation functions, message authentication codes, and digital signatures. However, this property is often misunderstood as "having a hash means the original data can never be found," or "using SHA-256 is secure enough for passwords."
 
-Trong module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, hiểu preimage resistance giúp phân biệt **hàm băm không cần khóa** với **MAC sử dụng khóa bí mật**, từ đó quản lý đúng vòng đời khóa của HMAC, KMS/HSM, chữ ký số và envelope encryption. Việc quản lý khóa an toàn từ **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy** phải đi cùng lựa chọn thuật toán và mô hình đe dọa đúng.
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, understanding preimage resistance helps distinguish **unkeyed hash functions** from **secret-keyed MACs**, enabling proper management of the key lifecycle across HMAC, KMS/HSM, digital signatures, and envelope encryption. Secure key management from **generation → provisioning → storage → usage → rotation → revocation → destruction** must accompany the right algorithm choices and threat model.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa chính xác **preimage**, **second preimage** và **collision resistance**; phân biệt mục tiêu của kẻ tấn công trong từng trường hợp.
-- Giải thích độ khó tấn công tổng quát đối với hàm băm \(n\) bit và ảnh hưởng của việc cắt ngắn digest.
-- Phân biệt **khả năng chống tìm ảnh ngược của thuật toán** với **độ khó đoán của đầu vào** như mã PIN, mật khẩu và token.
-- Chỉ ra vì sao hash thuần không tự cung cấp **xác thực**, **bảo mật dữ liệu** hoặc **chống phát lại**.
-- Sử dụng SHA-256 và HMAC-SHA-256 trong Java 17 ở mức minh họa; nhận biết giới hạn bảo mật của code.
-- Liên hệ việc bảo vệ **HMAC key, KDF, KMS/HSM, digital signature** và quản lý quyền/kiểm toán với preimage resistance.
+- Define **preimage**, **second-preimage**, and **collision resistance** accurately; distinguish the attacker's goal in each case.
+- Explain generic attack difficulty for an \(n\)-bit hash function and the impact of digest truncation.
+- Distinguish an **algorithm's preimage resistance** from the **predictability of inputs** such as PINs, passwords, and tokens.
+- Explain why a plain hash does not automatically provide **authentication**, **data confidentiality**, or **replay protection**.
+- Use SHA-256 and HMAC-SHA-256 in Java 17 at an illustrative level; recognize the security limits of the code.
+- Connect the protection of **HMAC keys, KDFs, digital signatures**, KMS/HSM, and permission/audit management with preimage resistance.
 
-## 1. Định nghĩa toán học và trực giác
+## 1. Mathematical definition and intuition
 
-Một hàm băm mật mã nhận đầu vào có độ dài thay đổi và trả về digest độ dài cố định. Với một hàm có đầu ra \(n\) bit:
+A cryptographic hash function accepts variable-length input and returns a fixed-length digest. For a function with an \(n\)-bit output:
 
 \[
 H:\{0,1\}^{*}\rightarrow\{0,1\}^{n}
 \]
 
-Ví dụ, SHA-256 trả về **256 bit (32 byte)** bất kể đầu vào là một chuỗi ngắn hay một tệp lớn trong giới hạn hỗ trợ của thuật toán.
+For example, SHA-256 returns **256 bits (32 bytes)** whether the input is a short string or a large file within the algorithm's supported limits.
 
-**Bài toán preimage:** biết **digest đích \(y\)**, tìm một thông điệp \(m\) bất kỳ sao cho:
+**The preimage problem:** given a **target digest \(y\)**, find any message \(m\) such that:
 
 \[
 H(m)=y.
 \]
 
-Một hàm băm được gọi là **preimage-resistant** khi kẻ tấn công với tài nguyên khả thi không tìm được một \(m\) như vậy với xác suất thành công đáng kể trong mô hình an ninh tương ứng.
+A hash function is called **preimage-resistant** when an attacker with feasible resources cannot find such an \(m\) with non-negligible probability of success under the corresponding security model.
 
-Hai chi tiết rất quan trọng:
+Two very important details:
 
-1. Người tấn công chỉ cần tìm **một đầu vào bất kỳ** cho cùng digest, không nhất thiết khôi phục chính xác bản gốc đã được băm.
-2. Vì miền đầu vào lớn hơn miền đầu ra, nhiều đầu vào **về nguyên tắc có thể có cùng digest**; hàm băm không phải phép mã hóa có khóa để đảo ngược một cách đơn trị.
+1. The attacker only needs to find **any input** yielding the same digest, not necessarily recover the exact original input that was hashed.
+2. Because the input domain is larger than the output domain, many inputs **can in principle share the same digest**; a hash function is not keyed encryption that inverts uniquely.
 
-### 1.1. Ví dụ trực quan
+### 1.1. Intuitive example
 
-Giả sử một hệ thống công bố:
+Suppose a system publishes:
 
 ```text
 message = "approve-invoice-2026"
 digest  = SHA-256(message)
 
-Kẻ tấn công chỉ biết digest.
-Mục tiêu preimage: tìm messageCandidate bất kỳ sao cho
+Attacker knows only the digest.
+Preimage goal: find any messageCandidate such that
 SHA-256(messageCandidate) == digest.
 ```
 
-Với thông điệp được chọn ngẫu nhiên, đủ entropy và hàm băm mạnh, không có cách tổng quát khả thi để dựng đầu vào từ digest. Nhưng nếu thông điệp thuộc **một danh sách nhỏ có thể đoán**, kẻ tấn công chỉ cần **thử các phần tử trong danh sách**, băm từng phần tử và so sánh với digest đã biết. Điều này không phá thuật toán SHA-256.
+With a randomly chosen, high-entropy message and a strong hash function, there is no feasible generic way to reconstruct an input from the digest. However, if the message comes from **a small guessable list**, an attacker simply **tries items in the list**, hashes each, and compares against the known digest. This does not break the SHA-256 algorithm.
 
-## 2. Phân biệt ba thuộc tính bảo mật của hàm băm
+## 2. Distinguishing three security properties of hash functions
 
-Ba bài toán có vẻ giống nhau nhưng mục tiêu khác nhau. Với \(H\) là hàm băm mật mã:
+Three seemingly similar problems have different goals. Let \(H\) be a cryptographic hash function:
 
-| Thuộc tính | Kẻ tấn công được cho biết hoặc được chọn gì? | Mục tiêu |
+| Property | What is the attacker given or allowed to choose? | Goal |
 |---|---|---|
-| **Preimage resistance** | Một digest đích \(y\) | Tìm **bất kỳ** \(m\) sao cho \(H(m)=y\) |
-| **Second-preimage resistance** | Một thông điệp \(m_1\) **đã cố định** | Tìm \(m_2\ne m_1\) sao cho \(H(m_2)=H(m_1)\) |
-| **Collision resistance** | Được tự chọn **cả hai thông điệp** | Tìm \(m_1\ne m_2\) sao cho \(H(m_1)=H(m_2)\) |
+| **Preimage resistance** | A target digest \(y\) | Find **any** \(m\) such that \(H(m)=y\) |
+| **Second-preimage resistance** | A **fixed** message \(m_1\) | Find \(m_2\ne m_1\) such that \(H(m_2)=H(m_1)\) |
+| **Collision resistance** | Freedom to choose **both messages** | Find \(m_1\ne m_2\) such that \(H(m_1)=H(m_2)\) |
 
-### 2.1. Tại sao thứ tự này quan trọng?
+### 2.1. Why does this ordering matter?
 
-**Preimage:** giả sử người kiểm tra có một digest đích cố định; attacker muốn tìm dữ liệu tương ứng.
+**Preimage:** suppose the verifier holds a fixed target digest; the attacker wants to find corresponding data.
 
-**Second preimage:** có bản tài liệu hợp lệ và digest của nó; attacker muốn tạo bản tài liệu khác nhưng vẫn có cùng digest.
+**Second preimage:** given a valid document and its digest; the attacker wants to craft a different document that still shares that same digest.
 
-**Collision:** attacker chủ động dựng hai bản tài liệu khác nhau có cùng digest, có thể yêu cầu hệ thống ký hoặc tin bản lành rồi thay bằng bản độc hại. Vì người tấn công được chọn cả hai phía, bài toán collision trong mô hình tổng quát thường dễ hơn rất nhiều so với preimage.
+**Collision:** the attacker proactively builds two distinct documents with the same digest, potentially getting the system to sign or trust the benign one and then swapping in the malicious one. Because the attacker chooses both sides, the collision problem in the generic model is typically far easier than preimage.
 
 ```mermaid
 flowchart TD
-    Y["Digest y cố định"] --> PRE["Preimage: tìm m sao cho H(m)=y"]
-    M1["m1 đã cố định"] --> SEC["Second preimage: tìm m2 khác m1 và H(m2)=H(m1)"]
-    FREE["Được chọn m1 và m2"] --> COL["Collision: tìm hai thông điệp khác nhau cùng digest"]
+    Y["Fixed digest y"] --> PRE["Preimage: find m such that H(m)=y"]
+    M1["Fixed m1"] --> SEC["Second preimage: find m2 != m1 and H(m2)=H(m1)"]
+    FREE["Free to pick m1 and m2"] --> COL["Collision: find two distinct messages with same digest"]
 ```
 
-Không suy luận rằng một thuật toán có **tấn công collision** thì mặc nhiên đã có **tấn công preimage** cùng độ phức tạp. Ví dụ, các kết quả tấn công collision thực tế vào SHA-1 là lý do quan trọng khiến SHA-1 không phù hợp cho nhiều ứng dụng chữ ký mới; điều đó không đồng nghĩa mọi digest SHA-1 có thể bị đảo ngược dễ dàng. Đối với thiết kế mới, nên chọn họ hash hiện đại phù hợp như SHA-256/SHA-384/SHA-512 hoặc SHA-3 theo chuẩn và yêu cầu hệ thống.
+Do not infer that an algorithm with a **collision attack** automatically has a **preimage attack** of the same complexity. For example, practical collision attacks on SHA-1 are a major reason SHA-1 is unsuitable for many new signature applications; that does not mean every SHA-1 digest can be easily inverted. For new designs, choose suitable modern hash families such as SHA-256/SHA-384/SHA-512 or SHA-3 per standards and system requirements.
 
-## 3. Độ khó tấn công: vì sao kích thước digest quan trọng?
+## 3. Attack difficulty: why does digest size matter?
 
-Với một hàm băm lý tưởng có digest \(n\) bit, đầu ra phân bố phù hợp và mục tiêu được chọn theo mô hình tổng quát, các mốc thường dùng là:
+For an ideal hash function with an \(n\)-bit digest, well-distributed outputs, and targets chosen under the generic model, standard benchmarks are:
 
-| Loại tấn công tổng quát | Công sức kỳ vọng theo bậc độ lớn | Đối với digest 256 bit |
+| Generic attack type | Expected work order of magnitude | For 256-bit digest |
 |---|---|---|
-| **Preimage** | \(O(2^n)\) lần thử | Cỡ \(2^{256}\) |
-| **Second preimage** | \(O(2^n)\) trong trường hợp tổng quát thông thường | Cỡ \(2^{256}\) |
-| **Collision** (birthday attack) | \(O(2^{n/2})\) | Cỡ \(2^{128}\) |
+| **Preimage** | \(O(2^n)\) trials | Around \(2^{256}\) |
+| **Second preimage** | \(O(2^n)\) in normal generic cases | Around \(2^{256}\) |
+| **Collision** (birthday attack) | \(O(2^{n/2})\) | Around \(2^{128}\) |
 
-Đây là **mốc lý thuyết/độ phức tạp tổng quát**, không phải lời hứa tốc độ thực tế hay bảo đảm tuyệt đối cho mọi độ dài thông điệp, cấu trúc thuật toán và biến thể tấn công. Một số họ hash có các trường hợp tấn công second-preimage đặc biệt khi thông điệp cực dài hoặc điều kiện phân tích khác với mô hình lý tưởng.
+These are **theoretical/generic complexity benchmarks**, not promises of real-world speed or absolute guarantees across all message lengths, algorithm structures, and attack variants. Some hash families have special second-preimage cases for extremely long messages or analytical conditions differing from the ideal model.
 
-### 3.1. Minh họa chênh lệch preimage và collision
+### 3.1. Illustrating the gap between preimage and collision
 
-- **Preimage**: cần khớp **một đích cụ thể** trong khoảng \(2^n\) giá trị đầu ra.
-- **Collision**: được thử nhiều thông điệp và chỉ cần **hai đầu ra bất kỳ trùng nhau**. Theo hiệu ứng sinh nhật, có thể xuất hiện sau khoảng \(2^{n/2}\) mẫu.
+- **Preimage**: must match **one specific target** out of \(2^n\) possible outputs.
+- **Collision**: can test many messages and only needs **any two outputs to match**. Due to the birthday effect, this can occur after roughly \(2^{n/2}\) samples.
 
-Do đó với SHA-256, không nên nói “256 bit nghĩa là mọi tính chất đều có mức an toàn 256 bit”: **độ bền chống collision tổng quát** tương ứng với mức khoảng **128 bit**, còn **preimage** trong mô hình lý tưởng có mức khoảng **256 bit**.
+Therefore, for SHA-256, do not say "256 bits means every property has 256-bit security": **generic collision resistance** corresponds to roughly **128 bits**, whereas **preimage** in the ideal model is roughly **256 bits**.
 
-### 3.2. Cắt ngắn digest làm thay đổi mức an toàn
+### 3.2. Truncating digests changes security levels
 
-Ví dụ một ứng dụng chỉ lưu **64 bit đầu tiên** của SHA-256 để làm mã đối chiếu:
+Suppose an application stores only the **first 64 bits** of SHA-256 as a matching code:
 
 \[
 H_{64}(m)=\operatorname{Truncate}_{64}(\operatorname{SHA256}(m)).
 \]
 
-Khi đánh giá đầu ra 64 bit đã bị cắt ngắn, mốc tổng quát là **preimage khoảng \(2^{64}\)** và **collision khoảng \(2^{32}\)**, chứ không còn mức của digest 256 bit đầy đủ. Đối với MAC bị cắt ngắn, việc đoán tag còn phải xét số lần thử, giới hạn truy vấn, chính sách từ chối và thiết kế cụ thể.
+When evaluating the truncated 64-bit output, generic benchmarks are **preimage around \(2^{64}\)** and **collision around \(2^{32}\)**, rather than the full 256-bit digest level. For truncated MACs, tag guessing also depends on trial counts, query limits, rejection policies, and specific designs.
 
-Không lấy một vài byte digest SHA-256 rồi mặc định tất cả mục tiêu bảo mật đều giữ nguyên độ mạnh của SHA-256.
+Never take a few bytes of a SHA-256 digest and assume every security goal retains SHA-256's full strength.
 
-## 4. Preimage resistance không có nghĩa đầu vào khó đoán
+## 4. Preimage resistance does not mean inputs are hard to guess
 
-Đây là điểm thường gây sai sót lớn nhất khi lưu thông tin xác thực.
+This is the single largest source of errors when storing authentication data.
 
-**SHA-256 có thể chống tìm preimage rất mạnh trong mô hình tổng quát**, nhưng nếu đầu vào là một **mã PIN bốn chữ số**, attacker chỉ phải kiểm tra tối đa **10.000 khả năng**. Họ không cần tìm lỗ hổng toán học của SHA-256.
+**SHA-256 may strongly resist generic preimage attacks**, yet if the input is a **4-digit PIN**, an attacker only has to check at most **10,000 possibilities**. They do not need any mathematical flaw in SHA-256.
 
-Ví dụ:
+Example:
 
 ```text
-Hệ thống lưu: SHA-256("0427")
-Attacker có digest đã lưu.
+System stores: SHA-256("0427")
+Attacker obtains stored digest.
 
 for pin in "0000" .. "9999":
     if SHA-256(pin) == storedDigest:
-        print("Tìm được ứng viên:", pin)
+        print("Found candidate:", pin)
         break
 
-=> Mọi khả năng của miền 10.000 PIN đều có thể kiểm tra nhanh.
+=> Every possibility in the 10,000-PIN space can be checked rapidly.
 ```
 
-Một hash không làm tăng entropy vốn có của đầu vào. Nếu đầu vào được chọn từ bộ từ điển nhỏ, tên thông dụng, mẫu có thể đoán hoặc mật khẩu yếu, việc thử lần lượt vẫn khả thi.
+A hash does not increase the inherent entropy of its input. If inputs come from a small dictionary, common names, predictable patterns, or weak passwords, sequential guessing remains feasible.
 
-### 4.1. Ba tầng cần phân biệt
+### 4.1. Three layers to distinguish
 
-| Tầng bảo mật | Câu hỏi | Biện pháp |
+| Security layer | Question | Control |
 |---|---|---|
-| **Độ mạnh của hash** | Có thể tìm preimage tổng quát nhanh hơn brute force nhiều không? | Thuật toán mật mã hiện đại, kích thước digest thích hợp |
-| **Entropy của đầu vào** | Attacker có thể đoán từ một tập nhỏ không? | Mật khẩu đủ mạnh, secret/token từ CSPRNG và chính sách cấp phát |
-| **Chi phí cho mỗi lần đoán** | Nếu lấy được digest, attacker có thể thử hàng tỷ ứng viên mỗi giây không? | Password hashing/KDF được thiết kế chuyên biệt, salt và tham số chi phí phù hợp |
+| **Hash strength** | Can generic preimages be found much faster than brute force? | Modern cryptographic algorithm, adequate digest size |
+| **Input entropy** | Can an attacker guess from a small set? | Strong passwords, secrets/tokens from CSPRNG, and provisioning policy |
+| **Cost per guess** | If digests leak, can an attacker test billions of candidates per second? | Dedicated password hashing/KDF, salts, and proper cost parameters |
 
-**Hash một token ngẫu nhiên 256 bit** để lưu giá trị kiểm tra thường có tính chất khác rất xa việc **hash một mật khẩu do người dùng chọn**. Token đủ entropy có thể khiến việc đoán preimage bất khả thi; mật khẩu yếu không được “tự tăng entropy” bằng SHA-256.
+**Hashing a random 256-bit token** to store a verification value behaves very differently from **hashing a user-chosen password**. High-entropy tokens make preimage guessing infeasible; weak passwords do not "gain entropy" from SHA-256.
 
-## 5. Password hashing: vì sao không dùng SHA-256 thuần?
+## 5. Password hashing: why not use plain SHA-256?
 
-Với mật khẩu do người dùng chọn, đối thủ có thể đánh cắp cơ sở dữ liệu chứa digest rồi thử các ứng viên **ngoại tuyến** mà không chịu rate limit đăng nhập. SHA-256 được thiết kế chạy nhanh, vì vậy không phải lựa chọn thích hợp để lưu mật khẩu.
+For user-chosen passwords, adversaries can steal the digest database and test candidates **offline** without hitting login rate limits. SHA-256 is engineered to run fast, making it inappropriate for password storage.
 
-Nên dùng hàm **password hashing** chuyên dụng, chẳng hạn **Argon2id** với tham số bộ nhớ, thời gian và độ song song được lựa chọn theo môi trường, hoặc thuật toán/chế độ được hệ sinh thái và chính sách phù hợp chấp nhận (ví dụ scrypt, bcrypt, PBKDF2 với tham số an toàn).
+Use a dedicated **password hashing** function, such as **Argon2id** with memory, time, and parallelism parameters chosen for the environment, or an ecosystem- and policy-approved algorithm/mode (e.g., scrypt, bcrypt, PBKDF2 with safe parameters).
 
-Quy trình khái niệm:
+Conceptual flow:
 
 ```text
-Đăng ký:
-    salt = CSPRNG.randomSalt()             // Salt riêng từng mật khẩu
+Registration:
+    salt = CSPRNG.randomSalt()             // Unique salt per password
     verifier = Argon2id(password, salt, costParameters)
     database.save(salt, costParameters, verifier)
 
-Đăng nhập:
+Login:
     stored = database.load(userId)
     candidate = Argon2id(passwordInput,
                          stored.salt,
@@ -166,42 +166,42 @@ Quy trình khái niệm:
     accept = constantTimeCompare(candidate, stored.verifier)
 ```
 
-**Salt** thường được lưu công khai cùng verifier. Salt riêng từng mật khẩu làm giảm hiệu quả precomputation/rainbow table và tránh việc các mật khẩu giống nhau có cùng verifier khi thông số như nhau. Salt **không thay thế** chi phí của password hashing, cũng không cần giữ bí mật như key. **Pepper**, nếu có, là một **secret toàn hệ thống** cần được quản lý trong secrets manager/KMS/HSM theo cách triển khai cụ thể, tách khỏi cơ sở dữ liệu lưu verifier.
+**Salts** are typically stored publicly alongside the verifier. Per-password salts undermine precomputation/rainbow tables and prevent identical passwords from producing identical verifiers when parameters match. Salts **do not replace** password hashing cost, nor need to stay secret like keys. A **pepper**, if used, is a **system-wide secret** managed in a secrets manager/KMS/HSM per deployment architecture, separate from the verifier database.
 
-Không đưa password plaintext vào log, không tự tạo biến thể “SHA-256 lặp vài lần” nếu đã có thư viện password hashing chuẩn. Tham số chi phí phải được đo theo năng lực máy và nâng cấp khi cần, đồng thời có cơ chế giới hạn thử đăng nhập trực tuyến.
+Never put plaintext passwords in logs, and never invent "iterated SHA-256 a few times" when standard password hashing libraries exist. Cost parameters must be benchmarked on real hardware and upgraded as needed, paired with online login attempt limits.
 
-### 5.1. Preimage resistance không bảo vệ dữ liệu gốc khỏi đoán bằng từ điển
+### 5.1. Preimage resistance does not protect source data from dictionary guessing
 
-Ngay cả khi một digest không đảo ngược được bằng phép toán, attacker vẫn có thể **đoán đầu vào rồi băm so sánh**. Đây là lý do cần đặt câu hỏi “đầu vào có bao nhiêu entropy?” trước khi tuyên bố việc công bố digest là an toàn.
+Even when a digest cannot be mathematically inverted, attackers can **guess inputs and hash to compare**. That is why you must ask "how much entropy does the input have?" before claiming publishing a digest is safe.
 
-Một email, số điện thoại hoặc mã khách hàng dễ đoán cũng có thể bị xác định bằng so sánh hash với danh sách ứng viên. Hash các định danh nhạy cảm **không tự biến chúng thành dữ liệu ẩn danh**; cần phân tích khả năng liên kết/re-identification và mô hình truy cập.
+An email address, phone number, or predictable customer code can also be identified by comparing hashes against candidate lists. Hashing sensitive identifiers **does not automatically make them anonymous data**; linkability/re-identification and access models must be analyzed.
 
-## 6. Hash không phải mã hóa, MAC hay chữ ký số
+## 6. Hashes are not encryption, MACs, or digital signatures
 
-| Cơ chế | Có dùng key bí mật không? | Mục tiêu chính | Điều nó không tự bảo đảm |
+| Mechanism | Uses a secret key? | Primary goal | What it does not guarantee on its own |
 |---|---|---|---|
-| **SHA-256/SHA-3 hash** | Không | Digest để so sánh/phát hiện khác biệt, nền tảng cho xây dựng mật mã | Không cho tính xác thực nguồn, không mã hóa nội dung |
-| **AES-GCM** | Có, khóa đối xứng | Bí mật và toàn vẹn/xác thực dữ liệu dưới khóa đã chia sẻ | Không tự chứng minh danh tính người gửi trong hệ nhiều bên biết key; không tự chống replay |
-| **HMAC-SHA-256** | Có, khóa bí mật HMAC | Xác thực thông điệp/toàn vẹn với các bên cùng chia sẻ key | Không tạo chữ ký công khai/không chối bỏ; không mã hóa nội dung |
-| **Chữ ký số** (Ed25519, RSA-PSS, ECDSA) | Private key để ký, public key để xác minh | Xác thực và toàn vẹn có thể kiểm tra bằng public key tin cậy | Không tự bảo mật plaintext; trust và quy trình cấp key/certificate vẫn cần |
+| **SHA-256/SHA-3 hash** | No | Digest for comparison/change detection, cryptographic building block | Does not provide origin authentication, does not encrypt content |
+| **AES-GCM** | Yes, symmetric key | Confidentiality and integrity/authentication under a shared key | Does not prove individual sender identity across multiple key holders; does not stop replay |
+| **HMAC-SHA-256** | Yes, secret HMAC key | Message authentication/integrity among key holders | Does not create public signatures/non-repudiation; does not encrypt content |
+| **Digital signature** (Ed25519, RSA-PSS, ECDSA) | Private key to sign, public key to verify | Authentication and integrity verifiable with a trusted public key | Does not keep plaintext confidential; trust and key/cert lifecycle still required |
 
-**Hash không phải encryption:** không có “decrypt SHA-256”. Khi dữ liệu cần khôi phục nội dung, phải dùng **mã hóa** với khóa và metadata phù hợp. Khi cần kiểm tra một đối tượng có bị bên thứ ba sửa không, chỉ so sánh hash lấy từ **cùng một kho không đáng tin** thường không đủ: attacker có thể thay cả dữ liệu lẫn digest.
+**Hashing is not encryption:** there is no "decrypt SHA-256." When original content must be recovered, use **encryption** with proper keys and metadata. When verifying whether a third party modified an object, comparing against a hash fetched from **the same untrusted store** is usually insufficient: an attacker can alter both data and digest.
 
-Ví dụ tải một tệp và một chuỗi SHA-256 từ **cùng máy chủ đã bị chiếm**: nếu attacker sửa được cả tệp và chuỗi hash, bước đối chiếu vẫn cho kết quả khớp. Digest cần được phân phối qua **kênh tin cậy** hoặc được **ký/MAC** theo thiết kế an toàn nếu mục tiêu là chống sửa đổi có chủ đích.
+For example, downloading a file and a SHA-256 string from **the same compromised server**: if the attacker modifies both the file and the hash string, comparison still passes. Digests must be delivered via a **trusted channel** or **signed/MACed** in a secure design when defending against intentional tampering.
 
-## 7. Quan hệ giữa preimage, second preimage và chữ ký số
+## 7. Relationship between preimage, second-preimage, and digital signatures
 
-Trong nhiều cơ chế chữ ký, thông điệp được băm trước hoặc được thuật toán ký xử lý nội bộ bằng hàm băm. Một hệ thống ký tài liệu phải quan tâm nhiều thuộc tính của hàm băm, chứ không chỉ preimage resistance:
+In many signature mechanisms, messages are hashed beforehand or processed internally with a hash function by the signature algorithm. Document signing systems must care about multiple hash properties, not only preimage resistance:
 
-- **Second-preimage resistance** giúp ngăn việc thay một tài liệu đã biết bằng tài liệu khác có cùng digest.
-- **Collision resistance** giúp ngăn attacker chủ động tạo hai tài liệu có cùng digest trước khi lấy được chữ ký cho một tài liệu.
-- **Preimage resistance** có vai trò trong những cấu trúc mật mã nhất định và không tự suy ra tính an toàn của toàn bộ chữ ký.
+- **Second-preimage resistance** helps prevent replacing a known document with another document sharing the same digest.
+- **Collision resistance** helps prevent attackers from proactively crafting two documents with the same digest before obtaining a signature on one.
+- **Preimage resistance** plays a role in certain cryptographic constructions and does not by itself imply security of the whole signature.
 
-**Chữ ký số còn cần thuật toán ký an toàn, key đúng mục đích, public key gắn với danh tính đáng tin và kiểm tra đầy đủ định dạng/thông điệp.** Không thể kết luận “SHA-256 chống preimage nên giao thức ký an toàn” nếu bỏ qua collision, scheme ký, key management hoặc khả năng tráo public key.
+**Digital signatures also require secure signature algorithms, purpose-bound keys, public keys bound to trusted identities, and complete format/message checks.** You cannot conclude "SHA-256 resists preimages, so the signing protocol is safe" while ignoring collisions, signing schemes, key management, or public-key substitution.
 
-## 8. Ví dụ Java 17: SHA-256 và bài toán kiểm tra digest
+## 8. Java 17 example: SHA-256 and digest checking
 
-Trong Java 17, `MessageDigest` cung cấp hàm băm; **SHA-256 là hàm không có khóa**:
+In Java 17, `MessageDigest` provides hash functions; **SHA-256 is unkeyed**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -222,9 +222,9 @@ public final class Sha256Demo {
 }
 ```
 
-Code chỉ chứng minh cách **tính digest**. Không thể suy luận dữ liệu đầu vào “không đoán được” chỉ từ việc digest dài 256 bit. Khi cần đối chiếu hai digest bí mật hoặc MAC, chọn hàm so sánh có đặc tính thời gian phù hợp; với SHA-256 của file công khai, việc so sánh byte theo kiểu thông thường còn tùy mô hình đe dọa.
+The code only shows how to **compute a digest**. You cannot infer input "unguessability" solely from a 256-bit digest length. When comparing two secret digests or MACs, select a comparison function with appropriate timing characteristics; for public file SHA-256 values, normal byte comparisons depend on the threat model.
 
-### 8.1. Minh họa sự khác nhau giữa preimage và thử từ điển
+### 8.1. Illustrating the difference between preimage and dictionary guessing
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -238,13 +238,13 @@ public final class SmallSearchSpaceDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Mục tiêu minh họa: một PIN 4 chữ số rất ít entropy.
+        // Demo target: a very low-entropy 4-digit PIN.
         byte[] target = hash("0427");
 
         for (int candidate = 0; candidate < 10_000; candidate++) {
             String guess = String.format(Locale.ROOT, "%04d", candidate);
             if (MessageDigest.isEqual(target, hash(guess))) {
-                System.out.println("Tim duoc ung vien: " + guess);
+                System.out.println("Found candidate: " + guess);
                 break;
             }
         }
@@ -252,48 +252,48 @@ public final class SmallSearchSpaceDemo {
 }
 ```
 
-Ví dụ dùng dữ liệu giả, minh họa **miền ứng viên quá nhỏ**, không phải tấn công phá SHA-256. Không áp dụng cách lưu `SHA-256(password)` cho mật khẩu thật; dùng password hashing chuẩn như Argon2id/PBKDF2 có tham số phù hợp.
+This example uses fake data to illustrate a **tiny candidate domain**, not an attack breaking SHA-256. Never store `SHA-256(password)` for real passwords; use standard password hashing such as Argon2id/PBKDF2 with proper parameters.
 
-## 9. Preimage resistance và HMAC liên quan như thế nào?
+## 9. How do preimage resistance and HMAC relate?
 
-**HMAC** (*hash-based message authentication code*) là cách xây dựng **MAC có khóa bí mật** dựa trên một hàm băm mật mã. Ví dụ, **HMAC-SHA-256** dùng SHA-256 bên trong nhưng mục tiêu chính của nó là tạo một **authentication tag** mà bên không biết khóa rất khó giả mạo.
+**HMAC** (*hash-based message authentication code*) is a way to construct a **secret-keyed MAC** from a cryptographic hash function. For example, **HMAC-SHA-256** uses SHA-256 internally, yet its primary goal is generating an **authentication tag** that parties lacking the key cannot easily forge.
 
-Khác với hash thuần:
+Unlike a plain hash:
 
 ```text
 Hash:
-  digest = SHA-256(message)          // Bất kỳ ai đều tính được
+  digest = SHA-256(message)          // Anyone can compute
 
 HMAC:
-  tag    = HMAC-SHA256(key, message)  // Cần biết khóa bí mật
+  tag    = HMAC-SHA256(key, message) // Requires knowing the secret key
   valid  = verifyHmac(key, message, tag)
 ```
 
-Ngay cả khi message và tag đều công khai, đối thủ không được có khả năng tạo tag hợp lệ cho **một message mới** với xác suất đáng kể nếu HMAC được cấu hình đúng và khóa vẫn bí mật.
+Even when the message and tag are public, an adversary should not be able to forge a valid tag for **a new message** with significant probability if HMAC is properly configured and the key stays secret.
 
-### 9.1. Preimage resistance không đồng nghĩa MAC unforgeability
+### 9.1. Preimage resistance does not equal MAC unforgeability
 
-Đây là điểm phân biệt quan trọng:
+This is an essential distinction:
 
-| Tính chất | Đối tượng | Câu hỏi bảo mật |
+| Property | Subject | Security question |
 |---|---|---|
-| **Preimage resistance** | Hàm băm không khóa \(H\) | Biết \(y\), có tìm được \(m\) sao cho \(H(m)=y\) không? |
-| **MAC unforgeability** | Cơ chế MAC với khóa \(K\) | Không biết \(K\), có tạo được tag được chấp nhận cho message mới không? |
-| **Key recovery resistance** | Cơ chế dùng khóa | Từ các message/tag đã biết, có tìm được \(K\) hoặc đủ thông tin để làm giả không? |
+| **Preimage resistance** | Unkeyed hash function \(H\) | Given \(y\), can one find \(m\) such that \(H(m)=y\)? |
+| **MAC unforgeability** | MAC mechanism with key \(K\) | Without knowing \(K\), can one create an accepted tag for a new message? |
+| **Key recovery resistance** | Keyed mechanism | From known messages/tags, can one recover \(K\) or enough information to forge? |
 
-Preimage resistance của SHA-256 **không tự chứng minh** mọi công thức gắn thêm khóa sẽ trở thành MAC an toàn. Ví dụ cấu trúc tự chế `SHA-256(secretKey || message)` chịu rủi ro **length-extension** trong những điều kiện sử dụng phù hợp với cấu trúc Merkle–Damgård của SHA-256: kẻ tấn công có thể mở rộng một thông điệp được MAC theo dạng này và tính giá trị tương ứng mà không cần biết khóa, nếu giao thức xử lý thông điệp mở rộng theo cách có thể khai thác.
+SHA-256's preimage resistance **does not prove** that every formula prepending a key becomes a safe MAC. For example, the homemade construction `SHA-256(secretKey || message)` suffers **length-extension** risks under conditions matching SHA-256's Merkle–Damgård structure: an attacker can extend a MACed message of this form and compute the corresponding value without knowing the key if the protocol handles extended messages exploitably.
 
-**HMAC-SHA-256** được thiết kế chuẩn để tránh kiểu vấn đề đó và có phân tích bảo mật riêng. Dùng HMAC chuẩn hoặc MAC tích hợp trong AEAD thay vì tự tạo công thức kiểu `hash(key + message)`.
+**HMAC-SHA-256** is standardized to avoid such issues and has its own security analysis. Use standard HMAC or AEAD-integrated MACs instead of inventing formulas like `hash(key + message)`.
 
-### 9.2. HMAC không mã hóa và không tạo chữ ký số công khai
+### 9.2. HMAC does not encrypt and does not create public digital signatures
 
-Message được MAC vẫn có thể ở dạng plaintext. HMAC chỉ giúp bên biết cùng khóa kiểm tra **tính toàn vẹn và tính xác thực theo khóa chia sẻ**. Vì bên kiểm tra cũng nắm khóa, họ có thể tự tạo tag hợp lệ: HMAC **không tạo bằng chứng chữ ký có thể xác minh độc lập bằng public key** như Ed25519, ECDSA hoặc RSA-PSS.
+A MACed message can still be plaintext. HMAC only helps parties knowing the same key verify **integrity and shared-key authenticity**. Because verifiers also hold the key, they could generate valid tags themselves: HMAC **does not provide signature proof independently verifiable via public keys** like Ed25519, ECDSA, or RSA-PSS.
 
-Nếu nhiều đối tác đều phải tự xác minh webhook, một khóa HMAC chia sẻ với nhiều nơi làm tăng rủi ro lộ. Có thể dùng **khóa HMAC riêng theo đối tác** hoặc chữ ký số với public key phân phối an toàn khi mô hình phù hợp.
+If multiple partners must verify webhooks independently, sharing one HMAC key across many places increases exposure risk. Use **per-partner HMAC keys** or digital signatures with securely distributed public keys when the model fits.
 
-## 10. Ví dụ Java 17: HMAC-SHA-256 và kiểm tra tag
+## 10. Java 17 example: HMAC-SHA-256 and tag verification
 
-Ví dụ dưới cho thấy sự khác biệt giữa **SHA-256 ai cũng tính được** và **HMAC cần khóa bí mật**. Khóa HMAC được sinh bằng CSPRNG và code dùng `Mac` có sẵn trong JCA:
+The example below highlights the difference between **SHA-256 that anyone can compute** and **HMAC requiring a secret key**. The HMAC key is generated via CSPRNG and the code uses `Mac` built into JCA:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -314,14 +314,14 @@ public final class HmacSha256Demo {
     }
 
     public static void main(String[] args) throws Exception {
-        byte[] key = new byte[32]; // 256-bit HMAC key cho demo
+        byte[] key = new byte[32]; // 256-bit HMAC key for demo
         new SecureRandom().nextBytes(key);
 
         byte[] message = "webhook:v1|order=42|paid=true"
                 .getBytes(StandardCharsets.UTF_8);
         byte[] tag = calculateTag(key, message);
 
-        // Bên xác minh dùng cùng khóa bí mật.
+        // Verifier uses the same secret key.
         byte[] expectedTag = calculateTag(key, message);
         boolean valid = MessageDigest.isEqual(tag, expectedTag);
 
@@ -331,138 +331,138 @@ public final class HmacSha256Demo {
         boolean tamperedAccepted =
                 MessageDigest.isEqual(tag, changedTag);
 
-        System.out.println("Tag hợp lệ: " + valid);
-        System.out.println("Tag cũ chấp nhận dữ liệu sửa: "
+        System.out.println("Tag valid: " + valid);
+        System.out.println("Old tag accepts modified data: "
                 + tamperedAccepted);
 
-        // Có thể ghi đè mảng ứng dụng nắm giữ, nhưng provider
-        // vẫn có thể giữ bản sao key trong bộ nhớ.
+        // Can overwrite app-held array, though provider may still
+        // hold copies of the key in memory.
         Arrays.fill(key, (byte) 0);
     }
 }
 ```
 
-Kết quả dự kiến: tag ứng với message ban đầu được chấp nhận; tag đó **không hợp lệ** cho message đã sửa với xác suất rất cao.
+Expected result: the tag for the original message is accepted; that tag is **invalid** for the modified message with overwhelming probability.
 
-**Giới hạn và lưu ý khi triển khai:**
+**Implementation limits and notes:**
 
-1. Bên phát và bên xác minh phải dùng **cùng byte của message**, cùng chuẩn encoding, thuật toán, key version và tag length. JSON được serialize khác thứ tự field có thể sinh tag khác dù nghiệp vụ xem là cùng đối tượng.
-2. `MessageDigest.isEqual` giúp giảm một số rủi ro so sánh theo thời gian; vẫn cần kiểm tra độ dài/tag format và thiết kế chống timing ở cả ứng dụng.
-3. Demo **không có chống phát lại**. Attacker gửi lại nguyên message và tag hợp lệ vẫn có thể qua kiểm tra MAC. Với webhook thực tế, cần **timestamp, nonce/message ID, TTL, trạng thái đã xử lý** và kiểm tra chúng ở verifier; ràng buộc các trường đó vào nội dung được MAC.
-4. Khóa HMAC dài hạn cần key ID, phân quyền, rotation và lưu trữ phù hợp. Không hard-code key hoặc để key trong log, source repository, container image.
-5. `Mac` không nên được chia sẻ vô điều kiện giữa nhiều thread như đối tượng bất biến; tạo instance cho từng thao tác hoặc dùng cơ chế thread-safety phù hợp. Code chỉ là minh họa, không phải framework xác thực production.
-6. Việc ghi đè một mảng `byte[]` không cam kết xóa tất cả bản sao key bên trong provider/JVM. Giảm thời gian giữ key và số bản sao càng nhiều càng tốt.
+1. Issuer and verifier must use the **exact same message bytes**, encoding standard, algorithm, key version, and tag length. JSON serialized with different field orders produces a different tag even if business logic treats them as identical objects.
+2. `MessageDigest.isEqual` reduces certain timing-comparison risks; still validate tag length/format and design anti-timing protections application-wide.
+3. This demo **has no replay protection**. An attacker resending the intact valid message and tag still passes MAC verification. For real webhooks, enforce **timestamps, nonces/message IDs, TTLs, and processed state** in the verifier, binding those fields inside MACed content.
+4. Long-lived HMAC keys need key IDs, access controls, rotation, and proper storage. Never hard-code keys or let keys enter logs, source repositories, or container images.
+5. `Mac` must not be shared unconditionally across threads as an immutable object; instantiate per operation or use proper thread safety. This code is illustrative, not a production authentication framework.
+6. Zeroing a `byte[]` does not guarantee clearing all copies of the key inside the provider/JVM. Minimize key residency duration and copy counts as much as possible.
 
-## 11. Một HMAC tag có thể bị đoán không?
+## 11. Can an HMAC tag be guessed?
 
-Nếu dùng MAC đủ mạnh, kẻ không biết key vẫn có thể **đoán tag ngẫu nhiên** và gửi thử. Với tag \(t\) bit lý tưởng, xác suất đoán đúng cho **một lần thử độc lập** vào khoảng \(2^{-t}\), trước khi xét giới hạn cụ thể của cơ chế và số lần thử.
+Even with a strong MAC, a party lacking the key can still **guess random tags** and test them. With an ideal \(t\)-bit tag, the probability of guessing right in **one independent trial** is around \(2^{-t}\), before factoring in mechanism limits and trial counts.
 
-Nếu hệ thống chỉ giữ **32 bit đầu** của HMAC-SHA-256 để tiết kiệm băng thông, attacker có thể có xác suất thành công mỗi lần đoán vào khoảng \(2^{-32}\) trong mô hình lý tưởng, và nhiều lần thử làm tăng nguy cơ. Không được đánh đồng “HMAC dùng SHA-256” với “tag chỉ có 32 bit vẫn có an toàn 256 bit”.
+If a system keeps only the **first 32 bits** of HMAC-SHA-256 to save bandwidth, an attacker has roughly \(2^{-32}\) success probability per guess in an ideal model, and many trials escalate risk. Never equate "HMAC uses SHA-256" with "a 32-bit tag still has 256-bit security."
 
-Chọn độ dài tag theo **chuẩn/giao thức và mô hình đe dọa**, đồng thời giới hạn số lần thử, theo dõi lỗi xác minh và chặn brute force khi phù hợp. Một số giao thức quy định tag truncation hợp lệ và giới hạn vòng đời khóa; đừng tự giảm tag tùy tiện.
+Choose tag lengths per **standards/protocols and threat models**, while enforcing attempt limits, monitoring verification errors, and blocking brute force where appropriate. Some protocols define valid tag truncation alongside bounded key lifetimes; never chop tags arbitrarily.
 
-### 11.1. Chống giả mạo không đồng nghĩa chống phát lại
+### 11.1. Anti-forgery does not equal anti-replay
 
-Giả sử đối thủ không tạo được tag mới nhưng ghi lại được:
+Suppose an adversary cannot forge new tags yet captures:
 
 ```text
 message = "transfer|order=42|amount=100000"
 tag = HMAC(key, message)
 ```
 
-Việc gửi lại **đúng message và tag** vẫn có thể hợp lệ về mặt HMAC. Cần một lớp **replay protection** để ngăn xử lý lần thứ hai. Đây là vấn đề giao thức/ứng dụng, không phải việc SHA-256 thiếu preimage resistance.
+Resending the **exact same message and tag** remains valid under HMAC. A **replay protection** layer is needed to block duplicate execution. This is a protocol/application issue, not a lack of preimage resistance in SHA-256.
 
-## 12. Key management cho HMAC khác gì quản lý hash?
+## 12. How does HMAC key management differ from hash management?
 
-Hash SHA-256 thuần không có **key bí mật** để lưu giữ, phân phối hay xoay vòng. **HMAC có key**, nên vòng đời và chính sách bảo vệ tương tự các khóa đối xứng khác.
+Plain SHA-256 hashing has no **secret key** to store, distribute, or rotate. **HMAC has a key**, so its lifecycle and protection policies mirror other symmetric keys.
 
-| Giai đoạn | SHA-256 không khóa | HMAC-SHA-256 có khóa |
+| Stage | Unkeyed SHA-256 | Keyed HMAC-SHA-256 |
 |---|---|---|
-| **Tạo** | Chọn thuật toán, input/encoding và độ dài digest | Sinh key ngẫu nhiên đủ entropy bằng CSPRNG/KMS/HSM; chọn phạm vi sử dụng |
-| **Cấp phát** | Không phân phối khóa | Cấp quyền GenerateMac/VerifyMac hoặc phân phối key theo mô hình tin cậy |
-| **Lưu trữ** | Chỉ có dữ liệu/digest và metadata | Bảo vệ HMAC key trong KMS/HSM hoặc secret store được kiểm soát |
-| **Sử dụng** | Bất kỳ bên nào cũng tính digest cùng input | Chỉ bên có key/quyền API phù hợp mới được tạo/kiểm tra tag |
-| **Xoay vòng** | Có thể chuyển thuật toán/format digest khi cần | Tạo key version mới, chuyển phía phát và phía xác minh theo kế hoạch |
-| **Thu hồi** | Không có key để revoke | Rút quyền API, vô hiệu hóa key version hoặc ngừng chấp nhận tag cũ |
-| **Hủy** | Xóa digest theo chính sách dữ liệu | Chỉ hủy key sau khi hết nhu cầu xác minh lịch sử và retention phù hợp |
+| **Generation** | Choose algorithm, input/encoding, and digest length | Generate high-entropy random key via CSPRNG/KMS/HSM; define usage scope |
+| **Provisioning** | No key distribution | Grant GenerateMac/VerifyMac permissions or distribute key per trust model |
+| **Storage** | Data/digests and metadata only | Protect HMAC key in KMS/HSM or controlled secret store |
+| **Usage** | Any party computes digest from same input | Only parties with key/right API permissions create/verify tags |
+| **Rotation** | Switch digest algorithm/format when needed | Create new key version, transition creators and verifiers per plan |
+| **Revocation** | No key to revoke | Revoke API permissions, disable key version, or stop accepting old tags |
+| **Destruction** | Delete digests per data policy | Destroy key only after historical verification needs and retention end |
 
-### 12.1. Sinh key với entropy đủ mạnh
+### 12.1. Generating keys with sufficient entropy
 
-Với HMAC-SHA-256, một key ngẫu nhiên **32 byte** là lựa chọn thực tế phổ biến khi cần mức bảo vệ mạnh. Không lấy mật khẩu người dùng yếu làm HMAC key rồi nghĩ SHA-256 sẽ tự bảo vệ key. Khi đầu vào ban đầu chỉ là mật khẩu, cần KDF phù hợp với độ entropy và mục đích.
+For HMAC-SHA-256, a **32-byte** random key is a common practical choice when strong protection is required. Never take a weak user password as an HMAC key assuming SHA-256 will protect the key on its own. When the initial input is only a password, apply a KDF matching the entropy and purpose.
 
-Nên **tách khóa theo mục đích, ứng dụng và môi trường**: key cho webhook không nên kiêm key dẫn xuất phiên hoặc key dùng cho tenant khác. Việc dùng lại một key ở quá nhiều bối cảnh làm mở rộng phạm vi ảnh hưởng nếu key bị compromise.
+**Separate keys by purpose, application, and environment**: a webhook key must not double as a session-derivation key or another tenant's key. Reusing one key across too many contexts widens blast radius on compromise.
 
-### 12.2. Non-exportable HMAC key và KMS/HSM
+### 12.2. Non-exportable HMAC keys and KMS/HSM
 
-Một số KMS/HSM hỗ trợ các phép toán **GenerateMac/VerifyMac** hoặc chức năng MAC tương đương bằng key được bảo vệ trong ranh giới dịch vụ, tùy sản phẩm và loại key. Khi API hỗ trợ, workload có thể **yêu cầu sinh/xác minh MAC mà không nhận byte HMAC key**.
+Some KMS/HSM systems support **GenerateMac/VerifyMac** operations or equivalent MAC functionality using keys protected inside the service boundary, depending on product and key type. When supported by the API, workloads can **request MAC generation/verification without receiving raw HMAC key bytes**.
 
-Nếu một dịch vụ nhận raw key và tự tính HMAC, key sẽ xuất hiện trong bộ nhớ của tiến trình đó. Khi workload bị chiếm quyền, đối thủ có thể sao chép key và sử dụng **ngoài** KMS. Vì vậy phải hiểu rõ **quyền gọi API** và **quyền đọc vật liệu key** là hai quyền khác nhau.
+If a service fetches the raw key and computes HMAC locally, the key resides in that process's memory. If the workload is compromised, adversaries can copy the key and use it **outside** KMS. Distinguish clearly between **API-call permissions** and **key-material read permissions**.
 
-**Non-exportable** không có nghĩa không thể bị lạm dụng: attacker lấy được IAM identity có quyền `GenerateMac` vẫn có thể yêu cầu dịch vụ tạo tag trái phép. IAM/key policy, phân quyền nghiệp vụ và kiểm toán số lần sử dụng vẫn quan trọng.
+**Non-exportable** does not mean unabusable: an attacker holding an IAM identity with `GenerateMac` permission can still ask the service to create unauthorized tags. IAM/key policies, business authorization, and usage-count auditing remain critical.
 
-### 12.3. Tách role của bên phát và bên kiểm tra
+### 12.3. Separating roles of issuer and verifier
 
-Nếu hai đối tác phải tự tính/kiểm tra HMAC bằng cùng key, cả hai đều nắm bí mật và đều có khả năng tạo tag. Khi yêu cầu bên xác minh **không thể tự ký thay bên phát**, cân nhắc **chữ ký số bất đối xứng**: bên phát giữ private key, bên xác minh chỉ cần public key tin cậy.
+If two partners compute/check HMACs locally using the same key, both hold the secret and both can generate tags. When the verifier must **be unable to sign on the issuer's behalf**, consider **asymmetric digital signatures**: issuer holds the private key, verifier only needs a trusted public key.
 
-Nếu API KMS/HSM có quyền riêng **GenerateMac** và **VerifyMac**, có thể cấp riêng hai thao tác cho các workload trong cùng vùng tin cậy; mức bảo đảm cụ thể phụ thuộc việc key có thể xuất và đường thao tác mà provider hỗ trợ.
+If KMS/HSM APIs separate **GenerateMac** and **VerifyMac** rights, the two operations can be granted separately to workloads within the same trust zone; exact guarantees depend on key exportability and provider execution paths.
 
-## 13. KDF, HKDF và giới hạn của preimage resistance
+## 13. KDFs, HKDF, and the limits of preimage resistance
 
-**Key derivation function (KDF)** dùng để tạo các khóa hoặc secret mới từ input key material và ngữ cảnh. Một ví dụ phổ biến là **HKDF**, thường dùng HMAC trong hai bước **Extract** và **Expand**.
+A **Key Derivation Function (KDF)** creates new keys or secrets from input key material and context. A common example is **HKDF**, typically using HMAC in two steps: **Extract** and **Expand**.
 
 ```text
 input key material --HKDF-Extract(salt)--> pseudorandom key
 pseudorandom key --HKDF-Expand(info, length)--> derived key
 ```
 
-- **Salt** của HKDF thường có thể công khai; **info/context** giúp tách khóa theo ứng dụng, mục đích, hướng truyền hoặc phiên bản.
-- HKDF có thể làm đầu ra phù hợp cho key derivation **khi input có entropy thích hợp** và dùng đúng thiết kế, nhưng **không tự tăng entropy** của mật khẩu yếu.
-- **HKDF không phải password hashing KDF** chuyên chống đoán mật khẩu ngoại tuyến; muốn xử lý mật khẩu thường cần Argon2id/scrypt/PBKDF2 với cost phù hợp trước hoặc theo kiến trúc được kiểm chứng.
-- Key được dẫn xuất phải được đặt đúng **mục đích và vòng đời**: khóa mã hóa AES-GCM cần quản lý nonce; HMAC key cần quản lý quyền tạo MAC; DEK/KEK cần bản khôi phục và rotation hợp lý.
+- HKDF's **salt** can usually be public; **info/context** separates keys by application, purpose, transmission direction, or version.
+- HKDF produces output suitable for key derivation **when input has adequate entropy** and is properly designed, but **does not increase entropy** of weak passwords.
+- **HKDF is not a password hashing KDF** engineered to slow offline password guessing; handling passwords normally requires Argon2id/scrypt/PBKDF2 with proper cost beforehand or per verified architectures.
+- Derived keys must carry explicit **purposes and lifecycles**: AES-GCM encryption keys need nonce management; HMAC keys need MAC-creation access controls; DEKs/KEKs need recovery and rotation plans.
 
-Chỉ biết rằng hàm băm nền tảng có preimage resistance **chưa đủ** để suy ra một quy trình dẫn xuất khóa an toàn nếu input entropy thấp, thiếu domain separation hoặc bị lộ dữ liệu trung gian.
+Knowing the underlying hash function is preimage-resistant is **not enough** to conclude a key-derivation flow is secure if input entropy is low, domain separation is missing, or intermediate material leaks.
 
-## 14. Kết hợp hash, MAC, chữ ký số và envelope encryption
+## 14. Combining hashes, MACs, digital signatures, and envelope encryption
 
-Một nền tảng quản lý dữ liệu thường phải giải quyết **ba nhu cầu khác nhau**: xác thực ai đã tạo thông điệp, bảo mật nội dung dữ liệu, và quản lý key dùng cho các phép toán.
+A data-management platform often addresses **three distinct needs**: authenticating who created a message, keeping data confidential, and managing keys used for those operations.
 
 ```mermaid
 flowchart TD
-    MSG["Thông điệp hoặc dữ liệu"] --> HASH["SHA-256: tạo digest"]
-    MSG --> MAC["HMAC-SHA-256: tạo tag với MAC key"]
-    MSG --> AEAD["AES-GCM: mã hóa bằng DEK"]
-    HASH --> SIGN["Private key ký số qua KMS/HSM hoặc signer"]
-    MACKEY["HMAC key/GenerateMac trong KMS-HSM"] --> MAC
-    DEK["DEK đối xứng"] --> AEAD
-    KEK["KEK trong KMS/HSM"] --> WRAP["Wrap DEK"]
+    MSG["Message or data"] --> HASH["SHA-256: compute digest"]
+    MSG --> MAC["HMAC-SHA-256: create tag with MAC key"]
+    MSG --> AEAD["AES-GCM: encrypt with DEK"]
+    HASH --> SIGN["Private key signs via KMS/HSM or signer"]
+    MACKEY["HMAC key/GenerateMac in KMS-HSM"] --> MAC
+    DEK["Symmetric DEK"] --> AEAD
+    KEK["KEK in KMS/HSM"] --> WRAP["Wrap DEK"]
     DEK --> WRAP
-    AEAD --> STORE["Lưu ciphertext, nonce, tag"]
+    AEAD --> STORE["Store ciphertext, nonce, tag"]
     WRAP --> STORE
-    SIGN --> VERIFY["Public key được tin cậy để verify"]
+    SIGN --> VERIFY["Trusted public key to verify"]
 ```
 
-Sơ đồ mô tả **các khả năng thiết kế**, không hàm ý một hệ thống phải vừa dùng HMAC vừa ký số vừa mã hóa cho mọi message. Chọn công cụ theo nhu cầu:
+The diagram depicts **design options**, not an implication that every system must simultaneously apply HMAC, digital signatures, and encryption to every message. Pick tools per need:
 
-- **SHA-256**: fingerprint/digest cho dữ liệu, kiểm tra tính toàn vẹn khi digest đến từ kênh đáng tin; thường là thành phần bên trong chữ ký/KDF/MAC.
-- **HMAC**: các bên chia sẻ một key bí mật để xác thực message; thích hợp với webhook, liên lạc dịch vụ có mô hình chia sẻ khóa rõ ràng.
-- **Chữ ký số**: một bên giữ private key, nhiều bên dùng public key xác minh; phù hợp khi cần xác thực công khai và tách quyền signer/verifier.
-- **AES-GCM/envelope encryption**: bảo vệ **tính bí mật và toàn vẹn của dữ liệu**, dùng DEK cho dữ liệu và KEK để bảo vệ DEK.
+- **SHA-256**: data fingerprint/digest, integrity checking when digest comes from a trusted channel; commonly an internal building block of signatures/KDFs/MACs.
+- **HMAC**: parties share a secret key to authenticate messages; fits webhooks and service-to-service links with clear key-sharing models.
+- **Digital signatures**: one side holds a private key, many sides verify via public keys; fits public verification and split signer/verifier roles.
+- **AES-GCM/envelope encryption**: protects **data confidentiality and integrity**, using DEKs for data and KEKs to protect DEKs.
 
-Không mã hóa dữ liệu bằng SHA-256. Không lấy digest của plaintext làm “bản mã”. Không dùng HMAC key thay cho DEK và không dùng key ký số như key AES. Mỗi khóa phải có **purpose, thuật toán, quyền, cryptoperiod và audit** được quản lý phù hợp.
+Never encrypt data with SHA-256. Never treat a plaintext digest as "ciphertext." Never use an HMAC key as a DEK or a signing key as an AES key. Every key must have managed **purpose, algorithm, permissions, cryptoperiod, and auditing**.
 
-## 15. Tình huống thực tế: xác thực webhook thanh toán
+## 15. Practical scenario: authenticating payment webhooks
 
-Giả sử hệ thống thanh toán gửi webhook cho `orders-service`. Hai bên dùng một **HMAC key** chia sẻ cho một đối tác cụ thể, được rotate theo phiên bản.
+Suppose a payment system sends webhooks to `orders-service`. Both parties share an **HMAC key** for a specific partner, rotated by version.
 
-Luồng thiết kế:
+Design flow:
 
-1. Bên gửi và bên nhận thống nhất thuật toán **HMAC-SHA-256**, chuẩn encoding, canonical message format, cách gắn `keyId`, timestamp và message ID.
-2. Bên gửi xây message đúng định dạng, tính HMAC bằng key đang active, gửi message và tag qua HTTPS.
-3. Bên nhận tìm key từ **keyId đã được ràng buộc với đối tác đáng tin**, kiểm tra timestamp/TTL, tính lại HMAC trên **chính byte gốc nhận được**, so sánh tag theo cách phù hợp.
-4. Bên nhận kiểm tra **message ID chưa xử lý** hoặc replay window trước khi thực hiện thay đổi nghiệp vụ, và kiểm tra trạng thái order/transaction.
-5. Kết quả xác minh được ghi log bằng metadata: partner, keyId, request ID, timestamp, trạng thái. Không ghi raw HMAC key, token, plaintext credential.
+1. Sender and receiver agree on **HMAC-SHA-256**, encoding standard, canonical message format, how `keyId` is attached, timestamps, and message IDs.
+2. Sender constructs the properly formatted message, computes HMAC with the active key, and transmits message and tag over HTTPS.
+3. Receiver locates the key from a **keyId bound to a trusted partner**, checks timestamp/TTL, recomputes HMAC over the **exact raw bytes received**, and compares tags safely.
+4. Receiver checks **message ID is unseen** or within replay window before executing business mutations, and verifies order/transaction states.
+5. Verification outcomes are logged with metadata: partner, keyId, request ID, timestamp, status. Never log raw HMAC keys, tokens, or plaintext credentials.
 
-Ví dụ biểu diễn dữ liệu được MAC:
+Illustrative MACed data layout:
 
 ```text
 stringToAuthenticate =
@@ -476,85 +476,85 @@ stringToAuthenticate =
 tag = HMAC-SHA256(partnerKey, canonicalBytes)
 ```
 
-Đây là **mã giả về bố cục message**; khi triển khai cần định nghĩa rõ byte encoding, độ dài/trật tự các trường và cách phân cách để tránh nhập nhằng. Với raw body, không được chuyển đổi JSON tùy ý làm lệch byte giữa hai bên. Key ID là tham số chọn key, **không tự là bằng chứng người gửi hợp lệ**; chỉ chọn từ danh mục key/partner đã cấu hình.
+This is **pseudocode for message layout**; real implementations must explicitly specify byte encoding, field lengths/ordering, and delimiters to prevent ambiguity. For raw bodies, never run arbitrary JSON conversions that alter bytes between sides. Key IDs are key-selection parameters, **not standalone proof of a valid sender**; pick only from pre-configured key/partner catalogs.
 
-Khi rotate, bên gửi chuyển sang key mới; bên nhận có thể tạm chấp nhận **phiên bản cũ trong khoảng ngắn được kiểm soát** để xử lý các thông điệp đang chuyển tiếp. Khi key bị compromise, phải ngừng tin key cũ theo rủi ro thay vì đợi hết grace period. **HMAC không tự chống replay** dù tag dài 256 bit.
+During rotation, the sender switches to the new key; the receiver can temporarily accept the **old version for a short controlled window** to handle in-flight messages. When a key is compromised, stop trusting the old key based on risk rather than waiting out a grace period. **HMAC does not prevent replays on its own** even with a 256-bit tag.
 
-## 16. Sự cố thường gặp và cách ứng phó
+## 16. Common incidents and response
 
-| Sự cố | Tài sản có nguy cơ | Hành động cần ưu tiên |
+| Incident | Assets at risk | Priority actions |
 |---|---|---|
-| Database lộ verifier tạo bằng SHA-256 của PIN 4 số | PIN yếu có thể đoán offline | Chặn truy cập, xác định ảnh hưởng, buộc thay PIN/credential, chuyển sang password hashing phù hợp |
-| Digest SHA-256 của dữ liệu ít entropy bị công bố | Nội dung có thể được suy ra bằng từ điển | Xem lại mô hình bảo mật, hạn chế công bố digest hoặc dùng cơ chế có khóa khi phù hợp |
-| HMAC key bị ghi ra log/repository | Người có key có thể tạo MAC hợp lệ | Thu hồi/rotate key, xử lý bản sao, đổi cấu hình và rà soát tag giả |
-| IAM role có quyền `GenerateMac` bị chiếm | MAC được tạo trái phép dù key non-exportable | Thu hồi phiên/grant, kiểm tra audit MAC, cô lập workload; thay key khi rủi ro yêu cầu |
-| Tag HMAC bị cắt xuống vài byte | Tăng nguy cơ đoán tag nếu cho thử nhiều lần | Dùng độ dài theo chuẩn, giới hạn thử, đổi giao thức/tag version khi cần |
-| Bên nhận chấp nhận webhook lặp | Giao dịch bị xử lý hai lần dù MAC hợp lệ | Replay window, message ID, trạng thái đã xử lý, idempotency |
-| Chỉ đối chiếu SHA-256 từ cùng nguồn không tin cậy | Đối thủ thay dữ liệu và digest cùng lúc | Digest qua kênh đáng tin hoặc chữ ký/MAC |
-| Dùng thuật toán hash yếu về collision cho chữ ký mới | Nguy cơ thay đổi thông điệp được ký theo các kiểu tấn công phù hợp | Migrate sang hash/scheme được chấp nhận và đánh giá chữ ký lịch sử |
+| Database leaks verifiers created with SHA-256 of 4-digit PINs | Weak PINs can be guessed offline | Block access, scope impact, force PIN/credential changes, migrate to proper password hashing |
+| SHA-256 digests of low-entropy data published | Contents can be deduced via dictionary | Review security model, restrict digest publication, or use keyed mechanisms where appropriate |
+| HMAC key written to logs/repositories | Anyone with key can forge valid MACs | Revoke/rotate key, purge copies, rotate configs, and audit for forged tags |
+| IAM role with `GenerateMac` permission compromised | Unauthorized MACs forged despite non-exportable key | Revoke sessions/grants, inspect MAC audits, isolate workload; rotate key if risk warrants |
+| HMAC tag truncated down to a few bytes | Raises tag-guessing risk across repeated trials | Enforce standard length, rate limit attempts, update protocol/tag version as needed |
+| Receiver accepts duplicate webhooks | Transactions processed twice despite valid MAC | Replay windows, message IDs, processed-state tracking, idempotency |
+| Matching SHA-256 fetched only from same untrusted source | Adversary alters both data and digest together | Deliver digests via trusted channel or signature/MAC |
+| Collision-weak hash algorithm used for new signatures | Risk of altering signed messages via applicable attacks | Migrate to accepted hash/scheme and evaluate historical signatures |
 
-**Lưu ý về thu hồi:** xóa key khỏi secret store hoặc sửa IAM không khiến người đã sao chép HMAC key **mất khả năng tính MAC**. Phải thay key và cập nhật verifier ngừng tin tag tạo bằng key cũ theo mức rủi ro. Ngược lại, **hủy key kiểm tra MAC quá sớm** có thể làm mất khả năng xác minh thông điệp/hồ sơ cần lưu giữ.
+**Note on revocation:** deleting a key from a secret store or updating IAM does not strip an attacker who already copied the HMAC key of the **ability to compute MACs**. Rotate the key and configure verifiers to stop trusting tags made under the old key per risk level. Conversely, **destroying MAC verification keys too early** can make retained messages/records unverifiable.
 
-## 17. Anti-pattern cần tránh
+## 17. Anti-patterns to avoid
 
-| Anti-pattern | Vì sao sai? | Hướng xử lý |
+| Anti-pattern | Why it is wrong | Remediation |
 |---|---|---|
-| “SHA-256 không đảo được nên lưu password bằng SHA-256” | Password yếu vẫn bị thử từ điển nhanh | Password hashing có salt và cost như Argon2id |
-| “Hash một email là chắc chắn ẩn danh” | Email có miền giá trị dễ liệt kê/liên kết | Phân tích re-identification, giảm dữ liệu hoặc dùng cơ chế bảo vệ phù hợp |
-| Tự tạo MAC bằng `SHA256(key || message)` | Công thức thiếu bảo đảm MAC chuẩn và có thể bị length extension | Dùng HMAC hoặc MAC được chuẩn hóa |
-| Dùng một HMAC key cho mọi đối tác, tenant, môi trường | Một điểm lộ ảnh hưởng diện rộng | Key riêng theo purpose/partner, phiên bản và quyền |
-| In HMAC key hoặc token vào log để debug | Log thành nguồn rò rỉ khóa/credential | Ghi metadata, hạn chế truy cập và bảo vệ log |
-| Trả về lỗi so sánh tag tiết lộ thông tin không cần thiết | Tạo thêm tín hiệu cho attacker, rủi ro timing/side channel | So sánh tag phù hợp, lỗi chung và rate limit |
-| Cho mọi service quyền GenerateMac trên mọi key KMS | Workload bị chiếm có thể tạo tag trái phép | Least privilege theo principal, key ID, action |
-| Đọc `kid` do client gửi rồi lấy key bất kỳ trên internet | Attacker thao túng nguồn/key được tin | Bản đồ keyId–partner được kiểm soát, whitelist trust |
-| Cắt digest/tag xuống quá ngắn rồi vẫn tuyên bố an toàn 256 bit | Mức chống đoán/collision thay đổi theo bit thực tế | Đánh giá chiều dài tag/digest theo threat model |
-| Dùng HMAC để “mã hóa” dữ liệu | MAC không che plaintext | AEAD như AES-GCM khi cần bí mật |
-| Chỉ dùng digest để xác thực tệp trong nguồn đã bị chiếm | Attacker có thể thay cả tệp và hash | Chữ ký số/MAC hoặc kênh công bố digest độc lập đáng tin |
-| Dùng HMAC mà không có chống replay | Tag hợp lệ cũ vẫn có thể được gửi lại | Timestamp, nonce/message ID, replay window và kiểm soát nghiệp vụ |
+| "SHA-256 is irreversible so store passwords with SHA-256" | Weak passwords still get cracked rapidly via dictionaries | Salted, costed password hashing like Argon2id |
+| "Hashing an email guarantees anonymity" | Emails occupy an enumerable/linkable value space | Analyze re-identification, minimize data, or apply appropriate protections |
+| Building custom MAC via `SHA256(key \|\| message)` | Lacks standard MAC guarantees and can suffer length extension | Use HMAC or standardized MACs |
+| Sharing one HMAC key across all partners, tenants, environments | One leak creates broad blast radius | Separate keys by purpose/partner, versions, and permissions |
+| Logging HMAC keys or tokens for debugging | Logs become a key/credential leak vector | Log metadata, restrict access, and protect logs |
+| Returning overly informative tag-comparison errors | Gives signals to attackers, timing/side-channel risk | Safe tag comparison, generic errors, and rate limiting |
+| Granting every service GenerateMac on all KMS keys | Compromised workload can forge unauthorized tags | Least privilege by principal, key ID, action |
+| Reading client-sent `kid` and fetching arbitrary keys off the internet | Attacker controls trusted key source | Controlled keyId–partner map, trust allowlist |
+| Truncating digests/tags too short while claiming 256-bit security | Guessing/collision resistance scales with actual kept bits | Evaluate tag/digest length per threat model |
+| Using HMAC to "encrypt" data | MAC does not hide plaintext | AEAD such as AES-GCM when confidentiality is needed |
+| Using digests alone to verify files from a compromised source | Attacker alters both file and hash | Digital signatures/MAC or independent trusted digest source |
+| Using HMAC without replay protection | Valid old tags can be resent | Timestamps, nonces/message IDs, replay windows, and business checks |
 
-## 18. Checklist khi thiết kế hash hoặc MAC
+## 18. Checklist when designing hashes or MACs
 
-1. **Mục tiêu là gì?** Tìm kiếm digest, phát hiện thay đổi, xác thực thông điệp, lưu mật khẩu hay bảo mật dữ liệu? Chọn hash, HMAC, password KDF, chữ ký hoặc encryption đúng mục đích.
-2. **Đầu vào có đủ entropy không?** Token ngẫu nhiên khác hoàn toàn password/PIN do con người chọn; đừng lấy preimage resistance để che giấu miền giá trị quá nhỏ.
-3. **Thuật toán nào?** Có chọn hash/MAC hiện đại phù hợp chính sách, tránh công thức tự chế và giới hạn tag/digest quá ngắn không?
-4. **Message được biểu diễn ra sao?** Có canonical encoding, độ dài trường, domain separation và cùng byte đầu vào giữa signer/verifier không?
-5. **Có secret key không?** Nếu dùng HMAC, key được sinh từ CSPRNG/KMS, lưu ở đâu, ai được quyền đọc hay gọi GenerateMac/VerifyMac?
-6. **Có giới hạn phạm vi key không?** Tách key theo đối tác, tenant, purpose, môi trường; tránh một key dùng quá nhiều chức năng.
-7. **Làm sao rotate key?** Có key ID/version, grace period khi phù hợp, chiến lược thu hồi lúc compromise và khả năng verify lịch sử không?
-8. **Có kiểm soát phát lại không?** HMAC/tag đúng chưa đủ; có timestamp, message ID, replay window hoặc idempotency?
-9. **Có bảo vệ quá trình kiểm tra không?** So sánh tag phù hợp, rate limit, không tiết lộ key hoặc dữ liệu qua log/lỗi?
-10. **Có audit đầy đủ không?** Lưu danh tính workload, key ID, action, trạng thái và sự kiện quản trị; không ghi raw key/password/token.
-11. **Có liên hệ với mã hóa và chữ ký không?** Khi cần bí mật dùng AEAD, khi cần xác minh công khai dùng chữ ký; khi cần bảo vệ DEK dùng KMS/HSM và envelope encryption.
-12. **Có kịch bản ứng phó không?** Thử trường hợp HMAC key lộ, verifier cũ còn hoạt động, hash dữ liệu ít entropy bị công bố và tài khoản IAM lạm dụng KMS.
+1. **What is the goal?** Digest lookup, change detection, message authentication, password storage, or data confidentiality? Pick hash, HMAC, password KDF, signature, or encryption for the right job.
+2. **Do inputs have enough entropy?** Random tokens differ completely from human-chosen passwords/PINs; never use preimage resistance to hide tiny value domains.
+3. **Which algorithm?** Choosing modern standard-compliant hashes/MACs, avoiding homemade formulas and overly truncated tags/digests?
+4. **How are messages represented?** Canonical encoding, field lengths, domain separation, and identical input bytes between signer/verifier?
+5. **Is there a secret key?** If using HMAC, is the key generated from CSPRNG/KMS, where is it stored, and who can read it or call GenerateMac/VerifyMac?
+6. **Is key scope constrained?** Separating keys by partner, tenant, purpose, and environment; avoiding one key serving too many roles?
+7. **How are keys rotated?** Key IDs/versions, grace periods when appropriate, compromise revocation strategy, and historical verification support?
+8. **Is replay controlled?** Valid HMAC/tags are not enough; timestamps, message IDs, replay windows, or idempotency?
+9. **Is verification protected?** Safe tag comparison, rate limiting, no key or data leaks via logs/errors?
+10. **Is auditing complete?** Recording workload identity, key ID, action, status, and administrative events without logging raw keys/passwords/tokens?
+11. **Does it align with encryption and signatures?** Using AEAD for confidentiality, signatures for public verification, and KMS/HSM plus envelope encryption to protect DEKs?
+12. **Are incident scenarios tested?** Testing leaked HMAC keys, lingering old verifiers, leaked low-entropy digests, and compromised IAM accounts abusing KMS?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**1. Preimage resistance nói rằng SHA-256 không thể đảo ngược tuyệt đối, đúng không?**  
-Không. Thuộc tính này mô tả **độ khó tính toán** để tìm một đầu vào cho digest đã cho. Không thể suy ra tính bất khả thi tuyệt đối hay bảo vệ được mọi đầu vào ít entropy.
+**1. Preimage resistance says SHA-256 is absolutely impossible to invert, right?**  
+No. This property describes the **computational difficulty** of finding an input for a given digest. It does not imply absolute impossibility or protect low-entropy inputs.
 
-**2. Preimage và collision có cùng độ khó tổng quát với digest 256 bit không?**  
-Không. Trong mô hình lý tưởng, preimage khoảng \(2^{256}\) phép thử, còn collision dùng hiệu ứng sinh nhật khoảng \(2^{128}\).
+**2. Do preimage and collision have the same generic difficulty for a 256-bit digest?**  
+No. In an ideal model, preimage takes roughly \(2^{256}\) trials, whereas collision via the birthday effect takes roughly \(2^{128}\).
 
-**3. SHA-256(password) có phù hợp để lưu mật khẩu không?**  
-Không. SHA-256 thuần quá nhanh trước tấn công đoán password ngoại tuyến. Sử dụng password hashing chuyên dụng với salt và tham số chi phí phù hợp.
+**3. Is SHA-256(password) appropriate for storing passwords?**  
+No. Plain SHA-256 is far too fast against offline password guessing. Use dedicated password hashing with salts and appropriate cost parameters.
 
-**4. Có thể dùng SHA-256(message) như chữ ký xác thực người gửi không?**  
-Không. Ai biết message đều tính được hash. Cần HMAC với secret key hoặc chữ ký số với private key và public key đáng tin.
+**4. Can SHA-256(message) serve as a signature authenticating the sender?**  
+No. Anyone knowing the message can compute the hash. Requires HMAC with a secret key or a digital signature with a private key and trusted public key.
 
-**5. HMAC-SHA-256 có bảo mật plaintext của webhook không?**  
-Không. HMAC chỉ xác thực/tăng khả năng phát hiện sửa đổi; muốn che nội dung cần cơ chế mã hóa thích hợp như TLS cho dữ liệu truyền hoặc AEAD cho dữ liệu cần mã hóa.
+**5. Does HMAC-SHA-256 keep webhook plaintext confidential?**  
+No. HMAC only authenticates/detects tampering; hiding content requires proper encryption such as TLS for transit or AEAD for stored/payload encryption.
 
-**6. HMAC key không xuất được trong HSM thì hệ thống không thể bị giả mạo tag, đúng không?**  
-Không. Tài khoản có quyền `GenerateMac` bị chiếm vẫn có thể yêu cầu tạo tag trái phép. Cần IAM, kiểm soát nghiệp vụ, audit và ứng phó sự cố.
+**6. If an HMAC key is non-exportable inside an HSM, can tags never be forged?**  
+No. A compromised account holding `GenerateMac` permission can still request unauthorized tags. IAM, business controls, auditing, and incident response remain necessary.
 
-**7. Vì sao không chỉ dùng HMAC để chặn webhook gửi trùng?**  
-Vì bản tin và tag hợp lệ có thể bị gửi lại nguyên vẹn; cần kiểm tra tính mới và trạng thái đã xử lý ngoài việc xác minh MAC.
+**7. Why isn't HMAC alone enough to block duplicate webhooks?**  
+Because valid messages and tags can be replayed intact; freshness and processed-state checks are required alongside MAC verification.
 
-**8. Khi rotate HMAC key, có nên hủy key cũ ngay không?**  
-Tùy chính sách và nhu cầu xác minh dữ liệu lịch sử. Rotation bình thường có thể cần giai đoạn chuyển tiếp được kiểm soát; khi key bị compromise cần đánh giá ngừng tin key cũ nhanh hơn. Không giữ key cũ quá lâu hoặc hủy trước khi xác định các phụ thuộc hợp lệ.
+**8. When rotating an HMAC key, should the old key always be destroyed immediately?**  
+It depends on policy and historical verification needs. Normal rotation may require a controlled transition window; on compromise, evaluate dropping trust in the old key faster. Neither retain old keys indefinitely nor destroy them before identifying valid dependencies.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-**Preimage resistance** nghĩa là khó tìm một đầu vào bất kỳ tạo ra digest đích đã biết; nó **khác** với **second-preimage resistance** và **collision resistance**. Với hash \(n\) bit lý tưởng, các mốc tổng quát lần lượt khoảng \(2^n\), \(2^n\) và \(2^{n/2}\), nhưng **entropy thật của đầu vào** và cấu hình hệ thống có thể khiến việc đoán dữ liệu dễ hơn rất nhiều.
+**Preimage resistance** means it is hard to find any input yielding a known target digest; it **differs** from **second-preimage resistance** and **collision resistance**. For an ideal \(n\)-bit hash, generic bounds are roughly \(2^n\), \(2^n\), and \(2^{n/2}\) respectively, yet **real input entropy** and system design can make guessing data vastly easier.
 
-Đừng coi SHA-256 là cơ chế mã hóa, password hashing hoàn chỉnh hay xác thực thông điệp có chủ thể. **HMAC** bổ sung **khóa bí mật** để kiểm tra tính xác thực, còn **chữ ký số** dùng private/public key cho việc xác minh công khai; **AES-GCM/envelope encryption** dành cho bảo vệ dữ liệu cần bí mật. Khi dùng HMAC, hãy quản lý key bằng CSPRNG, KMS/HSM khi phù hợp, kiểm soát truy cập, phân tách mục đích, audit, rotation và thu hồi. Kết nối đúng thuộc tính hàm băm với **vòng đời khóa mật mã** giúp thiết kế hệ thống vừa an toàn về mặt thuật toán vừa có khả năng vận hành và xử lý sự cố thực tế.
+Never treat SHA-256 as encryption, complete password hashing, or principal-bound message authentication. **HMAC** adds a **secret key** for authentication, while **digital signatures** use private/public keys for public verification; **AES-GCM/envelope encryption** protects data requiring confidentiality. When using HMAC, manage keys via CSPRNG, KMS/HSM where appropriate, access control, purpose separation, auditing, rotation, and revocation. Connecting hash properties accurately with the **cryptographic key lifecycle** produces systems that are both algorithmically sound and operationally resilient.

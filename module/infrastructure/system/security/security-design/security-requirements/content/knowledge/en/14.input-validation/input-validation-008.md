@@ -1,184 +1,184 @@
 # Canonicalization
 
-## 1. Tại sao cùng một dữ liệu lại có nhiều cách biểu diễn?
+## 1. Why can the same data have multiple representations?
 
-Một hệ thống chỉ cho phép người dùng tải báo cáo của chính tenant mình. Gateway kiểm tra chuỗi đường dẫn nhận được, nhưng dịch vụ tải file lại giải mã chuỗi thêm một lần trước khi mở tài nguyên. Nếu hai thành phần hiểu cùng input theo hai cách khác nhau, quyết định bảo mật ở gateway có thể không còn đúng với tài nguyên thực sự được sử dụng.
+A system allows users to download reports belonging only to their own tenant. The gateway inspects the received path string, yet the file-download service decodes the string one more time before opening the resource. If two components interpret the same input differently, the security decision at the gateway may no longer match the actual resource accessed.
 
-Vấn đề tương tự xuất hiện khi tên tài khoản có hai dạng Unicode nhìn giống nhau, mã dự án được so sánh không phân biệt hoa thường ở database nhưng phân biệt ở cache, hoặc dịch vụ xác minh chữ ký dùng một bản JSON khác với bản bên gửi đã ký.
+Similar issues arise when an account name has two visually identical Unicode forms, project codes are compared case-insensitively in the database yet case-sensitively in cache, or a signature-verification service uses a different JSON serialization than the one the sender signed.
 
-**Canonicalization**, hay đưa về biểu diễn chuẩn, là quá trình chọn một cách biểu diễn nhất quán cho những giá trị mà một giao thức hoặc miền nghiệp vụ đã xác định là tương đương. Nó giúp các thành phần cùng xác thực, so sánh và sử dụng một ý nghĩa dữ liệu.
+**Canonicalization**, or converting to a canonical representation, is the process of selecting a consistent representation for values that a protocol or business domain has defined as equivalent. It enables components to validate, compare, and act on a single meaning of data.
 
-Đây không phải phép biến mọi input thành “dữ liệu an toàn”. Trước khi viết hàm chuẩn hóa, yêu cầu bảo mật phải trả lời:
+It is not a trick that turns every input into "safe data." Before writing a normalization function, security requirements must answer:
 
-- Dữ liệu thuộc kiểu nào và được giải mã theo giao thức nào?
-- Những biểu diễn nào thực sự được coi là cùng một giá trị?
-- Những biến đổi nào được cho phép, những trường hợp nào phải từ chối?
-- Thành phần nào sở hữu việc chuẩn hóa?
-- Giá trị nào được dùng để phân quyền và truy cập tài nguyên?
-- Có phép biến đổi nào còn diễn ra sau quyết định bảo mật không?
+- What type is the data and under which protocol was it decoded?
+- Which representations are genuinely considered the same value?
+- Which transformations are permitted, and which cases must be rejected?
+- Which component owns canonicalization?
+- Which value is used for authorization and resource access?
+- Do any further transformations happen after the security decision?
 
-Trong thiết kế yêu cầu bảo mật, canonicalization có giá trị khi nó loại bỏ sự nhập nhằng giữa **thứ đã được kiểm tra** và **thứ được sử dụng**.
+In security requirements design, canonicalization adds value when it eliminates ambiguity between **what was checked** and **what is used**.
 
-## 2. Phân biệt các thao tác thường bị gọi chung là “normalize”
+## 2. Distinguishing operations often lumped together as "normalize"
 
-| Thao tác | Mục đích | Ví dụ | Điều không được suy ra |
+| Operation | Purpose | Example | What must not be inferred |
 |---|---|---|---|
-| Decoding | Chuyển biểu diễn theo một giao thức sang dữ liệu tương ứng | Giải mã percent-encoding trong thành phần URI phù hợp | Mọi chuỗi chứa `%` đều cần decode |
-| Parsing | Đọc dữ liệu theo cấu trúc và kiểu | Parse JSON thành object hoặc parse số theo contract | Parse thành công nghĩa là nghiệp vụ hợp lệ |
-| Canonicalization | Chọn đại diện cho lớp giá trị tương đương | Mã dự án không phân biệt hoa thường được lưu chữ thường | Mọi trường đều có cùng quy tắc tương đương |
-| Validation | Kiểm tra dữ liệu có đáp ứng chính sách không | Mã dự án dài 3–32 ký tự và thuộc alphabet cho phép | Input hợp lệ đồng nghĩa người gọi có quyền |
-| Sanitization | Loại bỏ hoặc sửa nội dung theo chính sách riêng | Loại bỏ phần tử HTML bị cấm trong rich text | Có thể tùy ý “sửa cho đúng” một định danh |
-| Output encoding | Mã hóa khi đưa dữ liệu vào ngữ cảnh đầu ra | Escape dữ liệu khi hiển thị trong HTML | Có thể thay bằng chuẩn hóa Unicode |
-| Authorization | Xác định chủ thể được thao tác trên tài nguyên nào | Người dùng chỉ đọc được dự án thuộc tenant của mình | Định danh đúng cú pháp thì được truy cập |
+| Decoding | Convert protocol representation to underlying data | Decode percent-encoding in the appropriate URI component | Every string containing `%` needs decoding |
+| Parsing | Read data per structure and type | Parse JSON into objects or parse numbers per contract | Successful parse means business validity |
+| Canonicalization | Pick a representative for an equivalence class | Case-insensitive ASCII project code stored lowercase | Every field shares the same equivalence rule |
+| Validation | Check whether data meets policy | Project code is 3–32 chars and in allowed alphabet | Valid input means the caller is authorized |
+| Sanitization | Remove or modify content per separate policy | Strip forbidden HTML elements in rich text | Arbitrary "fixing" of an identifier is allowed |
+| Output encoding | Encode data when placing it into an output context | Escape data when rendering in HTML | Can be replaced by Unicode normalization |
+| Authorization | Determine which subject may act on which resource | User may read only projects in their tenant | Syntactically valid identifier grants access |
 
-OWASP khuyến nghị giải mã theo giao thức trước khi kiểm tra quy tắc của trường, xác thực biểu diễn thực sự được sử dụng và tránh giải mã lại ở phía sau. Kiểm tra quyền, truy vấn tham số hóa và mã hóa đầu ra vẫn là các lớp bảo vệ riêng. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html#parse-safely-then-validate)
+OWASP recommends protocol-level decoding before checking field rules, validating the exact representation actually used, and avoiding re-decoding downstream. Access control, parameterized queries, and output encoding remain separate defense layers. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html#parse-safely-then-validate)
 
-Việc chuẩn hóa nên là một quyết định có phạm vi: “mã dự án ASCII không phân biệt hoa thường”, thay vì “mọi input đều trim, lowercase và URL-decode”.
+Normalization should be a scoped decision: "case-insensitive ASCII project code," rather than "trim, lowercase, and URL-decode all input."
 
-## 3. Định nghĩa quan hệ tương đương trước khi chọn thuật toán
+## 3. Defining the equivalence relation before choosing an algorithm
 
-Gọi `x ~ y` nếu contract của một trường coi `x` và `y` là cùng một giá trị. Hàm chuẩn hóa `C` cần phù hợp với quan hệ đó.
+Write `x ~ y` if a field's contract treats `x` and `y` as the same value. The normalization function `C` must align with that relation.
 
-Hai thuộc tính quan trọng:
+Two key properties:
 
 ~~~text
-Nếu x ~ y thì C(x) = C(y).
+If x ~ y then C(x) = C(y).
 
-Nếu C(x) = C(y) thì việc coi x và y là một
-phải được chính sách của trường cho phép.
+If C(x) = C(y) then treating x and y as identical
+must be permitted by the field's policy.
 ~~~
 
-Thuộc tính thứ nhất giúp tránh một tài nguyên có nhiều định danh không nhất quán. Thuộc tính thứ hai ngăn chuẩn hóa quá mạnh khiến hai giá trị cần phân biệt bị nhập làm một.
+The first property prevents a resource from having inconsistent multiple identifiers. The second prevents overly aggressive normalization from merging two values that must remain distinct.
 
-Ví dụ:
+Examples:
 
-- Nếu mã dự án không phân biệt hoa thường, `Team-A` và `team-a` có thể dùng chung canonical key.
-- Nếu tên file trên một hệ thống có phân biệt hoa thường, không được tự coi `Report.csv` và `report.csv` là một.
-- Với số tiền, `10.00` và `10` có thể cùng giá trị số, nhưng số chữ số thập phân có thể vẫn mang ý nghĩa trong contract.
-- Với chuỗi token bí mật, không được tự trim hay đổi hoa thường nếu giao thức không quy định.
-- Với tên hiển thị của người dùng, giữ dấu và cách viết có thể là yêu cầu nghiệp vụ quan trọng, dù một khóa tìm kiếm phụ có cách xử lý khác.
+- If project codes are case-insensitive, `Team-A` and `team-a` can share a canonical key.
+- If filenames on a system are case-sensitive, do not treat `Report.csv` and `report.csv` as identical.
+- For money, `10.00` and `10` may have the same numeric value, yet decimal digit count can still carry meaning in the contract.
+- For secret token strings, do not auto-trim or change case unless the protocol specifies it.
+- For user display names, preserving accents and casing may be a key business requirement, even if a secondary search key handles them differently.
 
-Một bước chuẩn hóa thuần túy thường nên có tính lũy đẳng:
+A pure normalization step should typically be idempotent:
 
 ~~~text
 C(C(x)) = C(x)
 ~~~
 
-Tuy nhiên, toàn bộ pipeline giải mã giao thức không phải là một hàm có thể gọi lặp tùy ý. Percent-decoding hai lần có thể thay đổi ý nghĩa; tính lũy đẳng của một bước chuẩn hóa không cấp quyền giải mã lại cả input.
+However, an entire protocol-decoding pipeline is not a function to call repeatedly at will. Percent-decoding twice can change meaning; idempotency of a normalization step does not grant permission to re-decode the whole input.
 
-Canonicalization cũng có thể là hàm không xác định trên một số đầu vào: input sai mã hóa, nhập nhằng hoặc ngoài miền hợp lệ cần bị từ chối, thay vì luôn được “sửa” thành một giá trị.
+Canonicalization can also be undefined on certain inputs: malformed encoding, ambiguous input, or out-of-domain values must be rejected rather than always "fixed" into some value.
 
-## 4. Pipeline an toàn và ranh giới sở hữu
+## 4. Safe pipeline and ownership boundaries
 
-Mô hình tổng quát:
+General model:
 
 ~~~mermaid
 flowchart LR
-    A[Bytes từ bên ngoài] --> B[Giới hạn kích thước và kiểm tra framing]
-    B --> C[Decode và parse đúng giao thức]
-    C --> D[Chuẩn hóa theo profile của trường]
-    D --> E[Kiểm tra cú pháp và ngữ nghĩa]
-    E --> F[Tra cứu và kiểm tra quyền]
-    F --> G[Sử dụng cùng giá trị hoặc tài nguyên đã xác định]
+    A[External bytes] --> B[Enforce size limits and framing]
+    B --> C[Decode and parse per protocol]
+    C --> D[Canonicalize per field profile]
+    D --> E[Check syntax and semantics]
+    E --> F[Look up and check permissions]
+    F --> G[Use the same identified value or resource]
 ~~~
 
-Mỗi bước có thể có kiểm tra bảo vệ riêng. Ví dụ giới hạn kích thước cần có trước parser, còn điều kiện “ngày kết thúc sau ngày bắt đầu” chỉ có nghĩa sau khi đã parse ngày.
+Each step may carry its own protective checks. For example, size limits must precede the parser, whereas "end date after start date" makes sense only after parsing dates.
 
-Một pipeline cụ thể có thể là:
+A concrete pipeline might be:
 
 ~~~text
-HTTP body có giới hạn
-    -> đọc UTF-8 nghiêm ngặt
-    -> parse JSON theo schema
-    -> lấy projectCode là String
-    -> kiểm tra alphabet đầu vào đã công bố
-    -> chuẩn hóa mã sang chữ thường
-    -> tạo kiểu CanonicalProjectCode
-    -> tra cứu theo tenant và canonical code
-    -> kiểm tra quyền trên project
-    -> thao tác bằng project ID đã tìm được
+Bounded HTTP body
+    -> strict UTF-8 read
+    -> parse JSON per schema
+    -> extract projectCode as String
+    -> check published input alphabet
+    -> normalize code to lowercase
+    -> construct CanonicalProjectCode type
+    -> look up by tenant and canonical code
+    -> check permissions on project
+    -> act using the resolved project ID
 ~~~
 
-Không cần cố đưa mọi loại validation vào đúng một vị trí duy nhất. Có kiểm tra hợp lệ của bytes, kiểm tra trước biến đổi và kiểm tra trên giá trị chuẩn. Điều bắt buộc là những quyết định trên dữ liệu đã biến đổi phải xem đúng biểu diễn được dùng cuối cùng.
+Do not force every validation into a single location. There are byte validity checks, pre-transform checks, and canonical-value checks. What is mandatory is that decisions made on transformed data inspect the exact representation used at the end.
 
-Yêu cầu phân công trách nhiệm nên đủ cụ thể:
+Responsibility assignment should be concrete:
 
-| Thành phần | Trách nhiệm minh họa |
+| Component | Illustrative responsibility |
 |---|---|
-| HTTP server hoặc ingress | Giới hạn request, áp dụng chính sách route và xử lý URI đã thống nhất |
-| JSON parser | Parse JSON, xử lý lỗi encoding/cú pháp và chính sách trường trùng |
-| Adapter của API | Áp dụng profile chuẩn hóa cho đúng trường |
-| Domain service | Nhận kiểu đã chuẩn hóa; kiểm tra nghiệp vụ và quyền |
-| Repository | Tra cứu bằng cùng khóa chuẩn, cùng tenant |
-| Cache | Dùng khóa nhất quán với định danh mà repository và phân quyền sử dụng |
+| HTTP server or ingress | Bounds requests, enforces route policy and unified URI handling |
+| JSON parser | Parses JSON, handles encoding/syntax errors and duplicate-field policy |
+| API adapter | Applies normalization profile to the designated fields |
+| Domain service | Receives canonicalized types; checks business rules and permissions |
+| Repository | Queries using the same canonical key and same tenant |
+| Cache | Uses keys consistent with the identifiers used by repository and authorization |
 
-Nếu framework đã giải mã route parameter, domain service không được đoán rằng nó vẫn đang nhận raw URI rồi gọi decoder thêm lần nữa.
+If the framework already decoded route parameters, the domain service must not assume it still holds a raw URI and invoke a decoder again.
 
-Việc “decode một lần” cần hiểu là một lần cho **mỗi lớp mã hóa do giao thức khai báo**. HTTP framing, JSON escape và một giá trị được định nghĩa riêng là Base64 có thể là các lớp khác nhau hợp lệ. Nguy hiểm là giải mã lại cùng một lớp hoặc tự phát hiện rồi decode khi contract không cho phép.
+"Decode once" should be understood as once for **each encoding layer declared by the protocol**. HTTP framing, JSON escapes, and a value separately defined as Base64 can be legitimate distinct layers. The danger is re-decoding the same layer or auto-detecting and decoding when the contract forbids it.
 
-## 5. Percent-encoding và double decoding
+## 5. Percent-encoding and double decoding
 
-Xét một chuỗi trong ngữ cảnh URI:
+Consider a string in a URI context:
 
 ~~~text
 %252e%252e%252f
-    -- decode percent một lần --> %2e%2e%2f
-    -- decode percent lần nữa --> ../
+    -- decode percent once  --> %2e%2e%2f
+    -- decode percent again --> ../
 ~~~
 
-Nếu bộ kiểm tra chỉ nhìn biểu diễn giữa, nhưng nơi mở file nhìn biểu diễn cuối, quyết định kiểm tra có thể bị vô hiệu hóa.
+If the checker sees only the intermediate representation while the file opener sees the final representation, the validation decision can be bypassed.
 
-Không phải mọi endpoint phải từ chối mọi ký tự `%`. Chính sách phụ thuộc kiểu trường:
+Not every endpoint must reject every `%` character. Policy depends on field type:
 
-- Mã dự án ASCII không có `%`: từ chối nếu giá trị sau parse chứa `%`.
-- Nội dung bình luận tự do: ký tự `%` có thể hoàn toàn hợp lệ và không được decode tùy tiện.
-- Một URI do người dùng nhập: parse bằng thư viện URI và quy tắc cho từng thành phần.
-- Một blob được định nghĩa là opaque: giữ nguyên theo contract của blob.
+- ASCII project code without `%`: reject if post-parse value contains `%`.
+- Free-form comment text: `%` can be completely valid and must not be decoded arbitrarily.
+- User-supplied URI: parse with a URI library and per-component rules.
+- Opaque blob: preserve verbatim per the blob's contract.
 
-Trong RFC 3986, ký tự reserved có vai trò cấu trúc. Không thể mặc định một ký tự reserved được percent-encode luôn tương đương với dạng không encode, vì việc thay đổi có thể ảnh hưởng cách diễn giải URI. [RFC 3986, mục 2.2 và 6](https://www.rfc-editor.org/rfc/rfc3986.html#section-2.2)
+In RFC 3986, reserved characters carry structural roles. A percent-encoded reserved character cannot be assumed equivalent to its unencoded form, as changing it can alter URI interpretation. [RFC 3986, Sections 2.2 and 6](https://www.rfc-editor.org/rfc/rfc3986.html#section-2.2)
 
-Ví dụ một dấu `/` thực sự có thể phân tách hai path segment, trong khi `%2F` có thể được một thành phần giữ trong segment hoặc một thành phần khác giải mã thành separator. API phải thống nhất hành vi xuyên qua ingress, router và ứng dụng; trường hợp không hỗ trợ thì từ chối sớm.
+For example, a literal `/` can separate two path segments, whereas `%2F` might be kept inside a segment by one component or decoded into a separator by another. The API must align behavior across ingress, router, and application; reject unsupported cases early.
 
-### Không dùng URLDecoder cho mọi chuỗi URL
+### Do not use `URLDecoder` for every URL string
 
-`java.net.URLDecoder` là decoder cho `application/x-www-form-urlencoded`. Trong ngữ cảnh này, dấu `+` được chuyển thành khoảng trắng. Nó không phải bộ chuẩn hóa tổng quát cho mọi phần của URI. [Java URLDecoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLDecoder.html)
+`java.net.URLDecoder` is a decoder for `application/x-www-form-urlencoded`. In that context, `+` turns into a space. It is not a general-purpose normalizer for every part of a URI. [Java URLDecoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URLDecoder.html)
 
-So sánh các trường hợp:
+Compare cases:
 
-| Ngữ cảnh | Input | Ý nghĩa cần tuân theo |
+| Context | Input | Semantics to obey |
 |---|---|---|
-| Form URL-encoded | `name=A+B` | Decoder form có thể cho giá trị `A B` |
-| Giá trị JSON | `{"name":"A+B"}` | Dấu `+` là dữ liệu của chuỗi JSON |
-| Giá trị JSON | `{"name":"%2F"}` | JSON không tự quy định percent-decoding |
-| URI path | `/items/A+B` | Không dùng quy tắc form để tự biến `+` thành space |
-| JSON string có escape | `"\u0061"` | JSON parser tạo ký tự `a` |
-| JSON string chứa backslash literal | `"\\u0061"` | Sau parse vẫn là chuỗi ký tự backslash-u; không unescape thêm tùy ý |
+| URL-encoded form | `name=A+B` | Form decoder can yield `A B` |
+| JSON value | `{"name":"A+B"}` | `+` is literal data of the JSON string |
+| JSON value | `{"name":"%2F"}` | JSON does not specify percent-decoding |
+| URI path | `/items/A+B` | Do not use form rules to turn `+` into space |
+| JSON string with escape | `"\u0061"` | JSON parser produces character `a` |
+| JSON string with literal backslash | `"\\u0061"` | Post-parse remains backslash-u characters; do not unescape further arbitrarily |
 
-Một hàm tiện ích “decode cho sạch” đặt trong mọi service thường phá hỏng những ranh giới này.
+A helper function "decode to clean up" placed in every service frequently breaks these boundaries.
 
-## 6. Unicode normalization: tương đương không chỉ là nhìn giống nhau
+## 6. Unicode normalization: equivalence is not just looking alike
 
-Một chữ có dấu có thể được biểu diễn bằng ký tự dựng sẵn hoặc chuỗi ký tự cơ sở kèm dấu kết hợp. Chẳng hạn:
+An accented letter can be represented as a precomposed character or as a base letter plus combining mark. For instance:
 
 ~~~text
 U+00E9             : é
 U+0065 U+0301      : e + combining acute accent
 ~~~
 
-Hai chuỗi có thể hiển thị giống nhau nhưng khác dãy code point và khác bytes.
+Two strings can render identically yet differ in code point sequences and bytes.
 
-Unicode định nghĩa bốn normalization form:
+Unicode defines four normalization forms:
 
-| Dạng | Cách xử lý khái quát |
+| Form | General processing |
 |---|---|
-| NFC | Phân rã tương đương canonical rồi kết hợp lại khi có thể |
-| NFD | Phân rã tương đương canonical |
-| NFKC | Phân rã compatibility rồi kết hợp lại |
-| NFKD | Phân rã compatibility |
+| NFC | Canonical decomposition followed by canonical composition where possible |
+| NFD | Canonical decomposition |
+| NFKC | Compatibility decomposition followed by canonical composition |
+| NFKD | Compatibility decomposition |
 
-Các dạng compatibility có thể loại bỏ những khác biệt mà ứng dụng cần giữ, như một số biến thể ký tự hoặc định dạng. Vì vậy lựa chọn NFC hay NFKC phải là quyết định của profile dữ liệu. [Unicode Standard Annex #15](https://www.unicode.org/reports/tr15/)
+Compatibility forms can strip distinctions an application needs to preserve, such as certain character variants or formatting. Thus, choosing NFC or NFKC must be a data profile decision. [Unicode Standard Annex #15](https://www.unicode.org/reports/tr15/)
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import java.text.Normalizer;
@@ -192,82 +192,82 @@ String second = Normalizer.normalize(combining, Normalizer.Form.NFC);
 boolean sameCanonicalValue = first.equals(second); // true
 ~~~
 
-`java.text.Normalizer` hỗ trợ các normalization form Unicode. Chọn một form vẫn là trách nhiệm của ứng dụng, không phải quyết định thư viện tự làm thay cho nghiệp vụ. [Java Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html)
+`java.text.Normalizer` supports Unicode normalization forms. Selecting one remains the application's responsibility rather than a library decision made on behalf of business logic. [Java Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html)
 
-### Những việc NFC không giải quyết
+### What NFC does not solve
 
-- NFC không tự chuyển mọi ký tự trông giống nhau thành cùng một ký tự.
-- Chữ Latin `a` và chữ Cyrillic `а` không trở thành một chỉ vì nhìn tương tự.
-- NFC không phải quy tắc case folding.
-- NFC không tự quyết định có nên xóa dấu tiếng Việt, ký tự zero-width hoặc ký tự điều hướng hai chiều hay không.
-- NFC không ngăn SQL injection, XSS hoặc lạm dụng quyền.
+- NFC does not automatically turn all visually similar characters into the same character.
+- Latin `a` and Cyrillic `а` do not become identical just because they look alike.
+- NFC is not a case-folding rule.
+- NFC does not decide whether to strip Vietnamese tone marks, zero-width characters, or bidirectional control characters.
+- NFC does not prevent SQL injection, XSS, or authorization abuse.
 
-Ví dụ một tên hiển thị có thể được lưu NFC và vẫn cho phép Unicode rộng. Định danh kỹ thuật dùng để phân quyền lại có thể bị giới hạn ASCII. Hai trường không phải dùng cùng chính sách chỉ vì đều có kiểu `String`.
+For example, a display name might be stored in NFC while still allowing broad Unicode. A technical identifier used for authorization might be restricted to ASCII. Two fields do not have to share the same policy merely because both have type `String`.
 
-Hệ thống cũng cần phân biệt “độ dài” theo bytes UTF-8, UTF-16 code units, Unicode code points và đơn vị hiển thị. `String.length()` trong Java không mặc định là số ký tự mà người dùng cảm nhận.
+The system must also distinguish "length" in UTF-8 bytes, UTF-16 code units, Unicode code points, and display units. `String.length()` in Java does not default to user-perceived characters.
 
-## 7. Case, khoảng trắng và những phép biến đổi làm mất thông tin
+## 7. Case, whitespace, and lossy transformations
 
-Lowercase, trim, bỏ dấu và thay separator thường xuất hiện trong cùng một hàm normalize. Chúng chỉ an toàn khi quan hệ tương đương của trường cho phép.
+Lowercasing, trimming, accent stripping, and separator replacement often appear together in one normalize function. They are safe only when the field's equivalence relation allows them.
 
-### Mã kỹ thuật không phân biệt hoa thường
+### Case-insensitive technical codes
 
-Nếu alphabet đã giới hạn là ASCII và nghiệp vụ không phân biệt hoa thường, đưa về chữ thường là một lựa chọn rõ ràng. Với Unicode tổng quát, lowercase không đồng nghĩa với đầy đủ quy tắc so sánh không phân biệt hoa thường; còn có lựa chọn case folding và những khác biệt theo ngôn ngữ.
+If the alphabet is restricted to ASCII and business logic is case-insensitive, lowercasing is a clear choice. With general Unicode, lowercasing is not synonymous with full case-insensitive comparison rules; there are also case folding and language-specific differences.
 
-`Locale.ROOT` giúp tránh phụ thuộc locale mặc định khi thực hiện chuyển case theo mục đích kỹ thuật, nhưng không tự biến phép lowercase thành một profile Unicode identity hoàn chỉnh.
+`Locale.ROOT` avoids default-locale dependence when changing case for technical purposes, yet does not turn lowercasing into a complete Unicode identity profile.
 
-### Khoảng trắng
+### Whitespace
 
-`"team-a"` và `" team-a "` chỉ được nhập làm một nếu contract cho phép loại bỏ khoảng trắng ngoài. Có thể chọn từ chối khoảng trắng cho mã dự án để lỗi client được phát hiện rõ ràng.
+`"team-a"` and `" team-a "` should merge only if the contract permits stripping outer whitespace. Rejecting whitespace in project codes may be chosen so client errors are surfaced clearly.
 
-Đừng mặc định mọi ký tự trông như space đều được `trim` xử lý giống nhau. Cũng không nên thay mọi loại whitespace bằng một dấu space trên dữ liệu mà khoảng trắng có ý nghĩa, như nội dung ký, mật khẩu hoặc file do người dùng cung cấp.
+Do not assume every space-like character is handled identically by `trim`. Nor should every whitespace type be collapsed into a single space on data where whitespace carries meaning, such as signed content, passwords, or user-supplied files.
 
-### Những trường không được tự chuẩn hóa
+### Fields that must not be auto-normalized
 
-Với API key, token, mã khôi phục, chuỗi đã ký hoặc mật khẩu, phải tuân theo đúng giao thức/quy trình đã công bố. Không tự lowercase hoặc xóa khoảng trắng để làm xác thực “dễ thành công hơn”. Nếu một hệ thống có quy tắc chuẩn hóa credential được thiết kế từ đầu, quy tắc đó phải nhất quán ở cả lúc tạo lẫn lúc xác minh.
+For API keys, tokens, recovery codes, signed strings, or passwords, follow the exact published protocol/workflow. Do not auto-lowercase or strip whitespace to make authentication "succeed more easily." If a system designs a credential normalization rule from the start, that rule must be consistent at both creation and verification.
 
-Địa chỉ email cũng không nên được lowercase toàn bộ bằng một quy tắc mặc định cho mọi nhà cung cấp. Hành vi địa chỉ, định danh tài khoản và xác minh sở hữu cần được đặc tả riêng.
+Email addresses should also not be lowercased wholesale by a single default rule across all providers. Address behavior, account identifiers, and ownership verification must be specified separately.
 
-Nguyên tắc là: chấp nhận một phép biến đổi vì **hợp đồng dữ liệu cho phép**, không phải vì nó thuận tiện khi viết một hàm dùng chung.
+The principle is: permit a transformation because **the data contract allows it**, not because it is convenient when writing a shared helper.
 
-## 8. Ví dụ profile cho mã dự án
+## 8. Example profile for a project code
 
-Giả sử nền tảng có API quản lý dự án và tải báo cáo. Một người dùng thuộc tenant A được thao tác trên những dự án đã được cấp quyền trong tenant A.
+Suppose the platform has an API for managing projects and downloading reports. A user in tenant A may act on projects granted access within tenant A.
 
-Profile minh họa cho `projectCode`:
+Illustrative profile for `projectCode`:
 
-| Thuộc tính | Quy tắc đã chọn |
+| Attribute | Chosen rule |
 |---|---|
-| Kiểu đầu vào | Chuỗi JSON |
-| Alphabet đầu vào | ASCII chữ cái, chữ số, dấu gạch ngang và gạch dưới |
-| Độ dài | 3–32 ký tự ASCII |
-| Ký tự đầu | Chữ cái hoặc chữ số |
-| Phân biệt hoa thường | Không |
-| Canonical form | Chữ thường ASCII |
-| Khoảng trắng ngoài | Từ chối; không trim |
-| Percent-decoding | Không thực hiện trên giá trị sau JSON parse |
-| Unicode compatibility mapping | Không áp dụng |
-| Khóa định danh | Cặp `tenant_id` và `canonical_project_code` |
-| Quy tắc xung đột | Hai mã có cùng canonical form trong cùng tenant không tạo hai project khác nhau |
+| Input type | JSON string |
+| Input alphabet | ASCII letters, digits, hyphens, and underscores |
+| Length | 3–32 ASCII characters |
+| First character | Letter or digit |
+| Case sensitivity | Case-insensitive |
+| Canonical form | Lowercase ASCII |
+| Outer whitespace | Reject; do not trim |
+| Percent-decoding | Do not perform on JSON-parsed values |
+| Unicode compatibility mapping | Do not apply |
+| Identifier key | Pair `(tenant_id, canonical_project_code)` |
+| Conflict rule | Two codes with the same canonical form in the same tenant do not create two distinct projects |
 
-Ví dụ:
+Examples:
 
-| Giá trị sau JSON parse | Kết quả |
+| JSON-parsed value | Outcome |
 |---|---|
-| `Team-A` | Chấp nhận, canonical là `team-a` |
-| `team-a` | Cùng canonical identity với `Team-A` |
-| `TEAM_A` | Chấp nhận, canonical là `team_a` |
-| `team-a ` | Từ chối do khoảng trắng |
-| `team%2Da` | Từ chối; không decode thành `team-a` |
-| `Ｔｅａｍ-A` | Từ chối theo alphabet, không dùng NFKC để tự đổi thành ASCII |
-| `../team-a` | Từ chối theo grammar |
-| `ab` | Từ chối vì chưa đủ độ dài |
+| `Team-A` | Accepted, canonical is `team-a` |
+| `team-a` | Same canonical identity as `Team-A` |
+| `TEAM_A` | Accepted, canonical is `team_a` |
+| `team-a ` | Rejected due to whitespace |
+| `team%2Da` | Rejected; do not decode to `team-a` |
+| `Ｔｅａｍ-A` | Rejected per alphabet; do not use NFKC to convert to ASCII |
+| `../team-a` | Rejected per grammar |
+| `ab` | Rejected because too short |
 
-Giới hạn này là lựa chọn cho một **mã kỹ thuật**. Không nên sao chép nó sang tên hiển thị, tên người hoặc bình luận vì sẽ làm mất nhu cầu ngôn ngữ hợp lệ.
+These bounds are chosen for a **technical code**. Do not copy them onto display names, personal names, or comments, as that would break legitimate linguistic needs.
 
-Một profile khác cho `displayName` có thể cho phép Unicode rộng, áp dụng NFC, cấm ký tự điều khiển không phù hợp và giới hạn theo code point sau chuẩn hóa. Trường này không được tự biến thành định danh dùng cho phân quyền.
+A different profile for `displayName` might allow broad Unicode, apply NFC, forbid inappropriate control characters, and limit post-normalization code points. That field must not implicitly become an authorization identifier.
 
-### Ví dụ Java với kiểu biểu diễn chuẩn
+### Java example with a canonical representation type
 
 ~~~java
 import java.util.Locale;
@@ -302,11 +302,11 @@ public record ProjectCode(String value) {
 }
 ~~~
 
-Giới hạn 64 trước regex là chặn sớm cho đối số ở hàm này; grammar vẫn giới hạn giá trị hợp lệ tối đa 32 ký tự. Giới hạn request trước khi đọc body là một lớp riêng, không được thay bằng kiểm tra độ dài sau khi body đã được buffer toàn bộ.
+The 64-character check before the regex acts as an early cap on this function's argument; the grammar still caps valid values at 32 characters. Request limits before reading the body are a separate layer and must not be replaced by a length check after the entire body has been buffered.
 
-Compact constructor bảo đảm cả trường hợp gọi `new ProjectCode(...)` trực tiếp cũng không tạo một đối tượng chứa biểu diễn không chuẩn. Đối tượng immutable giúp service phía sau không cần nhận lại raw string rồi tự quyết định normalize theo cách khác.
+The compact constructor guarantees that even calling `new ProjectCode(...)` directly cannot construct an object holding a non-canonical representation. An immutable type ensures downstream services do not receive a raw string again and normalize it differently.
 
-Ví dụ sử dụng theo thiết kế:
+Usage example following the design:
 
 ~~~java
 ProjectCode code = ProjectCode.fromRaw(request.projectCode());
@@ -321,84 +321,84 @@ authorization.requireCanRead(currentPrincipal, project.id());
 return reportService.readProjectReport(project.id());
 ~~~
 
-Đây là mã minh họa luồng dữ liệu; các API repository và service biểu diễn trách nhiệm kiến trúc. Điểm quan trọng là tenant lấy từ ngữ cảnh đã xác thực, tra cứu dùng canonical code, kiểm tra quyền gắn với project đã tìm được, rồi sử dụng cùng project ID.
+This code illustrates data flow; repository and service APIs represent architectural responsibilities. The key point is that the tenant comes from authenticated context, lookup uses the canonical code, authorization binds to the resolved project, and the same project ID is used onward.
 
-Không viết một luồng mà `requireCanRead` nhận `code.value()` nhưng `readProjectReport` lại nhận raw input và tra cứu lại theo quy tắc khác.
+Never write a flow where `requireCanRead` receives `code.value()` while `readProjectReport` receives raw input and looks it up again under different rules.
 
-## 9. Xung đột định danh, database và cache
+## 9. Identifier collisions, databases, and caches
 
-Canonicalization có thể làm hai input khác nhau trở thành cùng một canonical key. Với `Team-A` và `team-a`, đây là kết quả mong muốn của profile. Hệ thống vẫn phải xử lý việc hai người đồng thời tạo cùng identity.
+Canonicalization can map two different inputs onto the same canonical key. For `Team-A` and `team-a`, that is the intended outcome of the profile. The system must still handle two users concurrently creating the same identity.
 
-Các yêu cầu liên quan:
+Related requirements:
 
-1. Unique constraint được áp dụng trên khóa mà nghiệp vụ thực sự dùng, ví dụ `(tenant_id, canonical_project_code)`.
-2. So sánh/collation ở database phù hợp với profile; không tự nhập thêm các giá trị mà ứng dụng muốn phân biệt.
-3. Cạnh tranh tạo mới được xử lý bằng ràng buộc nguyên tử ở kho dữ liệu hoặc cơ chế tương đương.
-4. Xung đột không được dẫn đến ghi đè project hiện có.
-5. Cache, rate limit và audit dùng identity nhất quán với đường tra cứu nghiệp vụ.
+1. Unique constraints apply to the key business logic actually uses, e.g., `(tenant_id, canonical_project_code)`.
+2. Database comparison/collation matches the profile; do not silently merge values the application wants to distinguish.
+3. Creation races are handled via atomic constraints in the data store or equivalent mechanisms.
+4. Collisions must never overwrite an existing project.
+5. Caches, rate limits, and audits use identities consistent with the business lookup path.
 
-Chỉ kiểm tra “mã này chưa tồn tại” trong ứng dụng trước khi insert là chưa đủ, vì hai request đồng thời có thể cùng vượt qua bước kiểm tra.
+Checking "this code does not exist yet" in the application before inserting is insufficient, since two concurrent requests can both pass the check.
 
-### Cache phải phân biệt đúng phạm vi
+### Caches must scope accurately
 
-Ví dụ cache key tốt theo profile:
+Example of a good cache key matching the profile:
 
 ~~~text
 project:<tenant-id>:<canonical-project-code>
 ~~~
 
-Không dùng chỉ `project:team-a` nếu tenant A và tenant B được phép có mã giống nhau. Cũng không dùng raw code cho cache nhưng canonical code cho database rồi kỳ vọng hai lớp có hành vi thống nhất.
+Do not use `project:team-a` alone if tenant A and tenant B are allowed to share the same code. Nor should the cache use raw codes while the database uses canonical codes and expect consistent behavior across layers.
 
-Chính sách normalize quá mạnh ở cache cũng nguy hiểm. Nếu database phân biệt dấu nhưng cache tự bỏ dấu, hai tài nguyên khác nhau có thể dùng chung entry.
+Overly aggressive normalization in caches is also risky. If the database distinguishes accents while the cache strips them, two distinct resources can collide on the same entry.
 
-### Lưu raw hay canonical?
+### Store raw or canonical?
 
-Có thể lưu riêng:
+You can store separately:
 
-- Canonical key: phục vụ identity, unique constraint và tra cứu.
-- Display value: phục vụ hiển thị nếu nghiệp vụ cần giữ cách viết.
-- Policy version: phục vụ kiểm soát thay đổi quy tắc ở các hệ thống cần migration.
+- Canonical key: for identity, unique constraints, and lookups.
+- Display value: for presentation if business logic needs to preserve original spelling.
+- Policy version: for controlling rule changes in systems needing migrations.
 
-Không nhất thiết phải lưu raw request. Raw input có thể chứa dữ liệu nhạy cảm hoặc chuỗi điều khiển; mục đích điều tra không tự tạo quyền giữ toàn bộ payload vô thời hạn.
+Storing the raw request is not always necessary. Raw input may contain sensitive data or control sequences; investigative needs do not automatically grant permission to retain entire payloads indefinitely.
 
-## 10. Đường dẫn tài nguyên: lexical normalization chưa đủ
+## 10. Resource paths: lexical normalization is insufficient
 
-Đường dẫn là nơi canonicalization dễ bị hiểu thành một “hàm sửa path” duy nhất. Cần tách ít nhất ba vấn đề:
+Paths are where canonicalization is easily mistaken for a single "path-fixing function." Separate at least three concerns:
 
-- Biểu diễn path trong URI.
-- Quy tắc path của hệ điều hành/filesystem.
-- Quyền truy cập file thực sự tại thời điểm mở.
+- Path representation in the URI.
+- OS/filesystem path rules.
+- Actual file access permissions at open time.
 
-Với một download API, thiết kế thường đơn giản hơn nếu client gửi ID báo cáo do server cấp; server ánh xạ ID sang vị trí lưu trữ thuộc quyền quản lý của mình. Không cần cho client gửi một filesystem path tùy ý khi nghiệp vụ chỉ cần chọn báo cáo.
+For a download API, design is usually simpler if the client sends a server-issued report ID; the server maps that ID to a storage location under its control. There is no need to let clients send an arbitrary filesystem path when the business goal is simply picking a report.
 
-Nếu ứng dụng thực sự nhận đường dẫn tương đối, contract cần xác định:
+If the application genuinely accepts relative paths, the contract must specify:
 
-- Có cho `.`, `..`, path tuyệt đối, separator thay thế hoặc encoded separator không?
-- Chạy trên những filesystem nào, có phân biệt hoa thường không?
-- Có cho symlink/junction hoặc mount ngoài vùng dữ liệu không?
-- Ai được sửa cấu trúc thư mục trong lúc ứng dụng đang xử lý?
-- Cơ chế mở file có bảo đảm còn trong vùng được cấp quyền không?
+- Whether `.`, `..`, absolute paths, alternate separators, or encoded separators are allowed.
+- Which filesystems it runs on, and whether they are case-sensitive.
+- Whether symlinks/junctions or mounts outside the data area are allowed.
+- Who may modify directory structures while the application is processing.
+- Whether the file-opening mechanism guarantees staying within the permitted area.
 
-Trong Java, `Path.normalize()` xử lý path theo dạng lexical mà không truy cập filesystem. Nó không thay thế việc giải quyết liên kết và kiểm soát file thực tế. `toRealPath()` có hành vi truy cập filesystem cho path tồn tại, nhưng cũng không tự giải quyết mọi cạnh tranh giữa kiểm tra và mở file. [Java Path](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html)
+In Java, `Path.normalize()` processes paths lexically without touching the filesystem. It does not replace link resolution and real file checks. `toRealPath()` accesses the filesystem for existing paths, yet does not solve every race between check and open on its own. [Java Path](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html)
 
-Một lỗi đơn giản là kiểm tra containment bằng tiền tố chuỗi:
+A classic mistake is checking containment via string prefix:
 
 ~~~text
 base      = /data/exports
 candidate = /data/exports-private/secret.csv
 ~~~
 
-`candidate` bắt đầu bằng cùng chuỗi ký tự nhưng không thuộc thư mục `/data/exports` theo cấu trúc path.
+`candidate` starts with the same character sequence yet does not lie inside `/data/exports` structurally.
 
-Ngay cả containment theo path segment cũng chỉ là một phần. Một symlink trong thư mục hợp lệ có thể trỏ ra ngoài; hoặc tài nguyên bị thay đổi sau kiểm tra. Tùy mô hình đe dọa, cần kết hợp quyền filesystem, hạn chế khả năng sửa symlink, sandbox hoặc API mở file tương đối với directory handle có bảo đảm phù hợp.
+Even path-segment containment is only one piece. A symlink inside a valid directory can point outside; or the resource may be swapped after checking. Depending on the threat model, combine filesystem permissions, symlink-modification restrictions, sandboxing, or directory-handle-relative open APIs with appropriate guarantees.
 
-Không nên ghi yêu cầu “normalize rồi startsWith là đủ chống path traversal”. Yêu cầu đúng cần gắn kết quả kiểm tra với **file được mở**, trong môi trường và mô hình cạnh tranh đã xác định.
+Never write a requirement saying "normalize then `startsWith` prevents path traversal." A sound requirement ties the validation result to **the file actually opened**, under the defined environment and concurrency model.
 
-## 11. Dữ liệu có cấu trúc và sự nhập nhằng giữa parser
+## 11. Structured data and parser ambiguity
 
-Canonicalization của một trường chuỗi không sửa được sự nhập nhằng ở cấp object.
+Canonicalization of a single string field cannot fix object-level ambiguity.
 
-Xét JSON:
+Consider JSON:
 
 ~~~json
 {
@@ -407,163 +407,163 @@ Xét JSON:
 }
 ~~~
 
-Nếu lớp kiểm tra chọn giá trị đầu nhưng lớp xử lý chọn giá trị cuối, việc normalize hai chuỗi không giải quyết được lỗi. Với các API bảo mật nhạy cảm, nên quy định từ chối trường trùng và xác minh parser thực thi chính sách đó.
+If the validation layer picks the first value while the processing layer picks the last, normalizing both strings does not solve the flaw. For security-sensitive APIs, specify rejecting duplicate fields and verify the parser enforces that policy.
 
-Các trường hợp cần đặc tả thêm:
+Additional cases needing specification:
 
-| Trường hợp | Quyết định cần có |
+| Case | Decision required |
 |---|---|
-| Field trùng | Từ chối hay một hành vi duy nhất có thể chứng minh nhất quán |
-| Field không biết | Từ chối hoặc bỏ qua theo schema; không để tầng sau tự hiểu thêm quyền |
-| `null` và field vắng mặt | Có cùng nghĩa hay khác nhau |
-| Key JSON khác hoa thường | Có phân biệt không; không tự đổi toàn bộ key nếu schema phân biệt |
-| Tên key sau mapping bị trùng | Phát hiện và từ chối nếu profile có mapping |
-| Số lớn hoặc số có exponent | Parse theo kiểu và phạm vi xác định |
-| Ngày giờ | Chọn format, timezone/offset được chấp nhận và nghĩa của giá trị |
-| URL trong object | Parse theo contract riêng, không normalize như chuỗi tự do |
+| Duplicate fields | Reject, or enforce a single provably consistent behavior |
+| Unknown fields | Reject or ignore per schema; never let downstream layers infer extra permissions |
+| `null` vs. omitted field | Same meaning or different |
+| JSON keys differing in case | Case-sensitive or not; do not fold all keys if schema is case-sensitive |
+| Key names colliding after mapping | Detect and reject if profile applies mapping |
+| Large numbers or numbers with exponents | Parse per defined type and range |
+| Dates and times | Choose accepted formats, timezones/offsets, and value semantics |
+| URLs inside objects | Parse per dedicated contract, not normalized like free text |
 
-Ví dụ `1`, `1.0` và `1e0` có thể cùng giá trị số sau một cách parse, nhưng không có cùng bytes. Nếu dữ liệu còn tham gia chữ ký số hoặc idempotency key, cần biết tầng nào so sánh theo giá trị, tầng nào so sánh theo biểu diễn.
+For example, `1`, `1.0`, and `1e0` can share a numeric value under one parser while differing in bytes. If the data also participates in digital signatures or idempotency keys, clarify which layer compares by value and which compares by representation.
 
-Không cắt bỏ các ký tự không hiểu được rồi tiếp tục xử lý một object khác với dữ liệu người gọi đã gửi. Nếu chọn chuyển đổi, contract phải mô tả kết quả và kiểm soát xung đột phát sinh.
+Do not strip unrecognized characters and keep processing a different object from what the caller sent. If conversion is chosen, the contract must describe the result and control resulting collisions.
 
-## 12. URL, chữ ký và dữ liệu opaque cần profile riêng
+## 12. URLs, signatures, and opaque data need separate profiles
 
-### URL
+### URLs
 
-Lowercase toàn bộ URL có thể thay đổi path hoặc query có phân biệt hoa thường. Parse URL thành các thành phần trước khi áp dụng quy tắc đúng cho từng thành phần.
+Lowercasing an entire URL can alter case-sensitive paths or queries. Parse the URL into components before applying the right rule to each component.
 
-Nếu URL là đích request do server gọi, canonicalization mới chỉ hỗ trợ nhận diện. Nó không thay thế kiểm soát scheme, host, port, redirect, DNS và địa chỉ mạng thực sự kết nối. Một URL đã parse thành công vẫn có thể trỏ tới tài nguyên nội bộ không được phép.
+If a URL is a server-side outbound request target, canonicalization only aids identification. It does not replace scheme, host, port, redirect, DNS, and actual destination-address controls. A validly parsed URL can still point to disallowed internal resources.
 
-Đối với hostname quốc tế, cần cơ chế xử lý tên miền phù hợp với giao thức, không chỉ gọi Unicode NFC trên toàn chuỗi URL. Cũng không được áp dụng IDNA hay loại bỏ dấu chấm cuối tùy tiện mà bỏ qua contract và các thành phần sử dụng hostname.
+For internationalized hostnames, use protocol-appropriate domain handling rather than running Unicode NFC over the whole URL string. Nor should IDNA or trailing-dot stripping be applied arbitrarily without aligning with the contract and components using the hostname.
 
-### Chữ ký hoặc MAC
+### Signatures or MACs
 
-Có hai loại contract thường gặp:
+Two contracts are common:
 
-1. **Ký bytes gốc:** bên nhận xác minh chính xác dãy bytes thuộc phạm vi ký trước các phép biến đổi không được giao thức cho phép.
-2. **Ký biểu diễn canonical do giao thức định nghĩa:** hai bên dùng đúng thuật toán canonicalization của giao thức trước khi ký và xác minh.
+1. **Sign raw bytes:** the receiver verifies the exact signed byte sequence before any transformation not permitted by the protocol.
+2. **Sign a protocol-defined canonical representation:** both sides run the exact protocol canonicalization algorithm before signing and verifying.
 
-Không tự parse JSON, sắp xếp key và serialize lại rồi gọi đó là canonical JSON nếu giao thức chưa định nghĩa cách xử lý số, escaping, field trùng và mọi chi tiết liên quan.
+Do not parse JSON, sort keys, re-serialize, and call that canonical JSON unless the protocol defines how numbers, escaping, duplicate fields, and all related details are handled.
 
-Việc xác minh chữ ký không bỏ qua các giới hạn kích thước cần áp dụng trước. Còn việc parse dữ liệu đã ký vẫn cần parser và validation an toàn theo contract.
+Signature verification does not bypass upstream size limits. And parsing signed data still needs safe parsers and validation per contract.
 
-### Credential và dữ liệu opaque
+### Credentials and opaque data
 
-Chuỗi opaque có thể chứa `+`, `/`, `=`, chữ hoa, chữ thường hoặc khoảng trắng có ý nghĩa theo giao thức. Chỉ decoder của đúng giao thức mới được xử lý chúng.
+Opaque strings may contain `+`, `/`, `=`, uppercase, lowercase, or spaces meaningful to the protocol. Only the matching protocol decoder should process them.
 
-Ví dụ một token nằm trong JSON không có nghĩa là phải URL-decode token sau khi JSON parser đã trả chuỗi. Thêm một lần decoder có thể biến credential thành giá trị khác hoặc tạo bất nhất giữa các bên xác minh.
+For example, a token carried inside JSON does not mean you should URL-decode the token after the JSON parser returns the string. An extra decode pass can turn the credential into another value or create mismatches across verifiers.
 
-## 13. Bộ yêu cầu bảo mật mẫu
+## 13. Sample security requirement set
 
-Các yêu cầu dưới đây dùng cho API dự án minh họa, không phải cấu hình áp dụng mặc định cho mọi hệ thống.
+The requirements below apply to the illustrative project API, not as default settings for every system.
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu dự kiến |
+| ID | Requirement | Expected acceptance evidence |
 |---|---|---|
-| CAN-01 | Mỗi trường tham gia identity, routing hoặc quyền truy cập có profile chuẩn hóa được công bố | Có mapping trường → kiểu đầu vào → phép biến đổi → canonical form |
-| CAN-02 | Adapter xác định dữ liệu đang ở lớp mã hóa nào và không decode lại cùng lớp sau validation | Theo dõi giá trị qua ingress, parser, service và sink với ca encoded kép |
-| CAN-03 | Quyết định phân quyền và thao tác tài nguyên dùng cùng identity đã xác định | Trace thể hiện project ID được kiểm tra là ID được sử dụng |
-| CAN-04 | `projectCode` tuân theo profile ASCII 3–32 ký tự và chữ thường canonical | Các biến thể hợp lệ cùng khóa; Unicode/space/percent ngoài grammar bị từ chối |
-| CAN-05 | Trùng canonical key trong cùng tenant không tạo hoặc ghi đè hai project | Unique constraint và ca tạo đồng thời |
-| CAN-06 | Cache dùng cùng phạm vi tenant và quan hệ tương đương với repository | Hai tenant không chia entry; các biến thể hợp lệ của một mã có hành vi nhất quán |
-| CAN-07 | Input sai encoding hoặc cấu trúc không được âm thầm sửa theo nhiều cách ở các tầng | Ca bytes lỗi, field trùng và escape sai bị xử lý theo contract |
-| CAN-08 | Hạn mức tồn tại trước parser và sau các bước có thể mở rộng biểu diễn | Ca đầu vào quá lớn bị từ chối trước khi tiêu tốn tài nguyên ngoài hạn |
-| CAN-09 | Credential, payload đã ký và các trường opaque không chịu biến đổi ngoài giao thức | Các ca `+`, case và khoảng trắng giữ đúng nghĩa đã công bố |
-| CAN-10 | Thay profile không tự nhập hai identity hoặc chuyển quyền giữa chúng | Migration phát hiện collision, có phương án xử lý trước rollout |
+| CAN-01 | Every field participating in identity, routing, or access control has a published normalization profile | Field → input type → transformation → canonical form mapping exists |
+| CAN-02 | Adapter tracks which encoding layer data is in and does not re-decode the same layer post-validation | Trace values across ingress, parser, service, and sink with double-encoded cases |
+| CAN-03 | Authorization decisions and resource operations use the exact same resolved identity | Trace shows the checked project ID is the ID used |
+| CAN-04 | `projectCode` follows the 3–32 ASCII and canonical lowercase profile | Valid variants yield the same key; out-of-grammar Unicode/space/percent are rejected |
+| CAN-05 | Canonical key duplicates within the same tenant never create or overwrite two projects | Unique constraint and concurrent creation cases |
+| CAN-06 | Cache uses the same tenant scope and equivalence relation as the repository | Two tenants never share entries; valid code variants behave consistently |
+| CAN-07 | Malformed encoding or structure is not silently fixed differently across layers | Malformed bytes, duplicate fields, and bad escapes follow contract |
+| CAN-08 | Quotas exist before parsing and after steps that can expand representations | Oversized inputs are rejected before exhausting budgeted resources |
+| CAN-09 | Credentials, signed payloads, and opaque fields undergo no out-of-protocol transformations | `+`, case, and whitespace cases preserve published semantics |
+| CAN-10 | Profile changes do not silently merge two identities or transfer permissions between them | Migration detects collisions with an approved resolution plan before rollout |
 
-CAN-08 cần số đo cụ thể theo từng API. Ví dụ với một endpoint nhỏ, có thể chọn body tối đa 16 KiB, `displayName` tối đa 1.024 byte UTF-8 trước chuẩn hóa và tối đa 80 code point sau NFC. Các giá trị này chỉ minh họa cách đặt giới hạn; không thay thế đánh giá tài nguyên và nhu cầu thực tế.
+CAN-08 needs concrete per-API metrics. For a small endpoint, one might set body max 16 KiB, `displayName` max 1,024 UTF-8 bytes before normalization and max 80 code points after NFC. These values merely illustrate setting limits; they do not replace real resource and product assessments.
 
-Nếu request có nén, hạn mức bytes trên đường truyền không đủ để giới hạn kích thước sau giải nén. Parser cũng có thể cần giới hạn độ sâu và số phần tử. Không nên đợi tới bước chuẩn hóa chuỗi mới áp dụng mọi giới hạn.
+If requests are compressed, wire-byte caps do not bound decompressed size. Parsers may also need depth and item-count limits. Do not wait until string normalization to apply all limits.
 
-## 14. Ma trận trường hợp nghiệm thu
+## 14. Acceptance case matrix
 
-Cần xây corpus theo **ngữ cảnh**, không chỉ một danh sách payload “nguy hiểm” dùng chung. Cùng một chuỗi có thể hợp lệ trong bình luận và không hợp lệ trong mã dự án.
+Build corpora by **context**, not just a shared list of "dangerous" payloads. The same string can be valid in a comment and invalid in a project code.
 
-| Nhóm | Ca đầu vào hoặc sự kiện | Kết quả mong đợi theo profile minh họa |
+| Category | Input case or event | Expected result under illustrative profile |
 |---|---|---|
-| ASCII case | `Team-A` và `team-a` | Cùng canonical project code |
-| Khoảng trắng | ` team-a` | Từ chối cho mã dự án |
-| Unicode canonical | Hai biểu diễn của `é` trong display name | Cùng NFC nếu profile display name chọn NFC |
-| Unicode compatibility | Fullwidth trong project code | Từ chối; không tự NFKC thành ASCII |
-| Confusable | Latin `a` và Cyrillic `а` | Không tự coi là một chỉ do nhìn giống |
-| Percent literal trong JSON | `team%2Da` | Từ chối cho mã dự án, không percent-decode |
-| Plus trong JSON | `"A+B"` ở trường văn bản cho phép | Giữ dấu cộng |
-| Double encoding | `%252e%252e%252f` ở trường report ID hạn chế | Từ chối theo grammar; không decoder lần nữa |
-| Cấu trúc | JSON trùng `projectCode` | Từ chối theo parser policy của API |
-| Cạnh tranh | Hai request tạo `Team-A`/`team-a` trong cùng tenant | Chỉ một identity được tạo |
-| Tenant | Cùng code nhưng khác tenant | Không chia cache hoặc quyền |
-| Phân quyền | Code hợp lệ của project không thuộc quyền người gọi | Từ chối truy cập tài nguyên |
-| Thay đổi tài nguyên | Symlink/file thay đổi giữa kiểm tra và mở | Không mở tài nguyên ngoài vùng cho phép theo mô hình triển khai |
-| Giới hạn | Chuỗi rất dài trước NFC hoặc sau biến đổi | Từ chối theo hạn mức đã chọn |
-| Locale | Chạy ở hai locale mặc định khác nhau | Project code ASCII có canonical form giống nhau |
-| Chữ ký | Payload có cùng giá trị nhưng khác bytes | Xử lý theo contract chữ ký, không theo suy đoán của ứng dụng |
+| ASCII case | `Team-A` and `team-a` | Same canonical project code |
+| Whitespace | ` team-a` | Rejected for project code |
+| Unicode canonical | Two representations of `é` in display name | Same NFC if display name profile selects NFC |
+| Unicode compatibility | Fullwidth in project code | Rejected; not NFKC-converted to ASCII |
+| Confusable | Latin `a` and Cyrillic `а` | Not treated as identical just for looking alike |
+| Literal percent in JSON | `team%2Da` | Rejected for project code; not percent-decoded |
+| Plus in JSON | `"A+B"` in permitted text field | Plus sign preserved |
+| Double encoding | `%252e%252e%252f` in restricted report ID field | Rejected per grammar; not decoded again |
+| Structure | JSON with duplicate `projectCode` | Rejected per API parser policy |
+| Concurrency | Two requests creating `Team-A`/`team-a` in same tenant | Only one identity created |
+| Tenant | Same code in different tenants | No shared cache or permissions |
+| Authorization | Valid code for a project outside caller's access | Resource access denied |
+| Resource mutation | Symlink/file swapped between check and open | Does not open resource outside permitted area under deployment model |
+| Limits | Very long string before NFC or post-transform | Rejected per chosen quotas |
+| Locale | Run under two different default locales | ASCII project code yields identical canonical form |
+| Signatures | Payloads with same value but different bytes | Handled per signature contract, not application guesswork |
 
-Các kịch bản nên có cả:
+Scenarios should include all of:
 
-- **Positive cases:** biến thể hợp lệ cho cùng một giá trị vẫn hoạt động.
-- **Negative cases:** biến thể ngoài contract bị từ chối.
-- **Collision cases:** các giá trị bị đưa về cùng khóa được xử lý đúng.
-- **Cross-component cases:** ingress, framework, service, cache và kho lưu diễn giải nhất quán.
+- **Positive cases:** valid variants for the same value still work.
+- **Negative cases:** out-of-contract variants are rejected.
+- **Collision cases:** values mapped to the same key are handled properly.
+- **Cross-component cases:** ingress, framework, service, cache, and storage interpret consistently.
 
-Ma trận này mô tả bằng chứng cần có khi nghiệm thu thiết kế. Nó chưa phải báo cáo đã chạy các ca kiểm thử.
+This matrix describes evidence needed for design sign-off. It is not a report that tests have been executed.
 
-### Một kịch bản kiểm tra tính nhất quán
+### Consistency test scenario
 
-**Given:** người dùng được đọc project có code canonical `team-a` trong tenant A.
+**Given:** user may read the project with canonical code `team-a` in tenant A.
 
-**When:** request dùng `Team-A` và được adapter chuyển thành `team-a`.
+**When:** request uses `Team-A` and the adapter converts it to `team-a`.
 
-**Then:** repository, kiểm tra quyền, cache và thao tác cuối cùng đều gắn cùng project ID trong tenant A.
+**Then:** repository, authorization check, cache, and final operation all bind to the same project ID in tenant A.
 
-**And:** không có bước phía sau lấy raw input rồi chuyển nó thành một identity khác.
+**And:** no downstream step takes raw input and resolves it to a different identity.
 
-### Một kịch bản kiểm tra collision
+### Collision test scenario
 
-**Given:** tenant A đã có project `team-a`.
+**Given:** tenant A already has project `team-a`.
 
-**When:** client tạo project mới với code `TEAM-A`.
+**When:** client creates a new project with code `TEAM-A`.
 
-**Then:** hệ thống xử lý xung đột theo contract; không ghi đè, không chuyển owner và không gán quyền của project cũ cho một đối tượng mới.
+**Then:** the system handles the conflict per contract; it does not overwrite, transfer owner, or grant the old project's permissions to a new object.
 
-## 15. Thay đổi profile là thay đổi identity
+## 15. Changing a profile changes identity
 
-Giả sử hệ thống trước đây phân biệt hoa thường, sau đó muốn chuyển sang không phân biệt hoa thường. Hai project `Team-A` và `team-a` đang tồn tại có thể trở thành một canonical key.
+Suppose the system was previously case-sensitive and now wants to become case-insensitive. Two existing projects `Team-A` and `team-a` can collapse onto one canonical key.
 
-Không nên xử lý bằng một migration đơn giản “lowercase mọi dòng” rồi bỏ qua xung đột. Hậu quả có thể gồm mất dữ liệu, nhầm owner, cache sai tài nguyên và trao quyền sai.
+Do not handle this with a naive "lowercase every row" migration that ignores conflicts. Consequences can include data loss, owner mix-ups, wrong resource caching, and misassigned permissions.
 
-Một kế hoạch thay đổi cần:
+A change plan needs to:
 
-1. Xác định profile cũ và mới, cùng mọi nơi đang dùng identity.
-2. Tính thử canonical key mới trên tập dữ liệu được phép xử lý.
-3. Liệt kê collision và đánh giá quyền/owner của các đối tượng liên quan.
-4. Có cách giải quyết xung đột được nghiệp vụ phê duyệt trước khi ghi dữ liệu.
-5. Đồng bộ database constraint, ứng dụng, cache và các tích hợp.
-6. Kiểm soát thời gian hai phiên bản ứng dụng chạy đồng thời.
-7. Chuẩn bị rollback không làm hỏng quan hệ quyền và định danh.
+1. Identify old and new profiles, plus every place using the identity.
+2. Dry-run compute new canonical keys across eligible data.
+3. List collisions and assess owners/permissions of affected objects.
+4. Obtain business-approved conflict resolution before writing data.
+5. Synchronize database constraints, application code, caches, and integrations.
+6. Control the window when two application versions run concurrently.
+7. Prepare a rollback that does not corrupt permission and identity relationships.
 
-Các nâng cấp thư viện Unicode, parser hoặc collation của database cũng cần đánh giá khả năng thay đổi quan hệ tương đương. Không phải nâng cấp nào cũng thay identity, nhưng không nên mặc định chúng hoàn toàn vô can khi profile phụ thuộc các thành phần đó.
+Upgrades to Unicode libraries, parsers, or database collations also require assessing potential shifts in equivalence relations. Not every upgrade changes identity, yet never assume they are harmless when profiles rely on those components.
 
-Nếu sử dụng policy version, phiên bản phải giúp kiểm soát hành vi thật của dữ liệu và ứng dụng, không chỉ là một trường metadata không được dùng.
+If policy versions are used, versions must govern actual data and application behavior rather than serving as unused metadata fields.
 
-## 16. Lỗi thường gặp khi đặc tả canonicalization
+## 16. Common mistakes in canonicalization specs
 
-| Cách làm | Vì sao có vấn đề | Điều cần đặc tả lại |
+| Practice | Why it is problematic | What to re-specify |
 |---|---|---|
-| “Decode tới khi chuỗi không đổi” | Có thể biến dữ liệu literal thành cấu trúc mới | Lớp mã hóa được khai báo và chủ thể decode |
-| “NFKC toàn bộ request” | Có thể nhập các giá trị cần phân biệt | Profile theo từng trường |
-| “Lowercase tất cả để so sánh dễ” | Có thể đổi path, token hoặc dữ liệu ký | Quy tắc case của từng miền dữ liệu |
-| “Trim là vô hại” | Có thể làm thay đổi credential hoặc che lỗi định danh | Chính sách khoảng trắng rõ ràng |
-| “NFC đã chống ký tự giả mạo” | Normalization không đồng nghĩa phát hiện confusable | Kiểm soát identifier và hiển thị theo nhu cầu |
-| “Chuẩn hóa trước mọi xử lý là đủ” | Parser có thể cạn tài nguyên trước khi tới bước đó | Giới hạn ở từng lớp |
-| “Database sẽ xử lý so sánh” | Database và cache có thể dùng quan hệ khác nhau | Profile và collation/index nhất quán |
-| “Validate một bản, dùng bản gốc” | Quyết định bảo mật không gắn với dữ liệu thực thi | Truyền giá trị chuẩn hoặc resource ID xuyên suốt |
-| “normalize path là chống traversal” | Còn symlink, filesystem semantics và race | Ràng buộc tới tài nguyên thực sự được mở |
-| “Input hợp lệ nên được truy cập” | Validation không xác định quyền | Authorization trên tài nguyên sau tra cứu |
+| "Decode until string stops changing" | Can turn literal data into new structure | Declared encoding layers and decoding owner |
+| "NFKC entire request" | Can merge values that must stay distinct | Per-field profile |
+| "Lowercase everything for easy comparison" | Can alter paths, tokens, or signed data | Case rules per data domain |
+| "Trim is harmless" | Can mutate credentials or hide ID bugs | Explicit whitespace policy |
+| "NFC prevents spoofed characters" | Normalization is not confusable detection | Identifier and display controls per need |
+| "Normalize before all processing is enough" | Parsers can exhaust resources before reaching that step | Per-layer limits |
+| "Database handles comparison" | Database and cache may use different relations | Consistent profile and collation/indexes |
+| "Validate one copy, use raw copy" | Security decision disconnected from execution data | Pass canonical value or resource ID end-to-end |
+| "Normalize path prevents traversal" | Ignores symlinks, filesystem semantics, and races | Bind to the file actually opened |
+| "Valid input grants access" | Validation does not determine permissions | Authorization on resolved resource |
 
-Canonicalization thường làm lộ ra những quyết định nghiệp vụ trước đây chưa được viết rõ: hai tên nào được coi là một, điều gì phải được bảo toàn và hệ thống làm gì khi không thể hiểu input một cách duy nhất.
+Canonicalization often surfaces business decisions left unwritten before: which two names count as one, what must be preserved, and what the system does when input cannot be understood unambiguously.
 
-## 17. Bài tập chuyển thành yêu cầu bảo mật
+## 17. Exercise: turning into security requirements
 
-Thiết kế một endpoint nhận:
+Design an endpoint receiving:
 
 ~~~json
 {
@@ -573,14 +573,14 @@ Thiết kế một endpoint nhận:
 }
 ~~~
 
-Hãy viết ba profile riêng thay vì một hàm normalize chung. Với mỗi trường, xác định:
+Write three separate profiles instead of one generic normalize function. For each field, define:
 
-1. Kiểu và mã hóa đầu vào; ai đã parse hoặc decode trước đó.
-2. Quan hệ tương đương mà nghiệp vụ chấp nhận.
-3. Các phép biến đổi được phép và thứ tự thực hiện.
-4. Các giới hạn trước và sau biến đổi.
-5. Cách xử lý input sai, nhập nhằng hoặc gây collision.
-6. Giá trị dùng để tra cứu, phân quyền, cache và lưu trữ.
-7. Ít nhất một positive case, một negative case và một ca đi qua nhiều thành phần.
+1. Input type and encoding; who parsed or decoded beforehand.
+2. The equivalence relation accepted by the business.
+3. Permitted transformations and execution order.
+4. Limits before and after transformation.
+5. Handling for invalid, ambiguous, or colliding input.
+6. Values used for lookup, authorization, caching, and storage.
+7. At least one positive case, one negative case, and one cross-component case.
 
-Một yêu cầu canonicalization đủ rõ phải cho phép lần theo cùng một ý nghĩa dữ liệu từ biên nhận request tới tài nguyên cuối cùng. Khi hai thành phần có thể đưa ra hai cách hiểu khác nhau, cần sửa contract hoặc từ chối sự nhập nhằng trước khi dựa vào dữ liệu đó để quyết định bảo mật.
+A sufficiently clear canonicalization requirement lets anyone trace the exact same data meaning from the request boundary to the final resource. Whenever two components could arrive at two interpretations, fix the contract or reject the ambiguity before relying on that data for security decisions.

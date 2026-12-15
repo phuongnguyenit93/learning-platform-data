@@ -1,36 +1,36 @@
-# Audit exchange: Kiểm toán quá trình trao đổi token
+# Audit Exchange: Auditing the Token Exchange Process
 
-## 1. Audit exchange là gì và vì sao cần thiết?
+## 1. What is audit exchange and why is it necessary?
 
-Trong hệ thống dùng OAuth 2.0/OIDC, một token có thể được phát hành cho ứng dụng ban đầu nhưng không phù hợp để gọi một dịch vụ khác. **Token exchange** cho phép một thành phần được ủy quyền đưa token hiện có tới Authorization Server/Security Token Service (STS), yêu cầu một token mới với đối tượng nhận, phạm vi quyền và ngữ cảnh sử dụng phù hợp. Cơ chế chuẩn hóa phổ biến là OAuth 2.0 Token Exchange theo RFC 8693.
+In systems using OAuth 2.0/OIDC, a token may be issued for an initial application but be unsuitable for calling another service. **Token exchange** allows an authorized component to present an existing token to an Authorization Server/Security Token Service (STS) and request a new token with an appropriate recipient, permission scope, and usage context. The common standardized mechanism is OAuth 2.0 Token Exchange per RFC 8693.
 
-**Audit exchange** là việc ghi lại bằng chứng có cấu trúc về từng quyết định trao đổi token: ai gửi yêu cầu, dựa trên danh tính/quyền nào, muốn truy cập dịch vụ nào, STS đánh giá chính sách ra sao, token có được cấp hay không, và cấp với những giới hạn nào. Audit phục vụ truy vết, điều tra sự cố, kiểm soát đặc quyền và chứng minh việc thực thi chính sách.
+**Audit exchange** is the recording of structured evidence for each token exchange decision: who sent the request, based on what identity/permissions, which service they wanted to access, how the STS evaluated policy, whether a token was issued, and with what constraints. Auditing supports traceability, incident investigation, privilege control, and proving policy enforcement.
 
-Ví dụ: người dùng đăng nhập vào ứng dụng bán hàng; dịch vụ Đơn hàng cần gọi dịch vụ Kho. Dịch vụ Đơn hàng yêu cầu STS đổi token đại diện cho người dùng thành token có audience là dịch vụ Kho và scope chỉ là đọc tồn kho. Nếu sau đó xuất hiện truy cập tồn kho bất thường, audit exchange giúp trả lời: token nào là nguồn của việc cấp quyền, client và actor nào tham gia, STS áp dụng policy gì, token mới hướng tới audience nào và có hiệu lực bao lâu.
+For example: a user logs into a retail application; the Orders service needs to call the Inventory service. The Orders service asks the STS to exchange the token representing the user for a token with the Inventory service as audience and scope limited to reading stock. If anomalous inventory access later occurs, audit exchange helps answer: which token sourced the authorization, which client and actor participated, which policy the STS applied, which audience the new token targeted, and how long it remained valid.
 
-Trong phạm vi module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, audit exchange liên kết trực tiếp với mô hình tin cậy và vòng đời token: xác thực client, thẩm định JWT/opaque token, kiểm tra claims/scope/audience, phát hành token mới, giới hạn quyền, thu hồi và phát hiện hành vi sử dụng lại bất thường. Audit giúp phát hiện và giải thích quyết định bảo mật; **bản ghi audit tự nó không xác thực token, không thu hồi token và không ngăn replay**.
+Within the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, audit exchange connects directly to trust models and token lifecycles: client authentication, JWT/opaque token verification, checking claims/scope/audience, issuing new tokens, privilege restriction, revocation, and detecting anomalous reuse. Auditing helps detect and explain security decisions; **audit records themselves do not validate tokens, do not revoke tokens, and do not prevent replay**.
 
-Sau bài học, người học cần:
+After this lesson, learners should be able to:
 
-- Phân biệt audit bảo mật với application log, distributed trace và metric.
-- Xác định dữ liệu tối thiểu cần ghi cho một lần token exchange thành công hoặc thất bại.
-- Thiết kế sự kiện audit có thể liên kết qua nhiều service mà không làm lộ bearer token.
-- Biết kiểm tra tính toàn vẹn, truy vấn bất thường và xử lý tình huống hệ thống audit gặp lỗi.
+- Distinguish security auditing from application logs, distributed traces, and metrics.
+- Identify the minimum data required for a successful or failed token exchange.
+- Design audit events that correlate across services without exposing bearer tokens.
+- Know how to verify integrity, query anomalies, and handle audit system failures.
 
-## 2. Ngữ cảnh của một lần token exchange
+## 2. Context of a token exchange
 
-Theo RFC 8693, client gửi yêu cầu đến token endpoint, thường gồm:
+Per RFC 8693, the client sends a request to the token endpoint, typically including:
 
-| Thành phần | Vai trò | Ý nghĩa đối với audit |
+| Component | Role | Significance for auditing |
 | --- | --- | --- |
-| <code>grant_type</code> | Xác định giao thức token exchange | Phân biệt với client credentials, authorization code hoặc refresh token |
-| <code>subject_token</code> và <code>subject_token_type</code> | Token nguồn và loại của nó | Chỉ ghi **loại** và định danh tương quan đã được bảo vệ; tuyệt đối không ghi token gốc |
-| <code>actor_token</code> và <code>actor_token_type</code> (tùy chọn) | Thông tin token của actor thực hiện hành động thay mặt subject | Ghi danh tính actor **sau khi đã xác minh**, nếu cơ chế này được sử dụng |
-| <code>audience</code> hoặc <code>resource</code> (tùy chọn theo request/policy) | Bên nhận hoặc tài nguyên mong muốn | Đối chiếu nơi yêu cầu với nơi được phép cấp token |
-| <code>scope</code> | Quyền được yêu cầu | So sánh requested scopes với granted scopes |
-| <code>requested_token_type</code> (tùy chọn) | Loại token mong muốn nhận | Giải thích token mới là access token, JWT hoặc loại được STS hỗ trợ |
+| <code>grant_type</code> | Identifies the token exchange protocol | Distinguishes from client credentials, authorization code, or refresh token |
+| <code>subject_token</code> and <code>subject_token_type</code> | Source token and its type | Record only the **type** and protected correlation identifier; never log the raw token |
+| <code>actor_token</code> and <code>actor_token_type</code> (optional) | Token information of the actor acting on behalf of the subject | Record actor identity **after verification**, if this mechanism is used |
+| <code>audience</code> or <code>resource</code> (optional per request/policy) | Desired recipient or resource | Compare what was requested against what was permitted for issuance |
+| <code>scope</code> | Requested permissions | Compare requested scopes against granted scopes |
+| <code>requested_token_type</code> (optional) | Desired output token type | Explains whether the new token is an access token, JWT, or STS-supported type |
 
-Request minh họa sau sử dụng placeholder, không chứa credential thật:
+The illustrative request below uses placeholders and contains no real credentials:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -44,19 +44,19 @@ audience=inventory-api&
 scope=inventory.read
 ~~~
 
-Nếu STS chấp nhận, nó có thể trả một access token mới cùng metadata như <code>issued_token_type</code>, <code>token_type</code>, <code>expires_in</code> và <code>scope</code>. STS phải áp dụng chính sách xác thực, ràng buộc đối tượng nhận và cấp quyền trước khi phát hành. **Không thể suy ra rằng client có quyền exchange chỉ vì token nguồn còn hiệu lực.**
+If the STS accepts, it can return a new access token along with metadata such as <code>issued_token_type</code>, <code>token_type</code>, <code>expires_in</code>, and <code>scope</code>. The STS must enforce authentication, audience binding, and authorization policies before issuance. **You cannot infer that a client is permitted to exchange merely because the source token is still valid.**
 
-Phân biệt những danh tính thường bị trộn lẫn:
+Distinguish identities that are often conflated:
 
-1. **Client**: ứng dụng đã được xác thực khi gọi token endpoint, ví dụ <code>orders-api</code>.
-2. **Subject**: chủ thể mà quyền/token nguồn thể hiện, ví dụ người dùng <code>user-184</code>.
-3. **Actor**: thực thể thực hiện hành động thay mặt subject trong mô hình ủy quyền; có thể được cung cấp qua <code>actor_token</code> hoặc suy ra theo cơ chế có kiểm chứng của STS.
-4. **Issuer**: tổ chức/thành phần phát hành và chịu trách nhiệm về token.
-5. **Audience/resource**: hệ thống được dự định sử dụng token mới, ví dụ <code>inventory-api</code>.
+1. **Client**: the authenticated application calling the token endpoint, e.g., <code>orders-api</code>.
+2. **Subject**: the principal represented by the source permissions/token, e.g., user <code>user-184</code>.
+3. **Actor**: the entity performing the action on behalf of the subject in the delegation model; may be provided via <code>actor_token</code> or derived via a verifiable STS mechanism.
+4. **Issuer**: the organization/component issuing and responsible for the token.
+5. **Audience/resource**: the target system intended to consume the new token, e.g., <code>inventory-api</code>.
 
-Client và actor **không tự động đồng nhất**. Khi không có actor token hoặc cơ chế delegation đáng tin cậy, audit phải biểu diễn actor là <code>null</code>/<code>unknown</code> theo schema thay vì tự bịa danh tính. JWT có thể mang claim <code>act</code> để biểu diễn actor trong ngữ cảnh delegation theo RFC 8693; opaque token có thể cần introspection hoặc dữ liệu server-side. Chỉ ghi claim đã được STS xác minh.
+Client and actor are **not automatically identical**. When there is no actor token or trusted delegation mechanism, the audit must represent actor as <code>null</code>/<code>unknown</code> per schema rather than fabricating an identity. A JWT can carry the <code>act</code> claim to represent the actor in a delegation context per RFC 8693; opaque tokens may require introspection or server-side data. Record only claims verified by the STS.
 
-### 2.1 Luồng thực thi và vị trí ghi audit
+### 2.1 Execution flow and audit emission points
 
 ~~~mermaid
 sequenceDiagram
@@ -65,66 +65,66 @@ sequenceDiagram
     participant A as Audit pipeline
     participant R as Inventory API
     C->>S: Token exchange request
-    S->>S: Xác thực client và kiểm tra token nguồn
-    S->>S: Đánh giá actor, audience, scope, policy
-    alt Được cho phép
-        S->>S: Phát hành token có phạm vi giới hạn
+    S->>S: Authenticate client and verify source token
+    S->>S: Evaluate actor, audience, scope, and policy
+    alt Permitted
+        S->>S: Issue bounded token
         S-->>A: TOKEN_EXCHANGE_ISSUED (metadata)
-        S-->>C: Token mới + metadata
-        C->>R: Gọi API bằng token mới
-        R-->>A: TOKEN_USE_ACCEPTED / REJECTED (nếu được triển khai)
-    else Bị từ chối
-        S-->>A: TOKEN_EXCHANGE_DENIED (mã nguyên nhân)
+        S-->>C: New token + metadata
+        C->>R: Call API with new token
+        R-->>A: TOKEN_USE_ACCEPTED / REJECTED (if implemented)
+    else Denied
+        S-->>A: TOKEN_EXCHANGE_DENIED (reason code)
         S-->>C: OAuth error
     end
 ~~~
 
-Sơ đồ mô tả **trình tự logic**, không bắt buộc STS phải gửi log qua mạng đồng bộ. Trong thực tế, một hàng đợi bền vững, transactional outbox hoặc audit agent có thể vận chuyển sự kiện đến kho audit/SIEM. Bằng chứng <code>TOKEN_EXCHANGE_ISSUED</code> chỉ nói STS đã phát hành token; muốn xác minh token đã được dịch vụ đích chấp nhận thì cần thêm audit xác thực/ủy quyền ở dịch vụ đích.
+This diagram describes **logical order**, without requiring the STS to ship logs synchronously over the network. In practice, a durable queue, transactional outbox, or audit agent can transport events to an audit store/SIEM. Evidence of <code>TOKEN_EXCHANGE_ISSUED</code> only shows that the STS issued a token; confirming that the target service accepted the token requires additional authentication/authorization auditing at the target service.
 
-## 3. Những câu hỏi mà audit phải trả lời
+## 3. Questions the audit must answer
 
-Một bản ghi tốt cho phép tái dựng các quyết định quan trọng mà không phải lưu lại token bí mật:
+A good record lets investigators reconstruct key decisions without storing secret tokens:
 
-| Câu hỏi điều tra | Bằng chứng cần có |
+| Investigative question | Required evidence |
 | --- | --- |
-| Ai thực hiện yêu cầu? | Client đã xác thực, phương thức xác thực client, tenant/zone nếu áp dụng |
-| Yêu cầu thay mặt ai? | Subject đã xác minh, actor đã xác minh, kiểu delegation/impersonation nếu hệ thống hỗ trợ |
-| Token nguồn đến từ đâu? | Issuer, token type, fingerprint hoặc <code>jti</code> đã xác minh, thời điểm hết hạn nếu cần |
-| Muốn dùng token để làm gì? | Requested audience/resource, requested scope, loại token được yêu cầu |
-| STS thực sự cho phép gì? | Granted audience, granted scopes, loại token được cấp, TTL |
-| Vì sao cho phép/từ chối? | Decision, reason code chuẩn hóa, policy ID/version, kết quả kiểm tra chính |
-| Sự kiện xảy ra lúc nào, ở đâu? | Thời gian UTC, service/instance, môi trường, trace/request ID |
-| Có thể nối các bước liên quan không? | Exchange ID, correlation ID, token fingerprint, parent exchange ID khi có exchange dây chuyền |
-| Audit có đáng tin không? | Event ID duy nhất, nguồn phát, kiểm soát quyền ghi, bảo vệ chống sửa/xóa, bằng chứng vận chuyển |
+| Who made the request? | Authenticated client, client auth method, tenant/zone if applicable |
+| On whose behalf was the request made? | Verified subject, verified actor, delegation/impersonation mode if supported by the system |
+| Where did the source token come from? | Issuer, token type, fingerprint or verified <code>jti</code>, expiration timestamp if needed |
+| What was the token requested for? | Requested audience/resource, requested scope, requested token type |
+| What did the STS actually allow? | Granted audience, granted scopes, issued token type, TTL |
+| Why was it allowed/denied? | Decision, standardized reason code, policy ID/version, key check results |
+| When and where did the event occur? | UTC timestamp, service/instance, environment, trace/request ID |
+| Can related steps be linked? | Exchange ID, correlation ID, token fingerprint, parent exchange ID for chained exchanges |
+| Is the audit trustworthy? | Unique event ID, emitting source, write access controls, tamper protection, delivery evidence |
 
-**Không ghi dữ liệu chưa xác minh như thể đó là danh tính đã xác thực.** Ví dụ, nếu chữ ký của JWT nguồn sai, giá trị <code>sub</code> do kẻ tấn công tự đặt trong payload chỉ là input không đáng tin. Audit nên ghi <code>subject_verified=false</code>, phân loại lỗi <code>INVALID_SUBJECT_TOKEN</code> và fingerprint an toàn nếu policy cho phép, thay vì ghi <code>subject_id</code> như một danh tính hợp lệ.
+**Never record unverified data as if it were an authenticated identity.** For example, if a source JWT has an invalid signature, the <code>sub</code> value placed in the payload by an attacker is untrusted input. The audit should record <code>subject_verified=false</code>, error classification <code>INVALID_SUBJECT_TOKEN</code>, and a safe fingerprint if policy allows, instead of logging <code>subject_id</code> as a valid identity.
 
-## 4. Thiết kế schema sự kiện audit
+## 4. Designing the audit event schema
 
-Một schema có phiên bản giúp dịch vụ ghi log và SIEM hiểu cùng ý nghĩa. Đặt tên nhất quán và tách rõ **requested** (được yêu cầu) khỏi **granted** (được cấp). Bảng sau là gợi ý thiết kế, **không phải schema bắt buộc của RFC 8693**.
+A versioned schema helps logging services and SIEMs agree on meaning. Use consistent naming and clearly separate **requested** from **granted**. The table below is a design suggestion, **not a mandatory schema of RFC 8693**.
 
-| Nhóm | Field đề xuất | Ghi chú |
+| Group | Suggested fields | Notes |
 | --- | --- | --- |
-| Định danh | <code>schema_version</code>, <code>event_id</code> | Phiên bản hợp đồng; event ID duy nhất để loại bản ghi gửi lặp |
-| Loại và kết quả | <code>event_type</code>, <code>decision</code> | Ví dụ <code>TOKEN_EXCHANGE_ISSUED</code>/<code>DENIED</code>/<code>ERROR</code> |
-| Thời gian | <code>occurred_at</code>, <code>duration_ms</code> | UTC ISO 8601; đo thời gian xử lý khi có thể |
-| Nguồn | <code>service</code>, <code>environment</code>, <code>tenant_id</code> | Giới hạn trường tenant theo chính sách dữ liệu |
-| Correlation | <code>exchange_id</code>, <code>request_id</code>, <code>trace_id</code> | Trace ID thuận tiện; không dùng nó làm bằng chứng danh tính |
-| Client | <code>client_id</code>, <code>client_auth_method</code> | Chỉ tin <code>client_id</code> khi đã xác thực; nếu thất bại cần trạng thái riêng |
-| Chủ thể | <code>subject_id</code>, <code>actor_id</code>, <code>delegation_mode</code> | Giá trị đã xác minh và tối thiểu cần thiết |
-| Token nguồn | <code>subject_token_type</code>, <code>source_issuer</code>, <code>source_token_fp</code> | Fingerprint bảo vệ bằng keyed HMAC; không lưu token |
-| Token được cấp | <code>issued_token_type</code>, <code>issued_token_fp</code>, <code>expires_in_seconds</code> | Chỉ xuất hiện khi issuance thực sự thành công |
-| Đối tượng nhận | <code>requested_audiences</code>, <code>granted_audiences</code> | Mảng được chuẩn hóa, giữ rõ yêu cầu/đáp ứng |
-| Quyền | <code>requested_scopes</code>, <code>granted_scopes</code> | Mảng được chuẩn hóa; không suy ra granted = requested |
-| Quyết định policy | <code>policy_id</code>, <code>policy_version</code>, <code>reason_code</code> | Reason code hữu hạn, ổn định; tránh thông điệp lỗi tùy ý |
-| Vận hành | <code>http_status</code>, <code>failure_stage</code> | Tách lỗi xác thực, validate, policy, issue, hạ tầng |
-| Kiểm soát fingerprint | <code>fingerprint_key_version</code> | Hỗ trợ xoay khóa và biết lúc nào liên kết được các dấu vết |
+| Identification | <code>schema_version</code>, <code>event_id</code> | Contract version; unique event ID to deduplicate retries |
+| Type and outcome | <code>event_type</code>, <code>decision</code> | E.g., <code>TOKEN_EXCHANGE_ISSUED</code>/<code>DENIED</code>/<code>ERROR</code> |
+| Timing | <code>occurred_at</code>, <code>duration_ms</code> | UTC ISO 8601; measure processing duration when possible |
+| Origin | <code>service</code>, <code>environment</code>, <code>tenant_id</code> | Restrict tenant fields per data policy |
+| Correlation | <code>exchange_id</code>, <code>request_id</code>, <code>trace_id</code> | Convenient trace ID; never use it as proof of identity |
+| Client | <code>client_id</code>, <code>client_auth_method</code> | Trust <code>client_id</code> only after authentication; record separate status on failure |
+| Principals | <code>subject_id</code>, <code>actor_id</code>, <code>delegation_mode</code> | Verified and minimized values |
+| Source token | <code>subject_token_type</code>, <code>source_issuer</code>, <code>source_token_fp</code> | Keyed-HMAC-protected fingerprint; never store raw tokens |
+| Issued token | <code>issued_token_type</code>, <code>issued_token_fp</code>, <code>expires_in_seconds</code> | Present only when issuance actually succeeded |
+| Target recipients | <code>requested_audiences</code>, <code>granted_audiences</code> | Normalized arrays keeping requested vs. granted distinct |
+| Permissions | <code>requested_scopes</code>, <code>granted_scopes</code> | Normalized arrays; never assume granted equals requested |
+| Policy decision | <code>policy_id</code>, <code>policy_version</code>, <code>reason_code</code> | Finite, stable reason codes; avoid arbitrary error strings |
+| Operations | <code>http_status</code>, <code>failure_stage</code> | Separate auth, validation, policy, issuance, and infrastructure errors |
+| Fingerprint control | <code>fingerprint_key_version</code> | Supports key rotation and clarifies when traces can be correlated |
 
-Tùy quy định riêng, chỉ thêm IP/thiết bị/vị trí ở mức tối thiểu thật sự cần để điều tra; chúng có thể là dữ liệu cá nhân. Không nên dùng user-agent, IP hoặc thông tin từ header do client tự gửi làm danh tính bảo mật đã xác minh.
+Subject to regulations, add IP/device/location only to the minimum extent genuinely needed for investigation; they may constitute personal data. Never use user-agent, IP, or client-supplied headers as verified security identities.
 
-### 4.1 Sự kiện exchange thành công
+### 4.1 Successful exchange event
 
-Đây là ví dụ metadata **giả lập** sau khi STS xác thực và phát hành token. Các fingerprint chỉ mang tính minh họa:
+This is a **mock** metadata example after the STS validates and issues a token. Fingerprints are illustrative only:
 
 ~~~json
 {
@@ -162,9 +162,9 @@ Tùy quy định riêng, chỉ thêm IP/thiết bị/vị trí ở mức tối t
 }
 ~~~
 
-Ví dụ thể hiện **STS chỉ cấp scope đọc dù client yêu cầu cả ghi**. Việc giảm quyền là một quyết định policy nên được ghi tường minh, nếu chính sách cho phép trả scope hẹp hơn. <code>actor_id</code> trong ví dụ giả định đã được xác minh bằng cơ chế delegation của hệ thống; không phải mọi token exchange đều có actor.
+The example shows **the STS granting only read scope even though the client also requested write**. Downscoping is a policy decision that should be explicitly recorded if policy permits returning narrower scopes. <code>actor_id</code> in the example is assumed verified by the system's delegation mechanism; not every token exchange has an actor.
 
-### 4.2 Sự kiện exchange bị từ chối
+### 4.2 Denied exchange event
 
 ~~~json
 {
@@ -189,36 +189,36 @@ Ví dụ thể hiện **STS chỉ cấp scope đọc dù client yêu cầu cả 
 }
 ~~~
 
-Đối với lỗi không xác thực được client, phải bỏ trống <code>client_id</code> tin cậy hoặc biểu diễn rõ <code>client_authenticated=false</code>; không lấy trực tiếp trường client ID tự khai báo trong request làm chứng cứ. Khi từ chối trước bước cấp token, không có <code>issued_token_fp</code> hoặc <code>granted_scopes</code>.
+For client authentication failures, leave the trusted <code>client_id</code> empty or explicitly represent <code>client_authenticated=false</code>; never treat a self-declared client ID from the request as verified evidence. When denied prior to issuance, omit <code>issued_token_fp</code> and <code>granted_scopes</code>.
 
-### 4.3 Phân loại event, decision và reason code
+### 4.3 Event, decision, and reason code taxonomy
 
-| Event | Khi ghi | Ví dụ reason code |
+| Event | When recorded | Example reason codes |
 | --- | --- | --- |
-| <code>TOKEN_EXCHANGE_ISSUED</code> | STS đã hoàn tất phát hành token mới | <code>POLICY_APPROVED</code>, <code>SCOPE_REDUCED_BY_POLICY</code> |
-| <code>TOKEN_EXCHANGE_DENIED</code> | Yêu cầu bị từ chối vì xác thực, token, quyền hoặc chính sách | <code>CLIENT_AUTH_FAILED</code>, <code>INVALID_SUBJECT_TOKEN</code>, <code>AUDIENCE_NOT_ALLOWED</code>, <code>SCOPE_NOT_ALLOWED</code>, <code>ACTOR_NOT_TRUSTED</code> |
-| <code>TOKEN_EXCHANGE_ERROR</code> | Lỗi xử lý/hạ tầng chưa thể phân loại là quyết định từ chối có chủ ý | <code>KEY_SERVICE_UNAVAILABLE</code>, <code>ISSUANCE_FAILED</code> |
-| <code>TOKEN_EXCHANGE_STARTED</code> (tùy chọn) | Đội bảo mật cần theo dõi request chưa có kết quả cuối cùng | Không thay thế sự kiện kết thúc; cần timeout/dedup phù hợp |
+| <code>TOKEN_EXCHANGE_ISSUED</code> | STS has finished issuing a new token | <code>POLICY_APPROVED</code>, <code>SCOPE_REDUCED_BY_POLICY</code> |
+| <code>TOKEN_EXCHANGE_DENIED</code> | Request rejected due to authentication, token, permissions, or policy | <code>CLIENT_AUTH_FAILED</code>, <code>INVALID_SUBJECT_TOKEN</code>, <code>AUDIENCE_NOT_ALLOWED</code>, <code>SCOPE_NOT_ALLOWED</code>, <code>ACTOR_NOT_TRUSTED</code> |
+| <code>TOKEN_EXCHANGE_ERROR</code> | Processing/infrastructure error that cannot be classified as an intentional policy denial | <code>KEY_SERVICE_UNAVAILABLE</code>, <code>ISSUANCE_FAILED</code> |
+| <code>TOKEN_EXCHANGE_STARTED</code> (optional) | Security team needs to track in-flight requests without a final outcome yet | Does not replace terminal events; requires proper timeout/dedup |
 
-Với phần lớn hệ thống, **ít nhất một sự kiện kết thúc** (issued/denied/error) cho mỗi yêu cầu được xử lý là điểm khởi đầu tốt. Nếu triển khai thêm started event, dùng <code>exchange_id</code> liên kết thay vì đếm started và issued thành hai lần exchange. <code>reason_code</code> là mã nội bộ có chủ đích; không tuyên bố nó là OAuth error code chuẩn. OAuth error trả client (ví dụ <code>invalid_grant</code>, <code>invalid_scope</code>, <code>invalid_target</code> khi thích hợp) có thể được ánh xạ riêng để không làm lộ chi tiết chính sách.
+For most systems, **at least one terminal event** (`issued`/`denied`/`error`) per handled request is a solid baseline. If adding a started event, correlate via <code>exchange_id</code> rather than counting started and issued as two separate exchanges. <code>reason_code</code> is an intentional internal code; do not claim it is a standard OAuth error code. OAuth errors returned to clients (e.g., <code>invalid_grant</code>, <code>invalid_scope</code>, <code>invalid_target</code> when appropriate) can be mapped separately so internal policy details are not leaked.
 
-## 5. Quy tắc bảo mật dữ liệu trong audit
+## 5. Data security rules in auditing
 
-### 5.1 Không bao giờ ghi secret hoặc raw token
+### 5.1 Never record secrets or raw tokens
 
-**Không ghi** <code>subject_token</code>, <code>actor_token</code>, access token mới, refresh token, ID token, cookie, header <code>Authorization</code>, client secret, private key, chữ ký chưa che, full request body hay full response body. Bearer token bị lộ từ log vẫn có thể bị dùng cho tới khi hết hạn/thu hồi; ngay cả token hết hạn cũng tiết lộ cấu trúc và thông tin danh tính.
+**Never log** <code>subject_token</code>, <code>actor_token</code>, new access tokens, refresh tokens, ID tokens, cookies, <code>Authorization</code> headers, client secrets, private keys, unmasked signatures, full request bodies, or full response bodies. A bearer token leaked from logs remains usable until expiry/revocation; even expired tokens expose structure and identity details.
 
-Không log nguyên object request/response, payload JWT đã decode hoặc thông báo exception không kiểm soát. Một payload JWT chưa xác thực có thể chứa nội dung do kẻ tấn công tự tạo; trường tùy ý có thể mang PII hoặc chuỗi cố ý gây nhiễu log. Dùng **allowlist field** của schema audit và mã hóa JSON đúng chuẩn.
+Never log raw request/response objects, decoded JWT payloads, or uncontrolled exception messages. An unverified JWT payload can contain attacker-crafted content; arbitrary fields can carry PII or log-injection strings. Use an **allowlist of fields** from the audit schema and proper JSON serialization.
 
-### 5.2 Correlation bằng fingerprint an toàn
+### 5.2 Correlation via secure fingerprints
 
-Để liên kết các lần exchange mà không lưu token, STS có thể tạo:
+To link exchange events without storing tokens, the STS can compute:
 
 <code>source_token_fp = truncate_128bit(HMAC-SHA256(K_audit, token_bytes))</code>
 
-Giá trị này hỗ trợ tìm các request dùng chung token nguồn hoặc nối token được cấp ở exchange A với token nguồn ở exchange B, **khi cùng phạm vi khóa HMAC và chính sách bảo mật cho phép**. Ưu tiên keyed HMAC thay cho SHA-256 trần; HMAC giảm nguy cơ thử đoán giá trị đối với token có entropy thấp hoặc token có cấu trúc có thể dự đoán. Fingerprint vẫn là dữ liệu liên kết cần hạn chế truy cập và thời gian lưu.
+This value helps find requests sharing a source token or link a token issued in exchange A to the source token in exchange B, **within the same HMAC key scope and when permitted by security policy**. Prefer keyed HMAC over bare SHA-256; HMAC reduces brute-force guessing risks for low-entropy or predictable-structure tokens. Fingerprints remain correlatable data requiring restricted access and retention limits.
 
-Ví dụ Java 17+ cho việc tính fingerprint; khóa phải được nạp từ secret manager/keystore, tuyệt đối không hardcode:
+Java 17+ example for computing fingerprints; the key must be loaded from a secret manager/keystore and never hardcoded:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -242,11 +242,11 @@ public final class AuditTokenFingerprint {
             throw new IllegalArgumentException("Missing token");
         }
         try {
-            // Mac được khởi tạo riêng cho mỗi lần gọi vì không thread-safe.
+            // Mac is instantiated per call because it is not thread-safe.
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(key);
             byte[] digest = mac.doFinal(rawToken.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest, 0, 16); // 128 bit
+            return HexFormat.of().formatHex(digest, 0, 16); // 128 bits
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Cannot compute audit fingerprint", e);
         }
@@ -254,62 +254,62 @@ public final class AuditTokenFingerprint {
 }
 ~~~
 
-Tại service exchange, chỉ truyền chuỗi token vào hàm HMAC trong bộ nhớ, đưa **fingerprint** vào audit event, sau đó loại chuỗi token khỏi cấu trúc log. Các hệ thống cần thống nhất canonical input (chính xác byte/chuỗi của token, không tự sửa dấu cách hoặc chuẩn hóa tùy ý), phạm vi khóa, phiên bản khóa và thời gian xoay khóa. Khi xoay khóa, fingerprint cũ/mới có thể khác nhau; đưa <code>fingerprint_key_version</code> vào event để tránh suy luận sai.
+At the exchange service, pass the token string to the HMAC function solely in memory, place the **fingerprint** into the audit event, and exclude the token string from log structures. Systems must agree on canonical input (exact token bytes/string without arbitrary whitespace edits or normalization), key scope, key version, and rotation schedule. When keys rotate, old and new fingerprints differ; include <code>fingerprint_key_version</code> in events to avoid misinterpretation.
 
-Với JWT đã được kiểm tra hợp lệ, <code>jti</code> có thể là một khóa tra cứu bổ sung nếu được issuer cung cấp và policy cho phép. <code>jti</code> không phải lúc nào cũng có, không được bảo đảm duy nhất xuyên mọi issuer, và **không phải bằng chứng token chưa từng bị replay**. Với opaque token, sử dụng metadata đáng tin cậy từ STS/introspection và fingerprint để tương quan.
+For verified JWTs, <code>jti</code> can serve as an additional lookup key if provided by the issuer and permitted by policy. <code>jti</code> is not always present, is not guaranteed unique across all issuers, and **is not proof that a token has never been replayed**. For opaque tokens, use trusted metadata from the STS/introspection alongside the fingerprint for correlation.
 
-### 5.3 Quyền truy cập, thời gian lưu và chống sửa audit
+### 5.3 Access controls, retention, and tamper resistance
 
-- Gửi audit tới luồng riêng có quyền ghi hạn chế; ứng dụng thường không được tự sửa/xóa bản ghi cũ.
-- Áp dụng TLS khi vận chuyển; mã hóa khi lưu; phân quyền đọc dựa trên nhiệm vụ; audit cả các lượt truy cập dữ liệu audit nhạy cảm.
-- Dùng append-only/WORM hoặc cơ chế chống sửa/xóa thích hợp, xác thực nguồn gửi và theo dõi độ trễ/mất dữ liệu. Có thể ký hoặc băm theo lô để tăng khả năng chứng minh tính toàn vẹn; chỉ gọi là **tamper-evident** khi hệ thống thực sự có đối chứng và quy trình kiểm tra.
-- Quy định retention, xóa đúng hạn và hạn chế PII theo yêu cầu pháp lý/chính sách tổ chức; không mặc định giữ vĩnh viễn.
-- Tránh dùng dữ liệu audit làm kho token dự phòng, kho profile người dùng hoặc nơi lưu claims chưa được thẩm định.
+- Send audit logs to a dedicated pipeline with restricted write permissions; applications should generally not be able to modify or delete old records.
+- Enforce TLS in transit; encrypt at rest; apply least-privilege role-based read access; audit accesses to sensitive audit data itself.
+- Use append-only/WORM or appropriate tamper-prevention controls, authenticate senders, and monitor drop rates/latency. Batch signing or hashing can strengthen integrity verification; label a system **tamper-evident** only when verifiable controls and audit procedures are genuinely in place.
+- Define retention periods, timely deletion, and PII minimization per legal/organizational policy; never retain indefinitely by default.
+- Avoid using audit data as a backup token store, user profile store, or dumping ground for unvalidated claims.
 
-## 6. Thời điểm phát sự kiện và tính đúng đắn khi gặp lỗi
+## 6. Event emission timing and correctness under failure
 
-Một lần exchange thường đi qua các cổng:
+An exchange typically passes through these gates:
 
-1. Nhận request và gắn <code>exchange_id</code>/<code>request_id</code>; không đưa body vào log.
-2. Xác thực client và xác định identity đáng tin cậy (nếu thất bại ghi lỗi ở giai đoạn này).
-3. Kiểm tra token nguồn: issuer/signature hoặc introspection, expiry, token type, audience/binding và quy tắc tin cậy.
-4. Kiểm tra actor và chính sách delegation/impersonation nếu có; so khớp requested audience/resource và requested scopes với policy.
-5. Hoàn thành hoặc từ chối issuance; xây dựng **sự kiện cuối cùng** từ kết quả có thật, sau đó đưa đến audit pipeline được thiết kế bền vững.
+1. Receive the request and assign <code>exchange_id</code>/<code>request_id</code>; never log the body.
+2. Authenticate the client and establish a trusted identity (on failure, record error at this stage).
+3. Verify the source token: issuer/signature or introspection, expiry, token type, audience/binding, and trust rules.
+4. Check actor and delegation/impersonation policy if applicable; match requested audience/resource and requested scopes against policy.
+5. Complete or deny issuance; construct the **final event** from actual results, then send it to a durably designed audit pipeline.
 
-Với lỗi ở bước 2–4, không được đánh dấu subject/actor là đã xác minh nếu thực tế chưa qua kiểm tra. Nếu issuance thất bại sau khi policy cho phép, event phải là <code>ERROR</code>, không phải <code>ISSUED</code>. Nếu đã phát hành nhưng lỗi phản hồi client, phải có cơ chế phân biệt "đã tạo token" với "client đã nhận token"; không giả định hai sự kiện đồng nhất.
+For failures in steps 2–4, never mark subject/actor as verified if verification did not actually succeed. If issuance fails after policy approval, the event must be <code>ERROR</code>, not <code>ISSUED</code>. If a token was generated but responding to the client failed, distinguish "token created" from "client received token"; do not assume the two are identical.
 
-**Tính bền vững:** logger in ra stdout rồi mất do container restart không đủ mạnh cho yêu cầu audit quan trọng. Có thể dùng hàng đợi bền vững, transactional outbox khi dữ liệu issuance và event cùng nằm trong một transaction thích hợp, hoặc một audit transport có cơ chế retry, acknowledgement, dead-letter queue. Bảo đảm idempotency bằng <code>event_id</code> khi gửi lại. Khi audit backend lỗi, quyết định chặn thao tác nhạy cảm hay cho tiếp tục phải được policy xác định từ trước; cần có cảnh báo và khả năng đối soát, không lặng lẽ bỏ qua.
+**Durability:** printing to stdout and losing logs on container restart is insufficient for critical audit requirements. Use a durable queue, a transactional outbox when issuance data and events share an appropriate transaction, or an audit transport with retries, acknowledgements, and a dead-letter queue. Ensure idempotency via <code>event_id</code> on retries. When the audit backend fails, whether to block sensitive operations or continue must be decided upfront by policy; trigger alerts and reconciliation rather than silently dropping events.
 
-**Phân tán:** dùng thời gian UTC đồng bộ NTP, <code>trace_id</code> để nối các hop và <code>exchange_id</code> cho lần trao đổi cụ thể. Nếu token A được đổi tiếp thành token B, ghi <code>parent_exchange_id</code> hoặc fingerprint của token nguồn theo quyền truy cập để truy chuỗi. Không dựa hoàn toàn vào timestamp để suy luận thứ tự khi các node có lệch đồng hồ.
+**Distribution:** use NTP-synchronized UTC timestamps, <code>trace_id</code> to link hops, and <code>exchange_id</code> for the specific exchange. When token A is exchanged further into token B, record <code>parent_exchange_id</code> or the source token's fingerprint (subject to access rules) to trace chains. Do not rely solely on timestamps to infer ordering across nodes with clock skew.
 
-## 7. Đối chiếu với các cơ chế phòng thủ khác
+## 7. Comparison with other defense mechanisms
 
-Audit là thành phần quan sát và điều tra của hệ thống bảo mật token. Nó không thay thế các cơ chế bảo vệ trực tiếp:
+Auditing is the observability and investigative layer of token security. It does not replace direct preventive controls:
 
-| Rủi ro | Kiểm soát trực tiếp | Audit giúp ích gì? |
+| Risk | Direct control | How auditing helps |
 | --- | --- | --- |
-| Đổi token cho audience không được phép | Policy audience/resource, xác thực client, validate token nguồn | Ghi requested/granted audience và lý do từ chối |
-| Leo thang scope | Policy scope tối thiểu, chỉ cấp quyền cho phép | Đối chiếu requested/granted scopes và cảnh báo mẫu tăng quyền |
-| Delegation trái phép | Xác thực actor, chính sách trust/delegation, ràng buộc subject | Truy ra actor đã xác minh, đường ủy quyền, policy/version |
-| Token bị đánh cắp | TTL ngắn, ràng buộc người sở hữu (mTLS/DPoP khi hỗ trợ), bảo vệ kho token | Tìm token fingerprint xuất hiện ở client/ngữ cảnh lạ |
-| Replay request/token | Kiểm tra audience, expiry, sender constraint, rate limit, replay control phù hợp use case | Phát hiện chuỗi lặp bất thường; không kết luận mọi lần tái dùng đều gian lận |
-| Token đã thu hồi vẫn được dùng | Revocation/introspection và chính sách cache của resource server | Liên kết exchange với audit revoke/introspection và token use |
-| Thay đổi chính sách âm thầm | Quản lý cấu hình/approval/versioning | Xác định policy version cho mỗi lần quyết định |
+| Exchanging a token for a disallowed audience | Audience/resource policy, client auth, source token validation | Records requested/granted audience and denial reason |
+| Scope escalation | Least-privilege scope policy, issuing only permitted permissions | Compares requested/granted scopes and alerts on escalation patterns |
+| Unauthorized delegation | Actor authentication, trust/delegation policy, subject binding | Traces verified actor, delegation path, and policy/version |
+| Stolen token | Short TTL, holder binding (mTLS/DPoP when supported), token store protection | Spots a token fingerprint appearing from unfamiliar clients/contexts |
+| Request/token replay | Audience, expiry, sender constraints, rate limits, use-case-appropriate replay controls | Detects unusual repetition; never assumes all reuse is fraud |
+| Revoked token still accepted | Revocation/introspection and resource server cache policy | Links exchange to revocation/introspection audits and token use |
+| Silent policy changes | Config management/approvals/versioning | Pinpoints the policy version used for each decision |
 
-Đặc biệt, access token dạng bearer thường **được phép sử dụng nhiều lần trong thời hạn hiệu lực**. Vì vậy, thấy cùng fingerprint xuất hiện nhiều lần không đủ để kết luận có replay độc hại. Cần kết hợp client identity, audience, thời gian, tốc độ và hành vi thực tế; kiểm soát một lần dùng chỉ áp dụng khi hợp đồng token/token exchange quy định.
+Notably, bearer access tokens are generally **allowed to be used multiple times within their validity window**. Thus, seeing the same fingerprint multiple times is not enough to conclude malicious replay. Combine client identity, audience, timing, velocity, and actual behavior; single-use enforcement applies only when specified by the token/token exchange contract.
 
-## 8. Truy vấn, phát hiện bất thường và điều tra
+## 8. Querying, anomaly detection, and investigation
 
-Các tín hiệu audit hữu ích trong SIEM:
+Useful SIEM audit signals:
 
-- Tỷ lệ <code>CLIENT_AUTH_FAILED</code>, <code>INVALID_SUBJECT_TOKEN</code>, <code>AUDIENCE_NOT_ALLOWED</code> hoặc <code>SCOPE_NOT_ALLOWED</code> tăng đột ngột so với baseline.
-- Một client yêu cầu liên tiếp nhiều audience mới, đặc biệt các audience đặc quyền.
-- Cùng source token fingerprint được đưa tới STS từ nhiều client hoặc vùng triển khai không phù hợp với chính sách.
-- Actor/delegation chain dài hoặc khác thường; scope được yêu cầu liên tục cao hơn scope được cấp.
-- Token được cấp có TTL hoặc audience vượt giới hạn đã định; policy version thay đổi gần thời điểm bất thường.
-- Event <code>ISSUED</code> không có dấu vết sử dụng tương ứng khi nghiệp vụ kỳ vọng, hoặc token use ở resource server không tìm được issuance tương ứng (cần xét độ trễ thu thập và các nguồn token khác).
+- Sudden spikes in <code>CLIENT_AUTH_FAILED</code>, <code>INVALID_SUBJECT_TOKEN</code>, <code>AUDIENCE_NOT_ALLOWED</code>, or <code>SCOPE_NOT_ALLOWED</code> rates relative to baseline.
+- A client sequentially requesting multiple new audiences, especially privileged audiences.
+- The same source token fingerprint submitted to the STS from multiple clients or deployment zones inconsistent with policy.
+- Long or unusual actor/delegation chains; requested scopes consistently exceeding granted scopes.
+- Issued tokens with TTLs or audiences exceeding defined limits; policy version changes near anomalous timestamps.
+- <code>ISSUED</code> events lacking expected usage traces, or resource server token usage lacking a corresponding issuance event (accounting for ingestion lag and alternative token sources).
 
-Ví dụ truy vấn SQL minh họa trên kho audit đã chuẩn hóa:
+Illustrative SQL query over a normalized audit store:
 
 ~~~sql
 SELECT client_id,
@@ -323,61 +323,61 @@ HAVING COUNT(*) >= 20
 ORDER BY denied_count DESC;
 ~~~
 
-Ngưỡng 20/15 phút chỉ là **ví dụ**, phải hiệu chỉnh theo lưu lượng, baseline và sai số vận chuyển. Cần phân biệt lỗi do triển khai client mới, sai cấu hình, rate limit và tấn công thực sự.
+The threshold of 20 per 15 minutes is only an **example** and must be tuned to traffic, baselines, and transport jitter. Distinguish errors caused by new client rollouts, misconfigurations, rate limiting, and genuine attacks.
 
-Kịch bản điều tra: hệ thống nhận cảnh báo nhiều request từ <code>orders-api</code> tới <code>payment-admin-api</code>. Nhân viên vận hành tra chuỗi <code>exchange_id</code>, thấy tất cả bị <code>AUDIENCE_NOT_ALLOWED</code> theo <code>policy_version=v12</code>; không có event <code>ISSUED</code> tương ứng. Kết luận kiểm chứng được là **STS đã từ chối các request quan sát được**. Chưa thể kết luận toàn hệ thống không có token hợp lệ khác hoặc không có lỗ hổng ở resource server nếu chưa đối soát audit của issuer và resource server.
+Investigation scenario: the system alerts on repeated requests from <code>orders-api</code> to <code>payment-admin-api</code>. An operator queries the <code>exchange_id</code> chain and sees all were denied with <code>AUDIENCE_NOT_ALLOWED</code> under <code>policy_version=v12</code>, with no corresponding <code>ISSUED</code> events. The verifiable conclusion is that **the STS rejected the observed requests**. You cannot yet conclude that no other valid tokens exist or that the resource server has no gaps without reconciling issuer and resource server audits.
 
-Khi xử lý sự cố, thứ tự thực tế thường là xác định event/correlation, đối chiếu dấu thời gian và policy version, liên kết source/issued fingerprint, kiểm tra audit của resource server, phân loại lỗi cấu hình hay abuse, rồi thực hiện biện pháp phù hợp như vô hiệu hóa client, thu hồi token hoặc siết policy. Quyết định khắc phục không nên dựa duy nhất vào một log riêng lẻ.
+During incident response, the practical sequence is usually identifying events/correlations, aligning timestamps and policy versions, linking source/issued fingerprints, checking resource server audits, classifying misconfiguration vs. abuse, and then taking action such as disabling the client, revoking tokens, or tightening policy. Remediation decisions should never rest on a single isolated log entry.
 
-## 9. Kiểm thử audit exchange
+## 9. Testing audit exchange
 
-Kiểm thử phải đánh giá **cả quyết định bảo mật lẫn bằng chứng audit**. Có thể dùng bảng test case sau làm tiêu chí chấp nhận:
+Tests must evaluate **both the security decision and the audit evidence**. Use the following test case table as acceptance criteria:
 
-| Tình huống | Kết quả exchange kỳ vọng | Audit kỳ vọng |
+| Scenario | Expected exchange outcome | Expected audit |
 | --- | --- | --- |
-| Client hợp lệ; subject token còn hiệu lực; audience và scope được phép | Phát token mới | <code>ISSUED</code>, client/subject đã xác minh, requested/granted audience/scope và TTL đúng |
-| Client yêu cầu <code>inventory.write</code> nhưng policy chỉ cho đọc và hỗ trợ downscope | Chỉ phát quyền đọc | <code>ISSUED</code> với requested khác granted, reason phản ánh downscope |
-| Client authentication thất bại | Từ chối | <code>DENIED</code>; không xem client ID tự khai là danh tính đã xác thực |
-| JWT nguồn sai chữ ký hoặc opaque token introspection không hợp lệ | Từ chối | <code>DENIED</code>, <code>INVALID_SUBJECT_TOKEN</code>; không tin claims từ token lỗi |
-| Audience không được cấp hoặc actor không đáng tin | Từ chối | <code>DENIED</code>, reason code đúng; không có issued token fingerprint |
-| Issuance service lỗi sau bước policy | Lỗi exchange | <code>ERROR</code> với stage <code>ISSUANCE</code>, không báo đã phát hành |
-| Audit sink bị gián đoạn, sau đó hồi phục | Theo policy và thiết kế durability | Không mất/lặp logic event khi retry; kiểm soát dedup bằng event ID |
-| Token exchange lặp với cùng source token | Theo policy, có thể được phép | Có thể truy cùng fingerprint; không tự gắn nhãn tấn công nếu hợp lệ |
-| Raw token hoặc secret xuất hiện trong exception/request | Không cho xuất hiện trong audit | Test bảo đảm không có token, Authorization header, password hay full body |
-| Người đọc audit không có quyền | Không được truy cập dữ liệu audit | RBAC, nhật ký truy cập, retention và bảo vệ chống sửa/xóa hoạt động |
+| Valid client; valid subject token; permitted audience and scope | Issue new token | <code>ISSUED</code>, verified client/subject, accurate requested/granted audience/scope and TTL |
+| Client requests <code>inventory.write</code> when policy allows only read and supports downscoping | Issue read permission only | <code>ISSUED</code> with requested differing from granted, reason reflecting downscope |
+| Client authentication fails | Reject | <code>DENIED</code>; never treat self-declared client ID as verified identity |
+| Source JWT invalid signature or opaque introspection invalid | Reject | <code>DENIED</code>, <code>INVALID_SUBJECT_TOKEN</code>; never trust claims from bad token |
+| Disallowed audience or untrusted actor | Reject | <code>DENIED</code>, accurate reason code; no issued token fingerprint |
+| Issuance service fails after policy step | Exchange error | <code>ERROR</code> with stage <code>ISSUANCE</code>, never report as issued |
+| Audit sink interrupted, then recovers | Per policy and durability design | No lost/logically duplicated events on retry; dedup via event ID |
+| Repeated token exchange with same source token | May be allowed per policy | Correlatable by same fingerprint; not auto-flagged as attack if valid |
+| Raw token or secret appears in exception/request | Must not appear in audit | Tests confirm absence of tokens, Authorization headers, passwords, or full bodies |
+| Unauthorized audit reader | Access denied to audit data | RBAC, access logging, retention, and tamper protections active |
 
-Lưu ý kiểm tra các sự kiện ở đường lỗi thường ít được chạy qua hơn đường thành công. Nếu không thu được audit cho request bị từ chối, hệ thống mất phần dữ liệu quan trọng nhất để điều tra hành vi dò quyền.
+Remember to test failure-path events, which are exercised less frequently than happy paths. Failing to capture audits for denied requests costs the system its most valuable data for investigating privilege probing.
 
-## 10. Bài tập ứng dụng
+## 10. Applied exercise
 
-**Bối cảnh:** Một hệ thống có <code>web-frontend</code>, <code>orders-api</code>, <code>inventory-api</code> và STS. <code>orders-api</code> đổi access token có subject là người dùng để gọi <code>inventory-api</code>. Client được phép yêu cầu <code>inventory.read</code>, không được phép <code>inventory.write</code> hoặc audience <code>payment-admin-api</code>.
+**Context:** A system consists of <code>web-frontend</code>, <code>orders-api</code>, <code>inventory-api</code>, and an STS. <code>orders-api</code> exchanges a user-subject access token to call <code>inventory-api</code>. The client is permitted to request <code>inventory.read</code>, and is not permitted <code>inventory.write</code> or audience <code>payment-admin-api</code>.
 
-1. Thiết kế event schema tối thiểu cho hai case: exchange thành công (scope đọc) và exchange bị từ chối (audience payment admin).
-2. Xác định trường nào chỉ được ghi sau khi xác thực client hoặc kiểm tra subject token thành công.
-3. Cho biết vì sao log nguyên <code>subject_token</code> là rủi ro, và cách dùng HMAC fingerprint để nối hai lần exchange.
-4. Đề xuất truy vấn phát hiện một client cố thử nhiều audience trái phép trong 15 phút.
-5. Giải thích cần thêm bằng chứng nào từ <code>inventory-api</code> để chứng minh token vừa cấp đã thực sự được sử dụng.
+1. Design a minimal event schema for two cases: successful exchange (read scope) and denied exchange (payment admin audience).
+2. Identify which fields may only be recorded after client authentication or subject token verification succeeds.
+3. Explain why logging raw <code>subject_token</code> is risky, and how to use an HMAC fingerprint to correlate two exchanges.
+4. Propose a query to detect a client probing multiple unauthorized audiences within 15 minutes.
+5. Explain what additional evidence from <code>inventory-api</code> is needed to prove the newly issued token was actually used.
 
-**Gợi ý tự đánh giá:** Lời giải tốt ghi rõ requested/granted scopes, thời gian UTC, quyết định và policy version; không nhầm client với actor; dùng subject đáng tin cậy; không lộ token; phân biệt sự kiện cấp token với sự kiện resource server chấp nhận token; và xử lý khả năng audit pipeline bị trễ hoặc gửi trùng.
+**Self-assessment hints:** A strong solution explicitly separates requested/granted scopes, uses UTC timestamps, captures decision and policy version; avoids conflating client with actor; uses trusted subject identifiers; leaks no tokens; distinguishes token issuance events from resource server acceptance events; and accounts for audit pipeline delay or duplicate delivery.
 
-## 11. Checklist khi triển khai
+## 11. Implementation checklist
 
-- [ ] Đã liệt kê rõ các outcome <code>ISSUED</code>, <code>DENIED</code>, <code>ERROR</code> và giai đoạn lỗi.
-- [ ] Client, subject, actor được ghi đúng mức độ đã xác minh; thiếu actor thì giữ trống.
-- [ ] Có requested và granted audience/scope tách biệt.
-- [ ] Có policy ID/version, event ID, UTC timestamp và correlation/exchange ID.
-- [ ] Chỉ ghi metadata an toàn; chặn raw token, client secret, headers/cookies, request/response body.
-- [ ] Token fingerprint dùng HMAC với khóa bảo vệ và có phiên bản khóa.
-- [ ] Có cơ chế vận chuyển bền vững, retry/dedup, giám sát mất hoặc trễ audit.
-- [ ] Audit store có quyền truy cập tối thiểu, chính sách giữ/xóa dữ liệu và chống sửa phù hợp.
-- [ ] Cảnh báo được hiệu chỉnh bằng baseline; cùng fingerprint lặp lại không mặc định là tấn công.
-- [ ] Đã kiểm thử đường thành công, đường từ chối, lỗi hạ tầng và lỗi audit pipeline.
+- [ ] Explicitly enumerate <code>ISSUED</code>, <code>DENIED</code>, <code>ERROR</code> outcomes and failure stages.
+- [ ] Record client, subject, and actor accurately at their verified level; leave actor empty when absent.
+- [ ] Separate requested and granted audiences/scopes.
+- [ ] Include policy ID/version, event ID, UTC timestamp, and correlation/exchange ID.
+- [ ] Log only safe metadata; block raw tokens, client secrets, headers/cookies, and request/response bodies.
+- [ ] Compute token fingerprints via HMAC with a protected key and include key version.
+- [ ] Implement durable transport, retry/dedup, and monitoring for dropped or delayed audits.
+- [ ] Enforce least-privilege access, retention/deletion policies, and tamper protection on the audit store.
+- [ ] Tune alerts against baselines; repeated identical fingerprints do not automatically imply an attack.
+- [ ] Test happy paths, denial paths, infrastructure errors, and audit pipeline outages.
 
-## Tài liệu tham khảo
+## Reference standards
 
-- **RFC 8693 — OAuth 2.0 Token Exchange:** cơ chế exchange, subject/actor token, audience/resource và những trường phản hồi.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** token endpoint, client authentication, scope và xử lý lỗi OAuth.
-- **RFC 7519 — JSON Web Token (JWT):** các registered claims như <code>iss</code>, <code>sub</code>, <code>aud</code>, <code>exp</code>, <code>jti</code>.
-- **RFC 8705 / RFC 9449:** các cơ chế sender-constrained access tokens dựa trên mutual TLS và DPoP để giảm rủi ro dùng token bị đánh cắp khi hệ thống hỗ trợ.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** exchange mechanism, subject/actor tokens, audience/resource, and response fields.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** token endpoint, client authentication, scopes, and OAuth error handling.
+- **RFC 7519 — JSON Web Token (JWT):** registered claims such as <code>iss</code>, <code>sub</code>, <code>aud</code>, <code>exp</code>, <code>jti</code>.
+- **RFC 8705 / RFC 9449:** sender-constrained access token mechanisms based on mutual TLS and DPoP to reduce stolen-token abuse when supported by the system.
 
-Audit exchange hiệu quả là một **dòng bằng chứng bảo mật có cấu trúc, tối thiểu hóa dữ liệu nhạy cảm, liên kết được quyết định STS với hành vi ở resource server và có thể kiểm tra tính toàn vẹn**. Thiết kế này giúp tổ chức phát hiện việc yêu cầu quá quyền, điều tra delegation và đánh giá vòng đời token mà không biến hệ thống log thành nơi phát tán credential.
+Effective audit exchange is a **structured stream of security evidence that minimizes sensitive data, links STS decisions to resource server behavior, and can be verified for integrity**. This design enables organizations to detect over-privileged requests, investigate delegation, and assess token lifecycles without turning logging systems into credential distribution channels.

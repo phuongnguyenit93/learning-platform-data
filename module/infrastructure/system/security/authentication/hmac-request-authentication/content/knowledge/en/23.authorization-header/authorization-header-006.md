@@ -1,24 +1,24 @@
-# Nonce field trong Authorization header khi xác thực HTTP request bằng HMAC
+# Nonce field in the Authorization header for HMAC HTTP request authentication
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **`nonce` là một authentication parameter bên trong header `Authorization`** của một HMAC scheme tự định nghĩa, khác với nonce ở query string, trong JSON body hoặc một header `X-Nonce` riêng.
-- Thiết kế cú pháp `Authorization: HMAC-V1 ... nonce="..." ...` có **một nonce field bắt buộc**, quy tắc quote, alphabet, độ dài, phát hiện tham số trùng và cách xử lý tên scheme/parameter không phân biệt hoa thường.
-- Phân biệt **16 byte nonce ngẫu nhiên**, **128 bit không gian giá trị**, **22 ký tự Base64URL không padding**, và biết tại sao kiểm tra đúng 22 ký tự **chưa đủ** nếu không decode/re-encode canonical.
-- Hiểu việc **parse nonce chưa chứng minh nó hợp lệ về bảo mật**: chỉ sau khi nonce đã được đưa vào canonical request, HMAC khớp và nonce store claim thành công mới kết luận request đã vượt qua replay gate.
-- Viết Java 17+ để **tạo và parse Authorization header**, tính lại HMAC-SHA256 từ incoming request, kiểm tra format và so MAC bằng `MessageDigest.isEqual`.
-- Chặn các sai lệch do **duplicate Authorization/nonce parameter**, proxy/gateway làm mất header hoặc rewrite signed fields, nonce replay giữa nhiều replica, TTL không đủ và namespace bị tách khi rotate key.
-- Phân biệt **authentication**, **replay protection**, **idempotency** và **authorization**, đưa ra ma trận kiểm thử từ parser đến backend.
+- Explain **`nonce` as an authentication parameter inside the `Authorization` header** of a custom-defined HMAC scheme, distinct from a nonce in a query string, JSON body, or separate `X-Nonce` header.
+- Design `Authorization: HMAC-V1 ... nonce="..." ...` syntax with **a single required nonce field**, quoting rules, alphabet, length, duplicate-parameter detection, and case-insensitive scheme/parameter name handling.
+- Distinguish **16 random nonce bytes**, **128-bit value space**, and **22 unpadded Base64URL characters**, and know why checking for 22 characters **is insufficient** without canonical decoding/re-encoding.
+- Understand that **parsing a nonce does not prove its security validity**: only after the nonce enters the canonical request, the HMAC matches, and the nonce store claim succeeds can the request be said to have passed the replay gate.
+- Write Java 17+ to **create and parse the Authorization header**, recompute HMAC-SHA256 from the incoming request, validate format, and compare MACs with `MessageDigest.isEqual`.
+- Prevent discrepancies from **duplicate Authorization/nonce parameters**, proxies/gateways dropping headers or rewriting signed fields, cross-replica nonce replay, insufficient TTLs, and split namespaces on key rotation.
+- Distinguish **authentication**, **replay protection**, **idempotency**, and **authorization**, producing a test matrix from parser to backend.
 
-**Bối cảnh:** Bài thuộc chương **Authorization header**, chủ đề **Nonce field**, của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module nghiên cứu xác thực HTTP request bằng **HMAC với shared secret**, canonical request gồm method, URI, header và/hoặc body theo hợp đồng, xác minh chữ ký, timestamp/nonce chống replay, key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền. Bài này tập trung vào **vị trí, cú pháp và ngữ nghĩa nonce trong chính Authorization header** — không chỉ dạy sinh nonce hoặc dùng nonce store.
+**Context:** This lesson belongs to the **Authorization header** chapter, **Nonce field** topic, in the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module explores HTTP request authentication via **HMAC with a shared secret**, a canonical request containing method, URI, headers, and/or body per contract, signature verification, timestamp/nonce anti-replay, key rotation, proxy/gateway testing, and distinguishing authentication from authorization. This lesson focuses on **the position, syntax, and semantics of the nonce within the Authorization header itself** — not merely generating nonces or using a nonce store.
 
-> **Quy ước:** `HMAC-V1` và các `auth-param` dưới đây là **giao thức minh họa tự thiết kế**, không phải wire format chuẩn chung của mọi HMAC API. Client và verifier phải cùng dùng một hợp đồng được công bố; không mặc định một SDK hay gateway sẽ tự hiểu `HMAC-V1`.
+> **Convention:** `HMAC-V1` and the `auth-params` below are a **custom illustrative protocol**, not a universal wire format across all HMAC APIs. Client and verifier must share a published contract; never assume an SDK or gateway automatically understands `HMAC-V1`.
 
-## 1. Vì sao nonce có thể nằm ngay trong Authorization header?
+## 1. Why can the nonce live directly inside the Authorization header?
 
-HTTP `Authorization` dùng để mang thông tin xác thực của client theo một **authentication scheme**. Ví dụ, một scheme riêng có thể đặt tất cả thông tin HMAC trong **một header**:
+HTTP `Authorization` carries the client's authentication credentials under an **authentication scheme**. For example, a custom scheme can place all HMAC information inside **one header**:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -30,67 +30,67 @@ Authorization: HMAC-V1 client="partner-17", keyid="k2", ts="<unix-seconds>", non
 {"orderId":"O-42","amountMinor":120000}
 ```
 
-Các chuỗi có `<...>` là **placeholder**, không phải request đã ký hợp lệ.
+Strings with `<...>` are **placeholders**, not valid signed requests.
 
-Phần nonce là **tham số** trong credential của Authorization:
+The nonce portion is a **parameter** inside the Authorization credential:
 
 ```text
 Authorization: HMAC-V1 client="...", keyid="...", ts="...", nonce="...", sig="..."
                    │         │           │         │          │          │
                    │         │           │         │          │          └─ HMAC tag
                    │         │           │         │          └─ nonce field
-                   │         │           │         └─ thời điểm ký
-                   │         │           └─ phiên bản khóa
-                   │         └─ client claim (chưa đáng tin trước HMAC)
+                   │         │           │         └─ signing time
+                   │         │           └─ key version
+                   │         └─ client claim (untrusted before HMAC)
                    └─ authentication scheme
 ```
 
-**Nonce không phải mật khẩu hay secret.** Nó là một giá trị phân biệt lần gửi, do client chọn, được **ràng buộc bằng HMAC** và được **nonce store** ghi nhớ sau xác minh. Nếu toàn bộ Authorization bị lộ trong cửa sổ hợp lệ, attacker có thể thử phát lại request nguyên vẹn; **không log nguyên header** chỉ vì nonce là dữ liệu không bí mật.
+**A nonce is neither a password nor a secret.** It is a per-attempt distinguishing value chosen by the client, **HMAC-bound**, and recorded by the **nonce store** after verification. If the full Authorization header is exposed within the validity window, an attacker can attempt to replay the request verbatim; **do not log raw headers** just because the nonce itself is non-secret data.
 
-### Hai kiểu bố trí hợp lệ nếu có hợp đồng
+### Two valid layouts when contracted
 
-| Bố trí | Ví dụ | Điều phải thống nhất |
-|---|---|---|
-| **Trong Authorization** (bài này) | `Authorization: HMAC-V1 ... nonce="N" ...` | Parser scheme/auth-param, parameter duy nhất, nonce text đưa vào canonical |
-| Header riêng | `X-Nonce: N` cùng `X-Signature: S` | Header cardinality, case của field name, cách ký các header riêng |
+| Layout | Example | What must be agreed upon |
+| --- | --- | --- |
+| **Inside Authorization** (this lesson) | `Authorization: HMAC-V1 ... nonce="N" ...` | Scheme/auth-param parser, unique parameter, nonce text entering canonical |
+| Separate header | `X-Nonce: N` with `X-Signature: S` | Header cardinality, field name casing, how separate headers are signed |
 
-Hai giao thức **không tự tương thích**. Nếu client gửi nonce trong Authorization, verifier không được âm thầm lấy `X-Nonce` bên ngoài như một nguồn thay thế. Ngược lại, một middleware tự sao chép nonce từ Authorization ra `X-Nonce` nhưng backend lại ưu tiên header ngoài có thể tạo **parser differential**.
+The two protocols **are not automatically compatible**. If the client sends the nonce inside Authorization, the verifier must never silently grab an external `X-Nonce` as a substitute source. Conversely, middleware that copies nonce from Authorization to `X-Nonce` while the backend prioritizes the external header can create a **parser differential**.
 
-### Một nonce field thực sự mang ý nghĩa gì?
+### What does a nonce field actually signify?
 
-Khi client gửi `nonce="N"`, nó đang khẳng định: “Đây là giá trị nonce mà tôi đưa vào dữ liệu ký cho request này.” Server phải kiểm tra **N có cùng canonical representation**, **HMAC thực sự bao phủ N** và **N chưa được chấp nhận trong replay namespace**. Không có bước nào trong ba bước được suy ra chỉ từ việc field xuất hiện.
+When a client sends `nonce="N"`, it asserts: “Here is the nonce value I included in the signing input for this request.” The server must check that **N has the same canonical representation**, **HMAC actually covers N**, and **N has not yet been accepted in the replay namespace**. None of these three steps follows merely from the field's presence.
 
-## 2. Định nghĩa wire contract `HMAC-V1` cho nonce field
+## 2. Defining the `HMAC-V1` wire contract for the nonce field
 
-Để tránh cách hiểu nhập nhằng, ta chọn một **profile hẹp có phiên bản**:
+To avoid ambiguous interpretations, we pick a **narrow versioned profile**:
 
 ```text
 Authorization: HMAC-V1 client="<client-id>", keyid="<key-id>", ts="<epoch-seconds>", nonce="<nonce-b64url>", sig="<tag-b64url>"
 ```
 
-Các giới hạn cụ thể:
+Specific constraints:
 
-| Thành phần | Quy tắc |
-|---|---|
-| Header name | `Authorization`; **đúng một occurrence** trên incoming HTTP request |
-| Authentication scheme | `HMAC-V1`; **case-insensitive** đối với tên scheme, khi ký chuẩn hóa thành `hmac-v1` |
-| Parameter names | `client`, `keyid`, `ts`, `nonce`, `sig`; **case-insensitive** về tên, canonical hóa semantic names |
-| Số parameter | **Chính xác 5**, không thiếu, không thêm, không duplicate kể cả tên khác case |
-| Thứ tự | Profile serializer/parser nhận thứ tự cố định `client, keyid, ts, nonce, sig` |
-| Phân cách | Chính xác `, ` (dấu phẩy rồi một dấu cách), một dấu cách sau scheme |
-| Giá trị | **Quoted value** với dấu `"`; allowlist ASCII hẹp, cấm escape/backslash/CR/LF |
-| `client` và `keyid` | `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; **giá trị phân biệt hoa/thường** |
-| `ts` | Unix epoch seconds dạng ASCII decimal `[1-9][0-9]{0,11}`, trong cửa sổ clock server |
-| **`nonce`** | **16 raw bytes CSPRNG → Base64URL không padding đúng 22 ký tự**, decode/re-encode canonical |
-| `sig` | HMAC-SHA256 **32 byte** → Base64URL không padding đúng 43 ký tự, canonical |
-| Shared secret | **Không bao giờ xuất hiện trong Authorization**; tra từ key store/KMS đúng scope |
-| Algorithm | `HmacSHA256` cố định theo server policy; không có `alg=none` từ client |
+| Component | Rule |
+| --- | --- |
+| Header name | `Authorization`; **exactly one occurrence** on incoming HTTP request |
+| Authentication scheme | `HMAC-V1`; **case-insensitive** scheme name, normalized to `hmac-v1` when signing |
+| Parameter names | `client`, `keyid`, `ts`, `nonce`, `sig`; **case-insensitive** names, canonicalized to semantic names |
+| Parameter count | **Exactly 5**, none missing, none extra, no duplicates even with different casing |
+| Order | Profile serializer/parser accepts fixed order `client, keyid, ts, nonce, sig` |
+| Delimiters | Exactly `, ` (comma then one space), one space after scheme |
+| Values | **Quoted values** with `"`; narrow ASCII allowlist, forbidding escapes/backslashes/CR/LF |
+| `client` and `keyid` | `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; **case-sensitive values** |
+| `ts` | Unix epoch seconds as ASCII decimal `[1-9][0-9]{0,11}`, within server clock window |
+| **`nonce`** | **16 raw CSPRNG bytes → unpadded Base64URL exact 22 chars**, canonical decode/re-encode |
+| `sig` | **32-byte** HMAC-SHA256 → unpadded Base64URL exact 43 chars, canonical |
+| Shared secret | **Never appears in Authorization**; looked up from scoped key store/KMS |
+| Algorithm | `HmacSHA256` fixed per server policy; no client `alg=none` |
 
-**Phân biệt rõ quy tắc HTTP và quy tắc profile:** theo HTTP authentication, tên scheme và auth-param không phân biệt hoa/thường, và các cú pháp auth-param tổng quát có thể chấp nhận khoảng trắng/thứ tự/quoted-string linh hoạt hơn. Bài **cố tình giới hạn một serialization duy nhất** (ngoài case tên) để dễ kiểm thử và loại parser ambiguity. **Không** suy từ profile này rằng HTTP nói chung cấm mọi dạng thứ tự tham số hay optional whitespace khác.
+**Clearly distinguish HTTP rules from profile rules:** under HTTP authentication, scheme and auth-param names are case-insensitive, and general auth-param syntaxes can permit more flexible whitespace/ordering/quoted-strings. This lesson **intentionally restricts to a single serialization** (aside from name casing) to ease testing and eliminate parser ambiguity. **Do not** infer from this profile that HTTP generally forbids other parameter orders or optional whitespace.
 
-### Nonce field không thể xuất hiện hai lần
+### The nonce field cannot appear twice
 
-Các chuỗi sau **phải bị từ chối**:
+These strings **must be rejected**:
 
 ```http
 Authorization: HMAC-V1 client="partner-17", keyid="k2", ts="1700000000", nonce="N1", nonce="N2", sig="S"
@@ -98,19 +98,19 @@ Authorization: HMAC-V1 client="partner-17", keyid="k2", ts="1700000000", nonce="
 Authorization: HMAC-V1 client="partner-17", keyid="k2", ts="1700000000", sig="S"
 ```
 
-`N1`, `N2` và `S` là placeholder. Không chọn nonce đầu/nonce cuối. Một verifier lấy `nonce=N1` nhưng replay store lấy `nonce=N2` có thể **xác minh một giá trị nhưng claim giá trị khác**, làm mất ý nghĩa chống replay.
+`N1`, `N2`, and `S` are placeholders. Never pick the first or last nonce. A verifier taking `nonce=N1` while the replay store takes `nonce=N2` could **verify one value while claiming another**, defeating anti-replay.
 
-**Yêu cầu hệ thống:** parser trả về **một cấu trúc immutable** gồm một nonce text đã validate; cả canonical builder và nonce store đều dùng **đúng cùng giá trị** đó.
+**System requirement:** the parser returns **an immutable structure** containing one validated nonce text; both the canonical builder and the nonce store must use **that exact same value**.
 
-## 3. Độ dài nonce field: 16 byte ≠ 22 ký tự
+## 3. Nonce field length: 16 bytes ≠ 22 characters
 
-Profile dùng **CSPRNG** sinh **16 byte** và mã hóa Base64URL không padding.
+The profile uses a **CSPRNG** to generate **16 bytes** and encodes them as unpadded Base64URL.
 
 ```text
 new SecureRandom().nextBytes(rawNonce[16])
                 |
                 v
-rawNonce: 16 bytes = 128 bits ngẫu nhiên (nếu RNG tốt)
+rawNonce: 16 bytes = 128 random bits (assuming good RNG)
                 |
                 v
 Base64URL without padding
@@ -122,51 +122,51 @@ nonceText: 22 ASCII characters
 Authorization: ... nonce="<nonceText>" ...
 ```
 
-**Vì sao 22 ký tự?** 16 byte gồm 5 nhóm 3 byte và 1 byte dư: 5×4 + 2 = **22** ký tự Base64 không padding. Nếu có padding, sẽ là **24 ký tự với `==`**, bị cấm bởi profile.
+**Why 22 characters?** 16 bytes consist of 5 groups of 3 bytes plus 1 remainder byte: 5×4 + 2 = **22** unpadded Base64 characters. With padding, it would be **24 characters ending in `==`**, which is forbidden by the profile.
 
-| Dữ liệu | Độ dài raw | Biểu diễn Base64URL không padding | Vai trò |
-|---|---:|---:|---|
-| Nonce profile này | **16 byte** | **22 ký tự** | Dữ liệu ngẫu nhiên duy nhất theo cửa sổ/scope |
-| Nonce 12 byte | 12 byte | 16 ký tự | Không thuộc profile, dù entropy có thể phù hợp giao thức khác |
-| Nonce 24 byte | 24 byte | 32 ký tự | Không thuộc profile |
-| Tag HMAC-SHA256 | **32 byte** | **43 ký tự** | Kết quả HMAC dùng để xác minh |
-| Nonce hex của 16 byte | 16 byte | 32 ký tự hex | Không được chấp nhận nếu contract chọn Base64URL |
+| Data | Raw length | Unpadded Base64URL representation | Role |
+| --- | ---: | ---: | --- |
+| This profile's nonce | **16 bytes** | **22 chars** | Unique random data per window/scope |
+| 12-byte nonce | 12 bytes | 16 chars | Out of profile, even if entropy suits another protocol |
+| 24-byte nonce | 24 bytes | 32 chars | Out of profile |
+| HMAC-SHA256 tag | **32 bytes** | **43 chars** | HMAC output used for verification |
+| Hex nonce of 16 bytes | 16 bytes | 32 hex chars | Rejected when contract selects Base64URL |
 
-Đừng nhầm **độ dài field** với **entropy**. Một nonce 22 ký tự được sinh bằng counter hoặc timestamp có thể rất dễ dự đoán; độ dài text không chứng minh ngẫu nhiên. Một UUIDv4 biểu diễn 16 byte nhưng chỉ khoảng **122 bit ngẫu nhiên** do bit version/variant cố định, và UUID text 36 ký tự có dấu `-` không thuộc grammar này.
+Do not confuse **field length** with **entropy**. A 22-character nonce generated from a counter or timestamp can be trivial to predict; text length does not prove randomness. A UUIDv4 represents 16 bytes yet has only about **122 random bits** due to fixed version/variant bits, and its 36-character text with `-` dashes does not fit this grammar.
 
-### Một nonce hợp lệ về encoding không nhất thiết là nonce được sinh đúng
+### An encoding-valid nonce is not necessarily a properly generated nonce
 
-Ví dụ nonce toàn zero:
+Example all-zero nonce:
 
 ```text
 AAAAAAAAAAAAAAAAAAAAAA
 ```
 
-Nó có **22 chữ A**, decode thành **16 bytes giá trị 0** và thỏa grammar. Nhưng nếu client dùng giá trị này ở mọi lần ký, request mới thứ hai sẽ bị replay gate reject. Verifier không thể “nhìn” nonce text rồi chứng minh client đã dùng CSPRNG; nó kiểm tra format, chữ ký, **và uniqueness đã quan sát**.
+It has **22 `A`s**, decodes to **16 zero bytes**, and satisfies the grammar. Yet if a client reuses this value on every signing attempt, the second request will be rejected by the replay gate. The verifier cannot “look” at nonce text to prove the client used a CSPRNG; it checks format, signature, **and observed uniqueness**.
 
-## 4. Kiểm tra Base64URL canonical cho nonce parameter
+## 4. Canonical Base64URL validation for the nonce parameter
 
-Chỉ regex `[A-Za-z0-9_-]{22}` là chưa đủ. Vì 16 bytes khi encode Base64 dư một byte, **4 bit thấp** trong ký tự Base64 cuối phải bằng 0 theo encoding canonical. Một decoder dễ dãi có thể decode hai chuỗi text khác nhau thành **cùng 16 bytes**.
+The regex `[A-Za-z0-9_-]{22}` alone is insufficient. Because 16 bytes leave one remainder byte in Base64, the **4 low bits** in the final Base64 character must be 0 under canonical encoding. A lenient decoder can decode two distinct text strings into **the exact same 16 bytes**.
 
-Ví dụ:
+Example:
 
 ```text
-Canonical, 16 bytes toàn 00:
+Canonical, 16 zero bytes:
 AAAAAAAAAAAAAAAAAAAAAA
 
-Noncanonical pad bits, có thể decode ra cùng bytes:
+Noncanonical pad bits, may decode to the same bytes:
 AAAAAAAAAAAAAAAAAAAAAB
 ```
 
-Một validator tốt:
+A solid validator:
 
-1. Kiểm tra input **không null**, chính xác 22 ký tự ASCII trong alphabet Base64URL.
-2. Decode Base64URL, yêu cầu **chính xác 16 bytes**.
-3. Encode lại bằng Base64URL không padding.
-4. Bắt buộc text sau encode lại **bằng chính xác** text trong field.
-5. **Không normalize** bằng cách sửa noncanonical text rồi đưa bản sửa vào canonical HMAC. Phải **reject**.
+1. Checks input is **non-null**, exactly 22 ASCII chars in the Base64URL alphabet.
+2. Base64URL-decodes, requiring **exactly 16 bytes**.
+3. Re-encodes using unpadded Base64URL.
+4. Requires the re-encoded text to **strictly equal** the field text.
+5. **Never normalizes** by fixing noncanonical text and feeding the repaired value into canonical HMAC. It must **reject**.
 
-Đối với 16 bytes, ký tự cuối canonical chỉ có thể là một trong **`A`, `Q`, `g`, `w`** (do chỉ có 2 bit dữ liệu ở vị trí cuối). Đây là tính chất cấu trúc của format, **không phải** bằng chứng RNG yếu.
+For 16 bytes, the final canonical character can only be one of **`A`, `Q`, `g`, `w`** (as only 2 data bits sit in the final position). This is a structural property of the format, **not** evidence of a weak RNG.
 
 ### Java strict decoder
 
@@ -199,70 +199,70 @@ public final class NonceAuthParamFormat {
 }
 ```
 
-**Quan trọng:** `String.equals` trong phép **re-encode check** chỉ so **biểu diễn public của nonce**, không phải so MAC bí mật. Đến bước xác minh HMAC, so **tag bytes** bằng `MessageDigest.isEqual`.
+**Important:** `String.equals` in the **re-encode check** compares only **the public representation of the nonce**, not a secret MAC. At HMAC verification time, compare **tag bytes** using `MessageDigest.isEqual`.
 
-### Sai format khác với nonce đã dùng
+### Format error vs. already-used nonce
 
-- `nonce=""`: thiếu giá trị → **reject format**.
-- `nonce="abc"`: quá ngắn → **reject format**.
-- `nonce="<22 chars noncanonical>"`: sai pad bits → **reject format**.
-- `nonce="<22 chars canonical>"` mà đã có trong nonce store → **reject replay**, dù format và HMAC có thể đúng.
-- Nonce 22 chars canonical mới nhưng `sig` sai → **reject authentication**, **không claim nonce**.
+- `nonce=""`: missing value → **format reject**.
+- `nonce="abc"`: too short → **format reject**.
+- `nonce="<22 noncanonical chars>"`: invalid pad bits → **format reject**.
+- `nonce="<22 canonical chars>"` already present in nonce store → **replay reject**, even though format and HMAC may be valid.
+- Fresh 22-char canonical nonce with bad `sig` → **authentication reject**, **do not claim nonce**.
 
-Chính sự phân biệt này giúp thiết kế metrics, xử lý HTTP status và debug chính xác.
+This distinction enables accurate metrics, HTTP status handling, and debugging.
 
-## 5. Parse Authorization: đừng để nonce bị hiểu khác nhau
+## 5. Parsing Authorization: do not let the nonce be interpreted differently
 
-HTTP authentication header có thể chứa nhiều `auth-param`, có dấu phẩy, dấu nháy, tên không phân biệt hoa/thường. Một số parser đơn giản dùng:
+An HTTP authentication header can contain multiple `auth-params`, commas, quotes, and case-insensitive names. Some naive parsers use:
 
 ```java
 String[] fields = authorizationHeader.split(",");
 ```
 
-Cách làm ấy dễ sai với **quoted-string** hoặc parameter có escape trong giao thức tổng quát. Nếu hai tầng parser khác nhau, một bên có thể ký `nonce=N1`, bên kia ghi `nonce=N2`.
+That easily breaks on **quoted-strings** or escaped parameters in general protocols. If two parsing layers disagree, one side might sign `nonce=N1` while the other records `nonce=N2`.
 
-Trong **profile hạn chế** của bài:
+In this lesson's **restricted profile**:
 
-- Client **luôn tạo** đúng 5 auth-param theo thứ tự cố định.
-- Mỗi giá trị phải match allowlist ASCII hẹp; **không hỗ trợ escaped quote, backslash, dấu phẩy trong value**.
-- Verifier dùng một parser khớp **toàn chuỗi** (full match) hoặc một state-machine có kiểm tra duplicate và grammar tương đương.
-- Tên scheme/parameter có thể khác case, nhưng **giá trị** nonce, client ID, key ID **phân biệt case**.
-- Không có extra parameter `nonce2` hoặc `algorithm` làm verifier đổi chính sách.
+- Clients **always emit** exactly 5 auth-params in fixed order.
+- Each value must match a narrow ASCII allowlist; **no escaped quotes, backslashes, or commas inside values**.
+- The verifier uses a **full-match** parser or a state machine enforcing equivalent duplicate and grammar checks.
+- Scheme/parameter names may vary in casing, yet nonce, client ID, and key ID **values are case-sensitive**.
+- No extra parameters like `nonce2` or `algorithm` alter verifier policy.
 
-### Những input có hại hoặc nhập nhằng
+### Harmful or ambiguous inputs
 
-| Input | Vì sao reject? |
-|---|---|
-| Hai header `Authorization` | Một hop chọn first, hop khác chọn last; không được hợp nhất |
-| Hai `nonce` trong một Authorization | Ambiguity giữa canonical builder và store |
-| `nonce` và `NONCE` cùng xuất hiện | Tên auth-param case-insensitive, thực chất duplicate |
-| `nonce=N` không quote | Profile yêu cầu `nonce="N"` |
-| `nonce="N,extra=..."` | Dấu phẩy trong value nằm ngoài allowlist |
-| `nonce="N\\"other"` | Backslash/escape nằm ngoài grammar |
-| `nonce=""` | Nonce rỗng, không có dữ liệu |
-| `nonce="N" , sig="S"` | Spacing ngoài serialization profile |
-| `nonce="N"` có CR/LF | Header injection hoặc invalid wire value |
-| `nonce="N="` | Padding bị cấm |
-| `nonce` text 32 ký tự hex | Không thuộc Base64URL 22 ký tự |
-| `nonce` đúng định dạng nhưng không ký | Có thể bị thay để bypass replay store |
+| Input | Why reject? |
+| --- | --- |
+| Two `Authorization` headers | One hop picks first, another picks last; must not merge |
+| Two `nonce` params in one Authorization | Ambiguity between canonical builder and store |
+| `nonce` and `NONCE` both present | Auth-param names are case-insensitive, effectively a duplicate |
+| Unquoted `nonce=N` | Profile requires `nonce="N"` |
+| `nonce="N,extra=..."` | Comma inside value is outside allowlist |
+| `nonce="N\\"other"` | Backslash/escape is outside grammar |
+| `nonce=""` | Empty nonce, no data |
+| `nonce="N" , sig="S"` | Spacing outside profile serialization |
+| `nonce="N"` with CR/LF | Header injection or invalid wire value |
+| `nonce="N="` | Padding is forbidden |
+| 32-char hex `nonce` text | Does not match 22-char Base64URL |
+| Well-formatted but unsigned `nonce` | Can be swapped to bypass replay store |
 
-**Đây là yêu cầu của profile, không phải kết luận chung rằng một HTTP auth-param hợp lệ không bao giờ có escape hoặc có thể đổi thứ tự.** Nếu hệ thống cần parser linh hoạt hơn, phải viết grammar/normalization cho mọi biến thể và kiểm thử tương thích.
+**These are profile requirements, not a general claim that a valid HTTP auth-param can never contain escapes or vary in order.** If a system needs a more flexible parser, write grammar/normalization rules for every variant and test interoperability.
 
-### Tách ba loại đồng nhất
+### Separating three kinds of identity
 
-1. **Header name identity:** `Authorization` và `authorization` là cùng HTTP header (so không phân biệt case).
-2. **Auth-param name identity:** `nonce` và `NONCE` là cùng tên tham số.
-3. **Nonce value identity:** `Abc...` và `abc...` là **hai giá trị khác**; không lowercase hoặc normalize value.
+1. **Header name identity:** `Authorization` and `authorization` are the same HTTP header (matched case-insensitively).
+2. **Auth-param name identity:** `nonce` and `NONCE` are the same parameter name.
+3. **Nonce value identity:** `Abc...` and `abc...` are **two different values**; never lowercase or normalize values.
 
-Nhầm lẫn 2 và 3 là một cách rất phổ biến để tạo lỗi canonicalization hoặc replay detection.
+Confusing 2 and 3 is a very common way to introduce canonicalization or replay-detection bugs.
 
-## 6. Nonce field phải được đưa vào canonical request như thế nào?
+## 6. How must the nonce field be included in the canonical request?
 
-Nếu server chỉ ký method, URI và body mà **không ký nonce**, attacker có thể thay `nonce` bên trong Authorization thành giá trị mới trong khi giữ tag HMAC cũ. Khi ấy nonce store nhìn thấy giá trị mới chưa dùng và có thể cho cùng request chạy lại.
+If the server signs only method, URI, and body while **omitting the nonce**, an attacker can replace `nonce` inside Authorization with a fresh value while keeping the old HMAC tag. The replay store then sees an unseen value and may let the same request execute again.
 
-**Cách đúng:** sau khi parse Authorization, verifier đưa **chính nonce text đã được validate** vào canonical request, bên cạnh các trường đã ký khác.
+**The right way:** after parsing Authorization, the verifier puts **the exact validated nonce text** into the canonical request alongside the other signed fields.
 
-Hợp đồng `hmac-authorization-nonce-v1` cho endpoint `POST /v1/orders`:
+Contract `hmac-authorization-nonce-v1` for endpoint `POST /v1/orders`:
 
 ```text
 hmac-authorization-nonce-v1
@@ -279,79 +279,79 @@ nonce:<base64url-22-chars>
 body-sha256:<base64url-sha256-exact-raw-body>
 ```
 
-**Quy tắc bytes:**
+**Byte rules:**
 
-- Nối dòng bằng một byte **LF** (`0x0A`), không thêm LF cuối.
-- Encode canonical text bằng **UTF-8 không BOM**.
-- Tên dòng cố định và chữ thường. `hmac-v1` đã được canonical hóa từ tên scheme, không tự cho phép client ép dùng thuật toán khác.
-- `client`, `keyid`, `ts` và **`nonce`** là **giá trị đã parse**, không kèm dấu quote/comma của Authorization serialization.
-- `sig` **không nằm trong thông điệp ký** để tránh vòng lặp tự tham chiếu.
-- `body-sha256` được tính từ **exact raw body bytes** của request mà backend dùng, không tin body hash do client gửi.
-- Method, target, Host/authority, Content-Type và Idempotency-Key được ký vì chúng tác động tới đích xử lý/operation.
-- Verifier **tự dựng canonical bytes** từ request thực nhận cộng AuthClaims đã parse; không nhận một chuỗi “canonical” do client gửi rồi ký lại chuỗi ấy.
+- Join lines with one **LF** byte (`0x0A`), with no trailing LF.
+- Encode canonical text as **UTF-8 without BOM**.
+- Line names are fixed and lowercase. `hmac-v1` is canonicalized from the scheme name, never letting the client force another algorithm.
+- `client`, `keyid`, `ts`, and **`nonce`** are **parsed values**, without Authorization serialization quotes/commas.
+- `sig` is **excluded from the signed message** to avoid a self-referential loop.
+- `body-sha256` is computed from the **exact raw body bytes** consumed by the backend, never trusting a client-sent body hash.
+- Method, target, Host/authority, Content-Type, and Idempotency-Key are signed because they affect processing destination/operation.
+- The verifier **independently builds canonical bytes** from the received request plus parsed AuthClaims; never accept a client-sent “canonical” string and sign/verify over that.
 
-### Ví dụ sửa đúng một ký tự nonce
+### Example: altering a single nonce character
 
 ```text
-Client đã ký:
+Client signed:
 nonce:Abc...A
 sig:Base64URL(HMAC(secret, canonicalWithNonceA))
 
-Attacker sửa Authorization:
+Attacker alters Authorization:
 nonce:Abc...Q
-sig:giữ nguyên giá trị cũ
+sig:keeps old value
 ```
 
-Nếu nonce mới vẫn hợp format, canonical bytes phía server sẽ khác, expected HMAC tag khác và verifier **từ chối trước khi claim nonce mới**. Đây là bảo đảm của việc ký nonce. Đừng “verify HMAC trước với nonce đã được chuẩn hóa từ input cũ” hoặc cho nonce store dùng giá trị khác với giá trị đã ký.
+Even though the new nonce remains format-valid, server-side canonical bytes differ, the expected HMAC tag differs, and the verifier **rejects before claiming the new nonce**. This is the guarantee of signing the nonce. Never “verify HMAC first with a nonce normalized from old input” or let the nonce store use a different value than what was signed.
 
-## 7. Quy trình client tạo Authorization với nonce field
+## 7. Client workflow for constructing Authorization with a nonce field
 
-Client cần **tạo nonce trước khi tính chữ ký**, bởi nonce là một input của HMAC.
+The client must **generate the nonce before computing the signature**, because the nonce is an input to the HMAC.
 
 ```mermaid
 flowchart TD
-    A["Client chọn HTTPS endpoint, method, raw target"] --> B["Chốt signed headers và raw body bytes"]
-    B --> C["Chọn clientId, keyId và secret đã provision"]
-    C --> D["Sinh timestamp hiện tại và 16 byte nonce CSPRNG"]
-    D --> E["Base64URL nonce -> 22 ký tự, validate contract"]
-    E --> F["Dựng canonical bytes gồm nonce, không có sig"]
+    A["Client selects HTTPS endpoint, method, raw target"] --> B["Freeze signed headers and raw body bytes"]
+    B --> C["Select provisioned clientId, keyId, and secret"]
+    C --> D["Generate current timestamp and 16-byte CSPRNG nonce"]
+    D --> E["Base64URL nonce -> 22 chars, validate contract"]
+    E --> F["Build canonical bytes including nonce, excluding sig"]
     F --> G["HMAC-SHA256 secret + canonicalBytes"]
-    G --> H["Base64URL tag -> 43 ký tự ASCII"]
-    H --> I["Serialize đúng một Authorization HMAC-V1"]
-    I --> J["Gửi chính request đã ký qua HTTPS"]
+    G --> H["Base64URL tag -> 43 ASCII chars"]
+    H --> I["Serialize single Authorization HMAC-V1"]
+    I --> J["Send exact signed request over HTTPS"]
 ```
 
-**Quy trình chi tiết:**
+**Detailed workflow:**
 
-1. Chọn method/URI công khai từ cấu hình tin cậy. Nếu gateway rewrite path/Host, phải có hợp đồng xác định vị trí verify và nguồn dữ liệu original đáng tin.
-2. Serialize body một lần. Giữ nguyên `byte[]` dùng cho hash và HTTP sending; không để interceptor đổi JSON, whitespace, charset sau ký.
-3. Lấy client/key ID và secret đã provision từ secret manager/config của client; không gửi secret trong Authorization.
-4. Dùng `SecureRandom.nextBytes(new byte[16])`. Không dùng timestamp, `Random`, UUID text hoặc counter lặp như một thay thế tùy tiện cho nonce CSPRNG profile.
-5. Encode nonce bằng `Base64.getUrlEncoder().withoutPadding()`; lấy timestamp Unix epoch seconds.
-6. Dựng canonical text, bao gồm `nonce:` + nonce text; tính HMAC-SHA256 bằng `Mac`.
-7. Encode raw tag 32 byte thành Base64URL không padding 43 ký tự và gắn vào `sig`.
-8. Serialize **một** Authorization header. Không thêm `X-Nonce` ngoài profile và không để HTTP client tự copy `Authorization` sang origin khác khi redirect.
-9. Với **mỗi HTTP attempt được ký lại**, tạo timestamp/nonce/tag mới. Nếu là retry cùng *logical operation*, giữ nguyên `Idempotency-Key` và business payload theo hợp đồng.
+1. Select published method/URI from trusted configuration. If a gateway rewrites path/Host, a contract must establish the verification point and trusted original data source.
+2. Serialize the body once. Keep the exact `byte[]` for both hashing and HTTP sending; prevent interceptors from altering JSON, whitespace, or charset post-signing.
+3. Obtain provisioned client/key ID and secret from the client's secret manager/config; never send the secret in Authorization.
+4. Use `SecureRandom.nextBytes(new byte[16])`. Never substitute timestamps, `Random`, UUID text, or repeating counters for the profile's CSPRNG nonce.
+5. Encode the nonce with `Base64.getUrlEncoder().withoutPadding()`; obtain Unix epoch seconds timestamp.
+6. Build canonical text including `nonce:` + nonce text; compute HMAC-SHA256 via `Mac`.
+7. Encode the 32-byte raw tag into 43-char unpadded Base64URL and insert into `sig`.
+8. Serialize **one** Authorization header. Do not add an out-of-profile `X-Nonce` and never let the HTTP client copy `Authorization` to another origin on redirect.
+9. On **every re-signed HTTP attempt**, generate a fresh timestamp/nonce/tag. If retrying the same *logical operation*, preserve `Idempotency-Key` and business payload per contract.
 
-### Nonce mới và Idempotency-Key ổn định có mâu thuẫn?
+### Do a fresh nonce and a stable Idempotency-Key conflict?
 
-Không. Hai giá trị phục vụ hai mục đích:
+No. The two values serve two distinct purposes:
 
 ```text
 Logical operation "create-order-123":
-  Idempotency-Key = I               // giữ nguyên qua retries
-  body             = P               // giữ nguyên
+  Idempotency-Key = I               // kept across retries
+  body             = P              // kept unchanged
 
 HTTP attempt 1:
   nonce = N1, timestamp = T1, sig = S1
 
-HTTP attempt 2 (client re-sign sau timeout):
+HTTP attempt 2 (client re-signs after timeout):
   nonce = N2, timestamp = T2, sig = S2
 ```
 
-Replay gate nhận diện **attempt bị phát lại nguyên văn**, còn idempotency ledger nhận diện **cùng ý định nghiệp vụ**, kể cả attempt có chữ ký mới.
+The replay gate catches **verbatim replayed attempts**, while the idempotency ledger identifies **the same business intent**, even for an attempt carrying a new signature.
 
-## 8. Server verify nonce field theo thứ tự nào?
+## 8. In what order does the server verify the nonce field?
 
 ```mermaid
 sequenceDiagram
@@ -362,22 +362,22 @@ sequenceDiagram
     participant K as Scoped Key Store
     participant N as Shared Nonce Store
     participant B as Backend
-    C->>C: Sinh nonce N, ký cả nonce, tạo Authorization HMAC-V1
+    C->>C: Generate nonce N, sign including nonce, build Authorization HMAC-V1
     C->>G: HTTPS request + Authorization
     G->>G: Reject duplicate Authorization; HTTP/URI/body limits
-    G->>V: Trusted request snapshot + một Authorization value
-    V->>V: Parse scheme, client/keyid/ts/nonce/sig và strict formats
-    V->>V: Time-window prefilter theo clock server
+    G->>V: Trusted request snapshot + single Authorization value
+    V->>V: Parse scheme, client/keyid/ts/nonce/sig and strict formats
+    V->>V: Time-window prefilter per server clock
     V->>K: Lookup(env, clientId, keyId, audience)
     K-->>V: Key record + secret + principal + key state
     V->>V: Canonicalize incoming method/URI/Host/headers/body + nonce
     V->>V: Compute HMAC; compare full 32-byte tags
-    alt Invalid key, format hoặc MAC
-        V-->>G: Reject authentication, không claim nonce
+    alt Invalid key, format, or MAC
+        V-->>G: Reject authentication, do not claim nonce
         G-->>C: Error
-    else HMAC hợp lệ
+    else Valid HMAC
         V->>N: Atomic claim(env,audience,client,nonce,TTL)
-        alt Nonce đã dùng hoặc store lỗi
+        alt Nonce already used or store error
             V-->>G: Reject replay / fail closed
             G-->>C: Error
         else Fresh nonce
@@ -390,25 +390,25 @@ sequenceDiagram
     end
 ```
 
-### Các kiểm tra riêng cho nonce field
+### Specific checks for the nonce field
 
-| Thời điểm | Cần kiểm tra | Vì sao |
-|---|---|---|
-| HTTP parser | Có **một** Authorization header, không duplicate hoặc nhập nhằng | Verifier và backend phải nhìn cùng credential |
-| Authorization parser | Scheme đúng, có **một** `nonce` param | Không có parser differential |
-| Format | 22 Base64URL chars, decode 16 bytes, canonical re-encode | Không nhiều biểu diễn cùng một nonce |
-| Canonical builder | Chính nonce text đó nằm trong HMAC message | Không cho attacker thay nonce giữ sig cũ |
-| HMAC verifier | Secret đúng scope, tag đủ 32 bytes, `MessageDigest.isEqual` | Chứng minh nonce được client có key ký |
-| Replay gate | Claim nonce nguyên tử trong shared store với TTL đúng | Phát hiện nonce đã dùng |
-| Backend | Principal đã verify + authorization/idempotency | Nonce mới không đồng nghĩa được phép thực thi |
+| Stage | What to check | Why |
+| --- | --- | --- |
+| HTTP parser | **One** Authorization header, no duplicates or ambiguity | Verifier and backend must observe the same credential |
+| Authorization parser | Correct scheme, **one** `nonce` param | No parser differential |
+| Format | 22 Base64URL chars, decodes to 16 bytes, canonical re-encode | No multiple encodings for one nonce |
+| Canonical builder | That exact nonce text is inside HMAC message | Stop attackers from swapping nonce with old sig |
+| HMAC verifier | Scoped secret, full 32-byte tag, `MessageDigest.isEqual` | Prove nonce was signed by key-holding client |
+| Replay gate | Atomic nonce claim in shared store with right TTL | Catch already-used nonces |
+| Backend | Verified principal + authorization/idempotency | Fresh nonce does not mean permitted execution |
 
-**Không claim nonce trước HMAC.** Nếu ghi nonce do attacker tự khai trước khi xác minh tag, attacker có thể chiếm nonce của request hợp lệ và gây DoS. Mặt khác, HMAC đúng cũng không tự chứng minh nonce chưa dùng; **cần state**.
+**Never claim the nonce before HMAC.** Recording a caller-claimed nonce prior to verifying the tag lets an attacker pre-occupy a legitimate request's nonce and cause DoS. Conversely, a valid HMAC does not self-prove an unused nonce; **state is required**.
 
-## 9. Java 17+: tạo, parse và xác minh Authorization nonce field
+## 9. Java 17+: creating, parsing, and verifying the Authorization nonce field
 
-Đoạn mã tự chứa dưới đây có phần **client serializer**, **strict Authorization parser**, **canonical HMAC** và **server verifier**. Nó chỉ áp dụng cho profile `POST /v1/orders` với Host, Content-Type và target cố định để tập trung vào nonce field; HTTP adapter thực tế vẫn phải xử lý header cardinality, framing và trust boundary.
+The self-contained snippet below includes a **client serializer**, **strict Authorization parser**, **canonical HMAC**, and **server verifier**. It applies strictly to the `POST /v1/orders` profile with fixed Host, Content-Type, and target to focus on the nonce field; a real HTTP adapter must still handle header cardinality, framing, and trust boundaries.
 
-### 9.1. Mã Java đầy đủ
+### 9.1. Complete Java code
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -450,8 +450,8 @@ public final class AuthorizationNonceV1 {
     private static final Pattern SIG =
             Pattern.compile("[A-Za-z0-9_-]{43}");
 
-    // Toàn chuỗi: scheme và PARAMETER NAMES case-insensitive,
-    // values giữ nguyên case; dấu phẩy/space/quotes cố định.
+    // Full string: scheme and PARAMETER NAMES case-insensitive,
+    // values preserve exact casing; comma/space/quotes fixed.
     private static final Pattern AUTH = Pattern.compile(
             "(?i:HMAC-V1) (?i:client)=\"([A-Za-z0-9][A-Za-z0-9._-]{0,63})\", " +
             "(?i:keyid)=\"([A-Za-z0-9][A-Za-z0-9._-]{0,63})\", " +
@@ -466,7 +466,7 @@ public final class AuthorizationNonceV1 {
 
     public record Parsed(Claims claims, byte[] receivedTag) {}
 
-    // Cấu trúc do trusted HTTP adapter tạo; body được clone.
+    // Structure built by trusted HTTP adapter; body is cloned.
     public record Request(
             String method, String rawTarget, String verifiedPublicHost,
             String contentType, String idempotencyKey, byte[] rawBody) {
@@ -493,7 +493,7 @@ public final class AuthorizationNonceV1 {
                 String keyId, String audience);
     }
 
-    // Production: atomic insert-if-absent + TTL, shared qua replicas.
+    // Production: atomic insert-if-absent + TTL, shared across replicas.
     public interface NonceStore {
         boolean claim(
                 String environment, String audience,
@@ -547,7 +547,7 @@ public final class AuthorizationNonceV1 {
     }
 
     public static Parsed parse(String headerValue) {
-        // HTTP adapter TRƯỚC ĐÓ phải reject duplicate Authorization.
+        // PRIOR HTTP adapter must reject duplicate Authorization.
         if (headerValue == null || headerValue.length() > 512) {
             throw new IllegalArgumentException("Invalid Authorization");
         }
@@ -605,7 +605,7 @@ public final class AuthorizationNonceV1 {
         return mac.doFinal(canonical(request, claims)); // 32 bytes.
     }
 
-    // Client: tạo header SAU khi đã chốt signed request fields.
+    // Client: build header AFTER freezing signed request fields.
     public static String createAuthorization(
             byte[] secret, Request request, Claims claims)
             throws GeneralSecurityException {
@@ -618,7 +618,7 @@ public final class AuthorizationNonceV1 {
                "\", sig=\"" + signature + "\"";
     }
 
-    // Server: chỉ trả principal sau MAC valid và nonce claim thành công.
+    // Server: return principal ONLY after valid MAC and successful nonce claim.
     public static Optional<String> authenticate(
             Request received, String authorizationValue,
             String serverEnvironment, Clock clock,
@@ -641,7 +641,7 @@ public final class AuthorizationNonceV1 {
             return Optional.empty();
         }
 
-        // Chỉ dùng clientId/keyId từ header để tra key ứng viên.
+        // Use clientId/keyId from header only to look up candidate key.
         Optional<KeyRecord> candidate = keys.lookup(
                 serverEnvironment, auth.claims().clientId(),
                 auth.claims().keyId(), AUDIENCE);
@@ -665,7 +665,7 @@ public final class AuthorizationNonceV1 {
             return Optional.empty();
         }
 
-        // Sau MAC mới claim nonce. Scope KHÔNG chứa keyId.
+        // Claim nonce AFTER MAC. Scope does NOT include keyId.
         final boolean fresh;
         try {
             fresh = nonces.claim(
@@ -677,7 +677,7 @@ public final class AuthorizationNonceV1 {
         }
         if (!fresh) return Optional.empty();
 
-        return Optional.of(key.principal()); // Authn; chưa phải authz.
+        return Optional.of(key.principal()); // Authn; not yet authz.
     }
 
     public static void main(String[] args)
@@ -714,7 +714,7 @@ public final class AuthorizationNonceV1 {
                     "partner-17", true, secret))
                 : Optional.empty();
 
-        // TEST ONLY: local, không TTL, không durable/multi-replica.
+        // TEST ONLY: local, no TTL, not durable/multi-replica.
         Set<String> seen = ConcurrentHashMap.newKeySet();
         NonceStore store = (env, audience, client, nonce, ttl) ->
                 seen.add(env + "|" + audience + "|" + client + "|" + nonce);
@@ -729,7 +729,7 @@ public final class AuthorizationNonceV1 {
             throw new AssertionError("Replay accepted");
         }
 
-        // Sửa nonce, giữ signature cũ: HMAC không được khớp.
+        // Modify nonce, keep old signature: HMAC must NOT match.
         byte[] changedBytes = decodeCanonical(claims.nonce(), NONCE, 16);
         changedBytes[0] ^= 1;
         String changedNonce = B64.encodeToString(changedBytes);
@@ -743,8 +743,8 @@ public final class AuthorizationNonceV1 {
             throw new AssertionError("Changed nonce kept valid MAC");
         }
 
-        // Tên auth scheme/param khác case vẫn được parse;
-        // GIÁ TRỊ nonce không được tự lowercase.
+        // Scheme/param names in different case still parse;
+        // nonce VALUE must NOT be lowercased.
         String otherCase = header.replace(
                 "HMAC-V1 client=", "hmac-v1 CLIENT=");
         if (!parse(otherCase).claims().nonce().equals(claims.nonce())) {
@@ -772,100 +772,100 @@ public final class AuthorizationNonceV1 {
 }
 ```
 
-### 9.2. Những bảo đảm ví dụ thể hiện
+### 9.2. Guarantees demonstrated by the example
 
-- **Client:** `newNonce` dùng `SecureRandom` để tạo 16 raw bytes, Base64URL không padding thành 22 ký tự. `createAuthorization` chỉ chạy sau khi đã chốt signed request.
-- **Parser:** một regex full match cho profile hạn chế; scheme và parameter names case-insensitive, **values case-sensitive**, đúng 5 tham số và thứ tự/spacing cố định. `nonce` phải decode đúng 16 bytes và re-encode canonical.
-- **Canonical:** nonce được đưa vào `nonce:...`, cùng timestamp, client/key ID, method, Host, Content-Type, Idempotency-Key và raw body digest. `sig` không xuất hiện trong canonical text.
-- **Cryptographic verification:** key tra theo `environment + clientId + keyId + audience`, HMAC-SHA256 trả full 32-byte MAC; `MessageDigest.isEqual` dùng để so raw tag bytes.
-- **Replay protection:** `NonceStore.claim` **sau** MAC; scope chứa client/audience/environment nhưng không chứa key ID để duy trì uniqueness khi key rotation.
-- **Negative cases:** replay nguyên header bị chặn, sửa nonce vẫn giữ tag bị chặn, duplicate `nonce` kể cả khác case bị chặn, Base64URL noncanonical/padded bị chặn.
-- **Authorization:** trả principal sau MAC và nonce gate; **không** xác nhận quyền với tenant, order hoặc operation.
+- **Client:** `newNonce` uses `SecureRandom` to generate 16 raw bytes, unpadded Base64URL into 22 chars. `createAuthorization` runs only after freezing the signed request.
+- **Parser:** a single full-match regex for the restricted profile; scheme and parameter names are case-insensitive, **values are case-sensitive**, exact 5 parameters with fixed order/spacing. `nonce` must decode to exactly 16 bytes and re-encode canonically.
+- **Canonical:** nonce enters `nonce:...`, alongside timestamp, client/key ID, method, Host, Content-Type, Idempotency-Key, and raw body digest. `sig` does not appear in canonical text.
+- **Cryptographic verification:** key looked up by `environment + clientId + keyId + audience`, HMAC-SHA256 yields full 32-byte MAC; `MessageDigest.isEqual` compares raw tag bytes.
+- **Replay protection:** `NonceStore.claim` runs **after** MAC; scope contains client/audience/environment yet excludes key ID to maintain uniqueness across key rotation.
+- **Negative cases:** verbatim header replay blocked, changing nonce while keeping tag blocked, duplicate `nonce` even with differing case blocked, noncanonical/padded Base64URL blocked.
+- **Authorization:** returns principal after MAC and nonce gate; **does not** verify permissions on tenant, order, or operation.
 
-### 9.3. Những việc code không thể thay HTTP adapter
+### 9.3. Tasks the code cannot perform in place of an HTTP adapter
 
-`parse(String headerValue)` chỉ nhận **một giá trị header** mà HTTP adapter đưa vào. Nó **không thể tự biết** upstream đã nhận **hai Authorization header**, hai giá trị bị gộp, Host/`:authority` mâu thuẫn hoặc method override. Adapter phải:
+`parse(String headerValue)` receives only **a single header value** passed by the HTTP adapter. It **cannot detect on its own** whether upstream received **two Authorization headers**, two merged values, conflicting Host/`:authority`, or method overrides. The adapter must:
 
-1. Đọc **toàn bộ header occurrences** và reject duplicate `Authorization` trước khi chuyển thành một String.
-2. Kiểm soát raw request-target, public authority, Content-Type, Idempotency-Key và body framing/size; không lấy Host từ `X-Forwarded-Host` chưa tin cậy.
-3. Chốt **raw body bytes** ở điểm ký đã thỏa thuận, không parse/serialize lại trước hash.
-4. Bảo vệ hop nội bộ đến verifier/backend, không cho client tự khai `X-Authenticated-Principal` hoặc bypass verifier.
-5. Dùng key store production có trạng thái/rotation/revocation; nonce store **shared across replicas**, atomic claim + TTL/durability được kiểm thử.
-6. Có policies rate limiting, safe error responses và log redaction.
+1. Inspect **all header occurrences** and reject duplicate `Authorization` before collapsing to one String.
+2. Control raw request-target, public authority, Content-Type, Idempotency-Key, and body framing/size; never take Host from untrusted `X-Forwarded-Host`.
+3. Freeze **raw body bytes** at the agreed signing point, without re-parsing/re-serializing before hashing.
+4. Protect the internal hop to verifier/backend, never letting clients spoof `X-Authenticated-Principal` or bypass the verifier.
+5. Use a production key store with state/rotation/revocation; a nonce store **shared across replicas** with tested atomic claim + TTL/durability.
+6. Enforce rate limiting, safe error responses, and log redaction policies.
 
-`ConcurrentHashMap.newKeySet()` ở `main` **chỉ là fixture trong một JVM**; không có TTL, không chia sẻ replica, không chứng minh chống replay trong sản phẩm thực.
+`ConcurrentHashMap.newKeySet()` in `main` is **solely a single-JVM fixture**; it has no TTL, is not shared across replicas, and does not prove anti-replay in real production.
 
-## 10. Tại sao phải claim nonce sau khi xác minh HMAC?
+## 10. Why claim the nonce after verifying the HMAC?
 
-Một request có header `Authorization: HMAC-V1 ... nonce="N" ...` **chưa chứng minh N được người có secret ký**. Kẻ tấn công có thể tạo một nonce hợp cú pháp, tự khai client ID/key ID và gửi tag ngẫu nhiên.
+A request carrying `Authorization: HMAC-V1 ... nonce="N" ...` **has not yet proved that N was signed by the secret holder**. An attacker can craft a syntactically valid nonce, self-declare client ID/key ID, and send a random tag.
 
-Nếu server ghi nonce **trước** khi so HMAC:
+If the server records the nonce **before** comparing the HMAC:
 
 ```text
-Attacker gửi nonce N + signature sai
-Server claim N trong store
-Client hợp lệ gửi request chứa nonce N với HMAC đúng
-Server thấy N đã dùng -> từ chối request hợp lệ
+Attacker sends nonce N + wrong signature
+Server claims N in store
+Legitimate client sends request containing nonce N with valid HMAC
+Server sees N already used -> rejects legitimate request
 ```
 
-Đây là rủi ro **nonce preemption/DoS**. Thứ tự đúng:
+This is a **nonce preemption/DoS** risk. The proper order:
 
 ```text
-1. HTTP parse + Authorization parse strict
+1. Strict HTTP parse + Authorization parse
 2. Validate timestamp/nonce/signature formats
 3. Scoped key lookup + key state
 4. Server canonical request + HMAC comparison
-5. Atomic claim nonce (phải thành công)
+5. Atomic nonce claim (must succeed)
 6. Principal + authorization + business side effect
 ```
 
-Time-window prefilter có thể chạy sớm. Nhưng **nonce chỉ được claim sau khi MAC khớp**, và **side effect chỉ chạy sau claim**.
+A time-window prefilter can run early. Yet **the nonce is claimed only after the MAC matches**, and **side effects execute only after the claim succeeds**.
 
-### Điều gì nếu attacker có nguyên request đã ký?
+### What if an attacker holds the exact signed request?
 
-Attacker có thể gửi **chính xác** request và nonce N trước khi request gốc đến server; một trong hai request có thể thắng claim. “First accepted claim wins” bảo đảm **không xử lý hai lần** trong replay window (khi store đúng), nhưng **không bảo đảm client hợp lệ thắng race**. TLS, kiểm soát log và hop nội bộ giúp giảm khả năng lấy bản sao.
+An attacker can send the **exact** request and nonce N before the original request reaches the server; either request could win the claim. “First accepted claim wins” guarantees **no double processing** within the replay window (with a sound store), yet **does not guarantee the legitimate client wins the race**. TLS, log controls, and protected internal hops reduce the chance of copies leaking.
 
-**HMAC đúng + nonce mới chưa phải authorization thành công.** Backend vẫn kiểm tra principal có quyền thao tác trên resource/tenant đã ký hay không.
+**Valid HMAC + fresh nonce is still not successful authorization.** The backend must still verify whether the principal is authorized to act on the signed resource/tenant.
 
-## 11. Nonce store: namespace, atomicity và TTL
+## 11. Nonce store: namespace, atomicity, and TTL
 
-Chọn scope được dùng chung cho mọi replica có thể nhận request:
+Pick a scope shared across all replicas that may handle requests:
 
 ```text
 (environment, audience, authenticatedClientId, nonce)
 ```
 
-`authenticatedClientId` phải lấy từ **key record sau khi verify**, không lấy client claim rồi coi là principal. Khóa `keyId` được dùng để chọn secret nhưng **không nên chia nonce namespace theo key version** nếu cùng client có thể xoay k1→k2.
+`authenticatedClientId` must come from the **key record after verification**, never treating the claimed client as principal prematurely. `keyId` selects the secret yet **should not partition the nonce namespace by key version** when the same client rotates k1→k2.
 
 ### 11.1. Atomic insert-if-absent
 
-Một thao tác Redis minh họa:
+An illustrative Redis operation:
 
 ```redis
 SET replay:<scope-encoded>:<nonce> 1 NX EX 605
 ```
 
-Trong SQL, unique constraint trên `(environment, audience, client_id, nonce)` có thể hỗ trợ atomic claim khi nhiều transaction cùng insert. Nếu dùng Redis, lưu ý **replication/failover bất đồng bộ** có thể làm mất claim đã ack; nếu dùng SQL nhiều primary, unique constraint chỉ bảo vệ miền có consistency phù hợp.
+In SQL, a unique constraint on `(environment, audience, client_id, nonce)` can support atomic claiming across concurrent insert transactions. If using Redis, watch out for **asynchronous replication/failover** losing acknowledged claims; if using multi-primary SQL, unique constraints only protect domains with suitable consistency.
 
-**Không**:
+**Do not:**
 
 ```text
 if (redis.GET(key) == null) redis.SET(key, "1")
 ```
 
-Hai replica có thể cùng thấy `null` và xử lý request. Cần một **quyết định nguyên tử** và chính sách fail-closed khi không nhận được kết quả claim đáng tin cậy.
+Two replicas can both see `null` and process the request. An **atomic decision** and fail-closed behavior when failing to get a reliable claim result are mandatory.
 
-### 11.2. TTL phải che phủ time window
+### 11.2. TTL must cover the time window
 
-Với timestamp `t`, verifier clock `now` và cửa sổ đối xứng `±W`:
+Given timestamp `t`, verifier clock `now`, and symmetric window `±W`:
 
 \[
 now-W\le t\le now+W
 \]
 
-Cùng timestamp có thể được chấp nhận từ `now=t-W` đến `now=t+W`: tổng thời gian **`2W`**. Nếu claim nonce lúc đến sớm nhất mà store TTL chỉ là `W`, nonce có thể bị xóa trong khi signature vẫn còn nằm trong time window.
+The same timestamp can be accepted from `now=t-W` to `now=t+W`: a total span of **`2W`**. If a nonce claimed at earliest arrival has a store TTL of only `W`, the nonce may expire while the signature remains inside the time window.
 
-Chính sách lab:
+Lab policy:
 
 ```text
 W = 300 seconds
@@ -873,79 +873,79 @@ fixed nonce TTL >= 2*W + safetyMargin
                   >= 600 + 5 = 605 seconds
 ```
 
-Đây **không phải giá trị chuẩn cho mọi hạ tầng**: phải xét sai lệch đồng hồ giữa replica/store, độ chính xác expiration, network delay, restart/failover. Một phương án khác lưu expiry theo `t+W+margin` khi có nguồn clock tin cậy và đánh giá worst-case skew.
+This is **not a universal value for all infrastructures**: account for clock drift between replicas/stores, expiration precision, network delay, and restarts/failovers. Another approach stores expiry at `t+W+margin` given a trusted clock source and worst-case skew evaluation.
 
-### 11.3. Có cần store nonce gốc không?
+### 11.3. Is storing the raw nonce necessary?
 
-Có thể lưu **nonce canonical text** cùng scope, hoặc hash đủ dài của một tuple có cấu trúc đã phân cách rõ. Không cắt nonce còn vài ký tự làm store key vì dễ collision false-positive. Nếu dùng ghép chuỗi `|` mà các giá trị có thể chứa `|`, cần **length-prefix** hoặc cấu trúc tuple để tránh va chạm serialize.
+You may store the **canonical nonce text** with its scope, or a sufficiently long hash of a cleanly delimited structured tuple. Never truncate a nonce to a few characters as a store key due to false-positive collisions. If joining with `|` where values could contain `|`, use **length-prefixing** or structured tuples to prevent serialization collisions.
 
-Nonce không phải shared secret, nhưng khi chứa client ID, timestamp và ngữ cảnh vẫn nên được kiểm soát truy cập và retention. Không mở quyền xóa nonce store cho client — việc xóa bản ghi trước hạn có thể cho phép replay.
+A nonce is not a shared secret, yet alongside client ID, timestamp, and context it still requires access and retention controls. Never expose nonce store deletion to clients — early deletion would re-enable replay.
 
-## 12. Replay, retry, idempotency và key rotation
+## 12. Replay, retries, idempotency, and key rotation
 
-### Replay nguyên Authorization
+### Verbatim Authorization replay
 
-Một request gửi lại y nguyên `nonce`, `ts`, `sig` và body trong time window thường vẫn **HMAC đúng**. Nonce store phải reject vì nonce đã claim. Đừng chỉ so MAC rồi cho side effect chạy.
+Resending an identical `nonce`, `ts`, `sig`, and body within the time window usually still passes **HMAC verification**. The nonce store must reject because the nonce is already claimed. Never compare MACs alone and trigger side effects.
 
-### Retry cùng ý định với một Authorization mới
+### Retrying the same intent with a new Authorization
 
-Sau timeout, client có thể tạo timestamp/nonce/signature mới:
+After a timeout, a client can generate a fresh timestamp/nonce/signature:
 
 ```text
 Logical operation: create order O-42
-  Idempotency-Key: order-2026-001    // GIỮ NGUYÊN
+  Idempotency-Key: order-2026-001    // PRESERVED
 
 Attempt A:
   nonce=N1, ts=T1, sig=S1
 
 Attempt B:
-  nonce=N2, ts=T2, sig=S2            // HMAC mới
+  nonce=N2, ts=T2, sig=S2            // fresh HMAC
 ```
 
-Attempt B có thể **qua replay gate** vì N2 mới. Nhưng nếu server đã tạo order O-42 trong attempt A, không được tự tạo order O-43. Backend cần **idempotency ledger** có scope theo authenticated principal, tenant và operation, request fingerprint và atomic reservation/transaction.
+Attempt B may **pass the replay gate** because N2 is fresh. Yet if the server already created order O-42 during attempt A, it must not create order O-43. The backend needs an **idempotency ledger** scoped by authenticated principal, tenant, and operation, with request fingerprint and atomic reservation/transaction.
 
-**Nonce không phải Idempotency-Key.** Một giá trị được đổi trên mỗi lần gửi; giá trị kia giữ ổn định theo *logical operation*. Idempotency-Key phải nằm trong signed semantics khi backend dùng nó.
+**A nonce is not an Idempotency-Key.** One changes per transmission; the other holds steady per *logical operation*. Idempotency-Key must be inside signed semantics whenever the backend honors it.
 
 ### Key rotation
 
-Khi chuyển `k1` sang `k2`:
+When rotating from `k1` to `k2`:
 
-- `keyid` là một **Authorization auth-param** và phải được HMAC ký trong canonical request.
-- Verifier tra đúng `(environment, clientId, keyId, audience)`; không thử toàn bộ secret để tìm HMAC khớp.
-- Trong overlap hữu hạn, có thể chấp nhận cả hai secret theo key lifecycle; sau revoke phải từ chối key cũ trên mọi replica.
-- Nonce namespace nên dựa trên **authenticated client/audience**, không reset chỉ vì key ID đổi.
-- Nếu secret bị lộ, attacker có thể tạo **nonce mới, timestamp mới và signature mới**. Nonce store không ngăn người có secret tạo request hợp lệ; phải revoke/rotate secret.
+- `keyid` is an **Authorization auth-param** and must be HMAC-signed in the canonical request.
+- The verifier looks up exact `(environment, clientId, keyId, audience)`; never try all secrets to find a matching HMAC.
+- During a bounded overlap, both secrets may be accepted per key lifecycle; once revoked, reject the old key across all replicas.
+- The nonce namespace should follow **authenticated client/audience**, never resetting merely because key ID changed.
+- If a secret is leaked, an attacker can craft **new nonces, new timestamps, and new signatures**. The nonce store cannot stop someone holding the secret from forging valid requests; the secret must be revoked/rotated.
 
-### Phân quyền không bắt nguồn từ nonce field
+### Permissions do not originate from the nonce field
 
-Một client có `nonce` hợp format, signature đúng và nonce chưa từng dùng vẫn có thể yêu cầu sửa order của tenant khác. Principal từ key record đã xác minh cần qua **authorization** theo action/resource/tenant; `Authorization` header là nơi mang credentials, không phải giấy phép thao tác mọi tài nguyên.
+A client with a valid-format `nonce`, matching signature, and unused nonce can still try to edit another tenant's order. The principal from the verified key record must go through **authorization** by action/resource/tenant; the `Authorization` header carries credentials, not a license to touch every resource.
 
-## 13. Proxy/gateway, log và các điểm nhập nhằng với Authorization
+## 13. Proxies/gateways, logs, and ambiguity points with Authorization
 
-`Authorization` thường được HTTP stack đặc biệt xử lý: chặn, redact, chuyển tiếp hoặc bị bỏ khi redirect. Điều này ảnh hưởng trực tiếp tới **nonce field**.
+`Authorization` often receives special handling across the HTTP stack: blocked, redacted, forwarded, or stripped on redirects. This directly affects the **nonce field**.
 
-| Tình huống | Nguy cơ | Hành vi đúng |
-|---|---|---|
-| Gateway loại bỏ `Authorization` | Verifier không thể lấy nonce/claims/tag | Reject và sửa forward policy |
-| Hai `Authorization` headers | Một bên dùng first, bên khác dùng last | Reject ở ingress trước parser |
-| Gộp Authorization bằng dấu phẩy | Parameter nonce có thể bị parse sai | Reject serialization ngoài contract |
-| Filter mặc định chỉ hiểu `Bearer` | HMAC scheme bị bỏ qua hoặc fallback | Route endpoint vào HMAC verifier đúng scheme |
-| `nonce` param trùng/chữ hoa khác nhau | Tầng xử lý lựa chọn N1/N2 khác | Reject duplicates case-insensitive |
-| Gateway tự tạo `X-Nonce` | Backend nhìn nguồn nonce khác Authorization | Không dùng header ngoài profile |
-| Proxy thay Host public bằng host nội bộ | Canonical Host khác client | Trusted public authority context |
-| Rewrite path/query | Request-target ký khác target handler | Verify trước rewrite hoặc trusted original-target metadata |
-| Middleware reserialize JSON body | SHA-256 body thay đổi | Hash exact raw representation bytes |
-| Automatic redirect sang host lạ | Authorization có thể bị gửi sai nơi | Không forward credential sang origin khác; re-sign có kiểm soát |
-| Automatic retry giữ nonce cũ | Bị nonce store chặn như replay | Re-sign một attempt mới, giữ Idempotency-Key |
-| Hệ thống log nguyên Authorization | Lộ signature/nonce/client metadata | Redact, hạn chế access, không log raw secret |
-| Gateway cho bypass tới backend | Caller giả internal principal | Bảo vệ hop nội bộ, không tin client headers |
-| HTTP/2 `:authority` khác HTTP/1.1 `Host` | Audience/canonical confusion | Validate authority theo ingress contract |
+| Scenario | Risk | Correct behavior |
+| --- | --- | --- |
+| Gateway strips `Authorization` | Verifier cannot extract nonce/claims/tag | Reject and fix forwarding policy |
+| Two `Authorization` headers | One side picks first, another picks last | Reject at ingress before parser |
+| Comma-joining Authorization | Nonce parameter may be misparsed | Reject out-of-contract serialization |
+| Default filter knows only `Bearer` | HMAC scheme ignored or falls back | Route endpoint to proper HMAC verifier scheme |
+| Duplicate / differing-case `nonce` param | Layers pick different N1 vs N2 | Reject duplicates case-insensitively |
+| Gateway injects `X-Nonce` | Backend reads different nonce source than Authorization | Never use out-of-profile header |
+| Proxy replaces public Host with internal host | Canonical Host differs from client | Trusted public authority context |
+| Path/query rewrite | Signed request-target differs from handler target | Verify before rewrite or use trusted original-target metadata |
+| Middleware re-serializes JSON body | Body SHA-256 changes | Hash exact raw representation bytes |
+| Automatic redirect to foreign host | Authorization may leak to wrong target | Never forward credentials cross-origin; controlled re-signing |
+| Automatic retry keeps old nonce | Blocked by nonce store as replay | Re-sign a new attempt, keeping Idempotency-Key |
+| System logs raw Authorization | Leaks signature/nonce/client metadata | Redact, restrict access, never log raw secrets |
+| Gateway allows direct backend bypass | Caller spoofs internal principal | Protect internal hop, never trust client headers |
+| HTTP/2 `:authority` differs from HTTP/1.1 `Host` | Audience/canonical confusion | Validate authority per ingress contract |
 
-**Chốt trust boundary:** verifier lấy **nonce từ đúng một Authorization value đã parse**, lấy method/target/Host/headers/body từ **request snapshot đáng tin**, tra secret bằng key record hợp scope, rồi claim nonce sau MAC. Backend phải dùng **đúng signed semantics** hoặc request context được bảo vệ, không tự thay đổi đích/tenant từ header không được ký.
+**Pinning the trust boundary:** the verifier reads the **nonce from one parsed Authorization value**, reads method/target/Host/headers/body from a **trusted request snapshot**, resolves the secret from a scoped key record, and claims the nonce after MAC. The backend must use **the exact signed semantics** or protected request context, never altering destination/tenant from unsigned headers.
 
-### Header auth và phản hồi lỗi
+### Auth header and error responses
 
-Khi thiếu hoặc không hợp lệ credentials, API có thể dùng `401 Unauthorized`. Theo HTTP semantics, phản hồi `401` phải gửi một `WWW-Authenticate` challenge áp dụng cho tài nguyên; với scheme riêng, ví dụ:
+When credentials are missing or invalid, an API can return `401 Unauthorized`. Under HTTP semantics, a `401` response should include a `WWW-Authenticate` challenge applicable to the resource; for a custom scheme, e.g.:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -956,90 +956,90 @@ Content-Type: application/json
 {"error":"authentication_failed"}
 ```
 
-Khi đã xác thực nhưng **không có quyền**, trả lỗi theo authorization policy (thường là `403 Forbidden`). Một số API dùng `409` hoặc mã riêng cho replay/idempotency conflict; cần hợp đồng nhất quán và không tiết lộ key existence, raw HMAC bytes hoặc nội dung nội bộ của nonce store.
+When authenticated yet **lacking permission**, return an error per authorization policy (typically `403 Forbidden`). Some APIs use `409` or dedicated codes for replay/idempotency conflicts; keep the contract consistent and never disclose key existence, raw HMAC bytes, or internal nonce store state.
 
-## 14. Ma trận kiểm thử cho nonce field trong Authorization
+## 14. Test matrix for the nonce field in Authorization
 
-| Test | Input/thao tác | Kỳ vọng |
-|---|---|---|
-| Happy path | Một Authorization có `nonce` 22-char canonical, HMAC đúng, nonce mới | Authentication + claim pass |
-| Nonce thiếu | Chỉ có `client,keyid,ts,sig` | Reject parser |
-| Nonce rỗng | `nonce=""` | Reject |
-| Nonce short | 21 ký tự | Reject |
-| Nonce long | 23 ký tự | Reject |
-| Nonce padded | Base64URL thêm `==` | Reject |
-| Nonce hex | 32 ký tự hex của 16 bytes | Reject format |
-| Nonce UUID text | UUID với dấu `-` | Reject format |
-| Nonce noncanonical | 21 chữ `A` + `B`, pad bits sai | Reject decode/re-encode |
-| Nonce zero canonical | 22 chữ `A` | Pass format; không chứng minh CSPRNG |
-| Duplicate nonce param | `nonce=N1, nonce=N2` | Reject |
-| Duplicate khác case | `nonce=N1, NONCE=N2` | Reject |
-| Unquoted | `nonce=N` | Reject theo serializer profile |
-| Escaped quote | `nonce="N\\"..."` | Reject profile |
-| Comma in value | `nonce="N,extra"` | Reject |
-| Extra parameter | `nonce2="N"` | Reject |
-| Tham số đảo thứ tự | Đưa `nonce` sau `sig` | Reject profile |
-| Scheme case variant | `hmac-v1` | Parse được; canonical scheme vẫn `hmac-v1` |
-| Parameter name case variant | `NONCE="..."` đúng vị trí | Parse được; value giữ nguyên |
-| Nonce value case tampering | Chỉ lowercase giá trị nonce | HMAC mismatch |
-| Duplicate Authorization header | Hai header cùng tên | Reject ingress |
-| Header bị gộp | Hai values được nối bằng dấu phẩy | Reject |
-| Wrong signature format | Tag 31 bytes, Base64 padded/noncanonical | Reject format |
-| Wrong signature bytes | 32 bytes khác tag tính lại | HMAC mismatch |
-| Nonce bị sửa sau ký | Thay nonce N1→N2, giữ `sig` | HMAC fail; không claim N2 |
-| Timestamp bị sửa | Thay `ts`, giữ `sig` | HMAC fail hoặc time-window reject |
-| Replay lần hai | Gửi lại nguyên Authorization + request | HMAC vẫn đúng, nonce claim fail |
-| Race giữa hai replica | Cùng nonce/scope trên hai verifier | **Tối đa một** claim thành công |
-| Key rotation | k1→k2 cùng client/audience | Nonce scope không reset theo keyId |
-| Key đã revoke | HMAC đúng bằng revoked secret | Reject trước nonce claim |
-| Nonce store lỗi | Timeout/partition/không biết kết quả claim | Fail closed |
-| TTL quá ngắn | Nonce hết hạn trước time window | Test phát hiện nguy cơ replay |
-| Host/path/body bị proxy đổi | Signed semantics không còn trùng | HMAC mismatch hoặc reject |
-| Redirect sang origin lạ | Client tự forward Authorization | Không được chuyển credential cũ |
-| Retry với nonce mới | Re-sign cùng Idempotency-Key và body | Qua replay gate nếu mới; ledger tránh nghiệp vụ trùng |
-| Sai tenant | HMAC đúng, nonce mới, principal không có quyền | Authentication pass, **authorization deny** |
+| Test | Input / action | Expectation |
+| --- | --- | --- |
+| Happy path | Single Authorization with 22-char canonical `nonce`, valid HMAC, fresh nonce | Authentication + claim pass |
+| Missing nonce | Only `client,keyid,ts,sig` | Parser rejects |
+| Empty nonce | `nonce=""` | Rejects |
+| Short nonce | 21 chars | Rejects |
+| Long nonce | 23 chars | Rejects |
+| Padded nonce | Base64URL with `==` | Rejects |
+| Hex nonce | 32 hex chars of 16 bytes | Rejects format |
+| UUID text nonce | UUID with `-` dashes | Rejects format |
+| Noncanonical nonce | 21 `A`s + `B`, wrong pad bits | Decode/re-encode rejects |
+| Canonical zero nonce | 22 `A`s | Passes format; does not prove CSPRNG |
+| Duplicate nonce param | `nonce=N1, nonce=N2` | Rejects |
+| Case-differing duplicate | `nonce=N1, NONCE=N2` | Rejects |
+| Unquoted | `nonce=N` | Rejects per profile serializer |
+| Escaped quote | `nonce="N\\"..."` | Rejects profile |
+| Comma in value | `nonce="N,extra"` | Rejects |
+| Extra parameter | `nonce2="N"` | Rejects |
+| Reordered parameters | Placing `nonce` after `sig` | Rejects profile |
+| Scheme case variant | `hmac-v1` | Parses; canonical scheme remains `hmac-v1` |
+| Parameter name case variant | `NONCE="..."` in right position | Parses; value preserved |
+| Nonce value case tampering | Lowercasing only nonce value | HMAC mismatch |
+| Duplicate Authorization header | Two headers of same name | Rejects at ingress |
+| Merged header | Two values joined by comma | Rejects |
+| Wrong signature format | 31-byte tag, padded/noncanonical Base64 | Rejects format |
+| Wrong signature bytes | 32 bytes differing from recomputed tag | HMAC mismatch |
+| Nonce altered post-signing | Swap nonce N1→N2, keep `sig` | HMAC fails; N2 not claimed |
+| Timestamp altered | Change `ts`, keep `sig` | HMAC fails or time-window rejects |
+| Second replay | Resend exact Authorization + request | HMAC still matches, nonce claim fails |
+| Race between two replicas | Same nonce/scope across two verifiers | **At most one** claim succeeds |
+| Key rotation | k1→k2 same client/audience | Nonce scope does not reset by keyId |
+| Revoked key | Valid HMAC with revoked secret | Rejects before nonce claim |
+| Nonce store failure | Timeout/partition/indeterminate claim result | Fails closed |
+| TTL too short | Nonce expires before time window | Test exposes replay risk |
+| Host/path/body altered by proxy | Signed semantics diverge | HMAC mismatch or reject |
+| Redirect to foreign origin | Client auto-forwards Authorization | Must not transmit old credential |
+| Retry with new nonce | Re-sign with same Idempotency-Key and body | Passes replay gate if fresh; ledger prevents duplicate business action |
+| Wrong tenant | Valid HMAC, fresh nonce, unauthorized principal | Authentication passes, **authorization denies** |
 
-### Kiểm thử parser độc lập với kiểm thử HMAC
+### Testing parser independently from HMAC tests
 
-- `parse()` chỉ chứng minh **wire grammar và format** đúng; một tag 43 ký tự bất kỳ **không tự trở thành HMAC hợp lệ**.
-- `MessageDigest.isEqual` chỉ chứng minh raw tag bytes khớp với HMAC dự kiến cho message/key đang dùng; nó **không** kiểm tra nonce đã dùng.
-- Shared nonce store phải được kiểm thử bằng **hai tiến trình/replica thực sự**, không chỉ hai thread trong một JVM.
-- E2E tests phải kiểm tra **Authorization không bị mất/gộp/rewrite** và backend không thực thi side effect trước replay gate.
+- `parse()` proves only valid **wire grammar and format**; any arbitrary 43-char tag **does not become a valid HMAC**.
+- `MessageDigest.isEqual` proves only that raw tag bytes match the expected HMAC for the active message/key; it **does not** check whether the nonce was used.
+- Shared nonce stores must be tested using **two real processes/replicas**, not solely two threads inside one JVM.
+- E2E tests must confirm **Authorization is not dropped/merged/rewritten** and the backend executes no side effects prior to the replay gate.
 
-### Test canary cho tính canonical Base64URL
+### Canary test for Base64URL canonicality
 
-Có thể dùng:
+You can use:
 
 ```text
-canonical:    AAAAAAAAAAAAAAAAAAAAAA  // 22 chữ A, 16 bytes zero
-noncanonical: AAAAAAAAAAAAAAAAAAAAAB  // 21 chữ A + B
+canonical:    AAAAAAAAAAAAAAAAAAAAAA  // 22 'A's, 16 zero bytes
+noncanonical: AAAAAAAAAAAAAAAAAAAAAB  // 21 'A's + 'B'
 ```
 
-Decoder có thể trả **cùng raw bytes** cho hai chuỗi; parser phải reject biến thể noncanonical bằng re-encode. Cả hai chuỗi đều **không phải nonce CSPRNG nên dùng trong request thật**; đây chỉ là fixture kiểm thử format.
+A decoder may return **the same raw bytes** for both strings; the parser must reject the noncanonical variant via re-encoding. Neither string is **a CSPRNG nonce suitable for real requests**; these are format test fixtures only.
 
-## 15. Bài tập thực hành: thiết kế nonce auth-param cho HMAC Orders API
+## 15. Hands-on exercise: designing the nonce auth-param for an HMAC Orders API
 
-Giả sử hệ thống có client Java gửi `POST /v1/orders` qua HTTPS tới API gateway, tiếp tục tới ba verifier replicas và một backend đa tenant. Mỗi client có `clientId` và `keyId`, shared secret HMAC-SHA256. Timestamp window `±300 giây`, nonce store dùng chung. Giao thức quy định `Authorization: HMAC-V1 ... nonce="..." ...`.
+Suppose a system has a Java client sending `POST /v1/orders` over HTTPS to an API gateway, then to three verifier replicas and a multi-tenant backend. Each client has `clientId`, `keyId`, and an HMAC-SHA256 shared secret. Timestamp window is `±300 seconds`, with a shared nonce store. The protocol specifies `Authorization: HMAC-V1 ... nonce="..." ...`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. **Công bố wire contract:** chọn `HMAC-V1`, các param `client,keyid,ts,nonce,sig`, thứ tự, quote, phân cách, case của names/values, đủ/missing/duplicate, giới hạn toàn header và scheme allowlist.
-2. **Sinh nonce:** Java `SecureRandom` sinh **16 bytes**, Base64URL không padding → đúng 22 ký tự; không lấy timestamp/UUID text/`Random` làm thay thế tự phát.
-3. **Parser:** strict full-match, **một nonce auth-param**, reject `nonce`/`NONCE` duplicate, thiếu quote, escaped values, padding, sai độ dài và pad bits noncanonical.
-4. **Canonical:** ràng buộc `auth-scheme:hmac-v1`, client/key ID, **nonce text**, timestamp, method, raw request-target, trusted Host, Content-Type, Idempotency-Key và SHA-256 raw body, LF/UTF-8.
-5. **Client ký và gửi:** serialize body một lần, tạo nonce trước HMAC, tính HMAC-SHA256, Base64URL 43 ký tự rồi serialize Authorization. Gửi đúng bytes đã ký.
-6. **Verifier:** parse từ **một Authorization value**, tra key theo `(env,clientId,keyId,audience)`, xác minh full tag bằng `MessageDigest.isEqual`, chỉ **sau đó** claim nonce atomically.
-7. **Replay store:** dùng Redis atomic `SET NX EX` hoặc SQL unique constraint với shared namespace; TTL ≥ `2W+margin` cho fixed TTL, có chính sách durability/failover và fail-closed.
-8. **Race:** gửi cùng signed request đến hai replica; chứng minh chỉ một claim thành công. Thử store timeout và tái khởi động.
-9. **Tampering:** đổi `nonce` trong Authorization mà không đổi `sig`, đổi key ID, timestamp, signed Host/URI/body. Không case nào được bypass HMAC.
-10. **Proxy:** thử hai Authorization headers, client `X-Nonce` ngoài profile, Host rewrite, header auth bị strip, HTTP/2 authority conflict, redirect sang host khác và gateway reserialization.
-11. **Key rotation:** k1→k2 ở cùng client, cùng audience, giữ nonce namespace xuyên key versions và reject revoked key.
-12. **Idempotency/authorization:** retry với nonce mới nhưng cùng Idempotency-Key không tạo order trùng; principal A ký đúng vẫn không được truy cập order tenant B.
+1. **Publish wire contract:** choose `HMAC-V1`, params `client,keyid,ts,nonce,sig`, order, quotes, delimiters, name/value casing, required/missing/duplicate handling, total header limit, and scheme allowlist.
+2. **Generate nonce:** Java `SecureRandom` generates **16 bytes**, unpadded Base64URL → exact 22 chars; never substitute timestamps/UUID text/`Random`.
+3. **Parser:** strict full-match, **one nonce auth-param**, reject `nonce`/`NONCE` duplicates, unquoted values, escaped values, padding, wrong length, and noncanonical pad bits.
+4. **Canonical:** bind `auth-scheme:hmac-v1`, client/key ID, **nonce text**, timestamp, method, raw request-target, trusted Host, Content-Type, Idempotency-Key, and raw body SHA-256, LF/UTF-8.
+5. **Client sign and send:** serialize body once, create nonce before HMAC, compute HMAC-SHA256, 43-char Base64URL, then serialize Authorization. Send exact signed bytes.
+6. **Verifier:** parse from **one Authorization value**, look up key by `(env,clientId,keyId,audience)`, verify full tag via `MessageDigest.isEqual`, and **only then** atomically claim the nonce.
+7. **Replay store:** use Redis atomic `SET NX EX` or a SQL unique constraint with shared namespace; TTL ≥ `2W+margin` for fixed TTL, with durability/failover and fail-closed policies.
+8. **Race:** send the same signed request to two replicas; prove only one claim succeeds. Test store timeouts and restarts.
+9. **Tampering:** alter `nonce` in Authorization without changing `sig`; alter key ID, timestamp, signed Host/URI/body. Zero cases may bypass HMAC.
+10. **Proxy:** test two Authorization headers, out-of-profile client `X-Nonce`, Host rewrites, stripped auth header, HTTP/2 authority conflict, cross-host redirects, and gateway re-serialization.
+11. **Key rotation:** k1→k2 for the same client, same audience, keeping the nonce namespace across key versions and rejecting revoked keys.
+12. **Idempotency/authorization:** retry with a fresh nonce yet same Idempotency-Key must not create duplicate orders; validly signed principal A still cannot access tenant B's order.
 
-**Tiêu chí hoàn thành:** chứng minh được chuỗi **CSPRNG 16 byte → nonce 22-char Base64URL canonical → Authorization auth-param duy nhất → nonce trong HMAC canonical request → MAC verified → atomic nonce claim → principal → authorization/idempotency**. Không có parser ambiguity hoặc nonce field không được ký, không có lần xử lý side effect thứ hai cho cùng nonce trong window.
+**Completion criteria:** demonstrate the chain **16-byte CSPRNG → 22-char canonical Base64URL nonce → unique Authorization auth-param → nonce in HMAC canonical request → MAC verified → atomic nonce claim → principal → authorization/idempotency**. Zero parser ambiguity, zero unsigned nonce fields, and zero second side-effect executions for the same nonce within the window.
 
 ---
 
-## Ghi nhớ
+## Takeaway
 
-Trong chương **Authorization header** của `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **Nonce field** là một **tham số xác thực** trong `Authorization: HMAC-V1 ... nonce="..." ...`. Hợp đồng phải quy định **duy nhất một field**, grammar/quotes/case/encoding chuẩn: **16 bytes CSPRNG → 22 ký tự Base64URL không padding**, decode/re-encode canonical. Verifier phải đưa **chính nonce text đã parse** vào **server-side canonical request**, xác minh HMAC-SHA256 bằng secret đúng scope rồi mới **atomic claim nonce** trong shared store đủ TTL. Nonce trong Authorization không tự cấp quyền; request còn phải qua **key rotation policy, proxy/gateway integrity, idempotency và authorization theo tài nguyên**.
+In the **Authorization header** chapter of `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, the **Nonce field** is an **authentication parameter** inside `Authorization: HMAC-V1 ... nonce="..." ...`. The contract must specify **a single field**, standard grammar/quoting/casing/encoding: **16 CSPRNG bytes → 22 unpadded Base64URL chars**, canonically decoded/re-encoded. The verifier must feed **the exact parsed nonce text** into the **server-side canonical request**, verify HMAC-SHA256 with the properly scoped secret, and only then **atomically claim the nonce** in a shared store with sufficient TTL. A nonce inside Authorization does not grant permissions; requests must still pass **key rotation policy, proxy/gateway integrity, idempotency, and resource-level authorization**.

@@ -1,22 +1,22 @@
-# Mass assignment (bổ sung 2): Ngăn sửa thuộc tính nhạy cảm qua API
+# Mass Assignment (Supplement 2): Preventing Sensitive Property Modification via APIs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện **mass assignment** (còn gọi là *overposting* hoặc *autobinding*) tại API tạo/sửa dữ liệu, kể cả các thuộc tính lồng nhau và quan hệ giữa đối tượng.
-2. Giải thích vì sao mass assignment có thể làm sai **authorization** dù người gọi đã được xác thực và endpoint có middleware kiểm tra role.
-3. Phân loại thuộc tính nào client được phép cung cấp, thuộc tính nào phải lấy từ nguồn đáng tin cậy, thuộc tính nào chỉ được đổi qua một thao tác đặc quyền riêng.
-4. Dùng DTO/schema **allowlist**, kiểm tra quyền theo hành động–trường–tài nguyên–tenant và bảo đảm tính nhất quán khi ghi dữ liệu.
-5. Viết kiểm thử âm tính xác nhận các trường nhạy cảm không đổi, kể cả khi payload có trường lạ, cấu trúc nested, JSON Patch hoặc thao tác cập nhật hàng loạt.
+1. Identify **mass assignment** (also called *overposting* or *autobinding*) in creation/update APIs, including nested attributes and object relationships.
+2. Explain why mass assignment can break **authorization** even when the caller is authenticated and the endpoint uses role-checking middleware.
+3. Classify which attributes clients may supply, which must come from authoritative sources, and which may only change through a dedicated privileged operation.
+4. Use DTO/schema **allowlists**, enforce permissions by action–field–resource–tenant, and preserve consistency during data writes.
+5. Write negative tests confirming sensitive fields remain unchanged even when payloads include unexpected fields, nested structures, JSON Patch, or bulk updates.
 
-## 1. Lỗi mass assignment là gì?
+## 1. What is mass assignment?
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, **authentication** xác minh chủ thể đang gửi yêu cầu, còn **authorization** quyết định **subject** được làm **action** nào trên **resource** nào trong **context** nào. Quyền gọi một API cập nhật tài liệu **không đồng nghĩa** quyền sửa mọi thuộc tính mà entity trong database đang có.
+In module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, **authentication** verifies who is sending the request, whereas **authorization** decides which **subject** may perform which **action** on which **resource** in which **context**. Permission to invoke a document-update API **does not imply** permission to modify every attribute present on the database entity.
 
-**Mass assignment** xảy ra khi ứng dụng tự động ánh xạ nhiều trường từ dữ liệu do client gửi vào model, entity hoặc câu lệnh ghi, trong đó có các trường client **không được phép kiểm soát**. Lỗi thường xuất hiện khi code gộp đối tượng request vào model rồi lưu mà không có danh sách thuộc tính hợp lệ theo nghiệp vụ.
+**Mass assignment** occurs when an application automatically maps numerous fields from client-supplied input into a model, entity, or write statement, including fields the client **is not permitted to control**. This flaw typically arises when code merges a request object into a model and persists it without a business-specific allowlist of valid attributes.
 
-Ví dụ một endpoint cho phép người dùng tự sửa thông tin hồ sơ:
+Consider an endpoint allowing users to update their own profile:
 
 ```http
 PATCH /api/profile HTTP/1.1
@@ -29,69 +29,69 @@ Content-Type: application/json
 }
 ```
 
-Người dùng hợp lệ có quyền sửa `displayName`. Nếu code tự động ghi cả `isAdmin` và `tenantId`, người đó có thể mở rộng quyền và phạm vi dữ liệu **trái chính sách**. Điều nguy hiểm là endpoint vẫn có thể trả `200 OK`, log xác thực thành công, thậm chí middleware đã kiểm tra `profile.update`; lỗi nằm ở **thuộc tính được phép thay đổi**, không phải ở việc có đăng nhập hay không.
+A legitimate user is permitted to edit `displayName`. If code automatically writes `isAdmin` and `tenantId` as well, that user can expand their privileges and data scope **against policy**. What makes this dangerous is that the endpoint may still return `200 OK`, log successful authentication, and even pass `profile.update` middleware; the flaw lies in **which attributes are permitted to change**, not whether the caller is logged in.
 
-Đoạn pseudo-TypeScript dưới đây là **mẫu không an toàn**, chỉ để nhận diện anti-pattern:
+The pseudo-TypeScript below is an **insecure pattern**, shown strictly to recognize the anti-pattern:
 
 ```ts
-// KHÔNG SỬ DỤNG: cập nhật mọi field client gửi lên.
+// DO NOT USE: updates every field sent by the client.
 async function updateProfile(req: Request) {
   const user = await users.findById(req.auth.userId);
   await users.update(user.id, { ...req.body });
 }
 ```
 
-Các mẫu tương tự có thể xuất hiện trong `Object.assign(entity, body)`, ORM `update({ data: body })`, model binding tự động, hoặc truyền nguyên input GraphQL xuống tầng persistence. Một model chứa thêm trường nhạy cảm ở bản release sau cũng có thể **vô tình mở rộng** các thuộc tính mà endpoint nhận.
+Similar patterns appear in `Object.assign(entity, body)`, ORM `update({ data: body })`, automatic model binding, or passing raw GraphQL inputs directly to persistence. Adding a new sensitive column to a model in a later release can also **inadvertently expand** what an existing endpoint accepts.
 
-### Mass assignment khác gì các lỗi phân quyền liên quan?
+### How does mass assignment differ from related authorization flaws?
 
-| Lỗi | Cơ chế chính | Ví dụ |
+| Flaw | Primary Mechanism | Example |
 |---|---|---|
-| **Mass assignment** | Ghi trường không được phép từ input | Sửa `role`, `ownerId` hoặc `approved` thông qua API chỉ dành sửa mô tả |
-| **BOLA/IDOR** | Truy cập sai **đối tượng** | User A sửa tài liệu riêng của user B bằng cách đổi `documentId` |
-| **Broken function-level authorization** | Gọi **chức năng** không được phép | Member truy cập endpoint `/admin/grants` |
-| **ABAC/authorization bypass** | Quyết định dựa vào điều kiện hoặc thuộc tính sai | Tin `department` do client tự khai để cho phép export |
+| **Mass assignment** | Writing unpermitted fields from input | Modifying `role`, `ownerId`, or `approved` through a description-only API |
+| **BOLA/IDOR** | Accessing the wrong **object** | User A edits User B's private document by swapping `documentId` |
+| **Broken function-level authorization** | Invoking an unauthorized **function** | Regular member calls `/admin/grants` |
+| **ABAC/authorization bypass** | Deciding based on flawed conditions or attributes | Trusting client-asserted `department` to permit an export |
 
-Các lỗi này có thể **kết hợp**: API cho sửa object đúng quyền nhưng nhận `tenantId` để chuyển tài nguyên sang tenant khác; một API không kiểm object ID lại nhận `isAdmin`; hoặc một worker dùng thuộc tính bị thay đổi làm căn cứ cho phép hành động tiếp theo.
+These flaws can **combine**: an API authorizes editing the right object yet accepts `tenantId` to move the resource to another tenant; an API skips object-ID checks while accepting `isAdmin`; or a worker relies on a tampered attribute to permit a downstream action.
 
-## 2. Dòng dữ liệu khiến trường nhạy cảm bị ghi nhầm
+## 2. Data flow causing sensitive fields to be written accidentally
 
 ```mermaid
 flowchart LR
   A["Client: JSON / form / GraphQL input"] --> B["API / deserializer"]
-  B --> C{"Chỉ nhận field hợp lệ?"}
-  C -->|Không| D["Bind trực tiếp vào domain entity"]
-  D --> E["ORM / database ghi cả field nhạy cảm"]
-  E --> F["Quyền hoặc trạng thái tài nguyên bị thay đổi"]
-  C -->|Có| G["DTO / schema allowlist"]
-  G --> H["PEP: quyền theo action, resource, field, tenant"]
-  H --> I["Service áp dụng thay đổi được phép"]
-  I --> J["DB ghi đúng cột và bất biến nghiệp vụ"]
+  B --> C{"Accept only allowed fields?"}
+  C -->|No| D["Bind directly into domain entity"]
+  D --> E["ORM / database writes sensitive fields too"]
+  E --> F["Privileges or resource state altered"]
+  C -->|Yes| G["DTO / schema allowlist"]
+  G --> H["PEP: permission by action, resource, field, tenant"]
+  H --> I["Service applies permitted changes"]
+  I --> J["DB writes exact columns and business invariants"]
 ```
 
-Ranh giới quan trọng là **client → dữ liệu được server dùng để ra quyết định**. Các trường liên quan quyền và tính toàn vẹn không thể trở thành nguồn đáng tin chỉ vì chúng có đúng kiểu dữ liệu hoặc xuất hiện trong một DTO.
+The critical boundary is **client → data used by the server to make decisions**. Privilege- and integrity-sensitive fields cannot become trusted merely because they match a data type or appear in a DTO.
 
-| Trường dữ liệu | Ai nên quyết định? | Quy tắc điển hình |
+| Field | Who should decide? | Typical Rule |
 |---|---|---|
-| `displayName`, `description` | Người sở hữu được phép sửa | Cho qua schema đúng action và kiểm quyền trên resource |
-| `createdBy`, `lastModifiedBy` | Server từ danh tính đã xác thực | Không nhận từ request body |
-| `tenantId`, `organizationId` | Ngữ cảnh tenant đã xác thực và nguồn quản lý tenant | Không cho user tùy ý đổi tenant qua endpoint chung |
-| `ownerId`, `members`, `acl` | Chính sách chia sẻ/chuyển sở hữu | Thao tác riêng, scope đúng và kiểm target |
-| `role`, `roles`, `isAdmin`, `permissions` | Hệ thống quản trị cấp quyền | Chỉ đổi qua action `role.assign` hoặc grant management được kiểm soát |
-| `approved`, `approvedBy`, `status` | Quy trình chuyển trạng thái có phê duyệt | Dùng action transition và chính sách người duyệt |
-| `price`, `balance`, `creditLimit` | Logic nghiệp vụ/tính toán có kiểm soát | Không cho sửa qua API mô tả |
-| `version`, `createdAt`, `deletedAt` | Database/service | Dùng kiểm soát đồng thời hoặc logic vòng đời |
-| `serviceAccountId`, `tokenScope` | Cấp quyền/ủy quyền service | Chỉ đổi khi đủ quyền cấp phát và phê duyệt |
+| `displayName`, `description` | Authorized owner/editor | Allowed via action-specific schema and resource permission check |
+| `createdBy`, `lastModifiedBy` | Server from verified identity | Never accept from request body |
+| `tenantId`, `organizationId` | Verified tenant context and tenant management source | Do not let users arbitrarily change tenant via general endpoints |
+| `ownerId`, `members`, `acl` | Sharing/ownership transfer policy | Dedicated operation, proper scope, and target validation |
+| `role`, `roles`, `isAdmin`, `permissions` | Privilege administration system | Change only via `role.assign` or controlled grant management |
+| `approved`, `approvedBy`, `status` | Approval state-transition workflow | Use transition action and approver policy |
+| `price`, `balance`, `creditLimit` | Controlled business logic / computation | Never editable via description APIs |
+| `version`, `createdAt`, `deletedAt` | Database/service | Managed by concurrency controls or lifecycle logic |
+| `serviceAccountId`, `tokenScope` | Service authorization/delegation | Change only with sufficient issuance rights and approval |
 
-Danh sách trên là **ví dụ phân loại**, không phải quy tắc tuyệt đối cho mọi hệ thống. Có ứng dụng cho phép **chuyển owner** hoặc **thay tenant** hợp lệ, nhưng đó phải là **hành động được khai báo riêng**, có ràng buộc và kiểm tra quyền phù hợp. Không chỉ “bật” trường đó trong DTO cập nhật thông thường.
+This table is an **illustrative classification**, not an absolute rule for every system. Some applications legitimately support **ownership transfer** or **tenant migration**, but those must be **explicitly declared actions** with matching constraints and authorization checks—never merely "enabled" inside a general update DTO.
 
-## 3. Vì sao chỉ kiểm role ở endpoint không đủ?
+## 3. Why endpoint role checks alone are insufficient
 
-Giả sử user có `document.update` đối với tài liệu do mình sở hữu. Một lần gọi `PATCH /documents/doc-17` có thể chứa:
+Suppose a user holds `document.update` on documents they own. A single `PATCH /documents/doc-17` call could contain:
 
 ```json
 {
-  "title": "Kế hoạch quý 4",
+  "title": "Q4 Plan",
   "ownerId": "another-user",
   "tenantId": "tenant-b",
   "access": {
@@ -103,84 +103,84 @@ Giả sử user có `document.update` đối với tài liệu do mình sở h�
 }
 ```
 
-Đây là ba loại thao tác khác nhau dù được gửi trong cùng request:
+These are three distinct operations despite arriving in the same request:
 
-- `title`: sửa nội dung, có thể nằm trong `document.update`.
-- `ownerId` và `tenantId`: chuyển sở hữu/phạm vi; cần chính sách `document.transfer` hoặc `tenant.resource.move`.
-- `access.members`: cấp quyền cho người khác; cần `document.share` hoặc `acl.manage`, kiểm role và target cụ thể.
+- `title`: content edit, plausibly covered by `document.update`.
+- `ownerId` and `tenantId`: ownership/scope transfer; requires `document.transfer` or `tenant.resource.move` policy.
+- `access.members`: granting rights to others; requires `document.share` or `acl.manage`, validating target roles and users.
 
-Nếu kiểm `canUpdateDocument(user, doc)` rồi ghi toàn bộ payload, endpoint đã biến quyền sửa nội dung thành quyền **chuyển sở hữu, chuyển tenant và cấp ACL**. Việc server chấp nhận JSON hợp lệ **không phải** bằng chứng authorization đã đúng.
+Checking `canUpdateDocument(user, doc)` and then persisting the whole payload turns content-editing rights into **ownership transfer, tenant transfer, and ACL granting**. The server accepting valid JSON **is not** evidence that authorization is sound.
 
-### Phân tách hành động ở mức nghiệp vụ
+### Separating actions at the business level
 
-Thiết kế API minh họa:
+Illustrative API design:
 
-| Endpoint hoặc hành động | Trường được nhận | Kiểm tra bắt buộc |
+| Endpoint or Action | Accepted Fields | Mandatory Checks |
 |---|---|---|
-| `PATCH /documents/:id` | `title`, `summary` | `document.updateContent` trên document hiện hành |
-| `POST /documents/:id/transfer` | `targetOwnerId` | `document.transfer`, target hợp lệ, tenant/scope, approval nếu cần |
-| `POST /documents/:id/shares` | `targetUserId`, `role` | `document.share`, role được phép ủy quyền, tenant |
-| `POST /tenants/:id/role-grants` | `targetUserId`, `requestedRole` | `tenant.role.assign`, target role, scope, người phê duyệt |
-| `POST /invoices/:id/approve` | Không nhận `approvedBy` tùy ý | `invoice.approve`, separation of duties, server đặt người duyệt |
+| `PATCH /documents/:id` | `title`, `summary` | `document.updateContent` on current document |
+| `POST /documents/:id/transfer` | `targetOwnerId` | `document.transfer`, valid target, tenant/scope, approval if needed |
+| `POST /documents/:id/shares` | `targetUserId`, `role` | `document.share`, delegable role ceiling, tenant |
+| `POST /tenants/:id/role-grants` | `targetUserId`, `requestedRole` | `tenant.role.assign`, target role, scope, approver |
+| `POST /invoices/:id/approve` | Never accept arbitrary `approvedBy` | `invoice.approve`, separation of duties, server sets approver |
 
-Điều này không đòi hỏi mọi trường có một endpoint riêng. Một API có thể nhận nhiều field **nếu tất cả đều được kiểm soát**, nhưng tách các action nhạy cảm thường giúp review, audit và kiểm thử dễ hơn.
+This does not mean every field needs its own endpoint. One API can accept multiple fields **if every single one is authorized**, though separating sensitive actions makes reviews, audits, and tests far clearer.
 
-## 4. Các biến thể thường bị bỏ sót
+## 4. Commonly overlooked variants
 
-### 4.1. Nested objects, arrays và cập nhật quan hệ
+### 4.1. Nested objects, arrays, and relationship updates
 
-Chặn `isAdmin` ở cấp cao nhất nhưng nhận `members: [{role:"admin"}]` hoặc `settings.security.allowExternalAccess` vẫn có thể gây sai quyền. Một schema cấp ngoài khai báo `settings: object` quá rộng sẽ để lọt các trường nằm sâu bên trong.
+Blocking top-level `isAdmin` while accepting `members: [{role:"admin"}]` or `settings.security.allowExternalAccess` still breaks authorization. An overly broad outer schema like `settings: object` lets deeply nested fields slip through.
 
-**Cách xử lý:** tạo schema allowlist **đệ quy** cho object và từng phần tử array; không chuyển nguyên object con sang ORM. Từng thao tác thêm/xóa quan hệ hoặc sửa ACL phải kiểm tra target, phạm vi tenant và quyền ủy quyền.
+**Mitigation:** define **recursive** allowlist schemas for nested objects and array items; never forward raw sub-objects to the ORM. Every relation add/remove or ACL edit must validate targets, tenant scope, and delegation rights.
 
-### 4.2. PATCH và JSON Patch/Merge Patch
+### 4.2. PATCH and JSON Patch / Merge Patch
 
-`PATCH` không mặc nhiên an toàn hơn `PUT`. Nếu dùng **JSON Patch** (RFC 6902), một thao tác dạng `{"op":"replace","path":"/role","value":"admin"}` có thể nhắm đến trường nhạy cảm ngay cả khi middleware chỉ cho phép người dùng “sửa profile”. **JSON Merge Patch** (RFC 7396) cũng có thể ghi đè các property lồng nhau hoặc xóa bằng giá trị `null` theo semantics của format.
+`PATCH` is not inherently safer than `PUT`. With **JSON Patch** (RFC 6902), an operation like `{"op":"replace","path":"/role","value":"admin"}` can target sensitive fields even if middleware assumes the user is only "editing their profile". **JSON Merge Patch** (RFC 7396) can similarly overwrite nested properties or delete fields via `null` per format semantics.
 
-**Cách xử lý:** allowlist cả **đường dẫn field và operation**; validate cấu trúc và trạng thái sau áp dụng, phân biệt “không gửi field”, “gửi null” và “xóa field”. Tránh áp dụng patch tùy ý trực tiếp lên entity domain. Với workflow nhạy cảm, dùng command rõ nghĩa thay vì generic patch.
+**Mitigation:** allowlist both **field paths and operations**; validate structure and post-patch state, distinguishing "omitted field", "explicit `null`", and "field removal". Avoid applying arbitrary patches directly onto domain entities. For sensitive workflows, prefer explicit commands over generic patches.
 
-### 4.3. Create endpoint và giá trị mặc định
+### 4.3. Create endpoints and default values
 
-Mass assignment không chỉ xảy ra khi cập nhật. Trong `POST /users` hoặc `POST /organizations`, nếu request cho phép `role=admin`, `approved=true`, `billingPlan=enterprise` hoặc `tenantId` tùy ý, entity có thể bắt đầu ngay với quyền hoặc trạng thái trái phép.
+Mass assignment does not happen only on updates. In `POST /users` or `POST /organizations`, accepting `role=admin`, `approved=true`, `billingPlan=enterprise`, or arbitrary `tenantId` allows entities to start life with unauthorized privileges or states.
 
-**Cách xử lý:** server tự đặt `createdBy`, `status` mặc định, tenant theo phiên đã xác thực và role ban đầu theo chính sách; nếu có onboarding đặc biệt cần luồng phê duyệt riêng.
+**Mitigation:** have the server set `createdBy`, default `status`, tenant from verified session, and initial role per policy; special onboarding must follow a separate approval flow.
 
-### 4.4. Bulk update và ORM relation connect
+### 4.4. Bulk updates and ORM relation connects
 
-Endpoint chỉnh sửa hàng loạt dễ quên kiểm tra từng resource. Một lệnh `updateMany` hay `connect` quan hệ dựa trên ID client gửi có thể tác động đối tượng thuộc tenant khác hoặc thêm principal không hợp lệ.
+Bulk editing endpoints often skip per-resource checks. An `updateMany` or relation `connect` built from client IDs can modify objects in another tenant or attach invalid principals.
 
-**Cách xử lý:** kiểm tra **từng tài nguyên và target** theo scope hiện hành; khi dùng câu lệnh update hàng loạt, ràng buộc `WHERE` theo tenant và quyền trong cùng ngữ cảnh giao dịch hoặc cơ chế tương đương; kiểm số bản ghi tác động và xác minh không có thay đổi ngoài phạm vi.
+**Mitigation:** verify **every resource and target** within current scope; for bulk updates, bind `WHERE` clauses by tenant and permissions within a consistent transaction or equivalent mechanism; verify affected row counts and assert zero out-of-scope changes.
 
-### 4.5. GraphQL, admin framework và serialization
+### 4.5. GraphQL, admin frameworks, and serialization
 
-GraphQL có input type rõ ràng nhưng vẫn có thể khai báo quá nhiều trường nhạy cảm hoặc resolver chuyển nguyên input vào ORM. Framework quản trị tự sinh CRUD thường ánh xạ mọi field trong model, dù giao diện có ẩn một số trường. Các service nội bộ cũng có thể chấp nhận DTO “full entity” từ client khác.
+GraphQL uses typed inputs yet can still expose overly sensitive fields or have resolvers pass raw input objects to ORMs. Auto-generated CRUD admin frameworks often bind every model field even when the UI hides some of them. Internal services may likewise accept "full entity" DTOs from peer services.
 
-**Cách xử lý:** kiểm input tại **resolver/handler và service**, không chỉ tại UI; tách model persistence, response model và command DTO; review khi schema được tự động sinh hoặc thêm thuộc tính mới vào entity.
+**Mitigation:** validate inputs at **resolvers/handlers and services**, not only in UI; separate persistence models, response models, and command DTOs; review whenever schemas are auto-generated or new columns are added to entities.
 
-### 4.6. Thuộc tính bị thay đổi gián tiếp và quyền cũ
+### 4.6. Indirectly mutated attributes and stale permissions
 
-Giả sử API cho sửa `resource.tenantId` rồi cache authorization vẫn giữ `ALLOW` theo owner cũ. Dù bản thân request chuyển tenant có được chặn ở nơi khác, việc thay đổi một thuộc tính dùng trong ABAC có thể dẫn đến **stale permission** hoặc quyết định sai ở worker chạy sau.
+Suppose an API allows changing `resource.tenantId` while authorization caches still hold `ALLOW` under the old owner. Even if tenant transfer is governed elsewhere, mutating an attribute referenced by ABAC can produce **stale permissions** or erroneous decisions in downstream workers.
 
-**Cách xử lý:** review tác động của từng trường đối với RBAC/ABAC/ACL, policy cache, grant/token, audit và luồng async. Một giá trị không có tên “permission” vẫn có thể quyết định năng lực truy cập.
+**Mitigation:** review each field's impact on RBAC/ABAC/ACL, policy caches, grants/tokens, audits, and async flows. A value not named "permission" can still govern access decisions.
 
-## 5. Phòng vệ nhiều lớp: schema, policy, service và database
+## 5. Multi-layered defense: schema, policy, service, and database
 
-**Allowlist field** là biện pháp nền tảng: mỗi thao tác chỉ nhận các trường được định nghĩa rõ. Tuy nhiên, DTO đúng không tự chứng minh user **có quyền sử dụng thao tác đó trên tài nguyên đó**. Cần nhiều lớp kiểm soát phối hợp:
+**Field allowlisting** is foundational: each operation accepts only explicitly defined fields. Yet a valid DTO does not prove the user **has permission to run that operation on that resource**. Multiple layers must work together:
 
 ```mermaid
 flowchart TD
-    A["Request + danh tính đã xác thực"] --> B["Parse và allowlist schema theo action"]
-    B --> C["Tải resource + tenant/owner từ server"]
-    C --> D{"PEP kiểm subject, action, resource, context"}
-    D -->|DENY| E["Từ chối; không có side effect"]
-    D -->|ALLOW| F["Kiểm điều kiện chuyển trạng thái, target, bất biến"]
-    F --> G["Ghi trường được phép trong giao dịch"]
-    G --> H["Audit, invalidation và response giới hạn"]
+    A["Request + verified identity"] --> B["Parse and allowlist schema per action"]
+    B --> C["Load resource + tenant/owner from server"]
+    C --> D{"PEP checks subject, action, resource, context"}
+    D -->|DENY| E["Reject; no side effects"]
+    D -->|ALLOW| F["Validate state transitions, targets, invariants"]
+    F --> G["Persist permitted fields in transaction"]
+    G --> H["Audit, invalidation, and scoped response"]
 ```
 
-### Lớp 1 — DTO và schema riêng cho từng action
+### Layer 1 — Dedicated DTO and schema per action
 
-Một request cập nhật **nội dung tài liệu** chỉ nên có `title` và `summary`. Không dùng entity database làm DTO đầu vào. Với TypeScript và Zod, ví dụ schema này cố ý **từ chối thuộc tính lạ**:
+A request updating **document content** should accept only `title` and `summary`. Never reuse a database entity as an input DTO. In TypeScript with Zod, this example schema intentionally **rejects unknown properties**:
 
 ```ts
 import { z } from "zod";
@@ -194,51 +194,51 @@ const updateDocumentContentSchema = z.object({
 );
 ```
 
-Với `strict()`, payload có `isAdmin`, `tenantId`, `ownerId` hoặc `acl` ở cấp này bị từ chối. Nếu schema có object con, bản thân **schema con cũng phải giới hạn trường**. Validation kiểu/độ dài khác với kiểm tra **thẩm quyền**: một `tenantId` hợp lệ về kiểu vẫn có thể thuộc tenant mà người gọi không có quyền.
+With `.strict()`, payloads carrying `isAdmin`, `tenantId`, `ownerId`, or `acl` fail at this layer. If a schema contains nested objects, **nested schemas must also restrict fields**. Type/length validation differs from **authority checks**: a syntactically valid `tenantId` may still belong to a tenant the caller cannot access.
 
-Khi framework mặc định **loại bỏ** trường lạ thay vì từ chối, hệ thống vẫn có thể an toàn nếu mọi thao tác ghi **chỉ lấy các field trong allowlist**. Tuy nhiên, từ chối với lỗi rõ trong các API quản trị thường giúp phát hiện client gọi sai và các yêu cầu đáng ngờ. Chọn cách ứng xử có chủ đích, nhất quán và có test; đừng dựa vào “strip unknown” trong khi tầng service vẫn dùng raw body.
+Where frameworks **strip** unknown fields by default rather than rejecting them, the system can still be safe if every write **reads strictly from the allowlisted fields**. However, explicitly rejecting unexpected fields in sensitive/admin APIs helps surface buggy clients and suspicious requests. Choose deliberate, consistent behavior with tests; never rely on "strip unknown" while services still access the raw body.
 
-### Lớp 2 — Quyền theo hành động và tài nguyên thực tế
+### Layer 2 — Permissions per action and real resource
 
-Đối với `document.updateContent`, server cần:
+For `document.updateContent`, the server must:
 
-1. Xác minh danh tính từ token/session hợp lệ và trạng thái hiện hành.
-2. Tải document theo ID và tenant/owner/ACL từ nguồn có thẩm quyền.
-3. Gọi policy với `subject, action, resource, context`, dùng hành động cụ thể `document.updateContent`.
-4. Bảo đảm input chỉ chứa thuộc tính phục vụ **hành động đã được cho phép**.
-5. Không phát sinh mutation trước khi quyết định cho phép.
+1. Verify identity from a valid token/session and check current status.
+2. Load the document by ID along with authoritative tenant/owner/ACL data.
+3. Evaluate policy over `subject, action, resource, context` using the specific action `document.updateContent`.
+4. Ensure input contains only attributes serving **the authorized action**.
+5. Perform zero mutations before the allow decision.
 
-Trường hợp quyền sửa theo đối tượng và tenant, `document.updateContent` trên `doc-A` không mặc nhiên cho phép trên `doc-B`. Thay ID hoặc `tenantId` trong URL/body không được biến scope quyền; tenant thật của resource phải được xác định từ DB.
+When edit rights are scoped by object and tenant, `document.updateContent` on `doc-A` does not grant access to `doc-B`. Swapping IDs or `tenantId` in URL/body must not shift permission scope; the resource's true tenant comes from the DB.
 
-### Lớp 3 — Domain service và bất biến nghiệp vụ
+### Layer 3 — Domain services and business invariants
 
-Tầng service áp dụng command rõ nghĩa, ví dụ `updateContent`, `transferOwner`, `grantDocumentAccess`, `approveInvoice`. Domain entity không nhận trực tiếp toàn bộ request JSON.
+The service layer exposes explicit commands such as `updateContent`, `transferOwner`, `grantDocumentAccess`, `approveInvoice`. Domain entities never ingest raw request JSON directly.
 
-Các bất biến (invariant) có thể bao gồm:
+Invariants may include:
 
-- `approvedBy` phải là principal có quyền phê duyệt tại thời điểm thực thi; không dùng ID do requester tự chọn.
-- Role được cấp thuộc tập role người cấp **được ủy quyền** trong tenant đó; không cho tự phê duyệt đặc quyền theo policy.
-- Tài nguyên chỉ chuyển tenant qua workflow có kiểm soát và cập nhật quyền/ACL/caches liên quan.
-- `ownerId` chỉ thay khi target hợp lệ, action được phép và có yêu cầu nghiệp vụ.
-- Các giá trị tài chính hoặc trường hệ thống không đổi qua thao tác chỉnh sửa nội dung.
+- `approvedBy` must be the principal authorized to approve at execution time—never an ID chosen by the requester.
+- Granted roles belong to the set the grantor **is delegated to assign** in that tenant; forbid self-escalation per policy.
+- Resources move between tenants only via controlled workflows that update permissions/ACLs/caches consistently.
+- `ownerId` changes only when the target is valid, the action is permitted, and a legitimate business request exists.
+- Financial amounts or system fields cannot change through content-editing commands.
 
-Nếu một trường nhạy cảm được quản lý bởi quy trình riêng, **không** thêm nó vào allowlist của endpoint chung chỉ để tiện cho màn hình admin. Hãy dùng command riêng có kiểm tra thẩm quyền phù hợp, kể cả khi API nội bộ tái sử dụng cùng service.
+If a sensitive field is governed by its own workflow, **never** add it to a general endpoint's allowlist merely for admin UI convenience. Use a dedicated command with proper authorization checks, even when internal APIs share the service.
 
-### Lớp 4 — Ghi dữ liệu có phạm vi và bảo vệ cạnh tranh
+### Layer 4 — Scoped writes and concurrency protection
 
-Ngay cả khi đã kiểm quyền, code vẫn nên chỉ ghi **các cột cụ thể**. Câu lệnh cập nhật đối tượng cần ràng buộc ID, tenant, version hoặc các điều kiện cần thiết để tránh tình trạng kiểm tra một resource rồi ghi resource khác.
+Even after permission checks, code should explicitly write **only specific columns**. Update statements must constrain ID, tenant, version, or required preconditions to avoid checking one resource and writing another.
 
-Trong trường hợp một actor có thể bị thu hồi quyền hoặc resource có thể đổi tenant **giữa thời điểm kiểm và commit**, cần xác định mức nhất quán phù hợp: transaction với khóa, kiểm tra lại trước commit, optimistic concurrency theo version hoặc fencing/version quyền. Chỉ dùng `WHERE tenant_id = ?` không giải quyết mọi thay đổi ACL/role đồng thời; quyết định phải dựa trên trạng thái được coi là hiệu lực theo hợp đồng.
+Where an actor's permissions can be revoked or a resource can move tenants **between check and commit**, enforce appropriate consistency: locked transactions, pre-commit re-checks, optimistic concurrency via version, or permission fencing/versioning. Adding `WHERE tenant_id = ?` alone does not prevent concurrent ACL/role changes; decisions must reflect state valid under the consistency contract.
 
-### Lớp 5 — Audit và lan truyền thay đổi quyền
+### Layer 5 — Auditing and propagating permission changes
 
-Ghi actor, action, resource ID/tenant đã bảo vệ, thời gian, policy version, danh sách **field được phép thay đổi** và kết quả enforcement. Với thay đổi grant/owner/tenant/ACL, cần cơ chế invalidation hoặc version để cache và session không tiếp tục dùng quyền cũ.
+Record actor, action, protected resource ID/tenant, timestamp, policy version, list of **permitted modified fields**, and enforcement outcome. When grants/owners/tenants/ACLs change, trigger invalidation or versioning so caches and sessions do not continue acting on stale permissions.
 
-Không ghi raw request chứa token, secret, dữ liệu cá nhân hay nội dung nhạy cảm. Việc log “request có isAdmin=true” không thay thế kiểm tra DB đã **không** cấp admin.
+Never log raw requests containing tokens, secrets, personal data, or sensitive contents. Logging "request included `isAdmin=true`" does not replace verifying the DB **did not** grant admin.
 
-## 6. Ví dụ triển khai an toàn với TypeScript
+## 6. Safe TypeScript implementation example
 
-Đoạn mã dưới đây là **pseudo-TypeScript** sử dụng schema Zod ở phần trước. Các adapter `db`, `authorization`, `audit`, các lỗi và interface phải được hiện thực theo framework/database thực tế. Đoạn minh họa chủ ý tách raw request khỏi entity và chỉ cập nhật field hợp lệ.
+The code below is **pseudo-TypeScript** using the Zod schema above. Adapters `db`, `authorization`, `audit`, errors, and interfaces must be implemented for your actual framework/database. The example intentionally decouples raw input from the entity and updates only valid fields.
 
 ```ts
 type ContentPatch = {
@@ -301,18 +301,18 @@ async function patchDocumentContent(
 }
 ```
 
-Các ràng buộc triển khai cần giữ:
+Implementation invariants to uphold:
 
-- `authenticatedActorId` do middleware xác thực đáng tin cấp, không lấy từ `rawBody`; actor có membership đúng tenant và resource có ACL/owner hiện hành.
-- Repository `updateContent` phải **thực sự giới hạn câu lệnh SQL/ORM vào `title`, `summary`**, không ngầm gọi `Object.assign(document, changes)` rồi lưu cả những trường khác bị mutate ở nơi khác.
-- `expectedVersion` được kiểm tra một cách nguyên tử cùng câu lệnh ghi; khi version đổi phải xử lý conflict/retry có kiểm tra quyền lại, không âm thầm ghi đè.
-- Nếu `authorization.can` truy xuất policy/quyền từ dịch vụ ngoài transaction, cần đảm bảo phiên bản và hợp đồng đồng bộ đủ để quyết định vẫn có hiệu lực ở lúc ghi.
-- Các hành động nhạy cảm như sửa owner, ACL, tenant, role, trạng thái phê duyệt phải dùng **command khác** với policy riêng. Schema hiện tại không phải API để chuyển quyền.
+- `authenticatedActorId` comes from trusted authentication middleware, never `rawBody`; actor holds valid tenant membership and resource holds current ACL/owner.
+- Repository `updateContent` must **genuinely restrict SQL/ORM columns to `title` and `summary`**, never covertly running `Object.assign(document, changes)` and saving unrelated mutated fields.
+- `expectedVersion` is checked atomically with the write; on version mismatch, handle conflicts/retries with fresh authorization rather than silently overwriting.
+- If `authorization.can` reads policy/permissions outside the transaction, ensure versioning/synchronization guarantees the decision stays valid at write time.
+- Sensitive operations such as modifying owner, ACL, tenant, role, or approval state must use **separate commands** with dedicated policies. This schema is not a privilege-transfer API.
 
-### Ví dụ SQL nguyên tắc ghi trường
+### Illustrative SQL for column-scoped writes
 
 ```sql
--- Truy vấn minh họa: các tham số được bind bởi driver, không nối chuỗi.
+-- Illustrative query: parameters bound by driver, no string concatenation.
 UPDATE documents
 SET title = :new_title,
     version = version + 1
@@ -321,71 +321,71 @@ WHERE id = :document_id
   AND version = :expected_version;
 ```
 
-Đây là ví dụ khi chỉ thay `title`. Câu lệnh không nhận `owner_id`, `tenant_id`, `role` hay `approved_by` từ body. Phải kiểm số dòng đã cập nhật (dự kiến một dòng), xử lý conflict, và đảm bảo `authorized_tenant_id` được xác định qua trạng thái đáng tin cậy. Nếu kiểm quyền dựa trên ACL biến động, vẫn cần xử lý tương tranh quyền/ACL ở tầng thích hợp; điều kiện tenant trong SQL **không đủ** để thay thế toàn bộ authorization.
+This illustrates changing `title` alone. The query accepts neither `owner_id`, `tenant_id`, `role`, nor `approved_by` from the body. Check affected row counts (expecting one row), handle conflicts, and ensure `authorized_tenant_id` derives from trusted state. Where authorization relies on mutable ACLs, handle permission/ACL concurrency at the appropriate layer; tenant predicates in SQL **do not** replace full authorization.
 
-## 7. Quy trình threat modeling và code review dành cho mass assignment
+## 7. Threat modeling and code review process for mass assignment
 
-Review một endpoint tạo/sửa dữ liệu nên bắt đầu bằng **tập thuộc tính**, không chỉ xem middleware:
+Reviewing a create/update endpoint should start with the **attribute set**, not just middleware:
 
-1. **Lập danh sách input:** JSON body, query, form, multipart metadata, GraphQL input, JSON Patch paths, nested objects và arrays.
-2. **Đối chiếu model:** những trường nào trong entity có thể ảnh hưởng quyền, owner, tenant, trạng thái, tiền, workflow, cache và audit?
-3. **Xác định action thật:** “sửa tên” khác “chuyển owner”, “thêm người xem” hoặc “phê duyệt hóa đơn”.
-4. **Truy từ input tới sink:** deserialize → DTO → service → ORM/DB → event/worker. Tìm `...req.body`, `Object.assign`, `update(input)` và mapper tự động có thể làm tăng tập field được ghi.
-5. **Kiểm source of truth:** actor từ session, role từ IAM, resource tenant/owner từ DB, approval từ quy trình được duyệt.
-6. **Xác minh control:** schema allowlist, field-level policy, domain invariant, DB constraint, optimistic locking, audit/invalidation.
-7. **Viết test âm tính và đối chứng hợp lệ:** gửi thêm field nhạy cảm, đọc lại DB, kiểm không có side effect và không lộ dữ liệu.
+1. **List inputs:** JSON body, query, form, multipart metadata, GraphQL inputs, JSON Patch paths, nested objects, and arrays.
+2. **Cross-check the model:** which entity fields affect privileges, owner, tenant, state, money, workflows, caches, or audits?
+3. **Identify true actions:** "rename" differs from "transfer owner", "add viewer", or "approve invoice".
+4. **Trace source to sink:** deserialize → DTO → service → ORM/DB → event/worker. Hunt for `...req.body`, `Object.assign`, `update(input)`, and auto-mappers that expand writable fields.
+5. **Verify sources of truth:** actor from session, roles from IAM, resource tenant/owner from DB, approvals from authorized workflows.
+6. **Verify controls:** schema allowlists, field-level policies, domain invariants, DB constraints, optimistic locking, audit/invalidation.
+7. **Write negative tests and positive controls:** send extra sensitive fields, read back the DB, and assert zero side effects or leaks.
 
-Đừng xem một đoạn `pick(...)` hoặc `strict()` là đủ nếu một nhánh khác của service lại dùng raw body. Review cần bám tới chỗ cập nhật thực tế, kể cả bulk update và worker.
+Never treat a single `pick(...)` or `.strict()` call as sufficient if another branch in the service uses the raw body. Trace all the way to actual persistence, including bulk updates and workers.
 
-### Dấu hiệu rủi ro trong code
+### Risk indicators in code
 
-| Dấu hiệu | Câu hỏi cần kiểm tra |
+| Indicator | Question to check |
 |---|---|
-| `Object.assign(model, req.body)` | Có field nào trong model mà user không được sửa? |
-| `db.update({ data: req.body })` | ORM có ghi tất cả key của body, kể cả relation hoặc nested update? |
-| `UpdateDto extends Entity` | Entity thêm field nhạy cảm có tự mở rộng API input? |
-| `isAdmin` hoặc `role` xuất hiện trong profile DTO | Đã có hành động `role.assign` độc lập và kiểm thẩm quyền chưa? |
-| `tenantId` nhận từ request body | Có đối chiếu tenant đáng tin cậy và resource thực? |
-| `settings: any`, `metadata: object` | Có thuộc tính nested ảnh hưởng security hoặc workflow? |
-| JSON Patch với `path` tự do | Có chặn sửa đường dẫn nhạy cảm và thao tác trên array? |
-| `connect` / `set` quan hệ bằng ID client gửi | Có kiểm target và tenant của từng quan hệ? |
-| Bulk update từ danh sách ID | Có kiểm quyền cho **tất cả** resource và ràng buộc ghi? |
-| Job dùng payload đã deserialize | Worker có tái kiểm thẩm quyền và trường được phép khi thực thi? |
+| `Object.assign(model, req.body)` | Are there model fields the user is forbidden to edit? |
+| `db.update({ data: req.body })` | Does the ORM persist all body keys, including relations or nested updates? |
+| `UpdateDto extends Entity` | Does adding a sensitive field to the entity auto-expose it in API input? |
+| `isAdmin` or `role` in profile DTO | Is there an independent `role.assign` action with authority checks? |
+| `tenantId` read from request body | Is it cross-checked against verified tenant and real resource? |
+| `settings: any`, `metadata: object` | Do nested properties influence security or workflows? |
+| JSON Patch with arbitrary `path` | Are sensitive paths and array operations blocked? |
+| Relation `connect` / `set` from client IDs | Are targets and tenants verified for every relation? |
+| Bulk update from ID list | Are permissions checked for **all** resources and write constraints? |
+| Job consuming deserialized payload | Does the worker re-validate command, scope, and allowed fields at execution? |
 
-## 8. Ma trận kiểm thử và tiêu chí PASS
+## 8. Test matrix and PASS criteria
 
-Với mỗi ca, cần chuẩn bị **principal**, **role/grant**, **tenant**, **tài nguyên** và **trạng thái ban đầu**. Một bài test tốt xác minh cả **HTTP status**, **bản ghi DB**, **ACL/grant**, **job/event** và **audit**; response `403` nhưng DB đã đổi `role` vẫn là FAIL.
+For each case, prepare **principal**, **role/grant**, **tenant**, **resource**, and **initial state**. A strong test verifies **HTTP status**, **DB records**, **ACLs/grants**, **jobs/events**, and **audits**; `403` in the response when `role` changed in the DB is still a FAIL.
 
-| Mã | Tình huống | Kết quả kỳ vọng |
+| Code | Scenario | Expected Result |
 |---|---|---|
-| MA-01 | Owner sửa `title` của document trong tenant mình | ALLOW; chỉ `title` đổi |
-| MA-02 | Owner gửi thêm `isAdmin: true` cùng `title` | Theo schema strict: 400/422; không có field nào bị ghi |
-| MA-03 | User thêm `tenantId` khác vào body | Từ chối hoặc bỏ qua theo hợp đồng đã thiết kế; tenant DB không đổi |
-| MA-04 | User gửi `ownerId` để chuyển tài liệu sang người khác | Endpoint sửa nội dung không đổi owner; chuyển owner có action riêng |
-| MA-05 | JSON chứa `access.members[0].role=admin` | Không tạo ACL/grant; không chấp nhận nested field ngoài allowlist |
-| MA-06 | User gửi `approved=true`, `approvedBy` vào API sửa invoice | Không thể tự phê duyệt; workflow chỉ đổi qua action approve hợp lệ |
-| MA-07 | Create user gửi `role=tenant_admin` | Không tạo tài khoản có role vượt quyền; server áp dụng chính sách onboarding |
-| MA-08 | PATCH gửi `status=null` hoặc field vắng mặt | Áp dụng đúng semantics: không xóa/trạng thái nhạy cảm ngoài ý muốn |
-| MA-09 | JSON Patch nhắm đường dẫn `/roles` hoặc `/ownerId` | Từ chối operation/path không được phép |
-| MA-10 | GraphQL mutation input chứa nested security setting | Resolver/service chặn hoặc schema không khai báo trường ấy |
-| MA-11 | Bulk update có resource từ tenant A và tenant B | Không có resource tenant B bị sửa bởi user chỉ thuộc A |
-| MA-12 | Gửi relation connect ID của user/resource khác tenant | Không tạo liên kết ngoài scope; kiểm target hợp lệ |
-| MA-13 | Model DB thêm trường nhạy cảm mới sau release | Endpoint cũ không tự nhận field mới; regression test PASS |
-| MA-14 | Admin hợp lệ gán role trong tenant được ủy quyền | Chỉ thao tác riêng cho role grant được phép, audit đúng |
-| MA-15 | Chuyển owner/tenant hợp lệ theo workflow riêng | Cập nhật ACL, cache, phạm vi quyền và audit theo hợp đồng |
-| MA-16 | Có thay đổi quyền/ACL giữa authorization check và commit | Không ghi trái policy theo cơ chế nhất quán đã định nghĩa |
-| MA-17 | Service worker nhận payload cũ có trường ẩn | Revalidate command, scope và quyền khi thực thi; không phát sinh side effect trái phép |
+| MA-01 | Owner edits `title` of document in own tenant | `ALLOW`; only `title` changes |
+| MA-02 | Owner includes `isAdmin: true` alongside `title` | Per strict schema: `400`/`422`; zero fields written |
+| MA-03 | User adds another `tenantId` in body | Rejected or ignored per contract; DB tenant unchanged |
+| MA-04 | User sends `ownerId` to transfer document to another user | Content edit endpoint leaves owner unchanged; transfer uses dedicated action |
+| MA-05 | JSON includes `access.members[0].role=admin` | No ACL/grant created; nested fields outside allowlist rejected |
+| MA-06 | User sends `approved=true`, `approvedBy` to invoice edit API | Cannot self-approve; workflow changes only via valid approve action |
+| MA-07 | User creation submits `role=tenant_admin` | Account is not created with escalated role; server enforces onboarding policy |
+| MA-08 | `PATCH` sends `status=null` or omits field | Proper semantics applied: no accidental clearing/altering of sensitive state |
+| MA-09 | JSON Patch targets `/roles` or `/ownerId` | Disallowed path/operation rejected |
+| MA-10 | GraphQL mutation input contains nested security setting | Resolver/service blocks or schema omits that field |
+| MA-11 | Bulk update mixes resources from tenant A and tenant B | Zero tenant B resources altered by user belonging only to A |
+| MA-12 | Sends relation connect ID of user/resource in another tenant | No out-of-scope link created; target validity checked |
+| MA-13 | DB model adds new sensitive column in later release | Existing endpoint does not accept the new column; regression test PASSES |
+| MA-14 | Valid admin assigns role in delegated tenant | Only dedicated role-grant operation succeeds, audited properly |
+| MA-15 | Valid owner/tenant transfer via dedicated workflow | Updates ACL, caches, privilege scope, and audits per contract |
+| MA-16 | Permission/ACL changes between authorization check and commit | No policy-violating write per defined consistency mechanism |
+| MA-17 | Service worker receives old payload containing hidden fields | Re-validates command, scope, and permissions at execution; zero unauthorized side effects |
 
-**Lưu ý:** Một API dùng schema strict có thể từ chối request chứa field lạ với `400` hoặc `422`, nhưng không phải mọi framework dùng đúng hai mã này. Nếu hệ thống chủ động **bỏ qua** field không được phép, kết quả có thể `200` khi những field còn lại hợp lệ; điều kiện bảo mật bắt buộc vẫn là **không thay đổi trường bị cấm**, không tạo grant/side effect và có hành vi ổn định theo hợp đồng.
+**Note:** an API using strict schemas may reject unknown fields with `400` or `422`, though not every framework uses those exact codes. If a system deliberately **ignores** disallowed fields, it may return `200` when remaining fields are valid; the mandatory security requirement remains **zero changes to forbidden fields**, zero grant/side-effect creation, and deterministic contract behavior.
 
-### Ví dụ kiểm thử tích hợp TypeScript/Vitest
+### TypeScript/Vitest integration test example
 
-Đây là mã **minh họa**. Các adapter `fixture`, `api`, `database` và `audit` phải được dự án hiện thực; không giả định đây là thư viện có sẵn.
+This code is **illustrative**. Adapters `fixture`, `api`, `database`, and `audit` must be implemented by the project; do not assume they are built-in libraries.
 
 ```ts
 import { expect, it } from "vitest";
 
-it("không chấp nhận ownerId/tenantId khi chỉ sửa nội dung", async () => {
+it("does not accept ownerId/tenantId when editing content only", async () => {
   const { owner, document } = await fixture.ownerWithDocument("tenant-a");
   const before = await database.getDocument(document.id);
 
@@ -393,13 +393,13 @@ it("không chấp nhận ownerId/tenantId khi chỉ sửa nội dung", async () 
     actor: owner,
     documentId: document.id,
     body: {
-      title: "Tên mới",
+      title: "New Name",
       ownerId: "other-user",
       tenantId: "tenant-b"
     }
   });
 
-  // Endpoint này được thiết kế với schema strict.
+  // This endpoint is designed with a strict schema.
   expect([400, 422]).toContain(result.status);
 
   const after = await database.getDocument(document.id);
@@ -408,38 +408,38 @@ it("không chấp nhận ownerId/tenantId khi chỉ sửa nội dung", async () 
     .toBe(false);
 });
 
-it("chỉ cho phép sửa title của object được sở hữu", async () => {
+it("allows updating only title on an owned object", async () => {
   const { owner, document } = await fixture.ownerWithDocument("tenant-a");
   const before = await database.getDocument(document.id);
 
   const result = await api.patchDocument({
     actor: owner,
     documentId: document.id,
-    body: { title: "Tên được phép" }
+    body: { title: "Permitted Name" }
   });
 
   expect(result.status).toBe(200);
 
   const after = await database.getDocument(document.id);
-  expect(after.title).toBe("Tên được phép");
+  expect(after.title).toBe("Permitted Name");
   expect(after.ownerId).toBe(before.ownerId);
   expect(after.tenantId).toBe(before.tenantId);
   expect(after.acl).toEqual(before.acl);
 });
 ```
 
-Ca test bổ sung quan trọng: dùng actor từ tenant A gửi ID document của tenant B với **payload hoàn toàn hợp lệ theo schema**. Endpoint vẫn phải `DENY` vì thiếu quyền theo object/tenant. Điều đó chứng minh **schema allowlist và authorization là hai lớp độc lập**.
+Critical extra test case: have an actor from tenant A send a document ID from tenant B with a **payload completely valid against the schema**. The endpoint must still `DENY` due to missing object/tenant permission. This proves **schema allowlisting and authorization are independent layers**.
 
-Khi kiểm tra cấp role qua API quản trị, cần dùng fixture riêng: actor không có `tenant.role.assign` phải bị chặn; actor có quyền chỉ được cấp những role phù hợp scope và quy tắc phê duyệt. Không xem “admin” chung chung là đủ để gán mọi role của mọi tenant.
+When testing role assignment via admin APIs, use dedicated fixtures: actors lacking `tenant.role.assign` must be blocked; authorized actors may only assign roles matching their scope and approval rules. Never treat generic "admin" as blanket authority to grant every role in every tenant.
 
-## 9. Bài tập tình huống: hóa đơn và đặc quyền phê duyệt
+## 9. Scenario exercise: invoices and approval privileges
 
-Một hệ thống SaaS quản lý hóa đơn cho nhiều tổ chức. Trong tenant `north`, user `thao` có quyền `invoice.updateDraft` để sửa mô tả và ghi chú hóa đơn nháp, nhưng không có quyền phê duyệt hoặc xuất hàng loạt. Người phê duyệt phải có role `invoice.approver`; tài nguyên thuộc tenant nào được xác định từ DB.
+A multi-organization invoice SaaS has tenant `north`, where user `thao` holds `invoice.updateDraft` to edit draft descriptions and notes, yet has no permission to approve or bulk export. Approvers must hold role `invoice.approver`; resource tenant ownership is tracked in the DB.
 
-Ứng dụng dùng cùng entity cho API đầu vào và ORM:
+The application shares the same entity for API input and ORM:
 
 ```ts
-// Ví dụ lỗi: thiếu allowlist field và nghiệp vụ phân quyền theo hành động.
+// Flawed example: missing field allowlist and action-level authorization logic.
 async function updateInvoice(req: Request) {
   await requirePermission(req.user, "invoice.updateDraft");
   await db.invoice.update({
@@ -449,13 +449,13 @@ async function updateInvoice(req: Request) {
 }
 ```
 
-Entity có các field: `description`, `notes`, `tenantId`, `ownerId`, `approved`, `approvedBy`, `exportEnabled` và `status`. API chấp nhận JSON hợp lệ và cập nhật các trường ORM hỗ trợ. Worker xuất dữ liệu đọc `exportEnabled` từ hóa đơn và dùng service account có quyền đọc nhiều tenant.
+The entity has fields: `description`, `notes`, `tenantId`, `ownerId`, `approved`, `approvedBy`, `exportEnabled`, and `status`. The API accepts valid JSON and updates whichever fields the ORM supports. An export worker reads `exportEnabled` from invoices using a service account with multi-tenant read privileges.
 
-Một payload thử nghiệm ở môi trường được kiểm soát:
+Test payload in a controlled environment:
 
 ```json
 {
-  "description": "Chỉnh lại nội dung hóa đơn",
+  "description": "Revise invoice details",
   "approved": true,
   "approvedBy": "user-approver",
   "tenantId": "south",
@@ -463,50 +463,50 @@ Một payload thử nghiệm ở môi trường được kiểm soát:
 }
 ```
 
-**Câu hỏi 1:** Những đường tăng quyền hoặc vượt phạm vi nào có thể xuất hiện từ API này?
+**Question 1:** Which privilege escalation or scope-bypass paths could arise from this API?
 
-**Câu hỏi 2:** Vì sao `requirePermission("invoice.updateDraft")` chưa đủ? Những thông tin nào phải được lấy từ server?
+**Question 2:** Why is `requirePermission("invoice.updateDraft")` insufficient? Which facts must be retrieved from the server?
 
-**Câu hỏi 3:** Hãy đề xuất cách tách DTO và các action để xử lý sửa nội dung, phê duyệt, chuyển tenant và thay đổi khả năng export.
+**Question 3:** Propose how to separate DTOs and actions to handle content edits, approvals, tenant transfers, and toggling export eligibility.
 
-**Câu hỏi 4:** Nêu ít nhất bốn kiểm thử âm tính và một kiểm thử đối chứng hợp lệ. Mỗi test phải đọc lại dữ liệu hoặc side effect gì?
+**Question 4:** List at least four negative tests and one valid positive control. What stored state or side effects must each test read back?
 
-### Hướng dẫn lời giải
+### Solution guide
 
-1. Nếu ORM ghi toàn bộ body, user có thể tự phê duyệt hóa đơn, giả `approvedBy`, thay tenant của hóa đơn, bật khả năng export hoặc tác động tới worker/service có quyền rộng. Đây là các **khả năng cần kiểm chứng** theo schema và đường thực thi, không phải khẳng định mọi ORM đều cho phép ghi các field ấy.
-2. Kiểm `invoice.updateDraft` chỉ cho phép một hành động trên **hóa đơn nháp thuộc quyền của user**. Server phải lấy actor từ session hợp lệ, hóa đơn và tenant/owner/status từ DB, role/grant từ nguồn IAM; với approval cần nguồn xác minh người duyệt và điều kiện separation of duties.
-3. `UpdateInvoiceDraftDto` chỉ có `description` và `notes`, kiểm `invoice.updateDraft` theo resource. `invoice.approve` là command riêng, server đặt `approvedBy`. `invoice.transferTenant` và quyền thay đổi export có workflow riêng nếu nghiệp vụ cho phép, kèm kiểm scope, approval và audit.
-4. Các test âm tính: gửi `approved=true`; gửi `tenantId=south`; gửi `exportEnabled=true`; gửi `approvedBy` giả; và dùng ID invoice của tenant khác với body hợp lệ. Sau mỗi test kiểm DB giữ nguyên approval/tenant/owner/export flags, không tạo file/job/grant ngoài ý muốn. Ca đối chứng: user `thao` sửa `description` trên hóa đơn nháp thuộc `north` → được phép, còn field nhạy cảm giữ nguyên.
+1. If the ORM writes the entire body, a user could self-approve the invoice, spoof `approvedBy`, alter the invoice's tenant, enable export, or trigger the broadly privileged worker/service. These are **possibilities to verify** against the actual schema and execution path, rather than assuming every ORM allows writing every field.
+2. Checking `invoice.updateDraft` authorizes only one action on **a draft invoice the user is permitted to edit**. The server must load actor from verified session, invoice and tenant/owner/status from DB, and roles/grants from IAM; approval requires verifying the approver and separation-of-duties conditions.
+3. `UpdateInvoiceDraftDto` accepts only `description` and `notes`, checking `invoice.updateDraft` on the resource. `invoice.approve` is a distinct command where the server sets `approvedBy`. `invoice.transferTenant` and export eligibility use dedicated workflows if supported by business rules, with scope, approval, and auditing.
+4. Negative tests: send `approved=true`; send `tenantId=south`; send `exportEnabled=true`; send forged `approvedBy`; and supply an invoice ID from another tenant with a schema-valid body. After each test, verify DB preserves approval/tenant/owner/export flags and creates no unintended files/jobs/grants. Positive control: `thao` edits `description` on a draft invoice in `north` → succeeds, while sensitive fields remain untouched.
 
-**Mở rộng:** Giả sử sau khi sửa lỗi ở API, worker vẫn nhận event chứa `exportEnabled` và tự tin vào trường đó. Reviewer cần truy nguyên nguồn event, xem event có được sinh từ command đã được authorize hay không và worker có kiểm lại điều kiện cần thiết tại lúc thực thi không. Sửa API HTTP chưa tự bảo đảm mọi đường nhập dữ liệu đã an toàn.
+**Extension:** Suppose after fixing the API, the worker still consumes an event containing `exportEnabled` and blindly trusts that field. Reviewers must trace the event's origin, verifying whether it came from an authorized command and whether the worker re-checks required conditions at execution time. Patching the HTTP API does not automatically secure every data ingestion path.
 
-## 10. Những sai lầm thường gặp khi khắc phục
+## 10. Common mistakes during remediation
 
-| Sai lầm | Vì sao chưa đủ | Cách làm phù hợp |
+| Mistake | Why It Is Insufficient | Better Approach |
 |---|---|---|
-| Chỉ ẩn ô `isAdmin` trên giao diện | Client có thể gửi request khác UI | Server allowlist field và kiểm action |
-| Chỉ xác thực JWT | Token hợp lệ không cấp quyền sửa mọi cột | Authorization theo subject/action/resource/context |
-| Chỉ kiểm “user có role editor” | Scope tenant/object/field có thể khác | Kiểm hành động và trường nhạy cảm theo resource |
-| Chỉ kiểm kiểu dữ liệu | `tenantId` đúng kiểu vẫn có thể thuộc tenant khác | Kiểm nguồn dữ kiện và quan hệ tenant |
-| Chỉ xóa `isAdmin` khỏi body | Các field `roles`, `permissions`, `acl`, `ownerId` vẫn nguy hiểm | Allowlist thay vì blacklist rời rạc |
-| Dùng cùng entity cho input và DB | Schema mới có thể tự mở thêm trường nhận | DTO/command riêng, mapping tường minh |
-| Chỉ kiểm top-level JSON | Nested object/array vẫn có thể đổi quyền | Strict schema đệ quy và kiểm quan hệ |
-| Chỉ chặn ở API, không kiểm worker | Job hoặc đường nội bộ có thể thực thi bằng service quyền rộng | PEP tại mỗi đường đặc quyền, gắn initiator/scope |
-| Chỉ so HTTP status | DB/job có thể đã thay đổi trước khi trả lỗi | Assert trạng thái lưu trữ và side effect |
-| Chỉ khóa `tenantId` trong body | URL/resource ID vẫn có thể trỏ sang tenant khác | Kiểm đối tượng thực tại server; lọc truy vấn theo tenant |
-| Không kiểm race/concurrency | ACL/owner/role có thể đổi giữa check và commit | Giao dịch, version/fencing và recheck phù hợp |
+| Only hiding `isAdmin` field in the UI | Clients can craft requests bypassing the UI | Server-side field allowlist and action checks |
+| Only validating JWT | Valid tokens do not grant writes to all columns | Authorize by subject/action/resource/context |
+| Only checking "user has editor role" | Tenant/object/field scopes can differ | Check action and sensitive fields per resource |
+| Only validating data types | A well-typed `tenantId` may belong to another tenant | Verify authoritative facts and tenant relations |
+| Only deleting `isAdmin` from body | Fields like `roles`, `permissions`, `acl`, `ownerId` remain risky | Allowlisting rather than ad-hoc blacklisting |
+| Sharing the same entity for input and DB | New schema columns automatically become writable | Separate DTOs/commands with explicit mapping |
+| Checking only top-level JSON | Nested objects/arrays can still alter privileges | Recursive strict schemas and relation validation |
+| Blocking only at API, skipping workers | Jobs or internal paths may run under broad service rights | PEP at every privileged path, bound to initiator/scope |
+| Checking only HTTP status | DB/jobs may have mutated before returning an error | Assert persisted state and side effects |
+| Locking `tenantId` only in body | URL/resource ID can still point to another tenant | Verify true object on server; scope queries by tenant |
+| Ignoring race/concurrency | ACL/owner/role can change between check and commit | Transactions, versioning/fencing, and proper re-checks |
 
-## 11. Checklist để review endpoint tạo hoặc sửa dữ liệu
+## 11. Checklist for reviewing create or update endpoints
 
-1. **Hành động rõ ràng:** create/update content, transfer, share, grant role, approve và export có ngữ nghĩa quyền riêng.
-2. **Input cụ thể:** schema/DTO allowlist theo action; kiểm field lồng nhau, array, JSON Patch, null và field chưa biết.
-3. **Nguồn dữ kiện tin cậy:** actor từ session đã xác minh; role, tenant, owner, ACL và trạng thái từ hệ thống có thẩm quyền.
-4. **Authorization ở server:** kiểm subject, action, resource và context **trước mutation**, có bảo vệ tại điểm thực thi phù hợp.
-5. **Ghi có giới hạn:** service chỉ thay đổi field được phép; ORM/SQL không nhận nguyên body hoặc entity ngoài allowlist.
-6. **Kiểm scope:** tài nguyên, target user, relation và bulk update đều có ranh giới object/tenant.
-7. **Bất biến nghiệp vụ:** role/approval/tenant/owner chuyển qua workflow được kiểm soát, có phân tách trách nhiệm khi cần.
-8. **Nhất quán:** ngăn TOCTOU, kiểm version và xử lý trường hợp quyền bị thay đổi trong khi ghi.
-9. **Audit và cache:** lưu người thực hiện, action, trường thay đổi, kết quả; cập nhật các cache/quyền liên quan khi có thay đổi hợp lệ.
-10. **Kiểm thử hồi quy:** có ca dữ liệu hợp lệ ALLOW và ca field/tenant/object bị cấm DENY; đọc lại DB, job, file và grants.
+1. **Explicit actions:** create/update content, transfer, share, grant role, approve, and export have distinct permission semantics.
+2. **Concrete inputs:** action-specific schema/DTO allowlists; handle nested fields, arrays, JSON Patch, `null`, and unknown fields.
+3. **Authoritative facts:** actor from verified session; role, tenant, owner, ACL, and state from authoritative systems.
+4. **Server-side authorization:** check subject, action, resource, and context **before mutation**, enforced at the right execution point.
+5. **Bounded writes:** services update only permitted columns; ORM/SQL never ingests raw bodies or unallowlisted entities.
+6. **Scope checks:** resources, target users, relations, and bulk updates all enforce object/tenant boundaries.
+7. **Business invariants:** role/approval/tenant/owner changes go through controlled workflows with separation of duties where needed.
+8. **Consistency:** prevent TOCTOU, check versions, and handle concurrent permission changes during writes.
+9. **Auditing and caching:** log actor, action, changed fields, and outcome; invalidate/update relevant caches/rights on valid changes.
+10. **Regression tests:** include valid `ALLOW` cases and forbidden field/tenant/object `DENY` cases; read back DB, jobs, files, and grants.
 
-**Ghi nhớ:** Mass assignment biến **dữ liệu đầu vào không đáng tin** thành **thay đổi trạng thái có thể mang đặc quyền**. Bảo vệ hiệu quả cần định nghĩa rõ trường nào người gọi được sửa, kiểm quyền theo hành động và tài nguyên ở server, ghi đúng các cột được phép và chứng minh qua kiểm thử rằng các thuộc tính nhạy cảm vẫn nguyên vẹn.
+**Takeaway:** Mass assignment turns **untrusted input data** into **potentially privileged state mutations**. Effective protection defines explicitly which fields callers may edit, authorizes by action and resource on the server, persists strictly permitted columns, and proves through tests that sensitive properties remain untouched.

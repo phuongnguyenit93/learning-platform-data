@@ -1,26 +1,26 @@
-# Kiểm tra tính hợp lệ của yêu cầu khôi phục tài khoản
+# Validating account recovery requests
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-Trong chương **Initiation Requests**, yêu cầu khôi phục là thông điệp mở đầu khi người dùng mất mật khẩu, thiết bị MFA, passkey hoặc phương tiện xác thực khác. **Recovery request validation** là quá trình máy chủ kiểm tra thông điệp đó có thể được tiếp nhận và chuyển sang bước xác minh nào theo chính sách.
+In the **Initiation Requests** chapter, a recovery request is the opening message when a user loses a password, MFA device, passkey, or another authentication factor. **Recovery request validation** is the process by which the server checks whether that message can be accepted and routed to a verification step under policy.
 
-Một yêu cầu có cấu trúc đúng chưa chứng minh người gửi sở hữu tài khoản. Người biết địa chỉ email của nạn nhân cũng có thể gửi đúng cấu trúc. Vì vậy, kết quả kiểm tra ở giai đoạn này chỉ cho phép bắt đầu một quy trình bị giới hạn; nó không cấp quyền đặt lại mật khẩu, xóa MFA, thêm passkey hay đăng nhập.
+A well-formed request does not prove the sender owns the account. Someone who knows the victim's email address can also send a properly structured request. Therefore, validation at this stage only permits starting a restricted workflow; it does not grant permission to reset a password, remove MFA, add a passkey, or sign in.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt kiểm tra cú pháp, kiểm tra ý nghĩa nghiệp vụ và xác minh quyền sở hữu.
-- Thiết kế hợp đồng đầu vào nhỏ, rõ ràng, không nhận quyền hạn từ phía khách.
-- Ràng buộc yêu cầu với đúng tenant, tài khoản, mục đích và kênh khôi phục đã đăng ký.
-- Tiếp nhận yêu cầu mà không tiết lộ tài khoản tồn tại hay gây khóa tài khoản của nạn nhân.
-- Xử lý giới hạn tần suất, gửi lặp và thay đổi trạng thái tài khoản trước khi phát hành bằng chứng khôi phục.
+- Distinguish syntactic validation, business-meaning validation, and ownership verification.
+- Design a small, explicit input contract that accepts no client-asserted privileges.
+- Bind requests to the exact tenant, account, purpose, and registered recovery channel.
+- Accept requests without disclosing account existence or locking the victim's account.
+- Handle rate limits, duplicate submissions, and account state changes before issuing recovery evidence.
 
-## 2. Ví dụ xuyên suốt: mất điện thoại có MFA
+## 2. Running example: losing a phone with MFA
 
-Lan sử dụng một ứng dụng có mật khẩu và MFA. Sau khi mất điện thoại, Lan mở trang khôi phục, nhập email và chọn lý do mất phương tiện MFA.
+Lan uses an application protected by a password and MFA. After losing her phone, Lan opens the recovery page, enters her email, and selects the reason that she lost her MFA factor.
 
-Máy chủ có thể kiểm tra rằng email đúng định dạng và lý do nằm trong danh sách hỗ trợ. Tuy nhiên, máy chủ chưa biết người gửi có thực sự là Lan hay không. Việc trình duyệt gửi thêm các giá trị như “đã xác minh”, “tài khoản quản trị” hoặc “gửi mã đến email mới” không tạo ra bằng chứng.
+The server can verify that the email is properly formatted and the reason is in the supported list. However, the server does not yet know whether the sender is truly Lan. The browser sending extra values like “verified”, “admin account”, or “send code to new email” creates no evidence.
 
-Một yêu cầu như sau chỉ thể hiện điều người gửi muốn làm:
+A request like the following only expresses what the sender wants to do:
 
 ~~~http
 POST /v1/account-recovery/requests
@@ -32,49 +32,49 @@ Content-Type: application/json
 }
 ~~~
 
-Sau khi tiếp nhận, hệ thống phải tự xác định tài khoản, phương án khôi phục khả dụng và bằng chứng cần thu thập. Nếu Lan không còn dùng được kênh đã đăng ký, hệ thống phải đi qua phương án xác minh thay thế được thiết kế trước. Không thể coi địa chỉ mới Lan vừa nhập là kênh đã đáng tin.
+After intake, the system must independently determine the account, available recovery options, and required evidence. If Lan can no longer use her registered channel, the system must go through a pre-designed fallback verification path. A new address Lan just entered cannot be treated as an already-trusted channel.
 
-## 3. Ba loại kiểm tra cần tách biệt
+## 3. Three types of validation to keep separate
 
-| Loại kiểm tra | Câu hỏi được trả lời | Ví dụ | Kết luận tối đa |
+| Validation type | Question answered | Example | Maximum conclusion |
 |---|---|---|---|
-| Cú pháp và cấu trúc | Máy chủ có hiểu yêu cầu một cách duy nhất không? | JSON hợp lệ, không trùng tên thuộc tính, độ dài trong giới hạn | Có thể phân tích thông điệp |
-| Ý nghĩa nghiệp vụ và chính sách | Yêu cầu có phù hợp với tài khoản và luồng khôi phục được phép không? | Mục đích được hỗ trợ, tenant đúng, kênh phù hợp còn hiệu lực | Có thể bắt đầu bước tiếp theo |
-| Bằng chứng và quyền hạn | Người gửi đã đáp ứng yêu cầu xác minh cho thao tác cụ thể chưa? | Bằng chứng hợp lệ và gắn đúng giao dịch | Có thể cấp một quyền khôi phục giới hạn theo chính sách |
+| Syntax and structure | Can the server parse the request unambiguously? | Valid JSON, no duplicate property names, lengths within bounds | Message can be parsed |
+| Business meaning and policy | Does the request fit the account and permitted recovery flow? | Supported purpose, valid tenant, eligible active channel | Next step can be started |
+| Evidence and authority | Has the sender met verification requirements for the specific action? | Valid evidence bound to the exact transaction | A policy-restricted recovery privilege can be granted |
 
-Trong bài này, trọng tâm là hai hàng đầu. Hàng cuối là ranh giới mà quá trình tiếp nhận không được tự ý vượt qua.
+In this lesson, the focus is on the first two rows. The last row is the boundary that the intake process must never cross on its own.
 
-Có thể diễn đạt điều kiện nội bộ bằng công thức:
+The internal condition can be expressed as a formula:
 
 ~~~text
-được bắt đầu xác minh =
-    đầu vào có cấu trúc hợp lệ
-    AND ngữ cảnh tenant được xác định đáng tin
-    AND mục đích được hỗ trợ
-    AND tài khoản đủ điều kiện theo chính sách
-    AND phương án xác minh phù hợp tồn tại
-    AND kiểm soát lạm dụng cho phép
+eligible to start verification =
+    input has valid structure
+    AND tenant context is reliably resolved
+    AND purpose is supported
+    AND account is eligible under policy
+    AND a suitable verification path exists
+    AND abuse controls permit
 ~~~
 
-Công thức không có điều kiện “người gửi khai đã sở hữu tài khoản”. Kết quả cũng không đồng nghĩa “được khôi phục ngay”.
+The formula has no condition “the sender claims to own the account”. Nor does the result mean “immediately recovered”.
 
-Ngoài ra, **phản hồi công khai và quyết định nội bộ là hai việc khác nhau**. Một yêu cầu đúng cấu trúc cho tài khoản không tồn tại vẫn có thể nhận thông báo tiếp nhận chung, trong khi bên trong không tạo giao dịch khôi phục có quyền hạn.
+Furthermore, **public response and internal decision are two different things**. A well-formed request for a non-existent account may still receive a generic intake message, while internally creating no privileged recovery transaction.
 
-## 4. Hợp đồng đầu vào: nhận nhu cầu, không nhận quyền hạn
+## 4. Input contract: accept intent, not authority
 
-Một API khởi tạo nên nhận ít thông tin nhất cần thiết. Bảng dưới là hợp đồng minh họa, không phải giới hạn áp dụng cho mọi sản phẩm.
+An initiation API should accept the minimum information necessary. The table below is an illustrative contract, not a set of limits applicable to every product.
 
-| Thành phần | Quy tắc minh họa | Lý do |
+| Component | Illustrative rule | Rationale |
 |---|---|---|
-| Phương thức và định dạng | POST, JSON; giới hạn kích thước body trước khi phân tích | Tránh tạo tác dụng phụ qua GET và tránh đầu vào quá lớn |
-| identifier | Chuỗi bắt buộc, có giới hạn độ dài theo loại định danh | Kiểm soát tài nguyên và xác định đầu vào để tra cứu |
-| requestedAction | Một giá trị thuộc enum do máy chủ quy định | Tránh tên thao tác tùy ý hoặc quyền khôi phục quá rộng |
-| Trường ngoài hợp đồng | Từ chối theo một quy tắc thống nhất | Tránh vô tình ánh xạ dữ liệu khách vào mô hình nội bộ |
-| Idempotency-Key nếu hỗ trợ | Có giới hạn độ dài, phạm vi và thời gian lưu rõ ràng | Hỗ trợ retry mà không liên tục tạo giao dịch hoặc gửi thông báo |
+| Method and format | POST, JSON; bound body size before parsing | Avoid side effects via GET and avoid oversized inputs |
+| identifier | Required string, length-bounded by identifier type | Resource control and lookup input specification |
+| requestedAction | One value from a server-defined enum | Avoid arbitrary action names or overly broad recovery privileges |
+| Out-of-contract fields | Reject under a consistent rule | Avoid accidentally mapping client data onto internal models |
+| Idempotency-Key if supported | Clear length limit, scope, and retention lifetime | Support retries without repeatedly creating transactions or sending notifications |
 
-Ví dụ một triển khai chọn giới hạn body 8 KiB và định danh tối đa 320 ký tự. Đây là **quyết định thiết kế minh họa**; phải đối chiếu với loại định danh mà sản phẩm thực sự hỗ trợ, đồng thời phân biệt số byte của body với số ký tự sau khi giải mã.
+For example, an implementation chooses an 8 KiB body limit and a 320-character identifier maximum. These are **illustrative design decisions**; they must be checked against the identifier types the product actually supports, while distinguishing raw body byte count from decoded character count.
 
-Không nhận trực tiếp các trường sau làm nguồn quyết định:
+Do not accept the following fields directly as decision sources:
 
 ~~~json
 {
@@ -88,93 +88,93 @@ Không nhận trực tiếp các trường sau làm nguồn quyết định:
 }
 ~~~
 
-Nếu nghiệp vụ cần một trường tương tự, phải định nghĩa và xác thực riêng. Chẳng hạn, mã tenant có thể là thông tin định tuyến công khai, nhưng máy chủ vẫn phải kiểm tra tenant đó thuộc miền phục vụ hợp lệ và tra cứu trong đúng không gian tài khoản. Không được dùng nguyên giá trị khách gửi để vượt ranh giới tenant.
+If business logic requires a similar field, it must be defined and validated separately. For instance, a tenant code may be public routing information, yet the server must still verify that the tenant belongs to a valid serving domain and look up within the exact account namespace. Raw client-sent values must never be used to cross tenant boundaries.
 
-### 4.1. Kiểm tra phía trình duyệt không thay thế máy chủ
+### 4.1. Browser validation does not replace the server
 
-Trình duyệt có thể hướng dẫn người dùng sửa email hoặc chọn một lý do hợp lệ. Những kiểm tra đó hỗ trợ trải nghiệm, nhưng người gửi có thể bỏ qua giao diện và gọi API trực tiếp.
+The browser can guide the user to fix an email typo or choose a valid reason. Those checks aid user experience, but a sender can bypass the UI and call the API directly.
 
-Máy chủ cần kiểm tra lại cấu trúc, kiểu dữ liệu, giới hạn độ dài và tập giá trị. Nếu gateway và dịch vụ phân tích JSON khác nhau, cần tránh cách diễn giải mơ hồ như hai thuộc tính identifier trong cùng một object. Không để một lớp dùng giá trị đầu còn lớp khác dùng giá trị cuối.
+The server must re-check structure, data types, length limits, and value sets. If the gateway and service parse JSON differently, avoid ambiguous interpretations such as two `identifier` properties in the same object. Do not let one layer use the first value while another uses the last.
 
-### 4.2. Không ràng buộc trực tiếp payload vào thực thể tài khoản
+### 4.2. Do not bind payloads directly to account entities
 
-Dùng một DTO riêng cho yêu cầu khởi tạo. Không đưa toàn bộ payload vào đối tượng Account hoặc cơ chế cập nhật thuộc tính tự động. Việc thêm trường vào mô hình tài khoản sau này không được vô tình mở ra quyền sửa trường đó qua API khôi phục.
+Use a dedicated DTO for initiation requests. Do not pass the entire payload into an Account object or an automatic property-binding mechanism. Adding a field to the account model later must not inadvertently open write access to that field via the recovery API.
 
-Các truy vấn tra cứu dùng tham số truy vấn hoặc cơ chế tương đương, không ghép chuỗi từ identifier vào SQL. Nếu kiểm tra định dạng bằng biểu thức chính quy, cần chọn cách kiểm tra có chi phí được kiểm soát; dữ liệu dài bất thường phải bị chặn trước.
+Lookup queries use parameterized queries or equivalent mechanisms, never string-concatenating identifiers into SQL. If validating formats with regular expressions, choose an evaluation method with bounded cost; abnormally long inputs must be blocked beforehand.
 
-## 5. Chuẩn hóa định danh mà không đổi danh tính
+## 5. Normalizing identifiers without changing identity
 
-Chuẩn hóa giúp tra cứu nhất quán, nhưng chuẩn hóa sai có thể đưa yêu cầu sang một tài khoản khác.
+Normalization ensures consistent lookups, but wrong normalization can route a request to a different account.
 
-Áp dụng cùng chính sách định danh mà hệ thống đã dùng khi đăng ký và xác minh tài khoản. Không tự bổ sung quy tắc mới chỉ cho trang khôi phục.
+Apply the exact identifier policy the system used when registering and verifying accounts. Do not invent new rules solely for the recovery page.
 
-Đối với email, cần phân biệt các thao tác:
+For emails, distinguish the operations:
 
-- Loại bỏ khoảng trắng bao quanh chỉ khi hợp đồng định danh của sản phẩm cho phép.
-- Xử lý phần tên miền, tên miền quốc tế và dạng tra cứu theo chính sách đã được xác định.
-- Giữ nguyên hoặc chuẩn hóa phần trước dấu @ theo quy tắc tài khoản hiện hữu; không mặc định mọi nhà cung cấp có cùng hành vi.
-- Không tự xóa dấu chấm hoặc phần “+tag” để gộp tài khoản.
-- Không gộp hai chuỗi Unicode trông giống nhau chỉ vì chúng giống nhau khi hiển thị.
+- Trim surrounding whitespace only if the product's identifier contract permits it.
+- Handle domain parts, internationalized domains, and lookup forms according to established policy.
+- Preserve or normalize the local part before `@` per existing account rules; do not assume all email providers behave identically.
+- Do not arbitrarily strip dots or `+tag` parts to merge accounts.
+- Do not fold two visually similar Unicode strings together simply because they look alike when rendered.
 
-Nếu sản phẩm hỗ trợ alias, quan hệ alias phải được lưu và xác minh rõ ràng. Chỉ một thao tác biến đổi chuỗi không tạo ra quan hệ sở hữu.
+If the product supports aliases, alias relationships must be explicitly stored and verified. A string transformation alone does not establish an ownership relationship.
 
-Ví dụ, việc hệ thống từng coi hai địa chỉ là hai tài khoản riêng nhưng endpoint khôi phục lại bỏ “+tag” có thể làm tra cứu sai tài khoản. Cách xử lý đúng là dùng cùng chỉ mục định danh chuẩn đã được thiết kế cho sản phẩm, trong phạm vi tenant tương ứng.
+For example, if the system originally treated two addresses as two separate accounts while the recovery endpoint strips `+tag`, lookups can hit the wrong account. The right approach is to use the same canonical identifier index designed for the product, within the corresponding tenant scope.
 
-Giá trị dùng tra cứu và giá trị hiển thị cũng có vai trò khác nhau. Không xuất identifier nguyên bản ra log hay thông báo lỗi chỉ để hỗ trợ gỡ lỗi.
+Lookup values and display values also serve different roles. Never output raw identifiers in logs or error messages just to aid debugging.
 
-## 6. Kiểm tra ý nghĩa nghiệp vụ bằng dữ liệu máy chủ
+## 6. Validating business meaning with server data
 
-Sau khi nhận đầu vào, máy chủ phải nạp trạng thái có thẩm quyền thay vì dựa vào khai báo của người gửi.
+After receiving input, the server must load authoritative state instead of relying on sender assertions.
 
-### 6.1. Ràng buộc tenant và tài khoản
+### 6.1. Binding tenant and account
 
-Khóa tra cứu có thể gồm tenant đã được xác định hợp lệ và định danh đã chuẩn hóa. Cùng một email xuất hiện trong hai tenant không có nghĩa yêu cầu cho tenant A được phép tác động tài khoản ở tenant B.
+Lookup keys may consist of a validly resolved tenant and a normalized identifier. The same email appearing in two tenants does not mean a request for tenant A is allowed to affect an account in tenant B.
 
-Với tenant được suy ra từ hostname hoặc thông tin gateway, cần xác thực miền phục vụ và cấu hình proxy tin cậy. Không coi mọi Host, X-Forwarded-Host hay header tự gửi từ Internet là thông tin định tuyến có thẩm quyền.
+For tenants inferred from hostname or gateway information, validate the serving domain and trusted proxy configuration. Do not treat arbitrary `Host`, `X-Forwarded-Host`, or Internet-supplied headers as authoritative routing data.
 
-Khi tra cứu thành công, lưu định danh tài khoản nội bộ trong giao dịch. Các bước sau sử dụng quan hệ đã được ràng buộc đó, không cho khách đổi accountId giữa chừng.
+Once lookup succeeds, store the internal account identifier in the transaction. Subsequent steps use that bound relationship and never let the client swap `accountId` mid-flow.
 
-### 6.2. Ràng buộc mục đích
+### 6.2. Binding purpose
 
-requestedAction là nhu cầu khai báo, còn phương án khôi phục được phép do máy chủ chọn.
+`requestedAction` is a declared need, whereas the permitted recovery method is chosen by the server.
 
-| Nhu cầu | Điều phải kiểm tra | Điều không được suy diễn |
+| Need | What must be checked | What must not be inferred |
 |---|---|---|
-| Quên mật khẩu | Tài khoản có mật khẩu cục bộ và có phương án đặt lại phù hợp không? | Được bỏ MFA sau khi đổi mật khẩu |
-| Mất phương tiện MFA | Có mã dự phòng, yếu tố còn lại hoặc quy trình xác minh thay thế nào? | Biết email là đủ để xóa MFA |
-| Mất passkey hoặc thiết bị | Có passkey khác hoặc phương án khôi phục đã thiết kế không? | Được đăng ký passkey mới ngay khi gửi yêu cầu |
-| Mất tất cả phương tiện | Có quy trình đánh giá danh tính hoặc hỗ trợ thủ công được phê duyệt không? | Có thể chuyển sang kênh mới không cần bằng chứng |
-| Tài khoản do nhà cung cấp danh tính ngoài quản lý | Hệ thống nào chịu trách nhiệm khôi phục thông tin xác thực? | Ứng dụng được tạo mật khẩu cục bộ để bỏ qua nhà cung cấp đó |
+| Forgot password | Does the account have a local password and an appropriate reset path? | Permission to remove MFA after changing password |
+| Lost MFA factor | Are there backup codes, remaining factors, or an alternative verification flow? | Knowing the email is enough to delete MFA |
+| Lost passkey or device | Is there another passkey or a designed recovery path? | Permission to register a new passkey immediately upon submitting the request |
+| Lost all factors | Is there an approved identity review or manual support workflow? | Ability to switch to a new channel without evidence |
+| Account managed by an external identity provider | Which system is responsible for credential recovery? | That the application may create a local password to bypass that provider |
 
-Ví dụ, một tài khoản chỉ đăng nhập liên kết có thể không có mật khẩu cục bộ. Luồng quên mật khẩu không được âm thầm tạo mật khẩu mới cho tài khoản đó. Cách hướng dẫn hoặc chuyển luồng vẫn phải cân nhắc tránh tiết lộ trạng thái tài khoản cho người chưa xác minh.
+For instance, a federated-only account might have no local password. A forgot-password flow must not silently create a new password for that account. Guidance or redirection must still consider avoiding disclosing account status to unverified callers.
 
-### 6.3. Ràng buộc kênh khôi phục
+### 6.3. Binding recovery channels
 
-Kênh nhận liên kết hoặc mã phải được lấy từ hồ sơ tin cậy và còn đủ điều kiện theo chính sách.
+Channels receiving links or codes must come from trusted records and remain eligible under policy.
 
-Một số điểm cần xem xét:
+Points to consider:
 
-- Kênh đã được xác minh trước đó hay chỉ mới được nhập?
-- Kênh có vừa thay đổi và còn chịu hạn chế đối với thao tác khôi phục không?
-- Loại kênh có đáp ứng mục đích và mức rủi ro của tài khoản không?
-- Người dùng còn sử dụng được kênh đó hay phải đi qua quy trình thay thế?
-- Trạng thái kênh có thay đổi giữa lúc tiếp nhận và lúc gửi bằng chứng không?
+- Was the channel verified previously or only just entered?
+- Was the channel recently changed and still restricted against recovery operations?
+- Does the channel type meet the purpose and risk level of the account?
+- Can the user still use that channel or must they go through an alternative workflow?
+- Did channel status change between intake and evidence dispatch?
 
-Không trả danh sách email, số điện thoại hoặc loại yếu tố của tài khoản ngay sau khi nhập identifier. Ngay cả giá trị bị che một phần cũng có thể giúp người khác suy đoán thông tin. Việc hiển thị chi tiết kênh cần được đặt sau mức xác minh phù hợp với thiết kế của sản phẩm.
+Do not return lists of emails, phone numbers, or account factor types immediately after entering an identifier. Even partially masked values can help someone guess information. Displaying channel details should be gated behind a verification level appropriate to the product's design.
 
-### 6.4. Ràng buộc trạng thái tài khoản
+### 6.4. Binding account state
 
-Tài khoản đang bị vô hiệu hóa do sự cố hoặc bị hạn chế theo chính sách không được tự mở khóa bằng một yêu cầu khôi phục thông thường.
+An account disabled due to an incident or restricted by policy must not be automatically unlocked via a routine recovery request.
 
-Phân biệt ít nhất các tình huống nội bộ: tài khoản không tồn tại, chưa đủ điều kiện khôi phục, đủ điều kiện tự phục vụ, cần đánh giá bổ sung và thuộc hệ thống xác thực khác. Không cần đưa các nhãn này vào phản hồi công khai.
+Distinguish at least these internal states: non-existent account, ineligible for recovery, eligible for self-service, requires additional review, and belongs to a different authentication system. These labels must not be included in public responses.
 
-Một lỗi tạm thời của cơ sở dữ liệu hoặc dịch vụ đánh giá rủi ro cũng không phải bằng chứng hợp lệ. Nếu chưa đủ điều kiện để quyết định, trì hoãn hoặc từ chối bước nhạy cảm theo chính sách; không mặc định cho phép bỏ qua kiểm tra.
+A transient database or risk-service failure is also not valid evidence. If conditions cannot be evaluated to decide safely, defer or deny sensitive steps per policy; never default to bypassing checks.
 
-## 7. Phản hồi công khai không làm lộ tài khoản
+## 7. Public responses without disclosing accounts
 
-Endpoint khởi tạo thường không yêu cầu đăng nhập, vì người dùng đang mất quyền truy cập. Do đó, nó dễ trở thành công cụ dò tài khoản nếu phản hồi khác nhau theo kết quả tra cứu.
+The initiation endpoint usually does not require sign-in because the user has lost access. Consequently, it easily becomes an account enumeration tool if responses vary with lookup results.
 
-Với yêu cầu đúng cấu trúc, một hợp đồng minh họa là:
+For a well-formed request, an illustrative contract is:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -182,88 +182,88 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {
-  "message": "Nếu thông tin phù hợp với điều kiện khôi phục, hướng dẫn tiếp theo sẽ được gửi qua phương thức đã đăng ký."
+  "message": "If the information matches recovery eligibility, further instructions will be sent via the registered method."
 }
 ~~~
 
-Trong thiết kế này, thông điệp không xác nhận tài khoản tồn tại, việc gửi đã thành công hay người gửi đã được xác minh. Mã 202 mô tả việc tiếp nhận để xử lý; nó không chứng nhận hoàn tất khôi phục.
+In this design, the message neither confirms the account exists, nor that delivery succeeded, nor that the sender was verified. Status 202 describes intake for processing; it does not certify recovery completion.
 
-Giữ cách phản hồi thống nhất đối với các trường hợp phụ thuộc vào trạng thái tài khoản: không tìm thấy, không đủ điều kiện, bị hạn chế hoặc bị giới hạn gửi theo tài khoản.
+Keep response behavior consistent across cases dependent on account state: not found, ineligible, restricted, or throttled by per-account sending limits.
 
-Lỗi cú pháp có thể được trả riêng nếu không phụ thuộc tài khoản, chẳng hạn:
+Syntax errors can be returned separately if independent of the account, such as:
 
-| Tình huống | Phản hồi có thể công khai |
+| Scenario | Possible public response |
 |---|---|
-| Body không phải JSON hoặc sai kiểu dữ liệu | Lỗi đầu vào thống nhất, chẳng hạn 400 |
-| Body vượt giới hạn | Từ chối kích thước, chẳng hạn 413 |
-| Định dạng nội dung không hỗ trợ | Lỗi định dạng, chẳng hạn 415 |
-| Nguồn gửi vượt ngân sách áp dụng độc lập với tài khoản | Giới hạn nguồn gửi, chẳng hạn 429 |
-| Email đúng cấu trúc nhưng tài khoản không tồn tại | Cùng phản hồi tiếp nhận chung |
-| Tài khoản có thật nhưng đã hết ngân sách gửi | Cùng phản hồi tiếp nhận chung; không gửi thêm |
+| Body is not JSON or wrong data types | Consistent input error, such as 400 |
+| Body exceeds limit | Size rejection, such as 413 |
+| Unsupported content format | Format error, such as 415 |
+| Sender exceeds budget applied independently of account | Source rate limit, such as 429 |
+| Well-formed email but account does not exist | Same generic intake response |
+| Real account but sending budget exhausted | Same generic intake response; send nothing extra |
 
-Không dùng 429 riêng cho “tài khoản này tồn tại và đã bị giới hạn”. Nếu chính sách giới hạn nguồn gửi phụ thuộc việc tài khoản có tồn tại hay không, nó cũng có thể tạo kênh rò rỉ.
+Do not return 429 exclusively for “this account exists and is rate-limited”. If source rate-limiting policies depend on whether an account exists, that too can create a leak channel.
 
-Ngoài nội dung và status code, cần xem xét header, độ dài body, chuyển hướng và thời gian xử lý. Xử lý tra cứu và gửi thông báo phía sau một hàng đợi có thể giảm chênh lệch quan sát được, nhưng không tự bảo đảm thời gian bằng nhau. Không coi một lệnh ngủ cố định là giải pháp đầy đủ cho mọi kênh thời gian.
+Beyond body content and status code, inspect headers, body length, redirects, and processing times. Performing lookups and notifications behind a queue can reduce observable differences, though it does not automatically guarantee equal timing. Do not treat a fixed sleep as a complete solution for all timing channels.
 
-Nếu trả mã biên nhận công khai, mã phải khó đoán và không mang thông tin về tài khoản. Endpoint kiểm tra biên nhận, nếu có, cũng không được tiết lộ trạng thái nhạy cảm mà giai đoạn khởi tạo đã chủ ý che giấu.
+If returning a public receipt ID, the ID must be unpredictable and carry no information about the account. A receipt-check endpoint, if present, must also never disclose sensitive state that the initiation stage intentionally hid.
 
-## 8. Chống lạm dụng trước tác dụng phụ
+## 8. Abuse prevention before side effects
 
-Yêu cầu đúng cấu trúc vẫn có thể là thư rác, nỗ lực gây tốn tài nguyên hoặc bước chuẩn bị chiếm đoạt tài khoản.
+A structurally valid request can still be spam, a resource-exhaustion attempt, or preparation for account takeover.
 
-### 8.1. Áp dụng nhiều chiều giới hạn
+### 8.1. Applying multi-dimensional limits
 
-| Chiều kiểm soát | Rủi ro được giảm | Giới hạn của tín hiệu |
+| Control dimension | Risk reduced | Signal limitation |
 |---|---|---|
-| IP, mạng nguồn hoặc nguồn gửi | Tăng lưu lượng, gọi API tự động | Có NAT dùng chung và bot phân tán |
-| Định danh hoặc tài khoản đích | Một nạn nhân bị nhận quá nhiều thông báo | Có thể bị kẻ khác cố ý tiêu hết ngân sách |
-| Kênh nhận thông báo | Gửi dồn email hoặc SMS | Một kênh có thể liên quan nhiều yêu cầu |
-| Tenant và toàn hệ thống | Chi phí gửi và quá tải diện rộng | Cần tránh để một tenant ảnh hưởng mọi tenant khác |
-| Mẫu hành vi theo thời gian | Nguồn gửi thử nhiều định danh | Tín hiệu cần được kết hợp, không phải bằng chứng sở hữu |
+| IP, source network, or sender | Traffic spikes, automated API calls | Shared NATs and distributed bots exist |
+| Target identifier or account | One victim flooded with notifications | Others can intentionally exhaust the budget |
+| Notification channel | Concentrated email or SMS flooding | One channel may relate to multiple requests |
+| Tenant and system-wide | Sending costs and wide overload | Prevent one tenant from impacting all others |
+| Temporal behavior patterns | Sender probing many identifiers | Signals must be combined, not proof of ownership |
 
-Giới hạn phải được kiểm tra trước hành động tốn kém hoặc gây tác dụng phụ. Tại hệ thống nhiều instance, việc kiểm tra rồi tăng bộ đếm cần có tính nguyên tử phù hợp; chỉ dùng biến trong bộ nhớ từng instance có thể để lọt các yêu cầu song song.
+Limits must be checked before expensive or side-effecting actions. In multi-instance systems, check-and-increment on counters requires appropriate atomicity; using only per-instance in-memory variables can let parallel requests slip through.
 
-Có thể dùng CAPTCHA hoặc thử thách chống bot theo rủi ro. Vượt thử thách chỉ làm tăng độ tin cậy rằng yêu cầu ít tự động hơn; nó không chứng minh quyền sở hữu tài khoản.
+CAPTCHA or anti-bot challenges can be applied based on risk. Passing a challenge only increases confidence that the request is less automated; it does not prove account ownership.
 
-### 8.2. Không biến kiểm soát thành công cụ từ chối dịch vụ
+### 8.2. Do not turn controls into denial-of-service tools
 
-Không khóa đăng nhập bình thường chỉ vì có nhiều yêu cầu khôi phục chưa xác minh. Nếu làm vậy, người khác chỉ cần biết email là có thể khóa tài khoản nạn nhân.
+Do not lock normal sign-in simply because there are many unverified recovery requests. Otherwise, anyone knowing an email could lock the victim's account.
 
-Tương tự, không liên tục vô hiệu hóa mọi token đang chờ chỉ vì xuất hiện yêu cầu khởi tạo mới. Kẻ tấn công có thể gửi lặp để làm liên kết hợp lệ của người dùng vừa nhận mất hiệu lực. Chính sách số giao dịch đang chờ, thời gian chờ gửi lại và thay thế bằng chứng cần được thiết kế rõ, với ngân sách chống lạm dụng.
+Similarly, do not continuously invalidate all pending tokens just because a new initiation request arrives. An attacker could send repeated requests to invalidate a valid link the user just received. Policies for concurrent pending transactions, resend cooldowns, and evidence replacement must be clearly designed alongside anti-abuse budgets.
 
-Việc đạt giới hạn nên ngăn gửi thêm hoặc trì hoãn khởi tạo theo chính sách. Nó không được tự trở thành lệnh thu hồi phiên, xóa yếu tố hay thay đổi thông tin đăng nhập.
+Hitting a limit should stop further dispatches or defer initiation per policy. It must never become a command to revoke sessions, remove factors, or alter credentials.
 
-### 8.3. Ngữ cảnh trình duyệt và proxy
+### 8.3. Browser context and proxies
 
-Nếu endpoint dựa vào cookie hoặc phiên trình duyệt, áp dụng biện pháp chống CSRF phù hợp, chẳng hạn kiểm tra nguồn yêu cầu, token chống CSRF và thuộc tính cookie theo thiết kế. CORS không phải cơ chế đầy đủ để ngăn mọi yêu cầu chéo nguồn.
+If an endpoint relies on cookies or browser sessions, apply appropriate CSRF protections such as origin checks, CSRF tokens, and cookie attributes per design. CORS alone is not sufficient to block all cross-origin requests.
 
-Với endpoint hoàn toàn ẩn danh, vẫn phải chống gửi hàng loạt và lạm dụng thông báo; kiểm tra Origin riêng lẻ không thay thế giới hạn tần suất.
+For completely anonymous endpoints, bulk sending and notification abuse must still be prevented; Origin checks alone do not replace rate limiting.
 
-Nếu dùng IP để đánh giá rủi ro, chỉ lấy địa chỉ chuyển tiếp từ chuỗi proxy đã cấu hình tin cậy. Header X-Forwarded-For do khách tự gửi không phải dữ liệu đáng tin.
+If using IP for risk evaluation, extract forwarded addresses only from a proxy chain configured as trusted. Client-supplied `X-Forwarded-For` headers are not trustworthy data.
 
-## 9. Lưu quyết định và xử lý bất đồng bộ
+## 9. Persisting decisions and asynchronous processing
 
-Một thiết kế minh họa tách tiếp nhận công khai khỏi xử lý nội bộ như sau:
+An illustrative design separates public intake from internal processing as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu] --> B[Kiểm tra cấu trúc và ngữ cảnh]
-    B -->|Sai cấu trúc| C[Trả lỗi đầu vào chung]
-    B -->|Đúng cấu trúc| D[Kiểm soát nguồn gửi]
-    D -->|Vượt giới hạn nguồn| E[Phản hồi giới hạn nguồn]
-    D -->|Được tiếp nhận| F[Ghi công việc xử lý bền vững]
-    F --> G[Trả phản hồi tiếp nhận chung]
-    F --> H[Tra cứu tài khoản và chính sách nội bộ]
-    H -->|Không đủ điều kiện| I[Không phát hành bằng chứng]
-    H -->|Đủ điều kiện| J[Kiểm tra nguyên tử ngân sách và trạng thái]
-    J -->|Cho phép| K[Tạo giao dịch chờ xác minh]
-    K --> L[Ghi tác vụ gửi đến kênh đã đăng ký]
-    J -->|Không cho phép| I
+    A[Receive request] --> B[Validate structure and context]
+    B -->|Invalid structure| C[Return generic input error]
+    B -->|Valid structure| D[Source intake controls]
+    D -->|Exceeds source limit| E[Source rate-limit response]
+    D -->|Accepted| F[Persist processing job durably]
+    F --> G[Return generic intake response]
+    F --> H[Internal account and policy lookup]
+    H -->|Ineligible| I[Do not issue evidence]
+    H -->|Eligible| J[Atomically check budgets and state]
+    J -->|Allowed| K[Create pending-verification transaction]
+    K --> L[Write dispatch task to registered channel]
+    J -->|Not allowed| I
 ~~~
 
-Sơ đồ không có đường đi thẳng từ “đúng cấu trúc” đến “đã khôi phục”. Công việc bền vững ở đây có thể được triển khai bằng hàng đợi hoặc cơ chế lưu tác vụ khác; không nên trả thành công rồi chỉ giữ công việc trong bộ nhớ tiến trình.
+The diagram has no direct path from “valid structure” to “recovered”. Durable work here can be implemented with a queue or another task-persistence mechanism; never return success while keeping work only in process memory.
 
-Mã giả dưới đây minh họa thứ tự trách nhiệm, không phải mã triển khai đầy đủ:
+The pseudocode below illustrates the order of responsibilities, not complete implementation code:
 
 ~~~text
 handleInitiation(httpRequest):
@@ -310,75 +310,75 @@ processInitiation(job):
         appendDeliveryOutbox(request)
 ~~~
 
-Đoạn mã giả lược bỏ chi tiết thử thách chống bot, hệ thống đánh giá rủi ro, lưu bằng chứng và gửi thông báo. Nếu có bước đánh giá bổ sung, thêm bước đó vào chính sách trước khi phát hành bằng chứng, không thêm đường tắt dựa trên dữ liệu khách tự khai.
+The pseudocode omits details of anti-bot challenges, risk evaluation systems, evidence storage, and notification dispatch. If an additional evaluation step is needed, add it to the policy before issuing evidence, without adding shortcuts based on caller-asserted data.
 
-Một số đặc điểm cần giữ khi hiện thực hóa:
+Characteristics to maintain during implementation:
 
-- Lưu giao dịch và tác vụ gửi nhất quán, chẳng hạn qua transactional outbox. Tránh ghi giao dịch thất bại nhưng thông báo vẫn được gửi.
-- Chọn kênh từ dữ liệu máy chủ. Nếu kênh hoặc chính sách đổi sau khi công việc vào hàng đợi, kiểm tra lại trước khi phát hành hoặc gửi; công việc cũ không được tự chuyển sang địa chỉ mới.
-- Khi nhiều tiến trình xử lý cùng lúc, giới hạn và chống tạo lặp phải bảo vệ được cả cạnh tranh giữa các instance.
-- Retry của bộ gửi không được biến thành nhiều quyền khôi phục độc lập ngoài chính sách.
-- Nếu hàng đợi không thể tiếp nhận bền vững, trả lỗi dịch vụ chung phù hợp. Không tuyên bố đã tiếp nhận một công việc chắc chắn bị bỏ mất.
+- Persist transaction and dispatch task consistently, such as via a transactional outbox. Avoid a transaction failing to persist while the notification still gets sent.
+- Select channels from server data. If a channel or policy changes after a job enters the queue, re-check before issuance or dispatch; stale jobs must not automatically switch to a new address.
+- When multiple processes execute concurrently, limits and deduplication must defend against cross-instance races.
+- Sender retries must not turn into multiple independent recovery privileges outside policy.
+- If the queue cannot durably accept work, return an appropriate generic service error. Do not claim to have accepted work that is guaranteed to be lost.
 
-Trạng thái lưu có thể chứa mã yêu cầu, tenant, accountId nội bộ, mục đích, tham chiếu kênh, thời điểm tạo, hạn hiệu lực, phiên bản chính sách và trạng thái **PENDING_PROOF**. Các dữ liệu này do máy chủ tạo hoặc xác định; không sao chép nguyên payload khách thành giao dịch có quyền hạn.
+Persisted state may include request ID, tenant, internal accountId, purpose, channel reference, creation time, expiration, policy version, and **PENDING_PROOF** status. This data is created or determined by the server; never copy raw client payloads into privileged transactions.
 
-Khi bước sau tạo token hoặc mã, bằng chứng phải được ràng buộc với đúng giao dịch, tài khoản và mục đích. Token cho đặt lại mật khẩu không mặc nhiên cho phép xóa MFA. Cơ chế hết hạn, dùng một lần và tiêu thụ nguyên tử cần được bảo đảm ở bước kiểm tra bằng chứng và thực thi thao tác tương ứng.
+When a later step generates tokens or codes, evidence must be bound to the exact transaction, account, and purpose. A password-reset token does not implicitly allow removing MFA. Expiration, single-use, and atomic consumption must be enforced at the evidence verification and corresponding action execution steps.
 
-## 10. Retry, yêu cầu trùng và thay đổi trạng thái
+## 10. Retries, duplicate requests, and state changes
 
-Mạng không ổn định có thể khiến người dùng bấm lại. Kẻ tấn công cũng có thể chủ động tạo nhiều yêu cầu trùng. Hệ thống cần xử lý được cả hai mà không suy diễn rằng retry là một lần xác minh mới.
+Unstable networks can make users click again. Attackers can also intentionally generate many duplicate requests. The system must handle both without inferring that a retry is a new verification.
 
-Nếu hỗ trợ Idempotency-Key:
+If `Idempotency-Key` is supported:
 
-1. Kiểm tra định dạng, độ dài và thời gian lưu khóa.
-2. Giới hạn khóa trong ngữ cảnh người gửi do máy chủ xác lập, chẳng hạn phiên khởi tạo ngẫu nhiên, cùng tenant và nội dung yêu cầu được ràng buộc.
-3. Không trả lại giao dịch của người khác chỉ vì hai bên chọn cùng một chuỗi khóa.
-4. Xử lý việc cùng khóa nhưng khác nội dung bằng quy tắc rõ ràng, độc lập với việc tài khoản có tồn tại.
-5. Vẫn áp dụng giới hạn tần suất; đổi khóa không được cấp lại ngân sách gửi.
+1. Validate key format, length, and retention period.
+2. Scope the key within a server-established sender context, such as a random initiation session, bound with tenant and request content.
+3. Never return another person's transaction solely because two parties chose the same key string.
+4. Handle same key with different content via explicit rules, independent of whether the account exists.
+5. Continue applying rate limits; changing keys must not replenish sending budgets.
 
-Idempotency không thay thế khóa giao dịch, ràng buộc dữ liệu hoặc bộ đếm nguyên tử. Một thiết kế vẫn có thể tạo hai giao dịch nếu cả hai tiến trình cùng kiểm tra “chưa tồn tại” trước khi một tiến trình kịp ghi.
+Idempotency does not replace transaction locks, data constraints, or atomic counters. A design can still create two transactions if two processes both check “does not exist” before either commits.
 
-Tình huống khác: yêu cầu được tiếp nhận lúc 09:00, nhưng lúc 09:01 chủ tài khoản hoặc bộ phận bảo mật đổi trạng thái tài khoản hay thu hồi kênh. Đến 09:02, tác vụ gửi mới chạy. Dữ liệu đọc lúc 09:00 không đủ để cho phép gửi ở 09:02.
+Another scenario: a request is accepted at 09:00, but at 09:01 the account owner or security team changes account status or revokes the channel. At 09:02, the dispatch job runs. Data read at 09:00 is insufficient to authorize sending at 09:02.
 
-Cách xử lý là gắn phiên bản hoặc điều kiện trạng thái vào giao dịch, kiểm tra lại ở các điểm phát hành và thực thi quan trọng, rồi hủy hoặc đánh giá lại yêu cầu nếu điều kiện đã thay đổi.
+The solution is to attach versions or state conditions to the transaction, re-check at critical issuance and execution points, and cancel or re-evaluate the request if conditions have changed.
 
-## 11. Quan sát vận hành mà không rò rỉ bí mật
+## 11. Operational observability without leaking secrets
 
-Nhật ký nên giúp giải thích vì sao hệ thống tiếp nhận, trì hoãn hoặc không phát hành bằng chứng, nhưng không trở thành kho dữ liệu xác thực.
+Logs should help explain why the system accepted, deferred, or declined to issue evidence, without becoming a store of authentication data.
 
-Có thể ghi mã tương quan nội bộ, loại thao tác, nhóm kết quả, quyết định giới hạn và thời gian xử lý. Không ghi token, OTP, liên kết khôi phục hoàn chỉnh hoặc địa chỉ nhận nguyên vẹn vào log thông thường.
+Logs may record internal correlation IDs, operation type, outcome category, rate-limit decisions, and processing latency. Never log tokens, OTPs, full recovery links, or complete destination addresses in ordinary logs.
 
-Nếu cần tương quan nhiều lần gửi theo định danh, sử dụng cơ chế giảm lộ dữ liệu phù hợp, chẳng hạn mã HMAC có khóa được quản lý và kiểm soát truy cập. Hash không khóa của email không bảo đảm ẩn danh vì không gian email có thể bị đoán và đối chiếu.
+If correlating multiple submissions by identifier is necessary, use an exposure-reducing mechanism such as a keyed HMAC with managed keys and access controls. Unkeyed hashes of emails do not guarantee anonymity because the email space can be guessed and matched.
 
-Định danh cần thiết trong hàng đợi vẫn là dữ liệu nhạy cảm: hạn chế quyền đọc, bảo vệ dữ liệu và đặt thời gian lưu phù hợp. Không gắn email, số điện thoại hoặc accountId vào nhãn metric có cardinality cao.
+Necessary identifiers in queues remain sensitive data: restrict read permissions, protect the data, and set appropriate retention times. Do not put emails, phone numbers, or accountIds into high-cardinality metric labels.
 
-Theo dõi ít nhất tỷ lệ lỗi cấu trúc, mức giới hạn theo nguồn, lượng yêu cầu theo tenant, lượng thông báo thực gửi và độ trễ xử lý. Sự tăng đột biến cần dẫn đến điều tra hoặc điều chỉnh chống lạm dụng, không tự động nới lỏng yêu cầu xác minh.
+Monitor at least structural error rates, source throttling rates, request volumes by tenant, actual notifications sent, and processing latency. Spikes should trigger investigation or anti-abuse tuning, never automatic relaxation of verification requirements.
 
-## 12. Các tình huống cần kiểm chứng khi triển khai
+## 12. Scenarios to verify during implementation
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| JSON sai kiểu hoặc có thuộc tính trùng | Bị chặn trước khi tra cứu hoặc tạo tác dụng phụ |
-| Hai định danh tương tự nhưng thuộc hai tài khoản riêng | Không bị gộp bởi quy tắc chuẩn hóa tự phát |
-| Tài khoản tồn tại và không tồn tại, đầu vào cùng hợp đồng | Không khác nhau về thông tin trạng thái tài khoản trong phản hồi công khai |
-| Khách thêm skipMfa hoặc deliveryEmail | Không làm thay đổi chính sách hoặc kênh nhận |
-| Cùng email ở hai tenant | Chỉ tra cứu và ràng buộc trong tenant hợp lệ |
-| Nhiều yêu cầu song song cho cùng tài khoản | Giới hạn và chống tạo lặp vẫn giữ đúng ngân sách |
-| Đổi Idempotency-Key liên tục | Không vượt giới hạn gửi |
-| Người khác gửi khôi phục dồn dập cho nạn nhân | Không tự khóa đăng nhập, xóa MFA hay thu hồi phiên của nạn nhân |
-| Header IP chuyển tiếp bị giả mạo | Không thay được nguồn tin cậy mà chính sách sử dụng |
-| Kênh bị thu hồi trong lúc công việc chờ xử lý | Không gửi bằng chứng đến kênh đã mất hiệu lực |
-| Hệ thống đánh giá rủi ro hoặc hàng đợi gặp lỗi | Không bỏ qua bước kiểm tra hoặc báo đã tiếp nhận bền vững khi chưa thực hiện được |
-| Yêu cầu chỉ mới ở PENDING_PROOF | Không thể đổi mật khẩu, thêm passkey hoặc tạo phiên đăng nhập đầy đủ |
+| Malformed JSON types or duplicate properties | Blocked before lookup or side effects |
+| Two similar identifiers belonging to two separate accounts | Not merged by ad-hoc normalization rules |
+| Existing vs. non-existent account, same contract input | No difference in account-status information in public responses |
+| Client adds skipMfa or deliveryEmail | Does not alter policy or delivery channel |
+| Same email across two tenants | Looked up and bound only within the valid tenant |
+| Multiple concurrent requests for the same account | Limits and deduplication still enforce exact budgets |
+| Continuously changing Idempotency-Key | Does not bypass sending limits |
+| Someone floods recovery requests for a victim | Does not auto-lock sign-in, remove MFA, or revoke victim's sessions |
+| Forged forwarded IP header | Does not override trusted source used by policy |
+| Channel revoked while job is queued | No evidence sent to invalidated channel |
+| Risk evaluation service or queue fails | Does not skip checks or report durable intake when unachievable |
+| Request is only at PENDING_PROOF | Cannot change password, add passkey, or create a full sign-in session |
 
-Việc so sánh chống dò tài khoản cần xem cả nội dung, mã HTTP, header và phân bố thời gian qua nhiều lần gọi. Không thể kết luận không có rò rỉ thời gian chỉ từ một cặp phản hồi.
+Anti-enumeration comparisons must inspect body content, HTTP codes, headers, and latency distributions over multiple calls. Lack of a timing leak cannot be concluded from a single pair of responses.
 
-## 13. Vận dụng vào ví dụ của Lan
+## 13. Applying to Lan's example
 
-Đối với yêu cầu mất phương tiện MFA của Lan, máy chủ trước hết kiểm tra cấu trúc và giới hạn nguồn gửi. Sau khi tiếp nhận, nó tra cứu trong đúng tenant bằng chính sách định danh hiện hữu.
+For Lan's lost-MFA request, the server first checks structure and source intake limits. After acceptance, it looks up within the exact tenant using the existing identity policy.
 
-Nếu tìm thấy tài khoản và có phương án phù hợp, hệ thống tạo giao dịch chờ xác minh với mục đích khôi phục quyền truy cập MFA. Kênh nhận và yêu cầu bằng chứng được chọn từ dữ liệu máy chủ. Một địa chỉ mới do người gửi nhập không được dùng thay kênh tin cậy.
+If the account is found and an eligible path exists, the system creates a pending-verification transaction for MFA access recovery. The delivery channel and evidence requirements are chosen from server data. A new address entered by the sender is not used in place of a trusted channel.
 
-Nếu không tìm thấy tài khoản, tài khoản bị hạn chế hoặc đã hết ngân sách gửi, phản hồi công khai vẫn không xác nhận những trạng thái đó. Hệ thống không xóa MFA và không thu hồi phiên chỉ vì yêu cầu được gửi đến.
+If the account is not found, is restricted, or has exhausted sending budgets, the public response still does not confirm those states. The system neither removes MFA nor revokes sessions merely because the request arrived.
 
-Khi Lan hoàn thành bằng chứng ở bước tiếp theo, máy chủ còn phải kiểm tra hiệu lực giao dịch và quyền thao tác cụ thể. Việc đặt lại thông tin xác thực, xử lý session và đăng ký yếu tố mới chỉ diễn ra tại bước đã được cấp quyền tương ứng.
+When Lan completes evidence in the next step, the server must still verify transaction validity and specific operation authority. Resetting credentials, handling sessions, and registering new factors occur only at the step granted the corresponding authority.

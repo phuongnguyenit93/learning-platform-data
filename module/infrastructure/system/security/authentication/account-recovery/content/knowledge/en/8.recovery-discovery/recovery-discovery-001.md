@@ -1,194 +1,194 @@
-# Tìm đường khôi phục tài khoản phù hợp
+# Finding an Appropriate Account Recovery Route
 
-## 1. Recovery discovery giải quyết câu hỏi nào?
+## 1. What Question Does Recovery Discovery Answer?
 
-**Tìm đường khôi phục — finding a recovery route — là quá trình xác định quy trình được phép giúp người dùng lấy lại quyền kiểm soát tài khoản, dựa trên điều họ đã mất, bằng chứng còn sử dụng được và chính sách hiện hành.** Kết quả của bước này là một hướng xử lý có thể tiếp tục, không phải kết luận người yêu cầu đã là chủ tài khoản.
+**Finding a recovery route is the process of determining which permitted workflow can help a user regain control of an account, based on what they have lost, the evidence they can still use, and current policy.** The output of this step is an actionable path forward, not a conclusion that the requester is already the account owner.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, sự cố có thể là mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Các sự cố này không nên bị đưa vào cùng một biểu mẫu “quên mật khẩu” rồi xử lý giống nhau.
+Within the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, an incident may involve losing a password, MFA, passkey, or authentication device. These incidents should not all be routed into a single "forgot password" form and handled the same way.
 
-Ví dụ, người quên mật khẩu nhưng vẫn đăng nhập được bằng passkey có thể sử dụng một cách đăng nhập bình thường. Người mất điện thoại chứa cả MFA lẫn email cần một đường khác; gửi mã tới chính điện thoại đã mất không giải quyết được vấn đề.
+For example, someone who forgot their password but can still sign in with a passkey may use a normal sign-in method. Someone who lost a phone containing both MFA and email needs a different route; sending a code to the very phone that was lost does not solve the problem.
 
-Bước khám phá cần làm rõ ba câu hỏi:
+The discovery step must clarify three questions:
 
-1. Người dùng đang cố lấy lại khả năng nào?
-2. Họ còn có thể cung cấp loại bằng chứng nào được chấp nhận?
-3. Tài khoản và thao tác có được phép sử dụng đường đó hay không?
+1. Which capability is the user trying to regain?
+2. Which acceptable forms of evidence can they still provide?
+3. Are the account and operation permitted to use that route?
 
-Một hệ thống có thể trả kết quả: tiếp tục bằng một phương tiện khác, bắt đầu luồng khôi phục cụ thể, chuyển tới đơn vị quản lý danh tính, yêu cầu thêm điều kiện hoặc chưa có đường phù hợp. Không được hứa rằng mọi tài khoản đều luôn có một cách lấy lại quyền truy cập.
+A system may return results such as: continue with another factor, start a specific recovery flow, route to an identity management unit, require additional conditions, or indicate that no suitable route is available. It must never promise that every account will always have a way to regain access.
 
-## 2. Phân biệt đường khôi phục với kênh nhận mã
+## 2. Distinguishing a Recovery Route from a Code Delivery Channel
 
-### 2.1. Một đường gồm nhiều quyết định
+### 2.1. A Route Consists of Multiple Decisions
 
-“Gửi SMS” chỉ mô tả một kênh chuyển thông tin. Một đường khôi phục đầy đủ còn cần:
+"Send SMS" only describes a transport channel. A complete recovery route also requires:
 
-| Thành phần | Câu hỏi phải trả lời |
+| Component | Question to Answer |
 | --- | --- |
-| Mục đích | Đặt lại mật khẩu, thay MFA, đăng ký passkey mới hay xử lý thiết bị bị mất? |
-| Chủ thể | Đúng tài khoản, tenant và loại tài khoản nào? |
-| Điều kiện sử dụng | Trạng thái tài khoản và chính sách có cho phép đường này không? |
-| Bằng chứng | Cần chứng minh điều gì và bằng phương tiện nào? |
-| Kênh | Thông tin được trao đổi qua kênh đã được tin cậy nào? |
-| Các bước bắt buộc | Có cần bằng chứng bổ sung, chờ hoặc phê duyệt không? |
-| Quyền sau xác minh | Chỉ thiết lập một phương tiện hay có thể nhận session? |
-| Kết quả không thành công | Tiếp tục thế nào nếu không còn dùng được hoặc không đủ bằng chứng? |
+| Purpose | Reset password, replace MFA, register a new passkey, or handle a lost device? |
+| Subject | Which exact account, tenant, and account type? |
+| Usage preconditions | Do the account state and policy allow this route? |
+| Evidence | What must be proven and by what means? |
+| Channel | Through which trusted channel is information exchanged? |
+| Mandatory steps | Is additional evidence, waiting, or approval required? |
+| Post-verification privileges | Only set up a factor, or also obtain a session? |
+| Unsuccessful outcome | How to proceed if the route is unusable or evidence is insufficient? |
 
-Nếu chỉ thiết kế một danh sách “email, SMS, hỗ trợ”, người dùng có thể hiểu chúng là các lựa chọn tương đương. Thực tế, mỗi lựa chọn có thể cho mức bằng chứng khác nhau và chỉ phù hợp với một số mục đích.
+If you only design a list of "email, SMS, support," users may interpret them as equivalent choices. In practice, each choice can provide a different level of evidence and may only suit certain purposes.
 
-### 2.2. Chọn được một đường chưa chứng minh quyền sở hữu
+### 2.2. Selecting a Route Does Not Prove Ownership
 
-Các hành động sau không phải bằng chứng xác minh:
+The following actions are not verification evidence:
 
-- Nhập một email trông hợp lệ.
-- Bấm “Tôi mất điện thoại”.
-- Chọn “Tôi có mã dự phòng”.
-- Biết tài khoản dùng một loại MFA.
-- Nhận được một mã định danh phiên khám phá.
-- Tìm thấy đường dẫn tới trang khôi phục.
+- Entering a valid-looking email address.
+- Clicking "I lost my phone."
+- Selecting "I have backup codes."
+- Knowing that the account uses a particular type of MFA.
+- Receiving a discovery session identifier.
+- Finding the URL to the recovery page.
 
-Những thông tin này có thể giúp phân loại nhu cầu. Backend vẫn phải xác nhận điều kiện và kiểm tra bằng chứng ở các bước sau.
+This information can help classify the need. The backend must still validate preconditions and verify evidence in subsequent steps.
 
-Một route ID không nên đồng thời là quyền thay phương tiện. Tác nhân có thể biết hoặc đoán tên đường; việc biết tên không được làm giảm yêu cầu xác minh.
+A route ID must not double as authority to replace a factor. An actor may know or guess route names; knowing a name must not weaken verification requirements.
 
-## 3. Kiểm kê điều đã mất và điều còn dùng được
+## 3. Inventorying What Was Lost and What Remains Usable
 
-### 3.1. Hỏi theo khả năng thực hiện
+### 3.1. Ask Based on Actionable Capabilities
 
-Người dùng thường mô tả sự cố bằng thiết bị: “Tôi đổi điện thoại” hoặc “Máy tính của tôi hỏng”. Hệ thống cần chuyển mô tả đó thành khả năng còn lại, mà không vội giả định mọi phương tiện đã mất.
+Users often describe incidents in terms of devices: "I changed phones" or "My computer broke." The system needs to translate that description into remaining capabilities without hastily assuming every factor has been lost.
 
-Các câu hỏi định hướng có thể là:
+Guiding questions may include:
 
-- Bạn còn đăng nhập được trên thiết bị nào không?
-- Bạn có thể dùng một phương tiện đăng nhập khác đã đăng ký không?
-- Bạn còn mã dự phòng đã lưu trước đây không?
-- Bạn còn truy cập được kênh liên hệ khôi phục đã đăng ký không?
-- Tài khoản do bạn tự quản lý hay do một tổ chức quản lý?
+- Are you still signed in on any device?
+- Can you use another registered sign-in method?
+- Do you still have previously saved backup codes?
+- Can you still access a registered recovery contact channel?
+- Is the account self-managed or managed by an organization?
 
-Không nên yêu cầu nhập mã dự phòng, seed MFA, khóa riêng hoặc mật khẩu ngay trong một bảng khảo sát chỉ để liệt kê các đường có thể có. Khi cần nộp bí mật làm bằng chứng, phải chuyển sang bước chuyên dụng có giới hạn thử, bảo vệ dữ liệu và ràng buộc đúng yêu cầu.
+Do not ask users to enter backup codes, MFA seeds, private keys, or passwords directly inside an intake questionnaire meant solely to list possible routes. When a secret must be submitted as evidence, transition to a dedicated step with attempt limits, data protection, and proper request binding.
 
-### 3.2. Mất thiết bị không luôn bằng mất phương tiện
+### 3.2. Losing a Device Does Not Always Mean Losing a Factor
 
-| Sự cố người dùng mô tả | Điều cần làm rõ | Hướng có thể phù hợp |
+| User-Described Incident | What Needs Clarification | Potentially Suitable Direction |
 | --- | --- | --- |
-| Quên mật khẩu | Còn passkey hoặc cách đăng nhập khác không? | Đăng nhập bằng phương tiện còn hoạt động nếu được phép |
-| Mất điện thoại có MFA | Còn phương tiện khác, mã dự phòng hay session phù hợp không? | Chọn đường được chính sách cho phép cho mất MFA |
-| Mất thiết bị có passkey | Có thể sử dụng passkey trên thiết bị khác hoặc một đăng ký khác không? | Thử phương tiện còn dùng được trước khi thay thế |
-| Không vào được email khôi phục | Còn kênh hoặc bằng chứng nào đã đăng ký và được phép không? | Đường thay thế có kiểm soát, nếu sản phẩm hỗ trợ |
-| Mất toàn bộ phương tiện đã biết | Có quy trình chứng minh khác phù hợp không? | Xử lý chuyên biệt hoặc thông báo chưa có đường hỗ trợ |
+| Forgot password | Is there still a passkey or another sign-in method? | Sign in with an active factor if permitted |
+| Lost phone with MFA | Is there another factor, backup code, or suitable session? | Choose a policy-permitted route for lost MFA |
+| Lost device with passkey | Can a passkey on another device or another registration be used? | Try a still-usable factor before replacing it |
+| Cannot access recovery email | Is there another registered and permitted channel or evidence? | Controlled alternative route, if supported by the product |
+| Lost all known factors | Is there another suitable verification process? | Specialized handling or notice that no supported route exists |
 
-Không mặc định passkey luôn được đồng bộ hoặc luôn gắn với một thiết bị duy nhất. Cần hỏi khả năng sử dụng thực tế và dựa vào phương tiện mà dịch vụ chấp nhận, thay vì suy đoán cách người dùng quản lý khóa.
+Do not assume passkeys are always synced or always tied to a single device. Ask about actual usability and rely on factors the service accepts rather than guessing how users manage their keys.
 
-Một session còn mở cũng không mặc nhiên đủ quyền thay phương tiện nhạy cảm. Có thể nó chỉ cho xem hướng dẫn, hoặc vẫn phải xác thực bổ sung trước khi thay đổi.
+An open session also does not automatically carry enough authority to change sensitive factors. It may only allow viewing instructions, or still require step-up authentication before making changes.
 
-### 3.3. Xét sự phụ thuộc giữa các bằng chứng
+### 3.3. Account for Dependencies Between Evidence Sources
 
-Email trên điện thoại và ứng dụng MFA trên cùng điện thoại có thể mất cùng lúc. Hai nút “email” và “MFA” không bảo đảm người dùng còn hai đường độc lập.
+Email on a phone and an MFA app on the same phone can be lost at the same time. Two buttons labeled "email" and "MFA" do not guarantee the user still has two independent routes.
 
-Tương tự, một thiết bị đang bị nghi chiếm quyền có thể ảnh hưởng cả session, email và phương tiện xác thực được lưu trên thiết bị đó. Khi chọn đường cần đánh giá mối liên hệ, độ tin cậy và điều kiện hiện hành; không chỉ đếm số checkbox người dùng đánh dấu.
+Similarly, a device suspected of compromise may affect the session, email, and authentication factors stored on that device. When selecting a route, evaluate relationships, trustworthiness, and current conditions; do not merely count the number of checkboxes the user ticked.
 
-Lời khai của người dùng giúp điều hướng nhưng không tự xác nhận các kênh ấy đã đăng ký, còn hiệu lực hoặc đang được kiểm soát an toàn.
+A user's declaration helps guide routing, but does not by itself confirm those channels are registered, still active, or securely controlled.
 
-## 4. Xác định tài khoản mà không biến discovery thành công cụ dò tìm
+## 4. Identifying the Account Without Turning Discovery into an Enumeration Tool
 
-### 4.1. Phân biệt tìm đúng tài khoản và tiết lộ tài khoản tồn tại
+### 4.1. Distinguish Finding the Right Account from Disclosing Account Existence
 
-Hệ thống có thể cần email, tên đăng nhập hoặc ngữ cảnh tổ chức để tra cứu nội bộ. Nhưng người nhập những thông tin đó chưa có quyền biết toàn bộ kết quả.
+The system may need an email, username, or organization context for internal lookup. However, the person entering that information does not yet have the right to see the full lookup outcome.
 
-Các phản hồi sau có thể làm lộ dữ liệu nếu trả cho bất kỳ ai:
+The following responses can leak data if returned to anyone:
 
-- “Email này đã có tài khoản.”
-- “Tài khoản này có passkey và một số điện thoại kết thúc bằng 27.”
-- “Người này thuộc tổ chức X.”
-- “Tài khoản đang bị đình chỉ.”
-- “Không có tài khoản, bạn có thể đăng ký ngay bằng email này.”
+- "This email already has an account."
+- "This account has a passkey and a phone number ending in 27."
+- "This person belongs to organization X."
+- "The account is suspended."
+- "No account exists; you can sign up now with this email."
 
-Cần chọn thông tin được công khai và mức bằng chứng cần có trước khi tiết lộ thông tin riêng của tài khoản. Độ hữu ích của gợi ý không tự làm mất rủi ro dò tìm.
+You must decide what information is public and what level of evidence is required before disclosing account-specific details. The helpfulness of a hint does not eliminate enumeration risk.
 
-### 4.2. Danh sách khả năng chung và lựa chọn của tài khoản là hai lớp
+### 4.2. Generic Capability Lists and Account-Specific Options Are Two Separate Layers
 
-Trước khi có ngữ cảnh xác minh, giao diện có thể trình bày những đường sản phẩm hỗ trợ nói chung:
+Before an authenticated or verified context exists, the interface can present the routes the product supports in general:
 
 ```text
-Bạn có thể thử:
-- Một phương tiện đăng nhập khác.
-- Mã dự phòng, nếu bạn đã thiết lập và còn giữ.
-- Kênh khôi phục đã đăng ký.
-- Quy trình của tổ chức, nếu tài khoản do tổ chức quản lý.
+You can try:
+- Another sign-in method.
+- Backup codes, if you set them up and still have them.
+- A registered recovery channel.
+- Your organization's process, if the account is managed by an organization.
 ```
 
-Danh sách này không khẳng định một tài khoản cụ thể đã thiết lập tất cả lựa chọn.
+This list does not assert that a specific account has set up all of these options.
 
-Sau khi có ngữ cảnh phù hợp, hệ thống có thể hiển thị các lựa chọn cá nhân hóa trong phạm vi được phép. Ngay cả địa chỉ hoặc số điện thoại đã che một phần vẫn là thông tin về tài khoản; không coi việc che bớt là đủ để trả cho người chưa được xác minh.
+Once an appropriate context is established, the system can display personalized options within permitted bounds. Even a partially masked address or phone number is still information about the account; masking alone must not be treated as sufficient to return to an unverified caller.
 
-### 4.3. Chuẩn hóa và ánh xạ định danh ở server
+### 4.3. Server-Side Identifier Normalization and Mapping
 
-Thông tin nhập có thể có lỗi chính tả, khác cách viết hoặc liên quan nhiều tenant. Quy tắc chuẩn hóa và tra cứu phải theo mô hình định danh của dịch vụ. Không tự gộp những địa chỉ hay tài khoản khác nhau chỉ để “giúp tìm đúng”.
+User input may contain typos, formatting variations, or involve multiple tenants. Normalization and lookup rules must follow the service's identity model. Never merge different addresses or accounts automatically just to "help find the right one."
 
-Sau khi xác định chủ thể, request nên gắn với ID nội bộ thích hợp. Không tiếp tục dùng chuỗi email như một khóa duy nhất cho mọi bước nếu email có thể đổi hoặc được tái sử dụng.
+After identifying the subject, the request should bind to the appropriate internal ID. Do not continue using an email string as the sole key across every step if emails can be changed or recycled.
 
-Nếu người dùng không nhớ định danh, cần một luồng hỗ trợ riêng phù hợp. Không cung cấp API tìm người bằng một phần tên hoặc vài chữ số điện thoại rồi trả toàn bộ các tài khoản khớp cho người ẩn danh.
+If the user does not remember their identifier, a dedicated appropriate support flow is needed. Never provide an API that searches for people by partial name or a few phone digits and returns all matching accounts to an anonymous caller.
 
-## 5. Chọn đường ở backend theo chính sách
+## 5. Policy-Driven Route Selection on the Backend
 
-### 5.1. Lọc theo điều kiện trước khi khởi tạo
+### 5.1. Filter by Preconditions Before Initiation
 
-Một đường chỉ nên được khởi tạo khi thỏa những điều kiện liên quan:
+A route should only be initiated when all relevant conditions are satisfied:
 
-1. Mục đích được sản phẩm hỗ trợ.
-2. Tài khoản thuộc phạm vi của đường đó.
-3. Vòng đời và hạn chế hiện tại không cấm thao tác.
-4. Phương tiện hoặc kênh cần thiết đã được đăng ký và còn được chấp nhận.
-5. Bằng chứng có thể đạt mức yêu cầu của mục đích.
-6. Các giới hạn chống lạm dụng cho phép tiếp tục.
-7. Backend có dữ liệu có thẩm quyền đủ để đưa ra quyết định.
+1. The purpose is supported by the product.
+2. The account falls within the scope of that route.
+3. Current lifecycle state and restrictions do not forbid the operation.
+4. The required factor or channel is registered and still accepted.
+5. Evidence can meet the assurance level required by the purpose.
+6. Anti-abuse limits allow proceeding.
+7. The backend has authoritative data sufficient to make a decision.
 
-Danh sách này không yêu cầu xác minh đầy đủ ngay tại discovery. Nó phân biệt “đường có thể bắt đầu” với “đường đã hoàn tất xác minh”.
+This list does not require full verification during discovery itself. It distinguishes "a route that can be started" from "a route whose verification is complete."
 
-Nếu tài khoản đã xóa hoặc bị một quyết định ngăn khôi phục, discovery không nên tự chọn một đường khác để né điều kiện đó. Nếu chưa đọc được trạng thái có thẩm quyền, không coi đó là lý do mở một đường yếu hơn.
+If an account is deleted or subject to a decision blocking recovery, discovery must not automatically pick another route to bypass that restriction. If authoritative state cannot be read, do not treat that failure as a reason to open a weaker route.
 
-### 5.2. Đường nhanh nhất chưa chắc phù hợp nhất
+### 5.2. The Fastest Route Is Not Necessarily the Most Appropriate
 
-Có thể ưu tiên một phương tiện còn dùng được hoặc một đường ít gây gián đoạn khi nó vẫn đáp ứng chính sách. Tuy nhiên, không nên xếp đường chỉ theo số màn hình hay thời gian hoàn tất.
+You can prioritize a still-usable factor or a less disruptive route when it still satisfies policy. However, routes should not be ranked solely by screen count or completion time.
 
-Ví dụ, email có thể thuận tiện nhưng không đủ bằng chứng để thay MFA cho một nhóm tài khoản đặc quyền. Tăng ưu tiên email vì dễ dùng không sửa được thiếu hụt này.
+For example, email may be convenient, but insufficient as evidence to replace MFA for a privileged account group. Ranking email higher for ease of use does not fix that shortfall.
 
-Hệ thống nên giải thích bước tiếp theo bằng ngôn ngữ người dùng hiểu được, trong phạm vi được phép. Không cần hiển thị toàn bộ điểm số rủi ro hay các ngưỡng chống gian lận để đưa ra một hướng dẫn hữu ích.
+The system should explain the next step in language users understand, within permitted disclosure bounds. It does not need to expose full risk scores or anti-fraud thresholds to provide helpful guidance.
 
-### 5.3. Tài khoản tổ chức và danh tính liên kết
+### 5.3. Organizational Accounts and Federated Identities
 
-Một tài khoản đăng nhập qua nhà cung cấp danh tính do tổ chức quản lý có thể cần khôi phục ở nhà cung cấp hoặc qua quản trị tổ chức. Ứng dụng không nên tự tạo mật khẩu cục bộ chỉ để có một đường dễ hơn.
+An account that signs in through an organization-managed identity provider may need recovery at the provider or through organization administration. The application should not create a local password on its own just to offer an easier route.
 
-Đích chuyển tiếp cần lấy từ cấu hình đáng tin cậy cho đúng tenant hoặc phạm vi đã xác định. Không cho client đưa một URL tùy ý để biến nút “Khôi phục qua tổ chức” thành đường dẫn phishing.
+The redirect target must come from trusted configuration for the exact tenant or scope identified. Do not let the client supply an arbitrary URL that turns an "Organization recovery" button into a phishing link.
 
-Một tài khoản có liên kết ngoài vẫn có thể có đường cục bộ được phép nếu sản phẩm đã thiết kế như vậy. Cần dựa vào cấu hình thực, không suy một quy tắc chung từ việc tài khoản có liên kết.
+An externally federated account may still have a permitted local route if the product is designed that way. Rely on actual configuration rather than inferring a blanket rule from the mere fact that the account is federated.
 
-## 6. Biểu diễn kết quả khám phá và ranh giới cấp quyền
+## 6. Representing Discovery Results and Authorization Boundaries
 
-### 6.1. Luồng khái niệm
+### 6.1. Conceptual Flow
 
 ```mermaid
 flowchart TD
-    A[Không thể truy cập theo cách đang thử] --> B[Còn phương tiện đăng nhập bình thường?]
-    B -->|Có và được phép| C[Chuyển tới đăng nhập tương ứng]
-    B -->|Không hoặc cần khôi phục| D[Xác định nhu cầu và ngữ cảnh]
-    D --> E[Đánh giá điều kiện và chính sách ở server]
-    E --> F[Có đường phù hợp để bắt đầu?]
-    F -->|Có| G[Chọn đường trong phạm vi được phép]
-    G --> H[Khởi tạo yêu cầu có kiểm soát]
-    H --> I[Xác minh và xử lý ở các bước tiếp theo]
-    F -->|Cần điều kiện khác| J[Hướng dẫn bổ sung hoặc chờ]
-    F -->|Không có đường hỗ trợ| K[Nêu giới hạn và hướng trợ giúp phù hợp]
+    A[Cannot access via current attempt] --> B[Still has a normal sign-in method?]
+    B -->|Yes and permitted| C[Redirect to corresponding sign-in]
+    B -->|No or recovery needed| D[Identify need and context]
+    D --> E[Evaluate preconditions and policy on server]
+    E --> F[Suitable route available to start?]
+    F -->|Yes| G[Select route within permitted scope]
+    G --> H[Initiate request under controls]
+    H --> I[Verify and process in subsequent steps]
+    F -->|Other conditions required| J[Provide additional guidance or wait]
+    F -->|No supported route| K[State limitations and appropriate help path]
 ```
 
-Các chi tiết trong sơ đồ không nhất thiết đều được tiết lộ cho client. Server có thể đánh giá nội bộ rồi trả thông điệp trung tính nếu người gọi chưa có quyền biết trạng thái tài khoản.
+Not all details in the diagram need to be exposed to the client. The server may evaluate internally and return a neutral message if the caller does not yet have permission to know account state.
 
-### 6.2. Ngữ cảnh khám phá không phải token khôi phục
+### 6.2. A Discovery Context Is Not a Recovery Token
 
-Một ngữ cảnh phía server có thể chứa:
+A server-side context may contain:
 
 ```text
 discovery_context_id
-account_id_noi_bo_neu_da_xac_dinh
+internal_account_id_if_identified
 recovery_purpose
 policy_reference
 permitted_route_references
@@ -198,240 +198,240 @@ expires_at
 abuse_budget_reference
 ```
 
-Các trường là minh họa khái niệm. Không bắt buộc gửi chúng cho client hoặc triển khai thành đúng một bản ghi.
+These fields are conceptual illustrations. They do not all have to be sent to the client or implemented as a single record.
 
-Nếu trả một handle ra ngoài, cần xác định nó có quyền gì. Handle có thể chỉ cho tiếp tục phiên khám phá, không cho đọc hồ sơ hay thay phương tiện. Nếu nó cho xem thông tin nhạy cảm, phải coi nó là một khả năng truy cập có phạm vi và bảo vệ tương ứng.
+If a handle is returned externally, define what authority it carries. The handle may only allow continuing the discovery session, not reading profile data or replacing factors. If it permits viewing sensitive information, treat it as a scoped access capability and protect it accordingly.
 
-Backend phải kiểm tra lại route được yêu cầu có thuộc ngữ cảnh, đúng mục đích và còn được phép hay không. Không tin một `route_id` chỉ vì nó từng xuất hiện trên giao diện.
+The backend must re-verify that the requested route belongs to the context, matches the purpose, and is still permitted. Never trust a `route_id` merely because it previously appeared in the UI.
 
-### 6.3. Khám phá, khởi tạo và xác minh là các hành động riêng
+### 6.3. Discovery, Initiation, and Verification Are Separate Actions
 
-Xem hướng dẫn không nên tự phát hành hàng loạt OTP. Một lần tải trang hoặc công cụ xem trước liên kết không nên làm thay đổi phương tiện, tiêu thụ mã dự phòng hay hủy request đang chạy.
+Viewing instructions should not automatically issue batches of OTPs. A page load or link previewer must not alter factors, consume backup codes, or cancel an in-flight request.
 
-Khi người dùng chủ động khởi tạo một đường, hành động có hiệu ứng như gửi mã cần được kiểm soát riêng: giới hạn phát hành, ràng buộc với ngữ cảnh, phản hồi phù hợp và xử lý lặp. Bước xác minh sau đó mới kiểm tra bằng chứng theo chính sách.
+When the user actively initiates a route, side-effecting actions such as sending a code must be controlled separately: issuance limits, context binding, appropriate responses, and duplicate handling. Only the subsequent verification step evaluates evidence against policy.
 
-## 7. Thiết kế giao diện giúp người dùng chọn đúng đường
+## 7. Designing UI to Help Users Choose the Right Route
 
-### 7.1. Bắt đầu bằng mục tiêu dễ hiểu
+### 7.1. Start with Understandable Goals
 
-Các lựa chọn có thể được diễn đạt theo vấn đề:
+Options can be phrased around the user's problem:
 
-- “Tôi quên mật khẩu.”
-- “Tôi không dùng được phương tiện MFA.”
-- “Tôi mất thiết bị có passkey.”
-- “Tôi không còn truy cập được kênh khôi phục.”
-- “Tài khoản của tôi do tổ chức quản lý.”
+- "I forgot my password."
+- "I cannot use my MFA method."
+- "I lost the device with my passkey."
+- "I no longer have access to my recovery channel."
+- "My account is managed by an organization."
 
-Đây là cách mô tả nhu cầu, không phải xác nhận sự thật bảo mật. Nếu người dùng chọn nhầm, nên có cách quay lại hoặc đổi lựa chọn mà không tạo hàng loạt request mới.
+These describe the user's need, not verified security facts. If a user picks the wrong option, there should be a way to go back or change selections without generating bursts of new requests.
 
-Không yêu cầu người dùng biết thuật ngữ như “assurance level” hay loại token đang dùng để tìm được trợ giúp. Có thể dùng giải thích ngắn và ví dụ, nhưng không thu thập thêm dữ liệu cá nhân chỉ vì một câu hỏi định hướng chưa rõ.
+Do not require users to know terms like "assurance level" or token types just to find help. Short explanations and examples can be used, but do not collect extra personal data simply because an initial routing question was unclear.
 
-### 7.2. Nêu điều cần có trước khi bắt đầu
+### 7.2. State Prerequisites Before Starting
 
-Trong ngữ cảnh được phép, một đường nên cho người dùng biết:
+Within a permitted context, a route should inform the user of:
 
-- Loại phương tiện hoặc bằng chứng cần sử dụng.
-- Các bước chính và việc có thể phải chờ.
-- Kết quả được phép đạt, chẳng hạn thiết lập lại MFA.
-- Cách quay lại nếu không thực hiện được.
-- Những điều hệ thống không yêu cầu cung cấp cho người hỗ trợ.
+- The type of factor or evidence required.
+- Main steps and any potential waiting period.
+- The permitted outcome, such as resetting MFA.
+- How to go back if the route cannot be completed.
+- What the system will never ask them to give support staff.
 
-Không nên bắt người dùng đi qua nhiều màn hình rồi mới tiết lộ rằng đường đó cần đúng thiết bị họ vừa báo đã mất.
+Do not force users through multiple screens only to reveal at the end that the route requires the exact device they just reported lost.
 
-Một lời hướng dẫn chung có thể là:
+A general guidance notice could read:
 
-> Nếu bạn còn một phương tiện đăng nhập đã đăng ký, hãy thử phương tiện đó trước. Nếu không, chọn một cách khôi phục mà bạn còn có thể sử dụng. Việc chọn cách khôi phục chưa xác nhận quyền truy cập tài khoản.
+> If you still have a registered sign-in method, try that method first. Otherwise, choose a recovery method you can still use. Selecting a recovery method does not confirm access to the account.
 
-Câu cuối phù hợp trong bài học hoặc giải thích chi tiết; giao diện thực có thể dùng cách diễn đạt ngắn hơn miễn không tạo hiểu lầm về quyền.
+The last sentence fits well in a lesson or detailed explanation; a production UI may use shorter phrasing as long as it does not create confusion about authorization.
 
-### 7.3. “Không dùng được cách này” phải có ý nghĩa cụ thể
+### 7.3. "Cannot Use This Method" Must Have Concrete Semantics
 
-Nút này có thể đưa về danh sách hướng dẫn chung, yêu cầu một bằng chứng khác được phép hoặc chuyển sang quy trình hỗ trợ. Nó không nên tự:
+This button may return to the general guidance list, request another permitted form of evidence, or transition to a support workflow. It must not automatically:
 
-- Bỏ qua một bằng chứng bắt buộc.
-- Gửi OTP tới email mới do người yêu cầu nhập.
-- Đánh dấu một kênh cũ đã bị mất hoặc thu hồi chỉ từ lời khai.
-- Tạo quyền thay MFA vì người dùng đã thử hết lựa chọn.
-- Chuyển mọi tài khoản sang hỗ trợ có quyền bỏ qua chính sách.
+- Skip mandatory evidence.
+- Send an OTP to a new email entered by the requester.
+- Mark an old channel as lost or revoked based solely on declaration.
+- Grant authority to replace MFA simply because the user exhausted options.
+- Escalate every account to support staff authorized to bypass policy.
 
-Cần phân biệt không dùng được với không muốn dùng. Một tác nhân có thể cố bấm qua mọi lựa chọn mạnh để tìm đường yếu nhất.
+Distinguish "cannot use" from "does not want to use." An actor may try clicking through every strong option to reach the weakest path.
 
-### 7.4. Giữ khả năng tiếp cận
+### 7.4. Maintain Accessibility
 
-Các bước cần có nhãn rõ, thứ tự đọc hợp lý và thao tác bằng bàn phím. Không dùng màu hoặc biểu tượng làm cách duy nhất giải thích một đường đang chờ hoặc không thể dùng.
+Steps need clear labels, logical reading order, and keyboard operability. Do not rely on color or icons alone to indicate that a route is pending or unavailable.
 
-Nếu người dùng phải chuyển sang thiết bị khác, cần giải thích điều kiện tiếp tục và thời hạn. Không tự bỏ ràng buộc phiên vì họ chuyển thiết bị. Nếu sản phẩm có cơ chế chuyển tiếp, cơ chế đó phải duy trì tài khoản, mục đích và mức quyền tương ứng.
+If the user must switch to another device, explain continuation requirements and deadlines. Do not drop session binding simply because they switched devices. If the product supports a handoff mechanism, it must preserve the corresponding account, purpose, and privilege level.
 
-## 8. Chống lạm dụng ngay từ bước khám phá
+## 8. Abuse Prevention Starting at the Discovery Step
 
-### 8.1. Discovery có thể trở thành nguồn gửi mã hàng loạt
+### 8.1. Discovery Can Become a Mass Code-Sending Vector
 
-Một bot có thể nhập nhiều địa chỉ, chọn lại đường và yêu cầu gửi liên tục. Hậu quả có thể là quấy rối, tốn chi phí, làm cạn tài nguyên hoặc tạo dữ liệu để suy ra tài khoản tồn tại.
+A bot can enter many addresses, re-select routes, and trigger repeated deliveries. Consequences can include harassment, financial cost, resource exhaustion, or generating side-channel data to infer account existence.
 
-Cần kiểm soát cả việc tạo ngữ cảnh, chọn đường và phát hành bằng chứng:
+Control context creation, route selection, and evidence issuance together:
 
-| Điểm kiểm soát | Điều cần ngăn |
+| Control Point | What Must Be Prevented |
 | --- | --- |
-| Tiếp nhận yêu cầu công khai | Dò hàng loạt, gây tải và thu thập trạng thái |
-| Tạo hoặc làm mới ngữ cảnh | Nhận lại ngân sách bằng cách xóa cookie hoặc tạo request mới |
-| Khởi tạo một đường | Gửi mã nhiều lần, giữ nhiều challenge còn hiệu lực ngoài chủ đích |
-| Đổi đường | Cộng dồn quá nhiều lượt thử qua các kênh và endpoint |
-| Truy vấn trạng thái | Biến handle hoặc mã lý do thành công cụ dò tài khoản |
-| Chuyển hỗ trợ | Tạo lượng lớn hồ sơ hoặc gây áp lực bỏ qua xác minh |
+| Public intake | Mass probing, load generation, and state harvesting |
+| Context creation or refresh | Resetting budgets by clearing cookies or starting new requests |
+| Route initiation | Repeated code sends, keeping multiple active challenges unintentionally |
+| Route switching | Accumulating excessive attempts across channels and endpoints |
+| Status queries | Turning handles or reason codes into account-probing tools |
+| Support escalation | Generating large ticket volumes or pressuring verification bypasses |
 
-Có thể kết hợp giới hạn theo nguồn gửi, tài khoản nội bộ khi đã xác định, đích nhận, mục đích và toàn dịch vụ. Chỉ đếm theo IP không đủ nếu tác nhân có nhiều nguồn; chỉ đếm theo tài khoản có thể bị dùng để làm gián đoạn nạn nhân.
+Combine limits by source, internal account (once identified), destination, purpose, and service-wide capacity. Counting by IP alone is insufficient if an actor uses multiple sources; counting solely by account can be abused to lock out victims.
 
-### 8.2. Đích gửi phải do server xác định
+### 8.2. Delivery Destinations Must Be Server-Resolved
 
-Người yêu cầu có thể nhập email để tìm tài khoản, nhưng không có nghĩa mọi địa chỉ họ nhập đều là đích nhận bằng chứng hợp lệ.
+A requester may enter an email to look up an account, but that does not mean every address they enter is a valid destination for evidence delivery.
 
-Khi đường yêu cầu gửi tới kênh đã đăng ký, backend phải lấy đúng kênh còn được phép từ nguồn có thẩm quyền. Không nhận `destination` mới từ client rồi gửi một token có thể khôi phục tài khoản cũ tới đó.
+When a route requires sending to a registered channel, the backend must fetch the exact permitted channel from an authoritative source. Never accept a new `destination` from the client and send a token capable of recovering the old account to it.
 
-Nếu mục tiêu là thay kênh liên hệ, đó là một thao tác riêng với bằng chứng và quyền tương ứng. Không ngụy trang nó thành một bước tiện ích của discovery.
+If the goal is to change a contact channel, that is a separate operation with corresponding evidence and authority. Do not disguise it as a convenience step inside discovery.
 
-### 8.3. Phản hồi và hiệu ứng ngoài cũng có thể tiết lộ
+### 8.3. Responses and Side Effects Can Also Leak Information
 
-Một câu trả lời chung trên màn hình chưa đủ nếu:
+A generic message on screen is not enough if:
 
-- Tài khoản thật nhận HTTP khác tài khoản không có.
-- Danh sách route chỉ xuất hiện cho email tồn tại.
-- Hạn chế thử có hành vi khác biệt ổn định.
-- Endpoint trạng thái trả chi tiết dù endpoint tiếp nhận đã che.
-- Hệ thống cho người gọi chọn một đích nhận mới rồi phản hồi khác theo kết quả tra cứu.
+- Real accounts receive a different HTTP code than non-existent accounts.
+- The route list only appears for existing emails.
+- Rate limiting behaves consistently differently.
+- A status endpoint exposes details even though the intake endpoint hid them.
+- The system lets the caller choose a new destination and responds differently based on lookup results.
 
-Cần xem toàn bộ luồng và các kênh quan sát, không chỉ câu chữ ở trang đầu. Có thể dùng xử lý bất đồng bộ và các thiết kế khác để giảm khác biệt không cần thiết, nhưng không dựa vào việc thêm một độ trễ cố định như bảo đảm duy nhất.
+Inspect the entire flow and all observable channels, not just the copy on the first page. Asynchronous processing and other designs can reduce unnecessary differences, but do not rely on adding a fixed delay as the sole guarantee.
 
-Không phát hành token thật cho tài khoản không tồn tại chỉ để làm phản hồi giống nhau. Phản hồi công khai có thể thống nhất trong khi xử lý nội bộ khác nhau và vẫn giữ đúng điều kiện cấp quyền.
+Do not issue real tokens for non-existent accounts just to make responses look identical. Public responses can remain uniform while internal processing differs and still preserves authorization conditions.
 
-### 8.4. Tín hiệu chống bot không thay thế bằng chứng
+### 8.4. Anti-Bot Signals Do Not Replace Evidence
 
-CAPTCHA, cookie hoặc tín hiệu thiết bị có thể hỗ trợ quản lý rủi ro và chi phí. Chúng không chứng minh quyền sở hữu tài khoản.
+CAPTCHA, cookies, or device signals can assist risk and cost management. They do not prove account ownership.
 
-Ngược lại, một thiết bị mới không tự đủ để kết luận người dùng không hợp lệ, vì họ có thể đang khôi phục sau khi mất thiết bị cũ. Chính sách cần xác định cách bổ sung bằng chứng, trì hoãn hay chuyển quy trình mà không mở một đường bỏ qua xác minh.
+Conversely, a new device is not by itself sufficient to conclude a user is illegitimate, because they may be recovering after losing their old device. Policy must specify how to request additional evidence, delay, or escalate without opening a verification bypass.
 
-## 9. Đổi đường mà không làm giảm yêu cầu bảo mật
+## 9. Switching Routes Without Weakening Security Requirements
 
-### 9.1. Đường mới phải được đánh giá lại
+### 9.1. New Routes Must Be Re-Evaluated
 
-Nếu một đường thất bại, có thể xem xét đường khác đã được phép. Trước khi khởi tạo, cần xác nhận lại:
+If one route fails, another permitted route may be considered. Before initiation, re-verify that:
 
-1. Tài khoản và mục đích vẫn là những đối tượng đã xác định.
-2. Đường thay thế còn được phép theo chính sách và trạng thái hiện hành.
-3. Bằng chứng cần thiết không bị thay bằng một lời khai thuận tiện hơn.
-4. Các token và request trước được xử lý theo quy tắc rõ ràng.
-5. Lịch sử chống lạm dụng có liên quan vẫn được giữ.
-6. Thông tin hiển thị vẫn nằm trong quyền được biết.
+1. The account and purpose remain the ones already identified.
+2. The alternative route is still permitted under current policy and state.
+3. Required evidence is not replaced by a more convenient declaration.
+4. Prior tokens and requests are handled according to explicit rules.
+5. Relevant anti-abuse history is preserved.
+6. Displayed information stays within disclosure permissions.
 
-Không tự cộng các mảnh bằng chứng yếu thành mức xác minh đủ chỉ vì người dùng đã đi qua nhiều màn hình.
+Do not aggregate weak pieces of evidence into sufficient verification simply because the user clicked through many screens.
 
-### 9.2. Tránh vòng lặp và phát hành trùng
+### 9.2. Avoid Loops and Duplicate Issuance
 
-Ví dụ một vòng lặp kém hữu ích:
+Example of an unhelpful loop:
 
 ```text
-Mất điện thoại
-    -> gửi SMS tới điện thoại đã mất
-    -> không nhận được mã
-    -> quay lại bước đầu
-    -> gửi SMS lần nữa
+Lost phone
+    -> send SMS to the lost phone
+    -> code not received
+    -> return to start
+    -> send SMS again
 ```
 
-Giao diện cần nhận biết nhu cầu đã khai báo để không lặp cùng hướng dẫn vô ích. Tuy nhiên, thông tin đó chỉ phục vụ điều hướng; không tự thu hồi số điện thoại hoặc thay kênh trên tài khoản.
+The UI should recognize declared needs so it does not repeat useless instructions. However, that information is only for navigation; it must not automatically revoke a phone number or change channels on the account.
 
-Nếu một đường đã có request còn hiệu lực, việc quay lại trang lựa chọn không nên vô tình phát hành thêm một request độc lập. Có thể tiếp tục request phù hợp hoặc tạo mới theo quy tắc, nhưng phải rõ ảnh hưởng tới mã cũ, thời hạn và ngân sách.
+If a route already has an active request, returning to the selection page should not inadvertently issue an additional independent request. You may resume the appropriate request or create a new one according to explicit rules, but effects on old codes, expirations, and budgets must be clear.
 
-### 9.3. Trạng thái có thể thay đổi sau discovery
+### 9.3. State Can Change After Discovery
 
-Một đường đã được liệt kê trước đó không phải cam kết sẽ luôn dùng được. Trong lúc người dùng đọc hướng dẫn, tài khoản có thể bị hạn chế, kênh bị thu hồi hoặc chính sách thay đổi.
+A previously listed route is not a guarantee that it will remain usable. While the user is reading instructions, the account may become restricted, a channel may be revoked, or policy may change.
 
-Vì vậy, khởi tạo và các điểm cấp quyền sau cần kiểm tra điều kiện hiện hành. Nếu không còn được phép, hướng dẫn tiếp theo phải phản ánh quyết định mới trong phạm vi được tiết lộ; không tiếp tục chỉ để giữ nguyên trải nghiệm.
+Therefore, initiation and later authorization points must check current conditions. If no longer permitted, subsequent guidance must reflect the new decision within disclosure limits; do not proceed just to preserve UI continuity.
 
-## 10. Các tình huống tìm đường khôi phục
+## 10. Route-Finding Scenarios
 
-### 10.1. Quên mật khẩu nhưng còn passkey
+### 10.1. Forgot Password but Still Have a Passkey
 
-Lan quên mật khẩu nhưng vẫn dùng được một passkey đã đăng ký. Nếu tài khoản và ứng dụng cho phép đăng nhập bằng passkey đó, hướng phù hợp có thể là đi qua đăng nhập bình thường.
+Lan forgot her password but can still use a registered passkey. If the account and application allow signing in with that passkey, the right path may be normal sign-in.
 
-Sau khi đăng nhập, việc đổi hoặc thêm mật khẩu vẫn phải theo chính sách của thao tác nhạy cảm. Thành công ở bước tìm đường không đồng nghĩa được bỏ xác thực bổ sung.
+After signing in, changing or adding a password must still follow sensitive-action policy. Succeeding at route discovery does not mean skipping step-up authentication.
 
-Điểm học ở đây là không phải mọi sự cố được gọi là “mất mật khẩu” đều cần một luồng khôi phục ngoài đăng nhập. Dùng phương tiện còn hiệu lực có thể giải quyết việc truy cập mà không tạo thêm quyền khôi phục.
+The takeaway here is that not every incident called "lost password" needs an out-of-band recovery flow. Using a still-valid factor can resolve access without granting extra recovery privileges.
 
-### 10.2. Mất điện thoại nhưng còn mã dự phòng độc lập
+### 10.2. Lost Phone but Still Have Independent Backup Codes
 
-Minh mất điện thoại có ứng dụng MFA. Minh còn mã dự phòng đã lưu riêng trước đó. Nếu chính sách chấp nhận mã này cho mục đích tương ứng, discovery có thể đưa Minh tới bước kiểm tra mã dự phòng chuyên dụng.
+Minh lost the phone with his MFA app. Minh still has backup codes saved separately beforehand. If policy accepts those codes for the corresponding purpose, discovery can route Minh to a dedicated backup-code verification step.
 
-Minh chưa được xác minh chỉ vì chọn “Tôi còn mã”. Bước tiếp theo phải kiểm tra mã đúng tài khoản, còn hiệu lực, chưa dùng, nằm trong ngân sách thử và đủ cho quyền đang yêu cầu.
+Minh is not verified just by selecting "I have a code." The next step must check that the code belongs to the account, is valid, unused, within attempt budgets, and sufficient for the requested privilege.
 
-Nếu mã được chấp nhận, phạm vi tiếp tục phụ thuộc chính sách: có thể là một bước đăng nhập hoặc một quyền hẹp để thiết lập phương tiện mới. Không mặc định mọi mã dự phòng đều cho cùng quyền trong mọi sản phẩm.
+If the code is accepted, the continuation scope depends on policy: it might be a sign-in step or a narrow privilege to set up a new factor. Do not assume all backup codes grant the same authority across every product.
 
-### 10.3. Tài khoản do tổ chức quản lý
+### 10.3. Organization-Managed Account
 
-Phương dùng tài khoản công việc với danh tính do tổ chức quản lý. Ứng dụng không cung cấp một đường đặt mật khẩu cục bộ cho loại tài khoản này.
+Phuong uses a work account with an organization-managed identity. The application does not offer a local password-reset route for this account type.
 
-Discovery hướng Phương tới quy trình của tổ chức trong ngữ cảnh phù hợp, thay vì tạo một cách đăng nhập mới. Nếu tổ chức đã vô hiệu hóa tài khoản, việc còn kiểm soát email không tự cho phép bỏ quyết định đó.
+Discovery directs Phuong to the organization's process in the appropriate context, rather than creating a new sign-in method. If the organization has disabled the account, still controlling an email address does not automatically override that decision.
 
-Một đích chuyển tiếp hợp lệ và một hướng dẫn rõ ràng giúp người dùng tìm đúng nơi chịu trách nhiệm, nhưng không tự chứng minh họ đủ điều kiện được tổ chức khôi phục.
+A valid redirect destination and clear instructions help users reach the responsible authority, but do not by themselves prove they are eligible for organizational recovery.
 
-### 10.4. Không còn mọi phương tiện thông thường
+### 10.4. No Normal Factors Remain
 
-Huy không còn mật khẩu, thiết bị MFA, passkey hay kênh khôi phục sử dụng được. Sản phẩm cần xem có một quy trình chứng minh khác được thiết kế cho loại tài khoản đó hay không.
+Huy no longer has a usable password, MFA device, passkey, or recovery channel. The product needs to check whether an alternative verification process is designed for that account type.
 
-Một quy trình thủ công, nếu có, phải xác lập liên hệ đáng tin cậy giữa người yêu cầu và đúng tài khoản. Biết tên, ảnh đại diện hoặc thông tin công khai không tự đủ. Việc gửi một giấy tờ bất kỳ cũng không tự chứng minh quyền với một tài khoản, nhất là khi dịch vụ chưa từng gắn tài khoản với danh tính đó.
+A manual process, if one exists, must establish a reliable link between the requester and the exact account. Knowing a name, profile picture, or public details is not sufficient on its own. Submitting an arbitrary identity document also does not automatically prove rights to an account, especially when the service never bound the account to that identity.
 
-Nếu không có bằng chứng được chấp nhận hoặc không có quy trình hỗ trợ, cần nói rõ giới hạn trong ngữ cảnh được phép. Không tự đổi sang câu hỏi dễ đoán hay yêu cầu người dùng nhập một email mới để nhận quyền.
+If no acceptable evidence exists or no supported process is available, clearly state the limitation within permitted context. Do not switch to guessable questions or ask the user to enter a new email to receive privileges.
 
-## 11. Khi chưa tìm được đường phù hợp
+## 11. When No Suitable Route Is Found
 
-Cần phân loại nội bộ trước khi chọn thông điệp:
+Classify internally before choosing a message:
 
-| Nguyên nhân | Ý nghĩa | Hướng xử lý có thể phù hợp |
+| Cause | Meaning | Potentially Appropriate Direction |
 | --- | --- | --- |
-| Chưa đủ ngữ cảnh | Chưa biết mục đích hoặc chưa xác định chủ thể phù hợp | Hỏi thông tin định hướng tối thiểu |
-| Không còn phương tiện đã chọn | Đường hiện tại không thực hiện được | Xem đường thay thế được phép |
-| Có hạn chế tạm thời | Chưa được khởi tạo lúc này | Nêu điều kiện chờ trong phạm vi được phép |
-| Tài khoản hoặc thao tác không đủ điều kiện | Chính sách ngăn đường đang yêu cầu | Không né bằng đường khác ngoài thẩm quyền |
-| Dữ liệu có thẩm quyền chưa đọc được | Chưa xác định được đường hợp lệ | Xử lý lỗi, đánh giá lại, không hạ yêu cầu |
-| Không có đường được hỗ trợ | Sản phẩm chưa có quy trình phù hợp | Nêu giới hạn và hướng trợ giúp thực sự tồn tại |
+| Insufficient context | Purpose unknown or subject not appropriately identified | Ask for minimal routing information |
+| Selected factor unavailable | Current route cannot be executed | Check permitted alternative routes |
+| Temporary restriction | Cannot be initiated at this time | State wait condition within permitted disclosure |
+| Account or operation ineligible | Policy forbids the requested route | Do not bypass using an unauthorized route |
+| Authoritative data unreadable | Valid route cannot be determined | Handle error, re-evaluate, do not lower requirements |
+| No supported route | Product has no suitable workflow | State limitations and help paths that actually exist |
 
-Không gộp lỗi dịch vụ thành “Bạn không có quyền khôi phục” hoặc nói “Không có tài khoản” khi chỉ chưa xác định được. Đồng thời, không hứa hỗ trợ chắc chắn lấy lại tài khoản nếu quy trình không có khả năng chứng minh quyền.
+Do not lump service errors into "You are not allowed to recover" or say "No account exists" when the subject simply could not be determined. Likewise, do not promise guaranteed support recovery if the workflow cannot prove ownership.
 
-Nếu tạo tài khoản mới là một lựa chọn được phép, cần tách quan hệ tài khoản mới với tài khoản cũ. Đăng ký lại không được tự kế thừa dữ liệu, vai trò hay token của tài khoản cũ chỉ vì dùng cùng thông tin liên hệ.
+If creating a new account is a permitted option, keep the new account separate from the old account. Re-registering must not automatically inherit data, roles, or tokens from the old account merely because the same contact info was used.
 
-## 12. Quan sát kết quả khám phá và điều kiện bàn giao
+## 12. Observing Discovery Outcomes and Handoff Conditions
 
-### 12.1. Theo dõi việc tìm đường riêng với việc khôi phục thành công
+### 12.1. Track Route Discovery Separately from Successful Recovery
 
-Những sự kiện khác nhau có thể gồm:
+Distinct events may include:
 
-- Mở hướng dẫn.
-- Chọn vấn đề đang gặp.
-- Chọn hoặc đổi đường.
-- Khởi tạo đường được phép.
-- Không tìm được đường phù hợp.
-- Bắt đầu và hoàn tất xác minh.
-- Hoàn tất thay phương tiện hoặc đăng nhập.
+- Guidance opened.
+- Issue encountered selected.
+- Route selected or switched.
+- Permitted route initiated.
+- No suitable route found.
+- Verification started and completed.
+- Factor replacement or sign-in completed.
 
-Tỷ lệ chọn được một đường không phải tỷ lệ khôi phục thành công. Một đường có thể được chọn nhiều nhưng thường dừng vì yêu cầu đúng phương tiện đã mất; đó là dấu hiệu cần xem lại điều hướng hoặc khả năng hỗ trợ.
+The rate of selecting a route is not the rate of successful recovery. A route may be selected frequently yet stall because it requires the exact lost factor; that indicates routing logic or support options need review.
 
-Theo dõi thêm vòng lặp, số lần đổi đường, thời gian tới bước có ích, lý do không tiếp tục và lưu lượng phát hành mã. Phân tích cần bảo vệ dữ liệu tài khoản, không ghi OTP, token, mã dự phòng hay các định danh không cần thiết.
+Also track loops, route-switch counts, time to useful step, drop-off reasons, and code issuance volume. Analytics must protect account data and must not log OTPs, tokens, backup codes, or unnecessary identifiers.
 
-### 12.2. Bàn giao sang bước tiếp theo với ràng buộc rõ
+### 12.2. Hand Off to the Next Step with Explicit Constraints
 
-Khi discovery kết thúc bằng việc khởi tạo một đường, bước tiếp theo cần nhận được ngữ cảnh có thẩm quyền về tài khoản, mục đích, đường đã chọn, chính sách, thời hạn và ngân sách liên quan. Không nhận một cờ `discovery_passed=true` như bằng chứng cho phép khôi phục.
+When discovery concludes by initiating a route, the next step must receive authoritative context regarding the account, purpose, chosen route, policy, expiration, and associated budget. Never accept a flag like `discovery_passed=true` as proof authorizing recovery.
 
-Các thuộc tính cần giữ trong đặc tả gồm:
+Properties to preserve in the specification include:
 
-| Tình huống | Thuộc tính cần bảo đảm |
+| Scenario | Property to Guarantee |
 | --- | --- |
-| Còn phương tiện đăng nhập hợp lệ | Có thể được hướng tới đăng nhập mà không mở quyền khôi phục không cần thiết |
-| Người chỉ biết email chọn một đường | Chưa được cấp quyền hoặc tiết lộ phương tiện riêng ngoài phạm vi được biết |
-| Client sửa route ID hoặc mục đích | Backend kiểm tra phạm vi và điều kiện hiện hành |
-| Người yêu cầu nhập email mới để nhận mã | Không dùng làm đích khôi phục cho tài khoản cũ khi chưa có thẩm quyền |
-| Đổi đường hoặc tạo lại ngữ cảnh | Không đặt lại vô hạn ngân sách hoặc hạ yêu cầu bằng chứng |
-| Tải trang hay mở liên kết xem trước | Không tự thay phương tiện, tiêu thụ bí mật hoặc gửi mã ngoài ý định được kiểm soát |
-| Cấu hình tổ chức chi phối tài khoản | Định tuyến đúng nguồn có thẩm quyền, không tạo đường cục bộ ngoài chính sách |
-| Chính sách hoặc trạng thái đổi sau khi liệt kê đường | Đánh giá lại trước khi phát hành và cấp quyền |
-| Không có dữ liệu đủ để chọn đường | Không coi lỗi là bằng chứng cho phép dùng một đường yếu hơn |
-| Không còn đường phù hợp | Nêu giới hạn thật và không hứa khôi phục vô điều kiện |
+| Valid sign-in method still available | Can be directed to sign in without opening unnecessary recovery privileges |
+| Caller who only knows email selects a route | No privilege granted and no private factors disclosed beyond permitted scope |
+| Client tampers with route ID or purpose | Backend validates scope and current preconditions |
+| Requester enters a new email to receive codes | Not used as recovery destination for the old account without authority |
+| Route switching or context recreation | Does not infinitely reset budgets or lower evidence requirements |
+| Page load or link preview opened | Does not alter factors, consume secrets, or send codes outside controlled intent |
+| Organization configuration governs account | Routes to the authoritative source; does not create out-of-policy local routes |
+| Policy or state changes after listing routes | Re-evaluates before issuance and privilege grant |
+| Insufficient data to select a route | Does not treat errors as justification to allow a weaker route |
+| No suitable route remains | States real limitations and does not promise unconditional recovery |
 
-Tìm được đường khôi phục có nghĩa người dùng đã được dẫn tới một quy trình phù hợp để tiếp tục chứng minh quyền. Việc xác minh danh tính, cấp quyền hẹp, thay phương tiện và kiểm soát session vẫn phải được thực hiện theo các điều kiện của chính quy trình đó.
+Finding a recovery route means the user has been guided into an appropriate workflow to proceed with proving ownership. Identity verification, narrow privilege grants, factor replacement, and session control must still be enforced according to the rules of that workflow.

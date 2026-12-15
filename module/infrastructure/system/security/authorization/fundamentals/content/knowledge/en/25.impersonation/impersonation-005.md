@@ -1,285 +1,285 @@
-# Impersonation banner: cảnh báo trực quan khi truy cập thay mặt người dùng
+# Impersonation Banner: Visual Warning When Accessing on Behalf of a User
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi nhân viên hỗ trợ truy cập hệ thống **dưới ngữ cảnh của một tài khoản khác** để tái hiện lỗi, họ rất dễ quên rằng thao tác hiện tại không diễn ra trong phiên làm việc thông thường. Hậu quả có thể là trả lời sai danh tính, sửa nhầm dữ liệu, gửi thông báo thay người dùng hoặc thực hiện hành động nhạy cảm ngoài phạm vi hỗ trợ.
+When support staff access a system **under another account's context** to reproduce a bug, it is very easy to forget that the current operation is not taking place in a normal working session. Consequences can include replying under the wrong identity, modifying data by mistake, sending notifications on the user's behalf, or performing sensitive actions beyond support scope.
 
-**Impersonation banner** là thành phần giao diện **nêu rõ và liên tục** rằng người vận hành đang ở **chế độ truy cập thay mặt người khác** (*impersonation mode*), cho biết đối tượng đang được đại diện và cung cấp cách **kết thúc chế độ này**. Nó phải nhất quán với **trạng thái phiên được server xác minh**, không biến thành một nhãn do client tự bật/tắt.
+An **impersonation banner** is a UI component that **clearly and continuously states** that the operator is in **impersonation mode**, indicates which subject is being represented, and provides a way to **end this mode**. It must remain consistent with the **server-verified session state**, rather than turning into a label toggled on and off by the client.
 
-Bài thuộc chương **Impersonation** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Trọng tâm của module là phân quyền theo **subject–action–resource–context**, phân biệt authentication với authorization, thực hành RBAC, ABAC, quyền cấp đối tượng/tenant, thực thi server-side, kiểm toán và kiểm thử truy cập. Banner là một **kiểm soát nhận biết ngữ cảnh** hỗ trợ những cơ chế đó, **không thay thế** chúng.
+This lesson belongs to the **Impersonation** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The module's focus is authorization based on **subject–action–resource–context**, distinguishing authentication from authorization, practicing RBAC, ABAC, object/tenant-level permissions, server-side enforcement, auditing, and access testing. A banner is a **context-awareness control** that supports those mechanisms, **not a replacement** for them.
 
-Sau khi học, bạn có thể:
+After studying, you will be able to:
 
-1. Giải thích **mục đích, giới hạn bảo mật và nội dung bắt buộc** của impersonation banner.
-2. Phân biệt **actual operator**, **represented user**, **effective authorization context** và **workload**, tránh nhầm danh tính trong UI.
-3. Thiết kế banner **luôn nhận thấy được, có thể truy cập bằng bàn phím/screen reader, phù hợp mobile**, không chỉ dựa vào màu.
-4. Đồng bộ banner với **lifecycle phiên**: bắt đầu, đang hoạt động, hết hạn, kết thúc, lỗi xác minh và chuyển trang/tab.
-5. Thiết kế **session-context API** từ server cùng ví dụ React/TypeScript và CSS để hiển thị banner an toàn.
-6. Tách thao tác **End impersonation** khỏi logout, bảo vệ CSRF, invalidation, session rotation và chống dùng lại lịch sử.
-7. Xây dựng **ma trận kiểm thử** chức năng, accessibility, cross-tab, UI spoofing, stale state, tenant, audit và no-side-effect.
+1. Explain the **purpose, security boundaries, and mandatory contents** of an impersonation banner.
+2. Distinguish **actual operator**, **represented user**, **effective authorization context**, and **workload**, avoiding identity confusion in the UI.
+3. Design a banner that is **consistently noticeable, accessible by keyboard/screen reader, and mobile-friendly**, not relying on color alone.
+4. Synchronize the banner with **session lifecycle**: start, active, expired, ending, verification failure, and page/tab switches.
+5. Design a server **session-context API** along with React/TypeScript and CSS examples to display the banner safely.
+6. Separate **End impersonation** from logout, protect CSRF, handle invalidation, session rotation, and prevent history reuse.
+7. Build a **test matrix** covering functionality, accessibility, cross-tab behavior, UI spoofing, stale state, tenants, auditing, and no-side-effects.
 
-## 1. Impersonation banner giải quyết vấn đề gì?
+## 1. What Problem Does an Impersonation Banner Solve?
 
-Hãy xét ứng dụng đào tạo nhiều tenant:
+Consider a multi-tenant training application:
 
 ```text
-Operator: nhân viên hỗ trợ Hoa, có quyền support:impersonate giới hạn
-Target:  học viên An, thuộc tenant-A
-Case:    ticket SUPPORT-217 về lỗi hiển thị khóa học
-Mode:    support đang xem ứng dụng dưới ngữ cảnh An
+Operator: support agent Hoa, with limited support:impersonate permission
+Target:   student An, belonging to tenant-A
+Case:     ticket SUPPORT-217 about a course display bug
+Mode:     support viewing the app under An's context
 ```
 
-Nếu toàn bộ giao diện trông hệt phiên đăng nhập thông thường của An, Hoa có thể:
+If the entire UI looks identical to An's regular login session, Hoa might:
 
-- Quên mình đang thao tác thay người khác, rồi thay đổi dữ liệu học tập.
-- Gửi tin nhắn hoặc thực hiện chức năng mà mình không được ủy quyền trong chế độ hỗ trợ.
-- Nhầm sang một tab khác vẫn ở phiên impersonation.
-- Sao chép ảnh chụp màn hình mà không nhận ra đang chứa dữ liệu của An.
-- Không biết cách kết thúc chế độ, để phiên hỗ trợ tồn tại quá lâu.
-- Nhìn một avatar/tên An trên thanh điều hướng và tưởng mình đã đăng nhập bình thường thành An.
+- Forget she is acting on someone else's behalf and alter learning data.
+- Send messages or run functions she is not authorized to perform in support mode.
+- Switch to another tab that is still in an impersonation session.
+- Copy screenshots without realizing they contain An's data.
+- Not know how to exit the mode, leaving the support session open too long.
+- See An's avatar/name in the navbar and think she logged in normally as An.
 
-Banner giúp **nhận biết liên tục**: người vận hành được nhắc rằng đây là **chế độ đặc biệt, có thời hạn và phạm vi**.
+The banner provides **continuous awareness**: the operator is reminded that this is a **special, time-bound, and scoped mode**.
 
-### Ví dụ minh họa
+### Illustrative Example
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
-│ CHẾ ĐỘ TRUY CẬP THAY MẶT NGƯỜI DÙNG                                 │
-│ Bạn (nhân viên hỗ trợ Hoa) đang xem dưới ngữ cảnh tài khoản An       │
-│ Case SUPPORT-217 · Tenant A · Hết hạn 15:30                         │
-│                                          [Kết thúc chế độ hỗ trợ]     │
+│ USER IMPERSONATION MODE                                              │
+│ You (support agent Hoa) are viewing under account An's context       │
+│ Case SUPPORT-217 · Tenant A · Expires 15:30                          │
+│                                                  [End support mode]  │
 ├──────────────────────────────────────────────────────────────────────┤
-│              Nội dung ứng dụng đang được xem                         │
+│                 Application content being viewed                     │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-Đây là **ví dụ copy và bố cục**, không phải một UI được render thực tế. Cách hiển thị tên/ID và case ID phải tuân thủ chính sách riêng tư.
+This is an **example of copy and layout**, not an actually rendered UI. How names/IDs and case IDs are displayed must comply with privacy policy.
 
-### Banner là kiểm soát nhận biết, không phải ranh giới authorization
+### The Banner Is an Awareness Control, Not an Authorization Boundary
 
-Một banner xuất hiện **không chứng minh** request đã được cấp quyền đúng. Một banner bị ẩn **không được làm mất/đổi** quyền thực tế trên server. Ranh giới bảo mật là **session và authorization server-side**; banner giúp người vận hành hiểu mình đang ở ngữ cảnh nào và thực hiện việc kết thúc phiên.
+A visible banner **does not prove** requests were properly authorized. A hidden banner **must not remove/alter** actual permissions on the server. The security boundary is the **server-side session and authorization**; the banner helps the operator understand which context they are in and initiate ending the session.
 
-## 2. Phân biệt operator, represented user và effective context
+## 2. Distinguishing Operator, Represented User, and Effective Context
 
-Trong impersonation, ít nhất phải phân biệt hai identity:
+In impersonation, at least two identities must be distinguished:
 
-| Khái niệm | Ví dụ | Phải dùng vào việc gì? |
+| Concept | Example | What Must It Be Used For? |
 | --- | --- | --- |
-| **Actual operator / actor** | Hoa, nhân viên hỗ trợ | Xác thực, kiểm tra `support:impersonate`, audit trách nhiệm |
-| **Represented user / target** | An, học viên | Ngữ cảnh giao diện và dữ liệu được truy cập |
-| **Support impersonation session** | `imp-217-01` | Phiên đặc quyền có scope, TTL, case và revocation |
-| **Target tenant** | tenant-A | Giới hạn dữ liệu/authorization theo tổ chức |
-| **Workload identity** | support-api hoặc worker | Danh tính kỹ thuật, không thay actual operator |
-| **Effective permission** | Theo policy hỗ trợ và target/resource | Không mặc định bằng tất cả quyền của An hoặc Hoa |
+| **Actual operator / actor** | Hoa, support agent | Authentication, checking `support:impersonate`, accountability auditing |
+| **Represented user / target** | An, student | UI context and accessed data |
+| **Support impersonation session** | `imp-217-01` | Privileged session with scope, TTL, case, and revocation |
+| **Target tenant** | tenant-A | Organizational data/authorization boundary |
+| **Workload identity** | support-api or worker | Technical identity, does not replace actual operator |
+| **Effective permission** | Per support and target/resource policy | Does not default to all of An's or Hoa's permissions |
 
-Banner nên dùng từ ngữ giúp tránh nhầm lẫn:
+The banner should use wording that prevents confusion:
 
-> **Bạn (Hoa) đang truy cập thay mặt tài khoản An.**
+> **You (Hoa) are accessing on behalf of account An.**
 
-Không nên chỉ hiển thị:
+Do not display only:
 
-> **Đã đăng nhập: An**
+> **Logged in as: An**
 
-vì câu này có thể làm mất thông tin rằng **Hoa vẫn là actor thật**.
+because that phrasing omits the fact that **Hoa is still the real actor**.
 
-### Impersonation khác delegation
+### Impersonation Differs from Delegation
 
-- **Delegation:** An chủ động trao một tập hành động có giới hạn cho Bình; Bình vẫn hành động bằng danh tính Bình.
-- **Impersonation:** Hoa được quyền vào một chế độ đặc biệt để **trải nghiệm hoặc thao tác dưới ngữ cảnh An** theo policy hỗ trợ, với audit phân biệt Hoa và An.
+- **Delegation:** An proactively grants a limited set of actions to Binh; Binh still acts under Binh's own identity.
+- **Impersonation:** Hoa is authorized to enter a special mode to **experience or operate under An's context** per support policy, with audits distinguishing Hoa and An.
 
-Cả hai cần nguồn quyền, phạm vi, thời hạn và actor thật, nhưng **không dùng banner impersonation để thay thế policy delegation**. Nếu ứng dụng có cả hai chế độ, UI phải gắn nhãn chính xác, không gọi mọi hoạt động thay mặt là “đã đăng nhập thành người dùng”.
+Both require a source of authority, scope, duration, and real actor, but **do not use an impersonation banner to replace delegation policy**. If the app supports both modes, the UI must label them accurately rather than calling every on-behalf-of activity "logged in as user".
 
-## 3. Banner phải truyền đạt những gì?
+## 3. What Must the Banner Communicate?
 
-Một banner tốt trả lời ngay những câu hỏi:
+A good banner immediately answers these questions:
 
-1. **Tôi đang ở chế độ gì?** — Truy cập thay mặt người dùng/hỗ trợ.
-2. **Ai thực sự đang thao tác?** — Operator đã xác thực.
-3. **Đang xem dưới danh tính của ai?** — Target user.
-4. **Phạm vi nào đang áp dụng?** — Tenant/case hoặc quyền hỗ trợ khi phù hợp.
-5. **Khi nào chế độ kết thúc?** — Thời điểm hết hạn hoặc trạng thái phiên.
-6. **Làm sao thoát?** — Nút kết thúc dễ thấy, không nhầm logout.
+1. **What mode am I in?** — Accessing on behalf of a user / support mode.
+2. **Who is actually acting?** — Authenticated operator.
+3. **Whose identity am I viewing under?** — Target user.
+4. **What scope applies?** — Tenant/case or support permissions when appropriate.
+5. **When does the mode end?** — Expiration timestamp or session status.
+6. **How do I exit?** — Visible end button, not confused with logout.
 
-| Thông tin | Cần thiết? | Nguyên tắc |
+| Information | Necessary? | Principle |
 | --- | --- | --- |
-| Nhãn chế độ impersonation | **Bắt buộc theo mẫu UX này** | Có chữ rõ, không chỉ icon/màu |
-| Target user | Rất quan trọng | Dùng nhãn đủ phân biệt, hạn chế PII |
-| Actual operator | Rất hữu ích | Tránh che giấu người thực hiện |
-| Nút kết thúc | Thiết yếu | Thao tác thực, có trạng thái thành công/thất bại |
-| Tenant/workspace | Khi đa tenant | Chỉ hiển thị giá trị đã xác minh |
-| Case/ticket | Khi policy hỗ trợ có case | Đừng lộ dữ liệu nhạy cảm trong case |
-| Thời gian hết hạn | Hữu ích | Server là nguồn thời hạn |
-| Quyền hạn bị chặn | Tùy nhu cầu | Mô tả đúng policy, không hứa quyền không tồn tại |
-| Session/trace ID | Không cần cho người dùng thường | Có thể đặt trong phần chi tiết hỗ trợ |
+| Impersonation mode label | **Mandatory under this UX pattern** | Clear text, not icon/color alone |
+| Target user | Very important | Use a distinguishable label, limit PII |
+| Actual operator | Very helpful | Avoid hiding who is acting |
+| End button | Essential | Real operation with success/failure states |
+| Tenant/workspace | When multi-tenant | Show only verified values |
+| Case/ticket | When support policy uses cases | Avoid exposing sensitive case details |
+| Expiration time | Helpful | Server is source of expiration |
+| Restricted permissions | As needed | Describe policy accurately, don't promise nonexistent rights |
+| Session/trace ID | Unnecessary for general display | Can be placed in a support details section |
 
-### Không đưa secrets vào banner
+### Never Put Secrets in the Banner
 
-Không hiển thị access token, refresh token, session cookie, secret nội bộ hoặc signed URL. Nếu cần trace ID cho support, hãy dùng ID không thể tự dùng làm credential và phù hợp chính sách log/visibility.
+Do not display access tokens, refresh tokens, session cookies, internal secrets, or signed URLs. If a trace ID is needed for support, use an ID that cannot itself act as a credential and complies with logging/visibility policies.
 
-### Target label và quyền riêng tư
+### Target Labels and Privacy
 
-Tên đầy đủ hoặc email có thể chứa dữ liệu cá nhân. Trong môi trường nhạy cảm, banner có thể hiển thị:
+Full names or emails can contain personal data. In sensitive environments, the banner can display:
 
 ```text
-Đang truy cập thay mặt: Tài khoản học viên #4721
-Tenant: Trường A
+Accessing on behalf of: Student Account #4721
+Tenant: School A
 Case: SUPPORT-217
 ```
 
-Nếu người vận hành cần đối chiếu tên/email, chỉ hiển thị mức dữ liệu đủ cho tác vụ được phép; không dùng banner như kênh vô tình tiết lộ PII trong ảnh chụp hoặc màn hình công cộng.
+If the operator needs to cross-check name/email, display only the level of data needed for the permitted task; do not turn the banner into an accidental PII leak in screenshots or public screens.
 
-## 4. Vị trí và mức độ nhận biết của banner
+## 4. Banner Placement and Prominence
 
-Banner nên **đáng chú ý, ổn định, dễ đọc và khó bị bỏ lỡ** khi di chuyển trong ứng dụng.
+The banner should be **noticeable, stable, readable, and hard to miss** while navigating the application.
 
-### Bố cục khuyến nghị
+### Recommended Layout
 
 ```text
 ┌───────────────────────────────────────────────────────────────────┐
-│ Header ứng dụng / navigation chính                                │
+│ Application header / primary navigation                           │
 ├───────────────────────────────────────────────────────────────────┤
-│ ! CHẾ ĐỘ TRUY CẬP THAY MẶT NGƯỜI DÙNG                              │
-│ Hoa đang xem dưới ngữ cảnh An · Tenant A · Kết thúc lúc 15:30      │
-│                                    [Kết thúc chế độ]               │
+│ ! USER IMPERSONATION MODE                                         │
+│ Hoa is viewing under An's context · Tenant A · Ends at 15:30      │
+│                                                    [End mode]     │
 ├───────────────────────────────────────────────────────────────────┤
-│ Nội dung trang                                                     │
+│ Page content                                                      │
 │ ...                                                               │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
-Có thể đặt banner ngay trên nội dung hoặc cố định ở cạnh trên của viewport, tùy ứng dụng. **Không có một vị trí CSS duy nhất đúng cho mọi bố cục**, nhưng cần đảm bảo:
+The banner can sit directly above content or stick to the top edge of the viewport, depending on the app. **No single CSS positioning works for every layout**, but ensure:
 
-- Banner xuất hiện trên tất cả **view hỗ trợ impersonation**.
-- Không bị header sticky, dialog, snackbar hoặc thanh điều hướng che khuất.
-- Không chặn đường đến nút kết thúc trên mobile.
-- Không làm nội dung quan trọng bị đặt dưới phần tử fixed mà người dùng không cuộn tới được.
-- Khi mở dialog hoặc full-screen flow, vẫn có tín hiệu chế độ impersonation tương đương.
-- Không chỉ hiển thị trên trang “bắt đầu impersonation”, rồi biến mất sau route change.
+- The banner appears on all **impersonation-supported views**.
+- It is not covered by sticky headers, dialogs, snackbars, or navigation bars.
+- It does not block access to the end button on mobile.
+- It does not trap important content beneath a fixed element that users cannot scroll past.
+- When opening dialogs or full-screen flows, an equivalent impersonation mode indicator remains visible.
+- It does not appear only on the "start impersonation" page and vanish after a route change.
 
-### Không dùng một icon nhỏ thay cho banner
+### Do Not Use a Small Icon Instead of a Banner
 
-Một icon hình mặt nạ ở góc header dễ bị bỏ qua; người vận hành có thể không hiểu ý nghĩa. Cần **dòng chữ rõ và luôn tồn tại** trong toàn bộ phiên.
+A tiny mask icon in the header corner is easily overlooked; operators may miss what it means. **Clear, persistent text** is needed throughout the entire session.
 
-**Kết luận về thiết kế:** banner không phải thông báo toast tự biến mất sau vài giây. Toast có thể báo “Đã bắt đầu chế độ hỗ trợ”, nhưng banner mới là tín hiệu liên tục.
+**Design conclusion:** a banner is not a toast notification that auto-dismisses after a few seconds. A toast can announce "Support mode started", but the banner provides the continuous signal.
 
-## 5. Nội dung hiển thị: copy an toàn và không nhập nhằng
+## 5. Display Copy: Safe and Unambiguous Text
 
-Một số lựa chọn:
+Several options:
 
-| Tình huống | Copy rõ ràng |
+| Situation | Clear Copy |
 | --- | --- |
-| Phiên đang hoạt động | **Chế độ truy cập thay mặt người dùng.** Bạn đang xem dưới ngữ cảnh tài khoản An. |
-| Có thông tin operator | **Hoa (hỗ trợ) đang truy cập thay mặt An.** |
-| Có hạn giờ | **Phiên hỗ trợ kết thúc lúc 15:30.** |
-| Không thể xác minh phiên | **Không thể xác minh trạng thái chế độ hỗ trợ. Tạm dừng thao tác và thử lại.** |
-| Phiên hết hạn | **Phiên truy cập thay mặt đã hết hạn.** Trở lại trang hỗ trợ. |
-| Đang kết thúc | **Đang kết thúc chế độ truy cập thay mặt...** |
-| Kết thúc thành công | **Đã kết thúc chế độ truy cập thay mặt.** Bạn đã trở về phiên hỗ trợ của mình. |
+| Active session | **User impersonation mode.** You are viewing under account An's context. |
+| With operator info | **Hoa (support) is accessing on behalf of An.** |
+| Time-limited | **Support session ends at 15:30.** |
+| Cannot verify session | **Cannot verify support mode status. Pause operations and retry.** |
+| Session expired | **Impersonation session has expired.** Return to support portal. |
+| Ending | **Ending impersonation mode...** |
+| Ended successfully | **Impersonation mode ended.** You have returned to your support session. |
 
-### Những copy nên tránh
+### Copy to Avoid
 
-- “Xin chào An!” **một mình** mà không nói operator đang impersonating.
-- “Đăng nhập thành công với An” nếu thực tế hệ thống chỉ chuyển effective context.
-- “Bạn có toàn quyền như An” nếu scope hỗ trợ có giới hạn.
-- “Ẩn cảnh báo” với nút close cho toàn phiên, khiến operator quên trạng thái.
-- “Thoát tài khoản” nếu thao tác chỉ dừng impersonation.
-- “Phiên đã kết thúc” **ngay khi bấm** trước khi server xác nhận.
+- "Hello An!" **alone** without indicating the operator is impersonating.
+- "Successfully signed in as An" when the system actually only switched effective context.
+- "You have full permissions as An" when support scope is restricted.
+- "Dismiss warning" with a session-wide close button, causing the operator to forget the state.
+- "Sign out of account" when the action only stops impersonation.
+- "Session ended" **immediately on click** before server confirmation.
 
-### Khi màn hình quá nhỏ
+### On Very Small Screens
 
-Có thể rút gọn:
+Can be condensed:
 
 ```text
-[!] ĐANG TRUY CẬP THAY MẶT AN
+[!] IMPERSONATING AN
     Hoa · Tenant A
-    [Kết thúc]
+    [End]
 ```
 
-Nội dung phải giữ **nhãn chế độ + target + nút kết thúc**; thông tin phụ như case hoặc thời điểm có thể chuyển thành dòng thứ hai hoặc vùng “Chi tiết”.
+Content must retain **mode label + target + end button**; secondary details like case or timestamp can move to a second line or a "Details" area.
 
-## 6. Thị giác và khả năng truy cập (accessibility)
+## 6. Visual Design and Accessibility
 
-**Dựa vào màu sắc đơn thuần là không đủ.** Người dùng gặp khó khăn về phân biệt màu, dùng màn hình tương phản thấp hoặc screen reader vẫn phải hiểu đang ở chế độ đặc biệt.
+**Color alone is insufficient.** Users with color vision deficiency, low-contrast displays, or screen readers must still understand they are in a special mode.
 
-### Các nguyên tắc
+### Principles
 
-1. Có **text label** cho trạng thái impersonation.
-2. Dùng icon cảnh báo như tín hiệu bổ sung, không phải thông tin duy nhất.
-3. Kiểm tra **độ tương phản văn bản/nền**, gồm hover, focus, disabled.
-4. Nút kết thúc có tên accessible rõ nghĩa, kích thước click/touch phù hợp.
-5. Có **focus indicator** khi dùng bàn phím.
-6. Banner không chiếm focus vô cớ ở mọi lần render.
-7. Khi **chuyển vào/ra chế độ**, thông báo thay đổi qua live region phù hợp.
-8. Tránh thông báo live region lặp vô hạn mỗi lần dữ liệu timer thay đổi.
-9. Hỗ trợ tăng cỡ chữ/zoom và mobile reflow.
-10. Không dùng animation nhấp nháy; tôn trọng reduced motion.
+1. Include a **text label** for impersonation state.
+2. Use warning icons as supplementary cues, not the sole indicator.
+3. Verify **text/background contrast**, including hover, focus, and disabled states.
+4. The end button has a clear accessible name and adequate click/touch target size.
+5. Provide a visible **focus indicator** for keyboard navigation.
+6. The banner does not steal focus unnecessarily on every render.
+7. When **entering/exiting mode**, announce the transition via an appropriate live region.
+8. Avoid repeating live-region announcements endlessly every timer tick.
+9. Support text scaling/zoom and mobile reflow.
+10. Avoid flashing animations; respect reduced motion.
 
-### Vai trò ARIA
+### ARIA Roles
 
-Một khu vực banner có thể dùng:
+A banner region can use:
 
 ```html
 <section
   role="status"
-  aria-label="Trạng thái truy cập thay mặt người dùng"
+  aria-label="User impersonation status"
 >
-  <strong>Chế độ truy cập thay mặt người dùng</strong>
-  <p>Hoa đang xem dưới ngữ cảnh tài khoản An.</p>
+  <strong>User impersonation mode</strong>
+  <p>Hoa is viewing under account An's context.</p>
   <button type="button">
-    Kết thúc chế độ truy cập thay mặt
+    End user impersonation mode
   </button>
 </section>
 ```
 
-`role="status"` thường mang ngữ nghĩa thông báo **polite**. Nếu trạng thái có rủi ro khẩn cấp (ví dụ phát hiện session không thể xác minh), có thể sử dụng một thông báo lỗi có mức ưu tiên phù hợp **mà không lạm dụng** `role="alert"` cho mọi update.
+`role="status"` typically provides **polite** live announcements. If an urgent error occurs (e.g., session cannot be verified), an appropriately prioritized error notification can be used **without abusing** `role="alert"` for every update.
 
-Không nên tự động focus banner ở **mỗi route change**, vì phá luồng đọc của người dùng dùng bàn phím. Khi vừa bắt đầu chế độ, có thể đưa focus tới heading trạng thái hoặc xác nhận thay đổi nếu quy trình UX yêu cầu, nhưng cần test với screen reader thật.
+Do not auto-focus the banner on **every route change**, as it disrupts keyboard users' reading flow. When first entering mode, moving focus to the status heading or confirmation can work if UX flows call for it, but test with real screen readers.
 
-## 7. Banner không được là cơ chế cấp hoặc thu hồi quyền
+## 7. The Banner Must Not Grant or Revoke Permissions
 
-Một ví dụ sai:
+A flawed example:
 
 ```ts
-// SAI: frontend dùng banner làm nguồn thẩm quyền.
+// WRONG: frontend uses the banner as a source of authority.
 const canEditUserData = uiState.isImpersonating;
 
-// SAI: người dùng có thể ẩn banner mà server ngầm coi đã kết thúc.
+// WRONG: user can hide the banner and the server implicitly treats it as ended.
 function closeBanner() {
   localStorage.setItem("impersonation", "false");
 }
 ```
 
-Client-side state chỉ nên giúp **hiển thị**. Server phải:
+Client-side state should only drive **display**. The server must:
 
-- Xác thực actual operator.
-- Kiểm tra `support:impersonate` trên target và tenant theo policy.
-- Tạo **impersonation session** có scope, TTL và audit.
-- Tự xác định actor và target của từng request.
-- Kiểm tra chức năng và đối tượng theo context phù hợp.
-- Hủy/thu hồi session khi kết thúc.
-- Không cho request giả `isImpersonating=false` hoặc `targetId=...` để đổi authority.
+- Authenticate the actual operator.
+- Check `support:impersonate` on the target and tenant per policy.
+- Create an **impersonation session** with scope, TTL, and audit.
+- Determine actor and target itself on every request.
+- Check function-level and object-level permissions in the proper context.
+- Terminate/revoke the session on exit.
+- Reject spoofed `isImpersonating=false` or `targetId=...` attempts to alter authority.
 
-### Vị trí của banner trong kiến trúc
+### Position of the Banner in Architecture
 
 ```text
 AUTHENTICATION + AUTHORIZATION (server):
-  quyết định ai có quyền và API nào được thực thi
+  decides who has permissions and which APIs execute
 
 SESSION CONTEXT API (server):
-  trả về trạng thái impersonation tin cậy để hiển thị
+  returns trusted impersonation state for display
 
 IMPERSONATION BANNER (UI):
-  giúp operator nhận biết trạng thái và thoát chế độ
+  helps operator recognize state and exit mode
 
 AUDIT (server):
-  ghi actual actor, target, action, resource, outcome
+  records actual actor, target, action, resource, outcome
 ```
 
-Một banner không xuất hiện do lỗi frontend là **sự cố UX/kiểm soát nhận biết** cần xử lý. Nhưng hệ thống vẫn phải giữ authorization đúng khi frontend hỏng.
+A banner failing to appear due to a frontend bug is a **UX/awareness control incident** to fix. Yet the system must still preserve accurate authorization even when the frontend breaks.
 
-## 8. Trạng thái phiên và state machine của banner
+## 8. Session States and Banner State Machine
 
-Banner không chỉ có “bật/tắt”. Nên mô hình hóa trạng thái rõ ràng.
+A banner is not just "on/off". Model states explicitly.
 
 ```mermaid
 stateDiagram-v2
@@ -297,26 +297,26 @@ stateDiagram-v2
   Unavailable --> Checking: retry verification
 ```
 
-### Từng trạng thái hiển thị gì?
+### What Does Each UI State Display?
 
-| Trạng thái UI | Hiển thị | Được thao tác? |
+| UI State | Display | Allowed to Operate? |
 | --- | --- | --- |
-| `checking` | “Đang xác minh trạng thái phiên…” | Không phơi bày trang nhạy cảm chưa xác minh |
-| `ordinary` | Không có impersonation banner | Chỉ quyền của operator trong phiên thường |
-| `impersonating` | Banner đầy đủ, nút kết thúc | Theo policy server; có thể hạn chế action nhạy cảm |
-| `ending` | Giữ dấu hiệu impersonation, nút loading/disabled | Không cho nhấn kết thúc nhiều lần gây race |
-| `expired` | Thông báo hết hạn, hướng về operator session | Không tiếp tục dùng quyền đã hết hạn |
-| `unavailable` | Thông báo không xác minh được, nút thử lại | Không đoán thành ordinary và tiếp tục nhạy cảm |
+| `checking` | "Verifying session status..." | Do not expose unverified sensitive pages |
+| `ordinary` | No impersonation banner | Only operator permissions in normal session |
+| `impersonating` | Full banner, end button | Per server policy; sensitive actions may be restricted |
+| `ending` | Keep impersonation indicator, button loading/disabled | Prevent repeated end clicks causing races |
+| `expired` | Expiration notice, guide back to operator session | Cannot continue using expired permissions |
+| `unavailable` | Verification failure notice, retry button | Do not guess ordinary and continue sensitive work |
 
-**Không nên xóa banner ngay khi gọi API stop.** Nếu server trả lỗi, operator có thể vẫn đang impersonating. UI cần giữ thông tin trạng thái hoặc chuyển sang **unavailable** để kiểm tra lại; chỉ nói “đã kết thúc” khi server xác nhận.
+**Never remove the banner immediately upon calling the stop API.** If the server returns an error, the operator may still be impersonating. Keep the state indicator or transition to **unavailable** to recheck; only state "ended" once the server confirms.
 
-### Phiên hết hạn khi tab đang mở
+### Session Expiring While a Tab Is Open
 
-Dù UI còn banner với thời điểm hết hạn cũ, server phải từ chối request khi session đã expired. UI nên refresh context khi tab focus lại, khi đổi route và khi đến điểm hết hạn; không dựa vào timer client như ranh giới bảo mật.
+Even if the UI still shows a banner with an old expiration timestamp, the server must reject requests once the session has expired. The UI should refresh context on tab focus, route changes, and when the expiration point is reached; never rely on a client timer as a security boundary.
 
-## 9. Server là nguồn sự thật cho banner
+## 9. The Server Is the Source of Truth for the Banner
 
-Một endpoint phù hợp:
+A suitable endpoint:
 
 ```http
 GET /api/session/context
@@ -324,36 +324,36 @@ Cookie: application_session=...
 Accept: application/json
 ```
 
-Trả trạng thái **được xác định bởi server**, không nhận `targetUserId` từ client để tự đoán mode.
+Returns **server-determined** state, never taking `targetUserId` from the client to guess mode.
 
-Ví dụ phiên hỗ trợ thường:
+Example ordinary support session:
 
 ```json
 {
   "kind": "ordinary",
   "operator": {
     "id": "operator-Hoa",
-    "displayLabel": "Hoa (hỗ trợ)"
+    "displayLabel": "Hoa (support)"
   }
 }
 ```
 
-Ví dụ phiên impersonation:
+Example impersonation session:
 
 ```json
 {
   "kind": "impersonating",
   "operator": {
     "id": "operator-Hoa",
-    "displayLabel": "Hoa (hỗ trợ)"
+    "displayLabel": "Hoa (support)"
   },
   "representedUser": {
     "id": "user-An",
-    "displayLabel": "An — tài khoản học viên"
+    "displayLabel": "An — student account"
   },
   "tenant": {
     "id": "tenant-A",
-    "displayLabel": "Trường A"
+    "displayLabel": "School A"
   },
   "caseLabel": "SUPPORT-217",
   "expiresAt": "2026-12-02T08:30:00Z",
@@ -361,11 +361,11 @@ Ví dụ phiên impersonation:
 }
 ```
 
-Ở đây, các trường display label được dùng để **hiển thị** chứ không làm permission. API không cần trả access token, role matrix nội bộ hoặc dữ liệu riêng tư không cần thiết.
+Here, display label fields are used for **display**, not as permissions. The API does not need to return access tokens, internal role matrices, or unnecessary private data.
 
-### HTTP caching
+### HTTP Caching
 
-Đối với context nhạy cảm, backend nên gửi:
+For sensitive context, the backend should send:
 
 ```http
 Cache-Control: no-store
@@ -373,22 +373,22 @@ Content-Type: application/json
 X-Content-Type-Options: nosniff
 ```
 
-Không để CDN/shared cache trộn session context của hai operator hoặc hai target. Cũng phải xem xét browser bfcache, SSR và hydration để không hiển thị nhầm màn hình thường khi thực tế đang impersonating.
+Do not let CDNs/shared caches mix session contexts of two operators or two targets. Also consider browser bfcache, SSR, and hydration to avoid mistakenly showing an ordinary screen when actually impersonating.
 
-### Kiểm tra dữ liệu trả về
+### Validating Returned Data
 
-Client cần xử lý JSON sai schema hoặc thiếu field như **không thể xác minh**, không suy `kind !== "impersonating"` thành ordinary.
+The client must treat malformed JSON or missing fields as **unverifiable**, never inferring `kind !== "impersonating"` to mean ordinary.
 
 ```ts
-// SAI: kind bất kỳ ngoài "impersonating" -> ordinary.
+// WRONG: any kind other than "impersonating" -> ordinary.
 const isNormal = response.kind !== "impersonating";
 ```
 
-Một trạng thái `ordinary` được công nhận chỉ khi server trả chính xác schema hợp lệ cho trạng thái đó.
+An `ordinary` state is recognized only when the server returns the exact valid schema for that state.
 
-## 10. Khởi tạo impersonation phải đi trước banner
+## 10. Initializing Impersonation Must Precede the Banner
 
-Banner chỉ được bật sau khi server **đã cho phép và khởi tạo thành công** một phiên impersonation.
+The banner is enabled only after the server **has authorized and successfully initialized** an impersonation session.
 
 ```mermaid
 sequenceDiagram
@@ -397,7 +397,7 @@ sequenceDiagram
     participant API as Server PEP
     participant PDP as Authorization PDP
     participant SS as Session Store
-    O->>UI: Chọn "Truy cập thay mặt An"
+    O->>UI: Select "Access on behalf of An"
     UI->>API: POST /support/impersonations
     API->>PDP: support:impersonate(operator, An, tenant, case)
     PDP-->>API: Permit + conditions
@@ -406,23 +406,23 @@ sequenceDiagram
     API-->>UI: Success; context can be reloaded
     UI->>API: GET /session/context
     API-->>UI: impersonating + operator + target
-    UI-->>O: Hiển thị banner liên tục
+    UI-->>O: Display persistent banner
 ```
 
-Những điều thường phải kiểm tra trước start:
+Checks typically required before starting:
 
-- Operator được authentication xác minh.
-- Permission `support:impersonate` và scope tenant/target theo RBAC/ABAC.
-- Ticket/case, mục đích, thời hạn và approval/MFA nếu chính sách yêu cầu.
-- Target user có tồn tại và đủ điều kiện được impersonate không.
-- Các action bị hạn chế trong chế độ hỗ trợ.
-- Audit việc bắt đầu và giới hạn phiên.
+- Operator authentication verified.
+- `support:impersonate` permission and tenant/target scope per RBAC/ABAC.
+- Ticket/case, purpose, duration, and approval/MFA if required by policy.
+- Whether target user exists and is eligible to be impersonated.
+- Actions restricted in support mode.
+- Auditing the start and session bounds.
 
-**Không bật banner chỉ vì một nút frontend được bấm.** Nếu API start từ chối, giao diện không được giả vờ đang truy cập thay mặt An.
+**Never turn on the banner just because a frontend button was clicked.** If the start API rejects, the UI must not pretend it is accessing on behalf of An.
 
-## 11. Phải giữ cả operator identity và represented identity
+## 11. Both Operator Identity and Represented Identity Must Be Preserved
 
-Một cách thiết kế context:
+One way to model context:
 
 ```ts
 type VerifiedImpersonationContext = {
@@ -438,18 +438,18 @@ type VerifiedImpersonationContext = {
 };
 ```
 
-Đây là **model server-side**, không phải payload được tin khi client gửi. Tại mỗi request, PEP cần kiểm chứng session và evaluate đúng context.
+This is a **server-side model**, not a payload trusted when sent by the client. On every request, the PEP must verify the session and evaluate the exact context.
 
-### Hai dạng quyền không được nhập làm một
+### Two Types of Authority Must Not Be Merged
 
-1. **Quyền bắt đầu/chuyển chế độ:** operator có được impersonate target hay không?
-2. **Quyền thực hiện action trong chế độ:** action nào cho phép, trên resource nào, dưới điều kiện nào?
+1. **Authority to start/switch mode:** is the operator allowed to impersonate the target?
+2. **Authority to perform actions in mode:** which actions are permitted, on which resources, under which conditions?
 
-Một thiết kế có thể lấy quyền target làm **trần khả năng đọc**, đồng thời cấm hành động nhạy cảm như gán role, xóa tài khoản, thanh toán, xuất dữ liệu hàng loạt hoặc chốt điểm. Không nên mặc định “impersonate = mọi quyền của user” nếu policy không nói vậy.
+A design may take the target's permissions as the **ceiling for reading**, while forbidding sensitive actions like assigning roles, deleting accounts, making payments, bulk-exporting data, or finalizing grades. Never default to "impersonate = all user permissions" unless policy explicitly states so.
 
-Banner có thể ghi `“Một số hành động nhạy cảm bị giới hạn”` khi đúng, nhưng **các giới hạn phải được backend thực thi**, không phải chỉ bằng disable nút.
+The banner may read `"Some sensitive actions are restricted"` when true, but **restrictions must be enforced by the backend**, not merely by disabling buttons.
 
-### Audit phải bảo toàn hai identity
+### Audits Must Preserve Both Identities
 
 ```text
 actualOperatorId = operator-Hoa
@@ -459,13 +459,13 @@ resource = course-42
 impersonationSessionId = imp-217-01
 ```
 
-Không ghi `actorId=user-An` như thể An đã tự truy cập, vì như vậy đánh mất nguồn gốc của hành động hỗ trợ.
+Never log `actorId=user-An` as if An accessed it herself, as that erases the origin of the support action.
 
-## 12. React/TypeScript: kiểu dữ liệu cho banner
+## 12. React/TypeScript: Data Types for the Banner
 
-Ví dụ UI dưới đây dùng React + TypeScript. Đây là mã **minh họa có thể chuyển vào dự án**, cần gắn với router, CSRF, session API và thiết kế state của ứng dụng cụ thể. Nó không tự thực thi authorization.
+The UI example below uses React + TypeScript. This is **illustrative code adaptable to a project**; it must be wired to a real router, CSRF, session API, and application state design. It does not enforce authorization itself.
 
-### 12.1. Hợp đồng API dành cho UI
+### 12.1. API Contract for the UI
 
 ```tsx
 type IdentityLabel = {
@@ -497,9 +497,9 @@ type BannerState =
   | SessionContext;
 ```
 
-Dùng union tách `ordinary` và `impersonating` giúp không vô tình hiển thị banner với target trống. Nhưng TypeScript type **không validate JSON runtime**; cần schema/decoder kiểm tra dữ liệu từ API.
+Using a discriminated union separating `ordinary` and `impersonating` avoids accidentally showing a banner with an empty target. However, TypeScript types **do not runtime-validate JSON**; a schema/decoder is needed to validate API responses.
 
-### 12.2. Kiểm tra dữ liệu trước khi hiển thị
+### 12.2. Validating Data Before Display
 
 ```tsx
 function isLabel(value: unknown): value is IdentityLabel {
@@ -542,9 +542,9 @@ function decodeSessionContext(value: unknown): SessionContext {
 }
 ```
 
-Đoạn code chỉ là decoder cơ bản. Production cần giới hạn độ dài label, xử lý trường tùy chọn và schema version; server vẫn phải bảo vệ **nguồn session**. Validate response không khiến một session ID do client tạo thành đáng tin.
+This snippet is only a basic decoder. Production needs label length limits, handling optional fields, and schema versioning; the server must still protect the **session source**. Validating responses does not make a client-created session ID trustworthy.
 
-### 12.3. Thành phần banner có nội dung và nút kết thúc
+### 12.3. Banner Component with Copy and End Button
 
 ```tsx
 import React from "react";
@@ -573,18 +573,18 @@ function ImpersonationBanner({
     <section
       className="impersonation-banner"
       role="status"
-      aria-label="Trạng thái truy cập thay mặt người dùng"
+      aria-label="User impersonation status"
       data-testid="impersonation-banner"
     >
       <div className="impersonation-banner__content">
         <strong className="impersonation-banner__heading">
-          Chế độ truy cập thay mặt người dùng
+          User impersonation mode
         </strong>
 
         <p>
-          {context.operator.displayLabel} đang truy cập dưới
-          ngữ cảnh tài khoản{" "}
-          <strong>{context.representedUser.displayLabel}</strong>.
+          {context.operator.displayLabel} is accessing under
+          account{" "}
+          <strong>{context.representedUser.displayLabel}</strong>'s context.
         </p>
 
         <p className="impersonation-banner__metadata">
@@ -592,7 +592,7 @@ function ImpersonationBanner({
           {context.caseLabel
             ? " · Case: " + context.caseLabel
             : ""}
-          {" · "}Hết hạn: {expiryLabel}
+          {" · "}Expires: {expiryLabel}
         </p>
       </div>
 
@@ -600,24 +600,24 @@ function ImpersonationBanner({
         type="button"
         onClick={onEnd}
         disabled={ending}
-        aria-label="Kết thúc chế độ truy cập thay mặt người dùng"
+        aria-label="End user impersonation mode"
       >
-        {ending ? "Đang kết thúc…" : "Kết thúc chế độ"}
+        {ending ? "Ending…" : "End mode"}
       </button>
     </section>
   );
 }
 ```
 
-React tự escape text node; **không dùng `dangerouslySetInnerHTML`** để đưa tên/email/caseLabel vào banner. Label do backend trả vẫn cần lọc dữ liệu và hạn chế thông tin nhạy cảm.
+React escapes text nodes automatically; **never use `dangerouslySetInnerHTML`** to insert names/emails/caseLabels into the banner. Labels returned by the backend must still be sanitized and stripped of sensitive details.
 
-`Intl.DateTimeFormat` sử dụng locale/zone của client nếu không chỉ định zone; thời điểm hết hạn phải được backend lưu ở định dạng có timezone và logic server xác định hiệu lực. Banner chỉ **diễn giải** thời gian cho người xem.
+`Intl.DateTimeFormat` uses the client's locale/timezone unless specified; expiration times must be stored with timezone on the backend and server logic determines validity. The banner merely **formats** time for the viewer.
 
-## 13. React: boundary giữ banner đồng bộ với session
+## 13. React: Boundary Keeping the Banner Synchronized with the Session
 
-Thành phần nên đặt ở **app shell** bao phủ mọi route hỗ trợ impersonation, không nằm trong một trang riêng có thể unmount khi chuyển hướng.
+The component should live in the **app shell** wrapping all impersonation-supported routes, not inside an individual page that could unmount on navigation.
 
-### 13.1. Tải session context và xử lý trạng thái không xác định
+### 13.1. Loading Session Context and Handling Unknown States
 
 ```tsx
 import React, {
@@ -626,7 +626,7 @@ import React, {
 
 type BoundaryProps = {
   children: React.ReactNode;
-  csrfToken: string; // Lấy từ cơ chế CSRF đáng tin của ứng dụng.
+  csrfToken: string; // Obtained from the app's trusted CSRF mechanism.
 };
 
 function ImpersonationBoundary({
@@ -671,7 +671,7 @@ function ImpersonationBoundary({
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
 
-    // Đồng bộ bổ sung; KHÔNG phải cơ chế thu hồi quyền.
+    // Supplementary sync; NOT a permission revocation mechanism.
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void refresh();
@@ -706,8 +706,8 @@ function ImpersonationBoundary({
       );
       if (!response.ok) throw new Error("End failed");
 
-      // Không tự mặc định đã ordinary; server xác nhận
-      // ngữ cảnh thực tế bằng endpoint authoritative.
+      // Never assume ordinary; server confirms
+      // actual context via authoritative endpoint.
       await refresh();
     } catch {
       setState({ kind: "unavailable" });
@@ -718,15 +718,15 @@ function ImpersonationBoundary({
       state.kind === "unavailable") {
     return (
       <main className="session-state-blocked" role="status">
-        <h1>Đang xác minh chế độ truy cập</h1>
+        <h1>Verifying access mode</h1>
         <p>
           {state.kind === "unavailable"
-            ? "Không thể xác minh phiên. Tạm dừng thao tác."
-            : "Đang tải ngữ cảnh phiên từ máy chủ."}
+            ? "Cannot verify session. Pause operations."
+            : "Loading session context from server."}
         </p>
         {state.kind === "unavailable" && (
           <button type="button" onClick={() => void refresh()}>
-            Thử lại
+            Retry
           </button>
         )}
       </main>
@@ -754,24 +754,24 @@ function ImpersonationBoundary({
 }
 ```
 
-### Những giới hạn cần bổ sung trong ứng dụng thật
+### Limitations to Address in a Real Application
 
-Đây là **mẫu học tập**, chưa giải quyết mọi race của ứng dụng production:
+This is an **educational sample**, not solving every production race:
 
-- Trong khi `ending`, các child components vẫn hiển thị; các thao tác nhạy cảm phải được server chặn và có thể cần khóa tương tác tại UI.
-- Sau `end`, nếu API stop thành công nhưng fetch context trả lỗi, UI đi vào `unavailable` chứ không giả ordinary.
-- Sau khi stop, nên điều hướng bằng `location.replace(...)` tới trang hỗ trợ để tránh giữ tài liệu target trên màn hình. Chỉ điều hướng sau khi backend xác nhận/đã giải quyết trạng thái phiên.
-- Có thể có nhiều `refresh` đồng thời; sequence giúp tránh một số response cũ ghi đè mới, nhưng application cần **session version** và cơ chế invalidation phù hợp khi chuyển mode.
-- Khi start/stop ở tab khác, một bản cập nhật cache UI có thể đến chậm. Server phải **luôn** kiểm quyền ở mỗi request.
-- Trong ứng dụng SSR/hydration, nên lấy authoritative context từ server trước khi render nội dung nhạy cảm, không để “flash” chế độ ordinary.
-- CSRF token phải được sinh/kiểm chứng bởi hệ thống an toàn; không chấp nhận chuỗi do client tự tuyên bố là hợp lệ.
-- Nếu backend start/stop có session rotation, cần điều hướng hoặc rehydrate đúng cơ chế authn/session thực tế.
+- While `ending`, child components remain mounted; sensitive actions must be blocked server-side and interactions may need to be locked in UI.
+- After `end`, if the stop API succeeds but fetching context fails, the UI enters `unavailable` instead of pretending ordinary.
+- After stopping, navigate with `location.replace(...)` to the support page to avoid keeping target documents on screen. Navigate only after the backend confirms/resolves session state.
+- Concurrent `refresh` calls can occur; sequences prevent some stale responses from overwriting newer ones, but the app needs **session version** and proper invalidation when switching modes.
+- When started/stopped in another tab, UI cache updates may lag. The server must **always** check permissions on every request.
+- In SSR/hydration apps, resolve authoritative context server-side before rendering sensitive content to prevent an ordinary-mode "flash".
+- CSRF tokens must be generated/verified by a secure mechanism; never accept a string the client self-declares as valid.
+- If backend start/stop rotates sessions, navigate or rehydrate matching actual authn/session mechanisms.
 
-**Bài học cốt lõi:** component không tự chứng minh an toàn; **server session context** điều khiển UI, **server authorization** điều khiển quyền.
+**Core lesson:** the component does not prove security on its own; **server session context** drives the UI, and **server authorization** drives permissions.
 
-## 14. CSS: dễ thấy nhưng không chặn nội dung hoặc thao tác
+## 14. CSS: Highly Visible Without Blocking Content or Interaction
 
-Ví dụ CSS:
+CSS example:
 
 ```css
 .impersonation-banner {
@@ -852,13 +852,13 @@ Ví dụ CSS:
 }
 ```
 
-Các màu là ví dụ; cần kiểm tra contrast thực tế theo design system, dark mode, high contrast và các trạng thái tương tác. `position: sticky` có thể bị ảnh hưởng bởi scroll container, overflow và stacking context; **phải thử trên layout thực**. Không dùng `z-index: 999999` rồi coi là đã giải quyết mọi vấn đề: dialog, mobile browser bars và full-screen editor có thể nằm ở stacking context khác.
+Colors are illustrative; check real contrast across your design system, dark mode, high contrast, and interactive states. `position: sticky` can be affected by scroll containers, overflow, and stacking contexts; **test on real layouts**. Do not slap on `z-index: 999999` and consider everything solved: dialogs, mobile browser bars, and full-screen editors may reside in other stacking contexts.
 
-### Banner không chiếm không gian nội dung bất hợp lý
+### The Banner Does Not Take Unreasonable Content Space
 
-Nếu dùng `position: fixed`, cần bù chiều cao và xử lý safe-area inset. Nếu dùng sticky, đảm bảo không lặp nhiều banner khi nested layout. App shell nên có **một nguồn render banner toàn cục**.
+If using `position: fixed`, compensate for height and handle safe-area insets. If using sticky, ensure nested layouts do not render duplicate banners. The app shell should have **one global banner render source**.
 
-## 15. Bắt đầu và kết thúc impersonation là hai security transitions
+## 15. Starting and Ending Impersonation Are Two Security Transitions
 
 ### Start
 
@@ -882,9 +882,9 @@ active impersonation session
    -> remove banner and target content
 ```
 
-**End impersonation không nhất thiết là Logout.** Nếu sản phẩm giữ một parent operator session đáng tin, stop nên trả về phiên operator. Nếu phiên operator đã hết hạn hoặc cần xác thực lại, stop có thể yêu cầu login; không được tự hồi sinh một session không còn hợp lệ.
+**End impersonation is not necessarily Logout.** If the product maintains a trusted parent operator session, stop should return to the operator session. If the operator session has expired or needs re-authentication, stop can require login; never resurrect an invalid session.
 
-### Mẫu API end
+### End API Pattern
 
 ```http
 POST /api/support/impersonations/current/end
@@ -892,27 +892,27 @@ X-CSRF-Token: <session-bound-CSRF-value>
 Cookie: application_session=...
 ```
 
-Server cần:
+The server must:
 
-- Xác thực request, quyền thao tác với impersonation session hiện hành.
-- Kiểm CSRF/same-origin phù hợp với kiểu credentials đang dùng.
-- Ghi audit end/expiry/revocation.
-- Thu hồi scoped session/token/cookie theo kiến trúc.
-- Không cho replay cookie/token cũ để quay lại impersonation.
-- Trả về trạng thái hoặc điều hướng tin cậy, không để session fixation.
-- Xử lý repeated end một cách an toàn/idempotent theo contract.
+- Authenticate the request and authorization to operate on the current impersonation session.
+- Enforce CSRF/same-origin checks matching the credential model.
+- Audit end/expiry/revocation.
+- Revoke scoped sessions/tokens/cookies per architecture.
+- Prevent replaying old cookies/tokens to re-enter impersonation.
+- Return trusted state or redirect without session fixation.
+- Handle repeated end requests safely/idempotently per contract.
 
-### Khi nút end lỗi
+### When the End Button Fails
 
-UI không được xóa banner rồi hiển thị trang operator “bình thường” nếu server chưa xác nhận. Nên báo:
+The UI must not remove the banner and show the "ordinary" operator page if the server has not confirmed. Instead report:
 
-> Không thể xác minh việc kết thúc chế độ. Tạm dừng thao tác và thử lại.
+> Cannot verify exiting mode. Pause operations and retry.
 
-Có thể cho retry hoặc về trang xác thực; phương án cụ thể phụ thuộc mô hình session. Nếu backend đã thực sự end nhưng response bị mất, lần revalidation sau phải xác định đúng state.
+Allow retrying or returning to authentication; exact behavior depends on the session model. If the backend actually ended the session yet the response was lost, the next revalidation will resolve the true state.
 
-## 16. Banner trên nhiều tab, chuyển route và reload
+## 16. Banners Across Multiple Tabs, Route Changes, and Reloads
 
-Operator thường mở nhiều tab:
+Operators often keep multiple tabs open:
 
 ```text
 Tab 1: /courses/42
@@ -920,21 +920,21 @@ Tab 2: /students/19
 Tab 3: /support/tickets/217
 ```
 
-Nếu impersonation được lưu trong **cookie/session chung**, tab 1 có thể chuyển mode làm tab 2 dùng cùng credential nhưng chưa hiển thị banner. Điều này tạo **lỗ hổng nhận biết ngữ cảnh**, dù server vẫn giữ authorization.
+If impersonation is stored in a **shared cookie/session**, Tab 1 switching modes can leave Tab 2 using the same credentials without yet showing the banner. This creates a **context-awareness gap**, even though the server still enforces authorization.
 
-### Cách tiếp cận an toàn
+### Safe Approaches
 
-- Xác định rõ impersonation scope **per-tab** hay **shared-session**.
-- Nếu shared-session: các tab phải revalidate khi focus, visibility change, navigation hoặc nhận notification.
-- Có thể dùng `BroadcastChannel` hoặc browser storage event để **gợi ý refresh UI**, nhưng không tin client event làm nguồn session.
-- Khi stop ở một tab, các tab khác phải phát hiện session đã kết thúc và không tiếp tục hiển thị target content nhạy cảm.
-- Để tránh “flash” thông tin phiên cũ khi quay lại từ bfcache, kiểm tra ở `pageshow`/focus hoặc dùng chính sách cache phù hợp.
-- API server xác thực mỗi request; tab bị stale không được tiếp tục ghi dữ liệu.
+- Explicitly define impersonation scope as **per-tab** or **shared-session**.
+- If shared-session: tabs must revalidate on focus, visibility change, navigation, or notification.
+- `BroadcastChannel` or browser storage events can **prompt a UI refresh**, never be trusted as a session source.
+- When stopped in one tab, other tabs must detect the session ended and stop displaying sensitive target content.
+- To avoid "flashing" stale session info when returning from bfcache, check on `pageshow`/focus or apply appropriate cache policies.
+- The API server validates every request; stale tabs must never write data.
 
-### Ví dụ BrowserChannel chỉ để đồng bộ hiển thị
+### BroadcastChannel Example Only for Display Synchronization
 
 ```ts
-// Mã minh họa. Message chỉ kích hoạt revalidate từ server.
+// Illustrative code. Messages only trigger server revalidation.
 const channel = new BroadcastChannel("support-session-mode");
 
 channel.onmessage = event => {
@@ -950,70 +950,70 @@ function notifyOtherTabsAfterConfirmedTransition() {
 }
 ```
 
-**Không cho phép message client đặt `isImpersonating=false` rồi tự chuyển thành ordinary.** Một trang script cùng origin bị lỗi hoặc người dùng sửa storage không được thay authority. Trạng thái cuối phải đến từ server.
+**Never let a client message set `isImpersonating=false` and switch to ordinary itself.** A buggy same-origin script or a user editing storage must not alter authority. Final state must come from the server.
 
-### Per-tab session không tự giải quyết mọi rủi ro
+### Per-Tab Sessions Do Not Automatically Solve Every Risk
 
-Nếu sử dụng per-tab token, cần cơ chế isolation thực sự (không chỉ lưu một key trong `sessionStorage` rồi copy được), xử lý mở tab mới, deep link, postMessage, refresh và logout. Không tuyên bố per-tab chỉ nhờ `sessionStorage` là một ranh giới bảo mật mạnh.
+If using per-tab tokens, real isolation mechanisms are needed (not just storing a key in `sessionStorage` that can be copied), handling new tabs, deep links, postMessage, refresh, and logout. Never claim per-tab isolation relies on `sessionStorage` alone as a strong security boundary.
 
-## 17. Ứng dụng SPA, SSR, embedded pages và full-screen mode
+## 17. SPAs, SSR, Embedded Pages, and Full-Screen Modes
 
-Banner phải tồn tại qua các luồng đặc thù:
+The banner must persist across special flows:
 
-| Loại trang | Rủi ro | Cách kiểm tra |
+| Page Type | Risk | How to Check |
 | --- | --- | --- |
-| SPA route change | Component bị unmount | Banner đặt ở shared app shell |
-| SSR/hydration | Flash trang ordinary trước khi fetch context | Server resolve mode hoặc chặn nội dung đến khi xác minh |
-| Full-screen editor | Banner bị ẩn do layout | Dấu hiệu tương đương còn hiển thị |
-| Modal dialog | Nút end bị che hoặc focus trap làm không tới được | Kiểm tra workflow và khả năng thoát |
-| Embedded iframe | Frame không có banner, target data hiện riêng | Thiết kế thông báo ở shell hoặc mỗi surface phù hợp |
-| Micro-frontend | Một app không nhận session mode | Hợp đồng mode chung, kiểm thử mọi surface |
-| External link | Operator rời app rồi quay lại | Revalidate session context |
-| Mobile browser | Banner cao, safe-area, viewport nhỏ | Reflow, nút đủ kích thước, không che controls |
-| Native mobile app | Banner web không hiện | Thiết kế cảnh báo native tương đương |
+| SPA route change | Component unmounts | Place banner in shared app shell |
+| SSR/hydration | Flashes ordinary page before fetching context | Server resolves mode or gates content until verified |
+| Full-screen editor | Banner hidden by layout | Equivalent indicator remains visible |
+| Modal dialog | End button covered or focus trap blocks reaching it | Test workflow and ability to exit |
+| Embedded iframe | Frame lacks banner, target data shown standalone | Design indicator in shell or each relevant surface |
+| Micro-frontend | One app misses session mode | Shared mode contract, test every surface |
+| External link | Operator leaves app and returns | Revalidate session context |
+| Mobile browser | Tall banner, safe-area, small viewport | Reflow, adequately sized button, doesn't cover controls |
+| Native mobile app | Web banner doesn't appear | Design equivalent native warning |
 
-Nếu có trang được **mở độc lập** ngoài app shell (ví dụ deep link tới báo cáo), phải quyết định rõ trang đó có hỗ trợ impersonation hay bị chặn. Không để một route mới phục vụ dữ liệu target mà quên hiển thị trạng thái.
+If pages can be **opened standalone** outside the app shell (e.g., a deep link to a report), decide explicitly whether that page supports impersonation or blocks it. Never let a new route serve target data while forgetting to show the status.
 
-### Banner không có nghĩa mọi view phải sửa cùng cách
+### A Banner Does Not Mean Every View Must Look Identical
 
-Một PDF preview hoặc trình phát video có thể có thanh công cụ riêng. Có thể dùng **mode indicator tương đương**, miễn người vận hành không nhầm mình đang ở phiên thường và có thể quay về chế độ/kết thúc an toàn.
+A PDF previewer or video player may have its own toolbar. An **equivalent mode indicator** can be used, provided the operator cannot mistake it for an ordinary session and can safely return/exit.
 
-## 18. Hành động nhạy cảm trong chế độ impersonation
+## 18. Sensitive Actions During Impersonation Mode
 
-Một banner dễ thấy **không đủ** để ngăn lạm dụng các chức năng nhạy cảm. Server có thể cấm hoặc yêu cầu policy bổ sung cho:
+A visible banner is **not enough** to prevent misuse of sensitive features. The server can forbid or require extra policy for:
 
-- `membership:assign_role` hoặc đổi mật khẩu, MFA, recovery methods.
-- `grade:finalize` và thay đổi điểm đã công bố.
-- Thanh toán, hoàn tiền, thay phương thức thanh toán.
-- `report:export_all`, tải dữ liệu cá nhân hàng loạt.
-- `policy:publish` hoặc thao tác quản trị hệ thống.
-- Gửi tin nhắn/đăng nội dung dưới danh tính target nếu chính sách không cho phép.
-- Xóa tài khoản/tài nguyên hoặc thay owner/tenant.
-- Xem thông tin cực kỳ nhạy cảm dù target vốn có quyền.
+- `membership:assign_role` or changing passwords, MFA, recovery methods.
+- `grade:finalize` and modifying published grades.
+- Payments, refunds, changing payment methods.
+- `report:export_all`, bulk downloading personal data.
+- `policy:publish` or system administration actions.
+- Sending messages/posting content under the target's identity if disallowed by policy.
+- Deleting accounts/resources or changing owners/tenants.
+- Viewing ultra-sensitive info even if the target normally has access.
 
-Ví dụ chính sách:
+Example policy:
 
 ```text
-Permit action dưới impersonation nếu:
-  active impersonation session hợp lệ
-  AND operator có quyền support trong tenant/target
-  AND action nằm trong allowedSupportActions
-  AND target/resource quyền cơ bản thỏa điều kiện liên quan
-  AND action không nằm trong deniedSensitiveActions
-  AND context/approval/mfa obligations đáp ứng
+Permit action under impersonation if:
+  active impersonation session is valid
+  AND operator has support permissions for tenant/target
+  AND action is in allowedSupportActions
+  AND base target/resource permissions satisfy conditions
+  AND action is not in deniedSensitiveActions
+  AND context/approval/mfa obligations are met
 ```
 
-Một số hệ thống sẽ cho support **chỉ xem**, không ghi. Khi ấy banner nên nói chính xác “Chế độ chỉ xem” và UI có thể disable nút ghi để hướng dẫn; nhưng **server vẫn phải chặn write requests** dù client bỏ disabled.
+Some systems keep support **view-only**, no writes. The banner should then state accurately "View-only mode" and the UI may disable write buttons as guidance; however, **the server must still block write requests** even if the client removes `disabled`.
 
-### Không biến banner thành lời hứa quyền
+### Do Not Turn the Banner into a Promise of Permissions
 
-Câu “Bạn đang truy cập như An” không có nghĩa operator được làm mọi việc An có thể làm. Có thể dùng “Đang xem dưới ngữ cảnh của An” khi mode được giới hạn; không khẳng định quyền rộng hơn policy.
+"You are accessing as An" does not mean the operator can do everything An can do. Use "Viewing under An's context" when mode is restricted; never claim broader permissions than policy grants.
 
-## 19. Cách xác định banner đúng với tenant và object
+## 19. Binding the Banner Accurately to Tenant and Object
 
-Một operator có thể được phép impersonate user An tại tenant A nhưng không tại tenant B. Banner không được lấy tenant hiển thị chỉ từ URL hoặc selector mà không xác minh session.
+An operator may be allowed to impersonate user An in tenant A but not in tenant B. The banner must not take its displayed tenant solely from the URL or a selector without verifying the session.
 
-### Tenant-aware context
+### Tenant-Aware Context
 
 ```text
 session:
@@ -1028,22 +1028,22 @@ resource:
   course-99.tenantId = B
 ```
 
-Policy phải từ chối nếu impersonation không cho B, dù user An có membership tại B hoặc client thay `X-Tenant-Id`.
+Policy must deny if impersonation is not allowed for B, even if An has membership in B or the client modifies `X-Tenant-Id`.
 
-| Dữ liệu | Nguồn đáng tin |
+| Data | Trusted Source |
 | --- | --- |
-| Operator identity | Session/authentication của support |
-| Target identity | Impersonation session được server cấp |
-| Target tenant/scope | Session + resource repository authoritative |
+| Operator identity | Support authentication/session |
+| Target identity | Server-issued impersonation session |
+| Target tenant/scope | Session + authoritative resource repository |
 | Resource tenant | Repository/backend |
-| Policy và action | Server route/command, PAP/PDP |
-| Banner label | API context được server tạo từ nguồn tương ứng |
+| Policy and action | Server route/command, PAP/PDP |
+| Banner label | Server-generated context API from matching sources |
 
-Nếu người vận hành mở tenant khác trong UI, cần policy cho phép chuyển context hay yêu cầu **bắt đầu impersonation session mới**, không tự mang quyền cũ sang tenant mới. Banner phải đổi cùng trạng thái server đã xác nhận.
+If the operator opens another tenant in the UI, policy must determine whether switching context is allowed or requires **starting a new impersonation session**, never carrying old rights over to the new tenant. The banner must change alongside confirmed server state.
 
-## 20. Banner và audit: không nhầm người thao tác với người được đại diện
+## 20. Banner and Audit: Never Confuse Actor with Represented User
 
-Một bản ghi audit ví dụ:
+An example audit record:
 
 ```json
 {
@@ -1063,71 +1063,71 @@ Một bản ghi audit ví dụ:
 }
 ```
 
-Nên phân biệt:
+Distinguish clearly:
 
-- **Started/Ended/Expired/Revoked:** lifecycle của impersonation session.
-- **Requested action:** API nào được operator yêu cầu.
+- **Started/Ended/Expired/Revoked:** lifecycle of the impersonation session.
+- **Requested action:** which API the operator requested.
 - **Authorization decision:** Permit/Deny/Indeterminate.
 - **Execution outcome:** Applied/Read/Conflict/NotExecuted.
-- **Actual operator:** chịu trách nhiệm thao tác.
-- **Represented target:** user được dùng làm ngữ cảnh.
-- **Workload:** worker/service thực hiện kỹ thuật nếu có.
+- **Actual operator:** accountable for the operation.
+- **Represented target:** user whose context was used.
+- **Workload:** technical worker/service if applicable.
 
-**Banner không thay thế audit.** UI có thể che tên đầy đủ vì riêng tư, nhưng audit server vẫn cần định danh đủ để điều tra theo policy bảo mật và retention. Ngược lại, hiển thị tên target trong banner không cho phép log tràn dữ liệu cá nhân.
+**The banner does not replace auditing.** The UI may mask full names for privacy, yet server audits still require sufficient identifiers for investigation per security and retention policies. Conversely, displaying the target's name in the banner does not permit flooding logs with personal data.
 
-### Target user có nên được thông báo?
+### Should the Target User Be Notified?
 
-Đây là **quyết định sản phẩm/pháp lý/quyền riêng tư**, không tự suy rằng banner của operator sẽ hiện cho target. Có hệ thống thông báo cho người dùng về phiên hỗ trợ; có hệ thống chỉ cho operator và auditor xem, tùy chính sách. Banner là thông báo **trong giao diện operator đang impersonating**, không mặc nhiên là email hay thông báo tới tài khoản target.
+This is a **product/legal/privacy decision**; do not assume the operator's banner is visible to the target. Some systems notify users about support sessions; some restrict visibility to operators and auditors, depending on policy. The banner is a notice **in the impersonating operator's UI**, not automatically an email or alert to the target account.
 
-## 21. Security failures và các tình huống banner không được đánh lừa
+## 21. Security Failures and Scenarios Where the Banner Must Not Mislead
 
-| Lỗi | Hậu quả | Thiết kế/kiểm thử |
+| Failure | Consequence | Design/Testing |
 | --- | --- | --- |
-| Banner chỉ hiện lúc start | Operator quên trạng thái sau route change | Render ở app shell toàn cục |
-| Banner có nút đóng vĩnh viễn | UI mất dấu hiệu dù session còn active | Không cho ẩn chỉ bằng client local state |
-| Banner từ `localStorage` | Có thể bị chỉnh, stale hoặc sai tab | Đọc authoritative context từ server |
-| Start bị Deny nhưng UI vẫn bật | Nhầm đang ở mode support | Chỉ hiển thị sau server confirm |
-| Stop lỗi nhưng UI xóa banner | Operator tưởng đã trở về ordinary | Revalidate, giữ trạng thái uncertain |
-| Target ID sai/thiếu | Operator không biết đang xem ai | Không render như ordinary nếu schema lỗi |
-| Header `X-Act-As` giả | Client chọn target trái quyền | Server authenticate và authorize start |
-| Ẩn banner bằng CSS ở trang khác | Không còn nhận biết chế độ | Visual/integration coverage toàn app |
-| SSR hiển thị nhầm ordinary | Flash dữ liệu và nhầm mode | Gate render/SSR authoritative |
-| Shared cache trộn context | Banner của operator khác hiện sai | `Cache-Control: no-store` và partition |
-| Cross-tab stop chưa cập nhật | Tab cũ vẫn thấy target content | Revalidation + server enforcement |
-| Banner che dialog/nút thoát | Không thể kết thúc chế độ | Z-index/focus/mobile tests |
-| Screen reader không thấy trạng thái | Người dùng có thể không nhận biết | Text, role, focus, accessible controls |
-| Xóa cookie ở client nhưng token còn sống | Stop không thực sự thu hồi | Server invalidate/rotate session |
-| API chỉ check `isImpersonating` client | BFLA/BOLA hoặc privilege escalation | PEP server trên mỗi action |
-| Audit ghi target là actor | Mất attribution operator | Tách actual operator và represented user |
+| Banner shows only on start | Operator forgets state after route change | Render in global app shell |
+| Banner has a permanent close button | UI loses indicator while session stays active | Disallow hiding solely via client local state |
+| Banner read from `localStorage` | Can be tampered with, stale, or wrong tab | Read authoritative context from server |
+| Start Denied yet UI turns banner on | Confuses operator into thinking support mode is active | Display only after server confirmation |
+| Stop fails yet UI removes banner | Operator believes they returned to ordinary | Revalidate, hold uncertain state |
+| Target ID wrong/missing | Operator unaware who they are viewing | Never render as ordinary on malformed schema |
+| Spoofed `X-Act-As` header | Client selects unauthorized target | Server authenticates and authorizes start |
+| Banner hidden by CSS on another page | Mode awareness lost | App-wide visual/integration coverage |
+| SSR renders ordinary by mistake | Data flash and mode confusion | Gate render/SSR authoritatively |
+| Shared cache mixes contexts | Another operator's banner displays wrongly | `Cache-Control: no-store` and partitioning |
+| Cross-tab stop not updated | Old tab still shows target content | Revalidation + server enforcement |
+| Banner covers dialogs/exit button | Cannot exit mode | Z-index/focus/mobile tests |
+| Screen reader misses status | Users may fail to perceive mode | Text, role, focus, accessible controls |
+| Client clears cookie while token stays alive | Stop does not actually revoke | Server invalidates/rotates session |
+| API checks only client `isImpersonating` | BFLA/BOLA or privilege escalation | Server PEP on every action |
+| Audit logs target as actor | Operator attribution lost | Separate actual operator and represented user |
 
-### Khi banner không render
+### When the Banner Fails to Render
 
-Một lỗi frontend không được làm hệ thống tự cấp quyền. Có thể chọn **fail-safe UI**: nếu không xác minh được mode hoặc thiếu thành phần cảnh báo bắt buộc, tạm chặn màn hình hỗ trợ cho đến khi khắc phục/revalidate. Server vẫn bảo vệ mọi API.
+A frontend bug must not cause the system to auto-grant permissions. Choose a **fail-safe UI**: if mode cannot be verified or mandatory warning components fail, temporarily block the support screen until recovered/revalidated. The server still protects all APIs.
 
-Không thể bảo đảm một người dùng kiểm soát browser không tự dùng Developer Tools để ẩn CSS; banner **không phải tamper-proof security boundary**. Đó là lý do không dùng UI làm bằng chứng cấp quyền.
+You cannot stop a user who controls their browser from using Developer Tools to hide CSS; the banner **is not a tamper-proof security boundary**. That is why the UI must never be used as proof of authorization.
 
-### TOCTOU khi phiên bị thu hồi giữa lúc kiểm tra và ghi
+### TOCTOU When Session Is Revoked Between Check and Write
 
-Giả sử request bắt đầu khi phiên impersonation còn active; PDP trả `Permit`. Sau đó quản trị viên **thu hồi phiên** hoặc TTL hết hạn, nhưng giao dịch đang chạy mới chuẩn bị ghi dữ liệu. Đây là tình huống **time-of-check/time-of-use (TOCTOU)** nếu policy yêu cầu phiên còn hợp lệ tại commit. Một banner cập nhật đúng sau khi hết hạn **không bảo vệ** thao tác đã chạy ở backend. Domain service/transaction phải bảo toàn các điều kiện quan trọng về operator, target, impersonation-session revision, action/resource/tenant và thời điểm hiệu lực tại điểm ghi hoặc áp cơ chế nhất quán tương đương.
+Suppose a request starts while the impersonation session is active; PDP returns `Permit`. Then an administrator **revokes the session** or TTL expires, while the in-flight transaction is about to write data. This is a **time-of-check/time-of-use (TOCTOU)** scenario if policy requires the session to remain valid at commit. A banner updating accurately after expiry **does not protect** the operation already running on the backend. Domain services/transactions must preserve critical invariants on operator, target, impersonation-session revision, action/resource/tenant, and validity timestamp at the point of write, or apply equivalent consistency mechanisms.
 
 ```text
-t0: Operator Hoa impersonate An, session imp-217-01 active
-t1: PDP trả Permit cho một action trong support scope
-t2: Session imp-217-01 bị revoke, banner bắt đầu revalidate
-t3: Request cũ cố ghi vào course-42
-Expected: không commit trái policy, không emit success event
+t0: Operator Hoa impersonates An, session imp-217-01 active
+t1: PDP returns Permit for an action within support scope
+t2: Session imp-217-01 is revoked, banner begins revalidating
+t3: Stale request attempts to write to course-42
+Expected: no commit violating policy, no success event emitted
 ```
 
-Kiểm thử bằng barrier hoặc transaction hook thay vì phụ thuộc timing ngẫu nhiên; đo database, outbox, job và audit **trước–sau**. Phân biệt quyết định `Permit` tại thời điểm t1 với kết quả `Conflict/NotExecuted` ở t3. Cần có cam kết rõ về hiệu lực thu hồi nếu sử dụng cache/token phân tán.
+Test using barriers or transaction hooks rather than relying on random timing; check database, outbox, jobs, and audit **before and after**. Distinguish the `Permit` decision at t1 from the `Conflict/NotExecuted` outcome at t3. Specify clear revocation-effect guarantees when using distributed caches/tokens.
 
-## 22. Kiểm thử chức năng banner theo trạng thái phiên
+## 22. Testing Banner Functionality Across Session States
 
-Thiết lập fixture:
+Fixture setup:
 
 ```text
 Operator Hoa:
-  support:impersonate được cấp trong tenant A
-  parent operator session đang active
+  support:impersonate granted in tenant A
+  parent operator session active
 
 Target An:
   user-An, tenant A, active
@@ -1141,35 +1141,35 @@ Impersonation session imp-217-01:
   status=active
 ```
 
-### Ma trận hành vi
+### Behavior Matrix
 
-| Trạng thái/biến cố | Banner kỳ vọng | Hành vi ngoài UI |
+| State / Event | Expected Banner | Non-UI Behavior |
 | --- | --- | --- |
-| Phiên operator thường | Không có impersonation banner | Quyền operator thông thường |
-| Start thành công | Banner hiện đúng Hoa/An/tenant A | Session hỗ trợ active |
-| Start bị Deny | Không giả banner active | Không có impersonation session mới |
-| Đổi SPA route | Banner vẫn hiện | API tiếp tục check session |
-| Reload/deep link | Banner xuất hiện trước nội dung nhạy cảm | Trạng thái lấy từ server |
-| Mở tab mới cùng shared session | Banner hiện khi context được xác minh | Không dùng context từ localStorage |
-| Stop thành công | Banner biến mất sau revalidation | Server revoke scoped session |
-| Stop timeout | Không báo hoàn tất giả | Trạng thái unavailable/retry |
-| Session hết hạn | Thông báo expired hoặc block | Không còn Permit |
-| Target user bị disable | Context bị revoke/deny theo policy | Không tiếp tục impersonation |
-| Operator mất `support:impersonate` | Session bị xử lý theo policy revocation | Không tiếp tục action trái quyền |
-| Server trả JSON không hợp lệ | Block/Unavailable | Không suy ordinary |
-| Tenant selector chuyển B | Phải xin context/policy mới | Không tự chuyển quyền tenant |
-| API action bị hạn chế | Banner vẫn hiện, có thể ghi giới hạn | Server Deny và no side effect |
-| Back button sau stop | Không khôi phục target view có quyền | Revalidate; page cache an toàn |
+| Ordinary operator session | No impersonation banner | Normal operator permissions |
+| Start succeeds | Banner shows Hoa/An/tenant A accurately | Support session active |
+| Start Denied | Do not fake an active banner | No new impersonation session |
+| SPA route change | Banner stays visible | API continues checking session |
+| Reload / deep link | Banner appears before sensitive content | State fetched from server |
+| Open new tab on shared session | Banner appears once context verified | Never read context from localStorage |
+| Stop succeeds | Banner disappears after revalidation | Server revokes scoped session |
+| Stop times out | Do not claim fake completion | State unavailable/retry |
+| Session expires | Expiration notice or block | No further Permits |
+| Target user disabled | Context revoked/denied per policy | Impersonation cannot continue |
+| Operator loses `support:impersonate` | Session handled per revocation policy | Unauthorized actions stopped |
+| Server returns invalid JSON | Block/Unavailable | Do not infer ordinary |
+| Tenant selector switches to B | Must request new context/policy | Do not silently transfer tenant rights |
+| Restricted API action | Banner stays visible, may note limits | Server Denies with no side effects |
+| Back button after stop | Do not restore privileged target view | Revalidate; safe page caching |
 
-### Positive và negative controls
+### Positive and Negative Controls
 
-Cần **positive test**: một session impersonation được cấp hợp lệ thật sự hiển thị banner và người vận hành kết thúc được.
+Include **positive tests**: a legitimately issued impersonation session actually renders the banner and lets the operator end it.
 
-Cũng cần **negative test**: operator thiếu permission không thể start, dù frontend cố hiển thị banner qua cách chỉnh DOM. Test backend phải chứng minh không có session được tạo và không truy cập target data.
+Also include **negative tests**: an operator lacking permission cannot start, even if the frontend injects a banner via DOM tampering. Backend tests must prove no session was created and no target data was accessed.
 
-## 23. Ví dụ Playwright: banner tồn tại qua route và reload
+## 23. Playwright Example: Banner Persists Across Routes and Reloads
 
-Các đoạn mã dưới đây là **minh họa**; selectors và auth fixtures cần được tích hợp vào ứng dụng thật.
+The snippets below are **illustrative**; selectors and auth fixtures must integrate into your real application.
 
 ```ts
 import { test, expect } from "@playwright/test";
@@ -1177,7 +1177,7 @@ import { test, expect } from "@playwright/test";
 test("banner stays visible during impersonation navigation", async ({
   page,
 }) => {
-  // Fixture server đã tạo phiên Hoa -> An hợp lệ.
+  // Server fixture created valid Hoa -> An session.
   await signInAsSupportOperator(page, "Hoa");
   await startApprovedImpersonation(page, "user-An");
 
@@ -1186,7 +1186,7 @@ test("banner stays visible during impersonation navigation", async ({
 
   await expect(banner).toBeVisible();
   await expect(banner).toContainText(
-    "Chế độ truy cập thay mặt người dùng",
+    "User impersonation mode",
   );
   await expect(banner).toContainText("An");
   await expect(banner).toContainText("Hoa");
@@ -1205,10 +1205,10 @@ test("end action returns to ordinary server session", async ({
   await startApprovedImpersonation(page, "user-An");
 
   await page.getByRole("button", {
-    name: "Kết thúc chế độ truy cập thay mặt người dùng",
+    name: "End user impersonation mode",
   }).click();
 
-  // Cần điều hướng/revalidate theo implementation thực tế.
+  // Navigate/revalidate per actual implementation.
   await expect(page.getByTestId("impersonation-banner"))
     .not.toBeVisible();
 
@@ -1224,23 +1224,23 @@ test("end action returns to ordinary server session", async ({
 });
 ```
 
-Một test chỉ check banner biến mất có thể **PASS sai** nếu frontend đơn giản ẩn DOM. Test trên còn đọc server context. Tuy nhiên, phải bổ sung backend integration test để chắc chắn **cookie/token cũ không truy cập được target sau stop**, vì một context endpoint cũng có thể lỗi wiring.
+A test checking only that the banner disappears can **pass falsely** if the frontend simply hides the DOM node. The test above also inspects server context. However, add backend integration tests to confirm **old cookies/tokens cannot access the target after stop**, because a context endpoint itself could also be miswired.
 
-### Test start bị từ chối
+### Denied Start Test
 
 ```text
-Given: Operator Huy không có support:impersonate cho tenant A.
-When:  Huy gọi POST start để truy cập thay mặt An.
-Then:  API trả Deny/403 theo contract.
-And:   không có impersonation session được tạo.
-And:   /api/session/context vẫn ordinary.
-And:   frontend không hiện banner như thể start thành công.
-And:   dữ liệu riêng của An không được trả.
+Given: Operator Huy lacks support:impersonate for tenant A.
+When:  Huy calls POST start to access on behalf of An.
+Then:  API returns Deny/403 per contract.
+And:   no impersonation session is created.
+And:   /api/session/context remains ordinary.
+And:   frontend does not display banner as if start succeeded.
+And:   An's private data is not returned.
 ```
 
-## 24. Unit test cho trạng thái UI và dữ liệu hiển thị
+## 24. Unit Tests for UI State and Display Data
 
-Ngoài E2E, cần test component riêng:
+Beyond E2E, test components individually:
 
 ```tsx
 import { render, screen, fireEvent } from "@testing-library/react";
@@ -1250,7 +1250,7 @@ const impersonatingContext: Impersonating = {
   kind: "impersonating",
   operator: {
     id: "operator-Hoa",
-    displayLabel: "Hoa (hỗ trợ)",
+    displayLabel: "Hoa (support)",
   },
   representedUser: {
     id: "user-An",
@@ -1258,7 +1258,7 @@ const impersonatingContext: Impersonating = {
   },
   tenant: {
     id: "tenant-A",
-    displayLabel: "Trường A",
+    displayLabel: "School A",
   },
   caseLabel: "SUPPORT-217",
   expiresAt: "2026-12-02T08:30:00Z",
@@ -1276,13 +1276,13 @@ it("shows operator and represented user separately", () => {
   );
 
   expect(
-    screen.getByText("Chế độ truy cập thay mặt người dùng"),
+    screen.getByText("User impersonation mode"),
   ).toBeTruthy();
-  expect(screen.getByText(/Hoa \(hỗ trợ\)/)).toBeTruthy();
+  expect(screen.getByText(/Hoa \(support\)/)).toBeTruthy();
   expect(screen.getByText("An")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", {
-    name: "Kết thúc chế độ truy cập thay mặt người dùng",
+    name: "End user impersonation mode",
   }));
   expect(onEnd).toHaveBeenCalledTimes(1);
 });
@@ -1297,89 +1297,89 @@ it("disables end while end request is in progress", () => {
   );
 
   expect(screen.getByRole("button", {
-    name: "Kết thúc chế độ truy cập thay mặt người dùng",
+    name: "End user impersonation mode",
   }).hasAttribute("disabled")).toBe(true);
 });
 ```
 
-Test component không chứng minh backend đã ngăn mọi bypass. Một người vẫn có thể tự dựng HTML banner bằng Developer Tools; authorization và audit không thể dựa vào điều đó.
+Component tests do not prove the backend prevented bypasses. Someone can still craft an HTML banner with Developer Tools; authorization and auditing must never rely on that.
 
-## 25. Accessibility test: không chỉ nhìn screenshot
+## 25. Accessibility Testing: Beyond Looking at Screenshots
 
-Những trường hợp cần kiểm chứng thủ công và tự động:
+Manual and automated checks required:
 
-1. **Keyboard-only:** Tab đến nút kết thúc, Enter/Space kích hoạt đúng.
-2. **Screen reader:** Có thể nhận biết đang ở impersonation, tên operator và target.
-3. **Focus:** Không bị chuyển focus vô cớ ở mỗi route.
-4. **Live announcements:** Khi bắt đầu/kết thúc, thông tin được công bố hợp lý; không thông báo lại mỗi 1 giây.
-5. **Contrast:** Văn bản, nút, focus indicator, disabled state đạt tiêu chuẩn áp dụng.
-6. **Zoom 200–400%:** Nội dung không chồng, nút còn thao tác được.
-7. **Mobile:** Nút có kích thước touch phù hợp, không che controls hoặc safe area.
-8. **High contrast/dark mode:** Thông báo không biến mất vì màu nền/theme.
-9. **Reduced motion:** Không nhấp nháy hoặc chuyển động gây khó chịu.
-10. **Localization:** Tên dài, tiếng Việt có dấu, ngôn ngữ RTL nếu sản phẩm hỗ trợ.
-11. **Dialog/full-screen:** Banner hoặc mode indicator tương đương còn rõ.
-12. **Error state:** Khi session không thể xác minh, thông báo và nút retry được đọc đúng.
+1. **Keyboard-only:** Tab to end button, Enter/Space activates properly.
+2. **Screen reader:** Can discern impersonation mode, operator name, and target.
+3. **Focus:** Focus is not stolen arbitrarily on every route.
+4. **Live announcements:** Mode start/end is announced sensibly; not re-announced every 1 second.
+5. **Contrast:** Text, button, focus indicator, and disabled state meet applicable standards.
+6. **200–400% Zoom:** Text does not overlap; button remains operable.
+7. **Mobile:** Button has adequate touch size, does not cover controls or safe area.
+8. **High contrast/dark mode:** Notice does not disappear due to background/theme colors.
+9. **Reduced motion:** No flashing or jarring motion.
+10. **Localization:** Long names, diacritics (e.g., Vietnamese), RTL languages if supported.
+11. **Dialogs/full-screen:** Banner or equivalent mode indicator stays visible.
+12. **Error state:** When session cannot be verified, error message and retry button are read properly.
 
-### Không chỉ kiểm tra aria-label
+### Do Not Check Only `aria-label`
 
-Việc có `aria-label` không đảm bảo UI dùng được. Cần kiểm tra **thứ tự đọc, focus và trạng thái thực tế** trên trình duyệt/screen reader mục tiêu. Automation có thể hỗ trợ phát hiện một số lỗi, nhưng không thay kiểm thử thủ công.
+Having an `aria-label` does not guarantee usability. Test **reading order, focus, and live announcements** on target browsers/screen readers. Automation catches some issues, but never replaces manual testing.
 
-## 26. Security test: banner và server phải nhất quán
+## 26. Security Testing: Banner and Server Must Agree
 
-Ma trận security scenario:
+Security scenario matrix:
 
-| Tình huống | Kỳ vọng UI | Kỳ vọng server |
+| Scenario | UI Expectation | Server Expectation |
 | --- | --- | --- |
-| Client set `isImpersonating=true` | Có thể hiện giả DOM nếu bị sửa local | **Không** cấp impersonation permission |
-| Client ẩn banner bằng CSS | UI bị tác động cục bộ | Authorization không thay đổi |
-| Client gửi `X-Act-As=user-An` | Banner không tự đổi target | Server không tin header giả |
-| Operator không có `support:impersonate` | Start không báo success | Deny, không tạo session |
-| Session đã revoked, tab stale | Revalidation chặn/đổi trạng thái | Mọi action nhạy cảm Deny |
-| Stop ở tab 1, tab 2 còn mở | Tab 2 sớm revalidate | Token/session cũ không còn quyền |
-| Đổi target từ An sang Bình bằng query param | Không tự đổi banner | Phải qua start/authorization mới |
-| Tenant A sang B | Banner phải phản ánh context tin cậy | Không dùng quyền A để đọc B |
-| Operator mất role hỗ trợ | UI cập nhật theo revalidation | Session bị từ chối/thu hồi theo policy |
-| Network lỗi khi stop | Không nói đã kết thúc | Không assume state; không side effect |
-| SSR/cache trả context của người khác | Không hiển thị session chéo | `no-store`, session-bound responses |
-| API báo 403 nhưng đã queue job | Banner có thể vẫn đúng | **Lỗi:** không được gây side effect trái quyền |
+| Client sets `isImpersonating=true` | May show fake DOM if locally tampered | **Does not** grant impersonation permission |
+| Client hides banner via CSS | UI affected locally | Authorization unchanged |
+| Client sends `X-Act-As=user-An` | Banner does not switch target | Server ignores spoofed header |
+| Operator lacks `support:impersonate` | Start does not report success | Deny, no session created |
+| Session revoked, stale tab | Revalidation blocks/updates state | Sensitive actions Denied |
+| Stopped in Tab 1, Tab 2 still open | Tab 2 soon revalidates | Old token/session loses access |
+| Swap target from An to Binh via query param | Banner does not switch itself | Must go through new start/authorization |
+| Tenant A to B | Banner reflects trusted context | Cannot use A's permissions to read B |
+| Operator loses support role | UI updates upon revalidation | Session rejected/revoked per policy |
+| Network fails during stop | Does not claim ended | Does not assume state; no side effects |
+| SSR/cache returns another person's context | Never displays cross-session data | `no-store`, session-bound responses |
+| API returns 403 yet already queued a job | Banner may look fine | **Bug:** must not cause unauthorized side effects |
 
-### Kiểm thử no-side-effect
+### Testing No-Side-Effects
 
-Một request trái quyền trong impersonation nên xác minh:
+An unauthorized request during impersonation should verify:
 
-- Không có bản ghi DB bị ghi/xóa.
-- Không tạo event/outbox nghiệp vụ.
-- Không enqueue job/email/webhook làm thay target.
-- Không cấp role/token hoặc đổi mật khẩu.
-- Không tạo file export mới.
-- Không có dữ liệu tenant khác trong response.
-- Audit ghi actual operator và Deny/NotExecuted.
+- Zero DB records inserted/updated/deleted.
+- Zero business/outbox events created.
+- Zero jobs/emails/webhooks enqueued on target's behalf.
+- Zero roles/tokens granted or passwords changed.
+- Zero new export files created.
+- Zero data from another tenant in responses.
+- Audit records actual operator and Deny/NotExecuted.
 
-**Một mã HTTP 403 không đủ**, bởi API có thể đã ghi trước khi từ chối.
+**An HTTP 403 alone is insufficient**, because an API might have written data before denying.
 
-## 27. Luồng end impersonation trong nhiều tab và back navigation
+## 27. End-Impersonation Flow Across Tabs and Back Navigation
 
-Tình huống:
+Scenario:
 
 ```text
-08:00  Hoa mở tab A impersonating An.
-08:05  Hoa mở tab B xem bài nộp của An.
-08:10  Hoa bấm End ở tab A.
-08:11  Hoa quay lại tab B bằng nút Back.
+08:00  Hoa opens Tab A impersonating An.
+08:05  Hoa opens Tab B viewing An's submission.
+08:10  Hoa clicks End in Tab A.
+08:11  Hoa returns to Tab B via the Back button.
 ```
 
-Mục tiêu:
+Goals:
 
-- Tab A chỉ báo end success sau server confirmation.
-- Tab B phát hiện context đã thay đổi, không tiếp tục tự xem như impersonating.
-- API target ở tab B từ chối nếu session đã end.
-- Back/bfcache không làm sống lại session đã thu hồi.
-- Nếu target content nhạy cảm có thể còn trong DOM/history, ứng dụng cần chính sách xóa dữ liệu hoặc điều hướng lại khi mode hết hiệu lực.
+- Tab A reports end success only after server confirmation.
+- Tab B detects the context changed and stops treating itself as impersonating.
+- Target APIs in Tab B deny requests once the session ended.
+- Back/bfcache never resurrects a revoked session.
+- If sensitive target content may linger in DOM/history, the app must clear data or redirect when mode expires.
 
-### Kiểm soát bfcache
+### Controlling bfcache
 
-Có thể nghe sự kiện `pageshow`:
+You can listen to the `pageshow` event:
 
 ```ts
 window.addEventListener("pageshow", event => {
@@ -1390,60 +1390,60 @@ window.addEventListener("pageshow", event => {
 });
 ```
 
-Đây chỉ là **cơ chế refresh UI**, không thay kiểm tra server. Với trang chứa dữ liệu nhạy cảm, còn cần cân nhắc headers cache, lifecycle và hành vi trình duyệt mục tiêu.
+This is purely a **UI refresh mechanism**, not a substitute for server checks. For pages holding sensitive data, also evaluate cache headers, lifecycle, and target browser behavior.
 
-### Kết thúc ở một thiết bị không tự kết thúc thiết bị khác
+### Ending on One Device Does Not Automatically End Another Device
 
-Nếu operator có nhiều thiết bị/session, policy cần xác định stop chỉ kết thúc **phiên impersonation hiện hành** hay tất cả phiên impersonation có cùng target. Banner nên phản ánh đúng phạm vi, không tuyên bố “mọi thiết bị đã thoát” nếu chỉ kết thúc một session.
+If an operator has multiple devices/sessions, policy must decide whether stop ends only the **current impersonation session** or all impersonation sessions for the same target. The banner should accurately reflect scope rather than claiming "all devices signed out" when only one session ended.
 
-## 28. Quan sát, vận hành và theo dõi chất lượng banner
+## 28. Observability, Operations, and Tracking Banner Quality
 
-Banner là một thành phần nhạy cảm về an toàn thao tác, nên có các tín hiệu vận hành:
+Because the banner is sensitive for operational safety, track operational signals:
 
-- Tỷ lệ session impersonation được khởi tạo thành công nhưng client không tải được context.
-- Tỷ lệ màn hình/route có banner khi mode active.
-- Session bị hết hạn nhưng client không chuyển trạng thái.
-- Số lần stop thất bại hoặc không xác minh được.
-- Lỗi cross-tab stale mode và cache context.
-- Khác biệt operator/represented user giữa audit và UI response.
-- Lỗi accessibility và tương phản sau khi đổi theme/layout.
-- Thời gian từ server revoke đến khi UI phát hiện, **không nhầm** với thời gian quyền thực tế bị thu hồi ở backend.
+- Rate of impersonation sessions created successfully yet client failed to load context.
+- Rate of screens/routes displaying the banner while mode is active.
+- Sessions that expired while clients failed to transition state.
+- Count of failed or unverifiable stops.
+- Cross-tab stale mode and context cache errors.
+- Operator/represented-user mismatches between audit and UI responses.
+- Accessibility and contrast regressions after theme/layout changes.
+- Time from server revoke until UI detection, **never confused** with actual backend permission revocation latency.
 
-### Không đo bằng dữ liệu nhạy cảm
+### Do Not Measure Using Sensitive Data
 
-Telemetry không cần lưu tên đầy đủ, email hoặc nội dung học viên. Có thể ghi trace IDs, session ID đã được bảo vệ, trạng thái mode, route class, mã lỗi và version thiết kế theo chính sách bảo mật.
+Telemetry need not store full names, emails, or student content. Log trace IDs, protected session IDs, mode status, route classes, error codes, and design versions per security policy.
 
-### Khi cần incident response
+### When Incident Response Is Needed
 
-Nếu có dấu hiệu banner không hiển thị đúng trên một route hoặc stop không thực sự revoke session, cần coi đó là **vấn đề an toàn hỗ trợ**. Điều tra đồng thời: log start/end, session store, audit action, side effects và các API đã gọi; không chỉ sửa CSS.
+If signs appear that the banner failed to render on a route or stop did not actually revoke a session, treat it as a **support safety issue**. Investigate together: start/end logs, session store, action audits, side effects, and invoked APIs—don't just patch CSS.
 
-## 29. Bài tập thực hành
+## 29. Hands-On Exercise
 
-Một nền tảng đào tạo có nhân viên hỗ trợ Hoa, người dùng An thuộc tenant A và một case hỗ trợ hợp lệ. Hệ thống có React SPA, API REST, GraphQL, worker export và hai loại phiên: operator session và impersonation session.
+A training platform has support agent Hoa, user An in tenant A, and a valid support case. The system has a React SPA, REST API, GraphQL, export workers, and two session types: operator session and impersonation session.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. **Thiết kế copy banner** nêu rõ actual operator, represented target, tenant, thời điểm hết hạn và nút kết thúc. Giải thích cách hạn chế PII.
-2. **Vẽ state machine** gồm checking, ordinary, impersonating, ending, expired và unavailable. Mỗi trạng thái có UI/interaction nào?
-3. **Định nghĩa session-context API** trả dữ liệu nào cho UI, cache policy và kiểm tra schema/unknown mode thế nào?
-4. **Đặt banner ở app shell** để không mất khi route change. Mô tả SSR/hydration, full-screen và mobile.
-5. **Viết React component** dùng semantic text, accessible button, layout responsive, status announcement hợp lý.
-6. **Thiết kế API start/end** với RBAC/ABAC, tenant, target, case, TTL, CSRF, audit và session invalidation.
-7. **Đảm bảo không dùng banner làm authorization**: server kiểm tra action/resource trong mọi request.
-8. **Thiết kế multi-tab**: focus/visibility/bfcache revalidation và sự khác nhau giữa UI event với nguồn quyền authoritative.
-9. **Lập ma trận tối thiểu 12 ca kiểm thử**: start Permit/Deny, route change, reload, stop success/error, expired session, target switch, tenant switch, keyboard, screen reader, client storage tampering và stale tab.
-10. **Kiểm thử no-side-effect** khi operator cố thực hiện action bị cấm như `membership:assign_role` hoặc `grade:finalize` trong mode hỗ trợ.
-11. **Thiết kế audit** ghi operator, target, impersonation session, action/resource, policy version và outcome.
-12. **Phân tích một sự cố**: banner biến mất sau khi mở GraphQL course detail ở micro-frontend, nhưng server vẫn đang impersonating. Vì sao phải khắc phục dù backend giữ permission đúng?
+1. **Design banner copy** stating actual operator, represented target, tenant, expiration time, and end button. Explain how to limit PII.
+2. **Draw the state machine** including checking, ordinary, impersonating, ending, expired, and unavailable. What UI/interaction applies to each state?
+3. **Define the session-context API**: what data it returns to UI, cache policy, and how to validate schema/unknown modes.
+4. **Place the banner in the app shell** so it persists across route changes. Describe SSR/hydration, full-screen, and mobile handling.
+5. **Write a React component** using semantic text, accessible button, responsive layout, and reasonable status announcements.
+6. **Design start/end APIs** with RBAC/ABAC, tenant, target, case, TTL, CSRF, audit, and session invalidation.
+7. **Ensure the banner is never used for authorization**: server checks action/resource on every request.
+8. **Design multi-tab handling**: focus/visibility/bfcache revalidation and the difference between UI events and authoritative permissions.
+9. **Build a matrix of at least 12 test cases**: start Permit/Deny, route change, reload, stop success/error, expired session, target switch, tenant switch, keyboard, screen reader, client storage tampering, and stale tab.
+10. **Test no-side-effects** when the operator attempts forbidden actions like `membership:assign_role` or `grade:finalize` in support mode.
+11. **Design auditing** recording operator, target, impersonation session, action/resource, policy version, and outcome.
+12. **Analyze an incident**: the banner disappeared after opening GraphQL course detail in a micro-frontend, yet the server remained impersonating. Why must this be fixed even though the backend kept permissions accurate?
 
-### Câu hỏi tự đánh giá
+### Self-Check Question
 
-**Tình huống:** Hoa đang truy cập thay mặt An. Sau khi bấm “Kết thúc”, frontend lập tức đặt `localStorage.isImpersonating=false` và ẩn banner; API stop trả `500` nên impersonation session phía server vẫn active. Hoa tiếp tục sửa một khóa học, tưởng mình đã về phiên thường.
+**Scenario:** Hoa is accessing on behalf of An. After clicking "End", the frontend immediately sets `localStorage.isImpersonating=false` and hides the banner; the stop API returns `500`, leaving the server-side impersonation session active. Hoa proceeds to edit a course, thinking she returned to her ordinary session.
 
-**Đáp án:** Đây là lỗi **không đồng bộ trạng thái UI với server** và dễ gây thao tác sai danh tính. UI không được báo đã thoát khi server chưa xác nhận. Cần chuyển sang trạng thái `ending/unavailable`, revalidate authoritative session context, chặn thao tác nhạy cảm khi chưa xác minh, thực hiện stop/retry theo cơ chế an toàn và audit. Backend vẫn phải đánh giá quyền đối với từng action; **ẩn banner không được thay đổi security context**.
+**Answer:** This is a **UI–server state desynchronization bug** prone to causing wrong-identity operations. The UI must never report having exited before the server confirms. Transition to `ending/unavailable`, revalidate authoritative session context, block sensitive interactions until verified, retry/safely stop, and audit. The backend must still evaluate permissions for every action; **hiding the banner must never alter security context**.
 
-## Ghi nhớ
+## Takeaways
 
-**Impersonation banner là tín hiệu trực quan, liên tục và dễ tiếp cận** để người vận hành biết mình đang **truy cập thay mặt ai**, dưới **danh tính operator nào**, trong **phạm vi và thời hạn nào**, cùng cách **kết thúc chế độ**. Banner phải xuất hiện nhất quán qua route, tab và reload; không chỉ là toast hoặc icon nhỏ. Thiết kế cần quan tâm accessibility, mobile, privacy, copy rõ nghĩa và trạng thái lỗi.
+**An impersonation banner is a visual, continuous, and accessible indicator** letting operators know **on whose behalf they are acting**, under **which operator identity**, within **what scope and duration**, and how to **end the mode**. The banner must appear consistently across routes, tabs, and reloads—never just a toast or small icon. Design must cover accessibility, mobile, privacy, clear copy, and error states.
 
-**Banner không cấp quyền, không chứng minh danh tính và không thay thế audit.** Server phải giữ riêng actual operator và represented user, kiểm tra `support:impersonate` cùng từng action/resource/tenant, tạo/thu hồi impersonation session có scope và TTL, thực thi fail closed và kiểm toán nguồn hành động. **Chỉ xóa banner sau khi trạng thái kết thúc đã được xác minh; nếu không thể xác minh, phải hiển thị tình trạng không chắc chắn thay vì giả định phiên thường.**
+**The banner does not grant permissions, prove identity, or replace auditing.** The server must keep actual operator and represented user separate, verify `support:impersonate` plus every action/resource/tenant, create/revoke scoped time-limited impersonation sessions, fail closed, and audit the origin of actions. **Only remove the banner once termination is verified; if verification fails, show an uncertain state rather than assuming an ordinary session.**

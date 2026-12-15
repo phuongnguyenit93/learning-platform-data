@@ -1,128 +1,128 @@
 # Cloud identity
 
-**Chương:** Cloud IAM  
-**Chủ đề:** Cloud identity  
-**Phạm vi:** Quản lý vòng đời danh tính trong hệ thống Identity and Access Management (IAM), đặc biệt là các danh tính truy cập hạ tầng, nền tảng và ứng dụng trên đám mây.
+**Chapter:** Cloud IAM  
+**Topic:** Cloud identity  
+**Scope:** Identity lifecycle management in Identity and Access Management (IAM) systems, specifically identities accessing infrastructure, platforms, and applications in the cloud.
 
-## 1. Cloud identity là gì?
+## 1. What is a cloud identity?
 
-**Cloud identity** là danh tính số được một hệ thống tin cậy dùng để nhận biết và quản lý một chủ thể có thể truy cập tài nguyên đám mây. Chủ thể đó có thể là nhân viên, cộng tác viên, đối tác, người quản trị hoặc một workload như ứng dụng, máy ảo, container, pipeline CI/CD. Một danh tính được nhận diện qua định danh ổn định và các thuộc tính; hệ thống xác thực danh tính trước khi đánh giá quyền truy cập tương ứng.
+A **cloud identity** is a digital identity used by a trusted system to recognize and manage a subject that can access cloud resources. That subject may be an employee, contractor, partner, administrator, or a workload such as an application, virtual machine, container, or CI/CD pipeline. An identity is recognized through a stable identifier and attributes; the system authenticates the identity before evaluating corresponding access permissions.
 
-Ví dụ, nhân viên đăng nhập vào bảng điều khiển cloud bằng tài khoản công ty; dịch vụ chạy trên Kubernetes gọi API lưu trữ thông qua workload identity; hệ thống CI/CD được cấp quyền triển khai phiên bản mới. Ba tình huống đều liên quan đến cloud identity nhưng **cách xác thực, cấp quyền và kết thúc vòng đời khác nhau**.
+For example, an employee signs in to the cloud console using a corporate account; a service running on Kubernetes calls a storage API through a workload identity; a CI/CD system is granted permission to deploy a new release. All three scenarios involve cloud identity, but **the way they are authenticated, authorized, and terminated in their lifecycle differs**.
 
-Trong module quản lý vòng đời danh tính (Identity Lifecycle), cloud identity cần được nhìn xuyên suốt quá trình **Joiner – Mover – Leaver (JML)**:
+In the Identity Lifecycle module, cloud identity must be viewed across the entire **Joiner – Mover – Leaver (JML)** process:
 
-- **Joiner:** Xác minh người hoặc workload mới, thiết lập danh tính, cấp quyền ban đầu có căn cứ.
-- **Mover:** Cập nhật nhóm, vai trò và quyền khi thay đổi bộ phận, dự án, chức trách hoặc môi trường.
-- **Leaver:** Vô hiệu hóa danh tính không còn hợp lệ, thu hồi quyền, phiên đăng nhập và khóa truy cập phù hợp, kiểm tra quyền truy cập tồn dư.
+- **Joiner:** Verify the new person or workload, establish the identity, and grant justified initial permissions.
+- **Mover:** Update groups, roles, and permissions when changing departments, projects, responsibilities, or environments.
+- **Leaver:** Disable the invalid identity, revoke permissions, active sessions, and appropriate access keys, and check for residual access.
 
-Cloud identity không chỉ là một tài khoản đăng nhập. Một con người có thể được biểu diễn bằng tài khoản tại **Identity Provider (IdP)**, danh tính được liên kết trong nhiều cloud tenant/account, quyền thành viên nhóm và các phiên truy cập tạm thời. Vì vậy, tắt một tài khoản ở một vị trí chưa chắc đã xóa hết khả năng truy cập.
+A cloud identity is not merely a login account. A single person may be represented by an account at an **Identity Provider (IdP)**, federated identities across multiple cloud tenants/accounts, group memberships, and temporary access sessions. Therefore, disabling an account in one location does not necessarily remove all access paths.
 
-Sau bài này, người học có thể giải thích ranh giới giữa danh tính, xác thực và phân quyền; mô tả kết nối IdP–SSO–SCIM với cloud IAM; thiết kế luồng JML cho người dùng và workload; phát hiện quyền tồn dư; xác định bằng chứng kiểm toán cần giữ lại.
+After this lesson, learners will be able to explain the boundary between identity, authentication, and authorization; describe the IdP–SSO–SCIM connection with cloud IAM; design JML flows for users and workloads; detect residual permissions; and identify audit evidence that must be retained.
 
-## 2. Các khái niệm phải phân biệt
+## 2. Concepts to distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ trong môi trường cloud |
+| Concept | Meaning | Example in a cloud environment |
 | --- | --- | --- |
-| **Identity (danh tính)** | Bản ghi đại diện cho một chủ thể; có định danh và thuộc tính | Nhân viên có mã nội bộ, tài khoản dịch vụ của ứng dụng |
-| **Principal (chủ thể thực thi)** | Thực thể mà hệ thống đánh giá quyền trong một yêu cầu | User, role session, service account, workload principal |
-| **Account (tài khoản)** | Bản ghi tại IdP, ứng dụng hoặc cloud provider | Tài khoản Entra ID, cloud-local user |
-| **Credential (yếu tố chứng thực)** | Bằng chứng dùng để xác thực hoặc đổi lấy phiên truy cập | Passkey, MFA, private key, token ngắn hạn |
-| **Authentication (xác thực)** | Kiểm tra chủ thể đang yêu cầu có đủ bằng chứng danh tính | Đăng nhập SSO kèm MFA |
-| **Authorization (ủy quyền/phân quyền)** | Quyết định chủ thể được phép làm gì trên tài nguyên nào | Đọc bucket, triển khai ứng dụng, quản trị billing |
-| **Entitlement (quyền được cấp)** | Đơn vị quyền hoặc khả năng truy cập đã gắn cho danh tính | Thành viên nhóm, role binding, quyền trên project |
-| **Federation (liên kết danh tính)** | Cho phép hệ thống tin cậy danh tính đã xác thực bởi hệ thống khác | IdP doanh nghiệp cấp SAML assertion cho AWS |
-| **Session (phiên truy cập)** | Trạng thái/tài liệu xác thực có hiệu lực trong khoảng thời gian nhất định | Cloud console session, STS temporary credentials |
-| **Identity lifecycle (vòng đời danh tính)** | Quy trình hình thành, thay đổi, đình chỉ và kết thúc danh tính | JML, access review, thu hồi quyền khi nghỉ việc |
+| **Identity** | A record representing a subject; has an identifier and attributes | An employee with an internal ID, an application's service account |
+| **Principal** | The entity whose permissions the system evaluates in a request | User, role session, service account, workload principal |
+| **Account** | A record at an IdP, application, or cloud provider | Entra ID account, cloud-local user |
+| **Credential** | Evidence used to authenticate or exchange for an access session | Passkey, MFA, private key, short-lived token |
+| **Authentication** | Verifying whether the requesting subject has sufficient proof of identity | SSO sign-in with MFA |
+| **Authorization** | Deciding what a subject is allowed to do on which resource | Reading a bucket, deploying an application, administering billing |
+| **Entitlement** | A unit of permission or access capability attached to an identity | Group membership, role binding, project permissions |
+| **Federation** | Allowing a system to trust an identity authenticated by another system | Corporate IdP issuing a SAML assertion for AWS |
+| **Session** | An authentication state/artifact valid for a defined period of time | Cloud console session, STS temporary credentials |
+| **Identity lifecycle** | The process of creating, modifying, suspending, and terminating an identity | JML, access review, revoking permissions upon offboarding |
 
-**Phân biệt quan trọng:** Identity giải quyết câu hỏi “ai hoặc cái gì?”, authentication giải quyết “đã chứng minh được danh tính chưa?”, authorization giải quyết “được làm hành động này trên tài nguyên này không?”. Một người đăng nhập thành công vẫn có thể bị từ chối thao tác nếu thiếu quyền cloud IAM.
+**Key distinction:** Identity answers "who or what?", authentication answers "has the identity been proven?", and authorization answers "is this action permitted on this resource?". A person who signs in successfully can still be denied an operation if they lack cloud IAM permissions.
 
-### 2.1. Ba lớp có thể tồn tại đồng thời
+### 2.1. Three layers that can exist simultaneously
 
-1. **Nguồn dữ liệu gốc (source of truth):** Hệ thống nhân sự (HRIS) cho nhân viên; hệ thống quản lý đối tác cho cộng tác viên; kho khai báo workload, CMDB hoặc nền tảng phát hành cho danh tính máy. Nguồn gốc quyết định khi nào danh tính hợp lệ và ai sở hữu nó.
-2. **Kho danh tính và IdP:** Lưu chủ thể, nhóm, thuộc tính, phương thức xác thực; đưa ra kết quả đăng nhập hoặc token cho các hệ thống tin cậy.
-3. **Cloud IAM và ứng dụng đích:** Ánh xạ chủ thể/nhóm/thuộc tính sang role, policy, permission. Một số dịch vụ có tài khoản và quyền nội bộ cần được đồng bộ, kiểm tra riêng.
+1. **Source of truth:** Human Resources Information System (HRIS) for employees; partner management system for contractors/collaborators; workload registry, CMDB, or issuance platform for machine identities. The source of truth determines when an identity is valid and who owns it.
+2. **Identity store and IdP:** Stores principals, groups, attributes, and authentication methods; issues sign-in results or tokens to trusting systems.
+3. **Cloud IAM and target applications:** Maps principals/groups/attributes to roles, policies, and permissions. Some services have internal accounts and permissions that require separate synchronization and inspection.
 
-Không nên đồng nhất tài khoản tại IdP với tài khoản cloud-local: cloud provider có thể có chủ thể gốc, tài khoản khẩn cấp, service account hoặc role session tồn tại độc lập với nhân viên trên IdP. Các loại này cần được kiểm kê và có quy trình sở hữu.
+Do not equate an IdP account with a cloud-local account: a cloud provider may have root principals, emergency accounts, service accounts, or role sessions that exist independently of employees in the IdP. These types must be inventoried and have an ownership process.
 
-## 3. Kiến trúc cloud identity trong doanh nghiệp
+## 3. Cloud identity architecture in the enterprise
 
 ~~~mermaid
 flowchart TD
-    HR["HRIS / hệ thống nhân sự<br/>Trạng thái, bộ phận, mã định danh"] --> LC["Identity lifecycle / IGA<br/>JML, phê duyệt, đối soát"]
-    LC --> IDP["IdP / Directory<br/>Tài khoản, nhóm, MFA, chính sách đăng nhập"]
-    LC --> PROV["Provisioning / SCIM hoặc API<br/>Tạo, cập nhật, vô hiệu hóa"]
+    HR["HRIS / HR system<br/>Status, department, identifier"] --> LC["Identity lifecycle / IGA<br/>JML, approval, reconciliation"]
+    LC --> IDP["IdP / Directory<br/>Accounts, groups, MFA, sign-in policies"]
+    LC --> PROV["Provisioning / SCIM or API<br/>Create, update, disable"]
     IDP -->|"SSO: SAML / OIDC"| FED["Cloud federation / trust"]
-    FED --> IAM["Cloud IAM<br/>Role, policy, scope, điều kiện"]
-    PROV --> APP["Ứng dụng SaaS / tài khoản đích"]
-    IAM --> RESOURCE["Tài nguyên: compute, storage, database, API"]
-    REG["Workload registry / CI-CD<br/>Owner, môi trường, mục đích"] --> WI["Workload identity / federation<br/>Token hoặc credential ngắn hạn"]
+    FED --> IAM["Cloud IAM<br/>Role, policy, scope, conditions"]
+    PROV --> APP["SaaS applications / target accounts"]
+    IAM --> RESOURCE["Resources: compute, storage, database, API"]
+    REG["Workload registry / CI-CD<br/>Owner, environment, purpose"] --> WI["Workload identity / federation<br/>Short-lived token or credential"]
     WI --> IAM
-    IDP -.-> AUD["Log / SIEM / kiểm toán"]
+    IDP -.-> AUD["Logs / SIEM / audit"]
     PROV -.-> AUD
     IAM -.-> AUD
     LC -.-> AUD
 ~~~
 
-Sơ đồ mô tả các mối liên kết logic; sản phẩm thực tế có thể gộp nhiều thành phần. Ví dụ một nền tảng IGA có thể tự thực hiện provisioning, hoặc cloud provider có thể cung cấp cả thư mục danh tính và công cụ phân quyền.
+The diagram illustrates logical relationships; actual products may combine multiple components. For example, an IGA platform may perform provisioning itself, or a cloud provider may offer both an identity directory and authorization tools.
 
-Luồng truy cập người dùng thường diễn ra như sau:
+A typical user access flow proceeds as follows:
 
-1. HRIS xác nhận nhân viên đang hoạt động và chức trách hiện hành.
-2. Hệ thống JML/IGA tạo hoặc cập nhật hồ sơ trong IdP, tính toán nhóm và yêu cầu phê duyệt quyền đặc biệt.
-3. Người dùng xác thực tại IdP; IdP áp chính sách MFA, thiết bị, rủi ro đăng nhập nếu được cấu hình.
-4. Thông qua federation/SSO, cloud tin cậy kết quả xác thực theo cấu hình trust; sau đó ánh xạ danh tính sang principal, role hoặc session.
-5. Cloud IAM kiểm tra quyền theo chính sách và phạm vi tài nguyên tại thời điểm yêu cầu.
-6. Hệ thống tập trung ghi nhận sự kiện đăng nhập, cấp/sửa/thu hồi quyền và hoạt động nhạy cảm để phục vụ đối soát và điều tra.
+1. HRIS confirms the employee is active and holds their current responsibilities.
+2. The JML/IGA system creates or updates the profile in the IdP, computes groups, and requests approval for privileged permissions.
+3. The user authenticates at the IdP; the IdP enforces MFA, device, and sign-in risk policies if configured.
+4. Through federation/SSO, the cloud trusts the authentication result per the trust configuration; it then maps the identity to a principal, role, or session.
+5. Cloud IAM checks permissions against policies and resource scopes at request time.
+6. Centralized systems record sign-in events, permission grants/modifications/revocations, and sensitive activities for reconciliation and investigation.
 
-**Điểm kiểm soát:** Xác thực tập trung giúp quản lý đăng nhập; **phân quyền và thu hồi tại hệ thống đích vẫn phải được kiểm tra**. Nếu nhân viên nghỉ việc nhưng còn một access key độc lập, role binding trực tiếp hoặc session chưa hết hạn, SSO không tự động xử lý hết các đường truy cập đó.
+**Control point:** Centralized authentication manages sign-in; **authorization and revocation at the target system must still be verified**. If an employee leaves the company but still has an independent access key, a direct role binding, or an unexpired session, SSO does not automatically eliminate all of those access paths.
 
-## 4. Xác thực, SSO và liên kết danh tính trên cloud
+## 4. Authentication, SSO, and identity federation in the cloud
 
-### 4.1. SAML, OpenID Connect và OAuth 2.0
+### 4.1. SAML, OpenID Connect, and OAuth 2.0
 
-| Cơ chế | Vai trò phù hợp | Đầu ra thường gặp | Điểm cần kiểm soát |
+| Mechanism | Suitable role | Common output | Points to control |
 | --- | --- | --- | --- |
-| **SAML 2.0** | Federation/SSO, nhất là ứng dụng doanh nghiệp và cloud console | SAML assertion chứa subject, thời gian hiệu lực, audience, thuộc tính | Chữ ký, issuer, audience, thời hạn, ánh xạ role, cấu hình trust |
-| **OpenID Connect (OIDC)** | Đăng nhập hiện đại trên web/mobile; federation | ID token, thường là JWT, mô tả sự kiện xác thực | issuer, audience, chữ ký, expiry, nonce/state theo luồng, subject |
-| **OAuth 2.0** | Ủy quyền để client nhận quyền gọi API | Access token có phạm vi/scope hoặc quyền được cấp | Đúng đối tượng nhận token, scope, hạn dùng, bảo vệ token |
+| **SAML 2.0** | Federation/SSO, especially enterprise applications and cloud consoles | SAML assertion containing subject, validity period, audience, attributes | Signature, issuer, audience, expiration, role mapping, trust configuration |
+| **OpenID Connect (OIDC)** | Modern sign-in on web/mobile; federation | ID token, usually a JWT, describing the authentication event | issuer, audience, signature, expiry, nonce/state per flow, subject |
+| **OAuth 2.0** | Authorization for a client to receive permission to call an API | Access token with scopes or granted permissions | Correct token audience/recipient, scope, lifetime, token protection |
 
-OIDC xây dựng trên OAuth 2.0 nhưng **ID token và access token có mục đích khác nhau**. ID token là thông tin xác thực dành cho client đúng audience; access token là phương tiện gọi resource server. Không dùng ID token thay cho access token khi một API yêu cầu access token.
+OIDC is built on OAuth 2.0, but **ID tokens and access tokens serve different purposes**. An ID token is authentication information intended for a client matching the audience; an access token is the means to call a resource server. Do not use an ID token in place of an access token when an API requires an access token.
 
-Ví dụ, hệ thống kỹ thuật mở cloud console qua SAML SSO; pipeline triển khai có thể sử dụng OIDC token do CI/CD phát hành để đổi lấy quyền cloud tạm thời. Cả hai đều dùng mô hình tin cậy, nhưng pipeline là **workload** và cần hạn chế theo repository, nhánh, môi trường và vai trò được phép.
+For example, an engineering team opens the cloud console via SAML SSO; a deployment pipeline may use an OIDC token issued by CI/CD to exchange for temporary cloud permissions. Both use a trust model, but the pipeline is a **workload** and must be restricted by repository, branch, environment, and allowed role.
 
-### 4.2. Ranh giới trust và phiên truy cập
+### 4.2. Trust boundaries and access sessions
 
-Khi cấu hình federation, cần xác định:
+When configuring federation, you must determine:
 
-- **Ai được tin cậy:** IdP/issuer, khóa ký và cơ chế xoay khóa, tenant hoặc tổ chức nguồn.
-- **Token có dành cho hệ thống này không:** Audience, recipient, thời gian hiệu lực và các điều kiện của giao thức.
-- **Chủ thể được ánh xạ ra sao:** Định danh ổn định, role/nhóm, thuộc tính được tin cậy; tránh nối danh tính chỉ bằng email có thể đổi hoặc tái sử dụng.
-- **Phiên dùng được bao lâu:** Thời gian sống của phiên và credential, cách hủy phiên khi có sự cố, quy trình thu hồi đối với token đã phát hành.
+- **Who is trusted:** The IdP/issuer, signing keys and key rotation mechanism, and source tenant or organization.
+- **Whether the token is intended for this system:** Audience, recipient, validity period, and protocol conditions.
+- **How the subject is mapped:** Stable identifier, roles/groups, and trusted attributes; avoid correlating identities solely by email, which can change or be reused.
+- **How long the session can be used:** Lifetime of sessions and credentials, how to terminate a session during an incident, and the revocation process for issued tokens.
 
-Việc khóa tài khoản IdP thường ngăn **lần đăng nhập tiếp theo**, nhưng không bảo đảm mọi token hoặc session đã cấp đều mất hiệu lực ngay lập tức. Hành vi này phụ thuộc giao thức, cloud provider, cách cache và khả năng thu hồi session/token của dịch vụ. Quy trình Leaver phải có bước xác minh thực tế.
+Locking an IdP account usually prevents **the next sign-in**, but does not guarantee that all already-issued tokens or sessions become invalid immediately. This behavior depends on the protocol, cloud provider, caching behavior, and the service's session/token revocation capabilities. The Leaver process must include a real verification step.
 
-Đối với danh tính có quyền cao, ưu tiên **MFA chống lừa đảo qua phishing** (ví dụ passkey hoặc khóa bảo mật theo chính sách tổ chức), áp dụng điều kiện đăng nhập và cấp quyền quản trị trong thời gian cần thiết.
+For highly privileged identities, prioritize **phishing-resistant MFA** (e.g., passkeys or security keys per organizational policy), apply sign-in conditions, and grant administrative privileges only for the required duration.
 
-## 5. Cấp quyền: Cloud IAM, RBAC và ABAC
+## 5. Authorization: Cloud IAM, RBAC, and ABAC
 
-Cloud IAM là lớp ra quyết định truy cập tài nguyên. Một bản ghi danh tính tồn tại không đồng nghĩa với việc chủ thể có quyền. Quyền thường được tính từ **principal + action + resource + context**, sau đó bị giới hạn bởi chính sách cấp tổ chức, ranh giới quyền, deny rule hoặc điều kiện khác nếu nền tảng có hỗ trợ.
+Cloud IAM is the layer that makes resource access decisions. The existence of an identity record does not mean the subject has permissions. Permissions are typically evaluated from **principal + action + resource + context**, and are then constrained by organization-level policies, permission boundaries, deny rules, or other conditions if supported by the platform.
 
-**Role-Based Access Control (RBAC)** gom quyền thành vai trò: ví dụ nhóm kỹ sư phát triển được đọc log của môi trường dev; người trực vận hành được triển khai tại một project cụ thể. **Attribute-Based Access Control (ABAC)** đánh giá thuộc tính của chủ thể, tài nguyên và ngữ cảnh: ví dụ chỉ cho phép đọc tài nguyên có nhãn dự án trùng với dự án được giao, nếu nền tảng cung cấp cơ chế tương ứng.
+**Role-Based Access Control (RBAC)** bundles permissions into roles: for example, a developer group can read logs in the dev environment; an on-call operator can deploy to a specific project. **Attribute-Based Access Control (ABAC)** evaluates attributes of the subject, resource, and context: for example, allowing reads only on resources whose project tag matches the assigned project, if the platform provides the corresponding mechanism.
 
-| Chiều kiểm soát | Mô hình yếu | Mô hình nên hướng tới |
+| Control dimension | Weak model | Target model |
 | --- | --- | --- |
-| Phạm vi | Quyền quản trị trên toàn tổ chức | Quyền theo account/project/subscription/resource cần dùng |
-| Gắn quyền | Cấp trực tiếp từng người, khó truy vết | Nhóm/vai trò chuẩn, có owner và chính sách phê duyệt |
-| Thời hạn | Quyền đặc biệt tồn tại vô hạn | Quyền tạm thời, hết hạn và rà soát định kỳ |
-| Điều kiện | Dựa riêng trên tài khoản | Kết hợp xác thực mạnh, ngữ cảnh, thuộc tính phù hợp |
-| Thu hồi | Xóa tài khoản là coi như hoàn tất | So sánh quyền mong muốn với quyền thực tế tại mọi hệ thống liên quan |
+| Scope | Organization-wide administrative privileges | Permissions scoped to the required account/project/subscription/resource |
+| Permission assignment | Granted directly per individual, hard to trace | Standardized groups/roles with owners and approval policies |
+| Duration | Privileged permissions exist indefinitely | Temporary permissions with expiration and periodic review |
+| Conditions | Based solely on the account | Combines strong authentication, context, and appropriate attributes |
+| Revocation | Deleting the account is treated as complete | Compares desired access against actual access across all related systems |
 
-Một nguyên tắc là **least privilege**: cấp tập quyền tối thiểu để làm việc, trên phạm vi tối thiểu và thời gian tối thiểu. Tuy vậy, trong thực tế phải cân bằng khả năng vận hành: không tự động cấp mọi quyền theo thuộc tính HR nếu quyền đó thuộc nhóm nhạy cảm hoặc cần sự chấp thuận độc lập.
+One guiding principle is **least privilege**: grant the minimum set of permissions needed to do the job, across the minimum scope and for the minimum duration. However, in practice this must be balanced with operability: do not automatically grant every permission based on HR attributes if that permission is sensitive or requires independent approval.
 
-### 5.1. Ví dụ chính sách theo ngữ cảnh
+### 5.1. Example contextual policy
 
-Đây là **giả mã minh họa**, không phải cú pháp được mọi cloud provider chấp nhận:
+This is **illustrative pseudocode**, not syntax accepted by every cloud provider:
 
 ~~~yaml
 principal:
@@ -142,153 +142,153 @@ decision:
     - resource.project == platform-learning
 ~~~
 
-Khi nhân viên chuyển đội, điều kiện phụ thuộc thuộc tính có thể thay đổi quyết định truy cập. Tuy nhiên, **role binding hoặc grant cũ gắn trực tiếp vẫn phải được phát hiện và thu hồi**; ABAC không tự loại bỏ mọi đặc quyền tồn dư.
+When an employee switches teams, attribute-dependent conditions can alter access decisions. However, **old direct role bindings or grants must still be detected and revoked**; ABAC does not automatically remove all residual privileges.
 
-### 5.2. Danh tính có đặc quyền
+### 5.2. Privileged identities
 
-Tài khoản quản trị, break-glass, chủ tài khoản gốc hoặc danh tính có quyền thay đổi IAM cần chính sách riêng: chủ sở hữu được xác định, phương thức xác thực mạnh, kênh truy cập độc lập khi IdP gặp sự cố, cảnh báo sử dụng, kiểm tra định kỳ và lưu dấu kiểm toán. Quyền khẩn cấp cần được bảo vệ nhưng vẫn có thể hoạt động khi xảy ra sự cố liên kết danh tính.
+Administrative accounts, break-glass accounts, root account owners, or identities with permission to modify IAM require separate policies: designated owner, strong authentication method, an independent access channel if the IdP fails, usage alerts, periodic checks, and retained audit trails. Emergency access must be protected while still remaining operational during an identity federation outage.
 
-## 6. Joiner–Mover–Leaver cho danh tính cloud
+## 6. Joiner–Mover–Leaver for cloud identities
 
-Nguồn kích hoạt JML nên là sự kiện có thẩm quyền (như xác nhận nhân sự vào làm, thay đổi chức danh hoặc ngày kết thúc hợp đồng). Một yêu cầu thủ công không có trạng thái phê duyệt và owner rõ ràng dễ tạo tài khoản mồ côi.
+The JML trigger source should be an authoritative event (such as HR confirmation of onboarding, a title change, or a contract end date). A manual request without approval status and a clear owner easily creates orphan accounts.
 
-| Giai đoạn | Điều kiện kích hoạt | Thao tác cần thực hiện | Bằng chứng hoàn tất |
+| Phase | Trigger condition | Actions to perform | Completion evidence |
 | --- | --- | --- | --- |
-| **Joiner** | Có mã nhân viên/đối tác đã xác minh, ngày hiệu lực, owner | Tạo identity tại IdP; gán nhóm theo vai trò; provision tài khoản đích cần thiết; cấp role cloud đã phê duyệt | Identity liên kết đúng; đăng nhập hợp lệ; quyền thực tế khớp baseline |
-| **Mover** | Chuyển đội, dự án, vị trí, môi trường hoặc mức nhạy cảm | Tính lại quyền mong muốn; thu hồi quyền thuộc vai trò cũ; cấp quyền vai trò mới theo chính sách/phê duyệt; kiểm tra tài khoản phụ | Chênh lệch quyền cũ và mới được xử lý; owner/phạm vi cập nhật |
-| **Leaver** | Nghỉ việc, hết hạn hợp đồng, mất tư cách sử dụng | Chặn đăng nhập; vô hiệu hóa account đích; thu hồi grants/role bindings, session hoặc key có thể thu hồi; xử lý tài khoản ủy quyền, token, nhóm, guest | Danh tính không thể truy cập theo các đường đã xác định; có log và xác nhận từ đích |
+| **Joiner** | Verified employee/partner ID, effective date, owner | Create identity in IdP; assign role-based groups; provision necessary target accounts; grant approved cloud roles | Identity properly linked; sign-in valid; actual permissions match baseline |
+| **Mover** | Change of team, project, position, environment, or sensitivity level | Recompute desired access; revoke permissions tied to the old role; grant new role permissions per policy/approval; check secondary accounts | Differences between old and new permissions resolved; owner/scope updated |
+| **Leaver** | Offboarding, contract expiration, loss of eligibility | Block sign-in; disable target accounts; revoke grants/role bindings, revocable sessions or keys; handle delegated accounts, tokens, groups, guests | Identity cannot access via identified paths; logs and target confirmations recorded |
 
-### 6.1. Joiner: tạo đúng danh tính ngay từ đầu
+### 6.1. Joiner: create the right identity from the start
 
-Thông tin nên có: định danh bất biến từ hệ thống nguồn, trạng thái hoạt động, loại nhân sự, đơn vị, vai trò, người quản lý, ngày bắt đầu/kết thúc nếu có. Email hoặc tên hiển thị thường là **thuộc tính có thể thay đổi**, không nên là khóa duy nhất để đồng nhất danh tính xuyên hệ thống.
+Required information should include: immutable identifier from the source system, active status, personnel type, organizational unit, role, manager, and start/end dates if applicable. Email or display name are typically **mutable attributes** and should not serve as the sole key to correlate identities across systems.
 
-Ví dụ, hệ thống tiếp nhận nhân viên mới có mã nguồn **EMP-1042**; IdP tạo user ID ổn định rồi gắn với mã đó. Bộ phận nhân sự thay email người dùng sau khi đổi tên; liên kết tài khoản cloud vẫn dựa vào định danh đã ghép đúng, tránh tạo tài khoản thứ hai.
+For example, the onboarding system has source ID **EMP-1042**; the IdP creates a stable user ID and binds it to that code. HR changes the user's email after a name change; cloud account correlation still relies on the properly matched identifier, avoiding the creation of a duplicate account.
 
-Provisioning phải theo **ngày hiệu lực** và chính sách: có thể chuẩn bị danh tính trước ngày nhận việc nhưng chỉ kích hoạt quyền cần thiết đúng thời điểm; quyền sản xuất hoặc quản trị cần phê duyệt riêng.
+Provisioning must follow the **effective date** and policy: an identity may be prepared before the start date, but necessary permissions should only be activated at the appropriate time; production or administrative permissions require separate approval.
 
-### 6.2. Mover: thu hồi quyền cũ là bước bắt buộc
+### 6.2. Mover: revoking old permissions is mandatory
 
-Khi nhân viên chuyển từ nhóm vận hành sản xuất sang nhóm phân tích, việc chỉ thêm nhóm mới sẽ để lại quyền vận hành cũ. Luồng đúng gồm:
+When an employee moves from production operations to analytics, merely adding the new group leaves behind the old operational permissions. The proper flow includes:
 
-1. Nhận sự kiện thay đổi và xác định thời điểm hiệu lực.
-2. Tính **desired access** theo vai trò mới và ngoại lệ còn hiệu lực.
-3. So sánh với **actual access** từ IdP, IAM và ứng dụng đích.
-4. Thu hồi role, group, grant, quyền ủy quyền không còn lý do hợp lệ; cấp quyền mới sau khi thỏa điều kiện phê duyệt.
-5. Kiểm tra lại trạng thái tại hệ thống đích; ghi nhận ngoại lệ ngắn hạn và ngày hết hạn.
+1. Receive the change event and determine the effective time.
+2. Compute **desired access** based on the new role and active exceptions.
+3. Compare against **actual access** from the IdP, IAM, and target applications.
+4. Revoke roles, groups, grants, and delegated permissions that no longer have a valid justification; grant new permissions once approval conditions are satisfied.
+5. Re-verify state at the target systems; record short-term exceptions with an expiration date.
 
-Đối với thay đổi rủi ro cao, cần kiểm soát thứ tự cấp và thu hồi để tránh một khoảng thời gian người dùng giữ đồng thời hai nhóm quyền xung đột. Đây là yêu cầu **separation of duties (SoD)** bên cạnh least privilege.
+For high-risk changes, the order of granting and revoking must be controlled to avoid a window where the user simultaneously holds two conflicting permission sets. This is a **separation of duties (SoD)** requirement alongside least privilege.
 
-### 6.3. Leaver: chặn truy cập và xử lý quyền tồn dư
+### 6.3. Leaver: block access and address residual permissions
 
-Một quy trình Leaver có thể bao gồm các lớp thu hồi:
+A Leaver process can include the following revocation layers:
 
-**Lớp danh tính:** Cập nhật trạng thái nguồn; khóa/disable ở IdP và các tài khoản cloud-local; xử lý tài khoản khách, tài khoản dự phòng gắn với cá nhân.
+**Identity layer:** Update source status; lock/disable in the IdP and cloud-local accounts; handle guest accounts and backup accounts tied to the individual.
 
-**Lớp quyền:** Xóa thành viên nhóm, role assignment, policy binding, quyền trực tiếp trong các cloud tenant/account/project và ứng dụng SaaS liên quan.
+**Permission layer:** Remove group memberships, role assignments, policy bindings, and direct permissions across relevant cloud tenants/accounts/projects and SaaS applications.
 
-**Lớp credential/phiên:** Thu hồi hoặc vô hiệu hóa access key, personal access token, refresh token, phiên có cơ chế revoke; yêu cầu tái xác thực hoặc chờ hết hạn đối với cơ chế không hỗ trợ thu hồi tức thời; xoay credential dùng chung nếu người rời đi từng nắm giữ.
+**Credential/session layer:** Revoke or disable access keys, personal access tokens, refresh tokens, and sessions that support revocation; require re-authentication or wait for expiration for mechanisms that do not support immediate revocation; rotate shared credentials if the departing person previously held them.
 
-**Lớp sở hữu:** Chuyển giao resource, pipeline, khóa, service account và automation do người đó sở hữu cho owner hợp lệ trước khi ngừng các phụ thuộc cần thiết.
+**Ownership layer:** Transfer resources, pipelines, keys, service accounts, and automation owned by that person to a valid owner before stopping necessary dependencies.
 
-**Lớp kiểm chứng:** Đối soát cả nguồn danh tính lẫn hệ thống đích; thử xác nhận không còn quyền theo kịch bản được phép; lưu trạng thái hoàn tất và các trường hợp thất bại để xử lý tiếp.
+**Verification layer:** Reconcile both the identity source and target systems; test and confirm no permissions remain under permitted test scenarios; store completion status and failures for follow-up.
 
-**Lưu ý:** Một số hệ thống dùng “suspend/disable”, một số dùng “delete/deprovision”; không nên xóa dữ liệu cần bảo quản theo chính sách lưu trữ hoặc nghiệp vụ chỉ để hoàn tất thu hồi. Mục tiêu bảo mật là chặn truy cập và loại bỏ quyền không hợp lệ, đồng thời tuân thủ chính sách dữ liệu.
+**Note:** Some systems use "suspend/disable" while others use "delete/deprovision"; do not delete data required to be retained by retention or business policies merely to complete revocation. The security objective is to block access and remove invalid permissions while complying with data policies.
 
-## 7. Provisioning: SCIM, API, JIT và đối soát
+## 7. Provisioning: SCIM, APIs, JIT, and reconciliation
 
-**System for Cross-domain Identity Management (SCIM)** là giao thức/đặc tả thường dùng để quản lý user, group và một số thuộc tính qua API. Hệ thống nguồn có thể yêu cầu tạo tài khoản, cập nhật thuộc tính/nhóm, hoặc đưa user sang trạng thái bất hoạt nếu hệ thống đích hỗ trợ.
+**System for Cross-domain Identity Management (SCIM)** is a protocol/specification commonly used to manage users, groups, and certain attributes via API. The source system can request creating an account, updating attributes/groups, or transitioning a user to an inactive state if the target system supports it.
 
-SCIM và SSO giải quyết các phần khác nhau:
+SCIM and SSO solve different parts of the problem:
 
-- **SSO/Federation:** Người dùng xác thực và được chấp nhận đăng nhập thông qua một quan hệ tin cậy.
-- **SCIM/Provisioning:** Hệ thống đích nhận và cập nhật trạng thái tài khoản/nhóm.
-- **Cloud IAM:** Hệ thống đích kiểm tra quyền thao tác đối với tài nguyên.
+- **SSO/Federation:** The user authenticates and is accepted for sign-in through a trust relationship.
+- **SCIM/Provisioning:** The target system receives and updates account/group state.
+- **Cloud IAM:** The target system checks operational permissions against resources.
 
-**Just-in-time (JIT) provisioning** có thể tạo account khi người dùng đăng nhập lần đầu. Điều đó không đồng nghĩa với **JIT privileged access** (cấp quyền đặc biệt có thời hạn), và cũng không thay thế được quy trình Leaver nếu tài khoản đã tồn tại nhưng người dùng không đăng nhập trở lại.
+**Just-in-time (JIT) provisioning** can create an account when a user signs in for the first time. That is not the same as **JIT privileged access** (granting time-bound privileged access), nor does it replace a Leaver process if an account already exists and the user never signs in again.
 
-### 7.1. Mẫu vòng đời đồng bộ danh tính
+### 7.1. Identity synchronization lifecycle pattern
 
 ~~~mermaid
 sequenceDiagram
-    participant H as HRIS / nguồn chuẩn
+    participant H as HRIS / authoritative source
     participant L as Lifecycle / IGA
     participant I as IdP
     participant T as Cloud / SaaS
-    H->>L: Joiner hoặc Mover hoặc Leaver
-    L->>I: Tạo/cập nhật/disable identity
-    L->>T: Provision hoặc thu hồi qua SCIM/API
-    T-->>L: Kết quả thực thi
-    L->>T: Đọc lại trạng thái và quyền thực tế
-    T-->>L: User, groups, role bindings, trạng thái
-    L->>L: So sánh desired và actual; ghi audit
-    opt Có sai lệch hoặc lỗi tạm thời
-        L->>T: Retry có kiểm soát / tạo sự kiện xử lý
+    H->>L: Joiner or Mover or Leaver
+    L->>I: Create/update/disable identity
+    L->>T: Provision or revoke via SCIM/API
+    T-->>L: Execution result
+    L->>T: Read back actual state and permissions
+    T-->>L: User, groups, role bindings, status
+    L->>L: Compare desired vs actual; log audit
+    opt Discrepancy or transient error
+        L->>T: Controlled retry / create remediation event
     end
 ~~~
 
-Các yêu cầu vận hành cần có:
+Required operational capabilities include:
 
-1. **Định danh ổn định:** Ghép đúng người với tài khoản đích bằng mapping được quản lý; đề phòng email tái sử dụng, trùng tên, hợp nhất tài khoản.
-2. **Idempotency:** Chạy lại yêu cầu không tạo user hoặc grant trùng; có khóa tương quan, phát hiện thao tác đã hoàn thành.
-3. **Retry và xử lý lỗi:** Phân biệt lỗi tạm thời với quyền API sai, dữ liệu không hợp lệ và tài khoản bị xung đột; cảnh báo khi không thể deprovision đúng hạn.
-4. **Reconciliation:** Định kỳ lấy actual access từ cloud thay vì chỉ tin rằng API đã trả thành công.
-5. **Audit trail:** Ghi sự kiện nguồn, actor/service thực thi, phê duyệt, thay đổi trước/sau, thời điểm và kết quả kiểm chứng.
-6. **Độ trễ:** Đặt ngưỡng xử lý hợp lý theo mức rủi ro; đối với người rời tổ chức hoặc sự cố tài khoản bị xâm nhập, ưu tiên chặn đăng nhập ngay rồi hoàn tất thu hồi các quyền đích.
+1. **Stable identifier:** Accurately match the person to target accounts using managed mappings; guard against reused emails, duplicate names, and account merges.
+2. **Idempotency:** Re-running a request does not create duplicate users or grants; use correlation keys and detect already-completed operations.
+3. **Retry and error handling:** Distinguish transient errors from incorrect API permissions, invalid data, and conflicting accounts; alert when deprovisioning cannot complete on time.
+4. **Reconciliation:** Periodically pull actual access from the cloud rather than simply trusting that an API returned success.
+5. **Audit trail:** Record the source event, executing actor/service, approvals, before/after changes, timestamps, and verification results.
+6. **Latency:** Set reasonable processing thresholds by risk level; for offboarding personnel or compromised-account incidents, prioritize blocking sign-in immediately and then completing target permission revocations.
 
-Với dữ liệu nhân sự thiếu hoặc mâu thuẫn, hệ thống nên đưa yêu cầu vào trạng thái cần xử lý thay vì tự gắn quyền nhạy cảm. Sự kiện Leaver thất bại không thể được coi là hoàn thành chỉ vì request đã được gửi.
+When HR data is incomplete or contradictory, the system should place the request into a review/remediation state instead of automatically attaching sensitive permissions. A failed Leaver event cannot be considered complete merely because a request was sent.
 
-## 8. Danh tính workload, tài khoản dịch vụ và CI/CD
+## 8. Workload identities, service accounts, and CI/CD
 
-Không phải cloud identity nào cũng thuộc về con người. Một ứng dụng có thể đọc secret, một máy ảo có thể ghi log, một workload trên Kubernetes có thể gọi storage, hoặc CI/CD có thể triển khai bản phát hành. Những danh tính này cũng cần vòng đời, chủ sở hữu và giới hạn quyền.
+Not every cloud identity belongs to a human. An application may read a secret, a virtual machine may write logs, a workload on Kubernetes may call storage, or CI/CD may deploy a release. These identities also require a lifecycle, owners, and permission boundaries.
 
-| Loại danh tính | Cách xác thực thường gặp | Nguy cơ nổi bật | Cách quản trị |
+| Identity type | Common authentication method | Key risk | Governance approach |
 | --- | --- | --- | --- |
-| Workload gắn với môi trường cloud | Managed identity, instance/workload role, token do nền tảng cấp | Cấp role quá rộng; dùng chung giữa môi trường | Mỗi workload/môi trường có phạm vi riêng, token ngắn hạn |
-| CI/CD ngoài cloud | OIDC federation hoặc token exchange | Trust policy cho phép repository/nhánh bất kỳ | Giới hạn issuer, audience, repository, nhánh, môi trường |
-| Service account truyền thống | Key/secret tĩnh nếu không có lựa chọn khác | Key bị lộ, tồn tại nhiều năm, không rõ owner | Kho secret, rotation, hạn dùng, giám sát và loại bỏ key không cần thiết |
-| Tài khoản máy do người tạo | Có thể bị gắn với tài khoản cá nhân | Người nghỉ việc nhưng job còn chạy hoặc ngược lại | Tách ownership theo dịch vụ; có kế hoạch bàn giao và vô hiệu hóa |
+| Cloud-hosted workload | Managed identity, instance/workload role, platform-issued token | Overly broad role; shared across environments | Per-workload/per-environment scope, short-lived tokens |
+| External CI/CD | OIDC federation or token exchange | Trust policy allows any repository/branch | Restrict issuer, audience, repository, branch, environment |
+| Traditional service account | Static key/secret if no alternative exists | Exposed key, multi-year lifetime, unclear owner | Secret vault, rotation, expiry, monitoring, and key retirement |
+| Human-created machine account | May be tied to a personal account | Person leaves while jobs still run, or vice versa | Separate ownership by service; handover and disablement plan |
 
-**Ưu tiên credential ngắn hạn và federation/managed identity** khi nền tảng hỗ trợ. Ví dụ, pipeline nhận OIDC token có hạn ngắn, chứng minh nguồn chạy hợp lệ rồi đổi lấy credential cloud tạm thời đúng một deployment role. Pipeline không cần lưu access key có tuổi thọ dài trong biến môi trường.
+**Prefer short-lived credentials and federation/managed identity** when supported by the platform. For example, a pipeline receives a short-lived OIDC token, proves a valid execution origin, and exchanges it for temporary cloud credentials scoped to a single deployment role. The pipeline does not need to store long-lived access keys in environment variables.
 
-Các thuộc tính quản trị bắt buộc của workload nên gồm: ID, hệ thống sở hữu, owner chính/phụ, mục đích, môi trường, quyền cần dùng, nơi triển khai, thời điểm tạo, ngày rà soát/hết hạn và liên kết với kho mã/CI/CD khi có.
+Mandatory governance attributes for a workload should include: ID, owning system, primary/backup owner, purpose, environment, required permissions, deployment location, creation time, review/expiration date, and link to the code repository/CI/CD where applicable.
 
-**JML cho workload** có thể hiểu tương tự:
+**JML for workloads** can be understood similarly:
 
-- **Joiner:** Tạo identity qua Infrastructure as Code hoặc workflow phê duyệt; chỉ định owner và role nhỏ nhất; bật log.
-- **Mover:** Khi đổi môi trường, thay ứng dụng hoặc thay owner, tính lại trust/policy; thu hồi key và role không còn cần.
-- **Leaver:** Khi xóa workload/pipeline, thu hồi trust, role binding và secret liên quan; kiểm tra không còn API call hợp lệ từ identity đó.
+- **Joiner:** Create the identity via Infrastructure as Code or an approved workflow; assign an owner and least-privilege role; enable logging.
+- **Mover:** When changing environments, applications, or owners, recompute trust/policies; revoke unneeded keys and roles.
+- **Leaver:** When deleting a workload/pipeline, revoke related trust, role bindings, and secrets; verify no valid API calls remain from that identity.
 
-Hãy tránh liên kết quyền runtime của ứng dụng trực tiếp với tài khoản cá nhân người phát triển. Một nhân viên rời công ty không được làm dừng workload quan trọng vì không có người tiếp nhận, và một workload không được giữ đường truy cập của nhân viên đã nghỉ.
+Avoid binding an application's runtime permissions directly to an individual developer's personal account. An employee leaving the company must not halt a critical workload due to lack of handover, and a workload must not retain the access path of a former employee.
 
-## 9. Áp dụng trên những hệ sinh thái cloud phổ biến
+## 9. Applying across major cloud ecosystems
 
-Mỗi nhà cung cấp có cách đặt tên khác nhau, nhưng vẫn có hai câu hỏi chung: **chủ thể được chứng minh là ai** và **quyền nào được phép thực thi tại tài nguyên nào**.
+Each provider uses different terminology, yet two common questions remain: **who is the subject proven to be** and **which permissions are allowed on which resources**.
 
-| Hệ sinh thái | Thành phần nhận dạng/xác thực điển hình | Thành phần quyền truy cập cloud điển hình | Danh tính máy được ưu tiên khi phù hợp |
+| Ecosystem | Typical identification/authentication component | Typical cloud authorization component | Preferred machine identity when applicable |
 | --- | --- | --- | --- |
-| **AWS** | IdP bên ngoài kết nối AWS IAM Identity Center, hoặc cơ chế federation khác | AWS IAM role, policy, AWS STS temporary credentials, quyền theo account/resource | IAM role cho compute/workload; OIDC federation cho CI/CD |
-| **Microsoft Azure** | Microsoft Entra ID, federation/SSO, MFA và chính sách đăng nhập | Azure RBAC role assignment theo management group/subscription/resource group/resource; phân quyền riêng trong dịch vụ | Managed identities, workload identity federation |
-| **Google Cloud** | Google Cloud Identity hoặc Google Workspace và liên kết IdP bên ngoài | Google Cloud IAM principals, roles, policy bindings theo organization/folder/project/resource | Service account kết hợp Workload Identity Federation hoặc cơ chế identity của nền tảng |
+| **AWS** | External IdP connected to AWS IAM Identity Center, or other federation mechanisms | AWS IAM roles, policies, AWS STS temporary credentials, account/resource permissions | IAM roles for compute/workloads; OIDC federation for CI/CD |
+| **Microsoft Azure** | Microsoft Entra ID, federation/SSO, MFA, and sign-in policies | Azure RBAC role assignments at management group/subscription/resource group/resource; service-specific permissions | Managed identities, workload identity federation |
+| **Google Cloud** | Google Cloud Identity or Google Workspace and external IdP federation | Google Cloud IAM principals, roles, policy bindings at organization/folder/project/resource | Service accounts combined with Workload Identity Federation or platform identity mechanisms |
 
-Bảng chỉ đưa ví dụ kiến trúc; khả năng chi tiết tùy dịch vụ, phiên bản và cấu hình. Không được giả định người dùng “đã là admin ở IdP” thì tự động có quyền admin trên mọi cloud account/project.
+The table provides architectural examples only; detailed capabilities depend on the service, version, and configuration. Never assume that a user who is "an admin in the IdP" automatically has admin privileges across every cloud account/project.
 
-### 9.1. Mô hình đa cloud
+### 9.1. Multi-cloud model
 
-Tổ chức sử dụng nhiều cloud nên thiết lập định danh nhân sự chung và một quy trình JML thống nhất, nhưng **kiểm kê quyền thực tế riêng từng đích**. Một người có thể đồng thời sở hữu nhóm IdP, Azure RBAC assignment, AWS IAM role trust/permission set và Google Cloud IAM binding. Thu hồi ở một nơi không chứng minh các nơi khác đã sạch quyền.
+Organizations using multiple clouds should establish a shared personnel identifier and a unified JML process, while **inventorying actual permissions separately per target**. One individual may simultaneously hold IdP groups, Azure RBAC assignments, AWS IAM role trusts/permission sets, and Google Cloud IAM bindings. Revoking in one place does not prove the other targets are clean.
 
-Các role tương đương giữa nhà cung cấp hiếm khi trùng phạm vi tuyệt đối. Khi di chuyển workload hoặc nhân viên, cần rà soát lại chính sách theo tài nguyên và action cụ thể thay vì sao chép danh xưng role.
+Equivalent-sounding roles across providers rarely share the exact same scope. When migrating workloads or personnel, review policies by specific resources and actions rather than copying role titles.
 
-## 10. Tình huống xuyên suốt: nhân viên đổi vai trò rồi nghỉ việc
+## 10. End-to-end scenario: employee changes roles then leaves
 
-Giả sử **Mai** gia nhập đội phát triển nền tảng; hồ sơ HR có mã bất biến **EMP-1042**. Công ty có IdP trung tâm và ba môi trường cloud: dev, staging, production.
+Suppose **Mai** joins the platform engineering team; her HR record has immutable ID **EMP-1042**. The company has a central IdP and three cloud environments: dev, staging, and production.
 
-**Bước 1 – Joiner.** HR phát sự kiện nhận việc; workflow tạo tài khoản IdP, gán nhóm phát triển, yêu cầu xác thực mạnh và cấp role đọc log, triển khai dev. Mai được đăng nhập SSO và chọn quyền tương ứng; không được quản trị production. Hệ thống lưu dấu: sự kiện HR, ID chủ thể, ai phê duyệt, role nào được gắn và kết quả đọc lại quyền.
+**Step 1 – Joiner.** HR emits an onboarding event; the workflow creates the IdP account, assigns the engineering group, enforces strong authentication, and grants roles to read logs and deploy to dev. Mai signs in via SSO and selects the corresponding role; she has no production administration privileges. The system logs: the HR event, subject ID, approver, attached roles, and permission readback result.
 
-**Bước 2 – Mover.** Mai chuyển sang đội phân tích dữ liệu. Chính sách mới cho phép đọc dữ liệu đã được phân loại trên project phân tích; quyền triển khai dev từ vai trò trước không còn cần. Workflow xóa nhóm/role cũ, thêm role mới, kiểm tra các grant đã gắn trực tiếp và xác nhận quyền production vẫn không tồn tại.
+**Step 2 – Mover.** Mai transfers to the data analytics team. The new policy allows reading classified data in the analytics project; dev deployment permissions from her previous role are no longer needed. The workflow removes the old groups/roles, adds the new role, checks directly attached grants, and confirms production privileges still do not exist.
 
-**Bước 3 – Leaver.** HR xác nhận ngày nghỉ; tài khoản IdP bị disable đúng thời điểm. Cloud IAM được đối soát để thu hồi role binding còn lại, API key cá nhân nếu có, tài khoản khách và session có thể hủy. Nếu Mai từng là owner của pipeline thì chuyển owner và thay credential theo quy trình. Kiểm tra tại các cloud đích cho thấy không còn đường truy cập hợp lệ.
+**Step 3 – Leaver.** HR confirms her termination date; the IdP account is disabled on time. Cloud IAM is reconciled to revoke remaining role bindings, personal API keys if any, guest accounts, and revocable sessions. If Mai was the owner of a pipeline, ownership is transferred and credentials are rotated per procedure. Checks across target clouds show no valid access paths remain.
 
-Ví dụ một sự kiện phát hiện sai lệch quyền (dữ liệu giả định):
+Example of a permission discrepancy detection event (fictional data):
 
 ~~~json
 {
@@ -305,9 +305,9 @@ Ví dụ một sự kiện phát hiện sai lệch quyền (dữ liệu giả đ
 }
 ~~~
 
-Sự kiện này **chưa phải bằng chứng đã thu hồi**: trạng thái verificationState còn pending. Chỉ khi thao tác đích thành công và đọc lại không còn role cũ thì mới cập nhật verified; nếu thất bại cần cảnh báo và tiếp tục xử lý.
+This event is **not yet proof of revocation**: `verificationState` is still `pending`. Only when the target operation succeeds and a readback confirms the old role is gone should it be updated to `verified`; if it fails, alert and continue remediation.
 
-### 10.1. Mô hình desired access và actual access
+### 10.1. Desired access and actual access model
 
 ~~~text
 desired = policy(identity.currentStatus, role, team, scope, approvals)
@@ -326,48 +326,48 @@ verify_against_targets()
 record_approval_changes_outcomes_and_exceptions()
 ~~~
 
-Đây là mô hình khái niệm: quyền thực tế có thể kế thừa qua nhóm, nested group, role assumption, resource policy hoặc rule điều kiện. Vì vậy hàm discoverEffectiveAccess phải xét các đường cấp quyền liên quan; phép trừ đơn giản chỉ đúng khi dữ liệu đã được chuẩn hóa cùng phạm vi và ngữ nghĩa.
+This is a conceptual model: effective permissions may be inherited via groups, nested groups, role assumption, resource policies, or conditional rules. Therefore, `discoverEffectiveAccess` must inspect all relevant grant paths; simple set subtraction is only valid once data has been normalized to the same scope and semantics.
 
-## 11. Rủi ro thường gặp và cách phát hiện
+## 11. Common risks and detection
 
-| Rủi ro | Dấu hiệu | Kiểm soát hoặc hành động |
+| Risk | Indicator | Control or action |
 | --- | --- | --- |
-| **Orphan identity** | Tài khoản có quyền nhưng không tìm thấy owner hoặc hồ sơ nguồn hợp lệ | Đối soát identity ID với HR/registry, chỉ định owner, đình chỉ và điều tra theo quy trình |
-| **Privilege accumulation** | Người chuyển vai trò vẫn giữ nhóm và quyền cũ | So sánh desired/actual, thu hồi ở hệ thống đích, review định kỳ |
-| **Long-lived credentials** | Access key hoặc secret tồn tại lâu, không có ngày xoay | Chuyển sang workload federation/managed identity; đặt hạn dùng và rotation |
-| **Federation misconfiguration** | Trust nhận token từ issuer, audience hoặc subject quá rộng | Ràng buộc chính xác issuer/audience/claims; kiểm tra chữ ký và điều kiện cấp role |
-| **Tài khoản shadow/local** | Có user cloud-local ngoài IdP, không nằm trong JML | Inventory chủ thể từ cloud, gắn owner, quản lý riêng emergency account |
-| **Provisioning drift** | IdP đã disable nhưng account SaaS/cloud vẫn active | Theo dõi lỗi SCIM/API; reconciliation; xác minh thu hồi trực tiếp |
-| **Group/role quá rộng** | Thành viên một nhóm dùng chung được cấp quyền admin hàng loạt | Role theo chức năng và phạm vi; approval/PIM/JIT cho quyền nhạy cảm |
-| **Thiếu log kiểm toán** | Chỉ thấy yêu cầu “revoke” mà không thấy kết quả | Lưu sự kiện nguồn, lệnh thay đổi, kết quả đích, người phê duyệt, thời điểm |
+| **Orphan identity** | Account has permissions but no valid owner or source record can be found | Reconcile identity ID against HR/registry, assign an owner, suspend and investigate per procedure |
+| **Privilege accumulation** | User changing roles retains old groups and permissions | Compare desired/actual, revoke at target systems, conduct periodic reviews |
+| **Long-lived credentials** | Access keys or secrets exist for a long time without rotation dates | Migrate to workload federation/managed identity; set expiration and rotation |
+| **Federation misconfiguration** | Trust accepts tokens from an overly broad issuer, audience, or subject | Strictly bind issuer/audience/claims; verify signatures and role-granting conditions |
+| **Shadow/local accounts** | Cloud-local users exist outside the IdP and outside JML | Inventory cloud principals, assign owners, manage emergency accounts separately |
+| **Provisioning drift** | IdP is disabled but SaaS/cloud account remains active | Monitor SCIM/API failures; reconcile; verify revocation directly |
+| **Overly broad groups/roles** | Members of a shared group receive bulk admin privileges | Scope roles by function and boundary; require approval/PIM/JIT for sensitive privileges |
+| **Missing audit logs** | Only the "revoke" request appears without an outcome | Log source events, change commands, target outcomes, approvers, and timestamps |
 
-Các chỉ số vận hành hữu ích:
+Useful operational metrics:
 
-- **Thời gian thu hồi quyền:** Khoảng từ thời điểm Leaver có hiệu lực đến khi xác minh xong quyền liên quan (ví dụ đo P95 theo nhóm rủi ro).
-- **Số danh tính mồ côi:** Principal có quyền nhưng không có nguồn hợp lệ hoặc owner được xác nhận.
-- **Tỷ lệ lệch quyền:** Danh tính có actual access khác desired access sau kỳ đối soát.
-- **Tài khoản/credential đặc quyền chưa rà soát:** Bao gồm quyền trực tiếp, key tĩnh, break-glass và danh tính workload.
-- **Tỷ lệ hoàn tất theo bằng chứng:** Sự kiện JML có kết quả đọc lại tại đích, thay vì chỉ có log request.
+- **Time to revoke access:** Duration from Leaver effective time until related permissions are verified revoked (e.g., measure P95 by risk tier).
+- **Orphan identity count:** Principals holding permissions without a valid source or confirmed owner.
+- **Permission drift rate:** Identities whose actual access differs from desired access after a reconciliation cycle.
+- **Unreviewed privileged accounts/credentials:** Includes direct grants, static keys, break-glass accounts, and workload identities.
+- **Evidence-backed completion rate:** JML events that have a target readback result rather than only a request log.
 
-Các chỉ số cần được phân chia theo người dùng, tài khoản đặc quyền và workload; một ngưỡng giống nhau có thể che giấu rủi ro lớn ở nhóm nhạy cảm.
+Metrics should be segmented across users, privileged accounts, and workloads; a single uniform threshold can hide severe risks in sensitive tiers.
 
-## 12. Checklist thiết kế và vận hành Cloud identity
+## 12. Cloud identity design and operations checklist
 
-Khi triển khai hoặc đánh giá hệ thống cloud identity, hãy tự đối chiếu các điểm sau:
+When implementing or assessing a cloud identity system, check the following items:
 
-1. **Nguồn gốc và chủ sở hữu:** Mỗi người/workload có mã định danh ổn định, nguồn thẩm quyền và owner rõ ràng.
-2. **Phân tách trách nhiệm:** IdP xác thực, chính sách IAM cấp quyền, IGA/lifecycle điều phối các thay đổi và kiểm chứng.
-3. **Federation bảo mật:** Token/assertion được kiểm tra issuer, audience, chữ ký, thời hạn và điều kiện trust thích hợp.
-4. **Ít quyền nhất:** Role/policy được giới hạn theo hành động, tài nguyên, môi trường; quyền cao cần phê duyệt, có thời hạn khi khả thi.
-5. **Đồng bộ có kiểm chứng:** SCIM/API/JIT có quy tắc ghép identity, idempotency, retry, xử lý lỗi và đối soát actual access.
-6. **Mover và Leaver đầy đủ:** Xóa quyền cũ, xử lý cả tài khoản cloud-local, service account do người đó sở hữu, credential và session theo khả năng nền tảng.
-7. **Workload identity riêng:** Không nhúng access key dài hạn khi có thể dùng federation/managed identity; mỗi workload có owner và vòng đời.
-8. **Khả năng kiểm toán:** Có log JML, phê duyệt, role binding, đăng nhập, token/credential quan trọng và xác nhận sau thu hồi.
-9. **Rà soát định kỳ:** Phát hiện quyền trực tiếp, danh tính mồ côi, guest quá hạn, nhóm không còn owner và drift đa cloud.
-10. **Phương án khẩn cấp:** Có cách xử lý IdP/federation bị gián đoạn, tài khoản đặc quyền bị xâm nhập và lỗi deprovision mà vẫn giữ nguyên bằng chứng.
+1. **Source and ownership:** Every person/workload has a stable identifier, an authoritative source, and a clear owner.
+2. **Separation of responsibilities:** IdP authenticates, IAM policies authorize, and IGA/lifecycle orchestrates changes and verification.
+3. **Secure federation:** Tokens/assertions are validated for issuer, audience, signature, expiration, and appropriate trust conditions.
+4. **Least privilege:** Roles/policies are constrained by action, resource, and environment; elevated privileges require approval and are time-bound where feasible.
+5. **Verified synchronization:** SCIM/API/JIT implement identity matching rules, idempotency, retries, error handling, and actual-access reconciliation.
+6. **Complete Mover and Leaver:** Remove old permissions and handle cloud-local accounts, owned service accounts, credentials, and sessions per platform capabilities.
+7. **Dedicated workload identities:** Do not embed long-lived access keys where federation/managed identities can be used; every workload has an owner and lifecycle.
+8. **Auditability:** Maintain logs for JML, approvals, role bindings, sign-ins, significant token/credential events, and post-revocation confirmations.
+9. **Periodic reviews:** Detect direct grants, orphan identities, expired guests, ownerless groups, and multi-cloud drift.
+10. **Contingency plan:** Have procedures for IdP/federation outages, compromised privileged accounts, and deprovisioning failures while preserving evidence.
 
-## 13. Tổng kết khái niệm
+## 13. Concept summary
 
-Cloud identity là lớp biểu diễn các chủ thể trên hạ tầng và dịch vụ đám mây; cloud IAM dùng danh tính đã xác thực cùng policy/ngữ cảnh để quyết định quyền. **IdP và SSO** hợp nhất trải nghiệm xác thực; **SCIM/API** đồng bộ trạng thái tài khoản; **RBAC/ABAC** tổ chức quyền; **JML và đối soát** bảo đảm các quyền thay đổi theo tư cách thực tế của con người hoặc workload.
+Cloud identity is the representation layer for subjects across cloud infrastructure and services; cloud IAM uses the authenticated identity along with policies and context to make authorization decisions. **IdP and SSO** unify the authentication experience; **SCIM/APIs** synchronize account states; **RBAC/ABAC** organize permissions; and **JML and reconciliation** ensure permissions track the actual status of humans or workloads.
 
-Một hệ thống quản lý vòng đời danh tính chỉ được xem là thực thi đầy đủ khi sự kiện Joiner, Mover hay Leaver đã dẫn tới **trạng thái quyền đúng tại các cloud target**, được xác minh và có bằng chứng kiểm toán. Đặc biệt, cần chủ động tìm và loại bỏ **quyền truy cập tồn dư** sau thay đổi vai trò, chấm dứt hợp đồng hoặc kết thúc workload.
+An identity lifecycle management system is considered fully executed only when Joiner, Mover, or Leaver events result in **the correct permission state at the target clouds**, verified with audit evidence. In particular, you must proactively find and eliminate **residual access** after role changes, contract terminations, or workload retirements.

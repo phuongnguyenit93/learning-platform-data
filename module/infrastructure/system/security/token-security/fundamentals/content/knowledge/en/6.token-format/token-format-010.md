@@ -1,84 +1,84 @@
-# Token format version: quản lý phiên bản định dạng token
+# Token format version: managing token format versions
 
-Khi hệ thống xác thực và phân quyền phát triển, cấu trúc token có thể phải thay đổi: một claim bị đổi tên, audience được tách theo API, dữ liệu tenant được bổ sung, hoặc access token chuyển từ chuỗi opaque sang JWT. Nếu **authorization server** đã phát hành dạng mới nhưng **resource server** vẫn đọc theo dạng cũ, người dùng có thể bị từ chối truy cập hoặc, nguy hiểm hơn, hệ thống có thể hiểu sai quyền.
+As an authentication and authorization system evolves, token structures may need to change: a claim is renamed, audiences are split per API, tenant data is added, or access tokens migrate from opaque strings to JWTs. If the **authorization server** already emits the new format while a **resource server** still reads only the old format, legitimate users can be denied access—or, far worse, the system can misinterpret permissions.
 
-**Token format version** là cách xác định, quản lý và nâng cấp **hợp đồng định dạng/ý nghĩa của token** giữa nơi phát hành và nơi tiêu thụ. Khái niệm này không đồng nhất với phiên bản của OAuth 2.0, JWT hay thuật toán ký. Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, việc hiểu phiên bản token giúp thiết kế đúng vòng đời phát hành, xác minh claims, scope, audience, lưu trữ, thu hồi, chống đánh cắp và phát lại token trong OAuth 2.0/OpenID Connect (OIDC).
+**Token format version** is how you define, govern, and upgrade the **format/semantics contract of a token** between issuer and consumer. This concept is distinct from the version of OAuth 2.0, JWT, or signing algorithms. Within the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, understanding token versioning helps properly design issuance lifecycles, claim verification, scope, audience, storage, revocation, and protection against token theft or replay in OAuth 2.0/OpenID Connect (OIDC).
 
-Bài học thuộc chương **Token format**. Trọng tâm là câu hỏi: **Khi token v1 và v2 cùng tồn tại, làm sao API hiểu đúng từng phiên bản mà không mở đường cho token giả mạo, token sai mục đích hoặc hành vi hạ cấp bảo mật?**
+This lesson belongs to the **Token format** chapter. Its central question is: **When v1 and v2 tokens coexist, how does an API interpret each version accurately without opening the door to forged tokens, wrong-purpose tokens, or security downgrades?**
 
-## 1. «Phiên bản token» thực chất là phiên bản của điều gì?
+## 1. What is "token version" actually versioning?
 
-Một token có nhiều lớp. Trước khi viết trường `version`, cần xác định **lớp nào đang được version hóa**:
+A token has multiple layers. Before adding a `version` field, identify **which layer is being versioned**:
 
-| Lớp | Ví dụ | Ý nghĩa của thay đổi |
+| Layer | Examples | Meaning of change |
 | --- | --- | --- |
-| **Mã hóa/serialization** | Compact JWS, Compact JWE, chuỗi opaque | Bên nhận phải biết cách đọc biểu diễn trên đường truyền |
-| **Cơ chế bảo vệ (JOSE)** | JWS được ký bằng thuật toán cho phép; JWE được mã hóa | Quy tắc xác minh chữ ký/giải mã và quản lý khóa có thể thay đổi |
-| **Token profile** | JWT access token theo RFC 9068; OIDC ID token | Quy định loại token, header/claim bắt buộc và bên nhận |
-| **Schema ứng dụng** | `tenant_id`, `permissions`, `token_format_version` | Hợp đồng giữa issuer và API về tên, kiểu, ý nghĩa của claims |
-| **Chính sách truy cập** | Phải kiểm tra tenant, scope, owner, trạng thái tài nguyên | Có thể đổi **mà không cần phát hành phiên bản token mới** |
+| **Encoding/serialization** | Compact JWS, Compact JWE, opaque string | Recipient must know how to parse the wire representation |
+| **Protection mechanism (JOSE)** | JWS signed with allowed algorithm; JWE encrypted | Signature/decryption verification and key management rules may change |
+| **Token profile** | JWT access token per RFC 9068; OIDC ID token | Governs token kind, required headers/claims, and recipient |
+| **Application schema** | `tenant_id`, `permissions`, `token_format_version` | Contract between issuer and API on claim names, types, and meanings |
+| **Access policy** | Must verify tenant, scope, owner, resource state | Can change **without issuing a new token format version** |
 
-Ví dụ: từ `"scope": "orders:read"` sang `"permissions": ["orders.read"]` là thay đổi **schema và ngữ nghĩa**, có thể phá tương thích. Thêm một claim chỉ phục vụ audit mà mọi API đều được phép bỏ qua thường có thể tương thích. Thay khóa ký theo quy trình **key rotation** không mặc nhiên là nâng phiên bản schema.
+For example, changing `"scope": "orders:read"` to `"permissions": ["orders.read"]` is a **schema and semantic** change that can break compatibility. Adding an optional audit-only claim that all APIs may safely ignore is usually backward-compatible. Rotating signing keys via **key rotation** does not inherently constitute a schema version bump.
 
-**Không có claim `ver` hoặc `token_format_version` bắt buộc trong JWT chuẩn (RFC 7519).** Nếu hệ thống tự thêm claim này thì đó là **hợp đồng riêng** giữa issuer và consumer, phải định nghĩa rõ kiểu dữ liệu, các giá trị hợp lệ và hành vi khi thiếu/không nhận diện.
+**There is no mandatory `ver` or `token_format_version` claim in standard JWT (RFC 7519).** If a system adds one, it is a **custom contract** between issuer and consumer, requiring explicit data type, valid values, and handling rules when missing or unrecognized.
 
-### 1.1. Phiên bản giao thức, phiên bản định dạng và phiên bản token cụ thể
+### 1.1. Protocol version, format version, and concrete token instance
 
-Ba khái niệm dễ nhầm:
+Three easily confused concepts:
 
-- **OAuth 2.0/OIDC** là bộ giao thức và quy tắc trao đổi token. Phiên bản/profile giao thức không quyết định một token ứng dụng mang `tenant_id` hay `org_id`.
-- **Format/profile version** mô tả cách bên nhận giải thích token. Hệ thống có thể hỗ trợ schema nội bộ v1/v2 mà vẫn tuân thủ cùng một profile OAuth/OIDC.
-- **ID/giá trị token cụ thể**, ví dụ `jti`, phân biệt từng token để theo dõi/thu hồi/chống phát lại. `jti` không phải số phiên bản schema.
+- **OAuth 2.0/OIDC** is the protocol suite and token exchange rules. The protocol/profile version does not dictate whether an application token carries `tenant_id` or `org_id`.
+- **Format/profile version** describes how recipients interpret the token. A system can support internal schemas v1/v2 while adhering to the same OAuth/OIDC profile.
+- **Specific token ID/value**, such as `jti`, distinguishes individual tokens for tracking/revocation/anti-replay. `jti` is not a schema version number.
 
-Với **refresh token rotation**, mỗi lần làm mới có thể phát hành giá trị refresh token mới; đó là thay đổi **phiên bản trong chuỗi credential** theo nghĩa vòng đời, **không đương nhiên** là thay đổi token format version.
+With **refresh token rotation**, each refresh issues a new refresh token value; that is a **credential generation change** in lifecycle terms, **not automatically** a token format version change.
 
-## 2. Vì sao phải có chiến lược versioning?
+## 2. Why do you need a versioning strategy?
 
-Một hệ thống ban đầu chỉ có `orders-api`. Access token v1 mang `scope` và `sub`; khi phát triển thành nhiều tenant, nhóm thiết kế bổ sung `tenant_id` và tách `aud` theo từng API. Đến thời điểm triển khai:
+A system initially serves only `orders-api`. Access token v1 carries `scope` and `sub`; when expanding to multi-tenancy, the team adds `tenant_id` and splits `aud` per API. At rollout time:
 
-1. Một số RS đã hiểu v2; các RS khác vẫn chỉ hiểu v1.
-2. Người dùng đang giữ access token v1 chưa hết hạn.
-3. Client vẫn có phiên/refresh token và cần xin access token mới.
-4. Các node trong cụm có thể được nâng cấp lần lượt.
+1. Some RS instances already understand v2; other RS instances still understand only v1.
+2. Users hold unexpired v1 access tokens.
+3. Clients hold sessions/refresh tokens and request new access tokens.
+4. Cluster nodes may upgrade rolling-fashion.
 
-Nếu AS phát v2 ngay khi RS chưa sẵn sàng, request hợp lệ có thể lỗi. Nếu RS «đoán» dạng token rồi chuyển sang parser ít kiểm tra hơn khi parse thất bại, kẻ tấn công có thể lợi dụng hành vi **downgrade** để vượt điều kiện mới.
+If the AS emits v2 before RS instances are ready, valid requests can fail. If an RS "guesses" token format and falls back to a laxer parser when parsing fails, attackers can exploit that **downgrade** behavior to bypass new constraints.
 
-Versioning nhằm bảo đảm:
+Versioning ensures:
 
-- **Tương thích có kiểm soát:** mỗi RS biết chính xác các phiên bản được chấp nhận cho từng issuer và audience.
-- **Phân biệt ý nghĩa claims:** không hiểu nhầm `role` v1 thành quyền cao hơn hoặc bỏ qua `tenant_id` bắt buộc ở v2.
-- **Nâng cấp từng phần:** RS có thể sẵn sàng trước, AS phát hành sau, token cũ được xử lý trong thời hạn dự kiến.
-- **Kết thúc hỗ trợ rõ ràng:** có thời điểm chặn v1 và xử lý token chưa hết hạn theo chính sách.
-- **Kiểm toán:** biết bản ghi quyết định dựa trên profile/schema nào, mà không cần log token nguyên vẹn.
+- **Controlled compatibility:** each RS knows exactly which versions are accepted per issuer and audience.
+- **Distinct claim semantics:** never misread v1 `role` as elevated privilege or omit mandatory v2 `tenant_id`.
+- **Staged upgrades:** RS instances become ready first, AS rolls out issuance afterward, and older tokens drain within expected lifetimes.
+- **Clean deprecation:** clear cutoff dates to block v1 and handle unexpired tokens per policy.
+- **Auditing:** know which profile/schema drove an access decision without logging raw tokens.
 
-Không phải thay đổi nào cũng cần tạo v2. Nếu mọi consumer được phép bỏ qua một claim tùy chọn mới và ý nghĩa trường cũ giữ nguyên, có thể duy trì version hiện tại. Khi thay đổi **kiểu dữ liệu, cách tính quyền, audience, độ tin cậy hoặc trường bắt buộc**, nên xem xét schema version mới với quy tắc tương thích tường minh.
+Not every change warrants a v2. If all consumers safely ignore a new optional claim and existing field semantics stay intact, you can stay on the current version. When changing **data types, authorization calculation, audience, trust assumptions, or required fields**, introduce a new schema version with explicit compatibility rules.
 
-## 3. JWT, opaque token và cách nhận diện version
+## 3. JWT, opaque tokens, and version identification
 
-### 3.1. JWT: token có cấu trúc nhưng không tự an toàn
+### 3.1. JWT: structured tokens are not automatically secure
 
-JWT thường được biểu diễn bằng JWS compact gồm ba phần `header.payload.signature`; JWE compact có năm phần. Có thể tồn tại JWT lồng nhau, ví dụ payload đã ký được mã hóa tiếp. Một chuỗi có dấu chấm **chưa đủ** để khẳng định đó là token đáng tin.
+JWTs typically use compact JWS with three parts `header.payload.signature`; compact JWE uses five parts. Nested JWTs can also exist, e.g., a signed payload subsequently encrypted. Dot-separated strings are **never enough** to prove trustworthiness.
 
-Trong JWT, header JOSE có những trường liên quan nhưng **khác ý nghĩa với format version**:
+In JWT, JOSE headers include related fields that **differ in meaning from format version**:
 
-| Header/claim | Dùng để làm gì? | Có phải số phiên bản schema không? |
+| Header/claim | Purpose | Is it a schema version number? |
 | --- | --- | --- |
-| `alg` | Chỉ rõ thuật toán JOSE được tuyên bố | **Không**; validator phải giới hạn thuật toán được phép |
-| `kid` | Gợi ý chọn khóa trong tập khóa đáng tin cậy | **Không**; phục vụ key rotation, không phải schema |
-| `typ` | Gợi ý loại/profile token để tránh nhầm loại | **Không**; ví dụ `at+jwt` cho JWT access token theo RFC 9068 |
-| `cty` | Chỉ kiểu nội dung, hữu ích với token lồng nhau | **Không** |
-| `iss` | Issuer phát hành token | **Không**; xác định nguồn tin cậy |
-| `aud` | Bên nhận mà token được dành cho | **Không**; hạn chế token được dùng sai API |
-| `jti` | Định danh riêng của token | **Không**; có thể phục vụ thu hồi/replay |
-| `token_format_version` | Claim do ứng dụng thống nhất để phân biệt schema | **Có thể**, nếu hệ thống định nghĩa và kiểm tra |
+| `alg` | Declares the JOSE algorithm used | **No**; validator must restrict allowed algorithms |
+| `kid` | Hint selecting a key from the trusted key set | **No**; serves key rotation, not schema |
+| `typ` | Token type/profile hint to prevent type confusion | **No**; e.g., `at+jwt` for JWT access tokens per RFC 9068 |
+| `cty` | Content type, useful for nested tokens | **No** |
+| `iss` | Token-issuing authority | **No**; identifies trust source |
+| `aud` | Intended recipient of the token | **No**; prevents token misuse on wrong API |
+| `jti` | Unique identifier of a specific token | **No**; supports revocation/replay tracking |
+| `token_format_version` | Application-agreed claim distinguishing schemas | **Potentially**, if explicitly defined and validated |
 
-Với JWT access token theo **RFC 9068**, `typ` trong header được dùng để xác định loại access token theo profile (ví dụ `at+jwt`), giúp tách với JWT có mục đích khác. Với **OIDC ID token**, bên nhận và hợp đồng kiểm tra là **client/Relying Party**, không phải resource server. **Đừng dùng ID token làm access token**, kể cả khi claim version, issuer hoặc chữ ký trông tương tự.
+For **RFC 9068** JWT access tokens, `typ` in the header identifies the profile access token type (e.g., `at+jwt`), separating it from JWTs with other purposes. For **OIDC ID tokens**, the recipient and verification contract belong to the **client/Relying Party**, not the resource server. **Never use ID tokens as access tokens**, even if version claims, issuers, or signatures appear similar.
 
-Header `alg`, `kid`, `typ` và claim version đều là **dữ liệu do bên gửi cung cấp cho tới khi chữ ký/nguồn phát hành được xác minh**. Không dùng `alg`/`kid` hoặc URL trong header để tự mở rộng thuật toán hay danh sách khóa đáng tin.
+Headers `alg`, `kid`, `typ`, and version claims are all **sender-supplied untrusted data until signature/origin is verified**. Never use `alg`/`kid` or header URLs to expand allowed algorithms or trusted key stores dynamically.
 
-### 3.2. Opaque token: version nằm ở server hoặc một prefix theo hợp đồng
+### 3.2. Opaque tokens: versioning lives server-side or in a contracted prefix
 
-Opaque token là chuỗi mà resource server **không tự giải nghĩa**. AS có thể lưu:
+An opaque token is a string the resource server **does not self-interpret**. The AS may store:
 
 ```text
 digest(token) -> {
@@ -93,30 +93,30 @@ digest(token) -> {
 }
 ```
 
-RS có thể gọi **token introspection** (RFC 7662) qua kênh và cơ chế xác thực phù hợp để lấy trạng thái/metadata. Phản hồi có thể mang thuộc tính version **nếu AS và RS đã thỏa thuận**; đây không phải trường bắt buộc của introspection chuẩn.
+The RS can call **token introspection** (RFC 7662) over an authenticated protected channel to obtain state/metadata. The response can carry a version attribute **if agreed by AS and RS**; it is not a required standard introspection field.
 
-Một số hệ thống đặt prefix như `ot_v2_...` vào opaque token để định tuyến tới kho tra cứu. Prefix giúp vận hành nhưng **không phải bằng chứng xác thực**: bất kỳ client nào cũng có thể gửi chuỗi bắt đầu bằng `ot_v2_`. RS/AS vẫn phải kiểm tra token thực, trạng thái hoạt động, audience, scope và chính sách; prefix không được tự cấp quyền.
+Some systems prepend a prefix such as `ot_v2_...` to opaque tokens for lookup routing. Prefixes aid operations yet **provide zero authentication proof**: any client can send a string starting with `ot_v2_`. RS/AS must still verify the actual token, active state, audience, scope, and policy; prefixes never grant authority.
 
-### 3.3. Bảng lựa chọn
+### 3.3. Comparison table
 
-| Tiêu chí | JWT access token | Opaque access token |
+| Criterion | JWT access token | Opaque access token |
 | --- | --- | --- |
-| Thông tin version | Có thể là claim đã được ký theo hợp đồng issuer–RS | Trong bản ghi phía AS, hoặc metadata introspection |
-| Kiểm tra tính hợp lệ | Xác minh chữ ký/khóa/claim và policy | Kiểm tra trạng thái với nguồn đáng tin |
-| Thu hồi trước khi hết hạn | Cần cơ chế bổ sung nếu RS tự xác minh offline | Có thể phản ánh qua introspection, tùy cache |
-| Di trú schema | RS cần hiểu song song từng schema trong thời hạn chuyển đổi | AS có thể che giấu schema lưu trữ và cung cấp metadata thống nhất |
-| Rủi ro nếu chỉ nhìn version | Claim có thể bị giả nếu chưa xác minh chữ ký | Prefix có thể bị giả nếu chưa xác minh token |
+| Version info | Can be a signed claim per issuer–RS contract | Stored in AS record or introspection metadata |
+| Validity verification | Verify signature/keys/claims and policy | Verify state with trusted source |
+| Pre-expiry revocation | Needs supplemental mechanism if RS verifies offline | Reflected via introspection, subject to cache |
+| Schema migration | RS must understand active schemas concurrently during transition | AS can hide storage schema and expose unified metadata |
+| Risk if trusting version blindly | Claim can be forged before signature verification | Prefix can be forged before token verification |
 
-**Versioning không biến một định dạng thành an toàn hơn**. Chất lượng xác minh, quản lý khóa/trạng thái, audience, scope và quyền trên tài nguyên mới là những hàng rào chính.
+**Versioning does not make a format inherently safer.** Verification rigor, key/state management, audience, scope, and resource-level authorization remain the primary defenses.
 
-## 4. Thiết kế contract cho token format version
+## 4. Designing a token format version contract
 
-Giả sử `inventory-api` nhận JWT access token được phát hành từ `https://auth.example.test`. Ta thiết kế hai schema nội bộ:
+Suppose `inventory-api` accepts JWT access tokens issued by `https://auth.example.test`. We define two internal schemas:
 
-- **v1 (legacy):** claim `scope` dạng chuỗi phân tách bằng dấu cách, `sub` là principal, chưa có `tenant_id`. API v1 chỉ được dùng trong ngữ cảnh đơn tenant đã biết.
-- **v2:** bổ sung `token_format_version: 2`, `tenant_id` bắt buộc với user token và quy tắc đối chiếu tenant cụ thể; giữ `scope` theo chuẩn của access token.
+- **v1 (legacy):** space-delimited `scope` string, `sub` as principal, no `tenant_id`. API v1 applies only in a known single-tenant context.
+- **v2:** adds `token_format_version: 2`, mandatory `tenant_id` on user tokens with explicit tenant matching rules; preserves standard access token `scope`.
 
-Hai payload minh họa:
+Two illustrative payloads:
 
 ```json
 {
@@ -144,87 +144,87 @@ Hai payload minh họa:
 }
 ```
 
-Đây là **payload ví dụ**, chưa phải JWT thật và các mốc thời gian chỉ minh họa. Khi dùng RFC 9068, issuer phải tuân thủ các claim/header bắt buộc của profile, trong đó có `typ` phù hợp; các trường như `tenant_id` và `token_format_version` là thỏa thuận ứng dụng. Không suy diễn v2 chỉ vì thấy `tenant_id`: **giá trị version phải khớp chính xác hợp đồng**.
+These are **example payloads**, not real JWTs, and timestamps are illustrative. Under RFC 9068, issuers must follow mandatory profile claims/headers including appropriate `typ`; fields like `tenant_id` and `token_format_version` are application agreements. Never infer v2 merely from seeing `tenant_id`: **the version value must match the contract exactly**.
 
-### 4.1. Quy tắc chấp nhận phải được định nghĩa
+### 4.1. Acceptance rules must be explicitly defined
 
-Contract nên ghi rõ:
+The contract should specify:
 
-| Khía cạnh | v1 | v2 |
+| Aspect | v1 | v2 |
 | --- | --- | --- |
-| Issuer đáng tin | `https://auth.example.test` | Như v1 |
+| Trusted issuer | `https://auth.example.test` | Same as v1 |
 | Audience | `inventory-api` | `inventory-api` |
-| Token type | JWT **access token** theo profile được cấu hình | Như v1 |
-| Version | **Thiếu claim** chỉ được xem là v1 trong giai đoạn tương thích đã quy định | `token_format_version` **số nguyên chính xác** `2` |
-| Tenant | Chỉ chấp nhận nếu policy legacy an toàn đã cấu hình; không dùng cho endpoint đa tenant | `tenant_id` bắt buộc ở những trường hợp hợp đồng quy định |
-| Scope | `scope` dạng chuỗi | `scope` dạng chuỗi; các quyền được kiểm tra riêng |
-| Thời điểm ngừng chấp nhận | Ngày cutover/TTL rõ ràng | Tiếp tục hỗ trợ sau cutover |
+| Token type | JWT **access token** per configured profile | Same as v1 |
+| Version | **Missing claim** treated as v1 only during defined compatibility window | `token_format_version` **exact integer** `2` |
+| Tenant | Accepted only if safe legacy policy configured; disallowed on multi-tenant endpoints | `tenant_id` mandatory wherever contract specifies |
+| Scope | String `scope` | String `scope`; permissions checked separately |
+| Deprecation cutoff | Explicit cutover date/TTL | Supported continuously post-cutover |
 
-Lưu ý: v1 thiếu claim version chỉ là một **ngoại lệ di trú có giới hạn**, không phải quy tắc lâu dài rằng «thiếu version = hợp lệ». Sau khi ngừng hỗ trợ v1, token thiếu version phải bị từ chối theo chính sách.
+Note: treating a missing version claim as v1 is strictly a **time-bounded migration exception**, not a permanent rule that "missing version = valid". Once v1 support ends, tokens lacking a version must be rejected per policy.
 
-Nếu muốn thay đổi kiểu dữ liệu `scope` thành danh sách hoặc đổi `aud`, cần một **profile/contract được thiết kế rõ**. Với JWT access token theo RFC 9068, không nên tự ý phá quy ước claim mà profile yêu cầu. Có thể bổ sung claim ứng dụng khác, hoặc thay đổi profile/định dạng bằng hợp đồng riêng và validator tương ứng.
+Changing `scope` to an array or altering `aud` requires an **explicitly designed profile/contract**. With RFC 9068 JWT access tokens, avoid arbitrarily breaking required profile claim conventions. Add separate application claims or switch profiles/formats via dedicated contracts and matching validators.
 
-### 4.2. Dùng số hay chuỗi cho version?
+### 4.2. Use numbers or strings for version?
 
-Có thể chọn `2`, `"2"` hoặc `"v2"` tùy hợp đồng. Quan trọng là **nhất quán kiểu**:
+You can choose `2`, `"2"`, or `"v2"` depending on contract. What matters is **type consistency**:
 
 ```json
 {"token_format_version": 2}
 ```
 
-Không tự động coi `"2"`, `2.0`, `true` hoặc `null` như `2`. Một parser tự ép kiểu có thể tạo đường vòng mà người viết policy không ngờ tới. Nếu schema dùng số nguyên, chỉ chấp nhận đúng số nguyên trong miền cho phép, không chấp nhận số âm/giá trị không nhận diện.
+Never implicitly treat `"2"`, `2.0`, `true`, or `null` as `2`. Type-coercing parsers create bypasses policy authors never anticipated. If the schema specifies an integer, accept only exact integers in the allowed range, rejecting negative or unrecognized values.
 
-Không nên đưa version thành trường tin cậy duy nhất. **Schema version chỉ chọn quy tắc kiểm tra**, còn issuer, audience, type, thời hạn, scope và quyền nghiệp vụ vẫn phải kiểm tra cho từng token.
+Never make version the sole trust anchor. **Schema version only selects validation rules**; issuer, audience, type, lifetime, scope, and business permissions must still be checked on every token.
 
-## 5. Quy trình xác minh an toàn khi hỗ trợ nhiều version
+## 5. Safe verification flow when supporting multiple versions
 
-Để tránh nhầm loại token hoặc hạ cấp, resource server nên có quy trình:
+To prevent token type confusion or downgrade attacks, the resource server should follow:
 
-1. **Xác định trước tập issuer, audience, token type và thuật toán được phép** dựa trên cấu hình của API. Không lấy danh sách issuer/URL JWKS tùy ý từ token.
-2. **Xác minh bằng cơ chế phù hợp**: với JWT là chữ ký, khóa từ issuer đáng tin, thuật toán được cho phép, các điều kiện JWT; với opaque là introspection/tra cứu trạng thái đáng tin. Header/claim version chỉ được sử dụng làm thông tin đáng tin **sau bước này**.
-3. **Chống token type confusion**: RS chỉ nhận access token theo profile đã đăng ký; ID token và refresh token không đi vào cùng luồng phân quyền API.
-4. **Đối chiếu `iss`, `aud`, `exp`, `nbf` và ràng buộc khác** như token binding nếu có. Đồng hồ server có sai lệch cho phép được giới hạn.
-5. **Đọc version đã xác thực, chọn validator đúng schema** theo allowlist. Nếu không hỗ trợ, thiếu khi bắt buộc, sai kiểu hoặc mâu thuẫn, **từ chối**.
-6. **Kiểm tra claim bắt buộc và quan hệ giữa claims** theo đúng schema. Không bỏ qua tenant, resource, client hoặc token purpose chỉ vì một parser khác có thể đọc.
-7. **Áp dụng authorization nghiệp vụ hiện hành**: scope chỉ là điều kiện cấp quyền cơ bản; API vẫn kiểm tra owner, tenant, trạng thái và chính sách đối với tài nguyên thật.
-8. **Ghi telemetry an toàn**: loại token/profile/schema được chấp nhận, issuer, audience đã chuẩn hóa, kết quả kiểm tra và lý do từ chối; **không log raw token**.
+1. **Preconfigure allowed issuers, audiences, token types, and algorithms** in API config. Never take arbitrary issuers or JWKS URLs from tokens.
+2. **Verify using the appropriate mechanism**: for JWT, signature, trusted issuer keys, allowed algorithms, and JWT conditions; for opaque, trusted introspection/state lookup. Version headers/claims become trusted inputs **only after this step**.
+3. **Prevent token type confusion**: the RS accepts only registered-profile access tokens; ID tokens and refresh tokens never enter the same API authorization pipeline.
+4. **Verify `iss`, `aud`, `exp`, `nbf`, and other bindings** such as token binding if present. Server clocks use bounded skew tolerance.
+5. **Read the verified version and select the schema validator** via allowlist. If unsupported, missing when mandatory, wrong type, or conflicting, **reject**.
+6. **Validate required claims and cross-claim relationships** per exact schema. Never skip tenant, resource, client, or token-purpose checks just because another parser can read it.
+7. **Enforce live business authorization**: scope is merely a baseline condition; the API still verifies owner, tenant, state, and policy on concrete resources.
+8. **Emit safe telemetry**: accepted token/profile/schema type, normalized issuer, audience, check results, and rejection reason; **never log raw tokens**.
 
 ```mermaid
 flowchart TD
-    A["API nhận access token"] --> B{"JWT hay opaque theo cấu hình?"}
-    B -->|JWT| C["Xác minh chữ ký, thuật toán, issuer, audience, thời hạn, type"]
-    B -->|Opaque| D["Introspection/tra cứu ở nguồn đáng tin"]
-    C --> E{"Bằng chứng hợp lệ?"}
+    A["API receives access token"] --> B{"JWT or opaque per config?"}
+    B -->|JWT| C["Verify signature, algorithm, issuer, audience, lifetime, type"]
+    B -->|Opaque| D["Introspection/lookup at trusted source"]
+    C --> E{"Proof valid?"}
     D --> E
-    E -->|Không| X["Từ chối: token không hợp lệ"]
-    E -->|Có| F["Đọc schema version đã xác thực"]
-    F --> G{"Version được allowlist?"}
-    G -->|Không| Y["Từ chối: unsupported format"]
-    G -->|Có| H["Validate claim bắt buộc đúng schema"]
-    H --> I{"Scope, tenant, owner, policy đạt?"}
-    I -->|Không| Z["Từ chối: không đủ quyền"]
-    I -->|Có| J["Cho phép xử lý tài nguyên"]
+    E -->|No| X["Reject: invalid token"]
+    E -->|Yes| F["Read verified schema version"]
+    F --> G{"Version allowlisted?"}
+    G -->|No| Y["Reject: unsupported format"]
+    G -->|Yes| H["Validate required claims against exact schema"]
+    H --> I{"Scope, tenant, owner, policy pass?"}
+    I -->|No| Z["Reject: insufficient privilege"]
+    I -->|Yes| J["Allow resource processing"]
 ```
 
-### 5.1. Pseudocode Java: dispatch sau khi token đã được xác minh
+### 5.1. Java pseudocode: dispatching after token verification
 
-Đây là **mã định hướng thiết kế**, không phải API có sẵn của một thư viện. `jwtVerifier` phải sử dụng thư viện JOSE/JWT phù hợp và nguồn khóa đã được cấu hình; `verified` đại diện cho token mà thư viện đã kiểm tra đầy đủ.
+This is **design-guiding code**, not an off-the-shelf library API. `jwtVerifier` must use a proper JOSE/JWT library and configured key sources; `verified` represents a token already fully validated by the library.
 
 ```java
 AuthorizationPrincipal validateAccessToken(String rawBearerToken) {
-    // Validator được cấu hình cho issuer, audience, thuật toán,
-    // khóa tin cậy, type=access token, exp/nbf và token binding nếu có.
+    // Validator is configured for issuer, audience, algorithms,
+    // trusted keys, type=access token, exp/nbf, and token binding if present.
     VerifiedAccessJwt verified = jwtVerifier.verify(
         rawBearerToken,
         "https://auth.example.test",
         "inventory-api"
     );
 
-    // Chỉ truy cập các claim đã được xác minh.
+    // Only access already-verified claims.
     Object rawVersion = verified.claim("token_format_version");
     int version;
     if (rawVersion == null && legacyV1Window.isStillAllowed()) {
-        version = 1; // Ngoại lệ migration, không phải fallback mặc định.
+        version = 1; // Migration exception, not a default fallback.
     } else if (rawVersion instanceof Integer && ((Integer) rawVersion) == 2) {
         version = 2;
     } else {
@@ -235,7 +235,7 @@ AuthorizationPrincipal validateAccessToken(String rawBearerToken) {
     switch (version) {
         case 1:
             principal = schemaV1.validate(verified);
-            // Legacy v1 chỉ dùng trong phạm vi tài nguyên cho phép.
+            // Legacy v1 applies only within safe permitted resources.
             if (!legacyPolicy.isSafeForThisEndpoint(principal)) {
                 throw insufficientScope("Legacy token not allowed");
             }
@@ -250,85 +250,85 @@ AuthorizationPrincipal validateAccessToken(String rawBearerToken) {
     if (!principal.hasScope("inventory:write")) {
         throw insufficientScope("Missing required scope");
     }
-    // Caller vẫn phải kiểm tra quyền và tenant trên tài nguyên thực.
+    // Caller must still enforce permissions and tenant on the actual resource.
     return principal;
 }
 ```
 
-Đoạn minh họa chủ ý **không cho phép v1 nếu token có một version khác**. Ví dụ, `token_format_version=3` không được «thử v2, thất bại thì thử v1». Một phiên bản không biết phải bị từ chối và ghi nhận theo chính sách, tránh việc token mới có field bắt buộc bị bỏ qua.
+The illustration deliberately **refuses v1 when a token declares another version**. For example, `token_format_version=3` must never "try v2, on failure try v1". Unknown versions must be rejected and recorded per policy so new tokens with mandatory fields are never downgraded.
 
-Trong triển khai thật, mapper JSON có thể biểu diễn số nguyên bằng `Long` hoặc loại số khác; khi đó validator phải chuyển đổi **có kiểm soát, giữ đúng ngữ nghĩa số nguyên và giới hạn miền**, thay vì gắn cứng kiểm tra lớp Java như pseudocode. Cũng cần xử lý claim trùng khóa, JSON bất thường và các trường bắt buộc theo cách thống nhất giữa các thư viện.
+In real deployments, JSON mappers may parse integers as `Long` or other numeric types; validators should convert **explicitly while preserving integer semantics and range bounds** rather than hardcoding Java class checks as in the pseudocode. Duplicate keys, malformed JSON, and required fields must also be handled consistently across libraries.
 
-### 5.2. Tại sao không đoán version từ thuật toán ký?
+### 5.2. Why not infer version from the signing algorithm?
 
-Giả sử v1 dùng RS256 và v2 dùng ES256. Một lập trình viên có thể viết «RS256 là v1, ES256 là v2». Đây là cách buộc **cryptographic agility** vào **schema migration**, làm tăng rủi ro:
+Suppose v1 uses RS256 and v2 uses ES256. A developer might write "RS256 is v1, ES256 is v2". That couples **cryptographic agility** to **schema migration**, increasing risk:
 
-- Một lần xoay thuật toán hợp lệ có thể khiến token bị đọc nhầm schema.
-- Validator có thể chấp nhận thuật toán không còn được cho phép cho một trường hợp đặc biệt.
-- Một header `alg` chưa được xác minh có thể ảnh hưởng trực tiếp đến đường phân tích cú pháp.
+- A legitimate algorithm rotation can cause tokens to be misparsed under the wrong schema.
+- Validators might keep deprecated algorithms enabled for edge cases.
+- An unverified `alg` header could directly steer parsing paths.
 
-Thuật toán ký phải được chọn/giới hạn theo issuer và token profile đã cấu hình; schema version phải được xác định độc lập theo hợp đồng, sau khi đã xác minh token. **`kid` phục vụ chọn khóa tin cậy, không dùng để đánh số schema.**
+Signing algorithms must be chosen/restricted per configured issuer and token profile; schema version must be resolved independently per contract after verifying the token. **`kid` selects trusted keys, not schema numbers.**
 
-## 6. Nâng cấp v1 → v2 mà không làm gián đoạn hệ thống
+## 6. Upgrading v1 → v2 without disrupting the system
 
-Trong hệ thống triển khai phân tán, **resource server cần hiểu v2 trước khi authorization server phát hành v2**; token v1 có thể còn lưu tại client tới khi hết hạn hoặc bị thu hồi.
+In distributed deployments, **resource servers must understand v2 before the authorization server emits v2**; v1 tokens may still remain on clients until expiration or revocation.
 
 ```mermaid
 sequenceDiagram
-    participant Ops as Nhóm vận hành
+    participant Ops as Operations
     participant RS as Resource Server
     participant AS as Authorization Server
     participant C as Client
-    Ops->>RS: Triển khai validator hỗ trợ v1 + v2
-    RS-->>Ops: Kiểm tra tương thích, telemetry, health
-    Ops->>AS: Bật phát hành access token v2 theo kế hoạch
-    C->>AS: Xin access token
-    AS-->>C: Token v2
-    C->>RS: Gọi API bằng token v2
-    RS->>RS: Xác minh rồi dispatch schema v2
+    Ops->>RS: Deploy validator supporting v1 + v2
+    RS-->>Ops: Verify compatibility, telemetry, health
+    Ops->>AS: Enable v2 access token issuance per rollout plan
+    C->>AS: Request access token
+    AS-->>C: v2 token
+    C->>RS: Call API with v2 token
+    RS->>RS: Verify and dispatch schema v2
     RS-->>C: API response
-    Note over AS,RS: Token v1 cũ chỉ còn tồn tại trong cửa sổ migration
-    Ops->>RS: Ngừng chấp nhận v1 sau deadline và điều kiện an toàn
+    Note over AS,RS: Legacy v1 tokens remain only during migration window
+    Ops->>RS: Disable v1 acceptance after deadline and safety checks
 ```
 
-Một kế hoạch triển khai thực tế:
+Practical rollout plan:
 
-1. **Định nghĩa contract v2:** ghi rõ token type, issuer, audience, claim name/type, bắt buộc/tùy chọn, semantics, dữ liệu chuẩn và trường hợp phải từ chối.
-2. **Triển khai validator mới tại RS:** có đường xử lý v1/v2 tường minh. Giới hạn legacy v1 đến nơi có thể bảo đảm an toàn; không tự cho phép v1 gọi endpoint cần tenant mà v1 không thể chứng minh.
-3. **Kiểm thử trước khi cấp token:** tạo bộ token kiểm thử hợp lệ/không hợp lệ cho từng version, bao gồm signature/issuer/audience/type, khác kiểu dữ liệu, unknown version và sai quyền.
-4. **Bật issuer phát hành v2 có kiểm soát:** triển khai theo môi trường, client, resource hoặc tỉ lệ nhỏ nếu chính sách cho phép. Không phát v2 cho một RS chưa hỗ trợ.
-5. **Giám sát:** đo lượng token v1/v2 hợp lệ, lỗi `unsupported_version`, lỗi `invalid_token`, ảnh hưởng đến ứng dụng; thống kê không ghi nguyên token.
-6. **Kết thúc phát hành v1:** AS ngừng phát v1, ghi nhận mốc cuối cùng; RS chỉ giữ tương thích trong cửa sổ cần thiết của token đã cấp.
-7. **Ngừng chấp nhận v1:** sau khi thỏa giới hạn TTL, chính sách thu hồi và khả năng xử lý token cũ, loại bỏ logic legacy và cập nhật tài liệu/kiểm thử.
+1. **Define the v2 contract:** specify token type, issuer, audience, claim names/types, required/optional status, semantics, canonical data, and rejection rules.
+2. **Deploy updated validators at RS:** include explicit v1/v2 branches. Restrict legacy v1 to endpoints safe without v2 claims; never let v1 call multi-tenant endpoints lacking tenant proof.
+3. **Test before issuing:** build valid/invalid test token suites per version covering signature/issuer/audience/type, wrong data types, unknown versions, and unauthorized access.
+4. **Enable v2 issuance gradually:** roll out by environment, client, resource, or small canary percentage if policy permits. Never emit v2 to an RS that cannot validate it.
+5. **Monitor:** track valid v1/v2 counts, `unsupported_version`, `invalid_token`, and application impact; collect metrics without logging raw tokens.
+6. **End v1 issuance:** AS stops minting v1 and records the final cutoff; RS maintains compatibility only across the remaining lifetime window of issued tokens.
+7. **Retire v1 acceptance:** once TTL windows, revocation policies, and legacy drain conditions are met, remove legacy code and update docs/tests.
 
-Nếu token v1 là bearer token có hạn 15 phút, thời gian RS cần chấp nhận v1 sau khi ngừng phát thường liên quan tới **thời gian sống tối đa còn lại**, thêm sai lệch đồng hồ/cache phù hợp. **Không mặc định rằng chờ 15 phút là đủ** nếu AS còn có thể tiếp tục phát v1 từ một node cũ hoặc có cơ chế gia hạn tạo ra v1.
+If v1 bearer tokens have a 15-minute TTL, how long the RS must keep accepting v1 after issuance stops ties to **the maximum remaining lifetime** plus reasonable clock skew and cache windows. **Do not assume waiting 15 minutes is enough** if an un-upgraded AS node can still mint v1 or renewal flows keep emitting v1.
 
-### 6.1. Ma trận tương thích
+### 6.1. Compatibility matrix
 
-| RS hỗ trợ | Token v1 | Token v2 | Token v3 không biết |
+| Supported by RS | v1 token | v2 token | Unknown v3 token |
 | --- | --- | --- | --- |
-| **RS cũ chỉ hiểu v1** | Chỉ cho phép theo policy v1 | **Từ chối**, không đoán cấu trúc | Từ chối |
-| **RS migration v1 + v2** | Chỉ trong phạm vi/time window v1 được phép | Cho phép nếu xác minh và policy đạt | Từ chối |
-| **RS mới chỉ v2** | Từ chối | Cho phép nếu xác minh và policy đạt | Từ chối |
+| **Old RS (v1-only)** | Allowed per v1 policy only | **Reject**, never guess structure | Reject |
+| **Migrating RS (v1 + v2)** | Allowed only within permitted scope/time window | Allowed if verification and policy pass | Reject |
+| **New RS (v2-only)** | Reject | Allowed if verification and policy pass | Reject |
 
-Các ô «cho phép» trong bảng chỉ nghĩa là **token có thể đi tiếp vào bước phân quyền**, không phải mọi request đều được cấp quyền. Scope, tenant, owner và trạng thái tài nguyên vẫn có thể khiến request bị từ chối.
+"Allowed" cells in the table mean only that **the token proceeds to authorization**, not that every request succeeds. Scope, tenant, owner, and resource state can still reject the call.
 
-### 6.2. Rollback và tương thích ngược
+### 6.2. Rollback and backward compatibility
 
-Nếu v2 gây lỗi và phải rollback:
+If v2 causes issues and requires rollback:
 
-- Trước khi bật issuer v2, cần biết RS cũ có chấp nhận v2 không. Thông thường **không thể rollback RS về v1-only ngay** khi client đang giữ token v2.
-- Có thể ngừng **phát hành v2 mới** nếu kế hoạch cho phép, nhưng vẫn cần RS xử lý token v2 còn hiệu lực hoặc thu hồi chúng theo quy trình đã thiết kế.
-- Rollback phải tính đến refresh token, phiên đăng nhập, cache JWKS/introspection và các node AS chưa cập nhật.
-- Nếu v2 sửa một **lỗ hổng quyền nghiêm trọng**, việc tiếp tục nhận v1 vì tương thích có thể không an toàn; khi đó ưu tiên cơ chế thu hồi/bắt đăng nhập lại hoặc chỉ cho phép quyền tối thiểu theo quyết định bảo mật.
+- Before enabling v2 on the AS, verify whether old RS nodes handle v2 safely. Typically **you cannot immediately roll back RS to v1-only** while clients hold live v2 tokens.
+- You may halt **new v2 issuance** if planned, yet RS must still handle remaining valid v2 tokens or revoke them via established procedures.
+- Rollback plans must cover refresh tokens, login sessions, JWKS/introspection caches, and staggered AS nodes.
+- If v2 patched a **critical authorization flaw**, re-enabling v1 for compatibility may be unsafe; prioritize revocation, forced re-login, or least-privilege fallback per security decision.
 
-**Không nên bảo đảm rollback đơn giản bằng cách mặc định validator cho phép mọi token thiếu hoặc sai version.** Cách đó chính là đường hạ cấp bảo mật.
+**Never guarantee easy rollback by making validators accept missing or malformed versions by default.** That creates a security downgrade path.
 
-## 7. Khi chuyển JWT ↔ opaque hoặc đổi token profile
+## 7. Migrating JWT ↔ opaque or switching token profiles
 
-Một thay đổi lớn hơn là chuyển **JWT access token** sang **opaque token**, hoặc từ opaque sang JWT. Khi đó «version» có thể cần được xử lý ở **lớp protocol/transport và validator**, chứ không chỉ thêm một claim.
+A larger transition switches **JWT access tokens** to **opaque tokens**, or opaque to JWT. Here "version" must be handled at the **protocol/transport and validator layer**, not merely by adding a claim.
 
-Ví dụ kiến trúc:
+Architectural sketch:
 
 ```text
 Client
@@ -336,87 +336,87 @@ Client
   | Authorization: Bearer <access_token>
   v
 Resource Server
-  |--- JWT mode được cho phép: kiểm tra JWS, issuer, aud, typ, exp ...
+  |--- Permitted JWT mode: verify JWS, issuer, aud, typ, exp ...
   |
-  +--- Opaque mode được cho phép: introspection với AS,
-                                kiểm tra active, aud, scope ...
+  +--- Permitted Opaque mode: introspect with AS,
+                               verify active, aud, scope ...
 ```
 
-RS cần cấu hình rõ chế độ nào được phép theo issuer/audience/profile. Có thể sử dụng đặc điểm định dạng để **định tuyến kỹ thuật** tới validator, nhưng không được coi «có 2 dấu chấm» hoặc prefix như bằng chứng hợp lệ. Dù token đi nhánh nào, quyết định cuối cùng vẫn dựa vào **xác minh tin cậy** và cùng chính sách quyền trên tài nguyên.
+The RS must explicitly configure which modes are allowed per issuer/audience/profile. Format traits can guide **technical routing** to a validator, yet "having two dots" or a prefix is never proof of validity. Whichever branch runs, the final decision still rests on **trusted verification** and identical resource authorization policies.
 
-Đối với OIDC, **ID token** có profile dành cho client. Việc cả ID token và access token đều là JWT **không** có nghĩa có thể dùng chung một validator không phân biệt mục đích. Nếu ID token có `aud=client-id`, resource server không được chấp nhận nó chỉ vì chữ ký/issuer hợp lệ. Nên sử dụng validator và contract tách biệt cho từng token type.
+For OIDC, **ID tokens** follow a client-targeted profile. Both ID tokens and access tokens being JWTs **never** allows sharing a single purpose-blind validator. If an ID token carries `aud=client-id`, the resource server must reject it even with a valid issuer and signature. Maintain separate validators and contracts per token type.
 
-### 7.1. Refresh token và migration
+### 7.1. Refresh tokens and migration
 
-Refresh token thường được gửi tới **authorization server**, không phải resource server. Có thể có nhiều thế hệ refresh token trong thời gian migration; AS phải nhận diện và bảo vệ chúng theo chính sách phát hành/rotation/revocation.
+Refresh tokens go to the **authorization server**, not resource servers. Multiple refresh token generations may coexist during migrations; the AS must identify and protect them under issuance/rotation/revocation policies.
 
-- **Refresh token rotation** xử lý việc token cũ không được dùng lại sau khi đổi thành công; phát hiện reuse có thể dẫn đến thu hồi chuỗi token.
-- **Refresh token format version** nói về cách AS giải thích credential đã cấp (ví dụ cấu trúc lưu trữ hoặc envelope). Hai cơ chế độc lập nhưng cần phối hợp khi nâng cấp.
-- Nếu refresh token tồn tại lâu hơn access token, lộ trình ngừng hỗ trợ legacy có thể phải kéo dài hoặc có cách **chuyển đổi sang thế hệ mới tại lần refresh hợp lệ**.
-- Không gửi refresh token hoặc ID token cho RS để RS «tự hiểu v1/v2»; mỗi token chỉ đi tới bên nhận được thiết kế cho nó.
+- **Refresh token rotation** prevents old tokens from being reused after successful exchange; reuse detection can trigger revoking the token family.
+- **Refresh token format version** governs how the AS parses issued credentials (e.g., storage structure or envelope). These two mechanisms are independent yet must coordinate during upgrades.
+- Because refresh tokens outlive access tokens, legacy deprecation windows may need extension—or **upgrading to the new generation upon valid refresh**.
+- Never send refresh tokens or ID tokens to RS nodes so RS can "figure out v1/v2"; each token goes strictly to its designed recipient.
 
-## 8. Những lỗi bảo mật thường gặp khi version hóa
+## 8. Common security pitfalls in token versioning
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Tin `token_format_version=2` trước khi xác minh chữ ký | Attacker sửa payload để chọn parser dễ dãi | Xác minh bằng issuer/khóa/thuật toán đáng tin trước khi tin claims |
-| `try parse v2; catch -> parse v1` | Token v2 sai điều kiện có thể bị xử lý như legacy v1 | Dispatch theo version đã xác minh, reject unknown/invalid |
-| Xem `kid` hoặc `alg` như phiên bản schema | Nhầm key rotation với thay đổi quyền; mở rộng thuật toán ngoài chính sách | Tách lựa chọn khóa/thuật toán khỏi schema version |
-| `typ` và `aud` không được kiểm tra | ID token hoặc token cho API khác có thể được dùng sai | Token type, issuer, audience và profile phải được xác minh |
-| Thiếu version luôn cho phép v1 | Legacy parser tồn tại vô thời hạn | Chỉ cho phép token v1 trong migration đã định nghĩa, có ngày kết thúc |
-| v2 đổi semantics của `scope` nhưng không version/contract | Resource server hiểu sai quyền | Giữ chuẩn profile; định nghĩa claim mới và validator tương ứng |
-| v1 không có tenant nhưng API v2 suy tenant từ client input | Đọc/sửa dữ liệu tenant khác | Từ chối legacy trên endpoint cần tenant hoặc có cơ chế xác minh đáng tin |
-| Không kiểm soát parser JSON và kiểu claim | Duplicate keys, ép kiểu, claim bất thường được chấp nhận khác nhau | Schema validation nghiêm ngặt, kiểm thử parser, reject cấu trúc mơ hồ |
-| RS ngừng hỗ trợ v1 trước khi ngừng cấp v1 | Request hợp lệ bị lỗi hàng loạt | Phối hợp rollout theo ma trận AS–RS và TTL |
-| Cache/introspection trả schema cũ quá lâu | Thu hồi và thay đổi quyền chậm có hiệu lực | TTL/invalidation phù hợp và đánh giá policy động |
-| Log toàn bộ JWT để phân tích version | Lộ bearer token hoặc thông tin định danh | Ghi metadata tối thiểu, không ghi raw token |
-| Coi version mới tự chống replay | Bearer token v2 bị đánh cắp vẫn có thể được sử dụng | TTL, lưu trữ an toàn, revocation, DPoP/mTLS khi cần, policy chống replay |
+| Trusting `token_format_version=2` before verifying signature | Attacker alters payload to pick a laxer parser | Verify trusted issuer/keys/algorithms before trusting claims |
+| `try parse v2; catch -> parse v1` | Invalid v2 tokens get downgraded to legacy v1 | Dispatch by verified version; reject unknown/invalid |
+| Treating `kid` or `alg` as schema version | Confuses key rotation with permission changes; widens algorithms beyond policy | Decouple key/algorithm choice from schema version |
+| Omitting `typ` and `aud` checks | ID tokens or tokens for other APIs are accepted wrongly | Verify token type, issuer, audience, and profile |
+| Missing version always falls back to v1 | Legacy parser lingers indefinitely | Allow v1 only inside bounded migration with a firm cutoff |
+| v2 changes `scope` semantics without versioning/contract | Resource server misreads permissions | Keep standard profiles; define new claims and matching validators |
+| v1 lacks tenant, so v2 API trusts client input for tenant | Cross-tenant read/write bypass | Reject legacy on tenant-scoped endpoints or use trusted lookup |
+| Loose JSON parser and claim type checks | Duplicate keys, type coercion, malformed claims parsed inconsistently | Strict schema validation, parser testing, reject ambiguous inputs |
+| RS drops v1 before AS stops issuing v1 | Mass failures on valid traffic | Coordinate AS–RS rollout matrix and TTL drain |
+| Caches/introspection serve old schema too long | Revocations and permission updates lag | Appropriate TTL/invalidation and dynamic policy evaluation |
+| Logging full JWTs to debug version issues | Exposes bearer tokens or identity data | Log minimal metadata, never raw tokens |
+| Assuming new version automatically stops replay | Stolen v2 bearer tokens can still be reused | Short TTL, secure storage, revocation, DPoP/mTLS where needed, anti-replay policy |
 
-Đặc biệt, đổi `token_format_version` không thay đổi đặc tính **bearer** của token. Nếu access token bị đánh cắp, kẻ nắm nó vẫn có thể thử dùng cho tới khi token hết hiệu lực hoặc bị từ chối theo cơ chế kiểm soát bổ sung. Những biện pháp như giảm lifetime, thu hồi, kiểm soát lưu trữ, chống XSS và **sender-constrained access token** (mTLS/DPoP) thuộc chiến lược bảo mật riêng, không thể thay bằng đánh số schema.
+Notably, bumping `token_format_version` does not alter a token's **bearer** nature. If an access token is stolen, whoever holds it can still try using it until expiry or supplemental rejection controls intervene. Lifetime limits, revocation, secure storage, XSS defenses, and **sender-constrained access tokens** (mTLS/DPoP) are separate security layers that schema numbering cannot replace.
 
-## 9. Bộ kiểm thử cần có cho v1/v2
+## 9. Required test suite for v1/v2
 
-Để kiểm tra một đợt migration, nên chuẩn bị bộ token kiểm thử có chữ ký/trạng thái hợp lệ lẫn bất thường. Các trường hợp quan trọng:
+To validate a migration, build a test token suite covering both valid signatures/states and failure cases:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| v2 đúng issuer, audience, type, chữ ký, hạn và claims bắt buộc | Đi vào bước authorization v2 |
-| v1 hợp lệ trong cửa sổ migration và đúng endpoint legacy | Đi vào bước authorization v1 có giới hạn |
-| v1 sau cutover | Từ chối |
-| `token_format_version=3` chưa được hỗ trợ | Từ chối; không fallback |
-| Version thiếu khi v1 đã bị tắt | Từ chối |
-| Version là `"2"`, `2.5`, `null` hoặc mảng | Từ chối theo schema số nguyên |
-| Claim `tenant_id` thiếu trên v2 user token mà policy yêu cầu | Từ chối |
-| Claim scope hợp lệ nhưng tenant sai | Không được truy cập tài nguyên |
-| Chữ ký sai, thuật toán bị cấm, `kid` không có trong tập khóa tin cậy | Từ chối trước khi tin version |
-| Issuer khác hoặc audience dành cho API khác | Từ chối |
-| OIDC ID token bị gửi như API access token | Từ chối theo type/profile/audience |
-| Token hết hạn hoặc chưa đến `nbf` | Từ chối |
-| JWT có claim trùng khóa hoặc kiểu JSON bất thường | Từ chối nhất quán |
-| Opaque token có prefix `ot_v2_` nhưng không tồn tại/đã thu hồi | Từ chối sau xác minh trạng thái |
-| RS cũ nhận v2 | Từ chối an toàn, không cấp quyền sai |
-| Rollback khi v2 vẫn còn hiệu lực | Hệ thống xử lý theo kế hoạch rõ ràng; không tự chấp nhận token tùy ý |
-| Hai node RS khác phiên bản triển khai | Không xuất hiện phân quyền vượt mức; độ sẵn sàng theo ma trận triển khai |
+| v2 with valid issuer, audience, type, signature, expiry, and required claims | Proceeds to v2 authorization |
+| Valid v1 within migration window on permitted legacy endpoint | Proceeds to restricted v1 authorization |
+| v1 after cutover | Reject |
+| Unsupported `token_format_version=3` | Reject; no fallback |
+| Missing version once v1 is disabled | Reject |
+| Version as `"2"`, `2.5`, `null`, or array | Reject under integer schema |
+| Missing `tenant_id` on v2 user token where policy requires it | Reject |
+| Valid scope claim but wrong tenant | Deny resource access |
+| Bad signature, disallowed algorithm, `kid` absent from trusted keys | Reject before trusting version |
+| Foreign issuer or audience targeting another API | Reject |
+| OIDC ID token presented as API access token | Reject per type/profile/audience |
+| Expired token or before `nbf` | Reject |
+| JWT with duplicate claim keys or invalid JSON types | Reject consistently |
+| Opaque token with `ot_v2_` prefix that is missing/revoked | Reject after state verification |
+| Old RS receiving v2 | Fail safely without wrong authorization |
+| Rollback while v2 tokens remain valid | System follows explicit plan; never accepts tokens arbitrarily |
+| Mixed RS node versions deployed | No privilege escalation; availability matches deployment matrix |
 
-Test nên chạy với **issuer/khóa kiểm thử**, dữ liệu giả và đồng hồ được kiểm soát. Một token payload tự tạo không có chữ ký **không đủ** để kiểm thử đầy đủ luồng xác minh JWT. Nếu hệ thống dùng introspection, kiểm thử cả AS không sẵn sàng, cache stale và trạng thái revoked.
+Run tests with **test issuers/keys**, synthetic data, and controlled clocks. Unsigned hand-built payloads **are insufficient** to validate full JWT verification flows. When using introspection, also test AS unavailability, stale caches, and revoked states.
 
-## 10. Checklist thiết kế token format version
+## 10. Token format version design checklist
 
-Trước khi phát hành token v2, hãy kiểm tra:
+Before issuing v2 tokens, verify:
 
-1. **Phạm vi:** đang version hóa schema ứng dụng, profile JWT, biểu diễn opaque hay cơ chế bảo vệ token? Đã ghi rõ quyết định chưa?
-2. **Hợp đồng:** có định nghĩa tên claim version, kiểu dữ liệu, giá trị được phép, claim bắt buộc và semantics v1/v2, quy tắc khi thiếu/sai version?
-3. **Trust boundary:** resource server chỉ tin version **sau khi** xác minh issuer, signature/introspection, audience, token type và thời hạn?
-4. **Tách loại token:** ID token, access token, refresh token, authorization code có đúng bên nhận, đúng profile và validator riêng?
-5. **Khả năng tương thích:** có ma trận AS phát hành/RS chấp nhận, thời hạn hỗ trợ legacy, kế hoạch rollout và rollback?
-6. **Phân quyền:** validator v2 có kiểm tra tenant, scope, owner, trạng thái tài nguyên; legacy v1 có bị giới hạn khỏi những endpoint thiếu bằng chứng?
-7. **Key rotation:** `kid`, JWKS và allowlist thuật toán được quản lý độc lập với schema version?
-8. **Vòng đời:** TTL, gia hạn, revocation, introspection/cache và refresh token rotation có được tính tới khi kết thúc hỗ trợ v1?
-9. **Giám sát:** có chỉ số phiên bản được chấp nhận/từ chối và lý do nhưng không log token gốc?
-10. **Kiểm thử an toàn:** đã test unknown/invalid version, downgrade fallback, type confusion, claim sai kiểu, sai audience, token hết hạn và trường hợp rollback?
+1. **Scope:** Are you versioning application schema, JWT profile, opaque representation, or token protection? Is the decision documented?
+2. **Contract:** Are version claim name, data type, allowed values, required claims, v1/v2 semantics, and missing/invalid-version rules specified?
+3. **Trust boundary:** Does the resource server trust version **only after** verifying issuer, signature/introspection, audience, token type, and expiration?
+4. **Token separation:** Do ID tokens, access tokens, refresh tokens, and authorization codes have dedicated recipients, profiles, and validators?
+5. **Compatibility:** Are AS issuance / RS acceptance matrices, legacy support windows, rollout plans, and rollback plans defined?
+6. **Authorization:** Does the v2 validator enforce tenant, scope, owner, and resource state; is legacy v1 blocked from endpoints lacking required proof?
+7. **Key rotation:** Are `kid`, JWKS, and algorithm allowlists managed independently of schema version?
+8. **Lifecycle:** Are TTLs, renewal, revocation, introspection/caching, and refresh token rotation accounted for until v1 retirement?
+9. **Observability:** Are accepted/rejected version counts and reasons metered without logging raw tokens?
+10. **Security testing:** Were unknown/invalid versions, downgrade fallbacks, type confusion, wrong claim types, wrong audience, expired tokens, and rollback tested?
 
-## Tổng kết
+## Summary
 
-**Token format version là hợp đồng giữa nơi phát hành và nơi sử dụng về cách đọc và hiểu token.** Nó có thể là claim ứng dụng trong JWT, metadata phía authorization server cho opaque token hoặc thay đổi ở cấp profile/định dạng. Phiên bản **không thay thế** chữ ký, introspection, audience, scope, thời hạn, thu hồi hay phân quyền trên tài nguyên. Khi nâng cấp, hãy thiết kế schema rõ ràng, xác minh token trước khi tin version, chấp nhận song song các phiên bản trong cửa sổ có giới hạn, từ chối phiên bản không biết và ngừng hỗ trợ legacy có kiểm soát.
+**Token format version is a contract between issuer and consumer governing how tokens are parsed and understood.** It may appear as an application claim in a JWT, server-side metadata for opaque tokens, or a profile/format change. Versioning **never replaces** signatures, introspection, audience, scope, lifetime, revocation, or resource-level authorization. When upgrading, specify clear schemas, verify tokens before trusting versions, support concurrent versions only within bounded windows, reject unknown versions, and retire legacy support in a controlled manner.
 
-**Tài liệu tham khảo:** RFC 7519 (JSON Web Token); RFC 7515 (JSON Web Signature); RFC 7516 (JSON Web Encryption); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 7662 (OAuth 2.0 Token Introspection); RFC 7009 (OAuth 2.0 Token Revocation); RFC 9700 (OAuth 2.0 Security Best Current Practice); OpenID Connect Core.
+**References:** RFC 7519 (JSON Web Token); RFC 7515 (JSON Web Signature); RFC 7516 (JSON Web Encryption); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 7662 (OAuth 2.0 Token Introspection); RFC 7009 (OAuth 2.0 Token Revocation); RFC 9700 (OAuth 2.0 Security Best Current Practice); OpenID Connect Core.

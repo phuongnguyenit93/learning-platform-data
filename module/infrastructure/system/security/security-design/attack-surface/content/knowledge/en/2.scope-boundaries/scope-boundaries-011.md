@@ -1,290 +1,290 @@
-# Scope được ủy quyền
+# Authorized scope
 
-Một hoạt động rà soát hoặc kiểm thử bảo mật chỉ được thực hiện trong phạm vi đã được chủ sở hữu có thẩm quyền cho phép. Phạm vi đó xác định hệ thống nào được kiểm tra, ai được phép thực hiện, hành động nào được chấp nhận, trong khoảng thời gian nào và phải tuân theo giới hạn gì. Trong an ninh ứng dụng và hạ tầng, phạm vi được ủy quyền (authorized scope) là ranh giới vận hành giữa mục tiêu kiểm thử hợp lệ và những tài nguyên hoặc hoạt động chưa được cho phép.
+A security review or testing activity may only be performed within the scope permitted by an authorized owner. That scope defines which systems are examined, who is permitted to execute, which actions are acceptable, within what timeframe, and under what limits. In application and infrastructure security, **authorized scope** is the operational boundary between legitimate test targets and unauthorized resources or activities.
 
-Việc xác định phạm vi là một phần thiết yếu của quản lý bề mặt tấn công. Một hệ thống có thể có nhiều domain, API, tài khoản cloud, mạng nội bộ, danh tính dịch vụ, nhà cung cấp và bản sao dữ liệu. Không phải mọi thành phần có liên hệ kỹ thuật với hệ thống đều tự động nằm trong phạm vi kiểm thử. Ví dụ, một ứng dụng có thể gọi API của đối tác thanh toán; điều đó không trao quyền kiểm thử hạ tầng của đối tác. Một domain có thể trỏ tới dịch vụ dùng chung; việc domain thuộc tổ chức cũng không chứng minh mọi tenant hoặc dịch vụ phía sau đều được phép kiểm tra.
+Scoping is an essential part of attack surface management. A system can span multiple domains, APIs, cloud accounts, internal networks, service identities, vendors, and data copies. Not every component technically linked to the system automatically falls within testing scope. For example, an application may call a payment partner's API; that does not grant permission to test the partner's infrastructure. A domain may point to a shared service; organizational ownership of the domain likewise does not prove every tenant or backend service behind it is permitted to be tested.
 
-Bài học này trình bày cách thiết lập, xác minh, ghi nhận và duy trì phạm vi được ủy quyền để hoạt động bảo mật có mục tiêu rõ ràng, giới hạn an toàn và có thể kiểm chứng.
+This lesson explains how to establish, verify, document, and maintain authorized scope so security activities have clear targets, safe limits, and verifiable authorization.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích authorized scope và phân biệt phạm vi kiểm thử với toàn bộ bề mặt tấn công đã biết.
-- Xác định tài sản, môi trường, danh tính, dữ liệu, hành động, thời gian và bên liên quan thuộc phạm vi.
-- Phân biệt rõ tài sản được phép kiểm tra, tài sản bị loại trừ và tài sản chưa xác định quyền sở hữu.
-- Lập ma trận hành động được phép, cần phê duyệt bổ sung hoặc bị cấm.
-- Ghi nhận bằng chứng ủy quyền, quy tắc tương tác và điều kiện dừng.
-- Cập nhật phạm vi khi kiến trúc, quyền sở hữu hoặc kế hoạch kiểm thử thay đổi.
+- Explain authorized scope and distinguish testing scope from the entire known attack surface.
+- Specify in-scope assets, environments, identities, data, actions, timing, and stakeholders.
+- Clearly distinguish assets permitted for testing, excluded assets, and assets with unverified ownership.
+- Build a matrix of allowed actions, actions requiring additional approval, and prohibited actions.
+- Document authorization evidence, rules of engagement, and stop conditions.
+- Update scope when architecture, ownership, or test plans change.
 
-## 1. Authorized scope là gì?
+## 1. What is authorized scope?
 
-**Authorized scope** là tập hợp các tài sản, hoạt động, tác nhân, điều kiện và giới hạn mà một chủ thể có thẩm quyền cho phép nhóm bảo mật thực hiện trong một mục tiêu cụ thể. Phạm vi cần đủ cụ thể để một người thực hiện có thể xác định trước khi bắt đầu:
+**Authorized scope** is the set of assets, activities, actors, conditions, and limits that an authorized party permits a security team to execute toward a specific objective. Scope must be concrete enough that an operator can verify before starting:
 
-- Tài sản nào được phép tiếp cận?
-- Mục tiêu kiểm thử là gì?
-- Ai là người phê duyệt và ai chịu trách nhiệm vận hành?
-- Những thao tác nào được phép hoặc bị cấm?
-- Hoạt động diễn ra ở môi trường và thời gian nào?
-- Dữ liệu nào có thể được xử lý, lưu giữ hoặc đưa vào bằng chứng?
-- Khi có sự cố hoặc phát hiện ngoài dự kiến, cần dừng và liên hệ ai?
+- Which assets are permitted to be touched?
+- What is the testing objective?
+- Who is the approver and who is accountable for operations?
+- Which operations are permitted or prohibited?
+- In which environment and timeframe does the activity occur?
+- Which data may be processed, retained, or included in evidence?
+- When an incident or unexpected finding occurs, when to stop and whom to contact?
 
-Phạm vi được ủy quyền không đồng nghĩa với danh sách tất cả tài sản mà tổ chức sở hữu. Danh mục tài sản mô tả những gì tổ chức có; phạm vi kiểm thử mô tả phần nào được phép đưa vào một hoạt động cụ thể. Hai tập hợp này có thể khác nhau.
+Authorized scope is not synonymous with the list of all assets owned by the organization. An asset catalog describes what the organization owns; testing scope describes what is permitted in a specific engagement. These two sets can differ.
 
-Ví dụ, tổ chức có 20 ứng dụng production, nhưng một đợt kiểm thử chỉ được phê duyệt cho hai API trong môi trường staging, sử dụng tài khoản thử nghiệm và không thực hiện kiểm thử tải. Những ứng dụng còn lại vẫn thuộc bề mặt tấn công tổng thể nhưng nằm ngoài phạm vi của đợt kiểm thử đó.
+For example, an organization operates 20 production applications, yet one test cycle is approved only for two APIs in staging, using test accounts and excluding load testing. The remaining applications still belong to the overall attack surface but lie outside that test cycle's scope.
 
-**Ủy quyền phải có căn cứ rõ ràng.** Việc tài nguyên truy cập được từ Internet, xuất hiện trong DNS, có tên miền giống tổ chức hoặc có thể đăng nhập bằng tài khoản đang sở hữu không tự tạo ra quyền kiểm thử. Cần có xác nhận từ chủ sở hữu hoặc người đại diện có thẩm quyền đối với tài sản và hoạt động cụ thể.
+**Authorization must have a clear basis.** Reachability from the Internet, appearance in DNS, similarity to organizational domain names, or ability to log in with an existing account does not create testing authority. Explicit confirmation is required from the owner or authorized representative for the specific assets and activities.
 
-## 2. Các chiều cần xác định trong phạm vi
+## 2. Dimensions to define in scope
 
-Một phạm vi tốt mô tả nhiều chiều. Chỉ ghi tên ứng dụng hoặc một dải IP thường không đủ để xác định giới hạn thực tế.
+A good scope describes multiple dimensions. Writing only an application name or an IP range is rarely sufficient to define actual limits.
 
-| Chiều phạm vi | Nội dung cần xác định | Ví dụ |
+| Scope dimension | What to specify | Example |
 |---|---|---|
-| Mục tiêu và mục đích | Câu hỏi bảo mật cần trả lời | Xác minh kiểm soát truy cập của API hồ sơ |
-| Tổ chức và quyền sở hữu | Đơn vị sở hữu, đơn vị vận hành, bên phê duyệt | Nhóm sản phẩm A; nhóm nền tảng vận hành |
-| Tài sản | Tên, ID, hostname, API, tài khoản cloud, subnet | api-staging.example.internal, cloud account ID |
-| Môi trường | Production, staging, development, sandbox | Chỉ staging |
-| Giao diện và giao thức | Endpoint, cổng, giao thức, chức năng | HTTPS API /v1/profile |
-| Danh tính | Tài khoản, vai trò, tenant, service account được dùng | Hai tài khoản thử nghiệm có vai trò khác nhau |
-| Dữ liệu | Loại dữ liệu được phép sử dụng và mức nhạy cảm | Dữ liệu tổng hợp, không dùng hồ sơ khách hàng thật |
-| Hoạt động | Kỹ thuật và hành động được cho phép | Kiểm tra xác thực và phân quyền ở mức yêu cầu đơn lẻ |
-| Thời gian | Ngày, giờ, múi giờ và thời hạn | 09:00–17:00 UTC+7 trong hai ngày đã duyệt |
-| Nguồn thực hiện | Địa chỉ IP, máy kiểm thử, tài khoản hoặc đội thực hiện | Máy quét từ IP VPN đã đăng ký |
-| Giới hạn | Tần suất, tải, số lượng yêu cầu, dữ liệu tối đa | Giới hạn tốc độ đã thống nhất |
-| Loại trừ | Tài sản và hoạt động không được thực hiện | Production, kiểm thử từ chối dịch vụ, hệ thống đối tác |
-| Bên thứ ba | Nhà cung cấp, dịch vụ dùng chung và phê duyệt liên quan | Chỉ kiểm tra tích hợp phía tổ chức sở hữu |
-| Liên hệ và xử lý sự cố | Người nhận thông báo, kênh liên hệ, điều kiện dừng | Trực vận hành và đầu mối an ninh |
+| Objective and purpose | Security question to answer | Verify access control of profile API |
+| Organization and ownership | Owning unit, operating unit, approver | Product Team A; Platform Operations Team |
+| Assets | Name, ID, hostname, API, cloud account, subnet | api-staging.example.internal, cloud account ID |
+| Environment | Production, staging, development, sandbox | Staging only |
+| Interfaces and protocols | Endpoints, ports, protocols, functions | HTTPS API /v1/profile |
+| Identities | Accounts, roles, tenants, service accounts used | Two test accounts with different roles |
+| Data | Permitted data types and sensitivity level | Synthetic data, no real customer records |
+| Activities | Permitted techniques and actions | Single-request authentication and authorization checks |
+| Schedule | Dates, hours, time zone, and expiration | 09:00–17:00 UTC+7 across two approved days |
+| Execution source | IP addresses, test hosts, accounts, or executing team | Scanner from registered VPN IP |
+| Limits | Rate, load, request count, max data volume | Agreed rate limits |
+| Exclusions | Excluded assets and prohibited activities | Production, DoS testing, partner systems |
+| Third parties | Vendors, shared services, and relevant approvals | Test only integration side owned by the organization |
+| Contacts and incident response | Notification recipients, contact channels, stop conditions | Operations on-call and security point of contact |
 
-Các trường này cần được mô tả theo cách có thể đối chiếu với cấu hình thực tế. Ví dụ, “API staging” nên đi kèm hostname hoặc định danh dịch vụ; “tài khoản thử nghiệm” nên đi kèm vai trò và tenant; “không gây ảnh hưởng” nên được chuyển thành giới hạn cụ thể về tải, dữ liệu và hành động.
+These fields should be described in ways verifiable against actual configurations. For example, "staging API" should include hostname or service identifier; "test account" should include role and tenant; "no impact" should translate into concrete limits on load, data, and actions.
 
-## 3. Xác định mục tiêu trước khi chọn tài sản
+## 3. Define objectives before selecting assets
 
-Bắt đầu bằng câu hỏi cần được kiểm chứng, không bắt đầu bằng một danh sách công cụ. Mục tiêu cụ thể giúp xác định tài sản nào có liên quan và mức tương tác cần thiết.
+Start with the question needing verification rather than a tool list. Concrete objectives determine which assets are relevant and what interaction depth is needed.
 
-Ví dụ về mục tiêu:
+Example objectives:
 
-- Xác minh người dùng không thể đọc hồ sơ thuộc tenant khác.
-- Xác minh API quản trị yêu cầu vai trò được phê duyệt.
-- Kiểm tra cấu hình quyền đọc của một bucket thử nghiệm.
-- Xác minh pipeline triển khai chỉ dùng danh tính có quyền tối thiểu.
-- Kiểm tra một luồng dữ liệu từ API tới hệ thống log có loại bỏ trường nhạy cảm.
+- Verify users cannot read profiles belonging to another tenant.
+- Verify administrative APIs require an approved role.
+- Check read permission configuration of a test bucket.
+- Verify deployment pipelines use only least-privilege identities.
+- Check whether a data flow from an API to the logging system strips sensitive fields.
 
-Mục tiêu nên nêu kết quả cần xác minh và phạm vi nghiệp vụ. “Kiểm tra toàn bộ hệ thống” quá rộng nếu không có danh sách tài sản, phương pháp, giới hạn và phê duyệt tương ứng.
+Objectives should state the verification goal and business scope. "Test the entire system" is too broad without corresponding asset lists, methods, limits, and approvals.
 
-Sau khi xác định mục tiêu, lập danh sách tài sản có quan hệ trực tiếp với luồng cần kiểm tra. Ghi nhận cả phụ thuộc kỹ thuật để biết điểm nào có thể bị tác động gián tiếp. Phụ thuộc được phát hiện không mặc nhiên được đưa vào phạm vi; nó là tín hiệu để xác minh quyền sở hữu và xin phê duyệt nếu cần.
+After defining objectives, list assets directly connected to the flow under test. Record technical dependencies as well to recognize what could be indirectly affected. A discovered dependency does not automatically enter scope; it is a signal to verify ownership and request approval if needed.
 
-## 4. Phân loại tài sản theo trạng thái phạm vi
+## 4. Classifying assets by scope status
 
-Mỗi tài sản nên được gán một trạng thái rõ ràng. Có thể dùng bốn nhóm sau:
+Assign each asset a clear status. Four categories work well:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | Handling |
 |---|---|---|
-| In scope | Đã xác định và có ủy quyền cho hoạt động cụ thể | Chỉ thực hiện các hành động được ghi rõ |
-| Out of scope | Đã xác định là bị loại trừ hoặc không được phép | Không kiểm thử; tránh gửi yêu cầu chủ động |
-| Conditional | Chỉ được thực hiện khi đáp ứng điều kiện hoặc có phê duyệt bổ sung | Kiểm tra điều kiện trước khi bắt đầu |
-| Unknown / unverified | Chưa xác minh quyền sở hữu, định danh hoặc quyền ủy quyền | Tạm dừng tương tác và yêu cầu xác minh |
+| In scope | Identified and authorized for specific activities | Perform only explicitly documented actions |
+| Out of scope | Explicitly excluded or unauthorized | Do not test; avoid sending active requests |
+| Conditional | Permitted only when conditions or added approval are met | Verify conditions prior to starting |
+| Unknown / unverified | Ownership, identifier, or authorization not yet verified | Pause interaction and request verification |
 
-Không nên coi unknown là in scope chỉ vì tài sản nằm cạnh một hệ thống được phê duyệt. Tương tự, tài sản được đánh dấu in scope không có nghĩa mọi hành động trên tài sản đều được phép; trạng thái tài sản và quyền đối với hành động cần được mô tả riêng.
+Do not treat unknown as in scope merely because an asset sits next to an approved system. Likewise, marking an asset in scope does not mean every action against it is permitted; asset status and permitted actions must be specified separately.
 
-Ví dụ: API gateway staging được phép kiểm tra xác thực và phân quyền. Database mà API gọi tới có thể được ghi nhận là phụ thuộc kỹ thuật nhưng nằm ngoài phạm vi tương tác trực tiếp. Nhóm kiểm thử có thể xác minh kết quả qua API theo phương pháp được duyệt, nhưng không tự ý kết nối database hoặc truy vấn dữ liệu trực tiếp.
+Example: the staging API gateway is approved for authentication and authorization checks. The database called by the API may be recorded as a technical dependency yet excluded from direct interaction. The testing team may verify behavior through the API per approved methods, without independently connecting to the database or querying data directly.
 
-## 5. Xác minh ranh giới tài sản và quyền sở hữu
+## 5. Verifying asset boundaries and ownership
 
-Tên gọi và quan hệ kỹ thuật có thể gây nhầm lẫn. Cần xác minh tài sản bằng định danh ổn định và chủ sở hữu chịu trách nhiệm.
+Names and technical links can be misleading. Verify assets using stable identifiers and accountable owners.
 
-### 5.1. Domain, hostname và API
+### 5.1. Domains, hostnames, and APIs
 
-Đối với domain và hostname, ghi lại tên đầy đủ, môi trường, chủ sở hữu DNS, dịch vụ đích và thời điểm xác minh. Một wildcard như *.example.com có thể bao phủ hostname do nhóm khác hoặc nhà cung cấp vận hành. Không nên suy ra quyền kiểm thử toàn bộ wildcard từ việc một hostname cụ thể đã được phê duyệt.
+For domains and hostnames, record full name, environment, DNS owner, target service, and verification timestamp. A wildcard like `*.example.com` can cover hostnames operated by other teams or vendors. Never infer permission to test an entire wildcard from approval of one specific hostname.
 
-Với API, cần ghi endpoint hoặc nhóm endpoint, phiên bản, phương thức, chức năng và môi trường. Nếu chỉ một số thao tác được phép, hãy nêu rõ chúng. Quyền kiểm tra endpoint đọc không tự động bao gồm quyền gọi thao tác ghi, xóa, hoàn tiền hoặc thay đổi cấu hình.
+For APIs, record endpoints or endpoint groups, versions, methods, functions, and environments. If only certain operations are permitted, state them explicitly. Permission to test a read endpoint does not automatically cover calling write, delete, refund, or configuration-change operations.
 
-### 5.2. Địa chỉ IP và mạng
+### 5.2. IP addresses and networks
 
-Một dải IP có thể chứa nhiều máy chủ, thiết bị dùng chung hoặc địa chỉ được cấp lại. Hãy xác minh dải địa chỉ, chủ sở hữu, môi trường, cổng và giao thức được phép. Làm rõ liệu kiểm thử chỉ được thực hiện từ nguồn xác định hay có thể đi qua VPN, bastion hoặc mạng nội bộ.
+An IP range can host multiple servers, shared appliances, or reassigned addresses. Verify the address range, owner, environment, ports, and permitted protocols. Clarify whether testing may occur only from designated sources or over VPN, bastion, or internal networks.
 
-Nếu tài sản nằm trên mạng dùng chung, cần xác định cách giới hạn đích để tránh ảnh hưởng hệ thống ngoài phạm vi. Việc một IP thuộc dải của tổ chức không chứng minh mọi dịch vụ trên IP đó đều được ủy quyền.
+If an asset resides on a shared network, specify how targets are constrained to avoid impacting out-of-scope systems. Ownership of an IP within an organization's block does not prove every service on that IP is authorized.
 
-### 5.3. Tài khoản cloud và tài nguyên dùng chung
+### 5.3. Cloud accounts and shared resources
 
-Trong cloud, định danh tài nguyên nên bao gồm tài khoản hoặc subscription, vùng, project, resource ID và chủ sở hữu. Tên bucket, tên database hoặc nhãn môi trường có thể trùng nhau giữa các tài khoản.
+In the cloud, resource identifiers should include account or subscription, region, project, resource ID, and owner. Bucket names, database names, or environment tags can overlap across accounts.
 
-Phân biệt rõ quyền đọc cấu hình, quyền thực hiện kiểm thử qua giao diện, quyền thay đổi tài nguyên và quyền truy cập dữ liệu. Phê duyệt rà soát cấu hình không tự động cấp quyền sửa policy, tạo người dùng, xóa tài nguyên hoặc truy cập dữ liệu thật.
+Clearly distinguish configuration read permissions, UI testing permissions, resource modification rights, and data access rights. Approval for configuration review does not automatically authorize editing policies, creating users, deleting resources, or accessing real data.
 
-### 5.4. Danh tính và tenant
+### 5.4. Identities and tenants
 
-Nêu chính xác tài khoản hoặc vai trò được dùng, tenant tương ứng, cách cấp credential, thời hạn và quyền dự kiến. Tài khoản hỗ trợ hoặc quản trị có quyền rộng cần được xử lý riêng. Không dùng credential của người dùng thật nếu kế hoạch không cho phép.
+Specify exact accounts or roles to be used, corresponding tenants, credential issuance method, expiration, and expected permissions. Support or admin accounts with broad privileges require separate handling. Do not use real user credentials unless explicitly permitted by the plan.
 
-Đối với ứng dụng đa tenant, cần chỉ rõ tenant thử nghiệm, tài khoản đại diện và dữ liệu được phép sử dụng. Không mở rộng thử nghiệm sang tenant khác chỉ vì có thể thay đổi một mã định danh trong request.
+For multi-tenant applications, explicitly designate test tenants, representative accounts, and permitted data. Never expand testing to another tenant simply because a parameter identifier in a request can be modified.
 
-### 5.5. Nhà cung cấp và hệ thống bên thứ ba
+### 5.5. Vendors and third-party systems
 
-Một ứng dụng có thể phụ thuộc vào dịch vụ định danh, CDN, cổng thanh toán, gửi email, phân tích hoặc nền tảng hỗ trợ. Tổ chức sử dụng dịch vụ không nhất thiết có quyền kiểm thử hạ tầng của nhà cung cấp.
+An application may rely on identity services, CDNs, payment gateways, email providers, analytics, or support platforms. Using a service does not automatically grant permission to test the vendor's infrastructure.
 
-Ghi rõ thành phần do tổ chức sở hữu, thành phần do nhà cung cấp vận hành và điểm tích hợp giữa chúng. Nếu hoạt động có thể tác động tới nhà cung cấp, cần có phê duyệt thích hợp theo hợp đồng và quy trình của bên liên quan. Khi chưa có, giới hạn kiểm tra ở phía tài sản do tổ chức kiểm soát.
+Clearly distinguish organization-owned components, vendor-operated components, and integration points between them. If activities could affect a vendor, obtain appropriate approvals per contract and vendor processes. Otherwise, constrain testing to organization-controlled assets.
 
-## 6. Xác định hành động được phép
+## 6. Defining permitted actions
 
-Phạm vi tài sản và phạm vi hành động là hai lớp riêng. Hãy lập ma trận hành động để người thực hiện biết chính xác có thể làm gì.
+Asset scope and action scope are two distinct layers. Build an action matrix so operators know precisely what they may do.
 
-| Nhóm hành động | Ví dụ | Cách ghi trong phạm vi |
+| Action group | Examples | How to record in scope |
 |---|---|---|
-| Quan sát thụ động | Đọc sơ đồ, xem cấu hình đã xuất, rà soát tài liệu | Nêu nguồn dữ liệu và người được cấp quyền |
-| Kiểm tra cấu hình | Rà soát policy, role, security group, cấu hình API | Ghi rõ tài khoản và quyền đọc được cấp |
-| Kiểm thử xác thực | Xác minh luồng đăng nhập bằng tài khoản thử nghiệm | Ghi rõ tài khoản, môi trường và giới hạn |
-| Kiểm thử phân quyền | Kiểm tra quyền trên đối tượng, tenant và chức năng | Ghi rõ cặp tài khoản/đối tượng thử nghiệm |
-| Kiểm thử đầu vào | Gửi dữ liệu thử nghiệm có kiểm soát | Nêu loại dữ liệu và giới hạn yêu cầu |
-| Kiểm thử tải | Tạo lưu lượng hoặc đo năng lực xử lý | Cần phê duyệt riêng về mức tải, thời gian và giám sát |
-| Thay đổi dữ liệu/cấu hình | Tạo, sửa, xóa, đổi role hoặc policy | Chỉ thực hiện nếu được nêu rõ, có kế hoạch phục hồi |
-| Kiểm thử tác động cao | Kiểm thử có thể làm gián đoạn, khóa tài khoản hoặc thay đổi trạng thái thật | Mặc định không thực hiện nếu chưa có phê duyệt rõ ràng |
-| Kiểm thử hệ thống bên thứ ba | Tương tác với hạ tầng nhà cung cấp | Cần xác nhận quyền của bên sở hữu và điều kiện riêng |
+| Passive observation | Reading diagrams, inspecting exported configs, reviewing docs | Specify data sources and authorized recipients |
+| Configuration review | Reviewing policies, roles, security groups, API configs | Specify assigned accounts and read permissions |
+| Authentication testing | Verifying login flows using test accounts | Specify accounts, environment, and limits |
+| Authorization testing | Checking object-, tenant-, and function-level permissions | Specify test account/object pairs |
+| Input testing | Sending controlled test inputs | Specify data types and request limits |
+| Load testing | Generating traffic or measuring throughput capacity | Requires separate approval for load levels, timing, and monitoring |
+| Data/config modification | Creating, editing, deleting, changing roles or policies | Perform only if explicitly stated, with a recovery plan |
+| High-impact testing | Tests capable of disruption, account lockout, or real state changes | Prohibited by default without explicit approval |
+| Third-party testing | Interacting with vendor infrastructure | Requires confirmation of owner authority and specific conditions |
 
-Một cách biểu diễn rõ ràng là chia hành động thành ba nhóm:
+A clear representation divides actions into three groups:
 
-- **Được phép:** có mô tả và điều kiện cụ thể trong văn bản ủy quyền.
-- **Cần phê duyệt bổ sung:** chỉ thực hiện sau khi người có thẩm quyền xác nhận điều kiện phát sinh.
-- **Bị cấm:** không thực hiện trong đợt kiểm thử này.
+- **Allowed:** specifically described with conditions in the authorization document.
+- **Requires additional approval:** executed only after an authorized person confirms arising conditions.
+- **Prohibited:** not executed during this test cycle.
 
-Nếu tài liệu không nói rõ một hành động có được phép hay không, hãy coi đó là chưa được ủy quyền và yêu cầu làm rõ trước khi thực hiện. Không suy diễn quyền từ mục tiêu chung hoặc từ việc một công cụ có thể thực hiện hành động đó.
+If documentation does not clearly state whether an action is allowed, treat it as unauthorized and request clarification before acting. Do not infer authority from broad goals or because a tool happens to support that action.
 
-## 7. Quy tắc tương tác (Rules of Engagement)
+## 7. Rules of Engagement (RoE)
 
-Rules of Engagement (RoE) mô tả cách nhóm thực hiện hoạt động trong phạm vi đã duyệt. RoE biến sự cho phép ở mức tổng quát thành những giới hạn vận hành có thể tuân thủ.
+Rules of Engagement (RoE) describe how the team operates within the approved scope. RoE turn high-level permission into enforceable operational boundaries.
 
-Một RoE nên bao gồm:
+An RoE should include:
 
-**Thời gian và múi giờ.** Ghi ngày bắt đầu, ngày kết thúc, khung giờ được phép, ngày nghỉ nếu có và cách xử lý khi hoạt động kéo dài ngoài cửa sổ. Thời gian phải có múi giờ để các nhóm không hiểu khác nhau.
+**Schedule and time zone.** Specify start date, end date, permitted hours, exclusions such as holidays if any, and handling if work extends past the window. Include time zones so teams share a single interpretation.
 
-**Nguồn thực hiện.** Ghi IP nguồn, VPN, máy kiểm thử, tài khoản và nhóm người thực hiện. Điều này giúp đội vận hành nhận diện hoạt động đã duyệt và phân biệt với lưu lượng bất thường khác.
+**Execution source.** Record source IPs, VPNs, test hosts, accounts, and executing personnel. This helps operations recognize approved activity and distinguish it from unexpected traffic.
 
-**Tần suất và giới hạn.** Nêu giới hạn tốc độ, số yêu cầu đồng thời, kích thước dữ liệu, số lượng bản ghi và thời gian tối đa. Nếu cần thay đổi giới hạn, phải có người phê duyệt.
+**Rate and limits.** Specify rate limits, concurrent requests, payload sizes, record counts, and maximum duration. Any limit change requires approver sign-off.
 
-**Dữ liệu thử nghiệm.** Ưu tiên dữ liệu tổng hợp hoặc tài khoản chuyên dụng. Nếu cần dùng dữ liệu thật, phải ghi rõ loại dữ liệu, mục đích, quyền truy cập, cách che dữ liệu, nơi lưu bằng chứng và thời hạn xóa.
+**Test data.** Prefer synthetic data or dedicated accounts. If real data is necessary, specify data types, purpose, access permissions, data masking, evidence storage location, and deletion deadlines.
 
-**Tác động được chấp nhận.** Xác định các hành động có thể tạo bản ghi, gửi thông báo, khóa tài khoản thử nghiệm hoặc thay đổi trạng thái. Ghi rõ tác động nào không được phép và cơ chế phục hồi.
+**Acceptable impact.** Identify actions that may create records, trigger notifications, lock test accounts, or alter state. Clarify unacceptable impacts and recovery mechanisms.
 
-**Giám sát và phối hợp.** Chỉ định đầu mối vận hành, an ninh, chủ sở hữu ứng dụng và người phê duyệt. Xác định kênh liên hệ trong giờ kiểm thử và cách thông báo trước/sau mỗi giai đoạn.
+**Monitoring and coordination.** Designate points of contact for operations, security, application owners, and approvers. Define communication channels during test windows and pre-/post-phase notifications.
 
-**Bằng chứng.** Quy định nội dung có thể lưu: thời điểm, endpoint, mã phản hồi, mã định danh kiểm thử, ảnh chụp đã che dữ liệu và log liên quan. Tránh thu thập nhiều dữ liệu hơn mức cần thiết để chứng minh phát hiện.
+**Evidence.** Define retainable artifacts: timestamps, endpoints, response codes, test identifiers, redacted screenshots, and relevant logs. Avoid collecting more data than needed to prove a finding.
 
-**Điều kiện dừng.** Nêu rõ sự kiện yêu cầu dừng ngay, ví dụ: phát hiện dữ liệu của người dùng thật ngoài tài khoản thử nghiệm, ảnh hưởng dịch vụ, truy cập nhầm tài sản, dấu hiệu xâm nhập ngoài dự kiến hoặc mất liên lạc với đầu mối vận hành.
+**Stop conditions.** Explicitly state events requiring immediate halt, such as observing real customer data outside test accounts, service degradation, hitting wrong assets, signs of unexpected compromise, or losing contact with operations points of contact.
 
-Sơ đồ sau mô tả luồng phê duyệt và bắt đầu một hoạt động:
+The following diagram depicts the approval and launch flow for an activity:
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục tiêu kiểm thử"] --> B["Lập danh sách tài sản và phụ thuộc"]
-    B --> C["Xác minh chủ sở hữu và quyền ủy quyền"]
-    C --> D{"Mọi tài sản và hành động đã rõ?"}
-    D -->|Chưa| E["Làm rõ hoặc loại khỏi phạm vi"]
+    A["Define testing objectives"] --> B["List assets and dependencies"]
+    B --> C["Verify owners and authorization rights"]
+    C --> D{"Are all assets and actions clear?"}
+    D -->|No| E["Clarify or exclude from scope"]
     E --> C
-    D -->|Rồi| F["Ghi RoE, thời gian và giới hạn"]
-    F --> G["Chủ sở hữu có thẩm quyền phê duyệt"]
-    G --> H{"Được phê duyệt?"}
-    H -->|Không| I["Không bắt đầu; cập nhật kế hoạch"]
-    H -->|Có| J["Kiểm tra trước khi thực hiện"]
-    J --> K["Thực hiện trong phạm vi"]
-    K --> L{"Có điều kiện dừng?"}
-    L -->|Có| M["Dừng, bảo toàn bằng chứng và thông báo"]
-    L -->|Không| N["Kết thúc, đối soát và báo cáo"]
+    D -->|Yes| F["Document RoE, schedule, and limits"]
+    F --> G["Authorized owner approves"]
+    G --> H{"Approved?"}
+    H -->|No| I["Do not start; update plan"]
+    H -->|Yes| J["Pre-execution checks"]
+    J --> K["Execute within scope"]
+    K --> L{"Stop condition met?"}
+    L -->|Yes| M["Stop, preserve evidence, and notify"]
+    L -->|No| N["Conclude, reconcile, and report"]
 ~~~
 
-## 8. Bằng chứng ủy quyền và trách nhiệm
+## 8. Authorization evidence and accountability
 
-Một phạm vi có giá trị khi có thể chứng minh ai đã cho phép hoạt động nào. Tài liệu ủy quyền cần được lưu ở nơi phù hợp với quy trình của tổ chức và có thể truy xuất khi cần.
+A scope is valid when it proves who authorized which activities. Authorization records must be stored in an organization-appropriate location and remain retrievable when needed.
 
-Thông tin thường cần có:
+Details typically required:
 
-- Tên hoạt động, mục tiêu, mã yêu cầu hoặc mã dự án.
-- Danh tính người phê duyệt, chức vụ hoặc vai trò có thẩm quyền.
-- Chủ sở hữu tài sản và đầu mối vận hành liên quan.
-- Danh sách tài sản, môi trường và hành động được duyệt.
-- Thời hạn và điều kiện của ủy quyền.
-- Các loại trừ, giới hạn, điều kiện dừng và yêu cầu xử lý dữ liệu.
-- Phiên bản tài liệu, thời điểm phê duyệt và lịch sử thay đổi.
+- Activity name, objective, request ID, or project code.
+- Identity of approver, title, or authorized role.
+- Asset owners and relevant operations contacts.
+- List of approved assets, environments, and actions.
+- Authorization validity period and conditions.
+- Exclusions, limits, stop conditions, and data handling rules.
+- Document version, approval timestamp, and change history.
 
-Cần phân biệt người đề xuất, người thực hiện, chủ sở hữu tài sản và người phê duyệt. Một người có thể giữ nhiều vai trò, nhưng quyền phê duyệt phải phù hợp với chính sách quản trị và quyền kiểm soát tài sản. Việc một thành viên trong nhóm kỹ thuật yêu cầu kiểm thử không tự động chứng minh họ có quyền cho phép hoạt động trên toàn bộ hệ thống.
+Distinguish requester, executor, asset owner, and approver. One person may hold multiple roles, yet approval authority must align with governance policies and asset control rights. A team member requesting a test does not automatically prove they hold authority to authorize testing across the entire system.
 
-Nếu phạm vi được cập nhật, hãy lưu phiên bản mới và ghi rõ phần thay đổi. Người thực hiện cần biết phiên bản nào đang có hiệu lực trước khi bắt đầu hoặc tiếp tục.
+When scope is updated, save a new version and highlight what changed. Operators must know which version is in effect before starting or resuming work.
 
-## 9. Xử lý tài sản ngoài dự kiến và thay đổi phạm vi
+## 9. Handling unexpected assets and scope changes
 
-Trong quá trình rà soát, nhóm có thể phát hiện hostname mới, API ẩn, tài khoản cloud liên kết hoặc dịch vụ bên thứ ba chưa có trong danh sách. Phát hiện một tài sản không đồng nghĩa với việc được phép tiếp tục kiểm tra tài sản đó.
+During review, teams may uncover new hostnames, hidden APIs, linked cloud accounts, or third-party services absent from the list. Discovering an asset does not grant permission to continue testing it.
 
-Quy trình xử lý nên là:
+The handling process should be:
 
-1. Ghi nhận dấu hiệu và nguồn phát hiện ở mức tối thiểu cần thiết.
-2. Không thực hiện tương tác chủ động thêm với tài sản chưa xác minh.
-3. Xác định chủ sở hữu và mối quan hệ với mục tiêu đã duyệt qua đầu mối phù hợp.
-4. Đề xuất đưa vào phạm vi, giữ ngoài phạm vi hoặc ghi nhận là phụ thuộc cần theo dõi.
-5. Chờ phê duyệt cập nhật trước khi mở rộng hoạt động.
-6. Lưu phiên bản phạm vi mới và thông báo cho những người liên quan.
+1. Record the indicator and discovery source at the minimum necessary level.
+2. Perform no further active interaction with the unverified asset.
+3. Verify ownership and relationship to approved objectives through the appropriate contact.
+4. Propose adding to scope, keeping out of scope, or recording as a tracked dependency.
+5. Wait for updated approval before expanding activity.
+6. Save the new scope version and notify stakeholders.
 
-Phạm vi cũng cần được cập nhật khi có thay đổi từ phía tổ chức: đổi domain, chuyển môi trường, thay đổi tài khoản cloud, di chuyển dữ liệu, thêm tenant, thay nhà cung cấp, điều chỉnh quyền hoặc đổi lịch kiểm thử. Nếu thay đổi làm mất điều kiện an toàn ban đầu, cần tạm dừng phần công việc bị ảnh hưởng để xác minh lại.
+Scope must also update when organizational changes occur: changing domains, switching environments, altering cloud accounts, migrating data, adding tenants, changing vendors, adjusting permissions, or rescheduling testing. If changes invalidate initial safety conditions, pause affected work to re-verify.
 
-## 10. Điều kiện dừng và xử lý phát hiện nhạy cảm
+## 10. Stop conditions and handling sensitive findings
 
-Điều kiện dừng cần được thống nhất trước khi kiểm thử. Người thực hiện không nên tự quyết định tiếp tục khi có dấu hiệu vượt khỏi phạm vi hoặc ảnh hưởng ngoài dự kiến.
+Stop conditions must be agreed upon before testing begins. Operators must not unilaterally decide to continue when signs indicate out-of-scope drift or unintended impact.
 
-Ví dụ về điều kiện dừng:
+Examples of stop conditions:
 
-- Request hoặc kết quả trả về cho thấy dữ liệu của người dùng hay tenant thật không nằm trong kế hoạch.
-- Tài sản đích không khớp định danh đã được phê duyệt.
-- Hoạt động làm tăng lỗi, độ trễ hoặc ảnh hưởng chức năng của dịch vụ.
-- Có dấu hiệu truy cập vào hệ thống của nhà cung cấp hoặc đơn vị khác.
-- Tài khoản thử nghiệm bị khóa ngoài dự kiến hoặc thay đổi trạng thái thật.
-- Credential, khóa hoặc bí mật có nguy cơ bị lộ trong công cụ hoặc bằng chứng.
-- Hết cửa sổ kiểm thử hoặc mất khả năng liên hệ với người chịu trách nhiệm.
+- Requests or responses reveal real user or tenant data outside the plan.
+- Target asset fails to match approved identifiers.
+- Activity increases errors, latency, or degrades service functionality.
+- Signs indicate access to vendor or external party systems.
+- Test accounts suffer unexpected lockouts or real state changes.
+- Credentials, keys, or secrets risk exposure in tools or evidence.
+- Test window expires or contact with accountable personnel is lost.
 
-Khi dừng, hãy ngừng các thao tác liên quan, không tiếp tục mở rộng truy cập, ghi lại thời điểm và trạng thái, bảo toàn bằng chứng tối thiểu theo quy định, sau đó thông báo cho đầu mối đã chỉ định. Chỉ tiếp tục khi nguyên nhân đã được xử lý và phạm vi hoặc RoE được xác nhận lại nếu cần.
+Upon stopping, halt relevant operations, do not expand access further, record timestamp and state, preserve minimum required evidence per rules, and notify the designated contact. Resume only after root cause is addressed and scope or RoE is re-confirmed if needed.
 
-Nếu phát hiện dữ liệu nhạy cảm ngoài dự kiến, không sao chép thêm để “chứng minh cho chắc”. Chỉ lưu thông tin tối thiểu đủ để xác định vị trí, loại vấn đề và thời điểm; làm theo quy trình xử lý dữ liệu và báo cáo sự cố của tổ chức.
+If unexpected sensitive data is discovered, do not copy additional records to "prove it thoroughly." Retain only minimal details sufficient to identify location, issue type, and timestamp; follow the organization's data handling and incident reporting procedures.
 
-## 11. Ví dụ: phạm vi kiểm thử phân quyền API
+## 11. Example: API authorization testing scope
 
-Một nhóm bảo mật cần xác minh API xem hồ sơ có kiểm tra quyền theo tenant hay không. Phạm vi được đề xuất như sau:
+A security team needs to verify whether a profile-viewing API enforces tenant-based authorization. The proposed scope is as follows:
 
-| Thành phần | Phạm vi đã duyệt |
+| Component | Approved scope |
 |---|---|
-| Mục tiêu | Xác minh người dùng không đọc được hồ sơ ngoài tenant |
-| Môi trường | Staging |
-| API | GET /v1/profiles/{profile_id} trên hostname staging đã xác minh |
-| Tài khoản | Hai tài khoản thử nghiệm thuộc hai tenant giả lập |
-| Dữ liệu | Hồ sơ tổng hợp, không chứa dữ liệu khách hàng thật |
-| Hành động | Gửi yêu cầu đọc với các ID thuộc tài khoản thử nghiệm |
-| Giới hạn | Yêu cầu đơn lẻ, tần suất thấp, không chạy tải |
-| Ngoài phạm vi | Production, database trực tiếp, API quản trị, tenant thật và hạ tầng nhà cung cấp |
-| Thời gian | Cửa sổ kiểm thử đã ghi trong phê duyệt |
-| Điều kiện dừng | Response chứa dữ liệu thật hoặc gây ảnh hưởng staging |
+| Objective | Verify users cannot read profiles outside their tenant |
+| Environment | Staging |
+| API | `GET /v1/profiles/{profile_id}` on verified staging hostname |
+| Accounts | Two test accounts belonging to two synthetic tenants |
+| Data | Synthetic profiles, containing no real customer data |
+| Actions | Send read requests using IDs belonging to test accounts |
+| Limits | Single requests, low rate, no load runs |
+| Out of scope | Production, direct database access, admin APIs, real tenants, and vendor infrastructure |
+| Schedule | Testing window specified in approval |
+| Stop condition | Responses containing real data or degrading staging |
 
-Trong phạm vi này, nhóm có thể dùng hai tài khoản thử nghiệm để xác minh kết quả truy cập giữa các tenant giả lập. Nếu một response vô tình chứa dữ liệu thật, nhóm phải dừng thao tác liên quan và thông báo theo RoE. Nhóm không được tự mở rộng sang endpoint quản trị, database hoặc production để tìm hiểu sâu hơn nếu chưa có phê duyệt.
+Within this scope, the team can use two test accounts to verify access behavior across synthetic tenants. If a response inadvertently contains real data, the team must stop the relevant operation and report per RoE. The team may not unilaterally expand to admin endpoints, the database, or production to investigate further without approval.
 
-Ví dụ cho thấy phạm vi cần gắn cả tài sản, hành động, danh tính và dữ liệu. Chỉ ghi “được kiểm thử API hồ sơ” sẽ để lại nhiều câu hỏi: API nào, phương thức nào, tài khoản nào, dữ liệu nào và có được phép gửi yêu cầu thay đổi hay không.
+This example shows that scope must bind asset, action, identity, and data together. Writing only "permitted to test profile API" leaves too many questions unanswered: which API, which methods, which accounts, which data, and whether state-changing requests are allowed.
 
-## 12. Mẫu tài liệu phạm vi được ủy quyền
+## 12. Authorized scope document template
 
-Có thể sử dụng mẫu sau để chuẩn hóa một đợt rà soát. Các trường phải được điền và xác nhận bởi những người có trách nhiệm; ví dụ trong mẫu không thay thế phê duyệt thực tế.
+The following template can standardize a review cycle. Fields must be filled in and confirmed by accountable people; sample values do not substitute for real approvals.
 
-### 12.1. Bản mô tả dễ đọc
+### 12.1. Human-readable summary
 
-| Trường | Giá trị cần ghi |
+| Field | Value to record |
 |---|---|
-| Mã hoạt động | Mã yêu cầu hoặc mã dự án |
-| Mục tiêu | Câu hỏi bảo mật cần xác minh |
-| Người phê duyệt | Tên, vai trò và căn cứ thẩm quyền |
-| Chủ sở hữu tài sản | Nhóm và đầu mối chịu trách nhiệm |
-| Người thực hiện | Nhóm, tài khoản và nguồn kiểm thử |
-| Tài sản in scope | Định danh đầy đủ, môi trường và chủ sở hữu |
-| Tài sản out of scope | Tài sản bị loại trừ và lý do |
-| Hành động được phép | Các thao tác và phương pháp cụ thể |
-| Hành động cần duyệt thêm | Điều kiện và người phê duyệt bổ sung |
-| Giới hạn | Tần suất, dữ liệu, tải và nguồn thực hiện |
-| Thời gian | Bắt đầu, kết thúc và múi giờ |
-| Dữ liệu và bằng chứng | Loại dữ liệu, cách che, nơi lưu, thời hạn xóa |
-| Điều kiện dừng | Sự kiện, người nhận thông báo và cách liên hệ |
-| Phiên bản | Phiên bản tài liệu và lịch sử phê duyệt |
+| Activity ID | Request ID or project code |
+| Objective | Security question to verify |
+| Approver | Name, role, and basis of authority |
+| Asset owner | Accountable team and contact |
+| Executor | Team, accounts, and test source |
+| In-scope assets | Full identifiers, environment, and owner |
+| Out-of-scope assets | Excluded assets and rationale |
+| Allowed actions | Specific operations and methodologies |
+| Actions needing extra approval | Conditions and supplemental approver |
+| Limits | Rate, data, load, and execution source |
+| Schedule | Start, end, and time zone |
+| Data and evidence | Data types, masking, storage location, deletion deadline |
+| Stop conditions | Events, notification recipients, and contact methods |
+| Version | Document version and approval history |
 
-### 12.2. Bản ghi YAML minh họa
+### 12.2. Illustrative YAML record
 
 ~~~yaml
 scope_id: SEC-TEST-2026-014
@@ -349,67 +349,67 @@ change_control:
   require_reapproval_for_scope_expansion: true
 ~~~
 
-Các định danh và mốc thời gian trong YAML chỉ phục vụ minh họa cấu trúc. Khi áp dụng, hãy thay bằng giá trị thật đã được xác minh; không sao chép ví dụ thành một phê duyệt có hiệu lực.
+Identifiers and timestamps in the YAML serve only to illustrate structure. When applying in practice, replace them with verified real values; never copy an example as an active approval.
 
-## 13. Duy trì phạm vi trong suốt vòng đời kiểm thử
+## 13. Maintaining scope throughout the testing lifecycle
 
-Phạm vi không phải tài liệu chỉ đọc ở thời điểm khởi động. Nó cần được dùng trong lập kế hoạch, thực hiện, xử lý phát hiện và đóng hoạt động.
+Scope is not a document read once at kickoff. It must guide planning, execution, finding handling, and engagement closure.
 
-**Trước khi bắt đầu:** đối chiếu hostname, IP, resource ID, tenant, môi trường và tài khoản với danh sách đã duyệt. Kiểm tra thời hạn, người phê duyệt, nguồn thực hiện, giới hạn và đầu mối vận hành. Xác minh các công cụ được cấu hình để chỉ nhắm tới tài sản được phép.
+**Before starting:** verify hostnames, IPs, resource IDs, tenants, environments, and accounts against the approved list. Check validity dates, approvers, execution sources, limits, and operations contacts. Verify tools are configured to target only permitted assets.
 
-**Trong khi thực hiện:** duy trì danh sách tài sản và hành động đang kiểm tra; ghi nhận thay đổi, ngoại lệ và điều kiện dừng. Nếu kết quả cho thấy đích đến khác dự kiến, dừng thao tác liên quan và xác minh trước khi tiếp tục.
+**During execution:** maintain a list of assets and actions under test; log changes, exceptions, and stop conditions. If responses show an unexpected target, halt the relevant operation and verify before continuing.
 
-**Khi có thay đổi:** yêu cầu phê duyệt bổ sung nếu mở rộng tài sản, phương pháp, quyền, dữ liệu, nguồn hoặc thời gian. Cập nhật phiên bản tài liệu và thông báo cho nhóm thực hiện.
+**Upon change:** obtain supplemental approval before expanding assets, methods, permissions, data, sources, or schedule. Update the document version and notify executing teams.
 
-**Khi kết thúc:** xác nhận hoạt động đã dừng, thu hồi hoặc hết hạn tài khoản và credential thử nghiệm, xóa dữ liệu tạm theo chính sách, lưu bằng chứng đúng thời hạn và ghi nhận tài sản chưa kiểm tra được. Báo cáo cần nêu rõ phạm vi thực tế đã hoàn thành và phần bị loại trừ hoặc bị chặn.
+**Upon conclusion:** confirm activities have stopped, revoke or expire test accounts and credentials, delete temporary data per policy, store evidence for the proper retention window, and document any assets left untested. Reports must clearly state actual completed scope alongside excluded or blocked portions.
 
-Có thể theo dõi một số chỉ số để cải thiện quy trình:
+Several metrics can help improve the process:
 
-- Tỷ lệ tài sản kiểm thử có chủ sở hữu và định danh đã xác minh.
-- Tỷ lệ hoạt động có văn bản ủy quyền còn hiệu lực trước khi bắt đầu.
-- Số lần phải dừng do tài sản hoặc hành động không rõ phạm vi.
-- Số thay đổi phạm vi được phê duyệt và ghi nhận đúng phiên bản.
-- Tỷ lệ tài khoản thử nghiệm được thu hồi sau khi kết thúc.
-- Tỷ lệ phát hiện có thể truy vết tới tài sản, hành động và bằng chứng thuộc phạm vi.
+- Percentage of tested assets with verified owners and identifiers.
+- Percentage of activities holding valid written authorization prior to launch.
+- Number of stops triggered due to unclear asset or action scope.
+- Number of scope changes properly approved and versioned.
+- Percentage of test accounts revoked after conclusion.
+- Percentage of findings traceable to in-scope assets, actions, and evidence.
 
-Các chỉ số này giúp phát hiện điểm yếu trong quy trình phê duyệt và chuẩn bị. Không nên dùng số lượng tài sản được kiểm thử làm thước đo duy nhất; một đợt kiểm thử nhỏ nhưng có mục tiêu và giới hạn rõ ràng vẫn có thể tạo ra kết quả bảo mật có giá trị.
+These metrics help uncover weaknesses in approval and preparation processes. Do not treat tested asset count as the sole metric; a small engagement with clear objectives and limits can still yield high-value security outcomes.
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-**Coi tài sản có thể truy cập là tài sản được phép kiểm thử.** Khả năng kết nối chỉ cho biết đường mạng tồn tại. Cần xác minh quyền sở hữu và văn bản ủy quyền.
+**Treating reachable assets as authorized assets.** Connectivity only indicates a network path exists. Ownership and written authorization must be verified.
 
-**Dùng wildcard quá rộng.** Một wildcard domain hoặc dải IP có thể bao gồm hệ thống dùng chung, môi trường khác hoặc dịch vụ của nhà cung cấp. Xác định từng định danh và chủ sở hữu.
+**Using overly broad wildcards.** A wildcard domain or IP range may span shared systems, other environments, or vendor services. Specify individual identifiers and owners.
 
-**Chỉ định tài sản mà không chỉ định hành động.** Được phép kiểm tra một API không có nghĩa được phép xóa dữ liệu, thay đổi role hoặc chạy kiểm thử tải. Ghi quyền theo từng loại hành động.
+**Specifying assets without specifying actions.** Permission to test an API does not mean permission to delete data, alter roles, or run load tests. Record permissions by action type.
 
-**Bỏ qua phụ thuộc và bên thứ ba.** Một request có thể đi qua CDN, dịch vụ định danh, cổng thanh toán hoặc nền tảng SaaS. Phân biệt phần do tổ chức sở hữu với phần do bên khác vận hành.
+**Overlooking dependencies and third parties.** A request may pass through CDNs, identity services, payment gateways, or SaaS platforms. Distinguish organization-owned parts from third-party-operated parts.
 
-**Không xác định tenant và dữ liệu thử nghiệm.** Kiểm thử đa tenant có thể vô tình chạm tới dữ liệu thật. Ghi rõ tài khoản, tenant và dữ liệu được phép dùng.
+**Failing to define test tenants and test data.** Multi-tenant testing can inadvertently touch real data. Explicitly state permitted accounts, tenants, and data.
 
-**Không có thời hạn và điều kiện dừng.** Một phê duyệt không giới hạn có thể bị dùng sau khi kiến trúc hoặc quyền sở hữu đã thay đổi. Đặt thời gian hiệu lực và sự kiện yêu cầu dừng.
+**Omitting expiration and stop conditions.** An open-ended approval may be reused after architecture or ownership changes. Set validity windows and halt triggers.
 
-**Mở rộng phạm vi theo phát hiện kỹ thuật.** Phát hiện hostname hoặc tài khoản liên quan không tự mở rộng ủy quyền. Ghi nhận, xác minh và xin phê duyệt trước khi kiểm tra tiếp.
+**Expanding scope based on technical discoveries.** Finding related hostnames or accounts does not automatically extend authorization. Record, verify, and request approval before continuing.
 
-**Không đối soát sau kiểm thử.** Tài khoản, token, tệp tạm và thay đổi thử nghiệm có thể còn tồn tại. Đưa thu hồi và dọn dẹp vào bước kết thúc.
+**Skipping post-test reconciliation.** Test accounts, tokens, temporary files, and test modifications may persist. Build revocation and cleanup into closure steps.
 
-## 15. Quy trình thiết lập scope có thể áp dụng
+## 15. Practical scope-setting workflow
 
-Một quy trình thực tế có thể đi theo các bước sau:
+A practical workflow can follow these steps:
 
-1. Nêu mục tiêu bảo mật và câu hỏi cần xác minh.
-2. Xác định người phê duyệt, chủ sở hữu tài sản, nhóm vận hành và người thực hiện.
-3. Lập danh sách tài sản bằng định danh cụ thể, môi trường và chủ sở hữu.
-4. Phân loại từng tài sản là in scope, out of scope, conditional hoặc unknown.
-5. Liệt kê hành động được phép, cần duyệt thêm và bị cấm.
-6. Xác định tài khoản, tenant, dữ liệu, nguồn thực hiện, thời gian và giới hạn.
-7. Ghi Rules of Engagement, cách xử lý dữ liệu, bằng chứng và điều kiện dừng.
-8. Lấy phê duyệt có thể truy xuất và lưu phiên bản có hiệu lực.
-9. Đối chiếu cấu hình thực tế trước khi chạy công cụ hoặc bắt đầu tương tác.
-10. Theo dõi thay đổi, dừng khi vượt ranh giới và xin duyệt lại khi cần.
-11. Kết thúc bằng việc thu hồi quyền thử nghiệm, xử lý dữ liệu tạm và báo cáo phần đã thực hiện.
+1. State the security objective and question to verify.
+2. Identify approvers, asset owners, operations teams, and executors.
+3. Build the asset list with concrete identifiers, environments, and owners.
+4. Classify each asset as in scope, out of scope, conditional, or unknown.
+5. List allowed actions, actions needing extra approval, and prohibited actions.
+6. Specify accounts, tenants, data, execution sources, schedule, and limits.
+7. Document Rules of Engagement, data handling, evidence rules, and stop conditions.
+8. Obtain traceable approval and save the active version.
+9. Reconcile against actual configurations before running tools or starting interactions.
+10. Monitor changes, halt on boundary crossings, and seek re-approval when needed.
+11. Conclude by revoking test access, cleaning up temporary data, and reporting what was executed.
 
-Một hoạt động chỉ nên bắt đầu khi tài sản, hành động, thời gian và người phê duyệt đã rõ. Nếu một yếu tố quan trọng còn mơ hồ, hãy thu hẹp hoạt động về phần đã xác minh hoặc chờ làm rõ.
+An activity should start only once assets, actions, schedule, and approvers are clear. If a critical element remains ambiguous, narrow the activity to verified components or wait for clarification.
 
-## Kết luận
+## Conclusion
 
-Scope được ủy quyền xác định ranh giới mà một hoạt động bảo mật được phép diễn ra. Để ranh giới đó có thể thực thi, cần mô tả rõ tài sản, chủ sở hữu, môi trường, danh tính, dữ liệu, hành động, thời gian, giới hạn và bên liên quan. Hãy xác minh quyền trước khi tương tác, phân biệt tài sản đã duyệt với tài sản chưa rõ, duy trì Rules of Engagement và dừng khi phát hiện vượt phạm vi. Khi phạm vi được quản lý như một phần sống của quy trình bảo mật, tổ chức có thể kiểm thử có mục tiêu, giảm nguy cơ ảnh hưởng ngoài dự kiến và tạo bằng chứng đáng tin cậy cho quyết định gia cố.
+Authorized scope defines the boundary within which a security activity is permitted to occur. To make that boundary enforceable, clearly describe assets, owners, environments, identities, data, actions, schedule, limits, and stakeholders. Verify authority before interacting, separate approved assets from unknown ones, uphold Rules of Engagement, and halt upon detecting out-of-scope crossings. When scope is managed as a living part of security workflows, organizations can run targeted testing, minimize unintended impact, and produce trustworthy evidence for hardening decisions.

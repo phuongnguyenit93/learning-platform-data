@@ -1,8 +1,8 @@
-# Role explosion: khi số lượng vai trò vượt khỏi khả năng quản lý
+# Role explosion: when the number of roles grows beyond manageability
 
-## 1. Từ vài vai trò đến hàng nghìn biến thể
+## 1. From a few roles to thousands of variants
 
-Một nền tảng học tập ban đầu có bốn vai trò: người xem, biên tập viên, người phản biện và người xuất bản. Khi có nhiều tổ chức sử dụng, nhóm phát triển thêm tenant, khóa học và trạng thái tài liệu vào tên role:
+A learning platform initially has four roles: viewer, editor, reviewer, and publisher. As more organizations adopt it, the development team adds tenant, course, and document state into role names:
 
 ```text
 TENANT_A_COURSE_01_EDITOR_DRAFT
@@ -12,62 +12,62 @@ TENANT_B_COURSE_01_EDITOR_DRAFT
 TENANT_B_COURSE_01_PUBLISHER_REVIEW
 ```
 
-Sau đó xuất hiện các biến thể dành cho nội dung mật, nhân sự tạm thời, ca trực và từng ngoại lệ cá nhân. Quản trị viên không còn dễ trả lời: role nào thực sự khác về trách nhiệm, role nào chỉ khác tài nguyên, và một người đang được phép làm gì?
+Later come variants for confidential content, temporary staff, on-call shifts, and individual exceptions. Administrators can no longer easily answer: which roles actually differ in responsibility, which differ only in resource, and what is a given person permitted to do?
 
-**Role explosion** là tình trạng danh mục role phát triển quá nhiều biến thể, thường do dùng role để mã hóa đồng thời nhiều chiều của quyết định truy cập. Hệ quả là việc cấp quyền, rà soát, thu hồi và giải thích quyền trở nên khó kiểm soát.
+**Role explosion** is a condition where the role catalog grows into too many variants, typically caused by using roles to encode multiple dimensions of access decisions simultaneously. As a result, granting, reviewing, revoking, and explaining permissions become hard to control.
 
-Không có một con số role áp dụng cho mọi tổ chức để kết luận đã xảy ra role explosion. Một hệ thống lớn có thể cần nhiều vai trò nghiệp vụ hợp lệ. Vấn đề là sự gia tăng có phản ánh trách nhiệm thực tế hay chỉ đang sao chép các tổ hợp dữ liệu và ngoại lệ.
+There is no single role count applicable to every organization to declare that role explosion has occurred. A large system may legitimately need many business roles. The issue is whether growth reflects real responsibilities or merely duplicates combinations of data and exceptions.
 
-Kuhn, Coyne và Weil mô tả việc dùng nhiều role riêng để xử lý các điều kiện động là một nguyên nhân của role explosion, đồng thời xem xét cách bổ sung thuộc tính vào RBAC. [Adding Attributes to Role-Based Access Control](https://csrc.nist.gov/pubs/journal/2010/06/adding-attributes-to-rolebased-access-control/final)
+Kuhn, Coyne, and Weil describe using separate roles for dynamic conditions as a cause of role explosion, while examining how to supplement RBAC with attributes. [Adding Attributes to Role-Based Access Control](https://csrc.nist.gov/pubs/journal/2010/06/adding-attributes-to-rolebased-access-control/final)
 
-Trong nền tảng IAM, xử lý vấn đề này nhằm giữ quyền dễ quản trị và đúng nguyên tắc ít quyền nhất. Mục tiêu không phải giảm role bằng mọi giá hay thay việc kiểm soát quyền bằng một role quản trị chung.
+In an IAM platform, addressing this problem keeps permissions governable and aligned with least privilege. The goal is not minimizing role count at any cost or replacing access control with a single catch-all admin role.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện những chiều dữ liệu đang bị nhét vào tên role.
-- Phân biệt số lượng role, permission, binding và quy tắc chính sách.
-- Chọn cách dùng role có phạm vi, hierarchy, thuộc tính hoặc quan hệ phù hợp.
-- Đánh giá việc gộp role có làm mở rộng quyền hay phá vỡ phân tách nhiệm vụ không.
-- Lập kế hoạch chuyển đổi dựa trên quyết định truy cập và bằng chứng cụ thể.
+- Identify data dimensions being crammed into role names.
+- Distinguish role counts, permission counts, bindings, and policy rules.
+- Choose appropriately among scoped roles, hierarchy, attributes, or relationships.
+- Assess whether merging roles widens permissions or breaks separation of duties.
+- Plan a migration grounded in access decisions and concrete evidence.
 
-## 2. Vì sao số role có thể tăng theo tích?
+## 2. Why can the number of roles grow multiplicatively?
 
-### 2.1. Mỗi chiều tạo thêm một nhóm biến thể
+### 2.1. Each dimension creates another multiplier of variants
 
-Giả sử một thiết kế tạo role riêng cho mọi tổ hợp của các chiều sau:
+Suppose a design creates a separate role for every combination of these dimensions:
 
-| Chiều bị mã hóa vào role | Số giá trị giả định |
+| Dimension encoded in role | Assumed number of values |
 |---|---:|
-| Trách nhiệm nghiệp vụ | 4 |
+| Business responsibility | 4 |
 | Tenant | 20 |
-| Khóa học trong mỗi tenant | 30 |
-| Trạng thái khóa học | 3 |
-| Mức phân loại nội dung | 2 |
+| Courses per tenant | 30 |
+| Course state | 3 |
+| Content classification level | 2 |
 
-Nếu hệ thống thật sự tạo đủ mọi tổ hợp, số role ứng viên là:
+If the system truly creates every combination, the number of candidate roles is:
 
 ```text
-4 × 20 × 30 × 3 × 2 = 14.400 role
+4 × 20 × 30 × 3 × 2 = 14,400 roles
 ```
 
-Đây là phép tính minh họa cho cách thiết kế đang xét. Trong thực tế có thể chỉ một phần tổ hợp tồn tại, hoặc một số tổ hợp không có nghĩa nghiệp vụ. Không được dùng công thức này để khẳng định mọi hệ thống có các chiều trên đều cần 14.400 role.
+This is an illustrative calculation for the design under discussion. In practice only a subset of combinations might exist, or some combinations may have no business meaning. Do not use this formula to claim every system with those dimensions needs 14,400 roles.
 
-Điểm đáng chú ý là khi thêm một tenant hoặc một trạng thái, hệ thống có thể phải tạo cả một nhóm role mới dù trách nhiệm của người dùng không đổi.
+What matters is that adding one tenant or one state can force creating an entire batch of new roles even though user responsibilities have not changed.
 
-### 2.2. Trạng thái động biến thành công việc cấp quyền
+### 2.2. Dynamic state turns into permission-provisioning work
 
-Nếu role chứa trạng thái như `EDITOR_DRAFT`, khi khóa học chuyển sang review, hệ thống phải chọn một trong hai cách:
+If a role contains state such as `EDITOR_DRAFT`, when a course moves to review, the system must choose one of two options:
 
-- Chuyển assignment sang biến thể role mới theo trạng thái.
-- Giữ assignment cũ nhưng bổ sung logic kiểm tra trạng thái thực tế ở nơi khác.
+- Migrate assignments to a new state-specific role variant.
+- Keep the old assignment while adding logic elsewhere to check actual state.
 
-Cách thứ nhất biến thay đổi dữ liệu nghiệp vụ thành chuỗi cập nhật quyền có nguy cơ chậm hoặc không đồng bộ. Cách thứ hai cho thấy tên role chưa tự biểu diễn đầy đủ quyết định cuối cùng.
+The first turns business data transitions into permission-update chains prone to lag or desynchronization. The second shows the role name alone does not express the final decision.
 
-Một role có tên chứa `DRAFT` không chứng minh khóa học vẫn đang là bản nháp tại thời điểm yêu cầu sửa.
+A role whose name contains `DRAFT` does not prove the course is still a draft at the moment an edit is requested.
 
-### 2.3. Tổ hợp permission cá nhân làm vấn đề tăng nhanh
+### 2.3. Personalized permission combinations accelerate growth
 
-Một hướng thiết kế khác tạo role mới cho mỗi tập permission mà một cá nhân yêu cầu:
+Another design creates a new role for each permission set an individual requests:
 
 ```text
 EDITOR_WITH_EXPORT
@@ -76,97 +76,97 @@ EDITOR_WITH_EXPORT_AND_ARCHIVE
 EDITOR_WITH_EXPORT_BUT_ONLY_TEMP
 ```
 
-Với n permission có thể bật hoặc tắt độc lập, có tối đa 2^n tập con về mặt toán học. Không phải mọi tập con đều nên tồn tại dưới dạng role.
+With n permissions toggleable independently, there are mathematically up to 2^n subsets. Not every subset should exist as a role.
 
-Khi danh mục role trở thành bản sao của mọi tổ hợp tùy chọn hoặc mọi ngoại lệ cá nhân, lớp role dần mất ý nghĩa trách nhiệm nghiệp vụ.
+When the role catalog becomes a mirror of every preference combination or personal exception, the role layer gradually loses its meaning as business responsibility.
 
-## 3. Đừng nhầm role với các thành phần khác
+## 3. Do not confuse roles with other components
 
-### 3.1. Những thứ có thể có số lượng khác nhau
+### 3.1. Things that can have different cardinalities
 
-| Thành phần | Ý nghĩa trong thiết kế minh họa | Ví dụ |
+| Component | Meaning in illustrative design | Example |
 |---|---|---|
-| Permission | Khả năng hoặc phát biểu cho phép thực hiện hành động | `course.edit` |
-| Role | Tập khả năng phù hợp với một trách nhiệm | `COURSE_EDITOR` |
-| Binding | Gán role cho chủ thể trong một phạm vi và thời hạn | Lan là editor của course A1 |
-| Thuộc tính | Dữ kiện tham gia quyết định | Khóa học đang ở trạng thái DRAFT |
-| Quan hệ | Liên kết có ý nghĩa phân quyền | Lan được phân công phản biện course A3 |
-| Policy | Quy tắc kết hợp các căn cứ và ràng buộc | Không được xuất bản bài do chính mình gửi duyệt |
+| Permission | Capability or statement permitting an action | `course.edit` |
+| Role | Set of capabilities matching a responsibility | `COURSE_EDITOR` |
+| Binding | Assigning a role to a subject within a scope and window | Lan is editor of course A1 |
+| Attribute | Fact participating in a decision | Course is in DRAFT state |
+| Relationship | Authorization-relevant link | Lan is assigned to review course A3 |
+| Policy | Rules combining grounds and constraints | Cannot publish an article you submitted for review |
 
-Một hệ thống chỉ có bốn role vẫn có thể có hàng chục nghìn binding hợp lệ. Nếu mỗi người được phân công những khóa học khác nhau, các quan hệ cấp quyền đó cần được lưu và quản lý ở đâu đó.
+A system with only four roles can still have tens of thousands of valid bindings. If each person is assigned different courses, those assignment relationships must still be stored and managed somewhere.
 
-Giảm số role không làm biến mất số lượng sự kiện nghiệp vụ “ai được phụ trách tài nguyên nào”. Lợi ích là có thể dùng chung một định nghĩa trách nhiệm thay vì nhân bản định nghĩa permission cho từng tài nguyên.
+Reducing the number of roles does not eliminate the volume of business facts about "who is in charge of which resource." The benefit is sharing one responsibility definition rather than duplicating permission definitions per resource.
 
-### 3.2. Đổi tên chưa phải giải quyết
+### 3.2. Renaming is not a solution
 
-Nếu chuyển 14.400 role thành 14.400 nhóm mà mỗi nhóm vẫn có một bộ policy riêng, độ phức tạp có thể chỉ đổi vị trí.
+If you turn 14,400 roles into 14,400 groups where each group still has its own separate policy set, the complexity may only have moved.
 
-Tương tự, đưa mọi chuỗi role cũ vào một thuộc tính dạng danh sách rồi viết điều kiện khớp chuỗi không tự tạo ra mô hình dễ quản trị hơn.
+Similarly, dumping all old role strings into a list-valued attribute and writing string-matching rules does not automatically produce a more governable model.
 
-Cần đánh giá tổng thể định nghĩa quyền, binding, nhóm, policy, dữ liệu thuộc tính và khả năng giải thích quyết định. Một dashboard hiển thị ít role chưa đủ chứng minh hệ thống đã đơn giản hơn.
+Evaluate permission definitions, bindings, groups, policies, attribute data, and decision explainability as a whole. A dashboard displaying fewer roles does not prove the system became simpler.
 
-### 3.3. Nhiều role không nhất thiết là dư thừa
+### 3.3. Many roles are not necessarily redundant
 
-Một role đặc quyền chỉ dùng bởi một người vẫn có thể hợp lệ nếu nó có trách nhiệm riêng, owner, thời hạn và cơ chế kiểm soát thích hợp.
+A privileged role used by just one person can still be valid if it has a distinct duty, owner, expiration, and appropriate controls.
 
-Hai role có permission hiện tại giống nhau cũng có thể cần tách vì quy trình phê duyệt, quyền ủy quyền, điều kiện kích hoạt hoặc trách nhiệm kiểm toán khác nhau.
+Two roles with identical current permissions may also need separation because they differ in approval workflow, delegation rights, activation rules, or audit obligations.
 
-Vì vậy, không xóa role chỉ dựa trên số người sử dụng hoặc việc so sánh tên permission.
+Therefore, never delete a role solely based on user count or by comparing permission names.
 
-## 4. Nhận diện nguyên nhân gốc
+## 4. Identifying root causes
 
-### 4.1. Phân loại các chiều trong tên role
+### 4.1. Classifying dimensions inside a role name
 
-Xét:
+Consider:
 
 ```text
 TENANT_A_COURSE_42_EDITOR_CONFIDENTIAL_TEMP
 ```
 
-Có thể tách ý nghĩa thành:
+Its meaning can be factored into:
 
-| Phần | Câu hỏi được trả lời | Nơi biểu diễn có thể phù hợp |
+| Part | Question answered | Where it may fit better |
 |---|---|---|
-| EDITOR | Làm công việc gì? | Role nghiệp vụ |
-| TENANT_A | Trong tổ chức nào? | Phạm vi binding và ranh giới tenant |
-| COURSE_42 | Với tài nguyên nào? | Phạm vi hoặc quan hệ phân công |
-| CONFIDENTIAL | Tài nguyên có đặc điểm gì? | Thuộc tính tài nguyên và policy |
-| TEMP | Quyền có hiệu lực đến khi nào? | Thời hạn binding hoặc ủy quyền |
+| EDITOR | What job is performed? | Business role |
+| TENANT_A | In which organization? | Binding scope and tenant boundary |
+| COURSE_42 | On which resource? | Scope or assignment relationship |
+| CONFIDENTIAL | What characteristic does the resource have? | Resource attribute and policy |
+| TEMP | Until when is access valid? | Binding or delegation time limit |
 
-Bảng này là cách phân tích thiết kế, không phải quy tắc bắt buộc rằng mọi phần đều phải chuyển sang một công nghệ khác. Một sản phẩm có giới hạn riêng có thể buộc dùng một số role có phạm vi cụ thể.
+This table is a design analysis aid, not a mandatory rule that every part must move to a different technology. A product with specific constraints may require certain scoped roles.
 
-Điều cần xác định là chiều nào thật sự thay đổi tập trách nhiệm, chiều nào chỉ giới hạn nơi hoặc thời điểm trách nhiệm được thực hiện.
+What must be determined is which dimensions genuinely alter the set of responsibilities, and which merely bound where or when those responsibilities apply.
 
-### 4.2. Các nguyên nhân thường gặp
+### 4.2. Common symptoms
 
-Những dấu hiệu cần điều tra gồm:
+Signs worth investigating include:
 
-- Mỗi tenant mới được tạo bằng cách sao chép toàn bộ danh mục role.
-- Mỗi tài nguyên mới tự sinh một nhóm role gần như giống nhau.
-- Mỗi ngoại lệ phát sinh thêm một role mang tên người dùng.
-- Role chứa thời gian, trạng thái hoặc kết quả xác thực tạm thời.
-- Nhiều ứng dụng định nghĩa cùng trách nhiệm bằng các tên khác nhau.
-- Role được sao chép nhưng không có owner hoặc điều kiện ngừng sử dụng.
-- Hierarchy sâu khiến quyền hiệu lực khác xa mô tả trực tiếp của role.
+- Every new tenant is onboarded by cloning the entire role catalog.
+- Every new resource auto-generates a nearly identical cluster of roles.
+- Every exception spawns another role bearing a user's name.
+- Roles encode timestamps, workflow states, or temporary authentication outcomes.
+- Multiple applications define the same responsibility under different names.
+- Roles are copied without an owner or retirement criteria.
+- Deep hierarchies push effective permissions far away from a role's direct description.
 
-Một tổ chức có thể gặp nhiều nguyên nhân cùng lúc. Cần xử lý mô hình và vòng đời quyền, thay vì chỉ dọn danh sách định kỳ.
+An organization can suffer from multiple causes simultaneously. Address the underlying model and permission lifecycle rather than merely pruning the list periodically.
 
-## 5. Tách trách nhiệm khỏi phạm vi bằng binding
+## 5. Separating duty from scope via bindings
 
-### 5.1. Danh mục role dùng chung
+### 5.1. Shared role catalog
 
-Trong ví dụ nền tảng học tập, có thể bắt đầu bằng:
+In the learning platform example, you can start with:
 
-| Role | Khả năng minh họa |
+| Role | Illustrative capabilities |
 |---|---|
-| `COURSE_VIEWER` | Đọc nội dung được phép |
-| `COURSE_EDITOR` | Đọc và sửa nội dung trong quy trình cho phép |
-| `COURSE_REVIEWER` | Đọc và ghi nhận kết quả phản biện |
-| `COURSE_PUBLISHER` | Đọc và xuất bản nội dung đủ điều kiện |
+| `COURSE_VIEWER` | Read permitted content |
+| `COURSE_EDITOR` | Read and modify content in permitted workflows |
+| `COURSE_REVIEWER` | Read and record review outcomes |
+| `COURSE_PUBLISHER` | Read and publish eligible content |
 
-Publisher không tự kế thừa editor hoặc reviewer trong chính sách này. Đây là lựa chọn để giữ những trách nhiệm cần tách, không phải quan hệ cố định của mọi hệ thống.
+In this policy, publisher does not automatically inherit editor or reviewer. This choice keeps separated duties distinct, rather than being a fixed relation across all systems.
 
-Binding có thể được biểu diễn khái niệm như sau:
+A binding can be represented conceptually as:
 
 ```yaml
 principal: user-lan
@@ -179,11 +179,11 @@ scope:
 validUntil: null
 ```
 
-Ví dụ YAML nằm trong nội dung bài học để giải thích mô hình, không phải schema file metadata của module.
+The YAML example sits inside lesson prose to explain the model; it is not a module metadata schema.
 
-### 5.2. Một role có thể được dùng trong nhiều phạm vi
+### 5.2. One role can be used across multiple scopes
 
-Lan có thể là editor của A1 và A2, đồng thời là reviewer của A3:
+Lan can be editor of A1 and A2 while simultaneously being reviewer of A3:
 
 ```text
 binding 1:
@@ -193,72 +193,72 @@ binding 2:
     user-lan + COURSE_REVIEWER + tenant-a/{course-a3}
 ```
 
-Khi có thêm A4, nhóm quản trị cập nhật phân công hoặc thêm binding cần thiết. Không bắt buộc tạo định nghĩa role `COURSE_A4_EDITOR`.
+When A4 is added, administrators update the assignment or add the needed binding. There is no need to create a `COURSE_A4_EDITOR` role definition.
 
-Việc dùng template role chung giảm số định nghĩa role. Nó không cho phép editor của một khóa học sửa mọi khóa học.
+Using shared role templates cuts down role definitions. It does not allow an editor of one course to edit all courses.
 
-### 5.3. Không tạo tích chéo giữa role và phạm vi
+### 5.3. Do not create a Cartesian product between roles and scopes
 
-Nếu Lan có editor tại tenant A và viewer tại tenant B, bộ đánh giá phải giữ hai binding riêng:
+If Lan holds editor in tenant A and viewer in tenant B, the evaluator must keep two separate bindings:
 
 ```text
 EDITOR -> tenant-a
 VIEWER -> tenant-b
 ```
 
-Không tách thành hai tập role và tenant rồi cho phép mọi tổ hợp. Làm như vậy sẽ vô tình tạo editor tại tenant B.
+Do not split them into a role set and a tenant set and allow every combination. Doing so accidentally grants editor in tenant B.
 
-Khi mở rộng role qua hierarchy hoặc nhóm, hệ thống tiếp tục giữ nguồn binding, phạm vi và điều kiện. Đây là điểm quan trọng để việc giảm role không biến thành mở rộng quyền xuyên tenant.
+When expanding roles via hierarchy or groups, the system continues preserving binding provenance, scope, and conditions. This is essential so reducing roles does not turn into cross-tenant privilege expansion.
 
-## 6. Đưa điều kiện động về đúng nơi
+## 6. Putting dynamic conditions in the right place
 
-### 6.1. Điều kiện không nhất thiết phải là role
+### 6.1. Conditions do not have to be roles
 
-Trong thiết kế đang xét, các ràng buộc sau có thể được đánh giá khi xử lý yêu cầu:
+In the design under consideration, the following constraints can be evaluated at request time:
 
 ```text
 course.edit:
-    khóa học đang ở DRAFT hoặc CHANGES_REQUESTED
+    course is in DRAFT or CHANGES_REQUESTED
 
 course.review:
-    khóa học đang ở REVIEW_PENDING
+    course is in REVIEW_PENDING
 
 course.publish:
-    khóa học đang ở REVIEW_APPROVED
-    và người xuất bản không phải người gửi duyệt
+    course is in REVIEW_APPROVED
+    and publisher is not the submitter
 ```
 
-Tên và trạng thái trên là giả định của ví dụ. Trạng thái thực tế phải được lấy từ nguồn sở hữu tài nguyên và phối hợp với thao tác ghi để tránh dùng dữ kiện đã lỗi thời.
+These names and states are illustrative for the example. Actual state must come from the resource's authoritative source and coordinate with write operations to avoid relying on stale facts.
 
-Nhờ đó, không cần tạo thêm role cho mọi trạng thái. Người dùng vẫn giữ trách nhiệm editor, nhưng không phải lúc nào cũng được sửa mọi phiên bản của khóa học.
+As a result, no extra roles are needed for each state. Users keep their editor responsibility, yet cannot edit every version of a course at all times.
 
-### 6.2. Bổ sung thuộc tính và quan hệ khi có lý do
+### 6.2. Add attributes and relationships when justified
 
-ABAC đánh giá các thuộc tính của chủ thể, đối tượng, thao tác và có thể cả môi trường theo policy. Đây là cách biểu diễn phù hợp cho nhiều điều kiện không ổn định như một trách nhiệm nghề nghiệp. [NIST SP 800-162, định nghĩa ABAC](https://nvlpubs.nist.gov/nistpubs/specialpublications/NIST.sp.800-162.pdf)
+ABAC evaluates attributes of subject, object, action, and potentially environment under policy. This is a natural way to express conditions less stable than a job responsibility. [NIST SP 800-162, ABAC definition](https://nvlpubs.nist.gov/nistpubs/specialpublications/NIST.sp.800-162.pdf)
 
-Một cách kết hợp minh họa là:
+An illustrative combination is:
 
 ```text
 role:
-    chủ thể có loại trách nhiệm nào
+    what kind of responsibility the subject holds
 
-binding hoặc quan hệ:
-    trách nhiệm đó áp dụng cho tài nguyên nào
+binding or relationship:
+    which resources that responsibility applies to
 
-thuộc tính và ràng buộc:
-    trong điều kiện nào được thực hiện
+attributes and constraints:
+    under what conditions it may be performed
 
-điểm thực thi:
-    chặn hoặc cho phép trước khi có tác động
+enforcement point:
+    block or permit before side effects occur
 ```
 
-Một số quan hệ nên được lưu trực tiếp, chẳng hạn ai được phân công phản biện khóa học. Không cần mã hóa mỗi quan hệ đó thành tên role mới.
+Some relationships should be stored directly, such as who is assigned to review a course. There is no need to encode every such relationship into a new role name.
 
-Tuy nhiên, chuyển sang điều kiện theo thuộc tính làm phát sinh trách nhiệm quản lý dữ liệu thuộc tính, khả dụng của nguồn cung cấp, độ mới, khả năng giải thích và kiểm thử policy. ABAC không tự loại bỏ độ phức tạp của nghiệp vụ.
+However, moving to attribute conditions introduces responsibilities for managing attribute data, provider availability, freshness, explainability, and policy testing. ABAC does not eliminate business complexity on its own.
 
-### 6.3. Thuộc tính phải có nguồn có thẩm quyền
+### 6.3. Attributes must come from authoritative sources
 
-Những dữ kiện như tenant, mức phân loại nội dung, trạng thái tài khoản hoặc bằng chứng MFA không được tin chỉ vì client gửi chúng:
+Facts such as tenant, content classification, account state, or MFA proof must never be trusted merely because the client sent them:
 
 ```json
 {
@@ -268,39 +268,39 @@ Những dữ kiện như tenant, mức phân loại nội dung, trạng thái t�
 }
 ```
 
-Máy chủ lấy sự thật từ danh tính đã xác minh, dữ liệu tài nguyên và các nguồn được policy công nhận. Nếu client được phép thay đổi một thuộc tính có ảnh hưởng đến quyền, thao tác thay đổi đó cũng phải được phân quyền.
+The server obtains truth from verified identity, resource data, and policy-recognized sources. If a client is permitted to alter an attribute that affects access, that alteration operation itself must be authorized.
 
-NIST SP 800-205 nhấn mạnh thuộc tính cần được thiết lập, phát hành và quản lý dưới một thẩm quyền, bao gồm các cơ chế cập nhật và thu hồi. [Attribute Considerations for Access Control Systems](https://www.nist.gov/publications/attribute-considerations-access-control-systems)
+NIST SP 800-205 emphasizes that attributes need to be established, issued, and managed under an authority, including update and revocation mechanisms. [Attribute Considerations for Access Control Systems](https://www.nist.gov/publications/attribute-considerations-access-control-systems)
 
-Ví dụ, nếu người dùng tự đổi phân loại khóa học từ mật thành công khai mà không cần quyền tương ứng, policy dựa trên phân loại không còn bảo vệ được dữ liệu.
+For example, if users can change a course's classification from confidential to public without corresponding permission, policies relying on classification no longer protect the data.
 
-### 6.4. Phân biệt điều kiện của một grant và ràng buộc toàn cục
+### 6.4. Distinguish a single grant's condition from global constraints
 
-Một binding có thể chỉ cho phép editor sửa bản nháp. Binding khác có thể cho một người vận hành sửa nội dung trong một quy trình đặc biệt.
+One binding might allow editors to edit drafts only. Another binding might allow an operator to edit content inside a special workflow.
 
-Cần xác định rõ liệu một điều kiện chỉ giới hạn grant đó hay là lệnh cấm áp dụng trên toàn bộ quyết định. Nếu chỉ một nhánh grant kiểm tra tài khoản bị khóa mà nhánh khác bỏ qua, yêu cầu có thể vẫn được cho phép qua nhánh còn lại.
+Specify clearly whether a condition constrains only that grant or acts as a prohibition across the whole decision. If only one grant branch checks for locked accounts while another skips it, requests can still pass through the remaining branch.
 
-Các giới hạn như ranh giới tenant hoặc yêu cầu không tự phê duyệt cần được đặt theo đúng ngữ nghĩa chính sách. Không trông chờ việc giảm số role sẽ tự bảo toàn những điều kiện này.
+Limits such as tenant boundaries or no-self-approval rules must be placed under proper policy semantics. Do not expect reducing role count to preserve these conditions automatically.
 
-## 7. Hierarchy và nhóm permission giúp được đến đâu?
+## 7. How far do hierarchy and permission groups help?
 
-### 7.1. Tái sử dụng các tập quyền ổn định
+### 7.1. Reusing stable permission sets
 
-Nếu editor thật sự luôn cần các quyền của viewer trong cùng phạm vi, có thể dùng:
+If editors genuinely always need viewer permissions in the same scope, you can use:
 
 ```text
-COURSE_EDITOR -> kế thừa COURSE_VIEWER
+COURSE_EDITOR -> inherits COURSE_VIEWER
 ```
 
-Khi thêm một quyền đọc cần thiết vào viewer, editor có thể nhận quyền đó theo cơ chế hierarchy.
+When a needed read permission is added to viewer, editor can receive it via hierarchy.
 
-Cách này giảm việc sao chép permission, nhưng không tự xử lý các chiều tenant, khóa học hay thời gian. Nếu mỗi tổ hợp vẫn có role riêng, hierarchy chỉ nối một danh mục role đang tiếp tục phình to.
+This reduces permission duplication, but does not handle tenant, course, or time dimensions on its own. If every combination still gets its own role, hierarchy merely connects an ever-growing catalog.
 
-### 7.2. Không ghép mọi tổ hợp thành composite role
+### 7.2. Do not turn every combination into a composite role
 
-Một số hệ thống hỗ trợ role tổng hợp hoặc nhóm permission có thể dùng lại. Cơ chế này hữu ích khi tổ hợp phản ánh một trách nhiệm ổn định và có owner.
+Some systems support composite roles or reusable permission sets. This mechanism helps when a combination reflects a stable responsibility with an owner.
 
-Nếu tạo composite role cho mọi cặp hoặc mọi tập role mà người dùng có thể đồng thời nắm giữ, số biến thể vẫn tăng nhanh:
+If composite roles are created for every pair or subset of roles a user might hold simultaneously, variants still multiply fast:
 
 ```text
 EDITOR_AND_REVIEWER
@@ -309,104 +309,104 @@ REVIEWER_AND_PUBLISHER
 EDITOR_AND_REVIEWER_AND_PUBLISHER
 ```
 
-Nhiều trường hợp có thể dùng nhiều binding có kiểm soát thay vì định nghĩa thêm role tổng hợp. Tuy nhiên, những kết hợp vi phạm phân tách nhiệm vụ phải bị chặn, dù được cấp bằng role tổng hợp hay nhiều assignment riêng.
+Many cases can use multiple controlled bindings instead of defining extra composite roles. However, combinations violating separation of duties must remain blocked whether granted via a composite role or separate assignments.
 
-### 7.3. Không giảm số role bằng cách tăng quyền
+### 7.3. Do not reduce roles by widening permissions
 
-Gộp editor và publisher thành `CONTENT_ADMIN` có thể làm danh mục ngắn hơn, nhưng đồng thời cho người biên tập quyền xuất bản.
+Merging editor and publisher into `CONTENT_ADMIN` makes the catalog shorter, while giving editors publishing rights.
 
-Đó là thay đổi chính sách quyền, không phải chỉ chuẩn hóa cách đặt tên.
+That is an access policy change, not merely standardizing naming.
 
-Một phép hợp tập permission tạo ra role rộng hơn từng role nguồn. Nếu chuyển mọi người dùng của các role nguồn sang role hợp nhất, mỗi người có thể nhận thêm khả năng chưa từng được cấp.
+Unioning permission sets produces a role broader than any source role. Migrating all users of the source roles to the merged role gives each user capabilities they were never granted.
 
-Cần đánh giá quyết định truy cập và trách nhiệm của từng nhóm người, thay vì chỉ nhìn số lượng role giảm.
+Evaluate access decisions and responsibilities of each group rather than looking only at reduced role counts.
 
-## 8. Luồng phân quyền sau khi tách các chiều
+## 8. Authorization flow after separating dimensions
 
-### 8.1. Những câu hỏi được giải quyết riêng
+### 8.1. Questions resolved independently
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu sửa khóa học] --> B[Xác minh chủ thể và phiên]
-    B --> C[Tải khóa học và dữ kiện có thẩm quyền]
-    C --> D[Tìm binding còn hiệu lực đúng phạm vi]
-    D --> E[Role của binding có course.edit?]
-    E --> F[Kiểm tra trạng thái và điều kiện bổ sung]
-    F --> G{Đủ căn cứ cho phép?}
-    G -->|Có| H[Thực hiện thay đổi trong phạm vi được phép]
-    G -->|Không| I[Dừng trước tác động nghiệp vụ]
+    A[Request to edit course] --> B[Verify subject and session]
+    B --> C[Load course and authoritative facts]
+    C --> D[Find active bindings in matching scope]
+    D --> E[Does binding role have course.edit?]
+    E --> F[Check state and supplemental conditions]
+    F --> G{Sufficient grounds to allow?}
+    G -->|Yes| H[Apply change within allowed scope]
+    G -->|No| I[Stop before business side effect]
 ```
 
-Mô hình này giữ role ở mức trách nhiệm. Các chiều khác được biểu diễn bằng dữ liệu và policy rõ ràng.
+This model keeps roles at the responsibility level. Other dimensions are represented explicitly via data and policies.
 
-### 8.2. Pseudocode minh họa cho thao tác sửa
+### 8.2. Illustrative pseudocode for the edit operation
 
 ```text
 authorizeCourseEdit(trustedPrincipal, courseId, requestedChanges):
-    principal = xác minh ngữ cảnh danh tính
-    course = tải metadata thực tế của khóa học
-    facts = tải dữ kiện quyền có thẩm quyền
+    principal = verify identity context
+    course = load authoritative metadata of course
+    facts = load authoritative permission facts
 
-    nếu tài khoản hoặc membership cần thiết không còn hoạt động:
-        từ chối
+    if required account or membership is inactive:
+        deny
 
-    nếu requestedChanges chứa tác động ngoài command sửa nội dung:
-        yêu cầu quyền cho tác động đó hoặc từ chối theo hợp đồng API
+    if requestedChanges contains effects outside content edit command:
+        require permission for that effect or deny per API contract
 
-    nếu trạng thái course không cho phép sửa theo quy trình:
-        từ chối
+    if course state does not permit editing per workflow:
+        deny
 
-    nếu yêu cầu về phân loại nội dung không được đáp ứng:
-        từ chối
+    if content classification requirement is not met:
+        deny
 
-    với mỗi binding còn hiệu lực của principal:
-        nếu binding.scope không bao gồm course:
-            tiếp tục
+    for each active binding of principal:
+        if binding.scope does not cover course:
+            continue
 
-        nếu role của chính binding này không cấp course.edit:
-            tiếp tục
+        if role of this specific binding does not grant course.edit:
+            continue
 
-        nếu điều kiện riêng của binding hoặc permission không thỏa:
-            tiếp tục
+        if specific condition of binding or permission fails:
+            continue
 
-        cho phép với phạm vi và giới hạn được xác định
+        allow with determined scope and limits
 
-    nếu không có binding phù hợp:
-        từ chối
+    if no matching binding found:
+        deny
 ```
 
-Đây là pseudocode cho chính sách cụ thể của bài, không phải một engine tổng quát cho mọi mô hình allow/deny.
+This is pseudocode for the lesson's specific policy, not a general engine for every allow/deny model.
 
-Việc tải dữ kiện và kiểm tra phải được phối hợp với thao tác ghi theo yêu cầu nhất quán. Nếu khóa học đổi tenant hoặc trạng thái trong lúc xử lý, không được tiếp tục dựa trên giả định cũ mà không có cơ chế bảo vệ phù hợp.
+Loading facts and checking must coordinate with writes per consistency requirements. If the course changes tenant or state during processing, do not continue on stale assumptions without appropriate guards.
 
-### 8.3. Không nhận action do client tự khai để giảm role
+### 8.3. Do not accept client-declared actions to reduce roles
 
-Một API sửa nội dung không được cho client gửi `requiredAction=course.read` rồi dùng giá trị đó làm điều kiện kiểm tra.
+A content-editing API must not let the client send `requiredAction=course.read` and use that value as the check condition.
 
-Action phải xuất phát từ hành vi nghiệp vụ do máy chủ xác định. Việc tách permission khỏi các tên role cụ thể chỉ có ích nếu mapping operation sang action đúng và được thực thi ở backend.
+Actions must derive from server-determined business behavior. Separating permissions from specific role names only helps if operations map accurately to actions and are enforced on the backend.
 
-### 8.4. SSO và token không phải nơi nhét toàn bộ tổ hợp quyền
+### 8.4. SSO and tokens are not the place to stuff all permission combinations
 
-SSO có thể mang thông tin nhóm hoặc claim về danh tính. Ứng dụng vẫn phải xác định ý nghĩa, phạm vi và độ mới của dữ kiện được sử dụng.
+SSO can carry group info or identity claims. Applications must still determine meaning, scope, and freshness of used facts.
 
-Đưa hàng nghìn role theo từng tài nguyên vào token có thể làm tăng kích thước, làm lộ chi tiết phân quyền và tạo khó khăn khi thu hồi. Mặt khác, chuyển toàn bộ dữ liệu sang truy vấn server cũng có chi phí khả dụng và độ trễ.
+Embedding thousands of per-resource roles inside a token inflates size, exposes authorization details, and complicates revocation. Conversely, moving everything to server queries carries availability and latency costs.
 
-Cần chọn hợp đồng token và dữ liệu phía server theo yêu cầu cụ thể. Không coi việc token chỉ còn một role chung là cải tiến nếu backend đã mất các giới hạn tài nguyên.
+Choose token and server-side data contracts according to specific needs. Do not consider shrinking a token down to one generic role an improvement if the backend lost its resource bounds.
 
-## 9. Ví dụ trước và sau với cùng một nhu cầu
+## 9. Before-and-after example for the same requirement
 
-### 9.1. Nhu cầu phải được bảo toàn
+### 9.1. Requirements to preserve
 
-Lan có trách nhiệm:
+Lan's responsibilities:
 
 ```text
-Biên tập course-a1 và course-a2 trong tenant-a.
-Phản biện course-a3 trong tenant-a.
-Không xuất bản khóa học.
-Không có quyền trong tenant-b.
+Edit course-a1 and course-a2 in tenant-a.
+Review course-a3 in tenant-a.
+Do not publish courses.
+No permissions in tenant-b.
 ```
 
-Thiết kế cũ có thể gán:
+The old design might assign:
 
 ```text
 TENANT_A_COURSE_A1_EDITOR_DRAFT
@@ -414,113 +414,113 @@ TENANT_A_COURSE_A2_EDITOR_DRAFT
 TENANT_A_COURSE_A3_REVIEWER_PENDING
 ```
 
-Thiết kế mới dùng hai binding ở phần trước cùng policy kiểm tra trạng thái thực tế.
+The new design uses the two bindings from earlier along with policy checking actual state.
 
-### 9.2. So sánh quyết định mong đợi
+### 9.2. Comparing expected decisions
 
-| Yêu cầu | Kết quả mong đợi | Căn cứ |
+| Request | Expected outcome | Basis |
+| --- | --- | --- |
+| Edit A1 while DRAFT | Allow | Editor with matching resource and state |
+| Edit A2 while PUBLISHED | Deny in illustrative workflow | State does not permit editing |
+| Review A3 while REVIEW_PENDING | Allow if related constraints pass | Reviewer in right scope |
+| Edit A3 | Deny | Reviewer binding does not grant edit |
+| Publish A1 | Deny | No publish grant |
+| Edit tenant B resource | Deny | No binding for tenant B |
+| Edit A1 after binding expires | Deny | Grant has expired |
+
+The new design can have far fewer roles, yet the safety criterion is that every decision still matches target policy.
+
+If the old system was allowing things erroneously, do not treat reproducing that exact error as a preservation requirement. Intentional permission corrections must be identified and approved as explicit policy changes.
+
+## 10. Measuring the problem with multiple metrics
+
+### 10.1. Metrics for investigation
+
+| Metric | Signal it can provide | Limitation when interpreting |
 |---|---|---|
-| Sửa A1 đang DRAFT | Cho phép | Editor đúng tài nguyên và trạng thái |
-| Sửa A2 đang PUBLISHED | Từ chối trong quy trình minh họa | Trạng thái không cho phép sửa |
-| Phản biện A3 đang REVIEW_PENDING | Cho phép nếu thỏa các ràng buộc liên quan | Reviewer đúng phạm vi |
-| Sửa A3 | Từ chối | Binding reviewer không cấp edit |
-| Xuất bản A1 | Từ chối | Không có grant publish |
-| Sửa tài nguyên tenant B | Từ chối | Không có binding đúng tenant |
-| Sửa A1 sau khi binding hết hạn | Từ chối | Quyền cấp đã hết hiệu lực |
+| Role count over time | Catalog growing rapidly | May reflect product adding valid business features |
+| New roles per new tenant or resource | Whether definitions are cloned per data item | Some isolation models require per-tenant config |
+| Share of roles with few users | Many personal or narrow-scope variants | Low-population privileged roles can be completely valid |
+| Roles lacking owner or review date | Missing lifecycle governance | Does not prove the role's permissions are wrong |
+| Roles with similar effective permissions | Potential reuse or duplication | Must still compare scope, conditions, and responsibility |
+| Exception grant rate | Existing roles may misfit business needs | Controlled exceptions do not always call for new roles |
+| Time to explain or revoke access | Rising operational complexity | Also depends on tooling and data quality |
+| Sensitive permissions across multiple inheritance paths | Blast radius hard to see | Requires tracing provenance, not just counting edges |
 
-Số role của thiết kế mới có thể ít hơn nhiều, nhưng tiêu chí an toàn là từng quyết định vẫn đúng với chính sách mục tiêu.
+These are suggested indicators for the illustrative design, not industry-wide benchmarks.
 
-Nếu hệ thống cũ vốn đang cho phép sai, không nên coi việc tái tạo chính xác quyền sai đó là yêu cầu bảo toàn. Phần sửa lỗi quyền phải được nhận diện và duyệt như một thay đổi chính sách riêng.
+### 10.2. Evaluate quality instead of optimizing count alone
 
-## 10. Đo vấn đề bằng nhiều chỉ số
-
-### 10.1. Chỉ số để điều tra
-
-| Chỉ số | Dấu hiệu có thể cung cấp | Giới hạn khi diễn giải |
-|---|---|---|
-| Số role theo thời gian | Danh mục đang tăng nhanh | Có thể do sản phẩm mở thêm nghiệp vụ hợp lệ |
-| Số role mới trên mỗi tenant hoặc tài nguyên mới | Có đang nhân bản định nghĩa theo dữ liệu không | Một số mô hình cô lập yêu cầu cấu hình riêng |
-| Tỷ lệ role có ít người dùng | Nhiều biến thể cá nhân hoặc phạm vi hẹp | Role đặc quyền ít người có thể hoàn toàn hợp lệ |
-| Role không có owner hoặc ngày rà soát | Thiếu quản trị vòng đời | Không tự chứng minh permission của role là sai |
-| Các role có quyền hiệu lực tương tự | Có cơ hội tái sử dụng hoặc trùng lặp | Phải so cả scope, điều kiện và trách nhiệm |
-| Tỷ lệ cấp ngoại lệ | Role hiện tại có thể không phù hợp nghiệp vụ | Ngoại lệ đã kiểm soát không nhất thiết cần role mới |
-| Thời gian giải thích hoặc thu hồi quyền | Độ phức tạp vận hành đang tăng | Còn phụ thuộc công cụ và dữ liệu |
-| Permission nhạy cảm qua nhiều đường kế thừa | Vùng ảnh hưởng khó thấy | Cần truy vết nguồn cấp, không chỉ đếm cạnh |
-
-Đây là các chỉ số gợi ý cho thiết kế minh họa, không phải ngưỡng chuẩn ngành.
-
-### 10.2. Đánh giá chất lượng thay vì chỉ tối ưu số lượng
-
-Một kết quả cải thiện có thể là:
+An improved outcome might look like:
 
 ```text
-Số định nghĩa role giảm.
-Binding vẫn đủ để thể hiện phân công thực tế.
-Các ca vượt tenant tiếp tục bị chặn.
-Không có người dùng nhận thêm quyền trái mục tiêu.
-Thời gian rà soát và giải thích quyền giảm.
-Ngoại lệ có owner và thời hạn rõ ràng hơn.
+Role definition count decreases.
+Bindings remain sufficient to express real assignments.
+Cross-tenant attempts continue to be blocked.
+No users receive unintended extra permissions.
+Time to review and explain permissions decreases.
+Exceptions have clearer owners and expirations.
 ```
 
-Không nên đặt mục tiêu duy nhất “giảm 80% role” rồi coi mọi phép gộp là thành công.
+Do not set a single target like "reduce roles by 80%" and treat every merge as success.
 
-Cũng cần theo dõi số lượng policy, số ngoại lệ và chất lượng dữ liệu thuộc tính. Nếu giảm role nhưng tạo một mạng điều kiện không thể giải thích, vấn đề quản trị vẫn còn.
+Also monitor policy count, exception count, and attribute data quality. Reducing roles while creating an unexplainable web of conditions leaves governance problems intact.
 
-## 11. Chuyển đổi mà không làm mất ranh giới quyền
+## 11. Migrating without losing permission boundaries
 
-### 11.1. Kiểm kê cả quyền trực tiếp và suy ra
+### 11.1. Inventory both direct and derived permissions
 
-Trước khi gộp hoặc thay role, cần kiểm kê ít nhất:
+Before merging or replacing roles, inventory at minimum:
 
-- Định nghĩa permission và action mà ứng dụng thực sự kiểm tra.
-- Role trực tiếp, role tổng hợp và đường kế thừa.
-- Binding của người dùng, nhóm và danh tính workload.
-- Scope, thời hạn, điều kiện kích hoạt và quyền ủy quyền.
-- Quyền cấp trực tiếp ngoài RBAC nếu hệ thống có hỗ trợ.
-- Các ứng dụng tiêu thụ claim role từ SSO hoặc token.
-- Các ngoại lệ, yêu cầu phân tách nhiệm vụ và role đặc quyền.
+- Permission definitions and actions the application actually checks.
+- Direct roles, composite roles, and inheritance paths.
+- Bindings for users, groups, and workload identities.
+- Scopes, expirations, activation conditions, and delegation rights.
+- Direct non-RBAC grants if supported by the system.
+- Applications consuming role claims from SSO or tokens.
+- Exceptions, separation-of-duties requirements, and privileged roles.
 
-Một danh sách tên role xuất từ hệ thống danh tính có thể chưa phản ánh toàn bộ quyền thực thi tại các ứng dụng.
+A list of role names exported from an identity system may not reflect all permissions enforced across applications.
 
-### 11.2. Kết hợp thiết kế theo nghiệp vụ và phân tích dữ liệu hiện có
+### 11.2. Combine business-driven design with analysis of existing data
 
-Có hai góc tiếp cận bổ sung:
+Two complementary angles exist:
 
-| Cách tiếp cận | Câu hỏi chính | Rủi ro nếu dùng riêng |
+| Approach | Core question | Risk if used alone |
 |---|---|---|
-| Từ trách nhiệm nghiệp vụ | Công việc nào cần những khả năng nào? | Có thể bỏ sót khác biệt thực tế của hệ thống |
-| Từ dữ liệu cấp quyền hiện có | Những tập permission nào lặp lại giữa các chủ thể? | Có thể hợp thức hóa quyền thừa đã tích lũy |
+| Top-down from business duties | Which capabilities does a job need? | Can miss real system nuances |
+| Bottom-up from existing grant data | Which permission sets repeat across subjects? | Can legitimize accumulated excess permissions |
 
-Role mining hoặc phân cụm permission có thể tìm ra mẫu để điều tra. Nó không chứng minh các quyền đang tồn tại là cần thiết hoặc đúng với trách nhiệm hiện tại.
+Role mining or permission clustering can uncover patterns to investigate. It does not prove existing permissions are needed or match current duties.
 
-Cần có owner nghiệp vụ xác nhận mô hình mục tiêu, nhất là khi dữ liệu cũ chứa tài khoản chuyển vị trí nhưng chưa thu hồi quyền.
+Business owners must confirm the target model, especially when legacy data contains accounts that changed jobs without having old permissions revoked.
 
-### 11.3. Mapping phải giữ đủ ngữ nghĩa
+### 11.3. Mappings must preserve full semantics
 
-Một mapping không nên chỉ là:
-
-```text
-mọi OLD_*_EDITOR -> COURSE_EDITOR
-```
-
-Mapping cần chuyển được cả các thành phần liên quan:
+A mapping should not just be:
 
 ```text
-role cũ
-    -> role nghiệp vụ mới
-    + scope tài nguyên và tenant
-    + thời hạn
-    + điều kiện còn cần thiết
-    + các ràng buộc và nguồn phê duyệt
+all OLD_*_EDITOR -> COURSE_EDITOR
 ```
 
-Không suy ra scope duy nhất từ cách cắt chuỗi tên role nếu dữ liệu cũ không tuân thủ một quy ước đáng tin. Cần xác minh với cấu hình quyền và dữ liệu tài nguyên thực tế.
+Mappings must carry over all relevant components:
 
-Nếu tên role cũ dùng `COURSE_01` nhưng tài nguyên đã đổi định danh hoặc chuyển tenant, việc parse tên đơn thuần có thể tạo binding sai.
+```text
+old role
+    -> new business role
+    + resource and tenant scope
+    + expiration
+    + remaining necessary conditions
+    + constraints and approval provenance
+```
 
-### 11.4. So sánh quyết định, không chỉ so tập permission
+Do not infer scope solely by splitting role-name strings if legacy data lacks a reliable convention. Verify against permission configurations and actual resource data.
 
-Gọi q là một yêu cầu gồm chủ thể, action, tài nguyên và ngữ cảnh. Với mỗi tình huống cần kiểm chứng, so sánh:
+If an old role name uses `COURSE_01` yet the resource changed IDs or moved tenants, naive name parsing can create wrong bindings.
+
+### 11.4. Compare decisions, not just permission sets
+
+Let q be a request comprising subject, action, resource, and context. For each verification scenario, compare:
 
 ```text
 oldDecision(q)
@@ -528,129 +528,128 @@ newDecision(q)
 targetDecision(q)
 ```
 
-`targetDecision` là kết quả theo chính sách mục tiêu đã được xác định. Nó giúp phân biệt việc bảo toàn quyền hợp lệ với việc sửa sai có chủ đích.
+`targetDecision` is the outcome under the defined target policy. It distinguishes preserving valid permissions from intentional remediation.
 
-| Hệ cũ | Hệ mới | Nội dung cần điều tra |
+| Old system | New system | What to investigate |
 |---|---|---|
-| Cho phép | Cho phép | Có cùng phạm vi, trường dữ liệu và tác động không? |
-| Từ chối | Từ chối | Hai bên có thực sự từ chối trước tác động không? |
-| Cho phép | Từ chối | Mất quyền hợp lệ hay thu hồi được chủ đích? |
-| Từ chối | Cho phép | Mở rộng quyền hợp lệ đã được duyệt hay lỗi mô hình mới? |
+| Allow | Allow | Are scope, data fields, and side effects identical? |
+| Deny | Deny | Do both actually deny before side effects occur? |
+| Allow | Deny | Lost valid access or intentional revocation? |
+| Deny | Allow | Approved valid expansion or new-model bug? |
 
-Hai bên cùng cho phép chưa đủ nếu hệ mới trả thêm dữ liệu nhạy cảm hoặc cho phép cùng action trên phạm vi rộng hơn.
+Both returning allow is not enough if the new system returns extra sensitive fields or permits the same action over a broader scope.
 
-Các kết quả lỗi kỹ thuật hoặc thiếu dữ kiện cũng cần được phân biệt với deny thực sự; không ép mọi kết quả không cho phép vào cùng một loại rồi bỏ qua nguyên nhân.
+Technical error or missing-fact outcomes must also be distinguished from true denies; do not lump every non-allow result into one bucket and ignore the cause.
 
-### 11.5. Dùng đánh giá song song có kiểm soát
+### 11.5. Use controlled shadow evaluation
 
-Có thể cho engine mới đánh giá thử cùng một yêu cầu trong khi engine cũ còn quyết định chính thức. Engine thử chỉ tính quyết định và bằng chứng cần thiết, không tự thực hiện nghiệp vụ.
+You can have the new engine evaluate requests in parallel while the old engine remains authoritative. The shadow engine only computes decisions and evidence without executing business operations.
 
-Chỉ quan sát traffic thực tế sẽ bỏ sót nhiều đường vượt quyền, đặc biệt các yêu cầu xuyên tenant, ID bị thay đổi và tình huống hết hạn. Cần thêm tình huống tổng hợp có chủ đích.
+Observing only live production traffic misses many privilege-bypass paths, especially cross-tenant calls, tampered IDs, and expiration edge cases. Add deliberate synthetic scenarios.
 
-Không dùng quy tắc tạm thời “engine nào cho phép thì cho qua” để giữ hệ thống hoạt động trong quá trình chuyển đổi. Phép OR đó có thể mở rộng quyền ngay khi một trong hai mô hình còn lỗi.
+Never use a temporary rule "allow if either engine allows" to keep things running during migration. That OR logic widens access whenever either model has a bug.
 
-Nếu chọn cơ chế chuyển đổi khác, phải mô tả rõ bên nào có thẩm quyền quyết định, điều kiện áp dụng theo nhóm tài nguyên và cách xử lý bất đồng.
+If choosing another cutover mechanism, clearly document which side is authoritative, applicability by resource group, and how disagreements are handled.
 
-### 11.6. Đóng các nguồn quyền cũ
+### 11.6. Retire old permission sources
 
-Sau khi chuyển đổi, còn phải xử lý:
+After cutover, still handle:
 
 ```text
-assignment cũ
-mapping nhóm từ nhà cung cấp danh tính
-claim và token đã phát hành
-cache quyết định và cache thuộc tính
-API hoặc job còn kiểm tra tên role cũ
-các ứng dụng phụ thuộc vào role đã ngừng dùng
+old assignments
+group mappings from identity providers
+issued claims and tokens
+decision caches and attribute caches
+APIs or jobs still checking old role names
+applications depending on retired roles
 ```
 
-Cần có kế hoạch vô hiệu hóa, thời gian hiệu lực và bằng chứng quan sát tương ứng. Xóa tên role trên giao diện quản trị không chứng minh quyền cũ đã biến mất ở mọi nơi.
+Have an invalidation plan, effective timelines, and matching observability evidence. Deleting a role name in an admin UI does not prove old permissions vanished everywhere.
 
-Khôi phục cấu hình khi có lỗi cũng phải tôn trọng những quyết định thu hồi đã được phê duyệt trong quá trình chuyển đổi. Không tự khôi phục một quyền bị loại vì sai chính sách chỉ để quay về snapshot cũ.
+Rolling back configurations on failure must also respect revocations approved during migration. Do not restore a permission removed for policy violation simply by reverting to an old snapshot.
 
-## 12. Quản trị để danh mục không phình trở lại
+## 12. Governance so the catalog does not bloat again
 
-### 12.1. Khi nào nên tạo role mới?
+### 12.1. When should a new role be created?
 
-Một đề xuất role mới cần giải thích:
+A new role proposal should explain:
 
-| Nội dung | Câu hỏi cần trả lời |
+| Item | Question to answer |
 |---|---|
-| Trách nhiệm | Có công việc hoặc nghĩa vụ thực sự khác không? |
-| Permission | Bộ khả năng khác role hiện có ở đâu? |
-| Scope | Có thể dùng binding thay vì nhân bản role không? |
-| Điều kiện | Khác biệt là bền vững hay chỉ là trạng thái tạm thời? |
-| Owner | Ai xác nhận và rà soát role? |
-| Kết hợp quyền | Có tạo xung đột hoặc đường nâng quyền gián tiếp không? |
-| Vòng đời | Khi nào role hoặc binding không còn cần thiết? |
-| Thực thi | Những ứng dụng nào phải hiểu và áp dụng role này? |
+| Responsibility | Is there a genuinely distinct job or obligation? |
+| Permissions | How does the capability set differ from existing roles? |
+| Scope | Can bindings be used instead of cloning roles? |
+| Conditions | Is the difference durable or merely a temporary state? |
+| Owner | Who certifies and reviews the role? |
+| Permission combinations | Does it introduce conflicts or indirect escalation paths? |
+| Lifecycle | When will the role or bindings no longer be needed? |
+| Enforcement | Which applications must understand and apply this role? |
 
-Role mới vẫn là lựa chọn đúng khi có trách nhiệm ổn định, quyền ủy quyền riêng hoặc yêu cầu cô lập mà mô hình hiện có không biểu diễn rõ. Không nên ép mọi khác biệt thành một điều kiện khó đọc chỉ để giữ số role thấp.
+A new role remains the right choice when there is a stable responsibility, distinct delegation rights, or isolation requirements not clearly expressed by the existing model. Do not force every distinction into unreadable conditions solely to keep role count low.
 
-### 12.2. Tách vòng đời role và binding
+### 12.2. Separate role lifecycle from binding lifecycle
 
-Role editor có thể tồn tại lâu dài, nhưng binding editor của một nhà thầu chỉ có hiệu lực đến khi công việc kết thúc.
+An editor role can exist long-term, while a contractor's editor binding is valid only until engagement ends.
 
-Khi người dùng chuyển vị trí, cần rà soát và thu hồi binding không còn phù hợp. Nếu chỉ thêm role mới mà giữ toàn bộ role cũ, quyền tiếp tục tích lũy ngay cả khi danh mục role rất gọn.
+When users change positions, review and revoke bindings that no longer fit. If new roles are only added while all old roles remain, permissions keep accumulating even with a tiny role catalog.
 
-Tài khoản rời tổ chức, phiên còn sống và credential workload cũng cần vòng đời riêng. Một role có thiết kế tốt không bù được quy trình thu hồi tài khoản bị bỏ sót.
+Departing accounts, live sessions, and workload credentials also need separate lifecycles. A well-designed role does not compensate for missed offboarding processes.
 
-### 12.3. Kiểm soát quyền quản trị mô hình mới
+### 12.3. Control administrative rights over the new model
 
-Người có thể sửa scope, phân loại tài nguyên, quan hệ phân công hoặc mapping nhóm có thể làm thay đổi quyền thực tế.
+Whoever can modify scopes, resource classifications, assignment relations, or group mappings can alter effective permissions.
 
-Sau khi chuyển một chiều khỏi role, cần chuyển cả trách nhiệm quản trị và kiểm toán của chiều đó. Không được bảo vệ việc gán role rất chặt nhưng cho phép bất kỳ ai tự thêm mình vào quan hệ reviewer.
+After moving a dimension out of roles, move administrative governance and auditing of that dimension as well. Do not guard role assignment tightly while letting anyone add themselves to a reviewer relationship.
 
-Danh tính workload cũng nên được cấp trách nhiệm, scope và thời hạn phù hợp. Không tạo một role vĩnh viễn mới cho mỗi lần chạy job nếu yêu cầu thực tế có thể được biểu diễn bằng binding hoặc credential tạm thời được kiểm soát.
+Workload identities should likewise receive appropriate duties, scopes, and expirations. Do not create a new permanent role for every job run if real requirements fit controlled bindings or temporary credentials.
 
-## 13. Những cách sửa dễ làm vấn đề nặng hơn
+## 13. Fixes that easily make the problem worse
 
-| Cách làm | Hệ quả có thể xảy ra | Hướng xem xét phù hợp hơn |
+| Approach | Potential consequence | Better direction to consider |
 |---|---|---|
-| Gộp mọi role thành admin | Giảm số role nhưng tăng quyền lớn | Giữ các trách nhiệm cần tách, dùng binding có scope |
-| Dùng wildcard cho toàn bộ tài nguyên | Mất giới hạn khóa học hoặc tenant | Biểu diễn phạm vi được cấp rõ ràng |
-| Chuyển role thành group nhưng giữ nguyên mọi policy sao chép | Độ phức tạp đổi chỗ | Tái sử dụng định nghĩa và quản trị mapping |
-| Tạo role theo từng phiên hoặc từng trạng thái tài nguyên | Cấp quyền chạy theo dữ liệu động | Dùng điều kiện và thời hạn có nguồn đáng tin |
-| Cắt tên role để suy ra quyền ở nhiều service | Dễ lệch quy ước và sai mapping | Dùng định danh và mô hình policy có hợp đồng |
-| Xóa role ít người dùng tự động | Có thể mất role đặc quyền hợp lệ | Kiểm tra owner, mục đích và quyền hiệu lực |
-| Tin thuộc tính trong request để tránh role chi tiết | Client tự chọn điều kiện có lợi | Lấy dữ kiện từ nguồn có thẩm quyền |
-| Chỉ kiểm tra giao diện sau khi đổi role | API hoặc job vẫn vượt quyền | Kiểm chứng các điểm thực thi phía server |
-| Cho phép nếu engine cũ hoặc mới đồng ý | Hợp các quyền ngoài ý muốn | Xác định rõ cơ chế quyết định trong giai đoạn chuyển đổi |
+| Merging all roles into admin | Shrinks role count while vastly widening access | Keep separated duties, use scoped bindings |
+| Using wildcards across all resources | Loses course or tenant bounds | Express granted scope explicitly |
+| Turning roles into groups while keeping all cloned policies | Complexity merely changes place | Reuse definitions and govern mappings |
+| Creating roles per session or resource state | Provisioning chases dynamic data | Use conditions and expirations from trusted sources |
+| Parsing role names to infer permissions across services | Prone to convention drift and bad mappings | Use identifiers and contracted policy models |
+| Auto-deleting low-usage roles | Can break valid privileged roles | Check owner, purpose, and effective permissions |
+| Trusting attributes in requests to avoid granular roles | Clients pick favorable conditions | Fetch facts from authoritative sources |
+| Testing only UI after changing roles | APIs or jobs still bypass authorization | Verify server-side enforcement points |
+| Allowing if old or new engine agrees | Unions unintended permissions | Define clear authority during migration |
 
-Một role duy nhất cùng hàng nghìn nhánh điều kiện không có owner cũng có thể khó vận hành. Cần tối ưu khả năng hiểu và kiểm soát quyền, không chỉ độ ngắn của danh sách.
+A single role paired with thousands of unowned conditional branches can also be hard to operate. Optimize comprehensibility and control over permissions, not just list brevity.
 
-## 14. Tình huống kiểm chứng cho mô hình đã tinh gọn
+## 14. Verification scenarios for the streamlined model
 
-Các tình huống dưới đây là kế hoạch kiểm thử cho người triển khai. Bài học không khẳng định đã chạy chúng trên một hệ thống thực tế.
+The scenarios below are a test plan for implementers. The lesson does not claim to have run them against a live system.
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Outcome to guarantee |
 |---|---|
-| Editor của A1 sửa A1 đúng trạng thái | Tác vụ hợp lệ được thực hiện |
-| Editor của A1 đổi ID thành A2 ngoài phạm vi | Không có quyền qua binding A1 |
-| Editor tenant A, viewer tenant B yêu cầu edit tại B | Không xuất hiện tích chéo role và scope |
-| Reviewer yêu cầu publish | Role reviewer không tự mở rộng thành publisher |
-| Chủ thể có role đúng nhưng binding hết hạn | Không dùng grant đã hết hiệu lực |
-| Khóa học đổi trạng thái trước thao tác ghi | Quyết định và tác động theo cơ chế nhất quán đã thiết kế |
-| Client khai nội dung mật thành công khai | Dữ kiện tự khai không thay thế phân loại có thẩm quyền |
-| Cấp role tổng hợp hoặc nhiều binding xung đột | Ràng buộc phân tách nhiệm vụ vẫn có hiệu lực |
-| Xóa một role cũ nhưng quyền còn từ nhóm khác | Cơ chế giải thích chỉ ra nguồn cấp còn lại |
-| Tạo tenant hoặc khóa học mới | Không nhận quyền mặc định rộng do template thiếu scope |
-| Engine mới cho phép một yêu cầu cũ từ chối | Có giải thích và phê duyệt phù hợp chính sách mục tiêu |
-| Engine mới từ chối một tác vụ hợp lệ cũ | Phát hiện được mất quyền trước khi mở rộng triển khai |
-| Job hoặc API cũ còn dùng role cũ | Không trở thành đường đi vòng |
-| Nguồn thuộc tính không khả dụng | Không tự biến thiếu dữ kiện thành quyền rộng |
-| Thu hồi binding khi token hoặc cache còn tồn tại | Hiệu lực thu hồi đáp ứng hợp đồng đã xác định |
-| Người dùng chuyển công việc | Binding cũ được xử lý cùng vòng đời cấp quyền |
+| Editor of A1 edits A1 in valid state | Legitimate task executes |
+| Editor of A1 changes ID to out-of-scope A2 | No permission via A1 binding |
+| Tenant A editor, tenant B viewer requests edit in B | No cross-product between role and scope |
+| Reviewer requests publish | Reviewer role does not escalate to publisher |
+| Subject holds right role but binding expired | Expired grant is not used |
+| Course changes state before write | Decision and effect follow designed consistency mechanism |
+| Client declares confidential content public | Self-asserted fact does not replace authoritative classification |
+| Granting composite role or conflicting bindings | Separation-of-duties constraints remain effective |
+| Old role deleted while permissions remain via another group | Explainability identifies remaining grant source |
+| New tenant or course created | Does not grant broad default access due to unscoped template |
+| New engine allows a request old engine denied | Has explanation and approval matching target policy |
+| New engine denies a previously valid task | Lost access detected prior to broad rollout |
+| Old job or API still checks old roles | Does not become a bypass path |
+| Attribute source unavailable | Missing facts do not turn into broad grants |
+| Binding revoked while tokens or caches persist | Revocation timing meets defined contract |
+| User changes jobs | Old bindings handled per access lifecycle |
 
-Với các ca từ chối, cần kiểm tra dữ liệu và tác động sau xử lý, không chỉ mã phản hồi. Không được tạo message nghiệp vụ, phát hành file hoặc sửa bản ghi rồi mới trả lỗi quyền.
+For denial cases, check data and post-processing side effects, not only status codes. Never emit business messages, publish files, or modify records before returning an authorization error.
 
-Với các ca được phép, cần kiểm tra đúng trường dữ liệu và phạm vi kết quả. Trả một báo cáo toàn tenant khi người dùng chỉ được giao một khóa học vẫn là mở rộng quyền, dù tên action được kiểm tra không đổi.
+For allow cases, verify exact data fields and result scopes. Returning a tenant-wide report when a user was only assigned one course is still privilege expansion even if the checked action name stayed the same.
 
-## 15. Áp dụng vào quyết định thiết kế
+## 15. Applying to design decisions
 
-Khi gặp một role có tên dài chứa nhiều chiều, hãy bắt đầu bằng câu hỏi: phần nào mô tả trách nhiệm, phần nào mô tả nơi áp dụng, phần nào là dữ kiện hoặc điều kiện thay đổi theo thời gian?
+When encountering a long role name packed with multiple dimensions, start by asking: which part describes the responsibility, which part describes where it applies, and which part is dynamic data or time-varying conditions?
 
-Giữ role cho những trách nhiệm có ý nghĩa; dùng binding và quan hệ để biểu diễn phân công; dùng policy để xử lý các điều kiện phù hợp; quản lý nguồn dữ kiện và thực thi các giới hạn tại backend.
+Reserve roles for meaningful responsibilities; use bindings and relationships to express assignments; use policies to handle appropriate conditions; manage fact sources and enforce limits on the backend.
 
-Một thiết kế xử lý tốt role explosion có thể vẫn có nhiều binding và nhiều tình huống phân quyền. Điểm cải thiện là mỗi thành phần có ý nghĩa rõ, thay đổi được truy vết, người quản trị giải thích được quyền hiệu lực và việc giảm danh mục không làm tăng quyền ngoài ý muốn.
-
+A design that handles role explosion well may still have many bindings and many authorization scenarios. The improvement is that every component has clear meaning, changes are traceable, administrators can explain effective permissions, and shrinking the catalog does not unintentionally widen access.

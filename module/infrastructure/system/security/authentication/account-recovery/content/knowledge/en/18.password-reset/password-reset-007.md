@@ -1,159 +1,159 @@
-# Password reset completion — Hoàn tất đặt lại mật khẩu an toàn
+# Password Reset Completion — Securely Finalizing Password Resets
 
-Trong chương **Password Reset** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bước hoàn tất là thời điểm hệ thống thay đổi bí mật xác thực đang có hiệu lực. Đây không chỉ là thao tác lưu một chuỗi băm mới: nó còn quyết định token nào hết giá trị, phiên nào phải bị thu hồi, bằng chứng nào vẫn cần cho lần đăng nhập tiếp theo và người dùng được thông báo ra sao.
+In the **Password Reset** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, the completion step is the moment the system swaps out the active authentication secret. This is more than storing a new hash string: it determines which tokens lose validity, which sessions must be revoked, which proofs remain required for the next sign-in, and how the user is notified.
 
-Bài học tập trung vào đoạn từ khi người dùng gửi mật khẩu mới cùng quyền đặt lại hợp lệ cho đến khi giao dịch được ghi nhận bền vững. Mục tiêu là giảm nguy cơ chiếm đoạt tài khoản, kể cả khi có yêu cầu đồng thời, mất response hoặc dịch vụ phụ trợ gặp lỗi.
+This lesson focuses on the span from when the user submits the new password with valid reset authority until the transaction is durably persisted. The goal is reducing account-takeover risk even under concurrent requests, lost responses, or auxiliary service failures.
 
-## 1. “Hoàn tất” nghĩa là gì?
+## 1. What Does "Completion" Mean?
 
-Một lần đặt lại mật khẩu hoàn tất khi nguồn dữ liệu có thẩm quyền đã commit các thay đổi bắt buộc:
+A password reset is complete once the authoritative data source has committed the mandatory changes:
 
-1. Mật khẩu mới được lưu bằng cơ chế băm mật khẩu phù hợp.
-2. Token hoặc grant đã dùng được đánh dấu tiêu thụ.
-3. Phiên bản mật khẩu và trạng thái vô hiệu hóa quyền cũ được cập nhật.
-4. Chính sách session và các reset grant liên quan có hiệu lực.
-5. Kết quả và sự kiện thông báo được ghi nhận bền vững.
+1. The new password is stored using an appropriate password-hashing mechanism.
+2. The used token or grant is marked consumed.
+3. The password version and old-authority invalidation state are updated.
+4. Session policy and related reset grants take effect.
+5. Outcome and notification events are durably recorded.
 
-Email thông báo có thể được gửi sau commit. Việc người dùng đã nhận email không phải điều kiện xác định mật khẩu có được đổi hay chưa.
+Notification emails may be sent after commit. Whether the user has received the email is not the condition deciding whether the password changed.
 
-Một HTTP response thành công cũng không tự chứng minh đúng nghiệp vụ nếu hệ thống đã ghi nhận sai tài khoản hoặc vẫn cho dùng lại token.
+A successful HTTP response also does not prove business correctness if the system updated the wrong account or still permits reusing the token.
 
-### 1.1. Phân biệt các luồng gần nhau
+### 1.1. Distinguishing Closely Related Flows
 
-| Luồng | Bằng chứng đầu vào | Ý nghĩa |
+| Flow | Input Proof | Meaning |
 |---|---|---|
-| Đổi mật khẩu khi còn đăng nhập | Xác thực lại theo chính sách, có thể gồm mật khẩu hiện tại hoặc authenticator khác | Quản lý credential khi người dùng còn đủ khả năng xác thực |
-| Đặt lại mật khẩu khi quên | Token hoặc reset grant được cấp sau bằng chứng khôi phục phù hợp | Thay mật khẩu mà không cần biết mật khẩu cũ |
-| Khôi phục MFA, passkey hoặc thiết bị | Bằng chứng theo chính sách cho phương tiện bị mất | Xử lý authenticator khác; không tự nằm trong quyền đặt lại mật khẩu |
-| Khôi phục tài khoản nghi bị chiếm đoạt | Bằng chứng độc lập và xử lý các thay đổi của kẻ tấn công | Phạm vi rộng hơn một lần đổi mật khẩu |
+| Change password while signed in | Re-authentication per policy, potentially including current password or another authenticator | Credential management while user still has sufficient authentication capability |
+| Reset forgotten password | Token or reset grant issued after suitable recovery proof | Replace password without needing to know the old password |
+| Recover MFA, passkeys, or devices | Policy proof for the lost authenticator | Handles other authenticators; not implicitly included in password-reset authority |
+| Recover account suspected of compromise | Independent proof and remediation of attacker changes | Broader scope than a single password change |
 
-Không yêu cầu người quên mật khẩu phải nhập mật khẩu cũ để hoàn tất reset. Cũng không tự gỡ MFA, xóa passkey hoặc đổi email chỉ vì reset mật khẩu thành công.
+Do not require users who forgot their password to enter the old password to complete a reset. Also never automatically remove MFA, delete passkeys, or change email merely because password reset succeeded.
 
-## 2. Bất biến của bước hoàn tất
+## 2. Invariants of the Completion Step
 
-Các bất biến cần giữ dù dùng framework hoặc database nào:
+Invariants to preserve regardless of framework or database:
 
-- **Đúng tài khoản:** tài khoản đích được xác định từ reset grant đã xác minh, không từ `user_id` tùy ý trong request.
-- **Đúng mục đích:** grant dành cho `PASSWORD_RESET` không cấp quyền thay yếu tố khác.
-- **Đủ bằng chứng:** token hợp lệ chỉ đủ khi chính sách hiện hành cho phép tổ hợp bằng chứng đã hoàn thành.
-- **Tối đa một lần hoàn tất trên một grant:** phát lại cùng token không đổi mật khẩu thêm lần nữa.
-- **Nhất quán:** tiêu thụ grant và cập nhật mật khẩu cùng commit hoặc cùng rollback.
-- **Không dùng quyền cũ:** token và session bị chính sách thu hồi không tiếp tục được sử dụng.
-- **Không tự đăng nhập:** kết quả reset không được tự biến thành session đầy đủ.
-- **Không lộ bí mật:** mật khẩu, token và verifier không đi vào log, email hoặc phản hồi lỗi.
+- **Exact account:** target account comes from the verified reset grant, never from an arbitrary `user_id` in the request.
+- **Exact purpose:** a grant for `PASSWORD_RESET` grants no authority to alter other factors.
+- **Sufficient proof:** a valid token suffices only when current policy permits the completed proof combination.
+- **At most one completion per grant:** replaying the same token never changes the password a second time.
+- **Consistency:** consuming the grant and updating the password commit together or roll back together.
+- **No old authority reuse:** tokens and sessions revoked by policy cannot continue being used.
+- **No auto-login:** reset completion must not automatically become a full session.
+- **No secret leaks:** passwords, tokens, and verifiers never enter logs, emails, or error responses.
 
-Bất biến quan trọng có thể diễn đạt:
+A key invariant can be stated as:
 
 ~~~text
-Mỗi reset_grant_id:
-  số completion đã commit <= 1
+For each reset_grant_id:
+  committed completions <= 1
 
-Mỗi completion đã commit:
+For each committed completion:
   password update + grant consumption + version/epoch update
-  thuộc cùng một quyết định có thẩm quyền.
+  belong to the same authoritative decision.
 ~~~
 
-OWASP khuyến nghị người dùng đăng nhập qua cơ chế thông thường sau reset, thay vì tự động đăng nhập, và yêu cầu thông báo việc đổi mật khẩu mà không gửi mật khẩu trong email. [OWASP Forgot Password, User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
+OWASP recommends users sign in through normal mechanisms after reset rather than automatically signing in, and requires notifying about the password change without sending the password in email. [OWASP Forgot Password, User Resets Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
 
-## 3. Đầu vào và mô hình quyền
+## 3. Inputs and Authority Model
 
-Một request hoàn tất có thể gồm:
+A completion request might contain:
 
 ~~~json
 {
-  "resetToken": "<token bí mật, chỉ là chỗ minh họa>",
-  "newPassword": "<mật khẩu mới>",
-  "confirmPassword": "<nhập lại mật khẩu mới>"
+  "resetToken": "<secret token, placeholder only>",
+  "newPassword": "<new password>",
+  "confirmPassword": "<confirm new password>"
 }
 ~~~
 
-Các giá trị trong ví dụ không phải thông tin xác thực thật. Request phải đi qua HTTPS; các trường bí mật không được ghi vào access log, trace hoặc báo cáo lỗi.
+Values in the example are not real credentials. Requests must travel over HTTPS; secret fields must never be written to access logs, traces, or error reports.
 
-Một thiết kế khác đổi token liên kết thành reset session giới hạn trước khi người dùng nhập mật khẩu. Khi đó request cuối gửi credential của reset session và bằng chứng chống CSRF phù hợp. Dù dùng dạng nào, quyền chỉ phục vụ reset và phải có vòng đời rõ.
+Another design exchanges the link token for a scoped reset session before the user enters a password. In that case, the final request sends the reset session credential and appropriate anti-CSRF proof. Either way, authority serves only resetting and needs a clear lifecycle.
 
-### 3.1. Token và mật khẩu có cách lưu khác nhau
+### 3.1. Tokens and Passwords Have Different Storage Designs
 
-Giả sử reset token có 32 byte ngẫu nhiên mật mã, biểu diễn bằng Base64url. Có thể lưu digest mật mã của token để tra cứu; không lưu token rõ. Tính khó đoán đến từ entropy của token, không từ việc thêm email hay timestamp vào chuỗi.
+Suppose a reset token has 32 cryptographically random bytes encoded in Base64url. A cryptographic digest of the token can be stored for lookup; never store raw tokens. Unpredictability comes from the token's entropy, not from appending an email or timestamp to the string.
 
-Mật khẩu do con người chọn có phân bố khác. Nó cần hàm băm mật khẩu có salt và chi phí phù hợp; không sao chép cách băm nhanh của token sang mật khẩu.
+Human-chosen passwords have a different distribution. They require a salted password-hashing function with an appropriate work factor; never copy fast token hashing over to passwords.
 
-Token phải được phân tích đúng định dạng đã cấp. Với Base64url, dấu gạch ngang có thể là một phần dữ liệu; không áp dụng quy tắc bỏ dấu gạch hoặc đổi hoa/thường của một loại mã khác.
+Tokens must be parsed strictly in the issued format. With Base64url, hyphens may be part of the data; never apply hyphen-stripping or case-folding rules meant for another code format.
 
-### 3.2. Trạng thái phải kiểm tra lại
+### 3.2. State That Must Be Re-Checked
 
-Trước khi quyết định đổi mật khẩu, kiểm tra:
+Before deciding to change the password, check:
 
-- Grant tồn tại, đúng mục đích, chưa dùng, chưa thu hồi và chưa hết hạn.
-- Grant thuộc đúng tài khoản và đúng phiên bản trạng thái bảo mật.
-- Binding của reset context còn đúng nếu thiết kế dùng binding.
-- Bằng chứng bổ sung đã hoàn thành và còn đủ mới.
-- Tài khoản hiện được phép reset theo chính sách.
-- Tài khoản được phép có mật khẩu cục bộ.
+- Grant exists, has the right purpose, is unused, unrevoked, and unexpired.
+- Grant belongs to the right account and security state version.
+- Reset context binding still matches if the design uses bindings.
+- Additional proofs are completed and sufficiently fresh.
+- Account is currently eligible for reset per policy.
+- Account is permitted to have a local password.
 
-Không tự thêm mật khẩu cục bộ cho tài khoản chỉ dùng SSO hoặc passkey nếu chính sách không cho phép. Việc này có thể tạo ra đường đăng nhập mới ngoài kiểm soát của nhà cung cấp danh tính.
+Never automatically add a local password to an SSO-only or passkey-only account if policy forbids it. Doing so can create a new login path outside the identity provider's control.
 
-Trạng thái khóa cũng cần phân biệt: khóa tạm do thử đăng nhập sai khác với tài khoản bị đình chỉ hoặc có hạn chế bảo mật. Không áp dụng một cờ `locked` mơ hồ để vô tình bỏ qua lệnh đình chỉ hoặc khóa người dùng khỏi luồng recovery hợp lệ.
+Lock states also require distinction: temporary lockouts from failed logins differ from suspended accounts or security holds. Never use a vague `locked` flag that accidentally bypasses suspensions or locks users out of valid recovery flows.
 
-## 4. Kiểm tra mật khẩu mới trước khi tiêu thụ grant
+## 4. Validating the New Password Before Consuming the Grant
 
-Một mật khẩu chưa đạt chính sách không nên làm mất reset grant còn hợp lệ. Kiểm tra cú pháp, độ dài, xác nhận và các yêu cầu chính sách trước bước tiêu thụ cuối cùng.
+A password failing policy should not forfeit an otherwise valid reset grant. Check syntax, length, confirmation, and policy requirements prior to final consumption.
 
-### 4.1. Dùng chính sách thống nhất
+### 4.1. Use a Unified Policy
 
-Reset và đăng ký/đổi mật khẩu phải dùng chính sách backend thống nhất. Nếu giao diện chấp nhận mật khẩu nhưng backend đăng nhập xử lý khác, người dùng có thể đổi thành công rồi không đăng nhập được.
+Reset and registration/password-change must share one unified backend policy. If the UI accepts a password that the login backend processes differently, a user could reset successfully and then be unable to sign in.
 
-Khi áp dụng NIST SP 800-63B-4, lưu ý các yêu cầu về độ dài theo vai trò của mật khẩu, danh sách chặn, hỗ trợ mật khẩu dài và kiểm chứng toàn bộ mật khẩu. Không suy ra một quy tắc “8 ký tự cho mọi trường hợp” hoặc bắt buộc tổ hợp chữ hoa, chữ thường, số và ký hiệu theo thói quen. [NIST SP 800-63B-4, Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#password-verifiers).
+When applying NIST SP 800-63B-4, note requirements on minimum length by password role, blocklists, long-password support, and checking the entire password. Do not fall back on a habitual "8 characters for everything" or mandatory uppercase/lowercase/digit/symbol composition rules. [NIST SP 800-63B-4, Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#password-verifiers).
 
-Ví dụ, NIST yêu cầu tối thiểu 15 ký tự khi mật khẩu là cơ chế xác thực một yếu tố; có thể cho phép ngắn hơn khi mật khẩu chỉ dùng trong MFA, nhưng tối thiểu vẫn là 8 ký tự. Nếu sản phẩm chọn một ngưỡng chung cao hơn cho dễ áp dụng, cần thống nhất ở mọi nơi. [NIST SP 800-63B-4, mục 3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#password-verifiers).
+For example, NIST requires a minimum of 15 characters when a password is a single-factor authenticator; shorter passwords may be allowed when used strictly in MFA, though still at least 8 characters. If a product picks one higher universal threshold for simplicity, enforce it consistently everywhere. [NIST SP 800-63B-4, Section 3.1.1.2](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#password-verifiers).
 
-### 4.2. Unicode, độ dài và xác nhận
+### 4.2. Unicode, Length, and Confirmation
 
-Nếu hỗ trợ Unicode, cần xác định cách chuẩn hóa và mã hóa trước khi băm. NIST khuyến nghị NFC; quy tắc được chọn phải nhất quán với bước đăng nhập. Không dùng bộ chuẩn hóa email hoặc backup code cho mật khẩu. [NIST SP 800-63B-4, Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#password-verifiers).
+If supporting Unicode, specify normalization and encoding before hashing. NIST recommends NFC; the chosen rule must match the sign-in step. Never use email or backup-code normalizers for passwords. [NIST SP 800-63B-4, Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#password-verifiers).
 
-Trong Java, `String.length()` đếm đơn vị UTF-16, không luôn bằng số Unicode code point. Phép đếm và giới hạn đầu vào phải tương ứng với chính sách, đồng thời có giới hạn kích thước request để tránh tiêu tốn tài nguyên.
+In Java, `String.length()` counts UTF-16 code units, not always Unicode code points. Counting and input limits must align with policy, paired with request size caps to prevent resource exhaustion.
 
-Không âm thầm cắt mật khẩu dài, chuyển tất cả sang chữ thường hoặc loại bỏ dấu cách. Nếu sản phẩm có quy tắc xử lý nào, phải được thiết kế và dùng nhất quán; người dùng cần biết đầu vào nào được chấp nhận.
+Never silently truncate long passwords, lowercase everything, or strip spaces. If a product has any processing rules, they must be intentional and uniform; users need to know which inputs are accepted.
 
-Ô nhập lại mật khẩu giúp phát hiện gõ nhầm, nhưng không thay thế bất kỳ bằng chứng xác thực nào. Cho phép password manager, autofill và thao tác dán; tránh buộc người dùng gõ thủ công một bí mật khó nhớ.
+The confirmation field catches typing mistakes, but does not replace any authentication proof. Allow password managers, autofill, and pasting; avoid forcing manual entry of hard-to-remember secrets.
 
-### 4.3. Danh sách chặn và bí mật đã lộ
+### 4.3. Blocklists and Breached Secrets
 
-Kiểm tra mật khẩu mới theo chính sách danh sách chặn của hệ thống. Không gửi mật khẩu rõ tới một dịch vụ bên ngoài để hỏi nó có bị lộ không. Nếu dùng nhà cung cấp kiểm tra dữ liệu rò rỉ, phải đánh giá giao thức bảo vệ dữ liệu và hành vi khi dịch vụ không khả dụng.
+Check new passwords against the system's blocklist policy. Never send plaintext passwords to an external service to ask whether they are leaked. If using a breach-check provider, evaluate its data-protection protocol and behavior when unavailable.
 
-Không gọi dịch vụ chậm trong khi giữ khóa tài khoản. Nếu chính sách kiểm tra thay đổi giữa bước chuẩn bị và commit, cần xác nhận lại phiên bản hoặc thực hiện lại kiểm tra thích hợp.
+Never call slow external services while holding account locks. If checking policy changes between preparation and commit, verify the version again or rerun appropriate checks.
 
-Không trả thông tin lịch sử mật khẩu nhạy cảm qua endpoint reset. Nếu tổ chức có quy tắc chống tái sử dụng, triển khai nó như một phần chính sách được kiểm soát; không lưu mật khẩu rõ để so sánh về sau.
+Never expose sensitive password history via reset endpoints. If the organization enforces reuse rules, implement them as controlled policy checks; never keep plaintext passwords for later comparison.
 
-## 5. Chuẩn bị password hash và giới hạn tài nguyên
+## 5. Preparing Password Hashes and Resource Limits
 
-Mật khẩu mới cần được băm bằng thư viện và thuật toán phù hợp, ví dụ Argon2id trong môi trường hỗ trợ, với salt riêng và tham số được chọn theo yêu cầu bảo mật, hiệu năng và môi trường triển khai. Nếu có yêu cầu dùng thuật toán được phê duyệt trong một môi trường cụ thể, lựa chọn cần tuân theo yêu cầu đó.
+New passwords must be hashed using a suitable library and algorithm—such as Argon2id where supported—with a unique salt and parameters chosen for security, performance, and deployment environment. If an environment mandates approved algorithms, choices must comply with those mandates.
 
-Không tự viết hàm băm mật khẩu bằng cách lặp SHA-256 hoặc mã hóa mật khẩu để có thể đọc lại. OWASP hướng dẫn dùng thuật toán băm mật khẩu thích nghi và giải thích vai trò của salt, pepper và work factor. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
+Never invent custom password hashing by looping SHA-256 or encrypting passwords so they can be read back. OWASP directs using adaptive password-hashing algorithms and explains salts, peppers, and work factors. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html).
 
-### 5.1. Băm ngoài giao dịch khóa ngắn
+### 5.1. Hash Outside Short-Lock Transactions
 
-Băm mật khẩu có thể tốn CPU và bộ nhớ. Giữ khóa database trong suốt thời gian đó làm tăng thời gian chờ và có thể bị lạm dụng.
+Password hashing can consume significant CPU and memory. Holding database locks throughout increases contention and invites abuse.
 
-Một cách tổ chức:
+One way to organize it:
 
 ~~~text
-Kiểm tra đầu vào và giới hạn thử
-  -> kiểm tra sơ bộ grant từ nguồn đáng tin cậy
-  -> kiểm tra chính sách mật khẩu
-  -> tính password hash
-  -> mở transaction ngắn
-  -> khóa tài khoản và kiểm tra lại toàn bộ điều kiện
-  -> tiêu thụ grant, lưu hash, cập nhật trạng thái
+Check input and attempt limits
+  -> preliminary grant check from authoritative source
+  -> check password policy
+  -> compute password hash
+  -> open short transaction
+  -> lock account and re-check all conditions
+  -> consume grant, store hash, update state
   -> commit
 ~~~
 
-Kiểm tra sơ bộ không quyết định thành công. Grant có thể bị tiêu thụ hoặc hết hạn trong khi đang băm; bước giao dịch phải bắt được thay đổi này. Hash đã tính nhưng không dùng được có thể bị bỏ đi.
+Preliminary checks do not determine success. The grant may be consumed or expire during hashing; the transaction step must catch this change. Unused computed hashes can simply be discarded.
 
-Giới hạn số tác vụ băm đồng thời và kích thước hàng đợi. Không để mọi token ngẫu nhiên từ Internet kích hoạt băm đắt tiền không giới hạn. Rate limit và kiểm tra grant sơ bộ cần xảy ra trước công việc tốn tài nguyên.
+Limit concurrent hashing jobs and queue depth. Never let arbitrary Internet tokens trigger unbounded expensive hashing. Rate limits and preliminary grant checks must precede resource-intensive work.
 
-### 5.2. Mã giả Java cho ranh giới xử lý
+### 5.2. Java Pseudocode for Processing Boundaries
 
-Các lớp trong ví dụ là mô hình minh họa, không phải API của một framework cụ thể:
+Classes in the example are an illustrative model, not a specific framework API:
 
 ~~~java
 ResetResult complete(ResetCommand command) {
@@ -174,40 +174,40 @@ ResetResult complete(ResetCommand command) {
     EncodedPassword encoded =
             passwordHasher.encode(prepared);
 
-    // Callback phải được commit thành công trước khi trả Completed.
+    // Callback must commit successfully before returning Completed.
     return transactions.execute(tx ->
             commitReset(tx, hint, command.context(), policy, encoded));
 }
 ~~~
 
-`commitReset` phải đọc lại grant và trạng thái tài khoản bằng transaction, không tin mù quáng `hint`. `hint.accountId` đến từ bản ghi grant đã xác minh phía máy chủ, không phải tài khoản do client chọn.
+`commitReset` must re-read the grant and account state inside the transaction, rather than blindly trusting `hint`. `hint.accountId` comes from the server-verified grant record, not a client-chosen account.
 
-Không đánh dấu token đã dùng trong `precheck`, vì người dùng vẫn có thể gửi mật khẩu không hợp lệ hoặc tác vụ băm có thể thất bại. Dọn bí mật khỏi bộ nhớ trong khả năng thư viện cho phép và tránh sao chép sang đối tượng sống lâu; Java `String` không bảo đảm xóa sạch dữ liệu khỏi bộ nhớ.
+Never mark the token used inside `precheck`, since the user could still submit an invalid password or hashing could fail. Clear secrets from memory to the extent the library permits and avoid copying them into long-lived objects; Java `String` does not guarantee memory erasure.
 
-## 6. Mô hình dữ liệu và phiên bản
+## 6. Data Model and Versioning
 
-Một thiết kế tối giản có các thực thể sau:
+A minimal design contains the following entities:
 
-| Thực thể | Trường chính | Mục đích |
+| Entity | Key Fields | Purpose |
 |---|---|---|
-| `account_security` | `user_id`, `recovery_allowed`, `local_password_allowed`, `password_version`, `reset_epoch`, `session_epoch`, `recovery_policy_version` | Trạng thái có thẩm quyền và điểm phối hợp |
-| `password_credential` | `user_id`, `password_hash`, `changed_at` | Verifier của mật khẩu hiện hành |
-| `password_reset_grant` | `id`, `user_id`, `token_digest`, `purpose`, `issued_password_version`, `issued_reset_epoch`, `policy_version`, `expires_at`, `consumed_at`, `revoked_at` | Quyền đặt lại mật khẩu |
-| `password_reset_completion` | `operation_id`, `grant_id`, `user_id`, `new_password_version`, `completed_at` | Kết quả bền vững để audit và đối chiếu retry |
-| `security_outbox` | `event_id`, `event_type`, `user_id`, `payload`, `created_at` | Việc cần xử lý sau commit |
+| `account_security` | `user_id`, `recovery_allowed`, `local_password_allowed`, `password_version`, `reset_epoch`, `session_epoch`, `recovery_policy_version` | Authoritative state and coordination point |
+| `password_credential` | `user_id`, `password_hash`, `changed_at` | Current password verifier |
+| `password_reset_grant` | `id`, `user_id`, `token_digest`, `purpose`, `issued_password_version`, `issued_reset_epoch`, `policy_version`, `expires_at`, `consumed_at`, `revoked_at` | Password reset authority |
+| `password_reset_completion` | `operation_id`, `grant_id`, `user_id`, `new_password_version`, `completed_at` | Durable outcome for auditing and retry reconciliation |
+| `security_outbox` | `event_id`, `event_type`, `user_id`, `payload`, `created_at` | Post-commit work items |
 
-Nếu dùng reset session, grant còn cần binding và trạng thái bằng chứng tương ứng. Khóa chính, khóa ngoại và ràng buộc cùng tài khoản phải được thiết kế đầy đủ.
+If using reset sessions, grants also need bindings and proof-state fields. Primary keys, foreign keys, and same-account constraints must be thoroughly designed.
 
-Các phiên bản có vai trò khác nhau:
+Versions serve distinct roles:
 
-- `password_version` tăng khi mật khẩu được thay đổi.
-- `reset_epoch` làm mất hiệu lực cả nhóm quyền reset đã cấp trước một mốc.
-- `session_epoch` phục vụ thu hồi session theo chính sách.
-- `recovery_policy_version` nhận diện chính sách đã dùng khi cấp quyền.
+- `password_version` increments when the password is changed.
+- `reset_epoch` invalidates whole batches of reset grants issued before a point.
+- `session_epoch` drives session revocation per policy.
+- `recovery_policy_version` identifies the policy active when authority was granted.
 
-Không gộp mọi thứ thành một biến nếu chưa xác định hậu quả. Ví dụ, đặt lại mật khẩu không tự có nghĩa phải xóa passkey; thu hồi session cũng không đồng nghĩa đổi verifier mật khẩu.
+Avoid collapsing everything into one variable without evaluating consequences. For instance, resetting a password does not automatically mean deleting passkeys; revoking sessions does not mean changing the password verifier.
 
-Các ràng buộc ví dụ:
+Example constraints:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_reset_token_digest
@@ -217,33 +217,33 @@ CREATE UNIQUE INDEX uq_completion_per_grant
     ON password_reset_completion (grant_id);
 ~~~
 
-Mỗi grant có tối đa một completion. Quyền tra cứu không được thay thế kiểm tra mục đích, tài khoản, hạn dùng và trạng thái. Những đoạn SQL trong bài dùng PostgreSQL và không phải migration hoàn chỉnh.
+Each grant has at most one completion. Lookup efficiency must never replace purpose, account, expiry, and state checks. SQL snippets in this lesson use PostgreSQL and are not complete migrations.
 
-## 7. Giao dịch hoàn tất
+## 7. Completion Transaction
 
-### 7.1. Thứ tự khóa và đường ghi
+### 7.1. Lock Ordering and Write Paths
 
-Ví dụ chọn thứ tự:
+An example ordering choice:
 
 ~~~text
 account_security
   -> password_reset_grant
   -> password_credential
-  -> completion và outbox
+  -> completion and outbox
 ~~~
 
-Mọi đường đổi mật khẩu, cấp grant mới, khóa recovery và thao tác liên quan cần phối hợp với cùng điểm khóa hoặc cơ chế so sánh phiên bản tương đương. Nếu chỉ endpoint reset khóa tài khoản còn endpoint đổi mật khẩu bỏ qua, vẫn có cuộc đua.
+All password-change paths, grant issuance, recovery locks, and related operations must coordinate via the same lock point or equivalent version comparison. If only the reset endpoint locks the account while the change-password endpoint skips it, races remain.
 
-Việc cấp grant mới phải chụp `password_version` và `reset_epoch` nhất quán. Sau một lần reset, grant được tạo từ snapshot cũ không được trở thành quyền hợp lệ.
+Issuing new grants must capture `password_version` and `reset_epoch` consistently. After a reset, a grant minted from an older snapshot must never become valid authority.
 
-### 7.2. Khung giao dịch PostgreSQL
+### 7.2. PostgreSQL Transaction Skeleton
 
-`ASSERT` trong chú thích là điều kiện ứng dụng **phải kiểm tra và rollback khi sai**, không phải lệnh SQL chạy trực tiếp. Các tham số `:locked_*` được lấy từ hàng đã khóa; `:server_*` được suy ra từ quyền đã xác minh.
+`ASSERT` in comments indicates an application condition that **must be checked and rolled back if false**, not an executable SQL statement. Parameters `:locked_*` come from locked rows; `:server_*` come from verified authority.
 
 ~~~sql
 BEGIN;
 
--- 1. Khóa trạng thái tài khoản theo user_id của grant.
+-- 1. Lock account state by grant's user_id.
 SELECT user_id, recovery_allowed, local_password_allowed,
        password_version, reset_epoch, session_epoch,
        recovery_policy_version
@@ -251,9 +251,9 @@ FROM account_security
 WHERE user_id = :server_user_id
 FOR UPDATE;
 
--- ASSERT: tài khoản được phép reset mật khẩu cục bộ.
+-- ASSERT: account is permitted to reset local password.
 
--- 2. Khóa và đọc lại grant.
+-- 2. Lock and re-read grant.
 SELECT id, user_id, purpose, issued_password_version,
        issued_reset_epoch, policy_version, expires_at,
        consumed_at, revoked_at
@@ -263,14 +263,14 @@ WHERE id = :server_grant_id
   AND token_digest = :server_token_digest
 FOR UPDATE;
 
--- ASSERT: đúng mục đích PASSWORD_RESET;
--- binding và bằng chứng bổ sung còn hợp lệ;
--- policy_version khớp chính sách hiện hành;
--- issued_password_version = phiên bản đã khóa;
--- issued_reset_epoch = reset_epoch đã khóa.
--- Xác nhận chính sách mật khẩu dùng để chuẩn bị hash còn hợp lệ.
+-- ASSERT: exact purpose PASSWORD_RESET;
+-- bindings and additional proofs remain valid;
+-- policy_version matches current policy;
+-- issued_password_version = locked version;
+-- issued_reset_epoch = locked reset_epoch.
+-- Confirm password policy used to prepare hash still applies.
 
--- 3. Tiêu thụ có điều kiện tại thời điểm quyết định.
+-- 3. Conditional consumption at decision time.
 UPDATE password_reset_grant
 SET consumed_at = clock_timestamp()
 WHERE id = :server_grant_id
@@ -284,18 +284,18 @@ WHERE id = :server_grant_id
   AND policy_version = :locked_recovery_policy_version
 RETURNING id;
 
--- ASSERT: đúng một dòng.
+-- ASSERT: exactly one row.
 
--- 4. Lưu hash đã chuẩn bị; không lưu mật khẩu rõ.
+-- 4. Store prepared hash; never store plaintext password.
 UPDATE password_credential
 SET password_hash = :encoded_password,
     changed_at = clock_timestamp()
 WHERE user_id = :server_user_id;
 
--- ASSERT: đúng một dòng trong mô hình tài khoản có mật khẩu.
+-- ASSERT: exactly one row in a password-enabled account model.
 
--- 5. Tăng phiên bản và thu hồi theo chính sách ví dụ.
--- Ví dụ này tự động vô hiệu hóa các session cũ.
+-- 5. Increment versions and revoke per example policy.
+-- This example automatically invalidates older sessions.
 UPDATE account_security
 SET password_version = password_version + 1,
     reset_epoch = reset_epoch + 1,
@@ -303,9 +303,9 @@ SET password_version = password_version + 1,
 WHERE user_id = :server_user_id
 RETURNING password_version, reset_epoch, session_epoch;
 
--- Lưu giá trị trả về làm các :new_* tương ứng.
+-- Save returned values as corresponding :new_* parameters.
 
--- 6. Thu hồi các grant reset khác.
+-- 6. Revoke sibling reset grants.
 UPDATE password_reset_grant
 SET revoked_at = clock_timestamp()
 WHERE user_id = :server_user_id
@@ -313,7 +313,7 @@ WHERE user_id = :server_user_id
   AND consumed_at IS NULL
   AND revoked_at IS NULL;
 
--- 7. Ghi kết quả bền vững.
+-- 7. Record durable completion.
 INSERT INTO password_reset_completion (
     operation_id, grant_id, user_id,
     new_password_version, completed_at
@@ -322,7 +322,7 @@ INSERT INTO password_reset_completion (
     :new_password_version, clock_timestamp()
 );
 
--- 8. Ghi sự kiện; payload không chứa bí mật.
+-- 8. Record event; payload contains no secrets.
 INSERT INTO security_outbox (
     event_id, event_type, user_id, payload, created_at
 ) VALUES (
@@ -333,210 +333,210 @@ INSERT INTO security_outbox (
 COMMIT;
 ~~~
 
-Chỉ sau khi transaction đã commit thành công, API mới trả kết quả hoàn tất. Nếu lưu hash, completion hoặc outbox lỗi, toàn bộ thay đổi phải rollback, kể cả `consumed_at`.
+Only after the transaction commits successfully may the API return a completed outcome. If saving the hash, completion, or outbox fails, all changes must roll back, including `consumed_at`.
 
-Thời hạn grant được kiểm tra bằng thời gian database tại bước tiêu thụ, sau khi chờ khóa. Nếu chính sách yêu cầu một deadline khác, phải biểu diễn rõ; không dùng timestamp lấy từ đầu request để bỏ qua việc token đã hết hạn trong lúc chờ.
+Grant expiration is checked using database time at consumption, after waiting for locks. If policy requires another deadline, express it explicitly; never use a timestamp captured at request start to overlook a token expiring while waiting.
 
-Nếu reset grant được đổi thành reset session trước đó, token gốc có thể đã được tiêu thụ ở bước đổi. Khi đó transaction cuối phải tiêu thụ **grant hoặc reset session còn có quyền thay mật khẩu**, không cố tiêu thụ lại token đã đóng và cũng không bỏ qua trạng thái dùng một lần của quyền mới.
+If a reset grant was previously exchanged for a reset session, the original token may already have been consumed at exchange time. In that case, the final transaction must consume the **grant or reset session holding password-change authority**, neither trying to re-consume an already-closed token nor skipping single-use enforcement on the new authority.
 
-### 7.3. Luồng thành công
+### 7.3. Successful Flow
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant A as Reset API
-    participant H as Bộ băm mật khẩu
-    participant D as Database có thẩm quyền
-    participant W as Outbox worker
-    U->>A: Gửi quyền reset và mật khẩu mới
-    A->>A: Giới hạn thử, precheck và kiểm tra chính sách
-    A->>H: Tính password hash
-    H-->>A: Verifier đã mã hóa theo định dạng lưu trữ
-    A->>D: BEGIN, khóa và kiểm tra lại
-    A->>D: Tiêu thụ grant, lưu hash, tăng phiên bản
-    A->>D: Thu hồi quyền cũ, ghi completion và outbox
+    participant H as Password Hasher
+    participant D as Authoritative Database
+    participant W as Outbox Worker
+    U->>A: Submit reset authority and new password
+    A->>A: Rate limits, precheck, and policy validation
+    A->>H: Compute password hash
+    H-->>A: Verifier encoded in storage format
+    A->>D: BEGIN, lock, and re-check
+    A->>D: Consume grant, store hash, increment versions
+    A->>D: Revoke old rights, write completion and outbox
     A->>D: COMMIT
-    D-->>A: Commit thành công
-    A-->>U: Hoàn tất; chuyển tới đăng nhập thông thường
-    W->>D: Đọc sự kiện đã commit
-    W-->>U: Thông báo bảo mật
+    D-->>A: Commit succeeded
+    A-->>U: Completed; route to normal sign-in
+    W->>D: Read committed event
+    W-->>U: Security notification
 ~~~
 
-Việc tăng epoch phải được nơi sử dụng token thực thi. Một hàng database thay đổi không tự làm vô hiệu hóa cookie hoặc JWT ở các dịch vụ chưa đối chiếu trạng thái đó.
+Epoch increments must be enforced wherever tokens are used. A changed database row does not automatically invalidate cookies or JWTs in services that do not check that state.
 
-## 8. Xử lý yêu cầu đồng thời và các cuộc đua
+## 8. Handling Concurrency and Races
 
-### 8.1. Hai request dùng cùng một grant
+### 8.1. Two Requests Using the Same Grant
 
-Nếu hai instance cùng precheck một token còn hiệu lực, cả hai có thể tính hash. Chỉ transaction quyết định request nào được ghi nhận.
+If two instances precheck a valid token concurrently, both may compute hashes. Only the transaction decides which request commits.
 
-| Thời điểm | Request A | Request B |
+| Time | Request A | Request B |
 |---|---|---|
-| 1 | Precheck hợp lệ, tính hash A | Precheck hợp lệ, tính hash B |
-| 2 | Khóa tài khoản và grant | Chờ khóa |
-| 3 | Tiêu thụ grant, đổi mật khẩu, commit | |
-| 4 | | Đọc lại trạng thái sau khi lấy khóa |
-| 5 | | Thấy grant đã dùng hoặc phiên bản đã đổi, từ chối |
+| 1 | Precheck succeeds, computes hash A | Precheck succeeds, computes hash B |
+| 2 | Locks account and grant | Waits for lock |
+| 3 | Consumes grant, changes password, commits | |
+| 4 | | Re-reads state after acquiring lock |
+| 5 | | Sees grant used or version changed, rejects |
 
-Kết quả đúng là một completion và một lần tăng phiên bản. Không được để “request đến sau thắng” khi cùng một grant đã bị dùng.
+The correct outcome is one completion and one version increment. Never allow "last writer wins" when the same grant has already been used.
 
-Trong PostgreSQL `READ COMMITTED`, cập nhật cạnh tranh có thể chờ transaction trước và đánh giá lại điều kiện trên phiên bản hàng mới. Tuy nhiên, mức cô lập này không tự tạo nhất quán cho mọi điều kiện liên quan nhiều hàng; thiết kế còn cần khóa và quy ước đường ghi như ở mục 7. [PostgreSQL 18, Read Committed](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED).
+In PostgreSQL `READ COMMITTED`, concurrent updates may wait for the prior transaction and re-evaluate conditions against the new row version. However, that isolation level does not automatically guarantee multi-row invariants; the design still requires locks and write-path conventions as in section 7. [PostgreSQL 18, Read Committed](https://www.postgresql.org/docs/18/transaction-iso.html#XACT-READ-COMMITTED).
 
-### 8.2. Hai grant khác nhau của cùng tài khoản
+### 8.2. Two Different Grants for the Same Account
 
-Một người có thể xin liên kết nhiều lần. Nếu grant A và B cùng được cấp ở `password_version=7`, `reset_epoch=3`, completion từ A tăng thành phiên bản 8 và epoch 4. B không còn quyền ghi đè mật khẩu, dù thời hạn riêng của B chưa kết thúc.
+A user may request links multiple times. If grants A and B were both issued at `password_version=7`, `reset_epoch=3`, completion from A advances to version 8 and epoch 4. B loses authority to overwrite the password even if B's own expiry has not passed.
 
-Việc thu hồi bản ghi sibling grant giúp quản lý trạng thái; kiểm tra version/epoch là hàng rào bổ sung. Cả phát hành và sử dụng phải thực thi cùng mô hình, nếu không grant tạo từ snapshot cũ có thể lọt qua.
+Revoking sibling grant rows helps manage state; version/epoch checks provide an additional fence. Both issuance and consumption must enforce the same model, otherwise a grant minted from a stale snapshot can slip through.
 
-Không thu hồi session hoặc đổi mật khẩu chỉ vì nhận một yêu cầu gửi liên kết mới chưa xác minh. Người lạ biết email không được quyền gây mất truy cập của chủ tài khoản.
+Never revoke sessions or change passwords solely upon receiving an unverified request for a new link. A stranger knowing an email must not gain the ability to lock out the account owner.
 
-### 8.3. Reset cạnh tranh với đổi mật khẩu đang đăng nhập
+### 8.3. Reset Racing with Signed-In Password Change
 
-Đường đổi mật khẩu có xác thực cũng cần làm mất hiệu lực các reset grant cũ theo chính sách. Nếu nó chỉ ghi hash mà không cập nhật version/epoch, một liên kết cũ có thể đổi lại mật khẩu sau đó.
+Authenticated password-change paths must also invalidate old reset grants per policy. If they merely write a hash without updating versions/epochs, an old link could later change the password back.
 
-Khóa và phiên bản giúp xác định thứ tự có thẩm quyền. Không dùng thời điểm người dùng mở trang làm thứ tự ưu tiên; trang đã mở không có quyền giữ nguyên trạng thái bảo mật mãi mãi.
+Locks and versions establish authoritative ordering. Never use the timestamp when a user opened a page to arbitrate priority; an open page has no right to freeze security state forever.
 
-### 8.4. Đăng nhập bằng mật khẩu cũ đang chạy đồng thời
+### 8.4. Concurrent Login Using the Old Password
 
-Một cuộc đua ít rõ hơn:
+A subtler race condition:
 
 ~~~text
-Login L đọc hash và password_version=7
-  -> xác minh mật khẩu cũ, tác vụ băm còn đang chạy
+Login L reads hash and password_version=7
+  -> verifying old password; hashing work is still running
 
-Reset R commit:
-  -> password_version=8, session_epoch tăng
+Reset R commits:
+  -> password_version=8, session_epoch increments
 
-Login L tiếp tục:
-  -> nếu lấy epoch mới rồi cấp session mà không kiểm tra lại
-     phiên bản mật khẩu đã xác minh, mật khẩu cũ có thể tạo session mới.
+Login L continues:
+  -> if it reads the new epoch and issues a session without re-checking
+     the verified password version, the old password could mint a new session.
 ~~~
 
-Đường đăng nhập phải ràng buộc kết quả xác minh với đúng phiên bản đã đọc. Trước khi cấp session, kiểm tra lại trạng thái có thẩm quyền hoặc dùng cơ chế so sánh phiên bản phù hợp. Nếu phiên bản đã đổi, xác minh cũ không được nâng thành session mang epoch mới.
+The login path must bind verification results to the exact version read. Before minting a session, re-check authoritative state or use an appropriate version comparison. If the version changed, an old verification must never be promoted into a session carrying the new epoch.
 
-Không chỉ xử lý cuộc đua ở endpoint reset. Đường refresh token, remember-me và tạo session cũng phải tuân theo phiên bản trạng thái hiện hành.
+Do not handle races only at the reset endpoint. Refresh-token, remember-me, and session-creation paths must also obey current state versions.
 
-## 9. Thu hồi session và quyền khôi phục cũ
+## 9. Revoking Sessions and Old Recovery Authority
 
-### 9.1. Xác định chính sách cụ thể
+### 9.1. Defining Explicit Policy
 
-Ví dụ giao dịch trong bài chọn **tự động thu hồi session cũ** sau reset bằng cách tăng `session_epoch`. Đây là lựa chọn thiết kế cần được thực thi đầy đủ, không phải hành vi tự có của một framework.
+The example transaction in this lesson chooses **automatic revocation of old sessions** after reset by incrementing `session_epoch`. That is a design choice that must be enforced end to end, not an automatic behavior provided by a framework.
 
-Ở luồng quên mật khẩu thông thường, sản phẩm có thể có chính sách khác được đánh giá rõ. Nếu đang xử lý nghi ngờ chiếm đoạt tài khoản, không để một lựa chọn tiện lợi trên giao diện duy trì session của kẻ tấn công.
+In routine forgot-password flows, products may adopt a different clearly evaluated policy. When handling suspected account compromise, never let a UI convenience option preserve an attacker's session.
 
-Các loại quyền cần được xét riêng:
+Each authority type requires separate consideration:
 
-| Loại quyền | Cách xử lý theo chính sách minh họa |
+| Authority Type | Handling Under Illustrative Policy |
 |---|---|
-| Session trình duyệt | Kiểm tra epoch hoặc trạng thái thu hồi ở backend |
-| Refresh token | Từ chối các token/family thuộc trạng thái cũ |
-| Remember-me token | Vô hiệu hóa hoặc đưa vào cùng cơ chế phiên bản |
-| Reset grant khác | Thu hồi và chặn bằng reset epoch/password version |
-| Recovery grant khác có quyền thay credential | Đánh giá và thu hồi nếu có thể khôi phục quyền cũ |
-| Access token tự chứa | Có cơ chế đối chiếu hoặc thu hồi tương ứng |
-| API key, app password | Có chính sách riêng; không mặc định bị thu hồi do đổi mật khẩu |
+| Browser sessions | Check epoch or revocation status on the backend |
+| Refresh tokens | Reject tokens/families belonging to older state |
+| Remember-me tokens | Invalidate or place under the same versioning mechanism |
+| Other reset grants | Revoke and block via reset epoch/password version |
+| Other recovery grants able to change credentials | Evaluate and revoke if capable of restoring old access |
+| Self-contained access tokens | Have corresponding lookup or revocation mechanisms |
+| API keys, app passwords | Dedicated policy; not implicitly revoked merely by password change |
 
-Không xóa passkey hay seed TOTP như một tác dụng phụ không được định nghĩa. Nhưng nếu một authenticator đã bị xác định là bị chiếm quyền, phải xử lý nó trong luồng sự cố phù hợp.
+Do not delete passkeys or TOTP seeds as an undocumented side effect. Yet if an authenticator is confirmed compromised, handle it in the appropriate incident workflow.
 
-### 9.2. Epoch không có tác dụng nếu không ai kiểm tra
+### 9.2. Epochs Do Nothing If Nobody Checks Them
 
-JWT có chữ ký đúng và chưa hết hạn vẫn có thể được chấp nhận nếu resource server chỉ kiểm tra chữ ký và `exp`. Tăng một số trong database không tự thay đổi điều đó.
+A properly signed, unexpired JWT will still be accepted if resource servers check only signature and `exp`. Incrementing a number in a database does not change that on its own.
 
-Để thu hồi có hiệu lực theo thời hạn cam kết, cần một phương án như đối chiếu trạng thái đáng tin cậy, introspection, denylist hoặc cơ chế quản lý phiên bản tương đương. Nếu dùng cache, xác định cửa sổ dữ liệu cũ và cách xử lý khi cache không được cập nhật.
+To make revocation effective within promised bounds, use authoritative state checks, introspection, denylists, or an equivalent version-management scheme. When using caches, bound the stale-data window and define behavior when cache updates fail.
 
-TTL ngắn chỉ giới hạn thời gian tồn tại tối đa; nó không đồng nghĩa thu hồi tức thời. Khi chưa có cơ chế thu hồi toàn hệ thống, phải nói đúng giới hạn của thiết kế, không tuyên bố mọi phiên đã bị chặn ngay sau commit.
+Short TTLs only bound maximum survival time; they do not equal instant revocation. Without system-wide revocation enforcement, state the design's true limits rather than claiming all sessions are blocked immediately upon commit.
 
-### 9.3. Cạnh tranh với refresh và các request đang chạy
+### 9.3. Races with Refresh and In-Flight Requests
 
-Nếu refresh token được xác minh trước reset nhưng cấp token sau reset, kết quả vẫn phải bị ràng buộc với phiên bản đã kiểm tra. Không gắn epoch mới vào một proof cũ để làm nó sống lại.
+If a refresh token was verified before reset yet mints a token after reset, the outcome must still bind to the verified version. Never stamp the new epoch onto an old proof to keep it alive.
 
-Thu hồi cũng không tự đảo ngược một giao dịch nghiệp vụ đã được cấp phép trước thời điểm thu hồi. Hành động nhạy cảm có thể cần kiểm tra trạng thái sát thời điểm commit của chính hành động đó.
+Revocation also does not automatically undo a business transaction already authorized before revocation. Sensitive actions may need state checks right at their own commit points.
 
-Đừng dùng outbox gửi email làm cơ chế thu hồi duy nhất nếu hệ thống cam kết thu hồi ngay. Outbox có thể hỗ trợ dọn kho session, nhưng điểm chấp nhận token phải có hàng rào trạng thái đáp ứng cam kết.
+Never rely solely on an email-sending outbox as the revocation mechanism if the system promises immediate cutoff. The outbox can assist cleaning session stores, while token-acceptance points must enforce state fences meeting the commitment.
 
-## 10. Retry, double submit và commit chưa rõ kết quả
+## 10. Retries, Double Submits, and Ambiguous Commits
 
-### 10.1. Phân loại lỗi theo ranh giới commit
+### 10.1. Classifying Failures by Commit Boundary
 
-| Sự cố | Ý nghĩa | Hành vi |
+| Incident | Meaning | Behavior |
 |---|---|---|
-| Mật khẩu không đạt chính sách | Chưa đến quyết định tiêu thụ cuối | Hiển thị lỗi phù hợp, không làm mất grant hợp lệ |
-| Hash thất bại hoặc quá tải | Chưa commit thay đổi | Lỗi tạm thời; không đánh dấu hoàn tất |
-| Ghi hash hoặc completion lỗi | Transaction rollback | Mật khẩu cũ và trạng thái grant giữ nhất quán |
-| Commit thành công, mất HTTP response | Reset đã hoàn tất | Không dùng lại grant để đổi mật khẩu lần nữa |
-| Kết nối đứt trong lúc commit | API chưa biết kết quả | Đối chiếu completion trên nguồn có thẩm quyền |
-| Email hoặc dọn cache lỗi sau commit | Mật khẩu đã đổi | Retry việc phụ trợ, không mở lại grant |
+| Password fails policy | Final consumption decision not reached | Show clear error; do not forfeit valid grant |
+| Hashing failure or overload | Change not committed | Temporary error; do not mark completed |
+| Hash or completion write error | Transaction rolls back | Old password and grant state remain consistent |
+| Commit succeeded, HTTP response lost | Reset completed | Do not reuse grant to change password again |
+| Connection dropped during commit | API outcome unknown | Reconcile completion against authoritative source |
+| Email or cache cleanup failed post-commit | Password changed | Retry auxiliary tasks; do not reopen grant |
 
-Không báo “chưa đổi mật khẩu” chỉ vì request bị timeout. Timeout chỉ mô tả việc client không nhận được kết quả đúng hạn.
+Never report "password not changed" merely because a request timed out. A timeout only indicates the client did not receive the response in time.
 
-### 10.2. Đối chiếu bằng completion record
+### 10.2. Reconciling via Completion Records
 
-`password_reset_completion` cho biết operation nào đã commit, cho tài khoản/grant nào và ở phiên bản nào. Nó không chứa mật khẩu, token rõ hoặc hash mật khẩu.
+`password_reset_completion` indicates which operation committed, for which account/grant, and at which version. It contains no passwords, raw tokens, or password hashes.
 
-Tra cứu kết quả cần ràng buộc với reset context hoặc một receipt có kiểm soát; không tạo endpoint công khai để người biết email dò thời điểm tài khoản đổi mật khẩu.
+Outcome lookups must bind to the reset context or a controlled receipt; never expose a public endpoint letting anyone knowing an email probe when an account changed its password.
 
-Một completion cũ chỉ chứng minh thao tác đó đã hoàn tất tại thời điểm ghi nhận. Nó không bảo đảm mật khẩu hiện tại vẫn là mật khẩu được đặt khi đó, vì người dùng có thể đã đổi thêm lần khác.
+An old completion proves only that the operation completed when recorded. It does not guarantee the current password is still the one set then, because the user may have changed it again afterward.
 
-Không xác định commit thành công bằng cách thử đăng nhập với mật khẩu mới. Cách đó có thể tạo session, kích hoạt rate limit, phụ thuộc MFA và vẫn không giải thích đầy đủ trạng thái giao dịch.
+Never determine commit success by attempting to sign in with the new password. Doing so can mint sessions, trigger rate limits, depend on MFA, and still fail to explain transaction state fully.
 
-### 10.3. Nếu bổ sung idempotency
+### 10.3. If Adding Idempotency
 
-Khóa idempotency có thể ràng buộc operation với cùng grant và context đã xác minh. Sau khi có completion, cùng operation chỉ trả receipt của kết quả đã có, không chạy lại cập nhật.
+Idempotency keys can bind an operation to the verified grant and context. After completion, the same operation returns only the existing outcome receipt without rerunning updates.
 
-Phải xác định rõ hợp đồng khi request sau gửi mật khẩu khác. Không được trả lời theo nghĩa “mật khẩu mới trong request sau đã được chấp nhận” nếu server chỉ đang trả receipt của operation trước. Có thể yêu cầu client tra trạng thái qua một luồng riêng hoặc từ chối submission lại theo hợp đồng API.
+Specify the contract clearly when a later request sends a different password. Never imply "the new password in the later request was accepted" if the server is only returning the prior operation's receipt. Clients can be directed to query status via a separate flow or have resubmissions rejected per the API contract.
 
-Không lưu thêm SHA-256 của mật khẩu chỉ để nhận diện payload retry: nó tạo một verifier nhanh để đoán mật khẩu ngoại tuyến. Thiết kế idempotency nên tránh giữ bí mật hoặc dấu kiểm chứng mới không cần thiết.
+Never store an extra SHA-256 of the password just to recognize retry payloads: it creates a fast verifier for offline password guessing. Idempotency designs should avoid retaining unnecessary secrets or new verification digests.
 
-Double submit do bấm nút hai lần phải bị backend xử lý an toàn ngay cả khi không có idempotency riêng. Khóa nút giao diện chỉ giúp trải nghiệm.
+Double submits from clicking twice must be handled safely by the backend even without dedicated idempotency. Disabling UI buttons only helps UX.
 
-### 10.4. Không dùng giao dịch bù để hồi sinh quyền cũ
+### 10.4. Never Use Compensating Transactions to Revive Old Authority
 
-Sau commit, email không gửi được hoặc client báo lỗi không phải lý do khôi phục hash cũ hay đặt `consumed_at=NULL`. Việc bù như vậy có thể làm sống lại token đã bị đánh cắp.
+After commit, failed email delivery or client-reported errors are never reasons to restore the old hash or set `consumed_at=NULL`. Such compensation can resurrect a stolen token.
 
-Nếu cần một lần reset mới, cấp quyền mới sau bằng chứng phù hợp. Không tự gửi mật khẩu mới do server tạo vào email để “sửa lỗi” giao nhận.
+If a fresh reset is needed, issue new authority after proper proof. Never email a server-generated new password to "fix" delivery errors.
 
-## 11. Giao diện hoàn tất và đăng nhập lại
+## 11. Completion UI and Re-Signing In
 
-### 11.1. Mở liên kết không đồng nghĩa tiêu thụ quyền
+### 11.1. Opening a Link Is Not Consuming Authority
 
-Email scanner, trình xem trước liên kết và trình duyệt có thể tự gửi `GET`. Không đổi mật khẩu hoặc tiêu thụ quyền đổi mật khẩu chỉ vì liên kết được mở.
+Email scanners, link previewers, and browsers may send `GET` automatically. Never change the password or consume password-change authority merely because a link was opened.
 
-Nếu có bước đổi liên kết sang context giới hạn, thiết kế nó để hoạt động tự động của scanner không âm thầm tước khả năng reset của người dùng. Việc hoàn tất thay mật khẩu cần một request chủ đích với bằng chứng và dữ liệu cần thiết.
+If there is a step exchanging the link for a scoped context, design it so automated scanner visits do not silently strip the user's reset capability. Completing the password change requires an intentional request carrying necessary proof and inputs.
 
-Trang reset nên giảm nguồn làm lộ token: không nạp công cụ phân tích không cần thiết, che thông tin nhạy cảm trong log và dùng chính sách referrer/cache phù hợp. Ví dụ:
+Reset pages should minimize token exposure surfaces: omit unnecessary analytics tools, redact sensitive details in logs, and set appropriate referrer/cache policies. For example:
 
 ~~~http
 Cache-Control: no-store
 Referrer-Policy: no-referrer
 ~~~
 
-Token trong URL liên kết ban đầu vẫn có thể đi vào log của hạ tầng nếu không che từ điểm tiếp nhận; header trên trang không xóa log đã có. Sau khi thiết lập context, có thể đưa người dùng tới URL không còn token theo thiết kế an toàn.
+Tokens in the initial link URL can still reach infrastructure logs if not scrubbed at intake; page headers do not erase already-recorded logs. Once the context is established, users can be moved to a token-free URL under a secure design.
 
-Khi sử dụng cookie reset context, áp dụng `Secure`, `HttpOnly`, `SameSite` phù hợp và cơ chế chống CSRF. Kiểm tra nguồn request và ràng buộc context theo kiến trúc; đừng cho rằng có một token trong bất kỳ trường nào thì mọi rủi ro CSRF đều tự biến mất.
+When using a reset-context cookie, apply `Secure`, `HttpOnly`, appropriate `SameSite`, and anti-CSRF controls. Check request origin and context binding per architecture; never assume having a token in some random field eliminates all CSRF risk.
 
-### 11.2. Thông báo sau commit
+### 11.2. Post-Commit Messaging
 
-Ví dụ nội dung:
+Example text:
 
-> Mật khẩu của bạn đã được đặt lại. Hãy đăng nhập bằng mật khẩu mới. Nếu bạn không thực hiện thao tác này, hãy mở mục hỗ trợ bảo mật.
+> Your password has been reset. Please sign in with your new password. If you did not perform this action, please open security support.
 
-Chỉ hiển thị kết quả hoàn tất sau khi backend có kết quả có thẩm quyền. Không đưa token, email đầy đủ hoặc mật khẩu vào trang thành công, URL chuyển hướng hay thông báo toast.
+Display completion only after the backend returns an authoritative outcome. Never put tokens, full emails, or passwords into the success page, redirect URLs, or toast messages.
 
-Nếu dùng POST/Redirect/GET, chọn đích do máy chủ kiểm soát và bảo đảm redirect không mang dữ liệu bí mật. Tham số `returnUrl` không được tạo open redirect.
+If using POST/Redirect/GET, pick a server-controlled destination and ensure the redirect carries no secret data. A `returnUrl` parameter must never create an open redirect.
 
-Không phản chiếu mật khẩu mới từ server để trình duyệt điền lại. Trường nhập lại phải được xử lý theo cùng quy tắc đã công bố; lỗi chính sách không được làm lộ token hoặc dữ liệu tài khoản.
+Never echo the new password from the server to refill browser inputs. Confirmation inputs must follow the same published rules; policy errors must never leak tokens or account data.
 
-### 11.3. Đăng nhập theo cơ chế thông thường
+### 11.3. Signing In via Normal Mechanisms
 
-Sau reset, người dùng đăng nhập bằng luồng hiện hành. Nếu tài khoản có MFA, vẫn cần hoàn thành MFA. Nếu mất cả MFA, chuyển sang quy trình recovery riêng; không tự bỏ qua yếu tố vì người dùng vừa reset mật khẩu.
+After reset, users sign in through the standard flow. If the account has MFA, MFA must still be completed. If MFA is also lost, route to a dedicated recovery workflow; never skip a factor merely because the user just reset their password.
 
-Khi tạo session mới sau đăng nhập, dùng session identifier mới theo framework, không nâng nguyên cookie của reset context thành phiên có mọi quyền. OWASP yêu cầu tái sinh session ID khi mức quyền thay đổi để giảm session fixation. [OWASP Session Management, Renew the Session ID](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change).
+When creating a new session upon sign-in, generate a fresh session identifier via the framework rather than promoting the reset-context cookie into a full-privilege session. OWASP requires regenerating session IDs upon privilege transitions to mitigate session fixation. [OWASP Session Management, Renew the Session ID](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change).
 
-Nếu trình duyệt đang đăng nhập một tài khoản khác, tài khoản đích vẫn đến từ grant. Tránh thao tác reset làm đổi ngầm danh tính của session đang hoạt động. Giao diện nên giải thích bước đăng nhập tiếp theo bằng nội dung không lộ thông tin ngoài ngữ cảnh được phép.
+If the browser is signed into another account, the target account still comes from the grant. Prevent reset actions from silently switching the identity of an active session. The UI should explain the next login step without revealing details beyond permitted context.
 
-## 12. Thông báo, audit và outbox sau commit
+## 12. Notifications, Audits, and Post-Commit Outbox
 
-Một sự kiện có thể gồm các tham chiếu nội bộ và phiên bản; các giá trị dưới đây chỉ để minh họa:
+An event may include internal references and versions; values below are illustrative only:
 
 ~~~json
 {
@@ -551,35 +551,35 @@ Một sự kiện có thể gồm các tham chiếu nội bộ và phiên bản;
 }
 ~~~
 
-Ghi thời gian từ nguồn tin cậy, loại luồng và metadata rủi ro tối thiểu cần thiết. Không có mật khẩu, hash mật khẩu, token, token digest hoặc cookie trong payload.
+Record trusted timestamps, flow type, and minimum necessary risk metadata. Include no passwords, password hashes, tokens, token digests, or cookies in the payload.
 
-Audit và outbox được ghi cùng transaction. Worker gửi thông báo qua kênh đã đăng ký và được chính sách đánh giá là an toàn. Nội dung không chứa mật khẩu mới hoặc liên kết có quyền đặt lại vô hạn.
+Audits and outbox entries are written inside the same transaction. Workers send notifications via registered channels evaluated by policy as safe. Content must contain no new passwords or unlimited reset links.
 
-Kênh “không phải tôi” cần một quy trình phản hồi sự cố có kiểm soát; không để một request dễ giả mạo tự đặt lại mật khẩu lần nữa hoặc khóa tài khoản vĩnh viễn.
+An "it wasn't me" channel needs a controlled incident-response workflow; never allow an easily spoofable request to reset the password again or permanently lock the account.
 
-Outbox thường cần retry và có thể phát sự kiện trùng. Consumer nên dùng `eventId` để khử trùng lặp khi có thể. Những sự kiện liên quan đến phiên bản cũng phải chịu được đảo thứ tự: không để sự kiện epoch 11 đến sau epoch 12 làm trạng thái quay về 11.
+Outboxes typically need retries and may emit duplicate events. Consumers should deduplicate using `eventId` where possible. Version-related events must also tolerate out-of-order delivery: never let an epoch-11 event arriving after epoch-12 regress state back to 11.
 
-Một job dọn session phải thu hồi đúng phạm vi phiên cũ, không xóa nhầm session hợp lệ được tạo sau reset chỉ vì sự kiện đến muộn. Có thể dùng epoch hoặc mốc phiên bản gắn với sự kiện thay vì lệnh “xóa tất cả tại lúc worker chạy” không phân biệt nguồn gốc.
+A session-cleanup job must revoke strictly the old session scope without accidentally deleting valid sessions created after the reset due to late events. Events can carry epochs or version watermarks rather than issuing an indiscriminate "delete all as of worker run time."
 
-Các chỉ số hữu ích gồm completion đã commit, lỗi giao dịch, từ chối token đã dùng, thời gian chờ khóa, tải bộ băm, tuổi sự kiện outbox và độ trễ thu hồi session. Không dùng tài khoản hoặc token thô làm metric label.
+Useful metrics include committed completions, transaction errors, spent-token rejections, lock wait times, hasher load, outbox event age, and session revocation latency. Never use raw account identifiers or tokens as metric labels.
 
-## 13. Reset mật khẩu trong hệ thống nghi bị chiếm đoạt hoặc dùng IdP
+## 13. Password Reset in Suspected-Compromise or IdP Systems
 
-### 13.1. Đổi mật khẩu chưa đủ để khôi phục toàn bộ quyền kiểm soát
+### 13.1. Changing Password Alone Is Not Full Control Recovery
 
-Kẻ tấn công có thể còn session, refresh token, API key hoặc authenticator do họ thêm. Họ cũng có thể đã đổi thông tin liên hệ trước đó.
+Attackers may still hold sessions, refresh tokens, API keys, or authenticators they added. They may also have altered contact information earlier.
 
-Quy trình sự cố cần rà soát các phương tiện và thay đổi trái phép, dùng bằng chứng đáng tin cậy theo chính sách. Không chỉ gửi thông báo hoặc mã mới tới địa chỉ vừa bị thay đổi rồi coi tài khoản đã an toàn. OWASP nhấn mạnh một lần reset mật khẩu đơn lẻ có thể chưa lấy lại quyền kiểm soát tài khoản bị chiếm đoạt. [OWASP Forgot Password, Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
+Incident workflows must review authenticators and unauthorized changes using trustworthy proof per policy. Never merely send notifications or new codes to a recently changed address and declare the account safe. OWASP emphasizes that a single password reset may not regain control of a compromised account. [OWASP Forgot Password, Account Recovery After Suspected Compromise](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
 
-Không tự khôi phục mọi địa chỉ hoặc số điện thoại cũ: chúng có thể đã bị thay vì mất quyền kiểm soát. Lịch sử giúp đánh giá bằng chứng, không phải lệnh tự động đảo ngược mọi thay đổi.
+Never blindly revert all old addresses or phone numbers: they might have been changed because access was lost. History aids evidence evaluation, not automatic reversal of every change.
 
-### 13.2. Khi mật khẩu nằm ở IdP hoặc dịch vụ khác
+### 13.2. When Passwords Reside at an IdP or External Service
 
-Transaction PostgreSQL trong bài chỉ bao phủ những thay đổi thuộc cùng nguồn dữ liệu có thẩm quyền. Nó không làm một lời gọi HTTP đổi mật khẩu ở IdP trở thành nguyên tử cùng database cục bộ.
+The PostgreSQL transaction in this lesson covers only mutations within that single authoritative data source. It does not make an HTTP password-change call to an IdP atomic with the local database.
 
-Nếu IdP quản lý mật khẩu, cần dùng quy trình hoàn tất do IdP hỗ trợ và ghi nhận kết quả có thẩm quyền của họ. Không tạo một mật khẩu cục bộ dự phòng để né lỗi tích hợp.
+If an IdP manages passwords, use completion flows supported by the IdP and record its authoritative outcome. Never create a fallback local password to work around integration errors.
 
-Nếu phải điều phối nhiều hệ thống, cần trạng thái bền vững như:
+When coordinating multiple systems, durable state tracking is needed, such as:
 
 ~~~text
 PENDING_EXTERNAL
@@ -587,83 +587,83 @@ PENDING_EXTERNAL
   -> LOCALLY_FINALIZED
 ~~~
 
-Đây là mô hình minh họa. Operation phải được ràng buộc, chống chạy lại và có cách đối chiếu khi timeout; dùng idempotency của nhà cung cấp nếu có. Không coi request timeout là bằng chứng IdP chưa đổi mật khẩu, và không cho một operation chưa rõ kết quả cấp thêm quyền tùy ý.
+This is an illustrative model. Operations must be bound, replay-protected, and reconcilable on timeouts; use provider idempotency if available. Never treat a request timeout as proof the IdP did not change the password, and never let an uncertain-outcome operation arbitrarily grant further permissions.
 
-Thời điểm hiển thị thành công phải phản ánh phần nào đã được xác nhận. Nếu chính sách yêu cầu thu hồi ở IdP và RP, theo dõi cả hai thay vì chỉ đổi một cờ cục bộ.
+When displaying success, reflect what has actually been confirmed. If policy mandates revocation at both IdP and RP, track both instead of flipping one local flag.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Thiết kế | Hậu quả |
+| Design | Consequence |
 |---|---|
-| Tiêu thụ token rồi commit riêng trước khi lưu hash | Người dùng mất quyền reset dù mật khẩu chưa đổi |
-| Lưu hash trước, tiêu thụ token sau trong transaction khác | Token có thể đổi mật khẩu nhiều lần |
-| Tin `user_id` trong body | Token một tài khoản có thể tác động tài khoản khác |
-| Chỉ kiểm tra token ở lúc mở trang | Token đã hết hạn hoặc bị thu hồi vẫn hoàn tất |
-| Tự đăng nhập và bỏ qua MFA | Reset mật khẩu trở thành đường vượt kiểm soát khác |
-| Chỉ xóa cookie hiện tại | Session hoặc token ở thiết bị khác còn hoạt động |
-| Gọi email trước commit | Thông báo thành công cho thay đổi đã rollback |
-| Mở lại token khi gửi thông báo thất bại | Hồi sinh quyền có thể đã bị lộ |
-| Tăng epoch nhưng dịch vụ không kiểm tra | Thu hồi chỉ tồn tại trên giấy |
-| Xác minh mật khẩu cũ rồi cấp session mang phiên bản mới | Cuộc đua đăng nhập vượt lần reset vừa hoàn tất |
-| Đưa mật khẩu vào fingerprint retry dạng băm nhanh | Tạo thêm khả năng đoán mật khẩu ngoại tuyến |
-| Dùng fallback mật khẩu cho tài khoản SSO-only | Tạo đường truy cập ngoài chính sách |
-| Thay đổi hash qua một công cụ hỗ trợ bỏ qua version/epoch | Liên kết và session cũ có thể sống lại |
-| Restore snapshot trước reset | Mật khẩu và token cũ có thể xuất hiện lại |
+| Consume token and commit separately before saving hash | User loses reset authority while password stays unchanged |
+| Save hash first, consume token later in another transaction | Token can change the password multiple times |
+| Trust `user_id` in request body | One account's token can mutate another account |
+| Check token only when opening the page | Expired or revoked tokens still complete |
+| Auto-sign in and skip MFA | Password reset becomes a control-bypass vector |
+| Delete only the current cookie | Sessions or tokens on other devices stay active |
+| Send email before commit | Success notice sent for a rolled-back change |
+| Reopen token when notification fails | Resurrects potentially compromised authority |
+| Increment epoch without services checking it | Revocation exists only on paper |
+| Verify old password then issue session with new version | Login race outlives the just-completed reset |
+| Put password into fast-hash retry fingerprint | Creates an offline password-guessing surface |
+| Use password fallback for SSO-only accounts | Creates an out-of-policy access path |
+| Change hash via support tool skipping version/epoch | Old links and sessions can come back to life |
+| Restore pre-reset snapshot | Old passwords and tokens can reappear |
 
-Restore cần chính sách riêng: tái lập lịch sử thu hồi đáng tin cậy hoặc vô hiệu hóa những quyền bị ảnh hưởng trước khi phục vụ. Failover có khả năng mất transaction đã xác nhận cũng giới hạn mức bảo đảm dùng một lần; thuật toán ứng dụng không sửa được lịch sử đã bị mất.
+Restores require a dedicated policy: replay trusted revocation history or invalidate affected authorities before serving traffic. Failovers risking loss of committed transactions also bound single-use guarantees; application algorithms cannot repair lost history.
 
-## 15. Tình huống thực tế và các kiểm chứng cần có
+## 15. Practical Scenario and Required Verifications
 
-### 15.1. Người dùng gửi hai lần, response đầu bị mất
+### 15.1. User Submits Twice, First Response Lost
 
-Mai quên mật khẩu, vẫn còn phương tiện cần thiết theo chính sách và nhận một reset grant hợp lệ.
+Mai forgot her password, still holds policy-required methods, and receives a valid reset grant.
 
-1. Mai nhập mật khẩu mới; request A qua kiểm tra, tính hash và vào transaction.
-2. Do mạng chậm, trình duyệt gửi request B với cùng grant.
-3. A tiêu thụ grant, lưu hash, tăng version/epoch, ghi completion và commit.
-4. Response A bị mất trước khi đến trình duyệt.
-5. B lấy khóa sau, thấy grant đã dùng hoặc epoch không còn khớp, nên không ghi hash lần nữa.
-6. Luồng đối chiếu kết quả có kiểm soát xác định operation A đã hoàn tất, hoặc giao diện hướng dẫn đăng nhập theo hợp đồng sản phẩm.
-7. Mai đăng nhập bằng mật khẩu đã đặt và vẫn hoàn thành MFA nếu được yêu cầu.
-8. Email thông báo có thể đến sau; gửi chậm không làm operation A quay lại trạng thái chưa hoàn tất.
+1. Mai enters a new password; request A passes validation, computes the hash, and enters the transaction.
+2. Due to slow network, the browser sends request B with the same grant.
+3. A consumes the grant, stores the hash, increments version/epoch, records completion, and commits.
+4. Response A is lost before reaching the browser.
+5. B acquires the lock afterward, sees the grant used or epoch mismatched, and does not write the hash again.
+6. Controlled outcome reconciliation identifies operation A as completed, or the UI directs signing in per product contract.
+7. Mai signs in with the set password and still completes MFA if required.
+8. Notification email may arrive later; slow delivery does not revert operation A to incomplete.
 
-Nếu B mang mật khẩu khác, server không được đổi sang mật khẩu B rồi nói đó là retry. Grant chỉ cho một completion.
+If B carries a different password, the server must never switch to password B and call it a retry. A grant allows only one completion.
 
-### 15.2. Các tình huống cần chứng minh
+### 15.2. Scenarios That Must Be Proven
 
-Bảng sau là yêu cầu kiểm chứng của thiết kế, không phải kết quả kiểm thử đã chạy trên ứng dụng.
+The table below states design verification requirements, not executed test results on an application.
 
-| Tình huống | Kết quả cần có |
+| Scenario | Required Outcome |
 |---|---|
-| Grant hợp lệ, mật khẩu đạt chính sách | Một completion, hash mới và phiên bản tăng đúng một lần |
-| Mật khẩu yếu hoặc nhập lại không khớp | Không thay mật khẩu; không tiêu thụ grant hợp lệ |
-| Grant sai mục đích hoặc khác tài khoản | Từ chối, không có thay đổi credential |
-| Grant đã dùng, hết hạn hoặc thu hồi | Không tạo completion mới |
-| Hai request cùng grant trên hai instance | Tối đa một lần cập nhật đã commit |
-| Hai grant cùng snapshot của một tài khoản | Grant thua không ghi đè kết quả sau khi version/epoch đã đổi |
-| Grant hết hạn trong lúc tính hash hoặc chờ khóa | Kiểm tra lại và từ chối theo deadline |
-| Chính sách mật khẩu/recovery đổi trước commit | Không dùng snapshot cũ trái chính sách hiện hành |
-| Ghi completion hoặc outbox lỗi | Rollback cả hash và trạng thái grant |
-| Commit thành công nhưng mất response | Không reset lần hai; đối chiếu kết quả phù hợp |
-| Login bằng mật khẩu cũ đang chạy đồng thời | Không tạo session mới từ proof thuộc phiên bản cũ |
-| Refresh token cạnh tranh với reset | Không làm sống lại quyền bằng epoch mới |
-| JWT cũ còn hạn | Hành vi đúng với cơ chế và cam kết thu hồi thực tế |
-| Người dùng có MFA hoặc mất MFA | Không bỏ qua MFA do reset mật khẩu |
-| Tài khoản SSO-only | Không tự thêm mật khẩu cục bộ |
-| Email lỗi hoặc sự kiện đến trùng/đảo thứ tự | Không đổi lại mật khẩu, không giảm epoch |
-| Scanner mở liên kết bằng GET | Không hoàn tất thay mật khẩu hoặc tước quyền đổi ngoài thiết kế |
-| Session đang thuộc tài khoản khác | Tài khoản đích vẫn do grant quyết định |
-| Body, URL, trace và error report | Không làm lộ mật khẩu hoặc token |
-| Restore/failover về dữ liệu cũ | Có hàng rào xử lý quyền và trạng thái bị ảnh hưởng |
+| Valid grant, compliant password | One completion, new hash, and versions incremented exactly once |
+| Weak password or mismatched confirmation | Password unchanged; valid grant unconsumed |
+| Grant with wrong purpose or different account | Rejected; no credential modification |
+| Used, expired, or revoked grant | No new completion created |
+| Two requests using same grant across two instances | At most one committed update |
+| Two grants from same account snapshot | Losing grant does not overwrite outcome after version/epoch changed |
+| Grant expires while hashing or waiting for locks | Re-checked and rejected per deadline |
+| Password or recovery policy changes before commit | Stale snapshot not used against current policy |
+| Completion or outbox write fails | Both hash and grant state roll back |
+| Commit succeeds while response drops | No second reset; appropriate outcome reconciliation |
+| Concurrent login with old password | Never mints a new session from an old-version proof |
+| Refresh token racing with reset | Never revives authority with the new epoch |
+| Unexpired old JWT | Behavior matches actual revocation mechanism and commitments |
+| User with MFA or lost MFA | Never skips MFA due to password reset |
+| SSO-only account | Never adds a local password |
+| Email error or duplicate/out-of-order events | Never reverts password or decrements epoch |
+| Scanner opens link via GET | Never completes password change or strips reset rights unexpectedly |
+| Active session belongs to another account | Target account remains determined by grant |
+| Body, URL, trace, and error reports | Never leak passwords or tokens |
+| Restore/failover to older data | Fences handle affected rights and states |
 
-Kiểm tra cạnh tranh cần nhiều kết nối hoặc tiến trình độc lập và quan sát completion, phiên bản mật khẩu cùng session thực sự được chấp nhận. Chỉ đếm HTTP 200 hoặc nhìn hash cuối cùng không đủ để phát hiện mọi lần ghi sai.
+Concurrency testing requires multiple independent connections or processes observing completions, password versions, and actually accepted sessions. Counting HTTP 200 responses or inspecting only the final hash is insufficient to catch every erroneous write.
 
-## 16. Tài liệu đối chiếu và phạm vi ví dụ
+## 16. References and Scope of Examples
 
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): bước đặt mật khẩu mới, đăng nhập lại, token và xử lý sự cố.
-- [NIST SP 800-63B-4 — Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#password-verifiers): chính sách và xử lý mật khẩu.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): băm mật khẩu, salt và work factor.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): vòng đời session và tái sinh session ID.
-- [PostgreSQL 18 — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html): cập nhật cạnh tranh và giới hạn mức cô lập.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): setting a new password, re-signing in, tokens, and incident handling.
+- [NIST SP 800-63B-4 — Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#password-verifiers): password policy and handling.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password hashing, salts, and work factors.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle and session ID regeneration.
+- [PostgreSQL 18 — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html): concurrent updates and isolation level limits.
 
-Mô hình version/epoch, tên bảng, Java, SQL và chính sách tự động thu hồi session trong bài là thiết kế minh họa. Chúng cần được tích hợp đầy đủ với nguồn quản lý credential, session, MFA và recovery của hệ thống; không phải mã triển khai hoàn chỉnh hoặc chứng nhận tuân thủ.
+The version/epoch model, table names, Java, SQL, and automatic session-revocation policy in this lesson are illustrative designs. They must be fully integrated with the system's authoritative credential, session, MFA, and recovery stores; they are not production-ready deployment code or compliance certification.

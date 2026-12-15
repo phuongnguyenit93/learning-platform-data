@@ -1,25 +1,25 @@
-# Test method security
+# Testing Method Security
 
-> **Chương:** Testing token security  
+> **Chapter:** Testing token security  
 > **Module:** SECURITY_TOKEN_SECURITY_FUNDAMENTALS  
-> **Bối cảnh:** Kiểm thử xác thực và phân quyền trong vòng đời token bảo mật; JWT, opaque token, access token, refresh token, claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại trong OAuth 2.0/OIDC.
+> **Context:** Testing authentication and authorization across the secure token lifecycle; JWTs, opaque tokens, access tokens, refresh tokens, claims, scopes, audiences, storage, revocation, and defenses against token theft or replay in OAuth 2.0/OIDC.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích method security và xác định lớp kiểm soát quyền ở tầng service/business method.
-2. Kiểm thử các annotation như **@PreAuthorize**, **@PostAuthorize**, **@PreFilter**, **@PostFilter**, **@Secured** và **@RolesAllowed**.
-3. Phân biệt role, authority, OAuth scope và tenant claim trong các biểu thức phân quyền.
-4. Tạo SecurityContext kiểm thử với user, JWT principal, scope và tenant context phù hợp.
-5. Kiểm tra cả trường hợp được phép, bị từ chối, thiếu xác thực, sai tenant và gọi qua proxy.
-6. Kết hợp method security tests với API integration tests, JWT decoder/introspection tests và kiểm thử quyền trên tài nguyên thực tế.
+1. Explain method security and identify permission enforcement at the service/business method layer.
+2. Test annotations including **@PreAuthorize**, **@PostAuthorize**, **@PreFilter**, **@PostFilter**, **@Secured**, and **@RolesAllowed**.
+3. Distinguish roles, authorities, OAuth scopes, and tenant claims in authorization expressions.
+4. Construct test `SecurityContext` instances with appropriate users, JWT principals, scopes, and tenant contexts.
+5. Test allowed cases, denied cases, unauthenticated access, wrong tenants, and invocation through proxies.
+6. Combine method security tests with API integration tests, JWT decoder/introspection tests, and real resource permission checks.
 
-## 1. Method security là gì?
+## 1. What Is Method Security?
 
-**Method security** là cơ chế thực thi authorization ngay tại phương thức của ứng dụng, thường ở service layer. Thay vì chỉ kiểm tra quyền ở controller hoặc API gateway, ứng dụng đặt chính sách lên method để mọi đường gọi đi qua Spring-managed bean đều phải tuân thủ.
+**Method security** is a mechanism that enforces authorization directly on application methods, typically at the service layer. Rather than checking permissions solely at controllers or the API gateway, the application attaches policies to methods so every call passing through a Spring-managed bean must comply.
 
-Ví dụ một endpoint đọc đơn hàng có thể được bảo vệ bởi URL rule, nhưng cùng service đó cũng được gọi từ scheduled job, message consumer hoặc một service khác. Nếu chỉ kiểm tra quyền tại controller, những đường gọi còn lại có thể bỏ qua chính sách. Method security giúp đặt kiểm soát gần với nghiệp vụ hơn.
+For instance, an order-reading endpoint might be protected by a URL rule, yet the same service is also invoked from scheduled jobs, message consumers, or other services. If permissions are enforced only at the controller, those remaining call paths can bypass the policy. Method security places access control closer to business logic.
 
 ~~~mermaid
 flowchart TD
@@ -28,17 +28,17 @@ flowchart TD
     C["Scheduled Job"] --> S
     D["Other Spring Service"] --> S
     S --> M["Method Security Interceptor"]
-    M -->|Được phép| R["Business logic + Repository"]
-    M -->|Bị từ chối| X["Access denied"]
+    M -->|Allowed| R["Business logic + Repository"]
+    M -->|Denied| X["Access denied"]
 ~~~
 
-Method security thường được triển khai bằng Spring AOP proxy và authorization interceptors. Khi caller gọi method qua proxy, Spring đánh giá Authentication, authorities và biểu thức authorization trước hoặc sau khi method chạy, tùy annotation.
+Method security is commonly implemented using Spring AOP proxies and authorization interceptors. When a caller invokes a method through the proxy, Spring evaluates the Authentication, authorities, and authorization expression before or after the method executes, depending on the annotation.
 
-**Method security không thay thế token validation.** Một access token phải được xác thực ở tầng security filter/resource server hoặc cơ chế tương ứng trước khi Authentication đáng tin được đưa vào SecurityContext. Method security sử dụng Authentication đó để quyết định quyền thực hiện nghiệp vụ.
+**Method security does not replace token validation.** An access token must be authenticated at the security filter/resource server layer or equivalent before a trusted `Authentication` enters the `SecurityContext`. Method security uses that `Authentication` to make business permission decisions.
 
-## 2. Bật và cấu hình method security
+## 2. Enabling and Configuring Method Security
 
-Trong Spring Security hiện đại, có thể bật method security bằng:
+In modern Spring Security, method security can be enabled via:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -50,7 +50,7 @@ public class MethodSecurityConfiguration {
 }
 ~~~
 
-Với cấu hình mặc định, các annotation pre/post authorization được bật. Nếu dùng annotation kiểu cũ hoặc JSR-250, cần bật rõ ràng:
+By default, pre/post authorization annotations are enabled. If using legacy or JSR-250 annotations, enable them explicitly:
 
 ~~~java
 @Configuration
@@ -62,42 +62,42 @@ public class MethodSecurityConfiguration {
 }
 ~~~
 
-| Annotation | Cấu hình cần thiết | Thời điểm kiểm tra |
+| Annotation | Required Configuration | Evaluation Timing |
 |---|---|---|
-| **@PreAuthorize** | Method security mặc định | Trước khi method chạy |
-| **@PostAuthorize** | Method security mặc định | Sau khi method trả kết quả |
-| **@PreFilter** | Method security mặc định | Lọc tham số collection trước khi method chạy |
-| **@PostFilter** | Method security mặc định | Lọc collection kết quả sau khi method chạy |
-| **@Secured** | securedEnabled = true | Kiểm tra authority trước method |
-| **@RolesAllowed** | jsr250Enabled = true | Kiểm tra role trước method |
+| **@PreAuthorize** | Default method security | Before method runs |
+| **@PostAuthorize** | Default method security | After method returns a result |
+| **@PreFilter** | Default method security | Filters collection parameters before method runs |
+| **@PostFilter** | Default method security | Filters returned collection after method runs |
+| **@Secured** | securedEnabled = true | Checks authorities before method |
+| **@RolesAllowed** | jsr250Enabled = true | Checks roles before method |
 
-Không nên cho rằng chỉ thêm annotation là đủ. Phải xác nhận cấu hình method security thực sự được nạp trong Spring context, bean được quản lý bởi Spring và caller đi qua proxy được bảo vệ.
+Do not assume adding an annotation alone suffices. Verify that the method security configuration is actually loaded in the Spring context, the bean is managed by Spring, and callers go through the protected proxy.
 
-## 3. Role, authority và OAuth scope
+## 3. Roles, Authorities, and OAuth Scopes
 
-Trong Spring Security, biểu thức method security thường so sánh GrantedAuthority.
+In Spring Security, method security expressions typically check `GrantedAuthority` values.
 
-- **Role** thường được biểu diễn bằng authority có prefix **ROLE_**, ví dụ **ROLE_ADMIN**.
-- **Authority** là chuỗi quyền cụ thể, ví dụ **orders:approve**.
-- **OAuth scope** thường được ánh xạ thành authority có prefix **SCOPE_**, ví dụ **SCOPE_orders.read**.
+- **Roles** are commonly represented as authorities prefixed with **ROLE_**, e.g., **ROLE_ADMIN**.
+- **Authorities** are specific permission strings, e.g., **orders:approve**.
+- **OAuth scopes** are commonly mapped to authorities prefixed with **SCOPE_**, e.g., **SCOPE_orders.read**.
 
 ~~~java
 @PreAuthorize("hasRole('ADMIN')")
 public void reconcileAllOrders() {
-    // Chỉ role ROLE_ADMIN
+    // Only role ROLE_ADMIN
 }
 
 @PreAuthorize("hasAuthority('SCOPE_orders.read')")
 public Order getOrder(String orderId) {
-    // Chỉ authority SCOPE_orders.read
+    // Only authority SCOPE_orders.read
 }
 ~~~
 
-**hasRole('ADMIN')** thường kiểm tra **ROLE_ADMIN** theo role prefix mặc định. **hasAuthority('SCOPE_orders.read')** so sánh chính xác chuỗi authority. Không trộn **hasRole('ROLE_ADMIN')** nếu role prefix đang tự thêm **ROLE_**, vì có thể tạo ra kiểm tra sai.
+**hasRole('ADMIN')** usually checks **ROLE_ADMIN** under the default role prefix. **hasAuthority('SCOPE_orders.read')** matches the authority string exactly. Never pass **hasRole('ROLE_ADMIN')** when the role prefix automatically prepends **ROLE_**, as that produces an unintended check.
 
-### Test phải phản ánh đúng cách ánh xạ token
+### Tests Must Reflect Real Token Mapping
 
-Ví dụ JWT có claim:
+Suppose a JWT carries the claims:
 
 ~~~json
 {
@@ -110,13 +110,13 @@ Ví dụ JWT có claim:
 }
 ~~~
 
-Resource Server có thể dùng JwtGrantedAuthoritiesConverter để ánh xạ scope thành **SCOPE_orders.read** và **SCOPE_orders.write**. Nếu ứng dụng có custom converter, tests phải kiểm tra converter đó. Một test tạo sẵn authority **SCOPE_orders.read** chỉ kiểm tra method authorization; nó chưa chứng minh claim scope từ JWT thật được ánh xạ đúng.
+The Resource Server may use `JwtGrantedAuthoritiesConverter` to map scopes into **SCOPE_orders.read** and **SCOPE_orders.write**. If the application uses a custom converter, tests must verify that converter. A test pre-constructing authority **SCOPE_orders.read** tests only method authorization; it does not prove scope claims from a real JWT are mapped accurately.
 
-## 4. Các annotation cần kiểm thử
+## 4. Annotations to Test
 
 ### 4.1. @PreAuthorize
 
-Đánh giá biểu thức trước khi method thực thi. Đây là annotation phổ biến nhất để kiểm tra role, scope, subject, tenant hoặc quyền trên resource.
+Evaluates an expression before method execution. This is the most common annotation for checking roles, scopes, subjects, tenants, or resource permissions.
 
 ~~~java
 @PreAuthorize("hasAuthority('SCOPE_orders.read')")
@@ -126,17 +126,17 @@ public Order findOrder(String orderId) {
 }
 ~~~
 
-Test cần có:
+Tests must cover:
 
-- Principal có scope phù hợp: method được gọi.
-- Principal thiếu scope: method bị từ chối.
-- Principal chỉ có role không liên quan: bị từ chối.
-- Không có Authentication: bị từ chối.
-- Scope có sai chính tả hoặc prefix: bị từ chối.
+- Principal with matching scope: method is invoked.
+- Principal missing scope: method is rejected.
+- Principal holding only unrelated roles: rejected.
+- Missing Authentication: rejected.
+- Misspelled or wrongly prefixed scope: rejected.
 
 ### 4.2. @PostAuthorize
 
-Đánh giá biểu thức sau khi method trả kết quả. Có thể dùng để kiểm tra ownership của object trả về.
+Evaluates an expression after the method returns a result. Useful for checking ownership of the returned object.
 
 ~~~java
 @PostAuthorize("@tenantPolicy.canRead(authentication, returnObject)")
@@ -146,16 +146,16 @@ public Order findOrder(String orderId) {
 }
 ~~~
 
-Test phải xác nhận dữ liệu của tenant hiện tại được trả về và dữ liệu tenant khác bị từ chối. Cần lưu ý method đã chạy và có thể đã truy vấn dữ liệu trước khi post-authorization được đánh giá. Không dùng @PostAuthorize làm cơ chế duy nhất cho method có side effect như chuyển tiền, xóa hoặc cập nhật dữ liệu.
+Tests must confirm data belonging to the current tenant is returned while data from another tenant is denied. Note that the method has already executed and queried data before post-authorization runs. Never rely on `@PostAuthorize` alone for methods with side effects such as transferring funds, deleting, or updating data.
 
-### 4.3. @PreFilter và @PostFilter
+### 4.3. @PreFilter and @PostFilter
 
-**@PreFilter** lọc phần tử đầu vào trước khi method thực thi. **@PostFilter** lọc phần tử collection sau khi method trả kết quả.
+**@PreFilter** filters input collection elements before the method runs. **@PostFilter** filters returned collection elements after the method runs.
 
 ~~~java
 @PreFilter("filterObject.tenantId == authentication.tokenAttributes['tenant_id']")
 public void updateOrders(List<OrderCommand> commands) {
-    // Xử lý collection sau khi lọc
+    // Processes collection after filtering
 }
 
 @PostFilter("filterObject.tenantId == authentication.tokenAttributes['tenant_id']")
@@ -164,13 +164,13 @@ public List<Order> findVisibleOrders() {
 }
 ~~~
 
-Cú pháp truy cập claim phụ thuộc kiểu Authentication và cấu hình ứng dụng. Trong thực tế nên cân nhắc bean policy chuyên biệt thay vì lặp biểu thức SpEL phức tạp.
+Claim-access syntax depends on the `Authentication` type and application configuration. In practice, prefer dedicated policy beans over repeating complex SpEL expressions.
 
-Không nên dùng @PostFilter để thay thế tenant predicate ở database: method có thể đã tải toàn bộ dữ liệu trước khi lọc, gây tốn tài nguyên và tăng nguy cơ lộ dữ liệu qua count, timing hoặc log. Với bulk update, cần xác định rõ atomic reject hay per-item authorization.
+Never use `@PostFilter` to replace database-level tenant predicates: the method may load all data before filtering, wasting resources and risking leaks via counts, timing, or logs. For bulk updates, specify clearly whether atomic rejection or per-item authorization applies.
 
-### 4.4. @Secured và @RolesAllowed
+### 4.4. @Secured and @RolesAllowed
 
-Hai annotation này có thể xuất hiện trong codebase cũ:
+These two annotations may appear in legacy codebases:
 
 ~~~java
 @Secured("ROLE_FINANCE")
@@ -183,11 +183,11 @@ public AuditReport readAuditReport() {
 }
 ~~~
 
-Test cần xác nhận đã bật **securedEnabled** hoặc **jsr250Enabled**. **@RolesAllowed** dùng tên role theo semantics JSR-250 và cách mapping role cần được thống nhất trong ứng dụng.
+Tests must confirm **securedEnabled** or **jsr250Enabled** is turned on. **@RolesAllowed** uses role names per JSR-250 semantics, and role mapping conventions must stay consistent across the application.
 
-## 5. Đặt authorization tại method theo nghiệp vụ
+## 5. Placing Authorization on Business Methods
 
-Một method service nên thể hiện quyền cần thiết một cách rõ ràng:
+A service method should state its required permissions explicitly:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -222,9 +222,9 @@ public class OrderService {
 }
 ~~~
 
-Ví dụ này kết hợp scope với tenant/resource policy. **@tenantPolicy** là Spring bean được gọi từ SpEL; nó phải lấy tenant context từ Authentication đã xác thực và kiểm tra quan hệ với resource ở server-side.
+This example combines scopes with tenant/resource policies. **@tenantPolicy** is a Spring bean invoked from SpEL; it must read tenant context from the verified `Authentication` and check resource relationships server-side.
 
-Ví dụ policy ở mức khái niệm:
+Conceptual policy example:
 
 ~~~java
 @Component("tenantPolicy")
@@ -253,17 +253,17 @@ public class TenantPolicy {
 }
 ~~~
 
-Đây là ví dụ minh họa. Nếu người dùng có thể thuộc nhiều tenant, policy còn phải xác minh membership và tenant đang hoạt động. Không lấy tenant ID từ request header rồi coi nó là claim đã xác thực.
+This is an illustrative example. If users can belong to multiple tenants, the policy must also verify membership and the active tenant. Never read tenant IDs from request headers and treat them as verified claims.
 
-### Tham số method trong SpEL
+### Method Parameters in SpEL
 
-Biểu thức **#orderId** cần Spring Security nhận diện được tên tham số. Có thể biên dịch với tùy chọn **-parameters** hoặc dùng annotation **@P("orderId")** của Spring Security. Nếu parameter name không được nhận diện, biểu thức có thể lỗi lúc chạy hoặc không hoạt động như mong muốn.
+The **#orderId** expression requires Spring Security to resolve parameter names. Compile with **-parameters** or use Spring Security's **@P("orderId")** annotation. If parameter names are not resolved, the expression may fail at runtime or misbehave.
 
-## 6. Kiểm thử trực tiếp method security bằng Spring Test
+## 6. Testing Method Security Directly with Spring Test
 
-Để kiểm thử annotation, cần gọi **Spring-managed bean qua proxy**. Không tự tạo service bằng **new**, vì object đó không được method-security interceptor bảo vệ.
+To test annotations, invoke **Spring-managed beans through their proxy**. Never instantiate the service directly with **new**, as that instance is unprotected by method-security interceptors.
 
-Ví dụ test scope:
+Scope test example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -313,13 +313,13 @@ class OrderMethodSecurityTest {
 }
 ~~~
 
-Test trên giả định test database có fixture **order-a1** thuộc tenant A và **tenantPolicy** có thể xác nhận tenant context. Helper **authenticateAs** được khai báo trong mục tiếp theo và tạo JWT Authentication giả với tenant claim cùng authorities.
+These tests assume the test database contains fixture **order-a1** belonging to tenant A and **tenantPolicy** can verify tenant context. Helper **authenticateAs** is declared in the next section and builds a synthetic JWT Authentication with the tenant claim and authorities.
 
-Với method chỉ kiểm tra role/authority mà không đọc JWT claims, có thể dùng **@WithMockUser** để thiết lập Authentication ngắn gọn. Annotation này không kiểm tra việc JWT decoder xác minh chữ ký, issuer, audience hoặc ánh xạ claims thật.
+For methods checking only roles/authorities without reading JWT claims, **@WithMockUser** provides a concise way to set Authentication. That annotation does not test whether the JWT decoder verifies signatures, issuers, audiences, or real claim mapping.
 
-## 7. Tạo SecurityContext kiểm thử có JWT và tenant claim
+## 7. Building a Test SecurityContext with JWT and Tenant Claims
 
-Khi method policy cần tenant claim, test có thể tạo **JwtAuthenticationToken** giả lập. Việc này hữu ích cho method-level authorization tests, nhưng token được tạo trực tiếp trong test **không trải qua chữ ký JWT decoder**.
+When a method policy reads tenant claims, tests can build a synthetic **JwtAuthenticationToken**. This helps test method-level authorization, yet tokens created directly in tests **bypass the JWT decoder and signature verification**.
 
 ~~~java
 import java.time.Instant;
@@ -359,7 +359,7 @@ private static void authenticateAs(
 }
 ~~~
 
-Đặt helper này bên trong class **OrderMethodSecurityTest** ở mục trước. Sau đó có thể viết thêm test:
+Place this helper inside the **OrderMethodSecurityTest** class above. You can then add:
 
 ~~~java
 @Test
@@ -377,13 +377,13 @@ void tenantACannotReadTenantBOrder() {
 }
 ~~~
 
-Test cần dữ liệu **order-b1** thực sự thuộc tenant B. Cũng cần test chiều ngược lại: subject tenant B không thể đọc resource tenant A. Việc chỉ kiểm tra một chiều có thể bỏ sót lỗi mapping hoặc dữ liệu fixture.
+The test requires fixture data **order-b1** genuinely owned by tenant B. Also test the reverse direction: a tenant B subject cannot read tenant A's resource. Testing only one direction can miss mapping bugs or fixture flaws.
 
-Không nên dùng JWT **alg=none** trong môi trường ứng dụng. Header đó chỉ xuất hiện trong ví dụ tạo đối tượng Jwt trực tiếp để test method policy; nó không phải cách phát hành hoặc xác minh token production.
+Never use **alg=none** JWTs in application environments. That header appears here solely when building an in-memory `Jwt` object directly for method policy tests; it is never an acceptable way to issue or verify production tokens.
 
-## 8. Kiểm thử qua MockMvc và JWT request postprocessor
+## 8. Testing via MockMvc and the JWT Request Post-Processor
 
-Method security thường kết hợp với request-level security. MockMvc có thể giúp kiểm tra controller, filter chain và method security trong cùng một request.
+Method security often combines with request-level security. MockMvc tests controllers, filter chains, and method security within one HTTP request.
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -418,35 +418,35 @@ void jwtTenantACannotReadTenantBOrder() throws Exception {
 }
 ~~~
 
-**jwt()** là request postprocessor của Spring Security Test để gắn JWT Authentication giả vào request. Nó giúp kiểm tra authorization và controller flow, nhưng **không kiểm tra chữ ký JWT thật, JWKS retrieval hoặc issuer validation**. Nếu endpoint dùng policy trả 404 để tránh tiết lộ resource, hãy điều chỉnh assertion theo API contract.
+**jwt()** is a Spring Security Test request post-processor attaching a synthetic JWT Authentication to the request. It tests authorization and controller flow, yet **does not check real JWT signatures, JWKS retrieval, or issuer validation**. If the endpoint returns 404 by policy to hide resources, adjust assertions per API contract.
 
-### Khi nào dùng từng cách?
+### When to Use Each Approach
 
-| Cách test | Phạm vi kiểm tra | Giới hạn |
+| Testing Approach | Verification Scope | Limitation |
 |---|---|---|
-| **@WithMockUser** | Method role/authority | Không mô phỏng JWT claims |
-| Tạo **JwtAuthenticationToken** | Method policy cần subject/tenant claims | Bỏ qua JWT decoder và chữ ký |
-| MockMvc **jwt()** | Request filter/controller/method authorization với JWT giả | Không kiểm tra chữ ký/issuer thực |
-| Integration test với JWT ký thật | Decoder, issuer, audience, signature và authorization | Cần test key/issuer fixture |
-| Opaque token introspection test | Introspection client, active state và metadata | Cần mock hoặc test Authorization Server |
+| **@WithMockUser** | Method roles/authorities | Does not simulate JWT claims |
+| Direct **JwtAuthenticationToken** | Method policies needing subject/tenant claims | Bypasses JWT decoder and signatures |
+| MockMvc **jwt()** | Request filters/controllers/method authorization with mock JWT | Does not verify real signatures/issuer |
+| Integration test with real signed JWT | Decoder, issuer, audience, signature, and authorization | Requires test key/issuer fixtures |
+| Opaque token introspection test | Introspection client, active state, and metadata | Requires mock or test Authorization Server |
 
-## 9. Kiểm thử @PostAuthorize, ownership và object-level authorization
+## 9. Testing @PostAuthorize, Ownership, and Object-Level Authorization
 
-Một test chỉ kiểm tra scope có thể chưa phát hiện lỗi truy cập object của tenant khác. Cần test cả subject/tenant và resource.
+A test checking only scope can miss cross-tenant object access bugs. Test both subject/tenant and resource.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Principal | Scope | Resource | Kết quả |
+| Principal | Scope | Resource | Result |
 |---|---|---|---|
-| Alice, tenant A | orders.read | order-a1 | Cho phép |
-| Alice, tenant A | orders.read | order-b1 | Từ chối |
-| Alice, tenant A | orders.write | order-a1 | Cho phép nếu policy cho phép sửa |
-| Alex, tenant A | orders.read | order-a1 | Cho phép đọc |
-| Alex, tenant A | orders.write | order-a1 | Từ chối |
-| Bob, tenant B | orders.read | order-a1 | Từ chối |
-| Không có Authentication | bất kỳ | order-a1 | Từ chối |
+| Alice, tenant A | orders.read | order-a1 | Allow |
+| Alice, tenant A | orders.read | order-b1 | Deny |
+| Alice, tenant A | orders.write | order-a1 | Allow if policy permits modification |
+| Alex, tenant A | orders.read | order-a1 | Allow read |
+| Alex, tenant A | orders.write | order-a1 | Deny |
+| Bob, tenant B | orders.read | order-a1 | Deny |
+| No Authentication | any | order-a1 | Deny |
 
-### Kiểm tra ownership sau khi lấy object
+### Checking Ownership After Fetching the Object
 
 ~~~java
 @PostAuthorize(
@@ -458,22 +458,22 @@ public Order loadForDisplay(String orderId) {
 }
 ~~~
 
-Đây là biểu thức minh họa cho Authentication có token attributes. Nếu ứng dụng dùng principal khác, hãy dùng policy bean để đọc tenant context đúng kiểu.
+This expression illustrates an Authentication carrying token attributes. If the application uses another principal type, use a policy bean reading tenant context appropriately.
 
-Test cần bao gồm:
+Tests should cover:
 
-- Object thuộc tenant hiện tại.
-- Object thuộc tenant khác.
-- Object không tồn tại.
-- Principal không có tenant claim.
-- Token có tenant claim không hợp lệ hoặc membership đã bị thu hồi.
-- Policy bean ném lỗi khi dữ liệu quyền không thể xác minh.
+- Objects belonging to the current tenant.
+- Objects belonging to another tenant.
+- Nonexistent objects.
+- Principals missing a tenant claim.
+- Tokens with invalid tenant claims or revoked memberships.
+- Policy beans throwing errors when permission data cannot be verified.
 
-Khi membership store hoặc policy service không khả dụng, quyết định bảo mật nên **fail closed** cho thao tác cần xác minh tenant, thay vì mặc định cho phép.
+When membership stores or policy services are unavailable, security decisions should **fail closed** on operations requiring tenant verification rather than defaulting to allow.
 
-## 10. Kiểm thử pre-filter, post-filter và bulk operations
+## 10. Testing Pre-Filter, Post-Filter, and Bulk Operations
 
-Với method nhận collection, test cần xác định chính xác phần tử nào được phép xử lý.
+For methods accepting collections, tests must specify precisely which items may be processed.
 
 ~~~java
 @PreFilter(
@@ -481,35 +481,35 @@ Với method nhận collection, test cần xác định chính xác phần tử 
     value = "@tenantPolicy.canModify(authentication, filterObject.orderId)"
 )
 public void cancelOrders(List<OrderCommand> commands) {
-    // Thực hiện sau khi filter
+    // Runs after filtering
 }
 ~~~
 
-Ví dụ test cần kiểm tra:
+Test cases to verify:
 
-- Danh sách chỉ có resource của tenant hiện tại.
-- Danh sách trộn resource thuộc tenant A và B.
-- Danh sách rỗng.
-- Một phần tử không tồn tại.
-- Một phần tử thiếu quyền nhưng các phần tử khác có quyền.
-- Kết quả và side effect có khớp chính sách atomic/partial success không.
+- Lists containing only the current tenant's resources.
+- Lists mixing resources from tenants A and B.
+- Empty lists.
+- A nonexistent item.
+- One item lacking permission while others have permission.
+- Whether outcomes and side effects match atomic vs. partial-success policies.
 
-**@PreFilter** có thể thay đổi collection trước khi method chạy, nhưng không tự định nghĩa hợp đồng bulk operation. Nếu yêu cầu atomic reject, hãy validate toàn bộ danh sách và từ chối trước khi ghi bất kỳ thay đổi nào. Nếu partial success được cho phép, trả kết quả từng phần tử theo contract rõ ràng.
+**@PreFilter** can mutate the collection before the method runs, yet does not define bulk-operation contracts by itself. When atomic rejection is required, validate the entire list and reject before writing any changes. If partial success is permitted, return per-item results per an explicit contract.
 
-**@PostFilter** chỉ lọc kết quả sau khi method đã truy vấn dữ liệu. Đối với dữ liệu nhạy cảm hoặc collection lớn, ưu tiên truy vấn đã có tenant predicate ở repository/database.
+**@PostFilter** filters results only after the method queries data. For sensitive data or large collections, prefer queries that already enforce tenant predicates in the repository/database.
 
-## 11. Những lỗi khiến method security test không phát hiện được lỗ hổng
+## 11. Mistakes That Cause Method Security Tests to Miss Vulnerabilities
 
-### 11.1. Tự tạo object bằng new
+### 11.1. Instantiating Objects Directly with `new`
 
 ~~~java
 OrderService service = new OrderService(repository);
 service.cancelOrder("order-a1");
 ~~~
 
-Object tự tạo không đi qua Spring proxy nên annotation method security có thể không được thực thi. Test phải lấy bean từ Spring context hoặc dùng cấu hình test tạo proxy tương đương production.
+Manually constructed objects do not pass through Spring proxies, so method security annotations may not execute. Tests must obtain beans from the Spring context or use test configurations producing production-equivalent proxies.
 
-### 11.2. Self-invocation
+### 11.2. Self-Invocation
 
 ~~~java
 @Service
@@ -526,114 +526,114 @@ public class ReportService {
 }
 ~~~
 
-Khi **readForCurrentUser** gọi **this.readInternal**, lời gọi nội bộ không đi qua proxy như một lời gọi từ bean khác. Annotation trên **readInternal** có thể bị bỏ qua.
+When **readForCurrentUser** calls **this.readInternal**, the internal call does not pass through the proxy like a call from another bean. Annotations on **readInternal** may be bypassed.
 
-Cách xử lý thường tốt hơn là chuyển method được bảo vệ sang một Spring bean riêng, để caller gọi qua proxy. Không thiết kế test chỉ gọi trực tiếp method có annotation rồi kết luận mọi đường nội bộ đều an toàn.
+Usually the cleaner fix is moving the protected method into a separate Spring bean so callers invoke it through the proxy. Never design tests that only call the annotated method directly and conclude internal call paths are safe.
 
-### 11.3. Method/class không thể được proxy như mong đợi
+### 11.3. Methods/Classes Unproxiable as Expected
 
-Spring AOP proxy có giới hạn với class/method final và cách dùng JDK/CGLIB proxy. Cần bảo đảm method cần bảo vệ có thể được intercept theo proxy strategy của ứng dụng. Kiểm tra bean thực tế trong Spring context thay vì chỉ kiểm tra annotation tồn tại trên source code.
+Spring AOP proxies have limitations with `final` classes/methods and JDK/CGLIB proxy rules. Ensure protected methods can actually be intercepted under the application's proxy strategy. Test real beans in the Spring context rather than merely checking that annotations exist in source code.
 
-### 11.4. Test chỉ mock service
+### 11.4. Tests That Only Mock the Service
 
-Nếu controller test mock toàn bộ OrderService, method security bên trong service không được chạy. Controller test đó chỉ xác nhận routing/response. Cần thêm test tích hợp gọi bean service thật qua proxy.
+If controller tests mock the entire `OrderService`, method security inside the service never runs. Those controller tests prove only routing/responses. Add integration tests invoking real service beans through proxies.
 
-### 11.5. Không bật method security trong test profile
+### 11.5. Not Enabling Method Security in Test Profiles
 
-Một test configuration có thể vô tình bỏ qua **@EnableMethodSecurity** hoặc import nhầm application configuration. Nên có test xác nhận một request thiếu quyền thật sự bị từ chối khi gọi bean trong context test.
+A test configuration may accidentally omit **@EnableMethodSecurity** or import the wrong application config. Include a test confirming that an unauthorized call to a bean in the test context is actually rejected.
 
-### 11.6. Dùng principal giả không giống production
+### 11.6. Using Unrealistic Mock Principals
 
-Production dùng **JwtAuthenticationToken** với scope và tenant claims, nhưng test chỉ dùng **@WithMockUser** với role. Test có thể xanh trong khi mapping claims hoặc tenant policy bị lỗi. Cần một nhóm test dùng đúng loại Authentication và một nhóm integration test xác minh decoder.
+Production uses **JwtAuthenticationToken** with scope and tenant claims, yet tests use only **@WithMockUser** with roles. Tests can stay green while claim mapping or tenant policies are broken. Keep one test suite using realistic Authentication types and another integration suite verifying the decoder.
 
-## 12. Kiểm thử method security với JWT và opaque token
+## 12. Testing Method Security with JWTs and Opaque Tokens
 
-Method security chỉ thấy Authentication và authorities được tạo ra trước đó. Vì vậy cần phân chia trách nhiệm test:
+Method security sees only the Authentication and authorities created earlier. Therefore, split test responsibilities:
 
-### JWT access token
+### JWT Access Tokens
 
-Kiểm thử riêng:
+Test separately:
 
-- Chữ ký hợp lệ và chữ ký sai.
-- Issuer đúng/sai.
-- Audience đúng/sai.
-- Expired token và token chưa có hiệu lực.
-- Thuật toán không được phép.
-- JWKS key rotation và unknown kid.
-- Claim scope được ánh xạ thành authority đúng.
-- Tenant claim được resolve và membership được xác minh.
-- Token có loại sai, ví dụ ID token dùng thay access token.
+- Valid and invalid signatures.
+- Matching/wrong issuer.
+- Matching/wrong audience.
+- Expired and not-yet-valid tokens.
+- Disallowed algorithms.
+- JWKS key rotation and unknown `kid`.
+- Accurate mapping of scope claims into authorities.
+- Resolving tenant claims and verifying membership.
+- Wrong token types, e.g., ID tokens used in place of access tokens.
 
-Method security tests sau đó xác nhận authority/claims đã được ánh xạ dẫn tới quyết định cho phép/từ chối đúng.
+Method security tests then verify mapped authorities/claims yield the right allow/deny decisions.
 
-### Opaque access token
+### Opaque Access Tokens
 
-Kiểm thử riêng:
+Test separately:
 
-- Introspection trả active=true và active=false.
-- Introspection endpoint timeout hoặc lỗi.
-- Token hết hạn/thu hồi.
-- Client authentication với introspection endpoint.
-- Scope, subject, audience và tenant metadata được ánh xạ.
-- Cache introspection không giữ trạng thái active quá thời gian policy cho phép.
+- Introspection returning `active=true` and `active=false`.
+- Introspection endpoint timeouts or errors.
+- Expired/revoked tokens.
+- Client authentication against the introspection endpoint.
+- Mapping of scope, subject, audience, and tenant metadata.
+- Introspection caches not retaining active states longer than policy permits.
 
-Sau khi resource server tạo Authentication, method security tests kiểm tra cùng các quyền nghiệp vụ như JWT.
+Once the resource server constructs the Authentication, method security tests verify the same business permissions as for JWTs.
 
-### Không gộp mọi lỗi thành 403
+### Do Not Collapse Every Error into 403
 
-Ở HTTP boundary, token thiếu/sai/hết hạn thường dẫn đến **401 Unauthorized**; người đã xác thực nhưng thiếu quyền thường dẫn đến **403 Forbidden**. Khi gọi trực tiếp service method trong test, Spring có thể ném exception như **AccessDeniedException** hoặc exception liên quan đến authentication. Hãy kiểm tra exception ở tầng method và status code ở tầng MockMvc theo đúng contract.
+At the HTTP boundary, missing/invalid/expired tokens typically yield **401 Unauthorized**; authenticated principals lacking permissions typically yield **403 Forbidden**. When calling service methods directly in tests, Spring may throw **AccessDeniedException** or authentication-related exceptions. Assert exceptions at the method layer and HTTP status codes at the MockMvc layer per contract.
 
-## 13. Kiểm thử async và SecurityContext propagation
+## 13. Testing Async and SecurityContext Propagation
 
-SecurityContext trong ứng dụng servlet truyền thống thường gắn với thread hiện tại. Khi method tạo task chạy trong executor khác, không nên giả định Authentication tự động được truyền sang thread mới.
+In traditional servlet applications, `SecurityContext` is typically bound to the current thread. When a method spawns tasks on another executor, never assume `Authentication` automatically propagates to the new thread.
 
-Các trường hợp cần test:
+Cases to test:
 
-- **@Async** gọi service được bảo vệ.
-- Scheduled task chạy không có user context.
-- Message consumer nhận event và dùng workload identity riêng.
-- Executor có cấu hình **DelegatingSecurityContextExecutor** hoặc cơ chế propagation tương đương.
-- Context được clear sau task để không rò principal giữa các request.
-- Reactive pipeline dùng Reactor Context thay vì giả định ThreadLocal hoạt động như servlet thread.
+- **@Async** calling protected services.
+- Scheduled tasks running without user context.
+- Message consumers receiving events and using dedicated workload identities.
+- Executors configured with **DelegatingSecurityContextExecutor** or equivalent propagation.
+- Clearing contexts after tasks finish so principals never leak across requests.
+- Reactive pipelines using Reactor Context rather than assuming ThreadLocal works like servlet threads.
 
-Với background job, thường nên dùng **workload identity/service principal** và quyền hẹp thay vì sao chép bearer token người dùng vào queue. Nếu nghiệp vụ cần giữ ngữ cảnh người dùng, dùng token exchange/delegation theo policy và giới hạn audience, scope, lifetime.
+For background jobs, prefer **workload identities/service principals** with narrow permissions rather than copying user bearer tokens into queues. If business logic requires preserving user context, use policy-governed token exchange/delegation with bounded audience, scope, and lifetime.
 
-## 14. Kiểm thử method security theo nhiều lớp
+## 14. Multi-Layered Method Security Testing
 
-Một bộ kiểm thử tốt không chỉ có một loại test.
+A solid suite uses more than one test type:
 
-| Lớp kiểm thử | Mục tiêu | Ví dụ |
+| Test Layer | Goal | Example |
 |---|---|---|
-| Unit test policy bean | Quy tắc tenant/ownership | Tenant A không đọc order B |
-| Method security integration | Annotation thực sự được intercept | Thiếu SCOPE_orders.write bị từ chối |
-| Controller/MockMvc | Filter chain, endpoint và method security | JWT giả có scope đúng/sai |
-| JWT decoder integration | Xác minh chữ ký và claims | Sai issuer/audience/exp bị từ chối |
-| Opaque token integration | Introspection và trạng thái token | active=false bị từ chối |
-| Database integration | Tenant predicate/RLS và object ownership | Query không trả dữ liệu tenant khác |
-| Async/concurrency test | Context propagation và isolation | Hai request song song không lẫn principal |
-| End-to-end test | Chuỗi gateway/service/authorization server | Token exchange đúng audience/scope |
+| Policy bean unit test | Tenant/ownership rules | Tenant A cannot read order B |
+| Method security integration | Annotations are actually intercepted | Missing SCOPE_orders.write is denied |
+| Controller/MockMvc | Filter chain, endpoints, and method security | Synthetic JWT with valid/wrong scopes |
+| JWT decoder integration | Signature and claim verification | Wrong issuer/audience/exp rejected |
+| Opaque token integration | Introspection and token state | `active=false` rejected |
+| Database integration | Tenant predicates/RLS and object ownership | Queries return no cross-tenant data |
+| Async/concurrency test | Context propagation and isolation | Parallel requests do not mix principals |
+| End-to-end test | Gateway/service/authorization server chain | Token exchange preserves proper audience/scope |
 
-### Negative tests là bắt buộc
+### Negative Tests Are Mandatory
 
-Các test sau thường phát hiện lỗ hổng tốt hơn việc chỉ kiểm tra một user admin được phép:
+These tests usually uncover vulnerabilities better than checking only an allowed admin user:
 
-- User đã đăng nhập nhưng không có scope.
-- Có scope đọc nhưng không có scope ghi.
-- Role admin của tenant A nhưng resource thuộc tenant B.
-- JWT đúng chữ ký nhưng sai audience.
-- Opaque token đã bị revoke.
-- Token hết hạn giữa lúc xử lý hoặc sau cache.
-- Principal thiếu tenant claim.
-- Actor/service hợp lệ nhưng subject không có quyền.
-- Method bị gọi qua self-invocation hoặc bean không có proxy.
-- Background thread thiếu SecurityContext.
-- Policy service lỗi hoặc không thể xác minh membership.
+- Logged-in user with no scopes.
+- Read scope without write scope.
+- Admin role in tenant A accessing tenant B's resource.
+- Valid-signature JWT with wrong audience.
+- Revoked opaque token.
+- Token expiring mid-processing or after caching.
+- Principal missing tenant claim.
+- Valid actor/service where subject lacks permission.
+- Method called via self-invocation or unproxied bean.
+- Background thread missing SecurityContext.
+- Policy service error or inability to verify membership.
 
-## 15. Ví dụ kiểm tra quyền bằng bảng test
+## 15. Table-Driven Permission Testing Example
 
-Một test matrix có thể biểu diễn bằng dữ liệu:
+A test matrix can be expressed as data:
 
-| Subject | Tenant claim | Authorities | Method | Resource tenant | Kết quả |
+| Subject | Tenant Claim | Authorities | Method | Resource Tenant | Result |
 |---|---|---|---|---|---|
 | Alice | tenant-a | SCOPE_orders.read | getOrder | tenant-a | Allow |
 | Alice | tenant-a | SCOPE_orders.read | getOrder | tenant-b | Deny |
@@ -646,53 +646,53 @@ Một test matrix có thể biểu diễn bằng dữ liệu:
 | Alice | missing | SCOPE_orders.read | getOrder | tenant-a | Deny |
 | Unauthenticated | none | none | getOrder | tenant-a | Deny |
 
-Bảng này cần được mở rộng theo role, membership, trạng thái resource, token issuer/audience và policy đặc biệt của hệ thống. Không dùng một test admin toàn quyền làm đại diện cho mọi principal.
+Expand this table with roles, memberships, resource states, token issuers/audiences, and system-specific policies. Never let a single super-admin test represent every principal.
 
-## 16. Audit và quan sát kết quả authorization
+## 16. Auditing and Observing Authorization Outcomes
 
-Method security denial cần có thông tin đủ để điều tra nhưng không tiết lộ token hoặc dữ liệu tenant khác.
+Method security denials need enough detail for diagnostics without exposing tokens or other tenants' data.
 
-Audit event có thể gồm:
+Audit events may include:
 
-- Thời điểm, correlation ID/trace ID.
-- Subject ID và actor/workload identity đã xác thực.
-- Tenant context server-side đã resolve.
-- Tên method hoặc action code.
-- Resource ID theo chính sách phân loại dữ liệu.
-- Policy decision và mã lý do từ chối.
-- Client ID, issuer hoặc token ID nếu được phép ghi.
+- Timestamp, correlation ID/trace ID.
+- Verified subject ID and actor/workload identity.
+- Server-side resolved tenant context.
+- Method name or action code.
+- Resource ID per data classification policy.
+- Policy decision and denial reason code.
+- Client ID, issuer, or token ID if permitted to log.
 
-Không log raw access token, refresh token, client secret hoặc private key. Không đưa toàn bộ claims vào log chỉ để tiện debug; một số claim có thể chứa thông tin cá nhân hoặc dữ liệu nhạy cảm.
+Never log raw access tokens, refresh tokens, client secrets, or private keys. Never dump full claims into logs just for debugging convenience; claims may contain personal or sensitive data.
 
-Test audit cần xác nhận:
+Audit tests should verify:
 
-- Có event cho cả allow và deny theo yêu cầu.
-- Tenant và subject trong event lấy từ context đã xác minh.
-- Không có token trong message/log.
-- Denial không làm lộ resource của tenant khác.
-- Retry hoặc duplicate event không tạo side effect ngoài ý muốn.
+- Events exist for both allow and deny as required.
+- Tenant and subject in events come from verified context.
+- No tokens appear in messages/logs.
+- Denials do not leak resources from other tenants.
+- Retries or duplicate events cause no unintended side effects.
 
-## 17. Checklist trước khi xác nhận method security
+## 17. Pre-Confirmation Method Security Checklist
 
-- **@EnableMethodSecurity** đã được nạp trong production và test context chưa?
-- Bean cần bảo vệ có phải Spring-managed proxy không?
-- Mọi caller đều đi qua proxy hay có self-invocation/direct construction?
-- Role và scope được ánh xạ đúng authority chưa?
-- JWT decoder kiểm tra issuer, audience, chữ ký, thời hạn và loại token chưa?
-- Opaque token introspection có kiểm tra active và metadata chưa?
-- Tenant context đến từ claim/membership đáng tin hay từ header không xác thực?
-- Policy kiểm tra cả method permission lẫn object-level ownership chưa?
-- **@PostAuthorize** có đang được dùng trên method có side effect không?
-- **@PostFilter** có thay thế database tenant filtering một cách nguy hiểm không?
-- Async executor có propagation/clear SecurityContext đúng không?
-- Negative tests có bao gồm thiếu scope, sai tenant, sai audience, token revoke và cache/context leakage không?
-- Có integration tests gọi bean thật và kiểm tra HTTP response thật không?
-- Audit có ghi đúng subject/actor/tenant mà không lộ credential không?
+- Is **@EnableMethodSecurity** loaded in both production and test contexts?
+- Are protected beans Spring-managed proxies?
+- Do all callers go through proxies, with no self-invocation or direct instantiation?
+- Are roles and scopes mapped to the exact expected authorities?
+- Does the JWT decoder validate issuer, audience, signature, expiration, and token type?
+- Does opaque token introspection validate active state and metadata?
+- Does tenant context come from trusted claims/memberships rather than unverified headers?
+- Do policies enforce both method permissions and object-level ownership?
+- Is **@PostAuthorize** avoided on methods with side effects?
+- Does **@PostFilter** dangerously replace database tenant filtering?
+- Do async executors propagate and clear SecurityContexts properly?
+- Do negative tests cover missing scopes, wrong tenants, wrong audiences, revoked tokens, and cache/context leakage?
+- Do integration tests call real beans and check real HTTP responses?
+- Do audit logs record accurate subjects/actors/tenants without leaking credentials?
 
-## 18. Tổng kết
+## 18. Summary
 
-**Test method security** xác nhận các quy tắc authorization được thực thi ngay tại service method, bất kể lời gọi đến từ controller, service khác, job hay consumer. Với Spring Security, cần bật method security, gọi bean qua proxy và kiểm tra các annotation pre/post authorization theo đúng loại Authentication production sử dụng.
+**Testing method security** verifies that authorization rules are enforced directly on service methods regardless of whether calls arrive from controllers, other services, jobs, or consumers. In Spring Security, enable method security, invoke beans through proxies, and test pre/post authorization annotations using the exact `Authentication` types produced in production.
 
-Trong hệ thống token security, method authorization cần làm việc cùng token validation: JWT hoặc opaque token phải được xác minh trước; claims như subject, audience, scope và tenant phải được ánh xạ đúng; service sau đó kiểm tra quyền nghiệp vụ và quyền trên từng resource. Một test chỉ dùng user giả với role admin không đủ chứng minh toàn bộ chuỗi này an toàn.
+In token security architectures, method authorization works alongside token validation: JWTs or opaque tokens must be verified first; claims such as subject, audience, scope, and tenant must be mapped properly; services then check business and per-resource permissions. A test using a mocked admin user alone cannot prove this full chain is secure.
 
-Bộ test tốt phải bao gồm trường hợp được phép và bị từ chối, tenant khác, thiếu scope, sai audience, token hết hạn/thu hồi, proxy/self-invocation, async context, database isolation và audit. **Mục tiêu là mọi đường gọi tới nghiệp vụ đều thực thi đúng chính sách, và không có principal nào vượt qua quyền chỉ vì gọi service từ một đường khác.**
+A thorough test suite covers allowed and denied cases, cross-tenant attempts, missing scopes, wrong audiences, expired/revoked tokens, proxy/self-invocation pitfalls, async context, database isolation, and auditing. **The objective is ensuring every path into business logic enforces the policy and no principal bypasses authorization simply by calling a service from another path.**

@@ -1,174 +1,174 @@
-# Tạo mật khẩu an toàn trong IAM Identity Lifecycle
+# Secure Password Creation in the IAM Identity Lifecycle
 
-## 1. Tạo mật khẩu là gì và nằm ở đâu trong vòng đời danh tính?
+## 1. What Is Password Creation and Where Does It Sit in the Identity Lifecycle?
 
-**Tạo mật khẩu** (*password creation*) là hành động chọn hoặc sinh một bí mật mà người dùng hoặc hệ thống sẽ dùng làm yếu tố **knowledge-based authentication**: bên đăng nhập phải chứng minh mình biết đúng bí mật đó. Trong hệ thống **Identity and Access Management (IAM)**, việc tạo mật khẩu có thể xảy ra khi người dùng đăng ký lần đầu, kích hoạt tài khoản mới, khôi phục tài khoản, thay đổi phương thức xác thực hoặc khởi tạo một credential dành cho hệ thống cũ.
+**Password creation** is the act of choosing or generating a secret that a user or system will use as a **knowledge-based authentication** factor: the authenticating party must prove it knows that exact secret. In an **Identity and Access Management (IAM)** system, password creation can occur during initial user registration, new account activation, account recovery, authentication method changes, or initializing a credential for a legacy system.
 
-Bài này thuộc chương **Mật khẩu** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, kết nối quá trình tạo tài khoản và cấp quyền với **Joiner–Mover–Leaver (JML)**, **Identity Provider (IdP), Single Sign-On (SSO), SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và thu hồi quyền truy cập tồn dư**.
+This lesson belongs to the **Passwords** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, connecting account creation and access provisioning with **Joiner–Mover–Leaver (JML)**, **Identity Provider (IdP), Single Sign-On (SSO), SCIM, RBAC/ABAC, service accounts, auditing, and revoking residual access**.
 
-Mật khẩu là **thông tin xác thực**, không phải một **định danh** và cũng không phải **quyền nghiệp vụ**:
+A password is an **authentication credential**, not an **identifier** and not a **business permission**:
 
-- **Identity proofing** xác lập mức tin cậy rằng người đăng ký là chủ thể của danh tính được khai.
-- **Enrollment** liên kết tài khoản với phương thức xác thực, có thể bao gồm thiết lập mật khẩu.
-- **Authentication** kiểm tra người đăng nhập có chứng minh được bí mật theo giao thức hay không.
-- **Authorization** kiểm tra danh tính/phiên đã xác thực có được thực hiện hành động trên tài nguyên không.
-- **Lifecycle management** quy định khi nào tài khoản và credential được tạo, thay đổi, hạn chế và vô hiệu hóa.
+- **Identity proofing** establishes confidence that the enrolling person is the subject of the claimed identity.
+- **Enrollment** binds an account to an authentication method, which may include setting a password.
+- **Authentication** verifies whether the party signing in can prove possession of the secret per protocol.
+- **Authorization** checks whether the authenticated identity/session is permitted to perform an action on a resource.
+- **Lifecycle management** governs when accounts and credentials are created, changed, restricted, and disabled.
 
-**Tạo được một mật khẩu mạnh không tự động chứng minh danh tính người sở hữu, không bảo đảm an toàn mọi phiên, và không tạo quyền truy cập.** Ngược lại, khi nhân viên nghỉ việc, chỉ đổi mật khẩu cũng không đủ thay cho vô hiệu hóa tài khoản, thu hồi token, phiên và quyền ở các hệ thống đích.
+**Creating a strong password does not automatically prove the owner's identity, does not guarantee the security of every session, and does not grant access permissions.** Conversely, when an employee leaves, changing the password alone is not enough to replace disabling the account and revoking tokens, sessions, and permissions across target systems.
 
-### Các tình huống tạo mật khẩu
+### Password Creation Scenarios
 
-| Bối cảnh | Ai khởi tạo? | Điều cần bảo vệ |
+| Context | Who Initiates? | What Must Be Protected |
 |---|---|---|
-| Đăng ký tài khoản tự phục vụ | Người dùng, sau các điều kiện của hệ thống | Đúng người, chính sách mật khẩu, bí mật không rò rỉ |
-| Joiner doanh nghiệp | HRIS/IAM/IdP điều phối lời mời; người dùng chọn mật khẩu | Không gửi mật khẩu chung cho người mới; liên kết đúng hồ sơ |
-| Đổi mật khẩu chủ động | Người dùng đã xác thực | Xác minh phiên đủ mạnh, chống chiếm quyền |
-| Đặt lại vì quên | Quy trình recovery được kiểm soát | Không cho kẻ mạo danh thay credential |
-| Mật khẩu tạm của ứng dụng legacy | Hệ thống sinh theo chính sách, dùng trong phạm vi hẹp | Thời hạn, kênh bàn giao, buộc thay nếu thích hợp |
-| Credential của service account | Owner kỹ thuật và hệ thống quản lý bí mật | Bí mật ngẫu nhiên, vault, quyền tối thiểu, luân chuyển |
-| Tài khoản khẩn cấp | Quy trình đặc biệt được phê duyệt | Vault, kiểm soát truy cập, kiểm toán và thử nghiệm định kỳ |
+| Self-service account registration | User, subject to system conditions | Right person, password policy, no secret leakage |
+| Enterprise Joiner | HRIS/IAM/IdP orchestrate invitation; user chooses password | No shared password sent to new hires; bound to correct record |
+| Proactive password change | Authenticated user | Sufficiently strong session verification, anti-hijacking |
+| Reset due to forgetting | Controlled recovery workflow | Prevent impersonators from replacing credentials |
+| Temporary password for legacy app | System-generated per policy, narrow scope | Expiration, delivery channel, forced change where appropriate |
+| Service account credential | Technical owner and secret management system | Random secret, vault, least privilege, rotation |
+| Emergency (break-glass) account | Approved special procedure | Vault, access control, auditing, and periodic testing |
 
-## 2. Mật khẩu mạnh chống lại những rủi ro nào?
+## 2. Which Risks Do Strong Passwords Defend Against?
 
-Một kẻ tấn công có thể lấy được hoặc đoán mật khẩu thông qua nhiều con đường khác nhau:
+An attacker can obtain or guess a password through multiple paths:
 
-| Mối đe dọa | Cách xảy ra | Ý nghĩa đối với tạo mật khẩu |
+| Threat | How It Happens | Implication for Password Creation |
 |---|---|---|
-| **Đoán trực tuyến** | Thử nhiều mật khẩu qua trang đăng nhập | Cần chống mật khẩu phổ biến và kiểm soát tốc độ thử |
-| **Password spraying** | Thử một vài mật khẩu phổ biến với nhiều tài khoản | Không dùng mẫu chung hoặc mật khẩu mặc định |
-| **Credential stuffing** | Dùng tổ hợp tên đăng nhập/mật khẩu bị lộ từ dịch vụ khác | Mỗi tài khoản cần **mật khẩu duy nhất** |
-| **Đoán ngoại tuyến** | Kẻ tấn công có hash của mật khẩu và thử đoán tại máy của họ | Tăng độ khó đoán; phía server phải lưu hash bằng thuật toán chuyên dụng |
-| **Phishing** | Người dùng nhập mật khẩu vào trang giả | Mật khẩu dài vẫn có thể bị lộ; cần xác thực chống phishing và MFA khi phù hợp |
-| **Malware/keylogger** | Thiết bị bị kiểm soát và bí mật bị đánh cắp | Mật khẩu mạnh không thay thế bảo vệ thiết bị/phiên |
-| **Lộ qua vận hành** | Credential xuất hiện trong email, log, ticket hoặc repository | Không cấp phát/lưu/truyền bằng kênh không an toàn |
-| **Social engineering/recovery abuse** | Kẻ khác lợi dụng quy trình hỗ trợ để đặt lại mật khẩu | Recovery phải kiểm chứng và có audit |
+| **Online guessing** | Trying many passwords through a sign-in page | Block common passwords and throttle attempt rates |
+| **Password spraying** | Trying a few common passwords against many accounts | Do not use common patterns or default passwords |
+| **Credential stuffing** | Replaying username/password pairs leaked from another service | Each account needs a **unique password** |
+| **Offline guessing** | Attacker holds password hashes and guesses on their own hardware | Increase unpredictability; server must hash with a dedicated algorithm |
+| **Phishing** | User enters password on a fake page | Long passwords can still be exposed; use phishing-resistant auth and MFA where appropriate |
+| **Malware/keylogger** | Device is compromised and secrets are stolen | Strong passwords do not replace device/session protection |
+| **Operational exposure** | Credential appears in email, logs, tickets, or repositories | Never provision/store/transmit via insecure channels |
+| **Social engineering/recovery abuse** | Outsider abuses support processes to reset a password | Recovery must verify identity and maintain an audit trail |
 
-**Độ mạnh của mật khẩu giúp chống đoán**, nhưng không ngăn hoàn toàn phishing, malware hoặc việc server xử lý bí mật sai. Do đó, tạo mật khẩu phải được thiết kế cùng các kiểm soát xác thực và quản lý vòng đời.
+**Password strength resists guessing**, but it does not completely prevent phishing, malware, or improper server-side secret handling. Password creation must therefore be designed alongside authentication and lifecycle controls.
 
-## 3. Các nguyên tắc cơ bản khi tạo mật khẩu
+## 3. Core Principles for Creating Passwords
 
-Một mật khẩu phù hợp nên có các thuộc tính:
+An appropriate password should possess these properties:
 
-1. **Đủ dài:** độ dài làm tăng không gian tìm kiếm, đặc biệt với chuỗi được chọn ngẫu nhiên từ tập ký tự lớn hoặc passphrase chọn từ danh sách từ đủ rộng.
-2. **Khó đoán:** không dựa vào tên, ngày sinh, tên công ty, số điện thoại, tên sản phẩm hay quy luật bàn phím.
-3. **Duy nhất cho từng tài khoản:** không tái sử dụng giữa ứng dụng công việc và cá nhân hoặc giữa các hệ thống nội bộ.
-4. **Không nằm trong danh sách đã bị lộ hoặc quá phổ biến:** hệ thống kiểm tra danh sách chặn (*blocklist*) theo chính sách.
-5. **Được tạo và lưu qua công cụ đáng tin:** password manager, bộ sinh ngẫu nhiên mật mã hoặc quy trình cấp phát có kiểm soát.
-6. **Không truyền và lưu như dữ liệu công khai:** tránh chat, email không bảo vệ, tài liệu chia sẻ, source code, log và screenshot.
-7. **Phù hợp cơ chế đăng nhập:** kiểm tra trước hạn chế kỹ thuật của hệ thống cũ mà không chấp nhận việc âm thầm cắt ngắn mật khẩu.
+1. **Sufficient length:** length expands the search space, especially with strings chosen randomly from a large character set or passphrases drawn from a sufficiently large word list.
+2. **Unpredictability:** not derived from names, birthdates, company names, phone numbers, product names, or keyboard patterns.
+3. **Unique per account:** never reused between work and personal applications or across internal systems.
+4. **Absent from breached or overly common lists:** system checks a *blocklist* per policy.
+5. **Created and stored via trusted tools:** password manager, cryptographic random generator, or controlled provisioning workflow.
+6. **Never transmitted or stored like public data:** avoid chat, unprotected email, shared documents, source code, logs, and screenshots.
+7. **Compatible with the login mechanism:** verify technical limitations of legacy systems beforehand without accepting silent password truncation.
 
-**Nhiều loại ký tự không tự bảo đảm một mật khẩu tốt.** Một chuỗi có chữ hoa, chữ thường, số và dấu nhưng theo mẫu dễ đoán vẫn yếu. Ngược lại, một chuỗi dài được sinh ngẫu nhiên hoặc một passphrase được chọn thực sự ngẫu nhiên có thể dễ sử dụng và khó đoán hơn.
+**Multiple character types do not automatically guarantee a good password.** A string with uppercase, lowercase, numbers, and symbols following a predictable pattern remains weak. Conversely, a long randomly generated string or a genuinely randomly selected passphrase can be both easier to use and harder to guess.
 
-### Hai câu hỏi để tự đánh giá
+### Two Questions for Self-Assessment
 
-- Người khác có thể đoán nó từ **thông tin cá nhân, tổ chức, từ điển hoặc cấu trúc dễ dự đoán** không?
-- Mật khẩu đã xuất hiện ở **một tài khoản hoặc một lần rò rỉ khác** chưa?
+- Could someone guess it from **personal information, organization details, a dictionary, or a predictable structure**?
+- Has the password appeared in **another account or a prior breach**?
 
-Nếu câu trả lời là có hoặc không chắc, nên tạo một mật khẩu mới bằng công cụ đáng tin cậy.
+If the answer is yes or unsure, generate a new password using a trusted tool.
 
-## 4. Ba cách tạo mật khẩu thường gặp
+## 4. Three Common Approaches to Creating Passwords
 
-### 4.1. Dùng trình quản lý mật khẩu để sinh ngẫu nhiên
+### 4.1. Using a Password Manager for Random Generation
 
-**Password manager** là lựa chọn thuận tiện cho phần lớn tài khoản: công cụ có thể sinh một chuỗi ngẫu nhiên, duy nhất, lưu trong kho được bảo vệ và tự động điền tại đúng ứng dụng.
+A **password manager** is the convenient choice for most accounts: the tool can generate a random, unique string, store it in a protected vault, and autofill it on the right application.
 
-Cách làm:
+How to do it:
 
-1. Chọn password manager được tổ chức cho phép hoặc một công cụ đáng tin cậy cho tài khoản cá nhân.
-2. Tại mục tạo credential cho đúng ứng dụng, dùng chức năng **Generate password**.
-3. Ưu tiên một mật khẩu ngẫu nhiên dài theo chính sách dịch vụ; không tự thay vài ký tự theo mẫu.
-4. Lưu credential cùng tên miền hoặc định danh ứng dụng chính xác trong manager.
-5. Xác minh mật khẩu đã được lưu và có thể được dùng đúng nơi trước khi kết thúc phiên thiết lập.
-6. Không chia sẻ bản sao qua tin nhắn, tài liệu hay ticket chỉ để “dự phòng”.
+1. Choose an organization-approved password manager or a trusted tool for personal accounts.
+2. When creating credentials for the specific application, use **Generate password**.
+3. Prefer a long random password compliant with the service's policy; do not tweak a few characters around a personal pattern.
+4. Save the credential alongside the exact domain or application identifier in the manager.
+5. Verify the password is saved and works in the right place before ending the setup session.
+6. Do not share copies over messages, documents, or tickets just as a "backup."
 
-Password manager không khiến mọi rủi ro biến mất: tài khoản manager, thiết bị đang sử dụng, khả năng khôi phục và việc đồng bộ kho vẫn cần được bảo vệ theo chính sách.
+A password manager does not eliminate every risk: the manager account, the device in use, recovery capabilities, and vault synchronization still must be protected per policy.
 
-### 4.2. Passphrase gồm các từ **được chọn ngẫu nhiên**
+### 4.2. Passphrases Consisting of **Randomly Selected** Words
 
-**Passphrase** là cụm nhiều từ. Nó có thể dễ ghi nhớ hơn chuỗi ký tự lộn xộn, nhưng chỉ có độ khó đoán tốt khi **mỗi từ được lựa chọn ngẫu nhiên, độc lập từ một danh sách đủ lớn**.
+A **passphrase** is a multi-word phrase. It can be easier to memorize than a jumbled string of characters, but it provides strong resistance to guessing only when **each word is chosen randomly and independently from a sufficiently large list**.
 
-Ví dụ sử dụng quy trình kiểu Diceware: tung xúc xắc thật hoặc dùng bộ sinh ngẫu nhiên mật mã để chọn các từ từ một wordlist được thiết kế phù hợp. Tránh lấy lời bài hát, câu nói, khẩu hiệu hoặc một câu tự nghĩ ra, vì các câu quen thuộc dễ được đưa vào từ điển tấn công.
+For example, using a Diceware-style process: rolling physical dice or using a cryptographic random number generator to pick words from a well-designed word list. Avoid song lyrics, famous quotes, slogans, or sentences you make up yourself, because familiar phrases easily appear in attack dictionaries.
 
-Nếu chọn độc lập \(k\) từ trong danh sách \(N\) từ theo phân phối đều, entropy lý tưởng xấp xỉ:
+If choosing \(k\) words independently and uniformly at random from a list of \(N\) words, ideal entropy is approximately:
 
 \[
-H \approx k \log_2(N)\ \text{bit}
+H \approx k \log_2(N)\ \text{bits}
 \]
 
-Ví dụ **sáu từ** chọn độc lập từ wordlist có **7.776 từ** có entropy lý tưởng khoảng **77,5 bit**, giả sử quá trình chọn thực sự ngẫu nhiên và attacker biết phương pháp/danh sách nhưng không biết kết quả. Đây là ví dụ toán học, **không phải bảo đảm an toàn tuyệt đối**; tấn công còn phụ thuộc bảo vệ verifier, rate limiting, mức độ rò rỉ và cách dùng.
+For example, **six words** chosen independently from a **7,776-word** list yield about **77.5 bits** of ideal entropy, assuming the selection process is genuinely random and the attacker knows the method/list but not the outcome. This is a mathematical example, **not an absolute security guarantee**; real-world attack resistance also depends on verifier protection, rate limiting, data exposure, and usage.
 
-### 4.3. Người dùng tự đặt mật khẩu khi không có bộ sinh
+### 4.3. User-Chosen Passwords Without a Generator
 
-Khi bắt buộc tự đặt, ưu tiên **độ dài, tính riêng biệt và khó đoán**, tránh mẫu dễ nhớ phổ biến như viết hoa chữ đầu, thêm số cuối hoặc dùng tên dự án cộng năm. Nếu có thể, nên chuyển sang phương pháp tạo ngẫu nhiên rồi ghi nhớ qua luyện tập hoặc lưu trong password manager.
+When manual selection is unavoidable, prioritize **length, uniqueness, and unpredictability**, avoiding common memorable patterns like capitalizing the first letter, appending digits at the end, or using a project name plus year. Whenever possible, switch to random generation and memorize through practice or store in a password manager.
 
-Người dùng không nên được yêu cầu tạo nhiều mật khẩu chỉ khác nhau ở một ký tự để đáp ứng lịch đổi định kỳ. Những biến thể có quy luật tạo ra rủi ro đoán chéo rất lớn.
+Users should never be required to create multiple passwords differing by just one character to meet periodic rotation schedules. Patterned variants create severe cross-guessing risk.
 
-## 5. Độ dài, độ ngẫu nhiên và mật khẩu có thể đoán được
+## 5. Length, Randomness, and Predictable Passwords
 
-**Không gian tìm kiếm** của mật khẩu được sinh đều từ tập \(A\) ký tự, mỗi vị trí độc lập, là \(A^L\) với độ dài \(L\). Mức entropy lý tưởng:
+The **search space** of a password generated uniformly from a character set \(A\) with each position independent is \(A^L\) for length \(L\). Ideal entropy:
 
 \[
 H = L\log_2(A)
 \]
 
-Ví dụ lý thuyết:
+Theoretical examples:
 
-| Cách sinh | Điều kiện giả định | Độ khó đoán lý tưởng |
+| Generation Method | Assumed Conditions | Ideal Guessing Resistance |
 |---|---|---|
-| 12 ký tự ngẫu nhiên từ 62 ký tự | Bộ sinh mật mã, phân phối đều | Khoảng 71,5 bit |
-| 20 ký tự ngẫu nhiên từ 62 ký tự | Bộ sinh mật mã, phân phối đều | Khoảng 119 bit |
-| 6 từ chọn độc lập từ 7.776 từ | Wordlist và quy trình chọn ngẫu nhiên | Khoảng 77,5 bit |
-| Tên dự án + năm + ký tự đặc biệt | Người tự nghĩ theo mẫu phổ biến | **Không thể gán entropy lý tưởng như chuỗi ngẫu nhiên** |
+| 12 random characters from 62 characters | Cryptographic generator, uniform distribution | About 71.5 bits |
+| 20 random characters from 62 characters | Cryptographic generator, uniform distribution | About 119 bits |
+| 6 words chosen independently from 7,776 words | Wordlist and random selection process | About 77.5 bits |
+| Project name + year + special character | Human-invented following common pattern | **Cannot be assigned ideal entropy like a random string** |
 
-Các con số chỉ để hiểu sự khác biệt giữa ngẫu nhiên và mẫu dự đoán được. Không nên biến chúng thành khẳng định “mật khẩu này mất X năm để bẻ khóa”, vì tốc độ tấn công phụ thuộc mật mã, cấu hình hashing, khả năng thử trực tuyến, tài nguyên attacker và việc lộ dữ liệu.
+The numbers illustrate the difference between randomness and predictable patterns. Do not turn them into claims like "this password takes X years to crack," because attack speed depends on cryptography, hashing configuration, online attempt limits, attacker resources, and data leaks.
 
-Mật khẩu **dài nhưng có cấu trúc phổ biến** vẫn có thể yếu. Mật khẩu **khó gõ nhưng ngắn** cũng không mặc nhiên mạnh. Độ dài kết hợp **quy trình tạo** mới quyết định đáng kể khả năng chống đoán.
+A **long password with a common structure** can still be weak. A **hard-to-type but short** password is not inherently strong either. Length combined with the **creation process** largely determines resistance to guessing.
 
-## 6. Chính sách tạo mật khẩu của tổ chức
+## 6. Organizational Password Creation Policy
 
-Chính sách mật khẩu cần dựa trên **mô hình đe dọa và hướng dẫn hiện hành**, không chỉ là những quy tắc lịch sử như bắt buộc đổi theo tháng hoặc bắt buộc thêm ký tự đặc biệt.
+Password policy must be based on the **threat model and current guidance**, not solely historical rules such as mandatory monthly rotation or forced special characters.
 
-Các thực hành đáng cân nhắc khi thiết kế verifier:
+Practices worth considering when designing a verifier:
 
-| Hạng mục | Thiết kế nên hướng tới | Điều cần tránh |
+| Item | Design Goal | What to Avoid |
 |---|---|---|
-| Độ dài tối thiểu | Chọn theo mức assurance, MFA và chuẩn/chính sách áp dụng | Chấp nhận mật khẩu quá ngắn chỉ vì có nhiều loại ký tự |
-| Độ dài tối đa | Cho phép mật khẩu dài và passphrase; hỗ trợ tối thiểu mức theo chuẩn áp dụng | Cắt ngắn âm thầm hoặc giới hạn thấp bất hợp lý |
-| Blocklist | Từ chối mật khẩu phổ biến, bị lộ hoặc dễ suy ra từ tên dịch vụ | Chỉ kiểm tra có chữ hoa/số/ký hiệu |
-| Composition rules | Ưu tiên độ dài và blocklist hơn các mẫu ép buộc | Buộc đổi một ký tự hoa, số và dấu theo cách dễ đoán |
-| Đổi mật khẩu | Yêu cầu khi bị lộ, bị nghi chiếm quyền, recovery hoặc chính sách có căn cứ | Ép thay định kỳ vô điều kiện làm người dùng tạo mẫu tuần tự |
-| Paste/autofill | Cho phép dán và dùng password manager | Chặn paste khiến người dùng chọn mật khẩu dễ gõ và yếu |
-| Unicode và dấu cách | Xử lý đúng theo chuẩn, đặc tính hệ thống và nhất quán nhập/xác minh | Biến đổi bí mật không rõ ràng hoặc cắt ngắn theo byte |
-| Rate limiting | Giới hạn thử sai trực tuyến và phát hiện tấn công | Dựa vào độ dài mật khẩu để bỏ qua bảo vệ đăng nhập |
+| Minimum length | Choose based on assurance level, MFA, and applicable standards/policies | Accepting overly short passwords just because they contain many character classes |
+| Maximum length | Allow long passwords and passphrases; support at least the level required by applicable standards | Silent truncation or unreasonably low caps |
+| Blocklist | Reject common, compromised, or service-derived predictable passwords | Checking only for uppercase/numbers/symbols |
+| Composition rules | Prioritize length and blocklists over rigid character formulas | Forcing predictable uppercase, digit, and symbol placement |
+| Password change | Require upon exposure, suspected compromise, recovery, or justified policy | Unconditional periodic rotation causing sequential patterns |
+| Paste/autofill | Allow pasting and password manager usage | Blocking paste, forcing easy-to-type weak passwords |
+| Unicode and spaces | Handle consistently per standard, system behavior, and input/verify parity | Unclear secret transformations or byte-level truncation |
+| Rate limiting | Throttle online guessing and detect attacks | Relying on password length to skip login protections |
 
-Ví dụ, khi tổ chức áp dụng **NIST SP 800-63B**, cần đối chiếu đúng **ấn bản đang được chấp nhận và điều kiện một yếu tố/đa yếu tố** khi đặt mức tối thiểu. Không tuyên bố một hệ thống đạt chuẩn chỉ vì nó đáp ứng một hàng trong bảng; chuẩn còn có yêu cầu về xác thực, bảo vệ verifier và vận hành.
+For example, when an organization applies **NIST SP 800-63B**, it must check the **currently adopted edition and single-factor vs. multi-factor conditions** when setting minimums. Do not claim a system complies with a standard merely because it matches one row in a table; standards also include verification, verifier protection, and operational requirements.
 
-**Không nên ép người dùng thay mật khẩu theo lịch nếu không có dấu hiệu hoặc yêu cầu có căn cứ**, vì dễ tạo biến thể dễ đoán. Khi phát hiện credential bị lộ hoặc nghi bị chiếm quyền, phải kích hoạt quá trình thay đổi/thu hồi phù hợp, không đợi tới kỳ tiếp theo.
+**Do not force users to change passwords on a schedule without risk indicators or justified mandates**, as doing so fosters predictable variations. When credential compromise or suspected takeover is detected, trigger change/revocation promptly without waiting for the next cycle.
 
-## 7. Mật khẩu có bị lộ hoặc nằm trong blocklist không?
+## 7. Is the Password Compromised or in a Blocklist?
 
-Khi người dùng đặt mật khẩu, verifier nên **so sánh với danh sách giá trị yếu và đã biết bị lộ** theo quy trình được thiết kế bảo vệ bí mật. Danh sách có thể bao gồm:
+When a user sets a password, the verifier should **check against lists of weak and known-compromised values** using a workflow designed to protect the secret. Lists may include:
 
-- Mật khẩu phổ biến trong các bộ dữ liệu bị lộ và các biến thể hay gặp.
-- Tên dịch vụ, tên tổ chức, tên đăng nhập và các chuỗi dễ suy ra trong bối cảnh.
-- Mẫu bàn phím và các chuỗi tuần tự phổ biến.
-- Mật khẩu mặc định đã từng dùng ở hệ thống hoặc thiết bị liên quan.
+- Passwords frequently appearing in breach datasets and common attack dictionaries.
+- Passwords published from credential leaks.
+- Contextually predictable strings: service name, organization name, username, and simple variants where policy dictates.
+- Extremely common patterns such as keyboard walks and sequential strings.
 
-Nếu mật khẩu bị từ chối, phản hồi cho người dùng nên giải thích **nguyên nhân ở mức an toàn** và hướng dẫn tạo một mật khẩu mạnh hơn. Không lặp lại mật khẩu thô trong thông báo hoặc log.
+If a password is rejected, user feedback should explain **the reason at a safe level** and guide creating a stronger one. Never echo the raw password in messages or logs.
 
-**Không gửi plaintext password tới API kiểm tra rò rỉ bên ngoài một cách tùy tiện.** Nếu cần kiểm tra với dịch vụ bên thứ ba, phải sử dụng giải pháp và mô hình bảo vệ được tổ chức đánh giá, ví dụ kỹ thuật tra cứu băm theo tiền tố hoặc cơ chế tương đương nếu phù hợp, hiểu rõ giới hạn bảo mật và dữ liệu gửi ra ngoài.
+**Never casually send plaintext passwords to external breach-checking APIs.** If external checking is needed, use an organization-vetted solution and privacy-preserving model—such as prefix-based hash lookup or an equivalent mechanism where suitable—while understanding security boundaries and outbound data exposure.
 
-## 8. Tạo mật khẩu bằng bộ sinh mật mã
+## 8. Generating Passwords with a Cryptographic Generator
 
-Với mật khẩu do hệ thống sinh, cần dùng **Cryptographically Secure Pseudorandom Number Generator (CSPRNG)**. Trong Java, **SecureRandom** là một lựa chọn chuẩn; không dùng **Math.random()**, giá trị thời gian, tên người hoặc một pseudo-random generator thông thường để sinh credential bảo mật.
+For system-generated passwords, use a **Cryptographically Secure Pseudorandom Number Generator (CSPRNG)**. In Java, **SecureRandom** is a standard choice; never use **Math.random()**, timestamps, personal names, or an ordinary pseudorandom generator to produce security credentials.
 
-Ví dụ Java tạo mật khẩu ngẫu nhiên từ tập ký tự cho phép:
+Java example generating a random password from an allowed alphabet:
 
 ~~~java
 import java.security.SecureRandom;
 
 public final class PasswordGenerator {
-    // Chọn ký tự mà hệ thống đích chấp nhận; ví dụ chỉ dùng chữ và số.
+    // Choose characters accepted by the target system; e.g., alphanumeric only.
     private static final char[] ALPHABET =
             "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
                     .toCharArray();
@@ -190,274 +190,274 @@ public final class PasswordGenerator {
 }
 ~~~
 
-### Vì sao mẫu này phù hợp với mục đích minh họa?
+### Why Is This Pattern Suitable for Illustration?
 
-- **SecureRandom** cung cấp nguồn ngẫu nhiên phù hợp cho tác vụ mật mã trong môi trường Java được cấu hình và vận hành đúng.
-- **nextInt(bound)** chọn chỉ số trong phạm vi tập ký tự mà không dùng phép modulo tự chế gây thiên lệch.
-- Tập ký tự được định nghĩa rõ; không phụ thuộc vào giá trị ngẫu nhiên từ thời gian hoặc ID.
-- Mật khẩu được trả về dạng **char[]** để bên gọi có thể cố gắng xóa bộ đệm sau khi sử dụng. Dù vậy, **char[] không bảo đảm mọi bản sao trong runtime/SDK đã được xóa**.
-- Ví dụ dùng ngưỡng dài tối thiểu **16 ký tự như một chính sách minh họa của đoạn code**, không phải mức bắt buộc áp cho mọi hệ thống hoặc mọi tiêu chuẩn.
+- **SecureRandom** provides a cryptographic random source appropriate for security operations in a properly configured and operated Java environment.
+- **nextInt(bound)** selects indices across the alphabet without hand-rolled modulo arithmetic that introduces bias.
+- The alphabet is explicitly defined; it does not depend on randomness derived from timestamps or IDs.
+- The password is returned as a **char[]** so the caller can attempt to zero out the buffer after use. Even so, **char[] does not guarantee every copy in the runtime/SDK is wiped**.
+- The example uses a **16-character minimum as an illustrative code policy**, not a mandatory baseline for every system or standard.
 
-### Những giới hạn cần chú ý
+### Limitations to Watch Out For
 
-**Không log, không in ra console, không gửi mật khẩu qua email hoặc lưu vào source code.** Đoạn code chỉ sinh bí mật; nó không chứng minh việc **cấp phát, trao nhận, lưu trữ, xoay vòng hoặc thu hồi** đã an toàn.
+**Do not log, print to console, email, or store passwords in source code.** The snippet only generates a secret; it does not prove that **issuance, delivery, storage, rotation, or revocation** is secure.
 
-Nếu hệ thống đích bắt buộc lớp ký tự cụ thể, cần thiết kế thuật toán đáp ứng policy mà không vô tình giảm entropy hoặc tạo phân phối không mong muốn. Nên cân nhắc thay đổi chính sách nếu yêu cầu composition cũ gây khó dùng mà không tăng bảo mật hữu ích.
+If a target system mandates specific character classes, design the algorithm to meet policy without inadvertently reducing entropy or creating undesirable distributions. Consider revising policies if legacy composition rules harm usability without meaningful security gain.
 
-**Không tự xây lại thuật toán mật mã hoặc bộ sinh ngẫu nhiên** nếu có thư viện đáng tin cậy và được duyệt. Với account người dùng, thông thường nên để **người dùng đặt mật khẩu qua luồng IdP** hoặc dùng password manager, thay vì tổ chức tự tạo rồi phân phát plaintext.
+**Do not re-implement cryptographic algorithms or random generators** when trusted, approved libraries exist. For human user accounts, it is normally better to let **users set their own password via an IdP flow** or use a password manager, rather than the organization generating and distributing plaintext.
 
-## 9. Tạo mật khẩu khi Joiner và identity enrollment
+## 9. Password Creation During Joiner and Identity Enrollment
 
-Khi nhân viên mới gia nhập, quy trình có thể dùng **HRIS → IAM/IGA → IdP → ứng dụng**. Tạo mật khẩu là **một bước enrollment** trong đó, không nên bị biến thành “IT tạo cùng một mật khẩu rồi gửi qua email”.
+When a new employee joins, the workflow can run **HRIS → IAM/IGA → IdP → applications**. Password creation is **one enrollment step** within that flow and should not become "IT creates the same password and emails it out."
 
 ~~~mermaid
 sequenceDiagram
     participant HR as HRIS
     participant IAM as IAM / IGA
     participant IDP as IdP / Enrollment
-    participant U as Người dùng
-    participant APP as Ứng dụng đích
+    participant U as User
+    participant APP as Target App
     HR->>IAM: Joiner event + identity ID + effectiveAt
-    IAM->>IAM: Xác minh nguồn, quan hệ, quyền baseline
-    IAM->>IDP: Chuẩn bị identity / policy
-    IDP-->>U: Mời vào kênh enrollment được phê duyệt
-    U->>IDP: Xác minh điều kiện và tạo mật khẩu riêng
-    IDP->>IDP: Kiểm tra policy + blocklist, lưu verifier an toàn
-    IDP-->>IAM: Enrollment state đã được xác minh
-    IAM->>APP: Provision account + quyền theo RBAC/ABAC
-    APP-->>IAM: Kết quả/đối soát trạng thái
-    IAM-->>U: Thông báo hoàn tất đúng phạm vi
+    IAM->>IAM: Verify source, relationship, baseline permissions
+    IAM->>IDP: Prepare identity / policy
+    IDP-->>U: Invite into approved enrollment channel
+    U->>IDP: Verify conditions and create own password
+    IDP->>IDP: Check policy + blocklist, store verifier securely
+    IDP-->>IAM: Verified enrollment state
+    IAM->>APP: Provision account + permissions per RBAC/ABAC
+    APP-->>IAM: Result / status reconciliation
+    IAM-->>U: Scoped completion notice
 ~~~
 
-### Luồng an toàn hơn việc gửi mật khẩu ban đầu
+### A Safer Flow Than Sending Initial Passwords
 
-1. Nguồn nhân sự tạo bản ghi và kênh liên hệ được kiểm tra theo chính sách.
-2. IAM xác minh định danh và điều kiện trước khi cấp account.
-3. IdP phát **lời mời có phạm vi và thời hạn**, thay vì gửi một mật khẩu cố định cho cả nhóm Joiner.
-4. Người nhận đi qua quy trình kiểm chứng danh tính/kênh cần thiết, rồi đặt **mật khẩu duy nhất** theo chính sách hoặc đăng ký authenticator thay thế.
-5. IdP kiểm tra chính sách và lưu **verifier thích hợp**, không gửi plaintext password về HRIS, IAM, SCIM connector hoặc manager.
-6. IAM cấp quyền theo role/attribute và chỉ xác nhận hoàn tất khi các bước cần thiết đạt.
+1. HR source creates the record and contact channel verified per policy.
+2. IAM verifies identity and eligibility before provisioning the account.
+3. The IdP issues a **scoped, time-bound invitation**, rather than sending a fixed password to an entire Joiner cohort.
+4. The recipient completes required identity/channel verification, then sets a **unique password** per policy or enrolls an alternative authenticator.
+5. The IdP enforces policy and stores an **appropriate verifier**, never sending plaintext passwords back to the HRIS, IAM, SCIM connectors, or managers.
+6. IAM grants permissions per role/attribute and confirms completion only when required steps pass.
 
-**Một email đã được gửi không chứng minh đúng người đã nhận lời mời.** Kênh enrollment và proofing phải bảo đảm việc đăng ký mật khẩu không bị chuyển cho người khác.
+**Sending an email does not prove the right person received the invitation.** Enrollment and proofing channels must ensure password registration cannot be intercepted by someone else.
 
-## 10. Mật khẩu tạm: khi nào và sử dụng thế nào?
+## 10. Temporary Passwords: When and How to Use Them
 
-Một số hệ thống legacy vẫn yêu cầu **temporary password** khi tạo user. Đây nên là giải pháp có kiểm soát, không phải lựa chọn mặc định cho hệ thống IdP hiện đại.
+Some legacy systems still require a **temporary password** on user creation. This should be a controlled fallback, not the default choice for modern IdP systems.
 
-| Rủi ro của mật khẩu tạm | Kiểm soát phù hợp |
+| Temporary Password Risk | Appropriate Control |
 |---|---|
-| Nhân viên IT có thể biết mật khẩu | Ưu tiên quy trình không lộ plaintext; giới hạn người thấy khi không thể tránh |
-| Mật khẩu bị gửi nhầm người | Kiểm tra kênh và danh tính trước khi bàn giao |
-| Mật khẩu tồn tại quá lâu | Thời hạn ngắn, hủy khi không sử dụng hoặc khi quan hệ bị hủy |
-| Mật khẩu bị tái sử dụng | Sinh ngẫu nhiên riêng cho từng account, không dùng giá trị chung |
-| Bị dùng để bỏ qua proofing | Yêu cầu bước liên kết danh tính/đăng nhập phù hợp trước khi trao credential |
-| Không đổi sau kích hoạt | Nếu là quy trình tạm thời, ép đặt credential riêng theo chính sách |
-| Credential còn hiệu lực sau Leaver | Deactivate, revoke session/token, xử lý ứng dụng local và đối soát |
+| IT staff may know the password | Prefer flows that avoid exposing plaintext; restrict visibility when unavoidable |
+| Password sent to the wrong person | Verify channel and identity before handover |
+| Password persists too long | Short expiration, revoke if unused or if relationship is canceled |
+| Password is reused | Generate randomly and uniquely per account; never use shared values |
+| Used to bypass proofing | Require identity-binding/login verification steps before delivering credential |
+| Left unchanged after activation | If temporary workflow is used, force setting a personal credential per policy |
+| Credential stays valid after Leaver | Deactivate, revoke sessions/tokens, handle local apps, and reconcile |
 
-Một **temporary password** dù ngẫu nhiên vẫn có thể là bearer secret: người biết có thể sử dụng nó. Vì vậy, không nên mặc nhiên cho rằng **“buộc đổi ở lần đăng nhập đầu tiên”** là đủ nếu kẻ khác có thể dùng mật khẩu tạm trước người được mời.
+A **temporary password**, even if random, can still act as a bearer secret: whoever holds it can use it. Therefore, do not assume **"force change on first login"** is sufficient if an attacker can redeem the temporary password before the invited user does.
 
-Khi không thể dùng luồng đặt mật khẩu trực tiếp tại IdP, nên áp dụng phương thức bàn giao riêng được tổ chức phê duyệt, kiểm chứng đúng người, giới hạn thời gian và lưu bằng chứng **không chứa mật khẩu thô**.
+When direct password setup at the IdP is impossible, use an organization-approved dedicated handover method, verify the right person, enforce time limits, and record evidence **without raw passwords**.
 
-## 11. Mật khẩu được lưu ở phía verifier như thế nào?
+## 11. How Are Passwords Stored on the Verifier Side?
 
-**Tạo mật khẩu và lưu trữ mật khẩu là hai bài toán khác nhau nhưng liên quan chặt chẽ.** Verifier không nên giữ plaintext password để so sánh hoặc cho nhân viên hỗ trợ “xem lại”.
+**Password creation and password storage are distinct but tightly coupled problems.** The verifier should never retain plaintext passwords for direct comparison or for support staff to "look up."
 
-Thay vào đó, hệ thống dùng một **password hashing/KDF chuyên dụng, có salt ngẫu nhiên riêng**, với thông số chi phí được lựa chọn và duy trì theo môi trường, ví dụ **Argon2id, scrypt, bcrypt hoặc PBKDF2** tùy yêu cầu nền tảng và tuân thủ. Không dùng SHA-256 thuần hoặc MD5 thuần như giải pháp lưu password.
+Instead, the system uses a **dedicated password hashing/KDF function with a unique random salt**, with cost parameters chosen and maintained for the environment—such as **Argon2id, scrypt, bcrypt, or PBKDF2** depending on platform and compliance requirements. Never use plain SHA-256 or plain MD5 as a password storage solution.
 
-### Kiến trúc khái quát
+### High-Level Architecture
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng tạo mật khẩu] --> T[Luồng HTTPS và kiểm tra chính sách]
-    T --> H[Password KDF + salt riêng + thông số chi phí]
-    H --> DB[Lưu verifier, salt, thuật toán và tham số]
-    DB --> A[Kiểm tra đăng nhập tương lai]
-    A --> C{Kết quả xác thực + rate limit}
-    C -->|Hợp lệ| S[Tạo phiên theo chính sách]
-    C -->|Không hợp lệ| R[Từ chối / kiểm soát thử sai]
+    U[User creates password] --> T[HTTPS flow and policy checks]
+    T --> H[Password KDF + unique salt + cost parameters]
+    H --> DB[Store verifier, salt, algorithm, and parameters]
+    DB --> A[Future sign-in check]
+    A --> C{Auth result + rate limit}
+    C -->|Valid| S[Issue policy-compliant session]
+    C -->|Invalid| R[Reject / brute-force controls]
 ~~~
 
-**Salt** không cần bí mật nhưng phải đủ ngẫu nhiên và riêng biệt để cản các cuộc tấn công dùng bảng tính sẵn và giảm khả năng so sánh cùng mật khẩu giữa account. **Pepper** là một bí mật bổ sung ở phía verifier khi thiết kế yêu cầu, phải được lưu tách biệt trong vùng bảo vệ như HSM/secret manager; nó **không thay thế salt hoặc KDF đúng**.
+A **salt** does not need to be secret, but must be sufficiently random and unique to defeat precomputed lookup tables and prevent comparing identical passwords across accounts. A **pepper** is an optional verifier-side secret when required by design, stored separately in a protected boundary like an HSM/secret manager; it **does not replace a salt or a proper KDF**.
 
-### Các lưu ý thực thi
+### Implementation Notes
 
-- Tạo **salt riêng** cho mỗi credential; không dùng một salt cố định toàn tổ chức.
-- Chọn độ khó tính toán dựa trên chính sách và khả năng server, kèm kiểm thử tải và kế hoạch điều chỉnh.
-- Lưu metadata về thuật toán, tham số và version để nâng cấp về sau.
-- Với bcrypt, lưu ý các giới hạn đầu vào của triển khai (thường có giới hạn **72 byte**); không âm thầm cắt ngắn mật khẩu dài. Kiểm tra thư viện/cơ chế tiền xử lý phù hợp.
-- Đối với Unicode, phải có quy tắc xử lý nhất quán giữa tạo và xác minh, theo tiêu chuẩn/chính sách áp dụng; tránh khác biệt ngoài ý muốn khiến mật khẩu không xác minh được.
-- Bảo vệ đường truyền và các nơi trung gian; hạn chế xuất plaintext vào log, trace, error message hoặc crash dump.
-- Kiểm soát truy cập dữ liệu verifier, sao lưu và quy trình khôi phục; **hash không làm database chứa credential trở thành dữ liệu công khai**.
+- Generate a **unique salt** per credential; never use a single organization-wide static salt.
+- Choose computational difficulty based on policy and server capacity, backed by load testing and tuning plans.
+- Store metadata on algorithm, parameters, and version for future upgrades.
+- With bcrypt, note implementation input limits (commonly **72 bytes**); never silently truncate long passwords. Check libraries/pre-processing mechanisms carefully.
+- For Unicode, enforce consistent processing rules between creation and verification per applicable standards/policies; avoid unintended differences that break verification.
+- Protect transport and intermediate hops; prevent plaintext output in logs, traces, error messages, or crash dumps.
+- Control access to verifier data, backups, and restore processes; **hashing does not turn a credential database into public data**.
 
-Trong nền tảng doanh nghiệp, một ứng dụng dùng **SSO** thường **không cần sở hữu một mật khẩu riêng của nhân viên**. Nếu có thể, nên dùng IdP và federation để giảm số mật khẩu cần tạo/lưu ở các ứng dụng đích.
+In enterprise platforms, an application using **SSO** generally **does not need its own employee password**. Where possible, use an IdP and federation to minimize passwords created and stored in target applications.
 
-## 12. Khác biệt giữa mật khẩu, MFA và passkey
+## 12. Differences Among Passwords, MFA, and Passkeys
 
-**Mật khẩu** là một yếu tố “biết” (*something you know*). Nó có thể là thành phần của **Multi-Factor Authentication (MFA)** khi kết hợp một yếu tố độc lập khác theo yêu cầu.
+A **password** is a "something you know" factor. It can serve as a component of **Multi-Factor Authentication (MFA)** when combined with another independent factor as required.
 
-**Passkey/FIDO2/WebAuthn** sử dụng mật mã khóa công khai; trong thiết kế phù hợp, chúng có thể cung cấp xác thực chống phishing tốt hơn mật khẩu truyền thống. Tuy nhiên việc triển khai, đồng bộ, phục hồi và cấp quyền vẫn cần chính sách.
+**Passkeys/FIDO2/WebAuthn** use public-key cryptography; in proper designs, they can provide stronger phishing-resistant authentication than traditional passwords. Nonetheless, rollout, syncing, recovery, and provisioning still require policy governance.
 
-| Phương thức | Điểm mạnh | Giới hạn/nhu cầu bổ sung |
+| Method | Strengths | Limitations / Additional Needs |
 |---|---|---|
-| Mật khẩu dài, duy nhất | Hỗ trợ rộng, triển khai đơn giản | Có thể bị phishing, lộ hoặc tái sử dụng |
-| Mật khẩu + MFA phù hợp | Thêm lớp chứng minh khi mật khẩu bị biết | Không phải MFA nào cũng chống phishing |
-| Passkey/WebAuthn | Xác thực dựa vào khóa công khai và ràng buộc nguồn gốc của RP | Cần enrollment, quản lý thiết bị/khóa, recovery |
-| Workload identity/secret ngắn hạn | Phù hợp máy–máy, giảm mật khẩu tĩnh | Cần hạ tầng tin cậy và chính sách cấp/thu hồi |
+| Long, unique password | Broad support, simple deployment | Vulnerable to phishing, leakage, or reuse |
+| Password + appropriate MFA | Adds proof layer if password is known | Not all MFA methods are phishing-resistant |
+| Passkey/WebAuthn | Public-key authentication bound to RP origin | Requires enrollment, device/key management, recovery |
+| Workload identity/short-lived secrets | Suited for machine-to-machine, reduces static passwords | Requires trusted infrastructure and issuance/revocation policy |
 
-**Chọn mật khẩu mạnh vẫn cần thiết khi tổ chức còn dùng mật khẩu**, nhưng không nên coi mật khẩu là biện pháp bảo mật duy nhất cho quyền quản trị hoặc dữ liệu nhạy cảm.
+**Choosing strong passwords remains necessary where passwords are still used**, but passwords should never be treated as the sole security control for administrative privileges or sensitive data.
 
-## 13. Đổi mật khẩu và khôi phục tài khoản
+## 13. Password Changes and Account Recovery
 
-**Đổi mật khẩu** là thao tác mà người dùng đã xác thực hợp lệ chủ động thực hiện; **đặt lại mật khẩu (reset)** có thể xảy ra khi người dùng không còn chứng minh được bí mật cũ. Hai quy trình có mức rủi ro khác nhau.
+**Password change** is initiated by a properly authenticated user; **password reset** may occur when the user can no longer prove the old secret. The two workflows carry different risk profiles.
 
-### Luồng đổi mật khẩu
+### Password Change Flow
 
-- Xác minh phiên hiện tại và yêu cầu **step-up authentication** khi rủi ro hoặc chính sách đòi hỏi.
-- Kiểm tra mật khẩu mới theo độ dài, blocklist và yêu cầu phù hợp.
-- Ngăn tái sử dụng credential theo chính sách mà không lưu lịch sử plaintext.
-- Lưu verifier mới bằng KDF thích hợp; cập nhật metadata và ghi log **không chứa giá trị mật khẩu**.
-- Đánh giá thu hồi hoặc làm mới session/token theo chính sách rủi ro và năng lực hệ thống.
-- Gửi cảnh báo thay đổi qua kênh tin cậy khi phù hợp để chủ tài khoản phát hiện thao tác bất ngờ.
+- Verify the current session and require **step-up authentication** when risk or policy demands.
+- Validate the new password against length, blocklist, and applicable requirements.
+- Prevent credential reuse per policy without storing plaintext history.
+- Store the new verifier with an appropriate KDF; update metadata and log **without password values**.
+- Evaluate revoking or refreshing sessions/tokens per risk policy and system capabilities.
+- Send change alerts over a trusted channel where appropriate so the account owner notices unexpected actions.
 
-### Luồng đặt lại mật khẩu
+### Password Reset Flow
 
-Reset có thể là con đường **chiếm quyền tài khoản** nếu helpdesk gửi link hoặc credential cho người mạo danh. Cần xác minh danh tính/kênh đủ mạnh theo mức rủi ro, token một lần có thời hạn, rate limiting và kiểm toán.
+Reset can be an **account takeover** vector if a helpdesk sends links or credentials to an impersonator. Require identity/channel verification commensurate with risk, single-use time-bound tokens, rate limiting, and auditing.
 
-**Không sử dụng câu hỏi bí mật dễ đoán** như tên trường học hoặc ngày sinh như bằng chứng bảo mật mạnh. Tránh đặt lại mật khẩu chỉ vì ai đó biết email hoặc số điện thoại của người dùng. Đặc biệt, nếu kẻ tấn công đang kiểm soát email cá nhân, việc chỉ gửi link qua email đó có thể chưa đáp ứng yêu cầu của tài khoản nhạy cảm.
+**Do not use predictable security questions** such as school name or date of birth as strong security proof. Avoid resetting a password merely because someone knows a user's email or phone number. In particular, if an attacker controls a personal email inbox, merely emailing a reset link may not meet requirements for sensitive accounts.
 
-### Khi nghi mật khẩu bị lộ
+### When Password Compromise Is Suspected
 
-Mật khẩu mới cần được thiết lập qua luồng đáng tin; đồng thời đánh giá **phiên còn hoạt động, refresh token, thiết bị, MFA registration, recovery method, các tài khoản khác có nguy cơ dùng chung mật khẩu** và log bất thường. Đổi mật khẩu mà không xử lý session hoặc token bị chiếm có thể để lại đường truy cập.
+A new password must be set through a trusted flow; simultaneously assess **active sessions, refresh tokens, devices, MFA registrations, recovery methods, other accounts at risk of password reuse**, and anomalous logs. Changing a password without addressing hijacked sessions or tokens can leave active access paths open.
 
-## 14. Tạo mật khẩu trong Joiner–Mover–Leaver
+## 14. Password Creation in Joiner–Mover–Leaver
 
-### 14.1. Joiner: bắt đầu với credential riêng
+### 14.1. Joiner: Starting with Individual Credentials
 
-HRIS phát sự kiện Joiner, IAM/IGA xác lập danh tính, IdP tạo account theo chính sách. Người mới nên **tự đặt mật khẩu qua enrollment an toàn** hoặc nhận authenticator khác được phép, thay vì dùng cùng một giá trị do quản trị viên biết trước. Nếu có temporary password, phải là ngẫu nhiên, riêng, ngắn hạn và được trao qua quy trình được phê duyệt.
+HRIS emits a Joiner event, IAM/IGA establishes the identity, and the IdP creates the account per policy. New hires should **set their own password through secure enrollment** or receive another approved authenticator, rather than using a value known beforehand by an administrator. Any temporary password must be random, unique, short-lived, and delivered via an approved workflow.
 
-Quyền nghiệp vụ cấp theo **RBAC/ABAC** và approval, không dựa trên việc người dùng “đã đổi mật khẩu”. **Enrollment completed** và **access provisioning confirmed** là các mốc độc lập.
+Business permissions are granted per **RBAC/ABAC** and approvals, not based on whether the user "changed their password." **Enrollment completed** and **access provisioning confirmed** are independent milestones.
 
-### 14.2. Mover: thay vai trò không tự động yêu cầu đổi mọi mật khẩu
+### 14.2. Mover: Changing Roles Does Not Automatically Require Changing All Passwords
 
-Người dùng chuyển từ Sales sang Finance phải được **thu hồi quyền Sales** và cấp quyền Finance hợp lệ. Việc chuyển vai trò **không tự khiến mật khẩu hiện tại yếu đi** và không mặc nhiên cần ép đổi toàn bộ password.
+A user transferring from Sales to Finance must have **Sales permissions revoked** and valid Finance permissions granted. A role change **does not inherently weaken the current password** and does not by default necessitate forcing a full password change.
 
-Tuy vậy, nên đánh giá tăng cường xác thực hoặc đổi credential nếu:
+However, evaluate strengthening authentication or rotating credentials if:
 
-- Người dùng sắp nhận quyền đặc biệt và chính sách yêu cầu thêm yếu tố hoặc step-up.
-- Mật khẩu có dấu hiệu lộ, từng được chia sẻ hoặc có lý do tin rằng chủ thể cũ biết credential.
-- Có thay đổi thiết bị, chính sách bảo mật hoặc phát hiện sự cố xác thực.
-- Người dùng từng sở hữu secret, shared account hay credential mà vai trò mới không còn cần.
+- The user is receiving privileged access and policy requires stronger factors or step-up.
+- The password shows signs of exposure, was previously shared, or a prior holder might know the credential.
+- Device changes, security policy updates, or authentication anomalies occur.
+- The user previously held secrets, shared accounts, or credentials no longer needed in the new role.
 
-**Quyền cũ cần được thu hồi độc lập**, kể cả khi người dùng không phải đổi mật khẩu.
+**Old permissions must be revoked independently**, even if the user does not need to change their password.
 
-### 14.3. Leaver: vô hiệu hóa và đối soát, không chỉ đổi password
+### 14.3. Leaver: Disable and Reconcile, Do Not Just Change Passwords
 
-Khi nhận sự kiện Leaver có hiệu lực, IAM phải xử lý **account IdP, các phiên/token, quyền hệ thống đích, API key, SSH key, VPN, ứng dụng local và các credential liên quan** theo chính sách.
+Upon receiving an effective Leaver event, IAM must handle **IdP accounts, sessions/tokens, target system permissions, API keys, SSH keys, VPN, local apps, and related credentials** per policy.
 
-Chỉ đổi mật khẩu của nhân viên có thể không chặn:
+Changing only the employee's password may fail to block:
 
-- Phiên SSO hoặc phiên ứng dụng đã được cấp.
-- Refresh token và access token còn hiệu lực.
-- SSH key hoặc PAT gắn riêng vào dịch vụ.
-- Tài khoản local khác hoặc tài khoản cloud không đồng bộ.
-- Secret dùng chung mà người rời đi biết.
+- Already issued SSO or application sessions.
+- Valid refresh tokens and access tokens.
+- SSH keys or PATs bound directly to services.
+- Separate local accounts or unsynchronized cloud accounts.
+- Shared secrets known by the departing user.
 
-Cần ưu tiên **cắt truy cập đúng hạn và xác minh kết quả tại từng hệ thống đích**. Nếu một tài khoản buộc phải giữ bản ghi để lưu dữ liệu, trạng thái của nó phải không cho phép sử dụng ngoài phạm vi được duyệt.
+Prioritize **timely access cutoff and target-by-target verification**. If a record must be retained to preserve data, its state must disallow usage outside approved scope.
 
-### 14.4. Rejoiner: tránh tái dùng credential cũ
+### 14.4. Rejoiner: Avoid Reusing Old Credentials
 
-Nếu người cũ quay lại, có thể dùng lại identity record gốc để giữ lịch sử, nhưng phải kiểm tra quan hệ mới, proofing/enrollment theo chính sách, trạng thái credential và quyền mới. Không tự động mở lại account cũ với password/token/role cũ.
+If a former employee returns, the original identity record may be reused to preserve history, but IAM must verify the new relationship, policy-compliant proofing/enrollment, credential status, and new permissions. Never automatically reopen an old account with its old password/tokens/roles.
 
-## 15. Mật khẩu của service account và thiết bị
+## 15. Passwords for Service Accounts and Devices
 
-**Service account, bot, thiết bị và workload identity** không giống tài khoản nhân viên. Nếu có thể, nên ưu tiên **workload identity federation, managed identity, certificate hoặc token ngắn hạn** thay cho mật khẩu tĩnh. Khi ứng dụng legacy vẫn bắt buộc password, cần quản lý nghiêm ngặt.
+**Service accounts, bots, devices, and workload identities** differ from employee accounts. Where possible, prefer **workload identity federation, managed identities, certificates, or short-lived tokens** over static passwords. When legacy apps still mandate passwords, manage them strictly.
 
-| Vấn đề | Cách thực hành |
+| Issue | Practice |
 |---|---|
-| Nhiều dịch vụ dùng chung một mật khẩu | Cấp credential riêng theo service/workload và môi trường khi có thể |
-| Secret nằm trong source code hoặc CI logs | Dùng secret manager/vault và cơ chế truy xuất theo danh tính workload |
-| Nhân viên rời đi từng biết password | Rà soát owner, quyền, xoay secret cần thiết và kiểm tra phụ thuộc |
-| Mật khẩu hết hạn làm ngừng batch | Luân chuyển có kế hoạch, triển khai trước vào ứng dụng phụ thuộc rồi xác minh |
-| Secret còn hiệu lực dù workload đã ngừng | Thu hồi credential và quyền tại đích, kiểm tra tài khoản mồ côi |
-| Thiết bị tái cấp/thải loại | Vô hiệu hóa chứng chỉ, device account, secret và chính sách mạng liên quan |
-| Emergency account ít khi dùng | Bảo vệ trong vault, giám sát, thử nghiệm và rà soát theo chính sách |
+| Multiple services share one password | Issue unique credentials per service/workload and environment where possible |
+| Secrets in source code or CI logs | Use a secret manager/vault and workload-identity-based retrieval |
+| Departing employee knew the password | Review owner, permissions, rotate necessary secrets, and check dependencies |
+| Expiring password breaks batch jobs | Planned rotation, deploy to dependent apps first, then verify |
+| Secret remains valid after workload retires | Revoke credential and target permissions; check for orphaned accounts |
+| Device re-provisioned/decommissioned | Revoke certificates, device accounts, secrets, and related network policies |
+| Rarely used emergency accounts | Protect in a vault, monitor, test, and review per policy |
 
-Với mật khẩu của service account, **sinh ngẫu nhiên bằng CSPRNG, dùng độ dài lớn theo khả năng đích, quản lý quyền truy cập vault và luân chuyển theo rủi ro** là những nguyên tắc quan trọng. Việc tự động luân chuyển phải được kiểm thử để tránh làm mất kết nối hệ thống sản xuất.
+For service account passwords, **CSPRNG generation, long lengths per target capability, vault access control, and risk-based rotation** are essential principles. Automated rotation must be tested to avoid disrupting production connectivity.
 
-Không nên nhầm **owner** của account với **người duy nhất được phép sử dụng**; bot có thể tiếp tục hợp lệ khi owner thay đổi. Leaver của owner cần dẫn đến **chuyển giao trách nhiệm và xử lý bí mật** hơn là xóa mù quáng mọi service account.
+Do not confuse an account's **owner** with the **only entity allowed to use it**; a bot may legitimately continue running when its owner changes. An owner's Leaver event should trigger **ownership transfer and secret remediation** rather than blindly deleting every service account.
 
-## 16. Thiết kế UX cho màn hình tạo mật khẩu
+## 16. UX Design for Password Creation Screens
 
-Một màn hình đặt mật khẩu tốt phải bảo vệ hệ thống **và** giúp người dùng chọn credential đúng:
+A good password-setting screen protects the system **and** helps users choose valid credentials:
 
-- Hiển thị rõ yêu cầu độ dài, giới hạn kỹ thuật và gợi ý dùng password manager/passphrase.
-- Nếu có kiểm tra blocklist, thông báo an toàn khi không đạt mà không lộ giá trị đã nhập.
-- Cho phép **paste/autofill** để hỗ trợ mật khẩu ngẫu nhiên dài.
-- Có tùy chọn hiển thị/ẩn mật khẩu tại thiết bị người dùng khi cần, với thiết kế tránh lộ vô ý.
-- Đặt trọng tâm vào **tính duy nhất và khả năng chống đoán**, không chỉ biểu đồ “mạnh” dựa trên đếm chữ hoa/số.
-- Không gửi giá trị mật khẩu thô qua analytics, error monitoring hoặc network không được bảo vệ.
-- Sử dụng quy trình đổi/reset dễ nhận diện, có thông báo khi credential bị thay bất ngờ.
-- Bảo vệ khỏi tấn công thử sai và enumeration nhưng không khóa người dùng theo cách tạo đường DoS không kiểm soát.
-- Đảm bảo hỗ trợ người dùng khuyết tật, bàn phím di động, dấu cách và phương thức nhập trong chính sách.
+- Clearly display length requirements, technical limits, and recommendations to use a password manager/passphrase.
+- When blocklist checks fail, show safe feedback without echoing the entered value.
+- Allow **paste/autofill** to support long random passwords.
+- Provide a client-side show/hide password toggle where needed, designed to avoid accidental exposure.
+- Emphasize **uniqueness and guessing resistance**, not just a "strength" meter based on counting uppercase letters/digits.
+- Never send raw password values to analytics, error monitoring, or unprotected networks.
+- Use recognizable change/reset flows with alerts on unexpected credential changes.
+- Protect against brute-force and enumeration without locking users in ways that create uncontrolled DoS vectors.
+- Ensure accessibility support, mobile keyboards, spaces, and input methods within policy.
 
-**Cảnh báo về password strength meter:** một thanh báo “mạnh” không thể tính đầy đủ mức độ rò rỉ hoặc đoán được của bí mật. Không dùng nó thay cho blocklist và chính sách của verifier.
+**Warning on password strength meters:** a "strong" bar cannot fully assess secret leakage or real-world guessability. Never substitute it for a blocklist and verifier-side policy.
 
-## 17. Các sai lầm phổ biến và cách sửa
+## 17. Common Mistakes and How to Fix Them
 
-| Sai lầm | Vì sao không an toàn | Cách sửa |
+| Mistake | Why Unsafe | Fix |
 |---|---|---|
-| Dùng tên công ty cộng năm | Dễ nằm trong danh sách đoán theo ngữ cảnh | Sinh ngẫu nhiên hoặc passphrase ngẫu nhiên |
-| Một password cho nhiều hệ thống | Lộ một nơi gây credential stuffing nơi khác | Mỗi tài khoản một bí mật duy nhất |
-| Chỉ ép chữ hoa/số/ký hiệu | Người dùng dễ tạo mẫu cố định | Ưu tiên độ dài, blocklist, chống thử sai |
-| Đổi bắt buộc mỗi tháng vô điều kiện | Thúc đẩy biến thể có quy luật và ghi chép ngoài hệ thống | Đổi khi có căn cứ hoặc theo chính sách rủi ro phù hợp |
-| Sinh password bằng Math.random() | Không phù hợp tạo bí mật mật mã | Dùng CSPRNG như SecureRandom |
-| Gửi password tạm qua email chung | Người khác có thể đọc hoặc chuyển tiếp | Luồng enrollment trực tiếp, kênh bàn giao được kiểm chứng nếu bắt buộc |
-| In password vào log | Bí mật bị sao chép sang hệ thống quan sát | Redact, không log secret |
-| Lưu SHA-256/MD5 thuần | Quá nhanh cho phòng thủ trước đoán ngoại tuyến | Dùng password KDF có salt và tham số phù hợp |
-| Cắt ngắn password quá dài không báo | Hai bí mật khác nhau có thể trở thành tương đương | Xử lý giới hạn rõ, không truncate âm thầm |
-| Chặn copy/paste | Cản password manager và thúc đẩy password dễ gõ | Cho phép paste/autofill |
-| Cho helpdesk đổi mật khẩu chỉ dựa vào email | Recovery dễ bị mạo danh | Xác minh theo mức rủi ro, kênh có thẩm quyền |
-| Chỉ đổi password khi Leaver | Phiên, token và quyền khác có thể vẫn hoạt động | Deprovision + revoke + readback toàn scope |
-| Dùng secret chung cho bot | Một vụ lộ ảnh hưởng nhiều workload | Secret riêng, vault, quyền tối thiểu và luân chuyển |
+| Using company name plus year | Easily appears in contextual guessing lists | Random generation or random passphrase |
+| One password across many systems | A leak in one place enables credential stuffing elsewhere | Unique secret per account |
+| Enforcing only uppercase/digits/symbols | Users create predictable patterns | Prioritize length, blocklists, attempt throttling |
+| Mandatory unconditional monthly rotation | Encourages sequential variants and unsafe external notes | Change on risk triggers or appropriate policy |
+| Generating passwords with Math.random() | Unsuitable for cryptographic secrets | Use a CSPRNG such as SecureRandom |
+| Sending temporary passwords via shared email | Others can read or forward them | Direct enrollment flow, verified handover channel if unavoidable |
+| Printing passwords into logs | Secrets copied into observability systems | Redact, never log secrets |
+| Storing plain SHA-256/MD5 | Too fast against offline guessing | Use a salted password KDF with suitable parameters |
+| Silently truncating long passwords | Two different secrets become equivalent | Enforce clear limits, never truncate silently |
+| Blocking copy/paste | Hampers password managers and encourages easy-to-type weak passwords | Allow paste/autofill |
+| Letting helpdesk reset passwords via email alone | Recovery easily impersonated | Risk-appropriate verification, authoritative channels |
+| Changing only passwords on Leaver | Sessions, tokens, and other permissions may stay active | Deprovision + revoke + readback across entire scope |
+| Shared secrets for bots | One exposure impacts multiple workloads | Individual secrets, vault, least privilege, and rotation |
 
-## 18. Tình huống thực tế: từ Joiner đến Leaver
+## 18. Real-World Scenario: From Joiner to Leaver
 
-Giả sử **Lan** gia nhập tổ chức ngày **01/12/2026** ở vị trí phân tích dữ liệu.
+Suppose **Lan** joins an organization on **December 1, 2026** as a data analyst.
 
-**Bước 1 — Joiner:** HRIS gửi hồ sơ đã xác minh theo chính sách cùng mã person ID bền vững. IAM điều phối khởi tạo tài khoản IdP ở trạng thái phù hợp với ngày bắt đầu, không phát một mật khẩu dùng chung qua email.
+**Step 1 — Joiner:** HRIS sends a policy-verified profile with a durable person ID. IAM orchestrates IdP account initialization in a state aligned with the start date, without emailing a shared password.
 
-**Bước 2 — Enrollment:** Lan nhận lời mời qua kênh đã được kiểm tra, mở cổng IdP chính thức, thực hiện proofing khi cần và tạo mật khẩu ngẫu nhiên riêng bằng password manager. IdP kiểm tra chính sách và blocklist, lưu verifier được bảo vệ; Lan đăng ký MFA theo yêu cầu.
+**Step 2 — Enrollment:** Lan receives an invitation via a verified channel, opens the official IdP portal, completes proofing as needed, and generates a unique random password via a password manager. The IdP checks policy and blocklists and stores a protected verifier; Lan enrolls MFA as required.
 
-**Bước 3 — Provisioning:** IAM tính baseline RBAC/ABAC, đồng bộ account và nhóm đến các ứng dụng qua SCIM hoặc connector tương ứng. Việc đặt mật khẩu thành công **không tự tạo quyền xem báo cáo**; quyền này chỉ có khi hệ thống đích xác nhận.
+**Step 3 — Provisioning:** IAM computes baseline RBAC/ABAC and syncs the account and groups to apps via SCIM or relevant connectors. Setting a password successfully **does not automatically grant permission to view reports**; that permission exists only once the target system confirms it.
 
-**Bước 4 — Mover:** Sau ba tháng, Lan chuyển sang nhóm phụ trách dữ liệu nhạy cảm. IAM thu hồi nhóm cũ và cấp nhóm mới sau phê duyệt. Chính sách có thể yêu cầu authenticator mạnh hơn hoặc step-up; không bắt buộc đổi mật khẩu chỉ vì chuyển bộ phận nếu không có căn cứ.
+**Step 4 — Mover:** Three months later, Lan moves to a team handling sensitive data. IAM revokes old groups and grants new ones after approval. Policy may require a stronger authenticator or step-up; a password change is not forced solely for transferring departments without cause.
 
-**Bước 5 — Sự cố:** Hệ thống phát hiện mật khẩu Lan đã xuất hiện trong dữ liệu bị lộ hoặc có dấu hiệu bị chiếm. IAM yêu cầu thay credential bằng luồng an toàn và đánh giá session/token, MFA, thiết bị, log bất thường và các account có nguy cơ tái dùng.
+**Step 5 — Incident:** The system detects Lan's password appeared in leaked data or shows signs of compromise. IAM requires changing the credential via a secure flow and assesses active sessions, refresh tokens, devices, MFA registrations, anomalous logs, and accounts at risk of reuse.
 
-**Bước 6 — Leaver:** Lan nghỉ việc. IdP bị vô hiệu hóa theo effectiveAt, các phiên và token được xử lý theo năng lực hệ thống, các tài khoản/quyền khác được deprovision và readback. Nếu Lan từng biết password của bot đồng bộ, đội vận hành chuyển owner và luân chuyển secret khi cần.
+**Step 6 — Leaver:** Lan leaves the company. The IdP account is disabled at `effectiveAt`, sessions and tokens are handled per system capability, and other accounts/permissions are deprovisioned and read back. If Lan knew the password of a sync bot, operations transfers ownership and rotates the secret as needed.
 
-**Bước 7 — Rehire:** Một năm sau Lan trở lại. Dù có thể giữ identity ID để nối lịch sử, tổ chức phải xác minh quan hệ mới và enrollment/credential theo chính sách, không tự dùng lại password, phiên hay quyền đã bị thu hồi.
+**Step 7 — Rehire:** A year later Lan returns. Although the identity ID may be retained to link history, the organization must verify the new relationship and handle enrollment/credentials per policy, without automatically reusing previously revoked passwords, sessions, or permissions.
 
-Tình huống này cho thấy tạo password chỉ là **khởi điểm của vòng đời credential**, không phải biện pháp kiểm soát toàn bộ vòng đời truy cập.
+This scenario shows that password creation is only the **starting point of the credential lifecycle**, not a control covering the entire access lifecycle.
 
-## 19. Checklist khi thiết kế quy trình tạo mật khẩu
+## 19. Checklist for Designing a Password Creation Workflow
 
-1. **Tài khoản nào cần password?** Có thể dùng SSO, passkey, managed identity hoặc federation thay cho password riêng không?
-2. **Ai tạo password?** Người dùng tự đặt qua IdP hay hệ thống phải sinh temporary password? Có quy trình xác minh đúng chủ thể?
-3. **Đủ khó đoán?** Password được sinh CSPRNG hoặc passphrase ngẫu nhiên, độ dài phù hợp và không dựa vào thông tin cá nhân?
-4. **Duy nhất?** Có hướng dẫn và công cụ ngăn tái sử dụng giữa dịch vụ?
-5. **Policy tốt?** Có yêu cầu độ dài, blocklist và thông báo dễ hiểu; tránh composition/rotation vô điều kiện thiếu căn cứ?
-6. **Bảo vệ khi nhập?** HTTPS, chống enumeration/thử sai, không đẩy secret sang analytics/log?
-7. **Bảo vệ khi lưu?** Verifier dùng password KDF với salt riêng và tham số hợp lý, không lưu plaintext hoặc hash nhanh?
-8. **Password manager?** Có cho phép paste/autofill và hỗ trợ tạo credential đủ dài không?
-9. **Mật khẩu khởi tạo?** Có phạm vi, thời hạn, thu hồi và kênh bàn giao đã kiểm chứng, không gửi chung plaintext?
-10. **Reset và đổi?** Có kiểm tra identity/phiên đúng mức, xử lý session và alert khi nghi bị chiếm?
-11. **JML?** Joiner tạo đúng credential, Mover rà soát role, Leaver khóa account/phiên/token và quyền chứ không chỉ đổi password?
-12. **Phi con người?** Service/device secrets nằm trong vault hoặc cơ chế danh tính máy, có owner và luân chuyển phù hợp?
-13. **Đối soát?** Sau tạo/đổi/thu hồi có kiểm tra trạng thái thực tế ở IdP và ứng dụng đích không?
-14. **Kiểm toán?** Có log sự kiện, kết quả và chủ thể thực hiện mà **không chứa mật khẩu thô** không?
-15. **Trải nghiệm người dùng?** Có thể làm đúng quy trình mà không cần chia sẻ secret, dùng mật khẩu yếu hoặc dựa vào kênh không rõ nguồn?
+1. **Which accounts need passwords?** Can SSO, passkeys, managed identities, or federation replace separate passwords?
+2. **Who creates the password?** Does the user set it via the IdP or must the system generate a temporary password? Is there a right-person verification process?
+3. **Sufficiently unpredictable?** Is the password CSPRNG-generated or a random passphrase, of proper length, and free of personal information?
+4. **Unique?** Are there guidance and tools preventing reuse across services?
+5. **Sound policy?** Are there length requirements, blocklists, and clear messages; avoiding unjustified composition/rotation mandates?
+6. **Input protection?** HTTPS, anti-enumeration/brute-force controls, no secrets sent to analytics/logs?
+7. **Storage protection?** Does the verifier use a password KDF with unique salt and reasonable parameters, never plaintext or fast hashes?
+8. **Password managers?** Are paste/autofill allowed and long credential creation supported?
+9. **Initial passwords?** Do they have narrow scope, expiration, revocation, and verified handover channels, without sending shared plaintext?
+10. **Reset and change?** Are identity/session checks properly graded, sessions handled, and alerts sent on suspected compromise?
+11. **JML?** Does Joiner create proper credentials, Mover review roles, and Leaver lock accounts/sessions/tokens and permissions rather than just changing passwords?
+12. **Non-human?** Are service/device secrets in a vault or machine identity mechanism with proper owners and rotation?
+13. **Reconciliation?** After creation/change/revocation, is actual state checked at the IdP and target apps?
+14. **Auditing?** Are events, outcomes, and actors logged **without raw passwords**?
+15. **User experience?** Can users follow the workflow correctly without sharing secrets, using weak passwords, or relying on unverified channels?
 
-### Ghi nhớ
+### Key Takeaway
 
-**Tạo mật khẩu tốt nghĩa là tạo một bí mật dài, khó đoán, duy nhất và bảo vệ nó xuyên suốt từ lúc được chọn đến khi bị thay thế hoặc thu hồi.** Với người dùng, password manager và passphrase chọn ngẫu nhiên thường hỗ trợ tốt hơn các mẫu tự nghĩ; với hệ thống, cần CSPRNG, quy trình enrollment đáng tin, verifier hashing phù hợp và không làm lộ plaintext. Trong **IAM Identity Lifecycle**, mật khẩu phải được quản lý cùng **IdP/SSO, MFA, RBAC/ABAC, provisioning và Joiner–Mover–Leaver**, đặc biệt là **thu hồi và xác minh mọi đường truy cập tồn dư khi quan hệ kết thúc**.
+**Good password creation means producing a long, unpredictable, unique secret and protecting it from the moment it is chosen until it is replaced or revoked.** For users, password managers and randomly selected passphrases generally serve better than self-invented patterns; for systems, CSPRNGs, trusted enrollment workflows, proper verifier hashing, and avoiding plaintext leaks are essential. In the **IAM Identity Lifecycle**, passwords must be governed alongside **IdP/SSO, MFA, RBAC/ABAC, provisioning, and Joiner–Mover–Leaver**, especially **revoking and verifying all residual access paths when a relationship ends**.

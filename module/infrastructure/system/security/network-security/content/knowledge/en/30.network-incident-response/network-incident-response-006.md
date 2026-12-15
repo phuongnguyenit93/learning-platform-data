@@ -1,139 +1,139 @@
-# Cô lập endpoint mà vẫn giữ bằng chứng: Ra quyết định và thực hiện trong ứng phó sự cố mạng
+# Isolating endpoints while preserving evidence: decision-making and execution in network incident response
 
-## 1. Vì sao cô lập endpoint không chỉ là “rút dây mạng”?
+## 1. Why is isolating an endpoint not just "pulling the network cable"?
 
-Khi phát hiện một máy trạm có dấu hiệu nhiễm mã độc, một máy chủ tạo kết nối bất thường hoặc một máy ảo bị nghi sử dụng để truy cập trái phép, thao tác nhanh nhất có vẻ là **ngắt mạng hoặc tắt máy**. Nhưng hai hành động này có hệ quả khác nhau và có thể làm mất những bằng chứng thiết yếu: kết nối TCP đang tồn tại, tiến trình chạy trong RAM, khóa giải mã đang hiện diện trong bộ nhớ, dữ liệu chưa được ghi xuống đĩa hoặc dấu vết của kẻ tấn công đang tương tác.
+When a workstation shows signs of malware infection, a server opens anomalous connections, or a VM is suspected of unauthorized access, the fastest impulse seems to be **cutting the network or powering off the machine**. Yet those two actions carry very different consequences and can destroy crucial evidence: active TCP connections, processes running in RAM, in-memory decryption keys, data not yet flushed to disk, or traces of an interactive attacker.
 
-Ngược lại, chần chừ để thu thập chứng cứ cũng có thể tạo điều kiện cho **đánh cắp dữ liệu, mã hóa ransomware, di chuyển ngang và phá hoại** tiếp tục. Người ứng phó phải cân bằng **giảm thiểu thiệt hại ngay lập tức** với **giữ bằng chứng có tính xác thực, toàn vẹn, nguồn gốc và khả năng phân tích**. Đây là một quyết định kỹ thuật lẫn nghiệp vụ, không phải một quy trình cứng luôn “capture RAM trước rồi mới cô lập”.
+Conversely, hesitating to collect evidence can allow **data theft, ransomware encryption, lateral movement, and sabotage** to keep spreading. Responders must balance **immediate harm reduction** against **preserving authentic, intact, traceable, and analyzable evidence**. This is both a technical and business decision—never a rigid script that always says "capture RAM before isolating."
 
 ~~~text
-Tín hiệu: EDR cảnh báo một host đang liên lạc với đích đáng ngờ
+Signal: EDR alerts that a host is communicating with a suspicious destination
           |
           v
-Xác minh host / mức tác động / mức chắc chắn / sự cố đang diễn ra
+Verify host / impact / confidence / ongoing activity
           |
-          +-- Nguy cơ mất dữ liệu hoặc lây lan ngay?
-          |      -> Cô lập theo phương án an toàn khả thi, đồng thời
-          |         bảo toàn telemetry và ghi lại mọi thay đổi
+          +-- Immediate risk of data loss or lateral spread?
+          |      -> Isolate via the safest feasible method while
+          |         preserving telemetry and logging every change
           |
-          +-- Có cửa sổ thu thập nhanh, có người và công cụ được phép?
-                 -> Thu chứng cứ dễ mất được ưu tiên, rồi cô lập
-          |
-          v
-Xác nhận ranh giới cô lập thực sự hoạt động
+          +-- Safe rapid collection window, authorized staff & tools ready?
+                 -> Capture prioritized volatile evidence, then isolate
           |
           v
-Thu thập, lập timeline, chain of custody và điều tra nguyên nhân
+Verify the isolation boundary actually holds
+          |
+          v
+Collect, build timeline, maintain chain of custody, investigate root cause
 ~~~
 
-**Thông điệp quan trọng:** mục tiêu là **ngăn hành vi gây hại trong khi giữ lại tối đa chứng cứ đáng tin**. Không hy sinh an toàn của tổ chức hoặc con người chỉ để có một ảnh RAM “đẹp”, và cũng không tắt máy mặc định khi còn biện pháp cô lập mạng ít phá hủy hơn.
+**Key message:** the goal is **stopping harmful activity while preserving the maximum amount of trustworthy evidence**. Never sacrifice organizational or human safety just for a "clean" RAM image, and never power off by default when less destructive network containment works.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **detection, triage, containment, evidence preservation, eradication và recovery**.
-2. Xác định **endpoint** cần cô lập, identity của nó và những đường kết nối có thể đi vòng qua policy.
-3. Chọn mức cô lập theo **mức nguy hiểm, tính khẩn cấp, độ tin cậy của thông tin và tác động nghiệp vụ**.
-4. Nhận diện chứng cứ **dễ mất (volatile)**, chứng cứ trên đĩa và các nguồn lưu vết bên ngoài host.
-5. Áp dụng quy tắc **chain of custody**, thời gian UTC, hash, phương thức thu thập và tài liệu hóa mọi thay đổi.
-6. Phân tích ưu/nhược của EDR network containment, NAC/quarantine VLAN, firewall ACL, VPN revocation, VM/cloud isolation và shutdown.
-7. Thu thập thông tin quan sát có giới hạn trên Windows/Linux mà không nhầm **lệnh chỉ xem** với **forensic acquisition không gây thay đổi**.
-8. Kiểm tra cô lập theo cả **egress, ingress, IPv4/IPv6, Wi-Fi/VPN, management plane** và các phiên đã thiết lập.
-9. Bảo vệ evidence khỏi bị xóa, ghi đè, thay đổi time zone, lộ secrets hoặc truy cập bởi người không được phép.
-10. Xây playbook, test matrix và runbook để bàn giao cho điều tra số và khôi phục hệ thống.
+1. Distinguish **detection, triage, containment, evidence preservation, eradication, and recovery**.
+2. Identify the **endpoint** to isolate, its identity, and paths that could bypass policy.
+3. Choose an isolation tier based on **severity, urgency, confidence, and business impact**.
+4. Recognize **volatile** evidence, on-disk evidence, and off-host trace sources.
+5. Apply **chain of custody**, UTC timestamps, hashing, collection methods, and change documentation.
+6. Analyze trade-offs across EDR network containment, NAC/quarantine VLANs, firewall ACLs, VPN revocation, VM/cloud isolation, and shutdown.
+7. Gather bounded observations on Windows/Linux without confusing **read-only commands** with **zero-impact forensic acquisition**.
+8. Test isolation across **egress, ingress, IPv4/IPv6, Wi-Fi/VPN, management planes**, and established sessions.
+9. Protect evidence against deletion, overwriting, timezone skew, secret leakage, and unauthorized access.
+10. Build playbooks, test matrices, and runbooks for handoff to digital forensics and system recovery.
 
-Chủ đề nằm trong chương **Ứng phó sự cố mạng** thuộc module **SECURITY_NETWORK_SECURITY**: vận dụng kiến thức phân đoạn, firewall, VPN, IDS/IPS, DNS, cloud network, packet capture, TLS và giám sát xâm nhập để kiểm soát sự cố **mà không phá hủy khả năng tìm ra sự thật**.
+This topic belongs to the **Network Incident Response** chapter of the **SECURITY_NETWORK_SECURITY** module: applying network segmentation, firewalls, VPNs, IDS/IPS, DNS, cloud networking, packet capture, TLS, and intrusion monitoring to control incidents **without destroying the ability to uncover the truth**.
 
-> **Quy tắc thực hành:** chỉ cô lập hoặc thu thập dữ liệu trên tài sản và phạm vi được tổ chức cho phép. Các lệnh và mẫu phiếu bên dưới là hướng dẫn cho môi trường lab hoặc quy trình IR có thẩm quyền; không tự áp lên production, không mở file cá nhân ngoài phạm vi phê duyệt, không tắt máy/đổi ACL/xóa malware hoặc rút ổ đĩa nếu chưa đánh giá hậu quả. Nếu nghi sự cố đang gây nguy hại tức thời, ưu tiên an toàn, thông báo người chỉ huy sự cố và làm theo emergency playbook đã duyệt.
+> **Practice rules:** isolate or collect data only on assets and scopes authorized by the organization. Commands and templates below are guidance for labs or authorized IR procedures; never run them blindly on production, never open personal files out of approved scope, and never power off hosts, edit ACLs, delete malware, or pull drives without assessing consequences. If an incident poses immediate harm, prioritize safety, notify the incident commander, and follow the approved emergency playbook.
 
-## 2. Khái niệm: cô lập, bảo toàn, thu thập và phục hồi
+## 2. Concepts: containment, preservation, acquisition, and recovery
 
-| Hoạt động | Mục đích | Ví dụ | Không phải |
+| Activity | Purpose | Example | Not to be confused with |
 |---|---|---|---|
-| **Triage** | Xác minh dấu hiệu, phân loại mức độ khẩn cấp | So EDR alert với host, user, traffic, change timeline | Kết luận mã độc chỉ từ một IP |
-| **Containment** | Giảm khả năng kẻ tấn công tiếp tục gây hại | EDR isolation, ACL chặn egress, quarantine VLAN | Diệt sạch mã độc |
-| **Evidence preservation** | Giữ khả năng xác minh điều gì xảy ra | Đóng băng retention, bảo vệ EDR logs, niêm phong ảnh chứng cứ | Chỉ sao chép vài screenshot |
-| **Acquisition** | Thu chứng cứ với quy trình có kiểm soát | Memory capture, disk image, log export, network flow records | Bảo đảm dữ liệu luôn không bị thay đổi |
-| **Analysis** | Dựng timeline, xác định phạm vi/đường tấn công | Ghép process tree, DNS, proxy, identities và flows | Thay thế đánh giá pháp lý |
-| **Eradication** | Loại bỏ khả năng duy trì xâm nhập | Reimage, revoke/rotate credentials, sửa vulnerability | Thực hiện trước khi đã giữ bằng chứng cần thiết |
-| **Recovery** | Phục hồi dịch vụ trong trạng thái đáng tin | Build lại từ image sạch, test policy và telemetry | Mở mạng lại chỉ vì host ping được |
+| **Triage** | Verify signals, classify urgency | Correlate EDR alert with host, user, traffic, change timeline | Concluding malware from one IP |
+| **Containment** | Curb attacker's ability to cause ongoing harm | EDR isolation, egress ACL block, quarantine VLAN | Eradicating malware completely |
+| **Evidence preservation** | Keep the ability to prove what occurred | Freeze retention, protect EDR logs, seal evidence images | Just taking a few screenshots |
+| **Acquisition** | Collect evidence via controlled workflows | Memory capture, disk image, log export, network flows | Guaranteeing zero data modification |
+| **Analysis** | Build timeline, determine scope/attack path | Join process trees, DNS, proxies, identities, flows | Replacing legal judgment |
+| **Eradication** | Remove persistence mechanisms | Reimage, revoke/rotate credentials, patch vulnerabilities | Running before required evidence is preserved |
+| **Recovery** | Restore services in a trusted state | Rebuild from clean image, test policies and telemetry | Reopening network just because ping works |
 
-**Endpoint** trong bài là hệ thống đầu cuối có thể bị xâm nhập: laptop, workstation, server, VM, container/Pod, thiết bị IoT/OT hoặc workload đặc thù. **Không phải mọi endpoint đều có EDR agent hoặc ổ đĩa bền vững.** Phương án cô lập và bảo toàn phải phù hợp hệ điều hành, quyền quản trị, thời gian tồn tại và mức tác động vận hành.
+An **endpoint** here is any end system susceptible to compromise: laptop, workstation, server, VM, container/Pod, IoT/OT device, or specialized workload. **Not every endpoint has an EDR agent or persistent disk.** Isolation and preservation must fit the OS, admin authority, lifespan, and operational impact.
 
-### 2.1. Những thuộc tính cần giữ khi thu chứng cứ
+### 2.1. Properties to preserve during evidence collection
 
-- **Integrity:** nội dung bản chứng cứ không bị sửa ngoài quy trình có giải thích.
-- **Authenticity/provenance:** chứng cứ đến từ đúng host/nguồn/tenant, được thu bởi ai và bằng công cụ nào.
-- **Completeness trong phạm vi:** những nguồn quan trọng có được thu không; thiếu phần nào phải nêu.
-- **Repeatability:** người độc lập có thể kiểm tra lại phương pháp, hash, timeline và kết quả.
-- **Confidentiality:** chứng cứ có thể chứa credentials, dữ liệu khách hàng, dữ liệu cá nhân; phải mã hóa và giới hạn người xem.
-- **Chain of custody:** theo dõi liên tục ai nhận, lưu, bàn giao, phân tích và di chuyển chứng cứ.
+- **Integrity:** evidence content is unaltered outside documented processes.
+- **Authenticity/provenance:** evidence comes from the right host/source/tenant, collected by an identified actor with documented tools.
+- **Completeness within scope:** key sources captured; missing gaps explicitly noted.
+- **Repeatability:** independent reviewers can verify methods, hashes, timelines, and conclusions.
+- **Confidentiality:** evidence often holds credentials, customer data, and personal data; encrypt and restrict access.
+- **Chain of custody:** continuous tracking of who received, stored, handed off, analyzed, and moved evidence.
 
-### 2.2. Tác động của mỗi thao tác tới bằng chứng
+### 2.2. Impact of every action on evidence
 
-Ngay cả lệnh có vẻ chỉ đọc như `ps`, `ss`, `Get-Process` hay một truy vấn EDR vẫn có thể làm thay đổi trạng thái hệ thống: thêm process, cache, command history, audit event, timestamps hoặc thay đổi RAM. **“Ít xâm lấn” không đồng nghĩa “zero impact”.** Mục tiêu là **giảm và ghi lại thay đổi**, chứ không khẳng định tuyệt đối nguyên trạng.
+Even seemingly read-only commands like `ps`, `ss`, `Get-Process`, or an EDR query alter system state: spawning processes, touching caches, writing command history, generating audit events, shifting timestamps, or modifying RAM. **"Low impact" does not mean "zero impact."** Aim to **minimize and record changes**, rather than claiming pristine untouched state.
 
-## 3. Mô hình đe dọa trước khi đưa ra quyết định cô lập
+## 3. Threat modeling before making isolation decisions
 
-### 3.1. Ai và điều gì đang bị đe dọa?
+### 3.1. Who and what is at risk?
 
 ~~~mermaid
 flowchart LR
-    DEV["Endpoint nghi bị xâm nhập"] -->|"C2 / exfiltration"| EXT["Internet / external service"]
+    DEV["Suspected compromised endpoint"] -->|"C2 / exfiltration"| EXT["Internet / external service"]
     DEV -->|"Lateral movement"| LAN["Internal services"]
     DEV -->|"Privileged session"| CTRL["Identity / management plane"]
     DEV -->|"Shared storage"| DATA["Customer and backup data"]
-    EDR["EDR / telemetry"] -. "Quan sát và containment" .-> DEV
-    FW["Firewall / NAC / ZTNA"] -. "Giới hạn đường mạng" .-> DEV
-    EVID["Evidence repository"] -. "Bảo toàn logs và artifacts" .-> DEV
+    EDR["EDR / telemetry"] -. "Observe and contain" .-> DEV
+    FW["Firewall / NAC / ZTNA"] -. "Restrict network paths" .-> DEV
+    EVID["Evidence repository"] -. "Preserve logs and artifacts" .-> DEV
 ~~~
 
-Mỗi mũi tên là một **đường cần xác minh**, không phải dấu hiệu đã xảy ra tấn công. Một host có thể có nhiều NIC, VPN, Wi-Fi, IPv6, proxy hoặc connection đã established. Ngắt **một** interface không tự chứng minh đã chặn mọi đường.
+Each arrow is a **path to verify**, not proof an attack succeeded. A host may hold multiple NICs, VPNs, Wi-Fi, IPv6, proxies, or established connections. Cutting **one** interface does not prove all paths are severed.
 
-### 3.2. Những câu hỏi triage tối thiểu
+### 3.2. Minimum triage questions
 
-| Nhóm câu hỏi | Cần xác minh |
+| Question group | What to verify |
 |---|---|
-| **Identity** | Host ID/EDR agent ID, hostname, VM/Pod UID, serial, user, IP/MAC theo thời gian |
-| **Dấu hiệu** | Alert nào, confidence, hành vi process/network, dấu hiệu false positive |
-| **Phạm vi** | Chỉ một endpoint hay nhiều thiết bị, tài khoản hoặc workloads? |
-| **Hoạt động hiện tại** | Có exfiltration, ransomware encryption, remote shell hoặc lateral movement đang tiếp diễn không? |
-| **Tài sản** | Endpoint là laptop, domain controller, database, clinical/OT controller hay bastion? |
-| **Bằng chứng dễ mất** | Có session, process, memory keys, log rolling hoặc ephemeral container cần thu ngay không? |
-| **Đường quản lý** | EDR containment có giữ kênh quản lý? Cần OOB, console hay cloud API riêng? |
-| **Tác động cô lập** | Ngắt một server có cắt dịch vụ, safety systems, replication hoặc logging không? |
-| **Phê duyệt** | Ai là incident commander, owner, legal/privacy và change approver? |
-| **Rollback** | Điều kiện mở lại, người có quyền và test an toàn nào? |
+| **Identity** | Host ID/EDR agent ID, hostname, VM/Pod UID, serial, user, time-anchored IP/MAC |
+| **Signals** | Which alert, confidence, process/network behavior, false-positive clues |
+| **Scope** | One endpoint or multiple devices, accounts, or workloads? |
+| **Active harm** | Ongoing exfiltration, ransomware encryption, remote shells, or lateral movement? |
+| **Asset role** | Laptop, domain controller, database, clinical/OT controller, or bastion? |
+| **Volatile evidence** | Active sessions, processes, in-memory keys, rolling logs, or ephemeral containers needing urgent capture? |
+| **Management path** | Does EDR containment preserve management? Need OOB, console, or separate cloud API? |
+| **Isolation impact** | Will cutting a server break critical services, safety systems, replication, or logging? |
+| **Approval** | Who are the incident commander, owner, legal/privacy contact, and change approver? |
+| **Rollback** | Re-enablement criteria, authorized approver, and safety tests? |
 
-**Đừng đồng nhất IP với endpoint.** DHCP lease có thể đã thay đổi; NAT có thể dùng chung IP; một Pod IP có thể tái sử dụng sau khi workload bị xóa. Gắn quyết định cô lập với **identity ổn định và timestamp**, không chỉ địa chỉ nhìn thấy trong một flow log.
+**Never equate an IP with an endpoint.** DHCP leases rotate; NAT shares IPs; Pod IPs reuse immediately after workload deletion. Bind isolation decisions to **stable identities and timestamps**, not just an IP seen in one flow log.
 
-## 4. Cân bằng rủi ro: khi nào cô lập trước, khi nào thu nhanh trước?
+## 4. Balancing risk: isolate first vs rapid capture first?
 
-### 4.1. Ma trận quyết định minh họa
+### 4.1. Illustrative decision matrix
 
-| Tình huống | Ưu tiên thường hợp lý | Điều kiện |
+| Scenario | Typically sensible priority | Conditions |
 |---|---|---|
-| Ransomware đang mã hóa dữ liệu hoặc lan nhanh | **Cô lập ngay** bằng phương án đáng tin | Ghi quyết định và bảo toàn telemetry bên ngoài host |
-| Exfiltration đang diễn ra và dữ liệu nhạy cảm bị đe dọa | **Chặn egress/đường thoát khẩn cấp** | Ưu tiên dừng thiệt hại; thu logs từ network/EDR đồng thời |
-| Host nghi nhiễm nhưng ổn định, có chuyên gia tại chỗ | **Thu nhanh volatile evidence nếu an toàn**, rồi cô lập | Có thời hạn rõ, không để thu thập kéo dài tạo thêm thiệt hại |
-| Hệ thống OT/clinical/safety critical | **Theo playbook an toàn vận hành**, phối hợp owner | Ngắt mạng hoặc tắt host có thể nguy hiểm tới con người/quy trình |
-| VM đang chạy ứng dụng sản xuất trọng yếu | **Containment có giới hạn theo flow/identity** khi khả thi | Không ngắt toàn cluster nếu chỉ một workload bị ảnh hưởng |
-| Endpoint bị mất liên lạc với EDR | **Bảo vệ tại network/switch/cloud boundary**, xác minh identity | Không đợi EDR online vô hạn |
-| Thiết bị chứa khóa giải mã chỉ trong RAM | Cân nhắc **live memory capture sớm** nếu rủi ro cho phép | Không để hệ thống tiếp tục gây hại chỉ để lấy keys |
-| Lệnh xóa log/anti-forensics đang thực hiện | **Ưu tiên ngăn tiếp tục thao tác** và thu external logs | Quản lý retention và account compromise đồng thời |
+| Ransomware actively encrypting or spreading fast | **Isolate immediately** via reliable method | Record decision and preserve off-host telemetry |
+| Active exfiltration threatening sensitive data | **Block egress/exfil path urgently** | Prioritize stopping harm; pull network/EDR logs in parallel |
+| Suspect host stable, specialists on hand | **Quick volatile capture if safe**, then isolate | Strict time box so collection does not enable further harm |
+| OT/clinical/safety-critical system | **Follow operational safety playbook**, coordinate with owner | Network cut or power-off can endanger human life/processes |
+| VM running critical production app | **Flow/identity-scoped containment** when feasible | Do not shut down whole cluster if one workload is affected |
+| Endpoint lost EDR connectivity | **Protect at network/switch/cloud boundary**, verify identity | Never wait indefinitely for EDR to come back online |
+| Device holding decryption keys only in RAM | Consider **early live memory capture** if risk permits | Do not let ongoing harm continue solely to harvest keys |
+| Log deletion / anti-forensics underway | **Stop ongoing actions first** and preserve external logs | Manage retention and account compromise concurrently |
 
-Ma trận này **không phải luật cố định**. Incident commander quyết định dựa evidence, policy, pháp lý và safety. Một live memory acquisition có thể không khả thi hoặc gây thêm hại; việc ngắt mạng trước rồi thu từ host vẫn có thể là lựa chọn đúng.
+This matrix is **not a rigid law**. The incident commander decides based on evidence, policy, legal factors, and safety. Live memory acquisition may be impractical or risky; cutting the network first and collecting from the host afterward can still be the right call.
 
-### 4.2. Ba mức containment cơ bản
+### 4.2. Three basic containment tiers
 
-1. **Selective containment:** chặn đích C2/egress hoặc một flow/rule cụ thể, giữ một số kết nối nghiệp vụ và quản lý. Hữu ích khi cần giữ dịch vụ nhưng dễ bỏ sót destination khác.
-2. **Host/network containment:** ngăn phần lớn ingress/egress của đúng endpoint, có thể giữ kênh EDR/OOB được xác thực. Dễ giảm blast radius hơn nhưng có thể cắt remote evidence collection.
-3. **Physical/power isolation:** ngắt vật lý/tắt nguồn khi nguy cơ/safety/playbook yêu cầu. Thường làm mất volatile evidence và có rủi ro tác động dữ liệu/ứng dụng; không dùng mặc định.
+1. **Selective containment:** block C2/egress destinations or specific flows/rules while preserving select business and management traffic. Useful to keep services alive, but risks missing alternate destinations.
+2. **Host/network containment:** block most ingress/egress for the exact endpoint, optionally retaining authenticated EDR/OOB channels. Tighter blast-radius control, though it may cut remote evidence pulls.
+3. **Physical/power isolation:** unplugging or powering off when threat/safety/playbook demands. Usually forfeits volatile evidence and risks data/app corruption; never use as the default.
 
-### 4.3. Quy tắc “người, thời điểm, lý do”
+### 4.3. The "who, when, why" rule
 
-Trước hành động, hoặc ngay sau khi ngăn nguy hiểm tức thời, ghi:
+Before acting—or immediately after stopping an imminent threat—record:
 
 ~~~text
 Incident ID: INC-LAB-2026-006
@@ -149,41 +149,41 @@ Validation: ingress/egress denied except documented management channel
 Reversal: only after incident-owner approval and verification plan
 ~~~
 
-Các trường chỉ minh họa; không dùng tên người/thông tin khách hàng thật trong tài liệu học.
+Fields are illustrative; never store real personal or customer data in training materials.
 
-## 5. So sánh những phương án cô lập endpoint
+## 5. Comparing endpoint isolation mechanisms
 
-### 5.1. Không có một cách cô lập tốt cho mọi tài sản
+### 5.1. No single method fits every asset
 
-| Phương án | Thực thi ở đâu? | Ưu điểm | Điểm yếu và lưu ý bảo toàn chứng cứ |
+| Method | Enforced where? | Strengths | Weaknesses & evidence-preservation notes |
 |---|---|---|---|
-| **EDR network isolation** | Agent trên endpoint phối hợp EDR console | Nhắm đúng agent/host; có thể duy trì kênh EDR | Phụ thuộc agent, hệ điều hành, chính sách ngoại lệ và khả năng agent bị vô hiệu |
-| **NAC quarantine / 802.1X** | Switch/Wi-Fi/controller | Có thể cô lập kể cả khi agent không tin cậy | Đổi VLAN/ACL làm thay địa chỉ/lease, ngắt kênh quản lý và kết nối hiện tại |
-| **Switch port disable** | Access switch port | Mạnh nếu xác định đúng port vật lý | Có thể ảnh hưởng nhiều thiết bị qua dock/phone/AP; cắt remote acquisition |
-| **Firewall egress/ingress block** | Cloud/on-prem firewall, router, security gateway | Chặn nhanh theo route/zone; vẫn giữ disk/RAM | Flow bypass, IPv6, alternate routes, existing session semantics và NAT |
-| **VPN/ZTNA revocation** | Identity/session gateway | Ngắt một đường truy cập từ xa | Không chặn local NIC, Internet egress hoặc credential đã bị lộ ở ứng dụng khác |
-| **Cloud security group / NSG** | Cloud virtual network | Nhắm đúng VM/NIC theo platform | Stateful flow semantics, nhiều NIC, public IPv6 và control-plane API riêng |
-| **VM virtual NIC disconnect** | Hypervisor/virtualization control plane | Chặn phần lớn traffic từ NIC đã chọn | Có thể ngắt VM quản trị từ xa và service critical; snapshot/memory khác workflow |
-| **Host firewall deny** | OS firewall trên endpoint | Có thể chọn đúng flow/port | OS/attacker có thể sửa; thay đổi trạng thái máy và firewall logs |
-| **Kubernetes NetworkPolicy** | CNI/pod networking | Cô lập Pod labels/namespaces khi CNI enforce | Không luôn áp lên hostNetwork/node traffic, ephemeral Pods đổi identity |
-| **Process terminate** | OS/EDR | Dừng tiến trình gây hại ngay | Mất RAM/process state, có thể kích hoạt cơ chế tự hủy hoặc watchdog |
-| **Shutdown/power-off** | OS, BMC/hypervisor hoặc vật lý | Ngừng thực thi trong nhiều tình huống | Mất volatile memory, có thể phá dữ liệu chưa ghi, khó mở ổ mã hóa |
+| **EDR network isolation** | Endpoint agent + EDR console | Targets exact agent/host; often keeps EDR channel | Relies on agent, OS, exception policy, and tamper resistance |
+| **NAC quarantine / 802.1X** | Switch/Wi-Fi/controller | Isolates even when OS agent is untrusted | VLAN/ACL change alters IP/lease, cuts management and active connections |
+| **Switch port disable** | Access switch port | Strong if exact physical port known | Can hit multiple devices via dock/phone/AP; cuts remote acquisition |
+| **Firewall egress/ingress block** | Cloud/on-prem firewall, router, gateway | Fast by route/zone; preserves disk/RAM | Flow bypasses, IPv6, alternate routes, existing-session tracking, NAT |
+| **VPN/ZTNA revocation** | Identity/session gateway | Severs one remote-access path | Misses local NICs, direct Internet egress, or tokens used elsewhere |
+| **Cloud security group / NSG** | Cloud virtual network | Targets exact VM/NIC per platform | Stateful semantics, multi-NICs, public IPv6, provider API quirks |
+| **VM virtual NIC disconnect** | Hypervisor/virtualization plane | Cuts most traffic on selected NIC | Can sever remote VM admin and critical services; snapshot/memory differ |
+| **Host firewall deny** | OS firewall on endpoint | Granular per flow/port | Attacker/root OS can undo; alters host state and firewall logs |
+| **Kubernetes NetworkPolicy** | CNI/pod networking | Isolates Pod labels/namespaces when CNI enforces | May miss `hostNetwork`/node traffic; ephemeral Pods churn identities |
+| **Process terminate** | OS/EDR | Halts harmful process immediately | Destroys RAM/process state; may trigger watchdogs or self-destruct |
+| **Shutdown/power-off** | OS, BMC/hypervisor, or physical | Halts execution in many cases | Destroys volatile memory, risks unflushed data corruption, locks encrypted disks |
 
-**Network containment không đồng nghĩa host đã an toàn.** Tiến trình độc hại vẫn có thể chạy, mã hóa file cục bộ, xóa logs hoặc dùng kết nối không bị policy bao phủ. Ngược lại, **process termination** chưa chắc loại bỏ persistence hoặc credential đã bị lấy.
+**Network containment does not mean the host is safe.** Malicious processes can keep running, encrypting local files, wiping logs, or communicating over uncovered interfaces. Conversely, **process termination** may fail to clear persistence or stolen credentials.
 
-### 5.2. Ưu tiên biện pháp ít phá hủy khi rủi ro cho phép
+### 5.2. Favor less destructive actions when risk allows
 
-Một nguyên tắc hữu ích là chọn **biện pháp đủ mạnh để dừng rủi ro tức thời, nhưng gây ít thay đổi nhất có thể**. Trong nhiều tình huống ransomware/exfiltration, EDR isolation hoặc network enforcement có thể giữ host chạy để điều tra tiếp. Tuy vậy:
+A sound rule is picking **controls strong enough to halt immediate risk while altering as little state as possible**. In many ransomware/exfiltration cases, EDR isolation or network enforcement keeps the host up for continued forensics. Still:
 
-- Nếu agent bị attacker kiểm soát, cần kiểm chứng bằng thiết bị mạng độc lập.
-- Nếu endpoint có nhiều NIC, nên kiểm tra cả wired, Wi-Fi, LTE/cellular, VPN, IPv6, virtual bridges và management interface.
-- Nếu firewall stateful, hành vi với **established sessions** tùy thiết bị và chính sách; không đoán.
-- Nếu network block làm mất khả năng thu RAM qua EDR, cân nhắc **thu trước trong cửa sổ ngắn** hoặc dùng OOB/physical collection.
-- Nếu có nguy cơ safety hoặc irreversible damage, ưu tiên phương án khẩn cấp được phê duyệt.
+- If the agent may be compromised, verify independently via network gear.
+- For multi-homed endpoints, check wired, Wi-Fi, LTE/cellular, VPN, IPv6, virtual bridges, and management NICs.
+- For stateful firewalls, **established sessions** behave per device/policy—never guess.
+- If network blocks sever EDR RAM collection, consider a **brief pre-isolation capture window** or OOB/physical collection.
+- Where safety or irreversible damage threatens, invoke emergency approved procedures immediately.
 
-### 5.3. Mục tiêu không phải “tắt mạng xanh toàn bộ”
+### 5.3. The goal is not "turn every link completely black"
 
-Một số tổ chức cho phép endpoint đang cô lập vẫn liên lạc với **EDR management hoặc kênh forensic relay đã xác thực**, nhằm tiếp tục gửi telemetry và nhận chỉ thị. Đây là ngoại lệ **hẹp, có chủ đích**, không phải lối ra Internet tự do. Phải ghi:
+Some organizations allow an isolated endpoint to keep reaching **EDR management or an authenticated forensic relay** so telemetry and commands continue. This is a **narrow, deliberate exception**, never open Internet access. Document:
 
 ~~~text
 Allowed after containment:
@@ -197,15 +197,15 @@ Denied after containment:
   - Alternate Wi-Fi/VPN/IPv6 routes outside intended exception
 ~~~
 
-**Đừng sao chép danh sách domain/IP ngoại lệ của một EDR vendor sang sản phẩm khác.** Các ngoại lệ còn phụ thuộc agent, DNS/proxy, TLS pinning và cloud region; dùng hướng dẫn deployment hiện hành của môi trường được quản lý và test tại điểm thực thi.
+**Never copy an exception domain/IP list from one EDR vendor to another.** Exceptions depend on agent version, DNS/proxy setup, TLS pinning, and cloud region; follow current deployment docs for your managed environment and test at the enforcement point.
 
-## 6. Các nguồn chứng cứ: endpoint không phải nơi duy nhất
+## 6. Evidence sources: the endpoint is not the only place
 
-Một endpoint đã bị xâm nhập là nguồn chứng cứ **quan trọng nhưng có thể đã bị thao túng**. Bảo toàn các nguồn **bên ngoài host** thường ít gây tác động hơn và có thể thực hiện song song với containment.
+A compromised endpoint is **important evidence, yet potentially tampered with**. Preserving **off-host sources** causes less disturbance and can run in parallel with containment.
 
 ~~~mermaid
 flowchart TB
-    EP["Endpoint nghi bị xâm nhập"]
+    EP["Suspected compromised endpoint"]
     EP --> EDR["EDR alerts / process tree / isolation events"]
     EP --> DNS["Recursive DNS / authoritative logs"]
     EP --> FW["Firewall / IPS / VPN / NAT flows"]
@@ -220,97 +220,97 @@ flowchart TB
     IDP --> CASE
 ~~~
 
-### 6.1. Thứ tự nguồn và giá trị điều tra
+### 6.1. Source priority and investigative value
 
-| Nguồn | Câu hỏi trả lời được | Hạn chế cần ghi |
+| Source | Questions it answers | Limitations to document |
 |---|---|---|
-| EDR agent/console | Process chain, alert, file hash, host actions, isolation outcome | Agent có thể bị tắt, telemetry bị trì hoãn hoặc thiếu dữ liệu |
-| DNS resolver | Host tra cứu domain nào, lúc nào | Cache/NAT/shared resolver, encrypted DNS và sampling |
-| Proxy/CDN | HTTP host/path/status, user identity khi được xác thực | HTTPS inspection scope, privacy, caching |
-| Firewall/IDS/IPS | Kết nối, rule/action, bytes/packets, alerts | IP sau NAT, detect vs block, sampled logs |
-| DHCP/NAC/switch | IP–MAC–switch port/VLAN mapping theo thời gian | MAC spoofing, dock/AP aggregation, stale lease |
-| VPN/ZTNA | User/device/session, assigned address, authentication events | Tunnel up không chứng minh mọi application request |
-| IdP/IAM | Sign-in, MFA, token/role/grant changes | Dữ liệu tài khoản có thể không chỉ rõ process trên host |
-| Cloud control plane | VM/NIC/security group/snapshot/role changes | Eventual consistency, logs khác region/account |
-| Endpoint local logs | Login, process, kernel/network events, service activity | Có thể bị attacker sửa hoặc rotate |
-| Network packet capture | Protocol behavior tại một điểm, timing, headers nhìn thấy | Có thể chứa secrets/personal data, traffic encrypted/partial |
+| EDR agent/console | Process chain, alerts, file hashes, host actions, isolation status | Agent may be disabled, telemetry delayed, or incomplete |
+| DNS resolver | Which domains the host queried and when | Caches/NAT/shared resolvers, encrypted DNS, sampling |
+| Proxy/CDN | HTTP host/path/status, authenticated user identity | HTTPS inspection scope, privacy, caching |
+| Firewall/IDS/IPS | Connections, rules/actions, bytes/packets, alerts | Post-NAT IPs, detect vs block, sampled logs |
+| DHCP/NAC/switch | Time-anchored IP–MAC–switch port/VLAN mappings | MAC spoofing, dock/AP aggregation, stale leases |
+| VPN/ZTNA | User/device/session, assigned IP, auth events | Tunnel up does not prove all app requests |
+| IdP/IAM | Sign-ins, MFA, token/role/grant changes | Account data may not identify exact host process |
+| Cloud control plane | VM/NIC/security group/snapshot/role changes | Eventual consistency, cross-region/account logs |
+| Endpoint local logs | Logins, processes, kernel/network events, services | Attacker may edit or rotate local logs |
+| Network packet capture | Wire protocol behavior, timing, visible headers | May hold secrets/PII; traffic encrypted or partial |
 
-**Nguyên tắc đối chiếu:** dùng nhiều nguồn độc lập để kiểm chứng. Không kết luận một IP “là máy A” từ firewall flow vào 14:00 nếu không có lease/VPN/NAT mapping **đúng thời gian 14:00**.
+**Corroboration principle:** cross-check multiple independent sources. Never assert "IP X was machine A" from a 14:00 firewall flow without a **14:00-valid** lease/VPN/NAT mapping.
 
-### 6.2. Bảo vệ retention ngay từ đầu
+### 6.2. Protect retention from minute one
 
-Nhiều logs có vòng đời ngắn: ring buffers, EDR telemetry retention, packet capture rotating files, cloud flow logs theo sampling, VPN session history, NAT translations. Khi nghi sự cố:
+Many logs expire quickly: ring buffers, EDR telemetry windows, rotating PCAP files, sampled cloud flow logs, VPN session histories, and NAT translations. Upon suspicion:
 
-1. Xác định nguồn nào sắp **hết retention** hoặc bị rotate.
-2. Gửi yêu cầu **legal hold/preservation** theo chính sách tổ chức nếu phù hợp.
-3. Export từ hệ thống gốc bằng quyền được duyệt vào **restricted evidence storage**.
-4. Giữ metadata: time range, filter, query, export mechanism, dataset ID, tool version.
-5. Hash artifacts và ghi người nhận/đường bảo quản, không chỉnh sửa bản gốc.
+1. Identify sources nearing **retention expiry** or rotation.
+2. Issue **legal hold/preservation** requests per organizational policy if warranted.
+3. Export from origin systems using approved privileges into **restricted evidence storage**.
+4. Capture metadata: time range, filters, queries, export mechanism, dataset ID, tool version.
+5. Hash artifacts and log custody/transfers without modifying originals.
 
-### 6.3. Tránh “một screenshot là đủ”
+### 6.3. Avoid "one screenshot is enough"
 
-Screenshot dashboard hữu ích cho quyết định ban đầu nhưng có thể thiếu **source timestamps, timezone, fields, log IDs, time range và truy vấn**. Cần giữ raw/structured exports khi cho phép, kèm screenshot làm minh họa; nếu platform chỉ có UI, ghi chính xác các giới hạn của chứng cứ.
+Dashboard screenshots help initial triage, yet often omit **source timestamps, timezones, fields, log IDs, time ranges, and exact queries**. Retain raw/structured exports when authorized alongside illustrative screenshots; if a platform offers UI-only views, document those evidentiary limits.
 
-## 7. Bằng chứng dễ mất và thứ tự ưu tiên thu thập
+## 7. Volatile evidence and collection priority order
 
-### 7.1. Volatile evidence là gì?
+### 7.1. What is volatile evidence?
 
-**Volatile evidence** là thông tin có thể thay đổi hoặc biến mất nhanh khi tiến trình kết thúc, kết nối ngắt, host reboot, memory bị overwrite hoặc container bị tái tạo:
+**Volatile evidence** is data that changes or vanishes rapidly when processes exit, connections close, hosts reboot, memory overwrites, or containers recycle:
 
-- Memory/RAM của hệ thống hoặc một process theo điều kiện cho phép.
-- Danh sách tiến trình, parent–child relationships, command lines và loaded modules.
-- Active network sockets, connection states, ARP/NDP/neighbor caches, route table.
-- DNS resolver cache, VPN session state, ephemeral credentials/tokens trong bộ nhớ.
-- Logged-on users, active sessions, in-memory mounts hoặc encryption state.
-- Container/Pod runtime state, ephemeral filesystem và namespace connections.
-- Temporary logs/ring buffers và network device session/NAT mappings.
+- System or process RAM/memory where authorized and feasible.
+- Running process lists, parent–child trees, command lines, and loaded modules.
+- Active network sockets, connection states, ARP/NDP/neighbor caches, routing tables.
+- DNS resolver caches, VPN session states, in-memory ephemeral credentials/tokens.
+- Logged-on users, active sessions, in-memory mounts, or disk encryption keys/state.
+- Container/Pod runtime state, ephemeral filesystems, and namespace connections.
+- Temporary logs/ring buffers and network device session/NAT mappings.
 
-Các nguồn bền vững hơn như disk image hoặc cloud audit logs thường vẫn có thể bị sửa/xóa nếu attacker có quyền. **“Lưu trên đĩa” không đồng nghĩa “vĩnh viễn”.**
+Persistent sources like disk images or cloud audits can still be altered/wiped if attackers hold privileges. **"Saved on disk" does not mean "permanent."**
 
-### 7.2. Một thứ tự ưu tiên có điều kiện
+### 7.2. A conditional priority sequence
 
 ~~~text
-1. Ngăn thiệt hại khẩn cấp nếu đang xảy ra.
-2. Ghi incident facts, đồng hồ/time source và người ra quyết định.
-3. Giữ independent telemetry: EDR, SIEM, DNS, firewall, IAM.
-4. Nếu an toàn và có chuyên gia/công cụ:
-      thu quick volatile state (processes, sessions, network);
-      cân nhắc full memory acquisition theo giá trị/rủi ro.
-5. Cô lập hoặc kiểm tra lại tình trạng cô lập đã áp.
-6. Thu disk/volume snapshots hoặc images theo phương pháp hỗ trợ.
-7. Bảo vệ evidence, hash, chain of custody, timeline.
-8. Eradication/reimage/recovery theo quyết định IR sau bảo toàn.
+1. Halt imminent harm if actively occurring.
+2. Log incident facts, clock/time sources, and decision makers.
+3. Preserve independent telemetry: EDR, SIEM, DNS, firewall, IAM.
+4. If safe and specialists/tools are ready:
+      capture quick volatile state (processes, sessions, network);
+      weigh full memory acquisition by value vs risk.
+5. Isolate or verify isolation already applied.
+6. Capture disk/volume snapshots or images via supported methods.
+7. Protect evidence, hashes, chain of custody, timeline.
+8. Eradicate/reimage/recover per IR decision after preservation.
 ~~~
 
-**Thứ tự không tuyệt đối:** memory capture có thể mất thời gian và gây tác động đáng kể; ransomware đang mã hóa không nên được để tiếp tục chỉ vì “RAM phải lấy trước”. Hướng dẫn về order of volatility là **một yếu tố hỗ trợ quyết định**, không phải yêu cầu bỏ qua containment.
+**The order is never absolute:** full memory capture takes time and adds load; actively encrypting ransomware must not keep running just because "RAM comes first." Order-of-volatility guidance **informs decisions**, never forcing delayed containment.
 
-### 7.3. Chứng cứ không chắc thu được sau khi ngắt mạng
+### 7.3. Evidence potentially unreachable after cutting network
 
-| Thành phần | Hệ quả khi cô lập |
+| Component | Effect of isolation |
 |---|---|
-| Remote shell/EDR evidence channel | Có thể ngắt lập tức; một số EDR giữ management exception |
-| Active TCP/QUIC sessions | Có thể đứt hoặc timeout, socket state thay đổi |
-| DNS cache/ARP/NDP cache | Có thể giữ ngắn hạn rồi hết hạn/đổi |
-| In-memory process/network telemetry | Vẫn có thể thu tại host nếu host còn chạy và có quyền |
-| Cloud control-plane logs | Thường tiếp tục truy cập qua API provider nếu được cấp quyền |
-| Network taps/SPAN captures | Vẫn thu ở vị trí mạng, nhưng traffic từ host có thể dừng |
-| Encryption keys trong RAM | Có thể còn khi host chạy; mất khi power-off/reboot |
-| Disk artifacts | Có thể còn nhưng bị thay khi host đang hoạt động; nên bảo vệ và thu đúng phương pháp |
+| Remote shell / EDR evidence channel | May sever immediately; some EDRs retain management exceptions |
+| Active TCP/QUIC sessions | May drop or time out; socket states shift |
+| DNS cache / ARP / NDP cache | May persist briefly then expire/change |
+| In-memory process/network telemetry | Still collectable locally on-host if running and accessible |
+| Cloud control-plane logs | Usually still accessible via provider API if privileged |
+| Network taps / SPAN captures | Keep capturing at network point, though host traffic stops |
+| In-memory encryption keys | Survive while powered on; lost on power-off/reboot |
+| Disk artifacts | Persist yet mutate while running; preserve and acquire properly |
 
-### 7.4. Vấn đề live response và tính toàn vẹn
+### 7.4. Live response and integrity impacts
 
-Để thu memory hoặc process data cần thực thi lệnh/công cụ trên host (trực tiếp hay qua EDR). Điều đó **tạo traces mới và có thể thay memory**, và công cụ đang chạy trong OS có thể bị rootkit/attacker ảnh hưởng. Hãy ghi **công cụ, phiên bản, command, thời điểm, kết quả, lỗi và thay đổi dự kiến**; ưu tiên công cụ được tổ chức phê duyệt và giải thích giới hạn trong báo cáo.
+Collecting memory or process data requires running commands/tools on the host (directly or via EDR). That **creates new traces and modifies memory**, and OS-resident tools can be lied to by rootkits/attackers. Log **tool, version, command, timestamp, output, errors, and expected footprint**; use organization-approved tools and document limits in reports.
 
-Không xóa shell history, clear event logs, tắt EDR hoặc “dọn” artifact trước khi bảo toàn. Nếu có dấu hiệu anti-forensics, ghi lại việc phát hiện và ưu tiên nguồn log độc lập.
+Never clear shell history, wipe event logs, disable EDR, or "clean up" artifacts prior to preservation. If anti-forensics is spotted, document it and prioritize independent off-host logs.
 
-## 8. Pre-isolation checklist: xác minh đúng máy, đúng quyền, đúng đường
+## 8. Pre-isolation checklist: right machine, right authority, right paths
 
-Cô lập nhầm một host có thể làm gián đoạn hệ thống hợp lệ và phá timeline; cô lập **không trúng host** thì kẻ tấn công vẫn có đường hoạt động. Trước khi bấm nút “Isolate” trong EDR hoặc cấu hình một network policy, cần **định danh endpoint** bằng nhiều thuộc tính.
+Isolating the wrong host disrupts legitimate business and corrupts timelines; isolating **the wrong target** leaves the attacker active. Before clicking "Isolate" in EDR or pushing a network policy, **verify endpoint identity** across multiple attributes.
 
-### 8.1. Tạo một hồ sơ định danh tối thiểu
+### 8.1. Building a minimal identity profile
 
 ~~~yaml
-# Hồ sơ ví dụ; không chứa dữ liệu thật hoặc thông tin nhận dạng cá nhân.
+# Example profile; contains no real data or PII.
 incident_id: INC-LAB-2026-006
 asset:
   asset_inventory_id: asset-lab-0042
@@ -337,40 +337,40 @@ decision:
   business_impact: pending
 ~~~
 
-Trong thực tế, IP có thể thuộc NAT/shared network; một EDR agent ID có thể được cài lại hoặc clone sai image. Đối chiếu **EDR record, CMDB, DHCP/NAC, cloud instance ID, user session, MAC/switch port và thời gian** trước khi hành động.
+In practice, IPs may sit behind NAT/shared networks; EDR agent IDs may be cloned by bad golden images. Correlate **EDR records, CMDB, DHCP/NAC, cloud instance IDs, user sessions, MAC/switch ports, and timestamps** before acting.
 
-### 8.2. Nguyên tắc four-eyes cho containment nhạy cảm
+### 8.2. Four-eyes principle for sensitive containment
 
-Với máy chủ sản xuất, hypervisor, domain controller, firewall hoặc thiết bị OT, nhiều tổ chức yêu cầu **đồng phê duyệt** từ incident commander và service/system owner. Trong tình huống khẩn cấp nghiêm trọng, quy trình có thể cho phép hành động trước, ghi nhận/phê duyệt hậu kiểm theo policy. Không tự tạo một quy tắc “phải đợi hai người” nếu điều đó làm tăng thiệt hại đang diễn ra.
+For production servers, hypervisors, domain controllers, firewalls, or OT gear, organizations often require **dual approval** from the incident commander and service/system owner. In severe emergencies, policies may authorize acting first with documented post-action review/approval. Never enforce a rigid "wait for two people" rule if delay amplifies ongoing damage.
 
-### 8.3. Chọn chính xác vùng cô lập
+### 8.3. Selecting the exact isolation selector
 
-| Cấp độ | Selector phù hợp | Nguy cơ nếu selector quá rộng |
+| Scope | Appropriate selector | Risk if selector is too broad |
 |---|---|---|
-| Một endpoint | EDR unique ID, cloud instance/NIC ID, xác nhận port | Chặn nhầm máy IP mới, gián đoạn asset khác |
-| Một workload | Pod UID/namespace/ServiceAccount hoặc workload labels đã kiểm chứng | Label chọn quá nhiều replica/các tenant |
-| Một VLAN/subnet | Source zone/port policy, device owner | Cắt hàng trăm máy chưa bị ảnh hưởng |
-| Một identity/session | User principal, device ID, token/session ID | Logout nhầm toàn đội hoặc không chặn token khác |
-| Một C2 destination | FQDN/IP/protocol theo evidence, DNS context | IP chia sẻ với dịch vụ hợp lệ, attacker đổi destination |
+| One endpoint | EDR unique ID, cloud instance/NIC ID, verified port | Hitting a machine with reassigned IP; disrupting other assets |
+| One workload | Pod UID/namespace/ServiceAccount or verified labels | Label selecting too many replicas or tenants |
+| One VLAN/subnet | Source zone/port policy, device owner | Severing hundreds of unaffected machines |
+| One identity/session | User principal, device ID, token/session ID | Logging out an entire team or missing other tokens |
+| One C2 destination | Evidenced FQDN/IP/protocol, DNS context | Shared IP breaking legitimate services; attacker rotating target |
 
-**Không dùng `0.0.0.0/0` hoặc toàn bộ private CIDR làm source target của một quy tắc chặn vội** nếu phạm vi mong muốn chỉ một endpoint; cú pháp/semantics của firewall cần được peer review.
+**Never use `0.0.0.0/0` or entire private CIDRs as the source target of a hasty block** when only one endpoint is intended; peer-review firewall syntax and semantics.
 
-## 9. Thu thập thông tin host: nguyên tắc chung trước khi dùng lệnh
+## 9. Host inspection: general rules before running commands
 
-### 9.1. Thực hiện qua đâu?
+### 9.1. Which channel to use?
 
-Một cuộc điều tra có thể dùng **EDR live response đã được phê duyệt**, quản trị trực tiếp qua console, OS shell hoặc một công cụ thu thập forensic độc lập. Chọn đường:
+Investigations may use **approved EDR live response**, direct console management, OS shells, or an independent forensic toolkit. Choose a path that:
 
-1. Cho phép định danh người thao tác và tài sản đích.
-2. Có quyền hợp lệ, không dùng credential mượn hoặc bypass policy.
-3. Tối thiểu hóa thay đổi ở host, không tải công cụ từ Internet tùy tiện.
-4. Không làm mất nguồn logs/sessions quan trọng.
-5. Có địa điểm lưu artifact **ngoài host nghi bị chiếm**.
-6. Có cơ chế xác minh hash, timestamps và chain of custody.
+1. Authenticates both the operator and the target asset.
+2. Uses valid privileges—never borrowed credentials or policy bypasses.
+3. Minimizes host changes; never pull arbitrary tools off the Internet.
+4. Preserves critical log/session sources.
+5. Writes artifacts **off the suspected compromised host**.
+6. Supports hash verification, timestamps, and chain of custody.
 
-**Lệnh chỉ truy vấn trạng thái vẫn tạo traces.** Một remote command có thể sinh audit event, thay page cache hoặc ghi history. Vì vậy các ví dụ sau mang tính **low-impact observation** trong môi trường được phép, **không được gọi là acquisition đạt chuẩn forensic chỉ nhờ đọc stdout**.
+**Query-only commands still leave traces.** Remote commands emit audit events, alter page caches, or touch shell histories. Thus the examples below are **low-impact observations** in authorized environments—never call reading stdout a "forensic-grade acquisition."
 
-### 9.2. Checklist trước khi thu
+### 9.2. Pre-collection checklist
 
 ~~~text
 Operator identity / approval                 [ ]
@@ -385,17 +385,17 @@ Memory/disk acquisition specialist consulted [ ]
 Containment path and emergency rollback ready[ ]
 ~~~
 
-**Không ép một host đang nguy hiểm phải tiếp tục online** chỉ để hoàn thành từng checkbox. Quy trình sự cố phải linh hoạt với mức tác động.
+**Never force a dangerous host to stay online** solely to tick every box. Incident workflows must flex with impact.
 
-## 10. Windows endpoint: quan sát có giới hạn và thu chứng cứ
+## 10. Windows endpoints: bounded observation and collection
 
-Các lệnh dưới đây chỉ dành cho Windows host lab hoặc hệ thống đã được tổ chức cho phép. Một số lệnh yêu cầu privileges và có thể tạo audit events. **Không chạy trên máy của người khác hoặc tự thu dữ liệu cá nhân.**
+Commands below are strictly for lab Windows hosts or organization-authorized assets. Several require elevated privileges and emit audit events. **Never run on unauthorized devices or harvest personal data.**
 
-### 10.1. Quan sát system time, identity và interface
+### 10.1. Observing system time, identity, and interfaces
 
 ~~~powershell
-# LOW-IMPACT OBSERVATION: không cấu hình isolation.
-# Có thể tạo process/audit artifacts và đọc dữ liệu nhạy cảm.
+# LOW-IMPACT OBSERVATION: does not configure isolation.
+# May generate process/audit artifacts and read sensitive info.
 Get-Date -Format o
 Get-ComputerInfo | Select-Object CsName, WindowsProductName, OsBuildNumber
 Get-NetIPConfiguration
@@ -403,12 +403,12 @@ Get-NetAdapter | Select-Object Name, Status, InterfaceDescription, MacAddress
 Get-NetRoute | Select-Object DestinationPrefix, NextHop, InterfaceAlias, RouteMetric
 ~~~
 
-Ghi lại **timezone, UTC offset, clock source/time skew** nếu có. `Get-NetIPConfiguration` và `Get-NetRoute` cho thấy cấu hình hiện thời, không tự mô tả routes trước khi endpoint được cô lập.
+Record **timezone, UTC offset, and clock source/time skew** if present. `Get-NetIPConfiguration` and `Get-NetRoute` reflect current configuration, not historical routes prior to isolation.
 
-### 10.2. Quan sát process, user session và network connections
+### 10.2. Observing processes, user sessions, and network connections
 
 ~~~powershell
-# Chỉ quan sát trong lab; output có thể có usernames/process details.
+# Lab observation only; output may contain usernames/process details.
 Get-Process |
   Select-Object Id, ProcessName, Path, StartTime
 
@@ -422,37 +422,37 @@ Get-CimInstance Win32_ComputerSystem |
   Select-Object Name, UserName, Domain
 ~~~
 
-Một số thuộc tính có thể **thiếu, bị access denied hoặc thay đổi trong lúc lệnh chạy**; không điền giá trị suy đoán. `Get-Process.Path/StartTime` có thể không trả về với process được bảo vệ/không đủ quyền. `OwningProcess` là PID tại thời điểm đo, PID có thể tái sử dụng; kết hợp process creation telemetry và time.
+Some fields may be **missing, access-denied, or change mid-execution**; never guess missing values. `Get-Process` `Path`/`StartTime` can fail on protected processes or low privileges. `OwningProcess` is an instantaneous PID—PIDs recycle, so pair with process-creation telemetry and timestamps.
 
-### 10.3. Windows event logs, EDR và registry
+### 10.3. Windows event logs, EDR, and registry
 
-- **Security log:** đăng nhập, quyền đặc biệt, process creation khi auditing được cấu hình.
-- **System/Application:** reboot, service changes, crash, ứng dụng.
-- **PowerShell logs:** script/module/block logging theo cấu hình.
-- **Sysmon/EDR telemetry:** process, network, image load, DNS, registry/file events theo sản phẩm/policy.
-- **Registry, scheduled tasks, services, startup mechanisms:** persistence/tác động.
+- **Security log:** logons, special privileges, process creation where auditing is enabled.
+- **System/Application:** reboots, service changes, crashes, app events.
+- **PowerShell logs:** script/module/block logging per configuration.
+- **Sysmon/EDR telemetry:** process, network, image load, DNS, registry/file events per product/policy.
+- **Registry, scheduled tasks, services, startup mechanisms:** persistence and tampering.
 
-**Không coi việc event không có trong log là bằng chứng hoạt động không xảy ra.** Audit policies có thể không bật, event bị rotate, agent bị tắt hoặc log bị sửa.
+**Absence of an event in logs does not prove activity never occurred.** Auditing may be disabled, logs rotated, agents stopped, or logs tampered with.
 
-### 10.4. Export là acquisition, không còn là quan sát không ghi
+### 10.4. Exporting is acquisition, not passive observation
 
-Ví dụ `wevtutil epl` xuất Event Log ra file **làm phát sinh một file mới** và có thể cần storage/privilege trên host. Chỉ thực hiện theo runbook đã duyệt, lưu file vào evidence repository và ghi tool/version/command/time/hash. Không tạo artifact lớn trên phân vùng nghi bị mã độc kiểm soát nếu có lựa chọn an toàn hơn.
+For example, `wevtutil epl` exports an Event Log to a file, **creating a new file** and consuming disk/privileges on-host. Execute only per approved runbooks, move files to the evidence repository, and record tool/version/command/time/hash. Avoid writing large artifacts onto partitions controlled by suspected malware when safer off-host options exist.
 
-Với memory acquisition, dùng **công cụ đã được kiểm định và bảo quản bởi đội forensic**; ghi quyền, tác động, dung lượng và destination. Không tuyên bố một memory dump “nguyên vẹn tuyệt đối”; quá trình thu bộ nhớ diễn ra khi OS liên tục thay đổi.
+For memory acquisition, use **tools validated and maintained by the forensics team**; document privileges, impact, size, and destination. Never claim a memory dump is "100% frozen intact"; OS memory mutates continuously during acquisition.
 
-### 10.5. Windows encryption và shutdown
+### 10.5. Windows encryption and shutdown
 
-Nếu ổ đĩa được bảo vệ bằng **BitLocker** và host đang mở khóa, việc tắt máy có thể khiến quá trình thu offline cần recovery keys thuộc quản lý riêng. Không tự trích xuất key hoặc thay BitLocker policy khi chưa được phép. Khi containment có thể thực hiện mà **host vẫn bật**, cân nhắc giữ nguyên power state để chuyên gia forensic đánh giá dữ liệu đang accessible.
+If disks use **BitLocker** and the host is unlocked, shutting down can lock offline acquisition behind separately managed recovery keys. Never extract keys or alter BitLocker policies without authority. When containment works while **the host stays running**, consider keeping power on so forensic specialists can evaluate accessible data.
 
-**Không tắt Windows bằng cách giữ nút nguồn theo thói quen**; hành động đó có thể mất RAM, gây filesystem inconsistency và phá các phiên đang hoạt động. Chỉ làm khi risk/safety và người chỉ huy sự cố quyết định.
+**Never hard-power-off Windows out of habit**; it wipes RAM, risks filesystem corruption, and breaks active sessions. Do so only when risk/safety and the incident commander require it.
 
-## 11. Linux endpoint: process, socket, route và system logs
+## 11. Linux endpoints: processes, sockets, routes, and system logs
 
-### 11.1. Lệnh quan sát có giới hạn
+### 11.1. Bounded observation commands
 
 ~~~bash
-# LOW-IMPACT OBSERVATION trên Linux lab được cấp quyền.
-# Các lệnh tạo process/audit events, không phải forensic acquisition bất biến.
+# LOW-IMPACT OBSERVATION on authorized Linux lab.
+# Commands generate process/audit events, not immutable forensic acquisition.
 date -u '+%Y-%m-%dT%H:%M:%SZ'
 hostnamectl
 ip -br address
@@ -463,77 +463,77 @@ ss -tuna
 ps -eo pid,ppid,user,lstart,stat,comm,args
 ~~~
 
-`ss -tuna` liệt kê TCP/UDP sockets với thông tin theo quyền; `-p` để xem process có thể cần quyền cao và chứa dữ liệu nhạy cảm. `ps` cho thấy snapshot tức thời, không ghi toàn bộ lịch sử process đã thoát. `ip neigh` chỉ cho thấy neighbor cache hiện tại, không thể xác định đầy đủ tất cả máy đã kết nối.
+`ss -tuna` lists TCP/UDP sockets per user privileges; `-p` for processes may require root and expose sensitive info. `ps` captures an instantaneous snapshot, missing exited processes. `ip neigh` shows only current neighbor cache entries, not full connection history.
 
-### 11.2. Logs và dữ liệu runtime
+### 11.2. Logs and runtime data
 
 ~~~bash
-# Chỉ đọc journal trong lab, nếu journal tồn tại và có quyền.
+# Read-only journal query in lab, if journal exists and authorized.
 journalctl --since "2026-11-28 00:00:00" --until "2026-11-28 01:00:00" --no-pager
 
-# Đọc trạng thái network devices và counters.
+# Read network device states and counters.
 ip -s link show
 
-# Liệt kê mounts; filesystem có thể đã bị malware tác động.
+# List mounts; filesystems may have been affected by malware.
 findmnt
 ~~~
 
-Time range trên `journalctl` chịu ảnh hưởng timezone/parsing của host; ghi timezone và dùng `--utc` khi phù hợp để tránh lệch timeline. Các file `/var/log`, journald, auditd, application logs hoặc container logs có retention khác nhau và có thể chưa được bật.
+`journalctl` time ranges depend on host timezone/parsing; record timezone and pass `--utc` where appropriate to prevent timeline drift. `/var/log`, journald, auditd, app logs, and container logs have varying retention and enablement.
 
-### 11.3. Filesystem, encryption, snapshots
+### 11.3. Filesystems, encryption, and snapshots
 
-Trước khi lấy disk image:
+Before imaging disks:
 
-- Xác định filesystem, volumes, LVM/ZFS/Btrfs/cloud block devices, encryption state.
-- Quyết định **live snapshot, crash-consistent snapshot, application-consistent snapshot hoặc offline image** theo yêu cầu.
-- Không `fsck`, `chkdsk`, xóa `tmp`, reboot hoặc thực hiện cleanup khi chưa bảo toàn và phê duyệt.
-- Nếu dùng write blocker/offline imaging, xác minh target/source và công cụ trước khi thao tác; không mount forensic original read-write.
-- Ghi **storage identifiers, snapshot IDs, consistency assumptions, timestamps, hash và chain of custody**.
+- Identify filesystems, volumes, LVM/ZFS/Btrfs/cloud block devices, and encryption states.
+- Decide among **live snapshot, crash-consistent snapshot, application-consistent snapshot, or offline image** per requirements.
+- Never run `fsck`, `chkdsk`, wipe `/tmp`, reboot, or run cleanup prior to preservation and approval.
+- With write blockers/offline imaging, verify source/target and tools first; never mount a forensic original read-write.
+- Record **storage identifiers, snapshot IDs, consistency assumptions, timestamps, hashes, and chain of custody**.
 
-### 11.4. Linux host có container
+### 11.4. Linux hosts running containers
 
-Process trong container có thể hiện ở host với PID mapping, network namespaces và overlay storage. Một Pod/container bị xóa có thể mất writable layer hoặc runtime metadata. Cần **thu metadata của orchestrator, node/Pod identity, container image digest, runtime events, logs và volumes** trước khi lifecycle garbage collection xóa chúng, theo quyền được duyệt.
+Container processes appear on the host with PID mappings, network namespaces, and overlay storage. Deleting a Pod/container destroys its writable layer and runtime metadata. **Capture orchestrator metadata, node/Pod identity, container image digest, runtime events, logs, and volumes** before lifecycle garbage collection sweeps them, per granted authority.
 
-Không tự `docker stop`, `kubectl delete pod` hoặc drain node trong giai đoạn bảo toàn nếu chưa quyết định containment và tác động tới bằng chứng.
+Never run `docker stop`, `kubectl delete pod`, or drain nodes during preservation before deciding containment and evidentiary trade-offs.
 
-## 12. macOS, mobile và thiết bị hạn chế quyền thu thập
+## 12. macOS, mobile, and collection-restricted devices
 
-### 12.1. macOS endpoint
+### 12.1. macOS endpoints
 
-Đối với macOS, việc thu thập process/network state có thể chịu **System Integrity Protection, TCC/privacy controls, FileVault và EDR capabilities**. Không tắt cơ chế bảo vệ hệ điều hành chỉ để chạy một công cụ forensic không tương thích. Hãy dùng **đội quản lý endpoint/forensic được ủy quyền**, xác nhận quyền truy cập, điều kiện encryption và lựa chọn isolation của EDR hoặc MDM.
+On macOS, process/network collection faces **System Integrity Protection, TCC/privacy controls, FileVault, and EDR capabilities**. Never disable OS security protections just to run an incompatible forensic tool. Work through **authorized endpoint/forensic teams**, verifying access rights, encryption state, and EDR/MDM isolation options.
 
 ### 12.2. Mobile/BYOD
 
-Thiết bị mobile hoặc BYOD có thể chỉ cho phép **managed-app containment, revoke enterprise tokens, remove VPN/MDM enterprise access** theo hợp đồng/đồng ý. Không tự thu toàn bộ dữ liệu cá nhân, hình ảnh hoặc tin nhắn chỉ vì thiết bị từng đăng nhập vào mạng doanh nghiệp. Ghi rõ **legal basis, scope và data minimization**.
+Mobile or BYOD gear may allow only **managed-app containment, enterprise token revocation, and VPN/MDM enterprise profile removal** per contracts and consent. Never pull personal data, photos, or messages merely because the device connected to corporate Wi-Fi/VPN. Document **legal basis, scope, and data minimization**.
 
-### 12.3. Thiết bị OT/IoT không hỗ trợ EDR
+### 12.3. OT/IoT devices lacking EDR
 
-Với PLC, sensor, medical device hoặc network appliance, thao tác shutdown, VLAN change hay scan có thể gây tác động tới an toàn và quy trình vật lý. Phối hợp **asset owner, OT safety lead, vendor playbook và SOC**; ưu tiên quan sát từ **switch/firewall SPAN/tap, out-of-band logs, NAC hoặc zone ACL** khi phù hợp, tránh chạy chương trình thu thập tùy ý trên thiết bị.
+For PLCs, sensors, medical devices, or network appliances, shutdowns, VLAN flips, or scans can threaten physical safety and operations. Coordinate with **asset owners, OT safety leads, vendor playbooks, and SOC**; favor passive observation via **switch/firewall SPAN/taps, out-of-band logs, NAC, or zone ACLs** rather than running ad-hoc collection scripts on the device.
 
-**Mức cô lập được phép** ở mạng IT không tự tương đương mức được phép trong môi trường an toàn công nghiệp/thiết bị y tế.
+**Acceptable isolation levels** on IT networks do not translate directly to industrial safety or medical environments.
 
-## 13. Network evidence: packet capture, flow logs và mapping danh tính
+## 13. Network evidence: packet captures, flow logs, and identity mapping
 
-### 13.1. Packet capture có thể giữ được gì?
+### 13.1. What can packet capture preserve?
 
-Một **packet capture (PCAP/PCAPNG)** tại tap/SPAN, sensor hoặc host có thể cung cấp:
+A **packet capture (PCAP/PCAPNG)** at a tap/SPAN, sensor, or host provides:
 
-- Timestamps và hướng dữ liệu qua điểm capture.
-- IP/port/protocol, TCP flags, handshake, reset, retransmission và một số metadata.
-- DNS hoặc HTTP payload **khi không được mã hóa và phù hợp quyền thu**.
-- Dấu hiệu TLS handshake như SNI khi còn hiển thị, version/cipher context, kích cỡ và timing.
-- Mẫu lưu lượng liên quan C2/exfiltration hoặc lateral movement, trong giới hạn quan sát.
+- Timestamps and traffic direction across the capture point.
+- IPs/ports/protocols, TCP flags, handshakes, resets, retransmissions, and metadata.
+- Unencrypted DNS or HTTP payloads **when authorized**.
+- TLS handshake clues like visible SNI, version/cipher context, packet sizes, and timing.
+- C2/exfiltration or lateral movement patterns within visibility limits.
 
-**Không mặc định PCAP chứa nội dung HTTPS đã giải mã.** Với TLS/QUIC, phần lớn payload được mã hóa; một PCAP không có keys và quyền hợp pháp thường chỉ cho metadata. Ngay cả capture nhìn thấy TCP handshake cũng không chứng minh người dùng đã hoàn thành tác vụ.
+**Never assume PCAP contains decrypted HTTPS.** TLS/QUIC encrypts most payloads; a PCAP without keys and legal authority yields metadata only. Even observing a TCP handshake does not prove a user completed an action.
 
-### 13.2. Capture ở đâu sau khi endpoint bị cô lập?
+### 13.2. Where to capture after isolating an endpoint?
 
 ~~~mermaid
 flowchart LR
     H["Suspected endpoint"] --> SW["Access switch / virtual switch"]
     SW --> FW["Firewall / IPS"]
     FW --> WAN["External network"]
-    TAP["SPAN / TAP sensor"] -. "Quan sát trước/sau isolate" .-> SW
+    TAP["SPAN / TAP sensor"] -. "Observe pre/post-isolation" .-> SW
     FL["Flow and policy logs"] -. "Record allowed/denied flows" .-> FW
     EDR["Endpoint telemetry"] -. "Process/socket context" .-> H
     TAP --> CASE["Evidence repository"]
@@ -541,41 +541,41 @@ flowchart LR
     EDR --> CASE
 ~~~
 
-Nếu firewall đã chặn egress, PCAP đặt **ngoài firewall** có thể không thấy request mà endpoint vẫn cố gửi. Cần phân biệt **điểm quan sát trước PEP** và **sau PEP**, đồng thời xem firewall drop logs.
+Once a firewall blocks egress, a PCAP **outside the firewall** misses requests the endpoint still attempts. Distinguish **pre-PEP** vs **post-PEP vantage points**, and inspect firewall drop logs.
 
-### 13.3. Nguyên tắc bảo vệ quyền riêng tư và hiệu năng
+### 13.3. Privacy and performance guardrails
 
-- Chỉ capture **đúng endpoint, đúng interface, đúng thời gian và lý do đã duyệt**.
-- Hạn chế payload khi metadata đủ; dùng capture filter theo công cụ được kiểm định.
-- Không thu thập traffic của cả VLAN chứa nhiều người nếu không có phê duyệt/đánh giá privacy.
-- Ghi packet loss/dropped captures, snap length, interface và sensor clock.
-- Lưu PCAP trên encrypted restricted storage, có retention và chain of custody.
-- Không tải PCAP lên dịch vụ công khai hoặc sandbox không được tổ chức phê duyệt.
+- Capture only the **exact endpoint, interface, time window, and approved rationale**.
+- Truncate payloads when metadata suffices; use verified capture filters.
+- Do not capture an entire shared user VLAN without privacy review/approval.
+- Log packet loss/dropped captures, snaplen, interface, and sensor clock.
+- Store PCAPs in encrypted restricted vaults with retention and chain of custody.
+- Never upload PCAPs to public services or unapproved sandboxes.
 
-### 13.4. Lệnh xem PCAP đã có sẵn
+### 13.4. Commands to inspect existing PCAPs
 
 ~~~bash
-# Chỉ đọc file PCAP mẫu đã được phép lưu trên máy phân tích.
-# Không sniff mạng, không thay network settings.
+# Read-only inspection of an approved sample PCAP file on an analysis host.
+# Does not sniff live networks or modify network settings.
 tcpdump -nn -r incident-lab-capture.pcap -c 20
 
-# Nếu có tshark, xem thống kê protocol trong file được phép.
+# If tshark is available, view protocol hierarchy statistics in the authorized file.
 tshark -r incident-lab-capture.pcap -q -z io,phs
 ~~~
 
-Lệnh `tcpdump -r` đọc nội dung từ file, nhưng vẫn có thể tạo logs/shell artifacts. PCAP có thể chứa dữ liệu nhạy cảm và mã độc trong payload; mở bằng workstation phân tích được cách ly/phần mềm cập nhật, không chạy code tải từ payload.
+`tcpdump -r` reads from file, yet still leaves shell/audit traces. PCAPs can hold sensitive data and malware payloads; analyze inside isolated, patched forensic workstations and never execute extracted payloads.
 
-### 13.5. Flow logs và NAT translation
+### 13.5. Flow logs and NAT translations
 
-Một bản ghi `192.0.2.42:51512 → 203.0.113.50:443` tại host có thể thành `198.51.100.7:60231 → 203.0.113.50:443` sau NAT. Nếu không giữ **source/destination mapping, protocol, start/end time, firewall device, action và log sampling**, có thể gắn nhầm kết nối cho một người hoặc asset khác.
+A record `192.0.2.42:51512 → 203.0.113.50:443` at a host becomes `198.51.100.7:60231 → 203.0.113.50:443` post-NAT. Without **source/destination mappings, protocol, start/end times, firewall device, action, and log sampling info**, you can pin connections on the wrong person or asset.
 
-**Gắn IP với đúng thời điểm và identity**, đặc biệt trong DHCP, cloud autoscaling, VPN, proxy và Kubernetes Pod networking. Không suy `same public IP = same endpoint`.
+**Bind IPs to exact timestamps and identities**, particularly across DHCP, cloud autoscaling, VPNs, proxies, and Kubernetes Pods. Never assume `same public IP = same endpoint`.
 
-## 14. EDR network isolation: thực hiện và xác minh theo sản phẩm
+## 14. EDR network isolation: execution and product-specific verification
 
-### 14.1. Cơ chế chung
+### 14.1. General mechanism
 
-Một EDR có thể triển khai **network containment** bằng host-level filter hoặc driver, chặn những kết nối không được phép trong khi giữ một số đường tới EDR control plane. Một số sản phẩm có chế độ **allowlisted connections** hoặc hỗ trợ live response trong isolation mode; một số khác không.
+EDR products implement **network containment** via host-level filters or drivers, blocking unauthorized traffic while keeping selective channels to the EDR control plane. Some support **allowlisted connections** or live response during isolation; others do not.
 
 ~~~text
 Precondition:
@@ -595,70 +595,70 @@ Verification:
   Time and operator recorded
 ~~~
 
-**“Command sent” không chứng minh “traffic blocked”.** Agent có thể offline, lệnh queued, host reboot, driver mismatch hoặc OS bị attacker thao túng. Cần đối chiếu kết quả thực từ EDR, firewall/NAC flows và phép thử có giới hạn.
+**"Command sent" does not prove "traffic blocked."** Agents may be offline, commands queued, hosts rebooted, drivers mismatched, or OSes tampered with. Cross-check actual EDR state, firewall/NAC flows, and bounded tests.
 
-### 14.2. Khi EDR bị mất liên lạc
+### 14.2. When EDR loses contact
 
-Nếu host offline đối với EDR, không mặc định lệnh isolation đã được áp. Có thể cần:
+If the host is offline in EDR, never assume isolation applied. You may need to:
 
-- Chặn ở **switch/NAC/cloud security group/firewall**, dựa identity đã xác minh.
-- Yêu cầu field responder/OOB access nếu có.
-- Giữ endpoint chưa bị power-off để đánh giá memory/drive state khi an toàn.
-- Ghi trạng thái **pending/unknown**, không đánh dấu containment hoàn tất chỉ vì UI đã nhận ticket.
+- Block at **switch/NAC/cloud security group/firewall** using verified identities.
+- Dispatch field responders/OOB access if available.
+- Avoid powering off immediately so memory/drive states can be assessed if safe.
+- Mark status **pending/unknown**, never marking containment complete just because the UI queued a job.
 
-### 14.3. Endpoint có nhiều agent hoặc dual boot
+### 14.3. Multi-agent or dual-boot endpoints
 
-Một máy có nhiều OS, NIC, virtual network bridges hoặc cellular connections có thể có đường mạng EDR không kiểm soát theo cùng cách. Nếu thiết bị đã reboot sang OS khác, EDR agent của OS cũ không chắc còn hoạt động. Cần rà **firmware/OOB, boot environment, secondary network và containment qua network** trong mô hình rủi ro.
+Hosts with multiple OSes, NICs, virtual bridges, or cellular modems can hold paths EDR does not control uniformly. Rebooting into another OS disables the first OS's EDR agent. Review **firmware/OOB, boot environments, secondary networks, and network-layer containment** in your risk model.
 
-### 14.4. Bằng chứng từ console
+### 14.4. Console evidence
 
-Lưu ở repository:
+Store in the repository:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | Agent ID | `lab-agent-0042` |
 | Device/OS | `workstation-042`, Windows |
 | Isolation action ID | `action-000218` |
-| Requested timestamp | UTC tại control plane |
+| Requested timestamp | UTC at control plane |
 | Agent acknowledgement | Received/applied/failed/unknown |
-| Effective network evidence | Firewall drops và test endpoints |
-| Management exceptions | Theo policy vendor và config thực |
-| Initiating operator | User/role từ audit |
+| Effective network evidence | Firewall drops and test endpoints |
+| Management exceptions | Per vendor policy and actual config |
+| Initiating operator | Audit user/role |
 | Rollback approver | Incident commander + system owner |
 
-Không sử dụng chỉ một screenshot `isolated=true` làm bằng chứng toàn diện; ghi **identity, thời điểm, phiên bản agent và independent validation**.
+Never rely solely on a screenshot saying `isolated=true`; record **identity, timestamps, agent version, and independent validation**.
 
-## 15. NAC, switch, Wi-Fi và firewall: cô lập không phụ thuộc endpoint agent
+## 15. NAC, switch, Wi-Fi, and firewall: agent-independent isolation
 
-### 15.1. NAC quarantine VLAN
+### 15.1. NAC quarantine VLANs
 
-Một NAC có thể sử dụng **802.1X/RADIUS authorization, dynamic ACL hoặc quarantine VLAN** để thay đổi kết nối của một endpoint. Ưu điểm là enforcement ở network, kể cả khi OS không tin cậy. Nhưng:
+NAC uses **802.1X/RADIUS authorization, dynamic ACLs, or quarantine VLANs** to alter endpoint connectivity at the network layer—effective even when the OS is untrusted. Caveats:
 
-- Reauthentication có thể thay VLAN/IP/gateway, làm chứng cứ connection state thay đổi.
-- Wi-Fi roaming hoặc docking có thể chuyển attachment point.
-- Một switch port có thể nối **nhiều endpoints qua phone/AP/hub**, không chỉ một laptop.
-- MAC address có thể bị spoof hoặc được randomize.
-- Cần xem IPv6 và các VLAN/SSIDs khác ngoài cổng chính.
+- Reauthentication changes VLAN/IP/gateway, shifting connection-state evidence.
+- Wi-Fi roaming or docking moves attachment points.
+- One switch port may serve **multiple endpoints via IP phone/AP/hub**, not just one laptop.
+- MAC addresses can be spoofed or randomized.
+- Check IPv6 and secondary VLANs/SSIDs beyond the primary port.
 
-Không chỉ nhập MAC rồi giả định đúng thiết bị; đối chiếu **EDR asset ID, switch authentication session, port, user, DHCP lease và timestamps**.
+Never rely solely on a MAC address; correlate **EDR asset ID, switch auth session, port, user, DHCP lease, and timestamps**.
 
 ### 15.2. Firewall ACL/segmentation
 
-Một quy tắc chặn theo host/named address group có thể giảm rủi ro mà không thay host state, nhưng phải xét:
+Host/named-address-group blocks curb risk without touching host state, but check:
 
-1. Source/destination identity có đúng không? NAT/policy routing ảnh hưởng log ra sao?
-2. Cần chặn cả **inbound, outbound, lateral** hay chỉ egress?
-3. IPv4 và IPv6 có cùng policy intent không?
-4. Có proxy, VPN, SD-WAN, bypass link hoặc secondary VPC path không?
-5. Stateful sessions cũ có bị chấm dứt theo vendor semantics không?
-6. DNS/FQDN rule có bị cache/TTL hoặc CDN shared IP ảnh hưởng không?
-7. Log deny có đủ để xác minh action, không lộ dữ liệu quá mức?
+1. Are source/destination identities accurate? How do NAT and policy routing affect logs?
+2. Must **inbound, outbound, and lateral** all be blocked, or egress only?
+3. Do IPv4 and IPv6 share matching policy intent?
+4. Are there proxy, VPN, SD-WAN, bypass links, or secondary VPC paths?
+5. Are existing stateful sessions terminated per vendor semantics?
+6. Do DNS/FQDN rules suffer from cache/TTL or shared CDN IPs?
+7. Do deny logs prove enforcement without leaking excessive sensitive data?
 
-**Một firewall block C2 IP không phải full endpoint containment.** Attacker có thể dùng đích khác, protocol khác hoặc mạng chưa qua firewall; chỉ coi là **selective containment** khi chưa chứng minh toàn bộ phạm vi.
+**A firewall block on a C2 IP is not full endpoint containment.** Attackers switch targets, protocols, or unmonitored paths; label it **selective containment** unless full scope is proven.
 
-### 15.3. Chặn switch port hay disable interface?
+### 15.3. Shutting down a switch port vs disabling an interface
 
-Đây là thay đổi có ảnh hưởng mạnh tới connectivity và forensic acquisition; chỉ dùng khi xác định đúng switch/port và impact. Cần có tài liệu:
+Port shutdown severely impacts connectivity and remote forensic acquisition; use only once exact switch/port and blast radius are confirmed. Document:
 
 ~~~text
 Device ID, switch ID, physical port, access VLAN
@@ -668,55 +668,55 @@ Authorized operator, change time, rollback steps
 Independent evidence of dropped traffic
 ~~~
 
-Nếu port cấp PoE cho điện thoại hoặc thiết bị điều khiển, shutdown có thể gây sự cố ngoài dự kiến. Cần phối hợp network/OT owner và tránh rút nhầm cáp.
+If the port powers a PoE phone or controller, shutdown can cause unexpected outages. Coordinate with network/OT owners and avoid pulling the wrong cable.
 
-### 15.4. Wi-Fi và mobile data
+### 15.4. Wi-Fi and mobile data
 
-Block tại SSID hoặc Wi-Fi controller chỉ kiểm soát WLAN đó. Một laptop vẫn có thể chuyển sang **LTE/cellular hotspot, Ethernet, VPN qua đường khác**, nếu policy không chặn. Trên managed endpoint, kết hợp EDR/MDM identity isolation với NAC và xác minh đường phụ.
+Blocking an SSID or Wi-Fi controller controls only corporate WLAN. A laptop can still jump onto an **LTE/cellular hotspot, Ethernet, or alternate VPN** unless prevented. On managed endpoints, pair EDR/MDM identity isolation with NAC and check alternate paths.
 
-### 15.5. Những việc tuyệt đối cần tránh trong giai đoạn preservation
+### 15.5. Things to strictly avoid during preservation
 
-- Xóa logs hoặc reset counters sau khi thêm deny rule.
-- Gỡ agent giám sát hoặc tắt IDS/IPS để “giảm noise” nếu chưa được duyệt.
-- Dùng ACL cực rộng chặn toàn bộ production vì chỉ một IP chưa được xác minh.
-- Tự xóa/định dạng endpoint hoặc drive làm “cleanup”.
-- Đánh dấu quarantine PASS từ một request timeout khi target vốn đã down.
+- Clearing logs or resetting counters after adding a deny rule.
+- Uninstalling monitoring agents or disabling IDS/IPS to "cut noise" without approval.
+- Pushing sweeping ACLs blocking all production over one unverified IP.
+- Wiping/reformatting endpoints or drives as premature "cleanup."
+- Marking quarantine PASS from a timeout when the target was already down.
 
-## 16. Cloud VM và container: bản sao, NIC và tài nguyên chóng mất
+## 16. Cloud VMs and containers: snapshots, NICs, and ephemeral resources
 
-### 16.1. Cloud VM
+### 16.1. Cloud VMs
 
-Với VM cloud, containment có thể dùng security groups/NSGs, cloud firewall, private subnet, NIC-level route hoặc disassociate public endpoint theo policy. Các **cloud-native APIs** có thể sửa endpoint state độc lập với OS, nhưng vẫn cần:
+For cloud VMs, containment uses security groups/NSGs, cloud firewalls, private subnets, NIC-level routes, or disassociating public endpoints per policy. **Cloud-native APIs** isolate state independently of the guest OS, yet still require:
 
-- Xác định đúng **instance ID, account/subscription, region, NICs, attached volumes và user-data**.
-- Giữ **cloud audit events, VPC/VNet flow logs, security group diff, IAM changes**.
-- Hiểu trạng thái **stateful security group/NSG** và existing connections theo provider.
-- Chọn snapshot volume hoặc memory capture theo **consistency và cloud support**; snapshot disk **không tự giữ RAM**.
-- Không terminate/replace VM trước khi có quyết định điều tra và bảo toàn evidence.
+- Exact **instance ID, account/subscription, region, NICs, attached volumes, and user-data**.
+- Preserving **cloud audit events, VPC/VNet flow logs, security group diffs, and IAM changes**.
+- Understanding **stateful security group/NSG** behavior for existing connections per provider.
+- Choosing volume snapshots or memory capture based on **consistency and cloud support**; disk snapshots **do not save RAM**.
+- Never terminating/replacing VMs before preservation and investigative decisions are made.
 
-### 16.2. Snapshot và shared-disk consistency
+### 16.2. Snapshots and shared-disk consistency
 
-Một volume snapshot có thể là **crash-consistent** chứ không **application-consistent**. Với database hay nhiều disks, snapshot rời rạc có thể không tái tạo đúng trạng thái logic ở một thời điểm. Ghi rõ **snapshot API, identifiers, start/end times, consistency assumptions, volume mapping**, encryption/KMS context và quyền truy cập.
+Volume snapshots are often **crash-consistent** rather than **application-consistent**. Across databases or striped disks, unsynced snapshots may fail to reconstruct point-in-time logic. Record **snapshot API, IDs, start/end times, consistency assumptions, volume mappings**, encryption/KMS context, and access permissions.
 
-Không suy rằng snapshot thành công tương đương **forensic image complete**; cần kiểm tra phạm vi dữ liệu và khả năng phục hồi/đọc được bởi đội chuyên trách.
+Never equate a successful snapshot with a **complete forensic image**; verify data scope and specialist readability.
 
-### 16.3. Kubernetes workload có tuổi thọ ngắn
+### 16.3. Short-lived Kubernetes workloads
 
-Pod có thể bị autoscaler, controller, scheduler hoặc CI/CD **thay thế tự động** khi không khỏe. Nếu nghi một Pod bị xâm nhập:
+Pods are **automatically replaced** by autoscalers, controllers, schedulers, or CI/CD when unhealthy. When a Pod is suspected compromised:
 
-1. Ghi **cluster, namespace, Pod UID, node, image digest, ServiceAccount, container IDs, deployment revision, labels và creation time**.
-2. Bảo toàn **Kubernetes audit events, CNI flow logs, ingress/service mesh telemetry, container logs và runtime alerts**.
-3. Đánh giá **ephemeral writable layer, mounted volumes và container process state** trước khi delete/restart.
-4. Dùng containment ở đúng **CNI policy, namespace, workload identity hoặc cloud network boundary** theo support.
-5. Kiểm tra rằng NetworkPolicy được CNI enforce, không chỉ resource YAML tồn tại.
-6. Không xóa Pod ngay theo thói quen; nếu cần giảm lây lan khẩn cấp, ghi nhận mất chứng cứ và ưu tiên thu từ outside sources.
+1. Record **cluster, namespace, Pod UID, node, image digest, ServiceAccount, container IDs, deployment revision, labels, and creation time**.
+2. Preserve **Kubernetes audit events, CNI flow logs, ingress/service mesh telemetry, container logs, and runtime alerts**.
+3. Assess **ephemeral writable layers, mounted volumes, and container process states** before deleting/restarting.
+4. Enforce containment via **CNI policies, namespaces, workload identities, or cloud network boundaries** where supported.
+5. Verify CNI enforcement—do not mistake YAML acceptance for active blocking.
+6. Avoid habitual Pod deletion; if urgent spread forces deletion, log evidence loss and rely on off-Pod sources.
 
-### 16.4. Policy ví dụ chỉ để threat modeling
+### 16.4. Illustrative policy for threat modeling only
 
 ~~~yaml
-# MẪU HỌC TẬP, KHÔNG ÁP DỤNG MÙ QUÁNG:
-# NetworkPolicy có thể cô lập ingress/egress của các Pods
-# được chọn trong namespace lab, tùy CNI thực thi.
+# LEARNING SAMPLE, DO NOT APPLY BLINDLY:
+# NetworkPolicy may isolate ingress/egress for selected Pods
+# in a lab namespace, depending on CNI enforcement.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -731,27 +731,27 @@ spec:
     - Egress
 ~~~
 
-**Quan trọng:** NetworkPolicy chuẩn có **allow rules mang tính cộng dồn**. Một default-deny chọn Pod không phủ quyết được allow từ một policy khác. Ngoài ra, `ir.example.test/quarantine: "true"` chỉ là **label chọn đối tượng**, không phải bằng chứng chống giả danh; ai có quyền thêm/sửa label có thể thay phạm vi. HostNetwork, node traffic và một số CNI có ngoại lệ; phải review **toàn bộ applicable policies và observed flows**, không coi YAML này là lệnh “cô lập tuyệt đối”.
+**Important:** Standard NetworkPolicy **allow rules are additive**. A default-deny targeting a Pod cannot override an allow rule from another policy. Furthermore, `ir.example.test/quarantine: "true"` is only a **mutable label selector**, not tamper-proof identity; anyone able to edit labels can alter scope. `hostNetwork`, node traffic, and some CNIs introduce exceptions; audit **all applicable policies and observed flows** rather than treating this YAML as absolute isolation.
 
-### 16.5. Tách container image khỏi memory/disk evidence
+### 16.5. Separating container images from memory/disk evidence
 
-Container image digest cho biết base image được deploy, **không chứa** các thay đổi runtime trong writable layer, process memory hoặc logs đã rotate. Thu đúng các nguồn đó theo nhu cầu và thẩm quyền. Một Pod được re-created từ cùng image có thể hoạt động bình thường trong khi evidence của phiên bị tấn công đã mất.
+A container image digest identifies the deployed base image; **it lacks** runtime changes in writable layers, process memory, or rotated logs. Capture those per need and authority. A Pod recreated from the same image may run cleanly while evidence of the compromised session is lost.
 
-## 17. Chain of custody: chứng cứ đi qua những ai?
+## 17. Chain of custody: who touched the evidence?
 
-**Chain of custody** (chuỗi quản lý chứng cứ) là hồ sơ liên tục về việc **ai đã sở hữu/truy cập/di chuyển/biến đổi bản sao chứng cứ**, khi nào, vì lý do gì, tại đâu và bằng công cụ/phương pháp nào. Đây là nền tảng để điều tra nội bộ, pháp chế hoặc cơ quan có thẩm quyền có thể đánh giá độ tin cậy.
+**Chain of custody** is the continuous log of **who possessed, accessed, moved, or transformed an evidence copy**, when, why, where, and using which tools/methods. It underpins internal reviews, legal counsel, and regulatory scrutiny.
 
-### 17.1. Bốn thành phần tối thiểu
+### 17.1. Four minimum elements
 
-1. **Định danh:** incident ID, evidence ID, source asset ID, time range và loại artifact.
-2. **Thu thập:** ai, tại đâu, khi nào, công cụ/phiên bản, phương pháp, quyền, những giới hạn/chỉ báo lỗi.
-3. **Bảo quản:** hash/checksum, storage location, encryption, access control, retention/immutability.
-4. **Bàn giao:** người gửi–người nhận, UTC timestamp, mục đích, thao tác được phép và chữ ký/xác nhận phù hợp.
+1. **Identification:** incident ID, evidence ID, source asset ID, time range, artifact type.
+2. **Collection:** who, where, when, tool/version, method, privileges, and limits/errors.
+3. **Preservation:** hashes/checksums, storage location, encryption, access controls, retention/immutability.
+4. **Handoff:** sender–recipient, UTC timestamp, purpose, permitted actions, and appropriate sign-off.
 
-### 17.2. Mẫu evidence inventory
+### 17.2. Sample evidence inventory
 
 ~~~yaml
-# MẪU THAM KHẢO; không phải chứng cứ thực tế.
+# REFERENCE TEMPLATE; not live evidence.
 incident_id: INC-LAB-2026-006
 evidence_id: EVID-LAB-0042-001
 source_asset_id: asset-lab-0042
@@ -779,54 +779,54 @@ custody:
   transfers: []
 ~~~
 
-**Không điền `sha256: pending` bằng chuỗi giả rồi coi hồ sơ hoàn thành.** Giá trị hash phải được tính từ **file cụ thể và bytes cụ thể**, ghi chính xác kích thước, đường lưu và các lần copy.
+**Never replace `sha256: pending` with a dummy string and call the record done.** Hashes must come from the **exact file and raw bytes**, alongside exact byte size, storage path, and transfer records.
 
-### 17.3. Bản gốc, forensic copy và working copy
+### 17.3. Original, forensic copy, and working copy
 
-| Loại | Quyền xử lý | Mục tiêu |
+| Type | Handling rights | Goal |
 |---|---|---|
-| **Original source** | Giữ nguyên nếu có thể; hạn chế quyền và phương pháp tác động | Nguồn chứng cứ để kiểm tra provenance |
-| **Acquired master/evidence copy** | Sealed, access controlled, hash-verified, immutable nếu phù hợp | Bản chuẩn để xác minh tính toàn vẹn |
-| **Working copy** | Có thể parse, index, tạo timeline và thực hiện analysis | Bảo vệ master khỏi các thao tác phân tích |
-| **Derived output** | Reports, extracted indicators, screenshots, parsed records | Phải dẫn nguồn và phương pháp biến đổi |
+| **Original source** | Leave untouched if feasible; limit access and disturbance | Provenance baseline |
+| **Acquired master/evidence copy** | Sealed, access-controlled, hash-verified, immutable where supported | Integrity reference copy |
+| **Working copy** | Parsed, indexed, timelined, and analyzed | Protects master from analysis mutations |
+| **Derived output** | Reports, extracted indicators, screenshots, parsed records | Must cite source and transformation method |
 
-Nếu hệ thống nguồn **không thể giữ bất biến** (host vẫn chạy, logs được append), cần ghi **trạng thái và thời điểm thu**, không hứa toàn bộ original state đã bị đóng băng. Với disk forensic imaging, ưu tiên phương pháp kiểm định và write blocking thích hợp.
+If a source system **cannot remain immutable** (live hosts, appending logs), document **state and collection time** rather than promising frozen original state. For disk imaging, use validated methods and write blockers.
 
-### 17.4. Hash giúp gì và không giúp gì?
+### 17.4. What hashes prove—and what they don't
 
-Hash như **SHA-256** giúp kiểm tra hai bản bytes có giống nhau hay không và phát hiện thay đổi sau khi thu. Nhưng **hash không tự chứng minh chứng cứ ban đầu đến từ đúng thiết bị hoặc chưa bị attacker sửa trước lúc thu**. Điều đó cần chain of custody, acquisition logs, asset mapping và nguồn đối chiếu.
+Hashes like **SHA-256** verify whether two byte streams match and detect post-collection alteration. However, **a hash does not prove the source file came from the right device or was untampered by an attacker beforehand**. That requires chain of custody, acquisition logs, asset mapping, and corroborating sources.
 
-### 17.5. Ví dụ tính hash trên bản sao được ủy quyền
+### 17.5. Example hashing on an authorized copy
 
 ~~~powershell
-# Windows: chạy trên bản sao evidence đã được phép lưu.
-# Không trỏ nhầm vào ổ gốc hoặc kho chưa được phép.
+# Windows: run on an authorized saved evidence copy.
+# Never target original live drives or unauthorized stores.
 Get-FileHash -Algorithm SHA256 -LiteralPath "D:\Evidence\case006\artifact-copy.bin"
 ~~~
 
 ~~~bash
-# Linux/macOS: chạy trên file evidence copy trong môi trường forensic.
+# Linux/macOS: run on an evidence copy inside the forensic environment.
 sha256sum /evidence/case006/artifact-copy.bin
 ~~~
 
-Những lệnh này đọc file và tạo output hash; chưa phải **bằng chứng đầy đủ** nếu không ghi actual file size, collector identity, timestamp, storage path và transfer receipts. Khi truyền file, so hash **trước/sau chuyển** nếu workflow cho phép.
+These commands only hash bytes; they are **incomplete evidence** without byte size, collector identity, timestamp, storage path, and transfer receipts. Verify hashes **before and after transfers** where supported.
 
-## 18. Timeline và độ chính xác thời gian
+## 18. Timelines and time accuracy
 
-Trong sự cố mạng, nhiều log sources dùng timestamp khác nhau: EDR host local time, cloud API UTC, firewall với timezone site, packet capture theo clock của sensor, hoặc ingestion time tới SIEM.
+Network incidents pull logs with mismatched timestamps: EDR host local time, cloud API UTC, site-timezone firewalls, sensor PCAP clocks, and SIEM ingestion times.
 
-### 18.1. Bốn thời điểm phải phân biệt
+### 18.1. Four timestamps to distinguish
 
-| Mốc | Ý nghĩa | Vì sao quan trọng |
+| Milestone | Meaning | Why it matters |
 |---|---|---|
-| **Event time** | Sự kiện thực được nguồn ghi nhận xảy ra | Dựng thứ tự hành vi |
-| **Collection time** | Responder/collector lấy dữ liệu | Xác định trạng thái ở lúc thu |
-| **Ingestion time** | SIEM/log pipeline nhận bản ghi | Có thể muộn nhiều phút |
-| **Action time** | Lệnh containment được gửi/được thực thi | Đánh giá có còn kết nối sau containment không |
+| **Event time** | When the source clock recorded the event occurring | Sequences actual behavior |
+| **Collection time** | When responder/collector pulled the data | Establishes state at pull time |
+| **Ingestion time** | When SIEM/pipeline received the record | Can lag by many minutes |
+| **Action time** | When containment command was sent/enforced | Tests whether connections crossed cutoff |
 
-Một command isolate được gửi lúc 03:10:00 UTC và agent xác nhận lúc 03:10:07 UTC không có nghĩa mọi packet đã dừng đúng tại 03:10:00. Phải ghi **request time, acknowledgement time, effective enforcement evidence và time offsets**.
+An isolate command sent at 03:10:00 UTC and acknowledged at 03:10:07 UTC does not mean packets stopped at 03:10:00. Log **request time, acknowledgement time, effective enforcement evidence, and time offsets**.
 
-### 18.2. Chuyển timestamp có nguồn gốc
+### 18.2. Converting timestamps with provenance
 
 ~~~text
 EDR detection:
@@ -844,18 +844,18 @@ Containment:
   action_acknowledged: 2026-11-28T03:10:07Z
 ~~~
 
-Đây là những giá trị **giả định** để học. Không cho rằng hai sự kiện cùng giây chắc chắn có quan hệ nhân quả; sampling, network delay và clock skew có thể ảnh hưởng thứ tự.
+Values are **illustrative** for study. Never assume two events in the same second have strict causal order; sampling, network latency, and clock skew affect ordering.
 
-### 18.3. Đồng hồ không đáng tin và clock skew
+### 18.3. Untrusted clocks and clock skew
 
-- Ghi lại **NTP source/clock state** khi có quyền và trước khi thay đổi cấu hình.
-- Không tự sửa system clock của endpoint nghi bị xâm nhập chỉ để đồng bộ logs.
-- Khi biết chênh lệch, lưu **timestamp gốc và offset/uncertainty** trong timeline, không ghi đè nguồn.
-- Với packet capture, ghi sensor clock/synchronization và capture timestamps precision.
-- Với cloud logs, phân biệt event timestamp và API delivery/ingestion timestamps.
-- Nếu thời gian không chắc, ghi khoảng bất định thay vì thứ tự “chắc chắn” không có bằng chứng.
+- Record **NTP sources/clock state** when authorized before modifying configs.
+- Never alter a suspect endpoint's system clock mid-investigation just to align logs.
+- When skew is known, preserve **original timestamps plus offsets/uncertainty** on the timeline rather than overwriting sources.
+- For PCAPs, log sensor clock/sync state and timestamp precision.
+- For cloud logs, separate event timestamps from API delivery/ingestion timestamps.
+- When timing is uncertain, state uncertainty intervals instead of asserting fake exact order.
 
-### 18.4. Mẫu timeline item
+### 18.4. Sample timeline item
 
 ~~~yaml
 event_id: timeline-lab-0004
@@ -874,95 +874,95 @@ corroboration:
   - pending-edr-process-context
 ~~~
 
-Một timeline tốt phân biệt **observed fact** với **analyst inference**. Ví dụ log có outbound connection attempt là fact; “dữ liệu đã bị đánh cắp” cần bytes/content/endpoint/business evidence khác để xác minh.
+A strong timeline separates **observed facts** from **analyst inferences**. Logging an outbound attempt is a fact; "data was stolen" requires bytes/content/endpoint/business proof.
 
-## 19. Encryption, secrets và bảo vệ chính kho chứng cứ
+## 19. Encryption, secrets, and protecting the evidence vault itself
 
-### 19.1. Bằng chứng thường chứa dữ liệu nhạy cảm
+### 19.1. Evidence often contains sensitive secrets
 
-RAM dump có thể chứa **passwords, bearer tokens, session cookies, encryption keys và dữ liệu người dùng**. Disk image có thể chứa hồ sơ nhân viên/khách hàng, source code và secrets. Packet capture có thể chứa plain HTTP, DNS metadata hoặc authentication material nếu mạng không mã hóa.
+RAM dumps can expose **passwords, bearer tokens, session cookies, encryption keys, and user data**. Disk images contain employee/customer records, source code, and secrets. PCAPs hold plaintext HTTP, DNS metadata, or unencrypted auth material.
 
-**Vì vậy bảo toàn chứng cứ phải bao gồm tính bí mật**, không chỉ tính toàn vẹn. Hệ thống evidence storage cần:
+**Evidence preservation therefore includes confidentiality**, not just integrity. Evidence stores need:
 
-- Role-based access, least privilege và approval.
-- Encryption at rest/in transit, key custody phù hợp.
-- Access audit, immutable retention khi phù hợp.
-- Khu vực forensic analysis tách khỏi endpoints có nguy cơ xâm nhập.
-- Data minimization, phạm vi pháp lý/quyền riêng tư, chính sách retention/deletion.
-- Quy trình secure transfer, checksums và hậu kiểm người nhận.
+- Role-based access control, least privilege, and approvals.
+- Encryption at rest and in transit with proper key custody.
+- Access auditing and immutable retention where suitable.
+- Forensic analysis environments isolated from compromised endpoints.
+- Data minimization, legal/privacy scoping, and retention/deletion policies.
+- Secure transfer procedures, checksums, and recipient verification.
 
-### 19.2. Không phát tán IOC bằng cách phát tán dữ liệu
+### 19.2. Do not leak data while sharing IOCs
 
-Một URL C2, domain hoặc process hash có thể chia sẻ trong threat intelligence theo policy. Nhưng **nguyên bộ memory dump hoặc PCAP** chứa thông tin cá nhân không nên tự đính kèm email, public ticket hay tải lên sandbox không được phê duyệt. Tách **IOC sanitized report** khỏi **raw evidence** và chỉ liên kết bằng evidence ID.
+C2 URLs, domains, or hashes may be shared per threat-intel policy. However, **full memory dumps or PCAPs** containing personal data must never be attached to emails, open tickets, or unapproved sandboxes. Separate **sanitized IOC reports** from **raw evidence**, linking solely by evidence ID.
 
-### 19.3. Khi cần revoke credentials
+### 19.3. When credentials must be revoked
 
-Một endpoint bị nghi compromise có thể chứa credentials/tokens đã bị sử dụng. Thu hồi/rotate credentials có thể ngăn attacker tiếp tục đăng nhập, nhưng cũng thay trạng thái session/auth logs. Cần:
+A compromised endpoint may hold active credentials/tokens. Revocation/rotation stops attacker reuse, yet alters session/auth logs. Therefore:
 
-1. Ghi identity, scopes, sessions, credential IDs và các log có liên quan.
-2. Đánh giá **nguy cơ tiếp diễn**: credential còn dùng để truy cập Tier 0/production?
-3. Thu hồi khẩn cấp khi cần, không đợi full memory image nếu đang mất dữ liệu.
-4. Lưu timestamps của revoke, identity provider events, token lifetime và những sessions còn hoạt động.
-5. Kiểm tra persistence qua OAuth apps/service principals, API keys, SSH authorized keys, remote tools theo phạm vi.
-6. Không lưu chính secret/token thô trong báo cáo nếu không có yêu cầu forensic hợp pháp cụ thể.
+1. Record identities, scopes, sessions, credential IDs, and related logs.
+2. Assess **ongoing risk**: can the credential still hit Tier 0 or production?
+3. Revoke urgently when warranted—never wait for a full RAM image amid active data loss.
+4. Record revocation timestamps, IdP events, token lifetimes, and surviving sessions.
+5. Check persistence via OAuth apps/service principals, API keys, SSH authorized keys, and remote tools within scope.
+6. Omit raw secrets/tokens from reports unless required under formal legal forensics.
 
-### 19.4. Không đánh đồng encryption với integrity
+### 19.4. Never equate encryption with integrity
 
-Một disk snapshot đã được encryption là tốt cho confidentiality, nhưng **chưa chứng minh snapshot chưa bị thay**. Cần hash, version/immutability, audit trail và key management. Ngược lại, file có hash khớp nhưng storage mở cho tất cả analysts vẫn có rủi ro dữ liệu.
+An encrypted disk snapshot protects confidentiality, yet **does not prove the snapshot was not altered**. Pair with hashes, versioning/immutability, audit trails, and key management. Conversely, a hash-verified file sitting in a world-readable analyst share still breaches confidentiality.
 
-## 20. Những hành động có thể phá hỏng điều tra
+## 20. Actions that can ruin an investigation
 
-| Hành động | Điều có thể mất hoặc thay đổi | Thay thế an toàn hơn khi khả thi |
+| Action | What can be lost or altered | Safer alternative when feasible |
 |---|---|---|
-| Reboot hoặc shutdown ngay | RAM, volatile keys, active sockets, unsaved buffers | Cô lập mạng, cân nhắc live collection có kiểm soát |
-| `kill` tiến trình trước khi ghi trạng thái | Process tree, memory artifacts, network context | Chặn harm ở network/EDR rồi thu evidence theo risk |
-| Xóa/quarantine file không ghi lại | File metadata, path, hashes, timeline | Thu/copy có kiểm soát trước hành động nếu an toàn |
-| Chạy AV/full disk cleanup ngay | Filesystem thay, xóa artifacts, timestamps | Tách remediation sau preservation/containment |
-| Clear Windows logs hoặc `journalctl --vacuum` | Source events, event sequence | Export/preserve central logs; không xóa bản gốc |
-| Thay system clock | Timeline gốc và source offset | Ghi clock skew, chuẩn hóa trên analysis copy |
-| Tắt EDR/IDS để giảm cảnh báo | Mất telemetry, blind spot khi còn attacker | Tune detections trong phạm vi approved, giữ audit |
-| Tải công cụ forensic tùy ý từ Internet | Chèn binary/telemetry mới, nguy cơ supply chain | Dùng verified approved toolkit/offline distribution |
-| Gửi PCAP/RAM dump qua public SaaS | Rò rỉ secrets và privacy data | Restricted encrypted evidence repository |
-| Mount forensic original read-write | Có thể đổi metadata và filesystem structures | Write blocker/read-only mount, working copy |
-| Xóa/terminate Pod ngay | Mất ephemeral layer, container logs/runtime state | Preserve external logs/metadata, đánh giá targeted containment |
-| Thay toàn subnet ACL không review | Gián đoạn dịch vụ và mất remote evidence channel | Narrowly scoped containment, explicit owner |
-| Trình bày suy đoán như fact | Làm lệch kết luận điều tra | Annotate observation, inference và confidence |
+| Immediate reboot or shutdown | RAM, volatile keys, active sockets, unflushed buffers | Network isolation, controlled live collection |
+| `kill` processes before recording state | Process tree, memory artifacts, network context | Block harm at network/EDR, then collect per risk |
+| Unlogged file deletion/quarantine | File metadata, paths, hashes, timelines | Controlled copy/preserve first if safe |
+| Immediate AV/full disk cleanup | Filesystem changes, wiped artifacts, timestamps | Defer remediation until post-preservation/containment |
+| Clearing Windows logs or `journalctl --vacuum` | Source events, event sequences | Export/preserve central logs; never wipe originals |
+| Changing system clock | Original timeline and source offsets | Record clock skew; normalize on analysis copies |
+| Disabling EDR/IDS to quiet alerts | Telemetry loss, blind spots during active threat | Tune detections in approved scope; retain audits |
+| Pulling random forensic tools off Internet | New binaries/telemetry, supply-chain risk | Use verified approved toolkits / offline media |
+| Uploading PCAP/RAM dump to public SaaS | Secret and privacy exposure | Restricted encrypted evidence repository |
+| Mounting forensic original read-write | Alters metadata and filesystem structures | Write blockers / read-only mounts, working copies |
+| Deleting/terminating Pod immediately | Loss of ephemeral layer, container logs/runtime state | Preserve external logs/metadata; use targeted containment |
+| Unreviewed subnet-wide ACL change | Service outages and lost remote evidence channels | Narrowly scoped containment, explicit owner |
+| Presenting speculation as fact | Skews investigative conclusions | Tag observation, inference, and confidence |
 
-**Không có thao tác nào hoàn toàn không làm thay đổi môi trường sống.** Người ứng phó phải **giảm, ghi và giải thích** những thay đổi do chính hoạt động điều tra tạo ra.
+**No live-system interaction has zero footprint.** Responders must **minimize, record, and explain** changes introduced by the investigation itself.
 
-## 21. Case study 1 — Workstation nghi ransomware: cô lập trước, giữ bằng chứng sau
+## 21. Case study 1 — Workstation suspected of ransomware: isolate first, preserve evidence after
 
-### 21.1. Tình huống giả định
+### 21.1. Hypothetical scenario
 
-Một workstation thuộc nhóm tài chính tạo nhiều thao tác ghi file, đổi phần mở rộng và kết nối bất thường tới một số máy trong cùng VLAN. EDR sinh alert **suspected ransomware behavior**; có người dùng báo không mở được một số tệp. Máy vẫn còn online và EDR agent báo trạng thái healthy. Team chưa biết đây là mã độc thật hay một batch script hợp lệ.
+A finance workstation generates rapid file writes, extension renames, and unusual connections to peers on the same VLAN. EDR fires a **suspected ransomware behavior** alert; users report unreadable files. The host is online with a healthy EDR agent. The team does not yet know if it is real malware or a legitimate batch script.
 
-Các thời điểm giả định:
+Hypothetical timestamps:
 
 ~~~text
-03:01:12 UTC   EDR phát hiện tiến trình có hành vi đổi nhiều tệp
-03:01:20 UTC   Firewall ghi nhiều kết nối SMB nội bộ từ endpoint
-03:02:05 UTC   Helpdesk nhận yêu cầu về file không mở được
-03:02:20 UTC   Incident commander phân loại risk high, đề nghị containment
-03:02:40 UTC   EDR isolation command được gửi
-03:02:48 UTC   EDR báo đã áp dụng isolation
-03:02:52 UTC   NAC/firewall telemetry xác nhận traffic lateral bị chặn
-03:03:00 UTC   External logs retention được preservation
-03:10:00 UTC   Forensic responder kiểm tra đường thu memory còn được phép
+03:01:12 UTC   EDR detects process modifying many files
+03:01:20 UTC   Firewall logs multiple internal SMB connections from endpoint
+03:02:05 UTC   Helpdesk receives ticket about unreadable files
+03:02:20 UTC   Incident commander rates risk high, authorizes containment
+03:02:40 UTC   EDR isolation command issued
+03:02:48 UTC   EDR reports isolation applied
+03:02:52 UTC   NAC/firewall telemetry confirms lateral traffic blocked
+03:03:00 UTC   External log retention preserved
+03:10:00 UTC   Forensic responder evaluates approved memory collection path
 ~~~
 
-Đây là **kịch bản luyện tập**, không phải sự cố thực tế hay kết quả quan sát từ hệ thống. Sự phân biệt `command sent` – `agent acknowledged` – `traffic effectively blocked` được giữ để tránh kết luận quá sớm.
+This is a **training scenario**, not a real incident or live telemetry. Distinguishing `command sent` – `agent acknowledged` – `traffic effectively blocked` prevents premature assumptions.
 
-### 21.2. Quyết định cô lập
+### 21.2. Isolation decision
 
-Vì nguy cơ mã hóa/lan sang file shares đang tiếp diễn, team chọn **cô lập ngay tại EDR** sau khi đối chiếu đúng host identity. Không chờ hoàn thành full memory dump nếu điều đó có thể kéo dài khả năng gây hại. Đồng thời, responder khác:
+Because encryption and file-share spread appear active, the team chooses **immediate EDR isolation** after verifying host identity, without waiting for a full memory dump that could prolong damage. Meanwhile, a second responder:
 
-1. Preserves EDR process tree, DNS, firewall, file server access logs và IdP sessions.
-2. Ghi **asset ID, user session, public/private IP, UTC clock và incident ticket**.
-3. Xác nhận EDR agent có giữ kênh quản lý để thu thêm evidence không.
-4. Kiểm tra traffic chặn ở switch/firewall từ network logs.
-5. Liên hệ owner file servers và backup teams để đánh giá blast radius.
+1. Preserves EDR process trees, DNS, firewall, file-server access logs, and IdP sessions.
+2. Records **asset ID, user session, public/private IPs, UTC clock, and incident ticket**.
+3. Checks whether the EDR agent retained a management channel for follow-up collection.
+4. Verifies traffic dropped at switches/firewalls in network logs.
+5. Engages file-server and backup owners to assess blast radius.
 
-### 21.3. Sơ đồ containment và bằng chứng
+### 21.3. Containment and evidence flow
 
 ~~~mermaid
 flowchart LR
@@ -976,44 +976,44 @@ flowchart LR
     FS --> D
 ~~~
 
-### 21.4. Thu bằng chứng sau cô lập
+### 21.4. Post-isolation evidence collection
 
-Nếu EDR còn hỗ trợ forensic channel, đội được ủy quyền có thể thu **process list, socket state, user sessions, file metadata, memory artifacts** theo playbook và mức rủi ro; ghi **tác động của lệnh thu**. Nếu EDR channel mất, dùng **physical/console response** thay vì mở lại mạng rộng.
+If EDR retains a forensic channel, authorized staff gather **process lists, socket states, user sessions, file metadata, and memory artifacts** per playbook and risk, logging **collection footprints**. If the EDR channel drops, use **physical/console response** rather than reopening broad networking.
 
-Khi có quyết định reimage, trước đó cần giữ **disk evidence/snapshot** theo scope và xác định dữ liệu trên share/backup có bị ảnh hưởng. Không xóa working copies/restore points hay tắt file server logs chỉ vì workstation đã cô lập.
+Before reimaging, capture **disk evidence/snapshots** per scope and assess impacted shares/backups. Never delete working copies/restore points or turn off file-server logs just because the workstation is isolated.
 
-### 21.5. Kiểm thử sau containment
+### 21.5. Post-containment tests
 
-| Luồng/đối tượng | Kỳ vọng | Bằng chứng |
+| Flow / subject | Expected | Evidence |
 |---|---|---|
-| Workstation → file server SMB | DENY | NAC/firewall drops, không tạo session mới |
-| Workstation → external arbitrary destination | DENY | Egress policy/flow logs |
-| Internet/user → workstation | DENY ngoài đường đã phê duyệt | ACL logs, controlled negative test |
-| EDR → workstation management channel | ALLOW nếu sản phẩm hỗ trợ ngoại lệ | EDR heartbeat, signed agent command acknowledgement |
-| Forensic export → evidence store | Chỉ qua approved path, nếu có | Transfer audit, file hash, chain of custody |
-| Healthy workstation → file server | ALLOW nếu policy không cấm | Positive control không gây tác động |
+| Workstation → file server SMB | DENY | NAC/firewall drops, zero new sessions |
+| Workstation → arbitrary external target | DENY | Egress policy/flow logs |
+| Internet/user → workstation | DENY outside approved path | ACL logs, controlled negative test |
+| EDR → workstation management channel | ALLOW if vendor supports exception | EDR heartbeat, signed command ACK |
+| Forensic export → evidence store | Approved path only, if active | Transfer audit, file hash, chain of custody |
+| Healthy workstation → file server | ALLOW if policy permits | Non-intrusive positive control |
 
-**Không đánh dấu PASS chỉ bằng việc workstation không ping được**: ICMP có thể bị chặn trước đó; cần evidence từ đúng containment mechanism và một positive control phù hợp.
+**Never mark PASS solely because the workstation fails to respond to ping**: ICMP may already have been blocked; require evidence from the actual containment mechanism plus a positive control.
 
-### 21.6. Những điều phải còn được điều tra
+### 21.6. Remaining items to investigate
 
-- Source của tiến trình đáng ngờ, parent process và initial access.
-- Có credentials nào bị đánh cắp hoặc được dùng trên host khác không?
-- File share/object storage/backup có bị truy cập ngoài ý định?
-- Có evidence exfiltration thực hay chỉ connection attempts?
-- Lateral movement có xảy ra trước thời điểm cô lập?
-- Endpoint khác cùng IOC/process/identity cần triage không?
-- Khi nào mới đủ điều kiện revoke/tăng bảo vệ và khôi phục máy?
+- Origin of the suspect process, parent process, and initial access vector.
+- Whether credentials were stolen or replayed on other hosts.
+- Whether file shares, object storage, or backups suffered unauthorized modification.
+- Whether real exfiltration occurred or only connection attempts.
+- Whether lateral movement occurred prior to isolation.
+- Whether sibling endpoints with the same IOC/process/identity need triage.
+- Exit criteria for credential revocation, hardening, and machine recovery.
 
-**Bài học:** hành động cô lập khẩn cấp có thể đúng ngay cả khi chưa thu được toàn bộ RAM, miễn là quyết định được ghi và evidence từ nhiều nguồn độc lập được giữ có kiểm soát.
+**Lesson:** Urgent isolation can be right even before full RAM capture, provided decisions are documented and independent off-host evidence is preserved cleanly.
 
-## 22. Case study 2 — VM sản xuất nghi exfiltration nhưng mất kết nối EDR
+## 22. Case study 2 — Production VM suspected of exfiltration with disconnected EDR
 
-### 22.1. Bối cảnh giả định
+### 22.1. Hypothetical scenario
 
-Một VM production chạy dịch vụ quan trọng có outbound flows bất thường tới một external destination. EDR agent không phản hồi, nên nút isolation trong console chuyển sang **pending**. VM có hai network interfaces: một NIC cho ứng dụng và một NIC cho management. Dịch vụ có HA nhưng không thể tắt máy ngay mà không đánh giá failover.
+A critical production VM emits anomalous outbound flows to an external destination. Its EDR agent is unresponsive, leaving console isolation stuck in **pending**. The VM has two NICs: an application NIC and a management NIC. The service runs HA, yet cannot simply be shut down without assessing failover.
 
-Tình trạng:
+Status:
 
 ~~~text
 VM instance ID: vm-prod-lab-07
@@ -1026,19 +1026,19 @@ Disk volumes: encrypted, cloud snapshots supported
 Application replicas: HA status pending validation
 ~~~
 
-### 22.2. Lựa chọn containment
+### 22.2. Containment options
 
-Thay vì tiếp tục nhấn EDR isolation và coi đã thành công, incident commander phối hợp platform/cloud owner:
+Instead of repeatedly clicking EDR isolate and assuming it worked, the incident commander coordinates with platform/cloud owners:
 
-1. Xác định instance/NIC IDs, network routes, identity và service dependency.
-2. Preservation cloud control plane events, VPC flow logs, firewall/NAT session logs và API/app logs.
-3. Đánh giá chặn **targeted egress** trước để ngăn suspected exfiltration, có theo dõi đường khác.
-4. Nếu cần mạnh hơn, dùng **per-NIC/cloud security group/NSG containment** với tất cả NICs trong phạm vi, xét stateful sessions/IPv6.
-5. Xác nhận HA/health và giữ management/OOB path theo policy hoặc chuẩn bị console response.
-6. Cân nhắc snapshot/disk evidence **trước terminate/reimage**; memory acquisition chỉ khi platform/forensic team hỗ trợ.
-7. Kiểm tra external flows thực sự dừng ở firewall/cloud network PEP.
+1. Verify instance/NIC IDs, network routes, identity, and service dependencies.
+2. Preserve cloud control-plane events, VPC flow logs, firewall/NAT session logs, and API/app logs.
+3. Evaluate blocking **targeted egress** first to halt suspected exfiltration while watching alternate paths.
+4. If stronger controls are needed, enforce **per-NIC/cloud security group/NSG containment** across all attached NICs, checking stateful sessions and IPv6.
+5. Verify HA/health and keep management/OOB paths per policy or ready console access.
+6. Take snapshot/disk evidence **before terminate/reimage**; pursue memory capture only if platform/forensics support it.
+7. Verify external flows actually stopped at the firewall/cloud network PEP.
 
-### 22.3. Tại sao chặn một NIC có thể chưa đủ?
+### 22.3. Why blocking one NIC may fall short
 
 ~~~mermaid
 flowchart LR
@@ -1050,119 +1050,119 @@ flowchart LR
     MGMT -. "Possible alternate egress if misconfigured" .-> EX
 ~~~
 
-Nếu chỉ chặn application NIC mà management NIC có route ra ngoài hoặc proxy tunnel, exfiltration có thể tiếp tục. Nếu chặn **mọi NIC ngay** có thể cắt khả năng lấy evidence/health checks hoặc làm service down. Cần dựa vào **actual routing, network policies và mục tiêu containment**, không suy từ tên NIC.
+Blocking only the application NIC while the management NIC has an outbound route or proxy tunnel allows exfiltration to continue. Blocking **all NICs blindly** can sever evidence pulls, health checks, or the live service. Base decisions on **actual routing, network policies, and containment goals**, never NIC names alone.
 
-### 22.4. Evidence và timeline bắt buộc
+### 22.4. Mandatory evidence and timeline
 
-| Loại chứng cứ | Nội dung cần ghi |
+| Evidence type | Required details |
 |---|---|
-| Cloud instance/NIC metadata | Resource IDs, regions, addresses, subnet, security groups trước/sau |
-| Control-plane audit | Ai sửa NIC/SG/routes, API request ID, UTC timestamp |
-| Flow/network | Pre/post NAT addresses, bytes, destination, action, sampling |
+| Cloud instance/NIC metadata | Resource IDs, regions, addresses, subnets, security groups before/after |
+| Control-plane audit | Who modified NICs/SGs/routes, API request IDs, UTC timestamps |
+| Flow/network | Pre/post-NAT addresses, bytes, destinations, actions, sampling |
 | EDR | Agent last seen, isolation command pending, error reason |
 | Application | Service logs, health, dependency errors, transaction impact |
 | Storage | Snapshot IDs, volume maps, consistency, KMS/encryption context |
-| Recovery | HA failover status, rollback decision, release controls |
+| Recovery | HA failover state, rollback decision, release controls |
 
-### 22.5. Phép thử mục tiêu
+### 22.5. Targeted test summary
 
 ~~~text
 Egress to observed destination          : DENY
 Egress via alternative NIC or IPv6     : DENY outside approved exceptions
 Healthy replica serves eligible users : ALLOW
 Cloud control-plane audit             : PRESERVED
-EDR isolation status                  : PENDING/UNKNOWN (không tự PASS)
+EDR isolation status                  : PENDING/UNKNOWN (not PASS)
 Disk snapshot evidence                 : CAPTURED/VERIFIED if approved
 Rollback path and authorization        : DOCUMENTED
 ~~~
 
-### 22.6. Bài học
+### 22.6. Lesson learned
 
-**Khi EDR offline, điểm thực thi ở network/cloud có thể trở thành công cụ containment chính**. Nhưng phải gắn đúng VM/NIC identity, xét nhiều đường đi và giữ cloud metadata/snapshots. Trạng thái lệnh trên console **không thay thế verification of effective isolation**.
+**When EDR is offline, network/cloud enforcement becomes the primary containment lever.** Still bind to exact VM/NIC identities, cover all paths, and preserve cloud metadata/snapshots. Console command status **never substitutes for verifying effective isolation**.
 
-## 23. Tái mở mạng: “release isolation” là một quyết định bảo mật mới
+## 23. Reconnecting to the network: "releasing isolation" is a new security decision
 
-Gỡ containment trước khi hoàn tất eradication có thể trả quyền kết nối cho attacker hoặc malware vẫn còn. Các điều kiện khôi phục phải riêng với điều kiện cô lập:
+Lifting containment before finishing eradication hands network access right back to live attackers or persistence. Release criteria must stand separately from isolation criteria:
 
-1. **Incident lead xác nhận** phạm vi đã được xác định đủ và rủi ro chấp nhận được.
-2. Evidence cần thiết đã được thu/niêm phong hoặc ghi rõ lý do không thể thu.
-3. Credential/token/key compromise đã được đánh giá và xử lý theo quyền.
-4. Nếu cần, endpoint đã **rebuild từ nguồn đáng tin** thay vì chỉ xóa một file.
-5. OS/EDR/patch/security configuration và agent health đạt baseline.
-6. NetworkPolicy, firewall/EDR rules mới không tạo **đường bypass**.
-7. Business owner duyệt cửa sổ đưa dịch vụ trở lại, có canary và rollback.
-8. SOC giám sát hành vi mới; không xóa evidence hoặc đóng incident ngay khi ping thành công.
+1. **Incident lead confirms** scope is sufficiently understood and residual risk is acceptable.
+2. Required evidence has been collected/sealed, or gaps are formally documented.
+3. Credential/token/key exposure has been assessed and remediated per authority.
+4. Where warranted, the endpoint was **rebuilt from a trusted source** rather than merely deleting one file.
+5. OS/EDR/patching/security configs and agent health meet baseline.
+6. NetworkPolicy and firewall/EDR rules introduce **no bypass paths**.
+7. Business owner approves the return-to-service window with canary and rollback.
+8. SOC monitors new behavior; never delete evidence or close the incident just because ping works.
 
-### 23.1. Cần test điều gì khi thả endpoint?
+### 23.1. What to test when releasing an endpoint
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expected |
 |---|---|
-| Chứng nhận identity/hostname/asset mapping | Tài sản khôi phục đúng, không nhầm clone/IP |
-| EDR health và telemetry | Đầy đủ, policy cập nhật, logs đến SIEM |
-| Authorized application flow | Đạt chức năng, TLS/identity và SLO |
-| Unauthorized lateral flow | Vẫn DENY theo network policy bình thường |
-| Egress to previously observed IOC | Vẫn bị policy bảo vệ nếu còn liên quan |
-| Privileged login/MFA | Chỉ roles/identities hợp lệ |
-| Post-release monitoring window | Không thấy dấu hiệu persistence mới trong thời gian giám sát |
+| Identity/hostname/asset mapping attestation | Restored asset matches exact target, not a stale clone/IP |
+| EDR health and telemetry | Healthy, up-to-date policy, logs flowing to SIEM |
+| Authorized application flows | Functional, valid TLS/identity, within SLO |
+| Unauthorized lateral flows | Remain DENIED per normal network policy |
+| Egress to previously observed IOCs | Still blocked by policy if relevant |
+| Privileged logins/MFA | Authorized roles/identities only |
+| Post-release monitoring window | Zero signs of fresh persistence during observation window |
 
-**Không nới lỏng firewall hoặc tắt EDR mặc định để “chắc chắn host hoạt động”.** Nếu có exception tạm thời, phải có owner, TTL, reason và kiểm soát bù trừ.
+**Never loosen firewalls or disable EDR by default just to "make sure the host works."** Any temporary exception requires an owner, TTL, rationale, and compensating controls.
 
-## 24. Ma trận 40 trường hợp kiểm thử containment và evidence preservation
+## 24. 40-case containment and evidence preservation test matrix
 
-Ma trận dưới đây là **bộ tiêu chí kiểm thử đề xuất cho lab/diễn tập được phê duyệt**, không phải kết quả đã chạy. Các kiểm thử active chỉ được thực hiện với tài sản kiểm thử thuộc quyền quản lý; với sản xuất có thể thay bằng **read-only config audit, logs và simulation** để không gây ngắt dịch vụ.
+The matrix below lists **proposed validation criteria for approved labs/exercises**, not executed test results. Active tests apply strictly to controlled test assets; in production, substitute **read-only config audits, log reviews, and simulations** to avoid service disruption.
 
-| Test ID | Mục tiêu | Phương pháp có kiểm soát | PASS khi |
+| Test ID | Objective | Controlled method | PASS when |
 |---|---|---|---|
-| **IDN-01** | Đúng endpoint identity | So EDR agent ID, CMDB, VM/Pod UID, hostname | Identity trùng và có UTC reference |
-| **IDN-02** | IP cũ không chỉ nhầm endpoint | So DHCP lease/NAT/VPN tại thời điểm alert | Không isolate asset mới nhận IP |
-| **IDN-03** | Xác định multi-NIC/IPv6 | Inventory NICs/routes/wired/Wi-Fi | Tất cả đường cần kiểm soát đã có owner |
-| **IDN-04** | Phân loại impact/safety đúng | Review criticality, OT/production dependencies | Có risk owner/approval theo policy |
-| **DEC-01** | Hành động khẩn cấp được phê duyệt | Review incident decision and escalation | Decision maker, reason, time documented |
-| **DEC-02** | Thu volatile trước isolate khi an toàn | Simulate low-risk lab incident | Quick capture có hạn thời gian và log tác động |
-| **DEC-03** | Cô lập trước capture khi exfil đang diễn ra | Tabletop/lab giả lập high-impact | Không để kéo dài hại chỉ vì full memory dump |
-| **DEC-04** | Không tắt nguồn mặc định | Review playbook for live host | Reboot/shutdown chỉ theo risk decision |
-| **DEC-05** | Không cô lập quá phạm vi | Impact analysis source/dest match | Không làm mất traffic của asset khác ngoài policy |
-| **ISO-01** | Lệnh EDR thực sự áp | So send/ack/EDR status và flow logs | Không chỉ dựa queued/sent status |
-| **ISO-02** | Egress Internet bị chặn | Controlled request từ isolated lab asset | DENY ở intended PEP |
-| **ISO-03** | Lateral SMB/RDP bị chặn | Controlled lab flow tới peer | DENY, peer vẫn healthy |
-| **ISO-04** | Inbound session bị chặn | Approved source test tới lab host | DENY ngoài exception |
-| **ISO-05** | EDR management exception đúng | Agent heartbeat/control test nếu hỗ trợ | Only approved management connectivity còn hoạt động |
-| **ISO-06** | IPv6 không bypass | IPv4/IPv6 route and policy verification | Deny intent nhất quán |
-| **ISO-07** | Wi-Fi/VPN/cellular không bypass | Inventory và controlled alternate-path test | Không tồn tại đường tiếp tục exfil |
-| **ISO-08** | Existing stateful sessions bị xử lý | Review firewall sessions/flows after action | Không tiếp tục flow ngoài ý định |
-| **ISO-09** | NAC/port mapping chính xác | Switch auth session + port/device association | Không cô lập nhầm AP/phone/other device |
-| **ISO-10** | Positive control của nguồn khác vẫn OK | Approved healthy client→same service | Không đánh nhầm outage thành deny PASS |
-| **EVD-01** | Central logs được giữ | Export/snapshot retention metadata | EDR/DNS/firewall/IAM logs không mất |
-| **EVD-02** | Volatile acquisition được cân nhắc | Review memory/process/socket plan | Decision/time/tool/limits recorded |
-| **EVD-03** | Bản gốc và working copy tách biệt | Review evidence repository permissions | Master sealed, working copy tracked |
-| **EVD-04** | SHA-256 và size chính xác | Hash authorized copy pre/post transfer | Bytes/hash khớp và ghi evidence ID |
-| **EVD-05** | Chain of custody đầy đủ | Diễn tập handoff giữa responders | Có sender, receiver, UTC time, purpose |
-| **EVD-06** | Timeline biết clock skew | Correlate UTC host/EDR/cloud events | Original time và offset giữ lại |
-| **EVD-07** | Thu thập không tiết lộ secrets | Review capture scope/storage ACL | Không phát tán token/PCAP/RAM công khai |
-| **EVD-08** | Không cleanup trước preservation | Review incident workflow và commands | Không delete logs/erase/reimage trước decision |
-| **CLOUD-01** | Cloud VM gắn đúng NIC | Instance/NIC IDs, region, SG mapping | Chặn đúng VM, không nhầm IP tái sử dụng |
-| **CLOUD-02** | Multi-NIC cloud isolation hiệu quả | Per-NIC flows và route verification | Không còn egress qua NIC phụ |
-| **CLOUD-03** | Snapshot đầy đủ metadata | Snapshot volume maps/consistency record | IDs, time, encryption và scope rõ |
-| **CLOUD-04** | Pod metadata được bảo toàn | Pod UID/image digest/runtime logs inventory | Chưa mất evidence do auto-recreation |
-| **CLOUD-05** | NetworkPolicy enforce thực | CNI logs và test Pod approved/unapproved | Deny đúng policy, không bị allow khác phủ |
-| **REC-01** | Rollback path an toàn | Tabletop/lab revert containment | Có người phê duyệt và đường OOB |
-| **REC-02** | Eradication trước release | Review security posture/credentials | Không mở lại host còn persistence |
-| **REC-03** | Released endpoint vẫn least privilege | Allowed and denied regression flows | Business flows OK, lateral policy DENY |
-| **REC-04** | DR/replacement không thất lạc chứng cứ | Restore/rebuild tabletop | Evidence preserved và asset mapping rõ |
-| **OBS-01** | No-data không tự PASS | Simulate EDR agent offline | Pending/unknown và escalation phù hợp |
-| **OBS-02** | Deny/allow telemetry đến đúng nơi | Correlate PEP/flow timestamps | Thấy hiệu lực tại đúng boundary |
-| **OBS-03** | Case report tách fact/inference | Independent evidence review | Kết luận có nguồn và confidence |
-| **OBS-04** | Phiên ứng phó được audit | Identity, commands, time, changes review | Người thao tác và actions truy vết |
+| **IDN-01** | Right endpoint identity | Cross-check EDR agent ID, CMDB, VM/Pod UID, hostname | Identities match with UTC reference |
+| **IDN-02** | Stale IP does not mis-target | Check DHCP lease/NAT/VPN at alert time | Asset newly assigned that IP is not isolated |
+| **IDN-03** | Multi-NIC/IPv6 identified | Inventory NICs/routes/wired/Wi-Fi | Every controlled path has an owner |
+| **IDN-04** | Impact/safety properly classified | Review criticality, OT/production dependencies | Risk owner/approval documented per policy |
+| **DEC-01** | Emergency action approved | Review incident decision and escalation | Decision maker, rationale, time recorded |
+| **DEC-02** | Capture volatile before isolate when safe | Simulate low-risk lab incident | Bounded quick capture with logged footprint |
+| **DEC-03** | Isolate before capture during active exfil | Tabletop/lab high-impact simulation | Harm not prolonged just for full memory dump |
+| **DEC-04** | No default power-off | Review live-host playbook | Reboot/shutdown driven by risk decision only |
+| **DEC-05** | Scope not overly broad | Source/dest impact analysis | Unrelated assets stay connected per policy |
+| **ISO-01** | EDR command actually enforced | Compare send/ack/EDR status with flow logs | Not relying solely on queued/sent status |
+| **ISO-02** | Internet egress blocked | Controlled request from isolated lab asset | DENIED at intended PEP |
+| **ISO-03** | Lateral SMB/RDP blocked | Controlled lab flow to peer | DENIED while peer stays healthy |
+| **ISO-04** | Inbound session blocked | Approved source probes lab host | DENIED outside exceptions |
+| **ISO-05** | EDR management exception accurate | Test agent heartbeat/control if supported | Only approved management channel works |
+| **ISO-06** | IPv6 does not bypass | IPv4/IPv6 route and policy verification | Consistent deny intent across both |
+| **ISO-07** | Wi-Fi/VPN/cellular does not bypass | Inventory and controlled alternate-path test | No continuing exfil path exists |
+| **ISO-08** | Existing stateful sessions handled | Inspect firewall sessions/flows post-action | Unintended active flows do not persist |
+| **ISO-09** | NAC/port mapping accurate | Switch auth session + port/device binding | No accidental isolation of AP/phone/sibling devices |
+| **ISO-10** | Positive control from other source works | Approved healthy client → same service | Outage never mistaken for deny PASS |
+| **EVD-01** | Central logs preserved | Export/snapshot retention metadata | EDR/DNS/firewall/IAM logs retained |
+| **EVD-02** | Volatile acquisition weighed | Review memory/process/socket plan | Decision/time/tool/limits logged |
+| **EVD-03** | Master and working copies separated | Inspect evidence repository permissions | Master sealed, working copy tracked |
+| **EVD-04** | Accurate SHA-256 and byte size | Hash authorized copy pre/post-transfer | Bytes/hashes match and evidence ID recorded |
+| **EVD-05** | Complete chain of custody | Drill handoff between responders | Sender, receiver, UTC time, purpose logged |
+| **EVD-06** | Timeline accounts for clock skew | Correlate UTC host/EDR/cloud events | Original times and offsets retained |
+| **EVD-07** | Collection does not leak secrets | Audit capture scope/storage ACLs | No raw tokens/PCAP/RAM posted publicly |
+| **EVD-08** | No cleanup before preservation | Review workflow and commands | No log wipes/erases/reimages pre-decision |
+| **CLOUD-01** | Cloud VM binds right NIC | Instance/NIC IDs, region, SG mapping | Right VM blocked; no reused-IP mistake |
+| **CLOUD-02** | Multi-NIC cloud isolation effective | Per-NIC flows and route checks | Zero egress via secondary NIC |
+| **CLOUD-03** | Snapshot metadata complete | Volume maps/consistency record | IDs, times, encryption, and scope clear |
+| **CLOUD-04** | Pod metadata preserved | Pod UID/image digest/runtime logs inventory | Evidence not lost to auto-recreation |
+| **CLOUD-05** | NetworkPolicy actually enforced | CNI logs and approved/unapproved Pod tests | Denied per policy without allow override |
+| **REC-01** | Safe rollback path | Tabletop/lab containment reversion | Approver and OOB path documented |
+| **REC-02** | Eradication precedes release | Review security posture/credentials | Host with persistence never reopened |
+| **REC-03** | Released endpoint stays least privilege | Allowed and denied regression flows | Business flows pass; lateral policy DENYs |
+| **REC-04** | DR/replacement keeps evidence | Restore/rebuild tabletop | Evidence intact and asset mapping clear |
+| **OBS-01** | No-data never auto-PASSes | Simulate offline EDR agent | Marked pending/unknown and escalated |
+| **OBS-02** | Deny/allow telemetry arrives properly | Correlate PEP/flow timestamps | Enforcement visible at exact boundary |
+| **OBS-03** | Case report separates fact/inference | Independent evidence review | Claims cite sources and confidence |
+| **OBS-04** | Response session audited | Review identity, commands, times, changes | Operators and actions traceable |
 
 ### 24.1. PASS, FAIL, INCONCLUSIVE
 
-- **PASS:** evidence chứng minh đúng asset, đúng policy boundary, hành động có phê duyệt và kết quả thực; các nguồn chứng cứ chủ yếu được bảo toàn/có lý do nếu không thể thu.
-- **FAIL:** isolated host vẫn có đường exfil/lateral ngoài policy; cô lập nhầm asset; hash mismatch không giải thích được; mất evidence bởi cleanup trái quy trình; hoặc bảo mật/mở lại mạng ngoài authorization.
-- **INCONCLUSIVE:** không đủ log, host down từ trước, EDR chỉ báo queued, test không tới đúng PEP, chưa biết NAT/host identity hoặc chưa có positive control.
+- **PASS:** evidence proves exact asset, exact policy boundary, authorized action, and real enforcement; key evidence sources are preserved or absences justified.
+- **FAIL:** isolated host retains off-policy exfil/lateral paths; wrong asset isolated; unexplained hash mismatch; evidence lost to premature cleanup; or network reopened without authorization.
+- **INCONCLUSIVE:** insufficient logs, host already down, EDR stuck queued, test missed the PEP, NAT/host identity unknown, or missing positive control.
 
-**Timeout không chứng minh containment hiệu quả** nếu endpoint ban đầu đã tắt. **EDR status “isolated” cũng chưa đủ** nếu Wi-Fi/cellular/IPv6 hoặc cloud NIC khác vẫn có đường đi.
+**A timeout does not prove effective containment** if the endpoint was already powered off. **EDR status "isolated" is also insufficient** if Wi-Fi, cellular, IPv6, or another cloud NIC remains open.
 
-### 24.2. Mẫu bằng chứng kiểm thử
+### 24.2. Sample test evidence record
 
 ~~~yaml
 test_id: ISO-02
@@ -1192,91 +1192,91 @@ evidence_required:
 result: pending-execution
 ~~~
 
-**Không điền PASS trước khi chạy phép thử đúng điều kiện.** Không lưu raw credentials/PII/packet payload ngoài scope trong record kiểm thử.
+**Never pre-fill PASS before running the test under valid conditions.** Keep raw credentials, PII, and out-of-scope packet payloads out of test records.
 
-## 25. Troubleshooting: khi containment làm mất đường thu hoặc chưa đủ chặn
+## 25. Troubleshooting: when containment blinds collection or leaks traffic
 
-| Dấu hiệu | Giả thuyết | Cách xác minh an toàn |
+| Symptom | Hypothesis | Safe verification method |
 |---|---|---|
-| EDR “isolate sent” nhưng host còn traffic | Agent offline, command pending, driver/policy lỗi | Agent acknowledgement, network PEP logs |
-| EDR UI “isolated” nhưng vẫn có external flows | Secondary NIC, proxy/VPN, IPv6, agent bypass | Multi-path inventory, independent firewall logs |
-| Cắt network nhưng EDR không còn truy cập | Sản phẩm không giữ management exception hoặc DNS/proxy bị chặn | Vendor behavior, OOB/physical path |
-| NAC quarantine không áp lên host | Sai MAC, 802.1X session, switch port, SSID | NAC logs, switch auth session, DHCP leases |
-| Disable port ảnh hưởng nhiều máy | Downstream AP/hub/phone/PoE | Physical topology và access switch inventory |
-| Firewall block không chặn established TCP | Stateful session semantics hoặc rule chưa áp existing flows | Session table, device config, flow timeline |
-| IP deny chặn máy khác sau một giờ | DHCP IP reassignment hoặc NAT | Lease time/asset mapping và rule selector |
-| Cloud SG block nhưng vẫn egress | NIC khác, IPv6, VPC route, NAT, SG/NSG semantics | Instance/NIC inventory, flow logs |
-| VM snapshot có nhưng RAM không còn | Disk snapshot không thu volatile memory | Method/consistency, original power-state record |
-| Pod bị delete trước khi thu | Ephemeral layer/runtime data bị GC | Orchestrator audit, external logs, backup sources |
-| PCAP thiếu traffic đáng ngờ | Capture sai interface, sau firewall, sampling/loss | Topology, tap placement, sensor clock/counters |
-| DNS logs không match host | Shared resolver, cache, DoH, NAT | Client config và timestamp correlation |
-| Hash khác sau transfer | File chưa ổn định, copy lỗi, wrong file/version | Reconcile file size, source/copy and collection logs |
-| Time line đảo sự kiện | Clock skew, time zone, delayed ingest | Original/normalized timestamps và uncertainty |
-| Windows command không trả PID/Path | Quyền thiếu, process exit, protected process | EDR events, access logs, tool error details |
-| Linux logs vắng | Journald retention, audit disabled, attacker tamper | Central SIEM, network/control-plane logs |
-| Memory acquisition làm host quá tải | RAM size, memory pressure, output destination | Forensic owner, impact/risk, alternate plan |
-| File copy chứa secret tới shared drive | Evidence repository không đáp ứng privacy | Restricted storage, incident privacy owner |
-| Chặn exfil làm business service mất sẵn sàng | Shared destination/allowlist quá rộng | Asset impact, policy diff, canary, escalation |
-| Host released lại phát C2 signals | Persistence, stolen credentials, incomplete rebuild | Re-isolate, reassess incident scope, revocation |
-| Không xác định ai thao tác isolation | Shared admin account, thiếu PAM/console audit | Control-plane audit, identity lifecycle |
+| EDR shows "isolate sent" yet traffic continues | Agent offline, command pending, driver/policy fault | Agent acknowledgement, network PEP logs |
+| EDR UI shows "isolated" yet external flows persist | Secondary NIC, proxy/VPN, IPv6, agent bypass | Multi-path inventory, independent firewall logs |
+| Network cut breaks EDR access | Product lacks management exception or DNS/proxy blocked | Vendor docs, OOB/physical path |
+| NAC quarantine fails to apply | Wrong MAC, 802.1X session, switch port, SSID | NAC logs, switch auth sessions, DHCP leases |
+| Port disable drops multiple machines | Downstream AP/hub/phone/PoE | Physical topology and access-switch inventory |
+| Firewall block misses established TCP | Stateful session semantics or pre-existing flow exemption | Session table, device config, flow timeline |
+| IP deny hits wrong machine an hour later | DHCP IP reassignment or NAT | Lease time/asset mapping and rule selector |
+| Cloud SG blocks yet egress continues | Other NIC, IPv6, VPC route, NAT, SG/NSG semantics | Instance/NIC inventory, flow logs |
+| VM snapshot taken yet RAM missing | Disk snapshot excludes volatile memory | Method/consistency, original power-state log |
+| Pod deleted prior to collection | Ephemeral layer/runtime data garbage-collected | Orchestrator audits, external logs, backups |
+| PCAP misses suspect traffic | Wrong interface, post-firewall placement, sampling/loss | Topology, tap placement, sensor clock/counters |
+| DNS logs mismatch host | Shared resolver, cache, DoH, NAT | Client config and timestamp correlation |
+| Hash differs post-transfer | File still writing, copy fault, wrong file/version | Reconcile file size, source/copy, collection logs |
+| Timeline events inverted | Clock skew, timezone, delayed ingest | Original/normalized timestamps and uncertainty |
+| Windows command omits PID/Path | Missing privileges, exited process, protected process | EDR events, access logs, tool error details |
+| Linux logs missing | Journald retention, audit off, attacker tampering | Central SIEM, network/control-plane logs |
+| Memory capture overloads host | RAM size, memory pressure, output target | Forensic owner, impact/risk, alternate plan |
+| Evidence copy with secrets hits shared drive | Vault fails privacy requirements | Restricted storage, incident privacy owner |
+| Blocking exfil takes down business service | Shared destination / overly broad allowlist | Asset impact, policy diff, canary, escalation |
+| Released host resumes C2 signals | Persistence, stolen credentials, incomplete rebuild | Re-isolate, reassess scope, revoke credentials |
+| Unclear who triggered isolation | Shared admin account, missing PAM/console audit | Control-plane audits, identity lifecycle |
 
-### 25.1. Thứ tự chẩn đoán một hành động cô lập
+### 25.1. Diagnostic sequence for an isolation action
 
-1. Xác định **incident ID, asset identity và business impact**.
-2. Tìm **điểm thực thi**: EDR agent, switch/NAC, firewall, cloud NIC hay CNI.
-3. So **command requested, accepted, applied** theo UTC.
-4. Kiểm tra đường mạng thực: ingress/egress, IPv4/IPv6, wired/Wi-Fi/VPN, established sessions.
-5. Chạy **positive control** trên tài nguyên khỏe và **negative flow** từ endpoint lab theo quyền.
-6. Đối chiếu EDR, firewall/NAC/cloud logs, không chỉ một UI.
-7. Nếu mất kênh thu evidence, đánh giá **OOB/physical response**, không tự mở tất cả egress.
-8. Kiểm tra chain of custody, volatile evidence decisions và dữ liệu mất/thiếu.
-9. Chỉ sửa containment theo approval; ghi policy diff/action IDs.
-10. Kiểm tra lại hiệu lực sau thay đổi, kèm impact lên người dùng và khả năng recovery.
+1. Verify **incident ID, asset identity, and business impact**.
+2. Locate the **enforcement point**: EDR agent, switch/NAC, firewall, cloud NIC, or CNI.
+3. Compare **command requested, accepted, and applied** in UTC.
+4. Inspect actual network paths: ingress/egress, IPv4/IPv6, wired/Wi-Fi/VPN, established sessions.
+5. Run a **positive control** on a healthy resource and an authorized **negative flow** from a lab endpoint.
+6. Cross-check EDR and firewall/NAC/cloud logs—never one UI alone.
+7. If evidence channels dropped, evaluate **OOB/physical response** instead of opening all egress.
+8. Check chain of custody, volatile evidence decisions, and missing/lost data.
+9. Modify containment only upon approval; log policy diffs and action IDs.
+10. Re-verify enforcement post-change alongside user impact and recovery readiness.
 
-### 25.2. Những kết luận cần tránh
+### 25.2. Conclusions to avoid
 
-> “Ping không được, vậy đã cô lập hoàn toàn.”
+> "Ping failed, so the host is completely isolated."
 
-ICMP có thể bị chặn sẵn; TCP/443 hoặc IPv6 vẫn có đường.
+ICMP may already be blocked; TCP/443 or IPv6 paths can remain open.
 
-> “EDR bảo isolated, nên không cần firewall logs.”
+> "EDR says isolated, so we don't need firewall logs."
 
-Agent có thể lỗi hoặc không bao phủ NIC/OS paths. Cần independent validation.
+Agents can fail or miss alternate NIC/OS paths. Independent validation is required.
 
-> “Có SHA-256 rồi, chứng cứ chắc chắn là thật.”
+> "We have a SHA-256 hash, so the evidence is guaranteed authentic."
 
-Hash chỉ xác minh bytes của bản đã hash, không chứng minh nguồn gốc và trạng thái trước thu.
+A hash verifies only the bytes of the hashed copy, not provenance or pre-collection state.
 
-> “Tắt máy là cách giữ bằng chứng tốt nhất.”
+> "Powering off is the best way to preserve evidence."
 
-Power-off làm mất RAM/sessions và có thể khiến dữ liệu mã hóa không mở được; lựa chọn phụ thuộc risk.
+Power-off wipes RAM/sessions and can lock encrypted drives; weigh risk first.
 
-> “Đã xóa mã độc, có thể đóng incident và mở mạng.”
+> "Malware deleted, so we can close the incident and restore networking."
 
-Credential theft, persistence, lateral movement và data access cần được điều tra/khắc phục trước release.
+Credential theft, persistence, lateral movement, and data access must be resolved before release.
 
-## 26. Runbook cô lập endpoint có bảo toàn chứng cứ
+## 26. Runbook: isolating endpoints while preserving evidence
 
-Runbook dưới đây trình bày **quy trình ra quyết định và bàn giao**; các lệnh cấu hình cụ thể để cô lập phải theo **EDR/NAC/firewall/cloud/OT product và phê duyệt** của tổ chức. Không có một lệnh chung an toàn cho mọi môi trường.
+This runbook lays out **decision and handoff steps**; exact isolation commands depend on your **EDR/NAC/firewall/cloud/OT products and approvals**. No single command is safe everywhere.
 
-### Bước 0 — Xác nhận thẩm quyền và an toàn
+### Step 0 — Verify authority and safety
 
-- Có incident/case ID, người chỉ huy sự cố hoặc delegated responder.
-- Đánh giá nhanh nguy cơ **mã hóa, exfiltration, safety, production impact**.
-- Xác nhận tài sản không thuộc hệ OT/medical/critical safety cần phương án riêng.
-- Chọn người chịu trách nhiệm **containment**, **forensic acquisition**, **network/cloud**, **asset owner**, **legal/privacy** khi cần.
-- Đặt **mục tiêu containment có thể kiểm thử**: chặn những luồng nào, giữ kênh gì, trong bao lâu?
+- Incident/case ID, incident commander, or delegated responder established.
+- Rapid risk check for **encryption, exfiltration, safety, and production impact**.
+- Confirm asset is not an OT/medical/safety-critical system requiring specialized procedures.
+- Assign owners for **containment**, **forensic acquisition**, **network/cloud**, **asset ownership**, and **legal/privacy** as needed.
+- Define **testable containment objectives**: which flows to block, which channels to retain, and for how long.
 
-Trong sự cố khẩn cấp, có thể containment trước khi hoàn thành tất cả biểu mẫu theo emergency authorization; **phải ghi quyết định hậu kiểm** và tránh hành động ngoài thẩm quyền.
+In emergencies, containment may precede completing every form per emergency authorization; **document post-action approvals** and stay within authority.
 
-### Bước 1 — Xác định đúng endpoint
+### Step 1 — Identify the exact endpoint
 
 ~~~text
 Incident ID:
 Asset ID:
 EDR agent ID:
 Hostname / OS:
-VM, cloud, node, Pod UID nếu áp dụng:
+VM, cloud, node, Pod UID if applicable:
 User/session:
 Network addresses + timestamp:
 DHCP/NAC/switch port mapping:
@@ -1284,85 +1284,85 @@ Management path / OOB:
 Owner / criticality:
 ~~~
 
-**Không isolate chỉ từ IP đơn lẻ** khi có DHCP/NAT/containers. Kiểm tra các nguồn định danh khác nhau và ghi mức độ chắc chắn.
+**Never isolate from a standalone IP** when DHCP/NAT/containers apply. Verify multiple identity sources and record confidence.
 
-### Bước 2 — Thu và giữ chứng cứ bên ngoài trước hoặc đồng thời
+### Step 2 — Collect and preserve external evidence before or in parallel
 
-1. Ghi/giữ **alert, process tree, EDR detection record và agent ID**.
-2. Preservation **DNS, proxy, firewall, VPN/IdP, cloud audit, CNI, SIEM** với time range hợp lệ.
-3. Đánh giá retention, sampling, clock skew và những nguồn sẽ mất khi cô lập.
-4. Tạo restricted evidence workspace với chain of custody và access policy.
-5. Ghi người thao tác, công cụ/version, query/filter và thời điểm export.
+1. Capture/preserve **alerts, process trees, EDR detection records, and agent IDs**.
+2. Preserve **DNS, proxy, firewall, VPN/IdP, cloud audit, CNI, and SIEM** logs across valid time windows.
+3. Assess retention, sampling, clock skew, and sources that isolation will silence.
+4. Initialize a restricted evidence workspace with chain of custody and access controls.
+5. Record operator, tool/version, queries/filters, and export timestamps.
 
-Nếu exfiltration/ransomware đang diễn ra, bước này có thể **chạy song song** với containment chứ không chờ export hoàn tất.
+During active exfiltration/ransomware, run this **in parallel** with containment rather than waiting for exports to finish.
 
-### Bước 3 — Quyết định thu volatile trước hay sau isolation
+### Step 3 — Decide whether to capture volatile state before or after isolation
 
 ~~~mermaid
 flowchart TD
     START["Suspected endpoint + incident triage"] --> H{"Ongoing high-impact harm?"}
-    H -- "Có" --> ISO["Contain promptly at effective PEP"]
-    H -- "Không / kiểm soát được" --> V{"Volatile collection safe, fast, authorized?"}
-    V -- "Có" --> CAP["Capture prioritized volatile state"]
-    V -- "Không" --> ISO
+    H -- "Yes" --> ISO["Contain promptly at effective PEP"]
+    H -- "No / controllable" --> V{"Volatile collection safe, fast, authorized?"}
+    V -- "Yes" --> CAP["Capture prioritized volatile state"]
+    V -- "No" --> ISO
     CAP --> ISO
     ISO --> VERIFY{"Containment independently verified?"}
-    VERIFY -- "Không" --> ALT["Escalate to alternate network/OOB PEP"]
+    VERIFY -- "No" --> ALT["Escalate to alternate network/OOB PEP"]
     ALT --> VERIFY
-    VERIFY -- "Có" --> EVID["Preserve memory/disk/logs as feasible"]
+    VERIFY -- "Yes" --> EVID["Preserve memory/disk/logs as feasible"]
     EVID --> CASE["Evidence seal + timeline + IR analysis"]
 ~~~
 
-Điều kiện “có thể thu” bao gồm **người có chuyên môn, công cụ phù hợp, quyền hợp pháp, time budget và rủi ro chấp nhận được**. Full RAM capture trên máy nhiều trăm GiB có thể không thích hợp trước containment.
+"Feasible" encompasses **qualified personnel, suitable tools, legal authority, time budget, and acceptable risk**. Capturing hundreds of GiB of RAM may be inappropriate prior to containment.
 
-### Bước 4 — Thực hiện containment đúng scope
+### Step 4 — Execute scoped containment
 
-| Môi trường | Phương án điển hình | Cần kiểm tra trước khi áp |
+| Environment | Typical option | Pre-checks before applying |
 |---|---|---|
-| Managed workstation | EDR network isolation | Agent identity/health, quản lý ngoại lệ |
-| Wired/Wi-Fi unmanaged | NAC dynamic ACL/quarantine, switch/controller | MAC/port/client mapping, shared port/SSID |
-| Server không có EDR | Firewall/cloud NIC policy, OOB console | Multi-NIC, production dependencies |
-| VPN user session | Revoke session/identity entitlement và endpoint network isolate | Local/external paths không qua VPN |
+| Managed workstation | EDR network isolation | Agent identity/health, exception handling |
+| Unmanaged wired/Wi-Fi | NAC dynamic ACL/quarantine, switch/controller | MAC/port/client mapping, shared port/SSID |
+| Server without EDR | Firewall/cloud NIC policy, OOB console | Multi-NIC, production dependencies |
+| VPN user session | Revoke session/identity entitlement + endpoint isolation | Local/external paths outside VPN |
 | Cloud VM | Targeted SG/NSG/firewall/NIC enforcement | Instance ID, stateful existing sessions, IPv6 |
-| Kubernetes Pod | CNI/NetworkPolicy hoặc orchestration control theo policy | Pod UID/label, CNI support, ephemeral evidence |
-| OT/critical device | Vendor/OT safety playbook và network zone controls | Safety, uptime, protocol limitations |
+| Kubernetes Pod | CNI/NetworkPolicy or orchestration control per policy | Pod UID/labels, CNI support, ephemeral evidence |
+| OT/critical device | Vendor/OT safety playbook and zone controls | Safety, uptime, protocol constraints |
 
-Ghi **action ID, requested/applied UTC, actor, original policy state, expected effect và rollback owner**.
+Record **action ID, requested/applied UTC, actor, original policy state, expected effect, and rollback owner**.
 
-### Bước 5 — Verify bằng nhiều nguồn
+### Step 5 — Verify via multiple sources
 
-Kiểm tra:
+Check:
 
-- EDR/NAC/firewall/cloud PEP có áp policy không?
-- **Ingress/egress và lateral** traffic còn hoạt động trái ý định không?
-- IPv4, IPv6, NIC phụ, Wi-Fi, VPN, cellular, proxy và management path thế nào?
-- Existing sessions có tiếp tục theo policy stateful không?
-- Positive control từ healthy authorized endpoint có còn hoạt động không?
-- EDR/forensic exception có đúng hẹp và cần thiết?
-- Có ảnh hưởng hệ thống khác hoặc alert outage mới không?
+- Did the EDR/NAC/firewall/cloud PEP enforce the policy?
+- Do **ingress/egress or lateral** flows still pass unintentionally?
+- What is the state of IPv4, IPv6, secondary NICs, Wi-Fi, VPN, cellular, proxies, and management paths?
+- Did existing sessions survive under stateful tracking?
+- Does a positive control from a healthy authorized endpoint still succeed?
+- Are EDR/forensic exceptions appropriately narrow and necessary?
+- Are sibling systems disrupted or new outage alerts firing?
 
-**Không để trạng thái chỉ “queued”, “unknown” hoặc “timeout” trở thành PASS.** Khi chưa đủ evidence, dùng trạng thái `INCONCLUSIVE`, báo người chỉ huy và triển khai biện pháp thay thế trong phạm vi cho phép.
+**Never turn "queued," "unknown," or "timeout" into a PASS.** When evidence is insufficient, record `INCONCLUSIVE`, notify command, and apply authorized backup controls.
 
-### Bước 6 — Preservation và acquisition có giám sát
+### Step 6 — Supervised preservation and acquisition
 
-1. Giữ bản gốc logs/exports trong restricted repository.
-2. Cân nhắc memory capture và volatile state **khi host còn chạy và điều kiện an toàn**.
-3. Thu disk/volume image/snapshot phù hợp OS/cloud, ghi consistency/encryption.
-4. Hash artifacts và so trước/sau truyền, lập evidence inventory.
-5. Tạo working copy để phân tích, tránh sửa master.
-6. Tách facts/inferences, giữ original timestamps và normalize UTC trên timeline.
-7. Ghi rõ dữ liệu **không thể thu được và lý do**.
+1. Retain original logs/exports in the restricted repository.
+2. Consider memory capture and volatile state **while the host remains powered and safe**.
+3. Acquire OS/cloud-appropriate disk/volume images/snapshots, recording consistency/encryption.
+4. Hash artifacts, verify pre/post-transfer, and build an evidence inventory.
+5. Analyze on working copies—never alter masters.
+6. Separate facts/inferences, retain original timestamps, and normalize UTC on timelines.
+7. Document **data that could not be collected and why**.
 
-### Bước 7 — Điều tra phạm vi và xử lý persistence
+### Step 7 — Scope investigation and remediate persistence
 
-- Phân tích initial access, user/service identities, lateral movement, exfiltration evidence.
-- Đối chiếu process/network, DNS, firewall/NAT, auth và cloud logs.
-- Thu hồi/rotate **compromised credentials**, review privileged grants/tokens.
-- Tìm những asset khác có dấu hiệu liên quan và mở rộng triage theo risk.
-- Eradication/rebuild/redeploy bằng nguồn đáng tin sau khi đã giữ evidence theo scope.
-- Đánh giá pháp lý/thông báo bên liên quan theo incident policy.
+- Analyze initial access, user/service identities, lateral movement, and exfiltration evidence.
+- Correlate process/network, DNS, firewall/NAT, auth, and cloud logs.
+- Revoke/rotate **compromised credentials**; audit privileged grants/tokens.
+- Hunt sibling assets sharing indicators and expand triage by risk.
+- Eradicate/rebuild/redeploy from trusted sources after preserving scoped evidence.
+- Conduct legal/notification reviews per incident policy.
 
-### Bước 8 — Release isolation có điều kiện
+### Step 8 — Conditional release from isolation
 
 ~~~text
 Evidence acquisition and handoff: verified / documented exceptions
@@ -1376,232 +1376,232 @@ Positive and negative flows: tested
 Enhanced monitoring window: assigned
 ~~~
 
-**Mở lại mạng không tự là recovery hoàn tất.** Nếu host phát traffic đáng ngờ trở lại hoặc điều kiện bảo mật không đạt, cần tái cô lập và điều tra thêm theo playbook.
+**Reopening the network does not mean recovery is complete.** If suspicious traffic returns or security gates fail, re-isolate and investigate further per playbook.
 
-### Bước 9 — Hậu kiểm và lessons learned
+### Step 9 — Post-incident review and lessons learned
 
-Một báo cáo sau sự cố nên chỉ ra:
+A post-incident report should capture:
 
-| Phần | Nội dung |
+| Section | Contents |
 |---|---|
-| Detection → decision → effective isolation | Mốc UTC và delay của từng bước |
-| Blast radius | Các hệ thống/tài khoản/luồng thực sự bị ảnh hưởng |
-| Evidence coverage | Đã thu nguồn nào, thiếu gì và vì sao |
+| Detection → decision → effective isolation | UTC milestones and per-step latency |
+| Blast radius | Actually impacted systems, accounts, and flows |
+| Evidence coverage | Collected sources, missing items, and rationale |
 | Integrity/custody | Evidence IDs, hashes, transfer receipts |
-| Isolation effectiveness | Kết quả test theo ingress/egress/alternate paths |
-| Business effect | Outage, recovery time, dữ liệu/rủi ro đã giảm |
-| Root cause và uncertainty | Fact, inference, độ tin cậy |
-| Control improvements | EDR/NAC/firewall coverage, audit/retention, identity controls |
-| Owners/deadlines | Ai triển khai cải tiến, khi nào đánh giá lại |
+| Isolation effectiveness | Test results across ingress/egress/alternate paths |
+| Business impact | Outage, recovery time, mitigated data/risk |
+| Root cause and uncertainty | Facts, inferences, confidence |
+| Control improvements | EDR/NAC/firewall coverage, auditing/retention, identity controls |
+| Owners/deadlines | Who implements fixes and re-test dates |
 
-## 27. Bài tập tự kiểm tra và ứng dụng
+## 27. Self-check exercises and applications
 
-### Bài 1 — Cô lập trước hay lấy RAM trước?
+### Exercise 1 — Isolate first or dump RAM first?
 
-Máy trạm đang mã hóa file share rất nhanh. Đội forensic đề xuất đợi 40 phút lấy full memory dump. Bạn chọn gì?
+A workstation is encrypting file shares rapidly. Forensics suggests waiting 40 minutes for a full memory dump. What do you choose?
 
-*Đáp án gợi ý:* ưu tiên containment đủ nhanh để ngăn thiệt hại, ghi lý do, thu external telemetry đồng thời; cân nhắc memory capture sau khi endpoint được ngăn gây hại nếu còn khả thi.
+*Suggested answer:* prioritize fast enough containment to stop harm, document rationale, and preserve external telemetry concurrently; consider memory capture afterward if the contained endpoint remains viable.
 
-### Bài 2 — EDR command queued
+### Exercise 2 — EDR command queued
 
-Nút isolate trong EDR console báo “command queued”, agent đã mất heartbeat. Có thể ghi host `ISOLATED` không?
+The EDR console shows "command queued" while the agent has lost heartbeat. Can you mark the host `ISOLATED`?
 
-*Đáp án:* không. Trạng thái phải là pending/unknown; kiểm tra network PEP độc lập và cân nhắc NAC/firewall/cloud isolation.
+*Answer:* no. Status must be pending/unknown; verify independent network PEPs and consider NAC/firewall/cloud isolation.
 
-### Bài 3 — Host có hai NIC
+### Exercise 3 — Dual-NIC host
 
-Cloud VM có application NIC và management NIC. Chặn NIC ứng dụng có chứng minh không còn egress Internet không?
+A cloud VM has an application NIC and a management NIC. Does blocking the application NIC prove zero Internet egress remains?
 
-*Gợi ý:* không. Cần xem routes/SG/NSG trên mọi NIC, IPv4/IPv6, NAT và proxy paths.
+*Hint:* no. Inspect routes and SGs/NSGs on every NIC, IPv4/IPv6, NAT, and proxy paths.
 
-### Bài 4 — Máy bị mất điện
+### Exercise 4 — Unplugged machine
 
-Một responder tắt nguồn workstation trước khi ghi RAM. Những loại chứng cứ nào có thể mất?
+A responder powers off a workstation before capturing RAM. What evidence can be lost?
 
-*Gợi ý:* active sessions, running processes, volatile keys, memory-resident data, in-memory caches, một số filesystem buffers.
+*Hint:* active sessions, running processes, volatile keys, memory-resident data, in-memory caches, and unflushed filesystem buffers.
 
-### Bài 5 — Volatile evidence và một lệnh `ps`
+### Exercise 5 — Volatile evidence and one `ps` command
 
-Một responder chạy `ps aux` và nói “lệnh này không làm thay đổi gì nên là forensic image hoàn hảo”. Đúng không?
+A responder runs `ps aux` and claims "this changes nothing, so it's a pristine forensic image." True?
 
-*Đáp án:* không. Việc thực thi tạo process/audit/memory/cache changes; cần ghi command/time/tool/output và giới hạn.
+*Answer:* no. Execution creates process, audit, memory, and cache changes; log command, timestamp, tool, output, and limitations.
 
-### Bài 6 — IP không ổn định
+### Exercise 6 — Unstable IP
 
-Firewall log lúc 10:00 ghi IP `192.0.2.42`, DHCP lease lúc 11:00 gán IP đó cho máy khác. Nên cô lập máy nào?
+A firewall log at 10:00 shows `192.0.2.42`, and a 11:00 DHCP lease gives that IP to another machine. Which machine should you isolate?
 
-*Gợi ý:* xác minh identity theo **thời điểm 10:00**, bằng DHCP/NAC/EDR/asset mapping; không chặn host đang giữ IP 11:00 khi chưa kiểm tra.
+*Hint:* verify **10:00-valid** identity via DHCP/NAC/EDR/asset mappings; never isolate the host holding the IP at 11:00 without checking.
 
-### Bài 7 — NetworkPolicy mặc định từ chối
+### Exercise 7 — Default-deny NetworkPolicy
 
-Một NetworkPolicy `podSelector` chọn Pod nghi bị tấn công, không có allow rules. Có chắc Pod đã bị chặn dù namespace có một ALLOW policy khác?
+A `podSelector` NetworkPolicy targets a suspect Pod with zero allow rules. Is the Pod guaranteed blocked if the namespace contains another ALLOW policy?
 
-*Đáp án:* không. Standard NetworkPolicy có allow rules cộng dồn; phải xét toàn bộ policies và CNI enforcement.
+*Answer:* no. Standard NetworkPolicy allow rules are additive; evaluate all policies and CNI enforcement.
 
-### Bài 8 — EDR và IPv6
+### Exercise 8 — EDR and IPv6
 
-Sau containment, ping IPv4 không được nhưng host vẫn gửi request qua IPv6. Kết luận gì?
+Post-containment, IPv4 ping fails yet the host still sends requests over IPv6. Conclusion?
 
-*Gợi ý:* containment chưa đạt mục tiêu; phải xem EDR coverage, IPv6 routes/firewall và alternate NICs, triển khai biện pháp bổ sung có thẩm quyền.
+*Hint:* containment failed its objective; inspect EDR coverage, IPv6 routes/firewalls, and alternate NICs, and deploy authorized supplemental controls.
 
-### Bài 9 — Packet capture ở sau firewall
+### Exercise 9 — Packet capture behind the firewall
 
-PCAP đặt ngoài firewall không thấy traffic dù deny logs ở firewall tăng. Có thể nói host không cố kết nối nữa không?
+A PCAP outside the firewall sees zero traffic while firewall deny logs rise. Can you say the host stopped trying to connect?
 
-*Đáp án:* không. Gói có thể bị chặn trước điểm capture; cần logs/tap ở đúng phía hoặc EDR network events.
+*Answer:* no. Packets may be dropped before the capture point; check pre-PEP logs/taps or EDR network events.
 
-### Bài 10 — Hash và provenance
+### Exercise 10 — Hash and provenance
 
-Hai bản file có cùng SHA-256; điều đó tự chứng minh file gốc được lấy từ đúng VM chưa bị sửa bởi attacker không?
+Two file copies share the same SHA-256; does that prove the original came from the exact VM unaltered by an attacker?
 
-*Đáp án:* không. Hash chứng minh tính đồng nhất bytes của hai bản, còn provenance cần asset identity, acquisition logs và nguồn xác minh.
+*Answer:* no. Hashes prove byte identity between copies; provenance requires asset identity, acquisition logs, and corroborating sources.
 
-### Bài 11 — Snapshot cloud
+### Exercise 11 — Cloud snapshots
 
-Một VM disk snapshot có thể tự chứa memory của SSH process đang chạy không?
+Does a VM disk snapshot automatically capture the memory of a running SSH process?
 
-*Gợi ý:* không mặc định. Disk snapshot lưu storage theo cloud semantics, không tự lưu toàn RAM; kiểm tra platform-specific memory acquisition nếu cần.
+*Hint:* not by default. Disk snapshots capture storage per cloud semantics, omitting full RAM; use platform-specific memory acquisition if needed.
 
-### Bài 12 — Windows encrypted volume
+### Exercise 12 — Encrypted Windows volume
 
-Laptop đang bật và volume BitLocker đã unlock. Vì sao reboot ngay có thể gây khó cho forensic analysis?
+A laptop is powered on with BitLocker unlocked. Why can an immediate reboot complicate forensic analysis?
 
-*Gợi ý:* mất volatile keys/sessions và có thể cần recovery keys sau power-off; phối hợp chuyên gia trước khi quyết định, nếu rủi ro cho phép.
+*Hint:* forfeits volatile keys/sessions and may require recovery keys post-power-off; consult specialists first if risk allows.
 
-### Bài 13 — Phân biệt detect và block
+### Exercise 13 — Distinguishing detect from block
 
-IDS out-of-band báo hàng nghìn alerts. Có thể khẳng định chính IDS đã chặn traffic độc hại không?
+An out-of-band IDS fires thousands of alerts. Can you conclude the IDS blocked the malicious traffic?
 
-*Đáp án:* không. Detection-only và inline blocking khác nhau; cần xem sensor mode và firewall/network PEP logs.
+*Answer:* no. Detection-only and inline blocking differ; check sensor mode and firewall/network PEP logs.
 
-### Bài 14 — False positive do NAC
+### Exercise 14 — NAC false positive
 
-NAC quarantine cùng một switch port khiến một điện thoại IP và workstation mất mạng. Cần điều tra gì?
+NAC quarantines a switch port, knocking offline both an IP phone and a workstation. What must be investigated?
 
-*Gợi ý:* port physical topology, PoE/downstream devices, NAC identity, source mapping và impact; tránh giả định mỗi port chỉ có một thiết bị.
+*Hint:* physical port topology, PoE/downstream devices, NAC identity, source mappings, and impact; never assume one port equals one device.
 
-### Bài 15 — Time skew
+### Exercise 15 — Time skew
 
-EDR host timestamp và firewall event timestamp chênh hai phút. Có nên sửa log gốc cho chúng trùng nhau?
+EDR host timestamps and firewall timestamps differ by two minutes. Should you edit the raw logs so they match?
 
-*Đáp án:* không. Giữ original timestamps; normalize trên working timeline với offset và uncertainty.
+*Answer:* no. Keep original timestamps; normalize on a working timeline with offsets and uncertainty.
 
-### Bài 16 — Chain of custody
+### Exercise 16 — Chain of custody
 
-Responder sao chép RAM dump qua một USB chưa mã hóa, gửi cho ba người và không ghi nhận ai nhận. Những thuộc tính chứng cứ nào bị ảnh hưởng?
+A responder copies a RAM dump onto an unencrypted USB drive, shares it with three people, and logs no recipients. Which evidence properties suffer?
 
-*Gợi ý:* confidentiality, chain of custody, provenance/transfer audit và khả năng chứng minh integrity; cần quy trình lưu/chuyển kiểm soát.
+*Hint:* confidentiality, chain of custody, provenance/transfer auditing, and integrity defensibility; enforce controlled storage and transfer workflows.
 
-### Bài 17 — Từ chối sai vì backend down
+### Exercise 17 — False negative-test pass because backend is down
 
-Unapproved host không truy cập được database, nhưng database service đang tắt. Có thể ghi “Firewall isolation PASS” không?
+An unapproved host cannot reach the database, but the database service is down. Can you record "Firewall isolation PASS"?
 
-*Đáp án:* không; cần positive control với dịch vụ khỏe và PEP deny logs.
+*Answer:* no; require a positive control against a healthy service plus PEP deny logs.
 
-### Bài 18 — Credential theft
+### Exercise 18 — Credential theft
 
-Endpoint đã cô lập mạng nhưng attacker có thể đã lấy API token và đang sử dụng từ máy khác. Cô lập endpoint có đủ không?
+An endpoint is network-isolated, yet the attacker may have stolen an API token and is replaying it from elsewhere. Does endpoint isolation suffice?
 
-*Gợi ý:* không. Cần triage credentials, revoke/rotate theo risk, rà sessions/API logs, tìm persistence và các asset liên quan.
+*Hint:* no. Triage credentials, revoke/rotate per risk, audit sessions/API logs, hunt persistence, and check sibling assets.
 
-### Bài 19 — Pod tự bị thay thế
-
-Một Kubernetes Pod nghi bị xâm nhập tự restart và bị Deployment thay bằng Pod UID mới. Những evidence nào có thể đã mất?
-
-*Gợi ý:* volatile memory, old Pod network namespace, writable layer/logs theo retention, runtime state. Thu orchestration/EDR/CNI/central logs và image digest/old UID trước khi lifecycle xóa khi có thể.
-
-### Bài 20 — Thiết kế tổng hợp
-
-Một doanh nghiệp có laptop EDR, Linux VM cloud hai NIC, Kubernetes Pods và OT gateways. Hãy xây **4 luồng ALLOW, 6 luồng DENY**, thứ tự evidence collection, cách xác minh containment và quy trình release cho một incident giả định.
-
-*Gợi ý:* ALLOW authorized EDR management, forensic evidence transfer, healthy business client→replica, OOB recovery; DENY suspect endpoint→Internet, lateral SMB/RDP, API/admin, alternate IPv6 route, unapproved Pod→DB, direct VPN bypass. Ràng buộc từng luồng với đúng PEP, asset ID, UTC, credential controls, evidence IDs, safety owner và positive/negative tests.
-
-## 28. Checklist cô lập endpoint và bảo toàn bằng chứng
-
-### 28.1. Triage và quyết định ban đầu
-
-- [ ] Có **incident ID, asset owner, incident commander và quyền xử lý** rõ ràng.
-- [ ] Endpoint được nhận dạng qua **EDR/cloud/VM/Pod UID, asset ID, host và network mapping theo thời gian**, không chỉ IP.
-- [ ] Đã phân loại **mức độ thiệt hại đang diễn ra**, phạm vi lây lan và tác động đến an toàn/sản xuất.
-- [ ] Đã xác định việc trì hoãn để thu RAM có chấp nhận được không; nếu không, chọn containment khẩn cấp phù hợp.
-- [ ] Có người chịu trách nhiệm **forensic collection, network/cloud enforcement, service owner và pháp lý/privacy** khi cần.
-- [ ] Đã xác định management/OOB recovery và nguy cơ tự cắt kênh thu thập.
-- [ ] Mọi quyết định và thời điểm UTC được ghi nhận, kể cả hành động khẩn cấp có hậu kiểm.
-
-### 28.2. Kiểm soát các đường mạng
-
-- [ ] Xác định **đúng PEP**: EDR, NAC, switch, firewall, cloud NIC, CNI hoặc host firewall.
-- [ ] Xét **ingress, egress, lateral traffic** và cả existing TCP/QUIC sessions.
-- [ ] Xét **IPv4/IPv6, wired/Wi-Fi, VPN, cellular, VLAN, virtual bridge, multiple NICs và proxy routes**.
-- [ ] EDR containment có **agent acknowledgement và effective network evidence**, không chỉ queued/sent.
-- [ ] Các ngoại lệ EDR/forensic management **hẹp, đúng nguồn/đích và đã được phê duyệt**.
-- [ ] Cloud SG/NSG/firewall targeting dựa **instance/NIC IDs, route và provider semantics**.
-- [ ] NAC/switch targeting đã kiểm tra **port topology và downstream devices**.
-- [ ] Với Kubernetes, đã xác minh **CNI enforcement, toàn bộ NetworkPolicies cộng dồn, Pod UID và hostNetwork exceptions**.
-- [ ] Với OT/safety devices, hành động tuân theo **owner/vendor/safety playbook**.
-- [ ] Không mở rộng ACL cả subnet/VPC nếu chỉ muốn cô lập một endpoint.
-
-### 28.3. Volatile evidence và acquisition
-
-- [ ] Đã bảo toàn **EDR alerts/process tree và central SIEM/DNS/firewall/VPN/IAM/cloud logs**.
-- [ ] Các nguồn log có nguy cơ rotate/hết retention được xử lý theo policy.
-- [ ] Đã cân nhắc **RAM, process tree, user sessions, network sockets, routes/ARP/NDP, credentials in memory và ephemeral artifacts** theo rủi ro.
-- [ ] Mỗi công cụ live response có **tên, version, operator, UTC time, command và known impact**.
-- [ ] Không gọi lệnh chỉ đọc là **không gây thay đổi tuyệt đối**.
-- [ ] Không reboot/shutdown/kill process/cleanup/reimage trước khi quyết định preservation theo risk.
-- [ ] Memory/disk acquisition được thực hiện bởi người có **thẩm quyền và công cụ phù hợp**, với giới hạn được ghi.
-- [ ] Disk/volume snapshots có **source identity, volume map, consistency, encryption/KMS context và IDs**.
-- [ ] Pod/container ephemeral logs, writable layer và runtime metadata được xử lý trước lifecycle deletion khi có thể.
-- [ ] Chứng cứ không thể thu được đã được **nêu rõ lý do và độ không chắc chắn**.
-
-### 28.4. Tính toàn vẹn, timeline và quyền riêng tư
-
-- [ ] Evidence master/working copies tách biệt; original được bảo vệ read-only/immutable khi khả thi.
-- [ ] Có **evidence ID, byte size, SHA-256, tool method/version và storage location** cho artifacts được thu.
-- [ ] Chain of custody theo dõi **collector, transfers, recipients, UTC timestamps và mục đích truy cập**.
-- [ ] Giữ **original timestamps**, chuẩn hóa UTC và ghi clock skew/uncertainty.
-- [ ] Timeline phân biệt **observed facts, correlations, inference và confidence**.
-- [ ] Raw RAM dumps/PCAP/disk images được **mã hóa, giới hạn quyền và không phát tán qua public channels**.
-- [ ] Quy định dữ liệu cá nhân, retention, legal hold và privacy được tuân thủ.
-- [ ] Evidence không bị chèn vào cùng kho backup/log mà suspected identity vẫn có toàn quyền xóa/sửa.
-
-### 28.5. Kiểm thử và kết luận containment
-
-- [ ] Có **positive control** chứng minh service/healthy source vẫn hoạt động đúng.
-- [ ] Có **negative tests** cho egress Internet, lateral movement, inbound unauthorized và alternate paths.
-- [ ] Ghi **PEP/policy/action ID, applied time, actual allow/deny logs**; không chỉ suy từ timeout.
-- [ ] Đã xét EDR offline, cloud stateful connections, NAT và network capture placement.
-- [ ] Các kết quả thiếu chứng cứ được đánh dấu **INCONCLUSIVE**, không tạo báo cáo PASS giả.
-- [ ] Hành động containment không gây gián đoạn các tài sản khác ngoài dự kiến hoặc có escalation nếu có.
-- [ ] Có owner và kế hoạch cho **credential revocation, account/role abuse, persistence và lateral scope**.
-
-### 28.6. Phục hồi, release và cải tiến
-
-- [ ] Chỉ release khi có **approval, risk assessment và eradication/rebuild decision** phù hợp.
-- [ ] EDR, audit, MFA/IAM, TLS và endpoint security baseline đã khôi phục.
-- [ ] Sau mở mạng, legitimate flows hoạt động; **unauthorized flows vẫn bị deny**.
-- [ ] Có canary, monitoring window, rollback và phương án tái cô lập.
-- [ ] Incident report ghi timeline **detection → decision → applied containment → validation → recovery**.
-- [ ] Evidence IDs, hashes, chain of custody và giới hạn điều tra được bàn giao.
-- [ ] Lessons learned có owner, hạn xử lý và kiểm tra lại coverage của EDR/NAC/firewall/telemetry.
-
-**Kết luận:** cô lập endpoint có hiệu quả khi ta xác định đúng tài sản, chọn đúng điểm kiểm soát mạng, chặn được những đường gây hại và **chứng minh bằng quan sát độc lập**. Bảo toàn bằng chứng có hiệu quả khi ta ghi lại quá trình ra quyết định, thu thập những dữ liệu dễ mất theo rủi ro, giữ các nguồn log bên ngoài host, bảo vệ dữ liệu bằng **hash/chain of custody/timeline** và không làm sạch hệ thống trước lúc điều tra cần thiết. Hai mục tiêu này phải được thực hiện **đồng thời, có phê duyệt và có kế hoạch phục hồi**, thay vì coi “rút dây mạng” hoặc “copy một file log” là đã hoàn thành ứng phó sự cố.
-
-### Tài liệu tham khảo và đọc thêm
-
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management](https://csrc.nist.gov/pubs/sp/800/61/r3/final): tổ chức ứng phó sự cố và kết nối với quản trị rủi ro.
-- [NIST SP 800-86 — Guide to Integrating Forensic Techniques into Incident Response](https://csrc.nist.gov/pubs/sp/800/86/final): thu thập, phân tích và xử lý chứng cứ số trong IR.
-- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): vận hành, thu thập và bảo vệ logs.
-- [NIST SP 800-184 — Guide for Cybersecurity Event Recovery](https://csrc.nist.gov/pubs/sp/800/184/final): chuẩn bị và tổ chức phục hồi sau sự cố.
-- [NIST SP 800-137 — Information Security Continuous Monitoring](https://csrc.nist.gov/pubs/sp/800/137/final): quan sát liên tục để hỗ trợ quyết định theo rủi ro.
-- [RFC 3227 — Guidelines for Evidence Collection and Archiving](https://www.rfc-editor.org/rfc/rfc3227): nguyên tắc thu thập/bảo quản, gồm order of volatility; sử dụng như tài liệu lịch sử và đặt trong bối cảnh công nghệ mới.
-- [CISA — Federal Government Cybersecurity Incident and Vulnerability Response Playbooks](https://www.cisa.gov/resources-tools/resources/federal-government-cybersecurity-incident-and-vulnerability-response-playbooks): tài liệu mẫu cho incident response orchestration và decision logging.
-- [CISA — StopRansomware Guide](https://www.cisa.gov/stopransomware/ransomware-guide): containment, preservation và recovery trong tình huống ransomware.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): semantics của ingress/egress policy và khả năng enforce phụ thuộc CNI.
-- [Kubernetes — Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/): giữ sự kiện API khi điều tra workload/container.
-- [Prometheus — Monitoring basics](https://prometheus.io/docs/introduction/overview/): metrics/alerting hỗ trợ xác minh dịch vụ và telemetry health.
-- [OpenTelemetry — Logs](https://opentelemetry.io/docs/concepts/signals/logs/): ngữ nghĩa logs và tương quan observations.
-- [RFC 7011 — IP Flow Information Export (IPFIX)](https://www.rfc-editor.org/rfc/rfc7011): cấu trúc và vận chuyển flow records.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): bảo vệ transport và hạn chế khả năng đọc payload từ PCAP.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): event logging, data minimization và bảo mật log.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): bảo vệ tokens, keys, credentials có thể xuất hiện trong evidence.
+### Exercise 19 — Auto-replaced Pod
+
+A suspect Kubernetes Pod restarts and is replaced by its Deployment with a new Pod UID. What evidence may have vanished?
+
+*Hint:* volatile memory, old Pod network namespace, writable layer/logs per retention, and runtime state. Pull orchestration/EDR/CNI/central logs, image digest, and old UID before lifecycle sweeps when feasible.
+
+### Exercise 20 — Comprehensive design
+
+An enterprise runs EDR laptops, dual-NIC Linux cloud VMs, Kubernetes Pods, and OT gateways. Design **4 ALLOW flows, 6 DENY flows**, evidence collection order, containment validation, and release workflow for a simulated incident.
+
+*Hint:* ALLOW authorized EDR management, forensic evidence transfer, healthy business client→replica, and OOB recovery; DENY suspect endpoint→Internet, lateral SMB/RDP, API/admin, alternate IPv6 routes, unapproved Pod→DB, and direct VPN bypass. Bind every flow to exact PEPs, asset IDs, UTC, credential controls, evidence IDs, safety owners, and positive/negative tests.
+
+## 28. Checklist for isolating endpoints and preserving evidence
+
+### 28.1. Triage and initial decisions
+
+- [ ] Clear **incident ID, asset owner, incident commander, and authority**.
+- [ ] Endpoint identified via time-anchored **EDR/cloud/VM/Pod UID, asset ID, host, and network mappings**, not IP alone.
+- [ ] **Ongoing harm**, spread scope, and safety/production impact classified.
+- [ ] Evaluated whether delaying for RAM capture is acceptable; if not, chose urgent containment.
+- [ ] Owners assigned for **forensic collection, network/cloud enforcement, service ownership, and legal/privacy** where needed.
+- [ ] Management/OOB recovery and risk of severing collection channels assessed.
+- [ ] Every decision and UTC timestamp recorded, including emergency actions pending post-review.
+
+### 28.2. Controlling network paths
+
+- [ ] Right **PEPs** identified: EDR, NAC, switch, firewall, cloud NIC, CNI, or host firewall.
+- [ ] **Ingress, egress, lateral traffic**, and existing TCP/QUIC sessions evaluated.
+- [ ] **IPv4/IPv6, wired/Wi-Fi, VPN, cellular, VLANs, virtual bridges, multiple NICs, and proxy routes** assessed.
+- [ ] EDR containment backed by **agent acknowledgement and independent network evidence**, not queued/sent alone.
+- [ ] EDR/forensic management exceptions are **narrow, exact source/destination, and approved**.
+- [ ] Cloud SG/NSG/firewall targeting uses **instance/NIC IDs, routes, and provider semantics**.
+- [ ] NAC/switch targeting checked **port topology and downstream devices**.
+- [ ] Kubernetes checks verified **CNI enforcement, additive NetworkPolicies, Pod UIDs, and `hostNetwork` exceptions**.
+- [ ] OT/safety devices follow **owner/vendor/safety playbooks**.
+- [ ] Subnet/VPC-wide ACLs avoided when isolating a single endpoint.
+
+### 28.3. Volatile evidence and acquisition
+
+- [ ] **EDR alerts/process trees and central SIEM/DNS/firewall/VPN/IAM/cloud logs** preserved.
+- [ ] Log sources at risk of rotation/retention expiry handled per policy.
+- [ ] **RAM, process trees, user sessions, network sockets, routes/ARP/NDP, in-memory credentials, and ephemeral artifacts** weighed by risk.
+- [ ] Every live-response tool has **name, version, operator, UTC time, command, and known impact** logged.
+- [ ] Read-only commands never claimed as **zero-impact**.
+- [ ] No reboots, shutdowns, process kills, cleanups, or reimages prior to risk-based preservation decisions.
+- [ ] Memory/disk acquisitions executed by **authorized personnel with validated tools** and documented limits.
+- [ ] Disk/volume snapshots include **source identity, volume map, consistency, encryption/KMS context, and IDs**.
+- [ ] Ephemeral Pod/container logs, writable layers, and runtime metadata captured before lifecycle deletion when feasible.
+- [ ] Uncollectable evidence has **clear rationale and uncertainty noted**.
+
+### 28.4. Integrity, timeline, and privacy
+
+- [ ] Master and working evidence copies separated; originals protected read-only/immutable where possible.
+- [ ] Collected artifacts have **evidence ID, byte size, SHA-256, tool method/version, and storage location**.
+- [ ] Chain of custody tracks **collectors, transfers, recipients, UTC timestamps, and access purpose**.
+- [ ] **Original timestamps** retained, normalized to UTC, with clock skew/uncertainty documented.
+- [ ] Timeline separates **observed facts, correlations, inferences, and confidence**.
+- [ ] Raw RAM dumps/PCAPs/disk images **encrypted, access-restricted, and kept off public channels**.
+- [ ] Personal data, retention, legal hold, and privacy rules followed.
+- [ ] Evidence stored outside backup/log stores modifiable by the suspected compromised identity.
+
+### 28.5. Testing and containment sign-off
+
+- [ ] **Positive control** proves services/healthy sources remain operational.
+- [ ] **Negative tests** cover Internet egress, lateral movement, unauthorized inbound, and alternate paths.
+- [ ] **PEP/policy/action ID, applied time, and actual allow/deny logs** recorded rather than inferring from timeouts.
+- [ ] Offline EDR, stateful cloud connections, NAT, and capture placement accounted for.
+- [ ] Evidence-deficient checks marked **INCONCLUSIVE**, never faking PASS.
+- [ ] Containment causes no unintended outages, or escalations are active.
+- [ ] Owners and plans assigned for **credential revocation, account/role abuse, persistence, and lateral scope**.
+
+### 28.6. Recovery, release, and improvement
+
+- [ ] Released only upon proper **approval, risk assessment, and eradication/rebuild decisions**.
+- [ ] EDR, auditing, MFA/IAM, TLS, and endpoint security baselines restored.
+- [ ] Post-release, legitimate flows work while **unauthorized flows stay denied**.
+- [ ] Canary, monitoring window, rollback, and re-isolation plans ready.
+- [ ] Incident report records **detection → decision → applied containment → validation → recovery** timeline.
+- [ ] Evidence IDs, hashes, chain of custody, and investigative limitations handed off.
+- [ ] Lessons learned include owners, deadlines, and coverage checks for EDR/NAC/firewalls/telemetry.
+
+**Conclusion:** endpoint isolation succeeds when you identify the right asset, select the right network controls, block harmful paths, and **prove it via independent observation**. Evidence preservation succeeds when you log decisions, capture volatile state proportionally to risk, retain off-host logs, protect data via **hashes/chain of custody/timelines**, and refrain from wiping systems prematurely. Both goals must run **concurrently, with proper authorization and recovery plans**, rather than treating "pulling the plug" or "grabbing one log file" as complete incident response.
+
+### References and further reading
+
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management](https://csrc.nist.gov/pubs/sp/800/61/r3/final): organizing incident response and integrating with risk management.
+- [NIST SP 800-86 — Guide to Integrating Forensic Techniques into Incident Response](https://csrc.nist.gov/pubs/sp/800/86/final): collecting, analyzing, and handling digital evidence during IR.
+- [NIST SP 800-92 — Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final): operating, collecting, and protecting logs.
+- [NIST SP 800-184 — Guide for Cybersecurity Event Recovery](https://csrc.nist.gov/pubs/sp/800/184/final): preparing and executing post-incident recovery.
+- [NIST SP 800-137 — Information Security Continuous Monitoring](https://csrc.nist.gov/pubs/sp/800/137/final): continuous monitoring supporting risk-based decisions.
+- [RFC 3227 — Guidelines for Evidence Collection and Archiving](https://www.rfc-editor.org/rfc/rfc3227): collection/archiving principles including order of volatility; read as a historical reference contextualized for modern platforms.
+- [CISA — Federal Government Cybersecurity Incident and Vulnerability Response Playbooks](https://www.cisa.gov/resources-tools/resources/federal-government-cybersecurity-incident-and-vulnerability-response-playbooks): reference patterns for IR orchestration and decision logging.
+- [CISA — StopRansomware Guide](https://www.cisa.gov/stopransomware/ransomware-guide): containment, preservation, and recovery in ransomware scenarios.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): ingress/egress policy semantics and CNI-dependent enforcement.
+- [Kubernetes — Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/): retaining API events when investigating workloads/containers.
+- [Prometheus — Monitoring basics](https://prometheus.io/docs/introduction/overview/): metrics/alerting supporting service and telemetry health verification.
+- [OpenTelemetry — Logs](https://opentelemetry.io/docs/concepts/signals/logs/): log semantics and observation correlation.
+- [RFC 7011 — IP Flow Information Export (IPFIX)](https://www.rfc-editor.org/rfc/rfc7011): flow record structure and transport.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): transport protection and limits on reading PCAP payloads.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): event logging, data minimization, and log security.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): protecting tokens, keys, and credentials appearing in evidence.

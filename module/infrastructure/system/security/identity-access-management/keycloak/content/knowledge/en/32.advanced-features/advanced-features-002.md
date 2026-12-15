@@ -1,184 +1,184 @@
-# Phân biệt triển khai token exchange tiêu chuẩn với cơ chế cũ
+# Distinguishing Standard Token Exchange from Legacy Mechanisms
 
-Hai request cùng gửi đến token endpoint và cùng mang grant type token exchange không nhất thiết có cùng ý nghĩa trong Keycloak. Cơ chế tiêu chuẩn và cơ chế cũ khác nhau ở mô hình client, cách áp dụng scope, audience, quyền cho phép và những use case được triển khai.
+Two requests sent to the same token endpoint with the same token exchange grant type do not necessarily mean the same thing in Keycloak. The standard mechanism and the legacy mechanism differ in client model, how scopes and audiences are applied, authorization permissions, and supported use cases.
 
-Điều này đặc biệt quan trọng khi nâng cấp một hệ thống đã dùng token exchange từ lâu. Một request vẫn trả HTTP thành công nhưng token mới có thể mang audience, role hoặc vòng đời khác hợp đồng của ứng dụng. Bài học này giúp nhận diện đúng cơ chế, thiết kế request phù hợp và chuyển đổi bằng kiểm thử hành vi.
+This is especially important when upgrading a system that has long used token exchange. A request may still return HTTP success while the new token carries a different audience, roles, or lifecycle than the application contract expects. This lesson helps identify the right mechanism, design appropriate requests, and migrate with behavioral testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chuẩn RFC với phạm vi mà một phiên bản Keycloak triển khai.
-- Nhận diện Standard Token Exchange V2 và Legacy Token Exchange V1.
-- Giải thích vai trò của initial client, requester client, target resource và subject token.
-- Phân tích khác biệt scope/audience khi chuyển từ V1 sang V2.
-- Không nhầm token exchange với refresh, client credentials, impersonation hoặc đăng nhập liên kết.
-- Lập kế hoạch kiểm thử và di chuyển mà không làm rộng quyền ngoài ý muốn.
+- Distinguish the RFC standard from the scope implemented by a given Keycloak version.
+- Identify Standard Token Exchange V2 and Legacy Token Exchange V1.
+- Explain the roles of initial client, requester client, target resource, and subject token.
+- Analyze scope/audience differences when migrating from V1 to V2.
+- Avoid confusing token exchange with refresh, client credentials, impersonation, or federated login.
+- Plan testing and migration without unintentionally broadening permissions.
 
-## 2. Chuẩn giao thức khác với một tính năng sản phẩm
+## 2. A Protocol Standard Differs from a Product Feature
 
-RFC 8693 định nghĩa một grant để yêu cầu token mới dựa trên token được trình bày, cùng các tham số và ngữ nghĩa liên quan. Chuẩn mô tả một khung rộng; việc một sản phẩm hỗ trợ grant này không có nghĩa mọi token type, tham số hoặc kiểu delegation đều được triển khai. [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)
+RFC 8693 defines a grant for requesting a new token based on a presented token, along with related parameters and semantics. The specification describes a broad framework; a product supporting this grant does not mean every token type, parameter, or delegation style is implemented. [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html)
 
-Vì vậy, luôn đặt ba câu hỏi:
+Therefore, always ask three questions:
 
-1. Request đang dùng giao thức và tham số nào?
-2. Phiên bản Keycloak đang chạy thực hiện nhánh tính năng nào?
-3. Hợp đồng đầu ra mà ứng dụng thực sự dựa vào là gì?
+1. Which protocol and parameters is the request using?
+2. Which feature branch does the running Keycloak version execute?
+3. What output contract does the application actually rely on?
 
-Câu “hệ thống dùng RFC 8693” chưa đủ trả lời client nào được đổi, token dành cho tài nguyên nào hoặc có refresh token hay không.
+Saying "the system uses RFC 8693" is not enough to answer which client may exchange, which resource the token is for, or whether a refresh token is issued.
 
-### 2.1 Hai triển khai cần phân biệt
+### 2.1 Two Implementations to Distinguish
 
-Keycloak có các định danh tính năng `token-exchange-standard:v2` và `token-exchange:v1`. Tài liệu tính năng phân biệt feature được hỗ trợ, preview và những feature có version; dùng tên feature không chỉ rõ version có thể dẫn tới lựa chọn khác qua các release. [Quản lý feature của Keycloak](https://www.keycloak.org/server/features)
+Keycloak uses the feature identifiers `token-exchange-standard:v2` and `token-exchange:v1`. Feature documentation distinguishes supported features, preview features, and versioned features; using a feature name without specifying the version can lead to different selections across releases. [Keycloak Feature Management](https://www.keycloak.org/server/features)
 
-Standard Token Exchange được đưa vào diện hỗ trợ từ Keycloak 26.2 với phạm vi internal-to-internal. Đây là mốc lịch sử, không phải khẳng định mọi release sau đó có nguyên một bộ hành vi. [Release notes Keycloak 26.2](https://www.keycloak.org/docs/26.5.7/release_notes/#keycloak-26-2-0)
+Standard Token Exchange became supported in Keycloak 26.2 with an internal-to-internal scope. This is a historical milestone, not a claim that every subsequent release shares the exact same behavior set. [Keycloak 26.2 Release Notes](https://www.keycloak.org/docs/26.5.7/release_notes/#keycloak-26-2-0)
 
-Trong tài liệu token exchange được đối chiếu cho bài học, V2 là triển khai được hỗ trợ và bật mặc định ở server; V1 là cơ chế preview đã deprecated và không bật mặc định. “Bật ở server” vẫn cần phân biệt với việc client được phép sử dụng. [Hai triển khai token exchange](https://www.keycloak.org/securing-apps/token-exchange)
+In the token exchange documentation referenced for this lesson, V2 is the supported implementation enabled by default on the server; V1 is the deprecated preview mechanism disabled by default. "Enabled on the server" must still be distinguished from whether a client is allowed to use it. [Two Token Exchange Implementations](https://www.keycloak.org/securing-apps/token-exchange)
 
-Khi áp dụng, chốt phiên bản phân phối, image và feature hiệu lực của chính môi trường. Không lấy một bài hướng dẫn V1 cũ làm cấu hình cho V2 chỉ vì endpoint giống nhau.
+When applying this, lock down the exact distribution version, image, and active features of your environment. Do not take an old V1 guide as configuration for V2 just because the endpoint is the same.
 
-## 3. Các vai trò trong một lần exchange
+## 3. Roles in an Exchange
 
-Giả sử người dùng mở portal, portal gọi Order API và Order API cần gọi Invoice API:
+Suppose a user opens a portal, the portal calls Order API, and Order API needs to call Invoice API:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant P as Portal
     participant O as Order API
     participant K as Keycloak
     participant I as Invoice API
-    U->>P: Đăng nhập theo flow đã thiết kế
-    P->>O: Gọi API bằng token dành cho Order API
-    O->>K: Xác thực client và yêu cầu exchange subject token
-    K-->>O: Token mới theo policy
-    O->>I: Gọi Invoice API bằng token mới
-    I->>I: Xác minh token và kiểm tra quyền
-    I-->>O: Kết quả
-    O-->>P: Kết quả nghiệp vụ
+    U->>P: Logs in via designed flow
+    P->>O: Calls API with token intended for Order API
+    O->>K: Authenticates client and requests subject token exchange
+    K-->>O: New token per policy
+    O->>I: Calls Invoice API with new token
+    I->>I: Verifies token and checks permissions
+    I-->>O: Result
+    O-->>P: Business result
 ```
 
-| Vai trò | Trong ví dụ | Câu hỏi bảo mật |
+| Role | In the example | Security question |
 |---|---|---|
-| Subject | Người dùng có danh tính được thể hiện trong token | Người đó có quyền thực hiện thao tác không? |
-| Initial client | Portal khởi đầu việc lấy token | Token ban đầu được phát hành trong ngữ cảnh nào? |
-| Requester client | Order API gửi yêu cầu exchange | Nó đã được xác thực và được phép dùng token đầu vào chưa? |
-| Target resource/audience | Invoice API nhận token mới | Token có thực sự dành cho API này không? |
-| Authorization server | Keycloak | Những policy nào chi phối việc phát hành? |
+| Subject | User whose identity is represented in the token | Does that user have permission to perform the operation? |
+| Initial client | Portal that initiates token acquisition | In what context was the original token issued? |
+| Requester client | Order API sending the exchange request | Is it authenticated and allowed to use the input token? |
+| Target resource/audience | Invoice API receiving the new token | Is the token actually intended for this API? |
+| Authorization server | Keycloak | Which policies govern issuance? |
 
-Một dịch vụ có thể là resource server khi nhận request và là OAuth client khi gọi token endpoint. Hai vai trò cùng tồn tại nhưng không đồng nghĩa dịch vụ được đổi mọi token mà nó tình cờ nhận được.
+A service can be a resource server when receiving a request and an OAuth client when calling the token endpoint. Both roles coexisting does not mean the service may exchange every token it happens to receive.
 
-Subject token là đầu vào của thao tác exchange. Client authentication chứng minh danh tính requester. Không coi possession của subject token là thay thế cho mọi yêu cầu xác thực client.
+The subject token is an input to the exchange operation. Client authentication proves the requester's identity. Do not treat possession of the subject token as a substitute for client authentication requirements.
 
-## 4. Những khác biệt cần nhớ
+## 4. Key Differences to Remember
 
-Bảng dưới đây tập trung những khác biệt ảnh hưởng trực tiếp khi di chuyển. Các mở rộng khác cần đối chiếu riêng theo release.
+The table below focuses on differences that directly affect migration. Other extensions must be checked separately per release.
 
-| Khía cạnh | Standard V2 | Legacy V1 |
+| Aspect | Standard V2 | Legacy V1 |
 |---|---|---|
-| Cơ chế cốt lõi | Internal-to-internal theo mô hình mới | Triển khai cũ, gồm thêm use case legacy |
-| Requester | Confidential client | Có hỗ trợ public client hạn chế |
-| Scope được giải quyết theo | Requester client | Target client |
-| Audience request | Có thể nhiều giá trị, dùng lọc | Một target client |
-| Quyền FGAP cho exchange | Không dùng quyền V1 | Phụ thuộc FGAP V1 |
-| Requested type mặc định | Access token | Refresh token |
+| Core mechanism | Internal-to-internal under the new model | Old implementation, including additional legacy use cases |
+| Requester | Confidential client | Limited public client support |
+| Scope resolved against | Requester client | Target client |
+| Audience request | Can take multiple values, used for filtering | Single target client |
+| FGAP permissions for exchange | Does not use V1 permissions | Depends on FGAP V1 |
+| Default requested type | Access token | Refresh token |
 
-Nguồn đối chiếu: [So sánh V2 và V1 của Keycloak](https://www.keycloak.org/securing-apps/token-exchange#comparison-of-standard-token-exchange-and-legacy-token-exchange).
+Reference: [Keycloak Comparison of V2 and V1](https://www.keycloak.org/securing-apps/token-exchange#comparison-of-standard-token-exchange-and-legacy-token-exchange).
 
-Hệ quả thiết kế là phải xem lại hợp đồng, không chỉ đổi feature flag. Đặc biệt, một ứng dụng trước đây chờ refresh token hoặc đọc role theo client đích có thể cần sửa cả cấu hình và cách xử lý response.
+The design consequence is that you must review the contract, not just flip a feature flag. In particular, an application that previously expected a refresh token or read roles from the target client may need updates to both configuration and response handling.
 
-### 4.1 Cùng endpoint không có tham số “chọn V2” phổ quát
+### 4.1 Same Endpoint Has No Universal "Select V2" Parameter
 
-Đừng tự thêm `version=2` rồi kỳ vọng endpoint đổi ngữ nghĩa. Phải cấu hình tính năng và client theo tài liệu phiên bản.
+Do not invent `version=2` and expect the endpoint to change semantics. Features and clients must be configured according to the version documentation.
 
-Hướng dẫn di chuyển giải thích rằng hai cơ chế có thể cùng bật; lựa chọn xử lý còn phụ thuộc cấu hình client và tham số request. Các tham số không chuẩn như `requested_issuer` hoặc `requested_subject` là dấu hiệu của request legacy. FGAP V2 không thay thế permission exchange của FGAP V1. [Hướng dẫn di chuyển token exchange](https://www.keycloak.org/docs/latest/upgrading/index.html#_migration_changes)
+The migration guide explains that both mechanisms can be enabled simultaneously; execution routing also depends on client configuration and request parameters. Non-standard parameters such as `requested_issuer` or `requested_subject` indicate a legacy request. FGAP V2 does not replace FGAP V1 exchange permissions. [Token Exchange Migration Guide](https://www.keycloak.org/docs/latest/upgrading/index.html#_migration_changes)
 
-Vì thế, một bài kiểm thử thành công trong môi trường vẫn bật cả hai cơ chế chưa tự chứng minh request đã đi qua V2. Cần kiểm tra request thực tế và chạy lại trong môi trường thử đã loại bỏ nhánh V1 nếu mục tiêu là chứng minh không còn phụ thuộc legacy.
+Therefore, a test passing in an environment with both mechanisms enabled does not prove the request went through V2. Inspect actual requests and re-run in a test environment where the V1 branch is removed if the goal is to prove no legacy dependency remains.
 
-### 4.2 RFC đầy đủ không phải danh sách khả năng của V2
+### 4.2 Full RFC Is Not a List of V2 Capabilities
 
-Có thể thấy các khái niệm actor, resource, nhiều token type hoặc impersonation trong chuẩn. Không được gửi tùy ý mọi tham số rồi giả định Keycloak bắt buộc hỗ trợ.
+You may see concepts like actor, resource, multiple token types, or impersonation in the specification. Do not arbitrarily send every parameter and assume Keycloak must support it.
 
-Tương tự, một tính năng delegation riêng ở release mới cần được đánh giá như một tính năng riêng, cùng trạng thái hỗ trợ và policy của nó. Không gán mặc định khả năng đó cho mọi bản V2, và cũng không coi việc V1 hỗ trợ một kiểu impersonation là bằng chứng V2 có cùng hành vi.
+Similarly, a separate delegation feature in a newer release must be evaluated as its own feature, with its own support status and policies. Do not attribute that capability by default to every V2 release, nor take V1's support for a form of impersonation as proof that V2 behaves the same way.
 
-## 5. Điều kiện cho một request V2 thông thường
+## 5. Conditions for a Typical V2 Request
 
-Trong mô hình V2 internal-to-internal đang được tài liệu hóa:
+In the currently documented V2 internal-to-internal model:
 
-- Requester phải là confidential client và bật Standard Token Exchange ở client.
-- Requester xác thực bằng phương thức client authentication đã cấu hình.
-- Subject token là access token; requester phải thuộc audience của nó, với ngoại lệ được tài liệu mô tả khi client đổi token phát hành cho chính nó.
+- The requester must be a confidential client with Standard Token Exchange enabled on the client.
+- The requester authenticates using the configured client authentication method.
+- The subject token is an access token; the requester must be in its audience, with the documented exception when a client exchanges a token issued for itself.
 
-Các điều kiện trên cần được đối chiếu với các ràng buộc khác của release, đặc biệt token có proof-of-possession hoặc consent. [Điều kiện Standard Token Exchange](https://www.keycloak.org/securing-apps/token-exchange#token-exchange-additional-details)
+These conditions must be checked against other release constraints, especially tokens with proof-of-possession or consent. [Standard Token Exchange Conditions](https://www.keycloak.org/securing-apps/token-exchange#token-exchange-additional-details)
 
-### 5.1 Tại sao requester phải là bên nhận hợp lệ?
+### 5.1 Why Must the Requester Be a Valid Recipient?
 
-Xét token chỉ dành cho một dịch vụ khác mà Order API lấy được từ log hoặc từ một request gửi nhầm. Chữ ký đúng chưa có nghĩa Order API được phép dùng nó để xin một token mới.
+Consider a token intended only for another service that Order API obtained from logs or a misrouted request. A valid signature does not mean Order API is allowed to use it to request a new token.
 
-Ở lớp ứng dụng, Order API vẫn phải xác minh token đầu vào và quyền gọi thao tác trước khi thực hiện exchange. Nếu endpoint của Order API cho người gọi tùy ý chỉ định subject token, target và scope mà không kiểm soát, nó có thể trở thành một dịch vụ trung gian phát hành token ngoài mục đích.
+At the application layer, Order API must still verify the input token and authorization for the operation before performing an exchange. If an Order API endpoint lets callers arbitrarily specify subject token, target, and scope without checks, it can become an unintended token-issuing intermediary.
 
-### 5.2 Trách nhiệm phải được chia rõ
+### 5.2 Responsibilities Must Be Clearly Divided
 
-| Thành phần | Trách nhiệm trong thiết kế |
+| Component | Design responsibility |
 |---|---|
-| API nhận request ban đầu | Xác minh token đầu vào và quyền thực hiện nghiệp vụ |
-| Requester client | Chọn scope/audience theo nhu cầu đã được phép, giữ credential an toàn |
-| Keycloak | Thực thi cấu hình phát hành và policy của grant |
-| API đích | Tự xác minh token mới và kiểm tra quyền của tài nguyên |
-| Nền tảng vận hành | Quản lý secret, log, rate limit và khả năng phục hồi |
+| Initial request-receiving API | Verifies the input token and business permission |
+| Requester client | Selects permitted scopes/audiences as needed, keeps credentials secure |
+| Keycloak | Enforces issuance configuration and grant policies |
+| Target API | Independently verifies the new token and checks resource permissions |
+| Operations platform | Manages secrets, logs, rate limits, and resilience |
 
-Không bỏ kiểm tra ở API đích chỉ vì token đã qua một lần exchange. Token mới vẫn cần được kiểm tra chữ ký, issuer, audience, thời hạn và quyền theo hợp đồng API.
+Do not skip verification at the target API just because the token went through an exchange. The new token still requires signature, issuer, audience, expiration, and permission checks per the API contract.
 
-## 6. Scope và audience: thay đổi dễ gây lỗi nhất
+## 6. Scope and Audience: The Most Error-Prone Changes
 
-### 6.1 Chuyển từ target sang requester
+### 6.1 Moving from Target to Requester
 
-Hướng dẫn di chuyển nhấn mạnh rằng V2 áp client scopes của bên gửi request, thay vì client đích được chỉ ra bởi audience như cơ chế cũ. Public client không gửi request exchange V2; use case downscope của public client cũ cần một thiết kế khác phù hợp, chẳng hạn refresh grant theo điều kiện của nó. [Thay đổi khi chuyển sang V2](https://www.keycloak.org/docs/26.3.5/upgrading/#_migration_changes)
+The migration guide emphasizes that V2 applies the client scopes of the requesting client rather than the target client indicated by audience as in the legacy mechanism. Public clients cannot send V2 exchange requests; legacy public-client downscoping use cases require another suitable design, such as the refresh grant under its conditions. [Changes When Migrating to V2](https://www.keycloak.org/docs/26.3.5/upgrading/#_migration_changes)
 
-Hệ quả trong ví dụ:
+Implications in our example:
 
-- Không chỉ cấu hình `invoice.read` trên Invoice API rồi giả định Order API exchange sẽ sử dụng nó.
-- Phải thiết kế client scopes, role scope mapping và audience của Order API trong vai trò requester.
-- Những default scope không cần thiết của requester cũng cần được rà soát.
-- Token mong đợi phải được kiểm tra với nhiều người dùng có quyền khác nhau.
+- Do not only configure `invoice.read` on Invoice API and assume Order API exchange will use it.
+- Design client scopes, role scope mappings, and audiences on Order API in its role as requester.
+- Unnecessary default scopes on the requester must also be reviewed.
+- Expected tokens must be tested with multiple users having different permission sets.
 
-Đây là nơi một phép chuyển tên cấu hình từ V1 sang V2 thường không đủ.
+This is where simply renaming configuration from V1 to V2 is usually insufficient.
 
-### 6.2 Audience không phải quyền gọi mọi tài nguyên
+### 6.2 Audience Is Not Permission to Call Every Resource
 
-V2 dùng `audience` để lọc những audience có thể được giải quyết từ client scopes hiệu lực; nó không tự thêm một audience chưa được cấu hình. Scope có thể yêu cầu optional client scope, nên exchange không mặc nhiên chỉ lấy tập con claim của subject token. [Scope và audience của V2](https://www.keycloak.org/securing-apps/token-exchange#scopes-and-audiences)
+V2 uses `audience` to filter audiences resolvable from effective client scopes; it does not automatically add an unconfigured audience. `scope` may request optional client scopes, so exchange does not implicitly take only a subset of the subject token's claims. [V2 Scopes and Audiences](https://www.keycloak.org/securing-apps/token-exchange#scopes-and-audiences)
 
-Suy ra cần tách hai câu hỏi:
+Thus, separate two questions:
 
-1. Token được phát hành có dành cho Invoice API không?
-2. Chủ thể có quyền đọc hóa đơn cụ thể không?
+1. Is the issued token intended for Invoice API?
+2. Does the subject have permission to read the specific invoice?
 
-Audience trả lời nhóm câu hỏi thứ nhất. Role, scope và policy ở API trả lời nhóm câu hỏi thứ hai. Một token có audience đúng nhưng thiếu quyền vẫn phải bị từ chối.
+Audience answers the first group of questions. Roles, scopes, and API policies answer the second. A token with the right audience but insufficient permissions must still be rejected.
 
-### 6.3 Không tự giả định downscoping tuyệt đối
+### 6.3 Do Not Assume Absolute Downscoping Automatically
 
-Trong thiết kế giả định, token đầu vào chỉ dành cho Order API. Token đầu ra cần dành cho Invoice API theo policy của requester. Nếu coi mọi audience đầu ra bắt buộc có sẵn trong token đầu vào, bạn có thể hiểu sai mô hình này.
+In our hypothetical design, the input token is intended only for Order API. The output token needs to be intended for Invoice API per the requester's policy. Assuming every output audience must already exist in the input token would misunderstand this model.
 
-Ngược lại, không được coi khả năng cấu hình scope mới là quyền cho requester xin bất kỳ quyền nào. Cần giới hạn client scopes, role mapping và policy theo yêu cầu, rồi kiểm thử token đầu ra không có scope/role ngoài hợp đồng.
+Conversely, do not treat the ability to configure new scopes as license for the requester to ask for arbitrary permissions. Restrict client scopes, role mappings, and policies as required, and test that the output token contains no out-of-contract scopes/roles.
 
-Nếu tổ chức yêu cầu chỉ giảm quyền so với đầu vào, hãy biểu diễn rõ điều kiện đó và dùng cơ chế policy mà release đang triển khai hỗ trợ; xác minh bằng kiểm thử âm. Đừng lấy tên “token exchange” làm bảo đảm tự động cho yêu cầu này.
+If the organization requires strictly reducing permissions relative to the input, express that condition explicitly and use the policy mechanism supported by the deployed release; verify with negative tests. Do not treat the name "token exchange" as an automatic guarantee of that requirement.
 
-## 7. Ví dụ thiết kế request và hợp đồng token
+## 7. Example Request Design and Token Contract
 
-### 7.1 Giả định của ví dụ
+### 7.1 Example Assumptions
 
-Ví dụ sau là một thiết kế giả định để học và kiểm thử:
+The following example is a hypothetical design for learning and testing:
 
-- Realm `commerce` có Portal, Order API và Invoice API.
-- Order API có client bí mật để thực hiện exchange.
-- Người dùng mẫu được phép đọc hóa đơn, không được quản trị hóa đơn.
-- Cấu hình hiệu lực của requester cho phép tạo token dành cho Invoice API.
-- Nhánh exchange được sử dụng là V2 internal-to-internal.
-- Client authentication và policy được cấu hình đúng cho môi trường thử.
+- Realm `commerce` has Portal, Order API, and Invoice API.
+- Order API has a confidential client to perform the exchange.
+- The sample user is allowed to read invoices, not administer invoices.
+- The requester's effective configuration allows generating tokens intended for Invoice API.
+- The exchange branch used is V2 internal-to-internal.
+- Client authentication and policies are properly configured for the test environment.
 
-Các giả định này cần được dựng thật trước khi chạy; một request mẫu không tự tạo role, scope hoặc audience trong realm.
+These assumptions must actually be provisioned before running; a sample request does not create roles, scopes, or audiences in the realm.
 
-### 7.2 Request minh họa
+### 7.2 Illustrative Request
 
 ```http
 POST https://id.example.test/realms/commerce/protocol/openid-connect/token
@@ -193,13 +193,13 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 &audience=invoice-api
 ```
 
-Đây là mô tả với placeholder. Header phải được thay bằng phương thức xác thực đã đăng ký; các giá trị form cần được mã hóa đúng. Những tên URN xác định loại grant và loại token theo chuẩn. [Tham số token exchange trong RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html#section-2.1)
+This is a placeholder illustration. The header must be replaced with the registered authentication method; form values must be properly encoded. The URN names identify the grant type and token type per specification. [Token exchange parameters in RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html#section-2.1)
 
-Chỉ rõ requested token type giúp hợp đồng dễ kiểm tra hơn việc trông chờ default. Credential của requester và subject token phải được giữ ở backend được phép, không đưa vào mã trình duyệt, log hoặc URL.
+Explicitly specifying the requested token type makes the contract easier to test than relying on defaults. Requester credentials and subject tokens must stay in authorized backend services, never in browser code, logs, or URLs.
 
-### 7.3 Quan sát token đầu vào và đầu ra
+### 7.3 Inspecting Input and Output Tokens
 
-Một payload đầu vào giả định:
+A hypothetical input payload:
 
 ```json
 {
@@ -210,7 +210,7 @@ Một payload đầu vào giả định:
 }
 ```
 
-Hợp đồng đầu ra mà thiết kế mong muốn:
+Output contract desired by the design:
 
 ```json
 {
@@ -227,235 +227,233 @@ Hợp đồng đầu ra mà thiết kế mong muốn:
 }
 ```
 
-Đây là payload rút gọn, không phải JWT hoàn chỉnh hoặc kết quả được bảo đảm cho mọi cấu hình Keycloak. Các claim, tên scope và role là dữ liệu minh họa; những trường thời gian, chữ ký và metadata khác đã được bỏ khỏi hình.
+These are abbreviated payloads, not complete JWTs or guaranteed outputs for every Keycloak configuration. Claims, scope names, and roles are illustrative data; timestamps, signatures, and other metadata are omitted.
 
-Bài kiểm thử phải xác minh:
+Tests must verify:
 
-- Token thực có chữ ký hợp lệ từ issuer được tin cậy.
-- Chủ thể vẫn là người dùng dự kiến.
-- Requester được nhận diện theo hợp đồng.
-- Audience có đúng Invoice API và không có tài nguyên ngoài nhu cầu.
-- Quyền quản trị hóa đơn không xuất hiện.
-- API đích chấp nhận thao tác đọc được phép và từ chối thao tác quản trị.
+- The actual token has a valid signature from the trusted issuer.
+- Subject remains the expected user.
+- Requester is identified per contract.
+- Audience includes exactly Invoice API and no unneeded resources.
+- Invoice admin permissions do not appear.
+- The target API accepts allowed read operations and rejects admin operations.
 
-Không chỉ giải mã payload rồi đánh dấu thành công.
+Do not merely decode the payload and mark it passed.
 
-### 7.4 Khi request vẫn thành công nhưng hợp đồng sai
+### 7.4 When the Request Succeeds but the Contract Is Wrong
 
-Giả sử token đầu ra có audience Invoice API nhưng đồng thời có role quản trị của một client khác do default scopes quá rộng. Đổi token thành công ở mức giao thức chưa chứng minh thiết kế đúng nguyên tắc tối thiểu quyền.
+Suppose the output token has the Invoice API audience but also carries an admin role for another client due to overly broad default scopes. Protocol-level exchange success does not prove the design obeys least privilege.
 
-Ngược lại, token có thể thiếu quyền đọc vì optional scope đặt sai trên target thay vì requester. Khi đó cần sửa mô hình scopes, không mở toàn bộ role để “cho chạy”.
+Conversely, a token might lack read permission because an optional scope was mistakenly placed on the target instead of the requester. In that case, fix the scopes model rather than granting all roles "to make it work."
 
-Một hợp đồng token nên ghi cả trường bắt buộc và trường không được có, nhất là audience hoặc role nhạy cảm.
+A token contract should state both required fields and prohibited fields, especially sensitive audiences or roles.
 
-## 8. Những use case legacy cần tách khỏi di chuyển cơ học
+## 8. Legacy Use Cases to Separate from Mechanical Migration
 
-### 8.1 External-to-internal
+### 8.1 External-to-Internal
 
-Nếu đầu vào do một issuer ngoài phát hành, có thêm quan hệ tin cậy cần thiết kế: issuer nào được chấp nhận, ai sở hữu ánh xạ subject, tài khoản đã tồn tại hay được tạo/liên kết như thế nào và claim nào được tin.
+If the input is issued by an external issuer, additional trust relationships must be designed: which issuer is accepted, who owns subject mapping, whether accounts already exist or how they are created/linked, and which claims are trusted.
 
-Không coi token bên ngoài là subject token nội bộ chỉ vì cùng định dạng JWT. Chữ ký từ issuer ngoài cần quan hệ tin cậy thích hợp; không có lý do để Keycloak tự tin mọi JWT được gửi tới.
+Do not treat an external token as an internal subject token merely because both use JWT format. Signatures from an external issuer require proper trust relationships; there is no reason for Keycloak to trust every incoming JWT.
 
-Khi di chuyển một tích hợp legacy kiểu này, cần chọn kiến trúc liên kết hoặc grant assertion được release và mô hình tin cậy hỗ trợ. Việc chuyển internal-to-internal sang V2 không tự chuyển luôn luồng bên ngoài.
+When migrating a legacy integration of this kind, choose a federation or assertion grant architecture supported by the release and trust model. Switching internal-to-internal to V2 does not automatically migrate external flows.
 
-### 8.2 Internal-to-external
+### 8.2 Internal-to-External
 
-Nếu ứng dụng cần một token của nhà cung cấp bên ngoài, cần biết ai giữ token đó, quyền nào cho phép truy xuất, vòng đời token và cách thu hồi phía bên ngoài.
+If an application needs a token from an external provider, determine who holds that token, what authorizes retrieval, token lifetime, and external revocation.
 
-Token Keycloak dành cho API nội bộ không tự trở thành token được API của nhà cung cấp chấp nhận. Đây là một bài toán tích hợp khác với thay audience trong cùng realm.
+A Keycloak token intended for internal APIs does not automatically become a token accepted by an external provider's API. This is a different integration problem from changing audience within the same realm.
 
-### 8.3 Impersonation và delegation
+### 8.3 Impersonation and Delegation
 
-Impersonation có thể khiến bên nhận thấy danh tính subject mà không có đầy đủ ngữ cảnh người đang hành động. Delegation cần biểu diễn và kiểm soát quan hệ người được đại diện với actor theo thiết kế.
+Impersonation may cause the recipient to see the subject's identity without full context of who is acting. Delegation requires representing and controlling the relationship between the represented party and the actor by design.
 
-Không dùng một tham số chỉ định username rồi coi ứng dụng đã có quyền hành động thay mọi người. Cần một mô hình quyền, audit và giới hạn cụ thể cho trường hợp được phép.
+Do not use a parameter specifying a username and treat the application as authorized to act on behalf of anyone. A specific permission model, audit trail, and constraints are needed for permitted cases.
 
-Nếu một hệ thống legacy đang dùng impersonation cho hỗ trợ người dùng, phải kiểm kê ai khởi tạo được thao tác đó và API đích có biết ngữ cảnh hay không. Không gộp nó vào bộ thử “đổi access token thành access token” thông thường.
+If a legacy system uses impersonation for user support, inventory who can initiate it and whether the target API is aware of the context. Do not lump it into the ordinary "exchange access token for access token" test suite.
 
-Các use case này cần lộ trình riêng, nhất là khi phiên bản mới bổ sung một feature chuyên biệt có trạng thái hỗ trợ khác. Không mặc định bỏ V1 đồng nghĩa mọi nhu cầu đó đã có phần thay thế tương đương.
+These use cases need their own roadmap, especially when newer releases add specialized features with different support statuses. Do not assume deprecating V1 means all such needs already have an equivalent replacement.
 
-## 9. Token exchange khác những cơ chế gần giống
+## 9. How Token Exchange Differs from Similar Mechanisms
 
-| Cơ chế | Câu hỏi chính mà nó giải quyết |
+| Mechanism | Primary question it solves |
 |---|---|
-| Authorization code flow | Người dùng đăng nhập và ứng dụng nhận kết quả theo flow tương tác |
-| Refresh grant | Client xin token mới theo refresh token và policy vòng đời |
-| Client credentials | Client hành động với danh tính/quyền của chính nó |
-| Token exchange | Client trình bày token đầu vào để xin token đầu ra theo policy |
-| Identity brokering | Liên kết quá trình xác thực với một nguồn danh tính khác |
-| Impersonation/delegation | Kiểm soát việc một bên hành động trong ngữ cảnh của bên khác |
+| Authorization code flow | User logs in and application receives results through an interactive flow |
+| Refresh grant | Client requests a new token using a refresh token under lifecycle policy |
+| Client credentials | Client acts with its own identity/permissions |
+| Token exchange | Client presents an input token to request an output token under policy |
+| Identity brokering | Federates authentication with another identity source |
+| Impersonation/delegation | Controls one party acting in the context of another |
 
-Client credentials không phải phương án thay thế tương đương khi nghiệp vụ cần quyền của người dùng cụ thể. Nó có thể đổi hẳn subject và trách nhiệm kiểm toán.
+Client credentials is not an equivalent substitute when the business logic requires a specific user's permissions. It can change the subject and audit accountability entirely.
 
-Refresh grant không phải quyền đổi mọi token của client khác. Ngược lại, dùng exchange để kéo dài quyền thay cho một policy session phù hợp có thể tạo vòng đời khó kiểm soát.
+The refresh grant is not a license to exchange tokens from other clients. Conversely, using exchange to extend access instead of an appropriate session policy can create hard-to-control lifetimes.
 
-Thiết kế nên chọn cơ chế theo chủ thể, ranh giới tin cậy và yêu cầu nghiệp vụ, không chỉ chọn request nào dễ gửi nhất.
+Design should choose the mechanism based on subject, trust boundaries, and business requirements—not simply whichever request is easiest to send.
 
-## 10. Vòng đời và thu hồi phải kiểm tra riêng
+## 10. Lifecycle and Revocation Must Be Tested Separately
 
-### 10.1 Không suy ra vòng đời chỉ từ tên feature
+### 10.1 Do Not Infer Lifecycle Solely from Feature Name
 
-Có những thay đổi vòng đời giữa các release Standard Token Exchange, bao gồm cách tính thời điểm hết hạn so với subject token và các compatibility mode. Vì vậy cần đối chiếu upgrading guide của đúng đường nâng cấp thay vì lấy một phép đo từ bản cũ làm hợp đồng vĩnh viễn. [Thay đổi khi nâng cấp Keycloak](https://www.keycloak.org/docs/latest/upgrading/index.html)
+Lifecycle changes exist across Standard Token Exchange releases, including how expiration is calculated relative to the subject token and compatibility modes. Therefore, consult the upgrading guide for your exact upgrade path instead of treating a measurement from an older release as a permanent contract. [Keycloak Upgrading Changes](https://www.keycloak.org/docs/latest/upgrading/index.html)
 
-Đo các tình huống:
+Measure scenarios:
 
-- Subject token còn hạn dài và còn hạn rất ngắn.
-- Request exchange lặp lại gần thời điểm hết hạn.
-- Client không được phép nhận refresh token.
-- Client được cấu hình nhận refresh token theo phạm vi đã chấp nhận.
-- Subject session đã kết thúc hoặc nguồn token không còn được phép.
-- Token mới được dùng tại API xác minh tại chỗ hoặc dùng kiểm tra trạng thái theo kiến trúc.
+- Long-lived and very short-lived subject tokens.
+- Repeated exchange requests near expiration.
+- Client not permitted to receive refresh tokens.
+- Client configured to receive refresh tokens within an approved scope.
+- Subject session ended or token source no longer allowed.
+- New token used at APIs doing local verification or stateful checks per architecture.
 
-### 10.2 Thu hồi đầu vào không được mặc định lan truyền tức thời
+### 10.2 Input Revocation Does Not Automatically Propagate Instantly
 
-Token đầu ra là một credential cần policy hiệu lực riêng. Không tuyên bố rằng thu hồi subject token sẽ lập tức làm mọi access token phát sinh bị API từ chối nếu chưa chứng minh cơ chế đó.
+The output token is a credential needing its own validity policy. Do not claim that revoking the subject token immediately causes APIs to reject all derived access tokens unless that mechanism is proven.
 
-Một API kiểm tra chữ ký cục bộ có thể không truy vấn trạng thái mới ở Keycloak cho mỗi request. Thời hạn token, cơ chế session, introspection hoặc cơ chế thu hồi khác cần phối hợp theo yêu cầu thực tế.
+An API verifying signatures locally may not query fresh state from Keycloak on every request. Token lifetime, session mechanisms, introspection, or other revocation mechanisms must align with actual requirements.
 
-Refresh token và access token có thể có quan hệ khác nhau trong một phiên bản. Bộ thử cần tách chúng, không lấy kết quả của một loại token áp cho loại còn lại.
+Refresh tokens and access tokens may relate differently within a release. Test suites should separate them rather than applying results from one token type to the other.
 
-### 10.3 Đừng bật refresh chỉ để tránh sửa client
+### 10.3 Do Not Enable Refresh Just to Avoid Updating the Client
 
-Một ứng dụng legacy có thể trông chờ refresh token vì hợp đồng cũ. Trước khi bật quyền phát refresh trong thiết kế mới, cần hỏi:
+A legacy application might expect a refresh token because of the old contract. Before enabling refresh issuance in the new design, ask:
 
-- Requester có thật sự cần tiếp tục hành động khi không còn request người dùng mới?
-- Thời gian và phạm vi hành động có chấp nhận được không?
-- Credential này được lưu, xoay và thu hồi ở đâu?
-- Rủi ro khi requester bị xâm nhập có thay đổi không?
-- Có thể thực hiện exchange bằng token đầu vào mới theo mỗi nhu cầu hợp lệ không?
+- Does the requester genuinely need to keep acting when no new user request arrives?
+- Are the duration and scope of action acceptable?
+- Where is this credential stored, rotated, and revoked?
+- Does the risk profile change if the requester is compromised?
+- Can exchange be performed using a fresh input token per legitimate need instead?
 
-Câu trả lời phải đến từ yêu cầu và policy, không chỉ từ việc response cũ có trường đó.
+Answers must come from requirements and policy, not merely from the fact that the old response included that field.
 
-## 11. Kế hoạch di chuyển từ V1 sang V2
+## 11. Migration Plan from V1 to V2
 
-### 11.1 Kiểm kê phụ thuộc hiện tại
+### 11.1 Inventory Current Dependencies
 
-Với mỗi requester, ghi:
+For each requester, record:
 
-| Hạng mục | Thông tin cần thu |
+| Item | Information to collect |
 |---|---|
-| Loại client | Confidential hay public |
-| Loại đầu vào | Token nội bộ, token ngoài hoặc trường hợp khác |
-| Request thực tế | Grant, token type, scope, audience và tham số legacy |
-| Xác thực client | Phương thức và nguồn credential |
-| Quyền cho phép | Permission/policy hiện tại và người có thể thay đổi |
-| Token đầu ra | Subject, audience, scope, role, token type và vòng đời |
-| Bên tiêu thụ | API nào xác minh và dựa vào claim nào |
-| Hành vi phụ thuộc | Refresh, thu hồi, session, audit và retry |
+| Client type | Confidential or public |
+| Input type | Internal token, external token, or other case |
+| Actual request | Grant, token type, scope, audience, and legacy parameters |
+| Client authentication | Method and credential source |
+| Authorization | Current permissions/policies and who can modify them |
+| Output token | Subject, audience, scope, roles, token type, and lifecycle |
+| Consumers | Which APIs verify it and which claims they rely on |
+| Dependent behaviors | Refresh, revocation, session, audit, and retry |
 
-Thu request bằng cách đã che token/credential. Không dùng dump toàn bộ HTTP body sản xuất làm tài liệu di chuyển.
+Collect requests with tokens/credentials redacted. Do not use raw production HTTP body dumps as migration documentation.
 
-### 11.2 Phân loại trước khi sửa
+### 11.2 Classify Before Modifying
 
-Chia các luồng thành:
+Group flows into:
 
-1. Internal-to-internal có thể thiết kế lại theo V2.
-2. Public client hoặc flow phụ thuộc hành vi cũ cần thay kiến trúc.
-3. External token hoặc impersonation cần lộ trình riêng.
-4. Tích hợp chưa xác định được hợp đồng, cần đo trước.
+1. Internal-to-internal that can be redesigned for V2.
+2. Public clients or flows relying on old behavior requiring architectural change.
+3. External tokens or impersonation needing separate roadmaps.
+4. Integrations with unknown contracts needing measurement first.
 
-Một danh sách “tất cả client đang bật token exchange” không đủ cho phân loại này.
+A list of "all clients with token exchange enabled" is not enough for this classification.
 
-### 11.3 Dựng cấu hình mới trong môi trường thử
+### 11.3 Build New Configuration in a Test Environment
 
-Chuẩn bị requester, client authentication, scopes và policy theo hợp đồng mới. Dùng người dùng có các tập quyền khác nhau, không chỉ tài khoản quản trị.
+Prepare requester, client authentication, scopes, and policies per the new contract. Use users with varying permission sets, not just admin accounts.
 
-Nếu có thể, dùng client thử riêng để so sánh hai mô hình mà không sửa ngay cấu hình sản xuất. Cấu hình mặc định, client scopes và audience phải được kiểm tra thực tế, không sao chép chỉ theo tên.
+If possible, use dedicated test clients to compare the two models without immediately altering production configuration. Defaults, client scopes, and audiences must be verified empirically, not copied by name alone.
 
-Trong bộ thử mục tiêu V2, tắt khả năng fallback legacy theo cách được phiên bản hỗ trợ để bộc lộ request còn phụ thuộc V1. Không bật toàn bộ preview feature như một bước mặc định của di chuyển.
+In the V2 target test suite, disable legacy fallback as supported by the release to expose requests still depending on V1. Do not enable all preview features as a default migration step.
 
-### 11.4 So sánh theo ngữ nghĩa
+### 11.4 Compare Semantically
 
-Không so hai JWT bằng chuỗi ký tự: thời gian, ID token, chữ ký hoặc thứ tự claim có thể khác. So sánh hợp đồng:
+Do not compare two JWTs as raw strings: timestamps, token IDs, signatures, or claim order may differ. Compare contracts:
 
-- Subject nào đang hành động.
-- Requester và audience có đúng.
-- Những quyền nào có và không có.
-- TTL và cách xử lý hết hạn.
-- Có phát refresh token hay không.
-- Những trường hợp nào bị từ chối.
-- Audit có giữ được trách nhiệm của caller.
-- API đích có quyết định truy cập tương đương với yêu cầu mới.
+- Which subject is acting.
+- Whether requester and audience match.
+- Which permissions are present and absent.
+- TTL and expiration handling.
+- Whether a refresh token is issued.
+- Which cases are rejected.
+- Whether audit preserves caller accountability.
+- Whether the target API makes equivalent access decisions for the new requirement.
 
-Một kết quả “HTTP 200 ở cả hai” không phải phép so sánh đủ.
+"HTTP 200 on both" is not a sufficient comparison.
 
-### 11.5 Triển khai có phạm vi
+### 11.5 Scoped Rollout
 
-Chọn một nhóm tích hợp nhỏ, theo dõi kết quả exchange, lỗi tại API đích và những khác biệt quyền. Không log token thô để debug.
+Select a small group of integrations, monitor exchange results, target API errors, and permission discrepancies. Do not log raw tokens for debugging.
 
-Giữ kế hoạch khắc phục rõ ràng. Nếu cần quay lại cấu hình cũ, xác định các token đã phát hành theo cấu hình mới còn hiệu lực bao lâu và có làm thay đổi trạng thái dài hạn không.
+Keep a clear remediation plan. If rollback to the old configuration is needed, determine how long tokens already issued under the new configuration remain valid and whether they caused lasting state changes.
 
-Khi mọi phụ thuộc legacy đã được xử lý, loại bỏ feature và permission cũ không còn dùng. Đồng thời cập nhật tài liệu vận hành để người sau không bật lại V1 vì một bài hướng dẫn cũ.
+Once all legacy dependencies are resolved, remove unused legacy features and permissions. Also update operational documentation so future engineers do not re-enable V1 based on an outdated guide.
 
-## 12. Bộ kiểm thử bắt buộc theo hợp đồng
+## 12. Mandatory Contract Test Suite
 
-| Ca kiểm thử | Điều muốn chứng minh |
+| Test case | What to prove |
 |---|---|
-| Request hợp lệ theo thiết kế | Phát đúng loại token, subject, audience và quyền |
-| Client không được phép exchange | Không được nhận token trái policy |
-| Requester không phù hợp token đầu vào | Không được dùng token ngoài quan hệ đã cho phép |
-| Sai credential client | Bị từ chối |
-| Subject token hết hạn hoặc chữ ký sai | Bị từ chối |
-| Audience không nằm trong tập cấu hình cho phép | Không được tự mở thêm tài nguyên |
-| Scope nhạy cảm không được cấp | Không xuất hiện trong token đầu ra |
-| User chỉ có quyền đọc | Không nhận hoặc dùng được quyền quản trị |
-| Tham số legacy trong bộ thử V2 thuần | Phát hiện phụ thuộc sai nhánh |
-| Public client cố gửi exchange V2 | Bị từ chối theo khả năng triển khai |
-| Không yêu cầu refresh | Response khớp hợp đồng đã chốt |
-| Thu hồi/session kết thúc | Hành vi đúng với loại token và kiến trúc tiêu thụ |
-| Token đầu ra gọi API khác | Không được chấp nhận chỉ vì chữ ký hợp lệ |
-| Người dùng thuộc tenant khác | Không vượt ranh giới dữ liệu và policy |
+| Valid request per design | Issues right token type, subject, audience, and permissions |
+| Client not permitted to exchange | Does not receive tokens against policy |
+| Requester mismatched with input token | Cannot use tokens outside permitted relationships |
+| Wrong client credentials | Rejected |
+| Expired or invalid-signature subject token | Rejected |
+| Audience outside permitted configuration set | Does not automatically open additional resources |
+| Unapproved sensitive scope | Does not appear in output token |
+| Read-only user | Cannot obtain or use admin permissions |
+| Legacy parameters in pure V2 suite | Detects wrong-branch dependency |
+| Public client attempting V2 exchange | Rejected per implementation capability |
+| Refresh not requested | Response matches finalized contract |
+| Revocation/session termination | Behavior matches token type and consumption architecture |
+| Output token calling another API | Not accepted solely due to valid signature |
+| User from another tenant | Does not cross data and policy boundaries |
 
-Kết quả từ chối phải được kiểm tra cả ở token endpoint và tài nguyên. Một API cấu hình sai audience có thể làm token bị lạm dụng dù Keycloak phát token đúng.
+Rejections must be tested at both the token endpoint and the resource. An API with a misconfigured audience can allow token abuse even when Keycloak issues tokens properly.
 
-Với hệ thống đa tenant, audience không thay thế toàn bộ policy tenant. API vẫn cần ràng buộc chủ thể và quyền với đối tượng nghiệp vụ được truy cập.
+For multi-tenant systems, audience does not replace the entire tenant policy. The API must still bind subject and permissions to the accessed business object.
 
-## 13. Quan sát mà không lộ token
+## 13. Observability Without Exposing Tokens
 
-Dữ liệu hữu ích cho vận hành gồm thời gian, realm, requester, nhóm target, loại grant, token type được yêu cầu, kết quả chuẩn hóa và correlation ID phù hợp.
+Useful operational data includes timestamp, realm, requester, target group, grant type, requested token type, normalized outcome, and appropriate correlation IDs.
 
-Tránh ghi subject token, token đầu ra, client secret, header xác thực hoặc response body đầy đủ. Scope/audience cũng cần kiểm soát nếu tên của chúng tiết lộ thông tin tổ chức nhạy cảm.
+Avoid logging subject tokens, output tokens, client secrets, authentication headers, or full response bodies. Scopes/audiences may also need control if their names reveal sensitive organizational information.
 
-Khi điều tra, phân biệt:
+When investigating, distinguish:
 
-- Token endpoint từ chối exchange.
-- Exchange thành công nhưng output không khớp hợp đồng.
-- Output đúng nhưng API đích cấu hình sai.
-- API xác thực token đúng nhưng từ chối thao tác vì thiếu quyền nghiệp vụ.
+- Token endpoint rejected the exchange.
+- Exchange succeeded but output did not match the contract.
+- Output was right but the target API was misconfigured.
+- API validated the token properly but denied the action due to missing business permissions.
 
-Bốn nhóm này cần những hướng sửa khác nhau. Nới quyền của requester để giải quyết mọi lỗi là một cách làm dễ tạo quyền dư thừa.
+These four categories require different fixes. Broadening requester permissions to clear every error is an easy way to create excessive privilege.
 
-## 14. Tình huống tổng hợp
+## 14. Synthesis Scenario
 
-Một hệ thống dùng V1 để Order API xin token cho Invoice API. Trong cấu hình cũ, nhóm phát triển đặt các client scope cần thiết ở client đích và ứng dụng mặc định đợi refresh token.
+A system used V1 so Order API could request a token for Invoice API. In the old configuration, the team placed required client scopes on the target client and the application expected a refresh token by default.
 
-Sau khi bật V2 cho requester, request không còn cho token như trước. Nhóm ban đầu định cấp thêm quyền rộng cho Order API.
+After enabling V2 for the requester, requests no longer yielded the same token. The team initially considered granting broad permissions to Order API.
 
-Phân tích hợp đồng cho thấy hai phụ thuộc riêng: nơi giải quyết scope đã thay đổi và ứng dụng đang dựa vào default token type cũ. Họ sửa cấu hình scopes ở requester theo quyền tối thiểu, chỉ rõ requested access-token type, cập nhật client không trông chờ refresh nếu không cần, rồi thử bằng user chỉ có quyền đọc.
+Contract analysis revealed two separate dependencies: where scopes are resolved had changed, and the application relied on the old default token type. They adjusted scope configuration on the requester to least privilege, explicitly specified the requested access-token type, updated the client not to expect refresh if unneeded, and tested with a read-only user.
 
-Một luồng khác vẫn dùng tham số legacy để hành động trong ngữ cảnh người khác. Luồng đó được tách khỏi đợt di chuyển internal-to-internal và đánh giá mô hình quyền/audit riêng. Không đánh dấu hoàn tất chỉ vì luồng Order-to-Invoice đã đạt.
+Another flow still used legacy parameters to act in another user's context. That flow was separated from the internal-to-internal migration and evaluated for its own permission and audit model. They did not mark the migration complete just because Order-to-Invoice passed.
 
-Kết quả mong đợi là một tập hợp hợp đồng rõ ràng cho từng use case, thay vì một feature flag được bật cho toàn bộ hệ thống.
+The desired outcome is a clear set of contracts per use case rather than a single feature flag flipped across the entire system.
 
-## 15. Bài tập áp dụng
+## 15. Practice Exercise
 
-Bạn nhận một realm có ba tích hợp:
+You inherit a realm with three integrations:
 
-- Backend A đổi token người dùng để gọi API B trong cùng realm.
-- Một SPA public client đang dùng hành vi downscope cũ.
-- Một công cụ hỗ trợ dùng request legacy có tham số chọn subject.
+- Backend A exchanges user tokens to call API B within the same realm.
+- A public SPA client relies on old downscoping behavior.
+- A support tool uses legacy requests with a parameter selecting the subject.
 
-Hãy chuẩn bị:
+Prepare:
 
-1. Bảng phân loại luồng nào phù hợp V2 internal-to-internal và luồng nào cần lộ trình khác.
-2. Cấu hình khái niệm requester, scope và audience cho A-to-B.
-3. Hợp đồng token đầu vào/đầu ra, gồm cả quyền không được có.
-4. Request mẫu đã che credential và chỉ rõ token type.
-5. Cách chứng minh bộ thử không còn đi qua fallback V1.
-6. Kịch bản sai audience, scope nhạy cảm, user thiếu quyền và token hết hạn.
-7. Chính sách vòng đời/thu hồi cùng cách đo hành vi thực tế.
-8. Kế hoạch loại permission và feature legacy khi không còn phụ thuộc.
+1. A classification table showing which flow fits V2 internal-to-internal and which need a different path.
+2. Conceptual requester, scope, and audience configuration for A-to-B.
+3. Input/output token contract, including prohibited permissions.
+4. Sample request with redacted credentials and explicit token type.
+5. How to prove the test suite no longer hits the V1 fallback.
+6. Scenarios for wrong audience, sensitive scope, under-privileged user, and expired token.
+7. Lifecycle/revocation policy along with how to measure actual behavior.
+8. A plan to remove legacy permissions and features once no dependencies remain.
 
-Một câu trả lời đạt yêu cầu phải giải thích được cơ chế nào xử lý request, scope thuộc client nào, audience được tạo/lọc ra sao và quyền cuối cùng được kiểm tra ở đâu. Những điểm đó quyết định tính đúng của di chuyển từ cơ chế cũ sang triển khai tiêu chuẩn.
-
-
+A satisfactory answer must explain which mechanism handles the request, which client owns the scopes, how audiences are produced/filtered, and where final permissions are enforced. Those points determine the correctness of migrating from legacy mechanisms to the standard implementation.

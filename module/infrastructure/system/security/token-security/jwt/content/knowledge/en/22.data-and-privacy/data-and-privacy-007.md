@@ -1,95 +1,95 @@
-# Tránh sao chép token vào nhật ký, công cụ phân tích và báo cáo lỗi
+# Avoiding Token Copying into Logs, Analytics Tools, and Error Reports
 
-> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chương:** Dữ liệu và riêng tư. Bài viết áp dụng cho mọi hệ thống phát hành, truyền, xác minh hoặc lưu JWT; không phụ thuộc ngôn ngữ lập trình, nền tảng hay framework.
+> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chapter:** Data and Privacy. This article applies to all systems that issue, transmit, verify, or store JWTs, independent of programming language, platform, or framework.
 
-## 1. Vì sao không được ghi token vào log?
+## 1. Why Must Tokens Never Be Logged?
 
-Access token, refresh token, ID Token và nhiều loại JWT khác có thể chứa thông tin xác thực hoặc hoạt động như credential. Nếu một bearer access token bị sao chép, người có token có thể sử dụng nó trong phạm vi quyền và thời hạn mà resource server chấp nhận. Refresh token còn có thể được dùng để xin access token mới. ID Token, authorization code, session cookie, JWT assertion và DPoP proof cũng có thể tiết lộ thông tin hoặc cho phép thực hiện hành động nếu bị lộ trong đúng ngữ cảnh.
+Access tokens, refresh tokens, ID Tokens, and many other JWT types can carry authentication data or act as credentials. If a bearer access token is copied, anyone holding that token can use it within the scope and lifetime accepted by the resource server. Refresh tokens can also be used to obtain new access tokens. ID Tokens, authorization codes, session cookies, JWT assertions, and DPoP proofs can likewise disclose information or authorize actions if exposed in the right context.
 
-Ghi token vào log, công cụ phân tích hoặc báo cáo lỗi tạo thêm bản sao credential ở những hệ thống vốn không được thiết kế để lưu bí mật xác thực. Các bản sao này có thể:
+Writing tokens into logs, analytics tools, or error reports creates extra copies of credentials in systems not designed to store authentication secrets. These copies can:
 
-- được lưu lâu hơn thời hạn token gốc;
-- được sao chép sang nhiều vùng lưu trữ, bản backup hoặc hệ thống SIEM;
-- được đọc bởi nhiều nhân sự hoặc nhà cung cấp hơn hệ thống xác thực;
-- xuất hiện trong kết quả tìm kiếm, dashboard, trace, alert hoặc ticket hỗ trợ;
-- bị tải xuống máy cá nhân hoặc chia sẻ qua email/chat;
-- tiếp tục tồn tại sau khi token đã hết hạn hoặc grant đã bị thu hồi.
+- be retained longer than the original token's lifetime;
+- be replicated across multiple storage tiers, backups, or SIEM platforms;
+- be readable by more personnel or vendors than the authentication system itself;
+- surface in search results, dashboards, traces, alerts, or support tickets;
+- be downloaded to personal workstations or shared via email/chat;
+- persist even after the token expires or the grant is revoked.
 
-**Nguyên tắc mặc định: không ghi giá trị credential vào bất kỳ log, trace, metric, analytics event, crash report hay báo cáo hỗ trợ nào.** Ghi nhận sự kiện xác thực và kết quả xử lý bằng metadata đã chọn lọc; không ghi token để “debug cho tiện”.
+**Default principle: never record credential values in any log, trace, metric, analytics event, crash report, or support report.** Record authentication events and processing outcomes using selected metadata; never log tokens for "debugging convenience."
 
-## 2. Những dữ liệu cần được xem là credential hoặc dữ liệu xác thực nhạy cảm
+## 2. Data That Must Be Treated as Credentials or Sensitive Authentication Data
 
-Không chỉ chuỗi JWT có ba segment mới cần bảo vệ. Opaque token, cookie và mã giao dịch cũng có thể có giá trị tương đương.
+Three-segment JWT strings are not the only items requiring protection. Opaque tokens, cookies, and transaction codes can carry equivalent value.
 
-| Dữ liệu | Vì sao cần bảo vệ | Xử lý mặc định |
+| Data | Why Protection Is Needed | Default Handling |
 | --- | --- | --- |
-| Access token | Có thể gọi API như bearer credential | Không log giá trị |
-| Refresh token | Có thể xin access token mới | Không log; bảo vệ nghiêm ngặt |
-| ID Token | Chứa thông tin xác thực, subject và ngữ cảnh đăng nhập | Không log nguyên token hoặc payload |
-| JWT client assertion / bearer assertion | Có thể xác thực client hoặc đại diện grant | Không log |
-| DPoP proof JWT | Có thể được phát lại trong cửa sổ hiệu lực và chứa thông tin khóa công khai | Không log nguyên proof |
-| Session cookie | Có thể đại diện phiên đăng nhập | Không log giá trị cookie |
-| Authorization code | Credential dùng một lần để đổi token | Không log |
-| `code_verifier` | Bí mật PKCE dùng khi đổi authorization code | Không log |
-| `state` và `nonce` | Liên kết giao dịch và bảo vệ luồng xác thực | Không log giá trị nguyên vẹn |
-| Client secret / private key | Bí mật xác thực hoặc ký | Tuyệt đối không log |
-| API key / password / recovery code | Credential có thể cấp quyền truy cập | Tuyệt đối không log |
-| Token fingerprint | Có thể liên kết nhiều sự kiện với cùng credential | Chỉ dùng khi có mục đích, bảo vệ và giới hạn truy cập |
+| Access token | Can invoke APIs as a bearer credential | Do not log value |
+| Refresh token | Can obtain new access tokens | Do not log; strictly protect |
+| ID Token | Contains authentication data, subject, and login context | Do not log raw token or payload |
+| JWT client assertion / bearer assertion | Can authenticate clients or represent grants | Do not log |
+| DPoP proof JWT | Replayable within validity window and carries public key info | Do not log raw proof |
+| Session cookie | Can represent an authenticated session | Do not log cookie value |
+| Authorization code | One-time credential exchangeable for tokens | Do not log |
+| `code_verifier` | PKCE secret used when exchanging authorization codes | Do not log |
+| `state` and `nonce` | Binds transactions and protects auth flows | Do not log verbatim values |
+| Client secret / private key | Authentication or signing secret | Strictly never log |
+| API key / password / recovery code | Credentials capable of granting access | Strictly never log |
+| Token fingerprint | Can link multiple events to the same credential | Use only with purpose, protection, and access limits |
 
-Các claim trong token cũng có thể là dữ liệu cá nhân hoặc dữ liệu nhạy cảm: `sub`, email, tên, tenant, nhóm, role, scope, địa chỉ, thiết bị, `auth_time`, `acr` và `amr`. Không log toàn bộ payload sau khi decode chỉ vì đã loại bỏ chữ ký.
+Claims inside tokens can also be personal or sensitive data: `sub`, email, name, tenant, groups, roles, scopes, address, device, `auth_time`, `acr`, and `amr`. Never log the entire decoded payload simply because the signature was stripped.
 
-JWT JWS thường chỉ được ký, không được mã hóa. Header và payload được Base64URL encode nên người có token có thể đọc nội dung. JWE có thể mã hóa payload nhưng vẫn là credential nhạy cảm và không nên được ghi vào log. Không xem Base64URL hoặc chữ ký là biện pháp ẩn dữ liệu.
+JWS JWTs are usually only signed, not encrypted. The header and payload are Base64URL-encoded, allowing any token holder to read their content. JWE encrypts the payload yet remains a sensitive credential that must not be logged. Never treat Base64URL or signatures as data-hiding controls.
 
-## 3. Token có thể rò rỉ qua những đâu?
+## 3. Where Can Tokens Leak?
 
-Một request đi qua nhiều thành phần. Chỉ chặn log ở ứng dụng chính là chưa đủ.
+A request passes through many components. Blocking logs solely in the main application is insufficient.
 
-| Bề mặt | Ví dụ dữ liệu có thể bị ghi |
+| Surface | Examples of Data That May Be Recorded |
 | --- | --- |
-| Application log | Authorization header, cookie, request object, exception message |
-| Reverse proxy / load balancer | Header, URL, query string, upstream request |
-| API gateway / WAF / CDN | Request/response header, body mẫu, security event |
-| APM / distributed tracing | Span attributes, HTTP header capture, baggage |
+| Application logs | Authorization headers, cookies, request objects, exception messages |
+| Reverse proxy / load balancer | Headers, URLs, query strings, upstream requests |
+| API gateway / WAF / CDN | Request/response headers, sampled bodies, security events |
+| APM / distributed tracing | Span attributes, HTTP header captures, baggage |
 | Error monitoring | Breadcrumbs, request context, local variables, stack context |
-| Browser analytics | URL, form fields, event properties, session replay |
-| Crash reporting | Memory snapshot, request object, local variable, console output |
-| Audit log | Token claim hoặc credential bị copy vào nội dung event |
-| Message broker / queue | Payload hoặc metadata của message chứa token |
-| Database query log | Giá trị bind parameter hoặc nội dung truy vấn |
-| SIEM / log search | Bản sao được chuyển tiếp từ các nguồn khác |
-| Support ticket | Token dán vào nội dung, ảnh chụp, HAR hoặc file debug |
-| CI/CD và test report | Token môi trường test hoặc secret từ pipeline |
-| Chat/email | Token được gửi để nhờ người khác kiểm tra lỗi |
+| Browser analytics | URLs, form fields, event properties, session replay |
+| Crash reporting | Memory snapshots, request objects, local variables, console output |
+| Audit logs | Token claims or credentials copied into event content |
+| Message broker / queue | Message payloads or metadata containing tokens |
+| Database query logs | Bind parameter values or query contents |
+| SIEM / log search | Copies forwarded from other sources |
+| Support tickets | Tokens pasted into descriptions, screenshots, HARs, or debug files |
+| CI/CD and test reports | Test-environment tokens or secrets from pipelines |
+| Chat/email | Tokens sent to ask colleagues for troubleshooting help |
 
-Một credential có thể bị ghi ở gateway trước khi request tới ứng dụng. Nếu chỉ redaction trong application logger, bản sao ở proxy hoặc WAF vẫn tồn tại.
+A credential can be logged at a gateway before the request even reaches the application. If redaction occurs only in the application logger, copies at the proxy or WAF remain.
 
-Cần lập bản đồ đường đi dữ liệu từ client đến resource server, authorization server, telemetry, kho log, backup, nhà cung cấp và quy trình hỗ trợ.
+Map the full data path from clients to resource servers, authorization servers, telemetry, log stores, backups, vendors, and support workflows.
 
-## 4. Các vị trí thường bị bỏ sót
+## 4. Commonly Overlooked Locations
 
-### 4.1. HTTP headers
+### 4.1. HTTP Headers
 
-Các header cần kiểm soát bao gồm:
+Headers requiring control include:
 
 - `Authorization`;
 - `Proxy-Authorization`;
 - `Cookie`;
 - `Set-Cookie`;
-- header tùy chỉnh như `X-Access-Token`, `X-Api-Key`, `X-Session-Token`;
-- `DPoP` và header chứa assertion/proof theo profile;
-- header được middleware hoặc gateway thêm vào để chuyển credential.
+- custom headers such as `X-Access-Token`, `X-Api-Key`, `X-Session-Token`;
+- `DPoP` and headers carrying assertions/proofs per profile;
+- headers injected by middleware or gateways to forward credentials.
 
-Tên HTTP header không phân biệt chữ hoa/chữ thường. Redaction phải chuẩn hóa tên header trước khi so khớp, tránh chỉ che `Authorization` nhưng bỏ sót `authorization` hoặc biến thể viết hoa khác.
+HTTP header names are case-insensitive. Redaction must normalize header names before matching, avoiding redacting `Authorization` while missing `authorization` or other casing variants.
 
-Với `Cookie`, cách an toàn mặc định là không ghi toàn bộ header. Nếu thật sự cần ghi một phần cookie không nhạy cảm, parser phải hiểu đúng cú pháp cookie và allowlist tên cookie được phép. Không dùng thao tác cắt chuỗi đơn giản vì có thể che sai giá trị hoặc để lộ cookie đứng sau dấu phân cách.
+For `Cookie`, the safe default is omitting the entire header. If logging a non-sensitive cookie part is genuinely required, the parser must properly parse cookie syntax and allowlist permitted cookie names. Never use naive string slicing, which may redact the wrong value or expose subsequent cookies after delimiters.
 
-`Set-Cookie` là response header; nó có thể chứa session credential mới. Cần redaction cả request lẫn response.
+`Set-Cookie` is a response header; it can contain fresh session credentials. Redact both requests and responses.
 
-### 4.2. URL và query string
+### 4.2. URLs and Query Strings
 
-Không đưa bearer token vào URL. URL có thể xuất hiện trong browser history, reverse proxy log, analytics, referrer, cache, error page và hệ thống giám sát.
+Never put bearer tokens in URLs. URLs can appear in browser history, reverse proxy logs, analytics, referrers, caches, error pages, and monitoring systems.
 
-Nếu hệ thống cũ đã nhận token qua query string, cần che các tham số như:
+If legacy systems still accept tokens in query strings, redact parameters such as:
 
 - `access_token`;
 - `refresh_token`;
@@ -100,27 +100,27 @@ Nếu hệ thống cũ đã nhận token qua query string, cần che các tham s
 - `client_secret`;
 - `assertion`;
 - `session`;
-- `state` và `nonce` nếu chúng gắn với transaction xác thực.
+- `state` and `nonce` when tied to authentication transactions.
 
-Tên tham số có thể khác chữ hoa/chữ thường hoặc được mã hóa URL. Redaction cần parse query đúng cách, giải mã tên tham số theo quy tắc phù hợp rồi so với allowlist tên nhạy cảm. Không chỉ tìm một chuỗi cố định trong URL.
+Parameter names may vary in casing or be URL-encoded. Redaction must properly parse queries, decode parameter names according to proper rules, and match against sensitive-name allowlists. Never rely solely on searching for a fixed substring in the URL.
 
-### 4.3. Request và response body
+### 4.3. Request and Response Bodies
 
-Token có thể xuất hiện trong JSON, form-urlencoded, multipart, GraphQL variables, RPC metadata hoặc response body. Ví dụ endpoint token trả access token và refresh token trong JSON; nếu HTTP client tự log response body khi lỗi, credential sẽ được lưu lại.
+Tokens can appear in JSON, form-urlencoded, multipart, GraphQL variables, RPC metadata, or response bodies. For instance, the token endpoint returns access tokens and refresh tokens in JSON; if an HTTP client automatically logs response bodies on errors, credentials are persisted.
 
-Không bật body capture toàn cục cho endpoint xác thực. Với các endpoint cần quan sát, chỉ ghi metadata an toàn như status code, content type, kích thước response và thời gian xử lý. Nếu cần ghi body để điều tra dữ liệu nghiệp vụ, phải dùng schema allowlist và loại bỏ trường credential trước khi phát ra khỏi tiến trình.
+Never enable global body capture for authentication endpoints. For observable endpoints, record only safe metadata such as status code, content type, response size, and processing time. If logging bodies is required to investigate business data, enforce a schema allowlist and strip credential fields before data leaves the process.
 
-### 4.4. Exception và thông báo lỗi
+### 4.4. Exceptions and Error Messages
 
-Một exception có thể chứa toàn bộ request, URL, header hoặc response body. Không nối token vào message để dễ debug. Không serialize nguyên đối tượng request/response khi bắt lỗi.
+An exception may embed the entire request, URL, headers, or response body. Never concatenate tokens into messages for easier debugging. Never serialize raw request/response objects inside error handlers.
 
-Thông báo an toàn nên mô tả loại lỗi và vị trí xử lý, ví dụ `token_signature_invalid`, `token_expired` hoặc `refresh_grant_revoked`; không đưa giá trị token, claim nhạy cảm hay request dump vào message.
+Safe error messages should describe the failure category and processing stage, such as `token_signature_invalid`, `token_expired`, or `refresh_grant_revoked`; never include token values, sensitive claims, or request dumps in messages.
 
-## 5. Thiết kế log theo allowlist
+## 5. Designing Logs with an Allowlist
 
-Cách an toàn nhất là định nghĩa schema log chỉ chứa những trường cần cho vận hành và điều tra. Mặc định loại bỏ credential, sau đó chủ động thêm metadata đã được phê duyệt.
+The safest approach is defining a log schema containing only fields required for operations and investigation. Exclude credentials by default, then explicitly add approved metadata.
 
-Ví dụ event an toàn:
+Safe event example:
 
 ~~~json
 {
@@ -139,144 +139,144 @@ Ví dụ event an toàn:
 }
 ~~~
 
-Event này cung cấp thông tin để phân tích lỗi mà không cần token. Tên issuer/client/resource được thay bằng alias cấu hình nếu URL hoặc định danh thật có thể tiết lộ topology hoặc tenant.
+This event supplies diagnostic context without needing the token. Issuer/client/resource names are replaced by configured aliases when real URLs or IDs could disclose topology or tenants.
 
-Một schema log có thể cho phép:
+A log schema can permit:
 
-- event type và reason code;
-- request/correlation ID không chứa credential;
-- tên dịch vụ hoặc alias issuer/resource;
-- loại token profile;
-- kết quả xác minh;
-- status code và latency;
-- bucket kích thước token;
-- phiên bản policy hoặc key set;
-- thời điểm và vùng xử lý;
-- subject/client reference đã giả danh hóa khi thực sự cần.
+- event type and reason code;
+- credential-free request/correlation IDs;
+- service name or issuer/resource aliases;
+- token profile type;
+- verification outcome;
+- status code and latency;
+- token size bucket;
+- policy or key-set version;
+- timestamp and processing region;
+- pseudonymized subject/client references when genuinely required.
 
-Không ghi mặc định:
+Never log by default:
 
-- raw JWT hoặc opaque token;
-- Authorization/Cookie/Set-Cookie header;
-- toàn bộ claims payload;
-- private key, client secret hoặc password;
-- authorization code, PKCE verifier;
-- toàn bộ request/response body;
-- `sub`, email, tên hoặc tenant ID nguyên bản nếu không cần;
-- nonce, `jti`, DPoP proof nguyên vẹn.
+- raw JWTs or opaque tokens;
+- Authorization/Cookie/Set-Cookie headers;
+- entire claims payloads;
+- private keys, client secrets, or passwords;
+- authorization codes, PKCE verifiers;
+- full request/response bodies;
+- raw `sub`, email, name, or tenant ID unless required;
+- verbatim nonces, `jti`, or DPoP proofs.
 
-## 6. Redaction phải diễn ra trước khi dữ liệu rời khỏi nguồn
+## 6. Redaction Must Happen Before Data Leaves the Source
 
-Redaction ở hệ thống log trung tâm có ích như lớp phòng thủ bổ sung, nhưng nếu gateway hoặc APM đã nhận và lưu token trước đó thì việc che ở SIEM không xóa được bản sao ban đầu.
+Redaction at a central logging platform serves as a useful secondary defense, yet if a gateway or APM has already received and stored the token, masking in the SIEM does not erase the original copy.
 
-Nên áp dụng theo thứ tự:
+Apply in order:
 
-1. **Tại ứng dụng/client:** không đưa token vào log statement, exception, analytics event hoặc crash context.
-2. **Tại middleware và HTTP client/server:** loại bỏ credential header, cookie, body field và query parameter trước khi ghi log.
-3. **Tại proxy/gateway/WAF:** tắt capture credential; cấu hình redact header, cookie, URL và body theo endpoint.
-4. **Tại APM/error SDK:** tắt tự động thu thập header/body nhạy cảm; chỉ bật các trường allowlist.
-5. **Tại collector và SIEM:** áp dụng redaction bổ sung để bắt lỗi cấu hình ở upstream.
-6. **Tại kho lưu trữ:** giới hạn truy cập, retention, export và backup.
+1. **At the application/client:** never pass tokens into log statements, exceptions, analytics events, or crash contexts.
+2. **At middleware and HTTP clients/servers:** strip credential headers, cookies, body fields, and query parameters before logging.
+3. **At proxies/gateways/WAFs:** disable credential capture; configure header, cookie, URL, and body redaction per endpoint.
+4. **At APM/error SDKs:** disable automatic collection of sensitive headers/bodies; enable only allowlisted fields.
+5. **At collectors and SIEMs:** apply supplementary redaction to catch upstream misconfigurations.
+6. **At storage:** restrict access, retention, exports, and backups.
 
-Không xem redaction downstream là lý do để tiếp tục phát raw token ở upstream. Mỗi thành phần cần có cấu hình và kiểm thử riêng.
+Never treat downstream redaction as an excuse to continue emitting raw tokens upstream. Every component requires separate configuration and verification.
 
-### 6.1. Ưu tiên schema-aware redaction
+### 6.1. Prefer Schema-Aware Redaction
 
-Redaction nên hiểu cấu trúc dữ liệu:
+Redaction should understand data structures:
 
-- nhận diện tên header không phân biệt hoa thường;
-- parse cookie và query parameter đúng cú pháp;
-- parse JSON/form theo schema cho phép;
-- che toàn bộ giá trị của trường nhạy cảm;
-- xử lý object lồng nhau và mảng;
-- xử lý tên trường alias theo allowlist;
-- không serialize đối tượng chứa credential trước khi redaction.
+- match header names case-insensitively;
+- parse cookies and query parameters with proper syntax;
+- parse JSON/forms per permitted schemas;
+- redact the entire value of sensitive fields;
+- traverse nested objects and arrays;
+- handle aliased field names via allowlists;
+- never serialize credential-bearing objects prior to redaction.
 
-Regex có thể là lớp phát hiện bổ sung nhưng không đủ làm cơ chế duy nhất. Token opaque không nhất thiết có dấu chấm; JWT có thể bị encode, escape hoặc nằm trong trường mang tên khác. Regex nhận diện chuỗi ba segment có thể bỏ sót token và cũng có thể che nhầm dữ liệu không phải credential.
+Regex can act as a supplementary detection layer, not the sole mechanism. Opaque tokens do not necessarily contain dots; JWTs may be encoded, escaped, or placed in unexpectedly named fields. A regex matching three-segment strings can miss tokens while falsely redacting non-credential data.
 
-### 6.2. Redact toàn bộ giá trị
+### 6.2. Redact the Entire Value
 
-Không che một phần token rồi giữ phần còn lại, ví dụ chỉ ẩn vài ký tự đầu/cuối, trừ khi có nhu cầu đã được đánh giá và chính sách rõ. Một phần token vẫn có thể giúp tương quan, nhận diện hoặc vô tình để lộ cấu trúc.
+Do not partially mask a token and retain the remainder—such as preserving the first/last few characters—unless a clear, evaluated policy requires it. Partial tokens still enable correlation, identification, or unintended structural disclosure.
 
-Giá trị thay thế nên đơn giản, ví dụ `[REDACTED]`. Không ghi token đã decode, payload đã bỏ chữ ký hoặc token đã mã hóa lại. Các biến thể này vẫn có thể chứa dữ liệu nhạy cảm hoặc credential còn sử dụng được.
+Use a simple replacement placeholder such as `[REDACTED]`. Never log decoded tokens, signature-stripped payloads, or re-encrypted tokens. Those variants may still expose sensitive data or usable credentials.
 
-### 6.3. Fail closed khi không thể redact
+### 6.3. Fail Closed When Redaction Fails
 
-Nếu logger không thể parse một trường có khả năng chứa credential, lựa chọn an toàn là bỏ trường hoặc bỏ toàn bộ body/header khỏi log. Không ghi raw dữ liệu vì “redaction lỗi”.
+If a logger cannot parse a field that might hold credentials, the safe choice is dropping that field or dropping the entire body/header from logs. Never log raw data simply because "redaction failed."
 
-Với endpoint token, endpoint callback OIDC và endpoint refresh, nên tắt body logging mặc định. Có thể ghi metadata kỹ thuật riêng đã được allowlist.
+For token endpoints, OIDC callback endpoints, and refresh endpoints, disable body logging by default. Log only separately allowlisted technical metadata.
 
-## 7. Cấu hình APM và distributed tracing
+## 7. Configuring APM and Distributed Tracing
 
-APM thường tự động thu thập HTTP request/response để giúp chẩn đoán. Điều này có thể vô tình lưu token trong span.
+APMs often capture HTTP requests/responses automatically for diagnostics. This can inadvertently persist tokens inside spans.
 
-Cần kiểm soát:
+Enforce controls:
 
-- không capture `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `DPoP` hoặc custom credential headers;
-- không capture body của token endpoint, callback, login, refresh hoặc endpoint chứa credential;
-- không đưa token vào span name, attributes, events hoặc exception details;
-- không đưa token, authorization code, nonce hoặc session ID vào trace baggage;
-- không tạo URL span có query string nhạy cảm;
-- kiểm tra agent/instrumentation tự động thêm thuộc tính trước khi export;
-- giới hạn quyền đọc trace và thời gian lưu.
+- never capture `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `DPoP`, or custom credential headers;
+- never capture bodies of token, callback, login, refresh, or credential-bearing endpoints;
+- never place tokens in span names, attributes, events, or exception details;
+- never put tokens, authorization codes, nonces, or session IDs in trace baggage;
+- never record span URLs containing sensitive query strings;
+- inspect auto-instrumented agents for attributes added before export;
+- restrict trace read permissions and retention windows.
 
-Trace context/baggage có thể được truyền qua nhiều dịch vụ. Một token bị thêm vào baggage có thể lan rộng tới toàn bộ service graph. Chỉ truyền correlation ID hoặc metadata an toàn; không dùng baggage như kho credential.
+Trace context/baggage can propagate across many services. A token placed in baggage can spread across the entire service graph. Propagate only correlation IDs or safe metadata; never use baggage as credential transport.
 
-## 8. Công cụ phân tích, session replay và analytics
+## 8. Analytics Tools, Session Replay, and Telemetry
 
-Browser analytics và session replay có thể ghi nhận URL, click, form input, DOM text hoặc network request. Không cho các công cụ này thu thập:
+Browser analytics and session replay can record URLs, clicks, form inputs, DOM text, or network requests. Prevent these tools from collecting:
 
-- access/refresh/ID token;
-- session cookie;
-- authorization code;
-- password, OTP và code verifier;
-- nội dung form xác thực;
-- response body từ token endpoint;
-- dữ liệu claim hoặc hồ sơ cá nhân không cần cho phân tích.
+- access/refresh/ID tokens;
+- session cookies;
+- authorization codes;
+- passwords, OTPs, and code verifiers;
+- authentication form contents;
+- response bodies from token endpoints;
+- claim data or personal profiles unnecessary for analytics.
 
-Cấu hình masking ở cả phía client và collector. Nếu công cụ có chế độ allowlist, chỉ gửi event và thuộc tính đã định nghĩa. Không chỉ dựa vào việc che input field vì token có thể nằm trong URL, JavaScript state, network payload hoặc DOM attribute.
+Configure masking on both client and collector sides. If the tool supports an allowlist mode, emit only explicitly defined events and properties. Never rely solely on masking input fields, because tokens can reside in URLs, JavaScript state, network payloads, or DOM attributes.
 
-Một event analytics phù hợp có thể là `login_completed`, `token_refresh_failed` hoặc `authentication_step_up_required`, kèm outcome, loại client và reason code đã chuẩn hóa. Không gửi token, email, `sub` hoặc toàn bộ claim làm event property.
+Appropriate analytics events include `login_completed`, `token_refresh_failed`, or `authentication_step_up_required`, paired with outcome, client type, and standardized reason codes. Never send tokens, emails, `sub`, or full claims as event properties.
 
-## 9. Báo cáo lỗi, crash dump và hỗ trợ kỹ thuật
+## 9. Error Reports, Crash Dumps, and Technical Support
 
-### 9.1. Error monitoring
+### 9.1. Error Monitoring
 
-SDK báo lỗi có thể tự thu thập breadcrumb, request context, local variables và network metadata. Trước khi gửi dữ liệu ra ngoài:
+Error-reporting SDKs can automatically gather breadcrumbs, request contexts, local variables, and network metadata. Before exporting data externally:
 
-- tắt capture header/body nhạy cảm;
-- scrub request URL và query;
-- loại bỏ credential khỏi breadcrumb;
-- không đính kèm token vào exception message;
-- không gửi local variable chứa token nếu SDK hỗ trợ variable capture;
-- giới hạn dữ liệu context được phép đính kèm;
-- kiểm tra payload thực tế được gửi tới nhà cung cấp.
+- disable capture of sensitive headers/bodies;
+- scrub request URLs and queries;
+- remove credentials from breadcrumbs;
+- never embed tokens in exception messages;
+- disable local-variable capture when variables may hold tokens;
+- limit allowed attached context data;
+- inspect actual payloads transmitted to the vendor.
 
-### 9.2. Crash dump và memory snapshot
+### 9.2. Crash Dumps and Memory Snapshots
 
-Memory dump có thể chứa token dù ứng dụng không chủ động ghi log. Cần cân nhắc có thực sự cần dump đầy đủ hay không; nếu cần, bảo vệ quyền truy cập, mã hóa khi lưu/truyền, giới hạn thời gian lưu và kiểm soát tải xuống.
+Memory dumps can contain tokens even when the application never logs them. Evaluate whether full dumps are genuinely required; if so, enforce strict access controls, encryption in transit and at rest, tight retention limits, and download controls.
 
-Không đưa request object hoặc toàn bộ authentication context vào crash report nếu chỉ cần stack trace, build version và reason code. Dữ liệu dump cần được xử lý như dữ liệu nhạy cảm.
+Never attach raw request objects or full authentication contexts to crash reports when stack traces, build versions, and reason codes suffice. Treat dump artifacts as sensitive data.
 
-### 9.3. Ticket hỗ trợ và file chẩn đoán
+### 9.3. Support Tickets and Diagnostic Files
 
-Không yêu cầu người dùng gửi JWT thật, refresh token, cookie hoặc authorization code để điều tra. Hướng dẫn họ cung cấp:
+Never ask users to send real JWTs, refresh tokens, cookies, or authorization codes for troubleshooting. Instruct them to provide:
 
 - request ID/correlation ID;
-- timestamp và timezone;
+- timestamp and timezone;
 - endpoint alias;
-- HTTP status và reason code;
-- loại client và phiên bản ứng dụng;
-- token profile và bucket kích thước;
-- thông tin đã giả danh hóa theo quy trình.
+- HTTP status and reason code;
+- client type and application version;
+- token profile and size bucket;
+- pseudonymized details per procedure.
 
-Nếu cần tái hiện lỗi, dùng token giả lập ở môi trường test với khóa test riêng. HAR, network trace, screenshot và console export phải được kiểm tra/redact trước khi chia sẻ.
+If reproduction is required, use synthetic tokens in a test environment with dedicated test keys. HAR files, network traces, screenshots, and console exports must be inspected and redacted before sharing.
 
-## 10. Correlation khi không lưu raw token
+## 10. Correlation Without Storing Raw Tokens
 
-Đội vận hành đôi khi cần biết nhiều sự kiện có liên quan đến cùng một credential hay không, ví dụ điều tra refresh token reuse. Không cần lưu raw token để làm điều đó.
+Operations teams sometimes need to determine whether multiple events involve the same credential—for instance, investigating refresh token reuse. Storing raw tokens is unnecessary for this.
 
-Một lựa chọn là tạo fingerprint bằng HMAC với khóa bí mật dành riêng cho mục đích correlation:
+One option is computing an HMAC fingerprint using a secret key dedicated exclusively to correlation:
 
 ~~~text
 fingerprint = truncate(
@@ -285,55 +285,55 @@ fingerprint = truncate(
 )
 ~~~
 
-Cần áp dụng các điều kiện:
+Enforce these conditions:
 
-- dùng khóa HMAC riêng, không tái sử dụng signing key hoặc encryption key;
-- quản lý version và rotation của correlation key;
-- giới hạn ai có thể đọc fingerprint;
-- chỉ tạo fingerprint khi có mục đích điều tra được phê duyệt;
-- không đưa fingerprint vào metric label có cardinality cao;
-- không dùng fingerprint thay cho token validation hoặc authorization;
-- giới hạn retention và khả năng liên kết giữa các hệ thống.
+- use a dedicated HMAC key; never reuse signing keys or encryption keys;
+- manage versioning and rotation for the correlation key;
+- restrict who can read fingerprints;
+- generate fingerprints only for approved investigative purposes;
+- never use fingerprints as high-cardinality metric labels;
+- never substitute fingerprints for token validation or authorization;
+- limit retention and cross-system linkability.
 
-Fingerprint vẫn là dữ liệu giả danh hóa có thể liên kết sự kiện với cùng credential. Nó không phải dữ liệu hoàn toàn vô danh. Nếu không cần correlation theo token, không tạo fingerprint.
+A fingerprint remains pseudonymized data capable of linking events to the same credential. It is not fully anonymous data. If token-level correlation is unnecessary, do not generate fingerprints.
 
-Không dùng raw SHA-256 token như một mặc định không cần đánh giá. HMAC giúp người chỉ có log khó kiểm tra candidate token offline nếu không có khóa HMAC, nhưng khóa HMAC vẫn phải được bảo vệ.
+Never default to unkeyed raw SHA-256 of tokens without evaluation. HMAC prevents someone with only log access from testing candidate tokens offline without the HMAC key, though the HMAC key itself must be protected.
 
-## 11. Giảm dữ liệu claim trong audit và telemetry
+## 11. Minimizing Claim Data in Audits and Telemetry
 
-Ngay cả khi token được redact, log có thể vẫn chứa claims được copy ra ngoài. Ví dụ ghi toàn bộ `sub`, `email`, `groups`, `roles`, `tenant_id`, `acr` và `amr` có thể tạo hồ sơ hoạt động nhạy cảm.
+Even after redacting tokens, logs can still capture copied claims. Logging full `sub`, `email`, `groups`, `roles`, `tenant_id`, `acr`, and `amr` creates sensitive behavioral profiles.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Authentication event:** ai/ứng dụng nào đã xác thực, kết quả và thời điểm theo mức cần thiết.
-- **Authorization event:** quyết định cho phép/từ chối, resource class, action và reason code.
-- **Token lifecycle event:** phát hành, refresh, revoke, expiry hoặc reuse detection.
-- **Security incident event:** credential nghi bị lộ, proof thất bại hoặc replay.
+- **Authentication events:** which user/app authenticated, outcome, and timestamp at required granularity.
+- **Authorization events:** allow/deny decision, resource class, action, and reason code.
+- **Token lifecycle events:** issuance, refresh, revocation, expiry, or reuse detection.
+- **Security incident events:** suspected credential exposure, failed proof, or replay.
 
-Dùng subject reference giả danh hóa hoặc mã nội bộ được kiểm soát khi cần điều tra. Không dùng email hoặc tên làm định danh log mặc định. Nếu cần biết role/scope, log policy category hoặc quyền đã chuẩn hóa thay vì toàn bộ claim.
+Use controlled internal identifiers or pseudonymized subject references when investigation is required. Never use email or name as default log identifiers. When role/scope context is needed, log policy categories or standardized permissions rather than full claims.
 
-Cũng cần giới hạn cardinality metric. Không dùng token, `sub`, `jti`, email hoặc session ID làm nhãn metric; chúng tạo dữ liệu lớn và có thể làm lộ danh tính. Metric nên dùng reason code, token profile, client class, resource alias và bucket.
+Also cap metric cardinality. Never use tokens, `sub`, `jti`, email, or session IDs as metric labels; they inflate storage and can disclose identity. Metrics should use reason codes, token profiles, client classes, resource aliases, and buckets.
 
-## 12. Quyền truy cập, retention và chia sẻ dữ liệu log
+## 12. Access Controls, Retention, and Log Data Sharing
 
-Redaction là bước đầu; dữ liệu log sau đó vẫn cần được quản lý.
+Redaction is the first step; stored log data still requires governance.
 
-- Phân quyền theo vai trò và nhu cầu công việc.
-- Tách quyền quản trị log khỏi quyền truy cập hệ thống xác thực khi có thể.
-- Mã hóa log khi truyền và khi lưu.
-- Ghi audit cho thao tác tìm kiếm, export và chia sẻ dữ liệu nhạy cảm.
-- Giới hạn retention theo mục đích và yêu cầu pháp lý.
-- Kiểm soát backup, snapshot, archive và bản sao của nhà cung cấp.
-- Hạn chế tải log về máy cá nhân.
-- Xóa hoặc hết hạn dữ liệu theo lịch đã định, bao gồm các bản sao có thể quản lý.
-- Đánh giá vị trí lưu trữ, nhà cung cấp và quyền truy cập xuyên biên giới.
-- Không gửi log có dữ liệu nhạy cảm vào workspace công cộng hoặc công cụ AI chưa được phê duyệt.
+- Enforce role-based access control by job need.
+- Separate log administration rights from authentication system access where possible.
+- Encrypt logs in transit and at rest.
+- Audit searches, exports, and sharing of sensitive data.
+- Limit retention to operational purpose and legal obligations.
+- Govern backups, snapshots, archives, and vendor replicas.
+- Restrict downloading logs to personal devices.
+- Purge or expire data on defined schedules across manageable copies.
+- Evaluate storage locations, vendors, and cross-border access.
+- Never paste logs containing sensitive data into public workspaces or unapproved AI tools.
 
-Nếu phát hiện token đã vào kho log, cần xem xét toàn bộ bản sao, quyền truy cập, retention và backup; không giả định xóa một bản ghi ở dashboard sẽ xóa mọi bản sao.
+If a token is discovered in a log store, inspect all replicas, access controls, retention, and backups; never assume deleting one record from a dashboard erases every copy.
 
-## 13. Ví dụ trước và sau khi redact
+## 13. Before-and-After Redaction Examples
 
-### 13.1. Log không an toàn
+### 13.1. Insecure Log
 
 ~~~text
 POST /oauth/token?client_id=portal
@@ -351,9 +351,9 @@ Response:
 }
 ~~~
 
-Nếu HTTP logger ghi request/response như trên, nó lưu cả client credential, refresh token cũ và token mới.
+If an HTTP logger records requests and responses like this, it stores the client credential, the old refresh token, and the newly issued tokens.
 
-### 13.2. Log an toàn hơn
+### 13.2. Safer Log
 
 ~~~json
 {
@@ -370,193 +370,192 @@ Nếu HTTP logger ghi request/response như trên, nó lưu cả client credenti
 }
 ~~~
 
-Event thứ hai ghi kết quả và metadata cần thiết. Không cần ghi token response, request body hoặc Authorization header.
+The second event captures outcomes and essential metadata without logging token responses, request bodies, or Authorization headers.
 
-### 13.3. Exception không nên chứa response body
+### 13.3. Exceptions Should Not Contain Response Bodies
 
-Không an toàn:
+Insecure:
 
 ~~~text
 Refresh failed. Response was: [FULL TOKEN RESPONSE]
 ~~~
 
-An toàn hơn:
+Safer:
 
 ~~~text
 Token refresh rejected: reason=refresh_grant_revoked request_id=req-a81c
 ~~~
 
-Reason code nên đến từ tập giá trị đã chuẩn hóa. Không đưa nội dung server tùy ý hoặc dữ liệu đầu vào của attacker vào log mà không xử lý, vì chúng cũng có thể gây log injection.
+Reason codes should come from a standardized set. Never log arbitrary server payloads or unsanitized attacker inputs, which can also cause log injection.
 
-## 14. Quy trình triển khai redaction
+## 14. Redaction Rollout Workflow
 
-Một quy trình có thể áp dụng:
+An applicable workflow:
 
-1. **Lập inventory credential:** xác định tất cả token, cookie, code, key và header nhạy cảm.
-2. **Vẽ data flow:** liệt kê client, gateway, proxy, service, APM, analytics, crash reporting, SIEM, backup và support.
-3. **Định nghĩa schema log allowlist:** xác định trường được phép ghi theo từng event.
-4. **Tắt capture mặc định:** đặc biệt với Authorization, Cookie, Set-Cookie, body endpoint xác thực và query string.
-5. **Cài redaction tại nguồn:** xử lý header, cookie, URL, body, exception và telemetry trước khi export.
-6. **Thêm defense-in-depth:** collector và SIEM có lớp phát hiện/redaction bổ sung.
-7. **Giới hạn dữ liệu cá nhân:** giả danh hóa subject, alias issuer/client và bỏ claim không cần.
-8. **Bảo vệ log store:** RBAC, encryption, audit, retention và kiểm soát export.
-9. **Kiểm thử mọi sink:** dùng canary credential giả để xác minh không xuất hiện trong log/trace/report.
-10. **Giám sát cấu hình:** kiểm tra sau mỗi lần nâng cấp agent, gateway, SDK hoặc thêm dịch vụ mới.
+1. **Inventory credentials:** identify all tokens, cookies, codes, keys, and sensitive headers.
+2. **Map data flows:** list clients, gateways, proxies, services, APMs, analytics, crash reporting, SIEMs, backups, and support.
+3. **Define an allowlist log schema:** specify permitted fields per event type.
+4. **Disable default capture:** especially for Authorization, Cookie, Set-Cookie, authentication endpoint bodies, and query strings.
+5. **Implement source-side redaction:** scrub headers, cookies, URLs, bodies, exceptions, and telemetry prior to export.
+6. **Add defense-in-depth:** apply supplementary detection/redaction at collectors and SIEMs.
+7. **Minimize personal data:** pseudonymize subjects, alias issuers/clients, and drop unneeded claims.
+8. **Secure log stores:** enforce RBAC, encryption, auditing, retention, and export controls.
+9. **Test every sink:** inject synthetic canary credentials to verify none appear in logs/traces/reports.
+10. **Monitor configuration:** re-verify after every upgrade to agents, gateways, SDKs, or newly added services.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Request / Response có credential"] --> B["Application và middleware"]
+    A["Request / Response with credential"] --> B["Application and middleware"]
     B --> C["Allowlist event schema"]
-    C --> D["Redact header, cookie, URL, body, exception"]
+    C --> D["Redact headers, cookies, URLs, bodies, exceptions"]
     D --> E["APM / Proxy / Analytics / Error SDK"]
-    E --> F["Collector redaction bổ sung"]
+    E --> F["Additional collector redaction"]
     F --> G["Log store / SIEM"]
     G --> H["RBAC, encryption, audit, retention"]
     D --> I["Safe operational metadata"]
     I --> G
-    J["Canary tests và config audit"] --> D
+    J["Canary tests and config audits"] --> D
     J --> E
     J --> F
 ~~~
 
-Redaction ở collector là lớp bổ sung. Các thành phần đầu nguồn vẫn phải tránh thu thập credential trước khi gửi dữ liệu.
+Collector-level redaction is a backup layer. Upstream components must still avoid capturing credentials before emitting data.
 
-## 15. Kiểm thử để phát hiện rò rỉ
+## 15. Testing to Detect Leakage
 
-Kiểm thử phải bao phủ toàn bộ pipeline, không chỉ unit test của logger.
+Testing must cover the entire pipeline, not merely logger unit tests.
 
-| Nhóm | Kiểm thử | Kết quả mong đợi |
+| Category | Test | Expected Result |
 | --- | --- | --- |
-| Authorization header | Gửi canary bearer token | Không xuất hiện raw token trong log |
-| Header casing | Dùng authorization, AUTHORIZATION | Đều được redact |
-| Cookie | Gửi session cookie trong request | Giá trị cookie không xuất hiện |
-| Set-Cookie | Server phát session cookie | Response cookie không bị log |
-| Custom header | Gửi X-Access-Token hoặc header đã đăng ký | Được redact |
-| Query | Đặt token/code trong query string | URL log không còn giá trị nhạy cảm |
-| JSON body | Token nằm trong object lồng nhau/mảng | Trường nhạy cảm bị loại bỏ |
-| Form body | Refresh token và code verifier | Body không bị capture |
-| Token endpoint response | Response có access/refresh token | Không có response body trong telemetry |
-| Exception | Lỗi chứa request/response object | Message và context không chứa credential |
-| APM | HTTP auto instrumentation | Span không chứa credential header/body |
-| Analytics | Session replay/form capture | Không thu thập token và trường xác thực |
-| Crash report | Local context có token | Token không được đính kèm |
-| Support export | HAR và screenshot | Có bước redact trước chia sẻ |
-| Log injection | Giá trị chứa newline/control characters | Không thể giả mạo log record |
-| Correlation | Bật fingerprint theo policy | Chỉ HMAC fingerprint được phép; raw token vắng mặt |
-| Retention | Hết thời hạn lưu | Dữ liệu hết hạn theo policy ở các bản sao được quản lý |
-| Config drift | Nâng cấp SDK/agent | Kiểm thử xác nhận redaction vẫn hoạt động |
+| Authorization header | Send canary bearer token | No raw token appears in logs |
+| Header casing | Use `authorization`, `AUTHORIZATION` | All variants redacted |
+| Cookie | Send session cookie in request | Cookie value does not appear |
+| Set-Cookie | Server issues session cookie | Response cookie is not logged |
+| Custom header | Send `X-Access-Token` or registered header | Redacted |
+| Query | Put token/code in query string | Logged URL contains no sensitive value |
+| JSON body | Token inside nested object/array | Sensitive fields stripped |
+| Form body | Refresh token and code verifier | Body is not captured |
+| Token endpoint response | Response contains access/refresh token | No response body in telemetry |
+| Exception | Error containing request/response object | Message and context contain no credentials |
+| APM | HTTP auto-instrumentation | Spans contain no credential headers/bodies |
+| Analytics | Session replay/form capture | Does not collect tokens or auth fields |
+| Crash report | Local context holds token | Token is not attached |
+| Support export | HAR and screenshots | Redaction step verified before sharing |
+| Log injection | Values with newlines/control characters | Cannot forge log records |
+| Correlation | Policy-approved fingerprint enabled | Only HMAC fingerprint allowed; raw token absent |
+| Retention | Retention period expires | Data purged per policy across managed copies |
+| Config drift | SDK/agent upgrade | Tests confirm redaction remains active |
 
-### 15.1. Dùng canary credential giả
+### 15.1. Using Synthetic Canary Credentials
 
-Trong môi trường test, tạo chuỗi canary riêng không có quyền truy cập thật, sau đó đưa nó qua các đường xử lý:
+In a test environment, create a dedicated canary string with zero real privileges, then pass it through all processing paths:
 
-- Authorization header;
-- cookie;
-- query parameter;
-- request/response body;
-- exception;
-- trace attribute;
-- analytics event;
-- crash report giả lập.
+- Authorization headers;
+- cookies;
+- query parameters;
+- request/response bodies;
+- exceptions;
+- trace attributes;
+- analytics events;
+- simulated crash reports.
 
-Sau đó tìm canary trong mọi sink test. Nếu xuất hiện ở bất kỳ nơi nào, pipeline chưa đạt. Không dùng token production làm dữ liệu kiểm thử redaction.
+Then search for the canary across every test sink. If it surfaces anywhere, the pipeline fails. Never use production tokens as redaction test data.
 
-### 15.2. Kiểm thử sau thay đổi cấu hình
+### 15.2. Testing After Configuration Changes
 
-Redaction có thể bị vô hiệu hóa khi:
+Redaction can silently break when:
 
-- thêm agent APM mới;
-- nâng cấp gateway;
-- bật debug mode;
-- thêm middleware HTTP;
-- thay đổi schema event;
-- bật session replay;
-- thay đổi nhà cung cấp error monitoring.
+- adding a new APM agent;
+- upgrading a gateway;
+- enabling debug mode;
+- adding HTTP middleware;
+- changing event schemas;
+- enabling session replay;
+- switching error-monitoring vendors.
 
-Đưa kiểm thử canary vào CI/CD và kiểm tra cấu hình production định kỳ. Một cấu hình đã đúng ở phiên bản trước không bảo đảm vẫn đúng sau khi thay đổi instrumentation.
+Integrate canary tests into CI/CD and periodically audit production configurations. A setting that passed in an earlier version does not guarantee safety after instrumentation changes.
 
-## 16. Xử lý khi token đã bị ghi vào log
+## 16. Handling Tokens Already Written to Logs
 
-Nếu phát hiện raw token hoặc credential trong log, xem đó là sự cố lộ credential và đánh giá mức độ sử dụng được của dữ liệu.
+If raw tokens or credentials are discovered in logs, treat it as a credential exposure incident and assess data usability.
 
-1. Xác định loại credential, issuer, client, subject, audience và thời điểm bị ghi.
-2. Xác định log sink, index, trace, analytics, crash report, export, backup và nhà cung cấp đã nhận bản sao.
-3. Xác định ai có quyền đọc hoặc đã truy cập dữ liệu.
-4. Đánh giá token còn hiệu lực không; kiểm tra log truy cập và dấu hiệu sử dụng bất thường.
-5. Thu hồi refresh token/grant hoặc session liên quan khi phù hợp.
-6. Với access token JWT, áp dụng cơ chế revoke/introspection/denylist nếu có; nếu không, đánh giá cửa sổ còn hiệu lực và giảm thiểu theo policy.
-7. Nếu client secret hoặc private signing key bị lộ, xoay credential/key theo quy trình quản lý khóa.
-8. Với authorization code hoặc PKCE verifier, kiểm tra transaction và vô hiệu hóa giao dịch còn hiệu lực.
-9. Hạn chế truy cập log và phối hợp xóa/redact bản sao có thể quản lý theo quy trình retention/incident.
-10. Sửa nguồn ghi log và thêm test hồi quy trước khi đóng sự cố.
+1. Identify credential type, issuer, client, subject, audience, and logging timestamp.
+2. Identify every log sink, index, trace, analytics store, crash report, export, backup, and vendor that received a copy.
+3. Determine who has read access or accessed the data.
+4. Assess whether the token remains valid; review access logs for anomalous usage.
+5. Revoke associated refresh tokens/grants or sessions where applicable.
+6. For JWT access tokens, apply revocation/introspection/denylists if supported; otherwise assess remaining validity window and mitigate per policy.
+7. If client secrets or private signing keys leaked, rotate credentials/keys under key-management procedures.
+8. For authorization codes or PKCE verifiers, inspect transactions and invalidate active grants.
+9. Restrict log access and coordinate purging/redacting manageable copies per retention/incident procedures.
+10. Fix the logging source and add regression tests before closing the incident.
 
-Không chỉ xóa token khỏi một dashboard. Cần xem cả bản sao downstream, export, backup và dữ liệu đã tải về. Nếu không thể xóa backup ngay, giới hạn truy cập và để dữ liệu hết hạn theo lịch an toàn đã được phê duyệt.
+Do not merely delete the token from one dashboard. Check downstream replicas, exports, backups, and downloaded artifacts. If backups cannot be purged immediately, restrict access and allow safe expiration per approved schedules.
 
-## 17. Những sai lầm cần tránh
+## 17. Mistakes to Avoid
 
-- Ghi raw JWT vào log để tiện debug.
-- Nghĩ JWT đã ký hoặc Base64URL nên không cần bảo vệ.
-- Redact Authorization nhưng quên Cookie, Set-Cookie, DPoP hoặc custom headers.
-- Chỉ che token trong application log mà bỏ qua gateway, proxy và APM.
-- Tắt redaction ở debug mode hoặc môi trường staging có dữ liệu thật.
-- Log toàn bộ request/response body từ token endpoint.
-- Ghi exception kèm request object hoặc response body.
-- Gửi token vào analytics, session replay, crash report hoặc support ticket.
-- Decode JWT rồi log toàn bộ claims thay vì raw token.
-- Dùng regex nhận diện JWT làm lớp bảo vệ duy nhất.
-- Chỉ che vài ký tự đầu/cuối và giữ phần còn lại.
-- Dùng token fingerprint trong metric label hoặc mở rộng quyền đọc fingerprint.
-- Dùng hash không khóa mà không đánh giá khả năng tương quan và tấn công dò.
-- Giữ log vô thời hạn hoặc không quản lý backup/export.
-- Dùng credential production làm canary test.
-- Cho phép redaction lỗi rồi ghi raw dữ liệu làm fallback.
+- Logging raw JWTs for debugging convenience.
+- Thinking signed or Base64URL JWTs need no protection.
+- Redacting Authorization while forgetting Cookie, Set-Cookie, DPoP, or custom headers.
+- Masking tokens only in application logs while ignoring gateways, proxies, and APMs.
+- Disabling redaction in debug mode or staging environments holding real data.
+- Logging full request/response bodies from token endpoints.
+- Logging exceptions containing request objects or response bodies.
+- Sending tokens to analytics, session replay, crash reports, or support tickets.
+- Decoding JWTs and logging all claims instead of the raw token.
+- Relying on JWT-matching regex as the sole defense.
+- Masking only a few leading/trailing characters while keeping the rest.
+- Using token fingerprints in metric labels or broadening read access to fingerprints.
+- Using unkeyed hashes without assessing correlation and guessing attacks.
+- Retaining logs indefinitely or neglecting backups/exports.
+- Using production credentials for canary tests.
+- Falling back to logging raw data when redaction throws an error.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
 **Credential inventory:**
 
-- [ ] Liệt kê access token, refresh token, ID Token, assertion, DPoP proof, session cookie và authorization code.
-- [ ] Đưa password, client secret, private key, API key, PKCE verifier và recovery code vào danh sách cấm log.
-- [ ] Xác định claim/PII cần hạn chế trong audit và telemetry.
+- [ ] List access tokens, refresh tokens, ID Tokens, assertions, DPoP proofs, session cookies, and authorization codes.
+- [ ] Add passwords, client secrets, private keys, API keys, PKCE verifiers, and recovery codes to log-prohibition lists.
+- [ ] Identify claims/PII to restrict in audits and telemetry.
 
-**Nguồn phát sinh log:**
+**Log sources:**
 
-- [ ] Application, HTTP client/server và middleware không log credential.
-- [ ] Proxy, gateway, CDN và WAF đã tắt hoặc redact header/body/query nhạy cảm.
-- [ ] APM/tracing không capture auth headers, cookies, body hoặc baggage chứa credential.
-- [ ] Analytics/session replay và crash SDK có masking phù hợp.
-- [ ] Support/HAR/screenshot có quy trình redact trước chia sẻ.
+- [ ] Applications, HTTP clients/servers, and middleware do not log credentials.
+- [ ] Proxies, gateways, CDNs, and WAFs disable or redact sensitive headers/bodies/queries.
+- [ ] APM/tracing does not capture auth headers, cookies, bodies, or credential-bearing baggage.
+- [ ] Analytics/session replay and crash SDKs enforce proper masking.
+- [ ] Support/HAR/screenshots follow a pre-sharing redaction workflow.
 
-**Redaction và schema:**
+**Redaction and schemas:**
 
-- [ ] Log event dùng allowlist schema.
-- [ ] Redaction nhận diện header không phân biệt hoa thường.
-- [ ] Cookie, Set-Cookie, URL, JSON/form body và exception được xử lý.
-- [ ] Redaction diễn ra trước khi dữ liệu rời khỏi nguồn.
-- [ ] Nếu không thể redact, trường hoặc payload bị loại bỏ.
-- [ ] Regex chỉ là lớp bổ sung, không phải cơ chế duy nhất.
+- [ ] Log events follow an allowlist schema.
+- [ ] Redaction matches headers case-insensitively.
+- [ ] Cookies, Set-Cookie, URLs, JSON/form bodies, and exceptions are handled.
+- [ ] Redaction executes before data leaves the source.
+- [ ] If redaction fails, fields or payloads are dropped.
+- [ ] Regex serves only as a supplementary layer, not the sole control.
 
-**Vận hành và kiểm thử:**
+**Operations and testing:**
 
-- [ ] Log store có RBAC, encryption, audit và retention.
-- [ ] Subject/client/issuer được alias hoặc giả danh hóa khi phù hợp.
-- [ ] Token fingerprint chỉ dùng khi cần và được bảo vệ.
-- [ ] Canary test tìm kiếm mọi sink và chạy lại sau nâng cấp SDK/agent.
-- [ ] Có quy trình xử lý credential đã bị ghi hoặc export.
-- [ ] Không sử dụng token production trong kiểm thử.
+- [ ] Log stores enforce RBAC, encryption, auditing, and retention.
+- [ ] Subjects/clients/issuers are aliased or pseudonymized where appropriate.
+- [ ] Token fingerprints are used only when needed and are protected.
+- [ ] Canary tests check every sink and re-run after SDK/agent upgrades.
+- [ ] Procedures exist for handling logged or exported credentials.
+- [ ] Production tokens are never used in testing.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách truyền bearer token và rủi ro khi credential bị lộ.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token và authorization code.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ token và giảm rủi ro rò rỉ credential.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và registered claims.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP proof và token binding.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên ghi log, kiểm soát log và bảo vệ log.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): quản lý secret, vòng đời và kiểm soát truy cập.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): kiểm soát quyền truy cập và nguyên tắc least privilege.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer token transport and credential exposure risks.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, refresh tokens, and authorization codes.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting tokens and mitigating credential leakage.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and registered claims.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP proofs and token binding.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data to exclude from logs, log controls, and log protection.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret management, lifecycle, and access control.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): access control and least-privilege principles.
 
-**Ghi nhớ:** Token là credential, không phải dữ liệu debug. Hãy thiết kế log theo allowlist, redact header/cookie/URL/body ngay tại nguồn, tắt capture tự động trong APM và analytics, không đưa token vào exception hoặc support report, đồng thời kiểm thử mọi sink bằng canary giả. Khi token đã bị ghi, đánh giá và xử lý như sự cố lộ credential.
-
+**Takeaway:** Tokens are credentials, not debug data. Design logs with allowlists, redact headers/cookies/URLs/bodies at the source, disable automatic capture in APMs and analytics, keep tokens out of exceptions and support reports, and test every sink with synthetic canaries. When tokens are logged, treat and handle the event as a credential exposure incident.

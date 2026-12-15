@@ -1,168 +1,168 @@
-# Ghi lại quyết định khi thiết kế hệ thống xác thực HTTP request bằng HMAC
+# Documenting Decisions When Designing an HMAC HTTP Request Authentication System
 
-## 1. Bài toán: thiết kế an toàn phải có trí nhớ và bằng chứng
+## 1. The Problem: Secure Design Requires Memory and Evidence
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, một HTTP client tạo chữ ký HMAC bằng **shared secret** trên **canonical request**. Hợp đồng ký có thể bao gồm method, URI/query, signed headers và body hoặc body digest. Backend hoặc gateway cần chọn đúng secret theo key ID, xác minh MAC, kiểm tra timestamp/nonce chống replay, xử lý key rotation và **phân biệt authentication với authorization**.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, an HTTP client computes an HMAC signature using a **shared secret** over a **canonical request**. The signing contract can include method, URI/query, signed headers, and body or body digest. The backend or gateway must select the right secret by key ID, verify the MAC, enforce timestamp/nonce anti-replay, handle key rotation, and **separate authentication from authorization**.
 
-Những lựa chọn này không chỉ là vài dòng code Java. Chẳng hạn, “server nên ký URL gốc hay URL sau khi proxy rewrite?”, “nonce lưu theo key ID hay client ID?”, “khi kho nonce lỗi có cho request đi tiếp không?” đều ảnh hưởng trực tiếp tới **tính đúng và độ an toàn** của giao thức. Nếu quyết định chỉ tồn tại trong đầu một người hoặc ở một cuộc thảo luận bị trôi, nhóm khác có thể sửa nó mà không biết vì sao quy tắc ban đầu được chọn.
+These choices are far more than a few lines of Java code. Questions like "should the server sign the original URL or the post-proxy-rewrite URL?", "are nonces scoped by key ID or client ID?", and "when the nonce store fails, should requests proceed?" directly govern the **correctness and security** of the protocol. If a decision lives only in someone's head or a buried chat thread, another team might alter it without understanding why the original rule existed.
 
-**Ghi lại quyết định** là công việc tạo, rà soát và duy trì một tập **Architecture Decision Records (ADRs)** cùng các hợp đồng và bằng chứng liên quan. Một ADR tốt trả lời: *Chúng ta quyết định điều gì, trong bối cảnh nào, đã cân nhắc những phương án nào, vì sao chấp nhận phương án này, cái giá phải trả và cách biết nó vẫn đúng?*
+**Documenting decisions** means creating, reviewing, and maintaining a set of **Architecture Decision Records (ADRs)** alongside the corresponding contracts and evidence. A good ADR answers: *What did we decide, in what context, which alternatives were considered, why was this option chosen, what are the trade-offs, and how do we verify it still holds?*
 
-Bài thuộc chương **Thiết kế HMAC system**, tập trung vào cách lưu quyết định bảo mật để nhiều nhóm client, gateway, Spring Security, SRE và security review cùng hiểu một hệ thống.
+This lesson belongs to the **HMAC System Design** chapter and focuses on capturing security decisions so client teams, gateway teams, Spring Security engineers, SREs, and security reviewers share one unified understanding of the system.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện quyết định kiến trúc **đáng ghi ADR**, khác với chi tiết triển khai nhỏ.
-- Viết ADR có bối cảnh, ràng buộc, lựa chọn, lý do, hệ quả, tác động bảo mật và điều kiện xem xét lại.
-- Dùng **hợp đồng canonical bytes và golden test vectors** làm bằng chứng thực thi, thay vì chỉ viết khẩu hiệu “ký request”.
-- Ghi rõ quyết định về trust boundary, key registry/rotation, replay store, error semantics và phân quyền.
-- Liên kết quyết định với test JUnit, `MockMvc`, `WebTestClient`, gateway E2E, giám sát và runbook.
-- Quản lý đề xuất, phê duyệt, thay thế và ngừng quyết định khi hệ thống phát triển.
-- Tránh đưa shared secret, raw signature hoặc thông tin nhạy cảm vào tài liệu thiết kế.
+- Identify architectural decisions **worthy of an ADR**, distinct from minor implementation details.
+- Write ADRs covering context, constraints, options, rationale, consequences, security impact, and revisit triggers.
+- Use **canonical byte contracts and golden test vectors** as executable proof rather than slogans like "sign requests."
+- Document decisions covering trust boundaries, key registry/rotation, replay stores, error semantics, and authorization.
+- Trace decisions to JUnit tests, `MockMvc`, `WebTestClient`, gateway E2E tests, monitoring, and runbooks.
+- Govern proposal, approval, superseding, and retirement of decisions as the system evolves.
+- Keep shared secrets, raw signatures, and sensitive data out of design documents.
 
-## 2. Vì sao HMAC cần quyết định được ghi lại tường minh?
+## 2. Why Does HMAC Require Explicit Documented Decisions?
 
-HMAC-SHA-256 có thể được triển khai đúng về toán học nhưng request verification vẫn sai vì **hai bên không đồng ý thế nào là cùng một request**.
+HMAC-SHA-256 can be implemented mathematically accurately while request verification still fails because **both sides disagree on what constitutes the same request**.
 
-Ví dụ:
+Example:
 
 ```text
-Client ký:
+Client signs:
   POST /public-api/orders?b=2&a=1
 
-Gateway rewrite:
+Gateway rewrites:
   POST /internal/orders?b=2&a=1
 
-Backend lấy URI đã rewrite để tính lại HMAC.
-Kết quả: signature mismatch dù client và server dùng đúng secret.
+Backend reads the rewritten URI to recompute HMAC.
+Result: signature mismatch even though client and server hold the right secret.
 ```
 
-Một người có thể đề xuất “bỏ path khỏi chữ ký để khỏi lỗi”; người khác thêm header `X-Original-URI` rồi backend tin trực tiếp. Hai cách sửa nhanh đó có thể làm suy yếu ràng buộc giữa **hành động được ký** và **hành động thực sự được xử lý**.
+Someone might suggest "dropping the path from the signature to stop the error"; another adds an `X-Original-URI` header that the backend trusts unconditionally. Both quick fixes can weaken the binding between **the signed action** and **the executed action**.
 
-Một ADR phải ghi được:
+An ADR must specify:
 
-1. Đâu là **trust boundary** được phép dựng canonical request?
-2. Representation nào của URI/header/body được bảo vệ?
-3. Intermediary nào có quyền rewrite? Việc rewrite diễn ra trước hay sau verify?
-4. Nếu client gửi header forwarded giả, ai xóa hoặc kiểm tra nó?
-5. Request sai hợp đồng bị từ chối ở gateway hay backend?
-6. Bộ kiểm thử nào chứng minh quyết định được giữ nguyên sau khi đổi proxy?
+1. Which **trust boundary** is authorized to construct the canonical request?
+2. Which representation of URI/headers/body is protected?
+3. Which intermediaries may rewrite? Does rewriting happen before or after verification?
+4. If a client sends spoofed forwarded headers, who strips or validates them?
+5. Are out-of-contract requests rejected at the gateway or the backend?
+6. Which test suite proves the decision still holds after proxy upgrades?
 
-Khi có ADR và test đi kèm, nhóm triển khai không phải đoán. Họ vẫn có thể đề xuất thay đổi, nhưng đó trở thành một **quyết định mới có đánh giá rủi ro**, không phải “refactor vô hại”.
+With an ADR and linked tests, implementers do not have to guess. They can still propose changes, yet doing so becomes a **new risk-assessed decision** rather than a "harmless refactor."
 
-## 3. Phân biệt ADR, specification, runbook, threat model và code
+## 3. Distinguishing ADR, Specification, Runbook, Threat Model, and Code
 
-| Artifact | Trả lời câu hỏi | Ví dụ trong HMAC | Không nên thay thế cho |
+| Artifact | Question Answered | Example in HMAC | Should Not Substitute For |
 | --- | --- | --- | --- |
-| **ADR** | *Vì sao chọn cách này thay cách khác?* | Vì sao verify trước gateway rewrite | Byte-level canonical specification |
-| **Protocol/specification** | *Chính xác bytes và response phải thế nào?* | Signed header order, UTF-8, LF, body digest | Lý do và trade-off của ADR |
-| **Threat model** | *Ai có thể tấn công và mục tiêu nào cần bảo vệ?* | Replay, key confusion, request-target mismatch | Quyết định được phê duyệt |
-| **Test vectors/contract tests** | *Implementation có theo spec không?* | Canonical hex, HMAC bytes và expected status | Đánh giá chi phí/độ vận hành |
-| **Code/config** | *Hệ thống hiện đang làm gì?* | Java `AuthenticationProvider`, gateway route | Lý do đã chọn kiến trúc |
-| **Runbook** | *Khi vận hành/sự cố, làm gì và ai làm?* | Revoke key, fail-closed nonce outage, rollback | Spec của giao thức |
-| **Change/incident record** | *Khi nào, ai đã thay đổi và kết quả ra sao?* | Cutoff secret A, incident replay | Kiến trúc mục tiêu lâu dài |
+| **ADR** | *Why was this approach chosen over alternatives?* | Why verify prior to gateway rewrite | Byte-level canonical specification |
+| **Protocol/specification** | *What exact bytes and responses are required?* | Signed header order, UTF-8, LF, body digest | ADR rationale and trade-offs |
+| **Threat model** | *Who can attack, and what goals need protection?* | Replay, key confusion, request-target mismatch | Approved architectural decision |
+| **Test vectors/contract tests** | *Does the implementation obey the spec?* | Canonical hex, HMAC bytes, expected statuses | Operational/cost evaluation |
+| **Code/config** | *What does the system currently execute?* | Java `AuthenticationProvider`, gateway routes | Rationale behind the chosen architecture |
+| **Runbook** | *During operations/incidents, what happens and who acts?* | Key revocation, fail-closed nonce outage, rollback | Protocol specification |
+| **Change/incident record** | *When did someone change what, and what happened?* | Secret A cutoff, replay incident | Long-term target architecture |
 
-Một câu “HMAC ký cả query string” trong ADR **không đủ** để viết signer. Spec cần xác định nguyên văn: raw query hay query sau decode, có giữ thứ tự và duplicate parameters không, percent-encoding xử lý thế nào.
+A sentence saying "HMAC signs the query string" in an ADR is **not enough** to build a signer. The spec must state literally: raw vs. decoded query, ordering and duplicate handling, and exact percent-encoding rules.
 
-Ngược lại, chỉ có Java source tạo MAC cũng **không trả lời** vì sao nhóm chọn ký raw URL thay vì query sorted; reviewer cần cả hai loại tài liệu.
+Conversely, Java source code computing a MAC **does not explain** why the team chose raw URL signing over sorted queries; reviewers need both artifacts.
 
-## 4. Khi nào một quyết định xứng đáng có ADR?
+## 4. When Does a Decision Deserve an ADR?
 
-Một thay đổi nên có ADR nếu nó:
+A change warrants an ADR if it:
 
-- Tác động tới **security boundary**, danh tính client, phạm vi quyền hoặc dữ liệu đã ký.
-- Thay đổi một giao thức giữa **nhiều hệ thống/đối tác** và có chi phí tương thích.
-- Có nhiều lựa chọn thực tế với trade-off rõ ràng về tính an toàn, latency hoặc availability.
-- Khó đảo ngược sau khi SDK/credential đã được phát hành.
-- Có thể tạo **downgrade**, replay, key confusion hoặc bypass nếu người vận hành hiểu sai.
-- Đòi hỏi phối hợp gateway, backend, secret management và nhiều vùng triển khai.
-- Cần audit, phê duyệt bảo mật hoặc bằng chứng compliance theo chính sách tổ chức.
+- Affects a **security boundary**, client identity, permission scope, or signed data.
+- Changes a protocol across **multiple systems/partners** with compatibility cost.
+- Involves multiple viable options carrying clear trade-offs in security, latency, or availability.
+- Is hard to reverse once SDKs or credentials are distributed.
+- Could introduce **downgrade**, replay, key confusion, or bypass risks if misunderstood operationally.
+- Requires coordination across gateways, backends, secret management, and multiple deployment regions.
+- Requires auditability, security sign-off, or compliance evidence under organizational policy.
 
-Một đổi tên biến Java hoặc cách chia class nội bộ thường **không cần ADR riêng** nếu không đổi hợp đồng hay trust boundary. Nhưng một thay đổi nhỏ trông giống refactor—chẳng hạn chuyển từ `getRequestURI()` sang `getServletPath()` trong canonicalizer—có thể ảnh hưởng bytes được ký và **cần đánh giá ADR/spec**.
+Renaming a Java variable or splitting internal helper classes usually **needs no dedicated ADR** if contracts and trust boundaries stay unchanged. However, a small refactor-looking tweak—such as switching from `getRequestURI()` to `getServletPath()` inside the canonicalizer—can alter signed bytes and **demands ADR/spec review**.
 
-**Quy tắc thực hành:** Nếu một thành viên mới hỏi “Vì sao không làm theo cách đơn giản hơn?” và câu trả lời liên quan tới rủi ro lâu dài, nên ghi lại quyết định.
+**Rule of thumb:** If a new teammate asks "Why didn't we do it the simpler way?" and the answer involves long-term risk, document the decision.
 
-## 5. Cấu trúc tối thiểu của một ADR bảo mật
+## 5. Minimum Structure of a Security ADR
 
-Một ADR có thể ngắn nhưng phải **đủ để kiểm chứng**:
+An ADR can be brief, yet must be **testable**:
 
-| Trường | Nội dung cần ghi | Sai lầm thường gặp |
+| Field | What to Record | Common Pitfall |
 | --- | --- | --- |
-| **ID / tiêu đề** | Mã ổn định, một quyết định rõ | Một ADR ôm mọi thứ về HMAC |
-| **Trạng thái** | Proposed, Accepted, Superseded, Rejected... | Không biết decision đã có hiệu lực chưa |
-| **Ngày, owner, reviewers** | Ai chịu trách nhiệm và ai phê duyệt | Chỉ có tên một tác giả đã rời nhóm |
-| **Bối cảnh / problem** | Hệ thống, yêu cầu, sự cố kích hoạt | Viết chung “để bảo mật hơn” |
-| **Constraints & assumptions** | HTTPS, API gateway, client/platform, SLA | Giấu giả định khiến quyết định mau lỗi thời |
-| **Options considered** | Ít nhất các phương án khả thi cùng trade-off | Chỉ mô tả phương án thắng |
-| **Decision** | Câu khẳng định không mơ hồ | “Có thể dùng A hoặc B” |
-| **Rationale** | Vì sao ưu tiên A theo threat model | “Vì team thích A” |
-| **Consequences** | Điều cải thiện, chi phí, rủi ro còn lại | Chỉ nêu ưu điểm |
-| **Enforcement/verification** | Tests, metrics, config gates, acceptance criteria | Không có cách biết code lệch quyết định |
-| **Rollout/reversal** | Versioning, canary, rollback theo policy | “Rollback nếu lỗi” nhưng không nói làm sao |
-| **Revisit triggers/links** | Khi nào xem xét lại, spec/test/runbook liên quan | ADR bị đóng băng dù hạ tầng đã thay |
+| **ID / title** | Stable identifier, one clear decision | Stuffing everything about HMAC into one ADR |
+| **Status** | Proposed, Accepted, Superseded, Rejected... | Unclear whether decision is active |
+| **Date, owners, reviewers** | Who is accountable and who approved | Listing only one author who left the team |
+| **Context / problem** | System, requirements, triggering event | Generic statement "to improve security" |
+| **Constraints & assumptions** | HTTPS, API gateway, clients/platforms, SLAs | Hidden assumptions causing rapid staleness |
+| **Options considered** | Viable alternatives with trade-offs | Describing only the winning option |
+| **Decision** | Unambiguous declarative statement | "May use A or B" |
+| **Rationale** | Why option A wins against the threat model | "Because the team prefers A" |
+| **Consequences** | Gains, costs, residual risks | Listing only positives |
+| **Enforcement/verification** | Tests, metrics, config gates, acceptance criteria | No way to tell if code drifted from decision |
+| **Rollout/reversal** | Versioning, canary, policy-compliant rollback | "Rollback if broken" without explaining how |
+| **Revisit triggers/links** | When to re-evaluate, linked specs/tests/runbooks | ADR frozen while infrastructure changed |
 
-Security ADR nên nói rõ **rủi ro được chấp nhận**, người phê duyệt và điều kiện hết hạn/đánh giá lại; đừng viết “risk accepted” không có owner, rationale hoặc thời điểm.
+Security ADRs must explicitly record **accepted risks**, approvers, and expiration/review dates; never write "risk accepted" lacking an owner, rationale, or review date.
 
-## 6. Vòng đời ADR: quyết định không bất biến mãi
+## 6. ADR Lifecycle: Decisions Are Not Forever Immutable
 
 ```mermaid
 flowchart LR
-    P["PROPOSED\nđang lấy ý kiến"] --> A["ACCEPTED\nđược phê duyệt"]
-    P --> R["REJECTED\nkhông chọn"]
-    A --> I["IMPLEMENTED\nđã có bằng chứng triển khai"]
-    I --> S["SUPERSEDED\nđược ADR mới thay thế"]
+    P["PROPOSED\nunder review"] --> A["ACCEPTED\napproved"]
+    P --> R["REJECTED\nnot selected"]
+    A --> I["IMPLEMENTED\nevidence in place"]
+    I --> S["SUPERSEDED\nreplaced by new ADR"]
     A --> S
-    I -. "revisit trigger" .-> P2["NEW PROPOSAL\nđánh giá lại"]
+    I -. "revisit trigger" .-> P2["NEW PROPOSAL\nre-evaluation"]
     P2 --> S
 ```
 
-Trạng thái là **quy ước của tổ chức**; không có một bộ nhãn bắt buộc cho mọi dự án. Nếu sử dụng `Accepted` và `Implemented` riêng, cần giải thích:
+Statuses follow **organizational convention**; there is no single mandatory label set for all projects. If distinguishing `Accepted` from `Implemented`, clarify:
 
-- `Accepted`: kiến trúc đã được duyệt, chưa chắc production đã tuân thủ.
-- `Implemented`: đã có code/config và **bằng chứng test/deployment** chứng minh phần liên quan.
-- `Superseded`: quyết định cũ được thay bằng ADR mới có tham chiếu ngược.
-- `Rejected`: đã cân nhắc nhưng không triển khai; lưu lại lý do để tránh tranh luận lặp.
+- `Accepted`: architecture approved; production compliance not yet guaranteed.
+- `Implemented`: code/config and **test/deployment evidence** verify compliance.
+- `Superseded`: old decision replaced by a newer ADR with back-links.
+- `Rejected`: evaluated and declined; rationale preserved to prevent rehashing.
 
-Không **sửa lặng lẽ** một ADR đã accepted để biến quyết định cũ thành quyết định mới. Nếu thay đổi có tác động bảo mật/tương thích, tạo ADR mới, ghi `Supersedes: ADR-...` và cập nhật liên kết ở ADR cũ. Có thể sửa lỗi chính tả hoặc làm rõ không đổi nghĩa qua review thông thường.
+Never **silently edit** an accepted ADR to turn an old decision into a new one. For changes carrying security or compatibility impact, author a new ADR with `Supersedes: ADR-...` and link back from the older ADR. Typo fixes or non-substantive clarifications can follow normal review.
 
-**Lưu ý thực tế:** trạng thái ADR không phải runtime feature flag. Backend chỉ nhận v2 sau khi code và policy được triển khai; một dòng `Status: Accepted` trong Markdown không thay đổi verifier.
+**Practical reminder:** ADR status is not a runtime feature flag. The backend accepts v2 only after code and policy deploy; changing `Status: Accepted` in Markdown does not change the verifier.
 
-## 7. Danh mục quyết định tối thiểu của một HMAC system
+## 7. Minimum Decision Catalog for an HMAC System
 
-Thay vì một ADR dài 40 trang, hãy lập **decision catalog** và quản lý phụ thuộc:
+Rather than one 40-page monolith ADR, maintain a **decision catalog** tracking dependencies:
 
-| ID minh họa | Quyết định | Câu hỏi cần chốt | Bằng chứng |
+| Illustrative ID | Decision | Questions to Settle | Evidence |
 | --- | --- | --- | --- |
-| ADR-001 | Canonical request contract | Raw URI? Header nào? Body bytes? Encoding? | Golden vectors + contract tests |
-| ADR-002 | Vị trí xác minh HMAC | Gateway trước rewrite hay backend? | Gateway E2E + trust boundary diagram |
-| ADR-003 | Key registry và secret storage | Key ID, trạng thái, secretRef ở đâu? | Rotation/revocation tests |
-| ADR-004 | Timestamp và nonce scope | Window, TTL, atomicity, multi-region? | Replay/concurrency/failover tests |
+| ADR-001 | Canonical request contract | Raw URI? Which headers? Body bytes? Encoding? | Golden vectors + contract tests |
+| ADR-002 | HMAC verification placement | Gateway pre-rewrite or backend? | Gateway E2E + trust boundary diagram |
+| ADR-003 | Key registry & secret storage | Where do Key ID, state, `secretRef` live? | Rotation/revocation tests |
+| ADR-004 | Timestamp & nonce scope | Window, TTL, atomicity, multi-region? | Replay/concurrency/failover tests |
 | ADR-005 | Suite/algorithm agility | HmacSHA256? Supported versions? Cutoff? | Negative downgrade vectors |
-| ADR-006 | Authentication → authorization | Principal/tenant/authorities đến từ đâu? | 401/403 and cross-tenant tests |
-| ADR-007 | Error semantics và fail closed | Sai MAC khác dependency outage thế nào? | Fault injection, response assertions |
-| ADR-008 | Client SDK contract/migration | Version negotiation, retry, compatibility? | Consumer/provider contract tests |
-| ADR-009 | Observability và audit | Log gì, redaction, privacy, labels? | Audit schema/redaction tests |
-| ADR-010 | Vận hành/incident & rollback | Nếu nonce store lỗi hoặc secret lộ thì sao? | Runbook exercise |
+| ADR-006 | Authentication → authorization | Where do principal/tenant/authorities come from? | 401/403 and cross-tenant tests |
+| ADR-007 | Error semantics & fail closed | How does bad MAC differ from dependency outage? | Fault injection, response assertions |
+| ADR-008 | Client SDK contract/migration | Version negotiation, retries, compatibility? | Consumer/provider contract tests |
+| ADR-009 | Observability & auditing | What is logged, redaction, privacy, labels? | Audit schema/redaction tests |
+| ADR-010 | Operations/incident & rollback | What happens if nonce store fails or secret leaks? | Runbook exercises |
 
-Đây là **mã ADR ví dụ** cho bài học, không khẳng định repository thực tế đã có những ADR này. Với dự án thật, chọn ID và đường dẫn theo quy ước riêng.
+These are **illustrative ADR IDs** for teaching, not claims that any actual repository uses them. Real projects assign IDs and paths per local conventions.
 
-Một ADR có thể phụ thuộc vào các ADR khác: quyết định xác minh ở gateway (ADR-002) ảnh hưởng URI của ADR-001; quyết định nonce global (ADR-004) ảnh hưởng địa điểm thực hiện auth và failover; quyết định secret rotation (ADR-003) ảnh hưởng migration (ADR-008). Nếu đổi một mắt xích, phải rà soát các mắt xích phụ thuộc.
+ADRs depend on one another: verifying at the gateway (ADR-002) determines the URI in ADR-001; global nonce rules (ADR-004) constrain auth placement and failovers; secret rotation (ADR-003) affects migrations (ADR-008). Whenever one link changes, review connected links.
 
-## 8. Ghi quyết định canonical request ở mức byte, không chỉ ý tưởng
+## 8. Documenting the Canonical Request at Byte Level, Not Just Conceptually
 
-Chữ ký HMAC bảo vệ **bytes chính xác của canonical request**. Đây thường là quyết định có phạm vi ảnh hưởng rộng nhất tới tương thích client/server.
+HMAC signatures protect the **exact bytes of the canonical request**. This decision typically has the broadest impact on client/server interoperability.
 
-Ví dụ hợp đồng **HMAC-REQ-V2 minh họa**, dùng:
+Illustrative **HMAC-REQ-V2** contract using:
 
-- `X-Hmac-Version: hmac-req-v2`, được ràng buộc bằng dòng domain prefix `HMAC-REQ-V2` và kiểm tra header khớp chính xác.
-- Method đúng dạng uppercase theo HTTP contract; thay `POST` thành `PUT` làm dữ liệu ký thay đổi.
-- Raw external path/query **tại điểm được chọn trong ADR về gateway**, không sort/query decode ngầm.
-- Các header có tên lower-case, không trùng, cú pháp/value được validate và sắp đúng thứ tự cố định.
-- `X-Key-Id`, `X-Nonce`, `X-Timestamp` và digest body đều được ký.
-- `X-Content-SHA256` là hex lowercase SHA-256 của **exact body bytes**, không phải JSON object được serialize lại.
-- Kết quả MAC `HmacSHA256` đầy đủ **32 bytes**, encode Base64 chuẩn trong `X-Signature`.
+- `X-Hmac-Version: hmac-req-v2`, bound by domain prefix line `HMAC-REQ-V2` and exact header matching.
+- Uppercase method per HTTP contract; changing `POST` to `PUT` changes signed data.
+- Raw external path/query **at the boundary chosen in the gateway ADR**, without silent sorting or query decoding.
+- Lowercase header names, non-duplicate, syntax/value-validated, in a fixed order.
+- `X-Key-Id`, `X-Nonce`, `X-Timestamp`, and body digest all signed.
+- `X-Content-SHA256` as lowercase hex SHA-256 of **exact body bytes**, not a re-serialized JSON object.
+- Full **32-byte** `HmacSHA256` output, standard padded Base64 in `X-Signature`.
 
-Ví dụ canonical bytes nhìn dưới dạng UTF-8 text, nối các dòng bằng LF `0x0A`, **không có LF cuối**:
+Example canonical bytes viewed as UTF-8 text, joined by LF `0x0A`, **no trailing LF**:
 
 ```text
 HMAC-REQ-V2
@@ -175,40 +175,40 @@ x-nonce:nonce-example-000001
 x-timestamp:2026-11-28T03:15:00Z
 ```
 
-Khi viết ADR, không nên chỉ chép ví dụ này rồi coi là spec hoàn chỉnh. Cần ghi thêm:
+When writing the ADR, do not paste this example and stop. Also document:
 
-| Điểm cần quyết định | Câu hỏi làm rõ |
+| Decision Point | Clarifying Questions |
 | --- | --- |
-| URI/query | Raw hay normalized? Percent-encoding hex case? Query order/duplicate? |
-| Headers | Tên case-insensitive, xử lý OWS và duplicate value thế nào? |
-| `Content-Type` | Signed exact media type hay cho phép tham số charset? |
-| Body | Hash bytes trước/sau `Content-Encoding`? Giới hạn kích thước? |
-| Timestamp | ISO-8601 UTC hay epoch? Precision, skew, inclusive boundaries? |
+| URI/query | Raw or normalized? Percent-encoding hex case? Query order/duplicates? |
+| Headers | Case-insensitive names, how are OWS and duplicate values handled? |
+| `Content-Type` | Exact signed media type or optional charset parameters? |
+| Body | Hash bytes pre/post `Content-Encoding`? Size caps? |
+| Timestamp | ISO-8601 UTC or epoch? Precision, skew, inclusive boundaries? |
 | Nonce | Charset, entropy, uniqueness scope, TTL, atomicity? |
 | Key ID | Signed? Single-valued? Key registry version/cutoff? |
-| Signature | Base64 hay base64url? Padding, full/truncated MAC, validation? |
-| Version | Supported/cutoff, downgrade behavior? |
-| HTTP transport | HTTP/1.1/2/3 và proxy có biến đổi nào được phép? |
+| Signature | Base64 or base64url? Padding, full/truncated MAC, validation? |
+| Version | Supported/cutoff versions, downgrade behavior? |
+| HTTP transport | HTTP/1.1/2/3 and which proxy transforms are permitted? |
 
-**ADR trả lời tại sao** chọn contract này; **protocol spec** chịu trách nhiệm mô tả chính xác để các implementation độc lập tạo cùng bytes. Golden vectors chứng minh client/server đang thực hiện đúng spec.
+**The ADR answers why** this contract was chosen; the **protocol spec** nails down exact byte construction so independent implementations match. Golden vectors prove client and server conform to the spec.
 
-## 9. Ghi những phương án bị loại để chống “sửa nhanh” về sau
+## 9. Recording Rejected Options to Prevent Future "Quick Fixes"
 
-Một mục `Options considered` tốt có thể trông như sau:
+A strong `Options considered` section looks like:
 
-| Phương án ký URI | Ưu điểm | Rủi ro/chi phí | Quyết định ví dụ |
+| URI Signing Option | Advantages | Risks / Costs | Example Decision |
 | --- | --- | --- | --- |
-| Raw request-target bên ngoài, verify tại edge trước rewrite | Ràng buộc hành động mà client gửi | Gateway giữ verifier/registry và anti-replay | **Chọn** khi edge là trust boundary |
-| Raw request-target bên ngoài, verify backend với trusted forwarding | Backend giữ auth logic | Cần bảo vệ tuyệt đối nguồn forwarded target | Có thể chọn nếu thiết kế được tin cậy |
-| URI sau gateway rewrite, client biết internal path | Backend dễ tính lại | Lộ chi tiết route nội bộ, coupling SDK với gateway | Không chọn cho public integration |
-| Bỏ URI khỏi MAC | Ít mismatch khi rewrite | Không ràng buộc đích request; có thể mở cross-route reuse | **Loại** |
-| Thử nhiều URI normalization đến khi MAC khớp | “Tương thích” nhiều client | Mở rộng tập request hợp lệ; audit khó hiểu | **Loại** |
+| Raw external request-target, verify at edge pre-rewrite | Binds exact action sent by client | Gateway hosts verifier/registry and anti-replay | **Chosen** when edge is trust boundary |
+| Raw external request-target, verify at backend via trusted forwarding | Auth logic stays centralized in Spring | Demands airtight protection of forwarded target | Viable if design is trustworthy |
+| Post-gateway-rewrite URI, client knows internal path | Easy for backend to recompute | Leaks internal routes, couples SDK to gateway | Declined for public integrations |
+| Omit URI from MAC | Fewer rewrite mismatches | Unbinds target; risks cross-route signature reuse | **Rejected** |
+| Try multiple URI normalizations until MAC matches | "Compatible" across clients | Expands valid request set; obscures audits | **Rejected** |
 
-Đừng biến các phương án bị loại thành lỗ hổng “được cho phép trong trường hợp đặc biệt” mà không đánh giá ADR mới. Cần ghi điều gì **sẽ phá giả định ban đầu**: ví dụ kiến trúc chuyển HMAC verify từ gateway về backend hoặc bổ sung proxy rewrite mới.
+Never turn rejected options into "special-case exceptions" without writing a new ADR. Record explicitly **what invalidates the original assumptions**: for instance, moving HMAC verification from gateway to backend or introducing a new rewriting proxy.
 
-## 10. Quyết định key ID, secret và key rotation cần có audit trail
+## 10. Key ID, Secret, and Rotation Decisions Need an Audit Trail
 
-Một HMAC system có thể lưu nhiều key versions cho cùng verified client:
+An HMAC system may store multiple key versions per verified client:
 
 ```text
 clientId: partner-orders
@@ -221,45 +221,45 @@ keyId=partner-orders-2026b
   suite=HmacSHA256, state=ACTIVE, acceptedUntil=T2
 ```
 
-ADR về key lifecycle nên chốt:
+A key-lifecycle ADR should lock down:
 
-1. **Key ID là lookup hint**, không phải credential tự nó. Chỉ registry đáng tin mới biết key ID thuộc client/tenant nào.
-2. Mỗi key version tham chiếu **secret khác nhau**, có algorithm suite, trạng thái và effective window tường minh.
-3. Verifier chỉ thử **đúng một key** theo ID đã validate; không fallback qua các secrets khác khi MAC sai.
-4. `PREPARED`/`REVOKED` không được xác thực; `RETIRING` chỉ được chấp nhận trước cutoff đã phê duyệt.
-5. Shared secret nằm trong secret manager/HSM hoặc storage có kiểm soát; không hard-code vào Java, image, logs, SDK công khai.
-6. Clock dùng để quyết định cutoff là **server clock**, không phải timestamp client tự khai.
-7. Caching phải có revocation semantics rõ; không để một pod dùng mãi key đã thu hồi.
+1. **Key ID is a lookup hint**, not a credential itself. Only the trusted registry maps key IDs to clients/tenants.
+2. Each key version points to a **distinct secret**, with explicit algorithm suite, state, and validity window.
+3. Verifiers try **exactly one key** matching the validated ID; never fall back across other secrets on MAC mismatch.
+4. `PREPARED`/`REVOKED` never authenticate; `RETIRING` succeeds only before its approved cutoff.
+5. Shared secrets live in a secret manager/HSM or access-controlled storage; never hard-coded in Java, images, logs, or public SDKs.
+6. The clock governing cutoffs is the **server clock**, never a client-supplied timestamp.
+7. Caching must define revocation semantics so pods cannot honor revoked keys indefinitely.
 
-**Decision record không được chứa raw secret.** ADR nên ghi một `secretRef` giả hoặc tên lớp storage, cùng chính sách provisioning/rotation. Vật liệu mật mã thật phải ở môi trường quản lý credential có phân quyền.
+**Decision records must never contain raw secrets.** Record only dummy `secretRef` paths or storage classes alongside provisioning/rotation policies. Real cryptographic material stays inside access-controlled credential stores.
 
-Việc thay secret **khác** việc thay canonical contract/algorithm; nếu cả ba cùng đổi, ghi rõ quan hệ và thứ tự migration để người kiểm thử biết chiều nào có lỗi.
+Changing a secret **differs** from changing a canonical contract or algorithm; if all three change together, document their relationship and migration sequence so testers know which axis failed.
 
-## 11. Quyết định chống replay là một quyết định về consistency
+## 11. Anti-Replay Is a Consistency Decision
 
-Timestamp giới hạn thời gian hiệu lực của chữ ký; nonce ngăn việc **dùng lại cùng thông điệp đã ký** trong khoảng cho phép. Nếu HMAC request được chấp nhận trên nhiều instances/regions, một bộ nhớ nonce cục bộ từng pod không đạt global uniqueness.
+Timestamps bound signature lifetime; nonces prevent **reusing the same signed message** within that window. When HMAC requests hit multiple instances or regions, pod-local nonce memory fails global uniqueness.
 
-ADR phải mô tả một **replay invariant** có thể kiểm tra, ví dụ:
+The ADR must state a testable **replay invariant**, such as:
 
-> Đối với mỗi `verifiedClientId + nonce` và trong toàn bộ cửa sổ có thể chấp nhận timestamp, tối đa một request đã được xác minh HMAC có thể claim thành công tại mọi ingress được phép.
+> For every `(verifiedClientId, nonce)` across the entire timestamp acceptance window, at most one HMAC-verified request may claim successfully across all permitted ingress points.
 
-Những quyết định kèm theo:
+Accompanying decisions:
 
-| Khía cạnh | Ví dụ quyết định | Hệ quả phải kiểm thử |
+| Aspect | Illustrative Decision | Testable Consequence |
 | --- | --- | --- |
-| Nonce scope | `verifiedClientId + nonce`, không tách ngầm theo key version | Replay qua key rotation vẫn bị chặn |
-| Store | Shared atomic store với `insert-if-absent` | Hai requests đồng thời chỉ một claim thành công |
-| TTL | Tính từ signed timestamp + allowed skew + safety margin | Không mất marker khi request còn hợp lệ |
-| Clock | Server time, cấu hình skew rõ | Boundary tests quanh thời điểm hết hạn |
-| Failures | Store unavailable → **fail closed** | Không có side effect khi timeout |
-| Failover | Consistency yêu cầu trong multi-region | Không chấp nhận cả A và B sau split-brain |
-| Order | MAC/key status hợp lệ trước nonce claim | Request MAC sai không “đốt” nonce client |
+| Nonce scope | `verifiedClientId + nonce`, not implicitly split by key version | Replays across key rotation remain blocked |
+| Store | Shared atomic store with `insert-if-absent` | Two concurrent requests yield at most one winner |
+| TTL | Computed from signed timestamp + allowed skew + safety margin | Marker never vanishes while request stays valid |
+| Clock | Server time, explicit skew bounds | Boundary tests around expiry |
+| Failures | Store unavailable → **fail closed** | Zero side effects on timeout |
+| Failover | Required multi-region consistency | Never accept in both A and B after split-brain |
+| Order | MAC/key status verified before nonce claim | Bad-MAC requests cannot burn client nonces |
 
-Với điều kiện freshness `abs(serverNow - signedTimestamp) <= allowedSkew`, marker cần được giữ tới khi timestamp không còn được chấp nhận. Nếu TTL tính từ **lần claim đầu**, thời gian có thể cần tới gần **`2 × allowedSkew + margin`** vì request đầu đến sớm trong window và replay đến muộn. Quy tắc chính xác phụ thuộc contract (biên thời gian inclusive/exclusive, skew bất đối xứng, clock drift).
+Under `abs(serverNow - signedTimestamp) <= allowedSkew`, markers must persist until the timestamp ceases to be accepted. When TTL starts at **first claim**, retention may need nearly **`2 × allowedSkew + margin`** if the initial request arrives early and the replay arrives late. Exact formulas depend on contract details (inclusive/exclusive boundaries, asymmetric skew, clock drift).
 
-Chỉ ghi “Redis lưu nonce 5 phút” mà không có replay invariant là **chưa đủ**. Redis hoạt động bình thường cũng chưa tự chứng minh multi-region atomicity: failover/replication có thể làm mất hoặc phân tách marker. ADR phải ghi rõ kiến trúc consistency, failure mode và cách xử lý khi không đạt.
+Writing "Redis stores nonces for 5 minutes" without a replay invariant is **insufficient**. Normal single-node Redis operation also fails to prove multi-region atomicity: failovers or async replication can drop or split markers. The ADR must specify consistency architecture, failure modes, and mitigations.
 
-## 12. Quyết định đặt xác thực tại gateway hay backend
+## 12. Deciding Between Gateway and Backend Verification
 
 ```mermaid
 flowchart LR
@@ -271,83 +271,83 @@ flowchart LR
     N["Atomic nonce store"] -. "freshness" .-> E
 ```
 
-Trong hình là **phương án verify tại gateway**. Nếu chọn phương án này, ADR phải khẳng định:
+The diagram shows **gateway verification**. Choosing this option requires the ADR to establish:
 
-- Gateway xác minh HMAC **trước** khi rewrite những phần nằm trong canonical request.
-- Gateway kiểm tra key status, signature, timestamp và claim nonce trước khi chuyển request vào backend.
-- Backend **không tin** header `X-Verified-Client` do client Internet tự gửi; gateway phải xóa các header identity từ phía ngoài.
-- Gateway truyền verified identity/authorities tối thiểu qua **kênh nội bộ đã xác thực và chống sửa đổi**, ví dụ mTLS kèm policy hoặc signed internal assertion.
-- Backend vẫn thực thi **authorization/tenant ownership** và không mở đường public bypass gateway.
-- Có kiểm soát khi gateway lỗi, region failover, bypass qua internal route hoặc một service tiếp nhận request không qua edge.
+- The gateway verifies HMAC **before** rewriting any canonical request component.
+- The gateway checks key status, signature, timestamp, and nonce claim prior to forwarding to the backend.
+- The backend **rejects** Internet-originated `X-Verified-Client` headers; the gateway strips external identity headers.
+- The gateway passes minimal verified identity/authorities over an **authenticated, tamper-resistant internal channel**, such as policy-enforced mTLS or signed internal assertions.
+- The backend still enforces **authorization/tenant ownership** and blocks public paths bypassing the gateway.
+- Controls cover gateway outages, region failovers, internal route bypasses, and any service accepting traffic off-edge.
 
-Nếu chọn **verify tại backend**, ADR phải giải quyết cách backend nhận đúng external path/query và signed headers sau proxy; không tin `X-Original-URI` hoặc `X-Forwarded-*` tự khai. Có thể chọn giải pháp forwarding đáng tin được gateway tạo sau khi scrub và bảo vệ qua nội bộ, hoặc thiết kế contract ký representation thực sự backend nhận.
+If choosing **backend verification**, the ADR must explain how the backend receives exact external path/query and signed headers past proxies without trusting caller-sent `X-Original-URI` or `X-Forwarded-*`. Options include gateway-scrubbed, internally protected trusted forwarding metadata, or signing the exact representation the backend receives.
 
-**Đừng để hai nơi cùng tự nhận là nguồn sự thật** nhưng dùng canonical contract khác nhau. Một hệ thống có thể có defense-in-depth, song phải ghi rõ chức năng từng bước và điều kiện principal được tạo.
+**Never let two layers both claim authority** while running divergent canonical contracts. Defense-in-depth can exist, yet each layer's role and principal-creation prerequisites must be explicitly documented.
 
-## 13. Ghi quyết định về Spring Security và phân quyền
+## 13. Documenting Spring Security and Authorization Decisions
 
-HMAC là **authentication**. Nó chứng minh request do bên biết secret của một key version còn hiệu lực tạo ra và vẫn hợp lệ theo hợp đồng; nó **không tự cấp quyền**.
+HMAC provides **authentication**. It proves a request came from a holder of an active key version's secret and conforms to contract; it **does not grant permissions**.
 
-ADR bảo mật nên chỉ ra:
+A security ADR should specify:
 
-1. Key registry sau MAC hợp lệ cung cấp `verifiedClientId` và tenant mapping.
-2. Spring MVC dùng `OncePerRequestFilter`/`AuthenticationManager`/`AuthenticationProvider` theo security chain thực tế; WebFlux có thể dùng `AuthenticationWebFilter`/`ReactiveAuthenticationManager`.
-3. Chỉ tạo authenticated `Authentication` khi signature, key status, timestamp và nonce claim đều thành công.
-4. Authorities do **policy server** cấp; không lấy danh sách quyền trực tiếp từ một unsigned header như `X-Roles`.
-5. Controller/service kiểm tra permission như `ORDER_CREATE` và resource ownership trước khi thực hiện side effect.
-6. Nếu client đổi key A sang B trong rotation, principal/permissions **không tự đổi** trừ khi registry/policy có quyết định riêng.
+1. Post-MAC key-registry lookup supplies `verifiedClientId` and tenant mapping.
+2. Spring MVC uses `OncePerRequestFilter`/`AuthenticationManager`/`AuthenticationProvider` wired into the actual security chain; WebFlux uses `AuthenticationWebFilter`/`ReactiveAuthenticationManager`.
+3. An authenticated `Authentication` is created only after signature, key status, timestamp, and nonce claim all pass.
+4. Authorities come from **server policy**; never read permissions from unsigned headers like `X-Roles`.
+5. Controllers/services enforce permissions like `ORDER_CREATE` and resource ownership prior to side effects.
+6. Rotating from key A to B **does not automatically alter** principal/permissions unless registry/policy dictates otherwise.
 
-Ví dụ bảng quyết định:
+Illustrative decision table:
 
-| Request | Authentication | Authorization | HTTP thường dùng |
+| Request | Authentication | Authorization | Typical HTTP |
 | --- | --- | --- | --- |
-| Key ID không tồn tại | Thất bại | Không chạy | `401` |
-| MAC sai hoặc nonce replay | Thất bại | Không chạy | `401` |
-| Key revoked dù MAC toán học đúng | Thất bại | Không chạy | `401` |
-| MAC hợp lệ, thiếu `ORDER_CREATE` | Thành công | Từ chối | `403` |
-| MAC hợp lệ, client khác tenant | Thành công | Từ chối hoặc che tồn tại theo policy | `403`/`404` |
-| MAC hợp lệ, quyền và ownership đúng | Thành công | Thành công | Mã nghiệp vụ phù hợp |
+| Nonexistent Key ID | Failed | Not run | `401` |
+| Bad MAC or nonce replay | Failed | Not run | `401` |
+| Revoked key despite mathematically valid MAC | Failed | Not run | `401` |
+| Valid MAC, missing `ORDER_CREATE` | Succeeded | Denied | `403` |
+| Valid MAC, cross-tenant request | Succeeded | Denied or hidden per policy | `403`/`404` |
+| Valid MAC, valid role and ownership | Succeeded | Succeeded | Appropriate business code |
 
-Các status là ví dụ hợp đồng API; header syntax malformed có thể bị HTTP parser từ chối bằng `400` trước authentication. `401` phải kèm HTTP authentication challenge `WWW-Authenticate` phù hợp scheme được API công bố, không vô tình trả `Bearer` nếu endpoint chỉ hỗ trợ HMAC.
+Statuses illustrate API contracts; malformed header syntax can be rejected with `400` by the HTTP parser pre-authn. `401` must include a `WWW-Authenticate` challenge matching the API's published scheme, never emitting `Bearer` on an HMAC-only endpoint.
 
-**ADR phải xác định tầng chịu trách nhiệm** cho `401` và `403`. Nếu filter trả `403` cho MAC sai, nhóm vận hành có thể chẩn đoán nhầm lỗi authorization và mở rộng quyền thay vì sửa signer.
+**The ADR must assign ownership** for `401` vs. `403`. If a filter emits `403` for bad MACs, operators may misdiagnose authorization errors and broaden permissions instead of fixing the signer.
 
-## 14. Ghi quyết định lỗi hạ tầng và fail closed
+## 14. Documenting Infrastructure Failures and Fail-Closed Behavior
 
-Một hệ thống HMAC phụ thuộc vào **credential registry/secret manager**, **crypto provider** và **nonce store**. Availability của các phụ thuộc đó là một phần thiết kế bảo mật, không phải chỉ là việc của SRE sau này.
+An HMAC system depends on a **credential registry/secret manager**, **crypto provider**, and **nonce store**. Their availability is part of security design, not just a downstream SRE concern.
 
-| Failure | Phản ứng an toàn | Điều không được làm |
+| Failure | Safe Reaction | Never Do |
 | --- | --- | --- |
-| Secret provider unavailable | Fail closed, lỗi server phù hợp, thường `503` | Dùng secret hard-code dự phòng |
-| Key registry lookup timeout | Không tạo principal | Thử mọi key đang cache hoặc tin client ID |
-| Nonce store timeout/unknown commit | Không cho nghiệp vụ chạy | `onErrorReturn(true)` hoặc bỏ nonce check |
-| Crypto provider lỗi | Không coi signature hợp lệ | Trả `200` để đạt SLA |
-| Gateway không xác minh được | Chặn hoặc cô lập route theo runbook | Forward header “verified” từ client |
-| Policy cache không chắc đã nhận revocation | Hạn chế/fail closed theo threat model | Tiếp tục verify key revoked vô thời hạn |
+| Secret provider unavailable | Fail closed, appropriate server error, typically `503` | Use hardcoded fallback secrets |
+| Key registry lookup timeout | Create no principal | Loop over cached keys or trust client ID |
+| Nonce store timeout/unknown commit | Block business execution | `onErrorReturn(true)` or skip nonce check |
+| Crypto provider error | Do not treat signature as valid | Return `200` to protect SLA |
+| Gateway cannot verify | Block or isolate route per runbook | Forward client-supplied "verified" header |
+| Policy cache unsure of revocation | Restrict/fail closed per threat model | Keep verifying revoked keys indefinitely |
 
-ADR cần ghi rõ **cách phân biệt lỗi credential với lỗi hạ tầng**, bởi vì chúng ảnh hưởng cách client retry. Client gửi MAC sai không thể sửa bằng retry mù; key store outage có thể cần backoff, monitoring và idempotency.
+The ADR must document **how credential errors differ from infrastructure errors**, since they govern client retries. A bad MAC cannot be fixed by blind retries; key-store outages require backoff, monitoring, and idempotency.
 
-Trong WebFlux, mọi bước async phải được compose vào reactive chain **trước** khi handler chạy. Không `block()` trên event loop, không `subscribe()` thủ công rồi cho phép downstream đi tiếp. Trong Servlet, filter/`SecurityContext` phải được quản lý đúng khi request async hoặc exception xảy ra.
+In WebFlux, every async step must compose into the reactive chain **before** the handler executes. Never call `block()` on the event loop, nor call `subscribe()` manually while letting downstream run. In Servlet, manage filters/`SecurityContext` properly across async dispatches and exceptions.
 
-## 15. Mẫu ADR Markdown có thể dùng lại
+## 15. Reusable Markdown ADR Template
 
-Sau đây là **mẫu tài liệu**, không chứa secrets hay đường dẫn bắt buộc phải áp dụng trong dự án:
+Below is a **document template** containing no real secrets or mandatory project paths:
 
 ```markdown
-# ADR-XXX: <Một quyết định rõ ràng>
+# ADR-XXX: <One Clear Decision>
 
 - Status: Proposed | Accepted | Implemented | Superseded
 - Date (UTC): YYYY-MM-DD
-- Owners: <vai trò/nhóm chịu trách nhiệm>
+- Owners: <accountable role/team>
 - Reviewers: <Security, API, SDK, SRE, ...>
-- Scope: <service, endpoints, clients, environments>
-- Supersedes / Superseded by: <ADR IDs nếu có>
+- Scope: <services, endpoints, clients, environments>
+- Supersedes / Superseded by: <ADR IDs if applicable>
 
 ## Context
-Nêu bài toán, threat model, ràng buộc và sự kiện kích hoạt.
+State problem, threat model, constraints, and trigger event.
 
 ## Decision drivers
-- Thuộc tính bảo mật cần giữ
+- Security properties to uphold
 - Compatibility/client constraints
 - Performance, availability, operating cost
 
@@ -358,36 +358,36 @@ Nêu bài toán, threat model, ràng buộc và sự kiện kích hoạt.
 | B | ... | ... |
 
 ## Decision
-Chọn một phương án và các bất biến không được vi phạm.
+Selected option and non-negotiable invariants.
 
 ## Rationale
-Vì sao phương án thắng theo security/operational goals.
+Why this option wins against security and operational goals.
 
 ## Consequences and residual risks
-- Ưu điểm, nhược điểm, dependency mới
+- Benefits, downsides, new dependencies
 - Failure modes, mitigations, risk owner
 
 ## Enforcement and evidence
 - Protocol spec / golden vectors
 - Unit, integration, E2E, chaos tests
-- Runtime config, metrics, audit, runbook
+- Runtime config, metrics, audits, runbooks
 
 ## Rollout, rollback, revisit triggers
-- Ai phê duyệt, canary/cutoff, điều kiện dừng
-- Điều kiện phải mở ADR thay thế
+- Approvers, canary/cutoff, stop conditions
+- Triggers requiring a superseding ADR
 
 ## References
 - Threat-model ID, spec ID, test suite, runbook, related ADRs
 ```
 
-**Mẫu này không nên được copy thành “quy trình đủ an toàn” nếu các mục vẫn để `...`.** Một ADR được chấp nhận phải có quyết định cụ thể, bằng chứng hoặc kế hoạch kiểm chứng được phân công và những ràng buộc thực sự của hệ thống.
+**Never copy this template and treat it as "secure process" while leaving sections at `...`.** An accepted ADR needs concrete decisions, assigned verification evidence/plans, and real system constraints.
 
-## 16. Ví dụ ADR hoàn chỉnh: xác minh tại gateway trước khi rewrite
+## 16. Complete ADR Example: Verifying at Gateway Before Rewrite
 
-Đây là một **tình huống giả lập** để minh họa cách lập luận, không phải mô tả triển khai đang tồn tại:
+This is a **hypothetical scenario** illustrating the reasoning structure, not a description of an existing deployment:
 
 ```markdown
-# ADR-002: Verify HMAC ở public gateway trước route rewrite
+# ADR-002: Verify HMAC at public gateway prior to route rewrite
 
 - Status: Accepted
 - Date (UTC): 2026-11-28
@@ -397,110 +397,110 @@ Vì sao phương án thắng theo security/operational goals.
 - Related: ADR-001 canonical request; ADR-004 replay store
 
 ## Context
-Client ký external raw request-target. Gateway rewrite:
+Clients sign the external raw request-target. Gateway rewrites:
 /public-api/integrations/orders -> /internal/orders.
-Backend không thể tự suy ra external target một cách an toàn
-nếu chỉ nhìn URI đã rewrite hoặc X-Original-URI tự khai.
+Backend cannot safely deduce the external target merely from
+the rewritten URI or a caller-sent X-Original-URI header.
 
 ## Decision drivers
-- Chữ ký phải bảo vệ operation client thực sự gửi
-- Chặn spoofed identity headers
-- Không cho phép direct backend bypass
-- Cần hỗ trợ HTTP/1.1 và HTTP/2
+- Signature must bind the exact operation sent by the client
+- Block spoofed identity headers
+- Prevent direct backend bypass
+- Support HTTP/1.1 and HTTP/2
 
 ## Options considered
-1. Verify ở gateway trước rewrite
-   + Có đúng external target
-   - Gateway cần key registry, anti-replay và on-call
-2. Verify ở backend qua trusted forwarded target
-   + Auth logic tập trung trong Spring
-   - Cần bảo vệ forwarding semantics rất chặt
-3. Bỏ path/query khỏi HMAC
-   - Không được chọn: mất binding của operation
+1. Verify at gateway before rewrite
+   + Has exact external target
+   - Gateway requires key registry, anti-replay, and on-call support
+2. Verify at backend via trusted forwarded target
+   + Auth logic stays centralized in Spring
+   - Requires airtight protection of forwarding semantics
+3. Omit path/query from HMAC
+   - Rejected: loses operation binding
 
 ## Decision
-Gateway verify HMAC trước rewrite, kiểm tra key status,
-timestamp và atomic nonce claim. Chỉ khi đạt, gateway
-forward identity tối thiểu qua một kênh nội bộ được xác thực.
-Gateway xóa mọi incoming X-Verified-Client và các identity
-headers do Internet có thể tự khai. Backend deny direct public
-traffic và vẫn kiểm tra authorization/tenant ownership.
+Gateway verifies HMAC prior to rewrite, checking key status,
+timestamp, and atomic nonce claim. Only on pass does the gateway
+forward minimal identity over an authenticated internal channel.
+Gateway strips all incoming X-Verified-Client and Internet-facing
+identity headers. Backend denies direct public traffic and still
+enforces authorization and tenant ownership.
 
 ## Consequences and residual risks
-- Tăng trách nhiệm vận hành của edge/auth service
-- Gateway outage có thể làm API không xác thực được
-- Internal assertion cần TTL và ràng buộc context phù hợp
-- Backend route không được bypass gateway
+- Increases operational footprint of edge/auth tier
+- Gateway outage blocks API authentication
+- Internal assertions require appropriate TTL and context binding
+- Backend routes must never bypass the gateway
 
 ## Enforcement and evidence
-- Golden HMAC vectors cho external URI/query
-- E2E: signed external path -> rewrite -> đúng principal
-- E2E: forged X-Verified-Client -> không được chấp nhận
-- E2E: direct backend call -> bị chặn
-- Replay concurrent across gateway instances -> tối đa 1 accept
-- Fail-closed khi key registry/nonce store unavailable
+- Golden HMAC vectors for external URI/query
+- E2E: signed external path -> rewrite -> right principal
+- E2E: forged X-Verified-Client -> rejected
+- E2E: direct backend call -> blocked
+- Concurrent replay across gateway instances -> at most 1 accept
+- Fail-closed when key registry/nonce store unavailable
 
 ## Rollout and revisit triggers
-- Canary trên một cohort, rollback chỉ khi policy cho phép
-- Revisit nếu API chuyển sang backend-direct authentication
-  hoặc bổ sung một ingress không qua gateway
+- Canary on one cohort; rollback only when policy permits
+- Revisit if API moves to backend-direct authentication
+  or adds an ingress bypassing the gateway
 ```
 
-### 16.1. Vì sao ví dụ này tốt hơn “Gateway xử lý auth”
+### 16.1. Why This Example Beats "Gateway Handles Auth"
 
-Nó mô tả **trust boundary**, dữ liệu nào được ký, bước nào xảy ra trước rewrite, kênh chuyển identity nội bộ và các trường hợp phải bị chặn. Nó cũng thừa nhận chi phí: thêm dependency và vận hành ở gateway.
+It pins down **trust boundaries**, signed data, ordering relative to rewrites, internal identity transport, and mandatory blocked paths. It also owns the costs: added gateway dependencies and operational ownership.
 
-Nếu chỉ ghi “Gateway xử lý auth vì nhanh”, team backend có thể vô tình tin một `X-Verified-Client` do Internet gửi, tạo authentication bypass. ADR đầy đủ phải dẫn tới **negative tests** cho giả mạo identity và direct backend access.
+Writing only "Gateway handles auth for speed" risks backend teams trusting Internet-sent `X-Verified-Client` headers, opening an authentication bypass. Complete ADRs drive **negative tests** for spoofed identities and direct backend access.
 
-### 16.2. Đừng quên domain separation của internal assertion
+### 16.2. Don't Forget Domain Separation for Internal Assertions
 
-Nếu gateway gửi signed internal assertion cho backend, đó là **giao thức riêng**: phải xác định issuer/audience, expiry, signature/key lifecycle, scope/route/request binding và chống replay theo nhu cầu. Không reuse trực tiếp HTTP shared secret của đối tác để ký assertion nội bộ. ADR gateway phải tham chiếu design của assertion thay vì chỉ nói “header nội bộ đáng tin”.
+If the gateway passes signed internal assertions to the backend, that is a **separate protocol**: specify issuer/audience, expiry, signature/key lifecycle, scope/route/request binding, and replay protection as needed. Never reuse a partner's HTTP shared secret to sign internal assertions. The gateway ADR must reference the assertion design instead of waving at "trusted internal headers."
 
-## 17. Ví dụ ADR thứ hai: nonce dùng chung và fail closed
+## 17. Second ADR Example: Shared Nonces and Fail-Closed Behavior
 
-Một ADR khác có thể tóm tắt:
+A summarized companion ADR:
 
 ```markdown
-# ADR-004: Atomic nonce claim theo verified client
+# ADR-004: Atomic nonce claim scoped to verified client
 
 - Status: Accepted
-- Scope: mọi HMAC request có side effects
+- Scope: all side-effecting HMAC requests
 - Related: ADR-001 canonical signed timestamp/nonce,
            ADR-002 location of verification
 
 ## Context
-API có nhiều gateway instances và hai key versions cùng
-ACTIVE/RETIRING trong secret rotation.
+API runs multiple gateway instances with two key versions
+co-ACTIVE/RETIRING during secret rotation.
 
 ## Options considered
-A. In-memory nonce set per instance
-   - Loại: request chuyển instance có thể replay thành công
+A. Per-instance in-memory nonce set
+   - Rejected: requests hitting another instance can replay
 B. Shared atomic insert-if-absent store
-   - Chọn: bảo đảm một claim thành công theo scope
-C. Chỉ dựa vào timestamp
-   - Loại: không chặn replay trong allowed skew window
+   - Chosen: guarantees single winning claim in scope
+C. Timestamp only
+   - Rejected: does not block replays inside skew window
 
 ## Decision
-Nonce scope = (verifiedClientId, signedNonce), không mặc định
-phân theo keyId. Chỉ claim sau HMAC/key status hợp lệ.
-Claim atomic với TTL bao phủ toàn freshness window.
-Store error/timeout -> fail closed, không tiếp tục handler.
+Nonce scope = (verifiedClientId, signedNonce), not split
+by keyId by default. Claim only after HMAC/key status pass.
+Claim atomically with TTL covering full freshness window.
+Store error/timeout -> fail closed, handler never executes.
 
 ## Consequences
-Dependency latency, availability và consistency của nonce store
-trở thành một phần authentication SLO.
+Nonce-store latency, availability, and consistency become
+part of authentication SLOs.
 
 ## Evidence
-JUnit + integration replay tests; concurrent 2-instance test;
-rotation cross-key test; TTL boundary; store failover tests;
+JUnit + integration replay tests; 2-instance concurrency test;
+cross-key rotation test; TTL boundary; store failover tests;
 MockMvc/WebTestClient negative and positive controls.
 ```
 
-**Lưu ý:** shared store chỉ đáp ứng global uniqueness nếu kiến trúc thật cung cấp consistency yêu cầu. Nếu nhiều vùng active-active dùng kho không đồng bộ, phải thiết kế thêm routing, một điểm claim có tính nhất quán hoặc giới hạn ingress để tránh hai vùng cùng chấp nhận nonce. Cụm từ “dùng Redis” tự nó không phải bằng chứng.
+**Note:** a shared store satisfies global uniqueness only if the actual architecture delivers required consistency. If active-active regions use unsynchronized stores, add routing affinity, a consistent single claim point, or ingress constraints so two regions cannot both accept the same nonce. Saying "use Redis" proves nothing on its own.
 
-## 18. Chuyển ADR thành contract tests và golden vectors
+## 18. Turning ADRs Into Contract Tests and Golden Vectors
 
-Một ADR chấp nhận canonicalization phải được hiện thực hóa thành **testable contract**. Ví dụ fixture cho mỗi trường hợp:
+An ADR accepting a canonicalization scheme must materialize into a **testable contract**. Example per-case fixture:
 
 ```yaml
 caseId: hmac-req-v2-post-valid
@@ -520,31 +520,31 @@ expectedMacHex: "<compute-using-test-only-secret>"
 expectedResult: AUTHENTICATED
 ```
 
-Các giá trị `<...>` là **placeholder của mẫu fixture**, không phải golden vector đã tính. Fixture production-quality phải có bytes thực, key giả có độ dài xác định, MAC expected độc lập và test kiểm tra exact canonical bytes. Không ghi shared secret thật vào repository.
+The `<...>` entries are **fixture template placeholders**, not computed golden vectors. Production-quality fixtures hold concrete bytes, fixed-length dummy keys, independently computed expected MACs, and tests asserting exact canonical bytes. Never store real shared secrets in repositories.
 
-### 18.1. Ma trận biến đổi theo quyết định
+### 18.1. Decision-Driven Mutation Matrix
 
-| Mutation | Quy tắc trong ADR/spec | Kết quả test |
+| Mutation | Rule in ADR/Spec | Test Result |
 | --- | --- | --- |
-| `X-Key-Id` bị sửa sau ký | Key ID được MAC bảo vệ | `401` |
-| `X-Timestamp` bị sửa sau ký | Timestamp được MAC bảo vệ | `401` |
-| `X-Nonce` bị sửa hoặc dùng lại | Nonce được ký và claim atomic | `401` |
-| Method `POST` → `PUT` | Method nằm trong canonical | `401` |
-| Raw query đổi thứ tự | Contract ký raw query | `401` nếu signature giữ nguyên |
-| Body đổi một byte, digest/MAC cũ | Digest của exact body bytes | `401` |
-| Tên header đổi casing | Tên field canonical lowercase | MAC không đổi nếu semantics không đổi |
-| Duplicate key ID/nonce | Single-valued credential contract | Reject ambiguity |
-| Gateway rewrite sau edge verify | Verify trước rewrite, protected assertion | Không đổi authenticated identity |
-| `X-Verified-Client` tự khai | Scrub ở gateway | Không thể giả mạo principal |
-| Key revoked nhưng MAC đúng | Lifecycle policy thắng phép so MAC | `401` |
-| Nonce store outage | Fail closed | Lỗi server, không side effect |
-| HMAC đúng nhưng thiếu authority | Authentication != authorization | `403` |
+| `X-Key-Id` altered after signing | Key ID is MAC-protected | `401` |
+| `X-Timestamp` altered after signing | Timestamp is MAC-protected | `401` |
+| `X-Nonce` altered or reused | Nonce is signed and atomically claimed | `401` |
+| Method `POST` → `PUT` | Method is in canonical string | `401` |
+| Raw query reordered | Contract signs raw query | `401` when keeping old signature |
+| Body changed by one byte, old digest/MAC | Digest over exact body bytes | `401` |
+| Header name casing changed | Canonical field names lowercase | MAC unchanged if semantics unchanged |
+| Duplicate key ID/nonce | Single-valued credential contract | Ambiguity rejected |
+| Gateway rewrites post-edge-verify | Verify pre-rewrite, protected assertion | Authenticated identity preserved |
+| Self-declared `X-Verified-Client` | Scrubbed at gateway | Cannot spoof principal |
+| Revoked key with valid MAC | Lifecycle policy overrides MAC match | `401` |
+| Nonce store outage | Fail closed | Server error, zero side effects |
+| Valid HMAC lacking authority | Authentication ≠ authorization | `403` |
 
-**Positive controls rất quan trọng:** một test “sửa timestamp → `401`” có thể xanh giả nếu request gốc cũng không bao giờ qua được authentication vì clock test sai. Phải kiểm tra request gốc với `Clock.fixed`, key test hợp lệ, nonce mới và quyền thích hợp **thành công trước** rồi mới đánh giá mutation.
+**Positive controls are crucial:** a test asserting "mutated timestamp → `401`" can pass falsely if the baseline request never passed auth due to a broken test clock. Verify the baseline succeeds with `Clock.fixed`, active test key, fresh nonce, and proper grants **before** testing mutations.
 
-## 19. Ví dụ Java: biến hợp đồng thành phép thử độc lập
+## 19. Java Example: Turning the Contract Into Independent Checks
 
-Một helper nhỏ có thể kiểm tra giá trị vàng của canonical request, không cần khởi tạo Spring context. Đối với v2 minh họa, tên signed headers đã có thứ tự cố định:
+A compact helper can verify golden canonical values without booting a Spring context. For illustrative v2, signed header names sit in a fixed order:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -591,9 +591,9 @@ public final class HmacDecisionContract {
         try {
             received = Base64.getDecoder().decode(signatureBase64);
         } catch (IllegalArgumentException ex) {
-            return false; // Không chấp nhận chữ ký sai encoding.
+            return false; // Reject malformed signature encodings.
         }
-        if (received.length != 32) return false; // HMAC-SHA-256 đầy đủ.
+        if (received.length != 32) return false; // Full HMAC-SHA-256.
 
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(testSecret, "HmacSHA256"));
@@ -603,9 +603,9 @@ public final class HmacDecisionContract {
 }
 ```
 
-Đoạn mã **minh họa riêng cho POST JSON v2**, không phải canonicalizer production. `verifyMacForTest` từ chối Base64 sai và chữ ký không đủ 32 byte, rồi dùng `MessageDigest.isEqual` so MAC bytes thay vì `String.equals` trên chữ ký; trong ứng dụng thật còn cần quy tắc encoding canonical và giới hạn kích thước header ở HTTP boundary. Ví dụ chưa validate raw target, duplicate/malformed HTTP headers, timestamp window, body size, key status hoặc nonce uniqueness; các giá trị truyền vào phải được parser chặt chẽ trước đó. Trong production, không nhận `canonical` do client gửi và không sử dụng key test hard-code làm credential thật.
+This code **illustrates v2 JSON POST only**, not a production canonicalizer. `verifyMacForTest` rejects bad Base64 and non-32-byte tags, then compares MAC bytes via `MessageDigest.isEqual` rather than `String.equals`; production still needs strict canonical encoding rules and HTTP-boundary header limits. The sample does not validate raw targets, duplicate/malformed HTTP headers, timestamp windows, body sizes, key states, or nonce uniqueness; inputs must pass a strict parser first. In production, never accept client-sent `canonical` strings and never use hardcoded test keys as real credentials.
 
-Ví dụ JUnit 5 kiểm tra một quan hệ cần được spec bảo vệ:
+JUnit 5 example verifying a byte-level property mandated by the spec:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -649,183 +649,183 @@ class CanonicalDecisionTest {
 }
 ```
 
-Hai test trên chỉ kiểm tra **quan hệ bytes** của helper; chúng **không** chứng minh parser/server không bỏ signature check. Để chứng minh quyết định kiến trúc, cần test độc lập với expected vectors và integration tests gửi HTTP thật qua security chain.
+These two tests prove only **byte properties** of the helper; they **do not** prove the parser or server never skips signature checks. Proving the architectural decision requires independent tests against expected vectors plus integration tests driving real HTTP requests through the security chain.
 
-## 20. Từ ADR tới Spring MVC, WebFlux và gateway E2E
+## 20. From ADR to Spring MVC, WebFlux, and Gateway E2E
 
-Một traceability matrix giúp reviewer biết bằng chứng nằm ở đâu:
+A traceability matrix shows reviewers where proof resides:
 
-| Quyết định | Unit/contract | Spring integration | Gateway E2E/chaos |
+| Decision | Unit/Contract | Spring Integration | Gateway E2E / Chaos |
 | --- | --- | --- | --- |
-| Ký đúng canonical method/URI/headers/body | Golden vector, mutation tests | `MockMvc`/`WebTestClient` với filter thật | Rewrite, encoding, H1/H2 |
-| Key ID gắn một key version | Registry and MAC tests | Unknown/revoked/wrong-key `401` | Cache stale, cutoff ở mọi region |
-| Timestamp và nonce atomic | Window/TTL/concurrency tests | Replay `401`, không side effect | Multi-instance/failover |
-| Verify ở gateway trước rewrite | Contract of identity assertion | Backend rejects untrusted identity | Forged header/direct-backend tests |
-| Fail closed khi dependency lỗi | Fault injection | `503`, security context rỗng | Outage/timeout edge cases |
-| AuthN khác AuthZ | Authority mapping tests | HMAC pass nhưng thiếu quyền `403` | Cross-tenant routing |
-| Tránh log secret | Redaction unit test | Error/audit assertions | Gateway/access log scan |
+| Sign exact canonical method/URI/headers/body | Golden vectors, mutation tests | `MockMvc`/`WebTestClient` with real filters | Rewrites, encoding, H1/H2 |
+| Key ID binds one key version | Registry and MAC tests | Unknown/revoked/wrong-key `401` | Stale caches, cross-region cutoffs |
+| Timestamp and atomic nonce | Window/TTL/concurrency tests | Replay `401`, zero side effects | Multi-instance/failover |
+| Verify at gateway pre-rewrite | Internal assertion contract | Backend rejects untrusted identities | Spoofed headers / direct-backend tests |
+| Fail closed on dependency failure | Fault injection | `503`, empty security context | Outage/timeout edge cases |
+| AuthN separated from AuthZ | Authority mapping tests | Valid HMAC lacking grants → `403` | Cross-tenant routing |
+| Prevent secret logging | Redaction unit tests | Error/audit assertions | Gateway/access log scans |
 
 ### 20.1. Spring MVC
 
-Dùng `@SpringBootTest` và `@AutoConfigureMockMvc(addFilters = true)` cho những endpoint HMAC thật. Test phải dùng test key còn hiệu lực, fixed `Clock` và nonce store cô lập; không thay xác thực HMAC bằng `@WithMockUser`. Với request sai, kiểm tra không có authenticated principal và **không có business side effect**.
+Use `@SpringBootTest` and `@AutoConfigureMockMvc(addFilters = true)` against real HMAC endpoints. Tests must use active test keys, fixed `Clock`, and isolated nonce state—never replace HMAC authentication with `@WithMockUser`. On rejected requests, assert no authenticated principal and **zero business side effects**.
 
-Nếu ADR đặt verify ở gateway, integration test backend nên kiểm tra **trust boundary của assertion nội bộ** thay vì giả định backend sẽ tự verify lại external HMAC. Đối với đường gateway, test phải có một component xác minh HMAC thật hoặc sandbox gateway với cấu hình phù hợp.
+If the ADR places verification at the gateway, backend integration tests should test the **internal assertion trust boundary** rather than pretending the backend re-verifies external HMACs. Gateway paths require a real HMAC verifier component or properly configured sandbox gateway in tests.
 
 ### 20.2. Spring WebFlux
 
-Với `AuthenticationWebFilter`/`ReactiveAuthenticationManager`, HMAC, key lookup và reactive nonce claim phải hoàn tất **trước** khi handler chạy. Khi đọc `Flux<DataBuffer>` để hash body, phải giới hạn dung lượng, release đúng và replay body cho downstream. Không `block()` trên event loop hoặc gọi `subscribe()` thủ công rồi bỏ qua lỗi.
+With `AuthenticationWebFilter`/`ReactiveAuthenticationManager`, HMAC, key lookup, and reactive nonce claim must finish **before** the handler runs. When hashing `Flux<DataBuffer>` bodies, enforce size limits, release buffers properly, and replay the body downstream. Never `block()` on the event loop or manually call `subscribe()` ignoring errors.
 
-`WebTestClient` nên có positive controls, tampering negative tests, key revoked tests, provider timeout và kiểm tra status/side effects. Một test chỉ thấy `401` không đủ xác định lỗi ở canonicalization hay freshness.
+`WebTestClient` suites need positive controls, tampering negatives, revoked-key tests, provider timeouts, and status/side-effect assertions. Seeing `401` alone does not tell canonicalization bugs apart from freshness errors.
 
-### 20.3. Gateway/proxy
+### 20.3. Gateway/Proxy
 
-Kiểm thử HTTP/1.1 → HTTP/2/HTTP/3 khi được hỗ trợ; tên header case-insensitive, connection-specific fields, duplicate header handling, URI rewrite, signed body bytes và `Host`/`:authority`. Không ký transport framing như `Transfer-Encoding` nếu contract bảo vệ body application bytes; không bỏ signed URI khỏi MAC để qua được proxy.
+Test HTTP/1.1 → HTTP/2/HTTP/3 where supported; check case-insensitive header names, connection-specific headers, duplicate header handling, URI rewrites, signed body bytes, and `Host`/`:authority`. Do not sign transport framing like `Transfer-Encoding` if the contract protects application body bytes; never drop signed URIs from the MAC just to clear a proxy hurdle.
 
-Mỗi lần thay đổi gateway route hoặc HTTP library, cần chạy lại các test liên quan ADR-001/ADR-002 ngay cả khi code Java không đổi.
+Whenever gateway routes or HTTP libraries change, re-run tests tied to ADR-001/ADR-002 even if Java application code did not change.
 
-## 21. Ghi rủi ro tồn dư và kế hoạch quan sát quyết định
+## 21. Documenting Residual Risks and Decision Observability
 
-Không có kiến trúc nào không có trade-off. Một ADR được chấp nhận nên có **risk register nhỏ**:
+No architecture lacks trade-offs. An accepted ADR should include a **compact risk register**:
 
-| Residual risk | Mitigation | Owner | Trigger xem xét lại |
+| Residual Risk | Mitigation | Owner | Revisit Trigger |
 | --- | --- | --- | --- |
-| Gateway verify làm tăng dependency/latency | Cache key theo policy, benchmark, SLO | Platform/SRE | p95 auth latency vượt SLO |
-| Nonce store thành single dependency | HA + fail-closed, capacity tests | SRE | Outage hoặc failover không đáp ứng consistency |
-| SDK clients cập nhật chậm | Versioned contract, migration cohorts | API/Partner team | Legacy traffic sát cutoff |
-| Key revocation không tới mọi vùng | Config version, invalidation, active probes | Security/Platform | Valid revoked MAC được chấp nhận |
-| Logs có thể lộ signature/body | Redaction schema, access controls | Observability/Security | Audit scan phát hiện dữ liệu nhạy cảm |
-| Proxy rewrite thay đổi | Golden E2E vectors và canary | Gateway team | Thay route, HTTP stack hoặc TLS termination |
+| Gateway verification adds dependency/latency | Policy-bounded key cache, benchmarks, SLO | Platform/SRE | p95 auth latency breaches SLO |
+| Nonce store becomes single dependency | HA + fail-closed, capacity tests | SRE | Outage or failover breaks consistency |
+| SDK clients update slowly | Versioned contracts, migration cohorts | API/Partner team | Legacy traffic near cutoff |
+| Key revocation misses a region | Config versioning, invalidation, active probes | Security/Platform | Valid revoked MAC accepted |
+| Logs risk leaking signatures/bodies | Redaction schemas, access controls | Observability/Security | Audit scan detects sensitive data |
+| Proxy rewrites drift | Golden E2E vectors and canaries | Gateway team | Route, HTTP stack, or TLS termination change |
 
-Không đặt một “risk owner” vô danh. Trong dự án thật, chủ sở hữu là một **vai trò/nhóm có trách nhiệm** và phải có cách nhận cảnh báo, phê duyệt thay đổi, lên lịch review.
+Never list an anonymous "risk owner." In real projects, the owner is an **accountable role or team** wired to alerts, change approvals, and scheduled reviews.
 
-### 21.1. Observability không được trở thành nơi lộ secret
+### 21.1. Observability Must Not Become a Secret Leak
 
-Các metric có ích:
+Useful metrics:
 
-- `hmac_auth_attempts_total` với outcome và route template.
-- `hmac_auth_failures_total` với reason enum như `mac_mismatch`, `nonce_replay`, `key_unusable`.
-- `hmac_nonce_claims_total` với claimed/replayed/error.
-- `hmac_auth_dependency_errors_total` theo key store/nonce store.
-- `hmac_auth_verification_seconds` để quan sát latency.
-- Audit event có request correlation, contract/policy version và **verified client reference** khi đã xác thực.
+- `hmac_auth_attempts_total` by outcome and route template.
+- `hmac_auth_failures_total` by reason enum like `mac_mismatch`, `nonce_replay`, `key_unusable`.
+- `hmac_nonce_claims_total` by claimed/replayed/error.
+- `hmac_auth_dependency_errors_total` by key store / nonce store.
+- `hmac_auth_verification_seconds` tracking latency.
+- Audit events carrying request correlation, contract/policy version, and **verified client reference** once authenticated.
 
-Không đưa shared secret, raw `X-Signature`, nonce, raw URI/query, client ID không giới hạn hoặc expected MAC vào Prometheus labels. Dùng route templates và reason enums hữu hạn để tránh cardinality cao và rò rỉ dữ liệu.
+Never expose shared secrets, raw `X-Signature`, nonces, raw URIs/queries, unbounded client IDs, or expected MACs in Prometheus labels. Stick to route templates and bounded reason enums to avoid cardinality explosions and leaks.
 
-Một failed request khai `X-Key-Id` không được ghi là “client X đã xác thực” chỉ vì ID đó tồn tại; danh tính đáng tin chỉ có sau MAC hợp lệ theo policy.
+A failed request asserting `X-Key-Id` must never be logged as "authenticated client X" simply because that ID exists; trusted identity exists only after valid MAC under policy.
 
-## 22. Cập nhật quyết định khi incident hoặc migration làm thay đổi giả định
+## 22. Updating Decisions When Incidents or Migrations Break Assumptions
 
-Ví dụ sự kiện đòi ADR mới hoặc review lại:
+Events warranting a new or revised ADR:
 
-1. **Replay incident:** cache cục bộ cho phép hai instances nhận cùng nonce. ADR nonce mới phải ghi consistency model và bài test multi-region, không chỉ “tăng TTL”.
-2. **Key compromise:** secret hard-code bị lộ. ADR credential storage/rotation có thể thay đổi từ environment variable sang managed secret provider, với kế hoạch invalidate cache.
-3. **Gateway migration:** thêm reverse proxy mới rewrite path. ADR về vị trí verify và external URI representation phải được rà soát, kể cả khi không đổi MAC algorithm.
-4. **Algorithm retirement:** tổ chức ngừng nhận một suite cũ. Cần ADR về server allowlist/cutoff, không silent fallback.
-5. **Thay đổi business authorization:** client có HMAC hợp lệ nhưng tenant ownership thay đổi. ADR về verified identity/authority phải được xem lại, không coi key ID là role.
+1. **Replay incident:** local caches let two instances accept the same nonce. The new nonce ADR must define the consistency model and multi-region tests, not just "bump TTL."
+2. **Key compromise:** a hardcoded secret leaked. Credential storage/rotation ADRs may shift from environment variables to managed secret providers with cache invalidation plans.
+3. **Gateway migration:** a new path-rewriting reverse proxy is added. ADRs covering verify placement and external URI representation need review even if the MAC algorithm is untouched.
+4. **Algorithm retirement:** the organization retires an older suite. Needs an ADR covering server allowlists/cutoffs with zero silent fallback.
+5. **Authorization changes:** clients hold valid HMACs while tenant ownership rules shift. Review identity/authority ADRs without treating key IDs as roles.
 
-Quy trình thay quyết định:
+Decision update workflow:
 
 ```text
-Thay đổi bối cảnh / incident evidence
-    -> tạo proposal/ADR mới
-    -> cập nhật threat model + options
-    -> review với Security, API, SDK, Gateway, SRE
-    -> phê duyệt và phát hành spec/version mới nếu cần
+Context shift / incident evidence
+    -> draft new proposal/ADR
+    -> update threat model + options
+    -> review across Security, API, SDK, Gateway, SRE
+    -> approve and publish new spec/version if needed
     -> golden vectors + integration/E2E tests
-    -> rollout có kiểm soát và quan sát
-    -> đánh dấu ADR cũ Superseded, lưu liên kết lịch sử
+    -> controlled rollout and monitoring
+    -> mark old ADR Superseded, preserving historical links
 ```
 
-Khi API có nhiều client độc lập, không âm thầm sửa canonicalization của v1 để “chuẩn hóa tốt hơn”: MAC bytes của v1 đã là giao thức triển khai thực tế. Thay đổi không tương thích phải có **contract version, migration window và cutoff** với bằng chứng các clients đã chuyển.
+When multiple independent clients rely on an API, never silently tweak v1 canonicalization to "normalize better": v1's MAC bytes are already the live wire protocol. Incompatible changes require a **contract version, migration window, and cutoff** backed by evidence that clients migrated.
 
-## 23. Anti-pattern trong việc ghi lại quyết định
+## 23. Anti-Patterns in Documenting Decisions
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| “Dùng HMAC vì bảo mật” | Không rõ ký gì, bảo vệ ai | Ghi threat model, signed fields và trust boundary |
-| ADR chỉ mô tả thư viện Java | Không rõ giao thức/đa ngôn ngữ | Kèm byte-level spec và golden vectors |
-| ADR không nêu phương án bị loại | Người sau lặp lại thiết kế rủi ro | Ghi trade-offs và lý do từ chối |
-| Tài liệu đã Accepted nhưng code chưa triển khai | Hiểu nhầm hệ thống đã an toàn | Phân biệt Accepted/Implemented và evidence |
-| Sửa ADR cũ không lịch sử | Không biết tại sao client legacy lỗi | Supersede bằng ADR/version mới |
-| Copy secret thật vào ví dụ | Credential bị lộ qua repo | Dùng test-only placeholders/references |
-| Ghi “Redis chống replay” | Không nêu atomicity/TTL/consistency | Viết invariant và concurrency/failover test |
-| Ghi “gateway tin header nội bộ” | Có thể nhận spoofed identity từ client | Mô tả scrub + protected internal assertion |
-| Tài liệu hóa “fallback để tương thích” | Mở downgrade và key confusion | Một request, một key và một version được phép |
-| Không có owner/revisit trigger | ADR lỗi thời | Gắn owner và điều kiện review |
-| Không đo tác động vận hành | Khó phát hiện outage/bypass | SLO, fail-closed tests, metrics và runbook |
+| "Use HMAC for security" | Unclear what is signed or who is protected | Document threat model, signed fields, and trust boundaries |
+| ADR describes only Java libraries | Ambiguous across protocols/languages | Pair with byte-level specs and golden vectors |
+| ADR omits rejected options | Future engineers repeat risky designs | Record trade-offs and rejection reasons |
+| Marked Accepted while code is unimplemented | False belief system is already protected | Separate Accepted vs. Implemented with evidence |
+| Editing old ADRs without history | Impossible to trace legacy client failures | Supersede via a new ADR/version |
+| Pasting real secrets into examples | Credentials leak via repositories | Use test-only placeholders/references |
+| Writing "Redis blocks replay" | Omits atomicity/TTL/consistency | State invariants and concurrency/failover tests |
+| Writing "gateway trusts internal headers" | Leaves spoofed client-identity risk | Document header scrubbing + protected internal assertions |
+| Documenting "fallback for compatibility" | Opens downgrade and key-confusion flaws | Enforce one request, one key, one allowed version |
+| No owner or revisit trigger | ADR silently goes stale | Assign owners and explicit review triggers |
+| Ignoring operational impact | Harder to spot outages or bypasses | Define SLOs, fail-closed tests, metrics, and runbooks |
 
-ADR tốt không cần dài, nhưng phải làm một thay đổi kiến trúc **có thể bị phản biện, kiểm thử và kiểm toán**. Một tài liệu dài chỉ lặp khẩu hiệu không có invariants vẫn yếu hơn một ADR ngắn với quyết định và bằng chứng rõ ràng.
+Good ADRs need not be long, yet they must make architectural changes **challengeable, testable, and auditable**. A sprawling document repeating security slogans without invariants is weaker than a crisp ADR with clear decisions and verifiable evidence.
 
-## 24. Bài thực hành: lập bộ decision records cho HMAC system
+## 24. Practical Exercise: Building a Decision Record Set for an HMAC System
 
-Giả sử tổ chức có:
+Suppose an organization runs:
 
-- Client `partner-reporting` thuộc `tenant-a`, có `ORDER_READ`.
-- Client `partner-fulfillment` thuộc `tenant-b`, có `ORDER_READ` và `ORDER_CREATE`.
-- `GET /integrations/orders/{id}` và `POST /integrations/orders`.
-- API gateway rewrite `/public-api` thành `/internal`, backend Spring MVC hoặc WebFlux.
-- Hệ thống nhiều instances, có key rotation và nonce store dùng chung.
+- Client `partner-reporting` in `tenant-a` with `ORDER_READ`.
+- Client `partner-fulfillment` in `tenant-b` with `ORDER_READ` and `ORDER_CREATE`.
+- `GET /integrations/orders/{id}` and `POST /integrations/orders`.
+- An API gateway rewriting `/public-api` to `/internal`, backed by Spring MVC or WebFlux.
+- Multiple backend instances, key rotation, and a shared nonce store.
 
-Thực hiện:
+Tasks:
 
-1. **Vẽ trust boundaries:** client signer, TLS termination/gateway, backend, key registry, secret provider, nonce store và business handler.
-2. **Lập decision catalog:** ít nhất canonical contract, vị trí verify, nonce consistency, key rotation và authN/authZ.
-3. **Viết ADR-001:** nêu raw URI/query, signed headers, body digest, timestamp/nonce, UTF-8/LF, version, Base64 signature; ghi rõ ít nhất hai phương án canonicalization bị loại.
-4. **Viết ADR-002:** chọn verify tại gateway hoặc backend; ghi lý do và cách ngăn spoofed identity/direct bypass.
-5. **Viết ADR-004:** quyết định nonce scope qua các key versions, atomic store, TTL, failover và `503` khi dependency lỗi.
-6. **Tạo protocol spec và golden vectors:** với key giả, exact canonical bytes, expected HMAC, positive/negative mutations.
-7. **Viết JUnit tests:** determinism, wrong key ID, đổi method/URI/body, timestamp mutation, duplicate header và nonce replay.
-8. **Viết `MockMvc`/`WebTestClient` tests:** HMAC đúng → authenticated principal; MAC sai → `401`; đúng MAC thiếu quyền → `403`; dependency lỗi → fail closed.
-9. **Kiểm thử gateway E2E:** route rewrite, header spoofing, H1/H2, direct backend bypass và một request đã ký được replay qua hai instances.
-10. **Lập bảng traceability:** mỗi security invariant liên kết ADR, spec, test và metric/audit.
-11. **Mô phỏng sự cố:** key bị revoke nhưng một region vẫn accept do cache stale; viết proposal thay ADR/key policy và điều kiện rollout.
-12. **Review quyết định:** có security owner, phương án bị loại, residual risks và ngày/sự kiện xem xét lại.
+1. **Map trust boundaries:** client signer, TLS termination/gateway, backend, key registry, secret provider, nonce store, and business handler.
+2. **Draft a decision catalog:** covering at minimum canonical contract, verification location, nonce consistency, key rotation, and authN/authZ.
+3. **Author ADR-001:** specify raw URI/query, signed headers, body digest, timestamp/nonce, UTF-8/LF, version, Base64 signature; document at least two rejected canonicalization alternatives.
+4. **Author ADR-002:** choose gateway vs. backend verification; record rationale and defenses against spoofed identities and direct bypass.
+5. **Author ADR-004:** define nonce scope across key versions, atomic store, TTL, failover, and `503` on dependency errors.
+6. **Build protocol spec and golden vectors:** dummy keys, exact canonical bytes, expected HMACs, positive/negative mutations.
+7. **Write JUnit tests:** determinism, wrong key ID, mutated method/URI/body, mutated timestamp, duplicate headers, and nonce replay.
+8. **Write `MockMvc`/`WebTestClient` tests:** valid HMAC → authenticated principal; bad MAC → `401`; valid MAC lacking permissions → `403`; dependency outage → fail closed.
+9. **Run gateway E2E tests:** route rewrites, header spoofing, H1/H2, direct backend bypass, and replaying one signed request across two instances.
+10. **Build a traceability table:** link each security invariant to ADR, spec, tests, and metrics/audits.
+11. **Simulate an incident:** a revoked key still passes in one region due to stale cache; write a proposal updating the ADR/key policy and rollout criteria.
+12. **Review decisions:** confirm security owner, rejected options, residual risks, and revisit dates/triggers.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. ADR có thể thay thế protocol spec HMAC không?** Không. ADR giải thích vì sao chọn cách thiết kế; spec phải định nghĩa bytes chính xác để client/server độc lập triển khai.
+**1. Can an ADR replace an HMAC protocol specification?** No. The ADR explains why a design was chosen; the spec defines exact bytes so independent clients and servers interoperate.
 
-**2. Vì sao phải ghi các phương án bị loại?** Để tránh người sau tái sử dụng cách “sửa nhanh” đã có rủi ro, như bỏ URI khỏi MAC hoặc thử nhiều secret.
+**2. Why document rejected alternatives?** To stop future engineers from re-introducing risky shortcuts, such as dropping URIs from MACs or trying multiple secrets.
 
-**3. Ghi “nonce dùng Redis” đã đủ không?** Chưa. Cần nonce scope, atomicity, TTL, consistency/failover, fail-closed behavior và test.
+**3. Is writing "nonces use Redis" sufficient?** No. You must specify nonce scope, atomicity, TTL, consistency/failover, fail-closed behavior, and tests.
 
-**4. Key ID là danh tính client đã xác thực chưa?** Chưa. Key ID chỉ giúp tra secret; phải có MAC hợp lệ, key status và freshness để tạo verified principal.
+**4. Is a Key ID an authenticated client identity?** No. Key ID only locates the secret; valid MAC, key status, and freshness are required to create a verified principal.
 
-**5. Khi API gateway rewrite path, ADR cần nói gì?** Nơi verify, representation nào được ký, trust boundary và bảo vệ identity assertion qua nội bộ.
+**5. When an API gateway rewrites paths, what must the ADR state?** Verification location, which representation is signed, trust boundaries, and how internal identity assertions are protected.
 
-**6. Một ADR Accepted đã chứng minh production tuân thủ chưa?** Chưa. Cần trạng thái implemented và bằng chứng code/config, tests và deployment thực tế.
+**6. Does an Accepted ADR prove production complies?** No. You need Implemented status backed by code/config, tests, and live deployment evidence.
 
-**7. Có nên ghi shared secret vào ADR để reviewer tái hiện test?** Không. Dùng test-only secrets/vectors và `secretRef` không nhạy cảm; credential thật thuộc secret manager.
+**7. Should real shared secrets appear in ADRs so reviewers can reproduce tests?** No. Use test-only secrets/vectors and non-sensitive `secretRef`s; real credentials belong in secret managers.
 
-**8. HMAC hợp lệ nhưng không có `ORDER_CREATE` trả gì?** Thường `403` theo authorization; authentication và phân quyền phải được ghi riêng.
+**8. What should a valid HMAC lacking `ORDER_CREATE` return?** Typically `403` from authorization; authentication and authorization must be documented separately.
 
-**9. Khi đổi canonical bytes của v1, có thể sửa ADR cũ rồi deploy không?** Không nên. Cần đánh giá backward compatibility, version mới, golden vectors và kế hoạch migration.
+**9. When changing v1 canonical bytes, can we edit the old ADR and deploy?** You should not. Evaluate backward compatibility, introduce a new version, publish golden vectors, and execute a migration plan.
 
-**10. Điều gì chứng minh ADR fail closed khi nonce store hỏng?** Fault-injection integration/E2E test xác nhận request không có principal và không phát sinh side effect; status server phù hợp.
+**10. What proves an ADR fails closed when the nonce store breaks?** Fault-injection integration/E2E tests confirming zero principal creation, zero side effects, and the proper server status code.
 
-## 25. Checklist trước khi phê duyệt một HMAC security decision
+## 25. Pre-Approval Checklist for an HMAC Security Decision
 
-| Câu hỏi kiểm tra | Có/Chưa |
+| Verification Check | Yes / Not Yet |
 | --- | --- |
-| Có ID, status, owner, reviewers, scope và ngày quyết định? |  |
-| Bối cảnh và threat model giải thích lý do thay đổi? |  |
-| Đã mô tả các phương án thay thế và vì sao loại? |  |
-| Signed data được xác định **ở mức byte**, có protocol version và encoding? |  |
-| Vị trí verify/trust boundary qua gateway/proxy rõ ràng? |  |
-| Key ID → secret/key status/client mapping đến từ registry tin cậy? |  |
-| Có anti-replay invariant, nonce scope/atomicity/TTL/failover? |  |
-| Có khác biệt authN/authZ, 401/403/503 và fail closed? |  |
-| Có test vectors và positive/negative integration/E2E tests? |  |
-| Có risk owner, telemetry/redaction, incident/runbook links? |  |
-| Có migration, cutoff, rollback và revisit triggers phù hợp? |  |
-| ADR không chứa secret thật, raw signature hay dữ liệu cá nhân? |  |
+| Does it carry an ID, status, owners, reviewers, scope, and decision date? |  |
+| Do context and threat model explain why change is needed? |  |
+| Are alternatives and rejection reasons documented? |  |
+| Is signed data defined **at byte level**, with protocol version and encoding? |  |
+| Are verification location and trust boundaries across gateways/proxies clear? |  |
+| Does Key ID → secret/key status/client mapping come from a trusted registry? |  |
+| Are anti-replay invariants, nonce scope/atomicity/TTL/failover specified? |  |
+| Are authN/authZ separation, 401/403/503, and fail-closed behavior covered? |  |
+| Do test vectors and positive/negative integration/E2E tests exist? |  |
+| Are risk owners, telemetry/redaction, and incident/runbook links attached? |  |
+| Are migration, cutoffs, rollback, and revisit triggers appropriate? |  |
+| Is the ADR free of real secrets, raw signatures, or personal data? |  |
 
-Một ADR còn nhiều ô “Chưa” không nhất thiết bị loại ngay: nó có thể ở **Proposed** với các action items rõ ràng. Nhưng một quyết định bảo mật quan trọng chưa chốt **invariants, owners và bằng chứng kiểm thử** thì không nên được mô tả là đã hoàn thành.
+An ADR with several "Not Yet" items need not be discarded immediately: it can remain **Proposed** with explicit action items. However, an important security decision lacking locked **invariants, owners, and test evidence** should never be declared complete.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-**Ghi lại quyết định là một phần của thiết kế bảo mật HMAC, không phải thủ tục giấy tờ sau khi viết code.** Một ADR hữu ích nói rõ bối cảnh, phương án, lựa chọn, hệ quả, rủi ro tồn dư và bằng chứng để xác nhận hệ thống tuân thủ. Hợp đồng byte-level, golden vectors, security integration tests và gateway E2E là cách biến những quyết định đó thành hành vi quan sát được.
+**Documenting decisions is part of HMAC security design, not post-coding paperwork.** A useful ADR clarifies context, options, choices, consequences, residual risks, and the evidence proving the system complies. Byte-level contracts, golden vectors, security integration tests, and gateway E2E tests turn those decisions into observable behavior.
 
-Với HTTP HMAC, hãy ghi đặc biệt rõ **canonical method/URI/signed headers/body**, key ID/secret lifecycle, timestamp/nonce chống replay, trust boundary qua gateway/proxy, fail closed khi dependency lỗi và **authorization theo principal/tenant đã xác thực**. Khi hoàn cảnh thay đổi, tạo quyết định mới có liên kết lịch sử, version và migration có kiểm soát; không “sửa” giao thức ngầm để vượt một test đang lỗi.
+For HTTP HMAC, document explicitly **canonical method/URI/signed headers/body**, key ID/secret lifecycles, timestamp/nonce anti-replay, gateway/proxy trust boundaries, fail-closed dependency behavior, and **authorization by verified principal/tenant**. When circumstances shift, create a new historically linked decision with controlled versioning and migration—never silently "patch" the protocol to force a failing test green.
 
-Một hệ thống đáng tin không chỉ có chữ ký đúng, mà còn biết **vì sao chữ ký ấy có nghĩa gì, kiểm tra ở đâu, rủi ro còn lại là gì và làm thế nào chứng minh quyết định vẫn được giữ nguyên khi hệ thống phát triển**.
+A trustworthy system does more than compute valid signatures: it knows **why those signatures carry meaning, where they are checked, what residual risks remain, and how to prove those decisions hold as the system evolves**.

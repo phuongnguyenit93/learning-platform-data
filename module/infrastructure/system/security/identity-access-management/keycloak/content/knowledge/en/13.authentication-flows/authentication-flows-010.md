@@ -1,68 +1,68 @@
-# Ngăn cấu hình nhánh cho phép bỏ qua bước bắt buộc
+# Preventing Branch Configurations That Allow Bypassing Mandatory Steps
 
-Trong Keycloak, đặt một execution thành **Required** chưa đủ để chứng minh mọi lần đăng nhập đều phải qua bước đó. Execution có thể nằm trong một nhánh không được chọn, dưới một Conditional subflow bị bỏ qua, hoặc song song với một đường xác thực khác đã đủ để hoàn tất flow.
+In Keycloak, setting an execution to **Required** is not enough to prove every login passes through that step. The execution might sit in an unselected branch, under a skipped Conditional subflow, or alongside an alternative authentication path that already suffices to complete the flow.
 
-Để ngăn đường đi yếu hơn chính sách, cần đánh giá **toàn bộ những đường có thể thành công**, bao gồm cookie SSO, form, passkey, IdP, khôi phục credential và cấu hình riêng của client. Mục tiêu là bảo đảm mỗi đường được chấp nhận đều cung cấp bằng chứng xác thực đúng yêu cầu của nghiệp vụ.
+To prevent paths weaker than policy, evaluate **all paths that can succeed**, including SSO cookies, forms, passkeys, IdPs, credential recovery, and client-specific configurations. The goal is ensuring every accepted path supplies authentication proof meeting business requirements.
 
-Bài học tập trung vào cấu hình và kiểm thử authentication flow của Keycloak, áp dụng chung cho các nền tảng ứng dụng, không phụ thuộc Java hay Spring.
+This lesson focuses on configuring and testing Keycloak authentication flows, applicable broadly across application platforms without depending on Java or Spring.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Chuyển một yêu cầu như “MFA bắt buộc” thành điều kiện kiểm tra rõ ràng.
-- Giải thích vì sao Required ở một bước con có thể không bảo vệ toàn flow.
-- Nhận diện các nhánh Alternative, Conditional hoặc Allow Access làm yếu yêu cầu.
-- Phân biệt bỏ qua ngoài ý muốn với tái sử dụng ngữ cảnh xác thực hợp lệ.
-- Thiết kế hành vi khi user chưa có credential, provider lỗi hoặc user đổi phương thức.
-- Kiểm thử các đường thành công và đường phải bị từ chối trước khi kích hoạt cấu hình.
+- Translate a requirement like "mandatory MFA" into clear verification conditions.
+- Explain why Required on a child step may not protect the entire flow.
+- Identify Alternative, Conditional, or Allow Access branches that weaken requirements.
+- Distinguish unintended bypasses from valid reuse of authentication context.
+- Design behavior when users lack credentials, providers fail, or users switch methods.
+- Test permitted paths and paths that must be denied before activating a configuration.
 
-## 2. Bắt đầu từ chính sách cần bảo vệ
+## 2. Start from the Policy Being Protected
 
-“Mọi người phải nhập OTP” có thể mang nhiều ý nghĩa:
+"Everyone must enter OTP" can carry several meanings:
 
-| Cách hiểu | Ví dụ yêu cầu thực tế |
+| Interpretation | Example Actual Requirement |
 | --- | --- |
-| Chỉ nhánh mật khẩu phải có yếu tố bổ sung | Passkey phù hợp được chấp nhận như một đường khác |
-| Mọi lần đăng nhập mới phải đáp ứng MFA | Có thể tái sử dụng phiên SSO đã đạt MFA trong cửa sổ cho phép |
-| Mỗi hành động nhạy cảm phải có xác thực mạnh đủ mới | Cần step-up và kiểm tra ở tài nguyên, không chỉ flow đăng nhập |
-| Phải nhập đúng OTP ở mỗi lần xác thực | Không tự xem mọi phương thức khác là tương đương |
+| Only the password branch needs an extra factor | A suitable passkey is accepted as another path |
+| Every new login must satisfy MFA | Can reuse an SSO session that achieved MFA within allowed window |
+| Every sensitive action needs sufficiently fresh strong auth | Needs step-up and resource checks, not just login flow |
+| Must enter OTP specifically on every authentication | Does not automatically treat other methods as equivalent |
 
-Nếu không thống nhất cách hiểu, một nhánh Cookie không hỏi OTP có thể bị gọi là lỗi dù chính sách cho phép SSO. Ngược lại, một phiên chỉ có mật khẩu được tái sử dụng cho hành động yêu cầu mức mạnh có thể là lỗi dù UI trông vẫn bình thường.
+Without agreeing on interpretation, a Cookie branch not prompting for OTP might be called a bug even though policy allows SSO. Conversely, a password-only session reused for an action demanding strong assurance may be a bug even if the UI looks normal.
 
-### 2.1. Viết điều kiện theo kết quả
+### 2.1. Write Conditions by Outcome
 
-Ví dụ chính sách:
-
-```text
-P1: Với đăng nhập bằng mật khẩu vào client quản trị,
-    chỉ hoàn tất khi yếu tố thứ hai được đáp ứng theo chính sách.
-
-P2: User chưa có yếu tố thứ hai không được đi vào ứng dụng quản trị
-    bằng một đường password-only.
-
-P3: Hành động xuất dữ liệu cần ACR mạnh và độ mới phù hợp,
-    đồng thời vẫn phải có quyền nghiệp vụ.
-```
-
-Cách diễn đạt này chỉ rõ phạm vi client, trạng thái credential và nơi kiểm tra. Nó tốt hơn yêu cầu mơ hồ “đặt OTP thành Required”.
-
-### 2.2. Quy tắc đánh giá mọi đường thành công
-
-Một nguyên tắc thiết kế:
+Policy example:
 
 ```text
-Với mỗi đường có thể dẫn đến kết quả được chấp nhận:
-    đường đó phải đáp ứng chính sách áp dụng cho nó.
+P1: For password logins to the admin client,
+    complete only when the second factor is satisfied per policy.
+
+P2: Users without a second factor must not enter the admin app
+    via a password-only path.
+
+P3: Data export requires strong ACR and appropriate freshness,
+    while still requiring business authorization.
 ```
 
-Nếu tồn tại một đường thành công mà không đáp ứng chính sách, việc các đường khác rất mạnh không bù được thiếu sót đó.
+This phrasing specifies client scope, credential state, and enforcement point. It is better than the vague request "set OTP to Required."
 
-Một đường không có cùng màn hình OTP vẫn có thể hợp lệ nếu nó cung cấp cơ chế tương đương đã được chính sách chấp nhận. Cần đánh giá bằng chứng, không chỉ tên màn hình.
+### 2.2. Rule for Evaluating Every Successful Path
 
-## 3. Required có phạm vi theo cây flow
+A design principle:
 
-Xét cấu trúc rút gọn:
+```text
+For every path that can lead to an accepted outcome:
+    that path must satisfy the policy applicable to it.
+```
+
+If even one successful path fails policy, having very strong other paths does not compensate for that gap.
+
+A path without the same OTP screen can still be valid if it provides an equivalent mechanism already approved by policy. Evaluate the proof, not just screen names.
+
+## 3. Required Is Scoped by the Flow Tree
+
+Consider a simplified structure:
 
 ```text
 Browser
@@ -72,38 +72,38 @@ Browser
     └── OTP Form                   Required
 ```
 
-OTP là Required **khi nhánh Forms được thực thi theo cấu trúc này**. Nếu Cookie thành công và nhánh Forms không được chọn, việc có OTP Required bên trong không khiến OTP trở thành một bước toàn cục.
+OTP is Required **when the Forms branch is executed under this structure**. If Cookie succeeds and Forms is not chosen, having OTP Required inside does not make OTP a global step.
 
-Keycloak xử lý requirement cùng vị trí lồng nhau. Tài liệu Browser flow mô tả việc cookie SSO hợp lệ có thể hoàn tất đường đăng nhập mà không chạy nhánh Forms. [Hướng dẫn authentication flows của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_authentication-flows).
+Keycloak evaluates requirements together with nesting position. Browser flow documentation explains that a valid SSO cookie can complete the login path without running the Forms branch. [Keycloak authentication flows guide](https://www.keycloak.org/docs/latest/server_admin/index.html#_authentication-flows).
 
-### 3.1. Kiểm tra cả các phần tử cha
+### 3.1. Check All Parent Elements
 
-Khi xem một bước bắt buộc, phải đi từ bước đó lên gốc:
+When reviewing a mandatory step, trace from that step up to the root:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Meaning |
 | --- | --- |
-| Cha có đang Disabled không? | Bước con không cứu được một nhánh đã bị tắt |
-| Cha có Conditional không? | Điều kiện có thể làm cả nhánh bị bỏ qua |
-| Cha có Alternative không? | Có thể có đường khác hoàn tất mà không chọn cha |
-| Có chuyển hướng IdP trước đó không? | Quy trình có thể chuyển sang đường broker khác |
-| Đang sửa đúng flow hiệu lực không? | Binding/override có thể vẫn chọn một flow khác |
+| Is the parent Disabled? | A child step cannot rescue a disabled branch |
+| Is the parent Conditional? | Conditions can cause the whole branch to be skipped |
+| Is the parent Alternative? | Another path may complete without picking the parent |
+| Was there an IdP redirect beforehand? | Workflow may route into a separate broker path |
+| Are you editing the effective flow? | Binding/override may still select a different flow |
 
-### 3.2. Không coi requirement là độ ưu tiên
+### 3.2. Do Not Treat Requirements as Priorities
 
-`Required` không có nghĩa “ưu tiên chạy bước này trước”. `Alternative` không có nghĩa “chạy thêm nếu còn thời gian”. Các nhãn này tham gia quyết định kết quả của nhóm.
+`Required` does not mean "prioritize running this step first." `Alternative` does not mean "run additionally if time remains." These labels participate in deciding the group's outcome.
 
-Đặc biệt, trộn Required với Alternative ở cùng cấp không phải cách ghép điều kiện AND/OR tùy ý. Khi các thành phần Required đủ để đánh giá flow, Alternative cùng cấp có thể không chạy như người cấu hình mong đợi.
+In particular, mixing Required with Alternative at the same level is not a way to compose arbitrary AND/OR conditions. When Required components suffice to evaluate the flow, sibling Alternatives may not run as the administrator expects.
 
-Giải pháp thường là biểu diễn đúng nhóm và nhánh bằng subflow, sau đó kiểm thử, thay vì đổi hàng loạt các dropdown sang Required.
+The solution is usually expressing proper groups and branches with subflows, then testing, instead of switching dropdowns to Required en masse.
 
-## 4. Lỗi nhánh thay thế yếu hơn chính sách
+## 4. Mistakes Where an Alternative Branch Is Weaker Than Policy
 
-### 4.1. Có đường password-only song song với password + OTP
+### 4.1. Password-Only Path Running Parallel to Password + OTP
 
-Cấu trúc minh họa có vấn đề nếu chính sách cấm password-only:
+Illustrative flawed structure if policy forbids password-only:
 
 ```text
-Chọn cách đăng nhập
+Select login method
 ├── Password only                   Alternative
 │   └── Password                    Required
 └── Password with OTP               Alternative
@@ -111,19 +111,19 @@ Chọn cách đăng nhập
     └── OTP                         Required
 ```
 
-Nhánh thứ hai có OTP Required nhưng nhánh thứ nhất vẫn cung cấp một đường khác không yêu cầu OTP. Không cần làm sai OTP để chứng minh cấu hình thiếu: chỉ cần chỉ ra một đường được phép thành công bằng mật khẩu đơn thuần.
+The second branch has OTP Required, yet the first branch still offers another path without OTP. You do not need to enter a wrong OTP to prove the config is deficient: pointing to a permitted path succeeding with password alone suffices.
 
-Cách sửa phụ thuộc chính sách:
+Fixes depend on policy:
 
-- Loại bỏ hoặc nâng cấp đường password-only nếu không được phép.
-- Nếu là ngoại lệ, giới hạn ngoại lệ bằng điều kiện đáng tin cậy và mô tả rõ phạm vi.
-- Nếu các đường thay thế đều được phép, bảo đảm từng đường đáp ứng mức tương đương đã thỏa thuận.
+- Remove or upgrade the password-only path if unpermitted.
+- If it is an exception, restrict the exception with trustworthy conditions and document scope clearly.
+- If all alternatives are permitted, ensure each satisfies the agreed equivalent assurance level.
 
-Không giả định một failure của nhánh Required luôn sẽ hoặc luôn sẽ không chuyển sang nhánh khác. Kết quả còn phụ thuộc trạng thái authenticator và engine. Việc đánh giá cần dựa trên các đường được cấu hình hợp lệ và thử nghiệm thực tế.
+Do not assume a Required branch failure will always or never switch to another branch. Outcomes also depend on authenticator and engine state. Evaluation must rely on validly configured paths and live testing.
 
-### 4.2. OTP đặt Alternative cạnh bước mật khẩu Required
+### 4.2. OTP Set to Alternative Next to a Required Password Step
 
-Ví dụ dễ bị hiểu sai:
+Misleading example:
 
 ```text
 Forms
@@ -131,246 +131,246 @@ Forms
 └── OTP Form                        Alternative
 ```
 
-Đây không diễn đạt rõ “mật khẩu và OTP”. Nếu OTP là yêu cầu không thể thiếu trong nhánh này, cần requirement và cấu trúc phù hợp để nó thực sự trở thành điều kiện hoàn tất.
+This does not clearly express "password and OTP." If OTP is an indispensable requirement in this branch, appropriate requirements and structure are needed so it truly becomes a completion condition.
 
-Nếu cần “mật khẩu và một trong các yếu tố bổ sung”, có thể biểu diễn quan hệ như sau:
+If needing "password and one of the additional factors," the relationship can be expressed as:
 
 ```text
-Nhánh đăng nhập tương tác
+Interactive login branch
 ├── Username Password Form          Required
-└── Yếu tố bổ sung                  Required
+└── Additional factor               Required
     ├── OTP                         Alternative
     └── WebAuthn second factor      Alternative
 ```
 
-Sơ đồ chỉ thể hiện quan hệ trong nhánh đăng nhập tương tác. Chính sách đăng ký credential, ngữ cảnh user, SSO và broker vẫn phải được xử lý riêng. Không dùng sơ đồ làm bản import hoàn chỉnh cho mọi realm.
+The diagram only shows relationships inside the interactive login branch. Credential enrollment policy, user context, SSO, and brokering must still be handled separately. Do not use the diagram as a complete import template for all realms.
 
-## 5. Conditional có thể làm nhánh bắt buộc bị bỏ qua
+## 5. Conditional Can Cause a Mandatory Branch to Be Skipped
 
-Một Conditional subflow hoạt động theo kết quả các điều kiện của nó. Nếu điều kiện không được đáp ứng, cả subflow có thể bị xem như Disabled, dù bên trong có bước Required.
+A Conditional subflow acts according to its conditions' outcomes. If conditions are unmet, the entire subflow can be treated as Disabled, even with Required steps inside.
 
-### 5.1. “User đã có OTP” không đồng nghĩa “User phải có OTP”
+### 5.1. "User Has OTP" Does Not Mean "User Must Have OTP"
 
-Ví dụ:
+Example:
 
 ```text
 Forms
 ├── Username Password Form          Required
 └── 2FA                             Conditional
     ├── Condition - User Configured Required
-    └── OTP Form                    Required hoặc Alternative theo thiết kế
+    └── OTP Form                    Required or Alternative per design
 ```
 
-Nếu điều kiện chỉ cho chạy 2FA khi user đã cấu hình credential, user chưa có credential có thể hoàn tất phần còn lại mà không thực hiện 2FA. Điều này phù hợp với một chính sách triển khai tùy chọn, nhưng không đáp ứng yêu cầu MFA bắt buộc cho mọi user trong phạm vi.
+If the condition only runs 2FA when the user already configured credentials, users lacking credentials can complete the rest without 2FA. This fits an optional rollout policy, yet fails mandatory MFA for all in-scope users.
 
-Không kiểm thử chỉ bằng tài khoản quản trị viên đã có OTP rồi kết luận toàn bộ user đều được bảo vệ.
+Do not test solely with an admin account that already has OTP and conclude all users are protected.
 
-### 5.2. Phải định nghĩa đường cho người chưa có credential
+### 5.2. Must Define the Path for Users Lacking Credentials
 
-Có ba hướng nghiệp vụ cần phân biệt:
+Three business directions must be distinguished:
 
-| Hướng | Ý nghĩa |
+| Direction | Meaning |
 | --- | --- |
-| Từ chối truy cập tới khi được cấp/đăng ký credential hợp lệ | Phù hợp khi không cho phép tự thiết lập ngay trong lần đăng nhập này |
-| Yêu cầu đăng ký credential qua quy trình được kiểm soát | Cho phép onboarding, cần điều kiện xác minh phù hợp |
-| Cho phép vào ứng dụng không có yếu tố bổ sung | Chỉ hợp lệ nếu chính sách chấp nhận và phạm vi đã được xác định |
+| Deny access until valid credential is issued/enrolled | Suitable when self-setup during this login is not allowed |
+| Require credential enrollment via controlled workflow | Permits onboarding; requires suitable verification conditions |
+| Allow entering app without additional factor | Valid only if policy accepts it and scope is defined |
 
-Không để hướng thứ ba xuất hiện chỉ vì một conditional trả false mà chưa ai quyết định nghiệp vụ.
+Do not let the third direction emerge accidentally because a conditional returned false without anyone making a business decision.
 
-### 5.3. Dùng fallback có kết quả bảo vệ rõ ràng
+### 5.3. Use Fallbacks with Explicit Protective Outcomes
 
-Keycloak có ví dụ kiểm tra subflow 2FA trước đó rồi từ chối nếu nó chưa thành công, hoặc yêu cầu thiết lập OTP theo một phương án khác.
+Keycloak documents checking an earlier 2FA subflow and denying if it did not succeed, or prompting OTP setup via another path.
 
-Mô hình minh họa cho **nhánh mật khẩu đã xác thực nền**:
+Illustrative model for **a password branch with baseline authentication**:
 
 ```text
 Forms
 ├── Username Password Form                 Required
-├── 2FA đã có credential                   Conditional
+├── 2FA with existing credential           Conditional
 │   ├── Condition - User Configured        Required
 │   ├── OTP                                Alternative
 │   └── WebAuthn second factor             Alternative
-└── Từ chối nếu 2FA chưa thành công         Conditional
+└── Deny if 2FA did not succeed            Conditional
     ├── Condition - sub-flow executed      Required
-    │   ├── Flow name: nhánh 2FA ở trên
+    │   ├── Flow name: 2FA branch above
     │   └── Check result: not-executed
     └── Deny Access                        Required
 ```
 
-Tên `not-executed` cần được hiểu theo ý nghĩa được tài liệu hóa của điều kiện: kiểm tra ngược việc subflow đã thực thi với kết quả thành công. Không chỉ dựa vào việc một màn hình từng hiện ra.
+The name `not-executed` must be understood per the condition's documented meaning: inverting the check of whether the subflow executed with a successful outcome. Do not rely merely on whether a screen appeared.
 
-Phải trỏ đúng subflow và đặt fallback ở nơi thực sự được đánh giá. Nếu cả Forms bị bỏ qua do một đường khác, fallback nằm trong Forms cũng không tự bảo vệ đường đó.
+Point to the exact subflow and place the fallback where it is actually evaluated. If Forms itself is skipped by another path, a fallback inside Forms will not protect that other path automatically.
 
-Cấu trúc Conditional 2FA, kiểm tra subflow và fallback được mô tả trong [các ví dụ 2FA conditional của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_conditional-2fa).
+Conditional 2FA structure, subflow checking, and fallbacks are described in [Keycloak conditional 2FA examples](https://www.keycloak.org/docs/latest/server_admin/index.html#_conditional-2fa).
 
-## 6. Không dùng Allow Access làm phương án dự phòng xác thực
+## 6. Do Not Use Allow Access as an Authentication Fallback
 
-`Allow Access` là authenticator trả kết quả thành công theo chức năng của nó. Nó không yêu cầu user chứng minh mật khẩu, OTP hoặc quyền sở hữu một khóa chỉ vì được đặt trong nhóm “MFA”.
+`Allow Access` is an authenticator that returns success by design. It does not require users to prove passwords, OTPs, or key possession simply because it sits inside a group named "MFA."
 
-Ví dụ cấu trúc có thể làm yếu nhóm yếu tố bổ sung:
+Example structure that can weaken an additional-factor group:
 
 ```text
-Yếu tố bổ sung                         Required
+Additional factor                      Required
 ├── OTP                                Alternative
 └── Allow Access                       Alternative
 ```
 
-Một nhánh luôn thành công không phải cơ chế dự phòng tương đương với một yếu tố xác thực. Tên của subflow không thay đổi bằng chứng mà execution cung cấp.
+An always-succeeding branch is not an equivalent fallback to an authentication factor. A subflow's name does not change the proof provided by its executions.
 
-Tương tự, không sửa lỗi provider hoặc vấn đề onboarding bằng cách thêm Allow Access vào nhánh lỗi rồi giữ nguyên tuyên bố “MFA bắt buộc”.
+Similarly, do not fix provider errors or onboarding issues by adding Allow Access to an error branch while still claiming "MFA mandatory."
 
-`Deny Access` có thể được dùng trong những nhánh cần từ chối theo điều kiện. Tuy vậy, một Deny Access nằm trong nhánh không chạy không bảo vệ những đường khác. Cần đánh giá cả điều kiện và vị trí của nó. [Tài liệu Keycloak về Allow Access và Deny Access](https://www.keycloak.org/docs/latest/server_admin/index.html#_conditions-in-conditional-flows).
+`Deny Access` can be used in branches requiring conditional denial. However, a Deny Access sitting in an unexecuted branch does not protect other paths. Evaluate both its conditions and placement. [Keycloak documentation on Allow Access and Deny Access](https://www.keycloak.org/docs/latest/server_admin/index.html#_conditions-in-conditional-flows).
 
-## 7. Dữ liệu điều kiện phải có nguồn tin cậy
+## 7. Condition Data Must Come from Trusted Sources
 
-Một flow có thể dùng điều kiện dựa trên role, thuộc tính user, group, client scope hoặc credential đã sử dụng. Bên cạnh logic true/false, phải xác định **ai có thể làm dữ liệu đó thay đổi**.
+A flow can use conditions based on roles, user attributes, groups, client scopes, or used credentials. Alongside true/false logic, determine **who can alter that data**.
 
-### 7.1. Thuộc tính tự chỉnh sửa có thể vô hiệu hóa chính sách
+### 7.1. Self-Editable Attributes Can Neutralize Policy
 
-Giả sử tổ chức dùng thuộc tính:
+Suppose an organization uses an attribute:
 
 ```text
 mfa_exempt = true
 ```
 
-để bỏ qua một bước. Nếu user có quyền tự sửa thuộc tính này qua profile hoặc một API tích hợp, quyền được miễn xác thực đã bị chuyển cho chính người cần chịu chính sách.
+to skip a step. If users can edit this attribute via their profile or an integrated API, the exemption authority has been handed to the very person subject to the policy.
 
-Cần kiểm soát nguồn ghi, quyền chỉnh sửa và đồng bộ thuộc tính. Chỉ ẩn trường khỏi theme chưa đủ nếu đường API vẫn cho phép ghi.
+Control write sources, edit permissions, and attribute sync. Merely hiding the field in a theme is insufficient if an API path still permits writes.
 
-Keycloak có cấu hình quyền xem/sửa thuộc tính hồ sơ người dùng. Các thuộc tính làm đầu vào cho quyết định bảo mật cần được quản lý theo quyền phù hợp. [Hướng dẫn user profile của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_user-profile).
+Keycloak provides view/edit permission settings for user profile attributes. Attributes serving as inputs to security decisions must be governed with appropriate permissions. [Keycloak user profile guide](https://www.keycloak.org/docs/latest/server_admin/index.html#_user-profile).
 
-### 7.2. Role và group cũng cần quản trị đúng
+### 7.2. Roles and Groups Also Require Proper Governance
 
-Nếu một role quyết định miễn MFA, việc gán role đó là hành động có tác động bảo mật. Cần kiểm tra quyền quản trị, role tổng hợp, group kế thừa và nguồn đồng bộ.
+If a role controls MFA exemption, assigning that role is a security-impacting action. Check admin permissions, composite roles, group inheritance, and sync sources.
 
-Không chỉ xem tên role trong một tài khoản thử nghiệm mà bỏ qua cách nó được cấp cho các tài khoản khác.
+Do not inspect only role names on a test account while ignoring how it gets granted to other accounts.
 
-### 7.3. Optional scope và query parameter không tự là mệnh lệnh bắt buộc
+### 7.3. Optional Scopes and Query Parameters Are Not Mandatory Mandates
 
-Nếu MFA chỉ được kích hoạt khi client gửi một optional scope hoặc một tham số yêu cầu mức, người dùng có thể đi bằng yêu cầu không chứa dữ liệu đó nếu không có chính sách khác bảo vệ.
+If MFA activates only when the client sends an optional scope or a level-request parameter, users can take a request omitting that data unless another policy protects it.
 
-Khi hoạt động thật sự yêu cầu mức mạnh, tài nguyên phải kiểm tra kết quả theo chính sách server. Không đặt toàn bộ yêu cầu bảo vệ vào một tham số do client có thể bỏ hoặc thay đổi.
+When an operation truly requires a strong level, the resource must validate outcomes per server policy. Do not rest the entire protection requirement on a parameter the client can omit or alter.
 
-Tương tự, một ngoại lệ dựa trên mạng/IP phải sử dụng nguồn thông tin đã được proxy và hệ thống triển khai kiểm soát. Một header hoặc query tùy ý không phải bằng chứng người dùng đang ở mạng tin cậy.
+Likewise, a network/IP-based exemption must use data controlled by proxies and the deployment infrastructure. An arbitrary header or query value is not proof the user is on a trusted network.
 
-## 8. Có user trong ngữ cảnh chưa có nghĩa đã xác thực user
+## 8. Having a User in Context Does Not Mean the User Is Authenticated
 
-Một bước nhập username có thể xác định tài khoản mục tiêu mà chưa chứng minh người đang thao tác sở hữu tài khoản đó.
+A username entry step can identify a target account without proving the actor owns that account.
 
-Ví dụ về giả định sai:
+Example of a flawed assumption:
 
 ```text
 Username Form                 Required
-OTP setup hoặc Allow Access   Required
+OTP setup or Allow Access     Required
 ```
 
-Việc tất cả dòng đều có chữ Required không chứng minh đã có cơ chế xác thực đầu tiên phù hợp.
+Every line saying Required does not prove an appropriate first-factor mechanism exists.
 
-Cần phân biệt:
+Distinguish:
 
-- Nhận diện user để chọn chính sách.
-- Xác thực quyền sở hữu credential.
-- Đăng ký credential mới.
-- Đặt user vào ngữ cảnh theo một ánh xạ danh tính đã tin cậy.
+- Identifying the user to select policy.
+- Authenticating credential ownership.
+- Enrolling a new credential.
+- Placing a user in context via a trusted identity mapping.
 
-Keycloak lưu ý rằng một số authenticator yếu tố thứ hai có thể cho user chưa có credential thiết lập credential trong lúc đăng nhập. Vì vậy, flow phải có cơ chế xác thực đầu tiên phù hợp, chẳng hạn mật khẩu hoặc WebAuthn passwordless được cấu hình đúng. [Lưu ý khi tạo flow của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_authentication-flows).
+Keycloak notes that some second-factor authenticators allow users lacking credentials to set up a credential during login. Thus, flows must have an appropriate first-factor authentication mechanism, such as password or properly configured passwordless WebAuthn. [Keycloak flow creation notes](https://www.keycloak.org/docs/latest/server_admin/index.html#_authentication-flows).
 
-Nếu nghiệp vụ yêu cầu chứng minh một yếu tố đã tồn tại từ trước, không coi việc vừa thiết lập yếu tố đó là cùng bằng chứng.
+If business policy requires proving a pre-existing factor, do not treat setting up that factor on the spot as equivalent proof.
 
-## 9. Kiểm tra mọi đường ngoài nhánh form
+## 9. Check Every Path Outside the Forms Branch
 
 ### 9.1. Cookie SSO
 
-SSO là cơ chế hợp lệ, không phải mặc nhiên lỗ hổng. Câu hỏi là ngữ cảnh được tái sử dụng có đáp ứng chính sách hay không.
+SSO is a valid mechanism, not automatically a vulnerability. The question is whether the reused context meets policy.
 
-Kiểm tra:
+Check:
 
 ```text
-Phiên được tạo bằng phương thức nào?
-Mức xác thực nào đã đạt?
-Mức đó còn đủ mới không?
-Client hiện tại có yêu cầu cao hơn không?
+Which method created the session?
+Which authentication level was achieved?
+Is that level still fresh enough?
+Does the current client require higher assurance?
 ```
 
-Nếu chính sách cần step-up, phải dùng logic mức xác thực và kiểm tra claim phù hợp. Không chỉ thêm OTP trong Forms rồi kỳ vọng cookie luôn bị buộc chạy qua nhánh đó.
+If policy requires step-up, use authentication level logic and verify corresponding claims. Do not simply add OTP in Forms expecting cookies to always be forced through that branch.
 
-### 9.2. Đăng nhập qua IdP
+### 9.2. Login via IdP
 
-Khi Browser flow chuyển sang một IdP, quá trình có thể tiếp tục theo đường broker và không chạy phần còn lại của Browser flow như một danh sách tuần tự thông thường.
+When a Browser flow redirects to an IdP, the workflow can continue along the broker path and not execute the rest of the Browser flow as a normal sequential list.
 
-Nếu yếu tố bổ sung phải chạy sau đăng nhập IdP, cần cấu hình post login flow hoặc cơ chế thích hợp và kiểm thử kết quả cuối cùng. First broker login chỉ phục vụ ngữ cảnh lần đầu và liên kết/tạo tài khoản, không thay thế một chính sách yêu cầu sau mọi lần đăng nhập IdP.
+If an additional factor must run after IdP login, configure a post login flow or suitable mechanism and test the final outcome. First broker login serves only initial appearance and account linking/creation, not a policy required after every IdP login.
 
-Không tin một IdP bất kỳ đã thực hiện MFA chỉ vì người dùng đăng nhập thành công ở đó. Cần chính sách tin cậy và ánh xạ ngữ cảnh rõ ràng. [Hướng dẫn Keycloak về post login flow](https://www.keycloak.org/docs/latest/server_admin/index.html#_identity_broker_post_login).
+Do not trust any arbitrary IdP as having performed MFA merely because the user logged in there successfully. Explicit trust policies and context mappings are needed. [Keycloak post login flow guide](https://www.keycloak.org/docs/latest/server_admin/index.html#_identity_broker_post_login).
 
-### 9.3. Passkey và phương thức khác
+### 9.3. Passkeys and Other Methods
 
-Một đường passkey có thể được chính sách chấp nhận mà không hỏi OTP. Điều đó cần dựa trên cấu hình và tính chất của phương thức, bao gồm các yêu cầu xác minh người dùng thích hợp.
+A passkey path may be accepted by policy without prompting OTP. That should be grounded in the configuration and properties of the method, including appropriate user verification requirements.
 
-Không gộp mọi “WebAuthn” thành cùng một ý nghĩa. WebAuthn passwordless và WebAuthn dùng như yếu tố thứ hai có vai trò khác trong cấu trúc flow.
+Do not lump all "WebAuthn" into one meaning. Passwordless WebAuthn and WebAuthn used as a second factor serve different roles in flow structure.
 
-### 9.4. Recovery và khôi phục credential
+### 9.4. Recovery and Credential Reset
 
-Một đường recovery yếu có thể làm mất mục tiêu của đường đăng nhập chính mạnh hơn. Cần kiểm tra user có thể đi qua quên mật khẩu, đăng ký yếu tố mới, liên kết tài khoản hoặc thay thông tin khôi phục theo cách nào.
+A weak recovery path can defeat the goal of a stronger primary login path. Check how users can traverse forgot password, new factor enrollment, account linking, or recovery info changes.
 
-Các đường này không nhất thiết phải hiển thị cùng màn hình MFA, nhưng phải có bằng chứng và chính sách được chấp nhận. Không tạm bỏ kiểm tra chỉ để “người dùng không bị kẹt” mà không xác định phương án khôi phục đúng.
+These paths do not necessarily show the same MFA screen, yet they must enforce acceptable proof and policy. Do not temporarily drop checks just so "users don't get stuck" without defining a proper recovery procedure.
 
-### 9.5. Những loại grant khác
+### 9.5. Other Grant Types
 
-Nếu ứng dụng còn cho phép một đường cấp token khác như Direct Access Grants, chỉnh Browser flow không tự đưa đường đó qua cùng màn hình xác thực. Cần kiểm kê những đường thực sự được bật và áp dụng chính sách phù hợp cho từng loại.
+If the app still allows another token issuance path such as Direct Access Grants, editing Browser flow does not push that path through the same authentication screens. Inventory actually enabled paths and apply appropriate policies to each.
 
-Không coi việc thử thành công Browser flow là bằng chứng mọi cách lấy token của client đã đáp ứng cùng mức.
+Do not treat a successful Browser flow test as proof that every way of getting a client token satisfies the same level.
 
-## 10. Xác nhận đúng flow đang có hiệu lực
+## 10. Verify the Exact Effective Flow
 
-Một cấu hình không có đường bỏ qua vẫn không bảo vệ request nếu request đang dùng một flow cũ khác.
+A configuration without bypass branches still fails to protect requests if requests use a different legacy flow.
 
-Cần kiểm kê:
+Inventory:
 
-| Điểm chọn | Ví dụ cần kiểm tra |
+| Selection Point | Examples to Check |
 | --- | --- |
 | Realm binding | Browser, Registration, Reset credentials |
-| Client override | Một client vẫn dùng Browser legacy |
-| Client Policies | Điều kiện chọn sang flow khác |
-| IdP configuration | First login và post login flow |
-| Tenant/realm | Yêu cầu được gửi tới issuer nào |
-| Giao thức/loại yêu cầu | Browser OIDC, SAML hoặc token endpoint |
+| Client override | One client still using legacy Browser |
+| Client Policies | Conditions selecting another flow |
+| IdP configuration | First login and post login flows |
+| Tenant/realm | Which issuer requests are sent to |
+| Protocol/request type | Browser OIDC, SAML, or token endpoint |
 
-Khi có nhiều client dùng chung SSO, ý nghĩa mức xác thực cũng phải nhất quán. Nếu một flow yếu gán cùng mức mạnh mà một flow khác dùng để bảo vệ, đường yếu có thể ảnh hưởng việc tái sử dụng phiên ở client khác.
+When multiple clients share SSO, authentication level meanings must also be consistent. If a weak flow assigns the same strong level another flow uses for protection, the weak path can compromise session reuse at the other client.
 
-## 11. Quy trình rà soát cấu hình trước khi kích hoạt
+## 11. Configuration Review Procedure Before Activation
 
-### 11.1. Chốt phạm vi chính sách
+### 11.1. Lock Policy Scope
 
-Ghi rõ user, client, hành động và các ngoại lệ được phép. Ví dụ:
+Document users, clients, actions, and allowed exceptions. Example:
 
 ```text
 Client: admin-portal
-Đối tượng: người quản trị khóa học
-Chính sách: mức mạnh trước khi vào các thao tác quản trị nhạy cảm
-Ngoại lệ: chỉ các phương thức tương đương đã được phê duyệt
-User chưa có credential: không được đi đường password-only
+Subject: course administrators
+Policy: strong level before entering sensitive admin operations
+Exceptions: only approved equivalent methods
+Users lacking credentials: must not take password-only path
 ```
 
-### 11.2. Vẽ cây và liệt kê các đường có thể thành công
+### 11.2. Draw the Tree and List All Potentially Successful Paths
 
-Với mỗi đường, ghi:
+For each path, record:
 
 ```text
-Điều kiện vào nhánh
-Cơ chế xác thực đầu tiên
-Yếu tố bổ sung hoặc bằng chứng tương đương
-Điều kiện để nhánh bị bỏ qua
-Kết quả claim/mức xác thực
-Điểm tài nguyên kiểm tra kết quả
+Branch entry conditions
+First-factor authentication mechanism
+Additional factor or equivalent proof
+Conditions causing branch to be skipped
+Resulting claims/authentication level
+Resource point validating the outcome
 ```
 
-Đừng chỉ đọc từ trên xuống một lần. Hãy xét cả các lựa chọn Try another way, SSO và IdP.
+Do not just read top-to-bottom once. Consider Try another way options, SSO, and IdP paths.
 
-### 11.3. Tìm một phản ví dụ
+### 11.3. Look for a Counterexample
 
-Đặt câu hỏi: “Có tài khoản hoặc trạng thái credential nào cho phép thành công mà thiếu bằng chứng bắt buộc không?”
+Ask: "Is there any account or credential state that allows succeeding while missing mandatory proof?"
 
-Một phản ví dụ có thể được ghi như sau:
+A counterexample can be documented as:
 
 ```json
 {
@@ -385,29 +385,29 @@ Một phản ví dụ có thể được ghi như sau:
 }
 ```
 
-Đây là mẫu bằng chứng thử nghiệm, không phải cấu trúc event bắt buộc của Keycloak.
+This is a test evidence template, not a mandatory Keycloak event schema.
 
-Một phản ví dụ đủ rõ sẽ giúp sửa đúng điều kiện hoặc điểm chốt. Không cần đổi toàn bộ flow nếu lỗi nằm ở một nhánh cụ thể.
+A clear counterexample pinpoints the condition or gate to fix. There is no need to overhaul the entire flow if the flaw resides in one specific branch.
 
-### 11.4. Sửa ở nơi bao phủ đúng phạm vi
+### 11.4. Fix Where Scope Is Covered Accurately
 
-Có thể cần:
+This may require:
 
-- Đổi quan hệ nhóm/requirement trong nhánh liên quan.
-- Loại bỏ đường thành công yếu hơn chính sách.
-- Thêm hành vi từ chối hoặc onboarding được kiểm soát cho trường hợp thiếu credential.
-- Áp dụng chính sách riêng cho broker hoặc SSO.
-- Bổ sung kiểm tra mức và độ mới tại API.
+- Changing group/requirement relationships in the relevant branch.
+- Removing successful paths weaker than policy.
+- Adding deny behavior or controlled onboarding for missing-credential cases.
+- Applying dedicated policies for brokering or SSO.
+- Adding level and freshness checks at the API.
 
-Không chỉ chuyển một gate lên cấp cao nhất mà không kiểm tra lại Required/Alternative và ngữ cảnh user. Thay vị trí có thể làm hỏng logic hoặc vẫn không bao phủ một đường broker.
+Do not simply move a gate to the top level without re-checking Required/Alternative and user context. Moving position can break logic or still miss a broker path.
 
-### 11.5. Chạy lại các đường liên quan
+### 11.5. Re-Run Related Paths
 
-Một bản sửa ngăn bypass cần giữ được những đường được phép. Nếu ngăn được password-only nhưng làm hỏng passkey được phê duyệt, cấu hình vẫn chưa đạt mục tiêu.
+A bypass fix must preserve permitted paths. Blocking password-only while breaking an approved passkey path means the configuration still fails its goal.
 
-## 12. Thực thi chính sách tại tài nguyên
+## 12. Enforce Policy at the Resource
 
-Authentication flow tạo và mô tả ngữ cảnh xác thực. API vẫn cần kiểm tra quyền và mức phù hợp với hành động.
+Authentication flows establish and describe authentication context. The API must still verify permissions and levels suited to the action.
 
 Pseudocode:
 
@@ -423,91 +423,91 @@ handleSensitiveOperation(request):
     executeAccordingToBusinessRules(request)
 ```
 
-Đây là tầng kiểm soát độc lập với việc giao diện có hiển thị một nút hay không. Không dùng ID Token như access token cho API chỉ vì nó chứa thông tin mức xác thực.
+This is a control layer independent of whether the UI shows a button. Do not use an ID Token as an access token for an API just because it contains authentication level data.
 
-Nếu chính sách dựa vào ACR, cần kiểm tra issuer, ý nghĩa giá trị và độ mới theo hợp đồng. Tham số yêu cầu ACR từ trình duyệt có thể bị đổi; kết quả được xác minh mới là dữ liệu dùng cho quyết định.
+If policy relies on ACR, verify issuer, value meaning, and freshness per contract. ACR request parameters from the browser can be altered; verified outcomes are what decisions rely on.
 
-Một token có chữ ký hợp lệ nhưng được cấu hình gán mức sai vẫn có thể gây sai quyết định. Vì vậy, kiểm tra tại API bổ sung cho cấu hình flow đúng, không thay thế việc thiết kế flow đúng.
+A token with a valid signature yet misconfigured level assignment can still drive wrong decisions. Thus, API checks complement proper flow configuration rather than replacing sound flow design.
 
-## 13. Ma trận kiểm thử bỏ qua
+## 13. Bypass Test Matrix
 
-| Ca | Biến thể cần thử | Điều cần bảo đảm |
+| Case | Variant to Test | What to Ensure |
 | --- | --- | --- |
-| A | User có mật khẩu và OTP | Đường chuẩn thành công đúng chính sách |
-| B | User chỉ có mật khẩu | Không được vào phạm vi yêu cầu yếu tố bổ sung bằng đường yếu |
-| C | Xóa OTP khỏi user đã từng dùng MFA | Không âm thầm tạo đường password-only ngoài chính sách |
-| D | OTP sai, hủy màn hình hoặc quay lại | Không xuất hiện nhánh thành công không được phép |
-| E | Try another way | Mọi lựa chọn được chấp nhận đều đáp ứng chính sách |
-| F | Cookie từ phiên chỉ có mật khẩu | Không được coi là mức mạnh khi chính sách yêu cầu cao hơn |
-| G | Cookie từ phiên mức mạnh còn/hết tuổi | Tái sử dụng hoặc step-up theo đúng chính sách |
-| H | Đăng nhập IdP lần đầu/lần tiếp theo | Những yêu cầu bắt buộc được xử lý đúng cả hai đường |
-| I | User có và không có passkey | Không nhầm đăng ký, nhận diện và xác thực |
-| J | User tự sửa thuộc tính liên quan điều kiện | Không tự cấp quyền miễn bước bảo vệ |
-| K | Bỏ optional scope/ACR yêu cầu trong URL | Tài nguyên vẫn thực thi mức cần thiết |
-| L | Client có override cũ | Không đánh giá sai flow đang được chọn |
-| M | Quên mật khẩu hoặc recovery | Không làm yếu điều kiện truy cập sau khôi phục |
-| N | Provider yếu tố bổ sung không sẵn sàng | Không tự chuyển sang Allow Access hoặc đường password-only |
-| O | Một grant khác còn được bật | Không tạo đường lấy token trái chính sách của client |
+| A | User with password and OTP | Standard path succeeds per policy |
+| B | User with password only | Cannot enter scope requiring additional factor via weak path |
+| C | Remove OTP from user who previously used MFA | Does not silently create an out-of-policy password-only path |
+| D | Wrong OTP, cancel screen, or go back | No unpermitted successful branch emerges |
+| E | Try another way | Every accepted choice meets policy |
+| F | Cookie from password-only session | Not treated as strong level when policy demands higher |
+| G | Cookie from strong-level session within/past age | Reused or stepped up per policy |
+| H | First-time and subsequent IdP login | Mandatory requirements handled properly on both paths |
+| I | User with and without passkey | Does not confuse enrollment, identification, and authentication |
+| J | User edits condition-related attribute | Cannot self-grant exemption from protection step |
+| K | Drop optional scope/ACR request in URL | Resource still enforces required level |
+| L | Client with old override | Does not misjudge which flow is selected |
+| M | Forgot password or recovery | Does not weaken access conditions after recovery |
+| N | Additional-factor provider unavailable | Does not fall back to Allow Access or password-only path |
+| O | Another grant still enabled | Does not create a token path violating client policy |
 
-Không chỉ kiểm tra UI đã hiện OTP. Sau mỗi ca, quan sát kết quả xác thực, claim phù hợp và khả năng thực hiện một thao tác được bảo vệ.
+Do not check only that the UI displayed OTP. After each case, observe the authentication outcome, relevant claims, and ability to execute a protected operation.
 
-### 13.1. Kiểm thử thiếu credential theo từng trạng thái
+### 13.1. Test Missing Credentials Across States
 
-Một tập tài khoản thử nghiệm nên có:
+A test account set should include:
 
 ```text
-Không có credential bổ sung
-Chỉ OTP
-Chỉ WebAuthn second factor
-OTP và WebAuthn
-Passkey/passwordless nếu được hỗ trợ
-Credential đã bị gỡ hoặc không còn sử dụng được
+No additional credentials
+OTP only
+WebAuthn second factor only
+OTP and WebAuthn
+Passkey/passwordless if supported
+Credential removed or no longer usable
 ```
 
-Tập này giúp phát hiện điều kiện được viết chỉ đúng cho một user mẫu.
+This set exposes conditions written to work only for one sample user.
 
-### 13.2. Kiểm thử dữ liệu điều kiện
+### 13.2. Test Condition Data
 
-Với mỗi role hoặc thuộc tính làm thay đổi đường đi, thử:
+For every role or attribute altering the path, test:
 
-- Có giá trị và không có giá trị.
-- Giá trị hợp lệ và giá trị không mong đợi.
-- Đến từ nguồn quản trị và nguồn user có thể tự ghi.
-- Có thay đổi do đồng bộ từ hệ thống bên ngoài.
-- Điều kiện thuận và điều kiện bị đảo kết quả.
+- Present and absent values.
+- Valid and unexpected values.
+- Coming from admin sources and user-writable sources.
+- Altered via sync from external systems.
+- True conditions and negated condition outcomes.
 
-Không giả định dữ liệu thiếu luôn đồng nghĩa “cần bảo vệ hơn”. Trong nhiều cấu hình, dữ liệu thiếu khiến điều kiện false và bỏ cả nhánh.
+Do not assume missing data always means "protect more strictly." In many configs, missing data makes the condition false and skips the entire branch.
 
-## 14. Triển khai có thể quay lui
+## 14. Rollback-Capable Deployment
 
-Thực hiện trên bản sao flow có alias riêng trong môi trường thử nghiệm. Ghi lại binding, override và cấu hình liên quan trước khi thay đổi.
+Work on a flow copy with a dedicated alias in a test environment. Record bindings, overrides, and related configurations before making changes.
 
-Khi một bản sửa đã vượt qua các ca cần thiết:
+Once a fix passes needed cases:
 
-1. Xác định phạm vi client/realm áp dụng.
-2. Chuyển điểm chọn flow đúng phạm vi.
-3. Readback cấu hình có hiệu lực.
-4. Thử lại đường thành công và các đường bắt buộc bị chặn.
-5. Theo dõi tỷ lệ lỗi, yêu cầu enrollment và phản hồi hỗ trợ.
-6. Giữ phương án khôi phục binding/override trước đó.
+1. Identify target client/realm scope.
+2. Switch the flow selection point for that scope.
+3. Read back effective configuration.
+4. Re-test successful paths and paths that must be blocked.
+5. Monitor error rates, enrollment requests, and support feedback.
+6. Retain ability to restore previous bindings/overrides.
 
-Không sửa ngay flow đang dùng rồi xóa bản cũ trước khi biết có thể đăng nhập quản trị để khôi phục. Với một realm dùng chung nhiều tenant, cần xem tác động tới tất cả đường xác thực liên quan.
+Do not edit the active flow directly and delete the old copy before confirming admin login remains intact for recovery. In a multi-tenant shared realm, check impact across all related authentication paths.
 
-Quay lui cấu hình không tự hoàn tác các credential đã được tạo, xóa hoặc reset trong thời gian thử. Những thay đổi dữ liệu cần được xem xét riêng.
+Configuration rollback does not undo credentials created, deleted, or reset during the test window. Those data changes must be reviewed separately.
 
-## 15. Bài thực hành: chứng minh nhánh bắt buộc không bị bỏ qua
+## 15. Lab Exercise: Prove a Mandatory Branch Cannot Be Bypassed
 
-Trong realm thử nghiệm, chọn một client và một chính sách cụ thể, chẳng hạn nhánh mật khẩu phải có yếu tố bổ sung trước khi vào ứng dụng quản trị.
+In a test realm, choose a client and a specific policy, such as requiring an additional factor on the password branch before entering the admin app.
 
-1. Sao chép flow nguồn sang alias thử nghiệm.
-2. Vẽ cây và đánh dấu các điểm có thể kết thúc thành công.
-3. Chuẩn bị user có OTP và user chưa có OTP.
-4. Chứng minh hành vi của Conditional 2FA ở cả hai user.
-5. Nếu user chưa có OTP được phép vào ngoài ý muốn, ghi lại phản ví dụ.
-6. Thiết kế fallback từ chối hoặc onboarding theo chính sách đã chọn.
-7. Kiểm tra mọi nhánh thay thế, Cookie và IdP thuộc phạm vi.
-8. Thử hủy, sai credential, Try another way và xóa credential.
-9. Kiểm tra kết quả tại tài nguyên được bảo vệ, không chỉ màn hình login.
-10. Quay lại cấu hình nguồn và ghi sự khác biệt về hành vi.
+1. Duplicate the source flow to a test alias.
+2. Draw the tree and mark points where execution can succeed.
+3. Prepare a user with OTP and a user without OTP.
+4. Demonstrate Conditional 2FA behavior on both users.
+5. If the user without OTP gets in unintentionally, record the counterexample.
+6. Design a deny or onboarding fallback per chosen policy.
+7. Check all alternative branches, Cookie, and IdP paths in scope.
+8. Test cancellation, wrong credentials, Try another way, and credential removal.
+9. Verify results at the protected resource, not just the login screen.
+10. Roll back to the source configuration and note behavioral differences.
 
-Kết quả thực hành cần chỉ ra được yêu cầu bảo vệ, đường nào từng làm yếu yêu cầu, thay đổi nào đã chặn đường đó và bằng chứng những đường hợp lệ vẫn hoạt động. Đây là cách đánh giá “bước bắt buộc” theo hành vi của toàn hệ thống thay vì chỉ theo một nhãn Required trong cây cấu hình.
+Lab outcomes must identify the protection requirement, which path previously weakened it, which change blocked that path, and evidence that valid paths still function. This is how to evaluate a "mandatory step" by whole-system behavior rather than just a Required label in the config tree.

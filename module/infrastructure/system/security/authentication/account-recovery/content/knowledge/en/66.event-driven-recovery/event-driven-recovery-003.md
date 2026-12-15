@@ -1,74 +1,74 @@
-# Verification passed event — Sự kiện xác minh thành công
+# Verification passed event
 
-## 1. Sự kiện này khẳng định điều gì?
+## 1. What does this event assert?
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, một người có thể cần khôi phục tài khoản vì mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Luồng khôi phục thường gồm nhiều bước: nhận yêu cầu, kiểm tra bằng chứng, đánh giá rủi ro, xác định quyền được cấp, thay thông tin xác thực và xử lý các phiên liên quan.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, a person may need to recover an account due to a lost password, MFA, passkey, or authentication device. A recovery flow typically involves multiple steps: receiving the request, checking evidence, assessing risk, determining granted authority, changing credentials, and handling related sessions.
 
-`VerificationPassed` là sự kiện thông báo rằng **một bước xác minh cụ thể đã thành công theo các điều kiện được xác định tại thời điểm kiểm tra**. Ví dụ: mã khôi phục chưa dùng đã được kiểm tra và tiêu thụ; người yêu cầu đã chứng minh khả năng truy cập một hòm thư đã đăng ký; hoặc một authenticator đã đăng ký đã hoàn tất phép xác thực phù hợp.
+`VerificationPassed` is an event announcing that **a specific verification step succeeded under the conditions defined at the time of checking**. For example: an unused recovery code was checked and consumed; the requester proved access to a registered mailbox; or a registered authenticator completed an appropriate authentication ceremony.
 
-Sự kiện không tự khẳng định rằng toàn bộ quy trình khôi phục đã hoàn tất. Nó cũng không mặc nhiên cho phép đăng nhập, thay mật khẩu, xóa MFA hoặc đổi email.
+The event does not by itself assert that the entire recovery process is complete. Nor does it implicitly permit logging in, changing a password, removing MFA, or changing an email address.
 
-Một phát biểu nghiệp vụ rõ nghĩa có thể là:
+A clear business statement might be:
 
-> Lần xác minh `verification-615` của giao dịch `recovery-917` đã chứng minh quyền kiểm soát kênh email được chỉ định, theo chính sách kiểm tra `channel-check-v4`, lúc 03:00 UTC.
+> Verification `verification-615` of transaction `recovery-917` proved control of the designated email channel, under checking policy `channel-check-v4`, at 03:00 UTC.
 
-Phát biểu này khác với “người này là chủ tài khoản và được quyền làm mọi thứ”. Một hòm thư bị chiếm đoạt cũng có thể nhận được mã hợp lệ; vì vậy kết quả kiểm tra phải được đặt trong chính sách khôi phục và ngữ cảnh rủi ro của hành động.
+This statement differs from “this person is the account owner and is authorized to do anything”. A compromised mailbox can also receive a valid code; therefore, the check result must be placed within recovery policy and the action's risk context.
 
-Sau bài này, người học cần thiết kế được hợp đồng sự kiện có phạm vi rõ ràng, phát sự kiện đáng tin cậy, tiêu thụ sự kiện an toàn khi có gửi lặp hoặc sai thứ tự, và tách kết quả xác minh khỏi quyền thực hiện thay đổi tài khoản.
+After this lesson, learners should be able to design a clearly scoped event contract, emit events reliably, consume events safely under duplicate or out-of-order delivery, and separate verification results from authority to make account changes.
 
-## 2. Phân biệt sự kiện, lệnh và quyền khôi phục
+## 2. Distinguishing events, commands, and recovery authority
 
-Ba khái niệm này có thể cùng xuất hiện trong một hệ thống hướng sự kiện nhưng có thẩm quyền khác nhau.
+These three concepts may coexist in an event-driven system, but they carry different authorities.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Lệnh | `VerifyRecoveryCode` | Yêu cầu một thành phần có thẩm quyền kiểm tra mã; kết quả có thể thành công hoặc thất bại |
-| Sự kiện | `VerificationPassed` | Một phép xác minh đã được thực hiện thành công và được ghi nhận |
-| Quyền khôi phục | Quyền giới hạn để `RESET_PASSWORD` | Cho phép một hành động cụ thể nếu vẫn đáp ứng các điều kiện sử dụng |
-| Sự kiện hoàn tất | `CredentialChanged` hoặc `RecoveryCompleted` theo mô hình của hệ thống | Một thay đổi hoặc một tập bước hoàn tất đã thực sự đạt điều kiện tương ứng |
+| Command | `VerifyRecoveryCode` | Asks an authoritative component to check a code; outcome may succeed or fail |
+| Event | `VerificationPassed` | A verification check was executed successfully and recorded |
+| Recovery authority | Limited authority to `RESET_PASSWORD` | Permits a specific action if usage conditions are still satisfied |
+| Completion event | `CredentialChanged` or `RecoveryCompleted` per system model | A change or set of completion steps actually met its corresponding conditions |
 
-Tên sự kiện nên mô tả một sự thật đã xảy ra. Không nên phát `VerificationPassed` khi mới tiếp nhận yêu cầu hoặc khi một tác vụ kiểm tra còn đang chờ.
+An event name should describe a fact that has occurred. Do not emit `VerificationPassed` when merely accepting a request or while a verification task is still pending.
 
-Một consumer nhận sự kiện có thể cập nhật tiến trình, kích hoạt đánh giá rủi ro hoặc tạo yêu cầu tiếp theo. Nó không nên tự diễn giải sự kiện thành lệnh thay credential nếu thiếu các điều kiện có thẩm quyền.
+A consumer receiving the event can update progress, trigger risk assessment, or create follow-up requests. It should not interpret the event as a command to change credentials if authoritative conditions are missing.
 
-Đặc biệt, `eventId` và `verificationId` là mã nhận diện, không phải bí mật mang quyền. Biết được một trong hai mã này không được đủ để gọi endpoint đặt lại tài khoản.
+In particular, `eventId` and `verificationId` are identifiers, not capability-bearing secrets. Knowing either identifier must not be enough to call an account reset endpoint.
 
-## 3. Ai được phát sự kiện?
+## 3. Who is allowed to emit the event?
 
-Thành phần kiểm tra bằng chứng và sở hữu kết quả xác minh là nơi phù hợp để phát sự kiện. Nó có thể là một Verification service độc lập hoặc một thành phần nằm trong Recovery service. Ranh giới triển khai không quan trọng bằng việc quyền kết luận được xác định rõ.
+The component that validates evidence and owns verification outcomes is the appropriate place to emit the event. It can be a standalone Verification service or a component inside the Recovery service. Deployment boundaries matter less than clearly defining the authority to conclude.
 
-Ví dụ, nếu Verification service sở hữu challenge và kiểm tra OTP, nó phải ghi lại kết quả thành công sau khi kiểm tra đúng tài khoản, giao dịch, loại challenge và các điều kiện có liên quan. Một API gateway chỉ chuyển tiếp yêu cầu không nên tự phát sự kiện dựa trên trường `verified=true` từ trình duyệt.
+For instance, if the Verification service owns challenges and checks OTPs, it must record the success outcome after checking the right account, transaction, challenge type, and relevant conditions. An API gateway that merely forwards requests should not emit the event based on a `verified=true` field from the browser.
 
-| Thành phần | Được thực hiện | Giới hạn |
+| Component | Permitted to do | Limitations |
 | --- | --- | --- |
-| Client | Nộp bằng chứng và nhận trạng thái của yêu cầu | Không tự phát kết luận xác minh có thẩm quyền |
-| Verification service | Kiểm tra bằng chứng, tiêu thụ challenge khi phù hợp, lưu kết quả và phát sự kiện | Không mở rộng kết quả kiểm tra sang mọi hành động khôi phục |
-| Recovery service | Gắn kết quả với giao dịch, kiểm tra yêu cầu còn thiếu, quyết định bước tiếp theo | Không bỏ qua chính sách hiện tại vì sự kiện có tên “passed” |
-| Risk service | Dùng kết quả xác minh làm một đầu vào đánh giá | Không coi việc nhận sự kiện là căn cứ tự thay thông tin xác thực |
-| Credential service | Thực hiện thay đổi theo quyền hợp lệ và trạng thái được kiểm tra | Không chấp nhận một event công khai như token đặt lại mật khẩu |
-| Audit consumer | Ghi nhận dấu vết theo quyền truy cập | Không sao chép mã bí mật hoặc toàn bộ hồ sơ nhạy cảm vào log |
+| Client | Submit evidence and receive request status | Cannot emit authoritative verification conclusions |
+| Verification service | Check evidence, consume challenge when appropriate, store result, and emit event | Does not expand a check result to all recovery actions |
+| Recovery service | Attach result to transaction, check remaining requirements, decide next step | Does not bypass current policy because an event is named “passed” |
+| Risk service | Use verification result as an assessment input | Does not treat receiving the event as grounds to alter credentials directly |
+| Credential service | Execute changes under valid authority and checked state | Does not accept a public event as a password reset token |
+| Audit consumer | Record trails according to access permissions | Does not copy secret codes or entire sensitive records into logs |
 
-Danh tính producer phải được bảo vệ bằng cơ chế xác thực và phân quyền của hạ tầng hoặc cơ chế xác minh thông điệp phù hợp. Một trường JSON ghi `source: verification-service` không tự chứng minh nguồn gửi thật.
+Producer identity must be protected via infrastructure authentication and authorization or appropriate message verification mechanisms. A JSON field saying `source: verification-service` does not by itself prove the real sender.
 
-## 4. Điều kiện phát `VerificationPassed`
+## 4. Conditions for emitting `VerificationPassed`
 
-Producer cần kiểm tra các điều kiện nghiệp vụ tương ứng trước khi kết luận. Tập điều kiện phụ thuộc loại bằng chứng, nhưng thường bao gồm:
+The producer must verify the relevant business conditions before concluding. The set of conditions depends on the evidence type, but generally includes:
 
-- Bằng chứng thuộc đúng tài khoản, tenant và giao dịch khôi phục.
-- Challenge hoặc yêu cầu kiểm tra thuộc đúng vòng xác minh đang hoạt động.
-- Bằng chứng phù hợp mục đích và hành động đã được ràng buộc.
-- Thời điểm kiểm tra đáp ứng yêu cầu về hiệu lực.
-- Hạn mức thử và trạng thái thu hồi vẫn cho phép kiểm tra.
-- Bí mật hoặc assertion được kiểm tra bằng quy trình phù hợp loại bằng chứng.
-- Việc dùng một lần được thực thi khi loại bằng chứng yêu cầu điều đó.
+- Evidence belongs to the right account, tenant, and recovery transaction.
+- The challenge or verification request belongs to the active verification round.
+- Evidence matches the bound purpose and action.
+- Check timing satisfies validity requirements.
+- Attempt limits and revocation state still allow checking.
+- Secret or assertion is checked using a procedure appropriate for the evidence type.
+- Single-use enforcement is applied when the evidence type requires it.
 
-Một mã gửi đến email mới mà người nộp yêu cầu vừa nhập chỉ chứng minh quyền kiểm soát email mới. Nó không tự chứng minh quyền sở hữu tài khoản cũ. Nếu hệ thống cần liên kết email với tài khoản, mối liên kết đó phải được thiết lập bởi quy trình có thẩm quyền.
+A code sent to a new email address just entered by the requester only proves control of the new email. It does not by itself prove ownership of the existing account. If the system needs to associate an email with an account, that link must be established by an authoritative process.
 
-Tương tự, xác minh thành công một mã OTP không có nghĩa OTP là yếu tố chống lừa đảo, cũng không chứng minh rằng mọi yếu tố cũ đều an toàn. Sự kiện phải mô tả loại và phạm vi kết quả thực tế, tránh dùng các nhãn quá rộng như `FULLY_TRUSTED_USER`.
+Similarly, successfully verifying an OTP code does not mean OTP is a phishing-resistant factor, nor does it prove all existing factors are safe. The event must describe the actual result type and scope, avoiding overly broad labels such as `FULLY_TRUSTED_USER`.
 
-## 5. Thiết kế hợp đồng sự kiện
+## 5. Designing the event contract
 
-Một hợp đồng có thể chia thành phần định danh thông điệp và phần dữ kiện nghiệp vụ. Ví dụ sau là schema minh họa do hệ thống tự định nghĩa, không phải chuẩn bắt buộc của broker.
+A contract can be divided into message identification and business fact payload. The following example is an illustrative self-defined schema, not a mandatory broker standard.
 
 ```json
 {
@@ -98,83 +98,83 @@ Một hợp đồng có thể chia thành phần định danh thông điệp và
 }
 ```
 
-Trong ví dụ này, `boundAction` giới hạn bối cảnh mà kết quả được phép xét tới. Nó không khẳng định rằng kiểm soát email là đủ để thay MFA. Recovery service vẫn phải áp dụng yêu cầu nền, đánh giá rủi ro và các điều kiện còn thiếu.
+In this example, `boundAction` restricts the context in which the result may be considered. It does not assert that email control is sufficient to replace MFA. The Recovery service must still enforce baseline requirements, risk evaluation, and remaining conditions.
 
-Thời hạn năm phút chỉ minh họa cho việc chính sách quy định thời gian sử dụng kết quả. Không có một thời hạn duy nhất phù hợp mọi loại bằng chứng hoặc mọi mức nhạy cảm của tài khoản.
+The five-minute lifetime merely illustrates policy defining how long a result may be used. No single lifetime fits every evidence type or every account sensitivity level.
 
-### 5.1. Vai trò của các mã định danh
+### 5.1. Role of identifiers
 
-| Trường | Dùng để làm gì? | Không thay thế được điều gì? |
+| Field | What is it for? | What does it not replace? |
 | --- | --- | --- |
-| `eventId` | Nhận diện lần ghi nhận sự kiện, hỗ trợ chống xử lý lặp | Quyền thực hiện thay đổi |
-| `correlationId` | Liên kết các bước của một luồng để truy vết | Kiểm tra tài khoản, tenant và phạm vi nghiệp vụ |
-| `causationId` | Cho biết yêu cầu hoặc thông điệp nào dẫn tới sự kiện | Xác thực danh tính producer |
-| `recoveryAttemptId` | Gắn kết quả với đúng giao dịch khôi phục | Kết luận rằng giao dịch vẫn còn mở |
-| `verificationId` | Nhận diện một lần kiểm tra có trạng thái riêng | Tính hợp lệ của mọi phép kiểm tra khác |
-| `evidenceResultId` | Tham chiếu bản ghi bằng chứng đã được kiểm tra | Việc kết quả còn hiệu lực hoặc chưa bị thu hồi |
+| `eventId` | Identifies the event recording, supporting duplicate-processing protection | Authority to perform changes |
+| `correlationId` | Links steps of a flow for tracing | Account, tenant, and business scope checks |
+| `causationId` | Indicates which request or message led to the event | Authenticating producer identity |
+| `recoveryAttemptId` | Binds the result to the right recovery transaction | Concluding that the transaction is still open |
+| `verificationId` | Identifies a single check with its own state | Validity of any other checks |
+| `evidenceResultId` | References the verified evidence record | That the result is still valid or unrevoked |
 
-Đừng chỉ kiểm tra `correlationId` rồi bỏ qua các định danh trong payload. Một giá trị dùng để truy vết có thể được truyền qua nhiều thành phần; quyền tác động vẫn phải dựa trên dữ liệu đáng tin cậy và trạng thái sở hữu.
+Do not check only `correlationId` and skip payload identifiers. A tracing value may be passed through multiple components; authority to act must still rely on trusted data and owned state.
 
-### 5.2. Vòng xác minh và phiên bản bản ghi
+### 5.2. Verification rounds and record versions
 
-`verificationGeneration` biểu diễn vòng xác minh do quy trình khôi phục quản lý. Khi người dùng chuyển sang một vòng mới khiến các challenge cũ không còn được chấp nhận, thế hệ mới phải được tạo theo quy tắc rõ ràng.
+`verificationGeneration` represents the verification round managed by the recovery workflow. When a user moves to a new round that invalidates old challenges, the new generation must be created according to explicit rules.
 
-Producer nhận thế hệ thông qua ngữ cảnh có thẩm quyền khi tạo yêu cầu xác minh. Nó không lấy thế hệ do trình duyệt tự khai để bỏ qua kiểm tra. Consumer so sánh với vòng mà giao dịch hiện tại còn chấp nhận.
+The producer receives the generation through an authoritative context when creating the verification request. It does not take a browser-declared generation to bypass checks. Consumers compare against the round the current transaction still accepts.
 
-`verificationRecordVersion` thuộc bản ghi xác minh do producer sở hữu. Nó không phải phiên bản toàn cục của mọi trạng thái khôi phục. Không được so sánh trực tiếp số `2` này với một `recoveryStateVersion=8` rồi kết luận sự kiện cũ; hai số thuộc hai phạm vi khác nhau.
+`verificationRecordVersion` belongs to the verification record owned by the producer. It is not a global version for all recovery states. Do not compare this `2` directly against a `recoveryStateVersion=8` and conclude the event is stale; the two numbers belong to different scopes.
 
-### 5.3. Thời điểm xảy ra và thời điểm sử dụng
+### 5.3. Occurrence time and usage window
 
-`verifiedAt` mô tả thời điểm kiểm tra thành công. `evidenceValidUntil` thể hiện giới hạn sử dụng kết quả theo chính sách. Thời điểm broker chuyển thông điệp tới consumer không làm bằng chứng mới hơn.
+`verifiedAt` describes when the check succeeded. `evidenceValidUntil` expresses the policy limit for using the result. The time the broker delivers the message to a consumer does not make evidence fresher.
 
-Thời hạn challenge là giới hạn để nộp và kiểm tra bằng chứng. Thời hạn sử dụng kết quả sau khi kiểm tra có thể được quy định riêng. Không tự kéo dài thời hạn kết quả bằng cách xử lý lại sự kiện hoặc lấy thời điểm nhận cộng thêm một khoảng mới.
+Challenge lifetime is the limit for submitting and checking evidence. The usage window after checking may be defined separately. Do not extend the result's validity by reprocessing the event or adding a new interval to the reception time.
 
-Producer và consumer cần dùng thời gian phía máy chủ với quy ước thống nhất. Nếu cho phép sai lệch đồng hồ, phải giới hạn và định nghĩa rõ; không biến sai lệch thành cơ chế gia hạn không kiểm soát.
+Producer and consumer must use server-side time with an agreed convention. If clock skew is tolerated, it must be bounded and explicitly defined; do not turn skew into an uncontrolled extension mechanism.
 
-## 6. Dữ liệu không nên nằm trong sự kiện
+## 6. Data that should not be in the event
 
-Sự kiện có thể đi qua broker, kho lưu trữ, hệ thống giám sát, công cụ phát lại và nhiều consumer. Một bí mật bị đưa vào sự kiện rất dễ xuất hiện ở những nơi ngoài dự kiến.
+Events can travel through brokers, archives, monitoring systems, replay tools, and multiple consumers. A secret placed into an event can easily end up in unexpected places.
 
-Không đưa các dữ liệu sau vào `VerificationPassed` chỉ để consumer thuận tiện:
+Do not put the following into `VerificationPassed` merely for consumer convenience:
 
-- OTP, mã dự phòng nguyên văn hoặc mật khẩu.
-- Token khôi phục, liên kết đặt lại đầy đủ hoặc cookie phiên.
-- Private key và các bí mật của authenticator.
-- Ảnh giấy tờ, dữ liệu sinh trắc học hoặc toàn bộ hồ sơ xác minh danh tính.
-- Email, số điện thoại hoặc thông tin cá nhân không cần thiết cho mục đích tiêu thụ.
+- OTPs, plaintext backup codes, or passwords.
+- Recovery tokens, full reset links, or session cookies.
+- Private keys and authenticator secrets.
+- Identity document images, biometric data, or full identity verification records.
+- Emails, phone numbers, or personal details unnecessary for consumption.
 
-Thay vào đó, dùng mã nội bộ và tham chiếu tới kết quả do dịch vụ sở hữu bảo vệ. Consumer cần thêm dữ liệu phải được cấp quyền đọc đúng phạm vi, không phải mọi consumer đều nhận toàn bộ hồ sơ.
+Instead, use internal identifiers and references to results protected by the owning service. Consumers needing more data must be granted appropriately scoped read access, rather than sending full profiles to every consumer.
 
-Ngay cả mã tài khoản và lịch sử khôi phục cũng có thể nhạy cảm khi kết hợp với dữ liệu khác. Cần giới hạn quyền subscribe, thời gian lưu và khả năng tìm kiếm. Mã hóa đường truyền không thay thế kiểm soát quyền truy cập trong broker hoặc kho lưu sự kiện.
+Even account IDs and recovery history can be sensitive when combined with other data. Restrict subscribe permissions, retention times, and searchability. Transport encryption does not replace access control inside the broker or event store.
 
-## 7. Phát sự kiện đáng tin cậy bằng transactional outbox
+## 7. Reliable event emission via transactional outbox
 
-Một lỗi thường gặp là ghi kết quả thành công vào cơ sở dữ liệu rồi publish ngay sau đó. Nếu dịch vụ dừng giữa hai bước, kết quả đã tồn tại nhưng không có sự kiện. Nếu publish trước khi commit, consumer có thể thấy thành công dù transaction sau đó rollback.
+A common mistake is writing a successful result to the database and publishing right afterward. If the service stops between the two steps, the result exists without an event. If publishing before committing, consumers may see success even though the transaction later rolls back.
 
-Transactional outbox giải quyết khoảng trống giữa thay đổi dữ liệu và ý định phát sự kiện trong cùng một miền transaction.
+The transactional outbox bridges the gap between data changes and publishing intent within the same transaction boundary.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
+    participant U as Requester
     participant V as Verification service
-    participant D as Cơ sở dữ liệu xác minh
+    participant D as Verification database
     participant O as Outbox publisher
     participant B as Broker
     participant R as Recovery consumer
-    U->>V: Nộp bằng chứng
-    V->>D: Mở transaction và kiểm tra trạng thái
-    V->>D: Tiêu thụ challenge hoặc mã khi phù hợp
-    V->>D: Lưu kết quả xác minh và bản ghi outbox
-    D-->>V: Commit thành công
-    V-->>U: Đã xác minh, đang xử lý bước tiếp theo
-    O->>D: Đọc sự kiện chưa phát
+    U->>V: Submit evidence
+    V->>D: Open transaction and check state
+    V->>D: Consume challenge or code if applicable
+    V->>D: Save verification result and outbox record
+    D-->>V: Commit succeeded
+    V-->>U: Verified, processing next step
+    O->>D: Read unpublished events
     O->>B: Publish VerificationPassed
-    B-->>O: Xác nhận tiếp nhận
-    O->>D: Ghi trạng thái phát
-    B->>R: Chuyển sự kiện, có thể gửi lại
+    B-->>O: Acknowledge receipt
+    O->>D: Record published state
+    B->>R: Deliver event, possibly redelivered
 ```
 
-Mã giả cho ranh giới transaction:
+Pseudocode for transaction boundaries:
 
 ```text
 verify(request):
@@ -195,19 +195,19 @@ verify(request):
     return verificationStatusWithoutSecrets()
 ```
 
-Mã giả chỉ diễn tả logic thành công trong một miền dữ liệu phù hợp. Nếu việc kiểm tra cần gọi dịch vụ bên ngoài, không nên giữ khóa lâu trong lúc chờ mạng. Cần tổ chức bước kiểm tra ngoài và bước chốt có điều kiện sao cho trạng thái được kiểm tra lại, đồng thời quyền dùng một lần không bị áp dụng hai lần.
+The pseudocode only describes success logic in a suitable data domain. If checking requires calling an external service, avoid holding locks for long while waiting on the network. Structure the external check and conditional finalization so state is re-checked and single-use authority cannot be applied twice.
 
-Một challenge hợp lệ không được tạo hai kết quả thành công khác nhau do hai yêu cầu cạnh tranh. Có thể dùng khóa, cập nhật có điều kiện và ràng buộc duy nhất thích hợp cho trạng thái cùng quan hệ bằng chứng.
+A valid challenge must not yield two different success results from two concurrent requests. Locking, conditional updates, and appropriate unique constraints on state and evidence relationships can be used.
 
-Nếu cùng một yêu cầu được retry sau khi đã thành công, producer nên trả kết quả đã ghi hoặc xử lý theo hợp đồng idempotency. Không tạo thêm một sự kiện nghiệp vụ mới chỉ vì phản hồi HTTP trước đó bị mất. Nếu publish lại cùng bản ghi outbox, giữ nguyên `eventId`.
+If the same request is retried after succeeding, the producer should return the recorded result or handle it per the idempotency contract. Do not create an additional business event just because the earlier HTTP response was lost. If republishing the same outbox record, preserve `eventId`.
 
-Outbox không tạo bảo đảm gửi đúng một lần. Publisher có thể đã gửi thành công rồi dừng trước khi ghi nhận trạng thái phát, khiến cùng sự kiện được gửi lại. Consumer vẫn phải chống xử lý lặp.
+The outbox does not guarantee exactly-once delivery. The publisher may succeed in sending and crash before recording the published state, causing the same event to be sent again. Consumers must still guard against duplicate processing.
 
-## 8. Consumer xử lý một sự kiện như thế nào?
+## 8. How does a consumer process an event?
 
-Một pipeline tiêu thụ có thể gồm: xác thực nguồn, kiểm tra schema, định vị giao dịch, chống lặp, kiểm tra điều kiện nghiệp vụ, ghi tiến trình và tạo tác vụ tiếp theo. Chỉ nhận thông điệp thành công chưa đủ để thực hiện các bước này một cách an toàn.
+A consumption pipeline may consist of: source authentication, schema validation, transaction lookup, deduplication, business condition checks, recording progress, and creating follow-up tasks. Simply receiving a message successfully is not enough to perform these steps safely.
 
-### 8.1. Inbox và cập nhật trạng thái trong cùng transaction
+### 8.1. Inbox and state update in the same transaction
 
 ```text
 onVerificationPassed(event, authenticatedProducer):
@@ -238,164 +238,164 @@ onVerificationPassed(event, authenticatedProducer):
     acknowledgeBrokerMessage()
 ```
 
-Các hàm mang tên `require` đại diện cho kiểm tra bắt buộc. Sai tài khoản, sai nguồn hoặc cấu trúc không hợp lệ cần được xử lý theo chính sách lỗi hoặc cách ly; không được đổi thành “đã xác minh” để tránh thông điệp bị kẹt.
+Functions named `require` represent mandatory checks. Wrong account, wrong source, or invalid structure must be handled per error or quarantine policy; do not change them into “verified” just to prevent messages from getting stuck.
 
-`consumerScope` phân biệt các consumer logic. Audit consumer và Recovery consumer đều có thể cần xử lý cùng một `eventId`; chống lặp của consumer này không nên vô tình chặn consumer kia.
+`consumerScope` distinguishes logical consumers. Both an Audit consumer and a Recovery consumer may need to process the same `eventId`; deduplication of one consumer must not accidentally block the other.
 
-Inbox và cập nhật tiến trình phải commit cùng nhau trong miền transaction mà consumer sở hữu. Nếu ghi “đã xử lý” trước, rồi dừng trước cập nhật giao dịch, lần gửi lại có thể bị bỏ qua dù tác động nghiệp vụ chưa tồn tại.
+The inbox and progress update must commit together within the transaction boundary owned by the consumer. If “processed” is recorded first and the process stops before updating the transaction, redelivery may be skipped even though the business effect does not exist.
 
-Nếu consumer commit xong nhưng dừng trước acknowledge, lần nhận lại sẽ thấy inbox và không lặp tác động. Đây là cách bảo vệ một tác động cục bộ trước việc broker gửi lặp, không phải bảo đảm toàn bộ hệ phân tán chạy đúng một lần.
+If the consumer commits and stops before acknowledging, redelivery will see the inbox entry and avoid repeating the effect. This protects a local side effect against broker redelivery; it does not guarantee the entire distributed system runs exactly once.
 
-### 8.2. Khi cần đọc dịch vụ có thẩm quyền
+### 8.2. When reading from the authoritative service is needed
 
-Một số consumer có thể dựa trên kết quả bất biến được bảo vệ trong sự kiện; consumer khác phải tra cứu `evidenceResultId` để kiểm tra trạng thái thu hồi hoặc dữ liệu không được đưa vào payload.
+Some consumers can rely on immutable results protected in the event; others must look up `evidenceResultId` to check revocation status or data omitted from the payload.
 
-Nếu cần gọi mạng, tránh giữ transaction hoặc khóa giao dịch trong thời gian dài. Có thể đọc trước rồi chốt có điều kiện, hoặc đưa giao dịch sang trạng thái chờ kiểm tra. Cách nào cũng phải xử lý việc trạng thái thay đổi giữa lúc đọc và lúc ghi.
+If network calls are needed, avoid holding database transactions or locks for long durations. You can read first and finalize conditionally, or move the transaction to a pending-verification state. Either way, handle state changes occurring between reading and writing.
 
-Đối với thay đổi thông tin xác thực cuối cùng, vẫn cần kiểm tra các điều kiện có hiệu lực tại nơi thực thi. Một kết quả đọc từ Verification service vài phút trước không tự ngăn được việc tài khoản vừa bị đặt cờ bảo vệ hoặc quyền khôi phục vừa bị thu hồi.
+For the final credential change, valid conditions must still be checked at the point of execution. A read result from the Verification service a few minutes ago does not prevent an account from having just received a protective flag or having recovery authority revoked.
 
-## 9. Xử lý gửi lặp, đến muộn và sai thứ tự
+## 9. Handling redelivery, late arrival, and out-of-order events
 
-### 9.1. Cùng sự kiện được gửi nhiều lần
+### 9.1. Same event delivered multiple times
 
-Chống lặp theo `eventId` bảo vệ việc redelivery của cùng thông điệp. Ngoài ra, cần ràng buộc nghiệp vụ như gắn một `evidenceResultId` vào giao dịch tối đa một lần, để một lỗi producer tạo hai mã sự kiện khác nhau cũng không làm một bằng chứng được tính thành hai bằng chứng độc lập.
+Deduplicating by `eventId` guards against redelivery of the same message. Additionally, enforce business constraints such as attaching a given `evidenceResultId` to a transaction at most once, so a producer bug generating two different event IDs cannot make one piece of evidence count as two independent pieces of evidence.
 
-Nếu cùng `eventId` nhưng payload khác, đó không phải một lần gửi lại bình thường. Cần ghi nhận xung đột và điều tra hoặc cách ly, thay vì im lặng coi bản mới là hợp lệ.
+If the same `eventId` has a different payload, that is not a normal redelivery. Record the conflict and investigate or quarantine, rather than silently treating the new version as valid.
 
-Thời gian lưu inbox phải được thiết kế cùng thời hạn phát lại và lưu trữ sự kiện. Khi bản ghi chống lặp đã hết hạn, các bất biến nghiệp vụ như trạng thái kết thúc, quan hệ bằng chứng duy nhất và quyền đã tiêu thụ vẫn phải bảo vệ hệ thống. Không dựa duy nhất vào một cache chống lặp ngắn hạn.
+Inbox retention must be designed alongside event replay and retention windows. When deduplication records expire, business invariants such as terminal states, unique evidence relationships, and consumed authority must still protect the system. Do not rely solely on a short-lived deduplication cache.
 
-### 9.2. Sự kiện đến sau khi đã hết thời gian sử dụng
+### 9.2. Event arrives after its usage window expired
 
-Một OTP có thể được kiểm tra đúng hạn tại producer, nhưng sự kiện bị chậm do broker hoặc consumer quá tải. Kết quả xác minh vẫn là sự thật lịch sử; khả năng dùng kết quả đó để tiến hành khôi phục là câu hỏi khác.
+An OTP may be checked on time at the producer, while the event is delayed due to broker or consumer overload. The verification outcome remains a historical fact; whether that outcome can be used to advance recovery is a separate question.
 
-Consumer cần kiểm tra hiệu lực theo chính sách, có thể ghi nhận rằng sự kiện đã nhận nhưng không tiến triển giao dịch, rồi yêu cầu bước tiếp theo thích hợp. Không sửa `verifiedAt` thành thời điểm hiện tại hoặc tự gia hạn bằng chứng khi replay.
+Consumers must check validity per policy, optionally record that the event was received without advancing the transaction, and request the appropriate next step. Do not rewrite `verifiedAt` to the current time or automatically extend evidence during replay.
 
-### 9.3. Sự kiện của vòng cũ đến sau vòng mới
+### 9.3. Event from an old round arrives after a new round
 
-Người dùng yêu cầu mã mới hoặc đổi phương thức. Nếu quy trình quy định vòng cũ hết hiệu lực, một `VerificationPassed` thuộc vòng cũ không được làm giao dịch tiến triển sau đó.
+The user requests a new code or switches methods. If the workflow specifies that old rounds become invalid, a `VerificationPassed` from an old round must not advance the transaction afterward.
 
-Không phải mọi lần gửi lại mã đều bắt buộc tạo vòng mới; đó là quyết định của mô hình challenge. Điều cần có là quy tắc rõ ràng về challenge và vòng nào còn được chấp nhận, thay vì đoán dựa trên thông điệp nào đến sau.
+Not every code resend must create a new round; that is a decision of the challenge model. What is required is an explicit rule on which challenges and rounds remain accepted, rather than guessing based on whichever message arrives later.
 
-### 9.4. Sự kiện đến sau khi giao dịch hủy hoặc hoàn tất
+### 9.4. Event arrives after transaction cancellation or completion
 
-Giao dịch đã bị chủ tài khoản hủy hoặc đã hoàn tất phải giữ trạng thái kết thúc. Consumer có thể ghi nhận sự kiện muộn cho truy vết, nhưng không mở lại giao dịch, không cấp lại quyền và không gửi thêm một liên kết đặt lại.
+A transaction canceled by the account owner or already completed must remain in a terminal state. Consumers may record late events for tracing, but must not reopen the transaction, reissue authority, or send another reset link.
 
-Nếu có cạnh tranh giữa hủy và xử lý thành công, hai thao tác phải tranh chấp trên cùng trạng thái có thẩm quyền hoặc qua cơ chế có điều kiện tương ứng. Việc “đã kiểm tra chưa hủy” ở đầu handler không đủ nếu sau đó vẫn ghi đè trạng thái hủy mà không kiểm tra lại.
+If there is a race between cancellation and success processing, both operations must contend on the same authoritative state or via corresponding conditional mechanisms. Checking “not canceled yet” at the start of a handler is insufficient if it later overwrites the canceled state without re-checking.
 
-### 9.5. Thứ tự của broker không thay thế kiểm tra nghiệp vụ
+### 9.5. Broker ordering does not replace business checks
 
-Định tuyến theo khóa giao dịch có thể giúp giữ thứ tự trong phạm vi mà hạ tầng hỗ trợ. Tuy nhiên, nhiều producer, nhiều loại sự kiện, retry và phát lại vẫn có thể tạo những quan hệ thời gian phức tạp.
+Routing by transaction key can help maintain ordering within what the infrastructure supports. However, multiple producers, multiple event types, retries, and replays can still produce complex temporal relationships.
 
-Không dùng `occurredAt` như một khóa thứ tự tuyệt đối cho toàn hệ thống. Khi cần phiên bản hoặc thứ tự, phải nói rõ phạm vi sở hữu và cơ chế tạo ra chúng. Consumer vẫn kiểm tra vòng xác minh, hiệu lực và trạng thái kết thúc ngay cả khi thông điệp thường đến đúng thứ tự.
+Do not use `occurredAt` as an absolute ordering key across the entire system. When versions or ordering are needed, explicitly state their ownership scope and generation mechanism. Consumers still check verification round, validity, and terminal state even when messages usually arrive in order.
 
-## 10. Từ xác minh thành công tới quyền khôi phục
+## 10. From verification passed to recovery authority
 
-Một mô hình tiến trình có thể tách các trạng thái sau:
+A progression model can separate the following states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> AwaitingEvidence
-    AwaitingEvidence --> EvidenceAccepted: VerificationPassed hợp lệ trong ngữ cảnh
-    EvidenceAccepted --> AwaitingAdditionalEvidence: Còn thiếu yêu cầu
-    AwaitingAdditionalEvidence --> EvidenceAccepted: Có kết quả bổ sung hợp lệ
-    EvidenceAccepted --> RiskReview: Đánh giá điều kiện hiện tại
-    RiskReview --> ReviewRequired: Cần rà soát
-    RiskReview --> RecoveryAuthorized: Đủ mọi điều kiện
-    ReviewRequired --> RecoveryAuthorized: Hồ sơ đủ điều kiện được duyệt
-    RecoveryAuthorized --> CredentialChanged: Thực hiện quyền đúng phạm vi một lần
-    CredentialChanged --> RecoveryCompleted: Đủ điều kiện hoàn tất còn lại
-    AwaitingEvidence --> Closed: Hủy hoặc hết hạn
-    EvidenceAccepted --> Closed: Hủy hoặc không còn hợp lệ
-    RiskReview --> Closed: Không được tiếp tục
-    RecoveryAuthorized --> Closed: Quyền bị thu hồi hoặc hết hạn
+    AwaitingEvidence --> EvidenceAccepted: Valid VerificationPassed in context
+    EvidenceAccepted --> AwaitingAdditionalEvidence: Requirements still missing
+    AwaitingAdditionalEvidence --> EvidenceAccepted: Valid additional result received
+    EvidenceAccepted --> RiskReview: Evaluate current conditions
+    RiskReview --> ReviewRequired: Review needed
+    RiskReview --> RecoveryAuthorized: All conditions met
+    ReviewRequired --> RecoveryAuthorized: Eligible case approved
+    RecoveryAuthorized --> CredentialChanged: Execute scoped single-use authority
+    CredentialChanged --> RecoveryCompleted: Remaining completion conditions met
+    AwaitingEvidence --> Closed: Canceled or expired
+    EvidenceAccepted --> Closed: Canceled or no longer valid
+    RiskReview --> Closed: Not allowed to continue
+    RecoveryAuthorized --> Closed: Authority revoked or expired
     RecoveryCompleted --> [*]
     Closed --> [*]
 ```
 
-Sơ đồ chỉ là mô hình minh họa. Điều quan trọng là không gộp `EvidenceAccepted`, `RecoveryAuthorized` và `RecoveryCompleted` thành một trạng thái duy nhất.
+The diagram is only an illustrative model. What matters is not collapsing `EvidenceAccepted`, `RecoveryAuthorized`, and `RecoveryCompleted` into a single state.
 
-Khi đủ bằng chứng và điều kiện rủi ro, Recovery service mới có thể cấp quyền giới hạn cho đúng tài khoản, tenant, hành động và nội dung thay đổi. Quyền này cần có thời hạn, cơ chế thu hồi và dùng một lần theo chính sách.
+Only when sufficient evidence and risk conditions are satisfied may the Recovery service grant limited authority for the exact account, tenant, action, and change content. This authority requires an expiration, a revocation mechanism, and single-use enforcement per policy.
 
-Credential service kiểm tra quyền tại lúc thay đổi, phối hợp tiêu thụ quyền và cập nhật trạng thái bằng cơ chế phù hợp. Nó không chỉ kiểm tra rằng trước đây có một `VerificationPassed` trong lịch sử.
+The Credential service verifies authority at the time of the change, coordinates consumption of the authority, and updates state via an appropriate mechanism. It does not merely check that a `VerificationPassed` existed earlier in history.
 
-Sau thay đổi, các bước xử lý session, refresh token, thiết bị tin cậy và thông báo cũng cần kết quả thực tế. Nếu một bước thu hồi phiên bắt buộc đang lỗi, không nên công bố “đã thu hồi toàn bộ phiên” chỉ vì một thông điệp đã được đưa vào hàng đợi.
+After the change, handling sessions, refresh tokens, trusted devices, and notifications also requires actual results. If a mandatory session revocation step is failing, do not announce “all sessions revoked” merely because a message was placed into a queue.
 
-## 11. Retry, cách ly lỗi và phát lại
+## 11. Retries, quarantine, and replay
 
-Không phải lỗi nào cũng được retry giống nhau.
+Not every error should be retried the same way.
 
-| Tình huống | Cách xử lý có thể áp dụng | Điều cần bảo toàn |
+| Scenario | Applicable handling | What must be preserved |
 | --- | --- | --- |
-| Cơ sở dữ liệu tạm thời không khả dụng | Retry có giới hạn và khoảng chờ phù hợp | Không acknowledge như thể cập nhật đã commit |
-| Dịch vụ kiểm tra bổ sung timeout | Chờ hoặc retry theo chính sách | Không đổi thiếu dữ liệu thành xác minh thành công |
-| Schema không hỗ trợ hoặc thiếu trường bắt buộc | Cách ly, cảnh báo và xử lý khả năng tương thích | Không tự bỏ trường ràng buộc để tiếp tục |
-| Sai tài khoản, tenant hoặc producer | Từ chối và ghi nhận dấu hiệu cần điều tra | Không cập nhật giao dịch đích |
-| Giao dịch đã hủy hoặc bằng chứng hết hiệu lực | Ghi nhận kết quả không tiến triển theo chính sách | Không retry vô hạn nhằm chờ sự kiện tự hợp lệ trở lại |
-| Cùng sự kiện đã áp dụng | Trả kết quả đã ghi và acknowledge | Không tạo thêm tác động |
+| Database temporarily unavailable | Bounded retry with appropriate backoff | Do not acknowledge as if the update committed |
+| Additional verification service times out | Wait or retry per policy | Do not turn missing data into verification success |
+| Unsupported schema or missing required fields | Quarantine, alert, and handle compatibility | Do not strip binding fields just to continue |
+| Wrong account, tenant, or producer | Reject and record signal for investigation | Do not update the target transaction |
+| Transaction canceled or evidence expired | Record non-progressing outcome per policy | Do not retry infinitely hoping the event becomes valid again |
+| Same event already applied | Return recorded outcome and acknowledge | Do not produce additional effects |
 
-Một dead-letter queue là nơi giữ thông điệp chưa xử lý được, không phải chứng nhận an toàn để phát lại bất cứ lúc nào. Công cụ redrive phải giữ dữ kiện lịch sử, ghi dấu thao tác và đi qua lại các điều kiện về hiệu lực cùng trạng thái hiện tại.
+A dead-letter queue is a holding area for unprocessed messages, not a certification that they are safe to replay at any time. Redrive tools must preserve historical facts, audit the operation, and re-run checks for validity and current state.
 
-Nếu cần dựng lại một read model để phân tích, nên tách consumer dựng lại khỏi consumer có tác động như gửi thông báo, cấp quyền hay thay credential. Phát lại lịch sử để thống kê không được tạo một đợt khôi phục tài khoản mới.
+If a read model needs to be rebuilt for analytics, separate the rebuild consumer from consumers with side effects like sending notifications, granting authority, or changing credentials. Replaying history for statistics must not trigger a new account recovery.
 
-Khi cùng sự kiện cũ được đưa lại vào đường xử lý nghiệp vụ, cơ chế chống lặp và bất biến trạng thái vẫn phải hoạt động. Không xóa inbox chỉ để “cho chạy lại” mà chưa xác định tác động và điều kiện an ninh.
+When the same old event is fed back into business processing, deduplication and state invariants must still hold. Do not clear the inbox just to “let it re-run” without assessing impact and security conditions.
 
-## 12. Tiến hóa schema và chính sách
+## 12. Schema and policy evolution
 
-Schema sự kiện và chính sách xác minh là hai trục thay đổi khác nhau. `schemaVersion` cho biết cách diễn giải cấu trúc; `verificationPolicyVersion` cho biết quy tắc đã được dùng khi kiểm tra bằng chứng.
+Event schema and verification policy are two independent axes of change. `schemaVersion` tells how to interpret structure; `verificationPolicyVersion` tells which rules were used when checking evidence.
 
-Thêm một trường tùy chọn không nhất thiết thay đổi kết luận nghiệp vụ. Ngược lại, đổi nghĩa của `evidenceScope` hoặc làm một loại bằng chứng đủ cho nhiều hành động hơn là thay đổi ngữ nghĩa quan trọng, dù JSON vẫn parse được.
+Adding an optional field does not necessarily change the business conclusion. Conversely, changing the meaning of `evidenceScope` or making one evidence type sufficient for more actions is a major semantic change, even if the JSON still parses.
 
-Consumer cần xử lý các enum hoặc phạm vi chưa hiểu một cách có kiểm soát. Không ánh xạ loại bằng chứng mới về “mạnh nhất” để giữ tương thích. Nếu chưa thể hiểu các trường ràng buộc, không được tiến hành hành động nhạy cảm.
+Consumers need controlled handling for unfamiliar enums or scopes. Do not map a new evidence type to the “strongest” category for compatibility. If binding fields cannot be understood, do not proceed with sensitive actions.
 
-Chính sách hiện tại có thể khác chính sách lúc xác minh. Không nên mặc định mọi bằng chứng cũ đều vô hiệu, cũng không nên mặc định chúng luôn đủ. Cần quy tắc tương thích rõ ràng để xác định kết quả trước đây còn đáp ứng yêu cầu nào, có cần bổ sung hoặc làm lại không.
+Current policy may differ from policy at verification time. Do not assume all old evidence is invalid, nor assume it is always sufficient. Explicit compatibility rules are needed to determine what requirements a past result still satisfies, and whether supplementation or re-verification is required.
 
-Ví dụ, xác minh quyền kiểm soát email theo phiên bản cũ vẫn có thể là một dữ kiện lịch sử hợp lệ, nhưng chính sách mới không còn cho phép chỉ dùng dữ kiện đó để thay MFA. Consumer ghi nhận sự thật cũ và áp dụng điều kiện thực thi hiện tại theo quy tắc chuyển đổi đã định nghĩa.
+For example, email control verification under an older version may remain a valid historical fact, while new policy no longer allows using that fact alone to replace MFA. Consumers record the old fact and enforce current execution conditions per defined transition rules.
 
-## 13. Tình huống xuyên suốt: mất điện thoại và thay MFA
+## 13. End-to-end scenario: lost phone and MFA replacement
 
-Lan mất điện thoại chứa ứng dụng OTP. Cô còn truy cập được email khôi phục đã đăng ký trên máy tính. Luồng bắt đầu một giao dịch nhằm thay MFA, với vòng xác minh hiện tại là `3`.
+Lan loses the phone containing her OTP app. She still has access to her registered recovery email on her computer. The flow starts a transaction to replace MFA, with the current verification round being `3`.
 
-1. Verification service tạo challenge gắn với Lan, tenant, giao dịch và vòng `3`.
-2. Lan nộp mã email. Dịch vụ kiểm tra hợp lệ, tiêu thụ challenge và ghi kết quả cùng bản ghi outbox trong transaction.
-3. `VerificationPassed` được phát với phạm vi `CONTROL_OF_REGISTERED_RECOVERY_CHANNEL` và hành động ràng buộc `REPLACE_MFA`.
-4. Recovery consumer kiểm tra nguồn, chống lặp và gắn kết quả vào giao dịch còn mở. Nó chưa xóa MFA cũ.
-5. Chính sách yêu cầu thêm bằng chứng vì email khôi phục vừa thay đổi gần đây. Risk service hoặc thành phần chính sách trả điều kiện tương ứng.
-6. Nếu Lan có mã dự phòng phù hợp hoặc hoàn tất quy trình rà soát được chấp nhận, giao dịch có thể tiến tới trạng thái được phép thay MFA.
-7. Hệ thống hoàn tất đăng ký yếu tố mới, thực thi thay đổi đúng quyền dùng một lần, xử lý các phiên cần thiết và gửi thông báo theo chính sách.
+1. The Verification service creates a challenge bound to Lan, the tenant, the transaction, and round `3`.
+2. Lan submits the email code. The service validates it, consumes the challenge, and writes the result alongside an outbox record in a transaction.
+3. `VerificationPassed` is emitted with scope `CONTROL_OF_REGISTERED_RECOVERY_CHANNEL` and bound action `REPLACE_MFA`.
+4. The Recovery consumer checks origin, deduplicates, and attaches the result to the open transaction. It has not removed the old MFA yet.
+5. Policy requires additional evidence because the recovery email was changed recently. The Risk service or policy component returns the corresponding requirement.
+6. If Lan provides a valid backup code or completes an approved review process, the transaction can advance to a state authorized to replace MFA.
+7. The system finishes enrolling the new factor, executes the change using the single-use authority, handles required sessions, and sends notifications per policy.
 
-Giả sử broker gửi lại sự kiện ở bước 3 sau khi bước 7 đã hoàn tất. Inbox và trạng thái kết thúc khiến consumer không cấp thêm quyền. Nếu sự kiện mới chỉ tới sau khi Lan đã hủy giao dịch, consumer không mở lại giao dịch.
+Suppose the broker redelivers the event in step 3 after step 7 completes. The inbox and terminal state prevent the consumer from granting additional authority. If the event only arrives after Lan has canceled the transaction, the consumer does not reopen the transaction.
 
-Giả sử kẻ tấn công tự gửi một JSON giống sự kiện với `source` đúng tên dịch vụ. Hạ tầng xác thực producer và consumer phải ngăn việc dùng thông điệp đó làm bằng chứng. Kiểm tra tên trường trong payload không đủ cho mục tiêu này.
+Suppose an attacker sends a forged event-like JSON with `source` matching the service name. Infrastructure producer and consumer authentication must prevent using that message as evidence. Checking field names in the payload is insufficient for this goal.
 
-## 14. Quan sát và kiểm thử
+## 14. Observability and testing
 
-Nhật ký nên giúp trả lời: ai phát kết quả, thuộc giao dịch nào, được consumer áp dụng hay bỏ qua vì lý do gì, và tác vụ tiếp theo có hoàn tất không. Có thể ghi `eventId`, mã giao dịch, loại bằng chứng và outcome xử lý; không ghi bí mật gốc.
+Logs should help answer: who emitted the result, which transaction it belongs to, whether the consumer applied or skipped it and why, and whether follow-up tasks completed. You can log `eventId`, transaction ID, evidence type, and processing outcome; do not log raw secrets.
 
-Một số chỉ số hữu ích là độ trễ từ `verifiedAt` tới lúc áp dụng, tuổi bản ghi outbox chưa phát, số lần gửi lặp, tỷ lệ bằng chứng tới sau thời hạn, số sự kiện bị cách ly và số giao dịch chờ bước tiếp theo quá lâu.
+Useful metrics include latency from `verifiedAt` to application, age of unpublished outbox records, duplicate deliveries, rate of evidence arriving after expiration, quarantined events, and transactions waiting too long for the next step.
 
-Số sự kiện `VerificationPassed` không phải số tài khoản đã khôi phục. Một giao dịch có thể cần nhiều bằng chứng, và có thể không hoàn tất dù từng bước riêng đã thành công.
+The count of `VerificationPassed` events is not the count of recovered accounts. One transaction may need multiple pieces of evidence, and may fail to complete even when individual steps succeeded.
 
-| Kiểm thử | Kết quả cần quan sát |
+| Test | Outcome to observe |
 | --- | --- |
-| Transaction xác minh rollback | Không có kết quả thành công hoặc sự kiện outbox đã commit |
-| Commit xong nhưng publisher dừng | Sự kiện còn trong outbox để được phát sau |
-| Publish xong nhưng chưa đánh dấu đã phát | Có thể gửi lặp, consumer không lặp tác động |
-| Hai yêu cầu cùng dùng một mã một lần | Chỉ tạo một kết quả thành công theo quy tắc của mã |
-| Consumer dừng sau commit trước acknowledge | Redelivery không tạo thêm tiến triển hoặc quyền |
-| Hai event ID trỏ cùng bằng chứng | Bằng chứng không được tính hai lần |
-| Cùng event ID có payload khác | Phát hiện xung đột và không áp dụng nội dung mới tùy tiện |
-| Sai tenant, tài khoản hoặc hành động | Không sửa giao dịch hoặc credential |
-| Sự kiện vòng cũ, hết hạn hoặc giao dịch đã hủy | Có dấu vết nhận nhưng không tiến triển trái điều kiện |
-| Chủ tài khoản hủy trong lúc consumer xử lý | Cập nhật có điều kiện bảo toàn quy tắc tranh chấp đã định nghĩa |
-| Bằng chứng hợp lệ nhưng còn thiếu yêu cầu rủi ro | Không cấp quyền thay credential sớm |
-| Replay để dựng báo cáo | Không phát sinh quyền, thông báo hoặc thay đổi credential ngoài dự kiến |
+| Verification transaction rolls back | No committed success result or outbox event |
+| Commit completes then publisher stops | Event remains in outbox to be emitted later |
+| Publish completes before marking published | Duplicate delivery possible; consumer does not duplicate effects |
+| Two requests concurrently use one single-use code | Only one success result produced per code rules |
+| Consumer stops after commit before acknowledge | Redelivery produces no extra progression or authority |
+| Two event IDs point to the same evidence | Evidence is not counted twice |
+| Same event ID has different payloads | Conflict detected and new content not applied arbitrarily |
+| Wrong tenant, account, or action | Transaction or credentials unmodified |
+| Stale round, expired, or canceled transaction event | Receipt traced but does not advance illegally |
+| Account owner cancels while consumer processes | Conditional update preserves defined race-resolution rules |
+| Valid evidence but missing risk requirement | Does not grant credential change authority prematurely |
+| Replay for report rebuilding | Produces no unexpected authority, notifications, or credential changes |
 
-Các kiểm thử cần tập trung vào tính nguyên tử cục bộ, ràng buộc nghiệp vụ và tác động thực tế. Việc broker đã nhận thông điệp hoặc handler trả thành công không tự chứng minh toàn bộ luồng khôi phục an toàn.
+Tests should focus on local atomicity, business constraints, and actual side effects. The broker accepting a message or a handler returning success does not by itself prove the entire recovery flow is safe.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercise
 
-Thiết kế một `VerificationPassed` cho trường hợp sử dụng mã dự phòng để khôi phục tài khoản mất MFA. Hãy nêu producer, dữ liệu được phép đưa vào event, phạm vi bằng chứng, hành động ràng buộc, thời hạn và kết quả nào được lưu bất biến.
+Design a `VerificationPassed` contract for using a backup code to recover an account with lost MFA. Specify the producer, allowed data in the event, evidence scope, bound action, lifetime, and what result is stored immutably.
 
-Tiếp theo, mô tả transaction producer và transaction consumer. Chỉ rõ cách hệ thống ứng xử khi dừng ở từng điểm: trước commit, sau commit trước publish, sau publish trước đánh dấu, và sau consumer commit trước acknowledge.
+Next, describe the producer transaction and consumer transaction. Detail how the system behaves if it stops at each point: before commit, after commit before publish, after publish before marking sent, and after consumer commit before acknowledge.
 
-Cuối cùng, đưa sự kiện đó vào ba trạng thái khác nhau: giao dịch đang chờ đúng vòng xác minh, giao dịch đã chuyển sang vòng mới và giao dịch đã bị hủy. Thiết kế đạt mục tiêu phải ghi nhận đúng sự thật lịch sử mà không biến một kết quả xác minh cũ thành quyền khôi phục mới.
+Finally, feed that event into three different states: transaction waiting on the matching verification round, transaction already moved to a new round, and transaction already canceled. A design meeting the goal must accurately record the historical fact without turning an old verification result into new recovery authority.

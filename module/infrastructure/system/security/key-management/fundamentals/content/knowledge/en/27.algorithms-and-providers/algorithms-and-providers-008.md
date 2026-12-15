@@ -1,14 +1,14 @@
-# Provider update
+# Provider Update
 
-Trong Java Cryptography Architecture (JCA), **provider** là thành phần cung cấp implementation cho các dịch vụ mật mã như `Cipher`, `Signature`, `MessageDigest`, `KeyStore`, `Mac`, `KeyAgreement` và `KEM`. Ứng dụng gọi API chuẩn của Java; provider thực hiện thuật toán cụ thể. Vì vậy, cập nhật provider có thể ảnh hưởng trực tiếp đến cách hệ thống tạo khóa, mã hóa, ký số, xác minh chữ ký và đọc kho khóa.
+In the Java Cryptography Architecture (JCA), a **provider** is a component supplying implementations for cryptographic services such as `Cipher`, `Signature`, `MessageDigest`, `KeyStore`, `Mac`, `KeyAgreement`, and `KEM`. Applications call standard Java APIs; providers execute the underlying algorithms. Consequently, updating a provider can directly alter how the system generates keys, encrypts, signs, verifies signatures, and reads keystores.
 
-Một bản cập nhật provider có thể sửa lỗi bảo mật, bổ sung thuật toán, thay đổi cách xử lý tham số hoặc cải thiện hiệu năng. Tuy nhiên, nó cũng có thể làm thay đổi hành vi tương thích, thứ tự lựa chọn implementation hoặc khả năng đọc dữ liệu cũ. Trong hệ thống quản lý khóa, cập nhật provider cần được kiểm soát như một thay đổi mật mã có ảnh hưởng đến toàn bộ vòng đời khóa.
+A provider update may fix security vulnerabilities, add algorithms, change parameter handling, or improve performance. However, it can also alter compatibility behavior, implementation selection order, or the ability to read legacy data. In key management systems, provider updates must be controlled as cryptographic changes impacting the entire key lifecycle.
 
-## 1. Provider trong JCA hoạt động như thế nào?
+## 1. How Do Providers Work in JCA?
 
-JCA định nghĩa các API và cơ chế tìm implementation. Provider đăng ký một hoặc nhiều dịch vụ mật mã với tên dịch vụ và tên thuật toán cụ thể. Ví dụ:
+JCA defines APIs and implementation lookup mechanisms. A provider registers one or more cryptographic services under specific service and algorithm names. For example:
 
-| Dịch vụ JCA/JCE | Ví dụ thuật toán hoặc transformation |
+| JCA/JCE service | Example algorithms or transformations |
 |---|---|
 | `Cipher` | `AES/GCM/NoPadding`, `RSA/ECB/OAEPWithSHA-256AndMGF1Padding` |
 | `Signature` | `SHA256withRSA`, `Ed25519` |
@@ -16,28 +16,28 @@ JCA định nghĩa các API và cơ chế tìm implementation. Provider đăng k
 | `KeyStore` | `PKCS12`, `JKS`, `JCEKS` |
 | `Mac` | `HmacSHA256` |
 | `KeyAgreement` | `ECDH` |
-| `KEM` | `DHKEM` trên JDK/provider có hỗ trợ API và thuật toán tương ứng |
+| `KEM` | `DHKEM` on JDKs/providers supporting the corresponding API and algorithm |
 
-Một provider có thể cung cấp nhiều dịch vụ; một dịch vụ/thuật toán cũng có thể được cung cấp bởi nhiều provider. JCA tra cứu implementation dựa trên tên dịch vụ, thuật toán, khóa và tham số. Provider có thể được tích hợp sẵn trong JDK hoặc được cài thêm từ thư viện hay thiết bị mật mã bên ngoài.
+One provider can supply multiple services; one service/algorithm can also be supplied by multiple providers. JCA resolves implementations based on service name, algorithm, key, and parameters. Providers may be built into the JDK or installed from external libraries or cryptographic hardware.
 
-Các provider thường gặp trong JDK Oracle/OpenJDK gồm `SUN`, `SunRsaSign`, `SunEC`, `SunJSSE`, `SunJCE` và các provider khác. Tên và dịch vụ cụ thể phụ thuộc bản phân phối, phiên bản JDK và cấu hình. Không nên giả định mọi môi trường đều có cùng provider hoặc cùng tập thuật toán.
+Commonly encountered providers in Oracle/OpenJDK distributions include `SUN`, `SunRsaSign`, `SunEC`, `SunJSSE`, `SunJCE`, and others. Exact names and services depend on the distribution, JDK version, and configuration. Never assume every environment contains identical providers or algorithm sets.
 
-## 2. Phân biệt cập nhật provider và đăng ký provider
+## 2. Distinguishing Provider Software Updates from Provider Registration
 
-Hai công việc thường bị gọi chung là “provider update”, nhưng chúng giải quyết hai vấn đề khác nhau:
+Two distinct tasks are often loosely referred to as "provider update," yet they address different problems:
 
-| Công việc | Thay đổi | Ví dụ |
+| Task | What changes | Example |
 |---|---|---|
-| Cập nhật phần mềm provider | Thay phiên bản JAR, module, native library hoặc bản JDK chứa provider | Nâng thư viện provider bên thứ ba từ bản đã triển khai lên bản vá mới |
-| Đăng ký/cấu hình provider | Thay đổi provider nào được JVM nhận diện và thứ tự tra cứu | Thêm provider HSM vào danh sách hoặc đưa provider đã cài lên vị trí ưu tiên |
+| Provider software update | Replacing the JAR version, module, native library, or JDK build containing the provider | Upgrading a third-party provider library from a deployed build to a newly patched release |
+| Provider registration/configuration | Changing which providers the JVM recognizes and their lookup order | Adding an HSM provider to the list or promoting an installed provider in priority |
 
-Gọi `Security.addProvider()` không tải xuống hay cập nhật mã thư viện provider. Phương thức này chỉ đăng ký một đối tượng `Provider` đã có sẵn trong tiến trình. Tương tự, đổi thứ tự provider không thay thế phiên bản JAR hoặc sửa lỗi bên trong provider.
+Calling `Security.addProvider()` does not download or upgrade provider library code. It merely registers an existing `Provider` object inside the process. Likewise, changing provider order neither replaces JAR versions nor patches bugs inside a provider.
 
-Nếu provider được đóng gói trong JDK, việc cập nhật thường gắn với việc cập nhật JDK theo bản phân phối và chính sách vá lỗi của tổ chức. Nếu provider là thư viện bên ngoài, cần cập nhật artifact, module hoặc gói cài đặt đúng theo hướng dẫn của nhà cung cấp.
+If a provider is bundled in the JDK, updates generally follow JDK distribution patches under organizational patching policy. If the provider is an external library, update the artifact, module, or installation package per vendor instructions.
 
-## 3. Kiểm kê provider đang hoạt động
+## 3. Inventorying Active Providers
 
-Trước khi cập nhật, cần xác định JVM đang nạp những provider nào, phiên bản nào và provider nào cung cấp dịch vụ mà ứng dụng đang sử dụng.
+Before updating, determine which providers the JVM currently loads, their versions, and which providers supply the services used by the application.
 
 ```java
 import java.security.Provider;
@@ -63,34 +63,34 @@ public final class ProviderInventory {
 }
 ```
 
-`Security.getProviders()` trả về danh sách provider đang đăng ký theo thứ tự ưu tiên. `Provider.getServices()` liệt kê các dịch vụ mà provider công bố. Kết quả kiểm kê nên được lưu cùng thông tin phiên bản JDK, hệ điều hành, kiến trúc CPU, cấu hình provider và phiên bản thư viện ứng dụng để phục vụ đối chiếu sau này.
+`Security.getProviders()` returns registered providers in priority order. `Provider.getServices()` lists advertised services. Inventory results should be stored alongside JDK version, OS, CPU architecture, provider configuration, and application library versions for later comparison.
 
-Không nên chỉ dựa vào tên provider. Cần xác định đúng implementation thực tế cho từng thao tác. Ví dụ, một ứng dụng có thể dùng provider này cho `KeyStore` nhưng dùng provider khác cho `Cipher`.
+Do not rely solely on provider names. Identify the exact implementation used for each operation. For example, an application might use one provider for `KeyStore` and a different provider for `Cipher`.
 
-## 4. Cách JCA chọn provider
+## 4. How JCA Selects a Provider
 
-Khi ứng dụng gọi `getInstance()` mà không chỉ định provider, JCA tìm implementation phù hợp trong danh sách provider đã đăng ký và theo quy tắc lựa chọn của runtime. Thứ tự provider có thể ảnh hưởng đến implementation được chọn khi nhiều provider cùng cung cấp một dịch vụ/thuật toán.
+When an application calls `getInstance()` without specifying a provider, JCA searches registered providers and applies runtime selection rules. Provider order can determine which implementation is selected when multiple providers offer the same service/algorithm.
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 System.out.println(cipher.getProvider().getName());
 ```
 
-Để yêu cầu một provider cụ thể, ứng dụng có thể chỉ định tên hoặc đối tượng provider:
+To request a specific provider, an application can pass its name or Provider object:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding", "SunJCE");
-// Hoặc dùng một đối tượng Provider đã được kiểm tra:
+// Or use a verified Provider object:
 Cipher anotherCipher = Cipher.getInstance("AES/GCM/NoPadding", provider);
 ```
 
-Chỉ định provider tường minh giúp ứng dụng dự đoán implementation được dùng, nhưng làm tăng sự phụ thuộc vào provider đó. Nếu provider không có trong môi trường hoặc không hỗ trợ transformation/khóa/tham số cần thiết, thao tác sẽ thất bại. Cần có kiểm tra khả năng hỗ trợ và kế hoạch tương thích rõ ràng.
+Specifying a provider explicitly makes implementation selection predictable, but increases coupling to that provider. If the provider is absent in an environment or lacks the needed transformation/key/parameters, the operation fails. Establish capability checks and explicit compatibility plans.
 
-Với thao tác nhạy cảm như ký số, giải mã khóa hoặc dùng khóa HSM, nên cân nhắc lựa chọn provider tường minh sau khi xác minh nguồn gốc và cấu hình. Với các dịch vụ phổ thông cần khả năng thay thế linh hoạt, có thể để JCA lựa chọn theo thứ tự đã được kiểm soát.
+For sensitive operations such as digital signing, key decryption, or HSM key usage, consider explicit provider selection after verifying provenance and configuration. For general services needing portability, JCA selection under controlled ordering may suffice.
 
-## 5. Đăng ký, chèn và gỡ provider trong runtime
+## 5. Registering, Inserting, and Removing Providers at Runtime
 
-Java cung cấp lớp `java.security.Security` để quản lý danh sách provider trong tiến trình.
+Java provides `java.security.Security` to manage the in-process provider list.
 
 ```java
 import java.security.Provider;
@@ -121,27 +121,27 @@ public final class ProviderRegistration {
 }
 ```
 
-Ý nghĩa các API:
+API semantics:
 
-- `Security.addProvider(provider)`: thêm provider vào cuối danh sách ưu tiên.
-- `Security.insertProviderAt(provider, position)`: chèn provider tại vị trí yêu cầu; vị trí bắt đầu từ 1.
-- `Security.removeProvider(name)`: gỡ provider có tên tương ứng khỏi danh sách đăng ký.
-- `Security.getProvider(name)`: lấy provider đang đăng ký theo tên; trả về `null` nếu không tìm thấy.
-- `Security.getProviders()`: lấy danh sách provider hiện được đăng ký.
+- `Security.addProvider(provider)`: appends a provider to the end of the priority list.
+- `Security.insertProviderAt(provider, position)`: inserts a provider at the requested 1-based position.
+- `Security.removeProvider(name)`: removes the provider with the matching name from registration.
+- `Security.getProvider(name)`: retrieves a registered provider by name; returns `null` if not found.
+- `Security.getProviders()`: returns currently registered providers.
 
-`addProvider()` và `insertProviderAt()` trả về vị trí đăng ký nếu thành công; trả về `-1` nếu provider đã được đăng ký. Việc thêm provider không bảo đảm mọi thuật toán của nó sẽ được chọn: thứ tự và khả năng hỗ trợ cụ thể vẫn quyết định kết quả tra cứu.
+`addProvider()` and `insertProviderAt()` return the registered position on success, or `-1` if the provider is already registered. Adding a provider does not guarantee its algorithms will be selected: priority order and exact capability support still govern lookup outcomes.
 
-Không nên gỡ provider đang được ứng dụng hoặc thư viện khác sử dụng khi tiến trình còn hoạt động. Các đối tượng JCA đã tạo trước đó không tự chuyển sang implementation mới, còn các thao tác tạo mới có thể gặp hành vi khác sau khi danh sách provider thay đổi. Cấu hình runtime nên được thực hiện trong giai đoạn khởi tạo ứng dụng và được kiểm thử trước.
+Avoid removing a provider currently used by the application or other libraries while the process is running. Previously created JCA objects do not automatically switch to a new implementation, while newly created operations may behave differently after the provider list shifts. Runtime configuration should occur during application initialization and be tested beforehand.
 
-## 6. Cấu hình provider trong java.security
+## 6. Configuring Providers in java.security
 
-JDK cho phép cấu hình provider mặc định trong tệp bảo mật `java.security`. Trên các bản JDK hiện đại, tệp thường nằm tại:
+The JDK allows configuring default providers in the `java.security` security file. On modern JDKs, this file typically resides at:
 
 ```text
 $JAVA_HOME/conf/security/java.security
 ```
 
-Các bản JDK cũ có thể đặt tệp ở vị trí khác. Trong tệp cấu hình, các mục dạng `security.provider.N` khai báo provider và thứ tự ưu tiên. Ví dụ minh họa:
+Older JDKs may place it elsewhere. Within the config file, entries like `security.provider.N` declare providers and their priority order. Illustrative example:
 
 ```properties
 security.provider.1=SUN
@@ -151,44 +151,44 @@ security.provider.4=SunJSSE
 security.provider.5=SunJCE
 ```
 
-Đây chỉ là ví dụ về cấu trúc thuộc tính; không dùng danh sách này để thay thế cấu hình mặc định của một JDK cụ thể. Tệp cấu hình thực tế có thể chứa provider bổ sung, tham số cấu hình HSM hoặc các thuộc tính bảo mật khác. Cần giữ nguyên những mục do bản phân phối và tổ chức quản lý.
+This illustrates property syntax only; do not use this list to replace the default configuration of a specific JDK. Real configuration files may include extra providers, HSM config parameters, or other security properties. Preserve entries managed by your distribution and organization.
 
-Một số provider bên ngoài cần cấu hình riêng, chẳng hạn đường dẫn native library, thông tin thiết bị hoặc tên slot. Cú pháp phụ thuộc nhà cung cấp và phiên bản. Không chép cấu hình từ môi trường khác nếu chưa xác minh đường dẫn, quyền truy cập và khả năng tương thích.
+Some external providers require dedicated configuration, such as native library paths, device settings, or slot names. Syntax depends on vendor and version. Never copy configs from another environment without verifying paths, permissions, and compatibility.
 
-Thay đổi `java.security` là thay đổi cấu hình bảo mật ở cấp runtime. Để bảo đảm ứng dụng khởi động với đúng danh sách provider và thứ tự đã định, nên triển khai cấu hình cùng JDK/application image rồi khởi động lại tiến trình. Tránh chỉnh sửa trực tiếp tệp JDK đang được nhiều ứng dụng dùng chung mà không có quản lý cấu hình và kế hoạch quay lui.
+Modifying `java.security` is a runtime-level security configuration change. To ensure applications start with the intended provider list and order, deploy configuration alongside the JDK/application image and restart processes. Avoid editing a shared JDK file directly across multiple applications without configuration management and rollback plans.
 
-## 7. Quy trình cập nhật thư viện provider
+## 7. Provider Library Update Procedure
 
-Với provider bên ngoài, cập nhật phiên bản thư viện là một thay đổi chuỗi cung ứng phần mềm và mật mã. Một quy trình cơ bản gồm:
+For external providers, updating a library version is a software supply-chain and cryptographic change. A baseline procedure includes:
 
-1. Xác định provider, phiên bản hiện tại, phiên bản mục tiêu và lý do cập nhật.
-2. Đọc thông báo bảo mật, ghi chú phát hành và ma trận tương thích từ nhà cung cấp.
-3. Lấy artifact từ nguồn phân phối chính thức; xác minh chữ ký, checksum và nguồn gốc gói theo quy trình tổ chức.
-4. Kiểm tra tương thích với JDK, hệ điều hành, kiến trúc CPU, module system, native library và các thư viện phụ thuộc.
-5. Cập nhật dependency lockfile, manifest hoặc cấu hình triển khai để cố định phiên bản đã phê duyệt.
-6. Kiểm thử trên môi trường staging với đúng JDK, provider configuration và loại khóa đang sử dụng.
-7. Triển khai theo từng nhóm máy chủ hoặc vùng dịch vụ; giám sát lỗi mật mã và hiệu năng.
-8. Giữ artifact và cấu hình phiên bản trước đó để có thể quay lui theo quy trình đã kiểm thử.
+1. Identify the provider, current version, target version, and reason for updating.
+2. Review security advisories, release notes, and compatibility matrices from the vendor.
+3. Obtain artifacts from official distribution channels; verify signatures, checksums, and provenance per organizational policy.
+4. Check compatibility with JDK, OS, CPU architecture, module system, native libraries, and dependent libraries.
+5. Update dependency lockfiles, manifests, or deployment configs to pin the approved version.
+6. Test in staging using the exact JDK, provider configuration, and active key types.
+7. Roll out in phases by server group or service region; monitor cryptographic errors and performance.
+8. Retain previous-version artifacts and configs to enable tested rollbacks.
 
-Không tải JAR provider tùy tiện từ kho không xác định hoặc tự động thay JAR trong thư mục cài đặt đang chạy. Provider có thể thực thi mã native hoặc xử lý trực tiếp khóa riêng; một gói giả mạo có thể chiếm quyền ký, giải mã hoặc trích xuất bí mật của ứng dụng.
+Never download provider JARs arbitrarily from untrusted repositories or swap JARs inside a running installation directory. Providers may execute native code or directly handle private keys; a tampered package can hijack signing, decryption, or secret extraction.
 
-## 8. Kiểm thử sau khi cập nhật
+## 8. Post-Update Testing
 
-Kiểm thử phải xác nhận provider mới cung cấp đúng dịch vụ, dùng đúng thuật toán và vẫn xử lý được dữ liệu hiện có. Tối thiểu nên kiểm tra:
+Testing must confirm the new provider supplies required services, runs expected algorithms, and still processes existing data. At minimum, test:
 
-| Nhóm kiểm thử | Nội dung |
+| Test category | Scope |
 |---|---|
-| Đăng ký | Provider xuất hiện đúng tên, phiên bản và vị trí dự kiến |
-| Khả năng cung cấp dịch vụ | Các thuật toán bắt buộc có thể được tạo bằng `getInstance()` |
-| Lựa chọn implementation | `getProvider()` trả về provider mong đợi khi không chỉ định hoặc khi chỉ định tường minh |
-| Chức năng mật mã | Mã hóa/giải mã, ký/xác minh, MAC và key agreement chạy với test vector đã được phê duyệt |
-| Tương thích khóa | Đọc được keystore/certificate và sử dụng được khóa đã tạo từ phiên bản trước |
-| Tham số | Padding, mode, IV/nonce, key size, curve và thuật toán digest giữ đúng chính sách |
-| Lỗi và biên | Sai khóa, sai tham số, dữ liệu bị sửa và provider không khả dụng được xử lý an toàn |
-| Hiệu năng | Độ trễ, throughput, CPU, bộ nhớ và tải HSM nằm trong ngưỡng vận hành |
-| Khởi động lại | Ứng dụng khởi động lại và đăng ký provider ổn định với cấu hình mới |
+| Registration | Provider appears with expected name, version, and priority position |
+| Service availability | Mandatory algorithms instantiate via `getInstance()` |
+| Implementation selection | `getProvider()` returns expected provider both implicitly and explicitly |
+| Cryptographic correctness | Encryption/decryption, signing/verification, MAC, and key agreement pass approved test vectors |
+| Key compatibility | Existing keystores/certificates load and keys created under prior versions remain usable |
+| Parameters | Padding, mode, IV/nonce, key size, curve, and digest algorithms comply with policy |
+| Errors and edge cases | Wrong keys, bad parameters, tampered data, and unavailable providers fail safely |
+| Performance | Latency, throughput, CPU, memory, and HSM load remain within operational thresholds |
+| Restarts | Application restarts and registers providers stably under the new config |
 
-Ví dụ kiểm tra provider thực tế của một transformation:
+Example verifying the actual provider of a transformation:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -200,71 +200,71 @@ if (!"SunJCE".equals(selected.getName())) {
 }
 ```
 
-Tên `SunJCE` trong ví dụ chỉ là điều kiện minh họa cho một môi trường cụ thể. Trong hệ thống thực tế, thay bằng provider được phê duyệt hoặc kiểm tra capability thay vì cố định tên provider không phù hợp với kiến trúc.
+`SunJCE` in the example is an illustrative check for a specific environment. In real systems, check against approved providers or verify capabilities rather than hardcoding an architecturally inappropriate provider name.
 
-## 9. Tác động đến khóa và dữ liệu đã lưu
+## 9. Impact on Keys and Stored Data
 
-Cập nhật provider không đồng nghĩa với tạo khóa mới hoặc xoay vòng khóa. Giá trị toán học của khóa không tự thay đổi chỉ vì thư viện provider được nâng phiên bản. Tuy nhiên, provider mới có thể thay đổi thuật toán bảo vệ entry, cách xử lý định dạng, thuật toán mặc định hoặc chính sách từ chối các thuật toán yếu.
+Updating a provider is not equivalent to generating new keys or rotating keys. The mathematical value of a key does not change merely because a provider library is upgraded. However, a new provider may alter entry protection algorithms, format parsing, default algorithms, or policies rejecting weak algorithms.
 
-Trước khi cập nhật, cần xác định:
+Before updating, determine:
 
-- Ứng dụng đang lưu khóa ở JKS, JCEKS, PKCS12, HSM hay một kho riêng của provider.
-- Khóa được tạo bởi provider nào và có phụ thuộc định dạng hoặc metadata riêng không.
-- Provider mới có thể đọc các keystore và entry được tạo từ phiên bản cũ không.
-- Các thuật toán cũ có bị vô hiệu hóa hoặc bị giới hạn bởi security properties không.
-- Có cần chuyển đổi định dạng hoặc tạo khóa mới theo kế hoạch riêng không.
+- Whether the application stores keys in JKS, JCEKS, PKCS12, HSM, or a provider-specific store.
+- Which provider created the keys and whether they depend on proprietary formats or metadata.
+- Whether the new provider can read keystores and entries created by earlier versions.
+- Whether older algorithms are disabled or restricted by security properties.
+- Whether format conversion or key rotation is needed under a separate plan.
 
-Không nên chuyển đổi keystore hoặc xuất/nhập khóa trong cùng một bước nâng cấp provider nếu chưa có kế hoạch riêng và bản sao lưu đã kiểm tra. Tách biệt thay đổi provider với thay đổi định dạng hoặc xoay vòng khóa giúp khoanh vùng lỗi và dễ quay lui hơn.
+Avoid converting keystores or exporting/importing keys in the same step as a provider upgrade unless there is a separate plan and verified backups. Separating provider upgrades from format changes or key rotations isolates faults and simplifies rollbacks.
 
-## 10. Thứ tự provider và rủi ro thay đổi mặc định
+## 10. Provider Ordering and Risks of Changing Defaults
 
-Đưa một provider lên đầu danh sách có thể khiến JCA chọn implementation của provider đó cho các lệnh `getInstance()` không chỉ định provider. Điều này có thể thay đổi hành vi của ứng dụng mà không cần sửa mã nguồn.
+Promoting a provider to the top of the list can cause JCA to choose that provider's implementation for `getInstance()` calls that omit a provider. This can change application behavior without touching source code.
 
-Rủi ro thường gặp:
+Common risks:
 
-- Provider mới không hỗ trợ đầy đủ transformation hoặc tham số mà ứng dụng đang dùng.
-- Hai provider có cùng tên thuật toán nhưng khác giới hạn key size, cách mã hóa tham số hoặc cách xử lý lỗi.
-- Provider bên thứ ba nhận một yêu cầu mà trước đó được xử lý bởi provider tích hợp sẵn.
-- Một số thư viện phụ thuộc vào provider cụ thể hoặc thứ tự provider, dẫn đến lỗi khi cấu hình toàn JVM thay đổi.
-- Gỡ provider cũ làm mất khả năng đọc kho khóa hoặc thực hiện thao tác với khóa được tạo từ trước.
+- The new provider lacks full support for transformations or parameters the application relies on.
+- Two providers share an algorithm name but differ in key size limits, parameter encoding, or error handling.
+- A third-party provider intercepts a request previously handled by a built-in provider.
+- Libraries relying on a specific provider or ordering break when JVM-wide config changes.
+- Removing an old provider breaks access to keystores or operations with previously created keys.
 
-Vì vậy, chỉ thay đổi thứ tự khi có yêu cầu kiến trúc rõ ràng và đã kiểm thử toàn bộ ứng dụng. Nếu chỉ một thành phần cần provider đặc biệt, ưu tiên chỉ định provider cho đúng thao tác đó thay vì thay đổi thứ tự toàn cục.
+Therefore, alter global order only for clear architectural reasons after full-application testing. If only one component requires a special provider, prefer specifying the provider for that operation rather than changing global priority order.
 
-## 11. Provider FIPS và yêu cầu tuân thủ
+## 11. FIPS Providers and Compliance Requirements
 
-Một số hệ thống cần provider hoạt động theo chế độ FIPS hoặc theo hồ sơ tuân thủ mật mã cụ thể. Cập nhật provider trong các môi trường này cần thận trọng hơn vì trạng thái chứng nhận có thể gắn với phiên bản phần mềm, cấu hình, nền tảng và chế độ vận hành chính xác.
+Some systems require providers operating in FIPS mode or under specific cryptographic compliance profiles. Updating providers in these environments requires heightened care because certification status may be bound to exact software versions, configs, platforms, and operational modes.
 
-Trước khi nâng cấp, cần kiểm tra tài liệu chính thức của nhà cung cấp và hồ sơ chứng nhận có liên quan. Không suy luận rằng một phiên bản mới tự động nằm trong phạm vi chứng nhận của phiên bản trước, hoặc chỉ cần provider có tên chứa “FIPS” là mọi thao tác đều chạy trong chế độ được phê duyệt.
+Prior to upgrading, check official vendor documentation and relevant certification records. Never assume a new version automatically inherits certification scope from a prior version, or that a provider with "FIPS" in its name runs all operations in an approved mode.
 
-Kiểm thử cần xác nhận ứng dụng thực sự sử dụng đúng provider, đúng chế độ, đúng thuật toán được cho phép và không âm thầm chuyển sang provider khác khi gặp lỗi. Log và bằng chứng cấu hình cần đủ để phục vụ kiểm toán nhưng không được chứa khóa hoặc bí mật xác thực.
+Testing must confirm the application uses the exact provider, mode, permitted algorithms, and never silently switches to another provider on error. Logs and configuration evidence must suffice for audits without containing keys or authentication secrets.
 
-## 12. Rollback và ứng phó khi cập nhật thất bại
+## 12. Rollback and Incident Response on Failed Updates
 
-Nếu phiên bản mới gây lỗi, cần có khả năng quay lại artifact và cấu hình đã được xác minh. Trước khi triển khai nên lưu:
+If a new version introduces failures, you must be able to revert to verified artifacts and configs. Before deploying, record:
 
-- Phiên bản JDK và provider trước/sau cập nhật.
-- Danh sách provider cùng thứ tự ưu tiên.
-- Cấu hình `java.security`, cấu hình provider bên ngoài và tham số HSM liên quan.
-- Dependency lockfile, checksum/chữ ký artifact và manifest triển khai.
-- Kết quả kiểm thử với các keystore và khóa đại diện.
+- Pre- and post-update JDK and provider versions.
+- Provider list and priority order.
+- `java.security` config, external provider configs, and related HSM parameters.
+- Dependency lockfiles, artifact checksums/signatures, and deployment manifests.
+- Test results against representative keystores and keys.
 
-Rollback cần được thử trong staging. Nếu provider mới đã ghi lại keystore bằng định dạng hoặc thuật toán mà provider cũ không đọc được, chỉ khôi phục JAR cũ có thể chưa đủ. Khi đó cần khôi phục bản sao keystore tương thích hoặc dùng quy trình chuyển đổi đã được chuẩn bị. Không ghi đè kho khóa gốc bằng một bản sao chưa được xác minh.
+Rollbacks should be rehearsed in staging. If a new provider rewrote a keystore using a format or algorithm unreadable by the old provider, rolling back the JAR alone may be insufficient. You must then restore a compatible keystore backup or run a prepared conversion procedure. Never overwrite the original keystore with an unverified backup.
 
-Nếu nghi ngờ provider mới bị giả mạo hoặc có lỗ hổng làm lộ khóa, cần coi đây là sự cố an ninh: cô lập phiên bản bị ảnh hưởng, xác định thao tác mật mã và khóa có thể đã bị truy cập, đánh giá nhu cầu xoay vòng hoặc thu hồi, bảo toàn log kiểm toán và triển khai phiên bản đã được xác minh.
+If a new provider is suspected of tampering or having a key-leaking vulnerability, treat it as a security incident: isolate affected builds, identify cryptographic operations and keys potentially exposed, evaluate rotation or revocation needs, preserve audit logs, and deploy a verified version.
 
-## 13. Checklist cập nhật Java Security Provider
+## 13. Java Security Provider Update Checklist
 
-- Kiểm kê provider, phiên bản, dịch vụ, thuật toán và thứ tự ưu tiên hiện tại.
-- Phân biệt cập nhật mã provider với đăng ký/cấu hình provider trong JVM.
-- Xác minh nguồn tải, chữ ký, checksum và nguồn gốc artifact.
-- Kiểm tra tương thích JDK, hệ điều hành, native library, module và HSM.
-- Đọc release notes, thông báo bảo mật và yêu cầu FIPS/compliance nếu có.
-- Cố định phiên bản dependency và cấu hình provider đã phê duyệt.
-- Kiểm thử thuật toán, transformation, key size, tham số, keystore cũ và hiệu năng.
-- Kiểm tra provider thực tế qua `getProvider()` và danh sách `Security.getProviders()`.
-- Hạn chế thay đổi thứ tự provider toàn cục; chỉ định provider cụ thể khi cần.
-- Triển khai theo giai đoạn, giám sát lỗi và giữ phương án rollback đã kiểm thử.
-- Không nhầm cập nhật provider với xoay vòng khóa; thực hiện chuyển đổi khóa theo quy trình riêng.
-- Khởi động lại và xác minh cấu hình runtime sau khi thay đổi thư viện hoặc `java.security`.
+- Inventory current providers, versions, services, algorithms, and priority order.
+- Distinguish provider code updates from JVM provider registration/configuration.
+- Verify download sources, signatures, checksums, and artifact provenance.
+- Check compatibility with JDK, OS, native libraries, modules, and HSMs.
+- Review release notes, security advisories, and FIPS/compliance requirements if applicable.
+- Pin approved dependency versions and provider configurations.
+- Test algorithms, transformations, key sizes, parameters, legacy keystores, and performance.
+- Verify the actual provider selected via `getProvider()` and `Security.getProviders()`.
+- Minimize global provider order changes; specify explicit providers where needed.
+- Roll out in stages, monitor errors, and maintain a tested rollback plan.
+- Do not confuse provider updates with key rotation; perform key transitions separately.
+- Restart and verify runtime configuration after changing libraries or `java.security`.
 
-Cập nhật Java Security Provider là một phần của quản trị nền tảng mật mã. Quy trình tốt phải kiểm soát cả mã implementation, cấu hình đăng ký, thứ tự lựa chọn, tương thích dữ liệu khóa và bằng chứng kiểm toán. Khi những yếu tố này được kiểm tra cùng nhau, tổ chức có thể tiếp nhận bản vá bảo mật và thuật toán mới mà vẫn duy trì tính toàn vẹn, tính sẵn sàng và khả năng sử dụng khóa trong toàn hệ thống.
+Updating Java Security Providers is part of cryptographic platform governance. A sound process controls implementation code, registration config, selection order, key data compatibility, and audit evidence. When evaluated together, organizations can adopt security patches and new algorithms while preserving integrity, availability, and key usability across the entire system.

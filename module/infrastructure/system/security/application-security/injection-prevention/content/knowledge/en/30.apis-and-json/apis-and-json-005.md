@@ -1,34 +1,34 @@
-# Prototype pollution: khi dữ liệu JSON thay đổi hành vi kế thừa thuộc tính trong JavaScript
+# Prototype pollution: when JSON data alters property inheritance behavior in JavaScript
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, readers will be able to:
 
-1. Giải thích **prototype chain**, property lookup, **own property** và **inherited property** của đối tượng JavaScript.
-2. Nhận diện **prototype pollution** khác với việc một JSON object bình thường chỉ có key trùng tên `__proto__`.
-3. Phân tích hai đường phổ biến: **unsafe assignment/merge** với `__proto__` và **dynamic nested property path** đi qua `constructor.prototype`.
-4. Phân biệt việc đổi prototype của **một object đích** với việc làm bẩn **`Object.prototype`** ảnh hưởng tới nhiều object khác.
-5. Theo dõi trust boundary từ HTTP body/query, JSON/YAML parser, database, queue hoặc cấu hình tenant tới object construction, property lookup và **gadget/sink**.
-6. Viết API an toàn bằng **schema allowlist, DTO có kiểu, `Object.hasOwn`, `Map`, object không prototype** và explicit field assignment.
-7. Hiểu vì sao `JSON.parse` đơn lẻ, `Object.assign`, object spread, deep merge, TypeScript, `Object.freeze` và Node `--disable-proto` có **phạm vi bảo vệ khác nhau**.
-8. Kiểm thử việc dữ liệu lạ không đổi prototype, không chèn thuộc tính kế thừa vào quyết định quyền và không bị tái diễn giải tại các bước downstream.
-9. Phân biệt prototype pollution, **mass assignment**, **NoSQL/operator injection**, **DOM XSS**, **command injection**, cấu hình bị ghi đè và **authorization bypass**.
+1. Explain the **prototype chain**, property lookup, **own properties**, and **inherited properties** of JavaScript objects.
+2. Distinguish **prototype pollution** from an ordinary JSON object merely having a key named `__proto__`.
+3. Analyze two common paths: **unsafe assignment/merge** with `__proto__` and **dynamic nested property paths** traversing `constructor.prototype`.
+4. Distinguish changing the prototype of **one target object** from polluting **`Object.prototype`** affecting many other objects.
+5. Trace the trust boundary from HTTP body/query, JSON/YAML parsers, databases, queues, or tenant configuration to object construction, property lookup, and **gadgets/sinks**.
+6. Write safe APIs using **schema allowlists, typed DTOs, `Object.hasOwn`, `Map`, null-prototype objects**, and explicit field assignment.
+7. Understand why standalone `JSON.parse`, `Object.assign`, object spread, deep merge, TypeScript, `Object.freeze`, and Node `--disable-proto` offer **different scopes of protection**.
+8. Test that unexpected data does not mutate prototypes, does not inject inherited properties into authorization decisions, and is not re-interpreted downstream.
+9. Distinguish prototype pollution, **mass assignment**, **NoSQL/operator injection**, **DOM XSS**, **command injection**, configuration override, and **authorization bypass**.
 
-## 1. Vì sao Prototype pollution nằm trong chương API và JSON?
+## 1. Why is Prototype pollution in the APIs and JSON chapter?
 
-Một backend Node.js hoặc frontend JavaScript thường biến request body, query string hoặc cấu hình JSON thành **đối tượng**. JavaScript không chỉ lưu các cặp key/value; nhiều đối tượng còn có quan hệ **kế thừa thông qua prototype**.
+A Node.js backend or JavaScript frontend commonly turns request bodies, query strings, or JSON configuration into **objects**. JavaScript does not only store key/value pairs; many objects also participate in **inheritance via prototypes**.
 
-Điểm nguy hiểm xuất hiện khi ứng dụng cho client cung cấp **key hoặc đường dẫn property**, rồi dùng chúng để sửa một object có prototype hoặc graph đối tượng dùng chung. Nếu key được diễn giải theo **ngữ nghĩa property của JavaScript**, dữ liệu có thể ảnh hưởng tới **lookup, cấu hình mặc định, nhánh điều kiện hoặc API được gọi**.
+Danger appears when an application lets clients supply **keys or property paths**, then uses them to mutate an object with a prototype or a shared object graph. If keys are interpreted with **JavaScript property semantics**, data can influence **lookups, default configuration, conditional branches, or invoked APIs**.
 
-Đó là cơ chế **prototype pollution**: một actor không được cấp quyền có thể làm thay đổi prototype chain hoặc các property trên prototype mà chương trình khác tin tưởng khi đọc thuộc tính.
+That is the mechanism of **prototype pollution**: an unauthorized actor alters a prototype chain or properties on a prototype that other program code trusts when reading attributes.
 
-Bài này đặt trong module phòng chống injection vì có sự vượt ranh giới **input-as-data → property/graph semantics → hành vi của chương trình**. Tuy nhiên, không phải mọi lần gửi key `__proto__` đều tạo pollution, và không phải mọi pollution đều dẫn đến remote code execution (RCE).
+This lesson sits in the injection prevention module because it crosses the boundary **input-as-data → property/graph semantics → program behavior**. However, not every payload containing `__proto__` produces pollution, and not every pollution leads to remote code execution (RCE).
 
-**Trọng tâm:** dữ liệu bên ngoài chỉ được lựa chọn **giá trị theo schema đã duyệt**, không được điều khiển cấu trúc prototype hoặc quyền quyết định của hệ thống.
+**Key focus:** external data may choose **values within an approved schema**, never control prototype structure or system authorization decisions.
 
-## 2. Prototype chain và cơ chế tra cứu thuộc tính
+## 2. The prototype chain and property lookup mechanism
 
-Xét:
+Consider:
 
 ```javascript
 const base = { color: "blue" };
@@ -42,24 +42,24 @@ console.log(Object.hasOwn(item, "id"));  // true
 console.log(Object.hasOwn(item, "color")); // false
 ```
 
-Khi đọc `item.color`, JavaScript:
+When reading `item.color`, JavaScript:
 
-1. Tìm own property `color` trên `item`.
-2. Nếu không có, đi tới prototype của `item`.
-3. Tiếp tục tìm trên các prototype liên tiếp cho tới khi gặp property hoặc hết chain.
+1. Searches for an own property `color` on `item`.
+2. If absent, walks up to `item`'s prototype.
+3. Continues traversing successive prototypes until the property is found or the chain ends.
 
-Đối tượng thường tạo bằng object literal có prototype là `Object.prototype`:
+Ordinary objects created via object literals have `Object.prototype` as their prototype:
 
 ```javascript
 const value = {};
 console.log(Object.getPrototypeOf(value) === Object.prototype); // true
 ```
 
-Với nhiều đối tượng thường, một property được thêm vào `Object.prototype` có thể xuất hiện như **inherited property** khi truy cập `value.someKey`. Chính vì vậy pollution ở prototype dùng chung có phạm vi rộng.
+For many ordinary objects, a property added to `Object.prototype` can appear as an **inherited property** when accessing `value.someKey`. That is why pollution on a shared prototype has wide impact.
 
-Nhưng **không phải mọi đối tượng đều kế thừa từ `Object.prototype`**: `Object.create(null)` tạo object không có prototype; các built-ins hoặc class instances có chains khác. Ảnh hưởng thực tế phụ thuộc graph và cách code đọc thuộc tính.
+Yet **not every object inherits from `Object.prototype`**: `Object.create(null)` creates an object with no prototype; built-ins and class instances have different chains. Actual impact depends on the object graph and how code reads attributes.
 
-## 3. Own property, inherited property và những phép kiểm tra dễ nhầm
+## 3. Own properties, inherited properties, and misleading checks
 
 ```javascript
 const inherited = { isEnabled: true };
@@ -72,26 +72,26 @@ console.log(Object.hasOwn(config, "isEnabled"));    // false
 console.log(Object.keys(config));                   // ["theme"]
 ```
 
-| Cách kiểm tra | Bao gồm inherited property? | Hệ quả |
+| Check | Includes inherited properties? | Consequence |
 | --- | --- | --- |
-| `obj.key` | Có thể | Có thể đọc giá trị từ prototype khi thiếu own key |
-| `obj["key"]` | Có thể | Giống dot lookup |
-| `"key" in obj` | **Có** | Không phù hợp để chứng minh client thật sự gửi key |
-| `Object.hasOwn(obj, "key")` | **Không** | Kiểm tra trực tiếp own property |
-| `Object.keys(obj)` | **Không**, chỉ own enumerable string keys | Hữu ích khi validate shape |
-| `Object.entries(obj)` | **Không**, chỉ own enumerable string entries | Không tự validate schema hoặc nested structure |
-| `for (const key in obj)` | **Có**, duyệt enumerable inherited keys | Nguy hiểm khi copy/merge không kiểm tra |
-| `obj.hasOwnProperty(key)` | Là method có thể bị shadow, thiếu trên null-prototype object | Ưu tiên `Object.hasOwn` |
+| `obj.key` | Potentially | Can read values from prototype when own key is absent |
+| `obj["key"]` | Potentially | Same as dot lookup |
+| `"key" in obj` | **Yes** | Unsuitable for proving the client actually sent the key |
+| `Object.hasOwn(obj, "key")` | **No** | Checks own property directly |
+| `Object.keys(obj)` | **No**, only own enumerable string keys | Useful when validating shape |
+| `Object.entries(obj)` | **No**, only own enumerable string entries | Does not validate schema or nested structure alone |
+| `for (const key in obj)` | **Yes**, iterates enumerable inherited keys | Dangerous during unchecked copy/merge |
+| `obj.hasOwnProperty(key)` | Method that can be shadowed; absent on null-prototype objects | Prefer `Object.hasOwn` |
 
-**Vấn đề bảo mật:** code có thể viết `if (user.isAdmin)` hoặc `if ("approved" in options)` rồi coi giá trị được đọc là **quyết định có quyền**. Nếu thuộc tính không được set trực tiếp và prototype bị điều khiển, logic có thể hoạt động ngoài ý định.
+**Security issue:** code may check `if (user.isAdmin)` or `if ("approved" in options)` and treat the read value as **an authorization decision**. If the attribute was never explicitly set and the prototype is controlled, logic can run unintended branches.
 
-Cần lấy quyền từ **authenticated principal/authorization service**, dùng own-property semantics khi đọc input, và tuyệt đối không dùng object config có thể bị pollution làm bằng chứng authorization.
+Always derive permissions from the **authenticated principal/authorization service**, use own-property semantics when reading inputs, and never use a pollutable config object as authorization proof.
 
-## 4. Prototype pollution là gì, và không phải gì?
+## 4. What prototype pollution is, and what it is not
 
-Ba tình huống khác nhau:
+Three distinct situations:
 
-**A. Dữ liệu chứa một key nhạy cảm nhưng chưa có hành vi nguy hiểm.**
+**A. Data contains a sensitive key name without dangerous behavior yet.**
 
 ```javascript
 const input = JSON.parse('{"__proto__":{"flag":"demo"}}');
@@ -99,9 +99,9 @@ console.log(Object.hasOwn(input, "__proto__")); // true
 console.log(Object.getPrototypeOf(input) === Object.prototype); // true
 ```
 
-`JSON.parse` ở ví dụ này tạo **own data property** tên `__proto__`. Nó **không tự sửa `Object.prototype`** và không khiến `({}).flag` có giá trị `"demo"`.
+`JSON.parse` here creates an **own data property** named `__proto__`. It **does not modify `Object.prototype`** and does not make `({}).flag` evaluate to `"demo"`.
 
-**B. Ứng dụng gán dữ liệu vào object khác theo cách kích hoạt setter.**
+**B. The application assigns data into another object in a way that triggers the setter.**
 
 ```javascript
 const input = JSON.parse('{"__proto__":{"flag":"demo"}}');
@@ -109,18 +109,18 @@ const target = {};
 Object.assign(target, input);
 
 console.log(Object.hasOwn(target, "flag")); // false
-console.log(target.flag);                   // "demo" qua prototype của target
+console.log(target.flag);                   // "demo" via target's prototype
 console.log(Object.getPrototypeOf(target).flag); // "demo"
 
-// Không có bằng chứng Object.prototype đã bị sửa:
-console.log(({}).flag); // undefined trong môi trường chưa bị pollution
+// Does not prove Object.prototype was altered:
+console.log(({}).flag); // undefined in an unpolluted environment
 ```
 
-Ở đây `Object.assign` đọc own key từ `input` rồi gán vào `target`. Với target có legacy `__proto__` setter kế thừa, assignment có thể thay **prototype của target**. Đây là một loại prototype manipulation, nhưng **chưa phải việc sửa global `Object.prototype`**.
+Here `Object.assign` reads the own key from `input` and assigns it onto `target`. On a target inheriting the legacy `__proto__` setter, assignment can change **the prototype of `target`**. This is prototype manipulation, yet **not modification of global `Object.prototype`**.
 
-**C. Một thuật toán gán property theo đường dẫn không tin cậy có thể tiến tới prototype chung.**
+**C. An algorithm setting properties along an untrusted path reaches a shared prototype.**
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```text
 dynamic path = ["constructor", "prototype", "someFlag"]
@@ -131,38 +131,38 @@ unsafe nested setter:
   current["someFlag"] = value
 ```
 
-Với một ordinary object, lookup `constructor` có thể tìm đến built-in `Object`; `Object.prototype` là object prototype chung. Một thư viện không kiểm soát path có thể sửa prototype chung ở trường hợp tương ứng.
+On an ordinary object, looking up `constructor` resolves to built-in `Object`; `Object.prototype` is the shared prototype object. A library failing to restrict paths can mutate the shared prototype in that scenario.
 
-**Không bao giờ cần chạy thử việc thêm property vào `Object.prototype` trong một process dùng chung để hiểu lỗ hổng**. Các bài test trong tài liệu sẽ dùng **target cô lập** và xác minh rằng nguyên trạng prototype được giữ.
+**You never need to experiment with adding properties to `Object.prototype` in a shared process to understand the bug**. Tests in this material use **isolated targets** and assert that prototype state remains intact.
 
-## 5. Điểm kích hoạt `__proto__` trong JavaScript
+## 5. How `__proto__` triggers in JavaScript
 
-Ở nhiều ordinary objects, `__proto__` được triển khai như một accessor có setter trên `Object.prototype`. Điều này khác một property thông thường:
+On many ordinary objects, `__proto__` is implemented as an accessor with a setter on `Object.prototype`. This behaves differently from a regular property:
 
 ```javascript
 const sample = {};
 const newParent = { exampleFlag: true };
 
-sample.__proto__ = newParent; // Minh họa legacy accessor behavior.
+sample.__proto__ = newParent; // Illustrates legacy accessor behavior.
 
 console.log(Object.getPrototypeOf(sample) === newParent); // true
 console.log(Object.hasOwn(sample, "exampleFlag"));        // false
 ```
 
-**Không sử dụng cú pháp `obj.__proto__ = ...` trong production code.** Nó được minh họa ở đây chỉ để chỉ ra điều gì xảy ra khi một công cụ merge vô tình đi qua property này.
+**Never use `obj.__proto__ = ...` syntax in production code.** It is shown here solely to illustrate what happens when a merge tool inadvertently assigns to that property.
 
-Có hai điểm ngữ nghĩa dễ nhầm:
+Two easily confused semantic points:
 
-- Trong một **JSON string**, tên `"__proto__"` là một key dữ liệu; `JSON.parse` không gọi setter chỉ vì key tồn tại.
-- Trong một **assignment** vào ordinary target, một property name `"__proto__"` có thể gặp accessor/setter và thay prototype của target.
+- Inside a **JSON string**, `"__proto__"` is a data key; `JSON.parse` does not invoke the setter just because the key is present.
+- During an **assignment** onto an ordinary target, property name `"__proto__"` hits the accessor/setter and alters the target's prototype.
 
-Một object literal có cú pháp đặc biệt `{ __proto__: parent }` cũng không đồng nghĩa với một own data property `"__proto__"`; muốn có property dữ liệu tường minh cần dùng API phù hợp như `Object.defineProperty` hoặc data-only parsing.
+An object literal with special syntax `{ __proto__: parent }` is also not equivalent to an own data property `"__proto__"`; creating an explicit data property requires APIs such as `Object.defineProperty` or data-only parsing.
 
-Trong bài toán API, **tránh dựa vào những khác biệt cú pháp tinh vi này**: nhận fields theo schema hẹp và không copy raw arbitrary keys vào config/domain objects.
+In API design, **avoid relying on these subtle syntactic distinctions**: accept fields via narrow schemas and never copy raw arbitrary keys onto config or domain objects.
 
-## 6. `constructor.prototype` và dynamic property paths
+## 6. `constructor.prototype` and dynamic property paths
 
-Không phải đường dẫn nào cũng bắt đầu bằng `__proto__`. Một số nested-path utilities nhận:
+Not all paths start with `__proto__`. Some nested-path utilities accept:
 
 ```json
 {
@@ -171,71 +171,71 @@ Không phải đường dẫn nào cũng bắt đầu bằng `__proto__`. Một 
 }
 ```
 
-Business chỉ muốn sửa tên hiển thị. Nhưng nếu utility chấp nhận **bất kỳ** chuỗi property path và tự duyệt graph, nó có thể bị dẫn tới các properties như `constructor` và `prototype`.
+Business logic only intends to update the display name. Yet if the utility accepts **any** property path string and walks the object graph, it can be steered into properties like `constructor` and `prototype`.
 
-Mẫu pseudo-code không an toàn:
+Unsafe pseudo-code pattern:
 
 ```javascript
-// KHÔNG AN TOÀN: chỉ mô tả cách một path setter sai hoạt động.
-// Không gọi hàm này với input tùy ý.
+// UNSAFE: illustrates only how a flawed path setter works.
+// Never call this with arbitrary input.
 function unsafeSetPath(root, segments, value) {
   let node = root;
   for (const segment of segments.slice(0, -1)) {
     if (node[segment] == null) node[segment] = {};
-    node = node[segment]; // Có thể đi theo inherited property.
+    node = node[segment]; // May follow inherited properties.
   }
   node[segments[segments.length - 1]] = value;
 }
 ```
 
-Các câu hỏi cần xem ở path setter:
+Questions to ask about a path setter:
 
-1. Nó có **đọc inherited properties** để chuyển node không?
-2. Nó có cấm `__proto__`, `prototype` và `constructor` ở vị trí có thể tạo prototype path không?
-3. Nó có phân biệt **own data property** với accessor/getter không?
-4. Nó có cho client truyền arbitrary nested path không, hay chỉ một tập path đã review?
-5. Nó có dùng `Object.create(null)`, `Map` hay cấu trúc có kiểu không?
-6. Nó có thể đi tới object chia sẻ hoặc class prototype không?
+1. Does it **read inherited properties** when traversing nodes?
+2. Does it block `__proto__`, `prototype`, and `constructor` wherever prototype traversal could happen?
+3. Does it distinguish **own data properties** from accessors/getters?
+4. Does it let clients pass arbitrary nested paths rather than a reviewed path set?
+5. Does it use `Object.create(null)`, `Map`, or typed structures?
+6. Can it reach shared objects or class prototypes?
 
-Chặn ba tên đặc biệt là **lớp bảo vệ phụ** cho generic path utilities. **Giải pháp tốt hơn** là để caller chọn một **field ID enum**, rồi code sở hữu đường gán thực tế.
+Blocking the three special names is a **secondary defense** for generic path utilities. **The better solution** is letting callers pick a **field ID enum** while code owns the actual assignment path.
 
-## 7. Luồng tấn công: từ JSON tới security-sensitive gadget
+## 7. Attack flow: from JSON to a security-sensitive gadget
 
 ```mermaid
 flowchart TD
-    A["Client JSON / query / import"] --> B["Parser thành keys/values"]
+    A["Client JSON / query / import"] --> B["Parsed into keys/values"]
     B --> C["Unsafe merge / deep setter / hydrator"]
-    C --> D["Prototype hoặc inherited config thay đổi"]
-    D --> E["Một code path khác đọc property"]
-    E --> F{"Property tác động tới điều gì?"}
+    C --> D["Prototype or inherited config modified"]
+    D --> E["Another code path reads a property"]
+    E --> F{"What does the property affect?"}
     F --> G["Authorization/default config"]
     F --> H["URL/HTML/command/query sink"]
     F --> I["Resource/DoS"]
-    G --> J["Hậu quả phụ thuộc gadget, quyền và môi trường"]
+    G --> J["Impact depends on gadget, privileges, and environment"]
     H --> J
     I --> J
 ```
 
-Các thành phần:
+Components:
 
-- **Source:** input từ HTTP, GraphQL variables, file import, URL query, cookie, queue, database hoặc tenant configuration.
-- **Parser:** có thể chỉ tạo object bình thường; bản thân parser chưa chắc nguy hiểm.
-- **Pollution sink:** merge/assign/nested setter sử dụng keys như một phần **cấu trúc JavaScript**.
-- **Gadget:** code trong ứng dụng hoặc thư viện **đọc một property** rồi thực hiện hành vi nhạy cảm.
-- **Impact:** phụ thuộc việc gadget có reachable không, lớp quyền và bề mặt sink.
+- **Source:** input from HTTP, GraphQL variables, file imports, URL queries, cookies, queues, databases, or tenant configuration.
+- **Parser:** may simply produce ordinary objects; the parser itself is not necessarily dangerous.
+- **Pollution sink:** merge/assign/nested setter treating keys as part of **JavaScript object structure**.
+- **Gadget:** code in the application or library that **reads a property** and then performs sensitive behavior.
+- **Impact:** depends on gadget reachability, privilege level, and sink surface.
 
-**Prototype pollution không tự động bằng RCE, XSS hay auth bypass.** Cần có cả một **property có thể điều khiển** và một code path thực sự dùng property đó theo cách không an toàn.
+**Prototype pollution does not automatically equal RCE, XSS, or auth bypass.** Both a **controllable property** and a code path that consumes that property unsafely must exist.
 
-## 8. Unsafe shallow merge bằng Object.assign
+## 8. Unsafe shallow merge with Object.assign
 
-Ví dụ ứng dụng nhận tùy chọn giao diện:
+Suppose an app accepts UI preferences:
 
 ```javascript
 function unsafeMergePreferences(rawBody) {
-  const parsed = JSON.parse(rawBody); // Data-only ở bước này.
+  const parsed = JSON.parse(rawBody); // Data-only at this step.
   const preferences = { theme: "light" };
 
-  // KHÔNG AN TOÀN nếu keys tùy ý từ client:
+  // UNSAFE with arbitrary client keys:
   Object.assign(preferences, parsed);
   return preferences;
 }
@@ -244,15 +244,15 @@ const prefs = unsafeMergePreferences(
   '{"__proto__":{"featureFlag":true}}'
 );
 
-console.log(prefs.featureFlag);          // true: inherited từ prototype mới
+console.log(prefs.featureFlag);          // true: inherited from new prototype
 console.log(Object.hasOwn(prefs, "featureFlag")); // false
 ```
 
-Kết quả cho thấy **prototype của object `preferences` có thể đổi**, nhưng **không chứng minh `Object.prototype` của toàn process đã bị sửa**. Đừng gắn nhãn “global pollution” cho mọi phép gán `__proto__`.
+This shows that **`preferences`'s prototype can change**, without **proving `Object.prototype` across the whole process was mutated**. Never label every `__proto__` assignment as "global pollution".
 
-Ngay cả thay prototype của **một config object** cũng có thể nghiêm trọng nếu code dùng `preferences.featureFlag` để quyết định feature hoặc quyền. Nếu config truyền sâu vào thư viện khác, ảnh hưởng có thể xảy ra cách xa endpoint nhận request.
+Even altering the prototype of **a single config object** can be serious if code evaluates `preferences.featureFlag` to gate features or permissions. If config flows deep into other libraries, impact can occur far from the ingress endpoint.
 
-### Đường sửa: không copy raw keys
+### Fix: never copy raw keys
 
 ```javascript
 function parsePreferences(rawBody) {
@@ -260,26 +260,26 @@ function parsePreferences(rawBody) {
 
   if (input === null || typeof input !== "object" ||
       Array.isArray(input)) {
-    throw new TypeError("Preferences phải là JSON object");
+    throw new TypeError("Preferences must be a JSON object");
   }
 
   const allowed = new Set(["theme", "notifications"]);
   for (const key of Object.keys(input)) {
     if (!allowed.has(key)) {
-      throw new TypeError("Field ngoài schema");
+      throw new TypeError("Field outside schema");
     }
   }
 
   if (!Object.hasOwn(input, "theme") ||
       input.theme !== "light" && input.theme !== "dark") {
-    throw new TypeError("Theme không hợp lệ");
+    throw new TypeError("Invalid theme");
   }
   if (!Object.hasOwn(input, "notifications") ||
       typeof input.notifications !== "boolean") {
-    throw new TypeError("notifications không hợp lệ");
+    throw new TypeError("Invalid notifications");
   }
 
-  // Mỗi field được gán bởi code, không lặp qua raw object.
+  // Each field is assigned by code without iterating raw keys.
   return {
     theme: input.theme,
     notifications: input.notifications,
@@ -287,11 +287,11 @@ function parsePreferences(rawBody) {
 }
 ```
 
-Đây chỉ là parser nhỏ. Production cần giới hạn byte/depth, xử lý duplicate JSON keys theo policy, authentication và authorization riêng. Nhưng đường code này không cho user tùy ý điều khiển property name của output object.
+This is just a small parser. Production also requires byte/depth limits, policy-compliant duplicate JSON key handling, authentication, and authorization. Yet this code path gives users no control over output object property names.
 
-## 9. Deep merge: recursion tạo thêm bề mặt
+## 9. Deep merge: recursion expands the attack surface
 
-Các hàm deep merge thường dùng để trộn config:
+Deep merge helpers are commonly used to blend configuration:
 
 ```text
 defaults:
@@ -309,23 +309,23 @@ result:
     email: false
 ```
 
-Nếu merge tự động đi qua **mọi nested key** và tạo/gán object tại mỗi cấp, attacker có thể thử các property paths dẫn tới prototype. Lỗi có thể nằm trong:
+If merging recursively walks **every nested key** and creates/assigns objects at each level, attackers can try property paths reaching prototypes. Bugs may reside in:
 
-- Utility merge do nhóm tự viết.
-- Một dependency đã lỗi thời.
-- Query/body parsers tạo nested objects từ `a[b][c]`.
-- Settings editor lưu arbitrary keys.
-- Template/ORM hydrator.
-- Các plugin hoặc import pipelines áp config patch.
-- Function dạng `set(object, path, value)`.
+- Team-written merge utilities.
+- Outdated dependencies.
+- Query/body parsers building nested objects from `a[b][c]`.
+- Settings editors saving arbitrary keys.
+- Template/ORM hydrators.
+- Plugins or import pipelines applying config patches.
+- Functions like `set(object, path, value)`.
 
-Một code review chỉ tìm `Object.assign` sẽ bỏ qua **deep merge**; cần tìm cả `merge`, `defaultsDeep`, `set`, `assignIn`, custom recursive loops và những API tạo object từ path.
+A code review searching solely for `Object.assign` misses **deep merge**; also search for `merge`, `defaultsDeep`, `set`, `assignIn`, custom recursive loops, and path-to-object APIs.
 
-Đặc biệt với config có nhiều tầng, **validate toàn bộ cây** trước khi merge. Validate chỉ root fields nhưng bỏ qua nested properties vẫn có thể mở đường qua `settings.theme.custom` hoặc các options objects.
+Especially with multi-level config, **validate the entire tree** before merging. Validating only root fields while ignoring nested properties can leave paths open through `settings.theme.custom` or options objects.
 
-## 10. “Chặn key nguy hiểm” có đủ không?
+## 10. Is "blocking dangerous keys" enough?
 
-Một guard thường gặp:
+A common guard:
 
 ```javascript
 const FORBIDDEN_STRUCTURAL_KEYS = new Set([
@@ -334,56 +334,56 @@ const FORBIDDEN_STRUCTURAL_KEYS = new Set([
 
 function assertSafeStructuralKey(key) {
   if (FORBIDDEN_STRUCTURAL_KEYS.has(key)) {
-    throw new TypeError("Key không được phép trong object path");
+    throw new TypeError("Disallowed key in object path");
   }
 }
 ```
 
-Guard này có ích trong những generic object-construction utilities, nhưng cần hiểu giới hạn:
+This guard helps inside generic object-construction utilities, with clear limitations:
 
-- **Không phải mọi chuỗi `"constructor"` trong mọi trường đều nguy hiểm.** Một trường free-form text chứa từ đó là dữ liệu hợp lệ; chính **vị trí được dùng làm structural key/path** mới quan trọng.
-- Chặn một key ở **root** không bảo vệ các nested keys.
-- Parser có thể tạo keys bằng encoded paths, Unicode normalization hoặc dot/bracket notation khác.
-- Một utility có thể đọc getters/accessors hoặc kế thừa properties ngoài ý muốn ngay cả khi những key cụ thể bị cấm.
-- Unsafe merge có thể ảnh hưởng config/authorization bởi **các field bình thường** như `isAdmin` hoặc `debug` (đó là mass assignment/logic flaw riêng).
-- Các thư viện và runtime khác nhau có thêm những trường hợp prototype/type semantics khác nhau.
-- Allowlist keys không thay kiểm tra **kiểu và miền giá trị**.
+- **Not every occurrence of `"constructor"` in any field is dangerous.** Free-form text containing that word is valid data; it is **using it as a structural key/path** that matters.
+- Blocking a key at the **root** does not protect nested keys.
+- Parsers may produce keys via encoded paths, Unicode normalization, or alternative dot/bracket notations.
+- Utilities can still read getters/accessors or inherited properties unexpectedly even when those specific keys are banned.
+- Unsafe merges can corrupt config/authorization via **ordinary fields** such as `isAdmin` or `debug` (a separate mass assignment / logic flaw).
+- Different libraries and runtimes introduce additional prototype/type edge cases.
+- Key allowlists do not replace **type and value-domain checks**.
 
-Do đó ưu tiên **positive schema allowlist** và **typed field mapping**; forbidden keys là defense in depth khi phải giữ một generic setter.
+Therefore, prefer **positive schema allowlists** and **typed field mappings**; forbidden-key checks serve as defense in depth when a generic setter must remain.
 
-## 11. Inherited defaults: gadget phổ biến ở ứng dụng
+## 11. Inherited defaults: a common application gadget
 
-Một gadget không nhất thiết là lời gọi shell. Ví dụ đơn giản về default:
+A gadget does not have to invoke a shell. Simple default-checking example:
 
 ```javascript
 const inheritedConfig = { allowExport: true };
 const requestConfig = Object.create(inheritedConfig);
 
 if (requestConfig.allowExport) {
-  // Nhánh được chạy dù requestConfig không có own allowExport.
+  // Branch runs even though requestConfig has no own allowExport.
 }
 
 console.log(Object.hasOwn(requestConfig, "allowExport")); // false
 ```
 
-Nếu ứng dụng viết:
+If an application writes:
 
 ```javascript
-// SAI nếu điều kiện được dùng làm bằng chứng phân quyền:
+// WRONG if used as proof of authorization:
 if (requestOptions.isAdmin) {
   return exportAllTenantRecords();
 }
 ```
 
-thì một inherited property có thể gây ra quyết định sai nếu object hoặc prototype bị nhiễm.
+an inherited property can trigger the wrong decision if the object or prototype was polluted.
 
-**Không sửa vấn đề này bằng cách chỉ thêm `Object.hasOwn(requestOptions, "isAdmin")` rồi tin dữ liệu từ client.** Nếu client có thể gửi own `isAdmin: true`, nó vẫn là giá trị **không có thẩm quyền**.
+**Do not "fix" this merely by adding `Object.hasOwn(requestOptions, "isAdmin")` and trusting client data.** If the client can send an own `isAdmin: true`, it remains an **untrusted, unauthorized value**.
 
-Mô hình đúng:
+Correct model:
 
 ```javascript
 function mayExport(principal, tenantId) {
-  // Ví dụ: authorization service đã xác minh principal và tenant.
+  // Example: authorization service already verified principal and tenant.
   return authz.can(principal, "records.export", tenantId);
 }
 
@@ -392,28 +392,28 @@ if (!mayExport(ctx.principal, ctx.tenant.id)) {
 }
 ```
 
-Prototype pollution có thể làm lộ ra một authorization flaw, nhưng **nguồn của quyền** phải là identity/ACL/trusted policy, không phải một object request/config bất kỳ.
+Prototype pollution can expose an authorization flaw, but **the source of authority** must be identity/ACLs/trusted policy, never an arbitrary request or config object.
 
-## 12. Những hậu quả có thể xảy ra, và điều kiện đi kèm
+## 12. Possible impacts and required conditions
 
-| Nhóm hậu quả | Gadget/đường đọc property cần có | Không nên kết luận vội |
+| Impact group | Gadget / property-read path needed | Do not jump to conclusions |
 | --- | --- | --- |
-| **Authorization bypass** | Code dùng property kế thừa làm cờ quyền | Không phải mọi pollution đều bypass auth |
-| **Configuration override** | Library đọc default options từ object bị pollution | Phụ thuộc object flow và phiên bản |
-| **DOM XSS** | Frontend gadget đưa value vào HTML/script sink | Prototype pollution không tự là XSS |
-| **Server-side injection** | Property bị nhiễm ảnh hưởng shell/SQL/template construction | Cần có sink và đường dataflow thực |
-| **SSRF / URL misuse** | Gadget dùng inherited URL/host/proxy option | Phải có server-side request và quyền mạng |
-| **Denial of service** | Property thay đổi chế độ xử lý, tạo recursion/cost lớn | Phụ thuộc runtime và resource limits |
-| **Data leak** | Output serializer/cache đọc thuộc tính không đúng scope | Cần có đường truy xuất/response thực |
-| **Unexpected business behavior** | Flags, formatting, feature options bị ảnh hưởng | Cần kiểm chứng trong ứng dụng |
+| **Authorization bypass** | Code uses inherited property as permission flag | Not all pollution bypasses auth |
+| **Configuration override** | Library reads default options from polluted object | Depends on object flow and version |
+| **DOM XSS** | Frontend gadget feeds value into HTML/script sink | Prototype pollution is not automatically XSS |
+| **Server-side injection** | Polluted property influences shell/SQL/template construction | Requires reachable sink and real dataflow |
+| **SSRF / URL misuse** | Gadget reads inherited URL/host/proxy option | Requires server-side request and network access |
+| **Denial of service** | Property alters processing mode, causing heavy recursion/cost | Depends on runtime and resource limits |
+| **Data leak** | Output serializer/cache reads out-of-scope attribute | Requires actual retrieval/response path |
+| **Unexpected business behavior** | Flags, formatting, feature options altered | Must be verified inside the application |
 
-Không có một payload chung làm được tất cả. Một thư viện có gadget ở phiên bản A có thể không có ở phiên bản B. **Đánh giá thực tế dựa trên sink reachability, runtime, thư viện và quyền process**.
+No universal payload works everywhere. A library with a gadget in version A may lack it in version B. **Actual risk depends on sink reachability, runtime, library versions, and process privileges**.
 
-Nếu một báo cáo chỉ ghi “có `__proto__` nên RCE”, cần yêu cầu chứng cứ về **pollution sink, property bị nhiễm, gadget được gọi và tác động**.
+If a report claims only "`__proto__` present so RCE", require evidence of the **pollution sink, polluted property, invoked gadget, and concrete impact**.
 
-## 13. Object spread khác Object.assign ở điểm quan trọng nào?
+## 13. How does object spread differ from Object.assign in a crucial detail?
 
-Xét:
+Consider:
 
 ```javascript
 const untrusted = JSON.parse('{"__proto__":{"flag":"x"}}');
@@ -426,24 +426,24 @@ console.log(Object.getPrototypeOf(viaSpread) === Object.prototype); // true
 console.log(Object.hasOwn(viaSpread, "__proto__")); // true
 ```
 
-Khi copy own enumerable properties:
+When copying own enumerable properties:
 
-- `Object.assign(target, source)` dùng phép **Set** trên target; điều này có thể gọi inherited setter `__proto__`.
-- Object spread `{...source}` tạo **own data properties** trên object mới, không thực hiện `Set` theo cùng cách đối với `__proto__` trên target.
-- Tuy vậy, `viaSpread` vẫn **mang một own key `__proto__`**. Nếu tiếp tục đưa nó vào một unsafe merge/path setter ở tầng sau, rủi ro có thể quay lại.
-- Cả hai cách đều có thể **đọc getter** từ source object nếu source không phải JSON plain data.
-- Cả hai không thay **schema validation** hoặc authorization.
+- `Object.assign(target, source)` uses **Set** on target, which can invoke the inherited `__proto__` setter.
+- Object spread `{...source}` defines **own data properties** on the new object without performing `Set` in the same way for `__proto__` on target.
+- Nonetheless, `viaSpread` still **carries an own `"__proto__"` key**. Passing it onward into an unsafe merge or path setter later reintroduces the risk.
+- Both approaches can **invoke getters** on the source object if source is not plain JSON data.
+- Neither replaces **schema validation** or authorization.
 
-Vì thế, nói “object spread an toàn hơn đối với setter `__proto__` ở bước copy này” là chính xác hơn khẳng định “spread làm dữ liệu tùy ý trở nên an toàn vĩnh viễn”.
+Hence, saying "object spread is safer against the `__proto__` setter during this copy step" is far more accurate than claiming "spread permanently sanitizes arbitrary data."
 
-Tương tự, `structuredClone` hoặc `JSON.stringify` không phải một **security sanitizer tổng quát**: dữ liệu/keys vẫn có thể được tiêu thụ bởi một sink nguy hiểm ở bước kế tiếp.
+Similarly, `structuredClone` or `JSON.stringify` is not a **general security sanitizer**: data and keys can still be consumed by a dangerous sink afterward.
 
-## 14. for...in và inherited enumeration
+## 14. `for...in` and inherited enumeration
 
-`for...in` duyệt enumerable string properties, gồm cả inherited enumerable properties. Mẫu code này không nên dùng để copy dữ liệu từ object chưa được kiểm soát:
+`for...in` iterates over enumerable string properties, including inherited enumerable properties. This pattern must not be used to copy data from uncontrolled objects:
 
 ```javascript
-// KHÔNG AN TOÀN nếu source có inherited enumerable properties.
+// UNSAFE if source has inherited enumerable properties.
 function copyAll(source, target) {
   for (const key in source) {
     target[key] = source[key];
@@ -452,28 +452,28 @@ function copyAll(source, target) {
 }
 ```
 
-Hai điểm rủi ro:
+Two risks:
 
-1. **Đọc source:** vòng lặp có thể thấy inherited keys, không chỉ keys client gửi.
-2. **Ghi target:** nếu key đụng accessor trên target, phép gán có thể gây tác dụng ngoài ý muốn.
+1. **Reading source:** the loop observes inherited keys, not only keys the client sent.
+2. **Writing target:** if a key hits an accessor on target, assignment causes unintended side effects.
 
-Sửa một phần:
+Partial fix:
 
 ```javascript
 for (const key of Object.keys(input)) {
-  // Vẫn cần schema allowlist và validation value.
+  // Still requires schema allowlist and value validation.
   if (!ALLOWED_KEYS.has(key)) continue;
   destination[key] = validateField(key, input[key]);
 }
 ```
 
-**Đừng bỏ qua việc `destination[key] = ...` vẫn là dynamic assignment**. Với allowlist hẹp và target mới có cấu trúc rõ, rủi ro giảm đáng kể; với một “generic merge” cho phép mọi key thì không.
+**Do not overlook that `destination[key] = ...` is still dynamic assignment.** With a narrow allowlist and a clean structured target, risk drops sharply; with a "generic merge" allowing any key, it does not.
 
-Đối với các cấu hình nhỏ, **gán từng field tường minh** thường dễ review hơn một vòng lặp động.
+For small configs, **assigning each field explicitly** is far easier to review than a dynamic loop.
 
-## 15. JSON.parse và query parsers: lỗi thường xuất hiện ở bước kế tiếp
+## 15. JSON.parse and query parsers: bugs typically emerge at the next step
 
-Một HTTP body có thể là JSON:
+An HTTP body may be JSON:
 
 ```http
 POST /api/preferences
@@ -482,29 +482,29 @@ Content-Type: application/json
 {"theme":"dark","notifications":true}
 ```
 
-`JSON.parse` không tự thực thi code hoặc sửa `Object.prototype` chỉ vì một key `__proto__` có trong JSON. Rủi ro có thể phát sinh ở bước sau:
+`JSON.parse` does not execute code or alter `Object.prototype` merely because `"__proto__"` appears in JSON. Risk emerges downstream:
 
 ```text
 HTTP raw body
   -> JSON.parse                  // data-only object
-  -> deepMerge(defaults, body)   // nguy cơ
-  -> useConfig(...)              // gadget có thể đọc inherited property
+  -> deepMerge(defaults, body)   // risk point
+  -> useConfig(...)              // gadget may read inherited property
 ```
 
-Nguồn khác là **URL-encoded query/body** dùng bracket/dot notation để biểu diễn nested keys:
+Another source is **URL-encoded queries/bodies** using bracket/dot notation to represent nested keys:
 
 ```text
 preferences[theme]=dark
 preferences[notifications]=true
 ```
 
-Một số parser có thể tạo nested objects. Rủi ro cụ thể phụ thuộc **parser, version, defaults, flags và downstream use**. Không khẳng định mọi query parser đều dễ bị pollution; cần kiểm chứng đường xử lý thật và phiên bản đang dùng.
+Some parsers construct nested objects. Exact risk depends on **parser, version, defaults, flags, and downstream usage**. Never assert that every query parser is automatically vulnerable; verify the real execution path and deployed version.
 
-Nên coi dữ liệu từ `req.body`, `req.query` và mọi parser là **untrusted plain data**. Sau parser vẫn cần schema và field mapping, không chỉ “đã parse đúng JSON là an toàn”.
+Treat data from `req.body`, `req.query`, and every parser as **untrusted plain data**. After parsing, you still need schema validation and field mapping—never assume "parsed valid JSON = safe".
 
-## 16. Schema allowlist: cách phòng vệ chủ đạo cho API JSON
+## 16. Schema allowlist: the primary defense for JSON APIs
 
-Một contract rõ ràng:
+A clear contract:
 
 ```json
 {
@@ -514,23 +514,23 @@ Một contract rõ ràng:
 }
 ```
 
-Server định nghĩa chính xác:
+The server defines precisely:
 
-| Field | Kiểu | Giá trị cho phép | Quyền |
+| Field | Type | Allowed values | Permission |
 | --- | --- | --- | --- |
-| `theme` | String | `light` hoặc `dark` | User sửa own profile |
-| `notifications` | Boolean | `true`/`false` | User sửa own profile |
-| `timezone` | String | Tập timezone hệ thống hỗ trợ | User sửa own profile |
+| `theme` | String | `light` or `dark` | User edits own profile |
+| `notifications` | Boolean | `true`/`false` | User edits own profile |
+| `timezone` | String | Supported system timezones | User edits own profile |
 
-Không nhận:
+Reject:
 
-- Arbitrary keys ngoài schema.
+- Arbitrary keys outside the schema.
 - Arbitrary nested property paths.
-- Object mang metadata kiểu `class` hoặc `constructor` để runtime instantiate.
-- Config flags có quyền cao như `isAdmin`/`skipAuth`/`debugMode` từ client.
-- Các field hoặc nested objects không dùng đến chỉ để “dễ mở rộng”.
+- Objects carrying `class` or `constructor` metadata for runtime instantiation.
+- Privileged config flags like `isAdmin`/`skipAuth`/`debugMode` from clients.
+- Unused fields or nested objects kept solely "for future extensibility".
 
-Ví dụ code explicit mapping:
+Explicit mapping code example:
 
 ```javascript
 function mapPreferences(input) {
@@ -539,26 +539,26 @@ function mapPreferences(input) {
   ]);
   if (input === null || typeof input !== "object" ||
       Array.isArray(input)) {
-    throw new TypeError("Preferences phải là JSON object");
+    throw new TypeError("Preferences must be a JSON object");
   }
 
   for (const key of Object.keys(input)) {
     if (!allowedKeys.has(key)) {
-      throw new TypeError("Field không được phép");
+      throw new TypeError("Disallowed field");
     }
   }
   if (!Object.hasOwn(input, "theme") ||
       !["light", "dark"].includes(input.theme)) {
-    throw new TypeError("Theme ngoài policy");
+    throw new TypeError("Theme outside policy");
   }
   if (!Object.hasOwn(input, "notifications") ||
       typeof input.notifications !== "boolean") {
-    throw new TypeError("notifications sai kiểu");
+    throw new TypeError("Invalid notifications type");
   }
   if (!Object.hasOwn(input, "timezone") ||
       typeof input.timezone !== "string" ||
       input.timezone.length > 64) {
-    throw new TypeError("timezone sai kiểu/độ dài");
+    throw new TypeError("Invalid timezone type/length");
   }
 
   return {
@@ -569,11 +569,11 @@ function mapPreferences(input) {
 }
 ```
 
-Code này không chứa raw merge hay nested setter; nó lấy chính xác những giá trị được phép. Hãy bổ sung **timezone registry validation**, body size limit, duplicate keys policy và quyền profile ở service layer.
+This code contains no raw merge or nested setter; it extracts solely allowed values. Add **timezone registry validation**, body size limits, duplicate-key policy, and profile authorization at the service layer.
 
-## 17. Dùng Ajv/JSON Schema và hiểu đúng phạm vi
+## 17. Using Ajv/JSON Schema and understanding its scope
 
-Một schema JSON có thể định nghĩa shape:
+A JSON schema can define shape:
 
 ```json
 {
@@ -592,7 +592,7 @@ Một schema JSON có thể định nghĩa shape:
 }
 ```
 
-Trong Node.js, có thể dùng một thư viện JSON Schema validator như **Ajv**:
+In Node.js, you can use a JSON Schema validator like **Ajv**:
 
 ```javascript
 import Ajv from "ajv";
@@ -618,9 +618,9 @@ const validate = ajv.compile(schema);
 
 function parsePreferencesObject(input) {
   if (!validate(input)) {
-    throw new TypeError("Payload sai schema");
+    throw new TypeError("Payload failed schema");
   }
-  // Không đưa raw input thẳng vào một config object dùng chung.
+  // Never pass raw input straight into a shared config object.
   return {
     theme: input.theme,
     notifications: input.notifications,
@@ -628,20 +628,20 @@ function parsePreferencesObject(input) {
 }
 ```
 
-Các flags minh họa là lựa chọn chính sách: với API cần strict input, đừng âm thầm **coerce** hoặc **remove** fields ngoài schema nếu điều đó che dấu request bị sai. Tính năng và defaults thực tế phụ thuộc **phiên bản thư viện**.
+The illustrated flags reflect policy choices: for strict APIs, do not silently **coerce** or **remove** out-of-schema fields if doing so hides malformed requests. Actual features and defaults depend on the **library version**.
 
-**Lưu ý an toàn:**
+**Safety reminders:**
 
-1. Schema phải ràng buộc **nested objects/arrays**, không chỉ root.
-2. Nếu lấy `schema` từ client, đó là một ngôn ngữ khác cần quyền và review; đừng cho user chỉnh validator policy.
-3. Validation không thay byte limit, parser depth, content type hoặc runtime quotas.
-4. Validation không chứng minh user có quyền sửa profile đó.
-5. Sau validation, code khác vẫn có thể làm unsafe merge nếu tiếp tục chuyển raw payload qua generic utility; dùng **typed DTO/map explicit**.
-6. Với custom keywords/validators hoặc object khác JSON data, cần xem có getters, mutating validation hoặc side effects không.
+1. Schemas must constrain **nested objects/arrays**, not only the root.
+2. Accepting `schema` from clients introduces another language needing authorization and review; never let users edit validator policy.
+3. Validation does not replace byte limits, parser depth, content type, or runtime quotas.
+4. Validation does not prove the user is authorized to edit that profile.
+5. After validation, downstream code can still perform unsafe merges if it passes the raw payload to a generic utility; use **explicit typed DTOs/maps**.
+6. For custom keywords/validators or non-JSON objects, check for getters, mutating validation, or side effects.
 
-## 18. TypeScript không thay runtime validation
+## 18. TypeScript does not replace runtime validation
 
-TypeScript cho phép mô tả cấu trúc:
+TypeScript lets you describe structure:
 
 ```typescript
 type PreferencesInput = {
@@ -654,21 +654,21 @@ function updatePreferences(p: PreferencesInput) {
 }
 ```
 
-Nhưng dữ liệu từ HTTP vẫn là **bytes/JSON runtime**. TypeScript types chủ yếu được kiểm tra khi biên dịch và không tự loại `__proto__` hoặc unknown keys khi parser tạo object.
+Yet data from HTTP remains **runtime bytes/JSON**. TypeScript types are checked primarily at compile time and do not strip `__proto__` or unknown keys when parsers instantiate objects.
 
-Sai:
+Wrong:
 
 ```typescript
-// KHÔNG AN TOÀN: casting bỏ qua runtime shape.
+// UNSAFE: casting bypasses runtime shape checks.
 const prefs = req.body as PreferencesInput;
 Object.assign(account.settings, prefs);
 ```
 
-Tốt hơn:
+Better:
 
 ```typescript
 function requirePreferences(input: unknown): PreferencesInput {
-  // Runtime schema validation được triển khai riêng.
+  // Runtime schema validation is implemented separately.
   const parsed = parsePreferencesObject(input);
   return {
     theme: parsed.theme,
@@ -677,11 +677,11 @@ function requirePreferences(input: unknown): PreferencesInput {
 }
 ```
 
-TypeScript giúp developer dùng API đúng **sau khi đã xác minh runtime input**. Nó không thể bảo vệ một process Node.js khỏi một deep-merge library gọi dynamic property setter trên dữ liệu ngoài schema.
+TypeScript helps developers use APIs correctly **after runtime input has been verified**. It cannot protect a Node.js process from a deep-merge library running dynamic property setters on out-of-schema data.
 
-## 19. Null-prototype objects và Map cho dynamic key/value data
+## 19. Null-prototype objects and Map for dynamic key/value data
 
-Nếu nghiệp vụ thực sự cần lưu arbitrary keys — ví dụ dictionary, tag map, cache các field tùy chọn — đừng tự động dùng ordinary object rồi merge mọi key.
+If business requirements genuinely need arbitrary keys—such as dictionaries, tag maps, or caches of optional fields—do not default to ordinary objects and blindly merge keys.
 
 **Map**:
 
@@ -690,22 +690,22 @@ const metadata = new Map();
 
 function putMetadata(key, value) {
   if (typeof key !== "string" || key.length > 64) {
-    throw new TypeError("Metadata key sai kiểu/độ dài");
+    throw new TypeError("Invalid metadata key type/length");
   }
   if (typeof value !== "string" || value.length > 256) {
-    throw new TypeError("Metadata value sai kiểu/độ dài");
+    throw new TypeError("Invalid metadata value type/length");
   }
 
   metadata.set(key, value);
 }
 
-putMetadata("__proto__", "được xem là key dữ liệu");
-console.log(metadata.get("__proto__")); // String, không đổi prototype.
+putMetadata("__proto__", "treated as a data key");
+console.log(metadata.get("__proto__")); // String, prototype unchanged.
 ```
 
-`Map` tách **keys** khỏi property lookup theo prototype. Tuy vậy, nó không tự giới hạn số phần tử, không tự kiểm tra quyền và không tự làm dữ liệu an toàn nếu sau đó chuyển lại thành ordinary object rồi deep merge.
+`Map` separates **keys** from prototype-based property lookup. Still, it does not bound entry count, check permissions, or keep data safe if later converted back into an ordinary object and deep-merged.
 
-**Object không prototype:**
+**Null-prototype object:**
 
 ```javascript
 const dictionary = Object.create(null);
@@ -717,18 +717,18 @@ console.log(Object.getPrototypeOf(dictionary)); // null
 console.log(Object.hasOwn(dictionary, "__proto__")); // true
 ```
 
-Vì không có prototype, dictionary không kế thừa legacy `__proto__` setter. Nhưng:
+Because it has no prototype, `dictionary` does not inherit the legacy `__proto__` setter. However:
 
-- Không có các methods kế thừa như `toString`, `hasOwnProperty`; code phải sử dụng API đúng.
-- Chuyển dictionary trở lại ordinary object có thể mở lại rủi ro tại chặng copy.
-- Dù dictionary an toàn về prototype, key `"isAdmin"` vẫn không được phép trở thành cờ phân quyền.
-- Vẫn cần size/length quotas, schema/key rules và ownership.
+- Inherited methods like `toString` and `hasOwnProperty` are absent; code must use appropriate APIs.
+- Converting the dictionary back into an ordinary object can reopen risks at the copy step.
+- Even if a dictionary is prototype-safe, key `"isAdmin"` must never become an authorization flag.
+- Size/length quotas, schema/key rules, and ownership checks are still needed.
 
-**Chọn `Map` cho tập keys động**, object không prototype cho dictionary có format phù hợp, và **typed DTO** nếu keys thực tế đã biết từ trước.
+**Choose `Map` for dynamic key sets**, null-prototype objects for dictionaries in compatible formats, and **typed DTOs** whenever keys are known ahead of time.
 
-## 20. Thiết kế path setter an toàn: field ID thay arbitrary path
+## 20. Designing safe path setters: field IDs instead of arbitrary paths
 
-Một API sửa settings có thể muốn cho client cập nhật riêng một field:
+A settings API may let clients update a single field:
 
 ```json
 {
@@ -737,76 +737,76 @@ Một API sửa settings có thể muốn cho client cập nhật riêng một f
 }
 ```
 
-Không cần client gửi `path: "settings.theme"` rồi tách dấu chấm và duyệt graph.
+Clients do not need to send `path: "settings.theme"` and have the server split dots and walk the graph.
 
-Cách làm an toàn:
+Safe approach:
 
 ```javascript
 function applyPreferenceChange(current, field, value) {
-  // current là DTO từ domain layer, không phải raw shared config.
+  // current is a domain-layer DTO, not raw shared config.
   if (field === "theme") {
     if (value !== "light" && value !== "dark") {
-      throw new TypeError("Theme không hợp lệ");
+      throw new TypeError("Invalid theme");
     }
     return { ...current, theme: value };
   }
 
   if (field === "notifications") {
     if (typeof value !== "boolean") {
-      throw new TypeError("notifications phải là boolean");
+      throw new TypeError("notifications must be a boolean");
     }
     return { ...current, notifications: value };
   }
 
-  throw new TypeError("Field không được hỗ trợ");
+  throw new TypeError("Unsupported field");
 }
 ```
 
-Ở đây `field` được dùng như **enum** trong control flow, không trở thành một path có khả năng đi tới runtime prototype. Các giá trị output được gán vào keys cố định do code sở hữu.
+Here `field` acts as an **enum** in control flow rather than a path capable of reaching runtime prototypes. Output values are written to fixed keys owned by code.
 
-Nếu có nhu cầu thiết kế patch API lớn, cân nhắc:
+For larger patch APIs, consider:
 
-- JSON Patch với **allowlisted JSON Pointer paths**, validation schema và authorization cho từng path.
-- Explicit patch operations dưới dạng enum/action DTO.
-- Không chấp nhận `constructor.prototype` hoặc `__proto__` làm **cấu trúc patch**.
-- Chỉ patch những DTO con có owner/tenant/scope rõ.
-- Không chạy generic path setter trên object có class methods, prototypes, credentials hoặc config được chia sẻ.
-- Test parser decoding của JSON Pointer escapes (`~0`, `~1`), dot/bracket notation và mọi representation trước khi quyết định path hợp lệ.
-- Không dùng `remove`/`replace` trên property ngoài scope dù syntax đúng.
+- JSON Patch with **allowlisted JSON Pointer paths**, value schema validation, and per-path authorization.
+- Explicit patch operations modeled as enum/action DTOs.
+- Rejecting `constructor.prototype` or `__proto__` as **patch structure**.
+- Patching only scoped DTOs with clear owner/tenant boundaries.
+- Never running generic path setters against objects holding class methods, prototypes, credentials, or shared config.
+- Testing parser decoding of JSON Pointer escapes (`~0`, `~1`), dot/bracket notation, and alternate representations before approving paths.
+- Never permitting `remove`/`replace` on out-of-scope properties even when syntactically valid.
 
-**Patch path validation là authorization boundary**, không chỉ kỹ thuật chặn ba chuỗi đặc biệt.
+**Patch path validation is an authorization boundary**, not just banning three special strings.
 
-## 21. Đọc config: own-property semantics, default rõ ràng
+## 21. Reading config: own-property semantics and explicit defaults
 
-Mẫu code rủi ro:
+Risky pattern:
 
 ```javascript
 const enabled = requestOptions.enableExports || defaultConfig.enableExports;
 ```
 
-Nếu `requestOptions.enableExports` là inherited property bị nhiễm, nhánh có thể chạy ngoài ý định. Còn `||` có lỗi nghiệp vụ khi user truyền giá trị falsy hợp lệ như `false`.
+If `requestOptions.enableExports` is a polluted inherited property, the branch runs unexpectedly. Also, `||` has a business bug when users intentionally pass valid falsy values like `false`.
 
-Mẫu phù hợp khi đây thực sự là **tùy chọn bình thường, không phải quyền**:
+Better pattern when this is genuinely a **normal preference, not an authorization check**:
 
 ```javascript
 function readExportPreference(input) {
   if (input === null || typeof input !== "object" ||
       Array.isArray(input)) {
-    throw new TypeError("Options sai kiểu");
+    throw new TypeError("Invalid options type");
   }
 
   if (!Object.hasOwn(input, "enableExports")) {
-    return false; // Default do server xác định.
+    return false; // Server-determined default.
   }
 
   if (typeof input.enableExports !== "boolean") {
-    throw new TypeError("enableExports phải là boolean");
+    throw new TypeError("enableExports must be a boolean");
   }
   return input.enableExports;
 }
 ```
 
-Với quyền thực sự, không đọc `requestOptions.enableExports` như quyết định authorization, kể cả nó là own property. Cần kết hợp:
+For actual permissions, never read `requestOptions.enableExports` as an authorization decision, even as an own property. Combine:
 
 ```javascript
 const userPrefersExport = readExportPreference(req.body);
@@ -815,54 +815,54 @@ const userMayExport = await authz.can(
 );
 
 if (userPrefersExport && userMayExport) {
-  // Còn phải authorize object/data scope cụ thể.
+  // Still need to authorize specific object/data scope.
 }
 ```
 
-**Phân biệt preference và permission** giúp tránh cả prototype pollution lẫn mass assignment.
+**Separating preferences from permissions** prevents both prototype pollution and mass assignment.
 
-## 22. Authorization bypass và mass assignment: liên quan nhưng không giống nhau
+## 22. Authorization bypass and mass assignment: related, not identical
 
-**Mass assignment** xảy ra khi ứng dụng ánh xạ quá nhiều field từ user vào domain model:
+**Mass assignment** happens when an application maps too many user-supplied fields onto a domain model:
 
 ```javascript
-// KHÔNG AN TOÀN: user có thể gửi isAdmin nếu model có field đó.
+// UNSAFE: user can send isAdmin if the model has that field.
 Object.assign(account, req.body);
 ```
 
-Một request có own field `isAdmin: true` có thể gây authorization bug **mà không cần đổi prototype**. Prototype pollution lại có thể khiến `account.isAdmin` được đọc từ inherited property, hoặc thay object config mà app dùng cho quyền.
+A request carrying own field `isAdmin: true` causes an authorization bug **without modifying any prototype**. Prototype pollution, by contrast, can make `account.isAdmin` resolve from an inherited property or alter a config object the app consults for permissions.
 
-Vì vậy:
+Therefore:
 
-- **Chặn `__proto__`** không ngăn user gửi own `isAdmin` qua mass assignment.
-- **Own-property validation** không chứng minh field có thẩm quyền được phép cập nhật.
-- **JSON Schema** phải chỉ cho những fields nghiệp vụ user được quyền sửa, không mirror toàn bộ database entity.
-- **Authorization service** phải lấy principal/roles/scopes từ trusted session/identity source.
-- **Object authorization** phải được kiểm tra theo record/tenant được cập nhật hoặc đọc.
+- **Blocking `__proto__`** does not prevent users from sending own `isAdmin` via mass assignment.
+- **Own-property validation** does not prove a field is authorized for editing.
+- **JSON Schemas** must permit only user-editable business fields, not mirror the whole database entity.
+- **Authorization services** must source principals/roles/scopes from trusted session/identity stores.
+- **Object authorization** must be verified against the specific record/tenant being read or updated.
 
-Một flow chuẩn:
+Standard flow:
 
 ```text
 HTTP request
   -> authenticate principal
-  -> parse DTO với allowlisted user-editable fields
+  -> parse DTO with allowlisted user-editable fields
   -> authorize account/tenant
-  -> domain method chỉ sửa các fields được phép
-  -> database update có scoped predicate
+  -> domain method updates only permitted fields
+  -> scoped database update predicate
 ```
 
-Không có bước nào cấp quyền dựa trên một string `isAdmin` trong raw body hoặc inherited property của object do client có thể ảnh hưởng.
+No step grants privileges based on an `isAdmin` field in the raw body or an inherited property on a client-influenced object.
 
-## 23. Prototype pollution và DOM XSS ở frontend
+## 23. Prototype pollution and DOM XSS on the frontend
 
-Prototype pollution cũng có thể xảy ra trong JavaScript chạy trên browser, chẳng hạn khi ứng dụng merge query parameters, URL hash hoặc storage JSON vào options rồi chuyển options tới một UI helper.
+Prototype pollution can also arise in browser JavaScript—for instance, when an app merges query parameters, URL hashes, or storage JSON into options passed to a UI helper.
 
-Mối nguy là một **DOM gadget**: code đọc một property không có own value, sau đó dùng nó làm HTML/script/URL content.
+The danger is a **DOM gadget**: code reads a property lacking an own value and feeds it into an HTML/script/URL sink.
 
-Ví dụ một thiết kế UI sai:
+Flawed UI design example:
 
 ```javascript
-// KHÔNG AN TOÀN nếu trustedConfig không được kiểm soát.
+// UNSAFE if trustedConfig is not controlled.
 function renderBanner(element, trustedConfig) {
   if (trustedConfig.renderAsHtml) {
     element.innerHTML = trustedConfig.message;
@@ -872,48 +872,48 @@ function renderBanner(element, trustedConfig) {
 }
 ```
 
-Nếu `trustedConfig` có thể bị pollution ở những property được đọc và `renderAsHtml` bị bật ngoài ý định, dữ liệu được truyền tới `innerHTML` có thể trở thành **DOM XSS sink**.
+If `trustedConfig` can be polluted on those read properties and `renderAsHtml` flips on unexpectedly, data sent to `innerHTML` becomes a **DOM XSS sink**.
 
-Phòng vệ:
+Defenses:
 
-1. Không nhận arbitrary options từ URL/query/storage rồi merge vào UI framework config.
-2. Dùng `textContent` hoặc các DOM text APIs khi hiển thị text.
-3. Chỉ cho phép HTML có chủ đích qua sanitizer phù hợp và trusted rendering path.
-4. Dùng static options/typed DTO; không dùng inherited values để chọn rendering mode.
-5. Review sink như `innerHTML`, `outerHTML`, `insertAdjacentHTML`, dynamic script/template APIs và URL navigation.
-6. CSP/Trusted Types (nếu hỗ trợ) là defense in depth; **không** chữa pollution ở object construction.
+1. Never accept arbitrary options from URLs/queries/storage and merge them into UI framework configs.
+2. Use `textContent` or safe DOM text APIs when displaying text.
+3. Allow intentional HTML only through vetted sanitizers and trusted rendering paths.
+4. Use static options/typed DTOs; never rely on inherited values to choose rendering modes.
+5. Audit sinks such as `innerHTML`, `outerHTML`, `insertAdjacentHTML`, dynamic script/template APIs, and URL navigation.
+6. CSP/Trusted Types (where supported) provide defense in depth; they **do not** fix pollution in object construction.
 
-**Một prototype pollution chưa chắc gây XSS.** Phải có gadget đi từ polluted property tới DOM sink có khả năng diễn giải HTML/script.
+**Prototype pollution does not automatically produce XSS.** A gadget must connect a polluted property to a DOM sink capable of interpreting HTML/script.
 
-## 24. Ảnh hưởng ở Node.js: cấu hình thư viện và side-effect sinks
+## 24. Impact in Node.js: library configuration and side-effect sinks
 
-Trên backend, một object config có thể điều khiển HTTP client, template engine, path selection hoặc process execution. Nếu một helper đọc các inherited options không được dự kiến, việc thay prototype/config có thể gây:
+On the backend, a config object may control HTTP clients, template engines, path selection, or process execution. If a helper reads unexpected inherited options, altering prototypes or config can:
 
-- Chọn URL/host hoặc proxy option ngoài policy.
-- Thay xử lý template/HTML encoding.
-- Thay tham số cho command/script execution.
-- Kích hoạt debug/export/serialization behavior.
-- Thay kích thước batch, timeouts hoặc retry policy.
-- Làm sai phạm vi database query.
-- Gây DoS do recursion/cost bất thường.
+- Pick off-policy URLs/hosts or proxy options.
+- Alter template/HTML encoding behavior.
+- Alter arguments for command/script execution.
+- Enable debug/export/serialization modes.
+- Alter batch sizes, timeouts, or retry policies.
+- Corrupt database query scoping.
+- Trigger DoS via abnormal recursion or cost.
 
-Tuy nhiên **không phải mỗi option bị thay đều gây SSRF/RCE**. Ví dụ, để có SSRF thì service phải thực hiện **server-side request** đến đích mà attacker chi phối, không chỉ có một string URL xuất hiện trong JSON.
+Still, **not every altered option yields SSRF/RCE**. For SSRF, the service must actually issue a **server-side request** to an attacker-influenced destination, not merely hold a URL string in JSON.
 
-Phòng vệ chính:
+Primary defenses:
 
-- API config objects được dựng từ **explicit trusted fields**, không lấy raw req.body.
-- HTTP URL destinations dùng origin/host allowlist và SSRF network egress controls.
-- OS command sử dụng argv/allowlist, không ghép shell string.
-- SQL/NoSQL queries dùng parameterization/typed operators, không ghép raw snippets.
-- HTML output dùng contextual encoding/DOM APIs.
-- Process secrets và permissions theo least privilege.
-- Mọi logic authentication/authorization không dựa vào config nhận từ client.
+- Build API config objects from **explicit trusted fields**, never raw `req.body`.
+- Enforce origin/host allowlists and SSRF network egress controls on HTTP URL destinations.
+- Invoke OS commands with `argv`/allowlists, never shell string concatenation.
+- Build SQL/NoSQL queries with parameterization/typed operators, never raw snippet concatenation.
+- Apply contextual encoding/DOM APIs for HTML output.
+- Enforce least privilege on process secrets and permissions.
+- Never base authentication/authorization logic on client-supplied config.
 
-**Prototype pollution có thể là “điểm khởi phát”; lỗi ở sink tiếp theo vẫn cần được phòng vệ độc lập.**
+**Prototype pollution may be the "initial foothold"; downstream sink bugs still require independent defenses.**
 
-## 25. Query/NoSQL injection qua object shape: phân biệt cơ chế
+## 25. Query/NoSQL injection via object shape: distinguishing mechanisms
 
-Một Node.js backend có thể nhận object filter:
+A Node.js backend may accept a filter object:
 
 ```json
 {
@@ -922,26 +922,26 @@ Một Node.js backend có thể nhận object filter:
 }
 ```
 
-Nếu không kiểm tra schema và đưa nguyên raw object vào database API, một client có thể thử **operator injection** hoặc thay đổi query shape. Đây là một bề mặt liên quan nhưng khác prototype pollution.
+If passed directly to the database API without schema validation, clients can attempt **operator injection** or alter query shape. This is a related surface distinct from prototype pollution.
 
-| Tình huống | Điểm lỗi chính |
+| Situation | Primary flaw |
 | --- | --- |
-| Request gửi operator object không được phép | NoSQL/query operator injection hoặc query-shape abuse |
-| Request gửi own field `role: "admin"` rồi ORM cập nhật | Mass assignment/authorization flaw |
-| Dynamic merge đi qua `__proto__`/`constructor.prototype` | Prototype pollution |
-| Object bị nhiễm làm inherited `filter`/`limit` được đọc | Prototype-polluted config gadget |
-| SQL builder nối string từ object field | SQL injection ở sink query |
+| Request sends disallowed operator object | NoSQL/query operator injection or query-shape abuse |
+| Request sends own `role: "admin"` and ORM saves it | Mass assignment / authorization flaw |
+| Dynamic merge traverses `__proto__`/`constructor.prototype` | Prototype pollution |
+| Polluted object causes inherited `filter`/`limit` to be read | Prototype-polluted config gadget |
+| SQL builder concatenates string from object field | SQL injection at query sink |
 
-Không nên “vá” tất cả bằng regex chặn một vài ký tự đặc biệt. Dùng DTO cho filter:
+Do not try to "patch" all of these with regex blacklists. Use a filter DTO:
 
 ```javascript
 function parseOrderFilter(input) {
   if (input === null || typeof input !== "object" ||
-      Array.isArray(input)) throw new TypeError("Sai kiểu");
+      Array.isArray(input)) throw new TypeError("Wrong type");
 
   for (const key of Object.keys(input)) {
     if (!["status", "limit"].includes(key)) {
-      throw new TypeError("Field không hỗ trợ");
+      throw new TypeError("Unsupported field");
     }
   }
 
@@ -949,67 +949,67 @@ function parseOrderFilter(input) {
   const limit = input.limit;
 
   if (!["open", "closed"].includes(status)) {
-    throw new TypeError("status ngoài enum");
+    throw new TypeError("status outside enum");
   }
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-    throw new TypeError("limit ngoài range");
+    throw new TypeError("limit outside range");
   }
 
   return { status, limit };
 }
 ```
 
-Sau đó query database theo typed criteria và **tenant-scoped predicate** do server thiết lập, không cho input quyết định operator hoặc authorization scope.
+Then query the database using typed criteria and a **server-enforced tenant-scoped predicate**, never letting input dictate operators or authorization scope.
 
-## 26. Browser, Node, bundler và third-party dependencies
+## 26. Browsers, Node, bundlers, and third-party dependencies
 
-Prototype pollution có thể xuất hiện ở:
+Prototype pollution can appear across:
 
-- Browser app: state stores, router query parsing, localization/config merging.
-- Server app: Express/Koa/Fastify hoặc custom middleware.
-- Package ecosystem: deep merge, path setter, defaults, query parsers, template adapters.
+- Browser apps: state stores, router query parsing, localization/config merging.
+- Server apps: Express/Koa/Fastify or custom middleware.
+- Package ecosystems: deep merge, path setters, defaults, query parsers, template adapters.
 - Build tools: config loaders, plugin registries, developer scripts.
-- Worker/queue services: event payload hydration, caches và dashboard configuration.
-- Electron hoặc hybrid app: shared JS objects ở renderer/backend boundaries.
+- Worker/queue services: event payload hydration, caches, and dashboard config.
+- Electron or hybrid apps: shared JS objects across renderer/backend boundaries.
 
-**Không tuyên bố rằng mọi framework hoặc mọi phiên bản thư viện kể trên đều có lỗ hổng.** Rủi ro phụ thuộc code path, dependency version, options và việc dữ liệu không tin cậy có tới pollution sink thực tế hay không.
+**Never claim that every framework or library version listed above is vulnerable.** Risk depends on code paths, dependency versions, options, and whether untrusted data reaches a real pollution sink.
 
-Một số lỗi đã được vá ở các bản thư viện mới; do đó cần **pin versions, dependency scanning, patching và regression tests**. Nhưng thay dependency không loại rủi ro nếu trong code ứng dụng vẫn tồn tại một hàm `unsafeSetPath` tự viết.
+Many flaws have been patched in newer library versions; maintain **pinned versions, dependency scanning, patching, and regression tests**. Replacing a dependency alone does not eliminate risk if your own application code contains a custom `unsafeSetPath`.
 
-Khi review một dependency, chú ý:
+When auditing a dependency, check:
 
-1. Nó có nhận untrusted object hoặc nested path không?
-2. Nó có dùng dynamic assignment/accessors hoặc inherited lookups không?
-3. Nó có xử lý `__proto__`, `constructor`, `prototype` an toàn ở mọi depth không?
-4. Nó có tạo null-prototype dictionary/Map hay copy data properties không?
-5. Tests regression cho prototype pollution có được duy trì không?
-6. Có chuyển object output cho một gadget downstream nhạy cảm không?
+1. Does it accept untrusted objects or nested paths?
+2. Does it use dynamic assignment/accessors or inherited lookups?
+3. Does it handle `__proto__`, `constructor`, and `prototype` safely at all depths?
+4. Does it create null-prototype dictionaries/`Map`s or copy only data properties?
+5. Are prototype pollution regression tests maintained?
+6. Does it pass output objects into sensitive downstream gadgets?
 
-## 27. Node.js `--disable-proto` là defense in depth, không phải giải pháp chính
+## 27. Node.js `--disable-proto` is defense in depth, not a primary fix
 
-Node.js có runtime option `--disable-proto` (ở các phiên bản hỗ trợ), với hành vi như:
+Node.js provides the `--disable-proto` runtime option (on supported versions):
 
 ```text
 node --disable-proto=delete app.js
 node --disable-proto=throw app.js
 ```
 
-Mục tiêu là hạn chế **legacy `Object.prototype.__proto__` accessor** theo chế độ được chọn.
+Its goal is restricting the **legacy `Object.prototype.__proto__` accessor** per the chosen mode.
 
-Cần hiểu:
+Understand:
 
-- Đây là lựa chọn **runtime/deployment-specific**, không có cùng ý nghĩa trên mọi JavaScript engine/browser.
-- Nó có thể làm hỏng code cũ đang dựa vào `__proto__`.
-- Nó không tự chặn mọi đường pollution, đặc biệt các đường dùng **`constructor.prototype`**, custom prototype methods hoặc unsafe merge semantics khác.
-- Nó không chống mass assignment, SQL injection, XSS hay authorization bug.
-- Nó không thay schema/DTO, explicit field mapping và tests.
-- Cần kiểm tra CLI option, deployment config và test trên **Node version đang dùng**.
+- This is a **runtime/deployment-specific** setting without identical meaning across all JavaScript engines/browsers.
+- It can break legacy code that relies on `__proto__`.
+- It does not automatically block all pollution paths, especially **`constructor.prototype`**, custom prototype methods, or other unsafe merge semantics.
+- It does not prevent mass assignment, SQL injection, XSS, or authorization bugs.
+- It does not replace schemas/DTOs, explicit field mapping, and tests.
+- Check CLI flags, deployment configs, and test on your **exact Node version**.
 
-Không chọn một runtime flag rồi coi mọi object có thể nhận keys từ client đều an toàn. **Fix sink và nguồn dữ liệu** vẫn là chiến lược chính.
+Never toggle a runtime flag and assume all objects receiving client keys are safe. **Fixing sinks and restricting data sources** remains the primary strategy.
 
-## 28. Object.freeze, Object.seal và immutable state có giúp gì?
+## 28. Do `Object.freeze`, `Object.seal`, and immutable state help?
 
-Một số ứng dụng cân nhắc:
+Some applications consider:
 
 ```javascript
 const settings = Object.freeze({
@@ -1018,99 +1018,99 @@ const settings = Object.freeze({
 });
 ```
 
-`Object.freeze` ngăn sửa một object cụ thể ở mức own properties/prototype theo semantics tương ứng, nhưng nó **không deep-freeze toàn bộ nested graph**:
+`Object.freeze` prevents modifying a specific object's own properties/prototype per its semantics, yet it **does not deep-freeze an entire nested graph**:
 
 ```javascript
 const outer = Object.freeze({
   nested: { enabled: false },
 });
-outer.nested.enabled = true; // Nested object chưa được freeze.
+outer.nested.enabled = true; // Nested object was not frozen.
 ```
 
-Các giới hạn:
+Limitations:
 
-- Freeze một config object không tự chặn pollution ở **object khác** hoặc prototype khác.
-- Freeze `Object.prototype` toàn process có thể phá code/dependencies và không thay mọi đường đi.
-- `seal` và `preventExtensions` cũng chỉ áp cho object cụ thể.
-- Một immutable DTO vẫn phải có input schema và quyền.
-- Một getter hoặc method trong object graph vẫn có thể gây side effect khi đọc nếu design cho phép.
+- Freezing one config object does not stop pollution on **other objects** or prototypes.
+- Freezing `Object.prototype` process-wide can break application/dependency code and still misses alternate paths.
+- `seal` and `preventExtensions` also apply only to the specific object.
+- An immutable DTO still requires input schemas and authorization.
+- A getter or method inside an object graph can still cause side effects on read if allowed by design.
 
-Với API input, **immutable domain value sau validation** là tốt; tuy nhiên đây là *kết quả* của việc dựng object an toàn, không thay thế việc không nhận arbitrary structural keys.
+For API inputs, **immutable domain values after validation** are good practice; however, that is a *result* of safe object construction, not a substitute for rejecting arbitrary structural keys.
 
-## 29. Input canonicalization và nested-key notations
+## 29. Input canonicalization and nested-key notations
 
-Một input có thể đi qua nhiều parser:
+An input can pass through multiple parsers:
 
 ```text
 HTTP query / body
   -> URL decode
-  -> parser tạo nested object từ bracket/dot notation
+  -> parser builds nested object from bracket/dot notation
   -> service validation
   -> generic deep merge/path setter
 ```
 
-Những sai sót có thể xuất hiện khi:
+Mistakes occur when:
 
-- Validation kiểm tra **raw bytes** nhưng parser ở bước sau decode thành key khác.
-- Key bị split theo dấu chấm hoặc bracket sau khi đã được cho phép.
-- Ký tự path escape như JSON Pointer `~0`/`~1` được decode ở một tầng khác.
-- Unicode normalization hoặc case conversion làm thay identity của key ngoài hợp đồng.
-- Một nested object được tạo từ query parameters mà developer không dự tính.
-- String `__proto__` được kiểm tra ở một cấp nhưng xuất hiện ở nested path.
-- Data import từ YAML hoặc CSV được dùng để tạo object keys động.
+- Validation checks **raw bytes** while a later parser decodes them into different keys.
+- Keys are split on dots or brackets after already being permitted.
+- Escape sequences such as JSON Pointer `~0`/`~1` are decoded at a different layer.
+- Unicode normalization or case folding changes key identity outside the contract.
+- A nested object is constructed from query parameters unexpectedly.
+- `"__proto__"` is checked at one level while appearing inside a nested path.
+- Imported YAML or CSV data generates dynamic object keys.
 
-**Không decode đến khi hết encoding markers**. Định nghĩa một canonical representation duy nhất ở biên API, validate **cấu trúc đã được parser tạo**, rồi chỉ map những fields có nghĩa trong contract.
+**Never loop decoding until all encoding markers vanish.** Define one canonical representation at the API boundary, validate the **structure produced by the parser**, and map only fields defined by the contract.
 
-Đối với config patch đa tầng, nên dùng **array of typed operations** với enum field paths hơn là cho client gửi raw arbitrary paths.
+For multi-level config patches, prefer an **array of typed operations** with enum field paths over letting clients send arbitrary raw paths.
 
-## 30. Second-order prototype pollution: dữ liệu lưu từ trước
+## 30. Second-order prototype pollution: previously stored data
 
-Một input có thể được lưu vào database bằng SQL parameterization hoàn toàn đúng:
+Input can be saved into a database using completely safe parameterized SQL:
 
 ```text
-Ngày 1:
-  Client gửi một JSON preferences blob.
-  Backend lưu nguyên blob bằng prepared SQL.
-  => Không có SQL injection tại INSERT.
+Day 1:
+  Client sends a JSON preferences blob.
+  Backend stores the raw blob via prepared SQL.
+  => No SQL injection on INSERT.
 
-Ngày 2:
-  Background job đọc blob và deepMerge nó vào shared defaults.
-  => Có thể xảy ra prototype pollution ở bước merge.
+Day 2:
+  Background job reads the blob and runs deepMerge into shared defaults.
+  => Prototype pollution can occur during the merge step.
 ```
 
-Đây là đường **second-order**: data được lưu an toàn về mặt SQL, nhưng sau đó bị diễn giải thành **cấu trúc object** ở một sink khác.
+This is a **second-order** path: data was stored safely with respect to SQL, then later interpreted as **object structure** at another sink.
 
-Nguồn thường gặp:
+Common sources:
 
-- Tenant configuration/feature flags trong database.
-- Session/cookie state được khôi phục.
-- Cache payload hoặc Redis entries.
-- Job messages trong queue.
+- Tenant configuration/feature flags in databases.
+- Restored session/cookie state.
+- Cache payloads or Redis entries.
+- Job messages in queues.
 - Webhook/third-party integration data.
-- Import JSON/YAML/CSV.
-- Dashboard saved searches.
-- LLM/automation output được đưa vào config processor.
-- Plugin manifest hoặc template metadata.
+- JSON/YAML/CSV imports.
+- Saved dashboard searches.
+- LLM/automation output fed into a config processor.
+- Plugin manifests or template metadata.
 
-Không có lý do coi input là trusted chỉ vì nó đã qua database hoặc queue. Truy vết **ai có quyền ghi**, **ai dùng ở bước sau** và **tại đó có generic assignment/merge không**.
+Never treat input as trusted merely because it came from a database or queue. Trace **who can write it**, **who consumes it later**, and **whether generic assignment/merging runs there**.
 
-## 31. Logging, monitoring và điều tra pollution
+## 31. Logging, monitoring, and investigating pollution
 
-Prototype pollution có thể khó phát hiện nếu tác động xuất hiện **ở request sau** hoặc ở một code path dùng config chung. Vì vậy nên ghi lại các tín hiệu ở **đúng ranh giới**, thay vì chỉ đợi khi một hành vi nguy hiểm xảy ra.
+Prototype pollution can be hard to detect when effects appear **in a later request** or on a code path using shared config. Capture signals at the **proper boundary** rather than waiting for dangerous behavior.
 
-Các events hữu ích:
+Useful events:
 
-- API nhận JSON có unknown structural keys.
-- Schema validation từ chối `__proto__`, `constructor` hoặc nested properties ngoài policy.
-- Generic path setter (nếu còn) từ chối một path nằm ngoài allowlist.
-- Mutation bất thường của shared config object hoặc class prototype trong test.
-- Thay đổi unexpected runtime flags/feature options.
-- Lỗi ủy quyền xuất hiện đồng thời với cấu hình không hợp lệ.
-- Tăng đột biến lỗi parser, deep merge, template renderer hoặc HTTP client.
-- Dependency upgrade kéo theo thay đổi ở utility merge/parsing.
-- Tỷ lệ payload sai schema/too-deep/oversized tăng.
+- API receives JSON with unknown structural keys.
+- Schema validation rejects `__proto__`, `constructor`, or off-policy nested properties.
+- Generic path setter (if any remains) rejects a path outside the allowlist.
+- Unexpected mutation of shared config objects or class prototypes in tests.
+- Unexpected runtime flags/feature options flipping.
+- Authorization errors coinciding with malformed config.
+- Spikes in parser, deep-merge, template-renderer, or HTTP-client errors.
+- Dependency upgrades changing merge/parsing behavior.
+- Rising rates of schema-invalid, too-deep, or oversized payloads.
 
-Ví dụ **audit event** không cần ghi raw payload:
+Example **audit event** without logging raw payloads:
 
 ```json
 {
@@ -1123,68 +1123,68 @@ Ví dụ **audit event** không cần ghi raw payload:
 }
 ```
 
-`tenantId`, `schemaId` và `outcome` phải được server xác minh/tạo, không lấy nguyên từ request rồi coi là metadata đáng tin.
+`tenantId`, `schemaId`, and `outcome` must be server-verified/generated rather than copied raw from the request as trusted metadata.
 
-**Không log raw JSON hoặc toàn bộ object prototype chain** trên production chỉ để điều tra: chúng có thể mang token, PII, dữ liệu tenant, cyclic references hoặc getter với side effects. Structured logging, redaction và retention policy vẫn áp dụng.
+**Never log raw JSON or entire object prototype chains** in production solely for debugging: they can contain tokens, PII, tenant data, cyclic references, or side-effecting getters. Structured logging, redaction, and retention policies still apply.
 
-Nếu cần ghi key bị từ chối, dùng một cách **serialize/escape** không để control characters tạo log lines mới; giới hạn độ dài và tránh đưa dữ liệu cá nhân vào logs.
+If logging rejected keys, use a **safe serialized/escaped format** that prevents control characters from forging new log lines, bound length, and keep personal data out of logs.
 
-## 32. Ma trận kiểm thử prototype pollution
+## 32. Prototype pollution test matrix
 
-Test nên chạy trong process/môi trường được cấp phép và kiểm chứng **không có mutation không mong muốn**. Khi kiểm thử một path có nguy cơ thay `Object.prototype`, ưu tiên **test worker process cô lập** thay vì chạy trực tiếp trên process test dùng chung.
+Tests should run in authorized processes/environments and verify **no unintended mutations occur**. When testing paths that risk mutating `Object.prototype`, prefer **isolated test worker processes** rather than running directly in a shared test runner process.
 
-| Ca thử | Input/điều kiện | Kết quả mong đợi |
+| Test case | Input/condition | Expected outcome |
 | --- | --- | --- |
-| Valid preferences | `{"theme":"dark","notifications":true}` | DTO đúng |
-| Wrong type | `theme: 123` | Schema reject |
+| Valid preferences | `{"theme":"dark","notifications":true}` | Exact DTO |
+| Wrong type | `theme: 123` | Schema rejects |
 | Unknown own key | `{"extra":1}` | Reject |
-| JSON own `__proto__` | Raw JSON có key này | Parser có thể tạo data key; API schema reject |
-| Shallow merge `__proto__` | Raw object vào merge legacy | Test xác định sink; không cho xuất hiện ở production |
-| Nested `__proto__` | Key ở cấp con | Reject tại cấp con |
-| `constructor.prototype` path | Dynamic path do client gửi | Reject trước traversal |
-| `prototype` segment | Arbitrary path | Reject theo policy |
-| Dot notation | `settings.theme` vs raw path | Chỉ allowlisted paths |
-| Bracket notation | `settings[theme]` | Parser/contract thống nhất |
-| Encoded key | Key được URL-decode | Validate biểu diễn sau parse |
-| JSON Pointer escape | `~0`/`~1` | Không bypass path policy |
-| Inherited property | Object test có prototype riêng | Security logic không tin inherited flag |
-| Shadowed `hasOwnProperty` | Input có key tên method | Dùng `Object.hasOwn` |
-| Null-prototype input | `Object.create(null)` | Validator hoạt động không phụ thuộc methods |
-| `for...in` inherited key | Source kế thừa enumerable key | Không copy untrusted inherited entries |
-| `Object.assign` target | JSON có own `__proto__` | Không dùng raw assign vào sensitive config |
-| Object spread | Copy vào object mới | Không gọi `__proto__` setter ở copy step; vẫn validate |
-| Mass assignment | Client gửi own `isAdmin` | Không cập nhật quyền |
-| Auth bypass attempt | Inherited `isAdmin` true | Authorization dùng trusted principal |
-| Tenant crossing | User A chỉnh settings B | Authorize object/tenant |
-| Nested array/object | Type không đúng schema | Reject |
-| Deep nesting | JSON vượt parser depth/work budget | Reject sớm |
-| Duplicate keys | JSON key lặp | Áp canonical/duplicate policy rõ |
-| Unexpected getter | Non-JSON object có accessor | Không dùng arbitrary object trong privileged merge |
-| Config default | Missing own field | Dùng explicit default, không inherited default |
-| HTML sink | Data giống markup | Text API/contextual encoding |
-| NoSQL filter | Data giống query operator | Typed query builder/allowlist |
-| Command/URL sink | Inherited option ảnh hưởng sink | Không đi vào raw shell/unsafe URL |
-| Database second-order | Blob lưu trước rồi đọc lại | Validate trước consumption |
-| Queue/webhook source | Producer ngoài trust boundary | DTO schema và authorization |
-| Dependency version | Merge/parser library mới | Regression suite PASS |
-| Runtime flag | Node `--disable-proto` bật/tắt trong test | Không phụ thuộc flag để an toàn |
-| Many requests | Cross-request config objects | Không có state leakage |
-| Cache | Tenant A/B dùng same key names | Không share sensitive config |
-| Logging | Payload có CRLF/PII giả | Structured event, không lộ raw content |
-| Parser failure | Invalid JSON/schema | Không fallback sang unsafe merge |
-| Result serialization | Object có own unusual keys | Serialize theo contract, không mất quyền |
+| JSON own `__proto__` | Raw JSON with this key | Parser may create data key; API schema rejects |
+| Shallow merge `__proto__` | Raw object passed to legacy merge | Test identifies sink; barred from production |
+| Nested `__proto__` | Key at child level | Reject at child level |
+| `constructor.prototype` path | Client-supplied dynamic path | Reject before traversal |
+| `prototype` segment | Arbitrary path | Reject per policy |
+| Dot notation | `settings.theme` vs. raw path | Allowlisted paths only |
+| Bracket notation | `settings[theme]` | Parser/contract aligned |
+| Encoded key | URL-decoded key | Validate post-parse representation |
+| JSON Pointer escape | `~0`/`~1` | Cannot bypass path policy |
+| Inherited property | Test object with custom prototype | Security logic ignores inherited flags |
+| Shadowed `hasOwnProperty` | Input has key named after method | Use `Object.hasOwn` |
+| Null-prototype input | `Object.create(null)` | Validator works without prototype methods |
+| `for...in` inherited key | Source inherits enumerable key | Do not copy untrusted inherited entries |
+| `Object.assign` target | JSON with own `__proto__` | Never raw-assign into sensitive config |
+| Object spread | Copy into new object | Does not trigger `__proto__` setter on copy; still validate |
+| Mass assignment | Client sends own `isAdmin` | Permissions unchanged |
+| Auth bypass attempt | Inherited `isAdmin` true | Authorization uses trusted principal |
+| Tenant crossing | User A edits B's settings | Authorize object/tenant |
+| Nested array/object | Off-schema type | Reject |
+| Deep nesting | JSON exceeds parser depth/work budget | Reject early |
+| Duplicate keys | Repeated JSON keys | Enforce explicit canonical/duplicate policy |
+| Unexpected getter | Non-JSON object with accessor | Never use arbitrary objects in privileged merges |
+| Config default | Missing own field | Use explicit default, not inherited default |
+| HTML sink | Markup-like data | Text API / contextual encoding |
+| NoSQL filter | Query-operator-like data | Typed query builder/allowlist |
+| Command/URL sink | Inherited option reaches sink | Never enters raw shell / unsafe URL |
+| Database second-order | Stored blob read back later | Validate before consumption |
+| Queue/webhook source | Producer outside trust boundary | DTO schema and authorization |
+| Dependency version | Upgraded merge/parser library | Regression suite PASS |
+| Runtime flag | Node `--disable-proto` toggled in tests | Safety does not depend on the flag |
+| Many requests | Cross-request config objects | Zero state leakage |
+| Cache | Tenant A/B share key names | No cross-tenant config sharing |
+| Logging | Payload with fake CRLF/PII | Structured event, no raw content leak |
+| Parser failure | Invalid JSON/schema | Never fall back to unsafe merge |
+| Result serialization | Object with unusual own keys | Serialize per contract, preserve permissions |
 
-**Một test chỉ assert HTTP 400 chưa đủ** nếu code đã mutate config/shared prototype **trước khi trả lỗi**. Cần assert **không có side effects** và không có thay đổi ở các objects quan trọng.
+**A test asserting HTTP 400 alone is insufficient** if code already mutated shared config or prototypes **before returning the error**. Assert **zero side effects** and intact critical objects.
 
-## 33. Unit test Node.js: kiểm chứng data-only parser và prototype không đổi
+## 33. Node.js unit tests: verifying data-only parsing and intact prototypes
 
-Với hàm `parsePreferences` ở mục 8 (nhận **raw JSON string**), có thể viết tests dùng `node:test`:
+For `parsePreferences` from Section 8 (accepting a **raw JSON string**), tests can use `node:test`:
 
 ```javascript
 import test from "node:test";
 import assert from "node:assert/strict";
 
-// Giả định import hàm parsePreferences từ module đã triển khai.
+// Assumes parsePreferences is imported from the implemented module.
 
 test("valid input maps to explicit DTO", () => {
   const dto = parsePreferences(
@@ -1231,9 +1231,9 @@ test("reject invalid field types", () => {
 });
 ```
 
-Những tests này không tự thực thi một gadget khai thác, mà kiểm tra **tập keys và prototype invariants**. Trong thực tế, baseline `Object.getPrototypeOf({})` chỉ kiểm tra chain, không chứng minh không có **property được thêm vào Object.prototype** ở nơi khác; cần thêm assertions hoặc isolated worker nếu test một merge utility thực sự.
+These tests do not execute an exploit gadget; they verify **key sets and prototype invariants**. Note that checking `Object.getPrototypeOf({})` checks only the chain, not whether a **property was added onto `Object.prototype`** elsewhere; add explicit property assertions or use an isolated worker when testing real merge utilities.
 
-### Test inherited property bằng prototype cô lập
+### Testing inherited properties with an isolated prototype
 
 ```javascript
 test("do not use inherited fields as input fields", () => {
@@ -1244,32 +1244,32 @@ test("do not use inherited fields as input fields", () => {
 
   assert.equal(Object.hasOwn(input, "notifications"), false);
 
-  // Một validator yêu cầu cả hai own fields phải reject.
-  // Tránh chạy code có hiệu ứng ngoài process/shared prototype.
+  // A validator requiring both own fields must reject this.
+  // Avoid running code with side effects on process/shared prototypes.
   assert.throws(() => mapPreferences(input), TypeError);
 });
 ```
 
-**Cẩn trọng:** Fixture đã có `theme` và `timezone` hợp lệ dưới dạng own properties, nhưng `notifications` chỉ nằm trên prototype. Test này chứng minh validator phải yêu cầu **own field** cho input; không dùng một inherited value như dữ liệu mà client đã cung cấp. Với mã production, còn nên assert mã lỗi cụ thể để tránh PASS giả do một nhánh lỗi khác.
+**Caution:** The fixture has valid `theme` and `timezone` as own properties, while `notifications` sits only on the prototype. This test proves the validator must demand **own fields** for input and never treat an inherited value as client-supplied data. In production code, assert specific error codes to prevent false passes from an unrelated error branch.
 
-Không sửa `Object.prototype` trong global test process. Dùng fake prototype cục bộ, separate worker hoặc ephemeral process để quan sát một sink còn rủi ro.
+Never mutate `Object.prototype` in a global test process. Use local fake prototypes, separate workers, or ephemeral processes to observe risky sinks.
 
-## 34. Integration test: Express API và dataflow rõ ràng
+## 34. Integration test: Express API and clean dataflow
 
-Ví dụ về cách phân lớp ở backend:
+Backend layering example:
 
 ```text
 PATCH /profiles/:id/preferences
   -> JSON body limit
   -> authentication principal
   -> schema validation / explicit mapping
-  -> authorization profile/tenant
-  -> domain update chỉ những fields được phép
+  -> profile/tenant authorization
+  -> domain update of only permitted fields
   -> parameterized DB update / scoped repository
   -> response serialization
 ```
 
-Một skeleton Express:
+Express skeleton:
 
 ```javascript
 import express from "express";
@@ -1293,7 +1293,7 @@ app.patch("/profiles/:id/preferences", async (req, res, next) => {
     );
     if (!profile) return res.sendStatus(404);
 
-    // Repository tự enforce tenant/profile scope; không mass assign.
+    // Repository enforces tenant/profile scope; no mass assignment.
     const saved = await updatePreferencesScoped(principal, profile.id, {
       theme: input.theme,
       notifications: input.notifications,
@@ -1309,23 +1309,23 @@ app.patch("/profiles/:id/preferences", async (req, res, next) => {
 });
 ```
 
-`requireAuthenticatedPrincipal`, `getAuthorizedProfileForUpdate` và `updatePreferencesScoped` là **domain/security APIs cần triển khai**, không phải built-ins của Express. Ví dụ này giả định `parsePreferencesObject` từ mục 17 đã có schema validation.
+`requireAuthenticatedPrincipal`, `getAuthorizedProfileForUpdate`, and `updatePreferencesScoped` are **domain/security APIs you must implement**, not Express built-ins. This assumes `parsePreferencesObject` from Section 17 already performs schema validation.
 
-Điểm đáng chú ý:
+Notable points:
 
-1. `express.json` hỗ trợ limit body; reverse proxy cũng cần ingress limits.
-2. Parsed body vẫn là **untrusted data**.
-3. Validator từ chối unknown keys và tạo DTO có cấu trúc.
-4. Profile thuộc principal được xác minh trước update.
-5. Repository update đúng hai field, **không** gọi `Object.assign(profile, req.body)`.
-6. Response không trả raw profile object hoặc các inherited properties.
-7. Errors không dẫn tới fallback merge raw input.
+1. `express.json` enforces body limits; reverse proxies also need ingress limits.
+2. Parsed bodies remain **untrusted data**.
+3. The validator rejects unknown keys and outputs a structured DTO.
+4. Ownership of the profile by the principal is verified before updating.
+5. The repository updates only those two fields, **never** calling `Object.assign(profile, req.body)`.
+6. Responses never return raw profile objects or inherited properties.
+7. Errors never fall back to merging raw input.
 
-**Các trường hợp integration test:** client gửi `__proto__`, `constructor.prototype`, `isAdmin`, nested/oversized payload, user tenant A sửa profile B, simultaneous requests và API version updates. Kiểm tra database không cập nhật field ngoài policy và trạng thái tenant khác không thay đổi.
+**Integration test cases:** clients sending `__proto__`, `constructor.prototype`, `isAdmin`, deeply nested/oversized payloads, Tenant A user editing Profile B, concurrent requests, and API version updates. Verify the database updates no off-policy fields and another tenant's state never changes.
 
-## 35. Case study: settings API của một SaaS nhiều tenant
+## 35. Case study: settings API in a multi-tenant SaaS
 
-Một sản phẩm SaaS có endpoint:
+A SaaS product exposes:
 
 ```http
 PATCH /api/workspaces/ws-100/settings
@@ -1334,10 +1334,10 @@ Content-Type: application/json
 {"theme":"dark","notifications":{"email":false}}
 ```
 
-Để hỗ trợ tùy biến, nhóm phát triển dùng:
+To support customization, the team wrote:
 
 ```javascript
-// KHÔNG AN TOÀN: generic merge với dữ liệu do client kiểm soát.
+// UNSAFE: generic merge with client-controlled data.
 app.patch("/api/workspaces/:id/settings", async (req, res) => {
   const workspace = await db.getWorkspace(req.params.id);
   deepMerge(workspace.settings, req.body);
@@ -1347,26 +1347,26 @@ app.patch("/api/workspaces/:id/settings", async (req, res) => {
 });
 ```
 
-Trong production, `deepMerge` là utility cũ; `workspace.settings` đôi khi là object cache dùng giữa nhiều requests. Một số resolver đọc `settings.enableExports`, `settings.renderHtml` hoặc `settings.auditMode` và có những default không được set trực tiếp.
+In production, `deepMerge` is an older utility; `workspace.settings` is sometimes a cached object shared across requests. Several resolvers read `settings.enableExports`, `settings.renderHtml`, or `settings.auditMode`, where defaults are not explicitly initialized.
 
-### 35.1. Những lỗi và trust boundaries
+### 35.1. Bugs and trust boundaries
 
-1. **Unknown keys:** server không giới hạn fields từ client.
-2. **Prototype pollution:** utility có thể duyệt/gán nested paths ảnh hưởng prototype.
-3. **Mass assignment:** ngay cả own key bình thường như `enableExports` cũng không được phép tự do ghi.
-4. **Authorization:** lookup workspace bằng ID không chứng minh caller có quyền sửa.
-5. **Shared cache:** nếu config object được share, một request có thể ảnh hưởng request sau.
-6. **Sensitive gadgets:** code đọc inherited flags để chọn HTML rendering, export hoặc audit behavior.
-7. **Downstream injection:** nếu option làm dữ liệu đi vào `innerHTML`, shell hoặc URL sink, cần kiểm soát riêng.
-8. **Second-order:** một JSON blob lưu DB an toàn về SQL nhưng bị unsafe-merge khi worker đọc lại.
-9. **Resource exhaustion:** deep nested payload hoặc nhiều entries gây CPU/RAM lớn.
-10. **No rollback boundary:** object có thể bị mutate **trước** khi authorization hoặc validation thất bại.
-11. **Log/audit:** raw input nếu được log có thể chứa PII hoặc control characters.
-12. **Library risk:** phiên bản deepMerge phụ thuộc dependency tree và các paths thực dùng.
+1. **Unknown keys:** the server places no restriction on client fields.
+2. **Prototype pollution:** the utility can traverse/assign nested paths affecting prototypes.
+3. **Mass assignment:** even normal own keys like `enableExports` must not be freely writable.
+4. **Authorization:** looking up a workspace by ID does not prove the caller has edit permissions.
+5. **Shared cache:** if the config object is shared, one request affects subsequent requests.
+6. **Sensitive gadgets:** downstream code reads inherited flags to decide HTML rendering, exports, or audit behavior.
+7. **Downstream injection:** if options feed data into `innerHTML`, shell, or URL sinks, independent controls are needed.
+8. **Second-order:** a JSON blob saved safely with respect to SQL can still trigger unsafe merges when a worker reads it later.
+9. **Resource exhaustion:** deeply nested payloads or huge entry counts burn CPU/RAM.
+10. **No rollback boundary:** the object may be mutated **before** authorization or validation fails.
+11. **Logging/audit:** logging raw inputs can leak PII or inject control characters.
+12. **Library risk:** `deepMerge` behavior depends on dependency versions and exercised paths.
 
-### 35.2. Contract mới
+### 35.2. New contract
 
-Thay vì arbitrary settings object, dùng DTO có schema:
+Instead of an arbitrary settings object, use a schema-backed DTO:
 
 ```json
 {
@@ -1377,7 +1377,7 @@ Thay vì arbitrary settings object, dùng DTO có schema:
 }
 ```
 
-Schema áp tại từng cấp:
+Schema enforced at every level:
 
 ```text
 workspace.settings.patch:
@@ -1387,7 +1387,7 @@ workspace.settings.patch:
   notifications.email: boolean
 ```
 
-Với authorization:
+With authorization:
 
 ```text
 authenticated principal
@@ -1399,11 +1399,11 @@ authenticated principal
   -> save only permitted columns / fields
 ```
 
-### 35.3. Refactor code
+### 35.3. Refactored code
 
 ```javascript
 function applyWorkspaceSettings(existing, patch) {
-  // Giả định patch đã được runtime schema validator xác minh.
+  // Assumes patch has been verified by a runtime schema validator.
   const next = {
     theme: existing.theme,
     notifications: {
@@ -1424,119 +1424,114 @@ function applyWorkspaceSettings(existing, patch) {
 }
 ```
 
-Hàm này **không truy cập những keys bất kỳ** để gán vào object graph. Những fields được tạo ra chỉ nằm trong contract. Đối với patch semantics, schema phải xác định rõ **omitted, null và empty object** có nghĩa gì.
+This function **never accesses arbitrary keys** to assign into the object graph. Only contract fields are constructed. For patch semantics, the schema must clearly define what **omitted, null, and empty objects** mean.
 
-Nếu existing data có thể đã bị pollution hoặc đến từ nguồn khác không tin cậy, cần validate/normalize `existing` thành DTO trước khi xây `next`. Không chỉ tin rằng một blob cũ trong DB chắc chắn sạch.
+If `existing` data might already be polluted or come from an untrusted source, validate/normalize `existing` into a DTO before constructing `next`. Never assume an old blob in the DB is guaranteed clean.
 
-### 35.4. Tests quyết định
+### 35.4. Decisive tests
 
-- `__proto__` và nested structural keys bị từ chối.
-- `constructor.prototype` không được chấp nhận làm path.
-- Workspace khác tenant không bị sửa.
-- `enableExports` hoặc `renderHtml` từ request không thể thay config có quyền cao.
-- Saved DTO chỉ có fields được allowlist, không giữ own unknown keys.
-- Shared/default config object không bị mutate.
-- Không có inherited field ảnh hưởng permission, HTML/URL/command behavior.
-- Invalid input không làm DB update hoặc enqueue job.
-- Deep nested/large JSON bị chặn bởi byte/depth quotas.
-- Migrations từ blob legacy có schema check và không dùng unsafe fallback.
-- Sau dependency upgrade, regression tests vẫn PASS.
-- Concurrent requests từ tenant A/B không chia sẻ state hoặc pollution effects.
+- `__proto__` and nested structural keys are rejected.
+- `constructor.prototype` is never accepted as a path.
+- Workspaces belonging to other tenants remain untouched.
+- `enableExports` or `renderHtml` in requests cannot alter privileged settings.
+- Saved DTOs hold only allowlisted fields, retaining no unknown own keys.
+- Shared/default config objects are never mutated.
+- No inherited field influences permissions or HTML/URL/command behavior.
+- Invalid input performs zero DB updates and enqueues zero jobs.
+- Deeply nested or oversized JSON is blocked by byte/depth quotas.
+- Legacy blob migrations pass schema checks without unsafe fallbacks.
+- Regression tests continue to PASS after dependency upgrades.
+- Concurrent requests from Tenant A and Tenant B share neither state nor pollution effects.
 
-## 36. Quy trình rà soát và sửa một prototype pollution sink
+## 36. Workflow for auditing and fixing a prototype pollution sink
 
-Nếu phát hiện source chưa tin cậy chảy vào merge/path setter:
+When discovering untrusted sources flowing into a merge or path setter:
 
-**Bước 1 — Xác định source:** HTTP body/query, JSON file, DB, queue, cache, plugin hay client-side storage? Ai có quyền sửa?
+**Step 1 — Identify the source:** HTTP body/query, JSON file, DB, queue, cache, plugin, or client-side storage? Who can write it?
 
-**Bước 2 — Xác định sink:** `Object.assign`, dynamic setter, deep merge, config hydrator, parser với nested paths hoặc code khác. Kiểm tra implementation, không chỉ tên function.
+**Step 2 — Identify the sink:** `Object.assign`, dynamic setter, deep merge, config hydrator, nested-path parser, or custom code. Inspect the implementation, not just the function name.
 
-**Bước 3 — Xác minh phạm vi:** chỉ đổi prototype của local object, hay có khả năng tác động shared prototype/config? Object có dùng chung giữa requests/tenants không?
+**Step 3 — Verify scope:** does it change only a local object's prototype, or can it hit a shared prototype/config? Is the object shared across requests/tenants?
 
-**Bước 4 — Xác định gadget:** property nào được đọc bằng prototype lookup? Nó có ảnh hưởng auth, URL, HTML, command, DB, cache, serialization hoặc business decision không?
+**Step 4 — Identify gadgets:** which properties are read via prototype lookup? Do they affect auth, URLs, HTML, commands, DB, cache, serialization, or business decisions?
 
-**Bước 5 — Chặn nguồn:** schema/allowlist ở biên API, hạn chế arbitrary keys/paths và byte/depth budget.
+**Step 5 — Block at the source:** enforce schemas/allowlists at the API boundary, constrain arbitrary keys/paths, and enforce byte/depth budgets.
 
-**Bước 6 — Sửa sink:** thay generic merge bằng explicit DTO mapping; với map keys động, dùng `Map`/null-prototype dictionary; kiểm tra own properties.
+**Step 6 — Fix the sink:** replace generic merges with explicit DTO mapping; for dynamic maps, use `Map`/null-prototype dictionaries; enforce own-property checks.
 
-**Bước 7 — Sửa quyền:** không dùng request config làm authority; kiểm tra principal, tenant, object và field access.
+**Step 7 — Fix authorization:** never treat request config as authority; check principal, tenant, object, and field access.
 
-**Bước 8 — Giảm hậu quả:** contextual output encoding, SQL binding, safe command APIs, URL allowlists, least privilege, runtime hardening.
+**Step 8 — Reduce downstream blast radius:** contextual output encoding, SQL binding, safe command APIs, URL allowlists, least privilege, and runtime hardening.
 
-**Bước 9 — Regression:** test isolated objects và integration paths, gồm variants nested/encoded/cross-tenant; verify không có side effects trước reject.
+**Step 9 — Regression tests:** test isolated objects and integration paths, including nested/encoded/cross-tenant variants; verify zero side effects before rejection.
 
-**Bước 10 — Deploy:** cập nhật dependencies, theo dõi invalid-schema events, thay đổi caches và rollout theo quy trình có rollback an toàn.
+**Step 10 — Deploy:** upgrade dependencies, monitor invalid-schema events, invalidate/migrate polluted caches, and roll out with safe rollback paths.
 
-Trong kiểm thử/incident response, **không sửa trực tiếp `Object.prototype` trong process production** để “chứng minh” lỗi. Nếu cần xác minh một gadget cụ thể, dùng staging/worker cô lập với fixture vô hại và quyền kiểm thử được cấp.
+During testing or incident response, **never mutate `Object.prototype` directly in a production process** to "prove" a bug. To verify a specific gadget, use staging or an isolated worker with harmless fixtures and proper authorization.
 
-## 37. Checklist code review cho Prototype pollution
+## 37. Code review checklist for Prototype pollution
 
-Khi review API JSON hoặc một utility xây object:
+When reviewing a JSON API or object-construction utility:
 
-1. Input nào có thể điều khiển **property keys** hoặc **nested path segments**?
-2. Dữ liệu có đi từ HTTP/query/DB/queue/tenant config vào `merge`, `set`, `assign` hoặc object hydrator không?
-3. Có phân biệt `JSON.parse` tạo data key và bước assignment gây prototype mutation không?
-4. Có đánh giá **target object** là local hay shared/global không?
-5. Có đường qua `__proto__` hoặc `constructor.prototype` không?
-6. Các nested keys có được validate ở **mọi cấp** không?
-7. Có tránh `for...in` trên untrusted objects hoặc kiểm tra own properties không?
-8. Có dùng `Object.hasOwn` thay phụ thuộc `obj.hasOwnProperty` không?
-9. Có cho client gửi arbitrary `isAdmin`, `role` hoặc sensitive options không?
-10. Có gán DTO bằng **explicit keys** thay `Object.assign(model, req.body)` không?
-11. Với dynamic dictionary, có dùng `Map`/null-prototype object và resource quotas không?
-12. Object spread có được hiểu đúng là chỉ giảm rủi ro setter tại bước copy, không phải sanitizer không?
-13. Có đường dùng own `__proto__` key từ spread/JSON object ở bước merge sau không?
-14. Có parser hỗ trợ bracket/dot notation, Unicode/URL decoding, JSON Pointer escapes không?
-15. Input size/depth/array length và duplicate-key policy có rõ không?
-16. TypeScript input có đi qua runtime validator/schema không?
-17. Schema có `additionalProperties: false` ở các nested objects phù hợp không?
-18. Có bảo vệ custom validators/getters/accessors trong nguồn non-JSON không?
-19. Có đoạn code đọc inherited flags/defaults để quyết định authorization không?
-20. Quyền tenant/object/field có lấy từ authenticated context không?
-21. Có shared config/caches hoặc mutable objects qua nhiều requests không?
-22. Dependencies `merge`/`set`/query parsers có pin version và regression tests không?
-23. Runtime hardening `--disable-proto` có được xem là lớp phụ, không thay fix code không?
-24. Có test local vs `Object.prototype` mutation để tránh kết luận sai phạm vi không?
-25. Downstream HTML, URL, SQL/NoSQL, shell và logging có phòng vệ theo sink không?
-26. Có phát hiện sự cố second-order từ database/import/queue/cookie không?
-27. Có kiểm tra không có mutation/side effect **trước khi API trả error** không?
-28. Có limit process/tenant concurrency và không để invalid inputs gây DoS không?
-29. Incident response có quy trình cô lập/test thay vì sửa shared prototype trong production không?
-30. Người phụ trách schema và merge utility có chịu trách nhiệm khi API mở rộng field không?
+1. Which inputs can control **property keys** or **nested path segments**?
+2. Does data flow from HTTP/query/DB/queue/tenant config into `merge`, `set`, `assign`, or object hydrators?
+3. Do you distinguish `JSON.parse` creating a data key from an assignment step causing prototype mutation?
+4. Have you evaluated whether the **target object** is local or shared/global?
+5. Are there paths reaching `__proto__` or `constructor.prototype`?
+6. Are nested keys validated at **every level**?
+7. Do you avoid `for...in` over untrusted objects or enforce own-property checks?
+8. Do you use `Object.hasOwn` instead of relying on `obj.hasOwnProperty`?
+9. Are clients prevented from sending arbitrary `isAdmin`, `role`, or sensitive options?
+10. Are DTOs populated using **explicit keys** instead of `Object.assign(model, req.body)`?
+11. For dynamic dictionaries, are `Map`/null-prototype objects and resource quotas used?
+12. Is object spread understood as reducing setter risk only at that copy step, rather than acting as a sanitizer?
+13. Could an own `__proto__` key from a spread/JSON object still reach a later merge step?
+14. Are parsers handling bracket/dot notation, Unicode/URL decoding, and JSON Pointer escapes accounted for?
+15. Are input size/depth/array length and duplicate-key policies defined?
+16. Does TypeScript input pass through a runtime validator/schema?
+17. Do schemas set `additionalProperties: false` on applicable nested objects?
+18. Are custom validators/getters/accessors guarded in non-JSON sources?
+19. Does any code read inherited flags/defaults to make authorization decisions?
+20. Are tenant/object/field permissions taken strictly from authenticated context?
+21. Are shared configs/caches or mutable objects shared across requests?
+22. Are `merge`/`set`/query-parser dependencies version-pinned with regression tests?
+23. Is runtime hardening like `--disable-proto` treated as a secondary layer rather than replacing code fixes?
+24. Do tests distinguish local vs. `Object.prototype` mutation to avoid misreporting scope?
+25. Do downstream HTML, URL, SQL/NoSQL, shell, and logging paths have sink-specific defenses?
+26. Have second-order paths from databases/imports/queues/cookies been checked?
+27. Do tests verify zero mutations/side effects occur **before the API returns an error**?
+28. Are per-process/tenant concurrency limits enforced so invalid inputs cannot cause DoS?
+29. Does incident response use isolated testing rather than mutating shared prototypes in production?
+30. Do schema and merge-utility owners share review responsibility whenever APIs add fields?
 
-## 38. Những ngộ nhận phổ biến
+## 38. Common misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Có `__proto__` trong JSON là chắc chắn pollution” | `JSON.parse` tạo own data key; sink tiếp theo mới quyết định |
-| “Object.assign luôn sửa Object.prototype toàn cục” | Thường có thể đổi prototype của **target cụ thể** qua setter; global pollution là cơ chế khác |
-| “Chặn `__proto__` là đủ” | `constructor.prototype` và generic path traversal vẫn cần kiểm soát |
-| “Object spread là sanitizer tuyệt đối” | Copy step khác `Object.assign` nhưng key vẫn tồn tại và có thể bị sink sau dùng |
-| “Object.hasOwn chứng minh user có quyền” | Own property không đồng nghĩa permission |
-| “TypeScript type tự validate JSON” | Types không thay runtime parsing/schema |
-| “Đã dùng Ajv thì không cần authz” | Schema validity khác object/tenant authorization |
-| “`Object.freeze` một object bảo vệ cả process” | Freeze nông, scope chỉ object đó |
-| “Bật `--disable-proto` chặn mọi prototype pollution” | Không xử lý mọi đường/engine, nhất là `constructor.prototype` |
-| “`for...in` chỉ duyệt fields từ JSON” | Có thể duyệt enumerable inherited properties |
-| “Lỗi chỉ xảy ra khi có RCE” | Auth/config/DoS/XSS/data leak cũng có thể nghiêm trọng |
-| “Một gadget cụ thể chắc chắn có trong mọi version” | Phụ thuộc code, dependency versions và reachability |
-| “Parser đã chuẩn hóa input nên trusted” | Parser không cấp quyền hoặc giới hạn dataflow tiếp theo |
-| “Prepared SQL bảo vệ toàn bộ pipeline” | JSON blob vẫn có thể gây second-order pollution khi merge |
-| “Chặn tất cả từ khóa constructor trong mọi text” | Cần kiểm soát **structural keys**, không cấm từ ngữ ở dữ liệu bình thường |
-| “Validation sau merge vẫn chặn được side effects” | Prototype/config có thể đã bị mutate trước khi reject |
-| “Test HTTP 400 nghĩa là không có tác hại” | Cần quan sát shared state, DB, cache và side effects |
+| "Having `__proto__` in JSON always means pollution" | `JSON.parse` creates an own data key; the subsequent sink decides |
+| "`Object.assign` always alters global `Object.prototype`" | It can alter the prototype of the **specific target** via setter; global pollution is a distinct path |
+| "Blocking `__proto__` is enough" | `constructor.prototype` and generic path traversals still need controls |
+| "Object spread is an absolute sanitizer" | The copy step differs from `Object.assign`, but the key remains and can hit later sinks |
+| "`Object.hasOwn` proves the user has permission" | Own property does not equal authorization |
+| "TypeScript types validate JSON automatically" | Static types do not replace runtime parsing/schemas |
+| "Using Ajv removes the need for authz" | Schema validity is distinct from object/tenant authorization |
+| "`Object.freeze` on one object protects the whole process" | Freeze is shallow and scoped to that single object |
+| "Enabling `--disable-proto` blocks all prototype pollution" | It does not cover every path/engine, notably `constructor.prototype` |
+| "`for...in` only loops over JSON fields" | It can iterate enumerable inherited properties |
+| "It's only a bug if it leads to RCE" | Auth/config/DoS/XSS/data leaks can be equally serious |
+| "A specific gadget is guaranteed across all versions" | Depends on code, dependency versions, and reachability |
+| "Once a parser normalized input, it is trusted" | Parsers grant neither permissions nor safety for downstream flows |
+| "Prepared SQL protects the whole pipeline" | Stored JSON blobs can still trigger second-order pollution during merges |
+| "Banning the word `constructor` in all text is right" | Restrict **structural keys**, not ordinary words inside text data |
+| "Validating after merging prevents side effects" | Prototypes/configs may already be mutated before rejection |
+| "Testing for HTTP 400 proves zero harm" | Inspect shared state, DB, caches, and side effects |
 
-## 39. Tổng kết
+## 39. Summary
 
-**Prototype pollution** phát sinh khi dữ liệu không tin cậy được dùng để **điều khiển property/prototype semantics** của JavaScript, thường qua unsafe merge, assignment hoặc nested path setter. Cần phân biệt **một own key `"__proto__"` từ JSON**, **việc thay prototype của một object cụ thể**, và **việc ảnh hưởng `Object.prototype` dùng chung** — không đánh đồng chúng.
+**Prototype pollution** arises when untrusted data is allowed to **control JavaScript property/prototype semantics**, typically via unsafe merges, assignments, or nested path setters. Distinguish clearly between **an own `"__proto__"` key from JSON**, **changing one specific object's prototype**, and **affecting shared `Object.prototype`**—do not conflate them.
 
-Phòng vệ hiệu quả nhất là **không cho API client cung cấp arbitrary structural keys/paths** khi business chỉ cần một tập fields xác định. Dùng **schema allowlist, DTO có kiểu, explicit field assignment, `Object.hasOwn`, `Map` hoặc null-prototype dictionary** khi phù hợp. Runtime flags, object spread, frozen objects và dependency updates là những lớp có ích trong phạm vi riêng, **không thay thế** source/sink separation.
+The most effective defense is **preventing API clients from supplying arbitrary structural keys/paths** when business logic only needs a fixed set of fields. Use **schema allowlists, typed DTOs, explicit field assignment, `Object.hasOwn`, `Map`, or null-prototype dictionaries** as appropriate. Runtime flags, object spread, frozen objects, and dependency upgrades are helpful within their scopes, **not replacements** for source/sink separation.
 
-Nếu có prototype pollution, phải xem **gadget nào đọc giá trị kế thừa** và quyền của gadget đó: authorization, HTML/DOM, SQL/NoSQL, URL/SSRF, shell/OS command, template, logs hay cache. Mỗi downstream sink vẫn phải được bảo vệ bằng **authorization, parameterization, contextual encoding và least privilege**.
+When prototype pollution occurs, examine **which gadgets read inherited values** and what privileges they hold: authorization, HTML/DOM, SQL/NoSQL, URL/SSRF, shell/OS commands, templates, logs, or caches. Every downstream sink still requires **authorization, parameterization, contextual encoding, and least privilege**.
 
-Một API an toàn giữ ranh giới rõ: **untrusted JSON → data-only parser → schema/own fields → typed DTO → authorization → domain operation**, chứ không cho raw JSON biến thành **prototype path hoặc shared config** rồi tác động hành vi của hệ thống.
-
-
-
-
-
+A secure API maintains clear boundaries: **untrusted JSON → data-only parser → schema/own fields → typed DTO → authorization → domain operation**, never letting raw JSON turn into **prototype paths or shared config** that steer system behavior.

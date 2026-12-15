@@ -1,26 +1,26 @@
-# Orphan resource — Phát hiện và xử lý tài nguyên mất chủ sở hữu
+# Orphan resource — Detecting and handling unowned resources
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, phân quyền luôn xét **principal, action, resource và context**. Ở chương **Ownership**, owner có thể tham gia quyết định RBAC/ABAC hoặc quan hệ cấp quyền theo đối tượng. Tuy nhiên, user có thể rời tenant, bị khóa, bị xóa, chuyển công tác hoặc mất quyền; khi đó resource vẫn có thể tồn tại nhưng không còn owner đủ điều kiện theo chính sách.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization always evaluates **principal, action, resource, and context**. In the **Ownership** chapter, an owner may participate in RBAC/ABAC decisions or object-level permission relations. However, users leave tenants, get locked, get deleted, change teams, or lose permissions; when that happens, the resource may persist while no longer having an eligible owner under policy.
 
-Bài **Orphan resource** giúp người học:
+The **Orphan resource** lesson equips learners to:
 
-1. Phân biệt **không có owner**, **owner không còn hợp lệ**, **thiếu đầu mối chịu trách nhiệm**, với resource vốn **không cần owner cá nhân**.
-2. Nhận diện nguyên nhân orphan ở user/group/service principal/tenant và trong quá trình chuyển quyền, nhập dữ liệu hoặc đồng bộ bất đồng bộ.
-3. Thiết kế kiểm tra quyền theo chủ thể–hành động–tài nguyên–ngữ cảnh mà **không tự tạo ALLOW** khi owner vắng mặt.
-4. Xây dựng cách phát hiện, cách ly, phục hồi/chuyển chủ có thẩm quyền và xử lý cuối vòng đời.
-5. Áp dụng SQL, TypeScript, transaction, kiểm toán và test để tránh **dangling owner**, **last-owner removal**, race/TOCTOU và quyền sai tenant.
-6. Phân tích multi-owner, group owner, service owner, retention/legal hold, grant độc lập và cache/replica cũ.
+1. Distinguish **no owner**, **invalid/ineligible owner**, and **missing accountable contact** from resources that **by design do not require an individual owner**.
+2. Identify orphan root causes across users, groups, service principals, tenants, ownership transfers, data imports, and asynchronous sync.
+3. Design subject–action–resource–context permission checks that **never auto-ALLOW** when an owner is absent.
+4. Build detection, quarantine, authorized recovery/transfer, and end-of-lifecycle handling.
+5. Apply SQL, TypeScript, transactions, auditing, and testing to prevent **dangling owners**, **last-owner removal**, races/TOCTOU, and wrong-tenant permissions.
+6. Analyze multi-owner, group owner, service owner, retention/legal holds, independent grants, and stale caches/replicas.
 
-## 1. Orphan resource là gì?
+## 1. What is an orphan resource?
 
-Trong bảo mật và phân quyền, **orphan resource** là tài nguyên không còn chủ sở hữu hoặc đầu mối chịu trách nhiệm **hợp lệ theo mô hình ownership bắt buộc của hệ thống**.
+In security and authorization, an **orphan resource** is a resource that no longer has a **valid owner or accountable contact required by the system's mandatory ownership model**.
 
-Ví dụ project **project-17** ở tenant **north** bắt buộc có một owner là user còn active trong tenant:
+For example, project **project-17** in tenant **north** requires an active tenant user as owner:
 
 ~~~text
-Trước:
+Before:
   project:project-17
       ownerUserId = usr-81
 
@@ -28,68 +28,68 @@ Trước:
       active = true
       membership(tenant:north) = active
 
-Sau offboarding:
+After offboarding:
   project:project-17
-      ownerUserId = usr-81       (tham chiếu cũ còn đó)
+      ownerUserId = usr-81       (stale reference remains)
   user:usr-81
       membership(tenant:north) = revoked
 
-Câu hỏi:
-  Owner hiện còn hợp lệ không?
-  Ai được tiếp quản và bằng quyền nào?
-  Resource và dữ liệu sẽ được bảo vệ ra sao trong lúc chờ phục hồi?
+Questions:
+  Is the current owner still valid?
+  Who may take over and under which permission?
+  How are the resource and data protected while awaiting recovery?
 ~~~
 
-**Owner ID còn trong database không chứng minh owner đang hợp lệ.** Ngược lại, **ownerUserId=null** không tự chứng minh resource có lỗi nếu loại tài nguyên được thiết kế là **tenant-owned** hoặc **system-owned** và không bắt buộc owner cá nhân.
+**A remaining owner ID in the database does not prove the owner is valid.** Conversely, **`ownerUserId=null` does not automatically indicate a bug** if that resource type is **tenant-owned** or **system-owned** and does not require an individual owner.
 
-### 1.1. Các trường hợp dễ nhầm
+### 1.1. Easily confused states
 
-| Trạng thái | Ví dụ | Ý nghĩa |
+| State | Example | Meaning |
 | --- | --- | --- |
-| **Unassigned** | Resource yêu cầu owner nhưng chưa được gán | Ứng viên orphan |
-| **Dangling reference** | ownerId trỏ tới principal đã bị hard-delete | Lỗi toàn vẹn và khả năng orphan |
-| **Owner ineligible** | User còn tồn tại nhưng mất tenant membership bắt buộc | Có thể orphan theo policy |
-| **Owner suspended** | User bị khóa tạm thời | Có thể cần recovery; không luôn coi là owner đã mất |
-| **Owner group empty** | Group owner không còn thành viên đủ điều kiện | Cần xét định nghĩa trách nhiệm; không mặc nhiên orphan |
-| **Owner khác còn hiệu lực** | Một trong hai đồng owner nghỉ việc | Không orphan nếu vẫn đáp ứng số owner tối thiểu |
-| **Ownerless by design** | Cấu hình chung do tenant quản lý | Không phải lỗi khi policy cho phép |
-| **Mất một grant** | User mất role editor nhưng vẫn có owner hợp lệ | Chưa chắc là orphan |
-| **Không ai truy cập được** | Policy DENY hoặc hệ thống lỗi dù owner còn tồn tại | Vấn đề khả dụng/authorization, không nhất thiết owner bị mất |
-| **Storage orphan** | Blob không còn document tham chiếu | Khác orphan ownership, dù cần xử lý vòng đời riêng |
+| **Unassigned** | Resource requires an owner yet none assigned | Orphan candidate |
+| **Dangling reference** | `ownerId` points to a hard-deleted principal | Integrity error and likely orphan |
+| **Owner ineligible** | User still exists yet lost required tenant membership | Potentially orphaned per policy |
+| **Owner suspended** | User temporarily locked | May need recovery; not always treated as lost owner |
+| **Owner group empty** | Owner group has no eligible members left | Requires checking responsibility rules; not automatically orphaned |
+| **Other owner remains valid** | One of two co-owners leaves | Not orphaned if minimum owner threshold still holds |
+| **Ownerless by design** | Shared tenant-managed configuration | Not an error when policy allows it |
+| **Lost a single grant** | User loses editor role while valid owner exists | Not necessarily orphaned |
+| **Inaccessible to everyone** | Policy DENY or system outage despite valid owner | Availability/authorization issue, not lost owner |
+| **Storage orphan** | Blob with no referencing document | Different from ownership orphan, though needing lifecycle cleanup |
 
-**Orphan là một kết luận theo resource type và policy**, không đơn thuần là phép kiểm tra SQL **owner_id IS NULL**.
+**Orphan is a conclusion derived from resource type and policy**, not merely a SQL check `owner_id IS NULL`.
 
-### 1.2. Owner khác creator, admin và custodian
+### 1.2. Owner vs. creator, admin, and custodian
 
-- **Creator/createdBy:** ai đã tạo tài nguyên, thường là metadata lịch sử.
-- **Owner:** chủ thể được gán quan hệ trách nhiệm hoặc một tập quyền theo chính sách.
-- **Administrator:** role quản trị trong scope, không tự sở hữu mọi tài nguyên.
-- **Custodian/steward:** đầu mối vận hành, phục hồi hoặc tuân thủ; có thể không được đọc nội dung.
-- **Tenant owner:** tổ chức/phạm vi sở hữu dữ liệu; không đồng nghĩa toàn bộ user của tenant có quyền.
-- **Service principal:** danh tính workload tạo hoặc quản lý tài nguyên theo phạm vi được cấp, không mặc định là owner người dùng.
+- **Creator/createdBy:** who initially created the resource, usually historical metadata.
+- **Owner:** subject assigned accountability or policy-defined permissions.
+- **Administrator:** scoped governance role; does not automatically own every resource.
+- **Custodian/steward:** operations, recovery, or compliance contact; may lack content-read access.
+- **Tenant owner:** organizational scope holding the data; does not grant every tenant user access.
+- **Service principal:** workload identity creating or managing resources within granted scope; not a human owner by default.
 
-**Không mặc định gán owner bằng creator, người sửa gần nhất, user đang gọi API hoặc admin đầu tiên tìm thấy.** Những phương án đó có thể tạo quyền ngoài ý muốn.
+**Never auto-assign owner to the creator, last editor, API caller, or first admin found.** Those shortcuts create unintended access.
 
-## 2. Nguyên nhân tạo orphan resource
+## 2. Causes of orphan resources
 
-| Nguyên nhân | Tình huống | Hậu quả |
+| Cause | Scenario | Consequence |
 | --- | --- | --- |
-| Offboarding | User cuối cùng sở hữu workspace rời tenant | Thiếu đầu mối quản trị |
-| Hard-delete principal | Bản ghi tài nguyên còn ID đã xóa | Dangling owner reference |
-| Account deactivation | Principal bị khóa nhưng relation chưa cập nhật | Policy owner-derived dễ dùng dữ liệu cũ |
-| Membership revoked | Owner vẫn active nhưng không còn thuộc tenant nguồn | Nguy cơ vượt tenant |
-| Group deleted | Folder có owner là group đã giải thể | Không còn relation owner hợp lệ |
-| Empty owner group | Group vẫn tồn tại, không còn thành viên quản lý | Có thể không có người chịu trách nhiệm |
-| Service principal retired | Integration/job owner bị vô hiệu | Resource kỹ thuật vẫn tồn tại |
-| Transfer không nguyên tử | Xóa owner cũ rồi thêm owner mới gặp lỗi | Khoảng trống quyền sở hữu |
-| Hai request đồng thời | Hai owner cùng xóa mình sau khi kiểm tra còn owner khác | Mất owner cuối |
-| Import/migration | Resource mang owner ID không mapping được | Orphan phát hiện muộn |
-| Tenant merge/split | Principal chuyển tenant khác | Scope của quan hệ bị sai |
-| Policy đổi | Mới yêu cầu owner bắt buộc/loại owner khác | Một số resource trở thành orphan theo rule mới |
-| Async propagation trễ | DB đổi nhưng graph/authorization cache vẫn cũ | Quyền cũ tiếp tục hoặc owner mới chưa có hiệu lực |
-| Partial create | Resource commit nhưng ownership insert thất bại | Resource sống nhưng chưa được gán owner |
+| Offboarding | Sole owner of a workspace leaves the tenant | Missing governance contact |
+| Hard-delete principal | Resource record retains deleted ID | Dangling owner reference |
+| Account deactivation | Principal locked while relation stays stale | Owner-derived policies risk trusting stale state |
+| Membership revoked | Owner stays active globally yet leaves source tenant | Cross-tenant leakage risk |
+| Group deleted | Folder owned by a dissolved group | No valid owner relation remains |
+| Empty owner group | Group exists with zero remaining managers | Potentially no accountable human |
+| Service principal retired | Integration/job owner disabled | Technical resource remains without active owner |
+| Non-atomic transfer | Removing old owner succeeds, adding new owner fails | Ownership gap |
+| Two concurrent requests | Both owners self-remove after seeing another owner | Last owner lost |
+| Import/migration | Resource carries unmapped owner ID | Orphan discovered late |
+| Tenant merge/split | Principal moves to another tenant | Relation scope breaks |
+| Policy change | Policy newly mandates ownership/different owner kind | Existing resources become orphaned under new rules |
+| Async propagation lag | DB updates while graph/authz cache remains stale | Old rights linger or new owner lacks effect |
+| Partial create | Resource commits while ownership insert fails | Live resource without assigned owner |
 
-### 2.1. Có thể có nhiều ý nghĩa của ownership
+### 2.1. Multiple meanings of ownership can coexist
 
 ~~~text
 resource: financial-report-17
@@ -99,13 +99,13 @@ resource: financial-report-17
     approvalOwner = user:usr-81
 ~~~
 
-Nếu **approvalOwner** rời tổ chức, báo cáo có thể trở thành orphan đối với **quy trình phê duyệt**, nhưng vẫn có tenant owner và technical custodian hợp lệ.
+If **approvalOwner** leaves the organization, the report becomes orphaned for the **approval workflow**, while retaining valid tenant ownership and technical custodianship.
 
-Nên mô hình hóa **loại ownership và quyền đi kèm** thay vì đặt một field owner duy nhất rồi suy “owner có mọi quyền”.
+Model **ownership types and their associated permissions** instead of using one owner field and assuming "owner holds every permission".
 
-## 3. Mô hình dữ liệu ownership
+## 3. Ownership data models
 
-### 3.1. Một owner trực tiếp
+### 3.1. Single direct owner
 
 ~~~text
 documents(
@@ -117,14 +117,14 @@ documents(
 )
 ~~~
 
-Ưu điểm: đơn giản. Hạn chế:
+Advantage: simple. Limitations:
 
-- **owner_user_id** có thể null hoặc dangling nếu schema cho phép;
-- foreign key tới users **không bảo đảm active membership đúng tenant**;
-- không diễn đạt được đồng owner, owner group hoặc trách nhiệm thay thế;
-- cập nhật owner vẫn cần authorization và kiểm tra successor.
+- **owner_user_id** can become null or dangling if schema allows;
+- a foreign key to `users` **does not enforce active membership in the right tenant**;
+- cannot express co-owners, group owners, or fallback responsibility;
+- updating owner still requires authorization and successor validation.
 
-### 3.2. Nhiều owner qua bảng quan hệ
+### 3.2. Multiple owners via relationship table
 
 ~~~text
 resource_owners(
@@ -139,127 +139,127 @@ resource_owners(
 )
 ~~~
 
-Tài nguyên có thể yêu cầu một hoặc nhiều owner hợp lệ. **Đếm số row active là chưa đủ** nếu principal đã bị khóa, membership mất, group bị xóa hoặc grant hết hạn.
+A resource may require one or more valid owners. **Counting rows with `active=true` is insufficient** if the principal is locked, membership was revoked, the group was deleted, or the grant expired.
 
-### 3.3. Ownership ở cấp tổ chức
+### 3.3. Organization-level ownership
 
-Một resource có thể luôn thuộc tenant theo chính sách, không yêu cầu owner cá nhân. Khi đó **ownerUserId=null** là trạng thái bình thường. Tuy nhiên, quyền quản lý/đọc/xóa vẫn phải được cấp qua role/permission **đúng scope**, không tự mở quyền cho mọi user trong tenant.
+A resource may always belong to the tenant per policy without needing an individual owner. Here **`ownerUserId=null` is normal**. Still, management/read/delete permissions must flow through **properly scoped** roles/permissions rather than opening access to every tenant user.
 
-### 3.4. Bất biến của loại resource
+### 3.4. Resource-type invariants
 
-Giả sử project active bắt buộc có ít nhất một owner đủ điều kiện:
+Suppose an active project must have at least one eligible owner:
 
 ~~~text
 project.ownerRequired == true
 
 INVARIANT:
-  owner subject type được hỗ trợ;
-  owner hiện active và được quyền ở đúng tenant;
-  owner relation chưa revoke/expired;
-  số owner hợp lệ >= 1 khi project active;
-  ngoại lệ transfer_pending có workflow và hạn xử lý rõ.
+  owner subject type is supported;
+  owner is currently active and authorized in the exact tenant;
+  owner relation is neither revoked nor expired;
+  valid owner count >= 1 while project is active;
+  transfer_pending exception has an explicit workflow and deadline.
 ~~~
 
-Đây là bất biến nghiệp vụ cần được kiểm tra **ở thời điểm thay đổi dữ liệu** hoặc bằng cơ chế đồng bộ nhất quán. Nếu hệ thống hỗ trợ giai đoạn transition, phải định nghĩa trạng thái và thời hạn; không để một ngoại lệ chờ chuyển giao tồn tại vô hạn.
+This business invariant must be enforced **at data mutation time** or via a consistent synchronization mechanism. If the system allows a transition window, define its states and deadlines; never let a pending-transfer exception persist indefinitely.
 
-## 4. Ownership không phải đường cấp quyền vô điều kiện
+## 4. Ownership is not an unconditional grant path
 
-Một rule **không an toàn**:
+An **unsafe** rule:
 
 ~~~text
 PERMIT document.read IF principal.id == resource.ownerUserId
 ~~~
 
-Nếu usr-81 đã rời tenant north nhưng userId vẫn tồn tại, rule trên có thể tiếp tục cho phép đọc tài liệu north, bỏ qua tenant membership, trạng thái tài khoản và revoke.
+If `usr-81` left tenant `north` yet their `userId` still exists, this rule lets them keep reading `north` documents, bypassing tenant membership, account status, and revocation.
 
-Một rule minh họa chặt hơn:
+A tighter illustrative rule:
 
 ~~~text
 PERMIT document.read IF
   principal.active == true
-  AND resource.tenantId được server xác minh
-  AND principal có tenant membership/ủy quyền còn hiệu lực
-  AND owner relationship còn hợp lệ với resource này
-  AND owner relation được phép cấp action document.read
-  AND không có DENY/ABAC condition ngăn truy cập
+  AND resource.tenantId is server-verified
+  AND principal holds valid tenant membership/delegation
+  AND owner relationship remains valid for this resource
+  AND owner relation is permitted to grant document.read
+  AND no DENY/ABAC condition blocks access
 ~~~
 
-**Không được suy owner có toàn quyền.** Một owner có thể quản lý chia sẻ nhưng vẫn không được xóa tài liệu đang legal hold, xuất dữ liệu restricted hoặc chuyển tenant không được phê duyệt.
+**Never infer an owner holds full privileges.** An owner may manage sharing while still being forbidden from deleting records under legal hold, exporting restricted data, or transferring tenants without approval.
 
-### 4.1. Khi owner mất hiệu lực
+### 4.1. When the owner becomes invalid
 
-- Không coi resource là **public** chỉ vì owner null.
-- Không cấp quyền cho user đang thực hiện request.
-- Không tự chuyển owner sang creator/admin mặc định.
-- Có thể tiếp tục cho phép grant **độc lập** như viewer/reader nếu policy rõ ràng và đáp ứng điều kiện.
-- Có thể chặn update/delete/share trong trạng thái quarantine.
-- Cho phép **recovery** theo một permission riêng, giới hạn vào đúng tenant/resource.
-- Không xóa dữ liệu chỉ vì orphan; cần xét retention, legal hold và nghĩa vụ nghiệp vụ.
+- Never treat the resource as **public** merely because owner is null.
+- Never grant permissions to whoever makes the request.
+- Never auto-transfer ownership to the creator or a default admin.
+- May continue honoring **independent** grants such as viewer/reader if policy explicitly permits and conditions hold.
+- May block update/delete/share while quarantined.
+- Allow **recovery** via a dedicated permission scoped strictly to that tenant/resource.
+- Never delete data solely for being orphaned; respect retention, legal holds, and business obligations.
 
-**Fail closed nghĩa là không thực hiện action được bảo vệ khi thiếu PERMIT đáng tin**, không phải xóa resource hoặc chặn mọi thao tác kiểm kê/phục hồi có thẩm quyền.
+**Fail closed means refusing protected actions when a trustworthy PERMIT is absent**, not deleting resources or blocking authorized inventory/recovery operations.
 
-## 5. Phân loại tình trạng orphan
+## 5. Classifying orphan conditions
 
-| Trạng thái | Điều đã được xác minh | Hành động hợp lý |
+| Status | What was verified | Appropriate action |
 | --- | --- | --- |
-| **healthy** | Owner còn đủ điều kiện | Xét policy bình thường |
-| **unassigned** | Không có owner nhưng resource yêu cầu owner | Đưa vào assignment/recovery |
-| **dangling_owner** | Owner ID không resolve được | Không dùng grant owner, kiểm tra dữ liệu |
-| **owner_inactive** | Owner suspended/deactivated | Xét lifecycle policy, phục hồi nếu cần |
-| **owner_outside_tenant** | Membership yêu cầu không còn | Không cấp quyền qua owner cũ |
-| **empty_owner_group** | Group không có người chịu trách nhiệm | Kiểm tra yêu cầu ownership; có thể cần custodian |
-| **transfer_pending** | Đang chờ người nhận và approval | Quy tắc tạm thời, hạn xử lý |
-| **quarantined** | Đã phát hiện rủi ro cần cách ly | Chỉ action khôi phục có thẩm quyền |
-| **recovered** | Có owner mới, đã kiểm chứng | Re-evaluate permission, invalidation |
-| **unknown** | PIP/relationship service lỗi | INDETERMINATE, không coi là healthy |
+| **healthy** | Owner remains eligible | Evaluate normal policy |
+| **unassigned** | No owner on resource requiring one | Route to assignment/recovery |
+| **dangling_owner** | Owner ID fails to resolve | Refuse owner grant, inspect data |
+| **owner_inactive** | Owner suspended/deactivated | Follow lifecycle policy, recover if needed |
+| **owner_outside_tenant** | Required membership no longer exists | Grant no access via old owner |
+| **empty_owner_group** | Group has no accountable members | Check ownership rules; may need custodian |
+| **transfer_pending** | Awaiting recipient and approval | Temporary rules, bounded deadline |
+| **quarantined** | Risk detected requiring isolation | Authorized recovery actions only |
+| **recovered** | New owner assigned and verified | Re-evaluate permissions, invalidate caches |
+| **unknown** | PIP/relationship service error | INDETERMINATE, never treat as healthy |
 
-**Known missing** khác **unknown**: đã truy vấn và xác định không có owner khác với không thể truy vấn vì timeout. Không biến unknown thành **owner = currentUser** hoặc gán một owner phỏng đoán.
+**Known missing** differs from **unknown**: querying and confirming zero owners is distinct from failing to query due to timeout. Never turn unknown into **`owner = currentUser`** or guess an owner.
 
-## 6. Owner mất khi offboarding hoặc tenant đổi
+## 6. Losing an owner during offboarding or tenant changes
 
-Một quy trình offboarding nên kiểm kê tài nguyên thuộc ownership của user trước khi tháo membership/role, trừ tình huống khẩn cấp buộc khóa credential ngay.
+An offboarding workflow should inventory resources owned by the user before stripping memberships/roles, except in emergencies requiring immediate credential revocation.
 
 ~~~mermaid
 flowchart TD
-    A["Offboarding principal"] --> B["Kiểm kê resource/ownership"]
-    B --> C["Kiểm tra tenant, legal hold, loại chủ thể"]
-    C --> D{"Còn owner hợp lệ khác?"}
-    D -->|"Có"| E["Xác minh invariant còn thỏa"]
-    D -->|"Không"| F["Tạo workflow transfer/recovery"]
-    F --> G{"Đã nhận và phê duyệt?"}
-    G -->|"Có"| H["Commit owner mới atomically"]
-    G -->|"Chưa"| I["Quarantine hoặc giữ quản lý hạn chế"]
-    E --> J["Revoke membership/credential/grant"]
+    A["Offboarding principal"] --> B["Inventory resources/ownership"]
+    B --> C["Check tenant, legal hold, subject type"]
+    C --> D{"Another valid owner remains?"}
+    D -->|"Yes"| E["Verify invariant still holds"]
+    D -->|"No"| F["Open transfer/recovery workflow"]
+    F --> G{"Accepted and approved?"}
+    G -->|"Yes"| H["Commit new owner atomically"]
+    G -->|"No"| I["Quarantine or hold under restricted governance"]
+    E --> J["Revoke membership/credentials/grants"]
     H --> J
     I --> J
-    J --> K["Invalidate authorization cache/index"]
-    K --> L["Audit, reconcile, đóng quy trình"]
+    J --> K["Invalidate authz cache/index"]
+    K --> L["Audit, reconcile, close workflow"]
 ~~~
 
-Nếu principal bị xâm nhập, **khóa quyền đăng nhập ngay** quan trọng hơn giữ user hoạt động chỉ để chuyển owner. Có thể khóa trước và chuyển các resource sang trạng thái recovery có kiểm soát.
+If a principal is compromised, **revoking login access immediately** outweighs keeping the user active solely to transfer owners. Lock first and transition affected resources into controlled recovery.
 
-### 6.1. Tenant đóng, hợp nhất hoặc chia tách
+### 6.1. Tenant closure, merge, or split
 
-Tenant shutdown, merge hoặc split phải có quy trình về export, legal hold, deletion, retention và chuyển quyền. Không tự chuyển tài nguyên sang tenant khác vì owner user đã đổi tenant. Cần **mapping có thẩm quyền**, scope và phê duyệt; trùng tên group hoặc userId không đủ tạo quan hệ hợp lệ.
+Tenant shutdown, merge, or split requires workflows for exports, legal holds, deletion, retention, and permission transfer. Never move resources to another tenant merely because an owner user changed tenants. Require **authoritative mapping**, scope, and approval; matching group names or `userId`s alone does not establish valid relations.
 
-## 7. Liên hệ với RBAC, ABAC, ACL và ReBAC
+## 7. Relationship to RBAC, ABAC, ACL, and ReBAC
 
-| Mô hình | Owner vắng mặt tác động thế nào? | Điều phải kiểm tra |
+| Model | Impact of absent owner | What must be checked |
 | --- | --- | --- |
-| **RBAC** | User từng owner vẫn có role ở tenant khác | Role binding đúng tenant/scope, không tái dùng role toàn cục |
-| **ABAC** | Điều kiện ownerId == principal.id có thể dựa owner cũ | Principal active, membership, owner relation có thẩm quyền |
-| **ACL** | Có thể còn viewer độc lập với owner | Không tự promote viewer thành owner |
-| **ReBAC** | Owner là group/chuỗi quan hệ; group mất member | Tập owner hiệu lực và rule inheritance |
-| **Field-level** | Recovery admin được phép đổi owner nhưng không được đọc salary/secret | Tách permission recovery khỏi content-read |
-| **Service principal** | Workload owner bị retire | Recovery và credential rotation có phạm vi |
-| **Delegation** | Job được queue trước khi owner mất quyền | Quyền hiện hành hoặc delegated grant có hạn |
-| **Tenant** | Owner user chuyển sang tenant khác | Tenant thực và cross-tenant policy, không suy quyền |
+| **RBAC** | Former owner still holds roles in another tenant | Role binding scoped to exact tenant; never reuse global roles |
+| **ABAC** | Condition `ownerId == principal.id` may match stale owner | Active principal, membership, authoritative owner relation |
+| **ACL** | Independent viewer grants may persist | Never auto-promote a viewer to owner |
+| **ReBAC** | Owner is a group/chain; group loses members | Effective owner set and inheritance rules |
+| **Field-level** | Recovery admin may change owner yet not read salary/secrets | Separate recovery permission from content-read |
+| **Service principal** | Workload owner retired | Scoped recovery and credential rotation |
+| **Delegation** | Job queued before owner lost permissions | Live permissions or bounded delegated grants |
+| **Tenant** | Owner user moved to another tenant | Real tenant and cross-tenant policy; never infer rights |
 
-Không gán orphan cho **người chỉnh sửa cuối** hoặc **người có quyền đọc rộng**. Một viewer có thể được xem nhưng không được transfer ownership.
+Never assign orphans to the **last editor** or a **broad reader**. A viewer may read without holding permission to transfer ownership.
 
-### 7.1. Quyền recovery tách biệt
+### 7.1. Dedicated recovery permissions
 
-Ví dụ permission có thể gồm:
+Example permissions:
 
 ~~~text
 resource.owner.inspect_metadata
@@ -270,23 +270,23 @@ resource.owner.release_quarantine
 resource.owner.audit
 ~~~
 
-**resource.owner.recover** không tự cấp **resource.read_content**, **credential.export** hoặc quyền xóa dữ liệu. Có thể chuyển ownership bằng metadata và approval mà không xem nội dung nhạy cảm.
+**resource.owner.recover** does not automatically grant **resource.read_content**, **credential.export**, or delete rights. Ownership can be transferred using metadata and approvals without inspecting sensitive contents.
 
-## 8. Quy trình phục hồi an toàn
+## 8. Safe recovery workflows
 
-### 8.1. Các lựa chọn
+### 8.1. Options
 
-| Biện pháp | Trường hợp dùng | Điều kiện |
+| Measure | When used | Conditions |
 | --- | --- | --- |
-| **Reassign owner** | Có người/nhóm kế nhiệm | Actor có recover/transfer, successor hợp lệ, audit |
-| **Co-owner / multi-owner** | Cần continuity | Cardinality, role và trách nhiệm được định nghĩa |
-| **Tenant custodian** | Cần giữ resource chưa có owner cá nhân | Custodian chỉ có quyền quản lý phù hợp |
-| **Quarantine** | Owner không đáng tin, dữ liệu nhạy cảm | Chặn action nguy hiểm, lối ra có phê duyệt |
-| **Archive** | Resource hết dùng nhưng cần lưu | Retention, truy cập archive, legal hold |
-| **Delete** | Resource thật sự được phép hủy | Kiểm tra retention/hold, xác nhận thẩm quyền |
-| **Investigation** | Không xác định được owner vì PIP lỗi | Không tự gán lại theo suy đoán |
+| **Reassign owner** | Successor person/group available | Actor holds recover/transfer, valid successor, audit |
+| **Co-owner / multi-owner** | Continuity needed | Cardinality, roles, and duties defined |
+| **Tenant custodian** | Holds resources lacking individual owners | Custodian holds strictly scoped management rights |
+| **Quarantine** | Untrusted owner, sensitive data | Block risky actions, require approval to exit |
+| **Archive** | Resource retired yet retained | Retention, archive access rules, legal holds |
+| **Delete** | Resource legitimately eligible for destruction | Verify retention/hold, confirm authority |
+| **Investigation** | Owner indeterminate due to PIP failure | Never guess-assign |
 
-### 8.2. Transfer có kiểm soát
+### 8.2. Controlled transfer
 
 ~~~mermaid
 sequenceDiagram
@@ -313,23 +313,23 @@ sequenceDiagram
     E-->>M: Actual result
 ~~~
 
-Một **PERMIT cho transfer** không chứng minh transfer đã commit. Nếu DB trả conflict, audit cần ghi conflict; nếu cache chưa đồng bộ, không nói ownership đã có hiệu lực ở mọi điểm thực thi.
+A **PERMIT for transfer** does not prove the transfer committed. If the DB returns conflict, audit logs must record conflict; if caches are not yet synced, never claim ownership is active across all enforcement points.
 
-### 8.3. Break glass không phải bypass tùy ý
+### 8.3. Break-glass is not arbitrary bypass
 
-Nếu tài nguyên không còn owner hợp lệ, tổ chức có thể có cơ chế **emergency recovery** do nhóm được ủy quyền dùng. Nó vẫn phải:
+When a resource lacks any valid owner, an organization may maintain an **emergency recovery** mechanism for an authorized team. It must still require:
 
-- Có permission đúng tenant và resource type.
-- Có lý do, phê duyệt hoặc cơ chế khẩn cấp đã được định nghĩa.
-- Bảo vệ xác thực, giới hạn thời gian, trách nhiệm giải trình và audit độc lập.
-- Hạn chế truy cập nội dung nếu chỉ cần đổi owner.
-- Có rà soát hậu kiểm.
+- Permission scoped to the exact tenant and resource type.
+- Explicit reason, approval, or defined emergency trigger.
+- Strong authentication, time limits, accountability, and independent auditing.
+- Restricted content access when only ownership needs changing.
+- Post-action review.
 
-**Break glass là một đường chính sách riêng có kiểm soát**, không phải tùy tiện bỏ qua authorization.
+**Break-glass is a separate controlled policy path**, not arbitrary skipping of authorization.
 
-## 9. SQL phát hiện orphan candidate bằng dữ liệu có thẩm quyền
+## 9. SQL to detect orphan candidates from authoritative data
 
-Để quan sát, giả sử ứng dụng có **một owner là user** cho mỗi document và owner bắt buộc khi document active.
+For illustration, assume the application has **one user owner** per document and requires an owner when active.
 
 ~~~text
 documents(
@@ -342,7 +342,7 @@ tenant_users(
 )
 ~~~
 
-Bảng **tenant_users** biểu diễn membership của user trong tenant. **Status = active** là điều kiện eligibility trong ví dụ. Một sản phẩm có thể cho phép owner đang tạm ngưng vẫn được giữ trách nhiệm; khi đó cần thay đổi định nghĩa, không sao chép quy tắc active này nguyên xi.
+**tenant_users** represents user membership in the tenant. **`status = active`** is the eligibility rule here. Another product might let temporarily suspended owners retain responsibility; adjust the definition rather than copying this active rule verbatim.
 
 ~~~sql
 SELECT
@@ -373,81 +373,81 @@ WHERE d.owner_required = TRUE
 ORDER BY d.tenant_id, d.id;
 ~~~
 
-**Ý nghĩa:** Query này trả danh sách **ứng viên cần kiểm tra hoặc phục hồi** theo định nghĩa chỉ hỗ trợ owner là user active. Nó **không tự cấp quyền**, không sửa owner, cũng không thể khẳng định tài nguyên chắc chắn orphan nếu còn các loại owner khác hoặc workflow đặc biệt.
+**Meaning:** This query lists **candidates for review or recovery** under the single-active-user-owner rule. It **grants no permissions**, modifies no owners, and cannot confirm a resource is truly orphaned if other owner kinds or special workflows apply.
 
-### 9.1. Những giới hạn của query
+### 9.1. Query limitations
 
-- Nếu group/service principal hoặc đồng owner được hỗ trợ, cần kiểm tra **tập các owner hợp lệ**, không chỉ owner_user_id.
-- Membership missing khác user global record missing. Query này không phân biệt chúng.
-- Nếu tenant đang offboarding, pending transfer hoặc archived, quy tắc ownerRequired có thể khác.
-- Status có thể thay đổi đồng thời; một lần scan chỉ phản ánh snapshot tương ứng, không chứng minh quyền tại thời điểm mutation.
-- Không cần và không nên log dữ liệu nội dung tài liệu khi kiểm kê orphan.
-- Nếu PIP timeout, query không chạy hoặc kết quả thiếu, phải báo **scan incomplete**, không coi danh sách trống là không có orphan.
+- If group/service principals or co-owners are supported, check the **full set of valid owners**, not just `owner_user_id`.
+- Missing membership differs from a missing global user record; this query does not distinguish them.
+- Offboarding tenants, pending transfers, or archived items may alter `ownerRequired` rules.
+- Statuses can change concurrently; a scan reflects one snapshot, not commit-time authorization.
+- Never log document content when inventorying orphans.
+- If the PIP times out, the query fails, or results are incomplete, report **scan incomplete** rather than treating an empty list as zero orphans.
 
-### 9.2. Kiểm tra đa owner
+### 9.2. Checking multi-owner resources
 
-Với bảng **resource_owners**, một phép đo tốt cần hỏi:
+With a **resource_owners** table, a sound metric asks:
 
 ~~~text
 eligibleOwnerCount(resource) =
-  số principal distinct
-  có relationship owner còn hiệu lực,
-  đúng tenant/resource,
-  đúng subject type,
-  principal/group/service đủ điều kiện theo policy,
-  không expired/revoked.
+  count of distinct principals
+  holding an active owner relationship,
+  matching tenant/resource,
+  matching subject type,
+  where principal/group/service meets policy eligibility,
+  not expired/revoked.
 ~~~
 
-Bất biến: **eligibleOwnerCount >= minRequiredOwners** khi resource active.
+Invariant: **`eligibleOwnerCount >= minRequiredOwners`** while the resource is active.
 
-Đếm row bằng COUNT(*) không đủ: một group owner có thể bị xóa, hai tuple có thể trỏ cùng principal, hoặc một principal user đã bị vô hiệu hóa. Với group owner, phải quy định nhóm rỗng có được xem là owner hợp lệ hay không theo mục đích nghiệp vụ. Việc nhóm rỗng có thể vẫn là một đối tượng sở hữu có nghĩa về pháp lý/quản trị; không tự tuyên bố orphan khi policy chưa định nghĩa.
+`COUNT(*)` rows is insufficient: an owner group may be deleted, two tuples may reference the same principal, or a user principal may be disabled. For group owners, define whether an empty group counts as valid for business purposes. An empty group may remain a meaningful legal/governance entity; never declare it orphaned until policy says so.
 
-## 10. Cập nhật owner an toàn: atomicity, concurrency và last-owner rule
+## 10. Safe owner updates: atomicity, concurrency, and the last-owner rule
 
-Một kiểu lỗi race:
+A race condition:
 
 ~~~text
-Ban đầu: owners = {An, Bình}
+Initially: owners = {An, Binh}
 
-Request A: An muốn xóa mình; thấy Bình vẫn là owner -> OK.
-Request B: Bình muốn xóa mình; thấy An vẫn là owner -> OK.
+Request A: An removes herself; sees Binh still owns -> OK.
+Request B: Binh removes himself; sees An still owns -> OK.
 
-Cả hai commit:
+Both commit:
   owners = {}
-  => resource mất owner cuối
+  => resource loses its last owner
 ~~~
 
-Nếu ứng dụng yêu cầu luôn có ít nhất một owner, **kiểm tra COUNT ở application trước hai transaction riêng không đủ**. Cần xử lý đồng thời ở điểm commit, ví dụ khóa row resource chung, dùng transaction isolation thích hợp hoặc ràng buộc dữ liệu đã được thiết kế.
+If the application requires at least one owner at all times, **checking `COUNT` in application code before two separate transactions is insufficient**. Handle concurrency at commit time—via shared resource row locks, suitable transaction isolation, or designed data constraints.
 
-### 10.1. Quy tắc không thể xóa owner cuối
+### 10.1. Cannot remove the last owner
 
-Tại API thay đổi owner:
+At the owner-mutation API:
 
-1. Xác thực actor và permission **resource.owner.transfer/manage**.
-2. Xác minh resource ID, tenant thực, owner set và status từ server.
-3. Kiểm tra successor/owner còn lại có đủ điều kiện trong tenant.
-4. Kiểm tra version, quan hệ owner và số lượng owner tối thiểu **trong phạm vi transaction nhất quán**.
-5. Ghi thay đổi và audit/outbox cùng transaction khi có thể.
-6. Commit rồi mới phản hồi thành công; nếu conflict, yêu cầu tải lại trạng thái.
-7. Invalidate/đối soát permission cache, search index, group graph và token liên quan.
+1. Authenticate actor and verify **resource.owner.transfer/manage** permission.
+2. Verify resource ID, real tenant, owner set, and status server-side.
+3. Verify successor or remaining owners are eligible within the tenant.
+4. Verify version, owner relation, and minimum owner count **inside a consistent transaction**.
+5. Write changes and audit/outbox in the same transaction when possible.
+6. Commit before returning success; on conflict, require reloading state.
+7. Invalidate/reconcile permission caches, search indexes, group graphs, and affected tokens.
 
-Một phương án là **gắn mọi transaction thay ownership của một resource với khóa của row resource** để hai request không thể cùng vượt bất biến last-owner. Không chỉ đặt một unique constraint; uniqueness ngăn duplicate owner, nhưng **không ngăn zero owner**.
+One approach is **binding every ownership-mutating transaction on a resource to a lock on that resource row** so two requests cannot both violate the last-owner invariant. Never rely solely on unique constraints; uniqueness prevents duplicates, yet **does not prevent zero owners**.
 
-### 10.2. Ví dụ PostgreSQL chuyển owner đơn
+### 10.2. PostgreSQL single-owner transfer example
 
-Giả sử chỉ có **một owner user**, owner mới bắt buộc active trong đúng tenant. Đây là ví dụ về **mutation có kiểm soát**, không phải cơ chế authorization đầy đủ:
+Assume a **single user owner** where the new owner must be active in the exact tenant. This illustrates a **controlled mutation**, not a complete authorization mechanism:
 
 ~~~sql
 BEGIN;
 
--- Bước 1: server đã xác thực actor và kiểm tra quyền recover/transfer;
--- với yêu cầu chống revoke đồng thời, cần kiểm tra trạng thái quyền
--- trong domain giao dịch/đồng bộ phù hợp, không chỉ tin PERMIT cũ.
+-- Step 1: server already authenticated actor and checked recover/transfer;
+-- to prevent concurrent revocation races, verify permission state
+-- inside a matching transactional/sync domain, not just a stale PERMIT.
 
 -- $1: resource_id
--- $2: tenant_id thực đã xác minh
--- $3: expected_owner_user_id (có thể NULL)
--- $4: proposed_new_owner_user_id đã validate
+-- $2: verified real tenant_id
+-- $3: expected_owner_user_id (may be NULL)
+-- $4: validated proposed_new_owner_user_id
 -- $5: expected_resource_version
 
 SELECT id, owner_user_id, version
@@ -455,8 +455,8 @@ FROM documents
 WHERE id = $1 AND tenant_id = $2
 FOR UPDATE;
 
--- Ứng dụng phải kiểm tra row tồn tại và version/expected owner khớp.
--- Nếu không, ROLLBACK.
+-- Application must check row exists and version/expected owner match.
+-- Otherwise, ROLLBACK.
 
 SELECT user_id
 FROM tenant_users
@@ -465,7 +465,7 @@ WHERE tenant_id = $2
   AND status = 'active'
 FOR SHARE;
 
--- Nếu successor không hợp lệ: ROLLBACK.
+-- If successor invalid: ROLLBACK.
 
 UPDATE documents
 SET owner_user_id = $4,
@@ -476,8 +476,8 @@ WHERE id = $1
   AND version = $5
 RETURNING id, tenant_id, owner_user_id, version;
 
--- Phải kiểm tra UPDATE trả đúng 1 dòng.
--- Nếu 0 dòng: ROLLBACK, không ghi thành công.
+-- Must check UPDATE returned exactly 1 row.
+-- If 0 rows: ROLLBACK, never log success.
 
 INSERT INTO audit_outbox (
     event_id, event_type, resource_id, tenant_id,
@@ -487,54 +487,54 @@ INSERT INTO audit_outbox (
     $1, $2, CURRENT_TIMESTAMP
 );
 
--- Ví dụ tối giản: production còn cần actor, old/new owner,
+-- Minimal example: production also needs actor, old/new owner,
 -- approval, requestId, revision, policyVersion, reason, schemaVersion.
 COMMIT;
 ~~~
 
-**Những điều cần bổ sung trước khi dùng:**
+**Additions required before production use:**
 
-- Không tự tin rằng việc **SELECT ... FOR SHARE** trên membership luôn ngăn mọi thay đổi status theo cách mong muốn; transaction và thao tác offboarding phải có giao thức khóa/phiên bản nhất quán.
-- Nếu actor có PERMIT dựa trên role/relationship ở database khác, transaction trên documents **không tự giải quyết TOCTOU của grant đó**.
-- Nếu owner hiện tại bị hard-delete và owner ID không còn, vẫn cần đánh giá workflow recovery; **expectedOwner** từ client không phải bằng chứng về quyền.
-- Đối với nhiều owner hoặc group owner, phải dùng một thuật toán và schema khác; câu lệnh chỉ phù hợp model một owner user.
-- Outbox insert phải **ở cùng transaction**; báo success chỉ khi commit thành công và định nghĩa rõ trạng thái event delivery.
-- Không tự xóa legal hold hoặc bỏ qua retention khi thay owner.
+- Do not assume `SELECT ... FOR SHARE` on membership blocks all status mutations as desired; transactions and offboarding operations must share a consistent locking/versioning protocol.
+- If the actor received `PERMIT` from roles/relationships in another database, a `documents` transaction **does not solve TOCTOU on that grant**.
+- If the current owner was hard-deleted and the ID no longer exists, still evaluate the recovery workflow; client-sent `expectedOwner` is never authorization evidence.
+- Multi-owner or group-owner models require a different algorithm and schema; this statement fits only single-user-owner models.
+- Outbox inserts must live **in the same transaction**; report success only after commit and define event delivery semantics clearly.
+- Never drop legal holds or bypass retention when changing owner.
 
-### 10.3. Foreign key và unique constraint
+### 10.3. Foreign keys and unique constraints
 
-Có thể bảo vệ một số bất biến tại database:
+Database invariants can protect parts of the model:
 
 ~~~sql
--- Ví dụ cấu trúc minh họa, không phải migration hoàn chỉnh.
--- Yêu cầu tenant_users có khóa UNIQUE(tenant_id, user_id).
+-- Illustrative structural example, not a complete migration.
+-- Requires UNIQUE(tenant_id, user_id) on tenant_users.
 ALTER TABLE documents
 ADD CONSTRAINT owner_same_tenant_ref
 FOREIGN KEY (tenant_id, owner_user_id)
 REFERENCES tenant_users (tenant_id, user_id);
 ~~~
 
-Foreign key hỗ trợ chặn reference không tồn tại hoặc khác tenant. Nhưng:
+Foreign keys help reject nonexistent or cross-tenant references. However:
 
-- Nếu owner_user_id cho phép NULL, FK thường **không buộc có owner**.
-- FK không chứng minh **status='active'**.
-- FK không chứng minh chủ thể có permission làm owner hay quan hệ còn hạn.
-- Hard-delete membership có thể bị FK chặn; cần thiết kế offboarding/soft delete hợp lý.
-- Với bảng nhiều owner, bảo đảm **ít nhất một owner hợp lệ** cần chiến lược nghiệp vụ và transaction, không chỉ foreign key.
+- If `owner_user_id` allows NULL, an FK **does not require an owner to exist**.
+- FKs do not prove **`status='active'`**.
+- FKs do not prove the subject is permitted to own or that the relation is unexpired.
+- Hard-deleting memberships can be blocked by FKs; design offboarding/soft deletes appropriately.
+- With multi-owner tables, preserving **at least one valid owner** needs business/transaction logic, not just foreign keys.
 
-Dùng FK là **một lớp toàn vẹn**, không thay thế authorization server-side.
+Treat FKs as **one integrity layer**, not a replacement for server-side authorization.
 
-## 11. TypeScript: đánh giá trạng thái owner từ bằng chứng đáng tin
+## 11. TypeScript: evaluating owner state from trusted evidence
 
-Ví dụ code sau tách:
+The following code separates:
 
-- **Owner state**: phân loại thông tin về owner.
-- **Authorization decision**: xét action cụ thể, gồm grant độc lập và recovery permission.
-- **Enforcement**: PEP chỉ thực thi khi có PERMIT gắn đúng request.
+- **Owner state**: classifies owner status.
+- **Authorization decision**: evaluates the specific action, including independent grants and recovery permissions.
+- **Enforcement**: PEP executes only on a request-bound PERMIT.
 
-Các trường owner/resource được giả định lấy từ repository/PIP do server kiểm soát.
+Owner/resource fields are assumed to come from server-controlled repositories/PIPs.
 
-### 11.1. Mô hình dữ liệu
+### 11.1. Data model
 
 ~~~typescript
 type Decision =
@@ -584,7 +584,7 @@ type Context = {
 };
 
 type AuthorizationEvidence = {
-  // Những giá trị này phải do PDP/server adapter tạo.
+  // Values must be produced by PDP/server adapters.
   directReadGrant: Evidence<boolean>;
   ownerReadAllowedByPolicy: Evidence<boolean>;
   recoveryGrant: Evidence<boolean>;
@@ -599,15 +599,15 @@ type Input = {
 };
 ~~~
 
-### 11.2. Phân loại orphan
+### 11.2. Classifying orphans
 
 ~~~typescript
 function classifyOwner(input: Input): OwnerState {
   const { resource, owner } = input;
 
   if (!resource.ownerRequired) {
-    // Tài nguyên không yêu cầu owner cá nhân.
-    // Trạng thái healthy chỉ có nghĩa không có vi phạm invariant này.
+    // Resource does not require an individual owner.
+    // Healthy here means only no violation of this invariant.
     return "healthy";
   }
 
@@ -624,9 +624,9 @@ function classifyOwner(input: Input): OwnerState {
 }
 ~~~
 
-**Hàm không phân biệt tạm suspend và offboarding vĩnh viễn**. Đó là lựa chọn giản lược. Chính sách thực tế có thể giữ status riêng và không xem resource là orphan trong khoảng thời gian tạm khóa.
+**This function does not distinguish temporary suspension from permanent offboarding.** That is a deliberate simplification. Production policies may keep a separate status and avoid marking resources orphaned during a short suspension.
 
-### 11.3. Không dùng owner state làm lối cấp quyền
+### 11.3. Never turn owner state into an access bypass
 
 ~~~typescript
 function knownTrue(value: Evidence<boolean>): boolean {
@@ -642,17 +642,17 @@ function authorize(
   if (!principal.active) return "DENY";
   if (resource.lifecycle === "archived") return "DENY";
 
-  // Không dùng tenant tự khai từ client.
+  // Never use client-asserted tenant.
   if (principal.activeTenantId !== resource.tenantId) return "DENY";
 
   const ownerState = classifyOwner(input);
   if (ownerState === "unknown") return "INDETERMINATE";
 
   if (action === "document.recover_owner") {
-    // Recovery chỉ dành cho tài nguyên đã xác định cần khôi phục;
-    // chuyển chủ thông thường phải dùng permission/workflow transfer riêng.
+    // Recovery applies only to resources confirmed needing recovery;
+    // normal transfers must use dedicated transfer permissions/workflows.
     if (ownerState === "healthy") return "DENY";
-    // Permission recovery độc lập với owner; cần approval + MFA.
+    // Recovery permission is independent of owner; requires approval + MFA.
     if (authz.recoveryGrant.kind === "unavailable") {
       return "INDETERMINATE";
     }
@@ -660,11 +660,11 @@ function authorize(
     if (!context.approvedRecovery || !context.mfaVerified) {
       return "DENY";
     }
-    // Ngoài ví dụ cần validate successor và transaction.
+    // Outside this example, validate successor and transaction.
     return "PERMIT";
   }
 
-  // Document read không tự đồng nghĩa owner recovery.
+  // Document read never implies owner recovery.
   if (resource.lifecycle === "quarantined") return "DENY";
 
   if (
@@ -672,8 +672,8 @@ function authorize(
     authz.ownerReadAllowedByPolicy.kind === "unavailable"
   ) return "INDETERMINATE";
 
-  // Một grant độc lập có thể cho phép đọc dù resource orphan,
-  // nếu policy của ứng dụng cho phép và không có DENY khác.
+  // An independent grant may allow reading even if orphaned,
+  // if application policy permits and no other DENY applies.
   if (knownTrue(authz.directReadGrant)) return "PERMIT";
 
   if (
@@ -688,20 +688,20 @@ function authorize(
 }
 ~~~
 
-**Các điều kiện của ví dụ:**
+**Conditions of the example:**
 
-1. Principal, tenant, resource và owner đều phải từ nguồn tin cậy. **ownerUserId** trong JSON từ client không được dùng làm metadata thật.
-2. Recovery grant là một quyền riêng **trên đúng resource/tenant**, không phải cờ boolean do client tạo. Hàm minh họa chỉ thể hiện ngữ nghĩa, chưa chứng minh grant đó hợp lệ.
-3. Chính sách thực tế có thể yêu cầu **DENY tường minh, legal hold, classification, role binding, field-level permissions hoặc context khác** ngay cả khi directReadGrant=true. Chúng phải được PDP/adapter kết hợp trước khi tạo bằng chứng PERMIT.
-4. **resource.ownerRequired=false** được phân loại healthy chỉ cho kiểm tra bất biến owner bắt buộc; nó **không tạo owner grant** vì ownerUserId vẫn được kiểm tra khi authorize read.
-5. Hàm minh họa không tự xử lý workflow approval storage, quota, thời điểm grant hết hạn, account disabled khác hoặc transfer race.
-6. **Unknown owner state** dẫn tới INDETERMINATE; với thao tác cần owner mà nguồn dữ liệu không có, PEP phải fail closed.
-7. Nếu recovery phải hoạt động ngay cả khi owner lookup lỗi, cần một **policy và nguồn dữ liệu recovery độc lập có thẩm quyền**, không được sửa ví dụ thành “owner unknown thì auto PERMIT”. Cơ chế đó vẫn cần giới hạn scope, approvals và audit.
-8. Với tài liệu archived/quarantined, phải định nghĩa rõ action nào còn được thực hiện. Bài ví dụ cho phép recovery ở quarantined, nhưng không ở archived.
-9. Trạng thái **legalHold** không cho phép xóa; ví dụ không có action delete. Nếu thêm action xóa, phải áp dụng legalHold ở đường thực thi.
-10. Không áp dụng trực tiếp cho multi-owner/group/service owner; cần thuật toán eligibility tương ứng.
+1. Principal, tenant, resource, and owner must come from trusted sources. Client JSON **`ownerUserId`** must never be treated as authoritative metadata.
+2. Recovery grant is a separate permission **on the exact resource/tenant**, not a client-created boolean. The illustrative function expresses semantics without proving grant validity by itself.
+3. Production policies may enforce **explicit DENY, legal hold, classification, role bindings, field-level permissions, or other context** even when `directReadGrant=true`. PDP/adapters must combine these before returning PERMIT.
+4. **`resource.ownerRequired=false`** classifies as `healthy` only for the mandatory-owner invariant; it **creates no owner grant** because `ownerUserId` is still checked for owner-based reads.
+5. The sample omits approval storage, quotas, grant expirations, other disabled-account checks, and transfer races.
+6. **Unknown owner state** yields `INDETERMINATE`; for actions requiring owner when data is missing, the PEP must fail closed.
+7. If recovery must operate even when owner lookups fail, define an **authoritative independent recovery policy and data source** rather than changing the example to "unknown owner auto-PERMITs". That path still needs strict scoping, approvals, and audits.
+8. For archived/quarantined documents, define allowed actions clearly. The example allows recovery while quarantined, not while archived.
+9. **`legalHold`** forbids deletion; the example omits a delete action. Adding delete requires enforcing `legalHold` on the execution path.
+10. Not directly applicable to multi-owner/group/service owners; use corresponding eligibility algorithms.
 
-### 11.4. PEP và transaction là hai trách nhiệm riêng
+### 11.4. PEP and transactions are separate responsibilities
 
 ~~~typescript
 type RecoveryRequest = {
@@ -761,58 +761,58 @@ async function recoverOwner(
 }
 ~~~
 
-**Đây là contract minh họa.** Quan trọng nhất là implementation của **transferOwnerAtomically** phải kiểm tra lại invariants/version/approval cần thiết **ở điểm commit**, tránh TOCTOU. Một lần kiểm tra **isEligibleSuccessor** trước transaction không đủ nếu membership của successor có thể thay đổi ngay sau đó.
+**This is an illustrative contract.** Crucially, `transferOwnerAtomically` must re-verify required invariants/versions/approvals **at commit time** to prevent TOCTOU. Checking `isEligibleSuccessor` before the transaction is insufficient if the successor's membership can change immediately afterward.
 
-API phải validate request payload và quyền actor; transaction phải không cho sửa tenant/resource ID từ client. Cần ghi audit rằng **committed** chỉ khi transaction thành công.
+The API must validate request payloads and actor permissions; the transaction must prevent modifying tenant/resource IDs from client data. Record `committed` in the audit log only once the transaction succeeds.
 
-## 12. PEP, PDP, PIP và PAP khi resource orphan
+## 12. PEP, PDP, PIP, and PAP for orphan resources
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **PEP** | Chặn mọi action không có PERMIT hợp lệ; áp dụng trạng thái quarantine/recovery |
-| **PDP** | Xét role, grant, owner relation, scope, DENY, ABAC và permission recover riêng |
-| **PIP** | Trả owner/tenant/resource metadata, membership, status, graph và version từ nguồn tin cậy |
-| **PAP** | Quản lý policy eligibility owner, quyền transfer, approval, break-glass và thời hạn |
-| **Resource store** | Bảo vệ ràng buộc owner/resource, trạng thái lifecycle, version và transaction |
-| **Audit/outbox** | Ghi thay đổi, phân biệt quyết định authorization với commit và lan truyền |
-| **Reconciler** | Phát hiện/đối soát orphan candidates và tình trạng khôi phục |
+| **PEP** | Blocks every action without a valid PERMIT; enforces quarantine/recovery states |
+| **PDP** | Evaluates roles, grants, owner relations, scope, DENYs, ABAC, and separate recover permission |
+| **PIP** | Supplies owner/tenant/resource metadata, memberships, statuses, graphs, and versions from trusted sources |
+| **PAP** | Governs owner-eligibility policies, transfer permissions, approvals, break-glass, and deadlines |
+| **Resource store** | Enforces owner/resource constraints, lifecycle states, versions, and transactions |
+| **Audit/outbox** | Records changes, distinguishing authorization decisions from commits and propagation |
+| **Reconciler** | Detects/reconciles orphan candidates and recovery status |
 
-**Không coi owner=null là reason để tắt authorization middleware.** Ngay cả endpoint chỉ dùng để sửa owner cũng là hành động nhạy cảm có permission riêng.
+**Never treat `owner=null` as a reason to disable authorization middleware.** Even an endpoint dedicated solely to fixing owners is a sensitive action requiring its own permission.
 
-### 12.1. Một request orphan không có nghĩa mọi request phải chặn
+### 12.1. An orphaned resource does not mean every request is blocked
 
-Ví dụ document đang orphan nhưng có viewer ACL hợp lệ:
+For example, an orphaned document with a valid viewer ACL:
 
 ~~~text
 principal usr-reader:
-  document.read qua ACL còn active -> có thể PERMIT theo policy
-  document.owner.transfer         -> DENY
+  document.read via active ACL -> may PERMIT per policy
+  document.owner.transfer      -> DENY
 
 principal usr-recovery:
-  document.owner.recover ở tenant north -> có thể PERMIT với approval
-  document.read_content                -> có thể DENY theo field/data policy
+  document.owner.recover in tenant north -> may PERMIT with approval
+  document.read_content                  -> may DENY per field/data policy
 ~~~
 
-Phân quyền theo **action và object**, không phải một cờ **isOrphan** cấp quyền cho tất cả.
+Authorize per **action and object**, not via an **`isOrphan`** flag granting access across the board.
 
-## 13. Cache, index, token và quyền còn sót
+## 13. Caches, indexes, tokens, and leftover permissions
 
-Sau khi owner bị disable/revoke:
+After an owner is disabled/revoked:
 
-- **PDP cache** có thể còn owner-derived PERMIT.
-- **Search index** có thể còn owner ID hoặc ACL cũ, khiến tài liệu xuất hiện sai phạm vi.
-- **JWT/claim** có thể chứa owner/grant ở thời điểm đăng nhập, nhưng nay đã cũ.
-- **Saved export/signed URL** có thể còn hiệu lực theo TTL.
-- **Background job** có thể chạy thay user đã mất quyền.
-- **Webhook/notification** có thể gửi metadata về owner cũ cho người nhận ngoài phạm vi.
+- **PDP cache** may still hold an owner-derived PERMIT.
+- **Search index** may retain old owner IDs or ACLs, surfacing documents out of scope.
+- **JWTs/claims** may contain login-time owner/grant claims that are now stale.
+- **Saved exports/signed URLs** may remain active until TTL expiry.
+- **Background jobs** may run on behalf of a user who lost access.
+- **Webhooks/notifications** may send metadata about old owners to out-of-scope recipients.
 
-Một key cache đơn giản:
+A simple cache key:
 
 ~~~text
 cache["doc-81"] = PERMIT
 ~~~
 
-là không an toàn vì bỏ principal, action, tenant, version và context. Cần ràng buộc theo những thuộc tính ảnh hưởng tới quyết định, ví dụ:
+is unsafe because it omits principal, action, tenant, version, and context. Bind keys to the attributes influencing the decision, for example:
 
 ~~~text
 principalId, action, resourceId, tenantId,
@@ -821,87 +821,87 @@ policyVersion, resourceVersion, authzEpoch,
 relevantContext, delegatedScope
 ~~~
 
-**Cache key đúng vẫn cần invalidation hoặc revalidation**. Khi quyền bị thu hồi, những kết quả cũ phải hết hiệu lực theo cam kết độ trễ mà hệ thống công bố.
+**Even a proper cache key needs invalidation or revalidation.** When permissions are revoked, stale entries must expire within the system's published latency commitment.
 
-### 13.1. Thu hồi owner grant không đồng nghĩa thu hồi toàn bộ quyền
+### 13.1. Revoking owner grants does not mean revoking all access
 
-Sau transfer, owner cũ có thể vẫn là viewer qua group hoặc ACL trực tiếp. Nếu chính sách yêu cầu không còn truy cập gì, phải thu hồi **mọi đường cấp quyền hiệu lực** liên quan, không chỉ cập nhật owner_id.
+Post-transfer, the old owner may remain a viewer via a group or direct ACL. If policy mandates zero remaining access, revoke **every effective grant path** involved, not merely `owner_id`.
 
-Ngược lại, owner mới không tự nhận mọi action nếu owner relation trong mô hình chỉ tạo một số permission nhất định.
+Conversely, the new owner does not gain every action if the owner relation only yields specific permissions in the model.
 
-### 13.2. Job và service principal
+### 13.2. Jobs and service principals
 
-Một job backup/export có thể được queue khi owner cũ còn hợp lệ. Trước lúc chạy, owner bị thu hồi hoặc tenant bị đóng. Worker có service principal quyền kỹ thuật rộng không được mặc nhiên thay thế quyền hiệu lực của user.
+A backup/export job may be queued while the old owner was valid. Before execution, the owner is revoked or the tenant closes. A worker holding broad technical privileges must not substitute for the user's effective permissions.
 
-Cần chọn một trong các mô hình được định nghĩa rõ:
+Pick an explicitly defined model:
 
-- **Reauthorize at execution:** kiểm tra lại quyền người khởi tạo và trạng thái resource hiện tại trước khi thực thi.
-- **Delegated authorization:** sử dụng ủy quyền đã chốt có scope, expiry và cơ chế revoke thích hợp.
-- **System lifecycle job:** action vận hành độc lập có permission system riêng, không tự xuất dữ liệu cho user ngoài quyền.
+- **Reauthorize at execution:** recheck the initiator's permissions and current resource state before executing.
+- **Delegated authorization:** rely on a finalized delegation with bounded scope, expiry, and revocation.
+- **System lifecycle job:** an independent operational action with its own system permissions that never exports data to unauthorized users.
 
-Một job kỹ thuật có thể tiếp tục lưu trữ để bảo đảm retention nhưng không được dùng lý do đó để gửi dữ liệu nhạy cảm tới người đã rời tenant.
+A technical job may continue archiving to satisfy retention without using that as an excuse to deliver sensitive data to someone who left the tenant.
 
-## 14. Phát hiện orphan và đối soát định kỳ
+## 14. Detecting orphans and periodic reconciliation
 
-Không phải orphan nào cũng xuất hiện trực tiếp trong request. Một số tài nguyên ít được truy cập, ownership graph cập nhật chậm hoặc migration từ hệ thống cũ có thể để sót resource nhiều tháng.
+Not every orphan surfaces immediately in live requests. Rarely accessed resources, slow ownership-graph updates, or legacy migrations can leave resources orphaned for months.
 
-Một **reconciler** có thể:
+A **reconciler** can:
 
-1. Lấy danh sách tài nguyên thuộc loại **ownerRequired**.
-2. Đọc owner/relationship từ nguồn có thẩm quyền, phân biệt **không có owner** và **không truy vấn được owner**.
-3. Kiểm tra từng chủ thể theo tenant, status, loại owner, relation, thời hạn và điều kiện eligibility.
-4. Đếm số owner hợp lệ theo policy.
-5. Phân loại healthy, candidate_orphan, unknown, pending_transfer, quarantined.
-6. Đối chiếu các owner grants có hiệu lực khác, resource lifecycle, legal hold và trạng thái tenant.
-7. Sinh **finding** có request/run ID, phiên bản dữ liệu và mức rủi ro; tránh tự động sửa khi chưa có đủ thẩm quyền.
-8. Gửi vào workflow recovery được phê duyệt hoặc cách ly theo rule.
-9. Reconcile lần nữa sau chuyển giao; đóng finding chỉ khi bất biến mới được kiểm chứng.
+1. Query resources of types marked **`ownerRequired`**.
+2. Read owner/relationships from authoritative sources, distinguishing **unowned** from **unable to query owner**.
+3. Check each subject for tenant, status, owner kind, relation, expiration, and eligibility.
+4. Count valid owners per policy.
+5. Classify as `healthy`, `candidate_orphan`, `unknown`, `pending_transfer`, or `quarantined`.
+6. Cross-check other active owner grants, resource lifecycle, legal holds, and tenant status.
+7. Emit **findings** carrying request/run ID, data versions, and risk level; avoid auto-fixing without proper authority.
+8. Route into an approved recovery workflow or quarantine per rules.
+9. Reconcile again post-transfer; close findings only after verifying the new invariant.
 
 ~~~mermaid
 flowchart TD
-    A["Reconciler chạy theo lịch/sự kiện"] --> B["Đọc resource + owner source"]
-    B --> C{"Dữ liệu đầy đủ, tin cậy?"}
-    C -->|"Không"| U["UNKNOWN: retry + alert"]
-    C -->|"Có"| D["Đánh giá owner eligibility"]
-    D --> E{"Đủ owner hợp lệ?"}
-    E -->|"Có"| H["HEALTHY hoặc trạng thái đúng lifecycle"]
-    E -->|"Không"| F["Candidate orphan + risk classification"]
-    F --> G{"Được phép tự sửa theo policy?"}
-    G -->|"Không"| I["Approval / quarantine / review"]
-    G -->|"Có"| J["Recovery workflow scoped"]
-    I --> K["Audit + theo dõi SLA"]
+    A["Reconciler runs on schedule/event"] --> B["Read resource + owner source"]
+    B --> C{"Data complete and trustworthy?"}
+    C -->|"No"| U["UNKNOWN: retry + alert"]
+    C -->|"Yes"| D["Evaluate owner eligibility"]
+    D --> E{"Sufficient valid owners?"}
+    E -->|"Yes"| H["HEALTHY or valid lifecycle state"]
+    E -->|"No"| F["Candidate orphan + risk classification"]
+    F --> G{"Auto-remediation permitted by policy?"}
+    G -->|"No"| I["Approval / quarantine / review"]
+    G -->|"Yes"| J["Scoped recovery workflow"]
+    I --> K["Audit + track SLA"]
     J --> K
-    K --> L["Đọc lại sau commit, xác minh invariant"]
+    K --> L["Re-read post-commit, verify invariant"]
 ~~~
 
-**Không chạy remediation bằng tài khoản database toàn quyền rồi bỏ qua permission model.** Worker kiểm kê có thể có quyền **inspect metadata** rộng hơn user thường, nhưng bước **transfer/delete/quarantine** phải là hành động riêng được xác thực, giới hạn và audit.
+**Never remediate with a super-privileged database account bypassing the permission model.** Inventory workers may hold broader **metadata-inspection** rights than ordinary users, yet **transfer/delete/quarantine** steps must be authenticated, bounded, audited actions.
 
-### 14.1. Idempotency và duplicate findings
+### 14.1. Idempotency and duplicate findings
 
-Một event owner.revoke có thể được giao nhiều lần. Không tạo nhiều owner mới mỗi lần retry; dùng **eventId**, resourceId, expectedVersion, idempotency key hoặc unique constraint phù hợp. Phân biệt:
+An `owner.revoke` event may be delivered multiple times. Never create multiple new owners per retry; use **`eventId`**, `resourceId`, `expectedVersion`, idempotency keys, or unique constraints. Distinguish:
 
-- **Finding detected:** có dấu hiệu orphan.
-- **Recovery requested:** workflow đã mở.
-- **Recovery approved:** được duyệt.
-- **Transfer committed:** database đã lưu owner mới.
-- **Authorization propagation verified:** đường quyền mới/cũ đã cập nhật theo SLA.
-- **Finding resolved:** đã kiểm tra invariant thực tế.
+- **Finding detected:** orphan signal observed.
+- **Recovery requested:** workflow opened.
+- **Recovery approved:** approved.
+- **Transfer committed:** database persisted new owner.
+- **Authorization propagation verified:** new/old permission paths updated within SLA.
+- **Finding resolved:** invariant verified in live state.
 
-Một response **202 Accepted** khi tạo recovery job **không phải owner đã được phục hồi**.
+A **202 Accepted** response creating a recovery job **does not mean ownership has been recovered**.
 
-## 15. Kiểm toán ownership và quyền riêng tư
+## 15. Ownership auditing and privacy
 
-Audit phải hỗ trợ trả lời:
+Audits must help answer:
 
-- Ai là actor? User/service nào? Có effective principal được đại diện không?
-- Resource nào, thuộc tenant nào, có legal hold hay retention nào liên quan?
-- Owner trước và sau là ai/loại chủ thể nào, theo version nào?
-- Hành động là **assign, transfer, recover, revoke, quarantine hay delete**?
-- Principal có quyền hành động đó theo policy nào và approval nào?
-- Transaction có commit không? Các hệ thống cache/PDP/search đã đồng bộ đến đâu?
-- Vì sao resource được coi là orphan hoặc unknown?
+- Who was the actor? Which user/service? Was there an effective principal being represented?
+- Which resource, in which tenant, with what legal hold or retention?
+- Who/what subject kind were the old and new owners, and at which versions?
+- Was the action **assign, transfer, recover, revoke, quarantine, or delete**?
+- Under which policy and approval was the principal authorized?
+- Did the transaction commit? How far have caches/PDPs/searches synchronized?
+- Why was the resource flagged as orphan or unknown?
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -926,201 +926,197 @@ Ví dụ:
 }
 ~~~
 
-Đây là metadata minh họa, không phải hợp đồng log chung. Nếu transaction chưa commit, **không được log outcome committed**. Nếu cache chưa xác minh, **propagationStatus=pending** là thông tin trung thực hơn “completed globally”.
+This is illustrative metadata, not a universal log schema. If the transaction did not commit, **never log outcome as `committed`**. If caches remain unverified, **`propagationStatus=pending`** is far more honest than `"completed globally"`.
 
-**Không ghi dữ liệu nhạy cảm của resource** (nội dung tài liệu, salary, token, API key, private key) chỉ để giải thích ownership. Audit có thể tiết lộ sơ đồ quản trị và danh tính user/group, vì vậy quyền xem audit phải có tenant isolation và retention hợp lý.
+**Never log sensitive resource data** (document content, salaries, tokens, API keys, private keys) merely to explain ownership. Audit logs can reveal org charts and user/group identities, so audit read access needs tenant isolation and sensible retention.
 
-### 15.1. Metrics quan trọng
+### 15.1. Key metrics
 
-| Metric | Theo dõi |
+| Metric | Tracks |
 | --- | --- |
-| **orphan_candidates_total** | Số resource có dấu hiệu mất owner theo loại/tenant |
-| **orphan_unknown_total** | Không đánh giá được do source lỗi/snapshot thiếu |
-| **orphan_age_seconds** | Thời gian từ khi phát hiện đến lúc phục hồi |
-| **ownership_transfer_conflicts_total** | Tranh chấp version/race khi chuyển owner |
-| **owner_last_removal_denied_total** | Số lần chặn xóa owner cuối |
-| **orphan_recovery_requests_total** | Workflow recovery đã mở |
-| **orphan_recovery_committed_total** | Transfer/recovery đã commit thực |
-| **owner_ineligible_total** | Owner không đáp ứng policy eligibility |
-| **ownership_policy_errors_total** | PDP/PIP không đánh giá được quyền |
-| **owner_revocation_propagation_lag_seconds** | Độ trễ thay đổi ownership đến điểm thực thi |
-| **orphaned_sensitive_resources_total** | Resource nhạy cảm đang chờ quản lý |
-| **quarantined_resource_age_seconds** | Thời gian resource bị cách ly |
+| **orphan_candidates_total** | Resources showing owner loss by type/tenant |
+| **orphan_unknown_total** | Unassessable resources due to source error/incomplete snapshot |
+| **orphan_age_seconds** | Time from detection to recovery |
+| **ownership_transfer_conflicts_total** | Version/race conflicts during owner transfer |
+| **owner_last_removal_denied_total** | Blocked attempts to remove last owner |
+| **orphan_recovery_requests_total** | Recovery workflows opened |
+| **orphan_recovery_committed_total** | Actually committed transfers/recoveries |
+| **owner_ineligible_total** | Owners failing policy eligibility |
+| **ownership_policy_errors_total** | PDP/PIP authorization evaluation failures |
+| **owner_revocation_propagation_lag_seconds** | Delay until ownership changes reach enforcement points |
+| **orphaned_sensitive_resources_total** | Sensitive resources awaiting stewardship |
+| **quarantined_resource_age_seconds** | Duration resources remain quarantined |
 
-Không gắn từng resourceId, userId hoặc tên tài liệu vào labels metrics thông thường vì có thể gây cardinality cao và lộ metadata. Chi tiết thuộc audit/incident store có kiểm soát.
+Avoid putting individual `resourceId`s, `userId`s, or document titles into standard metric labels, as that causes high cardinality and metadata leakage. Details belong in controlled audit/incident stores.
 
-### 15.2. Alert không tự là kết luận lỗi
+### 15.2. Alerts are not automatically bugs
 
-Tăng số lượng owner_inactive có thể do offboarding hàng loạt, chính sách mới, migration hoặc một lỗi dữ liệu. Cần đối chiếu **version, tenant, loại resource, thời điểm event và dữ liệu PIP**. Tránh tự động gán owner cho bất kỳ user nào chỉ để giảm số cảnh báo trên dashboard.
+A spike in `owner_inactive` may stem from mass offboarding, new policies, migrations, or a data bug. Correlate **versions, tenants, resource types, event timestamps, and PIP data**. Avoid auto-assigning ownership to random users just to clear dashboard alerts.
 
-## 16. Ma trận kiểm thử orphan resource
+## 16. Orphan resource test matrix
 
-Thiết lập ứng dụng giả định:
+Hypothetical application setup:
 
-- Tenant **north** và **south**.
-- Document **doc-81** ở north yêu cầu một owner user active của north.
-- User **An** là owner hiện hành của doc-81; **Bình** là viewer; **Chi** là recovery admin được cấp quyền recovery trong north.
-- **doc-99** thuộc south.
-- Các quyền object-level đọc và quyền recovery được kiểm tra độc lập.
-- Có tính năng soft delete, workflow phê duyệt, cache PDP, search index, async job và audit.
+- Tenants **north** and **south**.
+- Document **doc-81** in north requires an active north user owner.
+- User **An** is current owner of doc-81; **Binh** is viewer; **Chi** is recovery admin authorized for recovery in north.
+- **doc-99** belongs to south.
+- Object-level reads and recovery permissions are tested independently.
+- Features soft deletes, approval workflows, PDP caches, search indexes, async jobs, and auditing.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Owner An active, membership north hợp lệ | Owner state healthy |
-| owner_user_id=null trên resource bắt buộc owner | Orphan candidate: unassigned |
-| owner_user_id trỏ tới record không tồn tại | Dangling candidate; không dùng owner grant |
-| Owner An bị disabled | Owner-derived action không tự PERMIT; trạng thái theo policy |
-| Owner còn account nhưng rời tenant north | Không dùng quyền owner trong north; recovery phù hợp |
-| Owner tạm suspended và policy giữ owner responsibility | Không tự gán lại khi chưa hết quy trình |
-| Resource ownerless by design | Không coi là orphan chỉ vì null |
-| Có hai owner, một người rời tenant | Không orphan nếu còn đủ owner hợp lệ |
-| Có hai row owner cùng một principal | Không coi là hai owner độc lập nếu yêu cầu distinct owners |
-| Owner là group còn tồn tại nhưng không có thành viên | Xử lý đúng định nghĩa empty group và trách nhiệm |
-| Owner là service đã retire | Cần kiểm tra lifecycle/reassignment, không tái dùng credential cũ |
-| User An có owner ID nhưng membership north đã revoke | Không ALLOW chỉ vì ownerUserId khớp |
-| Viewer Bình đọc doc-81 khi owner mất | Có thể đọc nếu ACL viewer độc lập và policy cho phép |
-| Viewer Bình cố transfer owner sang chính mình | DENY |
-| Chi recover doc-81 thật sự orphan, đủ approval + MFA | Có thể PERMIT, transaction mới quyết định committed |
-| Chi recover document còn owner healthy | DENY theo permission recovery riêng; transfer bình thường dùng workflow khác |
-| Chi recover doc-99 thuộc south | DENY |
-| Client tự gửi ownerId=currentUser trong payload | Không tự tạo owner grant |
-| Client sửa tenantId trong URL hoặc body | Server dùng tenant thật, không vượt tenant |
-| Client thêm isOwner=true trong request | Không làm PDP cấp quyền |
-| PIP timeout khi kiểm tra owner | INDETERMINATE/fail closed |
-| Reconciler nhận snapshot incomplete | Unknown/retry, không tự kết luận có hay không orphan |
-| Recovery chọn successor không thuộc tenant | Không commit |
-| Successor bị disabled trước khi commit | Transaction/quy trình nhất quán chặn transfer |
-| Hai owner đồng thời tự xóa | Bất biến không có zero-owner phải được bảo vệ |
-| Hai recovery request cùng expectedVersion | Một commit phù hợp, request xung đột phải xử lý lại |
-| Transfer commit nhưng outbox insert lỗi | Rollback theo transaction; không báo committed |
-| Transfer commit nhưng event tới search bị trễ | Theo dõi pending/invalidation và SLA |
-| Policy thay ownerRequired từ false sang true | Phân loại lại và mở review, không tự cấp owner |
-| Resource đang legal hold, user yêu cầu delete vì orphan | DENY khi không có quyền/vi phạm legal hold |
-| Có một admin global nhưng không có tenant recovery scope | Không mặc định cho recovery |
-| Break glass được kích hoạt không có lý do/audit | Test phải phát hiện và từ chối theo policy |
-| Owner bị revoke nhưng direct viewer grant vẫn tồn tại | Effective permissions được xét độc lập |
-| Owner được chuyển nhưng token cũ còn owner grant | Không dùng PERMIT cũ ngoài SLA |
-| Signed download URL tồn tại sau revoke | Kiểm thử TTL/revocation theo hợp đồng |
-| Worker export chạy sau offboarding | Tuân theo policy reauthorization/delegation |
-| REST API chính chặn nhưng GraphQL vẫn trả raw owner data | Integration test phát hiện đường bypass |
-| Audit ghi owner transfer committed khi DB rollback | Test phát hiện audit sai outcome |
-| Search/index vẫn hiển thị tài nguyên restricted sau owner transfer | Kiểm tra sync, projection, tenant và ACL |
-| Tenant north bị đóng nhưng dữ liệu còn hold | Không xóa/chuyển tenant trái retention/approval |
-| Recovery admin chỉ có inspect metadata | Không được tự xem nội dung nhạy cảm |
-| Resource đang archived | Không dùng luồng active recovery khi policy yêu cầu khác |
-| Schema migration làm dangling reference | Phát hiện và đối soát, không tự mở quyền |
-| Reconciler chạy lại cùng event | Idempotent, không tạo nhiều lần chuyển owner |
+| Owner An active, valid north membership | Owner state healthy |
+| `owner_user_id=null` on owner-required resource | Orphan candidate: unassigned |
+| `owner_user_id` points to nonexistent record | Dangling candidate; refuse owner grant |
+| Owner An disabled | Owner-derived actions do not auto-PERMIT; state per policy |
+| Owner has account yet left tenant north | No owner rights in north; trigger appropriate recovery |
+| Owner temporarily suspended and policy retains responsibility | Do not auto-reassign prematurely |
+| Resource ownerless by design | Do not mark orphaned merely because null |
+| Two owners, one leaves tenant | Not orphaned if sufficient valid owners remain |
+| Two owner rows for the same principal | Do not count as two independent owners if distinct owners required |
+| Owner is an existing group with zero members | Handle per empty-group and accountability definition |
+| Owner is a retired service | Check lifecycle/reassignment; never reuse old credentials |
+| User An has owner ID while north membership revoked | Do not ALLOW merely because `ownerUserId` matches |
+| Viewer Binh reads doc-81 while owner missing | May read if independent viewer ACL and policy permit |
+| Viewer Binh tries transferring owner to himself | DENY |
+| Chi recovers truly orphaned doc-81 with approval + MFA | May PERMIT; transaction decides committed |
+| Chi recovers document with healthy owner | DENY under dedicated recovery permission; normal transfer uses another workflow |
+| Chi recovers doc-99 in south | DENY |
+| Client sends `ownerId=currentUser` in payload | Must not mint owner grant |
+| Client alters `tenantId` in URL or body | Server uses real tenant; no cross-tenant access |
+| Client adds `isOwner=true` in request | Must not make PDP grant access |
+| PIP timeout checking owner | INDETERMINATE / fail closed |
+| Reconciler receives incomplete snapshot | Unknown/retry, never conclude orphaned or healthy |
+| Recovery chooses out-of-tenant successor | Must not commit |
+| Successor disabled before commit | Consistent transaction/workflow blocks transfer |
+| Two owners concurrently self-remove | Zero-owner invariant must be preserved |
+| Two recovery requests share `expectedVersion` | One appropriate commit; conflicting request handled properly |
+| Transfer commits while outbox insert fails | Transaction rolls back; never report committed |
+| Transfer commits while search event lags | Track pending/invalidation and SLA |
+| Policy flips `ownerRequired` from false to true | Reclassify and open review, do not auto-assign owner |
+| Resource under legal hold; user requests delete due to orphan | DENY without permission / violating legal hold |
+| Global admin lacks tenant recovery scope | Must not allow recovery by default |
+| Break-glass triggered without reason/audit | Test detects and rejects per policy |
+| Owner revoked while direct viewer grant persists | Effective permissions evaluated independently |
+| Owner transferred while stale token carries owner grant | Reject stale PERMIT past SLA |
+| Signed download URL outlives revocation | Test TTL/revocation per contract |
+| Export worker runs post-offboarding | Follows reauthorization/delegation policy |
+| Main REST API blocks while GraphQL leaks raw owner data | Integration test catches bypass |
+| Audit records committed owner transfer when DB rolls back | Test catches false audit outcome |
+| Search/index still surfaces restricted resource post-transfer | Verify sync, projection, tenant, and ACLs |
+| Tenant north closes while data remains on hold | Do not delete/move tenants against retention/approval |
+| Recovery admin holds metadata-inspect only | Must not view sensitive contents |
+| Archived resource | Do not use active-recovery flow when policy specifies otherwise |
+| Schema migration leaves dangling references | Detect and reconcile; never open permissions |
+| Reconciler replays same event | Idempotent; never triggers duplicate owner changes |
 
-**Các test phải chạy ở API/server và kho dữ liệu**, không chỉ kiểm tra nút “Change owner” bị ẩn trong giao diện. Ngoài response HTTP, cần xác minh **owner set, dữ liệu không đổi khi DENY, audit, cache, trạng thái workflow và độ mới permission**.
+**Tests must execute against server APIs and data stores**, not merely check whether the "Change owner" button is hidden in the UI. Beyond HTTP responses, verify **owner sets, unchanged data on DENY, audits, caches, workflow states, and permission freshness**.
 
-### 16.1. Kiểm thử bất biến last-owner
+### 16.1. Testing the last-owner invariant
 
-Giả sử một project cần ít nhất một owner hợp lệ:
+Suppose a project needs at least one valid owner:
 
 ~~~text
 Initial:
-  owners = {An, Bình}
+  owners = {An, Binh}
   minRequiredOwners = 1
 
 Concurrent:
   request A removes An
-  request B removes Bình
+  request B removes Binh
 
 Required:
-  tại mọi trạng thái committed, eligibleOwnerCount >= 1
-  hoặc resource được đưa qua một workflow trạng thái đặc biệt
-  đã được định nghĩa và bảo vệ nhất quán.
+  across all committed states, eligibleOwnerCount >= 1
+  or resource transitions through a dedicated, consistently guarded
+  special lifecycle workflow.
 ~~~
 
-Không chấp nhận kết quả **owners={}** trên resource active nếu policy cấm. Cần kiểm thử với concurrency thực, không chỉ chạy hai case tuần tự.
+Never accept **`owners={}`** on an active resource if policy forbids it. Test with genuine concurrency, not merely two sequential cases.
 
-### 16.2. Kiểm thử source và status
+### 16.2. Testing source and status
 
-Đảm bảo khác biệt giữa:
+Ensure clear separation between:
 
-- **không có owner** xác nhận bởi PIP;
-- **không có kết quả** vì PIP timeout;
-- **owner record tồn tại** nhưng account inactive;
-- **owner còn hiệu lực** nhưng không có quyền thực hiện action cụ thể;
-- **owner khác đã tiếp quản**, nhưng cache chưa cập nhật.
+- **no owner** confirmed by PIP;
+- **no result** due to PIP timeout;
+- **owner record exists** yet account inactive;
+- **active owner** lacking permission for the specific action;
+- **new owner took over** while cache stays stale.
 
-Không được biến các trạng thái này thành cùng một boolean thuận lợi cho ALLOW hoặc auto-reassign.
+Never collapse these states into one permissive boolean favoring ALLOW or auto-reassignment.
 
-## 17. Bài tập tình huống: Workspace mất owner sau offboarding
+## 17. Case study: Workspace loses owner after offboarding
 
-**Bối cảnh:** SaaS có hai tenant **atlas** và **nova**. Tenant atlas có workspace **workspace-payroll** chứa báo cáo lương và các tích hợp chạy theo lịch.
+**Context:** A SaaS platform hosts tenants **atlas** and **nova**. Tenant `atlas` owns **workspace-payroll** containing salary reports and scheduled integrations.
 
-- **An** là owner duy nhất của workspace-payroll.
-- **Bình** là viewer một số báo cáo, không có quyền share hoặc thay owner.
-- **Chi** là tenant recovery manager của atlas, có permission **workspace.owner.recover** nhưng không được đọc nội dung salary.
-- **Dũng** là admin một project khác ở atlas, không có recovery permission với workspace-payroll.
-- **svc-payroll** là service principal chạy xuất báo cáo theo lịch và được ủy quyền một số action.
-- An chuyển sang tenant nova; tài khoản vẫn tồn tại nhưng membership ở atlas bị revoke.
-- Workspace có ownerUserId của An; search index và PDP cache chưa nhận thay đổi.
-- Một job export của An đã được queue trước khi membership bị revoke.
-- Workspace có legal hold và một signed download URL còn hạn.
-- Chi muốn chuyển ownership sang **Em**, người thuộc atlas nhưng chưa được phê duyệt làm owner.
-- Có endpoint **PATCH /workspace-payroll** cho phép client gửi **ownerUserId**.
+- **An** is the sole owner of `workspace-payroll`.
+- **Binh** is a viewer on several reports, lacking share or owner-change rights.
+- **Chi** is tenant recovery manager for `atlas`, holding **`workspace.owner.recover`** yet forbidden from reading salary contents.
+- **Dung** administers another project in `atlas` without recovery permission on `workspace-payroll`.
+- **`svc-payroll`** is a service principal running scheduled report exports with specific delegated actions.
+- An transfers to tenant `nova`; her account still exists while her `atlas` membership is revoked.
+- The workspace still holds An's `ownerUserId`; search index and PDP cache have not updated yet.
+- An export job queued by An is sitting in the queue from before revocation.
+- The workspace has a legal hold and an unexpired signed download URL.
+- Chi wants to transfer ownership to **Em**, who belongs to `atlas` yet lacks owner approval.
+- Endpoint **`PATCH /workspace-payroll`** lets clients send **`ownerUserId`**.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Workspace-payroll có phải orphan candidate không dù ownerUserId vẫn có giá trị?
-2. Vì sao không được dùng ownerUserId=An để tiếp tục cấp quyền ở atlas?
-3. Bình có thể tiếp tục đọc những báo cáo đã có ACL viewer không? Có thể đổi owner không?
-4. Vì sao Dũng không tự có quyền recovery dù mang role admin ở project khác?
-5. Chi có được đọc salary khi xử lý recovery không?
-6. Nếu Em chưa được phê duyệt, có được chuyển owner ngay không?
-7. Có thể dùng **ownerUserId** từ PATCH body như bằng chứng caller có quyền thay owner không?
-8. Signed URL và job export cần được xử lý như thế nào sau khi An rời atlas?
-9. Legal hold ảnh hưởng thế nào đến phương án xóa workspace?
-10. Nếu hai recovery request đồng thời cố chuyển owner sang người khác, cần bảo vệ gì?
-11. Vì sao việc gán owner cho “người sửa gần nhất” không phải phương án an toàn?
-12. Nếu owner lookup service lỗi, reconciler có nên gán owner mặc định không?
-13. Cần audit và theo dõi các mốc nào để kết luận recovery đã hoàn tất?
-14. Nếu Em trở thành owner nhưng grant viewer của Bình vẫn còn, quyền của Bình có tự mất không?
+1. Is `workspace-payroll` an orphan candidate even though `ownerUserId` still holds a value?
+2. Why must `ownerUserId=An` not continue granting access in `atlas`?
+3. Can Binh keep reading reports he has viewer ACLs for? Can he change the owner?
+4. Why does Dung lack recovery authority despite holding an admin role in another project?
+5. May Chi read salary reports while executing recovery?
+6. If Em lacks approval, can ownership be transferred immediately?
+7. Can **`ownerUserId`** from the PATCH body serve as evidence the caller can change ownership?
+8. How must signed URLs and export jobs be handled after An leaves `atlas`?
+9. How does legal hold affect deleting the workspace?
+10. If two concurrent recovery requests attempt to assign different owners, what protection is needed?
+11. Why is assigning ownership to the "last editor" unsafe?
+12. If the owner lookup service fails, should the reconciler assign a default owner?
+13. Which audit events and milestones confirm recovery is complete?
+14. Once Em becomes owner while Binh's viewer grant remains, do Binh's permissions vanish automatically?
 
-**Gợi ý lời giải:**
+**Suggested answers:**
 
-1. **Có**, theo mô hình owner bắt buộc còn membership atlas, An đã mất điều kiện đó; đây là ứng viên orphan dù ID tồn tại.
-2. Owner equality không đủ; cần principal active, membership/grant đúng tenant và policy hiện hành.
-3. **Có thể đọc** theo grant viewer độc lập nếu không có DENY và policy cho phép. **Không** được đổi owner chỉ vì có read.
-4. Admin ở một project không đồng nghĩa recovery permission trên workspace thuộc scope khác.
-5. **Không mặc định**; permission recover/inspect metadata khác salary.read.
-6. **Không** nếu approval là điều kiện bắt buộc; cần successor eligibility và phê duyệt.
-7. **Không**; body là input đề nghị thay đổi. Actor/tenant/resource/permission phải được server xác minh.
-8. Kiểm tra lại quyền khi job chạy hoặc delegated scope đúng model; signed URL có TTL/revocation riêng, không tự biến mất khi owner relation đổi.
-9. **Không được xóa** khi legal hold vẫn có hiệu lực theo policy; orphan không phải lý do bỏ retention.
-10. Dùng transaction, version, locking/conditional write và audit; chỉ commit khi successor còn hợp lệ.
-11. Người sửa gần nhất có thể là viewer/service, thuộc tenant khác hoặc không được phê duyệt; tự gán tạo quyền leo thang.
-12. **Không.** Unknown từ PIP timeout phải retry/fail closed, không biến thành unassigned đã xác nhận.
-13. Ghi finding, approval, decision, owner trước/sau, commit, graph/cache propagation, invariant readback, timestamp và requestId.
-14. **Không tự mất**; ACL viewer có thể tiếp tục hợp lệ. Nếu mục tiêu offboarding là chặn hoàn toàn, phải kiểm tra và thu hồi mọi đường grant liên quan theo policy.
+1. **Yes**; under the model requiring active `atlas` membership, An lost eligibility—an orphan candidate despite the ID remaining.
+2. Owner equality is insufficient; requires active principal, valid membership/grants in the right tenant, and current policy.
+3. **May read** under independent viewer grant if no DENY applies and policy allows. **Cannot** change owner merely by having read access.
+4. Admin in one project does not imply recovery permission on a workspace in another scope.
+5. **Not by default**; recover/metadata-inspect permissions differ from `salary.read`.
+6. **No** when approval is mandatory; requires successor eligibility and approval.
+7. **No**; body is a proposed change input. Actor, tenant, resource, and permissions must be verified server-side.
+8. Re-verify permissions at job execution or enforce properly bounded delegations; signed URLs follow their own TTL/revocation rather than vanishing automatically on owner change.
+9. **Cannot delete** while legal hold remains active per policy; being orphaned never overrides retention.
+10. Use transactions, versions, locking/conditional writes, and auditing; commit only while the successor remains valid.
+11. The last editor might be a viewer, service, cross-tenant user, or unapproved; auto-assigning escalates privileges.
+12. **No.** Unknown from PIP timeout must retry/fail closed rather than masquerading as confirmed unassigned.
+13. Record finding, approval, decision, before/after owners, commit, graph/cache propagation, invariant readback, timestamp, and `requestId`.
+14. **Not automatically**; viewer ACLs can remain valid. If offboarding intends complete cutoff, inspect and revoke all relevant grant paths per policy.
 
-## 18. Checklist triển khai
+## 18. Implementation checklist
 
-- [ ] Mỗi loại resource có định nghĩa rõ ownerRequired, loại owner hỗ trợ và số lượng owner tối thiểu.
-- [ ] Phân biệt owner với creator, tenant owner, admin, custodian và service principal.
-- [ ] Không kết luận orphan chỉ từ ownerId=null; kiểm tra resource type, lifecycle và policy.
-- [ ] Xác minh owner ID, tenant, principal status, membership, relationship, expiry từ nguồn có thẩm quyền.
-- [ ] Phân biệt known missing với PIP unavailable và xử lý unknown theo fail closed.
-- [ ] Owner equality không tạo permission nếu principal/action/tenant/context không thỏa.
-- [ ] Không tự gán owner cho currentUser, lastEditor, creator hoặc admin không được ủy quyền.
-- [ ] Quyền recover/transfer/quarantine tách khỏi read/export/delete và kiểm soát theo scope.
-- [ ] Có workflow approval, successor validation, MFA/break-glass nếu policy yêu cầu.
-- [ ] Transfer và last-owner removal bảo vệ bất biến trong transaction/locking/version.
-- [ ] Có quy trình offboarding, tenant merge/split, group/service principal lifecycle.
-- [ ] Orphan không tự hủy legal hold, retention hoặc nghĩa vụ quản lý dữ liệu.
-- [ ] Xử lý quyền độc lập từ RBAC, ACL, ABAC, ReBAC, group và delegation.
-- [ ] Cache, token, search, signed URL, worker được theo dõi khi ownership/revoke thay đổi.
-- [ ] Reconciler có trạng thái, retry, idempotency, SLA và không tự sửa khi dữ liệu không rõ.
-- [ ] Audit phân biệt authorization, commit, event propagation và recovery verified.
-- [ ] Test cross-tenant, concurrent last-owner, TOCTOU, owner ineligible, recovery bypass và batch/job.
-- [ ] Hệ thống có đường giải quyết orphan với quyền tối thiểu, không dựa vào super-admin mặc định.
+- [ ] Each resource type clearly defines `ownerRequired`, supported owner kinds, and minimum owner count.
+- [ ] Owner is distinguished from creator, tenant owner, admin, custodian, and service principal.
+- [ ] Never diagnose orphans solely from `ownerId=null`; check resource type, lifecycle, and policy.
+- [ ] Verify owner ID, tenant, principal status, membership, relationship, and expiry from authoritative sources.
+- [ ] Distinguish known missing from PIP unavailable and handle unknown fail-closed.
+- [ ] Owner equality grants no permissions unless principal/action/tenant/context all hold.
+- [ ] Never auto-assign ownership to `currentUser`, `lastEditor`, creator, or unauthorized admin.
+- [ ] Separate recover/transfer/quarantine permissions from read/export/delete and bind to scope.
+- [ ] Enforce approval workflows, successor validation, and MFA/break-glass when policy requires.
+- [ ] Protect transfers and last-owner removals inside transactions/locking/versioning.
+- [ ] Maintain processes for offboarding, tenant merge/split, and group/service-principal lifecycles.
+- [ ] Orphans never void legal holds, retention, or data-governance obligations.
+- [ ] Handle independent grants across RBAC, ACL, ABAC, ReBAC, groups, and delegations.
+- [ ] Track caches, tokens, search, signed URLs, and workers upon ownership/revocation changes.
+- [ ] Reconcilers track states, retries, idempotency, SLAs, and avoid guessing on unclear data.
+- [ ] Audits distinguish authorization, commit, event propagation, and verified recovery.
+- [ ] Test cross-tenant, concurrent last-owner, TOCTOU, ineligible owners, recovery bypasses, and batches/jobs.
+- [ ] System resolves orphans under least privilege without relying on default super-admins.
 
-## Ghi nhớ
+## Key takeaways
 
-**Orphan resource không đơn giản là một row có ownerId null; nó là tài nguyên không còn owner hoặc người chịu trách nhiệm đủ điều kiện theo chính sách ownership của loại tài nguyên đó.** Chủ sở hữu có thể mất hiệu lực khi user rời tenant, group bị giải thể, service principal bị thu hồi hoặc quá trình transfer gặp lỗi. Hệ thống phải kiểm tra **principal, action, resource, context**, tenant thực, hiệu lực của owner relationship và các grant độc lập. **Không có owner hợp lệ không tạo ra ALLOW mới**: cần deny by default/fail closed cho action không có bằng chứng quyền, đồng thời duy trì recovery/quarantine có phê duyệt, transaction bảo vệ last-owner, audit và kiểm thử. Không tự gán owner cho bất kỳ ai chỉ để xóa cảnh báo; mục tiêu là **phục hồi trách nhiệm quản trị mà không leo thang đặc quyền hoặc làm mất dữ liệu**.
-
-
-
-
+**An orphan resource is not simply a row with a null `ownerId`; it is a resource lacking an eligible owner or accountable steward under that resource type's ownership policy.** Owners lose eligibility when users leave tenants, groups dissolve, service principals retire, or transfers fail mid-way. Systems must evaluate **principal, action, resource, context**, real tenant, owner relationship validity, and independent grants. **Lacking a valid owner never creates a new ALLOW**: enforce deny-by-default/fail-closed for unbacked actions while running approved recovery/quarantine, last-owner-safe transactions, auditing, and tests. Never assign ownership to an arbitrary person just to silence alerts; the goal is **restoring governance accountability without privilege escalation or data loss**.

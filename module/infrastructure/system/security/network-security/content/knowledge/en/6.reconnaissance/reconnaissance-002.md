@@ -1,347 +1,347 @@
-# Active scanning: thăm dò chủ động trong reconnaissance mạng
+# Active scanning: active probing in network reconnaissance
 
-**Active scanning (quét chủ động)** là quá trình gửi gói tin hoặc yêu cầu có chủ đích tới một thiết bị, dịch vụ hay phạm vi mạng rồi phân tích phản hồi để tìm hiểu những gì có thể kết nối và quan sát được. Khác với việc chỉ đọc tài liệu hay thu thập nguồn dữ liệu có sẵn, active scanning **tạo lưu lượng mới** tới mục tiêu và có thể được phát hiện qua firewall, IDS/IPS, nhật ký máy chủ hoặc hệ thống giám sát.
+**Active scanning** is the process of purposefully sending packets or requests to a device, service, or network range and analyzing the responses to learn what is reachable and observable. Unlike merely reading documentation or collecting pre-existing datasets, active scanning **generates new traffic** toward the target and can be detected by firewalls, IDS/IPS, server logs, or monitoring systems.
 
-Trong học phần **SECURITY_NETWORK_SECURITY**, hiểu active scanning giúp người học kiểm kê bề mặt tấn công, kiểm tra phân đoạn và quy tắc firewall, đánh giá mức độ lộ diện của dịch vụ, xác minh tín hiệu IDS/IPS và xây dựng kiến trúc mạng an toàn cho môi trường LAN, VPN, Wi-Fi và cloud. Kỹ thuật này có thể được người quản trị dùng để đánh giá hệ thống của mình hoặc bị đối tượng bên ngoài dùng để khảo sát mục tiêu. **Kết quả quét phản ánh những gì quan sát được từ một vị trí và thời điểm cụ thể**, không phải bản kiểm kê tuyệt đối về mọi tài sản hoặc lỗ hổng.
+In the **SECURITY_NETWORK_SECURITY** module, understanding active scanning helps learners inventory the attack surface, validate segmentation and firewall rules, assess service exposure, verify IDS/IPS telemetry, and design secure network architectures across LAN, VPN, Wi-Fi, and cloud environments. This technique can be used by administrators to evaluate their own systems or by external actors to survey a target. **Scan results reflect what is observed from a specific vantage point and time**, not an absolute inventory of every asset or vulnerability.
 
-> **Phạm vi thực hành:** Chỉ quét các địa chỉ, dịch vụ và tài khoản trong môi trường phòng lab hoặc hệ thống đã được cấp quyền rõ ràng. Quét chủ động có thể gây tải, kích hoạt cơ chế bảo vệ và ảnh hưởng dịch vụ yếu hoặc thiết bị công nghiệp/IoT; phải xác định phạm vi và giới hạn lưu lượng trước khi triển khai.
+> **Practice scope:** Only scan addresses, services, and accounts within a lab environment or systems with explicit authorization. Active scanning can add load, trigger protective controls, and disrupt fragile services or industrial/IoT devices; scope and rate limits must be defined before execution.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **passive reconnaissance** với **active scanning**, và các nhóm host discovery, port scanning, service discovery, kiểm tra cấu hình.
-2. Giải thích vai trò của ICMP, TCP, UDP, ARP và IPv6 Neighbor Discovery khi thăm dò sự hiện diện và dịch vụ.
-3. Diễn giải các kết quả **open, closed, filtered, open|filtered** mà không đồng nhất chúng với lỗ hổng bảo mật.
-4. Mô tả quy trình quét được ủy quyền, có kiểm soát tải và có bằng chứng kiểm chứng.
-5. Liên hệ active scanning với firewall, IDS/IPS, phân đoạn mạng, VPN, DNS và các lớp kiểm soát truy cập cloud.
+1. Distinguish **passive reconnaissance** from **active scanning**, as well as host discovery, port scanning, service discovery, and configuration checks.
+2. Explain the roles of ICMP, TCP, UDP, ARP, and IPv6 Neighbor Discovery when probing for presence and services.
+3. Interpret **open, closed, filtered, and open|filtered** results without equating them to security vulnerabilities.
+4. Describe an authorized, rate-controlled scanning workflow with verifiable evidence.
+5. Connect active scanning to firewalls, IDS/IPS, network segmentation, VPNs, DNS, and cloud access controls.
 
-## 2. Active scanning nằm ở đâu trong reconnaissance?
+## 2. Where does active scanning fit in reconnaissance?
 
-**Reconnaissance** là giai đoạn tìm hiểu mục tiêu, mạng và bề mặt có thể tiếp cận. Có hai nhóm kỹ thuật bổ trợ:
+**Reconnaissance** is the phase of learning about a target, network, and reachable surface. There are two complementary groups of techniques:
 
-| Tiêu chí | Passive reconnaissance | Active scanning |
+| Criterion | Passive reconnaissance | Active scanning |
 |---|---|---|
-| Cách thu thập | Đọc nguồn công khai, dữ liệu kiểm kê, tài liệu và log có sẵn, hoặc quan sát lưu lượng đã được phép tiếp cận | Gửi gói thăm dò/yêu cầu tới hệ thống đích và xem phản hồi |
-| Tương tác với mục tiêu | Có thể không tạo phiên hay lưu lượng mới tới máy đích | Có tương tác qua mạng với địa chỉ hoặc dịch vụ mục tiêu |
-| Ví dụ | Xem sơ đồ mạng nội bộ, bản ghi DNS từ nguồn đã có, CMDB, flow logs | Host discovery, TCP/UDP port scan, truy vấn banner dịch vụ |
-| Dấu vết | Thường ít rõ trên chính máy đích; truy cập nguồn dữ liệu vẫn có thể được ghi log | Dễ xuất hiện trong firewall log, NetFlow/IPFIX, web/server log và cảnh báo IDS |
-| Độ tin cậy | Có thể thiếu cập nhật hoặc sai nguồn | Quan sát trực tiếp hơn nhưng bị ảnh hưởng bởi điểm quét, lọc gói và thời điểm |
-| Rủi ro vận hành | Thường thấp nếu chỉ đọc nguồn được phép | Có thể gây tải, log noise hoặc ảnh hưởng dịch vụ nhạy cảm |
+| Collection method | Reading public sources, inventory data, documentation, and existing logs, or observing authorized traffic | Sending probe packets/requests to the target system and inspecting responses |
+| Interaction with target | May create no new sessions or traffic toward the target host | Involves network interaction with the target address or service |
+| Examples | Reviewing internal network diagrams, existing DNS records, CMDB, flow logs | Host discovery, TCP/UDP port scans, service banner queries |
+| Footprint | Usually less visible on the target host itself; accessing data sources may still be logged | Easily appears in firewall logs, NetFlow/IPFIX, web/server logs, and IDS alerts |
+| Reliability | May be outdated or inaccurate at the source | More direct observation, but affected by scan vantage point, packet filtering, and timing |
+| Operational risk | Usually low when reading authorized sources | Can cause load, log noise, or impact sensitive services |
 
-Quét chủ động **không đồng nghĩa với khai thác lỗ hổng**. Phát hiện cổng TCP/443 mở cho thấy có dịch vụ hoặc thiết bị trung gian nhận kết nối tại cổng đó; chưa chứng minh dịch vụ có CVE, thực thi mã được hay rò rỉ dữ liệu. Kiểm tra điểm yếu chuyên sâu cần phạm vi, phương pháp và quyền riêng phù hợp.
+Active scanning **does not equate to vulnerability exploitation**. Finding TCP/443 open indicates that a service or intermediary device accepts connections on that port; it does not prove the service has a CVE, allows code execution, or leaks data. Deep weakness testing requires its own scope, methodology, and authorization.
 
-Một quy trình sử dụng trong đội an ninh mạng:
+A typical workflow used by network security teams:
 
 ~~~text
-Phạm vi và quyền kiểm tra
+Scope and testing authorization
           │
           ▼
-Kiểm kê sơ bộ, sơ đồ mạng, giả định
+Preliminary inventory, network diagram, assumptions
           │
           ▼
-Host discovery có giới hạn
+Scoped host discovery
           │
           ▼
-Port scanning theo danh sách cổng cần kiểm tra
+Port scanning against the target port list
           │
           ▼
-Nhận diện dịch vụ và đối chiếu cấu hình
+Service identification and configuration cross-check
           │
           ▼
-Xác minh kết quả bằng log và chủ sở hữu hệ thống
+Verify results with logs and system owners
           │
           ▼
-Khuyến nghị phòng vệ, ghi nhận thay đổi và quét lại
+Defensive recommendations, change records, and rescanning
 ~~~
 
-## 3. Quét chủ động nhìn thấy gì ở các tầng giao thức?
+## 3. What does active scanning see across protocol layers?
 
-Một **probe** là gói tin hoặc yêu cầu gửi đi để kiểm tra một giả thuyết. Phản hồi có thể là trả lời thành công, từ chối, báo lỗi hoặc im lặng. Không có phản hồi **không đủ** để kết luận máy đã tắt; có thể do thiết bị lọc gói, định tuyến không đến được, mất gói hoặc giao thức không được hỗ trợ.
+A **probe** is a packet or request sent to test a hypothesis. Responses may be a successful reply, a refusal, an error message, or silence. Receiving no response is **not sufficient** to conclude a host is powered off; it may be caused by packet filtering, unreachable routing, packet loss, or an unsupported protocol.
 
-| Giao thức / tầng | Ví dụ thăm dò có kiểm soát | Tín hiệu quan sát | Giới hạn |
+| Protocol / Layer | Controlled probe example | Observed signal | Limitations |
 |---|---|---|---|
-| **ARP / L2 IPv4** | Kiểm tra ánh xạ IP–MAC trên liên kết cục bộ | ARP reply, MAC và giao diện liên quan | Không đi qua router IPv4 thông thường; proxy ARP có thể thay đổi hành vi |
-| **ICMP / L3** | ICMP Echo Request, chẩn đoán lỗi | Echo Reply, Destination Unreachable, Time Exceeded | Nhiều hệ thống hạn chế/chặn ICMP; mất Echo Reply không đồng nghĩa máy offline |
-| **ICMPv6 / IPv6** | Echo hoặc Neighbor Discovery trong phạm vi liên kết thích hợp | Echo Reply; ND Neighbor Advertisement trên cùng link | ND không phải phương pháp xuyên mạng; nhiều loại ICMPv6 phục vụ chức năng thiết yếu |
-| **TCP / L4** | Kết nối thử tới cổng dịch vụ được phép | SYN-ACK, RST, kết nối thành công hoặc timeout | Proxy, firewall và load balancer có thể trả lời thay máy đích |
-| **UDP / L4** | Gửi yêu cầu tối thiểu đúng giao thức tới cổng xác định | Phản hồi UDP hoặc ICMP Port Unreachable; cũng có thể im lặng | Im lặng thường mơ hồ; rate limiting và chính sách ICMP dễ làm sai nhận định |
-| **Ứng dụng / L7** | Yêu cầu HTTP HEAD/GET, TLS handshake, truy vấn DNS tới resolver được phép | Header HTTP, chứng chỉ TLS, banner hoặc phản hồi DNS | Phiên bản/banner có thể bị ẩn, thay đổi, giả lập hoặc do reverse proxy cung cấp |
+| **ARP / L2 IPv4** | Checking IP–MAC mapping on a local link | ARP reply, MAC address, and associated interface | Does not cross standard IPv4 routers; proxy ARP can alter behavior |
+| **ICMP / L3** | ICMP Echo Request, error diagnostics | Echo Reply, Destination Unreachable, Time Exceeded | Many systems restrict/block ICMP; no Echo Reply does not mean host is offline |
+| **ICMPv6 / IPv6** | Echo or Neighbor Discovery within appropriate link scope | Echo Reply; ND Neighbor Advertisement on the same link | ND is not a cross-network method; many ICMPv6 types serve essential functions |
+| **TCP / L4** | Test connection to an authorized service port | SYN-ACK, RST, successful connection, or timeout | Proxies, firewalls, and load balancers may reply on behalf of the target |
+| **UDP / L4** | Sending a minimal protocol-valid request to a specific port | UDP reply or ICMP Port Unreachable; may also remain silent | Silence is often ambiguous; rate limiting and ICMP policies easily skew interpretation |
+| **Application / L7** | HTTP HEAD/GET requests, TLS handshake, DNS queries to an authorized resolver | HTTP headers, TLS certificate, banner, or DNS response | Versions/banners may be hidden, modified, spoofed, or served by a reverse proxy |
 
-### 3.1. Host discovery: thiết bị có phản hồi hay không?
+### 3.1. Host discovery: is the device responding?
 
-**Host discovery** ước lượng những địa chỉ nào có thể đang hoạt động và có thể tiếp cận từ nơi quét. Công cụ có thể dùng ICMP, TCP probe hoặc, trong một số mạng cục bộ, ARP/Neighbor Discovery.
+**Host discovery** estimates which addresses may be active and reachable from the scanner's vantage point. Tools may use ICMP, TCP probes, or—on some local networks—ARP/Neighbor Discovery.
 
-- **ICMP Echo Reply** hỗ trợ suy luận đích có phản hồi ICMP tại thời điểm kiểm tra.
-- **TCP SYN-ACK hoặc TCP RST** từ mục tiêu có thể cho thấy một host/ngăn xếp mạng đang phản hồi probe TCP, kể cả khi ICMP Echo bị chặn.
-- **ARP reply** hữu ích khi xác định láng giềng IPv4 trên cùng lớp liên kết; không chứng minh chắc chắn đó là ứng dụng cuối vì cơ chế proxy/ảo hóa có thể tham gia.
-- **Không phản hồi** là trạng thái không chắc chắn: cần đối chiếu tuyến đường, ACL, log và nguồn kiểm kê.
+- **ICMP Echo Reply** supports inferring that the target responded to ICMP at test time.
+- **TCP SYN-ACK or TCP RST** from the target can show that a host/network stack responds to TCP probes even when ICMP Echo is blocked.
+- **ARP reply** is useful when identifying IPv4 neighbors on the same link layer; it does not definitively prove the identity of the end application because proxy or virtualization mechanisms may be involved.
+- **No response** is an uncertain state: paths, ACLs, logs, and inventory sources must be cross-checked.
 
-Ví dụ, một server có thể không trả lời ping từ mạng khách nhưng vẫn chấp nhận HTTPS từ mạng ứng dụng. Báo cáo “host chết” chỉ dựa vào một lần ping sẽ sai với mô hình truy cập này.
+For example, a server may not answer ping from a guest network while still accepting HTTPS from an application network. Reporting "host dead" based solely on a single ping would be incorrect for this access model.
 
-### 3.2. TCP port scanning: dịch vụ TCP có tiếp nhận kết nối?
+### 3.2. TCP port scanning: is a TCP service accepting connections?
 
-TCP sử dụng cơ chế bắt tay kết nối. Với một probe TCP phổ biến:
+TCP uses a connection handshake mechanism. With a common TCP probe:
 
 ~~~text
                        TCP SYN
-Máy quét --------------------------------> Đích :443
+Scanner ---------------------------------> Target :443
 
-Trường hợp A: nhận SYN-ACK  ──> cổng có dấu hiệu open
-Trường hợp B: nhận RST      ──> cổng có dấu hiệu closed
-Trường hợp C: không phản hồi hoặc nhận lỗi lọc
-                               ──> có thể filtered/không xác định
+Case A: receives SYN-ACK  ──> port shows signs of open
+Case B: receives RST      ──> port shows signs of closed
+Case C: no response or filtering error
+                          ──> may be filtered / undetermined
 ~~~
 
-Trong **TCP connect scan**, công cụ sử dụng cơ chế kết nối TCP của hệ điều hành; nếu thành công, nó có thể hoàn tất bắt tay rồi đóng kết nối. Trong **SYN scan**, công cụ quan sát kết quả từ SYN mà không cần hoàn tất một phiên ứng dụng bình thường; thường yêu cầu quyền tạo gói thô hoặc khả năng tương đương. Hai kiểu đều gửi lưu lượng tới mục tiêu và đều có thể bị ghi nhận.
+In a **TCP connect scan**, the tool uses the operating system's TCP connect API; if successful, it may complete the handshake and then close the connection. In a **SYN scan**, the tool observes the result from SYN without completing a normal application session; this typically requires raw packet privileges or equivalent capability. Both methods send traffic to the target and both can be logged.
 
-Nhiều yếu tố ảnh hưởng kết quả:
+Several factors affect the result:
 
-- Firewall có thể **drop** probe khiến máy quét nhìn thấy timeout, hoặc **reject** với thông báo/đáp trả cụ thể.
-- Stateful firewall có thể chấp nhận gói thuộc phiên hợp lệ và từ chối probe mới.
-- Host-based firewall có thể lọc một cổng dù tiến trình vẫn đang lắng nghe trên máy.
-- Load balancer và reverse proxy có thể mở cổng trên địa chỉ công khai dù nhiều backend không trực tiếp truy cập được.
-- Kết quả chỉ đúng với **giao thức, IP đích, cổng, đường đi, nguồn quét và thời điểm** đã kiểm tra.
+- A firewall may **drop** the probe, causing the scanner to see a timeout, or **reject** it with a specific error/reset response.
+- A stateful firewall may allow packets belonging to established sessions while denying new probes.
+- A host-based firewall may filter a port even while a process is listening on the machine.
+- Load balancers and reverse proxies may open a port on a public address even when multiple backends are not directly reachable.
+- Results are valid only for the **protocol, target IP, port, network path, scan source, and timestamp** tested.
 
-### 3.3. UDP scanning: im lặng không chứng minh cổng mở
+### 3.3. UDP scanning: silence does not prove a port is open
 
-UDP không có bắt tay tương đương TCP. Nếu có phản hồi đúng giao thức từ một cổng UDP, đó là bằng chứng mạnh hơn rằng một dịch vụ đã nhận yêu cầu. Nếu nhận **ICMP Destination Unreachable / Port Unreachable** (đối với IPv4, type 3 code 3) từ host đích, đây thường là dấu hiệu cổng không có dịch vụ nhận.
+UDP has no handshake equivalent to TCP. Receiving a protocol-valid reply from a UDP port is stronger evidence that a service received the request. Receiving **ICMP Destination Unreachable / Port Unreachable** (for IPv4, type 3 code 3) from the target host is usually a sign that no service is listening on that port.
 
-Tuy nhiên, nhiều dịch vụ UDP chỉ trả lời khi payload đúng định dạng; firewall có thể chặn; thiết bị có thể giới hạn tốc độ ICMP. Vì thế công cụ có thể báo **open|filtered** — chưa phân biệt được cổng thực sự nhận hay gói bị lọc. Không nên tự chuyển trạng thái mơ hồ thành “open” trong báo cáo.
+However, many UDP services respond only to properly formatted payloads; firewalls may drop packets; and devices may rate-limit ICMP errors. Therefore, tools may report **open|filtered**—unable to distinguish between a listening service and packet filtering. Ambiguous states should not be rewritten as "open" in reports.
 
-Các dịch vụ thường dùng UDP gồm DNS trên cổng 53, NTP trên 123 và một số chế độ VPN. Cần hiểu giao thức trước khi quyết định loại probe và tránh tạo khối lượng yêu cầu lớn hoặc dữ liệu không mong muốn tới dịch vụ.
+Common UDP services include DNS on port 53, NTP on 123, and certain VPN modes. Understand the protocol before choosing probes and avoid sending high request volumes or unexpected payloads to services.
 
-### 3.4. Nhận diện dịch vụ: cổng không phải phiên bản ứng dụng
+### 3.4. Service detection: a port number is not an application version
 
-Cổng **22** thường dùng SSH, **53** thường liên quan DNS và **443** thường dùng HTTPS, nhưng dịch vụ thực tế không bị ràng buộc vào cổng mặc định. Một TCP listener tại 443 có thể là reverse proxy, API gateway hoặc dịch vụ không phải HTTPS.
+Port **22** is commonly used for SSH, **53** is commonly associated with DNS, and **443** is commonly used for HTTPS, but actual services are not bound to default ports. A TCP listener on 443 could be a reverse proxy, API gateway, or a non-HTTPS service.
 
-**Service detection** gửi thăm dò ở mức ứng dụng hoặc kiểm tra phản hồi như lời chào SSH, HTTP header hay thông tin handshake TLS để ước đoán dịch vụ và phiên bản. Kết quả vẫn có giới hạn: banner có thể bị làm giả, proxy có thể che backend và bản phân phối phần mềm có thể **backport** bản vá mà không đổi số phiên bản theo cách công cụ dự đoán.
+**Service detection** sends application-level probes or inspects responses such as SSH greetings, HTTP headers, or TLS handshake details to estimate the service and version. Results still have limitations: banners may be spoofed, proxies may mask backends, and software distributions may **backport** patches without changing the version string in the way a tool expects.
 
-**Quy tắc suy luận:** Dấu hiệu dịch vụ không tự động là bằng chứng dịch vụ dễ bị khai thác. Kết luận về điểm yếu cần xác nhận bằng cấu hình, trạng thái bản vá, tài liệu nhà sản xuất và quy trình đánh giá lỗ hổng được ủy quyền.
+**Inference rule:** Service indicators are not automatic proof that a service is exploitable. Conclusions about weaknesses require verification through configuration, patch status, vendor advisories, and an authorized vulnerability assessment process.
 
-## 4. Đọc kết quả quét đúng cách
+## 4. Reading scan results accurately
 
-Nhiều công cụ, đặc biệt Nmap, dùng các nhãn trạng thái cổng sau. Đây là **kết luận quan sát theo phương pháp quét**, không phải thuộc tính vĩnh viễn của host:
+Many tools, especially Nmap, use the following port state labels. These are **observed conclusions under a specific scan method**, not permanent properties of the host:
 
-| Trạng thái | Ý nghĩa thực hành | Điều không thể kết luận chỉ từ trạng thái |
+| State | Practical meaning | What cannot be concluded from the state alone |
 |---|---|---|
-| **open** | Có phản hồi phù hợp với việc cổng tiếp nhận lưu lượng theo kỹ thuật đang dùng | Không chứng minh dịch vụ an toàn hoặc có lỗ hổng |
-| **closed** | Địa chỉ có phản hồi cho biết cổng không tiếp nhận kết nối/dịch vụ ở thời điểm đo | Không chứng minh host không tồn tại hay sẽ luôn đóng |
-| **filtered** | Bộ lọc hoặc thiếu phản hồi khiến khó xác định trạng thái cổng | Không xác định chắc chắn tiến trình có đang lắng nghe hay không |
-| **unfiltered** | Cổng có thể tiếp cận theo kỹ thuật thăm dò phù hợp nhưng chưa phân biệt open/closed | Không đồng nghĩa open |
-| **open|filtered** | Chưa phân biệt được giữa có dịch vụ và bị lọc; thường gặp trong UDP scan | Không được ghi thành open chắc chắn |
-| **closed|filtered** | Chưa phân biệt được giữa cổng đóng và cổng bị lọc trong một số kỹ thuật | Không được ghi thành closed chắc chắn |
+| **open** | A response indicates the port accepts traffic under the technique used | Does not prove the service is secure or vulnerable |
+| **closed** | Target responded indicating the port is not accepting connections/services at measurement time | Does not prove the host does not exist or will stay closed |
+| **filtered** | Filtering or lack of response prevents determining port state | Cannot confirm whether a process is listening |
+| **unfiltered** | Port is reachable by the probe technique, but open/closed cannot be distinguished | Not equivalent to open |
+| **open|filtered** | Cannot distinguish between a live service and filtering; common in UDP scans | Must not be recorded as definitively open |
+| **closed|filtered** | Cannot distinguish between closed and filtered in certain scan techniques | Must not be recorded as definitively closed |
 
-Ví dụ báo cáo giả định:
+Hypothetical report example:
 
 ~~~text
 Target: 192.0.2.25
-Vantage point: VLAN quản trị của lab
-TCP/22    open          SSH (dự đoán)
-TCP/443   open          HTTPS (dự đoán)
-TCP/3389  filtered      Chưa xác định dịch vụ ở đích
-UDP/53    open|filtered Chưa đủ bằng chứng xác nhận DNS
+Vantage point: Lab management VLAN
+TCP/22    open          SSH (predicted)
+TCP/443   open          HTTPS (predicted)
+TCP/3389  filtered      Service on target undetermined
+UDP/53    open|filtered Insufficient evidence to confirm DNS
 ~~~
 
-Địa chỉ **192.0.2.25** là ví dụ trong dải IP dành cho tài liệu; kết quả trên **được dựng để minh họa**, không phải kết quả quét thực tế.
+The address **192.0.2.25** is an example from the documentation IP range; the output above is **fabricated for illustration**, not an actual scan result.
 
-Khi đánh giá phát hiện:
+When evaluating findings:
 
-1. Ghi rõ **vị trí quét** và nguồn IP: máy trong cùng VLAN, mạng nhân viên, VPN, cloud subnet hoặc điểm Internet có thể nhìn thấy những bề mặt khác nhau.
-2. Ghi rõ **thời gian**, phương pháp và cổng đích: một lần đo ngắn có thể gặp mất gói hoặc dịch vụ đang cập nhật.
-3. Xác minh **tài sản thuộc ai** và dịch vụ có chủ đích hay không: thông tin trong CMDB, cấu hình máy, load balancer và firewall hữu ích hơn banner đơn lẻ.
-4. Tách **phát hiện quan sát được** khỏi **giả thuyết rủi ro**: một cổng quản trị công khai là vấn đề cần kiểm tra chính sách; bản thân cổng mở chưa đủ chứng minh cấu hình sai nếu có kiểm soát phù hợp.
+1. Record the **scan vantage point** and source IP: hosts in the same VLAN, employee network, VPN, cloud subnet, or Internet point may see different surfaces.
+2. Record the **timestamp**, method, and target ports: a brief measurement could encounter packet loss or a service mid-update.
+3. Verify **who owns the asset** and whether the service is intentional: CMDB records, host configuration, load balancers, and firewalls are more reliable than a standalone banner.
+4. Separate **observed findings** from **risk hypotheses**: an exposed management port warrants a policy check; an open port alone does not prove misconfiguration if proper controls exist.
 
-## 5. Thiết kế đợt quét được ủy quyền và giới hạn tác động
+## 5. Designing an authorized scan with controlled impact
 
-Một đợt active scanning đáng tin phải cho phép người quản trị biết chính xác **ai quét, quét ở đâu, quét gì, với nhịp độ nào và dùng kết quả vào việc gì**.
+A trustworthy active scan must allow administrators to know precisely **who is scanning, from where, targeting what, at what rate, and for what purpose**.
 
-| Nội dung cần xác định trước | Ví dụ yêu cầu cho một lab/đợt đánh giá nội bộ |
+| Item to define upfront | Example requirement for a lab / internal assessment |
 |---|---|
-| **Phạm vi** | Danh sách IP/host do chủ sở hữu phê duyệt; địa chỉ trong cloud và hệ thống bên thứ ba có thể cần phạm vi chấp thuận riêng |
-| **Vị trí quét** | Máy quản trị thuộc VLAN lab, VPN quản trị hoặc scanner trong subnet được cấp phép |
-| **Loại probe** | Host discovery, một tập cổng TCP chỉ định, kiểm tra dịch vụ nhẹ; tránh thăm dò xâm lấn khi chưa được chấp thuận |
-| **Thời gian** | Khung giờ không ảnh hưởng cao điểm; phối hợp với SOC/NOC và đội vận hành |
-| **Giới hạn tải** | Số host, số cổng, đồng thời/tốc độ phù hợp với khả năng hệ thống; thiết bị nhạy cảm cần cách kiểm tra riêng |
-| **Quy tắc dừng** | Dừng khi xuất hiện lỗi dịch vụ, tăng latency, cảnh báo có mức độ nghiêm trọng hoặc yêu cầu từ chủ sở hữu |
-| **Lưu bằng chứng** | Thời điểm, nguồn/đích, tham số, phiên bản công cụ, log liên quan và cách xử lý dữ liệu nhạy cảm |
-| **Xác nhận kết quả** | Đối chiếu với firewall rule, CMDB, tiến trình đang lắng nghe và owner trước khi phát hành phát hiện |
+| **Scope** | Owner-approved list of IPs/hosts; cloud addresses and third-party systems may require separate approval |
+| **Vantage point** | Admin machine in the lab VLAN, management VPN, or scanner in an authorized subnet |
+| **Probe type** | Host discovery, a specified TCP port list, light service checks; avoid intrusive probes unless approved |
+| **Timing** | Off-peak window; coordinated with SOC/NOC and operations teams |
+| **Load limits** | Host count, port count, concurrency/rate matched to system capacity; sensitive devices require separate methods |
+| **Stop rules** | Halt if service errors occur, latency spikes, high-severity alerts fire, or the owner requests a stop |
+| **Evidence retention** | Timestamp, source/target, parameters, tool version, relevant logs, and handling of sensitive data |
+| **Result validation** | Cross-check with firewall rules, CMDB, listening processes, and owners before publishing findings |
 
-Các thiết bị như PLC/OT, máy in cũ, hệ thống nhúng hoặc cảm biến công nghiệp có thể phản ứng không ổn định trước lưu lượng thăm dò thông thường. Với nhóm này, ưu tiên **kiểm kê thụ động, dữ liệu quản trị hoặc phương pháp do nhà cung cấp phê duyệt** cho đến khi đánh giá rủi ro và có cửa sổ kiểm tra phù hợp.
+Devices such as PLC/OT equipment, legacy printers, embedded systems, or industrial sensors may react unpredictably to ordinary probe traffic. For this group, prioritize **passive inventory, management data, or vendor-approved methods** until risk is assessed and an appropriate test window is arranged.
 
-Trong hệ thống cloud, các địa chỉ IP công khai hoặc private không nhất thiết thuộc quyền kiểm soát trực tiếp của cùng một đội. Đọc chính sách của tài khoản/nền tảng, xác nhận phạm vi sở hữu và phối hợp với chủ workload trước khi tạo lưu lượng kiểm tra.
+In cloud environments, public or private IP addresses do not necessarily fall under the direct control of the same team. Read account/platform policies, confirm ownership scope, and coordinate with workload owners before generating test traffic.
 
-## 6. Thực hành phòng lab: quan sát máy của chính mình
+## 6. Lab practice: observing your own machine
 
-Ví dụ dưới đây thực hiện trên **loopback 127.0.0.1**, tức thiết bị chạy lệnh. Dữ liệu trả về phụ thuộc dịch vụ đang lắng nghe trên máy; không có cổng nào được mặc định là mở. Yêu cầu cài đặt Nmap trên máy lab và có quyền chạy công cụ trong phạm vi được cho phép.
+The examples below run against **loopback 127.0.0.1**, meaning the machine executing the command. Returned data depends on services listening locally; no port is assumed open by default. Nmap must be installed on the lab machine with permission to run the tool within authorized scope.
 
-### Bước 1. Quan sát kết nối TCP tới một số cổng
+### Step 1. Observe TCP connections to a few ports
 
 ~~~bash
 nmap -sT -p 22,80,443 127.0.0.1
 ~~~
 
-Ý nghĩa tham số:
+Parameter meanings:
 
-- **-sT**: sử dụng **TCP connect scan** qua API kết nối của hệ điều hành.
-- **-p 22,80,443**: chỉ kiểm tra đúng ba cổng TCP này.
-- **127.0.0.1**: loopback của máy hiện tại, tránh vô tình nhắm tới tài sản khác.
+- **-sT**: uses **TCP connect scan** via the operating system's connect API.
+- **-p 22,80,443**: tests only these three TCP ports.
+- **127.0.0.1**: loopback on the current host, preventing accidental targeting of other assets.
 
-Nếu kết quả là **closed** ở cả ba cổng, hãy hiểu rằng tại điểm quét này không có dịch vụ chấp nhận TCP connect trên các cổng đó. Nếu **open**, xác minh bằng công cụ quản trị tiến trình đang lắng nghe, thay vì suy ra dịch vụ thực tế chỉ theo số cổng.
+If all three ports show **closed**, understand that from this vantage point no service is accepting TCP connections on those ports. If **open**, verify the listening process using administrative tools rather than inferring the actual service solely from the port number.
 
-### Bước 2. Nhận diện một dịch vụ lab được chủ động bật
+### Step 2. Identify an intentionally enabled lab service
 
-Nếu chính bạn đã cấu hình một dịch vụ HTTP thử nghiệm lắng nghe TCP **8080** trên loopback, có thể thăm dò nhẹ:
+If you have configured a test HTTP service listening on TCP **8080** on loopback, you can run a light probe:
 
 ~~~bash
 nmap -sT -sV --version-light -p 8080 127.0.0.1
 ~~~
 
-**-sV** cho phép phát hiện dịch vụ; **--version-light** chọn mức kiểm tra phiên bản nhẹ hơn mặc định. Nếu chưa có dịch vụ trên 8080 thì kết quả đóng là bình thường; không cần mở dịch vụ chỉ để ép kết quả thành open.
+**-sV** enables service detection; **--version-light** selects lighter version probing than the default. If no service is running on 8080, a closed result is normal; there is no need to start a service merely to force an open result.
 
-### Bước 3. Quan sát một phép thử UDP có giới hạn
+### Step 3. Observe a scoped UDP test
 
-Nếu lab có dịch vụ UDP được phép kiểm tra, ví dụ resolver cục bộ tại cổng 53:
+If the lab has a UDP service authorized for testing, such as a local resolver on port 53:
 
 ~~~bash
 nmap -sU -p 53 127.0.0.1
 ~~~
 
-Trạng thái **open|filtered** có thể xuất hiện khi không nhận phản hồi phân biệt. Nó không chứng minh rằng DNS đang hoạt động. Kiểm tra thêm cấu hình dịch vụ hoặc dùng một truy vấn ứng dụng hợp lệ trong chính lab nếu cần xác minh.
+The **open|filtered** state may appear when no distinguishing response is received. It does not prove DNS is running. Check the service configuration or issue a valid application query within the lab if verification is needed.
 
-### Bước 4. Ghi phiếu quan sát
+### Step 4. Record an observation sheet
 
 ~~~text
-Tên bài: Active scanning tại loopback
-Phạm vi: 127.0.0.1 của máy cá nhân được phép kiểm tra
-Thời gian: [giờ và múi giờ thực tế]
-Nguồn quét: [tên host và địa chỉ giao diện liên quan]
-Công cụ: Nmap [phiên bản thực tế]
-TCP cổng: 22, 80, 443; dịch vụ lab 8080 nếu có
-UDP cổng: 53 (chỉ khi phù hợp)
-Trạng thái quan sát: [open/closed/filtered/open|filtered]
-Xác minh bổ sung: [tiến trình lắng nghe, log, cấu hình]
-Kết luận: [phát hiện và mức độ chắc chắn]
+Exercise: Active scanning on loopback
+Scope: 127.0.0.1 of authorized personal machine
+Time: [actual time and timezone]
+Scan source: [hostname and relevant interface address]
+Tool: Nmap [actual version]
+TCP ports: 22, 80, 443; lab service 8080 if present
+UDP port: 53 (only if applicable)
+Observed state: [open/closed/filtered/open|filtered]
+Additional verification: [listening process, logs, configuration]
+Conclusion: [findings and confidence level]
 ~~~
 
-Mỗi lần quét là một lần quan sát; ghi nhận kết quả thực tế thay vì sao chép kết quả của ví dụ minh họa.
+Each scan is an observation; record actual results rather than copying illustrative example outputs.
 
-## 7. Active scanning đi qua firewall, VPN và phân đoạn như thế nào?
+## 7. How does active scanning traverse firewalls, VPNs, and segmentation?
 
-Một thiết bị có thể có dịch vụ đang lắng nghe nhưng chỉ truy cập được từ một mạng con hoặc danh tính được phép.
+A device may have a listening service that is reachable only from an authorized subnet or identity.
 
 ~~~text
                    +----------------------+
-                   | Ứng dụng nội bộ      |
+                   | Internal application |
                    | TCP 443; TCP 22      |
                    +----------+-----------+
                               |
                        [Firewall / ACL]
                        /              \
-        Nguồn A: VLAN quản trị      Nguồn B: mạng khách
-        HTTPS được cho phép         HTTPS bị từ chối
-        SSH chỉ admin               SSH bị từ chối
+        Source A: Admin VLAN         Source B: Guest network
+        HTTPS allowed                HTTPS denied
+        SSH admin-only               SSH denied
 ~~~
 
-Nếu nguồn A quét thấy TCP/443 **open** còn nguồn B thấy **filtered**, điều này **có thể** là dấu hiệu chính sách phân đoạn đang phát huy tác dụng. Cần đối chiếu cùng IP đích, route, thời điểm và log firewall để loại trừ sự khác biệt do mạng không tới được hoặc điểm quét khác.
+If Source A scans TCP/443 as **open** while Source B sees **filtered**, this **may** indicate that segmentation policy is taking effect. Cross-check the same target IP, routes, timestamps, and firewall logs to rule out differences caused by unreachable networks or different scan targets.
 
-Các lớp bảo vệ có ảnh hưởng đến kết quả:
+Defensive layers that affect scan results:
 
-- **Firewall/ACL:** xác định nguồn, đích, giao thức, cổng và hướng kết nối nào được phép; có thể drop hoặc reject.
-- **Stateful firewall:** phân biệt kết nối mới với lưu lượng thuộc phiên đã thiết lập; một cổng mở không cho biết toàn bộ rule stateful.
-- **VPN:** tạo đường đi khác và có thể gán IP/route riêng cho máy kiểm tra. Quét qua VPN có thể thấy dịch vụ nội bộ nhưng không được kết luận dịch vụ công khai trên Internet.
-- **IDS/IPS:** có thể ghi nhận nhiều probe tới cổng khác nhau hoặc một chuỗi kết nối bất thường; IPS cũng có thể chặn/ngắt kết nối theo chính sách.
-- **Load balancer/API gateway:** có thể lắng nghe ở phía trước và chuyển tiếp đến backend theo host/path, TLS SNI và quy tắc định tuyến ứng dụng.
-- **Cloud security group/NACL:** kết quả phụ thuộc subnet, attachment, hướng truy cập và chính sách áp dụng; khác biệt giữa nhà cung cấp và nền tảng cần kiểm tra tài liệu.
+- **Firewall/ACL:** determines which sources, destinations, protocols, ports, and connection directions are permitted; may drop or reject.
+- **Stateful firewall:** distinguishes new connections from traffic belonging to established sessions; an open port does not reveal the full stateful rule set.
+- **VPN:** creates an alternate path and may assign dedicated IPs/routes to the test machine. Scanning over VPN may see internal services, which must not be reported as exposed on the public Internet.
+- **IDS/IPS:** can record multiple probes to different ports or unusual connection sequences; an IPS can also block/terminate connections per policy.
+- **Load balancer/API gateway:** may listen at the front and forward to backends based on host/path, TLS SNI, and application routing rules.
+- **Cloud security group/NACL:** results depend on subnet, attachments, traffic direction, and applied policies; platform-specific differences require checking vendor documentation.
 
-Một cuộc kiểm tra có ích cho **network segmentation validation** là lập ma trận truy cập mong muốn rồi so với lưu lượng thực sự đi được:
+A helpful test for **network segmentation validation** is building an intended access matrix and comparing it against traffic that actually succeeds:
 
-| Nguồn được phép | Đích | Dịch vụ dự kiến | Quan sát quét | Hành động đánh giá |
+| Allowed source | Target | Expected service | Scan observation | Evaluation action |
 |---|---|---|---|---|
-| VLAN quản trị | Máy quản trị nội bộ | SSH 22 được phép | open | Kiểm tra xác thực, log và hạn chế nhóm admin |
-| VLAN nhân viên | Máy quản trị nội bộ | SSH 22 bị chặn | filtered | Đối chiếu rule deny và log firewall |
-| VLAN khách | API nội bộ | HTTPS 443 bị chặn | filtered hoặc không tới được | Xác minh ranh giới và route, không kết luận chỉ từ timeout |
-| VPN quản trị | API nội bộ | HTTPS 443 được phép | open | Kiểm tra chứng chỉ TLS và phân quyền API |
+| Admin VLAN | Internal admin host | SSH 22 allowed | open | Check authentication, logging, and admin group restrictions |
+| Employee VLAN | Internal admin host | SSH 22 blocked | filtered | Cross-check deny rules and firewall logs |
+| Guest VLAN | Internal API | HTTPS 443 blocked | filtered or unreachable | Verify boundaries and routes; do not conclude from timeout alone |
+| Admin VPN | Internal API | HTTPS 443 allowed | open | Verify TLS certificates and API authorization |
 
-Bảng là **kịch bản giả định**, không phải kết quả kiểm tra môi trường thực. Một rule cho phép TCP/443 có thể cần thêm điều kiện danh tính, mTLS hoặc authorization ở tầng ứng dụng.
+This table is a **hypothetical scenario**, not a test result from a real environment. A rule allowing TCP/443 may still require identity conditions, mTLS, or application-layer authorization.
 
-## 8. Nhận diện hoạt động quét từ góc nhìn phòng thủ
+## 8. Detecting scanning activity from a defensive perspective
 
-Vì quét chủ động phát sinh lưu lượng, người vận hành thường tìm dấu hiệu tại nhiều điểm quan sát:
+Because active scanning generates traffic, operators look for signals across multiple observation points:
 
-| Nguồn dữ liệu | Tín hiệu có thể cho thấy hoạt động quét | Điều cần kiểm chứng |
+| Data source | Signals that may indicate scanning | What to verify |
 |---|---|---|
-| **Firewall logs** | Nhiều kết nối mới hoặc nhiều cổng đích từ một nguồn, tăng số lần drop/reject | Nguồn có phải scanner đã đăng ký? Có thay đổi rule hoặc hành vi ứng dụng hợp lệ không? |
-| **NetFlow/IPFIX/VPC flow logs** | Một nguồn liên hệ nhiều đích hoặc nhiều cổng trong thời gian ngắn | Đây là kiểm kê định kỳ, health check, service discovery hay hoạt động lạ? |
-| **IDS/IPS** | Cảnh báo port scan, host sweep, mẫu SYN hoặc lỗi giao thức | Rule phát hiện có báo nhầm do load balancer, giám sát uptime hoặc NAT không? |
-| **Server/application logs** | Nhiều lần mở kết nối, lỗi HTTP hoặc handshake không hoàn tất | Hành vi của client thật, bot hợp lệ hay scanner? |
-| **DNS logs** | Nhiều truy vấn tên host liên tiếp hoặc sự thay đổi vùng truy vấn | Có hoạt động quản trị, giám sát và cache DNS bình thường hay không? |
-| **Endpoint telemetry** | Tiến trình lạ phát sinh nhiều kết nối tới các địa chỉ/cổng | Có phê duyệt cho công cụ quét? Endpoint có bị xâm nhập không? |
+| **Firewall logs** | Many new connections or target ports from one source, spike in drop/reject counts | Is the source a registered scanner? Was there a rule change or legitimate app behavior? |
+| **NetFlow/IPFIX/VPC flow logs** | One source contacting many targets or ports in a short time | Is this scheduled inventory, health checking, service discovery, or anomalous activity? |
+| **IDS/IPS** | Port scan, host sweep, SYN pattern, or protocol error alerts | Are detection rules false-positiving on load balancers, uptime monitors, or NAT? |
+| **Server/application logs** | Repeated connection opens, HTTP errors, or incomplete handshakes | Behavior of a real client, legitimate bot, or scanner? |
+| **DNS logs** | Sequential hostname queries or changes in queried zones | Normal administrative, monitoring, and DNS cache activity? |
+| **Endpoint telemetry** | Unusual process initiating connections to many addresses/ports | Is a scanning tool approved? Could the endpoint be compromised? |
 
-**Không phải mọi quét đều độc hại.** Vulnerability management, kiểm kê tài sản, dịch vụ giám sát và kiểm tra tuân thủ thường tạo mẫu lưu lượng tương tự. Quy trình phân loại cần kết hợp **nguồn, thời gian, phạm vi, tài khoản thực hiện, thông báo lịch kiểm tra và hành vi tiếp theo**.
+**Not all scanning is malicious.** Vulnerability management, asset inventory, monitoring services, and compliance checks produce similar traffic patterns. Triage workflows should combine **source, timing, scope, executing account, scheduled maintenance notices, and subsequent behavior**.
 
-### Ví dụ phân tích một cảnh báo
+### Example alert analysis
 
-SOC nhận cảnh báo: “Một IP nội bộ thử kết nối TCP tới 40 cổng trên 12 máy chủ trong 3 phút”. Quy trình hợp lý:
+The SOC receives an alert: "An internal IP attempted TCP connections to 40 ports across 12 servers in 3 minutes." A sound workflow:
 
-1. Xác định IP thực hiện, interface/VLAN, NAT/VPN liên quan và ai sở hữu máy.
-2. Đối chiếu lịch quét đã được phê duyệt và inventory scanner.
-3. Kiểm tra các cổng, máy đích, chiều kết nối, tỷ lệ success/deny và timestamp.
-4. Phân biệt kiểm kê có giới hạn với hành vi bất thường như cố đăng nhập, tạo nhiều request ứng dụng hoặc thực thi trái phép trên endpoint.
-5. Nếu chưa có phê duyệt hoặc nghi ngờ xâm nhập, chuyển quy trình sự cố để thu thập bằng chứng và hạn chế theo quyền của đội vận hành.
+1. Identify the executing IP, interface/VLAN, related NAT/VPN, and machine owner.
+2. Cross-check approved scan schedules and the scanner inventory.
+3. Inspect target ports, target hosts, connection direction, success/deny ratio, and timestamps.
+4. Distinguish bounded inventory checks from anomalous behavior such as login attempts, high-volume app requests, or unauthorized execution on endpoints.
+5. If unapproved or compromise is suspected, escalate to incident response to collect evidence and contain per operational authority.
 
-Không nên tuyên bố “đã có tấn công” chỉ vì IDS gắn nhãn port scan. Ngược lại, chỉ vì nguồn IP thuộc mạng nội bộ cũng chưa đủ coi là an toàn: thiết bị hợp lệ có thể bị chiếm quyền.
+Do not declare "an attack occurred" simply because an IDS labels traffic as a port scan. Conversely, an internal source IP alone is not proof of safety: legitimate devices can be compromised.
 
-## 9. Sai lầm phổ biến và cách khắc phục
+## 9. Common mistakes and how to fix them
 
-| Sai lầm | Vì sao sai | Cách làm phù hợp |
+| Mistake | Why it is wrong | Proper approach |
 |---|---|---|
-| Ping không trả lời nên kết luận host offline | ICMP có thể bị chặn hoặc host từ chối trả lời | Đối chiếu CMDB, route, các probe được phép và log |
-| Một cổng open được báo ngay là lỗ hổng | Cổng mở chỉ xác nhận dấu hiệu dịch vụ có thể truy cập | Xác minh owner, chính sách, xác thực, cấu hình và bản vá |
-| open|filtered được ghi là open | UDP có thể im lặng dù bị lọc | Giữ nguyên mức không chắc chắn và kiểm tra ở tầng ứng dụng |
-| Chỉ quét từ VPN rồi kết luận Internet đã được bảo vệ | VPN và Internet có đường đi/chính sách khác nhau | Xác nhận từ từng điểm quan sát được phê duyệt |
-| Nhận diện dịch vụ chỉ từ số cổng | Dịch vụ có thể đổi cổng, đặt sau proxy hoặc dùng giao thức khác | Kiểm tra phản hồi ứng dụng và cấu hình máy chủ |
-| Tin hoàn toàn vào banner phiên bản | Banner có thể lỗi thời hoặc được tùy chỉnh, bản vá có thể backport | Kiểm tra package, patch advisory và inventory |
-| Quét hệ thống nhạy cảm không có giới hạn tải | Probe có thể làm chậm hoặc gây lỗi dịch vụ yếu | Giới hạn phạm vi, lên lịch, dùng phương pháp phù hợp thiết bị |
-| Bỏ qua IPv6 khi kiểm tra mạng dual-stack | IPv6 có thể có đường đi và rule khác IPv4 | Xây dựng inventory và ma trận truy cập cho cả IPv4/IPv6 |
-| Chỉ dùng kết quả từ một thời điểm | Trạng thái dịch vụ và cấu hình có thể thay đổi | Lưu timestamp, tái kiểm tra có kiểm soát và theo dõi biến động |
+| Concluding a host is offline because ping fails | ICMP may be blocked or host refuses to reply | Cross-check CMDB, routes, permitted probes, and logs |
+| Reporting an open port immediately as a vulnerability | An open port only indicates a reachable service signal | Verify owner, policy, authentication, configuration, and patches |
+| Recording `open|filtered` as `open` | UDP may stay silent even when filtered | Preserve uncertainty and verify at the application layer |
+| Scanning only from VPN and concluding the Internet is protected | VPN and Internet have different paths and policies | Verify from each approved vantage point |
+| Identifying a service solely by port number | Services can change ports, sit behind proxies, or use another protocol | Check application responses and server configuration |
+| Trusting version banners completely | Banners may be stale or customized, and patches may be backported | Check packages, patch advisories, and inventory |
+| Scanning sensitive systems without rate limits | Probes can slow down or crash fragile services | Limit scope, schedule windows, and use device-appropriate methods |
+| Ignoring IPv6 in dual-stack networks | IPv6 can have different paths and rules than IPv4 | Build inventory and access matrices for both IPv4 and IPv6 |
+| Relying on results from a single point in time | Service states and configurations change | Store timestamps, retest under control, and monitor drift |
 
-## 10. Bài tập tình huống: đối chiếu ma trận truy cập
+## 10. Scenario exercise: cross-checking an access matrix
 
-**Bối cảnh giả định:** Công ty có một server nội bộ chạy API trên **TCP/8443** và chức năng quản trị trên **TCP/22**. Chính sách mong muốn:
+**Hypothetical context:** A company has an internal server running an API on **TCP/8443** and administration on **TCP/22**. Intended policy:
 
-- VLAN quản trị được kết nối TCP/22 và TCP/8443.
-- VLAN nhân viên chỉ được kết nối TCP/8443.
-- VLAN khách không được kết nối hai cổng này.
+- Admin VLAN may connect to TCP/22 and TCP/8443.
+- Employee VLAN may connect only to TCP/8443.
+- Guest VLAN may connect to neither port.
 
-Đội vận hành kiểm tra có ủy quyền từ ba nguồn đại diện và ghi nhận:
+The operations team runs authorized checks from three representative sources and records:
 
-| Nguồn quét | TCP/22 | TCP/8443 |
+| Scan source | TCP/22 | TCP/8443 |
 |---|---|---|
-| VLAN quản trị | open | open |
-| VLAN nhân viên | filtered | open |
-| VLAN khách | filtered | open |
+| Admin VLAN | open | open |
+| Employee VLAN | filtered | open |
+| Guest VLAN | filtered | open |
 
-Các kết quả là **dữ liệu bài tập**, không phải phát hiện từ môi trường thật. Cổng TCP/8443 **open** khi quét từ VLAN khách là điểm **không phù hợp với chính sách mong muốn**, cần xác minh trước khi kết luận cấu hình firewall sai: có thể tồn tại route, proxy, load balancer, quy tắc ACL khác hoặc nhầm IP đích.
+These results are **exercise data**, not findings from a live environment. Seeing TCP/8443 **open** from the Guest VLAN **conflicts with the intended policy** and must be verified before concluding a firewall misconfiguration: there could be an alternate route, proxy, load balancer, another ACL rule, or the wrong target IP.
 
-### Cách xử lý đề xuất
+### Recommended resolution steps
 
-1. Kiểm tra cả ba nguồn quét có cùng đích thực sự hay không; nếu qua proxy hoặc DNS khác nhau phải ghi rõ.
-2. Từ VLAN khách, xác minh kết nối tới **đúng IP/cổng** theo cách được cho phép và đối chiếu log firewall, router và load balancer.
-3. Kiểm tra cấu hình ACL/security group và điều kiện theo nguồn, trạng thái phiên; tìm điểm cho phép ngoài chủ ý.
-4. Nếu xác nhận vi phạm chính sách, đề xuất thay đổi rule qua quy trình quản lý thay đổi và xác thực ảnh hưởng của ứng dụng.
-5. Quét lại có giới hạn sau thay đổi, cập nhật ma trận “mong muốn → quan sát → bằng chứng” và tạo giám sát phát hiện tái diễn.
+1. Verify all three scan sources are reaching the actual same target; if routed via different proxies or DNS, note that explicitly.
+2. From the Guest VLAN, verify connectivity to the **exact IP/port** in an authorized manner and cross-check firewall, router, and load balancer logs.
+3. Inspect ACL/security group configurations, source conditions, and session state rules to find unintended permit entries.
+4. If a policy violation is confirmed, propose rule changes through change management and validate application impact.
+5. Perform a scoped rescan after the change, update the "intended → observed → evidence" matrix, and set up monitoring to detect recurrence.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Một host không trả lời ICMP Echo nhưng TCP/443 open có mâu thuẫn không? Vì sao?
-2. Khi Nmap hiển thị UDP/53 open|filtered, cần thêm bằng chứng gì để kết luận DNS đang phục vụ yêu cầu?
-3. Vì sao quét từ VPN quản trị không thay thế việc kiểm tra từ VLAN khách hoặc điểm Internet đã được phép?
-4. Một reverse proxy mở TCP/443 có chứng minh rằng mọi backend đều mở TCP/443 không?
-5. Hệ thống IDS báo nhiều lần kết nối tới 50 cổng từ một IP nội bộ: thông tin nào giúp phân biệt scanner được quản lý với hoạt động trái phép?
+1. If a host does not reply to ICMP Echo but TCP/443 is open, is that contradictory? Why or why not?
+2. When Nmap shows UDP/53 `open|filtered`, what additional evidence is needed to conclude DNS is serving requests?
+3. Why does scanning from an admin VPN not replace testing from the Guest VLAN or an authorized Internet vantage point?
+4. Does a reverse proxy with TCP/443 open prove that every backend also has TCP/443 open?
+5. An IDS reports connection attempts to 50 ports from an internal IP: what information helps distinguish a managed scanner from unauthorized activity?
 
-## 11. Ghi nhớ trọng tâm
+## 11. Core takeaways
 
-**Active scanning là gửi probe chủ động để đo khả năng tiếp cận của host, cổng và dịch vụ từ một điểm quan sát xác định.** Host discovery, TCP/UDP scanning và service detection cung cấp những loại bằng chứng khác nhau; trạng thái **open, closed, filtered hoặc open|filtered** phải được giải thích trong ngữ cảnh giao thức, firewall và nguồn quét.
+**Active scanning sends active probes to measure the reachability of hosts, ports, and services from a defined vantage point.** Host discovery, TCP/UDP scanning, and service detection provide different types of evidence; states such as **open, closed, filtered, or open|filtered** must be interpreted in the context of protocol behavior, firewalls, and scan source.
 
-Quét chủ động hữu ích cho **kiểm kê bề mặt tấn công, xác minh phân đoạn, kiểm tra firewall/VPN, đánh giá cấu hình cloud và đối chiếu cảnh báo IDS/IPS**. Một quy trình chất lượng bắt đầu bằng phạm vi được ủy quyền, chọn probe đủ nhẹ, giới hạn tác động, ghi nhận vị trí/thời điểm, xác minh với nguồn quản trị và quét lại sau khi thay đổi. **Khả năng tiếp cận là một phép đo; mức độ rủi ro cần được đánh giá bằng chính sách, cấu hình và bằng chứng bổ sung.**
+Active scanning is valuable for **attack surface inventory, segmentation validation, firewall/VPN verification, cloud configuration review, and IDS/IPS alert correlation**. A quality workflow begins with authorized scope, chooses lightweight probes, limits impact, records vantage point and timing, verifies with authoritative management sources, and rescans after changes. **Reachability is a measurement; risk must be assessed using policy, configuration, and corroborating evidence.**

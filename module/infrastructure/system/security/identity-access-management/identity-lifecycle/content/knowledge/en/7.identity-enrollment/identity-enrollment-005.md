@@ -1,167 +1,167 @@
-# Gán organization trong Identity enrollment
+# Assigning Organizations in Identity Enrollment
 
-## 1. Gán organization là gì?
+## 1. What is organization assignment?
 
-Trong **Identity and Access Management (IAM)**, *identity enrollment* là quá trình tiếp nhận và xác minh thông tin về một chủ thể, thiết lập danh tính số, liên kết danh tính với các thực thể có liên quan và chuẩn bị điều kiện để cấp tài khoản hoặc quyền truy cập. **Gán organization** (*organization assignment*) là bước xác lập quan hệ giữa một danh tính và **tổ chức hoặc phạm vi tổ chức mà danh tính đó có căn cứ hợp lệ để tham gia**.
+In **Identity and Access Management (IAM)**, *identity enrollment* is the process of ingesting and verifying information about a principal, establishing a digital identity, linking the identity to related entities, and preparing the conditions to issue accounts or access permissions. **Organization assignment** is the step of establishing the relationship between an identity and **the organization or organizational scope in which that identity has a valid basis to participate**.
 
-Ví dụ, một nhân viên mới được xác minh là người thuộc Công ty A. Hệ thống IAM có thể liên kết danh tính của họ với organization `org-company-a`. Liên kết này giúp xác định phạm vi quản lý danh tính, chính sách onboarding, đầu mối phê duyệt và những tài nguyên có thể được xem xét cấp quyền. Nếu nhân viên được phân công vào phòng Kỹ thuật, hệ thống có thể lưu thêm quan hệ phòng ban hoặc vị trí bên trong tổ chức.
+For example, a new hire is verified as belonging to Company A. IAM can link their identity to organization `org-company-a`. This linkage helps define the identity governance scope, onboarding policies, approval routing, and which resources may be considered for access grants. If the employee is assigned to the Engineering department, the system can additionally store department or position relationships within the organization.
 
-**Gán organization không tự động có nghĩa là cấp mọi quyền của tổ chức.** Một người có thể thuộc Công ty A nhưng không được truy cập mọi repository, báo cáo hoặc tài liệu của Công ty A. Quyền thực tế vẫn phải được quyết định qua chính sách **RBAC/ABAC**, nhóm, vai trò, entitlement, điều kiện bảo mật và kiểm tra tại hệ thống đích.
+**Assigning an organization does not automatically grant all permissions of that organization.** A person may belong to Company A without being allowed to access every repository, report, or document of Company A. Actual permissions must still be determined via **RBAC/ABAC** policies, groups, roles, entitlements, security conditions, and enforcement in target systems.
 
-Trong quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, quan hệ organization ảnh hưởng trực tiếp đến việc xác định ai thuộc phạm vi nào, ai chịu trách nhiệm duyệt quyền, ai được phép dùng tài nguyên nào và khi nào phải thay đổi hoặc thu hồi quyền truy cập.
+In **Joiner–Mover–Leaver (JML)** identity lifecycle management, organization relationships directly determine who belongs to which scope, who is responsible for approving access, who may use which resources, and when access must be modified or revoked.
 
-### Mục tiêu cần đạt
+### Objectives to achieve
 
-Một phép gán organization tốt phải trả lời được:
+A sound organization assignment must answer:
 
-1. **Danh tính nào** đang được gán, đã được xác minh và liên kết đúng người hoặc workload chưa?
-2. **Organization nào** là đích, có mã định danh ổn định, trạng thái hợp lệ và ranh giới quản trị rõ ràng không?
-3. **Vì sao được gán**: hợp đồng lao động, quan hệ đối tác, phân công dự án, quyền bảo trợ hay quyết định được duyệt?
-4. **Ai có thẩm quyền xác nhận** nguồn dữ liệu và người phê duyệt?
-5. **Quan hệ có hiệu lực khi nào**, có cần tự kết thúc hoặc xem xét lại khi thay đổi vai trò không?
-6. **Những quyền nào phụ thuộc vào quan hệ**, và sẽ bị thu hồi như thế nào khi quan hệ mất hiệu lực?
+1. **Which identity** is being assigned, and has it been verified and bound to the right person or workload?
+2. **Which organization** is the target, and does it have a stable identifier, valid status, and clear governance boundaries?
+3. **Why is it assigned:** employment contract, partner relationship, project assignment, sponsorship, or an approved decision?
+4. **Who has authority to confirm** the data source and approvers?
+5. **When does the relationship take effect**, and must it automatically expire or undergo review upon role changes?
+6. **Which permissions depend on the relationship**, and how will they be revoked when the relationship ceases to be valid?
 
-## 2. Phân biệt organization với những khái niệm gần nhau
+## 2. Distinguishing organization from related concepts
 
-Từ `organization` được các HRIS, IdP, ứng dụng SaaS và nền tảng cloud sử dụng theo nhiều nghĩa. Trước khi xây dựng luồng enrollment, tổ chức phải định nghĩa đúng phạm vi.
+The term `organization` is used by HRIS platforms, IdPs, SaaS applications, and cloud platforms in different ways. Before building an enrollment flow, an organization must define the exact scope.
 
-| Khái niệm | Ý nghĩa | Ví dụ | Tác động đến IAM |
+| Concept | Meaning | Example | Impact on IAM |
 | --- | --- | --- | --- |
-| **Organization** | Thực thể hoặc miền quản trị được hệ thống công nhận | `org-company-a` | Phạm vi quản lý, phê duyệt, chính sách và tài nguyên |
-| **Legal entity** | Pháp nhân hoặc đơn vị tuyển dụng trong HR | Công ty A Việt Nam | Căn cứ quan hệ lao động, tuân thủ và chủ thể tuyển dụng |
-| **Department / Org unit** | Bộ phận trong cơ cấu tổ chức | Kỹ thuật, Kế toán | Thuộc tính cho RBAC/ABAC và tuyến quản lý |
-| **Project / Team** | Phạm vi phân công công việc | Dự án Atlas | Căn cứ cấp quyền theo dự án, thường có thời hạn |
-| **Tenant** | Ranh giới cách ly dữ liệu hoặc cấu hình của một ứng dụng/dịch vụ | Tenant A trên nền tảng SaaS | Quy tắc phân tách truy cập cần thực thi tại ứng dụng |
-| **Directory / IdP realm** | Miền lưu trữ và xác thực các danh tính | Directory của doanh nghiệp | Nguồn tài khoản, chính sách đăng nhập và đồng bộ |
-| **Group** | Tập danh tính/tài khoản để quản trị hoặc phân phối quyền | `engineering-readers` | Có thể dẫn tới entitlement cụ thể |
-| **Role** | Tập quyền hoặc trách nhiệm được định nghĩa | `ReportViewer` | Quyết định loại hành động được phép |
+| **Organization** | Entity or governance domain recognized by the system | `org-company-a` | Scope of management, approvals, policies, and resources |
+| **Legal entity** | Corporate legal entity or employing entity in HR | Company A Vietnam | Basis for employment relationship, compliance, and employing entity |
+| **Department / Org unit** | Subdivision within an organizational structure | Engineering, Accounting | Attribute for RBAC/ABAC and reporting lines |
+| **Project / Team** | Work assignment scope | Project Atlas | Basis for project-scoped access, often time-bounded |
+| **Tenant** | Data or configuration isolation boundary of an application/service | Tenant A on a SaaS platform | Access isolation rules that must be enforced at the application |
+| **Directory / IdP realm** | Domain storing and authenticating identities | Enterprise directory | Account source, login policies, and synchronization |
+| **Group** | Collection of identities/accounts for administration or permission distribution | `engineering-readers` | Can map to specific entitlements |
+| **Role** | Defined set of permissions or responsibilities | `ReportViewer` | Determines permitted types of actions |
 
-Các khái niệm này **có thể trùng về mặt tổ chức nhưng không nhất thiết tương ứng một–một**. Một tập đoàn có nhiều pháp nhân trong cùng một tenant; một organization có nhiều tenant ứng dụng; một người có thể làm việc cho hai organization; một department có thể đổi tên nhưng mã organization không đổi.
+These concepts **may overlap organizationally without necessarily mapping one-to-one**. A corporate group may have multiple legal entities within one tenant; one organization may span multiple application tenants; one person may work for two organizations; a department may be renamed while the organization code remains unchanged.
 
-Vì vậy, không nên ngầm hiểu:
+Therefore, never assume implicitly that:
 
-- `organizationId` luôn chính là `tenantId`;
-- một email domain đồng nghĩa với một organization;
-- thành viên organization tự động là thành viên mọi group của tổ chức;
-- người quản lý của nhân viên có quyền truy cập mọi dữ liệu thuộc organization;
-- đổi department luôn có nghĩa cần đổi organization.
+- `organizationId` is always identical to `tenantId`;
+- an email domain equates to an organization;
+- organization membership automatically grants membership in every group of the organization;
+- an employee's manager has access to all data belonging to the organization;
+- changing departments always requires changing organizations.
 
-Nếu một hệ thống dùng khái niệm organization như **ranh giới bảo mật của tenant**, mọi truy vấn tài nguyên phải áp dụng ranh giới tương ứng. Nếu chỉ là **thuộc tính phân loại trong HR**, cần có chính sách riêng quyết định tác động tới quyền.
+If a system uses the organization concept as a **tenant security boundary**, every resource query must enforce the corresponding boundary. If it is only an **HR classification attribute**, a separate policy is needed to govern its impact on access.
 
-## 3. Organization assignment là một quan hệ có vòng đời
+## 3. Organization assignment is a lifecycle-managed relationship
 
-Thay vì chỉ coi `organizationId` là trường văn bản trong profile, hãy nhìn phép gán như một quan hệ có nguồn gốc và trạng thái:
+Rather than treating `organizationId` merely as a text field in a profile, view the assignment as a relationship with provenance and state:
 
-> Identity X **thuộc** Organization Y, **theo căn cứ** Z, **trong khoảng thời gian** T, **được xác nhận** bởi nguồn có thẩm quyền.
+> Identity X **belongs to** Organization Y, **based on** Z, **during period** T, **confirmed by** an authoritative source.
 
-Các trường nên xác định tùy mô hình hệ thống:
+Fields to define depending on the system model:
 
-| Thuộc tính quan hệ | Ý nghĩa | Ví dụ |
+| Relationship attribute | Meaning | Example |
 | --- | --- | --- |
-| `identityId` | Danh tính số được gán | `id-482` |
-| `organizationId` | Mã organization ổn định | `org-company-a` |
-| `relationshipType` | Loại quan hệ | `employee`, `contractor`, `partner` |
-| `sourceSystem` | Hệ thống có thẩm quyền xác nhận | `hris-main` |
-| `sourceReference` | Mã bản ghi lao động/hợp đồng/bảo trợ | `employment-2026-18` |
-| `validFrom`, `validUntil` | Khoảng hiệu lực nghiệp vụ | Bắt đầu ngày vào làm, kết thúc theo hợp đồng |
-| `status` | Dự kiến, đang hiệu lực, đình chỉ, đã kết thúc | `active` |
-| `approvalReference` | Bằng chứng duyệt nếu chính sách yêu cầu | `approval-705` |
-| `ownerOrSponsor` | Người chịu trách nhiệm về quan hệ | Người quản lý hoặc sponsor hợp lệ |
-| `sourceVersion` | Phiên bản cập nhật từ hệ thống gốc | `8` |
+| `identityId` | Assigned digital identity | `id-482` |
+| `organizationId` | Stable organization identifier | `org-company-a` |
+| `relationshipType` | Type of relationship | `employee`, `contractor`, `partner` |
+| `sourceSystem` | Authoritative confirming system | `hris-main` |
+| `sourceReference` | Employment/contract/sponsorship record ID | `employment-2026-18` |
+| `validFrom`, `validUntil` | Business validity interval | Starts on hire date, ends per contract |
+| `status` | Scheduled, active, suspended, ended | `active` |
+| `approvalReference` | Approval evidence if required by policy | `approval-705` |
+| `ownerOrSponsor` | Person accountable for the relationship | Valid manager or sponsor |
+| `sourceVersion` | Update version from the originating system | `8` |
 
-**Một danh tính có thể liên kết nhiều organization** khi nghiệp vụ cho phép. Mô hình cần quy định rõ `primary organization` (nếu thực sự cần), quan hệ thứ cấp, phạm vi áp dụng từng quan hệ và cách chọn ngữ cảnh khi đăng nhập. Không tự áp đặt quy tắc một danh tính chỉ thuộc duy nhất một organization nếu hệ thống phải hỗ trợ nhiều hợp đồng, khách hàng hay tenant.
+**An identity may link to multiple organizations** when business needs permit. The model must clearly specify the `primary organization` (if genuinely needed), secondary relationships, applicable scope of each relationship, and how context is selected upon sign-in. Do not enforce a rule limiting an identity to a single organization if the system must support multiple contracts, customers, or tenants.
 
-### Sơ đồ quan hệ khái niệm
+### Conceptual relationship diagram
 
 ~~~mermaid
 flowchart LR
-    H["Nguồn có thẩm quyền<br/>HRIS / hệ thống đối tác"] -->|"xác nhận"| E["Employment / Sponsorship<br/>Quan hệ nghiệp vụ"]
-    P["Person / Workload<br/>Chủ thể"] -->|"được ánh xạ"| I["IAM identity"]
-    E -->|"căn cứ gán"| M["Organization membership<br/>Quan hệ có thời hạn"]
-    I -->|"chủ thể của"| M
-    M -->|"thuộc phạm vi"| O["Organization"]
-    O -->|"có thể liên kết"| U["Org unit / Project / Tenant"]
-    M -->|"đầu vào cho"| C["IAM policy / Approval"]
-    C -->|"gán khi đủ điều kiện"| R["Group / Role / Entitlement"]
-    R -->|"kiểm soát"| T["Resource"]
-    I -->|"provision"| A["Application account"]
-    A -->|"truy cập qua kiểm soát đích"| T
+    H["Authoritative source<br/>HRIS / partner system"] -->|"confirms"| E["Employment / Sponsorship<br/>Business relationship"]
+    P["Person / Workload<br/>Principal"] -->|"mapped to"| I["IAM identity"]
+    E -->|"basis for assigning"| M["Organization membership<br/>Time-bounded relationship"]
+    I -->|"subject of"| M
+    M -->|"within scope of"| O["Organization"]
+    O -->|"may link to"| U["Org unit / Project / Tenant"]
+    M -->|"input to"| C["IAM policy / Approval"]
+    C -->|"grants when eligible"| R["Group / Role / Entitlement"]
+    R -->|"controls"| T["Resource"]
+    I -->|"provisions"| A["Application account"]
+    A -->|"accesses via target controls"| T
 ~~~
 
-Sơ đồ thể hiện quan hệ giữa dữ liệu tổ chức và việc đánh giá quyền. Quyền cuối cùng được thực thi tại **ứng dụng hoặc dịch vụ sở hữu tài nguyên**, kể cả khi danh tính đã có organization trong IAM.
+The diagram illustrates the relationship between organizational data and access evaluation. Final authorization is enforced at the **application or service owning the resource**, even when the identity already holds an organization in IAM.
 
-## 4. Nguồn có thẩm quyền cho phép gán organization
+## 4. Authoritative sources for organization assignment
 
-Không nên để người dùng tự chọn bất kỳ organization nào rồi coi giá trị đó là căn cứ bảo mật. Tổ chức cần chỉ định **nguồn có thẩm quyền (*authoritative source*)** theo loại danh tính và quan hệ.
+Users should never be allowed to pick an arbitrary organization and have that value treated as a security basis. Organizations must designate **authoritative sources** by identity and relationship type.
 
-| Loại danh tính | Nguồn xác nhận organization (ví dụ) | Căn cứ cần có |
+| Identity type | Organization confirmation source (examples) | Required basis |
 | --- | --- | --- |
-| Nhân viên | HRIS và đơn vị quản trị nhân sự | Bản ghi tuyển dụng, pháp nhân, trạng thái và ngày hiệu lực |
-| Nhân viên chuyển tổ chức | HRIS/quy trình luân chuyển đã duyệt | Organization cũ/mới, ngày hiệu lực và quan hệ còn lại |
-| Nhà thầu | Hệ thống quản lý nhà thầu/đối tác | Hợp đồng, sponsor, thời hạn và organization được bảo trợ |
-| Đối tác B2B | Danh mục đối tác hoặc quy trình mời vào tổ chức | Pháp nhân đối tác, người mời có thẩm quyền, phạm vi hợp tác |
-| Khách hàng của ứng dụng đa tenant | Hệ thống tenant/membership của sản phẩm | Lời mời hợp lệ, quyền quản trị tenant, xác minh liên kết |
-| Workload / service identity | Danh mục dịch vụ và đội quản trị ứng dụng | Chủ sở hữu, ứng dụng, môi trường, organization chịu trách nhiệm |
+| Employee | HRIS and HR administration unit | Employment record, legal entity, status, and effective date |
+| Transferred employee | HRIS / approved mobility workflow | Old/new organization, effective date, and remaining relationships |
+| Contractor | Contractor/partner management system | Contract, sponsor, term, and sponsoring organization |
+| B2B partner | Partner directory or organization invitation flow | Partner legal entity, authorized inviter, collaboration scope |
+| Multi-tenant app customer | Product's tenant/membership system | Valid invitation, tenant admin permission, linkage verification |
+| Workload / service identity | Service catalog and application ops team | Owner, application, environment, accountable organization |
 
-Trong một tổ chức, **HRIS có thể là nguồn có thẩm quyền về quan hệ lao động nhưng không phải nguồn chuẩn cho mọi quyền trong cloud**. Tương tự, danh sách thành viên trong ứng dụng có thể phản ánh trạng thái thực tế nhưng không nhất thiết có quyền quyết định ai còn là nhân viên.
+Within an enterprise, **HRIS may be authoritative for employment relationships while not being the canonical source for all cloud permissions**. Likewise, an application's member list may reflect actual state without necessarily having authority to decide who remains an employee.
 
-Các nguồn cần được quy định theo từng thuộc tính: `legalEntityId` đến từ HR, `projectId` có thể đến từ hệ thống dự án, `organizationId` trong SaaS có thể do hệ thống quản trị tenant quản lý. Khi các nguồn xung đột, áp dụng quy tắc ưu tiên đã định nghĩa theo loại quan hệ thay vì tùy chọn giá trị cập nhật mới nhất.
+Sources must be defined per attribute: `legalEntityId` comes from HR, `projectId` may come from a project system, and SaaS `organizationId` may be governed by a tenant management system. When sources conflict, apply precedence rules defined per relationship type rather than picking the most recently updated value arbitrarily.
 
-### Vấn đề ánh xạ ID
+### ID mapping challenges
 
-Một organization có thể có nhiều mã ở các hệ thống: `org-company-a` trong IAM, `legal-018` trong HRIS và `tenant-a-01` trong SaaS. Cần **bảng ánh xạ được quản trị** giữa các định danh này. Không nên dựa riêng vào tên hiển thị như “Công ty A”, tên phòng ban hoặc domain email vì chúng có thể đổi, trùng hoặc được sử dụng chung.
+One organization may carry different identifiers across systems: `org-company-a` in IAM, `legal-018` in HRIS, and `tenant-a-01` in SaaS. A **governed mapping table** between these identifiers is required. Avoid relying solely on display names like "Company A," department names, or email domains because they can change, collide, or be shared.
 
-## 5. Điều kiện kiểm tra trước khi gán
+## 5. Pre-assignment verification checks
 
-Trước khi tạo hoặc kích hoạt membership, luồng enrollment nên thực hiện các kiểm tra sau:
+Before creating or activating a membership, the enrollment workflow should perform the following checks:
 
-1. **Danh tính hợp lệ:** đã xác minh chủ thể ở mức phù hợp; liên kết đúng `personId`/`workerId` hoặc workload; không có dấu hiệu account linking nhầm.
-2. **Organization tồn tại:** `organizationId` có thực, không bị vô hiệu hóa, không dùng mã từ tenant khác do người yêu cầu tự nhập.
-3. **Căn cứ hợp lệ:** quan hệ lao động, hợp đồng, lời mời hoặc sponsorship đã được xác nhận; không dùng bản nháp chưa duyệt làm căn cứ kích hoạt.
-4. **Người yêu cầu có thẩm quyền:** quản trị viên, sponsor hoặc quy trình tự động chỉ được gán vào organization thuộc phạm vi ủy quyền.
-5. **Quan hệ không mâu thuẫn:** có hỗ trợ nhiều organization không, membership mới có trùng, đè lên hoặc xung đột với quan hệ đang hiệu lực không?
-6. **Ngày hiệu lực đúng:** xác định `validFrom`, `validUntil`, timezone và quy tắc inclusive/exclusive khi đầu vào là ngày lịch.
-7. **Chính sách quyền phù hợp:** organization assignment nào cần phê duyệt bổ sung, yêu cầu xác thực mạnh hoặc phân tách nhiệm vụ?
-8. **Kiểm soát dữ liệu:** chỉ chuyển các thuộc tính cần thiết sang IdP, token hoặc ứng dụng; tránh lộ dữ liệu cá nhân từ HR.
+1. **Valid identity:** principal verified at an appropriate level; accurately linked to `personId`/`workerId` or workload; no signs of erroneous account linking.
+2. **Organization exists:** `organizationId` is real, not disabled, and not an arbitrary code injected by a requester from another tenant.
+3. **Valid basis:** employment relationship, contract, invitation, or sponsorship confirmed; never use an unapproved draft as an activation basis.
+4. **Authorized requester:** administrators, sponsors, or automated flows may assign only to organizations within their delegated scope.
+5. **Non-conflicting relationships:** is multi-organization supported, and does the new membership duplicate, overwrite, or conflict with an active relationship?
+6. **Accurate effective dates:** determine `validFrom`, `validUntil`, timezone, and inclusive/exclusive rules when inputs are calendar dates.
+7. **Appropriate access policies:** which organization assignments require extra approvals, strong authentication, or segregation of duties?
+8. **Data controls:** transmit only necessary attributes to the IdP, tokens, or applications; avoid exposing HR personal data.
 
-Nếu không thể xác minh một điều kiện **cần thiết cho việc gán an toàn**, nên giữ yêu cầu ở trạng thái chờ xử lý thay vì âm thầm gán theo organization mặc định. Trường hợp cần quyền tối thiểu để hoàn tất onboarding, phải có chính sách rõ ràng, giới hạn tài nguyên và thời hạn.
+If a **condition required for safe assignment** cannot be verified, hold the request in a pending state rather than silently assigning a default organization. Where minimal access is needed to complete onboarding, enforce an explicit policy with restricted resources and expiration.
 
-## 6. Quy trình gán organization khi identity enrollment
+## 6. Organization assignment workflow during identity enrollment
 
-Luồng thường gặp từ đầu vào nhân sự/đối tác tới quyền truy cập:
+Typical flow from HR/partner input to access rights:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận enrollment request / HR event"] --> B["Xác minh identity và liên kết người/workload"]
-    B --> C["Lấy organization từ nguồn có thẩm quyền"]
-    C --> D["Đối chiếu organization ID, trạng thái, tenant, thời hạn"]
-    D --> E{"Dữ liệu hợp lệ và đủ căn cứ?"}
-    E -->|"Không"| F["Chặn kích hoạt, ghi lỗi và xử lý ngoại lệ"]
-    E -->|"Có"| G{"Cần chủ organization phê duyệt?"}
-    G -->|"Có"| H["Xác minh phê duyệt"]
-    H -->|"Từ chối"| F
-    H -->|"Đồng ý"| I["Lưu quan hệ identity–organization"]
-    G -->|"Không"| I
-    I --> J["Tính chính sách nhóm, role, entitlement có điều kiện"]
-    J --> K["Provision IdP / ứng dụng nếu cần"]
-    K --> L["Đối soát quyền thực tế và lưu audit"]
+    A["Receive enrollment request / HR event"] --> B["Verify identity and link person/workload"]
+    B --> C["Obtain organization from authoritative source"]
+    C --> D["Validate organization ID, status, tenant, term"]
+    D --> E{"Valid data and sufficient basis?"}
+    E -->|"No"| F["Block activation, log error, handle exception"]
+    E -->|"Yes"| G{"Organization owner approval needed?"}
+    G -->|"Yes"| H["Verify approval"]
+    H -->|"Rejected"| F
+    H -->|"Approved"| I["Persist identity–organization relationship"]
+    G -->|"No"| I
+    I --> J["Evaluate conditional group, role, entitlement policies"]
+    J --> K["Provision IdP / applications if needed"]
+    K --> L["Reconcile actual permissions and write audit"]
 ~~~
 
-**Bước 1 – Nhận yêu cầu.** Thu thập tối thiểu ID danh tính, ID organization, nguồn dữ liệu, loại quan hệ và mốc hiệu lực. Không dùng quyền truy cập đã có ở hệ thống đích làm bằng chứng duy nhất về tư cách tổ chức.
+**Step 1 – Receive request.** Collect at minimum identity ID, organization ID, data source, relationship type, and effective milestone. Never use pre-existing permissions in a target system as sole proof of organizational status.
 
-**Bước 2 – Xác minh và liên kết.** Nếu người đã có identity, đối chiếu mã ổn định thay vì gộp theo email. Nếu là người quay lại làm việc, kiểm tra việc tái sử dụng identity và những quyền từ giai đoạn cũ.
+**Step 2 – Verify and link.** If the person already has an identity, correlate via stable IDs rather than merging by email. For returning hires, check identity reuse and any permissions left over from the prior tenure.
 
-**Bước 3 – Kiểm tra tổ chức.** Organization phải là đối tượng đã được quản trị, với chủ sở hữu/đầu mối và trạng thái phù hợp. Khi tổ chức có nhiều tenant, xác định ánh xạ tenant rõ ràng.
+**Step 3 – Validate organization.** The organization must be a governed object with an owner/point of contact and valid state. When an organization has multiple tenants, establish explicit tenant mappings.
 
-**Bước 4 – Duyệt và lưu.** Tạo quan hệ có lịch sử, trạng thái và thời hạn. Nên hỗ trợ thao tác lặp an toàn (*idempotent*) để một sự kiện bị gửi lại không tạo membership hoặc cấp quyền trùng.
+**Step 4 – Approve and persist.** Create the relationship with history, status, and validity window. Support safe replay (*idempotency*) so re-delivered events do not create duplicate memberships or access grants.
 
-**Bước 5 – Tính quyền phát sinh.** Dựa trên quy tắc RBAC/ABAC, loại lao động, vai trò, dự án và mức nhạy cảm. Quyền đặc biệt cần chủ tài nguyên xác nhận khi chính sách yêu cầu.
+**Step 5 – Compute derived permissions.** Base them on RBAC/ABAC rules, worker type, role, project, and sensitivity level. Special permissions require resource owner confirmation when policy mandates.
 
-**Bước 6 – Provision và kiểm chứng.** Đồng bộ trạng thái cần thiết đến IdP và ứng dụng, sau đó đối chiếu account, nhóm, role, ACL và quyền hiệu lực. Khi có lỗi từng hệ thống, lưu trạng thái xử lý để retry hoặc chuyển người phụ trách giải quyết.
+**Step 6 – Provision and verify.** Sync required state to the IdP and applications, then reconcile accounts, groups, roles, ACLs, and effective permissions. On per-system failures, save processing status for retries or hand off to an accountable owner.
 
-## 7. Ví dụ bản ghi gán organization
+## 7. Example organization assignment record
 
-Ví dụ JSON minh họa, **không phải schema chuẩn bắt buộc của một sản phẩm IAM hay giao thức SCIM**:
+Illustrative JSON example—**not a mandatory standard schema of any IAM product or the SCIM protocol**:
 
 ~~~json
 {
@@ -181,7 +181,7 @@ Ví dụ JSON minh họa, **không phải schema chuẩn bắt buộc của mộ
 }
 ~~~
 
-Ví dụ một event Mover về thay đổi organization:
+Example Mover event for an organization change:
 
 ~~~json
 {
@@ -197,9 +197,9 @@ Ví dụ một event Mover về thay đổi organization:
 }
 ~~~
 
-Một phép cập nhật an toàn phải xác định rõ **quan hệ nào chấm dứt**, **quan hệ nào được tạo** và **quyền nào cần tính lại**. Nếu người này có quan hệ hợp lệ khác với `org-company-a`, việc kết thúc `employment-2026-18` không nhất thiết làm mất mọi quyền tại organization A.
+A safe update must determine precisely **which relationship ends**, **which relationship begins**, and **which permissions must be recomputed**. If this person holds another valid relationship with `org-company-a`, ending `employment-2026-18` does not necessarily revoke every permission in organization A.
 
-### Mã giả cho thao tác gán
+### Pseudocode for assignment
 
 ~~~text
 assignOrganization(identityId, requestedOrgId, sourceEvent):
@@ -224,35 +224,35 @@ assignOrganization(identityId, requestedOrgId, sourceEvent):
     return membership
 ~~~
 
-Đây chỉ là mã giả thể hiện trách nhiệm nghiệp vụ. Với hệ thống thực tế, cần xử lý cạnh tranh cập nhật, lưu trạng thái giao dịch và retry idempotent, đồng bộ bất đồng bộ, kiểm tra phiên bản và phục hồi khi cập nhật một phần thành công.
+This is merely pseudocode expressing business responsibilities. Real systems must handle concurrent updates, persist transaction states and idempotent retries, perform asynchronous synchronization, validate versions, and recover from partial successes.
 
-## 8. Primary organization, secondary organization và đa tổ chức
+## 8. Primary organization, secondary organization, and multi-organization
 
-Một số hệ thống yêu cầu mỗi identity có **một organization chính** để xác định đơn vị quản lý hoặc danh bạ mặc định. Trong khi đó, các ứng dụng đa tenant có thể cho phép người dùng thuộc **nhiều organization**.
+Some systems require each identity to have **one primary organization** to determine the managing unit or default directory. Meanwhile, multi-tenant applications may allow users to belong to **multiple organizations**.
 
-Ví dụ:
+Examples:
 
-- Nhân viên công ty mẹ được phân công làm việc cho công ty con: organization chính có thể vẫn là công ty tuyển dụng, còn tổ chức thứ cấp phản ánh quyền cộng tác đã được duyệt.
-- Chuyên gia tư vấn có hợp đồng với hai khách hàng: mỗi quan hệ cần sponsor, thời hạn và tập quyền riêng.
-- Người sử dụng ứng dụng SaaS được mời vào hai tenant: quyền trong tenant A không được tự động lan sang tenant B.
+- A parent-company employee assigned to support a subsidiary: the primary organization may remain the employing company, while a secondary organization reflects approved collaboration access.
+- A consultant under contract with two clients: each relationship needs its own sponsor, term, and permission set.
+- A SaaS user invited into two tenants: permissions inside tenant A must not automatically bleed into tenant B.
 
-Các nguyên tắc:
+Principles:
 
-1. **Phân biệt membership với ngữ cảnh đang chọn.** Khi người dùng chuyển organization trong giao diện, ứng dụng phải đánh giá quyền theo organization đích; không sử dụng quyền của organization trước đó.
-2. **Không hợp nhất quyền từ nhiều organization nếu chính sách không cho phép.** Nhất là dữ liệu khách hàng hoặc pháp nhân khác nhau.
-3. **Quan hệ có thời hạn riêng.** Hết hợp đồng A chỉ thu hồi quyền phát sinh từ A, không tùy tiện chặn quan hệ B còn hợp lệ.
-4. **Primary không đồng nghĩa đặc quyền cao hơn.** Nó chỉ có ý nghĩa theo định nghĩa hệ thống, có thể dùng để định tuyến quản trị hoặc chọn ngữ cảnh mặc định.
-5. **Chống rò rỉ xuyên tenant.** Truy vấn, API, cache, export và job nền phải kiểm tra ranh giới tenant/organization được phê duyệt.
+1. **Distinguish membership from active selected context.** When a user switches organizations in the UI, the application must evaluate permissions against the target organization; never carry over permissions from the prior organization.
+2. **Do not merge permissions across organizations unless policy allows.** Especially across different customers or legal entities.
+3. **Relationships have independent terms.** Ending contract A revokes only permissions derived from A without arbitrarily blocking a valid relationship B.
+4. **Primary does not mean higher privilege.** It only carries meaning as defined by the system, such as routing administration or choosing a default context.
+5. **Prevent cross-tenant leakage.** Queries, APIs, caches, exports, and background jobs must enforce the authenticated tenant/organization boundary.
 
-Việc đổi organization chính cần được đánh giá như một sự kiện quan trọng trong vòng đời danh tính. Nó có thể ảnh hưởng người quản lý, loại tài khoản, chính sách đăng nhập, ứng dụng được cấp và các ràng buộc lưu trữ dữ liệu.
+Changing a primary organization should be treated as a major identity lifecycle event. It may affect the manager, account type, sign-in policies, provisioned applications, and data residency constraints.
 
-## 9. Từ organization assignment đến RBAC và ABAC
+## 9. From organization assignment to RBAC and ABAC
 
-**RBAC (Role-Based Access Control)** áp dụng vai trò theo công việc hoặc chức năng. Quan hệ organization có thể là một điều kiện để cấp vai trò, ví dụ người làm việc tại organization A và có job code `SALES_ANALYST` được xem xét cấp `SalesReportViewer` trong phạm vi A.
+**RBAC (Role-Based Access Control)** applies roles according to job function. Organization membership can act as a prerequisite for granting a role—for instance, someone working in organization A with job code `SALES_ANALYST` is eligible for `SalesReportViewer` scoped to A.
 
-**ABAC (Attribute-Based Access Control)** kiểm tra thuộc tính của chủ thể, tài nguyên và ngữ cảnh; organization là một thuộc tính thường gặp. Một chính sách có thể yêu cầu organization của chủ thể khớp organization sở hữu tài nguyên, identity còn hiệu lực và role cho phép hành động.
+**ABAC (Attribute-Based Access Control)** checks attributes of the principal, resource, and context; organization is a common attribute. A policy may require the principal's organization to match the resource's owning organization, the identity to be active, and the role to permit the action.
 
-Ví dụ chính sách **mã giả**, không đại diện cú pháp của sản phẩm cụ thể:
+Example **pseudocode** policy, not representing any specific product's syntax:
 
 ~~~text
 ALLOW subject READ resource IF:
@@ -265,134 +265,134 @@ ALLOW subject READ resource IF:
 ELSE DENY
 ~~~
 
-Điều kiện `activeMembership` phải kiểm tra **quan hệ có hiệu lực** tại thời điểm yêu cầu, không chỉ một claim cũ từ lần đăng nhập trước. Tùy kiến trúc, backend có thể truy vấn nguồn quyền, xác thực token mới, dùng cache có kiểm soát hoặc áp dụng cơ chế thu hồi chủ động.
+The `activeMembership` condition must check the **currently effective relationship** at request time, not merely a stale claim from an earlier sign-in. Depending on architecture, the backend may query the entitlement source, validate fresh tokens, use bounded caches, or employ active revocation mechanisms.
 
-### Ví dụ sai: organization là tất cả quyền
+### Counter-example: organization equals all permissions
 
-Nếu ứng dụng chỉ có điều kiện `user.organizationId == resource.organizationId`, nhân viên mới thuộc organization A có thể thấy mọi dữ liệu tài chính, nhân sự và bí mật kinh doanh của A. Mô hình đúng phải tiếp tục kiểm tra **vai trò, tài nguyên, hành động, phân loại dữ liệu và điều kiện bổ sung**.
+If an application checks only `user.organizationId == resource.organizationId`, a new employee in organization A could view all financial, HR, and trade-secret data of A. A proper model must continue verifying **role, resource, action, data classification, and additional conditions**.
 
-## 10. Vai trò của HRIS, IdP, SSO và SCIM
+## 10. Roles of HRIS, IdP, SSO, and SCIM
 
-Gán organization thường đi qua nhiều lớp hệ thống. Mỗi lớp có phạm vi trách nhiệm:
+Organization assignment often spans multiple system layers. Each layer has a defined scope of responsibility:
 
-| Thành phần | Vai trò trong organization assignment | Giới hạn cần hiểu |
+| Component | Role in organization assignment | Limitations to understand |
 | --- | --- | --- |
-| **HRIS / nguồn đối tác** | Xác minh quan hệ lao động/đối tác và organization thuộc phạm vi nghiệp vụ | Không phải nơi quản trị mọi entitlement kỹ thuật |
-| **IAM governance** | Liên kết identity–organization; đánh giá điều kiện, phê duyệt, thời hạn và JML | Trạng thái mục tiêu phải được xác nhận ở hệ thống đích |
-| **IdP (Identity Provider)** | Quản lý danh tính đăng nhập, trạng thái, nhóm, thuộc tính organization cần thiết | Nhóm/claim IdP không bao phủ tất cả ACL cục bộ |
-| **SSO (Single Sign-On)** | Truyền thông tin xác thực và claim đã được cấu hình tới ứng dụng | Login thành công không tự cấp quyền vào mọi tài nguyên của organization |
-| **SCIM (System for Cross-domain Identity Management)** | Đồng bộ lifecycle của User/Group với ứng dụng hỗ trợ | Không có bảo đảm mọi ứng dụng tự hiểu custom `organizationId` hay quyền tenant |
-| **Ứng dụng đích** | Ánh xạ tài khoản/nhóm và thực thi kiểm soát tài nguyên, tenant, ACL | Có thể có quyền cục bộ hoặc phiên chưa bị thu hồi |
+| **HRIS / partner source** | Verifies employment/partner relationships and business organization scope | Not the place to govern every technical entitlement |
+| **IAM governance** | Links identity–organization; evaluates conditions, approvals, terms, and JML | Target state must be confirmed in target systems |
+| **IdP (Identity Provider)** | Manages login identities, status, groups, and required organization attributes | IdP groups/claims do not cover all local ACLs |
+| **SSO (Single Sign-On)** | Transmits authentication info and configured claims to applications | Successful login does not auto-grant access to all org resources |
+| **SCIM (System for Cross-domain Identity Management)** | Syncs User/Group lifecycle with supported applications | No guarantee every app understands custom `organizationId` or tenant rights |
+| **Target application** | Maps accounts/groups and enforces resource, tenant, and ACL controls | May hold local permissions or unrevoked sessions |
 
-Trong SCIM, việc truyền organization có thể cần **trường/extension được ứng dụng hỗ trợ và hợp đồng mapping rõ ràng**. Không nên giả định chỉ cần gửi một trường `organizationId` là mọi ứng dụng sẽ tự tạo membership tenant hoặc trao đúng quyền.
+In SCIM, transmitting organization info may require **application-supported fields/extensions and explicit mapping contracts**. Never assume simply sending an `organizationId` field causes every application to create tenant memberships or assign proper rights.
 
-Trong SSO dùng OIDC hoặc SAML, các claim về organization/tenant nếu có phải được ứng dụng kiểm tra **nguồn phát hành đáng tin cậy**, chữ ký, audience, thời hạn và ngữ cảnh phù hợp. **Claim do client gửi tùy ý** không thể thay thế quyết định thành viên organization phía máy chủ. Nếu người dùng đổi organization, ứng dụng cần bảo đảm token/phiên và quyền hiệu lực được cập nhật đúng.
+In SSO using OIDC or SAML, any organization/tenant claims must be verified by the application for **trusted issuer**, signature, audience, expiration, and appropriate context. **Arbitrary client-supplied claims** cannot replace server-side organization membership decisions. If a user changes organizations, the application must ensure tokens/sessions and effective permissions update properly.
 
-### Ví dụ luồng đồng bộ
+### Example synchronization flow
 
 ~~~mermaid
 sequenceDiagram
-    participant HR as HRIS / nguồn có thẩm quyền
+    participant HR as HRIS / authoritative source
     participant IAM as IAM governance
     participant IdP as IdP
-    participant App as Ứng dụng đích
-    HR->>IAM: Organization mới, identity, thời điểm hiệu lực
-    IAM->>IAM: Kiểm tra nguồn, tổ chức và chính sách
-    IAM->>IAM: Ghi quan hệ identity–organization
-    IAM->>IdP: Cập nhật thuộc tính / nhóm được duyệt
-    IdP->>App: SCIM / API nếu ứng dụng hỗ trợ
-    App-->>IAM: Kết quả provisioning / membership
-    IAM->>App: Đối soát quyền thực tế và ranh giới tenant
-    App-->>IAM: Trạng thái xác nhận / lỗi cần xử lý
+    participant App as Target application
+    HR->>IAM: New organization, identity, effective time
+    IAM->>IAM: Validate source, organization, and policy
+    IAM->>IAM: Record identity–organization relationship
+    IAM->>IdP: Update approved attributes / groups
+    IdP->>App: SCIM / API if supported by app
+    App-->>IAM: Provisioning / membership outcome
+    IAM->>App: Reconcile actual access and tenant boundaries
+    App-->>IAM: Confirmation status / errors to handle
 ~~~
 
-Một phản hồi đồng bộ thành công chỉ phản ánh phần việc đã chạy. Để chứng minh yêu cầu đã hoàn thành, cần kiểm tra **membership và effective access tại ứng dụng**.
+A successful sync response only reflects that a job ran. To prove the request is complete, verify **membership and effective access inside the application**.
 
-## 11. Quan hệ organization trong Joiner–Mover–Leaver
+## 11. Organization relationships in Joiner–Mover–Leaver
 
-### 11.1. Joiner — xác lập tổ chức hợp lệ từ đầu
+### 11.1. Joiner — establish valid organization from the start
 
-Khi nhân viên mới được HR xác minh, IAM liên kết identity với organization theo `employmentId` hoặc căn cứ tương ứng. Tùy quy trình, account có thể được chuẩn bị trước ngày vào làm nhưng quyền truy cập chỉ được kích hoạt từ mốc cho phép. Sau đó áp dụng chính sách role nền tảng, phê duyệt entitlement bổ sung và theo dõi kết quả cấp phát.
+When a new hire is verified by HR, IAM links the identity to the organization based on `employmentId` or an equivalent basis. Depending on workflow, accounts may be staged ahead of the start date while access is activated only at the permitted milestone. Baseline role policies, additional entitlement approvals, and provisioning tracking follow.
 
-Ví dụ nhân viên vào organization A, bộ phận Kỹ thuật. Quan hệ `member_of_organization A` thiết lập phạm vi quản trị, còn `department Engineering` cùng job code và dự án xác định các quyền cụ thể. Hệ thống phải tránh cấp quyền của organization B chỉ vì tên nhóm hoặc email giống nhau.
+For example, an employee joins organization A, Engineering department. The `member_of_organization A` relation sets governance scope, while `department Engineering` combined with job code and projects determines specific permissions. The system must avoid granting organization B's permissions simply due to similar group names or emails.
 
-### 11.2. Mover — đổi organization hoặc đơn vị trực thuộc
+### 11.2. Mover — changing organizations or reporting units
 
-Một người chuyển từ organization A sang B có thể yêu cầu:
+Moving from organization A to B may require:
 
-1. Kiểm tra có thực sự **đổi organization** hay chỉ đổi phòng ban/dự án trong cùng organization.
-2. Xác định ngày hiệu lực, quan hệ HR/đối tác mới và phê duyệt.
-3. Tính **quyền hiện tại** và **quyền mục tiêu** ở từng organization.
-4. Thu hồi quyền gắn với A khi không còn căn cứ, gồm nhóm, vai trò ứng dụng, ACL, chia sẻ trực tiếp và quyền API nếu có.
-5. Gán membership B và cấp quyền B theo chính sách; quyền nhạy cảm cần duyệt riêng khi áp dụng.
-6. Đối soát account IdP, ứng dụng, tenant và token/phiên theo yêu cầu rủi ro.
+1. Checking whether it is genuinely an **organization change** or merely a department/project transfer within the same organization.
+2. Determining the effective date, new HR/partner relationship, and approvals.
+3. Computing **current permissions** and **target permissions** in each organization.
+4. Revoking permissions tied to A when no longer justified, including groups, app roles, ACLs, direct shares, and API permissions if any.
+5. Assigning membership B and granting B permissions per policy; sensitive access requires separate approval where applicable.
+6. Reconciling IdP accounts, applications, tenants, and tokens/sessions according to risk requirements.
 
-Nếu cần bàn giao trong thời gian ngắn, quan hệ A còn hiệu lực phải được ghi thành **ngoại lệ có phạm vi, phê duyệt và ngày hết hạn**, không để lại membership vô thời hạn vì tiện công việc.
+If a brief handover period is needed, the remaining valid relationship with A must be recorded as a **scoped, approved, time-bounded exception**, rather than leaving membership open indefinitely for convenience.
 
-### 11.3. Leaver — kết thúc quan hệ tổ chức
+### 11.3. Leaver — terminating organizational relationships
 
-Khi hợp đồng hoặc quyền bảo trợ chấm dứt, IAM phải chấm dứt **quan hệ organization thuộc căn cứ đó** và thu hồi các entitlement phát sinh. Nếu không còn quan hệ làm việc hợp lệ khác, quy trình Leaver có thể vô hiệu hóa identity/account theo chính sách; nếu còn quan hệ B, phải bảo toàn quyền thực sự hợp lệ của B và thu hồi phần thuộc A.
+When a contract or sponsorship ends, IAM must terminate the **organization membership tied to that basis** and revoke derived entitlements. If no other valid working relationship remains, the Leaver workflow may disable the identity/accounts per policy; if relationship B remains valid, preserve B's genuinely valid access while revoking A's portion.
 
-Chỉ xóa một trường `organizationId` trong profile hoặc xóa khỏi một nhóm IdP chưa chứng minh được rằng ứng dụng đích không còn quyền cũ. Cần đối soát các tài khoản cục bộ, ACL trực tiếp, nhóm kế thừa, phiên và token theo khả năng từng hệ thống.
+Merely clearing an `organizationId` field in a profile or removing a user from an IdP group does not prove the target application retains no old permissions. Reconcile local accounts, direct ACLs, nested groups, sessions, and tokens according to each system's capabilities.
 
-| Tình huống | Xử lý hợp lý |
+| Situation | Appropriate handling |
 | --- | --- |
-| Nhân viên đổi department trong cùng organization | Rà soát role/quyền theo department; không nhất thiết đổi organization |
-| Nhân viên chuyển pháp nhân A sang B | Cập nhật quan hệ có nguồn HR, xử lý quyền A/B và trạng thái account phù hợp |
-| Nhà thầu hết hạn sponsorship ở A | Thu hồi membership và quyền A theo hạn, đánh giá quan hệ khác nếu có |
-| Người dùng SaaS rời tenant A nhưng còn tenant B | Chỉ thu hồi quyền A và xác minh không rò quyền xuyên tenant |
-| Người chịu trách nhiệm workload nghỉ việc | Chuyển ownership, rà soát khóa/role của workload và quyền cá nhân |
+| Employee changes department within same organization | Review department-based roles/access; organization change not necessarily required |
+| Employee transfers from legal entity A to B | Update relationship from HR source, handle A/B permissions and account state appropriately |
+| Contractor sponsorship in A expires | Revoke A membership and access at expiration; evaluate any other relationships |
+| SaaS user leaves tenant A while keeping tenant B | Revoke only A permissions and verify no cross-tenant leakage |
+| Owner accountable for a workload leaves | Transfer ownership; review workload keys/roles and personal permissions |
 
-## 12. Organization cho service account và workload identity
+## 12. Organizations for service accounts and workload identities
 
-Danh tính của máy, dịch vụ, job hoặc API client thường **không có employee record của riêng nó**. Organization assignment của chúng nên xuất phát từ danh mục dịch vụ, ứng dụng, môi trường chạy và đội vận hành có trách nhiệm.
+Machine, service, job, or API client identities typically **do not have an HR employee record of their own**. Their organization assignment should originate from the service catalog, application, runtime environment, and accountable operations team.
 
-Ví dụ `billing-sync-prod` là workload phục vụ hệ thống thanh toán của organization A:
+For example, `billing-sync-prod` is a workload serving organization A's billing system:
 
-- `organizationId` cho biết đơn vị chịu trách nhiệm và phạm vi tài nguyên.
-- `ownerTeam` chỉ nhóm có thẩm quyền phê duyệt và rà soát.
-- `workloadId` xác định dịch vụ/môi trường đang dùng identity.
-- Entitlement chỉ cấp tới API, secret, queue, database cần thiết.
-- Trạng thái của workload phải được xem xét khi dịch vụ ngừng hoạt động, đổi owner, chuyển organization hoặc môi trường.
+- `organizationId` identifies the accountable unit and resource scope.
+- `ownerTeam` designates the team authorized to approve and review.
+- `workloadId` identifies the service/environment using the identity.
+- Entitlements grant access only to necessary APIs, secrets, queues, and databases.
+- Workload state must be reviewed when the service is decommissioned, changes owners, or moves organizations/environments.
 
-Người owner rời tổ chức **không mặc nhiên là lý do xóa ngay workload identity đang chạy**, vì có thể gây gián đoạn hệ thống. Quy trình cần chuyển người chịu trách nhiệm, rà soát quyền và credential, đồng thời thu hồi đặc quyền cá nhân đã cấp cho người cũ.
+An owner leaving the organization is **not automatically grounds to immediately delete a running workload identity**, as this can cause service outages. The workflow must transfer accountability, review permissions and credentials, and revoke personal privileges held by the departing user.
 
-Tài khoản dịch vụ dùng chung giữa nhiều organization là điểm có rủi ro cao. Nếu buộc phải hỗ trợ, cần tách quyền theo tenant, định danh ngữ cảnh chính xác, ghi nhật ký theo từng organization và tránh dùng một credential có quyền quản trị mọi tenant khi không cần thiết.
+Service accounts shared across multiple organizations represent a high-risk area. If unavoidable, isolate permissions per tenant, identify context accurately, log per organization, and avoid using a single credential with administrative access across all tenants when unnecessary.
 
-## 13. Các rủi ro bảo mật khi gán sai organization
+## 13. Security risks of improper organization assignment
 
-| Rủi ro | Ví dụ | Biện pháp kiểm soát |
+| Risk | Example | Control |
 | --- | --- | --- |
-| **Tự chọn organization không hợp lệ** | Người dùng sửa request từ A sang B để vào tenant B | Kiểm tra authorization phía server với nguồn có thẩm quyền |
-| **Nhầm organization với tenant** | Dùng `orgId` HR làm `tenantId` SaaS | Quản trị mapping rõ, xác minh ranh giới ứng dụng |
-| **Liên kết identity sai người** | Hai người trùng email được gộp vào một identity | Dùng ID đáng tin cậy và quy trình xác minh liên kết |
-| **Gán nhầm nhóm quyền rộng** | Membership A tự gán `OrgAdmin` | Tách membership khỏi quyền quản trị, duyệt role đặc quyền |
-| **Không hết hạn membership** | Nhà thầu hết hợp đồng vẫn trong organization A | Lưu thời hạn, xử lý JML và đối soát quyền hiệu lực |
-| **Quyền cũ tồn dư khi Mover** | Người đổi sang B vẫn xem được tài liệu A | Tính chênh lệch quyền, kiểm tra ACL và phiên/token |
-| **Tin vào claim cũ** | Token đăng nhập trước khi đổi organization vẫn truy cập A | Kiểm tra phiên, thời hạn token và khả năng thu hồi theo rủi ro |
-| **Trộn cache giữa tenant** | Dữ liệu trả cho tenant A từ cache của B | Phân vùng cache và truy vấn theo ngữ cảnh tenant đã xác thực |
-| **Organization bị đổi tên hoặc gộp** | ID ứng dụng không được cập nhật khi sáp nhập | Quản lý định danh bất biến, version và quy trình migration |
+| **Self-selecting an unauthorized organization** | User alters request from A to B to enter tenant B | Enforce server-side authorization against authoritative sources |
+| **Confusing organization with tenant** | Using HR `orgId` as SaaS `tenantId` | Govern mappings explicitly; verify application boundaries |
+| **Linking identity to wrong person** | Two users with same email merged into one identity | Use trusted IDs and link-verification workflows |
+| **Over-broad default group assignment** | Membership A automatically grants `OrgAdmin` | Separate membership from admin roles; require approval for privileged roles |
+| **Non-expiring memberships** | Contractor past contract end remains in organization A | Store expiration dates, run JML, and reconcile effective access |
+| **Residual access after Mover** | Person transferred to B still views A's documents | Compute access delta; inspect ACLs and sessions/tokens |
+| **Trusting stale claims** | Token issued before org change still accesses A | Check sessions, token lifetimes, and risk-appropriate revocation |
+| **Cross-tenant cache pollution** | Data for tenant A served from B's cache | Partition caches and queries by authenticated tenant context |
+| **Organization renamed or merged** | Application IDs not updated during M&A | Maintain immutable IDs, versions, and migration workflows |
 
-Mọi kiểm tra về organization liên quan đến **quyết định truy cập** phải được thực hiện tại điểm tin cậy (backend/API, policy engine hoặc cơ chế được ủy quyền phù hợp). Chỉ ẩn chức năng hoặc dropdown organization trên giao diện người dùng không bảo vệ được dữ liệu.
+Every organization check tied to an **access decision** must execute at a trusted enforcement point (backend/API, policy engine, or appropriate authorized component). Merely hiding UI features or organization dropdowns does not protect data.
 
-### Tránh lỗi khi triển khai ứng dụng đa tenant
+### Avoiding pitfalls in multi-tenant application implementation
 
-Giả sử API trả báo cáo theo đường dẫn `/organizations/{orgId}/reports`. Máy chủ cần kiểm tra danh tính **còn là thành viên hợp lệ của orgId**, có role đọc báo cáo **trong đúng ngữ cảnh đó**, và từng tài nguyên được truy vấn thực sự thuộc tenant/organization được phép. Không chấp nhận `orgId` từ đường dẫn như bằng chứng duy nhất về quyền truy cập.
+Suppose an API serves reports at `/organizations/{orgId}/reports`. The server must verify that the identity **is still a valid member of `orgId`**, holds the report-reading role **within that exact context**, and that every queried resource genuinely belongs to the permitted tenant/organization. Never accept `orgId` from the URL path as sole proof of authorization.
 
-Trong hệ thống có organization hierarchy, quyền kế thừa từ tổ chức cha sang tổ chức con (nếu được cho phép) phải được định nghĩa tường minh. Không mặc định mọi người thuộc tổ chức mẹ đều được đọc dữ liệu bí mật của mọi công ty con.
+In systems with organization hierarchies, permission inheritance from parent to child organizations (if allowed) must be explicitly defined. Never assume everyone in a parent organization may read confidential data across all subsidiaries.
 
-## 14. Kiểm toán và đối soát organization assignment
+## 14. Auditing and reconciling organization assignments
 
-Để có thể giải thích tại sao một danh tính thuộc organization, hệ thống nên ghi:
+To explain why an identity belongs to an organization, systems should record:
 
-- Identity ID và organization ID, loại quan hệ, nguồn có thẩm quyền, ID bản ghi nguồn.
-- Trạng thái phê duyệt, người phê duyệt hoặc sponsor khi cần, mục đích và chính sách áp dụng.
-- Thời điểm bắt đầu/kết thúc hiệu lực, thời điểm ghi nhận và thực thi thực tế.
-- Trạng thái trước/sau của quan hệ, event ID, source version và kết quả xử lý trùng hoặc đến muộn.
-- Những nhóm, role, entitlement chịu ảnh hưởng và trạng thái provisioning/deprovisioning.
-- Kết quả đối soát tại hệ thống đích, lỗi retry, ngoại lệ và người chịu trách nhiệm.
+- Identity ID and organization ID, relationship type, authoritative source, and source record ID.
+- Approval status, approver or sponsor where required, purpose, and applicable policy.
+- Effective start/end timestamps, ingestion timestamp, and actual execution timestamp.
+- Before/after relationship states, event ID, source version, and duplicate/late-event handling outcomes.
+- Affected groups, roles, entitlements, and provisioning/deprovisioning statuses.
+- Target-system reconciliation outcomes, retry errors, exceptions, and accountable owner.
 
-Ví dụ bản ghi kiểm toán tối giản:
+Example minimal audit record:
 
 ~~~json
 {
@@ -409,65 +409,65 @@ Ví dụ bản ghi kiểm toán tối giản:
 }
 ~~~
 
-Ví dụ chỉ mô tả cấu trúc log. Khi hệ thống phát sinh nhiều target, cần trạng thái **riêng cho từng hệ thống**, thay vì một cờ `completed` che giấu lỗi ở ứng dụng khác.
+This example illustrates log structure only. When an action spans multiple targets, maintain **per-system statuses** rather than a single `completed` flag that masks failures in another application.
 
-Các chỉ số vận hành hữu ích:
+Useful operational metrics:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Identity chưa có organization hợp lệ nhưng đang được cấp quyền | Phát hiện liên kết thiếu hoặc tài khoản mồ côi |
-| Membership hết hạn nhưng còn hiệu lực | Tìm quyền tồn dư |
-| Mismatch giữa HR/đối tác và IAM | Phát hiện nguồn dữ liệu lỗi, bản ghi chưa xử lý |
-| Mismatch giữa IAM và ứng dụng đích | Phát hiện SCIM/API/ACL chưa cập nhật |
-| Thời gian hoàn thành Mover/Leaver theo organization | Đo độ trễ thu hồi quyền |
-| Membership đa organization không có owner hoặc sponsor | Nhận diện quan hệ thiếu trách nhiệm |
-| Số sự kiện gán organization bị từ chối do thiếu căn cứ | Theo dõi chất lượng enrollment và quy tắc phê duyệt |
+| Identities holding access without a valid organization | Detect missing links or orphaned accounts |
+| Expired memberships still marked active | Identify residual access |
+| Mismatches between HR/partner sources and IAM | Detect bad source data or unprocessed records |
+| Mismatches between IAM and target apps | Detect un-synced SCIM/API/ACLs |
+| Mover/Leaver completion time by organization | Measure access-revocation latency |
+| Multi-org memberships lacking an owner or sponsor | Identify unaccountable relationships |
+| Organization assignment events rejected for lacking basis | Track enrollment quality and approval rules |
 
-Không có ngưỡng KPI chung cho mọi doanh nghiệp. Tổ chức cần quy định mục tiêu và mức ưu tiên theo tính nhạy cảm của dữ liệu, mức rủi ro và SLA thu hồi.
+There is no universal KPI threshold for all enterprises. Organizations must define targets and priorities based on data sensitivity, risk level, and revocation SLAs.
 
-## 15. Tình huống thực hành: nhân viên chuyển từ organization A sang B
+## 15. Practical scenario: employee transfers from organization A to B
 
-**Bối cảnh:** Nhân viên Mai thuộc `org-retail-a`, có tài khoản IdP, nhóm `retail-a-analysts` và quyền đọc báo cáo của organization A. Từ ngày 01/12, HR chính thức điều chuyển Mai sang `org-retail-b`. Trong ứng dụng báo cáo, Mai còn một quyền xem dashboard A được gán trực tiếp.
+**Context:** Employee Mai belongs to `org-retail-a`, has an IdP account, belongs to group `retail-a-analysts`, and holds read access to organization A's reports. Starting Dec 1, HR formally transfers Mai to `org-retail-b`. In the reporting app, Mai also holds a directly assigned permission to view dashboard A.
 
-**Quy trình cần thực hiện:**
+**Workflow to execute:**
 
-1. Xác minh sự kiện HR có thẩm quyền, `employmentId`, organization A/B và mốc hiệu lực. Kiểm tra không nhầm với việc đổi department trong cùng organization.
-2. Liên kết sự kiện với đúng IAM identity của Mai bằng ID ổn định; không dựa độc nhất vào email.
-3. Xác định quan hệ A nào phải kết thúc, B nào phải bắt đầu; rà soát có hợp đồng hoặc nhiệm vụ khác còn hợp lệ ở A không.
-4. Đánh giá role và entitlement mục tiêu. Quyền đọc báo cáo B phải thỏa chính sách và quy trình phê duyệt của chủ tài nguyên B.
-5. Thu hồi membership, nhóm và quyền đặc thù A không còn căn cứ; xử lý cả **dashboard A được chia sẻ trực tiếp**.
-6. Cập nhật thuộc tính/nhóm trong IdP, đồng bộ SCIM/API nếu ứng dụng hỗ trợ và kiểm tra quyền thực tế tại ứng dụng.
-7. Ghi nguồn, phê duyệt, thời điểm thực thi, kết quả đối soát và mọi ngoại lệ bàn giao đã được duyệt.
+1. Verify the authoritative HR event, `employmentId`, organizations A/B, and effective milestone. Confirm this is not merely a department change within the same organization.
+2. Link the event to Mai's exact IAM identity using stable IDs; never rely solely on email.
+3. Determine which relationship A ends and which B starts; check if any other contract or duty remains valid in A.
+4. Evaluate target roles and entitlements. Read access to B reports must satisfy B resource owner policies and approvals.
+5. Revoke membership, groups, and specific permissions in A that lack ongoing basis; address the **directly shared dashboard A** as well.
+6. Update attributes/groups in the IdP, sync SCIM/API where supported, and check actual permissions in the application.
+7. Record source, approvals, execution timestamps, reconciliation outcomes, and any approved handover exceptions.
 
-**Kết quả đúng:** Mai dùng được tài nguyên B trong phạm vi được phê duyệt; không còn truy cập báo cáo A nếu không có căn cứ riêng. Việc chỉ thấy `organizationId = org-retail-b` trong IdP **chưa đủ** để xác nhận thành công.
+**Correct outcome:** Mai can use B resources within approved scope and can no longer access A reports unless a separate basis exists. Seeing `organizationId = org-retail-b` in the IdP alone **is not enough** to confirm success.
 
-### Tự kiểm tra
+### Self-check
 
-1. **Có thể tin organization do người dùng gửi trong request tạo tài khoản không?** Không thể mặc định tin; cần kiểm tra nguồn và quyền gán ở phía hệ thống tin cậy.
-2. **Cùng domain email có chứng minh cùng organization không?** Không; domain có thể chia sẻ, thay đổi hoặc không phản ánh hợp đồng/tenant.
-3. **Một người có thể thuộc hai organization không?** Có nếu mô hình và quy trình cho phép; từng quan hệ phải có căn cứ, phạm vi và thời hạn riêng.
-4. **Xóa group A đã chắc chắn thu hồi quyền A?** Chưa chắc; có thể còn role ứng dụng, ACL trực tiếp, nhóm kế thừa hoặc token đang hiệu lực.
-5. **Gán organization B có tự động trao quyền quản trị B không?** Không; quyền quản trị cần role, chính sách và phê duyệt riêng.
+1. **Can an organization supplied by a user in an account creation request be trusted?** Not by default; verify the source and assignment authority on the trusted server side.
+2. **Does sharing an email domain prove belonging to the same organization?** No; domains can be shared, changed, or fail to reflect contracts/tenants.
+3. **Can one person belong to two organizations?** Yes, if the model and workflow allow it; each relationship must have its own basis, scope, and term.
+4. **Does removing group A guarantee permissions for A are revoked?** Not necessarily; application roles, direct ACLs, inherited groups, or active tokens may persist.
+5. **Does assigning organization B automatically grant admin privileges for B?** No; administrative permissions require separate roles, policies, and approvals.
 
-## 16. Checklist thiết kế và triển khai
+## 16. Design and implementation checklist
 
-| Câu hỏi | Điều cần được xác định |
+| Question | What must be defined |
 | --- | --- |
-| Organization nghĩa là gì trong hệ thống? | Pháp nhân, miền quản trị, org unit hay tenant; ranh giới bảo mật cụ thể |
-| Mã organization được cấp và quản lý ở đâu? | ID ổn định, nguồn có thẩm quyền và ánh xạ với hệ thống đích |
-| Loại identity nào được gán? | Nhân viên, đối tác, khách hàng, workload; chính sách tương ứng |
-| Ai được phép gán hoặc thay đổi? | HR, sponsor, quản trị viên, workflow được ủy quyền |
-| Độ tin cậy của danh tính đã đủ chưa? | Xác minh người/workload, account linking và trạng thái hợp lệ |
-| Có hỗ trợ nhiều organization không? | Primary/secondary, ngữ cảnh tenant, quyền và hạn riêng |
-| Quan hệ bắt đầu, kết thúc thế nào? | Source event, `validFrom`, `validUntil`, timezone, JML |
-| Quyền nào phát sinh từ membership? | RBAC/ABAC, owner phê duyệt, tài nguyên và hành động cụ thể |
-| Provisioning được xác nhận ra sao? | IdP, SSO claims, SCIM/API, role/ACL, đối soát tại ứng dụng |
-| Khi sự kiện trễ, trùng hoặc đảo thứ tự? | Idempotency, version, đối soát snapshot và xử lý ngoại lệ |
-| Khi Mover/Leaver, làm sao tránh quyền tồn dư? | So sánh quyền cũ/mới, thu hồi đa đường, kiểm tra hiệu lực token |
-| Có kiểm toán đủ không? | Ai, thuộc tổ chức nào, căn cứ, thời hạn, quyết định và kết quả thực thi |
+| What does organization mean in the system? | Legal entity, governance domain, org unit, or tenant; concrete security boundaries |
+| Where are organization IDs issued and managed? | Stable IDs, authoritative sources, and mappings to target systems |
+| Which identity types are assigned? | Employees, partners, customers, workloads; corresponding policies |
+| Who is permitted to assign or modify? | HR, sponsors, admins, delegated workflows |
+| Is identity trust sufficient? | Person/workload proofing, account linking, and valid state |
+| Are multiple organizations supported? | Primary/secondary, tenant context, isolated permissions and terms |
+| How do relationships start and end? | Source events, `validFrom`, `validUntil`, timezones, JML |
+| Which permissions arise from membership? | RBAC/ABAC, owner approvals, specific resources and actions |
+| How is provisioning confirmed? | IdP, SSO claims, SCIM/API, roles/ACLs, application reconciliation |
+| What if events are late, duplicated, or out of order? | Idempotency, versioning, snapshot reconciliation, exception handling |
+| During Mover/Leaver, how is residual access prevented? | Old/new permission comparison, multi-path revocation, token validity checks |
+| Is auditing sufficient? | Who, which org, basis, term, decisions, and execution outcomes |
 
-## 17. Tổng kết
+## 17. Summary
 
-**Gán organization** trong *Identity enrollment* là bước thiết lập **quan hệ có căn cứ giữa một danh tính được xác minh và tổ chức mà danh tính đó được phép tham gia**. Để gán đúng, hệ thống phải phân biệt organization với pháp nhân, phòng ban, tenant và nhóm; sử dụng định danh ổn định, nguồn có thẩm quyền, phê duyệt phù hợp và mốc hiệu lực rõ ràng.
+**Organization assignment** in *Identity enrollment* is the step of establishing a **justified relationship between a verified identity and the organization(s) it is authorized to participate in**. To assign accurately, systems must distinguish organizations from legal entities, departments, tenants, and groups; use stable identifiers, authoritative sources, appropriate approvals, and clear effective dates.
 
-Trong vòng đời **Joiner–Mover–Leaver**, quan hệ này cần được tạo, cập nhật hoặc chấm dứt đồng bộ với thay đổi công việc. **HRIS/nguồn đối tác** cung cấp căn cứ; **IAM** quản lý membership và chính sách; **IdP, SSO, SCIM** hỗ trợ xác thực và cung cấp tài khoản; **RBAC/ABAC và ứng dụng đích** kiểm soát quyền trên tài nguyên cụ thể. Cuối cùng, đối soát quyền hiệu lực, quản trị tài khoản dịch vụ và dấu vết kiểm toán giúp phát hiện, loại bỏ quyền truy cập tồn dư cũng như ngăn rò rỉ dữ liệu giữa các organization.
+Across the **Joiner–Mover–Leaver** lifecycle, this relationship must be created, updated, or terminated in lockstep with job changes. **HRIS/partner sources** supply the basis; **IAM** governs memberships and policies; **IdP, SSO, and SCIM** support authentication and account provisioning; **RBAC/ABAC and target applications** enforce authorization on specific resources. Finally, reconciling effective permissions, governing service accounts, and maintaining audit trails detect and eliminate residual access while preventing cross-organization data leaks.

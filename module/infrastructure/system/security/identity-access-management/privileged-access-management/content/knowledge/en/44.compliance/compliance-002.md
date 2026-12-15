@@ -1,147 +1,147 @@
-# Access review evidence trong Privileged Access Management
+# Access Review Evidence in Privileged Access Management
 
-## 1. Bằng chứng access review cần chứng minh điều gì?
+## 1. What Must Access Review Evidence Prove?
 
-Access review là hoạt động rà soát quyền truy cập để xác nhận một chủ thể còn cần những quyền nào, quyền nào phải điều chỉnh hoặc thu hồi, và ngoại lệ nào được chấp nhận trong thời gian xác định. Trong Privileged Access Management (PAM), đối tượng rà soát là những đường dẫn có thể dẫn đến quyền quản trị: tài khoản cá nhân, tài khoản quản trị dùng riêng, tài khoản dịch vụ, nhóm đặc quyền, vai trò cloud, quyền lấy secret từ vault, quyền mở phiên qua gateway và quyền truy cập khẩn cấp.
+An access review is the activity of reviewing access rights to confirm which privileges a principal still needs, which privileges must be adjusted or revoked, and which exceptions are accepted for a defined duration. In Privileged Access Management (PAM), review targets are paths that can lead to administrative privileges: personal accounts, dedicated administrative accounts, service accounts, privileged groups, cloud roles, permissions to retrieve secrets from a vault, permissions to open sessions via a gateway, and emergency access rights.
 
-**Access review evidence** là tập bằng chứng cho phép người khác kiểm tra lại cuộc rà soát đó. Một bằng chứng tốt giúp trả lời đồng thời các câu hỏi:
+**Access review evidence** is the body of proof that enables another party to re-verify that review. Good evidence simultaneously answers the following questions:
 
-1. Tại thời điểm rà soát, ai hoặc workload nào có thể thực hiện hành động đặc quyền trên tài nguyên nào?
-2. Danh sách đó được lấy từ đâu, có bao phủ đầy đủ phạm vi đã công bố không?
-3. Ai có thẩm quyền đánh giá nhu cầu nghiệp vụ và ai thực sự đưa ra quyết định?
-4. Mỗi quyền được giữ, giảm, thu hồi hay cho phép ngoại lệ vì lý do gì?
-5. Quyết định đã được thực thi và được xác minh trên hệ thống đích chưa?
-6. Sau khi hoàn tất, còn quyền, ngoại lệ hoặc vấn đề nào chưa được xử lý?
+1. At the time of review, who or which workload can perform privileged actions on which resources?
+2. Where was that list obtained from, and does it fully cover the declared scope?
+3. Who holds the authority to assess business need, and who actually made the decision?
+4. For what reason was each privilege retained, reduced, revoked, or granted an exception?
+5. Was the decision executed and verified on the target system?
+6. After completion, what privileges, exceptions, or issues remain unresolved?
 
-Một ảnh chụp màn hình có chữ “Approved” thường không trả lời đủ sáu câu hỏi. Một ticket được đóng cũng chưa chứng minh quyền đã mất hiệu lực. Mục tiêu của bằng chứng là nối được **quyền thực tế → người chịu trách nhiệm → quyết định → thay đổi → kết quả xác minh**.
+A screenshot showing the word "Approved" rarely answers all six questions. A closed ticket also does not prove that a privilege has ceased to be effective. The objective of evidence is to connect **effective privileges → accountable person → decision → change → verification result**.
 
-Bài học này trình bày cách xây dựng chuỗi bằng chứng đó cho hệ thống PAM. Các chu kỳ rà soát, thời hạn lưu giữ và thẩm quyền phê duyệt trong ví dụ là thiết kế minh họa; tổ chức phải xác định chúng từ phạm vi kiểm soát, chính sách và yêu cầu áp dụng của mình.
+This lesson presents how to construct that evidence chain for a PAM system. Review cycles, retention periods, and approval authorities in the examples are illustrative designs; organizations must define them based on their control scope, policies, and applicable requirements.
 
-## 2. Phân biệt quyền được cấp và quyền đã được sử dụng
+## 2. Distinguishing Granted Privileges from Used Privileges
 
-Trong PAM, rất dễ nhầm bằng chứng access review với báo cáo phiên truy cập. Hai loại thông tin hỗ trợ nhau nhưng trả lời các câu hỏi khác nhau.
+In PAM, it is easy to confuse access review evidence with access session reports. Both types of information support each other but answer different questions.
 
-| Loại thông tin | Câu hỏi chính | Ví dụ | Giới hạn khi đứng một mình |
+| Information Type | Primary Question | Examples | Limitation When Standing Alone |
 |---|---|---|---|
-| Danh sách quyền | Ai có khả năng truy cập? | Thành viên nhóm quản trị, quyền đọc secret, quyền assume role | Không cho biết quyền đã được sử dụng hay còn cần thiết |
-| Log hoạt động | Ai đã sử dụng quyền, lúc nào? | Phiên SSH, thao tác lấy credential, lần kích hoạt JIT | Không phát hiện đầy đủ quyền có sẵn nhưng chưa dùng |
-| Quyết định review | Ai xác nhận quyền còn phù hợp? | Giữ quyền kèm lý do và người phê duyệt | Không chứng minh thay đổi đã thực hiện |
-| Bằng chứng thực thi | Hệ thống đã thay đổi thế nào? | Xóa membership, giảm policy, thu hồi eligibility | Không tự chứng minh mọi quyền trong phạm vi đã được review |
-| Bằng chứng xác minh | Quyền thực tế sau thay đổi là gì? | Export lại entitlement, kiểm tra effective permission | Không thay thế danh sách đầu vào và quyết định nghiệp vụ |
+| Entitlement inventory | Who has the capability to access? | Admin group membership, secret read permission, role assumption rights | Does not indicate whether privileges were used or are still needed |
+| Activity logs | Who used the privilege, and when? | SSH sessions, credential checkouts, JIT activations | Does not fully detect available but unused privileges |
+| Review decision | Who confirmed the privilege remains appropriate? | Retain privilege with rationale and approver | Does not prove changes were executed |
+| Execution evidence | How was the system changed? | Membership removal, policy reduction, eligibility revocation | Does not by itself prove all in-scope privileges were reviewed |
+| Verification evidence | What are the effective privileges after the change? | Re-exported entitlements, effective permission check | Does not replace the input inventory and business decision |
 
-Ví dụ, tài khoản `admin-lan` không có phiên truy cập trong 90 ngày có thể là quyền dư thừa, nhưng cũng có thể là tài khoản phục hồi được thiết kế để ít sử dụng. Người review cần biết mục đích, owner, đường truy cập và kiểm soát đi kèm trước khi quyết định.
+For example, account `admin-lan` having no access sessions in 90 days may indicate excess privilege, or it may be a recovery account designed for infrequent use. Reviewers need to know its purpose, owner, access path, and accompanying controls before deciding.
 
-Ngược lại, một phiên truy cập hợp lệ hôm qua không tự động chứng minh người dùng cần quyền quản trị thường trực trong tháng tới. Nhu cầu có thể được đáp ứng bằng JIT, JEA hoặc một vai trò hẹp hơn.
+Conversely, a valid access session yesterday does not automatically prove the user needs standing administrative privileges next month. The need might be satisfied by JIT, JEA, or a narrower role.
 
-### 2.1. Ba dạng quyền phải nhận diện riêng
+### 2.1. Three Privilege States to Identify Separately
 
-- **Quyền thường trực:** Có thể sử dụng khi đăng nhập hoặc khi đáp ứng các điều kiện thông thường.
-- **Quyền đủ điều kiện kích hoạt:** Chưa có quyền quản trị hiệu lực ngay nhưng có thể yêu cầu hoặc tự kích hoạt theo policy JIT.
-- **Quyền đang được kích hoạt:** Quyền JIT đang có hiệu lực trong khoảng thời gian cụ thể.
+- **Standing privileges:** Usable upon login or when standard conditions are met.
+- **Eligible privileges:** Not immediately active administrative rights, but requestable or self-activatable under JIT policies.
+- **Active privileges:** JIT privileges currently in effect for a specific time window.
 
-Một bản export chỉ hiển thị quyền đang kích hoạt sẽ bỏ sót người có thể kích hoạt quyền trong tương lai. Một bản export chỉ hiển thị eligibility lại không phản ánh phiên hoặc token đang hoạt động. Cuộc review phải công bố đang đánh giá dạng nào và lấy dữ liệu thích hợp cho từng dạng.
+An export showing only active privileges will miss people who can activate privileges in the future. An export showing only eligibility will fail to reflect active sessions or tokens. The review must declare which states it is evaluating and gather appropriate data for each.
 
-## 3. Đơn vị review nên là một quan hệ cấp quyền
+## 3. The Unit of Review Should Be a Privilege Grant Relationship
 
-Chỉ review danh sách tài khoản thường không đủ. Một người có thể có quyền quản trị hợp lệ trên môi trường thử nghiệm nhưng có quyền dư thừa trên hệ thống production. Một workload có thể cần đọc một secret cụ thể nhưng không cần quyền quản lý toàn bộ vault.
+Reviewing an account list alone is usually insufficient. A person may hold valid administrative privileges in a test environment while holding excessive privileges in production. A workload may need to read a specific secret without needing permission to manage the entire vault.
 
-Đơn vị review thực dụng là một quan hệ cấp quyền có thể truy vết:
-
-```text
-Chủ thể
-  → tài khoản hoặc danh tính sử dụng
-  → đường cấp quyền
-  → vai trò/quyền và phạm vi tài nguyên
-  → điều kiện, thời hạn và cách kích hoạt
-```
-
-Ví dụ:
+A practical unit of review is a traceable privilege grant relationship:
 
 ```text
-Nhân viên: person-018
-Tài khoản quản trị: adm-018
-Đường cấp quyền: group-platform-ops → role-db-maintainer
-Tài nguyên: cụm database production cụ thể
-Hình thức: đủ điều kiện JIT, mỗi lần kích hoạt tối đa theo policy
-Quyền liên quan: được mở phiên qua PAM gateway
+Principal
+  → account or identity used
+  → grant path
+  → role/privilege and resource scope
+  → conditions, duration, and activation method
 ```
 
-Nếu cùng tài khoản còn thuộc nhóm quản trị cục bộ trên database host, xóa eligibility của `role-db-maintainer` không loại bỏ đường quản trị thứ hai. Vì vậy, bằng chứng nên thể hiện cả quan hệ được cấu hình và quyền hiệu lực khi có thể xác định.
+Example:
 
-### 3.1. Các danh tính cần được nối với owner
+```text
+Employee: person-018
+Admin account: adm-018
+Grant path: group-platform-ops → role-db-maintainer
+Resource: specific production database cluster
+Form: JIT-eligible, maximum duration per activation per policy
+Related privilege: permitted to open sessions via PAM gateway
+```
 
-| Loại chủ thể | Thông tin cần xác định | Câu hỏi review quan trọng |
+If the same account also belongs to a local administrators group on the database host, removing eligibility for `role-db-maintainer` does not eliminate the second administrative path. Therefore, evidence should reflect both configured relationships and effective privileges whenever determinable.
+
+### 3.1. Identities Must Be Linked to an Owner
+
+| Principal Type | Information to Identify | Critical Review Question |
 |---|---|---|
-| Người dùng nội bộ | Mã danh tính ổn định, trạng thái làm việc, bộ phận | Vai trò công việc hiện tại có còn cần quyền không? |
-| Nhà cung cấp | Đơn vị bảo trợ, hợp đồng hoặc nhiệm vụ, ngày kết thúc | Quyền có còn cần sau thời hạn hỗ trợ không? |
-| Tài khoản dịch vụ | Workload, owner kỹ thuật, owner nghiệp vụ | Quyền có khớp đúng tác vụ tự động đang chạy không? |
-| Tài khoản dùng chung | Owner, người được phép sử dụng, cơ chế attribution | Có truy được người thực hiện qua PAM không? |
-| Tài khoản break-glass | Người chịu trách nhiệm, điều kiện sử dụng, cơ chế giám sát | Quyền phục hồi có được giới hạn và kiểm soát đúng thiết kế không? |
-| Danh tính pipeline hoặc robot | Job, repository, môi trường, cơ chế lấy credential | Quyền quản trị có bị cấp rộng hơn phạm vi triển khai không? |
+| Internal user | Stable identity ID, employment status, department | Does the current job role still require the privilege? |
+| Vendor | Sponsoring unit, contract or engagement, end date | Is the privilege still needed after the support term? |
+| Service account | Workload, technical owner, business owner | Do privileges match the automated tasks currently running? |
+| Shared account | Owner, authorized users, attribution mechanism | Can the individual operator be traced through PAM? |
+| Break-glass account | Accountable person, usage conditions, monitoring mechanism | Are recovery privileges restricted and controlled as designed? |
+| Pipeline or bot identity | Job, repository, environment, credential retrieval mechanism | Are administrative privileges granted broader than deployment scope? |
 
-Không tìm được owner là một phát hiện cần xử lý, không phải lý do để mặc định giữ quyền. Với tài khoản dịch vụ, không thể thay người review bằng một tên nhóm chung mà không có người nhận trách nhiệm cụ thể.
+Failing to find an owner is a finding to remediate, not a reason to keep the privilege by default. For service accounts, a generic group name without a specific accountable person cannot substitute for a reviewer.
 
-## 4. Xác định phạm vi trước khi thu thập bằng chứng
+## 4. Defining Scope Before Collecting Evidence
 
-Một cuộc review có thể được tổ chức theo chu kỳ, sau thay đổi vai trò, sau sự cố hoặc trước một đợt kiểm toán. Dù bắt đầu từ đâu, cần một bản mô tả phạm vi được chốt trước khi đưa danh sách cho reviewer.
+A review may be triggered periodically, after a role change, after an incident, or prior to an audit. Regardless of trigger, a scope specification must be locked before sending lists to reviewers.
 
-Bản mô tả tối thiểu gồm:
+At minimum, the specification includes:
 
-- Mã cuộc review, mục tiêu, người điều phối và khoảng thời gian thực hiện.
-- Danh sách hệ thống, môi trường, tenant, domain, vault, subscription hoặc account thuộc phạm vi.
-- Các loại quyền và danh tính được đưa vào review.
-- Thời điểm chụp dữ liệu và cách xử lý thay đổi phát sinh sau thời điểm đó.
-- Nguồn dữ liệu, bộ lọc, cơ chế phân trang và giới hạn của từng nguồn.
-- Quy tắc chọn reviewer và người phê duyệt ngoại lệ.
-- Hạn ra quyết định, hạn thực thi và điều kiện đóng cuộc review.
-- Các loại trừ, lý do, người chấp thuận và cuộc review khác bao phủ chúng nếu có.
+- Review ID, objective, coordinator, and execution timeframe.
+- In-scope systems, environments, tenants, domains, vaults, subscriptions, or accounts.
+- Privilege types and identity types included in the review.
+- Snapshot timestamp and handling of changes arising after that timestamp.
+- Data sources, filters, pagination mechanisms, and per-source limitations.
+- Rules for selecting reviewers and exception approvers.
+- Decision deadline, execution deadline, and review closure criteria.
+- Exclusions, rationale, approver, and any other review covering them if applicable.
 
-### 4.1. Ranh giới PAM không chỉ là danh sách account trong vault
+### 4.1. The PAM Boundary Is Not Just the Vault Account List
 
-Một tài khoản chưa được đưa vào PAM vẫn có thể có quyền quản trị. Nếu mục tiêu là rà soát quyền đặc biệt trên production, việc chỉ export account được quản lý trong vault sẽ tạo ra một điểm mù.
+An account not yet onboarded into PAM can still hold administrative privileges. If the goal is to review privileged access on production, exporting only vault-managed accounts creates a blind spot.
 
-Cần đối chiếu các nguồn như directory, IAM của hệ thống đích, nhóm quản trị cục bộ, cơ chế sudo, cloud role assignment và danh sách quyền trên PAM. Tùy kiến trúc, các nguồn này có thể cho thấy:
+You need to reconcile sources such as the directory, target system IAM, local admin groups, `sudo` mechanisms, cloud role assignments, and PAM permission lists. Depending on architecture, these sources may reveal:
 
-- Tài khoản có quyền quản trị nhưng chưa được onboard vào PAM.
-- Người được phép lấy credential của tài khoản dùng chung.
-- Người được phép sửa policy của vault hoặc thay đổi thành viên nhóm được review.
-- Đường truy cập trực tiếp bỏ qua gateway.
-- Secret, SSH key hoặc credential tự động hóa vẫn cho phép workload thực hiện hành động đặc quyền.
+- Accounts with administrative privileges not yet onboarded into PAM.
+- Users allowed to check out shared account credentials.
+- Users allowed to modify vault policies or alter membership of reviewed groups.
+- Direct access paths bypassing the gateway.
+- Secrets, SSH keys, or automation credentials that still allow workloads to perform privileged actions.
 
-Nếu chỉ review một phần, báo cáo phải ghi rõ phần đó. Không đổi tên một cuộc review giới hạn thành “review toàn bộ PAM” sau khi hoàn tất.
+If only a subset is reviewed, the report must explicitly state that subset. Do not rename a scoped review to "full PAM review" after completion.
 
-### 4.2. Chu kỳ review và thời hạn quyền là hai khái niệm khác nhau
+### 4.2. Review Cycle and Privilege Duration Are Distinct Concepts
 
-Quyền hết hạn sau một giờ vẫn cần được xem xét nếu người dùng có thể liên tục kích hoạt lại. Ngược lại, một cuộc review định kỳ không thay thế việc thu hồi ngay khi có thông tin người dùng rời tổ chức hoặc thay đổi nhiệm vụ.
+Privileges expiring after one hour still require review if the user can repeatedly reactivate them. Conversely, a periodic review does not replace immediate revocation when notified that a user has left the organization or changed roles.
 
-Tần suất review nên phản ánh mức độ đặc quyền, tác động của tài nguyên, biến động danh tính và khả năng phát hiện thay đổi. Trong bằng chứng, ghi chính sách hoặc quyết định nội bộ đang được áp dụng, không chỉ ghi “theo yêu cầu compliance”.
+Review frequency should reflect privilege level, resource impact, identity churn, and change detection capability. In evidence, record the internal policy or decision being applied, not merely "per compliance requirement".
 
-## 5. Chứng minh danh sách đầu vào đầy đủ và đúng thời điểm
+## 5. Proving the Input List Is Complete and Point-in-Time
 
-Đây là bước quyết định chất lượng của access review evidence. Nếu danh sách đầu vào thiếu quyền, mọi quyết định trên danh sách còn lại vẫn có thể hợp lệ nhưng kết luận về độ bao phủ sẽ sai.
+This step determines the quality of access review evidence. If the input list omits privileges, decisions on the remaining list may still be valid, but conclusions about coverage will be wrong.
 
-### 5.1. Lưu dấu vết cách xuất dữ liệu
+### 5.1. Recording Extraction Provenance
 
-Với mỗi nguồn, nên lưu:
+For each source, record:
 
-| Nhóm thông tin | Nội dung cần lưu |
+| Information Group | Content to Retain |
 |---|---|
-| Danh tính nguồn | Tên hệ thống, instance/tenant, phạm vi môi trường |
-| Thời gian | Bắt đầu, kết thúc, múi giờ hoặc thời gian UTC |
-| Phương pháp | Report/API/query được dùng, bộ lọc và phạm vi quyền của tài khoản đọc |
-| Độ đầy đủ | Số trang, số bản ghi, lỗi truy vấn, phần không truy cập được |
-| Định danh artifact | Tên file, phiên bản, vị trí lưu, checksum nếu dùng |
-| Hạn chế | Nguồn không hỗ trợ snapshot, độ trễ đồng bộ, quyền kế thừa chưa phân giải |
+| Source identity | System name, instance/tenant, environment scope |
+| Timing | Start, end, time zone or UTC time |
+| Method | Report/API/query used, filters, and read permission scope of the extraction account |
+| Completeness | Page count, record count, query errors, inaccessible portions |
+| Artifact identity | File name, version, storage location, checksum if used |
+| Limitations | Source lacks snapshot support, sync latency, unresolved inherited permissions |
 
-Không lưu access token, password, private key hoặc secret value vào bằng chứng. Một report về quyền đọc secret cần định danh secret và policy, không cần nội dung bí mật của nó.
+Do not store access tokens, passwords, private keys, or secret values in evidence. A report on secret read permissions needs to identify the secret and policy, not its secret contents.
 
-Một API trả HTTP thành công không chứng minh đã lấy đủ dữ liệu. Có thể thiếu trang cuối, bị giới hạn theo tenant, bị lọc mất account disabled hoặc chỉ thấy tài nguyên mà tài khoản xuất dữ liệu có quyền đọc. Các giới hạn đó phải được kiểm tra và ghi nhận.
+An API returning HTTP success does not prove all data was retrieved. The last page may be missing, results may be tenant-capped, disabled accounts may be filtered out, or visibility may be limited to resources the extraction account can read. Such limitations must be checked and recorded.
 
-### 5.2. Đối soát theo định danh ổn định
+### 5.2. Reconciling via Stable Identifiers
 
-Tên hiển thị có thể trùng hoặc thay đổi. Nên dùng mã danh tính, account ID, group ID, role ID và resource ID ổn định để nối dữ liệu. Tên hiển thị được lưu thêm để reviewer đọc dễ hơn.
+Display names can collide or change. Use stable identity IDs, account IDs, group IDs, role IDs, and resource IDs to join data. Display names are retained alongside for reviewer readability.
 
-Một bảng chuẩn hóa có thể gồm:
+A normalized table may contain:
 
 ```text
 grant_id
@@ -159,11 +159,11 @@ source_system
 snapshot_at
 ```
 
-`grant_id` phải định danh đủ quan hệ được review. Nếu nguồn không có mã cấp quyền duy nhất, tổ chức có thể tạo mã nội bộ từ tập thuộc tính chuẩn hóa. Khi đó cần giữ cả thuộc tính nguồn và quy tắc tạo mã; không dùng một số thứ tự thay đổi sau mỗi lần export để nối quyết định giữa các bản chụp.
+`grant_id` must uniquely identify the reviewed relationship. If the source lacks a unique grant ID, the organization can construct an internal ID from a normalized set of attributes. When doing so, retain both source attributes and the ID generation rule; do not use a sequential row number that shifts on each export to join decisions across snapshots.
 
-### 5.3. Phân giải nhóm lồng và quyền kế thừa
+### 5.3. Resolving Nested Groups and Inherited Privileges
 
-Reviewer cần thấy người hưởng quyền cuối cùng và đường dẫn dẫn đến quyền đó, không chỉ tên nhóm cấp cao.
+Reviewers need to see the ultimate beneficiary and the path leading to the privilege, not just a top-level group name.
 
 ```text
 person-018
@@ -173,151 +173,151 @@ person-018
   → database-production
 ```
 
-Nếu membership của `group-team-a` được quản lý tại directory nhưng role assignment được quản lý tại cloud IAM, bằng chứng phải nối được hai nguồn. Với quyền kế thừa từ cấp tổ chức hoặc project, ghi cấp gốc và phạm vi tài nguyên nhận quyền.
+If membership of `group-team-a` is managed in the directory while the role assignment is managed in cloud IAM, the evidence must join both sources. For privileges inherited from organization or project level, record the origin level and the scope of receiving resources.
 
-Khi chưa phân giải được một đường cấp quyền, đánh dấu là giới hạn hoặc phát hiện còn mở. Không đánh dấu “không có quyền” chỉ vì công cụ export chưa hiển thị được quyền hiệu lực.
+When a grant path cannot be resolved, flag it as a limitation or open finding. Do not mark "no privilege" simply because the export tool failed to display effective privileges.
 
-### 5.4. Chụp dữ liệu không đồng thời
+### 5.4. Non-Simultaneous Snapshots
 
-Không phải hệ thống nào cũng hỗ trợ snapshot nhất quán tại cùng một thời điểm. Ví dụ, export directory hoàn tất lúc 02:05 UTC còn export cloud IAM hoàn tất lúc 02:20 UTC. Membership thay đổi trong khoảng giữa có thể làm phép nối dữ liệu sai.
+Not all systems support consistent point-in-time snapshots at the exact same instant. For instance, a directory export finishes at 02:05 UTC while a cloud IAM export finishes at 02:20 UTC. Membership changes in between can skew the data join.
 
-Có thể xử lý bằng cách ghi rõ cửa sổ thu thập, lấy change log trong cửa sổ đó và xuất lại những bản ghi bị ảnh hưởng. Nếu không thể bù đầy đủ, ghi giới hạn và cách xử lý rủi ro. Không gán một `snapshot_at` chung như thể tất cả nguồn được đọc nguyên tử.
+Handle this by recording the collection window, extracting change logs within that window, and re-exporting affected records. If full compensation is impossible, record the limitation and risk handling approach. Do not assign a single common `snapshot_at` as if all sources were read atomically.
 
-### 5.5. Quản lý thay đổi trong thời gian review
+### 5.5. Managing Changes During the Review Window
 
-Nên tách danh sách nền tại thời điểm bắt đầu với danh sách thay đổi phát sinh. Một cách đối soát là:
+Separate the baseline list at the start from changes occurring afterward. One reconciliation approach is:
 
 ```text
-Tập quyền cuối kỳ
-  = Tập quyền đầu kỳ
-  + quan hệ cấp quyền mới
-  - quan hệ đã bị xóa
-  + các điều chỉnh thuộc tính làm thay đổi phạm vi hoặc mức quyền
+End-of-period privilege set
+  = Start-of-period privilege set
+  + new grant relationships
+  - removed relationships
+  + attribute adjustments altering scope or privilege level
 ```
 
-Đây là quan hệ giữa các tập bản ghi, không phải phép cộng số lượng đơn giản khi dữ liệu có bản ghi trùng hoặc một grant được tách thành nhiều grant. Cần đối soát theo mã và thuộc tính để tránh đếm sai.
+This is a relationship between record sets, not simple arithmetic addition when data contains duplicates or one grant splits into multiple grants. Reconcile by ID and attributes to avoid miscounting.
 
-Quyền mới phát sinh có thể được đưa vào đợt review bổ sung hoặc được bao phủ bởi quy trình cấp quyền đã phê duyệt, tùy phạm vi kiểm soát. Báo cáo phải chỉ rõ cách xử lý; không để quyền mới biến mất khỏi cả hai quy trình.
+Newly arising privileges can enter a supplemental review batch or be covered by an approved provisioning workflow, depending on control scope. The report must specify how they were handled; do not let new privileges slip through both processes.
 
-## 6. Thiết kế bản ghi quyết định có thể kiểm tra lại
+## 6. Designing Re-Verifiable Decision Records
 
-Mỗi quyết định cần gắn với đúng quan hệ cấp quyền và đúng bản chụp dữ liệu mà reviewer đã xem.
+Each decision must bind to the exact grant relationship and the exact data snapshot the reviewer inspected.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `review_id`, `grant_id` | Cuộc review và quan hệ cấp quyền cụ thể |
-| `input_version` | Phiên bản danh sách đầu vào được review |
-| `reviewer_id` | Danh tính người ra quyết định |
-| `reviewer_basis` | Vì sao người đó có thẩm quyền đánh giá quyền này |
-| `decision` | Giữ, giảm, thu hồi, chuyển sang JIT/JEA hoặc đề nghị ngoại lệ |
-| `rationale` | Lý do nghiệp vụ và phạm vi còn cần |
-| `decided_at` | Thời điểm ra quyết định có múi giờ |
-| `due_at` | Hạn thực thi nếu có hành động |
-| `action_ref` | Liên kết công việc thực thi |
-| `exception_ref` | Mã ngoại lệ khi áp dụng |
-| `verification_ref` | Bằng chứng kiểm tra kết quả |
+| `review_id`, `grant_id` | Specific review and grant relationship |
+| `input_version` | Version of the input list reviewed |
+| `reviewer_id` | Identity of the decision-maker |
+| `reviewer_basis` | Why this person has authority to assess this privilege |
+| `decision` | Retain, reduce, revoke, convert to JIT/JEA, or propose exception |
+| `rationale` | Business justification and remaining scope needed |
+| `decided_at` | Decision timestamp with time zone |
+| `due_at` | Execution deadline if action is required |
+| `action_ref` | Link to execution work item |
+| `exception_ref` | Exception ID where applicable |
+| `verification_ref` | Result verification evidence |
 
-### 6.1. Người review cần đủ hiểu biết và thẩm quyền
+### 6.1. Reviewers Need Sufficient Context and Authority
 
-Quản lý trực tiếp thường hiểu nhiệm vụ của người dùng, còn owner của hệ thống hiểu tác động của quyền. Với quyền đặc biệt nhạy cảm, có thể cần cả hai góc nhìn. Security hoặc PAM team có thể kiểm tra cấu hình và tính đầy đủ nhưng không phải lúc nào cũng có đủ thông tin để xác nhận nhu cầu nghiệp vụ.
+Direct managers typically understand a user's duties, while system owners understand the impact of the privilege. For particularly sensitive privileges, both perspectives may be required. Security or PAM teams can check configuration and completeness but do not always have sufficient context to confirm business need.
 
-Nếu người dùng đồng thời là owner hệ thống, cần một người review hoặc cấp phê duyệt độc lập theo cơ chế đã xác định. Việc một người tự xác nhận quyền của mình phải được nhận diện như một xung đột, không được che bằng tên tài khoản phê duyệt chung.
+If the user is also the system owner, an independent reviewer or approver is needed per a defined mechanism. A person confirming their own privileges must be identified as a conflict, not masked behind a shared approval account name.
 
-Đối với service account, reviewer nên xác nhận workload còn tồn tại, quyền còn khớp tác vụ và có người chịu trách nhiệm. Câu “đây là tài khoản kỹ thuật” không phải lý do đủ để giữ mọi quyền.
+For service accounts, the reviewer should confirm the workload still exists, privileges still match the task, and an accountable owner is assigned. "This is a technical account" is not sufficient justification to keep all privileges.
 
-### 6.2. Lý do giữ quyền phải có nội dung
+### 6.2. Retention Rationales Must Be Substantive
 
-Các lý do như “cần cho công việc”, “đã dùng từ trước” hoặc “không có vấn đề” khó kiểm tra lại. Lý do có chất lượng nối nhu cầu với phạm vi quyền:
+Rationales like "needed for work", "used previously", or "no issues" are hard to re-verify. A quality rationale connects the need to the privilege scope:
 
 ```text
-Chủ thể thuộc nhóm trực vận hành database production.
-Cần quyền thực hiện bảo trì trên cụm db-prod-a trong ca được phân công.
-Giữ eligibility cho role bảo trì; không giữ quyền sửa IAM hoặc quản lý vault.
-Việc kích hoạt tiếp tục chịu phê duyệt và ghi nhận phiên theo policy hiện hành.
+Principal belongs to the production database on-call operations team.
+Requires privileges to perform maintenance on cluster db-prod-a during assigned shifts.
+Retain eligibility for the maintenance role; do not retain IAM modification or vault management privileges.
+Activation remains subject to approval and session recording per current policy.
 ```
 
-Mức chi tiết phải phù hợp rủi ro và tránh sao chép thông tin nhạy cảm không cần thiết. Với nhiều quyền thật sự tương đương, có thể review theo nhóm nếu vẫn truy vết được từng grant, tiêu chí nhóm và mọi ngoại lệ. Một nút “Approve all” không thay thế việc chứng minh reviewer đã nhận được danh sách đầy đủ và hiểu nội dung được xác nhận.
+Granularity should match risk and avoid copying unnecessary sensitive details. For genuinely equivalent privileges, group review is acceptable if each grant, grouping criterion, and any exceptions remain traceable. An "Approve all" button does not replace proving the reviewer received the full list and understood what was confirmed.
 
-### 6.3. Bảo toàn lịch sử sửa quyết định
+### 6.3. Preserving Decision Modification History
 
-Reviewer có thể thay đổi quyết định sau khi nhận thêm thông tin. Hệ thống nên giữ quyết định cũ, quyết định mới, thời gian, người sửa và lý do. Không sửa trực tiếp bản export đã ký nhận rồi giữ nguyên ngày phê duyệt cũ.
+Reviewers may alter decisions after receiving new information. The system should retain the old decision, new decision, timestamp, modifier, and reason. Do not edit a signed-off export directly while preserving the original approval date.
 
-Nếu dữ liệu đầu vào thay đổi đáng kể, quyết định trên phiên bản cũ không tự động có hiệu lực cho bản mới. Cần review bổ sung phần thay đổi và liên kết hai phiên bản.
+If input data changes materially, decisions on the old version do not automatically apply to the new version. Perform a supplemental review on the delta and link both versions.
 
-## 7. Từ quyết định đến quyền thực tế sau xử lý
+## 7. From Decision to Effective Privilege Post-Remediation
 
-Phê duyệt thu hồi mới là điểm bắt đầu của công việc thực thi. Một chuỗi bằng chứng đầy đủ cần phân biệt ít nhất ba trạng thái:
+Approving a revocation is only the starting point of execution. A complete evidence chain must distinguish at least three states:
 
 ```text
 DECIDED → IMPLEMENTED → VERIFIED
 ```
 
-- `DECIDED`: Reviewer đã xác định hành động cần làm.
-- `IMPLEMENTED`: Người hoặc hệ thống thực thi báo đã áp dụng thay đổi.
-- `VERIFIED`: Có kết quả kiểm tra cho thấy thay đổi đã đạt mục tiêu.
+- `DECIDED`: Reviewer determined the required action.
+- `IMPLEMENTED`: Implementer or system reported the change was applied.
+- `VERIFIED`: Verification results show the change achieved its objective.
 
-Không gộp cả ba thành một checkbox “Done”.
+Do not collapse all three into a single "Done" checkbox.
 
-### 7.1. Thu hồi đúng đường cấp quyền
+### 7.1. Revoking the Right Grant Path
 
-Với mỗi quyết định, cần xác định nơi có thẩm quyền quản lý quyền. Ví dụ:
+For each decision, identify where privilege authority resides. For example:
 
-| Quyết định | Nơi thực thi có thể liên quan | Bằng chứng xác minh phù hợp |
+| Decision | Potentially Relevant Execution Point | Appropriate Verification Evidence |
 |---|---|---|
-| Xóa quyền qua nhóm lồng | Directory hoặc hệ thống quản lý nhóm nguồn | Membership mới và effective entitlement trên đích |
-| Bỏ quyền lấy credential | Policy của vault/PAM | Policy sau thay đổi, quyền truy cập hiệu lực |
-| Thu hồi eligibility JIT | Hệ thống quản lý role | Eligibility đã mất, xử lý activation còn tồn tại nếu có |
-| Giảm quyền workload | Policy IAM và cấu hình workload | Policy mới, quyền hiệu lực, kiểm tra chức năng đã phê duyệt |
-| Chặn truy cập nhà cung cấp | Directory, gateway, target và credential liên quan | Trạng thái trên từng đường truy cập thuộc phạm vi |
-| Thu hồi đường truy cập bằng SSH key | Nơi quản lý key và máy đích liên quan | Key không còn được chấp nhận theo cơ chế đã xác định |
+| Remove privilege via nested group | Source directory or group management system | New membership and effective entitlement on target |
+| Remove credential retrieval right | Vault/PAM policy | Post-change policy, effective access rights |
+| Revoke JIT eligibility | Role management system | Eligibility gone, handling of active activations if any |
+| Reduce workload privileges | IAM policy and workload configuration | New policy, effective rights, approved functional test |
+| Block vendor access | Directory, gateway, target, and related credentials | Status across every in-scope access path |
+| Revoke SSH key access path | Key management location and relevant target hosts | Key no longer accepted per defined mechanism |
 
-Xóa người khỏi danh sách cho phép mở phiên trên gateway có thể không ngăn được đường SSH trực tiếp. Xóa membership trong directory có thể chưa chấm dứt session hoặc token đã được cấp trước đó. Cần xác định rõ mục tiêu của hành động và xử lý các trạng thái còn hiệu lực theo cơ chế của hệ thống.
+Removing someone from the gateway session allow-list may not block a direct SSH path. Removing directory membership may not terminate previously issued sessions or tokens. Clearly define the target of the action and handle active states according to the system's mechanics.
 
-### 7.2. Credential đã được lộ cho người dùng
+### 7.2. Credentials Already Exposed to Users
 
-Nếu người dùng từng xem hoặc nhận credential dùng chung, việc xóa quyền đọc secret không làm họ quên giá trị cũ. Tùy loại credential và kiến trúc, hành động có thể cần gồm đổi credential, vô hiệu hóa phiên hoặc token liên quan và xác minh hệ thống phụ thuộc đã chuyển sang giá trị mới.
+If a user previously viewed or retrieved a shared credential, removing secret read permission does not make them forget the old value. Depending on credential type and architecture, actions may need to include rotating the credential, invalidating related sessions or tokens, and verifying dependent systems switched to the new value.
 
-Bằng chứng access review nên tham chiếu kết quả luân chuyển hoặc thu hồi, không đính kèm credential cũ và mới. Với service account, cần phối hợp để thay đổi quyền hoặc credential mà không làm đứt tác vụ quan trọng ngoài kế hoạch.
+Access review evidence should reference the rotation or revocation outcome, without attaching old and new credentials. For service accounts, coordinate privilege or credential changes to avoid unplanned disruption to critical tasks.
 
-### 7.3. Xác minh bằng nguồn có ý nghĩa
+### 7.3. Verifying Using Meaningful Sources
 
-Export lại từ hệ thống đích thường mạnh hơn việc chỉ đọc trạng thái ticket. Tuy nhiên, export cũng cần kiểm tra thời gian đồng bộ và cache. Nếu thay đổi chưa lan truyền, không kết luận đã thu hồi chỉ vì cấu hình nguồn đã đổi.
+Re-exporting from the target system is usually stronger than merely reading ticket status. However, exports must also account for synchronization and caching windows. If changes have not propagated, do not conclude revocation succeeded just because source configuration changed.
 
-Kết quả xác minh nên ghi:
+Verification results should record:
 
-- Grant hoặc đường cấp quyền được kiểm tra.
-- Phương pháp và nguồn kiểm tra.
-- Thời điểm sau thực thi và khoảng chờ đồng bộ nếu có.
-- Kết quả thực tế so với kết quả mong đợi.
-- Người hoặc job thực hiện xác minh.
-- Phần chưa xác minh được và hành động tiếp theo.
+- Grant or grant path checked.
+- Verification method and source.
+- Post-execution timestamp and sync wait window if any.
+- Actual result versus expected result.
+- Person or job performing verification.
+- Unverified portion and follow-up action.
 
-Không bắt buộc mọi trường hợp phải thử đăng nhập bằng tài khoản thật. Có thể dùng truy vấn policy, membership, mô phỏng quyền hoặc kiểm tra kiểm soát đã phê duyệt, tùy khả năng hệ thống. Nếu cần thử truy cập, thực hiện trong phạm vi được cho phép và tránh đưa credential vào log kiểm thử.
+Active login testing with a real account is not mandatory in every case. Policy queries, membership checks, permission simulations, or approved control checks can be used depending on system capabilities. If access testing is needed, execute within authorized scope and avoid putting credentials into test logs.
 
-## 8. Ngoại lệ phải có vòng đời riêng
+## 8. Exceptions Must Have Their Own Lifecycle
 
-Một quyền không còn phù hợp nhưng chưa thể thu hồi ngay không nên được đổi thành “giữ quyền hợp lệ” chỉ để đóng cuộc review. Cần thể hiện đây là ngoại lệ, với người chịu trách nhiệm và rủi ro còn lại.
+A privilege that is no longer appropriate but cannot be revoked immediately should not be relabeled as "valid retain" just to close the review. Record it as an exception, with an accountable person and residual risk.
 
-Một bản ghi ngoại lệ nên có:
+An exception record should include:
 
 ```text
-Mã ngoại lệ
-Grant và tài nguyên bị ảnh hưởng
-Lý do chưa thể áp dụng quyết định chuẩn
-Tác động và rủi ro còn lại
-Người chấp thuận rủi ro có thẩm quyền
-Biện pháp kiểm soát bù và bằng chứng đang vận hành
-Ngày bắt đầu, ngày hết hạn, ngày xem xét lại
-Owner xử lý và kế hoạch kết thúc ngoại lệ
+Exception ID
+Affected grant and resource
+Reason the standard decision cannot yet be applied
+Impact and residual risk
+Authorized risk approver
+Compensating controls and operational evidence
+Start date, expiration date, next review date
+Remediation owner and exception closure plan
 ```
 
-Ví dụ, một service account cũ cần quyền rộng cho đến khi thay đổi phần mềm. Ngoại lệ có thể yêu cầu giới hạn nơi credential được sử dụng, tăng giám sát, giới hạn đường mạng và có kế hoạch giảm quyền. Những biện pháp đó chỉ có giá trị khi có bằng chứng đã triển khai; một dòng ghi “được giám sát” không đủ.
+For example, a legacy service account requires broad privileges until software changes occur. The exception might require restricting where the credential is used, increasing monitoring, limiting network paths, and maintaining a privilege reduction plan. Those measures only count when implementation evidence exists; a line stating "monitored" is insufficient.
 
-Ngoại lệ hết hạn không được tự gia hạn bằng cách sao chép bản ghi cũ. Nếu chưa thể kết thúc, cần quyết định mới từ người có thẩm quyền, cập nhật rủi ro và ghi nhận tình trạng quá hạn nếu đã xảy ra.
+Expired exceptions must not be automatically renewed by copying the old record. If closure is not yet possible, obtain a new decision from an authorized person, update the risk, and log the overdue status if it occurred.
 
-## 9. Tổ chức gói bằng chứng để người khác có thể tái dựng
+## 9. Organizing an Evidence Package for Reproducibility
 
-Một gói bằng chứng cần có bản mục lục và liên kết giữa các artifact. Cấu trúc dưới đây là ví dụ logic cho tài liệu vận hành, không phải cấu trúc bắt buộc của một sản phẩm PAM:
+An evidence package needs a table of contents and links among artifacts. The structure below is a logical example for operational documentation, not a mandatory structure of a specific PAM product:
 
 ```text
 PAM-AR-EXAMPLE/
@@ -343,11 +343,11 @@ PAM-AR-EXAMPLE/
     └── evidence-index
 ```
 
-### 9.1. Mục lục bằng chứng
+### 9.1. Evidence Index
 
-Mỗi artifact có một mã ổn định, mô tả, nguồn, thời gian và vị trí lưu. Bản ghi quyết định chỉ cần tham chiếu mã đó; không nên sao chép hàng chục phiên bản của cùng một file vào từng ticket.
+Each artifact carries a stable ID, description, source, timestamp, and storage location. Decision records only need to reference that ID; avoid copying dozens of versions of the same file into individual tickets.
 
-Một bản ghi minh họa bằng YAML có thể như sau:
+An illustrative YAML record might look like:
 
 ```yaml
 review_id: PAM-AR-EXAMPLE
@@ -357,7 +357,7 @@ principal_id: workload-032
 resource_id: vault-prod-app-a
 entitlement: read-required-secret
 decision: REDUCE
-rationale: Chỉ giữ quyền đọc secret của ứng dụng A, bỏ phạm vi toàn vault.
+rationale: Retain only secret read permission for app A, removing vault-wide scope.
 reviewer_id: owner-app-a
 decided_at: '2026-11-20T09:00:00Z'
 action:
@@ -369,146 +369,146 @@ action:
 exception_reference: null
 ```
 
-Ví dụ chỉ minh họa cách liên kết dữ liệu. Trạng thái, tên trường và giá trị phải được định nghĩa nhất quán trong quy trình thật. Không ghi các dữ liệu vận hành này vào metadata của bài học hoặc dùng chúng làm bằng chứng cho một cuộc review chưa diễn ra.
+This example only illustrates how data links together. States, field names, and values must be defined consistently in a real workflow. Do not place this operational data into lesson metadata or use it as evidence for a review that has not taken place.
 
-### 9.2. Tính toàn vẹn và nguồn gốc
+### 9.2. Integrity and Provenance
 
-Checksum có thể giúp phát hiện file khác với phiên bản đã được ghi nhận. Checksum đứng một mình không chứng minh file xuất từ đúng hệ thống, không chứng minh nội dung đúng và không ngăn người có quyền sửa cả file lẫn danh sách checksum.
+Checksums can help detect whether a file differs from a recorded version. Checksums standing alone do not prove the file came from the right system, do not prove the contents are accurate, and do not prevent someone with permissions from modifying both the file and the checksum list.
 
-Vì vậy, cần kết hợp khả năng lưu phiên bản, kiểm soát quyền sửa, log truy cập, cơ chế bảo vệ hoặc khóa lưu giữ phù hợp và nguồn xuất dữ liệu có thể truy vết. Chữ ký hoặc dấu thời gian chỉ có ý nghĩa khi người kiểm tra hiểu chúng bảo đảm điều gì và khóa ký được quản lý thế nào.
+Therefore, combine versioning capability, write access controls, access logs, appropriate protection or retention locks, and traceable export provenance. Signatures or timestamps are meaningful only when reviewers understand what they guarantee and how signing keys are managed.
 
-Tránh phụ thuộc hoàn toàn vào URL của một ticket hoặc dashboard sống. Nội dung ở đó có thể thay đổi hoặc mất sau khi hệ thống được thay thế. Có thể lưu bản xuất tại thời điểm đóng review và giữ liên kết về nguồn để hỗ trợ truy nguyên.
+Avoid relying solely on the URL of a live ticket or dashboard. Contents there can change or disappear when systems are replaced. Retain exports at review closure while keeping links back to the source for traceability.
 
-### 9.3. Bảo mật và lưu giữ
+### 9.3. Security and Retention
 
-Danh sách quyền quản trị, owner và tài nguyên production là thông tin nhạy cảm. Người làm kiểm toán có thể cần đọc nhưng không cần quyền chỉnh sửa hoặc quyền sử dụng credential tương ứng.
+Lists of administrative privileges, owners, and production resources are sensitive information. Auditors may need read access without needing edit rights or permission to use corresponding credentials.
 
-Phân quyền kho bằng chứng theo vai trò, giới hạn chia sẻ, ghi nhận truy cập và bảo vệ bản sao dự phòng theo thiết kế của tổ chức. Thời hạn lưu giữ cần phù hợp chính sách được phê duyệt và yêu cầu áp dụng; không mặc định một thời hạn duy nhất cho mọi ngành hoặc mọi cuộc review.
+Apply role-based access control to the evidence repository, limit sharing, log access, and protect backups per organizational design. Retention periods must align with approved policies and applicable requirements; do not assume a single universal duration for all industries or all reviews.
 
-Nếu phải che thông tin khi chia sẻ, giữ quan hệ giữa bản đầy đủ và bản đã che, người thực hiện, thời điểm và phạm vi bị che. Bản chia sẻ cần vẫn đủ để kiểm tra kết luận trong phạm vi được phép.
+If redaction is required when sharing, preserve the relationship between the full copy and the redacted copy, the actor, timestamp, and redacted scope. The shared copy must remain sufficient to verify conclusions within permitted scope.
 
-## 10. Ví dụ xuyên suốt: rà soát quyền quản trị production
+## 10. End-to-End Example: Production Administrative Access Review
 
-Một tổ chức review 156 quan hệ cấp quyền đặc biệt thuộc phạm vi production đã xác định. Đây là số grant, không phải số người hay số tài khoản. Danh sách nền được lấy từ directory, IAM của hệ thống đích và PAM; các đường truy cập ngoài gateway cũng được đưa vào phạm vi.
+An organization reviews 156 privileged grant relationships within a defined production scope. This is the count of grants, not people or accounts. The baseline list is pulled from the directory, target system IAM, and PAM; non-gateway access paths are also included in scope.
 
-### 10.1. Thu thập và đối soát
+### 10.1. Collection and Reconciliation
 
-Nhóm điều phối lưu ba nhóm dữ liệu nguồn, ghi thời gian thu thập và xác nhận việc phân trang hoàn tất. Họ chuẩn hóa mã danh tính, phân giải nhóm lồng và nối service account với owner.
+The coordinating team stores three source datasets, records collection times, and confirms pagination completed. They normalize identity IDs, resolve nested groups, and link service accounts to owners.
 
-Một quyền xuất hiện đồng thời trong report PAM và report target không được đếm thành hai grant chỉ vì có hai nguồn. Ngược lại, hai đường cấp quyền độc lập đến cùng tài nguyên cần được phân biệt để có thể thu hồi đúng.
+A privilege appearing simultaneously in both the PAM report and the target report must not be counted as two grants just because there are two sources. Conversely, two independent grant paths to the same resource must be distinguished so they can be properly revoked.
 
-Sau đối soát, danh sách chính thức được gắn phiên bản `population-v1` với 156 grant. Reviewer được phân công theo owner hệ thống và nhu cầu nghiệp vụ; các trường hợp có xung đột được chuyển sang người có thẩm quyền phù hợp.
+After reconciliation, the official list is tagged as version `population-v1` with 156 grants. Reviewers are assigned based on system owner and business need; cases with conflicts are routed to an appropriate authorized person.
 
-### 10.2. Ra quyết định
+### 10.2. Decision Making
 
-Kết quả trên danh sách nền:
+Results on the baseline list:
 
-| Quyết định | Số grant | Bằng chứng phải có |
+| Decision | Grant Count | Required Evidence |
 |---|---:|---|
-| Giữ quyền | 144 | Reviewer, lý do và phạm vi còn cần |
-| Thu hồi | 8 | Quyết định, hạn xử lý và công việc thực thi |
-| Ngoại lệ có thời hạn | 4 | Chấp thuận rủi ro, kiểm soát bù và ngày hết hạn |
-| Tổng | 156 | Khớp đúng danh sách nền |
+| Retain | 144 | Reviewer, rationale, and remaining scope needed |
+| Revoke | 8 | Decision, due date, and execution work item |
+| Time-bound exception | 4 | Risk acceptance, compensating controls, and expiration date |
+| Total | 156 | Matches baseline list exactly |
 
-Tất cả 156 grant đã có quyết định, nên độ bao phủ quyết định trên danh sách nền là 156/156. Điều này chưa đồng nghĩa mọi hành động đã hoàn tất.
+All 156 grants have decisions, so decision coverage on the baseline list is 156/156. This does not mean all actions are complete.
 
-### 10.3. Thực thi và xác minh
+### 10.3. Execution and Verification
 
-Ở lần tổng hợp đầu, tám ticket thu hồi đều báo đã thực hiện nhưng chỉ sáu grant có bằng chứng xác minh. Hai grant còn lại chưa có export sau thay đổi từ hệ thống đích.
+At the initial aggregation, all eight revocation tickets reported execution complete, but only six grants had verification evidence. The remaining two grants lacked post-change exports from target systems.
 
-Báo cáo lúc này phải ghi rõ:
+At this point, the report must explicitly state:
 
 ```text
-Quyết định trên danh sách nền: 156/156
-Thu hồi đã báo thực thi: 8/8
-Thu hồi đã xác minh: 6/8
-Thu hồi còn chờ xác minh: 2
-Ngoại lệ có thời hạn: 4
+Decisions on baseline list: 156/156
+Revocations reported executed: 8/8
+Revocations verified: 6/8
+Revocations pending verification: 2
+Time-bound exceptions: 4
 ```
 
-Không báo “100% thu hồi hoàn tất” dựa trên trạng thái ticket. Sau khi kiểm tra hai grant còn lại, nhóm phát hiện một quyền vẫn tồn tại qua nhóm lồng. Họ sửa đúng membership nguồn, chờ đồng bộ và xác minh lại quyền hiệu lực.
+Do not report "100% revocation complete" based on ticket status. Upon checking the remaining two grants, the team found one privilege still persisted via a nested group. They fixed the source membership, waited for sync, and re-verified effective privileges.
 
-Khi cả tám grant đã được xác minh, cuộc review có thể đạt điều kiện đóng theo quy trình đã xác định nếu bốn ngoại lệ được phê duyệt hợp lệ và được chuyển sang cơ chế theo dõi riêng. Báo cáo đóng vẫn phải nêu bốn ngoại lệ còn hiệu lực; không biến chúng thành quyền đã được loại bỏ.
+Once all eight grants are verified, the review can meet closure criteria per the defined workflow if the four exceptions are validly approved and transitioned to a separate tracking mechanism. The closure report must still list the four active exceptions; do not turn them into eliminated privileges.
 
-### 10.4. Xử lý phát sinh trong kỳ
+### 10.4. Handling In-Period Changes
 
-Các quyền được cấp mới sau bản chụp nền được theo dõi trong danh sách thay đổi riêng và xử lý theo cơ chế đã công bố. Báo cáo tách kết quả của danh sách nền khỏi kết quả bổ sung để người đọc biết mẫu số của từng chỉ số.
+Privileges newly granted after the baseline snapshot are tracked in a separate change list and handled per the declared mechanism. The report separates baseline results from supplemental results so readers know the denominator for each metric.
 
-Nếu một grant trong danh sách nền bị xóa trước khi reviewer ra quyết định, có thể ghi nhận nó đã được thu hồi theo nguồn thay đổi có thể kiểm tra. Không xóa dòng khỏi lịch sử để làm danh sách trông đơn giản hơn.
+If a grant in the baseline list is deleted before the reviewer makes a decision, it can be recorded as revoked according to a verifiable change source. Do not delete the row from history to make the list look simpler.
 
-## 11. Chỉ số hữu ích và những cách tính dễ gây hiểu nhầm
+## 11. Useful Metrics and Misleading Calculations
 
-Một dashboard nên trình bày riêng tiến độ quyết định, tiến độ hành động và mức tồn đọng rủi ro.
+A dashboard should present decision progress, action progress, and risk backlog separately.
 
-| Chỉ số | Cách hiểu | Điểm cần công bố |
+| Metric | Interpretation | What to Declare |
 |---|---|---|
-| Độ bao phủ quyết định | Grant đã có quyết định hợp lệ / grant phải review | Phiên bản population và cách xử lý delta |
-| Tỷ lệ hành động đã xác minh | Hành động cần làm đã được xác minh / tổng hành động cần làm | Không dùng ticket đã đóng thay tử số |
-| Thu hồi quá hạn | Hành động thu hồi chưa đạt mục tiêu sau hạn | Tách chưa thực thi và chưa xác minh |
-| Grant không có owner | Quan hệ cấp quyền chưa xác định được trách nhiệm | Không loại khỏi mẫu số để làm đẹp chỉ số |
-| Ngoại lệ còn hiệu lực | Số grant hoặc hồ sơ ngoại lệ đang được chấp thuận | Ghi rõ đơn vị đếm và ngày hết hạn |
-| Giới hạn dữ liệu | Nguồn hoặc phạm vi chưa thu thập/phân giải đầy đủ | Chưa biết không được tính thành không có quyền |
+| Decision coverage | Grants with valid decisions / grants requiring review | Population version and delta handling |
+| Verified action rate | Required actions verified / total required actions | Do not use closed tickets as the numerator |
+| Overdue revocations | Revocation actions not meeting target past deadline | Separate unexecuted from unverified |
+| Ownerless grants | Grant relationships lacking identified accountability | Do not exclude from denominator to improve metrics |
+| Active exceptions | Count of approved grants or exception records | Clearly state counting unit and expiration dates |
+| Data limitations | Uncollected or unresolved sources or scopes | Unknown must not be counted as no privilege |
 
-Không trộn số người, tài khoản, grant và ticket trong cùng một phân số. Một ticket có thể xử lý nhiều grant; một grant có thể cần nhiều hành động trên các hệ thống khác nhau. Chỉ số phải chỉ rõ đang đếm đơn vị nào và khi nào một đơn vị được xem là hoàn tất.
+Do not mix counts of people, accounts, grants, and tickets in the same fraction. One ticket can handle multiple grants; one grant may require multiple actions across different systems. Metrics must specify which unit is counted and when a unit is considered complete.
 
-Tỷ lệ giữ quyền cao không tự chứng minh review kém, cũng như tỷ lệ thu hồi cao không tự chứng minh review tốt. Cần xem danh sách đầu vào, chất lượng lý do, tính độc lập của reviewer và kết quả xử lý thực tế.
+A high retention rate does not prove a poor review, nor does a high revocation rate prove a good review. Evaluate the input list, rationale quality, reviewer independence, and actual remediation results.
 
-## 12. Những lỗi thường gặp và cách sửa bằng chứng
+## 12. Common Mistakes and How to Fix the Evidence
 
-### Chỉ giữ ảnh chụp dashboard tổng hợp
+### Keeping Only Aggregated Dashboard Snapshots
 
-Dashboard có thể cho biết 100% hoàn thành nhưng không nối được từng quyền với quyết định. Cần giữ danh sách đầu vào có phiên bản và bản ghi quyết định ở mức đủ chi tiết; ảnh tổng hợp chỉ là lớp hỗ trợ.
+A dashboard may show 100% completion without linking individual privileges to decisions. Retain the versioned input list and decision records at sufficient granularity; summary visuals are only a supporting layer.
 
-### Chỉ export account đã onboard vào PAM
+### Exporting Only Accounts Onboarded to PAM
 
-Cách này bỏ sót quyền quản trị chưa được quản lý hoặc đường truy cập trực tiếp. Đối soát với hệ thống đích và công bố rõ giới hạn phạm vi nếu cuộc review chỉ bao phủ inventory của PAM.
+This misses unmanaged administrative privileges or direct access paths. Reconcile against target systems and explicitly declare scope limitations if the review covers only PAM inventory.
 
-### Xem account disabled là chắc chắn hết mọi khả năng truy cập
+### Treating a Disabled Account as Certain Proof of No Access
 
-Trạng thái disabled ở một nguồn có thể chưa phản ánh token, session, credential dùng chung hoặc account khác của cùng chủ thể. Xác minh theo kiến trúc và các đường cấp quyền liên quan thay vì suy luận từ một cột trạng thái.
+A disabled status in one source may not reflect tokens, active sessions, shared credentials, or other accounts belonging to the same principal. Verify across the architecture and relevant grant paths instead of inferring from a single status column.
 
-### Reviewer phê duyệt mà không có danh sách quyền
+### Reviewer Approves Without an Entitlement List
 
-Một email “đồng ý” không gắn với phiên bản danh sách có thể khiến người kiểm tra không biết nội dung đã được chấp thuận. Liên kết quyết định với population cụ thể và giữ nội dung mà reviewer thực sự đã xem.
+An "agreed" email not bound to a list version leaves verifiers unable to know what content was approved. Link decisions to a specific population and retain what the reviewer actually viewed.
 
-### Phê duyệt ngoại lệ không có ngày hết hạn
+### Approving Exceptions Without Expiration Dates
 
-Ngoại lệ dễ trở thành quyền thường trực ngoài kiểm soát. Bổ sung owner, thời hạn, cơ chế nhắc việc, người chấp thuận rủi ro và bằng chứng của kiểm soát bù; theo dõi việc kết thúc hoặc gia hạn có quyết định mới.
+Exceptions easily become uncontrolled standing privileges. Add an owner, duration, reminder mechanism, risk approver, and compensating control evidence; track closure or renewal with a new decision.
 
-### Đóng ticket trước khi kiểm tra quyền hiệu lực
+### Closing Tickets Before Checking Effective Privileges
 
-Một thao tác cấu hình có thể thất bại, bị đồng bộ ngược hoặc vẫn còn đường cấp quyền khác. Giữ trạng thái chờ xác minh và chỉ đóng hành động khi có bằng chứng đạt mục tiêu đã xác định.
+A configuration action may fail, be overwritten by reverse sync, or leave another grant path intact. Maintain a pending-verification state and close the action only when evidence meets defined targets.
 
-### Dùng dữ liệu cũ nhưng ghi thời điểm mới
+### Using Stale Data with a Fresh Timestamp
 
-Ngày tải file lên kho không phải ngày snapshot. Giữ riêng thời gian nguồn, thời gian xuất và thời gian lưu trữ. Khi dùng dữ liệu cũ, công bố khoảng trễ và cách đối soát thay đổi.
+The date a file was uploaded to the repository is not the snapshot date. Separate source time, export time, and storage time. When using older data, declare the lag and how changes were reconciled.
 
-### Đính kèm secret để “chứng minh đã đổi”
+### Attaching Secrets to "Prove It Changed"
 
-Việc này tạo thêm bản sao credential và mở rộng rủi ro. Chỉ giữ mã tham chiếu, phiên bản hoặc sự kiện luân chuyển phù hợp, thời gian và kết quả xác minh; không lưu giá trị bí mật.
+This creates extra credential copies and expands risk. Retain only reference IDs, versions or relevant rotation events, timestamps, and verification results; do not store secret values.
 
-## 13. Bài tập thực hành
+## 13. Practical Exercise
 
-Giả sử bạn nhận một gói bằng chứng gồm bảng 60 tài khoản, email phê duyệt của quản lý và 5 ticket thu hồi đã đóng. Bảng không có thời gian xuất, không có đường cấp quyền và không phân biệt tài khoản cá nhân với service account.
+Suppose you receive an evidence package containing a table of 60 accounts, a manager's approval email, and 5 closed revocation tickets. The table lacks export timestamps, lacks grant paths, and does not distinguish personal accounts from service accounts.
 
-Hãy thiết kế lại gói bằng chứng theo các bước sau:
+Redesign the evidence package following these steps:
 
-1. Xác định phạm vi tài nguyên và đơn vị review. Giải thích vì sao 60 tài khoản chưa phải mẫu số đủ cho số grant cần review.
-2. Liệt kê nguồn cần đối soát để tìm quyền kế thừa, nhóm lồng và quyền lấy credential từ vault.
-3. Đề xuất các trường tối thiểu để nối danh tính, owner, entitlement và bản chụp dữ liệu.
-4. Xác định reviewer phù hợp cho service account và tình huống người dùng tự review quyền của mình.
-5. Viết một lý do giữ quyền có thể kiểm tra lại, một quyết định chuyển sang JIT và một ngoại lệ có thời hạn.
-6. Chọn bằng chứng để xác minh từng ticket thu hồi, bao gồm trường hợp credential dùng chung đã được người dùng biết.
-7. Viết báo cáo đóng phân biệt quyết định hoàn tất, hành động đã xác minh, phát hiện còn mở và ngoại lệ.
+1. Define resource scope and unit of review. Explain why 60 accounts is not a sufficient denominator for the number of grants requiring review.
+2. List sources to reconcile to find inherited privileges, nested groups, and vault credential retrieval permissions.
+3. Propose minimum fields to link identity, owner, entitlement, and data snapshots.
+4. Determine appropriate reviewers for service accounts and scenarios where a user self-reviews their own privileges.
+5. Write one verifiable retain rationale, one conversion to JIT decision, and one time-bound exception.
+6. Select evidence to verify each revocation ticket, including a case where a shared credential was already known to the user.
+7. Write a closure report distinguishing completed decisions, verified actions, open findings, and exceptions.
 
-Kết quả tốt không cần nhiều ảnh chụp hơn. Nó cần một chuỗi dữ liệu đủ rõ để người khác đi từ phạm vi đến từng grant, từ grant đến quyết định và từ quyết định đến kết quả trên hệ thống đích.
+A good result does not need more screenshots. It needs a clear enough data chain for another person to walk from scope to each grant, from grant to decision, and from decision to target system outcome.
 
-## 14. Các điểm cần nhớ
+## 14. Key Points to Remember
 
-- Bằng chứng access review phải chứng minh cả độ bao phủ danh sách đầu vào và kết quả xử lý từng quyền.
-- Tài khoản, người dùng, grant, phiên truy cập và ticket là những đơn vị khác nhau; không dùng chúng thay thế nhau khi tính tiến độ.
-- Log sử dụng quyền hỗ trợ quyết định nhưng không thay thế inventory về khả năng truy cập.
-- Quyền JIT cần review cả eligibility, điều kiện kích hoạt và trạng thái còn hiệu lực phù hợp phạm vi.
-- Quyết định thu hồi chỉ hoàn tất khi được thực thi đúng đường cấp quyền và xác minh đạt mục tiêu.
-- Ngoại lệ cần người chấp thuận, thời hạn, kiểm soát bù và cơ chế theo dõi sau khi cuộc review đóng.
-- Kho bằng chứng cần giữ được nguồn gốc, phiên bản và tính toàn vẹn, đồng thời bảo vệ thông tin về quyền đặc biệt và không chứa secret.
+- Access review evidence must prove both input list coverage and individual privilege disposition outcomes.
+- Accounts, users, grants, access sessions, and tickets are distinct units; do not use them interchangeably when calculating progress.
+- Privilege usage logs support decisions but do not replace an inventory of access capability.
+- JIT privileges require reviewing eligibility, activation conditions, and active states matching scope.
+- A revocation decision is complete only when executed on the right grant path and verified against the target.
+- Exceptions require an approver, expiration, compensating controls, and tracking mechanisms after the review closes.
+- The evidence repository must preserve provenance, versions, and integrity, while protecting privileged access details and excluding secrets.

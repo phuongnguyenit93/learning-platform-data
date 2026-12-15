@@ -1,11 +1,11 @@
-# Sanitization không thay parameterization: Giữ dữ liệu tách khỏi cú pháp từ input đến output
+# Sanitization Does Not Replace Parameterization: Keeping Data Separate from Syntax from Input to Output
 
-## 1. Tại sao “đã làm sạch” không đồng nghĩa “không thể injection”?
+## 1. Why Does "Cleaned" Not Mean "Immune to Injection"?
 
-Một ứng dụng nhận tên khách hàng, xóa dấu nháy, dấu chấm phẩy hoặc từ khóa đáng ngờ rồi ghép chuỗi kết quả thành SQL:
+An application receives a customer name, strips quotes, semicolons, or suspicious keywords, and then concatenates the resulting string into SQL:
 
 ```python
-# KHÔNG NÊN: input vẫn được ghép thành SQL source.
+# DO NOT: input is still concatenated into SQL source.
 def unsafe_search(conn, raw_name):
     cleaned = raw_name.replace("'", "").replace(";", "")
     sql = (
@@ -15,12 +15,12 @@ def unsafe_search(conn, raw_name):
     return conn.execute(sql).fetchall()
 ```
 
-Lập luận “đã sanitize nên an toàn” bỏ qua ranh giới quan trọng: **giá trị do người dùng điều khiển vẫn nằm trong chuỗi cú pháp của câu lệnh**. Một bộ lọc ký tự không chứng minh nó bao phủ mọi SQL dialect, vị trí cú pháp, encoding, normalization hoặc thay đổi trong tương lai.
+The argument "it was sanitized so it's safe" ignores a critical boundary: **the user-controlled value still resides inside the statement's syntax string**. A character filter does not prove it covers every SQL dialect, syntactic position, encoding, normalization, or future change.
 
-**Parameterization** làm điều khác: cấu trúc câu lệnh do chương trình quyết định, còn giá trị được đưa qua API bind parameters của driver/database.
+**Parameterization** does something different: the program defines the statement structure, while values are supplied through the driver/database's parameter binding API.
 
 ```python
-# NÊN: ví dụ SQLite với ? placeholder.
+# DO: SQLite example with ? placeholder.
 def safe_search(conn, name):
     return conn.execute(
         "SELECT id FROM customers WHERE display_name = ?",
@@ -28,56 +28,56 @@ def safe_search(conn, name):
     ).fetchall()
 ```
 
-Ở đây `?` là placeholder mà driver xử lý, **không phải chỗ để ứng dụng tự nối chuỗi**. Một tên hợp lệ như `O'Connor` vẫn được giữ nguyên dữ liệu và không làm dấu `'` trở thành SQL delimiter.
+Here `?` is a placeholder handled by the driver, **not a spot for the application to concatenate strings manually**. A valid name like `O'Connor` is preserved intact as data and does not turn `'` into a SQL delimiter.
 
-**Thông điệp cốt lõi:** *Sanitization có thể hữu ích để chuẩn hóa hoặc loại bỏ nội dung không được phép trong một domain cụ thể; nó không thay parameterization ở những query/lệnh có khả năng tách dữ liệu khỏi cú pháp.*
+**Core message:** *Sanitization can be useful to normalize or strip disallowed content in a specific domain; it does not replace parameterization in queries/commands that can separate data from syntax.*
 
-Bài thuộc chương **Input và output relationship** trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Phạm vi module là những lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Bài này kết nối các nội dung ấy thành **một mô hình luồng dữ liệu nhiều trust boundaries**.
+This lesson belongs to the **Input and output relationship** chapter in module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. The module covers injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax: SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection; along with parameterization, output encoding, testing, and contextual defenses. This lesson connects those topics into **a data-flow model across multiple trust boundaries**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt input validation, canonicalization, sanitization, parameterization và output encoding.
-2. Giải thích vì sao blacklist ký tự hoặc SQL keywords không thay prepared statements.
-3. Viết SQL với driver bind parameters trong Python, Node.js, Java, .NET và Go.
-4. Xử lý dynamic identifiers, sort, `IN` và `LIKE` mà không đưa raw input vào SQL structure.
-5. Giữ NoSQL operators/field selectors trong code, không biến arbitrary JSON object thành query syntax.
-6. Phân biệt SQL parameters với OS argv, XPath variables, GraphQL variables và template data binding.
-7. Chọn HTML/XML/URL output encoding ở **đúng sink**, hiểu vị trí hợp lý của HTML sanitization.
-8. Nhận diện second-order injection, double decoding và canonicalization mismatch.
-9. Kết hợp binding với authorization, least privilege và resource limits.
-10. Thiết kế test chứng minh **cấu trúc câu lệnh không đổi theo input**, không chỉ “lọc được ký tự xấu”.
+1. Distinguish input validation, canonicalization, sanitization, parameterization, and output encoding.
+2. Explain why character or SQL keyword blacklists do not replace prepared statements.
+3. Write SQL using driver bind parameters in Python, Node.js, Java, .NET, and Go.
+4. Handle dynamic identifiers, sorting, `IN`, and `LIKE` without placing raw input into SQL structure.
+5. Keep NoSQL operators/field selectors in code, avoiding turning arbitrary JSON objects into query syntax.
+6. Distinguish SQL parameters from OS argv, XPath variables, GraphQL variables, and template data binding.
+7. Choose HTML/XML/URL output encoding at **the right sink**, understanding the appropriate place for HTML sanitization.
+8. Identify second-order injection, double decoding, and canonicalization mismatches.
+9. Combine binding with authorization, least privilege, and resource limits.
+10. Design tests proving **statement structure does not change with input**, not merely that "bad characters were filtered."
 
-## 2. Năm thao tác có mục tiêu khác nhau
+## 2. Five Operations with Different Goals
 
-| Thao tác | Trả lời câu hỏi | Ví dụ | Không bảo đảm |
+| Operation | Answers the question | Example | Does not guarantee |
 | --- | --- | --- | --- |
-| **Validation** | Dữ liệu có hợp schema/nghiệp vụ? | UUID, range số lượng, enum status | Safe SQL/HTML trong mọi context |
-| **Normalization** | Có biểu diễn chuẩn theo hợp đồng? | Unicode NFC, chuẩn hóa ngày giờ | Không xảy ra injection sau một lần decode khác |
-| **Sanitization** | Những phần nội dung nào được giữ/loại? | HTML rich text sanitizer theo allowlist | SQL được bind |
-| **Parameterization** | Giá trị có tách khỏi cú pháp ngôn ngữ? | `WHERE id = ?` và bound value | Đúng quyền, query không quá đắt |
-| **Output encoding** | Data được biểu diễn an toàn ở output context nào? | DOM `textContent`, XML attribute writer | Dữ liệu an toàn khi đưa vào parser khác |
+| **Validation** | Does data fit schema/business rules? | UUID, quantity range, status enum | Safe SQL/HTML in every context |
+| **Normalization** | Is there a canonical representation per contract? | Unicode NFC, date/time normalization | No injection after another decode pass |
+| **Sanitization** | Which parts of content are kept/removed? | HTML rich-text sanitizer via allowlist | SQL is parameterized |
+| **Parameterization** | Are values separated from language syntax? | `WHERE id = ?` and bound value | Proper permissions, query is not too expensive |
+| **Output encoding** | How is data safely represented at the output context? | DOM `textContent`, XML attribute writer | Data is safe when passed to another parser |
 
-Tên hàm `clean`, `sanitize`, `escape` hay `safe` không tự nêu **context**. Người review cần hỏi: **“An toàn cho parser nào, ở vị trí cú pháp nào, với representation và hợp đồng nào?”**
+Function names like `clean`, `sanitize`, `escape`, or `safe` do not state the **context** on their own. Reviewers must ask: **"Safe for which parser, in which syntactic position, under which representation and contract?"**
 
-### 2.1. Validation thường nên reject thay vì tự sửa
+### 2.1. Validation should usually reject rather than silently fix
 
-Một mã `"A-B"` và `"AB"` có thể là hai tài nguyên khác nhau. Xóa dấu `-` khiến chúng thành một mã, làm sai identity/authorization. Nếu hợp đồng yêu cầu ASCII ID chỉ có ký tự nhất định, hãy reject giá trị ngoài grammar thay vì âm thầm lọc.
+Codes `"A-B"` and `"AB"` may represent two different resources. Stripping `-` merges them into one code, corrupting identity/authorization. If the contract requires an ASCII ID with specific characters, reject values outside the grammar rather than silently filtering.
 
-### 2.2. Normalization không phải injection defense tổng quát
+### 2.2. Normalization is not a general injection defense
 
-Unicode normalization có thể giúp xử lý dữ liệu theo cùng representation. Nhưng NFC không biến một SQL string được nối thành prepared statement. Một bước decode/normalize **sau validation** có thể đổi ý nghĩa giá trị trước khi nó tới URL/path/query parser.
+Unicode normalization can help process data in a consistent representation. However, NFC does not turn a concatenated SQL string into a prepared statement. A decode/normalize step **after validation** can change a value's meaning before it reaches a URL/path/query parser.
 
-### 2.3. Sanitization có mục đích hợp lệ
+### 2.3. Sanitization has legitimate purposes
 
-Một ứng dụng cho phép **rich HTML** có thể dùng HTML sanitizer có policy allowlist tags/attributes/protocols. Đây là việc kiểm soát một tập markup được phép, khác với việc biến HTML thành SQL literal an toàn.
+An application allowing **rich HTML** can use an HTML sanitizer with a tags/attributes/protocols allowlist policy. This controls an allowed subset of markup, which is different from turning HTML into a safe SQL literal.
 
-### 2.4. Output encoding diễn ra ở sink
+### 2.4. Output encoding happens at the sink
 
-Lưu logical data trong model/database. Khi ra HTML, XML, URL hoặc JavaScript, encode/serialize ở **ngữ cảnh đầu ra**. Không tạo một cột `already_safe` và tin nó trong mọi sink.
+Store logical data in the model/database. When outputting to HTML, XML, URL, or JavaScript, encode/serialize at the **output context**. Do not create an `already_safe` column and trust it across every sink.
 
-## 3. Trust boundary: data trở thành syntax ở đâu?
+## 3. Trust Boundary: Where Does Data Become Syntax?
 
 ```mermaid
 flowchart TD
@@ -94,23 +94,23 @@ flowchart TD
     G --> J
     H --> J
     I --> J
-    K["Không ghép user data vào cú pháp"] --- E
+    K["Do not concatenate user data into syntax"] --- E
 ```
 
-Ở mỗi bước phải xác định:
-- **Nguồn:** người dùng, DB, partner, AI output, worker?
+At every step, identify:
+- **Source:** user, DB, partner, AI output, worker?
 - **Representation:** bytes, JSON, Unicode, object, encoded fragment?
 - **Parser:** SQL, shell, XPath, template, HTML, URL, XML, AI tool?
-- **Ai kiểm soát grammar:** developer hay client?
-- **Binding API:** giữ values ngoài query source được không?
-- **Authorization:** principal có quyền thực hiện action trên resource không?
-- **Availability:** request có thể tiêu thụ bao nhiêu CPU/RAM/network?
+- **Who controls the grammar:** developer or client?
+- **Binding API:** can values be kept outside query source?
+- **Authorization:** does the principal have permission to perform the action on the resource?
+- **Availability:** how much CPU/RAM/network can the request consume?
 
-**Một giá trị qua validation vẫn chưa trở thành “trusted SQL fragment”.**
+**A value passing validation has still not become a "trusted SQL fragment."**
 
-## 4. Vì sao blacklist dấu nháy, dấu chấm phẩy hoặc SQL keywords không đủ?
+## 4. Why Is Blacklisting Quotes, Semicolons, or SQL Keywords Insufficient?
 
-Một helper:
+A helper:
 
 ```python
 def weak_sanitize(value):
@@ -122,33 +122,33 @@ def weak_sanitize(value):
     )
 ```
 
-không tạo cơ sở bảo mật vững chắc:
-- SQL có nhiều dialect, literal/identifier rules.
-- Injection không nhất thiết cần dấu `;` hoặc stacked statements.
-- Một biến có thể nằm trong **numeric, LIKE, ORDER BY, identifier hoặc expression context**.
-- Escape ở parser này không dùng được ở parser khác.
-- Backend có thể decode/canonicalize lại.
-- Filter làm mất dữ liệu hợp lệ như `O'Connor`.
-- Một câu SQL mới có thể dùng value ở context chưa được dự tính.
-- Từ khóa bị chặn có thể là nội dung hợp pháp của một search box.
+does not establish a solid security foundation:
+- SQL has multiple dialects, literal/identifier rules.
+- Injection does not necessarily need `;` or stacked statements.
+- A variable may appear in a **numeric, LIKE, ORDER BY, identifier, or expression context**.
+- Escaping for one parser does not work for another parser.
+- The backend may decode/canonicalize again.
+- Filtering destroys valid data such as `O'Connor`.
+- A new SQL query may use the value in an unanticipated context.
+- Blocked keywords may be legitimate content in a search box.
 
-### 4.1. Filter quote vô nghĩa cho numeric expression
+### 4.1. Filtering quotes is meaningless for numeric expressions
 
 ```javascript
-// KHÔNG NÊN: input raw thành SQL expression syntax.
+// DO NOT: raw input becomes SQL expression syntax.
 const sql =
   "SELECT id FROM invoices WHERE amount > " + rawAmount;
 ```
 
-Không có dấu quote bao quanh input; xóa dấu quote không giải quyết gì. Phải parse amount theo domain (integer/decimal, range, precision) **và bind như giá trị**.
+There are no quotes surrounding the input; stripping quotes solves nothing. You must parse `amount` according to domain rules (integer/decimal, range, precision) **and bind it as a value**.
 
-### 4.2. Đừng chọn blacklist keywords làm thiết kế chính
+### 4.2. Do not choose keyword blacklists as a primary design
 
-Một regex chặn `SELECT`, `UNION` hoặc `DROP` có thể bỏ qua các đường biểu diễn khác, gây false positives, và không bảo vệ NoSQL/XPath/command injection. Nếu API không cần cho phép user viết query language, **đừng cho user điều khiển query source**.
+A regex blocking `SELECT`, `UNION`, or `DROP` can miss alternative representations, cause false positives, and does not protect against NoSQL/XPath/command injection. If the API does not need to let users write a query language, **do not let users control query source**.
 
-## 5. Parameterized SQL thực sự đảm bảo điều gì?
+## 5. What Does Parameterized SQL Actually Guarantee?
 
-Mô hình:
+Model:
 
 ```text
 Trusted SQL source:
@@ -161,20 +161,20 @@ Driver/database:
     evaluate parameter 1 as DATA, not SQL source
 ```
 
-Driver có thể thực hiện binding bằng prepared statements phía server, wire-protocol parameter transfer hoặc cơ chế an toàn được API đảm bảo. **Đừng tự dùng `replace("?", value)` hoặc interpolation rồi gọi đó là prepared query.**
+The driver may perform binding via server-side prepared statements, wire-protocol parameter transfer, or a safe mechanism guaranteed by the API. **Do not manually use `replace("?", value)` or string interpolation and call it a prepared query.**
 
-### 5.1. Binding áp dụng cho values, không phải mọi SQL syntax
+### 5.1. Binding applies to values, not all SQL syntax
 
-Không thể dùng một value parameter để thay tên bảng/cột, keyword hoặc arbitrary SQL predicate trong hầu hết APIs. Ví dụ:
+You cannot use a value parameter to replace table/column names, keywords, or arbitrary SQL predicates in most APIs. For example:
 
 ```sql
--- Không coi ? như tên cột ORDER BY tùy ý.
+-- Do not treat ? as an arbitrary ORDER BY column name.
 SELECT id FROM products ORDER BY ?;
 ```
 
-Với dynamic sort, dùng **allowlist** map business option sang trusted identifier và direction, hoặc typed SQL AST builder. Giá trị trong `WHERE` vẫn phải bind.
+For dynamic sorting, use an **allowlist** mapping business options to trusted identifiers and directions, or a typed SQL AST builder. Values in `WHERE` must still be bound.
 
-### 5.2. Prepared không thay authorization
+### 5.2. Prepared does not replace authorization
 
 ```sql
 SELECT id, secret
@@ -182,15 +182,15 @@ FROM api_keys
 WHERE owner_id = ?;
 ```
 
-Nếu client cung cấp ID người khác và service không kiểm tra quyền, query có thể hoàn toàn parameterized mà vẫn là **BOLA/IDOR**. Owner/tenant cần đến từ principal đáng tin và resource policy.
+If the client supplies someone else's ID and the service does not check permissions, the query can be completely parameterized and still be **BOLA/IDOR**. Owner/tenant must come from a trusted principal and resource policy.
 
-### 5.3. Prepared không phải query cost limiter
+### 5.3. Prepared is not a query cost limiter
 
-Một bound `LIKE` pattern quá rộng hoặc một filter hợp cú pháp nhưng gây full-table scan vẫn có thể tạo DoS. Cần statement timeouts, result limits, indexes, pagination và quotas.
+An overly broad bound `LIKE` pattern or a syntactically valid filter causing a full-table scan can still cause DoS. Statement timeouts, result limits, indexes, pagination, and quotas are required.
 
-## 6. Python SQLite: so sánh sai và đúng
+## 6. Python SQLite: Comparing Unsafe and Safe Approaches
 
-Tạo bảng minh họa:
+Illustrative table creation:
 
 ```sql
 CREATE TABLE customers (
@@ -200,7 +200,7 @@ CREATE TABLE customers (
 );
 ```
 
-**Không an toàn:**
+**Unsafe:**
 
 ```python
 def search_unsafe(conn, name):
@@ -211,7 +211,7 @@ def search_unsafe(conn, name):
     return conn.execute(sql).fetchall()
 ```
 
-**An toàn hơn:**
+**Safer:**
 
 ```python
 def search(conn, name: str, verified_tenant_id: str):
@@ -228,17 +228,17 @@ def search(conn, name: str, verified_tenant_id: str):
     ).fetchall()
 ```
 
-`verified_tenant_id` ở đây phải đến từ authenticated server context, **không phải một tùy chọn arbitrary do client tự đặt**. Truy vấn được bind vẫn cần authorization.
+`verified_tenant_id` here must come from an authenticated server context, **not an arbitrary client-supplied option**. A bound query still needs authorization.
 
-### 6.1. Dữ liệu có dấu nháy phải được giữ nguyên
+### 6.1. Data containing quotes must be preserved
 
-Tên `O'Connor` là một giá trị bình thường. Parameterized query giữ nguyên nó, còn blacklist dấu `'` sẽ biến thành `OConnor` và phá semantics. Hãy coi các dấu câu trong dữ liệu là **data**, không phải thứ cần xóa chỉ để DB query chạy.
+The name `O'Connor` is a normal value. A parameterized query preserves it, whereas blacklisting `'` turns it into `OConnor` and breaks semantics. Treat punctuation in data as **data**, not something to strip just to make a DB query run.
 
-### 6.2. Đừng tự viết hàm `quoteSql`
+### 6.2. Do not write your own `quoteSql` function
 
-Một hàm escape SQL literals có thể đúng trong một số dialects/contexts, nhưng càng nhiều code tự lo quote thì càng phụ thuộc vào parser details. Bind parameter giải quyết ranh giới này đúng hơn. Trường hợp đặc biệt như trusted migration/DDL buộc tạo SQL text cần API identifier/literal quote của driver và review riêng.
+A SQL literal escaping function may be correct in some dialects/contexts, but the more code handles quoting itself, the more it depends on parser details. Bind parameters solve this boundary better. Special cases like trusted migrations/DDL forced to construct SQL text require the driver's identifier/literal quoting APIs and separate review.
 
-## 7. PostgreSQL/psycopg: `%s` là driver placeholder
+## 7. PostgreSQL/psycopg: `%s` Is a Driver Placeholder
 
 ```python
 from uuid import UUID
@@ -258,23 +258,23 @@ def get_document(conn, raw_id, principal):
         return cur.fetchone()
 ```
 
-Trong psycopg, `%s` ở `cur.execute(sql, params)` do driver xử lý; nó **không phải Python string interpolation**.
+In psycopg, `%s` in `cur.execute(sql, params)` is handled by the driver; it **is not Python string interpolation**.
 
 ```python
-# KHÔNG NÊN:
+# DO NOT:
 sql = "SELECT id FROM documents WHERE id = '%s'" % raw_id
 
-# KHÔNG NÊN:
+# DO NOT:
 sql = f"SELECT id FROM documents WHERE id = '{raw_id}'"
 
-# NÊN:
+# DO:
 cur.execute(
     "SELECT id FROM documents WHERE id = %s",
     (document_id,),
 )
 ```
 
-### 7.1. Dynamic identifier với `psycopg.sql`
+### 7.1. Dynamic identifiers with `psycopg.sql`
 
 ```python
 from psycopg import sql
@@ -307,9 +307,9 @@ def list_documents(cur, tenant_id, sort_key, direction):
     return cur.fetchall()
 ```
 
-`sql.Identifier` dùng để compose **identifier**, không phải bind value. `sql.SQL("ASC")`/`sql.SQL("DESC")` là trusted source literals; không chuyển raw user input vào `sql.SQL(...)`. Hợp đồng business chỉ cho những options trong map.
+`sql.Identifier` composes an **identifier**, not a bound value. `sql.SQL("ASC")`/`sql.SQL("DESC")` are trusted source literals; do not pass raw user input into `sql.SQL(...)`. The business contract permits only options in the map.
 
-## 8. Node.js/pg: tách query text và values
+## 8. Node.js/pg: Separating Query Text and Values
 
 ```javascript
 async function getOrder(pool, principal, rawId) {
@@ -327,16 +327,16 @@ async function getOrder(pool, principal, rawId) {
 }
 ```
 
-`$1`/`$2` là PostgreSQL placeholders do `pg` hỗ trợ. Thay bằng cách nối chuỗi như dưới đây là anti-pattern:
+`$1`/`$2` are PostgreSQL placeholders supported by `pg`. Replacing this with string concatenation as below is an anti-pattern:
 
 ```javascript
-// KHÔNG NÊN:
+// DO NOT:
 const text =
   "SELECT id FROM orders WHERE id = '" + rawId + "'";
 await pool.query(text);
 ```
 
-**Chú ý:** Plain JavaScript template literals có nội suy không tự động tạo SQL parameter binding. Một số tagged-template libraries có hỗ trợ binding an toàn, nhưng phải kiểm tra contract của library và tránh raw/unsafe fragments.
+**Note:** Plain JavaScript template literals with interpolation do not automatically create SQL parameter bindings. Some tagged-template libraries support safe binding, but you must verify the library's contract and avoid raw/unsafe fragments.
 
 ## 9. Java JDBC: `PreparedStatement`
 
@@ -366,7 +366,7 @@ public final class CustomerRepository {
                 while (rs.next()) {
                     String id = rs.getString("id");
                     String storedEmail = rs.getString("email");
-                    // Tạo DTO với các trường đã duyệt.
+                    // Build DTO with approved fields.
                 }
             }
         }
@@ -374,17 +374,17 @@ public final class CustomerRepository {
 }
 ```
 
-Không thay `?` bằng `String.replace`, `String.format` hay nối chuỗi thủ công.
+Do not replace `?` with `String.replace`, `String.format`, or manual string concatenation.
 
-### 9.1. HQL/JPQL cũng có syntax injection
+### 9.1. HQL/JPQL also has syntax injection
 
 ```java
-// KHÔNG NÊN: HQL được tạo bằng user string.
+// DO NOT: HQL built from a user string.
 String hql =
     "from Customer c where c.email = '" + email + "'";
 ```
 
-Dùng named parameters:
+Use named parameters:
 
 ```java
 var query = entityManager.createQuery(
@@ -394,9 +394,9 @@ var query = entityManager.createQuery(
 query.setParameter("email", email);
 ```
 
-ORM/criteria APIs có thể sinh binding đúng cách, nhưng raw SQL/HQL helpers hoặc dynamic fragments vẫn phải review. “Dùng ORM” không thay cho bằng chứng value/structure separation.
+ORM/criteria APIs can generate proper bindings, but raw SQL/HQL helpers or dynamic fragments still require review. "Using an ORM" does not replace evidence of value/structure separation.
 
-## 10. C#/.NET: typed SQL parameters
+## 10. C#/.NET: Typed SQL Parameters
 
 ```csharp
 using System.Data;
@@ -425,9 +425,9 @@ public static async Task<string?> GetStatus(
 }
 ```
 
-Khai báo type/length của parameters theo schema thật giúp tránh implicit conversions và hiệu năng kém; vẫn cần policy về principal/tenant.
+Declaring parameter types/lengths matching the actual schema avoids implicit conversions and poor performance; principal/tenant policies are still required.
 
-## 11. Go `database/sql`: parameter values và cancellation
+## 11. Go `database/sql`: Parameter Values and Cancellation
 
 ```go
 package orders
@@ -466,19 +466,19 @@ func GetOrder(
 }
 ```
 
-`?` phù hợp với một số SQLite/MySQL drivers; PostgreSQL drivers thường dùng `$1`/`$2`. Phải khớp placeholder với driver. `context.Context` hỗ trợ timeout/cancellation khi driver triển khai, nhưng không thay DB-side resource limits.
+`?` fits some SQLite/MySQL drivers; PostgreSQL drivers typically use `$1`/`$2`. Match the placeholder to the driver. `context.Context` supports timeout/cancellation when implemented by the driver, but does not replace DB-side resource limits.
 
-## 12. Dynamic SQL structure: không thể bind tên cột thì làm gì?
+## 12. Dynamic SQL Structure: What to Do When Column Names Cannot Be Bound?
 
-Những thành phần thường không bind như values:
-- Tên bảng/cột/schema.
-- SQL operators và sort direction.
+Components typically not bindable as values:
+- Table/column/schema names.
+- SQL operators and sort directions.
 - JOIN structure.
 - Projection fields.
-- Một predicate SQL nguyên vẹn.
-- Một số DDL statements.
+- An entire SQL predicate.
+- Certain DDL statements.
 
-Không nên dùng hàm “sanitize identifier” để user chọn những tên bất kỳ trông hợp lệ về cú pháp. Cần **business allowlist**:
+Do not use an "identifier sanitizer" function to let users pick arbitrary syntactically valid names. Use a **business allowlist**:
 
 ```javascript
 const SORTS = new Map([
@@ -498,16 +498,16 @@ function sortFragment(sort, direction) {
     throw new TypeError("Unsupported sort option");
   }
 
-  // Cả col và dir đều là trusted code literals.
+  // Both col and dir are trusted code literals.
   return "ORDER BY " + col + " " + dir;
 }
 ```
 
-Giữ `WHERE` values ở dạng bound parameters, và dùng identifier composer nếu thư viện hỗ trợ. Map có thể phản ánh các choices của business UI; chúng không phải raw database object names do client tùy ý truyền.
+Keep `WHERE` values as bound parameters, and use an identifier composer if supported by the library. Maps can reflect business UI choices; they are not raw database object names passed arbitrarily by the client.
 
 ### 12.1. Dynamic `IN` lists
 
-Một list gồm ba ID có thể cần ba placeholders hoặc **array binding** nếu DB hỗ trợ. Ví dụ PostgreSQL:
+A list of three IDs may need three placeholders or **array binding** if supported by the DB. PostgreSQL example:
 
 ```python
 cur.execute(
@@ -516,19 +516,19 @@ cur.execute(
 )
 ```
 
-`allowed_ids` cần giới hạn kiểu, số phần tử, quyền trên từng resource. Chuỗi `"1,2,3"` trong một placeholder là **một giá trị**, không tự trở thành SQL list. Không dùng `",".join(ids)` để ghép IDs thành syntax.
+`allowed_ids` needs type limits, element count caps, and per-resource permission checks. The string `"1,2,3"` in a single placeholder is **one value**, not automatically a SQL list. Do not use `",".join(ids)` to concatenate IDs into syntax.
 
-## 13. `LIKE`: khác biệt giữa SQL syntax injection và wildcard semantics
+## 13. `LIKE`: Difference Between SQL Syntax Injection and Wildcard Semantics
 
-Bound parameter ngăn input trở thành SQL grammar:
+A bound parameter prevents input from becoming SQL grammar:
 
 ```sql
 SELECT id, name FROM products WHERE name LIKE ?;
 ```
 
-Nhưng `%` và `_` có semantics **wildcard của LIKE**. Nếu app cần tìm literal substring, người dùng nhập `%` có thể làm kết quả rộng hơn mong đợi dù query an toàn trước SQL syntax injection.
+However, `%` and `_` carry **`LIKE` wildcard** semantics. If the app needs literal substring matching, a user entering `%` can broaden results beyond expectations even though the query is safe from SQL syntax injection.
 
-Ví dụ với SQLite, vừa escape LIKE pattern, vừa bind value:
+SQLite example that both escapes the `LIKE` pattern and binds the value:
 
 ```python
 def escape_like_literal(term: str) -> str:
@@ -555,15 +555,15 @@ def find_literal(conn, term: str):
     ).fetchall()
 ```
 
-Ở đây hai lớp khác nhau:
-1. `?` bind SQL value.
-2. Escape `%`/`_`/escape char để người dùng không điều khiển **LIKE pattern syntax** ngoài ý định.
+Two distinct layers here:
+1. `?` binds the SQL value.
+2. Escaping `%`/`_`/escape char keeps users from controlling **`LIKE` pattern syntax** unintentionally.
 
-Semantics của `LIKE`/`ESCAPE`/collation phụ thuộc DB; áp dụng đúng driver/dialect. Nếu business thật sự cho phép wildcard search, hãy định nghĩa grammar và query budget, không buộc phải escape wildcard như literal.
+`LIKE`/`ESCAPE`/collation semantics depend on the DB; apply them per driver/dialect. If the business genuinely permits wildcard searches, define the grammar and query budget rather than forcing wildcard escaping as literals.
 
-## 14. Stored procedures: bound outer call vẫn có thể có dynamic SQL lỗi
+## 14. Stored Procedures: Bound Outer Call Can Still Contain Vulnerable Dynamic SQL
 
-Một API gọi một stored procedure bằng parameters chưa đủ nếu bên trong procedure nối user input thành SQL source.
+Calling a stored procedure with parameters from the API is insufficient if the procedure internally concatenates user input into SQL source.
 
 ```text
 Application: CALL search_orders(:term)  [bound]
@@ -572,22 +572,22 @@ Application: CALL search_orders(:term)  [bound]
     -> database parser
 ```
 
-Khi viết procedure:
-- Ưu tiên static SQL với bind parameters.
-- Với dynamic SQL, dùng phương thức parameterized execution của engine (ví dụ `sp_executesql` hoặc `EXECUTE ... USING` khi phù hợp).
-- Dynamic identifiers qua allowlist/trusted quoting.
-- Function/definer owner chỉ có quyền cần thiết.
-- Test actual procedure behavior, không chỉ outer call.
-- Review schema search path/ownership và permissions.
+When writing procedures:
+- Prefer static SQL with bind parameters.
+- For dynamic SQL, use the engine's parameterized execution method (e.g., `sp_executesql` or `EXECUTE ... USING` where appropriate).
+- Handle dynamic identifiers via allowlist/trusted quoting.
+- Function/definer owners should hold only necessary privileges.
+- Test actual procedure behavior, not just the outer call.
+- Review schema search path/ownership and permissions.
 
-**Mỗi lần dữ liệu được biến lại thành source text, ranh giới injection xuất hiện lại.**
+**Every time data is turned back into source text, the injection boundary reappears.**
 
-## 15. NoSQL: JSON object có thể là query syntax
+## 15. NoSQL: A JSON Object Can Be Query Syntax
 
-Một ứng dụng nhận một JSON object từ request rồi chuyển nguyên nó vào NoSQL driver:
+An application receives a JSON object from a request and passes it straight to the NoSQL driver:
 
 ```javascript
-// KHÔNG NÊN: client quyết định toàn bộ filter object.
+// DO NOT: client dictates the entire filter object.
 async function search(req, db) {
   return db.collection("orders")
     .find(req.body.filter)
@@ -595,9 +595,9 @@ async function search(req, db) {
 }
 ```
 
-Dù JSON parse thành công, các keys và object structures có thể là **query operators**, không phải data thông thường. Một JSON sanitizer xóa vài ký tự không giới hạn được query capability.
+Even though JSON parses successfully, keys and object structures can be **query operators**, not ordinary data. A JSON sanitizer stripping a few characters cannot constrain query capabilities.
 
-Hướng đúng: user chọn **business values**, còn operator/field selector do code quyết định.
+Right direction: users choose **business values**, while code decides operators/field selectors.
 
 ```javascript
 async function listOrders(db, principal, request) {
@@ -624,33 +624,31 @@ async function listOrders(db, principal, request) {
 }
 ```
 
-`$eq` là operator cố định do server viết. `request.status` chỉ là string value, không được dùng làm raw field name, operator hay nested filter object.
+`$eq` is a fixed operator written by the server. `request.status` is strictly a string value, never used as a raw field name, operator, or nested filter object.
 
-Cần:
-- Schema validate JSON types/nesting/keys.
-- Không merge request object vào privileged filter.
-- Không nhận arbitrary operators như một public contract ngầm.
-- Giới hạn query cost, list sizes, timeouts.
-- Authorization/tenant scoping độc lập.
-- Dùng typed builders nếu framework cung cấp.
+Requirements:
+- Schema-validate JSON types/nesting/keys.
+- Never merge request objects into privileged filters.
+- Never accept arbitrary operators as an implicit public contract.
+- Limit query cost, list sizes, and timeouts.
+- Enforce independent authorization/tenant scoping.
+- Use typed builders if provided by the framework.
 
+## 16. ORMs and Query Builders: Values Must Stay Bound Down to the Driver Layer
 
-
-## 16. ORM và query builder: giá trị phải được bind đến tầng driver
-
-ORM không tự đảm bảo mọi câu truy vấn đều an toàn. Một ORM thường cung cấp:
-- Filter theo field/typed values.
-- Criteria/AST query builder.
+An ORM does not automatically guarantee every query is safe. An ORM typically provides:
+- Filters by field/typed values.
+- Criteria/AST query builders.
 - Named/positional parameters.
 - Raw SQL/HQL/JPQL fragments.
 - Dynamic identifier helpers.
 - Bulk update/insert operations.
 
-Các APIs ở nhóm đầu có thể an toàn khi dùng đúng. Các helpers nhận **raw query source** vẫn có thể tạo injection nếu developer chèn input.
+APIs in the first group can be safe when used properly. Helpers accepting **raw query source** can still introduce injection if developers insert input.
 
-### 16.1. Review generated SQL và parameter array
+### 16.1. Review generated SQL and parameter arrays
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 query structure:
@@ -661,32 +659,32 @@ parameters:
     [trustedTenantId, clientCategory]
 ```
 
-Một regression test hữu ích kiểm tra:
-1. SQL structure không đổi khi input thay đổi.
-2. Input xuất hiện trong **parameters**, không trong câu SQL source.
-3. Dynamic column/table choices chỉ qua allowlist.
-4. Nơi nào library dùng `unsafe/raw/literal` được review riêng.
-5. Authorization và tenant restriction không bị bypass.
+A useful regression test checks:
+1. SQL structure does not change when input changes.
+2. Input appears in **parameters**, not in the SQL source string.
+3. Dynamic column/table choices go strictly through an allowlist.
+4. Any library call using `unsafe/raw/literal` is reviewed separately.
+5. Authorization and tenant restrictions are not bypassed.
 
-### 16.2. Mass assignment là lỗi khác
+### 16.2. Mass assignment is a different bug
 
-Đưa raw request JSON vào ORM entity có thể khiến client điều khiển `role`, `ownerId` hoặc `isAdmin`. Đây là lỗi **mass assignment**, không tự được sửa bởi SQL parameterization. Dùng dedicated request DTOs, field allowlists và service authorization.
+Passing raw request JSON into an ORM entity can let clients control `role`, `ownerId`, or `isAdmin`. This is **mass assignment**, not automatically fixed by SQL parameterization. Use dedicated request DTOs, field allowlists, and service authorization.
 
-## 17. OS command: argv array tách dữ liệu khỏi shell, nhưng option injection còn tồn tại
+## 17. OS Commands: Argv Arrays Separate Data from the Shell, Yet Option Injection Remains
 
-Một ứng dụng tạo shell command:
+An application constructs a shell command:
 
 ```python
-# KHÔNG NÊN: dữ liệu tên file bị nối thành shell source.
+# DO NOT: filename data is concatenated into shell source.
 import os
 
 def unsafe_hash(path):
     os.system("sha256sum " + path)
 ```
 
-Một sanitizer xóa `;` hoặc `&` không đủ để bao phủ cú pháp shell, whitespace, quoting, command substitutions hoặc sự khác biệt giữa các shells.
+A sanitizer stripping `;` or `&` does not cover shell syntax, whitespace, quoting, command substitutions, or differences across shells.
 
-Tốt hơn là **không dùng shell khi không cần**:
+It is better **not to invoke a shell when unnecessary**:
 
 ```python
 import subprocess
@@ -704,35 +702,35 @@ def hash_file(path: Path) -> str:
     return result.stdout
 ```
 
-Ở đây:
-- Executable path do code quy định.
-- `subprocess.run([...], shell=False)` truyền argument vector, không tạo command string cho shell phân tích.
-- `"--"` được **nhiều nhưng không phải tất cả** CLI hỗ trợ làm end-of-options marker.
-- Filename vẫn cần path-root/ACL checks, không chỉ argv safety.
-- Process chạy bằng least privilege và có timeout.
-- Không cho client chọn arbitrary executable/options.
+Here:
+- Executable path is dictated by code.
+- `subprocess.run([...], shell=False)` passes an argument vector, without building a command string for a shell to parse.
+- `"--"` is supported as an end-of-options marker by **many, though not all** CLIs.
+- Filenames still need path-root/ACL checks, not just argv safety.
+- The process runs with least privilege and a timeout.
+- Clients must not choose arbitrary executables/options.
 
-**Đây không phải SQL parameterization**, nhưng là một nguyên tắc tương đồng: chọn API giữ dữ liệu ở **argument boundary**, không làm nó trở thành câu lệnh shell.
+**This is not SQL parameterization**, yet it follows an analogous principle: choose an API that keeps data at the **argument boundary**, preventing it from becoming a shell command.
 
-### 17.1. Argument injection khác shell injection
+### 17.1. Argument injection differs from shell injection
 
-Khi `shell=False`, một input bắt đầu bằng `-` vẫn có thể bị **chính chương trình được gọi** hiểu là option. Nếu tool không hỗ trợ `--`, phải dùng cấu trúc args/path handling phù hợp tool hoặc tránh CLI đó.
+With `shell=False`, input starting with `-` can still be interpreted as an option by **the invoked program itself**. If the tool does not support `--`, use argument/path structures suitable for that tool or avoid that CLI.
 
-Không thay vấn đề này bằng regex cấm dấu `-` cho mọi tên file; một filename bắt đầu `-` có thể hợp lệ trong domain. Chọn API/protocol an toàn và policy rõ.
+Do not replace this with a regex banning `-` in all filenames; a filename starting with `-` can be valid in the domain. Pick a safe API/protocol and explicit policy.
 
-## 18. XPath/XQuery: XML escaping không thay variable binding
+## 18. XPath/XQuery: XML Escaping Does Not Replace Variable Binding
 
-Một XPath expression được tạo bằng raw interpolation:
+An XPath expression built via raw interpolation:
 
 ```python
-# KHÔNG NÊN: user text trở thành XPath literal/source.
+# DO NOT: user text becomes XPath literal/source.
 expression = "//customer[@name='" + name + "']"
 rows = root.xpath(expression)
 ```
 
-Dùng `xml_escape(name)` ở đây không giải quyết đúng parser: XPath sử dụng **expression grammar**, không phải XML attribute value grammar.
+Using `xml_escape(name)` here addresses the wrong parser: XPath uses **expression grammar**, not XML attribute value grammar.
 
-Với `lxml`:
+With `lxml`:
 
 ```python
 def find_customers(root, name):
@@ -745,27 +743,27 @@ def find_customers(root, name):
     )
 ```
 
-XPath expression do server viết cố định, `wanted` là variable value được binding theo API của processor.
+The XPath expression is fixed by the server, and `wanted` is a variable value bound through the processor's API.
 
 ### 18.1. Dynamic XPath selectors
 
-Nếu user được chọn filter field, map các business keys như `"customerId"`/`"name"` sang XPath expressions do developer cố định. Không cho raw untrusted XPath expression dù đầu vào chỉ chứa ký tự “hợp lệ” theo XML grammar.
+If users can select filter fields, map business keys like `"customerId"`/`"name"` to developer-fixed XPath expressions. Do not allow raw untrusted XPath expressions even if the input contains only "valid" characters under XML grammar.
 
-### 18.2. LDAP và XQuery có grammar riêng
+### 18.2. LDAP and XQuery have their own grammars
 
-LDAP filter strings có những quy tắc escaping như RFC 4515, còn distinguished names có quy tắc khác. XQuery có external variables trong nhiều processor. Không dùng SQL escape cho LDAP hoặc XML escape cho XQuery. Ưu tiên library APIs có binding, hoặc escaping đúng grammar tại vị trí cần nếu không có binding; giới hạn cấu trúc filter và quyền dữ liệu riêng.
+LDAP filter strings have escaping rules such as RFC 4515, while distinguished names have different rules. XQuery supports external variables in many processors. Do not use SQL escaping for LDAP or XML escaping for XQuery. Prefer library APIs with binding, or escape according to the exact grammar at the required position when binding is unavailable; restrict filter structure and data permissions separately.
 
-## 19. GraphQL variables tách dữ liệu khỏi GraphQL document source
+## 19. GraphQL Variables Separate Data from GraphQL Document Source
 
-**Không an toàn:**
+**Unsafe:**
 
 ```javascript
-// KHÔNG NÊN: client term thành một phần GraphQL source.
+// DO NOT: client term becomes part of GraphQL source.
 const query =
   'query { search(term: "' + userTerm + '") { id } }';
 ```
 
-**Đúng hơn:**
+**Better:**
 
 ```javascript
 const query = `
@@ -778,75 +776,75 @@ const variables = { term: userTerm };
 const result = await graphqlClient.request(query, variables);
 ```
 
-Ở đây `query` là document do code quyết định; `userTerm` truyền dưới dạng variable. Nhưng nếu resolver lấy `term` rồi nối vào SQL, SQL injection vẫn xảy ra. **GraphQL variables chỉ bảo vệ GraphQL syntax**, không tự bảo vệ SQL/NoSQL/XPath hoặc authorization.
+Here `query` is a document controlled by code; `userTerm` is passed as a variable. However, if the resolver takes `term` and concatenates it into SQL, SQL injection still occurs. **GraphQL variables only protect GraphQL syntax**; they do not automatically protect SQL/NoSQL/XPath or authorization.
 
-### 19.1. Custom scalar không thay parameterization
+### 19.1. Custom scalars do not replace parameterization
 
-Một `SafeDocumentId` scalar có thể kiểm tra string length/charset/format. Đó là **validation**. Trong resolver vẫn phải dùng DB parameters, tenant ACL và query budgets. Nếu một service khác dùng ID theo context mới, không coi label “Safe” là quyền bỏ qua sink policy.
+A `SafeDocumentId` scalar can validate string length/charset/format. That is **validation**. Inside the resolver, you must still use DB parameters, tenant ACLs, and query budgets. If another service uses the ID in a new context, do not treat the "Safe" label as permission to skip sink policies.
 
-## 20. Template variable binding khác việc biến input thành template source
+## 20. Template Variable Binding Differs from Turning Input into Template Source
 
-Một web template có cú pháp riêng:
+A web template has its own syntax:
 
 ```python
-# Ý tưởng: template do developer sở hữu, data là variable.
+# Idea: template is developer-owned, data is a variable.
 render_template("greeting.html", name=user_name)
 ```
 
-Trái lại:
+In contrast:
 
 ```python
-# KHÔNG NÊN: user text được thêm thành template SOURCE.
+# DO NOT: user text is added into template SOURCE.
 template_source = "Hello " + user_name
 render_untrusted_template_source(template_source)
 ```
 
-Nếu engine biên dịch `template_source`, untrusted text có thể được hiểu là **template syntax**. Đây là một dạng template injection/SSTI.
+If the engine compiles `template_source`, untrusted text may be interpreted as **template syntax**. This is a form of template injection/SSTI.
 
-Cách phòng vệ:
-- Template source do developer kiểm soát.
-- User data đi qua template variables.
-- Không cung cấp arbitrary template/function evaluation.
-- Template runtime không nhận secrets/privileged objects không cần thiết.
-- Khi tạo HTML, vẫn cần **HTML autoescaping đúng context**.
-- Nếu user được phép viết template, phải có sandbox/capability threat model khác; **binding một vài biến không biến untrusted template thành trusted code**.
+Defenses:
+- Developer-controlled template sources.
+- User data passed via template variables.
+- Do not expose arbitrary template/function evaluation.
+- Template runtime must not receive unnecessary secrets/privileged objects.
+- When generating HTML, **context-appropriate HTML autoescaping** is still required.
+- If users are allowed to write templates, a different sandbox/capability threat model is required; **binding a few variables does not turn an untrusted template into trusted code**.
 
-### 20.1. Output encoding khác template parameterization
+### 20.1. Output encoding differs from template parameterization
 
-Một template có autoescaping HTML giúp data không biến thành HTML markup trong những context được hỗ trợ. Nhưng nếu nội dung được đặt vào **JavaScript source, CSS hoặc URL attribute**, có thể cần API/context policy khác; autoescaping HTML text không phải một giải pháp chung cho mọi vị trí.
+A template with HTML autoescaping keeps data from becoming HTML markup in supported contexts. However, if content is placed in **JavaScript source, CSS, or URL attributes**, different APIs/context policies may be needed; HTML text autoescaping is not a universal solution for every position.
 
-## 21. HTML sanitization có vị trí riêng — nhưng không phải SQL protection
+## 21. HTML Sanitization Has Its Own Place — But Is Not SQL Protection
 
-Giả sử sản phẩm cho người dùng soạn rich text với `<strong>` và `<em>`. Có thể cần một HTML sanitizer theo allowlist, ví dụ:
-- Chỉ giữ các tags được công bố.
-- Bỏ event handler attributes.
-- Kiểm soát URL schemes/hosts.
-- Loại nội dung active/unsafe elements.
-- Kiểm tra nested HTML/SVG/MathML theo sanitizer policy.
-- Dùng thư viện đã kiểm thử, cập nhật version.
+Suppose the product lets users compose rich text with `<strong>` and `<em>`. An allowlist-based HTML sanitizer may be needed, for instance:
+- Retain only published tags.
+- Strip event handler attributes.
+- Control URL schemes/hosts.
+- Remove active/unsafe elements.
+- Check nested HTML/SVG/MathML per sanitizer policy.
+- Use a tested, up-to-date library.
 
-Đó là một **business decision về nội dung markup được phép**.
+That is a **business decision about permitted markup content**.
 
-Sau khi sanitize HTML:
-- Nếu lưu vào DB, vẫn dùng SQL parameters.
-- Nếu hiển thị trong HTML, chọn đúng sanitized HTML insertion policy.
-- Nếu ghi log, dùng structured logging và log-injection-safe representation.
-- Nếu xuất CSV, áp spreadsheet formula-injection policy.
-- Nếu gửi sang XML, dùng XML writer theo format mục tiêu.
-- Nếu dùng làm email subject, dùng mail header APIs.
-- Nếu dùng trong URL, parse/builder theo URL grammar.
+After sanitizing HTML:
+- If storing in DB, still use SQL parameters.
+- If displaying in HTML, pick the proper sanitized HTML insertion policy.
+- If logging, use structured logging and log-injection-safe representation.
+- If exporting CSV, apply spreadsheet formula-injection policy.
+- If sending to XML, use an XML writer per target format.
+- If using as email subject, use mail header APIs.
+- If using in URLs, parse/build according to URL grammar.
 
-### 21.1. HTML sanitizer không thay HTML output encoding cho plain text
+### 21.1. HTML sanitizers do not replace HTML output encoding for plain text
 
-Nếu sản phẩm **không cho phép rich markup**, chỉ cần coi user input là text, dùng `textContent` hoặc HTML output encoding đúng context. Không cần parse nó như HTML để rồi cố loại tags.
+If the product **does not allow rich markup**, simply treat user input as text and use `textContent` or context-appropriate HTML output encoding. Do not parse it as HTML just to try stripping tags.
 
-### 21.2. “Đã sanitize” vẫn chưa phải authorization
+### 21.2. "Sanitized" is still not authorization
 
-Một note chỉ chứa allowed HTML vẫn có thể mang dữ liệu của tenant khác, hoặc chứa một liên kết tới resource ngoài policy. Nội dung hợp lệ về markup không xác định người nhận có quyền xem hay không.
+A note containing only allowed HTML can still carry another tenant's data, or contain a link to an out-of-policy resource. Markup-valid content does not determine whether the recipient is authorized to view it.
 
-## 22. Canonicalization, decode và encode theo thứ tự
+## 22. Canonicalization, Decoding, and Encoding in Order
 
-Một hệ thống có thể trải qua nhiều biến đổi:
+A system may undergo multiple transformations:
 
 ```text
 URL bytes
@@ -858,103 +856,103 @@ URL bytes
   -> HTML/XML output encode
 ```
 
-Nếu validation diễn ra **trước khi bước decode cuối cùng tạo ra representation được dùng**, policy có thể bị áp lên một giá trị khác với thực tế.
+If validation runs **before the final decode step produces the representation actually used**, policy may be enforced on a value different from reality.
 
-Ví dụ giá trị `%2F` có thể được xem là ba ký tự percent notation ở một tầng, rồi thành slash ở tầng khác khi URL decoder chạy.
+For instance, `%2F` can be seen as three percent-notation characters at one layer, and then become a slash at another layer when a URL decoder runs.
 
-### 22.1. Giữ một canonical representation theo từng domain
+### 22.1. Maintain one canonical representation per domain
 
-Với resource ID:
-1. Xác định định dạng canonical.
-2. Decode đúng theo protocol ở boundary có trách nhiệm.
-3. Validate representation sẽ được service sử dụng.
-4. Không decode lặp lại tùy tiện.
-5. Không tự strip/trim/casefold làm đổi identity.
-6. Dùng bind parameters hoặc API sink-safe sau validation.
+For resource IDs:
+1. Define the canonical format.
+2. Decode per protocol at the responsible boundary.
+3. Validate the representation the service will use.
+4. Do not decode repeatedly at will.
+5. Do not silently strip/trim/casefold in ways that alter identity.
+6. Use bind parameters or sink-safe APIs after validation.
 
-**Mục tiêu không phải “decode cho đến khi chuỗi trông sạch”.** Mỗi lần decode có thể thay ý nghĩa và mở lại khả năng data thành syntax.
+**The goal is not "decode until the string looks clean."** Each decode can alter meaning and reopen the possibility of data becoming syntax.
 
-### 22.2. Double encoding và output contexts
+### 22.2. Double encoding and output contexts
 
-Một chuỗi HTML-escaped như `&lt;strong&gt;` là **HTML source representation** cho literal text hoặc markup tùy vị trí. Nếu lưu nó như logical data và lại HTML-escape khi xuất, client có thể thấy `&lt;strong&gt;` thay vì `<strong>`.
+An HTML-escaped string such as `&lt;strong&gt;` is an **HTML source representation** for literal text or markup depending on position. If stored as logical data and HTML-escaped again on output, clients may see `&lt;strong&gt;` instead of `<strong>`.
 
-Tương tự, URL-encoded string không phải generic “safe string” cho SQL; XML-escaped text không phải safe XPath literal.
+Likewise, a URL-encoded string is not a generic "safe string" for SQL; XML-escaped text is not a safe XPath literal.
 
-**Lưu logical values; encode đúng một lần tại mỗi output sink** (không phải encode một lần cho cả vòng đời dữ liệu).
+**Store logical values; encode exactly once at each output sink** (not once for the entire data lifecycle).
 
-## 23. Second-order injection: nguồn database vẫn có thể là untrusted
+## 23. Second-Order Injection: Database Sources Can Still Be Untrusted
 
-Không phải injection chỉ xuất hiện ngay khi API nhận request. Một flow có thể:
+Injection does not occur only when an API initially receives a request. A flow might look like:
 
 ```mermaid
 flowchart TD
     A["User submits profile text"] --> B["Validation + parameterized INSERT"]
     B --> C["Database stores data unchanged"]
     C --> D["Nightly reporting worker reads value"]
-    D --> E{"Worker uses value how?"}
+    D --> E{"How does worker use value?"}
     E -->|"Bind as value"| F["Safe SQL context"]
     E -->|"Concatenate into new query"| G["Second-order injection risk"]
     E -->|"XML/HTML writer"| H["Context-safe output"]
     E -->|"Raw template/source"| I["New injection boundary"]
 ```
 
-Ở đây việc **INSERT ban đầu là parameterized** không chứng minh dữ liệu lưu trong DB trở thành trusted code. Khi worker đọc lại rồi ghép vào một SQL/XPath/template command, lỗi phát sinh ở **lần tiêu thụ thứ hai**.
+Here, the fact that the **initial INSERT was parameterized** does not prove data stored in the DB has become trusted code. When the worker reads it back and concatenates it into a SQL/XPath/template command, the bug occurs on **the second consumption**.
 
-### 23.1. Phòng vệ khi dữ liệu đi qua nhiều hệ thống
+### 23.1. Defenses when data crosses multiple systems
 
-- DB records, queue messages và cache entries giữ nhãn “untrusted data” theo threat model.
-- Consumer kiểm tra schema/authorization ở boundary sử dụng.
-- Consumer chọn đúng sink API, không dựa vào sanitizer của producer.
-- Mỗi pipeline có tests với dữ liệu chứa delimiter của parser tương ứng.
-- Không lưu nhiều trường `raw`/`cleaned`/`safe` thiếu mô tả contract.
+- DB records, queue messages, and cache entries keep the "untrusted data" label under the threat model.
+- Consumers check schema/authorization at the consumption boundary.
+- Consumers pick the right sink API rather than relying on the producer's sanitizer.
+- Every pipeline has tests using data containing delimiters of the corresponding parser.
+- Do not store multiple `raw`/`cleaned`/`safe` fields lacking contract definitions.
 
-## 24. Authorization, least privilege và data exfiltration
+## 24. Authorization, Least Privilege, and Data Exfiltration
 
-Parameterized SQL ngăn thay đổi query grammar theo value nhưng không tự ngăn:
-- Người dùng đọc ID của người khác.
-- Người dùng cập nhật resource không sở hữu.
-- Một endpoint export trả quá nhiều rows.
-- Dữ liệu từ bảng secrets xuất hiện trong response hợp cú pháp.
-- Service account có quyền rộng hơn workload cần.
+Parameterized SQL prevents values from altering query grammar, but does not automatically prevent:
+- Users reading someone else's ID.
+- Users updating resources they do not own.
+- An export endpoint returning too many rows.
+- Data from a secrets table appearing in a syntactically valid response.
+- A service account having broader privileges than the workload needs.
 
-**Phải kết hợp:**
-1. Authentication của principal.
-2. Authorization theo action/resource/tenant.
-3. Query parameterization hoặc typed query builder.
-4. DB role least privilege, read/write pools riêng khi phù hợp.
+**Must combine:**
+1. Authentication of the principal.
+2. Authorization by action/resource/tenant.
+3. Query parameterization or typed query builder.
+4. Least-privilege DB roles, separate read/write pools where appropriate.
 5. Result size/quota/rate controls.
 6. Structured audit logging.
-7. Error responses không lộ SQL/schema/stack traces.
+7. Error responses that do not leak SQL/schema/stack traces.
 
-Một query được prepared và đọc từ tài khoản chỉ đọc có thể vẫn là **vi phạm confidentiality** nếu role có quyền SELECT quá rộng.
+A prepared query executed from a read-only account can still be a **confidentiality violation** if the role has overly broad `SELECT` privileges.
 
-## 25. WAF, sanitizer và denylist chỉ là lớp bổ sung
+## 25. WAFs, Sanitizers, and Denylists Are Only Supplemental Layers
 
-Một WAF hoặc rule chặn chuỗi SQL keywords có thể giúp nhận diện một số request bất thường, nhưng:
-- Không hiểu mọi business schema.
-- Không thấy được mọi second-order execution.
-- Không thay kiểu parameter bind ở driver.
-- Có thể có false positives/negatives.
-- Bị ảnh hưởng bởi encoding/normalization/path parsing khác nhau.
-- Không biết người gọi có quyền đọc tài nguyên cụ thể hay không.
+A WAF or rule blocking SQL keyword strings can help detect some anomalous requests, yet:
+- Does not understand all business schemas.
+- Does not see all second-order executions.
+- Does not replace driver-level parameter binding.
+- Can suffer from false positives/negatives.
+- Is affected by differing encoding/normalization/path parsing.
+- Does not know whether the caller is authorized to read a specific resource.
 
-**Thứ tự đúng:** sửa cấu trúc lời gọi API và authorization trước; WAF/IDS/rate limits là defense in depth, không là lý do giữ SQL string concatenation.
+**Right order:** fix API call structure and authorization first; WAF/IDS/rate limits are defense in depth, not a reason to retain SQL string concatenation.
 
-## 26. Kiểm thử: chứng minh data không thay đổi query structure
+## 26. Testing: Proving Data Does Not Alter Query Structure
 
-Một test như “khi input chứa dấu nháy thì API trả 400” **không chứng minh parameterization**. Nó có thể chỉ chứng minh một blacklist đang chặn một trường hợp, và đồng thời làm hỏng dữ liệu hợp lệ.
+A test such as "when input contains a quote, the API returns 400" **does not prove parameterization**. It may merely prove a blacklist blocks one case, while simultaneously breaking valid data.
 
-Kiểm thử mạnh hơn cần:
-- Positive test với text chứa ký tự có ý nghĩa cú pháp (ví dụ dấu nháy) được lưu/tìm đúng.
-- Test query text/parameter array nếu driver hoặc mock cho phép inspect.
-- Test các loại dữ liệu numeric, UUID, Unicode, max length.
-- Test SQL query structure không chứa raw user strings.
-- Test dynamic field choices chỉ trong allowlist.
-- Test tenant authorization.
-- Test result limit và timeout.
-- Test stored procedure/worker consumers, không chỉ controller.
+Stronger testing needs:
+- Positive tests with text containing syntactically significant characters (e.g., quotes) stored/queried accurately.
+- Tests inspecting query text/parameter arrays when the driver or mock supports it.
+- Tests for numeric, UUID, Unicode, and max-length inputs.
+- Tests verifying SQL query structure contains no raw user strings.
+- Tests verifying dynamic field choices are strictly allowlisted.
+- Tenant authorization tests.
+- Result limit and timeout tests.
+- Tests for stored procedures/worker consumers, not just controllers.
 
-### 26.1. Unit tests với SQLite in-memory
+### 26.1. Unit tests with in-memory SQLite
 
 ```python
 import sqlite3
@@ -999,9 +997,9 @@ def test_tenant_scope_is_applied():
         conn.close()
 ```
 
-`search` là hàm parameterized ở mục 6. Test này chứng minh dấu nháy có thể nằm trong logical value và query vẫn đúng; nó **không thay các tests thực thi production driver** hay code review nếu app dùng SQL khác.
+`search` is the parameterized function from Section 6. This test proves an apostrophe can reside in a logical value and the query remains accurate; it **does not replace tests running the production driver** or code review if the app uses another SQL dialect.
 
-### 26.2. Test query object qua mock
+### 26.2. Testing query objects via mock
 
 ```javascript
 import test from "node:test";
@@ -1032,105 +1030,105 @@ test("uses PG bound values instead of SQL interpolation", async () => {
 });
 ```
 
-`getOrder` là hàm Node.js `pg` ở mục 8. Test xác nhận **tách SQL text và bound values** ở tầng gọi driver. Vẫn cần database integration test để phát hiện behavior khác biệt của driver/ORM/version.
+`getOrder` is the Node.js `pg` function from Section 8. The test confirms **separation of SQL text and bound values** at the driver invocation layer. Database integration tests are still needed to uncover behavior differences across drivers/ORMs/versions.
 
-### 26.3. Test property thay vì một chuỗi “độc hại” cụ thể
+### 26.3. Testing properties rather than a single "malicious" string
 
-Thay vì viết danh sách payload khai thác, có thể sinh input vô hại với:
-- Apostrophe và double quote.
-- Space, newline, tab.
-- Ampersand, percent, underscore.
-- Unicode và emoji.
-- Chuỗi rỗng, max length.
-- Text giống một câu lệnh nhưng phải được coi là **text data**.
-- Giá trị invalid theo schema.
+Instead of writing a list of exploit payloads, generate harmless inputs with:
+- Apostrophes and double quotes.
+- Spaces, newlines, tabs.
+- Ampersands, percents, underscores.
+- Unicode and emojis.
+- Empty strings, max lengths.
+- Text resembling a command that must be treated as **text data**.
+- Schema-invalid values.
 
-**Invariant:** với mọi giá trị hợp domain, **SQL statement structure giữ nguyên**, còn bound values thay đổi theo input. Với giá trị ngoài domain, app reject **trước khi tạo side effects**.
+**Invariant:** for every domain-valid value, **SQL statement structure stays unchanged**, while bound values vary with input. For out-of-domain values, the app rejects **before causing side effects**.
 
-## 27. Test authorization và không có side effects ngoài quyền
+## 27. Testing Authorization and Zero Unauthorized Side Effects
 
-Một implementation có parameterization đúng nhưng không kiểm tra quyền vẫn gây lộ dữ liệu.
+An implementation with proper parameterization but missing permission checks still leaks data.
 
-Ví dụ test plan với hai tenants:
-- Principal A được phép đọc order `O-42` của A → success.
-- Principal B dùng cùng `O-42` → denied hoặc không thấy record theo policy.
-- Principal A không được đặt `tenantId = "B"` qua request body để nâng scope.
-- User chỉ có quyền read không được gọi mutation write.
-- Thao tác thất bại không gửi email, ghi log nhạy cảm hoặc cập nhật DB trước authorization.
-- Cache/DataLoader partition theo tenant/principal khi dữ liệu có quyền riêng.
-- API errors không phân biệt resource existence nếu policy muốn tránh enumeration.
+Example test plan with two tenants:
+- Principal A is permitted to read A's order `O-42` → success.
+- Principal B uses the same `O-42` → denied or sees no record per policy.
+- Principal A cannot set `tenantId = "B"` in the request body to escalate scope.
+- Read-only user cannot invoke write mutations.
+- Failed operations do not send emails, log sensitive data, or update the DB prior to authorization.
+- Cache/DataLoader partitions by tenant/principal when data has distinct permissions.
+- API errors do not distinguish resource existence if policy aims to prevent enumeration.
 
-### 27.1. Parameterization không thay chính sách object ownership
+### 27.1. Parameterization does not replace object ownership policies
 
-Sử dụng một prepared query với `WHERE id = ?` là đúng syntax, nhưng nếu không có `tenant_id`/ACL hoặc service authorization, người dùng vẫn có thể truy xuất ID khác. **BOLA/IDOR là lỗi quyền**, không phải SQL injection.
+Using a prepared query with `WHERE id = ?` is syntactically right, yet without `tenant_id`/ACL or service authorization, users can still retrieve other IDs. **BOLA/IDOR is an authorization bug**, not SQL injection.
 
-## 28. Test multi-context transformations và nested consumers
+## 28. Testing Multi-Context Transformations and Nested Consumers
 
-Input có thể đi vào nhiều nơi:
-1. REST API nhận JSON.
-2. Application bind vào database.
-3. Queue lưu event.
-4. Worker tạo XML báo cáo.
-5. UI hiển thị HTML.
-6. Cron job tìm kiếm dữ liệu bằng một dynamic query.
+Input can flow to many places:
+1. REST API receives JSON.
+2. Application binds into database.
+3. Queue stores event.
+4. Worker generates XML report.
+5. UI renders HTML.
+6. Cron job searches data via a dynamic query.
 
-Mỗi bước cần test riêng theo **parser mà nó gọi**:
-- JSON parser chỉ chấp nhận đúng data types.
-- Database INSERT/SELECT dùng bind parameters.
-- Queue consumer không coi raw data là config/code.
-- XML writer giữ text trong text nodes.
-- UI dùng DOM text APIs hoặc HTML escaping.
-- SQL được dựng từ allowlist và bound values.
-- Authentication/authorization không bị đánh mất qua các dịch vụ.
+Each step needs separate tests per **the parser it invokes**:
+- JSON parser accepts only proper data types.
+- Database INSERT/SELECT uses bind parameters.
+- Queue consumer does not treat raw data as config/code.
+- XML writer keeps text inside text nodes.
+- UI uses DOM text APIs or HTML escaping.
+- SQL is built from allowlists and bound values.
+- Authentication/authorization are not lost across services.
 
-### 28.1. Không dùng “đã sanitize upstream” làm bằng chứng
+### 28.1. Do not use "sanitized upstream" as proof
 
-Một worker có thể được gọi từ nhiều producers. Nếu chỉ producer A sanitize còn producer B không, hoặc một migration thay logic normalize, consumer có thể xử lý sai. Consumer nên **bảo vệ chính sink của mình**, không phụ thuộc vào một chuỗi biến đổi không được kiểm soát ở nơi khác.
+A worker can be invoked by multiple producers. If only producer A sanitizes while producer B does not, or a migration changes normalization logic, the consumer may mishandle data. Consumers should **protect their own sinks**, without relying on an uncontrolled transformation chain elsewhere.
 
-## 29. Ma trận kiểm thử tổng hợp
+## 29. Comprehensive Test Matrix
 
-| Tình huống | Boundary | Kỳ vọng |
+| Scenario | Boundary | Expectation |
 | --- | --- | --- |
-| Tên `O'Connor` | SQL value binding | Tìm đúng dữ liệu, không xóa ký tự |
-| Username chứa quote/semicolon | SQL binding | SQL structure không đổi |
-| Numeric value hợp lệ | SQL expression | Parse đúng type và bind |
-| Numeric value sai range | Domain validation | Reject |
-| Sort field lạ | SQL structure | Reject bởi allowlist |
-| Sort direction lạ | SQL structure | Reject |
-| `IN` list quá dài | Query budget | Reject trước DB |
-| `LIKE` literal chứa `%` | Pattern semantics | Escape wildcard theo contract |
-| Raw NoSQL object với operator-like keys | NoSQL query builder | Không forward raw object |
-| JSON `status` không phải string | NoSQL schema | Reject |
-| ORM raw query helper | ORM boundary | Không dùng input nối query text |
-| Stored procedure dynamic SQL | DB routine | Bind ở bên trong |
-| Shell filename bắt đầu `-` | Process arguments | Option policy và argv |
-| Shell command string từ user | Shell parser | Không sử dụng |
-| XPath value chứa quote | XPath | Variable binding |
-| LDAP filter arbitrary text | LDAP parser | Escape/bind theo filter grammar |
-| GraphQL term chứa quote | GraphQL source | Truyền qua variables |
-| Template input giống delimiters | Template engine | Chỉ là data variable |
-| HTML text có `<`/`&` | DOM/HTML sink | Text encoding/textContent |
-| Rich HTML có tag ngoài allowlist | HTML sanitizer | Reject/remove theo policy |
-| XML text chứa `<`/`&` | XML sink | XML writer encode |
-| URL query có `&` | URL builder | Component encoding đúng |
-| Percent-encoded slash | Canonicalization | Không decode thêm sau validation ngoài contract |
-| DB-sourced text đi vào worker SQL | Second-order | Vẫn bind parameters |
-| Tenant A truy cập ID của B | Authorization | Reject/no data |
-| Prepared query trả toàn bộ rows | Availability | Result/timeout limits |
-| API dùng read-only account | DB least privilege | Không ghi nhưng vẫn hạn SELECT |
-| WAF chặn từ khóa | Perimeter | Không thay prepared query |
-| Query lỗi trả raw DB stack | Error handling | Không lộ thông tin |
+| Name `O'Connor` | SQL value binding | Matches exact data, strips no characters |
+| Username with quote/semicolon | SQL binding | SQL structure unchanged |
+| Valid numeric value | SQL expression | Parsed to proper type and bound |
+| Out-of-range numeric value | Domain validation | Rejected |
+| Unknown sort field | SQL structure | Rejected by allowlist |
+| Unknown sort direction | SQL structure | Rejected |
+| Overly long `IN` list | Query budget | Rejected before DB |
+| `LIKE` literal containing `%` | Pattern semantics | Escapes wildcard per contract |
+| Raw NoSQL object with operator-like keys | NoSQL query builder | Does not forward raw object |
+| Non-string JSON `status` | NoSQL schema | Rejected |
+| ORM raw query helper | ORM boundary | Does not concatenate input into query text |
+| Stored procedure dynamic SQL | DB routine | Bound internally |
+| Shell filename starting with `-` | Process arguments | Option policy and argv |
+| User-supplied shell command string | Shell parser | Not used |
+| XPath value with quote | XPath | Variable binding |
+| Arbitrary text in LDAP filter | LDAP parser | Escaped/bound per filter grammar |
+| GraphQL term with quote | GraphQL source | Passed via variables |
+| Template input resembling delimiters | Template engine | Data variable only |
+| HTML text with `<`/`&` | DOM/HTML sink | Text encoding/`textContent` |
+| Rich HTML with non-allowlisted tag | HTML sanitizer | Rejected/stripped per policy |
+| XML text with `<`/`&` | XML sink | XML writer encodes |
+| URL query with `&` | URL builder | Proper component encoding |
+| Percent-encoded slash | Canonicalization | No extra decode after validation outside contract |
+| DB-sourced text entering worker SQL | Second-order | Still binds parameters |
+| Tenant A accesses B's ID | Authorization | Rejected/no data |
+| Prepared query returns all rows | Availability | Result/timeout limits |
+| API uses read-only account | DB least privilege | No writes, yet still restricts SELECT |
+| WAF blocks keywords | Perimeter | Does not replace prepared queries |
+| Failed query returns raw DB stack | Error handling | Does not leak information |
 | Library/DB version upgrade | Regression | Run unit/integration tests |
 
-## 30. Case study: tìm kiếm đơn hàng và xuất báo cáo đa tenant
+## 30. Case Study: Multi-Tenant Order Search and Report Export
 
-Một sản phẩm có:
-- REST endpoint tìm kiếm đơn hàng theo `status`/`customerName`/`sortBy`.
-- PostgreSQL database chứa nhiều tenants.
-- Background worker xuất dữ liệu sang XML.
-- Dashboard hiển thị tên khách hàng trong HTML.
+A product has:
+- A REST endpoint searching orders by `status`/`customerName`/`sortBy`.
+- A PostgreSQL database containing multiple tenants.
+- A background worker exporting data to XML.
+- A dashboard displaying customer names in HTML.
 
-### 30.1. Thiết kế yếu
+### 30.1. Weak design
 
 ```text
 User input
@@ -1141,17 +1139,17 @@ User input
   -> frontend innerHTML
 ```
 
-Vấn đề:
-- Input bị thay đổi và có thể sai business semantics.
-- Sanitizer không biết SQL dialect/context.
-- SQL source vẫn chịu ảnh hưởng của raw input.
-- Tenant scoping có thể bị bypass nếu user chọn arbitrary tenant ID.
-- XML source có thể bị thay đổi bởi ký tự `<`/`&`.
-- HTML source có thể bị browser diễn giải như markup.
-- WAF/blacklist chỉ che dấu lỗi thiết kế.
-- Không có query limits hoặc quyền database rõ.
+Problems:
+- Input is altered and can violate business semantics.
+- The sanitizer does not know SQL dialect/context.
+- SQL source remains influenced by raw input.
+- Tenant scoping can be bypassed if users pick arbitrary tenant IDs.
+- XML source can be broken by `<`/`&` characters.
+- HTML source can be interpreted by the browser as markup.
+- WAF/blacklists merely mask the design flaw.
+- No query limits or clear database privileges.
 
-### 30.2. Thiết kế mục tiêu
+### 30.2. Target design
 
 ```mermaid
 flowchart TD
@@ -1180,144 +1178,142 @@ flowchart TD
 ```
 
 **Server behavior:**
-1. Parse JSON và reject wrong types/unknown fields.
-2. Lấy tenant từ authenticated principal.
+1. Parse JSON and reject wrong types/unknown fields.
+2. Derive tenant from authenticated principal.
 3. Allowlist `status`, `sortBy`, `direction`.
-4. Giới hạn `limit` trong range.
-5. Dùng query builder với sort SQL fragment từ trusted literals.
-6. Bind `customerName`, `status`, tenant và limit/offset theo driver.
-7. Đọc bằng account có `SELECT` đúng views/tables.
-8. XML exporter dùng serializer để đặt tên vào text nodes.
-9. Frontend dùng `textContent` cho plain text.
-10. Đối chiếu quyền export/download với tenant và resource.
-11. Có statement timeout, result size và audit events.
+4. Bound `limit` within range.
+5. Use query builder with sort SQL fragment from trusted literals.
+6. Bind `customerName`, `status`, tenant, and limit/offset via the driver.
+7. Read using an account with `SELECT` on only the required views/tables.
+8. XML exporter uses a serializer to place names into text nodes.
+9. Frontend uses `textContent` for plain text.
+10. Verify export/download permissions against tenant and resource.
+11. Enforce statement timeouts, result sizes, and audit events.
 
-### 30.3. Những gì parameterization **không** giải quyết trong case study
+### 30.3. What parameterization **does not** solve in this case study
 
-- Người dùng không có quyền export, dù query đúng cú pháp.
-- Một `limit` quá lớn tiêu tốn tài nguyên.
-- Report chứa PII không được phép.
-- Worker dùng XML string concatenation.
-- Frontend dùng `innerHTML` không an toàn.
-- DataLoader/cache trả record của tenant khác.
-- URL đến hệ thống nhận report được người dùng tự chọn, tạo SSRF.
-- Logs chứa full query params/PII.
+- Users lacking export permission, even if the query is syntactically valid.
+- An overly large `limit` consuming excessive resources.
+- Reports containing unauthorized PII.
+- Workers using XML string concatenation.
+- Frontends using unsafe `innerHTML`.
+- DataLoader/caches returning another tenant's record.
+- User-chosen destination URLs for report delivery causing SSRF.
+- Logs containing full query params/PII.
 
-**Bảo vệ theo từng sink và từng quyền**, không dựa vào nhãn “đã sanitize”.
+**Protect per sink and per permission**, rather than relying on a "sanitized" label.
 
-## 31. Anti-pattern thường gặp
+## 31. Common Anti-Patterns
 
-| Anti-pattern | Vì sao sai? | Thay thế |
+| Anti-pattern | Why is it wrong? | Replacement |
 | --- | --- | --- |
-| Xóa dấu quote rồi nối SQL | Data vẫn thành syntax | Prepared/bind parameters |
-| Chặn các từ `SELECT`/`DROP` | Dialect/contexts đa dạng, false positives | Không cho user viết SQL source |
-| Tự escape SQL bằng regex | Dễ sai dialect/encoding | Driver parameters |
-| `String.format` cho HQL/JPQL | HQL data bị biến thành query | Named parameters |
-| ORM dùng `raw/unsafe` với input | Bỏ qua binding | Typed builder/parameter API |
-| Identifier sanitizer chỉ lọc ký tự | Vẫn cho chọn cột trái phép | Business allowlist |
-| Bind `ORDER BY ?` và mong chọn cột | Parameter là value, không là identifier | Trusted identifier mapping |
-| Ghép danh sách SQL `IN` bằng join | Values thành syntax | Multiple binds/array parameter |
-| Bind `LIKE` nhưng bỏ pattern policy | Wildcard abuse rộng kết quả | LIKE escape khi literal search |
-| Truyền raw JSON thành MongoDB filter | Client điều khiển operators | Typed filter và fixed operators |
-| Bind outer stored procedure nhưng nối SQL bên trong | Tái tạo injection sink | Parameterize trong routine |
-| Shell escape một vài ký tự | Không bao phủ shell grammar | Trusted executable + argv |
-| `shell=False` nhưng cho arbitrary options | Argument injection | End-of-options/option allowlist |
-| XML escape string cho XPath | Khác grammar | XPath variables |
-| GraphQL variables rồi nối SQL ở resolver | Chỉ bảo vệ GraphQL source | SQL binding tại resolver |
-| HTML sanitize rồi ghép SQL | HTML context khác SQL | SQL parameters |
-| SQL bind rồi dùng `innerHTML` | XSS ở output sink | DOM text/HTML encoding |
-| Pre-escape rồi lưu DB | Double encoding/identity changes | Lưu logical data |
-| Decode nhiều lần sau validation | Policy representation mismatch | Canonicalize/validate trước use |
-| Tin DB value là trusted code | Second-order injection | Bind ở consumer |
-| Dùng WAF thay sửa code | Không thay trust boundary | Fix APIs và defense in depth |
-| “Prepared” nhưng không authz | BOLA/IDOR vẫn tồn tại | Resource/tenant permissions |
-| Query hợp lệ nhưng không có limits | Availability/DoS | Timeout, quota, pagination |
-| Test chỉ chặn dấu quote | False confidence | Verify query structure + bound params |
+| Strip quotes then concatenate SQL | Data still becomes syntax | Prepared/bind parameters |
+| Block words `SELECT`/`DROP` | Diverse dialects/contexts, false positives | Never let users write SQL source |
+| Custom SQL escaping via regex | Error-prone across dialects/encodings | Driver parameters |
+| `String.format` for HQL/JPQL | HQL data turns into query | Named parameters |
+| ORM using `raw/unsafe` with input | Bypasses binding | Typed builder/parameter API |
+| Identifier sanitizer only filters characters | Still allows picking unauthorized columns | Business allowlist |
+| Bind `ORDER BY ?` expecting column selection | Parameter is a value, not an identifier | Trusted identifier mapping |
+| Build SQL `IN` list via join | Values become syntax | Multiple binds/array parameter |
+| Bind `LIKE` without pattern policy | Wildcard abuse broadens results | `LIKE` escaping for literal search |
+| Pass raw JSON as MongoDB filter | Client controls operators | Typed filters and fixed operators |
+| Bind outer stored procedure but concatenate SQL inside | Recreates injection sink | Parameterize inside the routine |
+| Shell-escape a few characters | Does not cover shell grammar | Trusted executable + argv |
+| `shell=False` but allow arbitrary options | Argument injection | End-of-options/option allowlist |
+| XML-escape strings for XPath | Different grammar | XPath variables |
+| GraphQL variables then concatenate SQL in resolver | Only protects GraphQL source | SQL binding in resolver |
+| HTML-sanitize then concatenate SQL | HTML context differs from SQL | SQL parameters |
+| SQL-bind then use `innerHTML` | XSS at output sink | DOM text/HTML encoding |
+| Pre-escape then store in DB | Double encoding/identity corruption | Store logical data |
+| Decode multiple times after validation | Policy representation mismatch | Canonicalize/validate before use |
+| Trust DB values as trusted code | Second-order injection | Bind at the consumer |
+| Use WAF instead of fixing code | Does not replace trust boundaries | Fix APIs and defense in depth |
+| "Prepared" without authz | BOLA/IDOR still exists | Resource/tenant permissions |
+| Valid query without limits | Availability/DoS | Timeouts, quotas, pagination |
+| Test only blocking quotes | False confidence | Verify query structure + bound params |
 
-## 32. Checklist code review: sanitization và parameterization
+## 32. Code Review Checklist: Sanitization and Parameterization
 
-1. Input đến từ HTTP, file, queue, DB, webhook hay AI output?
-2. Parser/decoder nào xử lý nó trước business validation?
-3. Value có type, range, length và canonical contract rõ?
-4. Có “sanitize” function chung nhưng không ghi context?
-5. Dữ liệu có bị xóa/thay làm thay identity hoặc business semantics không?
-6. Có string concatenation/interpolation trong SQL/HQL/JPQL không?
-7. Mọi SQL **values** có đi qua driver bind API?
-8. Có raw SQL/ORM/query builder escape hatch dùng untrusted text?
-9. Dynamic identifiers/sort/operators có business allowlist?
-10. Danh sách `IN` có bind từng value hoặc array đúng dialect?
-11. `LIKE` wildcards có được xử lý theo hợp đồng tìm kiếm?
-12. Stored procedures có dynamic SQL được parameterize bên trong?
-13. NoSQL filter có operators/field names cố định từ code?
-14. JSON object/array input có bị forward trực tiếp sang database?
-15. Shell invocation có tránh raw command source và dùng argv?
-16. Program option injection có được ngăn theo tool semantics?
-17. Path/filename được ràng buộc vào đúng thư mục và ACL?
-18. XPath/XQuery có dùng variables hoặc structured expressions?
-19. LDAP filter/DN contexts có đúng escaping/binding riêng?
-20. GraphQL document có cố định và input đi qua variables?
-21. Template source có do developer kiểm soát?
-22. HTML plain text có dùng output encoding/DOM text APIs?
-23. Rich HTML có sanitizer allowlist được cập nhật đúng policy?
-24. XML có dùng XML writer, không ghép raw tags?
-25. URL/HTML attribute/JS/CSS contexts có encoder/policy riêng?
-26. Có bước decode/normalize thêm sau validation không?
-27. Database/queue content có bị tái sử dụng như code/query source không?
-28. Authorization có xét principal/action/resource/tenant?
-29. Database account có least privilege?
-30. Query/process/resource limits có đầy đủ?
-31. Error handling có giấu SQL/schema/stack traces và secrets?
-32. Tests có positive data containing delimiters?
-33. Tests có inspect query source và parameter arrays?
-34. Tests có chứng minh dữ liệu tenant khác không lộ?
-35. Tests có bao phủ workers, stored routines và output contexts?
-36. Framework, driver, DB dialect upgrades có regression tests?
+1. Does input come from HTTP, file, queue, DB, webhook, or AI output?
+2. Which parser/decoder processes it before business validation?
+3. Does the value have a clear type, range, length, and canonical contract?
+4. Is there a generic "sanitize" function without a stated context?
+5. Is data stripped/altered in ways that break identity or business semantics?
+6. Is there string concatenation/interpolation in SQL/HQL/JPQL?
+7. Do all SQL **values** pass through the driver's bind API?
+8. Are there raw SQL/ORM/query builder escape hatches using untrusted text?
+9. Do dynamic identifiers/sorts/operators use business allowlists?
+10. Are `IN` lists bound per value or as an array per dialect?
+11. Are `LIKE` wildcards handled according to the search contract?
+12. Are stored procedures with dynamic SQL parameterized internally?
+13. Do NoSQL filters have fixed operators/field names from code?
+14. Are JSON object/array inputs forwarded directly to the database?
+15. Do shell invocations avoid raw command source and use argv?
+16. Is program option injection prevented per tool semantics?
+17. Are paths/filenames confined to proper directories and ACLs?
+18. Do XPath/XQuery use variables or structured expressions?
+19. Do LDAP filter/DN contexts use dedicated escaping/binding?
+20. Are GraphQL documents fixed with input passed via variables?
+21. Are template sources developer-controlled?
+22. Does plain HTML text use output encoding/DOM text APIs?
+23. Does rich HTML have an up-to-date allowlist sanitizer matching policy?
+24. Does XML use an XML writer rather than concatenating raw tags?
+25. Do URL/HTML attribute/JS/CSS contexts have dedicated encoders/policies?
+26. Are there extra decode/normalize steps after validation?
+27. Is database/queue content reused as code/query source?
+28. Does authorization account for principal/action/resource/tenant?
+29. Does the database account follow least privilege?
+30. Are query/process/resource limits sufficient?
+31. Does error handling hide SQL/schemas/stack traces and secrets?
+32. Do tests include positive data containing delimiters?
+33. Do tests inspect query source and parameter arrays?
+34. Do tests prove another tenant's data is not leaked?
+35. Do tests cover workers, stored routines, and output contexts?
+36. Do framework, driver, and DB dialect upgrades have regression tests?
 
-**Một tên biến `sanitizedInput` hoặc một lần gọi `escape()` không phải bằng chứng bảo mật.** Phải xem **data đi vào API nào và được API ấy đối xử là value hay syntax**.
+**A variable named `sanitizedInput` or a call to `escape()` is not proof of security.** You must trace **which API receives the data and whether that API treats it as a value or syntax**.
 
-## 33. Câu hỏi tự đánh giá
+## 33. Self-Assessment Questions
 
-1. Sanitization và parameterization khác nhau về cơ chế như thế nào?
-2. Vì sao chặn dấu nháy đơn không ngăn SQL injection trong mọi context?
-3. Prepared statements xử lý dữ liệu chứa dấu nháy hợp lệ ra sao?
-4. Vì sao dynamic ORDER BY không thể đơn giản bind như string value?
-5. Business allowlist khác identifier character validation ở đâu?
-6. Khi xây `IN` list, tại sao một placeholder không tự biến CSV thành nhiều SQL values?
-7. Vì sao bound `LIKE` pattern vẫn cần xử lý wildcards theo domain?
-8. HQL/JPQL/ORM có thể injection không và khi nào?
-9. Một stored procedure dùng outer bind đã chắc chắn an toàn chưa?
-10. Vì sao raw JSON filter có thể là NoSQL query syntax?
-11. Typed NoSQL builder giúp gì nếu operator cố định trong code?
-12. `subprocess.run([...], shell=False)` bảo vệ ranh giới nào?
-13. Vì sao argv array vẫn cần kiểm soát option injection?
-14. XPath variable binding khác XML escaping thế nào?
-15. GraphQL variables giải quyết GraphQL injection nhưng không giải quyết SQL ở resolver vì sao?
-16. Tại sao HTML sanitizer không được xem là SQL sanitizer?
-17. HTML output encoding có cần khi data được đọc từ prepared SELECT không?
-18. Cần làm gì khi người dùng được phép nhập rich HTML?
-19. Vì sao một lần URL-decoding sau validation có thể làm thay nghĩa dữ liệu?
-20. Second-order injection là gì? DB content có luôn đáng tin không?
-21. Tại sao prepared query không thay tenant/owner authorization?
-22. Một account read-only có ngăn lộ mọi dữ liệu qua SELECT không?
-23. Parameterization có giới hạn CPU/time của query không?
-24. Vì sao blacklist ở WAF chỉ là defense in depth?
-25. Test chỉ xem response 400 khi có dấu nháy có đủ chứng minh prepared SQL không?
-26. Làm sao test SQL query template giữ nguyên khi input thay đổi?
-27. Vì sao cần kiểm thử dữ liệu tên người có dấu apostrophe?
-28. Trong pipeline DB → XML → HTML, mỗi bước cần boundary protection gì?
-29. Nếu một input user được dùng trong SQL và sau đó trong shell, có thể tái dùng một sanitizer không?
-30. Mục tiêu bảo mật cốt lõi cần chứng minh tại mọi parser boundary là gì?
+1. How do sanitization and parameterization differ in mechanism?
+2. Why does blocking single quotes not prevent SQL injection in all contexts?
+3. How do prepared statements handle valid data containing quotes?
+4. Why can dynamic `ORDER BY` not simply be bound like a string value?
+5. How does a business allowlist differ from identifier character validation?
+6. When building an `IN` list, why does one placeholder not automatically turn CSV into multiple SQL values?
+7. Why does a bound `LIKE` pattern still need domain-specific wildcard handling?
+8. Can HQL/JPQL/ORM be vulnerable to injection, and when?
+9. Is a stored procedure using outer bindings guaranteed to be safe?
+10. Why can a raw JSON filter constitute NoSQL query syntax?
+11. How does a typed NoSQL builder help if operators are fixed in code?
+12. Which boundary does `subprocess.run([...], shell=False)` protect?
+13. Why does an argv array still require option-injection controls?
+14. How does XPath variable binding differ from XML escaping?
+15. Why do GraphQL variables prevent GraphQL injection without preventing SQL injection in resolvers?
+16. Why must an HTML sanitizer not be treated as a SQL sanitizer?
+17. Is HTML output encoding still needed when data is read from a prepared `SELECT`?
+18. What must be done when users are allowed to enter rich HTML?
+19. Why can a URL-decoding pass after validation alter data meaning?
+20. What is second-order injection? Is DB content always trustworthy?
+21. Why does a prepared query not replace tenant/owner authorization?
+22. Does a read-only account prevent all data exposure via `SELECT`?
+23. Does parameterization bound query CPU/time?
+24. Why are WAF blacklists only defense in depth?
+25. Is a test checking only for a 400 response on quotes sufficient to prove prepared SQL?
+26. How can you test that the SQL query template stays invariant when input changes?
+27. Why should you test personal name data containing apostrophes?
+28. In a DB → XML → HTML pipeline, what boundary protection does each step need?
+29. If user input is used in SQL and later in a shell, can one sanitizer be reused?
+30. What core security goal must be proven at every parser boundary?
 
-## 34. Tổng kết
+## 34. Summary
 
-**Sanitization không thay parameterization** bởi chúng giải quyết **hai vấn đề khác nhau**. Sanitization/normalization có thể thay đổi hoặc giới hạn nội dung theo một hợp đồng dữ liệu; parameterization giữ **giá trị tách khỏi cú pháp query/lệnh** thông qua API của parser/driver. Khi có bind API phù hợp, cách phòng injection chủ đạo là **giữ query structure do code kiểm soát và bind untrusted values**, không phải lọc ký tự để hy vọng chuỗi ghép thành lệnh vẫn an toàn.
+**Sanitization does not replace parameterization** because they solve **two different problems**. Sanitization/normalization can alter or restrict content according to a data contract; parameterization keeps **values separate from query/command syntax** through the parser/driver's API. Whenever a suitable bind API exists, the primary injection defense is **keeping query structure code-controlled and binding untrusted values**, not filtering characters and hoping concatenated command strings remain safe.
 
-Những ngoại lệ cấu trúc — tên cột, sort direction, table selection, query operators — cần **business allowlist và trusted identifier/query builders**, không phải một “generic SQL sanitizer”. Khi xử lý `LIKE`, cần phân biệt **SQL syntax safety** với **pattern semantics**: wildcard policy có thể cần thêm escaping nhưng bound parameter vẫn phải được giữ.
+Structural exceptions—column names, sort directions, table selection, query operators—require **business allowlists and trusted identifier/query builders**, not a "generic SQL sanitizer." When handling `LIKE`, distinguish **SQL syntax safety** from **pattern semantics**: wildcard policies may require extra escaping while bound parameters must still be preserved.
 
-Nguyên tắc tương tự áp dụng ở các hệ khác: NoSQL dùng typed filters với operators cố định, OS commands dùng trusted executables và argv arrays, XPath/XQuery dùng variable binding, GraphQL dùng variables, template engines dùng data binding, còn HTML/XML/URL đầu ra dùng encoder/writer **đúng context**. Mỗi lần data được đưa vào một parser mới, phải xác định lại ranh giới. Data đã lưu trong DB hoặc queue vẫn có thể tạo **second-order injection** nếu bị ghép thành cú pháp ở consumer sau.
+The same principle applies across other systems: NoSQL uses typed filters with fixed operators, OS commands use trusted executables and argv arrays, XPath/XQuery uses variable binding, GraphQL uses variables, template engines use data binding, and HTML/XML/URL outputs use **context-appropriate** encoders/writers. Every time data enters a new parser, the boundary must be re-established. Data stored in a DB or queue can still cause **second-order injection** if concatenated into syntax by a later consumer.
 
-Cuối cùng, **binding không thay authorization, least privilege hay resource limits**. Một query prepared vẫn có thể đọc tài liệu tenant khác, trả quá nhiều rows hoặc làm hệ thống chậm nếu business permissions và query budgets không đúng. Kiểm thử cần chứng minh cả **cấu trúc lệnh không đổi theo input** và **người gọi không vượt quyền**.
+Finally, **binding does not replace authorization, least privilege, or resource limits**. A prepared query can still read another tenant's documents, return too many rows, or slow down the system if business permissions and query budgets are wrong. Testing must prove both that **command structure stays invariant across inputs** and that **callers cannot exceed their privileges**.
 
-**Câu hỏi review cốt lõi:** “Chúng ta chỉ *biến đổi chuỗi để nó trông sạch hơn*, hay đã dùng đúng API để đảm bảo dữ liệu **không thể trở thành cú pháp của parser đang gọi** — và sau đó đã kiểm tra quyền, giới hạn tài nguyên và output context chưa?”
-
-
+**Core review question:** "Did we merely *transform the string so it looks cleaner*, or did we use the proper API ensuring data **cannot become syntax for the invoked parser** — and then verify permissions, resource limits, and output context?"

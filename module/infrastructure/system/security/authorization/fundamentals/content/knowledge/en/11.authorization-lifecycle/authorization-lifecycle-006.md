@@ -1,73 +1,73 @@
-# Review permission: rà soát và tái xác nhận quyền truy cập
+# Review Permission: Reviewing and Recertifying Access Permissions
 
-Một nhân viên chuyển từ nhóm tài chính sang nhóm sản phẩm. Tài khoản của họ vẫn hoạt động và họ có thể đăng nhập bình thường, nhưng các quyền xem báo cáo lương, xuất dữ liệu hóa đơn hoặc quản trị một workspace cũ có thể không còn cần thiết. Nếu không có quy trình kiểm tra lại, quyền được tích lũy theo thời gian và tạo ra rủi ro **quyền vượt nhu cầu thực tế** (*privilege creep*).
+An employee transfers from the finance team to the product team. Their account remains active and they can log in normally, yet permissions to view payroll reports, export billing data, or administer an old workspace may no longer be needed. Without a re-verification process, permissions accumulate over time and create **privilege creep** risks.
 
-**Review permission** là hoạt động rà soát các quyền truy cập đã được cấp để xác định quyền nào vẫn cần thiết, quyền nào cần điều chỉnh và quyền nào phải thu hồi. Đây là một phần của **authorization lifecycle**: yêu cầu quyền → phê duyệt → cấp quyền → sử dụng → **rà soát/tái xác nhận** → thay đổi hoặc thu hồi. Review không chỉ là gửi email hỏi quản lý “có đồng ý không”; nó phải dựa trên danh sách quyền thực tế, ngữ cảnh nghiệp vụ, người chịu trách nhiệm, quyết định có căn cứ và bằng chứng thực thi sau review.
+**Review permission** is the activity of inspecting granted access permissions to determine which ones are still needed, which need adjustment, and which must be revoked. This is part of the **authorization lifecycle**: permission request → approval → provisioning → usage → **review/recertification** → modification or revocation. Review is not merely emailing a manager "do you approve?"; it must rely on real permission inventories, business context, accountable owners, justified decisions, and post-review enforcement evidence.
 
-Bài thuộc chương **Authorization lifecycle** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Người học sẽ dùng mô hình **subject – action – resource – context**, RBAC, ABAC, quyền cấp đối tượng và tenant, thực thi tại server, quản lý policy, kiểm toán và kiểm thử lỗ hổng truy cập để xây dựng quy trình review an toàn.
+This lesson belongs to the **Authorization lifecycle** chapter of module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Learners will apply the **subject – action – resource – context** model, RBAC, ABAC, object-level and tenant permissions, server-side enforcement, policy management, auditing, and access vulnerability testing to build a secure review workflow.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **permission review**, kiểm tra authorization cho một request và việc phê duyệt một yêu cầu cấp quyền mới.
-- Lập danh mục quyền **được gán** và quyền **thực sự có hiệu lực**, gồm role, group, object grant, tenant membership, service principal và quyền kế thừa.
-- Xác định ai được phép rà soát quyền của ai, trong phạm vi tài nguyên/tenant nào, đồng thời áp dụng **separation of duties (SoD)**.
-- Xây dựng vòng đời campaign và review item từ tạo phạm vi, chụp dữ liệu, quyết định đến thực thi/kiểm chứng thu hồi.
-- Thiết kế API và dữ liệu kiểm toán cho các kết quả **KEEP**, **REVOKE**, **ADJUST** và **ESCALATE** mà không nhầm quyết định review với enforcement.
-- Xử lý quyền thay đổi trong lúc review, sai lệch giữa các hệ thống, phiên còn hiệu lực và ngoại lệ khẩn cấp.
-- Kiểm thử chéo tenant, IDOR/BOLA, privilege escalation, review tự phê duyệt, race condition và tác vụ thu hồi thất bại.
+- Distinguish **permission review** from per-request authorization evaluation and approving a new access request.
+- Inventory **assigned** and **effective** permissions, covering roles, groups, object grants, tenant memberships, service principals, and inherited permissions.
+- Determine who is allowed to review whose permissions, within which resource/tenant scope, while enforcing **separation of duties (SoD)**.
+- Build the campaign and review item lifecycle from scoping and snapshotting to decisions and revocation execution/verification.
+- Design APIs and audit records for **KEEP**, **REVOKE**, **ADJUST**, and **ESCALATE** outcomes without confusing review decisions with enforcement.
+- Handle permissions changing mid-review, cross-system drift, active sessions, and emergency exceptions.
+- Test for cross-tenant access, IDOR/BOLA, privilege escalation, self-approved reviews, race conditions, and failed remediation tasks.
 
-## 2. Review permission là gì và không phải là gì?
+## 2. What Permission Review Is — and Is Not
 
-Trong thực hành quản trị quyền, những hoạt động sau có liên quan nhưng không tương đương:
+In access governance practice, these activities are related but not equivalent:
 
-| Hoạt động | Câu hỏi chính | Thời điểm |
+| Activity | Primary Question | Timing |
 | --- | --- | --- |
-| **Authentication** | Chủ thể là ai; phiên/token có đáng tin không? | Khi đăng nhập và xử lý request |
-| **Authorization evaluation** | Subject có được làm action trên resource trong context hiện tại không? | Khi một request cần bảo vệ được thực thi |
-| **Permission request** | Có nên **cấp thêm** quyền mới cho subject không? | Trước khi cấp |
-| **Permission review / access recertification** | Quyền **đang tồn tại** có còn cần, đúng và an toàn không? | Theo chu kỳ, theo sự kiện hoặc khi rủi ro thay đổi |
-| **Revocation / remediation** | Quyền đã quyết định thu hồi có thực sự bị gỡ bỏ không? | Sau quyết định review hoặc sự kiện thu hồi |
-| **Audit** | Ai đã cấp, rà soát, thay đổi, sử dụng quyền và kết quả ra sao? | Xuyên suốt vòng đời |
+| **Authentication** | Who is the subject; is the session/token trustworthy? | At login and request handling |
+| **Authorization evaluation** | Can the subject perform the action on the resource in the current context? | When a protected request executes |
+| **Permission request** | Should a **new** permission be granted to the subject? | Before granting |
+| **Permission review / access recertification** | Is an **existing** permission still needed, accurate, and safe? | Periodically, event-driven, or on risk change |
+| **Revocation / remediation** | Was a permission marked for revocation actually removed? | After review decision or revocation event |
+| **Audit** | Who granted, reviewed, modified, used permissions, and what happened? | Throughout the lifecycle |
 
-Ví dụ một người có role `admin` ở tenant A và `viewer` ở tenant B:
+For example, someone holds the `admin` role in tenant A and `viewer` in tenant B:
 
-- **Evaluation:** Họ có được gọi `member:invite` tại tenant B hay không? Hệ thống trả `DENY` nếu role ở B không cho phép.
-- **Review:** Vì sao họ còn role `admin` ở tenant A? Ai chịu trách nhiệm xác nhận? Có cần giảm xuống `editor` hoặc thu hồi hoàn toàn?
-- **Remediation:** Sau khi reviewer chọn `REVOKE`, hệ thống có thực sự loại role admin khỏi nguồn cấp quyền và vô hiệu hóa các đường truy cập liên quan hay chưa?
+- **Evaluation:** May they call `member:invite` in tenant B? The system returns `DENY` because the role in B does not allow it.
+- **Review:** Why do they still hold `admin` in tenant A? Who is accountable for confirming it? Should it be downgraded to `editor` or revoked entirely?
+- **Remediation:** After the reviewer selects `REVOKE`, did the system actually remove the admin role from the source of truth and invalidate related access paths?
 
-**Quyết định review không phải là quyết định cấp quyền cho từng request.** Một reviewer bấm “giữ quyền” không khiến API bỏ qua PEP/PDP; tương tự, một reviewer bấm “thu hồi” chưa chứng minh quyền đã bị gỡ khỏi database, IAM, cache và phiên hoạt động.
+**A review decision is not a per-request authorization decision.** A reviewer clicking "keep" does not make APIs bypass PEP/PDP; likewise, a reviewer clicking "revoke" does not yet prove the permission was removed from databases, IAM, caches, and active sessions.
 
-### “Review permission” cũng có thể là một action cần phân quyền
+### "Review Permission" Is Itself an Action Requiring Authorization
 
-Bản thân chức năng rà soát quyền có thể dùng action như `permission:review` hoặc `access_review:decide`. Người có quyền **xem danh sách review** chưa chắc được **chấp thuận**, **thực thi thu hồi** hoặc **sửa policy**. Cần phân biệt:
+The permission review feature itself may use actions such as `permission:review` or `access_review:decide`. Someone allowed to **view review lists** is not automatically allowed to **approve**, **execute revocations**, or **modify policies**. Distinguish:
 
-- `access_review:read`: xem review item thuộc phạm vi được phân công.
-- `access_review:decide`: xác nhận giữ/thu hồi/điều chỉnh theo policy của campaign.
-- `access_review:reassign`: chuyển item đến reviewer hợp lệ khác.
-- `permission:revoke` hoặc `access_review:remediate`: thực sự thay đổi grant ở hệ thống nguồn.
-- `policy:publish`: thay đổi policy có hiệu lực cho nhiều chủ thể, thường là quyền quản trị cao hơn.
+- `access_review:read`: view review items within assigned scope.
+- `access_review:decide`: confirm keep/revoke/adjust per campaign policy.
+- `access_review:reassign`: transfer items to another valid reviewer.
+- `permission:revoke` or `access_review:remediate`: actually modify grants in the source system.
+- `policy:publish`: alter policies affecting many subjects, usually a higher administrative privilege.
 
-Những tên action là **ví dụ**, không phải một bộ chuẩn bắt buộc. Nguyên tắc là quyền **review** không tự động cho phép chỉnh sửa toàn bộ quyền hoặc đổi policy của tenant.
+These action names are **examples**, not a mandatory standard set. The principle is that **review** permission does not automatically allow modifying arbitrary permissions or changing tenant policies.
 
-## 3. Xác định chính xác quyền nào cần rà soát
+## 3. Identifying Exactly Which Permissions Need Review
 
-Nếu chỉ xem một cột `role`, reviewer có thể bỏ sót nhiều đường truy cập có hiệu lực. Mô hình đầy đủ nên xét:
+Looking only at a single `role` column misses many effective access paths. A complete model should examine:
 
-| Đối tượng rà soát | Ví dụ | Điều cần xác minh |
+| Review Target | Example | What Must Be Verified |
 | --- | --- | --- |
-| **Identity và principal** | `(issuer, sub)`, `user-17`, service account | Danh tính còn hợp lệ, không bị nhầm issuer, còn nhu cầu |
-| **Tenant membership** | Member ở tenant A/B | Còn thuộc tenant không; trạng thái active/suspended |
-| **Role assignment (RBAC)** | `billing_admin` trong tenant A | Role còn cần không; bao gồm những action nào |
-| **Group membership** | `finance-operators` | Quyền gián tiếp qua group có còn hợp lệ không |
-| **Direct object grant/ACL** | `document-42:read` | Đúng object, đúng chủ sở hữu, có hết hạn không |
-| **Policy/ABAC attributes** | `department=finance`, `clearance=restricted` | Thuộc tính có đúng thực tế, còn đủ điều kiện không |
-| **Service principal/workload** | `export-worker` được cấp quyền tenant A | Workload còn tồn tại, scope/credential có tối thiểu không |
-| **Delegation/temporary access** | Truy cập thay mặt user, break-glass | Ai ủy quyền; lý do, thời hạn, điều kiện thu hồi |
-| **Artifact/access token** | Signed URL, API key, session | Quyền cũ có tiếp tục được dùng qua credential hoặc artifact đã phát hành không |
+| **Identity and principal** | `(issuer, sub)`, `user-17`, service account | Identity still valid, no issuer confusion, ongoing need |
+| **Tenant membership** | Member in tenant A/B | Still belongs to tenant; active/suspended status |
+| **Role assignment (RBAC)** | `billing_admin` in tenant A | Role still needed; which actions it includes |
+| **Group membership** | `finance-operators` | Indirect access via group still valid |
+| **Direct object grant/ACL** | `document-42:read` | Exact object, right owner, expiration set |
+| **Policy/ABAC attributes** | `department=finance`, `clearance=restricted` | Attributes match reality, still eligible |
+| **Service principal/workload** | `export-worker` granted access to tenant A | Workload still exists, scope/credentials minimal |
+| **Delegation/temporary access** | Acting on behalf of user, break-glass | Who delegated; reason, duration, revocation conditions |
+| **Artifacts/access tokens** | Signed URLs, API keys, sessions | Can old permissions continue via issued credentials or artifacts |
 
-Một grant có thể được ghi như:
+A grant can be represented as:
 
 ```text
 grant = {
@@ -81,147 +81,147 @@ grant = {
 }
 ```
 
-Thông tin quan trọng là **nguồn cấp quyền**. Nếu user có `document:export` qua role `analyst`, việc xóa một dòng grant trực tiếp vốn không tồn tại sẽ không thu hồi được quyền. Nếu user đồng thời có quyền qua group và ACL, gỡ role mà bỏ sót group có thể khiến quyền **vẫn có hiệu lực**.
+A crucial piece of data is the **permission source**. If a user receives `document:export` via role `analyst`, deleting a non-existent direct grant row will not revoke the permission. If a user holds permission via both a group and an ACL, removing the role while forgetting the group leaves the permission **still effective**.
 
-### Assigned permissions khác effective permissions
+### Assigned Permissions Differ from Effective Permissions
 
-- **Assigned permission:** quyền được gán trực tiếp hoặc gián tiếp qua membership/role/group/policy.
-- **Effective permission:** hành động thực sự có thể được PDP/PEP cho phép sau khi áp dụng mọi điều kiện tenant, đối tượng, ABAC, deny rule và ngữ cảnh.
+- **Assigned permission:** permission granted directly or indirectly via membership/role/group/policy.
+- **Effective permission:** action that can actually be allowed by PDP/PEP after applying all tenant, object, ABAC, deny-rule, and context conditions.
 
-Ví dụ role `editor` có `document:update` nhưng tài liệu đã `PUBLISHED`: role vẫn được gán, còn policy có thể từ chối cập nhật trên tài liệu ấy. Khi rà soát, cần thể hiện **nguồn grant** và những **điều kiện hạn chế** liên quan; không giả định một role cho phép tuyệt đối trên mọi object.
+For example, role `editor` includes `document:update`, yet the document is `PUBLISHED`: the role remains assigned, while policy denies updates on that document. During review, display both the **grant source** and relevant **restricting conditions**; never assume a role grants absolute access across all objects.
 
-Một kết quả `DENY` cho một lần evaluation không chứng minh grant là thừa; có thể do trạng thái resource hoặc context khác. Ngược lại, một dòng role tưởng như vô hại có thể tạo nhiều quyền hiệu lực trong các ngữ cảnh khác.
+A `DENY` in one evaluation does not prove a grant is redundant; it might stem from resource state or another context. Conversely, a seemingly harmless role row can generate broad effective access in other contexts.
 
-## 4. Khi nào cần review?
+## 4. When Should Reviews Occur?
 
-Các tổ chức thường kết hợp **review định kỳ** và **review theo sự kiện**:
+Organizations typically combine **periodic reviews** with **event-driven reviews**:
 
-| Kiểu kích hoạt | Ví dụ | Lý do |
+| Trigger Type | Example | Reason |
 | --- | --- | --- |
-| Theo chu kỳ/rủi ro | Rà soát quyền admin, tài chính, export, dữ liệu nhạy cảm theo cadence đã duyệt | Phát hiện privilege creep |
-| Chuyển vị trí | Nhân viên đổi nhóm hoặc dự án | Quyền cũ có thể không còn cần |
-| Offboarding | Nhân viên rời tổ chức | Thu hồi quyền và credential phù hợp |
-| Thay đổi tenant | Chuyển workspace, chấm dứt hợp đồng khách hàng | Ngăn truy cập chéo tenant |
-| Thay đổi owner | Tài liệu hoặc project chuyển đơn vị quản lý | Xác nhận ACL và ownership |
-| Thay đổi phân loại dữ liệu | Project được nâng lên `CONFIDENTIAL` | Quyền trước đây có thể quá rộng |
-| Thay đổi role/policy | Role `analyst` được thêm `data:export` | Quyền hiệu lực của tất cả member có thể thay đổi |
-| Phát hiện bất thường | Tài khoản không dùng lâu, credential lộ, xuất dữ liệu bất thường | Review theo mức độ rủi ro và xử lý khẩn cấp |
-| Quyền tạm thời sắp hết hạn | `expiresAt` sắp đến hạn | Thu hồi hoặc xin cấp lại có căn cứ |
+| Periodic/risk-based | Review admin, finance, export, and sensitive data permissions on an approved cadence | Detect privilege creep |
+| Role/team transfer | Employee changes team or project | Old permissions may no longer be needed |
+| Offboarding | Employee leaves organization | Revoke permissions and credentials appropriately |
+| Tenant change | Workspace transfer, customer contract termination | Prevent cross-tenant access |
+| Owner change | Document or project transfers to another owning unit | Confirm ACLs and ownership |
+| Classification change | Project elevated to `CONFIDENTIAL` | Previously granted permissions may now be too broad |
+| Role/policy change | Role `analyst` gains `data:export` | Effective permissions of all members may change |
+| Anomaly detection | Dormant accounts, leaked credentials, abnormal exports | Risk-based review and emergency action |
+| Expiring temporary access | `expiresAt` approaching | Revoke or re-request with justification |
 
-Không có một chu kỳ cố định phù hợp cho mọi hệ thống. Cadence phải dựa trên độ nhạy cảm dữ liệu, mức độ đặc quyền, yêu cầu tổ chức, thời hạn grant và khả năng phát hiện thay đổi. **Review theo chu kỳ không thay thế thu hồi ngay khi có sự kiện an ninh hoặc offboarding.**
+No single fixed schedule fits every system. Cadence should depend on data sensitivity, privilege level, organizational requirements, grant lifetimes, and change-detection capability. **Periodic reviews do not replace immediate revocation on security incidents or offboarding.**
 
-## 5. Các vai trò trong một chiến dịch rà soát
+## 5. Roles in a Review Campaign
 
-| Vai trò | Trách nhiệm | Ranh giới cần bảo vệ |
+| Role | Responsibility | Boundary to Protect |
 | --- | --- | --- |
-| **Campaign owner** | Xác định phạm vi, deadline, phương pháp và bằng chứng | Không tự động có quyền sửa mọi grant |
-| **Reviewer** | Xác nhận quyền còn cần, đưa ra quyết định và lý do | Chỉ review item được giao; tránh tự phê duyệt |
-| **Resource/data owner** | Hiểu nghiệp vụ và mức độ nhạy cảm của tài nguyên | Có thể review quyền trên tài nguyên mình quản lý, không vượt tenant |
-| **Manager** | Xác minh người được cấp quyền còn đảm nhiệm vai trò công việc phù hợp | Có thể không hiểu chi tiết policy trên một resource |
-| **Security/compliance** | Xác định nguy cơ, SoD, theo dõi ngoại lệ và bằng chứng | Không nên là đường bỏ qua review mặc định |
-| **Remediation executor** | Thay đổi role, grant, group hoặc credential ở hệ thống nguồn | Phải có action và quyền thực thi riêng |
-| **PAP / policy owner** | Quản trị và phát hành chính sách dùng cho evaluation | Policy-wide changes cần review/approval độc lập |
-| **PDP/PEP** | Đánh giá và thực thi quyền tại thời điểm request | Không cấp quyền chỉ vì item mang nhãn “KEEP” |
+| **Campaign owner** | Defines scope, deadline, methodology, and evidence | Does not automatically hold permission to modify all grants |
+| **Reviewer** | Confirms ongoing need, records decision and justification | Only reviews assigned items; prevent self-approval |
+| **Resource/data owner** | Understands business context and resource sensitivity | Can review access on managed resources, never cross-tenant |
+| **Manager** | Verifies grantee still performs matching job duties | May lack policy details on a specific resource |
+| **Security/compliance** | Defines risks, SoD, tracks exceptions and evidence | Must not become a default review bypass path |
+| **Remediation executor** | Modifies roles, grants, groups, or credentials in source systems | Must hold dedicated action and execution permissions |
+| **PAP / policy owner** | Governs and publishes policies used for evaluation | Policy-wide changes require independent review/approval |
+| **PDP/PEP** | Evaluates and enforces permissions at request time | Must not grant access merely because an item says "KEEP" |
 
-### Separation of duties (SoD)
+### Separation of Duties (SoD)
 
-Các quy tắc mẫu:
+Example rules:
 
-1. Người được rà soát **không tự phê duyệt** quyền đặc quyền của chính họ.
-2. Người có khả năng sửa grant trực tiếp không được tự tạo bằng chứng “đã review” không có kiểm chứng.
-3. Reviewer chỉ được quyết định item thuộc đúng tenant và đúng phạm vi được ủy quyền.
-4. Nếu manager của target không đủ hiểu biết về quyền nhạy cảm, cần thêm resource owner hoặc security reviewer.
-5. Quyền quản trị chiến dịch không mặc nhiên được thay thế quyết định của reviewer.
+1. The subject under review **must not self-approve** their own privileged permissions.
+2. Someone able to edit grants directly must not fabricate unverified "reviewed" evidence for themselves.
+3. Reviewers may only decide items within the right tenant and delegated scope.
+4. If the target's manager lacks sufficient knowledge of sensitive permissions, require a resource owner or security reviewer.
+5. Campaign admin permissions do not implicitly override reviewer decisions.
 
-SoD phụ thuộc rủi ro: quyền đọc dữ liệu ít nhạy cảm có thể có quy trình khác quyền thay role admin hay quyền duyệt thanh toán. Nếu cần reviewer thay thế hoặc xử lý ngoại lệ, phải ghi **lý do, người cấp ủy quyền và thời hạn**.
+SoD depends on risk: low-sensitivity read permissions may follow a different workflow than admin role changes or payment approval rights. If a substitute reviewer or exception handling is needed, record **justification, authorizing approver, and expiration**.
 
-## 6. Luồng review end-to-end
+## 6. End-to-End Review Flow
 
 ```mermaid
 flowchart TD
-    A["Kích hoạt campaign theo lịch/sự kiện"] --> B["Xác định tenant, scope, loại quyền, mức rủi ro"]
-    B --> C["Thu thập grant + membership + role + ACL + policy version"]
-    C --> D["Chuẩn hóa inventory và chụp snapshot"]
-    D --> E["Chỉ định reviewer hợp lệ theo tenant/resource"]
-    E --> F{"Reviewer có quyền xem và quyết định item?"}
-    F -- "Không" --> X["Chặn thao tác; audit"]
-    F -- "Có" --> G["Xem bằng chứng, tính cần thiết và rủi ro"]
+    A["Trigger campaign by schedule/event"] --> B["Define tenant, scope, permission types, risk level"]
+    B --> C["Collect grants + memberships + roles + ACLs + policy version"]
+    C --> D["Normalize inventory and capture snapshot"]
+    D --> E["Assign valid reviewer per tenant/resource"]
+    E --> F{"Reviewer authorized to view and decide item?"}
+    F -- "No" --> X["Block operation; audit"]
+    F -- "Yes" --> G["Inspect evidence, need, and risk"]
     G --> H{"Decision"}
-    H -- "KEEP" --> K["Ghi bằng chứng, thời hạn review tiếp"]
-    H -- "REVOKE / ADJUST" --> I["Tạo remediation task có kiểm soát"]
-    H -- "ESCALATE" --> J["Chuyển reviewer/phê duyệt có thẩm quyền"]
+    H -- "KEEP" --> K["Record evidence, next review date"]
+    H -- "REVOKE / ADJUST" --> I["Create controlled remediation task"]
+    H -- "ESCALATE" --> J["Route to authorized reviewer/approver"]
     J --> F
-    I --> L["Executor xác minh trạng thái hiện hành, áp dụng thay đổi"]
-    L --> M{"Quyền đã thay đổi và không còn hiệu lực ngoài dự kiến?"}
-    M -- "Không" --> N["FAILED/PENDING; retry, điều tra, không đóng item"]
-    M -- "Có" --> O["Đối chiếu effective permissions; lưu evidence"]
-    O --> P["Đóng item và campaign khi đủ điều kiện"]
+    I --> L["Executor verifies current state, applies change"]
+    L --> M{"Permission changed with no unintended residual effect?"}
+    M -- "No" --> N["FAILED/PENDING; retry, investigate, do not close item"]
+    M -- "Yes" --> O["Reconcile effective permissions; store evidence"]
+    O --> P["Close item and campaign when criteria met"]
     K --> P
 ```
 
-### Bước 1 — Chọn phạm vi review
+### Step 1 — Selecting Review Scope
 
-Phạm vi có thể là toàn tenant, một project, nhóm quyền nhạy cảm, tài khoản dormant hoặc service principal có quyền export. Tránh campaign quá rộng mà reviewer không đủ ngữ cảnh đánh giá. Mỗi item nên xác định rõ:
+Scope can be an entire tenant, a project, sensitive privilege sets, dormant accounts, or service principals with export access. Avoid overly broad campaigns where reviewers lack context to evaluate. Every item should clearly identify:
 
-- **Ai** đang có quyền: danh tính có issuer, tenant principal hoặc workload identity.
-- **Quyền gì:** role, action, nhóm action hoặc grant cụ thể.
-- **Trên đâu:** tenant, project, object hoặc loại tài nguyên.
-- **Từ đâu có:** cấp trực tiếp, group, role, policy, delegation hay hệ thống ngoài.
-- **Hiệu lực và rủi ro:** thời hạn, trạng thái, classification và dữ liệu sử dụng theo giới hạn riêng tư.
+- **Who** holds access: identity with issuer, tenant principal, or workload identity.
+- **What permission:** role, action, action group, or specific grant.
+- **On what:** tenant, project, object, or resource type.
+- **From where:** direct grant, group, role, policy, delegation, or external system.
+- **Validity and risk:** expiration, status, classification, and privacy-bounded usage data.
 
-### Bước 2 — Chụp snapshot có thể truy vết
+### Step 2 — Capturing a Traceable Snapshot
 
-Snapshot giúp reviewer thấy quyền và bằng chứng **tại thời điểm campaign tạo item**. Nên lưu thời điểm thu thập, phiên bản role/policy, ID nguồn và trạng thái grant. Snapshot không phải dữ liệu bất biến về quyền **hiện tại**: giữa lúc review và lúc remediation, grant có thể đã thay đổi hoặc bị thu hồi.
+A snapshot shows reviewers permissions and evidence **as of campaign creation time**. Store collection timestamp, role/policy version, source ID, and grant status. A snapshot is not an immutable truth about **current** permissions: between review and remediation, a grant may have already changed or been revoked.
 
-### Bước 3 — Chỉ định reviewer
+### Step 3 — Assigning Reviewers
 
-Người review phải có **quyền trên item**, không chỉ vai trò chung `manager`. Với đối tượng private hoặc tenant khác, họ có thể chỉ được xem **phần thông tin tối thiểu** để đánh giá, không tự có quyền đọc toàn bộ nội dung resource.
+Reviewers must have **permission on the item**, not just a generic `manager` role. For private objects or other scopes, they may only see **minimal metadata** needed to evaluate, without gaining full read access to resource contents.
 
-### Bước 4 — Đưa ra quyết định có căn cứ
+### Step 4 — Making Justified Decisions
 
-| Kết quả review | Ý nghĩa | Hành động tiếp theo |
+| Review Outcome | Meaning | Next Action |
 | --- | --- | --- |
-| **KEEP** | Quyền còn cần và vẫn phù hợp phạm vi | Ghi người quyết định, lý do, bằng chứng, ngày review tiếp |
-| **REVOKE** | Quyền không còn cần hoặc rủi ro không chấp nhận | Tạo tác vụ thu hồi đúng **nguồn cấp**, xác minh hiệu lực |
-| **ADJUST** | Cần thu hẹp role/scope hoặc thời hạn | Đề xuất grant thay thế tối thiểu, thay đổi theo policy và xác minh |
-| **ESCALATE** | Reviewer không đủ thẩm quyền hoặc thiếu thông tin | Chuyển cho reviewer có quyền phù hợp, lưu lịch sử |
-| **EXCEPTION** (nếu hệ thống hỗ trợ) | Tạm giữ quyền theo ngoại lệ được phê duyệt | Yêu cầu người phê duyệt riêng, thời hạn, bù trừ kiểm soát, audit |
+| **KEEP** | Permission is still needed and fits scope | Record decider, reason, evidence, next review date |
+| **REVOKE** | Permission is no longer needed or risk is unacceptable | Create revocation task on exact **grant source**, verify effect |
+| **ADJUST** | Need to narrow role/scope or duration | Propose least-privilege replacement grant, apply per policy, verify |
+| **ESCALATE** | Reviewer lacks authority or information | Route to appropriate reviewer, preserve history |
+| **EXCEPTION** (if supported) | Temporarily retain under approved exception | Requires dedicated approver, expiration, compensating controls, audit |
 
-Không nên coi **không phản hồi** là `KEEP` mặc định. Khi hết hạn review, chính sách tổ chức phải định nghĩa rõ là escalation, tạm đình chỉ, thu hồi có kiểm soát hay xử lý khác. Với quyền nguy hiểm, sự im lặng không phải bằng chứng quyền còn cần; tuy nhiên tự động thu hồi quyền vận hành trọng yếu cũng cần đánh giá rủi ro và phương án khôi phục.
+Never treat **no response** as `KEEP` by default. When a review deadline expires, organizational policy must clearly define escalation, temporary suspension, controlled revocation, or another action. For high-risk permissions, silence is not proof of continued need; however, auto-revoking critical operational permissions also requires risk assessment and recovery plans.
 
-### Bước 5 — Remediate và verify
+### Step 5 — Remediate and Verify
 
-Một quyết định `REVOKE` mới là **ý định thay đổi**. Remediation phải xóa hoặc thu hẹp grant ở hệ thống nguồn; sau đó xác minh không còn đường cấp quyền tương đương. Chỉ đánh dấu `COMPLETED` khi thao tác đã được xác nhận theo hợp đồng, không chỉ khi đã gửi message vào queue.
+A `REVOKE` decision is only an **intent to change**. Remediation must remove or narrow the grant at the source system, then verify no equivalent access path remains. Mark `COMPLETED` only when the operation is confirmed per contract, never merely upon enqueueing a message.
 
-## 7. Review permission dưới góc nhìn PEP – PDP – PAP – PIP
+## 7. Permission Review Through the PEP – PDP – PAP – PIP Lens
 
-- **PIP** cung cấp inventory và thuộc tính thực tế: role assignment, group, object ACL, trạng thái member, nguồn grant, tài liệu liên quan. Thuộc tính cần đủ mới và có tenant scope.
-- **PDP** quyết định reviewer có được xem/quyết định item và executor có được đổi grant hay không. Nó vẫn đánh giá quyền ứng dụng khi user gọi API sau review.
-- **PEP** ở review API chặn truy cập item trái phép và chỉ chuyển các quyết định hợp lệ tới workflow. PEP ở admin/permission service chặn thao tác sửa grant không được phép.
-- **PAP** quản trị policy nói chung, gồm quy tắc review hoặc chính sách phân quyền; một thay đổi policy ảnh hưởng rộng hơn việc thu hồi một grant cá nhân.
+- **PIP** provides the inventory and actual attributes: role assignments, groups, object ACLs, member statuses, grant sources, and related documents. Attributes must be fresh and tenant-scoped.
+- **PDP** decides whether a reviewer can view/decide an item and whether an executor can modify a grant. It still evaluates application permissions when users call APIs post-review.
+- **PEP** in the review API blocks unauthorized item access and forwards only valid decisions to the workflow. PEPs in admin/permission services block unauthorized grant edits.
+- **PAP** governs general policies, including review rules or authorization policies; changing a policy has broader impact than revoking an individual grant.
 
-Review tạo thêm các **resource** mới như `campaign`, `reviewItem` và `remediationTask`. Chúng cũng cần authorization:
+Reviews introduce new **resources** such as `campaign`, `reviewItem`, and `remediationTask`. They also require authorization:
 
 ```text
-subject = reviewer-28 (tenant-A, assignedReviewerOf=item-73)
-action  = access_review:decide
+subject  = reviewer-28 (tenant-A, assignedReviewerOf=item-73)
+action   = access_review:decide
 resource = item-73 (tenant-A, targetPrincipal=tp-A-17)
-context = {campaignStatus: OPEN, deadline, reviewMethod}
+context  = {campaignStatus: OPEN, deadline, reviewMethod}
 
-ALLOW chỉ khi:
-  reviewer được xác thực, membership active trong tenant-A;
-  reviewer được phân công item-73 hoặc có quyền delegation hợp lệ;
-  item và campaign cùng tenant, đang ở trạng thái cho phép review;
-  reviewer không phải target khi policy cấm self-review;
-  không có xung đột SoD/ngoại lệ chưa được phê duyệt.
-Ngược lại DENY.
+ALLOW only when:
+  reviewer is authenticated with active membership in tenant-A;
+  reviewer is assigned to item-73 or has valid delegation;
+  item and campaign share the same tenant, in reviewable state;
+  reviewer is not target when policy forbids self-review;
+  no SoD conflict or unapproved exception exists.
+Otherwise DENY.
 ```
 
-Việc người review có quyền `access_review:decide` **không tự cấp `permission:revoke`**. Thao tác thu hồi phải được thực thi bởi một principal/service khác có quyền rõ ràng, theo workflow đã duyệt.
+Holding `access_review:decide` **does not automatically grant `permission:revoke`**. Revocation must be executed by a separate principal/service with explicit permissions per an approved workflow.
 
-## 8. Mô hình dữ liệu cho campaign và review item
+## 8. Data Model for Campaigns and Review Items
 
-Một thiết kế tham khảo:
+A reference design:
 
 ```text
 access_review_campaigns
@@ -246,11 +246,11 @@ access_review_events
   event_type, timestamp, correlation_id
 ```
 
-Các bảng trên thể hiện **nghiệp vụ**, không phải một schema bắt buộc. Hệ thống thật có thể tách grant, role assignment, ACL, service credential và approval vào kho riêng; trong một campaign đa hệ thống, review item phải tham chiếu đúng **nguồn cấp** thay vì chỉ lưu chuỗi `permission`.
+These tables represent **business concepts**, not a mandatory schema. Real systems may separate grants, role assignments, ACLs, service credentials, and approvals into distinct stores; in multi-system campaigns, review items must reference the exact **grant source** rather than just storing a `permission` string.
 
-### Ràng buộc theo tenant ở database
+### Tenant Constraints at the Database Layer
 
-Ví dụ PostgreSQL rút gọn:
+Simplified PostgreSQL example:
 
 ```sql
 CREATE TABLE access_review_campaigns (
@@ -296,11 +296,11 @@ CREATE TABLE access_review_decisions (
 );
 ```
 
-**Composite foreign key** buộc item và campaign cùng tenant, decision và item cũng cùng tenant. Với production, cần thêm khóa tới principal và reviewer theo tenant, index, trạng thái version, uniqueness của quyết định cuối, kiểm soát retention và cách quản lý nhiều vòng review. Chỉ có foreign key chưa đủ thay kiểm tra quyền ứng dụng.
+**Composite foreign keys** force items and campaigns to share a tenant, and decisions and items to share a tenant. For production, add tenant-scoped keys to principals and reviewers, indexes, state versioning, uniqueness of final decisions, retention controls, and handling for multi-round reviews. Foreign keys alone do not replace application-level authorization checks.
 
-## 9. Tạo inventory có thể giải thích quyền hiệu lực
+## 9. Building an Inventory That Explains Effective Permissions
 
-Một truy vấn chỉ liệt kê grant trực tiếp chưa phản ánh mọi quyền qua role/group. Bắt đầu bằng một truy vấn có giới hạn tenant:
+A query listing only direct grants misses permissions inherited via roles/groups. Start with a tenant-scoped query:
 
 ```sql
 SELECT
@@ -321,23 +321,23 @@ WHERE g.tenant_id = :tenant_id
   AND p.status = 'ACTIVE';
 ```
 
-Truy vấn này **chỉ minh họa inventory grant** của một schema giả định. Nó không tính đầy đủ role expansion, group nesting, deny rules, owner-based access, ABAC hoặc quyền được ủy quyền động. Muốn biết quyền hiệu lực, cần:
+This query **only illustrates a grant inventory** on an assumed schema. It does not fully compute role expansion, group nesting, deny rules, owner-based access, ABAC, or dynamic delegations. To determine effective permissions:
 
-1. Thu thập nguồn gán trực tiếp và quan hệ group/role.
-2. Mở rộng quyền kế thừa theo đúng ngữ nghĩa policy engine, có chặn vòng lặp nếu group lồng nhau.
-3. Kết hợp các rule hạn chế, điều kiện ABAC và phạm vi tenant/resource.
-4. Hiển thị **explanation/provenance**: quyền này có vì membership/role/grant nào.
-5. Nếu dùng PDP để đo quyền hiệu lực, diễn giải kết quả theo **đúng context được hỏi**, không suy rộng từ một lần `PERMIT`.
+1. Gather direct assignments and group/role relationships.
+2. Expand inherited permissions per policy engine semantics, with cycle protection if groups nest.
+3. Combine restrictive rules, ABAC conditions, and tenant/resource scopes.
+4. Display **explanation/provenance**: which membership/role/grant confers this permission.
+5. If querying the PDP to measure effective access, interpret results strictly for the **queried context**, without generalizing from a single `PERMIT`.
 
-### Ví dụ nhiều nguồn cấp trùng nhau
+### Example of Overlapping Permission Sources
 
-Lan có `document:read` thông qua cả role `analyst` và group `project-readers`. Nếu reviewer quyết định thu hồi role `analyst` vì không còn công việc phân tích nhưng quên group, Lan vẫn có `document:read`. Trong hệ thống quyền đa nguồn, review phải xác định **thu hồi nguồn nào** và kiểm tra kết quả cuối cùng, tránh báo cáo sai là “đã xóa quyền”.
+Lan holds `document:read` through both the `analyst` role and the `project-readers` group. If a reviewer decides to revoke `analyst` because analysis work ended yet forgets the group, Lan still has `document:read`. In multi-source permission systems, reviews must identify **which source to revoke** and verify final outcomes, avoiding falsely reporting "access removed".
 
-Một item nên có trường `sourceGrantId` hoặc identifier tương đương; đối với quyền hiệu lực do nhiều nguồn, workflow có thể tạo nhiều remediation task hoặc yêu cầu reviewer đánh giá toàn bộ nhóm quyền liên quan.
+Each item should carry `sourceGrantId` or an equivalent identifier; for effective permissions backed by multiple sources, workflows may create multiple remediation tasks or ask reviewers to evaluate the full related permission group.
 
-## 10. Ví dụ API: reviewer đưa ra quyết định
+## 10. API Example: Reviewer Submitting a Decision
 
-Giả sử endpoint:
+Suppose the endpoint is:
 
 ```http
 POST /api/tenants/tenant-A/access-reviews/campaign-5/items/item-73/decide
@@ -347,13 +347,13 @@ If-Match: "3"
 
 {
   "decision": "REVOKE",
-  "reason": "Đã chuyển dự án; không còn cần quyền xuất dữ liệu"
+  "reason": "Transferred projects; data export permission no longer needed"
 }
 ```
 
-Server không thể chỉ kiểm `user.role === "manager"` hoặc tin `assignedReviewerId` do client gửi. Nó cần kiểm tenant, campaign, item, reviewer assignment, SoD, trạng thái và version.
+The server cannot merely check `user.role === "manager"` or trust a client-sent `assignedReviewerId`. It must verify tenant, campaign, item, reviewer assignment, SoD, status, and version.
 
-### Mã TypeScript minh họa
+### Illustrative TypeScript Code
 
 ```ts
 type ReviewChoice = "KEEP" | "REVOKE" | "ADJUST" | "ESCALATE";
@@ -374,7 +374,7 @@ type ReviewItem = {
 type ReviewInput = {
   decision: ReviewChoice;
   reason: string;
-  // ADJUST cần một yêu cầu thay đổi đã được validate riêng.
+  // ADJUST requires a separately validated change request.
   replacementGrant?: {
     action: string;
     resourceScope: string;
@@ -405,7 +405,7 @@ async function decideReviewItem(req: Request, res: Response) {
     });
     if (!campaign || !item) throw new NotFoundError();
 
-    // Không lấy quyền quyết định từ body.
+    // Never take decision authority from request body.
     const canDecide = policy.can(reviewer, "access_review:decide", {
       tenantId, campaign, item
     });
@@ -424,10 +424,10 @@ async function decideReviewItem(req: Request, res: Response) {
       throw new PreconditionFailedError();
     }
 
-    // Kiểm tra yêu cầu ADJUST không vượt phạm vi reviewer được quyết định.
+    // Verify ADJUST does not exceed reviewer's decision scope.
     validateReplacementGrantForScope(input, reviewer, item);
 
-    // Review decision không trực tiếp sửa quyền trong cùng handler.
+    // Review decision does not directly mutate permissions in the same handler.
     const decision = await tx.reviewDecisions.insert({
       tenantId,
       itemId: item.id,
@@ -448,7 +448,7 @@ async function decideReviewItem(req: Request, res: Response) {
       status: nextStatus
     });
 
-    // Outbox trong cùng transaction để dispatch remediation bền vững.
+    // Outbox in the same transaction for durable remediation dispatch.
     if (input.decision === "REVOKE" || input.decision === "ADJUST") {
       await tx.outbox.insert({
         eventType: "access_review_remediation_requested",
@@ -465,36 +465,36 @@ async function decideReviewItem(req: Request, res: Response) {
 }
 ```
 
-Đây là **mã minh họa**; `Request`, `Response`, repository, `policy.can`, validation, transaction và lỗi phụ thuộc framework. Hệ thống thực tế cần xử lý deadline, quyền delegation hợp lệ, SoD đa cấp và re-review của item bị escalation. Đoạn mã quy định **self-review luôn bị cấm** trong ví dụ; nghiệp vụ khác có thể có ngoại lệ nhưng phải được cấp quyền và ghi bằng chứng rõ ràng.
+This is **illustrative code**; `Request`, `Response`, repositories, `policy.can`, validation, transactions, and errors depend on the framework. Real systems must handle deadlines, valid delegations, multi-level SoD, and re-review of escalated items. The snippet states **self-review is always forbidden** in this example; other business workflows may permit exceptions only with explicit authorization and clear audit evidence.
 
-### Vì sao tách quyết định review khỏi thu hồi quyền?
+### Why Separate Review Decisions from Permission Revocation?
 
-Reviewer có thể được phép **ra quyết định** nhưng không có quyền thao tác trực tiếp trên IAM/ACL. Tách hai bước giúp:
+A reviewer may be authorized to **make a decision** without holding direct write access to IAM/ACLs. Separating the two steps helps:
 
-- Bảo đảm quyết định được review có kiểm soát và không vô tình cấp thêm quyền.
-- Ghi chính xác ai đã quyết định và service nào thực hiện.
-- Retry/remediate an toàn khi connector tới hệ thống nguồn không sẵn sàng.
-- Xác minh kết quả thay vì tin rằng gửi một lệnh xóa grant đồng nghĩa hoàn tất.
+- Ensure review decisions are controlled and cannot accidentally grant additional access.
+- Accurately record who decided and which service executed the change.
+- Retry/remediate safely when connectors to source systems are unavailable.
+- Verify outcomes instead of assuming issuing a grant deletion command means completion.
 
-Với policy có yêu cầu **thu hồi khẩn cấp**, không nhất thiết chờ campaign định kỳ; có thể có một workflow trực tiếp với xác thực/phê duyệt phù hợp. Việc tách responsibility vẫn quan trọng.
+For policies requiring **emergency revocation**, there is no need to wait for periodic campaigns; a direct workflow with proper authentication/approval can exist. Separation of responsibilities remains crucial.
 
-## 11. Remediation: thu hồi hoặc điều chỉnh quyền thực sự
+## 11. Remediation: Actually Revoking or Adjusting Permissions
 
-Một tác vụ remediation nên thực thi theo trạng thái **hiện hành**, không mù quáng làm theo snapshot. Ví dụ item `item-73` được tạo lúc Lan có role `admin`, nhưng giữa lúc review và xử lý, role đã bị security thu hồi. Worker phải:
+A remediation task should execute against **current** state, never blindly against the snapshot. For instance, `item-73` was created when Lan held `admin`, yet between review and execution security already revoked that role. The worker must:
 
-1. Đọc task, item và nguồn grant trong **đúng tenant**.
-2. Xác minh task/decision đã được tạo hợp lệ, chưa bị hủy hoặc thay thế.
-3. Đối chiếu `sourceGrantId`, version/current state; nếu grant đã biến mất thì đánh dấu **already satisfied** sau khi xác minh, không tạo lại.
-4. Nếu grant được thay đổi thành quyền khác sau snapshot, xử lý **conflict/re-review** thay vì xóa nhầm một grant mới.
-5. Gửi thao tác thu hồi hoặc thu hẹp đến hệ thống có thẩm quyền bằng service principal có quyền tối thiểu.
-6. Đọc lại quyền tại nguồn và, khi cần, kiểm tra **effective access** để biết đường truy cập cần thu hồi đã hết.
-7. Ghi trạng thái `VERIFIED` chỉ khi bằng chứng xác minh đáp ứng hợp đồng.
+1. Load the task, item, and grant source within the **exact tenant**.
+2. Verify the task/decision was validly created and not canceled or superseded.
+3. Compare `sourceGrantId` and version/current state; if the grant is already gone, mark **already satisfied** after verification without recreating it.
+4. If the grant was modified to a different permission after the snapshot, handle **conflict/re-review** rather than mistakenly deleting a newer grant.
+5. Send the revoke or narrow operation to the authoritative system using a least-privilege service principal.
+6. Re-read permissions at the source and, when needed, verify **effective access** to confirm the targeted access path is gone.
+7. Set status to `VERIFIED` only when verification evidence satisfies the contract.
 
-### Mã worker minh họa
+### Illustrative Worker Code
 
 ```ts
 async function remediateReviewItem(taskId: string, tenantId: string) {
-  // Lease/fencing nhằm tránh hai worker xử lý đồng thời cùng task.
+  // Lease/fencing prevents two workers from processing the same task concurrently.
   const task = await remediationTasks.claim({ id: taskId, tenantId });
   if (!task) return;
 
@@ -513,14 +513,14 @@ async function remediateReviewItem(taskId: string, tenantId: string) {
   });
 
   if (!current) {
-    // Grant biến mất: vẫn cần kiểm chứng quyền hiệu lực theo policy.
+    // Grant disappeared: still verify effective permissions per policy.
     await verifyAndCloseIfSatisfied(task, item);
     return;
   }
 
   if (current.version !== task.expectedGrantVersion) {
     await remediationTasks.markConflict(taskId);
-    return; // Không xóa nhầm grant vừa được điều chỉnh.
+    return; // Do not accidentally delete a newly adjusted grant.
   }
 
   if (task.action === "REVOKE") {
@@ -538,25 +538,25 @@ async function remediateReviewItem(taskId: string, tenantId: string) {
 }
 ```
 
-Giả định `task` xuất phát từ quyết định review đã được phê duyệt và service có quyền `permission:revoke`/`permission:adjust` trong tenant. Bản triển khai phải xác minh **tính hợp lệ của task** ở biên đáng tin và xử lý lỗi connector, retries, bảo mật credential, race condition, phiên đã phát hành cũng như audit/outbox. Hàm `replaceWithNarrowGrant` cần hành vi transaction/compensation phù hợp để tránh vừa cấp quyền mới vừa không thu hồi được quyền cũ.
+Assuming `task` originated from an approved review decision and the service holds `permission:revoke`/`permission:adjust` in the tenant. Production implementations must verify **task validity** at trusted boundaries and handle connector errors, retries, credential security, race conditions, issued sessions, and audits/outboxes. `replaceWithNarrowGrant` needs appropriate transactional/compensation behavior to avoid granting the new permission while failing to revoke the old one.
 
-### Thu hồi grant chưa chắc thu hồi mọi cách truy cập
+### Revoking a Grant Does Not Necessarily Revoke Every Access Path
 
-| Nguồn quyền | Cần kiểm tra sau remediation |
+| Permission Source | Must Verify After Remediation |
 | --- | --- |
-| Gán role trực tiếp | Role assignment đã bị xóa/thu hẹp |
-| Membership group | Group membership có còn cấp lại action không |
-| Object ACL | Grant trực tiếp hoặc link chia sẻ đã bị thu hồi |
-| Policy ABAC | Thuộc tính `department`/`clearance` còn cấp quyền trong ngữ cảnh khác không |
-| Service principal | Credential, token, quyền tenant và scope workload còn hiệu lực không |
-| Session/token | Token cũ, cache entitlement và session có được invalidation đúng cam kết không |
-| Artifact đã phát | Signed URL/file export đã được phát có còn truy cập được theo TTL không |
+| Direct role assignment | Role assignment deleted/narrowed |
+| Group membership | Whether group membership still re-grants the action |
+| Object ACL | Direct grant or sharing link revoked |
+| ABAC policy | Whether `department`/`clearance` attributes still permit access in another context |
+| Service principal | Whether credentials, tokens, tenant rights, and workload scope remain valid |
+| Session/token | Whether old tokens, entitlement caches, and sessions invalidate per SLA |
+| Issued artifacts | Whether issued signed URLs/exported files remain accessible per TTL |
 
-Không thể “lấy lại” dữ liệu người dùng đã tải xuống trước khi thu hồi. Do đó, review quyền nhạy cảm phải phối hợp giới hạn dữ liệu xuất, thời gian sống của link và kênh chia sẻ ngay từ trước.
+You cannot "take back" data a user downloaded prior to revocation. Therefore, reviewing sensitive permissions must pair upfront with export limits, link lifetimes, and sharing channel controls.
 
-## 12. Snapshot, concurrency và policy thay đổi
+## 12. Snapshots, Concurrency, and Policy Changes
 
-Review thường kéo dài nhiều ngày, còn quyền có thể đổi theo từng phút. Một item phải phân biệt:
+Reviews often span days while permissions change minute by minute. Each item must distinguish:
 
 ```text
 snapshot:
@@ -570,29 +570,29 @@ current:
   policyVersion = finance-v8
 ```
 
-Nếu reviewer quyết định `REVOKE billing_admin` từ snapshot, worker không được vô điều kiện xóa toàn bộ `billing_viewer` hiện hành. Phải kiểm tra **nguồn grant**, version, quy tắc mapping và hiệu lực mới.
+If a reviewer decided `REVOKE billing_admin` from the snapshot, the worker must not unconditionally delete the current `billing_viewer`. It must inspect **grant source**, version, mapping rules, and current effect.
 
-Các phương pháp:
+Techniques:
 
-- **Optimistic concurrency:** `If-Match`/`item_version` để ngăn hai reviewer ghi đè quyết định của nhau.
-- **Conditional update / compare-and-swap:** chỉ đổi đúng grant nếu version/ID còn khớp.
-- **Event-driven reconciliation:** khi grant thay đổi, item được gắn trạng thái `STALE`/`NEEDS_REVIEW` hoặc tạo snapshot mới.
-- **Policy/version awareness:** đánh giá lại tác động nếu role definition hoặc policy gốc thay đổi.
-- **Idempotency:** replay event hoặc retry không được thu hồi hai lần thành lỗi hoặc vô tình cấp lại quyền.
+- **Optimistic concurrency:** `If-Match`/`item_version` to prevent two reviewers from overwriting each other's decisions.
+- **Conditional update / compare-and-swap:** modify only the exact grant if version/ID still matches.
+- **Event-driven reconciliation:** when a grant changes, flag the item `STALE`/`NEEDS_REVIEW` or generate a fresh snapshot.
+- **Policy/version awareness:** re-evaluate impact if role definitions or underlying policies change.
+- **Idempotency:** replaying events or retrying must not double-revoke into errors or accidentally re-grant access.
 
-Một campaign có thể đóng khi tất cả item đã được quyết định, nhưng để tuyên bố **remediation hoàn tất**, phải tách số item đã quyết định khỏi số item có quyền đã được xác minh thay đổi. Không gộp hai loại tiến độ thành một chỉ số “100% complete”.
+A campaign may close once all items have decisions, yet to declare **remediation complete**, separate the count of decided items from items whose permissions are verified changed. Never merge both progress metrics into one "100% complete" number.
 
-## 13. Review quyền ở hệ thống nhiều tenant
+## 13. Reviewing Permissions in Multi-Tenant Systems
 
-Trong SaaS multi-tenant, Lan có thể vừa là `admin` tại tenant A, vừa là `viewer` tại tenant B. Reviewer của A không được tự xem, quyết định hoặc thu hồi quyền của Lan tại B.
+In multi-tenant SaaS, Lan may be `admin` in tenant A and `viewer` in tenant B. A reviewer from A must never view, decide, or revoke Lan's permissions in B.
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /api/tenants/tenant-A/access-reviews/campaign-5/items/item-B-9/decide
 ```
 
-PEP phải tải item với **tenantId AND campaignId AND itemId**. Nếu item thật thuộc B, không được trả owner/resource metadata B; response có thể dùng `404` theo chính sách ẩn sự tồn tại.
+The PEP must load the item by **tenantId AND campaignId AND itemId**. If the item actually belongs to B, never return B's owner/resource metadata; responses may use `404` per existence-hiding policy.
 
 ```sql
 SELECT i.id, i.target_principal_id, i.assigned_reviewer_id,
@@ -607,21 +607,21 @@ WHERE i.id = :item_id
   AND c.status = 'OPEN';
 ```
 
-Các quy tắc cần giữ:
+Rules to preserve:
 
-1. Reviewer có membership active hoặc được ủy quyền rõ ràng trong tenant.
-2. Reviewer được giao item hoặc được cấp quyền thay thế đúng phạm vi.
-3. Item, campaign, target principal, grant và resource scope liên kết **cùng tenant**, trừ trường hợp quyền xuyên tenant được thiết kế/kiểm soát riêng.
-4. Cache, audit, event, object storage và batch API đều phải gắn tenant.
-5. Service executor có quyền tối thiểu; một service nội bộ không mặc định là super admin của mọi tenant.
+1. Reviewers hold active memberships or explicit authorization in the tenant.
+2. Reviewers are assigned to the item or hold properly scoped delegate permissions.
+3. Item, campaign, target principal, grant, and resource scope bind to the **same tenant**, unless cross-tenant access is explicitly designed/controlled.
+4. Caches, audits, events, object storage, and batch APIs must all bind to the tenant.
+5. Executor services follow least privilege; internal services are never implicitly super-admins across all tenants.
 
-**Tenant isolation là điều kiện bắt buộc của review**, không chỉ của API đọc dữ liệu nghiệp vụ.
+**Tenant isolation is mandatory for reviews**, not just for business data-reading APIs.
 
-## 14. Kiểm toán và bằng chứng review
+## 14. Auditing and Review Evidence
 
-Một cuộc review có ích khi sau này có thể trả lời: *Ai đã nhìn thấy tập quyền nào? Ai quyết định giữ/thu hồi? Dựa trên căn cứ gì? Lệnh thu hồi đã thực thi ở đâu và có được xác minh không?*
+A review is valuable when later it can answer: *Who saw what set of permissions? Who decided to keep/revoke? On what basis? Where did the revocation execute and was it verified?*
 
-Sự kiện ví dụ:
+Example event:
 
 ```json
 {
@@ -640,140 +640,140 @@ Sự kiện ví dụ:
 }
 ```
 
-### Bằng chứng cần giữ
+### Evidence to Retain
 
-| Loại | Nội dung |
+| Type | Content |
 | --- | --- |
-| **Scope evidence** | Tiêu chí chọn campaign, tenant, loại quyền, thời điểm |
-| **Snapshot/provenance** | Nguồn dữ liệu, grant ID, role/group, policy version, thời điểm thu thập |
-| **Reviewer evidence** | Người được giao, căn cứ phân công, ủy quyền thay thế nếu có |
-| **Decision evidence** | Người quyết định, kết quả, lý do, thời điểm, version item |
-| **Remediation evidence** | Executor, task ID, kết quả connector, version grant trước/sau |
-| **Verification evidence** | Quyền hiệu lực sau thay đổi, kết quả đánh giá hoặc truy vấn nguồn |
-| **Exception evidence** | Người phê duyệt, lý do, thời hạn, biện pháp kiểm soát bù trừ |
+| **Scope evidence** | Campaign selection criteria, tenant, permission types, timestamp |
+| **Snapshot/provenance** | Data sources, grant ID, role/group, policy version, collection timestamp |
+| **Reviewer evidence** | Assigned reviewer, assignment basis, delegate authorization if any |
+| **Decision evidence** | Decider, outcome, reason, timestamp, item version |
+| **Remediation evidence** | Executor, task ID, connector result, pre/post grant version |
+| **Verification evidence** | Post-change effective permissions, evaluation or source query results |
+| **Exception evidence** | Approver, reason, expiration, compensating controls |
 
-Audit và snapshot có thể chứa dữ liệu cá nhân/nhạy cảm. Phải có giới hạn truy cập, thời hạn lưu giữ, chống sửa trái phép và cơ chế giảm thiểu dữ liệu. Không log password, token, API key, secret, nội dung tài liệu riêng tư hoặc toàn bộ danh sách quyền nhạy cảm vào nơi không kiểm soát.
+Audits and snapshots may contain personal/sensitive data. Enforce access limits, retention periods, tamper protection, and data minimization. Never log passwords, tokens, API keys, secrets, private document contents, or full sensitive permission lists into uncontrolled locations.
 
-**Audit không thay thế enforcement.** Dù log ghi `REVOKE`, PEP phải thực sự chặn quyền theo grant/policy hiện hành.
+**Auditing does not replace enforcement.** Even if logs record `REVOKE`, the PEP must actually block permissions based on current grants/policies.
 
-## 15. Những rủi ro và lỗi thiết kế phổ biến
+## 15. Common Risks and Design Mistakes
 
-| Lỗi | Kịch bản | Phòng ngừa |
+| Flaw | Scenario | Prevention |
 | --- | --- | --- |
-| **Review chỉ dựa trên role name** | Reviewer xác nhận “viewer” nhưng bỏ sót quyền export qua group | Inventory effective access và nguồn grant |
-| **Tự review quyền đặc quyền** | Admin giữ lại role admin của chính mình | SoD, reviewer độc lập, escalation |
-| **BOLA trên review item** | Đổi `itemId` để duyệt quyền user khác | PEP lọc tenant, campaign, assigned reviewer |
-| **Cross-tenant review** | Reviewer A truy cập item B | Tenant-bound lookup và authorization |
-| **Đánh dấu hoàn tất trước khi revoke** | Queue lỗi nhưng item hiển thị “đã thu hồi” | Trạng thái remediation riêng, verify thực tế |
-| **Quyền kế thừa bị bỏ sót** | Gỡ role nhưng group vẫn cấp lại quyền | Recompute effective access, provenance |
-| **Snapshot stale** | Xóa nhầm grant đã được thay đổi hợp lệ | CAS/version, conflict và re-review |
-| **KEEP do không phản hồi** | User giữ quyền vì reviewer bỏ sót deadline | Escalation/expiry theo policy, không tự chấp thuận |
-| **Review không đủ ngữ cảnh** | Reviewer bấm giữ tất cả vì không biết resource | Resource owner, giải thích action/scope/risk |
-| **Tạo grant mới qua ADJUST** | Reviewer tự mở rộng quyền với payload tự đặt | Validate replacement không vượt scope và approval riêng |
-| **Review service có quyền toàn cục** | Workload sai tenant làm mất quyền hàng loạt | Least privilege, tenant scoping, audit |
-| **Credential vẫn hoạt động** | Grant xóa nhưng token/session/API key cũ còn quyền | Revocation strategy và kiểm chứng sau thu hồi |
-| **Lộ metadata qua báo cáo** | Reviewer xem quyền tài liệu bí mật không thuộc phạm vi | Field-level visibility và export authorization |
-| **Policy drift** | PAP đổi rule sau review, lại cấp quyền hiệu lực | Review triggered by policy changes, phiên bản hóa |
-| **Không đóng vòng điều tra** | Remediation FAILED tồn tại mãi không có owner | SLA, alerts, escalation và reconciliation |
+| **Reviewing by role name only** | Reviewer approves "viewer" while missing export permission via group | Inventory effective access and grant sources |
+| **Self-reviewing privileged rights** | Admin keeps their own admin role | SoD, independent reviewer, escalation |
+| **BOLA on review items** | Swapping `itemId` to approve another user's rights | PEP filters tenant, campaign, assigned reviewer |
+| **Cross-tenant review** | Reviewer A accesses item B | Tenant-bound lookup and authorization |
+| **Marking complete before revoke** | Queue fails yet item displays "revoked" | Separate remediation state, verify actual state |
+| **Inherited permissions missed** | Removing role while group still re-grants access | Recompute effective access, provenance |
+| **Stale snapshot** | Accidentally deleting a grant that was legitimately changed | CAS/versioning, conflict, and re-review |
+| **KEEP on non-response** | User keeps permissions because reviewer missed deadline | Policy-driven escalation/expiry, no auto-approval |
+| **Review lacking context** | Reviewer clicks keep-all for not knowing the resource | Resource owner, explain action/scope/risk |
+| **Creating new grants via ADJUST** | Reviewer widens rights with custom payload | Validate replacement stays within scope and separate approval |
+| **Global-privilege review service** | Buggy workload crosses tenant and wipes permissions | Least privilege, tenant scoping, audit |
+| **Credentials remain active** | Grant deleted while old tokens/sessions/API keys still work | Revocation strategy and post-revocation verification |
+| **Metadata leakage in reports** | Reviewer views secret document rights outside scope | Field-level visibility and export authorization |
+| **Policy drift** | PAP changes rule post-review, re-opening effective rights | Reviews triggered by policy changes, versioning |
+| **Unclosed investigation loops** | `FAILED` remediations linger with no owner | SLAs, alerts, escalation, and reconciliation |
 
-### Không đồng nhất “không sử dụng” với “không cần”
+### Do Not Equate "Unused" with "Unneeded"
 
-Log truy cập có thể giúp ưu tiên quyền dormant, nhưng không đủ để kết luận thu hồi tự động trong mọi tình huống: một quyền chỉ dùng khi có sự cố hiếm gặp có thể vẫn cần. Ngược lại, “đã sử dụng tuần trước” không chứng minh quyền hợp lý. Review phải dựa trên nhiệm vụ hiện hành, phân tách trách nhiệm, mức độ nhạy cảm, nguồn cấp và chính sách tổ chức.
+Access logs help prioritize dormant permissions, yet do not justify automatic revocation in all cases: a permission used only during rare incidents may still be needed. Conversely, "used last week" does not prove the permission is legitimate. Reviews must consider current duties, separation of duties, sensitivity, grant source, and organizational policy.
 
-## 16. Ma trận kiểm thử Review permission
+## 16. Permission Review Test Matrix
 
-Chuẩn bị:
+Setup:
 
-- Tenant A có Lan (`editor` và quyền export project A1), Minh (reviewer được giao item của Lan), Hòa (review manager).
-- Tenant B có user và item độc lập; Minh không có quyền tại B.
-- Lan được cấp `document:read` qua cả role `analyst` và group `project-readers`.
-- Một service principal `exporter-A` có quyền tạm thời trong tenant A.
-- Campaign `C-A` đang `OPEN`, item `I-A` có `itemVersion=3`.
+- Tenant A has Lan (`editor` and export permission on project A1), Minh (reviewer assigned Lan's items), Hoa (review manager).
+- Tenant B has independent users and items; Minh has no permissions in B.
+- Lan holds `document:read` via both role `analyst` and group `project-readers`.
+- Service principal `exporter-A` holds temporary permissions in tenant A.
+- Campaign `C-A` is `OPEN`, item `I-A` has `itemVersion=3`.
 
-| Ca kiểm thử | Tình huống | Kỳ vọng |
+| Test Case | Scenario | Expectation |
 | --- | --- | --- |
-| Đúng reviewer | Minh quyết định `KEEP` cho I-A trong A | Ghi decision/evidence, không tự thay đổi grant |
-| Sai reviewer | User khác không được giao POST decide | `DENY`; không có decision mới |
-| Self-review | Lan cố review item của chính mình khi policy cấm | `DENY`; không có side effect |
-| Cross-tenant | Minh đổi URL sang item tenant B | Không thấy/sửa item hoặc metadata B |
-| Sai campaign | `itemId` đúng nhưng `campaignId` sai | Không quyết định được |
-| Campaign đóng | Reviewer quyết định khi `C-A=CLOSED` | Từ chối/xung đột; không tạo remediation |
-| Concurrent review | Hai request cùng `If-Match: "3"` | Chỉ một quyết định thắng version, request còn lại conflict |
-| REVOKE hợp lệ | Minh chọn thu hồi role `analyst` | Tạo remediation task, audit đầy đủ |
-| Worker lỗi | Connector IAM timeout | Item chưa VERIFIED, retry/escalate theo policy |
-| Grant biến mất trước khi worker chạy | Source grant không còn tồn tại | Không tạo lại; verify quyền hiệu lực rồi đóng phù hợp |
-| Grant thay đổi giữa review/execute | Source grant version khác snapshot | Không xóa mù; conflict/re-review |
-| Quyền qua group còn tồn tại | Xóa role nhưng group vẫn cho read | Verification phát hiện effective permission còn |
-| ADJUST tăng quyền | Replacement grant rộng hơn quyền reviewer được quyết định | Từ chối hoặc yêu cầu luồng cấp quyền riêng |
-| Quyền expired | Grant đã hết hạn trước lúc review | Phản ánh hiện trạng; không giữ như quyền active |
-| Service principal | Review workload `exporter-A` | Kiểm tra owner, scope, tenant, credential |
-| User bị offboard | Membership đã bị vô hiệu | Không dựa vào lịch review để trì hoãn thu hồi |
-| Reviewer mất quyền | Minh bị rút role reviewer giữa lúc campaign chạy | Request mới không được quyết định |
-| Metadata private | Reviewer xem item không thuộc phạm vi resource | Không lộ tên tài liệu, owner hoặc role nhạy cảm |
-| Duplicate queue message | Worker nhận remediation event nhiều lần | Idempotent; không tạo grant/side effect sai |
-| Audit | KEEP/REVOKE/ADJUST/FAILED | Log actor, item, tenant, version, quyết định và kết quả phù hợp |
+| Valid reviewer | Minh submits `KEEP` for I-A in A | Record decision/evidence, do not directly alter grant |
+| Wrong reviewer | Another unassigned user POSTs decide | `DENY`; no new decision |
+| Self-review | Lan attempts to review her own item when policy forbids | `DENY`; no side effects |
+| Cross-tenant | Minh changes URL to tenant B item | Cannot see/modify item or B metadata |
+| Wrong campaign | Valid `itemId` with wrong `campaignId` | Cannot decide |
+| Closed campaign | Reviewer decides when `C-A=CLOSED` | Deny/conflict; no remediation created |
+| Concurrent review | Two requests with same `If-Match: "3"` | Only one wins version, other gets conflict |
+| Valid REVOKE | Minh chooses to revoke role `analyst` | Creates remediation task, full audit |
+| Worker error | IAM connector timeout | Item not `VERIFIED`, retry/escalate per policy |
+| Grant vanished before worker runs | Source grant no longer exists | Do not recreate; verify effective access then close properly |
+| Grant changed between review/execute | Source grant version differs from snapshot | Do not blindly delete; conflict/re-review |
+| Permission via group remains | Removing role leaves group still granting read | Verification detects remaining effective permission |
+| ADJUST escalates rights | Replacement grant broader than reviewer's decision scope | Deny or require dedicated provisioning flow |
+| Expired permission | Grant already expired before review | Reflect current state; do not keep as active |
+| Service principal | Review workload `exporter-A` | Check owner, scope, tenant, credentials |
+| Offboarded user | Membership already disabled | Do not rely on review schedule to delay revocation |
+| Reviewer loses permission | Minh loses reviewer role mid-campaign | New requests cannot decide |
+| Private metadata | Reviewer inspects item outside resource scope | Do not leak secret doc names, owners, or sensitive roles |
+| Duplicate queue message | Worker receives remediation event multiple times | Idempotent; no wrong grants or side effects |
+| Audit | KEEP/REVOKE/ADJUST/FAILED | Log actor, item, tenant, version, decision, and actual outcome |
 
-### Kiểm thử theo bất biến
+### Invariant-Based Testing
 
-Một bộ test có thể xây dựng từ các bất biến:
+A test suite can be built from invariants:
 
 ```text
 Invariant 1:
-  Reviewer không có quyền trên item
-  => không thể thay đổi decision của item.
+  Reviewer lacks permission on item
+  => cannot alter the item's decision.
 
 Invariant 2:
   Item.tenantId != request.tenantId
-  => không trả chi tiết hoặc thực hiện thay đổi.
+  => do not return details or perform mutations.
 
 Invariant 3:
-  decision = REVOKE và remediation chưa được verify
-  => KHÔNG được đánh dấu "quyền đã thu hồi".
+  decision = REVOKE and remediation not yet verified
+  => MUST NOT mark "permission revoked".
 
 Invariant 4:
-  sourceGrant.version đổi sau snapshot
-  => không mutate nguồn theo ý định snapshot cũ một cách mù quáng.
+  sourceGrant.version changed after snapshot
+  => do not blindly mutate source based on stale snapshot intent.
 
 Invariant 5:
-  effectivePermission vẫn được cấp bởi nguồn khác
-  => không tuyên bố toàn bộ quyền đã bị thu hồi.
+  effectivePermission is still granted by another source
+  => do not claim all access has been revoked.
 ```
 
-Ngoài HTTP status, hãy kiểm tra **decision record, grant tại hệ thống nguồn, effective access qua PDP/PEP, cache/session theo hợp đồng, queue/outbox và audit**. Một API trả `403` nhưng đã ghi decision trước khi kiểm tra quyền vẫn không an toàn.
+Beyond HTTP status, inspect **decision records, source-system grants, effective access via PDP/PEP, caches/sessions per contract, queues/outbox, and audits**. An API returning `403` after already persisting a decision is still unsafe.
 
-## 17. Đo lường và vận hành
+## 17. Measurement and Operations
 
-Chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số item được rà soát / tổng item | Tiến độ reviewer đưa ra quyết định |
-| Tỷ lệ `KEEP / REVOKE / ADJUST / ESCALATE` | Mức thay đổi quyền và nhu cầu hỗ trợ |
-| Số item quá hạn | Nguy cơ không có xác nhận đúng kỳ |
-| Số remediation `PENDING/FAILED/VERIFIED` | Phân biệt quyết định với thực thi |
-| Thời gian từ quyết định `REVOKE` đến xác minh | Độ trễ xử lý quyền |
-| Số grant không có owner/reviewer hợp lệ | Lỗ hổng governance |
-| Số permission còn hiệu lực sau remediation | Chỉ báo quyền kế thừa hoặc cache/credential chưa thu hồi |
-| Tỷ lệ quyền đặc quyền có exception quá hạn | Rủi ro giữ quyền không có căn cứ |
+| Reviewed items / total items | Reviewer decision progress |
+| Ratio of `KEEP / REVOKE / ADJUST / ESCALATE` | Permission churn and support demand |
+| Overdue items | Risk of missing periodic recertification |
+| Remediations `PENDING/FAILED/VERIFIED` | Distinguishes decisions from execution |
+| Time from `REVOKE` decision to verification | Access cleanup latency |
+| Grants lacking valid owner/reviewer | Governance gap |
+| Permissions remaining effective post-remediation | Indicator of inherited access or unrevoked caches/credentials |
+| Ratio of privileged rights with expired exceptions | Risk of retaining unjustified access |
 
-Tránh tối ưu “review hoàn thành 100%” bằng cách cho reviewer bấm giữ hàng loạt mà không hiểu quyền. Một chương trình review hiệu quả phải theo dõi **chất lượng quyết định và mức giảm rủi ro**, không chỉ tốc độ đóng item.
+Avoid optimizing for "100% review completion" by letting reviewers bulk-approve without understanding the permissions. An effective review program tracks **decision quality and risk reduction**, not just item closure speed.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- Có phân biệt review quyền đã cấp, kiểm tra authorization tại request và phê duyệt quyền mới không?
-- Inventory có bao gồm **tenant, direct grant, role, group, ACL, service principal, delegation** và nguồn quyền không?
-- Có mô hình **assigned vs effective permissions** và tránh khẳng định thu hồi chỉ từ một nguồn không?
-- Reviewer có được phân công đúng tenant/resource, không tự review quyền đặc quyền, có quyền quyết định phù hợp không?
-- Campaign/item có snapshot/version, deadline, trạng thái và quy trình escalation rõ ràng không?
-- Các quyết định KEEP/REVOKE/ADJUST có lý do, bằng chứng và phạm vi phù hợp không?
-- Có tách quyền `access_review:decide` với quyền `permission:revoke` và `policy:publish` không?
-- Remediation có dùng source grant ID, conditional update, idempotency, retries và verify sau thay đổi không?
-- Có xử lý quyền đổi giữa snapshot và thời điểm remediation, kể cả role/policy version mới không?
-- Có thu hồi token/cache/session và artifact tương ứng theo cam kết bảo mật không?
-- API item/list/export/audit có bảo vệ **tenant, object, field, reviewer assignment** không?
-- Có ghi audit người quyết định, nguồn grant, executor và **kết quả thực tế** không?
-- Có test BOLA, cross-tenant, self-review, race condition, stale grant, inherited permission và remediation failure không?
+- Are reviewing existing grants, evaluating request-time authorization, and approving new grants clearly separated?
+- Does the inventory include **tenant, direct grants, roles, groups, ACLs, service principals, delegations**, and permission sources?
+- Is there an **assigned vs. effective permissions** model avoiding claiming full revocation from removing just one source?
+- Are reviewers scoped to the exact tenant/resource, prevented from self-reviewing privileged access, and properly authorized?
+- Do campaigns/items have snapshots/versions, deadlines, clear statuses, and escalation workflows?
+- Do KEEP/REVOKE/ADJUST decisions include justifications, evidence, and valid scopes?
+- Is `access_review:decide` separated from `permission:revoke` and `policy:publish`?
+- Does remediation use source grant IDs, conditional updates, idempotency, retries, and post-change verification?
+- Are permissions changing between snapshot and remediation handled, including new role/policy versions?
+- Are tokens/caches/sessions and artifacts revoked per security commitments?
+- Do item/list/export/audit APIs protect **tenant, object, field, and reviewer assignment**?
+- Do audits log decider, grant source, executor, and **actual outcome**?
+- Are BOLA, cross-tenant, self-review, race conditions, stale grants, inherited permissions, and remediation failures tested?
 
-## Tổng kết
+## Summary
 
-**Review permission** là bước rà soát và tái xác nhận quyền **đang tồn tại** trong authorization lifecycle. Để review có giá trị, hệ thống phải biết **ai đang có quyền gì, trên tenant/resource nào, quyền đến từ nguồn nào và có còn hợp lệ trong ngữ cảnh hiện tại không**. Reviewer cần quyền riêng và nguyên tắc **separation of duties**; các quyết định **KEEP/REVOKE/ADJUST** phải có căn cứ, còn việc thu hồi phải được thực thi và **xác minh quyền hiệu lực sau thay đổi**. Khi kết hợp inventory đáng tin, chính sách RBAC/ABAC, object/tenant authorization, transaction chống race condition, audit và kiểm thử, quy trình review giúp duy trì **least privilege** theo thời gian mà không nhầm một thao tác “đánh dấu đã rà soát” với bảo vệ quyền truy cập thực tế.
+**Review permission** is the step that inspects and recertifies **existing** access rights in the authorization lifecycle. For a review to be meaningful, the system must know **who holds what permission, on which tenant/resource, from which source, and whether it remains valid in the current context**. Reviewers need dedicated permissions and **separation of duties**; **KEEP/REVOKE/ADJUST** decisions require justification, while revocations must be executed and **effective access verified after changes**. Combining reliable inventories, RBAC/ABAC policies, object/tenant authorization, race-safe transactions, auditing, and testing keeps **least privilege** intact over time without mistaking a "marked reviewed" click for real access control.

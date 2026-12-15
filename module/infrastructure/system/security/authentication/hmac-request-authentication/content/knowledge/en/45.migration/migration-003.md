@@ -1,26 +1,26 @@
-# Di trú header trong HMAC Request Authentication
+# Header Migration in HMAC Request Authentication
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Goals
 
-Hệ thống dùng **HMAC Request Authentication** thường yêu cầu client gửi `keyId`, chữ ký, timestamp, nonce và có thể cả digest của body qua HTTP header. Server lấy shared secret tương ứng với `keyId`, xây dựng **canonical request** theo một hợp đồng ký xác định, tính lại HMAC và so sánh chữ ký. Cùng với việc chống replay bằng timestamp/nonce, hệ thống phải phân biệt rõ **xác thực** (ai sở hữu secret hợp lệ) với **phân quyền** (client được thực hiện thao tác gì).
+Systems using **HMAC Request Authentication** typically require clients to send `keyId`, signature, timestamp, nonce, and potentially a body digest via HTTP headers. The server retrieves the shared secret associated with `keyId`, constructs a **canonical request** according to a defined signing contract, recomputes the HMAC, and compares signatures. Along with anti-replay via timestamp/nonce, the system must clearly separate **authentication** (who holds a valid secret) from **authorization** (which actions the client may perform).
 
-Khi giao thức tích hợp phát triển, đội ngũ có thể cần đổi tên header, đổi vị trí chữ ký sang `Authorization`, thêm version của giao thức hoặc đưa thông tin xác thực qua API gateway mới. Những thay đổi này gọi là **di trú header** (*header migration*). Nếu làm sai, request hợp lệ có thể bị từ chối hàng loạt; nghiêm trọng hơn, server có thể chấp nhận một biến thể chữ ký yếu hơn dự kiến, cho phép replay hoặc bỏ sót một thành phần đã phải được ký.
+As an integration protocol evolves, teams may need to rename headers, move the signature into `Authorization`, add a protocol version, or pass authentication metadata through a new API gateway. These changes are called **header migration**. Done poorly, legitimate requests can be rejected en masse; worse, the server might accept a weaker signature variant, allow replays, or omit a component that was supposed to be signed.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Nhận diện thay đổi ở **cú pháp header**, **canonicalization**, **phương thức truyền qua proxy** và **chính sách chấp nhận credential**.
-- Thiết kế profile HMAC `v1`/`v2` với quy tắc nhận diện và xác minh không mơ hồ.
-- Phát hành theo từng giai đoạn, theo dõi mức sử dụng header cũ và đặt thời điểm ngừng chấp nhận.
-- Xử lý an toàn header trùng, nhiều giá trị, tên header không phân biệt hoa/thường, `Authorization` bị gateway xử lý và lỗi downgrade.
-- Kiểm thử client, gateway, Spring Security, key rotation và replay trong quá trình chuyển đổi.
+- Identify changes across **header syntax**, **canonicalization**, **proxy forwarding behavior**, and **credential acceptance policy**.
+- Design `v1`/`v2` HMAC profiles with unambiguous identification and verification rules.
+- Roll out changes in phases, monitor legacy header usage, and set a clear cutoff date.
+- Safely handle duplicate headers, multi-valued headers, case-insensitive header names, gateway handling of `Authorization`, and downgrade risks.
+- Test clients, gateways, Spring Security, key rotation, and replay protection during the transition.
 
-**Phạm vi:** Bài này tập trung vào thay đổi header của giao thức xác thực HTTP request bằng HMAC với shared secret. Nếu muốn thay đổi thuật toán ký, cách tính body digest, chính sách quyền hoặc key rotation, phải quản lý các thay đổi đó thành các quyết định tương thích riêng; không mặc nhiên xem chúng là hệ quả của việc đổi tên header.
+**Scope:** This lesson focuses on header changes in an HTTP request authentication protocol using HMAC with shared secrets. If you also change the signing algorithm, body digest calculation, authorization policy, or key rotation rules, manage those as separate compatibility decisions; do not assume they are harmless side effects of renaming headers.
 
-## 2. Header là một phần của hợp đồng ký
+## 2. Headers Are Part of the Signing Contract
 
-Không có một quy ước header HMAC tùy biến nào được mọi hệ thống Java/Spring Security tự động hiểu. Header nào mang key ID, timestamp, nonce, signature; header nào được đưa vào canonical request; thứ tự, encoding và kiểu nhiều giá trị đều do **hợp đồng client–server** xác định.
+No single custom HMAC header convention is automatically understood by every Java/Spring Security system. Which headers carry the key ID, timestamp, nonce, and signature; which headers are included in the canonical request; and their ordering, encoding, and multi-value handling are all defined by the **client–server contract**.
 
-Ví dụ một giao thức cũ:
+Example legacy protocol:
 
 ```http
 POST /v1/orders?currency=VND HTTP/1.1
@@ -34,7 +34,7 @@ X-Auth-Signature: <base64-hmac>
 {"amount":150000}
 ```
 
-Nhóm vận hành muốn chuyển sang profile mới:
+The operations team wants to migrate to a new profile:
 
 ```http
 POST /v1/orders?currency=VND HTTP/1.1
@@ -48,36 +48,36 @@ X-Content-SHA256: <lowercase-hex-sha256-of-body>
 {"amount":150000}
 ```
 
-Các tên, dấu phân cách và cú pháp `HMACv2` ở đây là **giao thức ví dụ do ứng dụng định nghĩa**, không phải chuẩn HMAC mặc định của HTTP hay Spring Security. Giá trị `<...>` chỉ là placeholder; chữ ký thật phải được tính theo byte của canonical request. Trong triển khai thực, nên có tài liệu giao thức, phiên bản và test vector có kết quả MAC cụ thể để các SDK sử dụng thống nhất.
+The names, delimiters, and `HMACv2` syntax here are an **application-defined example protocol**, not a built-in HTTP or Spring Security HMAC standard. `<...>` values are placeholders; real signatures must be computed over canonical request bytes. In production, publish protocol specifications, versions, and concrete test vectors with exact MAC outputs so SDKs behave consistently.
 
-| Thành phần | Profile `v1` | Profile `v2` | Cần quyết định rõ |
+| Component | `v1` profile | `v2` profile | Must be explicitly decided |
 | --- | --- | --- | --- |
-| Key ID | `X-Auth-Key` | Trường `Credential` trong `Authorization` | Cách escape và giới hạn ký tự của key ID |
-| Signature | `X-Auth-Signature` | Trường `Signature` trong `Authorization` | Base64 chuẩn hay URL-safe, cho phép padding hay không |
-| Timestamp | `X-Auth-Date` | `X-HMAC-Timestamp` | UTC, định dạng chính xác, độ lệch đồng hồ được chấp nhận |
-| Nonce | `X-Auth-Nonce` | `X-HMAC-Nonce` | Độ dài, charset, uniqueness và khóa lưu replay |
-| Body digest | Tính từ body theo quy tắc `v1` | Header `X-Content-SHA256` cộng bước so khớp với body thực | Dạng hex, body bytes gốc và cách xử lý body rỗng |
-| Profile ID | Được xác định theo envelope cũ và chính sách key | Scheme `HMACv2`, đồng thời bind trong canonical string | Không cho hạ cấp phiên bản bằng cách sửa header |
+| Key ID | `X-Auth-Key` | `Credential` parameter inside `Authorization` | Escaping rules and character limits for key IDs |
+| Signature | `X-Auth-Signature` | `Signature` parameter inside `Authorization` | Standard Base64 vs URL-safe, whether padding is allowed |
+| Timestamp | `X-Auth-Date` | `X-HMAC-Timestamp` | UTC, exact format, acceptable clock skew |
+| Nonce | `X-Auth-Nonce` | `X-HMAC-Nonce` | Length, charset, uniqueness, and replay storage key |
+| Body digest | Computed from body per `v1` rules | `X-Content-SHA256` header plus verification against actual body | Hex casing, raw body bytes, empty body handling |
+| Profile ID | Determined by legacy envelope and key policy | `HMACv2` scheme, also bound inside canonical string | Prevent version downgrade by header modification |
 
-Thay đổi **tên header** khác với thay đổi **trường được ký**. Nếu `v1` đưa dòng `x-auth-date:...` vào canonical request, việc đổi thành `x-hmac-timestamp:...` làm thay đổi dữ liệu ký dù timestamp giữ nguyên. Server phải thực thi đúng profile tương ứng, không tự đổi tên header rồi thử lại nhiều loại MAC cho đến khi có một loại khớp.
+Changing a **header name** differs from changing **signed fields**. If `v1` includes the line `x-auth-date:...` in the canonical request, changing it to `x-hmac-timestamp:...` alters the signed input even when the timestamp value is unchanged. The server must enforce the exact matching profile, never rewriting header names and trying multiple MAC variants until one succeeds.
 
-### Những quy tắc HTTP dễ gây lỗi
+### Error-prone HTTP header rules
 
-- **Tên header không phân biệt chữ hoa/thường.** `X-HMAC-Nonce` và `x-hmac-nonce` là cùng tên header; HTTP/2 thường dùng tên chữ thường. Không yêu cầu client giữ nguyên chữ hoa/thường của tên để có chữ ký hợp lệ, trừ khi canonical contract quy định phải đưa tên về dạng chuẩn trước khi ký.
-- **Giá trị header vẫn có ý nghĩa byte/ngữ nghĩa riêng.** Không tùy tiện trim, ghép, đổi khoảng trắng, tách dấu phẩy hoặc URL-decode giá trị ngoài quy tắc canonicalization đã công bố. Những trường HMAC nhạy cảm nên được định nghĩa là trường đơn trị, với parser chặt chẽ.
-- **Header lặp và giá trị ghép** có thể được proxy hoặc framework xử lý khác nhau. Không lấy `getHeader(name)` rồi âm thầm bỏ qua bản thứ hai; kiểm tra `getHeaders(name)` và cấm các dạng không hợp lệ theo hợp đồng.
-- **`Authorization` là trường đặc biệt.** Reverse proxy, gateway, middleware, cơ chế Bearer/Basic auth và bộ lọc log có thể đọc, xóa hoặc thay đổi header này. Cần xác nhận nó đi đến đúng verifier và không xung đột chuỗi xác thực hiện có.
-- **`Content-Length`, `Transfer-Encoding`, hop-by-hop header** có thể thay đổi theo HTTP framing. Không ký trực tiếp các giá trị có thể bị proxy hợp lệ viết lại nếu hợp đồng không xử lý được; ký body digest dựa trên byte payload được hai đầu thống nhất.
+- **Header names are case-insensitive.** `X-HMAC-Nonce` and `x-hmac-nonce` refer to the same header; HTTP/2 typically lowercases header names. Do not require clients to preserve header-name casing for a valid signature unless the canonical contract requires lowercasing names before signing.
+- **Header values carry byte and semantic meaning.** Do not arbitrarily trim, merge, alter whitespace, split on commas, or URL-decode values outside published canonicalization rules. Security-critical HMAC fields should be defined as single-valued with strict parsers.
+- **Duplicate headers and folded values** may be handled differently by proxies or frameworks. Do not call `getHeader(name)` and silently ignore a second value; inspect `getHeaders(name)` and reject invalid forms per contract.
+- **`Authorization` is special.** Reverse proxies, gateways, middleware, Bearer/Basic auth mechanisms, and log redactors may inspect, strip, or rewrite this header. Verify it reaches the right verifier untouched and does not conflict with existing auth chains.
+- **`Content-Length`, `Transfer-Encoding`, and hop-by-hop headers** can change with HTTP framing. Do not sign values that compliant proxies legitimately rewrite unless the contract accounts for them; sign a body digest over payload bytes agreed upon by both endpoints.
 
-## 3. Thiết kế versioned signing profile
+## 3. Designing Versioned Signing Profiles
 
-Phải định nghĩa `v1` và `v2` như hai profile **xác thực riêng biệt**. Mỗi profile mô tả envelope header, parser, tập trường ký, thuật toán, cách encode và quy tắc canonicalization. Một request chỉ được giải mã theo **một** profile đã chọn, rồi xác minh đúng profile đó.
+Define `v1` and `v2` as two **distinct authentication profiles**. Each profile specifies the header envelope, parser, signed field set, algorithm, encoding, and canonicalization rules. A request must be parsed under **one** selected profile and verified exclusively against that profile.
 
-### 3.1. Ví dụ canonical contract minh họa
+### 3.1. Illustrative canonical contract
 
-Giả sử cả hai phiên bản dùng `HmacSHA256`, UTF-8, newline `LF`, HTTP method in hoa, cùng quy tắc canonical URI/query và SHA-256(body bytes) dạng hex chữ thường.
+Assume both versions use `HmacSHA256`, UTF-8, `LF` newlines, uppercase HTTP methods, identical canonical URI/query rules, and lowercase hex SHA-256(body bytes).
 
-Profile `v1` ký:
+Profile `v1` signs:
 
 ```text
 POST
@@ -87,7 +87,7 @@ x-auth-nonce:6d1e4b9fa02c
 sha256:<body-digest-hex>
 ```
 
-Profile `v2` ký:
+Profile `v2` signs:
 
 ```text
 HMACv2
@@ -99,95 +99,95 @@ x-hmac-nonce:6d1e4b9fa02c
 x-content-sha256:<body-digest-hex>
 ```
 
-Ở ví dụ này, dòng `HMACv2` và `keyId` là phần của canonical string mới. Server tính digest từ **body nhận được** rồi đối chiếu giá trị `X-Content-SHA256` trước khi chấp nhận, vì việc một giá trị digest được ký không chứng minh nó khớp body nếu không kiểm tra lại. Chữ ký `v2` không tự động tương thích chữ ký `v1`; client phải ký lại với chính profile sẽ được gửi đi.
+In this example, the `HMACv2` and `keyId` lines are part of the new canonical string. The server computes the digest from the **received body** and compares it against `X-Content-SHA256` before accepting, because having a digest signed does not prove it matches the body unless verified. A `v2` signature is not automatically compatible with `v1`; clients must re-sign using the exact profile they send.
 
-Hợp đồng triển khai phải nêu chính xác các chi tiết chưa được thể hiện ở ví dụ rút gọn: request-target gốc hay path sau gateway, xử lý percent-encoding, thứ tự query param trùng, trường hợp query rỗng, body rỗng, Unicode/charset, có newline cuối hay không, canonical host nếu đưa vào MAC, và cách lấy byte body trước/ sau giải nén. **Hai phía phải ký cùng một chuỗi byte**, không dựa trên mô tả mơ hồ như “ký URL và các header”.
+The implementation contract must specify details omitted from the abbreviated example: raw request-target vs post-gateway path, percent-encoding handling, duplicate query parameter ordering, empty queries, empty bodies, Unicode/charsets, presence of a trailing newline, canonical host if included in the MAC, and whether body bytes are hashed before or after decompression. **Both sides must sign the exact same byte sequence**, not rely on vague descriptions like "sign the URL and headers."
 
-### 3.2. Chọn profile trước khi xác minh
+### 3.2. Selecting the profile before verification
 
-Một quy tắc chọn profile an toàn cho endpoint chỉ hỗ trợ HMAC:
+A safe profile-selection rule for an HMAC-only endpoint:
 
-1. Nếu có `Authorization: HMACv2 ...`, kiểm tra không có header xác thực `v1`, parse nghiêm ngặt toàn bộ envelope `v2`, rồi **chỉ** kiểm tra chữ ký `v2`.
-2. Nếu có nhóm header `v1`, kiểm tra không có dấu hiệu envelope `v2`, parse đủ bộ `v1`, rồi **chỉ** kiểm tra chữ ký `v1`.
-3. Nếu thiếu trường bắt buộc, duplicate, header trộn hai profile, Authorization không hỗ trợ hoặc cú pháp sai, trả lỗi xác thực chung. Không thử “v2 thất bại thì fallback v1”.
-4. Sau khi lấy `keyId`, đối chiếu **chính sách profile được phép của key/client** trong nguồn cấu hình tin cậy. Request tự khai `HMACv2` không thể tự cấp quyền dùng `v2`, và request thiếu marker không thể khôi phục quyền dùng `v1` đã bị tắt.
-5. Verify HMAC, timestamp và nonce theo hợp đồng; sau đó mới tạo authenticated principal và chạy authorization độc lập.
+1. If `Authorization: HMACv2 ...` is present, verify no `v1` auth headers exist, strictly parse the entire `v2` envelope, and check **only** the `v2` signature.
+2. If the `v1` header group is present, verify no `v2` envelope indicators exist, parse the full `v1` set, and check **only** the `v1` signature.
+3. If required fields are missing, duplicated, mixed across profiles, `Authorization` uses an unsupported scheme, or syntax is malformed, return a generic authentication failure. Never "fall back to v1 if v2 fails."
+4. After extracting `keyId`, look up the **allowed profile policy for that key/client** from a trusted configuration source. A request claiming `HMACv2` cannot grant itself `v2` access, and omitting markers cannot restore a disabled `v1` right.
+5. Verify HMAC, timestamp, and nonce per contract; only then establish the authenticated principal and run authorization independently.
 
-Khóa có thể cho phép `v1` và `v2` trong giai đoạn chuyển tiếp, nhưng phải có ngày kết thúc. Khi key đã được nâng lên trạng thái **v2-only**, request `v1` phải bị từ chối ngay cả khi MAC theo secret cũ vẫn tính đúng. Nếu có yêu cầu chống downgrade mạnh hơn trong suốt giai đoạn song song, ưu tiên **key ID hoặc secret riêng theo phiên bản**, hoặc cơ chế ràng buộc profile tối thiểu theo client; tránh dùng hai profile với cùng secret mãi mãi.
+A key may permit both `v1` and `v2` during transition, but must have an end date. Once a key is promoted to **v2-only**, `v1` requests must be rejected even if the MAC computed with the old secret is valid. If stronger anti-downgrade protection is needed during dual support, prefer **separate key IDs or secrets per version**, or enforce per-client minimum profile binding; avoid sharing one secret across both profiles indefinitely.
 
-### 3.3. Tránh replay xuyên profile
+### 3.3. Preventing cross-profile replay
 
-Timestamp và nonce vẫn bắt buộc. Replay store nên dùng thao tác **insert-if-absent nguyên tử** với khóa tối thiểu chứa định danh credential nội bộ đáng tin và nonce; nếu cùng một secret/key được phép ký hai profile, **không tách namespace nonce theo `v1`/`v2`**. Tách nonce store theo profile có thể cho phép lặp cùng nonce ở hai phiên bản trong cửa sổ chuyển tiếp. Thời gian giữ nonce phải bao phủ cửa sổ timestamp cho phép, sai lệch đồng hồ và độ trễ xử lý dự kiến.
+Timestamp and nonce remain mandatory. The replay store should use an **atomic insert-if-absent** operation keyed at minimum by the trusted internal credential identifier and nonce; if the same secret/key is allowed to sign both profiles, **do not partition the nonce namespace by `v1`/`v2`**. Separating the nonce store by profile can allow replaying the same nonce across versions during the overlap window. Nonce retention must cover the allowed timestamp window, clock skew, and expected processing latency.
 
-HMAC được kiểm tra trên request cụ thể trước khi ghi nonce; request ký sai không được dùng để “chiếm” nonce của client hợp pháp. Nếu API có side effect, xem xét idempotency key/transaction ID độc lập: chống replay HMAC và ngăn nhân đôi giao dịch là hai kiểm soát có mục đích khác nhau.
+Verify the HMAC on the request before recording the nonce; invalidly signed requests must not "burn" a legitimate client's nonces. If the API causes side effects, enforce an independent idempotency key/transaction ID: HMAC anti-replay and business transaction deduplication serve different purposes.
 
-## 4. Chiến lược di trú từng bước
+## 4. Step-by-Step Migration Strategy
 
-### Giai đoạn 0 — Kiểm kê và cố định hợp đồng `v1`
+### Phase 0 — Inventory and freeze the `v1` contract
 
-Liệt kê client/SDK, phiên bản, route, vùng triển khai, gateway/WAF, ứng dụng quản lý HMAC key, vị trí verifier và bộ lọc bảo mật. Thu thập số request theo profile cũ và tỷ lệ lỗi theo nguyên nhân nội bộ (thiếu header, sai canonical, lệch đồng hồ, sai signature, replay). Không ghi secret hay nguyên văn Authorization/signature vào log.
+Catalog clients/SDKs, versions, routes, deployment regions, gateways/WAFs, applications managing HMAC keys, verifier locations, and security filters. Collect request volumes on the legacy profile and error rates by internal cause (missing headers, canonical mismatch, clock skew, bad signature, replay). Never log secrets or verbatim `Authorization`/signature values.
 
-Tạo **test vector `v1` bất biến**: method, raw URI/query, header, body bytes, canonical string và chữ ký kỳ vọng với secret thử nghiệm. Những vector này giúp phát hiện vô ý phá tương thích khi thêm profile mới.
+Create **immutable `v1` test vectors**: method, raw URI/query, headers, body bytes, canonical string, and expected signature using test secrets. These vectors catch accidental compatibility regressions when adding the new profile.
 
-### Giai đoạn 1 — Công bố hợp đồng `v2` và xây dựng verifier
+### Phase 1 — Publish the `v2` contract and build the verifier
 
-Định nghĩa rõ scheme/version, tên header, parsing, charset, canonical string, body digest, nonce và response lỗi. Tạo test vector `v2` cho cả client Java và các SDK khác. Bổ sung bộ parser chọn profile, kiểm soát quyền dùng profile theo key/client, replay store dùng chung và metric phân loại phiên bản.
+Specify scheme/version, header names, parsing, charset, canonical string, body digest, nonce, and error responses. Create `v2` test vectors for both Java clients and other SDKs. Add the profile-selecting parser, per-key/client profile authorization checks, shared replay store, and version-labeled metrics.
 
-Kiểm tra các route HMAC nhận đúng `Authorization`. Nếu hệ thống đang dùng Bearer hoặc nhiều loại authentication trong cùng ứng dụng Spring Security, phải định tuyến qua `SecurityFilterChain` phù hợp và quyết định rõ trường hợp có nhiều scheme. Không ghép HMACv2 với Bearer theo cách làm parser chấp nhận một phần token này, một phần token khác.
+Verify that HMAC routes receive `Authorization` intact. If the system uses Bearer or multiple authentication schemes in the same Spring Security application, route requests through appropriate `SecurityFilterChain` configurations and define rules for multi-scheme requests. Never combine HMACv2 and Bearer in a way that lets parsers accept parts of one token and parts of another.
 
-### Giai đoạn 2 — Dual-accept có kiểm soát, không dual-sign mơ hồ
+### Phase 2 — Controlled dual acceptance, without ambiguous dual signing
 
-Triển khai server hiểu hai profile trước khi client chuyển đổi. Trong thời gian song song, mỗi request mang **chính xác một** envelope hợp lệ và được xác minh bằng **một** profile. Không khuyến khích client gửi đồng thời `X-Auth-Signature` và `Authorization: HMACv2 ...`; server phải từ chối để tránh khác biệt giữa gateway và backend.
+Deploy the server supporting both profiles before clients begin switching. During overlap, each request carries **exactly one** valid envelope and is verified under **one** profile. Discourage clients from sending both `X-Auth-Signature` and `Authorization: HMACv2 ...`; the server should reject mixed envelopes to prevent gateway/backend discrepancies.
 
-Cho phép `v2` dần theo key ID/client ID qua feature flag hoặc policy; client nào còn `v1` tiếp tục trong thời hạn đã công bố. Ghi nhận profile đã **xác thực thành công** thay vì suy ra chỉ từ header mà request tự khai.
+Enable `v2` gradually per key ID/client ID via feature flags or policies; clients remaining on `v1` continue until the announced deadline. Record the profile that **actually authenticated successfully**, rather than trusting self-declared request headers.
 
-### Giai đoạn 3 — Canary, mở rộng và theo dõi
+### Phase 3 — Canary, expansion, and monitoring
 
-Chuyển một nhóm client thử nghiệm có khả năng rollback sang `v2`; xác minh request có body, upload lớn, ký query phức tạp, retry và luồng qua gateway. Sau đó mở dần theo nhóm tích hợp và vùng triển khai.
+Migrate a rollback-capable pilot cohort to `v2`; test requests with bodies, large uploads, complex query signing, retries, and gateway traversal. Then expand across integration cohorts and regions.
 
-Theo dõi `authentication_success`, `invalid_signature`, `missing_or_mixed_headers`, `timestamp_out_of_window`, `replay_rejected` theo profile, route và phiên bản SDK; theo dõi thêm thời gian xử lý verifier. Tránh dùng `keyId` hoặc `clientId` làm metrics label cardinality cao; dùng audit log có kiểm soát để truy vết từng client.
+Monitor `authentication_success`, `invalid_signature`, `missing_or_mixed_headers`, `timestamp_out_of_window`, and `replay_rejected` by profile, route, and SDK version, along with verifier latency. Avoid high-cardinality metric labels like `keyId` or `clientId`; use access-controlled audit logs for per-client tracing.
 
-### Giai đoạn 4 — Siết chính sách và loại bỏ `v1`
+### Phase 4 — Tighten policy and retire `v1`
 
-Khi client đã chuyển, gắn policy **v2-only** cho client/key đó. Công bố mốc ngừng `v1`, kiểm tra ngoại lệ đã phê duyệt, sau đó tắt `v1` theo mốc ở server; không chỉ xóa header khỏi tài liệu SDK. Quan sát số request `v1` vẫn tới từ mạng công khai để phát hiện thành phần chưa cập nhật.
+Once a client has migrated, set its policy to **v2-only**. Announce the `v1` retirement milestone, review approved exceptions, and disable `v1` on the server at the cutoff time; do not merely remove old headers from SDK documentation. Monitor remaining public `v1` traffic to detect unmigrated callers.
 
-Chỉ dọn parser, metric và tài liệu cũ sau khi hết cửa sổ hỗ trợ và không còn khách hàng cần `v1` theo chính sách. Nếu nghi ngờ compromise trong giai đoạn di trú, **thu hồi key compromised ngay**; migration không phải lý do để kéo dài grace period cho secret bị lộ.
+Remove legacy parsers, metrics, and docs only after the support window closes and no approved `v1` clients remain. If compromise is suspected during migration, **revoke the compromised key immediately**; migration is never a reason to extend a grace period for an exposed secret.
 
-### Giai đoạn 5 — Rollback khi phát hiện lỗi
+### Phase 5 — Rollback on failure
 
-Rollback có thể là chuyển SDK về gửi `v1` cho **những client vẫn được phép `v1`**, hoặc sửa lỗi proxy/parser `v2` rồi triển khai lại. Tránh âm thầm bật lại `v1` cho client đã v2-only: đó là hạ cấp chính sách và cần quyết định xử lý sự cố có kiểm soát, audit, hạn dùng và đánh giá rủi ro. Không khôi phục credential đã revoked.
+Rollback may mean reverting the SDK to send `v1` for **clients still allowed to use `v1`**, or fixing a `v2` proxy/parser bug and redeploying. Avoid silently re-enabling `v1` for clients already at `v2-only`: that is a policy downgrade requiring controlled incident governance, audit, expiration, and risk sign-off. Never restore revoked credentials.
 
-Sơ đồ tổng quan:
+Overview diagram:
 
 ```mermaid
 flowchart LR
-    A[Khóa hợp đồng v1 và test vectors] --> B[Server hỗ trợ v1 + v2]
-    B --> C[Canary client v2]
-    C --> D{Đo kiểm đạt?}
-    D -- Chưa --> E[Sửa SDK hoặc proxy, rollback canary được phép]
+    A[Lock v1 contract and test vectors] --> B[Server supports v1 + v2]
+    B --> C[Canary v2 clients]
+    C --> D{Checks pass?}
+    D -- No --> E[Fix SDK or proxy, roll back eligible canary]
     E --> C
-    D -- Đạt --> F[Mở rộng theo nhóm client]
-    F --> G[Chuyển key/client sang v2-only]
-    G --> H[Ngừng v1 theo thời hạn]
+    D -- Yes --> F[Expand across client cohorts]
+    F --> G[Switch keys/clients to v2-only]
+    G --> H[Retire v1 on schedule]
 ```
 
-## 5. Những điểm cần kiểm soát ở gateway, proxy và Spring Security
+## 5. Control Points Across Gateways, Proxies, and Spring Security
 
-**Gateway và trust boundary.** Bảo đảm gateway forward `Authorization` mới, không gỡ nhầm vì policy Bearer/Basic, không viết lại timestamp/nonce/signature, không thêm các header v1 tương đương “để tương thích”. Nếu gateway xác thực HMAC rồi chuyển danh tính xuống backend, phải xóa header định danh do client tự gửi và truyền principal qua kênh nội bộ đáng tin (ví dụ mTLS hoặc chứng thực gateway). Nếu backend cũng tự xác minh HMAC, nó phải thấy đúng representation của request theo canonical contract.
+**Gateway and trust boundaries.** Ensure gateways forward the new `Authorization` header without stripping it under Bearer/Basic policies, modifying timestamp/nonce/signature, or injecting equivalent `v1` headers "for compatibility." If the gateway verifies HMAC and passes identity downstream, strip client-supplied identity headers and transmit the principal over a trusted internal channel (such as mTLS or signed gateway assertions). If the backend also verifies HMAC, it must observe the exact request representation specified by the canonical contract.
 
-**URI/query.** Reverse proxy có thể thêm prefix, chuẩn hóa dấu gạch chéo, mã hóa lại path, sắp xếp lại query hoặc thay đổi host. Hợp đồng ký phải chỉ định server xác minh trên request-target nào. Không tin `X-Forwarded-Host`, `X-Original-URI` hoặc các header tương tự do Internet tự gửi; chỉ lấy metadata gốc từ proxy đã được tin cậy và cấu hình làm sạch các header đó.
+**URI/query.** Reverse proxies may add prefixes, normalize slashes, re-encode paths, reorder queries, or rewrite hosts. The signing contract must define which request-target the server verifies. Never trust Internet-supplied `X-Forwarded-Host`, `X-Original-URI`, or similar headers; read original metadata only from trusted proxies configured to sanitize those headers.
 
-**Body và streaming.** Nếu body digest nằm trong chữ ký, bộ verifier phải đọc/capture đúng byte payload dùng để ký mà không làm mất body trước controller. Với Servlet, cần wrapper hoặc giải pháp streaming phù hợp, có giới hạn kích thước và cơ chế tránh đọc vô hạn; với WebFlux dùng `WebFilter` và `DataBuffer` đúng vòng đời. Kiểm tra ảnh hưởng của gzip, charset và gateway body transformation theo hợp đồng ký.
+**Body and streaming.** When a body digest is signed, the verifier must read/capture the exact signed payload bytes without consuming the body before the controller runs. In Servlet, use a bounded wrapper or streaming approach that prevents unbounded buffering; in WebFlux, use a `WebFilter` managing `DataBuffer` lifecycles properly. Test gzip, charsets, and gateway body transformations against the signing contract.
 
-**Browser/CORS.** Nếu có browser client, header mới có thể kích hoạt preflight; cấu hình `Access-Control-Allow-Headers` cho `Authorization`, `X-HMAC-Timestamp`, `X-HMAC-Nonce`, `X-Content-SHA256` theo origin và method được phép. CORS chỉ là chính sách trình duyệt, không thay thế xác thực HMAC. Không nhúng shared secret lâu dài trong JavaScript công khai của trình duyệt.
+**Browser/CORS.** If browser clients exist, new headers may trigger preflight requests; configure `Access-Control-Allow-Headers` for `Authorization`, `X-HMAC-Timestamp`, `X-HMAC-Nonce`, and `X-Content-SHA256` per allowed origins and methods. CORS is a browser policy, not a replacement for HMAC authentication. Never embed long-lived shared secrets in public browser JavaScript.
 
-**Cache, CDN, logging.** `Authorization` thường thay đổi chính sách caching; kiểm tra không cache response nhạy cảm sai cách, và bộ lọc log/redaction đã nhận ra tên mới. Sử dụng TLS, `Cache-Control` khi phù hợp, và tránh ghi lại secret/signature/timestamp+nonce đầy đủ ở vị trí không có kiểm soát truy cập.
+**Caching, CDN, and logging.** `Authorization` often alters caching behavior; ensure sensitive responses are not mis-cached and log redaction rules recognize the new header names. Use TLS, appropriate `Cache-Control`, and avoid storing raw secrets, signatures, or full timestamp+nonce pairs in unprivileged locations.
 
-**Thứ tự filter.** Parser `v1`/`v2` và verifier HMAC phải chạy trước khi tạo principal. Sau xác thực cần kiểm tra chính sách client/key bị chặn rồi thực hiện authorization theo quyền nghiệp vụ. Chỉ thay header không được làm thay đổi quy tắc `403` khi client không đủ quyền hay `401` khi chữ ký sai.
+**Filter ordering.** The `v1`/`v2` parser and HMAC verifier must run before establishing a principal. After authentication, check blocked client/key policies and run business authorization. Changing headers alone must never alter the `403` vs `401` distinction between insufficient permissions and invalid signatures.
 
-## 6. Ví dụ Java: chọn đúng một envelope
+## 6. Java Example: Selecting Exactly One Envelope
 
-Hàm sau minh họa **phân loại cấu trúc header** tại một endpoint chỉ cho phép HMAC, trước bước tính HMAC. Các tên và cú pháp tương ứng với hợp đồng ví dụ ở trên. `readExactlyOneHeader` kiểm tra số giá trị do Servlet container trả về; parser cụ thể vẫn cần validate đầy đủ `Credential`, `Signature`, timestamp, nonce, digest, các ký tự bị cấm và byte encoding.
+The function below demonstrates **header structure classification** at an HMAC-only endpoint prior to HMAC computation. Names and syntax match the example contract above. `readExactlyOneHeader` checks the value count returned by the Servlet container; a full parser must still validate `Credential`, `Signature`, timestamp, nonce, digest, forbidden characters, and byte encoding.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -218,7 +218,7 @@ final class HmacHeaderMigration {
             readExactlyOneHeader(request, "X-HMAC-Timestamp");
             readExactlyOneHeader(request, "X-HMAC-Nonce");
             readExactlyOneHeader(request, "X-Content-SHA256");
-            // Parse chính xác Credential, Signature; cấm duplicate field.
+            // Strictly parse Credential and Signature; forbid duplicate fields.
             return Profile.V2;
         }
         if (legacy) {
@@ -258,9 +258,9 @@ final class HmacHeaderMigration {
 }
 ```
 
-**Giới hạn của ví dụ:** Đây mới là lớp chọn profile. Trong triển khai thật, cần xử lý việc proxy đã gộp header trùng thành một giá trị; cấm dấu phẩy đối với trường mà hợp đồng quy định đơn trị không chứa dấu phẩy; giới hạn kích thước header và parse `Authorization` theo grammar chính xác, không chỉ dùng `startsWith`. Các message exception là chi tiết nội bộ; response ra Internet nên giữ thông điệp lỗi xác thực chung, tránh tiết lộ key có tồn tại hay không.
+**Limitations of this example:** This is only the profile-selection layer. Production implementations must handle proxies folding duplicate headers into one value, forbid commas in single-valued fields where commas are disallowed, enforce header size limits, and parse `Authorization` against an exact grammar rather than `startsWith`. Exception messages are internal details; public responses should return generic authentication errors to avoid key enumeration.
 
-Sau bước chọn profile, verifier phải thực hiện theo thứ tự logic:
+After profile selection, the verifier must execute in this logical order:
 
 ```text
 profile = selectProfile(request)
@@ -279,56 +279,56 @@ principal = trustedClientPrincipal(credential.clientId)
 authorize(principal, route, action)
 ```
 
-Đây là **giả mã**, không phải đoạn chương trình biên dịch độc lập. Việc kiểm tra trạng thái client bị block dựa trên mapping credential trong kho nội bộ (có thể diễn ra sớm để tiết kiệm tài nguyên) nhưng chỉ được ghi nhận một request là “đã xác thực” sau khi MAC hợp lệ. `nonceStore.claimOnceAtomically` phải có TTL và phạm vi nhất quán giữa các instance. Giữ thời gian so sánh MAC không phụ thuộc vào vị trí byte sai, giới hạn kích thước và cách decode của MAC để tránh lỗi parser. Đồng thời phân biệt yêu cầu chống replay với cơ chế chống giao dịch trùng lặp.
+This is **pseudocode**, not a standalone compilable program. Checking whether a client is blocked relies on the internal credential mapping (and may happen early to save work), but a request may only be marked "authenticated" after the MAC validates. `nonceStore.claimOnceAtomically` must use consistent TTL and scoping across instances. Ensure MAC comparison timing does not depend on byte mismatch position, and bound MAC size and decoding to avoid parser issues. Also keep replay protection distinct from business duplicate-transaction controls.
 
-## 7. Bảng kiểm thử di trú header
+## 7. Header Migration Test Matrix
 
-| Trường hợp | Input hoặc tình huống | Kết quả mong đợi |
+| Test case | Input or scenario | Expected outcome |
 | --- | --- | --- |
-| `v1` trước thời hạn | Header `v1` đầy đủ, MAC đúng, key được phép `v1` | Xác thực thành công, phân quyền tiếp tục như cũ |
-| `v2` theo profile mới | `Authorization: HMACv2 ...`, timestamp, nonce, digest và MAC đúng | Xác thực thành công, log profile `v2` |
-| Chỉ đổi tên header, giữ MAC cũ | Canonical string v2 nhưng signature của v1 | Từ chối; không fallback profile |
-| Gửi cả hai profile | `X-Auth-Signature` và `Authorization: HMACv2 ...` | Từ chối vì envelope trộn |
-| Thiếu trường hoặc header lặp | Thiếu nonce hoặc có hai timestamp | Từ chối, không lấy ngẫu nhiên giá trị đầu tiên |
-| Hoa/thường tên header | `x-hmac-nonce` thay cho `X-HMAC-Nonce` | Kết quả nhất quán theo HTTP và canonical contract |
-| Chữ ký sai | Signature sai 1 byte hoặc Base64 không hợp lệ | Từ chối `401`, không cấp principal |
-| Key v2-only gửi v1 | MAC v1 đúng bằng secret cũ nhưng policy đã tắt v1 | Từ chối `401` theo chính sách profile |
-| Key đã thu hồi | Request v1 hoặc v2 dùng credential revoked | Cả hai đều bị từ chối |
-| Nonce lặp xuyên phiên bản | Dùng cùng key/nonce ở v1 và v2 trong cửa sổ hợp lệ | Replay store dùng chung từ chối lần claim sau |
-| Đồng hồ lệch | Timestamp quá cửa sổ cho phép | Từ chối, ghi lý do nội bộ `TIMESTAMP_OUT_OF_WINDOW` |
-| Proxy đổi path/query | Proxy thêm prefix hoặc đổi query normalization | Test vector phát hiện mismatch; sửa đúng hợp đồng |
-| Proxy strip Authorization | Header v2 biến mất trước verifier | Từ chối, cảnh báo lỗi triển khai gateway |
-| Body bị sửa | Body thực không khớp `X-Content-SHA256` | Từ chối, không chạy nghiệp vụ |
-| HTTP/2 và HTTP/1.1 | Cùng yêu cầu qua hai protocol khi representation tương đương | Canonical bytes/MAC đồng nhất theo hợp đồng |
-| Client không đủ quyền | MAC hợp lệ, profile được phép, thiếu permission | `403` từ authorization; không đánh đồng với signature lỗi |
-| CORS/browser | Preflight cho header mới, origin/method được phép | Chính sách CORS đúng; không lưu secret trong JS công khai |
-| Triển khai đa vùng | Một vùng mới hỗ trợ v2, vùng khác chưa cập nhật | Chặn rollout v2 đến khi mọi vùng đích hỗ trợ; không phát sinh lỗi ngẫu nhiên |
+| `v1` before deadline | Complete `v1` headers, valid MAC, key allowed `v1` | Authenticates successfully; authorization proceeds as before |
+| `v2` under new profile | `Authorization: HMACv2 ...`, valid timestamp, nonce, digest, and MAC | Authenticates successfully; logs profile `v2` |
+| Renamed headers only, old MAC kept | Canonical string `v2` with `v1` signature | Rejected; no profile fallback |
+| Both profiles sent | Both `X-Auth-Signature` and `Authorization: HMACv2 ...` | Rejected as mixed envelope |
+| Missing field or duplicate header | Missing nonce or two timestamps | Rejected, never arbitrarily picks first value |
+| Header name casing | `x-hmac-nonce` instead of `X-HMAC-Nonce` | Consistent result per HTTP and canonical contract |
+| Invalid signature | Signature wrong by 1 byte or invalid Base64 | Rejected `401`, no principal established |
+| `v2`-only key sends `v1` | Valid `v1` MAC with old secret, but policy disabled `v1` | Rejected `401` per profile policy |
+| Revoked key | `v1` or `v2` request using revoked credential | Both rejected |
+| Cross-version nonce reuse | Same key/nonce in `v1` and `v2` within valid window | Shared replay store rejects second claim |
+| Clock skew | Timestamp outside allowed window | Rejected, internal reason `TIMESTAMP_OUT_OF_WINDOW` |
+| Proxy alters path/query | Proxy adds prefix or normalizes query | Test vector catches mismatch; fix contract alignment |
+| Proxy strips Authorization | `v2` header disappears before verifier | Rejected, alerts gateway deployment bug |
+| Body tampered | Actual body does not match `X-Content-SHA256` | Rejected, no business execution |
+| HTTP/2 and HTTP/1.1 | Same request over both protocols with equivalent representation | Canonical bytes/MAC identical per contract |
+| Unauthorized client | Valid MAC, allowed profile, missing permission | `403` from authorization; not conflated with signature failure |
+| CORS/browser | Preflight for new headers, allowed origin/method | Proper CORS headers; no secrets stored in public JS |
+| Multi-region rollout | One region supports `v2`, another not yet updated | Block `v2` rollout until all target regions support it; avoid random failures |
 
-Ngoài mã HTTP, cần kiểm tra hệ thống **không tạo side effect** khi xác thực thất bại, audit/metrics không lộ credential, các retry có nonce mới theo hợp đồng, và key rotation không vô tình phục hồi profile cũ. Với request có query trùng tên, body rỗng hoặc ký tự Unicode, dùng test vector có byte và chữ ký kỳ vọng để bắt lỗi khác biệt giữa SDK, framework và gateway.
+Beyond HTTP status codes, verify the system produces **no side effects** on authentication failure, audits/metrics leak no credentials, retries use fresh nonces per contract, and key rotation never accidentally re-enables legacy profiles. For requests with duplicate query names, empty bodies, or Unicode characters, use test vectors with expected bytes and signatures to catch differences between SDKs, frameworks, and gateways.
 
-## 8. Các anti-pattern và cách xử lý
+## 8. Anti-Patterns and Remediations
 
-1. **“Thử tất cả header và chọn chữ ký khớp.”** Cách này tạo ambiguity và có thể đưa client đã v2-only quay về logic v1. Chọn profile một lần, kiểm tra policy rồi verify đúng profile.
-2. **Đổi tên header ở proxy mà quên canonical string.** Nếu tên được ký, chữ ký mất hiệu lực. Định nghĩa rõ canonical contract theo từng profile và end-to-end test qua proxy thật.
-3. **Tự động ghép header cũ và mới.** Khi hai nguồn khác giá trị, gateway và backend có thể quyết định khác nhau. Từ chối envelope trộn hoặc duplicate.
-4. **Đưa chữ ký vào `Authorization` nhưng không cập nhật gateway.** Header bị strip, Bearer middleware tiêu thụ hoặc log thô. Cập nhật routing/auth chain/redaction trước khi phát hành client.
-5. **Mở hai profile vô thời hạn.** Tăng surface tấn công, khó giải thích policy khi xảy ra sự cố. Gắn profile được phép theo key/client và mốc sunset có audit.
-6. **Dùng nonce store riêng cho mỗi profile của cùng một key.** Tạo điểm yếu replay xuyên giai đoạn song song. Đặt phạm vi replay theo credential thực tế và nonce, với insert nguyên tử.
-7. **Coi HMAC hợp lệ là đủ quyền.** Migration chỉ đổi authentication envelope; quyền truy cập route, tenant và hành động vẫn phải được xác minh độc lập.
-8. **Rollback bằng cách bật lại secret cũ bị lộ.** Credential compromised vẫn phải revoked; rollback cú pháp giao thức không được vô hiệu hóa chính sách ứng phó sự cố.
+1. **"Try all headers and accept whichever signature matches."** Creates ambiguity and can push `v2-only` clients back onto `v1` logic. Select a profile once, check policy, and verify only that profile.
+2. **Renaming headers at the proxy without updating the canonical string.** If header names are signed, the signature breaks. Specify canonical contracts per profile and run E2E tests through real proxies.
+3. **Automatically merging old and new headers.** When the two sources carry different values, gateway and backend may choose differently. Reject mixed or duplicate envelopes.
+4. **Moving the signature into `Authorization` without updating the gateway.** The header gets stripped, consumed by Bearer middleware, or logged raw. Update routing/auth chains/redaction before client release.
+5. **Keeping both profiles open indefinitely.** Expands attack surface and complicates incident triage. Bind allowed profiles to keys/clients with an audited sunset date.
+6. **Using separate nonce stores per profile for the same key.** Creates a cross-version replay gap during the overlap window. Scope replay by actual credential and nonce with atomic insert.
+7. **Treating a valid HMAC as sufficient authorization.** Migration changes only the authentication envelope; route, tenant, and action permissions must still be verified independently.
+8. **Rolling back by re-enabling a leaked old secret.** Compromised credentials must stay revoked; protocol syntax rollback must never override incident response policy.
 
-## 9. Checklist giao hàng cho migration header
+## 9. Header Migration Delivery Checklist
 
-- [ ] Đã công bố hợp đồng đầy đủ cho `v1` và `v2`, có test vector HMAC với dữ liệu thử nghiệm.
-- [ ] Server và gateway ở mọi vùng đích hiểu `v2` trước khi SDK bắt đầu gửi.
-- [ ] Parser chỉ chọn một profile, từ chối header trộn/duplicate và validate chặt trường bắt buộc.
-- [ ] Chính sách cho phép profile gắn với key/client và không fallback khi MAC sai.
-- [ ] Timestamp/nonce được kiểm tra; replay store nhất quán giữa các profile dùng cùng credential.
-- [ ] Canonical URI/query/header/body digest đã được kiểm thử xuyên gateway, Servlet/WebFlux và HTTP/2.
-- [ ] `Authorization` mới được chuyển tiếp đúng, không xung đột Bearer/Basic, log đã redact.
-- [ ] CORS, CDN/cache và các rule WAF được cập nhật theo luồng sử dụng thực tế.
-- [ ] Có metrics theo profile và cơ chế audit; không đưa secret hay chữ ký thô vào log.
-- [ ] Có canary, điều kiện go/no-go, mốc sunset `v1` và rollback có kiểm soát.
-- [ ] Key revoked vẫn bị từ chối; authorization và block-client policy vẫn hoạt động sau migration.
+- [ ] Published complete contracts for `v1` and `v2`, including HMAC test vectors with test data.
+- [ ] Servers and gateways in all target regions understand `v2` before SDKs begin sending it.
+- [ ] Parser selects exactly one profile, rejects mixed/duplicate headers, and strictly validates required fields.
+- [ ] Profile allowlists are bound per key/client with no fallback on MAC failure.
+- [ ] Timestamp/nonce checks are enforced; replay store is consistent across profiles sharing a credential.
+- [ ] Canonical URI/query/header/body digest verified across gateways, Servlet/WebFlux, and HTTP/2.
+- [ ] New `Authorization` header forwards cleanly without Bearer/Basic conflicts, and logs redact it.
+- [ ] CORS, CDN/cache, and WAF rules updated for actual traffic patterns.
+- [ ] Profile-labeled metrics and auditing in place; no secrets or raw signatures in logs.
+- [ ] Canary, go/no-go criteria, `v1` sunset milestone, and controlled rollback plan defined.
+- [ ] Revoked keys remain rejected; authorization and blocked-client policies still work post-migration.
 
-Di trú header thành công khi client và server có thể chuyển từ envelope `v1` sang `v2` mà **không thay đổi ngoài ý muốn các byte được ký, phạm vi tin cậy hoặc chính sách bảo mật**. Thiết kế profile tường minh, kiểm tra signature nghiêm ngặt, thực thi cùng chính sách key/client và rollout theo dữ liệu thực tế giúp quá trình chuyển đổi an toàn, dễ quan sát và có điểm kết thúc rõ ràng.
+Header migration succeeds when clients and servers transition from the `v1` to `v2` envelope **without unintended changes to signed bytes, trust boundaries, or security policy**. Explicit profile design, strict signature validation, unified key/client policy enforcement, and data-driven rollout make the transition safe, observable, and clearly bounded.

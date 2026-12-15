@@ -1,32 +1,32 @@
-# Realm role khác với client role
+# Realm Roles vs. Client Roles
 
-Keycloak hỗ trợ hai nơi định nghĩa role: ở cấp realm và ở cấp client. Khác biệt chính nằm ở phạm vi đặt tên và nơi quản lý ý nghĩa của role. Realm role được định nghĩa trong realm; client role thuộc một client cụ thể trong realm đó.
+Keycloak supports two places for defining roles: at the realm level and at the client level. The main difference lies in the naming scope and where the meaning of the role is managed. Realm roles are defined within the realm; client roles belong to a specific client within that realm.
 
-Cả hai đều có thể biểu diễn quyền hoặc vai trò nghiệp vụ, được gán cho người dùng trực tiếp hoặc gián tiếp, và được đưa vào token theo cấu hình. Chọn đúng loại role giúp tránh tên quyền mơ hồ, giảm phụ thuộc giữa ứng dụng và làm rõ ứng dụng nào chịu trách nhiệm diễn giải quyền.
+Both can represent permissions or business roles, can be assigned to users directly or indirectly, and can be included in tokens based on configuration. Choosing the right role type helps avoid ambiguous permission names, reduces coupling between applications, and clarifies which application is responsible for interpreting the permission.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích phạm vi của realm role và client role mà không đồng nhất phạm vi với quyền thực thi.
-- Đọc các claim role thường gặp trong access token Keycloak.
-- Chọn loại role phù hợp cho quyền dùng chung và quyền riêng của một ứng dụng.
-- Phân biệt role được gán cho chủ thể, role được đưa vào token và quyền mà API thực sự cho phép.
-- Nhận biết các sai lầm liên quan đến audience, client scope, service account và hệ thống đa tenant.
+- Explain the scope of realm roles and client roles without equating scope with execution permissions.
+- Read common role claims in a Keycloak access token.
+- Choose the appropriate role type for shared permissions and application-specific permissions.
+- Distinguish between roles assigned to a principal, roles included in a token, and permissions actually allowed by an API.
+- Identify pitfalls related to audience, client scopes, service accounts, and multi-tenant systems.
 
-Các ví dụ sử dụng OIDC để minh họa token và API, nhưng cách phân chia realm role, client role là mô hình role của Keycloak. Nếu tích hợp bằng SAML, dữ liệu role được truyền qua mapper và assertion theo cấu hình tương ứng, không qua cấu trúc JWT minh họa trong bài.
+The examples use OIDC to illustrate tokens and APIs, but the division between realm roles and client roles is Keycloak's role model. If integrating with SAML, role data is transmitted via mappers and assertions according to the corresponding configuration, not through the JWT structure illustrated in this lesson.
 
-## 2. Realm, client và role nằm ở đâu?
+## 2. Where Do Realms, Clients, and Roles Live?
 
-Giả sử tổ chức có realm `company`, trong đó có ba client:
+Suppose an organization has a realm named `company`, which contains three clients:
 
-- `employee-portal`: ứng dụng cổng nhân viên.
-- `orders-api`: API quản lý đơn hàng.
-- `billing-api`: API quản lý hóa đơn.
+- `employee-portal`: the employee portal application.
+- `orders-api`: the order management API.
+- `billing-api`: the invoice management API.
 
-Realm là ranh giới quản lý danh tính và cấu hình bảo mật của tập ứng dụng này. Client biểu diễn một ứng dụng hoặc thành phần tham gia giao thức theo thiết kế triển khai; chẳng hạn ứng dụng web yêu cầu đăng nhập hoặc API được mô hình hóa để quản lý quyền và audience.
+The realm is the management boundary for identities and security configurations of this set of applications. A client represents an application or protocol participant according to the deployment design; for example, a web application requiring login or an API modeled to manage permissions and audience.
 
-Role có thể được định nghĩa như sau:
+Roles can be defined as follows:
 
 ```text
 realm: company
@@ -52,172 +52,172 @@ realm: company
         +-- invoice-approver
 ```
 
-`employee` có danh tính thuộc phạm vi role của realm `company`. `order-reader` thuộc phạm vi client `orders-api`. Hai client khác nhau có thể cùng có role tên `reader` mà đó vẫn là hai role khác nhau.
+`employee` has an identity belonging to the role scope of the `company` realm. `order-reader` belongs to the scope of the `orders-api` client. Two different clients can both have a role named `reader` and they are still two distinct roles.
 
-Nếu `orders-api` và `billing-api` đều có role tên `admin`, việc chỉ lưu hoặc kiểm tra chuỗi `admin` sẽ làm mất thông tin quan trọng: quản trị ứng dụng nào? Với client role, danh tính đầy đủ cần bao gồm client sở hữu role.
+If both `orders-api` and `billing-api` have a role named `admin`, storing or checking only the string `admin` loses critical information: administering which application? With client roles, the full identity must include the client that owns the role.
 
-Một realm khác cũng có thể định nghĩa realm role tên `employee`. Hai realm role cùng tên ở hai realm không phải một đối tượng role dùng chung.
+Another realm can also define a realm role named `employee`. Two realm roles with the same name in two different realms are not a single shared role object.
 
-## 3. Bảng so sánh trực tiếp
+## 3. Direct Comparison Table
 
-| Tiêu chí | Realm role | Client role |
+| Criterion | Realm role | Client role |
 |---|---|---|
-| Nơi định nghĩa | Trong realm | Trong một client thuộc realm |
-| Phạm vi tên | Phân biệt bằng realm và tên role | Phân biệt bằng realm, client và tên role |
-| Ý nghĩa thường dùng | Vai trò hoặc phân loại có ý nghĩa chung cho nhiều ứng dụng | Quyền hoặc vai trò thuộc miền nghiệp vụ của một ứng dụng/API |
-| Có thể gán cho người dùng | Có | Có |
-| Có thể gán qua group | Có | Có |
-| Có thể tham gia composite role | Có, theo cấu hình | Có, theo cấu hình |
-| Vị trí claim thường gặp trong token OIDC | `realm_access.roles` | `resource_access.<client-id>.roles` |
-| Có tự cấp quyền ở mọi ứng dụng không | Không | Không |
-| Có tự bảo vệ endpoint của API không | Không | Không |
-| Ai phải diễn giải quyền | Ứng dụng hoặc lớp thực thi chính sách | Ứng dụng hoặc lớp thực thi chính sách |
-| Điểm cần quản trị | Tránh biến role dùng chung thành tập quyền ứng dụng khó kiểm soát | Tránh tạo quá nhiều role trùng ý nghĩa và tích hợp nhầm namespace |
+| Where defined | Within the realm | Within a client belonging to the realm |
+| Naming scope | Distinguished by realm and role name | Distinguished by realm, client, and role name |
+| Typical meaning | A role or classification with shared meaning across multiple applications | A permission or role belonging to the business domain of one application/API |
+| Can be assigned to users | Yes | Yes |
+| Can be assigned via groups | Yes | Yes |
+| Can participate in composite roles | Yes, according to configuration | Yes, according to configuration |
+| Common claim location in OIDC tokens | `realm_access.roles` | `resource_access.<client-id>.roles` |
+| Automatically grants permissions in every application? | No | No |
+| Automatically protects API endpoints? | No | No |
+| Who must interpret the permission | The application or policy enforcement layer | The application or policy enforcement layer |
+| Governance focus | Avoid turning shared roles into an unmanageable collection of application permissions | Avoid creating too many roles with overlapping meanings and integrating the wrong namespace |
 
-Những vị trí claim trên là cấu trúc thường gặp khi sử dụng các mapper role tương ứng của Keycloak. Mapper, client scope và cấu hình phát token có thể làm token có cấu trúc khác. Không coi một ví dụ token là hợp đồng mặc định bất biến cho mọi realm.
+These claim locations are common structures when using Keycloak's corresponding role mappers. Mappers, client scopes, and token issuance configurations can cause a token to have a different structure. Do not treat a token example as an immutable default contract for every realm.
 
-## 4. Realm role: dùng chung về ý nghĩa, không tự dùng chung về quyền
+## 4. Realm Roles: Shared in Meaning, Not Automatically Shared in Permissions
 
-Realm role phù hợp khi một khái niệm có cùng ý nghĩa trong nhiều ứng dụng và cần được quản lý ở cấp realm.
+Realm roles are suitable when a concept has the same meaning across multiple applications and needs to be managed at the realm level.
 
-Ví dụ:
+Examples:
 
-- `employee`: người có quan hệ nhân viên đã được xác nhận.
-- `external-contractor`: cộng tác viên ngoài tổ chức.
-- `finance-supervisor`: vai trò tổ chức được nhiều ứng dụng tài chính cùng sử dụng.
+- `employee`: a person with a confirmed employment relationship.
+- `external-contractor`: an external collaborator outside the organization.
+- `finance-supervisor`: an organizational role used across multiple financial applications.
 
-Một người dùng có realm role `employee` không vì thế tự động được đọc đơn hàng, phê duyệt hóa đơn hoặc quản trị cổng nhân viên. Mỗi ứng dụng phải có quy tắc cụ thể về việc nó chấp nhận role này để làm gì.
+A user having the realm role `employee` does not automatically gain permission to read orders, approve invoices, or administer the employee portal. Each application must have specific rules about what it accepts this role to do.
 
-Ví dụ chính sách có thể là:
+A policy example might look like this:
 
 ```text
 employee-portal:
-  employee -> được xem thông báo dành cho nhân viên
+  employee -> allowed to view announcements for employees
 
 orders-api:
-  employee -> chưa đủ để xem đơn hàng
-  order-reader của orders-api -> có quyền đọc đơn hàng theo phạm vi dữ liệu
+  employee -> not sufficient to view orders
+  order-reader of orders-api -> has permission to read orders within data scope
 
 billing-api:
-  employee -> chưa đủ để phê duyệt hóa đơn
-  invoice-approver của billing-api -> có quyền phê duyệt theo chính sách nghiệp vụ
+  employee -> not sufficient to approve invoices
+  invoice-approver of billing-api -> has permission to approve according to business policy
 ```
 
-Cụm từ “realm role áp dụng cho toàn realm” nên được hiểu là role được định nghĩa và có thể được tham chiếu ở cấp realm. Nó không phải một quyền quản trị toàn realm, cũng không tự trở thành quyền ở mọi client.
+The phrase "realm roles apply to the entire realm" should be understood to mean the role is defined and can be referenced at the realm level. It is neither a realm-wide administrative permission nor does it automatically become a permission in every client.
 
-### Khi realm role là lựa chọn hợp lý
+### When a Realm Role Is a Reasonable Choice
 
-Chọn realm role khi:
+Choose a realm role when:
 
-1. Khái niệm có một định nghĩa thống nhất giữa các ứng dụng tham gia.
-2. Có chủ sở hữu rõ ràng cho việc cấp và thu hồi role.
-3. Nhiều ứng dụng thực sự cần dùng chung khái niệm đó.
-4. Việc thay đổi ý nghĩa role được phối hợp giữa các bên sử dụng.
+1. The concept has a unified definition across the participating applications.
+2. There is a clear owner for granting and revoking the role.
+3. Multiple applications genuinely need to share that concept.
+4. Changes to the role's meaning are coordinated among the consuming parties.
 
-Không nên tạo realm role `orders-read`, `orders-write`, `billing-read`, `billing-approve` chỉ vì việc chọn menu realm role thuận tiện hơn. Cách đó vẫn có thể hoạt động, nhưng đưa toàn bộ danh mục quyền riêng của nhiều ứng dụng lên cùng một namespace và làm tăng phụ thuộc quản trị.
+Do not create realm roles `orders-read`, `orders-write`, `billing-read`, `billing-approve` merely because selecting the realm role menu is more convenient. That approach can still work, but it puts the entire catalog of application-specific permissions for multiple apps into a single namespace and increases governance dependencies.
 
-### Không phải mọi thuộc tính dùng chung đều nên là role
+### Not Every Shared Attribute Should Be a Role
 
-Các dữ liệu như mã nhân viên, tên phòng ban hoặc quốc gia không tự nhiên trở thành role chỉ vì nhiều ứng dụng cần đọc chúng. Nếu đó là dữ liệu mô tả người dùng, thuộc tính hồ sơ có thể phù hợp hơn; nếu đó là một tập người cần quản lý chung, group có thể hữu ích.
+Data such as employee ID, department name, or country does not naturally become a role just because multiple applications need to read it. If it is data describing a user, a profile attribute may be more suitable; if it is a set of people that needs to be managed together, a group may be useful.
 
-Role nên thể hiện một khái niệm có ý nghĩa trong quyết định cấp quyền. Tránh tạo một role cho từng giá trị dữ liệu chỉ để mang dữ liệu đó trong token.
+A role should represent a meaningful concept in an authorization decision. Avoid creating a role for each data value just to carry that data in a token.
 
-## 5. Client role: quyền thuộc về một ứng dụng hoặc API
+## 5. Client Roles: Permissions Belonging to an Application or API
 
-Client role phù hợp cho những quyền mà một ứng dụng có quyền định nghĩa và thay đổi theo nhu cầu nghiệp vụ của nó.
+Client roles are suitable for permissions that an application has the authority to define and change according to its business needs.
 
-Với `orders-api`:
+For `orders-api`:
 
-| Client role | Ý nghĩa ví dụ |
+| Client role | Example meaning |
 |---|---|
-| `order-reader` | Được thực hiện các thao tác đọc đơn hàng trong phạm vi được cấp |
-| `order-editor` | Được thay đổi các trường đơn hàng mà chính sách cho phép |
-| `order-canceller` | Được yêu cầu hủy đơn theo điều kiện nghiệp vụ |
+| `order-reader` | Permitted to perform order read operations within the granted scope |
+| `order-editor` | Permitted to modify order fields allowed by policy |
+| `order-canceller` | Permitted to request order cancellation under business conditions |
 
-Với `billing-api`:
+For `billing-api`:
 
-| Client role | Ý nghĩa ví dụ |
+| Client role | Example meaning |
 |---|---|
-| `invoice-reader` | Được đọc hóa đơn trong phạm vi được cấp |
-| `invoice-approver` | Được thực hiện bước phê duyệt hóa đơn |
+| `invoice-reader` | Permitted to read invoices within the granted scope |
+| `invoice-approver` | Permitted to perform the invoice approval step |
 
-Tách client role làm rõ rằng `order-editor` là một phần hợp đồng phân quyền của `orders-api`. Nhóm phát triển API có thể thay đổi cách kiểm tra nghiệp vụ mà không phải định nghĩa lại một realm role chung cho mọi ứng dụng.
+Separating client roles makes it clear that `order-editor` is part of the authorization contract of `orders-api`. The API development team can change how business checks work without having to redefine a shared realm role for every application.
 
-### Client role không phải role của bản thân client một cách tự động
+### Client Roles Are Not Automatically the Client's Own Roles
 
-Tên “client role” dễ tạo một hiểu nhầm: role thuộc client nào thì client đó tự có quyền ấy. Thực tế, đây là nơi định nghĩa role. Role còn phải được gán cho chủ thể phù hợp.
+The name "client role" easily creates a misconception: whichever client owns the role automatically has that permission. In reality, this is simply where the role is defined. The role still must be assigned to the appropriate principal.
 
-Chủ thể có thể là:
+The principal can be:
 
-- Một người dùng đăng nhập tương tác.
-- Người dùng nhận role qua group hoặc composite.
-- Service account của một client được cấu hình để gọi dịch vụ.
+- An interactively logged-in user.
+- A user receiving the role through a group or composite role.
+- The service account of a client configured to call a service.
 
-Định nghĩa `invoice-reader` dưới `billing-api` không tự cấp quyền này cho `employee-portal` hoặc cho mọi người đăng nhập vào `billing-api`.
+Defining `invoice-reader` under `billing-api` does not automatically grant this permission to `employee-portal` or to everyone logging into `billing-api`.
 
-Một ứng dụng nền gọi bằng client credentials có tập quyền gắn với service account theo cấu hình. Việc client xác thực thành công chứng minh danh tính của client trong giao thức, không tự chứng minh nó được đọc tất cả hóa đơn.
+A background application calling via client credentials has a set of permissions attached to its service account according to configuration. A client successfully authenticating proves the client's identity in the protocol; it does not automatically prove it is allowed to read all invoices.
 
-## 6. Role được gán, role trong token và quyền thực tế
+## 6. Assigned Roles, Roles in Tokens, and Actual Permissions
 
-Ba khái niệm này có liên hệ nhưng không đồng nhất.
+These three concepts are related but not identical.
 
 ```text
-Role có hiệu lực đối với chủ thể
+Effective roles for the principal
     |
-    | lọc theo cấu hình scope của client và yêu cầu cấp token
+    | filtered by client scope configuration and token request
     v
-Role được phép đưa vào token
+Roles allowed to be included in the token
     |
-    | protocol mapper và cấu hình loại token
+    | protocol mappers and token type configuration
     v
-Claim mà ứng dụng nhận được
+Claims received by the application
     |
-    | xác minh token + chính sách của ứng dụng + dữ liệu tài nguyên
+    | token verification + application policy + resource data
     v
-Quyết định cho phép hoặc từ chối
+Allow or deny decision
 ```
 
-### 6.1. Role có hiệu lực đối với chủ thể
+### 6.1. Effective Roles for the Principal
 
-Tập role có hiệu lực có thể đến từ:
+The set of effective roles can come from:
 
-- Gán trực tiếp cho người dùng.
-- Group mà người dùng tham gia và quan hệ kế thừa liên quan.
-- Composite role chứa các role khác.
-- Cơ chế ánh xạ được cấu hình khi liên kết nguồn danh tính hoặc thư mục.
+- Direct assignment to the user.
+- Groups the user belongs to and related inheritance relationships.
+- Composite roles containing other roles.
+- Mapping mechanisms configured when federating identity sources or directories.
 
-Nếu chỉ nhìn danh sách gán trực tiếp, bạn có thể bỏ sót quyền nhận qua group hoặc composite.
+If you only look at the direct assignment list, you may miss permissions received through groups or composites.
 
-### 6.2. Role được đưa vào token
+### 6.2. Roles Included in the Token
 
-Người dùng có role không bảo đảm role đó sẽ xuất hiện trong mọi token cấp cho mọi client. Những yếu tố cần kiểm tra gồm:
+A user having a role does not guarantee that role will appear in every token issued for every client. Factors to check include:
 
-- Role scope mappings của client hoặc client scope có hiệu lực.
-- Cấu hình Full Scope Allowed của client.
-- Các client scope mặc định, tùy chọn và scope được yêu cầu.
-- Protocol mapper đưa realm role hoặc client role vào claim nào.
-- Mapper có được bật cho access token, ID token hoặc loại đầu ra đang kiểm tra hay không.
+- Role scope mappings of the client or effective client scopes.
+- The client's Full Scope Allowed configuration.
+- Default, optional, and requested client scopes.
+- Which claim the protocol mapper places realm roles or client roles into.
+- Whether the mapper is enabled for access tokens, ID tokens, or the output type being inspected.
 
-Khi Full Scope Allowed được bật, phạm vi role có thể rộng hơn cần thiết. Khi tắt, cần cấu hình role scope phù hợp để chỉ cho phép những role cần đưa vào token. Dù ở chế độ nào, mapper và loại token vẫn quyết định dữ liệu thực tế xuất hiện ở đâu.
+When Full Scope Allowed is enabled, the role scope can be broader than necessary. When disabled, appropriate role scopes must be configured to allow only the roles that need to be included in the token. In either mode, mappers and token types still determine where the actual data appears.
 
-Role scope mapping không tự cấp role cho người dùng. Nó tham gia xác định role nào được phép thể hiện trong token; chủ thể vẫn cần có role có hiệu lực tương ứng.
+A role scope mapping does not by itself grant a role to a user. It participates in determining which roles are allowed to be represented in the token; the principal still needs to hold the corresponding effective role.
 
-### 6.3. Quyền được thực thi ở ứng dụng
+### 6.3. Permissions Enforced at the Application
 
-Token chứa `invoice-approver` không tự bảo vệ route HTTP nào. API phải xác minh token, đọc đúng claim và áp dụng chính sách tương ứng.
+A token containing `invoice-approver` does not automatically protect any HTTP route. The API must verify the token, read the right claim, and apply the corresponding policy.
 
-Ngay cả khi role hợp lệ, phê duyệt hóa đơn còn có thể yêu cầu:
+Even when the role is valid, approving an invoice may also require:
 
-- Người dùng thuộc cùng tenant với hóa đơn.
-- Giá trị hóa đơn không vượt hạn mức được giao.
-- Người phê duyệt không phải người tạo hóa đơn.
-- Hóa đơn đang ở trạng thái cho phép phê duyệt.
+- The user belongs to the same tenant as the invoice.
+- The invoice amount does not exceed the assigned limit.
+- The approver is not the invoice creator.
+- The invoice is in a state that allows approval.
 
-Role là một phần đầu vào của quyết định phân quyền, không phải bản thay thế toàn bộ quy tắc nghiệp vụ.
+A role is one input to an authorization decision, not a replacement for all business rules.
 
-## 7. Đọc realm role và client role trong access token
+## 7. Reading Realm Roles and Client Roles in an Access Token
 
-Một payload access token minh họa có thể như sau:
+An illustrative access token payload might look like this:
 
 ```json
 {
@@ -238,85 +238,85 @@ Một payload access token minh họa có thể như sau:
 }
 ```
 
-Đây là dữ liệu minh họa để đọc cấu trúc, không phải token có thể sử dụng để gọi API.
+This is illustrative data for reading the structure, not a token that can be used to call an API.
 
-### Diễn giải từng phần
+### Interpreting Each Part
 
-- `realm_access.roles` chứa realm role `employee` theo mapper đang được sử dụng.
-- `resource_access.orders-api.roles` chứa client role `order-reader` của `orders-api`.
-- `aud` mô tả đối tượng nhận token; ở đây là `orders-api`.
-- `azp` cho biết client liên quan đến việc yêu cầu token theo ngữ cảnh token; ở đây là `employee-portal`.
-- `scope` là claim scope của giao thức theo cấu hình, không phải danh sách tất cả role của người dùng.
+- `realm_access.roles` contains the realm role `employee` according to the mapper being used.
+- `resource_access.orders-api.roles` contains the client role `order-reader` of `orders-api`.
+- `aud` describes the intended recipient of the token; here it is `orders-api`.
+- `azp` indicates the client associated with requesting the token in the token context; here it is `employee-portal`.
+- `scope` is the protocol scope claim per configuration, not the list of all roles of the user.
 
-Ứng dụng phải kiểm tra đúng namespace. `resource_access.orders-api.roles` và `resource_access.billing-api.roles` có ý nghĩa khác nhau, dù trong cả hai mảng có cùng chuỗi `reader`.
+The application must check the exact namespace. `resource_access.orders-api.roles` and `resource_access.billing-api.roles` have different meanings, even if both arrays contain the same string `reader`.
 
-Nếu API sử dụng một mapper tùy biến đưa role vào claim khác, ứng dụng cần đọc theo hợp đồng đó. Không nên thử đọc lần lượt mọi claim và cho phép truy cập ngay khi tìm thấy một chuỗi có vẻ phù hợp.
+If an API uses a custom mapper that places roles into a different claim, the application must read according to that contract. Do not try reading every claim in turn and grant access as soon as a seemingly matching string is found.
 
-### Thiếu claim không có nghĩa là có quyền mặc định
+### Missing Claims Do Not Mean Default Permission
 
-Nếu token không có `resource_access.orders-api`, API phải xử lý như không có role cần thiết theo hợp đồng đang áp dụng. Không lấy role của một client khác để bù vào hoặc xem thiếu claim là trường hợp “người dùng nội bộ nên được cho phép”.
+If the token does not contain `resource_access.orders-api`, the API must treat it as lacking the required role under the applicable contract. Do not take roles from another client to compensate or treat a missing claim as a case of "internal user should be allowed."
 
-Trong một bước điều tra, việc thiếu claim có thể do chưa gán role, scope chưa cho phép, mapper chưa đưa claim vào loại token đó hoặc đang dùng token phát hành trước khi đổi cấu hình. Các nguyên nhân này cần được kiểm tra tại nguồn.
+During an investigation step, a missing claim may be due to an unassigned role, a scope not allowing it, a mapper not emitting the claim into that token type, or using a token issued before a configuration change. These causes need to be checked at the source.
 
-## 8. Audience và role là hai phép kiểm tra khác nhau
+## 8. Audience and Role Are Two Separate Checks
 
-Một lỗi nghiêm trọng là chỉ kiểm tra token có chữ ký hợp lệ và có role cần thiết, nhưng không kiểm tra token có được phát hành cho API này hay không.
+A serious mistake is checking only that a token has a valid signature and the required role, without checking whether the token was issued for this API.
 
-Ví dụ một token dùng cho `employee-portal` có thể chứa dữ liệu role do cấu hình phạm vi quá rộng. Nếu `orders-api` chỉ tìm chuỗi `order-reader` rồi cho phép, API có thể chấp nhận token không dành cho mình.
+For example, a token intended for `employee-portal` might contain role data due to an overly broad scope configuration. If `orders-api` merely looks for the string `order-reader` and allows access, the API may accept a token not intended for it.
 
-Ngược lại, `aud` có `orders-api` cũng không tự cấp quyền đọc đơn hàng. Nó xác định đối tượng nhận; API vẫn cần kiểm tra quyền cụ thể.
+Conversely, having `orders-api` in `aud` does not automatically grant permission to read orders. It identifies the intended recipient; the API still needs to check specific permissions.
 
-Một trình tự khái quát:
+A general sequence:
 
 ```text
-1. Xác minh token bằng cơ chế tin cậy đã cấu hình.
-2. Kiểm tra issuer và các điều kiện thời gian cần thiết.
-3. Kiểm tra audience có cho phép orders-api nhận token này.
-4. Đọc client role trong namespace orders-api.
-5. Yêu cầu order-reader cho thao tác đọc đơn hàng.
-6. Kiểm tra tenant, quyền sở hữu và điều kiện của từng tài nguyên.
+1. Verify the token using the configured trust mechanism.
+2. Check the issuer and required time conditions.
+3. Check that the audience allows orders-api to accept this token.
+4. Read client roles in the orders-api namespace.
+5. Require order-reader for order read operations.
+6. Check tenant, ownership, and per-resource conditions.
 ```
 
-Không dùng `azp` để thay thế kiểm tra `aud`. Biết ứng dụng nào đã yêu cầu token là thông tin khác với biết API nào được phép tiếp nhận token.
+Do not use `azp` as a substitute for checking `aud`. Knowing which application requested the token is different information from knowing which API is permitted to accept the token.
 
-Trong Keycloak, cách thêm audience phụ thuộc các mapper và client scope được cấu hình. Việc tạo hoặc gán một client role không nên được coi là bằng chứng rằng token chắc chắn có audience mong muốn. Hãy kiểm tra token thực tế của từng luồng.
+In Keycloak, how audiences are added depends on configured mappers and client scopes. Creating or assigning a client role should not be taken as proof that the token definitely has the expected audience. Inspect the actual token for each flow.
 
-## 9. Chọn loại role bằng câu hỏi về chủ sở hữu ý nghĩa
+## 9. Choosing a Role Type by Asking Who Owns the Meaning
 
-Thay vì hỏi “role này có nhiều người dùng không”, hãy hỏi “ai sở hữu định nghĩa và khi thay đổi thì ứng dụng nào chịu ảnh hưởng?”.
+Instead of asking "does this role have many users?", ask "who owns the definition and which applications are affected when it changes?".
 
-| Nhu cầu | Lựa chọn khởi đầu hợp lý | Lý do |
+| Need | Reasonable starting choice | Reason |
 |---|---|---|
-| Xác định người thuộc lực lượng nhân viên trong nhiều ứng dụng | Realm role `employee`, nếu đây là điều kiện cấp quyền chung | Có ý nghĩa thống nhất trên nhiều ứng dụng |
-| Cho phép sửa đơn hàng | Client role của `orders-api` | Quyền thuộc miền nghiệp vụ của API đơn hàng |
-| Cho phép phê duyệt hóa đơn | Client role của `billing-api` | Quy tắc thay đổi theo ứng dụng hóa đơn |
-| Gom người dùng theo phòng kế toán | Group, rồi gắn các role phù hợp | Đây là nhu cầu quản lý thành viên và cấp quyền theo tập |
-| Lưu mã số nhân viên | Thuộc tính hồ sơ được bảo vệ quyền ghi | Là dữ liệu định danh nghiệp vụ, không tự là quyền |
-| Ghi nhận thành viên tenant | Mô hình membership được thiết kế rõ ràng | Một role dùng chung chưa đủ biểu diễn phạm vi tenant |
-| Cấp quyền quản trị Keycloak | Role quản trị tích hợp và cơ chế ủy quyền phù hợp | Khác với role nghiệp vụ chỉ trùng tên `admin` |
+| Identify people belonging to the employee workforce across multiple applications | Realm role `employee`, if this is a shared authorization condition | Has consistent meaning across multiple applications |
+| Allow editing orders | Client role of `orders-api` | Permission belongs to the order API's business domain |
+| Allow approving invoices | Client role of `billing-api` | Rules change per the billing application |
+| Group users by accounting department | Group, then attach appropriate roles | This is a membership management and set-based assignment need |
+| Store employee ID | Write-protected profile attribute | Business identifier data, not a permission itself |
+| Record tenant membership | Explicitly designed membership model | A single shared role is insufficient to represent tenant scope |
+| Grant Keycloak administrative permissions | Built-in admin roles and appropriate delegation mechanisms | Distinct from a business role that happens to share the name `admin` |
 
-Đây là hướng thiết kế, không phải lệnh cấm dùng realm role cho quyền ứng dụng. Một hệ thống nhỏ có thể chủ động quản lý quyền ở realm nếu có lý do rõ ràng. Điều quan trọng là chấp nhận các hệ quả về phạm vi tên, quyền quản trị và phụ thuộc giữa ứng dụng.
+This is design guidance, not a ban on using realm roles for application permissions. A small system might deliberately manage permissions at the realm level if there is a clear reason. What matters is accepting the consequences regarding naming scope, administrative permissions, and inter-application dependencies.
 
-### Dấu hiệu nên chuyển về client role
+### Signs You Should Move to Client Roles
 
-- Tên realm role phải luôn có tiền tố ứng dụng để tránh trùng.
-- Mỗi nhóm ứng dụng muốn thay đổi danh mục role độc lập.
-- Một role cùng tên đang bị hai ứng dụng diễn giải khác nhau.
-- Client nhận quá nhiều role không liên quan trong token.
-- Người vận hành khó biết ai chịu trách nhiệm phê duyệt việc cấp một role.
+- Realm role names constantly need application prefixes to avoid collisions.
+- Each application team wants to change its role catalog independently.
+- A role with the same name is being interpreted differently by two applications.
+- Clients receive too many unrelated roles in their tokens.
+- Operators have difficulty knowing who is responsible for approving the grant of a role.
 
-### Dấu hiệu realm role có thể phù hợp
+### Signs a Realm Role May Be Appropriate
 
-- Nhiều ứng dụng đã thống nhất một khái niệm chung.
-- Quyền cấp và thu hồi được sở hữu ở cấp tổ chức.
-- Thay đổi vai trò cần được áp dụng nhất quán cho nhiều ứng dụng.
-- Danh mục role chung đủ nhỏ và có tài liệu về ý nghĩa.
+- Multiple applications have agreed on a single shared concept.
+- Granting and revoking authority is owned at the organizational level.
+- Role changes need to be applied consistently across multiple applications.
+- The shared role catalog is small enough and has documented semantics.
 
-## 10. Kết hợp hai loại role bằng group và composite
+## 10. Combining Both Role Types with Groups and Composites
 
-Bạn không cần chọn một loại duy nhất cho toàn bộ realm. Một thiết kế thường có cả realm role, client role và group, mỗi thành phần giải quyết một vấn đề riêng.
+You do not need to choose a single type for the entire realm. A design often includes realm roles, client roles, and groups, with each component solving a distinct problem.
 
-Ví dụ:
+Example:
 
 ```text
 Group: /departments/finance
@@ -330,11 +330,11 @@ Group: /departments/finance/approvers
     billing-api: invoice-approver
 ```
 
-Group giúp quản lý ai thuộc tập nào. Role mô tả quyền hoặc vai trò được cấp cho tập đó. Chính sách quản lý thành viên group cần được bảo vệ vì thay đổi membership có thể tương đương cấp quyền.
+Groups manage who belongs to which set. Roles describe the permissions or responsibilities granted to that set. Group membership management policies must be protected because changing membership can be equivalent to granting permissions.
 
-### Composite role
+### Composite Roles
 
-Một composite role có thể gom các role thành một gói. Chẳng hạn realm role `finance-supervisor` được thiết kế chứa:
+A composite role can bundle roles into a package. For example, the realm role `finance-supervisor` is designed to contain:
 
 ```text
 finance-supervisor
@@ -342,91 +342,91 @@ finance-supervisor
   -> reporting-api: finance-report-reader
 ```
 
-Khi được gán composite, chủ thể có thể nhận quyền hiệu lực từ các role thành phần. Việc các role nào xuất hiện trong token vẫn phụ thuộc scope và mapper của luồng cấp token.
+When assigned the composite, the principal can receive effective permissions from the component roles. Which roles appear in a token still depends on the scopes and mappers of the token issuance flow.
 
-Composite này tiện cho quản trị, nhưng tạo ra phụ thuộc: thêm một role thành phần có thể tăng quyền cho toàn bộ người đang có `finance-supervisor`. Vì vậy cần rà soát tác động trước khi thay đổi thành phần composite.
+This composite is convenient for administration, but it creates coupling: adding a component role can expand permissions for everyone holding `finance-supervisor`. Therefore, impact must be reviewed before changing composite membership.
 
-Không dùng composite chỉ để che giấu một tập quyền không có chủ sở hữu rõ ràng. Người phê duyệt role tổng cần hiểu những quyền quan trọng mà nó kéo theo.
+Do not use a composite simply to hide a set of permissions that has no clear owner. Approvers of the composite role need to understand the significant permissions it brings along.
 
-### Cẩn thận khi thu hồi
+### Be Careful When Revoking
 
-Xóa một role gán trực tiếp chưa chắc đã thu hồi quyền nếu người dùng còn nhận cùng role qua group hoặc composite. Khi điều tra quyền, cần xem tập role có hiệu lực và nguồn cấp của từng role.
+Removing a directly assigned role does not necessarily revoke the permission if the user still receives the same role through a group or composite. When investigating permissions, you must inspect the effective role set and the grant sources of each role.
 
-## 11. Các bước cấu hình và xác minh không phụ thuộc giao diện cụ thể
+## 11. UI-Independent Configuration and Verification Steps
 
-Tên mục và vị trí trong Admin Console có thể thay đổi giữa phiên bản. Quy trình dưới đây tập trung vào kết quả cấu hình cần đạt.
+Menu names and locations in the Admin Console may change between versions. The workflow below focuses on the configuration outcomes to achieve.
 
-### Bước 1: định nghĩa hợp đồng quyền
+### Step 1: Define the Permission Contract
 
-Lập danh sách:
+Create a list:
 
-| Quyền hoặc vai trò | Nơi định nghĩa | Bên sở hữu | Nơi kiểm tra |
+| Permission or role | Where defined | Owner | Where checked |
 |---|---|---|---|
-| `employee` | Realm `company` | Quản trị danh tính tổ chức | Cổng nhân viên và các ứng dụng có nhu cầu |
-| `order-reader` | Client `orders-api` | Nhóm nghiệp vụ đơn hàng | API đơn hàng |
-| `invoice-approver` | Client `billing-api` | Nhóm nghiệp vụ hóa đơn | API hóa đơn |
+| `employee` | Realm `company` | Organizational identity governance | Employee portal and apps that need it |
+| `order-reader` | Client `orders-api` | Order business team | Orders API |
+| `invoice-approver` | Client `billing-api` | Billing business team | Billing API |
 
-Tài liệu cần mô tả hành động được phép và phạm vi dữ liệu, thay vì chỉ ghi tên role.
+Documentation should describe the allowed actions and data scope, rather than just listing role names.
 
-### Bước 2: tạo role đúng nơi
+### Step 2: Create Roles in the Right Place
 
-Trong realm mục tiêu, tạo `employee` dưới danh mục realm role. Trong client `orders-api`, tạo `order-reader` dưới danh mục role của client. Trong `billing-api`, tạo `invoice-approver` tương tự.
+In the target realm, create `employee` under the realm roles section. In the `orders-api` client, create `order-reader` under the client's roles section. In `billing-api`, create `invoice-approver` similarly.
 
-Nếu dùng Admin REST API, không nhầm client ID hiển thị với định danh nội bộ của client. Một số đường dẫn quản trị nhận UUID nội bộ của client; trong claim `resource_access`, khóa thường là client ID theo cấu hình mapper. Sử dụng đúng loại định danh ở từng nơi.
+If using the Admin REST API, do not confuse the displayed client ID with the client's internal identifier. Some management endpoints take the client's internal UUID; in the `resource_access` claim, the key is typically the client ID according to mapper configuration. Use the right identifier type in each place.
 
-### Bước 3: gán quyền cho chủ thể thử nghiệm
+### Step 3: Assign Permissions to a Test Principal
 
-Tạo người dùng thử nghiệm và gán:
+Create a test user and assign:
 
 ```text
 realm role: employee
-client role của orders-api: order-reader
+client role of orders-api: order-reader
 ```
 
-Không gán `invoice-approver` để có thể kiểm tra một trường hợp bị từ chối. Nếu dùng group, ghi rõ role đến từ group nào.
+Do not assign `invoice-approver` so you can test a denied case. If using groups, note clearly which group each role comes from.
 
-### Bước 4: cấu hình phạm vi token
+### Step 4: Configure Token Scope
 
-Với client yêu cầu token:
+For the client requesting tokens:
 
-- Chọn các client scope cần có.
-- Cấu hình role scope mappings phù hợp.
-- Cấu hình mapper đưa realm role và client role vào claim được thỏa thuận.
-- Cấu hình audience cho API mục tiêu bằng cơ chế phù hợp.
-- Kiểm tra cấu hình loại token mà API sẽ nhận.
+- Select the required client scopes.
+- Configure appropriate role scope mappings.
+- Configure mappers to place realm roles and client roles into the agreed claims.
+- Configure the audience for the target API using the appropriate mechanism.
+- Check the token type configuration that the API will receive.
 
-Mục tiêu là token mang đúng dữ liệu cần thiết cho API nhận token. Không cần đưa mọi role của mọi ứng dụng vào token chỉ để thuận tiện kiểm tra.
+The goal is for the token to carry just the data needed for the receiving API. There is no need to put every role of every application into the token merely for testing convenience.
 
-### Bước 5: lấy token mới và đối chiếu
+### Step 5: Obtain a New Token and Inspect It
 
-Dùng luồng xác thực phù hợp cho client rồi kiểm tra payload của access token mới trong môi trường thử nghiệm. Không chia sẻ token thật qua công cụ giải mã công khai.
+Use the appropriate authentication flow for the client and inspect the payload of the new access token in a test environment. Do not share real tokens through public decoding tools.
 
-Đối chiếu ít nhất:
+Verify at least:
 
 ```text
-issuer đúng realm?
-audience có API mục tiêu?
-realm_access chứa role chung được phép đưa vào?
-resource_access chứa role của đúng client?
-role không được cấp có vắng mặt?
-token được phát hành sau khi cấu hình thay đổi?
+issuer matches the realm?
+audience includes the target API?
+realm_access contains allowed shared roles?
+resource_access contains roles of the right client?
+ungranted roles are absent?
+token was issued after the configuration change?
 ```
 
-Giải mã payload chỉ giúp quan sát nội dung. Ứng dụng vẫn phải xác minh token bằng cơ chế tin cậy trước khi dùng claim để ra quyết định.
+Decoding the payload only helps observe its contents. The application must still verify the token with the trust mechanism before using claims to make decisions.
 
-### Bước 6: kiểm tra API thực tế
+### Step 6: Test the Actual API
 
-Cho người dùng gọi:
+Have the user call:
 
-- Một endpoint đọc đơn hàng: được phép khi đủ điều kiện dữ liệu.
-- Một endpoint sửa đơn hàng: bị từ chối nếu chỉ có `order-reader`.
-- Một endpoint phê duyệt hóa đơn: bị từ chối khi không có role và audience phù hợp.
+- An order read endpoint: allowed when data conditions are satisfied.
+- An order edit endpoint: denied if holding only `order-reader`.
+- An invoice approval endpoint: denied without the appropriate role and audience.
 
-Phản hồi cụ thể theo hợp đồng API; trường hợp chưa xác thực và trường hợp đã xác thực nhưng thiếu quyền cần được phân biệt rõ trong thiết kế.
+Specific responses follow the API contract; unauthenticated cases and authenticated-but-unauthorized cases must be clearly distinguished in the design.
 
-## 12. Ví dụ chính sách kiểm tra ở API
+## 12. Example API Check Policy
 
-Đoạn giả mã dưới đây diễn tả yêu cầu, không gắn với thư viện hay ngôn ngữ lập trình:
+The pseudocode below expresses requirements and is not tied to any programming language or library:
 
 ```text
 function mayReadOrder(request, order):
@@ -450,85 +450,85 @@ function mayReadOrder(request, order):
     return ALLOW
 ```
 
-Hàm `verifyAccessToken` ở đây đại diện cho toàn bộ kiểm tra cần thiết theo cấu hình và giao thức của hệ thống, không phải chỉ thao tác giải mã JSON.
+The `verifyAccessToken` function here represents all checks required by the system's configuration and protocol, not just JSON decoding.
 
-Không thay phép kiểm tra `orders-api` bằng cách quét toàn bộ `resource_access` để tìm `order-reader`. Một client không được quyền xác định chính sách cho API khác chỉ bằng cách có role trùng tên.
+Do not replace checking `orders-api` by scanning all of `resource_access` for `order-reader`. One client must not be able to dictate policy for another API simply by having a role with the same name.
 
-Nếu một endpoint chấp nhận cả realm role và client role theo những đường quyền khác nhau, hãy biểu diễn điều kiện rõ ràng và có chủ ý. Không sử dụng quy tắc mơ hồ như “có bất kỳ role nào thì được truy cập”.
+If an endpoint accepts both realm roles and client roles along different authorization paths, express the condition explicitly and deliberately. Do not use vague rules such as "if the user has any role, grant access."
 
-## 13. Realm role và client role trong hệ thống đa tenant
+## 13. Realm Roles and Client Roles in Multi-Tenant Systems
 
-Giả sử một realm phục vụ tenant A và tenant B. Người dùng có client role `invoice-approver` của `billing-api` và chỉ là người phê duyệt của tenant A.
+Suppose one realm serves tenant A and tenant B. A user has the client role `invoice-approver` of `billing-api` and is only an approver for tenant A.
 
-Role đó cho biết loại hành động được phép, nhưng tự nó chưa cho biết tenant nào. Nếu API chỉ kiểm tra role rồi cho phê duyệt mọi hóa đơn, người dùng có thể truy cập chéo tenant.
+That role indicates the type of action allowed, but by itself does not indicate which tenant. If the API only checks the role and allows approving any invoice, the user could perform cross-tenant access.
 
-Một quyết định đầy đủ cần ít nhất:
+A complete decision needs at least:
 
 ```text
-có quyền thực hiện hành động
-AND có quan hệ được phê duyệt với tenant của tài nguyên
-AND thỏa điều kiện nghiệp vụ của tài nguyên
+has permission to perform the action
+AND has an approved relationship with the resource's tenant
+AND satisfies business conditions of the resource
 ```
 
-Bạn có thể thiết kế tenant bằng realm riêng, mô hình tổ chức được hỗ trợ, group, claim hoặc dịch vụ membership, tùy kiến trúc. Trong mọi trường hợp, cần xác định nguồn có thẩm quyền và quyền ghi đối với membership.
+You can design tenants using separate realms, supported organization models, groups, claims, or a membership service, depending on architecture. In all cases, you must determine the authoritative source and write permissions for membership.
 
-Không cho người dùng tự sửa thuộc tính `tenantId` rồi dùng trực tiếp nó để xác nhận quyền truy cập. Việc chuyển loại role từ realm sang client không tự sửa lỗ hổng phạm vi dữ liệu này.
+Do not allow users to edit their own `tenantId` attribute and then use it directly to confirm access. Changing the role type from realm to client does not by itself fix this data-scope vulnerability.
 
-## 14. Thu hồi, đổi tên và chuyển đổi loại role
+## 14. Revocation, Renaming, and Role Type Migration
 
-### Thu hồi role có độ trễ tại token đã phát hành
+### Role Revocation Has Latency in Already-Issued Tokens
 
-Khi bỏ role khỏi người dùng, token mới có thể phản ánh tập quyền mới theo cấu hình. Access token cũ vẫn mang các claim đã được phát hành và có thể tiếp tục được API chấp nhận cho đến khi hết hiệu lực hoặc cơ chế thu hồi có tác dụng.
+When a role is removed from a user, new tokens can reflect the new permission set according to configuration. Old access tokens still carry the claims that were issued and may continue to be accepted by APIs until they expire or a revocation mechanism takes effect.
 
-Vì vậy, thay đổi role nhạy cảm cần xem xét thời hạn token, phiên, cách API kiểm tra token và yêu cầu kết thúc hoặc làm mới phiên. Không đánh giá việc thu hồi chỉ bằng cách xem danh sách role hiện tại trong Admin Console.
+Therefore, sensitive role changes require considering token lifetimes, sessions, how APIs validate tokens, and requirements to terminate or refresh sessions. Do not assess revocation solely by looking at the current role list in the Admin Console.
 
-### Đổi tên role là thay đổi hợp đồng
+### Renaming a Role Is a Contract Change
 
-Nếu API đang kiểm tra `order-reader`, đổi tên thành `orders.read` mà không phối hợp có thể khiến người dùng hợp lệ bị từ chối. Ngược lại, cho phép đồng thời quá nhiều tên tương đương trong thời gian dài làm chính sách khó quản lý.
+If an API checks `order-reader`, renaming it to `orders.read` without coordination can cause legitimate users to be denied. Conversely, allowing too many equivalent names simultaneously for a long period makes policies hard to manage.
 
-Một thay đổi tên hoặc chuyển từ realm role sang client role cần kế hoạch:
+A rename or migration from a realm role to a client role needs a plan:
 
-1. Xác định ứng dụng, group, composite, mapper và quy trình provisioning đang tham chiếu role.
-2. Tạo role đích và cấu hình token cần thiết.
-3. Triển khai chính sách chuyển tiếp có thời hạn nếu cần.
-4. Chuyển các phép gán role và kiểm tra trường hợp cho phép, từ chối.
-5. Chờ xử lý token cũ theo kế hoạch.
-6. Gỡ đường chuyển tiếp và role cũ sau khi xác nhận không còn phụ thuộc.
+1. Inventory applications, groups, composites, mappers, and provisioning workflows referencing the role.
+2. Create the target role and required token configuration.
+3. Roll out a time-bound transition policy if needed.
+4. Migrate role assignments and test both allow and deny cases.
+5. Wait for old tokens to expire or be handled according to plan.
+6. Remove the transition path and old role after confirming no dependencies remain.
 
-Không coi hai role cùng tên nhưng ở hai phạm vi khác nhau là một phép chuyển đổi tự động. Ứng dụng và công cụ cấp quyền cần được cập nhật để hiểu đúng danh tính role mới.
+Do not treat two roles with the same name in different scopes as an automatic migration. Applications and provisioning tools must be updated to understand the new role identity correctly.
 
-## 15. Những nhầm lẫn cần tránh
+## 15. Misconceptions to Avoid
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Realm role luôn mạnh hơn client role | Mức quyền phụ thuộc chính sách ứng dụng và ý nghĩa của role |
-| Client role chỉ dùng cho client credentials | Người dùng đăng nhập tương tác cũng có thể được gán client role |
-| Role tên `admin` tự cho phép quản trị Keycloak | Chỉ những quyền quản trị và cơ chế được Keycloak áp dụng mới có tác dụng quản trị tương ứng |
-| Có role của API thì token chắc chắn có audience API đó | Audience phụ thuộc cấu hình; cần kiểm tra riêng |
-| Role scope mapping cấp role cho người dùng | Nó giới hạn khả năng thể hiện role trong token; việc cấp role là bước khác |
-| `scope` trong OAuth luôn chứa mọi role | Scope và role là khái niệm khác nhau, liên hệ theo cấu hình |
-| Tạo role xong là endpoint đã được bảo vệ | API hoặc lớp thực thi chính sách vẫn phải kiểm tra quyền |
-| Bỏ role trực tiếp là chắc chắn mất quyền | Role có thể còn được kế thừa qua group hoặc composite |
-| Token được ký hợp lệ thì API nào cũng dùng được | Phải xác minh cả issuer, audience và điều kiện sử dụng tương ứng |
-| Role đủ để phân tách tenant | Còn phải kiểm tra phạm vi tenant và tài nguyên |
+| Realm roles are always stronger than client roles | Permission level depends on application policy and role meaning |
+| Client roles are only for client credentials | Interactively logged-in users can also be assigned client roles |
+| A role named `admin` automatically grants Keycloak administration | Only administrative roles and mechanisms enforced by Keycloak have corresponding administrative effect |
+| Having an API's role guarantees the token has that API's audience | Audience depends on configuration; it must be checked separately |
+| Role scope mapping grants a role to a user | It restricts which roles can be represented in a token; granting the role is a separate step |
+| OAuth `scope` always contains every role | Scopes and roles are different concepts, related according to configuration |
+| Creating a role means the endpoint is already protected | The API or policy enforcement layer must still check permissions |
+| Removing a direct role guarantees permission is lost | The role may still be inherited via groups or composites |
+| A validly signed token can be used with any API | You must also verify issuer, audience, and applicable usage conditions |
+| A role is enough to isolate tenants | Tenant scope and resource conditions must also be checked |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài tập 1: chọn nơi định nghĩa
+### Exercise 1: Choosing Where to Define Roles
 
-Hệ thống có ba yêu cầu:
+A system has three requirements:
 
-1. Mọi nhân viên được xem trang thông báo chung.
-2. Chỉ nhân viên kho được thay đổi trạng thái đóng gói đơn hàng.
-3. Một số kế toán được phê duyệt hóa đơn, nhưng chỉ trong tenant của họ.
+1. All employees may view the general announcements page.
+2. Only warehouse staff may change order packing status.
+3. Certain accountants may approve invoices, but only within their tenant.
 
-Hãy đề xuất realm role, client role, group và điều kiện dữ liệu cần thiết. Giải thích bên nào được phép gán từng quyền.
+Propose the necessary realm roles, client roles, groups, and data conditions. Explain which party is allowed to assign each permission.
 
-Một hướng tiếp cận là dùng realm role chung cho quan hệ nhân viên, client role của API đơn hàng cho hành động đóng gói, client role của API hóa đơn cho hành động phê duyệt, rồi dùng group hoặc quy trình membership để quản lý người nhận. Phạm vi tenant phải được kiểm tra riêng tại API.
+One approach is to use a shared realm role for the employee relationship, a client role on the orders API for the packing action, a client role on the billing API for the approval action, and then use groups or membership workflows to manage recipients. Tenant scope must be checked separately at the API.
 
-### Bài tập 2: hai role trùng tên
+### Exercise 2: Two Roles with the Same Name
 
-Token có:
+A token contains:
 
 ```json
 {
@@ -539,22 +539,22 @@ Token có:
 }
 ```
 
-`orders-api` có được coi người dùng là quản trị viên không?
+Should `orders-api` treat the user as an administrator?
 
-Không chỉ từ các role này. Role `admin` thuộc namespace `billing-api`; nó không tự là quyền quản trị đơn hàng. API đơn hàng cần dùng đúng hợp đồng role của mình và xác minh các điều kiện token còn lại.
+Not from these roles alone. The `admin` role belongs to the `billing-api` namespace; it is not an orders administration permission by itself. The orders API must use its own role contract and verify the remaining token conditions.
 
-### Bài tập 3: role không xuất hiện
+### Exercise 3: Role Does Not Appear
 
-Admin Console cho thấy người dùng có `orders-api:order-reader`, nhưng access token mới không có role đó. Hãy lập thứ tự kiểm tra.
+The Admin Console shows that the user has `orders-api:order-reader`, but a new access token does not contain that role. Establish an inspection order.
 
-Một trình tự hợp lý là xác nhận đúng người dùng và realm, kiểm tra token mới của đúng client và đúng luồng, kiểm tra role có hiệu lực, role scope mappings và Full Scope Allowed, client scopes, mapper và loại token đang được quan sát.
+A reasonable order is to confirm the right user and realm, inspect a fresh token for the right client and right flow, check effective roles, role scope mappings and Full Scope Allowed, client scopes, mappers, and the token type being inspected.
 
-### Bài tập 4: role đã bị thu hồi nhưng API vẫn cho phép
+### Exercise 4: Role Revoked but API Still Allows Access
 
-Hãy phân biệt ba khả năng: token cũ còn hiệu lực, người dùng vẫn nhận role qua một nguồn kế thừa khác, hoặc API đang kiểm tra sai claim. Mỗi khả năng cần bằng chứng khác nhau; không nên sửa bằng cách tùy tiện thêm một role mới.
+Distinguish three possibilities: an old token is still valid, the user still receives the role through another inheritance source, or the API is checking the wrong claim. Each possibility requires different evidence; do not fix it by arbitrarily adding a new role.
 
-## 17. Các nguyên tắc cần ghi nhớ
+## 17. Principles to Remember
 
-Realm role đặt khái niệm ở cấp realm; client role đặt khái niệm trong phạm vi một client. Cả hai đều cần được cấp cho đúng chủ thể, được phát vào token theo cấu hình và được ứng dụng diễn giải một cách rõ ràng.
+Realm roles place a concept at the realm level; client roles place a concept within the scope of one client. Both need to be granted to the right principal, emitted into tokens per configuration, and interpreted explicitly by the application.
 
-Dùng realm role khi ý nghĩa được sở hữu chung; dùng client role khi quyền thuộc một ứng dụng hoặc API. Sau đó kiểm tra riêng audience, phạm vi tenant, tài nguyên và hiệu lực thu hồi. Sự rõ ràng về chủ sở hữu và nơi thực thi quyền quan trọng hơn việc cố sử dụng một loại role cho mọi nhu cầu.
+Use realm roles when meaning is shared; use client roles when permissions belong to a single application or API. Then separately check audience, tenant scope, resource conditions, and revocation effectiveness. Clarity about ownership and where permissions are enforced matters more than trying to force a single role type to serve every need.

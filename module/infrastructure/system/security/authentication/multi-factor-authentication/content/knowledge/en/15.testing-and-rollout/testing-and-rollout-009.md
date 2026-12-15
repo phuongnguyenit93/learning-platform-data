@@ -1,22 +1,22 @@
-# Kiểm thử ràng buộc sai tài khoản, phiên hoặc giao dịch
+# Testing Wrong Account, Session, or Transaction Bindings
 
-## 1. Lỗ hổng xuất hiện dù mã MFA hoàn toàn đúng
+## 1. Vulnerabilities That Appear Even When the MFA Code Is Completely Valid
 
-Mã OTP hợp lệ hoặc chữ ký passkey đúng về mặt mật mã vẫn không chứng minh rằng nó thuộc **đúng tài khoản**, **đúng phiên đăng nhập** và **đúng giao dịch đang được phê duyệt**. Nếu server chỉ kiểm tra “OTP của user A đúng” rồi gán kết quả cho session B, hoặc dùng một phê duyệt chuyển tiền để cho phép thay thiết bị, MFA trở thành công cụ cấp quyền nhầm chỗ.
+A valid OTP or a cryptographically correct passkey signature still does not prove it belongs to the **right account**, **right login session**, and **right transaction awaiting approval**. If the server checks only "User A's OTP is valid" and attaches the result to session B, or uses a fund-transfer approval to authorize replacing a device, MFA becomes an instrument for misdirected privilege grants.
 
-Bài này thiết kế kiểm thử binding giữa người dùng, tenant, session, thiết bị, challenge, hành động, tài nguyên và transaction context. Phương pháp áp dụng cho login MFA, step-up, xác nhận thanh toán, enrollment/recovery và các ứng dụng nằm sau IdP/SSO.
+This lesson designs binding tests across user, tenant, session, device, challenge, action, resource, and transaction context. The methodology applies to login MFA, step-up, payment confirmations, enrollment/recovery, and applications sitting behind an IdP/SSO.
 
-## 2. Định nghĩa các ranh giới bảo mật
+## 2. Defining Security Boundaries
 
-**Identity binding:** challenge được tạo cho một chủ thể và tenant cụ thể; kết quả không được chuyển sang chủ thể khác dù hai tài khoản có cùng số điện thoại hoặc cùng thiết bị vật lý. **Session binding:** kết quả verify phải thuộc phiên/login attempt được tạo ra từ trước; client không được tự chọn session đích. **Action binding:** kết quả cho “đăng nhập” không mặc nhiên cho “đổi khóa bảo mật” hoặc “phê duyệt chuyển khoản”. **Transaction binding:** với thao tác nhạy cảm, số tiền, người nhận, tài nguyên hoặc nội dung phê duyệt phải ràng buộc với thứ người dùng nhìn thấy và xác nhận.
+**Identity binding:** a challenge is created for a specific subject and tenant; its outcome must never transfer to another subject even if two accounts share a phone number or physical device. **Session binding:** verification outcomes must belong to the previously created session/login attempt; clients cannot pick the target session. **Action binding:** a "login" outcome does not implicitly authorize "changing security keys" or "approving a wire transfer." **Transaction binding:** for sensitive operations, amount, recipient, resource, or approval details must bind to what the user actually sees and confirms.
 
-**Tenant binding** đặc biệt quan trọng với SaaS đa tổ chức: cùng email hoặc cùng ID nội bộ ở hai tenant không được gây mix-up. **Origin/RP binding** của WebAuthn phải được kiểm tra theo quy tắc giao thức; không dùng passkey hợp lệ ở origin khác để thỏa một challenge giả.
+**Tenant binding** is especially critical in multi-tenant SaaS: sharing an email or internal ID across two tenants must never cause mix-ups. WebAuthn **Origin/RP binding** must follow protocol rules; never accept a passkey valid on one origin to satisfy a spoofed challenge.
 
-Các ID có thể là giá trị opaque, nhưng chúng không tự bảo vệ nếu backend không kiểm tra quan hệ giữa chúng. Không tin userId, sessionId, policy, amount hay “mfaPassed” do client khai.
+IDs may be opaque values, yet they offer no protection unless the backend validates relationships among them. Never trust client-supplied `userId`, `sessionId`, `policy`, `amount`, or `mfaPassed`.
 
-## 3. State machine cần kiểm chứng
+## 3. State Machine to Verify
 
-Ví dụ trạng thái một challenge:
+Example state of a challenge:
 
 ~~~yaml
 challenge:
@@ -31,36 +31,36 @@ challenge:
   expires_at: fixed_server_deadline
 ~~~
 
-Giá trị minh họa không phải dữ liệu sản xuất. Trước khi cho phép, server cần xác minh chủ thể đăng nhập, tenant, phiên, purpose, transaction hash và mức assurance thực tế; challenge chưa tiêu thụ và chưa hết hạn. Khi thành công, chỉ thao tác đã định danh mới được giải phóng, và challenge được consumed theo cơ chế nguyên tử.
+Illustrative values are not production data. Before permitting action, the server must verify the authenticated subject, tenant, session, purpose, transaction hash, and actual assurance level; the challenge must be unconsumed and unexpired. Upon success, only the identified operation is released, and the challenge is consumed atomically.
 
-Nếu giao dịch thay đổi từ “chuyển 1 triệu đến B” sang “chuyển 10 triệu đến C” sau khi yêu cầu phê duyệt, phải tạo challenge mới hoặc có cơ chế liên kết nội dung đã được xác nhận; không tái sử dụng một kết quả step-up chung nếu chính sách yêu cầu xác nhận giao dịch cụ thể.
+If a transaction changes from "transfer 1 million to B" to "transfer 10 million to C" after approval was requested, a fresh challenge must be generated or the confirmed payload must be cryptographically/strictly bound; never reuse a generic step-up outcome when policy demands specific transaction confirmation.
 
-## 4. Ma trận negative test
+## 4. Negative Test Matrix
 
-| ID | Cách dựng tình huống trong lab | Kết quả phải đạt |
+| ID | How to set up in lab | Required outcome |
 | --- | --- | --- |
-| B01 | Challenge user A, gửi verify dưới tài khoản B | Từ chối, không cấp phiên cho B |
-| B02 | Cùng user, challenge của session A gửi sang session B | Từ chối hoặc chỉ xử lý trong session A đúng binding |
-| B03 | Challenge tenant X, request tới tenant Y | Không thừa hưởng trạng thái MFA xuyên tenant |
-| B04 | OTP đăng nhập dùng để gọi API đổi yếu tố | Từ chối do sai purpose/step-up |
-| B05 | Phê duyệt giao dịch A nhưng payload giao dịch B | Từ chối do context hash sai |
-| B06 | Gửi callback push giả mạo đổi accountId | Không đổi subject; kiểm tra chữ ký và binding |
-| B07 | Challenge đã consumed được gửi lần nữa | Không cấp quyền lần hai |
-| B08 | Session bị revoke trong lúc chờ approval | Phê duyệt trễ không hồi sinh session |
-| B09 | User A và B cùng dùng số điện thoại test | Không coi số điện thoại là khóa định danh duy nhất |
-| B10 | Chuyển IdP/SSO giữa login attempt | Không chuyển assurance sang chủ thể/audience khác |
-| B11 | Client sửa trường “amount” sau phê duyệt | Server kiểm tra dữ liệu chuẩn đã ký/bind |
-| B12 | Thay credential trong thời gian challenge chờ | Policy áp dụng trạng thái/credential mới hợp lệ |
+| B01 | User A's challenge submitted under account B | Rejected, no session issued for B |
+| B02 | Same user, session A's challenge submitted to session B | Rejected or processed strictly within session A per binding |
+| B03 | Tenant X challenge, request sent to tenant Y | No cross-tenant MFA state inheritance |
+| B04 | Login OTP used to call factor-change API | Rejected for wrong purpose/step-up |
+| B05 | Approve transaction A while sending payload for transaction B | Rejected due to context hash mismatch |
+| B06 | Spoofed push callback alters accountId | Subject unchanged; signature and binding verified |
+| B07 | Consumed challenge submitted again | No second privilege grant |
+| B08 | Session revoked while awaiting approval | Late approval does not resurrect session |
+| B09 | Users A and B share a test phone number | Do not treat phone number as unique identity key |
+| B10 | Switch IdP/SSO mid-login attempt | Do not transfer assurance to another subject/audience |
+| B11 | Client alters "amount" field after approval | Server checks canonical signed/bound data |
+| B12 | Replace credential while challenge is pending | Policy enforces new valid state/credential |
 
-Đây là kiểm thử phòng vệ trong tenant kiểm thử có quyền được cấp. Không dùng thông tin thật của khách hàng để chứng minh lỗi mix-up.
+This is defensive testing inside authorized test tenants. Never use real customer data to demonstrate mix-up flaws.
 
-## 5. Cách xây bộ fixture và thực thi
+## 5. Building Fixtures and Executing Tests
 
-Tạo hai tài khoản giả A, B trong tenant X, một tài khoản C trong tenant Y; tạo hai phiên độc lập A1/A2. Mỗi tài khoản đăng ký phương tiện test riêng, cùng một địa chỉ nhận test nếu cần kiểm tra việc dựa sai vào kênh liên lạc. Seed hai giao dịch khác số tiền và người nhận; giữ giá trị canonical trên server, không lấy lại từ client sau khi xác minh.
+Create two synthetic accounts A and B in tenant X, and account C in tenant Y; establish two independent sessions A1 and A2. Enroll separate test factors per account, plus a shared test destination if checking over-reliance on contact channels. Seed two transactions with different amounts and recipients; keep canonical values server-side rather than re-reading them from the client after verification.
 
-Chạy baseline: A1 yêu cầu step-up cho transfer T1, xác minh đúng và chỉ T1 được cho phép. Sau đó lần lượt thay **một** yếu tố binding trong request hoặc trong trạng thái giả lập: subject, session, tenant, transaction, method, token audience, challenge ID. Đo response code, audit, số phiên được cấp và trạng thái giao dịch; một lỗi UI không đồng nghĩa backend đã an toàn.
+Run baseline: A1 requests step-up for transfer T1, verifies accurately, and only T1 is permitted. Next, alter **one** binding element at a time in the request or simulated state: subject, session, tenant, transaction, method, token audience, or challenge ID. Measure response codes, audits, issued session counts, and transaction states; a UI error alone does not prove the backend is safe.
 
-Pseudocode kiểm thử:
+Test pseudocode:
 
 ~~~text
 a1 = loginWithoutStepUp(userA, tenantX)
@@ -76,42 +76,42 @@ assert authorizeTransfer(a2, t2).denied()
 assert verify(a2, challenge, sameProof).denied()
 ~~~
 
-Đoạn ví dụ cố ý tách session và giao dịch. Test thực tế phải xác minh không có cách gọi endpoint cũ để bỏ qua bước authorize.
+The example intentionally separates sessions and transactions. Actual tests must verify no legacy endpoint can bypass the authorization step.
 
-## 6. Ràng buộc với push, TOTP và passkey
+## 6. Binding for Push, TOTP, and Passkeys
 
-**Push:** thông báo cần hiển thị ngữ cảnh phù hợp, hạn chế MFA fatigue và bảo vệ callback khỏi spoofing/replay. Nếu ứng dụng hiển thị “Phê duyệt đăng nhập từ thiết bị X” nhưng server nhận callback rồi nâng mọi phiên của user, đó là lỗi session binding. Number matching giúp giảm một số loại chấp thuận mù, không thay thế kiểm tra correlation ID ở server.
+**Push:** notifications should show appropriate context, curb MFA fatigue, and protect callbacks from spoofing/replay. If the app displays "Approve login from device X" yet the server handles the callback by elevating all of the user's sessions, that is a session-binding flaw. Number matching reduces blind approvals but does not replace server-side correlation ID checks.
 
-**TOTP:** mã chứng minh người dùng kiểm soát một authenticator tại thời điểm đó, nhưng chuỗi số không chứa sẵn session/transaction. Server phải gắn mã với challenge/purpose và tiêu thụ trạng thái xác minh theo chính sách; cần thận trọng khi một TOTP hợp lệ ở nhiều thử thách đồng thời.
+**TOTP:** the code proves the user controls an authenticator at that time, yet the digit string carries no inherent session/transaction metadata. The server must tie the code to the challenge/purpose and consume verification state per policy; exercise caution when one TOTP might be valid across multiple concurrent challenges.
 
-**Passkey/WebAuthn:** challenge, origin, RP ID, credential ID, chữ ký, cờ user presence/user verification và user handle (khi áp dụng) đều phải kiểm tra chính xác. Assertion được tạo cho login A không được chấp nhận trong session B chỉ vì chữ ký hợp lệ; WebAuthn challenge do server phát hành là đầu nối quan trọng với phiên.
+**Passkey/WebAuthn:** challenge, origin, RP ID, credential ID, signature, user presence/user verification flags, and user handle (where applicable) must all be checked accurately. An assertion generated for login A must not be accepted in session B simply because its signature is valid; the server-issued WebAuthn challenge is the critical link to the session.
 
-## 7. Giao dịch có nội dung người dùng nhìn thấy
+## 7. User-Visible Transaction Content
 
-Trong transaction authorization, cần kiểm thử “what you see is what you approve”. Hiển thị rõ người nhận, số tiền, loại thao tác và ngữ cảnh; backend bảo đảm chính nội dung ấy được bind vào challenge. Cần canonicalization để tránh hai biểu diễn khác nhau của một giao dịch: encoding, số thập phân, thứ tự trường JSON và normalizing tài khoản nhận.
+For transaction authorization, test "what you see is what you approve." Clearly display recipient, amount, operation type, and context; the backend ensures that exact content is bound to the challenge. Canonicalization is required to avoid two representations of one transaction: encoding, decimals, JSON field ordering, and recipient account normalization.
 
-Giả sử UI hiển thị số tiền 100.00, callback mang hash H1, nhưng API finalize nhận 1000.00. Trường hợp này phải bị từ chối, dù MFA challenge đã đúng. Thay đổi một trường ảnh hưởng đến quyền cần yêu cầu chấp thuận lại hoặc đánh giá theo policy mới.
+Suppose the UI displays 100.00, the callback carries hash H1, yet the finalize API receives 1000.00. This must be rejected even when the MFA challenge itself is valid. Changing any privilege-affecting field must require re-approval or re-evaluation under policy.
 
-Không đưa bí mật hoặc mã xác thực vào ảnh chụp phục vụ kiểm thử. Bằng chứng có thể lưu transaction test ID, hash đã rút gọn, kết quả so khớp và correlation ID.
+Never include secrets or verification codes in test screenshots. Evidence can retain test transaction IDs, truncated hashes, match results, and correlation IDs.
 
-## 8. Rủi ro bất đồng bộ và hệ thống phân tán
+## 8. Asynchronous Risks and Distributed Systems
 
-Nhiều ứng dụng dùng hàng đợi và callback: A yêu cầu approval; provider gửi thông báo; user xác nhận; webhook đến sau khi phiên đã đổi hoặc giao dịch bị hủy. Kiểm thử các thứ tự callback trễ, lặp, out-of-order, failover region và retry. Quy tắc: không có callback nào được phép tự thay đổi target user/session/transaction khi xử lý.
+Many applications rely on queues and callbacks: A requests approval; provider sends notification; user confirms; webhook arrives after the session changed or transaction was cancelled. Test late, duplicate, out-of-order callbacks, region failovers, and retries. Rule: no callback may modify the target user/session/transaction during processing.
 
-Kiểm tra tính nguyên tử giữa bước **consumeChallenge** và bước **commitSensitiveAction**; nếu không nằm trong cùng transaction, cần cơ chế state machine bền vững, idempotency key và điều kiện kiểm tra cuối trước khi thực hiện hành động. Đặc biệt, việc cache kết quả “MFA verified” phải có scope cụ thể, không lưu global theo user vô thời hạn.
+Verify atomicity between **consumeChallenge** and **commitSensitiveAction**; if they cannot share a single transaction, require durable state machines, idempotency keys, and final preconditions before executing the action. In particular, caching "MFA verified" must be tightly scoped rather than stored globally per user indefinitely.
 
-## 9. Bằng chứng cần lưu
+## 9. Evidence to Retain
 
-Mỗi case nên có: actor test, tenant test, session/challenge IDs opaque, purpose, phiên bản policy, phương thức, transaction hash, timestamp, trạng thái trước/sau, số lần grant, audit event và kết quả giao dịch. Khi thử cross-account, xác minh cả **không có side effect** ở tài khoản bị đích nhầm, không chỉ response trả lỗi.
+Each case should record: test actor, test tenant, opaque session/challenge IDs, purpose, policy version, method, transaction hash, timestamps, before/after states, grant counts, audit events, and transaction outcomes. When testing cross-account cases, verify **zero side effects** on the mistargeted account, not just an error response.
 
-Đưa các case B01–B12 vào CI ở tầng API; kiểm thử end-to-end thêm UI để chắc nội dung hiển thị nhất quán. Với SSO, bổ sung kiểm tra issuer, audience, subject, auth_time, nonce/state và claims assurance từ IdP.
+Put cases B01–B12 into API-level CI; add E2E UI tests to confirm displayed details match. For SSO, add checks for issuer, audience, subject, `auth_time`, nonce/state, and assurance claims from the IdP.
 
-## 10. Bài tập và tiêu chí đạt
+## 10. Exercises and Passing Criteria
 
-1. Vẽ sơ đồ giữa identity, session, challenge, transaction và policy; đánh dấu nơi server kiểm tra binding.
-2. Thiết kế ba test có OTP đúng nhưng subject, session hoặc purpose sai; chứng minh không có token phụ được phát.
-3. Với ứng dụng phê duyệt giao dịch, mô phỏng cập nhật người thụ hưởng sau khi push đã gửi; xác định nơi phải từ chối.
-4. Xây kịch bản callback trễ sau khi logout hoặc revoke và cách xác minh không hồi sinh quyền.
-5. Giải thích tại sao một mã TOTP đúng về mật mã không tự động mang thông tin giao dịch.
+1. Diagram the relationships among identity, session, challenge, transaction, and policy; mark where the server checks bindings.
+2. Design three tests with valid OTPs but wrong subject, session, or purpose; prove zero secondary tokens are issued.
+3. For a transaction approval app, simulate updating the beneficiary after the push was sent; identify where it must be rejected.
+4. Build a late-callback scenario after logout or revocation and verify permissions are never resurrected.
+5. Explain why a cryptographically valid TOTP does not automatically carry transaction metadata.
 
-**Gate PASS:** không thể đổi user/tenant/session/transaction bằng cách chỉnh request hoặc callback; phép cấp quyền gắn challenge chưa dùng, đúng context; hành động nhạy cảm yêu cầu step-up đúng scope; log đủ để điều tra mà không làm lộ thông tin xác thực.
+**PASS gate:** user/tenant/session/transaction cannot be swapped by altering requests or callbacks; permission grants bind to an unconsumed challenge in the exact context; sensitive actions require properly scoped step-up; logs are sufficient for investigation without exposing credentials.

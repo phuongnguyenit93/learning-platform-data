@@ -1,170 +1,170 @@
-# Short-lived credential trong workload identity
+# Short-lived credentials in workload identity
 
-## 1. Credential ngắn hạn giải quyết vấn đề gì?
+## 1. What problem do short-lived credentials solve?
 
-Một dịch vụ xử lý hóa đơn cần gọi API kế toán và đọc dữ liệu từ kho lưu trữ. Nếu dịch vụ dùng một API key không có ngày hết hạn, bản sao key bị lộ trong log hoặc bản sao lưu có thể tiếp tục được sử dụng cho đến khi tổ chức phát hiện và vô hiệu hóa key đó. Mỗi lần đổi key còn phải phân phối lại cho những nơi đang sử dụng.
+An invoice-processing service needs to call an accounting API and read data from a storage repository. If the service uses an API key with no expiration date, a leaked copy in logs or backups can continue to be used until the organization discovers and disables that key. Every key rotation also requires redistributing it to all consumers.
 
-**Short-lived credential** là bằng chứng xác thực có thời hạn hiệu lực ngắn và được cấp lại theo một quy trình có kiểm soát. Thay vì giữ một bí mật dùng nhiều tháng trong cấu hình, workload nhận credential dùng trong một khoảng thời gian giới hạn, rồi lấy credential mới khi cần tiếp tục hoạt động.
+A **short-lived credential** is authentication evidence with a short validity period that is reissued through a controlled process. Instead of keeping a secret used for months in configuration, the workload receives credentials usable for a limited period, then obtains new credentials when it needs to keep operating.
 
-Trong IAM, workload có thể là service, container, máy ảo, tác vụ CI/CD hoặc một job chạy theo lịch. Credential ngắn hạn giúp workload chứng minh danh tính mà không phải phụ thuộc hoàn toàn vào bí mật tĩnh được phân phối thủ công.
+In IAM, a workload can be a service, container, virtual machine, CI/CD job, or scheduled job. Short-lived credentials help workloads prove identity without relying entirely on static secrets distributed manually.
 
-Ba khái niệm cần tách biệt:
+Three concepts must be separated:
 
-- **Danh tính workload:** workload là ai, chẳng hạn `invoice-reader` thuộc môi trường production.
-- **Credential:** bằng chứng workload trình cho bên xác thực, chẳng hạn access token hoặc chứng thư kèm khả năng chứng minh quyền giữ private key tương ứng.
-- **Quyền truy cập:** danh tính đó được làm gì với tài nguyên nào, trong điều kiện nào.
+- **Workload identity:** who the workload is, such as `invoice-reader` in the production environment.
+- **Credential:** the evidence the workload presents to the authenticating party, such as an access token or certificate paired with the ability to prove possession of the corresponding private key.
+- **Access permission:** what that identity is allowed to do with which resources, under what conditions.
 
-Credential hết hạn không có nghĩa danh tính bị xóa. Credential mới cũng không mặc nhiên có quyền rộng hơn credential cũ. Quyền phải được quyết định bằng chính sách cấp phát và chính sách của dịch vụ đích.
+An expired credential does not mean the identity has been deleted. A new credential also does not automatically carry broader permissions than the old credential. Permissions must be determined by issuance policy and target service policy.
 
-## 2. Những dạng credential thường gặp
+## 2. Common credential forms
 
-| Dạng credential | Cách workload sử dụng | Điểm cần lưu ý |
+| Credential form | How workloads use it | Key considerations |
 | --- | --- | --- |
-| Access token có hạn | Gửi token khi gọi API | Bearer token bị sao chép có thể bị dùng lại trong thời gian còn hiệu lực, nếu không có ràng buộc bổ sung |
-| Bộ thông tin truy cập tạm thời | Dùng định danh, bí mật và thông tin phiên theo cơ chế của hệ thống | Phải thay cả bộ theo kết quả cấp phát, không ghép thành phần của hai lần cấp khác nhau |
-| Chứng thư ngắn hạn | Dùng chứng thư cùng private key trong giao thức xác thực như mTLS | Chứng thư công khai không phải bí mật; bảo vệ private key và quá trình cấp chứng thư mới là trọng tâm |
-| Tài khoản cơ sở dữ liệu có lease | Dùng tài khoản tạm thời do hệ thống cấp phát quản lý | Hết lease hoặc hết hạn đăng nhập chưa chắc kết thúc các kết nối đã mở |
-| URL được ký có thời hạn | Truy cập một tài nguyên hoặc thao tác đã được ký cho phép | URL có thể đóng vai trò capability; người có URL có thể dùng nó theo điều kiện của cơ chế ký |
+| Expiring access token | Sent when calling APIs | A copied bearer token can be reused while still valid unless additional bindings exist |
+| Temporary access credential set | Uses identifier, secret, and session info per system mechanism | Must replace the whole set from issuance output; do not mix components from two separate issuances |
+| Short-lived certificate | Used with private key in authentication protocols like mTLS | Public certificate is not secret; protecting the private key and renewal process is central |
+| Leased database account | Uses a temporary account managed by an issuance system | Lease expiration or login expiration may not terminate already-open connections |
+| Time-limited signed URL | Accesses a signed-for resource or operation | URL can act as a capability; whoever holds the URL can use it under signing conditions |
 
-“Ngắn hạn” mô tả thời hạn, không quy định credential phải dùng JWT. Một token opaque cũng có thể ngắn hạn. JWT có chữ ký nhưng vẫn thường có thể đọc payload; không đưa bí mật vào payload chỉ vì token đã được ký.
+“Short-lived” describes lifetime, not a requirement that credentials use JWT. An opaque token can also be short-lived. A JWT has a signature, yet its payload can usually still be read; do not place secrets into the payload simply because the token is signed.
 
-Token dùng để chứng minh danh tính với hệ thống cấp phát cũng chưa chắc dùng được với API đích. Ví dụ, ID token hoặc assertion dùng trong liên kết danh tính không tự động trở thành access token hợp lệ cho mọi dịch vụ. Bên nhận phải kiểm tra đúng loại token, issuer, audience và các ràng buộc của giao thức.
+A token used to prove identity to an issuance system may also not work with a target API. For example, an ID token or assertion used in identity federation does not automatically become a valid access token for every service. The receiving party must check token type, issuer, audience, and protocol bindings.
 
-## 3. Luồng cấp phát cho workload
+## 3. Issuance flow for workloads
 
-Một thiết kế điển hình có bốn bên:
+A typical design has four parties:
 
-1. Workload muốn truy cập tài nguyên.
-2. Nền tảng hoặc nguồn tin cậy cung cấp bằng chứng về workload.
-3. Hệ thống cấp phát kiểm tra bằng chứng và phát credential phù hợp.
-4. Dịch vụ đích xác thực credential rồi đánh giá quyền truy cập.
+1. The workload wants to access a resource.
+2. A platform or trusted source provides evidence about the workload.
+3. The issuance system verifies the evidence and mints appropriate credentials.
+4. The target service authenticates the credential and evaluates access permissions.
 
 ```mermaid
 sequenceDiagram
     participant W as Workload
-    participant P as Nền tảng tin cậy
-    participant I as Hệ thống cấp phát
-    participant R as Dịch vụ tài nguyên
-    W->>P: Yêu cầu bằng chứng workload
-    P-->>W: Bằng chứng có phạm vi và thời hạn
-    W->>I: Trình bằng chứng, yêu cầu tài nguyên đích
-    I->>I: Kiểm tra danh tính và chính sách cấp phát
-    I-->>W: Credential ngắn hạn cùng thời điểm hết hạn
-    W->>R: Gọi API bằng credential
-    R->>R: Xác thực và kiểm tra quyền
-    R-->>W: Kết quả
-    Note over W,I: Lấy credential mới trước khi bản hiện tại hết hạn
+    participant P as Trusted platform
+    participant I as Issuance system
+    participant R as Resource service
+    W->>P: Request workload evidence
+    P-->>W: Evidence with scope and lifetime
+    W->>I: Present evidence, request target resource access
+    I->>I: Verify identity and issuance policy
+    I-->>W: Short-lived credential with expiration timestamp
+    W->>R: Call API using credential
+    R->>R: Authenticate and check permissions
+    R-->>W: Result
+    Note over W,I: Obtain new credential before current copy expires
 ```
 
-Nguồn bằng chứng có thể là cơ chế danh tính gắn với máy ảo, token của service account, danh tính job CI/CD hoặc cơ chế attestation do nền tảng quản lý. Hệ thống cấp phát không nên chỉ tin các trường do workload tự khai như `service=invoice-reader` hoặc `environment=production`.
+The evidence source can be a VM-attached identity mechanism, a service account token, a CI/CD job identity, or a platform-managed attestation mechanism. The issuance system should not blindly trust self-declared fields from the workload such as `service=invoice-reader` or `environment=production`.
 
-Ví dụ, job triển khai có thể cung cấp bằng chứng về repository, workflow, nhánh và môi trường. Chính sách cấp phát cần kiểm tra các thuộc tính đã được nguồn tin cậy xác nhận. Chỉ kiểm tra tên repository mà bỏ qua nhánh hoặc môi trường có thể cho phép một job ngoài phạm vi mong muốn nhận quyền production.
+For example, a deployment job can supply evidence about its repository, workflow, branch, and environment. Issuance policy needs to check attributes confirmed by the trusted source. Checking only the repository name while ignoring branch or environment can allow a job outside the intended scope to receive production permissions.
 
-### Bài toán khởi đầu tin cậy
+### The initial trust problem
 
-Để nhận credential ngắn hạn, workload cần một cách xác thực ban đầu. Đây là bài toán **bootstrap trust**. Nếu thay API key tĩnh bằng token sống ngắn nhưng vẫn dùng một bí mật vĩnh viễn trong cùng file cấu hình để xin token, hệ thống vẫn còn một điểm rủi ro dài hạn.
+To receive short-lived credentials, a workload needs a way to authenticate initially. This is the **bootstrap trust** problem. Replacing a static API key with a short-lived token while still using a permanent secret in the same config file to request the token leaves a long-lived point of risk in the system.
 
-Danh tính do nền tảng cung cấp hoặc liên kết danh tính có thể giảm nhu cầu tự giữ bí mật này. Tuy nhiên, endpoint cấp danh tính, token nguồn và quyền truy cập agent vẫn cần được bảo vệ. Kẻ tấn công điều khiển workload có thể tiếp tục xin credential mới, dù từng credential riêng lẻ có tuổi thọ ngắn.
+Platform-provided identities or identity federation can reduce the need to hold this secret directly. However, identity issuance endpoints, source tokens, and agent access permissions still need protection. An attacker controlling the workload can continue requesting new credentials even though each individual credential has a short lifetime.
 
-## 4. Thời hạn ngắn giảm rủi ro đến đâu?
+## 4. How much does short lifetime reduce risk?
 
-Giả sử một credential có hiệu lực từ 10:00 đến 10:15. Nếu bị đánh cắp lúc 10:12, thời gian còn lại theo lịch là khoảng ba phút. Nếu bị đánh cắp lúc 10:01, khoảng thời gian đó là mười bốn phút. Khả năng sử dụng thực tế còn phụ thuộc việc dịch vụ có thực thi hạn dùng, thu hồi và các ràng buộc bổ sung hay không.
+Suppose a credential is valid from 10:00 to 10:15. If stolen at 10:12, the remaining scheduled time is about three minutes. If stolen at 10:01, that interval is fourteen minutes. Actual usability also depends on whether the service enforces expiration, revocation, and additional bindings.
 
-Có thể diễn đạt giới hạn cơ bản như sau:
+The basic bound can be expressed as:
 
 ```text
-Thời gian hiệu lực còn lại = max(0, thời điểm hết hạn - thời điểm hiện tại)
+Remaining validity time = max(0, expiration time - current time)
 ```
 
-Không nên diễn giải công thức thành “credential ngắn hạn chắc chắn chỉ gây thiệt hại nhỏ”. Kẻ tấn công có thể đọc nhiều dữ liệu, tạo tài khoản khác hoặc thay đổi chính sách ngay trong khoảng thời gian ngắn đó. Nếu credential có quyền tạo bí mật dài hạn, tác động còn có thể vượt xa thời hạn của credential ban đầu.
+Do not interpret this formula as “short-lived credentials guarantee small damage.” An attacker can read large volumes of data, create other accounts, or alter policies within that short window. If the credential has permission to create long-lived secrets, the impact can extend well beyond the initial credential's lifetime.
 
-Ba lớp kiểm soát cần phối hợp:
+Three layers of control must work together:
 
-- **Thời hạn:** giảm khoảng thời gian credential bị lộ có thể tiếp tục sử dụng.
-- **Phạm vi quyền:** giới hạn tài nguyên, thao tác, tenant và môi trường được phép truy cập.
-- **Bảo vệ đường cấp phát:** ngăn kẻ tấn công liên tục lấy credential mới.
+- **Lifetime:** reduces how long an exposed credential can continue being used.
+- **Permission scope:** limits accessible resources, operations, tenants, and environments.
+- **Protecting the issuance path:** prevents attackers from continuously obtaining new credentials.
 
-Short-lived credential không thay thế nguyên tắc ít quyền nhất. Một token có quyền quản trị toàn hệ thống trong năm phút vẫn là credential có tác động lớn.
+Short-lived credentials do not replace least privilege. A token with system-wide admin permissions for five minutes is still a high-impact credential.
 
-## 5. Chọn TTL theo nhu cầu thực tế
+## 5. Choosing TTL based on practical needs
 
-TTL, hay time to live, thường chỉ khoảng thời gian credential được phép có hiệu lực kể từ khi cấp. Không có một TTL đúng cho mọi workload.
+TTL, or time to live, generally refers to how long a credential is permitted to remain valid from issuance. There is no single right TTL for every workload.
 
-| Yếu tố | Câu hỏi thiết kế |
+| Factor | Design question |
 | --- | --- |
-| Mức đặc quyền | Credential có thể chỉ đọc dữ liệu, ghi dữ liệu hay thay đổi quyền IAM? |
-| Kiểu công việc | Đây là API chạy liên tục, job ngắn hay tác vụ kéo dài nhiều giờ? |
-| Khả năng làm mới | Ứng dụng có credential provider tự động hay chỉ đọc cấu hình một lần? |
-| Độ sẵn sàng của bên cấp phát | Hệ thống chịu được bao lâu nếu tạm thời không lấy được credential mới? |
-| Chi phí cấp phát | Có giới hạn tần suất, chi phí ký, tải kiểm tra hoặc yêu cầu attestation không? |
-| Cơ chế thu hồi | Credential có thể bị chặn trước hạn hay chủ yếu dựa vào hết hạn? |
-| Hành vi của dịch vụ đích | Hạn dùng được kiểm tra trên từng request, khi bắt tay hay theo phiên? |
+| Privilege level | Can the credential only read data, write data, or modify IAM permissions? |
+| Workload pattern | Is this a continuously running API, a short job, or a multi-hour task? |
+| Renewal capability | Does the application have an automated credential provider or does it read config once? |
+| Issuer availability | How long can the system tolerate temporarily failing to obtain new credentials? |
+| Issuance cost | Are there rate limits, signing costs, verification load, or attestation requirements? |
+| Revocation mechanism | Can credentials be blocked early or do they rely mainly on expiration? |
+| Target service behavior | Is expiration checked per request, at handshake, or per session? |
 
-TTL quá dài làm tăng thời gian phơi nhiễm khi credential bị lộ. TTL quá ngắn làm tăng tần suất cấp phát và yêu cầu vận hành, đặc biệt khi hàng nghìn instance cùng khởi động hoặc làm mới.
+An excessively long TTL increases exposure duration when a credential leaks. An excessively short TTL increases issuance frequency and operational demands, especially when thousands of instances start up or renew simultaneously.
 
-Ví dụ minh họa: một dịch vụ thử nghiệm có thể nhận token mười lăm phút và bắt đầu làm mới khi còn khoảng ba phút. Đây là thông số để giải thích cơ chế, không phải khuyến nghị cố định cho production. Thời điểm làm mới thực tế phải tính đến độ trễ, sai lệch đồng hồ, giới hạn cấp phát và khả năng xử lý lỗi.
+Illustrative example: a test service might receive a fifteen-minute token and start renewing when about three minutes remain. These numbers explain the mechanism, not a fixed recommendation for production. Actual renewal timing must account for latency, clock skew, issuance rate limits, and error handling.
 
-Thời hạn do phía cấp phát kiểm soát và phía nhận thực thi. Workload không thể kéo dài hiệu lực bằng cách sửa trường hết hạn trong cache. Nếu chính sách yêu cầu TTL tối đa, hệ thống cấp phát phải áp dụng giới hạn đó kể cả khi workload yêu cầu thời hạn dài hơn.
+Lifetime is controlled by the issuer and enforced by the receiver. A workload cannot extend validity by editing the expiration field in its cache. If policy requires a maximum TTL, the issuance system must enforce that limit even if the workload requests a longer lifetime.
 
-## 6. Quản lý vòng đời trong ứng dụng
+## 6. Lifecycle management inside the application
 
-Ứng dụng chạy lâu nên sử dụng một **credential provider** chịu trách nhiệm lấy và quản lý credential. Các phần xử lý nghiệp vụ yêu cầu credential còn dùng được từ provider, thay vì tự đọc token lúc khởi động rồi giữ mãi trong biến cố định.
+Long-running applications should use a **credential provider** responsible for fetching and managing credentials. Business logic requests usable credentials from the provider, rather than reading a token at startup and holding it forever in a fixed variable.
 
-Vòng đời cơ bản gồm:
+The basic lifecycle includes:
 
-1. Lấy credential lần đầu bằng nguồn danh tính được tin cậy.
-2. Lưu credential trong bộ nhớ cùng metadata cần thiết.
-3. Cung cấp credential cho các request có đúng phạm vi.
-4. Chủ động lấy credential mới trước khi bản hiện tại hết hạn.
-5. Thay toàn bộ bộ credential một cách nguyên tử sau khi nhận và kiểm tra kết quả cấp phát mới.
-6. Ngừng dùng bản cũ khi hết hạn hoặc khi nhận tín hiệu thu hồi phù hợp.
+1. Fetching the initial credential using a trusted identity source.
+2. Storing the credential in memory along with necessary metadata.
+3. Supplying the credential to requests with the matching scope.
+4. Proactively fetching a new credential before the current one expires.
+5. Atomically swapping the entire credential set after receiving and validating the new issuance result.
+6. Retiring the old copy upon expiration or upon receiving an appropriate revocation signal.
 
-### Làm mới không đồng nghĩa gia hạn bản cũ
+### Renewal does not mean extending the old copy
 
-Một lần làm mới thường tạo credential mới với thời hạn mới. Credential cũ có thể vẫn còn hiệu lực đến hạn của nó. Thay credential trong cache không tự động vô hiệu hóa bản cũ đã bị sao chép.
+A renewal usually creates a new credential with a new expiration time. The old credential may remain valid until its own expiration. Replacing the credential in cache does not automatically invalidate a copied old version.
 
-Ngoài ra, access token ngắn hạn không có nghĩa refresh token cũng ngắn hạn. Nếu hệ thống sử dụng refresh token, refresh token là credential cần được bảo vệ, có chính sách thời hạn, luân chuyển và thu hồi riêng. Một số mô hình workload không cần refresh token; workload trình lại bằng chứng danh tính để lấy access token mới.
+Additionally, a short-lived access token does not mean the refresh token is also short-lived. If the system uses refresh tokens, the refresh token is a credential that must be protected, with its own lifetime, rotation, and revocation policy. Some workload models do not need refresh tokens; the workload re-presents identity evidence to obtain a new access token.
 
-### Làm mới sớm, có phân tán thời điểm
+### Renew early with staggered timing
 
-Không nên đợi đến đúng giây cuối mới bắt đầu gọi hệ thống cấp phát. Có thể chọn một khoảng đệm và một lượng ngẫu nhiên nhỏ để các instance không đồng loạt làm mới:
-
-```text
-Thời điểm làm mới
-    = thời điểm hết hạn
-    - khoảng đệm vận hành
-    - jitter ngẫu nhiên trong giới hạn
-```
-
-Khoảng đệm phải đủ cho quá trình cấp phát và sai lệch thời gian dự kiến. Jitter giúp phân tán tải; nó không kéo dài hiệu lực credential. Nếu thời hạn được cấp ngắn hơn dự kiến, provider phải điều chỉnh lịch theo thời hạn thực nhận.
-
-Với các phép đo khoảng thời gian và chờ retry, nên dùng đồng hồ đơn điệu khi có thể. Với thời điểm tuyệt đối trong credential, cần đồng hồ hệ thống được đồng bộ và chính sách sai lệch thời gian có giới hạn. Không chữa lỗi đồng hồ bằng cách cho phép token hết hạn từ lâu vẫn được chấp nhận.
-
-### Tránh nhiều luồng cùng xin credential
-
-Khi nhiều request cùng phát hiện credential sắp hết hạn, chúng không nên tạo hàng trăm yêu cầu cấp phát giống nhau. Provider cần phối hợp theo từng khóa cache để chỉ một tác vụ làm mới đang chạy; các request khác dùng kết quả chung hoặc bản hiện tại nếu bản đó vẫn hợp lệ và còn đủ thời gian cho thao tác dự kiến.
-
-Khóa cache cần phản ánh đầy đủ ngữ cảnh sử dụng, chẳng hạn:
+Do not wait until the exact last second to call the issuance system. Choose a buffer and a small random amount so instances do not renew simultaneously:
 
 ```text
-(workload identity, tenant, audience, role hoặc permission set, điều kiện phiên)
+Renewal time
+    = expiration time
+    - operational buffer
+    - bounded random jitter
 ```
 
-Chỉ dùng tên service làm khóa có thể khiến request của tenant này nhận nhầm credential của tenant khác. Không tái sử dụng token cấp cho API kế toán để gọi API quản trị chỉ vì cùng một workload sở hữu hai loại quyền.
+The buffer must cover the issuance process and expected clock skew. Jitter spreads load; it does not extend credential validity. If the issued lifetime is shorter than expected, the provider must adjust its schedule to the actual received lifetime.
 
-Đoạn giả mã sau minh họa luồng điều phối, không phải thư viện xác thực hoàn chỉnh:
+For measuring intervals and retry delays, use a monotonic clock where possible. For absolute timestamps in credentials, synchronized system clocks and bounded clock-skew policies are needed. Do not fix clock errors by allowing long-expired tokens to still be accepted.
+
+### Preventing multiple threads from requesting credentials concurrently
+
+When multiple requests detect an expiring credential at once, they should not generate hundreds of identical issuance requests. The provider needs to coordinate per cache key so only one renewal task runs; other requests use the shared result or the current copy if it remains valid and has enough time for the intended operation.
+
+Cache keys must reflect the full usage context, such as:
+
+```text
+(workload identity, tenant, audience, role or permission set, session conditions)
+```
+
+Using only the service name as a key can cause requests for one tenant to accidentally receive credentials for another tenant. Do not reuse a token issued for the accounting API to call the admin API simply because the same workload holds both permission types.
+
+The following pseudocode illustrates coordination flow, not a complete authentication library:
 
 ```text
 getCredential(context):
     key = buildCacheKey(context)
     current = cache.read(key)
 
-    if current còn hợp lệ và chưa đến thời điểm làm mới:
+    if current is still valid and renewal time not reached:
         return current
 
     return singleFlight(key, function():
         current = cache.read(key)
-        if current còn hợp lệ và chưa cần làm mới:
+        if current is still valid and does not need renewal yet:
             return current
 
         try:
@@ -172,120 +172,120 @@ getCredential(context):
             validateIssuanceResponse(issued, context)
             cache.atomicReplace(key, issued)
             return issued
-        catch lỗi cấp phát:
-            if current vẫn hợp lệ và đủ thời gian cho request dự kiến:
+        catch issuance error:
+            if current is still valid and has enough time for intended request:
                 scheduleBoundedRetry(key)
                 return current
             raise CredentialUnavailable
     )
 ```
 
-Việc kiểm tra credential tại dịch vụ đích vẫn bắt buộc. Kiểm tra phía client chỉ giúp ứng dụng quản lý credential đúng cách; client không có quyền tự tuyên bố rằng một token phải được server chấp nhận.
+Credential verification at the target service remains mandatory. Client-side checks only help the application manage credentials properly; clients have no authority to declare that a token must be accepted by the server.
 
-## 7. Xác thực và phân quyền ở dịch vụ đích
+## 7. Authentication and authorization at the target service
 
-Đối với token có chữ ký, dịch vụ cần dùng cơ chế kiểm tra đáng tin cậy thay vì chỉ giải mã payload. Tùy giao thức, việc kiểm tra bao gồm chữ ký, thuật toán cho phép, nguồn khóa tin cậy, issuer, audience, thời hạn và các điều kiện bắt buộc khác. Với token opaque, dịch vụ có thể dựa vào tra cứu hoặc introspection theo thiết kế của hệ thống.
+For signed tokens, the service must use a trusted verification mechanism rather than merely decoding the payload. Depending on the protocol, verification covers signature, allowed algorithms, trusted key source, issuer, audience, lifetime, and other required conditions. For opaque tokens, the service can rely on lookup or introspection per system design.
 
-Sau khi xác thực thành công, dịch vụ vẫn phải quyết định quyền. Ví dụ:
+After successful authentication, the service must still decide permissions. For example:
 
 ```text
-Danh tính: invoice-reader của production
+Identity: production invoice-reader
 Audience: accounting-api
-Thao tác được cấp: đọc hóa đơn
-Phạm vi tài nguyên: tenant-42
-Yêu cầu thực tế: xóa hóa đơn thuộc tenant-77
-Kết quả: từ chối dù credential còn hiệu lực
+Granted operation: read invoices
+Resource scope: tenant-42
+Actual request: delete invoice belonging to tenant-77
+Result: denied despite valid credential
 ```
 
-Audience giới hạn bên nhận dự kiến, không thay thế việc kiểm tra quyền đối với từng tài nguyên. Ngược lại, quyền `invoice:read` cũng không đủ nếu token được cấp cho một audience khác.
+Audience restricts the intended recipient; it does not replace per-resource permission checks. Conversely, an `invoice:read` permission is insufficient if the token was issued for a different audience.
 
-## 8. Hết hạn, thu hồi và kết nối đang tồn tại
+## 8. Expiration, revocation, and existing connections
 
-Các sự kiện sau có ý nghĩa khác nhau:
+The following events have different meanings:
 
-| Sự kiện | Tác động cần hiểu đúng |
+| Event | Impact to understand correctly |
 | --- | --- |
-| Ngừng cấp credential mới cho workload | Chặn các lần cấp tiếp theo; credential đã cấp có thể vẫn dùng được |
-| Credential hết hạn | Bên nhận phải từ chối việc sử dụng theo quy tắc của cơ chế xác thực |
-| Thu hồi credential trước hạn | Cần cơ chế thực thi mà bên nhận có thể nhận biết, chẳng hạn tra cứu trạng thái hoặc danh sách chặn |
-| Thay đổi chính sách quyền | Tác động tùy nơi quyền được đánh giá và cách cache; quyền nhúng trong credential có thể không tự cập nhật |
-| Dừng workload | Không bảo đảm các bản credential đã bị sao chép ra ngoài cũng mất hiệu lực |
+| Stopping new credential issuance for workload | Blocks subsequent issuances; already issued credentials may still work |
+| Credential expires | Receiving party must reject usage per authentication mechanism rules |
+| Early credential revocation | Requires an enforcement mechanism observable by the receiver, such as status lookup or blocklists |
+| Permission policy change | Impact depends on where permissions are evaluated and caching; permissions embedded in credentials may not auto-update |
+| Stopping the workload | Does not guarantee credential copies exfiltrated outside also become invalid |
 
-Một JWT tự chứa không tự nhận biết rằng issuer vừa thay đổi ý định. Nếu dịch vụ chỉ xác thực chữ ký và thời hạn, token có thể tiếp tục được chấp nhận đến khi hết hạn. Muốn thu hồi sớm cần thiết kế thêm cơ chế phù hợp, đồng thời cân nhắc độ trễ đồng bộ và hành vi khi hệ thống kiểm tra trạng thái gặp lỗi.
+A self-contained JWT does not automatically know that the issuer changed its mind. If a service only verifies signature and expiration, the token can continue being accepted until it expires. Achieving early revocation requires designing additional appropriate mechanisms, while weighing sync latency and behavior when status checks fail.
 
-Thời hạn credential và tuổi thọ kết nối cũng không luôn trùng nhau. Một kết nối cơ sở dữ liệu đã xác thực hoặc một kênh mTLS đã thiết lập có thể tiếp tục tồn tại theo chính sách riêng của dịch vụ. Cần xác định rõ hệ thống có kiểm tra lại, giới hạn tuổi phiên hoặc đóng kết nối khi nào, thay vì mặc định mọi kết nối sẽ bị cắt đúng thời điểm credential hết hạn.
+Credential lifetime and connection lifetime also do not always match. An authenticated database connection or an established mTLS channel may continue living under the service's own policy. Explicitly define whether and when the system re-checks, caps session age, or closes connections, rather than assuming every connection terminates at the exact moment the credential expires.
 
-Nếu ứng dụng duy trì connection pool, kế hoạch thay credential còn phải tính đến cách tạo kết nối mới, thời gian sống tối đa của kết nối và hành vi với giao dịch đang chạy.
+If the application maintains a connection pool, credential rotation plans must also account for how new connections are created, maximum connection lifetime, and behavior for in-flight transactions.
 
-## 9. Xử lý lỗi mà vẫn giữ nguyên ranh giới bảo mật
+## 9. Handling errors while preserving security boundaries
 
-### Hệ thống cấp phát tạm thời không truy cập được
+### Issuance system temporarily unreachable
 
-Nếu credential hiện tại vẫn hợp lệ, ứng dụng có thể tiếp tục dùng nó trong giới hạn cho phép và thử cấp lại với backoff cùng jitter. Số lần thử và tổng thời gian chờ cần có giới hạn, tôn trọng tín hiệu giới hạn tần suất nếu giao thức cung cấp.
+If the current credential is still valid, the application can continue using it within allowed limits and retry issuance with backoff and jitter. Retry counts and total wait time must be bounded, respecting rate-limit signals if provided by the protocol.
 
-Nếu không còn credential hợp lệ, ứng dụng phải từ chối hoặc trì hoãn thao tác phụ thuộc xác thực. Không tự đổi sang API key quản trị lưu sẵn hoặc bỏ qua kiểm tra quyền để giữ dịch vụ chạy.
+If no valid credential remains, the application must fail or defer operations that depend on authentication. Do not switch to a pre-stored administrative API key or bypass permission checks to keep the service running.
 
-### Request bị từ chối xác thực
+### Request rejected on authentication
 
-Trong giao thức có lỗi xác thực riêng, ứng dụng có thể xóa đúng mục cache, lấy credential mới và thử lại có giới hạn nếu nguyên nhân phù hợp. Cần tránh vòng lặp cấp token vô hạn khi lỗi thực tế là sai audience, sai issuer hoặc cấu hình trust không hợp lệ.
+In protocols with specific authentication errors, the application can evict the exact cache entry, fetch a new credential, and retry within bounds when the cause warrants it. Avoid infinite token-issuance loops when the real error is wrong audience, wrong issuer, or invalid trust configuration.
 
-Không mặc định mọi lỗi `401` đều do token hết hạn, hoặc mọi lỗi `403` đều giải quyết được bằng làm mới. Cần dựa vào hợp đồng lỗi của dịch vụ. Một lỗi thiếu quyền thường cần sửa yêu cầu hoặc chính sách, không phải xin thêm nhiều credential cùng quyền.
+Do not assume every `401` is caused by an expired token, or every `403` can be solved by refreshing. Rely on the service's error contract. A missing-permission error typically requires fixing the request or policy, not fetching more credentials with the same permissions.
 
-Với thao tác ghi như tạo hóa đơn hoặc chuyển tiền, không tự động phát lại request nếu chưa biết request trước đã được thực thi hay chưa. Chỉ retry khi thao tác có tính idempotent, có cơ chế idempotency được server thực thi hoặc đã xác minh được kết quả trước đó.
+For write operations like creating invoices or transferring funds, do not automatically replay a request without knowing whether the prior request executed. Retry only when the operation is idempotent, server-enforced idempotency exists, or the prior result has been verified.
 
-### Sai lệch đồng hồ
+### Clock skew
 
-Nếu nhiều instance cùng báo token chưa có hiệu lực hoặc đã hết hạn bất thường, cần kiểm tra đồng bộ thời gian, độ trễ lấy token và lịch làm mới. Nới rộng khoảng chấp nhận sai lệch quá mức có thể làm mất ý nghĩa của TTL ngắn.
+If multiple instances report tokens as not yet valid or unexpectedly expired, check time synchronization, token fetch latency, and renewal schedules. Widening clock-skew tolerance excessively can undermine the value of short TTLs.
 
-## 10. Bảo vệ credential và đường cấp phát
+## 10. Protecting credentials and the issuance path
 
-Credential ngắn hạn vẫn là dữ liệu nhạy cảm trong thời gian sử dụng. Một số nguyên tắc thực hành:
+Short-lived credentials remain sensitive data while in use. Several practical principles:
 
-- Ưu tiên cache trong bộ nhớ và giao diện cấp credential của nền tảng hoặc SDK phù hợp, tránh nhúng credential vào source code, image hoặc artifact CI/CD.
-- Không ghi token, private key, bí mật phiên hoặc URL được ký đầy đủ vào log, trace, thông báo lỗi hay kết quả test.
-- Bảo vệ kênh truyền và xác thực bên cấp phát; không bỏ kiểm tra chứng thư TLS khi gặp lỗi kết nối.
-- Giới hạn tiến trình hoặc container được truy cập endpoint danh tính, socket agent và tệp chứa credential. Tính ngắn hạn không thay thế phân quyền hệ điều hành.
-- Khi bắt buộc dùng tệp, giới hạn quyền đọc, thời gian tồn tại và phạm vi mount; tránh để tệp đi vào backup hoặc gói chẩn đoán.
-- Giới hạn quyền của danh tính nguồn và quyền yêu cầu credential. Workload được đọc một kho dữ liệu không cần quyền xin credential cho mọi vai trò.
+- Prefer in-memory caching and platform or SDK credential interfaces; avoid embedding credentials in source code, images, or CI/CD artifacts.
+- Do not write tokens, private keys, session secrets, or full signed URLs into logs, traces, error messages, or test outputs.
+- Protect transport channels and authenticate the issuer; do not disable TLS certificate verification when encountering connection errors.
+- Restrict which processes or containers can access identity endpoints, agent sockets, and credential files. Short lifetimes do not replace OS-level permissions.
+- When files are unavoidable, limit read permissions, lifetime, and mount scope; prevent files from entering backups or diagnostic bundles.
+- Restrict permissions of the source identity and credential-requesting permissions. A workload allowed to read one data store does not need permission to request credentials for every role.
 
-Environment variable không tự tạo thành kho bí mật an toàn; nó có thể xuất hiện trong dump, công cụ chẩn đoán hoặc thông tin tiến trình tùy môi trường. Không chỉ đánh giá nơi lưu credential, mà còn đánh giá mọi thành phần có thể quan sát hoặc sao chép nó.
+Environment variables do not automatically form a secure secret store; depending on the environment, they can appear in dumps, diagnostic tools, or process info. Evaluate not just where credentials are stored, but every component capable of observing or copying them.
 
-## 11. Quan sát, kiểm toán và ứng phó sự cố
+## 11. Observability, auditing, and incident response
 
-Theo dõi ít nhất hai luồng sự kiện: **cấp credential** và **sử dụng tài nguyên**. Một lần cấp thành công chưa chứng minh workload chỉ thực hiện các thao tác hợp lệ sau đó.
+Monitor at least two event streams: **credential issuance** and **resource usage**. A successful issuance does not prove the workload only performs valid operations afterward.
 
-Các chỉ số hữu ích gồm tỷ lệ cấp phát thất bại, độ trễ cấp phát, số lần làm mới trên mỗi instance, thời gian hiệu lực còn lại khi bắt đầu request và tỷ lệ từ chối do hết hạn. Mức tăng bất thường có thể chỉ ra lỗi đồng hồ, refresh storm hoặc workload liên tục khởi động lại.
+Useful metrics include issuance failure rate, issuance latency, renewals per instance, remaining validity time at request start, and expiration rejection rate. Abnormal spikes can indicate clock errors, refresh storms, or crash-looping workloads.
 
-Log nên dùng mã tương quan, định danh workload, audience, kết quả cấp phát và thời điểm hết hạn khi phù hợp với chính sách dữ liệu. Không dùng toàn bộ credential làm mã tương quan; cũng không log payload tùy tiện vì claims có thể chứa dữ liệu nhạy cảm.
+Logs should include correlation IDs, workload identifiers, audience, issuance outcome, and expiration time when compliant with data policies. Do not use the full credential as a correlation ID; also do not log arbitrary payloads since claims may contain sensitive data.
 
-Khi nghi credential bị lộ, cần xem xét đồng thời:
+When suspecting a credential leak, address simultaneously:
 
-1. Chặn đường cấp mới nếu workload hoặc bằng chứng nguồn đã bị xâm nhập.
-2. Thu hồi hoặc chặn credential đã cấp bằng cơ chế mà dịch vụ đích hỗ trợ.
-3. Kiểm tra các hành động đã thực hiện, đặc biệt thay đổi quyền và tạo credential khác.
-4. Làm sạch nguồn rò rỉ và khôi phục workload từ trạng thái đáng tin cậy.
-5. Xử lý các phiên hoặc kết nối còn tồn tại theo chính sách của tài nguyên.
+1. Block the new-issuance path if the workload or source evidence has been compromised.
+2. Revoke or block already-issued credentials using mechanisms supported by the target service.
+3. Audit executed actions, especially permission changes and creation of other credentials.
+4. Clean up leak sources and restore the workload from a trusted state.
+5. Handle remaining active sessions or connections per resource policy.
 
-Chỉ chờ token hết hạn không đủ nếu kẻ tấn công vẫn có thể xin token mới hoặc đã tạo được một đường truy cập bền vững khác.
+Waiting for tokens to expire is insufficient if the attacker can still request new tokens or has established another persistent access path.
 
-## 12. Ví dụ thiết kế cho dịch vụ đọc hóa đơn
+## 12. Design example for the invoice-reading service
 
-Dịch vụ `invoice-reader` phục vụ tenant-42 trong production. Mỗi instance lấy bằng chứng danh tính từ nền tảng và đổi lấy access token chỉ dùng với `accounting-api`.
+The `invoice-reader` service serves tenant-42 in production. Each instance obtains identity evidence from the platform and exchanges it for an access token usable only with `accounting-api`.
 
-Chính sách được mô tả ở mức ý tưởng như sau, không phải cú pháp cấu hình của một sản phẩm cụ thể:
+The policy is described conceptually as follows, not as configuration syntax for a specific product:
 
 ```text
-Nguồn tin cậy: danh tính production do nền tảng xác nhận
-Workload được phép: invoice-reader
-Bên nhận token: accounting-api
-Thao tác: invoice:read
-Tài nguyên: hóa đơn của tenant-42
-Thời hạn: hữu hạn, bị chặn bởi TTL tối đa phía cấp phát
-Quyền tạo hoặc thay đổi credential IAM: không được cấp
+Trusted source: platform-confirmed production identity
+Allowed workload: invoice-reader
+Token recipient: accounting-api
+Operation: invoice:read
+Resource: invoices of tenant-42
+Lifetime: finite, capped by issuer-side maximum TTL
+Permission to create or modify IAM credentials: not granted
 ```
 
-Provider cache riêng credential theo ngữ cảnh tenant và audience, chủ động làm mới trước hạn, phân tán thời điểm giữa các instance và chỉ có một lần làm mới đang chạy cho mỗi khóa. API kế toán kiểm tra token cùng quyền truy cập tenant trên từng request phù hợp với thiết kế xác thực.
+The provider caches credentials separately by tenant and audience context, proactively renews before expiration, staggers timing across instances, and runs only one active refresh per key. The accounting API verifies both the token and tenant access permissions on every request per the authentication design.
 
-Nếu một token bị lộ, kẻ có token không được phép đọc tenant khác hoặc chuyển sang API quản trị chỉ vì token còn hạn. Nếu chính workload bị chiếm quyền, cần chặn cơ chế cấp phát và xử lý sự cố ở workload; TTL ngắn chỉ giới hạn từng credential đã cấp.
+If a token leaks, someone holding it is not permitted to read other tenants or pivot to the admin API merely because the token has not expired. If the workload itself is compromised, block the issuance mechanism and respond at the workload level; short TTL only limits each individual issued credential.
 
-Qua ví dụ này, short-lived credential là một phần của quản lý vòng đời truy cập: danh tính được xác minh khi cấp, quyền được giới hạn theo công việc, credential được thay tự động và mọi lần sử dụng vẫn chịu kiểm soát của tài nguyên đích.
+Through this example, short-lived credentials are part of access lifecycle management: identity is verified at issuance, permissions are scoped to the job, credentials are rotated automatically, and every use remains governed by target resource controls.

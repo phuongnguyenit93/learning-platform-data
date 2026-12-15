@@ -1,368 +1,368 @@
-# Định kỳ rà soát rule và tài khoản không dùng
+# Periodic Review of Unused Rules and Accounts
 
-Trong module **SECURITY_NETWORK_SECURITY**, kiến trúc mạng an toàn không dừng ở việc thiết lập firewall, phân đoạn, VPN, IDS/IPS và kiểm soát truy cập quản trị ban đầu. Hệ thống liên tục thay đổi: ứng dụng ngừng hoạt động, địa chỉ IP được tái sử dụng, máy chủ chuyển vùng mạng, nhân sự thay vai trò, nhà thầu kết thúc hợp đồng và tài khoản tự động hóa được thay thế. Nếu các **rule truy cập** và **tài khoản** cũ vẫn tồn tại, quyền dư thừa tích lũy thành đường xâm nhập mà chính sách ban đầu không còn phản ánh nhu cầu thực tế.
+Within the **SECURITY_NETWORK_SECURITY** module, secure network architecture does not stop at initially deploying firewalls, segmentation, VPNs, IDS/IPS, and management access controls. Environments evolve continuously: applications retire, IP addresses are recycled, servers move zones, staff change roles, contractors finish engagements, and automation accounts get replaced. If legacy **access rules** and **accounts** linger, excess privileges accumulate into attack paths where policies no longer reflect real business needs.
 
-Bài học **“Định kỳ rà soát rule và tài khoản không dùng”**, thuộc chương *Hardening thiết bị và dịch vụ mạng*, hướng dẫn cách kiểm kê, xác minh bằng chứng sử dụng, đánh giá tác động, phê duyệt và thu hồi quyền không còn cần thiết. Trọng tâm là thu hẹp bề mặt tấn công mà vẫn giữ được khả năng vận hành, kết nối dự phòng và khôi phục sự cố.
+The **“Periodic Review of Unused Rules and Accounts”** lesson, part of the *Network Device and Service Hardening* chapter, guides you through inventorying, verifying usage evidence, assessing impact, approving, and revoking unneeded access. The focus is shrinking the attack surface while preserving operations, backup connectivity, and incident recovery.
 
-> **Nguyên tắc:** “Không thấy hoạt động” là tín hiệu **cần điều tra**, không tự động là bằng chứng “không còn cần thiết”. Quyết định giữ, hạn chế, vô hiệu hóa hay xóa phải dựa trên chủ sở hữu, nhu cầu nghiệp vụ, dấu vết kỹ thuật và phương án khôi phục.
+> **Principle:** “No observed activity” is a signal **to investigate**, not automatic proof of “no longer needed”. Decisions to keep, narrow, disable, or delete must rest on owners, business justification, technical evidence, and recovery plans.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt rule không được sử dụng, rule trùng lặp, rule bị che khuất, rule quá rộng và rule hết hạn; phân biệt tài khoản không hoạt động, tài khoản mồ côi và tài khoản đặc biệt.
-2. Thu thập dữ liệu kiểm kê từ firewall, ACL, VPN, thiết bị mạng, máy chủ dịch vụ, hệ thống AAA/IdP và môi trường cloud.
-3. Sử dụng hit counter, session log, flow log, audit log, CMDB và yêu cầu thay đổi để nhận diện **ứng viên rà soát**.
-4. Thiết kế chu kỳ kiểm tra theo mức độ rủi ro, có owner và bằng chứng xác nhận.
-5. Áp dụng trình tự thay đổi có kiểm thử, phê duyệt và rollback trước khi thu hồi quyền.
-6. Phân biệt việc ngừng dùng tài khoản với việc còn tồn tại token, khóa SSH, API key, phiên đăng nhập hoặc quyền ủy quyền.
-7. Đo lường hiệu quả rà soát bằng các chỉ số có thể kiểm chứng.
+1. Distinguish unused rules, duplicate rules, shadowed rules, overly broad rules, and expired rules; distinguish inactive accounts, orphaned accounts, and special-purpose accounts.
+2. Gather inventory data from firewalls, ACLs, VPNs, network devices, service hosts, AAA/IdP systems, and cloud environments.
+3. Use hit counters, session logs, flow logs, audit logs, CMDB, and change requests to identify **review candidates**.
+4. Design risk-tiered review cadences with explicit owners and confirmation evidence.
+5. Execute a change sequence with testing, approval, and rollback before revoking access.
+6. Distinguish disabling an account from lingering tokens, SSH keys, API keys, active sessions, or delegated rights.
+7. Measure review effectiveness using verifiable metrics.
 
-## 2. Phạm vi: “rule” và “tài khoản” gồm những gì?
+## 2. Scope: What Do “Rules” and “Accounts” Include?
 
-### 2.1. Những rule cần kiểm kê
+### 2.1. Rules to Inventory
 
-Từ “rule” trong hardening nên được hiểu theo **chức năng kiểm soát truy cập**, không chỉ là một dòng trong cấu hình firewall.
+“Rule” in hardening should be understood by **access-control function**, not merely a line in a firewall file.
 
-| Loại rule/chính sách | Ví dụ | Dấu hiệu cần rà soát |
+| Rule/Policy Type | Examples | Review Triggers |
 |---|---|---|
-| Firewall/ACL L3–L4 | Nguồn A đến máy chủ B qua TCP 22/443 | Nguồn/đích ngừng dùng, mở rộng hơn nhu cầu, zero hit lâu dài |
-| Management access | ACL SSH, local-in policy, trusted-host, API allowlist | Bastion đổi IP, tài khoản quản trị đã chuyển đơn vị |
-| VPN/Remote access | Nhóm VPN được phép vào subnet quản trị | Nhóm không còn người phụ trách, phạm vi truy cập thừa |
-| Security group/NSG/cloud firewall | Inbound từ CIDR hoặc security group khác | Workload đã xóa, security group mồ côi, rule công khai |
-| Chính sách phân đoạn | VLAN/VRF, microsegmentation, Kubernetes NetworkPolicy | Luồng nghiệp vụ bị bỏ, rule cho phép giữa các vùng quá rộng |
-| NAT và đường xuất bản dịch vụ | DNAT/port-forward tới hệ thống nội bộ | Backend đã ngừng, ánh xạ hướng đến tài nguyên mới |
-| API gateway/reverse proxy/WAF | Allowlist endpoint quản trị, exception bảo vệ | Ngoại lệ tồn tại sau khi lỗi đã được sửa |
-| Dịch vụ hạ tầng | SNMP collector allowlist, DNS zone transfer ACL | Collector hoặc đối tác không còn sử dụng |
+| L3–L4 Firewall/ACL | Source A to server B on TCP 22/443 | Retired source/dest, broader than needed, long-term zero hits |
+| Management access | SSH ACLs, local-in policies, trusted hosts, API allowlists | Bastion IP changed, admin moved teams |
+| VPN/Remote access | VPN groups allowed into management subnets | Unowned group, excessive access scope |
+| Security groups/NSGs/cloud firewalls | Inbound from CIDRs or other security groups | Deleted workloads, orphaned SGs, public rules |
+| Segmentation policies | VLANs/VRFs, microsegmentation, Kubernetes NetworkPolicies | Retired app flows, overly wide inter-zone allows |
+| NAT and service publishing | DNAT/port-forwarding to internal systems | Decommissioned backend, mappings pointing to reassigned resources |
+| API gateways/reverse proxies/WAFs | Admin endpoint allowlists, protection exceptions | Exceptions surviving after underlying bugs were patched |
+| Infrastructure services | SNMP collector allowlists, DNS zone transfer ACLs | Decommissioned collectors or partners |
 
-**Quy tắc deny, rule phát hiện IDS/IPS và rule allow có mục đích khác nhau.** Ví dụ, một deny rule không có hit vẫn có thể là hàng rào phòng vệ cần duy trì; một rule IDS ít tạo cảnh báo có thể vì hệ thống chưa bị tấn công. Không được dùng một tiêu chí “zero hit → xóa” cho mọi loại rule. Nội dung quyết định dưới đây chủ yếu áp dụng với **quyền truy cập cho phép** và các ngoại lệ mở rộng quyền; rule chặn/phát hiện phải được đánh giá theo mục tiêu kiểm soát tương ứng.
+**Deny rules, IDS/IPS detection rules, and allow rules serve different purposes.** For instance, a deny rule with zero hits may still be a vital defensive guardrail; an IDS rule firing rarely may simply mean no attack hit that signature. Never apply one blanket “zero hits → delete” rule to every policy type. Decision criteria below apply primarily to **permissive allow access** and privilege-expanding exceptions; block/detection rules must be evaluated against their respective control goals.
 
-### 2.2. Những dạng tài khoản cần kiểm kê
+### 2.2. Account Types to Inventory
 
-| Nhóm tài khoản/danh tính | Ví dụ | Rủi ro khi bỏ sót |
+| Account/Identity Type | Examples | Risk If Overlooked |
 |---|---|---|
-| Cá nhân | Quản trị viên firewall, VPN, Wi-Fi controller | Người nghỉ việc/chuyển nhóm vẫn có quyền |
-| Đặc quyền | Superuser, tài khoản thay đổi cấu hình, local admin | Chiếm quyền điều khiển thiết bị |
-| Nhà thầu/đối tác | Tài khoản bảo trì có hạn | Quyền tồn tại sau hợp đồng |
-| Dịch vụ/automation | Backup config, CI/CD, Ansible, API bot | Quyền máy–máy còn hiệu lực dù không đăng nhập tương tác |
-| Local/fallback | Tài khoản thiết bị khi AAA gặp sự cố | Khó theo dõi trong IdP trung tâm |
-| Break-glass | Tài khoản khẩn cấp được niêm phong/kiểm soát | Có thể lâu không sử dụng **theo thiết kế**, nhưng cần thử quy trình |
-| Cloud identity | Service account, IAM user, role, service principal | Credential, role binding hoặc secret lâu ngày chưa thu hồi |
-| Machine credentials | SSH authorized key, chứng chỉ, API token | Vẫn có thể xác thực dù tài khoản gốc không còn hoạt động ở hệ thống khác |
+| Individual | Firewall, VPN, Wi-Fi controller admins | Departed or transferred staff retain access |
+| Privileged | Superusers, config-change accounts, local admins | Full device takeover |
+| Contractor/partner | Time-bound maintenance accounts | Access outlives contract end |
+| Service/automation | Config backup, CI/CD, Ansible, API bots | Machine-to-machine access stays valid without interactive logins |
+| Local/fallback | On-device accounts for AAA outages | Hard to track in central IdP |
+| Break-glass | Sealed/controlled emergency accounts | Intentionally unused for long periods **by design**, yet workflow needs testing |
+| Cloud identities | Service accounts, IAM users, roles, service principals | Unrevoked credentials, role bindings, or stale secrets |
+| Machine credentials | SSH authorized keys, certificates, API tokens | Can still authenticate even after base account disabled elsewhere |
 
-**Tài khoản không sử dụng** là tài khoản có dấu hiệu thiếu hoạt động trong khoảng quan sát xác định. **Tài khoản mồ côi** là tài khoản không xác định được người/nhóm chịu trách nhiệm hợp lệ. **Quyền dư thừa** là quyền vượt nhu cầu đã được phê duyệt; tài khoản vẫn đang dùng cũng có thể có quyền dư thừa.
+An **inactive account** shows no observed activity within a defined window. An **orphaned account** lacks a valid responsible person or team. **Excessive privilege** means permissions exceed approved needs; actively used accounts can still carry excessive privilege.
 
-## 3. Vì sao rà soát định kỳ làm giảm rủi ro?
+## 3. Why Periodic Reviews Reduce Risk
 
-### 3.1. Rule cũ có thể biến thành đường tấn công mới
+### 3.1. Stale Rules Can Become New Attack Paths
 
-Giả sử trước đây một rule cho phép từ subnet máy vận hành `10.10.8.0/24` tới TCP 22 của router. Sau khi hệ thống vận hành chuyển sang bastion khác, subnet cũ được cấp cho laptop hoặc máy thử nghiệm. Nếu rule vẫn tồn tại, một thiết bị bị xâm nhập trong subnet tái sử dụng có thể kết nối đến dịch vụ SSH của router.
+Suppose an old rule permitted operations subnet `10.10.8.0/24` to reach router TCP 22. Later, operations moved to a new bastion, and the old subnet was reassigned to laptops or test VMs. If the rule remains, a compromised host on that recycled subnet can reach router SSH.
 
-Một số nhóm rủi ro thường gặp:
+Common risk patterns:
 
-- **Quyền thừa tích lũy:** dải nguồn rộng như `10.0.0.0/8` hoặc `0.0.0.0/0` cho cổng quản trị.
-- **Ngoại lệ tạm thời trở thành vĩnh viễn:** rule mở để xử lý sự cố hoặc bảo trì nhưng không thu hồi.
-- **Rule bị che khuất hoặc trùng lặp:** cấu hình phức tạp khiến khó biết rule nào đang có hiệu lực.
-- **NAT và IP tái sử dụng:** đối tượng ban đầu biến mất, nhưng địa chỉ vẫn khớp rule.
-- **Đường vòng:** phân đoạn đã sửa tại một firewall nhưng management API hoặc IPv6 vẫn mở đường truy cập khác.
+- **Accumulated broad permissions:** wide ranges like `10.0.0.0/8` or `0.0.0.0/0` on management ports.
+- **Temporary exceptions turned permanent:** rules opened for incidents or maintenance and never revoked.
+- **Shadowed or duplicate rules:** complex rulebases obscuring which rules actually enforce traffic.
+- **NAT and IP reuse:** original targets vanished, yet addresses still match rules.
+- **Bypass paths:** segmentation fixed on one firewall while a management API or IPv6 leaves another path open.
 
-### 3.2. Tài khoản cũ có thể bỏ qua mô hình quản trị hiện tại
+### 3.2. Old Accounts Bypass Current Governance
 
-Một nhân viên đã chuyển bộ phận nhưng vẫn thuộc nhóm VPN quản trị; một tài khoản dịch vụ chỉ dùng để sao lưu cấu hình trước đây vẫn được gán quyền thay đổi firewall; một API token không có hạn sử dụng vẫn tồn tại trong máy chủ cũ. Kẻ tấn công có thể tận dụng các quyền này ngay cả khi chính sách mới đã siết chặt quyền của tài khoản đang hoạt động.
+An employee changed departments yet stays in the admin VPN group; a backup service account still holds firewall-edit privileges; an API token with no expiration still sits on an old server. Attackers can exploit these lingering rights even after policies tighten active accounts.
 
-Trong điều tra sự cố, phải liên kết **danh tính → quyền được cấp → đường mạng → thao tác thực tế**. Chỉ kiểm tra “có đăng nhập hay không” sẽ bỏ sót khóa API, chứng chỉ hoặc quyền được kế thừa qua nhóm.
+In incident investigations, link **identity → granted privileges → network path → actual operations**. Checking only “did anyone log in” misses API keys, certificates, or group-inherited rights.
 
-## 4. Tạo kiểm kê có thể truy vết
+## 4. Building a Traceable Inventory
 
-Không nên bắt đầu từ việc tìm nút *Delete*. Trước hết phải xây dựng một danh sách thống nhất phản ánh **cấu hình đang có hiệu lực**, đối chiếu với tài sản và nhu cầu hiện tại.
+Do not start by hunting for a *Delete* button. First build a unified inventory reflecting **currently effective configurations**, cross-checked against assets and current needs.
 
-### 4.1. Các trường tối thiểu cho mỗi rule
+### 4.1. Minimum Fields per Rule
 
-| Nhóm thông tin | Trường đề xuất | Vì sao cần |
+| Info Group | Suggested Fields | Reason Needed |
 |---|---|---|
-| Định danh | `device_id`, `rule_id`, `policy_version` | Nhận diện đúng rule, so sánh trước/sau |
-| Phạm vi | `zone_in`, `zone_out`, `interface`, `direction` | Xác định đường đi mà rule thực sự áp dụng |
-| Điều kiện khớp | `source`, `destination`, `service`, `protocol` | Phát hiện quyền dư thừa |
-| Hành động | `action`, `nat_ref`, `priority/order` | Phân biệt allow/deny, ảnh hưởng NAT, thứ tự rule |
-| Trách nhiệm | `owner`, `business_justification`, `ticket_id` | Biết ai xác nhận còn cần |
-| Vòng đời | `created_at_utc`, `last_reviewed_utc`, `expires_at_utc` | Tìm rule quá hạn |
-| Bằng chứng | `hit_counter`, `counter_since_utc`, `last_match_utc`, `log_ref` | Đánh giá hoạt động cùng cửa sổ quan sát |
-| Thay đổi | `proposed_action`, `approval_ref`, `rollback_ref` | Theo dõi quyết định và khả năng khôi phục |
+| Identification | `device_id`, `rule_id`, `policy_version` | Identify exact rule and compare before/after |
+| Scope | `zone_in`, `zone_out`, `interface`, `direction` | Pinpoint actual paths governed by the rule |
+| Match conditions | `source`, `destination`, `service`, `protocol` | Detect excessive permissions |
+| Action | `action`, `nat_ref`, `priority/order` | Distinguish allow/deny, NAT effects, rule ordering |
+| Accountability | `owner`, `business_justification`, `ticket_id` | Know who confirms ongoing need |
+| Lifecycle | `created_at_utc`, `last_reviewed_utc`, `expires_at_utc` | Spot overdue rules |
+| Evidence | `hit_counter`, `counter_since_utc`, `last_match_utc`, `log_ref` | Evaluate activity alongside observation window |
+| Change tracking | `proposed_action`, `approval_ref`, `rollback_ref` | Track decisions and recovery options |
 
-Một rule có 0 hit nhưng chỉ mới được đếm từ lần reboot hôm qua không thể xem như 0 hit trong ba tháng. **Thời điểm bắt đầu đếm** quan trọng không kém giá trị counter.
+A rule showing 0 hits since yesterday's reboot cannot be treated as 0 hits over three months. **When counting started** matters just as much as the counter value.
 
-### 4.2. Các trường tối thiểu cho tài khoản
+### 4.2. Minimum Fields per Account
 
-| Nhóm thông tin | Trường đề xuất | Vì sao cần |
+| Info Group | Suggested Fields | Reason Needed |
 |---|---|---|
-| Danh tính | `principal_id`, `account_type`, `identity_store` | Phân biệt tài khoản local, IdP, IAM và service |
-| Chủ sở hữu | `owner`, `manager_or_system_owner` | Xác minh trách nhiệm |
-| Vòng đời | `created_at_utc`, `contract_end_utc`, `review_due_utc` | Phát hiện tài khoản hết nhu cầu |
-| Trạng thái | `enabled`, `locked`, `mfa_state` | Không nhầm khóa tạm với đã thu hồi |
-| Quyền | `role`, `groups`, `device_scope`, `privilege_level` | Đo quyền thực tế và quyền kế thừa |
-| Hoạt động | `last_interactive_login_utc`, `last_noninteractive_use_utc` | Tránh bỏ sót automation/API |
-| Credential | `ssh_keys`, `api_tokens`, `certificates`, `last_rotated_utc` | Đảm bảo không còn đường xác thực dư |
-| Ngoại lệ | `break_glass`, `approved_exception`, `approval_ref` | Không vô hiệu hóa nhầm tài khoản dự phòng |
-| Quyết định | `review_status`, `disabled_at_utc`, `change_id` | Có nhật ký hành động |
+| Identity | `principal_id`, `account_type`, `identity_store` | Distinguish local, IdP, IAM, and service accounts |
+| Ownership | `owner`, `manager_or_system_owner` | Verify accountability |
+| Lifecycle | `created_at_utc`, `contract_end_utc`, `review_due_utc` | Flag unneeded accounts |
+| Status | `enabled`, `locked`, `mfa_state` | Avoid confusing temp lockouts with revocations |
+| Privileges | `role`, `groups`, `device_scope`, `privilege_level` | Measure effective and inherited rights |
+| Activity | `last_interactive_login_utc`, `last_noninteractive_use_utc` | Avoid missing automation/API usage |
+| Credentials | `ssh_keys`, `api_tokens`, `certificates`, `last_rotated_utc` | Ensure no lingering auth paths remain |
+| Exceptions | `break_glass`, `approved_exception`, `approval_ref` | Avoid disabling backup recovery accounts by mistake |
+| Decision | `review_status`, `disabled_at_utc`, `change_id` | Maintain action audit trail |
 
-Lưu ý dữ liệu nhạy cảm: kiểm kê **metadata, ID, trạng thái và người sở hữu**, không sao chép mật khẩu, private key hay token thô vào bảng rà soát.
+Sensitive-data note: inventory **metadata, IDs, statuses, and owners**—never copy plaintext passwords, private keys, or raw tokens into review spreadsheets.
 
-### 4.3. Chuẩn hóa thời gian để so sánh được
+### 4.3. Normalizing Timestamps for Comparison
 
-Dữ liệu đến từ firewall, VPN, IdP, Linux, Windows, SIEM và cloud có thể ghi theo UTC hoặc múi giờ địa phương. Chuẩn hóa sang UTC và lưu cả timestamp gốc cùng múi giờ/ý nghĩa trường. Một `lastSeen` trong SIEM có thể là thời gian **ingest** thay vì thời điểm phiên thực sự diễn ra. Nếu đồng hồ nguồn sai hoặc log bị gửi trễ, không nên tự tính ngày “không dùng” mà không kiểm tra.
+Data from firewalls, VPNs, IdPs, Linux, Windows, SIEM, and cloud may record UTC or local timezones. Normalize to UTC while retaining raw timestamps and field semantics. A `lastSeen` field in SIEM may reflect **ingest time** rather than true session time. If source clocks drift or logs arrive delayed, do not compute “days inactive” blindly without checking.
 
-Với tài khoản dùng định kỳ theo lịch quý hoặc cho diễn tập khôi phục, khoảng quan sát 30 ngày là không đủ. Kiểm kê phải ghi rõ **ngày bắt đầu/kết thúc cửa sổ quan sát** và giới hạn của bằng chứng.
+For accounts used quarterly or in recovery drills, a 30-day window is inadequate. Inventories must record **observation window start/end dates** and evidence limitations.
 
-## 5. Xác định “không dùng” bằng nhiều nguồn dữ liệu
+## 5. Establishing “Unused” Across Multiple Data Sources
 
-### 5.1. Rule không có hit: tín hiệu, không phải kết luận
+### 5.1. Zero-Hit Rules: Signal, Not Conclusion
 
-Các lý do khiến hit counter bằng 0 hoặc không cập nhật:
+Reasons hit counters read 0 or fail to update:
 
-1. Counter bị reset sau reboot, failover HA, import policy hoặc thay đổi cấu hình.
-2. Rule nằm ở nhánh xử lý khác với nơi đang đo; có rule ưu tiên phía trước, NAT, routing hoặc policy theo ứng dụng.
-3. Chỉ một node của cặp HA xử lý luồng, hoặc thiết bị dùng cơ chế đồng bộ counter khác nhau.
-4. Lưu lượng hợp lệ hiếm khi xuất hiện: bảo trì, backup theo quý, disaster recovery hoặc luồng failover.
-5. Policy ghi session ở lúc **đóng**, không phải lúc bắt đầu; log chỉ ghi mẫu hoặc không bật theo rule.
-6. Phiên đã thiết lập trước khi thay đổi rule vẫn tồn tại trong bảng session, tùy hành vi stateful firewall.
+1. Counters reset after reboots, HA failovers, policy imports, or configuration edits.
+2. The rule sits on a different processing branch than measured; higher-priority rules, NAT, routing, or app policies intercept traffic first.
+3. Only one HA node processes the flow, or nodes track counters independently.
+4. Valid traffic occurs rarely: maintenance, quarterly backups, disaster recovery, or failover flows.
+5. Policies log only at session **close**, not start; logging may be sampled or disabled per rule.
+6. Pre-existing sessions remain in stateful connection tables depending on firewall semantics.
 
-Vì vậy, phân loại ứng viên cần kết hợp **counter trong khoảng đo đáng tin cậy + flow/session log + lịch nghiệp vụ + xác nhận owner**. Một rule không có hit dài ngày được ưu tiên kiểm tra, nhưng chưa thể xóa tự động.
+Therefore, classify candidates using **counters over a verified window + flow/session logs + operational calendars + owner confirmation**. Long-term zero-hit rules warrant priority review, not blind auto-deletion.
 
-### 5.2. Rule trùng lặp, bị che khuất và mở quá rộng
+### 5.2. Duplicate, Shadowed, and Overly Broad Rules
 
-- **Trùng lặp:** nhiều rule có điều kiện khớp và hành động tương đương, xét trong cùng ngữ cảnh xử lý.
-- **Bị che khuất (*shadowed*):** trong bộ luật xử lý theo thứ tự đầu tiên khớp, một rule phía trước đã bao phủ toàn bộ lưu lượng của rule sau. Khái niệm này phụ thuộc vào cơ chế đánh giá policy của từng thiết bị.
-- **Quá rộng:** nguồn, đích hoặc dịch vụ vượt quá những gì ứng dụng thực tế cần, dù rule có hit.
-- **Không có chủ sở hữu/hết hạn:** rule có thể vẫn hoạt động nhưng không còn căn cứ phê duyệt.
+- **Duplicate:** multiple rules with equivalent match conditions and actions in the same evaluation context.
+- **Shadowed:** in first-match rulebases, an earlier rule completely covers a later rule's traffic. Exact behavior depends on the platform's evaluation engine.
+- **Overly broad:** source, destination, or service exceeds real application requirements, even if the rule gets hits.
+- **Unowned/expired:** rules that may still see hits yet lack valid ongoing approval.
 
-Ví dụ, `allow source=any → management-ip TCP/22` là ứng viên ưu tiên cao **ngay cả khi có hit mỗi ngày**: cần xác định nguồn thực tế, chuyển lưu lượng hợp lệ sang bastion và thu hẹp rule. Ngược lại, một deny rule hiếm khớp không nhất thiết dư thừa.
+For example, `allow source=any → management-ip TCP/22` is a high-priority candidate **even if hit daily**: identify true sources, migrate valid flows to a bastion, and tighten the rule. Conversely, a rarely matched deny rule is not redundant.
 
-**Không kết luận rule “shadowed” chỉ dựa trên tên hoặc vị trí trong danh sách**: firewall có thể xử lý theo zone, policy layer, identity, application, NAT trước/sau, route và thứ tự khác nhau. Phải phân tích **effective policy** với cách xử lý thực tế của nền tảng.
+**Never declare a rule “shadowed” by name or list order alone**: firewalls evaluate zones, policy layers, identities, applications, pre/post-NAT, routing, and platform-specific ordering. Analyze **effective policy** against actual platform behavior.
 
-### 5.3. Tài khoản không có lần đăng nhập gần đây
+### 5.3. Accounts Lacking Recent Logins
 
-Nguồn bằng chứng có thể gồm:
+Evidence sources include:
 
-- Authentication log ở TACACS+/RADIUS, LDAP/AD, SSO/IdP và hệ thống PAM.
-- Log VPN và bastion cho thấy người dùng có mở phiên quản trị hay không.
-- Audit log trên router/switch/firewall, API gateway, cloud IAM và máy chủ.
-- Hoạt động của token, SSH key, service principal hoặc tài khoản chạy tác vụ nền.
-- Thông tin HR/nhà thầu, CMDB, ticket bàn giao và danh mục hệ thống đang vận hành.
+- Authentication logs from TACACS+/RADIUS, LDAP/AD, SSO/IdP, and PAM.
+- VPN and bastion logs showing whether operators opened management sessions.
+- Audit logs on routers/switches/firewalls, API gateways, cloud IAM, and hosts.
+- Usage of tokens, SSH keys, service principals, or background task accounts.
+- HR/contractor records, CMDB, handoff tickets, and active system catalogs.
 
-**Không đăng nhập tương tác** không chứng minh tài khoản dịch vụ không hoạt động. Một backup agent dùng API token mỗi đêm có thể không sinh sự kiện “interactive login” nào. Ngược lại, một tài khoản cá nhân đăng nhập thường xuyên nhưng vẫn giữ quyền quản trị của vai trò cũ là trường hợp **quyền dư thừa**, cần sửa nhóm/quyền thay vì xóa tài khoản.
+**Lack of interactive logins** does not prove a service account is idle. A backup agent authenticating nightly via API token generates zero “interactive login” events. Conversely, an active employee logging in daily while retaining admin privileges from a prior role represents **excessive privilege**, requiring role cleanup rather than account deletion.
 
-Một số log `lastLogon` có độ trễ đồng bộ giữa domain controller, có thể không bao quát ứng dụng dùng xác thực riêng; `lastLogonTimestamp` trong Active Directory không được thiết kế làm dấu thời gian chính xác đến phút. Khi cần xác minh, đối chiếu nhiều nguồn và ghi lại mức chắc chắn.
+Some `lastLogon` attributes experience replication lag across domain controllers or miss standalone-auth apps; `lastLogonTimestamp` in Active Directory is not designed for minute-level precision. Cross-check multiple sources and record confidence levels.
 
-### 5.4. Phân loại ứng viên theo chất lượng bằng chứng
+### 5.4. Classifying Candidates by Evidence Quality
 
-| Phát hiện | Có thể suy ra | Chưa thể suy ra | Bước tiếp theo |
+| Finding | What Can Be Inferred | What Cannot Yet Be Inferred | Next Step |
 |---|---|---|---|
-| Rule 0 hit trong 90 ngày, counter ổn định | Chưa quan sát thấy lưu lượng khớp trong cửa sổ | Luồng sẽ không còn cần trong DR | Hỏi owner, kiểm tra lịch failover và flow log |
-| Rule allow `any` vào mạng quản trị có nhiều hit | Quyền đang được dùng | Mọi nguồn hit đều được phê duyệt | Phân tích nguồn, thu hẹp điều kiện |
-| User nghỉ việc, vẫn enabled | Có xung đột vòng đời danh tính | Token và session đã bị thu hồi | Xác minh HR/IdP, thực hiện offboarding |
-| Service account 120 ngày không interactive login | Không có log tương tác | Không còn backup/API call | Kiểm tra lịch job và credential usage |
-| Tài khoản break-glass 180 ngày không đăng nhập | Có thể đúng quy trình | Quy trình khôi phục còn hoạt động | Kiểm tra niêm phong, MFA, diễn tập được phê duyệt |
-| Rule không có owner | Thiếu trách nhiệm giải trình | Không còn nghiệp vụ cần dùng | Truy tìm CMDB/ticket và người sở hữu hệ thống |
+| Rule 0 hits in 90 days, stable counter | No matching traffic observed in window | Flow is unneeded during DR | Ask owner, check failover schedules and flow logs |
+| Rule allowing `any` to mgmt net with many hits | Rule is actively used | Every hitting source is authorized | Analyze sources, narrow match conditions |
+| Departed user still enabled | Identity lifecycle conflict | Tokens and sessions are revoked | Verify HR/IdP, execute offboarding |
+| Service account 120 days with no interactive login | No interactive login logs | No backup/API calls occurring | Inspect job schedules and credential usage |
+| Break-glass account 180 days without login | Likely following design | Recovery workflow still works | Check seal, MFA, and approved drills |
+| Unowned rule | Missing accountability | No business flow relies on it | Trace CMDB/tickets and system owners |
 
-## 6. Thiết lập nhịp rà soát theo rủi ro
+## 6. Establishing Risk-Based Review Cadences
 
-Không tồn tại một khoảng ngày cố định phù hợp với mọi tổ chức và mọi loại đối tượng. Chu kỳ cần căn cứ mức nhạy cảm, độ biến động, quy định áp dụng, thời gian lưu log và tần suất nghiệp vụ. Bảng sau là **lịch gợi ý để bắt đầu thiết kế**, không phải tiêu chuẩn bắt buộc:
+No single interval fits every organization or asset class. Cadences depend on sensitivity, churn, compliance rules, log retention, and operational cycles. The table below is a **suggested starting point**, not a rigid mandate:
 
-| Đối tượng | Tần suất gợi ý | Sự kiện kích hoạt rà soát ngay |
+| Target | Suggested Frequency | Immediate Trigger Events |
 |---|---|---|
-| Quyền quản trị firewall, VPN, thiết bị lõi, IAM đặc quyền | Hàng tháng, hoặc mỗi thay đổi quan trọng | Nhân sự rời tổ chức, nghi lộ tài khoản, thay bastion/VPN |
-| Rule truy cập management plane hoặc rule mở ra Internet | Hàng tháng | Bật dịch vụ mới, thay mạng quản trị, phát hiện lộ cổng |
-| Rule giữa các vùng tin cậy/đám mây | Mỗi quý | Ứng dụng ngừng hoạt động, thay địa chỉ, thay phân đoạn |
-| Ngoại lệ tạm thời, quyền nhà thầu | Theo ngày hết hạn và sau công việc | Kết thúc bảo trì, hết hợp đồng |
-| Tài khoản dịch vụ, API token, SSH key | Mỗi quý hoặc theo chu kỳ vòng đời bí mật | Thay ứng dụng/runner, rò rỉ secret, đổi owner |
-| Tài khoản break-glass | Kiểm kê thường xuyên; thử quy trình theo lịch diễn tập | Thay nhân sự phụ trách, thay cơ chế xác thực |
-| Quy tắc ít thay đổi nhưng có vai trò DR | Theo lịch đánh giá rủi ro/diễn tập | Diễn tập DR, thay kiến trúc dự phòng |
+| Firewall, VPN, core gear, privileged IAM admin rights | Monthly, or per major change | Staff departure, suspected leak, bastion/VPN change |
+| Management-plane rules or Internet-facing allow rules | Monthly | New service enabled, mgmt net shift, port exposure alert |
+| Cross-zone / cloud boundary rules | Quarterly | App retirement, IP changes, segmentation updates |
+| Temporary exceptions, contractor rights | At expiration date and post-task | Maintenance end, contract expiration |
+| Service accounts, API tokens, SSH keys | Quarterly or per secret lifecycle | App/runner swap, secret leak, owner change |
+| Break-glass accounts | Frequent inventory; test per drill schedule | Admin turnover, auth-mechanism changes |
+| Infrequent DR-critical rules | Per risk-review/drill schedule | DR exercises, backup architecture updates |
 
-Có thể đặt ngưỡng phát hiện ban đầu, ví dụ **không có hit trong 90 ngày**, **tài khoản không hoạt động 90 ngày**, **rule không được chủ sở hữu xác nhận trong 180 ngày**. Ngưỡng chỉ tạo **danh sách cần xác minh**. Quyết định vô hiệu hóa phải xét đến vòng đời thật, thời gian giữ log, tần suất tác vụ và ngoại lệ.
+Initial detection thresholds might flag **0 hits in 90 days**, **accounts inactive for 90 days**, or **rules unconfirmed by owners for 180 days**. Thresholds only generate a **verification queue**. Disabling decisions must weigh real lifecycles, log retention, job frequencies, and exceptions.
 
-Cần điều chỉnh độ ưu tiên nếu rule quản trị mở ra Internet, liên kết vùng nhạy cảm, hoặc tài khoản có quyền thay đổi thiết bị mạng. Quyền có tác động lớn xứng đáng được xem xét sớm ngay cả khi chưa đạt ngưỡng không hoạt động.
+Raise priority when management rules face the Internet, bridge sensitive zones, or grant network-device config rights. High-impact access warrants early review even before inactivity thresholds expire.
 
-## 7. Quy trình rà soát có phân trách nhiệm
+## 7. Review Workflow with Clear Accountability
 
 ```mermaid
 flowchart TD
-    A["Chụp cấu hình và kiểm kê tài khoản"] --> B["Thu bằng chứng: hit/session/audit/HR/CMDB"]
-    B --> C["Tạo ứng viên: dư quyền, hết hạn, mồ côi, không hoạt động"]
-    C --> D["Owner xác nhận nhu cầu và phụ thuộc"]
-    D --> E{"Quyền còn cần?"}
-    E -->|"Có, đúng phạm vi"| F["Giữ và ghi căn cứ; đặt ngày rà soát mới"]
-    E -->|"Có, nhưng quá rộng"| G["Đề xuất thu hẹp quyền"]
-    E -->|"Không còn cần"| H["Đề xuất vô hiệu hóa/thu hồi"]
-    E -->|"Chưa rõ"| I["Bổ sung quan sát, gia hạn ngoại lệ có thời hạn"]
-    G --> J["Đánh giá tác động, phê duyệt, kế hoạch rollback"]
+    A["Snapshot configs and inventory accounts"] --> B["Gather evidence: hits/sessions/audit/HR/CMDB"]
+    B --> C["Flag candidates: excess rights, expired, orphaned, inactive"]
+    C --> D["Owner confirms business need and dependencies"]
+    D --> E{"Access still needed?"}
+    E -->|"Yes, right scope"| F["Keep and log justification; set next review date"]
+    E -->|"Yes, too broad"| G["Propose narrowing access"]
+    E -->|"No longer needed"| H["Propose disable/revoke"]
+    E -->|"Unclear"| I["Extend monitoring, grant time-bound exception"]
+    G --> J["Assess impact, approve, prepare rollback"]
     H --> J
-    J --> K["Thay đổi theo quy trình; giám sát"]
-    K --> L{"Kiểm thử đạt?"}
-    L -->|"Có"| M["Ghi bằng chứng, cập nhật inventory và đóng ticket"]
-    L -->|"Không"| N["Rollback và điều tra nguyên nhân"]
+    J --> K["Apply change per process; monitor"]
+    K --> L{"Tests pass?"}
+    L -->|"Yes"| M["Record evidence, update inventory, close ticket"]
+    L -->|"No"| N["Rollback and investigate root cause"]
     N --> D
 ```
 
-### 7.1. Phân vai
+### 7.1. Role Assignments
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Security/Network Operations** | Thu policy đang có hiệu lực, counters/log, đề xuất và triển khai thay đổi |
-| **Application/Service Owner** | Xác nhận luồng mạng và lịch vận hành, kể cả backup/DR |
-| **Identity/IT Operations** | Kiểm kê tài khoản, nhóm, quyền, khóa/token, trạng thái offboarding |
-| **HR/Vendor Management** | Cung cấp thông tin thay đổi nhân sự và hạn hợp đồng theo cơ chế phù hợp |
-| **Change Approver** | Phê duyệt rủi ro, cửa sổ thay đổi, tác động và rollback |
-| **Audit/Security Assurance** | Kiểm tra bằng chứng, ngoại lệ và tính tuân thủ quy trình |
+| **Security/Network Operations** | Capture effective policies, counters/logs; propose and deploy changes |
+| **Application/Service Owner** | Confirm traffic flows and ops schedules, including backups/DR |
+| **Identity/IT Operations** | Inventory accounts, groups, rights, keys/tokens, offboarding status |
+| **HR/Vendor Management** | Provide personnel and contract end-date updates via approved feeds |
+| **Change Approver** | Approve risk, change window, impact, and rollback |
+| **Audit/Security Assurance** | Verify evidence, exceptions, and process compliance |
 
-Ở môi trường nhỏ, một người có thể thực hiện nhiều việc, nhưng cần cơ chế phê duyệt/kiểm tra độc lập tương xứng với quyền và rủi ro. Chủ sở hữu hệ thống phải xác nhận nhu cầu nghiệp vụ trước khi chặn một luồng ít được sử dụng.
+In smaller teams one person may wear multiple hats, yet independent review/approval proportional to privilege and risk remains essential. System owners must verify business need before blocking low-frequency flows.
 
-### 7.2. Quyết định phải có trạng thái rõ ràng
+### 7.2. Decisions Must Carry Clear Statuses
 
-Một bản ghi rà soát nên có một trong các trạng thái:
+Each review item should hold one clear status:
 
-- **KEEP:** còn nhu cầu, phạm vi hợp lý, có owner và bằng chứng.
-- **TIGHTEN:** còn nhu cầu nhưng cần thu hẹp nguồn/đích/cổng/quyền hoặc hạn sử dụng.
-- **DISABLE / REVOKE:** không còn nhu cầu, đã phê duyệt rút quyền.
-- **REMOVE:** đã vượt giai đoạn quan sát, sẵn sàng xóa cấu hình/đối tượng theo quy trình.
-- **EXCEPTION:** có nhu cầu đặc biệt, căn cứ và ngày rà soát/hết hạn xác định.
-- **INVESTIGATE:** bằng chứng mâu thuẫn hoặc chưa xác minh được phụ thuộc.
+- **KEEP:** active need, appropriate scope, valid owner and evidence.
+- **TIGHTEN:** needed, yet source/destination/port/privilege or expiry must be narrowed.
+- **DISABLE / REVOKE:** unneeded, approved for access removal.
+- **REMOVE:** past observation window, ready for config/object deletion per process.
+- **EXCEPTION:** special need, documented rationale, and fixed review/expiry date.
+- **INVESTIGATE:** conflicting evidence or unresolved dependencies.
 
-Không coi “đã gửi email hỏi owner” là “đã rà soát xong”. Cần quyết định rõ, người xác nhận và hạn hoàn thành.
+Never equate “emailed the owner” with “review completed”. Require explicit decisions, confirmers, and completion deadlines.
 
-## 8. Runbook rà soát và thu hồi rule an toàn
+## 8. Runbook for Safely Reviewing and Revoking Rules
 
-### Bước 1. Đóng băng bằng chứng trước thay đổi
+### Step 1. Freeze Pre-Change Evidence
 
-Lưu cấu hình/policy hiện hành, rule ID, vị trí, các object tham chiếu, counter, session/log và thời gian truy xuất. Nếu có HA, chụp trạng thái trên các node liên quan. Ghi checksum hoặc định danh phiên bản của bản cấu hình xuất ra và ticket thay đổi.
+Capture current config/policy, rule IDs, ordering, referenced objects, counters, sessions/logs, and extraction timestamps. On HA pairs, snapshot all relevant nodes. Record checksums or version IDs of exported configs and link the change ticket.
 
-Không sửa trực tiếp file chứng cứ để làm nó trông “sạch”. Mọi thay đổi phải được nhận diện ở cấu hình vận hành sau khi đã chụp bản gốc.
+Never edit evidence files to make them look “clean”. Make changes only in operational configs after capturing originals.
 
-### Bước 2. Kiểm tra luồng phụ thuộc
+### Step 2. Check Dependent Flows
 
-Phân tích luồng mạng được rule cho phép gồm nguồn, đích, giao thức, ứng dụng, chiều đi/về, NAT, route và giao diện. Kiểm tra các hoạt động không thường xuyên: sao lưu, cấp chứng chỉ, đồng bộ thời gian, cập nhật DNS, giám sát SNMP, chuyển vùng HA, thao tác quản trị sự cố, VPN dự phòng.
+Analyze permitted flows: source, destination, protocol, application, forward/return paths, NAT, routing, and interfaces. Check infrequent tasks: backups, certificate issuance, time sync, DNS updates, SNMP monitoring, HA failovers, incident management, and backup VPNs.
 
-Ví dụ: một rule cho phép máy chủ backup truy cập TCP 22 đến firewall có thể chỉ có lưu lượng lúc kiểm thử khôi phục mỗi quý. Không có hit trong 60 ngày vẫn chưa đủ để xóa.
+Example: a rule letting a backup server SSH to a firewall on TCP 22 might fire only during quarterly recovery drills. Zero hits in 60 days does not justify deletion.
 
-### Bước 3. Đánh giá tác động và thiết kế thay thế
+### Step 3. Assess Impact and Design Replacements
 
-Nếu rule quá rộng, ưu tiên **thắt chặt điều kiện** hơn là xóa khi vẫn có luồng hợp lệ:
+If a rule is overly broad, prefer **tightening match criteria** over deleting when valid flows exist:
 
-- Thu hẹp nguồn theo IP bastion/runner hoặc nhóm định danh phù hợp.
-- Thu hẹp đích đúng IP hoặc nhóm workload còn dùng.
-- Chỉ mở giao thức/cổng thực sự cần.
-- Gỡ ngoại lệ tạm và quy định thời hạn.
-- Xác minh rule IPv4 **và** IPv6; kiểm tra các interface/API quản trị khác.
+- Narrow sources to bastion/runner IPs or exact identity groups.
+- Narrow destinations to active server IPs or workload groups.
+- Permit only genuinely needed protocols/ports.
+- Remove temporary exceptions and enforce expirations.
+- Verify both IPv4 **and** IPv6 rules, plus secondary interfaces/APIs.
 
-Đối với rule bị che khuất hoặc trùng lặp, chỉ gỡ khi đã xác nhận trình tự xử lý và ảnh hưởng của object tham chiếu trên thiết bị.
+For shadowed or duplicate rules, remove them only after confirming evaluation order and shared-object impact across the device.
 
-### Bước 4. Phê duyệt và chuẩn bị rollback
+### Step 4. Approve and Prepare Rollback
 
-Trước khi thay đổi:
+Before modifying:
 
-1. Có owner xác nhận, đánh giá rủi ro, giờ bảo trì và người giám sát.
-2. Có bản sao cấu hình, cách khôi phục chính xác, đường console/OOB nếu liên quan quản trị.
-3. Có danh sách kiểm thử dương tính (luồng phải chạy) và âm tính (luồng cần bị chặn).
-4. Có người quyết định rollback và ngưỡng dừng khi giám sát phát hiện lỗi.
-5. Nếu nền tảng hỗ trợ, cân nhắc **commit confirmed**, thay đổi theo đợt hoặc vô hiệu hóa rule trước khi xóa vĩnh viễn.
+1. Owner confirmation, risk assessment, maintenance window, and designated monitor.
+2. Config backups, exact restore steps, and console/OOB paths if management is affected.
+3. Positive tests (flows that must work) and negative tests (flows that must be blocked).
+4. Rollback decision-maker and abort thresholds on monitoring errors.
+5. Where supported, use **commit confirmed**, phased rollouts, or rule disabling prior to permanent deletion.
 
-**Chú ý:** Vô hiệu hóa rule hoặc thay ACL có thể làm hỏng những phiên **mới** ngay lập tức; phiên đã tồn tại có thể còn sống theo cơ chế stateful. Do đó, phải kiểm thử cả thiết lập kết nối mới và hành vi phiên đang chạy theo yêu cầu.
+**Note:** disabling a rule or editing an ACL breaks **new** sessions immediately, while established sessions may persist depending on stateful tracking. Test both new connection setup and active session behavior per requirements.
 
-### Bước 5. Thực hiện, theo dõi và xóa sau khi đủ điều kiện
+### Step 5. Execute, Monitor, and Delete Once Qualified
 
-Thực hiện thay đổi theo phê duyệt; theo dõi lỗi dịch vụ, tỷ lệ kết nối, log deny, xác thực VPN, DNS, SNMP, SSH và công việc tự động hóa liên quan. Nếu kiểm thử thất bại, thực hiện rollback và đánh dấu trạng thái **FAILED/ROLLED_BACK**, không âm thầm xóa bằng chứng.
+Apply changes per approval; watch service errors, connection rates, deny logs, VPN auth, DNS, SNMP, SSH, and related automation jobs. If tests fail, roll back and record **FAILED/ROLLED_BACK** without silently erasing evidence.
 
-Một quy trình phù hợp với rủi ro có thể là:
+A risk-appropriate lifecycle might follow:
 
 ```text
 CANDIDATE
   → OWNER_CONFIRMED
   → APPROVED
-  → RULE_DISABLED (có rollback)
+  → RULE_DISABLED (with rollback)
   → OBSERVATION_WINDOW_PASSED
   → RULE_REMOVED
   → POST_CHANGE_VERIFIED
 ```
 
-Không có “thời gian chờ thần kỳ” bảo đảm an toàn: cửa sổ quan sát phải bao trùm chu kỳ hoạt động quan trọng hoặc có xác nhận nghiệp vụ/diễn tập thay thế.
+There is no universal “magic waiting period” guaranteeing safety: observation windows must span critical business cycles or be backed by owner sign-off and drills.
 
-## 9. Runbook cho tài khoản và credential không còn dùng
+## 9. Runbook for Unused Accounts and Credentials
 
-Quy trình thu hồi quyền tài khoản liên quan đến mạng cần giải quyết cả **đăng nhập tương tác**, **tự động hóa** và **thông tin xác thực còn tồn tại**.
+Network-related account revocation must address **interactive logins**, **automation**, and **lingering credentials**.
 
-### 9.1. Tài khoản cá nhân và nhà thầu
+### 9.1. Individual and Contractor Accounts
 
-1. Đối chiếu danh sách người đang làm việc, nhóm/role và nhu cầu quản trị được phê duyệt.
-2. Xem lần xác thực gần nhất từ IdP, AAA, VPN, bastion, log thiết bị và SIEM.
-3. Nếu người chuyển vai trò, trước hết gỡ các **role/nhóm quản trị** không còn cần; tài khoản có thể vẫn cần để làm việc thông thường.
-4. Nếu tài khoản không còn hợp lệ, vô hiệu hóa/thu hồi quyền theo quy trình offboarding; thu hồi token/session/credential liên quan tùy khả năng nền tảng.
-5. Kiểm tra tài khoản local trên thiết bị mạng, SSH authorized key, VPN certificate và quyền ở cloud không được đồng bộ qua IdP trung tâm.
-6. Xác minh tài khoản không thể tạo **phiên mới**, quyền không còn qua nhóm phụ; lưu log và ngày hoàn tất.
+1. Reconcile active personnel lists, groups/roles, and approved admin needs.
+2. Check last authentication across IdP, AAA, VPN, bastion, device logs, and SIEM.
+3. When staff change roles, strip unneeded **admin roles/groups** first; base accounts may stay active for regular work.
+4. When accounts are invalid, disable/revoke per offboarding workflows; revoke active tokens/sessions/credentials per platform support.
+5. Check local device accounts, SSH authorized keys, VPN certs, and cloud roles not synced from central IdP.
+6. Confirm the account cannot establish **new sessions** and retains no rights via nested groups; log evidence and completion date.
 
-Tài khoản đã bị disable ở một IdP không nhất thiết khiến phiên đang mở hoặc API token ở hệ thống khác lập tức mất hiệu lực. Cần đánh giá session revocation, token lifetime, federation và các credential được phát riêng.
+Disabling an account in one IdP does not necessarily kill active sessions or API tokens elsewhere immediately. Evaluate session revocation, token lifetimes, federation, and independently issued credentials.
 
-### 9.2. Tài khoản dịch vụ và automation
+### 9.2. Service and Automation Accounts
 
-Tài khoản dịch vụ có thể dùng theo lịch thưa hoặc chỉ được kích hoạt khi có lỗi. Các bước an toàn:
+Service accounts may run on sparse schedules or only during failovers. Safe steps:
 
-- Xác định ứng dụng/job và chủ sở hữu, lịch chạy, máy chủ/runner gọi dịch vụ.
-- Đối chiếu nhật ký scheduler, API gateway, vault và hoạt động SSH/API. Không chỉ dùng `last interactive login`.
-- Nếu cần thay, tạo danh tính/secret mới với quyền tối thiểu, cập nhật cấu hình dùng secret và kiểm thử job trước khi thu hồi credential cũ.
-- Sau khi đổi, kiểm tra job thành công và không còn request sử dụng credential cũ trong cửa sổ quan sát hợp lý.
-- Thu hồi key/token/certificate và mọi quyền/role không còn cần, tránh để song song vĩnh viễn.
+- Identify the app/job, owner, schedule, and calling hosts/runners.
+- Check scheduler, API gateway, vault, and SSH/API logs rather than relying on `last interactive login`.
+- If rotating, issue a new least-privilege identity/secret, update consumers, and test jobs before revoking old credentials.
+- Post-cutover, verify job success and zero requests using old credentials over an adequate window.
+- Revoke old keys/tokens/certs and unneeded roles rather than leaving dual credentials active forever.
 
-Cần có chủ sở hữu rõ ràng cho từng tài khoản máy–máy. “Không có người dùng trực tiếp” không đồng nghĩa “không có owner”.
+Every machine-to-machine account needs a named human/team owner. “No human logs in” never means “no owner”.
 
-### 9.3. Break-glass, tài khoản local và phục hồi
+### 9.3. Break-Glass, Local, and Recovery Accounts
 
-Tài khoản khẩn cấp cần được bảo vệ riêng: lưu trong hệ thống kiểm soát bí mật, giới hạn người được phép lấy, ghi nhật ký sử dụng, cảnh báo khi hoạt động và thử quy trình theo kế hoạch. Tài khoản có thể **không có lượt đăng nhập gần đây do đúng thiết kế**. Không áp chính sách tự khóa/xóa theo tuổi không hoạt động cho loại này.
+Emergency accounts need dedicated protection: vault storage, restricted checkout, usage logging, activity alerts, and scheduled drills. These accounts may show **zero recent logins by design**. Never apply automated age-based lockout/deletion to them.
 
-Mục tiêu là vừa tránh backdoor tồn đọng, vừa duy trì khả năng khôi phục khi mất IdP, VPN hoặc hệ thống AAA. Các tài khoản local trùng chức năng, không có owner hoặc chưa nằm trong quy trình khẩn cấp là ứng viên rà soát có độ ưu tiên cao.
+The goal is preventing hidden backdoors while preserving recovery when IdPs, VPNs, or AAA fail. Duplicate local accounts, unowned local accounts, or those outside emergency workflows are high-priority review targets.
 
-## 10. Ví dụ thực hành: đợt rà soát môi trường mạng doanh nghiệp
+## 10. Practical Example: Enterprise Network Review Cycle
 
-Một doanh nghiệp giả lập vận hành firewall vùng DMZ, VLAN quản trị, VPN nhân viên, collector SNMPv3 và các máy chủ DNS. Đội vận hành nhận danh sách dưới đây sau một lần xuất cấu hình và đối chiếu log. **Thông tin là ví dụ học tập**, không đại diện cho môi trường thật.
+A fictitious enterprise runs DMZ firewalls, a management VLAN, employee VPN, SNMPv3 collectors, and DNS servers. Operations extracts configs and correlates logs, producing the list below. **Values are educational examples**, not a live environment.
 
-| ID | Đối tượng | Dữ liệu quan sát | Phân loại sơ bộ | Hướng xử lý |
+| ID | Target | Observed Data | Initial Classification | Proposed Action |
 |---|---|---|---|---|
-| F-014 | Allow `10.90.0.0/16 → 10.20.0.1 TCP/22` | 0 hit trong 120 ngày; subnet đã chuyển mục đích | Rule không hoạt động, phạm vi quá rộng | Xác minh owner, thay bằng bastion `10.90.5.10/32` nếu cần, kiểm thử, vô hiệu hóa rule cũ |
-| F-019 | Allow `10.40.4.20 → 10.20.0.5 TCP/22` | 0 hit trong 60 ngày; job DR chạy mỗi quý | Có thể vẫn cần | Giữ tạm, xác nhận lịch DR và thử có kiểm soát |
-| F-022 | Allow `any → 10.20.0.2 TCP/443` | Có hit từ LAN và VPN thông thường | Quyền quản trị quá rộng | Thu hẹp chỉ bastion; xác minh local-in và IPv6 |
-| F-025 | Deny `WAN → management subnet` | 0 hit trong cửa sổ hiện tại | Rule bảo vệ | Giữ nếu chính sách phân đoạn yêu cầu |
-| U-031 | `contractor_admin` | Hết hợp đồng; tài khoản VPN còn enabled | Hết hạn quyền | Xác nhận hồ sơ, khóa truy cập, thu hồi credential, kiểm tra log |
-| U-044 | `svc_config_backup` | Không login tương tác; API call hàng tháng | Service account còn dùng | Giữ, xác nhận owner, quyền tối thiểu, lịch đổi credential |
-| U-051 | `breakglass_fw` | Không đăng nhập 180 ngày; có hồ sơ khẩn cấp | Ngoại lệ có mục đích | Giữ với kiểm soát, diễn tập và giám sát |
+| F-014 | Allow `10.90.0.0/16 → 10.20.0.1 TCP/22` | 0 hits in 120 days; subnet repurposed | Inactive, overly broad rule | Confirm owner, replace with bastion `10.90.5.10/32` if needed, test, disable old rule |
+| F-019 | Allow `10.40.4.20 → 10.20.0.5 TCP/22` | 0 hits in 60 days; quarterly DR job | Likely still needed | Keep provisionally, confirm DR schedule, test safely |
+| F-022 | Allow `any → 10.20.0.2 TCP/443` | Hits from LAN and regular VPN | Overly broad admin access | Narrow to bastion; check local-in and IPv6 |
+| F-025 | Deny `WAN → management subnet` | 0 hits in current window | Protective rule | Keep per segmentation policy |
+| U-031 | `contractor_admin` | Contract ended; VPN account still enabled | Expired access | Verify HR records, lock access, revoke credentials, audit logs |
+| U-044 | `svc_config_backup` | No interactive login; monthly API calls | Active service account | Keep, verify owner, least privilege, rotation schedule |
+| U-051 | `breakglass_fw` | No login in 180 days; emergency record exists | Intentional exception | Keep with controls, drills, and monitoring |
 
-Các dải địa chỉ trong bảng thuộc ví dụ nội bộ giả lập; khi áp dụng thực tế phải thay bằng địa chỉ, role và tên rule tại môi trường được quản lý.
+Address ranges in the table are fictitious internal examples; substitute actual managed addresses, roles, and rule names in production.
 
-### 10.1. Xử lý F-014
+### 10.1. Handling F-014
 
-Mặc dù F-014 không ghi hit trong 120 ngày, đội vận hành vẫn cần kiểm tra:
+Even with zero hits over 120 days, operations must verify:
 
-- Counter có thực sự bao trùm 120 ngày hay đã reset?
-- Có đường dự phòng/DR chỉ dùng mỗi quý hoặc theo sự cố?
-- `10.90.0.0/16` còn thuộc phân vùng vận hành hay đã đổi chủ?
-- Tài khoản SSH và đường bastion mới có vận hành được không?
-- IPv6 hoặc interface phụ có đường quản trị tương đương chưa được bảo vệ?
+- Did counters truly cover 120 days without resetting?
+- Does a quarterly or incident-only DR path rely on it?
+- Does `10.90.0.0/16` still belong to operations or was it reassigned?
+- Do the new bastion path and SSH accounts work?
+- Are IPv6 or secondary interfaces exposing equivalent unguarded admin paths?
 
-Sau khi chủ sở hữu xác nhận chỉ bastion `10.90.5.10` cần SSH, áp rule cho phép mới hẹp hơn, kiểm thử từ bastion và từ subnet cũ, rồi mới vô hiệu hóa rule rộng có rollback. Quyết định xóa cuối cùng phụ thuộc kết quả theo dõi và chu kỳ nghiệp vụ.
+Once the owner confirms only bastion `10.90.5.10` needs SSH, deploy the narrower rule, test from both the bastion and old subnet, then disable the broad rule with rollback ready. Final deletion awaits observation and business-cycle sign-off.
 
-### 10.2. Xử lý U-031
+### 10.2. Handling U-031
 
-Với tài khoản nhà thầu đã hết hợp đồng, quy trình phải kiểm tra cả VPN group, quyền tại thiết bị, SSH key, tài khoản local và token/API cấp riêng nếu có. Sau khi thu hồi, thử tạo **phiên mới** qua đường được cấp trước kia và xác minh bị từ chối; không dùng đăng nhập thành công vào môi trường thật làm cách kiểm thử khi không có thẩm quyền.
+For an expired contractor account, check VPN groups, device privileges, SSH keys, local accounts, and separately issued API tokens. Post-revocation, attempt a **new session** via prior paths to confirm rejection; never rely on unauthorized live-environment login probes.
 
-Nếu tài khoản đã đăng nhập gần đây dù hợp đồng hết hạn, chuyển điều tra truy cập bất thường theo quy trình ứng cứu sự cố, đồng thời thực hiện biện pháp hạn chế phù hợp với rủi ro.
+If recent logins occurred after contract expiration, escalate as anomalous access under incident response while enforcing risk-appropriate containment.
 
-### 10.3. Vì sao giữ F-019 và U-051?
+### 10.3. Why Keep F-019 and U-051?
 
-Một policy dự phòng hoặc tài khoản break-glass có thể nằm im nhiều tháng vì hệ thống vận hành ổn định. Xóa chúng chỉ dựa trên hoạt động thấp có thể gây thất bại khi khôi phục sự cố. Cách đúng là kiểm soát owner, đường truy cập, cơ chế bảo vệ, lịch diễn tập và ngày rà soát tiếp theo; nếu không còn nhu cầu, thu hồi qua cùng quy trình thay đổi.
+Backup policies or break-glass accounts can sit idle for months because production is stable. Deleting them solely for low activity risks failure during incident recovery. Instead, govern owners, access paths, protections, drill schedules, and next review dates; revoke via change control only if the need truly ends.
 
-## 11. Công cụ và truy vấn phục vụ rà soát
+## 11. Tools and Queries for Reviews
 
-Các câu lệnh dưới đây chủ yếu dùng để **thu thập bằng chứng ở chế độ đọc**. Cú pháp thực tế phụ thuộc phiên bản firmware/hệ điều hành; cần có quyền xem cấu hình và tuân theo quy trình của tổ chức.
+Commands below primarily gather **read-only evidence**. Exact syntax varies by firmware/OS; require authorized viewing access and follow organizational workflows.
 
-### 11.1. Thiết bị mạng và firewall
+### 11.1. Network Devices and Firewalls
 
-Với thiết bị hỗ trợ cú pháp Cisco IOS/IOS XE, một số thao tác tham khảo:
+On devices supporting Cisco IOS/IOS XE syntax, reference commands include:
 
 ```text
 show access-lists
@@ -372,46 +372,46 @@ show running-config | section access-list
 show users
 ```
 
-Kết quả `show access-lists` có thể cung cấp counters; nhưng ý nghĩa số đếm, thời điểm reset và khả năng áp lên hardware phụ thuộc nền tảng. `show users` chủ yếu là phiên đang hoạt động, không phải lịch sử đăng nhập đầy đủ. Với NGFW, nên dùng xuất policy + hit count + session/traffic logs và kiểm tra phạm vi của local-in, NAT, HA. Không giả định mọi rule được đánh giá từ trên xuống theo cùng mô hình.
+`show access-lists` may display counters, though counter meaning, reset timestamps, and hardware-offload accuracy depend on platform. `show users` shows active sessions rather than full login history. On NGFWs, export policy + hit counts + session/traffic logs and inspect local-in, NAT, and HA scopes. Never assume every platform evaluates rules top-down identically.
 
-### 11.2. Linux: xem tập luật và trạng thái dịch vụ
+### 11.2. Linux: Inspecting Rulesets and Service State
 
 ```bash
-# Kiểm tra ruleset nftables đang áp dụng, có handle để đối chiếu.
+# Inspect active nftables ruleset with handles for cross-referencing.
 sudo nft -a list ruleset
 
-# Xem các socket TCP/UDP đang lắng nghe trên máy.
+# List listening TCP/UDP sockets on the host.
 sudo ss -lntup
 
-# Kiểm tra một tài khoản local có tồn tại không.
+# Check whether a local account exists.
 getent passwd svc_backup
 
-# Xem sự kiện đăng nhập SSH nếu hệ thống dùng systemd journal và tên unit tương ứng.
+# View SSH login events if using systemd journal and matching unit name.
 sudo journalctl --utc -u ssh --since "2026-08-01" --until "2026-11-28"
 ```
 
-`journalctl -u ssh` có thể cần thay bằng `-u sshd` hoặc nguồn log khác tùy bản phân phối. `getent passwd` không xác nhận tài khoản đã hoạt động, có quyền gì hay có thể đăng nhập từ mạng nào. Trước khi đánh giá tài khoản SSH cần xem cả `authorized_keys`, PAM/SSSD/LDAP, nhóm quyền và lịch sử xác thực; không đưa nội dung secret vào báo cáo.
+`journalctl -u ssh` may need `-u sshd` or another log source depending on distribution. `getent passwd` does not tell whether an account was active, what privileges it holds, or from which networks it can log in. Inspect `authorized_keys`, PAM/SSSD/LDAP, groups, and auth logs without placing secret contents into reports.
 
-### 11.3. IdP/IAM và đám mây
+### 11.3. IdP/IAM and Cloud
 
-Xuất danh mục người dùng, nhóm, role, tài khoản dịch vụ, access key, secret metadata, lần sử dụng theo **thời gian và phạm vi mà nền tảng hỗ trợ**. Một số hệ thống chỉ lưu hoạt động gần đây hoặc chỉ ghi một nhóm loại API; giá trị `last_used` trống có thể là **không có dữ liệu** chứ không phải “chưa từng dùng”.
+Export users, groups, roles, service accounts, access keys, secret metadata, and last-used records within **platform-supported retention and scope**. Some platforms retain only recent activity or log subsets of API calls; an empty `last_used` field may mean **missing data** rather than “never used”.
 
-Đối với security group/NSG, kết hợp:
+For security groups/NSGs, correlate:
 
-1. Rule inbound/outbound hiện hành và đối tượng tham chiếu.
-2. Thông tin workload/ENI/NIC gắn với rule.
-3. Flow log trong cửa sổ quan sát phù hợp.
-4. Bản đồ ứng dụng, thay đổi hạ tầng và người sở hữu.
-5. Chính sách tổ chức cao hơn, NACL hoặc network firewall khi có.
+1. Active inbound/outbound rules and referenced objects.
+2. Attached workloads/ENIs/NICs.
+3. Flow logs over an appropriate observation window.
+4. Application maps, infra changes, and owners.
+5. Higher-level org policies, NACLs, or network firewalls where present.
 
-Nhận diện security group không gắn workload là tín hiệu để xác minh, nhưng cần xét kế hoạch provision, template, failover và môi trường được tạo theo lịch.
+Unattached security groups are signals to investigate, though provisioning plans, templates, failovers, and scheduled environments must be checked.
 
-### 11.4. Truy vấn dữ liệu ứng viên: ví dụ SQL minh họa
+### 11.4. Querying Candidates: Illustrative SQL Example
 
-Giả sử kho kiểm kê đã **chuẩn hóa và đối chiếu nguồn** có các trường `rules.rule_id`, `rules.owner`, `rules.action`, `rules.last_match_utc` và `rules.observation_start_utc`. Truy vấn sau chỉ tạo danh sách xem xét, không xóa hoặc vô hiệu hóa bất cứ thứ gì:
+Suppose a **normalized, reconciled inventory** stores `rules.rule_id`, `rules.owner`, `rules.action`, `rules.last_match_utc`, and `rules.observation_start_utc`. The query below generates a review list without deleting or disabling anything:
 
 ```sql
--- Pseudocode SQL: tham số :cutoff_utc do hệ thống cung cấp.
+-- SQL pseudocode: :cutoff_utc parameter supplied by system.
 SELECT
     rule_id,
     owner,
@@ -427,9 +427,9 @@ WHERE action = 'allow'
   );
 ```
 
-Truy vấn chỉ lọc **ứng viên**. `last_match_utc IS NULL` có thể nghĩa là không bật logging, không có khả năng truy vấn hoặc dữ liệu chưa đồng bộ. Cần kiểm tra độ dài cửa sổ quan sát, tính đầy đủ log và nhu cầu nghiệp vụ trước khi ra quyết định. Có thể bổ sung phân loại riêng cho rule không có owner, rule vượt hạn, rule mở rộng và rule được đánh dấu khẩn cấp.
+This query surfaces **candidates** only. `last_match_utc IS NULL` might indicate disabled logging, unsupported query telemetry, or unsynced data. Check window length, log completeness, and business need before deciding. You can add categories for unowned rules, expired rules, overly broad rules, and emergency flags.
 
-### 11.5. Mẫu hồ sơ rà soát
+### 11.5. Sample Review Record
 
 ```yaml
 review_id: REV-2026-Q4-042
@@ -444,7 +444,7 @@ observation:
     - "policy-export-2026q4"
     - "flow-logs-2026q4"
   counter_reset_verified: true
-finding: "Rule cũ không thấy hit; subnet nguồn đã đổi mục đích"
+finding: "Legacy rule shows zero hits; source subnet repurposed"
 proposed_action: "tighten_then_disable"
 decision: "owner_review_required"
 risk: high
@@ -455,91 +455,91 @@ rollback_plan_ref: "CHG-2026-312"
 next_review_utc: "2026-12-05T00:00:00Z"
 ```
 
-Mẫu sử dụng tham chiếu/định danh giả lập. Trong môi trường thật, lưu hồ sơ theo chuẩn quản lý thay đổi và giới hạn truy cập theo độ nhạy cảm của dữ liệu.
+This sample uses fictitious references/IDs. In production, store records under change-management standards and restrict access commensurate with data sensitivity.
 
-## 12. Kiểm thử, đo lường và bằng chứng phục vụ audit
+## 12. Testing, Measurement, and Audit Evidence
 
-### 12.1. Kiểm thử trước/sau
+### 12.1. Pre/Post-Change Testing
 
-| Nhóm kiểm thử | Kỳ vọng | Bằng chứng |
+| Test Category | Expected | Evidence |
 |---|---|---|
-| Luồng mạng **được phép giữ** | Ứng dụng, DNS, VPN, SNMP và automation vẫn hoạt động | Synthetic transaction, job log, flow/connection log |
-| Luồng **đã thu hồi** | Không thể khởi tạo kết nối mới ngoài chính sách | Counter deny, log firewall, kiểm tra từ nguồn được ủy quyền |
-| Đường quản trị hợp lệ | Bastion và đường OOB hoạt động | Log đăng nhập/tài khoản, phiên được kiểm soát |
-| Tài khoản bị vô hiệu hóa | Không thể xác thực mới ở các hệ thống liên quan | Log IdP/AAA/VPN/API, xác nhận session/token theo khả năng |
-| Credential đã thu hồi | Key/token cũ không còn tạo được phiên mới | Audit key/token, kiểm tra tích hợp có thẩm quyền |
-| Rule tạm đã hết hạn | Không còn đường truy cập và cấu hình khớp bản phê duyệt | Config diff, change ticket, bản chụp policy |
-| Sự cố sau thay đổi | Rollback có thể thực hiện theo kịch bản đã chuẩn bị | Biên bản thử và trạng thái sau khôi phục |
+| **Retained** network flows | Apps, DNS, VPN, SNMP, and automation continue functioning | Synthetic transactions, job logs, flow/connection logs |
+| **Revoked** flows | Cannot initiate new out-of-policy connections | Deny counters, firewall logs, authorized source tests |
+| Valid management paths | Bastion and OOB paths function | Login/account logs, controlled sessions |
+| Disabled accounts | Cannot establish new auth across related systems | IdP/AAA/VPN/API logs, session/token checks where supported |
+| Revoked credentials | Old keys/tokens fail to open new sessions | Key/token audit, authorized integration tests |
+| Expired temporary rules | Access gone and live config matches approved revision | Config diff, change ticket, policy snapshot |
+| Post-change fault | Rollback executes per prepared playbook | Drill record and post-recovery state |
 
-Không nhầm việc **không thấy kết nối** do sự cố route, DNS hoặc dịch vụ tắt với việc rule deny thực sự chặn đúng như mong muốn. Xác nhận bằng cả hai phía và rule logs/counters tại điểm thực thi.
+Never mistake **missing connectivity** due to routing, DNS, or stopped services for a deny rule blocking traffic as intended. Verify both ends plus rule logs/counters at enforcement points.
 
-### 12.2. Chỉ số hữu ích
+### 12.2. Useful Metrics
 
-Một số chỉ số để điều hành chương trình rà soát:
+Metrics to steer a review program:
 
-- **Tỷ lệ có owner:** số rule/tài khoản có owner xác nhận ÷ tổng đối tượng trong phạm vi.
-- **Tỷ lệ hoàn tất rà soát đúng hạn:** số đối tượng đã có quyết định và bằng chứng trước hạn ÷ số đối tượng đến hạn.
-- **Số quyền không còn nhu cầu đã thu hồi:** theo loại đối tượng, mức rủi ro và môi trường.
-- **Số ngoại lệ còn hiệu lực và quá hạn:** tách quyền tạm thời và break-glass.
-- **Thời gian từ khi nhân sự rời tổ chức đến khi thu hồi quyền:** đánh giá offboarding.
-- **Số lỗi dịch vụ và rollback do dọn rule:** theo dõi chất lượng kiểm tra phụ thuộc.
-- **Tỷ lệ rule quá rộng đã được thu hẹp:** ví dụ giảm dải nguồn rộng vào management plane.
+- **Owner coverage rate:** rules/accounts with confirmed owners ÷ total in-scope objects.
+- **On-time review completion rate:** objects with decisions and evidence before deadline ÷ objects due.
+- **Unneeded permissions revoked:** broken down by object type, risk tier, and environment.
+- **Active and overdue exceptions:** separating temporary permissions from break-glass accounts.
+- **Offboarding revocation latency:** time from departure to effective access removal.
+- **Service errors and rollbacks from rule cleanup:** gauges dependency-check rigor.
+- **Overly broad rules narrowed:** e.g., shrunk management-plane source CIDRs.
 
-Ví dụ: nếu 180/200 rule đến hạn đã có owner, quyết định và bằng chứng trong kỳ, tỷ lệ hoàn tất đúng hạn là **90%**. Tuy nhiên, nếu 20 rule còn lại đều là quyền quản trị phơi ra WAN, mức rủi ro vẫn cao; không nên chỉ báo cáo tỷ lệ tổng.
+Example: if 180/200 due rules have owners, decisions, and evidence on time, on-time completion is **90%**. Yet if the remaining 20 are all management admin rules exposed to WAN, risk remains high; never report aggregate percentages alone.
 
-### 12.3. Bằng chứng cần lưu
+### 12.3. Evidence to Retain
 
-Hồ sơ hoàn chỉnh cho một lượt rà soát tối thiểu gồm:
+A complete review record contains at minimum:
 
-1. Thời gian, phiên bản cấu hình, phạm vi hệ thống và tên người thực hiện.
-2. Dữ liệu trước thay đổi, log nguồn, thời hạn dữ liệu và giới hạn quan sát.
-3. Phát hiện, xác nhận owner, quyết định giữ/sửa/thu hồi và lý do.
-4. Ticket phê duyệt, người triển khai và lịch thay đổi.
-5. Diff cấu hình, kết quả kiểm thử, log theo dõi và rollback (nếu có).
-6. Trạng thái inventory sau thay đổi, hạn rà soát tiếp theo và ngoại lệ còn mở.
+1. Timestamp, configuration version, system scope, and reviewer identity.
+2. Pre-change data, log sources, data retention bounds, and observation limits.
+3. Findings, owner confirmations, keep/modify/revoke decisions, and rationale.
+4. Approval tickets, implementer, and change schedule.
+5. Config diffs, test outputs, monitoring logs, and rollback records (if triggered).
+6. Post-change inventory state, next review deadline, and open exceptions.
 
-Audit cần khả năng tái dựng **vì sao đã quyết định**, chứ không chỉ biết rằng mục “reviewed” đã được đánh dấu.
+Auditors must be able to reconstruct **why decisions were made**, not merely see a “reviewed” checkbox.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý tốt hơn |
+| Mistake | Consequence | Better Approach |
 |---|---|---|
-| Xóa mọi rule 0 hit | Mất luồng DR, backup hoặc giám sát ít dùng | Xác minh counter, thời gian quan sát và owner |
-| Chỉ nhìn ngày đăng nhập cuối | Xóa nhầm automation hoặc bỏ sót API token | Kiểm tra cả hoạt động không tương tác và credential |
-| Chỉ kiểm kê tài khoản tại IdP | Bỏ sót tài khoản local thiết bị và SSH key | Đối chiếu AAA, thiết bị, PAM và cloud |
-| Không xét IPv6/NAT/HA | Rule nhìn “không dùng” do đo sai điểm | Kiểm tra đường đi và policy đang có hiệu lực |
-| Xóa rule mà chưa chuẩn bị đường quản trị dự phòng | Tự khóa quyền chỉnh cấu hình | OOB/console, rollback và kiểm thử dương/âm |
-| Không gán owner hay ngày hết hạn cho ngoại lệ | Quyền tạm tồn tại vô thời hạn | Gắn ticket, expiry và owner xác nhận |
-| Chỉ báo cáo số lượng rule đã xóa | Khuyến khích xóa bừa, không giảm rủi ro | Đo phạm vi quyền thu hẹp và số sự cố phát sinh |
-| Coi tài khoản break-glass không dùng là mồ côi | Mất đường khôi phục | Quản trị ngoại lệ, thử diễn tập và lưu nhật ký |
+| Deleting every zero-hit rule | Breaks DR, backup, or low-frequency monitoring flows | Verify counters, observation window, and owner |
+| Checking only last interactive login | Breaks automation or misses API tokens | Check non-interactive activity and credentials |
+| Inventorying accounts only in IdP | Misses local device accounts and SSH keys | Cross-check AAA, devices, PAM, and cloud |
+| Ignoring IPv6/NAT/HA | Rules look “unused” due to measuring wrong point | Inspect actual paths and effective policies |
+| Deleting rules without backup admin paths | Self-lockout from editing configs | OOB/console, rollback, and positive/negative tests |
+| Omitting owners or expirations on exceptions | Temporary access persists indefinitely | Attach tickets, expirations, and owner sign-off |
+| Reporting only count of deleted rules | Incentivizes reckless deletion without risk reduction | Measure scope reduction and incident impact |
+| Treating unused break-glass accounts as orphaned | Loses emergency recovery path | Govern exceptions, run drills, and keep logs |
 
-## 14. Bài tập vận dụng và câu hỏi tự kiểm tra
+## 14. Applied Exercises and Self-Check Questions
 
-**Bài tập 1 — Phân loại rule.** Một rule cho phép TCP 443 từ `0.0.0.0/0` đến IP quản trị firewall, có 2.000 hit trong 30 ngày. Có thể giữ nguyên vì “đang dùng” không?
+**Exercise 1 — Rule classification.** A rule permits TCP 443 from `0.0.0.0/0` to a firewall management IP and logged 2,000 hits in 30 days. Can it be kept simply because it is “in use”?
 
-*Gợi ý:* Không đủ căn cứ để giữ nguyên. Đây là quyền quản trị quá rộng. Cần phân tích nguồn nào thực sự hợp lệ, giới hạn vào bastion/VPN quản trị, kiểm tra local-in và IPv6; chuẩn bị kiểm thử/rollback.
+*Hint:* Insufficient grounds to keep as-is. This is overly broad management access. Identify legitimate sources, restrict to bastion/management VPN, inspect local-in and IPv6, and prepare tests/rollback.
 
-**Bài tập 2 — Dữ liệu không đầy đủ.** Rule R-008 có counter = 0. Hệ thống đã reboot ba ngày trước, còn job DR chạy sáu tháng một lần. Có đủ bằng chứng xóa chưa?
+**Exercise 2 — Incomplete data.** Rule R-008 shows counter = 0. The system rebooted three days ago, while a DR job runs semi-annually. Is there sufficient proof to delete it?
 
-*Gợi ý:* Chưa. Thời gian counter chỉ bao trùm ba ngày, không bao phủ chu kỳ DR. Cần log lịch sử, owner và kế hoạch diễn tập/kiểm thử trước thay đổi.
+*Hint:* No. Counter history covers only three days, missing the DR cycle. Gather historical logs, owner confirmation, and drill/test plans first.
 
-**Bài tập 3 — Tài khoản máy–máy.** Tài khoản `svc_dns_sync` không có `lastInteractiveLogin` trong 180 ngày, nhưng scheduler ghi đồng bộ DNS lúc 02:00 mỗi đêm. Nên xử lý thế nào?
+**Exercise 3 — Machine-to-machine account.** Account `svc_dns_sync` shows no `lastInteractiveLogin` for 180 days, yet scheduler logs show DNS sync running nightly at 02:00. How should this be handled?
 
-*Gợi ý:* Giữ chức năng còn cần, xác nhận owner, quyền và credential, kiểm thử phụ thuộc trước khi thay/thu hồi. Thiếu đăng nhập tương tác là bình thường với danh tính máy–máy.
+*Hint:* Keep the needed function, verify owner, scope, and credentials, and test dependencies before rotating/revoking. Lack of interactive logins is normal for machine identities.
 
-**Bài tập 4 — Phê duyệt và rollback.** Một kỹ sư đã vô hiệu hóa rule SSH vì thấy 0 hit. Đến kỳ backup cấu hình đầu tháng, job thất bại. Hãy nêu các thiếu sót ở kiểm tra tác động, lịch nghiệp vụ, xác nhận owner, kiểm thử và giám sát. Đề xuất trình tự xử lý và cải thiện quy trình.
+**Exercise 4 — Approval and rollback.** An engineer disabled an SSH rule after seeing 0 hits. At month-end config backup, the backup job failed. Identify gaps in impact analysis, business calendars, owner confirmation, testing, and monitoring. Propose remediation and process fixes.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. “Rule không có hit”, “rule bị che khuất” và “rule quá rộng” khác nhau ở đâu?
-2. Vì sao phải ghi thời điểm counter bắt đầu đếm và phiên bản policy?
-3. Điều gì có thể xảy ra nếu xóa tài khoản local chỉ vì không có log SSO?
-4. Cần xét những credential và phiên nào sau khi disable một tài khoản?
-5. Vì sao quyền VPN của nhân sự nghỉ việc cần được thu hồi ngoài việc xóa tên khỏi nhóm nhân viên?
-6. Khi nào một tài khoản không hoạt động trong sáu tháng vẫn nên được giữ?
-7. Những thành phần nào cần có trong kế hoạch rollback của thay đổi ACL quản trị?
-8. Làm sao xác minh việc chặn kết nối là do policy thay vì lỗi đường truyền?
-9. KPI “đã xóa nhiều rule” có hạn chế gì? Nên bổ sung chỉ số nào?
-10. Vì sao danh mục owner và ngày hết hạn cần được cập nhật cùng lúc với thay đổi kỹ thuật?
+1. How do a “zero-hit rule”, “shadowed rule”, and “overly broad rule” differ?
+2. Why record when counters started counting alongside the policy version?
+3. What can go wrong if a local account is deleted solely because SSO logs show no activity?
+4. Which credentials and sessions must be checked after disabling an account?
+5. Why must a departing employee's VPN access be revoked beyond merely removing them from an employee directory group?
+6. When should an account inactive for six months still be retained?
+7. What elements belong in a rollback plan for a management ACL change?
+8. How do you verify a blocked connection reflects policy rather than a network outage?
+9. What are the limits of the KPI “many rules deleted”? Which metrics should supplement it?
+10. Why must owner catalogs and expiration dates be updated alongside technical changes?
 
-Một chương trình hardening hiệu quả duy trì được **bằng chứng về quyền đang cần thiết**, phát hiện sớm quyền dư, thu hồi an toàn và không đánh mất khả năng phục hồi. Định kỳ rà soát rule và tài khoản vì thế là một quy trình kỹ thuật kết hợp quản trị thay đổi, quản lý danh tính và phân tích lưu lượng, chứ không chỉ là đợt dọn cấu hình.
+An effective hardening program preserves **evidence of genuinely needed access**, detects excess privilege early, revokes safely, and never sacrifices recoverability. Periodic reviews of rules and accounts are therefore an engineering discipline combining change governance, identity management, and traffic analysis—not just occasional config housekeeping.

@@ -1,400 +1,400 @@
 # Cloud IAM role
 
-## 1. Cloud IAM role trong quản lý truy cập đặc quyền
+## 1. Cloud IAM Roles in Privileged Access Management
 
-Cloud IAM role là một cách biểu diễn tập quyền trong hệ thống quản lý danh tính và truy cập của môi trường cloud. Role giúp tổ chức cấp quyền theo chức năng thay vì cấu hình rời rạc mọi thao tác cho từng tài khoản.
+A cloud IAM role is a way to represent a set of permissions within a cloud environment's identity and access management system. Roles help organizations grant permissions by function rather than configuring every operation separately for each account.
 
-Tuy nhiên, từ “role” không có cùng mô hình kỹ thuật ở mọi nền tảng. Có hệ thống dùng role như một tập permission để gán cho principal tại một scope. Có hệ thống còn dùng role như một danh tính mà principal khác có thể nhận quyền sử dụng trong một phiên. Vì vậy, không được lấy cách một sản phẩm xử lý role để suy ra mọi sản phẩm khác.
+However, the word "role" does not share the same technical model across all platforms. Some systems use a role as a permission set assigned to a principal at a scope. Other systems also use a role as an identity that another principal can assume for a session. Therefore, you must never extrapolate how one product handles roles to every other product.
 
-Trong bài học, Cloud IAM role được phân tích qua ba câu hỏi chung:
+In this lesson, Cloud IAM roles are analyzed through three core questions:
 
-1. Role cho phép thực hiện những hành động nào?
-2. Chủ thể nào được dùng role, tại phạm vi nào và dưới điều kiện nào?
-3. Những chính sách và cơ chế nào quyết định quyền hiệu lực của yêu cầu thực tế?
+1. Which actions does the role allow?
+2. Which subjects may use the role, at which scope, and under what conditions?
+3. Which policies and mechanisms determine effective permissions for an actual request?
 
-Đối với PAM, một role trở thành đối tượng cần kiểm soát đặc quyền khi nó cho phép quản trị tài nguyên, quản lý quyền của người khác, tiếp cận dữ liệu nhạy cảm, sử dụng credential mạnh hoặc tạo một đường truy cập có ảnh hưởng tương đương.
+For PAM, a role becomes an object requiring privileged access control when it allows administering resources, managing others' permissions, accessing sensitive data, using powerful credentials, or creating an access path with equivalent impact.
 
-Ví dụ, role không có tên “Administrator” nhưng cho phép sửa mã của một workload đang giữ quyền đọc secret có thể tạo đường tiếp cận secret gián tiếp. Ngược lại, một role tên “Admin” của một chức năng hẹp không tự có quyền quản trị toàn bộ cloud.
+For example, a role not named "Administrator" that allows modifying the code of a workload holding secret-reading permissions can create an indirect path to secrets. Conversely, a role named "Admin" for a narrow function does not automatically grant permission to administer the entire cloud.
 
-Mục tiêu của bài là giúp bạn kiểm kê, phân tích và vận hành role theo least privilege; cấp quyền tạm thời đúng nhu cầu; phân biệt quyền con người với workload; và thu bằng chứng về sử dụng lẫn kết thúc quyền.
+The goal of this lesson is to help you inventory, analyze, and operate roles under least privilege; grant temporary access aligned with need; separate human from workload access; and capture evidence of both usage and access termination.
 
-## 2. Những khái niệm phải phân biệt
+## 2. Concepts That Must Be Distinguished
 
-| Khái niệm | Ý nghĩa trong bài | Ví dụ minh họa |
+| Concept | Meaning in This Lesson | Illustrative Example |
 |---|---|---|
-| Principal | Chủ thể được hệ thống nhận diện khi đánh giá truy cập | Người dùng liên kết, workload, tài khoản dịch vụ |
-| Permission | Năng lực thực hiện một hành động trên một loại tài nguyên | Đọc cấu hình dịch vụ, sửa chính sách truy cập |
-| Role definition | Định nghĩa tập quyền được đóng gói | Role vận hành dịch vụ |
-| Role assignment hoặc binding | Quan hệ cấp role cho principal tại một scope | Nhóm Operations nhận role ở môi trường thử nghiệm |
-| Trust hoặc điều kiện nhận quyền | Quy định ai được dùng hay nhận quyền từ một danh tính hoặc role | Chỉ workload từ nguồn đã được xác minh |
-| Session | Ngữ cảnh truy cập tồn tại trong một khoảng thời gian | Phiên quản trị sau khi kích hoạt |
-| Credential | Bằng chứng kỹ thuật được dùng để xác thực hoặc ký yêu cầu | Token, khóa truy cập, chứng thư |
-| Resource scope | Tập tài nguyên mà quyền có thể áp dụng | Một dự án, account, dịch vụ hoặc tài nguyên cụ thể |
-| Effective access | Khả năng thực sự thực hiện yêu cầu sau khi xét các chính sách liên quan | Có được sửa cấu hình tài nguyên production tại thời điểm này không |
+| Principal | Subject recognized by the system when evaluating access | Federated user, workload, service account |
+| Permission | Capability to perform an action on a resource type | Reading service config, modifying access policy |
+| Role definition | Definition of a packaged set of permissions | Service operations role |
+| Role assignment or binding | Relationship granting a role to a principal at a scope | Operations group receives role in test environment |
+| Trust or assumption condition | Rules on who may use or assume an identity or role | Only workloads from a verified source |
+| Session | Access context existing over a time interval | Administrative session after activation |
+| Credential | Technical proof used to authenticate or sign requests | Token, access key, certificate |
+| Resource scope | Set of resources to which permissions can apply | A specific project, account, service, or resource |
+| Effective access | Actual ability to perform a request after evaluating relevant policies | Whether production resource configuration can be modified right now |
 
-Tên gọi chính xác và cách liên kết các khái niệm phụ thuộc nền tảng. Khi triển khai thật, cần ánh xạ chúng vào mô hình IAM thực tế của sản phẩm.
+Exact terminology and how concepts connect depend on the platform. In real deployments, map them to the product's actual IAM model.
 
-### 2.1. Role definition khác role assignment
+### 2.1. Role Definition Differs from Role Assignment
 
-Đổi người được gán role và đổi nội dung role là hai thay đổi đặc quyền khác nhau.
+Changing who is assigned a role and changing the role's contents are two distinct privilege changes.
 
-Nếu thêm permission quản lý secret vào một custom role đang cấp cho nhiều đội, toàn bộ principal có liên quan có thể nhận thêm năng lực mà không phát sinh phép gán role mới.
+If you add secret-management permissions to a custom role already assigned to multiple teams, all associated principals can gain new capabilities without any new role assignment event occurring.
 
-Vì vậy, kiểm toán chỉ theo dõi sự kiện “gán role cho người dùng” chưa đủ. Phải quản lý cả thay đổi định nghĩa role, điều kiện nhận quyền, chính sách tài nguyên và các cơ chế có thể làm quyền hiệu lực thay đổi.
+Therefore, auditing only "role assigned to user" events is insufficient. You must manage changes to role definitions, assumption conditions, resource policies, and any mechanisms that can alter effective access.
 
-### 2.2. Có role không đồng nghĩa luôn được thực hiện mọi thao tác trong role
+### 2.2. Holding a Role Does Not Mean Always Performing Every Action in It
 
-Một thao tác có thể còn chịu điều kiện theo tài nguyên, môi trường, trạng thái phiên, chính sách tổ chức hoặc giới hạn của danh tính.
+An operation may also be subject to conditions on the resource, environment, session state, organization policies, or identity limits.
 
-Ngược lại, không thấy một role gán trực tiếp cho người dùng cũng chưa chứng minh họ không có quyền. Họ có thể nhận quyền qua nhóm, kế thừa scope, liên kết danh tính, ủy quyền hoặc một workload mà họ điều khiển.
+Conversely, not seeing a role directly assigned to a user does not prove they lack access. They may obtain permissions via groups, scope inheritance, identity federation, delegation, or a workload they control.
 
-Cần phân tích đường quyền đầy đủ thay vì chỉ đọc danh sách role trên một trang giao diện.
+Analyze the full permission path rather than just reading a role list on one console page.
 
-## 3. Đọc một role theo hai phía: người được dùng và việc được làm
+## 3. Reading a Role from Both Sides: Who Uses It and What It Does
 
-Một cấu hình quyền có thể chặt ở phía permission nhưng lỏng ở phía người nhận, hoặc ngược lại.
+A permission configuration can be tight on permissions yet loose on recipients, or vice versa.
 
-### Phía nhận quyền
+### The Recipient Side
 
-Cần xác định:
+Determine:
 
-- Principal nào được phép dùng role?
-- Nguồn danh tính nào được tin cậy?
-- Có qua nhóm hoặc một quan hệ ủy quyền nào không?
-- Có cần kích hoạt, xác thực bổ sung hoặc phê duyệt không?
-- Scope nhận quyền được xác lập từ dữ liệu nào?
-- Credential hoặc session được cấp trong bao lâu?
+- Which principals are allowed to use the role?
+- Which identity sources are trusted?
+- Is it via a group or a delegation relationship?
+- Is activation, step-up authentication, or approval required?
+- From which data is the recipient scope established?
+- How long are credentials or sessions issued for?
 
-### Phía hành động
+### The Action Side
 
-Cần xác định:
+Determine:
 
-- Được thực hiện những thao tác nào?
-- Trên tài nguyên và môi trường nào?
-- Có được sửa chính sách IAM, trust hoặc danh tính không?
-- Có thể đọc dữ liệu hay chỉ quản lý tài nguyên?
-- Có thể làm workload khác hành động thay mình không?
-- Có thể tạo credential hoặc quyền tồn tại lâu hơn phiên hiện tại không?
+- Which operations are permitted?
+- On which resources and environments?
+- Can it modify IAM policies, trusts, or identities?
+- Can it read data or only manage resources?
+- Can it make another workload act on its behalf?
+- Can it create credentials or permissions that outlive the current session?
 
-Một role chỉ có permission hẹp vẫn có thể bị sử dụng trái phép nếu điều kiện nhận quyền tin cậy một nguồn quá rộng. Một role có điều kiện nhận quyền chặt vẫn nguy hiểm nếu người sử dụng hợp lệ nhận nhiều permission hơn nhu cầu.
+A role with narrow permissions can still be misused if assumption conditions trust an overly broad source. A role with tight assumption conditions remains dangerous if legitimate users receive more permissions than needed.
 
-### Sơ đồ quan hệ
+### Relationship Diagram
 
 ~~~mermaid
 flowchart LR
-    A[Người hoặc workload] --> B[Xác minh danh tính và nguồn tin cậy]
-    B --> C[Quan hệ cấp quyền hoặc kích hoạt]
-    C --> D[Role và phạm vi]
-    D --> E[Đánh giá yêu cầu cụ thể]
-    F[Chính sách tổ chức và tài nguyên] --> E
-    G[Ngữ cảnh phiên và điều kiện] --> E
-    E --> H[Cho phép hoặc từ chối]
+    A[Human or workload] --> B[Verify identity and trust source]
+    B --> C[Grant relationship or activation]
+    C --> D[Role and scope]
+    D --> E[Evaluate specific request]
+    F[Organization and resource policies] --> E
+    G[Session context and conditions] --> E
+    E --> H[Allow or deny]
 ~~~
 
-Đây là mô hình khái niệm, không mô tả thứ tự đánh giá bắt buộc của mọi nhà cung cấp.
+This is a conceptual model, not a mandatory evaluation order for every provider.
 
-## 4. Phân tích quyền hiệu lực
+## 4. Analyzing Effective Permissions
 
-Một kết luận quyền phải gắn với yêu cầu cụ thể:
+An access conclusion must bind to a specific request:
 
-> Principal P có được thực hiện hành động A lên tài nguyên R, trong ngữ cảnh C, tại thời điểm T hay không?
+> Can principal P perform action A on resource R, in context C, at time T?
 
-Việc biết P giữ role X chỉ là một phần đầu vào.
+Knowing that P holds role X is only one input.
 
-Các nguồn cần đối soát có thể gồm:
+Sources to reconcile may include:
 
-| Nguồn quyền hoặc giới hạn | Câu hỏi cần kiểm tra |
+| Permission or Constraint Source | Question to Check |
 |---|---|
-| Gán trực tiếp | Principal được cấp role nào tại scope nào? |
-| Nhóm và quan hệ kế thừa | Có nhóm lồng, nhóm liên kết hoặc gán từ scope cha không? |
-| Chính sách trên tài nguyên | Tài nguyên có cấp quyền cho một principal hoặc nguồn ngoài không? |
-| Cơ chế nhận role hoặc ủy quyền | Principal có thể dùng danh tính mạnh hơn không? |
-| Chính sách cấp tổ chức | Có giới hạn hoặc điều kiện áp dụng từ cấp quản lý cao hơn không? |
-| Giới hạn của phiên hoặc danh tính | Quyền được cấp cho phiên có bị thu hẹp thêm không? |
-| Điều kiện yêu cầu | Tài nguyên, nguồn, nhãn và trạng thái xác thực có thỏa mãn không? |
-| Chính sách tại dịch vụ đích | Dịch vụ có lớp quyền riêng ngoài IAM chung không? |
-| Cache và trạng thái token | Thay đổi quyền được nhận biết vào thời điểm nào? |
+| Direct assignment | Which role is assigned to the principal at which scope? |
+| Groups and inheritance | Are there nested groups, federated groups, or parent-scope assignments? |
+| Resource-based policies | Does the resource grant access to an external principal or source? |
+| Role assumption or delegation | Can the principal assume a stronger identity? |
+| Organization-level policies | Are limits or conditions applied from a higher management level? |
+| Session or identity limits | Are permissions issued to the session further narrowed? |
+| Request conditions | Are resource, source, tags, and authentication state satisfied? |
+| Target service policies | Does the service enforce its own permission layer outside general IAM? |
+| Caches and token state | When are permission changes recognized? |
 
-Không dùng một công thức hợp hoặc giao đơn giản để khẳng định quyền hiệu lực trên mọi cloud. Các nền tảng có mô hình kế thừa, từ chối, chính sách tài nguyên và xử lý phiên khác nhau.
+Do not use a simple union or intersection formula to claim effective permissions across all clouds. Platforms differ in inheritance, denies, resource policies, and session handling.
 
-Cách làm đáng tin cậy là xác định các cơ chế có liên quan trong nền tảng cụ thể, rồi kiểm chứng bằng phân tích chính sách và yêu cầu thực tế trong môi trường được phép.
+The reliable approach is to identify relevant mechanisms on the specific platform, then verify via policy analysis and real requests in an authorized environment.
 
-### Ví dụ: quyền từ scope cha
+### Example: Permissions from a Parent Scope
 
-Minh được gán role đọc tại một dự án, nhưng một nhóm của Minh lại giữ role quản trị từ scope cha có ảnh hưởng tới dự án đó.
+Minh is assigned a read role on a project, while one of Minh's groups holds an administrative role at a parent scope affecting that project.
 
-Nếu chỉ rà soát gán quyền ở dự án, người kiểm toán có thể kết luận Minh chỉ được đọc. Cần truy vết cả nguồn quyền kế thừa và xác định nó có thật sự áp dụng cho tài nguyên đang xét hay không.
+If an auditor only reviews assignments at the project level, they might conclude Minh only has read access. You must trace inherited permission sources and determine whether they actually apply to the resource under review.
 
-Xóa phép gán đọc cục bộ không giải quyết được role quản trị từ scope cha.
+Removing the local read assignment does not eliminate the admin role from the parent scope.
 
-## 5. Xác định scope trước khi chọn role
+## 5. Defining Scope Before Choosing a Role
 
-Một yêu cầu “cần cloud admin” chưa đủ để cấp quyền. Hãy chuyển nó thành tập tác vụ có thể kiểm chứng.
+A request saying "need cloud admin" is insufficient to grant access. Convert it into a verifiable set of tasks.
 
-Ví dụ nhu cầu:
+Example need:
 
-> Kỹ sư cần cập nhật cấu hình cân bằng tải của ứng dụng Orders tại staging và đọc trạng thái để xác minh.
+> An engineer needs to update the load balancer configuration of the Orders application in staging and read status to verify.
 
-Từ đó cần xác định:
+From there, determine:
 
-1. Tài nguyên đích và các tài nguyên phụ thuộc.
-2. Thao tác đọc cần để tìm hoặc xác minh tài nguyên.
-3. Thao tác ghi thực sự cần thiết.
-4. Môi trường và scope nhỏ nhất hệ thống hỗ trợ phù hợp nhu cầu.
-5. Điều kiện kích hoạt và thời hạn.
-6. Các quyền không được phép phát sinh từ tác vụ.
+1. Target resources and dependent resources.
+2. Read actions needed to locate or verify resources.
+3. Write actions genuinely required.
+4. Smallest environment and scope supported by the system that fits the need.
+5. Activation conditions and duration.
+6. Permissions that must not arise from the task.
 
-| Mô tả | Đánh giá |
+| Description | Assessment |
 |---|---|
-| Quản trị cloud | Quá rộng để hiểu nhu cầu |
-| Quản trị account thử nghiệm | Đã có scope nhưng vẫn thiếu giới hạn hành động |
-| Sửa cấu hình dịch vụ Orders tại staging | Gần với tác vụ, cần định danh tài nguyên và thao tác |
-| Sửa tập thuộc tính đã duyệt của tài nguyên Orders trong cửa sổ bảo trì | Rõ hơn, cần xác minh nền tảng có thực thi được giới hạn thuộc tính hay không |
+| Cloud administration | Too broad to understand the need |
+| Test account administration | Has scope, still lacks action limits |
+| Modify Orders service config in staging | Closer to task; needs resource and action IDs |
+| Modify approved attributes of Orders resource in maintenance window | Clearer; verify whether platform enforces attribute-level limits |
 
-Không phải mọi permission đều hỗ trợ giới hạn tới từng tài nguyên hoặc từng thuộc tính. Nếu nền tảng không biểu đạt được giới hạn mong muốn, phải ghi nhận phần quyền rộng hơn và thiết kế quy trình hoặc cơ chế thực thi bổ sung.
+Not every permission supports restriction down to individual resources or attributes. If the platform cannot express the desired constraint, document the broader permission and design compensating workflows or enforcement mechanisms.
 
-Không mô tả một role là “chỉ sửa trường X” nếu cấu hình thực tế cho phép sửa toàn bộ đối tượng.
+Never describe a role as "only modifies field X" if its actual configuration allows modifying the entire object.
 
-## 6. Least privilege và lựa chọn role dựng sẵn hoặc tùy chỉnh
+## 6. Least Privilege and Choosing Built-in vs. Custom Roles
 
-### 6.1. Role dựng sẵn
+### 6.1. Built-in Roles
 
-Role dựng sẵn có thể giúp giảm công bảo trì và phù hợp với nhóm tác vụ phổ biến. Tuy nhiên, tên role không đủ để chứng minh phù hợp least privilege.
+Built-in roles can reduce maintenance effort and fit common task groups. However, a role name is not enough to prove least-privilege compliance.
 
-Cần kiểm tra:
+Check:
 
-- Permission thực tế và phạm vi áp dụng.
-- Khả năng thay đổi tập quyền theo vòng đời sản phẩm.
-- Những thao tác quản lý danh tính hoặc chính sách đi kèm.
-- Quyền đọc dữ liệu, secret hoặc khóa.
-- Các permission phụ trợ rộng hơn nhu cầu.
+- Actual permissions and applicable scope.
+- Potential permission changes over the product lifecycle.
+- Included identity or policy management operations.
+- Permissions to read data, secrets, or keys.
+- Auxiliary permissions broader than required.
 
-Nếu role được nhà cung cấp duy trì, cần có cách phát hiện thay đổi quan trọng của role đang sử dụng. Một quyết định cấp quyền hợp lý hôm nay vẫn cần được rà soát khi nội dung role thay đổi.
+If a role is provider-maintained, have a way to detect significant changes to roles in use. An access decision that is reasonable today still needs review when the role's contents change.
 
-### 6.2. Custom role
+### 6.2. Custom Roles
 
-Custom role có thể biểu đạt tác vụ hẹp hơn nhưng tạo trách nhiệm bảo trì:
+Custom roles can express narrower tasks, but create maintenance responsibilities:
 
-- Theo dõi permission mới hoặc bị thay đổi.
-- Giữ đủ quyền phụ trợ để tác vụ vận hành.
-- Quản lý revision và đánh giá tác động.
-- Tránh sao chép role rộng rồi chỉ đổi tên.
-- Kiểm thử cả ca được phép và bị từ chối.
+- Tracking new or modified permissions.
+- Retaining enough auxiliary permissions for operational tasks to work.
+- Managing revisions and impact reviews.
+- Avoiding copying a broad role and merely renaming it.
+- Testing both allowed and denied cases.
 
-Không nên giải quyết lỗi thiếu quyền bằng cách liên tục thêm permission rộng mà không tìm nguyên nhân. Có thể lỗi đến từ scope, điều kiện, nguồn danh tính hoặc lớp quyền tại dịch vụ đích.
+Do not solve missing-permission errors by repeatedly adding broad permissions without finding the root cause. The error may stem from scope, conditions, identity source, or a target-service authorization layer.
 
-### 6.3. Role chỉ đọc không mặc nhiên vô hại
+### 6.3. Read-Only Roles Are Not Inherently Harmless
 
-Quyền đọc có thể tiếp cận dữ liệu nhạy cảm, cấu hình chứa thông tin bí mật hoặc metadata giúp hiểu hệ thống.
+Read permissions can expose sensitive data, configurations containing secrets, or metadata that maps out the system.
 
-Cần phân biệt:
+Distinguish:
 
-- Đọc cấu hình quản trị.
-- Đọc nội dung dữ liệu.
-- Đọc giá trị secret.
-- Sử dụng khóa để giải mã hoặc ký.
-- Liệt kê tài nguyên và thông tin danh tính.
+- Reading administrative configuration.
+- Reading data contents.
+- Reading secret values.
+- Using keys to decrypt or sign.
+- Listing resources and identity details.
 
-Không coi một role là ít rủi ro chỉ vì không có thao tác ghi.
+Never treat a role as low risk solely because it lacks write operations.
 
-## 7. Các đường nâng quyền gián tiếp
+## 7. Indirect Privilege Escalation Paths
 
-Đặc quyền không chỉ nằm ở permission gán role.
+Privilege does not reside solely in role assignment permissions.
 
-| Năng lực | Đường tác động có thể có | Giới hạn cần đánh giá |
+| Capability | Potential Impact Path | Limits to Evaluate |
 |---|---|---|
-| Sửa định nghĩa custom role | Mở rộng quyền cho principal đang giữ role | Ai sửa được, ai duyệt và ai bị ảnh hưởng? |
-| Sửa trust hoặc điều kiện liên kết | Cho nguồn mới nhận quyền | Nguồn danh tính và thuộc tính nào được tin cậy? |
-| Tạo credential cho danh tính khác | Truy cập dưới quyền danh tính đó | Có được tạo, tải xuống hoặc sử dụng credential không? |
-| Sử dụng hoặc giả lập danh tính workload | Thực hiện thao tác với quyền workload | Được dùng danh tính nào, trong tác vụ nào? |
-| Gắn danh tính vào compute | Làm mã trên compute sử dụng danh tính mạnh | Có kiểm soát danh tính được gắn và mã được chạy không? |
-| Sửa mã hoặc cấu hình triển khai | Điều khiển workload đang giữ quyền mạnh | Chuỗi review, build và deploy có bảo vệ không? |
-| Sửa chính sách trên tài nguyên | Cấp quyền truy cập cho chính mình hoặc bên khác | Có kiểm soát principal, scope và điều kiện không? |
-| Sửa quyền khóa hoặc secret | Mở đường đến dữ liệu hoặc credential khác | Quản trị khóa và sử dụng khóa có được phân tách thực tế không? |
-| Sửa hệ thống audit | Giảm khả năng phát hiện và quy trách nhiệm | Bằng chứng có được bảo vệ ở phạm vi độc lập không? |
+| Modify custom role definition | Expands permissions for principals holding the role | Who can edit, who approves, and who is affected? |
+| Modify trust or federation conditions | Lets a new source receive permissions | Which identity sources and attributes are trusted? |
+| Create credentials for another identity | Access under that identity's permissions | Can credentials be created, downloaded, or used? |
+| Use or impersonate workload identity | Act with workload permissions | Which identities can be used, in which tasks? |
+| Attach identity to compute | Runs code on compute using a strong identity | Are attached identities and runnable code controlled? |
+| Modify code or deployment config | Controls a workload holding strong permissions | Are review, build, and deploy chains protected? |
+| Modify resource policies | Grants access to self or others | Are principals, scope, and conditions controlled? |
+| Modify key or secret permissions | Opens path to data or other credentials | Are key management and key usage actually separated? |
+| Modify audit system | Reduces detection and accountability | Is evidence protected in an independent scope? |
 
-Bảng mô tả khả năng cần phân tích. Một permission riêng lẻ chưa chắc thực hiện được toàn bộ đường nâng quyền; có thể cần thêm quyền, tài nguyên hoặc điều kiện.
+The table describes capabilities to analyze. A single permission alone may not complete an entire escalation path; additional permissions, resources, or conditions may be needed.
 
-Ví dụ, khả năng gắn một danh tính workload chỉ tạo đường tác động đáng kể khi chủ thể còn có cách điều khiển mã hoặc tác vụ sử dụng danh tính đó. Phải xem tổ hợp quyền hiệu lực, không kết luận chỉ từ một tên permission.
+For instance, the ability to attach a workload identity only creates a significant impact path if the subject can also control the code or task using that identity. Look at the effective combination of permissions, rather than concluding from a single permission name.
 
-### Tách quyền sử dụng và quyền quản trị danh tính
+### Separating Usage Rights from Identity Administration Rights
 
-Một workload cần gọi API không có nghĩa nó cần sửa role của chính mình. Người vận hành một dịch vụ không mặc nhiên cần tạo credential cho danh tính runtime.
+A workload needing to call an API does not mean it needs to modify its own role. A service operator does not inherently need to create credentials for the runtime identity.
 
-Nếu một principal vừa được thay mã workload, vừa được chọn bất kỳ danh tính mạnh nào cho workload, nó có thể vượt xa phạm vi “vận hành ứng dụng”. Đây là tổ hợp cần được nhận diện khi phân tách trách nhiệm.
+If one principal can both replace workload code and pick any powerful identity for that workload, it can go far beyond "operating the application." This combination must be identified during separation-of-duties analysis.
 
-## 8. Quyền con người: liên kết danh tính và JIT
+## 8. Human Access: Identity Federation and JIT
 
-### 8.1. Tách đăng nhập khỏi cấp đặc quyền
+### 8.1. Separate Sign-In from Privileged Access
 
-Xác thực thành công chỉ chứng minh danh tính theo cơ chế được dùng. Nó không tự chứng minh người dùng cần quyền quản trị production.
+Successful authentication only proves identity per the mechanism used. It does not prove the user needs production administrative rights.
 
-Một quy trình cho con người nên làm rõ:
+A human workflow should clarify:
 
-- Nguồn danh tính và trạng thái nhân sự.
-- Tài khoản cá nhân có thể quy trách nhiệm.
-- Quyền thường ngày cần thiết.
-- Quyền đủ điều kiện kích hoạt khi có nhu cầu.
-- Xác thực bổ sung và phê duyệt theo rủi ro.
-- Scope, mục đích và thời hạn kích hoạt.
-- Điều kiện kết thúc hoặc thu hồi.
+- Identity source and employment status.
+- Accountable individual account.
+- Routine daily permissions needed.
+- Eligible permissions activatable on demand.
+- Step-up authentication and risk-based approval.
+- Activation scope, purpose, and duration.
+- Termination or revocation conditions.
 
-Liên kết đăng nhập từ một hệ thống danh tính tập trung giúp quản lý vòng đời, nhưng không tự làm mọi role trong cloud tuân thủ least privilege.
+Federating sign-in from a centralized identity system helps manage lifecycle, but does not automatically make cloud roles compliant with least privilege.
 
-### 8.2. Đủ điều kiện không đồng nghĩa đang có quyền
+### 8.2. Eligibility Is Not Active Access
 
-Một người có thể nằm trong tập được phép yêu cầu role nhưng chỉ nhận quyền hiệu lực khi kích hoạt hợp lệ.
-
-~~~text
-Đủ điều kiện
-    -> Yêu cầu gắn với tác vụ
-    -> Kiểm tra scope và xung đột
-    -> Phê duyệt nếu chính sách yêu cầu
-    -> Kích hoạt có thời hạn
-    -> Thực hiện, ghi bằng chứng
-    -> Kết thúc và kiểm chứng
-~~~
-
-Nếu quyền đã được cấp thường trực bằng một đường khác, cơ chế kích hoạt mới không loại bỏ quyền thường trực đó. Trước khi công bố JIT, phải đối soát các phép gán và đường nhận quyền song song.
-
-### 8.3. Kiểm soát xung đột trách nhiệm
-
-Người yêu cầu quyền không nên tự tạo điều kiện đủ để duyệt yêu cầu của mình đối với tác vụ cần sự độc lập.
-
-Cần xét cả người có thể:
-
-- Đổi thành viên nhóm phê duyệt.
-- Sửa mapping từ nhóm sang role.
-- Đổi chính sách kích hoạt.
-- Tạo một role thay thế.
-- Sửa nguồn danh tính được tin cậy.
-
-Nếu cùng một người có thể làm các bước này không qua kiểm soát, việc hiển thị hai vai trò “người yêu cầu” và “người duyệt” chưa tạo ra phân tách thực tế.
-
-## 9. Quyền workload và credential ngắn hạn
-
-Workload thường không có người ngồi xác thực từng lần chạy. Cần thiết kế danh tính máy phù hợp thay vì đưa tài khoản quản trị của con người vào ứng dụng.
-
-### 9.1. Một danh tính cho một ranh giới trách nhiệm phù hợp
-
-Có thể cần tách danh tính theo:
-
-- Ứng dụng hoặc nhóm chức năng.
-- Môi trường thử nghiệm và production.
-- Runtime, triển khai và migration.
-- Nguồn chạy tin cậy và nguồn xử lý mã chưa tin cậy.
-- Miền tổ chức hoặc đơn vị sở hữu.
-
-Không nhất thiết tạo một danh tính cho từng tiến trình nhỏ. Mục tiêu là giới hạn tác động và quản lý được chủ sở hữu, quyền cùng vòng đời.
-
-Một danh tính dùng chung cho mọi ứng dụng khiến việc thu hồi một workload gặp sự cố có thể ảnh hưởng cả hệ thống. Nó cũng làm khó xác định nguồn thực hiện thao tác nếu bằng chứng không phân biệt được từng workload.
-
-### 9.2. Liên kết danh tính workload
-
-Nếu môi trường hỗ trợ liên kết danh tính, workload có thể dùng bằng chứng từ một nguồn được tin cậy để nhận credential phù hợp.
-
-Chính sách cần xác minh đúng:
-
-- Nguồn phát hành bằng chứng.
-- Đối tượng mà bằng chứng được phát hành cho.
-- Định danh workload hoặc chủ thể được phép.
-- Điều kiện ngữ cảnh được nền tảng hỗ trợ và bảo vệ.
-- Role và scope được phép cấp.
-- Thời hạn và cách ràng buộc phiên với nguồn workload.
-
-Không coi một trường trong request do workload tự khai là thuộc tính đã được xác minh. Ngay cả thuộc tính nằm trong token có chữ ký cũng cần được hiểu đúng: ai kiểm soát nguồn tạo thuộc tính đó, và nó có đủ phân biệt nguồn được phép hay không?
-
-Ví dụ, một tên môi trường production không có giá trị bảo vệ nếu mọi người tạo job đều tự đặt được tên đó rồi nhận cùng credential.
-
-### 9.3. Credential ngắn hạn không thay cho permission hẹp
-
-Một credential chỉ sống vài phút vẫn có thể tạo quyền tồn tại lâu hơn nếu được phép sửa IAM, tạo khóa mới hoặc đổi trust.
-
-Ngược lại, permission hẹp nhưng credential dài hạn bị phát tán có thể bị sử dụng liên tục trong thời gian dài.
-
-Cần quản lý cả:
-
-1. Ai hoặc workload nào nhận được credential.
-2. Credential có quyền và scope gì.
-3. Credential được dùng trong bao lâu.
-4. Có thể nhận thêm credential mới bằng đường nào.
-5. Có thể tạo hiện vật nào tồn tại sau khi credential hết hạn.
-
-### 9.4. Vai trò của vault
-
-Vault có thể hỗ trợ lưu trữ, cấp phát, rotate và kiểm soát credential khi kiến trúc cần bí mật được quản lý tập trung.
-
-Tuy nhiên, việc một credential được lưu trong vault không làm role tại cloud tự trở nên hẹp. Nếu credential có quyền quản trị rộng, người hoặc workload được lấy credential vẫn có thể nhận phạm vi tác động đó.
-
-Khi có cơ chế danh tính workload phù hợp, cần đánh giá việc giảm bí mật dài hạn. Khi vẫn phải dùng credential lưu trữ, phải có chủ sở hữu, kiểm soát truy xuất, rotation, thu hồi và đối soát việc sử dụng tại cloud.
-
-Không ghi credential vào log, file cấu hình công khai, cache build hoặc artifact. Cơ chế che chuỗi log chỉ là một lớp hỗ trợ, không chứng minh bí mật chưa bị truyền qua đường khác.
-
-## 10. Quyền xuyên scope và xuyên miền danh tính
-
-Trong tổ chức nhiều account, dự án, subscription hoặc miền quản lý, người dùng có thể nhận quyền tại scope khác qua một quan hệ tin cậy hoặc gán quyền liên miền.
-
-Không nên nghĩ rằng đăng nhập một nơi chỉ có thể tác động tài nguyên tại nơi đó.
-
-### Các câu hỏi cần trả lời
-
-- Miền nguồn xác thực principal nào?
-- Miền đích tin cậy principal hoặc thuộc tính nào từ miền nguồn?
-- Nhóm hoặc mapping nào biến danh tính thành quyền?
-- Ai được sửa cấu hình tin cậy ở mỗi phía?
-- Scope nào thực sự áp dụng tại đích?
-- Bằng chứng có liên kết được phiên tại đích với chủ thể nguồn không?
-- Khi thu hồi ở nguồn, quyền và phiên tại đích thay đổi như thế nào?
-
-Một cấu hình tin cậy quá rộng có thể làm tất cả người dùng hoặc workload trong miền nguồn trở thành ứng viên nhận quyền, trong khi nhu cầu thực tế chỉ dành cho một nhóm nhỏ.
-
-### Chuỗi nhận quyền
-
-Một principal có thể đi qua nhiều bước ủy quyền hoặc nhận danh tính, nếu nền tảng hỗ trợ:
+Someone can be in the set permitted to request a role, yet receive effective permissions only upon valid activation.
 
 ~~~text
-Người dùng
-  -> Quyền vận hành trung gian
-  -> Danh tính triển khai
-  -> Thao tác lên tài nguyên production
+Eligible
+    -> Request bound to task
+    -> Check scope and conflicts
+    -> Approve if policy requires
+    -> Time-bound activation
+    -> Execute, record evidence
+    -> Terminate and verify
 ~~~
 
-Phải phân tích cả đường đi và khả năng nối tiếp. Không giả định thời hạn, thuộc tính nhận diện nguồn hoặc điều kiện bảo vệ tự giữ nguyên qua mọi bước.
+If access is already granted permanently through another path, a new activation mechanism does not remove that permanent grant. Before declaring JIT live, reconcile parallel assignments and grant paths.
 
-Cũng không dùng tên phiên do người gọi tự đặt làm bằng chứng duy nhất về người thực hiện. Cần các định danh nguồn và bản ghi liên kết có thể xác minh.
+### 8.3. Controlling Separation-of-Duties Conflicts
 
-## 11. Hồ sơ kiểm kê một Cloud IAM role
+A requester should not be able to engineer eligibility to approve their own requests for tasks requiring independence.
 
-Một inventory hữu ích cần mô tả cả ý nghĩa nghiệp vụ và cấu hình kỹ thuật.
+Also examine who can:
 
-| Nhóm | Nội dung nên quản lý |
+- Modify approver group membership.
+- Edit group-to-role mappings.
+- Change activation policies.
+- Create an alternative role.
+- Modify trusted identity sources.
+
+If the same person can perform these steps without control, displaying two roles—"requester" and "approver"—does not create real separation.
+
+## 9. Workload Access and Short-Lived Credentials
+
+Workloads typically do not have a human sitting to authenticate each run. Design proper machine identities instead of placing human admin accounts into applications.
+
+### 9.1. One Identity per Appropriate Responsibility Boundary
+
+You may need to separate identities by:
+
+- Application or functional group.
+- Test and production environments.
+- Runtime, deployment, and migration.
+- Trusted build/run sources vs. sources processing untrusted code.
+- Organizational domain or owning unit.
+
+It is unnecessary to create an identity for every tiny process. The goal is limiting blast radius and managing owner, permissions, and lifecycle.
+
+A single identity shared across all applications means revoking one compromised workload can break the whole system. It also hampers identifying the source of an operation if evidence does not distinguish individual workloads.
+
+### 9.2. Workload Identity Federation
+
+If the environment supports workload identity federation, workloads can use proofs from a trusted source to receive appropriate credentials.
+
+Policies must properly verify:
+
+- The proof issuer.
+- The intended audience of the proof.
+- The permitted workload identifier or subject.
+- Context conditions supported and protected by the platform.
+- Permitted role and scope.
+- Duration and how the session binds to the workload source.
+
+Never treat a field in a request self-declared by the workload as a verified attribute. Even attributes inside signed tokens must be understood accurately: who controls the source creating that attribute, and does it sufficiently distinguish authorized sources?
+
+For example, a production environment name offers no protection if anyone creating a job can set that same name and obtain the same credentials.
+
+### 9.3. Short-Lived Credentials Do Not Replace Narrow Permissions
+
+A credential living only a few minutes can still create longer-lived access if it is allowed to modify IAM, create new keys, or change trusts.
+
+Conversely, narrow permissions with leaked long-lived credentials can be used continuously for a long time.
+
+Manage all of the following:
+
+1. Which human or workload receives the credential.
+2. Which permissions and scope the credential holds.
+3. How long the credential can be used.
+4. Through which paths new credentials can be obtained.
+5. Which artifacts created can persist after the credential expires.
+
+### 9.4. Role of a Vault
+
+A vault can assist with storing, issuing, rotating, and controlling credentials when the architecture requires centrally managed secrets.
+
+However, storing a credential in a vault does not automatically narrow its cloud role. If the credential holds broad admin rights, the human or workload retrieving it still gains that blast radius.
+
+When suitable workload identity mechanisms exist, evaluate reducing long-lived secrets. When stored credentials are still required, enforce ownership, access controls, rotation, revocation, and reconciliation against cloud usage.
+
+Never write credentials into logs, public config files, build caches, or artifacts. Log masking is only a supporting layer, not proof that secrets were not transmitted elsewhere.
+
+## 10. Cross-Scope and Cross-Identity-Domain Permissions
+
+In multi-account, multi-project, multi-subscription, or multi-domain organizations, users can receive permissions in another scope via trust relationships or cross-domain assignments.
+
+Do not assume signing in at one place can only affect resources there.
+
+### Questions to Answer
+
+- Which principals does the source domain authenticate?
+- Which principals or attributes from the source domain does the target domain trust?
+- Which groups or mappings turn identity into permissions?
+- Who can modify trust settings on each side?
+- What scope actually applies at the target?
+- Can evidence correlate the target session back to the source subject?
+- When revoked at the source, how do permissions and sessions at the target change?
+
+An overly broad trust configuration can make all users or workloads in the source domain eligible for access, when the actual need is for only a small group.
+
+### Assumption Chains
+
+A principal may traverse multiple delegation or identity-assumption steps if the platform supports it:
+
+~~~text
+User
+  -> Intermediate operational privilege
+  -> Deployment identity
+  -> Action on production resource
+~~~
+
+Analyze both the path and chaining potential. Never assume durations, source-identifying attributes, or protective conditions automatically persist across every step.
+
+Nor should you use a caller-supplied session name as the sole proof of the executor. Verifiable source identifiers and correlation records are required.
+
+## 11. Inventory Record for a Cloud IAM Role
+
+A useful inventory must describe both business meaning and technical configuration.
+
+| Group | Content to Manage |
 |---|---|
-| Định danh | Role, phiên bản hoặc revision, nền tảng và miền quản lý |
-| Mục đích | Tác vụ mà role phục vụ, lý do cần đặc quyền |
-| Chủ sở hữu | Đội chịu trách nhiệm và người quyết định thay đổi |
-| Permission | Hành động, tài nguyên, giới hạn và phụ thuộc |
-| Nguồn nhận quyền | Principal, nhóm, trust, ủy quyền và liên kết |
-| Scope | Môi trường, đơn vị tổ chức và tập tài nguyên |
-| Vòng đời | Gán thường trực hay kích hoạt, thời hạn và điều kiện kết thúc |
-| Xung đột | Tổ hợp quyền có thể tự cấp hoặc tự duyệt |
-| Bằng chứng | Nguồn audit, mã yêu cầu và lịch sử review |
-| Ngoại lệ | Quyền rộng hơn nhu cầu, lý do, thời hạn và kế hoạch xử lý |
+| Identification | Role, version or revision, platform, and administrative domain |
+| Purpose | Tasks the role serves, justification for privilege |
+| Owner | Accountable team and change decision-maker |
+| Permissions | Actions, resources, constraints, and dependencies |
+| Grant sources | Principals, groups, trusts, delegations, and federation |
+| Scope | Environments, organizational units, and resource sets |
+| Lifecycle | Permanent assignment vs. activation, duration, and closure criteria |
+| Conflicts | Permission combinations enabling self-grant or self-approval |
+| Evidence | Audit sources, request IDs, and review history |
+| Exceptions | Permissions broader than needed, justification, deadline, and remediation plan |
 
-Mẫu dưới đây chỉ là hồ sơ quản trị minh họa. Đây không phải cấu hình IAM nhập trực tiếp vào một cloud.
+The template below is only an illustrative governance record. It is not an IAM configuration imported directly into a cloud.
 
 ~~~yaml
 role_governance_record:
   role_reference: example-orders-operations
   definition_revision: revision-4
-  platform_reference: "<nền tảng cần ánh xạ>"
-  administrative_domain: "<miền quản lý>"
+  platform_reference: "<platform to map>"
+  administrative_domain: "<management domain>"
   accountable_owner: team-orders
   purpose: update-approved-service-configuration
 
   scope:
     application: orders
     environment: production
-    resource_set_reference: "<tập tài nguyên được duyệt>"
+    resource_set_reference: "<approved resource set>"
 
   intended_capabilities:
     - read-service-status
@@ -409,7 +409,7 @@ role_governance_record:
     - disable-audit
 
   human_access:
-    eligible_group_reference: "<nhóm được phép yêu cầu>"
+    eligible_group_reference: "<eligible requester group>"
     activation_required: true
     independent_approval: true
     request_reference_required: true
@@ -417,314 +417,314 @@ role_governance_record:
 
   workload_access:
     separate_identity_required: true
-    trusted_source_reference: "<nguồn workload đã xác minh>"
+    trusted_source_reference: "<verified workload source>"
 
   revocation:
-    new_credential_issuance: "<cơ chế ngăn cấp mới>"
-    existing_sessions: "<cơ chế xử lý theo nền tảng>"
+    new_credential_issuance: "<mechanism blocking new issuance>"
+    existing_sessions: "<handling mechanism per platform>"
     verification_plan_reference: VERIFY-EX-017
 
   evidence:
     review_reference: REVIEW-EX-017
-    audit_destination_reference: "<nơi bảo vệ bằng chứng>"
+    audit_destination_reference: "<evidence protection destination>"
 ~~~
 
-Các mục loại trừ trong hồ sơ không phải một chính sách từ chối đã được hệ thống thực thi. Cần chuyển chúng thành cấu hình nền tảng phù hợp và kiểm chứng những đường gián tiếp có thể vượt ý định.
+Excluded items in the record are not a deny policy enforced by the system. Translate them into real platform configurations and verify indirect paths that could bypass intent.
 
-Ví dụ, “không đọc secret trực tiếp” chưa đủ nếu role đồng thời được sửa mã workload có quyền đọc secret.
+For example, "no direct secret reading" is insufficient if the role can simultaneously modify code of a workload permitted to read secrets.
 
-## 12. Quy trình cấp quyền theo tác vụ
+## 12. Task-Based Access Provisioning Workflow
 
-### Bước 1: làm rõ nhu cầu
+### Step 1: Clarify the Need
 
-Yêu cầu phải chỉ ra ứng dụng, tài nguyên, hành động, môi trường và khoảng thời gian. Không chấp nhận chỉ dựa vào chức danh như “trưởng nhóm cần administrator”.
+Requests must state the application, resource, action, environment, and time window. Reject requests based solely on job titles such as "team lead needs administrator."
 
-### Bước 2: chọn hoặc thiết kế role
+### Step 2: Select or Design the Role
 
-So sánh role sẵn có với nhu cầu. Nếu phải dùng role rộng hơn, xác định phần chênh lệch và kiểm soát phù hợp.
+Compare existing roles against the need. If a broader role must be used, identify the delta and appropriate controls.
 
-Đừng thêm permission quản lý IAM chỉ vì một thao tác triển khai hiện tại đang làm cả việc tạo hạ tầng lẫn cấp quyền. Có thể cần tách tác vụ và danh tính thực thi.
+Do not add IAM management permissions merely because a current deployment operation both creates infrastructure and grants permissions. You may need to split tasks and execution identities.
 
-### Bước 3: kiểm tra principal và đường nhận quyền
+### Step 3: Check Principal and Grant Paths
 
-Xác minh đúng principal, nhóm, nguồn liên kết và điều kiện nhận quyền. Kiểm tra principal có đang giữ quyền rộng qua đường khác không.
+Verify the right principal, groups, federated sources, and assumption conditions. Check whether the principal already holds broad permissions via another path.
 
-### Bước 4: phê duyệt và kích hoạt
+### Step 4: Approve and Activate
 
-Phê duyệt phải gắn với role, scope, chủ thể, mục đích và thời hạn. Nếu thay scope hoặc role sau khi duyệt, cần đánh giá lại theo chính sách thay vì dùng một mã phê duyệt chung.
+Approval must bind to the role, scope, subject, purpose, and duration. If scope or role changes after approval, re-evaluate per policy rather than reusing a generic approval code.
 
-### Bước 5: thực hiện và ghi bằng chứng
+### Step 5: Execute and Record Evidence
 
-Liên kết người yêu cầu, phiên nhận quyền, credential được cấp và thao tác tại đích. Ghi nhận cả thành công, thất bại và yêu cầu bị từ chối có ý nghĩa điều tra.
+Correlate requester, assumed session, issued credentials, and target actions. Record successes, failures, and denials relevant for investigation.
 
-### Bước 6: kết thúc và kiểm chứng
+### Step 6: Terminate and Verify
 
-Xử lý phép gán, kích hoạt, khả năng nhận credential mới, phiên cũ và hiện vật có thể tạo truy cập tồn dư. Kết luận dựa trên quyền hiệu lực, không chỉ trạng thái biểu mẫu.
+Clean up assignments, activations, new credential issuance capabilities, old sessions, and artifacts that could leave residual access. Base conclusions on effective permissions rather than form status alone.
 
-## 13. Thu hồi role, phiên và credential
+## 13. Revoking Roles, Sessions, and Credentials
 
-### 13.1. Có nhiều đồng hồ vòng đời
+### 13.1. Multiple Lifecycle Clocks Exist
 
-Các thời điểm sau không nhất thiết trùng nhau:
+The following timestamps do not necessarily align:
 
-- Thời điểm quyền đủ điều kiện bị gỡ.
-- Thời điểm kích hoạt JIT kết thúc.
-- Thời điểm ngừng cấp credential mới.
-- Thời điểm credential đã cấp hết hiệu lực.
-- Thời điểm dịch vụ đích nhận biết chính sách mới.
-- Thời điểm phiên ứng dụng hoặc tác vụ nền kết thúc.
+- Time eligibility is removed.
+- Time JIT activation ends.
+- Time new credential issuance stops.
+- Time issued credentials expire.
+- Time the target service recognizes the new policy.
+- Time application sessions or background tasks finish.
 
-Kiến trúc cần xác định từng thời điểm và giới hạn chấp nhận. Không kết luận thu hồi tức thì chỉ vì một phép gán đã biến mất khỏi giao diện.
+The architecture must define each timestamp and acceptable limit. Never conclude revocation is instantaneous merely because an assignment vanished from the UI.
 
-### 13.2. Những đối tượng cần đối soát
+### 13.2. Objects to Reconcile
 
-| Đối tượng | Kiểm tra sau thu hồi |
+| Object | Post-Revocation Check |
 |---|---|
-| Gán role trực tiếp | Đã bỏ đúng principal tại đúng scope chưa? |
-| Nhóm và scope cha | Có đường cấp tương đương còn tồn tại không? |
-| Trust và ủy quyền | Có còn khả năng nhận lại danh tính mạnh không? |
-| Cấp credential mới | Nguồn bị thu hồi có còn lấy được credential không? |
-| Credential và phiên cũ | Hệ thống đích xử lý theo cơ chế nào và trong bao lâu? |
-| Role hoặc tài khoản được tạo | Có tạo quyền tồn dư trong thời gian được cấp không? |
-| Workload và tác vụ nền | Có hành động đã gửi hoặc mã vẫn chạy dưới danh tính khác không? |
-| Quyền trên tài nguyên | Có phép cấp trực tiếp không phụ thuộc role vừa gỡ không? |
+| Direct role assignment | Removed from the right principal at the right scope? |
+| Groups and parent scopes | Do equivalent grant paths remain? |
+| Trusts and delegations | Is re-assuming a strong identity still possible? |
+| New credential issuance | Can the revoked source still obtain credentials? |
+| Old credentials and sessions | How and within what timeframe does the target handle them? |
+| Created roles or accounts | Was residual access created during the granted window? |
+| Workloads and background tasks | Are submitted actions or code still running under another identity? |
+| Resource-level permissions | Are direct grants independent of the removed role present? |
 
-Một số hệ thống đánh giá lại chính sách trên từng yêu cầu; một số cơ chế giữ thông tin quyền trong token hoặc cache với đặc điểm khác. Phải kiểm chứng theo nền tảng và đường truy cập thực tế.
+Some systems re-evaluate policies per request; some mechanisms keep permission info in tokens or caches with different characteristics. Verify against the actual platform and access path.
 
-Không mặc định xóa mọi credential của toàn tổ chức khi chỉ một role bị thu hồi. Chọn đối tượng dựa trên phạm vi sự cố và khả năng thu hồi của hệ thống.
+Do not delete all credentials across the entire organization when only one role is revoked. Scope targets based on incident blast radius and system revocation capabilities.
 
-### 13.3. Kế hoạch kiểm chứng thu hồi
+### 13.3. Revocation Verification Plan
 
-Trong môi trường được phép, chuẩn bị danh tính thử nghiệm và hành động quản trị ít tác động. Sau đó kiểm tra:
+In an authorized environment, prepare test identities and low-impact admin actions. Then verify:
 
-1. Yêu cầu nhận quyền hoặc credential mới bị từ chối.
-2. Phiên tồn tại trước thu hồi có kết quả đúng với thiết kế.
-3. Thao tác qua API và công cụ dòng lệnh chịu cùng ranh giới.
-4. Quyền từ nhóm, scope cha và ủy quyền không tạo đường thay thế ngoài ý định.
-5. Quyền không đặc quyền còn hợp lệ vẫn hoạt động nếu chính sách yêu cầu.
-6. Audit ghi được các sự kiện cần đối chiếu.
+1. Requests for new access or credentials are denied.
+2. Pre-revocation sessions behave as designed.
+3. Actions via API and CLI encounter the same boundaries.
+4. Group, parent-scope, and delegation permissions do not create unintended alternative paths.
+5. Valid non-privileged permissions still work if policy requires.
+6. Audits capture the events needed for reconciliation.
 
-Nếu có khoảng trễ, ghi nhận thời điểm bắt đầu, quan sát và kết thúc. Không tự đặt một con số đảm bảo chung cho mọi dịch vụ cloud.
+If delays exist, record start, observation, and completion timestamps. Never state a single blanket guarantee for all cloud services.
 
-## 14. Audit: từ chủ thể nguồn đến hành động tài nguyên
+## 14. Audit: From Source Subject to Resource Action
 
-Một sự kiện cấp token không tự chứng minh token đã được sử dụng, và một sự kiện thao tác tài nguyên chưa chắc cho biết người thật phía sau một danh tính trung gian.
+A token-issuance event does not prove the token was used, and a resource operation event may not reveal the real human behind an intermediate identity.
 
-Bằng chứng nên liên kết được:
+Evidence should connect:
 
 ~~~text
-Chủ thể nguồn
-  -> Yêu cầu và phê duyệt
-  -> Gán role hoặc kích hoạt
-  -> Nhận danh tính hay credential
-  -> Thao tác tại tài nguyên đích
-  -> Kết quả và kết thúc quyền
+Source subject
+  -> Request and approval
+  -> Role assignment or activation
+  -> Identity or credential acquisition
+  -> Action on target resource
+  -> Outcome and access termination
 ~~~
 
-Những trường hữu ích gồm:
+Useful fields include:
 
-- Định danh principal nguồn và principal thực thi.
-- Định danh role, scope và phiên có thể đối soát.
-- Mã yêu cầu, mã kích hoạt và mã tương quan.
-- Hành động, tài nguyên và kết quả.
-- Thời gian với thông tin múi giờ hoặc chuẩn thời gian thống nhất.
-- Nguồn workload hoặc nguồn danh tính đã được xác minh.
-- Revision chính sách hoặc bản chụp cần thiết để hiểu quyết định.
-- Sự kiện thay đổi role, trust, nhóm và chính sách audit.
+- Identifiers of source principal and execution principal.
+- Reconcilable role, scope, and session identifiers.
+- Request ID, activation ID, and correlation ID.
+- Action, resource, and outcome.
+- Timestamps with timezone or unified time standard.
+- Verified workload or identity source.
+- Policy revisions or snapshots needed to understand decisions.
+- Change events for roles, trusts, groups, and audit policies.
 
-Khả năng ghi log của thao tác quản trị và thao tác dữ liệu có thể khác nhau. Cần xác định những loại sự kiện nào thực sự được thu thập trong kiến trúc đang dùng, thay vì mặc định tất cả đã có.
+Logging capabilities can differ between management operations and data operations. Identify which event types are actually collected in the current architecture rather than assuming all are present.
 
-Không ghi token, khóa riêng, mật khẩu hoặc toàn bộ giá trị secret vào log để tạo “bằng chứng đầy đủ”.
+Never log tokens, private keys, passwords, or full secret values in pursuit of "complete evidence."
 
-### Bảo vệ bằng chứng
+### Protecting Evidence
 
-Nếu người quản trị tài nguyên có thể xóa hoặc sửa log tại cùng phạm vi, cần một đích thu thập được bảo vệ độc lập phù hợp.
+If a resource administrator can delete or alter logs in the same scope, an appropriately protected independent collection destination is needed.
 
-Cần xem xét quyền:
+Examine permissions to:
 
-- Thay cấu hình thu thập.
-- Đổi đích xuất log.
-- Xóa dữ liệu lưu trữ.
-- Sửa chính sách lưu giữ.
-- Thay khóa bảo vệ hoặc quyền đọc bằng chứng.
+- Modify collection settings.
+- Change log export destinations.
+- Delete stored data.
+- Modify retention policies.
+- Change protection keys or evidence read access.
 
-Một role “không được xóa log” vẫn có thể làm thiếu bằng chứng nếu nó đổi đích xuất hoặc vô hiệu hóa nguồn thu thập.
+A role that "cannot delete logs" can still cause missing evidence if it changes the export destination or disables collection sources.
 
-### Tín hiệu cần điều tra
+### Signals Requiring Investigation
 
-- Thêm permission nhạy cảm vào một role đã cấp rộng.
-- Mở trust sang principal hoặc nguồn danh tính mới.
-- Tạo credential cho danh tính có quyền mạnh.
-- Dùng role ngoài scope hoặc thời gian gắn với yêu cầu.
-- Sửa workload rồi thực hiện thao tác nhạy cảm bằng danh tính workload.
-- Thay chính sách audit gần thời điểm sử dụng đặc quyền.
-- Có thao tác tại đích nhưng không đối chiếu được chủ thể nguồn.
+- Adding sensitive permissions to a broadly assigned role.
+- Opening trust to new principals or identity sources.
+- Creating credentials for a high-privilege identity.
+- Using a role outside the scope or timeframe tied to a request.
+- Modifying a workload and then performing sensitive actions with the workload identity.
+- Altering audit policies near privileged access usage.
+- Target operations that cannot be correlated back to a source subject.
 
-Các tín hiệu này cần được đánh giá cùng bối cảnh. Một thay đổi hợp lệ vẫn có thể tạo cùng sự kiện; mục tiêu là đủ bằng chứng để phân biệt.
+Evaluate these signals with context. Legitimate changes can produce the same events; the goal is sufficient evidence to tell them apart.
 
-## 15. Tình huống thực tế: vận hành Orders trên cloud
+## 15. Real-World Scenario: Operating Orders in the Cloud
 
-### Bối cảnh
+### Context
 
-Một đội quản lý Orders tại staging và production. Ban đầu, mọi kỹ sư trong nhóm Operations đều được gán một role quản trị rộng từ scope cha.
+A team manages Orders in staging and production. Initially, all engineers in the Operations group are assigned a broad admin role from a parent scope.
 
-Đội muốn chuyển sang quyền vận hành tạm thời cho production. Một kỹ sư cần sửa một cấu hình vận hành đã được phê duyệt và xem trạng thái sau thay đổi.
+The team wants to switch to temporary operational access for production. An engineer needs to update an approved operational configuration and view post-change status.
 
-### Những vấn đề cần phát hiện
+### Issues to Detect
 
-Nếu chỉ thêm một role JIT mới mà giữ role quản trị từ scope cha, quyền production thực tế vẫn thường trực.
+If you only add a new JIT role while keeping the parent-scope admin role, effective production access remains permanent.
 
-Nếu người dùng có thể sửa định nghĩa role JIT, họ có thể tự mở rộng permission trước khi kích hoạt.
+If users can edit the JIT role definition, they can expand their own permissions before activating.
 
-Nếu role vận hành được đổi runtime identity hoặc sửa mã ứng dụng, nó có thể có đường tác động lớn hơn tác vụ cấu hình.
+If the operational role can change runtime identity or modify application code, its impact path exceeds the configuration task.
 
-Nếu người dùng bị bỏ khỏi nhóm nguồn nhưng vẫn có phiên hoặc gán trực tiếp tại đích, quy trình thu hồi chưa chắc hoàn tất.
+If a user is removed from the source group yet retains an active session or direct target assignment, revocation may be incomplete.
 
-### Thiết kế minh họa
+### Illustrative Design
 
-Đội thực hiện kiểm kê các nguồn quyền trước. Họ tách quyền staging thường ngày khỏi quyền production và xử lý gán quản trị rộng theo kế hoạch đã duyệt.
+The team inventories permission sources first. They separate routine staging access from production access and remediate broad admin assignments per an approved plan.
 
-Role vận hành production chỉ chứa các thao tác thật sự cần cho tập tài nguyên Orders, trong giới hạn nền tảng hỗ trợ. Role không được quản lý IAM, trust, runtime identity hay cấu hình audit.
+The production operational role contains only actions genuinely needed for the Orders resource set, within platform limits. The role cannot manage IAM, trusts, runtime identities, or audit settings.
 
-Người dùng đủ điều kiện phải tạo yêu cầu gắn với tác vụ. Quyền được kích hoạt có thời hạn; principal nguồn được liên kết với phiên thực thi và thao tác tại đích.
+Eligible users must submit a task-bound request. Access is activated with a time limit; the source principal is linked to the execution session and target actions.
 
-Quản trị role definition và chính sách kích hoạt do một luồng riêng kiểm soát. Đội chuẩn bị quy trình break-glass cho tình huống không dùng được luồng bình thường.
+Role definition and activation policy governance are controlled by a separate workflow. The team prepares a break-glass procedure for situations where the normal flow is unavailable.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Result |
 |---|---|
-| Đọc trạng thái Orders trong scope được phép | Thành công nếu role cho phép |
-| Sửa cấu hình trước kích hoạt | Bị từ chối |
-| Sửa cấu hình đúng scope sau kích hoạt | Thành công |
-| Sửa tài nguyên Payments | Bị từ chối |
-| Mở rộng role definition | Bị từ chối |
-| Thay điều kiện trust | Bị từ chối |
-| Đổi runtime identity | Bị từ chối |
-| Tạo credential cho danh tính mạnh hơn | Bị từ chối |
-| Gọi thao tác ngoài thời hạn bằng đường cấp mới | Bị từ chối |
-| Sử dụng phiên cũ sau thu hồi | Có kết quả đúng cơ chế đã thiết kế và được ghi nhận |
-| Truy vết thao tác tại đích | Đối chiếu được với người nguồn và yêu cầu |
+| Read Orders status in permitted scope | Succeeds if role allows |
+| Modify config before activation | Denied |
+| Modify config in right scope after activation | Succeeds |
+| Modify Payments resources | Denied |
+| Expand role definition | Denied |
+| Modify trust conditions | Denied |
+| Change runtime identity | Denied |
+| Create credentials for stronger identity | Denied |
+| Call operation past expiry via new grant path | Denied |
+| Use old session after revocation | Outcome matches designed mechanism and is logged |
+| Trace target operation | Correlates to source human and request |
 
-Ca thành công chứng minh tác vụ làm được. Các ca từ chối chứng minh giới hạn mà tổ chức đang tuyên bố.
+Passing cases prove the task can be done. Denied cases prove the boundaries the organization claims.
 
-Nếu role vẫn có quyền rộng do một phép gán khác, bài kiểm thử phải phát hiện và xử lý nguồn đó; không chỉ chỉnh role mới cho đến khi giao diện hiển thị đúng tên.
+If the role still has broad access due to another assignment, testing must uncover and remediate that source—not merely tweak the new role until the UI displays the right name.
 
-## 16. Quyền khẩn cấp và khôi phục khả năng quản trị
+## 16. Emergency Access and Recovering Administration
 
-Quản lý đặc quyền cần xét trường hợp hệ thống danh tính, PAM hoặc luồng phê duyệt bình thường không hoạt động.
+Privilege management must account for outages of the identity system, PAM, or normal approval flows.
 
-Một đường khẩn cấp cần có:
+An emergency path requires:
 
-- Mục đích và điều kiện sử dụng rõ ràng.
-- Danh tính hoặc cơ chế nhận diện riêng.
-- Bảo vệ credential phù hợp.
-- Phạm vi và thời hạn theo tình huống.
-- Cơ chế ghi nhận và phát hiện sử dụng.
-- Rà soát, rotation hoặc thu hồi sau sử dụng.
-- Kiểm thử có kiểm soát để xác nhận có thể dùng khi cần.
+- Clear purpose and activation conditions.
+- Dedicated identity or identification mechanism.
+- Appropriate credential protection.
+- Scope and duration tailored to the scenario.
+- Mechanisms to record and detect usage.
+- Post-use review, rotation, or revocation.
+- Controlled testing to confirm usability when needed.
 
-Không vô hiệu hóa mọi đường khôi phục trước khi kiểm chứng phương án thay thế. Đồng thời, không để tài khoản khẩn cấp trở thành cách đăng nhập thường ngày để bỏ qua JIT.
+Do not disable all recovery paths before verifying alternatives. At the same time, prevent emergency accounts from becoming routine sign-in shortcuts to bypass JIT.
 
-Sau sự kiện, cần đối soát role, trust, credential, workload và chính sách đã thay đổi. Hết phiên khẩn cấp không tự khôi phục cấu hình trước đó.
+After an event, reconcile modified roles, trusts, credentials, workloads, and policies. Ending an emergency session does not automatically revert prior configurations.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-### Tin tên role thay cho permission thực tế
+### Trusting Role Names Instead of Actual Permissions
 
-Một role tên “Operator” vẫn có thể chứa thao tác quản lý danh tính. Phải xem định nghĩa và đường tác động thực tế.
+A role named "Operator" may still contain identity-management actions. Inspect the definition and actual impact paths.
 
-### Chỉ kiểm kê role gán trực tiếp
+### Inventorying Only Directly Assigned Roles
 
-Nhóm, scope cha, chính sách tài nguyên và cơ chế ủy quyền có thể giữ nguyên quyền sau khi gán trực tiếp đã bị xóa.
+Groups, parent scopes, resource policies, and delegation mechanisms can preserve access after a direct assignment is deleted.
 
-### Coi trust chặt là đã least privilege
+### Treating Tight Trust as Least Privilege
 
-Trust quyết định ai được nhận quyền. Permission và scope quyết định những việc họ có thể làm. Cả hai phía đều cần được thiết kế.
+Trust determines who can assume access. Permissions and scope determine what they can do. Both sides must be designed.
 
-### Dùng tài khoản người cho workload
+### Using Human Accounts for Workloads
 
-Danh tính con người và workload có vòng đời, nguồn bằng chứng cùng cơ chế xác thực khác nhau. Dùng chung làm khó thu hồi và quy trách nhiệm.
+Human and workload identities have different lifecycles, evidence sources, and authentication mechanisms. Sharing them hinders revocation and accountability.
 
-### Cấp quyền IAM để sửa mọi lỗi truy cập
+### Granting IAM Permissions to Fix Every Access Error
 
-Lỗi có thể do scope, điều kiện hoặc lớp quyền dịch vụ. Cấp quyền quản trị rộng có thể che nguyên nhân và tạo thêm đường nâng quyền.
+Errors may come from scope, conditions, or service permission layers. Granting broad admin rights masks root causes and adds escalation paths.
 
-### Thêm JIT nhưng không bỏ đường thường trực
+### Adding JIT Without Removing Standing Paths
 
-Người dùng vẫn có thể đi qua một gán quyền khác. JIT phải được kiểm chứng trên toàn bộ quyền hiệu lực.
+Users can still take another assignment path. JIT must be verified across total effective access.
 
-### Coi credential hết hạn là đã xử lý mọi hậu quả
+### Treating Credential Expiry as Handling All Consequences
 
-Credential có thể đã tạo role, tài khoản, khóa hoặc thay đổi mã. Cần đối soát hiện vật và thay đổi còn tồn tại.
+Credentials may have created roles, accounts, keys, or code changes. Reconcile remaining artifacts and modifications.
 
-### Nhầm quản trị khóa với khả năng giải mã
+### Confusing Key Management with Decryption Capability
 
-Khả năng quản trị và khả năng sử dụng khóa có thể được mô hình hóa khác nhau. Cần kiểm tra chính sách thực tế, bao gồm ai có thể sửa chính sách để tự nhận thêm quyền.
+Management rights and usage rights on keys may be modeled separately. Inspect real policies, including who can edit policies to grant themselves more access.
 
-### Chỉ dựa vào mô phỏng chính sách
+### Relying Solely on Policy Simulation
 
-Phân tích hoặc mô phỏng có ích nhưng có thể không bao phủ mọi lớp quyền và điều kiện thực tế. Cần kết hợp kiểm thử được phép và quan sát tại đích.
+Analysis or simulation helps, yet may not cover every authorization layer and runtime condition. Combine with authorized testing and target-side observation.
 
-## 18. Bài thực hành
+## 18. Practice Exercise
 
-Thiết kế Cloud IAM role cho hai ứng dụng Orders và Payments, mỗi ứng dụng có staging và production.
+Design Cloud IAM roles for two applications, Orders and Payments, each with staging and production.
 
-Nhu cầu:
+Requirements:
 
-- Đội phát triển được đọc trạng thái tại cả hai môi trường của ứng dụng mình phụ trách.
-- Đội vận hành được sửa một tập cấu hình tại staging.
-- Production cần quyền kích hoạt theo tác vụ.
-- Workload runtime và workload triển khai dùng danh tính riêng.
-- Người kiểm toán được đọc bằng chứng cần thiết.
-- Một sự cố danh tính nguồn phải có kế hoạch thu hồi tại các scope đích.
+- Developers can read status in both environments of the application they own.
+- Operations can modify a specific configuration set in staging.
+- Production requires task-activated access.
+- Runtime workloads and deployment workloads use separate identities.
+- Auditors can read required evidence.
+- A source identity compromise must have a revocation plan across target scopes.
 
-Sản phẩm cần có:
+Deliverables:
 
-1. Danh mục principal con người, nhóm và workload.
-2. Ma trận hành động theo ứng dụng, môi trường và scope.
-3. Bản phân tích ít nhất hai tổ hợp quyền có thể nâng quyền gián tiếp.
-4. Hồ sơ role và nguồn nhận quyền, phân biệt definition với assignment.
-5. Luồng JIT cùng người phê duyệt, thời hạn và điều kiện kết thúc.
-6. Mô hình cấp credential workload và các thuộc tính được tin cậy.
-7. Bảng kiểm thử được phép, từ chối, vượt scope và sau thu hồi.
-8. Chuỗi bằng chứng từ chủ thể nguồn tới hành động tài nguyên.
-9. Phương án break-glass và đối soát sau sử dụng.
+1. Catalog of human principals, groups, and workloads.
+2. Action matrix by application, environment, and scope.
+3. Analysis of at least two permission combinations enabling indirect escalation.
+4. Role records and grant sources, distinguishing definition from assignment.
+5. JIT flow with approvers, duration, and closure criteria.
+6. Workload credential issuance model and trusted attributes.
+7. Test table covering allowed, denied, cross-scope, and post-revocation cases.
+8. Evidence chain from source subject to resource action.
+9. Break-glass plan and post-use reconciliation.
 
-Chỉ thực hành trên môi trường và danh tính được phép. Các ca từ chối nên dùng thao tác ít tác động; không cần truy cập hoặc thay đổi dữ liệu production để chứng minh một permission rộng.
+Practice only on authorized environments and identities. Denial test cases should use low-impact operations; do not access or alter production data to prove a broad permission.
 
-Một phương án đạt phải chỉ ra nơi thực thi từng giới hạn. Nếu cloud không hỗ trợ một điều kiện, hãy ghi rõ phần chưa thực thi và biện pháp xử lý thay vì mô tả hồ sơ quản trị như một chính sách đã chạy.
+A passing design must state where each constraint is enforced. If the cloud does not support a condition, document the unenforced portion and compensating measures rather than presenting a governance record as a running policy.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Cloud IAM role có luôn là một danh tính có thể nhận phiên không?**
+**Is a Cloud IAM role always an assumable session identity?**
 
-Không. Từ role có thể chỉ một tập permission hoặc tham gia một mô hình nhận danh tính, tùy nền tảng. Phải ánh xạ vào cơ chế thực tế.
+No. The term role may denote only a permission set or participate in an identity-assumption model, depending on the platform. Map to the actual mechanism.
 
-**Vì sao sửa custom role là thay đổi đặc quyền?**
+**Why is editing a custom role a privileged change?**
 
-Vì nó có thể mở rộng khả năng của những principal đang giữ role mà không cần gán quyền mới cho từng principal.
+Because it can expand the capabilities of existing principals holding that role without creating new assignments for each principal.
 
-**Có thể kết luận quyền hiệu lực chỉ từ một phép gán trực tiếp không?**
+**Can effective access be concluded solely from a direct assignment?**
 
-Không. Cần xét nhóm, kế thừa scope, chính sách tài nguyên, ủy quyền, điều kiện phiên và các lớp quyền liên quan.
+No. You must consider groups, scope inheritance, resource policies, delegation, session conditions, and related authorization layers.
 
-**Trust policy và permission giải quyết cùng một câu hỏi không?**
+**Do trust policies and permissions answer the same question?**
 
-Không. Một phía xác định ai và trong điều kiện nào được dùng hoặc nhận quyền; phía còn lại xác định hành động và tài nguyên có thể tác động.
+No. One determines who may use or assume access and under what conditions; the other determines which actions and resources can be affected.
 
-**Role không được đọc secret có chắc không thể tiếp cận secret không?**
+**Is a role without secret-reading rights guaranteed unable to access secrets?**
 
-Không. Cần xét khả năng sửa workload, dùng danh tính khác hoặc đổi chính sách để tạo đường truy cập gián tiếp.
+No. Evaluate capabilities to modify workloads, assume other identities, or alter policies to build indirect access paths.
 
-**Credential ngắn hạn có loại bỏ nhu cầu quản lý vòng đời role không?**
+**Do short-lived credentials eliminate role lifecycle management?**
 
-Không. Chủ thể có thể tiếp tục nhận credential mới hoặc tạo quyền tồn dư nếu cơ chế cấp và permission vẫn cho phép.
+No. Subjects can keep obtaining new credentials or create persistent access if issuance mechanisms and permissions still allow it.
 
-**Bỏ người dùng khỏi nhóm nguồn có làm mọi phiên tại cloud hết hiệu lực ngay không?**
+**Does removing a user from a source group immediately invalidate all cloud sessions?**
 
-Không thể mặc định. Phải kiểm tra mô hình liên kết, trạng thái gán quyền, token, phiên và độ trễ theo nền tảng.
+Do not assume so. Check federation models, assignment state, tokens, sessions, and platform-specific delays.
 
-**Audit cần giữ gì để quy trách nhiệm qua một danh tính trung gian?**
+**What must audits retain to attribute actions through an intermediate identity?**
 
-Cần định danh nguồn đã xác minh và chuỗi sự kiện liên kết yêu cầu, kích hoạt, nhận quyền cùng hành động tại tài nguyên, không chỉ tên phiên do người gọi tự đặt.
+Verified source identifiers and an event chain linking request, activation, access acquisition, and resource action—not just a caller-supplied session name.

@@ -1,80 +1,80 @@
-# Invalidate khi resource đổi: vô hiệu hóa cache quyết định phân quyền
+# Invalidate on Resource Change: Invalidating Authorization Decision Caches
 
-## 1. Vấn đề: quyền truy cập có thể đổi dù người dùng không đổi
+## 1. The problem: access permissions can change even when the user does not change
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyết định phân quyền được tạo từ **subject** (chủ thể), **action** (hành động), **resource** (tài nguyên) và **context** (ngữ cảnh). Quyền có thể dựa trên RBAC (vai trò), ABAC (thuộc tính), quyền của từng đối tượng và ranh giới tenant. Để giảm số lần gọi policy engine hoặc truy vấn dữ liệu, ứng dụng thường cache kết quả `ALLOW`/`DENY` hay metadata dùng để tính quyền.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, an authorization decision is produced from **subject**, **action**, **resource**, and **context**. Permissions may rely on RBAC (roles), ABAC (attributes), per-object permissions, and tenant boundaries. To reduce policy engine calls or data queries, applications often cache `ALLOW`/`DENY` results or metadata used to compute permissions.
 
-Nhưng **resource có thể thay đổi trong lúc cache còn sống**. Một tài liệu chuyển chủ sở hữu, chuyển tenant hợp lệ qua quy trình được kiểm soát, đổi trạng thái từ `DRAFT` sang `CONFIDENTIAL`, hoặc bị thu hồi danh sách chia sẻ. Nếu service tiếp tục lấy `ALLOW` cũ từ cache, nó có thể cho phép truy cập trái quyền. Vì vậy, **invalidation khi resource đổi** là yêu cầu an toàn của hệ thống phân quyền, không chỉ là tối ưu hiệu năng.
+However, **a resource can change while the cache is still alive**. A document changes ownership, moves tenants legitimately through a controlled workflow, changes status from `DRAFT` to `CONFIDENTIAL`, or has its share list revoked. If a service continues taking a stale `ALLOW` from cache, it can permit unauthorized access. Therefore, **invalidation when a resource changes** is a security requirement of an authorization system, not just a performance optimization.
 
-Ví dụ:
+Example:
 
-1. Lúc 09:00, `user-A` là chủ tài liệu `doc-42`, thuộc `tenant-T`; policy cho phép `document:read`. Service cache `ALLOW` trong 10 phút.
-2. Lúc 09:02, chủ tài liệu đổi thành `user-B`; theo policy hiện hành, `user-A` không còn quyền đọc.
-3. Lúc 09:03, `user-A` đọc lại tài liệu. Nếu dùng `ALLOW` từ 09:00 mà không kiểm tra phiên bản resource mới, server có thể tiết lộ dữ liệu.
+1. At 09:00, `user-A` owns document `doc-42`, belonging to `tenant-T`; policy allows `document:read`. The service caches `ALLOW` for 10 minutes.
+2. At 09:02, the document owner changes to `user-B`; under current policy, `user-A` no longer has read permission.
+3. At 09:03, `user-A` reads the document again. Using the `ALLOW` from 09:00 without checking the new resource version can leak data.
 
-**Yêu cầu đúng:** mọi quyết định dùng sau khi thay đổi có hiệu lực phải đánh giá trên trạng thái tài nguyên mới theo mức nhất quán mà hệ thống cam kết. Với hành động nhạy cảm như xuất dữ liệu, duyệt thanh toán hoặc chuyển tenant, cần ưu tiên bảo đảm thu hồi quyền trước khi phục vụ thao tác tiếp theo.
+**Proper requirement:** every decision used after a change takes effect must evaluate against the new resource state at the consistency level committed by the system. For sensitive actions such as exporting data, approving payments, or moving tenants, prioritize guaranteeing permission revocation before serving subsequent operations.
 
-## 2. Phân biệt những thứ đang được cache
+## 2. Distinguishing what is being cached
 
-Không phải cache nào cũng mang cùng mức rủi ro. Cần xác định dữ liệu nguồn và mọi yếu tố ảnh hưởng tới quyết định.
+Not every cache carries the same level of risk. Identify source data and all factors affecting the decision.
 
-| Loại cache | Ví dụ giá trị | Khi resource đổi cần làm gì? |
+| Cache type | Example value | What must happen when the resource changes? |
 |---|---|---|
-| **Authorization decision cache** | `(user-A, document:read, doc-42) -> ALLOW` | Không được sử dụng quyết định tính từ resource cũ. |
-| **Resource authorization metadata** | `owner_id`, `tenant_id`, `classification`, `status`, `acl_version` | Làm mới metadata hoặc dùng bản có phiên bản còn hợp lệ. |
-| **Effective permissions / ACL cache** | Danh sách user/group được đọc `doc-42` | Cập nhật khi chia sẻ hoặc kế thừa quyền thay đổi. |
-| **Resource response/data cache** | Nội dung tài liệu hoặc bản export | Xóa/cập nhật theo thay đổi dữ liệu **và** bảo đảm kiểm tra quyền trước khi trả. |
-| **Policy/role/subject cache** | Nhóm, vai trò, thuộc tính subject, phiên bản policy | Cần cơ chế làm mới riêng khi quyền, nhóm hoặc policy thay đổi. |
+| **Authorization decision cache** | `(user-A, document:read, doc-42) -> ALLOW` | Must not reuse decisions computed from the old resource state. |
+| **Resource authorization metadata** | `owner_id`, `tenant_id`, `classification`, `status`, `acl_version` | Refresh metadata or use a version that is still valid. |
+| **Effective permissions / ACL cache** | List of users/groups allowed to read `doc-42` | Update when sharing or permission inheritance changes. |
+| **Resource response/data cache** | Document content or export artifact | Delete/update upon data changes **and** ensure permission checks before returning. |
+| **Policy/role/subject cache** | Groups, roles, subject attributes, policy version | Needs its own refresh mechanism when permissions, groups, or policies change. |
 
-Cache **quyết định quyền** khác với cache **kết quả nghiệp vụ**. Xóa decision cache không xóa được dữ liệu nhạy cảm đã được cache ở CDN, gateway hoặc application. Ngược lại, xóa response cache cũng không sửa được `ALLOW` cũ trong policy cache. Phải quản lý từng lớp theo cùng một chuỗi thay đổi.
+Caching **permission decisions** differs from caching **business results**. Deleting a decision cache does not delete sensitive data already cached at a CDN, gateway, or application. Conversely, deleting a response cache does not fix an old `ALLOW` in a policy cache. Each layer must be managed along the same change chain.
 
-## 3. Những thay đổi nào làm một quyết định cũ mất hiệu lực?
+## 3. Which changes invalidate an old decision?
 
-Thay đổi resource có thể trực tiếp hoặc gián tiếp ảnh hưởng chính sách:
+Resource changes can directly or indirectly affect policies:
 
-| Thay đổi | Ví dụ | Hậu quả đối với cache phân quyền |
+| Change | Example | Consequence for authorization cache |
 |---|---|---|
-| **Chủ sở hữu** | `owner_id: A -> B` | Thu hồi `ALLOW` theo owner cũ, có thể cấp quyền mới cho B. |
-| **Tenant / tổ chức** | Di chuyển `doc-42` từ tenant T1 sang T2 | Vô hiệu hóa quyết định trong cả phạm vi cũ và mới; bắt buộc kiểm tra chống truy cập chéo tenant. |
-| **ACL / chia sẻ** | Bỏ `user-A` khỏi danh sách được xem | Mọi effective permission dựa trên ACL cũ phải được đánh giá lại. |
-| **Trạng thái nghiệp vụ** | `DRAFT -> APPROVED`, `PUBLIC -> PRIVATE` | Rule ABAC theo trạng thái có thể thay đổi `ALLOW` thành `DENY` hoặc ngược lại. |
-| **Phân loại nhạy cảm** | `INTERNAL -> RESTRICTED` | Làm mới quyết định theo mức phân loại và yêu cầu MFA/điều kiện bổ sung. |
-| **Quan hệ cha/con** | Chuyển document sang folder có ACL khác | Quyền kế thừa thay đổi; xử lý phạm vi con bị ảnh hưởng. |
-| **Xóa hoặc vô hiệu hóa** | Resource bị xóa/khóa | Không dùng bản ghi metadata, `ALLOW` hoặc response cache cũ để phục vụ đối tượng. |
-| **Thành viên / nhóm / policy thay đổi** | User rời nhóm, role bị thu hồi, policy version mới | Dù resource không đổi, cache quyết định vẫn có thể sai; cần invalidation theo *subject* hoặc *policy* tương ứng. |
+| **Owner** | `owner_id: A -> B` | Revoke `ALLOW` based on old owner, potentially grant new permission to B. |
+| **Tenant / organization** | Move `doc-42` from tenant T1 to T2 | Invalidate decisions in both old and new scopes; enforce cross-tenant checks. |
+| **ACL / sharing** | Remove `user-A` from viewer list | All effective permissions based on old ACL must be re-evaluated. |
+| **Business status** | `DRAFT -> APPROVED`, `PUBLIC -> PRIVATE` | Status-based ABAC rules may flip `ALLOW` to `DENY` or vice versa. |
+| **Sensitivity classification** | `INTERNAL -> RESTRICTED` | Refresh decisions according to classification level and MFA/additional requirements. |
+| **Parent/child relationship** | Move document to a folder with a different ACL | Inherited permissions change; handle affected descendant scopes. |
+| **Deletion or deactivation** | Resource deleted/locked | Never serve old metadata records, `ALLOW`, or response caches for the object. |
+| **Membership / group / policy change** | User leaves group, role revoked, new policy version | Even if the resource didn't change, decision cache can be wrong; invalidate by *subject* or *policy* accordingly. |
 
-Điểm cuối là giới hạn của chỉ số `resource_version`: việc resource không đổi **không bảo đảm** quyết định quyền còn hợp lệ. Cache key hoặc quy trình xác nhận phiên bản phải bao quát **mọi dependency** của policy: subject, role/group membership, resource, tenant, policy và thuộc tính ngữ cảnh có thể thay đổi.
+The last point highlights the limit of `resource_version` alone: an unchanged resource **does not guarantee** an authorization decision remains valid. Cache keys or version validation flows must cover **every policy dependency**: subject, role/group membership, resource, tenant, policy, and mutable context attributes.
 
-## 4. Nguyên tắc thiết kế cache key và phiên bản
+## 4. Cache key and versioning design principles
 
-Một cache key nguy hiểm là:
+A dangerous cache key is:
 
 ```text
 authz:document:read:doc-42
 ```
 
-Key đó bỏ qua subject và tenant. User B có thể dùng lại kết quả cho user A. Key khác `authz:user-A:doc-42` vẫn thiếu action, phiên bản tài nguyên và các biến tác động tới policy.
+That key omits subject and tenant. User B could reuse user A's result. Another key `authz:user-A:doc-42` still omits action, resource version, and policy-affecting variables.
 
-Một mô hình đầy đủ hơn:
+A more complete model:
 
 ```text
 authz:{schemaVersion}:{policyVersion}:{tenantId}:{subjectId}:{subjectEntitlementVersion}:{action}:{resourceType}:{resourceId}:{resourceAuthzVersion}:{contextFingerprint}
 ```
 
-Trong đó:
+Where:
 
-- `resourceAuthzVersion` tăng khi **bất kỳ thuộc tính tài nguyên có ảnh hưởng tới quyền** thay đổi, như owner, tenant, ACL, classification, trạng thái, quan hệ kế thừa.
-- `subjectEntitlementVersion` tăng khi vai trò, group membership hoặc quyền riêng của subject thay đổi. Nếu policy còn phụ thuộc quyền tenant, cần tính thêm phiên bản tương ứng.
-- `policyVersion` đại diện phiên bản quy tắc đang áp dụng, tránh dùng lại quyết định của policy cũ.
-- `contextFingerprint` chỉ có ý nghĩa nếu được xây dựng có quy tắc từ **những thuộc tính ngữ cảnh liên quan**; ví dụ trạng thái MFA có thể thay đổi giữa các request. Context biến động quá nhanh thì nên bỏ cache hoặc cache thời gian rất ngắn.
+- `resourceAuthzVersion` increments when **any permission-affecting resource attribute** changes, such as owner, tenant, ACL, classification, status, or inheritance relationship.
+- `subjectEntitlementVersion` increments when the subject's roles, group memberships, or direct permissions change. If policy also depends on tenant permissions, include the corresponding version.
+- `policyVersion` represents the active rule version, preventing reuse of decisions from old policies.
+- `contextFingerprint` is meaningful only if systematically built from **relevant context attributes**; e.g., MFA status may change between requests. Context that changes too rapidly should skip caching or use very short caching.
 
-**Điều kiện bắt buộc:** phiên bản được đưa vào key phải đến từ nguồn **đủ mới và đáng tin cậy**. Nếu `resourceAuthzVersion` cũng được đọc từ một metadata cache stale, việc thêm nó vào key không sửa được lỗi. Khi không thể chứng minh phiên bản đủ mới, cần kiểm tra nguồn authoritative hoặc tránh tái sử dụng quyết định `ALLOW`.
+**Mandatory condition:** versions placed in the key must come from a source that is **sufficiently fresh and trustworthy**. If `resourceAuthzVersion` is itself read from a stale metadata cache, putting it in the key fails to fix the bug. When version freshness cannot be proven, check the authoritative source or avoid reusing `ALLOW` decisions.
 
-Với thiết kế **versioned key**, quyết định của phiên bản cũ không còn được truy cập sau khi version mới đã được xác nhận. Entry cũ sẽ hết hạn bằng TTL hoặc được dọn dẹp bất đồng bộ. Cơ chế này giảm nhu cầu xóa theo prefix trên Redis, vốn có thể đắt và dễ bỏ sót key.
+With a **versioned key** design, old-version decisions are no longer accessed once the new version is confirmed. Old entries expire via TTL or are cleaned up asynchronously. This reduces the need for prefix-based deletions in Redis, which can be expensive and prone to missing keys.
 
-## 5. Luồng vô hiệu hóa dựa trên phiên bản và sự kiện
+## 5. Version- and event-driven invalidation flow
 
-Một chiến lược thực tế là kết hợp **versioning**, **domain event** và **transactional outbox**. Writer cập nhật resource và tăng `authz_version` trong cùng transaction cơ sở dữ liệu; ghi outbox event trong transaction đó; worker sau commit gửi event để các cache node chủ động loại bỏ entry liên quan.
+A practical strategy combines **versioning**, **domain events**, and a **transactional outbox**. The writer updates the resource and increments `authz_version` in the same database transaction; writes an outbox event in that transaction; a post-commit worker publishes the event so cache nodes proactively evict related entries.
 
 ```mermaid
 sequenceDiagram
@@ -84,18 +84,18 @@ sequenceDiagram
   participant C as Cache subscribers
   participant R as Authorization PEP
 
-  W->>DB: BEGIN; sửa owner / ACL / trạng thái
-  W->>DB: Tăng authz_version + ghi outbox event
-  DB-->>W: COMMIT thành công
-  P->>DB: Đọc outbox chưa phát
+  W->>DB: BEGIN; update owner / ACL / status
+  W->>DB: Increment authz_version + write outbox event
+  DB-->>W: COMMIT succeeds
+  P->>DB: Read unpublished outbox
   P->>C: ResourceAuthorizationChanged(id, version)
-  C->>C: Loại bỏ entry cũ / cập nhật version marker
-  R->>DB: Lấy authorization snapshot hiện hành
-  DB-->>R: version mới + attributes
-  R->>R: Dùng key theo version mới hoặc đánh giá lại
+  C->>C: Evict old entries / update version marker
+  R->>DB: Fetch current authorization snapshot
+  DB-->>R: new version + attributes
+  R->>R: Use key with new version or re-evaluate
 ```
 
-Event có thể như sau:
+The event might look like:
 
 ```json
 {
@@ -112,21 +112,21 @@ Event có thể như sau:
 }
 ```
 
-Event dùng để **kích hoạt làm mới hoặc tăng tốc invalidation**, không nhất thiết là nguồn chân lý cuối cùng. Đặc biệt, một queue bất đồng bộ có thể chậm hoặc gửi lặp: nếu mô hình yêu cầu thu hồi ngay sau commit, phải có thêm bước kiểm tra phiên bản ở đường đọc hoặc cơ chế đồng bộ có đảm bảo. Nếu người dùng được phép đổi tenant cho resource, event cần phạm vi cũ và mới theo thiết kế riêng, tránh để cache của tenant cũ tồn tại và bị dùng lại.
+Events serve to **trigger refreshes or accelerate invalidation**, not necessarily as the final source of truth. In particular, an asynchronous queue can lag or deliver duplicates: if the model requires revocation immediately after commit, an added read-path version check or guaranteed synchronous mechanism is needed. If users are permitted to move resources across tenants, the event needs both old and new scopes per a dedicated design, avoiding leaving the old tenant's cache alive and reusable.
 
-### Mốc nhất quán phải được định nghĩa rõ
+### Consistency boundaries must be explicitly defined
 
-**Eventual consistency:** chấp nhận khoảng thời gian ngắn mà các cache node chưa nhận event. Đây có thể là thỏa hiệp hiệu năng với dữ liệu ít nhạy cảm, nhưng phải ghi rõ độ trễ thu hồi quyền tối đa được chấp nhận và đo lường nó. Một TTL 5 phút **không đáp ứng** yêu cầu thu hồi gần như tức thì.
+**Eventual consistency:** accepts a short window where cache nodes have not yet received the event. This can be a performance trade-off for low-sensitivity data, provided the maximum acceptable revocation lag is documented and measured. A 5-minute TTL **does not meet** near-immediate revocation requirements.
 
-**Kiểm tra phiên bản tại đường đọc:** đọc snapshot/epoch từ nguồn authoritative trước khi dùng cached decision. Khi đọc thấy version mới, key cũ lập tức không còn phù hợp. Cách này đảm bảo cập nhật được nhìn thấy theo tính nhất quán của nguồn đọc, với chi phí thêm truy vấn hoặc tra cứu nhất quán.
+**Read-path version check:** reads snapshot/epoch from an authoritative source before using a cached decision. Upon seeing the new version, old keys immediately stop matching. This ensures updates are visible according to the read source's consistency, at the cost of an extra query or consistent lookup.
 
-**Cơ chế chặn/phiên bản đồng bộ:** đối với thao tác cực kỳ nhạy cảm, đồng bộ điểm xác thực phiên bản hoặc truy vấn chính sách trong cùng transaction/thời điểm sử dụng. Nếu không thể đáp ứng yêu cầu consistency, bỏ cache cho thao tác đó.
+**Synchronous blocking/versioning mechanism:** for ultra-sensitive operations, synchronize version validation or query policies within the same transaction/instant of use. If consistency requirements cannot be met, skip caching for that operation.
 
-`TTL` vẫn hữu ích để giới hạn tồn đọng và làm lớp bảo vệ bổ sung; **TTL đơn độc không phải cơ chế invalidation có bảo đảm**.
+`TTL` remains useful to bound lingering entries and act as a safety net; **TTL alone is not a guaranteed invalidation mechanism**.
 
-## 6. Ví dụ triển khai kiểm tra version tại server
+## 6. Server-side version check implementation example
 
-Giả sử chính sách ví dụ: chủ tài liệu được đọc nếu tài liệu thuộc tenant hiện hành và có trạng thái `ACTIVE`. Ví dụ cố ý giới hạn ở quyền chủ sở hữu để minh họa phụ thuộc tài nguyên; nếu chính sách thực tế có vai trò `admin`, nhóm, MFA hoặc quyền chia sẻ, chúng cũng phải đi vào đánh giá và phiên bản tương ứng.
+Assume an example policy: a document owner can read if the document belongs to the current tenant and has status `ACTIVE`. The example intentionally narrows to ownership to illustrate resource dependencies; if real policies include `admin` roles, groups, MFA, or sharing permissions, those must also enter evaluation and corresponding versions.
 
 ```ts
 type ResourceSnapshot = {
@@ -138,8 +138,8 @@ type ResourceSnapshot = {
 };
 
 type RequestPrincipal = {
-  userId: string;        // server đã xác thực
-  activeTenantId: string; // server đã kiểm tra tenant
+  userId: string;        // server-authenticated
+  activeTenantId: string; // server-verified tenant
 };
 
 type Decision = "ALLOW" | "DENY";
@@ -148,8 +148,8 @@ async function readDocument(
   principal: RequestPrincipal,
   documentId: string
 ) {
-  // Đọc snapshot hiện hành từ nguồn có mức nhất quán đáp ứng yêu cầu.
-  // Tuyệt đối không tin ownerId / tenantId client gửi.
+  // Read current snapshot from a source meeting required consistency.
+  // Never trust client-sent ownerId / tenantId.
   const resource: ResourceSnapshot | null =
     await resourceRepository.readAuthorizationSnapshot(documentId);
 
@@ -177,8 +177,8 @@ async function readDocument(
 
   if (decision !== "ALLOW") throw new ForbiddenError();
 
-  // Bắt buộc bảo vệ lúc sử dụng dữ liệu: owner/tenant/status/version
-  // có thể đã đổi sau khi đọc snapshot (TOCTOU).
+  // Mandatory protection at data-use time: owner/tenant/status/version
+  // may have changed after reading the snapshot (TOCTOU).
   const document = await documentRepository.readWithPredicates({
     id: documentId,
     tenantId: principal.activeTenantId,
@@ -192,7 +192,7 @@ async function readDocument(
 }
 ```
 
-Lớp `readWithPredicates` có thể triển khai bằng truy vấn giới hạn đồng thời những điều kiện kiểm soát quyền:
+The `readWithPredicates` layer can be implemented using a query constraining all authorization conditions simultaneously:
 
 ```sql
 SELECT id, title, body
@@ -204,13 +204,13 @@ WHERE id = :document_id
   AND authz_version = :checked_authz_version;
 ```
 
-Đây là ví dụ về **tầng enforcement thứ hai**: nếu chủ sở hữu đổi từ A sang B sau lúc cache trả `ALLOW` nhưng trước truy vấn, câu SQL không trả dữ liệu cho A. Nếu chính sách có nhiều nhánh quyền, predicate hoặc cơ chế giao dịch cần phản ánh **đầy đủ các nhánh thực sự được cấp**. Không được đơn giản thay toàn bộ policy phức tạp bằng một điều kiện owner thiếu chính xác.
+This illustrates a **second enforcement layer**: if ownership changed from A to B after cache returned `ALLOW` but before the query, the SQL returns no rows for A. If the policy has multiple permission branches, predicates or transactions must reflect **all actually granted branches**. Never simplify a complex policy into an inaccurate owner-only condition.
 
-Trong ví dụ, mỗi request vẫn đọc snapshot, vì mục tiêu là bảo đảm không dùng metadata stale. Với hệ thống có nhu cầu throughput lớn, có thể dùng một authorization epoch store có consistency mạnh, nhưng phải đánh giá kỹ thời điểm cập nhật, cache partition, replica lag và trường hợp store không sẵn sàng. Tốc độ nhanh hơn chỉ có ý nghĩa nếu giữ được cam kết thu hồi quyền.
+In the example, each request still reads a snapshot because the goal is guaranteeing no stale metadata is used. For high-throughput systems, a strongly consistent authorization epoch store can be used, provided update timing, cache partitions, replica lag, and store unavailability are carefully evaluated. Faster speed only matters if revocation guarantees hold.
 
-### Ví dụ thao tác cập nhật resource
+### Resource update operation example
 
-Khi đổi chủ tài liệu, cập nhật metadata và tăng phiên bản **trong cùng transaction**, đồng thời ghi outbox để các instance biết có thay đổi:
+When changing a document owner, update metadata and increment the version **in the same transaction**, while writing an outbox record so instances learn of the change:
 
 ```sql
 BEGIN;
@@ -221,88 +221,88 @@ SET owner_id = :new_owner_id,
 WHERE id = :document_id
   AND tenant_id = :tenant_id;
 
--- Ứng dụng phải kiểm tra đúng số hàng được cập nhật và lấy authz_version mới.
+-- Application must verify exact updated row count and obtain the new authz_version.
 INSERT INTO outbox_events(event_id, event_type, aggregate_id, payload)
 VALUES (:event_id, 'ResourceAuthorizationChanged', :document_id, :event_json);
 
 COMMIT;
 ```
 
-`event_json` phải chứa phiên bản được lấy từ transaction cập nhật; producer không được tự đoán. Đoạn SQL minh họa luồng ghi, chưa bao gồm logic kiểm tra quyền **đối với chính thao tác đổi chủ**. Mọi thay đổi owner/ACL/tenant phải được cho phép trước khi cập nhật và lưu audit theo yêu cầu. Trường hợp update thất bại hoặc rollback không được phát event mô tả một thay đổi chưa xảy ra.
+`event_json` must contain the version retrieved from the update transaction; the producer must not guess it. The SQL illustrates the write flow and does not yet include permission check logic **for the ownership-change operation itself**. Every owner/ACL/tenant change must be authorized before updating and audited as required. If an update fails or rolls back, an event describing an unoccurred change must never be published.
 
-## 7. Cạnh tranh, sự kiện trễ và hệ thống nhiều instance
+## 7. Concurrency, delayed events, and multi-instance systems
 
-Trong production, invalidation thường không diễn ra đúng một lần và đúng thứ tự. Cần chủ động xử lý các tình huống sau.
+In production, invalidation often does not happen exactly once and in order. Proactively handle the following scenarios.
 
-### 7.1. Sự kiện đến sai thứ tự
+### 7.1. Out-of-order events
 
-Resource tăng version từ `7 -> 8 -> 9`, nhưng consumer có thể nhận event version `9` trước event `8`. Nếu consumer lưu `currentVersion = event.version` mà không kiểm tra, event `8` đến sau sẽ **hạ phiên bản** và có thể làm sống lại cache cũ. Hãy dùng cập nhật đơn điệu `max(storedVersion, event.version)` với thao tác atomic/compare-and-set, và giữ tính chính xác khi xử lý event lặp. Bản ghi bị xóa cần trạng thái/tombstone hoặc version cao hơn để tránh hồi sinh dữ liệu đã xóa.
+A resource increments version `7 -> 8 -> 9`, yet a consumer may receive event version `9` before version `8`. If the consumer blindly stores `currentVersion = event.version`, the later-arriving event `8` will **downgrade the version** and may resurrect old caches. Use monotonic updates `max(storedVersion, event.version)` via atomic/compare-and-set operations, and remain accurate on duplicate events. Deleted records need a status/tombstone or higher version to avoid resurrecting deleted data.
 
-### 7.2. Cache nhiều cấp và nhiều vùng
+### 7.2. Multi-level and multi-region caches
 
-Một hệ thống có thể có local in-memory cache trong mỗi pod, Redis cache chung, cache của policy engine và cache response ở gateway/CDN. Xóa Redis **không tự động xóa** local cache. Cần bản đồ rõ ràng các lớp cache chứa dữ liệu/phán quyết liên quan, cơ chế phát tín hiệu cập nhật tới từng lớp và fallback khi một node mất kết nối.
+A system may have local in-memory caches per pod, shared Redis caches, policy engine caches, and gateway/CDN response caches. Clearing Redis **does not automatically clear** local caches. Maintain a clear map of cache layers holding relevant data/decisions, update signaling mechanisms to each layer, and fallbacks when a node loses connectivity.
 
-### 7.3. Khoảng trống giữa commit và sự kiện
+### 7.3. Gap between commit and event
 
-Transactional outbox giúp tránh mất event do app crash giữa commit và publish, nhưng publisher/consumer vẫn có độ trễ. Nếu quyết định cũ chỉ bị xóa khi consumer nhận event, trong khoảng trễ một `ALLOW` stale có thể lọt qua. Hệ thống nhạy cảm phải dùng **nguồn version authoritative trên đường đọc**, điều kiện tại truy vấn dữ liệu hoặc cơ chế đồng bộ có mức consistency tương ứng.
+A transactional outbox prevents losing events if the app crashes between commit and publish, yet publisher/consumer latency still exists. If old decisions are only deleted when consumers receive events, a stale `ALLOW` can slip through during that lag. Sensitive systems must use an **authoritative version source on the read path**, predicates on data queries, or synchronous mechanisms with matching consistency.
 
-### 7.4. Cache stampede và lỗi phụ thuộc
+### 7.4. Cache stampede and dependency failures
 
-Sau invalidation, nhiều request cùng đánh giá lại policy dễ gây quá tải. Có thể dùng single-flight, request coalescing, TTL ngẫu nhiên hợp lý và giới hạn tải; nhưng không được phục hồi `ALLOW` stale để vượt qua sự cố policy engine. Với yêu cầu bảo mật, lỗi truy xuất snapshot/version cần **fail closed** hoặc chuyển sang con đường kiểm tra không cache mà vẫn đáng tin cậy. Cần tách mã lỗi hệ thống khỏi `DENY` thật để theo dõi.
+After invalidation, many requests re-evaluating policies simultaneously can cause overload. Single-flight, request coalescing, reasonable randomized TTLs, and load shedding can be used; however, never serve stale `ALLOW` to ride out a policy engine outage. For security requirements, snapshot/version retrieval failures need to **fail closed** or fall back to a reliable uncached check path. Separate system error codes from genuine `DENY` for observability.
 
-### 7.5. ABA và cập nhật đè
+### 7.5. ABA and overwriting updates
 
-Owner có thể đổi `A -> B -> A`. Nếu key chỉ chứa giá trị `owner_id=A`, entry cũ trông vẫn hợp lệ dù resource đã trải qua hai lần cập nhật, trong khi ACL/trạng thái khác có thể thay đổi. **Version tăng đơn điệu** giúp phân biệt lịch sử thay đổi. Khi nhiều writer đồng thời, nên dùng optimistic locking hoặc transaction với điều kiện phiên bản để tránh mất cập nhật.
+Ownership can change `A -> B -> A`. If a key only holds the value `owner_id=A`, the old entry still looks valid even though the resource underwent two updates and other ACLs/statuses may have changed. **Monotonically increasing versions** distinguish change history. With concurrent writers, use optimistic locking or version-conditioned transactions to avoid lost updates.
 
-## 8. Phạm vi invalidation: key đơn, tập con và cây kế thừa
+## 8. Invalidation scope: single key, subsets, and inheritance trees
 
-Tài liệu có thể kế thừa quyền từ folder, project hoặc organization. Khi ACL của folder thay đổi, các tài liệu con cũng bị ảnh hưởng ngay cả khi bản thân `document.authz_version` chưa đổi. Có vài hướng tiếp cận:
+Documents can inherit permissions from folders, projects, or organizations. When a folder's ACL changes, child documents are affected even if `document.authz_version` itself did not change. Several approaches exist:
 
-1. **Dependency version:** cache key gồm `folder_acl_version`, `project_policy_version` hoặc `tenant_membership_version` từ nguồn đáng tin cậy. Khi ancestor đổi, mọi key phụ thuộc version cũ không còn được tra cứu.
-2. **Version cho tập con:** tăng phiên bản hiệu lực của descendants bị ảnh hưởng, theo transaction/queue đủ bền vững và có cơ chế chặn cửa sổ stale.
-3. **Invalidation theo dependency index:** lưu ánh xạ `folder -> dependent cache keys`, phát sự kiện xóa. Cần xử lý thất bại một phần, số lượng key lớn và khoảng thời gian truyền sự kiện.
-4. **Không cache ở nhánh rủi ro cao:** chính sách dựa trên nhiều quan hệ động hoặc mức thu hồi gần tức thì có thể không phù hợp với decision cache.
+1. **Dependency versions:** cache keys include `folder_acl_version`, `project_policy_version`, or `tenant_membership_version` from a trusted source. When an ancestor changes, any key depending on old versions is no longer looked up.
+2. **Subset versioning:** increment effective versions of affected descendants via durable transactions/queues, with mechanisms blocking stale windows.
+3. **Dependency-index invalidation:** store mappings `folder -> dependent cache keys` and emit delete events. Must handle partial failures, large key counts, and event propagation windows.
+4. **Do not cache high-risk branches:** policies relying on many dynamic relationships or near-immediate revocation may be unsuitable for decision caching.
 
-Tránh dùng `KEYS authz:*` để quét và xóa toàn bộ Redis trên đường request. Nó có thể tốn tài nguyên, vô tình ảnh hưởng tenant khác và vẫn không bao trùm cache in-memory. Namespace, versioning và cơ chế theo dõi dependency rõ ràng giúp giới hạn phạm vi.
+Avoid using `KEYS authz:*` to scan and delete across Redis on the request path. It is resource-intensive, risks impacting other tenants, and still misses in-memory caches. Namespaces, versioning, and explicit dependency tracking help bound scope.
 
-## 9. Audit và quan sát hiệu quả invalidation
+## 9. Auditing and observing invalidation effectiveness
 
-Khi resource đổi, nên ghi một **audit event thay đổi quyền** chứa actor, hành động, resource, phiên bản trước/sau, tenant/phạm vi liên quan, lý do thay đổi và correlation ID; hạn chế dữ liệu nhạy cảm. Event audit phục vụ điều tra, còn outbox event phục vụ đồng bộ cache; hai loại có thể dùng chung metadata nhưng mục đích và thời hạn lưu khác nhau.
+When a resource changes, record a **permission change audit event** containing actor, action, resource, before/after versions, relevant tenant/scope, change reason, and correlation ID; minimize sensitive data. Audit events serve investigation, while outbox events serve cache synchronization; the two may share metadata but have different purposes and retention periods.
 
-Các chỉ số đáng theo dõi:
+Metrics worth tracking:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `authz_cache_hit_ratio` | Cache có giúp giảm tải không; chia theo action/policy nếu cần. |
-| `authz_invalidation_lag_ms` | Độ trễ từ commit tới khi consumer áp dụng invalidation. |
-| `authz_stale_decision_detected` | Số lần kiểm tra phiên bản/predicate phát hiện quyết định cũ. |
-| `outbox_backlog`, `consumer_error_count` | Có sự kiện chưa đến tất cả cache node hay không. |
-| `authz_policy_evaluation_error` | Tần suất lỗi engine/metadata source sau cache miss. |
-| `authz_denied_after_change` | Tần suất từ chối sau khi owner/ACL/tenant đổi; dùng để điều tra bất thường. |
+| `authz_cache_hit_ratio` | Whether caching reduces load; break down by action/policy if needed. |
+| `authz_invalidation_lag_ms` | Latency from commit to consumer applying invalidation. |
+| `authz_stale_decision_detected` | Number of times version/predicate checks caught stale decisions. |
+| `outbox_backlog`, `consumer_error_count` | Whether events have failed to reach all cache nodes. |
+| `authz_policy_evaluation_error` | Rate of engine/metadata source errors after cache miss. |
+| `authz_denied_after_change` | Denial rate after owner/ACL/tenant changes; used to investigate anomalies. |
 
-Ví dụ phát hiện truy cập sau đổi chủ: tìm `ResourceAuthorizationChanged(doc-42, version=8)`, xác định thời điểm commit, rồi tìm mọi authorization decision/request đọc `doc-42` sau mốc này. Nếu thấy quyết định `ALLOW` dựa trên version `7` được thực thi sau thời điểm thay đổi có hiệu lực, đó là dấu hiệu **stale authorization** cần điều tra; đối chiếu thêm log đọc dữ liệu để xác định có rò rỉ thực tế hay không.
+Example of detecting access after ownership change: find `ResourceAuthorizationChanged(doc-42, version=8)`, determine commit timestamp, then find all authorization decisions/requests reading `doc-42` after that mark. Seeing an `ALLOW` decision based on version `7` executed after the change took effect indicates **stale authorization** requiring investigation; cross-check data read logs to determine whether an actual leak occurred.
 
-## 10. Kiểm thử các trường hợp thay đổi resource
+## 10. Testing resource-change cases
 
-Hãy kiểm tra đồng thời **decision**, **HTTP response**, **kết quả truy xuất dữ liệu** và **event invalidation**. Test chỉ nhìn cache miss/hit chưa đủ chứng minh phân quyền an toàn.
+Test **decision**, **HTTP response**, **data retrieval result**, and **invalidation event** together. Testing only cache miss/hit is insufficient to prove secure authorization.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| `ALLOW` được cache, owner đổi A sang B | A bị chặn sau khi thay đổi có hiệu lực theo cam kết consistency; B được đánh giá quyền mới. |
-| ACL thu hồi user hoặc group | Quyền cũ không được tái sử dụng; descendant phụ thuộc ACL cũng thay đổi. |
-| Resource chuyển tenant T1 sang T2 | T1 không còn truy cập; T2 chỉ được truy cập theo policy mới; không có cache leakage xuyên tenant. |
-| Trạng thái chuyển `ACTIVE -> SUSPENDED` | Quyết định theo trạng thái cũ bị loại bỏ; repository không trả dữ liệu khi trạng thái mới không hợp lệ. |
-| Resource bị xóa trong khi cache có `ALLOW` | Kết quả là không tìm thấy/không được phép; không trả response cache cũ. |
-| Policy hoặc subject role đổi, resource không đổi | Cache vẫn được làm mới theo policy/entitlement version hoặc không cache. |
-| Event đến theo thứ tự version 9 rồi 8 | Consumer không hạ `currentVersion` về 8. |
-| Publisher bị chậm, một pod bỏ lỡ event | Thiết kế bảo mật vẫn giữ cam kết thu hồi; có backlog/cảnh báo và cơ chế bắt kịp. |
-| Cache mất kết nối hoặc policy engine lỗi | Không dùng `ALLOW` cũ trái chính sách; xử lý fail closed hoặc đường không cache an toàn. |
-| Hai request đồng thời: một đổi owner, một đọc | Không có đọc dữ liệu dựa trên quyền đã thu hồi sau mốc nhất quán cam kết; kiểm thử TOCTOU. |
-| Resource đổi A -> B -> A | Key theo version không vô tình dùng lại snapshot đầu tiên. |
+| `ALLOW` cached, owner changes A to B | A is blocked once change takes effect per consistency SLA; B receives fresh evaluation. |
+| ACL revokes user or group | Old permissions are not reused; ACL-dependent descendants also change. |
+| Resource moves tenant T1 to T2 | T1 loses access; T2 accesses only per new policy; no cross-tenant cache leakage. |
+| Status changes `ACTIVE -> SUSPENDED` | Decision based on old status is discarded; repository returns no data under invalid new status. |
+| Resource deleted while cache holds `ALLOW` | Result is not found/forbidden; stale cached response is not returned. |
+| Policy or subject role changes, resource unchanged | Cache refreshes via policy/entitlement version or is bypassed. |
+| Events arrive out of order: version 9 then 8 | Consumer does not downgrade `currentVersion` to 8. |
+| Publisher lags, one pod misses event | Security design preserves revocation guarantee; backlog/alert and catch-up exist. |
+| Cache disconnects or policy engine fails | Does not use old `ALLOW` against policy; fails closed or takes safe uncached path. |
+| Two concurrent requests: one changes owner, one reads | No data read under revoked permission after committed consistency point; test TOCTOU. |
+| Resource changes A -> B -> A | Versioned key does not accidentally reuse the first snapshot. |
 
-### Bài thực hành: tìm lỗi trong cache key
+### Practice exercise: find flaws in a cache key
 
-Một service dùng:
+A service uses:
 
 ```ts
 const key = `canRead:${userId}:${documentId}`;
@@ -310,19 +310,19 @@ const cached = await cache.get(key);
 if (cached === true) return repository.getDocument(documentId);
 ```
 
-Trong một đợt kiểm thử, quyền xem bị thu hồi khi tài liệu đổi `owner_id`, nhưng user cũ vẫn lấy được nội dung trong 5 phút.
+During testing, read access was revoked when the document's `owner_id` changed, yet the old user could still fetch content for 5 minutes.
 
-**Hãy chỉ ra ít nhất bốn vấn đề** và cách sửa.
+**Identify at least four issues** and how to fix them.
 
-**Gợi ý đáp án:** key thiếu tenant, action, resource authorization version và policy/entitlement version (khi policy phụ thuộc chúng); decision dùng lại mà không kiểm tra metadata mới; `repository.getDocument` không enforce tenant/owner; chỉ trông chờ TTL nên tồn tại cửa sổ `ALLOW` stale. Hãy tăng `authz_version` trong cùng transaction khi đổi owner/ACL/trạng thái, phát outbox event, kiểm tra phiên bản đáng tin cậy trước khi lấy cached decision, dùng query có predicate bảo vệ lúc đọc, và theo dõi độ trễ invalidation. Nếu không có cơ chế xác nhận đủ mới thì không cache `ALLOW` cho luồng nhạy cảm.
+**Suggested answer:** the key lacks tenant, action, resource authorization version, and policy/entitlement versions (if policy depends on them); the decision is reused without checking fresh metadata; `repository.getDocument` does not enforce tenant/owner; relying purely on TTL leaves a stale `ALLOW` window. Increment `authz_version` in the same transaction when changing owner/ACL/status, emit outbox events, verify trusted versions before reading cached decisions, use predicate-protected queries at read time, and monitor invalidation lag. If sufficient freshness cannot be verified, do not cache `ALLOW` for sensitive flows.
 
-## 11. Checklist triển khai
+## 11. Implementation checklist
 
-1. **Liệt kê dependency:** mọi trường resource, subject, tenant, role, ACL, policy và context mà một quyết định phân quyền phụ thuộc.
-2. **Phiên bản hóa:** tăng resource authorization version khi thuộc tính ảnh hưởng quyền đổi; đưa các phiên bản phụ thuộc vào cache key và đọc chúng từ nguồn phù hợp.
-3. **Đồng bộ sự kiện:** cập nhật dữ liệu và outbox trong transaction; xử lý retry, event trễ, trùng và sai thứ tự.
-4. **Cam kết consistency:** xác định thời điểm quyền bị thu hồi có hiệu lực; nếu cần tức thì, xác thực version hoặc enforcement tại nơi truy xuất dữ liệu.
-5. **Bảo vệ nhiều lớp:** invalidation phủ hết decision cache, metadata/ACL cache và cache nội dung; luôn kiểm tra quyền trên server và trong truy vấn nhạy cảm.
-6. **Thử nghiệm và giám sát:** kiểm thử chuyển owner, ACL, tenant, status, delete, role/policy update và race; theo dõi lag, stale decision, cache error và audit event.
+1. **List dependencies:** every resource, subject, tenant, role, ACL, policy, and context field an authorization decision depends on.
+2. **Versionize:** increment resource authorization version when permission-affecting attributes change; include dependent versions in cache keys and read them from appropriate sources.
+3. **Synchronize events:** update data and outbox in a transaction; handle retries, delayed, duplicate, and out-of-order events.
+4. **Consistency commitments:** define when revoked permissions take effect; if immediate, validate versions or enforce at the data access point.
+5. **Defense in depth:** invalidation covers decision caches, metadata/ACL caches, and content caches; always enforce permissions on the server and in sensitive queries.
+6. **Test and monitor:** test owner transfer, ACL, tenant, status, deletion, role/policy updates, and races; monitor lag, stale decisions, cache errors, and audit events.
 
-**Invalidate khi resource đổi** là điều kiện để tăng tốc kiểm tra quyền mà vẫn giữ ranh giới bảo mật. Quyết định `ALLOW` chỉ có thể được tái sử dụng khi toàn bộ dữ liệu và phiên bản làm căn cứ cho nó vẫn hợp lệ; khi không chứng minh được điều đó, server phải đánh giá lại hoặc từ chối thao tác thay vì dựa vào cache cũ.
+**Invalidate on resource change** is essential to speed up permission checks while preserving security boundaries. An `ALLOW` decision may only be reused when all underlying data and versions remain valid; when that cannot be proven, the server must re-evaluate or deny the operation rather than relying on stale cache.

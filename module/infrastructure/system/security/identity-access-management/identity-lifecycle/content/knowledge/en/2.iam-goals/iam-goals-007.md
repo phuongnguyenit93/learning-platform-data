@@ -1,196 +1,196 @@
-# Accountability trong IAM: truy vết hành động và xác định trách nhiệm trong suốt vòng đời danh tính
+# Accountability in IAM: Tracing Actions and Establishing Responsibility Across the Identity Lifecycle
 
-**Accountability** trong quản lý định danh và truy cập (**Identity and Access Management – IAM**) là khả năng **xác định ai hoặc hệ thống nào chịu trách nhiệm cho việc cấp, sử dụng, thay đổi và thu hồi quyền**, đồng thời cung cấp bằng chứng đáng tin để kiểm tra, giải thích và xử lý các quyết định đó. Không đủ để biết một thao tác “đã xảy ra”; tổ chức còn cần biết **chủ thể nào, nhân danh ai, với quyền gì, trên tài nguyên nào, do ai phê duyệt, vào lúc nào và kết quả ra sao**.
+**Accountability** in Identity and Access Management (**IAM**) is the ability to **determine which person or system is responsible for granting, using, modifying, and revoking access**, while providing trustworthy evidence to verify, explain, and act on those decisions. Knowing merely that an action "happened" is insufficient; the organization must know **which subject, on whose behalf, using which permission, on which resource, approved by whom, when, and with what outcome**.
 
-Trong quản lý vòng đời danh tính (**Identity Lifecycle**) theo mô hình **Joiner–Mover–Leaver (JML)**, accountability xuyên suốt từ việc xác minh một người khi gia nhập, cấp tài khoản và quyền qua IdP/SCIM, xác thực SSO, thay đổi vai trò theo RBAC/ABAC, tới thu hồi quyền khi nghỉ việc. Đặc biệt, nó giúp phát hiện và giải thích **quyền truy cập tồn dư**: quyền nào còn hoạt động, do đâu được cấp, ai có trách nhiệm xử lý và lúc nào đã xác nhận thu hồi.
+Within **Identity Lifecycle Management** under the **Joiner–Mover–Leaver (JML)** model, accountability spans verifying a person at onboarding, provisioning accounts and permissions via IdP/SCIM, SSO authentication, RBAC/ABAC role updates, and revocations at departure. In particular, it helps uncover and explain **residual access**: which permissions stay active, how they were granted, who is accountable for fixing them, and when revocation was confirmed.
 
-Một hệ thống cho phép nhân viên đăng nhập bằng tài khoản cá nhân nhưng không ghi lại ai đã cấp quyền `ADMIN`, quyền đó dùng để làm gì hoặc khi nào hết hạn sẽ rất khó điều tra. Accountability giúp biến các khái niệm chính sách IAM thành **trách nhiệm có thể kiểm chứng bằng sự kiện, trạng thái và bằng chứng**.
+A system letting employees log in personally without recording who granted `ADMIN`, what it is used for, or when it expires becomes nearly impossible to investigate. Accountability turns IAM policy concepts into **responsibility verifiable through events, state, and evidence**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích accountability trong IAM và phân biệt nó với **authentication**, **authorization**, **auditing**, **responsibility** và **non-repudiation**.
-2. Xác định các chủ thể chịu trách nhiệm: người dùng, người yêu cầu, người phê duyệt, chủ sở hữu tài nguyên, quản trị viên, dịch vụ tự động và đơn vị vận hành.
-3. Thiết kế khả năng **gán hành động cho định danh ổn định** qua IdP, SSO, tài khoản cục bộ, phiên và API.
-4. Mô hình hóa chuỗi bằng chứng khi cấp, điều chỉnh, sử dụng, rà soát và thu hồi entitlement trong JML.
-5. Xử lý việc truy vết trong các tình huống **ủy quyền, impersonation có kiểm soát, tài khoản đặc quyền, tài khoản dịch vụ và job chạy nền**.
-6. Lập bản ghi kiểm toán hữu ích, bảo vệ tính toàn vẹn, giới hạn truy cập và tránh lộ bí mật trong log.
-7. Thiết kế cơ chế phát hiện quyền mồ côi, quyền được cấp ngoài luồng và sai lệch giữa IdP với ứng dụng đích.
-8. Đề xuất các phép kiểm thử và chỉ số vận hành để đánh giá khả năng giải trình của hệ thống IAM.
+1. Explain accountability in IAM and distinguish it from **authentication**, **authorization**, **auditing**, **responsibility**, and **non-repudiation**.
+2. Identify accountable parties: users, requesters, approvers, resource owners, administrators, automated services, and operations teams.
+3. Design mechanisms to **attribute actions to stable identities** across IdP, SSO, local accounts, sessions, and APIs.
+4. Model evidence chains across granting, adjusting, using, reviewing, and revoking entitlements in JML.
+5. Handle traceability for **delegation, controlled impersonation, privileged accounts, service accounts, and background jobs**.
+6. Structure useful audit records while protecting integrity, restricting access, and avoiding secret leakage in logs.
+7. Design detection for orphaned access, out-of-band grants, and drift between the IdP and target apps.
+8. Propose tests and operational metrics to evaluate IAM accountability.
 
-## 2. Accountability khác những khái niệm dễ nhầm thế nào?
+## 2. How Does Accountability Differ from Commonly Confused Concepts?
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| **Identification – định danh** | Đây là chủ thể nào trong hệ thống? | Định danh ổn định `P-1842`. |
-| **Authentication – xác thực** | Có đủ bằng chứng kiểm soát phương thức xác thực gắn với tài khoản không? | Đăng nhập SSO bằng passkey/MFA. |
-| **Authorization – ủy quyền truy cập** | Chủ thể có được làm thao tác này trên tài nguyên này không? | Cho phép `invoice:approve` trong tenant A. |
-| **Accounting/Auditing – ghi nhận, kiểm toán** | Sự kiện và quyết định nào đã diễn ra? | Log thời điểm, hành động, tài nguyên, kết quả. |
-| **Accountability – trách nhiệm giải trình** | Ai phải giải thích/chịu trách nhiệm và bằng chứng nào chứng minh được chuỗi quyết định, hành động? | Truy vết người phê duyệt và người thực thi quyền duyệt. |
-| **Non-repudiation – chống chối bỏ** | Bằng chứng có đủ mạnh để một bên khó phủ nhận một hành vi cụ thể không? | Chữ ký số hoặc bằng chứng xác thực được thiết kế theo mức bảo đảm yêu cầu. |
+| **Identification** | Which subject is this in the system? | Stable identifier `P-1842`. |
+| **Authentication** | Is there sufficient proof of control over the account's auth factor? | SSO login via passkey/MFA. |
+| **Authorization** | Is the subject allowed to perform this action on this resource? | Allow `invoice:approve` in tenant A. |
+| **Accounting / Auditing** | What events and decisions occurred? | Log timestamp, action, resource, outcome. |
+| **Accountability** | Who must explain/answer for it, and what evidence proves the decision/action chain? | Tracing both the approver and executor of an approval action. |
+| **Non-repudiation** | Is evidence strong enough that a party cannot plausibly deny a specific action? | Digital signature or auth evidence engineered to required assurance. |
 
-**Có log không tự động đồng nghĩa có accountability.** Nếu log chỉ ghi `user=admin`, không biết người nào đã sử dụng tài khoản dùng chung và quyền đó được cấp từ đâu. Nếu một job chạy bằng service account, chỉ biết tên job cũng chưa đủ để xác định ai sở hữu quy trình và ai duyệt thao tác nhạy cảm.
+**Having logs does not automatically equal accountability.** If logs say only `user=admin`, you cannot tell which human used the shared account or how that access originated. If a job runs under a service account, knowing only the job name fails to show who owns the workflow or approved sensitive actions.
 
-**Accountability cũng không đồng nghĩa non-repudiation.** Log ứng dụng có thể hỗ trợ điều tra và giải trình, nhưng bản thân một dòng log không phải bằng chứng pháp lý hay bằng chứng mật mã chứng minh chắc chắn một người cụ thể đã hành động. Mức độ chứng minh phụ thuộc phương thức xác thực, chất lượng gắn kết phiên, tính toàn vẹn dữ liệu và chuỗi quản lý bằng chứng.
+**Accountability also does not equal non-repudiation.** Application logs aid investigations and accountability, yet a single log line is not conclusive legal or cryptographic proof that a specific human pushed the button. Evidentiary strength depends on authentication method, session-binding quality, data integrity, and chain of custody.
 
-## 3. Bốn câu hỏi cần trả lời cho mỗi hành động quan trọng
+## 3. Four Questions Every Significant Action Must Answer
 
-Một bản ghi IAM có giá trị khi giúp trả lời bốn nhóm câu hỏi:
+An IAM record is valuable when it answers four groups of questions:
 
-1. **Ai và với tư cách gì?** Chủ thể thật, định danh kỹ thuật, vai trò, loại quan hệ, tenant, tài khoản gốc, tài khoản được ủy quyền.
-2. **Hành động nào và đối tượng nào?** Loại thao tác, quyền được sử dụng, tài nguyên, phạm vi, bản ghi ảnh hưởng.
-3. **Vì sao được phép và ai chấp thuận?** Chính sách RBAC/ABAC, ticket công việc, người phê duyệt, thời hạn, điều kiện truy cập.
-4. **Điều gì thực sự xảy ra?** Kết quả cho phép/từ chối, trạng thái nghiệp vụ, thay đổi ở ứng dụng đích, mốc thời gian và bằng chứng hậu kiểm.
+1. **Who and in what capacity?** Real subject, technical identifier, role, relationship type, tenant, originating account, delegated account.
+2. **Which action and which object?** Operation type, permission used, resource, scope, affected record.
+3. **Why allowed and approved by whom?** RBAC/ABAC policy, work ticket, approver, expiration, access conditions.
+4. **What actually happened?** Allow/deny decision, business state, changes in target app, timestamps, and post-verification evidence.
 
-Ví dụ khi một kế toán duyệt hóa đơn:
+Example when an accountant approves an invoice:
 
-| Yếu tố | Dữ liệu cần tìm |
+| Element | Data to Locate |
 | --- | --- |
-| Người thực hiện | Subject ID ổn định và issuer của IdP. |
-| Phiên sử dụng | Tham chiếu phiên, phương thức xác thực đủ điều kiện, thời điểm xác thực. |
-| Hành động | `invoice:approve`. |
-| Tài nguyên | Hóa đơn `INV-409`, tenant A, số phiên bản tại thời điểm duyệt. |
-| Quyền hiệu lực | Role `FINANCE_APPROVER`, scope tenant A, hạn mức, SoD. |
-| Căn cứ cấp quyền | Yêu cầu/chiến dịch cấp quyền, approver và ngày hiệu lực. |
-| Quyết định API | ALLOW/DENY, mã chính sách và lý do. |
-| Kết quả nghiệp vụ | Hóa đơn được duyệt hoặc bị từ chối, thời điểm giao dịch commit. |
+| Actor | Stable subject ID and IdP issuer. |
+| Session used | Session reference, qualifying authentication method, auth timestamp. |
+| Action | `invoice:approve`. |
+| Resource | Invoice `INV-409`, tenant A, version number at approval time. |
+| Effective access | Role `FINANCE_APPROVER`, tenant A scope, monetary limit, SoD. |
+| Grant basis | Access request/campaign, approver, effective date. |
+| API decision | ALLOW/DENY, policy ID, and reason. |
+| Business outcome | Invoice approved or rejected, transaction commit timestamp. |
 
-Có đủ dữ liệu này cho phép đội kiểm toán phân biệt **quyền được cấp đúng nhưng bị dùng sai ngữ cảnh** với **quyền đã bị cấp quá rộng** hoặc **lỗ hổng authorization của API**.
+With this data, auditors can distinguish **properly granted access used in the wrong context** from **over-provisioned access** or an **API authorization bug**.
 
-## 4. Quy định rõ trách nhiệm: ai yêu cầu, ai phê duyệt, ai thực thi?
+## 4. Assigning Clear Responsibility: Request, Approval, Execution
 
-Accountability cần cơ chế quản trị, không thể chỉ giao cho đội triển khai log. Mỗi bước có một hoặc nhiều vai trò tham gia; một số vai trò có thể do cùng bộ phận đảm nhiệm theo cơ cấu tổ chức.
+Accountability requires governance, not merely delegating logging to engineers. Each step involves one or more roles; depending on org structure, one team may wear multiple hats.
 
-| Vai trò | Trách nhiệm điển hình | Bằng chứng cần giữ |
+| Role | Typical Responsibility | Evidence to Retain |
 | --- | --- | --- |
-| **Nguồn có thẩm quyền** (HRIS, quản lý nhà thầu) | Xác nhận quan hệ làm việc, ngày hiệu lực, thay đổi vai trò và kết thúc hợp đồng. | Hồ sơ nguồn, source ID, thời điểm/phiên bản sự kiện. |
-| **Người quản lý trực tiếp** | Xác nhận nhu cầu công việc, thay đổi nhiệm vụ. | Yêu cầu có lý do, xác nhận phạm vi cần thiết. |
-| **Resource/Data Owner** | Chấp thuận ai được truy cập tài nguyên và với phạm vi nào. | Phê duyệt, quy tắc phân loại, kết quả access review. |
-| **IAM/IGA Operations** | Quản lý role catalog, provisioning, deprovisioning, đối soát. | Job, chính sách, phiên bản, kết quả từng ứng dụng. |
-| **Đội ứng dụng** | Thực thi permission tại API và bảo vệ hoạt động ghi log. | Authorization decision, kết quả thao tác và dữ liệu đích. |
-| **PAM/Privileged Access Owner** | Kiểm soát truy cập đặc quyền, JIT, break-glass. | Phê duyệt, thời hạn, phiên đặc quyền, hậu kiểm. |
-| **Đội vận hành/SOC** | Phát hiện bất thường, điều tra sự cố và phối hợp xử lý. | Alert, incident, timeline, quyết định ứng phó. |
-| **Kiểm toán/đánh giá độc lập** | Kiểm tra bằng chứng và độ hiệu lực của kiểm soát. | Kết luận, sai lệch và hành động khắc phục. |
-| **Chủ sở hữu workload** | Xác nhận mục đích, scope và vòng đời service account. | Danh mục workload, owner, credential/role, phiên bản triển khai. |
+| **Authoritative source** (HRIS, contractor mgmt) | Confirms employment, effective dates, role changes, and contract end. | Source record, source ID, event timestamps/version. |
+| **Direct manager** | Validates business need and duty changes. | Justified request, confirmation of needed scope. |
+| **Resource / Data Owner** | Approves who accesses resources and at what scope. | Approvals, classification rules, access review outcomes. |
+| **IAM / IGA Operations** | Manages role catalog, provisioning, deprovisioning, reconciliation. | Jobs, policies, versions, per-application outcomes. |
+| **Application team** | Enforces API permissions and protects audit logging. | Authorization decisions, operation outcomes, target data. |
+| **PAM / Privileged Access Owner** | Governs privileged access, JIT, break-glass. | Approvals, expirations, privileged sessions, post-audits. |
+| **Operations / SOC** | Detects anomalies, investigates incidents, coordinates response. | Alerts, incidents, timelines, containment decisions. |
+| **Audit / independent assessment** | Verifies evidence and control effectiveness. | Findings, drift reports, remediation actions. |
+| **Workload owner** | Confirms service account purpose, scope, and lifecycle. | Workload inventory, owner, credentials/roles, deployment version. |
 
-Có thể áp dụng mô hình **RACI** (*Responsible – Accountable – Consulted – Informed*) để tránh bỏ trống trách nhiệm. Tuy nhiên, mô hình không thay thế bằng chứng: ghi một người là “Accountable” trên sơ đồ nhưng không có quy trình duyệt, xác nhận hay xử lý sai lệch vẫn chưa đạt mục tiêu.
+A **RACI** model (*Responsible – Accountable – Consulted – Informed*) helps eliminate ownership gaps. Still, diagrams do not replace evidence: marking someone "Accountable" on paper without approval, attestation, or drift-remediation workflows falls short.
 
-### 4.1. Ví dụ phân công cho một quyền nhạy cảm
+### 4.1. Responsibility Split Example for Sensitive Access
 
-Giả sử nhân viên A xin quyền xuất bảng lương trong 24 giờ:
+Suppose employee A requests payroll export access for 24 hours:
 
-- **Requester:** A cung cấp lý do và phạm vi.
-- **Manager:** xác nhận nhu cầu công việc.
-- **Data owner:** phê duyệt quyền trên dữ liệu lương.
-- **IAM:** kích hoạt entitlement có thời hạn.
-- **Ứng dụng:** kiểm tra quyền và ghi lại từng lần export.
-- **Owner/kiểm toán:** rà soát quyền và việc sử dụng khi cần.
+- **Requester:** A supplies business reason and scope.
+- **Manager:** confirms job necessity.
+- **Data owner:** approves access to payroll data.
+- **IAM:** activates the time-bounded entitlement.
+- **Application:** enforces permission and logs each export.
+- **Owner / audit:** reviews grant and usage as needed.
 
-Khi xuất dữ liệu trái phép, tổ chức có thể kiểm tra **lỗi phê duyệt, lỗi cấp quyền, lỗi thực thi hay hành vi vượt thẩm quyền** thay vì chỉ nhìn tên người đã đăng nhập.
+If unauthorized data exfiltration occurs, the organization can pinpoint **an approval error, provisioning bug, enforcement flaw, or abuse of authority** instead of looking solely at a login username.
 
-## 5. Gắn hành động với định danh ổn định và phiên cụ thể
+## 5. Attributing Actions to Stable Identities and Specific Sessions
 
-Để quy trách nhiệm, IAM cần có đường liên kết đáng tin giữa **chủ thể thực** và **tài khoản kỹ thuật**:
+To establish accountability, IAM needs a trustworthy chain from **real subject** to **technical account**:
 
 ```mermaid
 flowchart LR
-    HR[HRIS hoặc nguồn danh tính có thẩm quyền] -->|Source record| ID[Stable person/workload ID]
+    HR[HRIS or authoritative identity source] -->|Source record| ID[Stable person/workload ID]
     ID -->|Identity correlation| IDP[IdP account / subject]
-    IDP -->|SSO authentication| SESSION[Session hoặc token]
+    IDP -->|SSO authentication| SESSION[Session or token]
     SESSION -->|API action| APP[Application event]
     APP --> AUDIT[Audit trail]
     IDP --> AUDIT
     HR --> AUDIT
 ```
 
-### 5.1. Vì sao không dùng email làm khóa kiểm toán?
+### 5.1. Why Not Use Email as the Audit Key?
 
-Email và tên hiển thị có thể thay đổi. Một địa chỉ có thể được tái sử dụng theo chính sách tổ chức; alias có thể trùng hoặc bị chuyển cho người khác. Nếu log chỉ lưu `lan@example.org`, việc đổi email có thể khiến truy vết các sự kiện lịch sử bị mơ hồ.
+Emails and display names change. Addresses can be recycled under org policy; aliases collide or transfer. If logs record only `lan@example.org`, email changes make historical event tracing ambiguous.
 
-Nên dùng một định danh nội bộ ổn định, không tái sử dụng để liên kết về chủ thể. Khi sử dụng các giao thức liên kết đăng nhập, cần hiểu **namespace của subject**: hai IdP có thể phát hành cùng chuỗi `sub` cho hai người khác nhau. Một ánh xạ thường phải xét **issuer + subject** hoặc định danh tương đương được xác minh.
+Use a stable, non-reusable internal identifier mapped back to the subject. With federated sign-in protocols, understand **subject namespaces**: two different IdPs can issue the same `sub` string to two different humans. Correlation typically requires **issuer + subject** or an equivalent verified identifier.
 
-### 5.2. Session và thiết bị không chứng minh tuyệt đối ai ngồi trước máy
+### 5.2. Sessions and Devices Do Not Prove Absolutely Who Sits at the Keyboard
 
-Một phiên có thể bị chiếm đoạt, thiết bị có thể được dùng chung hoặc credential có thể bị lộ. Log phiên là bằng chứng một **tài khoản/credential đã thực hiện yêu cầu**, không tự chứng minh chắc chắn người sở hữu danh tính là người trực tiếp bấm nút.
+Sessions can be hijacked, devices shared, or credentials leaked. Session logs prove an **account/credential executed the request**, not conclusively that the identity owner physically clicked the button.
 
-Để nâng mức tin cậy, có thể yêu cầu MFA chống phishing, giới hạn session, xác thực tăng cường cho hành động quan trọng, kiểm tra thiết bị và giám sát phiên. Mức độ bảo đảm phải tương xứng với rủi ro và khả năng hệ thống.
+To increase assurance, require phishing-resistant MFA, bound session lifetimes, use step-up authentication for critical actions, verify device posture, and monitor sessions. Assurance must match risk and system capability.
 
-### 5.3. Lưu danh tính nào khi dịch vụ gọi thay người dùng?
+### 5.3. Which Identity to Log When Services Call on a User's Behalf?
 
-Khi frontend → API A → API B → database, nếu chỉ ghi `service-account-B` ở mọi log thì mất dấu người yêu cầu ban đầu. Với các thao tác **thay mặt người dùng**, cần truy được:
+In `frontend → API A → API B → database`, logging only `service-account-B` loses the originating caller. For **on-behalf-of** operations, trace:
 
-- **End-user subject:** ai khởi tạo yêu cầu nghiệp vụ.
-- **Delegated/acting identity:** dịch vụ nào trực tiếp gọi API đích.
-- **Delegation context:** nguồn ủy quyền, hành động và phạm vi cho phép.
-- **Correlation ID:** tham chiếu kết nối các bước.
+- **End-user subject:** who initiated the business request.
+- **Delegated / acting identity:** which service directly called the target API.
+- **Delegation context:** authorization source, permitted action, and scope.
+- **Correlation ID:** reference linking steps together.
 
-Không tin một trường `requestedByUserId` do client tự khai nếu nó chưa được xác thực. Mỗi bước phải ràng buộc ngữ cảnh với token/chứng thực đáng tin và áp dụng quyền tương ứng.
+Never trust a client-asserted `requestedByUserId` field without verification. Each hop must bind context to trusted tokens/credentials and enforce appropriate permissions.
 
-## 6. Accountability trong Joiner – Mover – Leaver
+## 6. Accountability in Joiner – Mover – Leaver
 
-### 6.1. Joiner: vì sao danh tính và quyền này được tạo?
+### 6.1. Joiner: Why Were This Identity and Access Created?
 
-Khi người mới gia nhập, accountability bắt đầu từ **nguồn xác minh và lý do cấp quyền**. Bằng chứng nên cho biết:
+When newcomers join, accountability starts with **verification source and grant rationale**. Evidence should show:
 
-1. Nguồn có thẩm quyền xác nhận quan hệ và thời điểm bắt đầu.
-2. Bản ghi nguồn liên kết tới chủ thể nào; kiểm tra trùng đã thực hiện ra sao.
-3. Ai hoặc chính sách nào tạo tài khoản IdP.
-4. Những role/entitlement nền nào được gán và theo quy tắc nào.
-5. Quyền đặc biệt nào được người có thẩm quyền phê duyệt riêng.
-6. SCIM/API provisioning đã tạo, đồng bộ nhóm và quyền tại từng đích như thế nào.
-7. Tài khoản và quyền thực sự đã sẵn sàng sử dụng hay còn lỗi cần xử lý.
+1. Authoritative source confirming relationship and start date.
+2. Which subject the source record mapped to, and duplicate checks run.
+3. Who or which policy created the IdP account.
+4. Which baseline roles/entitlements were assigned and by what rule.
+5. Which special privileges received separate authorized approval.
+6. How SCIM/API provisioning created and synced groups/rights per target.
+7. Whether accounts and permissions became usable or hit errors needing remediation.
 
-Ví dụ, một nhân viên hỗ trợ mới nhận role `SUPPORT_AGENT` từ catalog chuẩn. Nhật ký cần cho biết **role được gán từ chính sách nào và phiên bản nào**. Nếu có thêm quyền `CUSTOMER_EXPORT_ALL`, phải tìm được một yêu cầu ngoại lệ và người phê duyệt cụ thể.
+For example, a new support hire receives `SUPPORT_AGENT` from the standard catalog. Logs should identify **which policy and version** drove the assignment. If `CUSTOMER_EXPORT_ALL` is also present, an explicit exception request and approver must exist.
 
-### 6.2. Mover: ai quyết định giữ, chuyển hoặc thu hồi quyền?
+### 6.2. Mover: Who Decided to Retain, Transition, or Revoke Access?
 
-Khi chuyển vai trò, hệ thống cần so sánh **quyền mục tiêu** với **quyền thực tế**, thay vì chỉ thêm role mới. Accountability phải ghi được:
+On role change, systems must compare **desired permissions** against **actual permissions** rather than merely adding new roles. Accountability must capture:
 
-- Sự kiện thay đổi từ nguồn và ngày hiệu lực.
-- Người/bộ phận xác nhận nhiệm vụ mới.
-- Quyền nào bị thu hồi, quyền nào được thêm và vì sao.
-- Ngoại lệ bàn giao nào được giữ, ai phê duyệt và thời điểm hết hạn.
-- Hệ thống đích nào đã xác nhận gỡ quyền, hệ thống nào chưa.
-- Quyền tồn dư nào được phát hiện qua ACL, nhóm kế thừa, role cục bộ hoặc token.
+- Authoritative change event and effective date.
+- Who/which unit confirmed the new duties.
+- Which permissions were revoked, which added, and why.
+- Any handover exceptions retained, approver, and expiration.
+- Which target systems confirmed removal and which have not.
+- Residual access discovered via ACLs, nested groups, local roles, or tokens.
 
-**Ví dụ:** nhân viên A chuyển từ hỗ trợ sang tài chính. SCIM đã gỡ nhóm hỗ trợ nhưng ứng dụng ticket vẫn giữ quyền export được cấp thủ công. Bằng chứng chuyển vai trò phải chỉ ra entitlement nào còn tồn tại, owner nào chịu trách nhiệm và ticket xử lý thu hồi.
+**Example:** employee A moves from support to finance. SCIM removed the support group, yet the ticketing app kept a manually assigned export role. Transfer evidence must show the lingering entitlement, accountable owner, and remediation ticket.
 
-### 6.3. Leaver: có thể chứng minh quyền đã bị thu hồi không?
+### 6.3. Leaver: Can We Prove Access Was Revoked?
 
-Khi nhân viên nghỉ việc hoặc nhà thầu hết hạn, một dòng log “HRIS gửi Leaver” chưa đủ để xác nhận hoàn tất. Cần biết **mốc phải chặn truy cập** và trạng thái của từng đường truy cập:
+When employees depart or contractors expire, a single log saying "HRIS sent Leaver" does not confirm completion. Track the **mandatory cutoff** and each path's status:
 
-| Lớp truy cập | Bằng chứng cần có |
+| Access Layer | Required Evidence |
 | --- | --- |
-| IdP/SSO | Thời điểm khóa tài khoản, kết quả xử lý phiên/refresh token khi có hỗ trợ. |
-| SaaS / SCIM | Tài khoản đích đã bị vô hiệu hóa; nhóm/role nào đã được gỡ. |
-| Cloud và database | Quyền console/API, policy binding hoặc tài khoản cục bộ đã được thu hồi. |
-| Repository / CI/CD | PAT, SSH key, quyền thành viên và credential liên quan đã được xử lý. |
-| Tài nguyên chia sẻ | ACL, quyền owner, nhóm dự án, share link được rà soát. |
-| PAM / JIT | Đặc quyền đang kích hoạt và phiên quản trị đã được xử lý theo chính sách. |
-| Workload được sở hữu | Chủ sở hữu mới được giao; identity không cần thiết bị thu hồi. |
+| IdP / SSO | Account lock timestamp, session/refresh token revocation outcomes where supported. |
+| SaaS / SCIM | Target account disabled; which groups/roles removed. |
+| Cloud and databases | Console/API rights, policy bindings, or local accounts revoked. |
+| Repositories / CI/CD | PATs, SSH keys, memberships, and associated credentials handled. |
+| Shared resources | ACLs, ownership, project groups, share links reviewed. |
+| PAM / JIT | Active privileges and admin sessions handled per policy. |
+| Owned workloads | New owner assigned; unneeded identities revoked. |
 
-**Phản hồi SCIM thành công không đồng nghĩa phiên và token độc lập đã mất hiệu lực.** Cần phân biệt **lệnh thu hồi đã gửi**, **ứng dụng xác nhận đã áp dụng**, và **đường truy cập thực tế không còn sử dụng được**. Bằng chứng và mốc thời gian của ba giai đoạn này giúp đánh giá cửa sổ rủi ro.
+**SCIM success does not mean standalone sessions and tokens lost effect.** Distinguish **revocation command sent**, **target app acknowledged**, and **access path actually unusable**. Timestamps and evidence across these three stages measure the risk window.
 
-## 7. Bản ghi kiểm toán cần chứa gì?
+## 7. What Should Audit Records Contain?
 
-Một schema sự kiện có thể tổ chức theo nhóm trường:
+An event schema can organize fields by group:
 
-| Nhóm | Trường minh họa | Tác dụng |
+| Group | Example Fields | Purpose |
 | --- | --- | --- |
-| Định danh sự kiện | `eventId`, `correlationId` | Chống xử lý trùng, nối các hệ thống. |
-| Nguồn | `sourceSystem`, `serviceId`, `eventType` | Biết ai phát sự kiện và loại hoạt động. |
-| Chủ thể | `actorSubjectId`, `actorIssuer`, `onBehalfOf` | Phân biệt người thực hiện kỹ thuật với người yêu cầu. |
-| Đích | `targetSubjectId`, `resourceType`, `resourceId`, `tenantId` | Xác định ai hoặc tài nguyên nào bị tác động. |
-| Hành động | `action`, `permission`, `entitlementId` | Mô tả hành động và quyền liên quan. |
-| Căn cứ | `policyId`, `policyVersion`, `approvalId` | Giải thích quyết định và ai phê duyệt. |
-| Thời gian | `occurredAt`, `effectiveAt`, `receivedAt`, `confirmedAt` | Phân biệt lúc xảy ra, lúc xử lý, lúc hiệu lực. |
-| Kết quả | `decision`, `outcome`, `reasonCode` | Phân biệt cho phép, từ chối, lỗi và kết quả nghiệp vụ. |
-| Ngữ cảnh | `sessionRef`, `authnAssurance`, `requestId` | Liên kết phiên, mức xác thực và yêu cầu. |
+| Event identity | `eventId`, `correlationId` | Deduplicate processing, link across systems. |
+| Source | `sourceSystem`, `serviceId`, `eventType` | Identify emitter and event category. |
+| Actor | `actorSubjectId`, `actorIssuer`, `onBehalfOf` | Separate technical executor from requester. |
+| Target | `targetSubjectId`, `resourceType`, `resourceId`, `tenantId` | Identify affected person or resource. |
+| Action | `action`, `permission`, `entitlementId` | Describe operation and relevant privilege. |
+| Basis | `policyId`, `policyVersion`, `approvalId` | Explain decision and approver. |
+| Timing | `occurredAt`, `effectiveAt`, `receivedAt`, `confirmedAt` | Separate event, processing, and effective times. |
+| Result | `decision`, `outcome`, `reasonCode` | Separate allow/deny, errors, and business outcomes. |
+| Context | `sessionRef`, `authnAssurance`, `requestId` | Link session, auth level, and request. |
 
-Không phải mọi sự kiện đều cần mọi trường. Chẳng hạn, một lần đọc tài liệu có thể không có `approvalId` riêng nếu quyền lấy từ role chuẩn; khi đó cần thể hiện **nguồn quyền/role và chính sách đã áp dụng**, tránh điền mã phê duyệt giả.
+Not every event needs every field. For example, reading a document under a standard role lacks a per-access `approvalId`; record **the role/grant source and applied policy** rather than fabricating approval IDs.
 
-### 7.1. Ví dụ sự kiện cấp quyền
+### 7.1. Sample Grant Event
 
 ```json
 {
@@ -211,9 +211,9 @@ Không phải mọi sự kiện đều cần mọi trường. Chẳng hạn, m�
 }
 ```
 
-Đây là **ví dụ schema nội bộ**, không phải tiêu chuẩn bắt buộc của SCIM/OIDC. `actorSubjectId` thể hiện tài khoản dịch vụ đã thực thi việc cấp quyền; `onBehalfOf` đại diện người yêu cầu sau khi đã được xác minh; `approvalId` truy tới người phê duyệt hợp lệ. Với một hệ thống thật, cần lưu riêng danh tính và thời điểm quyết định phê duyệt.
+This is an **internal schema example**, not a mandatory SCIM/OIDC standard. `actorSubjectId` identifies the service account executing provisioning; `onBehalfOf` represents the verified requester; `approvalId` traces to the authorized approver. Production systems should also record approver identity and approval timestamp distinctly.
 
-### 7.2. Ví dụ sự kiện API bị từ chối
+### 7.2. Sample Denied API Event
 
 ```json
 {
@@ -233,11 +233,11 @@ Không phải mọi sự kiện đều cần mọi trường. Chẳng hạn, m�
 }
 ```
 
-Log từ chối cũng hữu ích: nó giúp phát hiện thao tác vượt quyền, lỗi client hoặc kiểm soát đang hoạt động. Tuy nhiên, phản hồi cho người dùng nên cân bằng tính giải thích với việc tránh lộ thông tin nhạy cảm của tài nguyên ngoài phạm vi.
+Denial logs are equally valuable: they surface privilege abuse, client bugs, and active controls. User-facing responses should balance helpfulness against avoiding disclosing sensitive out-of-scope details.
 
-## 8. Liên kết các sự kiện xuyên IdP, SSO, SCIM và ứng dụng
+## 8. Correlating Events Across IdP, SSO, SCIM, and Apps
 
-Một hành động có thể tạo nhiều log ở nhiều hệ thống khác nhau. Nếu không có cách liên kết, đội vận hành phải ghép bằng địa chỉ email và thời gian, dễ nhầm lẫn khi có nhiều yêu cầu đồng thời.
+One action generates logs across multiple systems. Without correlation, operations teams resort to matching emails and timestamps—error-prone under concurrent requests.
 
 ```mermaid
 sequenceDiagram
@@ -257,94 +257,94 @@ sequenceDiagram
     API->>L: Later access decision + subject ID
 ```
 
-### 8.1. Correlation ID là gì?
+### 8.1. What Is a Correlation ID?
 
-**Correlation ID** là mã giúp nối các bước cùng một yêu cầu/quy trình. Ví dụ sự kiện Mover có mã `change-602`, các thao tác tới IdP và ba ứng dụng cùng mang mã này trong log nội bộ.
+A **Correlation ID** links steps within one request or workflow. For example, Mover event `change-602` carries that ID across IdP and three target-app operations in internal logs.
 
-Tuy nhiên, một ID từ client **không được mặc nhiên tin cậy để xác định danh tính hoặc quyền**. Hệ thống có thể tiếp nhận/chuẩn hóa ID để hỗ trợ theo dõi nhưng phải ràng buộc nó với nguồn, phiên và yêu cầu được xác thực.
+However, a client-supplied ID **must never be trusted for identity or permission decisions**. Systems may accept or normalize IDs for tracing, provided they bind them to authenticated sources, sessions, and requests.
 
-### 8.2. Lưu kết quả từng hệ thống đích
+### 8.2. Recording Per-Target Outcomes
 
-Ví dụ một sự kiện Leaver:
+Example Leaver event:
 
-| Đích | Lệnh | Trạng thái quan sát | Trách nhiệm tiếp theo |
+| Target | Command | Observed Status | Next Responsibility |
 | --- | --- | --- | --- |
-| IdP | Disable account | `SUCCEEDED` | Xác nhận phiên/token theo khả năng. |
-| CRM | SCIM `active=false` | `SUCCEEDED` | Kiểm tra tài khoản/role cục bộ nếu có. |
-| Git | Revoke PAT | `FAILED` | Retry, cảnh báo owner và xử lý thủ công. |
-| VPN | End session | `PENDING` | Đối soát tới khi xác nhận. |
+| IdP | Disable account | `SUCCEEDED` | Verify sessions/tokens as supported. |
+| CRM | SCIM `active=false` | `SUCCEEDED` | Check local accounts/roles if any. |
+| Git | Revoke PAT | `FAILED` | Retry, alert owner, remediate manually. |
+| VPN | End session | `PENDING` | Reconcile until confirmed. |
 
-Không được báo “hoàn tất toàn bộ Leaver” khi một hệ thống trọng yếu còn `FAILED` hoặc `PENDING` mà không có quyết định xử lý ngoại lệ có thẩm quyền.
+Never declare "full Leaver complete" while a critical system stays `FAILED` or `PENDING` without an authorized exception decision.
 
-### 8.3. Trình tự sự kiện và đồng hồ
+### 8.3. Event Sequencing and Clocks
 
-Mạng và hệ thống phân tán có thể tạo sự kiện trễ hoặc đảo thứ tự. Nên phân biệt:
+Networks and distributed systems can delay or reorder events. Distinguish:
 
-- **Event time:** thời điểm sự kiện diễn ra ở nguồn.
-- **Effective time:** thời điểm thay đổi có hiệu lực theo chính sách.
-- **Processing time:** lúc hệ thống xử lý.
-- **Confirmation time:** lúc ứng dụng đích xác nhận.
+- **Event time:** when the event occurred at source.
+- **Effective time:** when policy says the change takes effect.
+- **Processing time:** when the system processed it.
+- **Confirmation time:** when the target app confirmed.
 
-Cần đồng bộ đồng hồ và lưu timestamp có timezone; khi xác định thứ tự cập nhật trạng thái, nên ưu tiên **source version hoặc quy tắc thứ tự đáng tin** thay vì chỉ so giờ nhận sự kiện tại từng service.
+Synchronize clocks and store timezone-aware timestamps; for ordering state updates, prefer **source version or reliable ordering rules** over comparing receipt timestamps across services.
 
-## 9. Accountability của quyền đặc quyền và phiên quản trị
+## 9. Accountability for Privileged Access and Admin Sessions
 
-Quyền đặc quyền có thể thay đổi cấu hình, cấp quyền cho người khác hoặc truy cập dữ liệu nhạy cảm. Vì tác động lớn, cần mức truy vết cao hơn quyền đọc thông thường.
+Privileged access can alter configurations, grant access to others, or reach sensitive data. Because impact is high, traceability requirements exceed routine reads.
 
-### 9.1. Tài khoản quản trị riêng và PAM
+### 9.1. Dedicated Admin Accounts and PAM
 
-Nếu mọi nhân viên vận hành dùng chung tài khoản `root` hoặc `admin`, log chỉ phản ánh tài khoản kỹ thuật chung. Một hệ thống **Privileged Access Management (PAM)** có thể giúp:
+If every operator shares `root` or `admin`, logs show only the generic technical account. A **Privileged Access Management (PAM)** system helps:
 
-- Xác định người yêu cầu sử dụng quyền quản trị.
-- Xác minh và phê duyệt yêu cầu theo phạm vi/tác vụ.
-- Cấp **Just-in-Time (JIT)** hoặc **Just Enough Access (JEA)**.
-- Ghi thời gian, phiên, mục tiêu và thao tác theo khả năng nền tảng.
-- Thu hồi quyền khi hết hạn và kiểm tra hậu điều kiện.
-- Cảnh báo hành động bất thường và yêu cầu hậu kiểm.
+- Identify the human requesting admin access.
+- Verify and approve requests by scope/task.
+- Grant **Just-in-Time (JIT)** or **Just Enough Access (JEA)**.
+- Log time, session, target, and operations per platform capability.
+- Revoke privileges at expiry and verify post-conditions.
+- Alert on anomalies and require post-incident review.
 
-Mức ghi phiên và cách bảo vệ nội dung phiên phụ thuộc chính sách riêng tư, khả năng hệ thống và rủi ro. Không nên thu thập tràn lan dữ liệu bí mật mà không có mục đích.
+Session recording depth and content protection depend on privacy policy, platform capability, and risk. Avoid indiscriminately capturing secrets without clear purpose.
 
-### 9.2. Break-glass vẫn cần trách nhiệm giải trình
+### 9.2. Break-Glass Still Requires Accountability
 
-Tài khoản khẩn cấp có thể được dùng khi IdP hoặc PAM bình thường không hoạt động. Trường hợp này cần xác định **ai kích hoạt, vì sao, ai được thông báo, thời gian sử dụng và bằng chứng hậu kiểm**. Nếu có credential dùng chung cho tình huống khẩn cấp, cần cơ chế kiểm soát người nắm giữ, bảo vệ bí mật, cảnh báo và thay đổi credential sau sự kiện khi phù hợp.
+Emergency accounts operate when normal IdP or PAM paths fail. Capture **who activated it, why, who was notified, usage duration, and post-audit evidence**. Where shared emergency credentials exist, control custodianship, protect secrets, trigger alerts, and rotate credentials afterward where appropriate.
 
-Một tài khoản “khẩn cấp” nhưng dùng để quản trị thường ngày mà không có log/owner chính là khoảng trống accountability.
+An "emergency" account used for daily admin tasks without logs or an owner is a major accountability gap.
 
-## 10. Tài khoản dùng chung, ủy quyền và thao tác thay mặt
+## 10. Shared Accounts, Delegation, and Impersonation
 
-### 10.1. Tại sao tài khoản dùng chung gây khó truy vết?
+### 10.1. Why Do Shared Accounts Undermine Traceability?
 
-Nếu ba nhân viên dùng chung `finance-admin`, log cho biết tài khoản nào thực thi, nhưng không đủ để kết luận người nào làm. Các biện pháp ưu tiên gồm:
+If three staff share `finance-admin`, logs show which account ran an action, not which human acted. Preferred mitigations:
 
-1. Dùng tài khoản cá nhân cho công việc thường ngày.
-2. Liên kết quyền quản trị với danh tính cá nhân qua PAM, JIT và quy trình có phê duyệt.
-3. Nếu tài khoản dùng chung là ngoại lệ bắt buộc, kiểm soát người mượn credential, thời hạn, phiên và bằng chứng quản lý.
-4. Rà soát ngoại lệ và giảm thời gian dùng chung.
+1. Use individual accounts for routine work.
+2. Link admin privileges to personal identities via PAM, JIT, and approvals.
+3. If a shared account is an unavoidable exception, govern credential checkout, duration, sessions, and management evidence.
+4. Review exceptions periodically and minimize sharing windows.
 
-Không nên gán trách nhiệm cá nhân dựa trên một trường tên người tự nhập trong yêu cầu nếu không có cơ chế xác minh gắn kết với phiên.
+Never attribute personal blame based on a self-typed name field without session-bound verification.
 
-### 10.2. Delegation: phân biệt người yêu cầu với người hành động
+### 10.2. Delegation: Distinguishing Requester from Actor
 
-Ví dụ trợ lý B được trưởng nhóm A ủy quyền phê duyệt một loại tài liệu. Log cần thể hiện **B là người thực hiện** và **quyền B có nguồn ủy quyền từ A**, cùng phạm vi/hiệu lực. Ghi sự kiện như thể chính A trực tiếp nhấn nút sẽ gây sai lệch chứng cứ.
+Suppose assistant B is delegated by team lead A to approve a document type. Logs must show **B as actor** and **B's authority delegated from A**, with scope and validity. Logging as though A directly clicked the button falsifies evidence.
 
-Với tính năng **impersonation** dành cho hỗ trợ khách hàng, cần có quy trình có thẩm quyền, mục đích, thời hạn, giới hạn hành động và log nhận dạng **nhân viên hỗ trợ thực tế**; không chỉ hiển thị tên khách hàng đang được hỗ trợ.
+For customer-support **impersonation**, require an authorized workflow, purpose, time limit, action restrictions, and logs identifying the **actual support agent**, not merely the impersonated customer.
 
-## 11. Accountability của service account và workload identity
+## 11. Accountability for Service Accounts and Workload Identities
 
-Danh tính phi con người phải có **chủ thể kỹ thuật** và **người/đội chịu trách nhiệm**. Trường `owner` không nhất thiết là người trực tiếp kích hoạt từng request, nhưng cần truy được dịch vụ, bản phát hành, pipeline và hệ thống nguồn của hoạt động.
+Non-human identities require both a **technical subject** and an **accountable human/team**. The `owner` need not trigger every request manually, yet operations must trace the service, release, pipeline, and source system behind activity.
 
-| Thành phần | Cần gắn trách nhiệm |
+| Component | Accountability Binding Needed |
 | --- | --- |
-| **Service account** | Service/workload nào sử dụng, purpose, owner, môi trường, tài nguyên. |
-| **API key/secret** | Được cấp cho client nào, ai phê duyệt, hạn sử dụng và cơ chế rotation/thu hồi. |
-| **CI/CD pipeline** | Repository, workflow/job, lần chạy, artifact và người/quy trình kích hoạt. |
-| **Workload runtime** | Namespace, cluster/project, workload identity, phiên bản triển khai. |
-| **Tác vụ nền** | Người yêu cầu ban đầu hoặc sự kiện nguồn, job ID, quyền được ủy quyền. |
-| **Tích hợp bên thứ ba** | Đối tác, hợp đồng, sponsor, scope, ngày hết hạn, người liên hệ khi sự cố. |
+| **Service account** | Using service/workload, purpose, owner, environment, resources. |
+| **API key / secret** | Issued client, approver, expiration, rotation/revocation mechanism. |
+| **CI/CD pipeline** | Repository, workflow/job, run, artifact, triggering user/process. |
+| **Workload runtime** | Namespace, cluster/project, workload identity, deployed version. |
+| **Background task** | Originating user or source event, job ID, delegated scope. |
+| **Third-party integration** | Partner, contract, sponsor, scope, expiration, incident contact. |
 
-### 11.1. Ví dụ job xuất dữ liệu
+### 11.1. Data Export Job Example
 
-Một job `billing-exporter-prod` tạo báo cáo hằng đêm. Có thể ghi:
+Nightly job `billing-exporter-prod` generates reports. Logs can capture:
 
 ```json
 {
@@ -362,66 +362,66 @@ Một job `billing-exporter-prod` tạo báo cáo hằng đêm. Có thể ghi:
 }
 ```
 
-Trong hệ thống thật, các ID và metadata phải đến từ cơ chế xác thực workload, scheduler và hệ triển khai đáng tin. Không được coi một chuỗi service name do process tự khai là chứng cứ đầy đủ.
+In production, IDs and metadata must derive from trusted workload authentication, schedulers, and deployment platforms. Never accept a self-declared process string as sufficient proof.
 
-### 11.2. Khi owner rời tổ chức
+### 11.2. When the Owner Leaves the Organization
 
-Leaver của người sở hữu workload không luôn có nghĩa phải tắt service đang vận hành. Nhưng IAM phải kích hoạt **rà soát/chuyển ownership**, xác nhận ai chịu trách nhiệm tiếp, credential nào còn hợp lệ và permission nào thực sự cần. Tài khoản dịch vụ không còn owner hoặc workload hợp lệ cần được thu hồi theo quy trình.
+Owner Leaver does not always require stopping a live service. Instead, IAM must trigger **ownership review/transfer**, confirming the new custodian, valid credentials, and truly needed permissions. Service accounts lacking valid owners or workloads must be retired via workflow.
 
-## 12. Tính toàn vẹn và độ tin cậy của log
+## 12. Log Integrity and Reliability
 
-Một log có giá trị kiểm toán cần **khó bị sửa trái phép, khó bị xóa không dấu vết và đủ tin cậy để phân tích**. Tuy nhiên, không có cơ chế nào tự bảo đảm bằng chứng tuyệt đối khi chính hệ thống ghi log bị xâm nhập.
+Audit logs must be **hard to tamper with, hard to delete silently, and reliable enough for analysis**. Yet no mechanism provides absolute guarantees if the logging infrastructure itself is compromised.
 
-Những biện pháp thực tiễn:
+Practical controls:
 
-- **Tách nơi ghi và nơi lưu:** chuyển log bảo mật quan trọng từ ứng dụng sang hệ thống thu thập tập trung trong thời gian phù hợp.
-- **Phân quyền ghi/đọc/xóa:** dịch vụ chỉ được gửi sự kiện, không được tùy ý sửa hoặc xóa bản ghi đã lưu; tách quyền quản trị kho log.
-- **Lưu giữ khó sửa:** sử dụng chính sách lưu giữ bất biến/append-only hoặc cơ chế WORM nơi cần thiết và được hỗ trợ.
-- **Kiểm tra toàn vẹn:** chữ ký hoặc chuỗi hash có thể giúp phát hiện thay đổi trong những điều kiện xác định; muốn có giá trị phải bảo vệ khóa và điểm neo tin cậy.
-- **Giám sát thiếu log:** cảnh báo khi nguồn ngừng gửi, backlog lớn, mất sequence hoặc sink bị lỗi.
-- **Đồng bộ thời gian:** timestamp chính xác, timezone thống nhất, nhận biết clock skew.
-- **Kiểm soát đường truyền:** xác thực nguồn và mã hóa khi chuyển log qua mạng.
-- **Bản sao/khôi phục:** đảm bảo bằng chứng không mất khi dịch vụ lưu trữ gặp sự cố.
+- **Separate write from storage:** ship critical security logs from apps to a central collector promptly.
+- **Segregate write/read/delete permissions:** services may emit events only, never edit or delete stored logs; segregate log-store administration.
+- **Tamper-resistant retention:** use append-only/immutable retention or WORM storage where needed and supported.
+- **Integrity checks:** signatures or hash chains can detect tampering under defined threat models; effectiveness requires protecting signing keys and trust anchors.
+- **Missing-log monitoring:** alert on silent sources, large backlogs, sequence gaps, or failing sinks.
+- **Time synchronization:** accurate timestamps, consistent timezones, clock-skew awareness.
+- **Transport security:** authenticate emitters and encrypt logs in transit.
+- **Backup / recovery:** prevent evidence loss when log stores fail.
 
-### 12.1. Hash log không phải lá chắn tuyệt đối
+### 12.1. Log Hashing Is No Silver Bullet
 
-Tính hash cho từng dòng log giúp phát hiện chỉnh sửa **nếu có bản hash hoặc chữ ký được bảo vệ ngoài quyền của kẻ sửa**. Nếu một người có thể sửa cả log lẫn hash đi kèm, tính hash đơn lẻ không tạo bảo đảm đáng kể. Hệ thống cần thiết kế **mô hình đe dọa, khóa ký, quyền truy cập và khả năng phát hiện thiếu sự kiện**.
+Hashing log entries detects tampering **only if hashes or signatures are protected outside the attacker's reach**. If someone can alter both logs and hashes in the same store, hashing alone offers weak assurance. Design **threat models, signing keys, access segregation, and missing-event detection**.
 
-### 12.2. Log thành công và log lỗi
+### 12.2. Logging Both Successes and Failures
 
-Đối với thay đổi quyền, nên ghi riêng:
+For permission changes, record separately:
 
-- Yêu cầu được tiếp nhận.
-- Quyết định cấp/từ chối.
-- Lệnh provisioning được gửi.
-- Kết quả từ ứng dụng đích.
-- Trạng thái đã được đối soát.
-- Lỗi/retry và hành động thủ công nếu có.
+- Request received.
+- Grant/deny decision.
+- Provisioning command dispatched.
+- Target application response.
+- Reconciled state.
+- Errors/retries and manual actions if any.
 
-Nếu chỉ ghi “grant requested” thì không biết quyền đã được cấp chưa. Nếu chỉ ghi “grant succeeded” mà không biết ai phê duyệt thì thiếu căn cứ của việc cấp quyền.
+Logging only "grant requested" leaves unclear whether access took effect. Logging only "grant succeeded" without who approved leaves the grant unexplained.
 
-## 13. Tránh để kiểm toán trở thành nguồn rò rỉ dữ liệu
+## 13. Avoiding Turning Audits into Data Leaks
 
-Sự kiện IAM thường chứa dữ liệu nhạy cảm: subject ID, IP, thông tin thiết bị, tài nguyên và lý do bị từ chối. Log có thể hữu ích nhưng cũng tạo rủi ro nếu lưu quá mức hoặc cho quá nhiều người đọc.
+IAM events often contain sensitive fields: subject IDs, IPs, device info, resources, and denial reasons. Logs aid investigations yet create risk if over-collected or overly accessible.
 
-**Không nên ghi:** mật khẩu, access token đầy đủ, refresh token, session cookie, khóa riêng, mã khôi phục MFA, secret, nội dung tài liệu mật hoặc bản sao giấy tờ định danh không cần thiết.
+**Never log:** passwords, full access tokens, refresh tokens, session cookies, private keys, MFA recovery codes, secrets, confidential document contents, or unnecessary ID document scans.
 
-Nên:
+Instead:
 
-1. Lưu **tham chiếu an toàn**, ví dụ session ID đã được thay thế bằng mã tham chiếu không thể dùng để đăng nhập.
-2. Chỉ ghi những trường phục vụ mục đích bảo mật/điều tra rõ ràng.
-3. Giới hạn quyền truy cập log theo nhiệm vụ, tenant và độ nhạy cảm.
-4. Thiết kế thời hạn lưu và xóa theo quy định áp dụng.
-5. Ghi lại hoạt động truy cập/xuất log nhạy cảm của chính người vận hành kiểm toán.
-6. Cẩn thận với `request body` hoặc header vì có thể chứa bí mật hoặc dữ liệu do người dùng cung cấp.
+1. Log **safe references**, such as opaque session references unusable for authentication.
+2. Record only fields serving clear security/investigative purposes.
+3. Restrict log access by job role, tenant, and sensitivity.
+4. Enforce retention and deletion periods per applicable regulations.
+5. Audit reads and exports of sensitive logs by operators themselves.
+6. Beware logging raw `request body` or headers containing secrets or user-supplied payloads.
 
-**Accountability tốt không đòi hỏi thu thập mọi dữ liệu cá nhân.** Nó đòi hỏi bằng chứng đúng mục đích và đủ mạnh để trả lời các câu hỏi trách nhiệm.
+**Good accountability does not require hoovering up all personal data.** It demands purposeful evidence strong enough to answer responsibility questions.
 
-## 14. Accountability trong việc thiết kế authorization ở API
+## 14. Accountability in API Authorization Design
 
-Một backend nên kiểm tra quyền trên từng hành động và tài nguyên thực, rồi gắn quyết định với chứng cứ.
+A backend should verify permissions per action and real resource, then bind the decision to evidence.
 
-Ví dụ logic minh họa:
+Illustrative logic:
 
 ```text
 approveInvoice(request):
@@ -464,23 +464,23 @@ approveInvoice(request):
     return result
 ```
 
-Đây là **pseudocode**, không phải một implementation đầy đủ. Hệ thống thật cần xử lý nguyên tử hoặc mẫu **transactional outbox** để tránh trường hợp giao dịch đã commit nhưng sự kiện kết quả bị mất. Với dữ liệu nhạy cảm, cần có chiến lược nếu hệ thống audit không khả dụng: có thể chặn thao tác hoặc lưu bền ở một hàng đợi nội bộ, tùy yêu cầu về độ tin cậy và khả năng phục hồi.
+This is **pseudocode**, not a complete implementation. Production systems need atomicity or the **transactional outbox** pattern so committed business actions never lose outcome logs. For sensitive data, define fallback when auditing fails—such as blocking the action or buffering durably locally, depending on reliability and resilience requirements.
 
-### 14.1. Vì sao phải tách quyết định và kết quả?
+### 14.1. Why Separate Decision from Outcome?
 
-Một yêu cầu có thể **được phép** nhưng **không thành công** vì hóa đơn đã bị duyệt ở phiên khác. Nếu chỉ ghi `ALLOW`, người điều tra có thể nhầm thành “hóa đơn đã được duyệt”. Nên phân biệt:
+A request can be **authorized** yet **fail** because another session already approved the invoice. Logging only `ALLOW` misleads investigators into thinking "the invoice was approved." Separate:
 
 - **Authorization decision:** ALLOW/DENY.
 - **Business outcome:** SUCCEEDED/FAILED/NO_CHANGE.
-- **Persistence confirmation:** thay đổi đã commit hay chưa, transaction reference nếu có.
+- **Persistence confirmation:** whether changes committed, plus transaction reference if available.
 
-### 14.2. Khi không tìm thấy tài nguyên
+### 14.2. When a Resource Is Not Found
 
-Một request tới ID tài liệu ngoài tenant có thể trả HTTP 404 theo chính sách che giấu sự tồn tại của tài nguyên. Log nội bộ vẫn cần ghi đủ nguyên nhân và đối tượng **nếu việc lưu thông tin đó được phép**, không đưa chi tiết nhạy cảm ra response cho người không có quyền.
+A request targeting a document ID in another tenant may return HTTP 404 to conceal resource existence. Internal logs should still record the true cause and object **if permitted by policy**, without exposing sensitive details in responses to unauthorized callers.
 
-## 15. Quy trình kiểm toán quyền: từ yêu cầu đến thu hồi
+## 15. Access Governance Workflow: From Request to Revocation
 
-Một quy trình quản trị quyền đáng tin nên tạo chuỗi bằng chứng khép kín:
+A reliable access governance flow produces a closed-loop evidence chain:
 
 ```mermaid
 flowchart LR
@@ -499,192 +499,192 @@ flowchart LR
     R --> L
 ```
 
-Mỗi entitlement nên có:
+Every entitlement should record:
 
-- **Nguồn gốc:** tự động theo baseline hay được cấp qua một yêu cầu ngoại lệ.
-- **Owner:** người chịu trách nhiệm quyết định entitlement có còn cần thiết không.
-- **Scope:** môi trường, tenant, tài nguyên, role, thời hạn.
-- **Phê duyệt:** ai, khi nào, dựa trên chính sách nào.
-- **Thực thi:** hệ thống nào cấp/gỡ quyền và trạng thái đích.
-- **Rà soát:** kết luận giữ hay thu hồi, lý do và ngày thực thi.
-- **Lịch sử:** các lần gia hạn, chuyển role, thay scope hoặc xử lý ngoại lệ.
+- **Origin:** automatic baseline or exception request.
+- **Owner:** person accountable for deciding whether access remains necessary.
+- **Scope:** environment, tenant, resource, role, duration.
+- **Approval:** who, when, under which policy.
+- **Execution:** which system granted/removed access and target status.
+- **Review:** keep or revoke verdict, reason, and execution date.
+- **History:** renewals, role transitions, scope edits, and exceptions.
 
-Một dòng ghi “approved” trong công cụ IAM không đủ nếu ứng dụng đích không thực thi được việc cấp/gỡ hoặc phát sinh quyền cục bộ ngoài luồng.
+An "approved" entry in the IAM tool is insufficient if the target app failed to enforce the change or acquired out-of-band local roles.
 
-## 16. Ví dụ xuyên suốt: người dùng chuyển bộ phận rồi rời tổ chức
+## 16. End-to-End Example: Department Transfer and Departure
 
-Giả sử **Hà** bắt đầu làm nhân viên hỗ trợ, chuyển sang đội tài chính rồi nghỉ việc. Hệ thống có HRIS, IdP, ứng dụng ticket, ERP, VPN và hệ thống quản lý repository.
+Suppose **Ha** starts in customer support, moves to finance, and later leaves. Systems include HRIS, IdP, ticketing app, ERP, VPN, and repository manager.
 
-### 16.1. Giai đoạn Joiner
+### 16.1. Joiner Stage
 
-HRIS tạo hồ sơ `P-1842` và xác nhận Hà là nhân viên hỗ trợ, bắt đầu ngày 01/12. IAM tạo tài khoản IdP, cấp role `SUPPORT_AGENT`, đồng bộ qua SCIM tới ứng dụng ticket.
+HRIS creates `P-1842` confirming Ha as support staff starting Dec 1. IAM creates the IdP account, assigns `SUPPORT_AGENT`, and syncs via SCIM to ticketing.
 
-Bằng chứng cần có: nguồn hồ sơ, mã chủ thể ổn định, chính sách role nền, danh sách ứng dụng, thời điểm cấp, trạng thái readback. Nếu role `SUPPORT_EXPORT_ALL` được cấp riêng, phải có yêu cầu và phê duyệt giải thích lý do.
+Required evidence: source record, stable subject ID, baseline role policy, app list, grant timestamp, readback status. If `SUPPORT_EXPORT_ALL` were added separately, an explicit request and justified approval must exist.
 
-### 16.2. Giai đoạn Mover
+### 16.2. Mover Stage
 
-Hà chuyển sang tài chính. IAM dự kiến thu hồi role hỗ trợ, cấp `FINANCE_READER` và chỉ cấp quyền duyệt có thời hạn nếu có yêu cầu hợp lệ. Một role export cũ được gán trực tiếp ở ticketing và không đi qua nhóm SCIM.
+Ha moves to finance. IAM plans to revoke support roles, grant `FINANCE_READER`, and grant time-bounded approval only upon valid request. An old export role was assigned directly in ticketing outside SCIM groups.
 
-**Phát hiện:** bản đối soát sau Mover cho thấy Hà vẫn có `ticket:export-all`.
+**Finding:** post-Mover reconciliation reveals Ha still holds `ticket:export-all`.
 
-**Truy vết:** entitlement đó được cấp thủ công bởi tài khoản admin trong đợt xử lý sự cố cũ; không có thời hạn và không có bản ghi phê duyệt hợp lệ.
+**Trace:** that entitlement was manually granted by an admin account during an old incident; it had no expiration and no valid approval record.
 
-**Xử lý:** resource owner và đội IAM xác nhận không còn nhu cầu, thu hồi ở ứng dụng đích, kiểm tra trạng thái sau thu hồi, ghi sự kiện và báo cáo lỗ hổng trong quy trình cấp quyền ngoài luồng.
+**Action:** resource owner and IAM confirm no ongoing need, revoke in the target app, verify post-revocation state, log the event, and report the out-of-band provisioning gap.
 
-Accountability giúp điều tra **vì sao quyền còn tồn tại** và **ai cần sửa quy trình**, bên cạnh thao tác gỡ quyền cụ thể.
+Accountability reveals **why the access lingered** and **who must fix the process**, alongside removing the permission.
 
-### 16.3. Giai đoạn Leaver
+### 16.3. Leaver Stage
 
-HRIS phát sự kiện chấm dứt quan hệ, hiệu lực 18:00. IdP khóa đăng nhập đúng mốc; ERP xác nhận SCIM `active=false` lúc 18:01; repository vẫn còn một PAT cá nhân hoạt động tới 18:06.
+HRIS emits termination effective 18:00. IdP locks sign-in on time; ERP confirms SCIM `active=false` at 18:01; repository retains an active personal PAT until 18:06.
 
-| Thành phần | Mốc hiệu lực | Xác nhận | Nhận xét |
+| Component | Effective Cutoff | Confirmation | Note |
 | --- | --- | --- | --- |
-| IdP | 18:00 | 18:00 | Khóa tài khoản được xác nhận. |
-| ERP | 18:00 | 18:01 | Cần biết trạng thái phiên riêng nếu có. |
-| Repository PAT | 18:00 | 18:06 | Có cửa sổ credential tồn dư cần điều tra. |
+| IdP | 18:00 | 18:00 | Account lock confirmed. |
+| ERP | 18:00 | 18:01 | Check local session status if any. |
+| Repository PAT | 18:00 | 18:06 | Residual credential window requires investigation. |
 
-Bản báo cáo đúng phải giữ **mốc hiệu lực ban đầu**, các mốc xác nhận và lý do trễ, không đổi mốc nghỉ việc để kết quả trông đúng hạn. Đội vận hành xác định PAT được cấp khi nào, hệ thống nào quản lý, nguyên nhân không bị thu hồi theo sự kiện Leaver và biện pháp ngăn lặp lại.
+Accurate reporting preserves the **original effective cutoff**, confirmation timestamps, and delay cause—never altering departure time to look on-time. Operations determines when the PAT was minted, which system owns it, why Leaver missed it, and how to prevent recurrence.
 
-## 17. Chỉ số đo accountability trong IAM
+## 17. Metrics for Measuring IAM Accountability
 
-Chỉ số cần xác định rõ mẫu số, hệ thống phạm vi và **bằng chứng xác nhận**.
+Metrics must define clear denominators, in-scope systems, and **verification evidence**.
 
-| Chỉ số | Định nghĩa tham khảo | Ý nghĩa |
+| Metric | Reference Definition | Meaning |
 | --- | --- | --- |
-| **Tỷ lệ tài khoản có chủ thể/owner hợp lệ** | Tài khoản liên kết được với một chủ thể hoặc workload owner đang hiệu lực / tổng tài khoản. | Phát hiện tài khoản mồ côi, dùng chung không kiểm soát. |
-| **Tỷ lệ quyền có nguồn cấp truy vết được** | Entitlement có policy/approval và nguồn gốc rõ / tổng entitlement cần quản trị. | Đánh giá khả năng giải thích vì sao quyền tồn tại. |
-| **Tỷ lệ sự kiện quan trọng có audit đầy đủ** | Sự kiện có các trường bắt buộc, correlation và kết quả / tổng sự kiện trong phạm vi. | Phát hiện thiếu log hoặc log không dùng được. |
-| **Tỷ lệ Leaver có xác nhận đầy đủ** | Sự kiện Leaver có readback từ mọi đích bắt buộc / tổng Leaver cần xử lý. | Đo lường độ hoàn tất thu hồi. |
-| **Độ trễ thu hồi quyền** | `confirmedRevokedAt - effectiveRevocationAt` theo từng hệ thống. | Phát hiện cửa sổ truy cập tồn dư. |
-| **Tỷ lệ access review được thực thi** | Quyết định review đã hoàn tất hành động cấp/gỡ và readback / tổng quyết định. | Tránh rà soát chỉ ký xác nhận trên giấy. |
-| **Số tài khoản/quyền ngoài luồng** | Tài khoản hoặc role trong ứng dụng không liên kết chính sách/nguồn phê duyệt hợp lệ. | Phát hiện cấu hình không quản trị tập trung. |
-| **Số service account không owner** | Danh tính phi con người không có người/đội chịu trách nhiệm. | Đánh giá khoảng trống vòng đời. |
-| **Thời gian xử lý sai lệch quyền** | Từ lúc phát hiện đến khi khắc phục/đóng ngoại lệ có chứng cứ. | Đo năng lực phản ứng IAM. |
-| **Tỷ lệ hành động đặc quyền gắn danh tính cá nhân** | Hành động admin có thể liên kết đúng người và phiên được phê duyệt / tổng hành động đặc quyền. | Giảm vùng mù từ tài khoản dùng chung. |
+| **Accounts with valid subject/owner rate** | Accounts bound to an active subject or workload owner / total accounts. | Finds orphaned or ungoverned shared accounts. |
+| **Grants with traceable source rate** | Entitlements with valid policy/approval and origin / total governed entitlements. | Measures explainability of why access exists. |
+| **Critical events with complete audit rate** | Events containing required fields, correlation, and outcome / total in-scope events. | Surfaces missing or unusable logs. |
+| **Fully confirmed Leaver rate** | Leaver events with readback from all mandatory targets / total Leavers. | Measures revocation completeness. |
+| **Permission revocation latency** | `confirmedRevokedAt - effectiveRevocationAt` per system. | Exposes residual access windows. |
+| **Enforced access review rate** | Review verdicts with completed grant/revoke + readback / total verdicts. | Avoids paper-only rubber-stamp reviews. |
+| **Out-of-band account/permission count** | App accounts or roles lacking valid policy/approval links. | Detects unmanaged local configuration. |
+| **Ownerless service account count** | Non-human identities lacking an accountable person/team. | Highlights lifecycle gaps. |
+| **Access drift remediation time** | Elapsed time from detection to verified fix or documented exception. | Measures IAM responsiveness. |
+| **Privileged actions tied to personal identity rate** | Admin actions attributable to a specific human and approved session / total admin actions. | Shrinks shared-account blind spots. |
 
-Chỉ số đẹp không thay thế kiểm chứng thực tế. Ví dụ “100% có owner” không có ý nghĩa nếu owner đã nghỉ việc hoặc không có quyền phê duyệt; “100% thu hồi” không đáng tin nếu chỉ tính lệnh đã gửi mà không xác nhận trạng thái đích.
+Pretty numbers do not replace real verification. "100% have owners" means little if owners left the company or lack approval authority; "100% revoked" is misleading if counting dispatched calls without confirming target state.
 
-## 18. Kiểm thử khả năng giải trình
+## 18. Testing Accountability
 
-Accountability phải được kiểm thử như một thuộc tính của hệ thống, không chỉ xem có tệp log xuất hiện hay không.
+Accountability must be tested as a system property, not merely by checking whether log files appear.
 
-### 18.1. Ma trận tình huống
+### 18.1. Scenario Matrix
 
-| Kịch bản | Bằng chứng kỳ vọng |
+| Scenario | Expected Evidence |
 | --- | --- |
-| User đăng nhập SSO rồi thực hiện thao tác | Có subject ổn định, issuer, phiên, action, resource và outcome. |
-| User bị từ chối do thiếu quyền | Có sự kiện DENY, policy/reason, không rò rỉ dữ liệu ra response. |
-| Admin cấp entitlement ngoài baseline | Có requester, approver, scope, effective time, provisioning và hậu kiểm. |
-| User đổi vai trò | Có source event, tập quyền cần gỡ/cấp và trạng thái từng ứng dụng. |
-| Leaver khi một SaaS mất kết nối | Có trạng thái `PENDING/FAILED`, owner, retry và cảnh báo; không đánh dấu hoàn tất sớm. |
-| Tài khoản dùng chung khẩn cấp | Có người sử dụng được xác minh, lý do, phiên, thời hạn và hậu kiểm. |
-| Job chạy thay người dùng | Có user nguồn, service identity thực thi, job ID và scope được ủy quyền. |
-| Service account không còn owner | Có phát hiện, yêu cầu chuyển giao hoặc thu hồi. |
-| Sự kiện trùng hoặc đến sai thứ tự | Có event ID/source version, ghi nhận xử lý idempotent hoặc bỏ qua event cũ. |
-| Logging pipeline bị lỗi | Có cảnh báo và chính sách xử lý cho thao tác nhạy cảm. |
+| User logs in via SSO and acts | Stable subject, issuer, session, action, resource, and outcome. |
+| User denied for missing permission | DENY event, policy/reason, no data leaked in response. |
+| Admin grants non-baseline entitlement | Requester, approver, scope, effective time, provisioning, post-check. |
+| User changes roles | Source event, delta to remove/grant, per-app statuses. |
+| Leaver when one SaaS is unreachable | `PENDING/FAILED` state, owner, retry, alert; never mark complete early. |
+| Emergency shared account | Verified user, justification, session, duration, post-audit. |
+| Job running on user's behalf | Source user, executing service identity, job ID, delegated scope. |
+| Service account loses owner | Detected, transfer or revocation triggered. |
+| Duplicate or out-of-order events | Event ID/source version, idempotent handling or stale event ignored. |
+| Logging pipeline fails | Alerting and defined policy handling for sensitive actions. |
 
-### 18.2. Một số kiểm thử chuyên sâu
+### 18.2. Advanced Tests
 
-- **Đổi email hoặc họ tên:** log cũ vẫn truy về cùng chủ thể.
-- **Hai IdP có cùng `sub`:** không hợp nhất nhầm người nếu issuer khác nhau.
-- **Access token bị dùng qua phiên trái phép:** log đủ để điều tra nhưng không khẳng định quá mức người thật trực tiếp hành động.
-- **Phê duyệt bị hủy:** quyền chưa được cấp, hoặc thu hồi với lý do rõ.
-- **Role gán qua nhóm lồng nhau:** báo cáo nêu được đường cấp quyền thực tế.
-- **API export dữ liệu:** ghi được chủ thể nguồn, job và phạm vi tài nguyên xuất, không chỉ service account.
-- **Clock skew:** sự kiện có timezone và thứ tự nguồn đủ để tái dựng timeline chính xác.
-- **Xóa/sửa log không được phép:** kiểm tra phân quyền và khả năng phát hiện thay đổi/thiếu bản ghi.
-- **Quyền đã thu hồi nhưng token còn hiệu lực:** log làm rõ mốc yêu cầu thu hồi, mốc chặn thực tế và đường truy cập tồn dư.
-- **Truy cập log nhạy cảm:** chính người xem hoặc xuất bản ghi audit cũng có trách nhiệm giải trình.
+- **Email or name change:** historical logs still resolve to the same subject.
+- **Two IdPs sharing a `sub`:** never merge distinct humans across different issuers.
+- **Access token used via stolen session:** logs support investigation without over-claiming direct human action.
+- **Approval revoked:** access never provisioned, or revoked with explicit reason.
+- **Role via nested group:** reports expose the true grant lineage.
+- **Data export API:** logs originating subject, job, and exported resource scope, not only the service account.
+- **Clock skew:** events carry timezones and source ordering sufficient for timeline reconstruction.
+- **Unauthorized log edits/deletions:** test access controls and tamper/gap detection.
+- **Revoked access with valid token:** logs clarify revocation request time, real block time, and residual path.
+- **Viewing sensitive logs:** operators reading or exporting audit records are themselves accountable.
 
-## 19. Các sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Mọi thao tác đều ghi dưới `admin` | Không phân biệt người thực hiện. | Tài khoản cá nhân hoặc PAM gắn phiên với người dùng. |
-| Chỉ ghi email hoặc tên hiển thị | Đổi tên/email làm gián đoạn truy vết. | Subject ID ổn định và issuer/source correlation. |
-| Log chỉ có `SUCCESS` | Không biết tài nguyên, chính sách, người phê duyệt. | Schema sự kiện có actor/action/resource/reason/outcome. |
-| Đồng nhất người yêu cầu với service thực thi | Mất chuỗi ủy quyền, không xác định tác nhân kỹ thuật. | Log riêng actor, on-behalf-of và delegation context. |
-| Chỉ lưu log cấp quyền, không lưu log thu hồi | Không chứng minh quyền đã mất hiệu lực. | Ghi cả yêu cầu, lệnh, phản hồi và trạng thái readback. |
-| Coi SCIM `200 OK` là hoàn tất offboarding | Bỏ sót phiên, token/ACL cục bộ. | Đối soát mọi đường truy cập thuộc phạm vi. |
-| Không biết ai sở hữu service account | Không ai rà soát credential và quyền tồn dư. | Danh mục owner, purpose, workload và chu kỳ rà soát. |
-| Cho app tự sửa/xóa audit log | Dấu vết có thể bị phá hủy. | Hệ thống tập trung, phân quyền và kiểm tra toàn vẹn. |
-| Dùng hash nội bộ rồi tuyên bố chống chối bỏ | Bằng chứng có thể bị sửa cùng hash. | Xác định mô hình đe dọa, khóa/điểm neo tin cậy và quy trình chứng cứ. |
-| Ghi token, password hoặc toàn body | Log thành nguồn lộ bí mật. | Redaction, tham chiếu an toàn và dữ liệu tối thiểu. |
-| Chỉ đo “lệnh đã gửi” | Báo cáo thu hồi đúng hạn nhưng quyền còn dùng được. | Đo mốc xác nhận và hành vi thực tế. |
-| Log lệch thời gian không có correlation | Khó dựng timeline sự cố. | Timezone rõ, đồng bộ giờ, correlation và source version. |
+| Logging everything as `admin` | Cannot distinguish actors. | Individual accounts or PAM binding sessions to humans. |
+| Logging only email or display name | Renames/email changes break traces. | Stable subject ID and issuer/source correlation. |
+| Logging only `SUCCESS` | Hides resource, policy, and approver. | Event schema with actor/action/resource/reason/outcome. |
+| Conflating requester with executing service | Loses delegation chain and technical actor. | Log actor, on-behalf-of, and delegation context separately. |
+| Logging grants without logging revocations | Cannot prove access ceased. | Log requests, commands, responses, and readback states. |
+| Treating SCIM `200 OK` as complete offboarding | Misses sessions, tokens, local ACLs. | Reconcile all in-scope access paths. |
+| Unknown service account owners | Nobody reviews credentials or stale access. | Maintain inventory of owner, purpose, workload, review cycle. |
+| Allowing apps to edit/delete audit logs | Evidence can be destroyed. | Centralize storage, segregate permissions, verify integrity. |
+| Using local hashes and claiming non-repudiation | Both logs and hashes can be altered together. | Define threat model, protect keys/anchors, establish evidence process. |
+| Logging tokens, passwords, or full bodies | Logs leak credentials. | Redact, use safe references, minimize logged data. |
+| Measuring only "command dispatched" | Reports on-time revocation while access works. | Measure confirmation timestamps and actual enforcement. |
+| Uncorrelated logs with drifting clocks | Impossible to reconstruct timelines. | Explicit timezones, clock sync, correlation IDs, source versions. |
 
-## 20. Tình huống thực hành
+## 20. Practical Scenarios
 
-### Tình huống A – Tài khoản chung trong đội vận hành
+### Scenario A – Shared Operations Account
 
-Bốn kỹ sư dùng chung tài khoản `prod-admin`. Nhật ký cho thấy tài khoản này xóa một bảng lúc 02:15 nhưng không có cách biết ai đăng nhập.
+Four engineers share `prod-admin`. Logs show it dropped a table at 02:15 with no way to know who logged in.
 
-**Câu hỏi:** Điều gì thiếu để đạt accountability? Biện pháp ưu tiên là gì?
+**Question:** What is missing for accountability, and what is the priority fix?
 
-**Gợi ý:** Thiếu liên kết hành động với danh tính cá nhân và phiên. Ưu tiên tài khoản cá nhân/PAM với phê duyệt, scope, thời hạn và log phiên. Nếu dùng chung bắt buộc, cần kiểm soát người mượn, kênh cấp credential và bằng chứng hậu kiểm; không khẳng định đã tìm được thủ phạm chỉ từ tên account.
+**Hint:** Missing attribution to personal identity and session. Prioritize personal accounts/PAM with approval, scope, expiration, and session logging. If sharing is unavoidable, control checkout, credential issuance, and post-audit—never claim a culprit from the account name alone.
 
-### Tình huống B – Quyền tồn dư sau Mover
+### Scenario B – Residual Access Post-Mover
 
-Nhân viên chuyển từ hỗ trợ sang tài chính, nhưng vẫn xuất được danh sách khách hàng từ SaaS cũ. IdP đã gỡ nhóm hỗ trợ.
+An employee moves from support to finance yet still exports customer lists from an old SaaS app. The IdP removed the support group.
 
-**Câu hỏi:** Cần kiểm tra những sự kiện nào để xác định trách nhiệm?
+**Question:** Which events must be inspected to establish accountability?
 
-**Gợi ý:** Bản ghi cấp quyền ban đầu, các lần cấp ngoài luồng, nguồn sự kiện Mover, trạng thái nhóm IdP, SCIM provisioning, role/ACL thực tế ở SaaS, ai sở hữu entitlement và bằng chứng thu hồi sau đối soát.
+**Hint:** Initial grant records, out-of-band grants, Mover source event, IdP group state, SCIM provisioning, actual SaaS roles/ACLs, entitlement owner, and post-reconciliation revocation evidence.
 
-### Tình huống C – Service account không rõ owner
+### Scenario C – Ownerless Service Account
 
-Một API key có quyền đọc dữ liệu production đã hoạt động hai năm; hệ thống không ghi ai tạo key, workload nào dùng và đội nào chịu trách nhiệm.
+An API key with production read rights ran for two years; no records show who created it, which workload uses it, or which team owns it.
 
-**Câu hỏi:** Vì sao đây là vấn đề accountability và lifecycle?
+**Question:** Why is this an accountability and lifecycle issue?
 
-**Gợi ý:** Không truy ra nguồn cấp quyền, chủ sở hữu hay tiêu chí thu hồi. Cần điều tra dựa trên bằng chứng hiện có, xác lập owner, mục đích/scope, thay key theo kế hoạch an toàn và ngừng các quyền không còn có nhu cầu.
+**Hint:** Neither grant origin, owner, nor retirement criteria can be traced. Investigate available evidence, establish an owner and purpose/scope, rotate the key safely, and retire unneeded permissions.
 
-### Tình huống D – Khác biệt giữa ALLOW và SUCCEEDED
+### Scenario D – Difference Between ALLOW and SUCCEEDED
 
-Một API ghi log `ALLOW` cho yêu cầu duyệt hóa đơn nhưng giao dịch thất bại vì hóa đơn đã bị duyệt ở phiên khác. Dashboard kiểm toán hiển thị “Người dùng đã duyệt hóa đơn”.
+An API logs `ALLOW` for an invoice approval, yet the transaction fails because another session already approved it. An audit dashboard displays "User approved invoice."
 
-**Câu hỏi:** Sai ở đâu?
+**Question:** Where is the error?
 
-**Gợi ý:** Đã đồng nhất **quyết định ủy quyền** với **kết quả nghiệp vụ**. Phải tách authorization decision và business transaction outcome, liên kết cùng correlation ID và xác nhận commit/rollback.
+**Hint:** Conflated **authorization decision** with **business outcome**. Separate authorization decisions from business transaction outcomes, link via correlation ID, and confirm commit/rollback.
 
-### Tình huống E – Nghỉ việc nhưng token cũ còn dùng được
+### Scenario E – Departed Employee with Usable Token
 
-HRIS đánh dấu người dùng nghỉ việc lúc 18:00. IdP khóa đúng giờ; repository PAT bị thu hồi lúc 18:06. Báo cáo IAM ghi “offboarding hoàn tất lúc 18:00”.
+HRIS marks departure at 18:00. IdP locks on time; repository PAT revokes at 18:06. IAM reports "offboarding completed at 18:00."
 
-**Câu hỏi:** Báo cáo cần sửa thế nào?
+**Question:** How must the report be corrected?
 
-**Gợi ý:** Ghi mốc hiệu lực 18:00, mốc xác nhận của từng ứng dụng, cửa sổ token còn hoạt động và nguyên nhân trễ. Đánh giá rủi ro, owner khắc phục và kiểm tra khả năng phát hiện những đường truy cập độc lập với IdP.
+**Hint:** Record effective cutoff 18:00, per-app confirmation timestamps, residual token window, and delay cause. Assess risk, assign remediation ownership, and improve detection of non-IdP access paths.
 
-### Tình huống F – Log có hash nhưng vẫn bị sửa
+### Scenario F – Hashed Logs Still Tampered
 
-Ứng dụng tạo hash cho mọi bản ghi nhưng lưu log và hash trong cùng database; người quản trị có thể sửa cả hai.
+An application hashes every log entry yet stores logs and hashes in the same database; administrators can alter both.
 
-**Câu hỏi:** Vì sao chưa đủ?
+**Question:** Why is this insufficient?
 
-**Gợi ý:** Không có điểm neo tin cậy ngoài quyền quản trị đang bị xét; kẻ tấn công có thể thay nội dung và hash tương ứng. Cần phân tách quyền, chuyển log tới kho có kiểm soát, bảo vệ khóa/ký khi cần, và giám sát trường hợp log bị thiếu.
+**Hint:** No trust anchor outside the admin boundary in question; an attacker can alter content and recompute hashes. Segregate permissions, ship logs to a controlled store, protect signing keys where needed, and monitor for missing logs.
 
-## 21. Checklist triển khai accountability trong IAM
+## 21. IAM Accountability Implementation Checklist
 
-- [ ] Mỗi tài khoản người dùng và workload có **định danh ổn định** và owner hợp lệ.
-- [ ] Hệ thống phân biệt **actor kỹ thuật**, **người yêu cầu** và **người phê duyệt** khi có ủy quyền.
-- [ ] Role/entitlement có nguồn cấp, owner, scope, thời hạn và chính sách/phê duyệt truy vết được.
-- [ ] Sự kiện Joiner, Mover, Leaver có source ID, phiên bản, mốc hiệu lực và kết quả.
-- [ ] Khi Mover, mọi đường cấp quyền được rà soát, kể cả ACL, nhóm lồng nhau và role cục bộ.
-- [ ] Khi Leaver, có readback và mốc xác nhận từ từng hệ thống đích trong phạm vi.
-- [ ] Ứng dụng ghi được hành động, tài nguyên, subject, policy version và kết quả thực hiện.
-- [ ] Hệ thống phân biệt rõ authorization ALLOW/DENY với commit nghiệp vụ SUCCEEDED/FAILED.
-- [ ] Job nền và truy cập dịch vụ thay người dùng giữ được correlation và phạm vi ủy quyền.
-- [ ] Tài khoản dùng chung/đặc quyền được hạn chế và có phiên sử dụng truy vết.
-- [ ] Hệ thống log có phân quyền, giám sát toàn vẹn, giới hạn lưu giữ và khả năng phát hiện mất sự kiện.
-- [ ] Không ghi credential, token đầy đủ hoặc dữ liệu cá nhân nhạy cảm không cần thiết.
-- [ ] Có quy trình xử lý ngoại lệ, quyền mồ côi và quyền truy cập tồn dư với người chịu trách nhiệm.
-- [ ] Có chỉ số audit coverage, thời gian thu hồi, access review và accountability của workload.
-- [ ] Kiểm thử định kỳ khả năng tái dựng một timeline từ phê duyệt đến cấp, sử dụng và thu hồi quyền.
+- [ ] Every user and workload account has a **stable identifier** and valid owner.
+- [ ] Systems distinguish **technical actor**, **requester**, and **approver** under delegation.
+- [ ] Roles/entitlements have traceable grant origin, owner, scope, duration, and policy/approval.
+- [ ] Joiner, Mover, and Leaver events carry source ID, version, effective time, and outcome.
+- [ ] On Mover, all grant paths are reviewed, including ACLs, nested groups, and local roles.
+- [ ] On Leaver, readback and confirmation timestamps exist from every in-scope target system.
+- [ ] Applications log action, resource, subject, policy version, and execution outcome.
+- [ ] Systems separate authorization ALLOW/DENY from business commit SUCCEEDED/FAILED.
+- [ ] Background jobs and on-behalf-of service calls preserve correlation and delegated scope.
+- [ ] Shared/privileged accounts are minimized and have traceable usage sessions.
+- [ ] Log systems enforce access segregation, integrity monitoring, retention limits, and gap detection.
+- [ ] Credentials, full tokens, and unnecessary sensitive personal data are excluded from logs.
+- [ ] Processes exist to handle exceptions, orphaned rights, and residual access with accountable owners.
+- [ ] Metrics track audit coverage, revocation latency, access reviews, and workload accountability.
+- [ ] Periodically test reconstructing full timelines from approval through grant, usage, and revocation.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-**Accountability** là khả năng giải thích và chứng minh **chuỗi trách nhiệm và hành động** trong IAM. Đăng nhập SSO, có role RBAC/ABAC hay gửi lệnh SCIM chỉ là những mắt xích; cần liên kết chúng thành bằng chứng về **ai, làm gì, vì sao, trên tài nguyên nào, khi nào, kết quả thật ra sao**.
+**Accountability** is the ability to explain and prove the **chain of responsibility and actions** in IAM. SSO logins, RBAC/ABAC roles, and SCIM commands are merely individual links; they must connect into evidence showing **who, did what, why, on which resource, when, and with what actual outcome**.
 
-Trong vòng đời **Joiner–Mover–Leaver**, accountability giúp biết vì sao một danh tính/quyền được tạo, ai chấp thuận thay đổi và quyền tồn dư nào vẫn chưa thu hồi. Với tài khoản đặc quyền, dùng chung, ủy quyền hoặc danh tính workload, phải phân biệt **chủ thể kỹ thuật** với **người/đội chịu trách nhiệm**. Nhật ký cần đủ chính xác, an toàn, liên kết được và được kiểm tra sau các thao tác quan trọng.
+Across the **Joiner–Mover–Leaver** lifecycle, accountability explains why identities/access were created, who approved changes, and what residual access remains unrevoked. For privileged, shared, delegated, or workload identities, distinguish the **technical subject** from the **accountable person/team**. Logs must be accurate, protected, correlatable, and verified after critical actions.
 
-Khi đánh giá một thiết kế, hãy hỏi: **“Nếu hôm nay phát hiện một thao tác trái phép hoặc một quyền còn sót, chúng ta có thể xác định nguồn cấp, người phê duyệt, chủ thể thực thi, điểm kiểm soát, kết quả và người chịu trách nhiệm khắc phục bằng chứng cứ nào?”**
+When evaluating a design, ask: **"If we uncover an unauthorized action or lingering permission today, what evidence lets us identify the grant origin, approver, executing subject, enforcement point, outcome, and accountable remediator?"**

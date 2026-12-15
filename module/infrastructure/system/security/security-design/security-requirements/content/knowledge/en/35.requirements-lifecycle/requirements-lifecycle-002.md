@@ -1,553 +1,553 @@
-# Phỏng vấn stakeholder
+# Stakeholder Interviews
 
-## 1. Phỏng vấn để làm rõ nhu cầu bảo mật
+## 1. Interviewing to Clarify Security Needs
 
-Trong vòng đời yêu cầu, **phỏng vấn stakeholder** là hoạt động trao đổi có mục tiêu với những người sử dụng, vận hành, xây dựng, quản lý hoặc chịu tác động từ hệ thống. Mục đích là hiểu công việc thực tế, tài sản cần bảo vệ, hành vi không được phép, hậu quả khi có sự cố và các ràng buộc cần đưa vào yêu cầu bảo mật.
+In the requirements lifecycle, **stakeholder interviews** are targeted discussions with people who use, operate, build, manage, or are affected by the system. The goal is to understand actual workflows, assets requiring protection, unauthorized behaviors, incident consequences, and constraints to incorporate into security requirements.
 
-Kết quả cần đạt không chỉ là một biên bản hội thoại. Nhóm phân tích phải hình thành được chuỗi liên kết:
+The outcome should not be merely a conversation transcript. The analysis team must form a traceability chain:
 
-> Thông tin từ stakeholder → mục tiêu và rủi ro → yêu cầu dự thảo → điểm cần xác nhận → tiêu chí kiểm chứng.
+> Stakeholder input → objectives and risks → draft requirements → points needing confirmation → verification criteria.
 
-Ví dụ, câu “chỉ kế toán được xuất báo cáo” chưa đủ làm yêu cầu triển khai. Cần biết kế toán của đơn vị nào, được xuất loại dữ liệu nào, ai cấp quyền, quyền còn hiệu lực trong bao lâu, thao tác qua giao diện hay API và có cần kiểm tra lại khi tải tệp đã tạo hay không.
+For example, the statement "only accountants may export reports" is insufficient as an implementation requirement. It is necessary to know accountants from which unit, what types of data may be exported, who grants permission, how long the permission remains valid, whether the operation occurs via UI or API, and whether permissions must be re-checked when downloading an already-generated file.
 
-Phỏng vấn có giá trị khi giúp phát hiện những chỗ chưa rõ này trước khi chúng trở thành giả định trong mã nguồn hoặc cấu hình.
+Interviews are valuable when they uncover these ambiguities before they become assumptions in source code or configuration.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Chọn người cần phỏng vấn theo kiến thức, trách nhiệm và quyền quyết định.
-- Đặt câu hỏi trung lập về xác thực, phân quyền, dữ liệu, logging và phục hồi.
-- Phân biệt hiện trạng, mong muốn, giả định và quyết định đã được xác nhận.
-- Chuyển phát biểu chung chung thành yêu cầu bảo mật có thể đo và kiểm chứng.
-- Giữ liên kết giữa thông tin thu thập, rủi ro, kiến trúc và tiêu chí kiểm thử.
+- Select interviewees based on knowledge, responsibility, and decision-making authority.
+- Ask neutral questions about authentication, authorization, data, logging, and recovery.
+- Distinguish current state, desires, assumptions, and confirmed decisions.
+- Turn vague statements into measurable, verifiable security requirements.
+- Maintain links among gathered information, risks, architecture, and test criteria.
 
-Các cuộc trao đổi, mã yêu cầu và ngưỡng số trong bài là **ví dụ giả định để học phương pháp**, không phải chính sách mặc định cho mọi tổ chức.
+The conversations, requirement IDs, and numerical thresholds in this lesson are **hypothetical examples for learning methodology**, not default policies for every organization.
 
-## 2. Chọn stakeholder theo điều họ biết và điều họ được quyết định
+## 2. Selecting Stakeholders by What They Know and What They Decide
 
-Một chức danh có thể cung cấp thông tin rất quan trọng nhưng không có quyền quyết định toàn bộ yêu cầu. Người vận hành biết hệ thống hiện phục hồi mất bao lâu; chủ sở hữu nghiệp vụ mới có thể xác nhận mức gián đoạn chấp nhận được trong phạm vi trách nhiệm của mình.
+A job title may provide vital information without carrying authority to decide the entire requirement. Operations staff know how long the system currently takes to recover; only the business owner can confirm the acceptable outage duration within their scope of responsibility.
 
-Nên lập bản đồ stakeholder trước khi đặt lịch:
+A stakeholder map should be created before scheduling:
 
-| Nhóm hoặc vai trò | Thông tin cần khai thác | Điều cần xác nhận thêm |
+| Group or Role | Information to Elicit | Additional Items to Confirm |
 | --- | --- | --- |
-| Người trực tiếp sử dụng | Luồng công việc, thao tác thường xuyên, cách xử lý ngoại lệ | Những cách làm hiện tại có được phép và còn phù hợp không |
-| Chủ sở hữu nghiệp vụ | Mục tiêu, mức thiệt hại, thứ tự ưu tiên, thời gian gián đoạn chấp nhận được | Phạm vi quyền quyết định và người phê duyệt cuối cùng |
-| Chủ sở hữu dữ liệu | Loại dữ liệu, người được truy cập, mục đích sử dụng, vòng đời dữ liệu | Căn cứ cho lưu giữ, chia sẻ và xóa dữ liệu |
-| Nhóm phát triển hoặc kiến trúc | Luồng gọi, điểm thực thi, phụ thuộc và giới hạn kỹ thuật | Thông tin nào là hiện trạng, thông tin nào là phương án đề xuất |
-| Nhóm vận hành | Giám sát, cấp quyền vận hành, sao lưu, phục hồi, xử lý sự cố | Năng lực nào đã có bằng chứng, năng lực nào mới là ước lượng |
-| Nhóm bảo mật | Kịch bản đe dọa, kiểm soát hiện có, rủi ro và yêu cầu nền | Những kiểm soát nào bắt buộc, những điểm nào cần đánh giá thêm |
-| Nhóm hỗ trợ khách hàng | Trường hợp khẩn cấp, thao tác thay người dùng, yêu cầu truy cập dữ liệu | Giới hạn hỗ trợ, phê duyệt và bằng chứng cần lưu |
-| Vai trò phụ trách nghĩa vụ tuân thủ | Cách hiểu và phạm vi của nghĩa vụ liên quan | Nguồn, phiên bản, người xác nhận và những điểm còn chờ làm rõ |
+| Direct users | Workflows, frequent operations, exception handling | Whether current practices are permitted and still appropriate |
+| Business owner | Objectives, loss severity, priorities, acceptable outage duration | Decision-making scope and final approver |
+| Data owner | Data types, authorized users, purpose of use, data lifecycle | Basis for retention, sharing, and deletion |
+| Development or architecture team | Call flows, enforcement points, dependencies, and technical limits | Which information is current state vs. proposed design |
+| Operations team | Monitoring, operational privilege grants, backups, recovery, incident handling | Which capabilities have evidence vs. which are estimates |
+| Security team | Threat scenarios, existing controls, risks, and baseline requirements | Which controls are mandatory vs. which need further assessment |
+| Customer support team | Emergency cases, acting on behalf of users, data access requests | Support boundaries, approvals, and evidence to retain |
+| Compliance obligation owner | Interpretation and scope of relevant obligations | Source, version, confirmer, and points awaiting clarification |
 
-Không cần phỏng vấn mọi vai trò trong mọi dự án. Cần bảo đảm những câu hỏi quan trọng có người đủ thông tin và đúng thẩm quyền trả lời.
+Not every role needs to be interviewed in every project. Ensure important questions have respondents with sufficient information and proper authority to answer.
 
-Một người có thể kiêm nhiều vai trò. Khi đó vẫn nên ghi rõ họ phát biểu với tư cách nào: mô tả cách làm hiện tại, đề xuất một thay đổi hay phê duyệt một yêu cầu.
+One person may wear multiple hats. Even then, record in what capacity they are speaking: describing current practices, proposing a change, or approving a requirement.
 
-### Tránh chỉ gặp người quản lý
+### Avoid Meeting Only with Managers
 
-Người quản lý có thể mô tả quy trình chính thức, trong khi người làm việc trực tiếp biết các thao tác thực tế: tải tệp về máy cá nhân, chia sẻ tài khoản vì thiếu quyền, xử lý yêu cầu qua tin nhắn hoặc giữ bản sao để làm báo cáo tháng.
+Managers may describe the formal procedure, while frontline staff know the real practices: downloading files to personal laptops, sharing accounts due to missing permissions, handling requests via chat messages, or keeping copies to build monthly reports.
 
-Các khác biệt này là đầu vào cần phân tích. Không mặc định quy trình đang diễn ra là quy trình được chấp thuận; cũng không quy trách nhiệm cá nhân trước khi hiểu điều kiện dẫn đến cách làm đó.
+These discrepancies are inputs to analyze. Do not assume ongoing practices are approved practices; nor assign personal blame before understanding the conditions that led to those practices.
 
-## 3. Chuẩn bị phạm vi và mục tiêu của buổi phỏng vấn
+## 3. Preparing Interview Scope and Objectives
 
-Một buổi phỏng vấn hiệu quả cần có câu hỏi cần giải quyết, thay vì chỉ có tên chủ đề “bảo mật”.
+An effective interview needs questions to resolve, rather than just a topic named "security."
 
-### 3.1. Xác định một phạm vi có thể trao đổi cụ thể
+### 3.1. Defining a Specific Discussion Scope
 
-Ví dụ:
+Example:
 
-> Làm rõ ai được xuất hồ sơ thanh toán, cách cấp và thu hồi quyền, những bản sao được tạo ra, bằng chứng truy cập cần lưu và hành vi khi thành phần phụ thuộc gặp lỗi.
+> Clarify who can export payment records, how permissions are granted and revoked, what copies are created, what access evidence must be stored, and system behavior when a dependent component fails.
 
-Phạm vi này giúp chọn đúng người tham gia và giữ cuộc trao đổi tập trung. Nếu phát hiện vấn đề xác thực hoặc phục hồi liên quan, ghi lại mối liên hệ và xác định phần cần hỏi tiếp.
+This scope helps select the right participants and keeps the discussion focused. If related authentication or recovery issues arise, note the connection and identify what needs follow-up questioning.
 
-### 3.2. Chuẩn bị thông tin nền được phép sử dụng
+### 3.2. Preparing Permitted Background Information
 
-Các đầu vào hữu ích gồm sơ đồ luồng công việc, sơ đồ dữ liệu, mô hình đe dọa hiện có, yêu cầu đang áp dụng và các sự cố đã được mô tả bằng dữ liệu phù hợp để chia sẻ.
+Useful inputs include workflow diagrams, data diagrams, existing threat models, applicable requirements, and incidents described using data safe to share.
 
-Không yêu cầu stakeholder gửi mật khẩu, token, khóa bí mật hoặc dữ liệu khách hàng thật chỉ để minh họa. Có thể dùng dữ liệu giả lập, ảnh đã che thông tin hoặc cùng quan sát một thao tác trong phạm vi được cho phép.
+Do not ask stakeholders to send real passwords, tokens, secret keys, or live customer data just for illustration. Synthetic data, redacted screenshots, or observing an operation within authorized scope can be used instead.
 
-### 3.3. Ghi trước điều đã biết và điều chưa biết
+### 3.3. Recording Knowns and Unknowns Beforehand
 
-| Loại thông tin | Ví dụ trước buổi phỏng vấn |
+| Information Type | Pre-Interview Example |
 | --- | --- |
-| Đã biết, có nguồn | Tính năng xuất dữ liệu tạo tệp qua một worker nền |
-| Giả định cần kiểm tra | Quyền xuất chỉ được kiểm tra khi người dùng bấm nút |
-| Câu hỏi nghiệp vụ | Khi người dùng bị thu hồi quyền, có được tải tệp đã tạo không? |
-| Câu hỏi kỹ thuật | Worker kiểm tra quyền vào thời điểm nào? |
-| Quyết định cần có | Mốc bắt đầu và giới hạn thời gian thu hồi quyền |
+| Known, sourced | The export feature generates files via a background worker |
+| Assumption to verify | Export permission is checked only when the user clicks the button |
+| Business question | When a user's permission is revoked, may they still download an already-generated file? |
+| Technical question | At what points does the worker check permissions? |
+| Decision needed | Starting event and time limit for permission revocation |
 
-Đừng biến giả định thành câu khẳng định trong câu hỏi. Thay vì hỏi “Vì worker không kiểm tra quyền nên phải thêm kiểm tra, đúng không?”, hãy hỏi “Worker hiện nhận quyết định quyền từ đâu và kiểm tra lại ở thời điểm nào?”.
+Do not turn assumptions into assertions inside questions. Instead of asking "Since the worker doesn't check permissions, we need to add a check, right?", ask "Where does the worker currently get permission decisions from, and at what points does it re-check?".
 
-### 3.4. Chọn hình thức và thời lượng
+### 3.4. Choosing Format and Duration
 
-Phỏng vấn riêng phù hợp khi cần hiểu công việc của từng vai trò hoặc khi chênh lệch quyền lực khiến người tham gia khó nói về vấn đề. Buổi trao đổi chung phù hợp để đối chiếu thông tin và giải quyết một quyết định đã được chuẩn bị đủ dữ liệu.
+Individual interviews work well when needing to understand a single role's work or when power dynamics make participants hesitant to speak up. Joint sessions work well for reconciling information and resolving a decision prepared with sufficient data.
 
-Một lịch 45 phút có thể được chia như sau:
+A 45-minute schedule can be structured as follows:
 
-| Thời lượng giả định | Nội dung |
+| Hypothetical Duration | Content |
 | --- | --- |
-| 5 phút | Thống nhất mục tiêu, phạm vi và cách ghi nhận |
-| 10 phút | Đi qua một tình huống công việc thực tế |
-| 15 phút | Khai thác dữ liệu, quyền, tình huống lỗi và ngoại lệ |
-| 10 phút | Làm rõ ngưỡng, trách nhiệm và cách kiểm chứng |
-| 5 phút | Đọc lại kết luận, câu hỏi mở và bước tiếp theo |
+| 5 minutes | Agree on goals, scope, and note-taking method |
+| 10 minutes | Walk through a real work scenario |
+| 15 minutes | Explore data, permissions, failure cases, and exceptions |
+| 10 minutes | Clarify thresholds, responsibilities, and verification methods |
+| 5 minutes | Read back conclusions, open questions, and next steps |
 
-Thời lượng là cách tổ chức minh họa. Một luồng phức tạp có thể cần nhiều buổi với mục tiêu riêng.
+Durations are an illustrative structure. A complex flow may require multiple sessions with distinct goals.
 
-## 4. Đặt câu hỏi trung lập và đi từ công việc đến rủi ro
+## 4. Asking Neutral Questions and Moving from Work to Risk
 
-Một trình tự hữu ích là hỏi về công việc trước, sau đó đào sâu tài sản, quyền hạn, tình huống không mong muốn và bằng chứng.
+A useful sequence is asking about the workflow first, then probing assets, permissions, unwanted situations, and evidence.
 
-### 4.1. Mở đầu bằng tình huống cụ thể
+### 4.1. Opening with Concrete Scenarios
 
-Câu hỏi mở giúp stakeholder mô tả theo cách hiểu của họ:
+Open-ended questions help stakeholders describe things in their own understanding:
 
-- “Anh/chị có thể đi qua lần gần nhất cần xuất hồ sơ thanh toán không?”
-- “Dữ liệu đi qua những bước nào từ lúc tạo yêu cầu đến lúc người nhận sử dụng?”
-- “Ai thường tham gia khi yêu cầu có vấn đề?”
-- “Bước nào gây chậm trễ hoặc khiến mọi người phải làm ngoài quy trình?”
+- "Can you walk through the most recent time you needed to export payment records?"
+- "What steps does the data go through from request creation to recipient use?"
+- "Who usually gets involved when a request has an issue?"
+- "Which step causes delays or forces people to work outside the process?"
 
-Sau đó hỏi chi tiết một tình huống thay vì gom nhiều giả định vào một câu.
+Then probe one scenario in detail rather than packing multiple assumptions into a single question.
 
-Ví dụ:
+Example:
 
-> “Tệp được tạo xong rồi người yêu cầu chuyển sang bộ phận khác. Khi họ mở lại liên kết tải, hệ thống nên làm gì?”
+> "The file finishes generating and then the requester transfers to another department. When they reopen the download link, what should the system do?"
 
-Tình huống này giúp khám phá vòng đời quyền và bản sao dữ liệu mà không yêu cầu người nghiệp vụ biết trước khái niệm cache, token hay hàng đợi.
+This scenario uncovers permission lifecycles and data copies without requiring business stakeholders to know terms like cache, token, or queue upfront.
 
-### 4.2. Hỏi cả việc được phép và việc phải bị ngăn
+### 4.2. Asking About Both Allowed and Prohibited Actions
 
-Chỉ hỏi “ai được truy cập” thường chưa đủ. Cần làm rõ các ranh giới:
+Asking only "who has access" is usually insufficient. Boundaries need clarification:
 
-- Người có quyền của khách hàng A có thể xử lý dữ liệu của khách hàng B không?
-- Người gửi yêu cầu có được tự phê duyệt cấp quyền cho mình không?
-- Nhân viên hỗ trợ có được xem toàn bộ dữ liệu hay chỉ thông tin cần cho một yêu cầu?
-- Một tác vụ đã nằm trong hàng đợi có còn được thực hiện sau khi quyền bị thu hồi không?
-- Khi hệ thống không xác định được quyền hiện hành, người dùng còn được thực hiện thao tác nào?
+- Can someone with access for customer A process customer B's data?
+- Can a requester self-approve their own permission grant?
+- Can support agents see all data or only information needed for a specific request?
+- Should a job already in the queue still execute after permission is revoked?
+- When the system cannot determine current permissions, which operations remain allowed?
 
-Các câu trả lời phải gắn với một hành động và phạm vi cụ thể. “Admin được làm mọi thứ” cần được tách thành những quyền thực tế, chứ không kết thúc quá trình phân tích.
+Answers must tie to a specific action and scope. "Admin can do everything" must be broken down into actual permissions, not treated as the end of analysis.
 
-### 4.3. Đào sâu từ tính từ sang điều kiện quan sát được
+### 4.3. Drilling from Adjectives to Observable Conditions
 
-| Stakeholder nói | Câu hỏi tiếp theo |
+| Stakeholder Says | Follow-up Question |
 | --- | --- |
-| “Phải bảo mật” | Cần bảo vệ dữ liệu hay thao tác nào, trước ai và trong tình huống nào? |
-| “Thu hồi ngay” | Mốc bắt đầu là lúc nào, chậm tối đa bao lâu, phạm vi nào phải ngừng chấp nhận quyền? |
-| “Ghi đầy đủ log” | Sự kiện nào, trường nào, ai cần tra cứu, trong bao lâu và dữ liệu nào không được ghi? |
-| “Không được mất dữ liệu” | Đang nói đến giao dịch nào, sự cố nào và mức mất dữ liệu chấp nhận được là bao nhiêu? |
-| “Khôi phục nhanh” | Chức năng nào phải hoạt động trở lại và lấy dấu hiệu nào làm mốc kết thúc? |
-| “Chỉ người có thẩm quyền” | Ai cấp thẩm quyền, theo phạm vi nào và khi nào thẩm quyền hết hiệu lực? |
+| "Must be secure" | Which data or operations need protection, against whom, and in which situations? |
+| "Revoke immediately" | When does the clock start, what is the maximum delay, and which scopes must stop honoring the permission? |
+| "Log everything" | Which events, which fields, who needs to query them, for how long, and which data must not be logged? |
+| "Zero data loss" | Which transactions, which failure scenarios, and what is the acceptable data loss window? |
+| "Recover quickly" | Which functions must resume, and what signal marks completion? |
+| "Authorized people only" | Who grants authorization, within what scope, and when does it expire? |
 
-Không tự diễn giải “ngay” thành một số giây hoặc “đầy đủ” thành ghi toàn bộ payload. Nếu chưa chốt được ngưỡng, ghi rõ câu hỏi mở và người cần xác nhận.
+Do not unilaterally translate "immediately" into a number of seconds or "everything" into logging entire payloads. If a threshold cannot be finalized yet, record the open question and the person needed to confirm it.
 
-### 4.4. Tránh câu hỏi dẫn dắt giải pháp
+### 4.4. Avoiding Solution-Leading Questions
 
-**Dẫn dắt:**
+**Leading:**
 
-> “Chúng ta cần dùng MFA cho mọi tài khoản để bảo mật hơn, đúng không?”
+> "We need MFA for every account to be more secure, right?"
 
-**Trung lập hơn:**
+**More neutral:**
 
-> “Những thao tác nào gây thiệt hại lớn nếu bị người khác thực hiện dưới danh tính người dùng? Với các thao tác đó, hiện cần xác minh danh tính ở mức nào và có ràng buộc nào đã được phê duyệt?”
+> "Which operations cause major harm if performed by someone else under a user's identity? For those operations, what level of identity verification is currently needed and what constraints have been approved?"
 
-Sau khi hiểu mục tiêu và ràng buộc, nhóm mới đánh giá phương án xác thực. Nếu đã tồn tại yêu cầu MFA bắt buộc trong phạm vi, dùng buổi phỏng vấn để làm rõ cách áp dụng và ngoại lệ, không đưa lại nghĩa vụ đã xác nhận thành một cuộc biểu quyết.
+Only after understanding goals and constraints should the team evaluate authentication options. If a mandatory MFA requirement already exists within scope, use the interview to clarify how it applies and its exceptions—do not put an already-confirmed obligation back up for a vote.
 
-## 5. Khai thác đủ các miền yêu cầu bảo mật
+## 5. Covering All Security Requirement Domains
 
-Có thể dùng bảng sau làm khung câu hỏi, điều chỉnh theo luồng công việc đang phân tích.
+The table below can serve as a question framework, adjusted to the workflow under analysis.
 
-| Miền yêu cầu | Câu hỏi để bắt đầu | Điểm cần làm rõ |
+| Requirement Domain | Starting Question | Points to Clarify |
 | --- | --- | --- |
-| Xác thực | Hệ thống biết người hoặc dịch vụ đang thao tác là ai bằng cách nào? | Vòng đời danh tính, tài khoản dùng chung, thao tác nhạy cảm, mất thiết bị, khôi phục tài khoản |
-| Phân quyền | Ai được làm gì với dữ liệu của ai? | Phạm vi khách hàng, quyền trên đối tượng, phê duyệt, thu hồi, tác vụ nền và truy cập hỗ trợ |
-| Bảo vệ dữ liệu | Dữ liệu được tạo, truyền, lưu và chia sẻ ở những đâu? | Phân loại, bản sao, môi trường thử nghiệm, vùng tạm, xuất tệp, mã hóa và quản lý khóa |
-| Logging | Khi có nghi vấn, ai cần biết điều gì đã xảy ra? | Sự kiện, định danh, mốc thời gian, kết quả, bảo vệ log, tra cứu, dữ liệu cần loại khỏi log |
-| Phục hồi | Sau sự cố, cần phục hồi chức năng và trạng thái nào? | RTO, RPO, thứ tự phụ thuộc, khóa, quyền, nhật ký, cách xác minh sau phục hồi |
-| Tích hợp và nhà cung cấp | Một bên khác nhận dữ liệu hoặc thực hiện thao tác thay hệ thống thế nào? | Danh tính dịch vụ, giới hạn quyền, lỗi phụ thuộc, trách nhiệm và bằng chứng |
+| Authentication | How does the system know who the acting person or service is? | Identity lifecycle, shared accounts, sensitive operations, lost devices, account recovery |
+| Authorization | Who can do what with whose data? | Customer scope, object-level permissions, approvals, revocation, background jobs, and support access |
+| Data protection | Where is data created, transmitted, stored, and shared? | Classification, copies, test environments, temp areas, file exports, encryption, and key management |
+| Logging | When there is suspicion, who needs to know what happened? | Events, identifiers, timestamps, outcomes, log protection, lookup, data to exclude from logs |
+| Recovery | After an incident, which functions and state must be restored? | RTO, RPO, dependency order, keys, permissions, logs, post-recovery verification |
+| Integrations and suppliers | How does another party receive data or act on the system's behalf? | Service identity, permission limits, dependency failures, responsibilities, and evidence |
 
-Với RTO, cần làm rõ thời gian tối đa từ mốc bắt đầu sự cố đã thống nhất đến lúc chức năng được xác nhận phục hồi. Với RPO, cần làm rõ mức mất dữ liệu chấp nhận được, thường biểu diễn bằng khoảng thời gian, cùng cách đối chiếu dữ liệu thực tế.
+For RTO, clarify the maximum time from the agreed incident start mark to when the function is confirmed recovered. For RPO, clarify the acceptable data loss level, usually expressed as a time interval, along with how actual data is reconciled.
 
-Không yêu cầu stakeholder nghiệp vụ chọn thuật toán mã hóa hoặc thiết kế giao thức. Họ cần giúp xác nhận tài sản, hậu quả và ràng buộc. Nhóm kỹ thuật chịu trách nhiệm đề xuất phương án đáp ứng và trình bày tác động để người có thẩm quyền ra quyết định.
+Do not ask business stakeholders to pick cryptographic algorithms or design protocols. They need to help confirm assets, consequences, and constraints. The engineering team is responsible for proposing options to meet them and presenting impacts so authorized decision-makers can decide.
 
-### Gắn câu hỏi với mô hình đe dọa
+### Tying Questions to the Threat Model
 
-Với mỗi hành động quan trọng, có thể hỏi:
+For each critical action, ask:
 
-1. Ai có động cơ hoặc khả năng thực hiện ngoài ý muốn?
-2. Nếu danh tính bị chiếm dụng hoặc quyền bị cấp sai, điều gì xảy ra?
-3. Dữ liệu có thể bị xem, sửa, xuất hoặc xóa ở bước nào?
-4. Làm sao phát hiện và tái dựng được sự việc?
-5. Làm sao khôi phục mà không đưa trở lại quyền đã thu hồi hoặc dữ liệu đã quyết định xóa?
+1. Who has the motive or capability to execute it unintendedly or maliciously?
+2. If an identity is compromised or permissions are misassigned, what happens?
+3. At which steps can data be viewed, modified, exported, or deleted?
+4. How can the event be detected and reconstructed?
+5. How to recover without reintroducing revoked permissions or data marked for deletion?
 
-Câu trả lời là đầu vào cho phân tích rủi ro. Chưa có bằng chứng không đồng nghĩa sự kiện chắc chắn đã xảy ra; chưa từng có sự cố được ghi nhận cũng không chứng minh rủi ro không tồn tại.
+Answers feed into risk analysis. Lack of evidence does not mean an event definitely happened; nor does having zero recorded incidents prove no risk exists.
 
-## 6. Điều phối cuộc phỏng vấn và quan sát công việc
+## 6. Facilitating Interviews and Observing Work
 
-Người điều phối cần tạo điều kiện để stakeholder mô tả chính xác, đồng thời giữ rõ mục tiêu của buổi làm việc.
+The facilitator needs to enable stakeholders to describe things accurately while keeping session goals clear.
 
-### Trước khi vào nội dung
+### Before Diving into Content
 
-- Nêu mục đích, phạm vi và cách sử dụng kết quả.
-- Thống nhất cách ghi chép, người được xem biên bản và có ghi âm hay không.
-- Nhắc dùng ví dụ đã che dữ liệu hoặc dữ liệu giả lập.
-- Làm rõ cuộc trao đổi dùng để hiểu công việc và yêu cầu, tránh biến thành đánh giá cá nhân.
+- State the purpose, scope, and how results will be used.
+- Agree on note-taking, who may view the notes, and whether recording is allowed.
+- Remind participants to use masked or synthetic examples.
+- Make clear the conversation is to understand workflows and requirements, avoiding personal evaluation.
 
-Không tự ghi âm hoặc đưa nội dung cuộc trao đổi lên một công cụ khác khi chưa thống nhất cách thu thập và sử dụng.
+Do not record or feed conversation content into another tool without prior agreement on collection and usage.
 
-### Trong khi trao đổi
+### During the Discussion
 
-Cho stakeholder trình bày một luồng hoàn chỉnh trước khi đi sâu từng điểm. Khi nghe một kết luận chung, yêu cầu ví dụ cụ thể hoặc cách họ biết kết luận đó.
+Let the stakeholder walk through a complete flow before drilling into individual points. When hearing a broad conclusion, ask for concrete examples or how they know that conclusion.
 
-Có thể nhờ họ mô tả hoặc minh họa thao tác bằng dữ liệu phù hợp:
+Ask them to describe or demonstrate an operation with appropriate data:
 
-> “Ở bước này, anh/chị có thể chỉ ra thông tin nào cho biết mình đang làm việc với đúng khách hàng không?”
+> "At this step, can you point out which information tells you that you are working with the right customer?"
 
-Quan sát giúp kiểm tra sự khác biệt giữa điều người dùng nghĩ hệ thống làm và điều hệ thống thực sự thể hiện. Tuy nhiên, một lần quan sát không đủ khẳng định mọi trường hợp đều hành xử giống nhau.
+Observation checks the gap between what users think the system does and what the system actually exhibits. However, a single observation does not prove all cases behave identically.
 
-Nếu người tham gia chuyển sang đề xuất giải pháp, ghi nhận rồi quay lại mục tiêu:
+If a participant shifts to proposing solutions, note it and return to the goal:
 
-> “Tôi ghi lại đề xuất thêm một bước phê duyệt. Hậu quả nào khiến bước này cần thiết, và những trường hợp nào cần áp dụng?”
+> "I've noted the suggestion to add an approval step. What consequence makes this step necessary, and which cases should it apply to?"
 
-Nếu phát hiện một sự cố đang diễn ra, chuyển thông tin qua quy trình xử lý phù hợp của tổ chức. Buổi thu thập yêu cầu không thay thế công việc ứng cứu.
+If an ongoing incident is discovered, route the information through the organization's appropriate incident process. A requirements elicitation session does not replace incident response.
 
-### Khi có người ghi chép riêng
+### When a Dedicated Note-Taker Is Present
 
-Phân công một người điều phối và một người ghi chép có thể giúp giảm bỏ sót. Người ghi chép cần đánh dấu câu nào là phát biểu của stakeholder, câu nào là suy luận của nhóm và câu nào cần kiểm tra thêm. Không sửa lời người tham gia thành một quyết định mạnh hơn điều họ đã nói.
+Assigning one facilitator and one note-taker helps reduce omissions. The note-taker should mark which statements are stakeholder quotes, which are team inferences, and which need further verification. Do not rewrite a participant's words into a stronger decision than what they actually said.
 
-## 7. Ghi nhận thông tin với trạng thái và nguồn rõ ràng
+## 7. Recording Information with Clear Status and Sources
 
-Biên bản nên bảo toàn được ý nghĩa và mức độ chắc chắn của thông tin.
+Notes should preserve the meaning and certainty level of the information.
 
-| Loại ghi nhận | Ví dụ | Cách sử dụng |
+| Record Type | Example | How to Use |
 | --- | --- | --- |
-| Mô tả hiện trạng | Nhân viên cho biết đang tải tệp rồi gửi lại cho quản lý | Kiểm tra luồng thực tế và các bản sao phát sinh |
-| Mục tiêu nghiệp vụ | Chỉ người thuộc nhóm được giao nhiệm vụ mới được xuất dữ liệu | Đầu vào để làm rõ quyền và phạm vi |
-| Sự cố được kể lại | Có lần người chuyển bộ phận vẫn tải được báo cáo cũ | Ghi nguồn, thời điểm và yêu cầu xác minh; chưa coi là bằng chứng kỹ thuật |
-| Ràng buộc có nguồn | Người có thẩm quyền dẫn một chính sách đã phê duyệt | Xác nhận phiên bản và phạm vi của chính sách |
-| Đề xuất | Dừng quyền trong tối đa 10 phút | Đưa vào danh sách cần đánh giá và xác nhận |
-| Giả định | Liên kết tải có thể sử dụng mà không kiểm tra lại quyền | Chuyển thành câu hỏi hoặc nhiệm vụ kiểm tra |
-| Quyết định đã xác nhận | Chủ sở hữu có thẩm quyền phê duyệt ngưỡng và phạm vi thu hồi | Cập nhật yêu cầu và tiêu chí chấp nhận theo quyết định |
+| Current-state description | Staff report downloading files and forwarding them to managers | Inspect actual flows and resulting data copies |
+| Business objective | Only members of the assigned group may export data | Input for clarifying permissions and scope |
+| Recounted incident | Once someone who switched departments still downloaded old reports | Record source, timeframe, and request verification; not yet technical proof |
+| Sourced constraint | An authorized person cites an approved policy | Confirm the policy's version and scope |
+| Proposal | Terminate permissions within at most 10 minutes | Add to list for evaluation and confirmation |
+| Assumption | Download links might be usable without re-checking permissions | Turn into a question or verification task |
+| Confirmed decision | Authorized owner approves revocation threshold and scope | Update requirements and acceptance criteria per decision |
 
-Một biểu mẫu ghi nhận tối thiểu có thể là:
+A minimal capture template might be:
 
 ```text
-Mã ghi nhận:
-Buổi phỏng vấn và ngày:
-Người cung cấp thông tin, vai trò:
-Phát biểu hoặc nội dung quan sát:
-Loại thông tin: hiện trạng / mục tiêu / giả định / đề xuất / quyết định
-Luồng và dữ liệu liên quan:
-Rủi ro hoặc hậu quả được nêu:
-Tài liệu hoặc bằng chứng tham chiếu:
-Điểm cần làm rõ:
-Người cần xác nhận:
-Hạn xử lý:
-Liên kết yêu cầu dự thảo:
-Trạng thái:
+Record ID:
+Interview session and date:
+Informant, role:
+Statement or observation:
+Information type: current state / objective / assumption / proposal / decision
+Related flow and data:
+Stated risk or consequence:
+Referenced documents or evidence:
+Points needing clarification:
+Person to confirm:
+Due date:
+Linked draft requirement:
+Status:
 ```
 
-Không nhất thiết dùng nguyên mẫu này trong mọi công cụ. Điều quan trọng là không mất nguồn, phạm vi, trạng thái và trách nhiệm xử lý.
+It is not necessary to use this exact template in every tool. What matters is not losing the source, scope, status, and handling responsibility.
 
-Nếu hai người đưa ra thông tin khác nhau, giữ cả hai cùng nguồn tương ứng. Đừng ghi câu dung hòa mơ hồ chỉ để biên bản trông thống nhất.
+If two people give conflicting information, keep both with their respective sources. Do not write a vague compromise sentence just to make the notes look unified.
 
-## 8. Ví dụ phỏng vấn về quyền xuất hồ sơ thanh toán
+## 8. Interview Example on Payment Record Export Permissions
 
-Giả sử một dịch vụ SaaS có nhiều khách hàng. Nhân viên tài chính yêu cầu xuất hồ sơ thanh toán; worker tạo tệp và cung cấp liên kết tải. Tính năng có API, giao diện và kênh hỗ trợ vận hành.
+Suppose a SaaS service has multiple customers. Finance staff request exports of payment records; a worker generates the file and provides a download link. The feature has an API, a UI, and an operational support channel.
 
-Nhóm phân tích gặp người dùng tài chính, người quản lý tài chính, nhóm hỗ trợ và người phụ trách vận hành. Đoạn hội thoại giả định sau minh họa cách đào sâu:
+The analysis team meets with finance users, the finance manager, support staff, and an operations representative. The following hypothetical dialogue illustrates how to probe deeper:
 
-**Người phân tích:** “Anh/chị có thể mô tả lần xuất hồ sơ gần nhất?”
+**Analyst:** "Can you describe your most recent record export?"
 
-**Nhân viên tài chính:** “Tôi chọn kỳ thanh toán rồi tải tệp để đối chiếu. Có lúc tệp được tạo khá lâu nên tôi mở lại liên kết sau.”
+**Finance staff:** "I select the billing period and download the file to reconcile. Sometimes the file takes quite a while to generate, so I reopen the link later."
 
-**Người phân tích:** “Từ lúc gửi yêu cầu đến lúc tải, điều gì có thể thay đổi về quyền của người yêu cầu?”
+**Analyst:** "Between submitting the request and downloading, what might change about the requester's permissions?"
 
-**Người quản lý tài chính:** “Người đó có thể chuyển nhóm. Chúng tôi muốn họ không tiếp tục lấy được dữ liệu sau khi quyền đã bị thu hồi.”
+**Finance manager:** "That person could switch groups. We want them not to continue getting data once their permission has been revoked."
 
-**Người phân tích:** “Đối với tệp đã tạo và tác vụ đang chạy, mong muốn đó áp dụng như thế nào?”
+**Analyst:** "For already-generated files and running jobs, how should that expectation apply?"
 
-**Người quản lý tài chính:** “Tôi muốn áp dụng cho cả hai. Giới hạn 10 phút từ lúc hệ thống tiếp nhận lệnh thu hồi là đề xuất của tôi; cần người phụ trách chính sách quyền xác nhận.”
+**Finance manager:** "I want it to apply to both. A 10-minute limit from when the system accepts the revocation command is my proposal; the permission policy owner needs to confirm it."
 
-**Người vận hành:** “Hiện một số quyết định quyền được cache. Tôi chưa có số đo cho mọi điểm truy cập, cần kiểm tra API, worker và đường tải.”
+**Operations rep:** "Currently some permission decisions are cached. I don't have measurements across every access point yet; we need to check the API, worker, and download path."
 
-**Người phân tích:** “Tôi ghi ngưỡng 10 phút là đề xuất, và năng lực thu hồi hiện tại là chưa xác minh. Ai xác nhận phạm vi và ai thu số đo?”
+**Analyst:** "I'll record the 10-minute threshold as a proposal, and current revocation capability as unverified. Who confirms the scope and who collects the measurements?"
 
-**Người quản lý tài chính:** “Chủ sở hữu chính sách quyền xác nhận phạm vi; nhóm ứng dụng và vận hành kiểm tra các điểm thực thi.”
+**Finance manager:** "The permission policy owner confirms the scope; the application and operations teams check the enforcement points."
 
-**Nhóm hỗ trợ:** “Khi khách hàng gặp lỗi, chúng tôi cần kiểm tra yêu cầu xuất để biết đang kẹt ở đâu.”
+**Support team:** "When customers hit errors, we need to inspect export requests to see where they're stuck."
 
-**Người phân tích:** “Để chẩn đoán, nhóm cần đọc nội dung hồ sơ hay chỉ cần trạng thái tác vụ và mã lỗi?”
+**Analyst:** "To diagnose, does the team need to read record contents or only job status and error codes?"
 
-**Nhóm hỗ trợ:** “Phần lớn chỉ cần trạng thái, thời điểm và mã lỗi. Trường hợp phải xem nội dung cần có xử lý riêng.”
+**Support team:** "Mostly just status, timestamps, and error codes. Cases needing to view content require separate handling."
 
-Đoạn trao đổi tạo ra ba kết quả khác nhau: nhu cầu thu hồi quyền, thông tin kỹ thuật cần xác minh và một ngoại lệ hỗ trợ chưa được đặc tả. Không nên gom chúng thành câu “hỗ trợ có quyền truy cập mọi báo cáo, còn người dùng bị thu hồi sau 10 phút”.
+This exchange produces three distinct outputs: a permission revocation need, technical information needing verification, and an unspecified support exception. They should not be collapsed into "support can access all reports, and users are revoked after 10 minutes."
 
-## 9. Chuyển ghi nhận thành yêu cầu dự thảo
+## 9. Converting Notes into Draft Requirements
 
-Sau buổi phỏng vấn, không sao chép nguyên mọi câu nói vào backlog dưới dạng mệnh lệnh. Cần tách thông tin, kiểm tra cách hiểu và xác định trạng thái.
+After the interview, do not copy every spoken sentence straight into the backlog as a mandate. Information must be separated, understanding verified, and status established.
 
-### 9.1. Lập bảng chuyển đổi
+### 9.1. Building a Conversion Table
 
-| Ghi nhận từ ví dụ | Ý nghĩa cần phân tích | Đầu ra phù hợp |
+| Note from Example | Meaning to Analyze | Appropriate Output |
 | --- | --- | --- |
-| Người dùng có thể tải tệp sau khi tác vụ hoàn tất khá lâu | Quyền cần được xem xét tại thời điểm cung cấp dữ liệu | Yêu cầu phân quyền cho đường tải và câu hỏi về liên kết cũ |
-| Người quản lý muốn chặn quyền cũ trên cả tác vụ đang chạy | Thu hồi phải bao phủ nhiều điểm thực thi | Yêu cầu dự thảo về thu hồi và xử lý kết quả xuất |
-| Ngưỡng 10 phút mới là đề xuất | Chưa có quyết định cuối cùng về giới hạn thời gian | Điểm mở gắn với người có thẩm quyền xác nhận |
-| Một số quyết định quyền được cache | Có khả năng chậm cập nhật quyền | Nhiệm vụ đo lường và phân tích giới hạn cache |
-| Hỗ trợ phần lớn chỉ cần trạng thái và mã lỗi | Có thể giảm nhu cầu đọc dữ liệu nghiệp vụ | Phương án quyền chẩn đoán giới hạn, cần xác nhận riêng |
-| Trường hợp phải xem nội dung chưa có quy trình | Ngoại lệ có thể tạo đường truy cập rộng | Câu hỏi về phê duyệt, phạm vi, thời hạn và audit |
+| Users can download files long after the job completes | Permissions must be evaluated at data delivery time | Authorization requirement for download path and question on old links |
+| Manager wants old permissions blocked even on running jobs | Revocation must cover multiple enforcement points | Draft requirement on revocation and export output handling |
+| 10-minute threshold is only a proposal | No final decision yet on the time limit | Open item tied to the person with confirmation authority |
+| Some permission decisions are cached | Potential delay in permission updates | Measurement task and cache-limit analysis |
+| Support mostly needs only status and error codes | Possible to reduce business data exposure | Limited diagnostic permission option, needing separate confirmation |
+| Cases needing content inspection lack a procedure | Exceptions can create overly broad access paths | Questions on approval, scope, duration, and audit |
 
-### 9.2. Dự thảo yêu cầu phân quyền
+### 9.2. Draft Authorization Requirement
 
-**Mã:** SEC-EXP-AUTHZ-01.  
-**Trạng thái:** dự thảo, chờ xác nhận phạm vi và quy tắc quyền.
+**ID:** SEC-EXP-AUTHZ-01.  
+**Status:** draft, awaiting confirmation of scope and permission rules.
 
-> Hệ thống chỉ được cung cấp hồ sơ thanh toán cho một người dùng khi quyết định phân quyền hợp lệ cho phép người đó thực hiện thao tác tương ứng trên dữ liệu thuộc đúng khách hàng. Kiểm tra phải được thực thi ở phía máy chủ trên API yêu cầu xuất, tại điểm worker quyết định cung cấp kết quả và trên đường tải tệp.
+> The system must provide payment records to a user only when a valid authorization decision permits that user to perform the corresponding operation on data belonging to the right customer. Checks must be enforced server-side on the export request API, at the point where the worker decides to deliver results, and on the file download path.
 
-**Rủi ro liên quan:** lấy dữ liệu của khách hàng khác hoặc dùng một đường đi không kiểm tra quyền.
+**Related risk:** obtaining another customer's data or taking a path that skips permission checks.
 
-**Điểm cần hoàn tất:**
+**Items to finalize:**
 
-- Tên quyền và quy tắc xác định khách hàng từ ngữ cảnh đáng tin cậy.
-- Cách gắn tập dữ liệu và tệp kết quả với khách hàng.
-- Hành vi khi không lấy được một quyết định quyền còn hiệu lực.
-- Những đường truy cập vận hành hoặc tích hợp cần có yêu cầu tương ứng.
+- Permission names and rules for determining the customer from a trusted context.
+- How datasets and output files are bound to a customer.
+- Behavior when a valid permission decision cannot be obtained.
+- Which operational or integration access paths require corresponding requirements.
 
-**Tiêu chí kiểm chứng dự kiến:**
+**Expected verification criteria:**
 
-- Người có quyền phù hợp được xuất dữ liệu trong phạm vi.
-- Người chỉ có quyền của khách hàng A không được xuất hoặc tải tệp của B.
-- Gọi trực tiếp API, sửa định danh đối tượng hoặc dùng lại liên kết không bỏ qua kiểm tra quyền.
-- Worker không cung cấp kết quả cho một yêu cầu có phạm vi quyền không hợp lệ.
+- Users with appropriate permissions can export data within scope.
+- Users with permissions only for customer A cannot export or download B's files.
+- Direct API calls, tampering with object IDs, or reusing links do not bypass permission checks.
+- The worker does not deliver results for a request with an invalid permission scope.
 
-Đây chưa phải một yêu cầu được phê duyệt hoàn chỉnh nếu các quy tắc còn mở chưa được chốt. Phần rõ có thể được phân tích và thử nghiệm kỹ thuật, nhưng không che phần thiếu bằng một nhãn hoàn thành.
+This is not yet a fully approved requirement if open rules remain unlocked. Clear parts can be analyzed and technically prototyped, but do not mask missing parts with a "completed" label.
 
-### 9.3. Dự thảo yêu cầu thu hồi quyền
+### 9.3. Draft Revocation Requirement
 
-**Mã:** SEC-EXP-REV-01.  
-**Trạng thái:** dự thảo; ngưỡng 10 phút và cách xử lý tác vụ đang chạy chờ xác nhận.
+**ID:** SEC-EXP-REV-01.  
+**Status:** draft; 10-minute threshold and handling of running jobs await confirmation.
 
-> Trong tối đa 10 phút kể từ khi hệ thống tiếp nhận thành công một lệnh thu hồi quyền hợp lệ và trả mã xác nhận, các điểm thực thi trong phạm vi phải ngừng cho phép cung cấp hồ sơ thanh toán dựa trên quyền đã bị thu hồi.
+> Within at most 10 minutes after the system successfully receives a valid permission revocation command and returns a confirmation ID, enforcement points in scope must stop allowing delivery of payment records based on the revoked permission.
 
-Trong bản dự thảo này, phạm vi được đề xuất gồm API, phiên đang tồn tại, cache quyết định quyền, worker và đường tải tệp. Phương án được đề xuất cho tác vụ đang chạy là kiểm tra lại trước khi cung cấp kết quả và không công bố kết quả cho chủ thể đã mất quyền.
+In this draft, the proposed scope covers the API, active sessions, permission decision caches, the worker, and the file download path. The proposed option for running jobs is to re-check before delivering results and not publish results to a subject who has lost permission.
 
-Cần xác định người có thẩm quyền xác nhận phương án. Không tự chuyển lời “tôi muốn áp dụng cho cả hai” thành quyết định kỹ thuật cuối cùng khi chưa đối chiếu tính khả thi và trách nhiệm.
+Identify who has authority to confirm the approach. Do not turn "I want it to apply to both" into a final technical decision without cross-checking feasibility and responsibility.
 
-Mốc tiếp nhận lệnh phải có dấu hiệu quan sát được, chẳng hạn mã xác nhận và bản ghi thời gian của dịch vụ tiếp nhận. Thời điểm người quản trị mở màn hình hoặc bắt đầu nhập biểu mẫu không phải cùng mốc đo.
+The command acceptance mark must have an observable signal, such as a confirmation ID and timestamp from the receiving service. When an admin opens the screen or starts filling out the form is not the same measurement point.
 
-Nếu ngưỡng được thay đổi sau khi xem xét tác động, phải cập nhật yêu cầu, quyết định, bộ kiểm thử và phần truyền đạt tới các nhóm liên quan.
+If the threshold changes after impact review, update the requirement, decision, test suite, and communications to relevant teams.
 
-### 9.4. Dự thảo yêu cầu logging
+### 9.4. Draft Logging Requirement
 
-**Mã:** SEC-EXP-AUD-01.  
-**Trạng thái:** dự thảo, còn thiếu quyết định lưu giữ và hành vi khi ghi log lỗi.
+**ID:** SEC-EXP-AUD-01.  
+**Status:** draft, still missing retention decisions and behavior when logging fails.
 
-> Các yêu cầu xuất, quyết định từ chối và kết quả cung cấp tệp phải tạo sự kiện đủ để liên kết chủ thể, khách hàng, tập dữ liệu, thời điểm, hành động, kết quả và mã liên kết của luồng xử lý. Nhật ký không được chứa nội dung hồ sơ thanh toán hoặc thông tin xác thực bí mật.
+> Export requests, denial decisions, and file delivery outcomes must generate events sufficient to link subject, customer, dataset, timestamp, action, outcome, and processing flow correlation ID. Logs must not contain payment record contents or secret authentication credentials.
 
-Các trường được đề xuất nhằm hỗ trợ truy cứu và chẩn đoán. Cần xác nhận nhu cầu điều tra, quyền xem log, cách bảo vệ log, thời gian lưu và khả năng tra cứu.
+Proposed fields support investigation and diagnostics. Confirm investigative needs, log viewing permissions, log protection, retention duration, and searchability.
 
-Không tự thêm “lưu 90 ngày” hoặc “ghi toàn bộ request” chỉ vì người tham gia yêu cầu “có log”. Đó là các quyết định mới, cần có căn cứ và người xác nhận.
+Do not invent "retain 90 days" or "log full requests" just because participants asked for "logs." Those are new decisions requiring basis and a confirmer.
 
-### 9.5. Phân biệt yêu cầu phục hồi với ước lượng kỹ thuật
+### 9.5. Separating Recovery Requirements from Technical Estimates
 
-Giả sử một người nghiệp vụ đề nghị khôi phục trong 2 giờ, còn người vận hành ước tính cấu hình hiện tại cần khoảng 6 giờ.
+Suppose a business stakeholder asks for recovery within 2 hours, while operations estimates the current setup takes around 6 hours.
 
-| Phát biểu | Đúng vai trò của thông tin |
+| Statement | True Role of the Information |
 | --- | --- |
-| “Nghiệp vụ chỉ chịu được gián đoạn tối đa 2 giờ” | Nhu cầu và tác động cần được người có thẩm quyền xác nhận |
-| “Hiện phục hồi có thể mất khoảng 6 giờ” | Ước lượng năng lực, cần đo hoặc diễn tập để có bằng chứng |
-| “Nên mua thêm hạ tầng” | Một phương án, chưa phải yêu cầu nghiệp vụ |
-| “Chọn mức nào để phát hành?” | Quyết định cần đối chiếu nhu cầu, rủi ro, nguồn lực và thẩm quyền |
+| "The business can tolerate at most a 2-hour outage" | Need and impact requiring confirmation by an authorized owner |
+| "Currently recovery might take around 6 hours" | Capacity estimate needing measurement or a drill for evidence |
+| "We should buy more infrastructure" | One option, not yet a business requirement |
+| "Which level do we choose for release?" | Decision requiring comparison of need, risk, resources, and authority |
 
-Phỏng vấn phải làm rõ chức năng cần phục hồi, mốc thời gian, phụ thuộc và cách xác nhận hệ thống hoạt động an toàn. Không lấy thời gian khởi động máy chủ làm toàn bộ thời gian phục hồi dịch vụ.
+Interviews must clarify functions needing recovery, timelines, dependencies, and how safe system operation is confirmed. Do not treat server boot time as the entire service recovery time.
 
-## 10. Khai thác cách kiểm chứng ngay trong phỏng vấn
+## 10. Eliciting Verification Methods During the Interview
 
-Hỏi stakeholder “làm sao biết hệ thống đã đáp ứng?” thường giúp phát hiện điều kiện còn thiếu.
+Asking stakeholders "how will you know the system meets this?" often reveals missing conditions.
 
-Ví dụ:
+Example:
 
-> “Nếu đã thu hồi quyền, anh/chị sẽ kiểm tra tình huống nào để tin rằng người dùng không còn lấy được dữ liệu?”
+> "Once permission is revoked, which scenario would you test to trust that the user can no longer obtain the data?"
 
-Người dùng có thể nghĩ tới việc bấm lại nút xuất; người vận hành nghĩ tới cache; người phát triển nghĩ tới tác vụ nền. Kết hợp các góc nhìn tạo ra phạm vi kiểm thử đầy đủ hơn.
+Users may think of clicking the export button again; operations thinks of cache; developers think of background jobs. Combining perspectives produces more complete test coverage.
 
-Với yêu cầu thu hồi dự thảo, có thể đề xuất:
+For the draft revocation requirement, one might propose:
 
-| Tình huống | Kết quả cần xác nhận | Bằng chứng dự kiến |
+| Scenario | Outcome to Confirm | Expected Evidence |
 | --- | --- | --- |
-| Yêu cầu xuất mới sau khi hết giới hạn thu hồi | Bị từ chối nếu dựa trên quyền đã mất | Mã lệnh thu hồi, thời gian và quyết định quyền |
-| Phiên được tạo trước khi thu hồi | Không duy trì quyền vượt giới hạn đã chốt | Kết quả gọi API bằng phiên cũ |
-| Worker đã nhận tác vụ nhưng chưa cung cấp kết quả | Hành xử theo quyết định về tác vụ đang chạy | Mốc xử lý của worker và trạng thái công bố tệp |
-| Liên kết tải được tạo trước khi thu hồi | Không cung cấp dữ liệu sau khi quyền không còn hợp lệ | Kết quả tải và sự kiện liên quan |
-| Một nút còn cache quyền cũ | Không vượt giới hạn thu hồi đã được phê duyệt | Kết quả trên từng nhóm điểm thực thi |
-| Dịch vụ quyết định quyền gặp lỗi | Thực hiện hành vi lỗi đã được đặc tả | Kết quả thử lỗi phụ thuộc và log quyết định |
+| New export request after revocation limit | Denied if relying on lost permission | Revocation command ID, timestamp, and permission decision |
+| Session created prior to revocation | Does not retain permissions beyond agreed limit | Result of calling API with old session |
+| Worker picked up job but has not delivered result | Behaves per decision on running jobs | Worker processing timestamps and file publication status |
+| Download link created prior to revocation | Does not serve data after permission becomes invalid | Download result and related events |
+| One node still caches old permission | Does not exceed approved revocation limit | Results across each group of enforcement points |
+| Permission decision service fails | Executes specified failure behavior | Dependency fault test result and decision logs |
 
-Trong phỏng vấn, mục tiêu là xác nhận kỳ vọng quan sát được và phạm vi. Nhóm kỹ thuật và kiểm thử sẽ thiết kế cách tạo dữ liệu thử, kiểm soát đồng hồ, mô phỏng lỗi và thu hiện vật.
+In interviews, the goal is confirming observable expectations and scope. Engineering and QA will design how to create test data, control clocks, simulate faults, and collect artifacts.
 
-Không phải mọi tuyên bố đều chứng minh được bằng một bài kiểm thử:
+Not every claim can be proven by a single test:
 
-- Quyền được cấp sau phê duyệt cần kiểm tra lịch sử và danh tính người phê duyệt.
-- Dữ liệu được giữ hoặc xóa theo thời hạn cần xem cấu hình, cơ chế thực thi và bằng chứng vận hành.
-- Dịch vụ có thể phục hồi cần diễn tập theo kịch bản, đo thời gian và đối chiếu dữ liệu.
-- Nhà cung cấp thực hiện một phần kiểm soát cần có bằng chứng phù hợp với đúng dịch vụ và trách nhiệm.
+- Permissions granted after approval require checking history and approver identity.
+- Data retained or deleted on schedule requires inspecting configuration, enforcement mechanisms, and operational evidence.
+- Service recoverability requires scenario drills, timing measurements, and data reconciliation.
+- Controls partially operated by a supplier require evidence matching the specific service and responsibility.
 
-Câu “nhóm nói đã có” là đầu vào để tìm bằng chứng, không phải bản thân bằng chứng hoàn tất.
+"The team says it's already there" is an input to look for evidence, not finished evidence itself.
 
-## 11. Quản lý câu hỏi mở và theo dõi việc xác nhận
+## 11. Managing Open Questions and Tracking Confirmation
 
-Một câu hỏi chưa có đáp án không làm buổi phỏng vấn thất bại. Vấn đề là bỏ quên nó hoặc để người triển khai tự quyết định mà không ghi nhận.
+An unanswered question does not make an interview a failure. The problem is forgetting it or letting implementers decide on their own without recording it.
 
-Ví dụ danh sách theo dõi sau buổi phỏng vấn:
+Example tracking list after an interview:
 
-| Mã | Câu hỏi hoặc việc cần làm | Người xử lý | Điều kiện cần hoàn tất |
+| ID | Question or Action Item | Owner | Completion Condition |
 | --- | --- | --- | --- |
-| OPEN-01 | Ngưỡng 10 phút có được chấp thuận và áp dụng cho những điểm nào? | Chủ sở hữu chính sách quyền | Trước khi phê duyệt SEC-EXP-REV-01 |
-| OPEN-02 | API, worker và đường tải hiện kiểm tra quyền ở đâu? | Nhóm ứng dụng | Trước khi chốt thiết kế thực thi |
-| OPEN-03 | Quyền cache và phiên cũ có độ trễ thu hồi thực tế bao nhiêu? | Nhóm ứng dụng và vận hành | Có số đo để đánh giá phương án |
-| OPEN-04 | Hỗ trợ cần quyền chẩn đoán nào, khi nào phải xem nội dung? | Chủ sở hữu dữ liệu và nhóm hỗ trợ | Có phạm vi và quy trình ngoại lệ được xác nhận |
-| OPEN-05 | Log cần được giữ bao lâu và ai được truy cập? | Chủ sở hữu dữ liệu và vai trò phụ trách nghĩa vụ liên quan | Trước khi phê duyệt yêu cầu logging |
-| OPEN-06 | Khi dịch vụ quyền không phản hồi, thao tác xuất phải làm gì? | Chủ sở hữu nghiệp vụ cùng nhóm bảo mật và kiến trúc | Có quyết định hành vi lỗi và tiêu chí kiểm thử |
+| OPEN-01 | Is the 10-minute threshold approved and to which points does it apply? | Permission policy owner | Before approving SEC-EXP-REV-01 |
+| OPEN-02 | Where do the API, worker, and download path currently check permissions? | Application team | Before locking enforcement design |
+| OPEN-03 | What is the actual revocation delay for cached permissions and old sessions? | Application and operations teams | Measurements available to evaluate options |
+| OPEN-04 | What diagnostic permissions does support need, and when must content be viewed? | Data owner and support team | Confirmed scope and exception procedure |
+| OPEN-05 | How long must logs be retained and who can access them? | Data owner and compliance obligation role | Before approving logging requirement |
+| OPEN-06 | When the permission service does not respond, what must export operations do? | Business owner with security and architecture | Failure behavior decision and test criteria |
 
-Trong công việc thực tế, cần gán người cụ thể và mốc thời gian cụ thể, thay vì để trách nhiệm nằm chung ở một phòng ban.
+In practice, assign specific people and specific deadlines, rather than leaving responsibility vaguely with a whole department.
 
-Có thể dùng các trạng thái: mới ghi nhận, đang xác minh, chờ quyết định, đã quyết định hoặc đã đóng. Một câu hỏi chỉ được đóng khi có câu trả lời, nguồn và cập nhật cần thiết; gửi email nhắc việc chưa phải hoàn tất.
+Statuses such as newly logged, verifying, awaiting decision, decided, or closed can be used. A question is closed only when there is an answer, a source, and necessary updates; sending a reminder email is not completion.
 
-Nếu phải triển khai thử trước khi mọi quyết định được chốt, phải phân biệt rõ phạm vi thử nghiệm, giả định đang dùng và điều kiện để đưa vào sử dụng. Không dùng kết quả thử như bằng chứng rằng người có thẩm quyền đã chấp thuận yêu cầu.
+If pilot implementation must proceed before all decisions are locked, clearly distinguish pilot scope, active assumptions, and conditions to go live. Do not use pilot test results as proof that an authorized person approved the requirement.
 
-## 12. Xử lý khác biệt và xung đột giữa stakeholder
+## 12. Handling Differences and Conflicts Among Stakeholders
 
-Các bên có thể có mục tiêu cùng hợp lý nhưng tạo ra yêu cầu khác nhau:
+Parties may hold equally reasonable goals that yield conflicting requirements:
 
-- Nhóm hỗ trợ muốn xử lý nhanh.
-- Chủ sở hữu dữ liệu muốn giảm người được xem hồ sơ.
-- Nhóm vận hành muốn quy trình đơn giản khi có sự cố.
-- Nhóm bảo mật muốn quyền giới hạn và có thể truy cứu.
+- Support wants fast resolution.
+- Data owners want to minimize who can view records.
+- Operations wants simple procedures during incidents.
+- Security wants restricted, accountable permissions.
 
-Không giải quyết bằng cách chọn người nói nhiều nhất hoặc biểu quyết mọi kiểm soát.
+Do not resolve conflicts by picking the loudest voice or putting every control to a vote.
 
-### 12.1. Tách xung đột về sự thật khỏi xung đột về mục tiêu
+### 12.1. Separating Factual Disagreements from Goal Conflicts
 
-Nếu một bên nói “liên kết luôn kiểm tra quyền”, bên khác nói “ai có liên kết cũng tải được”, cần kiểm tra hành vi kỹ thuật.
+If one side says "the link always checks permissions" and another says "anyone with the link can download," inspect the technical behavior.
 
-Nếu một bên muốn “hỗ trợ luôn được xem nội dung” còn bên khác muốn “chỉ được xem theo từng vụ việc”, đó là quyết định về nhu cầu, phạm vi quyền và rủi ro. Thêm một bài kiểm thử không tự giải quyết được khác biệt này.
+If one side wants "support always sees content" while another wants "only per-case viewing," that is a decision about need, permission scope, and risk. Adding another test will not settle that disagreement.
 
-### 12.2. Đưa ra phương án với tác động rõ ràng
+### 12.2. Presenting Options with Clear Impacts
 
-Với ví dụ hỗ trợ, các phương án có thể gồm:
+For the support example, options may include:
 
-| Phương án đề xuất | Lợi ích cần đánh giá | Rủi ro hoặc chi phí cần đánh giá |
+| Proposed Option | Benefits to Evaluate | Risks or Costs to Evaluate |
 | --- | --- | --- |
-| Chỉ cung cấp trạng thái, mã lỗi và dữ liệu đã che | Giảm nhu cầu xem dữ liệu nghiệp vụ | Một số trường hợp cần bước xử lý bổ sung |
-| Cấp quyền xem nội dung theo từng yêu cầu hỗ trợ đã phê duyệt | Giới hạn quyền theo mục đích và vụ việc | Cần cơ chế cấp quyền, hết hạn và audit |
-| Chủ sở hữu dữ liệu trực tiếp cung cấp thông tin đã chọn | Người hỗ trợ nhận đúng phần cần thiết | Có thể tăng thời gian xử lý |
+| Provide only status, error codes, and masked data | Reduces need to view business data | Some cases require an extra handling step |
+| Grant content-view permission per approved support ticket | Limits permission by purpose and case | Requires granting, expiration, and audit mechanisms |
+| Data owner directly provides selected information | Support receives only what is needed | May increase handling time |
 
-Đây là các phương án để xem xét, không phải kết luận rằng một phương án luôn đủ. Cần người có thẩm quyền chọn, chỉ rõ phạm vi, tiêu chí chấp nhận và rủi ro còn lại.
+These are options to consider, not a conclusion that one option is always sufficient. An authorized person must choose, specifying scope, acceptance criteria, and residual risk.
 
-### 12.3. Ghi quyết định có căn cứ
+### 12.3. Recording Grounded Decisions
 
-Biên bản quyết định nên nêu vấn đề, phương án, tác động, nguồn ràng buộc, người quyết định và điều kiện cần xem lại.
+Decision records should state the issue, options, impacts, constraint sources, decision-maker, and conditions for review.
 
-Khi có nghĩa vụ đã được xác nhận, không coi việc chấp nhận rủi ro nội bộ là cách tự thay đổi nghĩa vụ đó. Nếu chưa biết nghĩa vụ có cho phép một phương án hay không, chuyển thành điểm cần xác minh với đúng vai trò.
+When a confirmed obligation exists, do not treat internal risk acceptance as a way to alter that obligation. If it is unknown whether an obligation allows an option, route it for verification with the appropriate role.
 
-Thứ tự ưu tiên cần căn cứ vào tác động, rủi ro, phụ thuộc và những cam kết áp dụng. Nhãn “bảo mật” không làm mọi yêu cầu tự động có cùng mức ưu tiên; một câu “có thể để sau” cũng không đủ để hạ một yêu cầu bắt buộc.
+Priority order must be grounded in impact, risk, dependencies, and applicable commitments. A "security" label does not automatically give every requirement the same priority; saying "we can do it later" is also insufficient to demote a mandatory requirement.
 
-## 13. Xác nhận lại cách hiểu với stakeholder
+## 13. Confirming Shared Understanding with Stakeholders
 
-Trước khi kết thúc buổi phỏng vấn hoặc trong lượt rà soát ngắn sau đó, người phân tích nên đọc lại kết luận bằng ngôn ngữ dễ kiểm tra.
+Before ending the interview or during a brief follow-up review, the analyst should read back conclusions in testable language.
 
-Ví dụ:
+Example:
 
-> “Tôi hiểu rằng người đã mất quyền không được tiếp tục lấy hồ sơ, kể cả qua tệp đã tạo. Giới hạn 10 phút hiện là đề xuất và chưa được chủ sở hữu chính sách xác nhận. Nhóm ứng dụng sẽ kiểm tra các điểm thực thi; yêu cầu dự thảo chưa được đánh dấu là đã phê duyệt.”
+> "My understanding is that users who lost permissions must not continue obtaining records, including via already-generated files. The 10-minute limit is currently a proposal and not yet confirmed by the policy owner. The application team will inspect enforcement points; draft requirements are not yet marked approved."
 
-Cách nhắc lại này giữ được cả nội dung lẫn trạng thái.
+This recap preserves both content and status.
 
-Sau đó xác nhận theo từng tình huống:
+Then confirm scenario by scenario:
 
-- Người dùng có quyền của A thử tải tệp của B.
-- Người dùng bị thu hồi quyền khi worker đang chạy.
-- Nhóm hỗ trợ chỉ có mã yêu cầu và cần chẩn đoán lỗi.
-- Dịch vụ quyền hoặc kho nhật ký không phản hồi.
-- Hệ thống vừa phục hồi từ bản sao cũ.
+- A user with A's permission tries to download B's file.
+- A user's permission is revoked while the worker is running.
+- Support has only a request ID and needs to diagnose a failure.
+- The permission service or log store does not respond.
+- The system just restored from an old backup.
 
-Tránh chỉ hỏi “mọi người đồng ý không?” rồi dùng sự im lặng làm bằng chứng phê duyệt. Cần xác định ai xác nhận nội dung nào, bằng cách nào và còn điều kiện nào chưa đáp ứng.
+Avoid asking merely "does everyone agree?" and treating silence as proof of approval. Identify who confirms which content, how, and what conditions remain unmet.
 
-Phân biệt hai hoạt động:
+Distinguish two activities:
 
-| Hoạt động | Mục đích |
+| Activity | Purpose |
 | --- | --- |
-| Xác nhận ghi nhận đúng | Người tham gia xác nhận biên bản phản ánh đúng thông tin họ đã cung cấp |
-| Phê duyệt yêu cầu | Người có thẩm quyền chấp thuận hành vi, phạm vi, ngưỡng và trách nhiệm trong yêu cầu |
+| Confirming accurate capture | Participants confirm the notes accurately reflect what they provided |
+| Approving requirements | Authorized persons accept the behavior, scope, thresholds, and responsibilities in the requirement |
 
-Một người dùng xác nhận biên bản không đồng nghĩa họ được quyền duyệt thời hạn lưu dữ liệu hoặc chấp thuận rủi ro cho toàn dịch vụ.
+A user confirming meeting notes does not mean they have authority to approve data retention periods or accept risk for the entire service.
 
-## 14. Giữ truy vết trong vòng đời yêu cầu
+## 14. Maintaining Traceability Through the Requirements Lifecycle
 
-Kết quả phỏng vấn phải đi tiếp vào quản lý yêu cầu, thiết kế và kiểm chứng.
+Interview outputs must flow into requirements management, design, and verification.
 
 ```mermaid
 flowchart TD
-    A[Buổi phỏng vấn và ghi nhận có nguồn] --> B[Mục tiêu và rủi ro]
-    A --> C[Câu hỏi mở và người xử lý]
-    C --> D[Quyết định được xác nhận]
-    B --> E[Yêu cầu dự thảo có mã]
+    A[Interview session and sourced notes] --> B[Objectives and risks]
+    A --> C[Open questions and owners]
+    C --> D[Confirmed decisions]
+    B --> E[Draft requirements with IDs]
     D --> E
-    E --> F[Yêu cầu được phê duyệt]
-    F --> G[Thiết kế và điểm thực thi]
-    F --> H[Tiêu chí chấp nhận]
-    G --> I[Triển khai]
-    H --> J[Kiểm chứng và bằng chứng]
+    E --> F[Approved requirements]
+    F --> G[Design and enforcement points]
+    F --> H[Acceptance criteria]
+    G --> I[Implementation]
+    H --> J[Verification and evidence]
     I --> J
-    J --> K[Theo dõi thay đổi và vận hành]
+    J --> K[Change tracking and operations]
     K --> C
 ```
 
-Một lát cắt truy vết cho ví dụ:
+A traceability slice for the example:
 
-| Ghi nhận | Rủi ro hoặc mục tiêu | Yêu cầu | Thiết kế cần liên kết | Kiểm chứng |
+| Capture | Risk or Objective | Requirement | Design to Link | Verification |
 | --- | --- | --- | --- | --- |
-| INT-01: người dùng mở lại liên kết sau khi tạo tệp | Không cung cấp dữ liệu khi quyền không còn hợp lệ | SEC-EXP-AUTHZ-01 | Điểm kiểm tra quyền trên đường tải | Kiểm thử liên kết cũ và truy cập chéo khách hàng |
-| INT-02: thu hồi phải tác động tới tác vụ đang chạy | Tránh duy trì quyền cũ qua worker | SEC-EXP-REV-01 | Cách cập nhật quyền, xử lý cache và công bố kết quả | Đo độ trễ và thử các trạng thái tác vụ |
-| INT-03: hỗ trợ chủ yếu cần trạng thái và mã lỗi | Giảm truy cập dữ liệu vượt nhu cầu chẩn đoán | Yêu cầu quyền hỗ trợ còn chờ xác nhận | Giao diện chẩn đoán, dữ liệu được phép hiển thị | Kiểm thử phạm vi quyền hỗ trợ |
-| INT-04: cần truy cứu thao tác xuất | Có thể xác định chủ thể và kết quả | SEC-EXP-AUD-01 | Sinh sự kiện, liên kết luồng và kho nhật ký | Kiểm tra sự kiện và dữ liệu không được ghi |
+| INT-01: user reopens link after file generation | Do not serve data when permission is invalid | SEC-EXP-AUTHZ-01 | Permission check point on download path | Test old links and cross-customer access |
+| INT-02: revocation must affect running jobs | Avoid preserving old permissions via worker | SEC-EXP-REV-01 | Permission updates, cache handling, and result publishing | Measure latency and test job states |
+| INT-03: support mainly needs status and error codes | Reduce data access beyond diagnostic need | Support permission requirement awaiting confirmation | Diagnostic UI, permitted display fields | Test support permission scope |
+| INT-04: export actions must be traceable | Identify subject and outcome | SEC-EXP-AUD-01 | Event emission, flow correlation, and log store | Verify events and prohibited log data |
 
-Khi phát hiện đường xuất mới, không nhất thiết phỏng vấn lại mọi người từ đầu. Phân tích xem giả định, quyết định và yêu cầu nào bị tác động, rồi trao đổi với các vai trò liên quan.
+When a new export path is discovered, it is not necessarily required to re-interview everyone from scratch. Analyze which assumptions, decisions, and requirements are impacted, then confer with relevant roles.
 
-Ví dụ, thêm gửi tệp qua một kênh tích hợp có thể làm thay đổi người nhận, điểm kiểm tra quyền, bản sao dữ liệu và bằng chứng cung cấp tệp. Các kết luận cho đường tải cũ không tự bao phủ kênh mới.
+For example, adding file delivery via an integration channel may alter recipients, permission check points, data copies, and file-delivery evidence. Conclusions for the old download path do not automatically cover the new channel.
 
-Biên bản có thể chứa thông tin nhạy cảm về quy trình hoặc điểm yếu. Cần giới hạn người truy cập, che dữ liệu không cần thiết và chuyển sang tài liệu yêu cầu phần thông tin đủ để triển khai, thay vì phổ biến toàn bộ bản ghi thô.
+Notes may contain sensitive information about processes or weaknesses. Restrict viewer access, redact unnecessary data, and move into requirement documents only the information needed for implementation, rather than distributing entire raw transcripts.
 
-## 15. Những lỗi thường gặp khi phỏng vấn
+## 15. Common Interview Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ phỏng vấn người quản lý | Bỏ sót thao tác thực tế và ngoại lệ | Bổ sung người trực tiếp sử dụng và vận hành |
-| Hỏi ngay nên dùng sản phẩm hoặc công nghệ nào | Có giải pháp trước khi hiểu mục tiêu | Hỏi công việc, tài sản, hậu quả và ràng buộc trước |
-| Hỏi nhiều ý trong một câu | Không biết stakeholder đã trả lời phần nào | Tách câu hỏi và đi theo một tình huống |
-| Ghi “nhanh”, “đủ”, “an toàn” làm tiêu chí | Người triển khai và kiểm thử hiểu khác nhau | Hỏi ngưỡng, mốc đo, phạm vi và dấu hiệu quan sát |
-| Xem hiện trạng là yêu cầu đã được chấp thuận | Hợp thức hóa cách làm có thể chưa phù hợp | Ghi loại thông tin và kiểm tra căn cứ |
-| Xem ước lượng kỹ thuật là khả năng đã chứng minh | Đặt cam kết thiếu bằng chứng | Gắn nhiệm vụ đo hoặc diễn tập |
-| Chỉ hỏi luồng thành công | Bỏ sót lỗi, thu hồi quyền và truy cập ngoài phạm vi | Hỏi đường bị cấm, ngoại lệ và phụ thuộc lỗi |
-| Im lặng khi có thông tin trái nhau | Yêu cầu mâu thuẫn đi vào triển khai | Giữ nguồn của từng thông tin và phân công xác minh |
-| Tự chốt số để tài liệu trông hoàn chỉnh | Thêm quyết định không có thẩm quyền | Giữ trạng thái dự thảo và câu hỏi mở |
-| Thu thập dữ liệu thật không cần thiết | Tăng phạm vi lộ thông tin | Dùng dữ liệu giả, che thông tin và giới hạn ghi nhận |
-| Gửi biên bản rồi coi như đã phê duyệt | Mất trách nhiệm xác nhận | Ghi rõ ai cần xác nhận hoặc phê duyệt phần nào |
-| Không nối kết quả với backlog và kiểm thử | Cuộc trao đổi không tạo ra thay đổi có thể kiểm chứng | Tạo mã, liên kết yêu cầu, trách nhiệm và tiêu chí chấp nhận |
+| Interviewing only managers | Misses real operations and exceptions | Include direct users and operations staff |
+| Immediately asking which product or tech to use | Produces solutions before understanding goals | Ask about work, assets, consequences, and constraints first |
+| Asking multiple points in one question | Unclear which part the stakeholder answered | Split questions and follow one scenario |
+| Recording "fast", "sufficient", "secure" as criteria | Implementers and testers interpret differently | Ask for thresholds, measurement marks, scope, and observable signals |
+| Treating current state as an approved requirement | Legitimizes practices that may be unsuitable | Record information type and check rationale |
+| Treating technical estimates as proven capability | Sets commitments lacking evidence | Attach measurement or drill tasks |
+| Asking only about happy paths | Misses errors, revocation, and out-of-scope access | Ask about denied paths, exceptions, and dependency failures |
+| Staying silent on conflicting inputs | Contradictory requirements enter implementation | Keep each statement's source and assign verification |
+| Locking numbers yourself to make docs look complete | Adds unauthorized decisions | Keep draft status and open questions |
+| Collecting real data unnecessarily | Expands information exposure scope | Use synthetic data, redact info, and restrict records |
+| Sending notes and treating it as approval | Loses confirmation accountability | Explicitly record who must confirm or approve which part |
+| Not connecting results to backlog and tests | Discussions yield no verifiable changes | Create IDs, link requirements, owners, and acceptance criteria |
 
-## 16. Điều kiện hoàn tất một lượt phỏng vấn
+## 16. Completion Conditions for an Interview Round
 
-Một lượt phỏng vấn có thể kết thúc dù vẫn còn câu hỏi mở, miễn là kết quả đã được ghi đúng và công việc tiếp theo có trách nhiệm rõ ràng.
+An interview round may conclude even with open questions remaining, provided results are recorded properly and follow-up work has clear ownership.
 
-Trước khi đóng lượt làm việc, kiểm tra:
+Before closing a working round, check:
 
-- Đã biết thông tin đến từ ai, trong vai trò nào và cho luồng công việc nào.
-- Đã ghi được tài sản, mục tiêu, hành vi không được phép và hậu quả quan trọng.
-- Đã hỏi các tình huống lỗi, truy cập ngoài phạm vi và ngoại lệ liên quan.
-- Đã phân biệt hiện trạng, giả định, đề xuất và quyết định.
-- Đã làm rõ các ngưỡng hoặc ghi người cần xác nhận phần còn thiếu.
-- Đã có yêu cầu dự thảo và cách kiểm chứng dự kiến cho những nội dung đủ rõ.
-- Đã chỉ định người xử lý, mốc thời gian và điều kiện đóng câu hỏi mở.
-- Đã xác nhận cách hiểu với người tham gia, đồng thời phân biệt xác nhận biên bản với phê duyệt yêu cầu.
-- Đã liên kết kết quả với bước tiếp theo của vòng đời yêu cầu.
+- It is known who information came from, in which role, and for which workflow.
+- Assets, objectives, prohibited behaviors, and key consequences are recorded.
+- Failure scenarios, out-of-scope access, and relevant exceptions were asked about.
+- Current state, assumptions, proposals, and decisions are distinguished.
+- Thresholds are clarified or the person needed to confirm missing parts is recorded.
+- Draft requirements and expected verification approaches exist for sufficiently clear content.
+- Owners, timelines, and closure conditions are assigned for open questions.
+- Shared understanding was confirmed with participants, distinguishing note confirmation from requirement approval.
+- Results are linked to the next step of the requirements lifecycle.
 
-Chất lượng cuộc phỏng vấn thể hiện ở khả năng giảm giả định và làm rõ quyết định. Một câu trả lời “chưa biết, cần người này xác nhận” có nguồn và trách nhiệm rõ ràng hữu ích hơn một yêu cầu có vẻ hoàn chỉnh nhưng được tạo từ suy đoán.
+Interview quality shows in its ability to reduce assumptions and clarify decisions. An answer of "unknown, needs confirmation by this person" with a clear source and owner is more useful than a seemingly complete requirement invented from guesswork.

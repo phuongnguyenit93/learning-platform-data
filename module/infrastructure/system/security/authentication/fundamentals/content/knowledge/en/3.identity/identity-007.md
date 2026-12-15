@@ -1,100 +1,100 @@
-# Identity attribute — Thuộc tính danh tính
+# Identity attribute
 
-> **Chương:** Identity  
-> **Chủ đề:** Identity attribute
+> **Chapter:** Identity  
+> **Topic:** Identity attribute
 
-**Identity attribute** (thuộc tính danh tính) là một dữ liệu mô tả một **chủ thể** (*subject/principal*) trong hệ thống định danh: tên hiển thị, địa chỉ email, số điện thoại, mã nhân viên, đơn vị công tác, trạng thái tài khoản, phương thức xác thực đã đăng ký hoặc thuộc tính của một thiết bị/dịch vụ. Thuộc tính có thể do chủ thể tự khai, do hệ thống cấp, được xác minh bởi một bên có thẩm quyền hoặc được suy ra từ dữ liệu khác. **Không phải mọi thuộc tính đều đúng, bất biến, duy nhất hay đáng tin như nhau.**
+An **identity attribute** is a piece of data describing a **subject** (*subject/principal*) within an identity system: display name, email address, phone number, employee ID, department, account status, registered authentication methods, or attributes of a device/service. Attributes may be self-asserted by the subject, issued by the system, verified by an authoritative party, or derived from other data. **Not all attributes are equally accurate, immutable, unique, or trustworthy.**
 
-Trong hệ thống authentication, hiểu đúng thuộc tính danh tính giúp trả lời: “Đang xác thực **chủ thể nào**?”, “Email này đã được xác minh tới đâu?”, “Có thể tin thuộc tính do Identity Provider (IdP) trả về không?”, “Thuộc tính có đủ để cấp quyền không?”, “Điều gì xảy ra khi số điện thoại đổi chủ hoặc người dùng chuyển tổ chức?”. Bài này xây dựng mô hình dữ liệu và ranh giới tin cậy để sử dụng identity attribute an toàn cùng credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản.
+In authentication systems, understanding identity attributes answers: "Which **subject** is authenticating?", "To what extent has this email been verified?", "Can attributes returned by an Identity Provider (IdP) be trusted?", "Are attributes sufficient to grant permissions?", and "What happens when a phone number changes owners or a user transfers organizations?". This lesson builds a data model and trust-boundary discipline for using identity attributes safely alongside credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **identity**, **identifier**, **attribute**, **credential**, **claim** và **authorization**.
-2. Phân loại thuộc tính theo ý nghĩa, độ ổn định, nguồn cấp, độ nhạy cảm và mức xác minh.
-3. Mô hình hóa thuộc tính bằng **giá trị + nguồn + trạng thái xác minh + thời điểm + phạm vi**.
-4. Thiết kế vòng đời thêm, đọc, sửa, xác minh, thu hồi và xóa thuộc tính.
-5. Nhận diện rủi ro giả mạo thuộc tính, chiếm tài khoản, nhầm tenant, email tái cấp, claim cũ và liên kết nhầm tài khoản.
-6. Sử dụng thuộc tính an toàn trong đăng nhập, SSO, token, kiểm tra quyền và khôi phục tài khoản.
+1. Distinguish **identity**, **identifier**, **attribute**, **credential**, **claim**, and **authorization**.
+2. Classify attributes by semantics, stability, issuing source, sensitivity, and verification level.
+3. Model attributes with **value + source + verification state + timestamp + scope**.
+4. Design the lifecycle for adding, reading, updating, verifying, revoking, and deleting attributes.
+5. Identify risks of attribute spoofing, account takeover, tenant confusion, reassigned email, stale claims, and improper account linking.
+6. Use attributes safely across login, SSO, tokens, permission checks, and account recovery.
 
-## 2. Danh tính không đồng nghĩa với một trường dữ liệu
+## 2. Identity is not synonymous with a data field
 
-**Identity** là tập thông tin và quan hệ dùng để nhận biết một chủ thể trong một ngữ cảnh. Chủ thể có thể là người, tài khoản dịch vụ, ứng dụng, thiết bị hoặc workload. **Identifier** là giá trị dùng để tham chiếu tới chủ thể trong một phạm vi nhất định. **Identity attribute** mô tả những đặc điểm của chủ thể.
+**Identity** is the set of information and relationships used to recognize a subject in a context. A subject may be a person, service account, application, device, or workload. **Identifier** is a value used to reference the subject within a defined scope. **Identity attribute** describes characteristics of the subject.
 
-Ví dụ, hồ sơ người học có thể gồm:
+For example, a learner profile might include:
 
-| Trường | Vai trò | Điểm cần lưu ý |
+| Field | Role | Key consideration |
 | --- | --- | --- |
-| **user_id = usr_8f2** | Định danh nội bộ do nền tảng cấp | Nên ổn định, không tái sử dụng; chỉ duy nhất trong phạm vi thiết kế |
-| **display_name = Minh Anh** | Thuộc tính trình bày | Có thể trùng, đổi hoặc tự khai; không dùng làm khóa tài khoản |
-| **email = minhanh@example.org** | Thuộc tính liên hệ, đôi khi dùng để đăng nhập | Có thể đổi chủ; phải tách khỏi định danh nội bộ |
-| **email_verified = true** | Trạng thái xác minh email | Chỉ phản ánh quy trình xác minh vào một thời điểm |
-| **school_id = school-72** | Quan hệ với tổ chức | Nguồn cấp phải đáng tin, có phạm vi và hiệu lực |
-| **role = teacher** | Thuộc tính có thể dùng để phân quyền | Không tin giá trị client gửi; vẫn kiểm tra quyền ở API |
-| **account_status = active** | Trạng thái tài khoản | Do thành phần quản lý danh tính cập nhật |
+| **`user_id = usr_8f2`** | Platform-issued internal identifier | Should be stable, never reused; unique within designed scope |
+| **`display_name = Minh Anh`** | Presentation attribute | Can collide, change, or be self-asserted; never use as account key |
+| **`email = minhanh@example.org`** | Contact attribute, sometimes used for login | Can change owners; must remain separate from internal ID |
+| **`email_verified = true`** | Email verification status | Only reflects a verification workflow at a point in time |
+| **`school_id = school-72`** | Organizational relationship | Source must be trusted, scoped, and current |
+| **`role = teacher`** | Attribute usable in authorization | Never trust client-sent values; still enforce API permissions |
+| **`account_status = active`** | Account status | Updated by the identity management component |
 
-Một người có thể có nhiều tài khoản ở các hệ thống; một tài khoản có thể có nhiều email, credential và phiên; hai tài khoản có thể cùng tên hoặc từng dùng một email ở những thời điểm khác nhau. **Một email không luôn tương ứng duy nhất với một người hay một tài khoản.**
+One person may have multiple accounts across systems; one account may have multiple emails, credentials, and sessions; two accounts may share a name or have used the same email at different times. **One email does not always correspond uniquely to one person or one account.**
 
-### 2.1. Sáu khái niệm cần tách
+### 2.1. Six concepts to keep separate
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| **Identity** | Chủ thể được hệ thống biểu diễn thế nào? | Hồ sơ người học trong tenant của trường |
-| **Identifier** | Tham chiếu chính xác subject nào? | Internal user ID, cặp issuer + subject của IdP |
-| **Attribute** | Subject có đặc điểm nào? | Email, phòng ban, trạng thái |
-| **Credential / authenticator** | Subject chứng minh quyền kiểm soát danh tính bằng gì? | Mật khẩu, passkey, khóa riêng, TOTP |
-| **Claim / assertion** | Một bên đang khẳng định điều gì về subject? | Email đã được xác minh theo tuyên bố của IdP |
-| **Authorization** | Subject được làm gì với tài nguyên này? | Chấm bài trong lớp được phân công |
+| **Identity** | How does the system represent the subject? | Learner profile in a school tenant |
+| **Identifier** | Which exact subject is referenced? | Internal user ID, IdP `issuer + subject` pair |
+| **Attribute** | What traits does the subject have? | Email, department, status |
+| **Credential / authenticator** | How does the subject prove control of the identity? | Password, passkey, private key, TOTP |
+| **Claim / assertion** | What is a party asserting about the subject? | Email verified according to an IdP's statement |
+| **Authorization** | What may the subject do with this resource? | Grade assignments in an assigned class |
 
-Một **claim** thường là cách chuyển thuộc tính giữa các hệ thống; nó chỉ đáng tin sau khi kiểm chứng bên phát hành, cách phát hành, phạm vi và **thẩm quyền đối với thuộc tính cụ thể**. **Authentication** kiểm tra bằng chứng kiểm soát danh tính; nó **không tự động** chứng minh mọi thuộc tính hồ sơ đúng và không cấp mọi quyền.
+A **claim** is typically how attributes travel across systems; it is trustworthy only after verifying the issuer, issuance method, scope, and **authority over that specific attribute**. **Authentication** verifies evidence of identity control; it **does not automatically** prove every profile attribute is accurate or grant all permissions.
 
-## 3. Phân loại identity attribute
+## 3. Classifying identity attributes
 
-Một thuộc tính có thể thuộc nhiều nhóm cùng lúc. Phân loại giúp xác định ai được cập nhật, mức xác minh và cách sử dụng.
+A single attribute may belong to multiple categories simultaneously. Classification clarifies who may update it, what verification is required, and how it can be used.
 
-### 3.1. Theo chức năng
+### 3.1. By function
 
-| Nhóm | Ví dụ | Ứng dụng |
+| Category | Examples | Usage |
 | --- | --- | --- |
-| **Định danh** | Internal user ID, subject IdP, employee ID | Liên kết bản ghi và ánh xạ tài khoản |
-| **Mô tả** | Tên hiển thị, ảnh đại diện, ngôn ngữ | Cá nhân hóa giao diện |
-| **Liên hệ** | Email, điện thoại, địa chỉ | Thông báo, liên lạc, khôi phục |
-| **Quan hệ/tổ chức** | Tenant, đơn vị, lớp học | Xác định phạm vi chính sách |
-| **Trạng thái** | Active, suspended, deprovisioned | Giới hạn đăng nhập và thao tác |
-| **Bảo mật/xác thực** | MFA đã đăng ký, lần xác thực lại gần nhất | Step-up và thay đổi credential |
-| **Quyền/tư cách** | Vai trò, nhóm, entitlement | Đầu vào quyết định phân quyền |
-| **Thiết bị/workload** | Device ID, service account, certificate subject | Danh tính thiết bị/dịch vụ |
+| **Identifying** | Internal user ID, IdP subject, employee ID | Record linkage and account mapping |
+| **Descriptive** | Display name, avatar, language | UI personalization |
+| **Contact** | Email, phone, mailing address | Notifications, contact, recovery |
+| **Organizational/relational** | Tenant, department, class | Policy scoping |
+| **Status** | Active, suspended, deprovisioned | Restricting login and operations |
+| **Security/authentication** | Registered MFA, last re-auth time | Step-up and credential changes |
+| **Permissions/entitlements** | Roles, groups, entitlements | Input to authorization decisions |
+| **Device/workload** | Device ID, service account, certificate subject | Device/service identity |
 
-### 3.2. Theo nguồn gốc và mức tin cậy
+### 3.2. By provenance and trust level
 
-- **Self-asserted:** do người dùng khai, ví dụ tên hiển thị hoặc email chưa xác minh. Phù hợp hiển thị, không đủ cho quyết định quan trọng.
-- **System-issued:** do hệ thống cấp/quản lý, ví dụ internal user ID, trạng thái tài khoản.
-- **Verified:** đã đi qua quy trình kiểm tra **một thuộc tính cụ thể**; ví dụ quyền kiểm soát hộp thư tại lúc xác minh email.
-- **Federated:** IdP, HR hoặc hệ thống đối tác chuyển tới qua OIDC/SAML/SCIM hoặc cơ chế tích hợp khác; cần xác minh nguồn và quyền hạn của nguồn.
-- **Derived:** giá trị suy ra từ dữ liệu khác, ví dụ “đủ tuổi” từ ngày sinh; phải hiểu dữ liệu nguồn, công thức, thời điểm.
+- **Self-asserted:** entered by the user, e.g., display name or unverified email. Suitable for display, insufficient for critical decisions.
+- **System-issued:** issued/managed by the system, e.g., internal user ID, account status.
+- **Verified:** passed a check for **one specific attribute**; e.g., mailbox control at email verification time.
+- **Federated:** passed from an IdP, HR, or partner system via OIDC/SAML/SCIM or other integration; requires verifying source and source authority.
+- **Derived:** computed from other data, e.g., "of age" derived from date of birth; requires understanding source data, formula, and timestamp.
 
-Thuộc tính “đã xác minh” không có nghĩa được bảo đảm tuyệt đối. Để diễn giải nó cần biết **ai xác minh, xác minh điều gì, bằng cách nào, khi nào và cho mục đích gì**. Một giá trị do người dùng gõ vào và cùng giá trị do HR có thẩm quyền cấp mang độ tin cậy khác nhau.
+A "verified" attribute does not imply absolute certainty. Interpreting it requires knowing **who verified it, what was verified, how, when, and for what purpose**. The same value typed by a user versus issued by an authoritative HR system carries different trust levels.
 
-### 3.3. Theo độ ổn định và tính duy nhất
+### 3.3. By stability and uniqueness
 
-| Thuộc tính | Đặc tính thực tế | Có phù hợp làm khóa tài khoản lâu dài? |
+| Attribute | Real-world behavior | Suitable as long-term account key? |
 | --- | --- | --- |
-| Internal opaque ID | Thiết kế bất biến, không tái sử dụng | **Có**, trong phạm vi hệ thống cấp |
-| Cặp issuer + subject của IdP | Định danh trong phạm vi issuer và chính sách subject | **Có**, nếu có hợp đồng ổn định/không tái cấp rõ ràng |
-| Email | Có thể thay đổi, chia sẻ, thu hồi hoặc tái cấp | **Không** |
-| Số điện thoại | Có thể chuyển mạng, đổi hoặc tái cấp | **Không** |
-| Tên hiển thị | Dễ trùng, dễ thay đổi | **Không** |
-| Mã nhân viên | Có thể tái sử dụng tùy tổ chức | Chỉ khi chính sách định danh bảo đảm |
-| IP, user-agent | Dễ đổi, dùng chung, có thể bị giả mạo một phần | **Không**; chỉ là tín hiệu bối cảnh |
+| Internal opaque ID | Designed immutable, never reused | **Yes**, within issuing system scope |
+| IdP `issuer + subject` pair | Scoped to issuer and subject policy | **Yes**, given explicit stability/non-reassignment contract |
+| Email | Can change, be shared, revoked, or reassigned | **No** |
+| Phone number | Can port carriers, change, or be reassigned | **No** |
+| Display name | Easily collides, easily changed | **No** |
+| Employee ID | May be reused depending on organization | Only if identifier policy guarantees non-reuse |
+| IP, user-agent | Volatile, shared, partially spoofable | **No**; contextual signal only |
 
-OIDC có thể cấp **pairwise subject identifier** khác nhau theo client/sector. Không được mặc định hai subject khác nhau luôn là hai người khác nhau, hoặc hai subject trùng nhau từ hai issuer là cùng một người. Khi liên kết tài khoản, thông thường phải dùng cặp **issuer + subject**, thêm tenant khi kiến trúc cần.
+OIDC may issue **pairwise subject identifiers** that differ per client/sector. Do not assume two different subjects are always two different people, or that matching subjects from two issuers represent the same person. When linking accounts, typically use the **`issuer + subject`** pair, adding tenant when architecture requires.
 
-## 4. Mô hình hóa thuộc tính như một khẳng định có ngữ cảnh
+## 4. Modeling attributes as contextual assertions
 
-Hệ thống nhỏ có thể lưu email, phone, name trực tiếp trong hồ sơ. Nhưng nếu thuộc tính được dùng cho đăng nhập, recovery, kiểm soát quyền hoặc audit, chỉ lưu chuỗi và boolean thường không đủ.
+Small systems may store email, phone, and name directly on a profile. However, when attributes govern login, recovery, access control, or auditing, storing bare strings and booleans is rarely enough.
 
-### 4.1. Mô hình dữ liệu minh họa
+### 4.1. Illustrative data model
 
 ~~~json
 {
@@ -116,70 +116,70 @@ Hệ thống nhỏ có thể lưu email, phone, name trực tiếp trong hồ s�
 }
 ~~~
 
-Đây là **mô hình minh họa**, không phải định dạng chuẩn của một giao thức. Trường verification chỉ cho biết đã kiểm tra **quyền kiểm soát địa chỉ email**; không chứng minh tên pháp lý, quyền sở hữu tài khoản tổ chức hay mức xác thực MFA. Trường purpose diễn đạt các mục đích hệ thống cho phép sử dụng theo chính sách; không phải bằng chứng tự động.
+This is an **illustrative model**, not a standard protocol format. The `verification` field only states that **control of the email address** was checked; it does not prove legal name, organizational account ownership, or MFA level. The `purpose` field expresses policy-allowed uses, not automatic evidence.
 
-Hệ thống lớn có thể thêm: thời hạn hiệu lực, phiên bản, thời gian quan sát, mã giao dịch xác minh, tác nhân cập nhật, nguồn authoritative, chính sách lưu trữ và lịch sử thu hồi. Không nhất thiết chứa tất cả ở cùng một bảng.
+Large systems may add expiration timestamps, version numbers, observation time, verification transaction IDs, updating actor, authoritative source, retention policy, and revocation history. Not everything needs to sit in one table.
 
-### 4.2. Năm chiều phải kiểm tra trước khi dùng
+### 4.2. Five dimensions to check before use
 
-1. **Value:** giá trị hiện tại là gì, đúng kiểu/định dạng không?
-2. **Provenance:** nguồn nào cung cấp, có quyền xác nhận loại dữ liệu này không?
-3. **Verification:** đã chứng minh điều gì, vào thời điểm nào?
-4. **Scope:** thuộc tính thuộc subject, issuer, tenant, hệ thống và nghiệp vụ nào?
-5. **Freshness:** dữ liệu còn hiệu lực, đủ mới cho quyết định hiện tại không?
+1. **Value:** what is the current value, and does it match expected type/format?
+2. **Provenance:** which source provided it, and does that source have authority over this data type?
+3. **Verification:** what was proven, and when?
+4. **Scope:** which subject, issuer, tenant, system, and workflow does the attribute belong to?
+5. **Freshness:** is the data still valid and recent enough for the current decision?
 
-Ví dụ: IdP của trường trả **department = IT** có thể dùng để hiển thị phòng ban. Nhưng nếu IdP đó không có trách nhiệm cấp quyền **quản trị nền tảng**, ứng dụng không nên suy ra role admin. Ngay cả khi phòng ban đúng hôm qua, nhân viên có thể đã chuyển công tác hôm nay.
+Example: a school's IdP returning `department = IT` can be used to display the department. Yet if that IdP lacks authority to grant **platform administrator** rights, the application must not infer an admin role. Even if the department was accurate yesterday, the employee may have transferred today.
 
-## 5. Vòng đời đăng ký và xác minh thuộc tính
+## 5. Lifecycle of registering and verifying an attribute
 
-Theo dõi một thuộc tính email:
+Tracking an email attribute:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Unverified: Người dùng khai báo
-    Unverified --> Pending: Gửi thử thách xác minh
-    Pending --> Verified: Chứng minh kiểm soát email
-    Pending --> Unverified: Hết hạn hoặc hủy
-    Verified --> ChangePending: Yêu cầu đổi email
-    ChangePending --> Verified: Xác minh địa chỉ mới
-    ChangePending --> Verified: Hủy đổi, giữ email cũ
-    Verified --> Invalidated: Thu hồi/không còn tin cậy
-    Invalidated --> Pending: Xác minh lại
+    [*] --> Unverified: User declares value
+    Unverified --> Pending: Send verification challenge
+    Pending --> Verified: Prove email control
+    Pending --> Unverified: Expired or canceled
+    Verified --> ChangePending: Request email change
+    ChangePending --> Verified: Verify new address
+    ChangePending --> Verified: Cancel change, keep old email
+    Verified --> Invalidated: Revoked / no longer trusted
+    Invalidated --> Pending: Re-verify
 ~~~
 
-Sơ đồ mô tả **trạng thái của thuộc tính**, khác với trạng thái tài khoản và phiên. Một tài khoản có thể hoạt động với email chưa xác minh nếu chính sách cho phép, nhưng không nên dùng email ấy làm kênh khôi phục tin cậy.
+The diagram shows **attribute state**, distinct from account state and session state. An account may operate with an unverified email if policy permits, yet that email should not serve as a trusted recovery channel.
 
-Luồng đăng ký điển hình:
+Typical registration flow:
 
-1. Cấp **internal subject ID** ổn định, tách khỏi email và số điện thoại.
-2. Nhận thuộc tính từ client; kiểm tra kiểu, độ dài, encoding và các ràng buộc nghiệp vụ.
-3. Ghi nguồn tự khai và trạng thái **unverified** nếu chưa chứng minh.
-4. Tạo thử thách ngẫu nhiên một lần, thời hạn ngắn, gắn với **tài khoản + giá trị thuộc tính cụ thể + mục đích verify_email**.
-5. Sau khi thử thách được hoàn tất, server kiểm tra hiệu lực, chưa sử dụng và khớp giá trị hiện tại rồi cập nhật trạng thái/verified_at.
-6. Ghi sự kiện bảo mật, tránh log token hoặc link xác minh; khi đổi email, **không chuyển nguyên trạng thái verified cũ** sang email mới.
+1. Issue a stable **internal subject ID**, separate from email and phone number.
+2. Receive attribute from client; validate type, length, encoding, and business constraints.
+3. Record source as self-asserted and status as **unverified** until proven.
+4. Generate a random, single-use, short-lived challenge bound to **account + specific attribute value + `verify_email` purpose**.
+5. Upon challenge completion, server checks validity, unused status, and match with current pending value before updating status/`verified_at`.
+6. Log security event without logging tokens or verification links; on email change, **never carry over the old `verified` status** to the new email.
 
-Hai nhận định cần phân biệt:
+Distinguish two statements:
 
-- “Người này kiểm soát email A tại lúc xác minh” — có thể được hỗ trợ bằng quy trình email verification.
-- “Người này là nhân viên Trường A và được quản trị lớp học” — cần nguồn tổ chức có thẩm quyền và kiểm tra quyền riêng.
+- "This person controlled email A at verification time" — can be supported by email verification.
+- "This person is an employee of School A authorized to manage classes" — requires an authoritative organizational source and separate permission checks.
 
-### 5.1. Identity proofing khác xác minh email
+### 5.1. Identity proofing differs from email verification
 
-Khi nghiệp vụ cần danh tính pháp lý hoặc tư cách tổ chức, kiểm tra email chưa đủ. **Identity proofing** có thể kiểm chứng giấy tờ, dữ liệu của tổ chức hoặc các bằng chứng theo chính sách và quy định áp dụng. Kết quả phải ghi rõ **thuộc tính nào** đã kiểm chứng, nguồn, cách kiểm chứng, thời điểm và giới hạn. Không gom tất cả vào nhãn “verified = true” rồi mặc định ngày sinh, tư cách nhân viên, quyền thanh toán và credential đều đáng tin như nhau.
+When business rules require legal identity or organizational standing, checking email is insufficient. **Identity proofing** may verify documents, organizational data, or evidence per applicable policies and regulations. Results must specify **which attribute** was verified, source, method, timestamp, and limits. Do not collapse everything into `"verified = true"` and assume birth date, employee status, payment eligibility, and credentials carry equal trust.
 
-## 6. Khóa định danh và liên kết danh tính
+## 6. Identity keys and identity linking
 
-Một lỗi phổ biến là **đồng nhất tài khoản bằng một thuộc tính có thể thay đổi**. Lỗi này dễ gây *account mis-linking* trong SSO, social login hoặc chức năng gộp tài khoản.
+A common mistake is **equating accounts via a mutable attribute**. This frequently causes *account mis-linking* in SSO, social login, or account-merging features.
 
-Ưu tiên thiết kế:
+Design priorities:
 
-- Dùng **user_id nội bộ** làm khóa bền vững; không dùng email làm primary key của user.
-- Với OIDC, lưu **issuer + sub**, thêm tenant/phạm vi khi cần; không dùng riêng sub làm khóa toàn cục.
-- Định nghĩa quan hệ riêng **external identity → internal user ID**; một user có thể liên kết nhiều IdP.
-- Không tự động gộp hai tài khoản chỉ vì email giống nhau, kể cả khi hai phía đều khai **email_verified = true**.
-- Có chính sách khi IdP đổi issuer, thay cách cấp subject, người dùng chuyển tenant hoặc rời tổ chức.
+- Use **internal `user_id`** as the durable key; never use email as the user table's primary key.
+- With OIDC, store **`issuer + sub`**, adding tenant/scope where needed; never use `sub` alone as a global key.
+- Define a dedicated relation **external identity → internal user ID**; one user can link multiple IdPs.
+- Never auto-merge two accounts merely because emails match, even when both sides declare **`email_verified = true`**.
+- Establish policies for when an IdP changes issuer, alters subject issuance, or a user switches tenants or leaves an organization.
 
-Ví dụ mapping:
+Mapping example:
 
 ~~~text
 Internal user: usr_8f2
@@ -193,21 +193,21 @@ Linked identity B:
     tenant: partner-program
 ~~~
 
-Không suy diễn hai identity link cùng thuộc một người chỉ vì email trùng. Quy trình liên kết an toàn bắt đầu từ **phiên nội bộ đủ tin cậy**, yêu cầu xác thực lại khi phù hợp, thực hiện luồng xác thực với IdP mới, kiểm tra assertion và xác nhận thay đổi. Thêm/xóa một identity link là hành động bảo mật vì làm thay đổi đường truy cập vào tài khoản.
+Do not infer two identity links belong to the same person just because emails match. Safe linking starts from a **sufficiently trusted internal session**, requires re-authentication when appropriate, executes the authentication flow with the new IdP, validates the assertion, and confirms the change. Adding/removing an identity link is a security-sensitive action because it alters entry paths into the account.
 
-### 6.1. Email và điện thoại có thể đổi chủ
+### 6.1. Emails and phone numbers can change owners
 
-**Email** có thể đổi tên, chuyển sở hữu tên miền, bị thu hồi, chia sẻ hoặc tái cấp. Quy tắc viết hoa/chữ thường, Unicode, alias, dấu chấm và hậu tố +tag phụ thuộc nhà cung cấp. Không tự ý áp dụng quy tắc “bỏ dấu chấm” hay “bỏ phần sau dấu +” cho mọi miền. Quy tắc chuẩn hóa tìm kiếm phải được thiết kế riêng và không làm mất nghĩa của giá trị gốc.
+**Emails** can be renamed, have domain ownership transferred, be revoked, shared, or reassigned. Rules for case sensitivity, Unicode, aliases, dots, and `+tag` suffixes depend on the mail provider. Never blindly apply "strip dots" or "drop everything after `+`" across all domains. Search normalization rules must be explicitly designed without erasing distinctions in original values.
 
-**Điện thoại** có thể chuyển mạng, SIM swap hoặc tái cấp. OTP nhận được hôm nay chỉ là bằng chứng kiểm soát kênh tại thời điểm này, không xác nhận vĩnh viễn chủ tài khoản từ nhiều năm trước.
+**Phone numbers** can be ported, SIM-swapped, or reassigned. An OTP received today only proves channel control right now, not permanent ownership of an account created years ago.
 
-**Tên hiển thị** có thể trùng hoặc chứa ký tự Unicode giống nhau về hình dạng. Giao diện quản trị cần hiển thị thêm internal ID, tenant hoặc thông tin xác minh khác để tránh phê duyệt nhầm người.
+**Display names** can collide or contain visually confusable Unicode characters. Admin UIs should display internal IDs, tenants, or additional verification info to avoid approving the wrong person.
 
-## 7. Claim trong OIDC, SAML và token
+## 7. Claims in OIDC, SAML, and tokens
 
-Với Single Sign-On (SSO), Relying Party (RP) nhận các **claim/assertion** từ bên phát hành. Đây là khẳng định có cấu trúc; phải kiểm tra giao thức và thẩm quyền của nguồn trước khi sử dụng.
+With Single Sign-On (SSO), a Relying Party (RP) receives **claims/assertions** from an issuer. These are structured statements; verify both protocol and source authority before acting on them.
 
-### 7.1. ID token minh họa
+### 7.1. Illustrative ID token
 
 ~~~json
 {
@@ -222,67 +222,67 @@ Với Single Sign-On (SSO), Relying Party (RP) nhận các **claim/assertion** t
 }
 ~~~
 
-Payload JSON này chỉ để minh họa, **không phải bằng chứng token đã được xác thực**. RP phải kiểm tra chữ ký, issuer được tin, audience là client hợp lệ, hạn và các điều kiện OIDC của luồng (nonce khi cần). Với Authorization Code, cần bảo vệ callback bằng state, PKCE và redirect URI chính xác. Các claim email/name vẫn là dữ liệu mà IdP khẳng định, cần hợp đồng rõ trước khi sử dụng cho nghiệp vụ quan trọng.
+This JSON payload is illustrative only, **not proof of a verified token**. The RP must validate signature, trusted issuer, valid client audience, expiration, and flow-specific OIDC constraints (nonce when required). With Authorization Code, protect the callback using `state`, PKCE, and exact redirect URIs. `email`/`name` claims remain IdP-asserted data requiring clear agreements before use in critical workflows.
 
-| Claim | Ý nghĩa | Kiểm tra/sử dụng an toàn |
+| Claim | Meaning | Safe check/usage |
 | --- | --- | --- |
-| **iss** | Nhà phát hành | Phải khớp issuer tin cậy |
-| **sub** | Định danh chủ thể ở issuer | Ánh xạ cùng iss và phạm vi phù hợp |
-| **aud** | Người nhận token | RP phải thuộc audience được cho phép |
-| **exp / iat** | Hạn/phát hành token | Kiểm tra thời gian, không nhầm với thời điểm xác minh email |
-| **email** | Email do IdP khai | Thuộc tính liên hệ theo chính sách |
-| **email_verified** | Khẳng định việc IdP đã xác minh email | Không chứng minh danh tính pháp lý hay vai trò |
-| **name** | Tên hiển thị | Không làm khóa định danh hay căn cứ cấp quyền |
+| **`iss`** | Issuer | Must match trusted issuer |
+| **`sub`** | Subject ID at issuer | Map together with `iss` and proper scope |
+| **`aud`** | Token recipient | RP must be an allowed audience |
+| **`exp / iat`** | Expiration/issued at | Check time bounds; do not confuse with email verification timestamp |
+| **`email`** | IdP-asserted email | Contact attribute per policy |
+| **`email_verified`** | Assertion that IdP verified email | Does not prove legal identity or role |
+| **`name`** | Display name | Neither an identifier key nor a basis for granting permissions |
 
-Access token OAuth 2.0 dành cho **resource server** trong phạm vi audience/scope phù hợp; không dùng access token như ID token để suy ra đăng nhập của client. Ngược lại, API không được dùng ID token làm access token. Một JWT có chữ ký hợp lệ vẫn có thể chứa claim không đủ mới hoặc issuer không có thẩm quyền về role. **Tính đúng về chữ ký không tự chứng minh mọi nội dung đúng cho mọi nghiệp vụ.**
+OAuth 2.0 access tokens target **resource servers** within appropriate audience/scope; do not use an access token as an ID token to infer client login. Conversely, APIs must not accept ID tokens as access tokens. A validly signed JWT can still hold stale claims or come from an issuer lacking authority over roles. **Signature validity alone does not prove every claim is authoritative for every workflow.**
 
-### 7.2. Ranh giới tin cậy
+### 7.2. Trust boundaries
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"Credential"| I["IdP"]
+    U["User"] -->|"Credential"| I["IdP"]
     I -->|"ID token / assertion"| R["Relying Party"]
-    R -->|"Kiểm tra issuer, chữ ký, audience..."| M["Identity mapping"]
-    M -->|"Issuer + subject + tenant"| D[("Hồ sơ nội bộ")]
-    D -->|"Thuộc tính có nguồn"| A["Authorization Policy"]
-    C["Client tự gửi role / email"] -.->|"Chưa tin cậy"| R
+    R -->|"Verify issuer, signature, audience..."| M["Identity mapping"]
+    M -->|"Issuer + subject + tenant"| D[("Internal profile")]
+    D -->|"Provenance-tracked attributes"| A["Authorization Policy"]
+    C["Client self-sends role / email"] -.->|"Untrusted"| R
 ~~~
 
-RP phải biết IdP được phép xác nhận những thuộc tính nào. Không lấy role, tenant_id hoặc email_verified do client gửi rồi ghi thẳng vào kho danh tính. Không tự cấp membership của tenant B chỉ vì IdP của tenant A phát claim có tên tương tự.
+The RP must know which attributes the IdP is authorized to assert. Never accept client-sent `role`, `tenant_id`, or `email_verified` and write them straight into the identity store. Never grant membership in tenant B simply because tenant A's IdP emitted a similarly named claim.
 
-### 7.3. Claim có thể cũ dù token còn hạn
+### 7.3. Claims can be stale even when a token is unexpired
 
-IdP cấp JWT lúc 08:55 với role admin; lúc 09:00 người dùng bị thu hồi quyền. Nếu JWT có hạn tới 10:00 và API chỉ đọc claim, người đó có thể tiếp tục thao tác. Đây là **vấn đề độ mới của thuộc tính**, không nhất thiết là lỗi chữ ký.
+An IdP issues a JWT at 08:55 with role `admin`; at 09:00 the user's permissions are revoked. If the JWT expires at 10:00 and the API only reads the claim, that person can continue operating. This is an **attribute freshness problem**, not necessarily a signature bug.
 
-Các lựa chọn khắc phục: giảm TTL, truy vấn quyền hiện tại cho thao tác nhạy cảm, dùng introspection/revocation, kiểm tra phiên bản quyền trong kho dữ liệu hoặc nhận sự kiện deprovisioning để vô hiệu hóa phiên/token. Cần chọn dựa vào yêu cầu độ trễ hiệu lực và mức rủi ro.
+Mitigation options: shorten TTLs, query current permissions for sensitive operations, use introspection/revocation, check permission version counters in the data store, or consume deprovisioning events to invalidate sessions/tokens. Choose based on revocation latency requirements and risk level.
 
-## 8. Thuộc tính trong quá trình xác thực credential
+## 8. Attributes during credential authentication
 
-Identity attribute thường có ba vai trò:
+Identity attributes typically serve three roles:
 
-1. **Chọn tài khoản:** người dùng nhập email/username, server tìm internal user ID rồi kiểm tra credential thuộc subject đó. Tên đăng nhập **chưa phải bằng chứng** xác thực.
-2. **Mô tả phương thức xác thực:** trạng thái đăng ký MFA/passkey, thời điểm xác thực lại, trạng thái thiết bị được tin cậy. Những thuộc tính này cần quản lý bởi dịch vụ xác thực.
-3. **Tín hiệu bối cảnh:** IP, thiết bị, vị trí gần đúng, lịch sử thay đổi credential hỗ trợ đánh giá rủi ro/step-up. Không coi tín hiệu này là bằng chứng danh tính tuyệt đối.
+1. **Account lookup:** user enters email/username, server resolves internal user ID, then checks credentials belonging to that subject. A login name **is not yet authentication evidence**.
+2. **Authentication method metadata:** MFA/passkey enrollment state, last re-authentication timestamp, trusted device status. These attributes must be managed by the authentication service.
+3. **Contextual signals:** IP, device, approximate location, credential change history support risk scoring/step-up. Never treat these signals as absolute proof of identity.
 
-### 8.1. Với passkey và WebAuthn
+### 8.1. With passkeys and WebAuthn
 
-Khi đăng ký passkey, hệ thống ánh xạ **credential ID + public key → internal subject ID**. Khi xác thực, server gửi challenge mới, kiểm tra RP ID/origin, challenge, chữ ký và cờ xác thực người dùng theo chính sách. Thành công chứng minh việc sử dụng khóa riêng tương ứng với credential đã đăng ký trong bối cảnh đó.
+During passkey registration, the system maps **credential ID + public key → internal subject ID**. At authentication, the server sends a fresh challenge and validates RP ID/origin, challenge, signature, and user verification flags per policy. Success proves use of the private key corresponding to a credential registered in that context.
 
-Email/tên hiển thị có thể giúp chọn tài khoản, nhưng không thay được ánh xạ credential tới subject. Đổi email không được tự chuyển passkey sang tài khoản khác. Thêm hoặc xóa passkey cần xác thực lại thích hợp vì thay đổi ai có thể kiểm soát tài khoản.
+Email/display name can assist account selection, yet cannot replace binding the credential to the subject. Changing an email must never move a passkey to another account. Adding or removing passkeys requires appropriate re-authentication because it changes who can control the account.
 
-### 8.2. Với chứng chỉ và workload identity
+### 8.2. With certificates and workload identity
 
-Chứng chỉ X.509 có thể chứa thuộc tính nhận diện trong Subject/SAN, ví dụ DNS name hoặc URI workload. mTLS kiểm tra chứng chỉ và bằng chứng sở hữu khóa riêng; sau đó ánh xạ định danh kỳ vọng sang workload và áp chính sách quyền.
+X.509 certificates can carry identifying attributes in Subject/SAN, such as DNS names or workload URIs. mTLS verifies the certificate and proof of private key possession, then maps the expected identifier to a workload and enforces permission policies.
 
-Một giá trị CN nhìn giống tên service không đủ để cấp quyền nếu chuỗi tin cậy, SAN, mục đích sử dụng, thời hạn hoặc chính sách phát hành không hợp lệ. Không tin bất kỳ CA nào theo mặc định. Khi workload đổi tên hoặc bị dừng, cần cập nhật thuộc tính ánh xạ và thu hồi credential liên quan.
+A `CN` value resembling a service name is insufficient to grant access if the trust chain, SAN, key usage, expiration, or issuance policy is invalid. Never trust any CA by default. When a workload is renamed or retired, update mapping attributes and revoke associated credentials.
 
-### 8.3. Với MFA và kênh khôi phục
+### 8.3. With MFA and recovery channels
 
-Trạng thái **phone_verified = true** chỉ phản ánh quy trình kiểm tra số điện thoại theo chính sách; không đồng nghĩa chủ thể hiện giữ một authenticator MFA chống phishing. Email vừa thay và xác minh cũng không nhất thiết đủ để đặt lại toàn bộ credential. Kênh recovery thường là **đường truy cập thay thế** vào tài khoản; việc đổi nó nên được bảo vệ bằng step-up, cảnh báo và giới hạn rủi ro phù hợp.
+**`phone_verified = true`** only reflects a phone-check workflow per policy; it does not mean the subject currently holds a phishing-resistant MFA authenticator. A newly changed and verified email is also not necessarily sufficient to reset all credentials. Recovery channels are often **alternate entry paths** into an account; changing them should be protected with step-up authentication, alerts, and risk controls.
 
-## 9. Thuộc tính và authorization
+## 9. Attributes and authorization
 
-**Attribute-Based Access Control (ABAC)** là mô hình quyết định dựa trên thuộc tính của subject, tài nguyên, hành động và môi trường. Đây là cách **dùng** identity attribute cho phân quyền, khác với authentication.
+**Attribute-Based Access Control (ABAC)** makes decisions using attributes of the subject, resource, action, and environment. This is how identity attributes are **consumed** for authorization, distinct from authentication.
 
 ~~~text
 Permit(
@@ -296,113 +296,113 @@ Permit(
   and resource.course_id in subject.assigned_course_ids
 ~~~
 
-Giá trị membership/role/course phải tới từ nguồn **có thẩm quyền**, không từ request body của client. Một giảng viên xác thực thành công và có role teacher vẫn chỉ được chấm các lớp **đã phân công**.
+`membership`/`role`/`course` values must originate from an **authoritative source**, never from a client request body. Even an authenticated instructor with role `TEACHER` may grade only **assigned classes**.
 
-### 9.1. Tách ba lớp thuộc tính
+### 9.1. Separating three attribute layers
 
-| Lớp | Ví dụ | Cách quản lý |
+| Layer | Examples | Management approach |
 | --- | --- | --- |
-| **Identity attribute bền vững** | Tên, email, linked IdP, trạng thái tài khoản | Lưu với nguồn/trạng thái và vòng đời |
-| **Session/authentication context** | auth_time, phương thức vừa dùng, mức bảo đảm, session ID | Gắn thời điểm xác thực và vòng đời phiên |
-| **Dynamic authorization context** | Vai trò hiện tại, membership, quyền với lớp học | Theo policy hiện thời và thời hạn hiệu lực |
+| **Durable identity attributes** | Name, email, linked IdP, account status | Stored with provenance/status and lifecycle |
+| **Session/authentication context** | `auth_time`, method just used, assurance level, session ID | Tied to authentication event and session lifetime |
+| **Dynamic authorization context** | Current role, membership, class permissions | Governed by current policy and validity period |
 
-Nếu giảng viên bị gỡ khỏi lớp, không nên chờ họ đăng xuất mới áp dụng quyền nếu nghiệp vụ đòi hỏi hiệu lực ngay. Đưa role vào token dài hạn tạo đánh đổi giữa hiệu năng và độ mới; phải có chiến lược rõ.
+If an instructor is removed from a class, do not wait until they log out for permissions to update if business rules require immediate effect. Embedding roles in long-lived tokens trades off performance against freshness; define an explicit strategy.
 
-### 9.2. Chống nhầm tenant
+### 9.2. Preventing tenant confusion
 
-Trong SaaS đa tenant, tenant_id là ranh giới cô lập dữ liệu. Yêu cầu xem dữ liệu trường B không được hợp lệ chỉ vì người dùng đã đăng nhập thành công tại trường A. Policy phải kiểm tra quan hệ **subject – tenant – resource**. Không gán admin chỉ vì đuôi email của người dùng trùng tên miền tổ chức.
+In multi-tenant SaaS, `tenant_id` is the data isolation boundary. A request to view School B's data is not valid just because the user logged into School A. Policy must check the **subject – tenant – resource** relationship. Never grant admin rights merely because a user's email suffix matches an organization's domain name.
 
-## 10. Vòng đời cập nhật, thu hồi và xóa thuộc tính
+## 10. Lifecycle of updating, revoking, and deleting attributes
 
 ~~~mermaid
 flowchart TD
-    A["Thu thập / nhận thuộc tính"] --> B["Kiểm tra kiểu và phạm vi"]
-    B --> C["Gắn nguồn / trạng thái xác minh"]
-    C --> D["Lưu với quyền đọc phù hợp"]
-    D --> E{"Thay đổi / hết hiệu lực?"}
-    E -->|"Không"| F["Sử dụng theo chính sách"]
+    A["Collect / receive attribute"] --> B["Validate type and scope"]
+    B --> C["Attach provenance / verification state"]
+    C --> D["Store with proper read controls"]
+    D --> E{"Changed / invalidated?"}
+    E -->|"No"| F["Use per policy"]
     F --> E
-    E -->|"Có"| G["Kiểm tra quyền thay đổi"]
-    G --> H["Xác minh lại khi cần"]
-    H --> I["Tăng phiên bản, audit, đồng bộ"]
+    E -->|"Yes"| G["Check update authority"]
+    G --> H["Re-verify if needed"]
+    H --> I["Increment version, audit, sync"]
     I --> D
-    E -->|"Thu hồi/xóa"| J["Vô hiệu hóa hoặc xóa theo chính sách"]
+    E -->|"Revoke/delete"| J["Invalidate or delete per policy"]
 ~~~
 
-### 10.1. Ma trận quyền cập nhật
+### 10.1. Update authority matrix
 
-| Thuộc tính | Ai đề nghị thay? | Ai xác nhận? | Bảo vệ cần có |
+| Attribute | Who proposes change? | Who confirms? | Required protections |
 | --- | --- | --- | --- |
-| Tên hiển thị | Người dùng | Ứng dụng theo policy | Validation, encoding đầu ra |
-| Email liên hệ | Người dùng/quản trị hợp lệ | Quy trình verify email | Xác minh giá trị mới, thông báo |
-| Email recovery | Người dùng có phiên tin cậy | Authentication/recovery service | Step-up, cảnh báo kênh cũ |
-| Phòng ban | HR/quản trị tổ chức | Nguồn tổ chức có thẩm quyền | Đồng bộ, xử lý role bị ảnh hưởng |
-| Role admin | Người có quyền cấp vai trò | Role/policy management service | Phân quyền, audit, phê duyệt phù hợp |
-| Trạng thái khóa tài khoản | Security service/quản trị hợp lệ | Identity service | Người dùng không được tự mở khóa |
-| Internal user ID | Hệ thống khi tạo tài khoản | Identity service | Bất biến, không tái sử dụng |
+| Display name | User | App per policy | Validation, output encoding |
+| Contact email | User/authorized admin | Email verification workflow | Verify new value, send notification |
+| Recovery email | User with trusted session | Authentication/recovery service | Step-up, alert old channel |
+| Department | HR/org admin | Authoritative org source | Sync, adjust affected roles |
+| Admin role | Role-granting authority | Role/policy management service | Authorization, audit, proper approval |
+| Account lock status | Security service/authorized admin | Identity service | Users must not self-unlock |
+| Internal user ID | System at account creation | Identity service | Immutable, never reused |
 
-### 10.2. Thay email là một giao dịch nhiều bước
+### 10.2. Changing email is a multi-step transaction
 
-Giả sử người dùng đổi email A sang B:
+Suppose a user changes email A to B:
 
-1. Kiểm tra phiên và yêu cầu xác thực lại nếu email dùng cho login/recovery.
-2. Tạo yêu cầu pending gắn internal user ID; **không cập nhật B thành verified trước khi chứng minh**.
-3. Gửi thử thách tới B, có thể thông báo A; chống lạm dụng gửi thư.
-4. Sau khi hợp lệ, cập nhật B theo transaction, tăng phiên bản thuộc tính, ghi verified_at mới.
-5. Vô hiệu thử thách cũ, kiểm tra ảnh hưởng đến recovery/session, đồng bộ các hệ thống sử dụng.
+1. Check session and require re-authentication if email is used for login/recovery.
+2. Create a pending change bound to internal user ID; **do not mark B as verified before proof**.
+3. Send challenge to B, optionally notify A; rate-limit email sending against abuse.
+4. Once validated, update B atomically, increment attribute version, and record new `verified_at`.
+5. Invalidate old challenges, assess impact on recovery/sessions, and sync dependent systems.
 
-Nếu B đã thuộc tài khoản khác, không tự động hợp nhất tài khoản. Thiết kế thông báo lỗi cũng cần tránh tạo công cụ dò email tồn tại (*user enumeration*).
+If B already belongs to another account, never auto-merge accounts. Error messages must also avoid creating a **user enumeration** oracle.
 
-### 10.3. Xung đột nhiều nguồn
+### 10.3. Multi-source conflicts
 
-Người dùng có thể sửa tên hiển thị trong ứng dụng, còn IdP gửi tên pháp lý khác. Cần quy tắc **source of truth theo từng thuộc tính**: tên hiển thị do người dùng quản lý, phòng ban do HR quản lý, quyền quản trị do bộ phận phân quyền quản lý. Không nên áp dụng “nguồn cập nhật sau cùng luôn thắng” cho role, membership hoặc account status. Khi nhận sự kiện đồng bộ không theo thứ tự, cần version/timestamp/tính hiệu lực để tránh sự kiện cũ ghi đè trạng thái mới.
+A user might edit their display name in-app while an IdP sends a different legal name. Define **per-attribute source-of-truth rules**: display name managed by user, department managed by HR, admin rights managed by authorization governance. Never apply "last write wins" blindly to roles, memberships, or account statuses. When receiving out-of-order sync events, use versions/timestamps/validity checks so stale events cannot overwrite newer state.
 
-## 11. Rủi ro bảo mật khi dùng identity attribute
+## 11. Security risks when using identity attributes
 
-| Rủi ro | Ví dụ | Phòng ngừa |
+| Risk | Example | Prevention |
 | --- | --- | --- |
-| **Giả mạo trường từ client** | Request gửi role admin hoặc email_verified true | Allowlist field được sửa, kiểm tra quyền phía server |
-| **Liên kết nhầm** | Tự gộp SSO account vì email trùng | Ánh xạ issuer + subject, liên kết có xác thực lại |
-| **Thuộc tính cũ** | Người nghỉ việc còn role trong JWT | Deprovisioning, TTL, kiểm tra hiện thời/thu hồi |
-| **Tái cấp email/điện thoại** | Chủ mới nhận mã recovery của chủ cũ | Không dùng liên hệ làm identity bất biến; recovery đa lớp |
-| **Nhầm tenant** | Role từ trường A thành quyền ở trường B | Gắn tenant và scope vào mapping/policy |
-| **Mass assignment** | Profile API cho sửa account_status | Schema đầu vào riêng, reject field cấm |
-| **Lộ dữ liệu** | JWT chứa ngày sinh, địa chỉ rồi bị log | Tối thiểu claim, bảo vệ token và log |
-| **Tạo identity giả** | Bot tự khai email người khác để xin quyền | Xác minh ownership, chống lạm dụng đăng ký |
-| **Unicode/confusable** | Tên giống quản trị viên gây phê duyệt nhầm | Hiển thị thêm định danh/tenant đáng tin |
-| **Nhầm assurance** | Email verified bị coi là MFA hoặc proofing pháp lý | Ghi rõ bằng chứng, phạm vi, thời điểm |
+| **Client-spoofed fields** | Request sends `role: admin` or `email_verified: true` | Allowlist editable fields, enforce server-side authorization |
+| **Mis-linking** | Auto-merging SSO account on matching email | Map `issuer + subject`, require re-authenticated linking |
+| **Stale attributes** | Offboarded employee retains role in JWT | Deprovisioning, short TTL, freshness/revocation checks |
+| **Email/phone reassignment** | New owner receives old owner's recovery codes | Never use contact info as immutable identity; layered recovery |
+| **Tenant confusion** | Role from School A becomes privilege in School B | Bind tenant and scope into mappings/policies |
+| **Mass assignment** | Profile API lets user edit `account_status` | Dedicated input schemas, reject forbidden fields |
+| **Data exposure** | JWT holds birth date and address, then gets logged | Minimize claims, protect tokens and logs |
+| **Fake identity creation** | Bot self-declares someone else's email to request rights | Verify ownership, throttle/defend registration abuse |
+| **Unicode/confusables** | Name visually resembles an admin, causing wrong approval | Display trusted internal ID/tenant alongside name |
+| **Assurance confusion** | `email_verified` treated as MFA or legal proofing | Explicitly record evidence, scope, and timestamp |
 
-### 11.1. Tình huống email bị tái cấp
+### 11.1. Reassigned email scenario
 
-Một học viên dùng email công ty đăng ký khóa học. Họ rời công ty, email được cấp lại cho nhân viên mới. Nếu ứng dụng xem “ai hiện kiểm soát email” là “chủ sở hữu vĩnh viễn của tài khoản”, nhân viên mới có thể dùng “Quên mật khẩu” để truy cập dữ liệu học viên cũ.
+A learner registers for courses using a corporate email. They leave the company, and the email is reassigned to a new employee. If the app treats "whoever currently controls the email" as "permanent owner of the account," the new employee can use "Forgot Password" to access the former learner's data.
 
-Các lớp phòng vệ: dùng user ID ổn định; không gộp bằng email; đánh giá kênh recovery theo rủi ro; bảo vệ đổi credential bằng xác thực lại; với tài khoản đặc quyền, dùng phương thức chống phishing và khôi phục tương xứng; đồng bộ deprovisioning khi tổ chức kết thúc tư cách thành viên.
+Defensive layers: use a stable user ID; never merge by email; assess recovery channels by risk; guard credential changes with re-authentication; use phishing-resistant auth and commensurate recovery for privileged accounts; and sync deprovisioning when organizational membership ends.
 
-### 11.2. Tình huống role đã bị thu hồi
+### 11.2. Revoked role scenario
 
-Quản trị viên bị gỡ quyền lúc 09:00, trong khi JWT cấp lúc 08:55 có claim role admin và hạn đến 10:00. API chỉ kiểm tra chữ ký và exp nên tiếp tục cho phép thao tác. Lỗi thuộc về **freshness và thực thi quyền hiện thời**; chữ ký có thể vẫn đúng. Cần thiết kế quyền có thể thay đổi trong phiên thông qua cập nhật trạng thái, token ngắn hạn, introspection/revocation hoặc policy check ở API, tùy mức rủi ro.
+An administrator has privileges revoked at 09:00, while a JWT issued at 08:55 carries `role: admin` valid until 10:00. The API checks only signature and `exp`, so it keeps allowing operations. The flaw is **freshness and current-permission enforcement**; the signature itself may remain valid. Design mechanisms so permission changes take effect within sessions via state checks, short-lived tokens, introspection/revocation, or API policy lookups depending on risk.
 
-## 12. Quyền riêng tư và chất lượng dữ liệu thuộc tính
+## 12. Privacy and attribute data quality
 
-Identity attribute thường là dữ liệu cá nhân, có thể liên kết tới một người, hoặc chứa thông tin nhạy cảm. Nguyên tắc **thu thập tối thiểu, dùng đúng mục đích, phân quyền, bảo vệ lưu trữ và xóa theo chính sách** phải được thực hiện từ đầu.
+Identity attributes are often personal data, linkable to an individual, or sensitive. Principles of **minimal collection, purpose limitation, access control, secure storage, and policy-driven deletion** must be built in from the start.
 
-- **Data minimization:** chỉ thu thập trường thật sự cần. Nếu chỉ cần điều kiện “đủ tuổi”, cân nhắc lưu kết quả xác minh điều kiện thay vì toàn bộ ngày sinh khi phù hợp.
-- **Purpose limitation:** email thông báo không mặc nhiên dùng cho đăng nhập, quảng cáo hoặc khôi phục.
-- **Access control:** profile API chỉ trả trường client cần; kiểm tra quyền với subject và tài nguyên, chống IDOR/BOLA.
-- **Storage protection:** TLS khi truyền, bảo vệ dữ liệu lưu/backup, quản lý khóa và phân quyền đọc dữ liệu nhạy cảm.
-- **Audit without secrets:** log actor, thuộc tính thay đổi, thời điểm, nguồn và kết quả; tránh log OTP, password, link verification, session ID và token nguyên dạng.
-- **Retention/deletion:** xác định thời hạn lưu dữ liệu theo mục đích/quy định; phân biệt hồ sơ, audit và bản sao phân tích.
-- **Minimize claims:** không đưa toàn bộ hồ sơ vào JWT/cookie/URL; nội dung JWT được ký thường vẫn có thể đọc được.
+- **Data minimization:** collect only truly needed fields. If only `"of age"` is required, consider storing the verification result rather than full birth date where suitable.
+- **Purpose limitation:** a notification email is not automatically authorized for login, marketing, or recovery.
+- **Access control:** profile APIs return only fields needed by the client; enforce subject and resource authorization to prevent IDOR/BOLA.
+- **Storage protection:** TLS in transit, encryption/protection for stored data and backups, key management, and strict read access controls.
+- **Audit without secrets:** log actor, changed attribute names, timestamp, source, and outcome; never log OTPs, passwords, verification links, session IDs, or raw tokens.
+- **Retention/deletion:** define retention windows per purpose/regulation; separate profiles, audit logs, and analytics copies.
+- **Minimize claims:** never dump entire profiles into JWTs/cookies/URLs; signed JWT contents are usually readable.
 
-### 12.1. Chất lượng và toàn vẹn dữ liệu
+### 12.1. Data quality and integrity
 
-Trường phải có kiểu, độ dài, tập giá trị và encoding rõ ràng. Chuẩn hóa tìm kiếm không được biến hai giá trị khác nhau thành cùng một identity ngoài chính sách cho phép. Kiểm tra đầu vào, dùng truy vấn tham số hóa và encode đầu ra phù hợp chống injection/XSS. Tránh cắt identifier hoặc ép kiểu làm mất thông tin phân biệt.
+Fields must have explicit types, lengths, allowed values, and encodings. Search normalization must not collapse two distinct values into the same identity outside policy bounds. Validate inputs, use parameterized queries, and encode outputs properly to prevent injection/XSS. Avoid truncating identifiers or type coercions that lose distinguishing information.
 
-Các thay đổi bảo mật cần transaction/optimistic concurrency hoặc cơ chế tương đương, tránh hai thao tác đồng thời ghi đè nhau. Sử dụng phiên bản thuộc tính để phát hiện client hoặc sự kiện đồng bộ đang dùng dữ liệu cũ.
+Security-sensitive updates require transactions/optimistic concurrency or equivalent locking so concurrent operations cannot overwrite each other. Use attribute versions to detect clients or sync events acting on stale state.
 
-## 13. Thiết kế API cập nhật thuộc tính an toàn
+## 13. Designing a safe attribute-update API
 
-Giả sử frontend gọi:
+Suppose the frontend calls:
 
 ~~~http
 PATCH /api/me/profile
@@ -415,7 +415,7 @@ Content-Type: application/json
 }
 ~~~
 
-Endpoint này chỉ nên chấp nhận các thuộc tính hồ sơ người dùng được phép sửa, ví dụ display_name. Phải từ chối những trường nhạy cảm do client đưa vào, tránh **mass assignment**. Không dùng user_id do request body tự khai để quyết định sửa bản ghi nào ở endpoint /me; phải lấy subject từ phiên đã xác thực.
+This endpoint should accept only user-editable profile attributes such as `display_name`. It must reject sensitive client-supplied fields to prevent **mass assignment**. Never take `user_id` from a self-asserted request body to decide which record to edit on `/me`; take the subject from the authenticated session.
 
 Pseudocode:
 
@@ -437,13 +437,13 @@ update_my_profile(authenticated_session, request):
     audit_event("profile_updated", subject_id, changed_field_names_only)
 ~~~
 
-API quản trị sửa subject khác phải kiểm tra quyền của **actor với subject đích và tenant tương ứng**. Các thao tác đổi email khôi phục, thêm MFA, gỡ IdP, đổi role, mở khóa tài khoản cần **endpoint và quy trình riêng**, thường kèm xác thực lại hoặc phê duyệt theo rủi ro.
+Admin APIs editing another subject must verify the **actor's permissions on the target subject and corresponding tenant**. Changing recovery email, adding MFA, unlinking an IdP, changing roles, or unlocking accounts require **dedicated endpoints and workflows**, typically paired with re-authentication or risk-based approval.
 
-## 14. Ví dụ xuyên suốt: nền tảng học tập đa tenant
+## 14. End-to-end example: multi-tenant learning platform
 
-Một nền tảng có học viên, giảng viên, quản trị viên thuộc nhiều trường. Mỗi người dùng có internal user ID; trường quản lý membership; người dùng có thể đăng nhập bằng passkey, mật khẩu + MFA hoặc IdP liên kết.
+A platform serves learners, instructors, and admins across multiple schools. Each user has an internal user ID; schools manage memberships; users can log in via passkey, password + MFA, or federated IdP.
 
-### 14.1. Ba bản ghi khác vai trò
+### 14.1. Three records with different roles
 
 ~~~text
 Identity:
@@ -466,65 +466,65 @@ Tenant membership:
   effective_from: 2026-05-01T00:00:00Z
 ~~~
 
-Đổi email không làm đổi user_id, nên lịch sử học tập và chấm bài không bị mất liên kết. Khi giáo viên rời trường A, membership A bị gỡ; tài khoản có thể vẫn tồn tại nếu họ còn học ở trường B, nhưng quyền ở trường A phải bị từ chối.
+Changing email does not alter `user_id`, so learning and grading history remain intact. When the teacher leaves School A, Membership A is removed; the account may stay active if they still study at School B, yet permissions at School A must be denied.
 
-### 14.2. Các tình huống sử dụng
+### 14.2. Usage scenarios
 
-| Tình huống | Kiểm tra cần thiết | Kết quả |
+| Scenario | Required checks | Result |
 | --- | --- | --- |
-| Giáo viên dùng passkey chấm bài ở course-101 | Credential thuộc usr_417; tài khoản active; membership school-a có nguồn đúng; được phân công lớp | Cho phép nếu policy thỏa |
-| Cùng giáo viên chấm course-202 của school-b | Xác thực thành công nhưng thiếu membership/assignment school-b | Từ chối |
-| Người lạ nhập email giảng viên tại login | Email chỉ là identifier đầu vào | Không cấp phiên nếu chưa chứng minh credential |
-| Chủ mới email cũ dùng SSO | Issuer + subject không khớp linked identity của usr_417 | Không tự liên kết |
-| Trường A thu hồi quyền TEACHER | Membership authoritative thay đổi | Quyền API phản ánh theo chính sách freshness |
+| Teacher uses passkey to grade `course-101` | Credential belongs to `usr_417`; account active; authoritative `school-a` membership; assigned to course | Allow if policy satisfied |
+| Same teacher grades `course-202` in `school-b` | AuthN succeeds, but lacks `school-b` membership/assignment | Deny |
+| Stranger types teacher's email at login | Email is only an input identifier | No session granted without credential proof |
+| New owner of old email uses SSO | Issuer + subject do not match `usr_417`'s linked identity | Do not auto-link |
+| School A revokes `TEACHER` role | Authoritative membership changes | API permissions reflect change per freshness policy |
 
-### 14.3. Nguồn có thẩm quyền theo thuộc tính
+### 14.3. Authoritative sources per attribute
 
-| Thuộc tính | Nguồn có thẩm quyền đề xuất | Có thể tự cấp quyền? |
+| Attribute | Proposed authoritative source | Can it self-grant access? |
 | --- | --- | --- |
-| Tên hiển thị | Người dùng | Không |
-| Email đã xác minh | Dịch vụ xác minh email, theo phạm vi kiểm soát email | Không |
-| Trạng thái tài khoản | Identity service | Dùng theo policy |
-| Membership trường | Provisioning đã được trường ủy quyền | Đầu vào, còn cần kiểm tra scope/tài nguyên |
-| Course assignment | Hệ thống quản lý lớp | Đầu vào quyền với lớp cụ thể |
-| Role admin | Quy trình phân quyền/phê duyệt | Cần đúng tenant và action |
-| Thời điểm MFA/passkey gần nhất | Authentication service | Phục vụ step-up |
+| Display name | User | No |
+| Verified email | Email verification service, scoped to email control | No |
+| Account status | Identity service | Used per policy |
+| School membership | School-authorized provisioning | Input; still requires scope/resource checks |
+| Course assignment | Class management system | Input to per-class permissions |
+| Admin role | Authorization/approval workflow | Requires exact tenant and action |
+| Latest MFA/passkey timestamp | Authentication service | Used for step-up |
 
-## 15. Checklist thiết kế và kiểm thử
+## 15. Design and testing checklist
 
-Trước khi thêm hoặc sử dụng một identity attribute, hãy trả lời:
+Before adding or consuming an identity attribute, answer:
 
-1. **Ý nghĩa:** dữ liệu mô tả điều gì? Có nhầm với credential/permission không?
-2. **Phạm vi:** unique ở user, tenant, issuer hay tổ chức nào? Có thể tái cấp không?
-3. **Nguồn:** ai cấp, sửa, xác minh, thu hồi? Có xung đột nhiều nguồn không?
-4. **Bằng chứng:** verified nghĩa gì, cần method, verified_at và thời hạn không?
-5. **Độ mới:** thay đổi quyền có cần hiệu lực ngay? Token và cache sống bao lâu?
-6. **Ranh giới:** client có thể khai không? IdP có được xác minh và đúng thẩm quyền không?
-7. **Phân quyền:** API kiểm tra resource, action, tenant và role ở server chứ?
-8. **Vòng đời:** đổi, xác minh lại, deprovisioning, recovery và xóa thế nào?
-9. **Riêng tư:** trường nhạy cảm không, ai được đọc, cần có trong token/log không?
-10. **Thử nghiệm:** đã kiểm tra email trùng/tái cấp, sai issuer, stale role, mass assignment, đổi tenant, cập nhật đồng thời chưa?
+1. **Meaning:** what does the data describe? Is it confused with credentials or permissions?
+2. **Scope:** unique per user, tenant, issuer, or organization? Can it be reassigned?
+3. **Source:** who issues, edits, verifies, and revokes it? Could multiple sources conflict?
+4. **Evidence:** what does `verified` mean; are method, `verified_at`, and expiration needed?
+5. **Freshness:** must permission changes take effect immediately? How long do tokens and caches live?
+6. **Boundaries:** can the client supply it? Is the IdP verified and authoritative for this claim?
+7. **Authorization:** does the API enforce resource, action, tenant, and role checks server-side?
+8. **Lifecycle:** how are updates, re-verification, deprovisioning, recovery, and deletion handled?
+9. **Privacy:** is the field sensitive, who can read it, and does it belong in tokens/logs?
+10. **Testing:** have you tested duplicate/reassigned email, wrong issuer, stale roles, mass assignment, tenant switching, and concurrent updates?
 
-## 16. Bài tập vận dụng
+## 16. Applied exercise
 
-**Tình huống:** Ứng dụng dùng email làm khóa chính bảng users. Khi nhận ID token của IdP bất kỳ có email_verified true, ứng dụng gộp với tài khoản cùng email và cấp role từ claim role. Khi người dùng đổi email, ứng dụng đổi luôn khóa chính. JWT có hạn 24 giờ chứa toàn bộ hồ sơ và danh sách quyền.
+**Scenario:** An application uses email as the primary key of its `users` table. When receiving an ID token from any IdP with `email_verified: true`, the app merges it with any account sharing that email and assigns roles from the `role` claim. When a user changes email, the app updates the primary key too. A 24-hour JWT holds the entire profile and permission list.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Kể ít nhất **năm rủi ro** identity attribute trong thiết kế.
-2. Thiết kế lại bảng identity, email và external identity mapping sao cho đổi email không làm mất liên kết.
-3. Đề xuất nguồn có thẩm quyền cho email, membership, role; nêu bước xác minh trước khi cấp quyền.
-4. Chọn cơ chế giải quyết role cũ trong JWT khi cần thu hồi quyền gần như tức thời.
-5. Viết test cho: email tái cấp, role giả mạo, hai issuer trùng subject, cross-tenant access, cập nhật profile kèm is_admin true.
+1. Name at least **five identity attribute risks** in this design.
+2. Redesign the identity, email, and external identity mapping tables so changing email does not break links.
+3. Propose authoritative sources for email, membership, and role; specify verification steps before granting permissions.
+4. Choose a mechanism to address stale roles in JWTs when near-instant revocation is required.
+5. Write test cases for: reassigned email, spoofed role, two issuers with matching subject, cross-tenant access, and profile update containing `is_admin: true`.
 
-**Gợi ý tự đối chiếu:** internal user ID phải ổn định; liên kết SSO bằng issuer + subject; email_verified không chứng minh cùng tài khoản; role cần nguồn tin cậy và tenant đúng; access token phải đúng audience và độ mới; client không được tự sửa trạng thái bảo mật.
+**Self-review hints:** internal user ID must be stable; SSO links via `issuer + subject`; `email_verified` does not prove same account; roles need trusted provenance and right tenant; access tokens need proper audience and freshness; clients must never modify security state directly.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-- **Identity attribute** là khẳng định về một chủ thể, luôn có **nguồn, phạm vi, thời điểm và giới hạn tin cậy**.
-- **Identifier** ổn định giúp giữ các quan hệ dữ liệu bền vững; email, số điện thoại và tên hiển thị không nên làm khóa danh tính dài hạn.
-- **Claim** được ký hợp lệ chỉ thể hiện issuer đưa ra một khẳng định; bên nhận còn phải biết issuer có thẩm quyền đối với **thuộc tính cụ thể** hay không.
-- **Authentication** chứng minh kiểm soát credential; **authorization** quyết định hành động theo quyền và ngữ cảnh hiện thời. Hai quá trình liên quan nhưng không thay thế nhau.
-- **Vòng đời thuộc tính** ảnh hưởng trực tiếp tới đăng nhập, SSO, MFA, passkey, token, phiên, khôi phục tài khoản và deprovisioning. Cần bảo vệ cả việc **thay đổi** lẫn **tiêu thụ** dữ liệu này.
+- **An identity attribute** is an assertion about a subject, always carrying **source, scope, timestamp, and trust limits**.
+- **Stable identifiers** keep data relationships intact; emails, phone numbers, and display names should not serve as long-term identity keys.
+- **A validly signed claim** only shows an issuer made a statement; the receiver must also verify whether the issuer has authority over **that specific attribute**.
+- **Authentication** proves credential control; **authorization** decides actions against current permissions and context. They are related yet do not substitute for one another.
+- **Attribute lifecycles** directly impact login, SSO, MFA, passkeys, tokens, sessions, account recovery, and deprovisioning. Protect both **modifications** and **consumption** of attribute data.
 
-Khi hệ thống xem mỗi thuộc tính là một khẳng định có nguồn gốc và giới hạn, thay vì một chuỗi dữ liệu mặc nhiên đáng tin, luồng xác thực, liên kết tài khoản và phân quyền sẽ chống chịu tốt hơn với thay đổi danh tính và các kiểu tấn công thực tế.
+When a system treats each attribute as a scoped assertion with provenance and boundaries rather than inherently trusted strings, authentication, account linking, and authorization become far more resilient to identity changes and real-world attacks.

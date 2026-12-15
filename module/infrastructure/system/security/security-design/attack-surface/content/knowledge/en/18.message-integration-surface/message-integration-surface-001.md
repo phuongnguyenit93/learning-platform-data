@@ -1,62 +1,62 @@
-# Nhà sản xuất thông điệp (Message producer)
+# Message producer
 
-Message producer là thành phần tạo và gửi thông điệp vào một hệ thống tích hợp như message broker, queue, topic, event bus hoặc nền tảng streaming. Producer có thể là API service, ứng dụng web, worker, thiết bị IoT, hệ thống thanh toán, batch job hoặc connector đồng bộ dữ liệu. Thông điệp mà producer phát ra có thể kích hoạt nhiều dịch vụ khác, cập nhật trạng thái nghiệp vụ, gửi thông báo hoặc khởi chạy quy trình tự động.
+A message producer is the component that creates and sends messages into an integration system such as a message broker, queue, topic, event bus, or streaming platform. A producer can be an API service, web application, worker, IoT device, payment system, batch job, or data synchronization connector. Messages emitted by a producer can trigger multiple other services, update business state, send notifications, or launch automated workflows.
 
-Vì vậy, quyền publish là một quyền có tác động. Một producer bị xâm nhập hoặc cấu hình sai có thể gửi sự kiện giả, làm sai lệch dữ liệu downstream, kích hoạt thao tác ngoài dự kiến, phát tán thông tin nhạy cảm hoặc làm cạn tài nguyên broker và consumer. Rủi ro không chỉ nằm ở broker; nó bắt đầu từ nơi dữ liệu được thu nhận, cách producer xác định loại sự kiện, cách tạo payload, danh tính dùng để publish và chính sách retry.
+Therefore, publish permission is an impactful privilege. A compromised or misconfigured producer can emit forged events, corrupt downstream data, trigger unintended operations, leak sensitive information, or exhaust broker and consumer resources. Risk does not reside solely at the broker; it begins where data is ingested, how the producer determines the event type, how payloads are constructed, the identity used to publish, and the retry policy.
 
-Rà soát message producer cần lần theo đường đi từ nguồn dữ liệu tới broker: ai hoặc hệ thống nào tạo sự kiện, dữ liệu nào được đưa vào payload, producer được phép publish tới đâu, thông điệp có được xác thực và kiểm tra schema không, lỗi được xử lý thế nào và ai giám sát hành vi publish. Bài học này tập trung vào bề mặt tấn công của thành phần phát thông điệp, từ thiết kế hợp đồng sự kiện đến vận hành, kiểm thử và ứng phó sự cố.
+Reviewing a message producer requires tracing the path from the data source to the broker: who or which system creates the event, what data is placed in the payload, where the producer is allowed to publish, whether messages are authenticated and schema-validated, how errors are handled, and who monitors publishing behavior. This lesson focuses on the attack surface of the message-producing component, from event contract design to operations, testing, and incident response.
 
-## 1. Message producer là gì?
+## 1. What is a message producer?
 
-Producer là ứng dụng hoặc workload tạo thông điệp và gửi chúng tới đích đã cấu hình. Đích có thể là queue, topic, stream, exchange, event grid hoặc endpoint tích hợp.
+A producer is an application or workload that creates messages and sends them to a configured destination. A destination can be a queue, topic, stream, exchange, event grid, or integration endpoint.
 
-Ví dụ:
+Examples:
 
-- Dịch vụ đơn hàng phát sự kiện `OrderCreated` sau khi tạo đơn.
-- Dịch vụ thanh toán phát `PaymentAuthorized` hoặc `PaymentFailed`.
-- Ứng dụng gửi email đưa yêu cầu gửi thư vào queue.
-- Hệ thống IoT gửi telemetry tới event stream.
-- Hệ thống nhân sự phát sự kiện thay đổi hồ sơ tới các dịch vụ liên quan.
-- Batch job phát kết quả xử lý theo từng bản ghi.
-- API gateway chuyển sự kiện đã xác thực tới broker.
-- Connector đồng bộ dữ liệu từ hệ thống đối tác.
+- An order service emits an `OrderCreated` event after creating an order.
+- A payment service emits `PaymentAuthorized` or `PaymentFailed`.
+- An email-sending application places mail delivery requests into a queue.
+- An IoT system sends telemetry to an event stream.
+- An HR system emits profile-change events to related services.
+- A batch job emits processing results per record.
+- An API gateway forwards authenticated events to a broker.
+- A connector synchronizes data from a partner system.
 
-Producer có thể gửi trực tiếp tới broker hoặc đi qua một gateway/service trung gian. Dù mô hình nào, cần xác định danh tính thực sự thực hiện publish và nơi áp dụng policy.
+A producer may send directly to the broker or go through an intermediary gateway/service. Regardless of the model, it is necessary to identify the actual identity performing the publish and where policy is enforced.
 
-### 1.1. Phân biệt producer, broker và consumer
+### 1.1. Distinguishing producer, broker, and consumer
 
-| Thành phần | Trách nhiệm | Câu hỏi bảo mật |
+| Component | Responsibility | Security question |
 |---|---|---|
-| Producer | Tạo và publish message | Ai được phát sự kiện nào, payload có đáng tin không? |
-| Broker | Nhận, định tuyến, lưu và phân phối message | Ai được kết nối, publish, subscribe và quản trị? |
-| Consumer | Nhận và xử lý message | Message có được xác minh và xử lý an toàn không? |
-| Schema registry | Quản lý cấu trúc và phiên bản event | Ai được đăng ký hoặc thay đổi schema? |
-| Gateway / connector | Chuyển tiếp hoặc chuẩn hóa message | Danh tính và nguồn gốc có được giữ đúng không? |
+| Producer | Create and publish messages | Who can emit which events, and is the payload trustworthy? |
+| Broker | Receive, route, store, and distribute messages | Who can connect, publish, subscribe, and administer? |
+| Consumer | Receive and process messages | Are messages verified and processed safely? |
+| Schema registry | Manage event structure and versions | Who can register or modify schemas? |
+| Gateway / connector | Forward or normalize messages | Are identity and provenance preserved accurately? |
 
-Bài này tập trung vào producer và đường publish. Các vấn đề về xử lý message phía consumer có liên quan khi đánh giá tác động, nhưng không thay thế việc kiểm soát nguồn phát.
+This lesson focuses on the producer and the publish path. Consumer-side message-processing issues are relevant when assessing impact, but they do not replace controls at the emission source.
 
-## 2. Producer trong bề mặt tấn công tích hợp
+## 2. The producer in the integration attack surface
 
-Producer thường nằm ở ranh giới giữa một nguồn dữ liệu và hệ thống phân phối message. Nó có thể nhận dữ liệu từ người dùng, API đối tác, database, file import, webhook hoặc một dịch vụ khác.
+A producer often sits at the boundary between a data source and a message distribution system. It may receive data from users, partner APIs, databases, file imports, webhooks, or another service.
 
-Các tình huống rủi ro:
+Risk scenarios:
 
-- Người dùng có thể khiến producer phát event mà họ không có quyền tạo.
-- Producer tin payload do client gửi và dùng trực tiếp làm event nghiệp vụ.
-- Một credential publish có quyền ghi vào mọi topic.
-- Destination/topic được chọn từ input hoặc cấu hình không được kiểm soát.
-- Event có thể bị gửi lặp lại do retry hoặc timeout.
-- Producer phát message chứa token, password, dữ liệu cá nhân hoặc payment data.
-- Một client bị xâm nhập có thể flood broker bằng message hợp lệ về cú pháp.
-- Schema thay đổi nhưng producer vẫn phát cấu trúc cũ hoặc không tương thích.
-- Broker chấp nhận message nhưng không có bằng chứng rõ ràng về nguồn tạo.
-- Log ghi nguyên payload và vô tình tạo thêm bản sao dữ liệu nhạy cảm.
+- A user can cause the producer to emit an event they are not authorized to create.
+- The producer trusts a client-supplied payload and uses it directly as a business event.
+- A publish credential has write access to every topic.
+- The destination/topic is chosen from uncontrolled input or configuration.
+- Events can be sent repeatedly due to retries or timeouts.
+- The producer emits messages containing tokens, passwords, personal data, or payment data.
+- A compromised client can flood the broker with syntactically valid messages.
+- The schema changes, yet the producer continues emitting the old or an incompatible structure.
+- The broker accepts a message without clear proof of its originating source.
+- Logs record raw payloads and inadvertently create additional copies of sensitive data.
 
-Một producer hợp lệ về network vẫn có thể phát dữ liệu không hợp lệ về nghiệp vụ. TLS bảo vệ kênh truyền; nó không chứng minh người gửi có quyền tạo loại event đó.
+A producer that is valid at the network layer can still emit data that is invalid at the business layer. TLS protects the transport channel; it does not prove that the sender is authorized to create that event type.
 
-## 3. Luồng publish và ranh giới tin cậy
+## 3. Publish flow and trust boundaries
 
-Một luồng điển hình:
+A typical flow:
 
 ~~~mermaid
 flowchart LR
@@ -72,171 +72,171 @@ flowchart LR
     O --> M[Monitoring]
 ~~~
 
-Cần phân tích ranh giới ở từng bước:
+Boundaries must be analyzed at each step:
 
-1. Nguồn nào có thể kích hoạt producer?
-2. Identity nào xác thực nguồn và phân quyền hành động?
-3. Producer lấy dữ liệu từ đâu và có kiểm tra ownership không?
-4. Ai quyết định event type, topic, routing key và tenant?
-5. Schema và data classification được áp dụng ở đâu?
-6. Producer dùng credential nào để kết nối broker?
-7. Broker ACL giới hạn publish tới destination nào?
-8. Kết quả publish, retry và lỗi được ghi nhận ra sao?
-9. Message có được downstream tin cậy như một sự kiện nghiệp vụ không?
+1. Which sources can trigger the producer?
+2. Which identity authenticates the source and authorizes the action?
+3. Where does the producer retrieve data, and is ownership checked?
+4. Who decides the event type, topic, routing key, and tenant?
+5. Where are schema and data classification enforced?
+6. Which credential does the producer use to connect to the broker?
+7. To which destinations do broker ACLs restrict publishing?
+8. How are publish results, retries, and errors recorded?
+9. Do downstream systems trust the message as a business event?
 
-Không coi một message đã được broker nhận là sự kiện đã được xác thực về mặt nghiệp vụ. Broker có thể xác nhận việc nhận dữ liệu mà không biết nguồn dữ liệu ban đầu có quyền thực hiện hành động đó hay không.
+Do not treat a message accepted by the broker as an event that has been business-validated. A broker can acknowledge receipt of data without knowing whether the original data source had permission to perform that action.
 
-## 4. Kiểm kê producer và nguồn phát sự kiện
+## 4. Inventorying producers and event sources
 
-Tổ chức cần biết tất cả workload có khả năng publish, kể cả producer tạm thời, job theo lịch, connector và thiết bị.
+An organization needs to know every workload capable of publishing, including temporary producers, scheduled jobs, connectors, and devices.
 
-Nguồn phát hiện:
+Discovery sources:
 
-- Service catalog và CMDB.
-- Application repository và deployment manifest.
-- Broker client configuration.
-- CI/CD pipeline và scheduled job.
-- Kubernetes Deployment, Job, CronJob và DaemonSet.
-- Serverless function và cloud event integration.
-- IoT device registry và gateway.
-- Integration platform, ETL và data pipeline.
-- Broker audit log và publish metrics.
-- Network flow và egress inventory.
-- Schema registry và event catalog.
+- Service catalogs and CMDBs.
+- Application repositories and deployment manifests.
+- Broker client configurations.
+- CI/CD pipelines and scheduled jobs.
+- Kubernetes Deployments, Jobs, CronJobs, and DaemonSets.
+- Serverless functions and cloud event integrations.
+- IoT device registries and gateways.
+- Integration platforms, ETL jobs, and data pipelines.
+- Broker audit logs and publish metrics.
+- Network flow logs and egress inventories.
+- Schema registries and event catalogs.
 
-Trường inventory nên gồm:
+Inventory fields should include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Producer ID | Mã định danh duy nhất |
-| Workload / service | Tên ứng dụng hoặc job |
-| Environment | Production, staging, development hoặc sandbox |
-| Owner | Nhóm kỹ thuật và owner nghiệp vụ |
-| Source | API, database, partner, file, device hoặc upstream service |
-| Trigger | Sự kiện hoặc điều kiện kích hoạt publish |
-| Identity | Principal hoặc workload identity |
-| Broker | Cluster, namespace hoặc endpoint |
-| Destination | Topic, queue, exchange hoặc stream |
-| Event types | Loại message producer được phép phát |
-| Schema | Tên schema và version |
-| Data classification | Loại dữ liệu trong payload |
-| Rate / volume | Lưu lượng dự kiến và giới hạn |
-| Retry policy | Retry, timeout và idempotency strategy |
-| Network path | Egress, proxy và TLS |
-| Credential reference | Tham chiếu secret, không lưu plaintext |
-| Review / expiry | Ngày rà soát hoặc thời hạn producer |
+| Producer ID | Unique identifier |
+| Workload / service | Application or job name |
+| Environment | Production, staging, development, or sandbox |
+| Owner | Engineering team and business owner |
+| Source | API, database, partner, file, device, or upstream service |
+| Trigger | Event or condition that triggers publishing |
+| Identity | Principal or workload identity |
+| Broker | Cluster, namespace, or endpoint |
+| Destination | Topic, queue, exchange, or stream |
+| Event types | Message types the producer is allowed to emit |
+| Schema | Schema name and version |
+| Data classification | Data categories in the payload |
+| Rate / volume | Expected traffic and limits |
+| Retry policy | Retry, timeout, and idempotency strategy |
+| Network path | Egress, proxy, and TLS |
+| Credential reference | Secret reference; do not store plaintext |
+| Review / expiry | Review date or producer expiration |
 
-Không lưu broker password, token hoặc private key trong inventory. Ghi secret reference và owner chịu trách nhiệm.
+Do not store broker passwords, tokens, or private keys in the inventory. Record the secret reference and responsible owner.
 
-## 5. Xác định quyền publish và phạm vi destination
+## 5. Defining publish permissions and destination scope
 
-Quyền publish cần được giới hạn theo producer, destination và loại event. Một producer chỉ gửi sự kiện đơn hàng không nên có quyền publish sang topic quản trị danh tính hoặc topic thanh toán nếu không có nhu cầu.
+Publish permissions must be restricted by producer, destination, and event type. A producer that only sends order events should not have permission to publish to identity-administration topics or payment topics if there is no need.
 
-Nguyên tắc:
+Principles:
 
-- Cấp quyền cho principal cụ thể, không dùng credential dùng chung cho nhiều service.
-- Giới hạn quyền write/publish tới topic, queue hoặc exchange cần thiết.
-- Tách quyền publish khỏi quyền subscribe, read, delete và administer.
-- Không cấp quyền tạo topic hoặc sửa ACL cho producer runtime thông thường.
-- Dùng namespace hoặc tenant boundary để phân tách destination.
-- Ràng buộc routing key hoặc event type theo policy khi nền tảng hỗ trợ.
-- Review ACL và trust relationship định kỳ.
-- Thu hồi quyền khi service, pipeline hoặc integration ngừng hoạt động.
+- Grant permissions to a specific principal; do not share credentials across multiple services.
+- Restrict write/publish permissions to the required topic, queue, or exchange.
+- Separate publish permissions from subscribe, read, delete, and administer permissions.
+- Do not grant topic-creation or ACL-modification permissions to regular runtime producers.
+- Use namespace or tenant boundaries to isolate destinations.
+- Constrain routing keys or event types via policy when supported by the platform.
+- Review ACLs and trust relationships periodically.
+- Revoke permissions when a service, pipeline, or integration is decommissioned.
 
-Cần kiểm tra quyền hiệu lực ở cả broker và lớp cloud/IAM. Một principal có thể được phép kết nối ở network layer nhưng vẫn bị broker ACL từ chối; ngược lại, ACL rộng có thể cho phép publish tới destination ngoài mục đích.
+Effective permissions must be checked at both the broker and the cloud/IAM layer. A principal might be permitted to connect at the network layer yet still be denied by broker ACLs; conversely, overly broad ACLs can allow publishing to unintended destinations.
 
-### 5.1. Tránh wildcard publish
+### 5.1. Avoiding wildcard publishing
 
-Quyền publish kiểu wildcard hoặc quyền ghi vào toàn bộ namespace làm tăng blast radius. Nếu producer bị xâm nhập, attacker có thể giả mạo nhiều loại sự kiện hoặc gửi dữ liệu vào luồng nhạy cảm.
+Wildcard publish permissions or write access across an entire namespace increase the blast radius. If a producer is compromised, an attacker can forge multiple event types or send data into sensitive flows.
 
-Nếu broker cần wildcard cho một integration platform, hãy giới hạn namespace, tách principal theo tenant và bổ sung policy ở gateway để xác minh event type và destination.
+If a broker requires a wildcard for an integration platform, restrict the namespace, separate principals by tenant, and add gateway policies to verify the event type and destination.
 
-## 6. Danh tính producer và xác thực với broker
+## 6. Producer identity and broker authentication
 
-Producer cần xác thực bằng danh tính gắn với workload hoặc ứng dụng. Tránh sử dụng tài khoản cá nhân hoặc một credential dùng chung giữa nhiều môi trường.
+A producer must authenticate using an identity bound to the workload or application. Avoid using personal accounts or a single credential shared across multiple environments.
 
-Các phương thức thường gặp:
+Common methods:
 
-- Workload identity hoặc managed identity.
-- OAuth 2.0 client credentials hoặc token exchange.
-- SASL/SCRAM hoặc cơ chế xác thực của broker.
-- Mutual TLS với certificate client.
-- IAM-based authentication của cloud messaging service.
-- Credential ngắn hạn do secret manager cấp.
+- Workload identity or managed identity.
+- OAuth 2.0 client credentials or token exchange.
+- SASL/SCRAM or the broker's authentication mechanism.
+- Mutual TLS with client certificates.
+- IAM-based authentication of a cloud messaging service.
+- Short-lived credentials issued by a secret manager.
 
-Rà soát:
+Review checks:
 
-- Principal nào được broker nhận diện?
-- Credential có gắn với một workload cụ thể không?
-- Token có audience, issuer và expiry phù hợp không?
-- Certificate có được xác minh chain, hostname và trạng thái thu hồi không?
-- Có thể dùng credential ở môi trường khác không?
-- Khi workload bị xóa, identity và credential có bị thu hồi không?
-- Audit log có liên kết principal với producer inventory không?
+- Which principal is recognized by the broker?
+- Is the credential bound to a specific workload?
+- Does the token have the appropriate audience, issuer, and expiry?
+- Are certificates verified for chain, hostname, and revocation status?
+- Can the credential be used in another environment?
+- When a workload is deleted, are its identity and credentials revoked?
+- Do audit logs link the principal to the producer inventory?
 
-Xác thực chỉ chứng minh producer sở hữu credential hợp lệ. Producer vẫn cần kiểm tra quyền nghiệp vụ trước khi tạo event.
+Authentication only proves that the producer possesses a valid credential. The producer still needs to perform business authorization checks before creating an event.
 
-## 7. Bảo vệ credential và vòng đời certificate
+## 7. Protecting credentials and certificate lifecycles
 
-Broker credential và client certificate là tài sản nhạy cảm. Nếu bị lộ, attacker có thể kết nối như producer hợp lệ.
+Broker credentials and client certificates are sensitive assets. If exposed, an attacker can connect as a legitimate producer.
 
-Kiểm soát:
+Controls:
 
-- Lưu credential trong secret manager hoặc vault được phê duyệt.
-- Dùng workload identity hoặc token ngắn hạn khi có thể.
-- Tách credential theo producer và môi trường.
-- Không nhúng credential vào source code, image, build argument hoặc log.
-- Giới hạn principal có thể đọc secret.
-- Xoay vòng credential và kiểm tra consumer đã chuyển sang bản mới.
-- Thu hồi credential cũ tại broker hoặc identity provider.
-- Quản lý private key trong vùng bảo vệ phù hợp.
-- Theo dõi certificate expiry, renewal và revocation.
-- Không dùng cùng client certificate cho nhiều service không liên quan.
+- Store credentials in an approved secret manager or vault.
+- Use workload identity or short-lived tokens whenever possible.
+- Separate credentials per producer and per environment.
+- Do not embed credentials in source code, images, build arguments, or logs.
+- Restrict which principals can read secrets.
+- Rotate credentials and verify that consumers/producers have switched to the new version.
+- Revoke old credentials at the broker or identity provider.
+- Manage private keys in an appropriate protected boundary.
+- Monitor certificate expiry, renewal, and revocation.
+- Do not reuse the same client certificate across unrelated services.
 
-Masking log chỉ là biện pháp bổ sung. Không ghi secret vào log ngay từ đầu. Khi phát hiện credential đã xuất hiện trong repository hoặc artifact, phải xem nó có thể đã bị sao chép và xử lý rotation/revocation.
+Log masking is only a supplementary control. Never write secrets to logs in the first place. When a credential is found in a repository or artifact, assume it may have been copied and execute rotation/revocation.
 
-## 8. TLS, network egress và broker endpoint
+## 8. TLS, network egress, and broker endpoints
 
-Producer thường tạo kết nối outbound tới broker. Bề mặt tấn công gồm DNS, endpoint, port, proxy, egress rule và TLS configuration.
+Producers typically initiate outbound connections to the broker. The attack surface includes DNS, endpoints, ports, proxies, egress rules, and TLS configuration.
 
-Cần:
+Requirements:
 
-- Chỉ cho phép kết nối tới broker endpoint đã đăng ký.
-- Dùng TLS với phiên bản và cấu hình được hỗ trợ.
-- Xác minh certificate chain và hostname.
-- Không tắt certificate verification để xử lý lỗi môi trường.
-- Bảo vệ private key của client certificate.
-- Giới hạn egress theo hostname, IP range hoặc service identity phù hợp.
-- Kiểm soát DNS resolution và thay đổi endpoint.
-- Không cho producer nhận broker URL tùy ý từ request.
-- Xem xét proxy, service mesh và TLS termination.
-- Theo dõi kết nối tới broker ngoài inventory.
+- Allow connections only to registered broker endpoints.
+- Use supported TLS versions and configurations.
+- Verify the certificate chain and hostname.
+- Do not disable certificate verification to work around environment errors.
+- Protect client certificate private keys.
+- Restrict egress by hostname, IP range, or appropriate service identity.
+- Control DNS resolution and endpoint changes.
+- Do not allow a producer to accept an arbitrary broker URL from a request.
+- Account for proxies, service meshes, and TLS termination.
+- Monitor connections to brokers outside the inventory.
 
-Nếu producer gửi message qua proxy hoặc gateway, cần xác định nơi TLS kết thúc và đoạn tiếp theo có được bảo vệ không. TLS không thay thế ACL hoặc message-level validation.
+If a producer sends messages through a proxy or gateway, identify where TLS terminates and whether the subsequent leg is protected. TLS does not replace ACLs or message-level validation.
 
-## 9. Topic, queue, exchange và routing key
+## 9. Topics, queues, exchanges, and routing keys
 
-Destination xác định message được phân phối tới đâu. Sai destination có thể làm dữ liệu tới nhầm consumer hoặc kích hoạt workflow không mong muốn.
+The destination determines where a message is distributed. The wrong destination can send data to the wrong consumer or trigger unintended workflows.
 
-Rà soát:
+Review checks:
 
-- Topic/queue/exchange có được tạo theo quy trình không?
-- Naming convention có phân biệt môi trường và tenant không?
-- Producer có thể tự chọn destination không?
-- Routing key có được tạo từ input không tin cậy không?
-- Có default topic hoặc fallback destination quá rộng không?
-- Có alias, wildcard binding hoặc route cũ không?
-- Destination có owner và data classification không?
-- Có policy ngăn publish cross-environment không?
-- Khi đổi tên hoặc xóa destination, producer cũ có còn gửi không?
+- Are topics/queues/exchanges created through a controlled process?
+- Do naming conventions distinguish environments and tenants?
+- Can the producer freely choose its destination?
+- Is the routing key constructed from untrusted input?
+- Is there an overly broad default topic or fallback destination?
+- Are there legacy aliases, wildcard bindings, or stale routes?
+- Does the destination have an owner and data classification?
+- Is there a policy preventing cross-environment publishing?
+- When a destination is renamed or deleted, do old producers still send to it?
 
-Destination nên được cấu hình rõ ràng và quản lý bằng deployment configuration có kiểm soát. Không để client tùy ý chọn topic bằng query parameter hoặc header bên ngoài nếu không có allowlist và authorization.
+Destinations should be explicitly configured and managed through controlled deployment configuration. Do not allow clients to arbitrarily select a topic via query parameters or external headers without an allowlist and authorization.
 
-## 10. Hợp đồng sự kiện và schema
+## 10. Event contracts and schemas
 
-Schema mô tả cấu trúc và ý nghĩa của message. Producer cần tạo payload phù hợp với schema đã được phê duyệt, đồng thời bảo đảm giá trị phù hợp với quy tắc nghiệp vụ.
+A schema describes the structure and semantics of a message. The producer must generate payloads conforming to an approved schema while ensuring values comply with business rules.
 
-Một event envelope thường có:
+An event envelope typically contains:
 
 ~~~json
 {
@@ -254,86 +254,86 @@ Một event envelope thường có:
 }
 ~~~
 
-Đây là ví dụ minh họa. Không đưa thông tin bí mật vào các trường metadata. Schema nên định nghĩa:
+This is an illustrative example. Do not place secrets in metadata fields. A schema should define:
 
-- Field bắt buộc và tùy chọn.
-- Kiểu dữ liệu, format và giới hạn độ dài.
-- Enum và giá trị hợp lệ.
-- Quy tắc tương thích giữa version.
-- Data classification và field nhạy cảm.
-- Semantics của timestamp, tenant và event ID.
-- Quy tắc xử lý field chưa biết.
-- Quyền đăng ký và thay đổi schema.
+- Required and optional fields.
+- Data types, formats, and length limits.
+- Enums and valid values.
+- Compatibility rules between versions.
+- Data classification and sensitive fields.
+- Semantics of timestamps, tenant, and event ID.
+- Rules for handling unknown fields.
+- Permissions for registering and modifying schemas.
 
-Schema validation giúp phát hiện payload sai cấu trúc, nhưng không thay thế kiểm tra quyền và logic nghiệp vụ. Một event có schema hợp lệ vẫn có thể chứa `tenant_id` hoặc `amount` không đúng với chủ thể gửi.
+Schema validation catches structurally invalid payloads, but it does not replace authorization and business-logic checks. An event with a valid schema can still contain a `tenant_id` or `amount` that does not belong to the submitting actor.
 
-## 11. Xác thực dữ liệu nguồn và quyền nghiệp vụ
+## 11. Source data validation and business authorization
 
-Producer thường nhận dữ liệu từ API hoặc upstream service rồi chuyển thành message. Cần xác minh nguồn và quyền tạo event trước khi publish.
+Producers often receive data from an API or upstream service and transform it into a message. The source and permission to create the event must be verified before publishing.
 
-Ví dụ, client không nên được tự gửi một event `PaymentSettled` chỉ bằng cách gọi endpoint có thể publish message. Trạng thái thanh toán phải được xác minh từ hệ thống có thẩm quyền hoặc kết quả xử lý đã được xác thực.
+For example, a client must not be able to emit a `PaymentSettled` event simply by calling an endpoint that can publish messages. Payment status must be verified from an authoritative system or a validated processing outcome.
 
-Kiểm soát:
+Controls:
 
-- Xác thực actor hoặc upstream service tại điểm nhận.
-- Kiểm tra authorization trên object và tenant.
-- Dùng trạng thái từ nguồn dữ liệu có thẩm quyền.
-- Không tin trường `role`, `tenant_id`, `owner` hoặc `status` do client tự khai báo.
-- Kiểm tra transition nghiệp vụ hợp lệ trước khi phát event.
-- Gắn source identity từ context đã xác thực.
-- Phân biệt event do user request với event đã được hệ thống xác nhận.
-- Không cho phép caller chỉ định tùy ý event type có đặc quyền.
+- Authenticate the actor or upstream service at the point of ingestion.
+- Enforce authorization on objects and tenants.
+- Use state from an authoritative data source.
+- Do not trust `role`, `tenant_id`, `owner`, or `status` fields self-asserted by the client.
+- Validate legitimate business state transitions before emitting an event.
+- Bind source identity from the authenticated context.
+- Distinguish user-request-driven events from system-confirmed events.
+- Do not allow callers to arbitrarily specify privileged event types.
 
-Producer là nơi chuyển dữ liệu thành tín hiệu cho hệ thống khác. Nếu validation không đủ, message bus có thể phân phối một khẳng định sai tới nhiều dịch vụ.
+The producer is where data turns into a signal for other systems. If validation is insufficient, the message bus can broadcast a false assertion to many services.
 
-## 12. Event provenance và tính toàn vẹn
+## 12. Event provenance and integrity
 
-Provenance giúp xác định ai tạo event, bằng workload nào và trong ngữ cảnh nào. Broker authentication thường xác định principal kết nối, nhưng không phải lúc nào cũng chứng minh nguồn dữ liệu ban đầu hoặc actor nghiệp vụ.
+Provenance identifies who created an event, via which workload, and in which context. Broker authentication usually identifies the connecting principal, but it does not always prove the original data source or business actor.
 
-Thông tin hữu ích:
+Useful information:
 
 - Producer/service identity.
-- Event ID duy nhất.
-- Event type và schema version.
-- Thời điểm xảy ra và thời điểm publish.
-- Tenant hoặc account context đã xác minh.
-- Correlation ID và causation ID.
-- Source system hoặc integration ID.
-- Processing version hoặc deployment reference.
+- Unique event ID.
+- Event type and schema version.
+- Occurrence timestamp and publish timestamp.
+- Verified tenant or account context.
+- Correlation ID and causation ID.
+- Source system or integration ID.
+- Processing version or deployment reference.
 
-Với luồng có yêu cầu bảo đảm cao, có thể dùng chữ ký số hoặc message authentication code trên canonical event envelope. Cần xác định rõ dữ liệu được ký, cách quản lý key, cách xác minh, rotation và replay protection. Không tự thiết kế thuật toán chữ ký hoặc MAC.
+For high-assurance flows, digital signatures or message authentication codes may be applied to a canonical event envelope. Clearly define what data is signed, how keys are managed, how verification works, rotation, and replay protection. Do not roll your own signature or MAC algorithm.
 
-Không cho client tự đặt `source` hoặc `producer_id` nếu giá trị đó dùng để quyết định trust. Gán các trường này từ identity đã xác thực hoặc gateway đáng tin cậy.
+Do not allow clients to set `source` or `producer_id` if those values are used to make trust decisions. Assign these fields from an authenticated identity or trusted gateway.
 
-## 13. Replay, duplicate và idempotency
+## 13. Replay, duplicates, and idempotency
 
-Message có thể được gửi lại khi producer timeout, broker acknowledgement bị mất hoặc client retry. Vì vậy, cùng một nghiệp vụ có thể tạo nhiều lần publish.
+Messages can be resent when a producer times out, a broker acknowledgement is lost, or a client retries. Consequently, a single business operation can produce multiple publish attempts.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Duplicate publish:** cùng event được gửi nhiều lần.
-- **Replay:** message cũ được gửi lại có chủ đích hoặc do credential bị lạm dụng.
-- **Retry:** producer thử lại sau lỗi tạm thời.
-- **Redelivery:** broker giao lại message cho consumer; việc này thuộc hành vi phân phối phía broker.
+- **Duplicate publish:** the same event is sent multiple times.
+- **Replay:** an old message is resent intentionally or due to credential abuse.
+- **Retry:** the producer tries again after a transient failure.
+- **Redelivery:** the broker delivers the message again to a consumer; this belongs to broker-side delivery behavior.
 
-Producer nên:
+The producer should:
 
-- Tạo event ID ổn định cho cùng một sự kiện nghiệp vụ.
-- Không tạo event ID mới mỗi lần retry cho cùng một event.
-- Dùng outbox pattern hoặc transaction phù hợp khi cần đồng bộ database và publish.
-- Xác định retryable error và non-retryable error.
-- Dùng exponential backoff và jitter.
-- Giới hạn số lần retry và tổng thời gian.
-- Không retry vô hạn message không hợp lệ.
-- Ghi nhận publish attempt và kết quả theo event ID.
+- Generate a stable event ID for the same business event.
+- Not generate a new event ID on each retry of the same event.
+- Use the outbox pattern or appropriate transactions when database state and publishing must stay synchronized.
+- Distinguish retryable errors from non-retryable errors.
+- Use exponential backoff and jitter.
+- Cap the number of retries and total duration.
+- Not infinitely retry invalid messages.
+- Record publish attempts and outcomes by event ID.
 
-Idempotency ở producer giúp kiểm soát việc tạo và gửi lặp; consumer vẫn cần cơ chế xử lý duplicate phù hợp với semantics của hệ thống. Không giả định broker tự bảo đảm mọi event chỉ được publish hoặc xử lý đúng một lần trong mọi tình huống.
+Producer-side idempotency helps control duplicate generation and sending; consumers still need duplicate-handling mechanisms matching the system's semantics. Never assume the broker automatically guarantees every event is published or processed exactly once in all scenarios.
 
-## 14. Transactional outbox và tính nhất quán dữ liệu
+## 14. Transactional outbox and data consistency
 
-Một lỗi phổ biến xảy ra khi ứng dụng cập nhật database thành công nhưng publish message thất bại, hoặc publish thành công nhưng transaction database rollback.
+A common bug occurs when an application updates its database successfully but fails to publish the message, or publishes the message successfully before the database transaction rolls back.
 
-Transactional outbox là một mẫu thiết kế: ứng dụng ghi thay đổi nghiệp vụ và bản ghi event vào cùng transaction database; một publisher riêng đọc outbox và gửi message tới broker.
+The transactional outbox is a design pattern: the application writes both the business change and an event record in the same database transaction; a separate publisher reads the outbox and sends messages to the broker.
 
 ~~~mermaid
 flowchart TD
@@ -345,356 +345,355 @@ flowchart TD
     W --> U[Mark published / retry]
 ~~~
 
-Cần bảo vệ outbox:
+Protecting the outbox:
 
-- Chỉ service sở hữu dữ liệu được ghi event tương ứng.
-- Không cho caller ghi tùy ý event đã xác nhận.
-- Outbox row có event ID và schema version.
-- Publisher chỉ đọc đúng partition hoặc table cần thiết.
-- Retry có giới hạn và idempotency.
-- Outbox không chứa secret hoặc payload thừa.
-- Có retention và cleanup policy.
-- Audit được trạng thái pending, published và failed.
-- Kiểm tra quyền database và quyền publish của publisher.
+- Only the service owning the data may write the corresponding events.
+- Do not allow callers to arbitrarily write confirmed events.
+- Outbox rows must include the event ID and schema version.
+- The publisher reads only the necessary partition or table.
+- Retries are bounded and idempotent.
+- The outbox must not store secrets or unnecessary payloads.
+- Apply retention and cleanup policies.
+- Audit pending, published, and failed states.
+- Verify database permissions and publish permissions of the publisher.
 
-Outbox cải thiện tính nhất quán nhưng không tự giải quyết xác thực dữ liệu nguồn, quyền publish hay tính toàn vẹn của payload.
+An outbox improves consistency, but it does not automatically solve source data validation, publish authorization, or payload integrity.
 
-## 15. Payload validation, serialization và injection
+## 15. Payload validation, serialization, and injection
 
-Producer cần validate payload trước khi serialize và publish. Dữ liệu có thể chứa chuỗi không tin cậy, ký tự điều khiển, cấu trúc lồng sâu hoặc giá trị vượt giới hạn.
+The producer must validate payloads before serializing and publishing. Data may contain untrusted strings, control characters, deeply nested structures, or out-of-bounds values.
 
-Rủi ro gồm:
+Risks include:
 
-- JSON/XML/Avro/Protobuf payload sai định dạng.
-- Field quá dài hoặc nested object quá sâu.
-- Chuỗi chứa dữ liệu điều khiển log.
-- Giá trị được downstream dùng trong SQL, shell, template hoặc URL.
-- Schema mismatch gây lỗi xử lý.
-- Serialization bug hoặc parser incompatibility.
-- Message chứa binary hoặc object không được dự kiến.
-- Event metadata bị giả mạo.
+- Malformed JSON/XML/Avro/Protobuf payloads.
+- Overly long fields or excessively deep nested objects.
+- Strings containing log-control data.
+- Values used downstream in SQL, shell commands, templates, or URLs.
+- Schema mismatches causing processing failures.
+- Serialization bugs or parser incompatibilities.
+- Messages containing unexpected binaries or objects.
+- Forged event metadata.
 
-Kiểm soát:
+Controls:
 
-- Dùng serializer và schema library được duy trì.
-- Validate type, length, enum, range và required field.
-- Giới hạn nesting depth, collection size và payload bytes.
-- Chuẩn hóa encoding theo contract.
-- Không serialize object runtime tùy ý hoặc class có thể kích hoạt behavior khi deserialize.
-- Không nối chuỗi để tạo payload hoặc destination.
-- Tách dữ liệu và metadata.
-- Encode hoặc escape theo ngữ cảnh khi message được chuyển tới hệ thống khác.
-- Ghi lỗi theo reason code, không ghi plaintext nhạy cảm.
+- Use maintained serializers and schema libraries.
+- Validate types, lengths, enums, ranges, and required fields.
+- Limit nesting depth, collection sizes, and payload bytes.
+- Normalize encoding according to the contract.
+- Do not serialize arbitrary runtime objects or classes that can trigger behavior upon deserialization.
+- Do not concatenate strings to build payloads or destinations.
+- Separate data from metadata.
+- Apply context-appropriate encoding or escaping when messages are forwarded to other systems.
+- Log errors using reason codes; do not log sensitive plaintext.
 
-Producer không thể bảo đảm mọi consumer xử lý an toàn, nhưng có thể giảm dữ liệu bất thường và cung cấp contract rõ ràng.
+A producer cannot guarantee every consumer processes data safely, but it can reduce anomalous data and enforce a clear contract.
 
-## 16. Giới hạn kích thước, tốc độ và tài nguyên
+## 16. Size, rate, and resource limits
 
-Producer bị lỗi hoặc bị lạm dụng có thể gửi lượng lớn message, message quá lớn hoặc event có chi phí xử lý cao. Điều này có thể làm tăng chi phí, lấp đầy broker storage, gây backlog và ảnh hưởng consumer.
+A buggy or abused producer can send high message volumes, oversized messages, or expensive-to-process events. This can drive up costs, fill broker storage, create backlogs, and impact consumers.
 
-Cần đặt:
+Set limits on:
 
-- Payload size limit.
-- Publish rate limit theo producer và tenant.
-- Connection limit và in-flight request limit.
-- Batch size và batch time window.
-- Compression policy và giới hạn sau giải nén.
-- Queue/topic quota và retention.
-- Retry budget và timeout.
-- Circuit breaker khi broker hoặc downstream không khỏe.
-- Backpressure khi producer vượt tốc độ cho phép.
-- Budget và alert theo volume/cost.
+- Payload size limits.
+- Publish rate limits per producer and tenant.
+- Connection limits and in-flight request limits.
+- Batch size and batch time windows.
+- Compression policies and decompressed size limits.
+- Queue/topic quotas and retention.
+- Retry budgets and timeouts.
+- Circuit breakers when the broker or downstream is unhealthy.
+- Backpressure when the producer exceeds permitted throughput.
+- Volume/cost budgets and alerts.
 
-Rate limit chỉ theo IP có thể không đủ khi nhiều workload dùng chung NAT. Ưu tiên giới hạn theo authenticated principal, producer ID, tenant và loại event. Với batch, cần giới hạn cả số message và tổng byte.
+IP-only rate limiting can be insufficient when multiple workloads share NAT. Prefer limiting by authenticated principal, producer ID, tenant, and event type. For batches, limit both message count and total bytes.
 
-## 17. Retry, timeout và backpressure
+## 17. Retries, timeouts, and backpressure
 
-Retry giúp vượt qua lỗi tạm thời nhưng có thể khuếch đại sự cố nếu tất cả producer retry cùng lúc hoặc retry message không thể xử lý.
+Retries help overcome transient failures, but they can amplify incidents if all producers retry simultaneously or retry unprocessable messages.
 
-Thiết kế cần:
+The design must:
 
-- Phân loại lỗi: authentication, authorization, schema, quota, network và broker unavailable.
-- Không retry lỗi quyền hoặc schema vô thời hạn.
-- Dùng exponential backoff với jitter.
-- Đặt timeout kết nối, publish và acknowledgement.
-- Giới hạn số message đang chờ xác nhận.
-- Có bounded queue trong process.
-- Dùng circuit breaker hoặc pause publishing khi broker lỗi kéo dài.
-- Theo dõi publish latency, retry count và queue depth.
-- Có chính sách xử lý khi bộ đệm đầy: reject, persist hoặc shed load theo nghiệp vụ.
+- Classify errors: authentication, authorization, schema, quota, network, and broker unavailable.
+- Not indefinitely retry authorization or schema errors.
+- Use exponential backoff with jitter.
+- Set connection, publish, and acknowledgement timeouts.
+- Limit the number of in-flight messages awaiting confirmation.
+- Maintain a bounded in-process queue.
+- Use circuit breakers or pause publishing during prolonged broker outages.
+- Monitor publish latency, retry counts, and queue depth.
+- Define a policy when buffers fill: reject, persist, or shed load per business requirements.
 
-Không bỏ message âm thầm khi vượt quota. Nếu phải từ chối, trả lỗi rõ ràng và ghi audit/metric. Nếu phải buffer, giới hạn dung lượng và bảo vệ dữ liệu buffer như dữ liệu nhạy cảm.
+Do not silently drop messages when quotas are exceeded. If rejection is necessary, return a clear error and record audit/metrics. If buffering is required, bound buffer capacity and protect buffered data as sensitive data.
 
-## 18. Ordering, partition key và tenant isolation
+## 18. Ordering, partition keys, and tenant isolation
 
-Một số hệ thống yêu cầu thứ tự message theo entity, ví dụ đơn hàng hoặc tài khoản. Producer thường chọn partition key, message key hoặc routing key để broker phân phối message.
+Some systems require per-entity message ordering, such as per order or per account. Producers often choose a partition key, message key, or routing key so the broker distributes messages accordingly.
 
-Rủi ro:
+Risks:
 
-- Dùng key từ input không tin cậy để điều khiển partition hoặc route.
-- Một key cố định làm dồn tải vào một partition.
-- Key chứa dữ liệu cá nhân hoặc secret bị lộ qua metric.
-- Tenant ID không được xác minh khiến message đi vào partition hoặc topic sai.
-- Thay đổi partition key làm thay đổi thứ tự quan sát.
-- Producer phát message cho tenant khác do lỗi mapping.
+- Using keys from untrusted input to control partitioning or routing.
+- A fixed key concentrating load onto a single partition.
+- Keys containing personal data or secrets being exposed via metrics.
+- Unverified tenant IDs sending messages into the wrong partition or topic.
+- Changing partition keys altering observed ordering.
+- A producer emitting messages for another tenant due to a mapping bug.
 
-Nguyên tắc:
+Principles:
 
-- Chọn key từ dữ liệu đã xác thực và có semantics rõ ràng.
-- Không dùng secret hoặc dữ liệu cá nhân làm key.
-- Giới hạn độ dài và charset của key.
-- Đánh giá phân phối tải và hot partition.
-- Xác minh tenant ownership trước publish.
-- Tách destination hoặc principal giữa tenant khi yêu cầu isolation cao.
-- Kiểm tra route và partition sau thay đổi schema hoặc key strategy.
+- Derive keys from validated data with clear semantics.
+- Do not use secrets or personal data as keys.
+- Limit key length and character set.
+- Evaluate load distribution and hot partitions.
+- Verify tenant ownership before publishing.
+- Separate destinations or principals across tenants when high isolation is required.
+- Test routing and partitioning after schema or key-strategy changes.
 
-Ordering của broker thường có phạm vi nhất định, không phải bảo đảm thứ tự toàn cục. Producer cần mô tả rõ thứ tự được bảo đảm trong event contract.
+Broker ordering usually applies within a specific scope rather than providing global ordering guarantees. Producers should document guaranteed ordering clearly in the event contract.
 
-## 19. Dữ liệu nhạy cảm và data minimization
+## 19. Sensitive data and data minimization
 
-Message thường được lưu, sao chép, replicate và giữ theo retention policy. Một payload nhạy cảm có thể tồn tại lâu hơn bản ghi trong ứng dụng nguồn.
+Messages are often stored, copied, replicated, and kept according to retention policies. A sensitive payload can outlive records in the originating application.
 
-Không publish:
+Do not publish:
 
-- Password, API key, refresh token hoặc session cookie.
-- Private key hoặc secret bootstrap.
-- Full payment card data nếu không có thiết kế và yêu cầu được phê duyệt.
-- Dữ liệu cá nhân không cần cho consumer.
-- Toàn bộ object hoặc database row khi chỉ cần event thay đổi.
-- Stack trace có connection string hoặc credential.
-- File nhị phân lớn không có cơ chế quản lý riêng.
+- Passwords, API keys, refresh tokens, or session cookies.
+- Private keys or bootstrap secrets.
+- Full payment card data without an approved design and requirement.
+- Personal data unnecessary for the consumer.
+- Entire objects or database rows when only a change event is needed.
+- Stack traces containing connection strings or credentials.
+- Large binary files without a dedicated management mechanism.
 
-Ưu tiên event chứa reference tới dữ liệu và consumer lấy dữ liệu qua API có authorization nếu phù hợp. Nếu phải gửi dữ liệu nhạy cảm, xác định classification, encryption, access policy, retention, residency và audit.
+Prefer events containing data references where consumers retrieve data via an authorized API when appropriate. If sensitive data must be transmitted, define classification, encryption, access policy, retention, residency, and audit controls.
 
-Mã hóa broker storage không thay thế data minimization. Consumer có quyền đọc topic có thể vẫn nhìn thấy payload sau khi giải mã.
+Broker storage encryption does not replace data minimization. Any consumer with read permission on the topic can still view the payload after decryption.
 
-## 20. Multi-tenant và phân tách dữ liệu
+## 20. Multi-tenancy and data separation
 
-Trong nền tảng multi-tenant, producer cần bảo đảm message được gắn đúng tenant và không cho caller chọn tenant tùy ý.
+In multi-tenant platforms, producers must ensure messages are tagged with the correct tenant and callers cannot arbitrarily choose a tenant.
 
-Kiểm soát:
+Controls:
 
-- Lấy tenant context từ identity hoặc authorization context đã xác minh.
-- Kiểm tra object thuộc tenant trước khi tạo event.
-- Không tin `tenant_id` từ payload bên ngoài.
-- Giới hạn producer credential theo namespace hoặc destination khi có thể.
-- Không dùng chung topic nếu policy yêu cầu tách biệt mạnh.
-- Không đưa dữ liệu tenant A vào event của tenant B.
-- Giới hạn metric và log để tránh lộ thông tin tenant.
-- Kiểm thử cross-tenant publish bằng principal thử nghiệm.
-- Có quy trình xử lý event đã publish nhầm tenant.
+- Derive tenant context from the verified identity or authorization context.
+- Verify object ownership by the tenant before creating an event.
+- Do not trust `tenant_id` from external payloads.
+- Scope producer credentials to a namespace or destination where possible.
+- Avoid shared topics if policy requires strong isolation.
+- Do not mix tenant A's data into tenant B's events.
+- Limit metrics and logs to avoid leaking tenant information.
+- Test cross-tenant publishing using test principals.
+- Establish a procedure for handling events published to the wrong tenant.
 
-Nếu dùng shared topic, schema và event envelope cần có tenant reference đáng tin cậy; broker ACL và consumer authorization phải hỗ trợ isolation. Producer là lớp đầu tiên phải ngăn dữ liệu sai tenant đi vào luồng.
+If shared topics are used, the schema and event envelope must include a trustworthy tenant reference; broker ACLs and consumer authorization must reinforce isolation. The producer is the first layer responsible for preventing wrong-tenant data from entering the stream.
 
-## 21. Broker acknowledgement và publish semantics
+## 21. Broker acknowledgements and publish semantics
 
-Producer cần hiểu broker xác nhận điều gì khi trả acknowledgement. Việc broker nhận message không nhất thiết đồng nghĩa message đã được consumer xử lý hoặc nghiệp vụ đã hoàn tất.
+Producers must understand what the broker confirms when returning an acknowledgement. Broker receipt does not necessarily mean a consumer has processed the message or that the business operation is complete.
 
-Cần xác định:
+Determine:
 
-- Acknowledgement nghĩa là broker đã nhận, đã lưu bền vững hay đã replicate?
-- Producer có bật durability hoặc confirmation phù hợp không?
-- Message có thể mất khi broker failover không?
-- Timeout có thể xảy ra sau khi broker đã nhận message không?
-- Client library có retry tự động không?
-- Transactional publish được hỗ trợ và cấu hình ra sao?
-- Producer có thể xác định message đã được nhận khi response bị mất không?
+- Does acknowledgement mean the broker received, durably persisted, or replicated the message?
+- Does the producer enable appropriate durability or confirmation settings?
+- Can messages be lost during broker failover?
+- Can timeouts occur after the broker has already accepted the message?
+- Does the client library retry automatically?
+- How is transactional publishing supported and configured?
+- Can the producer determine whether a message was received when the response is lost?
 
-Chọn durability và acknowledgement theo yêu cầu nghiệp vụ. Với event quan trọng, ghi nhận event ID và trạng thái publish để có thể đối soát. Không tuyên bố exactly-once nếu cơ chế thực tế chỉ cung cấp retry hoặc deduplication trong một phạm vi nhất định.
+Select durability and acknowledgement modes based on business requirements. For critical events, log event IDs and publish statuses to enable reconciliation. Do not claim exactly-once semantics if the underlying mechanism only provides bounded retries or deduplication.
 
-## 22. Client library, cấu hình và supply chain
+## 22. Client libraries, configuration, and supply chain
 
-Producer phụ thuộc vào SDK, broker client, serializer, compression library và runtime. Một dependency lỗi hoặc bị thay thế có thể ảnh hưởng tất cả message được phát.
+Producers depend on SDKs, broker clients, serializers, compression libraries, and runtimes. A flawed or substituted dependency can impact all emitted messages.
 
-Rà soát:
+Review checks:
 
-- Phiên bản client library và lịch vá.
-- Nguồn package và lockfile.
-- TLS defaults và certificate validation.
-- Authentication plugin và token refresh.
-- Serializer/deserializer và schema integration.
-- Compression codec và giới hạn decompression.
-- Retry mặc định và timeout.
-- Logging/debug mode có lộ payload hoặc credential không?
-- DNS, proxy và endpoint override.
-- Image provenance, SBOM và signature của artifact.
+- Client library versions and patch schedules.
+- Package sources and lockfiles.
+- TLS defaults and certificate validation.
+- Authentication plugins and token refresh logic.
+- Serializers/deserializers and schema integration.
+- Compression codecs and decompression limits.
+- Default retry and timeout settings.
+- Whether debug/logging modes expose payloads or credentials.
+- DNS, proxy, and endpoint overrides.
+- Image provenance, SBOM, and artifact signatures.
 
-Không bật debug logging payload trên production nếu chưa đánh giá dữ liệu. Cập nhật client library cần kiểm thử tương thích, retry semantics, acknowledgement và TLS.
+Do not enable payload debug logging in production without evaluating the data exposure. Client library updates require testing compatibility, retry semantics, acknowledgements, and TLS.
 
-## 23. Logging, audit và observability
+## 23. Logging, auditing, and observability
 
-Producer cần tạo đủ telemetry để xác định ai publish gì, tới đâu và kết quả ra sao, nhưng không được tạo thêm bản sao plaintext nhạy cảm.
+Producers must generate enough telemetry to determine who published what, where, and with what outcome, without creating extra copies of sensitive plaintext.
 
-Trường log/metric nên gồm:
+Log/metric fields should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Timestamp | Thời điểm phát sinh và publish |
-| Producer ID | Workload phát message |
-| Principal | Identity được broker xác thực |
-| Destination | Topic, queue hoặc exchange |
-| Event type / schema version | Loại và phiên bản event |
-| Event ID | Đối soát và idempotency |
-| Tenant reference | Phân tách tenant, nếu được phép |
-| Correlation ID | Truy vết luồng nghiệp vụ |
-| Payload size | Giám sát giới hạn |
-| Publish result | Accepted, denied, timeout hoặc failed |
-| Retry count | Theo dõi retry |
-| Latency | Độ trễ publish |
-| Broker request ID | Tương quan với broker log |
+| Timestamp | Occurrence and publish timestamps |
+| Producer ID | Emitting workload |
+| Principal | Identity authenticated by the broker |
+| Destination | Topic, queue, or exchange |
+| Event type / schema version | Event category and version |
+| Event ID | Reconciliation and idempotency |
+| Tenant reference | Tenant isolation, if permitted |
+| Correlation ID | Business flow tracing |
+| Payload size | Limit monitoring |
+| Publish result | Accepted, denied, timeout, or failed |
+| Retry count | Retry tracking |
+| Latency | Publish latency |
+| Broker request ID | Correlation with broker logs |
 
-Không ghi full payload, token, password hoặc private data. Với dữ liệu cần debug, dùng payload đã redacted hoặc synthetic fixture. Hạn chế quyền truy cập log và áp dụng retention theo classification.
+Do not log full payloads, tokens, passwords, or private data. For debugging, use redacted payloads or synthetic fixtures. Restrict log access and apply retention based on classification.
 
-Cảnh báo nên phát hiện:
+Alerts should detect:
 
-- Producer mới hoặc principal mới publish.
-- Destination ngoài inventory.
-- Event type hoặc schema version bất thường.
-- Tăng đột biến publish rate hoặc payload size.
-- Nhiều authorization failure.
-- Retry/timeout tăng kéo dài.
-- Producer gửi event cho tenant không khớp.
-- Credential hoặc certificate sắp hết hạn.
-- Thay đổi ACL, endpoint hoặc TLS config.
-- Secret hoặc dữ liệu nhạy cảm xuất hiện trong scan/log finding.
+- A new producer or new principal publishing.
+- Destinations outside the inventory.
+- Unusual event types or schema versions.
+- Sudden spikes in publish rate or payload size.
+- Multiple authorization failures.
+- Prolonged spikes in retries/timeouts.
+- A producer emitting events for a mismatched tenant.
+- Credentials or certificates nearing expiration.
+- Changes to ACLs, endpoints, or TLS configurations.
+- Secrets or sensitive data appearing in scans/log findings.
 
-## 24. Kiểm thử message producer có phạm vi
+## 24. Scoped message producer testing
 
-Kiểm thử cần xác minh nguồn, quyền publish, schema, data policy và hành vi lỗi bằng broker/test namespace do tổ chức kiểm soát.
+Testing should verify sources, publish permissions, schemas, data policies, and error behavior using organization-controlled test brokers/namespaces.
 
-### 24.1. Ma trận kiểm thử
+### 24.1. Test matrix
 
-| Trường hợp | Kiểm tra | Kết quả mong đợi |
+| Case | Check | Expected result |
 |---|---|---|
-| Producer identity | Kết nối bằng workload identity dự kiến | Broker nhận đúng principal |
-| Unauthorized publish | Principal test publish destination ngoài scope | Bị từ chối |
-| Destination selection | Input cố đổi topic/routing key | Không vượt allowlist |
-| Event authorization | Actor không có quyền tạo event | Producer không publish |
-| Schema validation | Payload thiếu field hoặc sai type | Bị reject trước publish |
-| Size limit | Payload vượt ngưỡng | Bị từ chối có kiểm soát |
-| Sensitive data | Fixture chứa marker bí mật giả | Không xuất hiện trong log hoặc event không cần thiết |
-| Duplicate retry | Mô phỏng acknowledgement timeout | Event ID ổn định, hành vi được ghi nhận |
-| Rate limit | Tăng publish theo profile test | Quota/backpressure hoạt động |
-| Tenant isolation | Principal test gửi tenant khác | Bị từ chối |
-| TLS | Kiểm tra certificate và hostname | Xác minh hợp lệ, không fallback plaintext |
-| Credential rotation | Đổi credential test | Credential cũ bị thu hồi |
-| Broker unavailable | Mô phỏng lỗi trong môi trường test | Buffer/retry bounded, không mất im lặng |
-| Audit | Publish allow/deny event | Có principal, destination và request ID |
-| Schema evolution | Kiểm tra version tương thích | Producer tuân thủ compatibility policy |
+| Producer identity | Connect with intended workload identity | Broker recognizes expected principal |
+| Unauthorized publish | Test principal publishes to out-of-scope destination | Denied |
+| Destination selection | Input attempts to alter topic/routing key | Cannot bypass allowlist |
+| Event authorization | Actor lacks permission to create event | Producer does not publish |
+| Schema validation | Payload misses field or has wrong type | Rejected before publishing |
+| Size limit | Payload exceeds threshold | Rejected cleanly |
+| Sensitive data | Fixture contains fake secret marker | Does not appear in logs or unnecessary events |
+| Duplicate retry | Simulate acknowledgement timeout | Stable event ID; behavior logged |
+| Rate limit | Ramp up publishing per test profile | Quotas/backpressure activate |
+| Tenant isolation | Test principal sends for another tenant | Denied |
+| TLS | Verify certificate and hostname | Validated properly; no plaintext fallback |
+| Credential rotation | Rotate test credential | Old credential is revoked |
+| Broker unavailable | Simulate outage in test environment | Buffer/retries bounded; no silent loss |
+| Audit | Publish allow/deny events | Principal, destination, and request ID recorded |
+| Schema evolution | Test version compatibility | Producer adheres to compatibility policy |
 
-### 24.2. Phương pháp
+### 24.2. Methodology
 
-- Dùng test broker, namespace hoặc topic riêng.
-- Dùng principal và secret giả lập.
-- Dùng event fixture không chứa dữ liệu khách hàng.
-- Ưu tiên policy simulator và kiểm tra read-only trước.
-- Giới hạn tốc độ, dung lượng và thời gian test.
-- Ghi event ID, request ID, schema version và kết quả.
-- Xác minh log không chứa plaintext.
-- Dọn topic, credential và fixture sau kiểm thử.
+- Use dedicated test brokers, namespaces, or topics.
+- Use synthetic principals and test secrets.
+- Use event fixtures free of customer data.
+- Prefer policy simulators and read-only checks first.
+- Bound test rate, volume, and duration.
+- Record event IDs, request IDs, schema versions, and results.
+- Verify logs do not contain plaintext secrets/payloads.
+- Clean up topics, credentials, and fixtures after testing.
 
-### 24.3. Giới hạn an toàn
+### 24.3. Safety boundaries
 
-- Không flood broker production.
-- Không publish event giả vào topic có thể kích hoạt thanh toán, provisioning hoặc hành động thực.
-- Không thử credential thật ngoài phạm vi.
-- Không thay đổi ACL hoặc schema production chỉ để chứng minh kiểm soát.
-- Không gửi dữ liệu cá nhân hoặc secret thật vào test topic.
-- Dừng khi event đã đi tới consumer ngoài phạm vi hoặc có tác động nghiệp vụ ngoài dự kiến.
+- Do not flood production brokers.
+- Do not publish synthetic events to topics that could trigger payments, provisioning, or real actions.
+- Do not test real credentials outside scope.
+- Do not alter production ACLs or schemas solely to prove a control.
+- Do not send real personal data or real secrets to test topics.
+- Stop immediately if events reach out-of-scope consumers or cause unintended business effects.
 
-## 25. Ứng phó khi producer bị lạm dụng hoặc credential bị lộ
+## 25. Responding to producer abuse or credential exposure
 
-Khi phát hiện producer phát message trái phép, sai destination hoặc có credential bị compromise:
+When unauthorized messages, wrong destinations, or compromised producer credentials are detected:
 
-1. Xác định producer ID, principal, broker, destination và khoảng thời gian.
-2. Tạm dừng hoặc giới hạn producer theo playbook nếu cần containment.
-3. Thu hồi credential hoặc certificate bị lộ tại broker/identity provider.
-4. Kiểm tra ACL, role, topic permission và thay đổi cấu hình gần đây.
-5. Xác định event ID, event type, tenant và volume bị ảnh hưởng.
-6. Tìm consumer và hệ thống downstream đã nhận message.
-7. Phân loại message đã gây side effect hay chỉ được lưu trong broker.
-8. Dùng quy trình nghiệp vụ để vô hiệu hóa hoặc bù trừ hành động đã kích hoạt.
-9. Giữ audit log và broker evidence; tránh xóa dấu vết.
-10. Tìm secret trong source, image, CI log, memory dump và configuration.
-11. Cập nhật credential, policy và producer deployment.
-12. Bổ sung test cho nguồn dữ liệu, destination và rate limit.
-13. Theo dõi producer sau khôi phục và xác minh publish behavior bình thường.
+1. Identify the producer ID, principal, broker, destination, and timeframe.
+2. Pause or rate-limit the producer per playbook if containment is needed.
+3. Revoke compromised credentials or certificates at the broker/identity provider.
+4. Inspect ACLs, roles, topic permissions, and recent configuration changes.
+5. Identify affected event IDs, event types, tenants, and volumes.
+6. Trace consumers and downstream systems that received the messages.
+7. Classify whether messages caused side effects or remained solely in the broker.
+8. Use business workflows to invalidate or compensate triggered actions.
+9. Preserve audit logs and broker evidence; avoid destroying traces.
+10. Search for secrets in source code, images, CI logs, memory dumps, and configurations.
+11. Update credentials, policies, and producer deployments.
+12. Add tests covering data sources, destinations, and rate limits.
+13. Monitor the producer post-recovery and verify normal publish behavior.
 
-Nếu event có thể kích hoạt thao tác tài chính hoặc thay đổi dữ liệu, cần phối hợp owner nghiệp vụ để xác định cách đối soát và bù trừ. Xóa message khỏi queue không tự động hoàn tác side effect đã xảy ra.
+If events can trigger financial operations or data modifications, coordinate with business owners to determine reconciliation and compensation steps. Deleting messages from a queue does not automatically undo side effects that have already occurred.
 
-## 26. Sai lầm thường gặp
+## 26. Common mistakes
 
-**Coi TLS là bằng chứng message đáng tin.** TLS bảo vệ kênh, không xác minh quyền nghiệp vụ hoặc nguồn dữ liệu. Kiểm tra identity, authorization và event provenance.
+**Treating TLS as proof of trustworthy messages.** TLS protects the channel; it does not verify business authorization or data provenance. Check identity, authorization, and event provenance.
 
-**Dùng một credential cho nhiều producer.** Không thể quy trách nhiệm và thu hồi riêng. Tạo identity theo workload.
+**Sharing one credential across multiple producers.** Accountability and individual revocation become impossible. Create per-workload identities.
 
-**Cho producer publish wildcard.** Một lỗi có thể ảnh hưởng nhiều luồng. Giới hạn destination và event type.
+**Granting producers wildcard publish permissions.** A single bug can impact many streams. Restrict destinations and event types.
 
-**Tin tenant ID do client gửi.** Caller có thể giả mạo tenant. Lấy context từ identity và authorization đã xác minh.
+**Trusting client-supplied tenant IDs.** Callers can spoof tenants. Derive context from verified identity and authorization.
 
-**Để caller chọn topic hoặc routing key.** Có thể chuyển dữ liệu tới luồng nhạy cảm. Dùng allowlist và mapping phía server.
+**Letting callers choose topics or routing keys.** Data can be routed to sensitive flows. Use allowlists and server-side mappings.
 
-**Không validate payload vì broker đã có schema.** Schema không kiểm tra mọi quy tắc nghiệp vụ hoặc quyền object. Validate trước khi publish.
+**Skipping payload validation because the broker has a schema.** Schemas do not enforce all business rules or object permissions. Validate prior to publishing.
 
-**Retry vô hạn.** Có thể làm tăng tải và phát lại event không hợp lệ. Dùng retry budget, backoff và dead-letter/error handling phù hợp.
+**Retrying infinitely.** Increases load and replays invalid events. Use retry budgets, backoff, and proper dead-letter/error handling.
 
-**Tạo event ID mới mỗi lần retry.** Duplicate trở nên khó nhận biết. Giữ event ID ổn định cho cùng nghiệp vụ.
+**Generating a new event ID per retry.** Duplicates become hard to detect. Keep the event ID stable for the same business operation.
 
-**Ghi full payload vào log.** Log trở thành bản sao dữ liệu nhạy cảm. Ghi metadata và reason code.
+**Logging full payloads.** Logs become copies of sensitive data. Log metadata and reason codes.
 
-**Đưa secret vào event để consumer tiện dùng.** Message có thể được lưu và phân phối rộng. Dùng reference và access-controlled retrieval.
+**Embedding secrets in events for consumer convenience.** Messages may be persisted and distributed widely. Use references and access-controlled retrieval.
 
-**Coi acknowledgement là xử lý nghiệp vụ hoàn tất.** Broker nhận message không đồng nghĩa consumer đã xử lý. Theo dõi publish và downstream processing riêng.
+**Treating broker acknowledgement as completed business processing.** Broker receipt does not mean consumers have processed the message. Track publishing and downstream processing separately.
 
-**Không quản lý schema evolution.** Producer mới có thể phá consumer cũ. Dùng compatibility policy và contract test.
+**Neglecting schema evolution management.** New producers can break old consumers. Use compatibility policies and contract tests.
 
-**Chỉ kiểm tra producer trong unit test.** Unit test không xác minh ACL, TLS, broker policy và runtime identity. Bổ sung integration test trong môi trường được kiểm soát.
+**Testing producers only in unit tests.** Unit tests do not verify ACLs, TLS, broker policies, or runtime identity. Add integration tests in a controlled environment.
 
-## 27. Checklist rà soát message producer
+## 27. Message producer review checklist
 
-- [ ] Đã kiểm kê mọi producer, source, owner và destination.
-- [ ] Mỗi producer có identity riêng và credential được quản lý.
-- [ ] Quyền publish giới hạn theo topic/queue và event type.
-- [ ] Producer không có quyền subscribe, administer hoặc tạo destination nếu không cần.
-- [ ] Broker endpoint nằm trong allowlist và kết nối dùng TLS.
-- [ ] Certificate và token được xác minh, có expiry và rotation.
-- [ ] Nguồn dữ liệu và quyền nghiệp vụ được xác minh trước publish.
-- [ ] Event type, tenant và source identity không lấy mù quáng từ input.
-- [ ] Schema, version, field, type và payload size được validate.
-- [ ] Payload không chứa secret hoặc dữ liệu nhạy cảm thừa.
-- [ ] Event ID và idempotency được thiết kế cho retry.
-- [ ] Retry, timeout, backoff và backpressure có giới hạn.
-- [ ] Rate limit áp dụng theo producer, tenant và event type.
-- [ ] Destination và routing key được kiểm soát.
-- [ ] Cross-tenant publish được ngăn chặn và kiểm thử.
-- [ ] Transaction/outbox được dùng khi cần tính nhất quán.
-- [ ] Client library, serializer và artifact được cập nhật.
-- [ ] Log không chứa plaintext payload hoặc credential.
-- [ ] Audit liên kết producer, principal, destination và event ID.
-- [ ] Có cảnh báo cho volume, destination, schema và principal bất thường.
-- [ ] Có playbook revoke credential, dừng producer và đối soát downstream.
-- [ ] Có contract test và integration test trong broker test environment.
+- [ ] All producers, sources, owners, and destinations are inventoried.
+- [ ] Every producer has a dedicated identity and managed credentials.
+- [ ] Publish permissions are restricted by topic/queue and event type.
+- [ ] Producers lack subscribe, administer, or destination-creation permissions unless required.
+- [ ] Broker endpoints are allowlisted and connections use TLS.
+- [ ] Certificates and tokens are verified, with expiry and rotation configured.
+- [ ] Data sources and business permissions are verified prior to publishing.
+- [ ] Event type, tenant, and source identity are not blindly taken from input.
+- [ ] Schema, version, fields, types, and payload size are validated.
+- [ ] Payloads do not contain secrets or unnecessary sensitive data.
+- [ ] Event IDs and idempotency are designed for retries.
+- [ ] Retries, timeouts, backoff, and backpressure are bounded.
+- [ ] Rate limits apply per producer, tenant, and event type.
+- [ ] Destinations and routing keys are controlled.
+- [ ] Cross-tenant publishing is prevented and tested.
+- [ ] Transactions/outbox are used where consistency is required.
+- [ ] Client libraries, serializers, and artifacts are kept up to date.
+- [ ] Logs do not contain plaintext payloads or credentials.
+- [ ] Audits link producer, principal, destination, and event ID.
+- [ ] Alerts exist for anomalous volume, destinations, schemas, and principals.
+- [ ] Playbooks exist to revoke credentials, halt producers, and reconcile downstream state.
+- [ ] Contract tests and integration tests run in a broker test environment.
 
-## 28. Đầu ra cần có
+## 28. Expected deliverables
 
-Một hoạt động rà soát message producer nên tạo ra:
+A message producer review should produce:
 
-1. **Producer inventory:** workload, owner, source, identity, environment và destination.
-2. **Publish data-flow map:** nguồn kích hoạt, validation, event construction, broker client và broker.
-3. **Destination permission matrix:** principal, topic/queue, action, event type và điều kiện.
-4. **Event contract catalog:** schema, version, required fields, semantics và compatibility.
-5. **Source authorization policy:** actor, tenant, object ownership và điều kiện tạo event.
-6. **Credential register:** secret reference, certificate, expiry, rotation và revocation.
-7. **Network/TLS standard:** broker endpoint, egress allowlist, certificate validation và proxy path.
-8. **Payload data policy:** classification, minimization, encryption và retention.
-9. **Reliability policy:** event ID, retry budget, timeout, backpressure và outbox strategy.
-10. **Rate and quota profile:** message rate, batch size, payload size và alert threshold.
-11. **Audit and monitoring plan:** publish event, principal, destination, volume và anomaly.
-12. **Test evidence:** test principal, destination, schema, event ID, request ID và kết quả.
-13. **Incident playbook:** credential revoke, producer containment, downstream impact và reconciliation.
-14. **Exception register:** wildcard permission, legacy producer, schema exception và deadline khắc phục.
+1. **Producer inventory:** workload, owner, source, identity, environment, and destination.
+2. **Publish data-flow map:** trigger sources, validation, event construction, broker client, and broker.
+3. **Destination permission matrix:** principal, topic/queue, action, event type, and conditions.
+4. **Event contract catalog:** schema, version, required fields, semantics, and compatibility.
+5. **Source authorization policy:** actor, tenant, object ownership, and event creation conditions.
+6. **Credential register:** secret references, certificates, expiry, rotation, and revocation.
+7. **Network/TLS standard:** broker endpoints, egress allowlists, certificate validation, and proxy paths.
+8. **Payload data policy:** classification, minimization, encryption, and retention.
+9. **Reliability policy:** event ID, retry budget, timeout, backpressure, and outbox strategy.
+10. **Rate and quota profile:** message rate, batch size, payload size, and alert thresholds.
+11. **Audit and monitoring plan:** publish events, principals, destinations, volume, and anomalies.
+12. **Test evidence:** test principals, destinations, schemas, event IDs, request IDs, and outcomes.
+13. **Incident playbook:** credential revocation, producer containment, downstream impact, and reconciliation.
+14. **Exception register:** wildcard permissions, legacy producers, schema exceptions, and remediation deadlines.
 
-Các đầu ra cần liên kết producer với nguồn dữ liệu, danh tính, destination, event contract và owner. Khi thêm một producer mới hoặc đổi topic, nhóm có thể xác định ai được phép phát loại event nào, dữ liệu nào được gửi, đường mạng nào được sử dụng và bằng chứng cần có để xác minh.
+Deliverables must link producers to data sources, identities, destinations, event contracts, and owners. When adding a new producer or changing a topic, teams can determine who is allowed to emit which event types, what data is sent, which network path is used, and what evidence is needed for verification.
 
-Message producer là điểm khởi đầu của nhiều luồng xử lý tự động. Khi nguồn phát được xác thực, quyền publish được giới hạn, payload tuân thủ schema và data policy, credential được quản lý, retry có kiểm soát và hành vi publish được giám sát, tổ chức có thể giảm nguy cơ giả mạo sự kiện, rò rỉ dữ liệu và lạm dụng hệ thống tích hợp.
-
+The message producer is the starting point for many automated processing flows. When emission sources are authenticated, publish rights are scoped, payloads follow schemas and data policies, credentials are managed, retries are controlled, and publishing behavior is monitored, organizations can reduce the risks of event spoofing, data leakage, and abuse of integration systems.

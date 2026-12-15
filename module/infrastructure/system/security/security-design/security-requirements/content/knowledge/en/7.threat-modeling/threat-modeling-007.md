@@ -1,668 +1,668 @@
-# Misuse case
+# Misuse Case
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Lesson Objectives and Scope
 
-**Misuse case** là mô tả có cấu trúc về một cách sử dụng hoặc lạm dụng hệ thống có thể làm tổn hại tài sản, vi phạm quy tắc bảo mật hoặc cản trở mục tiêu nghiệp vụ hợp lệ.
+A **misuse case** is a structured description of a usage or abuse of a system that can harm assets, violate security rules, or obstruct legitimate business objectives.
 
-Ví dụ, use case thông thường là “người chấm cập nhật điểm trong lớp được phân công”. Misuse case tương ứng có thể là “người chấm dùng quyền hợp lệ để sửa điểm của lớp ngoài phân công”.
+For example, a normal use case is "grader updates grades in an assigned class." A corresponding misuse case may be "grader uses legitimate privileges to modify grades in an unassigned class."
 
-Trong chương **Threat modeling** của module yêu cầu bảo mật, misuse case giúp nhóm chuyển câu hỏi “điều gì có thể bị làm sai?” thành:
+In the **Threat modeling** chapter of the security requirements module, misuse cases help teams turn "what could be done wrong?" into:
 
-- Kịch bản gây hại có tác nhân, điều kiện, đường đi và hậu quả rõ ràng.
-- Yêu cầu về xác thực, phân quyền, dữ liệu, logging và phục hồi.
-- Quyết định kiến trúc để thực thi yêu cầu.
-- Tiêu chí kiểm thử và bằng chứng cho hành vi được phép hoặc bị cấm.
+- Harm scenarios with clear actor, preconditions, path, and consequences.
+- Requirements for authentication, authorization, data, logging, and recovery.
+- Architectural decisions to enforce requirements.
+- Test criteria and evidence for permitted and forbidden behaviors.
 
-Sau bài học, bạn có thể viết một misuse case tự chứa, liên kết với chức năng hợp lệ và luồng dữ liệu, rồi tạo yêu cầu có thể kiểm chứng mà không nhầm kịch bản giả định với lỗ hổng đã được xác nhận.
+After this lesson, you can write a self-contained misuse case linked to valid functions and data flows, then derive verifiable requirements without confusing hypothetical scenarios with confirmed vulnerabilities.
 
-Các giới hạn thời gian, dung lượng và số lượng trong bài là **giả định minh họa**, cần được chủ sở hữu nghiệp vụ và vận hành xác nhận trước khi áp dụng.
+Time, capacity, and count limits in this lesson are **illustrative assumptions** requiring confirmation by business and operations owners before application.
 
-## 2. Phân biệt misuse case với các tài liệu gần nhau
+## 2. Distinguishing Misuse Cases from Related Documents
 
-### 2.1. Use case và misuse case nhìn cùng một chức năng từ hai phía
+### 2.1. Use Cases and Misuse Cases View the Same Function from Two Sides
 
-| Khía cạnh | Use case | Misuse case |
+| Aspect | Use Case | Misuse Case |
 | --- | --- | --- |
-| Mục tiêu | Hoàn thành chức năng nghiệp vụ hợp lệ | Tạo hậu quả bất lợi hoặc sử dụng ngoài phạm vi được phép |
-| Tác nhân | Người hoặc dịch vụ có nhu cầu hợp lệ | Người ngoài, người dùng hợp lệ lạm dụng quyền, danh tính bị chiếm hoặc người thao tác nhầm |
-| Kết quả quan tâm | Giá trị mà hệ thống cung cấp | Tài sản, quy tắc hoặc khả năng phục vụ bị ảnh hưởng |
-| Câu hỏi chính | Hệ thống cần làm gì? | Chức năng có thể bị dùng để gây hại như thế nào? |
-| Đầu ra thiết kế | Luồng xử lý và tiêu chí chức năng | Yêu cầu kiểm soát, giới hạn và bằng chứng bảo mật |
+| Goal | Complete a valid business function | Cause adverse consequences or operate out of scope |
+| Actor | Person or service with valid intent | Outsider, valid user abusing rights, compromised identity, or mistaken operator |
+| Outcome of interest | Value delivered by the system | Assets, rules, or service availability impacted |
+| Core question | What must the system do? | How can the feature be used to cause harm? |
+| Design output | Processing flows and functional criteria | Control requirements, limits, and security evidence |
 
-Một người dùng hợp lệ có thể là tác nhân của misuse case. Có tài khoản hoặc vai trò không đồng nghĩa mọi hành động của người đó đều được phép.
+A valid user can be the actor in a misuse case. Holding an account or role does not mean every action they take is permitted.
 
-### 2.2. Misuse case không phải báo cáo lỗ hổng
+### 2.2. A Misuse Case Is Not a Vulnerability Report
 
-Một misuse case có thể được viết trước khi có mã nguồn:
+A misuse case can be written before source code exists:
 
-> Nếu API chỉ kiểm tra vai trò người chấm mà không kiểm tra phân công lớp, người chấm có thể sửa điểm ngoài phạm vi.
+> If the API checks only the grader role without checking class assignment, a grader can modify grades out of scope.
 
-Đây là giả thuyết cần xử lý trong thiết kế. Nó chưa chứng minh một hệ thống đang chạy có lỗi đó.
+This is a hypothesis to address in design. It does not prove a running system has that flaw.
 
-Báo cáo lỗ hổng đã xác nhận cần bằng chứng về phiên bản, môi trường, điều kiện và hành vi quan sát được. Khi một misuse case dẫn tới phép thử xác nhận lỗi, liên kết hai tài liệu thay vì coi mọi misuse case đều là một phát hiện.
+Confirmed vulnerability reports require evidence of version, environment, conditions, and observed behavior. When a misuse case leads to a test confirming a flaw, link the two artifacts rather than treating every misuse case as a finding.
 
-### 2.3. Misuse case, abuse case và failure case
+### 2.3. Misuse Case, Abuse Case, and Failure Case
 
-Các nhóm có thể dùng “misuse case” và “abuse case” theo những quy ước khác nhau. Cần thống nhất cách dùng trước khi lập tài liệu.
+Teams may use "misuse case" and "abuse case" under different conventions. Align on terminology before documenting.
 
-Trong bài này:
+In this lesson:
 
-- Misuse case bao gồm hành vi cố ý gây hại và việc sử dụng sai có hậu quả bảo mật do nhầm lẫn.
-- Khi nhấn mạnh mục đích đối kháng, có thể gọi là tình huống lạm dụng.
-- Lỗi chức năng thuần túy không ảnh hưởng mục tiêu bảo mật không cần bị ép thành misuse case.
+- Misuse cases cover both deliberate harm and misuse with security consequences caused by mistakes.
+- When emphasizing adversarial intent, you may call it an abuse scenario.
+- Purely functional bugs without security impact do not need to be forced into misuse cases.
 
-Ví dụ, người vận hành phục hồi bản sao cũ làm sống lại quyền đã thu hồi là một tình huống sử dụng sai cần xem xét về bảo mật. Một nút hiển thị lệch vị trí chưa tự tạo thành misuse case.
+For example, an operator restoring an old backup that revives revoked permissions is a misuse situation needing security review. A misaligned UI button does not by itself form a misuse case.
 
-### 2.4. Quan hệ với các mô hình khác
+### 2.4. Relationship with Other Artifacts
 
-| Tài liệu | Đóng góp cho misuse case |
+| Artifact | Contribution to Misuse Cases |
 | --- | --- |
-| Danh mục tài sản và phân loại dữ liệu | Cho biết giá trị, độ nhạy và hậu quả cần quan tâm |
-| Quy tắc nghiệp vụ | Cho biết ai được làm gì, khi nào và với dữ liệu nào |
-| DFD — sơ đồ luồng dữ liệu | Chỉ ra đường đi, nơi xử lý, nơi lưu và ranh giới tin cậy |
-| Kịch bản đe dọa | Giúp xác định tác nhân, hành động và điều kiện gây hại |
-| Yêu cầu bảo mật | Quy định hành vi hệ thống phải bảo đảm |
-| Kế hoạch kiểm thử | Xác định dữ liệu, thao tác, kết quả đạt và bằng chứng |
+| Asset inventory and data classification | Identifies value, sensitivity, and consequences of interest |
+| Business rules | Defines who can do what, when, and with which data |
+| DFD — data flow diagram | Shows paths, processing, stores, and trust boundaries |
+| Threat scenarios | Helps identify actors, actions, and enabling conditions |
+| Security requirements | Specifies behaviors the system must guarantee |
+| Test plan | Defines data, operations, pass criteria, and evidence |
 
-Misuse case không thay thế toàn bộ threat model. Nó là cách diễn đạt một số đường gây hại sao cho nhóm nghiệp vụ, phát triển, kiểm thử và vận hành cùng thảo luận được.
+Misuse cases do not replace an entire threat model. They express harm paths in a way that business, development, testing, and operations teams can discuss together.
 
-## 3. Bắt đầu từ quy tắc nghiệp vụ và tài sản
+## 3. Starting from Business Rules and Assets
 
-### 3.1. Chọn chức năng hợp lệ
+### 3.1. Select Valid Functions
 
-Ví dụ một nền tảng học tập có các use case:
+Suppose a learning platform has these use cases:
 
-| Mã | Chức năng hợp lệ | Quy tắc bảo mật liên quan |
+| ID | Valid Function | Related Security Rules |
 | --- | --- | --- |
-| UC-01 | Học viên xem kết quả | Chỉ xem kết quả của mình theo chính sách công bố |
-| UC-02 | Người chấm cập nhật điểm | Chỉ cập nhật trong phân công và kỳ đánh giá được phép |
-| UC-03 | Nhân viên đào tạo xuất báo cáo | Chỉ xuất nhóm dữ liệu và trường đã được cấp quyền |
-| UC-04 | Người vận hành phục hồi | Chỉ phục hồi trong thẩm quyền, không mở lại quyền cũ trái phép |
+| UC-01 | Learner views grades | View only own grades per publication policy |
+| UC-02 | Grader updates grades | Update only within assigned classes and permitted grading period |
+| UC-03 | Academic staff exports reports | Export only granted datasets and fields |
+| UC-04 | Operator performs recovery | Restore only within authority, never unlawfully reopening old permissions |
 
-Một câu “chỉ người có quyền được sửa” chưa đủ. Cần nêu quyền gắn với lớp, học viên, kỳ đánh giá, trạng thái và hành động nào.
+Saying "only authorized users can edit" is insufficient. Specify permissions bound to class, learner, grading period, state, and action.
 
-### 3.2. Xác định tài sản và hậu quả
+### 3.2. Identify Assets and Consequences
 
-Các tài sản cần xem xét:
+Assets to examine:
 
-- Kết quả học tập và lịch sử thay đổi.
-- Dữ liệu cá nhân trong báo cáo.
-- Phiên, token và danh tính dịch vụ.
-- Phân công, nhóm quyền và chính sách công bố.
-- Audit và bằng chứng phê duyệt.
-- Dữ liệu cùng quyền dùng khi phục hồi.
+- Academic grades and change history.
+- Personal data inside reports.
+- Sessions, tokens, and service identities.
+- Assignments, permission groups, and publication policies.
+- Audit and approval evidence.
+- Data and permissions used during recovery.
 
-Tác động có thể thuộc:
+Impacts may fall under:
 
-- **Bí mật:** báo cáo bị đưa cho người ngoài phạm vi.
-- **Toàn vẹn:** điểm số hoặc phân công bị sửa trái phép.
-- **Sẵn sàng:** yêu cầu xuất làm cạn tài nguyên, ảnh hưởng chức năng chính.
-- **Trách nhiệm giải trình:** không xác định được ai đã thay đổi dữ liệu và vì sao.
+- **Confidentiality:** reports delivered to out-of-scope recipients.
+- **Integrity:** grades or assignments modified without authorization.
+- **Availability:** export requests exhaust resources, affecting core functions.
+- **Accountability:** inability to determine who modified data and why.
 
-Không chỉ hỏi dữ liệu có bị lấy không. Một kết quả học tập bị sửa đúng định dạng nhưng sai thẩm quyền vẫn gây tổn hại.
+Do not ask only whether data can be stolen. An academic grade altered in valid format without proper authority still causes harm.
 
-### 3.3. Nêu khả năng tác nhân có thật
+### 3.3. State Realistic Actor Capabilities
 
-Một tác nhân nên có quyền và điều kiện rõ:
+An actor should have clear privileges and conditions:
 
-- Người ngoài chưa đăng nhập.
-- Học viên có phiên hợp lệ.
-- Người chấm có phân công cho một số lớp.
-- Người có phiên bị chiếm hoặc chia sẻ.
-- Dịch vụ có quyền tạo báo cáo.
-- Người vận hành có quyền khởi động phục hồi.
+- Unauthenticated outsider.
+- Learner with a valid session.
+- Grader assigned to certain classes.
+- Holder of a compromised or shared session.
+- Service authorized to generate reports.
+- Operator authorized to initiate recovery.
 
-Không mặc định mọi tác nhân có quyền quản trị toàn bộ hệ thống. Nếu cần một bước chiếm quyền trước, hãy ghi điều kiện đó hoặc liên kết tới misuse case khác.
+Never assume every actor holds full system admin privileges. If a privilege-escalation step is required first, record that condition or link to another misuse case.
 
-## 4. Cấu trúc một misuse case có thể sử dụng
+## 4. Practical Structure for a Misuse Case
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 | --- | --- |
-| Mã và tên | Ngắn gọn, nêu mục tiêu gây hại hoặc hành vi ngoài quyền |
-| Use case bị ảnh hưởng | Chức năng hợp lệ đang bị lạm dụng |
-| Tài sản và quy tắc | Điều cần bảo vệ, chủ sở hữu và giới hạn nghiệp vụ |
-| Tác nhân | Vai trò, ý định nếu có và quyền sẵn có |
-| Tiền điều kiện | Điều kiện để bắt đầu, gồm giả định chưa xác minh |
-| Điểm kích hoạt | Hành động hoặc sự kiện mở đầu |
-| Luồng gây hại | Các bước từ đầu vào đến hậu quả, với điều kiện cần ở mỗi bước |
-| Biến thể | Đường khác, thao tác lặp, bất đồng bộ hoặc thay đổi quyền |
-| Hậu quả | Tác động kỹ thuật và nghiệp vụ, phạm vi có căn cứ |
-| Hành vi an toàn mong đợi | Hệ thống phải từ chối, giới hạn, ghi nhận hoặc phục hồi ra sao |
-| Yêu cầu liên quan | Mã yêu cầu và điểm thực hiện trong kiến trúc |
-| Kiểm chứng | Phép thử, dữ liệu tổng hợp, kết quả và bằng chứng |
-| Rủi ro còn lại | Điều chưa giải quyết, giới hạn kiểm soát và độ tin cậy |
-| Trách nhiệm và cập nhật | Người xử lý, trạng thái, phiên bản và điều kiện rà soát |
+| ID and name | Concise, stating the harmful goal or out-of-scope behavior |
+| Affected use case | Valid function being misused |
+| Assets and rules | What needs protection, owner, and business bounds |
+| Actor | Role, intent if any, and available privileges |
+| Preconditions | Conditions to start, including unverified assumptions |
+| Trigger | Initiating action or event |
+| Harm flow | Steps from input to consequence, with required conditions at each step |
+| Variants | Alternate paths, retries, async flows, or permission changes |
+| Consequences | Technical and business impacts with justified scope |
+| Desired secure behavior | How the system must deny, limit, log, or recover |
+| Related requirements | Requirement IDs and architectural enforcement points |
+| Verification | Tests, mock data, outcomes, and evidence |
+| Residual risk | Unresolved items, control limits, and confidence |
+| Accountability and updates | Owner, status, version, and review triggers |
 
-Không cần mọi trường đều dài. Một tình huống đơn giản có thể trình bày ngắn, nhưng không được thiếu mối liên hệ giữa hành động, điều kiện và hậu quả.
+Not every field must be long. A simple scenario can be brief, but must not drop links between action, preconditions, and consequence.
 
-### 4.1. Tách luồng gây hại và hành vi an toàn
+### 4.1. Separate Harm Flow from Secure Behavior
 
-Trong luồng gây hại, mô tả điều có thể xảy ra nếu điều kiện yếu tồn tại. Đánh dấu các bước giả định thay vì khẳng định hệ thống đã thực hiện chúng.
+In the harm flow, describe what can happen if weak conditions exist. Mark assumed steps rather than claiming the system performs them.
 
-Sau đó viết riêng hành vi an toàn mong đợi. Không trộn hai cách nhìn thành một chuỗi như:
+Then write desired secure behavior separately. Do not mix both views into one sequence like:
 
-> Kẻ tấn công gửi yêu cầu → hệ thống từ chối → dữ liệu bị lộ.
+> Attacker sends request → system denies → data is exposed.
 
-Nếu đã bị từ chối và không có đường khác, hậu quả lộ dữ liệu chưa được giải thích. Cần chỉ ra đường bỏ qua hoặc kết thúc tình huống bằng việc kiểm soát đã ngăn hành vi.
+If denied with no alternate path, data exposure is unexplained. Point out the bypass route or end the sequence with the control blocking the action.
 
-### 4.2. Không chỉ ghi tên kỹ thuật tấn công
+### 4.2. Do Not Merely Name Attack Techniques
 
-“Đoán mã”, “tiêm lệnh” hoặc “chiếm phiên” chưa đủ thành misuse case. Cần bổ sung:
+"Guessing IDs," "command injection," or "session hijacking" is not yet a misuse case. Add:
 
-- Mã hoặc phiên nào.
-- Được gửi tới giao diện nào.
-- Thành phần nào có thể tin nhầm.
-- Quy tắc nào bị vượt.
-- Tài sản và mục tiêu nghiệp vụ nào chịu tác động.
+- Which ID or session.
+- Sent to which interface.
+- Which component might trust mistakenly.
+- Which rule is bypassed.
+- Which asset and business objective suffer impact.
 
-Không cần đưa hướng dẫn khai thác chi tiết mới có thể đặt yêu cầu. Mức chi tiết cần đủ để thiết kế kiểm soát và phép thử trong môi trường được phép.
+Detailed exploit instructions are unnecessary to set requirements. Provide enough detail to design controls and tests in permitted environments.
 
-## 5. Quy trình xây dựng misuse case
+## 5. Process for Building Misuse Cases
 
-1. **Chọn use case hợp lệ và phạm vi.** Ghi môi trường, nhóm người dùng và dữ liệu.
-2. **Viết quy tắc cần giữ.** Xác định hành động được phép và điều kiện.
-3. **Đổi góc nhìn tác nhân.** Xem người không có quyền, người có quyền hạn chế, danh tính bị chiếm và sai sót.
-4. **Đi theo luồng dữ liệu.** Xét API, kho tệp, hàng đợi, tác vụ nền, bản xuất, audit và phục hồi.
-5. **Mô tả một đường gây hại.** Nêu điều kiện và kết quả, không chỉ dùng nhãn rủi ro.
-6. **Bổ sung biến thể.** Thay tài nguyên, phát lại, dùng phiên cũ, thay quyền trong lúc chờ hoặc xử lý đồng thời.
-7. **Đặt hành vi an toàn mong đợi.** Ngăn, giới hạn, phát hiện hoặc phục hồi theo mục tiêu.
-8. **Tạo yêu cầu và phép kiểm chứng.** Nêu nơi thực hiện và bằng chứng cần có.
-9. **Đánh giá ưu tiên và phần còn lại.** Dựa trên tác động, khả năng, kiểm soát hiện hành và điều chưa biết.
-10. **Duy trì liên kết khi thay đổi.** Cập nhật use case, DFD, yêu cầu và thử nghiệm liên quan.
+1. **Select valid use case and scope.** Record environment, user groups, and data.
+2. **Write rules to uphold.** Define permitted actions and conditions.
+3. **Switch actor perspectives.** Consider unprivileged users, limited-privilege users, compromised identities, and mistakes.
+4. **Follow data flows.** Examine APIs, file stores, queues, background jobs, exports, audit, and recovery.
+5. **Describe one harm path.** State preconditions and outcomes, not merely risk labels.
+6. **Add variants.** Swap resources, replay, reuse old sessions, change permissions mid-flight, or run concurrently.
+7. **Define desired secure behavior.** Prevent, limit, detect, or recover per objective.
+8. **Derive requirements and checks.** State enforcement points and needed evidence.
+9. **Prioritize and assess remainders.** Base on impact, likelihood, existing controls, and unknowns.
+10. **Maintain traceability on change.** Update related use cases, DFDs, requirements, and tests.
 
-Misuse case có thể được lập ngay khi thiết kế và tiếp tục cập nhật trong phát triển. Không cần chờ một sự cố thật mới mô tả điều có thể gây hại.
+Misuse cases can start during design and evolve through development. You do not need to wait for a real incident to describe potential harm.
 
-## 6. Ví dụ MC-01: sửa điểm ngoài phân công
+## 6. Example MC-01: Modifying Grades Outside Assignment
 
-### 6.1. Hồ sơ ngắn
+### 6.1. Short Record
 
-| Trường | Nội dung minh họa |
+| Field | Illustrative Content |
 | --- | --- |
-| Mã | MC-01 |
-| Tên | Người chấm sửa điểm của lớp ngoài phân công |
-| Use case liên quan | UC-02 — cập nhật điểm |
-| Tài sản | Điểm, lịch sử thay đổi, phân công và tính công bằng đánh giá |
-| Tác nhân | Người chấm có phiên hợp lệ và chỉ được phân công lớp A |
-| Tiền điều kiện | Có giao diện cập nhật điểm; điểm của lớp B thuộc phạm vi bảo vệ khác |
-| Giả định cần xác minh | Có thể có đường chỉ kiểm tra vai trò người chấm, chưa kiểm tra phân công đối với bản ghi đích |
-| Mục tiêu gây hại | Làm thay đổi điểm lớp B mà không có thẩm quyền |
-| Chủ sở hữu nghiệp vụ | Bên chịu trách nhiệm quy trình đánh giá |
+| ID | MC-01 |
+| Name | Grader modifies grades of an unassigned class |
+| Related use case | UC-02 — update grades |
+| Assets | Grades, change history, assignments, and assessment fairness |
+| Actor | Grader with valid session assigned only to class A |
+| Preconditions | Grade-update interface exists; class B grades belong to a separate protection scope |
+| Assumption to verify | A path might check only the grader role without checking assignment to the target record |
+| Harmful goal | Alter class B grades without authority |
+| Business owner | Party responsible for assessment process |
 
-Tên lớp và vai trò trong ví dụ chỉ là dữ liệu mô hình. Chưa có kết luận rằng một ứng dụng cụ thể cho phép hành vi này.
+Class names and roles here are model data only. No conclusion is made that a real application permits this behavior.
 
-### 6.2. Luồng gây hại giả định
+### 6.2. Hypothetical Harm Flow
 
-1. Tác nhân mở chức năng cập nhật điểm vốn được phép sử dụng cho lớp A.
-2. Tác nhân gửi yêu cầu tham chiếu bản ghi của lớp B hoặc một kỳ đánh giá ngoài phân công.
-3. Nếu hệ thống chỉ kiểm tra vai trò chung, yêu cầu có thể qua bước kiểm tra ban đầu.
-4. Nếu thao tác ghi dùng trực tiếp mã bản ghi mà không ràng buộc phân công, điểm ngoài quyền có thể bị thay đổi.
-5. Điểm bị sửa được cung cấp cho học viên hoặc báo cáo đánh giá.
-6. Nếu lịch sử và audit không đủ, việc xác định và khôi phục giá trị đúng có thể bị chậm.
+1. Actor opens the grade-update feature allowed for class A.
+2. Actor sends a request referencing a record from class B or an unassigned grading period.
+3. If the system checks only a generic role, the request may pass initial validation.
+4. If writes use record IDs directly without binding assignments, unauthorized grades may be modified.
+5. Altered grades reach learners or assessment reports.
+6. If history and audit are insufficient, identifying and restoring accurate values may be delayed.
 
-Bước 3 và 4 là điều kiện yếu cần kiểm tra, không phải hành vi đã được xác nhận.
+Steps 3 and 4 are weak conditions to check, not confirmed behaviors.
 
-### 6.3. Biến thể
+### 6.3. Variants
 
-- Cập nhật từng điểm qua API.
-- Nhập nhiều dòng từ tệp, trong đó chỉ một số dòng ngoài quyền.
-- Gọi một đường cập nhật cũ còn được sử dụng.
-- Dùng tác vụ nền có danh tính dịch vụ rộng hơn người khởi tạo.
-- Gửi lại yêu cầu cũ sau khi phân công đã thay đổi.
-- Ghi đè một phiên bản điểm mới hơn bằng bản sửa cũ.
+- Single-grade updates via API.
+- Bulk file imports where only some rows are out of scope.
+- Calling a legacy update endpoint still active.
+- Background jobs holding broader service identity than the initiator.
+- Resending old requests after assignments changed.
+- Overwriting a newer grade version with a stale edit.
 
-Mỗi biến thể có thể cần yêu cầu và phép thử riêng. Việc sửa một nút trên giao diện chưa chứng minh các đường khác đã được bảo vệ.
+Each variant may need distinct requirements and tests. Fixing one UI button does not prove other paths are protected.
 
-### 6.4. Hành vi an toàn mong đợi
+### 6.4. Desired Secure Behavior
 
-Hệ thống phải quyết định quyền dựa trên chủ thể đã xác thực, hành động, lớp, học viên, kỳ đánh giá, phân công và trạng thái nghiệp vụ phù hợp.
+The system must decide authorization from authenticated principal, action, class, learner, grading period, assignment, and appropriate business state.
 
-Yêu cầu ngoài quyền không làm thay đổi bản ghi đích. Đối với nhập hàng loạt, không dòng ngoài quyền nào được thay đổi; chính sách xử lý phần hợp lệ phải được mô tả rõ.
+Out-of-scope requests must leave target records unchanged. For bulk imports, no out-of-scope row is modified; policy for valid rows in the same batch must be explicit.
 
-Lịch sử thay đổi phải cho phép đối chiếu phiên bản. Audit ghi nhận được chủ thể, bản ghi, loại thay đổi, kết quả và mối liên hệ với tác vụ, trong phạm vi dữ liệu được phép ghi.
+Change history must support version comparison. Audit records principal, record, change type, outcome, and job correlation within permitted loggable fields.
 
-### 6.5. Rủi ro còn lại
+### 6.5. Residual Risk
 
-Kiểm tra phân công không ngăn mọi hành vi sai trong chính lớp được phân công. Một người có quyền vẫn có thể nhập điểm không chính xác hoặc cố ý sai.
+Assignment checks do not stop errors inside an assigned class. An authorized user can still enter inaccurate or intentionally wrong grades.
 
-Nếu hậu quả đòi hỏi kiểm soát thêm, cần xem xét quy trình duyệt, đối chiếu hoặc phát hiện bất thường. Đó là một đường rủi ro cần mô tả riêng, không tuyên bố MC-01 đã xử lý mọi rủi ro về điểm.
+If consequences require further controls, consider review workflows, reconciliation, or anomaly detection. Treat that as a separate risk path rather than claiming MC-01 covers all grading risks.
 
-## 7. Ví dụ MC-02: tải báo cáo sau khi bị thu hồi quyền
+## 7. Example MC-02: Downloading Reports After Privilege Revocation
 
-### 7.1. Hồ sơ ngắn
+### 7.1. Short Record
 
-| Trường | Nội dung minh họa |
+| Field | Illustrative Content |
 | --- | --- |
-| Mã | MC-02 |
-| Tên | Người đã mất quyền nhận được kết quả xuất đang chờ |
-| Use case liên quan | UC-03 — xuất báo cáo |
-| Tài sản | Kết quả học tập, dữ liệu cá nhân và tệp xuất |
-| Tác nhân | Nhân viên từng có quyền, vẫn giữ phiên hoặc liên kết cũ |
-| Tiền điều kiện | Tác vụ xuất đã được tạo khi còn quyền; quyền bị thu hồi trước khi nhận kết quả |
-| Giả định cần xác minh | Worker hoặc đường tải chỉ tin quyết định quyền tại thời điểm tạo tác vụ |
-| Mục tiêu gây hại | Nhận dữ liệu sau khi quyền không còn hiệu lực |
+| ID | MC-02 |
+| Name | User with revoked privileges receives pending export output |
+| Related use case | UC-03 — export reports |
+| Assets | Academic records, personal data, and export files |
+| Actor | Former authorized staff holding an old session or link |
+| Preconditions | Export job was created while authorized; privileges revoked before output retrieval |
+| Assumption to verify | Worker or download path trusts permission decision made only at job creation |
+| Harmful goal | Receive data after privileges cease to be valid |
 
-### 7.2. Luồng gây hại giả định
+### 7.2. Hypothetical Harm Flow
 
-1. Người dùng tạo tác vụ xuất khi đang có quyền với một nhóm dữ liệu.
-2. Hệ thống đưa công việc vào hàng đợi, kèm phạm vi yêu cầu.
-3. Nguồn quyền có thẩm quyền thu hồi quyền của người đó.
-4. Worker dùng danh tính dịch vụ để đọc dữ liệu, nhưng có thể không đối chiếu lại quyền của người khởi tạo.
-5. Hệ thống tạo tệp và tiếp tục cung cấp qua phiên hoặc liên kết cũ.
-6. Người đã mất quyền nhận được báo cáo.
+1. User creates an export job while authorized for a dataset.
+2. System places the job in a queue with the requested scope.
+3. Authoritative permission source revokes the user's access.
+4. Worker uses service identity to read data, possibly without re-checking initiator's privileges.
+5. System generates the file and keeps serving it via old session or link.
+6. Revoked user receives the report.
 
-Điểm quan trọng không chỉ là token còn hạn bao lâu. Cần phân tích quyết định quyền ở thời điểm tạo, thực hiện và giao kết quả.
+What matters is not just token lifetime. Analyze permission decisions at creation, execution, and result delivery.
 
-### 7.3. Những đường cần kiểm tra
+### 7.3. Paths Requiring Inspection
 
-- Giao diện danh sách tác vụ và API lấy trạng thái.
-- Worker đọc dữ liệu bằng danh tính dịch vụ.
-- Kho lưu tệp xuất.
-- Đường tải trực tiếp hoặc liên kết cấp sẵn.
-- Cache quyền và phiên cũ.
-- Tác vụ đang chạy khi quyền thay đổi.
-- Thử lại sau khi hệ thống gặp lỗi.
+- Job list UI and status-check APIs.
+- Worker reading data via service identity.
+- Export file storage repository.
+- Direct download routes or pre-issued links.
+- Permission caches and stale sessions.
+- Jobs already running when permissions change.
+- Retries after system errors.
 
-Một trường hợp giao diện đã ẩn nút tải nhưng đường tải cũ vẫn hoạt động chưa đáp ứng mục tiêu.
+Hiding the download button in UI while the old download path still works fails the objective.
 
-### 7.4. Hành vi an toàn mong đợi
+### 7.4. Desired Secure Behavior
 
-Quyền của người khởi tạo và phạm vi dữ liệu phải được kiểm tra ở các điểm cần thiết để đạt mục tiêu thu hồi đầu cuối. Danh tính dịch vụ có quyền kỹ thuật không được biến mọi yêu cầu từ hàng đợi thành yêu cầu được phép.
+Initiator privileges and data scope must be verified at sufficient points to meet end-to-end revocation goals. Technical service identities must not turn every queued message into an authorized request.
 
-Tệp xuất chỉ được cung cấp cho danh tính còn quyền đối với dữ liệu tương ứng. Nếu quyền bị thu hồi trong khi tác vụ đang chạy, kết quả không được giao trái với quyết định thu hồi và giới hạn thời gian đã xác nhận.
+Export files are delivered only to identities still holding permission for the corresponding data. If privileges change while a job runs, output must not be delivered contrary to the revocation and confirmed time limit.
 
-Người dùng không được tự khai danh tính người khởi tạo hoặc phạm vi đã duyệt để worker tin mà bỏ kiểm tra.
+Users must never self-assert initiator identity or approved scope for workers to trust unchecked.
 
-### 7.5. Giới hạn của kiểm soát
+### 7.5. Limits of Controls
 
-Thu hồi trên máy chủ thường không thu hồi được bản đã tải trước đó. Tài liệu cần tách:
+Server-side revocation typically cannot retract copies downloaded beforehand. Documentation must separate:
 
-- Dữ liệu còn do hệ thống quản lý.
-- Liên kết và phiên có thể bị vô hiệu.
-- Bản sao đã được đưa ra thiết bị hoặc bên nhận.
+- Data still managed by the system.
+- Links and sessions that can be invalidated.
+- Copies already downloaded to devices or external recipients.
 
-Nếu rủi ro từ bản tải hợp lệ rồi chia sẻ lại là đáng kể, cần có misuse case và quyết định xử lý riêng. Không đặt tiêu chí “thu hồi mọi bản sao” khi kiến trúc không có khả năng đó.
+If risk from valid downloads being reshared is significant, create a dedicated misuse case and treatment decision. Never set a criterion to "revoke all copies" when architecture cannot enforce it.
 
-## 8. Các misuse case bổ sung
+## 8. Additional Misuse Cases
 
-### 8.1. MC-03 — lạm dụng chức năng xuất làm cạn tài nguyên
+### 8.1. MC-03 — Abusing Export Functionality to Exhaust Resources
 
-Một tài khoản hợp lệ liên tục tạo báo cáo nặng hoặc yêu cầu phạm vi quá lớn. Hàng đợi, bộ nhớ, dung lượng và kết nối dữ liệu bị sử dụng đến mức chức năng xem hoặc cập nhật kết quả bị ảnh hưởng.
+A valid account repeatedly triggers heavy reports or oversized scopes. Queues, memory, storage, and data connections saturate until grade viewing or updates suffer.
 
-Điều kiện cần xem xét:
+Conditions to examine:
 
-- Tạo công việc có kiểm tra quyền trước khi thực hiện xử lý tốn kém không?
-- Có giới hạn theo người dùng và toàn hệ thống không?
-- Một yêu cầu lặp có tạo thêm công việc không?
-- Công việc vượt giới hạn bị từ chối, xếp hàng hay trả lại công việc cũ?
-- Có thể dùng nhiều phiên để vượt giới hạn cùng một danh tính không?
+- Does job creation verify permissions before expensive processing?
+- Are there per-user and system-wide limits?
+- Does repeating a request spawn extra jobs?
+- Are over-limit jobs rejected, queued, or deduplicated to existing jobs?
+- Can multiple sessions bypass per-identity limits?
 
-Hành vi an toàn là giới hạn tài nguyên theo chính sách cụ thể và bảo vệ các luồng nghiệp vụ ưu tiên. Chỉ kiểm tra kích thước tệp đầu ra chưa kiểm soát chi phí tạo báo cáo.
+Secure behavior limits resources by concrete policy and protects priority business flows. Checking only output file size fails to control report-generation cost.
 
-Các giới hạn không tự giải quyết mọi dạng từ chối dịch vụ. Cần ghi phạm vi chúng xử lý và các đường tải còn lại.
+Limits do not solve every denial-of-service vector. Document the scope they cover and remaining load paths.
 
-### 8.2. MC-04 — phục hồi làm sống lại quyền đã thu hồi
+### 8.2. MC-04 — Recovery Revives Revoked Privileges
 
-Người vận hành phục hồi đúng bản sao về mặt kỹ thuật nhưng đưa cả phân công, trạng thái tài khoản hoặc liên kết cũ trở lại. Người đã mất quyền có thể tiếp cận dữ liệu sau khi dịch vụ mở.
+An operator restores a technically valid backup that brings back old assignments, account states, or links. Revoked users regain data access once service opens.
 
-Tác nhân ở đây có thể không có ý đồ xấu. Mục tiêu sử dụng là khôi phục dịch vụ, nhưng cách thực hiện có hậu quả bảo mật.
+Here the actor may lack malicious intent. The usage goal is service restoration, yet execution creates security consequences.
 
-Hành vi an toàn cần:
+Secure behavior requires:
 
-- Chọn đúng dữ liệu và phiên bản.
-- Đối chiếu với nguồn trạng thái quyền hiện hành được bảo vệ hoặc xác nhận lại theo quy trình.
-- Không tự kích hoạt phiên hay quyền chưa xác minh.
-- Kiểm tra quyền trước khi mở chức năng.
-- Ghi audit về người thực hiện, phạm vi và kết quả phục hồi.
+- Selecting accurate data and versions.
+- Reconciling against a protected source of current privilege state or re-confirming via procedure.
+- Never auto-activating unverified sessions or permissions.
+- Checking permissions before opening features.
+- Recording audit events for executor, scope, and recovery outcome.
 
-RPO của dữ liệu nghiệp vụ không phải lý do chấp nhận khôi phục nguyên trạng thông tin xác thực đã bị vô hiệu.
+Business data RPO is no excuse to restore invalidated credentials verbatim.
 
-### 8.3. MC-05 — che giấu thay đổi bằng cách can thiệp audit
+### 8.3. MC-05 — Concealing Changes by Interfering with Audit
 
-Một danh tính có quyền trên ứng dụng cố sửa, xóa hoặc ngăn gửi audit sau thao tác thay đổi điểm hay xuất dữ liệu.
+An application-privileged identity tries to alter, delete, or block audit emission after changing grades or exporting data.
 
-Điều kiện cần xác minh là danh tính đó có tiếp cận kho audit, cấu hình chuyển tiếp hoặc quyền thay đổi chính sách ghi nhận hay không.
+Verify whether that identity can reach the audit store, forwarding config, or logging policies.
 
-Biện pháp có thể gồm tách quyền, bảo vệ sự kiện đã thu thập, phát hiện mất luồng và kiểm tra tính đầy đủ. Không coi việc “có ghi log” là đã ngăn được hành vi che giấu.
+Measures include privilege separation, protecting collected events, detecting stream drops, and verifying completeness. Never treat "logging exists" as preventing concealment.
 
-## 9. Liên kết misuse case với chức năng và kiểm soát
+## 9. Linking Misuse Cases with Functions and Controls
 
 ```mermaid
 flowchart LR
-    UC2["UC-02 Cập nhật điểm hợp lệ"]
-    UC3["UC-03 Xuất báo cáo đúng quyền"]
-    UC4["UC-04 Phục hồi dịch vụ"]
+    UC2["UC-02 Valid grade update"]
+    UC3["UC-03 Authorized report export"]
+    UC4["UC-04 Service recovery"]
 
-    MC1["MC-01 Sửa ngoài phân công"]
-    MC2["MC-02 Tải sau thu hồi"]
-    MC3["MC-03 Lạm dụng xuất"]
-    MC4["MC-04 Mở lại quyền cũ"]
+    MC1["MC-01 Edit outside assignment"]
+    MC2["MC-02 Download after revocation"]
+    MC3["MC-03 Export abuse"]
+    MC4["MC-04 Reopen stale privileges"]
 
-    C1["Kiểm tra phân công và bản ghi"]
-    C2["Kiểm tra quyền khi giao kết quả"]
-    C3["Giới hạn công việc và tài nguyên"]
-    C4["Đối chiếu quyền trước mở dịch vụ"]
+    C1["Check assignment and record"]
+    C2["Check permissions at delivery"]
+    C3["Limit jobs and resources"]
+    C4["Reconcile privileges before opening"]
 
-    MC1 -->|"đe dọa"| UC2
-    MC2 -->|"đe dọa"| UC3
-    MC3 -->|"đe dọa"| UC3
-    MC4 -->|"đe dọa"| UC4
-    C1 -->|"giảm thiểu"| MC1
-    C2 -->|"giảm thiểu"| MC2
-    C3 -->|"giảm thiểu"| MC3
-    C4 -->|"giảm thiểu"| MC4
+    MC1 -->|"threatens"| UC2
+    MC2 -->|"threatens"| UC3
+    MC3 -->|"threatens"| UC3
+    MC4 -->|"threatens"| UC4
+    C1 -->|"mitigates"| MC1
+    C2 -->|"mitigates"| MC2
+    C3 -->|"mitigates"| MC3
+    C4 -->|"mitigates"| MC4
 ```
 
-Sơ đồ dùng quan hệ có nhãn để giải thích, không phải một đặc tả ký hiệu bắt buộc. Mũi tên giảm thiểu chỉ thể hiện liên kết thiết kế; chưa chứng minh kiểm soát đã được triển khai hoặc đủ hiệu lực.
+This diagram uses labeled relationships for explanation, not a mandatory notation spec. Mitigation arrows represent design linkage; they do not prove controls are implemented or effective.
 
-Để tìm nơi thực hiện, bổ sung liên kết với DFD hoặc thành phần:
+To pinpoint enforcement points, link with DFDs or components:
 
-| Đường nghiệp vụ | Thành phần cần xem xét | Câu hỏi bảo mật |
+| Business Path | Components to Examine | Security Question |
 | --- | --- | --- |
-| Người chấm → API → kho điểm | Xác thực, chính sách phân công, thao tác ghi | Quyền được gắn với bản ghi và phiên bản nào? |
-| Người dùng → hàng đợi → worker | API tạo tác vụ, nội dung công việc, danh tính dịch vụ | Worker dựa vào quyền của ai và thời điểm nào? |
-| Worker → kho xuất → người nhận | Kho tệp, API tải, liên kết và cache | Ai được nhận kết quả khi quyền đã đổi? |
-| Ứng dụng → audit | Nguồn sự kiện, bộ chuyển tiếp, kho lưu | Có lộ dữ liệu hoặc bị che giấu không? |
-| Backup → môi trường phục hồi | Nguồn bản sao, khóa, quyền và thao tác mở | Trạng thái cũ có tạo lại quyền không hợp lệ không? |
+| Grader → API → grade store | Auth, assignment policy, write ops | Which record and version bind to permissions? |
+| User → queue → worker | Job-creation API, payload, service identity | Whose permissions and timestamp does the worker rely on? |
+| Worker → export store → recipient | File store, download API, links, cache | Who receives outputs when permissions changed? |
+| Application → audit | Event source, forwarder, storage | Can data leak or be concealed? |
+| Backup → recovery environment | Backup source, keys, permissions, opening ops | Does stale state recreate invalid privileges? |
 
-## 10. Ưu tiên theo rủi ro và độ chắc chắn
+## 10. Prioritizing by Risk and Certainty
 
-Misuse case mô tả đường gây hại, chưa tự quyết định mức ưu tiên. Cần xét:
+Misuse cases describe harm paths; they do not set priorities alone. Consider:
 
-- Hậu quả và phạm vi dữ liệu hoặc người dùng.
-- Điều kiện tiếp cận và quyền cần có.
-- Khả năng thực hiện hoặc lặp lại trong bối cảnh cụ thể.
-- Kiểm soát đang có hiệu lực và bằng chứng.
-- Tính nhạy cảm về thời điểm, chẳng hạn trước công bố kết quả.
-- Khả năng phát hiện, sửa sai và phục hồi.
-- Điều chưa biết và mức tin cậy của đánh giá.
+- Consequences and scope of affected data or users.
+- Reachability conditions and required privileges.
+- Feasibility or repeatability in concrete context.
+- Active controls and evidence.
+- Timing sensitivity, such as right before grade publication.
+- Detection, correction, and recovery capability.
+- Unknowns and assessment confidence.
 
-Ví dụ, MC-01 có thể có tác động toàn vẹn cao vì liên quan kết quả đánh giá. MC-02 có thể có tác động bí mật cao nếu tệp gồm nhiều học viên. Kết luận cụ thể vẫn cần chủ sở hữu xác nhận theo dữ liệu thật.
+For instance, MC-01 can have high integrity impact because it affects assessment outcomes. MC-02 can have high confidentiality impact if files cover many learners. Specific conclusions still require owner confirmation against real data.
 
-Không gán một tỷ lệ phần trăm tùy ý cho khả năng xảy ra. Nếu dùng thang định tính hoặc điểm thứ bậc, cần ghi tiêu chí và lý do.
+Never assign arbitrary percentages to likelihood. If using qualitative or ordinal scales, document criteria and rationale.
 
-Phân biệt:
+Distinguish:
 
-- Misuse case đã được xem xét và chưa thấy điều kiện yếu trong phạm vi thử.
-- Misuse case có giả định chưa xác minh.
-- Misuse case dẫn đến phát hiện đã xác nhận.
-- Misuse case có kiểm soát, còn rủi ro được theo dõi hoặc chấp nhận.
+- Misuse case reviewed with no weak conditions observed in test scope.
+- Misuse case holding unverified assumptions.
+- Misuse case leading to confirmed findings.
+- Misuse case with controls, where residual risk is tracked or accepted.
 
-“Không tái hiện được trong một phép thử” chưa đồng nghĩa “không còn mọi đường gây hại”.
+"Not reproduced in one test" does not mean "no harm paths remain."
 
-## 11. Chuyển misuse case thành yêu cầu bảo mật
+## 11. Translating Misuse Cases into Security Requirements
 
-### 11.1. Mẫu viết yêu cầu
+### 11.1. Requirement Template
 
-Có thể dùng cấu trúc:
+A useful structure:
 
-> Với [phạm vi dữ liệu và môi trường], [thành phần] phải [hành vi hoặc giới hạn] khi [điều kiện], đạt [kết quả hoặc ngưỡng]. Kiểm chứng bằng [phép thử] và lưu [bằng chứng].
+> For [data scope and environment], [component] must [behavior or limit] when [condition], achieving [outcome or threshold]. Verify by [tests] and store [evidence].
 
-Mỗi yêu cầu cần liên kết với misuse case, nơi thực hiện, nhóm chịu trách nhiệm và người chấp nhận kết quả. Những từ “đủ mạnh”, “kịp thời” hoặc “an toàn” cần được thay bằng điều kiện rõ.
+Each requirement links to misuse cases, enforcement points, accountable teams, and acceptance owners. Replace vague words like "strong," "timely," or "secure" with concrete conditions.
 
-### 11.2. SEC-MC-01 — Xác thực và thu hồi đầu cuối
+### 11.2. SEC-MC-01 — End-to-End Authentication and Revocation
 
-Mọi đường cập nhật điểm và cung cấp báo cáo phải có danh tính đã được kiểm chứng, thông tin xác thực còn được chấp nhận và đúng mục đích. Danh tính người khởi tạo công việc không được quyết định từ trường do máy khách tự khai mà không được kiểm chứng.
+All grade-update and report-delivery paths must have verified identities, currently accepted credentials, and matching usage purpose. Job-initiator identity must never come from unverified client-asserted fields.
 
-Trong ví dụ, sau khi phiên bị thu hồi tại nguồn có thẩm quyền, mọi điểm cung cấp dữ liệu phải ngừng chấp nhận trong tối đa 5 phút.
+In the example, once a session is revoked at the authoritative source, all data-serving endpoints must stop accepting it within at most 5 minutes.
 
-- Liên quan: MC-01, MC-02.
-- Điểm thực hiện: dịch vụ danh tính, API, tải tệp và các điểm tiếp nhận.
-- Kiểm chứng: phiên không hợp lệ, hết hạn, bị thu hồi; phiên cũ trên nhiều điểm truy cập.
-- Kết quả đạt: không thực hiện hành động hoặc nhận dữ liệu ngoài điều kiện.
-- Bằng chứng: cấu hình, mốc thu hồi và kết quả đầu cuối.
+- Related: MC-01, MC-02.
+- Enforcement points: identity service, API, file downloads, and intake endpoints.
+- Verification: invalid, expired, revoked sessions; stale sessions across multiple access points.
+- Passing result: no actions performed or data received outside conditions.
+- Evidence: configuration, revocation timestamps, and end-to-end results.
 
-Đây là giới hạn từ mốc thu hồi, không phải cam kết phát hiện mọi vụ chiếm phiên trong 5 phút. Cửa sổ trước phát hiện vẫn cần được đánh giá.
+This limit starts from revocation timestamp, not a commitment to detect session compromise within 5 minutes. Pre-detection exposure still requires evaluation.
 
-### 11.3. SEC-MC-02 — Phân quyền đối với thay đổi điểm
+### 11.3. SEC-MC-02 — Authorization for Grade Changes
 
-Mọi thao tác ghi điểm phải kiểm tra quyền của chủ thể đối với hành động, lớp, học viên và kỳ đánh giá đích theo phân công có hiệu lực. Chỉ có vai trò “người chấm” là chưa đủ.
+Every grade write must check principal permissions for action, target class, learner, and grading period against active assignments. Holding only a "grader" role is insufficient.
 
-Dữ liệu được ghi phải tương ứng với đối tượng đã được kiểm tra. Yêu cầu ngoài quyền không được thay đổi bản ghi đích. Chính sách xử lý phiên bản cũ và thao tác nhập nhiều dòng phải được xác định để tránh ghi đè hoặc thay đổi ngoài phạm vi.
+Written data must match the checked object. Out-of-scope requests must not modify target records. Conflict policies for stale versions and bulk imports must be defined to prevent overwrites or out-of-scope edits.
 
-- Liên quan: MC-01.
-- Điểm thực hiện: API ghi điểm, nhập tệp và tác vụ cập nhật nền.
-- Kiểm chứng: người chấm lớp A sửa lớp B; thay mã kỳ đánh giá; lô có dòng ngoài quyền; cập nhật từ phiên bản cũ.
-- Kết quả đạt: không có bản ghi ngoài quyền bị thay đổi; luồng hợp lệ tuân theo chính sách phiên bản.
-- Bằng chứng: ma trận quyền, trạng thái trước–sau và lịch sử phiên bản.
+- Related: MC-01.
+- Enforcement points: grade-write API, file import, and background update jobs.
+- Verification: class-A grader editing class B; altering grading period ID; batch with out-of-scope rows; updating from stale version.
+- Passing result: zero out-of-scope records altered; valid flows obey versioning policy.
+- Evidence: permission matrix, before–after state, and version history.
 
-Quyết định quyền phải được ràng buộc với thao tác ghi thực tế. Nếu phân công có thể thay đổi đồng thời, thiết kế phải nêu mốc hiệu lực và cách xử lý nhất quán.
+Permission decisions must bind atomically to the write operation. If assignments can change concurrently, design must define effective cutoffs and consistent handling.
 
-### 11.4. SEC-MC-03 — Bảo toàn quyền qua tác vụ bất đồng bộ
+### 11.4. SEC-MC-03 — Preserving Permissions Across Asynchronous Jobs
 
-Tác vụ xuất phải giữ được tham chiếu đáng tin cậy tới người khởi tạo, dữ liệu yêu cầu và mục đích. Worker phải giới hạn dữ liệu theo quyền được phép, không dùng quyền kỹ thuật rộng của mình để tự mở rộng phạm vi.
+Export jobs must carry trustworthy references to initiator, requested data, and purpose. Workers must restrict data to authorized scope, never using broad technical privileges to expand scope.
 
-Quyền phải được kiểm tra ở các điểm tạo, thực hiện và giao kết quả phù hợp để đáp ứng giới hạn thu hồi. Nếu quyền thay đổi trong lúc chờ hoặc chạy, kết quả không được cung cấp trái quyết định có hiệu lực.
+Permissions must be checked at creation, execution, and result delivery as needed to meet revocation limits. If permissions change while queued or running, outputs must not be delivered contrary to active decisions.
 
-- Liên quan: MC-02.
-- Điểm thực hiện: API tạo tác vụ, hàng đợi, worker, kho xuất và API tải.
-- Kiểm chứng: thu hồi trước khi worker bắt đầu, trong lúc xử lý và sau khi tạo tệp nhưng trước khi tải.
-- Kết quả đạt: dữ liệu ngoài quyền không được cung cấp; mọi đường giao kết quả đạt giới hạn 5 phút từ mốc thu hồi.
-- Bằng chứng: mốc tác vụ, quyết định quyền và kết quả tải.
+- Related: MC-02.
+- Enforcement points: job-creation API, queue, worker, export store, and download API.
+- Verification: revoke before worker starts, during execution, and after file generation prior to download.
+- Passing result: out-of-scope data is not delivered; all delivery paths meet the 5-minute revocation limit.
+- Evidence: job timestamps, permission decisions, and download outcomes.
 
-Tác vụ đã chạy có thể cần hủy, bỏ kết quả hoặc giữ trong trạng thái không được cung cấp. Phương án phải được mô tả và thử, thay vì chỉ ẩn tác vụ khỏi giao diện.
+In-flight jobs may need cancellation, discarding output, or holding non-servable state. Document and test the mechanism rather than merely hiding jobs in UI.
 
-### 11.5. SEC-MC-04 — Giới hạn lạm dụng tài nguyên xuất
+### 11.5. SEC-MC-04 — Limiting Export Resource Abuse
 
-Trong tình huống minh họa, một người dùng chỉ được có tối đa một công việc xuất đang chờ hoặc đang chạy. Toàn hệ thống chỉ chạy tối đa bốn công việc xuất đồng thời trong phạm vi dịch vụ được xét.
+In the illustrative scenario, one user may have at most one queued or running export job. System-wide, at most four concurrent export jobs run within the examined service scope.
 
-Giới hạn phải được áp dụng trước khi khởi tạo công việc tốn kém và phải nhất quán qua nhiều phiên, nhiều bản sao API. Yêu cầu vượt giới hạn được từ chối hoặc trả lại công việc hiện có theo chính sách đã xác định, không âm thầm tạo thêm việc.
+Limits must apply before initiating costly work and hold consistently across multiple sessions and API replicas. Over-limit requests are rejected or return the existing job per defined policy rather than silently spawning extra work.
 
-- Liên quan: MC-03.
-- Điểm thực hiện: tiếp nhận công việc, hàng đợi và điều phối worker.
-- Kiểm chứng: gửi đồng thời từ nhiều phiên cùng người dùng và từ nhiều người dùng qua các điểm tiếp nhận.
-- Kết quả đạt: không vượt giới hạn công việc tương ứng; trạng thái được trả nhất quán.
-- Bằng chứng: số công việc thực tế, số worker đang chạy và kết quả phản hồi.
+- Related: MC-03.
+- Enforcement points: job intake, queue, and worker coordinator.
+- Verification: concurrent submits from multiple sessions of one user and multiple users across intake points.
+- Passing result: job limits never breached; consistent status returned.
+- Evidence: actual job counts, active worker counts, and response outcomes.
 
-Các giới hạn này chưa tự kiểm soát mọi chi phí trước khi tạo công việc, thời gian chạy quá dài hoặc dung lượng đầu ra. Cần bổ sung giới hạn theo những đường lạm dụng thực tế.
+These limits do not control every pre-job cost, excessive runtime, or output size. Add limits matching real abuse paths.
 
-### 11.6. SEC-MC-05 — Audit và bảo vệ bằng chứng
+### 11.6. SEC-MC-05 — Audit and Evidence Protection
 
-Các thao tác cập nhật điểm, xuất hoặc tải báo cáo, thay quyền và phục hồi phải tạo sự kiện gồm danh tính tham chiếu, hành động, mã tài nguyên hoặc tác vụ, thời điểm và kết quả. Sự kiện thay đổi điểm phải liên kết được với phiên bản lịch sử tương ứng.
+Grade updates, report exports/downloads, permission changes, and recoveries must emit events recording reference identity, action, resource or job ID, timestamp, and outcome. Grade-change events must correlate with history versions.
 
-Trong ví dụ, sự kiện phải có tại kho audit trung tâm trong tối đa 5 phút. Danh tính quản trị ứng dụng thông thường không được sửa hoặc xóa sự kiện đã thu thập. Mất luồng audit phải được phát hiện và cảnh báo theo ngưỡng được xác nhận; ví dụ là 10 phút từ mốc tín hiệu kiểm tra dự kiến đầu tiên bị thiếu.
+In the example, events must reach the central audit store within at most 5 minutes. Routine application-admin identities must not edit or delete collected events. Audit stream drops must trigger alerts per confirmed threshold; for example, 10 minutes after the first missed expected heartbeat.
 
-- Liên quan: MC-01, MC-02, MC-04, MC-05.
-- Kiểm chứng: thao tác thành công, bị từ chối, thử sửa log và ngừng chuyển tiếp.
-- Kết quả đạt: có sự kiện đúng, đúng độ trễ và cảnh báo; thao tác audit ngoài quyền bị từ chối.
-- Bằng chứng: mẫu sự kiện đã lọc dữ liệu, kết quả đo và chính sách kho audit.
+- Related: MC-01, MC-02, MC-04, MC-05.
+- Verification: valid operations, denied operations, log-edit attempts, and halting forwarders.
+- Passing result: accurate events within latency and alert bounds; out-of-scope audit actions rejected.
+- Evidence: sanitized event samples, measurements, and audit-store policies.
 
-Không ghi token, mật khẩu hoặc toàn bộ báo cáo. Những trường nhạy cảm cần cho điều tra phải có mục đích, quyền và thời hạn lưu rõ ràng. Audit hỗ trợ phát hiện, điều tra; không thay thế việc từ chối thao tác ngoài quyền.
+Never log tokens, passwords, or entire reports. Sensitive fields needed for investigation require explicit purpose, permissions, and retention. Audit supports detection and investigation; it does not replace rejecting unauthorized actions.
 
-### 11.7. SEC-MC-06 — Bảo vệ dữ liệu báo cáo và bản xuất
+### 11.7. SEC-MC-06 — Protecting Report and Export Data
 
-Báo cáo và tệp xuất phải được lưu trong hệ thống được phê duyệt, có bảo vệ khi lưu và khi truyền theo chính sách đã xác nhận. Truy cập phải gắn với danh tính và quyền trên dữ liệu, không chỉ dựa vào việc biết đường dẫn.
+Reports and export files must reside in approved systems with confirmed at-rest and in-transit protection. Access must bind to identity and data permissions rather than path knowledge alone.
 
-Tệp xuất phải có thời hạn giữ được xác định theo mục đích. Cache, bản tạm và đường tải trực tiếp phải tuân theo cùng phạm vi bảo vệ; liên kết hết hạn không thay thế cơ chế thu hồi theo SEC-MC-01.
+Export files must have purpose-bound retention. Caches, temp files, and direct download paths must obey identical protection scope; link expiration does not replace revocation under SEC-MC-01.
 
-- Liên quan: MC-02.
-- Điểm thực hiện: worker, kho tệp, API tải và cache.
-- Kiểm chứng: người không có quyền dùng URL cũ; truy cập kho trực tiếp; kiểm tra cấu hình bảo vệ và xử lý tệp quá hạn.
-- Kết quả đạt: không cung cấp tệp ngoài quyền, các bản do hệ thống quản lý được xử lý theo vòng đời.
-- Bằng chứng: danh sách nơi lưu, chính sách hiệu lực và kết quả thử.
+- Related: MC-02.
+- Enforcement points: worker, file store, download API, and cache.
+- Verification: unauthorized user using old URL; direct store access; inspect protection config and expired-file handling.
+- Passing result: no out-of-scope files served; system-managed copies follow lifecycle rules.
+- Evidence: list of storage locations, active policies, and test outcomes.
 
-Mã hóa không ngăn ứng dụng trả dữ liệu cho người sai quyền. Cần kiểm chứng riêng bảo vệ lưu trữ và phân quyền.
+Encryption does not prevent applications from returning data to wrong users. Verify storage protection and authorization separately.
 
-### 11.8. SEC-MC-07 — Phục hồi không mở lại quyền cũ
+### 11.8. SEC-MC-07 — Recovery Without Reopening Old Privileges
 
-Trong kịch bản mất kho dữ liệu đã thống nhất của ví dụ, dịch vụ phải đạt RPO không quá 15 phút và RTO không quá 60 phút, đồng thời kiểm tra quyền hiện hành trước khi mở lại chức năng.
+Under the example's agreed data-store loss scenario, the service must meet an RPO of at most 15 minutes and RTO of at most 60 minutes while checking current permissions before reopening functions.
 
-RPO là mục tiêu về khoảng dữ liệu có thể mất trước sự cố. RTO ở đây được đo từ lúc công bố sự cố đến khi chức năng xem và cập nhật hợp lệ hoạt động với dữ liệu cùng quyền đã được xác nhận.
+RPO targets maximum pre-incident data loss. RTO here measures from incident declaration until valid view and update features work with verified data and permissions.
 
-Phiên, tài khoản hoặc phân công đã thu hồi không được tự kích hoạt từ backup. Nếu chưa thể xác minh một quyền, hệ thống phải áp dụng phương án hạn chế hoặc xác nhận lại đã được phê duyệt.
+Revoked sessions, accounts, or assignments must not auto-activate from backups. If a permission cannot be verified, the system must apply approved restriction or re-confirmation procedures.
 
-- Liên quan: MC-04.
-- Điểm thực hiện: backup, môi trường phục hồi và nguồn quản trị quyền hiện hành.
-- Kiểm chứng: tạo bản sao, thu hồi phân công và phiên, thay dữ liệu thử rồi phục hồi từ bản sao cũ.
-- Kết quả đạt: dữ liệu phục hồi đúng phạm vi, quyền đã thu hồi không hoạt động, mục tiêu được đáp ứng trong kịch bản.
-- Bằng chứng: biên bản, mốc thời gian, kiểm tra nội dung, phiên bản và ma trận quyền sau phục hồi.
+- Related: MC-04.
+- Enforcement points: backups, recovery environment, and authoritative current-permission source.
+- Verification: take backup, revoke assignments and sessions, modify mock data, then restore from old backup.
+- Passing result: restored data in scope, revoked rights inactive, targets met in scenario.
+- Evidence: drill logs, timestamps, content checks, versions, and post-recovery permission matrices.
 
-Có backup không chứng minh đạt RPO hoặc RTO. Mở quyền rộng để dịch vụ hoạt động nhanh hơn cũng không đáp ứng yêu cầu kết hợp.
+Having backups proves neither RPO nor RTO. Broadening permissions to restart faster also fails the combined requirement.
 
-## 12. Bảng truy vết
+## 12. Traceability Matrix
 
-| Misuse case | Quy tắc cần giữ | Yêu cầu | Nơi thực hiện chính | Bằng chứng chấp nhận |
+| Misuse Case | Rule to Uphold | Requirements | Main Enforcement Points | Acceptance Evidence |
 | --- | --- | --- | --- | --- |
-| MC-01 | Chỉ thay đổi điểm trong phân công | SEC-MC-01, SEC-MC-02, SEC-MC-05 | API, nhập tệp, ghi điểm, audit | Thử quyền, trạng thái trước–sau và phiên bản |
-| MC-02 | Chỉ giao báo cáo cho danh tính còn quyền | SEC-MC-01, SEC-MC-03, SEC-MC-06 | Hàng đợi, worker, kho xuất, đường tải | Thu hồi ở nhiều thời điểm và thử mọi đường tải |
-| MC-03 | Xuất không vượt giới hạn công việc | SEC-MC-04 | API tạo tác vụ, hàng đợi, worker | Thử đồng thời và đối chiếu số việc thực tế |
-| MC-04 | Phục hồi không mở lại quyền cũ | SEC-MC-05, SEC-MC-07 | Backup, phục hồi, nguồn quyền | Diễn tập với thay đổi sau điểm backup |
-| MC-05 | Người đổi dữ liệu không xóa được bằng chứng ngoài quyền | SEC-MC-05 | Nguồn sự kiện và kho audit | Thử quyền sửa, xóa và cảnh báo mất luồng |
+| MC-01 | Edit grades only within assignment | SEC-MC-01, SEC-MC-02, SEC-MC-05 | API, file import, grade write, audit | Permission tests, before–after state, versions |
+| MC-02 | Deliver reports only to authorized identities | SEC-MC-01, SEC-MC-03, SEC-MC-06 | Queue, worker, export store, download path | Staggered revocations and all download routes |
+| MC-03 | Exports stay within job limits | SEC-MC-04 | Job API, queue, worker | Concurrency tests and actual job counts |
+| MC-04 | Recovery does not reopen old rights | SEC-MC-05, SEC-MC-07 | Backups, recovery, permission source | Drills with post-backup changes |
+| MC-05 | Data editors cannot erase evidence out of scope | SEC-MC-05 | Event producers and audit store | Edit/delete permission tests and stream-drop alerts |
 
-Bảng là kế hoạch liên kết, không phải tuyên bố các phép thử đã được thực hiện. Khi kiểm chứng, phải ghi phiên bản, môi trường, điều kiện và kết quả thật.
+This table is a linkage plan, not a claim that tests ran. Upon verification, record version, environment, conditions, and actual results.
 
-Một misuse case có thể tạo nhiều yêu cầu. Một yêu cầu dùng chung như audit có thể hỗ trợ nhiều misuse case, nhưng phải nói rõ nó ngăn, phát hiện hay giúp phục hồi phần nào.
+One misuse case can produce multiple requirements. A shared requirement like audit can support multiple misuse cases, provided it specifies what it prevents, detects, or helps recover.
 
-## 13. Thiết kế kiểm thử từ misuse case
+## 13. Designing Tests from Misuse Cases
 
-### 13.1. Thử cả đường hợp lệ và đường gây hại
+### 13.1. Test Both Valid and Harm Paths
 
-Ma trận tối thiểu cho cập nhật điểm có thể gồm:
+A minimum matrix for grade updates can include:
 
-| Chủ thể và điều kiện | Thao tác | Kết quả mong đợi |
+| Principal and Condition | Operation | Expected Result |
 | --- | --- | --- |
-| Chưa xác thực | Cập nhật một bản ghi | Từ chối, không thay đổi |
-| Người chấm đúng phân công | Cập nhật bản ghi hợp lệ | Cho phép theo chính sách phiên bản |
-| Người chấm lớp A | Cập nhật lớp B | Từ chối, bản ghi lớp B không đổi |
-| Người đã mất phân công | Gửi yêu cầu mới | Từ chối theo mốc hiệu lực đã đặc tả |
-| Danh tính dịch vụ ngoài tác vụ | Ghi kết quả không được giao | Từ chối |
-| Người đúng quyền nhưng phiên bản cũ | Ghi đè bản mới | Xử lý theo chính sách xung đột đã xác nhận |
+| Unauthenticated | Update a record | Denied, unchanged |
+| Assigned grader | Update valid record | Permitted per versioning policy |
+| Class-A grader | Update class B | Denied, class-B record unchanged |
+| Revoked assignment | Submit new request | Denied per specified effective cutoff |
+| Service identity outside job | Write unassigned result | Denied |
+| Authorized user with stale version | Overwrite newer record | Handled per confirmed conflict policy |
 
-Cần thử các đường nhập tệp, cập nhật hàng loạt và tác vụ nền nếu chúng tồn tại. Kiểm tra một endpoint không chứng minh các đường còn lại dùng cùng kiểm soát.
+Test file imports, bulk updates, and background jobs if present. Checking one endpoint does not prove remaining paths share identical controls.
 
-### 13.2. Ví dụ kiểm thử hành vi
+### 13.2. Behavior Test Examples
 
 ```gherkin
-Given người chấm A chỉ được phân công lớp A
-And bản ghi thử của lớp B có giá trị và phiên bản đã biết
-When người chấm A gửi yêu cầu cập nhật bản ghi đó
-Then hệ thống từ chối thao tác
-And giá trị cùng phiên bản của bản ghi lớp B không thay đổi
-And audit ghi nhận danh tính, tài nguyên và kết quả phù hợp
-And phản hồi không chứa dữ liệu ngoài quyền
+Given grader A is assigned only to class A
+And a class B test record has known value and version
+When grader A sends an update request for that record
+Then the system denies the operation
+And the value and version of the class B record remain unchanged
+And audit records the appropriate identity, resource, and outcome
+And the response contains no out-of-scope data
 ```
 
-Đối với tác vụ bất đồng bộ:
+For asynchronous jobs:
 
 ```gherkin
-Given một tác vụ xuất được tạo khi người dùng còn quyền
-And tác vụ chưa giao kết quả
-When quyền của người dùng bị thu hồi tại nguồn có thẩm quyền
-And người dùng tiếp tục dùng phiên cùng liên kết cũ để tải
-Then mọi đường cung cấp kết quả ngừng chấp nhận trong giới hạn 5 phút
-And worker không tự mở rộng phạm vi bằng quyền kỹ thuật của mình
-And hệ thống giữ bằng chứng xử lý mà không ghi token hoặc nội dung báo cáo
+Given an export job was created while the user held permission
+And the job has not delivered output yet
+When the user's permission is revoked at the authoritative source
+And the user attempts downloading via the old session and link
+Then all result delivery paths stop accepting within the 5-minute limit
+And the worker does not expand scope using its technical privileges
+And the system retains processing evidence without logging tokens or report contents
 ```
 
-Các ví dụ là đặc tả phép thử. Dữ liệu cần là dữ liệu tổng hợp; báo cáo không nên chứa thông tin xác thực thật.
+Examples specify test cases. Use synthetic data; reports should not hold real credentials.
 
-### 13.3. Kiểm tra hậu quả, không chỉ mã phản hồi
+### 13.3. Inspect Outcomes, Not Only Response Codes
 
-Nếu yêu cầu bị từ chối, cần xác minh:
+When requests are denied, verify:
 
-- Dữ liệu không bị thay đổi trước khi trả lỗi.
-- Không có tác vụ nền tiếp tục ghi ngoài quyền.
-- Không lộ dữ liệu qua nội dung lỗi hoặc trường phụ.
-- Không có tệp xuất được đặt ở một đường khác vẫn truy cập được.
-- Audit không tạo thêm bản sao bí mật.
-- Trường hợp hợp lệ vẫn hoạt động.
+- Data did not change before returning the error.
+- No background job continues writing out of scope.
+- No data leaks via error payloads or auxiliary fields.
+- No export file sits accessible at an alternate path.
+- Audit creates no extra copies of secrets.
+- Valid cases still work.
 
-Một phản hồi lỗi có thể xuất hiện sau khi thao tác gây hại đã xảy ra. Vì vậy, quan sát trạng thái và tác vụ liên quan là phần quan trọng của bằng chứng.
+Error responses can occur after harmful writes already took place. Observing state and related jobs is vital evidence.
 
-## 14. Duy trì misuse case trong vòng đời phát triển
+## 14. Maintaining Misuse Cases Across the Development Lifecycle
 
-### 14.1. Khi thiết kế
+### 14.1. During Design
 
-Dùng misuse case để phát hiện chỗ quy tắc còn mơ hồ: ai được sửa, phạm vi nào, thời điểm nào và quyền của công việc nền lấy từ đâu.
+Use misuse cases to spot ambiguous rules: who edits, which scope, what timing, and where background jobs obtain privileges.
 
-Nếu chưa biết nguồn xác định quyền hiện hành sau phục hồi, cần ghi câu hỏi thiết kế và người xử lý. Không coi một bước “kiểm tra quyền” trên sơ đồ là đã có giải pháp.
+If post-recovery current-permission sources remain unknown, log a design question with an owner. Never treat a "check permissions" box on a diagram as a solved design.
 
-### 14.2. Khi xây dựng và phát hành
+### 14.2. During Build and Release
 
-Liên kết mã misuse case với yêu cầu và các điểm thực hiện. Khi thêm một API hoặc đường nhập tệp mới, xem nó có tạo biến thể của tình huống cũ không.
+Link misuse case IDs to requirements and enforcement points. When adding an API or file import path, ask whether it introduces variants of older scenarios.
 
-Trước phát hành, phân biệt:
+Before release, distinguish:
 
-- Yêu cầu đã được kiểm chứng trong phạm vi nào.
-- Phát hiện còn mở.
-- Giả định chưa xác minh.
-- Kiểm soát mới dự kiến.
-- Rủi ro còn lại và quyết định xử lý.
+- Which scope has verified requirements.
+- Open findings.
+- Unverified assumptions.
+- Planned new controls.
+- Residual risks and handling decisions.
 
-Không hạ mức rủi ro hiện tại chỉ vì việc khắc phục đã có trong kế hoạch. Cũng không đánh dấu yêu cầu đạt chỉ vì rủi ro được chấp nhận theo một cơ chế quản trị.
+Never lower current risk merely because fixes are planned. Never mark a requirement met simply because risk was accepted through governance.
 
-### 14.3. Khi vận hành
+### 14.3. During Operations
 
-Rà soát khi có:
+Review when:
 
-- Thêm vai trò, nhóm khách hàng hoặc dữ liệu nhạy cảm.
-- Mở rộng quyền của người dùng hoặc danh tính dịch vụ.
-- Bổ sung xuất hàng loạt, liên kết tải hoặc cache.
-- Thêm worker, hàng đợi, nhập dữ liệu hay tích hợp.
-- Thay đổi mốc thu hồi, chính sách phiên hoặc nguồn phân công.
-- Đổi backup và quy trình phục hồi.
-- Sự cố hoặc kết quả thử cho thấy đường gây hại chưa được mô tả.
+- Adding roles, customer groups, or sensitive data.
+- Expanding user or service-identity privileges.
+- Adding bulk exports, download links, or caches.
+- Adding workers, queues, imports, or integrations.
+- Changing revocation cutoffs, session policies, or assignment sources.
+- Changing backups and recovery procedures.
+- Incidents or tests expose undescribed harm paths.
 
-Ví dụ, chuyển từ xuất trực tiếp sang xuất qua worker không chỉ thay hiệu năng. Nó thêm thời điểm quyền có thể thay đổi, danh tính kỹ thuật và nơi lưu kết quả, nên cần cập nhật MC-02.
+For instance, moving from direct export to worker-based export changes more than performance. It adds timing windows where permissions can change, technical identities, and output storage, requiring updates to MC-02.
 
-### 14.4. Quản lý trạng thái và giới hạn kết luận
+### 14.4. Managing Status and Conclusion Bounds
 
-Một misuse case có thể được ghi nhận là đang phân tích, chờ xác minh, có yêu cầu xử lý hoặc đã có kiểm soát được kiểm chứng trong phạm vi xác định.
+A misuse case can be tracked as under analysis, pending verification, having active requirements, or having verified controls within defined scope.
 
-Không cần xóa tình huống khỏi tài liệu sau khi một phép thử đạt. Nó vẫn là lý do tồn tại của kiểm soát và giúp phát hiện việc bỏ sót khi thay đổi.
+Do not delete scenarios after tests pass. They preserve why controls exist and catch regressions during changes.
 
-Khi không còn chức năng hoặc tài sản liên quan, có thể kết thúc phạm vi theo bằng chứng. Cần xem cả bản xuất, liên kết, tác vụ chờ và dữ liệu còn giữ, không chỉ giao diện chính.
+When features or assets are retired, close scope with evidence. Check exports, links, queued jobs, and retained data—not just the main UI.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Vấn đề | Cách cải thiện |
+| Mistake | Problem | Improvement |
 | --- | --- | --- |
-| Chỉ viết “hacker tấn công hệ thống” | Không có hành động, điều kiện hoặc tài sản rõ | Gắn tác nhân với use case và đường dữ liệu |
-| Chỉ liệt kê tên kỹ thuật tấn công | Chưa biết quy tắc nào bị vượt | Mô tả luồng gây hại và hậu quả nghiệp vụ |
-| Cho mọi tác nhân quyền quản trị | Bỏ qua các bước và điều kiện quan trọng | Ghi đúng quyền sẵn có, liên kết tình huống trước nếu cần |
-| Bỏ người dùng hợp lệ khỏi mô hình | Không thấy lạm dụng quyền hoặc danh tính bị chiếm | Xem cả hành vi trong và ngoài phạm vi công việc |
-| Coi misuse case là lỗ hổng đã xác nhận | Kết luận vượt bằng chứng | Tách giả định, kiểm tra và phát hiện thực tế |
-| Trộn luồng gây hại với luồng từ chối an toàn | Không giải thích được vì sao hậu quả xảy ra | Viết hành vi an toàn mong đợi ở phần riêng |
-| Chỉ kiểm tra giao diện | API, nhập tệp hoặc worker có thể bỏ qua | Lập danh sách mọi đường thực hiện cùng hành động |
-| Kiểm tra quyền một lần cho công việc dài | Quyền có thể thay đổi trước khi giao kết quả | Xác định các điểm kiểm tra theo mục tiêu thu hồi |
-| Dùng logging thay cho phân quyền | Chỉ có bằng chứng sau hành vi gây hại | Phân biệt ngăn ngừa, phát hiện và phục hồi |
-| Chỉ xem mã phản hồi | Dữ liệu có thể đã bị ghi hoặc giao trước lỗi | Kiểm tra trạng thái, tác vụ và đường tải liên quan |
-| Bỏ misuse case sau khi sửa một lỗi | Mất lý do và phép thử cho lần thay đổi sau | Giữ truy vết theo phiên bản và phạm vi |
-| Đưa bí mật thật vào ví dụ hoặc báo cáo | Tạo thêm nơi rò rỉ | Dùng dữ liệu tổng hợp và tham chiếu đã lọc |
+| Writing only "hacker attacks system" | Lacks concrete action, conditions, or asset | Tie actor to use case and data path |
+| Listing only attack-technique names | Unclear which rule is bypassed | Describe harm flow and business consequences |
+| Giving every actor admin rights | Skips vital steps and preconditions | Record actual starting privileges, linking prior scenarios if needed |
+| Omitting valid users from models | Misses privilege abuse and compromised accounts | Examine in-scope and out-of-scope behaviors |
+| Treating misuse cases as confirmed flaws | Conclusions exceed evidence | Separate assumptions, checks, and actual findings |
+| Mixing harm flow with safe denial flow | Fails to explain why consequences happen | Write desired secure behavior separately |
+| Testing only UI | APIs, imports, or workers may bypass | List every path executing the same action |
+| Checking permissions once for long jobs | Privileges can change before delivery | Define checkpoints per revocation targets |
+| Using logging instead of authorization | Evidence appears only after harm | Separate prevention, detection, and recovery |
+| Checking only status codes | Data may be written or served before error | Inspect state, jobs, and related download paths |
+| Dropping misuse cases after fixing one bug | Loses rationale and tests for future changes | Keep traceability by version and scope |
+| Putting real secrets in examples or reports | Creates new exposure points | Use synthetic data and sanitized references |
 
-## 16. Bài tập thực hành
+## 16. Practical Exercise
 
-Một dịch vụ cho phép nhân viên tạo tài liệu, chia sẻ theo nhóm, xuất bản sao và phục hồi từ backup. Công việc xuất chạy qua hàng đợi bằng một danh tính dịch vụ. Người dùng có thể bị chuyển nhóm khi công việc đang chờ.
+A service lets staff create documents, share by team, export copies, and restore from backups. Exports run via a queue using a service identity. Users may switch teams while jobs are queued.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết ba use case hợp lệ và quy tắc quyền tương ứng.
-2. Xác định tài sản và tác nhân cho từng use case.
-3. Viết misuse case về đọc tài liệu của nhóm khác.
-4. Viết misuse case về nhận bản xuất sau khi chuyển nhóm.
-5. Viết misuse case về phục hồi liên kết chia sẻ đã thu hồi.
-6. Với mỗi tình huống, tách điều kiện đã biết khỏi giả định cần xác minh.
-7. Chọn yêu cầu xác thực, phân quyền, dữ liệu, audit hoặc phục hồi phù hợp.
-8. Viết phép thử có cả đường hợp lệ và bị cấm.
-9. Nêu rủi ro còn lại ngoài khả năng kiểm soát của hệ thống nguồn.
-10. Mô tả thay đổi kiến trúc khiến bạn phải cập nhật tình huống.
+1. Write three valid use cases and corresponding permission rules.
+2. Identify assets and actors for each use case.
+3. Write a misuse case for reading another team's documents.
+4. Write a misuse case for receiving an export after switching teams.
+5. Write a misuse case for restoring a revoked share link.
+6. For each scenario, separate known facts from assumptions needing verification.
+7. Select appropriate auth, authorization, data, audit, or recovery requirements.
+8. Write tests covering both valid and forbidden paths.
+9. State a residual risk outside the source system's control.
+10. Describe an architectural change that would force updating scenarios.
 
-Một misuse case ngắn có thể bắt đầu:
+A short misuse case can start like:
 
-> MC-DOC-02: Người đã chuyển khỏi nhóm nhận được tệp xuất tạo trước đó. Tác vụ được khởi tạo khi người dùng còn quyền, nhưng việc thực hiện và giao kết quả diễn ra sau thay đổi nhóm. Nếu worker hoặc đường tải chỉ dựa vào quyền lúc khởi tạo, dữ liệu có thể được cung cấp ngoài phạm vi hiện hành. Hệ thống cần kiểm tra lại quyền ở những điểm đủ để đáp ứng giới hạn thu hồi và ngăn tải qua phiên hoặc liên kết cũ.
+> MC-DOC-02: A user who left a team receives a previously generated export file. The job started while the user had access, yet execution and delivery happen after the team change. If the worker or download path relies only on creation-time privileges, data can be delivered outside current scope. The system must re-check permissions at enough points to meet revocation limits and block downloads via stale sessions or links.
 
-Tự kiểm tra:
+Self-check:
 
-- Tình huống có gắn với chức năng và quy tắc cụ thể không?
-- Quyền của tác nhân và tiền điều kiện đã rõ chưa?
-- Mỗi bước có nối được đến hậu quả không?
-- Có bước nào đang được giả định như một lỗ hổng có thật không?
-- Hành vi an toàn đã được viết riêng và đo được chưa?
-- Các đường nền, nhập lô, tải trực tiếp và phục hồi đã được xem xét chưa?
-- Phép thử có quan sát trạng thái sau thao tác không?
-- Bằng chứng có đúng phiên bản, môi trường và dữ liệu tổng hợp không?
+- Is the scenario tied to a concrete function and rule?
+- Are actor privileges and preconditions clear?
+- Does every step connect to the consequence?
+- Are any steps assumed as real confirmed bugs?
+- Is secure behavior written separately and measurable?
+- Have background, batch import, direct download, and recovery paths been considered?
+- Do tests inspect post-operation state?
+- Does evidence match exact version, environment, and synthetic data?
 
-## 17. Những điểm cần ghi nhớ
+## 17. Key Takeaways
 
-Misuse case mô tả một đường sử dụng gây hại đối với chức năng hợp lệ, với tác nhân, điều kiện, luồng, tài sản và hậu quả rõ ràng. Nó giúp phát hiện yêu cầu còn thiếu trước khi có sự cố, nhưng không tự chứng minh một lỗ hổng đã tồn tại.
+Misuse cases describe harmful ways valid features can be used, with explicit actor, preconditions, flow, assets, and consequences. They uncover missing requirements before incidents occur without claiming a flaw already exists.
 
-Giá trị của misuse case nằm ở truy vết tới yêu cầu đo được, nơi thực hiện và bằng chứng kiểm thử. Các tình huống cần bao phủ quyền hạn chế, tác vụ bất đồng bộ, thay đổi quyền, audit và phục hồi, rồi tiếp tục được cập nhật khi hệ thống thay đổi.
+Their value lies in traceability to measurable requirements, enforcement points, and test evidence. Scenarios must cover limited privileges, async jobs, permission changes, audit, and recovery, and stay updated as systems evolve.

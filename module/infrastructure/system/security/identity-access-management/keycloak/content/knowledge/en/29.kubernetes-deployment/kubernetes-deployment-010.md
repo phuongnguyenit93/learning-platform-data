@@ -1,118 +1,118 @@
-# Rolling update theo điều kiện tương thích được xác minh
+# Rolling Updates Under Verified Compatibility Conditions
 
-Rolling update thay thế dần các Pod để hệ thống còn năng lực phục vụ trong lúc cập nhật. Với Keycloak, khoảng chuyển tiếp có thể tồn tại đồng thời các node dùng image, cấu hình hoặc phiên bản khác nhau. Chúng cùng tham gia vào đường đăng nhập, trạng thái phiên, cache và database. Vì vậy, khả năng Kubernetes thay Pod lần lượt chưa đủ để kết luận các node đó được phép cùng hoạt động.
+A rolling update replaces Pods gradually so the system retains serving capacity during changes. With Keycloak, the transition window can run nodes with different images, configurations, or versions simultaneously. They share login flows, session state, caches, and the database. Consequently, Kubernetes' ability to replace Pods one by one is not enough to conclude those nodes may safely coexist.
 
-Bài học này xây dựng cách quyết định rolling update dựa trên bằng chứng của đúng thay đổi nguồn và đích. Người vận hành cần xác minh phạm vi hỗ trợ của phiên bản, chạy cơ chế kiểm tra tương thích phù hợp, kiểm chứng hành vi khi node cũ và mới cùng tồn tại, rồi mới chọn chiến lược triển khai. Khi điều kiện không đáp ứng, kế hoạch phải chuyển sang phương án cập nhật có gián đoạn được chuẩn bị rõ ràng.
+This lesson builds an evidence-based rolling update decision workflow for the exact source and target changes. Operators must verify version support scope, run appropriate compatibility checks, validate mixed-version coexistence behavior, and only then pick the rollout strategy. When conditions are not met, the plan must switch to an explicitly prepared downtime update.
 
-Các manifest, lệnh và số đo dưới đây phục vụ thiết kế và thực hành. Chúng không đại diện cho một hệ thống đã được kiểm thử. Cần đối chiếu tài liệu của phiên bản Keycloak, Operator, Kubernetes, database và cache thực tế trước khi sử dụng.
+Manifests, commands, and measurements below serve design and practice. They do not represent a pre-tested system. Check documentation for your actual Keycloak, Operator, Kubernetes, database, and cache versions before applying.
 
-## 1. Phân biệt rolling update, rolling restart và mục tiêu liên tục dịch vụ
+## 1. Distinguishing Rolling Updates, Rolling Restarts, and Service Continuity
 
-Ba khái niệm thường bị dùng thay cho nhau:
+Three concepts are frequently conflated:
 
-| Khái niệm | Điều thực sự xảy ra | Điều vẫn phải chứng minh |
+| Concept | What Actually Happens | What Still Must Be Proved |
 | --- | --- | --- |
-| Rolling restart | Thay lần lượt tiến trình hoặc Pod với bộ phần mềm dự kiến không đổi | Cấu hình thực tế có bị trôi và quá trình dừng có đúng không |
-| Rolling update | Thay lần lượt Pod để áp dụng một thay đổi | Node cũ và mới có tương thích khi cùng tồn tại không |
-| Liên tục dịch vụ | Các luồng nghiệp vụ đáp ứng mục tiêu trong khoảng thay đổi | Lỗi, độ trễ, phiên và năng lực có đạt tiêu chí không |
+| Rolling restart | Sequentially replaces processes or Pods with expected unchanged software | Whether effective config drifted and shutdown executes cleanly |
+| Rolling update | Sequentially replaces Pods to apply a change | Whether old and new nodes are compatible when coexisting |
+| Service continuity | Business flows meet targets across the change window | Whether errors, latency, sessions, and capacity meet criteria |
 
-Ví dụ, Kubernetes có thể lần lượt thay hết ba Pod và báo rollout hoàn tất. Tuy nhiên, một theme mới bị thiếu tài nguyên tĩnh có thể làm người dùng không hoàn thành MFA. Một cấu hình proxy mới có thể làm redirect sai chỉ ở node mới. Cả hai trường hợp đều cho thấy tiến độ cập nhật workload và chất lượng nghiệp vụ là các bằng chứng khác nhau.
+For example, Kubernetes may replace all three Pods sequentially and report rollout complete. Yet a new theme missing static assets can prevent users from completing MFA. A new proxy setting can break redirects only on new nodes. Both cases show workload rollout progress and functional service quality are distinct evidence.
 
-Khoảng hỗn hợp node cũ và mới là phần cần thiết kế riêng. Một Pod mới phải có khả năng tham gia hệ thống khi vẫn còn Pod cũ; trạng thái do một phía ghi phải được phía cần đọc xử lý đúng trong phạm vi được hỗ trợ. Nếu không chứng minh được điều đó, chia nhỏ thao tác thay Pod không làm thay đổi bản chất không tương thích.
+The mixed-node transition window requires explicit design. A new Pod must join while old Pods remain active; state written by one side must be handled properly by the reading side within supported bounds. If that cannot be demonstrated, splitting Pod replacements into smaller steps does not fix a fundamental incompatibility.
 
-Mục tiêu “không gián đoạn” cũng cần gắn với phạm vi: đăng nhập mới, refresh token, logout, quản trị, SAML, broker hay extension nào. Không nên dùng một lần mở trang đăng nhập thành công để đại diện cho tất cả.
+A "zero-downtime" target must also state its exact scope: new logins, token refreshes, logouts, admin actions, SAML, brokers, or which extensions. One successful login-page load cannot represent all flows.
 
-## 2. Cố định danh tính của nguồn và đích trước khi đánh giá
+## 2. Pin Source and Target Identities Before Evaluating
 
-Một kết luận tương thích chỉ có nghĩa đối với bộ đầu vào đã được kiểm tra. Nếu tag image trỏ sang nội dung khác sau khi kiểm tra, kết luận cũ không còn mô tả chính xác thứ sẽ triển khai.
+A compatibility conclusion applies only to the exact tested input set. If an image tag changes behind the scenes after testing, prior conclusions no longer describe what will deploy.
 
-Hồ sơ thay đổi nên ghi ít nhất:
+Change records should capture at least:
 
-| Thành phần | Bằng chứng nhận diện |
+| Component | Identifying Evidence |
 | --- | --- |
-| Keycloak nguồn và đích | Phiên bản đầy đủ, image reference và digest thực tế |
-| Image tùy biến | Bản build, provider, theme và nội dung liên quan |
-| Cấu hình server | Giá trị hiệu lực từ file, biến môi trường và CLI |
-| Feature | Tên, phiên bản feature và trạng thái bật/tắt |
-| Nội dung mount | Bản cấu hình cache, trust material và các file cần thiết |
-| Hạ tầng dữ liệu | Database, schema, cache từ xa và topology đang dùng |
-| Cơ chế triển khai | Operator/CRD hoặc workload tự quản lý và phiên bản của chúng |
-| Quy trình phục hồi | Artifact cũ, bản sao lưu và bằng chứng thử khôi phục phù hợp |
+| Source and target Keycloak | Full version, image reference, and exact digest |
+| Custom image | Build ID, providers, themes, and related contents |
+| Server configuration | Effective values from files, environment variables, and CLI |
+| Features | Feature names, versions, and enabled/disabled states |
+| Mounted contents | Cache configs, trust material, and required files |
+| Data infrastructure | Database, schema, remote caches, and active topology |
+| Deployment mechanism | Operator/CRD or self-managed workloads and their versions |
+| Recovery procedure | Previous artifacts, backups, and verified restore evidence |
 
-Không ghi giá trị bí mật vào hồ sơ chia sẻ. Với Secret hoặc tài liệu nhạy cảm, lưu định danh phiên bản trong hệ thống quản lý được bảo vệ và bằng chứng rằng hai môi trường dùng đúng phiên bản. Không băm mật khẩu yếu rồi công khai hash như một cách thay thế bảo vệ bí mật.
+Never record secret values in shared dossiers. For Secrets or sensitive materials, record version identifiers in a protected store plus evidence that environments align on the right version. Never hash weak passwords and publish hashes as a substitute for secret protection.
 
-“Chỉ đổi image” có thể bao gồm thay đổi provider, hệ điều hành nền, feature đã build hoặc file cache. “Chỉ đổi ConfigMap” có thể thay đổi một nội dung không xuất hiện trong tên file. Vì vậy, cần xem sự khác biệt về nội dung và cấu hình hiệu lực, thay vì chỉ so sánh vài trường YAML.
+"Image-only change" can include changes to providers, base OS, built-in features, or cache files. "ConfigMap-only change" can alter contents without changing filenames. Inspect diffs of effective content and runtime configuration rather than comparing a few YAML fields.
 
-Trong một lần triển khai, nên giới hạn thay đổi độc lập. Nếu đồng thời nâng Keycloak, thay cache transport, đổi proxy và xoay thông tin truy cập database, việc tìm nguyên nhân khi lỗi sẽ khó hơn nhiều và kết quả kiểm chứng từng thay đổi không tự cộng lại thành bảo đảm cho tổ hợp đó.
+Limit independent changes per deployment. Upgrading Keycloak, changing cache transport, modifying proxies, and rotating database credentials at once makes root-cause analysis far harder, and verifying each change separately does not prove the combination safe.
 
-## 3. Xác định phạm vi phiên bản được hỗ trợ
+## 3. Determine Supported Version Scope
 
-Tài liệu nâng cấp hiện hành nêu hỗ trợ rolling update bản vá từ Keycloak `26.6.0`. Cần phân biệt cập nhật sang bản vá mới hơn trong cùng nhánh `major.minor` với nâng minor hoặc major; các nâng cấp không hỗ trợ rolling yêu cầu dừng node cũ theo hướng dẫn nâng cấp. Xem [Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/index.html).
+Current upgrade documentation notes patch-version rolling update support starting from Keycloak `26.6.0`. Distinguish updating to a newer patch within the same `major.minor` branch from minor or major upgrades; upgrades without rolling support require stopping old nodes per upgrade instructions. See the [Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/index.html).
 
-Không biến quy tắc này thành giả định “mọi thay đổi trong cùng minor đều an toàn”. Feature, cấu hình và image còn là đầu vào của quyết định. Một bản vá không tạo quyền bỏ qua migration notes, known issues hoặc điều kiện vận hành của hệ thống.
+Do not turn this rule into "all changes within the same minor are safe." Features, configuration, and custom images also feed into the decision. A patch release does not grant permission to skip migration notes, known issues, or operational prerequisites.
 
-Có thể lập bảng quyết định sơ bộ như sau:
+A preliminary decision table can look like:
 
-| Thay đổi dự kiến | Bước tiếp theo |
+| Planned Change | Next Step |
 | --- | --- |
-| Cùng phiên bản Keycloak, đổi artifact hoặc cấu hình | Kiểm tra tương thích và kiểm chứng tác động thực tế |
-| Lên bản vá mới hơn cùng `major.minor`, trong phạm vi hỗ trợ | Kiểm tra đúng cặp nguồn/đích và các điều kiện còn lại |
-| Nâng minor hoặc major không được hỗ trợ rolling | Chuẩn bị cập nhật có dừng theo tài liệu tương ứng |
-| Hạ phiên bản hoặc quay về image cũ | Đánh giá riêng đường quay lui và trạng thái dữ liệu |
-| Không xác định được phiên bản hoặc nội dung | Dừng quyết định triển khai cho đến khi xác định được |
+| Same Keycloak version, artifact or config change | Run compatibility checks and verify real impact |
+| Newer patch in same `major.minor`, within supported scope | Verify exact source/target pair and remaining conditions |
+| Minor or major upgrade lacking rolling support | Prepare a downtime update per matching documentation |
+| Downgrade or reverting to older image | Evaluate rollback path and data state separately |
+| Unknown version or contents | Halt deployment decision until clarified |
 
-Các tài liệu cũ có thể mô tả feature rolling update ở trạng thái hoặc phiên bản khác. Không thêm cờ preview từ một hướng dẫn lịch sử vào image mới mà chưa đối chiếu. Danh sách feature và mặc định phải tra theo bản đang dùng; xem [Enabling and disabling features](https://www.keycloak.org/server/features).
+Older docs may describe the rolling-update feature in different states or releases. Never copy preview flags from historical guides into new images without checking. Verify feature lists and defaults against your exact version; see [Enabling and disabling features](https://www.keycloak.org/server/features).
 
-Phạm vi chức năng được hỗ trợ cũng cần đọc chính xác. Không suy từ một cam kết cho OIDC sang mọi giao thức và extension tùy biến. Với SAML, federation, broker, MFA và các tích hợp đang sử dụng, cần hồ sơ hỗ trợ và bằng chứng thử tương ứng trước khi đưa chúng vào cam kết liên tục dịch vụ.
+Supported functional scope must also be read accurately. Do not extrapolate a statement about OIDC to every protocol and custom extension. For active SAML, federation, broker, MFA, and custom integrations, require matching support documentation and test evidence before including them in continuity commitments.
 
-## 4. Xem tương thích như một tập điều kiện của cả hệ thống
+## 4. Treat Compatibility as a System-Wide Set of Conditions
 
-Để lập kế hoạch kiểm chứng, có thể chia câu hỏi thành các nhóm:
+Structure verification questions across groups:
 
-| Nhóm | Câu hỏi cần có câu trả lời |
+| Group | Questions Requiring Answers |
 | --- | --- |
-| Database | Node cũ và mới có được phép dùng cùng trạng thái dữ liệu trong giai đoạn chuyển tiếp không? |
-| Cluster và cache | Hai phía có khám phá nhau, trao đổi và xử lý trạng thái theo topology được hỗ trợ không? |
-| Feature | Có thay đổi cách lưu hoặc diễn giải trạng thái mà hai phía cần dùng chung không? |
-| Provider và theme | Hành vi đăng nhập và tài nguyên phía trình duyệt có làm việc khi yêu cầu đổi node không? |
-| Proxy và giao thức | Issuer, hostname, cookie, redirect và TLS có nhất quán với ứng dụng không? |
-| Năng lực | Phần hệ thống còn phục vụ có đủ tải khi một Pod dừng hoặc đang làm nóng không? |
+| Database | May old and new nodes share the same data state during transition? |
+| Cluster and cache | Do both sides discover each other, communicate, and handle state per supported topology? |
+| Features | Are there changes in how shared state is stored or interpreted by both sides? |
+| Providers and themes | Do login behavior and browser assets still work if requests switch nodes? |
+| Proxy and protocols | Do issuer, hostname, cookies, redirects, and TLS remain consistent for apps? |
+| Capacity | Can remaining serving nodes handle load while a Pod stops or warms up? |
 
-Keycloak sử dụng cache cho nhiều loại dữ liệu, trong đó trạng thái của quá trình xác thực và thông tin phiên có vai trò khác nhau. Do đó, việc phiên người dùng được lưu bền không tự chứng minh mọi luồng đang đăng nhập sẽ không bị ảnh hưởng khi đổi node. Mô hình cache được trình bày trong [Configuring distributed caches](https://www.keycloak.org/server/caching).
+Keycloak uses caches across multiple data types, where authentication-session state and user-session state play distinct roles. Consequently, persisted user sessions do not automatically prove in-progress login flows survive node switches. The cache model is detailed in [Configuring distributed caches](https://www.keycloak.org/server/caching).
 
-Một thay đổi tên database, schema hoặc hệ thống cache có thể tạo ra các nhóm node không cùng nhìn vào trạng thái dự kiến. Điều cần kiểm chứng là quan hệ đọc/ghi thực tế, không chỉ việc từng Pod mở được cổng HTTP.
+Changes to database names, schemas, or cache settings can split nodes so they no longer observe the same expected state. Verify actual read/write behavior rather than just confirming Pods open HTTP ports.
 
-Tương tự, cùng tên file cấu hình không có nghĩa cùng nội dung. Nếu `/opt/keycloak/conf/cache-custom.xml` được thay nội dung tại cùng đường dẫn, hồ sơ thay đổi phải nhìn thấy sự khác biệt đó. Bằng chứng từ công cụ tự động cần được bổ sung bằng kiểm tra những nội dung mà công cụ không đánh giá đầy đủ.
+Similarly, identical config filenames do not guarantee identical contents. If `/opt/keycloak/conf/cache-custom.xml` changes in place at the same path, change tracking must surface that diff. Automated tooling output must be paired with reviews of content the tool does not fully evaluate.
 
-Các câu hỏi trong bảng là khung phân tích vận hành. Chúng không tự định nghĩa thêm một cấu hình được Keycloak hỗ trợ; phạm vi hỗ trợ vẫn phải lấy từ tài liệu và kiểm tra của đúng phiên bản.
+Questions in the table form an operational analysis framework. They do not expand Keycloak's officially supported configurations; support scope must still come from your release's docs and checks.
 
-## 5. Dùng công cụ kiểm tra tương thích đúng đầu vào
+## 5. Run the Compatibility Checker with Accurate Inputs
 
-Keycloak cung cấp lệnh `update-compatibility`: tạo metadata bằng bản nguồn với cấu hình nguồn đầy đủ, rồi dùng bản đích với cấu hình đích để kiểm tra. Khi dùng image tối ưu phù hợp, các lệnh minh họa là:
+Keycloak provides the `update-compatibility` command: generate metadata using the source release and full source config, then run the check using the target release and target config. With a matching optimized image, illustrative commands are:
 
 ```bash
-# Chạy trong môi trường tái hiện đúng image và cấu hình nguồn.
+# Run in an environment reproducing the exact source image and config.
 /opt/keycloak/bin/kc.sh update-compatibility metadata \
   --optimized --file=/work/compatibility/source.json
 
-# Chạy trong môi trường tái hiện đúng image và cấu hình đích.
+# Run in an environment reproducing the exact target image and config.
 /opt/keycloak/bin/kc.sh update-compatibility check \
   --optimized --file=/work/compatibility/source.json
 ```
 
-Mã thoát hiện hành: `0` cho phép rolling; `1` lỗi bất ngờ; `2` CLI không hợp lệ; `3` cần recreate; `4` feature rolling update bị tắt. Tự động hóa phải dùng mã thoát, không phân tích cấu trúc JSON nội bộ. Công cụ không kiểm tra đầy đủ nội dung file cache; phải xem xét và thử riêng. Xem [Checking if rolling updates are possible](https://www.keycloak.org/server/update-compatibility).
+Current documented exit codes: `0` rolling allowed; `1` unexpected error; `2` invalid CLI; `3` recreate required; `4` rolling-update feature disabled. Automation must rely on exit codes rather than parsing internal JSON structure. The tool does not inspect full cache file contents; review and test those separately. See [Checking if rolling updates are possible](https://www.keycloak.org/server/update-compatibility).
 
-Hai lệnh phải chạy trong hai ngữ cảnh đúng. Tạo metadata bằng image đích rồi so với chính image đích sẽ không trả lời câu hỏi nguồn sang đích. Chạy bằng image đúng nhưng bỏ các biến môi trường hoặc file mount đang có hiệu lực cũng không mô tả đúng hệ thống.
+Both commands must execute in their exact respective contexts. Generating metadata with the target image and checking against itself does not answer source-to-target compatibility. Running the right image while omitting active environment variables or mounted files also misrepresents the system.
 
-Nên chạy trong môi trường hoặc Job kiểm tra được tách khỏi thư mục cài đặt đang phục vụ. Với chế độ không tối ưu, lệnh có thể kéo theo bước build; không dùng một lần thử kiểm tra để vô tình sửa nội dung cho lần khởi động tiếp theo của server đang vận hành. Trước khi dùng `--optimized`, phải bảo đảm image thật sự đã được build với bộ tùy chọn tương ứng.
+Run checks in an isolated test environment or Job separated from live serving installation directories. In non-optimized mode, commands may trigger build steps; never let a check accidentally alter contents for the next boot of a serving server. Before passing `--optimized`, confirm the image was genuinely built with matching options.
 
-Metadata và đầu ra lệnh cần có quyền truy cập, thời gian lưu và chính sách log phù hợp. Không mặc định rằng chúng được phép công khai; tránh để pipeline in cấu hình và dữ liệu nhạy cảm vào log mà nhiều người có thể đọc.
+Metadata and command output need appropriate access controls, retention, and logging policies. Do not assume they are safe to publish; prevent pipelines from printing sensitive configuration into broadly readable logs.
 
-## 6. Thiết kế cổng kiểm tra của pipeline
+## 6. Designing the Pipeline Gate
 
-Pipeline cần tách ba loại kết quả: đủ cơ sở đi tiếp, đã xác định cần chiến lược khác và chưa đánh giá được. Hai loại sau có hành động khác nhau.
+Pipelines should separate three outcomes: cleared to proceed, confirmed to need another strategy, and unable to evaluate. The latter two require different actions.
 
-Ví dụ xử lý mã thoát trong một shell kiểm tra độc lập:
+Example exit-code handling in an isolated verification script:
 
 ```bash
 if /opt/keycloak/bin/kc.sh update-compatibility check \
@@ -137,37 +137,37 @@ case "$compatibility_result" in
 esac
 ```
 
-Đoạn này chỉ quyết định kết quả bước kiểm tra, không triển khai. Cấu hình đích cần được cung cấp bằng cơ chế đã chuẩn bị; không thêm mật khẩu trực tiếp vào câu lệnh. Chính sách bảo vệ log vẫn áp dụng vì công cụ có thể phát sinh đầu ra ngoài các dòng thông báo của script.
+This snippet determines only the gate outcome, not deployment execution. Supply target configuration via prepared mechanisms; never pass passwords inline on the command line. Log protection policies still apply since the tool may emit output beyond the script's own echo lines.
 
-Lỗi metadata bị thiếu không chứng minh rằng recreate là cần thiết hoặc rolling là an toàn. CLI sai cũng không phải lý do bật một tùy chọn bất kỳ để ép kết quả. Cần sửa việc đánh giá rồi chạy lại với đúng đầu vào.
+A missing metadata error proves neither that recreate is required nor that rolling is safe. Invalid CLI flags are also no reason to toggle random options to force a result. Fix the assessment inputs and re-run cleanly.
 
-Một mô hình cổng triển khai có thể là:
+A deployment gate model can be expressed as:
 
 ```text
-Cho phép kế hoạch rolling tiếp tục khi:
-  phạm vi phiên bản được hỗ trợ
-  AND metadata phản ánh đúng baseline đang triển khai
-  AND kiểm tra nguồn/đích thành công
-  AND thử nghiệm phù hợp đã đạt
-  AND năng lực và đường dừng đã xác nhận
-  AND phương án xử lý thất bại đã được chuẩn bị
+Allow rolling plan to proceed when:
+  version scope is supported
+  AND metadata accurately reflects deployed baseline
+  AND source/target compatibility check passes
+  AND representative mixed-deployment tests pass
+  AND capacity and drain/shutdown paths are verified
+  AND failure handling and recovery plans are prepared
 ```
 
-Đây là chính sách thiết kế pipeline, không phải một cờ cấu hình có sẵn của Keycloak. Metadata baseline chỉ nên được thay bằng trạng thái đích sau khi triển khai hoàn tất và được xác nhận. Nếu ghi đè baseline ngay khi build xong, lần cập nhật sau có thể so với một trạng thái chưa từng chạy thành công.
+This is a pipeline design policy, not a built-in Keycloak setting. Baseline metadata should be replaced with the target state only after deployment finishes and is verified. Overwriting the baseline at build time can cause the next update to compare against an artifact that never successfully ran.
 
-## 7. Chọn chiến lược Operator với hiểu biết về gián đoạn
+## 7. Selecting Operator Strategy with Full Awareness of Disruption
 
-Keycloak Operator có ba lựa chọn cập nhật:
+Keycloak Operator offers three update strategies:
 
-| Giá trị | Ý nghĩa chính |
+| Value | Core Meaning |
 | --- | --- |
-| `RecreateOnImageChange` | Mặc định; đổi tên hoặc tag image dẫn tới recreate |
-| `Auto` | Đánh giá và chọn rolling hoặc recreate theo tương thích |
-| `Explicit` | Giữ `revision` thì rolling; thay `revision` thì recreate |
+| `RecreateOnImageChange` | Default; changing image name or tag triggers recreate |
+| `Auto` | Evaluates compatibility and picks rolling or recreate |
+| `Explicit` | Keeping `revision` rolls; changing `revision` recreates |
 
-`Auto` sử dụng Job kiểm tra; nó có thể quyết định recreate và gây gián đoạn. `Explicit` chuyển trách nhiệm quyết định sang người vận hành, không chứng minh tính tương thích. Điều kiện `RecreateUpdateUsed` phản ánh chiến lược đã dùng. Xem [Avoiding downtime with rolling updates](https://www.keycloak.org/operator/rolling-updates).
+`Auto` launches a check Job; it can choose recreate and cause downtime. `Explicit` shifts the compatibility decision to the operator without proving compatibility. The `RecreateUpdateUsed` condition reflects the strategy executed. See [Avoiding downtime with rolling updates](https://www.keycloak.org/operator/rolling-updates).
 
-Đoạn CR minh họa cho một kế hoạch đã chọn `Auto`:
+Illustrative CR snippet choosing `Auto`:
 
 ```yaml
 apiVersion: k8s.keycloak.org/v2beta1
@@ -181,17 +181,17 @@ spec:
     strategy: Auto
 ```
 
-CR chưa đầy đủ để triển khai. Database, hostname, TLS và các phần khác phải được cấu hình theo môi trường. Chuẩn bị CR và các phụ thuộc được mô tả trong [Basic Keycloak deployment](https://www.keycloak.org/operator/basic-deployment).
+This CR is incomplete for deployment. Database, hostname, TLS, and remaining fields must be configured per environment. Preparing the CR and dependencies is covered in [Basic Keycloak deployment](https://www.keycloak.org/operator/basic-deployment).
 
-Trước khi thay CR sản xuất, đội vận hành phải biết nếu `Auto` chọn recreate thì thời điểm đó có chấp nhận được không. Kết quả kiểm tra từ môi trường thử phải dùng đúng nguồn/đích và những đầu vào quan trọng của sản xuất. Không để một chiến lược có khả năng gây dừng trở thành thay đổi bất ngờ giữa giờ cao điểm.
+Before changing a production CR, operations must know whether a recreate chosen by `Auto` is acceptable in that window. Pre-production testing must use exact source/target artifacts and critical production inputs. Never let a downtime-inducing fallback become a surprise during peak traffic.
 
-Nếu có `unsupported.podTemplate`, Secret, ConfigMap hoặc Volume được đưa vào bằng cách tùy biến, phải kiểm tra Job đánh giá có tái hiện đủ môi trường hay không. Không coi trạng thái tự động là bằng chứng bao quát các phần không được mô hình hóa đầy đủ.
+When using `unsupported.podTemplate` or injecting custom Secrets, ConfigMaps, or Volumes, verify whether the evaluation Job reproduces enough of the runtime environment. Do not treat automated status as covering unmodeled customizations.
 
-Khi dùng `Explicit`, `revision` nên là định danh của một nhóm thay đổi mà đội vận hành đã đánh giá, không phải số tăng tự động không có ý nghĩa. Cũng cần xét việc Operator được nâng tự động: cùng CR nhưng controller khác có thể tạo hành vi triển khai khác. Không sửa trực tiếp StatefulSet do Operator sở hữu để lách quyết định của controller.
+With `Explicit`, `revision` should identify an operator-evaluated change group rather than a meaningless auto-incrementing number. Also watch for automatic Operator upgrades: the same CR under a newer controller can behave differently. Never edit Operator-owned StatefulSets directly to bypass controller decisions.
 
-## 8. Với workload tự quản lý, chọn cơ chế Kubernetes phù hợp
+## 8. For Self-Managed Workloads, Pick Matching Kubernetes Mechanisms
 
-Đối với Deployment tự quản lý, có thể đặt giới hạn thay Pod như sau:
+For a self-managed Deployment, Pod replacement limits can be configured as:
 
 ```yaml
 spec:
@@ -205,77 +205,77 @@ spec:
       maxSurge: 1
 ```
 
-`maxUnavailable` giới hạn phần không sẵn sàng trong cập nhật; `maxSurge` cho phép thêm Pod ngoài số mong muốn. `minReadySeconds` tạo khoảng Ready trước khi tính available. Hết `progressDeadlineSeconds` chỉ báo tiến độ bị kẹt, không tự phục hồi dữ liệu hay tự rollback. Xem [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+`maxUnavailable` caps unavailable replicas during updates; `maxSurge` permits temporary extra Pods beyond desired count. `minReadySeconds` adds a Ready soak window before marking available. Reaching `progressDeadlineSeconds` only flags stalled progress without automatically restoring data or rolling back. See [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Các con số trên là minh họa. Chúng chỉ có ích nếu cụm đặt thêm được Pod, quota cho phép, database chịu được kết nối tăng và health phản ánh đúng khả năng phục vụ. `maxUnavailable: 0` không cam kết rằng không có lỗi yêu cầu hoặc không có lỗi node trong suốt triển khai.
+These numbers are illustrative. They help only when the cluster has scheduling headroom, quotas allow surge, the database tolerates extra connections, and health reflects real readiness. `maxUnavailable: 0` does not guarantee zero request errors or immunity to node failures during deployment.
 
-StatefulSet có cơ chế khác. Với rolling update thông thường, các Pod được cập nhật theo ordinal giảm dần và chờ Pod cập nhật Running/Ready trước khi tiến tiếp. Trường partition có thể giữ lại một phần ordinal ở bản cũ để chia giai đoạn. Xem [StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/).
+StatefulSets behave differently. Under standard rolling updates, Pods update in reverse ordinal order, waiting for each updated Pod to become Running and Ready before proceeding. `partition` can hold lower ordinals on the prior version for staged rollouts. See [StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/).
 
-Ví dụ với ba Pod ordinal `0`, `1`, `2`, partition `2` có thể dùng cho giai đoạn cập nhật Pod `2` trước trong một StatefulSet tự quản lý đã được đánh giá. Partition không làm cho hai cấu hình không tương thích trở thành tương thích. Những trường nâng cao còn phụ thuộc phiên bản Kubernetes; không sao chép tùy chọn của Deployment sang StatefulSet theo tên tương tự.
+For instance, with three Pods (`0`, `1`, `2`), `partition: 2` can stage updating Pod `2` first on an evaluated self-managed StatefulSet. Partitioning does not make incompatible configurations compatible. Advanced fields also depend on Kubernetes version; do not copy Deployment fields onto StatefulSets by similar names.
 
-Với workload do Operator tạo, phải dùng điểm mở rộng được hỗ trợ và xác nhận hành vi reconcile. Một kế hoạch chia giai đoạn bằng sửa trực tiếp workload có thể bị Operator hoàn nguyên hoặc điều chỉnh ngoài dự kiến.
+For Operator-created workloads, use supported extension points and confirm reconciliation behavior. Staging updates by editing generated workloads directly may be reverted or altered unexpectedly by the Operator.
 
-## 9. Xác minh readiness, graceful shutdown và năng lực dự phòng
+## 9. Verifying Readiness, Graceful Shutdown, and Spare Capacity
 
-Readiness quyết định khả năng nhận lưu lượng, còn startup không đại diện cho mọi mốc sẵn sàng nghiệp vụ. Keycloak có thể mở health trong lúc tiếp tục khởi tạo, vì vậy cần dùng `/health/ready` đúng mục đích. Bật health và kiểm tra đường quản lý theo [Tracking instance status with health checks](https://www.keycloak.org/observability/health).
+Readiness governs traffic eligibility, whereas startup does not represent all functional milestones. Keycloak can expose health while continuing initialization, so use `/health/ready` properly. Enable health and check management paths per [Tracking instance status with health checks](https://www.keycloak.org/observability/health).
 
-Trước rollout, cần chứng minh load balancer thực sự ngừng gửi yêu cầu mới đến Pod bị rút, thay vì chỉ chứng minh kubelet đọc được endpoint. Đồng thời phải quan sát yêu cầu đang chạy, kết nối keepalive và thời gian cập nhật danh sách đích ở tầng proxy.
+Before rolling out, prove load balancers genuinely stop sending new requests to draining Pods rather than merely confirming kubelet reaches endpoints. Observe in-flight requests, keepalive connections, and proxy target-list propagation times.
 
-Nếu có script entrypoint tùy biến, Keycloak cần nhận được tín hiệu dừng. Tài liệu container yêu cầu sử dụng `exec` để tiến trình nhận tín hiệu và có thể shutdown đúng cách; xem [Running Keycloak in a container](https://www.keycloak.org/server/containers).
+With custom entrypoint scripts, ensure Keycloak receives stop signals. Container docs require `exec` so the process receives signals and shuts down properly; see [Running Keycloak in a container](https://www.keycloak.org/server/containers).
 
-Về năng lực, giả sử mỗi Pod đã được thử ở mức 90 yêu cầu đại diện mỗi giây, trong khi tải cao điểm dự kiến là 150. Khi còn hai Pod, tổng năng lực đo được là 180 với điều kiện workload và phụ thuộc tương đương. Khoảng dư 30 không bảo đảm đủ cho mọi biến động; còn phải xét lỗi một Pod khác, tải lệch, thời gian làm nóng và chi phí đồng bộ trạng thái.
+For capacity, suppose each Pod was tested at 90 representative requests/second against a planned peak of 150. With two remaining Pods, measured capacity is 180 under equivalent workload and dependency conditions. A margin of 30 does not guarantee headroom across every fluctuation; factor in another Pod failing, uneven load, warm-up time, and state synchronization overhead.
 
-Nếu mỗi Pod có thể mở tối đa 40 kết nối database, ba Pod tương ứng tới 120; một Pod surge có thể đưa dự trù lên 160, chưa kể client khác và công việc kiểm tra. Đây là phép tính dung lượng minh họa. Thực tế phải tính các pool và thành phần thật sự tồn tại, cùng khoảng Pod đang kết thúc còn giữ tài nguyên.
+If each Pod can open up to 40 database connections, three Pods reach 120; one surge Pod raises peak demand to 160, excluding other clients and health jobs. This is an illustrative capacity calculation. Real sizing must account for actual pools, components, and terminating Pods still holding resources.
 
-PDB không thay thế cấu hình rollout của workload controller và không ngăn lỗi hạ tầng. Giới hạn này được nêu trong [Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/). Cần phối hợp để tránh đồng thời rollout ứng dụng và drain node ngoài dự kiến.
+PDBs do not replace workload controller rollout settings and do not prevent infrastructure failures. These limits are noted in [Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/). Coordinate to avoid overlapping app rollouts with unplanned node drains.
 
-## 10. Thử nghiệm giai đoạn có cả node cũ và mới
+## 10. Testing the Mixed Old-and-New Node Window
 
-Chạy bản đích một mình thành công chưa đủ. Môi trường thử cần tái hiện đúng khoảng chuyển tiếp dự kiến, với tải và tập chức năng đại diện. Không dùng cơ sở dữ liệu sản xuất để làm một thử nghiệm không được lập kế hoạch.
+Passing tests on the target release alone is insufficient. Test environments must reproduce the expected mixed transition window under representative load and feature coverage. Never use production databases for unplanned experiments.
 
-Ma trận kiểm chứng có thể gồm:
+A verification matrix can include:
 
-| Luồng | Cách tạo bằng chứng |
+| Flow | How to Generate Evidence |
 | --- | --- |
-| Đăng nhập OIDC mới | Tạo yêu cầu trước và trong khi thay Pod; xác nhận callback, issuer và token |
-| Refresh token | Dùng phiên bắt đầu trước rollout và refresh trong khoảng hỗn hợp |
-| Logout | Xác nhận kết quả ở các client dùng chức năng liên quan |
-| MFA hoặc required action | Thử chuyển tiếp giữa các bước xác thực khi node thay đổi |
-| Identity brokering | Bắt đầu trước rollout, callback trong khoảng hỗn hợp và sau rollout |
-| SAML nếu dùng | Kiểm tra các luồng thực tế và phạm vi hỗ trợ riêng |
-| Federation hoặc extension | Thử đường đọc, ghi và lỗi phụ thuộc có liên quan |
-| Theme, Account Console và Admin UI | Mở trước cập nhật rồi tiếp tục điều hướng trong và sau cập nhật |
-| Thay đổi cấu hình realm thử nghiệm | Xác nhận các node nhìn thấy trạng thái theo thiết kế |
+| New OIDC login | Issue requests before and during Pod replacement; check callbacks, issuer, and tokens |
+| Refresh token | Use sessions started pre-rollout and refresh during the mixed window |
+| Logout | Confirm outcomes across clients using logout flows |
+| MFA or required actions | Test multi-step auth transitions across node switches |
+| Identity brokering | Start before rollout, complete callback during mixed window and post-rollout |
+| SAML if used | Verify actual flows and dedicated support scope |
+| Federation or extensions | Exercise reads, writes, and relevant dependency failures |
+| Themes, Account Console, Admin UI | Open before update, then continue navigating during and after |
+| Test realm config changes | Confirm nodes observe state updates per design |
 
-Trong môi trường thử, cần có cách biết yêu cầu đã đi qua node nào mà không ghi token hoặc cookie nhạy cảm vào log. Có thể dùng trace và metadata hạ tầng được kiểm soát. Không tạo một header công khai làm lộ chi tiết nội bộ chỉ để tiện quan sát.
+In test environments, track which node served each request without logging sensitive tokens or cookies. Use controlled tracing and infrastructure metadata. Never expose public headers revealing internal topology just for observability convenience.
 
-Sticky session có thể giảm việc trình duyệt đổi node, nhưng không loại bỏ nhu cầu thử failover. Khi node cũ bị dừng, yêu cầu cuối cùng vẫn phải sang phần hệ thống còn lại. Cũng không dùng affinity để che một lỗi tương thích mà cấu hình thực tế cần hỗ trợ khi node biến mất.
+Sticky sessions can reduce browser node hopping, yet do not eliminate the need for failover tests. When old Pods stop, remaining traffic must shift cleanly. Never rely on affinity to mask a compatibility bug that real operation requires surviving when a node disappears.
 
-Tiêu chí thành công cần kiểm tra cả quyền truy cập. Token vẫn được cấp không đủ nếu role, group hoặc claim bị xử lý sai. Một lỗi làm người dùng bị từ chối sai và một lỗi làm cấp quyền quá mức có tác động khác nhau; cả hai đều cần được phát hiện trong luồng thử phù hợp.
+Success criteria must also verify authorization. Issuing a token is insufficient if roles, groups, or claims are misprocessed. Incorrectly denying access and over-granting privileges carry distinct impacts; tests must catch both.
 
-## 11. Thực hiện rollout theo các mốc có thể dừng
+## 11. Executing Rollouts with Explicit Stop Gates
 
-Một runbook có thể tổ chức thành chuỗi sau:
+A runbook can follow this sequence:
 
-1. Xác nhận baseline đang chạy khớp hồ sơ và không có sự cố nền làm sai số đo.
-2. Hoàn thành đánh giá tương thích, thử nghiệm và phương án phục hồi cho đúng artifact đích.
-3. Kiểm tra năng lực, backup cần thiết, quyền thao tác và cơ chế triển khai sở hữu workload.
-4. Áp dụng thay đổi tại nguồn quản lý đã chọn, theo phạm vi và cửa sổ vận hành được chuẩn bị.
-5. Quan sát Pod hoặc nhóm đầu tiên, đường định tuyến và các luồng nghiệp vụ đại diện.
-6. Chỉ tiến tiếp khi các tiêu chí đã đặt đạt trong khoảng quan sát phù hợp.
-7. Xác nhận toàn cụm ở trạng thái đích, rồi quan sát thêm các luồng có chu kỳ dài hơn.
+1. Confirm the running baseline matches records with no background incident skewing telemetry.
+2. Complete compatibility assessment, mixed tests, and recovery plans for the exact target artifact.
+3. Verify capacity, needed backups, operator permissions, and the workload-owning mechanism.
+4. Apply the change at the chosen managed source within the approved scope and window.
+5. Observe the first Pod or batch, routing paths, and representative functional flows.
+6. Advance only when defined criteria hold over an adequate observation window.
+7. Confirm the full cluster at target state, then continue observing longer-cycle flows.
 
-Không phải controller nào cũng dừng sau Pod đầu để chờ phê duyệt thủ công. Nếu cần giai đoạn canary hoặc khoảng quan sát dài, cơ chế điều phối phải được thiết kế trước và phù hợp với quyền sở hữu workload. Chỉ viết “kiểm tra Pod đầu” trong runbook không ngăn controller tiếp tục chạy.
+Not all controllers pause automatically after the first Pod for manual approval. If needing a canary phase or extended soak window, design orchestration upfront aligned with workload ownership. Merely writing "check first Pod" in a runbook does not pause a controller.
 
-Các điều kiện dừng nên được định nghĩa trước, chẳng hạn lỗi đăng nhập vượt ngưỡng so với baseline, refresh lỗi bất thường, node mới không tham gia cụm, database quá tải, Ready dao động hoặc phát hiện bất thường phân quyền. Ngưỡng số phải gắn với SLO và độ nhiễu đã đo; không chọn một tỷ lệ tùy ý cho mọi hệ thống.
+Define stop triggers upfront, such as login failures exceeding baseline thresholds, abnormal refresh errors, new nodes failing to join the cluster, database overload, Ready flapping, or authorization anomalies. Numeric thresholds must reflect SLOs and measured baseline noise rather than arbitrary universal percentages.
 
-Ví dụ, nếu bình thường có lỗi nhập sai mật khẩu, tỷ lệ lỗi đăng nhập tổng hợp có thể không phản ánh lỗi phát hành. Cần tách lỗi nghiệp vụ dự kiến, lỗi client và lỗi hệ thống. Ngược lại, không loại bỏ toàn bộ lỗi xác thực khỏi chỉ số vì có thể bỏ qua một regression thật.
+For instance, normal bad-password attempts can make aggregate login error rates obscure a release bug. Separate expected user errors, client errors, and system errors. Conversely, do not filter out all auth errors lest you miss a real regression.
 
-Khi gặp điều kiện dừng, ưu tiên ngăn thay đổi lan rộng theo cơ chế đã chuẩn bị, giữ bằng chứng và đánh giá trạng thái hiện tại. Không tự động khởi động lại toàn bộ Pod còn tốt chỉ để làm các node đồng nhất nhanh hơn.
+When a stop gate triggers, prioritize halting further spread via prepared controls, preserving evidence, and assessing current state. Never automatically restart all healthy Pods just to make versions uniform faster.
 
-## 12. Quan sát cả controller và trải nghiệm người dùng
+## 12. Observing Both Controller State and User Experience
 
-Các lệnh dưới đây là ví dụ đọc trạng thái; thay tên tài nguyên và namespace theo hệ thống. Không phải mọi loại workload đều tồn tại cùng lúc.
+The commands below are read-only inspection examples; substitute resource names and namespaces for your system. Not every workload type exists concurrently.
 
 ```bash
 kubectl get keycloaks.k8s.keycloak.org identity -n identity -o yaml
@@ -288,79 +288,79 @@ kubectl get endpointslice -n identity \
 kubectl logs -n identity keycloak-0 -c keycloak --timestamps
 ```
 
-Với Deployment tự quản lý, `kubectl rollout status deployment/keycloak -n identity` theo dõi tiến độ Kubernetes. Với StatefulSet, dùng đúng loại tài nguyên tương ứng. Trạng thái hoàn tất không thay thế kết quả kiểm tra nghiệp vụ và không phải xác nhận khả năng quay lui.
+For self-managed Deployments, `kubectl rollout status deployment/keycloak -n identity` tracks Kubernetes progress. For StatefulSets, inspect the corresponding resource type. Completion status does not replace functional validation and does not verify rollback readiness.
 
-Một bảng quan sát nên có các lớp sau:
+An observation dashboard should cover these layers:
 
-| Lớp | Tín hiệu cần theo dõi |
+| Layer | Signals to Track |
 | --- | --- |
-| Controller | Chiến lược đã chọn, revision, tiến độ và lý do bị chặn |
-| Pod | Image thực tế, Ready, restart, thời gian khởi tạo và kết thúc |
-| Cluster | Thành viên dự kiến và lỗi liên quan đến trao đổi trạng thái |
-| Database | Độ trễ, số kết nối, chờ và lỗi trong khoảng chuyển tiếp |
-| Proxy | Endpoint đang dùng, yêu cầu đến node bị rút và lỗi upstream |
-| Nghiệp vụ | Đăng nhập, refresh, logout, MFA và tích hợp trọng yếu |
+| Controller | Chosen strategy, revision, progress, and blocking reasons |
+| Pod | Effective image, Ready, restarts, startup and termination durations |
+| Cluster | Expected membership and state-exchange errors |
+| Database | Latency, connection count, waits, and errors during transition |
+| Proxy | Active endpoints, traffic to draining nodes, and upstream errors |
+| Functional | Login, refresh, logout, MFA, and critical integrations |
 
-Theo dõi các phiên bắt đầu trước rollout là cần thiết. Nếu chỉ tạo phiên mới sau khi Pod mới Ready, có thể bỏ qua lỗi với trạng thái cũ. Cũng nên quan sát theo nhóm client hoặc realm quan trọng để một tổng số đẹp không che một nhóm nhỏ bị lỗi nặng.
+Track sessions created before the rollout started. Creating only fresh sessions after new Pods turn Ready can miss errors involving pre-existing state. Slice metrics by key client groups or realms so good global averages do not hide severe localized failures.
 
-Giữ lại thời điểm bắt đầu, mỗi lần thay Pod và thay đổi cấu hình liên quan. Khi lưu output YAML, log hoặc trace để điều tra, áp dụng cơ chế kiểm soát truy cập và biên tập dữ liệu nhạy cảm trước khi chia sẻ.
+Record start time, each Pod replacement, and related config changes. When saving YAML outputs, logs, or traces for investigation, enforce access control and redact sensitive data before sharing.
 
-## 13. Thiết kế đường quay lui theo trạng thái dữ liệu
+## 13. Designing Rollback Paths Around Data State
 
-Thay Pod về image cũ và khôi phục một hệ thống là hai thao tác có phạm vi khác nhau. Một thao tác như `kubectl rollout undo` chỉ tác động đến revision workload phù hợp; nó không tự khôi phục database, Secret, ConfigMap hoặc hệ thống bên ngoài.
+Reverting Pods to an older image and restoring a system are operations of different scope. Actions like `kubectl rollout undo` affect only compatible workload revisions; they do not restore databases, Secrets, ConfigMaps, or external systems.
 
-Hướng dẫn nâng cấp Keycloak cảnh báo về tính tương thích schema và yêu cầu khôi phục cài đặt cũ cùng database backup khi cần quay lui sau thay đổi database không hỗ trợ rollback. Không coi một lệnh hạ image là kế hoạch phục hồi dữ liệu. Xem phần chuẩn bị trong [Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/index.html).
+Keycloak's upgrade guide warns about schema compatibility and requires restoring the old installation alongside a database backup when rolling back after database changes that lack downgrade support. Never treat an image-downgrade command as a data recovery plan. Check preparation guidance in [Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/index.html).
 
-Cần phân loại trước các tình huống:
+Classify scenarios beforehand:
 
-| Trạng thái khi phát hiện lỗi | Câu hỏi trước hành động |
+| State When Error Detected | Questions Before Acting |
 | --- | --- |
-| Chưa có Pod mới chạy | Có thể hủy thay đổi ở nguồn quản lý và giữ baseline không? |
-| Một phần Pod mới đã tham gia | Hướng quay lại có được hỗ trợ với trạng thái hiện tại không? |
-| Tất cả Pod đã lên bản đích | Quay lui có yêu cầu dừng hoặc phục hồi dữ liệu không? |
-| Có migration hoặc thay đổi trạng thái không đảo ngược | Cần khôi phục những thành phần nào và mất dữ liệu trong khoảng nào? |
-| Không xác định được việc gì đã xảy ra | Cần giữ bằng chứng và làm rõ trước khi khởi động các bản khác nhau |
+| No new Pods running yet | Can the change be reverted at the managed source to preserve baseline? |
+| Some new Pods joined | Is the reverse path supported from the current state? |
+| All Pods on target release | Does reverting require downtime or data restore? |
+| Irreversible migration or state change occurred | Which components must be restored and what is the data-loss window? |
+| Unclear what occurred | Preserve evidence and clarify before running mixed versions |
 
-Tương thích của chiều tiến không tự chứng minh chiều lùi. Kết quả kiểm tra nguồn A sang đích B không nên được diễn giải là giấy phép chạy B về A. Nếu kế hoạch cần chiều lùi, phải đánh giá chính đường đó theo tài liệu và trạng thái dữ liệu liên quan.
+Forward compatibility does not prove reverse compatibility. A passing check from source A to target B must not be interpreted as permission to roll B back to A. If a rollback path is required, evaluate that reverse path against docs and data state.
 
-Hai bộ Pod blue/green dùng chung database hoặc cache cũng vẫn chia sẻ các ràng buộc tương thích. Chuyển traffic không tách schema. Nếu dùng hai hệ dữ liệu riêng, lại xuất hiện bài toán đồng bộ, dữ liệu phát sinh và hỗ trợ topology; không tự thiết kế việc sao chép trạng thái IAM chỉ để gọi đó là rollback tức thì.
+Two blue/green Pod sets sharing a database or cache still share compatibility constraints. Shifting traffic does not isolate schemas. Using two separate data stores introduces synchronization, newly created data reconciliation, and topology support challenges; never invent custom IAM state replication just to claim instant rollback.
 
-Phương án phục hồi cần nêu tác động tới người dùng, dữ liệu phát sinh sau backup và các hệ thống liên quan. Bản sao lưu chưa từng thử khôi phục chỉ là một giả định về khả năng phục hồi.
+Recovery plans must specify user impact, post-backup data loss, and downstream systems. An untested backup is merely an assumption about recoverability.
 
-## 14. Xử lý các kết quả dễ bị hiểu sai
+## 14. Handling Commonly Misread Outcomes
 
-| Quan sát | Diễn giải cần tránh | Hành động hợp lý |
+| Observation | Misinterpretation to Avoid | Sound Action |
 | --- | --- | --- |
-| Kiểm tra tương thích trả `0` | Mọi luồng nghiệp vụ chắc chắn không lỗi | Hoàn thành kiểm chứng và điều kiện vận hành còn lại |
-| Kiểm tra lỗi vì thiếu file metadata | Tự động xem như cho phép rolling hoặc phải recreate | Sửa đầu vào và đánh giá lại |
-| `Auto` chọn recreate | Tự động hóa bị hỏng nên cần ép rolling | Đọc lý do, xác nhận kế hoạch gián đoạn |
-| Pod Ready nhưng đăng nhập lỗi | Probe đủ để chứng minh dịch vụ bình thường | Điều tra luồng, proxy, client và extension |
-| Rollout dừng ở một Pod | Xóa hàng loạt Pod để thúc đẩy tiến độ | Giữ bằng chứng, xác định nguyên nhân và giới hạn lan rộng |
-| PDB có `minAvailable` | Mọi kiểu rollout đều bị PDB giới hạn | Kiểm tra chiến lược của controller và lịch bảo trì |
-| Đổi nội dung cache file cùng đường dẫn | Không đổi CLI nên không có thay đổi tương thích | Đánh giá nội dung và thử cluster hỗn hợp |
-| Chỉ có một replica | Rolling strategy tự tạo tính sẵn sàng cao | Đánh giá replica, topology và khoảng mất năng lực thực tế |
+| Compatibility check returns `0` | Every business flow is guaranteed bug-free | Complete remaining functional tests and operational checks |
+| Check fails due to missing metadata file | Assume rolling is allowed or recreate is required | Fix inputs and re-evaluate |
+| `Auto` picks recreate | Automation is broken so force rolling | Read the reason; confirm the downtime plan |
+| Pods Ready while logins fail | Probes suffice to prove healthy service | Investigate flows, proxy, clients, and extensions |
+| Rollout stalls on one Pod | Mass-delete Pods to push progress | Preserve evidence, find root cause, and limit blast radius |
+| PDB has `minAvailable` | All rollout types are bounded by PDB | Check controller strategy and maintenance schedule |
+| Cache file changed at same path | CLI unchanged so no compatibility impact | Review file contents and test mixed cluster |
+| Single replica deployed | Rolling strategy creates high availability | Review replica count, topology, and real outage windows |
 
-Một lỗi phổ biến là sửa dữ liệu baseline để công cụ không thấy khác biệt. Điều đó chỉ làm mất bằng chứng, không sửa hệ thống. Tương tự, đổi `revision` hoặc chiến lược mà chưa hiểu ngữ nghĩa có thể tạo loại cập nhật khác hẳn dự kiến.
+A common mistake is editing baseline metadata so the tool sees no difference. That destroys evidence without fixing the system. Likewise, changing `revision` or strategy without understanding semantics can trigger an unintended update mode.
 
-Nếu rollout bị kẹt, cần xác định controller nào đang điều khiển và thay đổi nào còn đang tiếp diễn. Deployment, StatefulSet và Operator không có cùng cơ chế tạm dừng hay khôi phục. Không áp dụng một lệnh xử lý của tài nguyên này cho tài nguyên khác theo thói quen.
+If a rollout stalls, identify which controller owns it and which changes remain in flight. Deployments, StatefulSets, and the Operator have different pause and recovery semantics. Never apply one resource's recovery habit blindly to another.
 
-Kết luận điều tra nên trả lời được: công cụ đã đánh giá đầu vào nào, loại cập nhật nào thực sự được sử dụng, node nào cùng tồn tại và lỗi đầu tiên xuất hiện ở đâu. Một câu “rollout lỗi” không đủ làm cơ sở chỉnh quy trình.
+Investigation write-ups should answer: which inputs the tool evaluated, which update mode actually ran, which nodes coexisted, and where the first error occurred. Simply writing "rollout failed" gives no basis for improving the process.
 
-## 15. Thực hành lập một hồ sơ triển khai có thể xem xét
+## 15. Practice: Building a Reviewable Deployment Dossier
 
-Bài thực hành là thiết kế kế hoạch cho một hệ thống Keycloak ba replica có image tùy biến, MFA và một IdP bên ngoài. Chọn một thay đổi dự kiến, xác định rõ đây là đổi cùng phiên bản, nâng bản vá hay nâng minor. Không cần thực hiện thay đổi trên một cụm đang phục vụ để hoàn thành phần lập kế hoạch.
+Exercise: design a rollout plan for a three-replica Keycloak system with a custom image, MFA, and one external IdP. Pick a target change and state clearly whether it is same-version, a patch upgrade, or a minor upgrade. Completing the planning exercise does not require executing changes on a live cluster.
 
-Hồ sơ tối thiểu cần trình bày:
+The minimum dossier should present:
 
-1. Danh tính chính xác của nguồn/đích và danh sách thay đổi có nội dung kiểm chứng được.
-2. Tài liệu hỗ trợ của đúng phiên bản và các giới hạn liên quan.
-3. Cách tạo metadata nguồn, chạy kiểm tra bằng đích và xử lý từng loại kết quả.
-4. Ma trận thử khi cũ/mới cùng tồn tại, gồm phiên có trước cập nhật và luồng đang diễn ra.
-5. Chiến lược Operator hoặc workload tự quản lý, kèm hành vi nếu không đủ điều kiện rolling.
-6. Ngân sách năng lực, đường readiness, thời gian dừng và cách quan sát thực tế.
-7. Điều kiện dừng, phương án quay lui/phục hồi và bằng chứng đã thử phù hợp.
+1. Exact source/target identities and a change list with verifiable contents.
+2. Version-specific support documentation and relevant limits.
+3. How source metadata is generated, target checks are run, and each exit code is handled.
+4. A mixed old/new test matrix including pre-update sessions and in-flight flows.
+5. Operator or self-managed strategy, plus behavior if rolling prerequisites fail.
+6. Capacity budgets, readiness paths, shutdown timings, and live observation plan.
+7. Stop gates, rollback/recovery plan, and appropriate test evidence.
 
-Có thể dùng một bản ghi quyết định do đội vận hành tự định nghĩa:
+An operations-defined decision record can look like:
 
 ```yaml
 changeId: identity-change-example
@@ -379,8 +379,8 @@ assessment:
 decision: pending
 ```
 
-Đây là tài liệu minh họa, không phải schema của Keycloak hay Operator. Các trường `false`, `null` và `pending` thể hiện chưa có bằng chứng; không đổi chúng thành đạt chỉ vì đã chuẩn bị xong YAML. Bản ghi không chứa mật khẩu, token hoặc nội dung Secret.
+This is an illustrative document, not a Keycloak or Operator schema. Values `false`, `null`, and `pending` indicate missing evidence; never flip them to passing merely because YAML was prepared. Records must never hold passwords, tokens, or Secret contents.
 
-Sau đó phân tích ba biến thể: kiểm tra trả `3`; kiểm tra trả `0` nhưng MFA lỗi khi đổi node; và mọi kiểm tra đạt nhưng cluster không đủ chỗ đặt Pod surge. Mỗi biến thể cần một quyết định có lý do, không chỉ một câu lệnh thay thế.
+Next, analyze three variants: the check returns `3`; the check returns `0` yet MFA breaks on node switches; and all checks pass yet the cluster lacks room to schedule surge Pods. Each variant requires a reasoned decision rather than a single replacement command.
 
-Một kế hoạch đạt yêu cầu phải cho người khác xem xét được vì sao hai trạng thái được phép cùng tồn tại, điều gì sẽ ngăn triển khai khi bằng chứng không đủ, và hệ thống sẽ được đưa về trạng thái có kiểm soát nếu lỗi xảy ra. Quyết định rolling update phải luôn gắn với đúng nguồn, đích và điều kiện đã xác minh.
+A passing plan lets reviewers see why two states may coexist, what blocks deployment when evidence falls short, and how the system returns to a controlled state on failure. Rolling update decisions must always tie back to exact verified sources, targets, and conditions.

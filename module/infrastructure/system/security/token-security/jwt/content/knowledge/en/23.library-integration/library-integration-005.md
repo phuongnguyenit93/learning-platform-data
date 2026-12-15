@@ -1,84 +1,84 @@
-# Tách quy trình phát hành, xác minh và quyết định phân quyền
+# Separating Issuance, Verification, and Authorization Decisions
 
-## 1. Vì sao cần tách ba quy trình?
+## 1. Why Separate the Three Processes?
 
-Khi tích hợp thư viện JWT vào một hệ thống, một lỗi thiết kế thường gặp là gom mọi thao tác vào một bước mang tên “xử lý JWT”. Ứng dụng nhận một chuỗi token, giải mã payload, kiểm tra chữ ký rồi dùng các claims để quyết định cho phép request. Cách nhìn này bỏ qua ba trách nhiệm bảo mật khác nhau:
+When integrating a JWT library into a system, a common design flaw is lumping every operation into a single step called "JWT processing." The application receives a token string, decodes the payload, checks the signature, and uses the claims to allow the request. This approach overlooks three distinct security responsibilities:
 
-1. **Phát hành (issuance):** quyết định có cấp credential hay không, cấp cho ai, dành cho resource nào, có quyền gì và trong bao lâu; sau đó tạo và ký token.
-2. **Xác minh (verification):** kiểm tra credential nhận được có được phát hành bởi nguồn tin cậy, dành cho đúng bên nhận, đúng loại token và còn hiệu lực hay không.
-3. **Quyết định phân quyền (authorization):** quyết định subject/client đã được xác minh có được thực hiện hành động cụ thể trên tài nguyên cụ thể trong ngữ cảnh hiện tại hay không.
+1. **Issuance:** deciding whether to issue a credential, to whom, for which resource, with what permissions, and for how long; then constructing and signing the token.
+2. **Verification:** checking whether the received credential was issued by a trusted source, intended for the right recipient, of the right token type, and still valid.
+3. **Authorization:** deciding whether the verified subject/client is permitted to perform a specific action on a specific resource in the current context.
 
-Ba bước có liên hệ nhưng không thể thay thế nhau. Một token được ký hợp lệ chưa chắc được phát hành cho API đang nhận. Một access token hợp lệ chưa chắc có scope cần thiết. Một token có scope phù hợp cũng chưa chắc được phép truy cập một bản ghi thuộc tenant hoặc người dùng khác.
+The three steps are connected, not interchangeable. A validly signed token is not necessarily issued for the receiving API. A valid access token does not necessarily carry the required scope. A token with the right scope is not necessarily permitted to access a record belonging to another tenant or user.
 
-**Thư viện JWT giúp thực hiện thao tác mật mã và xử lý định dạng; ứng dụng và chính sách bảo mật vẫn chịu trách nhiệm quyết định cấp credential và quyền truy cập.**
+**The JWT library handles cryptographic operations and format processing; the application and security policy remain responsible for credential issuance and access control decisions.**
 
-Bài viết thuộc phạm vi **Security - JSON Web Token (JWT)** tổng quát, tập trung vào cách tổ chức và tích hợp các thành phần phát hành, xác minh và phân quyền, không phụ thuộc ngôn ngữ lập trình hay framework.
+This article falls under general **Security - JSON Web Token (JWT)** and focuses on structuring and integrating issuance, verification, and authorization components, independent of programming language or framework.
 
-## 2. Ba trách nhiệm và ranh giới tin cậy
+## 2. Three Responsibilities and Trust Boundaries
 
-| Quy trình | Câu hỏi cần trả lời | Đầu vào chính | Kết quả |
+| Process | Question to Answer | Primary Inputs | Output |
 | --- | --- | --- | --- |
-| Phát hành | Có nên cấp token và token đại diện cho quyền nào? | Danh tính đã xác minh, client, grant, resource, consent và chính sách cấp quyền | JWT đã ký hoặc token response |
-| Xác minh | Token có đáng tin và được dùng đúng ngữ cảnh không? | Token nhận được, cấu hình issuer, audience, profile và khóa tin cậy | Principal/claims đã xác minh hoặc lỗi xác minh |
-| Phân quyền | Chủ thể có được phép thực hiện hành động này không? | Principal đã xác minh, action, resource, context và policy | Allow hoặc deny |
+| Issuance | Should a token be issued, and what permissions does it represent? | Verified identity, client, grant, resource, consent, and issuance policy | Signed JWT or token response |
+| Verification | Is the token trustworthy and used in the right context? | Received token, issuer config, audience, profile, and trusted keys | Verified principal/claims or verification error |
+| Authorization | Is the principal permitted to perform this action? | Verified principal, action, resource, context, and policy | Allow or deny |
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart LR
     subgraph AS["Authorization Server / Issuer"]
-        A["Xác minh client, grant, subject"]
-        B["Đánh giá chính sách cấp quyền"]
-        C["Tạo claims và ký JWT"]
+        A["Verify client, grant, subject"]
+        B["Evaluate issuance policy"]
+        C["Build claims and sign JWT"]
         A --> B --> C
     end
     C -->|"Access token"| T["Client"]
     T -->|"Bearer token"| V["Resource Server"]
     subgraph RS["Resource Server"]
-        V --> D["Xác minh token"]
-        D --> E["Tạo principal đã xác minh"]
-        E --> F["Đánh giá policy trên action/resource"]
-        F --> G["Cho phép hoặc từ chối"]
+        V --> D["Verify token"]
+        D --> E["Create verified principal"]
+        E --> F["Evaluate policy on action/resource"]
+        F --> G["Allow or deny"]
     end
 ~~~
 
-Issuer giữ trách nhiệm phát hành credential. Resource server giữ trách nhiệm xác minh credential và áp dụng chính sách trên tài nguyên mà nó bảo vệ. Client chuyển token theo giao thức và bảo vệ token; client không tự quyết định rằng claims trong payload đã được tin cậy.
+The issuer is responsible for issuing credentials. The resource server is responsible for verifying credentials and enforcing policies on the resources it protects. The client transmits the token per protocol and safeguards it; the client never unilaterally decides that claims in the payload are trustworthy.
 
-## 3. Quy trình phát hành token
+## 3. Token Issuance Process
 
-### 3.1. Phát hành là một quyết định bảo mật
+### 3.1. Issuance Is a Security Decision
 
-Thư viện ký JWT không biết người dùng đã đăng nhập hợp lệ hay chưa, client có được phép yêu cầu scope nào, resource nào đã chấp thuận hoặc tổ chức có chính sách cấp quyền gì. Nó chỉ có thể tạo chữ ký từ dữ liệu mà ứng dụng cung cấp.
+A JWT signing library does not know whether a user logged in validly, which scopes a client is allowed to request, which resources were approved, or what authorization policies the organization enforces. It can only produce a signature over data supplied by the application.
 
-Vì vậy, trước khi gọi chức năng tạo JWT, thành phần phát hành cần:
+Therefore, before calling JWT creation functions, the issuing component must:
 
-1. Xác minh danh tính hoặc client theo giao thức đang sử dụng.
-2. Xác minh authorization grant và các điều kiện consent/chính sách có liên quan.
-3. Xác định subject mà token đại diện.
-4. Xác định client đã yêu cầu token.
-5. Xác định audience/resource được phép nhận token.
-6. Tính scope/permission từ chính sách có thẩm quyền.
-7. Chọn loại token/profile và thời hạn phù hợp.
-8. Tạo claims từ dữ liệu đã được xác minh, sau đó ký bằng khóa phát hành.
+1. Authenticate the identity or client per the active protocol.
+2. Verify the authorization grant and relevant consent/policy conditions.
+3. Determine the subject represented by the token.
+4. Determine the client requesting the token.
+5. Determine the audience/resource permitted to receive the token.
+6. Compute scopes/permissions from an authoritative policy.
+7. Select the appropriate token type/profile and lifetime.
+8. Construct claims from verified data, then sign with the issuing key.
 
-Không nhận nguyên trạng role, scope, tenant hoặc subject do client gửi lên rồi đưa vào token. Dữ liệu yêu cầu từ client chỉ là đầu vào cần đánh giá; quyền được cấp phải xuất phát từ chính sách và nguồn dữ liệu có thẩm quyền.
+Never accept client-supplied roles, scopes, tenants, or subjects verbatim and copy them into the token. Client request data is merely input to be evaluated; granted permissions must originate from authoritative policies and data sources.
 
-### 3.2. Tách quyết định cấp quyền khỏi thao tác ký
+### 3.2. Separating Issuance Decisions from Signing Operations
 
-Một cấu trúc logic có thể gồm:
+A logical structure may include:
 
-- **Grant evaluator:** xác định yêu cầu có đủ điều kiện cấp token không.
-- **Claims builder:** tạo tập claims theo profile và kết quả chính sách.
-- **Signing component:** chọn khóa/thuật toán đã cấu hình và ký nội dung.
-- **Token response builder:** trả access token, token type, expires_in và scope theo giao thức.
+- **Grant evaluator:** determines whether the request qualifies for token issuance.
+- **Claims builder:** constructs the claim set per profile and policy outcome.
+- **Signing component:** selects the configured key/algorithm and signs the content.
+- **Token response builder:** returns `access_token`, `token_type`, `expires_in`, and `scope` per protocol.
 
-Luồng này giúp không biến thư viện ký thành nơi tự suy luận quyền. Nếu chính sách từ chối yêu cầu, không được tạo token rồi hy vọng resource server sẽ từ chối sau đó.
+This flow avoids turning the signing library into a place that guesses permissions. If policy rejects the request, never mint a token hoping the resource server will reject it later.
 
-### 3.3. Claims phải tuân theo hợp đồng
+### 3.3. Claims Must Follow the Contract
 
-Với JWT access token, các claims phụ thuộc profile. Ví dụ, RFC 9068 quy định profile JWT Access Token với các claims cốt lõi như issuer, subject, audience, client_id, thời điểm phát hành, thời điểm hết hạn và token ID. Một hệ thống có thể có claims mở rộng như scope hoặc tenant, nhưng phải định nghĩa ngữ nghĩa và kiểu dữ liệu nhất quán.
+For JWT access tokens, claims depend on the profile. For example, RFC 9068 defines the JWT Access Token profile with core claims such as issuer, subject, audience, `client_id`, issued-at time, expiration time, and token ID. A system may add extension claims like `scope` or `tenant`, but must define consistent semantics and data types.
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ~~~json
 {
@@ -93,74 +93,74 @@ Ví dụ payload minh họa:
 }
 ~~~
 
-Đây là Claims Set minh họa, không phải token đã ký. Issuer phải bảo đảm claims được tạo theo đúng profile, dữ liệu có thẩm quyền và thời hạn đã chọn.
+This is an illustrative Claims Set, not a signed token. The issuer must ensure claims conform to the profile, authoritative data, and selected lifetime.
 
-### 3.4. Không để thư viện tự chọn chính sách khóa
+### 3.4. Never Let the Library Choose Key Policy
 
-Thành phần phát hành phải nhận khóa từ cấu hình hoặc hệ thống quản lý khóa được tin cậy. Không lấy secret từ request, không hardcode khóa trong source code và không dùng giá trị mặc định của thư viện trong production.
+The issuing component must obtain keys from trusted configuration or a key management system. Never take secrets from a request, hardcode keys in source code, or use library defaults in production.
 
-Với chữ ký bất đối xứng, private key chỉ nằm ở issuer hoặc thành phần ký được ủy quyền. Với HMAC, mọi bên giữ secret đều có khả năng ký; cần giới hạn số thành phần được cấp secret. Thuật toán được chọn từ allowlist của hệ thống, không phải từ dữ liệu không đáng tin do client cung cấp.
+With asymmetric signatures, the private key stays solely at the issuer or an authorized signing service. With HMAC, every party holding the secret can sign; restrict the number of components provisioned with the secret. Algorithms must be selected from the system allowlist, never from untrusted client-supplied data.
 
-## 4. Quy trình xác minh token
+## 4. Token Verification Process
 
-### 4.1. Giải mã không phải xác minh
+### 4.1. Decoding Is Not Verification
 
-Nhiều thư viện cung cấp hàm decode/parse để tách header và payload. Thao tác này chỉ giúp đọc cấu trúc token; nó không chứng minh chữ ký hợp lệ, issuer đáng tin hoặc audience phù hợp.
+Many libraries provide `decode`/`parse` functions to split header and payload. This operation merely reads the token structure; it does not prove the signature is valid, the issuer is trusted, or the audience matches.
 
-Không sử dụng claims từ payload trước khi hoàn tất xác minh. Đặc biệt, không lấy sub, role, scope hoặc tenant từ một JWT chưa được xác minh để truy vấn dữ liệu nhạy cảm hay quyết định quyền.
+Never use claims from the payload before verification completes. In particular, never extract `sub`, `role`, `scope`, or `tenant` from an unverified JWT to query sensitive data or make access decisions.
 
-### 4.2. Pipeline xác minh
+### 4.2. Verification Pipeline
 
-Resource server cần một quy trình xác minh rõ ràng:
+The resource server needs an explicit verification pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận token"] --> B["Giới hạn kích thước và parse cấu trúc"]
-    B --> C["Xác định loại token/profile được hỗ trợ"]
-    C --> D["Chọn issuer và khóa từ cấu hình tin cậy"]
-    D --> E["Áp dụng allowlist thuật toán"]
-    E --> F["Xác minh chữ ký hoặc MAC"]
-    F --> G["Kiểm tra issuer, audience và claims bắt buộc"]
-    G --> H["Kiểm tra exp, nbf, iat và thời gian"]
-    H --> I["Kiểm tra trạng thái/ sender constraint nếu yêu cầu"]
-    I --> J["Tạo principal đã xác minh"]
-    J --> K["Chuyển sang bước phân quyền"]
+    A["Receive token"] --> B["Bound size and parse structure"]
+    B --> C["Identify supported token type/profile"]
+    C --> D["Select issuer and key from trusted configuration"]
+    D --> E["Enforce algorithm allowlist"]
+    E --> F["Verify signature or MAC"]
+    F --> G["Check issuer, audience, and required claims"]
+    G --> H["Check exp, nbf, iat, and time rules"]
+    H --> I["Check status / sender constraint if required"]
+    I --> J["Create verified principal"]
+    J --> K["Proceed to authorization step"]
 ~~~
 
-Thư viện có thể gộp một số bước thành một API xác minh cấp cao. Dù vậy, ứng dụng vẫn phải cấu hình đúng issuer, audience, thuật toán, profile, nguồn khóa và các điều kiện bổ sung. Một hàm trả về “valid” chỉ có ý nghĩa trong phạm vi cấu hình đã truyền cho nó.
+A library may bundle some steps into one high-level verification API. Even so, the application must still configure the right issuer, audience, algorithms, profile, key source, and extra conditions. A function returning "valid" is meaningful only within the scope of the configuration passed to it.
 
-### 4.3. Những kiểm tra cốt lõi
+### 4.3. Core Checks
 
-| Kiểm tra | Mục đích | Nếu bỏ qua |
+| Check | Purpose | If Omitted |
 | --- | --- | --- |
-| Loại token/profile | Ngăn dùng nhầm ID token, access token hoặc assertion | Cross-token confusion |
-| Allowlist thuật toán | Giới hạn thuật toán được phép | Có thể chấp nhận thuật toán không an toàn hoặc sai loại |
-| Chữ ký/MAC | Xác minh tính toàn vẹn và khóa phát hành | Claims có thể bị sửa hoặc giả mạo |
-| Issuer | Chỉ tin nguồn phát hành đã cấu hình | Chấp nhận token từ nguồn không tin cậy |
-| Audience | Ràng buộc token với đúng API/resource | Token của API khác có thể bị dùng nhầm |
-| Expiration và thời gian | Giới hạn cửa sổ chấp nhận | Token cũ có thể được sử dụng lâu hơn dự kiến |
-| Claims bắt buộc | Bảo đảm token đáp ứng profile | Token thiếu ngữ nghĩa cần thiết vẫn được chấp nhận |
-| Revocation/sender constraint | Áp dụng trạng thái và ràng buộc bổ sung khi cần | Khó xử lý token bị lộ hoặc proof bị phát lại |
+| Token type/profile | Prevent confusing ID tokens, access tokens, or assertions | Cross-token confusion |
+| Algorithm allowlist | Restrict permitted algorithms | Insecure or wrong-type algorithms may be accepted |
+| Signature/MAC | Verify integrity and issuing key | Claims can be tampered with or forged |
+| Issuer | Trust only configured issuing sources | Tokens from untrusted sources accepted |
+| Audience | Bind token to the intended API/resource | Tokens for another API misused |
+| Expiration and timestamps | Bound acceptance window | Stale tokens usable longer than intended |
+| Required claims | Ensure token satisfies profile | Tokens missing critical semantics accepted |
+| Revocation/sender constraint | Enforce status and extra bindings when needed | Difficult to stop stolen tokens or replayed proofs |
 
-### 4.4. Nguồn khóa phải được tin cậy
+### 4.4. Key Sources Must Be Trusted
 
-Với chữ ký bất đối xứng, resource server thường lấy public key từ JWKS hoặc kho khóa đã cấu hình. Issuer phải được xác định trước; không lấy URL từ header token rồi tự động tải khóa từ nơi bất kỳ. Header kid chỉ giúp chọn một khóa trong tập khóa tin cậy.
+For asymmetric signatures, the resource server typically fetches public keys from JWKS or a configured key store. The issuer must be determined beforehand; never take a URL from the token header and fetch keys from an arbitrary location. The `kid` header only selects a key within a trusted key set.
 
-Với HMAC, verifier cần cùng secret với issuer. Điều đó đồng nghĩa verifier có khả năng tạo chữ ký. Nếu có nhiều resource server, hãy cân nhắc chữ ký bất đối xứng để verifier chỉ cần public key và không có quyền phát hành token.
+For HMAC, the verifier needs the same secret as the issuer. That means the verifier can create signatures too. When multiple resource servers exist, consider asymmetric signatures so verifiers need only public keys and hold no issuance capability.
 
-### 4.5. Xác minh thành công tạo ra principal đã tin cậy
+### 4.5. Successful Verification Produces a Trusted Principal
 
-Sau khi toàn bộ kiểm tra đạt, resource server có thể tạo một principal hoặc security context chứa subject, client, issuer, audience, scope và claims cần thiết. Dữ liệu này được xem là đã xác minh trong phạm vi profile và chính sách cấu hình.
+Once all checks pass, the resource server can construct a principal or security context holding the subject, client, issuer, audience, scopes, and required claims. This data is considered verified within the configured profile and policy.
 
-Principal không phải bản sao tùy tiện của toàn bộ payload. Chỉ đưa vào các trường cần thiết cho phân quyền và audit. Không truyền nguyên token qua các lớp nghiệp vụ nếu không có lý do rõ ràng.
+The principal is not an indiscriminate copy of the entire payload. Include only fields required for authorization and auditing. Avoid passing raw tokens down through business layers without a clear reason.
 
-## 5. Quy trình quyết định phân quyền
+## 5. Authorization Decision Process
 
-### 5.1. Token hợp lệ không có nghĩa mọi hành động đều được phép
+### 5.1. A Valid Token Does Not Mean Every Action Is Allowed
 
-Xác minh trả lời câu hỏi credential có đáng tin trong ngữ cảnh API hay không. Phân quyền trả lời câu hỏi principal có được phép thực hiện hành động cụ thể trên tài nguyên cụ thể hay không.
+Verification answers whether the credential is trustworthy in the API's context. Authorization answers whether the principal is allowed to perform a specific action on a specific resource.
 
-Ví dụ, một access token có:
+For example, an access token containing:
 
 ~~~json
 {
@@ -170,110 +170,110 @@ Ví dụ, một access token có:
 }
 ~~~
 
-Token có thể hợp lệ với orders API và có scope đọc đơn hàng. Nhưng request đọc đơn hàng của account khác vẫn có thể bị từ chối vì principal không sở hữu tài nguyên hoặc không thuộc tenant được phép.
+The token may be valid for the orders API and carry the order-reading scope. Yet a request to read another account's order must still be denied because the principal does not own the resource or belong to an authorized tenant.
 
-### 5.2. Phân quyền cần nhiều hơn claims trong token
+### 5.2. Authorization Needs More Than Token Claims
 
-Quyết định có thể kết hợp:
+Decisions may combine:
 
-- **Principal:** subject/client đã xác minh.
-- **Action:** hành động như read, create, update, approve hoặc delete.
-- **Resource:** bản ghi, đơn hàng, tài khoản, tenant hoặc đối tượng cụ thể.
-- **Claims:** scope, role, tenant hoặc thuộc tính đã được phát hành theo hợp đồng.
-- **Current state:** trạng thái tài khoản, quyền vừa bị thu hồi, trạng thái tài nguyên.
-- **Context:** thời gian, mức xác thực, thiết bị hoặc điều kiện nghiệp vụ nếu policy yêu cầu.
+- **Principal:** verified subject/client.
+- **Action:** operations such as read, create, update, approve, or delete.
+- **Resource:** specific record, order, account, tenant, or object.
+- **Claims:** scopes, roles, tenant, or attributes issued per contract.
+- **Current state:** account status, newly revoked permissions, resource state.
+- **Context:** time, authentication level, device, or business rules if required by policy.
 
-Không nên giả định mọi quyền đều có thể đóng băng trong JWT. Quyền thay đổi thường xuyên hoặc cần thu hồi tức thì có thể phải được kiểm tra từ nguồn trạng thái hiện tại.
+Never assume all permissions can be frozen inside a JWT. Permissions that change frequently or require immediate revocation may need to be checked against current authoritative state.
 
-### 5.3. Scope, role và permission không đồng nghĩa
+### 5.3. Scope, Role, and Permission Are Not Synonymous
 
-| Khái niệm | Vai trò thường gặp |
+| Concept | Typical Role |
 | --- | --- |
-| Scope | Phạm vi quyền mà client được cấp trong OAuth token |
-| Role | Nhóm trách nhiệm/quyền được gán cho subject trong một miền ứng dụng |
-| Permission | Quyền cụ thể trên một hành động hoặc loại tài nguyên |
-| Resource ownership | Quan hệ subject với tài nguyên, ví dụ chủ sở hữu hoặc thành viên tenant |
+| Scope | Extent of access granted to a client in an OAuth token |
+| Role | Group of responsibilities/privileges assigned to a subject in an application domain |
+| Permission | Specific right on an action or resource type |
+| Resource ownership | Subject's relationship to a resource, e.g., owner or tenant member |
 
-Tên và ngữ nghĩa của các giá trị này phải được định nghĩa trong hợp đồng. Không có quy tắc phổ quát rằng scope orders:read tự động tương đương role ADMIN hoặc quyền đọc mọi bản ghi.
+The names and semantics of these values must be defined in the contract. There is no universal rule that scope `orders:read` automatically equates to role `ADMIN` or permission to read every record.
 
-### 5.4. Ví dụ quyết định
+### 5.4. Decision Examples
 
-| Request | Token đã xác minh | Kiểm tra policy | Kết quả |
+| Request | Verified Token | Policy Check | Outcome |
 | --- | --- | --- | --- |
-| Đọc đơn hàng thuộc account-42 | Audience đúng, scope orders:read | Subject là chủ sở hữu | Allow |
-| Đọc đơn hàng thuộc account-99 | Audience đúng, scope orders:read | Subject không sở hữu, không có quyền chia sẻ | Deny |
-| Xóa đơn hàng | Audience đúng, chỉ có orders:read | Thiếu permission orders:delete | Deny |
-| Gọi API thanh toán bằng token audience orders-api | Chữ ký hợp lệ nhưng audience sai | Không tiếp tục policy nghiệp vụ | Reject token |
-| Gọi API bằng token hết hạn | Không vượt qua verification | Không đánh giá policy | Reject token |
+| Read order belonging to `account-42` | Correct audience, `orders:read` scope | Subject is owner | Allow |
+| Read order belonging to `account-99` | Correct audience, `orders:read` scope | Subject is not owner, no sharing right | Deny |
+| Delete order | Correct audience, only `orders:read` | Missing `orders:delete` permission | Deny |
+| Call payments API with `orders-api` audience token | Valid signature but wrong audience | Do not evaluate business policy | Reject token |
+| Call API with expired token | Fails verification | Do not evaluate policy | Reject token |
 
-## 6. Hợp đồng giữa issuer và resource server
+## 6. Contract Between Issuer and Resource Server
 
-Việc tách thành phần chỉ hiệu quả khi issuer và resource server thống nhất một token contract.
+Component separation only works when the issuer and resource server agree on a token contract.
 
-Hợp đồng cần xác định:
+The contract should define:
 
-1. Issuer Identifier và cách tin cậy metadata/JWKS.
-2. Loại token/profile được phát hành.
-3. Thuật toán và cách quản lý/luân chuyển khóa.
-4. Audience/resource identifier.
-5. Claims bắt buộc, kiểu dữ liệu và ngữ nghĩa.
-6. Scope/permission được cấp và cách ánh xạ.
-7. Thời hạn token, clock skew và thời điểm chấp nhận.
-8. Cách xử lý revocation, introspection hoặc sender constraint nếu có.
-9. Hành vi lỗi khi token sai, thiếu quyền hoặc dịch vụ trạng thái không sẵn sàng.
+1. Issuer Identifier and how metadata/JWKS are trusted.
+2. Token type/profile issued.
+3. Algorithms and key management/rotation procedures.
+4. Audience/resource identifiers.
+5. Mandatory claims, data types, and semantics.
+6. Granted scopes/permissions and how they map.
+7. Token lifetime, clock skew, and acceptance window.
+8. Handling of revocation, introspection, or sender constraints if applicable.
+9. Error behavior when tokens are invalid, permissions are lacking, or status services are unavailable.
 
-Không nên để từng API tự suy đoán ngữ nghĩa của claim tùy chỉnh. Ví dụ claim tenant có thể là tenant được subject chọn, tenant mà client được phép truy cập hoặc tenant của tài nguyên. Nếu không định nghĩa rõ, hai resource server có thể đưa ra quyết định trái ngược trên cùng một token.
+Individual APIs should not guess the semantics of custom claims. For example, a `tenant` claim might mean the tenant selected by the subject, the tenant the client can access, or the resource's tenant. Without an explicit definition, two resource servers may make contradictory decisions on the same token.
 
-## 7. Tổ chức các thư viện và thành phần tích hợp
+## 7. Organizing Libraries and Integration Components
 
-Một ứng dụng có thể dùng cùng một thư viện JOSE/JWT cho nhiều thao tác, nhưng nên phân tách cấu hình và quyền sử dụng theo vai trò.
+An application may use the same JOSE/JWT library across multiple operations, yet should separate configuration and usage privileges by role.
 
-| Thành phần logic | Thao tác thư viện | Quyền/secret cần có |
+| Logical Component | Library Operations | Required Privileges/Secrets |
 | --- | --- | --- |
-| Token issuer | Tạo header/claims, ký JWS hoặc mã hóa JWE | Private signing key hoặc HMAC secret; quyền phát hành |
-| Token verifier | Parse và xác minh chữ ký, claims, profile | Public verification key hoặc HMAC secret; không cần quyền cấp token |
-| Authorization evaluator | Đánh giá principal/action/resource/context | Policy và dữ liệu quyền; thường không cần signing key |
-| Key provider | Cung cấp khóa đúng issuer, purpose và phiên bản | Quyền đọc khóa theo least privilege |
-| Revocation/status provider | Tra cứu trạng thái hoặc introspection khi cần | Quyền truy cập nguồn trạng thái có thẩm quyền |
+| Token issuer | Build headers/claims, sign JWS or encrypt JWE | Private signing key or HMAC secret; issuance rights |
+| Token verifier | Parse and verify signature, claims, profile | Public verification key or HMAC secret; no token-minting rights needed |
+| Authorization evaluator | Evaluate principal/action/resource/context | Policies and permission data; typically needs no signing key |
+| Key provider | Supply keys matching issuer, purpose, and version | Key-read access per least privilege |
+| Revocation/status provider | Query status or introspection when needed | Access to authoritative status source |
 
-### 7.1. Không chia sẻ quyền ký cho mọi verifier
+### 7.1. Never Share Signing Authority with Every Verifier
 
-Nếu mọi resource server đều giữ private key hoặc HMAC secret có quyền ký, một API bị xâm nhập có thể tạo token giả cho các API khác cùng tin khóa đó.
+If every resource server holds a private key or signing HMAC secret, a compromised API can mint forged tokens for other APIs trusting that same key.
 
-Với mô hình nhiều verifier:
+In multi-verifier architectures:
 
-- Ưu tiên chữ ký bất đối xứng khi phù hợp.
-- Private key chỉ ở issuer hoặc dịch vụ ký chuyên trách.
-- Resource server chỉ giữ public key cần để xác minh.
-- Tách khóa theo môi trường, issuer và miền tin cậy.
-- Không cấp quyền gọi key-management service rộng hơn nhu cầu.
+- Prefer asymmetric signatures where appropriate.
+- Keep private keys exclusively at the issuer or dedicated signing service.
+- Provision resource servers with only the public keys needed to verify.
+- Isolate keys by environment, issuer, and trust domain.
+- Never grant broader key-management service access than needed.
 
-### 7.2. Tách cấu hình phát hành và xác minh
+### 7.2. Separating Issuance and Verification Configurations
 
-Issuer và verifier có các cấu hình khác nhau:
+Issuer and verifier have distinct configurations:
 
-| Cấu hình phát hành | Cấu hình xác minh |
+| Issuance Configuration | Verification Configuration |
 | --- | --- |
-| Signing algorithm được phép | Verification algorithm allowlist |
-| Signing key/private key | Trusted public keys hoặc HMAC secret |
+| Permitted signing algorithm | Verification algorithm allowlist |
+| Signing key/private key | Trusted public keys or HMAC secret |
 | Issuer claim | Expected issuer |
-| Audience được cấp | Expected audience |
-| Claims builder và token lifetime | Required claims và time validation |
-| Token type/profile được phát hành | Token type/profile được chấp nhận |
+| Issued audience | Expected audience |
+| Claims builder and token lifetime | Required claims and time validation |
+| Issued token type/profile | Accepted token type/profile |
 
-Không dùng một cấu hình mặc định chung cho mọi dịch vụ. Mỗi resource server cần audience và profile cụ thể.
+Never use one shared default configuration across all services. Each resource server requires its specific audience and profile.
 
-### 7.3. Authorization evaluator không cần biết cách ký JWT
+### 7.3. The Authorization Evaluator Does Not Need to Know How to Sign JWTs
 
-Thành phần phân quyền nên nhận principal đã xác minh và dữ liệu action/resource/context. Nó không cần private key, HMAC secret hoặc chức năng tạo JWT.
+The authorization component should receive the verified principal along with action/resource/context data. It does not need private keys, HMAC secrets, or JWT creation functions.
 
-Thiết kế này giảm phạm vi ảnh hưởng nếu policy engine hoặc module nghiệp vụ bị xâm nhập. Đồng thời, nó giúp kiểm thử policy độc lập với thư viện JOSE.
+This design limits blast radius if the policy engine or business module is compromised. It also enables testing authorization policies independently of the JOSE library.
 
-## 8. Pseudocode cho ba bước độc lập
+## 8. Pseudocode for the Three Independent Steps
 
-Ví dụ dưới đây là pseudocode trung lập, minh họa ranh giới trách nhiệm chứ không phải API của một thư viện cụ thể.
+Below is language-neutral pseudocode illustrating responsibility boundaries rather than a specific library API.
 
-### 8.1. Phát hành
+### 8.1. Issuance
 
 ~~~text
 grant = evaluate_grant(
@@ -301,9 +301,9 @@ token = jwt_sign(claims, configured_signing_key, allowed_algorithm)
 return token_response(token, grant.expiry, grant.approved_scope)
 ~~~
 
-Điểm quan trọng: grant evaluator quyết định quyền được cấp trước khi claims builder tạo token. Signing function không tự quyết định subject hoặc scope.
+Key point: the grant evaluator decides granted permissions before the claims builder creates the token. The signing function never decides subject or scope itself.
 
-### 8.2. Xác minh
+### 8.2. Verification
 
 ~~~text
 verified = jwt_verify(
@@ -327,9 +327,9 @@ principal = create_verified_principal(
 )
 ~~~
 
-Các tham số cấu hình phải đến từ nguồn tin cậy. Không lấy expected issuer, audience hoặc allowlist thuật toán từ chính token đang được xác minh.
+Configuration parameters must come from trusted sources. Never take expected issuer, audience, or algorithm allowlist from the token being verified.
 
-### 8.3. Phân quyền
+### 8.3. Authorization
 
 ~~~text
 decision = authorization_policy.evaluate(
@@ -345,95 +345,95 @@ else:
     deny_access()
 ~~~
 
-Resource cần được tải và kiểm tra theo cách không tạo side effect trái phép trước khi policy quyết định. Không tin resource ID hoặc tenant ID do client gửi mà chưa đối chiếu với dữ liệu có thẩm quyền.
+Resources must be loaded and checked in a manner that avoids unauthorized side effects before policy decides. Never trust client-supplied resource IDs or tenant IDs without cross-checking authoritative data.
 
-## 9. Xử lý lỗi và phân biệt 401 với 403
+## 9. Error Handling and Distinguishing 401 from 403
 
-Tách xác minh và phân quyền giúp phản hồi lỗi rõ ràng:
+Separating verification from authorization yields clear error responses:
 
-| Tình huống | Giai đoạn | Kết quả HTTP thường gặp |
+| Scenario | Stage | Common HTTP Outcome |
 | --- | --- | --- |
-| Không có token trong endpoint yêu cầu xác thực | Authentication | 401 Unauthorized |
-| Chữ ký sai, token hết hạn, issuer/audience sai hoặc sai loại | Verification | 401 Unauthorized |
-| Token hợp lệ nhưng thiếu scope theo hợp đồng bearer | Authorization | 403 Forbidden, có thể dùng insufficient_scope |
-| Token hợp lệ nhưng subject không có quyền trên tài nguyên | Authorization | 403 Forbidden hoặc phản hồi không tiết lộ sự tồn tại tài nguyên theo chính sách |
-| Token hợp lệ nhưng trạng thái tài khoản đã bị khóa | Authorization/current-state policy | Từ chối theo chính sách; có thể yêu cầu xác thực lại |
+| Missing token on endpoint requiring authentication | Authentication | `401 Unauthorized` |
+| Invalid signature, expired token, wrong issuer/audience, or wrong type | Verification | `401 Unauthorized` |
+| Valid token but missing scope per bearer contract | Authorization | `403 Forbidden`, optionally with `insufficient_scope` |
+| Valid token but subject lacks permission on resource | Authorization | `403 Forbidden`, or response avoiding resource existence disclosure per policy |
+| Valid token but account status is locked | Authorization/current-state policy | Deny per policy; may require re-authentication |
 
-Không trả thông tin chi tiết về khóa, cấu hình issuer nội bộ hoặc lý do nhạy cảm cho client không đáng tin. Log nội bộ có thể ghi mã lỗi, request ID và giai đoạn thất bại, nhưng không ghi token nguyên văn.
+Never return details about keys, internal issuer configs, or sensitive reasons to untrusted clients. Internal logs can record error codes, request IDs, and failure stages, but never raw tokens.
 
-## 10. Các lỗi tích hợp thường gặp
+## 10. Common Integration Pitfalls
 
-1. **Decode rồi tin claims:** parse payload nhưng không xác minh chữ ký, issuer và audience.
-2. **Để thư viện ký quyết định quyền:** đưa role/scope do request cung cấp thẳng vào token.
-3. **Xác minh chữ ký rồi cho phép mọi thao tác:** nhầm token hợp lệ với quyền truy cập không giới hạn.
-4. **Không kiểm tra audience:** token dành cho API khác được chấp nhận.
-5. **Dùng chung secret HMAC cho nhiều dịch vụ:** mọi verifier có thể trở thành issuer nếu secret bị lộ.
-6. **Dùng một validator cho mọi loại JWT:** ID token, access token và assertion bị nhầm lẫn.
-7. **Lấy JWKS URL từ token:** để dữ liệu không tin cậy quyết định nguồn khóa.
-8. **Không thống nhất claims contract:** cùng một claim bị hiểu khác nhau giữa các API.
-9. **Dùng scope như quyền trên từng bản ghi:** bỏ qua ownership, tenant và trạng thái tài nguyên.
-10. **Đóng băng mọi quyền trong token quá lâu:** thay đổi quyền không có hiệu lực cho đến khi token hết hạn.
-11. **Authorization evaluator nhận raw token:** khiến logic nghiệp vụ tự decode hoặc xác minh không nhất quán.
-12. **Trả lỗi chung cho mọi trường hợp:** khó phân biệt credential không hợp lệ với thiếu quyền và khó vận hành.
-13. **Không có kiểm soát revocation khi cần:** token bị lộ hoặc quyền bị thu hồi vẫn có thể được chấp nhận đến exp.
+1. **Decoding and trusting claims:** parsing the payload without verifying signature, issuer, and audience.
+2. **Letting the signing library decide permissions:** placing request-supplied roles/scopes straight into tokens.
+3. **Verifying the signature and allowing everything:** mistaking a valid token for unrestricted access rights.
+4. **Skipping audience checks:** accepting tokens intended for another API.
+5. **Sharing an HMAC secret across many services:** any verifier can become an issuer if the secret leaks.
+6. **Using one validator for all JWT types:** confusing ID tokens, access tokens, and assertions.
+7. **Fetching JWKS URLs from tokens:** letting untrusted input dictate key sources.
+8. **Inconsistent claims contracts:** the same claim interpreted differently across APIs.
+9. **Treating scope as per-record permission:** ignoring ownership, tenant, and resource state.
+10. **Freezing all permissions in tokens for too long:** permission changes fail to take effect until token expiry.
+11. **Passing raw tokens to the authorization evaluator:** causing business logic to decode or verify inconsistently.
+12. **Returning generic errors for all cases:** making it hard to distinguish invalid credentials from insufficient permissions and hurting operations.
+13. **Lacking revocation controls when needed:** compromised tokens or revoked permissions continue working until `exp`.
 
-## 11. Checklist tích hợp
+## 11. Integration Checklist
 
-### Phát hành
+### Issuance
 
-- [ ] Danh tính subject và client đã được xác minh trước khi cấp token.
-- [ ] Grant evaluator kiểm tra resource, scope, consent và policy.
-- [ ] Claims được tạo từ dữ liệu có thẩm quyền, không lấy nguyên trạng từ client.
-- [ ] Issuer, audience, token type, thời gian và claims tuân theo profile.
-- [ ] Signing algorithm và key đến từ cấu hình tin cậy.
-- [ ] Chỉ issuer/dịch vụ ký được quyền giữ private key hoặc HMAC secret.
+- [ ] Subject and client identities are verified before issuing tokens.
+- [ ] Grant evaluator checks resource, scope, consent, and policy.
+- [ ] Claims are constructed from authoritative data, not taken verbatim from clients.
+- [ ] Issuer, audience, token type, timestamps, and claims conform to the profile.
+- [ ] Signing algorithm and key originate from trusted configuration.
+- [ ] Only the issuer/signing service holds private keys or HMAC secrets.
 
-### Xác minh
+### Verification
 
-- [ ] Không sử dụng claims trước khi xác minh token.
-- [ ] Có giới hạn kích thước và kiểm tra cấu trúc token.
-- [ ] Có allowlist thuật toán.
-- [ ] Khóa được chọn từ issuer/JWKS/kho khóa tin cậy.
-- [ ] Kiểm tra chữ ký/MAC, issuer, audience, token type và claims bắt buộc.
-- [ ] Kiểm tra exp, nbf, iat và clock skew.
-- [ ] Có kiểm tra trạng thái, revocation hoặc sender constraint nếu yêu cầu.
-- [ ] Principal chỉ chứa claims đã xác minh và cần thiết.
+- [ ] Claims are never used before verifying the token.
+- [ ] Size limits and structural token checks are enforced.
+- [ ] Algorithm allowlist is configured.
+- [ ] Keys are selected from trusted issuer/JWKS/key store.
+- [ ] Signature/MAC, issuer, audience, token type, and required claims are validated.
+- [ ] `exp`, `nbf`, `iat`, and clock skew are checked.
+- [ ] Status, revocation, or sender constraints are checked if required.
+- [ ] Principal contains only verified and necessary claims.
 
-### Phân quyền
+### Authorization
 
-- [ ] Policy nhận principal đã xác minh, action, resource và context.
-- [ ] Scope/role/permission có ngữ nghĩa được định nghĩa rõ.
-- [ ] Kiểm tra ownership, tenant và trạng thái tài nguyên.
-- [ ] Quyền thay đổi nhanh được đối chiếu nguồn trạng thái hiện tại khi cần.
-- [ ] Quyết định deny là mặc định khi policy hoặc dữ liệu quyền không xác định.
-- [ ] Không đưa signing key vào authorization evaluator.
+- [ ] Policy receives verified principal, action, resource, and context.
+- [ ] Scopes/roles/permissions have explicitly defined semantics.
+- [ ] Ownership, tenant, and resource state are checked.
+- [ ] Rapidly changing permissions are verified against current state sources when needed.
+- [ ] Default decision is deny when policy or permission data is indeterminate.
+- [ ] Signing keys are never supplied to the authorization evaluator.
 
-### Vận hành
+### Operations
 
-- [ ] Issuer và verifier có cấu hình riêng.
-- [ ] Có quy trình luân chuyển/thu hồi khóa.
-- [ ] Có hợp đồng claims và audience được quản lý phiên bản.
-- [ ] Có kiểm thử token sai chữ ký, sai issuer/audience, hết hạn, sai profile và thiếu quyền.
-- [ ] Log phân biệt lỗi verification với authorization nhưng không ghi token.
-- [ ] Có giám sát lỗi JWKS, revocation store và policy source.
+- [ ] Issuer and verifier maintain separate configurations.
+- [ ] Key rotation and revocation processes are established.
+- [ ] Versioned claims and audience contracts are maintained.
+- [ ] Tests cover invalid signatures, wrong issuer/audience, expiration, wrong profile, and missing permissions.
+- [ ] Logs distinguish verification failures from authorization denials without recording tokens.
+- [ ] Monitoring covers JWKS errors, revocation stores, and policy sources.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Tích hợp JWT an toàn cần tách rõ **phát hành, xác minh và quyết định phân quyền**. Issuer xác minh grant và chính sách cấp quyền trước khi tạo claims và ký token. Resource server xác minh token theo issuer, audience, loại token, chữ ký và thời gian trước khi tạo principal đáng tin. Authorization evaluator dùng principal đó cùng action, resource, context và policy để quyết định cho phép hay từ chối.
+Secure JWT integration requires separating **issuance, verification, and authorization decisions**. The issuer validates grants and issuance policies before constructing claims and signing tokens. The resource server verifies tokens against issuer, audience, token type, signature, and timestamps before creating a trusted principal. The authorization evaluator uses that principal along with action, resource, context, and policy to decide allow or deny.
 
-Thư viện JWT cung cấp các thao tác JOSE/JWT; nó không tự biết ai được cấp quyền hoặc người dùng có được đọc một tài nguyên cụ thể hay không. Tách các trách nhiệm giúp giới hạn quyền của từng thành phần, giảm chia sẻ signing key, làm rõ hợp đồng giữa dịch vụ và kiểm thử từng lớp độc lập.
+A JWT library supplies JOSE/JWT operations; it does not know who should be granted rights or whether a user may read a specific resource. Separating responsibilities limits each component's privileges, reduces signing key sharing, clarifies inter-service contracts, and allows independent testing of each layer.
 
-**Token hợp lệ là điều kiện để tiếp tục đánh giá quyền; nó không phải quyết định cho phép truy cập.**
+**A valid token is a prerequisite for evaluating permissions; it is not an access grant.**
 
-## Tài liệu chuẩn để đọc tiếp
+## Further Reading on Standards
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định dạng JWT và registered claims.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): ký và xác minh JWS.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): biểu diễn khóa và JWKS.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán JOSE.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT theo ngữ cảnh và chống nhầm lẫn token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token và quy tắc xác minh.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): vai trò authorization server, client, access token và resource server.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách trình bearer token và xử lý lỗi.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): tra cứu trạng thái token.
-- [NIST SP 800-162 — Guide to Attribute Based Access Control (ABAC)](https://csrc.nist.gov/pubs/sp/800/162/upd2/final): mô hình quyết định quyền dựa trên subject, resource, action và environment attributes.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT format and registered claims.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS signing and signature verification.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): key representation and JWKS.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): contextual JWT verification and token confusion prevention.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and validation rules.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles of authorization server, client, access token, and resource server.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): presenting bearer tokens and error handling.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): querying token status.
+- [NIST SP 800-162 — Guide to Attribute Based Access Control (ABAC)](https://csrc.nist.gov/pubs/sp/800/162/upd2/final): permission decision models based on subject, resource, action, and environment attributes.

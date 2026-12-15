@@ -1,337 +1,337 @@
 # Cloud activity audit
 
-Cloud activity audit là việc thu thập, bảo vệ, liên kết và rà soát bằng chứng về hoạt động diễn ra trên môi trường cloud. Trong Privileged Access Management (PAM), audit phải giúp giải thích được ai hoặc workload nào đã sử dụng quyền đặc biệt, sử dụng qua phiên nào, tác động lên tài nguyên nào, vào lúc nào và với kết quả gì.
+Cloud activity audit is the collection, protection, correlation, and review of evidence regarding activity occurring across cloud environments. In Privileged Access Management (PAM), audits must explain which human or workload used elevated privileges, via which session, affecting which resources, at what time, and with what outcome.
 
-Một bản ghi “người dùng đã đăng nhập” chưa chứng minh người đó làm gì sau đăng nhập. Một bản ghi “đã assume role” cũng chưa chứng minh phiên đã đọc dữ liệu hay sửa cấu hình nào. Ngược lại, một sự kiện API có danh tính role chung chưa đủ để xác định người yêu cầu, lý do nghiệp vụ và phê duyệt liên quan.
+A record stating "user signed in" does not prove what the user did afterward. A record stating "assumed role" does not prove what data the session read or which settings it changed. Conversely, an API event showing a shared role identity is insufficient to establish the requester, business justification, and related approval.
 
-Mục tiêu của bài học là thiết kế chuỗi bằng chứng nối từ danh tính và quyền tới hoạt động cloud, đồng thời hiểu rõ giới hạn của bằng chứng. Ví dụ, tên trường và truy vấn chuẩn hóa trong bài là mô hình minh họa; cần ánh xạ sang schema và khả năng của nền tảng thực tế trước khi triển khai.
+This lesson aims to design an evidence chain linking identity and authorization to cloud activity, while understanding evidence limits. Field names and normalized queries shown here are illustrative models; map them to real platform schemas and capabilities prior to deployment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt log xác thực, cấp quyền, hoạt động quản trị và truy cập dữ liệu.
-- Xây dựng ma trận độ bao phủ theo account, môi trường, dịch vụ và loại hành động.
-- Liên kết người hoặc workload với phiên PAM và sự kiện cloud.
-- Thiết kế lưu trữ bằng chứng có phân tách quyền và kiểm tra toàn vẹn.
-- Phát hiện hoạt động đặc quyền ngoài phạm vi và phát hiện chính pipeline audit bị lỗi.
-- Phân biệt việc không tìm thấy log với việc chứng minh không có hoạt động.
-- Chuẩn bị hồ sơ sự cố có nguồn gốc, thời gian và giới hạn kết luận rõ ràng.
+- Distinguish authentication, authorization/granting, management activity, and data access logs.
+- Build a coverage matrix by account, environment, service, and action type.
+- Correlate humans or workloads with PAM sessions and cloud events.
+- Design evidence storage with permission separation and integrity checks.
+- Detect out-of-scope privileged activity and failures in the audit pipeline itself.
+- Distinguish finding no logs from proving no activity occurred.
+- Prepare incident records with clear provenance, timing, and conclusion limits.
 
-## 2. Audit cần trả lời những câu hỏi nào?
+## 2. Which Questions Must Audits Answer?
 
-### 2.1. Từ câu hỏi nghiệp vụ tới bằng chứng kỹ thuật
+### 2.1. From Business Questions to Technical Evidence
 
-Một số câu hỏi thường gặp:
+Common questions include:
 
-- Ai đã đổi policy truy cập production?
-- Ai đã đọc một secret trong khoảng sự cố?
-- Workload nào tạo credential mới?
-- Một phiên break-glass đã làm gì sau khi được cấp?
-- Thay đổi có thuộc nhiệm vụ được duyệt không?
-- Principal nào đã tắt hoặc làm suy yếu audit?
-- Sau quyết định thu hồi, có hoạt động tiếp tục hay phiên mới được cấp không?
-- Kho dữ liệu nào có thể đã bị truy cập?
+- Who modified a production access policy?
+- Who read a secret during an incident window?
+- Which workload created new credentials?
+- What did a break-glass session do after issuance?
+- Did the change belong to an approved task?
+- Which principal disabled or weakened auditing?
+- After a revocation decision, did activity continue or were new sessions issued?
+- Which data stores may have been accessed?
 
-Mỗi câu hỏi cần một hoặc nhiều nguồn bằng chứng. Không có một loại log duy nhất luôn trả lời được tất cả.
+Each question requires one or more evidence sources. No single log type always answers everything.
 
-| Câu hỏi | Nguồn thường cần |
+| Question | Sources Typically Needed |
 | --- | --- |
-| Ai đã xác thực? | Log hệ thống danh tính và federation |
-| Vì sao được cấp quyền? | Policy, grant và phê duyệt PAM |
-| Phiên nào được tạo? | Log broker hoặc dịch vụ cấp phiên |
-| Phiên đã gọi API nào? | Audit của control plane hoặc dịch vụ |
-| Dữ liệu nào được truy cập? | Log data plane phù hợp với tài nguyên |
-| Tài nguyên thực sự thay đổi thế nào? | Audit kết hợp lịch sử cấu hình hoặc trạng thái |
-| Bằng chứng có bị thay đổi không? | Kiểm tra toàn vẹn và lịch sử truy cập kho log |
-| Vì sao không có sự kiện? | Cấu hình thu thập, telemetry pipeline và kiểm thử nguồn |
+| Who authenticated? | Identity system and federation logs |
+| Why was access granted? | PAM policies, grants, and approvals |
+| Which session was created? | Broker or session-issuance logs |
+| Which APIs did the session call? | Control-plane or service audits |
+| Which data was accessed? | Data-plane logs matched to the resource |
+| How did the resource actually change? | Audits paired with config or state history |
+| Was evidence tampered with? | Integrity checks and log-store access history |
+| Why are events missing? | Collection settings, telemetry pipeline, and source tests |
 
-### 2.2. Phân biệt hành động được yêu cầu và kết quả cuối
+### 2.2. Distinguish Requested Action from Final Outcome
 
-Một API có thể chỉ nhận yêu cầu tạo job. Request được chấp nhận không có nghĩa job đã hoàn tất, dữ liệu đã được chuyển hết hoặc cấu hình đã có hiệu lực trên mọi instance.
+An API may only accept a job creation request. Request acceptance does not mean the job completed, data finished transferring, or settings took effect across every instance.
 
-Audit cần phân biệt:
+Audits must separate:
 
 ~~~text
-Yêu cầu được gửi
-    -> được xác thực và kiểm tra
-    -> được chấp nhận
-    -> tác vụ được thực thi
-    -> kết quả được xác minh
+Request submitted
+    -> authenticated and checked
+    -> accepted
+    -> task executed
+    -> outcome verified
 ~~~
 
-Tùy dịch vụ, các bước này có thể xuất hiện trong nhiều sự kiện khác nhau. Nếu chỉ có bằng chứng ở bước đầu, kết luận phải dừng ở mức đó.
+Depending on the service, these steps may appear across different events. When evidence exists only for the initial step, conclusions must stop there.
 
-### 2.3. Audit là khả năng giải thích, không chỉ là dung lượng lưu
+### 2.3. Audit Means Explainability, Not Merely Storage Volume
 
-Lưu rất nhiều log vẫn có thể không đủ nếu:
+Storing huge log volumes can still fall short if:
 
-- Thiếu sự kiện đọc dữ liệu quan trọng.
-- Không biết role chung đại diện cho người nào.
-- Không thu thập account mới.
-- Không thể giải mã log cũ khi cần.
-- Truy vấn đã bỏ qua dữ liệu lỗi định dạng.
-- Không có bằng chứng cấu hình audit tại thời điểm sự cố.
+- Critical data-read events are missing.
+- Which human sits behind a shared role is unknown.
+- New accounts are not collected.
+- Old logs cannot be decrypted when needed.
+- Queries skipped malformed records.
+- No evidence captures audit configuration at incident time.
 
-Một thiết kế tốt cần xác định câu hỏi cần trả lời trước, rồi chứng minh dữ liệu thu thập đáp ứng được câu hỏi ấy.
+Good design identifies questions to answer first, then proves collected data satisfies those questions.
 
-## 3. Phân loại nguồn log trong Cloud PAM
+## 3. Classifying Log Sources in Cloud PAM
 
-### 3.1. Xác thực và vòng đời danh tính
+### 3.1. Authentication and Identity Lifecycle
 
-Nguồn này có thể ghi:
+This source may record:
 
-- Đăng nhập thành công hoặc thất bại.
-- Điều kiện xác thực tăng cường.
-- Thay đổi phương thức xác thực.
-- Tạo, vô hiệu hóa hoặc thay thuộc tính tài khoản.
-- Thay đổi nhóm hoặc entitlement.
-- Thiết lập federation và quan hệ trust.
+- Successful or failed sign-ins.
+- Step-up authentication conditions.
+- Changes to authentication methods.
+- Creation, disabling, or attribute edits of accounts.
+- Group or entitlement changes.
+- Federation setups and trust relationships.
 
-Không suy ra mọi hoạt động dùng credential đều có một lần đăng nhập tương tác tương ứng. Workload, credential tạm thời và tiến trình nền có vòng đời khác người dùng.
+Do not infer every credential-using activity has a matching interactive login. Workloads, temporary credentials, and background processes follow different lifecycles from humans.
 
-### 3.2. Cấp và sử dụng đặc quyền
+### 3.2. Privilege Provisioning and Usage
 
-Các sự kiện PAM cần thể hiện:
+PAM events should show:
 
-- Yêu cầu sử dụng role hoặc tài nguyên.
-- Quyết định tự động hoặc phê duyệt.
-- Grant, phạm vi và thời hạn.
-- Cấp, gia hạn và kết thúc phiên.
-- Thu hồi hoặc thay đổi điều kiện.
-- Sử dụng break-glass.
-- Thay đổi cấu hình broker và policy.
+- Requests to use roles or resources.
+- Automated decisions or approvals.
+- Grants, scopes, and durations.
+- Session issuance, extensions, and closures.
+- Revocations or condition changes.
+- Break-glass usage.
+- Broker and policy configuration edits.
 
-PAM cần lưu cả quyết định từ chối khi điều đó nằm trong yêu cầu giám sát. Tuy nhiên, đừng mặc định mọi nguồn cloud đều ghi tất cả request bị chặn ở mọi lớp; cần xác minh độ bao phủ của từng loại lỗi.
+PAM should retain denial decisions too when required for monitoring. However, never assume every cloud source logs all blocked requests across every layer; verify coverage per failure type.
 
-### 3.3. Control plane
+### 3.3. Control Plane
 
-Control plane liên quan tới quản lý tài nguyên và cấu hình, chẳng hạn:
+Control plane covers resource and configuration management, such as:
 
-- Tạo hoặc xóa workload.
-- Thay policy và role.
-- Đổi cấu hình mạng.
-- Tạo credential.
-- Thay thiết lập audit.
-- Thay nguồn hoặc thời hạn lưu log.
+- Creating or deleting workloads.
+- Editing policies and roles.
+- Changing network configurations.
+- Creating credentials.
+- Altering audit settings.
+- Changing log sources or retention.
 
-Đây thường là nhóm sự kiện quan trọng để phát hiện mở rộng quyền và làm suy yếu kiểm soát.
+This is typically a critical event group for catching privilege escalation and control weakening.
 
-### 3.4. Data plane
+### 3.4. Data Plane
 
-Data plane liên quan tới sử dụng nội dung hoặc chức năng của tài nguyên:
+Data plane covers using resource contents or functions:
 
-- Đọc hoặc ghi object.
-- Lấy secret.
-- Thực thi một truy vấn dữ liệu.
-- Gọi một chức năng xử lý.
-- Xuất dữ liệu.
+- Reading or writing objects.
+- Retrieving secrets.
+- Running a data query.
+- Invoking a processing function.
+- Exporting data.
 
-Một principal chỉ có quyền đọc vẫn có thể gây tác động đáng kể nếu đọc dữ liệu nhạy cảm hoặc secret. Vì vậy, không bỏ log đọc chỉ vì muốn tập trung vào thao tác sửa và xóa.
+A read-only principal can still cause major impact by reading sensitive data or secrets. Never skip read logging just to focus on edits and deletes.
 
-### 3.5. Log ứng dụng, hệ điều hành và phiên tương tác
+### 3.5. Application, OS, and Interactive Session Logs
 
-Audit cloud không thay thế hoàn toàn:
+Cloud audits do not fully replace:
 
-- Log nghiệp vụ trong ứng dụng.
-- Sự kiện hệ điều hành.
-- Log cơ sở dữ liệu.
-- Ghi nhận lệnh hoặc phiên qua PAM.
-- Log pipeline và artifact.
+- Business logs inside applications.
+- Operating system events.
+- Database logs.
+- Command or session captures via PAM.
+- Pipeline and artifact logs.
 
-Một thao tác trong máy ảo có thể không tạo API quản trị cloud tương ứng. Ngược lại, nhiều thao tác cloud được thực hiện qua SDK và không có màn hình để ghi.
+An operation inside a VM may generate no corresponding cloud control-plane API call. Conversely, many cloud actions run via SDKs without a screen to record.
 
-Cần liên kết các nguồn khi câu hỏi điều tra đi qua nhiều lớp.
+Correlate across sources when investigative questions span multiple layers.
 
-## 4. Một số khác biệt giữa các nền tảng
+## 4. Key Platform Differences
 
 ### 4.1. AWS CloudTrail
 
-CloudTrail Event history cho phép xem các management event đã ghi trong 90 ngày gần nhất của một AWS Region; nó không hiển thị data event. Khi cần dữ liệu khác hoặc lưu dài hơn, phải thiết kế nguồn thu và lưu phù hợp thay vì coi Event history là kho audit đầy đủ. [CloudTrail Event history](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events-console.html).
+CloudTrail Event history lets you view recorded management events over the past 90 days in an AWS Region; it does not show data events. For other data or longer retention, design appropriate collection and storage rather than treating Event history as a complete audit store. [CloudTrail Event history](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events-console.html).
 
-Data event mô tả thao tác trên hoặc bên trong tài nguyên, ví dụ hoạt động object của S3. Trail và event data store không mặc định ghi data event; cần cấu hình phạm vi lựa chọn phù hợp. [Ghi data event trong CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html).
+Data events describe operations on or within resources, such as S3 object operations. Trails and event data stores do not record data events by default; configure appropriate selectors. [Logging data events with CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html).
 
-Hệ quả thiết kế: nếu mục tiêu là chứng minh phiên đã đọc object nào, việc tìm thấy sự kiện tạo phiên hoặc thay cấu hình bucket chưa đáp ứng mục tiêu đó.
+Design consequence: if the goal is proving which objects a session read, finding session-creation or bucket-config events fails to meet that goal.
 
 ### 4.2. Azure
 
-Azure Activity log chủ yếu ghi hoạt động control plane. Hoạt động bên trong tài nguyên cần resource log phù hợp, với diagnostic setting để thu thập. Activity log không thường ghi thao tác đọc và cũng không phải log xác thực, phân quyền cho mọi request bị chặn trước khi thao tác bắt đầu. Thời gian lưu Activity log là 90 ngày; nhu cầu lưu dài hơn cần cấu hình đích bổ sung. [Activity log trong Azure Monitor](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log).
+Azure Activity log mainly captures control-plane activity. In-resource operations require appropriate resource logs collected via diagnostic settings. Activity log does not typically log read operations, nor is it an authentication/authorization log for every request blocked before starting. Activity log retention is 90 days; longer retention needs additional destinations configured. [Activity log in Azure Monitor](https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log).
 
-Hệ quả thiết kế: không lấy Activity log làm bằng chứng duy nhất cho việc đọc secret hoặc xác định mọi lần thử truy cập bị từ chối.
+Design consequence: do not rely on Activity log alone to prove secret reads or identify every denied access attempt.
 
 ### 4.3. Google Cloud
 
-Cloud Audit Logs có các nhóm Admin Activity, Data Access, System Event và Policy Denied. Admin Activity luôn được ghi. Data Access phần lớn cần được bật chủ động; BigQuery là ngoại lệ đối với mặc định này. Khả năng ghi và nội dung sự kiện cần đối chiếu theo dịch vụ. [Tổng quan Cloud Audit Logs](https://docs.cloud.google.com/logging/docs/audit).
+Cloud Audit Logs comprises Admin Activity, Data Access, System Event, and Policy Denied logs. Admin Activity is always written. Data Access largely requires explicit enabling; BigQuery is an exception to that default. Logging capabilities and event contents must be checked per service. [Cloud Audit Logs overview](https://docs.cloud.google.com/logging/docs/audit).
 
-Hệ quả thiết kế: tên dịch vụ audit được bật ở cấp tổ chức không thay thế việc xác minh hoạt động cụ thể và quyền đọc được loại log cần điều tra.
+Design consequence: seeing audit service names enabled at the org level does not replace verifying specific operations and read access to the log types needed for investigation.
 
-### 4.4. Không chuẩn hóa bằng cách xóa mọi khác biệt
+### 4.4. Do Not Normalize by Erasing Differences
 
-Có thể chuẩn hóa để tìm kiếm đa cloud, nhưng cần giữ:
+You can normalize for multi-cloud searching, while preserving:
 
-- Nguồn và schema gốc.
-- Loại sự kiện của nhà cung cấp.
-- Ý nghĩa thời gian và kết quả.
-- Phạm vi tài nguyên.
-- Trường tùy chọn và dữ liệu bị thiếu.
-- Tham chiếu tới bản gốc.
+- Source and original schema.
+- Provider event type.
+- Timestamp and outcome semantics.
+- Resource scope.
+- Optional fields and missing data.
+- Reference to raw records.
 
-Không đổi mọi trạng thái thiếu thông tin thành success, mọi principal thành user hoặc mọi thao tác đọc thành cùng một loại hành động. Chuẩn hóa không được tạo ra bằng chứng chưa tồn tại.
+Never turn missing status into `success`, every principal into `user`, or all read actions into one identical action category. Normalization must never fabricate nonexistent evidence.
 
-## 5. Xây dựng ma trận độ bao phủ
+## 5. Building a Coverage Matrix
 
-### 5.1. Các chiều cần kiểm kê
+### 5.1. Dimensions to Inventory
 
-Ma trận nên bao gồm:
+The matrix should cover:
 
-- Tổ chức, tenant hoặc partition có liên quan.
-- Account, subscription hoặc project.
-- Region và dịch vụ.
-- Môi trường.
-- Loại principal.
-- Loại tài nguyên.
-- Hành động quan trọng.
-- Sự kiện thành công và loại từ chối cần theo dõi.
-- Nơi phát sinh, nơi lưu và nơi truy vấn.
+- Relevant organization, tenant, or partition.
+- Account, subscription, or project.
+- Region and service.
+- Environment.
+- Principal type.
+- Resource type.
+- Critical actions.
+- Success events and denial types to monitor.
+- Origin, storage, and query locations.
 - Owner.
-- Kiểm thử gần nhất.
-- Ngoại lệ và rủi ro chưa được xử lý.
+- Latest test.
+- Exceptions and unresolved risks.
 
-Đừng dùng danh sách account hiện tại như thể nó là toàn bộ phạm vi lịch sử. Account bị đóng hoặc dự án đã chuyển owner vẫn có thể liên quan đến sự cố trước đó.
+Never treat the current account list as the complete historical scope. Closed accounts or transferred projects may still pertain to past incidents.
 
-### 5.2. Ví dụ ma trận
+### 5.2. Example Matrix
 
-| Phạm vi | Hành động cần biết | Nguồn cần xác minh | Phép thử |
+| Scope | Actions to Know | Sources to Verify | Test |
 | --- | --- | --- | --- |
-| IAM production | Sửa trust hoặc quyền role | Audit quản trị | Thay đổi role lab và đối chiếu sự kiện |
-| Object storage nhạy cảm | Đọc và xóa object | Data audit đúng tài nguyên | Đọc, ghi, xóa object lab |
-| Secret store | Lấy secret | Audit của dịch vụ | Lấy secret giả trong lab |
-| Broker PAM | Cấp và từ chối phiên | Log broker và token service | Grant hợp lệ, hết hạn, sai đích |
-| Kho log | Đổi policy, retention, khóa mã hóa | Audit quản trị và lưu trữ | Thử thay đổi được kiểm soát |
-| Pipeline phát hành | Chạy thay đổi production | Log pipeline và audit đích | Liên kết run ID tới hoạt động |
+| Production IAM | Modify trust or role permissions | Management audit | Edit lab role and verify events |
+| Sensitive object storage | Read and delete objects | Resource-specific data audit | Read, write, delete lab object |
+| Secret store | Retrieve secrets | Service-specific audit | Retrieve dummy secret in lab |
+| PAM broker | Issue and deny sessions | Broker and token service logs | Valid, expired, wrong-target grants |
+| Log store | Edit policy, retention, encryption keys | Management and storage audit | Run controlled test change |
+| Release pipeline | Execute production change | Pipeline logs and target audit | Correlate run ID to activity |
 
-Các phép thử trên chỉ thực hiện với tài nguyên được phép. Không cần dùng dữ liệu thật hoặc thao tác phá hủy production để chứng minh log hoạt động.
+Perform tests solely on authorized resources. Real data or destructive production actions are unnecessary to prove logging works.
 
-### 5.3. Theo dõi account và tài nguyên mới
+### 5.3. Tracking New Accounts and Resources
 
-Một pipeline audit phải có quy trình onboarding khi xuất hiện:
+An audit pipeline needs an onboarding workflow whenever any of these appear:
 
-- Account hoặc project mới.
-- Region mới được sử dụng.
-- Dịch vụ mới.
-- Nhóm tài nguyên nhạy cảm mới.
-- Đường truy cập bên thứ ba.
-- Cơ chế cấp credential mới.
+- New account or project.
+- Newly used Region.
+- New service.
+- New sensitive resource group.
+- Third-party access path.
+- New credential issuance mechanism.
 
-Cần kiểm tra cả cấu hình kế thừa và trạng thái thực tế. Một template có thiết lập audit không chứng minh mọi tài nguyên đã được triển khai bằng template đó.
+Check both inherited settings and actual state. A template containing audit config does not prove all resources were deployed with that template.
 
-### 5.4. Ghi nhận ngoại lệ rõ ràng
+### 5.4. Document Exceptions Explicitly
 
-Nếu chưa có log đáp ứng yêu cầu cho một hành động, ghi:
+If logs meeting requirements do not yet exist for an action, record:
 
-- Hành động và phạm vi bị thiếu.
-- Tại sao chưa thu được.
-- Bằng chứng thay thế hiện có.
-- Giới hạn của bằng chứng thay thế.
-- Owner và kế hoạch xử lý.
-- Thời hạn đánh giá lại.
+- Missing action and scope.
+- Why it is not collected yet.
+- Available alternate evidence.
+- Limits of alternate evidence.
+- Owner and remediation plan.
+- Re-evaluation deadline.
 
-Không âm thầm loại hành động ấy khỏi mẫu số rồi báo “100% đã audit”.
+Never quietly drop that action from the denominator and report "100% audited."
 
-## 6. Kiến trúc thu thập và lưu trữ
+## 6. Collection and Storage Architecture
 
-### 6.1. Luồng tham khảo
+### 6.1. Reference Flow
 
 ~~~text
-Danh tính / PAM / API cloud / data service / ứng dụng
+Identity / PAM / cloud APIs / data services / apps
                          |
                          v
-              Thu thập và định tuyến
+              Collection and routing
                          |
               +----------+-----------+
               |                      |
               v                      v
-      Kho bản ghi gốc          Chuẩn hóa và lập chỉ mục
-      được bảo vệ                     |
+     Protected raw archive   Normalization & indexing
+              |                      |
               |                      v
-              |              Tương quan và cảnh báo
+              |             Correlation & alerting
               |                      |
               +----------+-----------+
                          v
-             Điều tra và xuất bằng chứng
+            Investigation and evidence export
 ~~~
 
-Kho gốc và kho phân tích có mục đích khác nhau. Kho phân tích giúp tìm kiếm; kho gốc giữ dữ liệu và nguồn gốc phục vụ kiểm tra lại. Một hệ thống có thể kết hợp các chức năng, nhưng phải biết chức năng nào được bảo đảm bằng cơ chế nào.
+Raw archives and analytics stores serve distinct purposes. Analytics stores enable searching; raw archives preserve provenance and enable re-verification. One system may combine functions, yet know which property is backed by which mechanism.
 
-### 6.2. Phân tách quyền
+### 6.2. Separation of Permissions
 
-Một mô hình phân quyền tham khảo:
+A reference authorization model:
 
-| Nhóm hoặc principal | Quyền cần có | Khả năng cần hạn chế |
+| Group or Principal | Required Permissions | Capabilities to Restrict |
 | --- | --- | --- |
-| Collector | Ghi đúng đích hoặc đọc đúng nguồn | Không quản trị mọi tài nguyên nghiệp vụ |
-| Parser | Đọc bản ghi được giao, tạo dữ liệu chuẩn hóa | Không sửa bản gốc |
-| Analyst | Truy vấn theo phạm vi nhiệm vụ | Không đổi retention hoặc xóa bằng chứng |
-| Audit administrator | Quản lý pipeline theo quy trình | Không tự hợp thức hóa mọi thay đổi của mình |
-| Evidence exporter | Xuất đúng hồ sơ được duyệt | Không truy cập tùy ý toàn bộ dữ liệu nhạy cảm |
-| Workload nghiệp vụ | Quyền vận hành cần thiết | Không sửa hoặc xóa kho audit |
+| Collector | Write to right destination or read right source | Cannot administer general business resources |
+| Parser | Read assigned records, produce normalized data | Cannot modify raw originals |
+| Analyst | Query within task scope | Cannot alter retention or delete evidence |
+| Audit administrator | Manage pipeline per workflow | Cannot self-ratify all own changes |
+| Evidence exporter | Export exact approved case files | Cannot access all sensitive data arbitrarily |
+| Business workloads | Needed operational permissions | Cannot modify or delete audit stores |
 
-Nếu tài khoản quản trị môi trường nghiệp vụ cũng có toàn quyền sửa kho log, một sự cố quyền cao có thể ảnh hưởng cả tài nguyên lẫn bằng chứng.
+If business-environment admins also hold full rights to edit log stores, a high-privilege incident can affect both resources and evidence.
 
-Cần xác định rõ ranh giới mà kiến trúc thực sự bảo vệ được, kể cả quyền quản trị cấp tổ chức.
+Define clearly which boundaries the architecture actually protects, even against organization-level administrative rights.
 
-### 6.3. Bảo vệ đích lưu và khóa mã hóa
+### 6.3. Protecting Storage Destinations and Encryption Keys
 
-Kiểm soát cần xét:
+Controls to consider:
 
-- Quyền ghi, đọc, sửa và xóa.
-- Chính sách retention và cơ chế lưu giữ chống thay đổi nếu được sử dụng.
-- Quyền sửa lifecycle hoặc chuyển tầng lưu trữ.
-- Quyền quản trị khóa mã hóa.
-- Khả năng giải mã dữ liệu lịch sử.
-- Backup hoặc bản sao cần thiết.
-- Đường xuất log ra ngoài.
-- Quy trình thay đổi và phê duyệt.
+- Write, read, modify, and delete permissions.
+- Retention policies and tamper-resistant locks if used.
+- Permissions to alter lifecycle or storage tiering.
+- Encryption key administration rights.
+- Ability to decrypt historical data.
+- Required backups or replicas.
+- Log export paths.
+- Change and approval procedures.
 
-Giữ được object mã hóa nhưng mất khả năng giải mã vẫn có thể làm mất khả năng điều tra. Cần quản lý vòng đời khóa theo nhu cầu giữ và phục hồi bằng chứng.
+Keeping encrypted objects while losing decryption capability can still cripple investigations. Manage key lifecycles in line with evidence retention and recovery needs.
 
-### 6.4. Tính sẵn sàng và khả năng khôi phục
+### 6.4. Availability and Resilience
 
-Phải biết pipeline phản ứng thế nào khi:
+Know how the pipeline reacts when:
 
-- Nguồn không gửi được.
-- Collector hết quyền.
-- Đích từ chối ghi.
-- Hàng đợi tồn đọng.
-- Parser gặp schema mới.
-- Kho truy vấn bị gián đoạn.
-- Khóa mã hóa không dùng được.
+- A source fails to send.
+- A collector loses permissions.
+- The destination rejects writes.
+- Queues back up.
+- A parser encounters a new schema.
+- The query store has an outage.
+- An encryption key becomes unavailable.
 
-Cần có telemetry về lỗi, retry, backlog và dữ liệu bị loại. Không cho phép parser bỏ qua lỗi rồi báo pipeline thành công chỉ vì tiến trình vẫn chạy.
+Collect telemetry on errors, retries, backlogs, and dropped data. Never allow parsers to swallow errors and report pipeline health merely because the process stays up.
 
-## 7. Chuẩn hóa sự kiện mà vẫn giữ ngữ nghĩa
+## 7. Normalizing Events While Preserving Semantics
 
-### 7.1. Bộ trường tham khảo
+### 7.1. Reference Field Set
 
-Một schema chuẩn hóa có thể gồm:
+A normalized schema can include:
 
-| Nhóm | Trường minh họa |
+| Group | Illustrative Fields |
 | --- | --- |
-| Nguồn | provider, sourceType, schemaVersion |
-| Phạm vi | tenantId, accountId, region, environment |
-| Định danh sự kiện | sourceEventId, requestId, rawReference |
-| Thời gian | occurredAt, ingestedAt |
-| Principal | principalType, principalId, sessionId |
-| Nguồn yêu cầu | sourceIdentity, delegatedBy, workloadRunId |
-| Hành động | service, operation, actionCategory |
-| Tài nguyên | resourceId, resourceType |
-| Kết quả | outcome, errorCode, completionState |
-| PAM | grantId, changeId, correlationStatus |
-| Chất lượng | parseStatus, missingFields, mappingVersion |
+| Source | `provider`, `sourceType`, `schemaVersion` |
+| Scope | `tenantId`, `accountId`, `region`, `environment` |
+| Event ID | `sourceEventId`, `requestId`, `rawReference` |
+| Time | `occurredAt`, `ingestedAt` |
+| Principal | `principalType`, `principalId`, `sessionId` |
+| Request origin | `sourceIdentity`, `delegatedBy`, `workloadRunId` |
+| Action | `service`, `operation`, `actionCategory` |
+| Resource | `resourceId`, `resourceType` |
+| Outcome | `outcome`, `errorCode`, `completionState` |
+| PAM | `grantId`, `changeId`, `correlationStatus` |
+| Quality | `parseStatus`, `missingFields`, `mappingVersion` |
 
-Không phải nguồn nào cũng có mọi trường. Giá trị thiếu phải được thể hiện trung thực, cùng quy tắc xử lý.
+Not every source provides every field. Missing values must be represented honestly alongside handling rules.
 
-### 7.2. Ví dụ sự kiện chuẩn hóa
+### 7.2. Normalized Event Example
 
 ~~~json
 {
@@ -355,148 +355,148 @@ Không phải nguồn nào cũng có mọi trường. Giá trị thiếu phải 
 }
 ~~~
 
-Đây không phải sự kiện nguyên bản của AWS, Azure hay Google Cloud. grantId có thể là dữ liệu bổ sung từ phép nối với PAM, không phải trường được nhà cung cấp ghi trực tiếp.
+This is not a native event from AWS, Azure, or Google Cloud. `grantId` may be enrichment added via joining with PAM, rather than a field written directly by the provider.
 
-Cần lưu nguồn của mỗi dữ liệu bổ sung. Người điều tra phải phân biệt “nguồn cloud khẳng định” với “hệ thống tương quan suy ra”.
+Record the provenance of every enriched field. Investigators must distinguish "directly asserted by the cloud source" from "inferred by the correlation engine."
 
-### 7.3. Trường gốc có thể tùy chọn hoặc bị giới hạn
+### 7.3. Source Fields Can Be Optional or Truncated
 
-Trong CloudTrail, các trường như danh tính, hành động, nguồn dịch vụ, thời gian, lỗi và tham số có ngữ nghĩa riêng; một số trường chỉ có ở loại API hoặc sự kiện phù hợp, và một số nội dung có giới hạn kích thước. Không nên xây parser dựa trên giả định mọi record luôn có một payload đầy đủ. [Nội dung record CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-record-contents.html).
+In CloudTrail, fields such as identity, action, service source, time, errors, and parameters carry specific semantics; some fields appear only on applicable API or event types, and some contents have size limits. Never build parsers assuming every record contains a full fixed payload. [CloudTrail record contents](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-event-reference-record-contents.html).
 
-Thiết kế nên:
+Designs should:
 
-- Giữ bản gốc.
-- Theo dõi phiên bản mapping.
-- Chấp nhận trường mới theo cách có kiểm soát.
-- Cảnh báo thiếu trường cần thiết.
-- Tách sự kiện lỗi parse để xử lý lại.
-- Không tự điền success khi không xác định được kết quả.
+- Retain raw records.
+- Track mapping versions.
+- Handle new fields in a controlled way.
+- Alert on missing required fields.
+- Quarantine parse-error events for reprocessing.
+- Never fill in `success` when outcome is undetermined.
 
-### 7.4. Thời gian phát sinh khác thời gian nhận
+### 7.4. Occurrence Time Differs from Ingestion Time
 
-occurredAt là thời gian sự kiện theo ngữ nghĩa của nguồn. ingestedAt là thời gian hệ thống nhận hoặc xử lý.
+`occurredAt` is event time per the source's semantics. `ingestedAt` is when the system received or processed it.
 
-Độ trễ quan sát có thể tính:
+Observed lag can be computed as:
 
 ~~~text
 observedLag = ingestedAt - occurredAt
 ~~~
 
-Phải thống nhất múi giờ, cách xử lý đồng hồ và ý nghĩa trường. Nếu độ trễ âm hoặc lớn bất thường, cần kiểm tra mapping và nguồn thời gian thay vì tự sửa dữ liệu gốc.
+Standardize timezones, clock handling, and field meanings. If lag is negative or unusually large, inspect mappings and time sources rather than altering raw data.
 
-Không sắp xếp toàn bộ điều tra chỉ theo thời gian nhận, vì các sự kiện có thể tới trễ hoặc không theo thứ tự phát sinh.
+Do not order entire investigations strictly by ingestion time, since events can arrive late or out of order.
 
-### 7.5. Dữ liệu trùng và retry
+### 7.5. Duplicates and Retries
 
-Một hoạt động có thể tạo nhiều record, còn một record có thể được giao lại nhiều lần. Hai vấn đề này khác nhau.
+One operation can emit multiple records, while one record can be delivered multiple times. These are two different issues.
 
-Dedupe cần dùng khóa phù hợp với hợp đồng của nguồn, chẳng hạn kết hợp định danh nguồn và phạm vi. Không chỉ dựa vào timestamp và tên API.
+Deduplication must use keys matching the source's contract, such as combining source event ID and scope. Never rely solely on timestamp and API name.
 
-Khi hợp nhất dữ liệu, cần giữ khả năng giải thích:
+When coalescing records, preserve explainability:
 
-- Record nào là bản giao lại.
-- Record nào thuộc hoạt động khác.
-- Vì sao đã gộp.
-- Bản gốc nào hỗ trợ kết quả.
+- Which record is a redelivery.
+- Which record belongs to another operation.
+- Why records were merged.
+- Which raw record backs the result.
 
-Nếu đếm nhiều bản giao lại thành nhiều thao tác quản trị, cảnh báo và báo cáo sẽ sai.
+Counting redeliveries as separate admin actions distorts alerts and reports.
 
-## 8. Liên kết danh tính, phiên PAM và hoạt động cloud
+## 8. Correlating Identity, PAM Sessions, and Cloud Activity
 
-### 8.1. Chuỗi tương quan
+### 8.1. Correlation Chain
 
 ~~~text
-Danh tính doanh nghiệp hoặc workload
+Enterprise human or workload identity
                 |
                 v
-       Request / grant PAM
+       PAM request / grant
                 |
                 v
-       Sự kiện cấp phiên cloud
+       Cloud session issuance event
                 |
                 v
-       Hành động trên tài nguyên
+       Action on resource
                 |
                 v
-       Kết quả và trạng thái thực tế
+       Outcome and actual state
 ~~~
 
-Một role có thể được nhiều người và workload sử dụng. Cần dựa vào ngữ cảnh phiên, nguồn danh tính và sự kiện cấp phiên để truy ngược, không chỉ tên role.
+One role can be used by many humans and workloads. Trace back via session context, identity source, and session-issuance events—not just role names.
 
-### 8.2. Mức độ tin cậy của phép nối
+### 8.2. Join Confidence Levels
 
-Có thể phân loại kết quả tương quan:
+Correlation results can be classified as:
 
-- **Khớp xác định:** có định danh hoặc chuỗi bằng chứng được kiểm soát nối trực tiếp.
-- **Khớp theo quy tắc:** nối bằng các thuộc tính đã được xác định nhưng cần giả định.
-- **Chưa khớp:** thiếu dữ liệu hoặc không tìm được grant.
-- **Mâu thuẫn:** có nhiều ứng viên hoặc thông tin không nhất quán.
+- **Deterministic match:** direct link via controlled identifiers or evidence chain.
+- **Rule-based match:** joined via defined attributes requiring assumptions.
+- **Unmatched:** missing data or no grant found.
+- **Conflicting:** multiple candidates or inconsistent metadata.
 
-Không đổi một phép nối gần đúng theo thời gian thành khẳng định chắc chắn về người thực hiện.
+Never upgrade an approximate time-based join into a definite claim about the human executor.
 
-Nếu nhiều phiên dùng cùng tên trong cùng khoảng thời gian, cần thêm dữ liệu. Tên phiên hoặc mã ticket do client tự chọn không tự chứng minh danh tính hay phê duyệt.
+If multiple sessions share the same name during one window, require additional data. Client-chosen session names or ticket IDs do not prove identity or approval.
 
-### 8.3. Phân biệt người khởi tạo và principal trực tiếp
+### 8.3. Distinguish Initiator from Direct Principal
 
-Một người có thể tạo job rồi dịch vụ chạy job bằng service account khác. Audit cần giữ:
+A human can create a job that a service later runs under another service account. Audits should retain:
 
-- Người khởi tạo nếu có bằng chứng.
-- Workload hoặc dịch vụ thực thi.
-- Principal trực tiếp gọi API.
-- Chuỗi ủy quyền hoặc tham chiếu job.
-- Thời gian yêu cầu và thời gian thực thi.
+- Initiator where evidenced.
+- Executing workload or service.
+- Direct principal calling the API.
+- Delegation chain or job reference.
+- Request time and execution time.
 
-Không gán mọi hành động của dịch vụ cho người đã tạo tài nguyên từ nhiều tháng trước. Cần chứng minh mối liên kết với lần thực thi đang xét.
+Never blame every service action on the person who created the resource months earlier. Prove the link to the execution under review.
 
-### 8.4. Phiên tự động và workload
+### 8.4. Automated Sessions and Workloads
 
-Đối với pipeline, các dữ liệu có ích gồm:
+For pipelines, useful fields include:
 
-- Repository hoặc nguồn mã.
+- Repository or code source.
 - Workflow.
 - Run ID.
-- Phiên bản được phát hành.
-- Môi trường.
-- Danh tính workload.
-- Grant hoặc policy cho phép.
-- Role và tài nguyên đích.
+- Released version.
+- Environment.
+- Workload identity.
+- Authorizing grant or policy.
+- Target role and resources.
 
-Các thuộc tính chỉ có giá trị nếu nguồn và mapping được bảo vệ. Một biến môi trường do mã không tin cậy tự đặt không nên trở thành căn cứ duy nhất để quy trách nhiệm.
+Attributes have value only if source and mappings are protected. An environment variable set by untrusted code must not become sole attribution proof.
 
-## 9. Phát hiện hoạt động đặc quyền bất thường
+## 9. Detecting Anomalous Privileged Activity
 
-### 9.1. Bắt đầu từ hành vi và ranh giới
+### 9.1. Start from Behavior and Boundaries
 
-Các nhóm phát hiện thường có ích:
+Often useful detection categories:
 
-- Cấp quyền mới hoặc mở rộng trust.
-- Tạo credential ngoài quy trình.
-- Role tác nghiệp sửa policy hoặc audit.
-- Principal truy cập tài nguyên ngoài nhiệm vụ.
-- Sử dụng break-glass nhưng không có hồ sơ tương ứng.
-- Cấp hoặc refresh phiên sau khi grant đã kết thúc.
-- Thay đích log, filter, retention hoặc khóa mã hóa.
-- Khối lượng truy cập dữ liệu lệch đáng kể khỏi công việc đã xác nhận.
-- Hoạt động từ principal chưa có owner.
+- New privilege grants or widened trusts.
+- Out-of-band credential creation.
+- Operational roles editing policies or audits.
+- Principals accessing out-of-task resources.
+- Break-glass usage lacking matching records.
+- Session issuance or refreshes after grant closure.
+- Changing log destinations, filters, retention, or encryption keys.
+- Data-access volume diverging markedly from confirmed tasks.
+- Activity from ownerless principals.
 
-Cần định nghĩa sự kiện và ngữ cảnh cụ thể. Một rule chỉ kiểm tra tên role chứa admin có thể bỏ qua quyền đặc biệt với tên khác.
+Define concrete events and contexts. A rule checking only whether a role name contains `admin` misses high privileges with other names.
 
-### 9.2. Kết hợp điều kiện thay vì kết luận từ một tín hiệu yếu
+### 9.2. Combine Conditions Instead of Concluding from One Weak Signal
 
-Một địa chỉ IP mới không tự chứng minh bị chiếm quyền. Workload có thể đổi hạ tầng hoặc đi qua proxy. Một user agent lạ cũng có thể là công cụ hợp lệ.
+A new IP address does not prove compromise. Workloads shift infrastructure or traverse proxies. An unfamiliar user agent can be a legitimate tool.
 
-Tín hiệu mạnh hơn thường đến từ tổ hợp:
+Stronger signals typically come from combinations:
 
 ~~~text
-Phiên có quyền đặc biệt
-    + không nối được với grant hợp lệ
-    + truy cập tài nguyên ngoài nhiệm vụ
-    + thay cấu hình audit hoặc tạo quyền mới
+Session holding elevated privileges
+    + cannot correlate to valid grant
+    + accesses out-of-task resource
+    + edits audit settings or spawns new permissions
 ~~~
 
-Cần giữ bằng chứng cho từng điều kiện và thể hiện những phần chưa biết.
+Keep evidence for each condition and show unknowns explicitly.
 
-### 9.3. Truy vấn minh họa tìm sự kiện chưa nối được grant
+### 9.3. Illustrative Query Finding Unmatched Grants
 
 ~~~sql
 SELECT
@@ -514,380 +514,380 @@ WHERE action_category = 'privileged'
   AND correlation_status IN ('unmatched', 'conflict');
 ~~~
 
-Đây là SQL minh họa trên schema chuẩn hóa tự thiết kế, không phải truy vấn dùng trực tiếp cho một sản phẩm cụ thể.
+This is illustrative SQL over a custom normalized schema, not a query pasted directly into a specific product.
 
-Kết quả là danh sách cần kiểm tra. Nó có thể bao gồm:
+Results form a review list. They may represent:
 
-- Hoạt động ngoài quy trình.
-- Grant đến trễ.
-- Mapping phiên lỗi.
-- Workload hợp lệ chưa được onboarding.
-- Dữ liệu lịch sử thiếu.
+- Out-of-process activity.
+- Late-arriving grant records.
+- Broken session mappings.
+- Legitimate workloads not yet onboarded.
+- Missing historical data.
 
-Không tự kết luận mọi dòng là hành vi trái phép.
+Do not assume every returned row is unauthorized behavior.
 
-### 9.4. Hoạt động sau thời điểm kết thúc grant
+### 9.4. Activity After Grant Closure
 
-Cần phân biệt:
+Distinguish:
 
-- Phiên mới được cấp sau khi grant kết thúc.
-- Phiên cũ vẫn có quyền theo thời hạn credential.
-- Job đã nhận trước đó chạy sau.
-- Dịch vụ tiếp tục tác vụ bằng danh tính riêng.
-- Log đến muộn nhưng hành động xảy ra trước.
+- New sessions issued after grant closure.
+- Old sessions still authorized under credential lifetimes.
+- Previously submitted jobs running later.
+- Services continuing tasks under their own identities.
+- Delayed logs for actions occurring earlier.
 
-Rule phải dùng thời gian phát sinh và ngữ cảnh phù hợp, không chỉ thời gian nhận log. Kết luận phụ thuộc hợp đồng vòng đời quyền đã thiết kế.
+Rules must use occurrence time and right context, not merely log ingest time. Conclusions depend on the designed permission lifecycle contract.
 
-## 10. Phát hiện audit bị mất hoặc bị làm suy yếu
+## 10. Detecting Missing or Weakened Audits
 
-### 10.1. Mất log là một phát hiện riêng
+### 10.1. Missing Logs Is a Distinct Finding
 
-Không có sự kiện trong một cửa sổ có thể do:
+Zero events in a window can happen because:
 
-- Không có hoạt động.
-- Nguồn chưa được bật.
-- Filter đã loại loại sự kiện đó.
-- Đích ghi bị lỗi.
-- Collector mất quyền.
-- Parser không nhận schema.
-- Truy vấn sai account, thời gian hoặc loại log.
-- Người điều tra không có quyền xem dữ liệu.
-- Dữ liệu chưa tới.
-- Dữ liệu đã hết thời gian lưu.
+- No activity occurred.
+- The source was never enabled.
+- A filter dropped that event type.
+- The write destination failed.
+- The collector lost permissions.
+- The parser rejected the schema.
+- The query targeted the wrong account, time, or log type.
+- The investigator lacks permission to view the data.
+- Data has not arrived yet.
+- Data aged past retention.
 
-Do đó, “không thấy” là trạng thái cần giải thích, chưa phải bằng chứng rằng “không xảy ra”.
+Therefore, "not seen" is a state needing explanation, not proof of "did not happen."
 
-### 10.2. Theo dõi sức khỏe từ đầu tới cuối
+### 10.2. End-to-End Health Monitoring
 
-Các telemetry cần có:
+Required telemetry:
 
-- Trạng thái nguồn và cấu hình lựa chọn sự kiện.
-- Số lượng record được nguồn ghi hoặc giao khi có dữ liệu đó.
-- Lỗi giao nhận.
-- Backlog và tuổi record cũ nhất đang chờ.
-- Độ trễ ingest.
-- Tỷ lệ parse lỗi.
-- Sự kiện bị lọc hoặc loại.
-- Lỗi truy cập kho lưu và khóa mã hóa.
-- Kết quả kiểm thử tổng hợp.
+- Source status and event-selection settings.
+- Record counts emitted or delivered by the source where available.
+- Delivery errors.
+- Backlogs and oldest queued record age.
+- Ingest latency.
+- Parse failure rates.
+- Filtered or dropped events.
+- Archive and encryption-key access errors.
+- Synthetic test outcomes.
 
-Một biểu đồ số lượng log bằng không không phân biệt được môi trường yên tĩnh với pipeline hỏng nếu không có tín hiệu bổ sung.
+A log-count chart at zero cannot separate a quiet environment from a broken pipeline without extra signals.
 
-### 10.3. Kiểm thử tổng hợp
+### 10.3. Synthetic Testing
 
-Có thể định kỳ tạo hoạt động lành tính trong lab hoặc tài nguyên kiểm thử:
+Periodically generate benign activity in a lab or test resource:
 
-1. Dùng principal được xác định.
-2. Thực hiện hành động nhỏ đã được cho phép.
-3. Ghi thời gian và mã thử.
-4. Tìm sự kiện ở nguồn.
-5. Tìm bản gốc ở đích lưu.
-6. Tìm record chuẩn hóa.
-7. Kiểm tra tương quan và cảnh báo thử.
-8. Lưu độ trễ và kết quả.
+1. Use an identified principal.
+2. Execute a small permitted action.
+3. Record timestamp and test ID.
+4. Locate event at source.
+5. Locate raw record at archive.
+6. Locate normalized record.
+7. Verify correlation and test alert.
+8. Save latency and result.
 
-Một phép thử đi hết chuỗi giúp kiểm tra nhiều lớp hơn việc chỉ xác nhận collector đang chạy.
+An end-to-end probe tests far more layers than merely checking whether a collector process is running.
 
-Phép thử cần đủ tương đồng với loại hoạt động quan trọng. Một sự kiện control plane không chứng minh data audit của secret store cũng hoạt động.
+Probes must resemble critical activity types. One control-plane event does not prove secret-store data auditing works.
 
-### 10.4. Bảo vệ cấu hình audit
+### 10.4. Protecting Audit Configurations
 
-Những thay đổi cần được quản lý như hành động đặc quyền:
+Treat these edits as privileged actions:
 
-- Tắt nguồn hoặc đổi filter.
-- Xóa hoặc đổi sink.
-- Đổi policy kho log.
-- Rút ngắn retention.
-- Đổi khóa hoặc quyền giải mã.
-- Thay parser và mapping.
-- Tắt rule cảnh báo.
-- Tạo ngoại lệ bỏ qua principal.
+- Disabling sources or editing filters.
+- Deleting or changing sinks.
+- Editing log-store policies.
+- Shortening retention.
+- Swapping keys or decryption rights.
+- Editing parsers and mappings.
+- Disabling alert rules.
+- Adding principal-exclusion exceptions.
 
-Cần lưu ai thay đổi, lý do, cấu hình trước và sau khi có thể thu được, cùng kết quả kiểm thử sau thay đổi. Không để cùng một principal dễ dàng sửa cả hoạt động nghiệp vụ lẫn bằng chứng về hoạt động đó.
+Record who changed what, justification, before-and-after configs where retrievable, and post-change test results. Never let the same principal easily alter both business operations and evidence of those operations.
 
-## 11. Tính toàn vẹn và nguồn gốc bằng chứng
+## 11. Integrity and Evidence Provenance
 
-### 11.1. Toàn vẹn khác đầy đủ
+### 11.1. Integrity Differs from Completeness
 
-Tính toàn vẹn trả lời: bản ghi đang xét có bị thay đổi ngoài quy trình hoặc sau mốc được xác minh không?
+Integrity answers: was the record under review altered out-of-process or since a verified checkpoint?
 
-Tính đầy đủ trả lời: những hoạt động cần được ghi có thực sự được ghi, chuyển và giữ lại không?
+Completeness answers: were all activities required to be logged actually captured, delivered, and retained?
 
-Hai điều này không thay thế nhau:
+They do not replace each other:
 
 ~~~text
-Tệp không bị sửa
-    không đồng nghĩa
-Mọi hoạt động cần thiết đều nằm trong tệp
+Unmodified file
+    does not mean
+All required activities are inside the file
 ~~~
 
-Một bộ log hoàn toàn nguyên vẹn vẫn có thể thiếu data event vì chưa bật đúng nguồn.
+A 100% intact log set can still lack data events because the right source was never enabled.
 
-### 11.2. Ví dụ kiểm tra toàn vẹn CloudTrail
+### 11.2. CloudTrail Integrity Validation Example
 
-CloudTrail hỗ trợ digest có chữ ký và hash để kiểm tra log đã được giao có bị thay đổi hoặc thiếu theo cơ chế xác minh. Bật log file integrity validation làm hệ thống giao digest; việc bật không tự thực hiện thao tác validate. [Kiểm tra toàn vẹn log CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html).
+CloudTrail supports signed digests with hashes to verify whether delivered logs were altered or missing under its validation mechanism. Enabling log file integrity validation causes digests to be delivered; enabling it does not automatically run validation. [CloudTrail log file integrity validation](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-intro.html).
 
-Khi cơ chế validation bị tắt trong một giai đoạn, digest không được tạo cho các log được giao trong giai đoạn đó. Không coi bật lại là tự phục hồi chuỗi bằng chứng toàn vẹn của mọi khoảng trước đó. [Cấu trúc và chuỗi digest CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-digest-file-structure.html).
+If validation was disabled during a period, digests are not created for logs delivered during that period. Re-enabling it does not retroactively restore an unbroken integrity chain across prior gaps. [CloudTrail digest file structure](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-digest-file-structure.html).
 
-Thiết kế cần lưu phạm vi, thời gian và kết quả validate, không chỉ trạng thái “feature enabled”.
+Designs must store validation scope, timeframe, and results—not merely a `"feature enabled"` flag.
 
-### 11.3. Hash tự tính có giới hạn gì?
+### 11.3. Limits of Self-Computed Hashes
 
-Hash của một tệp khi xuất giúp kiểm tra bản sao có khớp tệp đã xuất hay không. Nó không tự chứng minh:
+Hashing an exported file checks whether a copy matches the exported file. It does not prove:
 
-- Tệp đến từ nhà cung cấp thật.
-- Tệp chưa bị sửa trước lúc tính hash.
-- Bộ dữ liệu đã đầy đủ.
-- Người sử dụng credential chính là chủ tài khoản.
-- Cấu hình thu thập đã đúng tại thời điểm sự cố.
+- The file came from the real provider.
+- The file was unaltered prior to hashing.
+- The dataset was complete.
+- The credential user was the account owner.
+- Collection settings were right at incident time.
 
-Cần nối hash với nguồn gốc, cách lấy dữ liệu, thời gian, người thực hiện và cơ chế xác minh tương ứng.
+Tie hashes to provenance, extraction method, timestamp, extractor, and applicable verification mechanisms.
 
-### 11.4. Hồ sơ xuất bằng chứng
+### 11.4. Evidence Export Package
 
-Một hồ sơ có thể gồm:
+A package can include:
 
-- Mã vụ việc.
-- Câu hỏi điều tra và phạm vi.
-- Nguồn log.
-- Khoảng thời gian và múi giờ.
-- Truy vấn và phiên bản truy vấn.
-- Filter, cách xử lý phân trang và dữ liệu đến trễ.
-- Danh sách tệp và hash.
-- Kết quả kiểm tra toàn vẹn nếu áp dụng.
-- Người thực hiện và thời điểm xuất.
-- Hạn chế, nguồn thiếu và giả định.
-- Lịch sử chuyển giao và truy cập hồ sơ.
+- Case ID.
+- Investigative question and scope.
+- Log sources.
+- Time range and timezone.
+- Query and query version.
+- Filters, pagination handling, and late data notes.
+- File list and hashes.
+- Integrity validation results if applicable.
+- Extractor and export time.
+- Limitations, gaps, and assumptions.
+- Chain of custody and access history.
 
-Bản chuẩn hóa hoặc bảng tổng hợp nên có tham chiếu tới dữ liệu gốc đủ để người khác kiểm tra lại kết luận trong phạm vi quyền được cấp.
+Normalized summaries or tables should reference raw records so others can re-verify conclusions within authorized permissions.
 
-## 12. Lưu giữ, dữ liệu nhạy cảm và quyền của người điều tra
+## 12. Retention, Sensitive Data, and Investigator Access
 
-### 12.1. Chọn retention theo nhu cầu đã xác nhận
+### 12.1. Pick Retention from Verified Needs
 
-Nhu cầu lưu có thể đến từ:
+Retention needs may come from:
 
-- Khoảng phát hiện sự cố.
-- Khả năng điều tra lại.
-- Chu kỳ rà soát quyền.
-- Yêu cầu nội bộ hoặc nghĩa vụ áp dụng.
-- Loại dữ liệu và chi phí truy xuất.
-- Khả năng khôi phục khóa và công cụ đọc dữ liệu.
+- Incident detection dwell time.
+- Re-investigation capability.
+- Access review cycles.
+- Internal requirements or applicable obligations.
+- Data types and retrieval costs.
+- Key recovery and data-reading tool longevity.
 
-Không áp một thời hạn tùy ý cho mọi nguồn. Cần ghi owner, căn cứ và cách xác minh dữ liệu còn đọc được trong toàn bộ khoảng cần giữ.
+Do not set one arbitrary retention across all sources. Record owner, basis, and how readability is verified throughout the required retention span.
 
-Thời gian lưu ở nguồn và thời gian lưu tại kho tập trung có thể khác nhau. Việc export phải xảy ra đủ sớm theo thiết kế để tránh mất dữ liệu trước khi chuyển.
+Source retention and central-archive retention can differ. Export early enough by design to avoid losing data before transfer.
 
-### 12.2. Audit log cũng chứa thông tin nhạy cảm
+### 12.2. Audit Logs Contain Sensitive Info Too
 
-Log có thể chứa:
+Logs can contain:
 
-- Định danh cá nhân hoặc workload.
-- Tên tài nguyên.
-- Địa chỉ mạng.
-- Tham số request.
-- Nội dung truy vấn.
-- Metadata khách hàng.
-- Thông tin lỗi có ngữ cảnh nghiệp vụ.
+- Personal or workload identifiers.
+- Resource names.
+- Network addresses.
+- Request parameters.
+- Query contents.
+- Customer metadata.
+- Error messages carrying business context.
 
-Không mặc định dữ liệu audit đã được làm sạch hoàn toàn. Cần kiểm tra thực tế và hạn chế việc thêm secret, token hoặc payload nhạy cảm vào các log do tổ chức tự tạo.
+Never assume audit data is completely sanitized. Inspect actual contents and avoid injecting secrets, tokens, or sensitive payloads into organization-generated logs.
 
-### 12.3. Giữ bản gốc và tạo bản dùng cho phân tích
+### 12.3. Keep Raw Originals and Produce Analysis Views
 
-Một cách thiết kế là bảo vệ bản gốc trong phạm vi hẹp, đồng thời tạo bản chuẩn hóa hoặc che dữ liệu cho nhóm sử dụng rộng hơn.
+One design pattern protects raw originals narrowly while providing normalized or masked views to wider teams.
 
-Việc che dữ liệu cần có:
+Masking needs:
 
-- Quy tắc rõ.
-- Phiên bản xử lý.
-- Giải thích trường nào đã bị thay đổi.
-- Kiểm soát quyền truy cập bản đầy đủ.
-- Khả năng nối lại trong điều tra được phép.
+- Clear rules.
+- Processing version.
+- Documentation of which fields changed.
+- Access controls on full originals.
+- Authorized re-linking during investigations.
 
-Không sửa âm thầm bản gốc rồi coi đó là dữ liệu nhà cung cấp đã giao.
+Never silently edit raw originals and pass them off as provider-delivered data.
 
-### 12.4. Quyền điều tra cũng là quyền đặc biệt
+### 12.4. Investigator Access Is Also Privileged
 
-Người điều tra có thể nhìn thấy thông tin trên nhiều môi trường. Áp dụng least privilege cho:
+Investigators can see data across many environments. Apply least privilege to:
 
-- Phạm vi account hoặc project.
-- Loại log.
-- Khoảng thời gian.
-- Khả năng xem trường nhạy cảm.
-- Khả năng xuất.
-- Thời hạn truy cập.
+- Account or project scope.
+- Log types.
+- Time ranges.
+- Ability to view sensitive fields.
+- Export rights.
+- Access duration.
 
-Các truy vấn và lần xuất bằng chứng cũng nên được audit theo yêu cầu của hệ thống. Không dùng tài khoản dùng chung cho mọi người điều tra.
+Investigator queries and evidence exports should also be audited per system requirements. Never share one account across all investigators.
 
-## 13. Quy trình rà soát và ứng phó
+## 13. Review and Response Workflows
 
-### 13.1. Rà soát theo tín hiệu và theo mẫu
+### 13.1. Signal-Driven and Sample-Based Reviews
 
-Có thể kết hợp:
+Combine:
 
-- Cảnh báo gần thời gian thực cho hành vi quan trọng.
-- Rà soát định kỳ các thay đổi quyền.
-- Đối soát phiên PAM với grant.
-- Kiểm tra mọi lần break-glass.
-- Lấy mẫu hoạt động đặc quyền theo mức tác động.
-- Kiểm tra nguồn log và ngoại lệ.
+- Near-real-time alerts for critical behaviors.
+- Periodic reviews of permission changes.
+- Reconciling PAM sessions with grants.
+- Checking every break-glass event.
+- Sampling privileged activity by impact tier.
+- Checking log sources and exceptions.
 
-Rà soát phải có owner và kết quả. Một dashboard được mở nhiều lần nhưng không có quyết định xử lý chưa chứng minh kiểm soát đang hoạt động.
+Reviews need owners and outcomes. Opening a dashboard repeatedly without acting on findings does not prove a control works.
 
-### 13.2. Trình tự điều tra tham khảo
+### 13.2. Reference Investigation Sequence
 
-1. Xác định câu hỏi, tài nguyên và khoảng thời gian ban đầu.
-2. Kiểm tra nguồn audit nào bao phủ hành động cần tìm.
-3. Bảo toàn dữ liệu liên quan và ghi nguồn gốc.
-4. Xác định principal trực tiếp và phiên.
-5. Nối tới người hoặc workload, grant và phê duyệt.
-6. Dựng timeline theo thời gian phát sinh.
-7. Kiểm tra quyền và cấu hình tại thời điểm sự kiện nếu có dữ liệu.
-8. Xác định tác động và các hành động phát sinh.
-9. Thực hiện biện pháp ngăn chặn theo runbook được phép.
-10. Xác minh hiệu lực và ghi giới hạn kết luận.
+1. Define initial question, resource, and time window.
+2. Check which audit sources cover the target action.
+3. Preserve relevant data and record provenance.
+4. Identify direct principal and session.
+5. Link back to human or workload, grant, and approval.
+6. Build timeline by occurrence time.
+7. Check permissions and configuration at event time if data exists.
+8. Identify impact and spawned actions.
+9. Execute containment per authorized runbook.
+10. Verify effectiveness and state conclusion limits.
 
-Policy hiện tại không nhất thiết là policy tại thời điểm sự cố. Nếu cần kết luận về quyền lúc đó, phải tìm lịch sử phù hợp hoặc ghi rõ chưa có bằng chứng.
+Current policy is not necessarily incident-time policy. Concluding what permissions existed then requires historical records or explicitly noting missing evidence.
 
-### 13.3. Không chờ audit hoàn hảo mới xử lý tác động đang diễn ra
+### 13.3. Do Not Wait for Perfect Audits to Stop Ongoing Impact
 
-Trong sự cố, bằng chứng có thể chưa đầy đủ. Có thể cần ngăn cấp phiên, chặn quyền hoặc cô lập workload theo quy trình ứng phó đã được cho phép.
+During incidents, evidence may be incomplete. You may need to block session issuance, restrict rights, or isolate workloads per authorized response procedures.
 
-Cần ghi rõ quyết định dựa trên dữ kiện nào, phần nào còn chưa biết và thời điểm hành động. Sau đó tiếp tục thu thập để xác định phạm vi.
+State clearly which facts supported the decision, what remains unknown, and timestamps of action. Then continue gathering data to bound scope.
 
-Tránh nhầm “chưa tìm thấy log” với “không có rủi ro”, nhưng cũng tránh khẳng định dữ liệu đã bị lấy chỉ vì thấy một lần cấp phiên.
+Avoid confusing "no logs found yet" with "no risk," yet avoid claiming data was exfiltrated solely because one session was issued.
 
-## 14. Tình huống thực hành: thiếu bằng chứng đọc báo cáo
+## 14. Practice Scenario: Missing Evidence of Report Reads
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Một người trực ca được cấp phiên đọc báo cáo Billing production theo GRANT-2841. Sau đó hệ thống cảnh báo có thay đổi policy của kho báo cáo.
+An on-call engineer received a session to read Billing production reports under `GRANT-2841`. Later, an alert fired on a policy edit to the report store.
 
-Nhóm điều tra tìm thấy:
+Investigators found:
 
-- Yêu cầu và phê duyệt PAM.
-- Sự kiện tạo phiên cloud.
-- Một sự kiện thay policy.
-- Không thấy sự kiện đọc object trong màn hình lịch sử quản trị.
+- PAM request and approval.
+- Cloud session-creation event.
+- One policy-edit event.
+- No object-read events in the management history screen.
 
-Một người kết luận: “Không có log đọc nên không có dữ liệu bị truy cập.”
+Someone concluded: "No read logs exist, so no data was accessed."
 
-### 14.2. Phân tích cần thực hiện
+### 14.2. Analysis Required
 
-Kết luận trên chưa có cơ sở đầy đủ. Cần xác định:
+That conclusion lacks sufficient foundation. Determine:
 
-- Màn hình hoặc nguồn đang xem có hiển thị data event không?
-- Data audit có được bật cho đúng kho và hành động tại thời điểm đó không?
-- Có filter hoặc exclusion nào không?
-- Dữ liệu nằm ở account, project hoặc region nào?
-- Người điều tra có quyền đọc loại log đó không?
-- Sự kiện có đến trễ hay nằm ngoài cửa sổ truy vấn không?
-- Phiên thay policy có đúng phiên được cấp không?
-- Có workload hoặc principal khác tham gia không?
+- Does the screen or source viewed display data events?
+- Was data auditing enabled on that exact store and action at the time?
+- Were any filters or exclusions active?
+- In which account, project, or Region does the data sit?
+- Does the investigator have permission to read that log type?
+- Did events arrive late or sit outside the query window?
+- Was the policy-editing session the exact issued session?
+- Were other workloads or principals involved?
 
-Nếu data audit chưa được bật, có thể không tái dựng được toàn bộ lịch sử đọc từ nguồn đó. Bật audit sau sự cố không tạo lại các sự kiện chưa từng được ghi.
+If data auditing was never enabled, full read history may be unrecoverable from that source. Enabling audits after an incident does not retroactively generate unrecorded events.
 
-### 14.3. Đầu ra cần nộp
+### 14.3. Required Deliverables
 
-- Timeline với sự kiện được xác minh và phần chưa biết.
-- Ma trận độ bao phủ tại thời điểm sự cố.
-- Chuỗi liên kết grant, phiên và hành động.
-- Đánh giá thay đổi policy và quyền hiệu lực liên quan.
-- Danh sách bằng chứng thay thế có thể dùng cùng giới hạn.
-- Kế hoạch xử lý khoảng trống audit.
-- Kết quả kiểm thử sau khi sửa.
-- Cách điều chỉnh báo cáo để không khẳng định vượt dữ liệu.
+- Timeline with verified facts and unknowns.
+- Coverage matrix at incident time.
+- Correlation chain linking grant, session, and actions.
+- Assessment of policy edit and related effective permissions.
+- List of usable alternate evidence with limits.
+- Remediation plan for the audit gap.
+- Post-fix verification results.
+- Revised report wording avoiding claims beyond data.
 
-Mục tiêu là đưa ra kết luận đúng mức bằng chứng, không phải buộc mọi vụ việc phải có câu trả lời chắc chắn về từng hành động.
+The goal is drawing conclusions matched to evidence strength, not forcing every case to claim certainty over every action.
 
-## 15. Kế hoạch kiểm thử nghiệm thu
+## 15. Acceptance Test Plan
 
-| Phép thử | Điều cần chứng minh |
+| Test | What to Prove |
 | --- | --- |
-| Thực hiện thay đổi IAM trên tài nguyên lab | Sự kiện quản trị tới nguồn và kho đích |
-| Đọc dữ liệu lab nhạy cảm giả | Data audit đúng hành động và tài nguyên |
-| Lấy secret giả | Có nguồn bằng chứng phù hợp với dịch vụ |
-| Request bị từ chối có chủ đích | Biết nguồn nào ghi và giới hạn trường hợp không ghi |
-| Cấp phiên qua PAM | Nối được danh tính, grant và phiên |
-| Principal dùng chung role | Không nhầm hai người hoặc hai workload |
-| Record giao lại | Dedupe không tạo số đếm giả |
-| Sự kiện đến trễ | Timeline dùng đúng thời gian và có cơ chế xử lý |
-| Schema có trường mới hoặc thiếu trường | Parser không bỏ dữ liệu âm thầm |
-| Đích log từ chối ghi trong lab | Phát hiện lỗi giao nhận và có khôi phục |
-| Thay cấu hình lựa chọn log | Có audit và kiểm thử độ bao phủ sau thay đổi |
-| Principal nghiệp vụ thử xóa bản log được bảo vệ | Bị hạn chế theo mô hình quyền |
-| Xuất hồ sơ điều tra | Có nguồn, truy vấn, danh sách tệp và kiểm tra bản sao |
-| Đọc dữ liệu lịch sử ở tầng lưu trữ cũ | Khôi phục và giải mã được trong yêu cầu |
-| Account hoặc project mới | Tự động hoặc theo quy trình đưa vào kiểm soát |
+| Make IAM edit on lab resource | Management event reaches source and destination |
+| Read dummy sensitive lab data | Data audit logs right action and resource |
+| Retrieve dummy secret | Evidence source appropriate for service exists |
+| Intentionally denied request | Know which source logs it and limits where not logged |
+| Issue session via PAM | Identity, grant, and session correlate |
+| Principals sharing a role | Two humans or two workloads never confused |
+| Redelivered record | Deduplication produces no false counts |
+| Late-arriving event | Timeline uses right time and handling works |
+| Schema has new or missing fields | Parser never silently drops data |
+| Log destination rejects writes in lab | Delivery failure detected and recovery works |
+| Modify log-selection config | Audited and coverage re-tested post-change |
+| Business principal tries deleting protected logs | Restricted per permission model |
+| Export investigation package | Includes source, query, file list, and copy checks |
+| Read historical data in cold tier | Restorable and decryptable within requirements |
+| New account or project | Brought under control automatically or per workflow |
 
-Mỗi phép thử cần đầu vào, tài nguyên được phép, sự kiện mong đợi, thời gian chờ phù hợp với nguồn và điều kiện PASS rõ ràng.
+Every test needs inputs, authorized resources, expected events, source-appropriate wait times, and clear PASS criteria.
 
-Không dùng một phép thử thành công để suy ra mọi account, dịch vụ và loại hoạt động đều đã được bao phủ.
+Never generalize one passing test across all accounts, services, and action types.
 
-## 16. Chỉ số đánh giá
+## 16. Evaluation Metrics
 
-### 16.1. Chỉ số độ bao phủ
+### 16.1. Coverage Metrics
 
-- Tỷ lệ phạm vi cloud đã có owner audit.
-- Tỷ lệ hành động đặc quyền quan trọng đã có nguồn được kiểm thử.
-- Số ngoại lệ chưa có bằng chứng phù hợp.
-- Thời gian onboarding account hoặc dịch vụ mới.
+- Percentage of cloud scopes with an assigned audit owner.
+- Percentage of critical privileged actions with tested log sources.
+- Count of exceptions lacking suitable compensating evidence.
+- Time to onboard new accounts or services.
 
-Mẫu số phải là danh mục hành động và phạm vi được xác nhận, không chỉ là những nguồn đã gửi log.
+Denominators must be the confirmed catalog of actions and scopes, not merely sources already sending logs.
 
-### 16.2. Chỉ số chất lượng và khả năng sử dụng
+### 16.2. Quality and Usability Metrics
 
-- Độ trễ ingest theo từng nhóm nguồn.
-- Tỷ lệ parse lỗi hoặc trường bắt buộc bị thiếu.
-- Tỷ lệ phiên nối được với grant.
-- Tỷ lệ sự kiện tương quan mâu thuẫn.
-- Kết quả kiểm tra toàn vẹn theo phạm vi áp dụng.
-- Tỷ lệ truy xuất thành công bằng chứng lịch sử.
-- Số lần pipeline mất log chưa được giải thích.
+- Ingest latency by source category.
+- Parse failure rate or missing mandatory fields rate.
+- Percentage of sessions matched to grants.
+- Percentage of conflicting correlation events.
+- Integrity validation results across applicable scopes.
+- Success rate retrieving historical evidence.
+- Count of unexplained pipeline log drops.
 
-### 16.3. Chỉ số vận hành
+### 16.3. Operational Metrics
 
-- Thời gian phát hiện và phân loại tín hiệu quan trọng.
-- Thời gian dựng chuỗi danh tính tới tài nguyên.
-- Tỷ lệ cảnh báo có kết luận và bằng chứng.
-- Số thay đổi audit chưa qua quy trình.
-- Tỷ lệ break-glass được hậu kiểm.
-- Thời gian xác minh hiệu lực sau biện pháp thu hồi.
+- Time to detect and triage critical signals.
+- Time to reconstruct identity-to-resource chains.
+- Percentage of alerts closed with conclusions and evidence.
+- Count of audit changes bypassing workflow.
+- Percentage of break-glass uses post-reviewed.
+- Time to verify effectiveness after revocation measures.
 
-Không tối ưu riêng số lượng cảnh báo. Ít cảnh báo có thể do kiểm soát tốt, cũng có thể do nguồn đã bị tắt hoặc rule không còn chạy.
+Do not optimize alert count alone. Few alerts can mean strong controls—or disabled sources and broken rules.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Có sự kiện assume-role thì đã biết phiên đọc những dữ liệu nào chưa?**
+**Does an assume-role event tell you which data the session read?**
 
-Chưa. Cần audit của hoạt động trên tài nguyên với độ bao phủ phù hợp.
+No. You need resource-activity audits with appropriate coverage.
 
-**Không thấy log có chứng minh hành động không xảy ra không?**
+**Does seeing no logs prove an action did not occur?**
 
-Chưa. Phải loại trừ khoảng trống thu thập, quyền xem, truy vấn sai, độ trễ và hết retention trước khi đưa ra kết luận phù hợp.
+No. Rule out collection gaps, read permissions, wrong queries, latency, and retention expiration before concluding.
 
-**Một bản log nguyên vẹn có chắc là đầy đủ không?**
+**Is an intact log set guaranteed complete?**
 
-Không. Toàn vẹn của bản ghi và độ bao phủ hành động là hai yêu cầu khác nhau.
+No. Record integrity and action coverage are two distinct requirements.
 
-**Hash tệp xuất có chứng minh nguồn dữ liệu đáng tin cậy không?**
+**Does an exported file's hash prove the data source is trustworthy?**
 
-Nó giúp kiểm tra bản sao khớp nội dung đã tính hash. Nguồn gốc và tính đầy đủ cần bằng chứng riêng.
+It verifies the copy matches the hashed contents. Provenance and completeness require separate evidence.
 
-**Role chung có đủ để quy trách nhiệm cho một người không?**
+**Is a shared role enough to hold one individual accountable?**
 
-Không. Cần ngữ cảnh phiên và chuỗi liên kết được kiểm soát tới người hoặc workload.
+No. You need session context and controlled correlation back to the human or workload.
 
-**Vì sao log sau khi grant kết thúc cần được phân tích cẩn thận?**
+**Why must logs arriving after grant expiry be analyzed carefully?**
 
-Có thể là sự kiện đến trễ, phiên cũ, job đã nhận hoặc dịch vụ dùng danh tính riêng. Cần dùng đúng thời gian và hợp đồng vòng đời quyền.
+They may be delayed events, old sessions, pre-submitted jobs, or services acting under separate identities. Use accurate timestamps and permission lifecycle contracts.
 
-**Có nên lưu toàn bộ token và secret để điều tra thuận tiện hơn không?**
+**Should full tokens and secrets be stored to make investigations easier?**
 
-Không. Chỉ thu dữ liệu cần thiết, bảo vệ thông tin nhạy cảm và tránh tạo thêm nguồn lộ credential.
+No. Collect only needed data, protect sensitive info, and avoid creating another credential leak vector.
 
-**Vì sao quyền sửa retention hoặc khóa mã hóa là quyền đặc biệt?**
+**Why is permission to edit retention or encryption keys a privileged permission?**
 
-Nó có thể làm mất khả năng giữ, đọc hoặc xác minh bằng chứng, ngay cả khi tài nguyên nghiệp vụ không bị sửa trực tiếp.
+It can destroy the ability to retain, read, or verify evidence, even without directly altering business resources.
 
-Cloud activity audit có giá trị khi người rà soát nối được quyết định cấp quyền với hoạt động thực tế, kiểm tra được nguồn gốc bằng chứng và hiểu phần dữ liệu còn thiếu. Trong Cloud PAM, thu thập đúng loại sự kiện, bảo vệ pipeline và kiểm thử khả năng truy vết là những công việc phải được duy trì cùng với quản lý role, phiên và credential.
+Cloud activity auditing delivers value when reviewers can tie authorization decisions to real activity, verify evidence provenance, and understand missing-data gaps. In Cloud PAM, collecting the right event types, protecting the pipeline, and testing traceability must be maintained alongside managing roles, sessions, and credentials.

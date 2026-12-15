@@ -1,25 +1,25 @@
-# Phân biệt chữ ký hợp lệ với token hợp lệ theo ngữ cảnh
+# Distinguishing a Valid Signature from a Contextually Valid Token
 
-## 1. Chữ ký hợp lệ chưa đủ để chấp nhận JWT
+## 1. A Valid Signature Alone Is Not Enough to Accept a JWT
 
-Một **JSON Web Token (JWT)** có thể mang các claims về chủ thể, bên nhận, thời hạn, phạm vi truy cập và ngữ cảnh nghiệp vụ. Với JWT được ký theo **JSON Web Signature (JWS)**, bên nhận có thể kiểm tra chữ ký để phát hiện nội dung bị thay đổi và xác minh chữ ký được tạo bằng khóa tương ứng.
+A **JSON Web Token (JWT)** can carry claims about the subject, intended recipient, expiration, access scope, and business context. For JWTs signed under **JSON Web Signature (JWS)**, recipients can verify the signature to detect content tampering and confirm the signature was produced with the matching key.
 
-Tuy nhiên, kết quả xác minh chữ ký chỉ trả lời một câu hỏi mật mã: **chữ ký trên dữ liệu này có hợp lệ theo thuật toán và khóa đang được sử dụng hay không?** Nó chưa trả lời các câu hỏi:
+However, signature verification answers only a single cryptographic question: **is the signature over these bytes valid for the algorithm and key currently being used?** It does not answer:
 
-- Khóa đó có thực sự thuộc issuer mà API tin cậy không?
-- Token có được phát hành cho API hiện tại không?
-- Token có đúng loại và đúng mục đích sử dụng không?
-- Token còn hiệu lực về thời gian không?
-- Claims có đáp ứng hợp đồng của API không?
-- Chủ thể có quyền thực hiện hành động trên tài nguyên cụ thể không?
+- Does that key genuinely belong to the issuer this API trusts?
+- Was the token issued for the current API?
+- Is the token of the right type and intended purpose?
+- Is the token still within its validity window?
+- Do the claims satisfy the API's contract?
+- Is the subject authorized to perform the action on the specific resource?
 
-Ví dụ, một token được ký đúng bởi hệ thống định danh dành cho API hồ sơ người dùng. Nếu API thanh toán nhận token đó và chỉ kiểm tra chữ ký, nó có thể chấp nhận một token được phát hành cho mục đích khác. Chữ ký vẫn đúng, nhưng việc sử dụng token tại API thanh toán là sai ngữ cảnh.
+For example, a token validly signed by the identity system for the user profile API. If the payments API receives that token and checks only the signature, it might accept a token minted for a completely different purpose. The signature is still valid, yet using the token at the payments API is out of context.
 
-**Chữ ký hợp lệ là một điều kiện cần trong nhiều hồ sơ JWT có ký; token hợp lệ theo ngữ cảnh còn phải vượt qua toàn bộ các kiểm tra về nguồn tin cậy, mục đích, thời gian, claims và quyền truy cập.**
+**A valid signature is a necessary condition in many signed JWT profiles; a contextually valid token must also pass all checks for trust source, purpose, time bounds, claims, and access authorization.**
 
-## 2. Chữ ký JWS chứng minh điều gì?
+## 2. What Does a JWS Signature Prove?
 
-Với JWS Compact Serialization, dữ liệu ký được tạo từ phần header đã mã hóa Base64URL và payload đã mã hóa Base64URL:
+With JWS Compact Serialization, the signing input is constructed from the Base64URL-encoded header and Base64URL-encoded payload:
 
 ~~~text
 BASE64URL(UTF8(protected header))
@@ -27,9 +27,9 @@ BASE64URL(UTF8(protected header))
   + BASE64URL(payload)
 ~~~
 
-Chữ ký được tính theo thuật toán JWS đã chọn trên signing input này. Khi xác minh thành công, bên nhận biết dữ liệu được ký không bị thay đổi kể từ khi chữ ký được tạo, với giả định thuật toán và khóa được triển khai đúng.
+The signature is computed using the selected JWS algorithm over this signing input. When verification succeeds, the recipient knows the signed bytes have not changed since the signature was generated, assuming proper algorithm and key implementation.
 
-Ví dụ token có payload:
+Example token payload:
 
 ~~~json
 {
@@ -41,98 +41,98 @@ Ví dụ token có payload:
 }
 ~~~
 
-Nếu chữ ký hợp lệ dưới khóa ký đã được xác minh thuộc issuer tin cậy, API có thể tin rằng issuer đã ký đúng nội dung payload này. Nhưng API vẫn phải kiểm tra token có dành cho mình không, claim có hợp lệ theo profile không và role có được phép dùng cho thao tác cụ thể không.
+If the signature is valid under a verified signing key belonging to a trusted issuer, the API can trust that the issuer signed this exact payload. Yet the API must still verify whether the token is meant for itself, whether claims satisfy the profile, and whether the role permits the specific operation.
 
-### 2.1. Chữ ký hợp lệ không chứng minh mọi claim là sự thật tuyệt đối
+### 2.1. A Valid Signature Does Not Prove Every Claim Is Ground Truth
 
-Chữ ký chứng minh nguồn ký theo khóa đã chọn và tính toàn vẹn của dữ liệu, chứ không chứng minh issuer đã lấy dữ liệu từ nguồn nghiệp vụ đúng. Nếu issuer bị cấu hình sai và ký role=admin dựa trên dữ liệu client tự khai báo, chữ ký vẫn hợp lệ.
+A signature proves key-based signing origin and data integrity, not that the issuer sourced data from authoritative business records. If a misconfigured issuer signs `role=admin` based on self-reported client input, the signature is still cryptographically valid.
 
-Do đó, độ tin cậy của claim còn phụ thuộc vào:
+Consequently, claim trustworthiness also depends on:
 
-- Quy trình xác thực chủ thể và client tại issuer.
-- Nguồn có thẩm quyền dùng để tạo từng claim.
-- Chính sách cấp scope, vai trò, tenant và entitlement.
-- Quy trình quản lý khóa ký và giới hạn ai được phép sử dụng khóa.
-- Hợp đồng giữa issuer với consumer về ngữ nghĩa claims.
+- Subject and client authentication processes at the issuer.
+- Authoritative data sources used to populate each claim.
+- Policies governing issuance of scopes, roles, tenants, and entitlements.
+- Signing key management and access controls limiting who may invoke the key.
+- The contract between issuer and consumer defining claim semantics.
 
-### 2.2. Chữ ký hợp lệ không làm payload bí mật
+### 2.2. A Valid Signature Does Not Make the Payload Confidential
 
-JWS cung cấp tính toàn vẹn và xác thực nguồn ký theo khóa, không mã hóa payload. Người giữ token thường có thể giải mã phần payload và đọc claims. Nếu cần bảo vệ tính bí mật, phải dùng cơ chế mã hóa thích hợp như JWE theo mô hình khóa được thiết kế đúng.
+JWS provides integrity and key-based signing authenticity, not payload encryption. Holders of the token can generally decode the payload segment and read claims. If confidentiality is required, use an appropriate encryption mechanism such as JWE under a properly designed key model.
 
-Mã hóa cũng không thay thế xác minh nguồn phát hành và chính sách truy cập. Một payload được giải mã thành công vẫn cần kiểm tra các ràng buộc của token.
+Encryption also does not replace issuer verification and access policy. A successfully decrypted payload must still pass token constraints.
 
-## 3. Những lớp kiểm tra để chấp nhận một JWT
+## 3. Verification Layers Required to Accept a JWT
 
-Một resource server nên xem việc chấp nhận token là một chuỗi kiểm tra có liên hệ với nhau. Các bước cụ thể phụ thuộc token profile, nhưng có thể chia thành các lớp:
+A resource server should treat token acceptance as an interconnected chain of checks. Exact steps depend on the token profile, yet can be organized into layers:
 
-| Lớp | Câu hỏi | Ví dụ kiểm tra |
+| Layer | Question | Example Checks |
 | --- | --- | --- |
-| Cấu trúc | Dữ liệu có đúng định dạng và giới hạn không? | Số phần, encoding, JSON hợp lệ, kích thước |
-| Thuật toán | Thuật toán có được hệ thống cho phép không? | Allowlist thuật toán, loại khóa phù hợp |
-| Khóa và issuer | Khóa xác minh có thuộc issuer được tin cậy không? | Cấu hình issuer, JWKS tin cậy, key use |
-| Chữ ký | Chữ ký có hợp lệ trên đúng signing input không? | JWS verification |
-| Loại token | Token có đúng mục đích và profile không? | typ, quy tắc phân biệt access token/ID token |
-| Issuer và audience | Token do đúng bên phát hành và dành cho API này không? | iss, aud |
-| Thời gian | Token đã có hiệu lực và chưa hết hạn chưa? | exp, nbf, iat, clock skew |
-| Schema và ngữ nghĩa | Claims có đáp ứng hợp đồng không? | Required claims, kiểu dữ liệu, miền giá trị |
-| Authorization | Chủ thể có quyền làm việc này trên tài nguyên này không? | Scope, entitlement, tenant, ownership, policy |
+| Structure | Is data properly formatted and within bounds? | Segment count, encoding, valid JSON, size limits |
+| Algorithm | Is the algorithm permitted by the system? | Algorithm allowlist, matching key type |
+| Key and Issuer | Does the verification key belong to a trusted issuer? | Issuer configuration, trusted JWKS, key use |
+| Signature | Is the signature valid over the exact signing input? | JWS verification |
+| Token Type | Does the token match the expected purpose and profile? | `typ`, rules separating access tokens from ID tokens |
+| Issuer and Audience | Was it emitted by the right issuer for this API? | `iss`, `aud` |
+| Time | Is the token active and not expired? | `exp`, `nbf`, `iat`, clock skew |
+| Schema and Semantics | Do claims meet the contract? | Required claims, data types, value ranges |
+| Authorization | Is the subject permitted this action on this resource? | Scope, entitlement, tenant, ownership, policy |
 
-Một token chỉ được chấp nhận khi các điều kiện bắt buộc theo profile và chính sách của API đều đạt. Không được xem một kết quả signature verification thành công là kết luận cuối cùng.
+A token is accepted only when all mandatory conditions of the profile and API policy pass. Never treat a successful signature verification result as the final authorization decision.
 
-## 4. Chọn thuật toán và khóa xác minh theo cấu hình tin cậy
+## 4. Selecting Algorithm and Verification Key from Trusted Configuration
 
-### 4.1. Không để header tự quyết định chính sách thuật toán
+### 4.1. Never Let the Header Decide Algorithm Policy
 
-JOSE header chứa tham số alg để chỉ thuật toán được dùng. Header nằm trong token đầu vào, nên trước khi xác minh chữ ký, nó là dữ liệu chưa đáng tin cậy.
+The JOSE header carries the `alg` parameter indicating the algorithm used. Because the header arrives inside the input token, it is untrusted data prior to signature verification.
 
-Resource server phải cấu hình trước danh sách thuật toán được phép cho issuer và loại token đang xử lý. Khi đọc alg, server chỉ chấp nhận giá trị nằm trong allowlist và tương thích với loại khóa đã cấu hình.
+The resource server must pre-configure permitted algorithms for the issuer and token type being handled. Upon reading `alg`, the server accepts only values in the allowlist compatible with the configured key type.
 
-Ví dụ, nếu profile chỉ cho phép RS256, token khai báo alg=none hoặc một thuật toán khác phải bị từ chối. Không tự động chấp nhận mọi thuật toán mà thư viện có thể hỗ trợ.
+For instance, if the profile permits only RS256, tokens declaring `alg=none` or another algorithm must be rejected. Never automatically accept every algorithm a library happens to support.
 
-Không để cùng một luồng xác minh diễn giải khóa RSA công khai như khóa HMAC bí mật hoặc ngược lại. Lỗi nhầm lẫn thuật toán/khóa có thể khiến kẻ tấn công tạo chữ ký mà verifier chấp nhận theo cách ngoài dự kiến.
+Never let the same verification flow interpret an RSA public key as an HMAC secret key or vice versa. Algorithm/key confusion bugs allow attackers to craft signatures accepted by verifiers in unintended ways.
 
-### 4.2. Khóa phải được ràng buộc với issuer
+### 4.2. Keys Must Be Bound to the Issuer
 
-Xác minh chữ ký bằng một khóa bất kỳ không đủ để kết luận token đến từ issuer mong đợi. Resource server cần biết khóa nào được phép xác minh token của issuer nào.
+Verifying a signature with just any key is insufficient to conclude the token originated from the expected issuer. The resource server must know which keys are authorized to verify tokens for which issuer.
 
-Với chữ ký bất đối xứng:
+With asymmetric signatures:
 
-- Issuer giữ khóa riêng để ký.
-- Resource server dùng khóa công khai tương ứng để xác minh.
-- Khóa công khai phải được lấy từ nguồn tin cậy đã gắn với issuer, chẳng hạn cấu hình/JWKS endpoint được đăng ký trước.
-- Chính sách phải kiểm tra mục đích sử dụng khóa, thuật toán tương thích và trạng thái khóa.
+- The issuer retains the private key for signing.
+- The resource server uses the matching public key for verification.
+- The public key must come from a trusted source bound to the issuer, such as a pre-registered configuration or JWKS endpoint.
+- Policy must check key usage purpose, compatible algorithm, and key status.
 
-Với HMAC, bên ký và bên xác minh cùng giữ bí mật. Bất kỳ thành phần nào có secret đều có khả năng tạo chữ ký hợp lệ. Vì vậy, chia sẻ một HMAC secret cho nhiều API làm mở rộng phạm vi các bên có thể phát hành token. Cần cân nhắc mô hình tin cậy và phạm vi ảnh hưởng trước khi chọn.
+With HMAC, signer and verifier hold the same secret. Any component possessing the secret can produce valid signatures. Sharing one HMAC secret across many APIs widens the set of parties capable of issuing tokens. Weigh the trust model and blast radius before choosing.
 
-### 4.3. kid chỉ là gợi ý tìm khóa
+### 4.3. `kid` Is Only a Key Lookup Hint
 
-kid thường giúp chọn một khóa trong tập khóa của issuer, đặc biệt khi xoay khóa. Nhưng kid nằm trong header chưa được xác minh; không được coi nó là bằng chứng khóa thuộc issuer.
+`kid` helps select a key within an issuer's key set, particularly during key rotation. However, `kid` resides in the unverified header; it must never be treated as proof the key belongs to the issuer.
 
-Quy tắc an toàn:
+Safety rules:
 
-- Chỉ tìm kid trong tập khóa đã gắn với issuer được cấu hình.
-- Không lấy khóa từ URL tùy ý trong token như jku hoặc x5u.
-- Không tự tin một khóa chỉ vì nó có kid trùng với giá trị trong token.
-- Nếu không tìm được khóa hợp lệ hoặc khóa không phù hợp thuật toán/profile, từ chối token.
-- Có quy trình cache và cập nhật JWKS để hỗ trợ key rotation nhưng không chấp nhận khóa ngoài nguồn tin cậy.
+- Look up `kid` strictly within the key set bound to the configured issuer.
+- Never fetch keys from arbitrary URLs in the token such as `jku` or `x5u`.
+- Never trust a key merely because its `kid` matches the value in the token.
+- If no valid key is found or the key does not match the algorithm/profile, reject the token.
+- Maintain JWKS caching and refresh workflows to support rotation without accepting keys outside trusted sources.
 
-Nếu hệ thống nhận token từ nhiều issuer, không dùng chung một kho khóa không phân biệt nguồn. Phải ràng buộc issuer, khóa và token profile trong cấu hình.
+If a system accepts tokens from multiple issuers, never share a single undifferentiated keystore. Bind issuer, keys, and token profiles explicitly in configuration.
 
-## 5. Xác minh issuer và audience sau khi kiểm tra chữ ký
+## 5. Verifying Issuer and Audience After Checking the Signature
 
-### 5.1. iss — token đến từ issuer nào?
+### 5.1. `iss` — Which Issuer Emitted the Token?
 
-Claim iss xác định bên phát hành theo hợp đồng JWT. Consumer phải so khớp nó với issuer được phép phát hành token cho API.
+The `iss` claim identifies the issuing party per the JWT contract. The consumer must match it against issuers authorized to mint tokens for the API.
 
-Không chỉ kiểm tra iss có tồn tại hoặc là chuỗi không rỗng. Ví dụ, API đơn hàng chỉ tin https://identity.example.org; token có iss là https://unknown.example.net phải bị từ chối dù chữ ký có thể hợp lệ dưới một khóa nào đó.
+Do not merely check whether `iss` exists or is a non-empty string. For example, an orders API trusts only `https://identity.example.org`; a token carrying `iss` set to `https://unknown.example.net` must be rejected even if its signature verifies under some key.
 
-Khi có nhiều issuer, mỗi issuer cần tập khóa, thuật toán và profile được cấu hình rõ. Có thể dùng giá trị iss chưa xác minh như một chỉ mục để tra trong danh sách issuer cố định, nhưng không được tạo niềm tin động hoặc tải khóa từ một địa chỉ bất kỳ chỉ vì token nêu ra issuer đó. Sau xác minh chữ ký, vẫn phải kiểm tra iss chính xác theo cấu hình.
+With multiple issuers, each issuer requires an explicitly configured key set, algorithm, and profile. You may use the unverified `iss` value as an index into a static list of known issuers, yet never establish dynamic trust or fetch keys from an arbitrary address simply because the token names that issuer. After signature verification, still validate `iss` strictly against configuration.
 
-### 5.2. aud — token dành cho ai?
+### 5.2. `aud` — Whom Is the Token Intended For?
 
-Claim aud xác định bên nhận dự kiến. Resource server phải xác nhận định danh của chính nó nằm trong audience được phép theo profile.
+The `aud` claim identifies the intended recipient. The resource server must confirm its own identifier appears in the permitted audience per profile.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -143,76 +143,76 @@ Ví dụ:
 }
 ~~~
 
-Token trên dành cho API hồ sơ. API thanh toán không được chấp nhận nó chỉ vì chữ ký hợp lệ và issuer được tin cậy. Token phải có audience phù hợp với API thanh toán.
+This token is intended for the profile API. The payments API must not accept it simply because the signature is valid and the issuer is trusted. The token must carry an audience matching the payments API.
 
-Theo RFC 7519, aud có thể là một chuỗi hoặc một mảng chuỗi. Consumer phải kiểm tra đúng dạng và ngữ nghĩa của profile, đồng thời so khớp audience chính xác; không dùng phép so khớp chuỗi con hoặc tiền tố lỏng lẻo.
+Per RFC 7519, `aud` can be either a single string or an array of strings. The consumer must validate format and profile semantics while matching audience values strictly; never use loose substring or prefix matching.
 
-### 5.3. Vì sao iss và aud phải đi cùng nhau?
+### 5.3. Why Must `iss` and `aud` Be Checked Together?
 
-Issuer đáng tin cậy có thể phát hành nhiều loại token cho nhiều dịch vụ. Một token từ issuer hợp lệ nhưng dành cho dịch vụ khác vẫn không hợp lệ tại API hiện tại. Ngược lại, token có aud trùng API nhưng do issuer không được tin cậy phát hành cũng phải bị từ chối.
+A trusted issuer may emit multiple token types for multiple services. A token from a valid issuer meant for a different service remains invalid at the current API. Conversely, a token whose `aud` matches the API yet comes from an untrusted issuer must also be rejected.
 
-Hãy kiểm tra đồng thời:
+Check simultaneously:
 
-- Issuer có được phép phát hành token cho profile này không?
-- Audience có đúng resource server đang xử lý không?
-- Tổ hợp issuer + audience có được cấu hình và cho phép không?
+- Is the issuer authorized to issue tokens for this profile?
+- Does the audience match the resource server handling the request?
+- Is the `issuer + audience` combination configured and permitted?
 
-## 6. Xác nhận đúng loại token và mục đích sử dụng
+## 6. Confirming Token Type and Intended Purpose
 
-### 6.1. Tránh token substitution và cross-JWT confusion
+### 6.1. Avoiding Token Substitution and Cross-JWT Confusion
 
-Một token có thể được ký đúng nhưng được phát hành cho mục đích khác. Nếu một API chấp nhận nhầm token loại khác, đây là lỗi **token substitution** hoặc **cross-JWT confusion**.
+A token can be validly signed yet issued for a different purpose. If an API mistakenly accepts a token of another type, this is **token substitution** or **cross-JWT confusion**.
 
-Ví dụ:
+Examples:
 
-- Dùng ID token của OpenID Connect làm access token để gọi API.
-- Dùng access token dành cho API hồ sơ tại API thanh toán.
-- Dùng token dành cho một loại thao tác như token ủy quyền giao dịch ở endpoint thông thường.
-- Dùng token từ issuer khác nhưng có claim names trùng nhau.
+- Using an OpenID Connect ID token as an access token to invoke an API.
+- Using an access token issued for the profile API at the payments API.
+- Using a token minted for one action type, such as a transaction-authorization token, at a regular endpoint.
+- Using a token from a different issuer that happens to share claim names.
 
-Chữ ký hợp lệ không loại bỏ các nhầm lẫn này. Consumer phải biết trước loại token mà endpoint chấp nhận và kiểm tra token theo đúng profile.
+A valid signature does not prevent these mix-ups. The consumer must know in advance which token type the endpoint accepts and validate the token against that exact profile.
 
-### 6.2. Dùng typ và các dấu hiệu profile đúng cách
+### 6.2. Using `typ` and Profile Indicators Properly
 
-JOSE header có thể chứa typ để biểu thị loại nội dung. Ví dụ, RFC 9068 quy định JWT access token có thể dùng media type at+jwt để phân biệt với JWT dùng mục đích khác.
+The JOSE header may contain `typ` to indicate content type. For instance, RFC 9068 specifies that JWT access tokens can use media type `at+jwt` to distinguish them from JWTs used for other purposes.
 
-typ chỉ là một phần của kiểm tra loại token. Nó không thay thế xác minh chữ ký, iss, aud, thời gian hoặc claims bắt buộc. Không chấp nhận token chỉ vì typ có giá trị mong đợi.
+`typ` is only one part of token-type verification. It never replaces signature verification, `iss`, `aud`, timestamps, or required claims. Never accept a token solely because `typ` holds an expected value.
 
-Nếu profile quy định một loại token cụ thể, hãy kiểm tra header và các claims theo toàn bộ profile. Không dùng một bộ kiểm tra chung quá rộng cho access token, ID token, refresh token hoặc token nội bộ có mục đích khác nhau.
+If a profile specifies a particular token type, validate both headers and claims against the full profile. Never share one overly broad validation pipeline across access tokens, ID tokens, refresh tokens, or internal tokens serving different purposes.
 
-### 6.3. Không chấp nhận unsecured JWT trong profile yêu cầu chữ ký
+### 6.3. Rejecting Unsecured JWTs in Profiles Requiring Signatures
 
-JWS định nghĩa thuật toán none cho chữ ký không bảo vệ. Một profile yêu cầu token được ký phải từ chối token alg=none và mọi dạng token không có cơ chế bảo vệ được cấu hình. Không hạ cấp từ chữ ký sang không chữ ký chỉ vì token hoặc client yêu cầu.
+JWS defines the `none` algorithm for unprotected payloads. Any profile requiring signed tokens must reject `alg=none` tokens and any token lacking the configured protection mechanism. Never downgrade from signed to unsigned merely because a token or client asks for it.
 
-## 7. Kiểm tra thời gian và vòng đời token
+## 7. Validating Timestamps and Token Lifecycle
 
-Chữ ký có thể vẫn hợp lệ sau khi token hết hạn. Vì vậy, xác minh chữ ký không thay thế kiểm tra thời gian.
+A signature can remain valid long after a token expires. Therefore, signature verification never replaces time validation.
 
-| Claim | Ý nghĩa | Kiểm tra thường cần |
+| Claim | Meaning | Typical Validation Required |
 | --- | --- | --- |
-| exp | Thời điểm hết hạn | Từ chối khi thời điểm hiện tại đã đến hoặc vượt quá exp, theo quy tắc clock skew của profile |
-| nbf | Thời điểm bắt đầu có hiệu lực | Không chấp nhận trước thời điểm nbf, tính đến clock skew được phép |
-| iat | Thời điểm phát hành | Kiểm tra hợp lý, không ở tương lai vượt giới hạn; áp dụng max token age nếu profile yêu cầu |
-| jti | Định danh JWT | Có thể dùng cho audit, thu hồi hoặc chống phát lại khi có cơ chế theo dõi tương ứng |
+| `exp` | Expiration time | Reject when current time reaches or exceeds `exp`, accounting for profile clock skew |
+| `nbf` | Not-before time | Reject prior to `nbf`, accounting for permitted clock skew |
+| `iat` | Issued-at time | Sanity check, not unreasonably far in the future; enforce max token age if profile requires |
+| `jti` | JWT ID | Usable for auditing, revocation, or anti-replay when paired with backing state tracking |
 
-iat không tự định nghĩa thời hạn token. jti có mặt cũng không tự làm token chỉ dùng một lần; resource server cần lưu trạng thái hoặc cơ chế chống replay phù hợp nếu muốn thực thi điều đó.
+`iat` does not define token expiration on its own. Presence of `jti` also does not automatically make a token single-use; the resource server needs state storage or an appropriate anti-replay mechanism to enforce one-time use.
 
-Các thời điểm exp, nbf, iat dùng NumericDate theo RFC 7519, tức số giây từ Unix epoch. Không diễn giải chúng như chuỗi ngày giờ hoặc số mili giây nếu profile không quy định chuyển đổi riêng.
+`exp`, `nbf`, and `iat` use NumericDate per RFC 7519, i.e., seconds from the Unix epoch. Never interpret them as datetime strings or milliseconds unless the profile specifies an explicit conversion.
 
-Clock skew nên nhỏ và được cấu hình rõ. Nếu cho phép sai lệch quá lớn, token hết hạn có thể tiếp tục được chấp nhận lâu hơn dự kiến.
+Allowed clock skew should be small and explicitly configured. Allowing excessive skew lets expired tokens remain accepted longer than intended.
 
-## 8. Kiểm tra schema và ngữ nghĩa claims
+## 8. Validating Claim Schema and Semantics
 
-Sau khi token vượt qua các kiểm tra mật mã và ngữ cảnh cơ bản, consumer cần xác nhận Claims Set đáp ứng hợp đồng:
+Once a token passes cryptographic and basic contextual checks, the consumer must confirm the Claims Set satisfies the contract:
 
-- Có đủ required claims theo token profile và API.
-- Kiểu dữ liệu JSON chính xác; không ép kiểu tùy tiện.
-- Giá trị nằm trong miền hợp lệ, đúng định dạng và giới hạn kích thước.
-- Không có tên claim trùng theo quy tắc parser an toàn.
-- Claims tùy biến được hiểu theo đúng issuer và profile.
-- Các quan hệ giữa claims nhất quán, ví dụ ngữ cảnh tenant và resource.
+- All required claims per token profile and API are present.
+- Exact JSON data types; no arbitrary type coercion.
+- Values lie within valid ranges, formats, and size limits.
+- No duplicate claim names per safe parser rules.
+- Custom claims interpreted strictly per issuer and profile.
+- Cross-claim relationships are consistent, e.g., tenant and resource context.
 
-Ví dụ token có chữ ký hợp lệ nhưng exp là chuỗi:
+Example of a validly signed token where `exp` is a string:
 
 ~~~json
 {
@@ -224,15 +224,15 @@ Ví dụ token có chữ ký hợp lệ nhưng exp là chuỗi:
 }
 ~~~
 
-Nếu profile yêu cầu NumericDate, exp phải là JSON number. Chuỗi chứa chữ số không tương đương với số. Consumer không nên tự ép kiểu để biến token sai schema thành hợp lệ.
+If the profile mandates NumericDate, `exp` must be a JSON number. A string containing digits is not equivalent to a number. Consumers should not coerce types to turn a schema-invalid token into a valid one.
 
-Claims tùy biến như tenant_id, roles hoặc permissions cần hợp đồng định nghĩa nguồn phát hành, kiểu, ý nghĩa và phạm vi. Tên claim trông có vẻ quen thuộc không tự chứng minh nó có cùng ngữ nghĩa giữa các issuer.
+Custom claims like `tenant_id`, `roles`, or `permissions` require a contract defining issuing source, type, semantics, and scope. Familiar-looking claim names do not guarantee identical semantics across issuers.
 
-## 9. Authorization: token hợp lệ vẫn có thể không được phép thực hiện hành động
+## 9. Authorization: A Valid Token May Still Be Unauthorized for an Action
 
-Xác thực token trả lời liệu request có mang một token được chấp nhận cho API hay không. Authorization trả lời chủ thể có được phép thực hiện hành động cụ thể trên tài nguyên cụ thể không.
+Token authentication answers whether a request carries an acceptable token for the API. Authorization answers whether the subject is allowed to execute a specific action on a specific resource.
 
-Giả sử token hợp lệ có:
+Suppose a valid token contains:
 
 ~~~json
 {
@@ -245,74 +245,74 @@ Giả sử token hợp lệ có:
 }
 ~~~
 
-Token có thể được chấp nhận cho API đơn hàng. Nhưng nếu người dùng gọi:
+The token is acceptable at the orders API. Yet if the user invokes:
 
 ~~~text
 GET /orders/order_999
 ~~~
 
-API vẫn cần kiểm tra:
+The API still needs to verify:
 
-1. Scope có cho phép thao tác đọc đơn hàng không?
-2. Đơn hàng có thuộc tenant_17 không?
-3. Người dùng có quyền xem đơn hàng cụ thể theo quan hệ sở hữu/chia sẻ không?
-4. Đơn hàng có đang ở trạng thái cho phép đọc không?
-5. Có chính sách bổ sung nào áp dụng cho tài nguyên này không?
+1. Does the scope permit reading orders?
+2. Does the order belong to `tenant_17`?
+3. Is the user permitted to view that specific order based on ownership/sharing rules?
+4. Is the order in a readable state?
+5. Do any additional policies apply to this resource?
 
-Nếu đơn hàng thuộc tenant khác, yêu cầu phải bị từ chối dù chữ ký, issuer, audience và thời gian đều hợp lệ.
+If the order belongs to a different tenant, the request must be denied even though signature, issuer, audience, and timestamps are all valid.
 
-Không đồng nhất scope với quyền trên mọi tài nguyên. Scope thường giới hạn loại thao tác ở mức API; authorization theo đối tượng còn cần kiểm tra quan hệ và trạng thái tài nguyên.
+Never equate scopes with permission across all resources. Scopes generally constrain operation classes at the API level; object-level authorization still requires checking resource relationships and state.
 
-## 10. Quy trình xác minh tổng thể
+## 10. End-to-End Verification Pipeline
 
-Một quy trình thực tế có thể tổ chức theo luồng sau:
+A practical pipeline can be structured as follows:
 
 ~~~text
-Nhận JWT
+Receive JWT
    |
    v
-Kiểm tra cấu trúc, kích thước và dạng token được hỗ trợ
+Validate structure, size, and supported token format
    |
    v
-Xác định profile/issuer dự kiến từ cấu hình tin cậy
+Determine expected profile/issuer from trusted config
    |
    v
-Đọc header chưa tin cậy để tra cứu trong allowlist
+Read untrusted header for allowlist lookup
    |
-   +--> alg có được phép?
-   +--> kid có thuộc tập khóa của issuer?
-   +--> key type/use có phù hợp?
-   |
-   v
-Xác minh chữ ký JWS
+   +--> Is alg permitted?
+   +--> Is kid in issuer's key set?
+   +--> Do key type/use match?
    |
    v
-Kiểm tra iss và aud chính xác
+Verify JWS signature
    |
    v
-Kiểm tra typ / token profile / mục đích
+Strictly validate iss and aud
    |
    v
-Kiểm tra exp, nbf, iat và trạng thái token nếu cần
+Validate typ / token profile / purpose
    |
    v
-Kiểm tra schema và ngữ nghĩa claims
+Validate exp, nbf, iat, and token state if needed
    |
    v
-Kiểm tra scope, tenant, quyền trên tài nguyên
+Validate claim schema and semantics
    |
    v
-Chấp nhận request hoặc từ chối
+Enforce scope, tenant, and resource permissions
+   |
+   v
+Accept request or reject
 ~~~
 
-Thứ tự triển khai chi tiết có thể khác tùy thư viện và profile. Một số thông tin header cần đọc trước để chọn khóa/thuật toán, nhưng chúng vẫn là dữ liệu chưa tin cậy và không được phép tự mở rộng chính sách. Claims payload không được dùng để cấp quyền trước khi chữ ký và các ràng buộc token đã được xác minh.
+Exact implementation order may vary by library and profile. Some header fields must be read early to select keys/algorithms, yet they remain untrusted data and must never broaden policy. Payload claims must never be used to grant access before the signature and token constraints are verified.
 
-## 11. Ví dụ: cùng chữ ký hợp lệ nhưng kết quả chấp nhận khác nhau
+## 11. Example: Same Valid Signature, Different Acceptance Outcomes
 
-Giả sử issuer https://identity.example.org phát hành token access cho hai API:
+Suppose issuer `https://identity.example.org` issues access tokens for two APIs:
 
-- API hồ sơ: https://api.profile.example.org
-- API đơn hàng: https://api.orders.example.org
+- Profile API: `https://api.profile.example.org`
+- Orders API: `https://api.orders.example.org`
 
 Token A:
 
@@ -338,95 +338,95 @@ Token B:
 }
 ~~~
 
-Giả sử cả hai token đều có chữ ký hợp lệ bằng khóa của issuer và còn hạn:
+Assume both tokens carry valid signatures under the issuer's key and remain unexpired:
 
-| Nơi nhận | Token A | Token B |
+| Receiver | Token A | Token B |
 | --- | --- | --- |
-| API hồ sơ | Có thể chấp nhận nếu các kiểm tra khác đạt | Từ chối vì sai audience |
-| API đơn hàng | Từ chối vì sai audience | Có thể chấp nhận nếu các kiểm tra khác đạt |
+| Profile API | Acceptable if remaining checks pass | Rejected due to wrong audience |
+| Orders API | Rejected due to wrong audience | Acceptable if remaining checks pass |
 
-Hai token đều có chữ ký hợp lệ. Sự khác biệt nằm ở ngữ cảnh sử dụng: audience và scope. Nếu API chỉ kiểm tra chữ ký mà bỏ qua aud, token A có thể bị dùng sai tại API đơn hàng.
+Both tokens have valid signatures. The difference lies in usage context: audience and scope. If an API checked only the signature while skipping `aud`, Token A could be misused at the Orders API.
 
-## 12. Chứng minh bên giữ token và sender-constrained token
+## 12. Proof of Possession and Sender-Constrained Tokens
 
-JWT bearer token thường có thể được sử dụng bởi bất kỳ bên nào nắm giữ token. Chữ ký hợp lệ không chứng minh request hiện tại được gửi bởi đúng client ban đầu đã nhận token.
+A JWT bearer token can typically be used by any party holding it. A valid signature does not prove the current request came from the original client that received the token.
 
-Trong một số kiến trúc, cần ràng buộc token với bằng chứng sở hữu khóa hoặc chứng thư của bên gửi (*sender-constrained token*). Ví dụ:
+In certain architectures, tokens must be bound to proof of possession of a sender key or certificate (*sender-constrained tokens*). Examples:
 
-- **Mutual TLS (mTLS) certificate-bound access token:** token được ràng buộc với chứng thư client; resource server kiểm tra kết nối TLS và claim ràng buộc theo profile.
-- **Demonstrating Proof of Possession (DPoP):** client gửi proof được ký bằng khóa riêng tương ứng; resource server kiểm tra proof, token binding và các ràng buộc như method/URI theo đặc tả.
+- **Mutual TLS (mTLS) certificate-bound access tokens:** the token is bound to a client certificate; the resource server verifies the TLS connection and binding claim per profile.
+- **Demonstrating Proof of Possession (DPoP):** the client sends a proof signed with its corresponding private key; the resource server validates the proof, token binding, and constraints such as HTTP method/URI per specification.
 
-Những cơ chế này bổ sung bằng chứng về bên gửi request. Chúng không thay thế xác minh chữ ký token, issuer, audience, thời gian hoặc authorization trên tài nguyên.
+These mechanisms add proof about the request sender. They do not replace verifying the token signature, issuer, audience, timestamps, or resource authorization.
 
-Nếu hệ thống không sử dụng sender constraint, hãy hiểu rõ rủi ro bearer token bị đánh cắp và giới hạn thời hạn, phạm vi, nơi lưu trữ và cách truyền token phù hợp.
+If a system does not use sender constraints, understand the risk of stolen bearer tokens and restrict lifetimes, scopes, storage locations, and transport channels accordingly.
 
-## 13. Các tình huống phải từ chối dù chữ ký hợp lệ
+## 13. Scenarios Requiring Rejection Despite a Valid Signature
 
-| Tình huống | Lý do từ chối |
+| Scenario | Reason for Rejection |
 | --- | --- |
-| Khóa xác minh không thuộc issuer được tin cậy | Không xác lập được nguồn phát hành hợp lệ |
-| alg không nằm trong allowlist | Vi phạm chính sách thuật toán |
-| iss không đúng issuer được cấu hình | Sai nguồn phát hành |
-| aud không chứa API hiện tại | Token dành cho resource khác |
-| Token là ID token nhưng endpoint yêu cầu access token | Sai loại token/mục đích |
-| exp đã qua | Token hết hạn |
-| Chưa đến nbf | Token chưa có hiệu lực |
-| Thiếu claim bắt buộc theo profile | Không đáp ứng hợp đồng |
-| Claim sai kiểu hoặc ngữ nghĩa | Claims Set không hợp lệ |
-| Scope không cho phép thao tác | Không có quyền ở mức chức năng |
-| Tài nguyên thuộc tenant khác | Không có quyền trên tài nguyên |
-| Trạng thái tài khoản hoặc entitlement đã bị thu hồi | Không còn đáp ứng chính sách hiện hành |
-| Sender constraint không khớp | Request không chứng minh được quyền sở hữu token |
+| Verification key does not belong to a trusted issuer | Cannot establish valid issuing provenance |
+| `alg` not in allowlist | Algorithm policy violation |
+| `iss` does not match configured issuer | Wrong issuing source |
+| `aud` does not contain current API | Token intended for another resource |
+| Token is an ID token yet endpoint expects an access token | Wrong token type/purpose |
+| `exp` has passed | Token expired |
+| `nbf` has not been reached | Token not yet active |
+| Missing mandatory claim per profile | Fails contract |
+| Claim has wrong type or semantics | Invalid Claims Set |
+| Scope does not authorize operation | Lacks functional permission |
+| Resource belongs to another tenant | Lacks permission on resource |
+| Account state or entitlement revoked | No longer meets active policy |
+| Sender constraint mismatch | Request fails proof-of-possession check |
 
-Các tình huống trên cho thấy chữ ký là một lớp bảo vệ trong quy trình, không phải giấy phép sử dụng token ở mọi nơi.
+These scenarios demonstrate that the signature is one protective layer in the pipeline, not an unrestricted license to use a token everywhere.
 
-## 14. Kiểm thử validation theo nhiều lớp
+## 14. Multi-Layer Validation Testing
 
-Nên kiểm thử riêng từng điều kiện và kết quả tổng thể:
+Test each condition individually as well as the end-to-end outcome:
 
-| Trường hợp kiểm thử | Chữ ký | Ngữ cảnh/claims | Kết quả |
+| Test Case | Signature | Context/Claims | Result |
 | --- | --- | --- | --- |
-| Token đúng issuer, audience, profile, còn hạn | Hợp lệ | Hợp lệ | Có thể tiếp tục authorization |
-| Payload bị sửa sau khi ký | Không hợp lệ | Không cần xét | Từ chối |
-| Chữ ký hợp lệ dưới khóa không được tin | Có thể hợp lệ về toán học | Sai nguồn | Từ chối |
-| Chữ ký hợp lệ, sai audience | Hợp lệ | Sai audience | Từ chối |
-| Chữ ký hợp lệ, token sai loại | Hợp lệ | Sai profile | Từ chối |
-| Chữ ký hợp lệ, token hết hạn | Hợp lệ | Sai thời gian | Từ chối |
-| Chữ ký hợp lệ, thiếu claim required | Hợp lệ | Sai schema | Từ chối |
-| Chữ ký hợp lệ, scope thiếu quyền | Hợp lệ | Không đủ quyền | Từ chối thao tác |
-| Chữ ký hợp lệ, tài nguyên ngoài tenant | Hợp lệ | Sai quyền tài nguyên | Từ chối thao tác |
-| Token bearer bị dùng từ client khác khi yêu cầu sender constraint | Hợp lệ | Proof/binding không khớp | Từ chối |
+| Token matches issuer, audience, profile, unexpired | Valid | Valid | May proceed to authorization |
+| Payload modified after signing | Invalid | Irrelevant | Reject |
+| Signature valid under untrusted key | Mathematically valid | Wrong source | Reject |
+| Valid signature, wrong audience | Valid | Wrong audience | Reject |
+| Valid signature, wrong token type | Valid | Wrong profile | Reject |
+| Valid signature, expired token | Valid | Invalid time | Reject |
+| Valid signature, missing required claim | Valid | Invalid schema | Reject |
+| Valid signature, insufficient scope | Valid | Lacks permission | Reject operation |
+| Valid signature, cross-tenant resource | Valid | Wrong resource permission | Reject operation |
+| Bearer token replayed by another client when sender constraint required | Valid | Proof/binding mismatch | Reject |
 
-Ngoài các trường hợp đơn lẻ, cần kiểm thử token substitution giữa issuer, audience và loại token; kiểm thử key rotation; kiểm thử kid không tồn tại; kiểm thử alg không được hỗ trợ; và kiểm thử cấu hình JWKS lỗi hoặc không khả dụng.
+Beyond isolated cases, test token substitution across issuers, audiences, and token types; key rotation; nonexistent `kid`; unsupported `alg`; and malformed or unavailable JWKS endpoints.
 
-## 15. Những lỗi triển khai thường gặp
+## 15. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ gọi hàm verify signature rồi chấp nhận | Token sai audience, hết hạn hoặc sai loại vẫn được dùng | Xây dựng validation theo token profile |
-| Tin alg trong header | Có thể chấp nhận thuật toán yếu hoặc nhầm loại khóa | Allowlist thuật toán từ cấu hình |
-| Dùng một tập khóa cho mọi issuer | Khóa đúng nhưng nguồn bị gán nhầm | Ràng buộc khóa với issuer |
-| Tải jku/x5u tùy ý từ token | Có nguy cơ tin khóa do bên gửi kiểm soát | Dùng nguồn khóa đã cấu hình |
-| Bỏ qua aud | Token của API khác bị sử dụng | Kiểm tra audience chính xác |
-| Không phân biệt access token và ID token | Cross-JWT confusion | Kiểm tra loại token và profile |
-| Chỉ kiểm tra iat mà không kiểm tra exp | Token có thể được dùng quá hạn | Kiểm tra đầy đủ vòng đời |
-| Xem jti tự động chống replay | Token có thể được phát lại | Có kho trạng thái/cơ chế replay protection |
-| Coi scope là quyền trên mọi tài nguyên | Truy cập chéo tenant hoặc đối tượng | Authorization theo tài nguyên |
-| Tin chữ ký là claim đúng nghiệp vụ | Issuer ký nhầm hoặc cấp quyền quá mức vẫn được chấp nhận | Kiểm soát quy trình phát hành và nguồn claims |
+| Calling verify-signature and immediately accepting | Wrong-audience, expired, or wrong-type tokens accepted | Build validation per token profile |
+| Trusting `alg` from the header | Can accept weak algorithms or wrong key types | Configured algorithm allowlist |
+| Sharing one keystore across all issuers | Valid key, misattributed source | Bind keys to issuers |
+| Fetching arbitrary `jku`/`x5u` from token | Risk of trusting sender-controlled keys | Use configured key sources |
+| Skipping `aud` | Tokens for other APIs accepted | Validate audience strictly |
+| Failing to distinguish access tokens from ID tokens | Cross-JWT confusion | Validate token type and profile |
+| Checking only `iat` without checking `exp` | Tokens can be used past lifetime | Enforce full lifecycle checks |
+| Assuming `jti` automatically stops replay | Tokens can still be replayed | Maintain state/replay-protection store |
+| Treating scopes as permission on every resource | Cross-tenant or cross-object access | Enforce resource-level authorization |
+| Assuming signature guarantees business correctness of claims | Misissued or over-privileged tokens still accepted | Control issuance workflows and claim sources |
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Chữ ký JWS hợp lệ chứng minh dữ liệu đã ký không bị thay đổi và chữ ký khớp với khóa xác minh đang dùng. Để kết luận token có thể được sử dụng, resource server còn phải xác lập khóa thuộc issuer tin cậy, kiểm tra thuật toán, loại token, audience, thời gian, schema và ngữ nghĩa claims.
+A valid JWS signature proves the signed data was not altered and matches the verification key used. To conclude a token is usable, the resource server must also verify that the key belongs to a trusted issuer and validate algorithm, token type, audience, timestamps, schema, and claim semantics.
 
-Ngay cả khi token vượt qua toàn bộ validation, API vẫn phải áp dụng authorization cho hành động và tài nguyên cụ thể. Với bearer token, chữ ký cũng không chứng minh người gửi request hiện tại là đúng chủ thể; nếu cần, dùng cơ chế sender constraint như mTLS hoặc DPoP.
+Even when a token passes full validation, the API must still enforce authorization for the specific action and resource. For bearer tokens, a signature also does not prove the current request sender is the legitimate subject; when required, use sender-constraint mechanisms like mTLS or DPoP.
 
-**Đừng dừng ở câu hỏi “chữ ký có đúng không?”. Hãy xác định token có được phát hành bởi bên mình tin cậy, dành cho đúng API, đúng mục đích, còn hiệu lực và đủ quyền cho hành động hiện tại hay không.**
+**Never stop at the question "is the signature valid?" Determine whether the token was issued by a party you trust, intended for the right API, used for the right purpose, currently valid, and authorized for the current action.**
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signing input, protected header và quy trình xác minh chữ ký JWS.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set, iss, sub, aud, exp, nbf, iat, jti và NumericDate.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm tra thuật toán, issuer/audience, loại token và phòng tránh cross-JWT confusion.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): hồ sơ access token JWT và nhận diện loại token bằng typ.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): ràng buộc access token với chứng thư client.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): cơ chế proof-of-possession cho access token.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signing input, protected header, and JWS signature verification flow.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set, `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, and NumericDate.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): validating algorithms, issuer/audience, token types, and preventing cross-JWT confusion.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and token-type identification via `typ`.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): binding access tokens to client certificates.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof-of-possession mechanism for access tokens.

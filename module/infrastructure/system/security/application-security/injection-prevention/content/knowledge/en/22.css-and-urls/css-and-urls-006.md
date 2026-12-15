@@ -1,105 +1,105 @@
-# Open redirect liên quan: kiểm soát URL đích trong CSS, HTML và luồng điều hướng
+# Related Open Redirects: Controlling Destination URLs in CSS, HTML, and Navigation Flows
 
-> **Chương:** CSS và URL  
-> **Bài học:** Open redirect liên quan  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Phạm vi gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** CSS and URLs  
+> **Lesson:** Related open redirects  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — studying injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax. Scope includes SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, alongside parameterization, output encoding, testing, and context-aware defense.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **open redirect** là gì, vì sao nó liên quan tới **URL injection**, **XSS/HTML injection** và các ranh giới tin cậy trong trình duyệt, nhưng không đồng nhất với những lỗ hổng đó.
-2. Phân biệt **HTTP redirect** qua header `Location` với **client-side navigation** bằng JavaScript, meta refresh hoặc link.
-3. Nhận biết những đầu vào dễ gây sai lệch URL: `//host`, dấu gạch chéo ngược, userinfo `@`, tên miền gần giống, percent encoding, Unicode, port, scheme và chuỗi điều hướng qua nhiều bước.
-4. Thiết kế chính sách ưu tiên **route ID/đích cố định**, hoặc chỉ cho phép origin/path đã xác định sau khi parse URL đúng chuẩn.
-5. Áp dụng các ví dụ Node.js/Express, Python/Flask và Java/Spring, xử lý login return path và liên kết đối tác mà không tin raw redirect URL từ request.
-6. Đánh giá trường hợp OAuth/OIDC, SSO, password reset, tracking links, short links, proxy và các API tự động theo redirect.
-7. Phân biệt **CSS `url()` gây tải tài nguyên** với **điều hướng trang**; đánh giá đồng thời CSS/URL injection và nguy cơ XSS ở những sink khác.
-8. Thiết kế unit, integration, browser, property-based tests và checklist review để kiểm tra **đích cuối, quyền và dữ liệu được truyền đi**.
+1. Explain what an **open redirect** is, and how it relates to **URL injection**, **XSS/HTML injection**, and browser trust boundaries without equating them.
+2. Distinguish **HTTP redirects** via the `Location` header from **client-side navigation** via JavaScript, meta refresh, or links.
+3. Recognize tricky URL inputs: `//host`, backslashes, `@` userinfo, lookalike domains, percent encoding, Unicode, ports, schemes, and multi-step navigation chains.
+4. Design policies preferring **route IDs/fixed destinations**, or allowing only explicit origins/paths after proper URL parsing.
+5. Apply Node.js/Express, Python/Flask, and Java/Spring examples to handle login return paths and partner links without trusting raw request redirect URLs.
+6. Evaluate OAuth/OIDC, SSO, password resets, tracking links, short links, proxies, and APIs that follow redirects automatically.
+7. Distinguish **CSS `url()` resource loading** from **page navigation**; evaluate CSS/URL injection alongside XSS risks at other sinks.
+8. Design unit, integration, browser, and property-based tests plus review checklists verifying **final destination, permissions, and transmitted data**.
 
-## 1. Open redirect là gì?
+## 1. What Is an Open Redirect?
 
-**Open redirect** (chuyển hướng mở, CWE-601) là một điểm trong ứng dụng cho phép **đầu vào chưa đáng tin cậy chọn đích điều hướng** ngoài chính sách mà ứng dụng chủ đích cho phép. Một ví dụ thường gặp là trang login có tham số `next`:
+An **open redirect** (CWE-601) is a flaw where an application lets **untrusted input pick a navigation destination** outside the policy the application intended to allow. A common example is a login page with a `next` parameter:
 
 ```text
 https://app.example.test/login?next=https://outside.example.test
 ```
 
-Sau khi xử lý, server trả:
+After processing, the server responds:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://outside.example.test
 ```
 
-Nếu ứng dụng luôn cho phép giá trị `next` điều khiển nguyên vẹn header `Location`, ai có thể tạo URL request có thể khiến website hợp lệ chuyển người truy cập tới một địa chỉ do họ chọn.
+If the application always lets `next` dictate the entire `Location` header, anyone who can craft a request URL can make a legitimate website redirect visitors to an address of their choosing.
 
-Rủi ro không chỉ là "người dùng bị chuyển tới trang khác": một link bắt đầu trên **domain đáng tin** có thể được lợi dụng để **đánh lừa người nhận**, phá các giả định trong luồng xác thực, làm rối các bộ lọc URL hoặc đưa ứng dụng tự động sang đích ngoài dự kiến.
+The risk is not merely "the user gets sent to another page": a link beginning on a **trusted domain** can be abused to **deceive recipients**, break authentication flow assumptions, confuse URL filters, or steer automated clients to unexpected targets.
 
-**Không phải mọi external redirect đều là lỗ hổng.** Một ứng dụng thương mại có thể chủ động đưa người dùng đến cổng thanh toán hoặc tài liệu đối tác. Sự khác biệt là **đích có nằm trong chính sách, được kiểm tra quyền và xuất phát từ cấu hình đáng tin hay không**.
+**Not every external redirect is a vulnerability.** A commerce app may intentionally route users to a payment gateway or partner documentation. The distinction lies in whether the **destination is within policy, authorized, and derived from trusted configuration**.
 
-## 2. Open redirect liên quan gì tới chương CSS và URL?
+## 2. How Do Open Redirects Relate to the CSS and URLs Chapter?
 
-Chương **CSS và URL** có nhiều điểm dữ liệu từ người dùng được đưa vào **URL-valued sinks**:
+The **CSS and URLs** chapter covers many points where user data enters **URL-valued sinks**:
 
-- `<a href>` và nút điều hướng: URL mà browser sẽ mở khi người dùng tương tác.
-- `window.location.assign(...)`, `location.href = ...` hoặc `location.replace(...)`: chuyển trang bằng JavaScript.
-- HTTP `Location`: server trả redirect response.
-- `<meta http-equiv="refresh">`: điều hướng theo cấu hình của trang.
-- `<form action>`: URL nhận dữ liệu form; không nhất thiết là redirect nhưng có thể làm dữ liệu được gửi sang origin khác.
-- CSS `url(...)` và `@import`: tham chiếu tài nguyên (ảnh, font, stylesheet); **thường không phải chuyển hướng top-level**.
-- URL trong SVG, iframe, media elements và các thuộc tính khác: mỗi sink có khả năng riêng.
+- `<a href>` and navigation buttons: URLs opened when users interact.
+- `window.location.assign(...)`, `location.href = ...`, or `location.replace(...)`: JavaScript page transitions.
+- HTTP `Location`: server-issued redirect responses.
+- `<meta http-equiv="refresh">`: page-configured navigation.
+- `<form action>`: URL receiving form data; not necessarily a redirect, yet can transmit data to another origin.
+- CSS `url(...)` and `@import`: resource references (images, fonts, stylesheets); **typically not top-level navigation**.
+- URLs inside SVG, iframes, media elements, and other attributes: each sink carries distinct capabilities.
 
-Điểm chung là **dữ liệu URL không chỉ là text hiển thị**. Nó có thể quyết định đích kết nối, đích điều hướng hoặc nơi gửi dữ liệu.
+The common thread is that **URL data is not just display text**. It can determine connection endpoints, navigation destinations, or where data is sent.
 
-**Open redirect** tập trung vào **quyền quyết định đích điều hướng**. **URL injection** có phạm vi rộng hơn, bao gồm cả URL tải tài nguyên, form submission và các API dùng URL. **CSS injection** liên quan tới khả năng điều khiển CSS grammar; một `url()` gây tải ảnh ngoài không tự biến thành HTTP redirect.
+**Open redirect** centers on **controlling navigation targets**. **URL injection** has broader scope, encompassing resource-loading URLs, form submissions, and URL-consuming APIs. **CSS injection** concerns controlling CSS grammar; a `url()` loading an external image does not automatically become an HTTP redirect.
 
-## 3. Luồng dữ liệu: từ request đến browser navigation
+## 3. Data Flow: From Request to Browser Navigation
 
 ```text
-Người dùng / request ngoài
+User / external request
          |
          |  ?next=..., form returnUrl, HTTP header
          v
-    Server/controller
+   Server/controller
          |
      +---+-------------------+
      |                       |
      v                       v
-Raw next làm Location   Route ID được kiểm tra
+Raw next as Location    Validated Route ID
      |                       |
      v                       v
-HTTP 30x Location        Internal fixed path
+HTTP 30x Location       Internal fixed path
      |                       |
      +-----------+-----------+
                  |
                  v
-          Trình duyệt nhận URL
+          Browser receives URL
                  |
           Parse scheme / host /
           path / query / fragment
                  |
                  v
-       Điều hướng tới đích thực tế
+       Navigate to actual target
                  |
           +------+-------+
           |              |
           v              v
-     Cùng origin       Origin ngoài
-       dự kiến         ngoài chính sách
+     Expected        External origin
+    same-origin      outside policy
 ```
 
-Cần bảo vệ ba lớp:
+Three layers require protection:
 
-1. **Input → redirect target:** không để raw user input chọn một URL ngoài phạm vi.
-2. **URL parsing → target thực tế:** dùng URL parser phù hợp thay vì so sánh substring hoặc nối chuỗi sai.
-3. **Navigation → business security:** không gửi token, mã xác thực, nội dung form hoặc dữ liệu người dùng tới đích ngoài ý định.
+1. **Input → redirect target:** never let raw user input select an out-of-scope URL.
+2. **URL parsing → actual target:** use a proper URL parser rather than substring matching or naive concatenation.
+3. **Navigation → business security:** never send tokens, auth codes, form data, or user data to unintended destinations.
 
-Một redirect không có script injection vẫn có thể nguy hiểm. Ngược lại, một URL được parse an toàn chưa chứng minh việc chuyển trang hợp lệ về **quyền và nghiệp vụ**.
+A redirect without script injection can still be dangerous. Conversely, a safely parsed URL does not prove the navigation is valid for **permissions and business logic**.
 
-## 4. HTTP redirect: Location và các mã 3xx
+## 4. HTTP Redirects: `Location` and 3xx Status Codes
 
-Một số response HTTP chuyển hướng:
+A redirecting HTTP response:
 
 ```http
 HTTP/1.1 303 See Other
@@ -107,66 +107,66 @@ Location: /dashboard
 Cache-Control: no-store
 ```
 
-Browser/client có thể đi theo URL trong `Location`. Các status phổ biến:
+Browsers/clients can follow the URL in `Location`. Common status codes:
 
-| Mã | Ý nghĩa quan trọng khi thiết kế |
+| Code | Key design meaning |
 |---|---|
-| `301 Moved Permanently` | Redirect lâu dài; browser/cache có thể ghi nhớ; không dùng tùy tiện cho đích động |
-| `302 Found` | Redirect tạm thời; lịch sử client có thể chuyển POST sang GET trong một số ngữ cảnh |
-| `303 See Other` | Phù hợp sau nhiều POST form khi muốn điều hướng sang GET để hiển thị kết quả |
-| `307 Temporary Redirect` | Giữ nguyên method/body theo semantics HTTP; phải cẩn thận đích ngoài |
-| `308 Permanent Redirect` | Giữ method/body và mang tính lâu dài; cần chính sách cache rõ |
+| `301 Moved Permanently` | Permanent redirect; browsers/caches may remember it; do not use casually for dynamic targets |
+| `302 Found` | Temporary redirect; historical clients may switch POST to GET in some contexts |
+| `303 See Other` | Suitable after POST forms when redirecting to a GET result page |
+| `307 Temporary Redirect` | Preserves method/body per HTTP semantics; exercise caution with external targets |
+| `308 Permanent Redirect` | Preserves method/body and is permanent; needs explicit cache policy |
 
-Không dùng các mã này theo thói quen nếu việc chuyển tiếp **request body** có thể mang thông tin nhạy cảm. Ví dụ một POST chứa dữ liệu người dùng mà nhận `307`/`308` sang origin ngoài có thể dẫn tới việc client gửi lại method/body theo quy tắc của nó.
+Avoid using these codes out of habit when forwarding a **request body** could leak sensitive data. For instance, a POST carrying user data that receives `307`/`308` to an external origin may cause the client to resend the method and body according to its rules.
 
-**Exit status HTTP 3xx không tự chứng minh an toàn.** Yếu tố quyết định là `Location`, hành vi client thực và chính sách chọn đích.
+**An HTTP 3xx status alone does not prove safety.** What decides safety is `Location`, real client behavior, and the target-selection policy.
 
-Nếu redirect phát sinh sau login hoặc form POST, một pattern phổ biến là **POST/Redirect/GET** với `303` về một path nội bộ được duyệt.
+When redirecting after login or a form POST, a common pattern is **POST/Redirect/GET** using `303` to an approved internal path.
 
-## 5. Client-side redirect khác server redirect
+## 5. Client-Side Redirects Differ from Server Redirects
 
-Ngoài HTTP `Location`, JavaScript có thể chuyển trang:
+Beyond HTTP `Location`, JavaScript can change pages:
 
 ```javascript
-// Không an toàn nếu nextUrl do client tùy ý điều khiển.
+// Unsafe if nextUrl is arbitrarily controlled by the client.
 const nextUrl = new URLSearchParams(location.search).get("next");
 window.location.assign(nextUrl);
 ```
 
-Các API thường gặp:
+Common APIs:
 
-- `location.href = url`: thay đổi URL, thường tạo navigation.
-- `location.assign(url)`: điều hướng và thường giữ lịch sử để back.
-- `location.replace(url)`: điều hướng thay entry lịch sử hiện tại.
-- `window.open(url, ...)`: mở một browsing context mới, còn phụ thuộc popup policy và target/rel.
-- `<a href=url>`: người dùng nhấn link; không phải chuyển trang ngay khi render.
-- `<meta http-equiv="refresh" content="0; url=...">`: browser có thể điều hướng theo nội dung meta tag.
+- `location.href = url`: changes URL, typically triggers navigation.
+- `location.assign(url)`: navigates and usually retains history for Back.
+- `location.replace(url)`: navigates, replacing the current history entry.
+- `window.open(url, ...)`: opens a new browsing context; also governed by popup policy and target/rel.
+- `<a href=url>`: user clicks a link; does not navigate immediately on render.
+- `<meta http-equiv="refresh" content="0; url=...">`: browser may navigate per meta tag content.
 
-Nếu `url` đến từ query parameter và được chuyển thẳng vào API điều hướng, đó là **client-side open redirect** khi đích nằm ngoài policy. Nó có thể tồn tại dù backend không bao giờ trả HTTP 30x.
+If `url` comes from a query parameter and passes straight into a navigation API, that is a **client-side open redirect** when the target lies outside policy. It can exist even when the backend never returns HTTP 30x.
 
-Một link đến site ngoài có thể là tính năng hợp lệ. Nhưng nếu ứng dụng tạo một link tự nhận là "Trở về ứng dụng" trong khi `href` do người dùng khác điều khiển, đó là **mất kiểm soát đích**.
+A link to an external site can be a valid feature. Yet if an app renders a link labeled "Return to app" while `href` is controlled by someone else, that is **loss of destination control**.
 
-## 6. Anti-pattern: phản chiếu thẳng returnUrl
+## 6. Anti-Pattern: Directly Reflecting `returnUrl`
 
-Ví dụ Express không an toàn:
+Unsafe Express example:
 
 ```javascript
 app.post("/login", (req, res) => {
-  // Giả sử xác thực đã thành công.
+  // Assume authentication succeeded.
   const next = req.body.next || "/dashboard";
   res.redirect(302, next);
 });
 ```
 
-Điểm yếu:
+Weaknesses:
 
-1. `next` là dữ liệu từ request, không phải đích được xác thực.
-2. Thay đổi `next` có thể chuyển người dùng sang website khác.
-3. Một số giá trị trông giống path nội bộ nhưng URL parser có thể coi là **network-path reference** hoặc URL absolute.
-4. Không có phân biệt origin/path được phép.
-5. Nếu dùng trong luồng login, ứng dụng tạo cho link điều hướng **vỏ bọc của domain đáng tin**.
+1. `next` is raw request data, not a verified destination.
+2. Altering `next` can send the user to another website.
+3. Values looking like internal paths may be treated by URL parsers as **network-path references** or absolute URLs.
+4. No separation between allowed origins and paths.
+5. In a login flow, the app wraps the redirect link in the **cover of a trusted domain**.
 
-Tương tự, các mẫu cần xem xét:
+Similarly, patterns needing review:
 
 ```python
 return redirect(request.args["next"])
@@ -180,54 +180,54 @@ window.location.href = queryParams.get("returnUrl");
 return "redirect:" + userProvidedTarget;
 ```
 
-Những đoạn trên là **anti-pattern khi giá trị có thể bị bên ngoài chọn tùy ý**. Không phải bản thân `redirect`, `Location` hoặc `location.href` luôn không an toàn.
+These are **anti-patterns whenever external parties can choose values freely**. `redirect`, `Location`, or `location.href` themselves are not inherently unsafe.
 
-## 7. Hậu quả và điều kiện khai thác
+## 7. Consequences and Exploitation Conditions
 
-Hậu quả có thể gồm:
+Impacts can include:
 
-- **Phishing/brand abuse:** URL bắt đầu ở domain quen thuộc rồi chuyển tới website lừa đảo.
-- **Vượt qua kiểm tra URL sơ sài:** một công cụ chỉ nhìn initial URL mà không xét đích sau redirect có thể bị đánh lừa.
-- **Sai luồng đăng nhập/SSO:** các bước điều hướng bị đổi và có thể làm lộ dữ liệu xác thực nếu kiến trúc hoặc cấu hình có đường truyền token/code không an toàn.
-- **Leaking qua URL/referrer:** query/fragment hoặc dữ liệu được đưa vào đích redirect ngoài policy có thể chứa thông tin nhạy cảm, tùy cơ chế và chính sách browser.
-- **Kết hợp với SSRF:** một HTTP client tự động follow redirect có thể kết nối tới địa chỉ mà chính sách chỉ kiểm tra ở hop ban đầu.
-- **Giao diện giả/nhầm tin cậy:** người dùng có thể nghĩ đích cuối vẫn thuộc ứng dụng vì link bắt đầu bằng domain thật.
+- **Phishing/brand abuse:** URLs begin on a familiar domain before redirecting to a deceptive website.
+- **Bypassing naive URL checks:** tools inspecting only the initial URL without checking post-redirect targets can be tricked.
+- **Breaking login/SSO flows:** altered navigation steps can expose auth data if the architecture or configuration transmits tokens/codes unsafely.
+- **Leakage via URL/referrer:** queries/fragments or data attached to out-of-policy redirect targets may contain sensitive info depending on mechanisms and browser policies.
+- **Chaining with SSRF:** an HTTP client that auto-follows redirects can connect to addresses bypassed after the initial-hop check.
+- **Spoofed UI/misplaced trust:** users may assume the final page still belongs to the app because the link began on the real domain.
 
-Không nên khẳng định open redirect **mặc nhiên** đọc được cookie, chiếm tài khoản hoặc thực thi mã. Trình duyệt có chính sách cookie theo origin/site; credential không được tự động trao cho domain không liên quan chỉ vì có redirect. Tác động thực tế cần được đánh giá theo luồng dữ liệu và quyền.
+Do not claim open redirects **automatically** steal cookies, take over accounts, or execute code. Browsers enforce origin/site cookie policies; credentials are not automatically sent to unrelated domains merely because of a redirect. Real impact must be assessed against data flows and privileges.
 
-Đặc biệt, đừng đặt mật khẩu, access token, session token hoặc mã bí mật trong URL `next` hay các query parameters được phép chuyển sang bên ngoài.
+In particular, never place passwords, access tokens, session tokens, or secrets inside `next` URLs or query parameters that could be forwarded externally.
 
-## 8. Những trường URL dễ khiến người review nhầm
+## 8. URL Edge Cases That Trip Up Reviewers
 
-Các chuỗi dưới đây là **test fixtures** để kiểm tra parser/validator, không phải lời mời chuyển người dùng thật đến website không được phép.
+The strings below are **test fixtures** for exercising parsers/validators, not invitations to redirect real users to disallowed websites.
 
-| Input ví dụ | Điều cần kiểm tra |
+| Example input | What to check |
 |---|---|
-| `/dashboard` | Path nội bộ được phép hay không |
-| `//outside.example.test/path` | Network-path reference có thể chọn host ngoài |
-| `///outside.example.test` | Slash normalization và parser differences |
-| `\\outside.example.test\path` | Backslash có thể được URL parser xử lý đặc biệt với một số scheme |
-| `https://outside.example.test` | Absolute URL chọn origin ngoài |
-| `https://app.example.test.outside.example.test` | Subdomain/suffix giả trông gần giống host đáng tin |
-| `https://app.example.test@outside.example.test` | `app.example.test` nằm ở phần userinfo, host thực ở sau `@` |
-| `https://app.example.test:444/path` | Port khác với origin chuẩn |
-| `http://app.example.test/path` | Scheme không phải HTTPS |
-| `https://APP.EXAMPLE.TEST/path` | Case normalization với hostname |
-| `/dashboard/../admin` | Dot-segment normalization có thể đổi path |
-| `/%2F%2Foutside.example.test` | Encoded slashes; các tầng decode có thể khác nhau |
-| `%2F%2Foutside.example.test` | Có decode trước khi validation/navigation không? |
-| `/dashboard?next=...` | Query ở đích nội bộ có mở redirect ở bước tiếp không? |
-| `/dashboard#fragment` | Fragment có mang dữ liệu nhạy cảm/ảnh hưởng client JS không? |
-| Input chứa CR/LF/control chars | Header handling và URL parsing có khác nhau không? |
-| Hostname Unicode/IDN | Canonicalization/punycode và policy tên miền |
+| `/dashboard` | Whether the internal path is permitted |
+| `//outside.example.test/path` | Network-path reference can select an external host |
+| `///outside.example.test` | Slash normalization and parser differences |
+| `\\outside.example.test\path` | Backslashes may receive special handling under some schemes |
+| `https://outside.example.test` | Absolute URL picking an external origin |
+| `https://app.example.test.outside.example.test` | Spoofed subdomain/suffix resembling a trusted host |
+| `https://app.example.test@outside.example.test` | `app.example.test` is in userinfo; actual host follows `@` |
+| `https://app.example.test:444/path` | Non-standard port differing from expected origin |
+| `http://app.example.test/path` | Non-HTTPS scheme |
+| `https://APP.EXAMPLE.TEST/path` | Hostname case normalization |
+| `/dashboard/../admin` | Dot-segment normalization may alter path |
+| `/%2F%2Foutside.example.test` | Encoded slashes; decoding layers may diverge |
+| `%2F%2Foutside.example.test` | Decoded before validation/navigation? |
+| `/dashboard?next=...` | Does query on internal target trigger another redirect? |
+| `/dashboard#fragment` | Does fragment carry sensitive data or influence client JS? |
+| Input with CR/LF/control chars | Do header handling and URL parsing differ? |
+| Unicode/IDN hostname | Canonicalization/punycode and domain policy |
 
-Không phải **mọi chuỗi** đều được browser hoặc backend diễn giải thành redirect ngoại vi. Kết quả phụ thuộc parser, scheme, framework và URL của document hiện tại. Bài test phải quan sát **URL đã parse và đích thực** trên stack production, không gán một semantics duy nhất cho toàn bộ runtime.
+Not **every string** is interpreted by browsers or backends as an external redirect. Outcomes depend on parser, scheme, framework, and current document URL. Tests must inspect the **parsed URL and actual target** on the production stack rather than assigning one universal semantics to all runtimes.
 
-## 9. Dấu gạch chéo kép: `//host`
+## 9. Double Slashes: `//host`
 
-Một URL bắt đầu bằng `//` thường là **network-path reference**. Khi được resolve tương đối với một URL HTTP(S), nó có thể giữ scheme của base và thay **host**.
+A URL starting with `//` is usually a **network-path reference**. When resolved relative to an HTTP(S) URL, it can inherit the base scheme while swapping the **host**.
 
-Ví dụ minh họa theo WHATWG URL parser:
+Illustrative example under the WHATWG URL parser:
 
 ```javascript
 const base = "https://app.example.test/login";
@@ -239,87 +239,87 @@ console.log(parsed.href);
 // https://outside.example.test/welcome
 ```
 
-Vì vậy validator kiểu:
+Thus a validator like:
 
 ```javascript
-// Sai: chỉ kiểm tra có bắt đầu bằng '/'.
+// Wrong: checks only for leading '/'.
 if (next.startsWith("/")) {
   res.redirect(next);
 }
 ```
 
-không đủ để khẳng định redirect chỉ đi trong ứng dụng.
+is not enough to guarantee redirects remain inside the application.
 
-Cách phòng vệ:
+Defenses:
 
-- Tốt nhất **không nhận raw path**: nhận route ID do server map.
-- Nếu phải nhận path, parse URL đúng với một base cố định và so sánh **origin**.
-- Kiểm tra path theo allowlist và tránh parser mismatch/double decoding.
-- Không chấp nhận giá trị do người dùng tùy ý thêm scheme, host hoặc port.
+- Best: **do not accept raw paths**; accept server-mapped route IDs.
+- If paths must be accepted, parse against a fixed base and compare **origin**.
+- Check paths against an allowlist and prevent parser mismatches/double decoding.
+- Reject inputs where callers arbitrarily inject schemes, hosts, or ports.
 
-## 10. Userinfo `@`: tên miền đáng tin có thể không phải host thực
+## 10. Userinfo `@`: A Trusted Domain Name Might Not Be the Real Host
 
-Một absolute URL có thể có dạng:
+An absolute URL can have the form:
 
 ```text
 https://user-info@host.example.test/path
 ```
 
-Phần trước `@` thuộc **userinfo**, không nhất thiết là hostname. Ví dụ:
+The portion before `@` is **userinfo**, not necessarily the hostname. Example:
 
 ```text
 https://app.example.test@outside.example.test/
 ```
 
-Trong cấu trúc URL này, host thực là `outside.example.test`. Một kiểm tra substring kiểu:
+In this URL structure, the real host is `outside.example.test`. A substring check like:
 
 ```javascript
 if (next.includes("app.example.test")) {
-  // CHƯA đủ an toàn.
+  // NOT yet safe.
 }
 ```
 
-có thể chấp nhận URL sai đích.
+can accept the wrong destination.
 
-Tương tự, `endsWith("example.test")` trên raw URL có thể bị đánh lừa bởi path/query hoặc bởi một hostname khác tùy cách viết. **Luôn parse thành URL object trước khi so sánh các trường có cấu trúc**, và so sánh host/origin theo chính sách rõ ràng.
+Likewise, raw `endsWith("example.test")` can be fooled by paths/queries or another hostname depending on spelling. **Always parse into a URL object before comparing structured fields**, and check host/origin per explicit policy.
 
-Nếu ứng dụng không cần username/password trong URL, nên reject URL có `url.username` hoặc `url.password` không rỗng, kể cả khi origin nằm trong allowlist.
+If the application does not need usernames/passwords in URLs, reject URLs with non-empty `url.username` or `url.password`, even when the origin is allowlisted.
 
-## 11. Canonicalization: parse một lần, kiểm tra đúng thành phần
+## 11. Canonicalization: Parse Once, Check the Right Fields
 
-URL có nhiều lớp biểu diễn:
+URLs have many representation layers:
 
-- Scheme và host có quy tắc case-insensitive ở những nơi tương ứng.
-- Hostname Unicode có thể được ánh xạ sang dạng ASCII (IDNA/punycode), tùy parser.
-- Port mặc định có thể được chuẩn hóa.
-- Dot segments có thể được rút gọn.
-- Percent-encoded characters có thể được giữ encoded hoặc decode ở các tầng khác nhau.
-- Backslash có ý nghĩa khác nhau tùy loại URL/scheme.
-- Forwarded headers/reverse proxies có thể khiến server tự dựng base URL không đúng.
+- Schemes and hosts follow case-insensitivity rules where applicable.
+- Unicode hostnames can map to ASCII (IDNA/punycode), depending on parser.
+- Default ports can be normalized away.
+- Dot segments can be collapsed.
+- Percent-encoded characters may stay encoded or be decoded at different layers.
+- Backslashes carry different meanings depending on URL type/scheme.
+- Forwarded headers/reverse proxies can cause servers to reconstruct wrong base URLs.
 
-**Sai lầm thường gặp:**
+**Common mistake:**
 
 ```text
-raw string -> decodeURIComponent nhiều lần -> kiểm tra bằng regex
-           -> đưa raw/phiên bản khác vào Location
+raw string -> decodeURIComponent multiple times -> check with regex
+           -> pass raw or another version to Location
 ```
 
-Điều này tạo nguy cơ **validate một giá trị nhưng navigate một giá trị khác**.
+This creates a **validate-one-value, navigate-another** flaw.
 
-Cách tiếp cận tốt:
+Good approach:
 
-1. Định nghĩa input contract: route ID, relative path hay absolute URL?
-2. Parse bằng thư viện URL phù hợp với **hệ thống sẽ sử dụng URL**.
-3. Kiểm tra scheme, origin/host/port, path, query, fragment theo chính sách.
-4. **Dùng chính kết quả đã kiểm tra** hoặc URL được tái tạo từ các thành phần an toàn để tạo `Location`.
-5. Tránh tự decode/encode nhiều lần; kiểm thử mọi biến đổi ở proxy, router, framework và browser.
-6. Nếu có backend/proxy khác resolve lại URL, xác minh canonicalization xuyên tầng.
+1. Define the input contract: route ID, relative path, or absolute URL?
+2. Parse with the URL library matching **the runtime that will consume the URL**.
+3. Check scheme, origin/host/port, path, query, and fragment per policy.
+4. **Use the exact validated result** or a URL reconstructed from safe components for `Location`.
+5. Avoid repeated manual decoding/encoding; test transformations across proxies, routers, frameworks, and browsers.
+6. If downstream backends/proxies re-resolve URLs, verify cross-layer canonicalization.
 
-**Không có regex duy nhất** bảo đảm sự tương thích giữa mọi URL parser. Khi đường điều hướng cần độ bảo đảm cao, route ID/constant target đơn giản hơn việc chấp nhận URI tùy ý.
+**No single regex** guarantees compatibility across all URL parsers. When high assurance is needed for navigation, route IDs/constant targets are simpler than accepting arbitrary URIs.
 
-## 12. Thiết kế ưu tiên: route ID thay cho URL
+## 12. Preferred Design: Route IDs Instead of URLs
 
-Thay vì nhận:
+Instead of accepting:
 
 ```json
 {
@@ -327,7 +327,7 @@ Thay vì nhận:
 }
 ```
 
-hãy nhận một lựa chọn nghiệp vụ có schema:
+accept a schema-constrained business selection:
 
 ```json
 {
@@ -335,7 +335,7 @@ hãy nhận một lựa chọn nghiệp vụ có schema:
 }
 ```
 
-Server tự ánh xạ:
+The server maps it itself:
 
 ```text
 home    -> /home
@@ -343,19 +343,19 @@ orders  -> /orders
 profile -> /account/profile
 ```
 
-Bảng route này:
+This route table:
 
-- Không cho người dùng chọn scheme, hostname hoặc port.
-- Không cho URL parser quyết định một đích ngoài từ input thô.
-- Dễ kiểm tra quyền với một route business cụ thể.
-- Không làm thay đổi policy khi domain/hosting có refactor.
-- Có thể dùng lại cho login, logout, profile update hoặc flow checkout.
+- Prevents users from choosing schemes, hostnames, or ports.
+- Prevents URL parsers from resolving external destinations from raw input.
+- Makes checking permissions for specific business routes straightforward.
+- Keeps policy stable across domain/hosting refactors.
+- Can be reused for login, logout, profile updates, or checkout flows.
 
-**Route ID là phương án mặc định tốt nhất** khi số đích hữu hạn. Nếu cần deep links phức tạp, dùng typed route+parameters, không chuyển sang raw URL chỉ để giảm code.
+**Route IDs are the best default** when destinations are finite. When complex deep links are needed, use typed route + parameters instead of falling back to raw URLs merely to write less code.
 
-## 13. Node.js/Express: redirect an toàn bằng allowlist route
+## 13. Node.js/Express: Safe Redirects with a Route Allowlist
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```javascript
 const express = require("express");
@@ -370,7 +370,7 @@ const ROUTES = new Map([
 ]);
 
 app.post("/login/finish", (req, res) => {
-  // Giả định middleware xác thực đã tạo req.user đáng tin.
+  // Assume auth middleware has populated trusted req.user.
   if (!req.user) {
     return res.sendStatus(401);
   }
@@ -391,25 +391,25 @@ app.post("/login/finish", (req, res) => {
     });
   }
 
-  // Đích đến từ constant server, không nối raw request URL.
+  // Destination comes from server constants, never raw request URLs.
   return res.redirect(303, destination);
 });
 ```
 
-Điểm bảo vệ:
+Safeguards:
 
-1. Không có lời gọi `res.redirect(choice)`.
-2. `Map` chỉ chứa giá trị do ứng dụng xác định.
-3. Lựa chọn không hợp lệ bị từ chối thay vì silently đi ra ngoài.
-4. `303` phù hợp với luồng POST/Redirect/GET đang minh họa.
-5. `req.user` phải xuất phát từ middleware xác thực và session management; đoạn code không mô tả toàn bộ login implementation.
-6. Một route hợp lệ vẫn cần kiểm tra **authorization** trước khi trả dữ liệu nhạy cảm ở trang đích.
+1. No `res.redirect(choice)` call.
+2. `Map` holds only app-defined constants.
+3. Invalid choices are rejected rather than silently going external.
+4. `303` matches the illustrated POST/Redirect/GET flow.
+5. `req.user` must come from proper authentication middleware and session management; the snippet does not depict a full login implementation.
+6. Even a valid route still requires **authorization** before serving sensitive data on the target page.
 
-Với route cần ID như `/orders/:id`, server phải kiểm tra ID theo schema, kiểm tra quyền rồi dựng URL từ route builder. Không chuyển nguyên `req.body.next` thành đích.
+For parameterized routes like `/orders/:id`, the server must validate the ID against a schema, check permissions, and build the URL from a route builder—never passing raw `req.body.next` as the destination.
 
-## 14. Python/Flask: url_for với endpoint được duyệt
+## 14. Python/Flask: `url_for` with Approved Endpoints
 
-Flask có `url_for` để tạo URL từ endpoint và tham số:
+Flask provides `url_for` to generate URLs from endpoints and arguments:
 
 ```python
 from flask import Flask, abort, redirect, request, url_for
@@ -424,11 +424,11 @@ ALLOWED_DESTINATIONS = {
 
 @app.post("/login/finish")
 def finish_login():
-    # Giả định current_user đã được xác thực bởi middleware.
+    # Assume current_user is authenticated by middleware.
     if not current_user.is_authenticated:
         abort(401)
 
-    # getlist cho phép phát hiện parameter lặp, tránh ambiguity.
+    # getlist detects duplicate parameters, avoiding ambiguity.
     values = request.form.getlist("continueTo")
     if len(values) > 1:
         abort(400)
@@ -441,28 +441,28 @@ def finish_login():
     return redirect(url_for(endpoint), code=303)
 ```
 
-Các endpoint `home`, `orders`, `profile` và biến `current_user` là thành phần ứng dụng giả định, phải được định nghĩa trong project thật.
+Endpoints `home`, `orders`, `profile` and `current_user` are assumed application components that must be defined in a real project.
 
-Lợi ích của thiết kế:
+Design benefits:
 
-- Input chỉ chọn **một khóa trong bảng được duyệt**.
-- `url_for` mặc định tạo đường dẫn ứng dụng thay vì lấy external target từ request.
-- Việc tạo path do framework/router chịu trách nhiệm, không phải nối URI string.
-- Không dựa vào HTTP `Host` do client gửi để dựng absolute redirect nếu chức năng không cần.
-- Kiểm thử xử lý parameter trùng và sai kiểu trước khi chuyển trang.
+- Input selects only **a key from an approved table**.
+- `url_for` generates application paths by default rather than pulling external targets from requests.
+- Path generation is handled by the framework/router rather than URI string concatenation.
+- Does not depend on client-sent HTTP `Host` to construct absolute redirects when unneeded.
+- Checks duplicate parameters and wrong types before redirecting.
 
-Đối với một route có tham số, hãy validate dữ liệu trước, sau đó gọi `url_for("order_detail", order_id=validated_id)` và kiểm tra quyền riêng tại endpoint đích.
+For parameterized routes, validate inputs first, then call `url_for("order_detail", order_id=validated_id)` and enforce authorization independently at the target endpoint.
 
-## 15. Java/Spring: tránh raw redirect prefix
+## 15. Java/Spring: Avoid Raw Redirect Prefixes
 
-Một ví dụ không an toàn:
+Unsafe example:
 
 ```java
-// Không an toàn nếu next do HTTP request điều khiển.
+// Unsafe if next is controlled by an HTTP request.
 return "redirect:" + next;
 ```
 
-Có thể dùng enum/allowlist để tránh lấy URL thô từ request:
+Use an enum/allowlist to avoid reading raw URLs from requests:
 
 ```java
 private static final Map<String, String> ROUTES = Map.of(
@@ -493,29 +493,29 @@ public String finishLogin(
 }
 ```
 
-Dù đoạn cuối còn nối `"redirect:"` với string, **string đó đến từ bảng constant server**, không phải từ input tùy ý. Đây là khác biệt bảo mật quan trọng.
+Although the final line still concatenates `"redirect:"` with a string, **that string comes from a server constant map**, never arbitrary input. That is the crucial security distinction.
 
-Ví dụ là snippet ở mức controller, cần imports và cấu hình Spring Security/CSRF thích hợp để dùng trong ứng dụng thật. Khi POST liên quan login, cần xem redirect status/method thực tế của framework và kiểm thử browser; không suy từ tên return value rằng `303` luôn được dùng.
+This snippet is controller-level and requires appropriate imports and Spring Security/CSRF configuration in a real app. When POST involves login, verify the framework's actual redirect status/method behavior in browsers rather than assuming `303` from the return syntax.
 
-## 16. Khi phải hỗ trợ path nội bộ do người dùng đề xuất
+## 16. When User-Suggested Internal Paths Must Be Supported
 
-Một sản phẩm có thể cần deep links sau login. Nếu không đủ dùng route ID, cần hợp đồng chặt hơn:
+A product may require post-login deep links. If route IDs do not suffice, enforce a stricter contract:
 
-- Chỉ chấp nhận **root-relative path**.
-- Bắt buộc bắt đầu bằng `/`, nhưng **không** là `//`.
-- Từ chối backslash và control characters trước khi parse.
-- Parse bằng base origin **do server sở hữu**, không dựa vào Host header chưa xác thực.
-- So sánh **origin** với base.
-- Chỉ cho các **path đã được liệt kê** hoặc route template có tham số được kiểm tra.
-- Query chỉ được chứa những keys và values đúng schema.
-- Không cho raw fragment nếu chức năng không yêu cầu.
-- Dùng kết quả đã được xây lại, không phát lại input nguyên văn.
+- Accept only **root-relative paths**.
+- Must start with `/`, yet **never** `//`.
+- Reject backslashes and control characters before parsing.
+- Parse against a **server-owned** base origin, never unverified `Host` headers.
+- Compare **origin** against the base.
+- Permit only **enumerated paths** or route templates with validated parameters.
+- Query strings may contain only schema-valid keys and values.
+- Disallow raw fragments unless required by the feature.
+- Use the reconstructed result, never echoing raw input verbatim.
 
-Một policy càng rộng thì số trường hợp canonicalization/routing phải test càng lớn. **Same-origin không đồng nghĩa an toàn nghiệp vụ** nếu path dẫn tới endpoint redirect khác hoặc hành động không được phép.
+The broader the policy, the more canonicalization/routing cases must be tested. **Same-origin does not equal business safety** if a path hits another redirect endpoint or an unauthorized action.
 
-## 17. Node.js: helper cho phép một tập path nội bộ hữu hạn
+## 17. Node.js: Helper Permitting a Finite Set of Internal Paths
 
-Ví dụ chính sách chặt cho ba path, không có query/fragment:
+Strict policy example for three paths with no query/fragment:
 
 ```javascript
 const APP_ORIGIN = "https://app.example.test";
@@ -531,7 +531,7 @@ function safeInternalPath(input) {
     return null;
   }
 
-  // Không chấp nhận control chars, backslash hoặc slash kép.
+  // Disallow control chars, backslashes, or double slashes.
   if (/[\u0000-\u001F\u007F\\]/u.test(input) ||
       !input.startsWith("/") ||
       input.startsWith("//")) {
@@ -550,38 +550,38 @@ function safeInternalPath(input) {
   if (parsed.search || parsed.hash) return null;
   if (!SAFE_PATHS.has(parsed.pathname)) return null;
 
-  // Tránh trả chính string đã trải qua normalization lạ.
+  // Avoid returning a string that underwent unexpected normalization.
   if (input !== parsed.pathname) return null;
 
   return parsed.pathname;
 }
 ```
 
-Đoạn này **cố ý khắt khe**, chỉ nhận đúng ba literal path. Nó không cố "sanitize" một deep link tùy ý.
+This snippet is **deliberately strict**, accepting only three exact literal paths. It does not try to "sanitize" arbitrary deep links.
 
-Tình huống:
+Cases:
 
 - `/orders` → `/orders`.
-- `//outside.example.test` → reject.
-- `/orders?next=...` → reject vì query không thuộc contract.
-- `/orders/../admin` → reject do path không khớp.
-- `https://outside.example.test` → reject.
-- Input Unicode hay percent-encoding trong một path thuộc allowlist có thể bị từ chối vì không có trong route contract.
+- `//outside.example.test` → rejected.
+- `/orders?next=...` → rejected because query is outside the contract.
+- `/orders/../admin` → rejected due to path mismatch.
+- `https://outside.example.test` → rejected.
+- Unicode or percent-encoded inputs on an allowlisted path are rejected for failing the route contract.
 
-Nếu yêu cầu query theo một schema, hãy parse `searchParams`, kiểm tra từng key/value, rồi dựng query bằng `URLSearchParams`; không mở `parsed.search` tùy ý. **Đừng nới helper để accept mọi same-origin URL** chỉ vì một tính năng mới cần thêm đích — hãy cập nhật route policy có kiểm thử.
+If schema-validated queries are required, parse `searchParams`, validate each key/value, and rebuild queries with `URLSearchParams`; never open `parsed.search` arbitrarily. **Do not loosen the helper to accept any same-origin URL** merely because a new feature adds a target—update the tested route policy instead.
 
-## 18. Redirect đối tác: dùng identifier và cấu hình đáng tin
+## 18. Partner Redirects: Use Identifiers and Trusted Configuration
 
-Không phải mọi redirect đều phải ở cùng origin. Ví dụ thanh toán yêu cầu chuyển sang cổng được duyệt.
+Not every redirect stays same-origin. Payments, for example, may require redirecting to an approved gateway.
 
-Không nên:
+Avoid:
 
 ```javascript
-// Không an toàn: client chọn absolute URL của đối tác.
+// Unsafe: client chooses partner's absolute URL.
 res.redirect(req.query.paymentUrl);
 ```
 
-Thay bằng identifier:
+Replace with identifiers:
 
 ```javascript
 const PARTNERS = new Map([
@@ -612,21 +612,21 @@ function buildPartnerLink(partnerId, publicReference) {
 }
 ```
 
-Chú ý:
+Notes:
 
-- Partner URL phải đến từ **cấu hình đáng tin đã được review**, không do caller nhập.
-- `publicReference` là ID **không bí mật**; không đưa access token/session secret vào external URL.
-- Quyền gọi partner workflow phải được server kiểm tra riêng.
-- Nếu partner URL cấu hình từ admin panel, quyền sửa cấu hình cũng cần được bảo vệ.
-- Nếu callback của partner quay về, xác thực response/state/signature theo protocol, không coi việc quay về domain ứng dụng là bằng chứng payment success.
+- Partner URLs must come from **reviewed trusted configuration**, never caller input.
+- `publicReference` is a **non-secret** ID; never put access tokens/session secrets in external URLs.
+- Permission to invoke the partner workflow must be checked independently on the server.
+- If partner URLs are configurable in an admin panel, editing permissions must also be protected.
+- When partner callbacks return, verify responses/state/signatures per protocol rather than treating returning to the app domain as proof of payment success.
 
-Với các flow nhạy cảm, ưu tiên **server-to-server confirmation** để kiểm tra trạng thái thanh toán thay vì tin query parameters trên trang trở về.
+For sensitive flows, prefer **server-to-server confirmation** to verify payment state instead of trusting query parameters on return pages.
 
-## 19. Nếu cần allowlist absolute URL, so sánh origin thật
+## 19. When Absolute URL Allowlists Are Needed, Compare True Origin
 
-Trong trường hợp phải nhận absolute URL cho một số origin được phép, hãy kiểm tra **parsed URL**, không kiểm tra raw substring.
+If absolute URLs must be accepted for certain permitted origins, inspect the **parsed URL**, never raw substrings.
 
-Ví dụ Node.js:
+Node.js example:
 
 ```javascript
 const ALLOWED_ORIGINS = new Set([
@@ -655,7 +655,7 @@ function approvedExternalUrl(raw) {
   if (url.username || url.password) return null;
   if (!ALLOWED_ORIGINS.has(url.origin)) return null;
 
-  // Ví dụ contract: chỉ phép xem tài liệu, không query/fragment.
+  // Example contract: article viewing only, no query/fragment.
   if (url.search || url.hash) return null;
   if (!url.pathname.startsWith("/articles/")) return null;
 
@@ -663,185 +663,185 @@ function approvedExternalUrl(raw) {
 }
 ```
 
-**Giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- Đây là kiểm soát đích ở **origin và một prefix path**, không phải authorization cho toàn bộ trang.
-- `startsWith("/articles/")` chỉ là giới hạn sơ bộ; nếu route tài liệu có IDs/ACL, hãy validate thêm **từng path segment** hoặc build từ ID.
-- URL có thể chứa percent-encoding, Unicode và dot-segments; cần integration test với **router thực tế của origin đích** nếu dựa vào path để áp chính sách.
-- Nếu đích allowed **tự có open redirect**, việc đi tới origin allowed chưa chắc bảo đảm **đích cuối** nằm trong policy.
-- HTTPS và tên miền nằm trong allowlist không thay đánh giá rủi ro khi chia sẻ dữ liệu qua query/path.
+- This constrains targets to an **origin and path prefix**, not page-level authorization.
+- `startsWith("/articles/")` is a coarse limit; if document routes carry IDs/ACLs, validate **each path segment** or build from IDs.
+- URLs can carry percent-encoding, Unicode, and dot-segments; run integration tests against the **target origin's real router** if policies depend on paths.
+- If an allowed origin **itself has an open redirect**, reaching an allowed origin does not guarantee the **final destination** stays in policy.
+- HTTPS and an allowlisted domain do not replace evaluating data-sharing risks via queries/paths.
 
-Với URL đối tác cụ thể, **constant URL + schema parameters** vẫn đơn giản và vững chắc hơn chấp nhận mọi URL trên origin đó.
+For specific partner URLs, **constant URL + schema parameters** remains simpler and stronger than accepting arbitrary URLs on that origin.
 
-## 20. Host header và reverse proxy: đừng lấy base URL từ nơi không tin cậy
+## 20. `Host` Headers and Reverse Proxies: Do Not Derive Base URLs from Untrusted Sources
 
-Một lỗi thiết kế khác là xây redirect bằng `Host` hoặc `X-Forwarded-Host` trực tiếp:
+Another design flaw is building redirects directly from `Host` or `X-Forwarded-Host`:
 
 ```text
 Client-controlled Host/X-Forwarded-Host
                 |
                 v
-        App dựng absolute URL
+      App builds absolute URL
                 |
                 v
          Location: https://...
 ```
 
-Ví dụ đáng review:
+Pattern worth reviewing:
 
 ```javascript
 const origin = "https://" + req.headers.host;
 res.redirect(origin + "/dashboard");
 ```
 
-Nếu deployment không giới hạn Host header và proxy forwarded headers, giá trị này có thể bị ảnh hưởng bởi request ngoài.
+If deployment does not constrain `Host` headers and proxy forwarded headers, external requests can influence this value.
 
-Phòng vệ:
+Defenses:
 
-- Dùng **public base URL cố định trong cấu hình** khi cần absolute URL.
-- Nếu phải dựa vào forwarded headers, chỉ tin chúng từ **reverse proxy đã định danh** và cấu hình trusted proxy đúng.
-- Từ chối Host ngoài allowlist theo hạ tầng/framework.
-- Không cho input tùy ý chọn protocol, hostname hay port.
-- Với redirect cùng ứng dụng, ưu tiên root-relative path `/dashboard`, không cần dựng absolute URL.
-- Test trực tiếp app sau proxy và đường truy cập không qua proxy nếu deployment cho phép.
+- Use a **fixed public base URL from configuration** when absolute URLs are required.
+- If relying on forwarded headers, trust them only from **explicitly identified reverse proxies** with proper trusted-proxy settings.
+- Reject unrecognized `Host` values at infrastructure/framework layers.
+- Never let arbitrary input select protocol, hostname, or port.
+- For same-app redirects, prefer root-relative paths like `/dashboard` rather than constructing absolute URLs.
+- Test the app both behind the proxy and via direct access if deployment exposes it.
 
-Đây có thể là **Host header injection / redirect poisoning** hơn là open redirect qua `next`; nhưng chung nguyên nhân là **lấy URL authority từ nguồn sai mức tin cậy**.
+This falls more under **Host header injection / redirect poisoning** than open redirects via `next`, yet shares the root cause of **taking URL authority from an insufficiently trusted source**.
 
-## 21. Query string, fragment và dữ liệu nhạy cảm
+## 21. Query Strings, Fragments, and Sensitive Data
 
-URL không chỉ gồm host/path. Query và fragment có thể chứa dữ liệu mà ứng dụng đọc hoặc chuyển tiếp.
+URLs involve more than host/path. Queries and fragments can carry data the app reads or forwards.
 
-Ví dụ:
+Example:
 
 ```text
 https://app.example.test/continue?next=/dashboard&state=...
 ```
 
-Lưu ý:
+Notes:
 
-- Không đưa token/password/session ID vào `next`, kể cả khi dự định chỉ redirect nội bộ.
-- Không tự append toàn bộ `request.query` lên URL đối tác; chỉ copy **những field đã duyệt**.
-- Không coi fragment `#...` là dữ liệu server luôn nhìn thấy: fragment thường được browser xử lý và **không gửi trong HTTP request-target**.
-- Client-side JavaScript có thể đọc `location.hash` rồi điều hướng hoặc dùng nó ở DOM sink; cần validate ở client/policy nơi dùng.
-- Redirect chain có thể làm query/fragment được bảo toàn hoặc xử lý theo các quy tắc khác nhau; test browser/protocol cụ thể khi dữ liệu nhạy cảm có mặt.
-- Một số hệ thống dùng signed state hoặc short-lived authorization codes; không tự xây một "mã xác thực" bằng cách encode raw URL.
+- Never put tokens/passwords/session IDs inside `next`, even when intending an internal redirect only.
+- Never blindly copy all of `request.query` onto partner URLs; copy only **explicitly approved fields**.
+- Do not assume fragments `#...` reach the server: fragments are normally handled in the browser and **not sent in the HTTP request-target**.
+- Client-side JavaScript can read `location.hash` and navigate or pass it to DOM sinks; validate on the client/policy at the point of use.
+- Redirect chains can preserve or transform queries/fragments per varying rules; test specific browser/protocol behavior when sensitive data is present.
+- Some systems use signed state or short-lived authorization codes; never invent an "auth token" by encoding raw URLs.
 
-**Đừng làm lộ mã OAuth, reset password token hoặc dữ liệu riêng qua public URL và logs** chỉ vì cần "quay lại màn hình trước".
+**Never leak OAuth codes, password reset tokens, or private data in public URLs and logs** merely to "return to the previous screen."
 
-## 22. OAuth/OIDC: redirect_uri phải có chính sách riêng
+## 22. OAuth/OIDC: `redirect_uri` Requires Dedicated Policy
 
-OAuth/OIDC dùng redirect để đưa trình duyệt từ ứng dụng tới authorization server rồi quay về **redirect URI** của client. Đây là một luồng có đặc quyền, không thể áp dụng mẫu `res.redirect(req.query.next)` tùy ý.
+OAuth/OIDC uses redirects to send the browser from the application to the authorization server and back to the client's **redirect URI**. This is a privileged flow where casual `res.redirect(req.query.next)` patterns do not belong.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-1. Client cần đăng ký/sử dụng các **redirect URIs hợp lệ theo quy tắc của provider**; không cho attacker chọn một URI bất kỳ.
-2. Authorization server cần kiểm tra redirect URI đúng chính sách; với web clients, đăng ký URI cụ thể và **so khớp chính xác** là lựa chọn quan trọng, ngoại lệ nào phải tuân đúng tiêu chuẩn/provider.
-3. OAuth client không nên đưa code/token nhận được tới raw `next` sau callback.
-4. Sử dụng `state` đúng mục đích chống CSRF/ràng buộc phiên; khi cần quay về màn hình trong app, gắn state với một **route ID đã duyệt** ở server.
-5. PKCE giúp bảo vệ authorization code flow trong những tình huống phù hợp; nó **không thay** kiểm tra redirect URI và authorization state.
-6. Không tin query `redirect_uri` hoặc `returnUrl` từ người dùng làm URL callback chính thức của client.
-7. Không truyền thông tin bí mật qua redirect đối tác chỉ vì domain trông đáng tin.
+1. Clients must register/use **valid redirect URIs per provider rules**; never let attackers choose arbitrary URIs.
+2. Authorization servers must validate redirect URIs per policy; for web clients, registering specific URIs with **exact matching** is vital, and any exceptions must follow standards/provider guidance.
+3. OAuth clients must not forward received codes/tokens to raw `next` after callbacks.
+4. Use `state` properly for CSRF protection/session binding; when returning to an in-app screen, tie state to a server-side **approved route ID**.
+5. PKCE protects authorization code flows where applicable; it **does not replace** redirect URI validation and authorization state.
+6. Never trust user-supplied `redirect_uri` or `returnUrl` queries as the client's official callback URL.
+7. Never pass secrets across partner redirects simply because a domain looks trusted.
 
-Một open redirect trên origin liên quan OAuth có thể làm tăng rủi ro trong **một số cấu hình luồng, URI matching hoặc cách truyền credentials**. Nhưng không phải mọi open redirect đều tự động dẫn đến đánh cắp authorization code: cần đánh giá **các bước và chính sách thực tế**.
+An open redirect on an OAuth-related origin can elevate risk under **certain flow configurations, URI matching rules, or credential-passing modes**. Yet not every open redirect automatically steals authorization codes: evaluate the **actual steps and policies**.
 
-## 23. Mẫu OAuth login flow an toàn hơn với state và route ID
+## 23. Safer OAuth Login Flow with State and Route IDs
 
-Một thiết kế ở mức hệ thống:
+System-level design:
 
 ```text
-User chọn "continueTo=orders"
+User selects "continueTo=orders"
           |
           v
-App validate route ID
+App validates route ID
           |
           v
-App tạo OAuth transaction:
+App creates OAuth transaction:
   state = opaque random value
   allowedReturnRoute = "orders"
   session binding + expiry
           |
           v
-Authorization request dùng redirect_uri cố định
+Authorization request uses fixed redirect_uri
           |
           v
-Provider xác thực/redirect tới callback đã đăng ký
+Provider authenticates/redirects to registered callback
           |
           v
-App kiểm tra state, PKCE và exchange code
+App checks state, PKCE, and exchanges code
           |
           v
-App tạo session đúng principal
+App establishes session for right principal
           |
           v
-App redirect tới constant route "/orders"
+App redirects to constant route "/orders"
 ```
 
-Lưu ý:
+Notes:
 
-- `state` phải có tính không đoán được và được kiểm tra một lần theo phiên/transaction.
-- Nếu state là signed payload thay vì server-side reference, phải kiểm tra integrity, expiry, audience/session binding và **không nhúng bí mật** không cần thiết.
-- Route đích không nên được lấy lại từ raw `next` ở callback.
-- Callback không cho phép lựa chọn arbitrary domain/port từ query.
-- Thông tin lỗi xác thực không được in nguyên request/redirect URI chứa secrets ra HTML/logs công khai.
+- `state` must be unpredictable and validated once per session/transaction.
+- If `state` is a signed payload rather than a server-side reference, verify integrity, expiry, and audience/session binding, and **do not embed unnecessary secrets**.
+- Target routes should not be re-read from raw `next` at the callback.
+- Callbacks must not permit choosing arbitrary domains/ports from queries.
+- Auth error pages must not print raw request/redirect URIs containing secrets into public HTML/logs.
 
-**Tách hai quyền:** authorization server quyết định quay về **callback nào**, còn ứng dụng quyết định người dùng sau login được đi tới **route nào trong app**.
+**Separate two authorities:** the authorization server determines **which callback** to return to, while the application determines **which in-app route** the logged-in user visits afterward.
 
-## 24. SSO, SAML, magic link và password reset
+## 24. SSO, SAML, Magic Links, and Password Resets
 
-Open redirect cũng có thể xuất hiện trong những flow không dùng OAuth:
+Open redirects can also appear in non-OAuth flows:
 
-- SAML RelayState / return target.
-- Email magic link có tham số `continue`.
-- Đường dẫn xác minh email rồi quay lại ứng dụng.
-- Password reset page có nút "Trở về".
-- Deep link từ mobile sang web.
-- Link mời tham gia workspace, link chia sẻ tài liệu.
+- SAML `RelayState` / return targets.
+- Email magic links with a `continue` parameter.
+- Email verification links returning to the app.
+- Password reset pages with a "Back" button.
+- Mobile-to-web deep links.
+- Workspace invites and document share links.
 
-Phải phân biệt:
+Distinguish:
 
-1. **Token dùng để xác thực/hành động:** phải giới hạn thời hạn, audience, usage và không lộ.
-2. **Đích điều hướng:** phải nằm trong route/origin policy, không được chọn tự do chỉ vì token hợp lệ.
-3. **Tài nguyên cuối:** vẫn phải kiểm tra quyền người dùng đối với tenant/file/order sau khi redirect.
+1. **Auth/action tokens:** must constrain TTL, audience, usage, and prevent leakage.
+2. **Navigation targets:** must comply with route/origin policies, never freely chosen merely because a token is valid.
+3. **Final resources:** still require checking user permissions on the tenant/file/order after redirecting.
 
-Một `returnUrl` hợp lệ về cú pháp không có nghĩa người dùng có quyền xem tài nguyên đó. Đồng thời, chặn external redirect không tự ngăn tài khoản bị truy cập sai nếu authentication/authorization có lỗi khác.
+A syntactically valid `returnUrl` does not grant the user permission to view that resource. Likewise, blocking external redirects does not prevent unauthorized account access if authentication/authorization has other flaws.
 
-## 25. Open redirect chain: đích ban đầu an toàn có thể dẫn tiếp ra ngoài
+## 25. Open Redirect Chains: A Safe Initial Target Can Still Lead Externally
 
-Giả sử chỉ cho phép:
+Suppose only this origin is permitted:
 
 ```text
 https://docs.example.test
 ```
 
-nhưng trang trong origin này có endpoint:
+yet a page on that origin hosts:
 
 ```text
 /leave?target=...
 ```
 
-Nếu nó cho phép chuyển tiếp tùy ý, URL ban đầu vẫn thuộc allowlist nhưng có thể dẫn tới origin khác **qua hop thứ hai**.
+If it forwards arbitrarily, the initial URL passes the allowlist yet leads to another origin **on the second hop**.
 
-Khi đánh giá redirect chain:
+When evaluating redirect chains:
 
-- Browser thường tự follow nhiều HTTP 3xx.
-- HTTP client/server-to-server cũng có thể tự follow nếu cấu hình cho phép.
-- Link scanner, preview generator và security checks có thể chỉ kiểm tra **first hop**.
-- URL final có thể khác host/protocol/port ngay cả khi request đầu được duyệt.
-- Một hop nội bộ có thể thay method/body (xem `303`, `307`, `308`).
-- Một chain có thể tạo redirect loop hoặc tiêu tốn nhiều request.
+- Browsers normally follow multiple HTTP 3xx responses automatically.
+- HTTP clients/server-to-server fetchers may also follow automatically if configured.
+- Link scanners, preview generators, and security checks might inspect only the **first hop**.
+- The final URL can differ in host/protocol/port even when the first request was approved.
+- An intermediate hop can alter method/body (see `303`, `307`, `308`).
+- A chain can create a redirect loop or amplify requests.
 
-**Nếu cần cam kết đích cuối chỉ thuộc một tập origin**, không chỉ allowlist first hop; thiết kế redirect policy cho từng bước hoặc không follow redirects tự động trong những tác vụ nhạy cảm.
+**If the final destination must remain within an origin set**, allowlisting only the first hop is not enough; enforce per-step redirect policies or disable automatic redirect following in sensitive operations.
 
-Đối với người dùng trong browser, cách vững chắc là **không nhận arbitrary target**, kể cả khi target đi qua một "trang chuyển tiếp đáng tin".
+For browser users, the solid approach is **never accepting arbitrary targets**, even when routed through a "trusted forwarder page."
 
-## 26. Open redirect và SSRF: giống ở URL, khác ở chủ thể thực thi
+## 26. Open Redirects and SSRF: Similar in URLs, Different in Executing Actor
 
-**Server-Side Request Forgery (SSRF)** xảy ra khi server bị điều khiển gửi request đến địa chỉ mà người dùng không được phép chọn. Open redirect xảy ra khi một bên bị đưa tới đích không được phép, thường là browser/client.
+**Server-Side Request Forgery (SSRF)** happens when a server is steered into sending requests to addresses the user is not allowed to select. Open redirects happen when another party—typically a browser/client—is sent to an unpermitted target.
 
-Hai lớp có thể kết hợp:
+The two layers can combine:
 
 ```text
-Server fetcher nhận URL được cho phép
+Server fetcher receives allowed URL
                   |
                   v
              Initial URL
@@ -849,26 +849,26 @@ Server fetcher nhận URL được cho phép
              HTTP 302/307
                   |
                   v
-          Destination ngoài policy
+       Out-of-policy destination
                   |
                   v
-       Fetcher tự follow redirect
+    Fetcher auto-follows redirect
 ```
 
-Một server fetcher cần:
+A server fetcher must:
 
-- Kiểm tra URL ở **mỗi hop**, không chỉ initial URL.
-- Kiểm soát scheme, hostname, port, resolved IP và DNS/redirect policy phù hợp.
-- Chặn truy cập địa chỉ loopback, link-local, metadata, private ranges ngoài policy.
-- Không follow redirect tự động nếu ứng dụng cần tự kiểm tra từng hop.
-- Có timeout, max redirects, size limits và network egress policy.
-- Không gửi credentials/Authorization headers tới origin mới nếu không được phép.
+- Validate URLs at **every hop**, not only the initial URL.
+- Enforce scheme, hostname, port, resolved IP, and DNS/redirect policies appropriately.
+- Block loopback, link-local, metadata, and private IP ranges outside policy.
+- Disable automatic redirect following when the app needs per-hop checks.
+- Enforce timeouts, max redirects, size limits, and network egress policies.
+- Never send credentials/`Authorization` headers to new origins unless authorized.
 
-Đây là **SSRF defense** ở phía fetcher, bổ trợ cho open redirect defense ở phía server phát `Location`. Đừng kết luận CSS `url()` dẫn đến SSRF chỉ vì browser tải một ảnh: **chủ thể thực hiện request** và quyền network khác nhau.
+That is **SSRF defense** on the fetcher side, complementing open redirect defense on servers emitting `Location`. Never call CSS `url()` SSRF merely because the browser fetches an image: **the requesting actor** and network privileges differ.
 
-## 27. CSS `url()`: tải tài nguyên không đồng nghĩa chuyển trang
+## 27. CSS `url()`: Loading Resources Does Not Equal Page Navigation
 
-Ví dụ CSS:
+CSS example:
 
 ```css
 .hero {
@@ -881,27 +881,27 @@ Ví dụ CSS:
 }
 ```
 
-CSS `url()` thường chỉ định **tài nguyên** như ảnh, font, cursor hoặc stylesheet import trong những property hỗ trợ; nó **không mặc nhiên điều hướng top-level page** như HTTP `Location` hoặc `window.location.assign`.
+CSS `url()` generally specifies **resources** like images, fonts, cursors, or imported stylesheets in supporting properties; it **does not navigate the top-level page** like HTTP `Location` or `window.location.assign`.
 
-Nhưng nếu người dùng điều khiển URL bên trong CSS, vẫn có rủi ro:
+Yet if users control URLs inside CSS, risks remain:
 
-- Browser gửi request ngoài dự kiến, có thể gây lộ metadata/referrer tùy policy.
-- Tải tài nguyên không mong muốn hoặc tác động hiệu năng.
-- Thay hình ảnh/kiểu hiển thị tạo UI deception.
-- Các URL parser/CSS escape sequences và context injection khó xử lý bằng HTML encoding.
-- Nếu style text được ghép raw, dữ liệu có thể thay **CSS grammar**, mở rộng tác động ngoài một URL value.
+- Browser sends unexpected requests, potentially leaking metadata/referrer per policy.
+- Loading unwanted resources or impacting performance.
+- Swapping images/styling to create UI deception.
+- URL parser/CSS escape sequences and context injections are poorly handled by HTML encoding.
+- If style text is concatenated raw, data can alter **CSS grammar**, extending impact beyond a single URL value.
 
-Vì vậy:
+Therefore:
 
-- Không nhận raw CSS source nếu tính năng chỉ cần chọn theme.
-- Dùng enum/allowlist cho theme, màu, tên asset và resource ID.
-- Nếu cần URL resource, server tạo URL từ **asset ID đã kiểm tra**.
-- Xem `Content-Security-Policy` như `img-src`, `font-src`, `style-src` theo nhu cầu.
-- Phân biệt **CSS injection / resource loading** với **open redirect** và **XSS**.
+- Never accept raw CSS source if the feature only needs theme selection.
+- Use enums/allowlists for themes, colors, asset names, and resource IDs.
+- When resource URLs are needed, have the server build them from **validated asset IDs**.
+- Consider `Content-Security-Policy` directives such as `img-src`, `font-src`, and `style-src` as needed.
+- Distinguish **CSS injection / resource loading** from **open redirects** and **XSS**.
 
-## 28. CSS style injection: đừng ghép raw cssText
+## 28. CSS Style Injection: Do Not Concatenate Raw `cssText`
 
-Ví dụ JavaScript không tốt:
+Poor JavaScript example:
 
 ```javascript
 const userValue = new URLSearchParams(location.search).get("bg");
@@ -909,9 +909,9 @@ document.querySelector(".card").style.cssText =
   "background-image: url(" + userValue + ")";
 ```
 
-Dữ liệu ngoài đi thẳng vào **CSS declaration string**. Ngoài chuyện URL đích, giá trị có thể ảnh hưởng grammar CSS hoặc các declarations lân cận nếu ứng dụng xây source sai.
+External data goes straight into a **CSS declaration string**. Beyond destination URL, values can alter CSS grammar or neighboring declarations if source is constructed unsafely.
 
-Một lựa chọn tốt hơn khi chỉ cần chọn ảnh đã duyệt:
+A better choice when picking an approved image:
 
 ```javascript
 const THEMES = new Map([
@@ -927,48 +927,48 @@ function applyTheme(card, requestedTheme) {
     throw new Error("Unsupported theme");
   }
 
-  // Chỉ dùng path hằng từ allowlist do server kiểm soát.
+  // Use only constant paths from a server-controlled allowlist.
   card.style.backgroundImage = "url(" + JSON.stringify(assetPath) + ")";
 }
 ```
 
-Ở đây, input chỉ là khóa `requestedTheme`. Danh sách asset paths đã được review, nên không cần parse/sanitize CSS raw từ user.
+Here, input is solely the `requestedTheme` key. Asset paths are already reviewed, eliminating the need to parse/sanitize raw user CSS.
 
-Một assignment vào `element.style.backgroundImage` vẫn được CSS parser xử lý; nó **không phải một URL sanitizer chung**. Chính sách an toàn đến từ **allowlist của assetPath**, không chỉ việc chuyển từ `cssText` sang property.
+Assigning `element.style.backgroundImage` is still processed by the CSS parser; it is **not a general URL sanitizer**. Safety comes from the **allowlist of `assetPath`**, not merely switching from `cssText` to a property.
 
-## 29. Link HTML, base URL và redirect UI
+## 29. HTML Links, Base URLs, and Redirect UI
 
-Một URL được gắn vào `<a href>` là **đích điều hướng khi người dùng nhấn**, không phải HTTP 30x. Nhưng nếu label nói "Tiếp tục tới tài khoản" trong khi href từ raw query trỏ ra ngoài, đó có thể là luồng gây nhầm lẫn.
+A URL in `<a href>` is a **navigation destination on click**, not an HTTP 30x. Yet if the label says "Continue to account" while `href` from a raw query points externally, it creates a misleading flow.
 
-Ví dụ thiếu kiểm soát:
+Uncontrolled example:
 
 ```javascript
-link.textContent = "Quay về trang chính";
+link.textContent = "Return home";
 link.href = new URLSearchParams(location.search).get("next");
 ```
 
-Biện pháp:
+Measures:
 
-- Với link nội bộ, chọn đích từ route ID hoặc path server-built.
-- Với link ngoài, cho người dùng thấy **hostname đích thật** khi phù hợp.
-- Không tin title/label như bằng chứng URL đúng.
-- Với `target="_blank"`, áp các thuộc tính `rel` phù hợp như `noopener`/`noreferrer` theo nhu cầu; chúng không thay URL allowlist.
-- Kiểm tra HTML `<base href>`: một `base` bị thay đổi có thể khiến link tương đối resolve sang nơi ngoài dự kiến.
-- Dùng CSP `base-uri` để hạn chế nguồn base URL khi cần.
+- For internal links, select destinations from route IDs or server-built paths.
+- For external links, show users the **actual destination hostname** where appropriate.
+- Never trust titles/labels as proof a URL is valid.
+- For `target="_blank"`, apply suitable `rel` attributes like `noopener`/`noreferrer` as needed; they do not replace URL allowlists.
+- Check HTML `<base href>`: an altered `base` can make relative links resolve unexpectedly.
+- Use CSP `base-uri` to restrict base URL origins where required.
 
-**HTML attribute escaping** ngăn dữ liệu thoát khỏi dấu nháy của `href` trong source HTML; nó **không** xác minh protocol hoặc destination của URL được đặt vào attribute.
+**HTML attribute escaping** keeps data inside `href` quotes in HTML source; it **does not** verify the protocol or destination of the URL placed in that attribute.
 
-## 30. `javascript:`, `data:` và các URL scheme khác
+## 30. `javascript:`, `data:`, and Other URL Schemes
 
-Một số URL schemes không giống HTTP(S). Nếu application cho raw input vào navigation/link sink, cần hiểu semantics:
+Some URL schemes differ from HTTP(S). If an app puts raw input into navigation/link sinks, understand their semantics:
 
-- `https:` và `http:`: URL mạng, phải kiểm tra origin, HTTPS policy.
-- `javascript:`: có semantics đặc biệt trong một số navigation contexts và có thể liên quan **DOM XSS**, dù browser/CSP có nhiều hạn chế.
-- `data:`: có thể mang inline content, rủi ro phụ thuộc element và browser policy.
-- `file:` và custom schemes: không nên được chấp nhận nếu chức năng chỉ cần link web.
-- `mailto:`, `tel:`: có thể là hành động hợp lệ cho một số UI, nhưng không thay bằng allowlist HTTP đơn giản mà không xét use case.
+- `https:` and `http:`: network URLs; check origin and HTTPS policy.
+- `javascript:`: carries special semantics in certain navigation contexts and can relate to **DOM XSS**, despite browser/CSP restrictions.
+- `data:`: can carry inline content; risk depends on element and browser policy.
+- `file:` and custom schemes: must not be accepted when only web links are needed.
+- `mailto:`, `tel:`: may be valid UI actions, yet cannot rely on a simple HTTP allowlist without considering the use case.
 
-Ví dụ:
+Example:
 
 ```javascript
 const url = new URL(rawExternalUrl);
@@ -977,127 +977,127 @@ if (url.protocol !== "https:") {
 }
 ```
 
-Đây là **một điều kiện cần** cho external web links; còn phải giới hạn host/origin/path/query và tránh userinfo.
+This is **a necessary condition** for external web links; also constrain host/origin/path/query and disallow userinfo.
 
-Không khẳng định mọi `Location: javascript:...` đều được trình duyệt thực thi: HTTP redirect tới scheme đặc biệt có cách xử lý và hạn chế tùy browser. Tuy vậy, chính sách tốt vẫn là **không cho scheme lạ** đi vào redirect API.
+Do not claim every `Location: javascript:...` executes in browsers: HTTP redirects to special schemes face browser-specific handling and restrictions. Even so, good policy still **blocks unexpected schemes** from entering redirect APIs.
 
-## 31. Response splitting và open redirect là hai lỗi khác
+## 31. Response Splitting and Open Redirects Are Distinct Bugs
 
-Nếu header `Location` được tạo từ dữ liệu chứa newline/control characters, có thể phát sinh **header injection/HTTP response splitting** trên những stack yếu hoặc tự xây HTTP response sai.
+If a `Location` header is constructed from data containing newlines/control characters, **header injection/HTTP response splitting** can arise on weak stacks or manual HTTP response builders.
 
-Ví dụ pattern cần review:
+Pattern needing review:
 
 ```text
 HTTP/1.1 302 Found
 Location: <raw user value>
 ```
 
-Framework hiện đại thường có cơ chế reject/normalize header values nguy hiểm, nhưng **không nên coi framework sẽ sửa mọi redirect policy**.
+Modern frameworks normally reject or normalize dangerous header values, yet **never assume the framework fixes every redirect policy**.
 
-Phân biệt:
+Distinguish:
 
-- **Open redirect:** client có thể chọn destination ngoài policy.
-- **Response splitting:** dữ liệu thay đổi ranh giới header/response.
-- **URL parser mismatch:** validator và navigation target hiểu khác nhau.
-- **XSS:** dữ liệu được browser diễn giải như script/markup.
+- **Open redirect:** client chooses an out-of-policy destination.
+- **Response splitting:** data alters header/response boundaries.
+- **URL parser mismatch:** validator and navigation target interpret inputs differently.
+- **XSS:** browser interprets data as script/markup.
 
-Phòng vệ tổng hợp: không phản chiếu raw URL, reject control characters, dùng API response của framework, build Location từ route/URL object đã xác minh, test qua proxy và các HTTP versions được hỗ trợ.
+Combined defense: never reflect raw URLs, reject control characters, use framework response APIs, build `Location` from verified routes/URL objects, and test through proxies and supported HTTP versions.
 
-## 32. Redirect không nên trở thành bộ lọc security hoặc kiểm soát quyền
+## 32. Redirects Must Never Act as Security Filters or Access Controls
 
-Một hệ thống có thể nghĩ rằng chỉ cần chuyển người dùng đến trang login trước rồi trở lại URL đích là đã an toàn.
+A system might assume sending unauthenticated users to login first and then returning them to the target URL makes everything safe.
 
-Sai lầm:
+Mistake:
 
 ```text
 GET /admin/export
        |
        v
-Nếu chưa login: /login?next=/admin/export
+If unauthenticated: /login?next=/admin/export
        |
        v
-Login xong: redirect tới /admin/export
+After login: redirect to /admin/export
        |
        v
-Không kiểm tra authorization ở endpoint export
+No authorization check on export endpoint
 ```
 
-**Redirect không có vai trò cấp quyền.** `/admin/export` phải kiểm tra actor, role, tenant và resource **ngay khi xử lý request**, dù người dùng đến từ login, bookmark hay một redirect khác.
+**Redirects have no authorization role.** `/admin/export` must verify actor, role, tenant, and resource **when handling the request**, whether the user came from login, a bookmark, or another redirect.
 
-Điều tương tự với:
+The same applies to:
 
 - Payment return URLs.
 - File download links.
-- Dashboard của tenant khác.
+- Another tenant's dashboards.
 - Admin-only screens.
 - Password reset completion.
-- Link mời/đăng ký tài khoản.
+- Account invite/registration links.
 
-Không đặt **thao tác thay đổi trạng thái** như một GET URL rồi coi việc người dùng được redirect đến URL đó là xác thực ý định. CSRF, idempotency và HTTP method semantics là những lớp khác.
+Never turn **state-changing operations** into GET URLs and treat redirecting a user there as intent confirmation. CSRF, idempotency, and HTTP method semantics are separate layers.
 
-## 33. Referrer-Policy, link previews và khả năng rò rỉ
+## 33. `Referrer-Policy`, Link Previews, and Leakage Risks
 
-Khi trình duyệt điều hướng, một số thông tin về trang nguồn có thể đi qua header `Referer` tùy **Referrer-Policy**, context và browser.
+When browsers navigate, information about the source page can travel via the `Referer` header depending on **`Referrer-Policy`**, context, and browser.
 
-Các biện pháp:
+Measures:
 
-- Không chứa secrets trong query/fragment của URL hiển thị.
-- Cấu hình `Referrer-Policy` phù hợp, ví dụ `strict-origin-when-cross-origin` hoặc chặt hơn khi nghiệp vụ cần.
-- Đánh giá từng trường hợp `rel="noreferrer"` khi mở link ngoài.
-- Không copy raw request query sang Location bên ngoài.
-- Với previews/link scanners và hệ thống analytics, kiểm soát việc follow redirect và lưu URL cuối.
-- Tránh log toàn bộ query string chứa state, reset tokens hoặc mã nhạy cảm.
+- Keep secrets out of queries/fragments on displayed URLs.
+- Configure an appropriate `Referrer-Policy`, such as `strict-origin-when-cross-origin` or stricter when business logic demands.
+- Evaluate `rel="noreferrer"` per case when opening external links.
+- Never copy raw request queries onto external `Location` headers.
+- For previews/link scanners and analytics systems, control redirect following and storing final URLs.
+- Avoid logging full query strings containing state, reset tokens, or sensitive codes.
 
-**Referrer-Policy là defense in depth**, không phải cách cho phép redirect tới arbitrary origin. Browser khác nhau và những thư viện HTTP không phải browser có thể xử lý referrer hoặc redirects khác.
+**`Referrer-Policy` is defense in depth**, not permission to redirect to arbitrary origins. Browsers and non-browser HTTP libraries can handle referrers and redirects differently.
 
-## 34. Trải nghiệm lỗi an toàn: fail closed nhưng không làm hỏng UX
+## 34. Safe Failure Handling: Fail Closed Without Breaking UX
 
-Khi nhận `next` không hợp lệ, ứng dụng có vài lựa chọn:
+When receiving an invalid `next`, an application has a few options:
 
-1. **Reject** request với mã lỗi được công bố khi API yêu cầu đích hợp lệ.
-2. **Fallback** về một **route constant** như `/home` nếu UX đã quy định "nếu không chọn được thì về trang chính".
-3. Hiển thị trang xác nhận rời website **chỉ khi external navigation là tính năng được phép**, có URL đã parse và chính sách rõ.
+1. **Reject** the request with a documented error code when the API requires a valid target.
+2. **Fall back** to a **constant route** like `/home` if UX specifies returning home on invalid targets.
+3. Show an external-navigation confirmation page **only when external navigation is an intended feature**, using a parsed URL and clear policy.
 
-Không nên:
+Avoid:
 
-- Tự "sửa" URL xấu bằng các phép replace rồi redirect sang kết quả không được kiểm tra lại.
-- Chấp nhận mọi đích nhưng chỉ hiện một warning dễ bị click bỏ qua.
-- In raw `next` vào HTML error page không escape, tạo **reflected XSS** ngay trên đường xử lý lỗi.
-- Dựa vào CSP để chữa lỗi Location.
-- Chuyển người dùng tới site ngoài chỉ vì giá trị không parse được theo contract.
-- Ghi raw URLs có token vào logs để "debug".
+- Trying to "fix" bad URLs with string replacements and redirecting to an unverified result.
+- Accepting arbitrary targets with only a warning easily clicked through.
+- Printing raw `next` into HTML error pages unescaped, creating **reflected XSS** on the error path.
+- Relying on CSP to fix `Location` bugs.
+- Sending users off-site simply because a value failed contract parsing.
+- Logging raw token-bearing URLs to "debug."
 
-Một phản hồi lỗi có thể có mã `INVALID_CONTINUATION` và request ID do server kiểm soát. Chi tiết parsing cần nằm trong log có phân quyền, không tiết lộ credential/query nhạy cảm.
+An error response can return a generic `INVALID_CONTINUATION` code and server-controlled request ID. Parsing details belong in access-controlled logs without exposing credentials or sensitive queries.
 
-## 35. Bộ test phân loại URL tối thiểu
+## 35. Minimal URL Classification Test Suite
 
-Trước khi chạy test, xác định rõ contract. Ví dụ cho helper `safeInternalPath` ở phần 17:
+Before running tests, state the contract. Example for `safeInternalPath` from section 17:
 
-| Candidate | Kỳ vọng |
+| Candidate | Expectation |
 |---|---|
 | `/home` | Allow: `/home` |
 | `/orders` | Allow: `/orders` |
 | `/account/profile` | Allow: `/account/profile` |
-| `/admin` | Reject: path không thuộc allowlist |
+| `/admin` | Reject: path not in allowlist |
 | `//outside.example.test` | Reject: network-path |
-| `https://outside.example.test` | Reject: absolute origin ngoài |
-| `https://app.example.test/home` | Reject: contract chỉ nhận root-relative path |
-| `/orders?sort=recent` | Reject: helper không nhận query |
-| `/orders#details` | Reject: helper không nhận fragment |
-| `/orders/../admin` | Reject: dot segment/path ngoài allowlist |
-| `/orders/..` | Reject: normalized khác input |
-| `/orders%2F..` | Reject: path không đúng literal allowlist |
-| `/orders` có CR/LF | Reject: control character |
-| `/orders` có backslash | Reject: input bị cấm |
-| `""`, `null`, object | Reject: input không hợp lệ |
-| String quá dài | Reject: quota |
-| `%2F%2Foutside.example.test` | Reject: không bắt đầu bằng root slash thật |
+| `https://outside.example.test` | Reject: external absolute origin |
+| `https://app.example.test/home` | Reject: contract accepts root-relative paths only |
+| `/orders?sort=recent` | Reject: helper disallows queries |
+| `/orders#details` | Reject: helper disallows fragments |
+| `/orders/../admin` | Reject: dot segment/out-of-allowlist path |
+| `/orders/..` | Reject: normalized differs from input |
+| `/orders%2F..` | Reject: path does not match literal allowlist |
+| `/orders` with CR/LF | Reject: control character |
+| `/orders` with backslash | Reject: disallowed input |
+| `""`, `null`, object | Reject: invalid input |
+| Oversized string | Reject: quota |
+| `%2F%2Foutside.example.test` | Reject: does not start with a real root slash |
 
-Bảng này **cố ý dùng allowlist ba path**, nên không thể áp nó nguyên văn cho ứng dụng cần dynamic paths. Khi chức năng mở rộng, cập nhật policy và tests cùng lúc.
+This table **intentionally uses a three-path allowlist**, so it cannot be copied verbatim to apps needing dynamic paths. When functionality expands, update policy and tests together.
 
-## 36. Node.js unit test: internal redirect path
+## 36. Node.js Unit Tests: Internal Redirect Paths
 
-Một ví dụ theo Node test runner, giả định `safeInternalPath` được export từ module `redirect-policy.js`:
+Example using Node's test runner, assuming `safeInternalPath` is exported from `redirect-policy.js`:
 
 ```javascript
 const test = require("node:test");
@@ -1137,18 +1137,18 @@ test("rejects external and ambiguous URL forms", () => {
 });
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Test không cần gửi request tới domain ngoài.
-- Test kiểm tra **output của policy** chứ không chỉ phản hồi một framework exception.
-- Nếu test với URL parser khác, phải test **runtime thật**, không tin kết quả browser và Node luôn giống mọi phiên bản.
-- Khi thay đổi danh sách route, thêm test cập nhật cho route mới, không bỏ kiểm tra origin/structure.
+- Tests never need to contact external domains.
+- Tests verify **policy output** rather than just catching a framework exception.
+- When testing with another URL parser, test against the **real runtime**; do not assume browsers and Node always agree across versions.
+- When changing the route list, add updated tests for new routes without dropping origin/structure checks.
 
-Test này chưa chứng minh Express/controller **thực sự gọi helper**, nên cần thêm integration test.
+These unit tests do not prove the Express controller **actually calls the helper**, so integration tests are also required.
 
-## 37. Express integration test: Location luôn thuộc policy
+## 37. Express Integration Tests: `Location` Always Follows Policy
 
-Ví dụ ý tưởng với test client như Supertest; ứng dụng test có middleware gắn `req.user` giả và route `/login/finish` từ phần 13:
+Conceptual example with a test client like Supertest; the test app has middleware attaching a mock `req.user` and route `/login/finish` from section 13:
 
 ```javascript
 const request = require("supertest");
@@ -1169,7 +1169,7 @@ await expectLocation("home", "/home");
 await expectLocation("orders", "/orders");
 ```
 
-Đối với input ngoài policy:
+For out-of-policy input:
 
 ```javascript
 const bad = await request(app)
@@ -1182,13 +1182,13 @@ assert.equal(bad.status, 400);
 assert.equal(bad.headers.location, undefined);
 ```
 
-**Đây là snippet minh họa, không phải file test hoàn chỉnh:** `app` phải được cấu hình với auth fixture trước, và các đoạn `await` cần chạy trong async test/function theo module mode phù hợp.
+**This is an illustrative snippet, not a complete test file:** `app` must be configured with auth fixtures first, and `await` calls belong inside async tests/functions per the module mode.
 
-Một integration test nên kiểm tra **exact Location header** thay vì tự động follow redirect đến website ngoài; kiểm tra thêm cache headers, cookie behavior, auth và method sau POST ở test phù hợp.
+Integration tests should assert the **exact `Location` header** rather than auto-following redirects to external websites; verify cache headers, cookie behavior, auth, and post-POST methods in appropriate tests as well.
 
-## 38. Flask/Python unit tests cho redirect policy
+## 38. Flask/Python Unit Tests for Redirect Policy
 
-Với helper route ID, có thể tách policy thành hàm đơn giản:
+With a route-ID helper, isolate the policy into a simple function:
 
 ```python
 ALLOWED_TARGETS = {
@@ -1206,7 +1206,7 @@ def target_for(choice):
         raise ValueError("Unsupported continuation") from None
 ```
 
-Và kiểm thử:
+And test it:
 
 ```python
 import pytest
@@ -1233,13 +1233,13 @@ def test_unapproved_targets_are_rejected(choice):
         target_for(choice)
 ```
 
-Sau đó integration test Flask `test_client` cần xác minh response trả `Location` đúng path và không có branch khác dùng raw `next`. Đừng chỉ test helper rồi kết luận toàn bộ login/OAuth/callback flow an toàn.
+Then use Flask `test_client` integration tests to confirm responses emit the right `Location` path and no other branch consumes raw `next`. Never test only the helper and assume entire login/OAuth/callback flows are safe.
 
-## 39. Browser test: xác minh URL cuối và hành vi điều hướng
+## 39. Browser Tests: Verifying Final URLs and Navigation Behavior
 
-Với client-side navigation, browser test giúp phát hiện chỗ code gọi `location.assign` trực tiếp.
+For client-side navigation, browser tests catch paths calling `location.assign` directly.
 
-Ví dụ Playwright TypeScript trên **local/staging origin được phép**:
+Playwright TypeScript example on an **authorized local/staging origin**:
 
 ```typescript
 import { test, expect } from "@playwright/test";
@@ -1247,14 +1247,14 @@ import { test, expect } from "@playwright/test";
 test("continue route stays on the app", async ({ page }) => {
   await page.goto("http://127.0.0.1:3000/continue?to=orders");
 
-  // Giả định /continue dùng route ID và /orders có thật.
+  // Assumes /continue uses route IDs and /orders exists.
   await expect(page).toHaveURL(
     "http://127.0.0.1:3000/orders"
   );
 });
 
 test("unknown continuation does not leave origin", async ({ page }) => {
-  // Route này phải reject hoặc fallback theo contract ứng dụng.
+  // This route must reject or fall back per application contract.
   await page.goto(
     "http://127.0.0.1:3000/continue?to=" +
     encodeURIComponent("https://outside.example.test")
@@ -1265,24 +1265,24 @@ test("unknown continuation does not leave origin", async ({ page }) => {
 });
 ```
 
-Trong test thật, nên **block các network destinations ngoài allowlist** bằng routing/network policy của harness, để test lỗi không tự gửi request ra Internet. Browser test cần kiểm tra **đích cuối** và từng hop đáng chú ý; không chỉ status của response đầu.
+In real tests, **block out-of-allowlist network destinations** via harness routing/network policies so failing tests do not issue live Internet requests. Browser tests must inspect the **final destination** and noteworthy hops, not merely the initial response status.
 
-Nếu route sai contract và trả page lỗi 400 trong cùng origin, đó có thể là PASS. Nhưng cần kiểm tra **có phát sinh request ngoài nào trước khi hiển thị lỗi không**, đặc biệt với client-side redirect và third-party scripts.
+If an out-of-contract route renders a 400 error page on the same origin, that can be a PASS. Yet verify **no external request fired before showing the error**, especially with client-side redirects and third-party scripts.
 
-## 40. Property-based/fuzz testing có giới hạn
+## 40. Bounded Property-Based/Fuzz Testing
 
-Kiểm thử thủ công khó bao quát mọi cách mã hóa URL. Có thể dùng property-based testing để sinh:
+Manual tests struggle to cover every URL encoding variant. Property-based testing can generate:
 
-- Prefix `/`, `//`, `\` và tổ hợp slash/backslash.
-- Scheme/host có chữ hoa/thường, port và userinfo.
+- `/`, `//`, `\` prefixes and slash/backslash combinations.
+- Mixed-case schemes/hosts, ports, and userinfo.
 - Percent-encoded delimiters.
-- Unicode hostname/path và ký tự kết hợp.
+- Unicode hostnames/paths and combining characters.
 - Whitespace/control characters.
-- Query/fragment lồng URL khác.
-- Chuỗi rỗng, null, sai kiểu và độ dài biên.
-- Đường dẫn có `.`/`..` hoặc slash lặp.
+- Queries/fragments embedding other URLs.
+- Empty strings, null, wrong types, and boundary lengths.
+- Paths with `.`/`..` or repeated slashes.
 
-Một property quan trọng cho redirect policy:
+Key property for an internal redirect policy:
 
 ```text
 For every accepted input:
@@ -1292,7 +1292,7 @@ For every accepted input:
     server authorization still applies at destination
 ```
 
-Với absolute URL allowlist:
+For an absolute URL allowlist:
 
 ```text
 For every accepted URL:
@@ -1302,13 +1302,13 @@ For every accepted URL:
     path/query satisfy destination-specific schema
 ```
 
-**Không fuzz một live production redirect endpoint bằng cách tự động follow hàng nghìn URLs lạ.** Test policy bằng pure functions; integration test qua local server và browser có network allowlist.
+**Never fuzz a live production redirect endpoint by auto-following thousands of arbitrary URLs.** Test policies via pure functions; run integration tests against local servers and browsers with network allowlists.
 
-Nếu phát hiện sai khác parser giữa browser, frontend và backend, hãy lưu **input tối giản + OS/runtime/browser versions** thành regression fixture.
+Whenever parser discrepancies emerge among browsers, frontend, and backend, save the **minimal input + OS/runtime/browser versions** as a regression fixture.
 
-## 41. Test redirect chain và first-hop trust
+## 41. Testing Redirect Chains and First-Hop Trust
 
-Một trường hợp integration quan trọng:
+An important integration scenario:
 
 ```text
 /continue?to=docs
@@ -1320,128 +1320,128 @@ https://docs.example.test/start
 HTTP 302 Location: another origin
 ```
 
-Nếu sản phẩm yêu cầu đích cuối là docs origin, một open redirect ở docs có thể làm policy **first-hop allowlist** không đủ. Tùy use case:
+If the product requires the final destination to stay on the docs origin, an open redirect on docs can make a **first-hop allowlist** policy insufficient. Depending on use case:
 
-- Không cho phép user cung cấp arbitrary path trên docs origin.
-- Dùng URL constant và kiểm tra logic downstream.
-- Nếu server HTTP client follow redirects, tự xác minh từng hop bằng policy rõ.
-- Nếu browser external redirect được phép, hiển thị hostname đích, cân nhắc cơ chế xác nhận rời site theo UX và quyền.
-- Test redirect loops, maximum redirects, method preservation và cookie/credential forwarding.
-- Không tin return URL từ partner như xác nhận thành công của giao dịch.
+- Disallow users from supplying arbitrary paths on the docs origin.
+- Use constant URLs and verify downstream logic.
+- If a server HTTP client follows redirects, verify every hop against an explicit policy.
+- If external browser redirects are allowed, display the target hostname and consider site-exit confirmation per UX and privileges.
+- Test redirect loops, max redirects, method preservation, and cookie/credential forwarding.
+- Never trust a partner return URL as proof a transaction succeeded.
 
-**Một external origin trong allowlist vẫn là hệ thống có trách nhiệm/khả năng khác.** Cần hợp đồng liên kết và giới hạn dữ liệu được gửi sang đó.
+**An allowlisted external origin remains a separate system with different ownership/capabilities.** Define linking contracts and bound what data is sent there.
 
-### 41.1. Second-order open redirect qua dữ liệu đã lưu
+### 41.1. Second-Order Open Redirect via Stored Data
 
-Đích chuyển hướng có thể bắt nguồn từ một request cũ nhưng chỉ được sử dụng **nhiều giờ/ngày sau**:
+A redirect target may originate from an old request and be consumed **hours or days later**:
 
 ```text
-Người dùng lưu "returnUrl" trong profile / database
+User saves "returnUrl" in profile / database
                  |
                  v
-API lưu bằng prepared statement (không có SQL injection)
+API saves via prepared statement (no SQL injection)
                  |
                  v
-Email worker / notification đọc lại giá trị
+Email worker / notification reads value back
                  |
                  v
-Hệ thống dựng nút "Tiếp tục" hoặc HTTP Location
+System builds "Continue" button or HTTP Location
                  |
                  v
-Browser điều hướng theo URL đã lưu
+Browser navigates using stored URL
 ```
 
-Việc chuỗi URL được lưu trong DB, object storage hay queue **không làm nó đáng tin đối với navigation sink**. Đừng cho rằng parameterized SQL hoặc một bước kiểm tra lúc ghi sẽ đủ mãi mãi: chính sách origin có thể thay đổi, user có thể sửa cấu hình, hoặc worker có đường xử lý khác.
+Storing a URL string in a DB, object store, or queue **does not make it trusted for a navigation sink**. Never assume parameterized SQL or a check at write time lasts forever: origin policies may change, users may edit configs, or workers may follow different code paths.
 
-Phòng vệ: lưu **route ID/partner ID có schema** thay vì raw URL khi có thể; validate lại tại **thời điểm sử dụng**, dựng Location/link từ destination policy hiện hành, kiểm tra tenant/authorization và xử lý mọi output HTML theo đúng context. Thêm integration test cho bản ghi cũ hoặc cấu hình di trú, không chỉ test query parameter trong request mới.
+Defense: store **schema-validated route IDs/partner IDs** instead of raw URLs whenever possible; revalidate at **time of use**, construct `Location`/links from the current destination policy, check tenant/authorization, and context-encode all HTML output. Add integration tests for legacy records or migrated configs rather than testing only query parameters on fresh requests.
 
-## 42. Mã lỗi và log không được tạo lỗ hổng mới
+## 42. Error Responses and Logs Must Not Introduce New Bugs
 
-Một anti-pattern:
+Anti-pattern:
 
 ```javascript
-// Sai: raw next được đưa vào HTML, tạo thêm XSS risk.
+// Wrong: raw next placed into HTML, creating an XSS risk.
 res.status(400).send(
-  "<p>Không thể chuyển đến " + req.query.next + "</p>"
+  "<p>Cannot redirect to " + req.query.next + "</p>"
 );
 ```
 
-Ngay cả khi policy redirect đã chặn đích ngoài, **error response** có thể trở thành reflected XSS nếu trả raw input vào HTML parser.
+Even when the redirect policy blocked the external target, the **error response** can become reflected XSS if raw input enters the HTML parser.
 
-Giải pháp:
+Solution:
 
-- Trả mã lỗi chung JSON hoặc template HTML với contextual output encoding.
-- Không đưa raw redirect URL vào error message trừ khi thật sự cần.
-- Log structured event gồm `requestId`, route policy ID, classification và timestamp.
-- Redact query parameters chứa `token`, `code`, `state` hoặc dữ liệu riêng tư theo policy.
-- Giới hạn độ dài input, không để CR/LF làm giả log lines.
-- Nếu dashboard hiển thị log, dùng `textContent`/HTML encoding đúng context.
+- Return generic JSON error codes or HTML templates with contextual output encoding.
+- Omit raw redirect URLs from error messages unless truly necessary.
+- Log structured events with `requestId`, route policy ID, classification, and timestamp.
+- Redact query parameters holding `token`, `code`, `state`, or private data per policy.
+- Cap input length and stop CR/LF from forging log lines.
+- If dashboards render logs, use `textContent`/context-appropriate HTML encoding.
 
-Cùng một input có thể là **URL navigation hazard** ở `Location` và **HTML injection hazard** ở trang lỗi. Mỗi sink cần phòng vệ riêng.
+The exact same input can be a **URL navigation hazard** in `Location` and an **HTML injection hazard** on an error page. Each sink needs its own defense.
 
-## 43. Các hiểu nhầm phổ biến
+## 43. Common Misconceptions
 
-### "Bắt đầu bằng / chắc chắn là relative path nội bộ"
+### "Starting with `/` guarantees an internal relative path"
 
-Sai. `//outside.example.test` có thể là network-path reference. Phải parse theo base và kiểm tra origin hoặc dùng route IDs.
+False. `//outside.example.test` can be a network-path reference. Parse against a base and check origin, or use route IDs.
 
-### "Chỉ cần contains tên miền công ty"
+### "Just checking it contains our company domain"
 
-Sai. Host đáng tin có thể nằm trong userinfo, path hoặc hostname trông giống nhau. So sánh parsed `origin`/`hostname` theo policy.
+False. A trusted host can appear inside userinfo, path, or lookalike hostnames. Compare parsed `origin`/`hostname` per policy.
 
-### "Chỉ cần endsWith domain là đủ"
+### "Just checking `endsWith` on the domain is enough"
 
-Không luôn đúng. Raw URL khác parsed hostname; subdomain policy, dots, IDN, userinfo và separators phải được xét. Exact origin allowlist là phương án rõ nhất khi chỉ có vài đích.
+Not always. Raw URLs differ from parsed hostnames; subdomain policies, dots, IDN, userinfo, and separators must all be considered. Exact origin allowlists are clearest when destinations are few.
 
-### "Đã dùng HTTPS nên redirect ngoài không nguy hiểm"
+### "HTTPS makes external redirects safe"
 
-HTTPS bảo vệ kênh truyền tới **origin đang kết nối**; không chứng minh origin ấy thuộc chính sách hoặc đáng tin với nghiệp vụ.
+HTTPS protects transport to the **connected origin**; it does not prove that origin belongs to policy or is trustworthy for business logic.
 
-### "Open redirect là XSS"
+### "Open redirect is XSS"
 
-Không. Open redirect đổi đích điều hướng; XSS làm browser diễn giải dữ liệu như script/markup. Chúng có thể kết hợp nhưng khác nguyên nhân và biện pháp sửa.
+No. Open redirects change navigation targets; XSS makes browsers interpret data as script/markup. They can chain together yet have different root causes and fixes.
 
-### "CSS url() là open redirect"
+### "CSS `url()` is an open redirect"
 
-Không. CSS `url()` thường tải resource, không điều hướng top-level. Tuy nhiên URL resource ngoài policy vẫn có thể gây rủi ro riêng về network, privacy hoặc UI.
+No. CSS `url()` normally fetches resources rather than performing top-level navigation. Out-of-policy resource URLs still create distinct network, privacy, or UI risks.
 
-### "Kiểm tra đích đầu tiên là đủ"
+### "Checking the first target is enough"
 
-Không với HTTP clients tự follow redirect hoặc các flow có chain. Nếu đích cuối bị ràng buộc, phải xem tất cả hop liên quan.
+Not for HTTP clients that auto-follow redirects or chained flows. When the final destination is constrained, check every hop involved.
 
-### "CSP có thể vá open redirect"
+### "CSP can patch open redirects"
 
-CSP giúp kiểm soát một số cách tải/thực thi tài nguyên và một số hành vi navigation tùy browser/directive, nhưng **không thay allowlist đích ở server**. Các directive như `form-action`, `base-uri` có phạm vi riêng.
+CSP governs certain resource loads/executions and limited navigation behaviors depending on browser/directive, yet **does not replace server-side destination allowlists**. Directives like `form-action` and `base-uri` have their own scopes.
 
-### "Redirect sau login đồng nghĩa user được quyền"
+### "Post-login redirect implies user authorization"
 
-Sai. Trang/tài nguyên đích vẫn phải thực hiện authorization tại nơi xử lý.
+False. Target pages/resources still must enforce authorization when handling requests.
 
-### "Redirect URI đã hợp lệ nên không cần state/PKCE"
+### "Valid redirect URI means state/PKCE aren't needed"
 
-Sai. OAuth/OIDC cần nhiều kiểm soát riêng; redirect URI, state, PKCE và server-side session handling giải quyết những vấn đề khác nhau.
+False. OAuth/OIDC requires multiple independent controls; redirect URIs, `state`, PKCE, and server-side session handling solve different problems.
 
-### "Chỉ cần encodeURIComponent toàn bộ URL"
+### "Just `encodeURIComponent` the whole URL"
 
-Sai. `encodeURIComponent` dùng để encode **một URL component**; nó không xác minh scheme/host hoặc thay thế URL parser.
+False. `encodeURIComponent` encodes a **single URL component**; it does not verify schemes/hosts or replace a URL parser.
 
-### "Kiểm tra IP/hostname một lần đủ chống SSRF qua redirect"
+### "Checking IP/hostname once stops SSRF through redirects"
 
-Không. Nếu server fetcher follow redirect, đích các hop sau có thể thay đổi; cần kiểm tra policy khi thực hiện mỗi network request và theo resolved destination.
+No. If a server fetcher follows redirects, later hops can change target; enforce policy per network request and against resolved destinations.
 
-## 44. Case study: login tiếp tục tới trang đơn hàng
+## 44. Case Study: Continuing to Orders Page After Login
 
-### 44.1. Bối cảnh
+### 44.1. Context
 
-Một nền tảng thương mại cho người dùng truy cập `/orders`. Nếu chưa đăng nhập, hệ thống đưa người dùng tới `/login` và muốn quay lại `/orders` sau khi xác thực.
+A commerce platform lets users visit `/orders`. If unauthenticated, the system sends them to `/login` and wants to return them to `/orders` after authentication.
 
-Thiết kế cũ lưu nguyên URL:
+The legacy design passed the whole URL:
 
 ```text
 GET /login?next=<raw destination>
         |
         v
-Form ẩn chứa next
+Hidden form field holds next
         |
         v
 POST /login
@@ -1450,22 +1450,22 @@ POST /login
 res.redirect(next)
 ```
 
-### 44.2. Root cause
+### 44.2. Root Causes
 
-- Input `next` không thuộc một allowlist.
-- Server phản chiếu nó vào `Location`.
-- URL có thể chứa scheme/host ngoài hoặc network-path.
-- Thông báo lỗi có thể in raw `next` vào HTML.
-- Một số luồng OAuth/SSO cũng reuse trường `next` mà không ràng buộc với transaction state.
-- Người dùng có thể tin domain ban đầu dù đích cuối đã bị thay đổi.
+- Input `next` is not constrained by an allowlist.
+- Server reflects it into `Location`.
+- The URL can carry external schemes/hosts or network-paths.
+- Error messages may print raw `next` into HTML.
+- Some OAuth/SSO flows also reuse `next` without binding it to transaction state.
+- Users may trust the initial domain even when the final target was swapped.
 
-### 44.3. Thiết kế cải thiện
+### 44.3. Improved Design
 
 ```text
 GET /orders
     |
     v
-Middleware lưu continuation = "orders" vào session
+Middleware stores continuation = "orders" in session
     |
     v
 GET /login
@@ -1474,122 +1474,122 @@ GET /login
 POST /login (authentication + CSRF protections)
     |
     v
-Resolve continuation bằng server route table
+Resolve continuation via server route table
     |
     v
 303 Location: /orders
     |
     v
-GET /orders (authorization được kiểm tra tại đây)
+GET /orders (authorization checked here)
 ```
 
-Nếu người dùng tự chọn một mục điều hướng, client chỉ gửi enum `home/orders/profile`, không gửi raw URL.
+If users explicitly pick a navigation target, the client sends only an enum `home/orders/profile`, never a raw URL.
 
-### 44.4. Test hồi quy
+### 44.4. Regression Tests
 
-| Ca | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| ContinueTo `orders` | Redirect tới `/orders` |
-| ContinueTo `home` | Redirect tới `/home` |
-| ContinueTo URL absolute ngoài | Reject hoặc fallback constant |
-| ContinueTo `//outside.example.test` | Không rời origin |
-| ContinueTo path không thuộc allowlist | Reject |
-| ContinueTo sai kiểu/không có dữ liệu | Theo contract; không có raw redirect |
-| Form có duplicated continueTo | Không parser ambiguity |
-| User không có quyền xem orders | Endpoint `/orders` trả lỗi quyền |
-| POST login có body nhạy cảm | Không dùng 307/308 sang external URL |
-| Trang lỗi nhận raw next | Không tạo HTML injection |
-| OAuth callback có next raw | Không tin; dùng stored state và route ID |
-| Browser test ở staging | Không có external network request ngoài policy |
+| `continueTo` = `orders` | Redirects to `/orders` |
+| `continueTo` = `home` | Redirects to `/home` |
+| `continueTo` = external absolute URL | Reject or fall back to constant |
+| `continueTo` = `//outside.example.test` | Does not leave origin |
+| `continueTo` = path not in allowlist | Rejected |
+| `continueTo` = wrong type/missing | Per contract; no raw redirect |
+| Form with duplicate `continueTo` | No parser ambiguity |
+| User lacks permission for orders | `/orders` endpoint returns authz error |
+| Login POST with sensitive body | Never uses 307/308 to external URL |
+| Error page receives raw `next` | Produces no HTML injection |
+| OAuth callback receives raw `next` | Ignored; uses stored state and route ID |
+| Staging browser test | No out-of-policy external network requests |
 
-### 44.5. Kết quả mong muốn
+### 44.5. Expected Outcome
 
-Người dùng sau login được đưa về đúng trang trong ứng dụng; URL đích không do request raw tự định nghĩa; xác thực và phân quyền vẫn ở đúng tầng; không có bí mật trong redirect; mọi đường lỗi sử dụng encoding phù hợp.
+After login, users land on the intended in-app page; destination URLs are never defined by raw requests; authentication and authorization stay at their proper layers; no secrets appear in redirects; all error paths use proper encoding.
 
-**Bài học:** một tính năng "tiếp tục nơi đang xem" nên được mô hình hóa như **trạng thái nghiệp vụ**, không phải một quyền cho caller điều khiển URL tùy ý.
+**Lesson:** a "continue where you left off" feature should be modeled as **business state**, not as giving callers arbitrary control over URLs.
 
-## 45. Quy trình review codebase
+## 45. Codebase Review Process
 
-Khi review một hệ thống có URL navigation:
+When reviewing a system with URL navigation:
 
-1. **Inventory sources:** query/path/body `next`, `returnUrl`, `continue`, `redirect`, `url`, database, queue, OAuth state và headers.
+1. **Inventory sources:** query/path/body `next`, `returnUrl`, `continue`, `redirect`, `url`, databases, queues, OAuth state, and headers.
 2. **Inventory server sinks:** `res.redirect`, `Location`, Spring redirect views, Flask/Django redirect APIs, gateway rules.
 3. **Inventory client sinks:** `location.href`, `assign`/`replace`, `window.open`, anchor/form URLs, meta refresh, router navigation.
-4. **Phân loại chức năng:** path nội bộ, partner link, OAuth callback, redirect chung hay resource URL.
-5. **Thu hẹp input contract:** route IDs, typed parameters, exact configured external destinations.
-6. **Parse/canonicalize:** kiểm tra origin, scheme, userinfo, port, path, query và fragment nếu còn nhận URL.
-7. **Kiểm tra proxy/host headers:** base URL tin cậy, route builder và forwarded header policy.
-8. **Xử lý redirect chains:** first hop vs final destination, browser và HTTP clients có behavior khác.
-9. **Kiểm soát dữ liệu:** không chuyển token/secret/query nhạy cảm sang origin ngoài.
-10. **Kiểm tra auth:** user có quyền thực hiện hành động và truy cập tài nguyên đích?
-11. **Test error routes:** input bị từ chối không bị phản chiếu raw sang HTML/CSS/JS hoặc logs.
-12. **Test CSS/HTML URL sinks:** `url()`, `href`, `src`, `action`; không áp cùng chính sách cho mọi sink.
-13. **Thêm regression fixtures:** network-path, userinfo, Unicode, percent encoding, backslash, dot segments và control chars.
-14. **Giám sát:** số lần redirect ngoài policy bị chặn và luồng đáng ngờ, không log secrets.
+4. **Classify purpose:** internal path, partner link, OAuth callback, general redirect, or resource URL.
+5. **Narrow input contracts:** route IDs, typed parameters, exact configured external targets.
+6. **Parse/canonicalize:** check origin, scheme, userinfo, port, path, query, and fragment if URLs are still accepted.
+7. **Check proxy/host headers:** trusted base URL, route builders, and forwarded header policies.
+8. **Handle redirect chains:** first hop vs. final target; browsers and HTTP clients behave differently.
+9. **Control data:** never forward tokens/secrets/sensitive queries to external origins.
+10. **Check auth:** is the user authorized to perform the action and access the target resource?
+11. **Test error routes:** rejected inputs must not echo raw into HTML/CSS/JS or logs.
+12. **Test CSS/HTML URL sinks:** `url()`, `href`, `src`, `action`; never apply one policy across all sinks.
+13. **Add regression fixtures:** network-paths, userinfo, Unicode, percent encoding, backslashes, dot segments, and control chars.
+14. **Monitor:** counts of blocked out-of-policy redirects and suspicious flows without logging secrets.
 
-Chỉ tìm kiếm string `"redirect"` chưa đủ: một helper/router/proxy có thể phát sinh navigation mà code controller không có tên hàm đó. Ngược lại, một redirect constant là hành vi hợp lệ và không phải open redirect.
+Searching only for the string `"redirect"` is insufficient: helpers, routers, or proxies may trigger navigation without that function name. Conversely, redirecting to a constant is legitimate behavior and not an open redirect.
 
-## 46. Checklist kiểm thử và triển khai
+## 46. Testing and Deployment Checklist
 
-- [ ] Đã xác định rõ mọi navigation sink ở server và client.
-- [ ] Đã phân biệt open redirect, URL injection, CSS resource loading, XSS và SSRF.
-- [ ] Nếu đích hữu hạn, dùng route ID/enum và URL constant do server sở hữu.
-- [ ] Không phản chiếu raw `next/returnUrl/redirect` vào `Location` hoặc `location.assign`.
-- [ ] Không chấp nhận network-path `//host` chỉ vì nó bắt đầu `/`.
-- [ ] Không dùng substring/regex raw làm kiểm tra hostname/origin.
-- [ ] Nếu nhận URL, parse bằng thư viện đúng và xác minh protocol, origin, userinfo, port, path, query, fragment.
-- [ ] Có policy xử lý dấu `\`, dot segments, Unicode/IDN, percent encoding, control chars và duplicate parameters.
-- [ ] Dùng chính URL đã validate hoặc URL được dựng lại từ trusted components để redirect.
-- [ ] Không để client-controlled Host/forwarded headers quyết định public base origin.
-- [ ] Absolute external URL chỉ đến từ trusted configuration/allowlist chính xác.
-- [ ] External navigation có kiểm tra tác vụ, đối tác, quyền và dữ liệu chuyển tiếp.
-- [ ] OAuth/OIDC redirect_uri được đăng ký/xác minh theo protocol và client implementation.
-- [ ] OAuth state/PKCE/session và app continuation route được xử lý độc lập.
-- [ ] Không đưa secrets/auth codes/reset tokens vào external URL/query logs không cần thiết.
-- [ ] Không dùng 307/308 vô ý để forward sensitive POST body sang đích ngoài.
-- [ ] Login/SSO/password reset/deep link không coi redirect là authorization.
-- [ ] Nếu HTTP fetcher tự follow redirect, kiểm tra mỗi hop theo SSRF/egress policy.
-- [ ] Không coi CSS `url()` là top-level navigation; CSS resource URLs có chính sách nguồn riêng.
-- [ ] Nếu CSS được tạo từ input, không ghép raw `cssText`; dùng enum/typed style values.
-- [ ] HTML `href/src/action` và CSS `url()` có policy theo từng sink, không chỉ HTML escaping.
-- [ ] Trang lỗi không in raw URL vào HTML; có contextual encoding và request ID.
-- [ ] Unit test route policy; integration test exact `Location`; browser test final URL và external network requests.
-- [ ] Regression tests bao gồm `//`, `@`, port, scheme, backslash, Unicode, encoded slash, query, fragment, CR/LF.
-- [ ] Test multi-step redirect chain, redirect loops và cache/method semantics.
-- [ ] Có giám sát và xử lý logs an toàn, không lưu secrets trong full URLs.
-- [ ] Khi thay proxy/router/framework/URL library, chạy lại test theo runtime/browser thật.
+- [ ] Identified all server and client navigation sinks.
+- [ ] Distinguished open redirects, URL injection, CSS resource loading, XSS, and SSRF.
+- [ ] Where destinations are finite, used route IDs/enums and server-owned constant URLs.
+- [ ] Never reflect raw `next/returnUrl/redirect` into `Location` or `location.assign`.
+- [ ] Never accept network-path `//host` merely because it starts with `/`.
+- [ ] Never use raw substrings/regexes for hostname/origin checks.
+- [ ] When accepting URLs, parse with proper library and verify protocol, origin, userinfo, port, path, query, fragment.
+- [ ] Defined policies for `\`, dot segments, Unicode/IDN, percent encoding, control chars, and duplicate parameters.
+- [ ] Redirect using the exact validated URL or a URL rebuilt from trusted components.
+- [ ] Prevented client-controlled `Host`/forwarded headers from deciding public base origin.
+- [ ] Absolute external URLs come strictly from trusted config/exact allowlists.
+- [ ] External navigation checks workflow, partner, permissions, and forwarded data.
+- [ ] OAuth/OIDC `redirect_uri` is registered/verified per protocol and client implementation.
+- [ ] OAuth `state`/PKCE/session and app continuation routes are handled independently.
+- [ ] Avoided placing secrets/auth codes/reset tokens into external URLs or query logs unnecessarily.
+- [ ] Avoided unintentional 307/308 forwarding of sensitive POST bodies to external targets.
+- [ ] Login/SSO/password reset/deep links never treat redirects as authorization.
+- [ ] If HTTP fetchers auto-follow redirects, every hop is checked per SSRF/egress policy.
+- [ ] CSS `url()` is not treated as top-level navigation; CSS resource URLs have dedicated origin policies.
+- [ ] When CSS is generated from input, never concatenate raw `cssText`; use enums/typed style values.
+- [ ] HTML `href/src/action` and CSS `url()` have per-sink policies, not merely HTML escaping.
+- [ ] Error pages never print raw URLs into HTML; use contextual encoding and request IDs.
+- [ ] Unit tests cover route policy; integration tests check exact `Location`; browser tests verify final URLs and external network requests.
+- [ ] Regression tests include `//`, `@`, ports, schemes, backslashes, Unicode, encoded slashes, queries, fragments, CR/LF.
+- [ ] Tested multi-step redirect chains, redirect loops, and cache/method semantics.
+- [ ] Monitoring and safe log handling avoid storing secrets inside full URLs.
+- [ ] Re-tested against real runtimes/browsers whenever upgrading proxies, routers, frameworks, or URL libraries.
 
-## 47. Liên hệ với các nhóm injection khác
+## 47. Relationship to Other Injection Classes
 
-Open redirect thường là vấn đề **điều khiển URL/navigation** chứ không phải yêu cầu interpreter thực thi mã, nhưng nó có thể là một mắt xích trong chuỗi injection.
+Open redirects are typically a **URL/navigation control** issue rather than making an interpreter execute code, yet they can serve as a link in an injection chain.
 
-| Nhóm | Ranh giới chính | Kỹ thuật phòng vệ |
+| Class | Primary boundary | Defense techniques |
 |---|---|---|
 | **Open redirect** | User data → navigation target | Route IDs, exact origin/path policy, URL parsing |
-| **HTML/XSS** | User data → browser HTML/JS parser | Output encoding, safe DOM APIs, HTML sanitizer khi cần |
-| **CSS injection** | User data → CSS grammar/resource URLs | Typed style API, theme/asset allowlist, resource CSP |
+| **HTML/XSS** | User data → browser HTML/JS parser | Output encoding, safe DOM APIs, HTML sanitizer when needed |
+| **CSS injection** | User data → CSS grammar/resource URLs | Typed style APIs, theme/asset allowlists, resource CSP |
 | **DOM XSS** | Client data → `innerHTML`/JS sink | `textContent`, DOM construction, Trusted Types |
-| **SQL injection** | Data → SQL syntax | Prepared statements, allowlist structure |
-| **NoSQL injection** | Data → filter/update operator tree | Schema/DSL allowlist |
+| **SQL injection** | Data → SQL syntax | Prepared statements, structural allowlists |
+| **NoSQL injection** | Data → filter/update operator tree | Schema/DSL allowlists |
 | **OS command injection** | Data → shell syntax | No raw shell, fixed executable/argv |
-| **Argument injection** | Data → CLI options/subcommands | Option/operand grammar kiểm soát |
-| **LDAP injection** | Data → LDAP filter/DN grammar | Filter binding/escape, DN builder |
+| **Argument injection** | Data → CLI options/subcommands | Controlled option/operand grammar |
+| **LDAP injection** | Data → LDAP filter/DN grammar | Filter binding/escaping, DN builders |
 | **XPath/XQuery injection** | Data → XML query expression | Variable binding, query templates |
-| **Template injection** | Data → template source | Template cố định, context binding |
-| **Prompt injection** | Untrusted content → agent/tool commands | Phân quyền tool, schema và kiểm tra hành động |
+| **Template injection** | Data → template source | Fixed templates, context binding |
+| **Prompt injection** | Untrusted content → agent/tool commands | Tool authorization, schemas, action checks |
 
-Ví dụ một API dùng SQL parameterization để đọc `returnUrl` đã lưu **không đồng nghĩa** redirect an toàn; vấn đề nằm ở **navigation sink**. Ngược lại, một URL từ tool/LLM có thể chứa nội dung thuyết phục, nhưng server phải tự xác minh destination trước khi dùng nó ở trình duyệt hoặc HTTP client.
+For instance, an API using SQL parameterization to read a stored `returnUrl` **does not mean** the redirect is safe; the flaw lies at the **navigation sink**. Likewise, a URL from a tool/LLM may sound persuasive, yet the server must independently verify destinations before passing them to browsers or HTTP clients.
 
-## 48. Tổng kết
+## 48. Summary
 
-**Open redirect liên quan** là chủ đề giao nhau giữa quản lý URL, điều hướng, HTML và CSS resource references. Một tham số `next` hoặc `returnUrl` không được kiểm soát có thể khiến website đáng tin chuyển người dùng tới origin ngoài dự kiến, ngay cả khi ứng dụng không có SQL injection hay XSS trực tiếp.
+**Related open redirects** sit at the intersection of URL management, navigation, HTML, and CSS resource references. An uncontrolled `next` or `returnUrl` parameter can cause a trusted website to send users to unexpected origins even when the application has no SQL injection or direct XSS.
 
-Ưu tiên giải pháp theo thứ tự:
+Prioritize solutions in order:
 
-1. **Không nhận raw URL nếu không cần:** dùng route ID hoặc destination được cấu hình.
-2. **Nếu buộc phải nhận URL:** parse đúng, so sánh origin/scheme/path theo policy, kiểm soát canonicalization và không cấp quyền cho query/fragment tùy ý.
-3. **Giữ quyền và bí mật ở tầng riêng:** authorization tại tài nguyên đích, OAuth redirect/state/PKCE đúng, không phát tán token.
-4. **Đánh giá từng sink:** HTTP `Location`, JavaScript navigation, HTML links và CSS `url()` có semantics khác nhau.
-5. **Kiểm thử đích cuối và chuỗi redirect** bằng unit, integration và browser tests; đối chiếu hành vi của proxy/runtime thật.
+1. **Avoid accepting raw URLs when unnecessary:** use route IDs or configured destinations.
+2. **If URLs must be accepted:** parse properly, check origin/scheme/path per policy, control canonicalization, and do not trust arbitrary queries/fragments.
+3. **Keep permissions and secrets in separate layers:** authorization at target resources, proper OAuth redirect/state/PKCE, no token leakage.
+4. **Evaluate every sink:** HTTP `Location`, JavaScript navigation, HTML links, and CSS `url()` have distinct semantics.
+5. **Test final destinations and redirect chains** with unit, integration, and browser tests against real proxy/runtime behavior.
 
-Một URL hợp lệ về cú pháp chưa chắc là một **đích được phép**. Một link bắt đầu trên domain tin cậy chưa chắc kết thúc tại đó. Và một CSS `url()` tải tài nguyên không đồng nghĩa với open redirect. Phòng vệ vững chắc là **ràng buộc đích theo chính sách sản phẩm, kiểm tra dữ liệu ở đúng nơi sử dụng và không cho nguồn ngoài tự chọn những khả năng điều hướng vượt quyền**.
+A syntactically valid URL is not necessarily a **permitted destination**. A link starting on a trusted domain may not end there. And a resource-loading CSS `url()` is not an open redirect. Durable defense means **binding destinations to product policy, checking data at the point of use, and preventing external sources from picking unauthorized navigation capabilities**.

@@ -1,265 +1,265 @@
-# Tài sản phần mềm
+# Software Assets
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Phân loại tài sản**, tài sản phần mềm là đối tượng cần được nhận diện trước khi đặc tả yêu cầu bảo mật. Một ứng dụng không chỉ có mã nguồn: nó còn phụ thuộc thư viện, công cụ xây dựng, cấu hình triển khai, bản phát hành và các thành phần đang thực thi. Nếu bỏ sót một mắt xích, yêu cầu bảo vệ có thể chỉ bao phủ ứng dụng ở môi trường chạy mà để hở đường đưa mã vào hệ thống.
+In the **Asset Classification** chapter, software assets are targets that must be identified before specifying security requirements. An application does not consist solely of source code: it also depends on libraries, build tools, deployment configurations, release artifacts, and running components. Missing one link can leave protection requirements covering only the runtime application while leaving paths to introduce code into the system unprotected.
 
-Bài học này hướng dẫn cách:
+This lesson explains how to:
 
-- Xác định ranh giới của một tài sản phần mềm và lập danh mục có chủ sở hữu.
-- Phân loại theo nhu cầu bảo mật, tính toàn vẹn, tính sẵn sàng và phạm vi ảnh hưởng.
-- Liên kết tài sản với mô hình đe dọa, quyết định kiến trúc và yêu cầu bảo mật.
-- Viết tiêu chí kiểm thử và bằng chứng chấp nhận cho từng yêu cầu.
-- Duy trì kết quả phân loại khi phần mềm thay đổi trong vòng đời phát triển.
+- Define boundaries of a software asset and build an inventory with accountable owners.
+- Classify by confidentiality, integrity, availability needs, and blast radius.
+- Link assets to threat models, architectural decisions, and security requirements.
+- Write test criteria and acceptance evidence for each requirement.
+- Maintain classification results as software evolves across the development lifecycle.
 
-Các mức phân loại, thời hạn và ngưỡng định lượng trong bài là **quy ước minh họa của một hệ thống giả định**. Khi áp dụng, nhóm phải lựa chọn giá trị từ đánh giá rủi ro và nhu cầu vận hành của hệ thống cụ thể.
+Classification levels, lifetimes, and quantitative thresholds in this lesson are **illustrative conventions for a hypothetical system**. When applying them, teams must choose values based on risk assessment and operational needs of the specific system.
 
-## 2. Tài sản phần mềm là gì?
+## 2. What Is a Software Asset?
 
-**Tài sản phần mềm** là mã, thành phần hoặc sản phẩm phần mềm có giá trị đối với tổ chức, cần được quản lý và bảo vệ trong suốt vòng đời. Giá trị có thể đến từ chức năng kinh doanh, tri thức trong mã nguồn, quyền thực thi, khả năng điều khiển hạ tầng hoặc vai trò làm nền tảng cho các phần mềm khác.
+**Software assets** are code, components, or software products of value to an organization that must be managed and protected throughout their lifecycle. Value can stem from business functionality, intellectual property in source code, execution permissions, ability to control infrastructure, or serving as a foundation for other software.
 
-Ví dụ:
+Examples:
 
-| Nhóm | Ví dụ tài sản | Vì sao cần bảo vệ? |
-| --- | --- | --- |
-| Mã do tổ chức phát triển | Mã nguồn dịch vụ thanh toán, ứng dụng di động, script quản trị | Chứa logic nghiệp vụ; thay đổi trái phép có thể tạo cửa hậu hoặc làm sai giao dịch |
-| Thành phần sử dụng lại | Thư viện xác thực, gói phụ thuộc trực tiếp và bắc cầu | Một thành phần bị sửa hoặc có lỗ hổng có thể ảnh hưởng nhiều ứng dụng |
-| Sản phẩm xây dựng | Tệp JAR, gói cài đặt, image container | Là đầu vào thực tế của hoạt động triển khai và thực thi |
-| Phần mềm hỗ trợ phát triển | Plugin xây dựng, trình biên dịch, công cụ sinh mã | Có thể can thiệp vào bản phát hành ngay cả khi mã nguồn ứng dụng không đổi |
-| Mã điều khiển triển khai | Pipeline dưới dạng mã, manifest, chart, mã hạ tầng | Quyết định phần mềm nào chạy ở đâu và với quyền gì |
-| Phần mềm đang vận hành | Phiên bản dịch vụ đang chạy, agent giám sát, bộ điều khiển cụm | Là nơi quyền thực thi và bề mặt tấn công trở thành hiện thực |
-| Sản phẩm bên ngoài | Phần mềm thương mại, thành phần được nhà cung cấp vận hành | Phụ thuộc vào khả năng bảo trì, cập nhật, phục hồi và cam kết của nhà cung cấp |
+| Category | Example Assets | Why Protect? |
+|---|---|---|
+| Organization-developed code | Payment service source code, mobile apps, admin scripts | Contains business logic; unauthorized edits can introduce backdoors or corrupt transactions |
+| Reusable components | Authentication libraries, direct and transitive dependency packages | A tampered or vulnerable component can affect many applications |
+| Build artifacts | JAR files, installer packages, container images | Actual inputs to deployment and execution activities |
+| Development-supporting software | Build plugins, compilers, code generators | Can tamper with releases even when application source code is unchanged |
+| Deployment-control code | Pipelines-as-code, manifests, charts, infrastructure-as-code | Determines which software runs where and with what permissions |
+| Running software | Running service versions, monitoring agents, cluster controllers | Where execution privileges and attack surfaces become real |
+| External products | Commercial software, vendor-operated components | Depends on vendor maintenance, patching, recovery, and commitments |
 
-Một dịch vụ thuê ngoài không nhất thiết cung cấp mã nguồn hoặc bản dựng cho khách hàng. Khi đó, danh mục vẫn cần ghi nhận sản phẩm được sử dụng, chủ sở hữu quan hệ với nhà cung cấp, phạm vi tích hợp và bằng chứng bảo đảm có thể thu thập. Không yêu cầu tổ chức kiểm soát trực tiếp những lớp mà hợp đồng và mô hình cung cấp không cho phép.
+An outsourced service does not necessarily provide source code or build artifacts to customers. In that case, the inventory still must record the product used, owner of the vendor relationship, integration scope, and collectable assurance evidence. Organizations are not required to directly control layers that contracts and delivery models disallow.
 
-### 2.1. Phân biệt phần mềm với các tài sản liên quan
+### 2.1. Distinguishing Software from Related Assets
 
-Phần mềm thường liên kết với nhiều loại tài sản khác:
+Software frequently links to many other asset types:
 
-- Mã nguồn của dịch vụ là tài sản phần mềm; hồ sơ khách hàng mà dịch vụ xử lý là tài sản dữ liệu.
-- Tệp cấu hình triển khai có thể thuộc phạm vi quản lý phần mềm; mật khẩu có trong tệp vẫn là bí mật cần được nhận diện và bảo vệ riêng.
-- Pipeline là tài sản phần mềm hoặc cấu hình điều khiển; danh tính được pipeline dùng để phát hành là tài sản danh tính và quyền truy cập.
-- Image container chứa phần mềm; máy hoặc nền tảng chạy image là tài sản hạ tầng.
+- A service's source code is a software asset; customer profiles processed by the service are data assets.
+- Deployment config files may fall under software management scope; passwords inside them remain secrets requiring separate identification and protection.
+- A pipeline is a software or control-configuration asset; the identity the pipeline uses to release is an identity and access-permission asset.
+- A container image holds software; the host or platform running the image is an infrastructure asset.
 
-Các cách nhìn này có thể giao nhau. Mục đích của việc phân loại là bảo đảm yêu cầu bảo vệ đầy đủ, không phải ép mỗi đối tượng vào đúng một ô rồi bỏ qua quan hệ của nó.
+These perspectives can intersect. The goal of classification is ensuring complete protection requirements, not forcing every object into a single box and ignoring its relationships.
 
-Ví dụ, nhận diện pipeline là phần mềm chưa đủ. Nhóm còn phải biết pipeline có thể lấy bí mật nào, ghi vào kho bản phát hành nào và triển khai tới môi trường nào.
+For example, identifying a pipeline as software is insufficient. The team must also know which secrets the pipeline can access, which artifact repositories it writes to, and which environments it deploys to.
 
-### 2.2. Chọn mức chi tiết đủ để ra quyết định
+### 2.2. Choosing Granularity Sufficient for Decision-Making
 
-Không cần tạo một tài sản độc lập cho mọi hàm hoặc mọi tệp. Nên tách thành tài sản riêng khi đối tượng có ít nhất một khác biệt đáng kể về:
+There is no need to create an independent asset for every function or file. Separate into distinct assets when objects differ significantly in at least one of:
 
-- Chủ sở hữu hoặc bên chịu trách nhiệm vận hành.
-- Ranh giới tin cậy và quyền truy cập.
-- Chu kỳ phát hành hoặc khả năng vá lỗi.
-- Nhu cầu bảo vệ, tác động khi bị xâm phạm hoặc phương án phục hồi.
-- Phạm vi sử dụng lại và số hệ thống bị ảnh hưởng.
+- Owner or party accountable for operations.
+- Trust boundaries and access permissions.
+- Release cycle or patchability.
+- Protection needs, compromise impact, or recovery approach.
+- Reuse scope and number of affected systems.
 
-Ví dụ, một thư viện xác thực dùng chung cho mười dịch vụ nên có bản ghi riêng dù mã của nó nằm cùng kho với các dịch vụ. Ngược lại, nhiều lớp tiện ích nội bộ có cùng chủ sở hữu và cùng vòng đời phát hành có thể được quản lý trong một tài sản dịch vụ.
+For example, an authentication library shared across ten services should have its own record even if its code lives in the same repository as the services. Conversely, several internal utility classes sharing an owner and release lifecycle can be managed under one service asset.
 
-## 3. Nhìn tài sản theo toàn bộ đường đi tới môi trường chạy
+## 3. Viewing Assets Along the Entire Path to Runtime
 
-Một lỗi phổ biến là chỉ kiểm kê kho mã nguồn hoặc danh sách ứng dụng đang chạy. Cần theo dõi cả quá trình biến mã thành phần mềm thực thi:
+A common mistake is inventorying only source code repositories or lists of running applications. Trace the entire process turning code into executing software:
 
 ```mermaid
 flowchart LR
-    S["Mã nguồn và cấu hình"] --> B["Quá trình xây dựng"]
-    D["Thư viện và công cụ"] --> B
-    B --> A["Bản dựng trong kho phát hành"]
-    A --> G["Kiểm soát trước triển khai"]
-    G --> R["Phần mềm đang chạy"]
-    R --> O["Giám sát và phục hồi"]
+    S["Source code and configuration"] --> B["Build process"]
+    D["Libraries and tools"] --> B
+    B --> A["Artifacts in release repository"]
+    A --> G["Pre-deployment controls"]
+    G --> R["Running software"]
+    R --> O["Monitoring and recovery"]
     O --> S
 ```
 
-Mỗi mũi tên cần trả lời được ba câu hỏi:
+Each arrow must answer three questions:
 
-1. **Ai hoặc thành phần nào được phép chuyển sang bước tiếp theo?**
-2. **Dùng bằng chứng gì để xác nhận đúng đầu vào và đúng bản phát hành?**
-3. **Nếu phát hiện sai lệch, hệ thống chặn, cảnh báo và phục hồi thế nào?**
+1. **Who or which component is allowed to advance to the next step?**
+2. **What evidence confirms the right inputs and right release artifact?**
+3. **If divergence is detected, how does the system block, alert, and recover?**
 
-Kho mã được bảo vệ không bảo đảm bản dựng là đúng. Nếu công cụ xây dựng, nguồn phụ thuộc hoặc kho phát hành bị thay đổi trái phép, mã độc vẫn có thể xuất hiện trong sản phẩm cuối cùng.
+A protected code repository does not guarantee a valid build. If build tools, dependency sources, or release repositories are tampered with, malicious code can still appear in the final product.
 
-Tương tự, bản dựng đã kiểm tra không bảo đảm môi trường đang chạy dùng đúng bản đó. Phải liên kết được phiên bản vận hành với định danh bản phát hành và bằng chứng nguồn gốc tương ứng.
+Likewise, a verified build does not guarantee the running environment executes that exact build. Running versions must link back to release identifiers and corresponding provenance evidence.
 
-## 4. Lập danh mục tài sản có thể sử dụng để viết yêu cầu
+## 4. Building an Asset Inventory Usable for Writing Requirements
 
-Danh mục tài sản cần giúp nhóm trả lời câu hỏi về rủi ro và trách nhiệm. Chỉ có tên ứng dụng và người liên hệ thường chưa đủ.
+An asset inventory must help teams answer questions about risk and accountability. Having only application names and contacts is usually insufficient.
 
-| Trường | Nội dung cần ghi | Ví dụ |
-| --- | --- | --- |
-| Định danh ổn định | Mã duy nhất để liên kết rủi ro, yêu cầu và kiểm thử | SW-PAY-001 |
-| Tên và loại | Chức năng và dạng tài sản | Dịch vụ xử lý thanh toán; dịch vụ backend |
-| Chủ sở hữu | Vai trò chịu trách nhiệm quyết định và duy trì | Nhóm Payment |
-| Phạm vi và môi trường | Phần nào thuộc tài sản; dev, test hay production | API và tác vụ xử lý thanh toán ở production |
-| Tham chiếu kỹ thuật | Kho mã, kho phát hành, định danh triển khai | Repository, đường dẫn gói, workload |
-| Phiên bản và nhận dạng | Commit, phiên bản gói, digest hoặc mã bản phát hành | Commit được duyệt gắn với digest image |
-| Nguồn gốc | Tự phát triển, bên thứ ba, nguồn cộng đồng | Tự phát triển; có thư viện bên thứ ba |
-| Quyền và khả năng tiếp cận | Quyền chạy, truy cập mạng, danh tính sử dụng | Được gửi yêu cầu tới cổng thanh toán |
-| Phụ thuộc | Thành phần cần có hoặc thành phần chịu ảnh hưởng | SDK thanh toán, thư viện xác thực |
-| Quan hệ với dữ liệu | Loại dữ liệu xử lý và liên kết hồ sơ phân loại | Mã giao dịch, thông tin khách hàng đã giới hạn |
-| Nhu cầu bảo vệ | Mức bảo mật, toàn vẹn, sẵn sàng và lý do | C trung bình, I cao, A cao |
-| Vòng đời hỗ trợ | Khả năng cập nhật, thời điểm hết hỗ trợ, kế hoạch thay thế | Đang được bảo trì; rà soát theo sự kiện |
-| Yêu cầu và bằng chứng | Mã yêu cầu, kiểm thử, ngoại lệ đang có hiệu lực | SR-SW-01, TC-SW-01 |
-| Mốc xác minh | Khi nào và bởi ai bản ghi được xác nhận | Chủ sở hữu xác nhận tại kỳ rà soát |
+| Field | Content to Record | Example |
+|---|---|---|
+| Stable identifier | Unique ID to link risks, requirements, and tests | SW-PAY-001 |
+| Name and type | Function and asset form | Payment processing service; backend service |
+| Owner | Role accountable for decisions and maintenance | Payment team |
+| Scope and environment | What belongs to the asset; dev, test, or production | Payment processing API and workers in production |
+| Technical references | Code repo, release repo, deployment identifier | Repository, package path, workload |
+| Version and identification | Commit, package version, digest, or release ID | Approved commit bound to image digest |
+| Provenance | In-house developed, third-party, open source | In-house; includes third-party libraries |
+| Permissions and reachability | Execution rights, network access, identities used | Permitted to send requests to payment gateway |
+| Dependencies | Required components or affected components | Payment SDK, authentication library |
+| Relationship to data | Data categories processed and links to classification records | Transaction IDs, restricted customer info |
+| Protection needs | Confidentiality, integrity, availability levels with rationale | C medium, I high, A high |
+| Support lifecycle | Update capability, end-of-support date, replacement plan | Actively maintained; event-driven review |
+| Requirements and evidence | Requirement IDs, tests, active exceptions | SR-SW-01, TC-SW-01 |
+| Verification milestone | When and by whom the record was confirmed | Owner confirmed at review cycle |
 
-### 4.1. Phân biệt danh mục, danh sách thành phần và trạng thái vận hành
+### 4.1. Distinguishing Asset Inventory, Component Lists, and Operational State
 
-Ba nguồn thông tin có vai trò khác nhau:
+Three information sources play distinct roles:
 
-- **Danh mục tài sản** trả lời phần mềm phục vụ mục đích gì, ai sở hữu và cần được bảo vệ đến mức nào.
-- **Danh sách thành phần phần mềm**, thường được biểu diễn bằng SBOM, mô tả các thành phần của một sản phẩm hoặc bản phát hành.
-- **Thông tin vận hành** trả lời phiên bản nào đang chạy ở môi trường nào, với cấu hình và quyền nào.
+- **Asset inventory** answers what purpose the software serves, who owns it, and how strongly it needs protection.
+- **Software bill of materials (SBOM)** describes the components inside a product or release.
+- **Operational information** answers which version runs in which environment, with what configs and permissions.
 
-SBOM không thay thế danh mục tài sản. Nó cũng không tự chứng minh phần mềm an toàn, đã bao phủ mọi thành phần hoặc không có mã độc. Giá trị của SBOM phụ thuộc phạm vi thu thập, độ chính xác, cách gắn với bản phát hành và khả năng cập nhật.
+An SBOM does not replace an asset inventory. It also does not prove software is secure, covers every component, or contains no malware. An SBOM's value depends on collection scope, accuracy, binding to releases, and freshness.
 
-Danh sách thành phần phải quan tâm cả phụ thuộc trực tiếp, phụ thuộc bắc cầu và thành phần có điều kiện. Với công cụ chỉ tồn tại ở bước xây dựng, cần hồ sơ riêng hoặc phạm vi SBOM phù hợp để tránh hiểu nhầm rằng danh sách thành phần của sản phẩm đã bao phủ toàn bộ môi trường xây dựng.
+Component lists must cover direct dependencies, transitive dependencies, and conditional components. For tools existing only at build time, maintain separate profiles or appropriate SBOM scopes to avoid mistakenly assuming a product's component list covers the entire build environment.
 
-### 4.2. Không dùng tên phiên bản làm bằng chứng duy nhất
+### 4.2. Do Not Rely Solely on Version Names as Evidence
 
-Một nhãn như `latest` hoặc tên `payment-service-2.4` có thể không đủ để xác định nội dung thực tế. Khi cần kiểm chứng tính toàn vẹn, phải gắn bản phát hành với định danh nội dung cụ thể, chẳng hạn digest, và thông tin nguồn gốc tương ứng.
+A tag like `latest` or name `payment-service-2.4` may not suffice to identify actual contents. When integrity verification is required, bind releases to concrete content identifiers, such as digests, along with corresponding provenance data.
 
-Digest giúp phát hiện nội dung khác với giá trị đã biết. Nó không chứng minh nội dung đó an toàn hoặc được phát hành bởi người có thẩm quyền. Nếu kẻ tấn công có thể thay cả bản dựng lẫn digest tham chiếu, phép so sánh đơn thuần mất ý nghĩa bảo vệ.
+A digest detects content differing from a known value. It does not prove that content is safe or released by an authorized person. If an attacker can alter both the build and the reference digest, plain comparison loses protective value.
 
-## 5. Phân loại nhu cầu bảo vệ theo ba chiều
+## 5. Classifying Protection Needs Across Three Dimensions
 
-Có thể bắt đầu bằng ba chiều:
+Start with three dimensions:
 
-- **Bảo mật — Confidentiality, C:** tác động nếu mã, cấu hình hoặc nội dung phần mềm bị tiết lộ cho bên không được phép.
-- **Toàn vẹn — Integrity, I:** tác động nếu phần mềm bị thay đổi trái phép, bị thay thế hoặc thực thi logic sai.
-- **Sẵn sàng — Availability, A:** tác động nếu không thể xây dựng, phát hành, sử dụng hoặc phục hồi phần mềm khi cần.
+- **Confidentiality (C):** impact if code, configs, or software contents are disclosed to unauthorized parties.
+- **Integrity (I):** impact if software is altered without authorization, substituted, or executes wrong logic.
+- **Availability (A):** impact if software cannot be built, released, used, or recovered when needed.
 
-Bảng dưới là một quy ước nội bộ minh họa:
+The table below shows an illustrative internal convention:
 
-| Chiều | Thấp | Trung bình | Cao |
-| --- | --- | --- | --- |
-| C | Nội dung đã được phép công khai | Mã nội bộ hoặc chi tiết triển khai hạn chế người xem | Tiết lộ gây thiệt hại lớn về tri thức độc quyền hoặc khả năng bảo vệ hệ thống |
-| I | Sai lệch gây ảnh hưởng cục bộ, dễ phát hiện và khôi phục | Sai lệch ảnh hưởng một quy trình hoặc một nhóm người dùng | Sai lệch có thể dẫn đến gian lận, vượt quyền hoặc lan rộng sang nhiều hệ thống |
-| A | Có thể gián đoạn trong khoảng thời gian nghiệp vụ chấp nhận được | Gián đoạn ảnh hưởng đáng kể một quy trình có phương án tạm thời | Gián đoạn làm dừng chức năng trọng yếu và cần phục hồi trong thời gian ngắn |
+| Dimension | Low | Medium | High |
+|---|---|---|---|
+| C | Content approved for public release | Internal code or implementation details with restricted viewers | Disclosure causes major loss of proprietary IP or system defense capability |
+| I | Divergence causes local impact, easily detected and restored | Divergence affects one process or user group | Divergence can lead to fraud, privilege escalation, or spread across multiple systems |
+| A | Can tolerate disruption within business-acceptable window | Disruption significantly impacts a process with workarounds | Disruption halts critical functions and requires rapid recovery |
 
-Mức độ phải đi kèm **lý do cụ thể**. Ghi “I cao vì thay đổi logic kiểm tra quyền có thể cho phép đọc giao dịch của người khác” hữu ích hơn ghi “I cao vì đây là dịch vụ quan trọng”.
+Levels must include **concrete rationale**. Writing "I high because altering permission-check logic could allow reading other users' transactions" is far more useful than "I high because this is an important service."
 
-### 5.1. Không suy toàn bộ mức bảo vệ từ độ bí mật của mã
+### 5.1. Do Not Infer Entire Protection Levels from Code Secrecy
 
-Một thư viện mã nguồn mở có thể có C thấp vì mã đã công khai, nhưng I cao vì nhiều dịch vụ tin tưởng kết quả xác thực của nó.
+An open-source library may have low C because its code is public, yet high I because many services trust its authentication outcomes.
 
-Một công cụ chuyển đổi báo cáo nội bộ có thể có C trung bình, trong khi A thấp nếu việc xử lý được phép trì hoãn.
+An internal report-conversion tool may have medium C while having low A if processing may be delayed.
 
-Một pipeline phát hành không trực tiếp phục vụ người dùng vẫn có thể có I cao vì nó có quyền đưa mã tới production. A của pipeline cần được đánh giá theo cửa sổ phát hành và phục hồi, thay vì tự động sao chép A của ứng dụng.
+A release pipeline not directly serving end users can still have high I because it holds permissions to push code to production. A pipeline's A must be assessed against release and recovery windows rather than automatically copying the application's A.
 
-### 5.2. Nhu cầu bảo vệ khác với mức rủi ro hiện tại
+### 5.2. Protection Needs Differ from Current Risk
 
-Phân loại thể hiện **hậu quả cần tránh và mức bảo vệ cần có**. Rủi ro còn phụ thuộc vào đe dọa, khả năng xảy ra, mức tiếp xúc, lỗ hổng và hiệu quả kiểm soát.
+Classification expresses **consequences to avoid and needed protection**. Risk also depends on threats, likelihood, exposure, vulnerabilities, and control effectiveness.
 
-Ví dụ:
+For example:
 
-- Một dịch vụ I cao vẫn giữ nhu cầu bảo vệ đó sau khi đã có kiểm soát tốt; rủi ro còn lại có thể giảm.
-- Một thành phần chỉ dùng trong mạng nội bộ không tự động có rủi ro thấp nếu có quyền thay đổi phần mềm toàn hệ thống.
-- Không nên hạ phân loại chỉ vì chưa có công cụ phát hiện sự cố.
+- A high-I service retains that protection need even after strong controls are in place; residual risk may drop.
+- An internal-network-only component does not automatically carry low risk if it holds permissions to alter software system-wide.
+- Do not downgrade classification merely because incident-detection tooling is not yet available.
 
-Không cộng ba mức C, I, A thành một điểm duy nhất rồi bỏ các chiều gốc. Hai tài sản có cùng tổng điểm có thể cần những nhóm kiểm soát rất khác nhau.
+Do not add C, I, and A levels into a single score and discard the original dimensions. Two assets with the same total score may require vastly different control sets.
 
-## 6. Bổ sung ngữ cảnh để ưu tiên yêu cầu
+## 6. Adding Context to Prioritize Requirements
 
-C, I, A cần được kết hợp với quan hệ kiến trúc và mô hình đe dọa:
+C, I, and A must combine with architectural relationships and threat models:
 
-| Yếu tố | Câu hỏi cần trả lời | Hàm ý đối với yêu cầu |
-| --- | --- | --- |
-| Mức tiếp xúc | Có nhận đầu vào từ Internet hoặc từ bên ít tin cậy hơn không? | Xác định yêu cầu xác thực, kiểm tra đầu vào và giới hạn sử dụng |
-| Quyền thực thi | Có thể đọc bí mật, ký bản phát hành hoặc sửa hạ tầng không? | Giới hạn quyền, tách danh tính và kiểm soát thay đổi |
-| Phạm vi ảnh hưởng | Bao nhiêu sản phẩm phụ thuộc hoặc được triển khai từ tài sản? | Ưu tiên bảo vệ thành phần dùng chung và khả năng thu hồi |
-| Ranh giới tin cậy | Mã hoặc bản dựng đi từ tổ chức, nhà cung cấp hay môi trường nào? | Xác minh nguồn, phê duyệt và điều kiện tiếp nhận |
-| Khả năng phục hồi | Có bản dựng tốt, nguồn phụ thuộc và hướng dẫn phục hồi không? | Đặt mục tiêu phục hồi và kiểm thử thực tế |
-| Khả năng bảo trì | Có bản vá và người chịu trách nhiệm nâng cấp không? | Đặt yêu cầu hỗ trợ, thời hạn xử lý và kế hoạch thay thế |
-| Khả năng quan sát | Có nhận diện được phiên bản và thay đổi đang chạy không? | Bổ sung dấu vết triển khai và đối chiếu vận hành |
+| Factor | Questions to Answer | Implications for Requirements |
+|---|---|---|
+| Exposure | Does it accept inputs from the Internet or less-trusted parties? | Defines authentication, input validation, and usage-limit requirements |
+| Execution permissions | Can it read secrets, sign releases, or edit infrastructure? | Restrict permissions, separate identities, and control changes |
+| Blast radius | How many products depend on or deploy from this asset? | Prioritize protecting shared components and revocation capability |
+| Trust boundaries | Which organization, vendor, or environment does code/build cross from? | Source verification, approvals, and ingestion conditions |
+| Recoverability | Do known-good builds, dependency sources, and recovery guides exist? | Set recovery targets and real testing |
+| Maintainability | Are patches and upgrade owners available? | Set support requirements, remediation SLAs, and replacement plans |
+| Observability | Can running versions and changes be identified? | Add deployment trails and operational reconciliation |
 
-Ưu tiên không chỉ dựa trên số lượng người dùng. Một plugin xây dựng ít được nhìn thấy nhưng có quyền đọc thông tin phát hành có thể tạo đường tấn công đáng chú ý hơn một ứng dụng tiện ích nhiều người sử dụng.
+Priority does not depend solely on user counts. A rarely seen build plugin holding permissions to read release credentials may create a more notable attack path than a widely used utility app.
 
-## 7. Ví dụ phân loại trong hệ thống thanh toán
+## 7. Classification Example in a Payment System
 
-Xét một hệ thống giả định gồm dịch vụ thanh toán, thư viện xác thực dùng chung và pipeline triển khai.
+Consider a hypothetical system containing a payment service, a shared authentication library, and a deployment pipeline.
 
-| Tài sản | C | I | A | Căn cứ chính |
-| --- | --- | --- | --- | --- |
-| Mã nguồn dịch vụ thanh toán | Trung bình | Cao | Trung bình | Mã nội bộ; thay đổi logic có thể làm sai giao dịch; gián đoạn kho mã ảnh hưởng bảo trì và phát hành |
-| Thư viện xác thực dùng chung | Thấp nếu đã công khai hợp lệ | Cao | Trung bình | Không cần giữ kín mã nhưng phải ngăn sửa logic kiểm tra danh tính và quyền |
-| Pipeline phát hành production | Trung bình | Cao | Cao trong cửa sổ phục hồi đã xác định | Có quyền phát hành; phải dùng được khi cần triển khai bản sửa khẩn cấp |
-| Bản dựng thanh toán trong kho phát hành | Trung bình | Cao | Cao | Phải giữ đúng nội dung và truy xuất được bản tốt để phục hồi |
-| Dịch vụ thanh toán đang chạy | Trung bình | Cao | Cao | Sai lệch ảnh hưởng tính đúng đắn giao dịch; gián đoạn chặn nghiệp vụ |
+| Asset | C | I | A | Primary Basis |
+|---|---|---|---|---|
+| Payment service source code | Medium | High | Medium | Internal code; logic changes can corrupt transactions; repo outage impacts maintenance and releases |
+| Shared authentication library | Low if validly public | High | Medium | Code secrecy unnecessary yet must prevent tampering with identity and permission checks |
+| Production release pipeline | Medium | High | High within defined recovery window | Holds release rights; must remain usable for emergency fixes |
+| Payment artifact in release repo | Medium | High | High | Must preserve accurate content and retrieve known-good builds for recovery |
+| Running payment service | Medium | High | High | Divergence impacts transaction accuracy; outage blocks business |
 
-Mức C của phần mềm không thay thế phân loại dữ liệu mà dịch vụ xử lý. Nếu phần mềm có khả năng truy cập dữ liệu nhạy cảm, quan hệ đó phải tạo thêm yêu cầu về quyền truy cập và bảo vệ dữ liệu, kể cả khi mã nguồn đã công khai.
+A software asset's C level does not replace classification of data processed by the service. If software can access sensitive data, that relationship must generate added requirements for access permissions and data protection even when source code is public.
 
-Các bản ghi trong bảng cần liên kết với nhau: từ phiên bản đang chạy truy ngược được tới bản dựng, mã nguồn và tập thành phần tương ứng. Nếu thiếu liên kết này, khi một thư viện phát sinh vấn đề, nhóm khó xác định phiên bản production nào cần xử lý.
+Records in the table must link together: from running versions tracing back to builds, source code, and component sets. Without these links, when an issue arises in a library, teams struggle to determine which production versions require remediation.
 
-## 8. Chuyển phân loại thành yêu cầu bảo mật
+## 8. Translating Classification into Security Requirements
 
-Một yêu cầu kiểm chứng được nên có cấu trúc:
+A verifiable requirement should follow the structure:
 
-> **Đối tượng + điều kiện áp dụng + hành vi bắt buộc + ngưỡng hoặc kết quả mong đợi + cách thu thập bằng chứng.**
+> **Target + applicability condition + mandatory behavior + threshold or expected outcome + evidence collection method.**
 
-Ví dụ “bảo vệ mã nguồn quan trọng” chưa đủ. Cần làm rõ tài sản nào, ai được thay đổi, điều kiện chấp nhận thay đổi và cách chứng minh quy tắc được thực thi.
+For example, "protect critical source code" is insufficient. Clarify which asset, who may edit, conditions for accepting changes, and how enforcement is proven.
 
-### 8.1. Chuỗi truy vết từ tài sản tới kiểm thử
+### 8.1. Traceability Chain from Asset to Tests
 
-Với tài sản `SW-PAY-001`:
+For asset `SW-PAY-001`:
 
-1. **Mục tiêu:** chỉ chạy phần mềm thanh toán đã được chấp thuận.
-2. **Phân loại:** I cao vì thay đổi trái phép có thể làm sai giao dịch.
-3. **Đe dọa:** tài khoản có quyền ghi vào kho bản phát hành thay bản dựng sau khi kiểm tra.
-4. **Rủi ro:** môi trường production chạy mã không thuộc phiên bản được phê duyệt.
-5. **Quyết định kiến trúc:** triển khai bằng định danh nội dung; đối chiếu với hồ sơ phát hành được bảo vệ; tách quyền tạo và quyền chấp thuận.
-6. **Yêu cầu:** chặn triển khai khi nội dung hoặc bằng chứng phê duyệt không khớp.
-7. **Kiểm thử:** thử triển khai một bản dựng đã bị sửa và xác nhận bị từ chối.
-8. **Bằng chứng:** kết quả kiểm thử, sự kiện từ chối và hồ sơ phiên bản được chấp thuận.
+1. **Goal:** run only approved payment software.
+2. **Classification:** high I because unauthorized changes can corrupt transactions.
+3. **Threat:** an account with write access to the release repo swaps the artifact after checks.
+4. **Risk:** production executes code not belonging to an approved version.
+5. **Architectural decision:** deploy by content identifier; reconcile against protected release records; separate build-creation and approval rights.
+6. **Requirement:** block deployment when content digest or approval evidence mismatches.
+7. **Test:** attempt deploying a modified artifact and confirm rejection.
+8. **Evidence:** test results, denial events, and approved version record.
 
-Nếu chỉ ghi “I cao” mà không có các bước tiếp theo, kết quả phân loại chưa trở thành đầu vào hữu dụng cho phát triển.
+Recording only "high I" without subsequent steps fails to turn classification into actionable engineering inputs.
 
-### 8.2. Bộ yêu cầu minh họa
+### 8.2. Illustrative Requirement Set
 
-Các giá trị dưới đây là giả định để làm rõ cách đặc tả, cần được chủ sở hữu xác nhận trước khi áp dụng.
+Values below are assumptions clarifying specification style and must be confirmed by owners prior to adoption.
 
-| Mã | Yêu cầu bảo mật | Tiêu chí chấp nhận và bằng chứng |
-| --- | --- | --- |
-| SR-SW-01 | Mọi dịch vụ production thuộc phạm vi phải có định danh tài sản, chủ sở hữu, phiên bản vận hành và tham chiếu bản phát hành | Đối chiếu danh sách dịch vụ từ nền tảng chạy với danh mục; không có dịch vụ thiếu các trường bắt buộc |
-| SR-SW-02 | Người có quyền thay đổi chính sách bảo vệ nhánh hoặc chấp thuận phát hành phải dùng xác thực đa yếu tố; danh tính tự động được quản lý riêng | Thử hành động bằng tài khoản người dùng chưa đáp ứng điều kiện và xác nhận bị chặn; kiểm tra cấu hình và sự kiện xác thực |
-| SR-SW-03 | Thay đổi vào nhánh phát hành của tài sản I cao phải được ít nhất một người đủ thẩm quyền, khác người tạo thay đổi, phê duyệt | Thử tự phê duyệt, ghi trực tiếp và dùng danh tính tự động không có quyền; tất cả trường hợp ngoài quy trình đều bị chặn |
-| SR-SW-04 | Production chỉ tiếp nhận bản dựng có định danh nội dung khớp hồ sơ phát hành đã được phê duyệt và có bằng chứng nguồn gốc hợp lệ theo chính sách | Bản hợp lệ được chấp nhận; bản bị sửa, thiếu bằng chứng, sai chủ thể phát hành hoặc không được phê duyệt bị từ chối |
-| SR-SW-05 | Mỗi bản phát hành phải có hồ sơ thành phần gắn với định danh bản dựng, bao gồm phụ thuộc trực tiếp và bắc cầu đã xác định trong phạm vi sản phẩm | Đối chiếu một mẫu thành phần có chủ đích với hồ sơ; bản thiếu hồ sơ bắt buộc không được phát hành |
-| SR-SW-06 | Khi tiếp nhận thông tin lỗ hổng liên quan đến thành phần đang dùng, nhóm sở hữu phải xác định phạm vi ảnh hưởng trong 24 giờ; trường hợp được đánh giá cần xử lý khẩn phải được giảm thiểu hoặc khắc phục trong 72 giờ từ lúc phân loại | Hồ sơ có thời điểm tiếp nhận, tài sản bị ảnh hưởng, căn cứ đánh giá, quyết định xử lý và bằng chứng xác nhận kết quả |
-| SR-SW-07 | Danh tính chạy dịch vụ thanh toán chỉ được truy cập các tài nguyên được liệt kê trong chính sách quyền; không có quyền ghi vào kho mã hoặc kho phát hành | Kiểm thử thao tác nghiệp vụ được phép thành công; thử ghi vào các kho nói trên thất bại và có dấu vết phù hợp |
-| SR-SW-08 | Mọi thay đổi quyền phát hành, triển khai và ngoại lệ kiểm soát phải tạo sự kiện kiểm toán gửi tới nơi lưu trữ mà danh tính triển khai không có quyền sửa hoặc xóa | Sự kiện chứa chủ thể, thời gian, hành động, tài sản, phiên bản, kết quả và mã liên kết; thử sửa hoặc xóa bằng danh tính triển khai bị từ chối |
-| SR-SW-09 | Dịch vụ thanh toán phải khôi phục được về một bản phát hành tốt đã biết trong 30 phút kể từ khi người có thẩm quyền tuyên bố bắt đầu phục hồi | Diễn tập trong môi trường đại diện, đo đến khi kiểm tra chức năng và bảo mật tối thiểu đạt; lưu mốc thời gian và kết quả |
-| SR-SW-10 | Khóa ký hoặc thông tin phát hành bị nghi lộ phải được vô hiệu hóa theo quy trình ứng cứu và các bản phát hành liên quan phải được đánh giá lại | Diễn tập xác định được khóa, phạm vi bản dựng, hành động vô hiệu hóa và điều kiện tin cậy mới; bản dùng bằng chứng đã bị thu hồi bị từ chối theo chính sách |
+| ID | Security Requirement | Acceptance Criteria and Evidence |
+|---|---|---|
+| SR-SW-01 | Every in-scope production service must have an asset ID, owner, running version, and release reference | Reconcile running service list from runtime platform against inventory; zero services missing required fields |
+| SR-SW-02 | Users authorized to edit branch-protection policies or approve releases must use MFA; automated identities managed separately | Attempt action with user account failing criteria and confirm blocked; inspect config and auth events |
+| SR-SW-03 | Changes to release branches of high-I assets must be approved by at least one authorized person distinct from the change author | Attempt self-approval, direct pushes, and unauthorized automated identities; all out-of-process paths blocked |
+| SR-SW-04 | Production accepts only artifacts whose content digest matches an approved release record with valid provenance evidence per policy | Valid artifacts accepted; modified artifacts, missing evidence, wrong issuer, or unapproved versions rejected |
+| SR-SW-05 | Every release must have a component record bound to the build digest, covering direct and transitive dependencies defined in product scope | Reconcile a deliberate sample of components against records; releases lacking mandatory records are blocked |
+| SR-SW-06 | Upon receiving vulnerability disclosures affecting used components, owning teams must scope impact within 24 hours; issues triaged urgent must be mitigated or fixed within 72 hours of triage | Records show receipt timestamp, affected assets, triage rationale, remediation decision, and verification evidence |
+| SR-SW-07 | The payment service runtime identity may access only resources listed in its permission policy; zero write access to code or release repos | Permitted business operations succeed; write attempts to those repos fail with proper audit trails |
+| SR-SW-08 | Every change to release permissions, deployments, and control exceptions must emit audit events to a store the deployment identity cannot edit or delete | Events include actor, timestamp, action, asset, version, outcome, and correlation ID; edit/delete attempts by deployment identity rejected |
+| SR-SW-09 | The payment service must restore to a known-good release within 30 minutes of an authorized party declaring recovery start | Drill in representative environment measured until minimum functional and security checks pass; record timestamps and outcomes |
+| SR-SW-10 | Signing keys or release credentials suspected compromised must be invalidated per incident procedures and affected releases re-evaluated | Drill identifies keys, build scope, invalidation actions, and new trust conditions; artifacts using revoked evidence rejected per policy |
 
-Trong SR-SW-03, đường truy cập khẩn cấp nếu có phải được đặc tả riêng: ai được dùng, điều kiện kích hoạt, thời hạn quyền, bằng chứng bắt buộc và cách rà soát sau sự kiện. Nếu chỉ ghi “ngoại trừ quản trị viên”, yêu cầu có thể bị bỏ qua trong đúng tình huống cần bảo vệ nhất.
+In SR-SW-03, emergency access paths—if present—must be specified separately: who may use them, activation conditions, privilege lifetime, mandatory evidence, and post-event review. Writing merely "except administrators" invites bypassing the requirement in the exact scenarios needing protection most.
 
-Trong SR-SW-04, chữ ký chỉ có giá trị khi xác minh đúng chủ thể được tin cậy, đúng nội dung và trạng thái tin cậy của khóa. Chữ ký hợp lệ không tự chứng minh mã không có lỗ hổng hoặc quá trình xây dựng không bị xâm phạm.
+In SR-SW-04, signatures have value only when verifying the right trusted principal, exact content, and key trust state. A valid signature does not prove code lacks vulnerabilities or that the build process was uncompromised.
 
-### 8.3. Yêu cầu bảo vệ dữ liệu và logging phải đi cùng phần mềm
+### 8.3. Data Protection and Logging Requirements Must Accompany Software
 
-Ngoài yêu cầu về bản thân mã và bản dựng, phân loại phần mềm còn dẫn tới yêu cầu về cách nó xử lý dữ liệu:
+Beyond requirements on code and builds themselves, software classification drives requirements on how it handles data:
 
-- Nếu dịch vụ đọc dữ liệu có giới hạn truy cập, phải kiểm tra quyền trên hành động và đối tượng dữ liệu, không chỉ kiểm tra người dùng đã đăng nhập.
-- Nếu dịch vụ xử lý bí mật, phải xác định cách cấp phát và luân chuyển bí mật; không đưa bí mật vào mã nguồn, bản dựng hoặc log.
-- Nếu log phục vụ điều tra, phải định nghĩa trường cần ghi, thời hạn lưu, người được đọc và khả năng phát hiện sửa đổi.
-- Nếu dữ liệu trong log cần che hoặc loại bỏ, quy tắc phải áp dụng cả đường thành công, đường lỗi và thông tin chẩn đoán.
+- If a service reads access-restricted data, check permissions on actions and data objects—not merely whether the user is signed in.
+- If a service handles secrets, specify provisioning and rotation; never embed secrets in source code, builds, or logs.
+- If logs support investigation, define fields to record, retention, readers, and tamper detection.
+- If log data must be masked or scrubbed, rules must apply across success paths, error paths, and diagnostic outputs.
 
-Ví dụ kiểm thử có thể gửi một yêu cầu bị từ chối chứa giá trị bí mật giả đã đánh dấu, sau đó kiểm tra các đầu ra log nằm trong phạm vi để bảo đảm giá trị đó không xuất hiện. Bằng chứng cần thể hiện phạm vi log đã kiểm tra; một kiểm thử đơn lẻ không chứng minh mọi đường thực thi đều an toàn.
+For example, tests can send a rejected request containing a tagged synthetic secret and inspect in-scope log outputs to confirm the value is absent. Evidence must state the scope of logs inspected; a single test does not prove all execution paths are safe.
 
-### 8.4. Phục hồi phần mềm không đồng nghĩa phục hồi toàn hệ thống
+### 8.4. Software Recovery Does Not Equal Full System Recovery
 
-Khôi phục bản dựng tốt là một phần của phục hồi. Dịch vụ còn phụ thuộc cấu hình, bí mật, dữ liệu và phiên bản lược đồ tương thích.
+Restoring a known-good build is only part of recovery. Services also depend on configurations, secrets, data, and compatible schema versions.
 
-- Mục tiêu thời gian phục hồi cần nêu rõ bắt đầu đo và kết thúc đo khi nào.
-- Mục tiêu mất dữ liệu cho phép phải được đặc tả với tài sản dữ liệu liên quan.
-- Quy trình quay lui cần xét thay đổi dữ liệu hoặc lược đồ không tương thích.
-- Tệp sao lưu mã nguồn chưa đủ nếu thiếu công cụ, phụ thuộc hoặc quyền cần thiết để tạo lại và triển khai bản chạy.
+- Recovery time objectives must state clearly when measurement starts and ends.
+- Acceptable data-loss targets must be specified alongside related data assets.
+- Rollback procedures must address incompatible data or schema changes.
+- Source code backups alone are insufficient if tools, dependencies, or permissions needed to rebuild and deploy runtime artifacts are missing.
 
-Diễn tập nên bao gồm tình huống kho phát hành chính không dùng được nếu đó là kịch bản thuộc mô hình đe dọa. Không mặc định có thể xây dựng lại nhanh chỉ vì còn mã nguồn.
+Drills should include scenarios where the primary release repository is unavailable if that belongs to the threat model. Do not assume rapid rebuilding merely because source code survives.
 
-## 9. Biểu diễn bản ghi phân loại và liên kết yêu cầu
+## 9. Representing Classification Records and Requirement Links
 
-Dưới đây là một **ví dụ dữ liệu minh họa**, không phải định dạng bắt buộc của mọi tổ chức:
+Below is an **illustrative data example**, not a mandatory format for all organizations:
 
 ```yaml
 assetId: SW-PAY-001
@@ -273,9 +273,9 @@ classification:
   integrity: high
   availability: high
   rationale:
-    confidentiality: "Mã nội bộ và cấu hình triển khai cần hạn chế truy cập."
-    integrity: "Thay đổi trái phép có thể làm sai giao dịch hoặc vượt quyền."
-    availability: "Gián đoạn chặn chức năng thanh toán."
+    confidentiality: "Internal code and deployment configs require restricted access."
+    integrity: "Unauthorized changes can corrupt transactions or bypass permissions."
+    availability: "Outages block payment functionality."
 
 relationships:
   sourceReference: "repository/payment-service"
@@ -300,104 +300,104 @@ verificationReferences:
   - TC-RECOVERY
 ```
 
-Bản ghi này vẫn cần hồ sơ bản phát hành để lưu commit, định danh bản dựng, danh sách thành phần và bằng chứng phê duyệt cụ thể. Danh mục tài sản giữ định danh ổn định; hồ sơ phát hành thay đổi theo từng phiên bản. Cách liên kết này giúp tránh ghi đè lịch sử khi có phiên bản mới.
+This record still requires release records storing specific commits, build digests, component lists, and approval evidence. The asset inventory keeps a stable ID; release records change per version. Linking this way avoids overwriting history when new versions ship.
 
-Không lưu mật khẩu, khóa ký hoặc token trong danh mục. Chỉ ghi tham chiếu cần thiết tới hệ thống quản lý bí mật và giới hạn người được xem các tham chiếu nhạy cảm.
+Never store passwords, signing keys, or tokens in the inventory. Record only needed references to secret management systems and restrict who may view sensitive references.
 
-## 10. Kiểm chứng độ bao phủ của phân loại
+## 10. Verifying Classification Coverage
 
-Để biết danh mục có đủ dùng hay chưa, cần đối chiếu với các nguồn hiện có trong phạm vi:
+To know whether an inventory is sufficient, reconcile against existing in-scope sources:
 
-- Kho mã chứa sản phẩm đang phát triển.
-- Kho gói hoặc image dùng để phát hành.
-- Danh sách ứng dụng và phiên bản trên nền tảng chạy.
-- Cấu hình pipeline, công cụ xây dựng và mã triển khai.
-- Hồ sơ mua sắm hoặc tích hợp phần mềm bên ngoài.
+- Code repositories holding products under development.
+- Package or image registries used for releases.
+- Lists of applications and versions on runtime platforms.
+- Pipeline configs, build tools, and deployment code.
+- Procurement or external software integration records.
 
-Kết quả đối chiếu cần tìm cả hai chiều:
+Reconciliation must check both directions:
 
-1. Phần mềm đang chạy nhưng không có bản ghi tài sản.
-2. Tài sản vẫn nằm trong danh mục nhưng đã ngừng dùng hoặc không còn người chịu trách nhiệm.
+1. Software running without an asset record.
+2. Assets remaining in the inventory that were retired or lack an accountable party.
 
-Một chỉ số minh họa:
+An illustrative metric:
 
-> Tỷ lệ bao phủ chủ sở hữu = số dịch vụ production trong phạm vi có chủ sở hữu đã xác minh / tổng số dịch vụ production phát hiện trong cùng phạm vi và thời điểm.
+> Owner coverage ratio = in-scope production services with verified owners / total production services discovered in the same scope and point in time.
 
-Mẫu số phải được xác định từ nguồn phát hiện phù hợp, không chỉ lấy những mục đã có trong danh mục. Nếu phạm vi phát hiện chưa đầy đủ, phải ghi giới hạn đó. Chỉ số 100% của một danh sách thiếu nhiều dịch vụ có thể tạo cảm giác an toàn sai.
+The denominator must come from appropriate discovery sources rather than taking only items already in the inventory. If discovery scope is incomplete, record that limitation. A 100% metric from a list missing many services creates false assurance.
 
-Các chỉ số bổ sung có thể theo dõi:
+Additional metrics to track:
 
-| Chỉ số | Ý nghĩa | Lưu ý khi diễn giải |
-| --- | --- | --- |
-| Số tài sản chưa phân loại | Phần chưa có quyết định về nhu cầu bảo vệ | Theo dõi tuổi của bản ghi chưa xử lý |
-| Tỷ lệ bản phát hành truy vết được | Khả năng liên kết runtime, bản dựng và nguồn | Nêu rõ tập bản phát hành được kiểm tra |
-| Số thành phần không rõ nguồn gốc | Điểm mù trong chuỗi cung ứng | Không gộp với thành phần đã biết nhưng có rủi ro |
-| Số ngoại lệ quá hạn | Kiểm soát bị trì hoãn vượt thời hạn chấp thuận | Ngoại lệ phải có người chịu trách nhiệm và phạm vi |
-| Thời gian xác định tài sản bị ảnh hưởng | Khả năng phản ứng khi có vấn đề ở một thành phần | Đo qua sự cố thực tế hoặc diễn tập có kịch bản |
+| Metric | Meaning | Interpretation Caveats |
+|---|---|---|
+| Unclassified asset count | Items lacking protection-need decisions | Track age of unhandled records |
+| Traceable release ratio | Ability to link runtime, build, and source | State exact release set inspected |
+| Unknown-provenance component count | Blind spots in the supply chain | Do not lump with known components carrying risks |
+| Overdue exception count | Controls delayed past approved deadlines | Exceptions must have accountable owners and scope |
+| Time to identify affected assets | Responsiveness when a component issue arises | Measure via real incidents or scripted drills |
 
-## 11. Duy trì phân loại trong vòng đời phát triển
+## 11. Maintaining Classification Across the Development Lifecycle
 
-Phân loại không kết thúc sau một lần lập danh mục. Cần xác định thời điểm cập nhật và người phê duyệt.
+Classification does not end after building an inventory once. Define update triggers and approvers.
 
-| Sự kiện | Nội dung cần xem xét lại |
-| --- | --- |
-| Tạo dịch vụ hoặc mua phần mềm mới | Mục đích, chủ sở hữu, phạm vi, nguồn gốc và phân loại ban đầu |
-| Thêm đường truy cập từ Internet | Mức tiếp xúc, xác thực, phân quyền và yêu cầu giám sát |
-| Cấp quyền mới cho pipeline hoặc runtime | Phạm vi ảnh hưởng, tách quyền, ghi nhận kiểm toán |
-| Thêm thành phần dùng chung | Các bên phụ thuộc, yêu cầu cập nhật và xử lý sự cố lan rộng |
-| Chuyển nhà cung cấp hoặc nguồn gói | Ranh giới tin cậy, nguồn gốc và bằng chứng tiếp nhận |
-| Thay đổi chức năng hoặc loại dữ liệu xử lý | Tác động C, I, A và yêu cầu bảo vệ dữ liệu liên quan |
-| Thành phần hết hỗ trợ | Rủi ro duy trì, phương án giảm thiểu, thay thế hoặc ngừng dùng |
-| Phát hiện lỗ hổng hay sự cố | Phạm vi ảnh hưởng, tính đầy đủ của danh mục và yêu cầu còn thiếu |
-| Ngừng sử dụng | Thu hồi quyền, dừng triển khai, xử lý bản dựng và giữ bằng chứng cần thiết |
+| Event | What to Re-Examine |
+|---|---|
+| Creating a service or buying new software | Purpose, owner, scope, provenance, and initial classification |
+| Adding Internet access paths | Exposure, authentication, authorization, and monitoring needs |
+| Granting new pipeline or runtime rights | Blast radius, privilege separation, audit logging |
+| Adding shared components | Dependent parties, update rules, and widespread incident handling |
+| Changing vendors or package sources | Trust boundaries, provenance, and ingestion evidence |
+| Changing features or processed data types | C, I, A impacts and related data protection requirements |
+| Component reaches end-of-support | Maintenance risk, mitigations, replacement, or retirement |
+| Vulnerability or incident discovered | Blast radius, inventory completeness, and missing requirements |
+| Retirement | Revoking permissions, halting deploys, handling builds, retaining evidence |
 
-Có thể kết hợp rà soát định kỳ với cập nhật theo sự kiện. Chu kỳ rà soát phụ thuộc mức trọng yếu và tốc độ thay đổi; không dùng rà soát định kỳ làm lý do trì hoãn cập nhật sau một thay đổi lớn.
+Periodic reviews can combine with event-driven updates. Review cadence depends on criticality and rate of change; never use periodic reviews as an excuse to delay updates after a major change.
 
-Khi chưa đáp ứng được yêu cầu, ngoại lệ cần có tài sản và phiên bản áp dụng, rủi ro, biện pháp bù, người chấp thuận, hạn hết hiệu lực và điều kiện đóng. Không hạ mức phân loại để làm cho tài sản có vẻ đã tuân thủ.
+When requirements cannot yet be met, exceptions need affected asset and version, risk, compensating controls, approver, expiration, and closure criteria. Never lower classification levels to make an asset appear compliant.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
-| --- | --- | --- |
-| Chỉ kiểm kê ứng dụng do nội bộ viết | Bỏ sót thư viện, công cụ xây dựng và phần mềm bên thứ ba | Kiểm kê theo đường đi từ nguồn tới runtime |
-| Mã công khai thì mọi chiều đều thấp | Bỏ qua nguy cơ sửa logic của thành phần dùng chung | Đánh giá C, I, A độc lập |
-| Có SBOM là đủ hiểu tài sản | Thiếu chủ sở hữu, mục đích và trạng thái triển khai | Liên kết SBOM với danh mục và hồ sơ vận hành |
-| Ghi “bảo mật cao” mà không có lý do | Không suy ra được yêu cầu hay kiểm thử | Gắn mức phân loại với hậu quả và kịch bản đe dọa |
-| Chỉ kiểm tra phiên bản bằng tên gói | Không phát hiện nội dung bị thay dưới cùng tên | Dùng định danh nội dung và nguồn tham chiếu được bảo vệ |
-| Tin mọi bản dựng có chữ ký | Chấp nhận bản ký bởi chủ thể không phù hợp hoặc khóa đã mất tin cậy | Xác minh danh tính phát hành, chính sách tin cậy và trạng thái khóa |
-| Chỉ có kiểm thử đường hợp lệ | Không chứng minh khả năng chặn thay đổi trái phép | Thêm kiểm thử sai quyền, sai nội dung, thiếu bằng chứng và thu hồi |
-| Coi quay lui phần mềm là hoàn tất phục hồi | Dịch vụ lỗi do dữ liệu hoặc cấu hình không tương thích | Diễn tập phục hồi các phụ thuộc cần thiết |
-| Giữ tài sản đã bỏ dùng cùng quyền còn hiệu lực | Để lại đường truy cập không còn được giám sát | Gắn ngừng dùng với thu hồi quyền và cập nhật danh mục |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Inventorying only internally written apps | Misses libraries, build tools, and third-party software | Inventory along the path from source to runtime |
+| Public code means low across all dimensions | Ignores risk of tampering with shared component logic | Assess C, I, and A independently |
+| Having an SBOM suffices to understand the asset | Lacks owners, purpose, and deployment state | Link SBOMs to asset inventories and ops records |
+| Writing "high security" without rationale | Cannot derive requirements or tests | Tie classification levels to consequences and threat scenarios |
+| Checking versions by package name only | Fails to detect substituted content under the same name | Use content digests and protected reference sources |
+| Trusting every signed build | Accepts builds signed by wrong principals or untrusted keys | Verify issuer identity, trust policy, and key status |
+| Testing only happy paths | Fails to prove ability to block unauthorized changes | Add tests for wrong permissions, tampered content, missing evidence, and revocation |
+| Treating software rollback as full recovery | Service fails due to incompatible data or configs | Drill restoring required dependencies |
+| Retaining retired assets with active permissions | Leaves unmonitored access paths behind | Tie retirement to permission revocation and inventory updates |
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercise
 
-Một plugin xây dựng được dùng bởi tám dịch vụ. Plugin không xử lý dữ liệu khách hàng nhưng có thể đọc biến môi trường của tác vụ xây dựng và thay đổi nội dung image. Mã plugin được công khai. Tất cả dịch vụ hiện chỉ lưu số phiên bản plugin, chưa gắn danh sách thành phần với digest bản dựng.
+A build plugin is used by eight services. The plugin processes no customer data yet can read build job environment variables and alter image contents. Plugin code is public. All services currently store only the plugin version number without binding component lists to build digests.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác định có nên quản lý plugin như một tài sản riêng và nêu lý do.
-2. Đề xuất mức C, I, A kèm căn cứ; chỉ rõ thông tin nào còn thiếu.
-3. Nêu hai kịch bản đe dọa liên quan đến plugin.
-4. Viết hai yêu cầu bảo mật có tiêu chí chấp nhận.
-5. Xác định bằng chứng cần có để tìm các bản phát hành bị ảnh hưởng.
+1. Determine whether the plugin should be managed as a dedicated asset and state why.
+2. Propose C, I, and A levels with rationale; point out missing information.
+3. State two threat scenarios involving the plugin.
+4. Write two security requirements with acceptance criteria.
+5. Identify evidence needed to locate affected releases.
 
-### Gợi ý tự đối chiếu
+### Self-Check Hints
 
-- Plugin nên có bản ghi riêng vì được sử dụng lại trên nhiều dịch vụ và có khả năng can thiệp quá trình xây dựng.
-- C của mã có thể thấp nếu việc công khai đã được cho phép. I cần ưu tiên cao vì plugin có thể làm sai sản phẩm của nhiều dịch vụ. A cần biết có bản sao tin cậy, có phương án xây dựng thay thế và thời gian gián đoạn chấp nhận được; không đủ dữ kiện để tự kết luận.
-- Một đe dọa là kẻ tấn công thay nội dung gói plugin được tải về. Đe dọa khác là bản plugin được chấp nhận có hành vi đọc và đưa bí mật của môi trường xây dựng ra ngoài.
-- Yêu cầu thứ nhất có thể buộc tác vụ xây dựng chỉ sử dụng plugin có định danh nội dung khớp bản đã duyệt. Kiểm thử thay nội dung dưới cùng số phiên bản phải khiến tác vụ bị chặn.
-- Yêu cầu thứ hai có thể giới hạn danh tính và bí mật mà tác vụ dùng plugin được tiếp cận. Kiểm thử đọc một bí mật ngoài phạm vi phải thất bại; cần kiểm tra thêm quyền của chính môi trường thực thi tác vụ.
-- Bằng chứng cần nối được phiên bản và nội dung plugin với lần xây dựng, digest sản phẩm, hồ sơ phát hành và môi trường triển khai. Chỉ tìm kiếm số phiên bản trong mã nguồn chưa đủ để khẳng định phạm vi ảnh hưởng.
+- The plugin should have its own record because it is reused across multiple services and can tamper with the build process.
+- Code C may be low if public release is authorized. I needs high priority because the plugin can corrupt artifacts across many services. A requires knowing whether trusted copies, fallback build options, and acceptable outage durations exist; facts are insufficient to conclude automatically.
+- One threat is an attacker replacing the downloaded plugin package content. Another is an accepted plugin reading and exfiltrating build-environment secrets.
+- The first requirement can mandate build jobs use only plugins whose content digest matches an approved record. Tests altering content under the same version number must cause the job to fail.
+- The second requirement can restrict identities and secrets accessible to jobs using the plugin. Tests attempting to read an out-of-scope secret must fail; also inspect permissions of the job execution environment itself.
+- Evidence must link plugin version and content to build runs, artifact digests, release records, and deployment environments. Searching version numbers in source code alone is insufficient to confirm impact scope.
 
-## 14. Kết quả cần tạo sau khi học
+## 14. Expected Deliverables After Learning
 
-Với một phần mềm cụ thể, người học cần tạo được:
+For a concrete piece of software, learners should produce:
 
-1. Bản ghi tài sản có phạm vi, chủ sở hữu, nguồn gốc và quan hệ phụ thuộc.
-2. Phân loại C, I, A có lý do và các điểm chưa đủ thông tin.
-3. Ít nhất một chuỗi liên kết từ tài sản tới đe dọa, rủi ro, yêu cầu và kiểm thử.
-4. Tiêu chí chấp nhận quan sát được cho bảo vệ thay đổi, vận hành và phục hồi.
-5. Quy tắc cập nhật phân loại khi quyền, chức năng, phụ thuộc hoặc vòng đời hỗ trợ thay đổi.
+1. An asset record with scope, owner, provenance, and dependencies.
+2. C, I, and A classification with rationale and noted information gaps.
+3. At least one traceability chain from asset to threat, risk, requirement, and test.
+4. Observable acceptance criteria for change protection, operations, and recovery.
+5. Rules for updating classification when permissions, features, dependencies, or support lifecycles change.
 
-Một danh mục có giá trị phải giúp trả lời được: **phần mềm nào cần bảo vệ, vì sao, ai chịu trách nhiệm, yêu cầu nào đang áp dụng và có bằng chứng gì cho thấy yêu cầu đó được đáp ứng**.
+A valuable inventory helps answer: **which software needs protection, why, who is accountable, which requirements apply, and what evidence demonstrates those requirements are met**.

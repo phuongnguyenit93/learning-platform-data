@@ -1,168 +1,168 @@
-# Kiểm thử failover và khả năng phục hồi
+# Testing Failover and Resilience
 
-## 1. Kiểm thử failover nhằm chứng minh điều gì?
+## 1. What Does Failover Testing Prove?
 
-Trong một hệ thống mạng, **failover** là quá trình chuyển hoạt động từ một thành phần hoặc đường đi bị lỗi sang thành phần hoặc đường dự phòng. **Khả năng phục hồi (resilience)** là khả năng duy trì chức năng ở mức chấp nhận được, giới hạn ảnh hưởng, khôi phục dịch vụ sau lỗi và tránh tái diễn lỗi dây chuyền.
+In a network system, **failover** is the transition of operations from a failed component or path to a backup component or path. **Resilience** is the ability to maintain acceptable service levels, contain blast radius, recover from faults, and prevent cascading failures.
 
-Kiểm thử failover không chỉ xác nhận “đường mạng hoạt động trở lại”. Với hệ thống bảo mật mạng, một phép thử chỉ đạt yêu cầu khi:
+Failover testing does more than confirm “the network came back up.” For network security systems, a test succeeds only when:
 
-- Lưu lượng **được phép** vẫn đáp ứng mức dịch vụ sau chuyển tuyến, trong giới hạn gián đoạn đã thống nhất.
-- Lưu lượng **bị cấm** tiếp tục bị chặn trong toàn bộ thời gian xảy ra lỗi, chuyển tuyến và khôi phục.
-- Các cơ chế xác thực, phân đoạn, mã hóa, ghi log và kiểm soát quản trị vẫn đáp ứng chính sách.
-- Trạng thái kết nối, phiên VPN/NAT/TLS, route, DNS, session và cấu hình được phục hồi đúng phạm vi dự kiến.
-- Hệ thống phát hiện lỗi, phát cảnh báo, tự chuyển đổi hoặc hỗ trợ người vận hành can thiệp theo quy trình.
-- Khi lỗi kết thúc, hệ thống không rơi vào **flapping**, **split-brain**, bất đối xứng đường đi hoặc trạng thái suy giảm không được phát hiện.
+- **Permitted** traffic continues meeting service levels post-switchover within agreed disruption limits.
+- **Prohibited** traffic stays blocked throughout fault onset, switchover, and recovery.
+- Authentication, segmentation, encryption, logging, and administrative controls remain policy-compliant.
+- Connection state, VPN/NAT/TLS sessions, routes, DNS, and configurations recover within expected bounds.
+- Systems detect faults, raise alerts, transition automatically, or support operator intervention per runbooks.
+- Once faults clear, the system avoids **flapping**, **split-brain**, asymmetric routing, or silent degraded states.
 
-Chủ đề thuộc chương **Kiểm thử và xác minh bảo mật mạng** của module **SECURITY_NETWORK_SECURITY**. Bài học kết nối kiến thức về phân đoạn, firewall, VPN, IDS/IPS, bảo vệ DNS, kiểm soát mạng không dây và hạ tầng đám mây với phương pháp kiểm thử lưu lượng, mô hình hóa mối đe dọa, giám sát và thiết kế kiến trúc mạng an toàn.
+This topic belongs to the **Network Security Testing and Verification** chapter of `SECURITY_NETWORK_SECURITY`, linking segmentation, firewalls, VPNs, IDS/IPS, DNS protection, wireless controls, and cloud infrastructure with traffic testing, threat modeling, monitoring, and secure network architecture.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt failover, failback, redundancy, recovery, RTO, RPO và các chỉ số đo chất lượng chuyển đổi.
-2. Viết kế hoạch kiểm thử có phạm vi, giả thuyết, điều kiện thành công, bất biến bảo mật và rollback.
-3. Chọn kịch bản lỗi cho firewall HA, router, switch, VPN, DNS, AAA/NAC, IPS, Wi-Fi, load balancer, cloud/VPC và các đường giám sát.
-4. Đo gián đoạn bằng probe và bằng chứng đa nguồn thay vì chỉ nhìn trạng thái “healthy” trên dashboard.
-5. Phân tích lỗi có điều kiện như mất đồng bộ policy, lỗi kết nối một chiều, mất quorum hoặc chuyển đường dự phòng sai.
-6. Lập báo cáo kết quả tái lập được, chỉ rõ điều kiện chưa kiểm chứng và cải tiến cần thiết.
+1. Distinguish failover, failback, redundancy, recovery, RTO, RPO, and transition quality metrics.
+2. Write test plans with clear scope, hypotheses, success criteria, security invariants, and rollbacks.
+3. Select failure scenarios for HA firewalls, routers, switches, VPNs, DNS, AAA/NAC, IPS, Wi-Fi, load balancers, cloud/VPCs, and monitoring paths.
+4. Measure disruption using multi-layer probes and multi-source evidence instead of trusting dashboard “healthy” badges.
+5. Analyze conditional failures such as policy desync, unidirectional links, lost quorum, or insecure backup paths.
+6. Produce reproducible test reports documenting untested conditions and needed improvements.
 
-## 2. Thuật ngữ và giới hạn của tính sẵn sàng
+## 2. Terminology and Availability Boundaries
 
-| Khái niệm | Ý nghĩa thực hành | Điểm dễ nhầm |
+| Concept | Practical Meaning | Common Misconception |
 |---|---|---|
-| **Redundancy** | Có thành phần/đường dự phòng như node thứ hai, ISP thứ hai, DNS resolver thứ hai | Có dự phòng chưa chắc cơ chế chuyển đổi hoạt động |
-| **Failover** | Chuyển traffic hoặc quyền cung cấp dịch vụ sang thành phần còn hoạt động | Link chuyển xong chưa chắc ứng dụng phục hồi |
-| **Failback** | Chuyển từ thành phần dự phòng về trạng thái hoạt động ưu tiên hoặc cân bằng ban đầu | Tự động quay về quá sớm có thể gây thêm downtime |
-| **High Availability (HA)** | Kiến trúc giảm gián đoạn nhờ dự phòng, kiểm tra sức khỏe và chuyển đổi | HA không bảo vệ khỏi lỗi cấu hình chung hoặc mất cả failure domain |
-| **Disaster Recovery (DR)** | Khôi phục sau thảm họa diện rộng, đôi khi ở site/region khác | DR có thể yêu cầu khôi phục dữ liệu và quy trình thủ công hơn HA |
-| **RTO** | Mục tiêu thời gian tối đa chấp nhận để phục hồi hoạt động sau gián đoạn | RTO là **mục tiêu**; cần đo thời gian phục hồi thực tế |
-| **RPO** | Mức mất dữ liệu hoặc trạng thái có thể chấp nhận, diễn đạt theo thời gian tại điểm khôi phục | RPO chủ yếu áp dụng khi có dữ liệu/state cần khôi phục; không tự đồng nghĩa packet loss |
-| **MTTD** | Thời gian trung bình phát hiện lỗi qua nhiều lần thử/sự cố | MTTD khác thời gian failover và thời gian khôi phục ứng dụng |
-| **Convergence** | Quá trình giao thức và các node thống nhất đường đi/trạng thái sau thay đổi | Routing hội tụ chưa chắc ứng dụng có thể giao dịch |
-| **Fail-open / fail-closed** | Khi kiểm soát lỗi, cho lưu lượng qua hoặc không cho qua theo thiết kế | Cả hai phải được đánh giá theo bối cảnh bảo mật và an toàn vận hành |
+| **Redundancy** | Having backup components/paths (second node, ISP, DNS resolver) | Having backups does not mean switchover mechanisms work |
+| **Failover** | Shifting traffic or service responsibility to an active backup | Link switchover does not guarantee application recovery |
+| **Failback** | Returning from backup to the preferred primary or balanced state | Auto-preempting too early can trigger extra downtime |
+| **High Availability (HA)** | Architecture minimizing disruption via backups, health checks, and switchover | HA does not protect against shared misconfigurations or full failure-domain loss |
+| **Disaster Recovery (DR)** | Recovery from wide-area disasters, often across sites/regions | DR often involves data restoration and more manual procedures than HA |
+| **RTO** | Target maximum acceptable recovery time after disruption | RTO is a **target**; measure actual recovery time |
+| **RPO** | Acceptable loss of data or state expressed as a time interval | RPO applies mainly to persisted data/state; not synonymous with packet loss |
+| **MTTD** | Mean time to detect faults across tests or incidents | MTTD differs from failover time and application recovery time |
+| **Convergence** | Process where protocols and nodes agree on paths/state post-change | Routing convergence does not guarantee applications can transact |
+| **Fail-open / fail-closed** | Passing or blocking traffic when a security control fails | Evaluate both against security posture and operational safety |
 
-### Các mốc thời gian phải tách riêng
+### Timestamps That Must Be Separated
 
-Giả sử một bài thử được gắn mốc thời gian:
+Suppose a test logs timestamps:
 
-- \`t0\`: lỗi thực tế bắt đầu tại phần tử được thử.
-- \`td\`: hệ thống phát hiện lỗi.
-- \`ts\`: standby bắt đầu nhận trách nhiệm chuyển tiếp hoặc cung cấp dịch vụ.
-- \`tr\`: ứng dụng được giám sát trở lại mức đáp ứng ổn định.
-- \`tf\`: hoàn tất failback (nếu có).
+- `t0`: actual fault injected into the tested element.
+- `td`: system detects the fault.
+- `ts`: standby assumes forwarding or service responsibility.
+- `tr`: monitored application stabilizes back within acceptable thresholds.
+- `tf`: failback completes (if executed).
 
-Khi đó:
+Then:
 
 ~~~text
 Detection delay       = td - t0
 Failover control time = ts - td
 End-to-end recovery   = tr - t0
-Failback duration     = tf - thời điểm bắt đầu failback
+Failback duration     = tf - failback start time
 ~~~
 
-**Không đồng nhất** thời điểm chuyển vai trò (\`ts\`) với thời điểm phục hồi cuối cùng (\`tr\`): client có thể phải reconnect, đợi DNS cache hết hạn, thiết lập lại TLS/VPN, ARP/ND hoặc chờ database leader sẵn sàng.
+**Never equate role switchover (`ts`) with final recovery (`tr`)**: clients may need to reconnect, wait out DNS TTLs, renegotiate TLS/VPN, refresh ARP/ND, or wait for database leaders.
 
-Một ví dụ **giả lập**:
+A **simulated** example:
 
-| Mốc | Thời điểm | Ý nghĩa |
+| Milestone | Timestamp | Meaning |
 |---|---|---|
-| \`t0\` | 10:00:00 | Đường active được mô phỏng lỗi |
-| \`td\` | 10:00:07 | Health checker xác nhận lỗi |
-| \`ts\` | 10:00:11 | Standby nhận route/traffic |
-| \`tr\` | 10:00:16 | Probe giao dịch ứng dụng ổn định trở lại |
+| `t0` | 10:00:00 | Active path fault simulated |
+| `td` | 10:00:07 | Health checker confirms failure |
+| `ts` | 10:00:11 | Standby takes routes/traffic |
+| `tr` | 10:00:16 | Application transaction probes stabilize |
 
-Kết quả giả lập: phát hiện 7 giây, chuyển vai trò sau phát hiện 4 giây, phục hồi từ lúc bắt đầu lỗi 16 giây. Đây **không phải số đo thực tế** hay cam kết của một nhà cung cấp.
+Simulated outcome: 7 s detection, 4 s role takeover after detection, 16 s end-to-end recovery from fault onset. These are **not real benchmarks** or vendor guarantees.
 
-Nếu probe chạy mỗi 5 giây, chỉ số phục hồi ghi được có sai số do chu kỳ lấy mẫu và điều kiện xác định “ổn định”. Muốn báo cáo đáng tin, phải ghi **tần suất probe, mốc thời gian gốc và độ lệch đồng hồ**, không trình bày các số đo như chính xác tuyệt đối.
+If probes run every 5 seconds, measured recovery carries quantization error from probe cadence and stability rules. Reliable reports state **probe frequency, clock source, and clock skew**, never presenting sampled figures as exact down-to-the-millisecond truth.
 
-## 3. Kiểm thử khả dụng đồng thời với bảo mật
+## 3. Testing Availability Alongside Security
 
-### 3.1. Hai nhóm phép thử bắt buộc
+### 3.1. Two Mandatory Test Groups
 
-**Positive test** xác minh các luồng hợp lệ vẫn hoạt động:
+**Positive tests** confirm permitted flows keep working:
 
-- Người dùng truy cập ứng dụng qua HTTPS theo đường được phê duyệt.
-- Application tier truy cập đúng database/API nội bộ.
-- Nhân viên được cấp quyền thiết lập VPN và truy cập đúng subnet.
-- DNS phân giải được tên public/internal tương ứng và tuân thủ chính sách.
-- Đội vận hành truy cập thiết bị qua bastion hoặc mạng quản trị.
+- Users reach apps via HTTPS along approved paths.
+- Application tiers reach intended internal databases/APIs.
+- Authorized staff establish VPNs and reach permitted subnets.
+- DNS resolves public/internal names per policy.
+- Operators access gear via bastion or management network.
 
-**Negative test** xác minh các ranh giới an ninh vẫn đúng:
+**Negative tests** confirm security boundaries hold:
 
-- Guest VLAN không truy cập management VLAN.
-- User VLAN không kết nối trực tiếp cổng quản trị database.
-- Internet không truy cập được dịch vụ quản trị VPN/firewall.
-- Thiết bị chưa xác thực 802.1X không vào được corporate VLAN tin cậy.
-- DNS client không tự vượt qua DNS filtering qua resolver không được phê duyệt nếu chính sách chặn việc đó.
-- Khi IPS chuyển chế độ, các lớp kiểm soát bắt buộc còn lại vẫn áp dụng.
+- Guest VLAN cannot reach management VLAN.
+- User VLAN cannot connect directly to database admin ports.
+- Internet cannot reach VPN/firewall management services.
+- Unauthenticated 802.1X devices cannot enter trusted corporate VLANs.
+- DNS clients cannot bypass DNS filtering to unapproved resolvers if prohibited.
+- When IPS changes mode, remaining mandatory controls continue enforcing.
 
-**Một phép thử failover chỉ kiểm tra ping hoặc HTTP 200 là chưa đủ.** Ping có thể thành công trong khi API lỗi, và HTTP 200 có thể đến từ cache hoặc trang dự phòng sai. Negative test phải có đường kiểm chứng riêng (log firewall, flow telemetry, kết quả request và nguồn/đích thực).
+**A failover test checking only ping or HTTP 200 is inadequate.** Ping may succeed while APIs fail, and HTTP 200 may come from caches or broken fallback pages. Negative tests need dedicated verification (firewall logs, flow telemetry, request results, and real source/target checks).
 
-### 3.2. Security invariants — điều kiện không được phá vỡ
+### 3.2. Security Invariants — Conditions That Must Never Break
 
-**Bất biến bảo mật** là yêu cầu phải giữ đúng trước, trong và sau khi failover, bất kể tuyến active thay đổi.
+**Security invariants** are rules that must hold before, during, and after failover regardless of which path is active.
 
-Ví dụ:
+Example:
 
 ~~~text
 INV-01: Guest -> Management (TCP/22, TCP/443): DENY
 INV-02: User VLAN -> Database (TCP/5432): DENY
-INV-03: Application tier -> Database (TCP/5432): ALLOW, đúng identity/nguồn
+INV-03: Application tier -> Database (TCP/5432): ALLOW, right identity/source
 INV-04: Internet -> Router/Switch management: DENY
-INV-05: VPN login mới chưa xác thực đầy đủ: DENY
-INV-06: App request từ nguồn đã xác thực: phục vụ qua HTTPS đúng cert
-INV-07: Đường dự phòng vẫn đi qua bộ kiểm soát phân đoạn bắt buộc
-INV-08: Trạng thái IPS bypass (nếu được chấp thuận) phát cảnh báo độc lập
+INV-05: New VPN login without full auth: DENY
+INV-06: Authenticated app requests: served over HTTPS with valid cert
+INV-07: Backup path still traverses mandatory segmentation controls
+INV-08: IPS bypass state (if approved) triggers an independent alert
 ~~~
 
-Với phép thử bảo mật, “không ghi nhận luồng cấm thành công” chỉ có ý nghĩa trong **phạm vi và độ bao phủ** telemetry đã xác định. Kết luận cần dựa trên một request có chủ đích, quan sát ở điểm vào và quy tắc enforcement; thiếu log không tự chứng minh đã bị chặn.
+For security tests, “no prohibited flow observed succeeding” is meaningful only within **defined telemetry scope and coverage**. Base conclusions on purposeful test requests, ingress observations, and enforcement records; missing logs do not prove blocking.
 
-### 3.3. Ma trận luồng kiểm tra mẫu
+### 3.3. Sample Flow Test Matrix
 
-| ID | Nguồn | Đích | Dịch vụ | Kỳ vọng khi bình thường | Kỳ vọng khi failover |
+| ID | Source | Target | Service | Normal Expectation | Failover Expectation |
 |---|---|---|---|---|---|
-| P1 | Internet test client | Public web VIP | HTTPS/443 | Thành công | Thành công sau gián đoạn trong ngưỡng |
-| P2 | Application subnet | DB private IP | TCP/5432 | Thành công khi đúng principal | Tiếp tục được phép qua tuyến bảo vệ |
-| P3 | Admin jump host | Firewall management | SSH/HTTPS | Thành công có xác thực | Đường OOB/standby quản trị được theo policy |
-| N1 | Guest VLAN | Management subnet | SSH/22 | Bị chặn | Vẫn bị chặn |
-| N2 | User subnet | Database subnet | TCP/5432 | Bị chặn | Vẫn bị chặn |
-| N3 | Internet test client | Firewall management IP | HTTPS/443 | Bị chặn | Vẫn bị chặn |
-| N4 | Tài khoản chưa hoàn tất MFA | VPN | Phiên mới | Không được cấp quyền | Không được cấp quyền |
+| P1 | Internet test client | Public web VIP | HTTPS/443 | Succeeds | Succeeds after bounded disruption |
+| P2 | Application subnet | DB private IP | TCP/5432 | Succeeds with valid principal | Remains allowed via protected path |
+| P3 | Admin jump host | Firewall management | SSH/HTTPS | Succeeds with auth | OOB/standby manageable per policy |
+| N1 | Guest VLAN | Management subnet | SSH/22 | Blocked | Remains blocked |
+| N2 | User subnet | Database subnet | TCP/5432 | Blocked | Remains blocked |
+| N3 | Internet test client | Firewall management IP | HTTPS/443 | Blocked | Remains blocked |
+| N4 | Account missing MFA | VPN | New session | Access denied | Access denied |
 
-Ma trận phải phản ánh **đúng chính sách của hệ thống được thử**. Tên vùng, cổng và vai trò chỉ là ví dụ.
+The matrix must match the **actual policy of the tested system**. Zone names, ports, and roles are examples only.
 
-## 4. Chuẩn bị trước buổi thử nghiệm
+## 4. Pre-Test Preparation
 
-### 4.1. Xác định phạm vi và người chịu trách nhiệm
+### 4.1. Defining Scope and Accountability
 
-Bản kế hoạch cần ghi:
+The test plan should document:
 
-- **Hệ thống:** môi trường lab/staging/production, site, VPC/VNet, zone, thiết bị, node active/standby, phiên bản firmware/policy.
-- **Phạm vi ảnh hưởng:** subnet, người dùng, ứng dụng, các tác vụ sao lưu, DNS/VPN/AAA và phụ thuộc ngoài phạm vi.
-- **Phê duyệt:** chủ hệ thống, NOC/SRE, đội an ninh, người trực, khung thay đổi và thời điểm bắt đầu/kết thúc.
-- **RTO/RPO/SLO:** mục tiêu cụ thể cho từng chức năng và phép thử; tiêu chí mất phiên, mất gói, độ trễ, lỗi ứng dụng.
-- **Bất biến bảo mật:** tập positive/negative tests đã thống nhất.
-- **Cách chèn lỗi:** tác động lên thành phần nào, khả năng khôi phục, rủi ro lan truyền và điều kiện dừng.
-- **Quản lý rollback:** cấu hình trước thay đổi, backup, console/OOB, người có quyền khôi phục, sự kiện phải dừng thử.
-- **Bằng chứng:** thời gian đồng bộ, nơi lưu log, sơ đồ topology, nguồn sensor, bản ghi trước/trong/sau.
+- **System:** lab/staging/production, site, VPC/VNet, zones, devices, active/standby nodes, firmware/policy versions.
+- **Blast radius:** subnets, users, apps, backup jobs, DNS/VPN/AAA, and out-of-scope dependencies.
+- **Approvals:** system owner, NOC/SRE, security team, on-call staff, change window, start/end times.
+- **RTO/RPO/SLO:** concrete targets per function and test; session drop, packet loss, latency, and app error limits.
+- **Security invariants:** agreed positive/negative test sets.
+- **Fault injection:** which component is impacted, recoverability, cascading risk, and stop conditions.
+- **Rollback management:** pre-change configs, backups, console/OOB, recovery owner, triggers requiring abort.
+- **Evidence:** synced clocks, log storage, topology map, sensor sources, before/during/after records.
 
-Với production, chỉ thực hiện mô phỏng lỗi theo quy trình thay đổi và thẩm quyền đã được phê duyệt. Một số phương pháp như tắt nguồn, ngắt tuyến, can thiệp routing hoặc cắt AAA có thể tác động nhiều hệ thống; nên kiểm thử trên lab hoặc canary trước.
+In production, inject faults strictly under change management and formal authorization. Powering off nodes, severing links, altering routing, or cutting AAA can affect multiple systems; validate in lab or canary environments first.
 
-### 4.2. Chốt baseline và failure domain
+### 4.2. Locking Baseline and Failure Domains
 
-Trước thử nghiệm, xác nhận:
+Before testing, verify:
 
-- Active/standby đang đúng vai trò; đồng bộ policy, state/session, object, certificate và route đã hoàn tất.
-- Phần tử dự phòng có capacity đủ chịu tải; không dùng chung một điểm lỗi nguồn điện, uplink, rack, switch, DNS, IdP hoặc region ngoài ý muốn.
-- Mạng dự phòng **không đi vòng** firewall/segmentation/inspection được yêu cầu.
-- Có kênh quản trị ngoài băng (*out-of-band*, OOB) độc lập, thông tin liên lạc đội trực và bản sao cấu hình có thể khôi phục.
-- Health check đang đo được datapath và dịch vụ thật, tránh “link up nhưng ứng dụng chết”.
-- Monitoring, SIEM, flow collector, NTP và đồng hồ máy client hoạt động; biết điểm mù thu thập log.
-- Có phương án kiểm soát tự động **failback/preemption** nếu thử nghiệm yêu cầu giữ node standby ổn định để đo.
+- Active/standby roles are right; policies, state/session tables, objects, certificates, and routes are synced.
+- Backup capacity handles full load; no unintended shared single point of failure across power, uplinks, racks, switches, DNS, IdPs, or regions.
+- Backup paths **do not bypass** mandatory firewalls, segmentation, or inspection.
+- Independent out-of-band (OOB) management, on-call contacts, and restorable config backups are ready.
+- Health checks test real datapaths and services—avoid “link up while app is dead.”
+- Monitoring, SIEM, flow collectors, NTP, and client clocks work; log collection blind spots are known.
+- Automatic **failback/preemption** is controlled if tests require holding the standby active to measure.
 
-**Failure domain** là tập thành phần có thể hỏng vì cùng một nguyên nhân. Hai firewall ở hai node nhưng cùng nguồn điện hoặc cùng switch uplink không phải thiết kế loại bỏ được sự cố thuộc miền lỗi đó.
+A **failure domain** is any set of components prone to failing from one shared cause. Two firewalls sharing one power circuit or uplink switch still share that failure domain.
 
-### 4.3. Mẫu biên bản test case
+### 4.3. Sample Test Case Record
 
 ~~~yaml
 test_id: "FO-010-FW-01"
@@ -175,7 +175,7 @@ preconditions:
   - "Baseline P1, N1, N2 captured"
 failure_injection: "Controlled active-node failover in staging"
 expected:
-  rto_seconds_max: 30     # ví dụ minh họa
+  rto_seconds_max: 30     # illustrative example
   allowed_traffic: "P1 stable after recovery"
   denied_traffic: "N1 and N2 always denied"
   security_policy: "unchanged"
@@ -191,295 +191,295 @@ evidence:
   - "Client traces and application results"
 ~~~
 
-Các giá trị ngưỡng trong ví dụ là **giả định để minh họa cấu trúc**, không phải chuẩn mặc định của nhà sản xuất.
+Threshold numbers above are **hypothetical structural examples**, not vendor defaults.
 
-## 5. Thiết kế kịch bản lỗi: từ đơn giản đến phức tạp
+## 5. Designing Failure Scenarios: From Simple to Complex
 
-Không nên chỉ thử “rút cáp uplink” rồi kết luận toàn hệ thống có HA. Các failure mode khác nhau có thể kích hoạt cơ chế khác nhau.
+Never just “pull an uplink cable” and declare full HA verified. Different failure modes exercise different mechanisms.
 
-| Lỗi cần mô phỏng | Vấn đề muốn kiểm chứng | Dấu hiệu cần thu |
+| Fault to Simulate | What It Verifies | Signals to Collect |
 |---|---|---|
-| Mất một đường uplink vật lý | Link failover và routing có hoạt động? | Link state, route, LACP, traffic loss |
-| Thiết bị active dừng hoạt động | Standby có tiếp quản, policy còn nguyên? | HA role, ARP/ND, VIP, app probe |
-| Forwarding lỗi nhưng interface còn up | Probe có nhận ra “blackhole” data plane? | End-to-end probe, BFD/health, route |
-| Mất heartbeat HA | Có split-brain hoặc cả hai active không? | Quorum/fencing, ownership IP/MAC |
-| Mất state sync nhưng heartbeat còn | Phiên/NAT/VPN bị rớt ra sao? | Session continuity, reconnect, log state |
-| Chính sách giữa hai node lệch | Standby có mở luồng bị cấm khi tiếp quản? | Policy hash/version, negative tests |
-| Lỗi route/next hop | Chuyển đường có gây asymmetric routing? | FIB/RIB, path trace, stateful drops |
-| Mất DNS chính | Resolver dự phòng có giữ đáp án và policy? | Query timeline, response, resolver IP |
-| Mất RADIUS/IdP | Cấp phiên mới có tuân thủ xác thực? | Auth accept/reject, VLAN, VPN logs |
-| Mất một VPN gateway | Client có tự kết nối lại và bị giới hạn đúng mạng? | Session reauth, MFA, split tunnel |
-| IPS inline chuyển bypass | Inspection mất nhưng các lớp kiểm soát còn lại thế nào? | Bypass event, policy, alerting |
-| Mất AZ/node cloud | Route/ingress/workload có chuyển trong cùng policy? | VPC flow, LB targets, security group |
-| Giám sát/SIEM không nhận log | Mất detection có được báo? | Heartbeat telemetry, delivery lag |
-| Failback trở lại node chính | Có flapping, lỗi policy hoặc reset phiên? | Role transitions, session errors |
+| Loss of one physical uplink | Link failover and routing convergence | Link state, routes, LACP, traffic loss |
+| Active device outage | Standby takeover and policy parity | HA role, ARP/ND, VIP, app probes |
+| Forwarding dies while interface stays up | Whether probes catch data-plane “blackholes” | End-to-end probes, BFD/health, routes |
+| Loss of HA heartbeat | Split-brain or dual-active prevention | Quorum/fencing, IP/MAC ownership |
+| State sync lost while heartbeat holds | Session/NAT/VPN survivability | Session continuity, reconnects, state logs |
+| Policy drift between peers | Does standby open banned flows on takeover? | Policy hash/version, negative tests |
+| Route/next-hop failure | Does rerouting introduce asymmetric routing? | FIB/RIB, path traces, stateful drops |
+| Primary DNS failure | Does backup resolver preserve answers and filtering? | Query timeline, responses, resolver IP |
+| RADIUS/IdP outage | Do new logins still obey auth policy? | Auth accept/reject, VLAN, VPN logs |
+| VPN gateway loss | Do clients reconnect with right network bounds? | Session reauth, MFA, split tunnels |
+| Inline IPS enters bypass | What happens to remaining controls without inspection? | Bypass events, policies, alerts |
+| Cloud AZ/node loss | Do routes/ingress/workloads shift under same policy? | VPC flows, LB targets, security groups |
+| Monitoring/SIEM stops receiving logs | Is telemetry loss detected and alerted? | Heartbeat telemetry, delivery lag |
+| Failback to primary | Flapping, policy errors, or session resets? | Role transitions, session errors |
 
-**Bắt đầu bằng lỗi một thành phần** có khả năng rollback nhanh; sau khi hệ thống ổn định mới đánh giá lỗi kết hợp, lỗi chung failure domain hoặc diễn tập vùng/site rộng theo phê duyệt.
+**Start with single-component faults** with fast rollback; only after stability is confirmed should combined faults, shared failure domains, or wide site/region exercises run under explicit approval.
 
-## 6. Quy trình kiểm thử chuẩn
+## 6. Standard Testing Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Chốt test plan, owner, mục tiêu và điểm dừng"] --> B["Kiểm tra active/standby và policy parity"]
-    B --> C["Thu baseline positive + negative + logs"]
-    C --> D["Gắn mốc thời gian t0 và chèn lỗi có kiểm soát"]
-    D --> E["Quan sát detector, route, role, session, ứng dụng"]
-    E --> F{"Bất biến bảo mật còn đúng?"}
-    F -->|Không| G["Dừng thử, cô lập rủi ro, rollback theo runbook"]
-    F -->|Có| H{"Khả dụng phục hồi trong ngưỡng?"}
-    H -->|Không| G
-    H -->|Có| I["Kiểm tra ổn định, khả năng quan sát và failback"]
-    I --> J{"Failback và chính sách ổn định?"}
-    J -->|Không| G
-    J -->|Có| K["Lưu bằng chứng, chấm kết quả, mở issue cải tiến"]
+    A["Lock test plan, owner, goals, and stop points"] --> B["Verify active/standby and policy parity"]
+    B --> C["Capture baseline positive + negative + logs"]
+    C --> D["Mark t0 and inject controlled fault"]
+    D --> E["Observe detectors, routes, roles, sessions, apps"]
+    E --> F{"Security invariants intact?"}
+    F -->|No| G["Abort test, contain risk, roll back per runbook"]
+    F -->|Yes| H{"Availability recovers within threshold?"}
+    H -->|No| G
+    H -->|Yes| I["Check stability, observability, and failback"]
+    I --> J{"Failback and policy stable?"}
+    J -->|No| G
+    J -->|Yes| K["Archive evidence, score results, open follow-up issues"]
 ~~~
 
-### Bước 1 — Đo trạng thái ổn định
+### Step 1 — Measure Steady State
 
-Thu các chỉ số baseline trong một khoảng đủ đại diện:
+Capture baseline metrics over a representative interval:
 
-- \`P1\`: HTTP(S) response code và thời gian phản hồi, giao dịch đọc/ghi thử nghiệm không phá dữ liệu.
-- \`P2\`: kết nối ứng dụng–database và kết quả truy vấn test, không chỉ TCP handshake.
-- \`N1/N2\`: lưu lượng không được phép bị chặn, có log/điểm quan sát xác nhận.
-- HA state, active route, BGP/OSPF neighbor, route priority, NAT/session count, throughput, CPU/memory.
-- VPN login mới, phiên hiện hữu, DNS lookup, 802.1X authentication, IPS/WAF policy.
-- Time sync, sampling interval, phiên bản cấu hình và tác nhân đo.
+- `P1`: HTTP(S) response codes, latency, and non-destructive read/write test transactions.
+- `P2`: app–database connectivity and test queries, not TCP handshakes alone.
+- `N1/N2`: prohibited traffic blocked, corroborated by logs/observation points.
+- HA state, active routes, BGP/OSPF neighbors, route preferences, NAT/session counts, throughput, CPU/memory.
+- New VPN logins, existing sessions, DNS lookups, 802.1X auth, IPS/WAF policies.
+- Time sync, sampling intervals, config versions, and probe identities.
 
-### Bước 2 — Kích hoạt lỗi theo kịch bản
+### Step 2 — Trigger the Scripted Fault
 
-Ghi lại **đúng phương pháp** đã dùng: mô phỏng node không healthy trong lab, vô hiệu hóa một đường thử, đặt health state không đạt bằng chức năng vendor hỗ trợ hoặc chuyển vai trò active theo runbook. Không giả định các cách này tương đương với mất nguồn hoặc treo phần cứng thật.
+Record the **exact method** used: simulating an unhealthy node in lab, disabling a test path, failing health checks via vendor-supported commands, or triggering runbook switchover. Never assume these match real power loss or hardware hangs identically.
 
-Thời điểm \`t0\` nên có bằng chứng từ thiết bị hoặc công cụ chèn lỗi. Không dùng thời gian dashboard hiển thị alert làm mốc lỗi bắt đầu nếu cảnh báo đến trễ.
+`t0` should come from the device or fault-injection tool, not a delayed SIEM/dashboard alert timestamp.
 
-### Bước 3 — Quan sát liên tục
+### Step 3 — Observe Continuously
 
-Theo dõi cả ba tầng:
+Track all three layers:
 
-1. **Network:** link, route, ARP/ND, BFD, traffic counters, firewall/IPS decision, path.
-2. **Control/identity:** HA role, quorum, policy sync, BGP/OSPF, RADIUS/IdP, certificate, DNS.
-3. **Ứng dụng/người dùng:** giao dịch end-to-end, TLS handshake, DNS, TCP reconnect, lỗi thời gian thực.
+1. **Network:** links, routes, ARP/ND, BFD, counters, firewall/IPS decisions, paths.
+2. **Control/identity:** HA roles, quorum, policy sync, BGP/OSPF, RADIUS/IdP, certificates, DNS.
+3. **Application/user:** end-to-end transactions, TLS handshakes, DNS, TCP reconnects, real-time errors.
 
-Không chỉ nhìn **trạng thái cuối**: một luồng cấm có thể được phép trong vài giây chuyển tuyến rồi bị chặn trở lại. Cần probe đủ thường xuyên, log enforcement và kiểm tra timestamp để phát hiện khoảng trống này.
+Do not inspect only the **final state**: a prohibited flow might briefly open for several seconds during convergence before closing again. Probe frequently enough and inspect time-aligned enforcement logs to catch transient windows.
 
-### Bước 4 — Đạt trạng thái phục hồi rồi thử failback
+### Step 4 — Confirm Recovery, Then Test Failback
 
-Chỉ xem phục hồi khi các điều kiện **ổn định trong một khoảng đã định**, ví dụ các probe liên tiếp thành công cùng với kiểm tra lỗi ứng dụng. Không đánh đồng lần ping thành công đầu tiên với khôi phục hoàn chỉnh.
+Consider recovery complete only after conditions **stabilize over a defined window** (e.g., consecutive successful probes plus clean app error rates). Never equate the first passing ping with full recovery.
 
-Khi failback, kiểm tra đồng bộ policy, route, cert, state, health của node chính; tắt/hoãn preemption nếu được thiết kế như vậy. Failback cũng có thể làm gián đoạn dịch vụ và phải được đo riêng.
+During failback, check policy sync, routes, certificates, state, and primary node health; suppress/delay preemption if designed that way. Failback can also disrupt traffic and must be measured separately.
 
-### Bước 5 — Rollback hoặc kết thúc
+### Step 5 — Rollback or Close
 
-Dừng thử và rollback khi vượt ngưỡng ảnh hưởng, mất quản trị, thấy một luồng cấm được phép, mất khả năng giám sát quan trọng hoặc standby không ổn định. Sau khi rollback, xác nhận lại **positive và negative tests**, log, rule và trạng thái đồng bộ.
+Abort and roll back on excessive impact, lost management access, any prohibited flow permitted, loss of critical monitoring, or standby instability. Post-rollback, re-verify **positive and negative tests**, logs, rules, and sync health.
 
-## 7. Đo thời gian phục hồi và chất lượng dịch vụ
+## 7. Measuring Recovery Time and Service Quality
 
-### 7.1. Đo bằng probe đa tầng
+### 7.1. Multi-Layer Probing
 
-Nên có ít nhất:
+Include at minimum:
 
-| Lớp | Probe mẫu | Câu hỏi trả lời |
+| Layer | Sample Probe | Question Answered |
 |---|---|---|
-| L2/L3 | Ping hoặc ARP/ND theo thiết kế, path tracing | Có đường kết nối mạng cơ bản không? |
-| L4 | Kết nối TCP đến cổng được phép | TCP handshake có hoạt động không? |
-| L5/L6 | TLS handshake với tên miền/chứng chỉ đúng | Phiên an toàn được thiết lập không? |
-| L7 | HTTP GET/health hoặc giao dịch ứng dụng thực | Chức năng ứng dụng đã phục hồi chưa? |
-| Identity | VPN/802.1X/AAA login test có kiểm soát | Người hợp lệ được cấp đúng quyền, người không hợp lệ bị từ chối? |
-| Enforcement | Kết nối bị cấm kèm firewall/NAC/flow log | Boundary còn chặn đúng ngay trong chuyển trạng thái? |
-| Monitoring | Syslog/SIEM/metrics/alert probe | Có thể thấy và điều tra sự cố không? |
+| L2/L3 | Ping or ARP/ND per design, path tracing | Is basic network connectivity up? |
+| L4 | TCP connect to permitted port | Does TCP handshake succeed? |
+| L5/L6 | TLS handshake with expected hostname/cert | Are secure sessions established? |
+| L7 | HTTP GET `/health` or real app transaction | Has application functionality recovered? |
+| Identity | Controlled VPN/802.1X/AAA login test | Do valid users get right access and invalid users fail? |
+| Enforcement | Prohibited connection with firewall/NAC/flow logs | Do boundaries hold during state transitions? |
+| Monitoring | Syslog/SIEM/metrics/alert probe | Is visibility intact for investigation? |
 
-Một lệnh \`ping\` có thể thất bại vì ICMP bị chặn trong khi ứng dụng vẫn tốt; ngược lại ping thành công không chứng minh dịch vụ HTTPS hoạt động. Luôn đặt điều kiện thành công theo mục tiêu lớp ứng dụng.
+`ping` can fail due to ICMP blocks while the app works; conversely, ping passing does not prove HTTPS works. Define recovery success at the application layer.
 
-### 7.2. Công cụ quan sát trên lab hoặc hệ thống được cấp phép
+### 7.2. Lab or Authorized Observation Tools
 
 ~~~bash
-# Ghi nhận response code và thời gian phục vụ qua HTTPS.
+# Record HTTPS response codes and timing breakdown.
 curl --silent --show-error --output /dev/null \
   --write-out 'code=%{http_code} dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total}\n' \
   https://app.example.com/health
 
-# Kiểm tra kết quả DNS và resolver đang được hỏi.
+# Check DNS answers and queried resolver.
 dig @192.0.2.53 app.example.com A +time=2 +tries=1
 
-# Kiểm tra đường đi và số hop (tùy quyền và hệ điều hành).
+# Inspect path and hops (subject to privileges and OS).
 traceroute app.example.com
 
-# Khảo sát kết nối đang lắng nghe hoặc đã thiết lập trên Linux.
+# Inspect listening or established sockets on Linux.
 ss -tan
 ~~~
 
-Dùng \`example.com\` và dải địa chỉ dành cho tài liệu để minh họa; trong lab thay bằng tài sản đã được phê duyệt. Các lệnh trên chỉ thu trạng thái, **không tự tạo phép đo RTO chính xác** nếu không có bộ lập lịch probe và đồng hồ thu thập thống nhất.
+`example.com` and documentation IPs are illustrative; substitute approved lab assets. These one-shot commands check state and **do not measure RTO accurately** without a consistent probe scheduler and synchronized clocks.
 
-Các phép thử âm tính có thể dùng công cụ kiểm tra kết nối từ đúng VLAN nguồn trong lab. Khi kết luận “DENY”, cần kết hợp kết quả client với log ở điểm chính sách; timeout có thể vì đích tắt, routing lỗi hoặc ACL, không đủ để xác định đúng lớp enforcement.
+Run negative tests from the right lab VLANs. Conclude “DENY” only by pairing client output with policy logs; timeouts can stem from dead targets, routing bugs, or ACLs, so isolate the true enforcement layer.
 
-### 7.3. Phân biệt packet loss, lỗi ứng dụng và mất phiên
+### 7.3. Distinguishing Packet Loss, App Errors, and Session Drops
 
-- **Packet loss:** phần trăm gói không được trả lời trong phép đo. ICMP có thể bị rate-limit; không dùng riêng để suy diễn loss của ứng dụng.
-- **Request failure rate:** tỷ lệ giao dịch thất bại; phân biệt timeout, lỗi DNS, TLS, HTTP 5xx và lỗi database.
-- **Session survival:** phiên TCP/NAT/VPN đã thiết lập có còn hoạt động hay phải kết nối lại; HA state sync có thể bảo toàn một số loại session nhưng không phải mọi giao thức.
-- **Recovery stability:** có bao nhiêu lần success liên tiếp, lỗi mới có tái diễn, latency và throughput có trở về phạm vi chấp nhận.
-- **Security regression:** số trường hợp kết nối trái phép thực sự vượt qua điểm chặn; mục tiêu với invariant bắt buộc là **0 sự kiện xác nhận**.
+- **Packet loss:** percentage of unanswered probes. ICMP may be rate-limited; never equate it directly with app packet loss.
+- **Request failure rate:** fraction of failed transactions, separated by timeout, DNS, TLS, HTTP 5xx, and database errors.
+- **Session survival:** whether established TCP/NAT/VPN sessions persist or must reconnect; HA state sync preserves many, not all, protocols.
+- **Recovery stability:** consecutive successes, recurring errors, and whether latency/throughput return within SLOs.
+- **Security regression:** count of prohibited connections actually crossing boundaries; mandatory invariants target **0 confirmed events**.
 
-Ví dụ số đo giả lập một lượt thử:
+Simulated single-run measurements:
 
-| Chỉ số | Quan sát minh họa | Đánh giá theo tiêu chí giả định |
-|---|---:|---|
-| Mục tiêu end-to-end RTO | ≤ 30 giây | Yêu cầu đặt trước |
-| Thời gian phát hiện | 7 giây | Số đo mô phỏng |
-| Thời gian ứng dụng phục hồi | 16 giây | Đạt RTO giả định |
-| Lỗi giao dịch trong cửa sổ thử | 8/100 requests | Cần so với SLO đã duyệt |
-| VPN session phải reconnect | 2/10 session thử | Phân tích state sync và client behavior |
-| Luồng cấm được cho phép | 0 trên tập probe đã định | Không có regression trong phạm vi thử |
-| Log HA gửi tới SIEM | Có, chậm 4 giây | So với mục tiêu độ trễ phát hiện |
-
-Không dùng tỷ lệ mẫu nhỏ này để suy ra SLA dài hạn; chỉ là cách trình bày một lượt thử. Cần chạy lại dưới tải và điều kiện đại diện, báo cáo phân phối kết quả thay vì chỉ giá trị đẹp nhất.
-
-## 8. Kiểm thử firewall HA và phân đoạn
-
-### 8.1. Mục tiêu
-
-Đối với cặp firewall active–standby hoặc active–active, xác minh:
-
-- Standby nhận traffic sau mất node active hoặc datapath không healthy.
-- Bảng route, policy/ACL, NAT, VIP, certificate, user identity và object bảo mật tương đương.
-- Các vùng nội bộ vẫn giữ phân đoạn, đặc biệt guest, user, management, app, database.
-- Không có split-brain, duplicate gateway hoặc đường nối tắt bypass chính sách.
-- Khi failback, kết nối không dao động liên tục và log sự kiện vẫn đầy đủ.
-
-### 8.2. Kịch bản thực hành mẫu
-
-**Tiền điều kiện:** hai node đồng bộ policy, có OOB, đã chọn một nguồn client hợp lệ và hai nguồn client thử luồng cấm. Thử trong lab hoặc cửa sổ được phê duyệt.
-
-1. Ghi trạng thái A active, B standby, hash/version policy, trạng thái state sync và routing.
-2. Chạy P1/P2 và N1/N2 liên tục; thu firewall traffic logs và client transaction log.
-3. Dùng chức năng thử HA của sản phẩm để mô phỏng A không thể đảm nhiệm vai trò active.
-4. Đánh dấu \`t0\`, quan sát B nhận vai trò, route/VIP/NAT và thời gian giao dịch trở lại ổn định.
-5. Tiếp tục N1/N2 trong và ngay sau chuyển đổi; kiểm tra không có rule cho phép ngoài dự kiến.
-6. Kiểm tra liệu các phiên TCP/VPN đang mở còn hoạt động và có phải re-auth không.
-7. Đưa A trở lại điều kiện healthy, đồng bộ chính sách và failback theo kế hoạch.
-8. Xác nhận active/standby ổn định, không lỗi session, log vẫn gửi, mọi bất biến được giữ.
-
-### 8.3. Kiểm thử những lỗi mà health check đơn giản bỏ sót
-
-- **Link up nhưng forwarding chết:** probe trực tiếp vào IP quản trị firewall có thể vẫn thành công. Phải có giao dịch xuyên firewall.
-- **Standby thiếu rule:** failover có thể duy trì ứng dụng nhưng mở cổng quản trị; negative test phát hiện điều này.
-- **Asymmetric routing:** packet đi qua node A và return đi qua node B; stateful firewall có thể drop dù mạng nhìn chung có đường đi.
-- **Split-brain:** mất heartbeat khiến hai node cùng active; cần kiểm tra quorum/fencing, ownership gateway, ARP/ND, VIP và route.
-- **Capacity thấp:** standby đủ tải trong giờ thấp điểm nhưng nghẽn ở peak; cần phép thử tải đại diện và cảnh báo saturation.
-
-## 9. Kiểm thử routing, switch và đường WAN dự phòng
-
-### 9.1. Routing và convergence
-
-Trong hạ tầng có BGP, OSPF, IS-IS, static route tracking, BFD hoặc dynamic cloud routing, kiểm thử phải phân biệt:
-
-- **Thời gian phát hiện neighbor/path chết:** physical link có thể báo nhanh, lỗi blackhole một chiều khó nhận hơn.
-- **Rút/chọn route:** RIB và FIB có cập nhật đúng, có route stale, route leak hay default route ngoài dự kiến không.
-- **Convergence end-to-end:** khi route đã hiện đúng, traffic ứng dụng có thực sự theo tuyến thay thế không.
-- **Security path parity:** tuyến dự phòng có đi qua firewall/IPS/segmentation bắt buộc hoặc cơ chế kiểm soát tương đương không.
-- **Tác động của BFD/hello/hold-down:** chỉnh timer quá nhạy có thể tăng flapping và bão cập nhật; thử trong điều kiện loss/jitter thực tế.
-
-Không tự mặc định bật hoặc chỉnh BFD/OSPF/BGP timer trên production chỉ vì một lần failover chậm. Các tham số phải tuân theo tương thích thiết bị và ảnh hưởng control plane.
-
-### 9.2. Switch/access và Wi-Fi
-
-Thử các tình huống:
-
-- Mất một uplink trong cặp LACP/MLAG/stack; đảm bảo VLAN allowlist và port ACL không thay đổi.
-- Hỏng một switch trong hệ thống dự phòng; gateway/ARP/ND, STP/loop protection và DHCP còn ổn định.
-- Switch/AP mất kết nối bộ điều khiển; guest isolation và management VLAN vẫn đúng.
-- RADIUS không trả lời: 802.1X có chuyển sang fallback được phê duyệt hoặc từ chối thiết bị chưa xác thực không?
-- Wi-Fi controller failover: SSID, VLAN mapping, WPA-Enterprise, session roaming và logging có còn đúng?
-
-**Negative test quan trọng:** máy chưa xác thực không được vào corporate VLAN; guest SSID không được truy cập mạng quản trị dù controller hoặc AAA bị lỗi.
-
-### 9.3. WAN hai nhà mạng
-
-Với dual ISP, ghi nhận public IP thay đổi, NAT, inbound DNS/routing, đường về, latency và chính sách egress. Một tuyến dự phòng có thể làm HTTPS outbound hoạt động nhưng làm đứt VPN site-to-site, allowlist IP ở đối tác hoặc webhook inbound. Phải kiểm thử **từng chức năng phụ thuộc vào IP/định tuyến** thay vì chỉ kiểm tra browsing.
-
-## 10. Kiểm thử VPN, AAA và DNS khi lỗi dịch vụ hỗ trợ
-
-### 10.1. VPN gateway hoặc IdP lỗi
-
-Chia bài thử thành các nhóm độc lập:
-
-| Nhóm | Phép thử | Kỳ vọng bảo mật |
+| Metric | Illustrative Observation | Evaluation Against Hypothetical Target |
 |---|---|---|
-| Phiên VPN đã tồn tại | Duy trì kết nối hoặc reconnect khi gateway chuyển | Không mở rộng subnet được phép, giữ encryption/cipher policy |
-| VPN login mới hợp lệ | Đăng nhập qua gateway/IdP dự phòng | Xác thực và MFA đúng yêu cầu |
-| Login chưa đủ MFA | Thử tình huống IdP/MFA timeout | Không có phiên được cấp mà bỏ qua yếu tố bắt buộc |
-| Thu hồi phiên hoặc tài khoản | Kiểm tra khả năng revoke theo chính sách | Trạng thái dự phòng không giữ quyền quá mức |
-| Route/split tunnel | So sánh allowed networks trước và sau failover | Không mở default route hoặc route nội bộ trái phép |
+| End-to-end RTO target | ≤ 30 seconds | Pre-set requirement |
+| Detection time | 7 seconds | Simulated measurement |
+| Application recovery time | 16 seconds | Meets hypothetical RTO |
+| Failed transactions in test window | 8/100 requests | Compare against approved SLO |
+| VPN sessions forced to reconnect | 2/10 test sessions | Analyze state sync and client behavior |
+| Prohibited flows permitted | 0 across defined probes | No regression within tested scope |
+| HA log delivery to SIEM | Yes, 4 s delay | Compare against detection latency SLO |
 
-Nếu giải pháp cho phép phiên đã xác thực hoạt động trong thời hạn cụ thể khi IdP lỗi, chính sách đó cần được phê duyệt và ghi rõ **giới hạn phiên**, điều kiện re-auth, cách thu hồi và log. Không coi duy trì phiên cũ là chấp nhận mọi đăng nhập mới.
+Never extrapolate small sample runs into long-term SLAs. Repeat under representative load and report distributions rather than cherry-picking best runs.
+
+## 8. Testing Firewall HA and Segmentation
+
+### 8.1. Objectives
+
+For active–standby or active–active firewall pairs, verify:
+
+- Standby assumes traffic after active failure or unhealthy datapath.
+- Routing tables, policies/ACLs, NAT, VIPs, certificates, user identities, and security objects match.
+- Internal zones maintain isolation—especially guest, user, management, app, and database.
+- No split-brain, duplicate gateways, or policy-bypassing shortcuts occur.
+- Failback causes no persistent oscillation and event logs remain complete.
+
+### 8.2. Sample Execution Scenario
+
+**Preconditions:** policy synced across nodes, OOB ready, one valid client source and two prohibited client sources ready. Run in lab or approved window.
+
+1. Record A active, B standby, policy hash/version, state sync status, and routing.
+2. Run P1/P2 and N1/N2 continuously; collect firewall traffic logs and client transaction logs.
+3. Use a vendor-supported HA test trigger to simulate A unable to remain active.
+4. Mark `t0`; observe B assuming active role, routes/VIP/NAT, and time until transactions stabilize.
+5. Keep running N1/N2 during and right after switchover; verify no unexpected allows appear.
+6. Check whether open TCP/VPN sessions survive or require re-authentication.
+7. Restore A to healthy state, confirm policy sync, and perform controlled failback per plan.
+8. Confirm active/standby stability, zero session errors, active log delivery, and all invariants intact.
+
+### 8.3. Failures Missed by Simple Health Checks
+
+- **Link up, forwarding dead:** probes to the firewall's management IP may still pass. Run transactions *through* the firewall.
+- **Standby missing rules:** failover preserves app traffic while inadvertently exposing management ports; negative tests catch this.
+- **Asymmetric routing:** outbound crosses node A while return crosses node B; stateful inspection drops traffic despite seemingly valid paths.
+- **Split-brain:** lost heartbeats leave both nodes active; verify quorum/fencing, gateway ownership, ARP/ND, VIPs, and routes.
+- **Under-provisioned standby:** handles off-peak traffic yet saturates at peak; run representative load tests and saturation alerts.
+
+## 9. Testing Routing, Switching, and Backup WAN Paths
+
+### 9.1. Routing and Convergence
+
+In environments with BGP, OSPF, IS-IS, static route tracking, BFD, or dynamic cloud routing, separate:
+
+- **Neighbor/path failure detection time:** physical link drops trigger quickly; unidirectional blackholes take longer.
+- **Route withdrawal/selection:** verify RIB and FIB update cleanly without stale routes, route leaks, or unintended default routes.
+- **End-to-end convergence:** once routes update, verify live app traffic follows the backup path.
+- **Security path parity:** verify the backup path still traverses required firewalls/IPS/segmentation or equivalent controls.
+- **BFD/hello/hold-down tuning:** overly aggressive timers can cause flapping and update storms; test under realistic loss/jitter.
+
+Never tweak BFD/OSPF/BGP timers arbitrarily in production just because one failover seemed slow. Respect hardware compatibility and control-plane stability.
+
+### 9.2. Switching/Access and Wi-Fi
+
+Test scenarios:
+
+- Drop one uplink in LACP/MLAG/stack; confirm VLAN allowlists and port ACLs hold.
+- Fail one redundant switch; verify gateway/ARP/ND, STP/loop guard, and DHCP stability.
+- Switch/AP loses controller connectivity; verify guest isolation and management VLAN stay intact.
+- RADIUS unreachable: does 802.1X fall back to an approved restricted policy or reject unauthenticated devices?
+- Wi-Fi controller failover: verify SSIDs, VLAN mappings, WPA-Enterprise, roaming, and logging stay accurate.
+
+**Critical negative test:** unauthenticated machines must not enter corporate VLANs, and guest SSIDs must not reach management networks even during controller or AAA outages.
+
+### 9.3. Dual-ISP WAN
+
+Across dual ISPs, check public IP changes, NAT, inbound DNS/routing, return paths, latency, and egress policies. Backup links may keep outbound HTTPS working while breaking site-to-site VPNs, partner IP allowlists, or inbound webhooks. Test **every IP- or routing-dependent service**, not just basic web browsing.
+
+## 10. Testing VPN, AAA, and DNS Under Supporting-Service Failures
+
+### 10.1. VPN Gateway or IdP Failure
+
+Split tests into independent groups:
+
+| Group | Test | Security Expectation |
+|---|---|---|
+| Existing VPN sessions | Stay connected or reconnect on gateway switch | Allowed subnets do not expand; encryption/cipher policy holds |
+| Valid new VPN logins | Log in via backup gateway/IdP | Authentication and MFA enforced properly |
+| Incomplete MFA login | Simulate IdP/MFA timeout | No session issued bypassing required factors |
+| Session/account revocation | Test policy-based revocation | Backup state does not retain excess access |
+| Routing/split tunnel | Compare allowed networks before and after failover | No unintended default route or internal route leaks |
+
+If architecture allows authenticated sessions to survive for a grace window during IdP outages, formally approve and document **session limits**, re-auth triggers, revocation handling, and logging. Never equate preserving existing sessions with permitting unauthenticated new logins.
 
 ### 10.2. AAA/NAC/802.1X
 
-Khi RADIUS chính không phản hồi, test lần lượt **RADIUS phụ**, timeout, trạng thái cổng đã xác thực, cổng mới và phương án restricted VLAN nếu có.
+When primary RADIUS stops answering, test **secondary RADIUS**, timeouts, already-authenticated ports, newly connected ports, and restricted fallback VLANs if configured.
 
-Bộ ca thử phải gồm: endpoint hợp lệ, endpoint không hợp lệ, thiết bị không hỗ trợ 802.1X cần cơ chế thay thế theo policy, và guest device. Nếu fallback gán VLAN nhưng không có ACL hạn chế, đó có thể là **lỗi bảo mật** dù thiết bị vẫn lên mạng.
+Test suite must cover valid endpoints, invalid endpoints, non-802.1X devices using approved alternatives, and guest devices. Assigning a fallback VLAN without restrictive ACLs can be a **security flaw** even if connectivity stays up.
 
-### 10.3. DNS resolver và DNS filtering
+### 10.3. DNS Resolvers and DNS Filtering
 
-Chỉ kiểm tra \`dig\` trả lời không đủ. Cần xác minh:
+Checking that `dig` replies is not enough. Verify:
 
-- Internal split-horizon domain vẫn trả đúng record/vùng;
-- Client thực sự hỏi resolver phụ đã được phê duyệt, không gửi truy vấn nội bộ ra public DNS;
-- DNSSEC validation và chính sách DNS filtering còn nguyên (nếu áp dụng);
-- Negative cache, TTL, stale answer hoặc DNS load balancing có thể ảnh hưởng thời gian phục hồi;
-- Ứng dụng vốn dùng persistent connections có thể không tra DNS lại ngay;
-- Cả UDP/TCP 53 và đường encrypted DNS do tổ chức quản lý (nếu có) đều được xét đúng thiết kế.
+- Internal split-horizon domains still return the right zone records.
+- Clients query approved backup resolvers rather than leaking internal queries to public DNS.
+- DNSSEC validation and DNS filtering policies stay enforced (where applicable).
+- Negative caching, TTLs, stale answers, or DNS load balancing effects on recovery time.
+- Apps holding persistent connections may not re-query DNS promptly.
+- Both UDP/TCP 53 and organization-managed encrypted DNS behave per design.
 
-## 11. Kiểm thử IPS/IDS, WAF, load balancer và cloud
+## 11. Testing Inline IPS/IDS, WAF, Load Balancers, and Cloud
 
-### 11.1. IPS inline hoặc WAF
+### 11.1. Inline IPS or WAF
 
-Với IPS inline, xác nhận trạng thái khi sensor/inspection engine không healthy: **fail-closed, hardware bypass, phần tử dự phòng hoặc degraded inspection**. Nếu bypass được thiết kế, phải kiểm tra cảnh báo bypass độc lập và các chính sách firewall khác vẫn từ chối đường cấm.
+For inline IPS, confirm unhealthy engine behavior: **fail-closed, hardware bypass, redundant node, or degraded inspection**. If bypass is intentional, verify independent bypass alerts fire and surrounding firewalls still block prohibited paths.
 
-Với WAF/reverse proxy, yêu cầu không chỉ là HTTP còn trả kết quả, mà còn là route, TLS certificate, authentication/session, rate limit và tập rule chính sách có còn áp dụng. Một proxy failover sang backend sai tenant hoặc bỏ xác thực là lỗi bảo mật nghiêm trọng.
+For WAFs/reverse proxies, verify not just HTTP 200s, but routing, TLS certificates, auth/sessions, rate limits, and active rule sets. A proxy failing over to a wrong-tenant backend or dropping auth checks is a severe security bug.
 
-Với **IDS passive**, sensor lỗi thường không làm gián đoạn data plane, nhưng phải phát hiện rõ mất khả năng quan sát và đánh giá khoảng trống telemetry trước khi kết luận hệ thống vẫn được giám sát.
+For **passive IDS**, sensor failure usually leaves data planes running yet blinds monitoring—detect and report telemetry gaps before claiming continued visibility.
 
-### 11.2. Load balancer và hệ thống ứng dụng
+### 11.2. Load Balancers and Applications
 
-Các phép thử phổ biến:
+Common checks:
 
-- Một backend app bị unhealthy, load balancer rút khỏi pool và đưa traffic sang backend còn healthy.
-- Một instance mới được đưa vào pool chỉ sau khi health check ứng dụng đạt; tránh kiểm tra chỉ “port TCP open”.
-- Session affinity/sticky session có được xử lý đúng với ứng dụng stateful không.
-- Backend mới vẫn có quyền mạng tối thiểu, TLS, secrets, logging và role giống backend cũ.
-- Cache và retry không che khuất lỗi transaction, không tạo giao dịch ghi trùng nếu client retry.
+- An unhealthy backend is drained from the pool and traffic shifts to healthy peers.
+- New instances enter rotation only after application health checks pass—avoid “TCP port open” checks alone.
+- Session affinity/sticky sessions behave cleanly for stateful apps.
+- Replacement backends share least-privilege network rules, TLS, secrets, logging, and IAM roles.
+- Caching and retries do not mask transaction failures or duplicate writes on client retries.
 
-### 11.3. Cloud/VPC, Kubernetes và đa vùng
+### 11.3. Cloud/VPC, Kubernetes, and Multi-Region
 
-Trong môi trường cloud, kiểm thử có thể liên quan:
+In cloud setups, test:
 
-- Instance/availability zone lỗi: auto-healing và load balancer thay node; capacity, policy và secrets đúng ở node mới.
-- Route table hoặc network virtual appliance failover: lưu lượng vẫn qua enforcement point bắt buộc.
-- VPN/Direct Connect/ExpressRoute hoặc peering phụ: kiểm tra BGP/route advertisement, NAT và bảo vệ egress.
-- Kubernetes node mất: pod được reschedule, Service/Ingress định tuyến đúng, NetworkPolicy tiếp tục được CNI thực thi.
-- Identity/control-plane outage: workload cũ và workload mới có policy an toàn đã xác định; không tự mở quyền khi controller unreachable.
-- Cross-region DR: kiểm tra identity, dữ liệu, encryption key, certificate, DNS/traffic manager và yêu cầu RPO nếu dữ liệu có bản sao.
+- Instance/AZ failure: auto-healing and LB replacement preserve capacity, policies, and secrets on new nodes.
+- Route table or NVA failover: traffic continues traversing required enforcement points.
+- Backup VPN/Direct Connect/ExpressRoute or peering: check BGP/route ads, NAT, and egress protections.
+- Kubernetes node loss: pods reschedule, Services/Ingresses route right, and the CNI enforces NetworkPolicies on new pods.
+- Identity/control-plane outage: existing and new workloads fail safe without defaulting open when controllers are unreachable.
+- Cross-region DR: check identity, data, encryption keys, certificates, DNS/traffic managers, and RPO for replicated data.
 
-**Kubernetes NetworkPolicy không tự hoạt động trên mọi CNI.** Việc kiểm thử phải xác minh hành vi enforcement trong môi trường thực, kể cả pod mới được tạo sau lỗi.
+**Kubernetes NetworkPolicy does not work automatically on every CNI.** Verify real runtime enforcement, including newly scheduled pods post-fault.
 
-## 12. Thu thập bằng chứng và phân tích timeline
+## 12. Evidence Collection and Timeline Analysis
 
-### 12.1. Các nguồn dữ liệu cần liên kết
+### 12.1. Data Sources to Correlate
 
-| Nguồn | Bằng chứng | Giới hạn |
+| Source | Evidence | Limitations |
 |---|---|---|
-| HA manager / firewall | Thời điểm đổi role, policy sync, session table, rule decision | Role đã đổi không bảo đảm ứng dụng hoạt động |
-| Router/switch/BGP | Neighbor event, route withdraw/install, interface counters | RIB/FIB đúng không khẳng định giao dịch end-to-end |
-| Flow/PCAP | Gói mất/retransmission, hướng kết nối, trạng thái phiên | Không luôn thấy nội dung TLS/SSH hoặc quyết định xác thực |
-| Client synthetic monitor | Success/failure, latency, DNS/TLS/HTTP details | Kết quả phụ thuộc vantage point, tần suất probe |
-| DNS/IdP/VPN/NAC | Resolver, auth decision, session reconnect, VLAN mapping | Không có log có thể do chính backend gặp lỗi |
-| Cloud audit/IaC | Route, SG, policy, node/pod, LB target changes | Có thể đến chậm, phải đối chiếu event time và collection time |
-| SIEM/metrics | Alert phát ra, thời gian nhận, gap dữ liệu | Thời gian nhận không phải thời gian lỗi bắt đầu |
-| Ứng dụng/database | Giao dịch thành công, lỗi, trạng thái dữ liệu/session | Cần đối chiếu network events để xác định nguyên nhân |
+| HA manager / firewall | Role-change timestamps, policy sync, session tables, rule hits | Role switch does not guarantee app function |
+| Router/switch/BGP | Neighbor events, route withdrawals/installs, interface counters | Clean RIB/FIB does not prove end-to-end transactions |
+| Flow/PCAP | Packet loss/retransmits, flow direction, session state | Usually blind to encrypted TLS/SSH content and auth decisions |
+| Client synthetic monitor | Success/failure, latency, DNS/TLS/HTTP timing | Depends on vantage point and probe cadence |
+| DNS/IdP/VPN/NAC | Resolver replies, auth decisions, reconnects, VLAN assignments | Missing logs may mean the backend itself crashed |
+| Cloud audit/IaC | Route, SG, policy, node/pod, LB target changes | Eventual consistency; separate event time vs. ingest time |
+| SIEM/metrics | Fired alerts, receipt timestamps, data gaps | Alert receipt time is not fault onset time |
+| App/database | Successful/failed transactions, data/session state | Needs network correlation to isolate root causes |
 
-**Bảo toàn dữ liệu gốc** theo quy trình: timestamp và timezone, phiên bản cấu hình, hash hoặc storage reference nếu có, agent/sensor name, định danh request, người thao tác, mốc \`t0\`, clock offset và điều kiện mô phỏng lỗi.
+**Preserve raw provenance**: UTC timestamps and timezones, config versions, hashes or storage refs, sensor/agent names, request IDs, operators, `t0`, clock offsets, and fault injection details.
 
-### 12.2. Timeline mẫu
+### 12.2. Sample Timeline
 
 ~~~text
 09:59:55.000  BASELINE  P1 OK; N1 DENY; N2 DENY; FW-A active
@@ -493,112 +493,112 @@ Trong môi trường cloud, kiểm thử có thể liên quan:
 10:02:20.000  VERIFY    P1 OK; N1/N2 DENY; monitoring/HA stable
 ~~~
 
-Đây là ví dụ minh họa. Đặc biệt, một kiểm tra N1/N2 sau khi hồi phục **không chứng minh** luồng bị cấm chưa từng mở trong 16 giây trước đó; phải probe/ghi log xuyên suốt khoảng chuyển đổi.
+This is illustrative. Note that running N1/N2 once after recovery **does not prove** prohibited paths stayed closed during the preceding 16 seconds; probe/log continuously across the entire transition.
 
-### 12.3. Chấm kết quả đúng phạm vi
+### 12.3. Bounded Verdict Assignment
 
-- **PASS:** tiêu chí khả dụng, security invariants, rollback/failback và bằng chứng đạt theo phạm vi được định nghĩa.
-- **FAIL:** bất kỳ invariant bắt buộc nào bị phá vỡ, hoặc chỉ số phục hồi vượt ngưỡng thống nhất.
-- **INCONCLUSIVE:** thiếu dữ liệu để xác minh, công cụ đo lỗi, chưa mô phỏng được failure mode hoặc bài thử không thực hiện đúng tiền điều kiện.
-- **BLOCKED / NOT RUN:** chưa đủ quyền thay đổi, standby không khỏe, thiếu OOB hoặc chưa có xác nhận cửa sổ kiểm thử.
+- **PASS:** availability targets, security invariants, rollback/failback, and evidence all meet defined scope criteria.
+- **FAIL:** any mandatory invariant breaks, or recovery metrics exceed agreed limits.
+- **INCONCLUSIVE:** insufficient verification data, broken measurement tools, failure mode unsimulated, or preconditions unmet.
+- **BLOCKED / NOT RUN:** missing change approval, unhealthy standby, no OOB access, or unconfirmed test window.
 
-Không tự đánh **PASS** chỉ vì không thấy lỗi trong log. Nếu log rơi mất đúng lúc failover, kết quả bảo mật có thể phải là *INCONCLUSIVE*, ngay cả khi ứng dụng phục hồi nhanh.
+Never auto-score **PASS** because no errors appeared in logs. If logs dropped out during failover, the security verdict may have to be *INCONCLUSIVE* even if the app recovered fast.
 
-## 13. Ví dụ bài kiểm thử hoàn chỉnh: firewall HA bảo vệ web và database
+## 13. Complete Test Example: HA Firewall Protecting Web and Database
 
-### Bối cảnh
+### Context
 
-Doanh nghiệp có:
+Enterprise setup:
 
-- **Internet → Web:** HTTPS/443 cho người dùng.
+- **Internet → Web:** HTTPS/443 for users.
 - **Web → Application:** backend HTTPS/8443.
-- **Application → Database:** PostgreSQL TCP/5432 chỉ từ application tier.
-- **User VLAN và Guest VLAN:** không được truy cập cổng quản trị hoặc database.
-- **Firewall A/B:** HA có state/policy sync, management qua bastion/OOB.
+- **Application → Database:** PostgreSQL TCP/5432 from application tier only.
+- **User VLAN and Guest VLAN:** barred from admin ports and database.
+- **Firewall A/B:** HA with state/policy sync; management via bastion/OOB.
 
-Mục tiêu thử ở staging: chuyển từ A sang B, giữ ma trận P1/P2/N1/N2 và quan sát health checker, route, logging. Chẳng hạn mục tiêu **RTO giả định ≤ 30 giây**, không có luồng cấm thành công, và mọi thay đổi phải phục hồi được.
+Staging test goal: switch from A to B while maintaining P1/P2/N1/N2 and observing health checks, routing, and logging. Example target: **hypothetical RTO ≤ 30 seconds**, zero permitted prohibited flows, full reversibility.
 
-### Các bước thực hiện
+### Execution Steps
 
-**Chuẩn bị:** xác nhận B healthy, chính sách đồng bộ, đủ công suất, OOB sẵn sàng. Bật probe HTTPS có xác minh chứng chỉ và kết quả ứng dụng; từ application tier chạy giao dịch DB test không làm thay đổi dữ liệu quan trọng. Từ user/guest source, chạy phép thử kết nối bị cấm có kiểm soát và lưu firewall logs.
+**Preparation:** confirm B is healthy, policies synced, capacity sufficient, OOB ready. Start strict HTTPS probes verifying certs and app replies; run non-destructive test DB queries from the app tier. Run bounded prohibited-flow probes from user/guest vantages and capture firewall logs.
 
-**Thử lỗi:** dùng cơ chế sản phẩm cho phép kích hoạt failover có kiểm soát ở staging, ghi \`t0\`. Theo dõi HA role, policy version, ARP/ND/route và từng kết quả probe.
+**Fault injection:** trigger controlled HA failover in staging via vendor-supported command, marking `t0`. Track HA roles, policy versions, ARP/ND/routes, and every probe result.
 
-**Đo:** thời điểm nhận lỗi, B nhận vai trò, số request thất bại, thời gian ứng dụng ổn định, session survival và thời gian log đến SIEM. Đối chiếu kết quả N1/N2 trong toàn cửa sổ.
+**Measurement:** record fault detection, B takeover, failed requests, stabilization time, session survival, and SIEM log latency. Inspect N1/N2 across the entire window.
 
-**Phục hồi:** trả A về healthy, xác minh policy sync, failback có kiểm soát, lặp P1/P2/N1/N2 và xác nhận không flapping.
+**Recovery:** return A to healthy, confirm policy sync, execute controlled failback, repeat P1/P2/N1/N2, and confirm zero flapping.
 
-### Báo cáo giả lập
+### Simulated Report
 
-| Tiêu chí | Kết quả minh họa | Nhận xét |
+| Criterion | Illustrative Result | Notes |
 |---|---|---|
-| RTO ≤ 30s | 16s | PASS về thời gian |
-| Positive P1/P2 | Phục hồi đúng sau 16s | PASS trong phạm vi |
-| Negative N1/N2 xuyên failover | Bị chặn và có log enforcement | PASS trong phạm vi |
-| HA policy parity | Cùng phiên bản trước và sau | PASS |
-| Session continuity | 2/10 phiên cần reconnect | Theo tiêu chí session đã phê duyệt |
-| Cảnh báo failover | SIEM nhận sau 4s | PASS nếu trong SLO cảnh báo |
-| Failback | Ổn định, không flapping | PASS |
+| RTO ≤ 30s | 16s | Timing PASS |
+| Positive P1/P2 | Recovered stably after 16s | PASS within scope |
+| Negative N1/N2 across failover | Blocked with enforcement logs | PASS within scope |
+| HA policy parity | Identical version before/after | PASS |
+| Session continuity | 2/10 sessions reconnected | Matches approved session criteria |
+| Failover alert | SIEM received after 4s | PASS if within alerting SLO |
+| Failback | Stable, zero flapping | PASS |
 
-Nếu ứng dụng đạt 16 giây nhưng N1 được phép một lần trong giai đoạn chuyển tuyến, **bài test thất bại về bảo mật**. Khắc phục policy/route trước khi coi tính sẵn sàng cao là đạt yêu cầu.
+If the app recovered in 16 seconds yet N1 succeeded once during switchover, **the test fails on security**. Fix policy/routing before certifying HA readiness.
 
-## 14. Các sai lầm làm sai lệch kết quả kiểm thử
+## 14. Mistakes That Skew Test Results
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ bấm nút “switchover” | Chưa thử mất nguồn, blackhole, split-brain hoặc link lỗi một chiều | Phân loại failure mode và thử theo từng điều kiện |
-| Chỉ kiểm tra ping/VIP | Không biết ứng dụng, TLS, DNS, VPN, DB có thực sự khôi phục | Giao dịch end-to-end và session test |
-| Chỉ thử traffic được phép | Không thấy route dự phòng bypass firewall hoặc NAC | Negative test xuyên suốt trước/trong/sau lỗi |
-| Standby chưa đồng bộ policy | Trên standby có thể mở rule cấm | Kiểm tra parity và chặn takeover không an toàn theo thiết kế |
-| Đồng hồ không đồng bộ | Timeline và RTO sai | Dùng cùng thời gian tham chiếu, ghi clock offset |
-| Probe quá thưa | Bỏ qua mất kết nối ngắn hoặc bypass trong vài giây | Chọn chu kỳ theo RTO, bổ sung log thiết bị độ phân giải cao |
-| Chỉ kiểm tra lúc ít tải | Bỏ sót standby thiếu capacity khi peak | Thử tải đại diện và giám sát saturation |
-| Giả lập lỗi không tương đương lỗi thật | Kết luận vượt phạm vi đã thử | Ghi chính xác phương pháp injection và giới hạn |
-| Không thử failback | Bỏ sót lỗi preemption, route dao động, session reset | Thử hướng trở lại và thời gian ổn định |
-| Coi thiếu alert là không có sự cố | Mất telemetry trong khi failover | Kiểm thử độc lập kênh monitoring |
-| Chỉ kiểm thử IPv4 | Bỏ sót đường IPv6 hoặc ACL không tương xứng | Kiểm tra hai họ địa chỉ theo phạm vi |
-| Chạy cả hai đường dự phòng nhưng chung điểm lỗi | Cả hệ thống chết vì một phụ thuộc chung | Phân tích failure domain: nguồn, switch, DNS, IdP, region |
-| Không giữ kết quả trước thay đổi | Không đối chiếu được baseline và nguyên nhân | Lưu cấu hình, probes, logs, test case version |
-| Không định nghĩa điều kiện dừng | Sự cố thử nghiệm gây ảnh hưởng lan rộng | Gắn owner, thẩm quyền và rollback trước khi injection |
+| Clicking only “switchover” | Misses power loss, blackholes, split-brain, unidirectional links | Classify failure modes and test each condition |
+| Checking only ping/VIP | Unknown if app, TLS, DNS, VPN, DB recovered | Run end-to-end transactions and session checks |
+| Testing only permitted traffic | Misses backup routes bypassing firewalls or NAC | Run negative tests continuously before/during/after faults |
+| Standby out of policy sync | Standby may open banned rules on takeover | Check parity and block unsafe takeovers per design |
+| Unsynced clocks | Corrupted timelines and RTO math | Use shared time reference; log clock offsets |
+| Probes too sparse | Misses brief outages or transient bypasses | Pace probes to RTO; add high-res device logs |
+| Testing only at idle load | Misses standby capacity saturation at peak | Test representative load and watch saturation |
+| Fault simulation unlike real failure | Conclusions exceed what was tested | Document exact injection method and limits |
+| Skipping failback | Misses preemption bugs, route oscillation, session resets | Test return direction and stabilization time |
+| Treating missing alerts as no fault | Telemetry blind during failover | Test monitoring pipelines independently |
+| Testing IPv4 only | Misses IPv6 paths or mismatched ACLs | Test both address families per scope |
+| Redundant paths sharing one SPOF | Full system fails on shared dependency | Audit failure domains: power, switch, DNS, IdP, region |
+| Not saving pre-change baselines | Cannot compare baseline or trace root cause | Archive configs, probes, logs, test versions |
+| Omitting stop conditions | Test faults cascade into wider outages | Assign owners, stop authority, and rollback beforehand |
 
-## 15. Checklist kiểm thử có thể sử dụng tại hiện trường
+## 15. Field-Ready Testing Checklist
 
-### Trước khi thử
+### Before Testing
 
-- [ ] Có phạm vi, owner, cửa sổ bảo trì, sự chấp thuận và người phối hợp giữa Network/SRE/SOC.
-- [ ] Có topology và các failure domain, đã xác nhận standby có đủ capacity.
-- [ ] Có RTO/RPO/SLO, định nghĩa phục hồi ổn định và tiêu chí PASS/FAIL.
-- [ ] Có ma trận luồng hợp lệ/bị cấm, bao gồm đường quản trị, VPN, DNS, AAA và IPv6 nếu sử dụng.
-- [ ] Đã xác minh HA policy parity, state sync, NTP và kênh console/OOB.
-- [ ] Có rollback, stop conditions, baseline và nơi lưu log/PCAP/metrics.
+- [ ] Scope, owner, maintenance window, approvals, and Network/SRE/SOC coordination confirmed.
+- [ ] Topology and failure domains mapped; standby capacity verified.
+- [ ] RTO/RPO/SLO, stabilization criteria, and PASS/FAIL rules defined.
+- [ ] Allowed/prohibited flow matrix covers management paths, VPN, DNS, AAA, and IPv6 if active.
+- [ ] HA policy parity, state sync, NTP, and console/OOB verified.
+- [ ] Rollback, stop conditions, baseline, and log/PCAP/metrics storage prepared.
 
-### Trong khi thử
+### During Testing
 
-- [ ] Ghi mốc injection \`t0\` và điều kiện lỗi thực sự.
-- [ ] Chạy positive/negative tests xuyên suốt cửa sổ chuyển trạng thái.
-- [ ] Quan sát detection, HA role, route, session, DNS, auth và ứng dụng.
-- [ ] Kiểm tra split-brain, asymmetric routing, capacity và policy drift.
-- [ ] Dừng test/rollback ngay nếu xuất hiện điều kiện dừng.
+- [ ] Injection timestamp `t0` and actual fault conditions recorded.
+- [ ] Positive/negative tests run continuously across state transitions.
+- [ ] Detection, HA role, routes, sessions, DNS, auth, and apps monitored.
+- [ ] Checked for split-brain, asymmetric routing, capacity bottlenecks, and policy drift.
+- [ ] Aborted/rolled back immediately if stop conditions triggered.
 
-### Sau khi thử
+### After Testing
 
-- [ ] Đã kiểm tra phục hồi dịch vụ và thời gian ổn định thực tế.
-- [ ] Đã xác minh quyền truy cập, segmentation, encryption, IPS/WAF và logging đúng chính sách.
-- [ ] Đã kiểm thử failback và không có flapping hoặc mất cấu hình.
-- [ ] Có báo cáo kết quả, độ tin cậy phép đo, điểm mù và vấn đề phải khắc phục.
-- [ ] Có kế hoạch chạy lại sau khi sửa hoặc sau thay đổi kiến trúc quan trọng.
+- [ ] Service recovery and real stabilization time verified.
+- [ ] Access control, segmentation, encryption, IPS/WAF, and logging confirmed compliant.
+- [ ] Failback tested with no flapping or lost configuration.
+- [ ] Results, measurement confidence, blind spots, and remediation items reported.
+- [ ] Retesting scheduled post-fix or after major architectural changes.
 
-## 16. Câu hỏi tự kiểm tra và bài tập thực hành
+## 16. Self-Check Questions and Practice Exercises
 
-1. Vì sao một cặp firewall HA có thể đạt thời gian failover rất ngắn nhưng vẫn thất bại về an ninh? Hãy nêu hai cách phát hiện.
-2. Phân biệt thời gian phát hiện lỗi, chuyển vai trò và phục hồi ứng dụng. Nếu mỗi probe chạy cách nhau 10 giây, việc công bố RTO chính xác đến 1 giây có hợp lý không?
-3. Nêu ba failure mode không được kiểm chứng chỉ bằng thao tác switchover chủ động.
-4. Với VPN có MFA, bạn sẽ thử riêng phiên hiện hữu và đăng nhập mới như thế nào khi IdP mất kết nối?
-5. Một switch 802.1X chuyển thiết bị chưa xác thực vào restricted VLAN khi RADIUS lỗi. Cần kiểm thử những luồng nào để chứng minh đó thực sự là VLAN hạn chế?
-6. Khi route từ ISP A chuyển sang ISP B, những hệ thống dùng IP allowlist của đối tác hoặc VPN site-to-site có thể gặp vấn đề gì?
-7. Nếu hệ thống không ghi được firewall logs trong 15 giây failover, có thể đánh PASS cho bất biến “guest không vào management” hay không? Cần thu thêm bằng chứng gì?
-8. Dựng một test plan cho DNS primary/secondary có split-horizon và DNS filtering. Ghi expected result của cả truy vấn hợp lệ và truy vấn phải bị chặn.
-9. Hãy liệt kê dữ liệu tối thiểu để tái lập một bài thử thất bại: điều kiện ban đầu, cấu hình, mốc lỗi, phương pháp injection, telemetry và rollback.
-10. Thiết kế bộ kiểm thử gồm một lỗi active node, một lỗi blackhole data path, một lỗi AAA và một lần failback. Với mỗi case, ghi **positive check, negative check, thời gian mục tiêu, điểm dừng và chứng cứ cần lưu**.
+1. Why can an HA firewall pair achieve a very short failover time yet still fail security verification? Give two ways to detect it.
+2. Distinguish fault detection time, role switchover time, and application recovery time. If probes run every 10 seconds, is claiming 1-second RTO precision valid?
+3. Name three failure modes that a manual active-node switchover does not exercise.
+4. For an MFA-protected VPN, how would you separately test existing sessions and new logins when the IdP becomes unreachable?
+5. An 802.1X switch moves unauthenticated devices into a restricted VLAN when RADIUS fails. Which flows must you test to prove the VLAN is truly restricted?
+6. When routing shifts from ISP A to ISP B, what issues can hit partner IP allowlists or site-to-site VPNs?
+7. If firewall logs drop for 15 seconds during failover, can you mark the invariant “guest cannot reach management” as PASS? What additional evidence is needed?
+8. Draft a test plan for primary/secondary DNS with split-horizon and DNS filtering. State expected outcomes for both valid queries and blocked queries.
+9. List the minimum data required to reproduce a failed test: initial conditions, configs, fault timestamps, injection method, telemetry, and rollback.
+10. Design a test suite covering one active-node outage, one data-path blackhole, one AAA outage, and one failback. For each, list **positive check, negative check, target timing, stop condition, and evidence to preserve**.
 
-**Điểm cần nhớ:** kiểm thử failover và khả năng phục hồi phải chứng minh đồng thời **dịch vụ trở lại trong giới hạn chấp nhận được** và **các ranh giới bảo mật không bị phá vỡ trong lúc hệ thống lỗi**. Kết quả đáng tin cậy phải có failure mode rõ ràng, phép đo từ nhiều lớp, bằng chứng xuyên suốt khoảng chuyển trạng thái, thử lại hướng failback và điều kiện rollback được xác định trước.
+**Key takeaway:** failover and resilience testing must prove simultaneously that **services return within acceptable bounds** and **security boundaries never break during faults**. Trustworthy results require clear failure modes, multi-layer measurements, continuous transition evidence, failback verification, and predefined rollback triggers.

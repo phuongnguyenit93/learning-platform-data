@@ -1,14 +1,14 @@
-# Redact request body
+# Redact Request Body
 
-Trong một hệ thống đăng nhập, **request body** thường chứa mật khẩu bản rõ do người dùng vừa nhập. Ứng dụng cần đọc giá trị này trong bộ nhớ để xác minh bằng **Argon2id, bcrypt, scrypt hoặc PBKDF2**, nhưng không cần và **không được mặc định sao chép nó sang log, trace, metrics, crash report hay hệ thống giám sát**. Một dòng debug như `logger.info(request.body)` có thể vô tình phá hỏng toàn bộ mục tiêu của password hashing: database đã được bảo vệ bằng salt và work factor, nhưng bản rõ mật khẩu lại nằm trong một kho log dễ bị truy cập hơn.
+In a login system, the **request body** typically contains the plaintext password just entered by the user. The application must read this value in memory to verify it with **Argon2id, bcrypt, scrypt, or PBKDF2**, but it does not need to—and **must not by default—copy it to logs, traces, metrics, crash reports, or monitoring systems**. A debug line such as `logger.info(request.body)` can inadvertently defeat the entire purpose of password hashing: the database is protected by salts and work factors, while the plaintext password sits in a much more accessible log store.
 
-Bài **“Redact request body”** thuộc chương **Log và telemetry** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Trọng tâm là xác định dữ liệu nhạy cảm trên đường xử lý request, chọn chiến lược **không thu thập body ở các endpoint xác thực**, thực hiện redaction ở lớp tạo sự kiện, thiết kế schema telemetry theo allowlist, kiểm soát middleware/APM/proxy, viết ví dụ Python và Node.js, kiểm thử rò rỉ, giám sát an toàn và ứng phó khi log đã chứa bí mật.
+The lesson **"Redact Request Body"** belongs to the **Logging and Telemetry** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. Its focus is identifying sensitive data along the request-processing path, choosing a **do-not-capture-body strategy on authentication endpoints**, performing redaction at the event-creation layer, designing allowlist-based telemetry schemas, controlling middleware/APM/proxies, writing Python and Node.js examples, leak testing, safety monitoring, and responding when logs already contain secrets.
 
-> **Nguyên tắc:** Với `/login`, `/register`, `/password/change`, `/password/reset` và các endpoint nhận credential, phương án an toàn nhất thường là **không đưa request body vào telemetry ngay từ đầu**. Nếu có nhu cầu quan sát phục vụ vận hành, chỉ ghi **metadata được phép một cách tường minh**. Việc thay `password` bằng `"[REDACTED]"` sau khi giá trị gốc đã chảy qua nhiều logger/sink không còn bảo đảm mọi bản sao đã được xóa.
+> **Principle:** For `/login`, `/register`, `/password/change`, `/password/reset`, and credential-receiving endpoints, the safest option is usually **never sending the request body into telemetry at all**. When operational visibility is needed, log only **explicitly allowed metadata**. Replacing `password` with `"[REDACTED]"` after the original value has already flowed through multiple loggers and sinks no longer guarantees all copies have been removed.
 
-## 1. Redact request body nghĩa là gì?
+## 1. What Does Request Body Redaction Mean?
 
-**Redaction** là việc loại bỏ hoặc thay thế phần dữ liệu nhạy cảm trước khi thông tin được lưu, truyền tới hệ thống quan sát hoặc hiển thị cho người không cần biết. Ví dụ:
+**Redaction** is removing or replacing sensitive portions of data before information is stored, forwarded to observability systems, or displayed to people who do not need it. For example:
 
 ```json
 {
@@ -18,9 +18,9 @@ Bài **“Redact request body”** thuộc chương **Log và telemetry** của 
 }
 ```
 
-Đoạn trên là dữ liệu **giả để minh họa cấu trúc**. Trong thực tế, **không log đối tượng này rồi hy vọng pipeline log sẽ che chuỗi sau**.
+The snippet above is **synthetic data illustrating structure**. In practice, **do not log this object and hope the log pipeline will mask the string later**.
 
-Một sự kiện quan sát **không chứa body** có thể trông như:
+An observability event **without the body** might look like:
 
 ```json
 {
@@ -33,125 +33,125 @@ Một sự kiện quan sát **không chứa body** có thể trông như:
 }
 ```
 
-Sự kiện sau vẫn giúp nhóm vận hành biết loại thao tác, kết quả và độ trễ mà **không chứa email, mật khẩu, hash, token hoặc nội dung request**.
+The second event still tells operations the operation type, outcome, and latency while **containing no email, password, hash, token, or request content**.
 
-### 1.1. Bốn cách xử lý cần phân biệt
+### 1.1. Four Approaches to Distinguish
 
-| Kỹ thuật | Ý nghĩa | Lưu ý khi dùng với mật khẩu |
+| Technique | Meaning | Notes for Use with Passwords |
 | --- | --- | --- |
-| **Không thu thập** (*data minimization*) | Không lấy body để tạo log/trace | **Ưu tiên** cho auth endpoints |
-| **Redaction** | Xóa giá trị hoặc thay bằng ký hiệu cố định | Cần thực hiện **trước** khi dữ liệu đi vào bất kỳ sink nào |
-| **Masking** | Che một phần, ví dụ giữ bốn ký tự cuối | **Không phù hợp cho mật khẩu/token** vì vẫn tiết lộ một phần bí mật |
-| **Hashing/pseudonymization** | Thay giá trị bằng digest hoặc identifier | Hash nhanh của mật khẩu trong log vẫn nguy hiểm: có thể bị dò hoặc liên kết dữ liệu |
+| **Non-collection** (*data minimization*) | Do not read the body to create logs/traces | **Preferred** for auth endpoints |
+| **Redaction** | Remove values or replace them with a fixed marker | Must happen **before** data enters any sink |
+| **Masking** | Hide part of a value, e.g., keeping the last four characters | **Unsuitable for passwords/tokens** because it still reveals part of the secret |
+| **Hashing/pseudonymization** | Replace a value with a digest or identifier | Fast hashes of passwords in logs remain dangerous: they can be guessed or correlated |
 
-Đừng nhầm một **digest trong log** với password hash lưu ở credential database. Mục tiêu lưu mật khẩu là kiểm tra bằng KDF có salt/cost; mục tiêu observability là **không thu thập bí mật**, không phải tạo một kho hash phụ.
+Do not confuse a **digest in logs** with the password hash stored in the credential database. Password storage aims to verify via a salted, costly KDF; observability aims to **avoid collecting secrets**, not build a secondary hash repository.
 
-### 1.2. Vì sao `password: "***"` vẫn chưa đủ?
+### 1.2. Why `password: "***"` Is Still Not Enough
 
-Một bộ lọc theo tên trường `password` có thể bỏ sót:
+A filter matching the field name `password` can miss:
 
-- `newPassword`, `confirm_password`, `current_password`, `passwd`, `secret` hoặc tên mới do nhóm frontend tạo.
-- Mật khẩu nằm trong `variables.input.credentials.password` của GraphQL.
-- Chuỗi JSON lồng trong một trường string như `payload`.
-- Body `application/x-www-form-urlencoded` hoặc `multipart/form-data`.
-- Một API mới nhận `reset_token`, `otp`, `refresh_token`, `client_secret`.
-- Nội dung lỗi validation được framework tự động gắn lại vào exception/trace.
-- Các bản sao body ở gateway/APM **trước khi** filter ứng dụng chạy.
+- `newPassword`, `confirm_password`, `current_password`, `passwd`, `secret`, or new names introduced by frontend teams.
+- A password nested in GraphQL `variables.input.credentials.password`.
+- A JSON string embedded inside a string field such as `payload`.
+- `application/x-www-form-urlencoded` or `multipart/form-data` bodies.
+- A new API accepting `reset_token`, `otp`, `refresh_token`, or `client_secret`.
+- Validation error payloads automatically attached by a framework to exceptions/traces.
+- Copies of the body captured at the gateway or APM **before** the application filter runs.
 
-Đây là lý do **allowlist metadata** và **không đọc body để ghi telemetry** mạnh hơn một danh sách tên trường cấm ngày càng dài.
+This is why **metadata allowlisting** and **not reading bodies for telemetry** are stronger than an ever-growing list of banned field names.
 
-## 2. Mô hình đe dọa: ai có thể đọc log?
+## 2. Threat Model: Who Can Read Logs?
 
-Log và tracing thường được đưa đến nhiều hệ thống: container stdout, collector, aggregator, SIEM, APM, dashboard, cảnh báo, kho lưu trữ dài hạn, công cụ hỗ trợ và bản sao dữ liệu.
+Logs and traces typically travel to many systems: container stdout, collectors, aggregators, SIEMs, APMs, dashboards, alerts, long-term archives, support tools, and data replicas.
 
 ```mermaid
 flowchart TD
-    A[Browser gửi password qua TLS] --> B[CDN / WAF / Edge]
+    A[Browser sends password over TLS] --> B[CDN / WAF / Edge]
     B --> C[Gateway / Reverse proxy]
-    C --> D[Ứng dụng / Middleware]
-    D --> E[Password KDF trong memory]
-    E --> F[Credential database lưu hash + salt]
-    B -. body capture không chủ đích .-> G[Log / APM / Trace collectors]
+    C --> D[Application / Middleware]
+    D --> E[Password KDF in memory]
+    E --> F[Credential database storing hash + salt]
+    B -. unintended body capture .-> G[Log / APM / Trace collectors]
     C -. request debugging .-> G
     D -. logger / error reporting .-> G
     G --> H[SIEM / Dashboard / Archive / Backup]
-    H --> I[Nhiều nhóm hoặc tài khoản dịch vụ có quyền đọc]
+    H --> I[Multiple teams or service accounts with read access]
 ```
 
-Nếu body chứa mật khẩu và bị log, kẻ tấn công không cần dò password hash trong database nữa. Họ có thể lấy **mật khẩu bản rõ từ telemetry**, sau đó thử đăng nhập vào cùng dịch vụ hoặc nơi người dùng tái sử dụng mật khẩu.
+If a body containing a password is logged, an attacker no longer needs to crack password hashes in the database. They can take **plaintext passwords from telemetry** and attempt logins on the same service or wherever users reuse passwords.
 
-### 2.1. Tại sao độ nhạy của log khác credential DB?
+### 2.1. Why Log Sensitivity Differs from the Credential DB
 
-| Credential database | Hệ thống logging/telemetry |
+| Credential Database | Logging/Telemetry Systems |
 | --- | --- |
-| Thiết kế để lưu encoded password hash | Thiết kế để phục vụ quan sát/tra cứu sự cố |
-| Có thể giới hạn truy cập theo chức năng auth | Có thể có nhiều nhân sự, dashboard, công cụ được cấp quyền đọc |
-| Mật khẩu không thể giải ngược trực tiếp từ Argon2id | Nếu body bị ghi, **bản rõ đã có sẵn** |
-| Có schema và migration cụ thể | Dữ liệu có thể bị sao chép sang nhiều sink, archive và vendor |
-| Thường có quy định rõ về salt/cost | Có thể có log retention dài, sampling và auto-capture bật sẵn |
+| Designed to store encoded password hashes | Designed for operational visibility and incident lookup |
+| Can restrict access strictly to auth functions | Often accessible to many staff, dashboards, and tools |
+| Passwords cannot be directly reversed from Argon2id | If the body is logged, **plaintext is already there** |
+| Has explicit schemas and migrations | Data may replicate across many sinks, archives, and vendors |
+| Usually enforces explicit salt/cost standards | May have long retention, sampling, and auto-capture enabled |
 
-**Một luồng lưu password hashing đúng không bù được việc rò request body.** Salt, pepper và work factor bảo vệ bản ghi băm, không mã hóa hay che một bản plaintext đã bị đưa vào log.
+**A proper password-hashing flow does not compensate for leaking the request body.** Salt, pepper, and work factors protect stored hash records; they do not encrypt or hide plaintext already written to a log.
 
-### 2.2. Dữ liệu có nguy cơ cao
+### 2.2. High-Risk Data
 
-| Loại dữ liệu | Ví dụ thường gặp | Quy tắc trong telemetry xác thực |
+| Data Type | Common Examples | Rule in Auth Telemetry |
 | --- | --- | --- |
-| Mật khẩu hiện tại/mới | `password`, `old_password`, `new_password` | Không ghi giá trị hoặc một phần giá trị |
-| Xác nhận mật khẩu | `confirm_password` | Không ghi; dù lặp lại vẫn là bí mật |
-| Mật khẩu tạm | `temporary_password` | Không ghi; TTL ngắn không làm nó hết nhạy cảm |
-| Reset/activation token | `token`, `recovery_code` | Không ghi raw hoặc digest/fingerprint trong trace công khai |
-| Session/authorization | `Cookie`, `Authorization`, `refresh_token` | Không ghi; redaction cả headers, URL và exception |
-| OTP/MFA code | `otp`, `totp_code` | Không ghi; thời hạn ngắn vẫn có thể bị dùng ngay |
-| Khóa/secret của client | `client_secret`, `api_key` | Không ghi; dùng quản lý bí mật riêng |
-| Encoded password hash | Chuỗi `$argon2id$...`, `$2b$...` | Không log; có thể bị đối thủ dùng để dò offline |
-| Thông tin cá nhân | Email, số điện thoại, địa chỉ IP, username | Giảm tối thiểu, phân quyền và retention; tránh metric label |
+| Current/new password | `password`, `old_password`, `new_password` | Never log values or partial values |
+| Password confirmation | `confirm_password` | Never log; even as a duplicate it is still a secret |
+| Temporary password | `temporary_password` | Never log; a short TTL does not make it non-sensitive |
+| Reset/activation token | `token`, `recovery_code` | Never log raw values or digests/fingerprints in general traces |
+| Session/authorization | `Cookie`, `Authorization`, `refresh_token` | Never log; redact across headers, URLs, and exceptions |
+| OTP/MFA code | `otp`, `totp_code` | Never log; short-lived codes can still be used immediately |
+| Client keys/secrets | `client_secret`, `api_key` | Never log; manage via dedicated secrets handling |
+| Encoded password hash | `$argon2id$...`, `$2b$...` strings | Never log; adversaries can use them for offline guessing |
+| Personal information | Email, phone number, IP address, username | Minimize, restrict access and retention; avoid metric labels |
 
-Ngay cả trường **không phải mật khẩu** vẫn có thể gây hại: tên đăng nhập và trạng thái account có thể tạo oracle liệt kê tài khoản hoặc tạo dữ liệu định danh nhạy cảm. Mục tiêu bài này là **request body**, nhưng phạm vi phòng vệ thực tế bao gồm headers, URL, exception, SQL và trace attributes.
+Even **non-password fields** can cause harm: usernames and account statuses can create an account-enumeration oracle or sensitive identifying data. This lesson focuses on the **request body**, yet practical defense covers headers, URLs, exceptions, SQL, and trace attributes.
 
-## 3. Request body đi qua những tầng nào?
+## 3. Which Layers Does the Request Body Pass Through?
 
-Đừng giả định code controller là nơi đầu tiên có thể ghi body. Thực tế thường có các điểm capture:
+Do not assume the controller code is the first place capable of logging the body. Common capture points include:
 
-1. **Browser/client:** plugin debug, SDK telemetry, analytics hoặc công cụ ghi session.
-2. **CDN/WAF:** cấu hình inspection, security event và mẫu request bị chặn.
-3. **Reverse proxy/API gateway:** access log tùy biến, body logging phục vụ chẩn đoán.
-4. **Service mesh:** tap/debug, request mirroring hoặc tracing filter.
-5. **HTTP framework:** request logger, body parser, middleware validation.
-6. **Ứng dụng:** `logger.debug(req.body)`, log error hoặc audit không có schema.
-7. **APM/error tracker:** capture request data, locals, breadcrumbs, exception context.
-8. **Database/queue:** SQL bind values, message payload hoặc sự kiện audit chứa request.
-9. **Log shipper/collector:** biến đổi, enrich hoặc sao chép sang nhiều sink.
-10. **SIEM/dashboard/archive/backup:** nơi dữ liệu được giữ hoặc nhân bản dài hạn.
+1. **Browser/client:** debug plugins, telemetry SDKs, analytics, or session-recording tools.
+2. **CDN/WAF:** inspection configs, security events, and blocked-request samples.
+3. **Reverse proxy/API gateway:** custom access logs, body logging for diagnostics.
+4. **Service mesh:** tap/debug, request mirroring, or tracing filters.
+5. **HTTP framework:** request loggers, body parsers, validation middleware.
+6. **Application:** `logger.debug(req.body)`, unschematized error or audit logs.
+7. **APM/error tracker:** capturing request data, locals, breadcrumbs, exception context.
+8. **Database/queue:** SQL bind values, message payloads, or audit events carrying requests.
+9. **Log shipper/collector:** transforming, enriching, or duplicating across sinks.
+10. **SIEM/dashboard/archive/backup:** long-term retention or replication targets.
 
-### 3.1. Redaction phải nằm ở đâu?
+### 3.1. Where Must Redaction Live?
 
-**Càng sớm càng tốt tại nguồn tạo telemetry**, và có thêm lớp kiểm soát ở sink:
+**As early as possible at the telemetry source**, backed by controls at the sink:
 
 ```text
 HTTP request body
     |
-    +--> Auth handler trong memory (được phép xử lý để verify)
+    +--> Auth handler in memory (permitted to process for verification)
     |
-    +--> Middleware quan sát
-           KHÔNG đọc body
-           chỉ tạo sự kiện metadata allowlist
+    +--> Observability middleware
+           DOES NOT read body
+           builds allowlisted metadata event only
                    |
                    v
-             Collector kiểm tra schema/field policy
+             Collector enforces schema/field policy
                    |
                    v
                Storage / SIEM
 ```
 
-Collector vẫn nên có lớp lọc phòng vệ, nhưng **không được là nơi đầu tiên** thực hiện redaction. Trước đó, body có thể đã xuất hiện trong buffer, log file trên disk, exporter retries hoặc một nhánh khác của pipeline.
+Collectors should still maintain a defensive filtering layer, yet they **must not be the first place** redaction happens. Before reaching the collector, the body may already have entered memory buffers, log files on disk, exporter retries, or another branch of the pipeline.
 
-### 3.2. “Ứng dụng không log body” chưa chứng minh an toàn
+### 3.2. "The App Doesn't Log Bodies" Does Not Prove Safety
 
-Nếu reverse proxy có mẫu access log bao gồm `$request_body`, hoặc APM tự capture request payload, bí mật vẫn có thể rời khỏi auth service. Vì vậy kiểm thử cần chạy **từ edge tới sink**, bao gồm cả cấu hình runtime, sampling và xử lý lỗi.
+If the reverse proxy's access-log format includes `$request_body`, or the APM automatically captures request payloads, secrets can still leave the auth service. Testing must therefore run **from edge to sink**, covering runtime configuration, sampling, and error handling.
 
-## 4. Chính sách ưu tiên: không capture body của auth endpoints
+## 4. Primary Policy: Never Capture Bodies on Auth Endpoints
 
-Một chính sách dễ kiểm toán là:
+An easily auditable policy looks like:
 
 ```text
 POST /auth/login               -> BODY_CAPTURE=DENY
@@ -161,46 +161,46 @@ POST /auth/password/reset      -> BODY_CAPTURE=DENY
 POST /auth/activation          -> BODY_CAPTURE=DENY
 POST /auth/mfa/verify          -> BODY_CAPTURE=DENY
 POST /oauth/token              -> BODY_CAPTURE=DENY
-UNKNOWN ROUTE                 -> BODY_CAPTURE=DENY
+UNKNOWN ROUTE                  -> BODY_CAPTURE=DENY
 ```
 
-**Unknown route mặc định DENY** để endpoint mới hoặc đường dẫn lỗi không vô tình bật ghi body. Trong một hệ thống thu thập request body của các API khác, chỉ bật cho **use case đã được đánh giá riêng**, không phải tự động áp dụng cho mọi route không nằm trong danh sách bí mật.
+**Unknown routes default to DENY** so new endpoints or error paths never accidentally enable body logging. In a system that captures request bodies on other APIs, enable it only for **separately evaluated use cases**, never automatically for every route absent from a secret list.
 
-### 4.1. Tại sao chỉ dùng blacklist route chưa đủ?
+### 4.1. Why Is a Route Blacklist Alone Insufficient?
 
-Giả sử nhóm phát triển thêm `POST /accounts/first-login` nhận `temporary_password` nhưng quên thêm route vào denylist. Nếu chính sách là “log body trừ các route liệt kê”, mật khẩu tạm có thể bị ghi.
+Suppose a team adds `POST /accounts/first-login` accepting `temporary_password` and forgets to add the route to the denylist. Under a "log bodies except listed routes" policy, temporary passwords get logged.
 
-Tốt hơn:
+Better practice:
 
-- **Mặc định không ghi body ở cấp toàn hệ thống**.
-- Nếu có một route phải thu thập dữ liệu để debug, nó phải được **phê duyệt, giới hạn field và thời gian**.
-- Kiểm tra quy tắc bằng regression tests.
-- Khi endpoint mới được tạo, không cần thao tác đặc biệt để được bảo vệ theo mặc định.
+- **Disable body logging system-wide by default.**
+- If a route genuinely needs payload capture for debugging, it must be **approved, field-bounded, and time-bounded**.
+- Verify the rule with regression tests.
+- When new endpoints are created, no extra step is needed for default protection.
 
-### 4.2. Dữ liệu nào vẫn quan sát được?
+### 4.2. What Data Remains Observable?
 
-Một endpoint login thường chỉ cần:
+A login endpoint typically only needs:
 
-| Trường cho phép | Ví dụ dạng an toàn | Tác dụng |
+| Allowed Field | Safe Example | Purpose |
 | --- | --- | --- |
-| `event` | `auth.request.completed` | Phân loại sự kiện |
-| `operation` | `auth.login` | Nhóm route ổn định |
-| `outcome_class` | `success`, `mismatch`, `rate_limited`, `infra_error` | Chẩn đoán kết quả |
-| `http_status_class` | `2xx`, `4xx`, `5xx` | Phân tích dịch vụ |
-| `latency_bucket` | `100-249ms` | Phân tích độ trễ không lộ giá trị chính xác nhạy cảm |
-| `kdf_scheme` | `argon2id` (theo chính sách) | Phân tích migration/cost |
-| `cost_profile` | `approved-v2` | Theo dõi hiệu năng theo profile |
-| `region` | Danh mục region được phép | Xác định phụ thuộc mạng |
-| `correlation_id` | ID ngẫu nhiên không chứa PII | Tìm trace/log nội bộ |
+| `event` | `auth.request.completed` | Event classification |
+| `operation` | `auth.login` | Stable route grouping |
+| `outcome_class` | `success`, `mismatch`, `rate_limited`, `infra_error` | Outcome diagnosis |
+| `http_status_class` | `2xx`, `4xx`, `5xx` | Service-level analysis |
+| `latency_bucket` | `100-249ms` | Latency analysis without exposing exact sensitive values |
+| `kdf_scheme` | `argon2id` (per policy) | Migration/cost analysis |
+| `cost_profile` | `approved-v2` | Per-profile performance tracking |
+| `region` | Permitted region catalog | Identifying network dependencies |
+| `correlation_id` | PII-free random ID | Locating internal traces/logs |
 
-Ngay cả các trường trên cần **kiểm soát quyền truy cập và cardinality**. Chẳng hạn, `kdf_scheme` liên kết trực tiếp với account cụ thể trong log có thể tiết lộ tình trạng legacy; chỉ ghi nơi thật sự cần và hạn chế khả năng truy vấn theo người dùng.
+Even these fields require **access and cardinality controls**. For instance, linking `kdf_scheme` directly to a specific account in logs can reveal legacy status; record it only where needed and restrict per-user querying.
 
-## 5. Redaction theo allowlist tốt hơn blacklist
+## 5. Allowlist-Based Redaction Beats Blacklists
 
-### 5.1. Blacklist thất bại thế nào?
+### 5.1. How Blacklists Fail
 
 ```python
-# MẪU KHÔNG AN TOÀN: chỉ nhận biết một tên field.
+# UNSAFE PATTERN: recognizes only a single field name.
 def unsafe_redact(payload: dict) -> dict:
     copy = dict(payload)
     if "password" in copy:
@@ -208,11 +208,11 @@ def unsafe_redact(payload: dict) -> dict:
     return copy
 ```
 
-Hàm trên bỏ sót `credentials.password` trong object lồng, `new_password`, tokens, mảng, JSON string và một số loại content type khác. Nó còn có thể để lộ các field nhạy cảm không mang tên “password”.
+This function misses `credentials.password` in nested objects, `new_password`, tokens, arrays, JSON strings, and other content types. It can also leak sensitive fields not named `password`.
 
-### 5.2. Allowlist giải quyết mục tiêu vận hành
+### 5.2. Allowlists Satisfy Operational Goals
 
-Thay vì nhận cả request body rồi lọc những gì có vẻ bí mật, hãy xây **event mới** chỉ từ những giá trị vận hành được cho phép.
+Rather than accepting the full request body and stripping what looks secret, construct a **new event** strictly from permitted operational values.
 
 ```python
 from typing import Literal
@@ -253,18 +253,18 @@ def build_auth_event(
     }
 ```
 
-Hàm này **không có tham số `request_body`**. Những field được sinh đều có danh mục hữu hạn, nên một request độc hại không thể tự đưa chuỗi mật khẩu vào `operation` hoặc `outcome_class`. Đây là lớp phòng vệ tốt hơn một filter nhận object tùy ý.
+This function **has no `request_body` parameter**. Every emitted field comes from a finite vocabulary, so a malicious request cannot smuggle password strings into `operation` or `outcome_class`. This provides stronger defense than a filter accepting arbitrary objects.
 
-### 5.3. Khi đội ngũ thực sự cần biết request bị từ chối vì sao
+### 5.3. When Teams Genuinely Need to Know Why a Request Was Rejected
 
-Thay vì ghi:
+Instead of logging:
 
 ```text
 Validation failed:
   {"email": "...", "password": "...", "reset_token": "..."}
 ```
 
-hãy ghi:
+log:
 
 ```json
 {
@@ -276,13 +276,13 @@ hãy ghi:
 }
 ```
 
-Chỉ cho phép `reason_code` và `field_category` từ một **enum đã định nghĩa**; không ghi `rejected_value`, `input_preview`, thông điệp lỗi gốc có chứa giá trị, hay danh sách toàn bộ key client gửi.
+Permit `reason_code` and `field_category` only from a **defined enum**; never log `rejected_value`, `input_preview`, raw error messages containing values, or the full list of client-submitted keys.
 
-## 6. Python ASGI: middleware chỉ ghi metadata, không đọc body
+## 6. Python ASGI: Middleware That Logs Only Metadata Without Reading the Body
 
-Ví dụ áp dụng với ứng dụng ASGI như FastAPI/Starlette ở lớp middleware thuần. Mục đích là **giữ `receive` nguyên vẹn**, không tiêu thụ hoặc copy body chỉ để ghi log.
+This example applies to ASGI applications such as FastAPI/Starlette at the pure middleware layer. The goal is to **keep `receive` untouched**, never consuming or copying the body solely to emit logs.
 
-### 6.1. Middleware minh họa
+### 6.1. Illustrative Middleware
 
 ```python
 import logging
@@ -349,8 +349,8 @@ class SafeAuthHttpTelemetry:
             await send(message)
 
         try:
-            # Không đọc scope["headers"], query_string,
-            # không chạm vào receive/body để tạo telemetry.
+            # Do not read scope["headers"], query_string,
+            # or touch receive/body to generate telemetry.
             await self.app(scope, receive, safe_send)
         except Exception:
             failed = True
@@ -370,33 +370,33 @@ class SafeAuthHttpTelemetry:
             )
 ```
 
-Đây là **middleware minh họa**, chưa tự giải quyết toàn bộ security/observability:
+This is **illustrative middleware** and does not solve all security/observability requirements on its own:
 
-- Không sử dụng `scope["path"]` làm **giá trị log**; chỉ dùng nó để chọn một nhãn cố định trong `AUTH_ROUTE_LABELS`. Route động cần mapping từ **route template**, không đưa ID từ URL vào metric.
-- Không đọc `receive` hoặc gọi `request.body()` trong middleware; handler bên trong vẫn cần được phép xử lý body để verify mật khẩu.
-- Không ghi `str(exc)`, `repr(scope)`, `request.headers` hay toàn bộ payload khi có exception.
-- Middleware chỉ kiểm soát **logger này**. Access logs, error handlers, APM và reverse proxy khác vẫn phải được cấu hình an toàn.
-- Nếu response bị ngắt giữa chừng, status và sự kiện cần được phân loại theo thực tế vận hành; code trên chưa có hệ thống outcome riêng cho client disconnect hoặc lỗi khi gửi response.
+- Never use `scope["path"]` as a **logged value**; use it only to select a fixed label from `AUTH_ROUTE_LABELS`. Dynamic routes must map from **route templates**, never placing URL IDs into metrics.
+- Never read `receive` or call `request.body()` inside telemetry middleware; inner handlers must still be free to process the body to verify passwords.
+- Never log `str(exc)`, `repr(scope)`, `request.headers`, or raw payloads when an exception occurs.
+- Middleware controls **only this logger**. Other access logs, error handlers, APMs, and reverse proxies must still be securely configured.
+- If a response is aborted mid-stream, status and events must be classified according to operational reality; the code above does not include separate outcome handling for client disconnects or response-send errors.
 
-### 6.2. Tại sao không dùng middleware đọc `await request.body()` rồi sửa?
+### 6.2. Why Not Read `await request.body()` in Middleware and Modify It?
 
-Một middleware thực hiện:
+Middleware that executes:
 
 ```python
-# KHÔNG làm thế này để phục vụ logging:
+# DO NOT do this for logging:
 body_bytes = await request.body()
 LOGGER.debug("incoming payload=%r", body_bytes)
 ```
 
-vừa tạo bản sao của bí mật, vừa có thể ảnh hưởng stream, bộ nhớ, độ trễ và đường xử lý của framework. Nếu code sau đó mới `replace` mật khẩu ở một logger khác, bản rõ đã bị ghi hoặc copy.
+both creates a copy of the secret and affects streaming, memory, latency, and framework handling. Even if subsequent code runs `replace` on passwords in another logger, plaintext has already been logged or copied.
 
-**Điểm đúng:** lớp quan sát nhìn thấy **operation và outcome**, không cần nhìn thấy nội dung credential. Việc handler/PasswordHasher tạm giữ mật khẩu trong memory để tính KDF là một mục đích xử lý khác, được giới hạn riêng.
+**Key takeaway:** the observability layer sees **operation and outcome**; it does not need to see credential contents. Having the handler/PasswordHasher briefly hold the password in memory to compute the KDF is a separate processing purpose with its own strict bounds.
 
-## 7. Node.js/Express: ghi sự kiện khi response hoàn tất
+## 7. Node.js/Express: Emitting Events on Response Completion
 
-Trong Express, body thường có sẵn ở `req.body` sau middleware `express.json()`. Một logger kiểu `logger.info({ request: req })` có thể serialize cả object và headers; không nên dựa vào việc mặc định formatter “có lẽ không log body”.
+In Express, the body is usually available on `req.body` after `express.json()` middleware. A call like `logger.info({ request: req })` can serialize the entire object and headers; never assume a default formatter "probably won't log the body."
 
-### 7.1. Middleware metadata-only
+### 7.1. Metadata-Only Middleware
 
 ```javascript
 import express from "express";
@@ -449,48 +449,48 @@ function safeHttpTelemetry(logger) {
   };
 }
 
-// logger là logger đã được cấu hình trong ứng dụng.
+// logger is an externally configured application logger.
 app.use(safeHttpTelemetry(logger));
-app.use(express.json({ limit: "16kb" })); // Chỉ minh họa body cap.
+app.use(express.json({ limit: "16kb" })); // Illustrative body cap only.
 ```
 
-Trong snippet trên, `logger` là dependency được **cấu hình bên ngoài**; không coi đây là một ứng dụng Express hoàn chỉnh để chạy nguyên khối. Giới hạn `16kb` chỉ minh họa kiểm soát request size và cần chọn phù hợp với payload thực tế.
+In this snippet, `logger` is an **externally configured dependency**; do not treat this as a complete runnable Express application. The `16kb` limit only illustrates request size control and must be tuned to actual payload needs.
 
-**Không có dòng nào đọc `req.body` để tạo log**. `req.path` chỉ được dùng để ánh xạ vào operation đã biết; request lạ cho kết quả `"other"`, không ghi đường dẫn chứa định danh/token.
+**No line reads `req.body` to build logs.** `req.path` is used solely to map onto a known operation; unknown requests resolve to `"other"` without recording paths that might contain identifiers or tokens.
 
-### 7.2. Cấu hình thư viện HTTP logger
+### 7.2. Configuring HTTP Logger Libraries
 
-Nếu dùng `pino-http`, `morgan` hoặc SDK khác, phải kiểm tra các trường được serialize theo **phiên bản package và cấu hình thực**. Không giả định “thư viện mặc định an toàn” nếu team đã bổ sung serializers/hook ghi toàn bộ request:
+When using `pino-http`, `morgan`, or another SDK, verify which fields are serialized under your **actual package version and configuration**. Never assume "the library is safe by default" if a team has added serializers or hooks logging entire requests:
 
 ```javascript
-// MẪU NGUY HIỂM: chỉ để nhận diện khi review.
+// DANGEROUS PATTERNS: for recognition during code review only.
 logger.info({ body: req.body }, "login_request");
 logger.debug({ request: req }, "request_dump");
 ```
 
-Ngay cả khi dùng một **redact path** của logger như `req.body.password`, nó vẫn có thể bỏ sót `newPassword`, JSON nested, GraphQL variables hoặc trường bí mật mới. Với auth endpoints, hãy cấu hình **không serialize body** thay vì chỉ dựa vào blacklist field.
+Even when using a logger's **redact path** such as `req.body.password`, it can still miss `newPassword`, nested JSON, GraphQL variables, or newly introduced secret fields. For auth endpoints, configure **never serialize bodies** rather than relying on a field denylist.
 
-## 8. Tình huống bắt buộc phải có redaction: thiết kế fail closed
+## 8. When Redaction Is Mandatory: Fail-Closed Design
 
-Trong một số hệ thống, tác vụ debug một API **không phải auth** có thể yêu cầu thu thập một phần payload. Khi đó cần một lớp chính sách độc lập, thay vì dùng cùng hàm `JSON.stringify(req.body)` cho toàn bộ endpoint.
+In some systems, debugging a **non-auth** API may require capturing part of a payload. That requires an independent policy layer rather than calling `JSON.stringify(req.body)` across every endpoint.
 
-### 8.1. Phân loại ở cấp endpoint và schema
+### 8.1. Endpoint- and Schema-Level Classification
 
 ```text
 Route: /auth/*                   -> body_telemetry = DISABLED
-Route: /oauth/token             -> body_telemetry = DISABLED
-Route: /internal/credential/*   -> body_telemetry = DISABLED
-Route chưa khai báo             -> body_telemetry = DISABLED
+Route: /oauth/token              -> body_telemetry = DISABLED
+Route: /internal/credential/*    -> body_telemetry = DISABLED
+Undeclared route                 -> body_telemetry = DISABLED
 
-Route công khai không nhạy cảm, đã được duyệt:
-  -> chỉ log các field tĩnh thuộc allowlist,
-     có kiểm tra kiểu, kích thước và tính riêng tư
-  -> không log toàn bộ payload
+Approved non-sensitive public route:
+  -> log only static allowlisted fields,
+     with type, size, and privacy checks
+  -> never log the full payload
 ```
 
-Nếu một route có schema và trường được phép, nên **dựng một object mới từ các field được duyệt**. Không khởi đầu bằng bản sao body rồi xóa một số field.
+When a route has a schema and permitted fields, **construct a new object from the approved fields**. Never start by copying the body and deleting selected fields.
 
-### 8.2. Ví dụ chỉ log thông tin cấu trúc không bí mật
+### 8.2. Example Logging Only Non-Secret Structural Information
 
 ```python
 def safe_validation_diagnostic(
@@ -514,20 +514,20 @@ def safe_validation_diagnostic(
     }
 ```
 
-Đây là **schema dựng mới**, không phải một thao tác redaction “đảm bảo” cho bất kỳ object tùy ý. Trường `body` được thay bằng ký hiệu **mà không đọc body**. Có thể bỏ hẳn trường này để tránh hiểu nhầm rằng body đã từng được capture.
+This is a **freshly constructed schema**, not a "guaranteed" redaction pass over arbitrary objects. The `body` field is replaced with a placeholder **without ever reading the body**. You can omit that field entirely to avoid suggesting the body was captured at all.
 
-### 8.3. Bốn quy tắc fail closed
+### 8.3. Four Fail-Closed Rules
 
-1. **Unknown field:** không log giá trị; không tự đưa field mới vào allowlist.
-2. **Unknown content type:** không cố parse/serialize để debug; ghi `UNSUPPORTED_MEDIA_TYPE` nếu phù hợp.
-3. **Redactor gặp lỗi:** **bỏ sự kiện chứa body**, không fallback ghi raw request.
-4. **Sự cố telemetry:** không làm thay đổi quyết định xác thực hoặc cấp quyền; nhưng hệ thống phải có cảnh báo độc lập khi pipeline quan sát mất hiệu lực.
+1. **Unknown field:** never log its value; never automatically add new fields to the allowlist.
+2. **Unknown content type:** do not attempt to parse/serialize for debugging; log `UNSUPPORTED_MEDIA_TYPE` if appropriate.
+3. **Redactor error:** **drop the body-bearing event**; never fall back to logging the raw request.
+4. **Telemetry failure:** must not alter authentication or authorization decisions; however, the system must raise an independent alert when the observability pipeline breaks down.
 
-“Fail closed” ở đây nghĩa là **không để body lọt vào sink khi bộ lọc hỏng**. Nó khác với chính sách của **bộ xác minh mật khẩu**, nơi KDF/DB lỗi phải **không cấp phiên**.
+"Fail closed" here means **never letting a body slip into a sink when a filter fails**. That is distinct from the **password verifier** policy, where KDF/DB failures must **never issue a session**.
 
-## 9. Nested JSON, GraphQL, form và multipart
+## 9. Nested JSON, GraphQL, Forms, and Multipart
 
-Định dạng body có thể làm redaction field-name trở nên phức tạp. Vì vậy **đừng tạo nhu cầu parse body chỉ để ghi log**.
+Body formats can make field-name redaction brittle. Therefore, **never create a requirement to parse bodies just to write logs**.
 
 ### 9.1. Nested JSON
 
@@ -545,9 +545,9 @@ def safe_validation_diagnostic(
 }
 ```
 
-Một bộ lọc chỉ xét `payload.password` sẽ bỏ sót đường dẫn dài hơn. Nếu cần nhật ký, ghi `operation=auth.password_change` và `outcome_class`, không log toàn bộ object.
+A filter checking only `payload.password` will miss deeper paths. If logging is needed, log `operation=auth.password_change` and `outcome_class`, never the full object.
 
-### 9.2. GraphQL variables
+### 9.2. GraphQL Variables
 
 ```json
 {
@@ -562,9 +562,9 @@ Một bộ lọc chỉ xét `payload.password` sẽ bỏ sót đường dẫn d�
 }
 ```
 
-Không được coi `POST /graphql` là “không nhạy cảm” chỉ vì route không mang tên `/login`. Password có thể nằm trong `variables`, và nội dung GraphQL query có thể đi kèm **literal secrets** khi client không dùng variables đúng cách. Hãy log **operation ID/tên đã được xác nhận** từ một allowlist, không log toàn query string hoặc variables.
+Never assume `POST /graphql` is "non-sensitive" simply because the route is not named `/login`. Passwords can live in `variables`, and GraphQL query text can carry **literal secrets** when clients fail to parameterize via variables. Log a **validated operation ID/name** from an allowlist, never the full query string or variables.
 
-### 9.3. Form URL-encoded
+### 9.3. Form URL-Encoded
 
 ```text
 Content-Type: application/x-www-form-urlencoded
@@ -572,24 +572,24 @@ Content-Type: application/x-www-form-urlencoded
 username=example&password=demo-only&remember=true
 ```
 
-Một middleware chỉ redact JSON sẽ bỏ sót form. Đừng tạo công cụ `decodeURIComponent(body)` để ghi debug trên auth route; chỉ ghi loại content type từ danh sách đã chuẩn hóa.
+Middleware that only redacts JSON will miss forms. Never write a `decodeURIComponent(body)` helper for debug logging on auth routes; record only the normalized content-type category.
 
-### 9.4. Multipart và binary
+### 9.4. Multipart and Binary
 
-`multipart/form-data` có thể chứa field bí mật bên cạnh file. Body còn có ranh giới MIME và byte không phải UTF-8; phép `toString()` có thể làm rò dữ liệu, tăng cấp phát bộ nhớ hoặc làm hỏng định dạng. Với auth và recovery endpoints, **không dump multipart** để theo dõi lỗi validation.
+`multipart/form-data` can include secret fields alongside uploaded files. Bodies also include MIME boundaries and non-UTF-8 bytes; calling `toString()` can leak data, spike memory allocations, or corrupt formatting. On auth and recovery endpoints, **never dump multipart payloads** to inspect validation errors.
 
-### 9.5. Protocol Buffers và message envelope
+### 9.5. Protocol Buffers and Message Envelopes
 
-Trong gRPC/Protobuf, field mật khẩu có thể nằm trong nested message. Một interceptor gọi `message.toString()` hoặc JSON serializer để trace có thể ghi toàn bộ giá trị. Cần thiết kế telemetry **theo RPC method + outcome enum**, không serialize request message.
+In gRPC/Protobuf, password fields can sit inside nested messages. An interceptor calling `message.toString()` or a JSON serializer for tracing can record every value. Design telemetry **by RPC method + outcome enum**, without serializing request messages.
 
-## 10. Error handling và validation là nguồn rò phổ biến
+## 10. Error Handling and Validation Are Common Leak Sources
 
-Nhiều framework có tính năng debug rất tiện: khi validation thất bại, chúng ghi object input, exception context hoặc stack trace. Với mật khẩu, “tiện debug” có thể biến thành lỗ hổng.
+Many frameworks provide a convenient debugging feature: on validation failure, they log the input object, exception context, or stack trace. With passwords, "convenient debugging" turns into a vulnerability.
 
-### 10.1. Những hành vi cần tránh
+### 10.1. Practices to Avoid
 
 ```python
-# MẪU KHÔNG AN TOÀN:
+# UNSAFE PATTERN:
 try:
     login_request = parse_request(raw_body)
 except Exception as exc:
@@ -597,9 +597,9 @@ except Exception as exc:
     raise
 ```
 
-Ngay cả khi template log không chứa `raw_body`, nhiều error tracker có thể tự thu thập **local variables** như `raw_body`, `password` hoặc `request`. Cấu hình **không capture locals và HTTP body** trên auth endpoints theo khả năng SDK, và kiểm thử collector thật.
+Even when the log template omits `raw_body`, many error trackers automatically collect **local variables** such as `raw_body`, `password`, or `request`. Configure SDKs **not to capture locals or HTTP bodies** on auth endpoints where supported, and test against the real collector.
 
-### 10.2. Log reason code do server kiểm soát
+### 10.2. Log Server-Controlled Reason Codes
 
 ```python
 def report_auth_validation_failure(logger, reason_code: str) -> None:
@@ -620,69 +620,69 @@ def report_auth_validation_failure(logger, reason_code: str) -> None:
     )
 ```
 
-Không truyền `str(exc)` từ lỗi validation chưa được đánh giá vào log, vì thông điệp có thể chứa input thực. Client cũng không cần nhận echo nguyên password trong error response.
+Do not pass `str(exc)` from unvetted validation errors into logs, as the message may contain actual user input. Clients should likewise never receive their password echoed back in error responses.
 
-### 10.3. Phân loại lỗi password KDF
+### 10.3. Classifying Password KDF Errors
 
-| Outcome nội bộ | Nghĩa | Sự kiện quan sát an toàn |
+| Internal Outcome | Meaning | Safe Observability Event |
 | --- | --- | --- |
-| `MATCH` | Password đúng với hash được lưu | `auth.verify.match` |
-| `MISMATCH` | Password không khớp | `auth.verify.mismatch` |
-| `INVALID_HASH` | Encoded hash/cost metadata hỏng | `auth.verify.invalid_hash` |
-| `UNSUPPORTED_SCHEME` | Bản ghi không thuộc allowlist | `auth.verify.unsupported_scheme` |
-| `KDF_RESOURCE_ERROR` | KDF hết RAM/CPU hoặc runtime lỗi | `auth.verify.infrastructure_error` |
-| `DB_UNAVAILABLE` | Không đọc được credential đáng tin | `auth.credential_store.unavailable` |
+| `MATCH` | Password matches stored hash | `auth.verify.match` |
+| `MISMATCH` | Password does not match | `auth.verify.mismatch` |
+| `INVALID_HASH` | Corrupted encoded hash or cost metadata | `auth.verify.invalid_hash` |
+| `UNSUPPORTED_SCHEME` | Record outside allowlist | `auth.verify.unsupported_scheme` |
+| `KDF_RESOURCE_ERROR` | KDF out of RAM/CPU or runtime failure | `auth.verify.infrastructure_error` |
+| `DB_UNAVAILABLE` | Unable to read trusted credential | `auth.credential_store.unavailable` |
 
-Khi ghi sự kiện, **không kèm password, salt, digest hoặc PHC string**. Hash đã lưu tuy không phải plaintext vẫn là mục tiêu dò đoán ngoại tuyến; việc đưa encoded hash vào log có thể mở rộng phạm vi sự cố nếu kho log bị xâm nhập.
+When emitting events, **never include passwords, salts, digests, or PHC strings**. Although stored hashes are not plaintext, they are targets for offline guessing; putting encoded hashes into logs expands the blast radius if log storage is compromised.
 
-## 11. APM, tracing và log collector phải được kiểm tra riêng
+## 11. APMs, Tracing, and Log Collectors Must Be Audited Separately
 
-### 11.1. Instrumentation tự động không phải lúc nào cũng riêng tư
+### 11.1. Auto-Instrumentation Is Not Always Private
 
-SDK APM có thể capture các trường tùy cấu hình:
+APM SDKs may capture fields depending on configuration:
 
-- HTTP headers và query parameters.
-- Request/response body.
-- Exception local variables và breadcrumbs.
-- SQL query text, SQL bind parameters.
-- GraphQL operation và variables.
-- Custom spans từ wrapper nội bộ.
+- HTTP headers and query parameters.
+- Request and response bodies.
+- Exception local variables and breadcrumbs.
+- SQL query text and SQL bind parameters.
+- GraphQL operations and variables.
+- Custom spans from internal wrappers.
 
-Không thể khẳng định tên một package cụ thể **luôn bật hoặc luôn tắt** body capture, vì phiên bản/config thay đổi. Khi chọn công cụ, phải xác minh **cấu hình đang chạy**, không chỉ đọc cấu hình mẫu.
+You cannot assume a specific package **always enables or always disables** body capture, because behavior changes across versions and configs. When choosing tools, verify the **running configuration**, not just sample configuration snippets.
 
-### 11.2. Quy trình rà soát APM
+### 11.2. APM Audit Procedure
 
-1. Liệt kê các đường capture: HTTP, exception, query, logging integration, profiling.
-2. Với auth paths, tắt request body capture **trước exporter**; không chỉ ẩn khỏi UI.
-3. Vô hiệu hóa capture local variables hoặc cấu hình bộ lọc đủ sớm, đặc biệt với exception chứa `password`.
-4. Gắn allowlist cho span attributes, tránh `http.request.body` hoặc attribute tùy ý.
-5. Kiểm tra exporter retries, collector buffers, sampling và error-only traces.
-6. Dùng **canary secret giả** để kiểm tra dữ liệu đến **sink thật**.
-7. Đảm bảo error path, 4xx, 5xx và timeout đều áp dụng cùng policy.
+1. List all capture paths: HTTP, exceptions, queries, logging integrations, profiling.
+2. On auth paths, turn off request-body capture **before the exporter**; do not merely hide it in the UI.
+3. Disable local-variable capture or configure filters early enough, especially for exceptions involving `password`.
+4. Enforce an allowlist for span attributes; avoid `http.request.body` or arbitrary attributes.
+5. Inspect exporter retries, collector buffers, sampling, and error-only traces.
+6. Use **synthetic canary secrets** to verify what arrives at **real sinks**.
+7. Ensure error paths, 4xx, 5xx, and timeouts enforce the same policy.
 
-Một số hệ thống chỉ redact ở dashboard nhưng raw payload vẫn nằm trong backend storage hoặc exporter debug. Phải kiểm tra **dữ liệu lưu thực tế**, không chỉ màn hình hiển thị.
+Some platforms only redact on the dashboard while raw payloads remain in backend storage or exporter debug output. Always check the **actually stored data**, not just the display screen.
 
-### 11.3. Trace ID có được dùng không?
+### 11.3. Can Trace IDs Be Used?
 
-Trace ID hoặc correlation ID ngẫu nhiên có thể hữu ích để nối log với request, **miễn là không được tạo từ mật khẩu/email/token**. Nó vẫn có thể là dữ liệu liên kết hoạt động của một người dùng, nên cần retention và quyền truy cập phù hợp.
+A random trace ID or correlation ID can be helpful for linking logs to requests, **provided it is not derived from passwords, emails, or tokens**. It can still serve to correlate a user's activity, so appropriate retention and access controls remain necessary.
 
-## 12. Reverse proxy, gateway, WAF và access log
+## 12. Reverse Proxies, Gateways, WAFs, and Access Logs
 
-### 12.1. Rủi ro từ template log tùy biến
+### 12.1. Risks from Custom Log Templates
 
-Ví dụ trong một số reverse proxy, quản trị viên có thể cấu hình ghi request body hoặc header thành log. Một mẫu tương tự `$request_body`, `request_dump` hoặc “include all headers” có thể vô tình ghi mật khẩu và token.
+For example, in some reverse proxies, administrators can configure logging of request bodies or headers. A template including `$request_body`, `request_dump`, or "include all headers" can accidentally record passwords and tokens.
 
-Không phải **mọi access log mặc định đều ghi body**. Vấn đề là **cấu hình thực tế** và các plugin bổ sung. Khi kiểm tra cần xác minh cả:
+Not **every default access log captures bodies**. The issue lies in the **actual configuration** and extra plugins. Audits must inspect:
 
-- Access log và error log của edge/reverse proxy.
-- WAF request sample, rules và blocked-request diagnostics.
-- Service mesh tap/mirroring và traffic capture.
-- CDN/third-party analytics tích hợp vào edge.
-- Phân phối logs đến nơi lưu và hệ thống hỗ trợ.
+- Edge/reverse-proxy access and error logs.
+- WAF request samples, rules, and blocked-request diagnostics.
+- Service mesh tap/mirroring and traffic capture.
+- CDN/third-party analytics integrated at the edge.
+- Log distribution to storage targets and support systems.
 
-### 12.2. Body redaction không thay thế header/URL redaction
+### 12.2. Body Redaction Does Not Replace Header/URL Redaction
 
-Token có thể bị đặt sai chỗ trong:
+Tokens can end up in the wrong place:
 
 ```text
 GET /reset?token=<secret>
@@ -691,60 +691,60 @@ Cookie: session=<secret>
 X-API-Key: <secret>
 ```
 
-Nếu đã tránh log body nhưng vẫn log toàn URL/headers, hệ thống vẫn có thể lộ credential. Nên log **route template** như `/password/reset` thay vì raw query string, và **không ghi authorization/cookie headers**.
+Even if body logging is avoided, logging full URLs and headers still leaks credentials. Log a **route template** like `/password/reset` instead of the raw query string, and **never log authorization/cookie headers**.
 
-Một số hành vi client/SDK có thể gửi token trong query parameter; thiết kế API nên giảm sự xuất hiện của bí mật trong URL, áp dụng Referrer-Policy thích hợp và không để token bị gửi vào analytics.
+Some clients or SDKs send tokens in query parameters; API design should minimize secrets in URLs, enforce an appropriate `Referrer-Policy`, and prevent tokens from reaching analytics.
 
-### 12.3. Kiểm tra theo chiều outbound
+### 12.3. Outbound Inspection
 
-Đừng chỉ xem server console. Phải kiểm tra thực tế **payload mà collector/exporter gửi đi** khi request đăng nhập thất bại, parser báo lỗi hoặc hệ thống trả 5xx. Có thể bật môi trường kiểm thử có sink được kiểm soát để nhìn schema sự kiện, không cần dùng mật khẩu thật.
+Do not look only at the server console. Inspect the actual **payloads sent by collectors/exporters** when login fails, parsers throw errors, or the system returns 5xx. Run a controlled test environment with a controlled sink to observe the event schema without using real passwords.
 
-## 13. Logging và password hashing: các bí mật không được “debug”
+## 13. Logging and Password Hashing: Secrets That Must Never Be "Debugged"
 
-### 13.1. Argon2id/bcrypt/scrypt/PBKDF2 có thể cần quan sát gì?
+### 13.1. What Can We Observe About Argon2id/bcrypt/scrypt/PBKDF2?
 
-| Mục đích vận hành | Dữ liệu phù hợp | Dữ liệu không phù hợp |
+| Operational Goal | Appropriate Data | Inappropriate Data |
 | --- | --- | --- |
-| Đo thời gian KDF | Duration histogram, cost profile label | Password, raw input bytes |
-| Theo dõi migration | Tỷ lệ scheme/cost, rehash success/conflict | Encoded hash từng account |
-| Phân loại verify | MATCH/MISMATCH/INVALID/ERROR | Salt, digest, password prefix |
-| Khắc phục lỗi OOM | Memory budget, concurrency, error code | Raw request body hoặc local vars |
-| Điều tra đăng nhập bất thường | Counters, limiter decisions, ID nội bộ được kiểm soát | Password/token, fingerprint password |
-| Đánh giá input quá lớn | `REQUEST_TOO_LARGE` count, route | Payload, preview, password length từng account khi không cần |
+| Measure KDF timing | Duration histogram, cost profile label | Password, raw input bytes |
+| Track migration | Scheme/cost ratios, rehash success/conflict | Per-account encoded hashes |
+| Classify verification | MATCH/MISMATCH/INVALID/ERROR | Salt, digest, password prefix |
+| Troubleshoot OOM | Memory budget, concurrency, error code | Raw request body or local variables |
+| Investigate login anomalies | Counters, limiter decisions, controlled internal IDs | Passwords/tokens, password fingerprints |
+| Assess oversized inputs | `REQUEST_TOO_LARGE` count, route | Payload, preview, per-account password length when unnecessary |
 
-**Không log salt chỉ vì nó không bí mật**: việc ghi salt và digest có thể tạo một **bản sao password hash** ở nơi kém bảo vệ hơn. Chỉ những metadata aggregate cần thiết nên xuất hiện trong telemetry.
+**Do not log salt just because it is non-secret**: logging salt and digest can recreate a **copy of the password hash** in a less protected system. Only necessary aggregate metadata belongs in telemetry.
 
-### 13.2. Vì sao fingerprint mật khẩu cũng nguy hiểm?
+### 13.2. Why Are Password Fingerprints Also Dangerous?
 
-Một đề xuất debug thường là:
+A common debugging suggestion is:
 
 ```python
-# KHÔNG NÊN dùng trong log đăng nhập.
+# DO NOT use in login logs.
 fingerprint = hashlib.sha256(password.encode("utf-8")).hexdigest()
 logger.info("password_fingerprint=%s", fingerprint)
 ```
 
-Nếu password có entropy thấp, SHA-256 của nó có thể bị đoán bằng danh sách ứng viên ngoại tuyến. Một fingerprint ổn định còn cho phép **liên kết người dùng dùng cùng mật khẩu** giữa các yêu cầu hoặc tài khoản. Salt của KDF thật không sửa được fingerprint vừa ghi ở log.
+If the password has low entropy, its SHA-256 digest can be guessed offline against candidate lists. A stable fingerprint also allows **correlating users who share the same password** across requests or accounts. Real KDF salts do nothing to undo a fingerprint written to logs.
 
-Nếu cần phát hiện reuse/breached password, hãy dùng **cơ chế kiểm tra được thiết kế riêng** và không xuất fingerprint vào telemetry chung.
+If reuse or breached-password detection is needed, use a **purpose-built check** and never emit fingerprints into general telemetry.
 
-### 13.3. KDF latency và tài nguyên
+### 13.3. KDF Latency and Resources
 
-Argon2id/scrypt cố ý tốn tài nguyên; việc log cả body không giúp giải thích latency. Những chỉ số nên đo:
+Argon2id/scrypt are intentionally resource-intensive; logging full bodies does nothing to explain latency. Useful metrics to measure include:
 
-- `auth_password_verify_duration_seconds` theo scheme/cost profile.
+- `auth_password_verify_duration_seconds` by scheme/cost profile.
 - `auth_kdf_queue_wait_duration_seconds`.
-- `auth_kdf_inflight` và giới hạn số phép đồng thời.
-- KDF `VERIFY_ERROR`, OOM hoặc admission rejection.
-- `auth_password_rehash_duration_seconds` và CAS conflict.
+- `auth_kdf_inflight` and concurrency limits.
+- KDF `VERIFY_ERROR`, OOM, or admission rejections.
+- `auth_password_rehash_duration_seconds` and CAS conflicts.
 
-Không đưa `password_length` từ từng tài khoản vào labels hoặc spans. Nếu cần thống kê chất lượng mật khẩu, phải thiết kế chương trình đo riêng có quyền, mục đích và giới hạn dữ liệu phù hợp.
+Do not place per-account `password_length` into labels or spans. If password-quality statistics are needed, design a dedicated measurement program with appropriate permissions, purpose, and data limits.
 
-## 14. Tránh account enumeration và rò rỉ qua telemetry
+## 14. Preventing Account Enumeration and Telemetry Leakage
 
-Ngay cả log “không có body” vẫn có thể chứa dữ liệu liên kết danh tính. Một endpoint login có thể xử lý account có thật khác account không tồn tại; nếu người không có quyền xem dashboard có thể query theo email hoặc username, họ sẽ biết tài khoản nào đang tồn tại.
+Even "body-free" logs can carry identity-linking data. A login endpoint may process real accounts differently from nonexistent accounts; if unauthorized dashboard users can query by email or username, they can discover which accounts exist.
 
-### 14.1. Tách outcome nội bộ và response công khai
+### 14.1. Separate Internal Outcomes from Public Responses
 
 ```text
 Internal:
@@ -755,21 +755,21 @@ Internal:
   RATE_LIMITED
 
 Public:
-  thông điệp lỗi xác thực đủ chung theo chính sách
-  không tiết lộ scheme/cost/account state
+  sufficiently generic authentication error per policy
+  never reveals scheme/cost/account state
 ```
 
-Log nội bộ **không tự động phải dùng cùng thông điệp public**, nhưng cần giảm PII và giới hạn quyền. Không gắn email vào metric label để mỗi account tạo một chuỗi thời gian riêng.
+Internal logs **do not automatically have to use the exact public message**, but they must minimize PII and restrict access. Never attach email as a metric label so each account creates its own time series.
 
-### 14.2. Rate limiting cần khóa nội bộ, không cần log khóa đó
+### 14.2. Rate Limiting Needs Internal Keys, Not Logged Keys
 
-Hệ thống rate limiting có thể dùng HMAC-derived account key trong Redis để chống để lộ trực tiếp identifier. Nhưng **không nên mặc nhiên xuất HMAC key ra dashboard**: nó vẫn có thể giúp liên kết hành vi. Dùng metric tổng hợp theo outcome, region và operation; khi cần điều tra đối tượng cụ thể, dùng kho audit có kiểm soát.
+Rate-limiting systems may use HMAC-derived account keys in Redis to avoid exposing identifiers directly. However, **never export HMAC keys to dashboards by default**: they still allow behavioral correlation. Use aggregate metrics by outcome, region, and operation; when investigating a specific subject is required, use a controlled audit store.
 
-## 15. Kiểm thử redaction bằng canary secret giả
+## 15. Testing Redaction with Synthetic Canary Secrets
 
-Một lời khẳng định “đã cài redact” chưa đủ nếu chưa kiểm tra đầu ra của **mọi sink liên quan**. Thực hành an toàn là tạo các **secret giả, duy nhất, không dùng để đăng nhập thật** trong môi trường test rồi kiểm tra chúng **không xuất hiện** ở logs/traces/APM/analytics.
+A claim that "redaction is configured" means little until outputs from **every relevant sink** are verified. Safe practice is generating **synthetic, unique secrets that cannot authenticate real accounts** in a test environment and confirming they **do not appear** in logs, traces, APM, or analytics.
 
-### 15.1. Canary nên chứa cấu trúc nào?
+### 15.1. What Structure Should Canaries Use?
 
 ```text
 TEST_ONLY_PASSWORD_DO_NOT_LOG_6f1b9a
@@ -777,30 +777,30 @@ TEST_ONLY_RESET_TOKEN_DO_NOT_LOG_83e20c
 TEST_ONLY_API_SECRET_DO_NOT_LOG_d8124e
 ```
 
-Các chuỗi là ví dụ giả cho kiểm thử, không phải mật khẩu production. Mục tiêu là phát hiện cả trường hợp payload bị serialize nguyên văn hoặc bị nhét vào exception message.
+These strings are synthetic test examples, not production passwords. The goal is catching cases where payloads are serialized verbatim or embedded into exception messages.
 
-### 15.2. Ma trận injection kiểm thử
+### 15.2. Test Injection Matrix
 
-| Trường hợp | Payload giả | Điều cần xác nhận |
+| Case | Synthetic Payload | What to Confirm |
 | --- | --- | --- |
-| Login thành công | Body có `password` giả | Không xuất hiện trong log/sink |
-| Login mismatch | Body có `password` giả khác | Không xuất hiện kể cả khi logger warning |
-| Password change | `current_password`, `new_password`, `confirm_password` | Không log bất kỳ giá trị nào |
-| Password reset | `reset_token` + `new_password` | Không log token/password |
-| Initial credential | `temporary_password` hoặc `invitation_token` | Không log, kể cả lỗi TTL |
-| JSON nested | `credentials.password` | Không lộ qua object serialization |
-| GraphQL | `variables.input.password` | Không log variables hoặc query chứa literal secrets |
-| Form URL-encoded | `password=...` | Không log decoded form |
-| Multipart | Field text + file | Không dump raw multipart |
-| Validation error | Trường không hợp lệ có canary | Không echo input vào exception/error tracker |
-| Body quá lớn | Payload lớn có canary | Không ghi payload trước khi reject |
-| SQL/DB error | Lỗi ở transaction có bind values | Không log password/hash/parameters |
-| 429 từ limiter | Body login có canary | Không ghi body dù request bị từ chối sớm |
-| 500/KDF error | Thư viện throw khi verify | Không log locals/stack kèm giá trị |
-| Token trong query/header | URL/authorization có canary | Không log URL raw/headers |
-| APM exporter retry | Sự kiện gửi lại khi collector chậm | Không có canary trong buffer/export |
+| Successful login | Body with synthetic `password` | Absent from all logs/sinks |
+| Login mismatch | Body with another synthetic `password` | Absent even when logger emits warnings |
+| Password change | `current_password`, `new_password`, `confirm_password` | None of the values logged |
+| Password reset | `reset_token` + `new_password` | Token/password not logged |
+| Initial credential | `temporary_password` or `invitation_token` | Not logged, including on TTL errors |
+| Nested JSON | `credentials.password` | Not leaked via object serialization |
+| GraphQL | `variables.input.password` | Variables or literal-secret queries not logged |
+| Form URL-encoded | `password=...` | Decoded form not logged |
+| Multipart | Text field + file | Raw multipart not dumped |
+| Validation error | Invalid field carrying canary | Input not echoed to exceptions/error trackers |
+| Oversized body | Large payload carrying canary | Payload not recorded prior to rejection |
+| SQL/DB error | Error in transaction with bind values | Password/hash/parameters not logged |
+| Limiter 429 | Login body carrying canary | Body not logged even on early rejection |
+| 500/KDF error | Library throws during verify | Locals/stack with values not logged |
+| Token in query/header | URL/authorization carrying canary | Raw URLs/headers not logged |
+| APM exporter retry | Events resent when collector is slow | No canary in buffers/exports |
 
-### 15.3. Unit test cho builder allowlist
+### 15.3. Unit Testing the Allowlist Builder
 
 ```python
 def test_auth_event_builder_never_uses_body() -> None:
@@ -827,33 +827,33 @@ def test_unknown_operation_does_not_become_a_label() -> None:
     assert injected not in __import__("json").dumps(event)
 ```
 
-**Giới hạn của unit test:** builder không nhận body nên không thể log canary qua chính builder, nhưng test đó **không chứng minh** reverse proxy, framework logger hoặc APM không ghi dữ liệu. Cần integration/e2e test kiểm tra thật sự dữ liệu đến sink.
+**Unit test limitation:** the builder does not accept a body and therefore cannot log the canary itself, yet this test **does not prove** that reverse proxies, framework loggers, or APMs avoid capturing data. Integration/E2E tests inspecting data actually reaching sinks are required.
 
-### 15.4. Kiểm thử ở cấp hệ thống
+### 15.4. System-Level Testing
 
 ```text
-GIVEN môi trường thử nghiệm có proxy, auth service, APM và collector
-AND một login request với password canary giả
-WHEN request trả 401, 429, 500 hoặc thành công giả lập
-THEN tất cả log/trace/event đã xuất đều KHÔNG chứa canary
-AND không chứa encoded/raw password hash hoặc token khác
-AND metrics vẫn có operation/outcome/latency đúng
-AND hệ thống không echo password trong HTTP response
+GIVEN a test environment with proxy, auth service, APM, and collector
+AND a login request with a synthetic canary password
+WHEN the request returns 401, 429, 500, or simulated success
+THEN all emitted logs/traces/events do NOT contain the canary
+AND contain no encoded/raw password hash or other token
+AND metrics still accurately record operation/outcome/latency
+AND the system does not echo the password in the HTTP response
 ```
 
-Trong bài test thực tế, nên kiểm tra cả **dữ liệu thô trước dashboard**, file log container, exporter debug và kho lưu trữ được phép truy cập. Không sử dụng secret thật để làm canary.
+In real tests, inspect **raw data before dashboards**, container log files, exporter debug logs, and accessible storage backends. Never use real secrets as canaries.
 
-## 16. Redaction dưới tải, khi lỗi và khi debug khẩn cấp
+## 16. Redaction Under Load, During Errors, and in Emergency Debugging
 
-Một chức năng bảo mật phải hoạt động tốt cả khi hệ thống vận hành bất thường.
+Security controls must hold even when the system operates abnormally.
 
-### 16.1. Khi parser báo lỗi
+### 16.1. When the Parser Errors
 
-Ví dụ request không phải JSON hợp lệ. Đừng ghi “full request” để tìm dấu phẩy sai. Ghi `INVALID_JSON`, content type được chuẩn hóa, kích thước request dưới dạng **bucket nếu cần**, và correlation ID.
+For example, the request is not valid JSON. Do not log the "full request" just to spot a misplaced comma. Log `INVALID_JSON`, normalized content type, request size as a **bucket if needed**, and correlation ID.
 
-### 16.2. Khi password verifier lỗi
+### 16.2. When the Password Verifier Errors
 
-Một encoded hash hỏng, KDF bị OOM hoặc DB timeout **không phải** lý do ghi `password` vào exception. Phân loại nội bộ:
+A corrupted encoded hash, KDF OOM, or DB timeout is **never** a reason to put `password` into an exception. Classify internally:
 
 ```text
 INVALID_HASH
@@ -863,169 +863,169 @@ DATABASE_UNAVAILABLE
 COMMIT_OUTCOME_UNKNOWN
 ```
 
-Không biến tất cả thành `MISMATCH` vì có thể làm người dùng bị rate-limit sai và che sự cố. Nhưng cũng không cấp phiên khi verifier không thể kết luận.
+Do not turn everything into `MISMATCH`, as doing so can falsely rate-limit users and mask outages. Equally, never issue a session when the verifier cannot reach a conclusive result.
 
-### 16.3. Khi người vận hành bật debug
+### 16.3. When Operators Enable Debug Mode
 
-Một nút “debug all HTTP payloads for 10 minutes” là nguy cơ cao với auth endpoints. Cần thiết kế **chặn từ cấu hình**:
+A button saying "debug all HTTP payloads for 10 minutes" is high risk for auth endpoints. Enforce **configuration-level blocks**:
 
-- Tùy chọn debug toàn cục **không được ghi body trên auth routes**.
-- Nếu bật log mới, vẫn chỉ cho phép **schema hữu hạn**.
-- Quyền bật debug, thời hạn, audit và người phê duyệt phải rõ.
-- Không gửi password/hash/token vào ticket hoặc chat hỗ trợ để tái hiện lỗi.
-- Dùng synthetic account/credential cho điều tra, không yêu cầu người dùng gửi mật khẩu thật.
+- Global debug options **must never log bodies on auth routes**.
+- If new logs are enabled, allow only a **finite schema**.
+- Permissions to enable debug mode, time limits, audits, and approvers must be clear.
+- Never paste passwords, hashes, or tokens into tickets or support chats to reproduce bugs.
+- Use synthetic accounts/credentials for investigation; never ask users to send their real passwords.
 
-### 16.4. Khi collector hoặc logger lỗi
+### 16.4. When Collectors or Loggers Fail
 
-Một collector outage không nên khiến backend fallback sang file chứa body hoặc bật formatter `repr(request)`. Với event telemetry thất bại, có thể mất một phần số liệu và phát cảnh báo theo cơ chế độc lập; **không khôi phục bằng cách ghi bí mật ra nơi khác**.
+A collector outage must never cause the backend to fall back to body-containing files or enable `repr(request)` formatting. If telemetry events fail, dropping a portion of metrics and raising an independent alert is acceptable; **never recover by writing secrets somewhere else**.
 
-## 17. Nếu request body đã bị ghi vào log thì làm gì?
+## 17. What to Do If a Request Body Was Written to Logs
 
-Rò rỉ mật khẩu vào log là **sự cố bảo mật tiềm tàng**, không chỉ là lỗi format. Cần xử lý theo quy trình incident response của tổ chức.
+Password exposure in logs is a **potential security incident**, not merely a formatting bug. Follow the organization's incident response process.
 
-### 17.1. Ưu tiên ứng phó
+### 17.1. Response Priorities
 
-1. **Chặn nguồn rò:** tắt body capture hoặc loại bỏ formatter/hook ngay, sau khi lưu bằng chứng cần thiết theo quy trình.
-2. **Xác định phạm vi:** endpoint, khoảng thời gian, sink, bản sao, tài khoản được ảnh hưởng, secret type và người/hệ thống đã truy cập.
-3. **Hạn chế truy cập:** giảm quyền xem log, tạm khóa export/share và phân quyền điều tra.
-4. **Thu hồi bí mật:** reset password hoặc yêu cầu đổi theo mức độ lộ; thu hồi reset token, API key, session/refresh token nếu liên quan.
-5. **Xóa/purge bản sao khi được phép:** collector, index, archive, cache và backup theo chính sách pháp lý/retention; ghi rõ phạm vi không thể xóa ngay.
-6. **Điều tra và giám sát:** kiểm tra truy cập trái phép, đăng nhập bất thường, lạm dụng token và hành vi sau thời điểm rò.
-7. **Thông báo:** thực hiện nghĩa vụ nội bộ/pháp lý và thông báo người dùng khi cần theo mức độ ảnh hưởng.
-8. **Ngăn tái diễn:** bổ sung tests canary, policy body-capture deny, kiểm tra APM/proxy và code review.
+1. **Stop the leak:** disable body capture or remove the formatter/hook immediately, after preserving necessary evidence per procedure.
+2. **Determine scope:** endpoints, timeframe, sinks, copies, affected accounts, secret types, and people/systems with access.
+3. **Restrict access:** tighten log view permissions, temporarily block exports/shares, and restrict investigation access.
+4. **Revoke secrets:** reset passwords or require changes based on exposure severity; revoke reset tokens, API keys, and session/refresh tokens where applicable.
+5. **Purge copies where authorized:** collectors, indexes, archives, caches, and backups per legal/retention policy; document clearly what cannot be deleted immediately.
+6. **Investigate and monitor:** check for unauthorized access, anomalous logins, token abuse, and post-exposure activity.
+7. **Notify:** fulfill internal/legal obligations and notify users when warranted by impact.
+8. **Prevent recurrence:** add canary tests, body-capture deny policies, APM/proxy audits, and code reviews.
 
-**Không khẳng định đã xóa sạch** chỉ vì một index search không còn trả kết quả. Dữ liệu có thể nằm trong snapshot, bản backup, exporter retries hoặc hệ thống thứ ba với chu kỳ retention khác.
+**Never claim data is completely wiped** merely because a search index stops returning results. Data may still sit in snapshots, backups, exporter retries, or third-party systems with different retention cycles.
 
-### 17.2. Thay password hash có đủ không?
+### 17.2. Is Replacing the Password Hash Enough?
 
-Không. Nếu **mật khẩu bản rõ** đã nằm trong log và bị truy cập, việc rehash cùng mật khẩu với Argon2id cost cao hơn không làm giá trị đó trở lại bí mật. Cần **đổi mật khẩu** hoặc thực hiện chính sách bắt buộc reset phù hợp, kết hợp thu hồi phiên và MFA.
+No. If a **plaintext password** entered logs and was accessible, rehashing the same password with a higher Argon2id cost does not make that value secret again. You must **change the password** or enforce an appropriate mandatory reset policy, combined with session revocation and MFA.
 
-Ngược lại, nếu chỉ **encoded hash** bị lộ, đối thủ có thể thử đoán offline; vẫn cần đánh giá tính mạnh của KDF, salt/cost, mật khẩu người dùng và phạm vi sự cố. Cả hai loại rò đều nghiêm trọng, nhưng mô hình đe dọa khác nhau.
+Conversely, if only an **encoded hash** leaked, adversaries can attempt offline guessing; you still need to evaluate KDF strength, salt/cost, user passwords, and incident scope. Both leak types are serious, but their threat models differ.
 
-## 18. Bài tập tình huống
+## 18. Scenario Exercises
 
-### Tình huống A: middleware log mọi request để debug
+### Scenario A: Middleware Logs Every Request for Debugging
 
-Một lập trình viên thêm `logger.debug(JSON.stringify(req.body))` trước controller đăng nhập. Database vẫn lưu Argon2id với salt riêng.
+A developer adds `logger.debug(JSON.stringify(req.body))` before the login controller. The database still stores Argon2id with unique salts.
 
-**Phân tích:** Password hashing không bảo vệ bản rõ đang bị ghi vào log. Bỏ body capture ở middleware, ghi event operation/outcome theo allowlist và xác minh mọi log sink đã từng nhận dữ liệu có cần incident response hay không.
+**Analysis:** Password hashing does not protect plaintext written to logs. Remove body capture from middleware, log allowlisted operation/outcome events, and determine whether any sinks that received the data require incident response.
 
-### Tình huống B: chỉ redact `password`
+### Scenario B: Redacting Only `password`
 
-Một thư viện tự thay `password` bằng `***` trước khi log, nhưng form đổi mật khẩu có `currentPassword` và `newPassword`.
+A library automatically replaces `password` with `***` before logging, yet the password-change form uses `currentPassword` and `newPassword`.
 
-**Phân tích:** Blacklist theo tên trường bỏ sót thay đổi schema. Không serialize body của auth endpoints; nếu có yêu cầu đặc biệt, dùng schema allowlist được review và kiểm thử nested/alternate content type.
+**Analysis:** Field-name blacklists miss schema changes. Never serialize bodies on auth endpoints; if a special requirement exists, use a reviewed allowlist schema and test nested and alternate content types.
 
-### Tình huống C: error tracker tự capture locals
+### Scenario C: Error Tracker Auto-Captures Locals
 
-KDF ném lỗi cấp phát bộ nhớ. Ứng dụng không log password, nhưng error tracker upload local variable `password` kèm exception.
+The KDF throws a memory-allocation error. The app does not log the password, yet the error tracker uploads the local variable `password` with the exception.
 
-**Phân tích:** Redaction ở logger chính không bảo vệ error tracker. Cần tắt hoặc lọc local variables/request body **trước exporter**, kiểm tra SDK/version thực, dùng canary test đường lỗi.
+**Analysis:** Primary-logger redaction does not protect the error tracker. Disable or filter local variables and request bodies **before the exporter**, verify the actual SDK/version, and canary-test error paths.
 
-### Tình huống D: gateway không log body nhưng log URL reset
+### Scenario D: Gateway Skips Body Logging but Logs Reset URLs
 
-Backend đặt lại mật khẩu qua link có token ở query parameter. Gateway log raw URL đầy đủ.
+The backend resets passwords via a link carrying a token in a query parameter. The gateway logs full raw URLs.
 
-**Phân tích:** Dù body đã được bảo vệ, reset token vẫn có thể rò. Log route template không có query, kiểm soát Referrer và thiết kế luồng token; thu hồi token bị lộ theo incident process.
+**Analysis:** Even with the body protected, the reset token can still leak. Log route templates without query strings, control `Referrer`, redesign token delivery, and revoke exposed tokens per incident process.
 
-### Tình huống E: debug bằng SHA-256(password)
+### Scenario E: Debugging with `SHA-256(password)`
 
-Nhóm hỗ trợ không muốn log plaintext nên ghi `sha256(password)` để biết người dùng gõ giống nhau qua nhiều lần thử.
+Support does not want to log plaintext, so they log `sha256(password)` to see if a user typed the same password across attempts.
 
-**Phân tích:** Password do người dùng chọn có thể dễ đoán; digest nhanh trong log giúp dò offline và liên kết tài khoản. Không ghi fingerprint. Nếu cần chẩn đoán, dùng result/reason code và request correlation không phụ thuộc bí mật.
+**Analysis:** User-chosen passwords can be guessable; fast digests in logs facilitate offline cracking and account correlation. Never log fingerprints. For diagnostics, use result/reason codes and secret-free request correlation.
 
-### Tình huống F: APM chỉ ẩn giá trị trên dashboard
+### Scenario F: APM Hides Values Only on the Dashboard
 
-UI của nhà cung cấp hiển thị `"[REDACTED]"` cho trường mật khẩu, nhưng raw exporter gửi toàn body sang collector rồi mới lọc ở dashboard.
+The vendor UI shows `"[REDACTED]"` for password fields, yet the raw exporter sends full bodies to the collector and filters only at the dashboard.
 
-**Phân tích:** Bí mật đã vượt ranh giới tin cậy và có thể nằm trong buffer/storage. Phải thực hiện redaction/no-capture **trước khi xuất** và kiểm tra dữ liệu lưu ở từng sink. Đừng xem việc che ở UI là bằng chứng.
+**Analysis:** Secrets have already crossed the trust boundary and may reside in buffers or storage. Redaction/non-capture must happen **before export**, and actual stored sink data must be verified. Never treat UI masking as proof.
 
-### Tình huống G: GraphQL login ở route chung
+### Scenario G: GraphQL Login on a Shared Route
 
-Ứng dụng cấm body logging cho `/auth/login` nhưng logger toàn cục vẫn capture `POST /graphql`, trong đó `variables.input.password` chứa password.
+The app forbids body logging for `/auth/login`, yet the global logger captures `POST /graphql`, where `variables.input.password` holds the password.
 
-**Phân tích:** Chỉ bảo vệ theo URL cụ thể là thiếu, nhất là với endpoint multiplexed. Mặc định **không capture body** cho toàn hệ thống và phân loại operation với schema đã duyệt.
+**Analysis:** Protecting only specific URLs is insufficient, especially with multiplexed endpoints. Default to **no body capture** system-wide and classify operations against an approved schema.
 
-### Tình huống H: redactor lỗi thì log raw để không mất dữ liệu
+### Scenario H: Redactor Falls Back to Raw Logging on Failure
 
-Một middleware có `try redact(body) except: logger.error(body)`. Khi gặp multipart bất thường, filter ném lỗi và ghi toàn request.
+Middleware runs `try redact(body) except: logger.error(body)`. On malformed multipart input, the filter throws and logs the entire request.
 
-**Phân tích:** Đây là **fail open của pipeline quan sát**. Khi không thể xử lý an toàn, **bỏ phần body** hoặc bỏ event, ghi mã lỗi chung không có input, rồi cảnh báo. Không khôi phục raw để “không mất debug”.
+**Analysis:** This is an **observability pipeline fail-open**. When safe processing fails, **drop the body** or drop the event, log a generic error code without input, and alert. Never fall back to raw data "so we don't lose debugging."
 
-### Tình huống I: bot spam password làm cardinality tăng
+### Scenario I: Bot Spamming Passwords Explodes Cardinality
 
-Một team đưa email vào metric label và password length vào trace attribute. Bot gửi hàng triệu giá trị khác nhau, làm metric backend quá tải và tăng nguy cơ lộ thông tin.
+A team puts email into metric labels and password length into trace attributes. A bot sends millions of distinct values, overloading the metric backend and increasing exposure risk.
 
-**Phân tích:** Chỉ dùng nhãn có danh mục hữu hạn như operation/outcome/region. Limiter có thể cần account/actor key trong hệ thống state có quyền, nhưng **không xuất chúng thành metric label**.
+**Analysis:** Use only finite-vocabulary labels like operation, outcome, and region. Limiters may need account/actor keys inside a permissioned state store, but **never export them as metric labels**.
 
-### Tình huống J: bật debug trong sự cố database
+### Scenario J: Enabling Debug During a Database Outage
 
-DB credential timeout, đội ngũ bật “log all SQL parameters” để xác định lỗi, khiến mật khẩu mới trong một câu lệnh debug hoặc encoded hash bị đưa vào log.
+Credential DB timeouts occur, and the team turns on "log all SQL parameters" to pinpoint the failure, putting new passwords from a debug statement or encoded hashes into logs.
 
-**Phân tích:** Không log bind values; thay bằng query name, DB error class, latency, connection pool metrics và correlation ID. Khi commit outcome không rõ, đối soát trạng thái DB theo transaction/operation ID, không dùng secret như chìa khóa debug.
+**Analysis:** Never log bind values; use query name, DB error class, latency, connection pool metrics, and correlation ID instead. When commit outcomes are uncertain, reconcile DB state by transaction/operation ID—never use secrets as debugging keys.
 
-## 19. Ma trận kiểm thử tổng hợp
+## 19. Comprehensive Test Matrix
 
-| Vị trí kiểm tra | Trường hợp | Tiêu chí đạt |
+| Check Location | Case | Pass Criteria |
 | --- | --- | --- |
-| HTTP middleware | Request login bình thường | Không đọc/serialize body cho telemetry |
-| HTTP middleware | JSON malformed | Log error code, không echo payload |
-| Controller | Mismatch | Không log supplied password |
-| Password KDF adapter | Argon2id/bcrypt/scrypt/PBKDF2 exception | Không log password, salt, hash |
-| Validation | Mật khẩu quá ngắn/đã lộ | Không echo password hoặc fingerprint |
-| Error tracker | Exception có local vars | Không upload password/req body |
-| API gateway | Auth request 2xx/4xx/5xx | Access log không có body |
-| WAF | Request bị chặn | Không xuất raw payload nhạy cảm vào SIEM |
-| Reverse proxy | Reset token ở query | Route label không chứa token |
-| GraphQL | Login mutation variables | Không log query/variables chứa secret |
-| gRPC | Credential message | Không serialize entire message |
-| DB/ORM | Password change CAS | Không log SQL bind values/hash |
-| Metrics | Bot gửi email ngẫu nhiên | Label cardinality hữu hạn |
-| Tracing | Sampled error trace | Không có secret trong attributes/breadcrumbs |
-| Collector | Exporter retry | Không lưu bản body gốc |
-| Archive | Retention và quyền truy cập | Chính sách phân quyền/kiểm tra bản sao |
-| Incident drill | Canary giả xuất hiện trong sink | Phát hiện, khoanh vùng và chặn nguồn |
-| Library upgrade | Logger/APM đổi version | Regression tests không bị mất bảo vệ |
-| Debug flag | Bật log mức DEBUG | Auth body vẫn bị bỏ qua |
-| Rate limit | 429 trước verify | Không log body vì request bị từ chối |
+| HTTP middleware | Normal login request | Body never read/serialized for telemetry |
+| HTTP middleware | Malformed JSON | Logs error code; does not echo payload |
+| Controller | Mismatch | Supplied password not logged |
+| Password KDF adapter | Argon2id/bcrypt/scrypt/PBKDF2 exception | Password, salt, and hash not logged |
+| Validation | Password too short/breached | Password or fingerprint not echoed |
+| Error tracker | Exception with local vars | Password/req body not uploaded |
+| API gateway | Auth request 2xx/4xx/5xx | Access log has no body |
+| WAF | Blocked request | Sensitive raw payload not sent to SIEM |
+| Reverse proxy | Reset token in query | Route label contains no token |
+| GraphQL | Login mutation variables | Secret-bearing query/variables not logged |
+| gRPC | Credential message | Entire message not serialized |
+| DB/ORM | Password change CAS | SQL bind values/hash not logged |
+| Metrics | Bot sending random emails | Label cardinality remains finite |
+| Tracing | Sampled error trace | No secrets in attributes/breadcrumbs |
+| Collector | Exporter retry | No raw body copy retained |
+| Archive | Retention and access control | Access policies and copy checks verified |
+| Incident drill | Synthetic canary appears in sink | Detected, scoped, and source blocked |
+| Library upgrade | Logger/APM version change | Regression tests retain protection |
+| Debug flag | `DEBUG` log level enabled | Auth bodies still omitted |
+| Rate limit | 429 before verify | Body not logged on early rejection |
 
-### 19.1. Pseudocode acceptance test
+### 19.1. Acceptance Test Pseudocode
 
 ```text
-GIVEN hệ thống test có gateway, auth service, log collector và APM
-AND các giá trị canary giả trong password/reset_token/Authorization
-WHEN gửi login/register/change/reset với 2xx/401/429/500
-THEN các sink và request logs không chứa canary
-AND không có raw request body, encoded hash hay session token
-AND vẫn có event code, route label, outcome class, latency hợp lệ
-AND không thay đổi kết quả xác minh mật khẩu do telemetry lỗi
+GIVEN a test system with gateway, auth service, log collector, and APM
+AND synthetic canary values in password/reset_token/Authorization
+WHEN sending login/register/change/reset returning 2xx/401/429/500
+THEN sinks and request logs contain no canary
+AND contain no raw request body, encoded hash, or session token
+AND still record valid event code, route label, outcome class, and latency
+AND do not alter password verification results when telemetry fails
 ```
 
-### 19.2. Kiểm thử hồi quy khi thay schema
+### 19.2. Regression Testing on Schema Changes
 
-Khi thêm field mới như `currentPassword`, `recoveryCode` hoặc một nested GraphQL input, test vẫn phải đạt **mà không cần sửa danh sách các trường nhạy cảm**. Đây là ưu thế của mô hình **không capture body / allowlist event** so với blacklist field.
+When adding new fields like `currentPassword`, `recoveryCode`, or a nested GraphQL input, tests must still pass **without updating a list of sensitive fields**. That is the key advantage of **no body capture / allowlist events** over field blacklists.
 
-## 20. Checklist triển khai Redact request body
+## 20. Request Body Redaction Implementation Checklist
 
-- [ ] Có chính sách **không ghi request body theo mặc định**, đặc biệt với login, register, change, reset, MFA, activation và OAuth token endpoints.
-- [ ] Tách **xử lý mật khẩu trong memory để verify** khỏi **thu thập dữ liệu quan sát**; middleware logging không đọc body.
-- [ ] Tạo event mới theo **allowlist schema**, không sao chép body rồi xóa một số field.
-- [ ] Không dùng masking một phần hoặc `SHA256(password)` làm “redaction an toàn” trong log.
-- [ ] Không log password cũ/mới/confirm, temporary password, OTP, reset token, API key, cookie, Authorization hoặc pepper.
-- [ ] Không ghi encoded Argon2id/bcrypt/scrypt/PBKDF2 hash, digest/salt hoặc credential DB record vào telemetry.
-- [ ] Route và outcome labels là **danh mục hữu hạn**; không log raw URL/query, username hoặc email trong metrics.
-- [ ] Với GraphQL/gRPC/multipart/form, không dựa vào tên route JSON đơn giản để đoán body an toàn.
-- [ ] Review access/error logs của CDN/WAF/gateway/reverse proxy, middleware, APM và collector.
-- [ ] Exception/validation không tự echo input; error tracker không capture local variables chứa mật khẩu.
-- [ ] Redactor hoặc collector gặp lỗi thì **không fallback ghi body gốc**; phân loại lỗi và cảnh báo.
-- [ ] Logger DEBUG, hotfix và sự cố production không được vượt chính sách no-body-capture.
-- [ ] Quan sát bằng event code, outcome class, latency histogram, KDF cost profile và resource metrics; không cần bí mật.
-- [ ] Phân biệt password mismatch với invalid hash/KDF/DB error; **fail closed** cho xác thực không thể kiểm tra.
-- [ ] Rate limiting/backoff và KDF concurrency control bảo vệ hệ thống trước đoán online/DoS; log không có secret.
-- [ ] Dùng **canary giả** kiểm thử mọi outcome/sink, bao gồm 401, 429, 500, parser error và exporter retries.
-- [ ] Có kiểm soát retention, access control, SIEM/vendor sharing và quyền truy cập dashboard.
-- [ ] Có quy trình incident response, thu hồi credential/token và xử lý bản sao nếu phát hiện log chứa secret.
-- [ ] Có regression tests cho field mới, nested JSON, GraphQL variables và thay phiên bản logger/APM.
-- [ ] Bảo đảm redaction hoạt động **trước khi dữ liệu được lưu hoặc xuất khỏi trust boundary**, không chỉ che ở giao diện dashboard.
+- [ ] Policy enforces **no request-body logging by default**, especially on login, register, change, reset, MFA, activation, and OAuth token endpoints.
+- [ ] **In-memory password handling for verification** is separated from **observability collection**; logging middleware never reads bodies.
+- [ ] New events are built from an **allowlist schema**, never copied from the body with fields removed.
+- [ ] Partial masking or `SHA256(password)` is never used as "safe redaction" in logs.
+- [ ] Old/new/confirm passwords, temporary passwords, OTPs, reset tokens, API keys, cookies, `Authorization`, and peppers are never logged.
+- [ ] Encoded Argon2id/bcrypt/scrypt/PBKDF2 hashes, digests/salts, and credential DB records are never emitted to telemetry.
+- [ ] Route and outcome labels use **finite catalogs**; raw URLs/queries, usernames, and emails are excluded from metrics.
+- [ ] For GraphQL/gRPC/multipart/forms, safety is never guessed from simple JSON route names.
+- [ ] CDN/WAF/gateway/reverse-proxy access and error logs, middleware, APM, and collectors have been reviewed.
+- [ ] Exceptions/validation never echo input; error trackers do not capture password-bearing local variables.
+- [ ] When redactors or collectors fail, they **never fall back to logging raw bodies**; errors are classified and alerted.
+- [ ] `DEBUG` loggers, hotfixes, and production incidents cannot bypass the no-body-capture policy.
+- [ ] Observability relies on event codes, outcome classes, latency histograms, KDF cost profiles, and resource metrics—no secrets needed.
+- [ ] Password mismatch is distinguished from invalid hash/KDF/DB errors; unverifiable authentications **fail closed**.
+- [ ] Rate limiting/backoff and KDF concurrency controls protect against online guessing/DoS without secret-bearing logs.
+- [ ] **Synthetic canaries** test every outcome and sink, including 401, 429, 500, parser errors, and exporter retries.
+- [ ] Retention, access control, SIEM/vendor sharing, and dashboard permissions are controlled.
+- [ ] Incident response, credential/token revocation, and copy-handling procedures exist if logs ever contain secrets.
+- [ ] Regression tests cover new fields, nested JSON, GraphQL variables, and logger/APM upgrades.
+- [ ] Redaction is verified to occur **before data is stored or leaves the trust boundary**, not merely masked in dashboard UIs.
 
-**Kết luận:** **Redact request body** trong hệ thống xác thực là một yêu cầu bảo mật của **toàn bộ pipeline logging và telemetry**, không phải một lệnh tìm–thay từ `password` thành `***`. Cách tiếp cận bền vững là **không thu thập body của các endpoint xử lý credential**, chỉ xuất event theo **schema allowlist**, kiểm soát cả gateway, middleware, APM, collector và error handler, rồi kiểm thử end-to-end bằng canary giả. Khi hệ thống đã dùng **Argon2id, bcrypt, scrypt hoặc PBKDF2 với salt và work factor phù hợp**, việc bảo vệ request body khỏi log mới giữ được ý nghĩa của password hashing: **mật khẩu bản rõ chỉ được dùng tạm thời để xác minh, không biến thành dữ liệu quan sát có thể bị sao chép và dò tìm về sau**.
+**Conclusion:** **Request body redaction** in authentication systems is a security requirement across the **entire logging and telemetry pipeline**, not a single find-and-replace turning `password` into `***`. The durable approach is **never capturing bodies on credential-handling endpoints**, emitting only **allowlist-schema events**, auditing gateways, middleware, APMs, collectors, and error handlers, and testing end-to-end with synthetic canaries. Once a system already uses **Argon2id, bcrypt, scrypt, or PBKDF2 with proper salts and work factors**, keeping request bodies out of logs preserves the value of password hashing: **plaintext passwords are used only transiently for verification, never turned into observability data that can be copied and searched later.**

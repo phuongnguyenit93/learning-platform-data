@@ -1,291 +1,291 @@
-# Penetration testing — Kiểm thử xâm nhập theo yêu cầu bảo mật
+# Penetration testing
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Penetration testing là hoạt động kiểm thử có phạm vi và quyền thực hiện xác định, trong đó người kiểm thử chủ động đánh giá liệu một chủ thể có thể vượt qua các kiểm soát để tạo ra tác động không được phép hay không. Hoạt động này kết hợp hiểu biết về hệ thống, giả thuyết tấn công, thử nghiệm có kiểm soát và phân tích bằng chứng.
+Penetration testing is a testing activity with defined scope and authorization, in which testers actively evaluate whether a subject can bypass controls to produce unauthorized effects. This activity combines system understanding, attack hypotheses, controlled experimentation, and evidence analysis.
 
-Giá trị của một đợt kiểm thử không nằm ở số công cụ hoặc số payload đã chạy. Kết quả cần chỉ ra yêu cầu nào được kiểm chứng, đường nào có thể vi phạm, tác động là gì và bằng chứng nào cho phép sửa hoặc chấp nhận rủi ro.
+The value of a test engagement does not lie in the number of tools or payloads run. Results must show which requirements were verified, which paths can violate them, what impact occurs, and what evidence supports remediation or risk acceptance.
 
-Trong chương **Secure development**, bài học này chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu kiểm thử xâm nhập cụ thể, đo được và có thể kiểm chứng. Phạm vi bao gồm xác thực, phân quyền, dữ liệu, trạng thái nghiệp vụ, logging và phục hồi; đồng thời liên kết phát hiện với kiến trúc và tiêu chí kiểm thử trong vòng đời phát triển.
+In the **Secure development** chapter, this lesson turns information security objectives and threat models into concrete, measurable, verifiable penetration testing requirements. Scope spans authentication, authorization, data, business state, logging, and recovery, linking findings to architecture and verification criteria across the development lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định mục tiêu, giả định, tài sản và giới hạn của một đợt kiểm thử.
-- Viết quy tắc thực hiện đủ rõ cho người kiểm thử và vận hành.
-- Xây dựng kịch bản từ bất biến bảo mật thay vì chỉ dựa vào danh mục lỗi.
-- Thu thập bằng chứng tối thiểu đủ kết luận mà không mở rộng tác động không cần thiết.
-- Ghi phát hiện, truy vết nguyên nhân, kiểm thử lại và báo cáo giới hạn.
+- Define objectives, assumptions, assets, and limits of a testing engagement.
+- Write rules of engagement clear enough for both testers and operations.
+- Build scenarios from security invariants rather than relying solely on bug checklists.
+- Collect minimal sufficient evidence to conclude without causing unnecessary impact.
+- Document findings, trace root causes, retest, and report limitations.
 
-Các tên hệ thống, dữ liệu, ngưỡng và thời hạn trong bài là ví dụ học tập. Chúng cần được điều chỉnh theo rủi ro, môi trường và khả năng thực tế.
+System names, datasets, thresholds, and timelines in this lesson are learning examples. Adjust them to real risks, environments, and practical capabilities.
 
-## 2. Phân biệt với những hoạt động liên quan
+## 2. Distinguishing from related activities
 
-### 2.1. Mỗi hoạt động trả lời câu hỏi khác nhau
+### 2.1. Each activity answers a different question
 
-| Hoạt động | Câu hỏi chính | Đầu ra điển hình |
+| Activity | Primary question | Typical output |
 | --- | --- | --- |
-| Mô hình đe dọa | Những tác nhân và đường đi nào có thể phá vỡ mục tiêu an toàn? | Kịch bản, ranh giới và yêu cầu |
-| Rà soát thiết kế | Kiến trúc có điểm thực thi phù hợp cho yêu cầu không? | Khoảng trống và quyết định |
-| Quét lỗ hổng hoặc DAST tự động | Công cụ nhận diện được dấu hiệu nào trên bề mặt đã tiếp cận? | Phát hiện ứng viên và giới hạn bao phủ |
-| Penetration testing | Trong điều kiện đã xác định, có thể vượt kiểm soát và tạo tác động nào? | Phát hiện đã xác minh, đường vi phạm và bằng chứng |
-| Kiểm thử giả lập đối kháng hướng mục tiêu | Hệ thống phòng vệ phát hiện và ứng phó với một chuỗi hành vi ra sao? | Bằng chứng về phòng vệ theo mục tiêu |
-| Kiểm thử phục hồi | Sau lỗi hoặc sự cố, hệ thống có trở về trạng thái an toàn không? | Kết quả diễn tập và khoảng trống runbook |
+| Threat modeling | Which actors and paths could break security objectives? | Scenarios, boundaries, and requirements |
+| Design review | Does architecture place enforcement points properly for requirements? | Gaps and decisions |
+| Vulnerability scan or automated DAST | Which signals do tools detect on the reached surface? | Candidate findings and coverage limits |
+| Penetration testing | Under defined conditions, can controls be bypassed and with what impact? | Verified findings, violation paths, and evidence |
+| Objective-driven adversary simulation | How do defenses detect and respond to an action sequence? | Evidence on target-oriented defense |
+| Recovery testing | After failures or incidents, does the system return to a safe state? | Drill results and runbook gaps |
 
-Tên gọi có thể khác giữa các tổ chức. Điều cần thống nhất là mục tiêu, phương pháp, phạm vi và tiêu chí kết luận. Không dùng một báo cáo quét tự động để đại diện cho kiểm thử sâu về phân quyền và logic nghiệp vụ nếu các nội dung đó chưa được thực hiện.
+Names may vary across organizations. What must align are objectives, methods, scope, and conclusion criteria. Never use an automated scan report to represent deep authorization and business-logic testing if those were not actually performed.
 
-### 2.2. Mức thông tin ban đầu không quyết định toàn bộ chất lượng
+### 2.2. Starting information level does not solely determine quality
 
-Có thể tổ chức kiểm thử với ít thông tin, một phần thông tin hoặc quyền tiếp cận tài liệu và mã nguồn:
+Testing may be organized with minimal information, partial information, or access to documentation and source code:
 
-- Ít thông tin giúp đánh giá một số đường khám phá từ vị trí ban đầu cụ thể.
-- Có tài khoản và sơ đồ giúp dành thời gian cho các ranh giới quyền quan trọng.
-- Có mã nguồn hoặc cấu hình có thể hỗ trợ xác minh nguyên nhân và tìm đường mà khám phá bên ngoài khó chạm tới.
+- Minimal information evaluates selected discovery paths from a specific starting position.
+- Accounts and diagrams let effort focus on critical permission boundaries.
+- Source code or configs help verify root causes and locate paths hard to reach externally.
 
-Cần ghi rõ những gì người kiểm thử được biết và được cấp. Quyền xem mã không tự cho phép sửa production; quyền đăng nhập một tài khoản không tự cho phép tấn công nguồn danh tính hoặc hạ tầng của bên khác.
+Record explicitly what testers were told and granted. Read access to code does not authorize modifying production; login access to one account does not authorize attacking identity providers or third-party infrastructure.
 
-### 2.3. Không có phát hiện không đồng nghĩa không có rủi ro
+### 2.3. Zero findings does not mean zero risk
 
-Kết luận chỉ áp dụng cho phạm vi, thời điểm, phiên bản, dữ liệu và phương pháp đã sử dụng. Một đợt kiểm thử có thể bỏ sót luồng không tiếp cận được, điều kiện thời gian hiếm hoặc tính năng chưa bật.
+Conclusions apply only to the tested scope, time, version, data, and methods. An engagement may miss unreachable flows, rare timing conditions, or disabled features.
 
-Báo cáo cần nêu các phần chưa kiểm tra được và nguyên nhân. Trạng thái không đủ bằng chứng phải được phân biệt với yêu cầu đã được kiểm chứng.
+Reports must disclose untested areas and reasons. Insufficient-evidence states must be distinguished from verified requirements.
 
-## 3. Từ mô hình đe dọa tới mục tiêu kiểm thử
+## 3. From threat model to test objectives
 
-### 3.1. Bắt đầu bằng tài sản và bất biến
+### 3.1. Starting with assets and invariants
 
-Giả sử một nền tảng mua hàng nhiều tenant cho phép tạo đơn, phê duyệt và gửi đơn đã duyệt sang hệ thống xử lý. Môi trường kiểm thử dùng dữ liệu tổng hợp và dịch vụ nhận đơn mô phỏng, không tạo giao dịch thật.
+Suppose a multi-tenant purchasing platform allows creating orders, approving them, and dispatching approved orders to fulfillment systems. The test environment uses synthetic data and a simulated order-receiving service, creating zero real transactions.
 
-Những bất biến cần bảo vệ:
+Invariants to protect:
 
-- Người dùng tenant A không đọc hoặc sửa đơn của tenant B.
-- Người tạo không tự phê duyệt đơn của mình theo chính sách dự án.
-- Phê duyệt phải gắn với đúng nội dung và phiên bản đơn.
-- Sửa thông tin trọng yếu phải làm mất hiệu lực phê duyệt cũ theo quy tắc.
-- Message hoặc request lặp không tạo thêm đơn xử lý vượt hợp đồng.
-- Quyền đã thu hồi không tiếp tục cấp thao tác mới ngoài thời hạn cho phép.
-- Audit đủ truy vết nhưng không chứa secret hay dữ liệu vượt mục đích.
-- Lỗi phụ thuộc không được chuyển thành chế độ bỏ kiểm soát.
+- Tenant A users cannot read or edit Tenant B orders.
+- Creators cannot self-approve their own orders per project policy.
+- Approvals must bind to exact order content and version.
+- Editing material fields must invalidate prior approvals per rules.
+- Duplicate messages or requests do not create extra dispatched orders beyond contract.
+- Revoked permissions do not keep granting new operations past permitted windows.
+- Audits provide traceability without containing secrets or excessive data.
+- Dependency failures never fall back to disabling checks.
 
-Các bất biến là cơ sở thiết kế thử nghiệm. Mục tiêu “kiểm tra toàn bộ hệ thống” chưa đủ để xác định cách thực hiện hoặc tiêu chí hoàn tất.
+Invariants form the basis of test design. "Test the entire system" is insufficient to define execution or completion criteria.
 
-### 3.2. Viết mục tiêu dưới dạng câu hỏi có thể xác minh
+### 3.2. Writing objectives as verifiable questions
 
-| Mục tiêu mơ hồ | Mục tiêu có thể kiểm chứng |
+| Vague objective | Verifiable objective |
 | --- | --- |
-| Kiểm tra phân quyền | Xác minh người tenant A không đọc, sửa, phê duyệt hoặc tải tài liệu của đơn tenant B |
-| Kiểm tra workflow | Xác minh phê duyệt phiên bản cũ không cho phép xử lý nội dung đã sửa |
-| Kiểm tra xác thực | Đánh giá credential thiếu, hết hạn, sai ngữ cảnh và bị thu hồi trên các thao tác trong phạm vi |
-| Kiểm tra API an toàn | Xác minh trường client không được thay đổi quyền, chủ sở hữu hoặc trạng thái ngoài hợp đồng |
-| Kiểm tra logging | Xác nhận hành vi quan trọng có audit và credential thử nghiệm không bị ghi vào kênh chia sẻ |
-| Kiểm tra phục hồi | Xác nhận thử lại hoặc restore không công bố lại tác động đã bị hủy hoặc không còn được phép |
+| Test authorization | Verify Tenant A users cannot read, edit, approve, or download Tenant B order documents |
+| Test workflow | Verify old-version approvals cannot authorize dispatching modified content |
+| Test authentication | Evaluate missing, expired, wrong-context, and revoked credentials across in-scope operations |
+| Test API security | Verify client fields cannot alter permissions, owners, or states outside contract |
+| Test logging | Confirm critical actions generate audits and test credentials stay out of shared channels |
+| Test recovery | Confirm retries or restores do not republish canceled or unauthorized effects |
 
-Mỗi mục tiêu cần gắn với tài sản, chủ thể, điều kiện ban đầu, kết quả mong đợi và giới hạn tác động.
+Each objective ties to assets, subjects, initial conditions, expected outcomes, and impact bounds.
 
-### 3.3. Định nghĩa giả định về tác nhân
+### 3.3. Defining actor assumptions
 
-Các vị trí kiểm thử có thể gồm:
+Testing vantage points may include:
 
-- Người không đăng nhập trên bề mặt được phép tiếp cận.
-- Người dùng thông thường của một tenant.
-- Người có quyền tạo nhưng không có quyền phê duyệt.
-- Người có quyền phê duyệt trong một phạm vi.
-- Danh tính tích hợp với tập quyền đã được cấp.
-- Chủ thể có phiên hoặc credential bị thu hồi trong tình huống thử.
+- Unauthenticated user on reachable surfaces.
+- Standard user within a tenant.
+- User with creation permission lacking approval permission.
+- User with approval permission within a defined scope.
+- Integration identity with granted permission subset.
+- Subject whose session or credential is revoked during a test scenario.
 
-Một kịch bản giả định credential đã bị lấy cần nói rõ credential nào và quyền ban đầu là gì. Không suy ra quyền kiểm thử các tài sản khác chỉ vì có thể truy cập được chúng.
+Scenarios assuming compromised credentials must specify which credentials and initial privileges. Never infer permission to test other assets merely because they appear reachable.
 
-## 4. Phạm vi, quyền thực hiện và quy tắc tương tác
+## 4. Scope, authorization, and rules of engagement
 
-### 4.1. Phạm vi phải cụ thể và có chủ sở hữu
+### 4.1. Scope must be concrete and owned
 
-> **PT-SCOPE-01:** Mọi hoạt động kiểm thử phải nằm trong tài sản, chủ thể, môi trường, thời gian và kỹ thuật đã được xác định. Tài sản phát hiện thêm hoặc đường đi ngoài phạm vi phải được ghi nhận để điều chỉnh phạm vi trước khi tương tác tiếp.
+> **PT-SCOPE-01:** All testing must remain within defined assets, subjects, environments, time windows, and techniques. Newly discovered assets or out-of-scope paths must be logged to adjust scope before interacting further.
 
-Kế hoạch cần làm rõ:
+Plans must clarify:
 
-- Domain, địa chỉ, cổng, ứng dụng và API được kiểm thử.
-- Những thành phần chỉ được sử dụng cho đăng nhập hoặc nghiệp vụ bình thường.
-- Hệ thống bên thứ ba và tài sản không thuộc phạm vi.
-- Tài khoản, role, tenant và dữ liệu được dùng.
-- Những kỹ thuật được phép và bị loại trừ.
-- Khung giờ, người liên hệ và cơ chế dừng.
-- Hạn mức lưu lượng, đồng thời, đối tượng và dữ liệu.
-- Cách xử lý phát hiện nghiêm trọng hoặc dữ liệu ngoài dự kiến.
-- Dọn dữ liệu và xác nhận trạng thái sau kiểm thử.
+- Domains, addresses, ports, apps, and APIs under test.
+- Components used solely for login or normal business flows.
+- Third-party systems and out-of-scope assets.
+- Accounts, roles, tenants, and datasets to use.
+- Permitted and excluded techniques.
+- Time windows, contacts, and stop mechanisms.
+- Caps on traffic, concurrency, objects, and data.
+- Handling critical findings or unexpected real data.
+- Data cleanup and post-test state confirmation.
 
-Quyền kiểm thử ứng dụng không tự mở rộng sang nhà cung cấp email, thanh toán, định danh hoặc cloud. Tương tự, một redirect tới host khác không tự làm host đó trở thành mục tiêu.
+Permission to test an app does not extend to email, payment, identity, or cloud providers. Likewise, a redirect to another host does not automatically make that host in scope.
 
-### 4.2. Rules of engagement là hợp đồng vận hành
+### 4.2. Rules of engagement are an operational contract
 
-Bộ quy tắc cần đủ cụ thể để người kiểm thử biết phải làm gì khi một tình huống bất ngờ xuất hiện.
+Rules must be specific enough for testers to know what to do when surprises occur.
 
-| Nội dung | Ví dụ yêu cầu |
+| Item | Example requirement |
 | --- | --- |
-| Giới hạn tác động | Chỉ sử dụng đơn tổng hợp; không gửi đơn thật sang đối tác |
-| Bằng chứng dữ liệu | Dùng marker và đối tượng thử; không tải hàng loạt dữ liệu ngoài mục tiêu |
-| Tài khoản | Chỉ dùng tài khoản được cấp hoặc được phép tạo trong phạm vi |
-| Tương tác ngoài băng | Chỉ callback tới collector được kiểm soát |
-| Tạo tải | Chỉ theo ngân sách; thử nghiệm gây cạn tài nguyên không thuộc phạm vi thông thường |
-| Thay đổi trạng thái | Chỉ trên dữ liệu được đánh dấu; có phương án phục hồi phù hợp |
-| Duy trì truy cập | Không tự cài cơ chế tồn tại lâu dài hoặc thêm tài khoản ngoài kế hoạch |
-| Phát hiện vượt phạm vi | Dừng nhánh đó, giữ bằng chứng tối thiểu và thông báo |
-| Liên hệ khẩn cấp | Có người nhận, kênh và mục tiêu thời gian phản hồi |
-| Báo cáo | Quyền đọc, cách truyền, thời hạn lưu và xử lý secret |
+| Impact limits | Use only synthetic orders; send zero real orders to partners |
+| Data evidence | Use markers and test objects; do not bulk-download non-target data |
+| Accounts | Use only issued accounts or those allowed to be created in scope |
+| Out-of-band interactions | Callback only to controlled collectors |
+| Load generation | Within budget only; resource-exhaustion tests excluded from standard scope |
+| State mutations | Only on tagged test data; suitable recovery plan in place |
+| Persistence | Do not plant long-lived backdoors or unauthorized extra accounts |
+| Out-of-scope discoveries | Halt that branch, retain minimal evidence, and notify |
+| Emergency contact | Designated recipient, channel, and target response time |
+| Reporting | Read permissions, transmission method, retention, and secret handling |
 
-Nếu kiểm thử kỹ nghệ xã hội, kiểm tra mật khẩu hoặc hoạt động có tác động cao là mục tiêu riêng, chúng phải được xác định rõ. Không xem chúng là phần mặc định của mọi đợt pentest.
+If social engineering, password testing, or high-impact activities are distinct objectives, specify them explicitly. Never treat them as defaults of every pentest.
 
-### 4.3. Điều kiện dừng phải quan sát được
+### 4.3. Stop conditions must be observable
 
-Ví dụ điều kiện dừng gồm:
+Example stop conditions include:
 
-- Tương tác tới tài sản ngoài phạm vi.
-- Xuất hiện dữ liệu thật ngoài kế hoạch.
-- Chỉ số sức khỏe của môi trường vượt ngưỡng.
-- Tác động nghiệp vụ ngoài dữ liệu tổng hợp.
-- Người có trách nhiệm yêu cầu tạm dừng.
-- Không còn xác định được danh tính hoặc môi trường đang kiểm thử.
+- Interaction reaching out-of-scope assets.
+- Unexpected real data appearing.
+- Environment health metrics crossing thresholds.
+- Business effects outside synthetic data.
+- Responsible authority requests pause.
+- Inability to confirm active identity or target environment.
 
-> **PT-STOP-01:** Khi điều kiện dừng được xác nhận, công cụ và người kiểm thử phải ngừng tạo tương tác mới của nhánh liên quan trong thời hạn đã quy định, đồng thời thông báo và xử lý tác vụ đã bắt đầu theo kế hoạch.
+> **PT-STOP-01:** Once a stop condition is confirmed, tools and testers must cease generating new interactions on that branch within the defined limit, notify stakeholders, and handle already-started tasks per plan.
 
-Ví dụ dự án có thể đặt mục tiêu ngừng phát request mới trong 30 giây. Điều này không có nghĩa mọi job đã vào queue được hủy hoặc mọi tác động đã xảy ra được đảo ngược trong 30 giây; cần quy tắc riêng cho phần đó.
+For instance, a project might set a 30-second target to halt new requests. That does not mean queued jobs cancel or prior effects reverse in 30 seconds; define separate rules for those.
 
-### 4.4. Kiểm soát tác động ở cả ứng dụng đích
+### 4.4. Controlling impact at the target application too
 
-Giới hạn mạng của máy kiểm thử không ngăn ứng dụng đích gửi email hoặc gọi một hệ thống khác sau khi nhận đầu vào.
+Network limits on the tester's machine do not prevent the target app from emailing or calling external systems upon receiving input.
 
-Môi trường cần sử dụng dependency mô phỏng hoặc sandbox phù hợp, giới hạn egress và giám sát tác vụ nền. Mục tiêu là kiểm chứng một đường vi phạm bằng tác động đại diện, không tạo thiệt hại thật để chứng minh vấn đề.
+Environments need mocked or sandboxed dependencies, egress restrictions, and background-task monitoring. The goal is proving a violation path via representative effects, not causing real damage to demonstrate an issue.
 
-## 5. Chuẩn bị dữ liệu, danh tính và khả năng quan sát
+## 5. Preparing data, identities, and observability
 
-### 5.1. Ma trận danh tính
+### 5.1. Identity matrix
 
-| Tài khoản thử | Phạm vi | Mục đích |
+| Test account | Scope | Purpose |
 | --- | --- | --- |
-| A-requester | Tạo đơn trong tenant A | Kiểm tra quyền đối tượng và tự phê duyệt |
-| A-approver | Phê duyệt theo quy tắc trong tenant A | Kiểm tra ràng buộc phê duyệt |
-| A-reader | Chỉ đọc một tập đối tượng | Kiểm tra vượt quyền chức năng |
-| B-requester | Tạo đơn trong tenant B | Kiểm tra cô lập tenant |
-| Revoked-user | Quyền bị thu hồi có chủ đích | Kiểm tra vòng đời credential và phiên |
-| Integration-test | Tích hợp với quyền hạn chế | Kiểm tra quyền và message nghiệp vụ |
+| A-requester | Create orders in Tenant A | Test object permissions and self-approval |
+| A-approver | Approve per rules in Tenant A | Test approval constraints |
+| A-reader | Read-only on an object subset | Test functional privilege escalation |
+| B-requester | Create orders in Tenant B | Test tenant isolation |
+| Revoked-user | Intentionally revoked permissions | Test credential and session lifecycles |
+| Integration-test | Limited integration privileges | Test permissions and business messages |
 
-Các phiên, cookie jar và token cần được tách biệt. Trước các tình huống quan trọng, phải xác nhận đúng role và tenant đang được sử dụng.
+Isolate sessions, cookie jars, and tokens. Before critical scenarios, confirm exact active roles and tenants.
 
-Tài khoản quá rộng có thể làm mất khả năng đánh giá ranh giới. Kiểm thử chỉ bằng administrator không chứng minh người dùng thông thường bị giới hạn đúng.
+Over-privileged accounts destroy boundary evaluation. Testing solely as administrator does not prove standard users are properly restricted.
 
-### 5.2. Dữ liệu tổng hợp phải đủ ngữ nghĩa
+### 5.2. Synthetic data must carry sufficient semantics
 
-Cần có đơn ở những trạng thái khác nhau: bản nháp, chờ duyệt, đã duyệt, bị hủy và đã gửi. Mỗi đối tượng cần biết rõ tenant, chủ thể và phiên bản.
+Prepare orders across states: draft, pending approval, approved, canceled, and dispatched. Each object needs clear tenant, owner, and version.
 
-Dữ liệu tổng hợp phải cho phép xác minh kết quả, như một marker riêng của tenant B. Không cần dùng dữ liệu cá nhân thật để chứng minh truy cập chéo tenant.
+Synthetic data must allow verifying outcomes, such as a distinct marker for Tenant B. Never use real personal data to prove cross-tenant access.
 
-Cần gắn mã lần kiểm thử để tìm dữ liệu đã tạo và hỗ trợ dọn sau đó. Không dùng một mẫu “xóa tất cả” có thể chạm vào đối tượng ngoài phạm vi.
+Tag items with engagement IDs to locate created data and support cleanup. Never run a broad "delete all" pattern that might hit out-of-scope objects.
 
-### 5.3. Quan sát kết quả từ nhiều nguồn
+### 5.3. Observing outcomes from multiple sources
 
-Bằng chứng có thể gồm:
+Evidence can include:
 
-- Request/response đã lọc.
-- Trạng thái đối tượng qua giao diện kiểm tra được cho phép.
-- Audit của quyết định quyền và chuyển trạng thái.
-- Message, outbox hoặc lời gọi tới dependency mô phỏng.
-- Log hệ thống đã lọc và mã tương quan.
-- Chỉ số sức khỏe và tín hiệu dừng.
+- Filtered requests/responses.
+- Object state via authorized inspection interfaces.
+- Audits of permission decisions and state transitions.
+- Messages, outbox rows, or calls to simulated dependencies.
+- Filtered system logs and correlation IDs.
+- Health metrics and stop signals.
 
-Một mã HTTP không đủ cho mọi kết luận. API có thể trả lỗi sau khi đã tạo tác động hoặc trả thành công trong khi job về sau bị từ chối.
+One HTTP code cannot support every conclusion. APIs can return errors after mutating state or return success while downstream jobs reject later.
 
-Việc có quyền đọc bằng chứng nội bộ cần được xác định riêng. Không tự truy cập cơ sở dữ liệu hoặc hệ thống log ngoài phạm vi chỉ vì muốn xác minh một nghi vấn.
+Read permissions for internal evidence must be granted separately. Never access out-of-scope databases or log systems uninvited merely to confirm a suspicion.
 
-## 6. Thực hiện theo giả thuyết và tác động tối thiểu
+## 6. Executing by hypothesis and minimal impact
 
-### 6.1. Lập giả thuyết trước mỗi nhánh thử
+### 6.1. Formulate a hypothesis before each test branch
 
-Một giả thuyết nên nêu:
+A hypothesis should state:
 
-1. Kiểm soát nào có thể bị thiếu hoặc không nhất quán.
-2. Chủ thể nào có thể tiếp cận.
-3. Điều kiện dữ liệu và trạng thái.
-4. Tương tác có thể phân biệt đúng và sai.
-5. Bằng chứng tối thiểu cần thu.
-6. Điều kiện dừng và dọn kết quả.
+1. Which control may be missing or inconsistent.
+2. Which subject could reach it.
+3. Data and state conditions.
+4. Interactions distinguishing compliant vs. flawed behavior.
+5. Minimum evidence to capture.
+6. Stop and cleanup conditions.
 
-Ví dụ:
+Example:
 
-> Phê duyệt có thể chỉ gắn với mã đơn, trong khi nội dung đơn vẫn sửa được. Với đơn tổng hợp, kiểm tra việc thay đổi một trường trọng yếu sau phê duyệt có làm phê duyệt mất hiệu lực và có chặn bước gửi hay không.
+> Approval may bind only to order ID while order content stays editable. Using synthetic orders, test whether editing a material field after approval invalidates approval and blocks dispatch.
 
-Giả thuyết này đi thẳng vào bất biến nghiệp vụ, không yêu cầu một payload gây hại.
+This hypothesis targets a business invariant directly without requiring harmful payloads.
 
-### 6.2. Phân biệt dấu hiệu và xác nhận
+### 6.2. Distinguishing signals from confirmation
 
-Các dấu hiệu cần được phân tích:
+Signals requiring analysis:
 
-- Thay mã đối tượng nhận được response khác.
-- Một trường không được giao diện hiển thị vẫn được API nhận.
-- Thay đổi dữ liệu nhưng trạng thái phê duyệt không đổi.
-- Request lặp trả nhiều lần thành công.
-- Audit không xuất hiện trong cửa sổ quan sát ban đầu.
+- Changing an object ID returns a different response.
+- A field hidden in the UI is still accepted by the API.
+- Editing data leaves approval status unchanged.
+- Repeated requests return multiple successes.
+- Audits fail to appear within the initial observation window.
 
-Không vội kết luận chỉ từ dấu hiệu. Một response khác có thể là thông báo không tồn tại; hai response thành công có thể đại diện cho cùng một tác động idempotent.
+Do not jump to conclusions from a signal alone. A differing response might be a not-found notice; two success responses might represent one idempotent effect.
 
-Cần xác minh trên dữ liệu tổng hợp với oracle phù hợp: trạng thái bền vững, nội dung đối tượng hoặc số tác động ở dependency mô phỏng.
+Verify against synthetic data using proper oracles: durable state, object contents, or effect counts at simulated dependencies.
 
-### 6.3. Chứng minh đủ, không mở rộng không cần thiết
+### 6.3. Prove sufficiently without unnecessary expansion
 
-Nếu một marker trong tài liệu thử của tenant B đã chứng minh tenant A đọc được dữ liệu không được phép, không cần tải toàn bộ tài liệu của tenant B.
+If one marker inside Tenant B's test document proves Tenant A can read unauthorized data, do not download all Tenant B documents.
 
-Nếu một hành động trên đối tượng tổng hợp xác nhận role reader có quyền ghi ngoài policy, không cần lặp trên mọi bản ghi. Các biến thể nên được chọn để xác định phạm vi nguyên nhân và tiêu chí sửa, không tăng tác động chỉ để làm báo cáo ấn tượng.
+If one action on a synthetic object confirms a reader role holds unauthorized write access, do not repeat across every record. Select variants to establish root-cause scope and fix criteria rather than inflating impact just to make reports dramatic.
 
-Với phát hiện có khả năng gây gián đoạn hoặc không thể đảo ngược, có thể dừng ở bằng chứng đủ mạnh theo quy tắc đã thống nhất và ghi rõ giới hạn xác nhận. Không tự thực hiện tác động lớn để loại bỏ mọi bất định.
+For potentially disruptive or irreversible findings, stop at sufficiently strong evidence per agreed rules and document verification limits. Never cause major impact just to eliminate every shred of doubt.
 
-## 7. Ví dụ: kiểm chứng ràng buộc phê duyệt và nội dung
+## 7. Example: verifying approval and content binding
 
-### 7.1. Kiến trúc cần bảo vệ
+### 7.1. Architecture to protect
 
 ```mermaid
 flowchart LR
-    R["Người tạo tenant A"] --> A["API: xác thực và phân quyền"]
-    P["Người phê duyệt tenant A"] --> A
-    A --> O["Đơn với revision nội dung"]
-    A --> V["Phê duyệt gắn với revision"]
-    O --> C["Kiểm tra bất biến trước công bố"]
+    R["Tenant A requester"] --> A["API: auth and authz"]
+    P["Tenant A approver"] --> A
+    A --> O["Order with content revision"]
+    A --> V["Approval bound to revision"]
+    O --> C["Invariant check before dispatch"]
     V --> C
-    C --> Q["Outbox hoặc queue được kiểm soát"]
+    C --> Q["Controlled outbox or queue"]
     Q --> W["Worker"]
-    W --> S["Hệ thống nhận đơn mô phỏng"]
-    A --> L["Audit đã lọc"]
+    W --> S["Simulated order receiver"]
+    A --> L["Filtered audit"]
     C --> L
     W --> L
 ```
 
-Kiểm tra cần xác định điểm nào giữ quan hệ giữa nội dung, phê duyệt và tác động. Một cột trạng thái `APPROVED` riêng lẻ có thể không đủ nếu nội dung tiếp tục thay đổi.
+Testing must locate what enforces the link between content, approval, and side effects. A lone `APPROVED` status column may fail if content keeps changing.
 
-### 7.2. Kịch bản học tập
+### 7.2. Learning scenario
 
-Trong môi trường thử:
+In the test environment:
 
-1. Tạo một đơn tổng hợp với revision nội dung đã biết.
-2. Người khác phê duyệt đúng revision theo quyền được cấp.
-3. Thực hiện một thay đổi trọng yếu trong phạm vi phép thử.
-4. Quan sát hiệu lực phê duyệt và quyết định gửi.
-5. Đối chiếu revision, nội dung và số lần nhận tại hệ thống mô phỏng.
+1. Create a synthetic order with a known content revision.
+2. Another authorized person approves that exact revision.
+3. Make a material edit within test scope.
+4. Observe approval validity and dispatch decision.
+5. Reconcile revision, content, and received counts at the simulated system.
 
-Thiết kế có thể chọn khóa sửa sau phê duyệt hoặc cho sửa nhưng bắt phê duyệt lại. Điều cần chứng minh là tác động được phép luôn gắn với nội dung đã được chấp thuận, không bắt buộc mọi hệ thống dùng cùng một giao diện.
+Designs may lock editing post-approval or allow edits while requiring re-approval. What must be proven is that authorized effects always bind to approved content, without forcing every system to use identical UIs.
 
-> **PT-VERSION-01:** Phê duyệt chỉ được cấp hiệu lực cho nội dung hoặc revision đã được quyết định. Nội dung trọng yếu thay đổi không được tiếp tục sử dụng phê duyệt cũ để tạo tác động mới, trừ quy tắc ngoại lệ đã được xác định rõ.
+> **PT-VERSION-01:** Approvals hold validity only for the decided content or revision. Material content changes must not reuse old approvals to create new effects unless governed by explicitly defined exception rules.
 
-### 7.3. Chuỗi thiếu sót có thể tạo tác động lớn hơn từng dấu hiệu
+### 7.3. Chained gaps can create greater impact than isolated signals
 
-Giả sử phép thử quan sát được đồng thời:
+Suppose testing observes simultaneously:
 
-- Đơn vẫn giữ trạng thái đã duyệt sau thay đổi trọng yếu.
-- Bản phê duyệt không được đối chiếu với revision hiện tại.
-- Worker gửi nội dung mới tới hệ thống mô phỏng.
+- The order retains approved status after a material edit.
+- Approval is not reconciled against the current revision.
+- The worker dispatches new content to the simulated receiver.
 
-Khi đó có bằng chứng về đường vi phạm toàn vẹn phê duyệt trong phạm vi dữ liệu thử. Không nên tách thành những ghi chú nhỏ mà bỏ mất tác động kết hợp.
+That proves an approval-integrity violation path within test data scope. Never split it into minor notes losing sight of combined impact.
 
-Ngược lại, nếu mới quan sát được trạng thái giao diện không đổi nhưng chưa có bằng chứng bước gửi chấp nhận nội dung mới, phải ghi rõ phần đã biết và phần còn cần xác minh. Không suy diễn cả chuỗi là thành công.
+Conversely, if you only saw the UI state stay unchanged without proving dispatch accepts new content, record clearly what is known and what remains to verify. Never infer the entire chain succeeded.
 
-### 7.4. Yêu cầu sửa phải bảo vệ bất biến
+### 7.4. Fix requirements must protect invariants
 
-Một logic phòng vệ minh họa:
+Illustrative defensive logic:
 
 ```text
 beforeDispatch(order, currentApproval):
@@ -296,242 +296,242 @@ beforeDispatch(order, currentApproval):
     commitDispatchIntentWithConcurrencyProtection(order)
 ```
 
-Mã giả không tự tạo tính nguyên tử. Thiết kế phải xác định cách ngăn nội dung đổi giữa lúc kiểm tra và ghi ý định gửi, cùng cách xử lý retry và thông điệp cũ.
+Pseudocode does not confer atomicity. Designs must define how content is prevented from changing between check and dispatch-intent commit, plus handling of retries and stale messages.
 
-Kiểm thử lại nên bao gồm sửa nội dung, gửi lặp, hủy đồng thời và worker chạy lại, thay vì chỉ kiểm tra giao diện đã ẩn nút sửa.
+Retesting should cover content edits, duplicate dispatches, concurrent cancellations, and worker reruns rather than merely checking if the UI hid an edit button.
 
-## 8. Các chiều kiểm thử quan trọng ngoài ví dụ
+## 8. Key testing dimensions beyond the example
 
-### 8.1. Xác thực và vòng đời quyền
+### 8.1. Authentication and permission lifecycles
 
-Đánh giá credential thiếu, hết hạn, sai đối tượng nhận hoặc bị thu hồi theo cơ chế thực tế. Không chỉ kiểm tra form đăng nhập.
+Evaluate missing, expired, wrong-audience, or revoked credentials against real mechanisms. Do not test only the login form.
 
-Ví dụ:
+Example:
 
-> **PT-REVOKE-01:** Trong phạm vi các thao tác mới đã xác định, thu hồi quyền phải có hiệu lực trong tối đa 60 giây kể từ mốc nguồn quyền có thẩm quyền xác nhận. Session, cache và đường tích hợp liên quan phải tuân theo giới hạn đó.
+> **PT-REVOKE-01:** Within defined new operations, permission revocation must take effect within at most 60 seconds from confirmation by the authoritative source. Sessions, caches, and integration paths must obey that limit.
 
-Phạm vi phiên đã mở, job đã nhận hoặc tác động đang thực hiện cần được quy định riêng. Không suy ra có thể thu hồi dữ liệu đã tải hoặc đảo ngược lời gọi đã hoàn tất.
+Handling open sessions, queued jobs, or in-flight effects needs separate rules. Never assume already-downloaded data can be recalled or completed calls undone.
 
-### 8.2. Phân quyền đối tượng và chức năng
+### 8.2. Object and functional authorization
 
-Kiểm tra cả hai chiều:
+Test both axes:
 
-- Chủ thể có quyền với loại hành động nhưng sai đối tượng hoặc tenant.
-- Chủ thể có thể đọc đối tượng nhưng không có quyền thực hiện hành động.
+- Subject authorized for action type yet wrong object or tenant.
+- Subject able to read object yet unauthorized to execute action.
 
-Các endpoint đọc, sửa, tải file, xem trạng thái, chạy lại và hủy đều có thể cần kiểm tra. ID khó đoán không thay thế phân quyền.
+Read, edit, download, status, rerun, and cancel endpoints may all require checks. Unguessable IDs do not replace authorization.
 
-Thuộc tính như tenant, người tạo, người phê duyệt hoặc trạng thái không được tự trở thành sự thật chỉ vì client gửi lên.
+Attributes like tenant, creator, approver, or state never become facts merely because clients send them.
 
-### 8.3. Đầu vào, giao tiếp và cấu hình
+### 8.3. Inputs, communications, and configuration
 
-Theo rủi ro, có thể cần kiểm tra các đường xử lý đầu vào, tải file, URL, hiển thị trình duyệt, proxy và bề mặt quản trị.
+Depending on risk, inspect input handlers, file uploads, URLs, browser rendering, proxies, and administrative surfaces.
 
-Phương pháp cần giới hạn theo bằng chứng mong đợi và môi trường:
+Methods must stay bounded to expected evidence and environment:
 
-- Dữ liệu tổng hợp để đánh giá ý nghĩa truy vấn.
-- Marker vô hại và trình duyệt thử cho ngữ cảnh hiển thị.
-- Collector được kiểm soát cho tương tác ngoài băng.
-- File thử có kích thước và nội dung được giới hạn.
-- Phép thử đường truy cập quản trị từ vị trí đã được cho phép.
+- Synthetic data to test query semantics.
+- Harmless markers and test browsers for rendering contexts.
+- Controlled collectors for out-of-band interactions.
+- Bounded test file sizes and contents.
+- Admin access probes from authorized vantage points.
 
-Một header thiếu hoặc một lỗi xử lý đầu vào là dữ kiện cần ngữ cảnh. Phát hiện phải giải thích tác động và điều kiện, không chỉ lặp thông báo của công cụ.
+A missing header or input quirk is a fact needing context. Findings must explain impact and conditions rather than pasting tool messages.
 
-### 8.4. Bất đồng bộ, lặp và cạnh tranh
+### 8.4. Asynchrony, duplication, and concurrency
 
-Cần xem xét request trùng, message trễ, worker chạy lại và thay đổi trạng thái đồng thời.
+Examine duplicate requests, delayed messages, worker retries, and concurrent state transitions.
 
-> **PT-STATE-01:** Các thử nghiệm lặp hoặc cạnh tranh được phê duyệt phải không tạo tác động vượt quy tắc nghiệp vụ. Kết luận phải đối chiếu trạng thái bền vững và dependency mô phỏng, không chỉ số response thành công.
+> **PT-STATE-01:** Approved duplicate or concurrent tests must create zero effects exceeding business rules. Conclusions must reconcile durable state and simulated dependencies rather than counting success responses.
 
-Một thử nghiệm đồng thời có giới hạn không chứng minh mọi race condition đều bị loại bỏ. Nó tạo bằng chứng cho kịch bản đã thử và có thể giúp xác định cần review sâu cơ chế nhất quán.
+Bounded concurrency testing does not prove every race condition is gone. It yields evidence for tested scenarios and flags whether deeper consistency reviews are needed.
 
-Nếu xử lý bất đồng bộ, cửa sổ quan sát và trạng thái hoàn tất cần được định nghĩa. Không thấy tác động ngay lập tức chưa đủ kết luận sẽ không có tác động về sau.
+Under async handling, define observation windows and completion states. Seeing no immediate effect does not prove no effect occurs later.
 
-### 8.5. Logging và phản ứng vận hành
+### 8.5. Logging and operational response
 
-Kiểm thử có thể xác nhận:
+Testing can verify:
 
-- Quyết định quyền và thay đổi trạng thái có audit phù hợp.
-- Sự kiện quan trọng có thể liên kết với danh tính và đối tượng.
-- Secret hoặc dữ liệu nhạy cảm không lọt vào log được chia sẻ.
-- Cảnh báo được gửi tới đúng người trong thời hạn đã định.
-- Runbook xác định được workload, credential và dữ liệu liên quan.
+- Permission decisions and state transitions have proper audits.
+- Key events link to identities and objects.
+- Secrets or sensitive data do not enter shared logs.
+- Alerts reach right recipients within defined deadlines.
+- Runbooks identify relevant workloads, credentials, and data.
 
-Phát hiện lỗ hổng và đánh giá khả năng phát hiện là hai mục tiêu khác nhau. Nếu đánh giá cảnh báo nằm trong phạm vi, phải nêu điều kiện, kênh và mốc thời gian; không tự kết luận hệ thống phát hiện kém khi mục tiêu đó chưa được thiết kế.
+Finding vulnerabilities and evaluating detection capability are distinct goals. If alert evaluation is in scope, specify conditions, channels, and timelines; never declare detection poor when that objective was never designed.
 
-Không tự tắt audit hoặc thay chính sách bảo vệ chỉ để giảm nhiễu. Nếu cần cấu hình riêng cho môi trường thử, phải ghi rõ hệ quả đối với kết luận.
+Never disable audits or weaken protective policies just to cut noise. If test environments need custom settings, record consequences for conclusions.
 
-## 9. Bằng chứng, báo cáo và quản lý phát hiện
+## 9. Evidence, reporting, and finding management
 
-### 9.1. Thu thập bằng chứng tối thiểu đủ dùng
+### 9.1. Collecting minimal sufficient evidence
 
-> **PT-EVID-01:** Bằng chứng phải đủ tái hiện hoặc xác minh phát hiện trên đối tượng được phép, đồng thời không làm mở rộng quyền tiếp cận credential, dữ liệu hoặc hệ thống ngoài phạm vi.
+> **PT-EVID-01:** Evidence must suffice to reproduce or verify findings on authorized targets without expanding access to out-of-scope credentials, data, or systems.
 
-Hồ sơ nên có:
+Records should include:
 
-- ID phát hiện và yêu cầu liên quan.
-- Build, cấu hình, môi trường và thời gian.
-- Vị trí ban đầu, danh tính logic, role và tenant.
-- Điều kiện dữ liệu cùng các bước cần thiết.
-- Request/response đã lọc hoặc tham chiếu bằng chứng.
-- Kết quả mong đợi và kết quả quan sát.
-- Tác động đã xác nhận và phần chỉ là giả thuyết.
-- Nguyên nhân thiết kế hoặc triển khai nếu có căn cứ.
-- Mức ưu tiên, chủ sở hữu và tiêu chí kiểm thử lại.
+- Finding ID and related requirements.
+- Build, configuration, environment, and timestamp.
+- Starting position, logical identity, role, and tenant.
+- Data conditions and required steps.
+- Filtered requests/responses or evidence references.
+- Expected vs. observed outcomes.
+- Confirmed impact and parts that remain hypotheses.
+- Design or implementation root cause if grounded.
+- Priority, owner, and retest criteria.
 
-Ảnh chụp, log, trace và request tái hiện có thể chứa token hoặc dữ liệu nhạy cảm. Cần phân loại, giới hạn quyền đọc và làm sạch trước khi chia sẻ.
+Screenshots, logs, traces, and reproduction requests may contain tokens or sensitive data. Classify, restrict read access, and sanitize before sharing.
 
-Không đính kèm credential còn hiệu lực để người khác “thử cho nhanh”. Dùng placeholder và nguồn cấp danh tính được kiểm soát cho việc tái hiện.
+Never attach live valid credentials so others can "test quickly." Use placeholders and controlled identity provisioning for reproduction.
 
-### 9.2. Viết phát hiện theo kịch bản và tác động
+### 9.2. Writing findings by scenario and impact
 
-Ví dụ minh họa:
+Illustrative example:
 
-> **F-PT-03 — Phê duyệt cũ vẫn có thể cấp phép gửi nội dung đơn đã sửa.** Với đơn tổng hợp trong tenant A, requester thay đổi trường trọng yếu sau khi approver đã duyệt revision trước. Hệ thống vẫn cho worker gửi nội dung mới tới dependency mô phỏng mà không có phê duyệt tương ứng. Đường thử cho thấy bất biến gắn phê duyệt với nội dung chưa được thực thi ở điểm công bố tác động.
+> **F-PT-03 — Old approval can still authorize dispatching modified order content.** With synthetic orders in Tenant A, the requester edits material fields after the approver approved a prior revision. The system still lets the worker send new content to the simulated dependency without a matching approval. The test path shows the content-binding approval invariant is unenforced at effect publication.
 
-Bằng chứng cần đối chiếu revision trước/sau, bản phê duyệt và lời gọi ra hệ thống mô phỏng. Nếu chỉ có màn hình hiển thị trạng thái, chưa đủ để khẳng định toàn bộ tác động.
+Evidence must reconcile before/after revisions, approval records, and outbound calls to the simulated system. A UI status screenshot alone cannot confirm full impact.
 
-Đề xuất xử lý nên nêu bất biến và điểm thực thi: ràng buộc phê duyệt với nội dung, cập nhật hiệu lực khi sửa và chống xung đột trước gửi. Câu “tăng kiểm tra đầu vào” không mô tả đúng nguyên nhân.
+Remediation proposals should name the invariant and enforcement point: bind approvals to content, invalidate upon edit, and guard against races before dispatch. "Strengthen input validation" misidentifies the root cause.
 
-### 9.3. Mức độ và độ tin cậy là hai thuộc tính
+### 9.3. Severity and confidence are distinct attributes
 
-Mức độ xét tác động, điều kiện tiếp cận, phạm vi dữ liệu, đặc quyền ban đầu và khả năng phục hồi. Độ tin cậy xét chất lượng bằng chứng.
+Severity evaluates impact, reachability, data scope, initial privileges, and recoverability. Confidence evaluates evidence quality.
 
-Một dấu hiệu có tác động tiềm năng lớn nhưng chưa xác minh cần được ưu tiên làm rõ; không tự biến thành một sự cố đã xảy ra. Một phát hiện đã xác nhận với phạm vi nhỏ cũng không nên bị nâng mức chỉ để nhấn mạnh.
+An unverified high-potential signal requires priority clarification rather than turning into a confirmed incident. A confirmed narrow-scope finding likewise should not be inflated just for emphasis.
 
-Nếu dùng thang điểm kỹ thuật, cần bổ sung ngữ cảnh nghiệp vụ. Không dùng một con số thay cho mô tả ai làm được gì và tài sản nào bị ảnh hưởng.
+When using technical scoring scales, add business context. Never use one score in place of explaining who can do what and which assets are affected.
 
-### 9.4. Phân biệt kết quả kiểm thử
+### 9.4. Distinguishing test outcomes
 
-Các trạng thái hữu ích gồm:
+Useful statuses include:
 
-- Phát hiện đã xác nhận.
-- Dấu hiệu cần xác minh.
-- Không tái hiện được trong điều kiện hiện tại.
-- False positive có bằng chứng giải thích.
-- Kịch bản đạt tiêu chí trong phạm vi đã thử.
-- Chưa kiểm tra hoặc bị giới hạn.
-- Bị dừng do điều kiện vận hành.
+- Confirmed finding.
+- Signal needing verification.
+- Not reproducible under current conditions.
+- False positive with explanatory evidence.
+- Scenario passed criteria within tested scope.
+- Untested or restricted.
+- Halted due to operational conditions.
 
-Không tái hiện được không tự đồng nghĩa false positive. Có thể khác phiên, dữ liệu, revision, thời gian hoặc đường đi.
+Not reproducible does not mean false positive. Sessions, data, revisions, timing, or paths may differ.
 
-Một phát hiện được đóng do chấp nhận rủi ro cũng không được báo thành “đã sửa”. Trạng thái kỹ thuật và quyết định quản trị cần được phân biệt.
+A finding closed via risk acceptance must also not be reported as "fixed." Keep technical status separate from governance decisions.
 
-### 9.5. Báo cáo cần phục vụ nhiều người đọc
+### 9.5. Reports must serve multiple readers
 
-Phần đầu nên nêu tác động chính, phạm vi, giới hạn và quyết định cần thực hiện. Phần kỹ thuật giữ bằng chứng, điều kiện và tiêu chí xác minh.
+Executive sections highlight key impacts, scope, limits, and needed decisions. Technical sections retain evidence, conditions, and verification criteria.
 
-Danh mục thao tác và ranh giới đã thử giúp người đọc hiểu độ bao phủ. Số request hoặc số ngày thực hiện không tự thể hiện mức đảm bảo.
+Inventories of tested operations and boundaries clarify coverage. Request counts or engagement days do not measure assurance.
 
-Thông tin credential, mẫu dữ liệu hoặc chi tiết nhạy cảm cần được chia sẻ theo quyền và thời hạn. Kho báo cáo không nên trở thành nguồn rò rỉ mới.
+Credentials, sample data, or sensitive details must be shared under defined permissions and retention. Report repositories must not become new leak sources.
 
-## 10. Truy vết yêu cầu, xử lý và kiểm thử lại
+## 10. Requirement traceability, remediation, and retesting
 
-### 10.1. Ma trận tham chiếu
+### 10.1. Reference matrix
 
-| ID yêu cầu | Rủi ro | Điểm kiểm soát hoặc kiểm thử | Tiêu chí chấp nhận tiêu biểu |
+| Requirement ID | Risk | Control or test point | Typical acceptance criteria |
 | --- | --- | --- | --- |
-| PT-SCOPE-01 | Vượt quyền thực hiện | Kế hoạch và kiểm soát mục tiêu | Tài sản mới hoặc redirect ngoài phạm vi không bị tự tiếp tục kiểm thử |
-| PT-STOP-01 | Tác động vượt ngân sách | Runner, người điều phối và giám sát | Trigger dừng làm ngừng tương tác mới đúng thời hạn; tác vụ đang chạy được xử lý theo kế hoạch |
-| PT-TENANT-01 | Truy cập chéo tenant | API, file và trạng thái đối tượng | Tài khoản tenant A không đọc hoặc sửa dữ liệu thử tenant B |
-| PT-ROLE-01 | Vượt quyền chức năng hoặc tự duyệt | Ma trận quyền và workflow | Người tạo hoặc reader không thực hiện thao tác bị cấm |
-| PT-VERSION-01 | Phê duyệt không gắn nội dung | Chuyển trạng thái và điểm gửi | Nội dung mới không dùng phê duyệt cũ trái quy tắc |
-| PT-STATE-01 | Lặp tác động và race | API, queue, worker và dependency mô phỏng | Tác động không vượt bất biến trong các kịch bản đã định |
-| PT-REVOKE-01 | Quyền tiếp tục có hiệu lực ngoài hạn | Phiên, cache và điểm phân quyền | Thao tác mới bị từ chối sau giới hạn thu hồi đã chọn |
-| PT-OBS-01 | Thiếu audit hoặc lộ dữ liệu | Log, audit và cảnh báo | Truy được sự kiện; secret thử nghiệm không xuất hiện ngoài chính sách |
-| PT-EVID-01 | Bằng chứng làm tăng rủi ro | Kho báo cáo và quy trình chia sẻ | Request tái hiện không chứa credential còn hiệu lực; quyền đọc đúng phạm vi |
-| PT-RETEST-01 | Đóng phát hiện khi chưa khắc phục đủ | Quy trình kiểm thử lại | Kịch bản gốc và biến thể liên quan đạt trên build được xác định |
-| PT-RESTORE-01 | Dữ liệu và tác vụ thử còn gây tác động | Runbook dọn và phục hồi | Dữ liệu, tài khoản và công việc được xử lý theo kế hoạch; không bỏ sót tác động ngoài hệ thống |
+| PT-SCOPE-01 | Exceeding testing authority | Plan and target controls | New assets or out-of-scope redirects are not auto-tested |
+| PT-STOP-01 | Out-of-budget impact | Runners, orchestrators, and monitors | Stop trigger halts new probes on schedule; running tasks handled per plan |
+| PT-TENANT-01 | Cross-tenant access | APIs, files, and object states | Tenant A account cannot read or edit Tenant B test data |
+| PT-ROLE-01 | Functional escalation or self-approval | Permission matrix and workflow | Requesters or readers cannot perform forbidden actions |
+| PT-VERSION-01 | Unbound approval content | State transitions and dispatch point | New content cannot reuse old approvals against rules |
+| PT-STATE-01 | Duplicate effects and races | APIs, queues, workers, and simulated deps | Effects never exceed invariants in defined scenarios |
+| PT-REVOKE-01 | Privileges linger past limit | Sessions, caches, and authz points | New actions denied past chosen revocation window |
+| PT-OBS-01 | Missing audits or data leaks | Logs, audits, and alerts | Events traceable; canary secrets absent outside policy |
+| PT-EVID-01 | Evidence increases risk | Report store and sharing flow | Reproduction requests omit live credentials; scoped read rights |
+| PT-RETEST-01 | Closing under-fixed findings | Retest process | Original scenario and related variants pass on target build |
+| PT-RESTORE-01 | Test data/tasks keep causing effects | Cleanup and recovery runbook | Data, accounts, and jobs handled per plan without missed external effects |
 
-Các ID bổ sung cần được đặc tả đầy đủ với chủ sở hữu, thời hạn, bằng chứng và phạm vi. Bảng không thay thế mô tả chi tiết từng hành vi.
+Additional IDs need full specs with owners, deadlines, evidence, and scope. Tables do not replace detailed behavioral specs.
 
-### 10.2. Sửa theo nguyên nhân thay vì chỉ chặn biểu hiện
+### 10.2. Fix root causes instead of blocking symptoms alone
 
-Một lỗi quyền có thể xuất hiện ở nhiều endpoint cùng dùng một dịch vụ. Một lỗi workflow có thể xuất hiện qua API, job chạy lại và công cụ hỗ trợ.
+An authorization bug can span multiple endpoints sharing one service. A workflow flaw can span APIs, retry jobs, and support tools.
 
-Nhóm xử lý cần xác định nguyên nhân chung và phạm vi ảnh hưởng. Việc chặn một mẫu request ở proxy có thể giảm một đường tiếp cận, nhưng không tự chứng minh lớp nghiệp vụ đã giữ bất biến.
+Remediation teams must locate shared root causes and blast radius. Blocking one request pattern at a proxy reduces one access vector yet does not prove business layers preserve invariants.
 
-Đề xuất nên phân biệt:
+Recommendations should distinguish:
 
-- Biện pháp hạn chế tác động tạm thời.
-- Thay đổi sửa nguyên nhân.
-- Hành động với dữ liệu, credential hoặc tác động đã xảy ra.
-- Kiểm thử hồi quy cần duy trì.
+- Temporary impact-limiting mitigations.
+- Root-cause changes.
+- Actions for already-affected data, credentials, or side effects.
+- Regressions to maintain.
 
-### 10.3. Tiêu chí kiểm thử lại
+### 10.3. Retest criteria
 
-> **PT-RETEST-01:** Phát hiện chỉ được xác nhận đã khắc phục khi kịch bản vi phạm không còn thành công trên bản và cấu hình xác định, các đường liên quan được kiểm tra theo phạm vi nguyên nhân, và hành vi hợp lệ vẫn hoạt động.
+> **PT-RETEST-01:** Findings are confirmed remediated only when the violating scenario no longer succeeds on the defined build and configuration, related paths are verified across root-cause scope, and legitimate behavior keeps working.
 
-Với ví dụ phê duyệt, cần kiểm tra:
+For the approval example, check:
 
-- Thay đổi nội dung trọng yếu sau duyệt.
-- Quyền tự duyệt hoặc role sai.
-- Gửi lại message cũ.
-- Sửa hoặc hủy đồng thời với công bố.
-- Luồng tạo, duyệt và gửi hợp lệ.
+- Material content edits after approval.
+- Self-approval or wrong roles.
+- Replaying old messages.
+- Editing or canceling concurrently with dispatch.
+- Valid create, approve, and dispatch flow.
 
-Nếu môi trường khác hoặc dữ liệu không cho phép tái hiện, báo rõ giới hạn. Không dùng “endpoint không trả response cũ” làm bằng chứng sửa nếu thay đổi là do phiên hết hạn.
+If differing environments or missing data block reproduction, state limits clearly. Never cite "endpoint stopped returning old response" as proof of fix if the change came from an expired session.
 
-### 10.4. Quyết định phát hành và rủi ro còn lại
+### 10.4. Release decisions and residual risks
 
-Quyết định cần xét phát hiện, phần chưa kiểm tra, độ tin cậy, biện pháp giảm thiểu và policy dự án. Không chỉ nhìn số finding mới.
+Decisions weigh findings, untested areas, confidence, mitigations, and project policy—not merely new finding counts.
 
-Chấp nhận rủi ro cần có kịch bản, tài sản, lý do, người có thẩm quyền, phạm vi, thời hạn và kế hoạch theo dõi. Người kiểm thử không tự có quyền chấp nhận mọi rủi ro chỉ vì viết báo cáo.
+Risk acceptance requires scenario, assets, rationale, authority, scope, expiration, and monitoring plan. Testers hold no automatic authority to accept risks simply by authoring reports.
 
-Phát hiện cũ không tự được miễn xử lý. Nếu nó vẫn vi phạm điều kiện phát hành, cần khắc phục hoặc quyết định rủi ro phù hợp.
+Legacy findings are not automatically exempted. If they still violate release conditions, remediate or issue an explicit risk decision.
 
-## 11. Đưa penetration testing vào vòng đời phát triển
+## 11. Embedding penetration testing in the development lifecycle
 
-### 11.1. Chuẩn bị từ giai đoạn yêu cầu và thiết kế
+### 11.1. Preparation from requirements and design phases
 
-Xác định các bất biến và tình huống sẽ cần kiểm chứng trước khi triển khai. Thiết kế khả năng tạo dữ liệu tổng hợp, phân tách tenant, quan sát trạng thái và liên kết audit.
+Identify invariants and scenarios needing verification prior to implementation. Design synthetic data generation, tenant separation, state observability, and audit correlation.
 
-Nếu yêu cầu không thể kiểm chứng qua giao diện, chọn bằng chứng bổ sung từ review, cấu hình hoặc diễn tập. Không ép một đợt pentest trả lời mọi câu hỏi về khóa, backup hoặc nguồn gốc build.
+If requirements cannot be verified via interfaces, pick alternate evidence from reviews, configs, or drills. Do not force a pentest to answer every question about keys, backups, or build provenance.
 
-### 11.2. Khi đã có bản tích hợp
+### 11.2. Once integrated builds exist
 
-Kiểm thử cần bản đủ ổn định để đi qua các luồng trọng yếu. Tài khoản, fixture, dependency mô phỏng và cơ chế dừng phải sẵn sàng.
+Testing needs builds stable enough to traverse key flows. Accounts, fixtures, mocked dependencies, and stop mechanisms must be ready.
 
-Một thay đổi nhạy cảm có thể được kiểm thử tập trung. Phạm vi cần bao gồm cả các giả định và đường liên quan bị ảnh hưởng, không chỉ endpoint mới.
+Sensitive changes can receive focused testing. Scope covers impacted assumptions and related paths, not merely the new endpoint.
 
-Định danh artifact, cấu hình và policy giúp liên kết phát hiện với sản phẩm thực tế. Một lần kiểm thử bản cũ không tự chứng minh bản mới đạt.
+Artifact, config, and policy identifiers tie findings to real software. Testing an old build does not prove a new build passes.
 
-### 11.3. Sau sửa và trong vận hành
+### 11.3. Post-fix and in operations
 
-Duy trì các kịch bản đã phát hiện như kiểm thử hồi quy ở mức phù hợp. Không nhất thiết lặp toàn bộ hoạt động thủ công cho mọi commit, nhưng không để lỗi cùng nguyên nhân xuất hiện lại mà không có kiểm soát.
+Preserve discovered scenarios as regressions at appropriate layers. Repeating every manual test on every commit is unnecessary, yet never let same-cause defects return unchecked.
 
-Cần xem xét kiểm thử lại khi đổi mô hình quyền, luồng phê duyệt, tenant, nguồn danh tính, proxy, API, dependency hoặc quy trình phục hồi. Sự cố thực tế cũng có thể làm thay đổi giả thuyết và mục tiêu.
+Re-evaluate testing when changing permission models, approval flows, tenants, identity sources, proxies, APIs, dependencies, or recovery processes. Real incidents can also shift hypotheses and objectives.
 
-Nếu một phần kiểm thử diễn ra trên môi trường đang phục vụ, nó phải có phạm vi và kiểm soát riêng phù hợp. Quyền thử ở môi trường cô lập không tự áp dụng cho production.
+If part of testing touches serving environments, enforce dedicated scope and controls. Permission to test in isolation never carries over to production.
 
-### 11.4. Đo hiệu quả theo khả năng giảm rủi ro
+### 11.4. Measuring effectiveness by risk reduction
 
-Các chỉ số có ích gồm:
+Useful metrics include:
 
-- Tỷ lệ kịch bản rủi ro quan trọng đã có kết quả và bằng chứng.
-- Số ranh giới hoặc thao tác còn chưa kiểm chứng.
-- Thời gian xác minh, xử lý và kiểm thử lại theo mức tác động.
-- Tỷ lệ nguyên nhân được sửa trên các đường liên quan.
-- Số ngoại lệ hết hạn.
-- Số lỗi cùng nguyên nhân xuất hiện lại.
-- Mức độ truy vết giữa yêu cầu, phát hiện và kiểm thử hồi quy.
+- Rate of critical risk scenarios with evidenced results.
+- Unverified boundaries or operations remaining.
+- Verification, remediation, and retest times by impact tier.
+- Rate of root causes fixed across related paths.
+- Expired exceptions.
+- Recurring defects sharing root causes.
+- Traceability among requirements, findings, and regressions.
 
-Không dùng “không có finding” hoặc “càng nhiều finding càng tốt” làm mục tiêu duy nhất. Cả hai có thể khuyến khích báo cáo thiếu trung thực hoặc tăng tác động không cần thiết.
+Never use "zero findings" or "as many findings as possible" as sole targets. Both incentivize dishonest reporting or unnecessary impact.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Một nền tảng nhiều tenant cho phép tạo yêu cầu thay đổi thông tin giao hàng, phê duyệt và gửi sang đối tác. Nhóm phát triển đã chạy scanner và muốn thực hiện một đợt kiểm thử xâm nhập trước phát hành.
+A multi-tenant platform lets users create delivery-change requests, approve them, and send them to partners. The dev team ran scanners and wants a pre-release penetration test.
 
-Hãy xây dựng:
+Develop:
 
-1. Tài sản, chủ thể và ít nhất sáu bất biến bảo mật.
-2. Mục tiêu kiểm thử cùng giả định về quyền ban đầu.
-3. Phạm vi, phần loại trừ, quy tắc tương tác và điều kiện dừng.
-4. Ma trận danh tính của hai tenant cùng dữ liệu tổng hợp theo trạng thái.
-5. Sáu giả thuyết, gồm truy cập chéo tenant, tự duyệt, sửa sau duyệt và message lặp.
-6. Bằng chứng tối thiểu để xác nhận từng giả thuyết mà không tạo tác động thật.
-7. Một phát hiện mẫu có điều kiện, tác động, nguyên nhân và tiêu chí đóng.
-8. Ma trận truy vết từ yêu cầu tới điểm thực thi và kiểm thử lại.
-9. Kế hoạch dọn dữ liệu, xử lý tác vụ còn chạy và xác nhận phục hồi.
+1. Assets, subjects, and at least six security invariants.
+2. Test objectives alongside initial privilege assumptions.
+3. Scope, exclusions, rules of engagement, and stop conditions.
+4. Identity matrix across two tenants plus synthetic data across states.
+5. Six hypotheses, including cross-tenant access, self-approval, post-approval edits, and duplicate messages.
+6. Minimum evidence confirming each hypothesis without creating real effects.
+7. One sample finding with conditions, impact, root cause, and closure criteria.
+8. Traceability matrix from requirements to enforcement points and retesting.
+9. Data cleanup, active-task handling, and recovery verification plan.
 
-Kế hoạch cần giải thích được ai được phép thử điều gì, bằng chứng nào xác nhận một đường vi phạm và điều gì giới hạn kết luận. Khi các câu trả lời gắn với rủi ro, kiến trúc và hành vi đo được, penetration testing trở thành một phần có thể kiểm chứng của yêu cầu bảo mật trong suốt vòng đời phát triển.
+The plan must explain who is allowed to test what, what evidence confirms a violation path, and what bounds conclusions. When answers link risks, architecture, and measurable behavior, penetration testing becomes a verifiable part of security requirements across the development lifecycle.

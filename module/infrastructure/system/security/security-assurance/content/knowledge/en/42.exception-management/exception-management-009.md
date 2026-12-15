@@ -1,553 +1,555 @@
-# Đóng exception: Chấm dứt ngoại lệ bảo mật bằng kiểm chứng và quyết định có trách nhiệm
+# Closing Exceptions: Terminating Security Exceptions Through Verification and Accountable Decisions
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **đóng exception** (kết thúc hồ sơ ngoại lệ) trong **exception management** và phân biệt nó với việc ngoại lệ **hết hạn**, **được thu hồi**, **được gia hạn**, **được thay thế**, **được chấp nhận rủi ro** hoặc **chưa còn áp dụng**.
-- Xác định điều kiện đóng một ngoại lệ theo **security requirement, control baseline, phạm vi tài sản, lý do ban đầu, rủi ro còn lại, thời hạn và điều kiện phê duyệt**.
-- Thiết kế quy trình **remediation → verification → risk assessment → approval → closure → monitoring** với trách nhiệm rõ ràng, phân quyền phù hợp và bằng chứng có thể kiểm toán.
-- Đánh giá **design effectiveness** và **operating effectiveness** sau khắc phục; tránh đánh dấu đóng chỉ vì đã tạo ticket, merge pull request, triển khai policy hoặc vendor thông báo “fixed”.
-- Tạo **closure evidence package** có dữ liệu trước/sau, phương pháp kiểm, kết quả quan sát, thời điểm, source provenance, coverage, người đánh giá độc lập và điều kiện mở lại.
-- Quản lý các trường hợp **không còn áp dụng, decommission, chuyển phạm vi, superseded, compensating control, expiry** mà không xóa rủi ro hoặc nghĩa vụ pháp lý/hợp đồng đang tồn tại.
-- Xây dựng bảng trạng thái, bộ tiêu chí GO/NO-GO, audit trail, dữ liệu YAML và truy vấn kiểm soát quá hạn/sẵn sàng đóng.
-- Đo hiệu quả đóng exception bằng các KPI/KRI không khuyến khích **đóng giả**, bỏ qua UNKNOWN hoặc che các high-risk findings.
-- Thực hành thẩm định một ngoại lệ IAM, logging, disaster recovery hoặc cloud configuration đến khi đủ bằng chứng để kết thúc.
+- Explain **exception closure** (terminating an exception record) in **exception management** and distinguish it from an exception **expiring**, being **revoked**, **renewed**, **superseded**, **risk-accepted**, or **no longer applicable**.
+- Define closure conditions against **security requirements, control baselines, asset scope, original rationale, residual risk, duration, and approval conditions**.
+- Design workflows for **remediation → verification → risk assessment → approval → closure → monitoring** with clear accountability, proper authorization, and auditable evidence.
+- Evaluate **design effectiveness** and **operating effectiveness** post-remediation; avoid marking closed solely because a ticket was created, a pull request merged, a policy deployed, or a vendor reported "fixed."
+- Assemble a **closure evidence package** containing before/after data, check methods, observed results, timestamps, source provenance, coverage, independent reviewer, and reopen triggers.
+- Handle cases of **non-applicability, decommissioning, scope shifts, supersession, compensating controls, and expiry** without erasing remaining risks or legal/contractual duties.
+- Build state tables, GO/NO-GO gates, audit trails, YAML data, and queries tracking overdue vs. closure-ready records.
+- Measure closure effectiveness with KPIs/KRIs that discourage **premature/fake closures**, ignoring UNKNOWNs, or masking high-risk findings.
+- Practice validating IAM, logging, disaster recovery, or cloud configuration exceptions until sufficient evidence exists to terminate them.
 
-Bài thuộc chương **Exception management** của dịch vụ `SECURITY_SECURITY_ASSURANCE`. Dịch vụ hướng đến **đánh giá có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit, khắc phục phát hiện; tổ chức duy trì assurance liên tục trong phát triển và vận hành. Vì vậy, **đóng exception không phải thao tác đổi trạng thái cho đẹp**, mà là một quyết định bảo đảm rằng **lý do cần ngoại lệ đã được xử lý hoặc không còn áp dụng theo căn cứ được phê duyệt, và các rủi ro còn lại vẫn được quản trị**.
+This lesson belongs to the **Exception management** chapter of the `SECURITY_SECURITY_ASSURANCE` service. The service aims for **evidence-based evaluations** proving systems satisfy security objectives—from risk analysis, requirements, and security controls to testing, audits, and finding remediation—maintaining continuous assurance across development and operations. Consequently, **closing an exception is not cosmetic status-flipping**, but an assurance decision confirming that **the reason requiring the exception was resolved or no longer applies on approved grounds, while any remaining risks stay governed**.
 
-## 2. Exception là gì và “đóng” có ý nghĩa gì?
+## 2. What Is an Exception and What Does "Closure" Mean?
 
-Trong bảo mật, **exception** là sai lệch có phạm vi so với **chính sách, tiêu chuẩn, security requirement hoặc control baseline** được quản lý qua quy trình cho phép, thường có **rationale, assessment rủi ro, người chịu trách nhiệm, điều kiện, biện pháp bù trừ và ngày hết hạn**.
+In security, an **exception** is a scoped deviation from a **policy, standard, security requirement, or control baseline** governed via an authorization process, typically carrying **rationale, risk assessment, accountable owners, conditions, compensating measures, and an expiration date**.
 
-Ví dụ: một ứng dụng legacy chưa hỗ trợ cơ chế xác thực quản trị phù hợp baseline. Risk owner cho phép ngoại lệ **có điều kiện** trong một khoảng thời gian, áp dụng riêng với hệ thống đó, yêu cầu giới hạn mạng, tăng audit và triển khai phương án nâng cấp. Đó **không** có nghĩa baseline bị xóa hoặc hệ thống đã đạt control.
+Example: a legacy application cannot yet support baseline-compliant administrative authentication. The risk owner permits a **conditional** exception for a fixed period, scoped solely to that system, requiring network restrictions, heightened auditing, and an upgrade plan. That does **not** mean the baseline was deleted or the system passed the control.
 
-**Đóng exception** là kết thúc hiệu lực/nhu cầu theo dõi của **một exception record cụ thể** dựa trên một **closure reason** hợp lệ và bằng chứng, sau khi được những người có thẩm quyền xác nhận. Đóng phải trả lời:
+**Closing an exception** ends the validity/tracking need of **a specific exception record** based on a valid **closure reason** and evidence, once confirmed by authorized parties. Closure must answer:
 
-1. Ngoại lệ ban đầu cho phép sai lệch **gì** so với yêu cầu **nào**, trên tài sản/quy trình **nào**?
-2. Sai lệch đó còn tồn tại trong **effective state** của hệ thống không?
-3. Nếu đã sửa, những phép kiểm nào chứng minh control **thực sự hoạt động**?
-4. Nếu phạm vi thay đổi hoặc không còn áp dụng, căn cứ nào chứng minh **toàn bộ nghĩa vụ/tài sản liên quan đã được xử lý**?
-5. Những **risk, findings, dependencies** còn lại được đóng, liên kết chuyển tiếp hay đang mở theo hồ sơ nào?
-6. Ai đã kiểm độc lập, ai có thẩm quyền ra **quyết định đóng**, và có thể tái lập kết luận không?
-7. Sau khi đóng, điều gì sẽ giám sát tái diễn và **khi nào phải mở lại**?
+1. Which deviation from which requirement, on which assets/processes, did the exception originally permit?
+2. Does that deviation still exist in the system's **effective state**?
+3. If fixed, which checks prove the control **genuinely operates**?
+4. If scope changed or no longer applies, what basis proves **all related obligations/assets were addressed**?
+5. Which remaining **risks, findings, and dependencies** are closed, linked forward, or still open elsewhere?
+6. Who checked independently, who holds authority to make the **closure decision**, and is the conclusion reproducible?
+7. Post-closure, what monitors for recurrence and **when must it reopen**?
 
-### 2.1. Một ví dụ rất ngắn
+### 2.1. A Very Brief Example
 
-**Exception EX-IAM-017:** trong 45 ngày, tài khoản dịch vụ `svc-export` tại môi trường production được phép giữ quyền ghi rộng hơn baseline với điều kiện có audit và network restriction.
+**Exception EX-IAM-017:** for 45 days, service account `svc-export` in production is permitted broader write privileges than baseline, conditioned on auditing and network restrictions.
 
-- Team triển khai IAM policy mới: đây là **ACTION_TAKEN**.
-- Role sau triển khai đã thu hẹp nhưng token cũ vẫn có khả năng sử dụng: **CHƯA ĐỦ ĐIỀU KIỆN ĐÓNG**.
-- Token cũ đã bị thu hồi, effective IAM đã kiểm, negative access test từ danh tính cũ bị từ chối, audit vẫn hoạt động; reviewer xác minh đúng toàn bộ scope: **CÓ THỂ ĐỀ NGHỊ ĐÓNG**.
-- Người có thẩm quyền kiểm risk và phê duyệt closure, ghi đầy đủ record: **CLOSED_VERIFIED** theo mô hình minh họa.
+- Team deploys a new IAM policy: this is **ACTION_TAKEN**.
+- Post-deployment role narrowed, yet old tokens may still work: **INSUFFICIENT FOR CLOSURE**.
+- Old tokens revoked, effective IAM verified, negative access tests from old identity denied, auditing still runs; reviewer verifies full scope: **ELIGIBLE TO PROPOSE CLOSURE**.
+- Authorized party checks risk and approves closure with complete records: **CLOSED_VERIFIED** under the illustrative model.
 
-Trình tự này tránh nhầm **change deployed** với **remediation effective**.
+This sequence avoids confusing **change deployed** with **remediation effective**.
 
-## 3. Phân biệt exception, finding, risk acceptance và closure
+## 3. Distinguishing Exception, Finding, Risk Acceptance, and Closure
 
-| Khái niệm | Bản chất | Điều không được suy ra |
+| Concept | Nature | What Must Not Be Inferred |
 |---|---|---|
-| **Security requirement / baseline** | Điều kiện tổ chức cần đáp ứng trong phạm vi áp dụng | Không tự thay đổi vì có ngoại lệ |
-| **Finding / nonconformity** | Bằng chứng phát hiện một sai lệch hoặc khoảng trống | Có finding không đồng nghĩa đã có ngoại lệ được duyệt |
-| **Exception request** | Đề nghị được tạm thời xử lý khác baseline | Chưa phải approval |
-| **Approved exception** | Sai lệch được chấp thuận theo phạm vi, thời hạn, điều kiện | Không phải control PASS hoặc compliance PASS |
-| **Risk acceptance** | Quyết định chấp nhận một mức rủi ro theo thẩm quyền | Không tự miễn nghĩa vụ pháp lý/hợp đồng |
-| **Compensating control** | Biện pháp giảm rủi ro theo một con đường khác | Không mặc nhiên thay thế yêu cầu gốc trong mọi framework |
-| **Remediation** | Hành động sửa nguyên nhân/sai lệch | Triển khai xong chưa chắc đã có hiệu lực |
-| **Verification** | Kiểm tra trạng thái thực so với expected | Một test không đúng scope chưa đủ |
-| **Closure** | Kết thúc hồ sơ ngoại lệ theo quyết định có căn cứ | Không xóa lịch sử và không tự xóa findings khác |
-| **Reopen** | Kích hoạt lại điều tra/quản trị khi kết luận cũ bị vô hiệu | Không được ghi đè bằng chứng cũ |
+| **Security requirement / baseline** | Condition the organization must satisfy within scope | Does not alter itself just because an exception exists |
+| **Finding / nonconformity** | Evidence detecting a deviation or gap | Having a finding does not mean an exception was approved |
+| **Exception request** | Proposal for temporary handling outside baseline | Not yet approval |
+| **Approved exception** | Deviation accepted per scope, duration, and conditions | Not control PASS or compliance PASS |
+| **Risk acceptance** | Decision accepting a risk level within authority | Does not waive legal/contractual obligations |
+| **Compensating control** | Measure reducing risk via an alternate path | Does not substitute for original requirement in every framework |
+| **Remediation** | Action fixing the cause/deviation | Deployment alone does not guarantee effectiveness |
+| **Verification** | Checking actual state against expected | One out-of-scope test is insufficient |
+| **Closure** | Terminating the exception record via substantiated decision | Does not erase history or auto-delete other findings |
+| **Reopen** | Reactivating investigation/governance when old closure invalidates | Must not overwrite prior evidence |
 
-**Hai hồ sơ có vòng đời khác nhau:** finding có thể theo dõi một control failure còn exception ghi quyết định tạm thời cho sai lệch đó. Đóng exception không tự động đóng finding; cần chứng minh điều kiện đóng của **từng hồ sơ** và giữ liên kết.
+**Two records have distinct lifecycles:** a finding tracks a control failure while an exception records temporary permission for that deviation. Closing an exception does not automatically close the finding; prove closure criteria for **each record** and preserve links.
 
-### 3.1. Ngoại lệ hợp lệ vẫn có rủi ro
+### 3.1. A Valid Exception Still Carries Risk
 
-Một tổ chức có thể phê duyệt giữ một endpoint legacy trong 30 ngày vì chưa thể thay thế ngay, với network segmentation và monitoring tăng cường. Trong thời hạn đó:
+An organization may approve keeping a legacy endpoint for 30 days until replacement, with network segmentation and heightened monitoring. During that window:
 
-- **Risk vẫn tồn tại**, dù đã được chấp nhận có điều kiện.
-- Requirement/baseline có thể vẫn chưa đạt.
-- Compensating controls cần được kiểm định kỳ.
-- Exception có thể bị thu hồi sớm nếu điều kiện thay đổi.
-- Phải có kế hoạch sửa bền vững và tiêu chí kết thúc.
+- **Risk still exists**, even though conditionally accepted.
+- The requirement/baseline may remain unmet.
+- Compensating controls need periodic inspection.
+- The exception can be revoked early if conditions shift.
+- A sustainable fix plan and exit criteria must exist.
 
-Vì thế báo cáo “0 open exceptions” **không thể** được hiểu như “0 rủi ro còn lại”.
+Therefore, "0 open exceptions" **cannot** be read as "0 remaining risk."
 
-## 4. Vì sao đóng exception là điểm kiểm soát quan trọng?
+## 4. Why Is Exception Closure a Critical Control Point?
 
-Một chương trình exception management cho phép vận hành linh hoạt, nhưng đồng thời có nguy cơ trở thành cơ chế **hợp thức hóa cấu hình yếu lâu dài** nếu thiếu kỷ luật đóng và xác minh.
+An exception management program enables operational agility, yet risks becoming a mechanism to **legitimize weak configurations long-term** without disciplined verification and closure.
 
-### 4.1. Các dạng sai lầm thực tế
+### 4.1. Real-World Failure Patterns
 
-- Exception hết hạn tự động biến mất khỏi dashboard, trong khi vi phạm baseline vẫn tồn tại.
-- Service owner nhấn **Close** sau khi merge PR, không kiểm runtime.
-- Control team chỉ chụp ảnh policy mong muốn mà không xác minh quyền **hiệu lực**.
-- Dịch vụ đổi tên hoặc chuyển cloud account, exception được đóng dù sai lệch di chuyển theo.
-- Đóng finding và exception trong một thao tác chung mà không có evidence độc lập.
-- Compensating control ngừng hoạt động trước thời điểm remediation thực sự đạt.
-- Vendor gửi email “resolved”, customer không xác minh tenant configuration, token hoặc data.
-- Reviewer đồng thời là người tạo và tự phê duyệt thay đổi high-risk.
-- Hệ thống dùng một nhãn `CLOSED` nhưng không ghi **lý do** và **nguồn bằng chứng**.
+- Expired exceptions vanish from dashboards while baseline violations persist.
+- Service owners click **Close** right after merging a PR without checking runtime.
+- Control teams capture intended policy screenshots without verifying **effective** permissions.
+- Services get renamed or moved across cloud accounts, and the exception closes while the deviation migrates intact.
+- Findings and exceptions close in one bulk click lacking independent evidence.
+- Compensating controls stop operating before remediation actually takes effect.
+- Vendor emails "resolved," and customer skips verifying tenant configs, tokens, or data.
+- Reviewer is also the creator and self-approver of a high-risk change.
+- Systems apply a bare `CLOSED` label omitting **reason** and **evidence provenance**.
 
-Hậu quả có thể là **audit gap**, **rủi ro chưa ai sở hữu**, **suy giảm assurance** hoặc quyết định sai về mức sẵn sàng nghiệp vụ.
+Consequences include **audit gaps**, **unowned risks**, **eroded assurance**, or flawed business-readiness decisions.
 
-### 4.2. Mục tiêu của closure có chất lượng
+### 4.2. Goals of Quality Closure
 
-Một quy trình tốt cần đồng thời bảo đảm:
+A solid process simultaneously ensures:
 
-1. **Completeness:** không bỏ sót scope, control objectives và actions liên quan.
-2. **Correctness:** kết quả dựa trên thực tế, không dựa vào dự định.
-3. **Traceability:** từ exception đến requirement, risk, finding, test và evidence.
-4. **Accountability:** người thực hiện, reviewer và approver rõ ràng.
-5. **Timeliness:** không đóng trễ vô lý nhưng không ép đóng khi thiếu chứng cứ.
-6. **Auditability:** giữ bản ghi, thời gian, quyết định và lý do.
-7. **Continuity:** có monitoring và điều kiện mở lại khi hệ thống thay đổi.
+1. **Completeness:** no missed scope, control objectives, or related actions.
+2. **Correctness:** outcomes grounded in reality, not intentions.
+3. **Traceability:** from exception to requirements, risks, findings, tests, and evidence.
+4. **Accountability:** clear executor, reviewer, and approver.
+5. **Timeliness:** avoid needless delays without forcing closure when evidence is missing.
+6. **Auditability:** preserve records, timestamps, decisions, and rationale.
+7. **Continuity:** monitoring and reopen triggers when systems evolve.
 
-## 5. Vòng đời exception và trạng thái kết thúc
+## 5. Exception Lifecycle and Terminal States
 
-Trạng thái nên mô tả **thực tế tiến độ** thay vì chỉ cho phép hai nhãn OPEN/CLOSED.
+States should reflect **real progress** rather than offering only OPEN/CLOSED.
 
 ```mermaid
 flowchart TD
     A["REQUESTED"] --> B["RISK_ASSESSMENT"]
-    B --> C{"Có thẩm quyền phê duyệt?"}
-    C -->|"Không"| X["REJECTED"]
-    C -->|"Có"| D["ACTIVE_APPROVED"]
+    B --> C{"Authorized approval?"}
+    C -->|"No"| X["REJECTED"]
+    C -->|"Yes"| D["ACTIVE_APPROVED"]
     D --> E["REMEDIATION_IN_PROGRESS"]
     E --> F["PENDING_VALIDATION"]
-    F --> G{"Đủ evidence và đúng scope?"}
-    G -->|"Không"| E
-    G -->|"Có"| H["CLOSURE_REVIEW"]
+    F --> G{"Sufficient evidence and matching scope?"}
+    G -->|"No"| E
+    G -->|"Yes"| H["CLOSURE_REVIEW"]
     H --> I{"Decision gate"}
-    I -->|"Đạt"| J["CLOSED + closure reason"]
-    I -->|"Chưa đạt"| E
+    I -->|"Pass"| J["CLOSED + closure reason"]
+    I -->|"Fail"| E
     D --> T{"Expiry / change / violation?"}
-    T -->|"Gia hạn đúng quy trình"| D
-    T -->|"Không có approval / điều kiện lỗi"| K["EXPIRED_OR_REVOKED / ESCALATE"]
+    T -->|"Renewed per process"| D
+    T -->|"No approval / condition failed"| K["EXPIRED_OR_REVOKED / ESCALATE"]
     K --> E
-    J --> M{"Drift hoặc bằng chứng mới?"}
-    M -->|"Có"| N["REOPENED / linked new finding"]
+    J --> M{"Drift or new evidence?"}
+    M -->|"Yes"| N["REOPENED / linked new finding"]
     N --> E
 ```
 
-Sơ đồ là **mô hình minh họa**, không phải một workflow bắt buộc của mọi phần mềm. Trong thực tế, `REJECTED`, `EXPIRED` và `REVOKED` có thể là trạng thái kết thúc **của quyền ngoại lệ**, nhưng **rủi ro sai lệch vẫn có thể phải mở finding/escalation**. Không chuyển những trạng thái này thành `CLOSED_VERIFIED`.
+This diagram is an **illustrative model**, not a mandatory workflow for every tool. In practice, `REJECTED`, `EXPIRED`, and `REVOKED` may terminate **exception permission**, yet **the deviation risk may still require open findings/escalation**. Never convert those states into `CLOSED_VERIFIED`.
 
-### 5.1. Những nhãn nên phân biệt
+### 5.1. Labels to Distinguish
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `REQUESTED` | Chưa phê duyệt ngoại lệ |
-| `ACTIVE_APPROVED` | Có phê duyệt còn hiệu lực theo scope/điều kiện |
-| `REMEDIATION_IN_PROGRESS` | Đang sửa nguyên nhân hoặc điều kiện thay thế |
-| `ACTION_TAKEN` | Đã triển khai thay đổi nhưng chưa xác minh hiệu lực |
-| `PENDING_VALIDATION` | Chờ phép kiểm/reviewer |
-| `CLOSURE_REVIEW` | Đủ hồ sơ đề nghị quyết định đóng |
-| `CLOSED_VERIFIED` | Đóng vì sai lệch đã được xử lý, kiểm đạt trong scope |
-| `CLOSED_NOT_APPLICABLE` | Nguồn yêu cầu không còn áp dụng, có review chính thức |
-| `CLOSED_SCOPE_RETIRED` | Asset/quy trình liên quan đã decommission có chứng cứ |
-| `SUPERSEDED_LINKED` | Hồ sơ được thay bằng cơ chế khác có liên kết và trách nhiệm; không đồng nghĩa rủi ro hết |
-| `EXPIRED_UNRESOLVED` | Quyền ngoại lệ hết hạn nhưng vấn đề còn tồn tại |
-| `REVOKED_UNRESOLVED` | Approval bị thu hồi nhưng vi phạm/risks chưa đóng |
-| `REOPENED` | Kết luận closure bị thách thức bởi drift/evidence mới |
+| `REQUESTED` | Exception not yet approved |
+| `ACTIVE_APPROVED` | Active approval within scope/conditions |
+| `REMEDIATION_IN_PROGRESS` | Fixing root cause or alternative conditions |
+| `ACTION_TAKEN` | Change deployed, effectiveness not yet verified |
+| `PENDING_VALIDATION` | Awaiting tests/reviewer |
+| `CLOSURE_REVIEW` | Record complete enough to propose closure decision |
+| `CLOSED_VERIFIED` | Closed because deviation resolved and tested passing across scope |
+| `CLOSED_NOT_APPLICABLE` | Requirement source no longer applies, formally reviewed |
+| `CLOSED_SCOPE_RETIRED` | Related asset/workflow decommissioned with evidence |
+| `SUPERSEDED_LINKED` | Record replaced by another linked, owned mechanism; does not mean risk vanished |
+| `EXPIRED_UNRESOLVED` | Exception permission lapsed while issue persists |
+| `REVOKED_UNRESOLVED` | Approval revoked while violations/risks stay open |
+| `REOPENED` | Closure conclusion challenged by drift/new evidence |
 
-Không cần dùng đúng tên này, nhưng hệ thống phải giữ **ngữ nghĩa** giữa “đã giải quyết sai lệch” và “quyền exception không còn có hiệu lực”.
+Exact names are flexible, provided the system preserves the **semantic boundary** between "deviation resolved" and "exception permission ended."
 
-## 6. Những lý do đóng hợp lệ và giới hạn từng trường hợp
+## 6. Valid Closure Reasons and Limits of Each Case
 
-**Closure reason** là thành phần bắt buộc để diễn giải trạng thái cuối.
+**Closure reason** is mandatory to interpret a terminal state.
 
-| Closure reason | Điều kiện cốt lõi | Bằng chứng cần có | Cảnh báo |
+| Closure Reason | Core Condition | Required Evidence | Warning |
 |---|---|---|---|
-| **REMEDIATED_VERIFIED** | Sai lệch đã được loại bỏ trên toàn scope | Runtime/effective state, test PASS, review | Không dùng chỉ PR merge hoặc screenshot baseline |
-| **REQUIREMENT_NOT_APPLICABLE** | Nghĩa vụ/tiêu chí không còn áp dụng theo quyết định có thẩm quyền | Applicability review, source/version, scope | Không chọn chỉ vì chi phí remediation cao |
-| **ASSET_RETIRED_VERIFIED** | Tài sản/đường thực thi thật sự ngừng hoạt động và hết quyền/dữ liệu liên quan | Inventory, DNS/routing, IAM, data migration/deletion evidence | Đổi hostname chưa phải decommission |
-| **REPLACED_BY_APPROVED_BASELINE** | Baseline/yêu cầu đã thay đổi đúng governance và hệ thống đáp ứng bản áp dụng | Change approval, mapping, control tests | Không sửa policy để hợp thức hóa hậu kiểm |
-| **SUPERSEDED_WITH_LINKAGE** | Hồ sơ hành chính được thay bằng exception/risk record có owner, scope và approval phù hợp | Old/new IDs, overlap, effective date, audit decision | Rủi ro **được chuyển tiếp**, không tuyên bố mitigated |
-| **REQUEST_WITHDRAWN** | Yêu cầu ban đầu chưa được duyệt hoặc không còn nhu cầu xin ngoại lệ | Request history, reason, reviewer | Nếu đang sai lệch cần finding riêng |
+| **REMEDIATED_VERIFIED** | Deviation eliminated across full scope | Runtime/effective state, test PASS, review | Do not use PR merge or baseline screenshot alone |
+| **REQUIREMENT_NOT_APPLICABLE** | Obligation/criterion no longer applies per authorized decision | Applicability review, source/version, scope | Do not pick just because remediation is costly |
+| **ASSET_RETIRED_VERIFIED** | Asset/execution path genuinely stopped with related access/data handled | Inventory, DNS/routing, IAM, data migration/deletion evidence | Renaming a hostname is not decommissioning |
+| **REPLACED_BY_APPROVED_BASELINE** | Baseline/requirement updated via proper governance and system complies | Change approval, mapping, control tests | Do not edit policy to retroactively pass audit findings |
+| **SUPERSEDED_WITH_LINKAGE** | Administrative record replaced by an owned, scoped, approved exception/risk record | Old/new IDs, overlap, effective date, audit decision | Risk is **transferred forward**, not declared mitigated |
+| **REQUEST_WITHDRAWN** | Initial request unapproved or exception no longer needed | Request history, reason, reviewer | If deviation exists, open a separate finding |
 
-Trong mô hình quản trị chặt chẽ, **SUPERSEDED_WITH_LINKAGE** và **REQUEST_WITHDRAWN** có thể là loại *administrative termination*, **không được cộng** vào “exception remediated successfully”. Nên giữ một taxonomy phân biệt **risk-resolving closure** với **administrative closure**.
+Under strict governance, **SUPERSEDED_WITH_LINKAGE** and **REQUEST_WITHDRAWN** act as *administrative terminations* and **must not be counted** toward "exceptions remediated successfully." Maintain a taxonomy separating **risk-resolving closure** from **administrative closure**.
 
-### 6.1. Không được “đóng” chỉ vì hết hạn
+### 6.1. Never "Close" Solely Because It Expired
 
-Ngày hết hạn `expires_at` là **thời điểm chấm dứt phạm vi ủy quyền** nếu không có approval mới. Nó không chứng minh:
+The expiration `expires_at` is **when authorization ends** absent a new approval. It does not prove:
 
-- Control đã đạt.
-- Rủi ro giảm.
-- Compensating controls đã đủ.
-- Pháp luật/hợp đồng cho phép tiếp tục vận hành.
-- Exception record có bằng chứng closure.
+- The control passes.
+- Risk decreased.
+- Compensating controls sufficed.
+- Laws/contracts permit continued operation.
+- The exception record holds closure evidence.
 
-Nếu việc khắc phục chưa xong tại ngày hết hạn, cần **escalate trước deadline hoặc xử lý theo quy trình quá hạn**: hạn chế hoạt động, disable exception path, emergency approval đúng thẩm quyền (nếu được phép) hoặc tiếp tục finding. Không tự tạo gia hạn hồi tố.
+If remediation remains unfinished at expiry, **escalate ahead of the deadline or follow overdue handling**: restrict operations, disable the exception path, issue properly authorized emergency approval (if permitted), or continue the finding. Never fabricate retroactive renewals.
 
-### 6.2. Không đổi baseline để che vi phạm
+### 6.2. Never Alter Baselines to Hide Violations
 
-Một policy thay đổi có thể khiến yêu cầu cũ không còn áp dụng, nhưng cần chứng minh đó là **thay đổi được phê duyệt có hiệu lực chung và dựa trên risk review**, không phải xóa tiêu chí sau khi audit phát hiện không đạt. Phải lưu phiên bản policy trước/sau, effective date, phê duyệt và kiểm hệ thống theo baseline mới.
+A policy revision can render an old requirement inapplicable, yet must be proven as an **organization-wide approved change grounded in risk review**—not deleting criteria after an audit finds failures. Retain before/after policy versions, effective dates, approvals, and test systems against the new baseline.
 
-## 7. Preconditions: Điều kiện tối thiểu trước khi xem xét closure
+## 7. Preconditions: Minimum Prerequisites Before Closure Review
 
-Một hồ sơ ngoại lệ chỉ nên bước vào **closure review** khi có các thông tin sau:
+An exception record should enter **closure review** only with:
 
-1. **Identity:** exception ID, trạng thái hiện hành, owner, nguyên nhân và quyết định phê duyệt ban đầu.
-2. **Requirement:** policy/control/contract clause, phiên bản và phạm vi áp dụng.
-3. **Scope:** service, asset IDs, accounts, regions, tenants, data types, principal classes, môi trường.
-4. **Risk:** threat scenario, tác động, risk tier, residual risk và người có thẩm quyền.
-5. **Mitigation conditions:** compensating controls, monitoring, thời hạn và điều kiện vận hành.
-6. **Change record:** action thực hiện, version/config, người thực hiện và thời điểm.
-7. **Verification plan:** assertions, population, expected, method, tool/queries và frequency.
-8. **Verification results:** observed, evidence IDs, timestamp, completeness, pass/fail/unknown.
+1. **Identity:** exception ID, current state, owner, original cause, and initial approval decision.
+2. **Requirement:** policy/control/contract clause, version, and applicability scope.
+3. **Scope:** service, asset IDs, accounts, regions, tenants, data types, principal classes, environments.
+4. **Risk:** threat scenario, impact, risk tier, residual risk, and authorized owner.
+5. **Mitigation conditions:** compensating controls, monitoring, duration, and operating rules.
+6. **Change record:** action taken, version/config, executor, and timestamp.
+7. **Verification plan:** assertions, population, expected outcomes, method, tools/queries, and cadence.
+8. **Verification results:** observed outcomes, evidence IDs, timestamps, completeness, pass/fail/unknown.
 9. **Dependencies:** findings, incidents, risk records, vendor tickets, change requests, nested exceptions.
-10. **Review:** độc lập tương xứng rủi ro, kiểm exception hết hiệu lực và nghĩa vụ.
-11. **Decision:** closure reason, approver, thời điểm, rationale và follow-up.
+10. **Review:** independence scaled to risk, checking lapsed exceptions and obligations.
+11. **Decision:** closure reason, approver, timestamp, rationale, and follow-up.
 
-Nếu không có `requirement_ref` hoặc `approved_scope`, **không thể biết phải kiểm gì**. Đây là một **data-quality blocker**, không phải lý do hạ điều kiện closure.
+Without `requirement_ref` or `approved_scope`, **it is impossible to know what to test**. That is a **data-quality blocker**, not an excuse to relax closure criteria.
 
-### 7.1. Decision gate minh họa
+### 7.1. Illustrative Decision Gate
 
 ```text
-GATE A — Identity & applicability: đúng exception, requirement, scope?
-GATE B — Authorized path: lý do kết thúc hợp lệ và có quyền phê duyệt?
-GATE C — Effective state: sai lệch đã biến mất hoặc scope thực sự không còn?
-GATE D — Evidence quality: đủ, đúng kỳ, đúng tài sản, có provenance?
-GATE E — Independent review: người xác minh và approver phù hợp?
-GATE F — Residual risk: findings, linked exceptions, legal duties có được quản trị?
-GATE G — Handover: monitoring, revalidation trigger, audit trail sẵn sàng?
-Nếu GATE bắt buộc = FAIL/UNKNOWN -> NO-GO hoặc REVIEW_REQUIRED.
+GATE A — Identity & applicability: exact exception, requirement, scope?
+GATE B — Authorized path: valid closure reason and approval authority?
+GATE C — Effective state: deviation gone or scope genuinely retired?
+GATE D — Evidence quality: sufficient, timely, right assets, proven provenance?
+GATE E — Independent review: suitable verifier and approver?
+GATE F — Residual risk: findings, linked exceptions, legal duties governed?
+GATE G — Handover: monitoring, revalidation triggers, audit trail ready?
+If any mandatory GATE = FAIL/UNKNOWN -> NO-GO or REVIEW_REQUIRED.
 ```
 
-Đây là gợi ý nội bộ. Nếu một nghĩa vụ **không cho phép ngoại lệ hoặc cách thay thế được đề xuất**, không thể tạo GO bằng một approval nội bộ.
+This is internal guidance. If an obligation **prohibits exceptions or the proposed substitute**, an internal approval cannot force a GO.
 
-## 8. Truy vết scope trước và sau: Đóng đúng tài sản
+## 8. Before-and-After Scope Tracing: Closing on the Right Assets
 
-Một exception luôn có **scope**, không phải chỉ một câu mô tả trong ticket.
+An exception always has **scope**, not just a sentence in a ticket.
 
-### 8.1. Những loại scope hay bị thiếu
+### 8.1. Commonly Missed Scope Dimensions
 
-| Chiều | Ví dụ | Cách đối chiếu |
+| Dimension | Examples | How to Reconcile |
 |---|---|---|
 | Business service | Checkout, CRM, analytics | Service registry/BIA |
 | Environment | Production/DR/staging | Deployment inventory |
 | Cloud | Accounts, projects, regions | Cloud asset inventory |
 | Kubernetes | Cluster, namespace, workload, ServiceAccount | Runtime API/IaC |
-| Identity | Human/admin/service principal, OAuth grants | Effective IAM, IdP/SSO |
-| Network | Ingress, egress, private links, VPN | Route/security policy và tests |
-| Data | Dataset, storage, cache, backup, export | Data catalog/lineage |
-| Supplier | SaaS tenant, managed platform, subprocessor | Vendor register và trách nhiệm |
-| Time | Approval effective_from/expires_at | Decision log và UTC timestamp |
-| Control | Requirement/control ID, baseline version | Policy registry và mapping |
+| Identity | Human/admin/service principals, OAuth grants | Effective IAM, IdP/SSO |
+| Network | Ingress, egress, private links, VPN | Routes/security policies and tests |
+| Data | Datasets, storage, caches, backups, exports | Data catalog/lineage |
+| Supplier | SaaS tenants, managed platforms, subprocessors | Vendor register and responsibilities |
+| Time | Approval `effective_from`/`expires_at` | Decision logs and UTC timestamps |
+| Control | Requirement/control ID, baseline version | Policy registry and mappings |
 
-Một exception áp dụng cho `cloud-account-prod-a` **không thể** được đóng bằng test của `cloud-account-staging`. Nếu hệ thống đã chuyển sang `cloud-account-prod-b`, phải xác nhận **sai lệch có còn ở account mới không** và có yêu cầu cập nhật scope hay mở hồ sơ mới không.
+An exception for `cloud-account-prod-a` **cannot** be closed using tests from `cloud-account-staging`. If the system moved to `cloud-account-prod-b`, confirm **whether the deviation persists in the new account** and whether scope needs updating or a new record opened.
 
-### 8.2. Scope drift
+### 8.2. Scope Drift
 
-Giả sử ngoại lệ `EX-NET-021` ban đầu cho phép egress tới một endpoint từ ứng dụng A. Trong quá trình migration, 3 workloads khác dùng lại cùng security group. Nếu chỉ kiểm ứng dụng A, có thể **đóng sai lệch một phần** trong khi quyền egress rộng tồn tại cho 3 workloads mới.
+Suppose `EX-NET-021` initially allowed egress to an endpoint from app A. During migration, 3 other workloads reused the same security group. Testing only app A risks **closing the deviation partially** while broad egress remains open for 3 new workloads.
 
-Cần so:
+Compare:
 
-- **Approved exception scope** từ record.
-- **Current affected population** từ inventory và effective configs.
-- **Intended control scope** theo baseline.
-- **Observed remediated population** qua tests.
-- **New/out-of-scope exposures** cần finding hoặc exception mới, không được bỏ qua.
+- **Approved exception scope** from the record.
+- **Current affected population** from inventory and effective configs.
+- **Intended control scope** per baseline.
+- **Observed remediated population** via tests.
+- **New/out-of-scope exposures** requiring new findings or exceptions—never ignored.
 
-### 8.3. Đóng một phần khác đóng toàn bộ
+### 8.3. Partial Closure Differs from Full Closure
 
-Nếu sai lệch đã sửa ở 8/10 assets, có thể tạo **partial remediation milestone**, nhưng toàn exception **không thể mang nhãn CLOSED_VERIFIED** nếu 2 assets còn thuộc scope bắt buộc. Có thể chia thành những hồ sơ quản lý theo asset nếu được phê duyệt và giữ linkage; không tự loại 2 assets khỏi mẫu số.
+If fixed on 8/10 assets, log a **partial remediation milestone**, yet the full exception **cannot be labeled `CLOSED_VERIFIED`** while 2 mandatory in-scope assets remain unfixed. You may split into per-asset records if approved and linked; never drop the 2 assets from the denominator.
 
-## 9. Từ remediation plan đến điều kiện đóng
+## 9. From Remediation Plan to Closure Conditions
 
-Khi phê duyệt ngoại lệ, cần thiết kế **closure criteria ngay từ đầu**, không chờ đến ngày hết hạn mới quyết định thế nào là “xong”.
+Define **closure criteria at initial approval**, rather than deciding what "done" means on expiration day.
 
-### 9.1. Một remediation plan nên có
+### 9.1. Elements of a Remediation Plan
 
-| Thành phần | Câu hỏi |
+| Component | Questions |
 |---|---|
-| **Root cause** | Vì sao control chưa đạt? Legacy constraint, design, drift hay ownership? |
-| **Target state** | Kết quả đúng theo policy/baseline có version? |
-| **Tasks** | Phải sửa code, IAM, network, keys, pipeline hay quy trình nào? |
-| **Owner** | Ai thực hiện và ai xác nhận? |
-| **Milestones** | Triển khai/test/review trước hạn nào? |
-| **Preconditions** | Có downtime, vendor action, access approval cần trước? |
-| **Compensating controls** | Trong lúc chưa sửa, biện pháp nào phải còn hoạt động? |
-| **Evidence plan** | Thu bằng chứng gì và từ nguồn nào? |
-| **Rollback** | Làm sao nếu thay đổi gây sự cố? |
-| **Closure gate** | Kiểm nào phải PASS và UNKNOWN nào là blocker? |
+| **Root cause** | Why was the control unmet? Legacy constraint, design, drift, or ownership? |
+| **Target state** | Exact target under versioned policy/baseline? |
+| **Tasks** | Which code, IAM, network, keys, pipelines, or processes change? |
+| **Owner** | Who executes and who confirms? |
+| **Milestones** | Target dates for deploy/test/review? |
+| **Preconditions** | Required downtime, vendor action, or access approvals? |
+| **Compensating controls** | Which interim safeguards must stay active? |
+| **Evidence plan** | What evidence is gathered and from which sources? |
+| **Rollback** | How to recover if changes cause an incident? |
+| **Closure gate** | Which checks must PASS and which UNKNOWNs block closure? |
 
-### 9.2. “Đã sửa” phải là assertion có thể kiểm
+### 9.2. "Fixed" Must Be a Testable Assertion
 
-Thay vì: “Đã cập nhật permission”, hãy mô tả:
+Instead of "Updated permissions," write:
 
-> “Tất cả principal được liệt kê trong scope `EX-IAM-017` không còn effective permission `storage.objects.delete` trên tài nguyên `bucket-customer-prod`; không tồn tại grant tương đương qua group/service role; token cũ không thể thực hiện thao tác bị cấm và audit vẫn ghi hành vi liên quan theo baseline.”
+> "All principals listed in `EX-IAM-017` scope no longer hold effective permission `storage.objects.delete` on resource `bucket-customer-prod`; no equivalent grant exists via groups/service roles; old tokens cannot execute prohibited operations, and auditing still records related actions per baseline."
 
-Từ assertion đó có thể xác định **expected** và **observed**; đồng thời không suy rộng sang buckets hoặc principals ngoài scope.
+From that assertion, define **expected** and **observed** without extrapolating to out-of-scope buckets or principals.
 
-### 9.3. Phân biệt action, output và outcome
+### 9.3. Separating Action, Output, and Outcome
 
-- **Action:** cập nhật IAM policy trong IaC.
-- **Output:** pipeline triển khai thành công policy revision.
-- **Observed control outcome:** effective permissions và đường thực thi đều đáp ứng baseline.
-- **Risk outcome:** đường lạm dụng xác định đã bị chặn trong phạm vi, với bằng chứng và risk review.
-- **Closure decision:** approver xác nhận điều kiện kết thúc được đáp ứng.
+- **Action:** update IAM policy in IaC.
+- **Output:** pipeline successfully deploys policy revision.
+- **Observed control outcome:** effective permissions and execution paths satisfy baseline.
+- **Risk outcome:** targeted abuse path blocked within scope, backed by evidence and risk review.
+- **Closure decision:** approver confirms exit criteria are met.
 
-Bốn tầng đầu hỗ trợ tầng cuối, nhưng không được bỏ bước.
+The first four layers support the fifth, yet none may be skipped.
 
-## 10. Verification: Chứng minh control có hiệu lực
+## 10. Verification: Proving the Control Operates
 
-**Verification** không chỉ là kiểm cấu hình mong muốn mà là so sánh **trạng thái thực tế** và **hành vi có thể quan sát** với closure assertions.
+**Verification** is not just checking intended config, but comparing **actual state** and **observable behavior** against closure assertions.
 
-### 10.1. Các loại evidence khác nhau
+### 10.1. Different Evidence Types
 
-| Bằng chứng | Có thể chứng minh | Không tự chứng minh |
+| Evidence | What It Can Prove | What It Cannot Prove Alone |
 |---|---|---|
-| Approved change ticket | Hành động đã được yêu cầu/phê duyệt | Control đã hoạt động sau triển khai |
-| Merge request/commit | Code/IaC đã thay đổi ở repository | Runtime không drift |
-| CI/CD success | Pipeline đã chạy thành công theo điều kiện | Effective permissions hoặc business outcome đúng |
-| Configuration snapshot | State tại một mốc từ nguồn có thẩm quyền | Hành vi dưới mọi tình huống/kỳ |
-| Audit logs | Một số actions thực được ghi nhận | Không có blind spot trên toàn scope |
-| Positive/negative test | Hành vi đạt/chặn trong điều kiện thử | Toàn bộ kịch bản và assets đều đạt |
-| Data integrity/reconciliation | Dữ liệu kiểm tra đúng so với source | Không có truy cập trái phép trong mọi kỳ |
-| Review sign-off | Người có trách nhiệm đã xem xét hồ sơ | Reviewer có thể chưa có nguồn đúng |
-| Independent attestation | Kết quả đối chiếu từ bên phù hợp | Mặc nhiên đúng cho ngoài scope/kỳ |
+| Approved change ticket | Action was requested/approved | Control operated post-deployment |
+| Merge request/commit | Code/IaC changed in repository | Runtime has not drifted |
+| CI/CD success | Pipeline ran per conditions | Effective permissions or business outcome accurate |
+| Configuration snapshot | State at one instant from authoritative source | Behavior across all scenarios/periods |
+| Audit logs | Certain real actions recorded | Absence of blind spots across full scope |
+| Positive/negative tests | Behavior allowed/blocked under test conditions | All scenarios and all assets pass |
+| Data integrity/reconciliation | Checked data matches source | Absence of unauthorized access in all periods |
+| Review sign-off | Accountable party reviewed record | Reviewer may have lacked right source |
+| Independent attestation | Reconciliation result from appropriate party | Automatically true outside scope/period |
 
-### 10.2. Thiết kế test đúng closure assertion
+### 10.2. Designing Tests for Exact Closure Assertions
 
-Một test record nên có:
+A test record should contain:
 
-- `test_id` và `control_instance_id`.
-- `assertion`: điều cần chứng minh.
-- `approved_scope`: asset IDs, identities, interfaces, dữ liệu, kỳ.
-- `expected`: tiêu chí đạt và ngưỡng.
-- `procedure`: bước thử được phép, nguồn, phiên bản công cụ.
-- `observed`: kết quả thực và trường hợp ngoại lệ.
-- `evidence_refs`: logs/snapshot/result với timestamps và provenance.
-- `limitations`: test coverage, dữ liệu thiếu, giờ chạy, quyền hạn.
+- `test_id` and `control_instance_id`.
+- `assertion`: what must be proven.
+- `approved_scope`: asset IDs, identities, interfaces, data, period.
+- `expected`: pass criteria and thresholds.
+- `procedure`: authorized test steps, sources, tool versions.
+- `observed`: actual outcomes and exceptions.
+- `evidence_refs`: logs/snapshots/results with timestamps and provenance.
+- `limitations`: test coverage, missing data, run window, access limits.
 - `result`: PASS/FAIL/UNKNOWN/NOT_TESTED.
-- `tester`, `reviewer` và `checked_at`.
+- `tester`, `reviewer`, and `checked_at`.
 
-**Một phép kiểm chỉ có ý nghĩa khi phù hợp với mục tiêu, asset scope và thời điểm quyết định đóng**. Test ở staging không tự chứng minh production; kết quả trước khi thay release có thể không còn đủ.
+**A test only matters when aligned to objective, asset scope, and closure timing.** Staging tests do not prove production; results predating a new release may no longer suffice.
 
-### 10.3. Negative testing
+### 10.3. Negative Testing
 
-Ví dụ sau khi thu hồi quyền admin của một service account:
+Example after revoking admin privileges on a service account:
 
-- **Positive test:** danh tính được cấp hợp lệ vẫn thực hiện chức năng cho phép.
-- **Negative test:** danh tính/token bị thu hồi không thể thực hiện thao tác trái phép.
-- **Effective access review:** không còn role/group/trust path tương đương.
-- **Audit test:** hành vi denied và thay đổi IAM được ghi theo yêu cầu.
-- **Persistence check:** session/token cache và credential ở các môi trường liên quan đã được xử lý.
+- **Positive test:** validly provisioned identity still executes permitted functions.
+- **Negative test:** revoked identity/token cannot perform prohibited operations.
+- **Effective access review:** no equivalent role/group/trust path remains.
+- **Audit test:** denied attempts and IAM edits are logged as required.
+- **Persistence check:** session/token caches and credentials across related environments cleared.
 
-Nếu chỉ test chức năng hợp lệ vẫn hoạt động, chưa chứng minh đường lạm dụng đã bị chặn.
+Testing only that valid features still work fails to prove the abuse path is blocked.
 
-## 11. Độ đủ và độ tin cậy của closure evidence
+## 11. Sufficiency and Reliability of Closure Evidence
 
-Bằng chứng cần được đánh giá **trước khi approver ký**, không chỉ đính kèm đủ số file.
+Evaluate evidence **before the approver signs**, rather than merely counting attachments.
 
-### 11.1. Các chiều chất lượng
+### 11.1. Quality Dimensions
 
-| Chiều | Câu hỏi kiểm |
+| Dimension | Verification Question |
 |---|---|
-| **Relevance** | Evidence có trực tiếp xác minh lý do exception ban đầu? |
-| **Scope completeness** | Có bao phủ tất cả asset/principal/region trong approved scope? |
-| **Accuracy** | Event semantics, query, schema và measurement có chính xác? |
-| **Timeliness** | Thu sau khi remediation và còn đúng với release hiện hành? |
-| **Source provenance** | Evidence đến từ hệ thống nào, ai thu, lúc nào? |
-| **Integrity** | Có cơ chế chống sửa trái phép/metadata kiểm tính toàn vẹn? |
-| **Reproducibility** | Reviewer có thể kiểm lại phép đo mà không đoán phương pháp? |
-| **Independence** | Có nguồn khác hoặc người review độc lập tương xứng rủi ro? |
-| **Privacy** | Evidence có loại bỏ secrets, PII không cần thiết? |
-| **Known gaps** | Có log loss, unsupported assets, thiếu test hoặc hạn chế khác? |
+| **Relevance** | Does evidence directly verify the original exception rationale? |
+| **Scope completeness** | Does it cover all assets/principals/regions in approved scope? |
+| **Accuracy** | Are event semantics, queries, schemas, and measurements accurate? |
+| **Timeliness** | Collected post-remediation and valid for current release? |
+| **Source provenance** | Which system produced it, who collected it, and when? |
+| **Integrity** | Are tamper protections/integrity metadata present? |
+| **Reproducibility** | Can a reviewer repeat the measurement without guessing methods? |
+| **Independence** | Is there an alternate source or independent reviewer scaled to risk? |
+| **Privacy** | Have unnecessary secrets and PII been stripped? |
+| **Known gaps** | Are there log losses, unsupported assets, missing tests, or other limits? |
 
-### 11.2. Quy tắc không suy ra “không có lỗi” từ “không thấy log”
+### 11.2. Never Infer "No Errors" from "No Logs Seen"
 
-Nếu trước đây ngoại lệ cho phép thiếu security logging, một dashboard không hiển thị sự cố **không đủ chứng minh** sai lệch đã được khắc phục. Phải kiểm **event được tạo và đến protected sink** trong scope, data-source health, pipeline lag, retention và ability to query.
+If an exception previously permitted missing security logging, a clean dashboard showing zero incidents **cannot prove** the deviation is fixed. Verify **events are generated and reach the protected sink** in scope, plus data-source health, pipeline lag, retention, and queryability.
 
-Nếu log chỉ bắt đầu từ hôm qua, không thể dùng chúng để kết luận hoạt động suốt ba tháng trước đều hợp lệ. Trạng thái quá khứ có thể còn **UNKNOWN**, dù control hiện tại đã được sửa; rủi ro và nghĩa vụ điều tra tồn dư cần được giữ riêng.
+If logs only started yesterday, they cannot prove the past three months complied. Past status may remain **UNKNOWN** even after the current control is fixed; keep residual investigation risks and duties separate.
 
-### 11.3. Evidence sau remediation mới có ý nghĩa cho closure
+### 11.3. Only Post-Remediation Evidence Supports Closure
 
-Một security scan PASS từ trước khi thay đổi kiến trúc có thể không còn phù hợp. Một scan FAIL trước remediation nhưng dashboard hiện giờ không còn finding cũng có thể do scope giảm hoặc tool bị tắt. Cần đối chiếu **trước/sau, phiên bản, assets, source health và test coverage**, không chỉ trạng thái UI.
+A passing security scan predating architectural changes may no longer apply. A scan failing pre-remediation while the current dashboard shows zero findings could reflect narrowed scope or a disabled scanner. Reconcile **before/after states, versions, assets, source health, and test coverage**—not just UI status.
 
-## 12. Compensating controls: Tiếp tục, thay thế hay tháo bỏ?
+## 12. Compensating Controls: Keep, Replace, or Remove?
 
-Ngoại lệ thường được phê duyệt kèm **compensating controls** để giảm rủi ro trong khi chưa sửa triệt để. Đóng exception không đồng nghĩa có thể xóa ngay các biện pháp này.
+Exceptions often rely on **compensating controls** to reduce risk pending root remediation. Closing an exception does not mean immediately deleting those safeguards.
 
-### 12.1. Quy tắc xử lý
+### 12.1. Handling Rules
 
-- Nếu primary control đã được **khôi phục đầy đủ và re-test**, đánh giá compensating controls nào có thể bỏ mà không làm mở lại rủi ro.
-- Nếu compensating control đã trở thành **giải pháp lâu dài**, cần đánh giá policy/framework có cho phép tương đương không, quyền phê duyệt thay đổi baseline, coverage và evidence về hiệu lực.
-- Nếu còn sai lệch nhưng compensating control hoạt động, đó thường vẫn là **ngoại lệ còn cần quản trị**, không tự chuyển thành `CLOSED_VERIFIED`.
-- Nếu compensating control thất bại **trước khi remediation hoàn tất**, có thể phải **revoke exception**, nâng severity hoặc kích hoạt containment.
-- Nếu có nhiều exception dùng chung một compensating control, không được tháo bỏ chỉ vì **một** hồ sơ đã đóng.
+- When the primary control is **fully restored and retested**, assess which compensating controls can retire without reopening risk.
+- If a compensating control becomes a **long-term solution**, check whether policy/framework accepts equivalency, baseline-change approval authority, coverage, and effectiveness evidence.
+- If the deviation remains while compensating controls operate, it usually stays **a governed exception** rather than flipping to `CLOSED_VERIFIED`.
+- If a compensating control fails **before remediation completes**, you may need to **revoke the exception**, raise severity, or trigger containment.
+- When multiple exceptions share one compensating control, never remove it just because **one** record closed.
 
-### 12.2. Ví dụ
+### 12.2. Example
 
-`EX-MFA-012` cho phép một cổng admin legacy chưa hỗ trợ MFA, với điều kiện vào qua VPN, bastion, IP restriction và session recording.
+`EX-MFA-012` covered a legacy admin portal lacking MFA, conditioned on VPN, bastion, IP restrictions, and session recording.
 
-Sau khi triển khai MFA:
-- Phải kiểm **mọi đường truy cập admin**, gồm direct endpoint và break-glass.
-- Phải xác minh MFA không bị bypass qua API/token cũ.
-- Phải đánh giá VPN/bastion/session recording còn phục vụ security objectives khác không.
-- Nếu bỏ bastion làm xuất hiện admin interface mở internet, việc đóng exception MFA có thể **tạo finding mới**.
+After deploying MFA:
 
-Closure nên đánh giá **tác động thay đổi của cả gói controls**, không chỉ nguyên nhân ban đầu theo nghĩa hẹp.
+- Check **all admin access paths**, including direct endpoints and break-glass.
+- Verify MFA cannot be bypassed via legacy APIs/tokens.
+- Assess whether VPN/bastion/session recording still serve other security objectives.
+- If removing the bastion exposes an admin UI to the Internet, closing the MFA exception can **create a new finding**.
 
-## 13. Expiry, renewal, revoke và closure: Bốn quyết định khác nhau
+Closure must evaluate **the impact of changing the whole control bundle**, not just the original cause narrowly.
+
+## 13. Expiry, Renewal, Revocation, and Closure: Four Distinct Decisions
 
 ### 13.1. Expiry
 
-Đến `expires_at`, approval **không còn hiệu lực**, trừ khi có quy tắc gia hạn được phê duyệt trước. Hệ thống cần phát hiện và escalation; bản ghi vẫn có thể `EXPIRED_UNRESOLVED`. **Đừng tự xóa hoặc đánh dấu compliant**.
+At `expires_at`, approval **ceases to be valid** unless pre-approved renewal rules apply. Systems must detect and escalate; the record may transition to `EXPIRED_UNRESOLVED`. **Never auto-delete or mark compliant.**
 
 ### 13.2. Renewal
 
-Gia hạn là **quyết định mới** về phạm vi/thời hạn/rủi ro trên cơ sở bằng chứng hiện hành. Cần đánh giá:
-- Vì sao remediation chưa xong?
-- Rủi ro đã tăng sau incidents/threat changes?
-- Compensating controls còn hiệu lực và có evidence?
-- Mốc xử lý mới có khả thi, có chủ chịu trách nhiệm?
-- Cấp phê duyệt gia hạn có đúng policy và nghĩa vụ không?
-- Có lặp lại gia hạn nhiều lần đến mức thành sai lệch thường trực?
+Renewal is a **new decision** on scope/duration/risk based on current evidence. Assess:
 
-Renewal **không phải closure** và không nên xóa lịch sử các lần gia hạn trước.
+- Why isn't remediation done yet?
+- Did risk increase from incidents or threat shifts?
+- Are compensating controls still effective and evidenced?
+- Are new fix milestones realistic with an accountable owner?
+- Does renewal authority match policy and obligations?
+- Have repeated extensions turned into a permanent deviation?
+
+Renewal **is not closure** and must not erase prior renewal history.
 
 ### 13.3. Revocation
 
-Thu hồi có thể xảy ra khi ngoại lệ bị lạm dụng, scope bị mở rộng trái phép, compensating control thất bại hoặc rủi ro vượt tolerance. Sau revocation cần **xử lý hệ thống**: giảm quyền, chặn luồng, rollback, tạm dừng tính năng hoặc quyết định khẩn cấp theo quy trình; không chỉ đổi trạng thái trong GRC.
+Revocation occurs upon exception abuse, unauthorized scope expansion, compensating control failure, or risk exceeding tolerance. Post-revocation requires **system action**: reduce privileges, block flows, rollback, pause features, or run authorized emergency procedures—not just flipping GRC status.
 
 ### 13.4. Closure
 
-Closure theo dạng **risk-resolving** chỉ khi những điều kiện kết thúc đã được kiểm đạt, còn loại **administrative closure** phải chỉ rõ rủi ro tiếp tục được quản lý ở đâu. Báo cáo cần tách thống kê các loại.
+**Risk-resolving** closure occurs only when termination criteria pass verification, whereas **administrative closure** must clearly point to where risk remains governed. Reporting must separate counts by type.
 
-## 14. Ai có quyền đề nghị, kiểm chứng và phê duyệt đóng?
+## 14. Who Holds Authority to Propose, Verify, and Approve Closure?
 
-Để tránh xung đột lợi ích, nên có **segregation of duties** tương xứng rủi ro.
+Maintain **segregation of duties** commensurate with risk to avoid conflicts of interest.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Exception requester / system owner** | Mô tả sai lệch, triển khai remediation, cung cấp evidence |
-| **Control owner** | Định nghĩa expected state và kiểm design phù hợp baseline |
-| **Security assurance / verifier** | Kiểm test/evidence, scope, freshness, data gaps và kết luận kỹ thuật |
-| **Risk owner** | Đánh giá residual risk, điều kiện tồn tại và tác động nghiệp vụ |
-| **Compliance/legal/privacy** | Kiểm applicability, nghĩa vụ không thể miễn trừ và yêu cầu bổ sung |
-| **Business owner** | Xác nhận ảnh hưởng nghiệp vụ, downtime, phương án thay thế |
-| **Change/release manager** | Xác minh deployment/change record và rollback khi liên quan |
-| **Final closure approver** | Quyết định theo thẩm quyền, chấp nhận/không chấp nhận kết luận |
-| **Audit / independent reviewer** | Có thể kiểm lại tính nhất quán, đầy đủ và tuân thủ quy trình |
+| **Exception requester / system owner** | Describes deviation, executes remediation, provides evidence |
+| **Control owner** | Defines expected state and checks design alignment with baseline |
+| **Security assurance / verifier** | Inspects tests/evidence, scope, freshness, data gaps, and technical conclusions |
+| **Risk owner** | Assesses residual risk, standing conditions, and business impact |
+| **Compliance/legal/privacy** | Checks applicability, non-waivable duties, and supplemental requirements |
+| **Business owner** | Confirms business impact, downtime, and alternatives |
+| **Change/release manager** | Verifies deployment/change records and rollbacks where relevant |
+| **Final closure approver** | Decides per authority, accepting or rejecting conclusion |
+| **Audit / independent reviewer** | May re-check consistency, completeness, and process adherence |
 
-Không có quy tắc mọi tổ chức cần đúng 9 người. Trong tổ chức nhỏ có thể kiêm nhiệm, nhưng với ngoại lệ high-risk cần **review độc lập hơn** và minh bạch xung đột lợi ích. Người viết code hoặc owner vận hành **không nên tự cung cấp evidence, tự review và tự phê duyệt closure** khi chính sách yêu cầu tách trách nhiệm.
+No rule mandates nine distinct people everywhere. Small organizations can combine roles, yet high-risk exceptions demand **stronger independent review** and conflict transparency. Code authors or ops owners **should not supply evidence, self-review, and self-approve closure** where policy requires separation.
 
-### 14.1. RACI minh họa
+### 14.1. Illustrative RACI
 
-| Hoạt động | System owner | Control/assurance | Risk owner | Legal/compliance | Closure authority |
+| Activity | System owner | Control/assurance | Risk owner | Legal/compliance | Closure authority |
 |---|---|---|---|---|---|
-| Đề nghị đóng | R | C | I | I | I |
-| Xác định tiêu chí kiểm | C | R | C | C | I |
-| Thu runtime evidence | R | C | I | I | I |
-| Đánh giá evidence | C | R | C | C khi liên quan | I |
-| Đánh giá residual risk | C | C | A/R | C | I |
-| Quyết định đóng | I | C | C | C khi liên quan | A/R |
-| Theo dõi sau đóng | R | R/C | A theo phạm vi | C khi cần | I |
+| Propose closure | R | C | I | I | I |
+| Define check criteria | C | R | C | C | I |
+| Collect runtime evidence | R | C | I | I | I |
+| Evaluate evidence | C | R | C | C when relevant | I |
+| Assess residual risk | C | C | A/R | C | I |
+| Decide closure | I | C | C | C when relevant | A/R |
+| Post-closure monitoring | R | R/C | A within scope | C as needed | I |
 
-`R` = thực hiện; `A` = chịu trách nhiệm phê duyệt cuối cho hoạt động; `C` = tham vấn; `I` = được thông báo. Bảng cần điều chỉnh theo cấu trúc quản trị và thẩm quyền của tổ chức.
+`R` = Responsible; `A` = Accountable for final approval; `C` = Consulted; `I` = Informed. Tailor to organizational governance and authority structures.
 
-## 15. Compliance/legal constraints trước khi đóng exception
+## 15. Compliance/Legal Constraints Prior to Closing an Exception
 
-Một exception nội bộ **không tự miễn nghĩa vụ** từ luật, hợp đồng, quy định ngành hoặc điều kiện chứng nhận/đánh giá. Vì vậy, closure phải phân biệt:
+An internal exception **never waives obligations** from laws, contracts, industry regulations, or certification/audit criteria. Closure must distinguish:
 
-- **Yêu cầu nội bộ có thể điều chỉnh:** chính sách do tổ chức ban hành, quyền thay đổi được quy định.
-- **Tiêu chuẩn/framework được lựa chọn:** điều kiện áp dụng, phương pháp đánh giá và có cho phép control thay thế không.
-- **Hợp đồng với khách hàng/đối tác:** nghĩa vụ thực tế và thẩm quyền thay đổi/phê duyệt.
-- **Luật/quy định:** điều kiện áp dụng do legal/compliance owner xác định, không suy diễn từ tên control.
-- **Vendor controls/shared responsibility:** phần bên thứ ba cung cấp và phần tổ chức cần tự kiểm.
+- **Adjustable internal requirements:** organization-issued policies with defined change authority.
+- **Chosen standards/frameworks:** applicability rules, assessment methods, and whether compensating controls are permitted.
+- **Customer/partner contracts:** actual obligations and modification/consent authority.
+- **Laws/regulations:** applicability defined by legal/compliance owners, never inferred from control names.
+- **Vendor controls/shared responsibility:** third-party scope vs. what the organization must verify itself.
 
-### 15.1. Ví dụ không thể đóng bằng risk acceptance đơn thuần
+### 15.1. Example That Cannot Close via Mere Risk Acceptance
 
-Giả sử một điều khoản hợp đồng yêu cầu báo cáo sự cố từ nhà cung cấp trong thời hạn thỏa thuận. Tổ chức chưa có kênh nhận thông báo dự phòng và được phê duyệt “exception vận hành” trong 30 ngày. Sau 30 ngày, risk owner đồng ý tiếp tục chịu rủi ro.
+Suppose a contract clause mandates vendor incident reporting within an agreed timeframe. Lacking a backup notification channel, the organization grants a 30-day "operational exception." After 30 days, the risk owner agrees to keep bearing the risk.
 
-Quyết định đó **không tự thay đổi nghĩa vụ hợp đồng**. Để kết luận compliance, cần kiểm điều khoản, thỏa thuận sửa đổi nếu có, kênh liên hệ, notification test và vai trò pháp lý của từng bên. Không chuyển ngoại lệ sang PASS vì approval nội bộ được gia hạn.
+That decision **does not alter contractual duties**. Compliance requires checking clauses, formal amendments if any, contact channels, notification tests, and each party's legal role. Never flip the exception to PASS just because internal approval extended.
 
-### 15.2. NOT_APPLICABLE phải có căn cứ
+### 15.2. NOT_APPLICABLE Requires Grounds
 
-Nếu hệ thống đã ngừng xử lý loại dữ liệu thuộc phạm vi nghĩa vụ, có thể thay đổi applicability. Tuy nhiên cần evidence về **data flows, backups, logs, replicas, vendor copies và đường truy cập**, không chỉ tuyên bố “không còn dùng”. Phạm vi không áp dụng phải được người có thẩm quyền xác nhận theo nguồn yêu cầu hiện hành.
+If a system stops processing regulated data, applicability may shift. Still, gather evidence of **data flows, backups, logs, replicas, vendor copies, and access paths**—not just a verbal "no longer used." Non-applicability must be confirmed by proper authority under current requirement sources.
 
-## 16. Bảo toàn bằng chứng và audit trail
+## 16. Preserving Evidence and Audit Trails
 
-Closure là quyết định quản trị có hậu quả, nên hồ sơ cần giữ **trước, trong và sau quyết định**.
+Closure is a consequential governance decision; records must preserve state **before, during, and after the decision**.
 
-### 16.1. Thông tin cần lưu
+### 16.1. Information to Retain
 
-| Nhóm | Dữ liệu |
+| Group | Data |
 |---|---|
-| Exception gốc | ID, requirement, scope, risk, requester, approver, effective/expiry dates |
-| Conditions | Compensating controls, monitoring, vận hành được phép, breach triggers |
-| Change history | Các lần renew, suspend, revoke, scope change, policy change |
-| Remediation | Change tickets, code/config release, owner, rollback, timestamps |
+| Original exception | ID, requirement, scope, risk, requester, approver, effective/expiry dates |
+| Conditions | Compensating controls, monitoring, permitted operations, breach triggers |
+| Change history | Renewals, suspensions, revocations, scope changes, policy updates |
+| Remediation | Change tickets, code/config releases, owners, rollbacks, timestamps |
 | Verification | Test plan, population, evidence refs, results, tester/reviewer |
 | Decision | Closure reason, GO/NO-GO, approver, timestamp, rationale |
 | Dependencies | Linked risk/finding/incident/asset/vendor/exception IDs |
-| Residual risk | Khả năng và tác động còn lại, người sở hữu, follow-up |
-| Post-closure | Monitoring, drift triggers, lịch revalidation, reopen rule |
-| Integrity | Source provenance, immutable revision, quyền truy cập, retention |
+| Residual risk | Remaining likelihood and impact, owner, follow-ups |
+| Post-closure | Monitoring, drift triggers, revalidation cadence, reopen rules |
+| Integrity | Source provenance, immutable revisions, access controls, retention |
 
-### 16.2. Quy tắc kiểm toán
+### 16.2. Audit Rules
 
-- Giữ **lịch sử trạng thái** và không ghi đè lý do từ chối đóng.
-- Evidence references trỏ tới artifacts có quyền, metadata, timestamp và nguồn tin cậy.
-- Hạn chế người có thể sửa `closure_decision` và các mốc phê duyệt.
-- Ghi các lần bổ sung evidence sau cutoff bằng **revision** chứ không sửa lịch sử không dấu vết.
-- Nếu có tranh chấp hoặc điều tra, áp dụng retention/legal hold theo chính sách và nghĩa vụ.
-- Không sao chép secrets hoặc dữ liệu cá nhân không cần thiết vào exception ticket.
-- Không tạo “evidence PASS” chỉ vì một command thành công; phải có **test assertion và kết quả observed**.
+- Preserve **state history** without overwriting rejected closure attempts.
+- Evidence references must point to controlled artifacts with metadata, timestamps, and trusted sources.
+- Restrict who can modify `closure_decision` and approval timestamps.
+- Record post-cutoff evidence additions as **revisions** rather than silent edits.
+- When disputes or investigations arise, enforce retention/legal hold per policy and obligations.
+- Never copy secrets or unnecessary personal data into exception tickets.
+- Never manufacture "PASS evidence" solely because a command succeeded; require **test assertions and observed results**.
 
-## 17. Runbook đóng exception: Quy trình từng bước
+## 17. Exception Closure Runbook: Step-by-Step Procedure
 
-### Bước 1 — Mở closure request
+### Step 1 — Open Closure Request
 
-System owner nêu `exception_id`, closure reason đề xuất, điều kiện kết thúc và thời điểm. Kiểm hồ sơ có approved scope hợp lệ hay không và có liên kết tới finding/risk nào.
+System owner specifies `exception_id`, proposed closure reason, exit conditions, and timing. Verify valid approved scope and links to findings/risks.
 
-**Không tự thay status** khi chỉ nhận yêu cầu.
+**Do not change status** merely upon receiving the request.
 
-### Bước 2 — Xác định current state
+### Step 2 — Determine Current State
 
-Đối soát asset inventory, service ownership, runtime configuration, effective permissions và data flows. Kiểm sự khác biệt giữa scope ban đầu và scope hiện hành.
+Reconcile asset inventory, service ownership, runtime config, effective permissions, and data flows. Compare original scope against live scope.
 
-Nếu có thay đổi scope chưa được đánh giá, ghi **SCOPE_REVIEW_REQUIRED**.
+If unassessed scope changes exist, flag **SCOPE_REVIEW_REQUIRED**.
 
-### Bước 3 — Đánh giá các điều kiện phê duyệt trước đây
+### Step 3 — Evaluate Prior Approval Conditions
 
-Đọc các điều kiện: compensating controls, expiry, access restrictions, activity logs, remediation milestones và trigger thu hồi. Xác định có vi phạm trong quá trình ngoại lệ tồn tại hay không.
+Inspect conditions: compensating controls, expiry, access limits, activity logs, remediation milestones, and revocation triggers. Check whether breaches occurred during exception validity.
 
-Nếu từng có vi phạm, cần risk/incident/finding follow-up; không để closure **xóa dấu vết**.
+If breaches occurred, ensure risk/incident/finding follow-up; never let closure **erase traces**.
 
-### Bước 4 — Kiểm remediation
+### Step 4 — Inspect Remediation
 
-Kiểm target state theo baseline hiện hành và lịch sử change. Chứng minh bản đang chạy trong production, không chỉ bản trong repository.
+Verify target state against current baseline and change history. Prove the fix runs in production, not just in a repository.
 
-### Bước 5 — Chạy verification có thiết kế
+### Step 5 — Execute Designed Verification
 
-Theo test plan đã được duyệt:
+Per approved test plan:
 
-- Thu evidence trước/sau.
-- Positive tests xác nhận chức năng hợp lệ.
-- Negative tests xác nhận đường lệch đã bị chặn.
-- Kiểm đủ các asset/identities/interfaces liên quan.
-- Kiểm telemetry và audit nếu là điều kiện.
-- Ghi unknowns và retry policy nếu nguồn lỗi.
+- Capture before/after evidence.
+- Positive tests confirm legitimate functionality.
+- Negative tests confirm prohibited paths are blocked.
+- Cover all relevant assets, identities, and interfaces.
+- Verify telemetry and auditing where conditional.
+- Log unknowns and retry policies if sources fail.
 
-### Bước 6 — Review assurance và residual risk
+### Step 6 — Assurance and Residual Risk Review
 
-Assurance reviewer kiểm scope/quality/freshness; risk owner xác định rủi ro còn lại có thuộc hồ sơ khác hay không. Legal/compliance tham gia khi yêu cầu có điều kiện riêng.
+Assurance reviewer checks scope, quality, and freshness; risk owner checks whether residual risk belongs under another record. Legal/compliance joins when obligations apply.
 
-### Bước 7 — Quyết định GO/NO-GO
+### Step 7 — GO/NO-GO Decision
 
-Closure authority xác nhận reason, evidence và phụ thuộc. Nếu thiếu điều kiện bắt buộc, trả lại `PENDING_VALIDATION` hoặc `REMEDIATION_IN_PROGRESS`, không phê duyệt tạm bằng cách giả PASS.
+Closure authority verifies rationale, evidence, and dependencies. If mandatory prerequisites fail, return to `PENDING_VALIDATION` or `REMEDIATION_IN_PROGRESS`—never provisionally approve by faking PASS.
 
-### Bước 8 — Đóng có lý do và giữ liên kết
+### Step 8 — Close with Rationale and Preserve Links
 
-Ghi final state, timestamp, approver, closure reason, reference tới final tests/evidence, residual-risk owner và những linked findings còn mở. Tạo immutable audit revision theo khả năng hệ thống.
+Record final state, timestamp, approver, closure reason, refs to final tests/evidence, residual-risk owner, and open linked findings. Create an immutable audit revision where supported.
 
-### Bước 9 — Giám sát sau đóng
+### Step 9 — Post-Closure Monitoring
 
-Đặt drift/reopen triggers, monitor control và review định kỳ theo risk. Đảm bảo closure record có thể được tìm lại trong audit kỳ sau.
+Configure drift/reopen triggers, monitor controls, and run risk-tiered periodic reviews. Ensure closure records remain retrievable in future audits.
 
-### 17.1. Quy trình tổng quan
+### 17.1. Overview Flow
 
 ```mermaid
 flowchart TD
@@ -568,9 +570,9 @@ flowchart TD
     L --> M["Post-closure monitoring & reopen conditions"]
 ```
 
-## 18. Mẫu YAML cho closure assessment
+## 18. Sample YAML for Closure Assessment
 
-Bản ghi sau **hoàn toàn minh họa**, không phải schema bắt buộc của một GRC platform. Các tham chiếu `evidence://` là giả lập; chỉ được dùng `VERIFIED` nếu thật sự có bằng chứng phù hợp.
+The record below is **purely illustrative**, not a mandatory schema of any GRC platform. `evidence://` references are simulated; use `VERIFIED` only when backed by real qualifying evidence.
 
 ```yaml
 exception_id: EX-IAM-2026-017
@@ -635,18 +637,18 @@ post_closure:
   next_review_at: null
 ```
 
-### 18.1. Cách đọc bản ghi cho đúng
+### 18.1. Reading the Record Correctly
 
-- `reason: REMEDIATED_VERIFIED` ở **closure_request** chỉ là **lý do đề xuất**, không xác nhận đã sửa.
-- Các tests `PENDING_VALIDATION` nghĩa là **chưa có bằng chứng đóng**.
-- `closure_decision.status: PENDING` nghĩa là **chưa phê duyệt**.
-- Không được cập nhật trạng thái `CLOSED_VERIFIED` nếu reviewer hoặc scope verification còn thiếu.
-- `approval_ref` của ngoại lệ ban đầu **khác** approval cho quyết định đóng.
-- `linked_findings` phải được review riêng, không bị xóa sau closure.
+- `reason: REMEDIATED_VERIFIED` under **closure_request** is only a **proposed reason**, not confirmation of fix.
+- `PENDING_VALIDATION` tests mean **no closure evidence exists yet**.
+- `closure_decision.status: PENDING` means **unapproved**.
+- Never update status to `CLOSED_VERIFIED` while reviewer or scope verification is missing.
+- The original exception's `approval_ref` **differs** from closure decision approval.
+- `linked_findings` must be reviewed separately, never deleted upon closure.
 
-### 18.2. Trường nên bắt buộc khi closure thật
+### 18.2. Fields That Should Be Mandatory on Real Closure
 
-Ít nhất phải có:
+At minimum, include:
 
 ```text
 exception_id
@@ -662,196 +664,196 @@ closure_approver + decision_timestamp
 audit_revision + post_closure_monitoring
 ```
 
-Nếu hệ thống quản trị hồ sơ không có trường, có thể lưu qua liên kết có kiểm soát và đảm bảo auditability, không tự tạo record giả có dữ liệu trống nhưng nhãn PASS.
+If the tracking system lacks dedicated fields, store via controlled links preserving auditability—never create blank records stamped PASS.
 
-## 19. Kiểm closure ngoại lệ IAM và quyền đặc quyền
+## 19. Verifying Closure of IAM and Privileged Access Exceptions
 
-**Tình huống giả định:** một service principal cần quyền admin tạm thời để migration dữ liệu; baseline chỉ cho phép quyền tối thiểu.
+**Hypothetical scenario:** a service principal needed temporary admin privileges for data migration; baseline permits least privilege only.
 
-### 19.1. Những đường có thể giữ quyền
+### 19.1. Paths That Can Retain Privileges
 
-- IAM role trực tiếp.
-- Group membership kế thừa.
-- Cross-account trust và role assumption.
-- Access key, OAuth grant, service token và refresh token.
-- Session đã tạo trước khi role bị thu hồi.
-- Privileged service account trong Kubernetes.
-- Break-glass hoặc support access.
-- IaC drift/automation tái tạo grant sau khi bị gỡ.
+- Direct IAM roles.
+- Inherited group memberships.
+- Cross-account trusts and role assumptions.
+- Access keys, OAuth grants, service tokens, and refresh tokens.
+- Sessions created prior to role revocation.
+- Privileged service accounts in Kubernetes.
+- Break-glass or support access.
+- IaC drift or automation re-creating grants after removal.
 
-### 19.2. Test matrix
+### 19.2. Test Matrix
 
 | Test | Expected | Evidence |
 |---|---|---|
-| Scope inventory | Mọi principal/resource trong exception được liệt kê | IAM export, asset registry |
-| Effective permission | Không còn quyền vượt baseline trong scope | Effective access analysis |
-| Token/session revoke | Credential cũ không còn đường truy cập theo policy | Revocation state + authorized negative test |
-| IaC/runtime consistency | State thực khớp baseline approved | IaC diff + cloud runtime |
-| Audit coverage | Grant/revoke/deny events được ghi và đến sink | Audit canary, source health |
-| Authorized workflow | Nghiệp vụ hợp lệ vẫn chạy với quyền hẹp | Business functional test |
-| Drift monitoring | Không có grant mới do controller/automation tái tạo | Rule/collector health + follow-up |
-| Independent review | Reviewer xác minh evidence, không chỉ ticket | Signed assessment record |
+| Scope inventory | All principals/resources in exception enumerated | IAM export, asset registry |
+| Effective permission | No above-baseline privileges remain in scope | Effective access analysis |
+| Token/session revoke | Legacy credentials cannot access per policy | Revocation state + authorized negative test |
+| IaC/runtime consistency | Live state matches approved baseline | IaC diff + cloud runtime |
+| Audit coverage | Grant/revoke/deny events logged and reach sink | Audit canary, source health |
+| Authorized workflow | Legitimate business flows still run with narrowed rights | Business functional test |
+| Drift monitoring | No new grants recreated by controllers/automation | Rule/collector health + follow-up |
+| Independent review | Reviewer verifies evidence, not just ticket | Signed assessment record |
 
-### 19.3. Kết luận có thể đóng
+### 19.3. Closable Conclusion
 
-> “Trong phạm vi principal và tài nguyên được định danh theo `EX-IAM-017`, quyền hiệu lực đã được đối chiếu với baseline; credential cũ không còn được chấp nhận theo các phép thử được duyệt, workflow hợp lệ hoạt động và audit coverage đã kiểm. Những findings còn lại ngoài scope được quản lý riêng. Reviewer xác nhận đủ bằng chứng tại kỳ đánh giá và closure authority đã phê duyệt.”
+> "Within the scope of principals and resources identified under `EX-IAM-017`, effective permissions were reconciled against baseline; legacy credentials are no longer accepted under authorized tests, legitimate workflows operate, and audit coverage was verified. Remaining out-of-scope findings are managed separately. Reviewer confirmed sufficient evidence for the assessment period and closure authority approved."
 
-Đây là **cách viết minh họa**. Nó không khẳng định hệ thống thực đã đạt cho tới khi các evidence references và approvals tồn tại.
+This is **illustrative wording**. It never asserts a real system passes until actual evidence references and approvals exist.
 
-### 19.4. Kết luận không được đóng
+### 19.4. Non-Closable Conclusion
 
-> “Pull request đã merge và pipeline báo thành công. Service principal hiện không còn được thấy trong trang IAM console.”
+> "Pull request merged and pipeline reported success. Service principal no longer appears in the IAM console."
 
-Kết luận này thiếu kiểm quyền hiệu lực, session/tokens, đường kế thừa, đủ scope, runtime state và review. Tối thiểu phải để `PENDING_VALIDATION`.
+This omits effective permissions, sessions/tokens, inheritance paths, full scope, runtime state, and review. Keep at `PENDING_VALIDATION` at minimum.
 
-## 20. Đóng ngoại lệ về cloud configuration, logging và detection
+## 20. Closing Cloud Configuration, Logging, and Detection Exceptions
 
-Các ngoại lệ cấu hình thường lan sang hệ thống theo **mẫu hạ tầng**, vì vậy đóng cần phát hiện cả drift.
+Config exceptions often spread via **infrastructure patterns**, so closure must catch drift too.
 
-### 20.1. Cloud storage public exposure
+### 20.1. Cloud Storage Public Exposure
 
-Nếu một exception cho phép bucket public tạm thời:
-- Kiểm **bucket policy, object-level ACL, access points, CDN/cache, signed links, replicas** theo mô hình thực.
-- Xác minh public read không còn hiệu lực bằng phương pháp được phép.
-- Kiểm đường data export và credential còn có quyền đọc.
-- Đối chiếu IaC và runtime, phát hiện controller/script có thể tạo lại public policy.
-- Xem xét dữ liệu đã công bố trong quá khứ: **đóng exposure hiện tại không thu hồi được dữ liệu từng bị sao chép**.
+If an exception temporarily allowed a public bucket:
+- Inspect **bucket policies, object-level ACLs, access points, CDNs/caches, signed links, and replicas** per live architecture.
+- Verify public reads fail via authorized checks.
+- Inspect data export paths and credentials holding read rights.
+- Reconcile IaC and runtime to catch controllers/scripts reapplying public policies.
+- Weigh historical exposure: **closing current exposure does not recall data already copied**.
 
-### 20.2. Logging exception
+### 20.2. Logging Exceptions
 
-Nếu một cluster trước đây chưa có audit:
-- Kiểm collector đã onboard đủ nodes/namespaces/control-plane sources theo yêu cầu.
-- Tạo event kiểm chứng an toàn, xác minh event tới protected sink với schema đúng.
-- Kiểm retention, permissions, pipeline lag, alert khi collector mất.
-- Ghi rõ giai đoạn lịch sử thiếu log vẫn **không thể tái tạo đầy đủ**; nếu cần điều tra tồn dư, giữ finding/risk riêng.
-- Không chỉ dùng “không còn lỗi collector” làm bằng chứng.
+If a cluster previously lacked auditing:
+- Verify collectors onboarded all required nodes, namespaces, and control-plane sources.
+- Generate a safe verification event and confirm arrival at the protected sink with valid schema.
+- Check retention, permissions, pipeline lag, and alerts when collectors drop.
+- Explicitly note the historical logless period **cannot be fully reconstructed**; keep separate findings/risks if residual investigation is needed.
+- Never rely solely on "no collector errors" as evidence.
 
-### 20.3. Detection exception
+### 20.3. Detection Exceptions
 
-Nếu ngoại lệ cho phép thiếu một detection use case:
-- Chạy positive/negative simulations trong môi trường được phép.
-- Đo detection signal đến SOC, không chỉ rule match.
-- Kiểm data-source health, false positives và detection coverage.
-- Những tình huống chưa phát hiện phải ở `FAIL` hoặc `UNKNOWN` theo test plan, không bị loại khỏi kết quả.
-- Sau khi đóng, có plan revalidation khi rule, schema, scope hoặc telemetry thay đổi.
+If an exception permitted missing a detection use case:
+- Run positive/negative simulations in an authorized environment.
+- Measure signal arrival at the SOC, not just rule matching.
+- Inspect data-source health, false positives, and detection coverage.
+- Uncaught scenarios stay `FAIL` or `UNKNOWN` per test plan rather than being excluded from results.
+- Post-closure, maintain revalidation plans when rules, schemas, scope, or telemetry change.
 
-## 21. Đóng exception liên quan Kubernetes và delivery pipeline
+## 21. Closing Kubernetes and Delivery Pipeline Exceptions
 
-Một Kubernetes control có thể “đạt” trong Git nhưng thất bại ở runtime hoặc bị bỏ qua qua đường quản trị khác.
+A Kubernetes control can "pass" in Git while failing at runtime or getting bypassed via another admin path.
 
-### 21.1. Ví dụ ngoại lệ privileged workload
+### 21.1. Privileged Workload Exception Example
 
-Ngoại lệ cho phép một workload chạy privileged tạm thời để thực hiện migration. Khi migration xong:
+An exception temporarily allowed a workload to run privileged for migration. Once done:
 
-1. Xác nhận controller/deployment thực sự không còn privileged settings.
-2. Kiểm **PodSpec đang chạy**, không chỉ manifest.
-3. Kiểm ReplicaSets, Jobs/CronJobs hoặc admission bypass liên quan.
-4. Thử chính sách chặn privileged workload trong phạm vi được duyệt.
-5. Xác nhận service account, RBAC và node permissions không còn quyền vượt baseline.
-6. Kiểm audit/admission logs và policy enforcement sau deployment.
-7. Ghi digest, cluster/namespace, revision và thời điểm kết quả.
-8. Nếu workload đã chuyển cluster, kiểm scope mới và liên kết các findings cần theo dõi.
+1. Confirm controllers/deployments truly dropped privileged settings.
+2. Inspect **running PodSpecs**, not just manifests.
+3. Inspect ReplicaSets, Jobs/CronJobs, or related admission bypasses.
+4. Test the policy blocking privileged workloads within approved scope.
+5. Confirm service accounts, RBAC, and node permissions no longer exceed baseline.
+6. Inspect audit/admission logs and policy enforcement post-deployment.
+7. Record digest, cluster/namespace, revision, and result timestamps.
+8. If the workload moved clusters, check the new scope and link tracked findings.
 
-**Xóa Pod privileged hiện tại chưa đủ** nếu Deployment hoặc CronJob vẫn tạo lại Pod giống vậy.
+**Deleting the current privileged Pod is insufficient** if a Deployment or CronJob recreates an identical Pod.
 
-### 21.2. CI/CD exception
+### 21.2. CI/CD Exceptions
 
-Nếu ngoại lệ tạm cho phép skip security gate để giải quyết sự cố:
-- Kiểm pipeline policy và branch protections đã được phục hồi.
-- Xác minh artifact đang chạy đã được build theo quy trình được duyệt.
-- Phát hiện deployment thủ công hoặc artifact cũ được đưa qua đường bypass.
-- Kiểm các findings từ giai đoạn skip, xử lý/retest riêng.
-- Không giả định bật lại scanner hôm nay làm những bản release trước trở nên an toàn.
+If an exception temporarily allowed skipping a security gate during an incident:
+- Verify pipeline policies and branch protections are restored.
+- Verify running artifacts were built via approved workflows.
+- Detect manual deployments or legacy artifacts pushed via the bypass path.
+- Inspect findings from the skipped period; handle/retest separately.
+- Never assume re-enabling the scanner today makes prior bypassed releases safe.
 
-## 22. Đóng exception trong business continuity và disaster recovery
+## 22. Closing Business Continuity and Disaster Recovery Exceptions
 
-Một ngoại lệ DR thường liên quan **tác động nghiệp vụ**. Ví dụ dịch vụ critical chưa đạt RTO/RPO mục tiêu do thiếu quyền KMS ở recovery region.
+DR exceptions usually carry **business impact**. For example, a critical service missed its RTO/RPO target due to missing KMS permissions in the recovery region.
 
-### 22.1. Điều kiện kiểm
+### 22.1. Check Conditions
 
-| Điều kiện | Evidence phù hợp | Không đủ |
+| Condition | Appropriate Evidence | Insufficient |
 |---|---|---|
-| RTO đạt | End-to-end DR drill theo BIA, timestamp chuẩn | Server restart trong lab |
-| RPO đạt | So dữ liệu đã commit và trạng thái restore | Replication lag dashboard đơn lẻ |
-| Data integrity | Business transaction reconciliation, checksums đúng ngữ cảnh | Backup job `SUCCESS` |
-| IAM/KMS | DR region có key và role đúng, quyền giới hạn | Chỉ có tài liệu thiết kế |
-| Network/DNS | Failover routing/health trong test | Test một URL nội bộ |
-| Security gates | Audit, encryption, auth, artifact provenance hoạt động sau restore | “Ứng dụng lên trang chủ” |
-| Runbook | Người vận hành thực hiện được với owner và escalation | Runbook được ký nhưng chưa thử |
-| Failback | Trạng thái dữ liệu và nguyên tắc writer duy nhất | Chỉ bật lại primary |
+| RTO met | End-to-end DR drill per BIA, canonical timestamps | Server restart in lab |
+| RPO met | Compare committed data and restored state | Replication lag dashboard alone |
+| Data integrity | Business transaction reconciliation, contextual checksums | Backup job `SUCCESS` |
+| IAM/KMS | DR region holds proper keys/roles with bounded privileges | Design doc alone |
+| Network/DNS | Failover routing/health in test | Testing one internal URL |
+| Security gates | Audit, encryption, auth, artifact provenance work post-restore | "App home page loaded" |
+| Runbook | Operators can execute with owners and escalation | Signed runbook never rehearsed |
+| Failback | Data state and single-writer guarantees | Merely turning primary back on |
 
-### 22.2. Không đóng khi mới đạt một phép đo nhỏ
+### 22.2. Never Close on One Small Measurement
 
-Nếu RTO target 60 phút nhưng test chỉ đo DB restore trong 20 phút, không thể tuyên bố **dịch vụ đã recover trong 60 phút** nếu chưa đo các bước xác nhận BIA minimum service, routing, identity, audit và business journey.
+If the RTO target is 60 minutes yet testing only timed DB restore at 20 minutes, you cannot claim **the service recovers within 60 minutes** without measuring BIA minimum service verification, routing, identity, audit, and business journeys.
 
-Một ngoại lệ DR nên đóng theo **đúng failure scenario và business service scope** đã được định nghĩa. Nếu chỉ thử mất một zone nhưng ngoại lệ liên quan mất cả region, phải giữ khoảng chưa kiểm.
+Close DR exceptions against the **exact defined failure scenario and business service scope**. If testing covered only a single zone while the exception covered an entire region, keep the untested gap open.
 
-## 23. Ngoại lệ với nhà cung cấp và sự thay đổi trách nhiệm
+## 23. Third-Party Exceptions and Shifting Responsibilities
 
-Khi ngoại lệ liên quan cloud/SaaS/vendor, tổ chức cần kiểm **những phần thuộc trách nhiệm của mình** và evidence phù hợp đối với phần provider.
+When exceptions involve cloud/SaaS/vendors, organizations must verify **their own areas of responsibility** alongside suitable evidence for the provider's portion.
 
-### 23.1. Ví dụ
+### 23.1. Example
 
-Ngoại lệ `EX-TPA-009` cho phép vendor support account có quyền truy cập rộng trong thời gian chuyển giao.
+Exception `EX-TPA-009` granted broad access to a vendor support account during transition.
 
-Vendor báo đã thu hồi tài khoản support. Trước khi đóng, tổ chức nên:
+The vendor reports the support account was revoked. Before closing, the organization should:
 
-- Xác định accounts/tenants/grants liên quan trong vendor inventory và contract scope.
-- Kiểm vendor report có nêu rõ account ID và thời điểm revocation không.
-- Đối soát SSO, OAuth grants, delegated IAM roles và remote-access configurations ở customer side.
-- Xác minh không có support session/token còn hiệu lực theo semantics nền tảng.
-- Kiểm audit của đường truy cập và các hoạt động trước khi revoke nếu có nghi ngờ.
-- Ghi nếu provider không thể cung cấp đầy đủ logs, phạm vi giới hạn và đánh giá rủi ro.
-- Theo dõi những permission/customer controls mà vendor không thể kiểm từ phía họ.
+- Identify affected accounts, tenants, and grants in vendor inventory and contract scope.
+- Verify the vendor report specifies exact account IDs and revocation timestamps.
+- Reconcile SSO, OAuth grants, delegated IAM roles, and remote-access configs on the customer side.
+- Confirm no support sessions/tokens stay active under platform semantics.
+- Inspect access-path audits and pre-revocation activity if suspicious.
+- Note if the provider cannot supply complete logs, scope limits, and risk assessment.
+- Track customer-side permissions/controls the vendor cannot inspect from their side.
 
-“Vendor confirms resolved” chỉ là **một nguồn chứng cứ**, không tự thay thế customer verification khi customer có trách nhiệm kiểm.
+"Vendor confirms resolved" is just **one piece of evidence**, never replacing customer verification where customer duties apply.
 
-### 23.2. Nếu vendor không cung cấp evidence
+### 23.2. If Vendor Lacks Evidence
 
-Có thể cân nhắc alternative assurance evidence theo hợp đồng: báo cáo giới hạn scope, independent attestation, customer-side effective access tests, tenant audit exports hoặc chứng nhận thích hợp. Nếu vẫn không đủ, ghi **UNKNOWN/REVIEW_REQUIRED** hoặc risk decision, không bịa kết quả PASS.
+Consider contractually permitted alternative assurance evidence: scoped reports, independent attestations, customer-side effective access tests, tenant audit exports, or suitable certifications. If still insufficient, mark **UNKNOWN/REVIEW_REQUIRED** or issue a risk decision—never fabricate PASS.
 
-## 24. Ngoại lệ không còn áp dụng hoặc asset decommissioned
+## 24. Non-Applicable Exceptions or Decommissioned Assets
 
-Không phải exception nào cũng kết thúc bằng khôi phục control gốc. Có thể hệ thống bị loại khỏi scope hoặc requirement không còn áp dụng. Đây là **closure path khác** và cần bằng chứng riêng.
+Not every exception ends by restoring the original control. A system may leave scope or a requirement stop applying. This is a **different closure path** requiring dedicated evidence.
 
-### 24.1. Asset retired: kiểm những gì?
+### 24.1. Asset Retired: What to Verify?
 
-- Asset ID được đánh dấu retired trong inventory có phê duyệt.
-- Runtime endpoints/instances/pods/VMs đã dừng theo kế hoạch.
-- DNS, traffic routing, webhooks, scheduled jobs không còn gửi request.
-- Quyền human/service principals, tokens và trust relations được thu hồi.
-- Dữ liệu được chuyển, xóa hoặc giữ theo nghĩa vụ được xác định; backup/replica/vendor copies được đánh giá.
-- Logging/audit retention và legal hold được xử lý theo chính sách.
-- Downstream dependencies đã được chuyển an toàn.
-- Không còn orphaned resources còn đường lạm dụng.
-- Risk/business owner xác nhận kết thúc phạm vi sử dụng.
+- Asset ID marked retired in inventory with approval.
+- Runtime endpoints, instances, pods, and VMs stopped per plan.
+- DNS, traffic routing, webhooks, and scheduled jobs stop sending requests.
+- Human/service principal rights, tokens, and trust links revoked.
+- Data migrated, deleted, or retained per obligations; backups/replicas/vendor copies assessed.
+- Logging/audit retention and legal holds handled per policy.
+- Downstream dependencies safely transitioned.
+- No orphaned resources retain abuse paths.
+- Risk/business owner confirms end of usage scope.
 
-Một tag `retired=true` tự nó không chứng minh những điều trên.
+A `retired=true` tag alone proves none of these.
 
-### 24.2. Requirement no longer applicable
+### 24.2. Requirement No Longer Applicable
 
-Ví dụ một chính sách áp dụng riêng cho dữ liệu thanh toán nhưng dịch vụ chuyển sang mô hình không còn xử lý dữ liệu thuộc scope đó. Để đóng:
-- Data owner xác nhận luồng và các bản sao còn tồn tại.
-- Compliance owner xác minh tính áp dụng theo nguồn hiện hành.
-- Không có nghĩa vụ tồn dư đối với dữ liệu lịch sử hoặc hợp đồng.
-- Ghi evidence và approval, effective date.
-- Các controls vẫn cần thiết cho mục tiêu khác được theo dõi riêng.
+For example, a policy applies solely to payment data yet the service changes so it no longer handles in-scope data. To close:
+- Data owner confirms flows and any remaining copies.
+- Compliance owner verifies applicability against current sources.
+- No residual obligations apply to historical data or contracts.
+- Record evidence, approval, and effective date.
+- Controls still needed for other objectives remain tracked separately.
 
-### 24.3. Không phá vỡ traceability
+### 24.3. Never Break Traceability
 
-Nếu chỉ có 1 trong 3 assets retired, ngoại lệ toàn scope vẫn có thể còn cần cho 2 assets khác. Hãy chia subrecords hoặc cập nhật scope có phê duyệt, giữ mapping cũ/mới; không xóa lịch sử để chứng minh “đã đóng hết”.
+If only 1 of 3 assets retires, the broader exception may still be needed for the remaining 2. Split sub-records or update scope with approval while keeping old/new mappings; never delete history to look "all closed."
 
-## 25. Kiểm soát bằng truy vấn dữ liệu: Cảnh báo trước khi đóng
+## 25. Data-Driven Control Queries: Pre-Closure Alerts
 
-Một hệ thống GRC có thể dùng quy tắc tự động phát hiện các hồ sơ **đủ điều kiện bước vào review**, nhưng **không tự phê duyệt closure chỉ vì truy vấn trả về true**.
+GRC systems may run automated rules spotting records **ready for review**, yet **never auto-approve closure simply because a query returns true**.
 
-Giả sử hệ thống có các bảng giả định:
+Assume hypothetical tables:
 
 - `exceptions(exception_id, status, expires_at, requirement_ref, risk_owner, scope_review_status)`.
 - `exception_assertions(exception_id, assertion_id, mandatory)`.
 - `exception_test_results(exception_id, assertion_id, result, checked_at, evidence_ref, reviewer_id)`.
 
-Ví dụ PostgreSQL chỉ liệt kê exception còn hoạt động mà những assertions bắt buộc có **kết quả gần nhất trong kỳ kiểm đạt**, không thay thế review scope/quality. Truy vấn giả định mỗi assertion có kết quả tối đa cần chọn và lưu lịch sử đúng ID.
+PostgreSQL example listing active exceptions whose mandatory assertions have **latest passing check results**, without substituting for scope/quality review. Assumes each assertion picks its latest check and preserves history by ID.
 
 ```sql
 WITH required AS (
@@ -915,261 +917,261 @@ WHERE pending_or_failed_assertions = 0
 ORDER BY exception_id;
 ```
 
-### 25.1. Giới hạn lớn của truy vấn
+### 25.1. Major Query Limitations
 
-- Chỉ xử lý những exception có **assertions bắt buộc** trong bảng; exception thiếu assertions có thể không xuất hiện — phải báo data-quality gap riêng.
-- `recorded_pass_assertions` chỉ chứng minh **có record PASS + evidence reference + reviewer ID**, không kiểm file evidence có tồn tại hay reviewer có đủ thẩm quyền.
-- Query không kiểm test có đúng phiên bản requirement/runtime hay **chạy sau remediation**.
-- `MIN(scope_review_status)` là cách gộp chuỗi chỉ để minh họa, vì với mỗi exception nên có một trạng thái scope được quản trị; dữ liệu mâu thuẫn cần kiểm riêng.
-- Query không kiểm expiry, compensating controls, legal applicability, residual risk, linked findings hoặc segregation of duties. Không dùng output như “approved to close”.
-- Những ngoại lệ **không có test**, test lỗi thời hoặc không đủ assertions phải ở nhóm cần bổ sung dữ liệu.
-- Nếu có duplicate `checked_at`, cần tie-breaker bằng test ID/sequence thực; không tin ranking không xác định.
-- Chỉ dùng truy vấn trên dữ liệu/tenant được ủy quyền, không cần các hành động nhạy cảm hoặc sửa môi trường để tính toán.
+- Processes only exceptions holding **mandatory assertions** in the table; exceptions missing assertions vanish—flag that as a separate data-quality gap.
+- `recorded_pass_assertions` only proves **a PASS row + evidence ref + reviewer ID exist**, not that the evidence file exists or the reviewer held authority.
+- The query checks neither whether tests match current requirement/runtime versions nor whether they **ran post-remediation**.
+- `MIN(scope_review_status)` aggregates strings illustratively since each exception should carry one governed scope status; check conflicting rows separately.
+- The query ignores expiry, compensating controls, legal applicability, residual risk, linked findings, and segregation of duties. Never treat its output as "approved to close."
+- Exceptions **lacking tests**, with stale tests, or missing assertions belong in a data-completion queue.
+- Tie-break duplicate `checked_at` timestamps with real test IDs/sequences; never rely on non-deterministic ranking.
+- Query only authorized data/tenants without modifying environments or running sensitive operations just to compute status.
 
-### 25.2. Bài toán đầy đủ là workflow, không phải một câu SQL
+### 25.2. The Complete Solution Is a Workflow, Not One SQL Query
 
-Để tự động hóa đúng cần kết hợp:
+Proper automation combines:
 - Rule/data validation.
 - Scope reconciliation.
 - Evidence freshness/quality.
-- Risk, compliance và ownership reviews.
-- Approval gate theo thẩm quyền.
-- Immutable audit log.
-- Theo dõi trigger mở lại.
+- Risk, compliance, and ownership reviews.
+- Tiered approval gates.
+- Immutable audit logs.
+- Reopen-trigger monitoring.
 
-Tự động hóa thích hợp cho **đề xuất sẵn sàng review và cảnh báo thiếu bằng chứng**; quyết định risk/closure vẫn phải đúng governance.
+Automation fits **nominating records ready for review and alerting on missing evidence**; risk/closure decisions still belong to proper governance.
 
-## 26. Metrics cho chất lượng đóng exception
+## 26. Metrics for Exception Closure Quality
 
-Đội ngũ thường báo “đã đóng bao nhiêu exception trong tháng”. Số này là **output**, không đủ để đánh giá năng lực bảo mật.
+Teams often report "how many exceptions closed this month." That number is **output**, insufficient to gauge security capability.
 
-| Chỉ số | Định nghĩa gợi ý | Cảnh báo |
+| Metric | Suggested Definition | Warning |
 |---|---|---|
-| **Verified closure rate** | Ngoại lệ đóng do đã khắc phục/kiểm đạt chia tổng ngoại lệ đến hạn theo scope | Không gộp administrative supersede và expiry |
-| **Time to verified closure** | Từ mốc bắt đầu đã định nghĩa đến closure sau re-test | Không tính từ lúc tạo ticket nếu mục đích là khác |
-| **Overdue unresolved** | Ngoại lệ hết hạn nhưng sai lệch chưa giải quyết | Không làm biến mất khi approval hết |
-| **Reopen rate** | Hồ sơ đóng sau đó mở lại vì drift/evidence mới | Cần phân tích nguyên nhân, không chỉ giảm số |
-| **Evidence completeness** | Closure packages có đầy đủ nguồn, scope, tests, reviewer | Đủ file không đồng nghĩa evidence đúng |
-| **Independent review coverage** | High-risk closure có reviewer phù hợp / tổng high-risk closure | Kiểm xung đột lợi ích |
-| **Compensating-control health** | Ngoại lệ active có biện pháp bù được test đúng kỳ | Không coi config tồn tại là hiệu lực |
-| **Residual risk linkage** | Administrative closures có linked active risk/finding hợp lệ | Không đóng ngầm rủi ro |
-| **Expired exception exposure** | Thời gian hệ thống tồn tại ngoài baseline sau hết hạn | Phải đo từ thực tế, không chỉ trạng thái |
-| **Validation backlog aging** | Thời gian action đã làm nhưng chưa có phép kiểm đạt | Áp lực đóng ticket có thể làm tăng UNKNOWN |
-| **Scope drift detection** | Tỷ lệ ngoại lệ phát hiện thay đổi tài sản/quyền phải re-review | Mẫu số phụ thuộc asset registry |
-| **Revalidation after change** | Closure chịu thay đổi trọng yếu được kiểm lại theo policy | Không đặt mục tiêu toàn công ty chung nếu rủi ro khác |
+| **Verified closure rate** | Exceptions closed via verified remediation / due cohort in scope | Never lump administrative supersession or expiry |
+| **Time to verified closure** | From defined start milestone to post-retest closure | Clarify if measuring from ticket creation or remediation |
+| **Overdue unresolved** | Expired exceptions whose deviations persist | Never make them vanish when approval lapses |
+| **Reopen rate** | Closed records reopened due to drift/new evidence | Analyze root causes rather than gaming counts |
+| **Evidence completeness** | Closure packages with complete sources, scope, tests, reviewer | File count does not guarantee valid evidence |
+| **Independent review coverage** | High-risk closures with proper reviewer / total high-risk closures | Check conflicts of interest |
+| **Compensating-control health** | Active exceptions with timely tested compensating controls | Config existence is not effectiveness |
+| **Residual risk linkage** | Administrative closures carrying valid linked active risk/finding | Never silently drop risk |
+| **Expired exception exposure** | Real duration systems stay off-baseline post-expiry | Measure reality, not just ticket state |
+| **Validation backlog aging** | Time elapsed from action taken without passing verification | Closure pressure can spike UNKNOWNs |
+| **Scope drift detection** | Share of exceptions catching asset/privilege changes needing re-review | Denominator depends on asset registry |
+| **Revalidation after change** | Closures hit by material changes re-verified per policy | Avoid one company-wide target if risks differ |
 
-### 26.1. Ví dụ cách báo cáo đúng
+### 26.1. Example of Proper Reporting
 
-Trong quý có 20 ngoại lệ kết thúc hồ sơ:
-- 11 trường hợp **REMEDIATED_VERIFIED** với test PASS.
-- 3 trường hợp **ASSET_RETIRED_VERIFIED** với evidence retirement.
-- 2 trường hợp **REQUIREMENT_NOT_APPLICABLE** có approval.
-- 4 trường hợp **SUPERSEDED_LINKED** sang hồ sơ khác đang còn risk.
+In a quarter, 20 exceptions closed out:
+- 11 cases **REMEDIATED_VERIFIED** with passing tests.
+- 3 cases **ASSET_RETIRED_VERIFIED** with retirement evidence.
+- 2 cases **REQUIREMENT_NOT_APPLICABLE** with approval.
+- 4 cases **SUPERSEDED_LINKED** to other records still carrying risk.
 
-Không nên báo “20 rủi ro đã được loại bỏ”. Chỉ **11** trường hợp được chứng minh khôi phục control theo cách remediation; nhóm retired/NA có căn cứ loại phạm vi, còn 4 rủi ro đã **được chuyển tiếp**. Các số chỉ là **ví dụ**, cần căn cứ dữ liệu thật nếu dùng báo cáo.
+Do not report "20 risks eliminated." Only **11** proved control restoration via remediation; retired/NA cases carry justified scope exclusions, while 4 risks were **transferred forward**. Numbers are **examples**; real reporting requires live verified data.
 
-### 26.2. Những chỉ số khuyến khích hành vi sai
+### 26.2. Metrics That Encourage Bad Behavior
 
-- “Càng nhiều exceptions đóng càng tốt” có thể gây **premature closure**.
-- “Không có exception quá hạn” có thể đạt bằng cách **xóa hồ sơ hoặc liên tục gia hạn**.
-- “100% controls compliant” nếu gộp approved exception thành PASS sẽ che sai lệch.
-- “Thời gian đóng càng ngắn càng tốt” có thể làm bỏ bớt independent review.
+- "More closed exceptions is always better" drives **premature closure**.
+- "Zero overdue exceptions" can be gamed by **deleting records or endlessly renewing**.
+- "100% controls compliant" hides deviations if approved exceptions count as PASS.
+- "Shortest closure time" tempts skipping independent reviews.
 
-Nên báo metric kèm **risk severity, evidence quality, overdue unresolved, reopen/relapse và scope**, không chỉ tốc độ xử lý.
+Report metrics alongside **risk severity, evidence quality, overdue unresolved counts, reopen/relapse rates, and scope**, not just closure speed.
 
-## 27. Post-closure monitoring và điều kiện mở lại
+## 27. Post-Closure Monitoring and Reopen Conditions
 
-Đóng không có nghĩa không bao giờ cần đánh giá lại. Một control có thể **drift**, threat model đổi hoặc evidence mới làm vô hiệu kết luận.
+Closure does not mean never revisiting again. Controls can **drift**, threat models shift, or new evidence invalidate conclusions.
 
-### 27.1. Trigger cần quan sát
+### 27.1. Triggers to Watch
 
-- IaC/runtime policy thay đổi khiến quyền vượt baseline.
-- ServiceAccount, group hoặc OAuth grant mới tái tạo đường truy cập.
-- Cloud account, region, namespace hoặc data flow mới được đưa vào scope.
-- Detection/logging source mất event hoặc health check thất bại.
-- DR runbook thay đổi, KMS key/permission đổi, restore test thất bại.
-- Vendor incident làm xuất hiện rủi ro mới với credential/access đã đóng.
-- Assumption trước đây sai hoặc forensic evidence mới cho thấy control không hoạt động.
-- Policy, luật/hợp đồng hoặc risk appetite được cập nhật.
-- Compensating control chung bị tháo bỏ trong khi exception khác còn phụ thuộc.
-- Finding sau closure xác nhận hành vi đã tái diễn.
+- IaC/runtime policy edits push privileges above baseline.
+- New ServiceAccounts, groups, or OAuth grants recreate access paths.
+- New cloud accounts, regions, namespaces, or data flows enter scope.
+- Detection/logging sources drop events or fail health checks.
+- DR runbooks, KMS keys/permissions change, or restore tests fail.
+- Vendor incidents introduce new risk to closed credentials/access.
+- Prior assumptions prove false or forensics show the control never worked.
+- Policies, laws/contracts, or risk appetites update.
+- Shared compensating controls are removed while another exception still depends on them.
+- Post-closure findings confirm behavior recurred.
 
-### 27.2. Mở lại hay tạo hồ sơ mới?
+### 27.2. Reopen vs. New Record?
 
-- **Reopen:** khi bằng chứng/điều kiện của quyết định đóng **ban đầu bị sai hoặc không còn đạt** trong cùng mục tiêu/phạm vi, theo quy trình của tổ chức.
-- **New finding/exception:** khi sự cố mới khác nguyên nhân/scope hoặc chính sách dùng hồ sơ độc lập, nhưng cần **liên kết** với hồ sơ đã đóng.
-- **Change review:** khi thay đổi đã được phê duyệt nhưng ảnh hưởng scope/baseline và cần revalidation, có thể không cần mở lại nếu kiểm đạt đúng quy trình.
+- **Reopen:** when evidence/conditions behind closure **were initially wrong or no longer hold** within the same objective/scope, per organizational process.
+- **New finding/exception:** when a new incident differs in cause/scope or policy uses separate records, yet **linked** to the closed record.
+- **Change review:** when an approved change touches scope/baseline and needs revalidation, potentially avoiding reopening if passing checks per workflow.
 
-Quan trọng là **không mất lineage**, biết vì sao trạng thái trước đây hợp lệ và vì sao phải thay đổi bây giờ.
+Crucially, **never break lineage**: know why prior state was valid and why it must change now.
 
-### 27.3. Tuyên bố closure phải giới hạn thời gian
+### 27.3. Closure Statements Must Be Time-Bounded
 
-> “Đã xác minh control đáp ứng baseline trong scope được liệt kê tại ngày đánh giá, dựa trên nguồn và phương pháp đã ghi; trạng thái được giám sát theo các change triggers được phê duyệt.”
+> "Verified that the control meets baseline within the listed scope as of assessment date, based on documented sources and methods; state remains monitored under approved change triggers."
 
-Không nên nói “không còn rủi ro vĩnh viễn”.
+Never state "permanently zero risk."
 
-## 28. Case study: Đóng sai ngoại lệ thiếu audit trên Kubernetes
+## 28. Case Study: Premature Closure of a Kubernetes Audit-Gap Exception
 
-**Bối cảnh giả định:** nền tảng SaaS có cụm Kubernetes production `cluster-prod-a`. Vì một lỗi collector, các audit events quan trọng không tới central sink. Risk owner cho phép ngoại lệ `EX-LOG-2026-014` trong 21 ngày, điều kiện:
-- Bật logging cục bộ và bảo vệ quyền đọc.
-- Triển khai network monitoring bù.
-- Hoàn thành sửa collector trước ngày hết hạn.
-- Có test end-to-end chứng minh API audit event đi tới sink.
-- Review rủi ro nếu xuất hiện incident hoặc cluster mới.
+**Hypothetical context:** a SaaS platform runs production Kubernetes cluster `cluster-prod-a`. Due to a collector bug, critical audit events failed to reach the central sink. Risk owner granted `EX-LOG-2026-014` for 21 days, conditioned on:
+- Enabling local logging with protected read access.
+- Deploying compensating network monitoring.
+- Fixing the collector before expiry.
+- Running an end-to-end test proving API audit events reach the sink.
+- Reviewing risk if incidents or new clusters appear.
 
-### 28.1. Diễn biến
+### 28.1. Progression
 
-- **Ngày 1:** ngoại lệ được phê duyệt cho đúng cluster và nguồn audit.
-- **Ngày 8:** team sửa cấu hình collector trong Git.
-- **Ngày 9:** pipeline deploy thành công; ticket được chuyển `DONE`.
-- **Ngày 10:** exception owner đề nghị đóng, đính kèm screenshot controller `Running`.
-- **Ngày 11:** reviewer kiểm thử tạo một audit event có kiểm soát; event không thấy ở protected sink.
-- **Ngày 12:** phát hiện schema parser bỏ event loại cập nhật quyền RBAC. Những event thường khác vẫn đến đúng.
-- **Ngày 13:** team sửa parser, redeploy; kiểm nhiều loại event và nguồn.
-- **Ngày 14:** test đạt ở `cluster-prod-a`; inventory cho thấy một cluster mới `cluster-prod-b` cũng đã dùng cùng exception workaround nhưng chưa khai báo.
-- **Ngày 15:** scope review xác nhận `cluster-prod-b` đang thiếu audit, cần xử lý bằng finding và quyết định riêng; không tự động mở rộng ngoại lệ cũ.
-- **Ngày 17:** `cluster-prod-b` được onboard, cả hai clusters có canary/health checks PASS, evidence đầy đủ, review rủi ro và scope được hoàn tất.
-- **Ngày 18:** closure authority phê duyệt theo điều kiện; monitoring được bàn giao.
+- **Day 1:** exception approved for the exact cluster and audit sources.
+- **Day 8:** team fixes collector config in Git.
+- **Day 9:** pipeline deploys cleanly; ticket flips to `DONE`.
+- **Day 10:** exception owner requests closure, attaching a `Running` controller screenshot.
+- **Day 11:** reviewer generates a controlled test audit event; event never reaches the protected sink.
+- **Day 12:** schema parser is found dropping RBAC permission-update events while normal events arrived fine.
+- **Day 13:** team fixes parser, redeploys, tests multiple event types and sources.
+- **Day 14:** tests pass on `cluster-prod-a`; inventory reveals a new cluster `cluster-prod-b` also used the same exception workaround undeclared.
+- **Day 15:** scope review confirms `cluster-prod-b` lacks auditing, needing its own finding and decision—never auto-expanding the old exception.
+- **Day 17:** `cluster-prod-b` onboarded; both clusters pass canary/health checks, evidence is complete, and risk/scope reviews finish.
+- **Day 18:** closure authority conditionally approves; monitoring handed over.
 
-### 28.2. Phân tích theo gate
+### 28.2. Gate-by-Gate Analysis
 
-| Mốc | Điều đã có | Thiếu gì? | Trạng thái đúng |
+| Milestone | What Existed | What Was Missing? | Accurate State |
 |---|---|---|---|
-| Ngày 9 | Deploy success | Chưa có end-to-end event test | ACTION_TAKEN |
-| Ngày 10 | Screenshot controller Running | Có thể parser drop event | PENDING_VALIDATION |
-| Ngày 11 | Audit canary không đến | Operating effectiveness thất bại | FAIL / remediation tiếp |
-| Ngày 14 | Test PASS trên cluster A | Scope drift cluster B cần giải quyết | CLOSURE_REVIEW_BLOCKED |
-| Ngày 17 | Test PASS trên đủ scope hiện hành + linked finding xử lý | Reviewer/risk approval cuối | CLOSURE_REVIEW |
-| Ngày 18 | Evidence, scope, risk và quyết định đầy đủ | Monitoring liên tục sau đóng | CLOSED_VERIFIED trong phạm vi |
+| Day 9 | Deploy succeeded | No end-to-end event test | ACTION_TAKEN |
+| Day 10 | Controller `Running` screenshot | Parser could still drop events | PENDING_VALIDATION |
+| Day 11 | Audit canary never arrived | Operating effectiveness failed | FAIL / keep remediating |
+| Day 14 | Tests PASS on cluster A | Cluster B scope drift unresolved | CLOSURE_REVIEW_BLOCKED |
+| Day 17 | Tests PASS across live scope + linked finding handled | Final reviewer/risk approval | CLOSURE_REVIEW |
+| Day 18 | Complete evidence, scope, risk, and decision | Ongoing post-closure monitoring | CLOSED_VERIFIED within scope |
 
-### 28.3. Lập luận assurance
+### 28.3. Assurance Argument
 
-Một claim mẫu:
+Sample claim:
 
-> “Các audit events bắt buộc về admin và RBAC changes trên các clusters production thuộc phạm vi đã định danh được thu và đưa tới protected sink với schema, quyền và health monitoring đáp ứng baseline trong kỳ kiểm.”
+> "Mandatory admin and RBAC-change audit events across listed in-scope production clusters are collected and delivered to the protected sink with schema, permissions, and health monitoring meeting baseline during the check period."
 
-Để hỗ trợ cần evidence:
-- Cluster inventory và event catalog.
-- Positive canary ở các nguồn bắt buộc.
-- Negative/permission tests cho audit sink theo chính sách.
-- Collector/parser health và dropped-event metrics.
-- Data retention/privileged access policies khi áp dụng.
-- Test timestamps, revisions, người review và known gaps.
+Supporting evidence needed:
+- Cluster inventory and event catalog.
+- Positive canaries across mandatory sources.
+- Negative/permission tests on the audit sink per policy.
+- Collector/parser health and dropped-event metrics.
+- Data retention/privileged access policies where applicable.
+- Test timestamps, revisions, reviewers, and known gaps.
 
-Một test trên một loại login event **không đủ** chứng minh mọi event quan trọng đã tới sink.
+Testing a single login event **cannot prove** all critical events reach the sink.
 
-### 28.4. Kết luận học tập
+### 28.4. Learning Conclusion
 
-Việc merge PR ngày 8 và controller Running ngày 10 là **output**, không phải outcome. Exception phải tiếp tục mở khi kiểm ngày 11 thất bại. Khi xuất hiện cluster B, nhóm phải **xác định phạm vi và trách nhiệm**, không đơn giản loại cluster này ra khỏi mẫu số. Chỉ sau khi evidence đầy đủ, risk review và closure approval đúng quy trình mới được đóng. Những **khoảng log đã mất trước đó** vẫn có thể là rủi ro điều tra tồn dư, cần được theo dõi nếu có tác động.
+Merging the PR on day 8 and seeing `Running` on day 10 are **outputs**, not outcomes. The exception had to stay open after day 11's test failed. When cluster B surfaced, the team had to **govern scope and accountability** rather than excluding cluster B from the denominator. Only once full evidence, risk review, and authorized closure approval existed could it close. **Prior logless intervals** remain residual investigation risks requiring monitoring if impactful.
 
-## 29. Bài tập: Thẩm định đóng exception đa miền
+## 29. Exercise: Multi-Domain Exception Closure Validation
 
-**Tình huống:** một tổ chức quản lý các ngoại lệ sau:
+**Scenario:** an organization tracks these exceptions:
 
-| ID | Sai lệch ban đầu | Tình trạng hiện tại |
+| ID | Original Deviation | Current State |
 |---|---|---|
-| A — `EX-IAM-01` | Service account có admin quyền rộng tạm thời | IaC role đã giảm, token cũ chưa được thử revoke |
-| B — `EX-LOG-02` | Cluster chưa đưa audit events đến sink | Controller Running, chỉ thử login, chưa thử RBAC change |
-| C — `EX-DR-03` | Chưa đạt RTO checkout | Backup job PASS, chưa có end-to-end DR exercise |
-| D — `EX-TPA-04` | Vendor remote support có quyền vào production | Vendor xác nhận revoke, customer IAM grant vẫn active |
-| E — `EX-NET-05` | Egress rộng cho workload legacy | Workload bị xóa, CronJob tự tạo lại Pod còn tồn tại |
-| F — `EX-DATA-06` | Dataset cần áp dụng policy bảo vệ đặc thù | Data owner nói đã ngừng xử lý; backup/vendor copies chưa kiểm |
-| G — `EX-COMP-07` | Logging control cũ chưa đạt | Risk owner ký tiếp tục chấp nhận rủi ro, approval hết hạn hôm qua |
-| H — `EX-CICD-08` | Scanner bị tắt khi hotfix | Scanner đã bật, bản release bỏ scan chưa re-assessed |
-| I — `EX-APP-09` | API dùng cấu hình authz ngoại lệ | Production đã sửa, staging vẫn lỗi; scope gốc chỉ production |
-| J — `EX-KEY-10` | Key rotation chưa đạt baseline | Đã rotate key, một consumer quan trọng không decrypt được dữ liệu |
+| A — `EX-IAM-01` | Service account held temporary broad admin rights | IaC role narrowed; old tokens not tested for revocation |
+| B — `EX-LOG-02` | Cluster failed to deliver audit events to sink | Controller `Running`; login tested, RBAC changes untested |
+| C — `EX-DR-03` | Checkout missed RTO | Backup job PASSES; no end-to-end DR drill |
+| D — `EX-TPA-04` | Vendor remote support had production access | Vendor confirms revocation; customer IAM grant still active |
+| E — `EX-NET-05` | Broad egress for legacy workload | Workload deleted; CronJob still respawns Pods |
+| F — `EX-DATA-06` | Dataset required specific protection policy | Data owner says processing stopped; backups/vendor copies unchecked |
+| G — `EX-COMP-07` | Legacy logging control unmet | Risk owner signed ongoing risk acceptance; approval expired yesterday |
+| H — `EX-CICD-08` | Scanner disabled during hotfix | Scanner re-enabled; skipped release builds un-reassessed |
+| I — `EX-APP-09` | API used exceptional authz config | Production fixed; staging still broken; original scope was prod only |
+| J — `EX-KEY-10` | Key rotation missed baseline | Keys rotated; one critical consumer fails to decrypt data |
 
-### 29.1. Nhiệm vụ
+### 29.1. Tasks
 
-1. Với từng ngoại lệ A–J, xác định **có thể đóng ngay, chờ kiểm, phải tiếp tục khắc phục, cần đổi scope hay phải chuyển cấp xử lý**. Nêu lý do và giả định.
-2. Viết **closure assertion** và ít nhất 3 phép kiểm với A, B, C, D.
-3. Phân biệt **remediation state** và **closure state** đối với G, H và J.
-4. Với E, giải thích tại sao xóa Pod/workload hiện tại có thể không loại bỏ nguồn tái tạo sai lệch.
-5. Với F, nêu phạm vi dữ liệu và quyền cần kiểm trước khi nói `NOT_APPLICABLE`.
-6. Với I, phân biệt đúng phạm vi ngoại lệ gốc với **finding ở môi trường khác**; bảo đảm không âm thầm che lỗi staging.
-7. Thiết kế một **evidence register** có source, timestamp, scope, expected/observed, result, reviewer và integrity metadata.
-8. Thiết kế **GO/NO-GO** gate có cách xử lý `UNKNOWN`, `EXPIRED`, `REVOKED` và linked findings.
-9. Viết một **closure decision record** có approver, closure reason, residual risk, evidence refs, follow-ups, reopen triggers.
-10. Đề xuất query/report để tìm ngoại lệ đã quá hạn nhưng chưa verified, ngoại lệ hành chính được supersede và những hồ sơ thiếu independent review.
-11. Tính ví dụ: trong 20 exception kết thúc kỳ, có 11 remediated_verified, 3 retired_verified, 2 no_longer_applicable và 4 superseded_linked. Giải thích tại sao **20/20 terminated không phải 20/20 mitigated**.
-12. Viết một báo cáo lãnh đạo 150–250 từ về **risk còn mở**, những ngoại lệ có thể sẵn sàng review, các blockers, chủ sở hữu và quyết định cần cấp quản trị.
-13. Nêu cách theo dõi **scope drift** và tình huống cần reopen sau khi đã đóng.
-14. Thử thiết kế một bảng ánh xạ **exception → requirement → control → test → evidence → finding → closure decision** cho ít nhất ba tình huống.
-15. Giải thích tại sao một **risk acceptance nội bộ** không tự làm thay đổi nghĩa vụ pháp lý hoặc hợp đồng.
+1. For each exception A–J, decide whether to **close now, await verification, keep remediating, adjust scope, or escalate**. State reasons and assumptions.
+2. Write a **closure assertion** and at least 3 checks for A, B, C, and D.
+3. Distinguish **remediation state** from **closure state** for G, H, and J.
+4. For E, explain why deleting current Pods/workloads may fail to eliminate the source recreating the deviation.
+5. For F, list data scopes and access rights to verify before marking `NOT_APPLICABLE`.
+6. For I, distinguish original exception scope from **findings in other environments**, ensuring staging flaws aren't silently hidden.
+7. Design an **evidence register** capturing source, timestamp, scope, expected/observed, result, reviewer, and integrity metadata.
+8. Design a **GO/NO-GO** gate handling `UNKNOWN`, `EXPIRED`, `REVOKED`, and linked findings.
+9. Write a **closure decision record** with approver, closure reason, residual risk, evidence refs, follow-ups, and reopen triggers.
+10. Propose queries/reports identifying overdue unverified exceptions, administratively superseded records, and records lacking independent review.
+11. Calculate: among 20 closed exceptions in a period, 11 are `remediated_verified`, 3 `retired_verified`, 2 `no_longer_applicable`, and 4 `superseded_linked`. Explain why **20/20 terminated is not 20/20 mitigated**.
+12. Write a 150–250 word executive summary covering **open risks**, closure-ready exceptions, blockers, owners, and needed governance decisions.
+13. Explain how to monitor **scope drift** and reopen triggers post-closure.
+14. Map **exception → requirement → control → test → evidence → finding → closure decision** for at least three cases.
+15. Explain why **internal risk acceptance** does not alter legal or contractual obligations.
 
-### 29.2. Gợi ý tự đánh giá
+### 29.2. Self-Check Hints
 
-- **A:** cần effective permissions, token/session revoke, negative test và audit; chưa thể đóng.
-- **B:** chưa đủ event type/source coverage, cần end-to-end canary; chưa thể đóng.
-- **C:** backup job success không thay integrated recovery; chưa chứng minh RTO/RPO.
-- **D:** vendor statement không thay customer IAM check; còn quyền active.
-- **E:** controller/CronJob có thể tái tạo workload; phải sửa nguồn cấu hình và kiểm runtime.
-- **F:** data backup và vendor copies có thể giữ nghĩa vụ; cần data lineage, applicability owner.
-- **G:** expiry không phải closure; nếu control chưa đạt cần xử lý rủi ro quá hạn và thẩm quyền.
-- **H:** scanner bật lại không thay đánh giá các artifacts từng bypass.
-- **I:** có thể xem xét đóng **đúng scope production** nếu verification đầy đủ; staging finding phải quản lý riêng.
-- **J:** rotation có thể gây ảnh hưởng availability/integrity; chưa đủ điều kiện đóng an toàn.
+- **A:** needs effective permissions, token/session revocation, negative tests, and auditing; cannot close yet.
+- **B:** lacks event-type/source coverage; needs end-to-end canaries; cannot close yet.
+- **C:** backup job success does not replace integrated recovery; RTO/RPO unproven.
+- **D:** vendor statement does not replace customer IAM checks; active grant remains.
+- **E:** controllers/CronJobs respawn workloads; fix source config and check runtime.
+- **F:** backups and vendor copies may preserve obligations; check data lineage and applicability owner.
+- **G:** expiry is not closure; unfixed control needs overdue risk and authority handling.
+- **H:** re-enabling the scanner does not assess artifacts that previously bypassed it.
+- **I:** may consider closing **exact production scope** if verification is complete; manage staging finding separately.
+- **J:** rotation harmed availability/integrity; unsafe to close yet.
 
-Bài đạt yêu cầu phải chỉ rõ **điều kiện bảo mật nào được chứng minh, điều kiện nào còn thiếu, rủi ro nào không thể biến mất bằng đổi status và ai có trách nhiệm xử lý tiếp**.
+Passing work must clearly distinguish **proven security conditions, missing conditions, risks that do not vanish on status flips, and who owns follow-ups**.
 
-## 30. Những sai lầm phổ biến khi đóng exception
+## 30. Common Mistakes When Closing Exceptions
 
-1. **Đồng nhất expiry với closure:** hết thời hạn phê duyệt không có nghĩa control đã đạt.
-2. **Đóng theo ticket Done/PR merge:** triển khai chưa chứng minh hiệu lực.
-3. **Chỉ kiểm IaC:** runtime drift, token cache và controller có thể giữ sai lệch.
-4. **Không kiểm đúng scope:** test ở staging cho ngoại lệ production.
-5. **Loại asset khó kiểm khỏi mẫu số:** tăng tỷ lệ PASS giả.
-6. **Không xác minh effective permissions:** direct và inherited grants bị bỏ sót.
-7. **Không chạy negative test:** biết workflow hoạt động nhưng không biết đường bị cấm đã chặn.
-8. **Bỏ audit coverage:** không thấy event vì log pipeline lỗi.
-9. **Coi vendor email là evidence duy nhất:** không review tenant/customer controls.
-10. **Coi approved risk như control PASS:** risk acceptance không sửa cấu hình.
-11. **Sửa baseline sau phát hiện để đạt KPI:** không có governance hoặc analysis đầy đủ.
-12. **Không phân biệt administrative supersede với remediation:** đếm rủi ro chuyển tiếp như đã được giảm.
-13. **Xóa findings khi đóng exception:** mất liên kết nguyên nhân và risk.
-14. **Không kiểm compensating controls đang được dùng ở nơi khác:** tháo bỏ gây lộ đường tấn công mới.
-15. **Đóng khi evidence stale:** phép kiểm không còn gắn release hiện hành.
-16. **Đặt UNKNOWN = PASS:** blind spot biến thành false assurance.
-17. **Không ghi closure reason:** người đọc không biết vì sao status kết thúc.
-18. **Không có independent review:** owner tự chấm hiệu quả thay đổi high-risk.
-19. **Không có người phê duyệt đúng thẩm quyền:** record thiếu giá trị quản trị.
-20. **Không lưu lịch sử renew/revoke:** audit không thể tái lập quyết định trước đó.
-21. **Không xét nghĩa vụ pháp lý/hợp đồng:** approval nội bộ bị hiểu là miễn trừ.
-22. **Không xác định residual risk:** rủi ro tiếp tục tồn tại nhưng không có owner.
-23. **Không có revalidation trigger:** control drift sau khi đóng không được nhận diện.
-24. **Kết luận tuyệt đối:** “rủi ro đã bằng 0”, “mọi hệ thống đều an toàn”.
-25. **Không xử lý source-health:** scanner/log không hoạt động nhưng dashboard không có finding.
-26. **Đếm tốc độ đóng làm mục tiêu duy nhất:** đội có động lực đóng sớm và thiếu evidence.
-27. **Decommission chỉ bằng tag:** orphaned resources, secrets và data copies còn tồn tại.
-28. **Gia hạn hồi tố như không có khoảng quá hạn:** bỏ vùng rủi ro thiếu approval.
-29. **Không xử lý hậu quả của giai đoạn exception:** dữ liệu đã lộ hoặc log mất không tự trở lại sau sửa control.
-30. **Không báo phát hiện trọng yếu khi closure bị từ chối:** escalation quá muộn.
+1. **Equating expiry with closure:** lapsed approval does not mean control passes.
+2. **Closing on ticket Done / PR merged:** deployment does not prove effectiveness.
+3. **Checking only IaC:** runtime drift, token caches, and controllers keep deviations alive.
+4. **Testing the wrong scope:** staging tests for a production exception.
+5. **Dropping hard-to-test assets from denominators:** inflates fake PASS rates.
+6. **Skipping effective permissions:** misses direct and inherited grants.
+7. **Skipping negative tests:** proves workflows work, not that blocked paths fail.
+8. **Ignoring audit coverage:** missing events due to broken log pipelines.
+9. **Treating vendor email as sole evidence:** skips checking tenant/customer controls.
+10. **Treating accepted risk as control PASS:** risk acceptance never fixes configs.
+11. **Changing baselines post-discovery to hit KPIs:** lacks governance or full analysis.
+12. **Conflating administrative supersession with remediation:** counts transferred risk as reduced.
+13. **Deleting findings on exception closure:** breaks root-cause and risk traceability.
+14. **Ignoring shared compensating controls:** removing them exposes new attack paths elsewhere.
+15. **Closing on stale evidence:** checks no longer tied to current releases.
+16. **Marking UNKNOWN = PASS:** turns blind spots into false assurance.
+17. **Omitting closure reasons:** readers cannot tell why tracking ended.
+18. **Lacking independent review:** owner self-certifies high-risk changes.
+19. **Lacking properly authorized approver:** record carries zero governance weight.
+20. **Dropping renewal/revocation history:** audits cannot reconstruct past decisions.
+21. **Ignoring legal/contractual duties:** internal approval mistaken for exemption.
+22. **Failing to assign residual risk:** risk persists unowned.
+23. **Omitting revalidation triggers:** post-closure control drift goes unseen.
+24. **Absolute claims:** "zero remaining risk," "all systems safe."
+25. **Ignoring source-health:** broken scanners/logs yield clean dashboards with zero findings.
+26. **Optimizing solely for closure speed:** pressures teams into premature evidence-free closures.
+27. **Decommissioning by tag alone:** orphaned resources, secrets, and data copies remain.
+28. **Retroactive renewals hiding overdue windows:** masks unapproved exposure gaps.
+29. **Ignoring harm from the exception window:** leaked data or lost logs do not return once the control is fixed.
+30. **Not escalating critical findings when closure fails:** escalation arrives too late.
 
-## 31. Checklist rà soát cuối và mẫu kết luận closure
+## 31. Final Review Checklist and Closure Conclusion Template
 
-### 31.1. Checklist ngắn
+### 31.1. Short Checklist
 
-- [ ] Đúng exception ID, policy/requirement version, approved scope và owner.
-- [ ] Closure reason hợp lệ, căn cứ và người có thẩm quyền rõ.
-- [ ] Toàn bộ asset/current scope được đối chiếu; các scope changes đã được xử lý.
-- [ ] Remediation hoặc căn cứ hết áp dụng được xác minh từ nguồn có thẩm quyền.
-- [ ] Mọi closure assertions bắt buộc có tests và observed evidence đủ chất lượng.
-- [ ] Những kịch bản negative, alternate paths, runtime và drift đã được xét.
-- [ ] Không có `UNKNOWN/FAIL/NOT_TESTED` trọng yếu bị đánh dấu PASS.
-- [ ] Compensating controls và các exception phụ thuộc được review.
-- [ ] Findings, incidents, residual risks và nghĩa vụ tồn dư vẫn có owner/link.
-- [ ] Người kiểm và người phê duyệt phù hợp, có audit trail.
-- [ ] Hệ thống lưu snapshot trước/sau, timeline và approval evidence.
-- [ ] Monitoring, revalidation/reopen triggers và bàn giao sau đóng đã được xác định.
+- [ ] Correct exception ID, policy/requirement version, approved scope, and owner.
+- [ ] Valid closure reason, grounds, and authorized decision-maker clear.
+- [ ] Full asset/current scope reconciled; scope changes addressed.
+- [ ] Remediation or non-applicability basis verified from authoritative sources.
+- [ ] All mandatory closure assertions backed by quality tests and observed evidence.
+- [ ] Negative scenarios, alternate paths, runtime state, and drift checked.
+- [ ] No material `UNKNOWN/FAIL/NOT_TESTED` marked PASS.
+- [ ] Compensating controls and dependent exceptions reviewed.
+- [ ] Findings, incidents, residual risks, and remaining duties retain owners/links.
+- [ ] Appropriate verifier and approver, with full audit trail.
+- [ ] Before/after snapshots, timeline, and approval evidence stored.
+- [ ] Post-closure monitoring, revalidation/reopen triggers, and handoff defined.
 
-### 31.2. Mẫu lời kết luận có thể tái lập
+### 31.2. Reproducible Conclusion Template
 
-> “Ngoại lệ `EX-ID` đối với yêu cầu `REQ-ID/version` trên scope `ASSET-SCOPE` được đề nghị kết thúc theo lý do `CLOSURE-REASON`. Những điều kiện bắt buộc `ASSERTION-LIST` đã được đối chiếu qua các phép kiểm `TEST-LIST` tại `TIMESTAMP/ASSESSMENT-PERIOD` với evidence `EVIDENCE-REFS`. Các kết quả và giới hạn được reviewer `REVIEWER-ID` xác nhận; những rủi ro hoặc finding còn mở được liên kết qua `RISK/FINDING-REFS`. Theo quyết định của `APPROVER-ID` tại `DECISION-TIME`, exception được đóng **trong phạm vi đã xác minh**, kèm điều kiện giám sát và mở lại khi `REOPEN-TRIGGERS` xảy ra.”
+> "Exception `EX-ID` regarding requirement `REQ-ID/version` on scope `ASSET-SCOPE` is proposed for termination under reason `CLOSURE-REASON`. Mandatory conditions `ASSERTION-LIST` were verified via checks `TEST-LIST` at `TIMESTAMP/ASSESSMENT-PERIOD` backed by `EVIDENCE-REFS`. Results and limitations were confirmed by reviewer `REVIEWER-ID`; remaining open risks or findings are linked via `RISK/FINDING-REFS`. Per decision of `APPROVER-ID` at `DECISION-TIME`, the exception is closed **within the verified scope**, subject to monitoring and reopening upon `REOPEN-TRIGGERS`."
 
-**Không sử dụng mẫu trên như một xác nhận đã có thật.** Các placeholder phải được thay bằng dữ liệu và bằng chứng thực, không tự điền PASS nếu chưa hoàn tất gate.
+**Never treat this template as confirming real compliance.** Replace placeholders with live data and evidence; never pre-fill PASS before gates complete.
 
-## 32. Tổng kết
+## 32. Summary
 
-**Đóng exception** là một **quyết định assurance có bằng chứng**, không phải sự kiện tự động khi đến hạn hoặc khi đội triển khai báo hoàn thành. Tổ chức phải chứng minh đúng **nguyên nhân sai lệch, yêu cầu áp dụng, tài sản và danh tính trong scope, trạng thái hiệu lực của controls, chất lượng bằng chứng, rủi ro còn lại và thẩm quyền phê duyệt**.
+**Closing an exception** is an **evidence-based assurance decision**, not an automatic event at expiry or when delivery teams report completion. Organizations must substantiate **cause of deviation, applicable requirement, in-scope assets and identities, effective control state, evidence quality, residual risk, and approval authority**.
 
-Trong `SECURITY_SECURITY_ASSURANCE`, chuỗi truy vết cần được bảo toàn: **risk/threat → requirement và control baseline → exception approval + conditions → remediation → independent verification → closure reason/decision → audit trail → post-closure monitoring**. Exception hết hạn hoặc bị thu hồi có thể làm chấm dứt **quyền sai lệch**, nhưng không tự xóa **vi phạm hoặc rủi ro**; hồ sơ được supersede có thể chuyển trách nhiệm quản trị, nhưng không tự chứng minh risk mitigated. Chỉ khi những điều kiện và bằng chứng phù hợp đã được xác nhận, tổ chức mới có cơ sở nói **ngoại lệ đã được đóng đúng nghĩa, trong phạm vi được kiểm chứng và vẫn được giám sát khi môi trường thay đổi**.
+In `SECURITY_SECURITY_ASSURANCE`, preserve the traceability chain: **risk/threat → requirement and control baseline → exception approval + conditions → remediation → independent verification → closure reason/decision → audit trail → post-closure monitoring**. Expiring or revoking an exception ends **deviation permission**, not **violations or risks**; superseding a record transfers governance accountability, not risk mitigation. Only once appropriate conditions and evidence are verified can an organization state **the exception is genuinely closed within verified scope and continues to be monitored as the environment changes**.

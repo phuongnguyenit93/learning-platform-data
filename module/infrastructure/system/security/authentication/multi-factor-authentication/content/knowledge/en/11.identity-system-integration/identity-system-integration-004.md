@@ -1,688 +1,688 @@
-# MFA cho VPN, cổng truy cập và hệ thống dùng RADIUS
+# MFA for VPNs, Access Gateways, and RADIUS-Based Systems
 
-## 1. Bài toán: đưa MFA vào đường cấp quyền truy cập mạng
+## 1. The Problem: Bringing MFA into Network Access Authorization Paths
 
-Một tổ chức có VPN cho nhân viên làm việc từ xa, cổng truy cập quản trị và một số thiết bị mạng xác thực qua **RADIUS**. Người dùng đã có mật khẩu hoặc chứng chỉ, nhưng tổ chức muốn yêu cầu **xác thực đa yếu tố (Multi-Factor Authentication — MFA)** trước khi cho phép truy cập tài nguyên quan trọng.
+An organization operates a VPN for remote employees, administrative access gateways, and network devices authenticating via **RADIUS**. Users already have passwords or certificates, yet the organization wants to require **Multi-Factor Authentication (MFA)** before granting access to critical resources.
 
-Trong ứng dụng web hiện đại, việc xác thực có thể diễn ra trực tiếp qua OpenID Connect (OIDC) với passkey. Với VPN hoặc thiết bị mạng truyền thống, đường đi thường khác: thiết bị nhận yêu cầu kết nối, chuyển thông tin tới máy chủ RADIUS, nhận quyết định rồi mới mở phiên mạng. Do đó, không thể chỉ “bật MFA ở Identity Provider (IdP)” và mặc định mọi đường VPN đều được bảo vệ.
+In modern web applications, authentication can happen directly over OpenID Connect (OIDC) with passkeys. With traditional VPNs or network appliances, the path is often different: the appliance receives a connection request, forwards credentials to a RADIUS server, awaits a decision, and only then opens a network session. Consequently, you cannot simply “turn on MFA at the Identity Provider (IdP)” and assume every VPN path is protected.
 
-Ví dụ, VPN giao tiếp với RADIUS để kiểm tra mật khẩu. Một tích hợp MFA thiếu chặt chẽ có thể trả về **`Access-Accept` ngay sau khi mật khẩu đúng**, rồi mới gửi thông báo push. Nếu push bị từ chối hoặc không đến, phiên mạng **đã được mở**: MFA không còn là điều kiện cấp quyền. Thiết kế đúng phải đảm bảo **quyết định cho phép cuối cùng** chỉ được đưa ra **sau khi các bằng chứng bắt buộc đã được xác minh**.
+For example, a VPN communicates with RADIUS to verify a password. A loose MFA integration might return **`Access-Accept` right after the password succeeds**, and only then send a push notification. If the push is denied or never arrives, the network session **is already open**: MFA is no longer a gating condition for access. A sound design must ensure **the final allow decision** is issued **only after all mandatory evidence has been verified**.
 
-Bài thuộc chương **Tích hợp hệ thống định danh** của module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, với mục tiêu **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Đây là kiến thức **bảo mật xác thực tổng quát**, không phụ thuộc ngôn ngữ lập trình, sản phẩm VPN, firewall hay nhà cung cấp định danh cụ thể.
+This lesson belongs to the **Identity System Integration** chapter of module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aiming to **understand the fundamentals of multi-factor authentication and related factors**. This is **general authentication security knowledge**, independent of any specific programming language, VPN product, firewall, or identity vendor.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ luồng **người dùng → VPN/cổng truy cập (NAS) → RADIUS/AAA → nguồn danh tính → MFA**.
-2. Giải thích ý nghĩa của `Access-Request`, `Access-Challenge`, `Access-Accept`, `Access-Reject`, `State` và RADIUS accounting.
-3. Phân biệt **PAP, CHAP/MS-CHAPv2, EAP**, phương thức OTP/push và đăng nhập liên kết bằng SAML/OIDC.
-4. Chọn mô hình tích hợp thích hợp với khả năng của **VPN client, gateway, RADIUS server và IdP**.
-5. Thực thi chính sách MFA **trước cấp quyền**, phân biệt bằng chứng đã xác minh với tín hiệu môi trường/thiết bị.
-6. Xử lý timeout, request gửi lại, HA/failover, bảo mật đường RADIUS và quyết định **fail-closed**.
-7. Bảo vệ vòng đời phiên VPN, quyền mạng, thu hồi truy cập và các đường recovery/bypass.
-8. Thiết lập checklist triển khai, ma trận kiểm thử và quy trình xử lý sự cố ở mức kiến trúc.
+1. Diagram the **user → VPN/access gateway (NAS) → RADIUS/AAA → identity source → MFA** flow.
+2. Explain the roles of `Access-Request`, `Access-Challenge`, `Access-Accept`, `Access-Reject`, `State`, and RADIUS accounting.
+3. Distinguish **PAP, CHAP/MS-CHAPv2, EAP**, OTP/push methods, and federated login via SAML/OIDC.
+4. Select an integration model aligned with the capabilities of the **VPN client, gateway, RADIUS server, and IdP**.
+5. Enforce MFA policy **prior to granting access**, separating verified evidence from environmental/device signals.
+6. Handle timeouts, retransmissions, HA/failover, RADIUS link security, and **fail-closed** decisions.
+7. Protect VPN session lifecycles, network permissions, access revocation, and recovery/bypass paths.
+8. Build a deployment checklist, test matrix, and incident troubleshooting workflow at an architectural level.
 
-> **Nguyên tắc chính:** MFA được coi là **đã thực thi** khi thành phần có quyền cấp truy cập chỉ cho qua sau khi **các yếu tố bắt buộc được verifier xác minh thành công**, có liên kết với đúng người dùng và lần kết nối. Một thông báo push được gửi đi, một mật khẩu đúng hay một phản hồi RADIUS không rõ ngữ nghĩa **chưa đủ**.
+> **Key principle:** MFA is considered **enforced** when the access-granting component permits entry only after **required factors have been successfully verified by the verifier**, bound to the exact user and connection attempt. A sent push notification, a valid password alone, or an ambiguous RADIUS response **is not enough**.
 
-## 2. Các vai trò trong kiến trúc AAA
+## 2. Roles in an AAA Architecture
 
-**AAA** là ba chức năng liên quan nhưng khác nhau:
+**AAA** comprises three related yet distinct functions:
 
-- **Authentication (xác thực):** ai đang yêu cầu kết nối, đã chứng minh bằng chứng nào?
-- **Authorization (ủy quyền):** người đó được dùng VPN, VLAN, nhóm, ứng dụng hoặc tài nguyên nào?
-- **Accounting (ghi nhận sử dụng):** phiên truy cập bắt đầu, kết thúc, hoạt động trong bao lâu và dữ liệu vận hành liên quan.
+- **Authentication:** who is requesting connection, and what evidence did they prove?
+- **Authorization:** which VPN, VLAN, group, application, or resource may that user access?
+- **Accounting:** when did the session start/end, how long was it active, and related operational telemetry?
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Người dùng và thiết bị đầu cuối** | Khởi tạo kết nối, cung cấp bằng chứng | Laptop, VPN client, authenticator FIDO2/TOTP |
-| **NAS (Network Access Server)** | Điểm kiểm soát truy cập, thường đóng vai **RADIUS client** | VPN concentrator, firewall, gateway, switch, cổng truy cập mạng |
-| **RADIUS server** | Nhận thông điệp AAA từ NAS và trả quyết định | AAA server nội bộ hoặc dịch vụ được quản lý |
-| **Primary identity store / verifier** | Xác minh danh tính hay bằng chứng yếu tố đầu | Directory, hệ thống tài khoản, IdP |
-| **MFA service / verifier** | Kiểm tra yếu tố bổ sung hoặc authenticator đa yếu tố | TOTP verifier, push service, bộ xác minh khóa mật mã |
-| **Policy engine** | Xác định phương thức, độ bảo đảm và quyền cần có | Chính sách theo nhóm, ứng dụng, độ nhạy cảm, rủi ro |
-| **Session/accounting service** | Ghi và thu hồi phiên, đối chiếu quyền | VPN session table, RADIUS accounting, session store |
+| **User and endpoint device** | Initiates connection, supplies evidence | Laptop, VPN client, FIDO2/TOTP authenticator |
+| **NAS (Network Access Server)** | Access control point, typically acting as the **RADIUS client** | VPN concentrator, firewall, gateway, switch, network access portal |
+| **RADIUS server** | Receives AAA messages from the NAS and returns decisions | On-prem AAA server or managed service |
+| **Primary identity store / verifier** | Verifies identity or first-factor evidence | Directory, account store, IdP |
+| **MFA service / verifier** | Validates additional factors or multi-factor authenticators | TOTP verifier, push service, cryptographic key verifier |
+| **Policy engine** | Determines required methods, assurance, and permissions | Rules by group, application, sensitivity, risk |
+| **Session/accounting service** | Records and revokes sessions, reconciles privileges | VPN session table, RADIUS accounting, session store |
 
-**RADIUS client không phải là người dùng cuối.** Nó là **NAS/gateway** giao tiếp với RADIUS server bằng giao thức RADIUS. Người dùng thường chỉ tương tác với VPN client hoặc cổng đăng nhập, còn NAS chuyển yêu cầu và thực thi `Accept/Reject`.
+**The RADIUS client is not the end user.** It is the **NAS/gateway** communicating with the RADIUS server over the RADIUS protocol. Users typically interact only with the VPN client or login portal, while the NAS relays requests and enforces `Accept/Reject`.
 
-### 2.1. Ranh giới tin cậy quan trọng
+### 2.1. Critical trust boundaries
 
 ```mermaid
 flowchart LR
-    U["Người dùng + authenticator"] -->|Đăng nhập/kết nối được bảo vệ| G["VPN / Portal / NAS"]
-    G -->|RADIUS AAA| R["RADIUS server hoặc proxy"]
-    R -->|Xác thực yếu tố đầu| I["Nguồn định danh / IdP"]
-    R -->|Xác thực yếu tố bổ sung| M["MFA verifier"]
-    R -->|Quyết định hợp lệ| G
-    G -->|Chỉ sau chính sách đủ điều kiện| N["Mạng / Ứng dụng được bảo vệ"]
-    G -. "Accounting / trạng thái phiên" .-> S["Hệ thống session và audit"]
+    U["User + authenticator"] -->|Protected login/connection| G["VPN / Portal / NAS"]
+    G -->|RADIUS AAA| R["RADIUS server or proxy"]
+    R -->|First-factor auth| I["Identity store / IdP"]
+    R -->|Additional factor auth| M["MFA verifier"]
+    R -->|Valid decision| G
+    G -->|Only after policy satisfied| N["Protected Network / Applications"]
+    G -. "Accounting / session state" .-> S["Session and audit systems"]
 ```
 
-Cần xem xét độc lập các ranh giới:
+Evaluate these boundaries independently:
 
-1. **Thiết bị đầu cuối ↔ NAS:** giao thức VPN, TLS, portal, xác thực máy chủ, bảo vệ credentials.
-2. **NAS ↔ RADIUS:** danh sách clients được phép, shared secret/chứng chỉ, giao thức vận chuyển.
-3. **RADIUS ↔ directory/IdP/MFA:** tài khoản được ánh xạ đúng, bằng chứng thực sự được kiểm tra.
-4. **NAS ↔ mạng đích:** chỉ cấp quyền khi chính sách xác thực và ủy quyền đạt; phân đoạn truy cập phù hợp.
-5. **Phiên ↔ hệ thống thu hồi:** không mặc định xóa authenticator sẽ ngắt ngay mọi phiên VPN.
+1. **Endpoint ↔ NAS:** VPN protocol, TLS, portal, server verification, credential protection.
+2. **NAS ↔ RADIUS:** allowed client list, shared secrets/certificates, transport protocol.
+3. **RADIUS ↔ directory/IdP/MFA:** accurate account mapping, evidence genuinely verified.
+4. **NAS ↔ target network:** grant access only when authentication and authorization policies pass; enforce proper segmentation.
+5. **Sessions ↔ revocation system:** never assume deleting an authenticator immediately drops all active VPN sessions.
 
-Mọi đường cấp cùng quyền — **VPN chính, cổng quản trị, client di động, phương thức local, chế độ khẩn cấp và giao thức cũ** — phải được đưa vào cùng mô hình rủi ro.
+Every path granting the same privileges—**main VPN, admin portal, mobile clients, local fallbacks, emergency modes, and legacy protocols**—must enter the same risk model.
 
-## 3. RADIUS làm gì và không làm gì?
+## 3. What RADIUS Does and Does Not Do
 
-RADIUS là giao thức AAA; bản thân nó **không phải một phương thức MFA**. Nó chuyển yêu cầu và quyết định giữa NAS với RADIUS server, có thể chở thông tin của các giao thức xác thực khác tùy khả năng thiết bị.
+RADIUS is an AAA protocol; by itself, it is **not an MFA method**. It transports requests and decisions between the NAS and the RADIUS server, and can carry payloads for other authentication protocols depending on device support.
 
-| Thông điệp | Hướng logic | Ý nghĩa trong luồng truy cập |
+| Message | Logical Direction | Meaning in Access Flow |
 | --- | --- | --- |
-| `Access-Request` | NAS → RADIUS server | Đề nghị xác thực/ủy quyền một kết nối |
-| `Access-Challenge` | RADIUS server → NAS | Yêu cầu NAS/client thực hiện thêm một bước challenge mà client hỗ trợ |
-| `Access-Accept` | RADIUS server → NAS | Quyết định cho phép theo cấu hình/chính sách của server |
-| `Access-Reject` | RADIUS server → NAS | Từ chối xác thực/truy cập |
-| `Accounting-Request` và `Accounting-Response` | NAS ↔ accounting server | Ghi nhận phiên, lưu lượng, bắt đầu/kết thúc/cập nhật |
+| `Access-Request` | NAS → RADIUS server | Requests authentication/authorization for a connection |
+| `Access-Challenge` | RADIUS server → NAS | Asks the NAS/client to perform an additional challenge step supported by the client |
+| `Access-Accept` | RADIUS server → NAS | Allow decision per server configuration/policy |
+| `Access-Reject` | RADIUS server → NAS | Denies authentication/access |
+| `Accounting-Request` and `Accounting-Response` | NAS ↔ accounting server | Records session start/stop/interim updates and usage |
 
-**Điểm then chốt:** `Access-Accept` chỉ cho biết RADIUS server đã **chấp nhận theo chính sách đang thực thi**. Nó không mặc nhiên mang bằng chứng chuẩn hóa rằng **người dùng vừa đạt AAL2, vừa dùng FIDO2 hay vừa hoàn thành hai yếu tố**. Khi NAS/RP phải quyết định dựa trên mức bảo đảm, cần **hợp đồng tin cậy và quy tắc ánh xạ cụ thể**, không suy từ tên gói tin.
+**Crucial point:** `Access-Accept` only indicates the RADIUS server **approved access under its active policy**. It does not inherently carry standardized proof that **the user achieved AAL2, used FIDO2, or completed two independent factors**. Whenever the NAS/RP must decide based on assurance level, you need an **explicit trust contract and mapping rules**, never inferring assurance from packet names.
 
-### 3.1. Luồng đơn giản: xác thực trước khi mở VPN
+### 3.1. Simple flow: authenticating before opening the VPN
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng / VPN client
+    participant U as User / VPN client
     participant G as VPN gateway (NAS)
     participant R as RADIUS server
     participant I as Primary verifier
     participant M as MFA verifier
-    U->>G: Yêu cầu thiết lập VPN
+    U->>G: Request VPN connection
     G->>R: Access-Request, context
-    R->>I: Kiểm tra bằng chứng yếu tố đầu
-    I-->>R: Kết quả
-    alt Yếu tố đầu sai hoặc tài khoản không đủ quyền
+    R->>I: Verify first-factor evidence
+    I-->>R: Result
+    alt First factor invalid or account unauthorized
         R-->>G: Access-Reject
-        G-->>U: Từ chối truy cập
-    else Yếu tố đầu hợp lệ và yêu cầu MFA
-        R->>M: Xác thực yếu tố bổ sung gắn với login attempt
-        M-->>R: Thành công hoặc thất bại
-        alt MFA và policy đều đạt
-            R-->>G: Access-Accept + quyền được phép
-            G->>G: Tạo phiên VPN theo policy
-            G-->>U: VPN được thiết lập
-        else MFA bị từ chối/hết hạn/lỗi
-            R-->>G: Access-Reject hoặc không cấp quyền
-            G-->>U: Không mở phiên mạng được bảo vệ
+        G-->>U: Deny access
+    else First factor valid and MFA required
+        R->>M: Verify additional factor bound to login attempt
+        M-->>R: Success or failure
+        alt Both MFA and policy satisfied
+            R-->>G: Access-Accept + permitted network rights
+            G->>G: Establish VPN session per policy
+            G-->>U: VPN established
+        else MFA denied/expired/error
+            R-->>G: Access-Reject or deny access
+            G-->>U: Do not open protected network session
         end
     end
 ```
 
-Sơ đồ này là **luồng logic**: phương thức cụ thể có thể dùng `Access-Challenge`, push ngoài băng, chuỗi RADIUS proxy hoặc giao thức SSO trực tiếp. Điểm bất biến là **không cho truy cập trước khi MFA được xác minh nếu chính sách yêu cầu**.
+This diagram shows a **logical flow**: specific methods may use `Access-Challenge`, out-of-band push, chained RADIUS proxies, or direct SSO protocols. The invariant is **never granting access before MFA is verified when policy requires it**.
 
-### 3.2. `Access-Challenge` và thuộc tính `State`
+### 3.2. `Access-Challenge` and the `State` attribute
 
-Một số triển khai hỗ trợ RADIUS `Access-Challenge`: server yêu cầu thông tin tiếp theo, NAS hiển thị hoặc chuyển challenge cho người dùng, rồi gửi một `Access-Request` mới mang phản hồi.
+Some implementations support RADIUS `Access-Challenge`: the server asks for further input, the NAS displays or forwards the challenge to the user, and then sends a new `Access-Request` carrying the response.
 
 ```text
-NAS                  RADIUS server                  Người dùng
+NAS                  RADIUS server                    User
  |--- Access-Request ------>|                           |
  |<-- Access-Challenge -----|                           |
- |    State + thông điệp    |                           |
- |------------------------- Hiển thị challenge -------->|
- |<------------------------ Nhận phản hồi ---------------|
+ |    State + message       |                           |
+ |------------------------- Display challenge --------->|
+ |<------------------------ Receive response -----------|
  |--- Access-Request ------>|                           |
- |    State + phản hồi      |                           |
+ |    State + response      |                           |
  |<-- Accept / Reject ------|                           |
 ```
 
-Thuộc tính `State` do server đặt giúp liên kết **các vòng** của một giao dịch theo ngữ nghĩa RADIUS. Nó **không thay thế** yêu cầu ràng buộc challenge với **đúng tài khoản, NAS, mục đích, trạng thái sử dụng và thời hạn**. Không nên coi mọi chuỗi `State` do client gửi lại là hợp lệ mãi mãi.
+The server-set `State` attribute links **multiple rounds** of one transaction per RADIUS semantics. It **does not replace** binding the challenge to the **exact account, NAS, purpose, usage status, and expiration**. Never treat every client-returned `State` string as valid forever.
 
-**Không phải VPN client/NAS nào cũng hiển thị challenge được.** Một thiết bị chỉ hỗ trợ biểu mẫu username/password có thể không tương tác được với câu hỏi OTP thứ hai. Trước khi chọn giải pháp phải kiểm tra **cả phía client lẫn gateway**, không chỉ năng lực RADIUS server.
+**Not every VPN client/NAS can display challenges.** A device supporting only a username/password form may be unable to prompt interactively for a second OTP step. Before selecting a design, verify **both client and gateway capabilities**, not just RADIUS server features.
 
-## 4. Các mô hình tích hợp MFA phổ biến
+## 4. Common MFA Integration Models
 
-| Mô hình | Cách vận hành | Khi phù hợp | Giới hạn chủ yếu |
+| Model | How It Operates | When Suitable | Primary Limitations |
 | --- | --- | --- | --- |
-| **RADIUS server tích hợp MFA** | Cùng thành phần hoặc dịch vụ liên kết xác minh yếu tố đầu và yếu tố bổ sung | Hệ thống AAA có hỗ trợ MFA, policy và lưu trạng thái | Khả năng tích hợp, loại phương thức và quản lý lifecycle theo sản phẩm |
-| **RADIUS proxy/MFA bridge** | NAS gửi RADIUS tới proxy; proxy xác minh chính qua backend và gọi MFA service trước khi trả quyết định | Gateway cũ chỉ hiểu RADIUS nhưng IdP/MFA ở hệ khác | Timeout, retransmission, mapping danh tính, giao thức PAP/CHAP, HA |
-| **RADIUS challenge–response** | Server trả `Access-Challenge` để hỏi OTP hoặc bước khác | Client/NAS thực sự hỗ trợ multi-round challenge | UX và tương thích hạn chế, có thể phishable nếu dùng mã nhập tay |
-| **Push ngoài băng (OOB)** | Sau khi kiểm tra yếu tố đầu, MFA verifier yêu cầu người dùng xác nhận trên thiết bị đã đăng ký | RADIUS client không có ô nhập OTP thứ hai nhưng chấp nhận đợi kết quả | MFA fatigue, chờ timeout, gắn kết đúng yêu cầu |
-| **Portal/SSO qua SAML/OIDC** | VPN/portal chuyển người dùng tới IdP hỗ trợ MFA rồi tạo kết nối theo kết quả đã xác minh | Cổng web/VPN hiện đại có hỗ trợ liên kết định danh | Phải kiểm tra token/assertion, context/AAL và chống đường fallback yếu |
-| **Chứng chỉ hoặc EAP với yếu tố cục bộ** | Xác thực mật mã trong giao thức mạng; có thể kết hợp PIN/UV hoặc yếu tố khác | Thiết bị quản lý, 802.1X/VPN hỗ trợ EAP và chính sách thiết bị | Chứng chỉ máy đơn lẻ không tự chứng minh người dùng đã MFA |
+| **MFA-capable RADIUS server** | Single component or tightly coupled service verifies first and additional factors | AAA platform supports MFA, policies, and state tracking | Product-specific integration, supported methods, and lifecycle |
+| **RADIUS proxy/MFA bridge** | NAS sends RADIUS to proxy; proxy checks primary auth via backend and calls MFA service before replying | Legacy gateway only speaks RADIUS while IdP/MFA lives elsewhere | Timeouts, retransmissions, identity mapping, PAP/CHAP constraints, HA |
+| **RADIUS challenge–response** | Server returns `Access-Challenge` to prompt for OTP or next step | Client/NAS genuinely supports multi-round challenges | Limited UX/compatibility; phishable if manually entered codes are used |
+| **Out-of-band (OOB) push** | After first-factor check, MFA verifier prompts user on registered device | RADIUS client lacks second OTP box but tolerates waiting for approval | MFA fatigue, wait timeouts, binding to exact request |
+| **Portal/SSO via SAML/OIDC** | VPN/portal redirects user to an MFA-capable IdP and connects upon verified result | Modern web/VPN gateways supporting identity federation | Must validate tokens/assertions, context/AAL, and close weak fallbacks |
+| **Certificates or EAP with local factor** | Cryptographic auth in network protocol; may combine PIN/UV or other factors | Managed devices, 802.1X/VPN supporting EAP and device policies | A standalone machine certificate does not prove human MFA |
 
-**Không có “mô hình tốt nhất” cho mọi VPN.** Ưu tiên phương thức **chống phishing** như WebAuthn/FIDO2 qua IdP khi khả thi, đặc biệt với truy cập đặc quyền. Với thiết bị chỉ hỗ trợ RADIUS legacy, có thể dùng MFA bridge phù hợp nhưng phải chấp nhận và quản lý rủi ro OTP/push, trạng thái phiên và giới hạn giao thức.
+**There is no “best model” for every VPN.** Prefer **phishing-resistant** methods such as WebAuthn/FIDO2 via an IdP whenever feasible, especially for privileged access. For devices restricted to legacy RADIUS, an MFA bridge can work provided OTP/push risks, session state, and protocol limits are actively managed.
 
-### 4.1. Nên dùng RADIUS hay SAML/OIDC trực tiếp?
+### 4.1. RADIUS or direct SAML/OIDC?
 
-- Nếu **VPN/portal hỗ trợ SAML/OIDC tốt**: xem xét tích hợp trực tiếp với IdP để tận dụng WebAuthn/passkey, chính sách assurance, reauthentication và quản lý phiên rõ hơn.
-- Nếu **thiết bị chỉ hỗ trợ RADIUS**: cần RADIUS server/proxy thực thi MFA và chỉ gửi `Accept` sau khi hoàn thành đúng policy.
-- Nếu **mạng dùng 802.1X/EAP**: đánh giá EAP method, danh tính máy/người dùng, certificate trust và mức assurance riêng; không tự ép ứng dụng web MFA vào gói EAP.
-- Nếu **tài khoản máy-máy hoặc thiết bị không có người tương tác**: thiết kế workload/device authentication, phân quyền và chứng chỉ, **không tự coi đó là MFA cho con người**.
+- If the **VPN/portal has solid SAML/OIDC support**: consider direct IdP integration to leverage WebAuthn/passkeys, assurance policies, reauthentication, and clearer session management.
+- If the **appliance only supports RADIUS**: ensure the RADIUS server/proxy enforces MFA and sends `Accept` only after full policy compliance.
+- If the **network uses 802.1X/EAP**: evaluate the EAP method, machine vs. user identity, certificate trust, and assurance independently; never try to force web MFA screens blindly inside EAP packets.
+- If **machine-to-machine or unattended devices** connect: design workload/device authentication, authorization, and certificates—**never treat that as human MFA**.
 
-Lựa chọn nên dựa trên **khả năng thiết bị, threat model, mục tiêu AAL, trải nghiệm người dùng, điều kiện offline, tính sẵn sàng và khả năng giám sát**.
+Choose based on **device capabilities, threat model, AAL targets, user experience, offline constraints, availability, and observability**.
 
-## 5. PAP, CHAP, MS-CHAPv2 và EAP: khả năng quyết định kiểu MFA
+## 5. PAP, CHAP, MS-CHAPv2, and EAP: Protocol Capabilities Dictate MFA Options
 
-Thiết bị/NAS có thể dùng những phương thức khác nhau khi giao tiếp với RADIUS. Chúng **không hoán đổi tự do**; cách truyền dữ liệu xác thực quyết định proxy có thể xác minh và thêm bước MFA ra sao.
+Appliances/NASes use different authentication methods when speaking to RADIUS. They are **not freely interchangeable**; how authentication data travels dictates how proxies can verify credentials and insert MFA.
 
-| Phương thức | Tính chất khái quát | Tương thích với MFA | Lưu ý bảo mật |
+| Method | General Nature | MFA Compatibility | Security Notes |
 | --- | --- | --- | --- |
-| **PAP qua RADIUS** | NAS gửi thông tin mật khẩu theo cách RADIUS `User-Password` bảo vệ ở tầng giao thức | Nhiều proxy có thể triển khai xác minh password và OTP; vẫn cần kiểm tra thiết bị cụ thể | Cơ chế che giấu PAP của RADIUS truyền thống **không phải mã hóa đầu-cuối hiện đại**; cần bảo vệ đường vận chuyển |
-| **CHAP** | Dựa trên challenge/response, không chuyển mật khẩu rõ cho RADIUS proxy theo cùng cách PAP | Một số giải pháp cần backend hoặc cách tích hợp riêng; không mặc định hỗ trợ proxy MFA | Không thể giả định proxy đọc được mật khẩu để tách OTP; cần xem cả xác minh và cơ chế tương thích |
-| **MS-CHAPv2** | Cơ chế challenge–response cũ, thường gặp ở một số VPN/PPP | Tùy NAS, RADIUS server và MFA vendor | Có hạn chế bảo mật đã được biết; tránh coi nó là lựa chọn mạnh cho thiết kế mới |
-| **EAP trong RADIUS** | Chở các thông điệp EAP giữa endpoint và EAP server qua NAS | Tùy loại EAP, hỗ trợ xác thực người dùng/thiết bị và một số kiến trúc đa yếu tố | Phải thẩm định **EAP method** thực tế, bảo vệ đường hầm và chứng chỉ |
-| **SAML/OIDC ở VPN/portal** | Xác thực liên kết ngoài đường PAP/CHAP truyền thống | Tận dụng MFA và passkey ở IdP | Chỉ an toàn khi gateway kiểm tra assertion/token và khóa đường bypass |
+| **PAP over RADIUS** | NAS sends password info using RADIUS `User-Password` protocol-layer protection | Many proxies can verify password and OTP; still check specific appliance | Traditional RADIUS PAP obfuscation is **not modern end-to-end encryption**; transport must be protected |
+| **CHAP** | Challenge/response; does not transmit plaintext password to RADIUS proxy like PAP | Some setups need specific backends or integration modes; no default proxy MFA | Cannot assume a proxy can read the password to split an OTP; check verification and compatibility |
+| **MS-CHAPv2** | Legacy challenge–response often seen in older VPN/PPP setups | Varies by NAS, RADIUS server, and MFA vendor | Has well-known cryptographic weaknesses; avoid as a strong choice for new designs |
+| **EAP inside RADIUS** | Transports EAP messages between endpoint and EAP server via NAS | Depends on EAP method; supports user/device auth and certain multi-factor architectures | Must evaluate the exact **EAP method**, tunnel protection, and certificates |
+| **SAML/OIDC at VPN/portal** | Federated auth outside traditional PAP/CHAP paths | Leverages IdP MFA and passkeys | Secure only when gateway verifies assertions/tokens and closes bypasses |
 
-### 5.1. PAP không đồng nghĩa “gửi mật khẩu an toàn”
+### 5.1. PAP does not mean “secure password transmission”
 
-Trong RADIUS cổ điển, thuộc tính `User-Password` dùng cơ chế **che giấu** liên quan shared secret và Request Authenticator, không phải giao thức TLS end-to-end tới verifier. Đường từ **thiết bị người dùng đến NAS** và từ **NAS đến RADIUS** phải được đánh giá **riêng**. Tránh đưa credential lên mạng không đáng tin khi chưa có bảo vệ thích hợp.
+In classic RADIUS, `User-Password` uses an **obfuscation** scheme tied to the shared secret and Request Authenticator, not an end-to-end TLS tunnel to the verifier. The path from **user device to NAS** and from **NAS to RADIUS** must be evaluated **separately**. Avoid sending credentials across untrusted networks without proper protection.
 
-Khi có thể, bảo vệ kết nối NAS–RADIUS bằng **RADIUS over TLS (RadSec)** hoặc cơ chế bảo vệ hạ tầng tương đương theo triển khai hỗ trợ. TLS giữa NAS và RADIUS **không sửa được** lỗi client–NAS, kiểm tra sai mật khẩu hay đường VPN được mở trước MFA.
+Whenever possible, protect NAS–RADIUS links with **RADIUS over TLS (RadSec)** or equivalent infrastructure protection supported by the deployment. TLS between NAS and RADIUS **cannot fix** client–NAS weaknesses, poor password checks, or VPN tunnels opened prior to MFA.
 
-### 5.2. Vì sao không thể tùy ý nối mật khẩu và OTP?
+### 5.2. Why you cannot arbitrarily append OTPs to passwords
 
-Một số hệ thống legacy dùng ô nhập duy nhất và đề nghị người dùng nhập `password+OTP`. Giải pháp này có thể phụ thuộc cách proxy tách giá trị, định dạng, phương thức RADIUS và thiết bị; **không phải đặc tính chuẩn của RADIUS**.
+Some legacy setups offer a single input field and instruct users to type `password+OTP`. This approach depends on proxy parsing rules, delimiters, RADIUS methods, and appliances; **it is not a standard RADIUS feature**.
 
-Nhược điểm cần đánh giá:
+Drawbacks to evaluate:
 
-- Nếu NAS dùng **CHAP/MS-CHAPv2**, thành phần trung gian có thể **không có chuỗi plaintext** để tách OTP.
-- Người dùng khó phân biệt lỗi mật khẩu với lỗi OTP, dễ gửi lại thông tin hoặc nhầm định dạng.
-- Mã OTP được nhập như văn bản nên có thể bị phishing/relay thời gian thực.
-- Logging, chính sách độ dài/password manager và hành vi client có thể làm lộ hoặc biến đổi chuỗi.
-- Việc ghép mã không tự bảo đảm **OTP chỉ dùng một lần** hoặc MFA đã được kiểm tra.
+- If the NAS uses **CHAP/MS-CHAPv2**, intermediaries may **lack plaintext** from which to split the OTP.
+- Users struggle to tell password errors from OTP errors, leading to retries or formatting mistakes.
+- Typed OTP codes remain vulnerable to real-time phishing/relay.
+- Logging, password length policies, password managers, and client behaviors can expose or mangle the combined string.
+- Concatenation does not automatically enforce **single-use OTP** or verify MFA properly.
 
-**Ưu tiên luồng tách bước và bằng chứng rõ ràng** khi sản phẩm hỗ trợ; nếu bắt buộc dùng cơ chế ghép, cần thử nghiệm đầy đủ toàn bộ chuỗi client–NAS–RADIUS–backend và coi đó là biện pháp tương thích, không phải kiến trúc mặc định.
+**Prefer multi-step flows and explicit evidence** whenever supported; if concatenation is unavoidable, test the entire client–NAS–RADIUS–backend chain thoroughly and treat it strictly as a compatibility measure, not a default architecture.
 
-### 5.3. EAP không tự đồng nghĩa xác thực người dùng đa yếu tố
+### 5.3. EAP does not automatically mean multi-factor user authentication
 
-Ví dụ, **EAP-TLS** có thể xác thực một client bằng chứng chỉ/khóa bí mật. Điều đó tạo bằng chứng mật mã về quyền dùng khóa; nếu khóa thuộc **thiết bị** thay vì cá nhân thì **không tự chứng minh người dùng** đã đăng nhập bằng MFA. Muốn tuyên bố mức bảo đảm đa yếu tố cần xác định khóa gắn với ai, có yếu tố kích hoạt như PIN/UV không, verifier kiểm tra gì và policy cho phép kết hợp ra sao.
+For instance, **EAP-TLS** authenticates a client using a certificate and private key. That proves cryptographic possession of the key; if the key belongs to a **device** rather than an individual, it **does not prove a human user** logged in with MFA. Claiming multi-factor assurance requires knowing who the key binds to, whether an activation factor like PIN/UV is required, what the verifier checks, and how policy governs combinations.
 
-Với các phương thức EAP dùng đường hầm, phải **xác minh chứng chỉ máy chủ và chính sách tin cậy** để giảm nguy cơ lừa thu credentials. Không dùng tên `EAP` làm bằng chứng thay cho đánh giá bảo mật phương thức cụ thể.
+For tunneled EAP methods, **validate server certificates and trust policies** to prevent credential harvesting. Never cite the label `EAP` in place of evaluating the specific EAP method's security.
 
-## 6. Chứng minh đủ MFA trước `Access-Accept`
+## 6. Proving Sufficient MFA Before Sending `Access-Accept`
 
-Trước khi gửi `Access-Accept`, kiến trúc cần có một quyết định tương đương:
+Before issuing `Access-Accept`, the architecture must evaluate logic equivalent to:
 
 ```text
-subject = tài_khoản_đã_được_xác_định_đáng_tin
-attempt = lần_kết_nối_VPN_đang_chờ
-resource = nhóm_VPN_hoặc_cổng_truy_cập_đích
+subject = reliably_identified_account
+attempt = pending_VPN_connection_attempt
+resource = target_VPN_group_or_gateway
 
-require tài_khoản_đang_hoạt_động_và_có_quyền
+require account_is_active_and_authorized
 require primary_authentication_completed_if_required
 require MFA_completed_according_to_assurance_policy
-require MFA_result.gắn_với(subject, attempt, purpose)
-require tất_cả_challenge_còn_hạn_chưa_bị_tiêu_thụ_trái_phép
-require không_có_sự_kiện_thu_hồi_hoặc_chặn_bắt_buộc
+require MFA_result.bound_to(subject, attempt, purpose)
+require all_challenges_unexpired_and_not_illegitimately_consumed
+require no_active_revocation_or_mandatory_block
 
-if mọi_điều_kiện_đạt:
-    trả Access-Accept + quyền mạng được phép
+if all_conditions_met:
+    return Access-Accept + permitted_network_attributes
 else:
-    trả Access-Reject hoặc hoàn tất challenge an toàn
+    return Access-Reject or secure_challenge_completion
 ```
 
-Giả mã này là **chính sách logic**, không phải một thuộc tính RADIUS chuẩn có tên `MFA_completed`. Thành phần tích hợp phải **xác minh kết quả MFA từ nguồn tin cậy**, không nhận một cờ “approved” không xác thực do NAS/client tự khai.
+This pseudocode represents **policy logic**, not a standard RADIUS attribute called `MFA_completed`. The integration must **verify MFA outcomes from a trusted source**, never accepting an unverified “approved” flag declared by the NAS or client.
 
-### 6.1. Phân biệt “gửi push” và “được phê duyệt”
+### 6.1. Distinguishing “push sent” from “approved”
 
-Trạng thái push có thể là:
+Push states may follow:
 
 ```text
 CREATED -> DELIVERED -> PENDING -> APPROVED -> VERIFIED
                             |           |
-                            +-> DENIED  +-> kiểm tra transaction binding
+                            +-> DENIED  +-> check transaction binding
                             +-> EXPIRED
                             +-> CANCELED
 ```
 
-Chỉ khi **approval hợp lệ** được liên kết đúng tài khoản, thiết bị đã đăng ký và lần kết nối VPN, verifier mới đánh dấu MFA thành công. `DELIVERED` hay `PENDING` **không phải thành công**.
+Only when a **valid approval** is bound to the exact account, registered device, and VPN login attempt does the verifier mark MFA successful. `DELIVERED` or `PENDING` **is not success**.
 
-Nếu người dùng nhấn từ chối, challenge hết hạn, backend lỗi hoặc không thể xác định kết quả, **không được tự chuyển sang `Access-Accept`** cho phiên cần MFA.
+If the user taps deny, the challenge expires, the backend fails, or the outcome is indeterminate, **never fall back to `Access-Accept`** for sessions requiring MFA.
 
-### 6.2. Quyền mạng trả về cũng phải phù hợp
+### 6.2. Returned network permissions must also match policy
 
-`Access-Accept` có thể mang thuộc tính ủy quyền tùy NAS và chính sách — ví dụ nhóm, bộ lọc hoặc phân vùng truy cập. Những thuộc tính đó **không nên cho quyền rộng hơn** chỉ vì một proxy trả mã `Accept`. Gateway cần thực thi quyền của **đúng người dùng, đúng phiên và mức xác thực**.
+`Access-Accept` may carry authorization attributes depending on NAS and policy—such as groups, filters, or access zones. Those attributes **must never grant broader access** merely because a proxy returned `Accept`. The gateway must enforce permissions for the **exact user, session, and authentication level**.
 
-Với truy cập đặc quyền, có thể yêu cầu authenticator chống phishing hoặc điều kiện quản trị bổ sung. Một tài khoản mới qua password+OTP không mặc nhiên được nâng thành nhóm quản trị chỉ vì RADIUS xác thực thành công.
+Privileged access may require phishing-resistant authenticators or extra administrative controls. An account authenticating via password+OTP must not automatically receive admin group membership just because RADIUS authentication succeeded.
 
-## 7. TOTP và push trong VPN legacy: tính mới và xử lý timeout
+## 7. TOTP and Push in Legacy VPNs: Freshness and Timeouts
 
-### 7.1. TOTP trong một cuộc xác minh RADIUS
+### 7.1. TOTP in a RADIUS verification
 
-Nếu NAS có thể hỏi bước hai, người dùng nhập TOTP vào challenge riêng. MFA verifier cần:
+When the NAS can prompt for a second step, the user enters a TOTP code into a separate challenge. The MFA verifier must:
 
-1. Xác định **authenticator đã đăng ký với đúng tài khoản**.
-2. Kiểm tra mã đúng trong cửa sổ thời gian cho phép.
-3. **Không chấp nhận lại một mã đã được dùng** trong khoảng hiệu lực liên quan.
-4. Giới hạn thử sai theo tài khoản/authenticator; không reset ngân sách bằng cách gửi `Access-Request` mới.
-5. Gắn kết quả với **lần kết nối** hiện tại và policy VPN.
-6. Chỉ cấp `Access-Accept` sau khi trạng thái xác minh đã được ghi nhận thành công.
+1. Identify the **authenticator registered to that exact account**.
+2. Verify the code within the permitted time window.
+3. **Reject reuse of an already-used code** within the relevant validity interval.
+4. Rate-limit failed attempts per account/authenticator; never reset budgets when a new `Access-Request` arrives.
+5. Bind the result to the current **connection attempt** and VPN policy.
+6. Issue `Access-Accept` only after the verified state is durably recorded.
 
-**Rủi ro bổ sung:** TOTP là mã người dùng nhập được; nó không tự có ràng buộc mật mã với hostname/RP như WebAuthn. Giới hạn thử sai và cơ chế một lần không loại bỏ việc mã **bị chuyển tiếp thời gian thực**.
+**Additional risk:** TOTP is user-entered text; it lacks cryptographic binding to hostname/RP like WebAuthn. Rate limits and single-use checks do not stop codes from being **relayed in real time**.
 
-### 7.2. Push bất đồng bộ và ngân sách chờ
+### 7.2. Asynchronous push and timeout budgets
 
-RADIUS request/response truyền thống có **timeout và retransmission**. Push có thể cần người dùng mở điện thoại và xác nhận, lâu hơn một chu kỳ request. Do đó:
+Traditional RADIUS request/response relies on **timeouts and retransmissions**. A push notification requires the user to unlock their phone and approve, which can outlast a single request cycle. Therefore:
 
-- Xác định timeout của **VPN client, NAS, RADIUS proxy/server, MFA backend** cùng nhau.
-- Chỉ dùng cách **giữ request chờ** nếu toàn bộ chuỗi hỗ trợ và có giới hạn tài nguyên thích hợp.
-- Nếu dùng `Access-Challenge`/polling, phải quản lý **State, request binding, expiry và số vòng**; không tạo push mới mỗi lần poll.
-- Khi hết thời hạn tổng của login attempt, hủy challenge còn chờ và **không cấp quyền muộn** từ push đã được chấp thuận sau khi phiên bị hủy.
-- Hiển thị cho người dùng biết **yêu cầu VPN nào** đang được phê duyệt; có nút từ chối/báo bất thường.
+- Align timeout budgets across **VPN client, NAS, RADIUS proxy/server, and MFA backend** together.
+- Only **hold requests open** if the full chain supports it within safe resource limits.
+- If using `Access-Challenge`/polling, manage **State, request binding, expiry, and round limits**; never spawn a new push on every poll.
+- When the overall login attempt expires, cancel pending challenges and **never grant late access** from an approval tapped after cancellation.
+- Show the user **which VPN request** they are approving, with a clear deny/report option.
 
-Không có **một giá trị timeout phổ quát** cho mọi vendor. Chỉ tăng timeout lên rất dài có thể làm hết tài nguyên gateway, tăng độ trễ và khiến xử lý request gửi lại khó kiểm soát.
+There is **no single universal timeout** across all vendors. Simply cranking timeouts very high can exhaust gateway resources, increase latency, and complicate retransmission handling.
 
-### 7.3. Retransmission không phải một lần đăng nhập mới
+### 7.3. A retransmission is not a new login attempt
 
-Một NAS có thể **gửi lại** `Access-Request` khi không nhận được phản hồi đúng hạn. Nếu mỗi gói gửi lại đều tạo **một push mới** hoặc reset trạng thái OTP, người dùng dễ bị spam và hệ thống có thể tạo các quyết định không nhất quán.
+A NAS may **retransmit** `Access-Request` if no timely reply arrives. If each retransmission triggers a **new push** or resets OTP state, users get spammed and the system can make inconsistent decisions.
 
-Thiết kế nên phân biệt:
+The design should distinguish:
 
-- **Request gửi lại** thuộc cùng login attempt.
-- **Một lần xác minh MFA mới** được khởi tạo hợp lệ.
-- **Một request khác** từ thiết bị/nguồn khác dù có cùng username.
+- **Retransmitted requests** belonging to the same login attempt.
+- **A legitimately initiated new MFA verification**.
+- **A separate request** from another device/source sharing the same username.
 
-Không dựa duy nhất vào RADIUS Identifier (có không gian giá trị hạn chế và được tái sử dụng) để coi mọi request là duy nhất. Dùng ngữ cảnh NAS, mã yêu cầu/challenge và trạng thái server phù hợp; nếu dùng `State` thì phải kiểm tra tính toàn vẹn/ngữ nghĩa và thời hạn theo thiết kế.
+Do not rely solely on the RADIUS Identifier (which has a small value space and gets reused) to treat every packet as unique. Track NAS context, request/challenge IDs, and server state properly; if `State` is used, verify its integrity/semantics and lifetime per design.
 
-**Kết quả thành công đã commit** có thể cần được trả lại cho **cùng transaction được ràng buộc**, nhưng không được cho một OTP hoặc push approval cũ tạo quyền truy cập **cho một kết nối khác**.
+**Committed success outcomes** may need to be replayed for the **exact bound transaction**, but never allow a prior OTP or push approval to authorize **a different connection**.
 
-## 8. Xác thực chống phishing và mục tiêu assurance
+## 8. Phishing-Resistant Authentication and Assurance Targets
 
-Một số phương thức MFA có **hai loại yếu tố** nhưng vẫn dễ bị lừa đảo. Ví dụ **mật khẩu + TOTP** có thể là MFA khi hai bằng chứng độc lập được kiểm tra đúng; tuy nhiên kẻ lừa đảo thời gian thực có thể dụ người dùng nhập cả hai trên trang giả.
+Some MFA methods combine **two factor categories** yet remain vulnerable to phishing. For example, **password + TOTP** counts as MFA when two independent proofs are verified properly; however, a real-time attacker can lure users into entering both on a spoofed site.
 
-**WebAuthn/FIDO2** ràng buộc assertion với RP ID/origin/challenge theo giao thức, nên có khả năng chống các hình thức phishing chuyển tiếp bằng chứng tốt hơn. Với VPN hỗ trợ SAML/OIDC, tổ chức có thể dùng IdP xác minh passkey và trả về tuyên bố xác thực cho VPN gateway — **nếu gateway thực sự kiểm tra tuyên bố đó**.
+**WebAuthn/FIDO2** cryptographically binds assertions to RP ID/origin/challenge per protocol, defending far better against credential-relay phishing. For VPNs supporting SAML/OIDC, organizations can let the IdP verify passkeys and return authentication claims to the VPN gateway—**provided the gateway actually verifies those claims**.
 
-| Phương thức/mô hình | Có thể đạt MFA? | Có chống phishing theo nghĩa giao thức? | Ghi chú |
+| Method / Model | Can Satisfy MFA? | Phishing-Resistant at Protocol Layer? | Notes |
 | --- | --- | --- | --- |
-| Mật khẩu + TOTP qua RADIUS | Có, nếu kiểm tra đúng hai loại yếu tố | **Không mặc định** | Chống đoán, single-use, không chống relay trực tiếp |
-| Mật khẩu + push approval | Có thể, tùy authenticator và verifier | **Không mặc định** | Cần chống push fatigue, xác minh đúng yêu cầu |
-| Chứng chỉ thiết bị đơn lẻ | Thường chứng minh kiểm soát khóa của thiết bị | Không tự là MFA người dùng | Cần tách device identity với user identity |
-| WebAuthn/passkey có UV phù hợp qua IdP | Có thể là multi-factor cryptographic authentication | Có khi triển khai ràng buộc RP/origin đúng | Phải đánh giá UV, bảo vệ khóa, assurance, federation |
-| Khóa mật mã chỉ cần chạm (UP), không UV | Có bằng chứng sở hữu/kiểm soát khóa | Có thể chống phishing theo giao thức | **Không tự là hai yếu tố** nếu không có yếu tố độc lập khác |
+| Password + TOTP via RADIUS | Yes, if two factor types are verified properly | **Not by default** | Guess-resistant, single-use, not immune to real-time relay |
+| Password + push approval | Possible, depending on authenticator and verifier | **Not by default** | Requires anti-push-fatigue controls and request matching |
+| Standalone device certificate | Usually proves control of device key | Not human MFA on its own | Must separate device identity from user identity |
+| WebAuthn/passkey with proper UV via IdP | Can be multi-factor cryptographic auth | Yes, when RP/origin binding is properly enforced | Must evaluate UV, key protection, assurance, and federation |
+| Touch-only cryptographic key (UP), no UV | Proves possession/control of key | Can be protocol phishing-resistant | **Not two factors alone** without another independent factor |
 
-### 8.1. RADIUS không truyền “AAL2” một cách thần kỳ
+### 8.1. RADIUS does not magically convey “AAL2”
 
-**AAL (Authentication Assurance Level)** trong NIST phản ánh **toàn bộ phương thức và quy trình xác thực**. Một thông báo `Access-Accept` không tự xác nhận AAL2/AAL3. Nếu VPN cần phân biệt:
+**AAL (Authentication Assurance Level)** in NIST reflects the **entire authentication method and process**. A RADIUS `Access-Accept` does not automatically certify AAL2/AAL3. If the VPN must distinguish tiers:
 
-- Xác định nguồn tin cậy nào phát **authentication context**.
-- Có hợp đồng rõ về các thuộc tính RADIUS/vendor-specific hoặc về **`amr/acr/auth_time`** ở lớp SSO, nếu dùng.
-- Kiểm tra **ngữ nghĩa đã thỏa thuận** và chính sách gắn với từng nhóm VPN.
-- Không coi một thuộc tính `Filter-Id=admins` là bằng chứng MFA hoặc AAL.
-- Nếu thiếu bằng chứng assurance bắt buộc, **từ chối hoặc yêu cầu step-up**, không đoán.
+- Identify which trusted source emits **authentication context**.
+- Establish an explicit contract for RADIUS/vendor-specific attributes or **`amr/acr/auth_time`** at the SSO layer, if used.
+- Check **agreed semantics** and policies mapped to each VPN group.
+- Never treat an attribute like `Filter-Id=admins` as proof of MFA or AAL.
+- If mandatory assurance evidence is missing, **deny or require step-up**—never guess.
 
-**Tín hiệu rủi ro** như IP quen, quốc gia, device fingerprint, compliant-device flag có thể giúp quyết định kiểm tra thêm nhưng **không tự thay yếu tố** hoặc nâng assurance.
+**Risk signals** such as familiar IP, country, device fingerprint, or compliant-device flags can trigger extra checks, but **never replace a factor** or elevate assurance on their own.
 
-## 9. Bảo vệ kết nối RADIUS và thông tin đăng nhập
+## 9. Protecting RADIUS Links and Credentials
 
-RADIUS truyền thống thường dùng UDP và **shared secret** giữa NAS với RADIUS server. Không nên coi điều đó tương đương một kết nối TLS hiện đại bảo vệ đầy đủ mọi trường dữ liệu.
+Traditional RADIUS uses UDP and a **shared secret** between NAS and RADIUS server. Never treat that as equivalent to modern TLS protecting every payload field.
 
-### 9.1. Mô hình bảo vệ từng đoạn
+### 9.1. Hop-by-hop protection model
 
 ```text
-Thiết bị người dùng
-   |  VPN tunnel / TLS / EAP method theo thiết kế
+User device
+   |  VPN tunnel / TLS / EAP method per design
 VPN / NAS
-   |  RADIUS có xác thực peer, bảo vệ truyền tải phù hợp
+   |  RADIUS with peer auth, appropriate transport protection
 RADIUS server / proxy
-   |  Kết nối an toàn, có quyền tối thiểu
+   |  Secure connection, least privilege
 Directory / IdP / MFA verifier
 ```
 
-Cần kiểm tra:
+Verify the following:
 
-1. **NAS được nhận diện đáng tin:** chỉ các RADIUS clients được phép mới được gửi yêu cầu có hiệu lực; cấu hình client và shared secrets/chứng chỉ rõ ràng.
-2. **Bảo vệ vận chuyển:** ưu tiên **RADIUS over TLS** (thường gọi RadSec) hoặc cơ chế bảo vệ đường kết nối tương đương theo thiết bị/kiến trúc.
-3. **Xác thực server:** nếu dùng TLS/EAP, xác minh chứng chỉ, tên máy chủ, chuỗi tin cậy và chính sách chứng chỉ đúng.
-4. **Bảo vệ toàn vẹn bản tin:** triển khai các yêu cầu kiểm tra và thuộc tính bảo vệ như **`Message-Authenticator`** theo giao thức/các hướng dẫn bảo mật hiện hành; không dựa vào shared secret yếu và IP allowlist như biện pháp duy nhất.
-5. **Quản lý secrets:** shared secret phải đủ mạnh, riêng theo nhóm client khi thực tế hỗ trợ, lưu an toàn, cấp quyền tối thiểu và xoay vòng có kế hoạch.
-6. **Phân vùng mạng:** RADIUS chỉ lắng nghe trên mạng/địa chỉ cần thiết, hạn chế đường tới backend và bảo vệ proxy chains.
-7. **Không log credentials:** không ghi `User-Password`, OTP, seed, PIN, private key, recovery code hoặc session token ở dạng rõ.
+1. **Trusted NAS identification:** only authorized RADIUS clients may submit valid requests; maintain explicit client configs and shared secrets/certificates.
+2. **Transport protection:** prefer **RADIUS over TLS** (commonly called RadSec) or equivalent link protection supported by appliances/architecture.
+3. **Server authentication:** when using TLS/EAP, verify certificates, hostnames, trust chains, and certificate policies properly.
+4. **Message integrity:** implement integrity checks and attributes such as **`Message-Authenticator`** per protocol and current security guidance; never rely on weak shared secrets and IP allowlists alone.
+5. **Secret management:** shared secrets must be high-entropy, distinct per client group where practical, stored securely, least-privileged, and rotated on schedule.
+6. **Network segmentation:** RADIUS listens only on required interfaces/subnets; restrict backend access and secure proxy chains.
+7. **No credential logging:** never log plaintext `User-Password`, OTPs, seeds, PINs, private keys, recovery codes, or session tokens.
 
-**Lưu ý:** Một cơ chế xác thực/thành phần có tên “RADIUS” không đồng nghĩa mọi thuộc tính bản tin đều được mã hóa. Đánh giá kỹ **giao thức thực tế** và triển khai từng NAS/proxy, đặc biệt khi qua mạng không tin cậy.
+**Note:** Simply naming a component “RADIUS” does not mean every attribute is encrypted. Inspect the **actual protocol** and each NAS/proxy implementation, especially over untrusted networks.
 
-### 9.2. RADIUS proxy chain là một chuỗi tin cậy
+### 9.2. A RADIUS proxy chain is a trust chain
 
-Nếu yêu cầu đi qua nhiều proxies:
+When requests traverse multiple proxies:
 
-- Mỗi hop phải được **xác thực và bảo vệ** theo yêu cầu.
-- Giới hạn bên nào được thay các thuộc tính ảnh hưởng đến username, policy, NAS identity và authorization.
-- Kiểm tra proxy có làm mất **`State`, `EAP-Message`, `Message-Authenticator`** hoặc các thuộc tính cần thiết không.
-- Có quy tắc xử lý **realm routing**, tránh gửi credentials của tổ chức tới realm hoặc đối tác sai.
-- Audit rõ **ai là bên ra quyết định cuối** và vì sao NAS được nhận `Accept`.
+- Every hop must be **authenticated and protected** per requirements.
+- Restrict which hops may rewrite attributes affecting username, policy, NAS identity, and authorization.
+- Verify proxies do not strip **`State`, `EAP-Message`, `Message-Authenticator`**, or other essential attributes.
+- Enforce **realm routing** rules so organizational credentials are never sent to the wrong realm or partner.
+- Clearly audit **who made the final decision** and why the NAS received `Accept`.
 
-Một proxy trung gian bị cấu hình sai có thể **bỏ qua MFA** dù RADIUS server phía sau được bảo vệ rất tốt.
+A single misconfigured intermediary proxy can **bypass MFA** even when the backend RADIUS server is tightly hardened.
 
-## 10. High availability, timeout và quyết định khi MFA không sẵn sàng
+## 10. High Availability, Timeouts, and Decisions When MFA Is Unavailable
 
-Tích hợp MFA thường thêm phụ thuộc: gateway, RADIUS, directory, MFA service, đường mạng và thiết bị của người dùng. Một thiết kế chỉ hoạt động trong điều kiện lý tưởng sẽ dẫn tới sức ép **tắt MFA khi hệ thống gặp sự cố**.
+Adding MFA introduces dependencies: gateway, RADIUS, directory, MFA service, network paths, and user devices. A design that only works under sunny-day conditions creates pressure to **disable MFA during outages**.
 
-### 10.1. Phân loại lỗi
+### 10.1. Classifying failures
 
-| Lỗi | Ý nghĩa | Phản ứng thích hợp |
+| Failure | Meaning | Appropriate Response |
 | --- | --- | --- |
-| Mật khẩu/credential sai | Xác thực yếu tố đầu thất bại | Từ chối; giới hạn thử, không gửi push vô hạn |
-| Người dùng từ chối push | Có phản hồi không chấp thuận | Từ chối, cảnh báo khi có dấu hiệu lạm dụng |
-| OTP hết hạn/đã dùng | Bằng chứng không còn được phép | Từ chối, hướng dẫn thử mới an toàn |
-| MFA service không phản hồi | Không xác định được kết quả MFA | Không coi đó là MFA thành công |
-| RADIUS server không sẵn sàng | Không thể có quyết định AAA tin cậy | Thực thi chính sách mất kết nối; không mặc định `Accept` |
-| Một node HA bị lỗi nhưng có node khỏe | Có thể chuyển sang nguồn xác minh khác | Đảm bảo **chung trạng thái thử/tiêu thụ** và cùng policy |
-| Directory/IdP mất kết nối | Không xác minh được danh tính/mức bảo đảm | Fail-safe; fallback được phê duyệt nếu có, không hạ kiểm soát |
+| Wrong password/credential | First-factor authentication failed | Reject; rate-limit attempts; do not spam pushes |
+| User denies push | Explicit non-approval received | Reject; alert if abuse indicators appear |
+| OTP expired/already used | Evidence no longer allowed | Reject; guide safe retry |
+| MFA service unresponsive | MFA outcome cannot be determined | Never treat as MFA success |
+| RADIUS server unavailable | Cannot obtain a trusted AAA decision | Enforce disconnect policy; never default to `Accept` |
+| One HA node fails, healthy node exists | Can fail over to another verifier | Ensure **shared attempt/consumption state** and identical policy |
+| Directory/IdP unreachable | Cannot verify identity/assurance level | Fail-safe; use approved fallback if any, never lower controls |
 
-**Fail-closed** nghĩa là khi không xác minh được điều kiện bắt buộc, không cấp **quyền truy cập mới được bảo vệ**. Nó không có nghĩa phải tự động ngắt mọi phiên hiện hữu hoặc làm sập mọi dịch vụ trong mọi hoàn cảnh; việc xử lý phiên đang tồn tại, dịch vụ khẩn cấp và quyền có sẵn cần **chính sách riêng** theo rủi ro.
+**Fail-closed** means that when mandatory conditions cannot be verified, **no new protected access is granted**. It does not mean dropping every existing session or crashing every service in all cases; handling existing sessions, emergency services, and standing privileges requires a **dedicated risk-based policy**.
 
-### 10.2. Vì sao “fail-open để khỏi mất kết nối” rất nguy hiểm?
+### 10.2. Why “fail-open to preserve connectivity” is dangerous
 
-Nếu gateway cấu hình “RADIUS hoặc MFA timeout → dùng password-only/local allow”, attacker có thể tận dụng điều kiện dịch vụ không sẵn sàng hoặc lỗi tích hợp để có đường vào yếu hơn chính sách công bố.
+If a gateway is configured with “RADIUS or MFA timeout → fall back to password-only/local allow”, attackers can exploit service degradation or integration errors to gain entry through a weaker path than advertised.
 
-Nếu tổ chức bắt buộc có **break-glass** để duy trì vận hành:
+If the organization requires **break-glass** access for operational continuity:
 
-- Định nghĩa rõ tài khoản, phạm vi tài nguyên, thời hạn và mục đích.
-- Có kiểm soát mạnh khác phù hợp (ví dụ xác thực phần cứng, phê duyệt theo quy trình).
-- Chặn truy cập rộng khi không cần thiết; ghi log và giám sát gần thời gian thực.
-- Kiểm thử định kỳ, thu hồi ngoại lệ sau sự cố và rà soát độc lập.
+- Clearly define accounts, resource scope, duration, and purpose.
+- Enforce strong alternative controls (e.g., hardware authentication, procedural approvals).
+- Block broad access when unnecessary; log and monitor in near real time.
+- Test periodically, revoke exceptions post-incident, and conduct independent reviews.
 
-Không biến tài khoản local “emergency” có password dùng chung thành một đường đăng nhập không MFA hằng ngày.
+Never turn a local “emergency” account with a shared password into a daily no-MFA login path.
 
-### 10.3. HA và đồng bộ trạng thái MFA
+### 10.3. HA and MFA state synchronization
 
-Hai RADIUS/MFA nodes có thể nhận cùng request do NAS gửi lại hoặc failover. Phải đồng bộ:
+Two RADIUS/MFA nodes can receive the same request due to NAS retries or failover. Synchronize:
 
-- **Attempt/challenge IDs**, thời hạn và trạng thái `PENDING/APPROVED/DENIED/EXPIRED`.
-- **OTP single-use**, số lần thử sai và giới hạn gửi push/SMS.
-- **Revocation**, enrollment/recovery và policy version.
-- **Quyết định đã commit** với đúng lần truy cập; không cho một approval cũ hoàn tất request khác.
+- **Attempt/challenge IDs**, expirations, and `PENDING/APPROVED/DENIED/EXPIRED` states.
+- **Single-use OTPs**, failed attempt counters, and push/SMS rate limits.
+- **Revocations**, enrollment/recovery events, and policy versions.
+- **Committed decisions** bound to the exact attempt; never let an old approval satisfy a different request.
 
-Nếu trạng thái chỉ nằm trong bộ nhớ một node và proxy chuyển request sang node khác, có thể bị **duplicate push**, replay OTP hoặc quyết định mâu thuẫn. HA không chỉ là có hai địa chỉ RADIUS — nó cần **ngữ nghĩa trạng thái nhất quán**.
+If state lives only in one node's memory and a proxy fails over to another node, **duplicate pushes**, OTP replay, or conflicting decisions can occur. HA is not merely having two RADIUS IPs—it requires **consistent state semantics**.
 
-## 11. Phiên VPN, quyền mạng, Accounting và ngắt kết nối
+## 11. VPN Sessions, Network Privileges, Accounting, and Disconnection
 
-Sau `Access-Accept`, NAS mở một **phiên truy cập mạng**. Việc xác thực đã xong, nhưng bảo mật phiên vẫn phải được quản lý.
+After `Access-Accept`, the NAS opens a **network access session**. Authentication is complete, yet session security still requires active management.
 
-### 11.1. Authentication, Authorization, Accounting khác nhau
+### 11.1. Authentication, Authorization, and Accounting differ
 
-| Giai đoạn | Thành phần quyết định | Cần kiểm tra |
+| Phase | Decision Component | What to Verify |
 | --- | --- | --- |
-| **Authentication** | Verifier/IdP/RADIUS | Người dùng đã đưa bằng chứng đúng mức, mới và có ngữ cảnh |
-| **Authorization** | Policy engine và NAS | Được vào nhóm VPN nào, VLAN/resource nào, thời hạn nào |
-| **Accounting** | NAS/accounting service | Session bắt đầu/kết thúc, thời gian, kiểm toán vận hành |
-| **Session enforcement** | Gateway/firewall/RP | Token/phiên còn hợp lệ không, có bị thu hồi hay tăng quyền trái phép không |
+| **Authentication** | Verifier/IdP/RADIUS | User provided valid, fresh, context-appropriate evidence |
+| **Authorization** | Policy engine and NAS | Which VPN group, VLAN/resources, and duration are granted |
+| **Accounting** | NAS/accounting service | Session start/stop, duration, operational audit |
+| **Session enforcement** | Gateway/firewall/RP | Is the token/session still valid, unrevoked, and free of unauthorized elevation? |
 
-RADIUS accounting như `Accounting-Start`, `Accounting-Stop` hoặc `Interim-Update` (tùy khả năng) giúp đối chiếu phiên và hỗ trợ điều tra. **Accounting-Start không phải bằng chứng MFA**; nó ghi nhận truy cập đã diễn ra, không tự bảo đảm verifier đã kiểm tra đủ yếu tố.
+RADIUS accounting messages such as `Accounting-Start`, `Accounting-Stop`, or `Interim-Update` (where supported) help correlate sessions and assist investigations. **`Accounting-Start` is not proof of MFA**; it records that access occurred, without proving the verifier checked sufficient factors.
 
-### 11.2. Session lifetime và reauthentication
+### 11.2. Session lifetime and reauthentication
 
-- Thiết lập **idle timeout**, **absolute/session timeout** phù hợp với truy cập mạng.
-- Áp quyền truy cập tối thiểu theo nhóm, thiết bị và tài nguyên; tránh VPN “vào là nhìn thấy tất cả”.
-- Khi người dùng **nâng quyền**, có thể cần step-up ở IdP/portal hoặc tại lớp ứng dụng.
-- Không dùng việc người dùng đã có VPN session từ sáng để chứng minh **MFA vừa xảy ra** khi thực hiện thao tác quản trị buổi chiều.
-- Khi thay authenticator, phát hiện mất thiết bị hoặc thay đổi trạng thái tài khoản, đánh giá việc **ngắt phiên VPN hiện có**.
+- Set **idle timeouts** and **absolute/session timeouts** suited to network access.
+- Enforce least-privilege access by group, device, and resource; avoid “once on VPN, see everything”.
+- When users **elevate privileges**, step-up may be required at the IdP/portal or application layer.
+- Do not treat an active VPN session from the morning as proof that **MFA just occurred** for an afternoon administrative change.
+- When authenticators change, a device is reported lost, or account status changes, evaluate **terminating active VPN sessions**.
 
-### 11.3. Dynamic Authorization / CoA và Disconnect
+### 11.3. Dynamic Authorization / CoA and Disconnect
 
-Một số NAS/RADIUS triển khai **Change of Authorization (CoA)** hoặc **Disconnect** theo cơ chế dynamic authorization (liên quan RFC 5176). Nó có thể cho phép cập nhật quyền hoặc ngắt phiên đang hoạt động **nếu thiết bị và hạ tầng hỗ trợ, được cấu hình và xác thực đúng**.
+Some NAS/RADIUS setups implement **Change of Authorization (CoA)** or **Disconnect** via dynamic authorization (related to RFC 5176). This can update privileges or terminate active sessions **when appliances and infrastructure support, configure, and authenticate it properly**.
 
-Tuy nhiên:
+However:
 
-- Không mặc định mọi VPN gateway hỗ trợ CoA/Disconnect như nhau.
-- Tín hiệu CoA phải được **xác thực và bảo vệ**, tránh để đối tượng không được phép thay quyền/ngắt phiên.
-- Không coi “đã gửi Disconnect” là đủ: cần xác nhận **phiên thực tế đã kết thúc**, các kết nối/token khác có cần thu hồi không.
-- Với ứng dụng phía sau VPN, **thu hồi VPN** không tự hủy tất cả web sessions đã cấp trước đó.
+- Do not assume all VPN gateways support CoA/Disconnect identically.
+- CoA signals must be **authenticated and protected** so unauthorized actors cannot alter privileges or kill sessions.
+- Never treat “Disconnect sent” as sufficient: confirm **the session actually terminated** and assess whether other connections/tokens also need revocation.
+- For applications behind the VPN, **revoking the VPN** does not automatically destroy previously issued web sessions.
 
-## 12. Những đường vòng MFA cần kiểm tra
+## 12. MFA Bypass Paths to Inspect
 
-| Đường truy cập thay thế | Rủi ro | Kiểm soát |
+| Alternate Access Path | Risk | Control |
 | --- | --- | --- |
-| **Local account trên VPN/firewall** | Login không qua RADIUS/MFA | Hạn chế, quản lý riêng, chỉ dùng khẩn cấp có kiểm soát |
-| **VPN protocol hoặc client cũ** | Dùng phương thức xác thực yếu không đi qua policy mới | Tắt/giới hạn luồng legacy, kiểm thử mọi client |
-| **Portal quản trị trực tiếp** | Cổng web có đăng nhập riêng bỏ qua IdP | Bắt cùng assurance và phân quyền thích hợp |
-| **Quản lý qua SSH/console** | Kênh admin không dùng cùng RADIUS policy | Áp xác thực/authorization phù hợp và bảo vệ thiết bị |
-| **Fallback khi RADIUS timeout** | Tự `Accept` hoặc password-only | Fail-safe, fallback rõ ràng được phê duyệt |
-| **Guest/contractor VLAN** | Tài khoản ít quyền nhưng có đường tới tài nguyên nhạy cảm | Phân đoạn mạng, kiểm tra tài nguyên sau NAS |
-| **Recovery/reset MFA** | Thay yếu tố bằng email/SMS yếu | Quy trình recovery tương xứng, step-up, audit |
-| **RADIUS proxy sai realm/route** | Yêu cầu không đi qua MFA verifier | Kiểm soát routing, allowlist clients, theo dõi kết quả |
-| **Phiên VPN cũ sau khi tài khoản bị khóa** | Có thể tiếp tục truy cập | Session revocation, timeout, CoA/Disconnect khi có |
+| **Local accounts on VPN/firewall** | Login bypassing RADIUS/MFA | Restrict, govern separately, reserve for controlled emergencies |
+| **Legacy VPN protocols or clients** | Weak auth bypassing modern policy | Disable/restrict legacy flows; test all clients |
+| **Direct admin portal** | Web portal with separate login bypassing IdP | Enforce equal assurance and proper authorization |
+| **SSH/console management** | Admin channel outside RADIUS policy | Apply proper auth/authorization and harden management plane |
+| **Fallback on RADIUS timeout** | Auto-`Accept` or password-only | Fail-safe; explicit approved fallbacks only |
+| **Guest/contractor VLANs** | Low-privilege accounts reaching sensitive assets | Network segmentation and post-NAS resource checks |
+| **MFA recovery/reset** | Swapping factors via weak email/SMS | Assurance-matched recovery, step-up, and auditing |
+| **Misconfigured RADIUS proxy realm/route** | Requests bypass MFA verifier | Control routing, allowlist clients, monitor outcomes |
+| **Stale VPN sessions after account lock** | Continued resource access | Session revocation, timeouts, CoA/Disconnect where available |
 
-**Kiểm soát ở gateway là cần thiết nhưng không đủ cho mọi tài nguyên.** Ứng dụng nhạy cảm sau VPN vẫn cần xác thực/ủy quyền và step-up theo chính sách riêng; VPN không tự thay thế kiểm soát ở lớp ứng dụng.
+**Gateway controls are necessary but not sufficient for all resources.** Sensitive applications behind the VPN still require application-layer authentication, authorization, and step-up; VPN never replaces application security controls.
 
-## 13. Quy trình đăng ký yếu tố và khôi phục cho người dùng VPN
+## 13. Enrollment and Recovery Workflows for VPN Users
 
-Nếu chỉ thêm bước MFA vào VPN mà không chuẩn bị **enrollment/recovery**, tổ chức sẽ phải tìm cách tắt chính sách khi người dùng đổi điện thoại hoặc mất khóa.
+Adding MFA to a VPN without preparing **enrollment and recovery** forces organizations to turn off policy whenever users replace phones or lose keys.
 
-### 13.1. Đăng ký ban đầu
+### 13.1. Initial enrollment
 
-1. Xác định **tài khoản thuộc directory/IdP nào**, đã được cấp quyền sử dụng VPN chưa.
-2. Xác minh người được quyền đăng ký yếu tố theo quy trình onboarding.
-3. Ràng buộc authenticator mới với **đúng tài khoản** và xác minh quyền kiểm soát bằng chứng phù hợp.
-4. Áp chính sách nhóm: người dùng phổ thông, quản trị, đối tác có thể có **assurance floor** khác nhau.
-5. Kiểm thử đăng nhập VPN đầu tiên khi MFA đã hoạt động, không mở quyền rộng cho người chưa hoàn tất enrollment.
-6. Chuẩn bị authenticator dự phòng hoặc recovery codes/quy trình hỗ trợ phù hợp.
-7. Thông báo đăng ký và lưu audit không chứa OTP, seed hoặc private key.
+1. Identify **which directory/IdP owns the account** and whether VPN access is authorized.
+2. Verify the person authorized to enroll factors per onboarding procedures.
+3. Bind the new authenticator to the **exact account** and verify possession with proper evidence.
+4. Apply group policies: general users, admins, and partners may have different **assurance floors**.
+5. Test first-time VPN login with MFA active; never grant broad access to un-enrolled users.
+6. Provision backup authenticators or appropriate recovery codes/support workflows.
+7. Send enrollment notifications and log audit records without OTPs, seeds, or private keys.
 
-### 13.2. Đổi điện thoại và mất khóa
+### 13.2. Replacing a phone or losing a key
 
-- **Còn authenticator cũ:** reauthenticate với yếu tố hiện hữu → thêm/kiểm tra yếu tố mới → thu hồi yếu tố cũ → kiểm tra phiên đang dùng.
-- **Mất một yếu tố nhưng còn dự phòng:** dùng phương thức dự phòng được phê duyệt, thu hồi phương thức bị mất và đăng ký thay thế.
-- **Mất toàn bộ:** dùng quy trình account recovery có thẩm quyền, không chỉ dựa vào lời khai qua help desk hoặc biết tên tài khoản/số nhân viên.
+- **Old authenticator still available:** reauthenticate with current factor → add/verify new factor → revoke old factor → review active sessions.
+- **One factor lost, backup exists:** use approved backup, revoke lost method, and enroll replacement.
+- **All factors lost:** follow authoritative account recovery—never rely solely on help-desk verbal claims or knowing a username/employee ID.
 
-**Quan trọng:** VPN có thể không cho người dùng truy cập hệ thống đăng ký MFA nếu họ chưa vượt MFA — tình huống “con gà và quả trứng”. Cần cung cấp **cổng enrollment/recovery giới hạn, được bảo vệ độc lập**, chỉ mở đúng chức năng thiết lập lại, không tự cấp VPN đầy đủ.
+**Important:** the VPN might block users from reaching the MFA enrollment portal until they pass MFA—a chicken-and-egg problem. Provide a **restricted, independently protected enrollment/recovery portal** allowing only factor setup without granting full VPN access.
 
-### 13.3. Help desk và ngoại lệ
+### 13.3. Help desk and exceptions
 
-Người hỗ trợ cần:
+Support personnel need:
 
-- Quy trình xác minh người yêu cầu thay phương thức, không dùng thông tin dễ tra cứu làm bằng chứng duy nhất.
-- Quyền theo vai trò, phê duyệt bổ sung cho tài khoản nhạy cảm, hạn dùng cho ngoại lệ.
-- Audit actor, thời điểm, phương thức thay đổi, liên kết phiên và lý do.
-- Cảnh báo chủ tài khoản qua kênh đã đăng ký đáng tin.
-- Cơ chế thu hồi phiên/tokens/credential nghi ngờ sau sự cố.
+- Identity verification procedures for factor resets that do not rely on easily looked-up data alone.
+- Role-based permissions, extra approvals for sensitive accounts, and time limits for exceptions.
+- Audit trails recording actor, timestamp, modified method, session correlation, and justification.
+- Alerts sent to the account owner via trusted registered channels.
+- Mechanisms to revoke suspect sessions/tokens/credentials after incidents.
 
-Một **kênh recovery yếu** có thể đánh bại lợi ích của VPN dùng MFA mạnh ở luồng chính.
+A **weak recovery channel** can nullify the benefits of strong MFA on the primary VPN login path.
 
-## 14. Ba thiết kế tình huống để so sánh
+## 14. Three Case Studies to Compare
 
-### Tình huống A — VPN legacy chỉ có ô mật khẩu
+### Scenario A — Legacy VPN with only a password field
 
-**Hiện trạng:** NAS hỗ trợ RADIUS password-only, không có giao diện challenge bước hai. Tổ chức muốn thêm MFA.
+**Current state:** NAS supports password-only RADIUS with no second-step challenge UI. Organization wants to add MFA.
 
-**Hướng đánh giá:** Có thể dùng MFA bridge với push ngoài băng nếu thiết bị hỗ trợ chờ và policy bảo đảm `Accept` chỉ sau approval hợp lệ. Phải kiểm tra timeout, request gửi lại, MFA fatigue, trạng thái khi backend lỗi và đường fallback. Nếu có điều kiện, cân nhắc nâng cấp gateway để dùng SSO/phương thức chống phishing.
+**Evaluation:** An MFA bridge with out-of-band push can work if the appliance supports waiting and policy guarantees `Accept` only after valid approval. Inspect timeouts, retransmissions, MFA fatigue, backend failure behavior, and fallbacks. Where feasible, plan gateway upgrades to support SSO and phishing-resistant methods.
 
-**Không nên:** cấu hình “nếu push timeout thì cho vào” hoặc chấp nhận một push approval không gắn với login attempt.
+**Avoid:** configuring “allow on push timeout” or accepting a push approval unbound to the login attempt.
 
-### Tình huống B — VPN hỗ trợ web SSO
+### Scenario B — VPN supporting web SSO
 
-**Hiện trạng:** VPN redirect tới IdP qua SAML/OIDC, người dùng dùng passkey đã đăng ký.
+**Current state:** VPN redirects to the IdP via SAML/OIDC, and users authenticate with registered passkeys.
 
-**Hướng đánh giá:** IdP kiểm tra WebAuthn/UV theo policy, VPN/SP/RP kiểm tra chữ ký assertion/token, issuer, audience, subject, thời hạn, request binding và ngữ cảnh assurance. Có chính sách session lifetime và logout/revocation phù hợp.
+**Evaluation:** IdP verifies WebAuthn/UV per policy; VPN/SP/RP verifies assertion/token signature, issuer, audience, subject, expiration, request binding, and assurance context. Enforce session lifetimes and logout/revocation policies.
 
-**Không nên:** coi việc redirect thành công hoặc nhận SSO token bất kỳ là đủ, bỏ kiểm tra mức assurance thực tế.
+**Avoid:** treating a successful redirect or any arbitrary SSO token as sufficient without verifying the actual assurance level.
 
-### Tình huống C — Quản trị viên vào mạng qua 802.1X với chứng chỉ thiết bị
+### Scenario C — Admins joining the network via 802.1X with device certificates
 
-**Hiện trạng:** Máy tính quản lý có client certificate; sau khi vào mạng nội bộ có đường tới hệ thống quản trị.
+**Current state:** Managed laptops hold client certificates; once on the internal network, routes exist to admin systems.
 
-**Hướng đánh giá:** Chứng chỉ có thể xác thực **thiết bị**. Cần phân biệt với **người dùng đang vận hành**; áp user MFA/phishing-resistant authentication hoặc step-up ở cổng/hệ thống quản trị theo assurance yêu cầu. Phân đoạn mạng và quyền tối thiểu.
+**Evaluation:** Certificates can authenticate the **device**. Distinguish that from the **human operator**; enforce user MFA / phishing-resistant auth or step-up at the admin portal/system per required assurance. Maintain network segmentation and least privilege.
 
-**Không nên:** coi “một máy có certificate tin cậy” là bằng chứng rằng mọi người sử dụng máy đều đã xác thực đa yếu tố.
+**Avoid:** treating “machine has a trusted certificate” as proof that everyone using that machine passed MFA.
 
-## 15. Checklist thiết kế triển khai
+## 15. Deployment Design Checklist
 
-### 15.1. Trước khi chọn giải pháp
+### 15.1. Before choosing a solution
 
-- [ ] Liệt kê tất cả NAS/VPN/portal, client types, firmware và giao thức xác thực hiện có.
-- [ ] Xác định phương thức thực tế: PAP, CHAP/MS-CHAPv2, EAP, SAML/OIDC; khả năng xử lý `Access-Challenge`.
-- [ ] Vẽ luồng danh tính, realm routing, RADIUS proxy, MFA backend và nguồn quyết định cuối.
-- [ ] Định nghĩa **assurance và quyền tối thiểu** cho từng nhóm VPN/tài nguyên.
-- [ ] Kiểm tra các local accounts, break-glass, recovery và fallback đang tồn tại.
+- [ ] Inventory all NASes/VPNs/portals, client types, firmware, and existing auth protocols.
+- [ ] Identify actual methods: PAP, CHAP/MS-CHAPv2, EAP, SAML/OIDC; ability to handle `Access-Challenge`.
+- [ ] Map identity flows, realm routing, RADIUS proxies, MFA backends, and final decision points.
+- [ ] Define **minimum assurance and privileges** for each VPN group/resource.
+- [ ] Audit existing local accounts, break-glass paths, recovery, and fallbacks.
 
-### 15.2. Trong cấu hình và tích hợp
+### 15.2. During configuration and integration
 
-- [ ] `Access-Accept` chỉ sau **MFA verified + authorization** đủ điều kiện.
-- [ ] Các gói gửi lại/polling không tạo duplicate push hoặc tiêu thụ OTP hai lần.
-- [ ] OTP có single-use, rate limit và đúng binding tài khoản/login attempt.
-- [ ] Tất cả links NAS–RADIUS–backend được bảo vệ và xác thực phù hợp.
-- [ ] NAS thực thi chính xác thuộc tính quyền mạng/truy cập đã được phê duyệt.
-- [ ] Timeouts, failover, retry và tình trạng MFA backend lỗi có chính sách an toàn.
-- [ ] Phiên, accounting, logout và thu hồi credential được xem là những vòng đời riêng.
+- [ ] `Access-Accept` sent only after **MFA verified + authorization** checks pass.
+- [ ] Retransmissions/polling never spawn duplicate pushes or consume OTPs twice.
+- [ ] OTPs are single-use, rate-limited, and bound to the exact account/login attempt.
+- [ ] All NAS–RADIUS–backend links are properly protected and mutually authenticated.
+- [ ] NAS accurately enforces approved network/access authorization attributes.
+- [ ] Timeouts, failover, retries, and MFA backend outage states have fail-safe policies.
+- [ ] Sessions, accounting, logout, and credential revocation are managed as distinct lifecycles.
 
-### 15.3. Trước khi bật cho người dùng thực
+### 15.3. Before enabling for real users
 
-- [ ] Pilot với nhiều loại client/OS, mạng yếu, đổi thiết bị và tình huống mất authenticator.
-- [ ] Đào tạo người dùng **chỉ phê duyệt push do mình chủ động khởi tạo**.
-- [ ] Có enrollment/recovery an toàn khi chưa kết nối được VPN.
-- [ ] Có giám sát login thành công/thất bại, push spam, rate limit, lockout, timeout, failover.
-- [ ] Có runbook rollback **không hạ bảo vệ** và quy trình break-glass được duyệt.
-- [ ] Kiểm thử lại tất cả đường truy cập sau thay đổi policy hoặc firmware.
+- [ ] Pilot across client types/OSes, poor networks, device changes, and lost-authenticator scenarios.
+- [ ] Train users to **approve only push prompts they personally initiated**.
+- [ ] Provide secure enrollment/recovery accessible before VPN connection succeeds.
+- [ ] Monitor login successes/failures, push spam, rate limits, lockouts, timeouts, and failover.
+- [ ] Maintain a rollback runbook **that does not lower protection** and an approved break-glass procedure.
+- [ ] Retest all access paths after policy or firmware updates.
 
-## 16. Ma trận kiểm thử tích hợp trong môi trường được phép
+## 16. Integration Test Matrix in Authorized Environments
 
-Chỉ thực hiện trên **lab/staging, tài khoản test và thiết bị được cho phép**, không spam người dùng thật, gửi SMS hàng loạt hoặc làm mất kết nối production.
+Run only in **lab/staging with authorized test accounts and devices**—never spam real users, send bulk SMS, or disrupt production connectivity.
 
-| Mã | Tình huống | Kết quả mong đợi |
+| Code | Scenario | Expected Result |
 | --- | --- | --- |
-| **A1** | Mật khẩu sai, yếu tố MFA chưa bắt đầu | `Access-Reject`; không spam push |
-| **A2** | Mật khẩu đúng, MFA thành công đúng login attempt | `Access-Accept` và chỉ cấp quyền phù hợp |
-| **A3** | Mật khẩu đúng, người dùng từ chối push | `Access-Reject` / không mở VPN |
-| **A4** | Push chưa phản hồi nhưng RADIUS timeout | Không có `Accept` do timeout |
-| **A5** | Push được chấp thuận **sau khi login attempt đã hết hạn** | Approval cũ không mở phiên VPN mới |
-| **A6** | OTP đúng nhưng đã tiêu thụ trước | Không chấp nhận lại ở phiên khác |
-| **A7** | Hai RADIUS requests gửi lại cho cùng login attempt | Không tạo hai push/phiên trái phép |
-| **A8** | Client/NAS không hỗ trợ `Access-Challenge` | Từ chối hoặc dùng luồng đã được thiết kế, không tự bỏ MFA |
-| **A9** | Khác biệt PAP vs CHAP/MS-CHAPv2 trên gateway test | Chỉ bật tích hợp mà toàn chuỗi thực sự hỗ trợ |
-| **A10** | EAP client dùng chứng chỉ thiết bị | Đánh giá device auth tách khỏi user MFA, không gắn nhãn sai |
-| **P1** | User thuộc nhóm thường, group policy hợp lệ | Cấp đúng VLAN/nhóm/quyền hạn |
-| **P2** | User chưa đạt assurance yêu cầu admin VPN | Không được vào nhóm đặc quyền dù primary auth đúng |
-| **P3** | Truy cập qua local account/portal/legacy client | Không có đường bypass không được duyệt |
-| **F1** | MFA backend không sẵn sàng | Fail-safe, không tự password-only `Accept` |
-| **F2** | RADIUS primary lỗi, failover sang secondary | Kết quả đúng, trạng thái MFA/OTP nhất quán |
-| **F3** | NAS gửi lại request trong khi backend chậm | Một lần xác thực logic, không tràn push |
-| **F4** | Shared secret/certificate/client identity sai | RADIUS từ chối hoặc không tin yêu cầu |
-| **F5** | Proxy làm sai `State` hoặc routing realm | Không cho xác thực/ủy quyền sai ngữ cảnh |
-| **S1** | Phiên VPN đang hoạt động, credential bị thu hồi | Thực thi chính sách ngắt phiên/re-auth; không chỉ xóa khỏi UI |
-| **S2** | CoA/Disconnect được gửi tới NAS test | Chỉ lệnh hợp lệ được thực thi; xác minh phiên thực đã đổi/ngắt |
-| **S3** | Có Accounting-Start/Stop | Ghi nhận đúng phiên nhưng không dùng accounting làm chứng cứ MFA |
-| **R1** | Mất thiết bị, dùng recovery được duyệt | Chỉ cấp quyền enrollment/recovery cần thiết, không tự mở VPN rộng |
-| **R2** | Người dùng gửi nhiều push liên tiếp | Rate limit/giám sát MFA fatigue; không ép nạn nhân phê duyệt |
-| **R3** | Thay yếu tố qua API/cổng hỗ trợ | Cần reauthentication/approval theo policy, audit và thông báo |
+| **A1** | Wrong password, MFA factor not yet started | `Access-Reject`; no push spam |
+| **A2** | Valid password, MFA succeeds for the exact login attempt | `Access-Accept` and only authorized privileges granted |
+| **A3** | Valid password, user denies push | `Access-Reject` / VPN stays closed |
+| **A4** | Push unanswered before RADIUS timeout | No `Accept` on timeout |
+| **A5** | Push approved **after login attempt expired** | Stale approval does not open a new VPN session |
+| **A6** | Valid OTP already consumed earlier | Rejected on another session |
+| **A7** | Two retransmitted RADIUS requests for same attempt | Does not generate two pushes or unauthorized sessions |
+| **A8** | Client/NAS lacks `Access-Challenge` support | Rejects or uses designed flow; never drops MFA |
+| **A9** | PAP vs. CHAP/MS-CHAPv2 mismatch on test gateway | Enable only integrations supported across the whole chain |
+| **A10** | EAP client uses device certificate | Evaluate device auth separately from user MFA; do not mislabel |
+| **P1** | Standard user with valid group policy | Assigned right VLAN/group/permissions |
+| **P2** | User lacks assurance required for admin VPN | Denied privileged group despite valid primary auth |
+| **P3** | Access via local account/portal/legacy client | No unapproved bypass paths exist |
+| **F1** | MFA backend unavailable | Fail-safe; no automatic password-only `Accept` |
+| **F2** | Primary RADIUS fails, failover to secondary | Accurate decision; consistent MFA/OTP state |
+| **F3** | NAS retransmits while backend is slow | Single logical verification; no push flood |
+| **F4** | Wrong shared secret/certificate/client identity | RADIUS rejects or distrusts request |
+| **F5** | Proxy corrupts `State` or realm routing | Blocks cross-context authentication/authorization |
+| **S1** | Active VPN session while credential is revoked | Enforce disconnect/re-auth policy; do not merely hide in UI |
+| **S2** | CoA/Disconnect sent to test NAS | Only authenticated commands execute; verify actual session drop |
+| **S3** | Accounting-Start/Stop recorded | Properly logs session without treating accounting as MFA proof |
+| **R1** | Lost device, approved recovery used | Grants only needed enrollment/recovery access, not broad VPN |
+| **R2** | Multiple rapid pushes triggered for a user | Rate limiting / MFA fatigue detection; victim not coerced |
+| **R3** | Factor rotated via API/support portal | Requires policy reauthentication/approval, audit, and notification |
 
-### 16.1. Bằng chứng cần lưu
+### 16.1. Evidence to retain
 
-Không chỉ xem thông báo “VPN connected”. Mỗi ca cần có:
+Do not rely merely on a “VPN connected” popup. Each test case should capture:
 
-- Kết quả **RADIUS Access-Accept/Reject/Challenge** và mã request có thể đối chiếu an toàn.
-- Trạng thái **primary auth, MFA challenge, approval, timeouts** và policy version.
-- Định danh **NAS, nguồn xác minh, realm** và nhóm/quyền thực tế được cấp.
-- Kết quả session/accounting và hành vi sau thu hồi.
-- Thời gian/latency để kiểm tra retry, HA, xử lý bất đồng bộ.
+- **RADIUS Access-Accept/Reject/Challenge** result and safely correlatable request ID.
+- States of **primary auth, MFA challenge, approval, timeouts**, and policy version.
+- Identifiers of **NAS, verification source, realm**, and actual granted groups/privileges.
+- Session/accounting records and post-revocation behavior.
+- Timings/latencies to validate retries, HA, and asynchronous handling.
 
-Không đưa **mật khẩu, OTP, seed, QR provisioning, private key, shared secret RADIUS, session cookie hay refresh token** vào log hoặc tài liệu chia sẻ. Với thông tin người dùng, dùng mã tham chiếu cần thiết và thời hạn lưu phù hợp.
+Never place **passwords, OTPs, seeds, QR provisioning data, private keys, RADIUS shared secrets, session cookies, or refresh tokens** in logs or shared docs. For user records, use minimal reference IDs and appropriate retention.
 
-## 17. Khắc phục sự cố theo triệu chứng
+## 17. Symptom-Based Troubleshooting
 
-| Triệu chứng | Kiểm tra trước | Không nên làm |
+| Symptom | Check First | Avoid Doing |
 | --- | --- | --- |
-| Mật khẩu đúng nhưng VPN từ chối | Policy group, phương thức RADIUS, IdP mapping, MFA result, timeout | Tắt MFA để thử trên production |
-| Push đến nhiều lần cho một login | RADIUS retransmission, timeout, idempotency, pending challenges | Tăng số push vô hạn |
-| Người dùng chấp thuận nhưng VPN timeout | Timeout của NAS/proxy/MFA, challenge expiry, request binding | Cấu hình accept dù MFA chưa được xác minh |
-| Không hiển thị ô OTP thứ hai | Khả năng `Access-Challenge` của client/NAS, kiểu PAP/CHAP | Tự nối OTP vào password mà không kiểm thử |
-| Người dùng nhận `Access-Accept` nhưng vào sai VLAN/nhóm | RADIUS attributes, NAS authorization, policy, realm | Tin rằng `Accept` bảo đảm phân quyền đúng |
-| User đã bị khóa ở IdP vẫn giữ VPN | Session lifetime, Disconnect/CoA, đồng bộ revocation | Giả định khóa tài khoản tự ngắt VPN ngay |
-| Một node failover làm OTP dùng lại được | Kho trạng thái MFA, cơ chế replication, reuse detection | Chỉ dựa vào bộ nhớ của từng node |
-| Thiết bị EAP-TLS vào được mạng nhưng app vẫn đòi MFA | Device certificate vs user authentication, policy của ứng dụng | Xem yêu cầu MFA ứng dụng là lỗi cấu hình |
-| Nhiều cảnh báo `invalid Message-Authenticator`/client | Keys/chứng chỉ, RADIUS security config, proxy attributes | Bỏ kiểm tra toàn vẹn để “thông mạng” |
+| Valid password yet VPN rejects | Group policy, RADIUS method, IdP mapping, MFA outcome, timeouts | Disabling MFA in production to test |
+| Multiple pushes per single login | RADIUS retransmissions, timeouts, idempotency, pending challenges | Raising push limits indefinitely |
+| User approves yet VPN times out | NAS/proxy/MFA timeouts, challenge expiry, request binding | Allowing accept before MFA verification |
+| Second OTP field never renders | Client/NAS `Access-Challenge` support, PAP/CHAP mode | Blindly concatenating OTP onto passwords without testing |
+| User gets `Access-Accept` but wrong VLAN/group | RADIUS attributes, NAS authorization, policy, realm | Assuming `Accept` guarantees proper authorization |
+| IdP-locked user still keeps VPN | Session lifetime, Disconnect/CoA, revocation sync | Assuming account lock instantly kills VPN |
+| Failover node allows OTP reuse | MFA state store, replication, reuse detection | Storing state solely in single-node memory |
+| EAP-TLS device joins network yet app asks for MFA | Device certificate vs. user auth, app policy | Treating app MFA prompt as a misconfiguration |
+| Frequent `invalid Message-Authenticator`/client warnings | Keys/certs, RADIUS security config, proxy attributes | Disabling integrity checks to “restore traffic” |
 
-### 17.1. Quy trình điều tra
+### 17.1. Investigation workflow
 
-1. Xác định **đúng người dùng test, NAS, loại client, thời điểm, realm và login attempt**.
-2. Kiểm tra loại RADIUS auth và **đường đi thực** qua proxies.
-3. Đối chiếu primary verifier, MFA verifier, request binding và policy.
-4. Kiểm tra `Accept/Reject/Challenge`, timeouts, retries và quyền mạng sau kết nối.
-5. Nếu liên quan phiên cũ, đối chiếu accounting, session table và cơ chế revocation.
-6. Chỉ thay đổi cấu hình trong phạm vi được phép, kiểm thử hồi quy cả **các đường bypass**.
+1. Identify the **exact test user, NAS, client type, timestamp, realm, and login attempt**.
+2. Inspect the RADIUS auth type and **actual proxy traversal path**.
+3. Cross-check primary verifier, MFA verifier, request binding, and policy.
+4. Review `Accept/Reject/Challenge`, timeouts, retries, and post-connection network permissions.
+5. For existing sessions, check accounting, session tables, and revocation mechanisms.
+6. Make configuration changes only within authorized scope and regression-test **all bypass paths**.
 
-Khi nghi tài khoản đã bị chiếm, cần **thu hồi phiên và authenticator liên quan**, điều tra quyền đã dùng, không chỉ đặt lại mật khẩu.
+When account takeover is suspected, **revoke related sessions and authenticators** and audit used privileges—do not merely reset the password.
 
-## 18. Bài tập tình huống
+## 18. Scenario Exercises
 
-### Bài tập 1 — “MFA đang đợi” nhưng VPN đã mở
+### Exercise 1 — “MFA pending” yet VPN already opened
 
-Gateway trả thông báo đã kết nối ngay khi password hợp lệ, sau đó mới có push trên điện thoại. Hãy chỉ ra lỗi ranh giới tin cậy và cách bố trí `Access-Accept` đúng.
+The gateway reports connected immediately after password validation, and only then triggers a phone push. Identify the trust-boundary flaw and show how `Access-Accept` must be sequenced.
 
-### Bài tập 2 — Một ô mật khẩu, ba kiểu giao thức
+### Exercise 2 — One password box, three protocols
 
-VPN client chỉ có username/password; NAS có thể cấu hình PAP hoặc MS-CHAPv2. Một nhà cung cấp yêu cầu “nối mã OTP vào mật khẩu”. Hãy nêu ít nhất bốn câu hỏi kiểm thử tương thích và bảo mật trước khi chấp nhận giải pháp.
+The VPN client only has username/password fields; the NAS can run PAP or MS-CHAPv2. A vendor suggests “appending the OTP code to the password”. List at least four compatibility and security test questions before accepting that approach.
 
-### Bài tập 3 — Push timeout và gửi lại
+### Exercise 3 — Push timeouts and retransmissions
 
-NAS timeout sau 15 giây; người dùng thường phản hồi sau 20 giây. Một lần kết nối gây ra ba thông báo push. Hãy thiết kế trạng thái challenge, retry, timeout tổng và quyết định khi approval đến trễ.
+The NAS times out after 15 seconds; users typically respond in 20 seconds. One connection attempt generates three push alerts. Design challenge states, retry handling, overall timeout, and behavior when late approvals arrive.
 
-### Bài tập 4 — Hai RADIUS nodes, một mã TOTP
+### Exercise 4 — Two RADIUS nodes, one TOTP code
 
-Trong lab, NAS gửi lại yêu cầu sang node dự phòng. Cả hai nodes dùng cùng seed nhưng lưu trạng thái tiêu thụ TOTP riêng, đều trả `Access-Accept`. Hãy chỉ ra lỗi single-use và cách giữ nguồn trạng thái có thẩm quyền.
+In a lab, the NAS fails over a retry to a backup node. Both nodes share the same seed yet track TOTP consumption locally, so both return `Access-Accept`. Point out the single-use violation and how to maintain an authoritative state store.
 
-### Bài tập 5 — VPN dùng chứng chỉ máy
+### Exercise 5 — VPN using machine certificates
 
-Một laptop doanh nghiệp xác thực EAP-TLS bằng client certificate rồi vào mạng. Quản trị viên kết luận “đã có MFA vì dùng chứng chỉ”. Hãy phân biệt device authentication và user authentication, đề xuất bảo vệ cho thao tác quản trị nhạy cảm.
+A corporate laptop authenticates with EAP-TLS using a client certificate and enters the network. An admin concludes “MFA is active because certificates are used”. Distinguish device authentication from user authentication and propose protections for sensitive admin operations.
 
-### Bài tập 6 — RADIUS proxy và realm routing
+### Exercise 6 — RADIUS proxy and realm routing
 
-Một số tài khoản có domain suffix được định tuyến qua proxy A có MFA; suffix khác đi tới server B chỉ kiểm mật khẩu. Hãy xác định đường bypass, cách chuẩn hóa chính sách và bằng chứng kiểm thử cần thu.
+Accounts with one domain suffix route through Proxy A (with MFA); another suffix routes to Server B (password-only). Identify the bypass path, policy standardization steps, and test evidence to collect.
 
-### Bài tập 7 — Fail-open khi backend lỗi
+### Exercise 7 — Fail-open during backend failure
 
-Khi MFA service không phản hồi, firewall sử dụng local password-only fallback cho nhân viên. Phân tích rủi ro, đưa ra chính sách fail-safe và thiết kế break-glass có giới hạn.
+When the MFA service stops responding, the firewall falls back to local password-only logins for employees. Analyze the risk, specify a fail-safe policy, and design bounded break-glass access.
 
-### Bài tập 8 — Thu hồi tài khoản nhưng VPN vẫn còn
+### Exercise 8 — Account revoked yet VPN persists
 
-IdP thu hồi tài khoản, nhưng phiên VPN cũ không ngắt, và người dùng vẫn truy cập tài nguyên. Hãy giải thích vì sao việc thu hồi credential không tự chấm dứt phiên; đề xuất kiểm tra NAS session, accounting, CoA/Disconnect và quyền ứng dụng.
+The IdP revokes an account, but the existing VPN session never drops, and the user keeps accessing resources. Explain why credential revocation does not automatically terminate active sessions; propose checks for NAS sessions, accounting, CoA/Disconnect, and app permissions.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. NAS là gì, và vì sao NAS được gọi là RADIUS client?
-2. Phân biệt Authentication, Authorization và Accounting.
-3. `Access-Accept` có tự xác nhận người dùng đã đạt AAL2 không?
-4. `Access-Challenge` và `State` hỗ trợ gì trong một luồng nhiều bước?
-5. Vì sao không phải client VPN nào cũng nhập được OTP trong bước hai?
-6. Tại sao cơ chế ghép password + OTP có vấn đề với một số luồng CHAP/MS-CHAPv2?
-7. Mật khẩu + push có tự chống phishing không?
-8. Vì sao RADIUS server trả `Accept` khi push còn `PENDING` là lỗi?
-9. Chống duplicate push khi NAS retransmit cần quản lý điều gì?
-10. Khác nhau giữa chứng chỉ thiết bị và MFA của người dùng?
-11. Fail-closed có đồng nghĩa luôn ngắt mọi phiên hiện hữu không?
-12. Vì sao thu hồi authenticator không tự thu hồi tất cả phiên VPN/RP?
+1. What is a NAS, and why is it called a RADIUS client?
+2. Distinguish Authentication, Authorization, and Accounting.
+3. Does `Access-Accept` itself confirm the user achieved AAL2?
+4. How do `Access-Challenge` and `State` support multi-step flows?
+5. Why can not every VPN client prompt for an OTP in a second step?
+6. Why does concatenating password + OTP pose problems for certain CHAP/MS-CHAPv2 flows?
+7. Is password + push inherently phishing-resistant?
+8. Why is it a bug for a RADIUS server to return `Accept` while a push is `PENDING`?
+9. What must be managed to prevent duplicate pushes when a NAS retransmits?
+10. What is the difference between a device certificate and human user MFA?
+11. Does fail-closed always mean terminating every existing active session?
+12. Why does revoking an authenticator not automatically revoke all VPN/RP sessions?
 
-## 19. Gợi ý đáp án và tiêu chí đánh giá
+## 19. Answer Hints and Evaluation Criteria
 
-**Bài 1:** `Access-Accept` đã mở quyền khi MFA chưa hoàn tất. Thiết kế đúng đợi verifier xác minh **đúng yếu tố, đúng tài khoản, đúng login attempt** rồi mới gửi quyết định allow; nếu từ chối/timeout thì không cấp quyền.
+**Exercise 1:** `Access-Accept` opened access before MFA finished. A sound design waits until the verifier confirms the **right factor, right account, and right login attempt** before returning allow; denial or timeout must not grant access.
 
-**Bài 2:** Kiểm tra kiểu RADIUS thật, khả năng proxy nhìn thấy chuỗi cần tách, độ dài/định dạng hỗ trợ, bảo vệ credentials, xử lý mã sai, chống replay, timeout và phương thức recovery. Không coi `password+OTP` là tính năng chung của giao thức.
+**Exercise 2:** Verify the actual RADIUS method, whether proxies ever see the plaintext to split, length/format constraints, credential handling, invalid-code handling, replay protection, timeouts, and recovery. Never assume `password+OTP` is a universal protocol feature.
 
-**Bài 3:** Một logical login attempt chỉ tạo số push được policy cho phép; request gửi lại phải gắn với challenge đang chờ, hết hạn tổng và idempotency. Approval đến sau khi attempt hết hạn không được mở phiên mới.
+**Exercise 3:** One logical login attempt must emit only the policy-allowed number of pushes; retransmissions must correlate to the pending challenge with a total expiry and idempotency. Approvals arriving after the attempt expires must never open a new session.
 
-**Bài 4:** Hai nodes độc lập cùng chấp nhận một OTP vi phạm single-use. Cần trạng thái tiêu thụ nguyên tử, dùng chung có mức nhất quán/độ bền phù hợp trước khi gửi `Accept`.
+**Exercise 4:** Two independent nodes accepting the same OTP violates single-use. You need atomic consumption state in a shared store with proper consistency/durability before issuing `Accept`.
 
-**Bài 5:** Certificate có thể chứng minh thiết bị giữ khóa. Muốn nói người dùng đã MFA phải có bằng chứng người dùng và yếu tố độc lập hoặc authenticator đa yếu tố được kiểm tra đúng. Giữ phân đoạn mạng và step-up ở ứng dụng quản trị.
+**Exercise 5:** A certificate can prove the device holds a key. Claiming human MFA requires human evidence and independent factors or a properly verified multi-factor authenticator. Keep network segmentation and step-up at administrative apps.
 
-**Bài 6:** Realm route B cấp cùng quyền mà bỏ MFA là đường bypass. Cần chính sách nhất quán tại mọi đường, kiểm tra deny/allow thực tế và log theo NAS, realm, backend, factor.
+**Exercise 6:** Realm route B granting the same access without MFA is a bypass path. Enforce consistent policy across all routes, test actual allow/deny behavior, and log by NAS, realm, backend, and factor.
 
-**Bài 7:** Fallback password-only tạo lối truy cập yếu khi backend bị lỗi. Fail-safe cho truy cập mới; break-glass phải có phạm vi, thời hạn, giám sát và kiểm soát riêng được phê duyệt.
+**Exercise 7:** Password-only fallback opens a weak path whenever the backend fails. Fail safe for new access; break-glass must have approved scope, duration, monitoring, and independent controls.
 
-**Bài 8:** Credential phục vụ **xác thực lúc đăng nhập**; phiên VPN đã được NAS cấp trước đó là đối tượng riêng. Cần chính sách timeout, thu hồi hoặc disconnect có xác nhận, accounting để đối chiếu; các ứng dụng vẫn có thể giữ web session riêng.
+**Exercise 8:** Credentials serve **login-time authentication**; a previously granted NAS VPN session is a separate object. You need session timeouts, verified revocation or disconnect, and accounting correlation; downstream apps may also hold separate web sessions.
 
-**Tiêu chí một bài làm đạt yêu cầu:** phải xác định **điểm thực thi quyền ở NAS**, nguồn quyết định MFA đáng tin, **phương thức/giao thức thực tế**, cách xử lý timeout/retry/HA, trạng thái phiên sau `Accept` và cách chặn **đường đăng nhập yếu hơn**. Không chỉ nêu “cài một RADIUS MFA plugin” mà bỏ qua toàn bộ các điều kiện trên.
+**Criteria for a passing solution:** must identify **the NAS enforcement point**, a trusted MFA decision source, **actual protocol/method mechanics**, timeout/retry/HA handling, post-`Accept` session state, and closure of **weaker login paths**—never merely saying “install a RADIUS MFA plugin” while ignoring these conditions.
 
-## 20. Tổng kết
+## 20. Summary
 
-Tích hợp MFA vào **VPN, cổng truy cập và hệ thống RADIUS** là bài toán kết nối **xác thực người dùng, ủy quyền truy cập và quản trị phiên** qua nhiều thành phần. RADIUS truyền quyết định AAA, còn MFA phải được verifier kiểm tra thực sự. **`Access-Accept` chỉ nên mở quyền khi chính sách yêu cầu đã được đáp ứng**, không phải khi mới gửi OTP/push hoặc sau khi kiểm tra duy nhất mật khẩu.
+Integrating MFA into **VPNs, access gateways, and RADIUS systems** requires connecting **user authentication, access authorization, and session governance** across multiple components. RADIUS carries AAA decisions, while MFA must actually be verified by the verifier. **`Access-Accept` should open access only when required policy conditions are met**—never merely upon dispatching an OTP/push or checking a password alone.
 
-Chọn giải pháp dựa trên khả năng **PAP/CHAP/EAP, RADIUS challenge, push, SAML/OIDC và IdP** của thiết bị. Bảo vệ đường RADIUS, shared secrets/chứng chỉ, realm routing, trạng thái chống replay, retry/timeout và failover. Khi IdP hoặc MFA service lỗi, không được tự hạ sang một đường đăng nhập yếu mà không có chính sách được phê duyệt. Sau đăng nhập, **Accounting, session lifetime, CoA/Disconnect và authorization tại ứng dụng** vẫn cần được quản lý độc lập.
+Choose architectures based on device capabilities for **PAP/CHAP/EAP, RADIUS challenges, push, SAML/OIDC, and IdPs**. Protect RADIUS transport, shared secrets/certificates, realm routing, anti-replay state, retries/timeouts, and failover. When the IdP or MFA service fails, never downgrade to a weak login path without an approved policy. After sign-in, **accounting, session lifetimes, CoA/Disconnect, and application-layer authorization** must still be managed independently.
 
-Hệ thống đáng tin không chỉ có màn hình MFA: nó giữ được chuỗi **đúng danh tính → đúng yếu tố và mức bảo đảm → đúng quyết định tại NAS → đúng quyền mạng → đúng vòng đời phiên và thu hồi**.
+A trustworthy system does more than show an MFA prompt: it preserves the chain of **verified identity → right factors and assurance → accurate NAS decision → right network permissions → sound session lifecycle and revocation**.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 2865 — Remote Authentication Dial In User Service (RADIUS)](https://www.rfc-editor.org/rfc/rfc2865): `Access-Request`, `Access-Accept`, `Access-Reject`, `Access-Challenge`, `State` và thuộc tính RADIUS.
-- [RFC 2866 — RADIUS Accounting](https://www.rfc-editor.org/rfc/rfc2866): Accounting-Request/Response và vòng đời ghi nhận sử dụng.
-- [RFC 2869 — RADIUS Extensions](https://www.rfc-editor.org/rfc/rfc2869): mở rộng, thuộc tính `Message-Authenticator` và các thành phần liên quan.
-- [RFC 3579 — RADIUS Support for EAP](https://www.rfc-editor.org/rfc/rfc3579): cách chở EAP trong RADIUS, `EAP-Message` và kiểm tra liên quan.
-- [RFC 6614 — Transport Layer Security (TLS) Encryption for RADIUS](https://www.rfc-editor.org/rfc/rfc6614): RADIUS over TLS và bảo vệ liên kết.
-- [RFC 5176 — Dynamic Authorization Extensions to RADIUS](https://www.rfc-editor.org/rfc/rfc5176): CoA và Disconnect.
-- [RFC 6238 — TOTP](https://www.rfc-editor.org/rfc/rfc6238): mã theo thời gian, xác minh và yêu cầu không chấp nhận lại mã đã sử dụng.
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): MFA, phishing resistance, authenticator, session và mức bảo đảm.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): các yêu cầu AAL theo loại xác thực.
-- [NIST SP 800-63C-4 — Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html): mô hình IdP/RP và assurance trong liên kết định danh.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): lựa chọn MFA, push fatigue, fallback và recovery.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): quản trị xác thực, giới hạn thử và xác thực lại.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): vòng đời phiên, timeout và revocation.
+- [RFC 2865 — Remote Authentication Dial In User Service (RADIUS)](https://www.rfc-editor.org/rfc/rfc2865): `Access-Request`, `Access-Accept`, `Access-Reject`, `Access-Challenge`, `State`, and RADIUS attributes.
+- [RFC 2866 — RADIUS Accounting](https://www.rfc-editor.org/rfc/rfc2866): Accounting-Request/Response and usage recording lifecycle.
+- [RFC 2869 — RADIUS Extensions](https://www.rfc-editor.org/rfc/rfc2869): extensions, `Message-Authenticator` attribute, and related elements.
+- [RFC 3579 — RADIUS Support for EAP](https://www.rfc-editor.org/rfc/rfc3579): carrying EAP within RADIUS, `EAP-Message`, and associated checks.
+- [RFC 6614 — Transport Layer Security (TLS) Encryption for RADIUS](https://www.rfc-editor.org/rfc/rfc6614): RADIUS over TLS and link protection.
+- [RFC 5176 — Dynamic Authorization Extensions to RADIUS](https://www.rfc-editor.org/rfc/rfc5176): CoA and Disconnect.
+- [RFC 6238 — TOTP](https://www.rfc-editor.org/rfc/rfc6238): time-based codes, verification, and non-reuse requirements.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): MFA, phishing resistance, authenticators, sessions, and assurance levels.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL requirements by authentication type.
+- [NIST SP 800-63C-4 — Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html): IdP/RP models and assurance in identity federation.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA selection, push fatigue, fallback, and recovery.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): authentication governance, attempt limits, and reauthentication.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle, timeouts, and revocation.

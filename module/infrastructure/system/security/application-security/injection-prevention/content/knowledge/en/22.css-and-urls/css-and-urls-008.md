@@ -1,79 +1,79 @@
-# Allowlist hostname: giới hạn nguồn URL trong CSS và giao diện web
+# Hostname Allowlisting: Restricting URL Origins in CSS and Web Interfaces
 
-## 1. Vì sao hostname allowlist là một biện pháp phòng chống injection?
+## 1. Why Is Hostname Allowlisting an Injection Defense?
 
-Website có thể tham chiếu ảnh, font chữ, stylesheet, biểu tượng và các tài nguyên khác qua URL. Trong CSS, URL xuất hiện ở các thuộc tính như `background-image`, `mask-image`, `cursor`, hoặc chỉ thị `@font-face` và `@import`. Nếu ứng dụng cho dữ liệu không đáng tin quyết định đích URL tùy ý, trình duyệt hoặc dịch vụ backend có thể kết nối đến một máy chủ mà hệ thống không dự định sử dụng.
+Websites can reference images, fonts, stylesheets, icons, and other resources via URLs. In CSS, URLs appear in properties such as `background-image`, `mask-image`, `cursor`, or `@font-face` and `@import` rules. If an application lets untrusted data decide URL targets freely, the browser or a backend service may connect to servers the system never intended to use.
 
-Ví dụ một tính năng đổi ảnh nền:
+Example of changing a background image:
 
 ~~~css
-/* Nguồn ảnh do hệ thống kiểm soát. */
+/* System-controlled image source. */
 .banner {
   background-image: url("/assets/banners/default.webp");
 }
 ~~~
 
-Nếu lập trình viên lại nhận raw URL rồi nối thành source CSS:
+If a developer instead takes a raw URL and concatenates it into CSS source:
 
 ~~~javascript
-// KHÔNG AN TOÀN: rawUrl vừa quyết định destination,
-// vừa tham gia tạo cú pháp CSS.
+// UNSAFE: rawUrl both chooses the destination
+// and participates in constructing CSS syntax.
 function unsafeBanner(element, rawUrl) {
   element.style.cssText =
     "background-image: url(" + rawUrl + ")";
 }
 ~~~
 
-thì xuất hiện **hai ranh giới tin cậy**:
+two **trust boundaries** arise:
 
-- **CSS syntax:** input được ghép vào đoạn văn bản mà CSS parser sẽ phân tích như cú pháp.
-- **URL destination:** URL có thể trỏ đến một domain ngoài chính sách, làm browser hoặc server phát sinh network request không mong muốn.
+- **CSS syntax:** input is concatenated into text that the CSS parser interprets as syntax.
+- **URL destination:** the URL may point to an out-of-policy domain, causing the browser or server to issue unwanted network requests.
 
-**Allowlist hostname** là việc chỉ chấp nhận hostname thuộc **một tập được tổ chức định nghĩa và kiểm soát**, mặc định từ chối mọi hostname ngoài tập đó. Ví dụ, một dashboard có thể chỉ cho phép ảnh từ `static.example.org` và `images.example.org`, không phải từ mọi hostname trên Internet.
+**Hostname allowlisting** accepts only hostnames belonging to **an organization-defined and controlled set**, rejecting all hostnames outside that set by default. For example, a dashboard might allow images only from `static.example.org` and `images.example.org`, never from arbitrary hosts across the Internet.
 
 ~~~text
-Được phép (theo chính sách ví dụ):
+Permitted (per example policy):
     static.example.org
     images.example.org
 
-Không được phép:
+Disallowed:
     unknown-cdn.test
     static.example.org.evil.test
     fake-static.example.org
     127.0.0.1
 ~~~
 
-Hostname allowlist **không phải một bộ bảo đảm an toàn tuyệt đối**. Sau khi xác minh hostname, ứng dụng vẫn phải xem **scheme, port, đường dẫn, nguồn nội dung, quyền tài nguyên, redirects và ngữ cảnh mà URL được dùng**.
+A hostname allowlist is **not an absolute guarantee of safety**. After verifying the hostname, the application still must check **scheme, port, path, content provenance, resource permissions, redirects, and the context where the URL is used**.
 
-Bài **“Allowlist hostname”** thuộc chương **“CSS và URL”** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module tìm hiểu lỗ hổng khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi trong SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Ở CSS/URL, mục tiêu là giữ URL và CSS structure do chương trình kiểm soát, hạn chế những nguồn mạng có thể được sử dụng và bảo vệ dữ liệu ở từng sink.
+This **"Hostname Allowlisting"** lesson belongs to the **"CSS and URLs"** chapter of module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. The module examines vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax in SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection. For CSS/URLs, the objective is keeping URLs and CSS structures under program control, limiting which network sources can be accessed, and protecting data at each sink.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **hostname, domain, origin, scheme, port, path, query và fragment**.
-2. Hiểu vì sao `includes`, `startsWith` hoặc `endsWith` tùy tiện không đủ để xác thực host.
-3. Dùng URL parser chuẩn và allowlist chính xác theo resource type.
-4. Xử lý trường hợp host giả, userinfo, IDN/Unicode, trailing dot, relative URL và IP literal.
-5. Phân biệt **CSS URL grammar escaping** với **hostname validation**.
-6. Thiết kế nguồn ảnh, stylesheet và font theo policy riêng.
-7. Biết khi nào cần thêm CSP, quyền trên asset, network egress và chống SSRF.
-8. Viết test theo đúng các tình huống dễ vượt ranh giới.
+1. Distinguish **hostname, domain, origin, scheme, port, path, query, and fragment**.
+2. Understand why ad-hoc `includes`, `startsWith`, or `endsWith` checks are insufficient to validate hosts.
+3. Use standard URL parsers and exact allowlists per resource type.
+4. Handle spoofed hosts, userinfo, IDN/Unicode, trailing dots, relative URLs, and IP literals.
+5. Distinguish **CSS URL grammar escaping** from **hostname validation**.
+6. Design separate source policies for images, stylesheets, and fonts.
+7. Know when to add CSP, asset authorization, network egress, and SSRF defenses.
+8. Write tests targeting realistic boundary-bypass cases.
 
-## 2. URL xuất hiện ở đâu trong CSS?
+## 2. Where Do URLs Appear in CSS?
 
-| Cú pháp CSS | Tài nguyên | Điều cần kiểm soát |
+| CSS syntax | Resource | What must be controlled |
 | --- | --- | --- |
-| `background-image: url(...)` | Ảnh nền | Host, scheme, kích thước, tracking |
-| `border-image-source: url(...)` | Ảnh viền | Nguồn ảnh và CSS grammar |
-| `list-style-image: url(...)` | Ảnh ký hiệu danh sách | Nguồn ảnh |
-| `cursor: url(...), auto` | Tài nguyên con trỏ | Nguồn và loại file |
-| `mask-image: url(...)` | Mask | Nguồn ảnh, quyền riêng tư |
-| `@font-face { src: url(...) }` | Font | Host font, CORS, kích thước |
-| `@import url(...)` | Stylesheet | Độ tin cậy của **CSS code** được import |
-| CSS image functions | Tài nguyên được tham chiếu | Ngữ pháp CSS ở vị trí cụ thể |
+| `background-image: url(...)` | Background image | Host, scheme, size, tracking |
+| `border-image-source: url(...)` | Border image | Image source and CSS grammar |
+| `list-style-image: url(...)` | List marker image | Image source |
+| `cursor: url(...), auto` | Cursor resource | Source and file type |
+| `mask-image: url(...)` | Mask | Image source, privacy |
+| `@font-face { src: url(...) }` | Font | Font host, CORS, size |
+| `@import url(...)` | Stylesheet | Trustworthiness of imported **CSS code** |
+| CSS image functions | Referenced resource | CSS grammar at that specific position |
 
-Ví dụ stylesheet do ứng dụng sở hữu:
+Example application-owned stylesheet:
 
 ~~~css
 @font-face {
@@ -90,11 +90,11 @@ Ví dụ stylesheet do ứng dụng sở hữu:
 }
 ~~~
 
-Các URL literal trên dễ audit hơn URL được ghép từ request. Đặc biệt, **stylesheet từ `@import`** không tương đương một ảnh: CSS nhập vào có thể thay đổi nhiều selectors, tạo thêm requests và ảnh hưởng giao diện rộng hơn một file ảnh.
+These literal URLs are far easier to audit than URLs assembled from requests. In particular, an **imported stylesheet via `@import`** is not equivalent to an image: imported CSS can alter numerous selectors, trigger additional requests, and affect the UI far more broadly than an image file.
 
-## 3. Hostname không phải toàn bộ URL
+## 3. A Hostname Is Not the Whole URL
 
-Một URL tuyệt đối có cấu trúc:
+An absolute URL structure:
 
 ~~~text
 https://static.example.org:443/media/banner.webp?v=2#preview
@@ -102,38 +102,38 @@ https://static.example.org:443/media/banner.webp?v=2#preview
 scheme      hostname     port     path         query fragment
 ~~~
 
-- **Scheme:** `https:`, `http:` hoặc scheme khác.
-- **Hostname:** tên máy chủ do URL parser nhận diện.
-- **Port:** cổng kết nối, có thể được parser chuẩn hóa nếu là cổng mặc định.
-- **Origin:** về cơ bản là bộ `(scheme, host, port)` theo mô hình web, không chỉ hostname.
-- **Path:** nơi định danh tài nguyên ở máy chủ.
-- **Query:** tham số phía sau `?`.
-- **Fragment:** định danh phía client sau `#`; thường không được gửi trong HTTP request.
-- **Userinfo:** phần tên người dùng/mật khẩu có thể nằm trước dấu `@` trong URL.
+- **Scheme:** `https:`, `http:`, or another scheme.
+- **Hostname:** server name identified by the URL parser.
+- **Port:** connection port, potentially normalized away by the parser if default.
+- **Origin:** essentially the `(scheme, host, port)` tuple in the web model, not just the hostname.
+- **Path:** identifies the resource on the server.
+- **Query:** parameters following `?`.
+- **Fragment:** client-side identifier after `#`; typically not sent in HTTP requests.
+- **Userinfo:** optional username/password before `@` in a URL.
 
-| Loại kiểm tra | Câu hỏi |
+| Check type | Question |
 | --- | --- |
-| Hostname allowlist | Host thực sự có nằm trong tập tin cậy? |
-| Origin policy | Giao thức và cổng có đúng mục đích không? |
-| Resource policy | URL đang trỏ đến ảnh/font/CSS hoặc asset đã duyệt? |
-| Authorization | Actor/tenant có quyền đọc tài nguyên đó? |
-| Network policy | Đích IP, redirect và đường đi mạng có được phép? |
-| CSS/HTML encoding | URL được biểu diễn đúng grammar của sink không? |
+| Hostname allowlist | Is the true host inside the trusted set? |
+| Origin policy | Do protocol and port match the intended use? |
+| Resource policy | Does the URL point to an approved image/font/CSS or asset? |
+| Authorization | Is the actor/tenant allowed to read that resource? |
+| Network policy | Are the resolved IP, redirects, and network path allowed? |
+| CSS/HTML encoding | Is the URL expressed safely in the sink's grammar? |
 
-**Một hostname đúng không chứng minh rằng URL đúng về mọi phương diện.** Ví dụ, CDN cho phép người dùng tải file lên có thể chứa cả tài nguyên đã duyệt và nội dung không đáng tin dưới cùng hostname.
+**A matching hostname does not prove the URL is valid in every respect.** For example, a CDN permitting user uploads can host both approved assets and untrusted content under the very same hostname.
 
-## 4. Sơ đồ các ranh giới tin cậy
+## 4. Trust Boundaries Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Input URL từ HTTP / DB / CMS / AI"] --> B["Kiểm tra schema, độ dài, ký tự điều khiển"]
-    B --> C["URL parser chuẩn"]
-    C --> D{"Scheme, hostname, port,<br/>userinfo đúng policy?"}
-    D -->|Không| E["Reject + audit metadata"]
-    D -->|Có| F{"Loại sink?"}
-    F -->|HTML img.src| G["DOM property + kiểm soát asset"]
+    A["Input URL from HTTP / DB / CMS / AI"] --> B["Check schema, length, control chars"]
+    B --> C["Standard URL parser"]
+    C --> D{"Do scheme, hostname, port,<br/>userinfo match policy?"}
+    D -->|No| E["Reject + audit metadata"]
+    D -->|Yes| F{"Sink type?"}
+    F -->|HTML img.src| G["DOM property + asset controls"]
     F -->|CSS url| H["CSS-safe asset builder / preset"]
-    F -->|CSS import/font| I["Nguồn stylesheet/font đã duyệt"]
+    F -->|CSS import/font| I["Approved stylesheet/font origins"]
     F -->|Server fetch| J["SSRF controls:<br/>DNS, IP, redirects, egress"]
     G --> K["Browser request"]
     H --> K
@@ -141,14 +141,14 @@ flowchart TD
     J --> L["Backend HTTP client"]
     M["Resource ID + tenant authorization"] -.-> G
     M -.-> H
-    N["CSP và giới hạn tài nguyên"] -.-> K
+    N["CSP and resource limits"] -.-> K
 ~~~
 
-Điểm quyết định quan trọng là **phân loại sink trước khi quyết định allowlist**. Một host hợp lệ cho ảnh không nhất thiết hợp lệ cho stylesheet, JavaScript hoặc một request mạng từ backend.
+The critical decision point is **classifying the sink before picking the allowlist**. A host valid for images is not automatically valid for stylesheets, JavaScript, or backend network requests.
 
-## 5. Vì sao kiểm tra substring URL là sai?
+## 5. Why Substring Checks on URLs Are Wrong
 
-### 5.1. Kiểm tra `includes` trên raw URL
+### 5.1. `includes` Checks on Raw URLs
 
 ~~~javascript
 // ANTI-PATTERN.
@@ -157,7 +157,7 @@ if (rawUrl.includes("static.example.org")) {
 }
 ~~~
 
-Những chuỗi sau đều chứa tên host tin cậy nhưng không có cùng hostname thực:
+All of the strings below contain the trusted host name yet have a different real hostname:
 
 ~~~text
 https://static.example.org.evil.test/img/a.webp
@@ -165,29 +165,29 @@ https://evil.test/path/static.example.org/a.webp
 https://static.example.org@evil.test/img/a.webp
 ~~~
 
-Ở dòng cuối, `static.example.org` nằm trong **userinfo**, còn hostname là `evil.test`. Không nên xác định host bằng một chuỗi con trong URL.
+In the last line, `static.example.org` sits in **userinfo**, while the hostname is `evil.test`. Never identify a host via substring matching in a URL.
 
-### 5.2. Kiểm tra `startsWith`
+### 5.2. `startsWith` Checks
 
 ~~~javascript
-// ANTI-PATTERN: suffix hostname vẫn có thể thay đổi.
+// ANTI-PATTERN: hostname suffix can still vary.
 rawUrl.startsWith("https://static.example.org")
 ~~~
 
-Một host dài hơn có thể bắt đầu bằng chính những ký tự đó. Scheme/host còn có cơ chế canonicalization riêng, vì vậy prefix raw string khó bảo đảm chính xác.
+A longer host can start with those exact characters. Schemes and hosts also undergo canonicalization, making raw string prefix checks unreliable.
 
-### 5.3. Kiểm tra `endsWith` thiếu ranh giới
+### 5.3. Unbounded `endsWith` Checks
 
 ~~~javascript
-// ANTI-PATTERN: đuôi ký tự không phải ranh giới nhãn DNS.
+// ANTI-PATTERN: character suffix is not a DNS label boundary.
 host.endsWith("example.org")
 ~~~
 
-Muốn xác định subdomain, phải có **dấu chấm ngăn cách nhãn** theo đúng domain gốc; tốt hơn nữa là dùng exact hostname nếu có thể.
+To match subdomains, enforce a **dot label separator** matching the root domain; better yet, use exact hostnames whenever feasible.
 
-## 6. Chính sách ưu tiên: hostname chính xác, deny by default
+## 6. Preferred Policy: Exact Hostnames, Deny by Default
 
-Nếu hệ thống chỉ cần hai host ảnh:
+If the system needs only two image hosts:
 
 ~~~javascript
 const IMAGE_HOSTS = new Set([
@@ -196,7 +196,7 @@ const IMAGE_HOSTS = new Set([
 ]);
 ~~~
 
-Sau khi parse URL, kiểm tra:
+After parsing the URL, check:
 
 ~~~javascript
 if (!IMAGE_HOSTS.has(url.hostname)) {
@@ -204,17 +204,17 @@ if (!IMAGE_HOSTS.has(url.hostname)) {
 }
 ~~~
 
-Cách này có những lợi ích:
+Benefits:
 
-- Host chưa được công bố mặc định không được dùng.
-- Một subdomain mới không tự có quyền.
-- Tên host của môi trường staging/upload không bị lẫn vào production.
-- Phù hợp với nguyên tắc **cấp quyền tối thiểu**.
-- Khi thêm một đối tác mới, phải có thay đổi policy rõ ràng.
+- Unlisted hosts are denied by default.
+- Newly created subdomains do not inherit permissions implicitly.
+- Staging/upload hostnames cannot bleed into production.
+- Aligns with **least privilege**.
+- Adding a new partner requires an explicit policy change.
 
-### 6.1. Khi nào dùng wildcard subdomain?
+### 6.1. When Are Wildcard Subdomains Appropriate?
 
-Chỉ cân nhắc nếu tổ chức **thực sự quản trị toàn bộ cây subdomain** được cho phép, bao gồm quyền tạo DNS records, CNAME, cấp phát tenant và nội dung được phục vụ.
+Consider wildcard subdomains only when the organization **genuinely governs the entire permitted subdomain tree**, including DNS record creation, CNAMEs, tenant provisioning, and served content.
 
 ~~~javascript
 function withinApprovedSubdomain(hostname, root) {
@@ -223,21 +223,21 @@ function withinApprovedSubdomain(hostname, root) {
 }
 ~~~
 
-Giả sử `root="assets.example.org"`:
+Assume `root="assets.example.org"`:
 
-| Hostname | Kết quả |
+| Hostname | Result |
 | --- | --- |
-| `assets.example.org` | Khớp |
-| `a.assets.example.org` | Khớp |
-| `a.b.assets.example.org` | Khớp |
-| `notassets.example.org` | Không khớp |
-| `assets.example.org.evil.test` | Không khớp |
+| `assets.example.org` | Match |
+| `a.assets.example.org` | Match |
+| `a.b.assets.example.org` | Match |
+| `notassets.example.org` | No match |
+| `assets.example.org.evil.test` | No match |
 
-**Cảnh báo:** hàm này chỉ kiểm tra ranh giới tên DNS, không chứng minh mọi subdomain đáng tin. `hostname` cần là giá trị đã canonicalize theo URL parser, còn `root` phải là literal do deployment quản lý. Nếu subdomain có thể được user cấp phát hoặc takeover, tránh wildcard.
+**Warning:** this function checks only DNS name boundaries; it does not prove every subdomain is trustworthy. `hostname` must be canonicalized by a URL parser, while `root` must be a deployment-managed literal. If users can provision subdomains or subdomain takeover is possible, avoid wildcards.
 
-## 7. Scheme, port và userinfo phải được kiểm soát
+## 7. Scheme, Port, and Userinfo Must Be Controlled
 
-Cùng hostname không có nghĩa cùng origin hoặc cùng hành vi:
+The same hostname does not guarantee the same origin or behavior:
 
 ~~~text
 https://static.example.org/media/a.webp
@@ -245,7 +245,7 @@ http://static.example.org/media/a.webp
 https://static.example.org:8443/media/a.webp
 ~~~
 
-Nếu chính sách cần HTTPS trên cổng chuẩn, phải kiểm tra thêm:
+If the policy requires HTTPS on the standard port, also check:
 
 ~~~javascript
 function originFieldsAllowed(url) {
@@ -257,13 +257,13 @@ function originFieldsAllowed(url) {
 }
 ~~~
 
-Đối với WHATWG URL parser, default port như 443 của HTTPS thường được chuẩn hóa khiến `url.port === ""`. Không dùng quy tắc này y nguyên cho mọi URL parser khác. Nếu chính sách yêu cầu nhận biết **port có được viết tường minh** hay không, cần kiểm thử và quy định riêng.
+In the WHATWG URL parser, default ports such as 443 for HTTPS are normally normalized to `url.port === ""`. Do not apply that exact check unchanged across non-WHATWG parsers. If the policy must detect whether a **port was written explicitly**, test and specify that explicitly.
 
-**Userinfo nên bị từ chối** trong những URL ảnh, font, stylesheet thông thường: nó hiếm khi cần và dễ tạo nhầm lẫn về hostname. Không chấp nhận vì chuỗi domain tin cậy xuất hiện ở trước ký tự `@`.
+**Userinfo should be rejected** in standard image, font, and stylesheet URLs: it is rarely needed and obscures the true hostname. Never accept a URL because a trusted domain appears before `@`.
 
-## 8. JavaScript: validator cho ảnh CDN
+## 8. JavaScript: Validator for CDN Images
 
-Ví dụ ứng dụng chỉ nhận **URL HTTPS tuyệt đối** từ hai hostname đã duyệt, không nhận userinfo, port ngoài mặc định, trailing-dot hostname hoặc raw control chars.
+Example accepting only **absolute HTTPS URLs** from two approved hostnames, rejecting userinfo, non-default ports, trailing-dot hostnames, and raw control chars:
 
 ~~~javascript
 const ALLOWED_IMAGE_HOSTS = new Set([
@@ -279,14 +279,14 @@ function validateImageCdnUrl(raw) {
     throw new Error("Invalid URL");
   }
 
-  // Check trước khi URL parser tự normalize một số ký tự.
+  // Check before the URL parser normalizes certain characters away.
   if (/[\u0000-\u001f\u007f]/u.test(raw)) {
     throw new Error("Control character");
   }
 
   let url;
   try {
-    // Không có base: reject relative URLs.
+    // No base: reject relative URLs.
     url = new URL(raw);
   } catch {
     throw new Error("Invalid URL syntax");
@@ -312,74 +312,74 @@ function validateImageCdnUrl(raw) {
 }
 ~~~
 
-**Phạm vi:** đây là **destination validator cho ảnh được browser tải**, không phải bộ chống SSRF, không kiểm tra file thật là ảnh, không xác minh quyền asset và không cho phép dùng URL như CSS source tùy ý. Ứng dụng cần áp thêm resource/ownership policy theo nhu cầu.
+**Scope:** this is a **destination validator for browser-loaded images**, not an SSRF defense, does not verify the file is truly an image, does not check asset ownership, and does not allow using the URL directly as arbitrary CSS source. Applications must apply additional resource/ownership policies as needed.
 
-### 8.1. Dùng đúng giá trị đã được parse và kiểm tra
+### 8.1. Use the Exact Parsed and Validated Value
 
 ~~~javascript
 const approvedUrl = validateImageCdnUrl(userSelectedUrl);
 
 const img = document.createElement("img");
-img.alt = "Ảnh minh họa";
+img.alt = "Illustrative image";
 img.src = approvedUrl;
 container.replaceChildren(img);
 ~~~
 
-Ưu điểm:
+Benefits:
 
-- DOM property không yêu cầu dựng raw HTML source.
-- Giá trị `img.src` là URL mà parser đã đánh giá.
-- Scheme và host được giới hạn trước khi tạo network request.
+- DOM property assignment avoids constructing raw HTML source.
+- `img.src` receives the exact URL evaluated by the parser.
+- Scheme and host are constrained before any network request fires.
 
-Vẫn cần lưu ý redirect, quyền riêng tư, referrer và việc nguồn ảnh có thể thay đổi nội dung.
+Keep in mind redirects, privacy, referrers, and the possibility of the remote source changing content.
 
-### 8.2. Nếu product chỉ cần ảnh từ storage nội bộ
+### 8.2. When the Product Needs Only Internal Storage Images
 
-Không cần nhận full URL từ client. Dùng `asset_id` rồi server xác thực quyền và tạo route ảnh. Một API thu hẹp chức năng thường ít rủi ro hơn cố gắng “làm sạch” URL tùy ý.
+There is no need to accept full URLs from clients. Use `asset_id` so the server validates permissions and builds the image route. Narrowing API capability carries far less risk than trying to "sanitize" arbitrary URLs.
 
-## 9. IDNA và Unicode: host nhìn giống chưa chắc cùng host
+## 9. IDNA and Unicode: Similar-Looking Hosts Are Not the Same Host
 
-Hostname quốc tế hóa (IDN) có thể chứa Unicode và được biểu diễn trong dạng ASCII/Punycode theo quy tắc IDNA của URL parser. Một hostname có các ký tự trông tương tự Latin có thể thực ra là một tên khác.
+Internationalized Domain Names (IDNs) can contain Unicode and convert to ASCII/Punycode per the URL parser's IDNA rules. A hostname with Latin-like characters may actually be a completely different domain.
 
-Những điểm cần nhớ:
+Key reminders:
 
-1. Lưu allowlist dưới dạng **hostname canonical ASCII** thuộc quyền quản trị.
-2. So sánh **hostname do URL parser trả về**, không so chuỗi “nhìn có vẻ giống”.
-3. Không tự thay các ký tự Unicode giống dấu chấm/dấu gạch ngang bằng regex tùy tiện.
-4. Kiểm thử đồng nhất giữa frontend parser (WHATWG URL) và backend parser nếu cả hai cùng thực thi policy.
-5. Không dùng fuzzy matching hoặc so sánh không phân biệt những ký tự hình dạng giống nhau.
+1. Store allowlists as **canonical ASCII hostnames** under administrative control.
+2. Compare the **hostname returned by the URL parser**, never "visually similar" strings.
+3. Never replace Unicode dot/hyphen lookalikes with ad-hoc regexes.
+4. Test parity between frontend (WHATWG URL) and backend parsers when both enforce policies.
+5. Never use fuzzy matching or homoglyph-insensitive comparisons.
 
-Ví dụ validator ở mục 8 chỉ cho exact `static.example.org` và `images.example.org`. Các Unicode host khác sau parsing không trùng tập sẽ bị reject.
+The validator in section 8 permits only exact `static.example.org` and `images.example.org`. Any other Unicode host fails to match after parsing and is rejected.
 
-### 9.1. Hostname chữ hoa và dấu chấm cuối
+### 9.1. Uppercase Hostnames and Trailing Dots
 
-DNS hostname thông thường không phân biệt case; URL parser sẽ canonicalize hostname của những URL phổ biến. Vì vậy raw URL `HTTPS://STATIC.EXAMPLE.ORG/...` có thể được parse thành hostname lowercase và đi qua exact allowlist.
+DNS hostnames are normally case-insensitive; URL parsers canonicalize hostnames on common URLs. Thus raw `HTTPS://STATIC.EXAMPLE.ORG/...` parses to a lowercase hostname and passes an exact allowlist.
 
-Một host như `static.example.org.` có dấu chấm cuối có thể tương đương trong DNS, nhưng ví dụ trên **chọn từ chối** để policy đơn giản và test rõ. Một hệ thống khác có thể chuẩn hóa trailing dot trước khi so sánh; phải làm nhất quán trong toàn pipeline và không bỏ qua rủi ro parser mismatch.
+A host like `static.example.org.` with a trailing dot can be equivalent in DNS, yet the example above **chooses to reject it** to keep policy simple and tests unambiguous. Another system might normalize trailing dots before comparison; do so consistently across the entire pipeline without ignoring parser mismatches.
 
-## 10. IP literal, IPv6 và địa chỉ mạng nội bộ
+## 10. IP Literals, IPv6, and Internal Network Addresses
 
-URL có thể dùng địa chỉ IP thay tên miền:
+URLs can use IP addresses instead of domain names:
 
 ~~~text
 https://192.0.2.10/media/a.webp
 https://[2001:db8::10]/media/a.webp
 ~~~
 
-Các địa chỉ trên dùng dải dành cho tài liệu minh họa. Trong chính sách hostname exact, chúng **không khớp allowlist** và bị từ chối.
+These addresses use documentation ranges. Under an exact hostname policy, they **fail to match the allowlist** and are rejected.
 
-Nhưng có sự khác biệt lớn giữa **browser tải URL** và **backend tải URL**.
+However, there is a major difference between **browser-loaded URLs** and **backend-loaded URLs**:
 
-- Với browser, các network requests chịu chính sách trình duyệt và CSP trong phạm vi tương ứng. Hostname allowlist là lớp quyết định đích mà sản phẩm cho phép.
-- Với backend, một HTTP client có thể truy cập mạng riêng, loopback hoặc metadata services. Hostname allowlist **chỉ là bước đầu của chống SSRF**.
+- For browsers, network requests are subject to browser policies and CSP where applicable. Hostname allowlists govern which origins the product permits.
+- For backends, an HTTP client can reach private networks, loopback, or metadata services. A hostname allowlist is **only the first step against SSRF**.
 
-Đặc biệt, một DNS name có thể được phân giải tới IP không mong muốn, theo CNAME chain hoặc thay đổi giữa lúc kiểm tra và lúc kết nối. Nếu server tự fetch, cần policy DNS/IP và network egress độc lập.
+Notably, a DNS name can resolve to unexpected IPs, traverse CNAME chains, or change between check time and connect time. If the server fetches URLs itself, independent DNS/IP and network egress policies are mandatory.
 
-## 11. CSS url() có ngôn ngữ riêng: đừng nối raw URL
+## 11. CSS `url()` Has Its Own Language: Never Concatenate Raw URLs
 
-CSS `url(...)` có quy tắc tokenization, quoting và escaping khác HTML attribute hoặc URL syntax.
+CSS `url(...)` has different tokenization, quoting, and escaping rules from HTML attributes or URL syntax.
 
-Ví dụ literal do code sở hữu:
+Code-owned literal example:
 
 ~~~css
 .hero {
@@ -387,37 +387,37 @@ Ví dụ literal do code sở hữu:
 }
 ~~~
 
-Ví dụ sai:
+Wrong example:
 
 ~~~javascript
-// ANTI-PATTERN: raw input quyết định CSS source.
+// ANTI-PATTERN: raw input dictates CSS source.
 element.style.cssText =
   "background-image: url(" + rawUrl + ")";
 ~~~
 
-**Một URL có hostname hợp lệ vẫn có thể chứa ký tự đặc biệt đối với CSS grammar.** Kiểm tra `url.hostname` không bảo đảm chuỗi `rawUrl` có thể được nội suy an toàn thành một CSS value trong mọi ngữ cảnh.
+**A URL with a valid hostname can still contain characters meaningful to CSS grammar.** Checking `url.hostname` does not guarantee `rawUrl` can be safely interpolated into CSS values in every context.
 
-### 11.1. Ba lớp khác nhau
+### 11.1. Three Separate Layers
 
-| Lớp | Câu hỏi | Phòng vệ |
+| Layer | Question | Defense |
 | --- | --- | --- |
-| CSS grammar | Dữ liệu có thoát khỏi `url(...)` hoặc đổi declaration? | Không ghép raw CSS; CSS-safe serialization/preset |
-| URL destination | URL trỏ tới hostname, scheme và origin nào? | URL parser + allowlist |
-| Resource trust | File được tải có đáng tin và thuộc quyền không? | Asset mapping, content checks, authorization |
+| CSS grammar | Can data break out of `url(...)` or alter declarations? | Avoid concatenating raw CSS; CSS-safe serialization/presets |
+| URL destination | Which hostname, scheme, and origin does the URL target? | URL parser + allowlist |
+| Resource trust | Is the fetched file trustworthy and authorized? | Asset mapping, content checks, authorization |
 
-### 11.2. Vì sao `CSS.escape` không đủ?
+### 11.2. Why Is `CSS.escape` Not Enough?
 
-`CSS.escape(...)` chủ yếu dành cho escape **CSS identifiers** như tên class/ID dùng trong selectors. Nó **không phải URL validator** và không phải một encoder đa năng để đưa arbitrary string vào mọi CSS value.
+`CSS.escape(...)` is primarily for escaping **CSS identifiers** such as class/ID names inside selectors. It is **not a URL validator** and not a multipurpose encoder for arbitrary CSS values.
 
-`encodeURIComponent` cũng chỉ phù hợp cho **URL components**, không có chức năng validate hostname hoặc serialize toàn bộ CSS grammar. Không dùng hai API này thay cho việc kiểm soát cấu trúc source CSS.
+`encodeURIComponent` likewise fits **URL components**, not validating hostnames or serializing full CSS grammar. Never substitute either API for controlling CSS source structure.
 
-### 11.3. Không đánh đồng CSS URL với javascript: link
+### 11.3. Do Not Equate CSS URLs with `javascript:` Links
 
-Trong trình duyệt hiện đại, một `javascript:` URL trong CSS image property thông thường **không nên được đánh đồng** với một `a.href="javascript:..."` hoặc `script.src`. Các URL consumers có semantics khác nhau. Dù không thực thi JavaScript theo cách đó, CSS injection vẫn có thể làm tải tài nguyên ngoài, ảnh hưởng giao diện và quyền riêng tư.
+In modern browsers, a `javascript:` URL in an ordinary CSS image property **must not be equated** with `a.href="javascript:..."` or `script.src`. URL consumers have distinct semantics. Even without executing JavaScript that way, CSS injection can still load external resources, manipulate UI, and hurt privacy.
 
-## 12. Thiết kế mạnh hơn: dùng asset ID hoặc theme preset
+## 12. Stronger Design: Use Asset IDs or Theme Presets
 
-Nếu một sản phẩm chỉ cần cho người dùng chọn banner, **đừng để họ nhập full URL**.
+If a product only needs users to pick a banner, **do not let them submit full URLs**.
 
 Client:
 
@@ -427,7 +427,7 @@ Client:
 }
 ~~~
 
-Frontend mapping literal:
+Frontend literal mapping:
 
 ~~~javascript
 const BANNER_ASSETS = Object.freeze({
@@ -443,15 +443,15 @@ function setBanner(element, bannerKey) {
     throw new Error("Unsupported banner");
   }
 
-  // URL và CSS syntax do code kiểm soát toàn bộ.
+  // Both URL and CSS syntax are fully code-controlled.
   const asset = BANNER_ASSETS[bannerKey];
   element.style.backgroundImage = 'url("' + asset + '")';
 }
 ~~~
 
-Với thiết kế này, giá trị bên ngoài chỉ là **key chọn một hành động đã cho phép**, không thể tự thêm hostname hay thay đổi CSS grammar. Các asset URLs được code định nghĩa bằng literal không có cú pháp CSS bất ngờ.
+With this design, external input is only a **key choosing an allowed option**, unable to introduce hostnames or alter CSS grammar. Code-defined asset URL literals contain no unexpected CSS syntax.
 
-### 12.1. Nếu sử dụng asset ID động
+### 12.1. When Using Dynamic Asset IDs
 
 ~~~javascript
 function bannerRoute(assetId) {
@@ -463,20 +463,20 @@ function bannerRoute(assetId) {
 }
 ~~~
 
-Một ID có format hợp lệ vẫn phải được **server xác minh quyền theo actor/tenant**, và endpoint phải bảo vệ truy cập mỗi lần tải. Cấu trúc URL sinh ra được cố định; tránh việc user quyết định hostname hoặc raw CSS.
+A well-formed ID still must be **server-authorized per actor/tenant**, and the endpoint must enforce access checks on every fetch. Generated URL structure stays fixed; users never control hostnames or raw CSS.
 
-Nếu URL có signed token hoặc path phức tạp, đừng copy phép nối này cho arbitrary URL; cân nhắc phần tử `img` hoặc một serializer CSS URL có contract rõ.
+If URLs carry signed tokens or complex paths, never copy that concatenation pattern for arbitrary URLs; consider an `<img>` element or a strictly contracted CSS URL serializer.
 
-## 13. Khi phải hiển thị ảnh ngoài, ưu tiên DOM img.src
+## 13. When External Images Must Render, Prefer DOM `img.src`
 
-Nếu product thực sự cần ảnh từ hai CDN đã được duyệt:
+If the product genuinely requires images from two approved CDNs:
 
 ~~~javascript
 function showExternalImage(container, rawUrl) {
   const approvedUrl = validateImageCdnUrl(rawUrl);
 
   const image = document.createElement("img");
-  image.alt = "Ảnh đã chọn";
+  image.alt = "Selected image";
   image.loading = "lazy";
   image.src = approvedUrl;
 
@@ -484,56 +484,56 @@ function showExternalImage(container, rawUrl) {
 }
 ~~~
 
-Ở đây URL không đi qua phép nối CSS source; HTML DOM property giữ giá trị là URL. Tuy nhiên:
+Here the URL skips CSS source concatenation; the DOM property holds the URL directly. Still:
 
-- Source host vẫn có thể phục vụ nội dung thay đổi.
-- Request ảnh có thể tiết lộ metadata theo browser/referrer policy.
-- URL có thể mang query token hoặc tracking identifier.
-- Tài nguyên private vẫn cần authorization riêng.
-- Browser/CSP có thể hạn chế tải, nhưng không thay app-side policy.
+- The source host can change served content over time.
+- Image requests can reveal metadata per browser/referrer policy.
+- URLs can carry query tokens or tracking identifiers.
+- Private assets still need separate authorization.
+- Browser/CSP can restrict loads without replacing app-side policy.
 
-**`img.src` không tự lọc hostname.** Nếu bỏ bước validate, việc dùng DOM API thay `innerHTML` chỉ loại một lớp HTML injection, chưa kiểm soát đích mạng.
+**`img.src` does not filter hostnames automatically.** Skipping validation while switching from `innerHTML` to DOM APIs eliminates only one HTML injection layer, not network destination control.
 
-## 14. @import: stylesheet cần policy chặt hơn ảnh
+## 14. `@import`: Stylesheets Need Stricter Policy Than Images
 
-`@import` tải **một stylesheet**:
+`@import` loads **a stylesheet**:
 
 ~~~css
 @import url("/css/theme-base.css");
 ~~~
 
-Nếu cho khách hàng nhập một URL `@import`:
+If customers can enter an `@import` URL:
 
 ~~~css
-/* KHÔNG NÊN khi source do client quyết định. */
+/* DISCOURAGED when source is client-controlled. */
 @import url("https://unreviewed.example/theme.css");
 ~~~
 
-thì ứng dụng trao cho stylesheet ngoài ảnh hưởng lớn đến UI và khả năng phát sinh những requests khác. Một hostname allowlist dành cho **images** không tự cấp quyền cho **CSS code**.
+the app grants an external stylesheet sweeping influence over the UI and further network requests. A hostname allowlist for **images** does not authorize **CSS code**.
 
-### 14.1. Dùng theme ID và source đã duyệt
+### 14.1. Use Theme IDs and Approved Sources
 
 ~~~json
 {"theme": "dark"}
 ~~~
 
-Server hoặc frontend map `dark`/`light` sang class hoặc stylesheet do build/deployment quản lý. Nếu phải tải từ CDN, policy nên chỉ định **exact stylesheet assets/version** thay vì mọi file trên host.
+Server or frontend maps `dark`/`light` to build/deployment-managed classes or stylesheets. When CDN loading is necessary, policies should name **exact stylesheet assets/versions** rather than every file on a host.
 
-### 14.2. CSS có thể gây tác động bảo mật dù không chạy JavaScript
+### 14.2. CSS Can Cause Security Impact Without Running JavaScript
 
-Stylesheet ngoài có thể:
+An external stylesheet can:
 
-- Ẩn/hiện thành phần làm sai trạng thái mà người dùng thấy.
-- Thay đổi trình bày nút bấm, cảnh báo, thông báo.
-- Tạo các network requests tới tài nguyên trong CSS rules.
-- Trong một số mô hình đe dọa, kết hợp selectors và tải tài nguyên để suy luận thông tin DOM/attribute.
-- Gây tải resource lớn hoặc công việc layout/phân tích phức tạp.
+- Hide/show elements to misrepresent state to users.
+- Alter buttons, warnings, and notices.
+- Issue network requests to resources inside CSS rules.
+- In certain threat models, combine selectors and resource loads to infer DOM/attribute data.
+- Trigger heavy resource loads or expensive layout/parsing work.
 
-Vì vậy **không được suy luận arbitrary CSS là an toàn chỉ vì khác JavaScript**.
+Therefore, **never assume arbitrary CSS is safe merely because it differs from JavaScript**.
 
-## 15. @font-face: font hostname policy riêng
+## 15. `@font-face`: Dedicated Font Hostname Policy
 
-Ví dụ font do hệ thống quản lý:
+System-managed font example:
 
 ~~~css
 @font-face {
@@ -544,52 +544,52 @@ Ví dụ font do hệ thống quản lý:
 }
 ~~~
 
-Font có đặc điểm tải riêng, thường cần CORS phù hợp với web fonts, file integrity/version và giới hạn kích thước. Nếu cho phép font ngoài, kiểm tra:
+Fonts have specific loading rules, often needing proper CORS for web fonts, file integrity/versioning, and size bounds. If allowing external fonts, check:
 
-1. Exact host hoặc origin dành cho font.
-2. Scheme HTTPS và đúng port.
-3. Nguồn file/phiên bản đã phê duyệt.
-4. CSP `font-src` thích hợp.
-5. Không cho user thay nguyên một `@font-face` rule.
-6. Privacy, consent và hiệu năng khi tải ngoài.
+1. Exact host or origin designated for fonts.
+2. HTTPS scheme and standard port.
+3. Approved file source/version.
+4. Appropriate CSP `font-src`.
+5. Never let users submit raw `@font-face` rules.
+6. Privacy, consent, and performance when loading externally.
 
-**Nguồn ảnh được cho phép chưa chắc là nguồn font được phép.**
+**An allowed image host is not automatically an allowed font host.**
 
-## 16. CSP hỗ trợ hostname allowlist ở browser
+## 16. CSP Supports Hostname Allowlists in the Browser
 
-**Content Security Policy (CSP)** có thể hạn chế nguồn tài nguyên theo loại. Một chính sách minh họa:
+**Content Security Policy (CSP)** can restrict resource origins by type. Illustrative policy:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; img-src 'self' https://static.example.org https://images.example.org; font-src 'self' https://static.example.org; style-src 'self'; object-src 'none'
 ~~~
 
-Ý nghĩa khái quát:
+General meaning:
 
-- `img-src` kiểm soát nhiều nguồn ảnh, bao gồm những ảnh được tải từ CSS.
-- `font-src` hạn chế nguồn web fonts.
-- `style-src` kiểm soát stylesheet và một số kiểu style sử dụng theo CSP level.
-- `default-src` là fallback của những resource directives tương ứng.
-- `object-src 'none'` hạn chế một loại nội dung nhúng ít khi cần.
+- `img-src` governs many image sources, including images loaded via CSS.
+- `font-src` restricts web font origins.
+- `style-src` governs stylesheets and certain style usages per CSP level.
+- `default-src` acts as fallback for covered resource directives.
+- `object-src 'none'` restricts rarely needed embedded plugin content.
 
-Đây là **mẫu khái niệm**, không phải CSP production được phép copy y nguyên. Trong thực tế phải xét `style-src-attr`, `style-src-elem`, nonce/hash, framework, browser compatibility và các nguồn tài nguyên hợp lệ khác.
+This is a **conceptual sample**, not production CSP safe to copy verbatim. In practice, evaluate `style-src-attr`, `style-src-elem`, nonces/hashes, frameworks, browser compatibility, and legitimate resource sources.
 
-### 16.1. CSP không thay application policy
+### 16.1. CSP Does Not Replace Application Policy
 
-Ngay cả khi CSP có `img-src`, backend/frontend vẫn cần policy vì:
+Even with CSP `img-src`, backend/frontend still need policy because:
 
-- Có thể lưu URL ngoài chính sách vào DB trước khi browser chặn.
-- URL có thể được dùng tiếp trong endpoint không chịu CSP.
-- User/tenant có thể có quyền khác nhau.
-- CSP host allowlist không xác minh **đường dẫn và ownership** của asset.
-- Ứng dụng nên trả lỗi rõ ràng, không chỉ dựa vào browser network failure.
+- Out-of-policy URLs could still be stored in the DB before the browser blocks them.
+- URLs may be reused in endpoints not protected by CSP.
+- Users/tenants may have different permissions.
+- CSP host allowlists do not verify **paths and ownership** of assets.
+- Apps should return clear validation errors rather than relying on browser network failures.
 
-### 16.2. CSP không chống SSRF ở server
+### 16.2. CSP Does Not Prevent Server-Side SSRF
 
-Nếu backend tải ảnh từ URL, CSP không kiểm soát HTTP client của backend. Phải thiết kế **DNS/IP, redirect và egress controls** riêng.
+If the backend fetches images from URLs, CSP does not control the backend HTTP client. Dedicated **DNS/IP, redirect, and egress controls** are required.
 
-## 17. Server-side fetch: hostname allowlist chỉ là lớp đầu chống SSRF
+## 17. Server-Side Fetch: Hostname Allowlists Are Only the First Layer Against SSRF
 
-Một backend có thể tải ảnh từ URL để resize và lưu:
+A backend may fetch images from URLs to resize and store them:
 
 ~~~text
 Request image_url
@@ -600,34 +600,34 @@ Request image_url
     -> Frontend uses server-managed asset
 ~~~
 
-Khi đó, các rủi ro vượt ngoài hostname:
+Here, risks extend beyond hostnames:
 
-- **Redirect:** một host được allowlist có thể trả redirect tới host/IP khác.
-- **DNS:** hostname được phép có thể phân giải tới địa chỉ private, loopback, link-local hoặc metadata endpoint.
-- **DNS rebinding:** địa chỉ thay đổi giữa thời điểm kiểm tra và kết nối.
-- **CNAME/proxy:** đường kết nối có thể khác dự kiến.
-- **Credentials:** HTTP client có thể gửi headers/token nhạy cảm tới đích ngoài.
-- **Resource exhaustion:** file lớn, download chậm, decompression/image bomb.
-- **Parser bugs:** thư viện xử lý ảnh có thể có lỗ hổng độc lập với URL.
+- **Redirects:** an allowlisted host might redirect to another host/IP.
+- **DNS:** an allowed hostname might resolve to private, loopback, link-local, or metadata addresses.
+- **DNS rebinding:** the IP changes between check time and connection time.
+- **CNAME/proxies:** actual connection paths can differ from expectations.
+- **Credentials:** HTTP clients might send sensitive headers/tokens externally.
+- **Resource exhaustion:** huge files, slow downloads, decompression/image bombs.
+- **Parser bugs:** image libraries may have vulnerabilities independent of URLs.
 
-### 17.1. Defense in depth
+### 17.1. Defense in Depth
 
-1. Parse và allowlist scheme, hostname, port.
-2. Chỉ chọn hostname do tổ chức thực sự kiểm soát.
-3. Chặn redirect mặc định hoặc **revalidate mọi hop** nếu cho phép.
-4. Giải DNS, kiểm tra IPv4/IPv6 và chặn địa chỉ không thuộc mạng cho phép.
-5. Ràng buộc kết nối với địa chỉ đã kiểm tra khi client/runtime hỗ trợ; tránh DNS TOCTOU.
-6. Áp network egress firewall/proxy policy độc lập.
-7. Không gửi thông tin xác thực ngoài ý định.
-8. Giới hạn timeout, response bytes, content type, decode size, số redirects.
-9. Process media trong worker ít quyền và có quota.
-10. Sau khi import, dùng asset ID của hệ thống thay raw external URL.
+1. Parse and allowlist scheme, hostname, port.
+2. Select only hostnames genuinely governed by the organization.
+3. Block redirects by default or **revalidate every hop** if permitted.
+4. Resolve DNS, inspect IPv4/IPv6, and reject addresses outside permitted networks.
+5. Pin connections to the checked IP where client/runtime supports it to prevent DNS TOCTOU.
+6. Enforce independent network egress firewall/proxy policies.
+7. Never send unintended credentials.
+8. Bound timeouts, response bytes, content types, decode sizes, and max redirects.
+9. Process media inside least-privilege, quota-bounded workers.
+10. After importing, reference system-owned asset IDs instead of raw external URLs.
 
-Đây là kiến trúc gợi ý, không phải hướng dẫn đầy đủ để tự viết một HTTP client chống SSRF. Với hệ thống nhạy cảm, nên sử dụng thành phần/network proxy đã được thẩm định.
+This is a suggested architecture, not a complete guide to writing an SSRF-proof HTTP client from scratch. For sensitive systems, use vetted components/network proxies.
 
-## 18. Python: ví dụ kiểm tra host trước bước xử lý khác
+## 18. Python: Example Checking Hosts Before Further Processing
 
-Một hàm Python chỉ kiểm tra **chuỗi URL**, không thực hiện network fetch:
+A Python function inspecting only the **URL string**, without making network fetches:
 
 ~~~python
 from urllib.parse import urlsplit
@@ -665,19 +665,19 @@ def validate_image_url_string(raw: object) -> str:
     return raw
 ~~~
 
-**Giới hạn:**
+**Limitations:**
 
-- `urllib.parse` không phải bộ security validation hoàn chỉnh; frontend WHATWG URL và Python có thể parse/normalize một số chuỗi khác nhau.
-- Với Unicode hostname, ví dụ chỉ cho hai host ASCII exact; IDN khác không được chấp nhận.
-- Hàm chưa canonicalize đầy đủ; trả raw input không thích hợp nếu code sau có thêm biến đổi.
-- Nó chưa giải DNS/IP, redirects, egress hoặc quyền resource. **Không chỉ gọi hàm này rồi thực hiện HTTP request với các mặc định thiếu kiểm soát để kết luận đã chống SSRF.**
-- Port mặc định có thể được các URL parsers biểu diễn khác nhau; phải test từng runtime.
+- `urllib.parse` is not a full security validator; frontend WHATWG URL and Python may parse/normalize edge cases differently.
+- For Unicode hostnames, the example admits only two exact ASCII hosts; other IDNs are rejected.
+- The function does not fully canonicalize; returning raw input is unsuitable if downstream code transforms it further.
+- It does not handle DNS/IP resolution, redirects, egress, or resource permissions. **Never call this function alone and issue an HTTP request with unguarded defaults claiming SSRF is solved.**
+- Default ports can be represented differently across URL parsers; test each runtime.
 
-Khi không cần URL tùy ý, **resource ID** là giải pháp tốt hơn.
+When arbitrary URLs are unnecessary, **resource IDs** are the superior design.
 
-## 19. Hostname đúng không đồng nghĩa path/asset đúng
+## 19. Right Hostname Does Not Equal Right Path/Asset
 
-Các URL cùng hostname có thể chỉ tới tài nguyên có quyền hoặc nội dung khác nhau:
+URLs sharing a hostname can point to resources with different permissions or contents:
 
 ~~~text
 https://static.example.org/media/banner.webp
@@ -686,13 +686,13 @@ https://static.example.org/redirect?to=...
 https://static.example.org/private/document
 ~~~
 
-Các route trên là giả định minh họa. Nếu host có user uploads hoặc nhiều tenant, việc cho phép hostname không bảo đảm có quyền truy cập từng asset.
+These routes are illustrative fixtures. If a host serves user uploads or multiple tenants, permitting the hostname does not ensure access rights to individual assets.
 
-### 19.1. Khi path là điều kiện bảo mật
+### 19.1. When Paths Are a Security Condition
 
-Một phép kiểm tra `url.pathname.startsWith("/media/")` có thể là bộ lọc chức năng, nhưng **không thay** đối chiếu asset ID với quyền, nhất là nếu origin có nhiều cách normalize path hoặc redirect.
+Checking `url.pathname.startsWith("/media/")` can filter functionality, yet **does not replace** verifying asset IDs against permissions—especially if the origin has multiple path-normalization behaviors or redirects.
 
-Ưu tiên API:
+Preferred API:
 
 ~~~json
 {
@@ -704,18 +704,18 @@ Một phép kiểm tra `url.pathname.startsWith("/media/")` có thể là bộ l
 Server:
 
 1. Authenticate actor.
-2. Xác minh asset thuộc đúng tenant và hợp lệ cho operation.
-3. Kiểm tra media type, size, trạng thái asset.
-4. Trả một route/storage URL do server quản lý.
-5. Endpoint asset vẫn kiểm tra quyền khi tải file nếu tài nguyên private.
+2. Verify the asset belongs to the right tenant and is valid for the operation.
+3. Check media type, size, and asset status.
+4. Return a server-managed route/storage URL.
+5. The asset endpoint re-checks access permissions on download if private.
 
-### 19.2. Query và referrer
+### 19.2. Queries and Referrers
 
-URL ảnh có thể chứa token hoặc định danh theo dõi trong query. Một request tài nguyên có thể xuất hiện trong log/proxy hoặc gây lộ referrer tùy chính sách. Không coi allowlist hostname là cơ chế bảo vệ bí mật. Tránh nhét secret vào URL công khai, hạn chế log full query và áp referrer policy phù hợp.
+Image URLs can hold tokens or tracking identifiers in queries. Resource requests can appear in logs/proxies or leak referrers depending on policy. Never treat hostname allowlists as secret protection. Avoid placing secrets into public URLs, limit logging full queries, and apply an appropriate referrer policy.
 
-## 20. Relative URLs và protocol-relative URLs
+## 20. Relative URLs and Protocol-Relative URLs
 
-Các chuỗi:
+Strings:
 
 ~~~text
 /assets/banner.webp
@@ -723,23 +723,23 @@ images/banner.webp
 //static.example.org/media/banner.webp
 ~~~
 
-không giống URL HTTPS tuyệt đối.
+are not absolute HTTPS URLs.
 
-- URL tương đối được giải theo **base URL**.
-- `//host/path` là *network-path reference*, có thể chọn một hostname khác khi được resolve.
-- Một relative route nội bộ có thể phù hợp với sản phẩm, nhưng phải được quản lý theo contract khác với full external URL.
+- Relative URLs resolve against a **base URL**.
+- `//host/path` is a *network-path reference*, which can choose a different hostname upon resolution.
+- An internal relative route may fit the product, yet must be governed under a separate contract from full external URLs.
 
-### 20.1. Hai hợp đồng rõ ràng
+### 20.1. Two Explicit Contracts
 
-**A. Chỉ absolute URLs từ CDN:** dùng `new URL(raw)` không có base, rồi allowlist scheme/host/port. Relative URLs bị từ chối.
+**A. Absolute CDN URLs only:** use `new URL(raw)` without a base, then allowlist scheme/host/port. Relative URLs are rejected.
 
-**B. Chỉ nội bộ:** nhận asset ID, server tạo path bắt đầu bằng `/assets/...`. Không dùng raw user-supplied URL để suy luận route.
+**B. Internal only:** accept an asset ID and have the server construct paths starting with `/assets/...`. Never infer routes from raw user-supplied URLs.
 
-Nếu cần resolve relative URL bằng `new URL(raw, base)`, base phải do ứng dụng kiểm soát và **origin cuối** phải được kiểm tra theo chính sách. Không coi mọi string bắt đầu bằng `/` là route nội bộ vì `//evil.test/...` có semantics khác.
+If resolving relative URLs with `new URL(raw, base)`, the base must be app-controlled and the **resulting origin** must be checked against policy. Never assume every string starting with `/` is an internal route, because `//evil.test/...` has different semantics.
 
-## 21. CSS custom properties không phải URL sanitizer
+## 21. CSS Custom Properties Are Not URL Sanitizers
 
-CSS custom properties như `--banner-image` có thể mang các CSS tokens để tái sử dụng:
+CSS custom properties like `--banner-image` can hold reusable CSS tokens:
 
 ~~~css
 .banner {
@@ -747,14 +747,14 @@ CSS custom properties như `--banner-image` có thể mang các CSS tokens để
 }
 ~~~
 
-Nhưng điều này không an toàn nếu code chuyển raw CSS string của user vào custom property:
+Yet this is unsafe if code assigns raw user CSS strings into custom properties:
 
 ~~~javascript
-// KHÔNG NÊN khi rawCssValue từ nguồn ngoài.
+// DISCOURAGED when rawCssValue comes from external sources.
 element.style.setProperty("--banner-image", rawCssValue);
 ~~~
 
-`var(...)` không biến source CSS không tin cậy thành dữ liệu vô hại. Hãy map preset sang giá trị CSS literal:
+`var(...)` does not turn untrusted CSS source into harmless data. Map presets to literal CSS values instead:
 
 ~~~javascript
 const IMAGE_PRESETS = {
@@ -769,11 +769,11 @@ if (!safeCssValue) {
 element.style.setProperty("--banner-image", safeCssValue);
 ~~~
 
-Ở đây user chỉ chọn một **key**, không tự đặt CSS tokens hoặc hostname. Nếu sản phẩm cần dynamic URL phức tạp, dùng một CSS-safe serializer có hợp đồng phù hợp, không tự nối raw URL vào `url(...)`.
+Here users pick only a **key**, never supplying CSS tokens or hostnames. If dynamic URLs are genuinely required, use a strictly contracted CSS-safe serializer rather than concatenating raw URLs into `url(...)`.
 
-## 22. React, Vue và Jinja2 vẫn cần URL policy
+## 22. React, Vue, and Jinja2 Still Need URL Policies
 
-Framework binding thường giúp tránh HTML string concatenation, nhưng không tự chọn hostname hợp lệ.
+Framework bindings normally prevent HTML string concatenation, yet do not automatically pick valid hostnames.
 
 ### 22.1. React
 
@@ -783,14 +783,14 @@ function ApprovedImage({ rawUrl, alt }) {
   try {
     url = validateImageCdnUrl(rawUrl);
   } catch {
-    return <span>Ảnh không hợp lệ</span>;
+    return <span>Invalid image</span>;
   }
 
   return <img src={url} alt={alt} loading="lazy" />;
 }
 ~~~
 
-Điều này dùng validator dành riêng cho URL ảnh, không phải cho script, stylesheet hoặc backend fetch. Nếu user chọn banner preset, mapping class/asset ID còn đơn giản hơn.
+This uses a validator specifically for image URLs, not scripts, stylesheets, or backend fetches. When users select banner presets, class/asset-ID mapping is even simpler.
 
 ### 22.2. Vue
 
@@ -800,7 +800,7 @@ function ApprovedImage({ rawUrl, alt }) {
 </template>
 ~~~
 
-`approvedImageUrl` phải là giá trị do policy trả về. Không coi `:src` hoặc `:style` là một URL allowlist tự động.
+`approvedImageUrl` must be returned by policy. Never treat `:src` or `:style` as an automatic URL allowlist.
 
 ### 22.3. Jinja2
 
@@ -808,15 +808,15 @@ function ApprovedImage({ rawUrl, alt }) {
 <img src="{{ approved_image_url }}" alt="{{ alt_text }}">
 ~~~
 
-Khi autoescape HTML bật, value được biểu diễn an toàn trong **quoted attribute context**. Nhưng `approved_image_url` vẫn phải được kiểm tra hostname/origin và quyền asset trước khi render.
+With HTML autoescaping enabled, values are rendered safely inside **quoted attribute contexts**. Yet `approved_image_url` still must be validated for hostname/origin and asset permissions before rendering.
 
-**HTML escaping, URL validation và authorization là ba biện pháp độc lập.**
+**HTML escaping, URL validation, and authorization are three independent defenses.**
 
-## 23. Case study: dashboard cho phép đổi ảnh nền
+## 23. Case Study: Dashboard Allowing Background Image Changes
 
-Một dashboard nhiều tenant cho phép người dùng chọn ảnh banner.
+A multi-tenant dashboard lets users pick a banner image.
 
-### 23.1. Thiết kế ban đầu
+### 23.1. Initial Design
 
 ~~~json
 {
@@ -825,21 +825,21 @@ Một dashboard nhiều tenant cho phép người dùng chọn ảnh banner.
 ~~~
 
 ~~~javascript
-// ANTI-PATTERN: raw URL thành CSS source, không host policy.
+// ANTI-PATTERN: raw URL becomes CSS source without host policy.
 dashboard.style.cssText =
   "background-image: url(" + settings.banner_url + ")";
 ~~~
 
-Những vấn đề:
+Problems:
 
-1. Không kiểm soát đích network request.
-2. Raw input có thể tác động CSS parsing.
-3. Host ngoài có thể theo dõi người xem.
-4. Nội dung ảnh có thể đổi theo thời gian.
-5. Nếu backend tự import, có SSRF/redirect/DNS risks.
-6. URL có thể tham chiếu tài nguyên tenant khác.
+1. No control over network request targets.
+2. Raw input can affect CSS parsing.
+3. External hosts can track viewers.
+4. Image contents can change over time.
+5. If backend imports it, SSRF/redirect/DNS risks arise.
+6. URL could reference another tenant's resource.
 
-### 23.2. Thiết kế sửa bằng asset ID
+### 23.2. Fixed Design Using Asset IDs
 
 API:
 
@@ -849,7 +849,7 @@ API:
 }
 ~~~
 
-Backend ràng buộc actor/tenant, xác minh asset và tạo một URL nội bộ. Frontend:
+The backend checks actor/tenant, verifies the asset, and issues an internal URL. Frontend:
 
 ~~~javascript
 function setDashboardBanner(element, approvedAssetId) {
@@ -861,28 +861,28 @@ function setDashboardBanner(element, approvedAssetId) {
   const path = "/assets/banners/" +
     encodeURIComponent(approvedAssetId) + ".webp";
 
-  // URL shape do code cố định và ID đã ràng buộc ký tự.
+  // Code fixes URL shape and ID constrains characters.
   element.style.backgroundImage = 'url("' + path + '")';
 }
 ~~~
 
-**Giả định:** backend đã xác minh actor có quyền dùng asset, và endpoint asset tiếp tục kiểm soát quyền đọc. Regex trong frontend không thay authorization.
+**Assumption:** the backend already verified the actor may use the asset, and the asset endpoint continues enforcing read access. The frontend regex does not replace authorization.
 
-### 23.3. Nếu bắt buộc cho ảnh từ đối tác ngoài
+### 23.3. If Images from External Partners Are Mandatory
 
-Tách luồng import:
+Separate an import workflow:
 
-1. API nhận URL theo partner policy chặt.
-2. Backend importer có SSRF controls và egress restrictions.
-3. Kiểm tra content type, size, decode trong worker hạn quyền.
-4. Lưu file thành asset do server quản lý.
-5. Trả `asset_id`, không để frontend trực tiếp sử dụng arbitrary external URL làm CSS source.
+1. API accepts URLs under strict partner policies.
+2. Backend importer enforces SSRF controls and egress restrictions.
+3. Verify content type, size, and decoding inside a restricted worker.
+4. Save file as a server-managed asset.
+5. Return `asset_id` rather than letting the frontend use arbitrary external URLs directly as CSS source.
 
-Thiết kế này thêm chi phí vận hành nhưng có thể giảm tracking và phụ thuộc runtime vào host ngoài.
+This adds operational overhead yet cuts tracking and runtime dependency on external hosts.
 
-## 24. Unit test JavaScript cho hostname allowlist
+## 24. JavaScript Unit Tests for Hostname Allowlists
 
-Ví dụ Node.js test runner, giả định `validateImageCdnUrl` trong mục 8 đã được export từ file `image-url-policy.js`:
+Node.js test runner example, assuming `validateImageCdnUrl` from section 8 is exported from `image-url-policy.js`:
 
 ~~~javascript
 import test from "node:test";
@@ -950,116 +950,116 @@ test("rejects unexpected whitespace and control chars", () => {
 });
 ~~~
 
-Đây là **mẫu test**, chưa được chạy trong phạm vi bài viết. Khi tích hợp, cần export đúng hàm từ module và kiểm thử thêm URL parser trên đúng browser/runtime production.
+This is a **test template**, not executed within the scope of this article. When integrating, export the function from the module and also verify URL parser behavior on real production browsers/runtimes.
 
-### 24.1. Vì sao test cả negative cases?
+### 24.1. Why Test Negative Cases Too?
 
-Một unit test chỉ chấp nhận URL hợp lệ không chứng minh allowlist. Các biến thể **host giả, userinfo, port, scheme, whitespace, relative URL** mới kiểm tra các ranh giới an toàn.
+A unit test accepting only valid URLs never proves an allowlist works. Testing **spoofed hosts, userinfo, ports, schemes, whitespace, and relative URLs** is what verifies safety boundaries.
 
-### 24.2. URL parser và browser parity
+### 24.2. URL Parsers and Browser Parity
 
-Node.js `URL` và các browser hiện đại chia sẻ mô hình WHATWG URL nhưng phiên bản triển khai có thể khác. Backend Python/Java có thể có parser rules khác. Nếu policy được thực thi ở nhiều tầng, test cần xác minh sự thống nhất, tránh trường hợp backend chấp nhận một URL mà browser hiểu thành host khác.
+Node.js `URL` and modern browsers share the WHATWG URL model, yet implementation versions can diverge. Python/Java backends can have different parser rules. When policies run across multiple layers, verify consistency so a backend never accepts a URL that a browser resolves to a different host.
 
-## 25. Ma trận kiểm thử toàn diện
+## 25. Comprehensive Test Matrix
 
-| Trường hợp | Đầu vào / môi trường | Kỳ vọng |
+| Case | Input / environment | Expectation |
 | --- | --- | --- |
-| Host chính xác | `static.example.org` | Chấp nhận trong image policy |
-| Host không rõ | `evil.test` | Từ chối |
-| Host giả hậu tố | `static.example.org.evil.test` | Từ chối |
-| Host giả tiền tố | `notstatic.example.org` | Từ chối |
-| Trusted domain trong path | `evil.test/path/static.example.org` | Không được tính là hostname tin cậy |
-| Userinfo | `static.example.org@evil.test` | Từ chối |
-| HTTP | `http://static.example.org/...` | Từ chối nếu chỉ HTTPS |
-| Port khác | `:8443` | Từ chối |
-| Default port | `:443` | Theo parser normalization và policy đã định |
-| Host có dấu chấm cuối | `static.example.org.` | Reject/normalize nhất quán |
-| Host chữ hoa | `STATIC.EXAMPLE.ORG` | Canonicalize/compare nhất quán |
-| IDN Unicode | Ký tự nhìn giống tên miền tin cậy | Không lọt qua exact canonical allowlist |
-| IP literal | IPv4/IPv6 URL | Từ chối trong host-only allowlist |
-| Special schemes | `javascript:`, `data:`, `blob:` | Từ chối trong HTTPS CDN policy |
-| Relative URL | `/assets/a.webp` | Chỉ cho theo policy route nội bộ riêng |
-| Network-path URL | `//evil.test/a.webp` | Không được xem là route nội bộ |
-| CSS url() | URL có quote/parenthesis | Không nội suy raw vào CSS source |
-| `@import` | External stylesheet | Không reuse image allowlist |
-| `@font-face` | External font | Font policy + CORS/CSP riêng |
-| CSS custom property | Raw CSS từ user | Không coi là sanitizer |
-| Redirect | Host đầu hợp lệ, đích khác | Browser/CSP hoặc server redirect policy phù hợp |
-| DNS private IP | Host allowlist phân giải vào mạng nội bộ | Backend fetch bị chặn theo SSRF controls |
-| CDN có upload | Đúng host nhưng user-controlled path | Không tự tin cậy nội dung |
-| Cross-tenant resource | Asset ID tenant khác | Backend từ chối |
-| CSP | Ảnh từ host không nằm `img-src` | Browser policy chặn trong phạm vi hỗ trợ |
-| Token trong query | URL nhạy cảm | Không lộ qua log/referrer |
-| Normalize sau validate | URL bị transform thêm | Không dùng giá trị chưa kiểm tra ở sink cuối |
-| Browser/backend mismatch | Cùng raw URL qua hai parsers | Không có host disagreement nguy hiểm |
+| Exact host | `static.example.org` | Accepted in image policy |
+| Unknown host | `evil.test` | Rejected |
+| Spoofed suffix host | `static.example.org.evil.test` | Rejected |
+| Spoofed prefix host | `notstatic.example.org` | Rejected |
+| Trusted domain in path | `evil.test/path/static.example.org` | Never treated as trusted hostname |
+| Userinfo | `static.example.org@evil.test` | Rejected |
+| HTTP | `http://static.example.org/...` | Rejected if HTTPS-only |
+| Non-default port | `:8443` | Rejected |
+| Default port | `:443` | Handled consistently per parser normalization and policy |
+| Host with trailing dot | `static.example.org.` | Rejected/normalized consistently |
+| Uppercase host | `STATIC.EXAMPLE.ORG` | Canonicalized/compared consistently |
+| Unicode IDN | Homoglyph resembling trusted domain | Rejected by exact canonical allowlist |
+| IP literal | IPv4/IPv6 URL | Rejected by host-only allowlist |
+| Special schemes | `javascript:`, `data:`, `blob:` | Rejected by HTTPS CDN policy |
+| Relative URL | `/assets/a.webp` | Permitted only under dedicated internal route policy |
+| Network-path URL | `//evil.test/a.webp` | Never treated as an internal route |
+| CSS `url()` | URL with quotes/parentheses | Never interpolated raw into CSS source |
+| `@import` | External stylesheet | Does not reuse image allowlist |
+| `@font-face` | External font | Dedicated font policy + CORS/CSP |
+| CSS custom property | User-supplied raw CSS | Never treated as sanitizer |
+| Redirect | Valid initial host, different target | Appropriate browser/CSP or server redirect policy |
+| DNS private IP | Allowlisted host resolves to internal network | Backend fetch blocked per SSRF controls |
+| CDN with uploads | Right host, user-controlled path | Content not trusted automatically |
+| Cross-tenant resource | Another tenant's asset ID | Rejected by backend |
+| CSP | Image from host outside `img-src` | Blocked per browser policy where supported |
+| Token in query | Sensitive URL | Never exposed in logs/referrers |
+| Post-validation normalization | URL transformed afterward | Never pass unverified forms to final sink |
+| Browser/backend mismatch | Same raw URL across two parsers | No dangerous host disagreement |
 
-### 25.1. Browser integration test nên xem gì?
+### 25.1. What Should Browser Integration Tests Check?
 
-- DOM nhận URL đã được allowlist, không phải raw URL.
-- Khi dùng preset, CSS value chỉ chứa asset source literal.
-- Không xuất hiện network request tới host ngoài chính sách.
-- Resource CSP directives hoạt động ở môi trường thực.
-- User không thể lựa chọn asset của tenant khác.
-- Thay đổi source ở CMS không tự cấp quyền tải stylesheet/script.
-- URL đã qua decode từ DOM không bị đưa lại vào HTML/CSS source không có bảo vệ.
+- DOM receives allowlisted URLs, never raw URLs.
+- With presets, CSS values contain only literal asset sources.
+- No network requests hit out-of-policy hosts.
+- Resource CSP directives fire in real environments.
+- Users cannot select another tenant's assets.
+- CMS source updates do not grant permission to load stylesheets/scripts.
+- Decoded URLs read from the DOM are not re-injected unprotected into HTML/CSS source.
 
-## 26. Những ngộ nhận phổ biến
+## 26. Common Misconceptions
 
-**“Chỉ cần URL chứa hostname tin cậy.”** Sai. Host tin cậy có thể nằm trong path, query hoặc userinfo. Phải so sánh **parsed hostname**.
+**"Just checking that the URL contains a trusted hostname."** False. A trusted host can sit inside the path, query, or userinfo. Always compare **parsed hostnames**.
 
-**“`startsWith("https://static.example.org")` đủ chặt.”** Sai. Chuỗi hostname có thể có thêm suffix làm đổi host thực.
+**"`startsWith("https://static.example.org")` is strict enough."** False. Hostnames can append suffixes that change the real host.
 
-**“`endsWith("example.org")` kiểm tra subdomain hợp lệ.”** Sai nếu không xét ranh giới nhãn bằng dấu `.`; đồng thời subdomain phải thực sự nằm trong trust boundary.
+**"`endsWith("example.org")` checks valid subdomains."** False without checking the `.` label boundary; moreover, subdomains must genuinely lie inside the trust boundary.
 
-**“Hostname đã đúng thì URL an toàn.”** Sai. Còn scheme, port, path, asset quyền và redirects.
+**"Once the hostname matches, the URL is safe."** False. Scheme, port, path, asset permissions, and redirects remain.
 
-**“HTTPS nghĩa là ảnh/CSS đã được kiểm duyệt.”** Không. HTTPS bảo vệ giao tiếp với host, không chứng minh nội dung trên host không do người khác tải lên.
+**"HTTPS means the image/CSS is vetted."** No. HTTPS secures transport to that host, not whether untrusted users uploaded files onto that host.
 
-**“Một hostname allowlist dùng chung cho CSS, ảnh, font và script.”** Không. Mỗi resource có mức tin cậy và hậu quả khác nhau.
+**"One hostname allowlist works for CSS, images, fonts, and scripts."** No. Each resource type carries different trust levels and impact.
 
-**“Đã URL-encode thì có thể nối vào `url(...)`.”** Không. URL component encoding không thay CSS syntax-safe serialization.
+**"Once URL-encoded, it can be concatenated into `url(...)`."** No. URL component encoding does not replace CSS syntax-safe serialization.
 
-**“`CSS.escape` là URL sanitizer.”** Không. Nó dành cho CSS identifiers/selectors trong những ngữ cảnh phù hợp.
+**"`CSS.escape` is a URL sanitizer."** No. It is for CSS identifiers/selectors in appropriate contexts.
 
-**“`element.style.setProperty` tự đảm bảo input an toàn.”** Không. CSSOM vẫn có grammar/semantics khi gán value, và URL bên trong vẫn phải được kiểm soát.
+**"`element.style.setProperty` automatically keeps inputs safe."** No. CSSOM still parses value grammar/semantics, and embedded URLs still require control.
 
-**“CSP thay thế hostname validation.”** Không. CSP là defense in depth ở browser; policy nghiệp vụ và backend network checks vẫn cần.
+**"CSP replaces hostname validation."** No. CSP is browser defense in depth; business policies and backend network checks remain essential.
 
-**“Backend đã allowlist hostname thì cứ tự theo redirect.”** Không. Redirect/DNS có thể đưa tới host/IP ngoài phạm vi.
+**"Backend allowlisted the hostname, so auto-following redirects is fine."** No. Redirects and DNS can reach out-of-scope hosts/IPs.
 
-**“Host trong DB luôn đáng tin.”** Không. Config/URL có thể do tenant, CMS hay import tạo. Trust dựa trên provenance, quyền ghi và việc dùng ở sink mới.
+**"Hosts in the DB are always trusted."** No. Configs/URLs may come from tenants, CMS, or imports. Trust depends on provenance, write access, and target sinks.
 
-**“CSS không chạy JavaScript nên không có injection risk.”** Sai. CSS vẫn có network effects, parser/syntax injection, UI tampering và rủi ro riêng tư.
+**"CSS doesn't run JavaScript, so there's no injection risk."** False. CSS still carries network effects, parser/syntax injection, UI tampering, and privacy risks.
 
-**“Đã kiểm hostname thì không cần kiểm tenant.”** Sai. Hostname là policy nguồn, authorization là policy quyền truy cập từng resource.
+**"We checked the hostname, so tenant checks aren't needed."** False. Hostnames govern origin policy; authorization governs access to individual resources.
 
-## 27. Checklist code review
+## 27. Code Review Checklist
 
-1. URL đến từ nguồn nào: request, DB, CMS, webhook, import, AI?
-2. Sink cụ thể: CSS `url()`, `@import`, `@font-face`, HTML `src`, backend fetch?
-3. Có thể đổi API sang **asset ID/preset** thay raw URL không?
-4. URL có được parse bằng thư viện chuẩn, không kiểm substring/prefix raw?
-5. Có so sánh **hostname canonical** bằng exact allowlist?
-6. Nếu cho subdomains, đã kiểm tra ranh giới DNS và quyền quản trị toàn vùng?
-7. Scheme, port, userinfo, trailing dot, IP literals và relative URLs có policy riêng?
-8. IDNA/Unicode và các URL parser của frontend/backend có thống nhất không?
-9. URL có bị decode/normalize/chắp nối lại sau khi validate?
-10. Có tách chính sách cho ảnh, font, stylesheet và script?
-11. Raw URL có bị nối vào **CSS source** hoặc một `style` string?
-12. Có lạm dụng `CSS.escape`/`encodeURIComponent` làm validator URL không?
-13. CDN host có phục vụ cả user uploads/file không được duyệt không?
-14. Có kiểm tra quyền resource/tenant/role trên asset không?
-15. CSP `img-src`, `style-src`, `font-src` có phù hợp không?
-16. Nếu backend fetch, có kiểm soát redirects, DNS/IP, egress, timeout và size không?
-17. HTTP client có thể gửi credentials hoặc headers nhạy cảm tới host ngoài không?
-18. URL query/log/referrer có thể lộ token hay thông tin người dùng không?
-19. Có kiểm thử negative host, userinfo, IDN, trailing dot, port, redirect?
-20. Browser integration test có xác minh network requests chỉ đến các nguồn được phép?
-21. Khi output được đưa sang HTML, JavaScript, template, shell, SQL hoặc AI, có đánh giá sink mới?
+1. Where does the URL originate: request, DB, CMS, webhook, import, AI?
+2. Exact sink: CSS `url()`, `@import`, `@font-face`, HTML `src`, backend fetch?
+3. Can the API switch to **asset IDs/presets** instead of raw URLs?
+4. Is the URL parsed via a standard library rather than raw substring/prefix checks?
+5. Is the **canonical hostname** compared against an exact allowlist?
+6. If subdomains are allowed, are DNS boundaries and full-zone governance verified?
+7. Do scheme, port, userinfo, trailing dots, IP literals, and relative URLs have explicit policies?
+8. Are IDNA/Unicode and frontend/backend URL parsers aligned?
+9. Is the URL decoded, normalized, or concatenated again after validation?
+10. Are policies separated across images, fonts, stylesheets, and scripts?
+11. Are raw URLs ever concatenated into **CSS source** or `style` strings?
+12. Are `CSS.escape`/`encodeURIComponent` misused as URL validators?
+13. Does the CDN host also serve untrusted user uploads/files?
+14. Are resource/tenant/role permissions checked on the asset?
+15. Are CSP `img-src`, `style-src`, and `font-src` appropriate?
+16. If the backend fetches URLs, are redirects, DNS/IP, egress, timeouts, and size controlled?
+17. Could the HTTP client forward sensitive credentials or headers externally?
+18. Could URL queries/logs/referrers leak tokens or user information?
+19. Are negative hosts, userinfo, IDN, trailing dots, ports, and redirects tested?
+20. Do browser integration tests confirm network requests hit only allowed origins?
+21. When outputs pass onward to HTML, JavaScript, templates, shells, SQL, or AI, are downstream sinks evaluated?
 
-## 28. Bài tập vận dụng
+## 28. Applied Exercises
 
-### Bài 1 — Sửa hàm kiểm tra URL
+### Exercise 1 — Fix the URL Check
 
 Code:
 
@@ -1069,15 +1069,15 @@ if (rawUrl.includes("static.example.org")) {
 }
 ~~~
 
-**Yêu cầu:** thay bằng `new URL(rawUrl)`, kiểm scheme `https:`, exact hostname, port và userinfo; đề xuất negative tests.
+**Task:** replace with `new URL(rawUrl)`, enforce `https:`, exact hostname, port, and userinfo; propose negative tests.
 
-### Bài 2 — Subdomain boundary
+### Exercise 2 — Subdomain Boundaries
 
-Ứng dụng chỉ cho phép `assets.example.org` và các subdomain của nó.
+An app allows only `assets.example.org` and its subdomains.
 
-**Yêu cầu:** viết điều kiện `host === root || host.endsWith("." + root)`; giải thích vì sao điều kiện này vẫn không đủ nếu khách hàng có thể tạo subdomain hoặc CNAME tùy ý.
+**Task:** write `host === root || host.endsWith("." + root)`; explain why this remains insufficient if customers can create arbitrary subdomains or CNAMEs.
 
-### Bài 3 — URL hợp lệ nhưng CSS không an toàn
+### Exercise 3 — Valid URL, Unsafe CSS
 
 Frontend:
 
@@ -1086,30 +1086,30 @@ element.style.cssText =
   "background-image: url(" + validatedUrl + ")";
 ~~~
 
-**Yêu cầu:** nêu rõ hai ranh giới CSS syntax và URL hostname. Thiết kế lại bằng preset/asset ID hoặc CSS URL serializer đúng grammar.
+**Task:** identify the two boundaries (CSS syntax and URL hostname). Redesign using presets/asset IDs or a grammar-safe CSS URL serializer.
 
-### Bài 4 — Backend image importer
+### Exercise 4 — Backend Image Importer
 
-Một image importer cho phép một CDN hostname nhưng tự động theo redirect. Host đầu trả redirect tới địa chỉ nội bộ.
+An image importer allows one CDN hostname yet auto-follows redirects. The initial host redirects to an internal address.
 
-**Yêu cầu:** giải thích vì sao hostname check ban đầu chưa đủ chống SSRF; nêu controls về redirects, DNS/IP, connection binding, egress, timeouts và size limits.
+**Task:** explain why the initial hostname check does not stop SSRF; specify controls for redirects, DNS/IP, connection pinning, egress, timeouts, and size limits.
 
-### Bài 5 — Font không phải CSS import
+### Exercise 5 — Fonts Are Not CSS Imports
 
-Website cho phép ảnh từ `images.example.org` nhưng không muốn stylesheet của user.
+A website permits images from `images.example.org` yet forbids user stylesheets.
 
-**Yêu cầu:** thiết kế các allowlists tách biệt và CSP phù hợp; giải thích vì sao ảnh được phép không đồng nghĩa `@import` được phép.
+**Task:** design separate allowlists and matching CSP; explain why permitting images does not permit `@import`.
 
-### Bài 6 — Quyền nhiều tenant
+### Exercise 6 — Multi-Tenant Permissions
 
-Tenant A gửi URL `https://static.example.org/uploads/tenant-b/secret.webp`.
+Tenant A submits URL `https://static.example.org/uploads/tenant-b/secret.webp`.
 
-**Yêu cầu:** giải thích hostname đúng vẫn có thể sai quyền. Thiết kế API nhận `banner_asset_id`, kiểm tra owner/tenant và sinh route bảo vệ truy cập.
+**Task:** explain how a valid hostname can still violate access control. Design an API accepting `banner_asset_id`, checking owner/tenant, and issuing an access-controlled route.
 
-## 29. Tổng kết
+## 29. Summary
 
-**Allowlist hostname** giúp giới hạn URL mà trình duyệt hoặc backend được phép sử dụng vào một tập **hostname canonical và đã được tổ chức phê duyệt**. Không kiểm raw substring; hãy dùng **URL parser**, so sánh exact hostname, đồng thời kiểm tra scheme, port, userinfo và cách xử lý Unicode/IDNA, relative URLs và trailing dots.
+**Hostname allowlisting** restricts URLs used by browsers or backends to an **organization-approved set of canonical hostnames**. Never rely on raw substrings; use a **URL parser**, compare exact hostnames, and enforce scheme, port, userinfo, Unicode/IDNA, relative URL, and trailing-dot policies.
 
-Nhưng **hostname đúng chưa đủ**. Trong CSS, cần giữ input khỏi cú pháp `url(...)` và tránh raw stylesheet; ảnh, font và stylesheet cần policies riêng. Với backend fetch, phải phòng **SSRF qua redirect/DNS/IP/egress**. Với dữ liệu nhiều tenant, phải kiểm tra **quyền trên asset**, không suy luận từ host. CSP là lớp giảm tác động ở browser, không thay thiết kế API.
+Yet **a valid hostname alone is insufficient**. In CSS, keep untrusted input out of `url(...)` syntax and raw stylesheets; images, fonts, and stylesheets need separate policies. For backend fetches, defend against **SSRF across redirects, DNS, IP, and egress**. For multi-tenant data, enforce **asset-level authorization** rather than trusting the host. CSP provides browser-level mitigation without replacing API design.
 
-Khi sản phẩm chỉ cần chọn banner/theme, **server-controlled asset ID hoặc preset** thường an toàn và đơn giản hơn URL tự do: không cho user quyết định host, CSS grammar hay đường truy cập nội bộ. Đây chính là nguyên tắc xuyên suốt phòng chống injection: **giữ dữ liệu không đáng tin ở vai trò dữ liệu và kiểm soát cấu trúc, quyền, sink tại mỗi ranh giới**.
+Whenever a product only needs banner or theme selection, **server-controlled asset IDs or presets** are far safer and simpler than free-form URLs: users never decide hosts, CSS grammar, or internal paths. This reflects the core injection-prevention principle: **keep untrusted data strictly as data while controlling structure, permissions, and sinks at every boundary**.

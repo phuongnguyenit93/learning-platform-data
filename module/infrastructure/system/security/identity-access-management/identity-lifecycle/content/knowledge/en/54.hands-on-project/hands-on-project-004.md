@@ -1,79 +1,79 @@
-# Dự án thực hành: Thiết kế RBAC cho quản lý vòng đời danh tính IAM
+# Hands-on Project: Designing RBAC for IAM Identity Lifecycle Management
 
-> **Chương:** Dự án thực hành  
-> **Chủ đề:** Thiết kế RBAC  
-> **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` — quản lý vòng đời danh tính theo **Joiner–Mover–Leaver**, từ xác minh, tạo tài khoản và cấp quyền tới rà soát, thu hồi khi thay đổi vai trò; liên kết IdP, SSO, SCIM, RBAC/ABAC, danh tính dịch vụ, kiểm toán và giảm quyền truy cập tồn dư.  
-> **Độ khó:** Trung cấp | **Thời lượng gợi ý:** 120–180 phút | **Môi trường:** Python 3.10+ (chỉ dùng thư viện chuẩn).
+> **Chapter:** Hands-on Project  
+> **Topic:** RBAC Design  
+> **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` — identity lifecycle management following **Joiner–Mover–Leaver**, from verification, account creation, and permission assignment to review and revocation upon role changes; integrating IdP, SSO, SCIM, RBAC/ABAC, service identities, auditing, and reducing residual access.  
+> **Difficulty:** Intermediate | **Suggested Duration:** 120–180 minutes | **Environment:** Python 3.10+ (standard library only).
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Một tổ chức dùng chung hệ thống IAM cho nhiều ứng dụng: cổng nhân viên, kho mã nguồn, hệ thống chăm sóc khách hàng, hóa đơn và công cụ quản trị danh tính. Khi nhân viên mới được duyệt, người quản trị thường gán nhóm theo kinh nghiệm. Sau vài lần chuyển bộ phận, cùng một người có thể giữ cả quyền Finance lẫn Engineering. Một số người được phép tạo và tự phê duyệt cùng hóa đơn; tài khoản đã rời công ty vẫn còn nhóm ứng dụng.
+An organization shares an IAM system across multiple applications: an employee portal, source code repository, customer support system, billing, and identity administration tools. When a new employee is approved, administrators often assign groups based on intuition. After several department transfers, one person may end up holding both Finance and Engineering permissions. Some users can create and self-approve the same invoice; accounts of departed employees still retain application groups.
 
-Bạn được giao **thiết kế chính sách Role-Based Access Control (RBAC)** để thay thế việc gán quyền trực tiếp cho từng người. Thiết kế cần trả lời năm câu hỏi:
+You are tasked with **designing a Role-Based Access Control (RBAC) policy** to replace ad-hoc direct user permission assignments. The design must answer five questions:
 
-1. Có những **tài nguyên và hành động** nào cần bảo vệ?
-2. Vai trò nghiệp vụ nào được cấp chính xác những **permission tối thiểu** nào?
-3. Ai được nhận vai trò nào, theo **nguồn HR đã xác thực** và trạng thái vòng đời nào?
-4. Những tổ hợp vai trò hoặc thao tác nào phải bị từ chối bởi **Separation of Duties (SoD)**, tenant, MFA hoặc quan hệ sở hữu dữ liệu?
-5. Khi **Mover/Leaver**, quyền nào phải bị gỡ, kiểm tra và ghi lại?
+1. Which **resources and actions** need protection?
+2. Which business roles receive which exact **least-privilege permissions**?
+3. Who receives which roles, based on **verified HR sources** and which lifecycle state?
+4. Which role combinations or operations must be denied by **Separation of Duties (SoD)**, tenant, MFA, or data ownership?
+5. During **Mover/Leaver**, which permissions must be removed, verified, and logged?
 
-Bài này thiết kế và kiểm tra chính sách; việc gán group thực tế tới IdP/ứng dụng qua **SCIM** hoặc API là bước thực thi sau đó. RBAC cho biết *ai có loại quyền gì*; SSO/OIDC/SAML xác thực phiên; ABAC bổ sung điều kiện theo danh tính, tài nguyên và ngữ cảnh. Một identity có vai trò trong IAM không đồng nghĩa tài khoản downstream đã được cấp phát hay một phiên đăng nhập đã an toàn.
+This lab designs and validates policy; actually assigning groups to the IdP/applications via **SCIM** or APIs is a downstream execution step. RBAC states *who has what kind of permission*; SSO/OIDC/SAML authenticates sessions; ABAC adds conditions on identity, resource, and context. An identity holding roles in IAM does not mean downstream accounts are provisioned or that a login session is secure.
 
-### Sản phẩm cần hoàn thành
+### Deliverables to Complete
 
-- **Permission catalog** có tên, tài nguyên, hành động và rủi ro.
-- **Role–permission matrix** hạn chế đặc quyền và có thể rà soát.
-- **Quy tắc gán vai trò** theo phòng ban/chức danh, trạng thái vòng đời, tenant.
-- **Ma trận SoD** ngăn các tổ hợp vai trò xung đột; điều kiện ABAC cho thao tác nhạy cảm.
-- **Bộ kiểm tra policy** chạy cục bộ để quyết định ALLOW/DENY và phát hiện gán vai trò sai.
-- **Kịch bản thay đổi vai trò và nghỉ việc**, bảng kiểm thử, nhật ký bằng chứng và đề xuất tích hợp production.
+- **Permission catalog** with names, resources, actions, and risk levels.
+- **Role–permission matrix** limiting privileges and supporting review.
+- **Role assignment rules** by department/job title, lifecycle state, and tenant.
+- **SoD matrix** blocking conflicting role combinations; ABAC conditions for sensitive operations.
+- **Policy checker** running locally to make ALLOW/DENY decisions and detect invalid role assignments.
+- **Role change and offboarding scenarios**, test table, evidence logs, and production integration recommendations.
 
-## 2. Xác định mô hình RBAC
+## 2. Defining the RBAC Model
 
-Mô hình RBAC cơ bản gồm **User/Subject (U)**, **Role (R)**, **Permission (P)** và hai quan hệ:
+The core RBAC model consists of **User/Subject (U)**, **Role (R)**, **Permission (P)**, and two relations:
 
-- **User–Role Assignment (UA):** ai có vai trò nào, trong phạm vi tenant nào.
-- **Permission–Role Assignment (PA):** một vai trò cho phép những hành động nào.
+- **User–Role Assignment (UA):** who holds which role, within which tenant scope.
+- **Permission–Role Assignment (PA):** which actions a role permits.
 
-Khi có phiên đăng nhập, chỉ những vai trò được phép và đã kích hoạt mới được tính là quyền hiệu lực. Với dự án này, không cần role hierarchy phức tạp: mỗi vai trò có tập permission rõ ràng, người dùng có thể được gán nhiều vai trò không xung đột. Tránh tạo một “super-role” bao trùm vô tình kế thừa quá nhiều quyền.
+During a login session, only authorized and active roles count as effective permissions. For this project, complex role hierarchies are unnecessary: each role has an explicit permission set, and a user may hold multiple non-conflicting roles. Avoid creating an overarching "super-role" that unintentionally inherits excessive privileges.
 
 ```mermaid
 flowchart LR
-  H["HR: nhân sự và chức danh đã duyệt"] --> I["IAM identity registry"]
-  I --> UA["User–Role Assignment trong tenant"]
+  H["HR: verified personnel and job titles"] --> I["IAM identity registry"]
+  I --> UA["User–Role Assignment in tenant"]
   RP["Role–Permission Matrix"] --> PDP["Policy Decision Point"]
   UA --> PDP
-  C["ABAC: trạng thái, tenant, MFA, owner"] --> PDP
-  PDP -->|ALLOW/DENY| APP["Ứng dụng / API"]
+  C["ABAC: state, tenant, MFA, owner"] --> PDP
+  PDP -->|ALLOW/DENY| APP["Application / API"]
   UA --> PROV["SCIM / provisioning adapter"]
-  PROV --> IDP["IdP / nhóm ứng dụng"]
+  PROV --> IDP["IdP / application groups"]
   IDP --> APP
   AR["Access review & audit"] --> UA
 ```
 
-### 2.1. Permission catalog
+### 2.1. Permission Catalog
 
-Permission đặt tên theo dạng `resource:action`, biểu diễn hành động ở API/backend; tên phải nhất quán, không dựa vào tên màn hình.
+Permissions are named in `resource:action` format, representing backend/API actions; names must be consistent and not tied to UI screen labels.
 
-| Permission | Tài nguyên / thao tác | Rủi ro | Điều kiện bổ sung |
+| Permission | Resource / Action | Risk | Additional Conditions |
 |---|---|---|---|
-| `portal:view` | Xem cổng nhân viên | Thấp | Identity ACTIVE, đúng tenant |
-| `repo:read` | Đọc kho mã của team được phép | Trung bình | Tenant và phạm vi repository được kiểm tra tại app |
-| `ticket:read` | Xem ticket được phép | Trung bình | Phạm vi queue/khách hàng tại app |
-| `ticket:reply` | Trả lời ticket | Trung bình | Kiểm tra quyền trên ticket cụ thể |
-| `invoice:read` | Xem hóa đơn | Trung bình | Đúng tenant và phạm vi dữ liệu |
-| `invoice:create` | Tạo yêu cầu/hóa đơn | Cao | Chính sách hạn mức và thuộc tính giao dịch tại app |
-| `invoice:approve` | Phê duyệt hóa đơn | Cao | MFA, khác người tạo, đúng tenant và hạn mức |
-| `identity:assign` | Cấp hoặc thu hồi role của người khác | Rất cao | MFA, không tự cấp quyền, workflow phê duyệt |
-| `identity:review` | Đọc quyền hiệu lực để rà soát | Cao | MFA, giới hạn phạm vi và dữ liệu kiểm toán |
+| `portal:view` | View employee portal | Low | Identity ACTIVE, matching tenant |
+| `repo:read` | Read authorized team code repositories | Medium | Tenant and repository scope checked at app |
+| `ticket:read` | View authorized tickets | Medium | Queue/customer scope at app |
+| `ticket:reply` | Reply to tickets | Medium | Permission check on specific ticket |
+| `invoice:read` | View invoices | Medium | Matching tenant and data scope |
+| `invoice:create` | Create requests/invoices | High | Limit policies and transaction attributes at app |
+| `invoice:approve` | Approve invoices | High | MFA, different creator, matching tenant and limits |
+| `identity:assign` | Grant or revoke another person's roles | Very High | MFA, no self-granting, approval workflow |
+| `identity:review` | Read effective permissions for review | High | MFA, scope and audit data limits |
 
-**Lưu ý về giới hạn lab:** Bộ kiểm tra dưới đây triển khai các điều kiện tenant, trạng thái, ngày hiệu lực, MFA, không phê duyệt giao dịch của chính mình và không tự gán role. Điều kiện phạm vi repo, queue, hóa đơn và hạn mức cần thêm ở policy decision point của ứng dụng production, vì lab không có dữ liệu tài nguyên chi tiết.
+**Lab limitation note:** The checker below implements conditions for tenant, state, effective date, MFA, no self-approval of transactions, and no self-assignment of roles. Conditions for repository, queue, invoice scope, and monetary limits must be added to the production application's policy decision point, as the lab lacks detailed resource data.
 
-### 2.2. Ma trận Role–Permission
+### 2.2. Role–Permission Matrix
 
-| Vai trò | Permission được gán | Ai thường có? |
+| Role | Assigned Permissions | Who Typically Holds It? |
 |---|---|---|
-| `employee` | `portal:view` | Nhân viên ACTIVE |
+| `employee` | `portal:view` | ACTIVE employees |
 | `engineering_reader` | `repo:read` | Engineering / Developer |
 | `support_agent` | `ticket:read`, `ticket:reply` | Support / Agent |
 | `finance_requester` | `invoice:read`, `invoice:create` | Finance / Clerk |
@@ -81,11 +81,11 @@ Permission đặt tên theo dạng `resource:action`, biểu diễn hành độn
 | `iam_operator` | `identity:assign` | Security / IAM Operator |
 | `iam_reviewer` | `identity:review` | Security / IAM Reviewer |
 
-Chức danh **không phải role**. Chức danh từ HR được ánh xạ qua *job-role mapping*, ví dụ `Engineering|Developer → employee + engineering_reader`. Không gán quyền trực tiếp bằng email, cũng không tin trường `requested_role` do client gửi.
+Job titles are **not roles**. HR job titles are mapped via *job-role mapping*, e.g., `Engineering|Developer → employee + engineering_reader`. Never assign permissions directly by email, and never trust a client-supplied `requested_role` field.
 
-### 2.3. Quy tắc gán vai trò theo HR
+### 2.3. HR-Driven Role Assignment Rules
 
-| Department | Job title | Roles theo chính sách |
+| Department | Job Title | Policy Roles |
 |---|---|---|
 | Engineering | Developer | `employee`, `engineering_reader` |
 | Support | Agent | `employee`, `support_agent` |
@@ -94,49 +94,49 @@ Chức danh **không phải role**. Chức danh từ HR được ánh xạ qua *
 | Security | IAM Operator | `employee`, `iam_operator` |
 | Security | IAM Reviewer | `employee`, `iam_reviewer` |
 
-Chỉ gán role sau khi nguồn HR/approval được xác thực và đã tới thời điểm bắt đầu. Tài khoản `PENDING_START` hoặc `DISABLED` không có role hiệu lực. Mọi ngoại lệ (ví dụ được thêm quyền tạm thời) cần yêu cầu riêng có owner, phê duyệt, thời hạn và lịch thu hồi; bài lab chủ động **không** hỗ trợ ngoại lệ tự phát.
+Roles are assigned only after the HR/approval source is verified and the start date has arrived. `PENDING_START` or `DISABLED` accounts have no effective roles. Any exception (e.g., temporary extra access) requires a separate request with an owner, approval, expiration, and revocation schedule; the lab intentionally does **not** support ad-hoc exceptions.
 
 ### 2.4. Separation of Duties (SoD)
 
-| Cặp role xung đột | Vì sao cần chặn? |
+| Conflicting Role Pair | Why Block It? |
 |---|---|
-| `finance_requester` + `finance_approver` | Một người không được vừa tạo vừa phê duyệt yêu cầu theo cùng mô hình nghiệp vụ |
-| `iam_operator` + `iam_reviewer` | Người gán quyền không tự đóng vai kiểm soát/đánh giá độc lập |
+| `finance_requester` + `finance_approver` | One person must not both create and approve requests under the same business model |
+| `iam_operator` + `iam_reviewer` | The person granting permissions must not act as the independent control/reviewer |
 
-Đây là **Static SoD (SSD)**: từ chối ngay khi cấu hình assignment chứa hai role xung đột. Ở mức thao tác còn có **Dynamic SoD (DSD)**: dù người dùng có role phê duyệt hợp lệ, vẫn không được phê duyệt **hóa đơn do chính mình tạo**. Tương tự, IAM operator không được tự gán role cho bản thân. Đây là điều kiện trên một hành động cụ thể, vượt ra ngoài ma trận RBAC thuần túy.
+This is **Static SoD (SSD)**: reject immediately when an assignment configuration contains two conflicting roles. At the operation level, there is also **Dynamic SoD (DSD)**: even when a user holds a valid approval role, they still cannot approve **an invoice they created themselves**. Similarly, an IAM operator cannot self-assign roles. These are per-action conditions beyond a pure RBAC matrix.
 
-## 3. Kiến trúc và quy trình ra quyết định
+## 3. Architecture and Decision Flow
 
 ```mermaid
 flowchart TD
-  A["API yêu cầu thao tác"] --> B{"Subject hợp lệ và ACTIVE?"}
-  B -- Không --> DENY["DENY + lý do"]
-  B -- Có --> C{"Đã tới start_date?"}
-  C -- Không --> DENY
-  C -- Có --> D{"Tenant subject = tenant tài nguyên?"}
-  D -- Không --> DENY
-  D -- Có --> E{"Role hiện tại có permission?"}
-  E -- Không --> DENY
-  E -- Có --> F{"MFA cho permission nhạy cảm?"}
-  F -- Không --> DENY
-  F -- Có --> G{"Thoả SoD động và điều kiện tài nguyên?"}
-  G -- Không --> DENY
-  G -- Có --> ALLOW["ALLOW + audit"]
+  A["API requests operation"] --> B{"Subject valid and ACTIVE?"}
+  B -- No --> DENY["DENY + reason"]
+  B -- Yes --> C{"start_date reached?"}
+  C -- No --> DENY
+  C -- Yes --> D{"Subject tenant = resource tenant?"}
+  D -- No --> DENY
+  D -- Yes --> E{"Current roles grant permission?"}
+  E -- No --> DENY
+  E -- Yes --> F{"MFA for sensitive permission?"}
+  F -- No --> DENY
+  F -- Yes --> G{"Satisfies dynamic SoD & resource rules?"}
+  G -- No --> DENY
+  G -- Yes --> ALLOW["ALLOW + audit"]
 ```
 
-**Deny by default:** bất kỳ subject, role, permission, tenant hoặc thuộc tính bắt buộc nào không xác định đều bị từ chối. Không suy rằng có role `employee` thì được truy cập mọi tài nguyên cùng tenant; ứng dụng còn phải kiểm tra phạm vi đối tượng (repository, queue, hóa đơn, mức tiền, v.v.).
+**Deny by default:** any undefined subject, role, permission, tenant, or required attribute is denied. Do not infer that holding the `employee` role grants access to every resource in the same tenant; applications must still check object-level scope (repository, queue, invoice, dollar limit, etc.).
 
-### Ranh giới tin cậy
+### Trust Boundaries
 
-- **Nguồn của role assignment:** dữ liệu HR được xác thực, phê duyệt và quy tắc IAM; không lấy role từ request HTTP của người dùng.
-- **Nguồn của tenant tài nguyên và owner:** tài nguyên đã truy vấn bởi backend tin cậy, không lấy chuỗi người gọi tự khai ở production.
-- **Nguồn của MFA:** assertion/claims từ session hoặc IdP đã xác minh, không tin nút checkbox hay cờ do client truyền.
-- **Nguồn của trạng thái:** identity registry cập nhật từ Joiner–Mover–Leaver, có kiểm soát version và kiểm toán.
-- **Điểm thực thi:** ứng dụng/API (PEP) thực thi kết quả của PDP. Token/nhóm SSO có thể trễ khi role thay đổi; quyền nhạy cảm cần kiểm tra trạng thái hiện hành hoặc session có thời hạn phù hợp.
+- **Source of role assignments:** verified HR data, approvals, and IAM rules; never take roles from a user's HTTP request.
+- **Source of resource tenant and owner:** resources queried by a trusted backend, never trust caller-asserted strings in production.
+- **Source of MFA:** verified assertions/claims from the session or IdP, never trust a UI checkbox or client-passed flag.
+- **Source of state:** identity registry updated from Joiner–Mover–Leaver with version control and auditing.
+- **Enforcement point:** the application/API (PEP) enforces the PDP's decision. SSO tokens/groups can lag when roles change; sensitive permissions must check current state or enforce appropriately short session lifetimes.
 
-## 4. Tạo bộ dữ liệu chính sách
+## 4. Creating the Policy Dataset
 
-Bài này dùng một file JSON tự chứa, thay vì triển khai IdP thật. Tạo thư mục lab riêng:
+This lab uses a self-contained JSON file instead of deploying a real IdP. Create a dedicated lab directory:
 
 ```text
 iam-rbac-lab/
@@ -144,7 +144,7 @@ iam-rbac-lab/
 └── rbac_lab.py
 ```
 
-Lưu nội dung sau vào `rbac-policy.json`. Tên, email và subject đều là **dữ liệu giả**; `example.test` không phải tên miền email sử dụng thật.
+Save the following content into `rbac-policy.json`. Names, emails, and subjects are all **dummy data**; `example.test` is not a real email domain.
 
 ```json
 {
@@ -282,16 +282,16 @@ Lưu nội dung sau vào `rbac-policy.json`. Tên, email và subject đều là 
 }
 ```
 
-**Đọc dữ liệu trước khi code:** `sub-100001` là lập trình viên thuộc `tenant-a`, trong khi `sub-200001` có cùng job role nhưng thuộc `tenant-b`. Role giống nhau **không** cho phép truy cập chéo tenant. `sub-100007` chưa bắt đầu làm việc và `sub-100008` đã bị vô hiệu hóa nên không có role hiệu lực.
+**Reading the data before coding:** `sub-100001` is a developer in `tenant-a`, whereas `sub-200001` has the same job role in `tenant-b`. Having the same role does **not** grant cross-tenant access. `sub-100007` has not started work yet and `sub-100008` is disabled, so neither holds effective roles.
 
-## 5. Viết công cụ kiểm tra RBAC/ABAC
+## 5. Writing the RBAC/ABAC Checker Tool
 
-Tạo file `rbac_lab.py`. Công cụ hỗ trợ ba thao tác:
+Create `rbac_lab.py`. The tool supports four operations:
 
-- `validate`: kiểm tra cấu trúc policy, permission hợp lệ, assignment theo HR, uniqueness và Static SoD.
-- `matrix`: in permission hiệu lực dự kiến của từng role (để review).
-- `check`: quyết định ALLOW/DENY cho một subject, permission, tenant và điều kiện thao tác; in kèm lý do và timestamp UTC.
-- `review`: in các assignment để chuẩn bị access certification.
+- `validate`: verifies policy structure, valid permissions, HR-aligned assignments, uniqueness, and Static SoD.
+- `matrix`: prints the expected effective permissions of each role (for review).
+- `check`: returns an ALLOW/DENY decision for a subject, permission, tenant, and operation conditions; prints reason and UTC timestamp.
+- `review`: prints assignments to prepare for access certification.
 
 ```python
 import argparse
@@ -323,7 +323,7 @@ def require(condition, message):
 
 
 def unique_object(pairs):
-    """Từ chối key JSON trùng; không âm thầm lấy giá trị cuối."""
+    """Reject duplicate JSON keys; do not silently take the last value."""
     result = {}
     for key, value in pairs:
         if key in result:
@@ -479,7 +479,7 @@ def decide(policy, args):
     if args.permission in policy["sensitive_permissions"] and not args.mfa:
         return "DENY", "MFA_REQUIRED"
 
-    # Dynamic SoD: thuộc tính resource cần đến từ backend tin cậy.
+    # Dynamic SoD: resource attributes must come from a trusted backend.
     if args.permission == "invoice:approve":
         if not args.owner:
             return "DENY", "MISSING_INVOICE_OWNER"
@@ -537,8 +537,8 @@ def main():
     check.add_argument("--permission", required=True)
     check.add_argument("--resource-tenant", required=True)
     check.add_argument("--mfa", action="store_true")
-    check.add_argument("--owner", help="Người tạo hóa đơn: identity_id")
-    check.add_argument("--target", help="Đối tượng được gán role: identity_id")
+    check.add_argument("--owner", help="Invoice creator: identity_id")
+    check.add_argument("--target", help="Role assignment target: identity_id")
     args = parser.parse_args()
 
     policy = load(args.policy)
@@ -571,12 +571,12 @@ if __name__ == "__main__":
         sys.exit(2)
 ```
 
-**Ranh giới triển khai:** Đây là bộ đánh giá chính sách phục vụ giáo dục, không phải authorization server production. Nó đọc file policy tin cậy trên đĩa, chưa xác minh token/claim, không cấp phát account SCIM, không giao tiếp IdP, không lưu audit bất biến và không truy vấn thuộc tính tài nguyên từ backend. Vì vậy các cờ `--mfa`, `--owner`, `--resource-tenant`, `--target` chỉ dành cho mô phỏng: trong ứng dụng thật, các thuộc tính đó phải được lấy từ dữ liệu đã kiểm chứng. Riêng `identity:assign` ở đây mới kiểm tra **quyền truy cập chức năng quản trị**; để thực sự gán một role còn phải xác minh role được phép gán, tình trạng phê duyệt, SoD của người nhận và ghi audit bằng quy trình quản trị riêng.
+**Implementation boundaries:** This is an educational policy evaluator, not a production authorization server. It reads a trusted policy file from disk, does not verify tokens/claims, does not provision SCIM accounts, does not talk to an IdP, does not store immutable audit logs, and does not query resource attributes from a backend. Therefore, `--mfa`, `--owner`, `--resource-tenant`, and `--target` are for simulation only: in a real application, those attributes must come from verified data. Specifically, `identity:assign` here only checks **administrative feature access**; actually assigning a role also requires verifying allowed roles, approval status, recipient SoD, and audit logging in a separate administrative workflow.
 
 
-## 6. Chạy thử và giải thích quyết định
+## 6. Running Tests and Explaining Decisions
 
-Chạy lệnh từ thư mục lab chứa `rbac-policy.json` và `rbac_lab.py`:
+Run commands from the lab directory containing `rbac-policy.json` and `rbac_lab.py`:
 
 ```bash
 python rbac_lab.py validate
@@ -584,128 +584,128 @@ python rbac_lab.py matrix
 python rbac_lab.py review
 ```
 
-Kết quả `validate` với chính sách mẫu:
+Result of `validate` on the sample policy:
 
 ```text
 POLICY_VALID: rbac-lab-v1; identities=9; roles=7
 ```
 
-`matrix` phải liệt kê chính xác bảy role và các permission đã khai báo. `review` in chín bản ghi JSON: người ACTIVE có role/permission tương ứng; người `PENDING_START` hoặc `DISABLED` có danh sách permission hiệu lực rỗng. Các bản ghi thuộc tenant-a và tenant-b phải phân biệt.
+`matrix` must list all seven roles and their declared permissions accurately. `review` prints nine JSON records: ACTIVE users have their corresponding roles/permissions; `PENDING_START` or `DISABLED` users have an empty effective permission list. Records for `tenant-a` and `tenant-b` must remain distinct.
 
-### 6.1. Role phù hợp: cho phép
+### 6.1. Matching Role: Allowed
 
-Lập trình viên đọc repository trong tenant của mình:
+A developer reads a repository in their own tenant:
 
 ```bash
 python rbac_lab.py check --subject sub-100001 --permission repo:read --resource-tenant tenant-a
 ```
 
-Kiểm tra đầu ra JSON có `decision: "ALLOW"` và `reason: "POLICY_SATISFIED"`. Không cần MFA ở lệnh này vì `repo:read` không nằm trong `sensitive_permissions` của chính sách lab; ứng dụng thật vẫn phải kiểm tra phạm vi repository cụ thể và có thể áp dụng điều kiện cao hơn.
+Verify the JSON output has `decision: "ALLOW"` and `reason: "POLICY_SATISFIED"`. MFA is not required here because `repo:read` is not in `sensitive_permissions` of the lab policy; a real application must still verify specific repository scope and may enforce stricter conditions.
 
-Nhân viên hỗ trợ trả lời ticket:
+A support agent replies to a ticket:
 
 ```bash
 python rbac_lab.py check --subject sub-100002 --permission ticket:reply --resource-tenant tenant-a
 ```
 
-Mong đợi `ALLOW`. Người lập trình viên thử quyền này sẽ bị từ chối:
+Expected: `ALLOW`. A developer attempting this permission will be denied:
 
 ```bash
 python rbac_lab.py check --subject sub-100001 --permission ticket:reply --resource-tenant tenant-a
 ```
 
-Mong đợi `DENY` với lý do `ROLE_DOES_NOT_GRANT_PERMISSION`.
+Expected: `DENY` with reason `ROLE_DOES_NOT_GRANT_PERMISSION`.
 
-### 6.2. Người có role không đồng nghĩa được truy cập mọi tenant
+### 6.2. Holding a Role Does Not Mean Cross-Tenant Access
 
-Cùng một role `engineering_reader` xuất hiện ở cả hai tenant. Hãy chạy:
+The same `engineering_reader` role appears in both tenants. Run:
 
 ```bash
 python rbac_lab.py check --subject sub-100001 --permission repo:read --resource-tenant tenant-b
 python rbac_lab.py check --subject sub-200001 --permission repo:read --resource-tenant tenant-b
 ```
 
-Kết quả lần lượt là:
+The respective outputs are:
 
-| Subject | Resource tenant | Quyết định |
+| Subject | Resource Tenant | Decision |
 |---|---|---|
 | `sub-100001` (tenant-a) | `tenant-b` | `DENY: TENANT_MISMATCH` |
 | `sub-200001` (tenant-b) | `tenant-b` | `ALLOW: POLICY_SATISFIED` |
 
-**Điểm cần nhớ:** Role quyết định loại thao tác được phép. Tenant và quyền trên tài nguyên cụ thể vẫn phải được kiểm tra ở nơi thực thi.
+**Key takeaway:** Roles decide which action types are allowed. Tenant and object-level resource permissions must still be enforced at the policy enforcement point.
 
-### 6.3. Trạng thái Joiner và Leaver
+### 6.3. Joiner and Leaver States
 
 ```bash
 python rbac_lab.py check --subject sub-100007 --permission ticket:read --resource-tenant tenant-a
 python rbac_lab.py check --subject sub-100008 --permission invoice:create --resource-tenant tenant-a
 ```
 
-Cả hai trả `DENY: LIFECYCLE_NOT_ACTIVE`. `sub-100007` chưa tới ngày bắt đầu, còn `sub-100008` đã bị disable. Việc xóa role hiệu lực ở policy chưa tự động thu hồi token hay quyền downstream; quy trình Leaver phải gửi yêu cầu thu hồi tới IdP và các ứng dụng, rồi đối soát.
+Both return `DENY: LIFECYCLE_NOT_ACTIVE`. `sub-100007` has not reached their start date, while `sub-100008` has been disabled. Removing effective roles in policy does not automatically revoke tokens or downstream permissions; the Leaver workflow must send revocation requests to the IdP and applications, then reconcile.
 
-### 6.4. MFA và Dynamic SoD khi phê duyệt hóa đơn
+### 6.4. MFA and Dynamic SoD When Approving Invoices
 
-Người có role `finance_approver` là `sub-100004`. Giả sử hóa đơn do `sub-100003` tạo trong tenant-a:
+The user with the `finance_approver` role is `sub-100004`. Suppose an invoice was created by `sub-100003` in `tenant-a`:
 
 ```bash
-# Thiếu MFA => DENY.
+# Missing MFA => DENY.
 python rbac_lab.py check --subject sub-100004 --permission invoice:approve --resource-tenant tenant-a --owner sub-100003
 
-# Có MFA, người tạo khác người duyệt => ALLOW.
+# With MFA, creator differs from approver => ALLOW.
 python rbac_lab.py check --subject sub-100004 --permission invoice:approve --resource-tenant tenant-a --owner sub-100003 --mfa
 
-# Có MFA nhưng người tạo cũng là người duyệt => DENY.
+# With MFA, but creator is also the approver => DENY.
 python rbac_lab.py check --subject sub-100004 --permission invoice:approve --resource-tenant tenant-a --owner sub-100004 --mfa
 ```
 
-Thứ tự kết quả: `MFA_REQUIRED`, `POLICY_SATISFIED`, `SELF_APPROVAL_FORBIDDEN`. Trường `--owner` trong lab biểu diễn ID người tạo hóa đơn đã lấy từ dữ liệu tài nguyên tin cậy. Trong hệ thống thật, không cho người dùng tự khai một owner khác để vượt SoD.
+Result sequence: `MFA_REQUIRED`, `POLICY_SATISFIED`, `SELF_APPROVAL_FORBIDDEN`. The `--owner` flag in the lab represents the invoice creator ID fetched from trusted resource data. In real systems, never let users self-declare a different owner to bypass SoD.
 
-Lưu ý: Lab mới kiểm tra *ai được phê duyệt về mặt quyền*. Backend vẫn phải xác minh trạng thái hóa đơn, hạn mức, phiên bản giao dịch, tình trạng phê duyệt trước đó và không cho replay gây phê duyệt trùng.
+Note: The lab only checks *who is permitted to approve from a permission perspective*. The backend must still verify invoice state, monetary limits, transaction version, prior approval state, and prevent replays from causing duplicate approvals.
 
-### 6.5. Quyền quản trị IAM và tự gán role
+### 6.5. IAM Admin Privileges and Self-Granting Roles
 
 ```bash
-# Operator chưa chứng minh MFA => DENY.
+# Operator without verified MFA => DENY.
 python rbac_lab.py check --subject sub-100005 --permission identity:assign --resource-tenant tenant-a --target sub-100004
 
-# Có MFA nhưng cố gán role cho chính mình => DENY.
+# With MFA, but attempting to grant role to self => DENY.
 python rbac_lab.py check --subject sub-100005 --permission identity:assign --resource-tenant tenant-a --target sub-100005 --mfa
 
-# Có MFA, target thuộc tenant khác => DENY.
+# With MFA, target in another tenant => DENY.
 python rbac_lab.py check --subject sub-100005 --permission identity:assign --resource-tenant tenant-a --target sub-200001 --mfa
 
-# Truy cập chức năng quản trị cho một target ACTIVE cùng tenant => ALLOW.
+# Admin feature access for an ACTIVE target in the same tenant => ALLOW.
 python rbac_lab.py check --subject sub-100005 --permission identity:assign --resource-tenant tenant-a --target sub-100004 --mfa
 ```
 
-Các lý do theo thứ tự: `MFA_REQUIRED`, `SELF_ROLE_GRANT_FORBIDDEN`, `UNKNOWN_OR_CROSS_TENANT_TARGET`, `POLICY_SATISFIED`. Quyết định cuối cùng **chỉ cho phép đi vào workflow gán role**, chưa phải một lệnh gán role được thực thi. Service quản trị phải tiếp tục kiểm tra role muốn gán, tính phù hợp với job mapping, xung đột SoD, ticket phê duyệt và log trước khi thay đổi.
+Reasons in order: `MFA_REQUIRED`, `SELF_ROLE_GRANT_FORBIDDEN`, `UNKNOWN_OR_CROSS_TENANT_TARGET`, `POLICY_SATISFIED`. The final decision **only permits entering the role-assignment workflow**, not executing a role grant directly. The admin service must further validate the target role, job-mapping fit, SoD conflicts, approval ticket, and logging before modifying anything.
 
-### 6.6. Đối chiếu expected và actual
+### 6.6. Expected vs. Actual Comparison
 
-| Ca | Quyết định đúng | Lý do |
+| Case | Correct Decision | Reason |
 |---|---|---|
-| Developer đọc repository tenant của mình | ALLOW | Role engineering_reader có repo:read |
-| Developer trả lời ticket | DENY | Không có ticket:reply |
-| Developer tenant-a đọc tài nguyên tenant-b | DENY | TENANT_MISMATCH |
-| Finance Manager duyệt hóa đơn, không MFA | DENY | MFA_REQUIRED |
-| Finance Manager duyệt hóa đơn người khác, có MFA | ALLOW | Thỏa RBAC và điều kiện owner |
-| Finance Manager duyệt hóa đơn của mình | DENY | SELF_APPROVAL_FORBIDDEN |
-| IAM Operator tự gán quyền | DENY | SELF_ROLE_GRANT_FORBIDDEN |
-| IAM Operator thao tác cho target ở tenant khác | DENY | UNKNOWN_OR_CROSS_TENANT_TARGET |
-| Nhân viên chưa bắt đầu làm việc | DENY | LIFECYCLE_NOT_ACTIVE |
-| Nhân viên đã nghỉ việc | DENY | LIFECYCLE_NOT_ACTIVE |
+| Developer reads own tenant's repository | ALLOW | Role `engineering_reader` has `repo:read` |
+| Developer replies to ticket | DENY | Lacks `ticket:reply` |
+| `tenant-a` developer reads `tenant-b` resource | DENY | `TENANT_MISMATCH` |
+| Finance Manager approves invoice without MFA | DENY | `MFA_REQUIRED` |
+| Finance Manager approves another's invoice with MFA | ALLOW | Satisfies RBAC and owner condition |
+| Finance Manager approves own invoice | DENY | `SELF_APPROVAL_FORBIDDEN` |
+| IAM Operator self-grants permission | DENY | `SELF_ROLE_GRANT_FORBIDDEN` |
+| IAM Operator acts on target in another tenant | DENY | `UNKNOWN_OR_CROSS_TENANT_TARGET` |
+| Employee before start date | DENY | `LIFECYCLE_NOT_ACTIVE` |
+| Departed employee | DENY | `LIFECYCLE_NOT_ACTIVE` |
 
-## 7. Bài tập Mover: đổi vai trò và thu hồi quyền cũ
+## 7. Mover Exercise: Changing Roles and Revoking Old Permissions
 
-Giả sử `sub-100001` chuyển từ **Engineering / Developer** sang **Support / Agent**. Kết quả phải được tính từ nguồn HR mới đã được phê duyệt:
+Suppose `sub-100001` transfers from **Engineering / Developer** to **Support / Agent**. The resulting state must be computed from the new approved HR source:
 
-| Trạng thái | Department / Job title | Role hiệu lực | Permission hiệu lực |
+| State | Department / Job Title | Effective Roles | Effective Permissions |
 |---|---|---|---|
-| Trước Mover | Engineering / Developer | `employee`, `engineering_reader` | `portal:view`, `repo:read` |
-| Sau Mover | Support / Agent | `employee`, `support_agent` | `portal:view`, `ticket:read`, `ticket:reply` |
-| Quyền phải thu hồi | — | `engineering_reader` | `repo:read` |
+| Before Mover | Engineering / Developer | `employee`, `engineering_reader` | `portal:view`, `repo:read` |
+| After Mover | Support / Agent | `employee`, `support_agent` | `portal:view`, `ticket:read`, `ticket:reply` |
+| Permissions to revoke | — | `engineering_reader` | `repo:read` |
 
-Sao chép `rbac-policy.json` sang `rbac-policy-mover.json` trong thư mục lab bằng trình soạn thảo hoặc chức năng sao chép tệp của hệ điều hành. Với **đúng bản ghi có `identity_id="sub-100001"`**, thay:
+Copy `rbac-policy.json` to `rbac-policy-mover.json` in the lab directory using an editor or OS file copy. For **only the record with `identity_id="sub-100001"`**, change:
 
 ```json
 {
@@ -715,9 +715,9 @@ Sao chép `rbac-policy.json` sang `rbac-policy-mover.json` trong thư mục lab 
 }
 ```
 
-Đây là **các trường cần thay**, không phải toàn bộ object: giữ nguyên `identity_id`, `employee_id`, `tenant_id`, `work_email`, `start_date` và `state`. Cập nhật `version` của bản sao thành `rbac-lab-v2-mover`.
+These are **the fields to change**, not the entire object: keep `identity_id`, `employee_id`, `tenant_id`, `work_email`, `start_date`, and `state` unchanged. Update the copy's `version` to `rbac-lab-v2-mover`.
 
-Sau đó chạy:
+Then run:
 
 ```bash
 python rbac_lab.py --policy rbac-policy-mover.json validate
@@ -725,22 +725,22 @@ python rbac_lab.py --policy rbac-policy-mover.json check --subject sub-100001 --
 python rbac_lab.py --policy rbac-policy-mover.json check --subject sub-100001 --permission ticket:reply --resource-tenant tenant-a
 ```
 
-Mong đợi: policy hợp lệ; `repo:read` trả `DENY: ROLE_DOES_NOT_GRANT_PERMISSION`; `ticket:reply` trả `ALLOW`. Nếu chỉ thêm `support_agent` mà quên xóa `engineering_reader`, trình kiểm tra sẽ báo `ROLE_DRIFT_FROM_HR`. Đó là dấu hiệu **quyền tồn dư**.
+Expected: policy valid; `repo:read` returns `DENY: ROLE_DOES_NOT_GRANT_PERMISSION`; `ticket:reply` returns `ALLOW`. If you add `support_agent` but forget to remove `engineering_reader`, the validator reports `ROLE_DRIFT_FROM_HR`. That is a sign of **residual access**.
 
-Trong production, sau khi cập nhật desired-state:
+In production, after updating desired state:
 
-1. Gỡ nhóm IdP/SCIM hoặc vai trò ứng dụng đại diện `engineering_reader`; chặn request không còn đủ quyền ngay ở điểm thực thi.
-2. Cấp `support_agent` và chỉ những quyền mới đã được duyệt.
-3. Đối soát thực tế ở repository, hệ thống ticket, SSO session và các quyền cấp trực tiếp.
-4. Ghi bằng chứng actor, phiếu HR, quyền cũ/mới, thời điểm và ACK từ từng ứng dụng.
+1. Remove the IdP/SCIM group or application role representing `engineering_reader`; block unauthorized requests immediately at the enforcement point.
+2. Provision `support_agent` and only the newly approved permissions.
+3. Reconcile actual state in repositories, the ticketing system, SSO sessions, and direct grants.
+4. Record evidence of actor, HR ticket, old/new permissions, timestamps, and ACKs from each application.
 
-Nếu ứng dụng cho phép cập nhật membership qua SCIM Group, việc thu hồi có thể là PATCH với `op: remove` cho thành viên chính xác. Phải dùng **ID Group và User thật** của provider; đừng suy từ tên nhóm hoặc email. Việc gỡ nhóm IdP có thể chưa chấm dứt mọi phiên đang hoạt động nên vẫn cần chính sách re-evaluation/revocation.
+If an application supports membership updates via SCIM Groups, revocation can be a PATCH with `op: remove` for the exact member. Use the provider's **real Group and User IDs**; never guess from group names or emails. Removing an IdP group may not terminate active sessions, so session re-evaluation/revocation policies are still needed.
 
-## 8. Bài tập Leaver và Joiner
+## 8. Leaver and Joiner Exercises
 
-### 8.1. Leaver: deny và thu hồi
+### 8.1. Leaver: Deny and Revoke
 
-Tạo bản sao `rbac-policy-leaver.json` từ policy ban đầu, đặt `sub-100003` (Finance Clerk) thành:
+Create a copy `rbac-policy-leaver.json` from the original policy, setting `sub-100003` (Finance Clerk) to:
 
 ```json
 {
@@ -749,18 +749,18 @@ Tạo bản sao `rbac-policy-leaver.json` từ policy ban đầu, đặt `sub-10
 }
 ```
 
-Giữ nguyên các trường khác, đổi `version` để ghi dấu policy revision. Sau đó:
+Keep other fields unchanged and update `version` to mark the policy revision. Then run:
 
 ```bash
 python rbac_lab.py --policy rbac-policy-leaver.json validate
 python rbac_lab.py --policy rbac-policy-leaver.json check --subject sub-100003 --permission invoice:create --resource-tenant tenant-a
 ```
 
-Bộ kiểm tra phải báo policy hợp lệ rồi trả `DENY: LIFECYCLE_NOT_ACTIVE`. Trong doanh nghiệp, **Leaver chưa hoàn tất chỉ nhờ sửa tệp policy**. Cần disable tài khoản tại IdP, chặn SSO, thu hồi refresh/access token và phiên khi có thể, gỡ group/entitlement tại ứng dụng, hủy key/credential, kiểm tra account dịch vụ có liên quan và đối soát sau thu hồi.
+The checker must report the policy valid and return `DENY: LIFECYCLE_NOT_ACTIVE`. In enterprise environments, **Leaver is not finished just by editing a policy file**. You must disable the account at the IdP, block SSO, revoke refresh/access tokens and sessions where possible, remove application groups/entitlements, invalidate keys/credentials, inspect related service accounts, and reconcile after revocation.
 
-### 8.2. Joiner: quyền có điều kiện theo ngày bắt đầu
+### 8.2. Joiner: Start-Date Conditional Access
 
-`sub-100007` đang `PENDING_START` với ngày `2099-01-01`, role rỗng. Đây là trạng thái đúng cho Joiner đã duyệt nhưng chưa tới ngày hiệu lực. Khi thời điểm đến và HR vẫn xác nhận hợp lệ, quy trình mới chuyển sang:
+`sub-100007` is `PENDING_START` with date `2099-01-01` and empty roles. This is the correct state for an approved Joiner whose start date has not arrived. When the date arrives and HR confirms validity, the workflow transitions to:
 
 ```json
 {
@@ -769,144 +769,144 @@ Bộ kiểm tra phải báo policy hợp lệ rồi trả `DENY: LIFECYCLE_NOT_A
 }
 ```
 
-Bộ kiểm tra không có cờ giả lập đồng hồ; nó dùng ngày UTC thật, nên **không đổi trạng thái của subject tương lai trong file chính sách để ép test PASS**. Để kiểm tra tình huống Joiner đã đến hạn, tạo thêm subject mới có `start_date` trong quá khứ, `state=ACTIVE` và role đúng mapping, rồi chạy `validate`/`check`. Việc kích hoạt phải đến từ nguồn HR và scheduler đáng tin cậy ở production.
+The checker has no mock clock flag; it uses real UTC dates, so **do not modify the future subject's state in the policy file to force a test PASS**. To test a due Joiner scenario, create a new subject with a past `start_date`, `state=ACTIVE`, and mapped roles, then run `validate`/`check`. Activation in production must come from trusted HR sources and schedulers.
 
-## 9. Kiểm tra SoD và sai lệch chính sách
+## 9. Testing SoD and Policy Drift
 
-Tạo bản sao file chính sách cho từng kiểm thử. Chỉ sửa bản sao, chạy lệnh `validate`, ghi kết quả, sau đó phục hồi bản sao hoặc tạo bản mới cho ca tiếp theo.
+Create a copy of the policy file for each test. Modify only the copy, run `validate`, record the result, then restore the copy or create a fresh one for the next test.
 
-| Thử nghiệm | Cách sửa / yêu cầu | Kết quả mong đợi |
+| Test | Modification / Request | Expected Result |
 |---|---|---|
-| Gán role xung đột | Thêm `finance_approver` vào role của `sub-100003` đang có `finance_requester` | `SOD_CONFLICT` |
-| Vừa gán role vừa review | Thêm `iam_reviewer` vào `sub-100005` đang là `iam_operator` | `SOD_CONFLICT` |
-| Role sai chức danh HR | Đổi role của Developer thành `support_agent` và giữ Department/Job title | `ROLE_DRIFT_FROM_HR` |
-| Người DISABLED vẫn có role | Thêm `finance_requester` cho `sub-100008` | `INACTIVE_WITH_ROLES` |
-| Job role trỏ role không tồn tại | Trong `job_roles` thêm `fake_admin` | `UNKNOWN_ROLE_IN_MAPPING` |
-| Role chứa permission không trong catalog | Trong `engineering_reader` thêm `system:root` | `UNKNOWN_PERMISSION_IN_ROLE` |
-| Permission gán trùng trong một role | Lặp lại `repo:read` trong mảng của `engineering_reader` | `DUPLICATE_ITEM` |
-| Tenant ngoài phạm vi lab | Đổi `tenant_id` thành `tenant-x` | `INVALID_TENANT` |
-| ID nhân sự trùng trong tenant | Nhân bản `employee_id` của người khác cùng tenant, giữ subject khác | `DUPLICATE_EMPLOYEE_IN_TENANT` |
-| Key JSON trùng | Đặt hai key `"state"` trong cùng object | `DUPLICATE_JSON_KEY` |
-| Subject không tồn tại | Dùng `--subject sub-999999` | `DENY: UNKNOWN_SUBJECT` |
-| Permission không được khai báo | Dùng `--permission database:drop` | `DENY: UNKNOWN_PERMISSION` |
-| Thiếu owner khi duyệt | Finance Manager có MFA nhưng thiếu `--owner` | `DENY: MISSING_INVOICE_OWNER` |
-| Owner thuộc tenant khác | Finance Manager tenant-a duyệt hóa đơn có owner `sub-200001` | `DENY: UNKNOWN_OR_CROSS_TENANT_OWNER` |
+| Conflicting role assignment | Add `finance_approver` to `sub-100003` who holds `finance_requester` | `SOD_CONFLICT` |
+| Both assigning and reviewing roles | Add `iam_reviewer` to `sub-100005` who is `iam_operator` | `SOD_CONFLICT` |
+| Role mismatched with HR title | Change Developer's role to `support_agent` while keeping Department/Job title | `ROLE_DRIFT_FROM_HR` |
+| DISABLED user still has roles | Add `finance_requester` to `sub-100008` | `INACTIVE_WITH_ROLES` |
+| Job mapping points to nonexistent role | Add `fake_admin` in `job_roles` | `UNKNOWN_ROLE_IN_MAPPING` |
+| Role contains unlisted permission | Add `system:root` to `engineering_reader` | `UNKNOWN_PERMISSION_IN_ROLE` |
+| Duplicate permission in a role | Repeat `repo:read` in `engineering_reader` array | `DUPLICATE_ITEM` |
+| Out-of-scope tenant | Change `tenant_id` to `tenant-x` | `INVALID_TENANT` |
+| Duplicate employee ID in tenant | Duplicate another user's `employee_id` in same tenant with different subject | `DUPLICATE_EMPLOYEE_IN_TENANT` |
+| Duplicate JSON key | Put two `"state"` keys in the same object | `DUPLICATE_JSON_KEY` |
+| Nonexistent subject | Use `--subject sub-999999` | `DENY: UNKNOWN_SUBJECT` |
+| Undeclared permission | Use `--permission database:drop` | `DENY: UNKNOWN_PERMISSION` |
+| Missing owner on approval | Finance Manager with MFA without `--owner` | `DENY: MISSING_INVOICE_OWNER` |
+| Owner in different tenant | `tenant-a` Finance Manager approves invoice owned by `sub-200001` | `DENY: UNKNOWN_OR_CROSS_TENANT_OWNER` |
 
-**Giải thích lỗi:** Công cụ tải và kiểm tra *toàn bộ policy* trước khi trả quyết định. Nếu file chứa assignment sai hoặc SoD xung đột, công cụ kết thúc với `POLICY_ERROR` và mã thoát 2, thay vì cho phép một phần chính sách không hợp lệ. Khi dữ liệu hợp lệ nhưng yêu cầu không đủ điều kiện, nó in `DENY`. Phân biệt hai trường hợp khi ghi báo cáo.
+**Error explanation:** The tool loads and validates the *entire policy* before returning decisions. If the file contains invalid assignments or SoD conflicts, the tool exits with `POLICY_ERROR` and exit code 2 rather than partially permitting an invalid policy. When the policy is valid but the request fails conditions, it outputs `DENY`. Distinguish both cases in your report.
 
-### Điểm yếu cố ý để thảo luận
+### Intentional Weakness for Discussion
 
-Có thể sửa cả `permission_catalog` và `role_permissions` để thêm quyền mới, khiến `validate` vẫn PASS nếu cấu trúc nhất quán. Điều đó **không chứng minh** quyền mới được doanh nghiệp phê duyệt. Production cần source-of-truth được kiểm soát, change approval, code review cho policy-as-code, signed/versioned policy, quyền ghi hạn chế và nhật ký thay đổi. Bộ kiểm tra schema chỉ phát hiện cấu hình sai về mặt máy móc, không thể thay thế phê duyệt nghiệp vụ.
+One could edit both `permission_catalog` and `role_permissions` to add a new permission, and `validate` would still PASS if the structure remained consistent. That **does not prove** the new permission is business-approved. Production requires a controlled source-of-truth, change approval, code review for policy-as-code, signed/versioned policies, restricted write permissions, and change logs. A schema checker only catches mechanical misconfigurations, not missing business authorization.
 
-## 10. Access review và bằng chứng kiểm toán
+## 10. Access Review and Audit Evidence
 
-Chạy:
+Run:
 
 ```bash
 python rbac_lab.py review
 ```
 
-Mỗi bản ghi chứa subject, tenant, trạng thái, role hiệu lực, permission và danh sách permission nhạy cảm. Người thực hiện rà soát cần so sánh với HR và quyền **thực tế** đã cấp tại IdP/ứng dụng. Với các bản ghi không còn hợp lệ, phải có hành động thu hồi và xác nhận đã hoàn tất.
+Each record contains subject, tenant, state, effective roles, permissions, and sensitive permissions. Reviewers must compare these against HR and **actual** granted permissions in the IdP/applications. For records no longer valid, revocation actions must be executed and confirmed complete.
 
-Mẫu biểu rà soát:
+Review form template:
 
-| Trường | Ví dụ / ý nghĩa |
+| Field | Example / Meaning |
 |---|---|
-| `review_cycle` | Kỳ rà soát theo chính sách, ví dụ theo quý |
-| `subject_id` / `tenant_id` | Identity được rà soát, tránh khóa theo email |
-| `hr_role` | Department và Job title từ HR đã xác thực |
-| `assigned_roles` | Role hiện tại tại IAM |
-| `effective_permissions` | Quyền tính từ role tại thời điểm rà soát |
-| `actual_entitlements` | Quyền/nhóm trong IdP và từng SaaS |
-| `approval_reference` | Ticket, người phê duyệt, thời hạn nếu có |
-| `review_decision` | Giữ lại / thu hồi / điều tra và lý do |
-| `evidence` | Thời điểm, actor, ACK, kết quả đối soát |
+| `review_cycle` | Review cycle per policy, e.g., quarterly |
+| `subject_id` / `tenant_id` | Identity under review, avoiding email keys |
+| `hr_role` | Department and Job title from verified HR |
+| `assigned_roles` | Current roles in IAM |
+| `effective_permissions` | Permissions computed from roles at review time |
+| `actual_entitlements` | Permissions/groups in the IdP and each SaaS app |
+| `approval_reference` | Ticket, approver, expiration if applicable |
+| `review_decision` | Keep / revoke / investigate and justification |
+| `evidence` | Timestamp, actor, ACK, reconciliation result |
 
-Không đưa mật khẩu, token hay dữ liệu cá nhân không cần thiết vào log. Output JSON của `check` có thời gian UTC và lý do để người học lưu bằng chứng, nhưng **không phải audit log bất biến**. Production nên gửi audit tới hệ thống quản lý log tập trung có giới hạn sửa/xóa, quyền truy cập theo vai trò và chính sách lưu giữ.
+Do not include passwords, tokens, or unnecessary personal data in logs. The JSON output of `check` includes a UTC timestamp and reason for learner evidence, but it is **not an immutable audit log**. Production should forward audit records to a centralized log management system with restricted edit/delete access, role-based read access, and a retention policy.
 
-### Checklist xem xét role
+### Role Review Checklist
 
-- Vai trò có **owner nghiệp vụ** và mô tả mục đích rõ ràng?
-- Mỗi permission có đúng với chức năng công việc và theo nguyên tắc **least privilege**?
-- Có role nào chứa cả quyền tạo và phê duyệt cùng một giao dịch?
-- Role có scope tenant, ứng dụng và tài nguyên? Có quyền quản trị toàn cục không được phê duyệt?
-- Có quyền tạm thời hoặc ngoại lệ đã hết hạn? Có chứng cứ thu hồi?
-- Mover có giữ role cũ? Leaver có còn group, API key hay session?
-- Danh sách tại IAM có khớp thực tế trong IdP/SaaS? Có tài khoản mồ côi?
-- Tài khoản dịch vụ có owner, scope, expiry và lịch rotation riêng?
+- Does the role have a **business owner** and clear purpose description?
+- Does each permission match the job function under **least privilege**?
+- Does any role combine both creation and approval of the same transaction?
+- Are roles scoped by tenant, application, and resource? Are there any unapproved global admin privileges?
+- Are there expired temporary permissions or exceptions? Is there revocation evidence?
+- Do Movers retain old roles? Do Leavers still have groups, API keys, or sessions?
+- Does IAM's list match reality in IdP/SaaS? Are there orphan accounts?
+- Do service accounts have dedicated owners, scopes, expirations, and rotation schedules?
 
-## 11. Tích hợp với IAM, IdP, SCIM, SSO và ABAC
+## 11. Integration with IAM, IdP, SCIM, SSO, and ABAC
 
-### 11.1. Role–Group mapping
+### 11.1. Role–Group Mapping
 
-Khi triển khai, role nội bộ được ánh xạ theo connector:
+In deployment, internal roles map per connector:
 
-| IAM role | Ví dụ nhóm tại IdP/ứng dụng | Yêu cầu triển khai |
+| IAM Role | Example IdP/App Group | Implementation Requirement |
 |---|---|---|
-| `employee` | `iam-employee` | Tài khoản ACTIVE mới được nhận nhóm |
-| `engineering_reader` | `source-repo-readers` | Thu hồi khi chuyển khỏi Engineering |
-| `support_agent` | `support-ticket-agents` | Kiểm soát phạm vi queue tại app |
-| `finance_requester` | `finance-submitters` | Không đi kèm role phê duyệt |
-| `finance_approver` | `finance-approvers` | MFA và chống tự phê duyệt tại API |
-| `iam_operator` | `iam-operators` | Quyền quản trị giới hạn + workflow duyệt |
-| `iam_reviewer` | `iam-access-reviewers` | Chỉ xem dữ liệu kiểm toán cần thiết |
+| `employee` | `iam-employee` | Only ACTIVE accounts receive the group |
+| `engineering_reader` | `source-repo-readers` | Revoke upon leaving Engineering |
+| `support_agent` | `support-ticket-agents` | Enforce queue scope at app |
+| `finance_requester` | `finance-submitters` | Cannot be paired with approver role |
+| `finance_approver` | `finance-approvers` | MFA and self-approval block at API |
+| `iam_operator` | `iam-operators` | Scoped admin rights + approval workflow |
+| `iam_reviewer` | `iam-access-reviewers` | Read-only access to required audit data |
 
-**Group displayName không phải Group ID.** Adapter phải tìm đúng nhóm của tenant/connector, lưu ID tài nguyên do provider cấp và thay đổi membership idempotent. Trong SCIM 2.0, User, Group và việc đăng nhập SSO là những lớp khác nhau; `SCIM PATCH /Groups` chỉ điều chỉnh membership, không tự đảm bảo ứng dụng đã cập nhật mọi quyền hoặc phiên cũ hết hiệu lực.
+**Group displayName is not Group ID.** The adapter must resolve the right group for the tenant/connector, store provider-issued resource IDs, and apply idempotent membership updates. In SCIM 2.0, Users, Groups, and SSO logins are distinct layers; `SCIM PATCH /Groups` only updates membership and does not guarantee applications have refreshed permissions or invalidated old sessions.
 
-### 11.2. Thứ tự thực thi quyền khi Mover và Leaver
+### 11.2. Permission Execution Order During Mover and Leaver
 
 ```mermaid
 sequenceDiagram
-  participant HR as HR nguồn tin cậy
+  participant HR as Authoritative HR
   participant IAM as IAM lifecycle / PDP
-  participant IdP as IdP và SCIM
-  participant App as Ứng dụng / PEP
-  HR->>IAM: Mover hoặc Leaver đã duyệt, có version
-  IAM->>IAM: Tính quyền mới, thu hồi quyền cũ
-  IAM->>App: Deny quyền hết hiệu lực khi có thể
-  IAM->>IdP: Gỡ Group / disable account
-  IdP-->>IAM: ACK hoặc lỗi, remote ID
-  IAM->>App: Đồng bộ entitlement downstream
-  App-->>IAM: Kết quả áp dụng
+  participant IdP as IdP and SCIM
+  participant App as Application / PEP
+  HR->>IAM: Approved, versioned Mover or Leaver
+  IAM->>IAM: Compute new permissions, revoke old permissions
+  IAM->>App: Deny expired permissions where possible
+  IAM->>IdP: Remove Group / disable account
+  IdP-->>IAM: ACK or error, remote ID
+  IAM->>App: Sync downstream entitlements
+  App-->>IAM: Enforcement result
   IAM->>IAM: Reconcile, audit, access review
 ```
 
-Các thay đổi qua nhiều hệ thống có thể hoàn thành không đồng thời. Cần cơ chế **fail closed** cho quyền nhạy cảm, retry có khóa tương quan, hàng đợi lỗi và đối soát đến khi trạng thái thực tế khớp chính sách. Không cho một sự kiện Joiner cũ đến sau Leaver mở lại account: phải kiểm tra version của trạng thái HR và thứ tự sự kiện.
+Changes across multiple systems may not complete atomically. Enforce **fail closed** for sensitive permissions, use correlation-keyed retries, dead-letter queues, and reconciliation until actual state matches policy. Never allow a stale Joiner event arriving after a Leaver to reopen an account: verify HR state version and event ordering.
 
-### 11.3. Tài khoản dịch vụ là đối tượng khác nhân viên
+### 11.3. Service Accounts Are Distinct from Employees
 
-Service account cần vai trò/hạn quyền riêng theo ứng dụng, không xuất phát từ job title của HR. Ví dụ một worker chỉ có `invoice:read` cho một tenant và một API; owner là team hoặc người chịu trách nhiệm, có hạn hết hiệu lực, cơ chế luân phiên secret và thu hồi khi hệ thống ngừng hoạt động. Không cấp vai trò `iam_operator` cho service account chỉ vì cần gọi một API đọc thông tin IAM; hãy thiết kế permission hẹp riêng.
+Service accounts need application-specific roles/permission limits, not HR job titles. For example, a worker only holds `invoice:read` for one tenant and one API; the owner is a responsible team or individual, with an expiration date, secret rotation, and decommission revocation. Never assign `iam_operator` to a service account just to read IAM metadata; design narrow permissions instead.
 
-## 12. Bài nộp và tiêu chí nghiệm thu
+## 12. Deliverables and Acceptance Criteria
 
-Bộ bài nộp gồm:
+Submission package includes:
 
-1. **Tài liệu thiết kế:** permission catalog, role–permission matrix, job-role mapping, ma trận SoD, quy tắc tenant/MFA/ownership, chủ sở hữu từng role.
-2. **File lab:** `rbac-policy.json`, `rbac_lab.py` và các bản sao policy cho thử nghiệm Mover/Leaver/SoD (dùng dữ liệu giả).
-3. **Bằng chứng chạy lệnh:** `validate`, `matrix`, `check` và `review`; lưu quyết định ALLOW/DENY cùng lý do.
-4. **Bảng kết quả mục 9:** ghi dữ liệu sửa, lệnh, kết quả dự kiến, thực tế và PASS/FAIL; giải thích ít nhất hai lỗi do cấu hình và hai lần DENY đúng chính sách.
-5. **Một sơ đồ tích hợp:** HR → IAM role assignment → SCIM/IdP → ứng dụng/PEP → access review; trình bày nơi thực thi SoD và ABAC.
-6. **Đoạn phân tích 200–300 từ:** vì sao role mapping cần thu hồi quyền cũ khi Mover và vì sao disable một tài khoản Leaver chưa đủ để bảo đảm không còn quyền truy cập tồn dư.
+1. **Design document:** permission catalog, role–permission matrix, job-role mapping, SoD matrix, tenant/MFA/ownership rules, and owner per role.
+2. **Lab files:** `rbac-policy.json`, `rbac_lab.py`, and policy copies for Mover/Leaver/SoD tests (dummy data).
+3. **Command execution evidence:** `validate`, `matrix`, `check`, and `review`; recording ALLOW/DENY decisions with reasons.
+4. **Results table from Section 9:** recording modified input, command, expected, actual, and PASS/FAIL; explaining at least two configuration errors and two policy-correct DENY decisions.
+5. **An integration diagram:** HR → IAM role assignment → SCIM/IdP → app/PEP → access review; showing where SoD and ABAC are enforced.
+6. **A 200–300 word analysis:** why role mapping must revoke old permissions on Mover and why disabling a Leaver account is insufficient to guarantee zero residual access.
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 |---|---:|
-| Permission catalog rõ tài nguyên, hành động, rủi ro | 15 |
-| Ma trận RBAC tối thiểu, ánh xạ HR, tenant đúng | 20 |
-| Static/Dynamic SoD và điều kiện MFA/owner | 20 |
-| Mover/Leaver không còn role cũ, quyền hiệu lực đúng | 20 |
-| Kiểm thử âm, fail closed, audit và access review | 15 |
-| Tài liệu tích hợp IdP/SSO/SCIM và trình bày | 10 |
-| **Tổng** | **100** |
+| Clear permission catalog (resource, action, risk) | 15 |
+| Least-privilege RBAC matrix, HR mapping, correct tenant isolation | 20 |
+| Static/Dynamic SoD and MFA/owner conditions | 20 |
+| Mover/Leaver have no stale roles, correct effective permissions | 20 |
+| Negative tests, fail closed, auditing, and access review | 15 |
+| IdP/SSO/SCIM integration documentation and presentation | 10 |
+| **Total** | **100** |
 
-**Điều kiện đạt:** Chính sách gốc có thể validate; người ACTIVE chỉ được quyền nằm trong role của HR; không có cross-tenant access; role xung đột bị từ chối; duyệt hóa đơn của chính mình bị chặn; người `PENDING_START` và `DISABLED` không có quyền hiệu lực; khi Mover, quyền cũ biến mất và có kế hoạch thu hồi tương ứng tại IdP/SaaS.
+**Passing criteria:** The baseline policy validates; ACTIVE users hold only HR-mapped roles; zero cross-tenant access; conflicting roles are rejected; invoice self-approval is blocked; `PENDING_START` and `DISABLED` users have no effective permissions; on Mover, old permissions disappear with a corresponding IdP/SaaS revocation plan.
 
-### Câu hỏi thảo luận nâng cao
+### Advanced Discussion Questions
 
-1. Trong một doanh nghiệp có 50 phòng ban và hàng nghìn permission, làm sao tránh **role explosion**? Khi nào nên kết hợp role thô với ABAC thay vì tạo role cho mọi tổ hợp?
-2. Một nhân viên có hai nhiệm vụ hợp lệ cần vai trò `finance_requester` và `finance_approver` ở các đơn vị khác nhau. Bạn thiết kế SoD theo **scope** và phiên thế nào để vẫn ngăn tự phê duyệt?
-3. Nếu role trong token SSO còn hạn nhưng HR vừa chuyển người dùng khỏi nhóm đặc quyền, API nên xử lý ra sao để không đợi token hết hạn?
-4. Nếu một app hỗ trợ SSO nhưng không hỗ trợ SCIM Group, làm sao bảo đảm role–permission matrix được áp dụng và có thể đối soát?
-5. Khi role `iam_operator` được phép mở workflow gán quyền, ai phê duyệt việc gán role nhạy cảm và làm thế nào chặn việc tự mở rộng đặc quyền?
-6. Tài khoản dịch vụ không có job title thì owner, hạn sử dụng, phạm vi permission và access review của nó được xác lập như thế nào?
+1. In an enterprise with 50 departments and thousands of permissions, how do you avoid **role explosion**? When should coarse roles be combined with ABAC instead of creating roles for every combination?
+2. An employee legitimately holds two duties requiring `finance_requester` and `finance_approver` in different business units. How do you design **scoped** SoD and session rules to still prevent self-approval?
+3. If roles inside an SSO token are still unexpired when HR removes a user from a privileged group, how should APIs handle it without waiting for token expiration?
+4. If an application supports SSO but not SCIM Groups, how do you enforce and reconcile the role–permission matrix?
+5. When `iam_operator` is allowed to initiate role-assignment workflows, who approves sensitive role grants and how do you block self-escalation?
+6. Since service accounts lack job titles, how are their owners, expirations, permission scopes, and access reviews established?
 
-Dự án hoàn thành khi bạn chứng minh được rằng thiết kế RBAC **cấp quyền vừa đủ cho công việc**, **chặn xung đột và truy cập sai ngữ cảnh**, và **cho phép thu hồi quyền có kiểm chứng** trong các giai đoạn Joiner–Mover–Leaver.
+This project is complete when you prove that your RBAC design **grants just enough access for the job**, **blocks conflicts and out-of-context access**, and **supports verifiable permission revocation** across Joiner–Mover–Leaver stages.

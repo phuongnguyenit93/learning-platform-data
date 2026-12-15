@@ -1,80 +1,80 @@
-# Sửa lệch thủ công trong Account reconciliation
+# Manual Drift Remediation in Account Reconciliation
 
-**Sửa lệch thủ công** (*manual reconciliation remediation*) là việc một người vận hành có thẩm quyền điều tra và khắc phục những sai khác giữa **trạng thái tài khoản, quyền truy cập mong muốn** (*desired state*) và **trạng thái thực tế** (*observed state*) ở hệ thống đích khi quy trình tự động không thể xử lý an toàn hoặc đầy đủ.
+**Manual drift remediation** (*manual reconciliation remediation*) is the process where an authorized operator investigates and resolves discrepancies between **desired account and access state** (*desired state*) and **actual state** (*observed state*) at target systems when automated workflows cannot handle them safely or completely.
 
-Trong **Identity and Access Management (IAM)**, so sánh tài khoản và quyền là khâu quan trọng để kiểm chứng vòng đời **Joiner–Mover–Leaver (JML)**. Một nhân viên mới có thể thiếu role sau khi provisioning; người chuyển bộ phận có thể giữ quyền từ vị trí cũ; người nghỉ việc có thể còn tài khoản hoặc phiên hoạt động tại ứng dụng cũ. Những sai lệch này không được bỏ qua chỉ vì **IdP**, **SCIM** hoặc công cụ đồng bộ hiển thị trạng thái thành công.
+In **Identity and Access Management (IAM)**, comparing accounts and permissions is essential for verifying the **Joiner–Mover–Leaver (JML)** lifecycle. A new hire might lack a role after provisioning; a transferee might retain access from a previous position; a departed employee might still hold an active account or session in a legacy app. These discrepancies must not be ignored merely because the **IdP**, **SCIM**, or sync tools report success.
 
-Sửa thủ công **không phải** cấp quyền tùy ý hoặc thay thế lâu dài cho tự động hóa. Đây là quy trình ngoại lệ có kiểm soát: xác minh căn cứ, phê duyệt thao tác, bảo vệ hệ thống, thực thi đúng phạm vi, đọc lại kết quả và lưu bằng chứng.
+Manual remediation is **not** ad-hoc privilege granting or a permanent substitute for automation. It is a controlled exception process: verify justification, approve actions, protect systems, execute within scope, read back results, and store evidence.
 
-## 1. Khi nào cần sửa lệch thủ công?
+## 1. When Is Manual Drift Remediation Needed?
 
-Một số hệ thống có thể được đối soát nhưng không cung cấp API chỉnh sửa quyền, hoặc connector chỉ hỗ trợ cập nhật tài khoản mà không thể thu hồi role nội bộ. Có những tình huống tự động hóa cần dừng để tránh làm sai dữ liệu hay ngắt dịch vụ.
+Some systems can be reconciled yet provide no API to edit permissions, or a connector supports updating accounts without revoking internal roles. In other situations, automation must pause to avoid corrupting data or breaking services.
 
-| Tình huống | Sai lệch quan sát được | Vì sao cần xử lý thủ công? |
+| Scenario | Observed discrepancy | Why manual handling is needed |
 | --- | --- | --- |
-| Ứng dụng cũ không hỗ trợ SCIM/API đầy đủ | Account vẫn active sau Leaver | Chỉ giao diện quản trị mới cho phép disable |
-| Role được gán trực tiếp tại ứng dụng | Mover đã bỏ nhóm IdP nhưng còn quyền `billing-admin` | Connector không quản lý entitlement cục bộ |
-| Liên kết danh tính không chắc chắn | Hai account đích có thể thuộc cùng một người | Tự động gộp hoặc xóa có thể ảnh hưởng sai chủ thể |
-| Connector trả lỗi hoặc timeout | Không xác định quyền đã được thêm/gỡ chưa | Retry mù có thể gây tác dụng phụ hoặc cấp quyền trùng |
-| Tài khoản dịch vụ thiếu owner | Service account còn quyền quản trị | Xóa ngay có nguy cơ gián đoạn workload |
-| Quyền tạm thời quá hạn | Entitlement còn hiệu lực | Cần kiểm tra phê duyệt, phụ thuộc và cách thu hồi |
-| Quyền có xung đột SoD | Người dùng đồng thời có quyền lập và duyệt giao dịch | Cần xác nhận căn cứ và ưu tiên bảo mật |
+| Legacy app lacks full SCIM/API | Account remains active after Leaver | Only the admin UI allows disabling |
+| Role assigned directly in app | Mover lost IdP group yet keeps `billing-admin` | Connector does not manage local entitlements |
+| Uncertain identity link | Two target accounts may belong to one person | Auto-merging or deleting risks affecting the wrong subject |
+| Connector returns error or timeout | Unknown whether permission was added/removed | Blind retries risk side effects or duplicate grants |
+| Service account lacks an owner | Service account holds admin rights | Immediate deletion risks breaking workloads |
+| Expired temporary access | Entitlement remains active | Must verify approvals, dependencies, and revocation steps |
+| SoD-conflicting permissions | User can both initiate and approve transactions | Must confirm justification and prioritize security |
 
-Không phải sai lệch nào cũng cần thao tác ngay trên account. **Sai lệch dữ liệu nguồn, lỗi ánh xạ và quyền đặc thù có phê duyệt hợp lệ** cần được phân loại trước; sửa nhầm tại đích có thể bị quá trình đồng bộ kế tiếp ghi đè hoặc tạo trạng thái không nhất quán.
+Not every discrepancy calls for immediate edits on the account. **Source data errors, mapping bugs, and validly approved special access** must be triaged first; editing the wrong thing at the target may be overwritten by the next sync or leave inconsistent states.
 
-## 2. Xác định đúng desired state trước khi sửa
+## 2. Confirming the Right Desired State Before Fixing
 
-Account reconciliation đối chiếu nhiều nguồn dữ liệu có trách nhiệm khác nhau:
+Account reconciliation cross-checks multiple data sources with distinct responsibilities:
 
-- **HRIS/HCM hoặc hệ thống hợp đồng:** chủ thể còn quan hệ hợp lệ không, bộ phận nào, ngày hiệu lực nào?
-- **IAM/IGA:** bộ quyền chuẩn, yêu cầu/phê duyệt ngoại lệ, role và entitlement hiện được phép.
-- **IdP/directory:** trạng thái đăng nhập, thuộc tính danh tính, nhóm và tài khoản liên kết.
-- **Ứng dụng đích:** trạng thái account, ACL, role cục bộ, quyền truy cập tài nguyên.
-- **Danh mục workload:** service account thuộc owner nào, chạy ở môi trường nào, credential còn cần thiết không?
+- **HRIS/HCM or contract system:** does the subject still hold a valid relationship, which department, which effective date?
+- **IAM/IGA:** baseline access sets, exception requests/approvals, currently authorized roles and entitlements.
+- **IdP/directory:** sign-in status, identity attributes, groups, and linked accounts.
+- **Target application:** account status, ACLs, local roles, resource permissions.
+- **Workload catalog:** which owner owns the service account, which environment it runs in, whether credentials are still needed?
 
-Ví dụ một nhân viên đã chuyển từ Finance sang Analytics. HR xác nhận quan hệ vẫn `active` nhưng department mới là Analytics; IAM tính rằng `invoice-approver` phải được thu hồi, `analytics-reader` phải được cấp. Ứng dụng tài chính vẫn lưu quyền `invoice-approver`: đây là **excess entitlement** cần xử lý.
+For example, an employee transferred from Finance to Analytics. HR confirms the relationship stays `active` while the new department is Analytics; IAM computes that `invoice-approver` must be revoked and `analytics-reader` granted. The finance app still holds `invoice-approver`: this is an **excess entitlement** requiring remediation.
 
-Ngược lại, nếu nhân viên đang được phê duyệt giữ một quyền bàn giao trong hai ngày, quyền ấy có thể là ngoại lệ hợp lệ thuộc desired state. Không được tự ý xóa trước khi xem xét quyết định và hạn hiệu lực.
+Conversely, if the employee is approved to keep handover access for two days, that access may be a valid exception belonging to desired state. Never delete it arbitrarily before reviewing the decision and expiration.
 
-## 3. Phân loại và ưu tiên sai lệch
+## 3. Classifying and Prioritizing Discrepancies
 
-| Loại sai lệch | Cách nhận biết | Hướng xử lý ưu tiên |
+| Discrepancy type | How to recognize | Priority handling direction |
 | --- | --- | --- |
-| **Unexpected account** | Account đích không có căn cứ thuộc phạm vi cho phép | Xác minh identity/owner; khóa theo chính sách nếu rủi ro cao |
-| **Orphan account** | Không xác định được chủ thể hoặc owner hợp lệ | Điều tra phụ thuộc và quyền; không xóa mù |
-| **Missing account / grant** | Người đủ điều kiện không có tài khoản/quyền cần thiết | Xác minh chính sách rồi cấp đúng phạm vi |
-| **Excess entitlement** | Quyền đích vượt quyền mong muốn | Ưu tiên thu hồi, nhất là quyền đặc quyền |
-| **Attribute mismatch** | Bộ phận, tenant, ngày hiệu lực hoặc nhóm không khớp | Xác định trường nào là nguồn chân lý |
-| **Account status mismatch** | Leaver cần bị khóa nhưng account vẫn active | Xử lý theo mức khẩn cấp của chính sách Leaver |
-| **Session/credential residual** | Account đã khóa nhưng phiên hoặc API key còn dùng được | Thu hồi credential/phiên và xác minh tại điểm thực thi |
-| **Ambiguous mapping** | Không chắc account thuộc người nào | Dừng thao tác có thể gây hại, chuyển đối soát định danh |
+| **Unexpected account** | Target account lacks basis within allowed scope | Verify identity/owner; lock per policy if high risk |
+| **Orphan account** | Cannot identify a valid subject or owner | Investigate dependencies and permissions; do not blind-delete |
+| **Missing account / grant** | Eligible person lacks required account/access | Verify policy then provision exact scope |
+| **Excess entitlement** | Target access exceeds desired access | Prioritize revocation, especially privileged access |
+| **Attribute mismatch** | Department, tenant, expiry, or groups differ | Identify which field is the source of truth |
+| **Account status mismatch** | Leaver needs locking yet account remains active | Handle per urgency of Leaver policy |
+| **Session/credential residual** | Account locked yet sessions or API keys still work | Revoke credentials/sessions and verify at enforcement points |
+| **Ambiguous mapping** | Unsure which person owns the account | Halt potentially harmful edits, route to identity reconciliation |
 
-Đánh giá ưu tiên theo **mức nhạy cảm tài nguyên, quyền hiện có, trạng thái vòng đời, khả năng khai thác và tác động khi sửa sai**. Account admin của nhân viên đã nghỉ thường cần xử lý bảo mật nhanh hơn một trường tên hiển thị cập nhật chậm.
+Assess priority by **resource sensitivity, existing privileges, lifecycle state, exploitability, and blast radius of a wrong edit**. A departed employee's admin account generally needs faster security action than a slowly updated display name field.
 
-## 4. Quy trình sửa lệch thủ công có kiểm soát
+## 4. Controlled Manual Remediation Workflow
 
 ```mermaid
 flowchart TD
-    A[Phát hiện chênh lệch desired / observed] --> B[Tạo ticket và lưu bằng chứng ban đầu]
-    B --> C[Xác minh identity, nguồn chân lý, quyền mục tiêu]
-    C --> D{Có thể sửa an toàn và đủ thẩm quyền?}
-    D -->|Chưa| E[Escalate, xác minh thêm hoặc kiểm soát bù trừ]
+    A[Detect desired / observed mismatch] --> B[Create ticket and store initial evidence]
+    B --> C[Verify identity, source of truth, target access]
+    C --> D{Safe to fix with sufficient authority?}
+    D -->|Not yet| E[Escalate, investigate further, or apply compensating controls]
     E --> C
-    D -->|Có| F[Phê duyệt thao tác theo rủi ro]
-    F --> G[Ghi nhận snapshot và phương án khôi phục]
-    G --> H[Thao tác tối thiểu tại hệ thống đích]
-    H --> I[Readback và kiểm thử quyền]
-    I --> J{Đã khớp trạng thái mong muốn?}
-    J -->|Chưa| K[Điều tra, sửa bổ sung hoặc rollback có kiểm soát]
+    D -->|Yes| F[Approve operation per risk]
+    F --> G[Capture snapshot and recovery plan]
+    G --> H[Execute minimal edit at target system]
+    H --> I[Readback and test permissions]
+    I --> J{Matches desired state?}
+    J -->|Not yet| K[Investigate, adjust fix, or controlled rollback]
     K --> I
-    J -->|Có| L[Đóng ticket, lưu audit, xử lý nguyên nhân gốc]
+    J -->|Yes| L[Close ticket, save audit, fix root cause]
 ```
 
-### Bước 1 — Ghi nhận chênh lệch chính xác
+### Step 1 — Document the Discrepancy Accurately
 
-Ticket cần có **correlation ID**, hệ thống đích, account ID ổn định, identity/owner liên quan, trạng thái mong muốn, trạng thái quan sát, timestamp và nguồn phát hiện. Đính kèm bản chụp cấu hình hoặc kết quả truy vấn đã lược bỏ dữ liệu nhạy cảm. Tránh chỉ mô tả mơ hồ “quyền sai”.
+Tickets must include **correlation ID**, target system, stable account ID, related identity/owner, desired state, observed state, timestamps, and detection source. Attach redacted configuration captures or query outputs. Avoid vague descriptions like "wrong permissions."
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -92,64 +92,64 @@ Ví dụ:
 }
 ```
 
-Đây là schema minh họa, không phải định dạng bắt buộc. Nếu dữ liệu quan sát không đầy đủ hoặc có độ trễ, phải ghi rõ mức độ tin cậy trước khi thao tác.
+This is an illustrative schema, not a mandatory format. If observation data is incomplete or lagged, explicitly state the confidence level before acting.
 
-### Bước 2 — Kiểm tra căn cứ và danh tính
+### Step 2 — Verify Justification and Identity
 
-Đối chiếu mã định danh gốc với account đích qua bảng liên kết có quản trị, `externalId` hoặc khóa kỹ thuật khác. **Không suy account thuộc về người nào chỉ dựa trên email** vì email có thể đổi hoặc được tái sử dụng. Với federation, subject cần được xét trong ngữ cảnh issuer; không ghép các account khác nguồn một cách tùy tiện.
+Cross-reference the source identifier against the target account via governed linking tables, `externalId`, or other technical keys. **Never infer whose account it is solely from email**, as emails can change or be reused. For federation, subjects must be evaluated within their issuer context; never arbitrarily merge accounts across sources.
 
-Xác nhận ngày hiệu lực sự kiện JML và ngoại lệ đã duyệt. Mover có thể có giai đoạn bàn giao quyền cũ hợp lệ; Leaver phải dựa vào thời điểm chấm dứt có thẩm quyền. Nếu không đủ căn cứ, đặt ticket ở trạng thái cần điều tra và dùng biện pháp giảm rủi ro phù hợp thay vì tự ý cấp thêm quyền.
+Verify JML event effective dates and approved exceptions. Movers may have valid handover periods for old rights; Leavers must rely on authoritative termination times. If justification is insufficient, place the ticket in investigation and apply suitable risk-mitigation measures rather than granting extra permissions.
 
-### Bước 3 — Phê duyệt và phân tách trách nhiệm
+### Step 3 — Approvals and Separation of Duties
 
-Quyền **thêm** và **gỡ** có thể chịu chính sách phê duyệt khác nhau. Cấp quyền nhạy cảm cần người quản lý, application owner hoặc data owner chấp thuận theo mức độ rủi ro. Thu hồi quyền trái chính sách, nhất là sau Leaver, thường cần thực thi kịp thời theo thẩm quyền đã được định nghĩa; không nên chờ chuỗi phê duyệt cấp quyền thông thường làm kéo dài truy cập tồn dư.
+**Adding** and **removing** access may follow different approval policies. Granting sensitive access requires manager, application owner, or data owner sign-off based on risk. Revoking out-of-policy access—especially post-Leaver—usually needs timely execution under pre-defined authority; do not wait for standard access-grant approval chains that prolong residual access.
 
-Với quyền đặc quyền, áp dụng **Segregation of Duties (SoD)**: người thực thi không nên đồng thời tự phê duyệt và tự xác nhận hoàn tất khi chính sách yêu cầu kiểm tra độc lập. Quyền truy cập quản trị dùng cho thao tác thủ công cũng nên là quyền tạm thời, có phạm vi và giám sát phù hợp.
+For privileged access, enforce **Segregation of Duties (SoD)**: the operator executing the change should not simultaneously self-approve and self-verify completion when policy requires independent review. Admin privileges used for manual remediation should themselves be temporary, scoped, and properly monitored.
 
-### Bước 4 — Chuẩn bị phạm vi thay đổi và phương án phục hồi
+### Step 4 — Prepare Change Scope and Recovery Plan
 
-Trước khi sửa, lưu **observed state** và xác định rõ phần cần thay đổi. Kiểm tra quyền đang được kế thừa từ nhóm hay gán trực tiếp; gỡ nhầm nhóm chung có thể ảnh hưởng nhiều người. Xác định khả năng rollback nếu thao tác gây mất quyền cần thiết, nhưng **không được dùng rollback để khôi phục quyền không hợp lệ sau Leaver**.
+Before editing, save the **observed state** and clearly pinpoint what needs changing. Check whether access is group-inherited or directly assigned; removing a shared group by mistake can impact many people. Identify rollback feasibility if the edit removes needed rights, yet **never use rollback to restore invalid access after Leaver**.
 
-Đối với hệ thống có cơ chế đồng bộ định kỳ, xác định liệu lần chạy kế tiếp có ghi đè sửa đổi thủ công không. Nếu mapping IAM sai, phải xử lý hoặc tạo ticket sửa **nguồn chính sách/connector**, nếu không sai lệch có thể tái xuất hiện.
+For systems with scheduled syncs, determine whether the next run will overwrite manual fixes. If IAM mappings are wrong, fix or open a ticket to repair the **policy/connector source**; otherwise, the discrepancy may reappear.
 
-### Bước 5 — Thực hiện thay đổi tối thiểu
+### Step 5 — Execute Minimal Changes
 
-Người vận hành thao tác qua giao diện quản trị, API chính thức hoặc quy trình được phê duyệt. Chỉ chỉnh đúng tài khoản, role hoặc phạm vi được xác nhận; tránh cấp quyền quản trị rộng chỉ để tiện sửa một role nhỏ.
+Operators act through admin UIs, official APIs, or approved runbooks. Edit only the confirmed account, role, or scope; avoid granting broad admin rights merely for convenience when tweaking a single minor role.
 
-Ví dụ đối với tài khoản còn `invoice-approver` sau Mover, quản trị viên gỡ **role trực tiếp tại ERP** nếu đó là nguồn sai lệch; không nên khóa toàn bộ tài khoản khi người dùng vẫn cần phần quyền chung và những hệ thống khác.
+For example, on an account holding `invoice-approver` post-Mover, the admin removes the **direct role in ERP** if that is the drift source; do not lock the entire account when the user still needs shared rights and other systems.
 
-Với Leaver có tài khoản còn active, cần chặn truy cập theo chính sách và xử lý phiên/token liên quan. Với service account có owner cũ, xác minh workload và chuyển quyền quản lý trước khi xoay secret hoặc gỡ quyền; tránh gián đoạn dịch vụ không cần thiết.
+For active Leaver accounts, block access per policy and handle related sessions/tokens. For service accounts with departed owners, verify workloads and transfer ownership before rotating secrets or removing rights, avoiding unnecessary service outages.
 
-### Bước 6 — Readback và xác minh cả quyền cho phép lẫn quyền từ chối
+### Step 6 — Readback and Verify Both Allowed and Denied Access
 
-Sau thao tác, **đọc lại trực tiếp từ hệ thống đích**, không chỉ tin thông báo “Saved successfully”. Kiểm tra account trạng thái mới, nhóm/role/ACL thực tế và thời điểm có hiệu lực.
+After the edit, **read back directly from the target system** rather than trusting a "Saved successfully" banner. Verify the new account status, actual groups/roles/ACLs, and effective timestamp.
 
-Nên có hai loại kiểm tra:
+Include two verification checks:
 
-- **Negative verification:** hành động trái quyền mới phải bị từ chối, chẳng hạn người đã chuyển bộ phận không thể phê duyệt hóa đơn.
-- **Positive verification:** người vẫn có quyền hợp lệ thực hiện được công việc cần thiết, tránh sửa lệch gây mất quyền không liên quan.
+- **Negative verification:** actions violating the new permissions must be denied, e.g., a transferred employee can no longer approve invoices.
+- **Positive verification:** still-authorized work functions continue operating, preventing fixes that break unrelated access.
 
-Việc kiểm thử cần dùng tài khoản thử, chính sách kiểm soát hoặc bằng chứng được phê duyệt; không cố truy cập dữ liệu thật vượt quyền. Nếu còn access token hoặc session lưu quyền cũ, phải xác minh cửa sổ tồn dư và cơ chế thu hồi phù hợp.
+Testing should use test accounts, control policies, or approved evidence—never attempt unauthorized access to real data. If access tokens or sessions still cache old rights, determine the residual window and suitable revocation mechanisms.
 
-### Bước 7 — Kết thúc ticket và xử lý nguyên nhân gốc
+### Step 7 — Close Ticket and Address Root Cause
 
-Lưu người thao tác, người phê duyệt, thời gian, đối tượng bị chỉnh, trạng thái trước/sau, kết quả readback, kiểm tra quyền và ngoại lệ. Nếu không thể xác minh hoàn toàn, không tự ghi “đã sửa xong”: cần nêu giới hạn, owner, thời hạn xử lý và biện pháp kiểm soát bù trừ.
+Log the operator, approver, timestamps, modified target, before/after state, readback results, access checks, and exceptions. If full verification is impossible, never mark "fixed": document limitations, owner, resolution deadline, and compensating controls.
 
-Sửa lệch thủ công chỉ bền vững khi nguyên nhân gốc cũng được xử lý: mapping sai, thiếu sự kiện Mover/Leaver, connector mất quyền cập nhật, API phân trang chưa đủ hoặc ứng dụng có role cục bộ không được IGA theo dõi.
+Manual remediation is sustainable only when root causes are fixed too: wrong mappings, missing Mover/Leaver events, connectors losing update permissions, incomplete API pagination, or apps holding local roles untracked by IGA.
 
-## 5. Kết nối với IdP, SSO, SCIM và RBAC/ABAC
+## 5. Connecting to IdP, SSO, SCIM, and RBAC/ABAC
 
-| Thành phần | Vai trò trong xử lý sai lệch | Giới hạn cần nhớ |
+| Component | Role in discrepancy handling | Limitations to remember |
 | --- | --- | --- |
-| HRIS/nguồn quan hệ | Xác nhận sự kiện và thuộc tính có hiệu lực | Không trực tiếp chứng minh quyền tại đích |
-| **IdP** | Quản lý danh tính đăng nhập, nhóm và thuộc tính | Không bao phủ mọi role cục bộ của ứng dụng |
-| **SSO** | Giúp đăng nhập liên kết | Phiên ứng dụng có thể còn hiệu lực khi nhóm IdP đã đổi |
-| **SCIM/connector** | Đồng bộ user/group và một số thuộc tính | Không phải mọi entitlement đều có API hoặc schema chung |
-| **RBAC** | Mô tả vai trò và tập quyền theo nghiệp vụ | Không tự giới hạn toàn bộ dữ liệu cùng role |
-| **ABAC** | Giới hạn quyền theo thuộc tính chủ thể, tài nguyên, môi trường | Yêu cầu thuộc tính hiện hành, thực thi tại ứng dụng |
-| **IGA/audit** | Quản lý ngoại lệ, phê duyệt, kiểm toán và đối soát | Không thay thế được kiểm tra quyền thực tế |
+| HRIS/relationship source | Confirms effective events and attributes | Does not directly prove target permissions |
+| **IdP** | Manages login identity, groups, and attributes | Does not cover all local application roles |
+| **SSO** | Enables federated sign-in | App sessions may persist after IdP groups change |
+| **SCIM/connector** | Syncs users/groups and some attributes | Not all entitlements have standard APIs or schemas |
+| **RBAC** | Models business roles and permission sets | Does not automatically bound all data within a role |
+| **ABAC** | Scopes access by subject, resource, environment attributes | Requires fresh attributes enforced at the app |
+| **IGA/audit** | Manages exceptions, approvals, audits, reconciliation | Cannot replace checking actual access |
 
-Ví dụ giả mã chính sách đích:
+Illustrative target policy pseudocode:
 
 ```text
 ALLOW approve_invoice IF
@@ -160,66 +160,66 @@ ALLOW approve_invoice IF
 ELSE DENY
 ```
 
-Đây không phải cú pháp chuẩn của một hệ thống IAM. Khi quyền `invoice-approver` đã thu hồi, ứng dụng phải ngăn hành động tương ứng, kể cả khi người dùng còn đăng nhập SSO hoặc giữ cookie phiên cũ.
+This is not standard syntax of any specific IAM system. Once `invoice-approver` is revoked, the application must block the corresponding action even if the user remains logged in via SSO or retains old session cookies.
 
-## 6. Ba tình huống sửa lệch theo Joiner–Mover–Leaver
+## 6. Three Remediation Scenarios Across Joiner–Mover–Leaver
 
-### Joiner: thiếu quyền sau khi tạo tài khoản
+### Joiner: Missing Permissions After Account Creation
 
-Nhân viên Lan có tài khoản CRM nhưng không có role `ticket-reader`. IAM xác nhận HR đã cho phép bắt đầu làm việc, role thuộc bộ quyền cơ bản và connector báo lỗi khi gán nhóm. Sau phê duyệt theo policy, người vận hành cấp đúng role tại CRM, đọc lại entitlement và kiểm tra Lan chỉ đọc được ticket của nhóm đã giao. Đồng thời cần sửa connector để lần Joiner sau không lặp lỗi.
+Employee Lan has a CRM account yet lacks the `ticket-reader` role. IAM confirms HR authorized the start date, the role is in the baseline set, and the connector threw an error assigning the group. After policy-compliant approval, the operator grants the exact role in CRM, reads back entitlements, and verifies Lan can read only assigned team tickets. The connector must also be fixed so future Joiners do not repeat the failure.
 
-### Mover: quyền cũ vẫn tồn tại
+### Mover: Old Permissions Still Persist
 
-Nhân viên Hà chuyển từ Finance sang Analytics. HR và IdP đã cập nhật, nhưng ERP vẫn giữ `invoice-approver` gán cục bộ. Ticket xác nhận sự kiện Mover đã có hiệu lực và không có ngoại lệ bàn giao. Quản trị viên gỡ role, xác minh yêu cầu phê duyệt hóa đơn bị từ chối và quyền phân tích mới vẫn hoạt động. Đây là khắc phục **residual access**, không phải khóa toàn bộ identity.
+Employee Ha transferred from Finance to Analytics. HR and IdP updated, yet ERP retained locally assigned `invoice-approver`. The ticket confirms the Mover event took effect with no handover exception. The admin removes the role, verifies invoice approval requests are denied, and confirms new analytics access works. This resolves **residual access** without locking the entire identity.
 
-### Leaver: tài khoản và phiên cũ chưa bị chặn
+### Leaver: Old Account and Sessions Still Unblocked
 
-Nhà thầu kết thúc hợp đồng; IdP đã disable nhưng ứng dụng cũ vẫn cho dùng session đã tạo trước đó. Người vận hành xác minh owner và tài khoản, áp dụng cơ chế khóa hoặc thu hồi session mà ứng dụng hỗ trợ, đọc trạng thái và kiểm tra hành động cũ bị từ chối. Nếu ứng dụng không thể thu hồi access token trước hạn, phải ghi rõ thời gian còn hiệu lực, biện pháp chặn ở API hoặc gateway khi khả thi và thời điểm kiểm tra lại. **Không báo Leaver hoàn tất chỉ dựa trên việc disable IdP.**
+A contractor's contract ended; the IdP disabled the account, yet a legacy app still accepts previously created sessions. The operator verifies owner and account, applies the lock or session-revocation mechanisms supported by the app, reads back status, and checks old actions are denied. If the app cannot revoke access tokens before expiry, document remaining validity duration, API/gateway blocking controls where feasible, and re-verification timing. **Never mark Leaver complete solely based on disabling the IdP.**
 
-## 7. Trường hợp đặc biệt: service account và workload
+## 7. Special Case: Service Accounts and Workloads
 
-Một tài khoản kỹ thuật có thể là tài sản dùng chung của dịch vụ đang chạy. Thiếu `personId` trong HR không có nghĩa account này là trái phép. Cần đối chiếu với danh mục workload, môi trường triển khai và owner hiện hành.
+A technical account may be a shared asset for a running service. Lacking a `personId` in HR does not make it unauthorized. Cross-reference with the workload catalog, deployment environment, and current owner.
 
-Nếu người tạo service account đã nghỉ, hướng xử lý thường gồm chuyển owner, thu hồi khả năng truy cập secret của người nghỉ, xoay credential có rủi ro bị lộ và giảm quyền API của workload nếu vượt nhu cầu. Chỉ deprovision toàn bộ service identity khi đã xác nhận workload không còn dùng hoặc đã có phương án thay thế.
+If the creator of a service account departs, typical steps include transferring ownership, revoking the departed user's access to secrets, rotating potentially exposed credentials, and tightening workload API scopes if overly broad. Deprovision the entire service identity only when confirmed unused or replaced.
 
-**Không thao tác với secret bằng cách dán vào ticket hoặc log.** Thay đổi credential phải qua secret manager, vault hoặc công cụ tương đương, có phân quyền và dấu vết kiểm toán phù hợp.
+**Never handle secrets by pasting them into tickets or logs.** Credential changes must go through a secret manager, vault, or equivalent tool with proper access control and audit trails.
 
-## 8. Kiểm soát rủi ro và chỉ số hiệu quả
+## 8. Risk Controls and Effectiveness Metrics
 
-| Rủi ro khi sửa thủ công | Biện pháp hạn chế |
+| Risk during manual remediation | Mitigation |
 | --- | --- |
-| Sửa nhầm account cùng tên | Liên kết bằng stable ID, xác minh owner |
-| Cấp quyền mới không có căn cứ | Phê duyệt, RBAC/ABAC, kiểm tra SoD |
-| Thu hồi nhầm quyền thiết yếu | Snapshot, kiểm tra phụ thuộc, positive verification |
-| Xóa nhầm service account | Điều tra workload và owner trước |
-| Thao tác bị đồng bộ ghi đè | Sửa nguyên nhân gốc tại chính sách/connector |
-| Không xử lý phiên/token | Kiểm tra khả năng truy cập tại điểm thực thi |
-| Không có bằng chứng | Ticket, audit, readback, xác nhận độc lập |
-| Quyền dư kéo dài vì chờ xử lý | Phân mức ưu tiên, SLA, kiểm soát bù trừ |
+| Editing wrong similarly named account | Link via stable IDs, verify owner |
+| Granting new unjustified access | Approvals, RBAC/ABAC, SoD checks |
+| Removing essential access by mistake | Snapshots, dependency checks, positive verification |
+| Deleting needed service account | Investigate workload and owner first |
+| Manual fix overwritten by sync | Fix root cause in policy/connector |
+| Leaving sessions/tokens unaddressed | Verify access capability at enforcement points |
+| Lack of evidence | Tickets, audits, readback, independent verification |
+| Excess access lingering during queues | Risk prioritization, SLAs, compensating controls |
 
-Những chỉ số nên theo dõi gồm:
+Metrics to track include:
 
-- **Manual remediation rate:** tỷ lệ sai lệch phải sửa thủ công so với tổng sai lệch.
-- **Mean time to remediate:** thời gian từ lúc phát hiện đến khi quyền thực tế đạt trạng thái mục tiêu.
-- **Repeat discrepancy rate:** tỷ lệ lỗi tái xuất hiện sau lần đồng bộ kế tiếp.
-- **High-risk aging:** số sai lệch quyền nhạy cảm tồn tại quá hạn.
-- **Readback verification coverage:** tỷ lệ sửa lệch có bằng chứng đọc lại tại đích.
-- **Approval/audit completeness:** tỷ lệ thao tác có căn cứ, người xử lý, phê duyệt cần thiết và lịch sử đầy đủ.
+- **Manual remediation rate:** proportion of discrepancies needing manual fixes out of total discrepancies.
+- **Mean time to remediate:** time from detection until actual access reaches target state.
+- **Repeat discrepancy rate:** rate at which errors reappear after the next sync.
+- **High-risk aging:** count of overdue sensitive-access discrepancies.
+- **Readback verification coverage:** proportion of fixes backed by target readback evidence.
+- **Approval/audit completeness:** proportion of actions with full justification, operator, required approvals, and history.
 
-Khi tính các chỉ số, phải phân loại theo hệ thống và mức độ rủi ro. Một role admin còn hiệu lực sau Leaver nguy hiểm hơn nhiều lỗi tên hiển thị chưa cập nhật.
+When computing metrics, segment by system and risk level. An active admin role post-Leaver is far riskier than an outdated display name.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Tình huống A:** CRM thiếu role của nhân viên Joiner, quản trị viên biết người đó cần làm việc ngay. Có nên tự cấp `admin` để khỏi chờ xử lý? **Không.** Phải xác minh căn cứ, cấp đúng entitlement tối thiểu và lưu phê duyệt phù hợp.
+**Scenario A:** CRM lacks a Joiner's role, and the admin knows they need to work immediately. Should the admin grant `admin` to skip waiting? **No.** Verify justification, grant minimal required entitlements, and store proper approvals.
 
-**Tình huống B:** ERP còn role tài chính sau Mover, nhưng ID account trùng email của người khác trong HR. Có thể gỡ ngay không? **Cần xác minh liên kết danh tính trước**, trừ khi chính sách ứng phó rủi ro cho phép biện pháp hạn chế an toàn đã được kiểm soát.
+**Scenario B:** ERP retains a finance role after Mover, yet the account ID shares an email with someone else in HR. Can it be removed immediately? **Verify identity linking first**, unless risk-response policy permits controlled safety restrictions.
 
-**Tình huống C:** Người vận hành đã gỡ quyền trên giao diện và thấy thông báo thành công. Có thể đóng ticket không? **Chưa đủ.** Cần đọc lại entitlement và xác minh hành vi truy cập tương ứng.
+**Scenario C:** An operator removed the permission in the UI and saw a success message. Can the ticket be closed? **Not enough.** Read back entitlements and verify corresponding access behavior.
 
-**Tình huống D:** Sửa role tại ứng dụng thành công nhưng đồng bộ đêm hôm sau tự thêm lại quyền cũ. Vấn đề nằm ở đâu? **Có thể do desired state, mapping hoặc connector vẫn sai**; phải xử lý nguyên nhân gốc thay vì chỉ sửa thủ công lặp đi lặp lại.
+**Scenario D:** A role fix in the app succeeded, yet the overnight sync re-added the old permission. Where is the bug? **Likely in desired state, mapping, or connector**; fix the root cause instead of repeating manual edits.
 
-**Tình huống E:** Một account không có owner trong HR nhưng đang chạy tác vụ sao lưu. Có nên xóa ngay? **Không.** Cần xác minh danh tính workload, phụ thuộc và owner phù hợp.
+**Scenario E:** An account lacks an HR owner yet runs backup jobs. Should it be deleted right away? **No.** Verify the workload identity, dependencies, and proper owner.
 
-## Ghi nhớ
+## Takeaways
 
-**Sửa lệch thủ công** trong **Account reconciliation** là xử lý có kiểm soát những điểm không khớp giữa quyền mong muốn và quyền thực tế tại ứng dụng đích. Quy trình an toàn phải **xác minh danh tính và nguồn chân lý, phân loại rủi ro, phê duyệt theo thẩm quyền, thao tác tối thiểu, readback, kiểm tra quyền và lưu audit**. Kết hợp sự kiện **Joiner–Mover–Leaver** với **IdP/SSO, SCIM, RBAC/ABAC** và quản trị service identity giúp sửa đúng sai lệch, xử lý nguyên nhân gốc và giảm quyền truy cập tồn dư.
+**Manual drift remediation** in **Account reconciliation** means addressing mismatches between desired and actual permissions at target applications under controlled governance. A safe workflow must **verify identity and sources of truth, classify risk, approve per authority, execute minimal edits, read back, test access, and record audits**. Connecting **Joiner–Mover–Leaver** events with **IdP/SSO, SCIM, RBAC/ABAC**, and service identity management fixes discrepancies accurately, eliminates root causes, and curbs residual access.

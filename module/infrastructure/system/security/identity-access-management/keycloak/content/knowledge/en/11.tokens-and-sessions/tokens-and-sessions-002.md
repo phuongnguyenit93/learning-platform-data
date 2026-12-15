@@ -1,269 +1,269 @@
-# SSO session khác với phiên của từng client
+# How an SSO Session Differs from Individual Client Sessions
 
-Trong Keycloak, một người dùng có thể đăng nhập một lần rồi mở nhiều ứng dụng mà không nhập lại mật khẩu. Trải nghiệm đó dựa trên SSO session, nhưng mỗi client tham gia vẫn có trạng thái riêng. Ngoài ra, từng ứng dụng còn có thể tạo cookie và phiên riêng ngoài Keycloak.
+In Keycloak, a user can log in once and open multiple applications without re-entering their password. That experience relies on the SSO session, yet each participating client still maintains its own state. Furthermore, individual applications may create their own cookies and sessions outside Keycloak.
 
-Nếu gộp mọi trạng thái này thành một khái niệm `phiên đăng nhập`, hệ thống dễ gặp các vấn đề như đăng xuất một ứng dụng nhưng mở lại vẫn vào được, một client hết thời gian chờ trong khi client khác tiếp tục hoạt động, hoặc API vẫn chấp nhận token sau khi phiên SSO đã kết thúc.
+Collapsing all of these states into a single concept of a `login session` easily leads to issues such as logging out of one application only to get back in immediately upon reopening it, one client timing out while another stays active, or an API still accepting tokens after the SSO session has ended.
 
-Bài học thuộc chương **Token và phiên**, phân biệt SSO session, client session trong Keycloak và phiên ứng dụng, cùng tác động tới timeout, logout và vận hành nhiều thiết bị. Nội dung áp dụng cho nhiều nền tảng ứng dụng, không phụ thuộc ngôn ngữ hay framework bảo mật.
+This lesson belongs to the **Tokens and Sessions** chapter and distinguishes the SSO session, the client session in Keycloak, and the application session, along with their effects on timeouts, logout, and multi-device operations. The content applies across application platforms, independent of programming language or security framework.
 
-## 1. Ba lớp trạng thái cần tách riêng
+## 1. Three State Layers to Keep Separate
 
-| Lớp | Nơi quản lý | Trách nhiệm |
+| Layer | Managed where | Responsibility |
 |---|---|---|
-| SSO user session | Keycloak | Đại diện ngữ cảnh đăng nhập của người dùng trong realm |
-| Client session trong Keycloak | Keycloak | Gắn một client với ngữ cảnh user session và trạng thái giao thức liên quan |
-| Phiên riêng của ứng dụng | Ứng dụng hoặc hạ tầng của ứng dụng | Quản lý trải nghiệm đã đăng nhập và trạng thái riêng của ứng dụng |
+| SSO user session | Keycloak | Represents the user's login context within the realm |
+| Client session in Keycloak | Keycloak | Binds a client to the user session context and associated protocol state |
+| Application's own session | Application or its infrastructure | Manages the logged-in experience and application-specific state |
 
-Một quan hệ khái quát:
+A high-level relationship:
 
 ```text
-SSO user session của An
+An's SSO user session
 ├── Client session: learning-web
-│   └── Phiên/cookie riêng của learning-web theo kiến trúc
+│   └── learning-web's own session/cookie per architecture
 └── Client session: report-web
-    └── Phiên/cookie riêng của report-web theo kiến trúc
+    └── report-web's own session/cookie per architecture
 ```
 
-Nhánh phiên ứng dụng không phải một bản ghi con được Keycloak tự quản lý trong mọi triển khai. Nó có thể nằm trong cơ sở dữ liệu, cache, cookie hoặc bộ nhớ của chính ứng dụng.
+The application session branch is not a child record automatically managed by Keycloak in every deployment. It may reside in the application's own database, cache, cookies, or memory.
 
-## 2. SSO user session là gì?
+## 2. What Is an SSO User Session?
 
-SSO user session là trạng thái giúp Keycloak ghi nhận người dùng đã xác thực trong ngữ cảnh một phiên của realm. Khi một client khác gửi yêu cầu đăng nhập, Keycloak có thể sử dụng phiên đang phù hợp để hoàn tất mà không yêu cầu nhập lại cùng thông tin xác thực.
+An SSO user session is the state that lets Keycloak record that a user has authenticated within a realm session context. When another client sends a login request, Keycloak can use the valid existing session to complete it without requiring the user to re-enter the same credentials.
 
-Điều này còn phụ thuộc các điều kiện như:
+This still depends on conditions such as:
 
-- Phiên vẫn còn hợp lệ.
-- Yêu cầu của client không đòi xác thực lại hoặc mức xác thực khác.
-- Chính sách, consent và required action được đáp ứng.
-- Trình duyệt có thể gửi trạng thái/cookie phù hợp với luồng.
+- The session is still valid.
+- The client's request does not demand re-authentication or a different authentication level.
+- Policies, consent, and required actions are satisfied.
+- The browser can send the state/cookies appropriate for the flow.
 
-SSO không có nghĩa mọi yêu cầu luôn bỏ qua MFA hoặc không bao giờ có tương tác tiếp theo.
+SSO does not mean every request always skips MFA or will never prompt for further interaction.
 
-### 2.1. Một tài khoản có thể có nhiều SSO session
+### 2.1. One account can have multiple SSO sessions
 
-Ví dụ An đăng nhập trên laptop và điện thoại. Hai môi trường có thể tạo hai user session độc lập:
+For example, An logs in on a laptop and on a phone. The two environments can create two independent user sessions:
 
 ```text
-Tài khoản An
-├── SSO session trên trình duyệt laptop
+An's account
+├── SSO session on laptop browser
 │   ├── learning-web
 │   └── report-web
-└── SSO session trên điện thoại
-    └── learning-mobile theo luồng sử dụng
+└── SSO session on phone
+    └── learning-mobile per usage flow
 ```
 
-Đóng một session không tự đồng nghĩa đóng mọi session của cùng tài khoản. Phải xác định phạm vi thao tác.
+Closing one session does not automatically close all sessions for the same account. The scope of the operation must be specified.
 
-Nhiều tab trong cùng hồ sơ trình duyệt thường có thể dùng chung trạng thái SSO, nhưng không nên coi tab là đơn vị phiên độc lập. Cửa sổ riêng tư, trình duyệt khác hoặc cookie policy có thể làm quan hệ này khác đi.
+Multiple tabs within the same browser profile can typically share SSO state, yet a tab should not be treated as an independent session unit. Private windows, different browsers, or cookie policies can alter this relationship.
 
-### 2.2. SSO session thuộc phạm vi realm
+### 2.2. SSO sessions are realm-scoped
 
-Không mặc định hai realm dùng chung một user session chỉ vì chạy trên cùng cụm Keycloak. Nếu chúng cùng liên kết tới một IdP, người dùng có thể có trải nghiệm ít phải nhập lại mật khẩu nhờ phiên upstream; đó là một lớp SSO khác.
+Do not assume two realms share a single user session simply because they run on the same Keycloak cluster. If both federate to the same IdP, users may experience fewer password prompts thanks to the upstream session; that is a different SSO layer.
 
-## 3. Client session trong Keycloak là gì?
+## 3. What Is a Client Session in Keycloak?
 
-Client session ghi nhận sự tham gia của một client trong ngữ cảnh user session, cùng dữ liệu giao thức cần thiết cho hoạt động của client đó.
+A client session records a client's participation within a user session context, together with the protocol data needed for that client's operations.
 
-Ví dụ An đã đăng nhập `learning-web`, sau đó mở `report-web`:
+For example, An has logged into `learning-web`, then opens `report-web`:
 
-1. `report-web` khởi tạo yêu cầu OIDC.
-2. Keycloak nhận diện SSO session còn phù hợp.
-3. Keycloak xử lý điều kiện của `report-web`.
-4. Client này có trạng thái phiên tương ứng và nhận kết quả theo giao thức.
+1. `report-web` initiates an OIDC request.
+2. Keycloak recognizes a still-valid SSO session.
+3. Keycloak evaluates the conditions for `report-web`.
+4. This client receives a corresponding session state and obtains the protocol result.
 
-Hai client không cần có cùng scope, role trong token hoặc timeout. SSO tái sử dụng trạng thái xác thực, không hợp nhất mọi cấu hình ứng dụng.
+Two clients do not need to share the same scopes, token roles, or timeouts. SSO reuses authentication state; it does not unify all application configurations.
 
-### 3.1. Một client session không phải mỗi access token
+### 3.1. A client session is not a single access token
 
-Trong quá trình sử dụng, một client có thể nhận nhiều access token do refresh hoặc các lần phát hành phù hợp. Không coi mỗi token là một SSO session mới.
+During usage, a client may receive many access tokens via refreshes or valid issuances. Do not treat each token as a new SSO session.
 
-Cũng không mặc định mỗi tab tạo một client session độc lập có thể đóng riêng. Cần xem mô hình và trạng thái thực tế của triển khai.
+Likewise, do not assume each tab creates an independent client session that can be closed individually. Inspect the actual deployment model and state.
 
-### 3.2. Client session không tự là cookie ứng dụng
+### 3.2. A client session is not automatically an application cookie
 
-Keycloak có thể biết client tham gia một user session, nhưng ứng dụng vẫn có thể giữ cookie của riêng mình. Nếu ứng dụng không kiểm tra hoặc xử lý thông báo phiên phù hợp, trạng thái `đã đăng nhập` tại ứng dụng có thể tiếp tục tồn tại sau thay đổi ở IAM.
+Keycloak may know a client participates in a user session, while the application may still hold its own cookie. If the application does not check or process session notifications properly, its `logged-in` state can persist after changes in IAM.
 
-## 4. Phiên ứng dụng là lớp thứ ba
+## 4. The Application Session Is the Third Layer
 
-Một backend web có thể đổi code lấy token rồi tạo session nội bộ:
+A web backend may exchange an authorization code for tokens and then create an internal session:
 
 ```text
-Cookie của ứng dụng → bản ghi phiên ứng dụng → token/định danh được giữ tại backend
+Application cookie → application session record → tokens/identifiers held on the backend
 ```
 
-Một SPA có thể giữ trạng thái và token theo thư viện trong trình duyệt. Native app có cách lưu dữ liệu riêng. Những lớp này có thời hạn và hành vi dọn dẹp do ứng dụng quyết định.
+An SPA may hold state and tokens via a browser library. Native apps have their own storage mechanisms. These layers have lifetimes and cleanup behaviors determined by the application.
 
-Ví dụ cookie ở:
+Example cookies across origins:
 
 ```text
-sso.example.com   → phục vụ tương tác với Keycloak
-learn.example.com → phục vụ phiên learning-web
-reports.example.com → phục vụ phiên report-web
+sso.example.com     → serves interactions with Keycloak
+learn.example.com   → serves learning-web session
+reports.example.com → serves report-web session
 ```
 
-Không cần và không nên cho mọi ứng dụng đọc trực tiếp cookie nội bộ của Keycloak để tự xác định quyền. Tích hợp phải đi qua giao thức và cơ chế phiên được hỗ trợ.
+Applications neither need nor should directly read Keycloak's internal cookies to determine permissions on their own. Integration must go through supported protocols and session mechanisms.
 
-### 4.1. SSO hoạt động không đồng nghĩa cookie được chia sẻ mọi nơi
+### 4.1. Working SSO does not mean cookies are shared everywhere
 
-Keycloak nhận biết phiên khi trình duyệt tương tác với Keycloak theo luồng. Ứng dụng không nhất thiết nhận hoặc đọc cookie SSO đó.
+Keycloak recognizes the session when the browser interacts with Keycloak in a flow. Applications do not necessarily receive or read that SSO cookie.
 
-Các hạn chế cookie của trình duyệt, nhất là trong ngữ cảnh nhúng hoặc không tương tác, có thể ảnh hưởng việc kiểm tra phiên im lặng. Một kiểm tra im lặng thất bại không tự chứng minh mọi trạng thái đăng nhập đã bị xóa.
+Browser cookie restrictions—especially in embedded or non-interactive contexts—can affect silent session checks. A failed silent check does not automatically prove all login state has been cleared.
 
-## 5. Authentication session và các mã giao thức là chuyện khác
+## 5. Authentication Sessions and Protocol Codes Are Different
 
-Trước khi đăng nhập hoàn tất, Keycloak còn có trạng thái tạm phục vụ quá trình xác thực. Không nên nhầm trạng thái giao dịch đang đăng nhập với SSO user session đã được thiết lập.
+Before login completes, Keycloak also maintains temporary state to serve the authentication process. In-progress login transaction state should not be confused with an established SSO user session.
 
-Tương tự:
+Similarly:
 
-| Thành phần | Không nên đồng nhất với |
+| Component | Should not be equated with |
 |---|---|
-| Authorization code | Phiên dài hạn hoặc access token |
-| State/nonce của OIDC | Mã định danh phiên dùng chung cho mọi ứng dụng |
-| Access token | Bản ghi phiên SSO |
-| Refresh token | Toàn bộ phiên ứng dụng |
-| Cookie của ứng dụng | Cookie SSO của Keycloak |
+| Authorization code | Long-lived session or access token |
+| OIDC state/nonce | Shared session identifier across all applications |
+| Access token | SSO session record |
+| Refresh token | Entire application session |
+| Application cookie | Keycloak SSO cookie |
 
-Lỗi state tại callback thường thuộc quản lý giao dịch của client, không phải bằng chứng user session đã hết hạn.
+A state error at callback usually belongs to the client's transaction management, not proof that the user session has expired.
 
-## 6. Timeout SSO và timeout client có phạm vi khác nhau
+## 6. SSO Timeouts and Client Timeouts Have Different Scopes
 
 ### 6.1. SSO Session Idle
 
-Đây là giới hạn không hoạt động của user session theo cơ chế Keycloak. Hoạt động mà Keycloak ghi nhận có thể cập nhật trạng thái phiên theo luồng và cấu hình.
+This is the inactivity limit of the user session under Keycloak's mechanism. Activity recognized by Keycloak can update session state depending on the flow and configuration.
 
-Người dùng liên tục đọc dữ liệu trong một ứng dụng không đồng nghĩa SSO idle luôn được gia hạn. Nếu ứng dụng không liên hệ Keycloak theo cách cập nhật phiên, Keycloak có thể không thấy hoạt động đó.
+A user continuously reading data in an application does not mean SSO idle is always extended. If the application does not contact Keycloak in a way that updates the session, Keycloak may not see that activity.
 
 ### 6.2. SSO Session Max
 
-Đây là giới hạn thời gian tối đa của user session theo chính sách. Hoạt động đều đặn không nên được hiểu là có thể kéo dài phiên vượt mọi giới hạn tối đa.
+This is the maximum lifetime limit of the user session per policy. Steady activity should not be understood as extending a session beyond all maximum limits.
 
-Các thiết lập Remember Me, nếu sử dụng, có thể tạo chính sách thời hạn khác. Chúng không biến phiên thành vĩnh viễn hoặc thay thế yêu cầu bảo vệ thiết bị.
+Remember Me settings, if used, can establish different lifetime policies. They do not make a session permanent or replace device protection requirements.
 
-### 6.3. Client Session Idle và Client Session Max
+### 6.3. Client Session Idle and Client Session Max
 
-Các giới hạn client session áp dụng cho sự tham gia của client trong Keycloak. Realm có thể có thiết lập mặc định và client có khả năng ghi đè theo phiên bản.
+Client session limits apply to a client's participation within Keycloak. A realm may have default settings and clients may override them depending on version capabilities.
 
-Client A hết idle không buộc client B hết idle cùng lúc. Tuy nhiên, các client session trực tuyến liên quan vẫn phụ thuộc user session cha còn đáp ứng điều kiện.
+Client A hitting idle does not force Client B to hit idle at the same time. However, associated online client sessions still depend on the parent user session meeting its conditions.
 
-### 6.4. Timeout phiên ứng dụng
+### 6.4. Application session timeout
 
-Ứng dụng có thể tự đặt:
-
-```text
-App session idle: 15 phút
-App session max: 4 giờ
-```
-
-Đây không tự là Client Session Idle/Max trong Keycloak. Nếu thời hạn hai bên khác nhau, sản phẩm phải biết điều gì xảy ra khi một bên hết trước.
-
-Không tự sao chép một con số vào mọi lớp rồi kết luận hành vi giống nhau. Mỗi lớp có cách ghi nhận hoạt động và kiểm tra thời gian riêng.
-
-## 7. Ví dụ hai client dưới một user session
-
-Giả sử chính sách minh họa:
+An application can set its own limits:
 
 ```text
-SSO idle: 30 phút
-SSO max: 8 giờ
-
-learning-web client idle: 10 phút
-report-web client idle: 20 phút
+App session idle: 15 minutes
+App session max: 4 hours
 ```
 
-An mở cả hai ứng dụng, sau đó chỉ tiếp tục dùng `report-web`. Nếu hoạt động của ứng dụng này cập nhật phiên phù hợp, SSO user session có thể còn hoạt động trong khi trạng thái của `learning-web` đạt giới hạn idle riêng.
+These are not automatically Client Session Idle/Max in Keycloak. If the two sides have different lifetimes, the product must know what happens when one expires first.
 
-Khi An quay lại `learning-web`, có hai việc cần phân biệt:
+Do not simply copy one number across every layer and conclude they behave identically. Each layer has its own way of recording activity and checking time.
 
-- Phiên/trạng thái cũ của client có thể không còn được tiếp tục bằng refresh như trước.
-- Một authorization request mới có thể sử dụng SSO session cha còn phù hợp để thiết lập lại ngữ cảnh mà không nhập mật khẩu.
+## 7. Example with Two Clients Under One User Session
 
-Do đó, `client hết phiên` không đồng nghĩa lần mở tiếp theo chắc chắn hiện form mật khẩu. Nếu ứng dụng cần chứng minh xác thực gần đây hoặc mức xác thực cao hơn, phải yêu cầu điều kiện đó qua thiết kế giao thức/chính sách.
-
-Các con số là ví dụ, không phải mặc định của Keycloak. Mốc quan sát thực tế còn phụ thuộc luồng, kiểm tra thời gian và cấu hình triển khai; không suy ra cam kết chính xác từng giây chỉ từ sơ đồ khái niệm.
-
-## 8. Access token có vòng đời riêng
-
-Một access token đã phát là ảnh chụp được ký theo thời điểm phát hành. Kết thúc session không sửa nội dung token đang nằm trên client.
+Suppose an illustrative policy:
 
 ```text
-14:00  Access token được phát
-14:01  Phiên bị kết thúc theo một thao tác
-14:02  Client gửi token cũ tới API
+SSO idle: 30 minutes
+SSO max: 8 hours
+
+learning-web client idle: 10 minutes
+report-web client idle: 20 minutes
 ```
 
-Nếu API chỉ xác minh JWT cục bộ, kết quả còn phụ thuộc thời hạn token và cơ chế thu hồi bổ sung. Không mặc định API sẽ biết ngay mọi thay đổi session ở Keycloak.
+An opens both applications, then only continues using `report-web`. If `report-web`'s activity updates the session appropriately, the SSO user session may stay active while `learning-web`'s state reaches its own idle limit.
 
-Bởi vậy cần phân biệt:
+When An returns to `learning-web`, two things must be distinguished:
 
-- Có thể tiếp tục lấy token mới không?
-- Token cũ còn được API chấp nhận không?
-- Cookie phiên ứng dụng còn cho mở giao diện không?
-- SSO session cha có thể hỗ trợ một lần authorization mới không?
+- The client's old session/state may no longer be continuable via refresh as before.
+- A new authorization request can use the still-valid parent SSO session to re-establish context without entering a password.
 
-Bốn câu hỏi có thể cho kết quả khác nhau trong cùng thời điểm.
+Therefore, `client session expired` does not mean the next open will definitely show a password form. If the application requires proof of recent authentication or a higher authentication level, it must enforce that condition through protocol/policy design.
 
-## 9. Đăng xuất một ứng dụng hay toàn SSO?
+These numbers are examples, not Keycloak defaults. Actual observed timestamps also depend on flows, timing checks, and deployment configuration; do not infer second-exact guarantees solely from a conceptual diagram.
 
-### 9.1. Đăng xuất cục bộ của ứng dụng
+## 8. Access Tokens Have Their Own Lifecycle
 
-Ứng dụng dọn cookie và trạng thái của chính nó. SSO session ở Keycloak có thể vẫn tồn tại.
+An issued access token is a signed snapshot at issuance time. Ending a session does not modify the contents of tokens already held by the client.
 
-Khi người dùng mở lại ứng dụng, nó có thể chuyển tới Keycloak và được đăng nhập lại dựa trên SSO. Đây là hành vi phù hợp nếu sản phẩm chỉ thực hiện logout cục bộ.
+```text
+14:00  Access token is issued
+14:01  Session is ended by an operation
+14:02  Client sends old token to API
+```
 
-Nhãn giao diện phải nói rõ mục đích. Nếu sản phẩm hứa đăng xuất toàn bộ môi trường, chỉ xóa cookie ứng dụng là chưa đủ.
+If the API only verifies JWTs locally, the outcome still depends on token expiration and additional revocation mechanisms. Do not assume the API immediately knows every session change at Keycloak.
 
-### 9.2. Kết thúc trạng thái của một client trong IAM
+Therefore, distinguish:
 
-Một tác vụ có thể nhắm tới sự tham gia của client hoặc các token liên quan theo khả năng được hỗ trợ. Cần xác nhận phạm vi chính xác của UI/API trước khi thực hiện.
+- Can new tokens continue to be obtained?
+- Is the old token still accepted by the API?
+- Does the application session cookie still allow opening the UI?
+- Can the parent SSO session support a new authorization?
 
-Không coi một thao tác có chữ `session` là chắc chắn chỉ ảnh hưởng một client. Xóa user session cha có thể tác động tới nhiều client liên quan.
+These four questions can yield different answers at the same point in time.
 
-### 9.3. Kết thúc SSO user session
+## 9. Logging Out of One Application or Full SSO?
 
-Thao tác ở phạm vi user session ảnh hưởng tới ngữ cảnh SSO chung. Các client có thể cần nhận và xử lý thông báo logout để kết thúc phiên riêng.
+### 9.1. Local application logout
 
-Back-channel/front-channel logout, nếu được sử dụng, phải được cấu hình và kiểm thử. Gửi thông báo không có nghĩa mọi ứng dụng đã nhận và xử lý thành công.
+The application clears its own cookies and state. The SSO session in Keycloak may still exist.
 
-### 9.4. Đăng xuất mọi thiết bị
+When the user reopens the application, it may redirect to Keycloak and log back in based on SSO. This is expected behavior if the product only performs local logout.
 
-Đây thường là phạm vi rộng hơn một user session trên trình duyệt hiện tại. Phải kiểm kê các session khác của cùng tài khoản, khả năng truy cập ngoại tuyến và phiên ứng dụng liên quan theo chính sách.
+UI labels must clearly state the intent. If the product promises logging out of the entire environment, clearing only the application cookie is insufficient.
 
-Không mô tả nút đăng xuất hiện tại là `đăng xuất mọi thiết bị` nếu thực tế chỉ đóng một ngữ cảnh SSO.
+### 9.2. Ending a single client's state in IAM
 
-## 10. Offline session không phải client session trực tuyến thông thường
+An operation may target a client's participation or related tokens according to supported capabilities. Confirm the exact scope of the UI/API before executing.
 
-Khi hệ thống cấp offline access, có thể tồn tại user/client session ngoại tuyến theo cơ chế của Keycloak. Chúng phục vụ khả năng tiếp tục hoạt động theo chính sách ngoại tuyến và cần được quản lý riêng.
+Do not assume an action containing the word `session` affects only one client. Deleting the parent user session can impact multiple associated clients.
 
-Không mặc định logout phiên trực tuyến luôn thu hồi mọi offline token. Cũng không coi danh sách online session bằng không là bằng chứng không còn truy cập nền.
+### 9.3. Ending the SSO user session
 
-Cần kiểm tra riêng thời hạn, thu hồi và client nào được phép dùng offline access. Mô hình cha–con trực tuyến trong bài giúp hiểu quan hệ cơ bản nhưng không thay thế cấu hình phiên ngoại tuyến.
+User-session-scoped operations affect the shared SSO context. Clients may need to receive and process logout notifications to end their own sessions.
 
-Với client credentials, không mặc định có một phiên SSO trình duyệt của người dùng cuối. Một số cơ chế nội bộ có thể dùng trạng thái phiên theo cấu hình, nhưng ngữ cảnh danh tính máy vẫn khác trải nghiệm SSO của con người.
+Back-channel/front-channel logout, if used, must be configured and tested. Sending a notification does not mean every application successfully received and processed it.
 
-## 11. Định danh người dùng, phiên và token
+### 9.4. Logging out all devices
 
-| Định danh | Ý nghĩa | Điều không được suy ra |
+This is typically broader in scope than one user session on the current browser. You must inventory other sessions of the same account, offline access capabilities, and related application sessions per policy.
+
+Do not describe the current logout button as `log out of all devices` if in practice it only closes a single SSO context.
+
+## 10. Offline Sessions Are Not Normal Online Client Sessions
+
+When the system grants offline access, offline user/client sessions may exist per Keycloak's mechanism. They serve the ability to continue operating under offline policy and must be managed separately.
+
+Do not assume online session logout always revokes all offline tokens. Likewise, do not treat an empty online session list as proof that no background access remains.
+
+Lifetimes, revocation, and which clients are permitted offline access must be checked separately. The online parent–child model in this lesson helps explain basic relationships but does not replace offline session configuration.
+
+With client credentials, do not assume an end-user browser SSO session exists by default. Some internal mechanisms may use session state per configuration, yet machine identity context remains distinct from human SSO experiences.
+
+## 11. User, Session, and Token Identifiers
+
+| Identifier | Meaning | What must not be inferred |
 |---|---|---|
-| `sub` trong OIDC | Subject theo issuer và cấu hình | Mọi thiết bị của subject cùng một phiên |
-| Session identifier khi giao thức/cấu hình phát | Liên hệ tới ngữ cảnh session tương ứng | Luôn xuất hiện hoặc có thể dùng thay mọi ID nội bộ |
-| `jti` khi có | Định danh token theo cách phát hành | Đồng nhất với user session |
-| Mã session trong Admin API | Định danh quản trị của session được biểu diễn | Có thể bỏ qua quyền kiểm tra hoặc phạm vi thao tác |
+| `sub` in OIDC | Subject per issuer and configuration | Every device of the subject shares one session |
+| Session identifier when issued by protocol/config | Relates to the corresponding session context | Always present or usable in place of all internal IDs |
+| `jti` when present | Token identifier per issuance behavior | Identical to the user session |
+| Session ID in Admin API | Administrative identifier of the represented session | Permission checks or operation scope can be skipped |
 
-Các claim như `sid` hoặc trường session liên quan có thể xuất hiện tùy luồng và cấu hình. Không tự ghép một chuỗi không rõ hợp đồng để điều khiển logout.
+Claims such as `sid` or session-related fields may appear depending on flow and configuration. Do not manually assemble a string with an unclear contract to drive logout.
 
-Khi điều tra, ghi rõ loại định danh đang dùng. Đối chiếu tài khoản, client và thời điểm trước khi kết luận hai token thuộc cùng hoặc khác session.
+During investigations, record the exact identifier type used. Cross-check account, client, and timestamps before concluding two tokens belong to the same or different sessions.
 
-## 12. Kiểm tra trạng thái qua giao diện và Admin API
+## 12. Inspecting State via UI and Admin API
 
-### 12.1. Admin Console và Account Console
+### 12.1. Admin Console and Account Console
 
-Giao diện quản trị có thể hiển thị session của người dùng và các client tham gia theo phiên bản. Account Console có thể cung cấp khả năng tự xem/kết thúc phiên trong phạm vi được phép.
+The admin UI can display user sessions and participating clients depending on version. Account Console can provide self-service viewing/ending of sessions within permitted scope.
 
-Đọc đúng đơn vị được hiển thị: một dòng hoạt động không nhất thiết là một thiết bị vật lý độc lập. Trình duyệt, địa chỉ IP và tên thiết bị chỉ là dấu hiệu hỗ trợ nhận biết.
+Read the displayed unit accurately: an active row is not necessarily an independent physical device. Browser, IP address, and device name are only supporting hints.
 
-### 12.2. Liệt kê session của người dùng
+### 12.2. Listing a user's sessions
 
-Ví dụ hình dạng yêu cầu đọc:
+Example read request shape:
 
 ```http
 GET /admin/realms/{realm}/users/{user-id}/sessions HTTP/1.1
@@ -272,11 +272,11 @@ Authorization: Bearer <management-access-token>
 Accept: application/json
 ```
 
-Kết quả có thể cung cấp thông tin session và client liên quan theo representation của phiên bản. Kiểm tra đơn vị thời gian và cấu trúc field thay vì suy đoán từ tên.
+The result can provide session information and associated clients per the version's representation. Verify time units and field structures rather than guessing from field names.
 
-### 12.3. Quan sát theo client
+### 12.3. Observing by client
 
-Có endpoint quản trị để liệt kê user session liên quan tới client, ví dụ:
+An administrative endpoint exists to list user sessions associated with a client, for example:
 
 ```http
 GET /admin/realms/{realm}/clients/{client-uuid}/user-sessions HTTP/1.1
@@ -285,68 +285,68 @@ Authorization: Bearer <management-access-token>
 Accept: application/json
 ```
 
-`client-uuid` là mã nội bộ của client, không mặc định là Client ID hiển thị. Công cụ cần xử lý phân trang nếu API sử dụng.
+`client-uuid` is the client's internal ID, not automatically the displayed Client ID. Tooling must handle pagination if the API uses it.
 
-Danh sách user session được lọc theo client không có nghĩa mọi thao tác tiếp theo trên session đó sẽ chỉ ảnh hưởng client này. Phải đọc đúng phạm vi của endpoint thay đổi trạng thái.
+A user session list filtered by client does not mean subsequent operations on that session will affect only this client. Read the exact scope of any state-changing endpoint.
 
-Các yêu cầu trên không kiểm kê cookie phiên riêng của ứng dụng và không tự bao phủ mọi phiên ngoại tuyến.
+The requests above do not inventory application-specific session cookies and do not automatically cover all offline sessions.
 
-## 13. Vận hành trong cụm có tính sẵn sàng cao
+## 13. Operating in a High-Availability Cluster
 
-SSO/client session là trạng thái logic của hệ thống IAM, không nên được coi là tài sản riêng của một process. Cách lưu, đồng bộ và phục hồi phụ thuộc phiên bản cùng cấu hình triển khai Keycloak.
+SSO/client sessions are logical states of the IAM system, not private property of a single process. How they are stored, synchronized, and recovered depends on Keycloak's version and deployment configuration.
 
-Cần kiểm tra:
+Verify:
 
-- Request qua load balancer có kết quả nhất quán không?
-- Session còn hoạt động sau failover theo mục tiêu triển khai không?
-- Dữ liệu phiên của chính ứng dụng có dùng được giữa các instance không?
-- Thông báo logout có đến đúng endpoint ứng dụng không?
-- Các node có cùng cấu hình timeout và hostname liên quan không?
+- Do requests through the load balancer produce consistent results?
+- Do sessions survive failover per deployment objectives?
+- Is the application's own session data usable across instances?
+- Do logout notifications reach the right application endpoints?
+- Do all nodes share consistent timeout and related hostname configurations?
 
-Session affinity có thể là một phần topology, nhưng không tự thay thế thiết kế lưu trữ/đồng bộ trạng thái. Tương tự, Keycloak HA không bảo đảm session cục bộ của một backend chưa được thiết kế HA sẽ tự tồn tại sau khi backend đó mất.
+Session affinity may be part of the topology, yet it does not replace proper state storage/synchronization design. Similarly, Keycloak HA does not guarantee a local session of a non-HA backend will survive if that backend goes down.
 
-## 14. Những hiểu nhầm cần loại bỏ
+## 14. Misconceptions to Eliminate
 
-**Đăng nhập một lần nghĩa là mọi client có cùng quyền.** SSO tái sử dụng xác thực; role scope, mapper, audience và quyền tài nguyên vẫn khác nhau.
+**Single sign-on means all clients have the same permissions.** SSO reuses authentication; role scopes, mappers, audiences, and resource permissions still differ.
 
-**Đóng một tab là logout.** Tab không phải ranh giới phiên tin cậy; cookie và trạng thái có thể vẫn tồn tại.
+**Closing a tab equals logout.** A tab is not a reliable session boundary; cookies and state may persist.
 
-**Người dùng đang thao tác ứng dụng nên SSO idle luôn được cập nhật.** Keycloak chỉ ghi nhận hoạt động theo những tương tác và cơ chế nó thực sự xử lý.
+**Because the user is active in the app, SSO idle is always updated.** Keycloak only records activity from interactions and mechanisms it actually processes.
 
-**Client hết idle nghĩa là phải nhập mật khẩu.** SSO cha còn phù hợp có thể hỗ trợ authorization mới không cần nhập lại.
+**Client idle expired means the user must enter a password.** A still-valid parent SSO session may support new authorization without re-entry.
 
-**Xóa cookie ứng dụng nghĩa là hết SSO.** Đây là hai kho trạng thái khác nhau.
+**Deleting the app cookie ends SSO.** These are two separate state stores.
 
-**Kết thúc SSO nghĩa là mọi JWT bị sửa hoặc mất chữ ký.** Token cũ giữ nguyên; tài nguyên cần cơ chế thời hạn/thu hồi phù hợp.
+**Ending SSO means every JWT is modified or loses its signature.** Old tokens remain unchanged; resources require appropriate expiration/revocation mechanisms.
 
-**Không thấy online session nghĩa là không còn truy cập nền.** Offline access và các credential/token khác cần được kiểm tra riêng.
+**Seeing no online sessions means no background access remains.** Offline access and other credentials/tokens must be checked separately.
 
-## 15. Ma trận kiểm thử
+## 15. Test Matrix
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Mở client A rồi B trong cùng ngữ cảnh trình duyệt | Khả năng tái sử dụng SSO và trạng thái client tương ứng |
-| Chỉ logout cục bộ A | Cookie A hết, SSO/B có thể vẫn hoạt động theo thiết kế |
-| Mở lại A khi SSO còn | Có thể đăng nhập lại không nhập mật khẩu nếu mọi điều kiện phù hợp |
-| A hết client idle, B tiếp tục hoạt động | Trạng thái từng client và user session cha |
-| SSO đạt giới hạn max | Khả năng tiếp tục cấp token/authorization theo chính sách |
-| Ứng dụng hoạt động mà không gọi Keycloak | SSO idle có thể khác app idle |
-| Kết thúc một user session | Các client trong session, phiên ứng dụng và token cũ được kiểm tra riêng |
-| Cùng tài khoản trên trình duyệt khác | Không nhầm một session với mọi thiết bị |
-| Có offline access | Kiểm tra vòng đời ngoại tuyến riêng |
-| Failover node Keycloak hoặc ứng dụng | Trạng thái tồn tại và logout hoạt động theo mục tiêu HA |
+| Open client A then B in same browser context | SSO reuse capability and respective client states |
+| Local logout from A only | A's cookie ends; SSO/B may stay active per design |
+| Reopen A while SSO remains | Can log back in without password if all conditions match |
+| A hits client idle while B remains active | Individual client states and parent user session |
+| SSO hits max limit | Ability to continue issuing tokens/authorizations per policy |
+| App active without calling Keycloak | SSO idle may differ from app idle |
+| End a user session | Clients in session, app sessions, and old tokens checked separately |
+| Same account on another browser | Do not confuse one session with all devices |
+| Offline access present | Test offline lifecycle separately |
+| Keycloak or app node failover | State survives and logout works per HA objectives |
 
-## 16. Bài thực hành
+## 16. Hands-On Lab
 
-Trong realm thử nghiệm, dùng hai client tương tác và hai ngữ cảnh trình duyệt:
+In a test realm, use two interactive clients and two browser contexts:
 
-1. Đăng nhập A, sau đó mở B để quan sát SSO.
-2. Liệt kê session quản trị và các client liên quan.
-3. Thực hiện logout cục bộ ở A rồi mở lại.
-4. Kết thúc user session trong một ngữ cảnh thử nghiệm và quan sát B.
-5. Kiểm tra trình duyệt khác của cùng tài khoản để xác định phạm vi.
-6. Đặt timeout thử nghiệm khác nhau cho SSO/client/app và theo dõi hoạt động thật.
-7. Thử access token đã cấp trước khi session bị kết thúc để hiểu giới hạn xác minh JWT cục bộ.
-8. Nếu có offline access, kiểm tra riêng thay vì suy từ kết quả online.
+1. Log into A, then open B to observe SSO.
+2. List admin sessions and participating clients.
+3. Perform local logout in A and reopen it.
+4. End the user session in one test context and observe B.
+5. Check the other browser for the same account to confirm scope.
+6. Set different test timeouts for SSO/client/app and track real activity.
+7. Test an access token issued prior to session termination to understand local JWT verification limits.
+8. If offline access exists, test it separately instead of inferring from online results.
 
-Kết quả cần đạt là giải thích được trạng thái nào thuộc Keycloak, trạng thái nào thuộc ứng dụng và thao tác nào ảnh hưởng tới phạm vi nào. Khi ba lớp phiên được tách rõ, hệ thống có thể thiết kế timeout và logout đúng với điều sản phẩm hứa với người dùng.
+The target outcome is being able to explain which state belongs to Keycloak, which belongs to the application, and which operation affects which scope. Once the three session layers are clearly separated, the system can design timeouts and logout to match what the product promises users.

@@ -1,85 +1,85 @@
-# Recovery journey state transitions: chuyển trạng thái trong hành trình khôi phục tài khoản
+# Recovery Journey State Transitions: State Changes in the Account Recovery Journey
 
-Một luồng khôi phục không kết thúc ở việc người dùng nhập đúng mã. Hệ thống còn phải quyết định bằng chứng đó đủ cho quyền nào, áp dụng thay đổi đúng một lần, xử lý session và cho biết kết quả nào đã thực sự có hiệu lực.
+A recovery flow does not end when the user enters the right code. The system must also decide which permissions that evidence suffices for, apply the change exactly once, handle sessions, and report which results have actually taken effect.
 
-**Recovery journey state transitions** là các bước chuyển trạng thái của một giao dịch khôi phục tài khoản, kèm điều kiện được phép chuyển, tác động và cách xử lý khi có lỗi. Mô hình này giúp backend phân biệt một yêu cầu chưa tin cậy với một quyền recovery đã được cấp và một thay đổi đã được thực hiện.
+**Recovery journey state transitions** are the state transition steps of an account recovery transaction, along with permitted transition conditions, side effects, and error-handling behavior. This model helps the backend distinguish an untrusted request from a granted recovery permission and an applied change.
 
-Bài học thuộc chủ đề **Recovery Journey**, trong phạm vi khôi phục an toàn khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Các trạng thái dưới đây là mô hình thiết kế minh họa, không phải bộ tên bắt buộc cho mọi hệ thống.
+This lesson belongs to the **Recovery Journey** topic, within the scope of secure recovery when users lose passwords, MFA, passkeys, or authenticators. The states below are an illustrative design model, not a mandatory naming scheme for every system.
 
-## 1. Vì sao cần mô hình trạng thái ở backend?
+## 1. Why Is a Backend State Model Needed?
 
-Giả sử giao diện có ba màn hình: nhập email, nhập OTP, đặt mật khẩu. Nếu backend chỉ kiểm tra màn hình hiện tại hoặc một cờ `verified = true`, nó khó trả lời những câu hỏi quan trọng:
+Suppose a UI has three screens: enter email, enter OTP, set password. If the backend only checks the current screen or a `verified = true` flag, it struggles to answer critical questions:
 
-- OTP được xác minh cho tài khoản nào, mục đích nào và trong giao dịch nào?
-- Người yêu cầu đã đủ quyền đặt mật khẩu hay mới chứng minh nhận được email?
-- Giao dịch có hết hạn hoặc bị hủy sau khi màn hình được mở không?
-- Hai yêu cầu gửi đồng thời có thể cùng dùng một quyền recovery không?
-- Mật khẩu đã đổi nhưng bước thu hồi session thất bại thì hệ thống đang ở đâu?
-- Người dùng mất kết nối sau khi nhấn xác nhận thì lần thử lại nên làm gì?
+- For which account, purpose, and transaction was the OTP verified?
+- Does the requester have enough authority to set a password, or did they only prove they received an email?
+- Did the transaction expire or get cancelled after the screen was opened?
+- Can two concurrent requests both use the same recovery grant?
+- If the password changed but session revocation failed, what state is the system in?
+- If the user lost connectivity after clicking confirm, what should a retry do?
 
-Một mô hình trạng thái buộc mỗi câu hỏi có một kết quả xác định. Trình duyệt hiển thị tiến trình; backend quyết định chuyển trạng thái.
+A state model forces every question to have a deterministic outcome. The browser displays progress; the backend decides state transitions.
 
-### 1.1. Trạng thái không phải bằng chứng xác thực
+### 1.1. State Is Not Authentication Evidence
 
-Nếu trình duyệt gửi `state = AUTHORIZED`, đó chỉ là dữ liệu do bên yêu cầu cung cấp. Backend phải tự đọc trạng thái và căn cứ đã lưu.
+If the browser sends `state = AUTHORIZED`, that is only data supplied by the requester. The backend must read the stored state and evidence itself.
 
-Tương tự, tên màn hình “Xác minh thành công” không tạo ra quyền thay thông tin xác thực. Chỉ quyết định chính sách được thực thi ở backend mới cấp quyền đó.
+Similarly, a screen titled "Verification successful" does not create permission to change credentials. Only policy decisions enforced on the backend grant that permission.
 
-### 1.2. Những bất biến cần giữ
+### 1.2. Invariants to Preserve
 
-Một số bất biến nền tảng:
+Some foundational invariants:
 
-1. Chưa đủ bằng chứng thì chưa cấp quyền thay thông tin xác thực.
-2. Quyền recovery gắn với đúng tài khoản, tenant nếu có, mục đích và giao dịch.
-3. Giao dịch đã hủy, bị từ chối hoặc hết hạn trước khi áp dụng thay đổi không được tiếp tục áp dụng bằng một yêu cầu cũ.
-4. Một quyền dùng một lần không thể tạo ra nhiều thay đổi độc lập.
-5. Yêu cầu chưa được xác minh không tự khóa mọi session hoặc xóa phương tiện hợp lệ.
-6. Thay đổi đã được áp dụng không bị mô tả như chưa xảy ra chỉ vì bước thông báo lỗi.
-7. Hoàn tất recovery không mặc định đồng nghĩa có phiên đăng nhập đầy đủ hoặc mọi quyền quản trị.
+1. Do not grant permission to alter credentials before sufficient evidence is verified.
+2. Recovery permissions bind to the exact account, tenant if applicable, purpose, and transaction.
+3. A transaction that was cancelled, rejected, or expired before applying the change must not continue applying changes via an old request.
+4. A single-use grant cannot produce multiple independent changes.
+5. An unverified request does not automatically lock all sessions or delete valid factors.
+6. An applied change is not misrepresented as never having happened just because notification failed.
+7. Completing recovery does not by default imply a full sign-in session or full administrative privileges.
 
-Các bất biến này phải được giữ khi retry, khi có nhiều tab và khi nhiều dịch vụ xử lý cùng một giao dịch.
+These invariants must hold across retries, multiple tabs, and multiple services processing the same transaction.
 
-## 2. Tách các lớp trạng thái
+## 2. Separating State Layers
 
-Một hành trình thường có nhiều đối tượng với vòng đời riêng. Dùng một field cho tất cả dễ dẫn đến quyết định sai.
+A journey often involves multiple objects with separate lifecycles. Using a single field for everything easily leads to wrong decisions.
 
-| Đối tượng | Ví dụ trạng thái | Ý nghĩa |
+| Object | Example states | Meaning |
 | --- | --- | --- |
-| Giao dịch recovery | VERIFYING, AUTHORIZED, CHANGE_APPLIED | Toàn bộ yêu cầu đang ở giai đoạn nào |
-| Thử thách xác minh | ACTIVE, CONSUMED, EXPIRED | Một mã hoặc thử thách cụ thể còn sử dụng được không |
-| Công việc gửi thông điệp | QUEUED, SENT, DELIVERY_FAILED | Việc gửi tới kênh đã tiến triển đến đâu |
-| Bằng chứng đã kiểm tra | Đã xác minh, hết độ mới, bị vô hiệu | Kết quả kiểm tra nào còn dùng được cho chính sách |
-| Quyền recovery | ACTIVE, CONSUMED, REVOKED, EXPIRED | Một quyền cụ thể còn cho phép thay đổi không |
-| Tài khoản | Phiên bản bảo mật, trạng thái phương tiện | Cấu hình bảo mật hiện tại của tài khoản |
-| Session | Có hiệu lực, bị thu hồi, bị hạn chế | Chủ thể có thể truy cập những gì |
-| Tác động sau thay đổi | PENDING, DONE, RETRY_REQUIRED | Thu hồi ở hệ thống liên quan hoặc gửi thông báo đã hoàn tất chưa |
+| Recovery transaction | VERIFYING, AUTHORIZED, CHANGE_APPLIED | Which stage the overall request is in |
+| Verification challenge | ACTIVE, CONSUMED, EXPIRED | Whether a specific code or challenge is still usable |
+| Message delivery job | QUEUED, SENT, DELIVERY_FAILED | How far delivery to a channel has progressed |
+| Checked evidence | Verified, freshness expired, invalidated | Which verification results remain usable under policy |
+| Recovery grant | ACTIVE, CONSUMED, REVOKED, EXPIRED | Whether a specific grant still permits a change |
+| Account | Security version, factor states | Current security configuration of the account |
+| Session | Active, revoked, restricted | What the principal can access |
+| Post-change effects | PENDING, DONE, RETRY_REQUIRED | Whether revocations in related systems or notifications have completed |
 
-Ví dụ, `SENT` chỉ có nghĩa bước gửi đã đạt kết quả theo cơ chế gửi; nó không chứng minh người dùng nhận được thông điệp, càng không chứng minh họ nhập đúng mã.
+For example, `SENT` only means the sending step succeeded according to the delivery mechanism; it does not prove the user received the message, let alone that they entered the right code.
 
-Một thử thách có thể hết hạn trong khi giao dịch vẫn còn thời gian để dùng một phương án khác. Một quyền đã tiêu thụ có thể đi cùng giao dịch đang hoàn tất các tác động sau thay đổi.
+A challenge can expire while the transaction still has time to use an alternative method. A consumed grant can accompany a transaction finishing post-change effects.
 
-## 3. Một mô hình trạng thái giao dịch
+## 3. A Transaction State Model
 
-Có thể dùng các trạng thái chính sau:
+The following primary states can be used:
 
-| Trạng thái | Điều đã biết | Điều chưa được suy ra |
+| State | What is known | What must not be inferred |
 | --- | --- | --- |
-| CREATED | Hệ thống đã tiếp nhận và tạo giao dịch hợp lệ về cấu trúc | Chưa xác minh quyền của người yêu cầu |
-| VERIFYING | Đang thu thập, kiểm tra bằng chứng theo phương án được phép | Chưa mặc định đủ quyền thay phương tiện |
-| REVIEW_PENDING | Đang chờ một bước thẩm định hoặc phê duyệt đã được chính sách quy định | Người hỗ trợ chưa có quyền bỏ qua phần bằng chứng bắt buộc |
-| AUTHORIZED | Có quyết định cấp quyền recovery cụ thể, còn hiệu lực tại thời điểm cấp | Chưa áp dụng thay đổi; quyền có thể hết hạn hoặc bị vô hiệu |
-| CHANGE_APPLIED | Thay đổi cốt lõi đã được ghi nhận và quyền tương ứng đã được tiêu thụ | Chưa chắc mọi tác động bắt buộc ở hệ thống liên quan đã hoàn tất |
-| COMPLETED | Các điều kiện hoàn tất được định nghĩa cho giao dịch đã được đáp ứng | Không tự có quyền truy cập ngoài chính sách |
-| CANCELLED | Giao dịch được hủy hợp lệ trước khi áp dụng thay đổi | Không có nghĩa mọi session của tài khoản bị thu hồi |
-| EXPIRED | Giao dịch không còn hiệu lực để áp dụng thay đổi | Không đồng nghĩa tài khoản bị khóa |
-| REJECTED | Có quyết định kết thúc không cho phép tiếp tục theo giao dịch này | Không mặc định người yêu cầu là kẻ tấn công |
+| CREATED | System accepted and created a structurally valid transaction | Requester's authority is not yet verified |
+| VERIFYING | Collecting and checking evidence per permitted path | Not yet assumed sufficient to change factors |
+| REVIEW_PENDING | Awaiting an appraisal or approval step specified by policy | Agents do not have authority to waive mandatory evidence |
+| AUTHORIZED | Specific recovery grant decision issued and valid at issuance time | Change not yet applied; grant may expire or be invalidated |
+| CHANGE_APPLIED | Core change recorded and corresponding grant consumed | Mandatory effects in related systems may not all be finished yet |
+| COMPLETED | Completion conditions defined for the transaction are satisfied | Does not automatically confer access outside policy |
+| CANCELLED | Transaction validly cancelled before applying changes | Does not mean all account sessions were revoked |
+| EXPIRED | Transaction is no longer valid for applying changes | Does not mean the account is locked |
+| REJECTED | Termination decision forbidding continuation under this transaction | Does not automatically mean the requester is an attacker |
 
-Trong mô hình này, CANCELLED, EXPIRED và REJECTED là trạng thái kết thúc trước thay đổi. Sau CHANGE_APPLIED, hệ thống không chuyển sang các trạng thái đó để giả vờ rằng thay đổi chưa từng xảy ra.
+In this model, CANCELLED, EXPIRED, and REJECTED are pre-change terminal states. After CHANGE_APPLIED, the system does not transition to those states to pretend the change never occurred.
 
 ```mermaid
 flowchart TD
     A["CREATED"] --> B["VERIFYING"]
-    B --> C["REVIEW_PENDING nếu chính sách yêu cầu"]
+    B --> C["REVIEW_PENDING if policy requires"]
     C --> B
     B --> D["AUTHORIZED"]
     C --> D
@@ -88,136 +88,136 @@ flowchart TD
     B --> G["CANCELLED / EXPIRED / REJECTED"]
     C --> G
     D --> G
-    D -. "Mất điều kiện, vô hiệu quyền và đánh giá lại" .-> B
+    D -. "Condition lost, revoke grant and re-evaluate" .-> B
 ```
 
-Sơ đồ rút gọn các nhánh kết thúc từ CREATED. Mỗi hệ thống cần chỉ định chính xác trạng thái nào được hủy, thời hạn nào áp dụng và sự kiện nào có quyền tạo chuyển tiếp.
+The diagram omits terminal branches from CREATED for brevity. Each system must specify exactly which states may be cancelled, which deadlines apply, and which events have authority to trigger transitions.
 
-### 3.1. Sự kiện không tự có thẩm quyền chuyển bước
+### 3.1. Events Do Not Automatically Carry Transition Authority
 
-Phân biệt ba việc:
+Distinguish three things:
 
-- **Lệnh:** người dùng hoặc dịch vụ đề nghị thực hiện thao tác, như kiểm tra OTP hoặc đặt mật khẩu.
-- **Điều kiện chuyển:** backend kiểm tra trạng thái, quyền, bằng chứng, thời hạn và phiên bản liên quan.
-- **Sự kiện đã xảy ra:** hệ thống ghi nhận kết quả sau khi thao tác thực sự thành công.
+- **Command:** a user or service proposes executing an operation, such as checking an OTP or setting a password.
+- **Transition condition:** the backend checks state, permissions, evidence, deadlines, and relevant versions.
+- **Occurred event:** the system records the outcome after the operation actually succeeds.
 
-Một callback từ nhà cung cấp nói “đã gửi email” không thể chuyển giao dịch sang AUTHORIZED. Một nhân viên ghi chú “đã liên hệ khách hàng” cũng không tự tạo bằng chứng đủ để thay MFA.
+A callback from a provider saying "email sent" cannot move the transaction to AUTHORIZED. An agent adding a note saying "contacted customer" also does not automatically create sufficient evidence to replace MFA.
 
-## 4. Đặc tả từng bước chuyển
+## 4. Specifying Each Transition Step
 
-Mỗi bước nên có ít nhất bốn thành phần: trạng thái nguồn, lệnh hoặc sự kiện, điều kiện cho phép và tác động.
+Each step should have at least four components: source state, command or event, eligibility conditions, and effects.
 
-| Chuyển tiếp | Điều kiện chính | Tác động được kiểm soát |
+| Transition | Primary conditions | Controlled effects |
 | --- | --- | --- |
-| Không có giao dịch → CREATED | Yêu cầu hợp lệ về cấu trúc, qua kiểm soát lạm dụng thích hợp | Tạo định danh giao dịch; chưa thay tài khoản |
-| CREATED → VERIFYING | Xác định phương án được phép cho mục đích và chính sách | Tạo thử thách hoặc bước thu thập bằng chứng phù hợp |
-| VERIFYING → VERIFYING | Một bằng chứng được kiểm tra nhưng còn thiếu điều kiện khác | Lưu kết quả có ràng buộc; chưa mở rộng quyền |
-| VERIFYING → REVIEW_PENDING | Đạt điều kiện tiếp nhận của đường thẩm định đã thiết kế | Chuyển hồ sơ đúng thẩm quyền; chưa cấp quyền cuối |
-| REVIEW_PENDING → VERIFYING | Cần bổ sung bằng chứng theo chính sách | Yêu cầu phần bổ sung, giữ nguyên ranh giới quyền |
-| VERIFYING hoặc REVIEW_PENDING → AUTHORIZED | Bộ bằng chứng còn hợp lệ, đủ mới, đạt chính sách và điều kiện rủi ro | Cấp quyền có phạm vi, thời hạn và căn cứ rõ ràng |
-| AUTHORIZED → CHANGE_APPLIED | Quyền còn hợp lệ, đúng thao tác; kiểm tra lại điều kiện bảo mật tại điểm áp dụng | Áp dụng thay đổi và tiêu thụ quyền một cách nhất quán |
-| CHANGE_APPLIED → COMPLETED | Các tác động bắt buộc trong định nghĩa hoàn tất đã được xác nhận | Kết thúc giao dịch với kết quả có thể giải thích |
-| Trạng thái trước CHANGE_APPLIED → CANCELLED | Chủ thể có quyền hủy và điều kiện hủy còn đúng | Vô hiệu quyền và thử thách của giao dịch theo chính sách |
-| Trạng thái trước CHANGE_APPLIED → EXPIRED | Mốc thời gian liên quan đã qua theo quy tắc máy chủ | Không cho áp dụng thay đổi bằng giao dịch đó |
-| Trạng thái trước CHANGE_APPLIED → REJECTED | Có quyết định từ chối hợp lệ | Kết thúc giao dịch, ghi lý do nội bộ phù hợp |
+| No transaction → CREATED | Structurally valid request passing appropriate anti-abuse controls | Create transaction ID; account remains unchanged |
+| CREATED → VERIFYING | Identify permitted path for purpose and policy | Create appropriate challenge or evidence-collection step |
+| VERIFYING → VERIFYING | One piece of evidence checked, other conditions still missing | Store bound result; do not broaden permissions |
+| VERIFYING → REVIEW_PENDING | Meets intake conditions for designed review path | Route case to proper authority; do not grant final permission |
+| REVIEW_PENDING → VERIFYING | Additional evidence required per policy | Request supplement, keeping permission boundaries intact |
+| VERIFYING or REVIEW_PENDING → AUTHORIZED | Evidence set still valid, fresh enough, passes policy and risk conditions | Issue grant with clear scope, deadline, and basis |
+| AUTHORIZED → CHANGE_APPLIED | Grant still valid, matching operation; re-check security conditions at apply point | Apply change and consume grant consistently |
+| CHANGE_APPLIED → COMPLETED | Mandatory effects in completion definition confirmed | Close transaction with an explainable outcome |
+| Pre-CHANGE_APPLIED state → CANCELLED | Principal has cancellation authority and cancellation conditions hold | Invalidate transaction grants and challenges per policy |
+| Pre-CHANGE_APPLIED state → EXPIRED | Relevant timestamp passed per server rules | Disallow applying changes via that transaction |
+| Pre-CHANGE_APPLIED state → REJECTED | Valid rejection decision exists | Close transaction, record appropriate internal reason |
 
-Đây là bảng quyết định, không phải các thao tác mà client được tùy chọn bằng cách gửi tên trạng thái.
+This is a decision table, not operations that a client can arbitrarily pick by sending a state name.
 
-### 4.1. Thử sai không nhất thiết kết thúc toàn bộ hành trình
+### 4.1. Wrong Attempts Do Not Necessarily End the Entire Journey
 
-Một lần nhập sai mã có thể chỉ tăng bộ đếm thử của thử thách. Nó không nhất thiết làm giao dịch REJECTED ngay.
+A wrong code entry might only increment the challenge's attempt counter. It does not necessarily move the transaction to REJECTED immediately.
 
-Chính sách cần xác định khi nào được thử lại, khi nào thử thách không còn hiệu lực và khi nào giao dịch phải kết thúc. Các giới hạn cần bao phủ cả việc tạo nhiều thử thách, không chỉ số lần nhập trên một mã.
+Policy needs to define when retries are allowed, when a challenge becomes invalid, and when the transaction must end. Limits need to cover creating multiple challenges as well, not only guesses on a single code.
 
-Lỗi mạng hoặc nhà cung cấp gửi chậm cũng không phải bằng chứng người dùng trái phép. Không gom mọi lỗi vào một trạng thái FAILED duy nhất rồi xóa thông tin về phần đã thực hiện.
+Network errors or delayed provider delivery are also not proof of an unauthorized user. Do not lump all errors into a single FAILED state and discard records of what already happened.
 
-## 5. Vòng đời của thử thách và kết quả xác minh
+## 5. Challenge and Verification Result Lifecycle
 
-Một giao dịch có thể có nhiều thử thách: nhận mã email, chứng minh sử dụng passkey còn lại, nhập mã dự phòng hoặc hoàn tất một bước thẩm định.
+A transaction can have multiple challenges: receiving an email code, proving use of a remaining passkey, entering a backup code, or completing a review step.
 
-Trạng thái của từng thử thách cần độc lập với trạng thái giao dịch.
+Each challenge's state needs to be independent of the transaction state.
 
-| Trạng thái thử thách | Ý nghĩa | Hành vi khi nhận yêu cầu kiểm tra |
+| Challenge state | Meaning | Behavior upon receiving check request |
 | --- | --- | --- |
-| ACTIVE | Chưa hết hạn, chưa dùng, còn trong giới hạn thử | Kiểm tra mã hoặc phản hồi theo giao thức tương ứng |
-| CONSUMED | Đã được dùng để ghi nhận một kết quả hợp lệ | Không tạo thêm bằng chứng hoặc quyền mới từ cùng thử thách |
-| EXPIRED | Đã quá thời hạn | Từ chối dùng lại; hướng đến bước được phép tiếp theo |
-| SUPERSEDED | Đã bị thay bằng một thử thách khác theo chính sách | Không chấp nhận mã cũ dù còn trong thời hạn ban đầu |
-| INVALIDATED | Bị vô hiệu do hủy giao dịch hoặc thay đổi bảo mật liên quan | Không chấp nhận tiếp tục |
+| ACTIVE | Not expired, unused, within attempt limits | Check code or response per corresponding protocol |
+| CONSUMED | Used to record a valid outcome | Do not generate new evidence or grants from the same challenge |
+| EXPIRED | Past deadline | Reject reuse; direct to permitted next step |
+| SUPERSEDED | Replaced by another challenge per policy | Do not accept old code even if within original window |
+| INVALIDATED | Invalidated by transaction cancellation or related security change | Reject continuation |
 
-Không lưu trạng thái “đúng mã” chỉ trong trình duyệt. Kết quả cần được ghi ở backend và gắn với tài khoản, giao dịch, mục đích, loại bằng chứng, thời điểm kiểm tra và thử thách tương ứng.
+Do not store the "correct code" state solely in the browser. Outcomes must be recorded on the backend and bound to the account, transaction, purpose, evidence type, verification time, and corresponding challenge.
 
-### 5.1. Kiểm tra đúng mã và tiêu thụ thử thách phải nhất quán
+### 5.1. Checking the Code and Consuming the Challenge Must Be Consistent
 
-Nếu hai tiến trình cùng thấy một mã chưa dùng, cả hai có thể cùng chấp nhận nếu việc kiểm tra và cập nhật bị tách rời không có đồng bộ.
+If two processes simultaneously see an unused code, both might accept it if checking and updating are separated without synchronization.
 
-Một thao tác xác minh cần bảo đảm rằng:
+A verification operation must ensure that:
 
-1. Giao dịch vẫn cho phép bước xác minh đó.
-2. Thử thách đúng tài khoản, mục đích và bước hiện tại.
-3. Mã còn hạn và chưa vượt giới hạn thử.
-4. Phản hồi là hợp lệ.
-5. Thử thách được tiêu thụ và bằng chứng được ghi nhận nhất quán.
+1. The transaction still permits that verification step.
+2. The challenge matches the account, purpose, and current step.
+3. The code is unexpired and within attempt limits.
+4. The response is valid.
+5. The challenge is consumed and evidence is recorded consistently.
 
-Chỉ một lần sử dụng được tạo ra kết quả mới. Retry của cùng thao tác có thể nhận kết quả đã ghi theo cơ chế thích hợp, nhưng không tạo thêm quyền độc lập.
+Only one use may produce a new outcome. Retries of the same operation can receive the recorded outcome via an appropriate mechanism, without creating additional independent grants.
 
-Thử thách có thể đã tiêu thụ trong khi giao dịch vẫn VERIFYING vì còn thiếu bằng chứng khác. Không cần cho mã cũ sống lại để tiếp tục hành trình.
+A challenge may already be consumed while the transaction remains in VERIFYING because other evidence is still missing. There is no need to revive the old code to continue the journey.
 
-### 5.2. Gửi lại mã không được khởi động lại toàn bộ kiểm soát lạm dụng
+### 5.2. Resending a Code Must Not Reset All Anti-Abuse Controls
 
-Giả sử sản phẩm chọn chỉ giữ một mã ACTIVE cho một bước. Khi gửi lại, nó cần quy định mã cũ chuyển sang SUPERSEDED ở thời điểm nào và mã mới có hiệu lực ra sao.
+Suppose a product chooses to keep only one ACTIVE code per step. On resend, it must specify when the old code moves to SUPERSEDED and how the new code takes effect.
 
-Các tình huống cần xử lý:
+Situations to handle:
 
-- Email cũ đến sau email mới.
-- Công việc gửi mã cũ được retry muộn.
-- Người dùng nhập mã từ thông điệp đến chậm.
-- Hai tab cùng yêu cầu gửi lại.
-- Đối thủ tạo giao dịch khác để cố làm mất hiệu lực giao dịch của nạn nhân.
+- Old email arrives after the new email.
+- Old code-sending job is retried late.
+- User enters a code from a delayed message.
+- Two tabs simultaneously request a resend.
+- An adversary creates another transaction trying to invalidate the victim's transaction.
 
-Quyền tiếp tục giao dịch và chính sách gửi lại phải được kiểm tra ở backend. Không cho một yêu cầu công khai mới tùy ý vô hiệu mọi thử thách đã được người dùng hợp pháp thiết lập trên toàn tài khoản.
+Transaction continuation rights and resend policies must be checked on the backend. Do not let a new public request arbitrarily invalidate all challenges established by a legitimate user across the entire account.
 
-Bộ đếm giới hạn có thể cần nằm ở nhiều phạm vi như thử thách, giao dịch, tài khoản, kênh và nguồn yêu cầu. Tạo mã mới không nên xóa mọi giới hạn tích lũy.
+Rate-limit counters may need to exist at multiple scopes such as challenge, transaction, account, channel, and request origin. Creating a new code should not clear accumulated limits.
 
-### 5.3. Trạng thái gửi không thay thế trạng thái xác minh
+### 5.3. Delivery Status Does Not Replace Verification Status
 
-Một nhà cung cấp có thể trả về kết quả gửi, báo lỗi hoặc gửi callback muộn. Các thông tin đó chỉ cập nhật công việc gửi tương ứng sau khi được kiểm tra nguồn và ràng buộc.
+A provider may return a delivery result, report an error, or send a late callback. That information only updates the corresponding delivery job after source and binding checks.
 
-Chúng không được:
+They must not:
 
-- Làm sống lại thử thách đã hết hạn.
-- Đổi người nhận sau khi bằng chứng đã được gắn với một kênh khác.
-- Tự chuyển giao dịch sang AUTHORIZED.
-- Đặt lại bộ đếm thử mã.
-- Gỡ trạng thái CANCELLED hoặc EXPIRED.
+- Revive an expired challenge.
+- Change the recipient after evidence was bound to another channel.
+- Automatically transition the transaction to AUTHORIZED.
+- Reset the code attempt counter.
+- Remove CANCELLED or EXPIRED state.
 
-Nếu việc gửi thất bại, hệ thống có thể retry hoặc cho dùng một phương án khác được chính sách chấp nhận. Nó không tự hạ mức bằng chứng để giữ cho hành trình luôn thành công.
+If delivery fails, the system can retry or allow another policy-accepted path. It does not lower the evidence bar just to keep the journey succeeding.
 
-## 6. Từ bằng chứng đến quyền recovery
+## 6. From Evidence to Recovery Grant
 
-Một phản hồi hợp lệ chỉ là một đầu vào cho quyết định cấp quyền. Có thể cần nhiều điều kiện khác trước khi chuyển sang AUTHORIZED.
+A valid response is only one input to the authorization decision. Other conditions may be needed before moving to AUTHORIZED.
 
-Ví dụ, một mã SMS đúng có thể chứng minh người yêu cầu nhận được mã qua số đó. Chính sách vẫn có thể không chấp nhận căn cứ này là đủ để gỡ MFA hoặc thay passkey.
+For example, a correct SMS code may prove the requester received the code at that number. Policy may still reject this basis as sufficient to remove MFA or replace a passkey.
 
-### 6.1. Kiểm tra tại thời điểm cấp quyền
+### 6.1. Checks at Grant Issuance Time
 
-Backend cần xem xét:
+The backend needs to examine:
 
-- Bằng chứng có thuộc đúng tài khoản và giao dịch không.
-- Nó được kiểm tra cho đúng mục đích không.
-- Nó còn đủ mới và chưa bị vô hiệu không.
-- Các bằng chứng được tính riêng có độc lập trước đối thủ đang xét không.
-- Có đủ điều kiện phê duyệt hoặc thẩm định theo chính sách không.
-- Có tín hiệu hoặc thay đổi bảo mật khiến phải xác minh thêm không.
-- Phạm vi quyền sắp cấp có vượt kết quả được phép không.
+- Does the evidence belong to the right account and transaction?
+- Was it checked for the right purpose?
+- Is it still fresh enough and not invalidated?
+- Are separately counted pieces of evidence independent against the adversary under consideration?
+- Are policy approval or review conditions satisfied?
+- Are there signals or security changes requiring additional verification?
+- Does the grant scope about to be issued exceed permitted outcomes?
 
-Một IP quen thuộc không thay thế phần bằng chứng bắt buộc. Thời gian chờ kết thúc cũng không tự tạo ra sự đồng ý của chủ tài khoản.
+A familiar IP does not substitute for mandatory evidence. An elapsed waiting period does not automatically manufacture account owner consent either.
 
-Nếu có REVIEW_PENDING, người thẩm định phải dùng đúng thẩm quyền và căn cứ đã được thiết kế. Một ghi chú tùy ý không thể biến thành lệnh bỏ qua chính sách.
+If REVIEW_PENDING is involved, reviewers must use properly designed authority and grounds. An arbitrary note cannot turn into a command to bypass policy.
 
-### 6.2. Quyền được cấp cần có phạm vi
+### 6.2. Issued Grants Need Scope
 
-Một quyền minh họa có thể chứa hoặc tham chiếu:
+An illustrative grant can contain or reference:
 
 ```text
 recovery_grant:
@@ -235,33 +235,33 @@ recovery_grant:
   status
 ```
 
-Đây là mô hình nội bộ. Không cần trả toàn bộ dữ liệu cho client và không lưu bí mật của bằng chứng trong các trường tham chiếu.
+This is an internal model. There is no need to return all fields to the client, and evidence secrets must not be stored in reference fields.
 
-Một quyền đặt mật khẩu mới không mặc định cho đổi email, thay MFA, thêm passkey hoặc tạo phiên đầy đủ.
+A grant to set a new password does not by default permit changing email, replacing MFA, adding a passkey, or creating a full session.
 
-Nếu người dùng thay mục tiêu trong hành trình, backend phải đánh giá lại cho thao tác mới. Không mang một cờ đã xác minh từ bước ít quyền sang bước nhiều quyền.
+If the user changes the target mid-journey, the backend must re-evaluate for the new operation. Do not carry a verified flag from a lower-privilege step to a higher-privilege step.
 
-### 6.3. Bằng chứng mới không tự nối người yêu cầu với tài khoản cũ
+### 6.3. New Evidence Does Not Automatically Connect the Requester to the Old Account
 
-Nhận mã ở email vừa được nhập chỉ chứng minh người yêu cầu kiểm soát email mới. Tạo passkey mới chỉ chứng minh họ có thể sử dụng khóa mới.
+Receiving a code at a newly entered email only proves the requester controls the new email. Creating a new passkey only proves they can use the new key.
 
-Quyền gắn kênh hoặc khóa mới vào tài khoản đích phải đến từ bằng chứng và quyết định recovery phù hợp. Không dùng việc đăng ký mới làm căn cứ duy nhất cho chính quyền đăng ký đó.
+Permission to attach a new channel or key to the target account must come from appropriate recovery evidence and decisions. Do not use the new registration itself as the sole basis for that registration permission.
 
-## 7. Áp dụng thay đổi đúng một lần
+## 7. Applying the Change Exactly Once
 
-Chuyển AUTHORIZED → CHANGE_APPLIED là ranh giới nhạy cảm nhất. Ở đây hệ thống thay thông tin xác thực hoặc cấu hình bảo mật thật.
+The AUTHORIZED → CHANGE_APPLIED transition is the most sensitive boundary. Here, the system actually alters credentials or security settings.
 
-Không nên thực hiện theo cách:
+Do not implement it like this:
 
 ```text
-kiểm tra quyền còn dùng được
-đổi mật khẩu
-đánh dấu quyền đã dùng
+check if grant is still usable
+change password
+mark grant as used
 ```
 
-Nếu các bước không được bảo vệ bằng giao dịch hoặc cơ chế đồng bộ tương ứng, hai yêu cầu có thể cùng vượt kiểm tra trước khi quyền bị đánh dấu đã dùng.
+If steps are not protected by a transaction or equivalent synchronization, two requests can both pass the check before the grant is marked used.
 
-### 7.1. Mã giả cho thay đổi trong cùng miền giao dịch
+### 7.1. Pseudocode for Change Within the Same Transaction Boundary
 
 ```text
 applyRecoveryChange(context, transactionId, grantId, operation, input, requestKey):
@@ -303,161 +303,161 @@ applyRecoveryChange(context, transactionId, grantId, operation, input, requestKe
     return result
 ```
 
-Đây là mã giả, không phải mã chạy trực tiếp. Tên khóa và cấu trúc giao dịch phụ thuộc kho dữ liệu và kiến trúc.
+This is pseudocode, not runnable code. Lock names and transaction structures depend on the data store and architecture.
 
-Việc khóa, kiểm tra phiên bản hoặc cập nhật có điều kiện phải thực sự ngăn các thay đổi cạnh tranh vượt qua cùng một quyết định. Một field `version` được lưu nhưng không kiểm tra khi ghi không tạo ra bảo đảm đó.
+Locking, version checks, or conditional updates must genuinely prevent competing modifications from passing the same decision. A stored `version` field that is never checked on write provides no such guarantee.
 
-### 7.2. Phiên bản bảo mật giúp phát hiện quyết định đã cũ
+### 7.2. Security Versions Help Detect Stale Decisions
 
-Giữa lúc cấp quyền và áp dụng thay đổi, tài khoản có thể đã:
+Between issuing the grant and applying the change, the account may have:
 
-- Đổi hoặc thu hồi kênh recovery liên quan.
-- Thu hồi phương tiện đang được dùng làm bằng chứng.
-- Hoàn tất một giao dịch recovery khác.
-- Bị đặt hạn chế theo một quyết định xử lý sự cố có thẩm quyền.
-- Thay đổi role hoặc điều kiện tổ chức ảnh hưởng đến quyền được cấp.
+- Changed or revoked the relevant recovery channel.
+- Revoked the factor being used as evidence.
+- Completed another recovery transaction.
+- Had restrictions placed by an authorized incident-handling decision.
+- Changed roles or organizational conditions affecting the granted permission.
 
-Backend phải kiểm tra các điều kiện còn phù hợp tại điểm áp dụng. Khi chúng không còn đúng, quyền cũ phải bị vô hiệu hoặc giao dịch phải được đánh giá lại theo quy tắc rõ ràng.
+The backend must verify conditions remain applicable at the point of application. When they no longer hold, old grants must be invalidated or the transaction re-evaluated per clear rules.
 
-Nếu cho chuyển AUTHORIZED trở lại VERIFYING, cần vô hiệu quyền cũ và những kết quả không còn giá trị. Không chỉ đổi tên trạng thái rồi để token trước đó tiếp tục được API khác chấp nhận.
+If allowing AUTHORIZED to transition back to VERIFYING, old grants and invalidated results must be revoked. Do not just rename the state while leaving earlier tokens accepted by another API.
 
-### 7.3. Idempotency khác với dùng một lần
+### 7.3. Idempotency Differs from Single-Use
 
-**Dùng một lần** ngăn cùng một quyền tạo nhiều thay đổi độc lập.
+**Single-use** prevents the same grant from producing multiple independent changes.
 
-**Idempotency** giúp một lần thử lại của cùng thao tác nhận kết quả nhất quán, ví dụ khi phản hồi bị mất sau khi backend đã đổi mật khẩu.
+**Idempotency** ensures a retry of the same operation receives a consistent result, such as when a response is lost after the backend already changed the password.
 
-Khóa idempotency cần gắn với giao dịch, thao tác và nội dung yêu cầu tương ứng. Nó không phải bằng chứng xác thực và không đủ để xem kết quả của người khác.
+An idempotency key must bind to the corresponding transaction, operation, and request content. It is not authentication evidence and is insufficient to view someone else's result.
 
-Nếu cùng khóa được dùng với một mật khẩu hoặc phương tiện khác, backend không được lặng lẽ coi đó là cùng yêu cầu. Nó cần xử lý xung đột theo giao thức đã thiết kế.
+If the same key is used with a different password or factor, the backend must not silently treat it as the same request. It needs to handle the conflict per the designed protocol.
 
-Kết quả lưu cho retry không nên chứa mật khẩu, mã dự phòng hoặc token nhạy cảm không cần thiết. Một phản hồi an toàn có thể cho biết thao tác đã hoàn thành mà không phát lại bí mật.
+Stored results for retries should not contain passwords, backup codes, or unnecessary sensitive tokens. A safe response can indicate the operation completed without replaying secrets.
 
-## 8. Thay đổi đã áp dụng và các tác động còn lại
+## 8. Applied Changes and Remaining Effects
 
-CHANGE_APPLIED cho biết thay đổi cốt lõi đã được ghi nhận. Một số tác động có thể vẫn cần thực hiện ở các thành phần khác:
+CHANGE_APPLIED indicates the core change has been recorded. Several effects may still need execution in other components:
 
-- Thu hồi session hoặc refresh token theo chính sách.
-- Làm nơi kiểm tra truy cập nhận biết phiên bản bảo mật mới.
-- Vô hiệu quyền recovery còn liên quan.
-- Cập nhật hạn chế sau recovery.
-- Gửi thông báo và ghi nhận kết quả vận hành.
+- Revoking sessions or refresh tokens per policy.
+- Making access enforcement points aware of the new security version.
+- Invalidating related remaining recovery grants.
+- Updating post-recovery restrictions.
+- Sending notifications and recording operational outcomes.
 
-Cần định nghĩa tác động nào là điều kiện bắt buộc trước COMPLETED và tác động nào được theo dõi riêng. Ví dụ, gửi email thông báo lỗi không nên khiến hệ thống nói mật khẩu chưa đổi; nhưng một hiệu lực thu hồi bắt buộc chưa được thực thi không nên bị báo như đã hoàn tất.
+Which effects are mandatory prerequisites before COMPLETED and which are tracked separately must be defined. For instance, a failed notification email should not make the system claim the password did not change; however, an unexecuted mandatory revocation should not be reported as completed.
 
-### 8.1. Không hứa một giao dịch nguyên tử qua mọi hệ thống nếu kiến trúc không có
+### 8.1. Do Not Promise an Atomic Transaction Across Systems If the Architecture Lacks One
 
-Nếu thay mật khẩu nằm trong một kho dữ liệu còn thu hồi token ở dịch vụ khác, cần có cách bảo đảm công việc còn lại không bị quên.
+If changing a password resides in one data store while revoking tokens happens in another service, there must be a way to guarantee remaining work is not forgotten.
 
-Một phương án thiết kế là ghi **outbox** cùng giao dịch cập nhật cốt lõi: bản ghi mô tả các sự kiện cần xử lý sau được lưu bền vững, rồi worker chuyển chúng tới nơi thực hiện.
+One design option is writing an **outbox** in the same transaction as the core update: records describing downstream events are durably saved, then workers deliver them to execution points.
 
-Outbox không tự bảo đảm mọi nơi đã xử lý. Thành phần nhận vẫn cần:
+An outbox does not automatically guarantee every downstream site has processed it. Receiving components still need to:
 
-- Nhận diện sự kiện đã xử lý để không lặp tác động.
-- Kiểm tra định danh, phiên bản và phạm vi liên quan.
-- Xử lý sự kiện đến muộn hoặc sai thứ tự.
-- Retry lỗi tạm thời và có đường đối soát khi không thể hoàn tất.
+- Recognize already-processed events to avoid repeating effects.
+- Verify relevant identifiers, versions, and scopes.
+- Handle late or out-of-order events.
+- Retry transient failures and provide reconciliation paths when completion fails.
 
-Không đẩy token recovery nguyên vẹn hoặc bí mật phương tiện vào sự kiện chỉ để tiện debug.
+Do not push raw recovery tokens or factor secrets into events solely for debugging convenience.
 
-### 8.2. Lỗi sau khi thay đổi không phải quay về trạng thái chưa thay đổi
+### 8.2. Post-Change Errors Do Not Mean Reverting to Unchanged State
 
-Nếu mật khẩu đã đổi nhưng tác động bắt buộc còn lỗi, giữ thông tin CHANGE_APPLIED cùng trạng thái công việc còn lại. Hệ thống có thể retry, hạn chế truy cập hoặc chuyển đối soát theo chính sách.
+If the password changed but a mandatory effect still fails, retain CHANGE_APPLIED along with the status of remaining work. The system can retry, restrict access, or escalate to reconciliation per policy.
 
-Không chuyển giao dịch sang EXPIRED rồi cho người dùng hiểu rằng mật khẩu cũ vẫn còn hiệu lực.
+Do not transition the transaction to EXPIRED and mislead the user into thinking the old password still works.
 
-Nếu cần hoàn nguyên hoặc sửa một thay đổi, đó là một thao tác mới có thẩm quyền và dấu vết riêng. Một sự kiện lỗi từ hệ thống gửi thông báo không được tự phục hồi phương tiện cũ có thể đã bị lộ.
+If reverting or correcting a change is needed, that is a new operation with its own authority and audit trail. A failure event from the notification system must not automatically restore an old, potentially compromised factor.
 
-## 9. Hết hạn, hủy và các cuộc đua chuyển trạng thái
+## 9. Expiration, Cancellation, and Transition Race Conditions
 
-Các nhánh kết thúc cần cùng cơ chế kiểm soát đồng thời với nhánh áp dụng thay đổi. Không thể coi chúng là công việc dọn dẹp ít quan trọng.
+Terminal branches require the same concurrency controls as the change-application branch. They cannot be treated as low-priority cleanup jobs.
 
-### 9.1. Hết hạn phải được kiểm tra ngay cả khi bộ dọn dẹp chưa chạy
+### 9.1. Expiration Must Be Checked Even If Cleanup Has Not Run
 
-Một công việc nền có thể đánh dấu giao dịch quá hạn. Tuy nhiên, API áp dụng thay đổi vẫn phải kiểm tra thời hạn bằng mốc thời gian có thẩm quyền của máy chủ.
+A background job may mark overdue transactions. However, the change-applying API must still check deadlines using the server's authoritative clock.
 
-Không chấp nhận một quyền đã hết hạn chỉ vì field trạng thái chưa được công việc nền cập nhật.
+Do not accept an expired grant just because a status field has not yet been updated by a background job.
 
-Các thời hạn cần phân biệt:
+Deadlines to distinguish:
 
-| Thời hạn | Hết hạn có nghĩa gì? |
+| Deadline | What does expiration mean? |
 | --- | --- |
-| Thử thách | Phản hồi cho thử thách đó không còn được chấp nhận |
-| Độ mới bằng chứng | Kết quả kiểm tra có thể không còn đủ mới để cấp quyền |
-| Quyền recovery | Không được dùng quyền đó để áp dụng thay đổi mới |
-| Giao dịch | Không tiếp tục theo giao dịch đó ngoài quy tắc được thiết kế |
-| Session hạn chế | Không tiếp tục truy cập chỉ vì giao dịch từng thành công |
+| Challenge | Responses to that challenge are no longer accepted |
+| Evidence freshness | Check results may no longer be fresh enough to issue grants |
+| Recovery grant | That grant may no longer be used to apply a new change |
+| Transaction | Do not continue that transaction outside designed rules |
+| Restricted session | Do not keep access merely because a transaction once succeeded |
 
-Sản phẩm cần chỉ định thời điểm kiểm tra hạn đối với bước áp dụng thay đổi. Quy tắc phải được thực hiện cùng thao tác ghi để không có khoảng trống giữa kiểm tra thời gian và sử dụng quyền.
+The product needs to specify deadline evaluation timing for the apply step. The rule must execute together with the write operation so no gap exists between checking time and consuming the grant.
 
-Một giao dịch đã CHANGE_APPLIED không bị bộ dọn dẹp chuyển thành EXPIRED chỉ vì thời hạn dùng quyền cũ đã qua.
+A transaction already in CHANGE_APPLIED must not be switched to EXPIRED by a cleanup job simply because the old grant's usage deadline passed.
 
-### 9.2. Hủy giao dịch cần quyền phù hợp
+### 9.2. Cancelling a Transaction Requires Proper Authority
 
-Biết định danh giao dịch không mặc định đủ quyền hủy. Hệ thống cần kiểm tra ngữ cảnh có quyền tiếp tục hoặc quyền hủy được cấp riêng theo thiết kế.
+Knowing a transaction ID does not by default grant cancellation authority. The system must check continuation context or separately issued cancellation rights as designed.
 
-Nếu dùng liên kết hủy trong thông báo, quyền đó cần có phạm vi và giới hạn rõ. Nó không được trở thành quyền thay mật khẩu hoặc khóa toàn bộ tài khoản.
+If using a cancel link in a notification, that permission needs clear scope and limits. It must not turn into permission to change passwords or lock the whole account.
 
-Một GET khi mở liên kết chỉ nên hiển thị bước phù hợp; không nên tự áp dụng thay đổi nhạy cảm chỉ vì trang được tải. Công cụ xem trước hoặc quét liên kết có thể mở URL mà không thể hiện ý định của chủ tài khoản.
+A GET when opening a link should only display the appropriate step; it should not automatically apply sensitive changes just because a page loaded. Previewers or link scanners can open URLs without reflecting the account owner's intent.
 
-Hành động xác nhận cần được thực hiện theo cơ chế có kiểm tra quyền và chống giả mạo yêu cầu phù hợp với kiến trúc.
+Confirmation actions must run through mechanisms with authorization checks and anti-CSRF protection suited to the architecture.
 
-### 9.3. Hủy và áp dụng thay đổi đến cùng lúc
+### 9.3. Cancellation and Change Application Arriving Simultaneously
 
-Giả sử hai tiến trình xử lý cùng giao dịch:
+Suppose two processes handle the same transaction:
 
 ```text
-Tiến trình A: yêu cầu áp dụng thay đổi
-Tiến trình B: yêu cầu hủy
+Process A: requests applying the change
+Process B: requests cancellation
 ```
 
-Cả hai không được cùng trả về kết quả mâu thuẫn. Cơ chế khóa hoặc cập nhật có điều kiện cần xác định một thứ tự nhất quán:
+Both must not return conflicting outcomes. Locking or conditional updates must establish a consistent ordering:
 
-- Nếu hủy thắng trước, quyền bị vô hiệu và thao tác áp dụng không được thành công.
-- Nếu áp dụng thắng trước, giao dịch đã CHANGE_APPLIED; hủy không được tuyên bố đã ngăn thay đổi.
-- Nếu người dùng báo yêu cầu trái phép sau đó, mở đường xử lý sự cố phù hợp.
+- If cancel wins first, the grant is invalidated and the apply operation must not succeed.
+- If apply wins first, the transaction is CHANGE_APPLIED; cancel must not claim to have prevented the change.
+- If the user subsequently reports an unauthorized request, open the appropriate incident-handling path.
 
-Thông báo hủy thành công không được làm người dùng hiểu rằng một thay đổi đã áp dụng đã được hoàn nguyên.
+A successful cancellation notice must not mislead users into thinking an already-applied change was reverted.
 
-### 9.4. Giao dịch khác không tự có quyền phá giao dịch hiện tại
+### 9.4. Other Transactions Have No Inherent Right to Disrupt the Current One
 
-Một tài khoản có thể có nhiều yêu cầu do người dùng thử lại hoặc do đối thủ gửi. Cần quy định giao dịch nào được tiếp tục, bằng chứng có được chia sẻ không và lúc nào các quyền liên quan bị vô hiệu.
+An account may have multiple requests from user retries or adversary submissions. Rules must specify which transaction may continue, whether evidence is shared, and when related grants are invalidated.
 
-Một lựa chọn là sau khi một thay đổi bảo mật hợp lệ hoàn tất, tăng phiên bản bảo mật và vô hiệu các giao dịch cũ có quyết định không còn phù hợp. Điều này khác với hủy tất cả chỉ vì có một yêu cầu công khai mới.
+One option is that after a valid security change completes, increment the security version and invalidate old transactions whose decisions no longer apply. This differs from cancelling everything simply because a new public request arrived.
 
-Không tự ghép bằng chứng từ các giao dịch khác nhau nếu chưa có cơ chế liên kết và quyết định chính sách rõ ràng.
+Do not automatically combine evidence across different transactions without explicit linking mechanisms and policy decisions.
 
-## 10. Tiếp tục hành trình qua nhiều tab hoặc thiết bị
+## 10. Continuing the Journey Across Multiple Tabs or Devices
 
-Người dùng có thể bắt đầu trên máy tính, nhận email trên điện thoại rồi quay lại máy tính. Hệ thống cần hỗ trợ tình huống hợp lệ mà không cho bất kỳ ai biết mã giao dịch chiếm quyền tiếp tục.
+A user might start on a computer, receive an email on a phone, and then return to the computer. The system needs to support legitimate scenarios without letting anyone who knows a transaction ID hijack continuation.
 
-### 10.1. Ngữ cảnh tiếp tục không chỉ là một ID
+### 10.1. Continuation Context Is Not Just an ID
 
-Định danh giao dịch giúp định tuyến yêu cầu, nhưng không nên tự đóng vai trò bằng chứng duy nhất cho mọi bước.
+A transaction ID helps route requests, but it should not act as the sole evidence for every step.
 
-Tùy thiết kế, quyền tiếp tục có thể dựa trên một ngữ cảnh được bảo vệ, token có phạm vi hoặc bằng chứng vừa được xác minh. Các bí mật này cần có thời hạn, được bảo vệ khỏi lộ qua log, lịch sử hoặc chuyển tiếp không chủ đích.
+Depending on design, continuation rights can rely on a protected context, scoped token, or freshly verified evidence. These secrets need expiration and protection from leaking via logs, history, or unintended forwarding.
 
-Một liên kết chứa bearer token thực tế mang theo một quyền cho người giữ nó. Không nên gọi nó là “chỉ có ID” nếu token đó đủ để tiếp tục.
+A link containing a bearer token actually carries a right for whoever holds it. Do not call it "just an ID" if that token suffices to continue.
 
-### 10.2. Quy tắc nhiều tab phải do backend quyết định
+### 10.2. Multi-Tab Rules Must Be Decided by the Backend
 
-Tab A có thể vẫn hiển thị AUTHORIZED trong khi tab B đã hoàn tất hoặc hủy. Khi A gửi yêu cầu, backend đọc trạng thái hiện tại và trả kết quả phù hợp.
+Tab A may still show AUTHORIZED while tab B already completed or cancelled. When A sends a request, the backend reads the current state and returns the appropriate outcome.
 
-Không cập nhật trạng thái máy chủ theo dữ liệu cũ trong local storage.
+Do not update server state based on stale data in local storage.
 
-Với bước gửi lại mã, giao diện cần giải thích mã nào còn dùng được theo chính sách, nhưng backend vẫn là nơi quyết định. Nếu người dùng mất ngữ cảnh cần thiết, sản phẩm cần hướng đến bước tiếp tục an toàn hoặc bắt đầu lại.
+For code resends, the UI should explain which code remains usable per policy, while the backend remains the decider. If the user loses necessary context, the product should guide toward safe continuation or starting over.
 
-### 10.3. Chuyển thiết bị cần được thiết kế rõ
+### 10.3. Device Switching Needs Clear Design
 
-Nếu cho mở liên kết trên thiết bị khác, cần xác định quyền được chuyển tới đâu, tài khoản nào đang được xử lý và các bước nào còn bắt buộc.
+If opening a link on another device is permitted, specify how far permissions transfer, which account is being processed, and which steps remain mandatory.
 
-Không tự tạo phiên đăng nhập đầy đủ trên thiết bị chỉ vì nó mở một liên kết dành cho một quyền recovery hẹp.
+Do not automatically create a full sign-in session on a device simply because it opened a link intended for a narrow recovery grant.
 
-Ràng buộc cứng vào IP có thể cản người dùng đổi mạng; IP cũng không phải bằng chứng quyền sở hữu tài khoản. Những tín hiệu thiết bị hoặc mạng cần được dùng theo vai trò rủi ro, cùng một cơ chế chuyển ngữ cảnh có kiểm soát.
+Hard-binding to IP can block users changing networks; IP is also not proof of account ownership. Device or network signals should be used in a risk role alongside a controlled context-transfer mechanism.
 
-## 11. Dữ liệu và giao diện API hỗ trợ mô hình trạng thái
+## 11. Data and API Design Supporting the State Model
 
-Một giao dịch minh họa có thể lưu:
+An illustrative transaction can store:
 
 ```text
 recovery_transaction:
@@ -477,13 +477,13 @@ recovery_transaction:
   termination_reason_if_applicable
 ```
 
-Các thử thách, bằng chứng, quyền, kết quả idempotency và công việc sau thay đổi có thể nằm trong các bản ghi riêng, liên kết bằng định danh nội bộ.
+Challenges, evidence, grants, idempotency results, and post-change jobs can live in separate records linked by internal identifiers.
 
-Không cần lưu mọi thứ trong một JSON do client có thể sửa. Cũng không lưu OTP, mật khẩu hoặc mã dự phòng nguyên vẹn để phục vụ việc đọc trạng thái. Cách lưu giá trị kiểm tra phải phù hợp loại bí mật; với mã ngắn, chỉ băm đơn giản không tự ngăn được việc thử hết không gian mã khi dữ liệu bị lộ.
+There is no need to put everything into a client-modifiable JSON object. Nor should plaintext OTPs, passwords, or backup codes be stored to serve status reads. How verification values are stored must fit the secret type; for short codes, simple hashing alone does not prevent exhausting the code space if data leaks.
 
-### 11.1. API mô tả hành động, không cho client tùy ý đặt trạng thái
+### 11.1. APIs Describe Actions, Not Client-Arbitrary State Setting
 
-Ví dụ các lệnh ở mức khái niệm:
+Conceptual command examples:
 
 ```text
 POST /recovery/requests
@@ -493,87 +493,87 @@ POST /recovery/requests/{id}/cancel
 GET  /recovery/requests/{id}/status
 ```
 
-Backend tự xác định trạng thái đích sau khi kiểm tra điều kiện. Tránh endpoint cho phép client gửi một tên trạng thái bất kỳ rồi lưu thẳng vào cơ sở dữ liệu.
+The backend determines target states itself after checking conditions. Avoid endpoints letting clients send an arbitrary state name and save it straight to the database.
 
-Các yêu cầu thay đổi cần được kiểm tra quyền trên đúng giao dịch. Đường đọc status cũng cần bảo vệ vì kết quả có thể làm lộ tài khoản, kênh hoặc tiến trình xác minh.
+Mutation requests require authorization checks on the exact transaction. Status read paths also need protection because results can reveal account existence, channels, or verification progress.
 
-### 11.2. Trạng thái nội bộ và thông điệp công khai có thể khác nhau
+### 11.2. Internal States and Public Messages May Differ
 
-Với người ngoài chưa xác minh, phản hồi cần hạn chế tiết lộ tài khoản có tồn tại hay không, phương tiện nào đã đăng ký hoặc giao dịch có đạt bước xác minh nhạy cảm không.
+For unverified outsiders, responses need to limit disclosing whether the account exists, which factors are enrolled, or whether the transaction reached sensitive verification steps.
 
-Với ngữ cảnh hợp lệ của người đang thực hiện recovery, giao diện nên cung cấp bước tiếp theo có ích:
+Within valid context for the person performing recovery, the UI should give helpful next steps:
 
-| Tình trạng thực tế | Thông điệp có thể dùng trong ngữ cảnh được phép |
+| Actual situation | Message usable in an authorized context |
 | --- | --- |
-| Còn thiếu một bằng chứng | “Cần hoàn tất bước xác minh tiếp theo.” |
-| Thử thách không còn dùng được | “Mã này không còn hiệu lực. Hãy tiếp tục bằng lựa chọn được hiển thị.” |
-| Thay đổi đã áp dụng, còn bước bắt buộc | “Thay đổi đã được ghi nhận; một số bước bảo mật đang được hoàn tất.” |
-| Giao dịch đã kết thúc trước thay đổi | “Yêu cầu này không thể tiếp tục. Bạn có thể bắt đầu lại theo hướng dẫn.” |
-| Hoàn tất nhưng chưa mở phiên | “Đã hoàn tất thay đổi. Hãy đăng nhập theo yêu cầu hiện tại.” |
+| Still missing one piece of evidence | "The next verification step needs to be completed." |
+| Challenge no longer usable | "This code is no longer valid. Please proceed with the displayed option." |
+| Change applied, mandatory steps remain | "The change has been recorded; some security steps are still completing." |
+| Transaction ended before change | "This request cannot continue. You can start again per the instructions." |
+| Completed without opening session | "Change completed. Please sign in according to current requirements." |
 
-Thông điệp cần khớp trạng thái thực thi. Không báo “mọi thiết bị đã đăng xuất” nếu chỉ mới gửi một sự kiện yêu cầu thu hồi.
+Messaging must match execution state. Do not say "all devices signed out" if only a revocation request event has been dispatched.
 
-## 12. Ví dụ xuyên suốt: mất ứng dụng MFA
+## 12. End-to-End Example: Lost MFA App
 
-Giả sử Minh mất ứng dụng TOTP nhưng còn mật khẩu và mã dự phòng. Dịch vụ giả định chấp nhận bộ điều kiện này cho việc thay MFA, cùng các kiểm tra giao dịch và rủi ro đã quy định.
+Suppose Minh lost his TOTP app but still has his password and a backup code. The hypothetical service accepts this combination for replacing MFA, alongside defined transaction and risk checks.
 
-| Mốc | Sự kiện | Trạng thái và kết quả |
+| Milestone | Event | State and outcome |
 | --- | --- | --- |
-| T0 | Minh bắt đầu yêu cầu thay MFA | CREATED; tài khoản chưa bị thay đổi |
-| T1 | Hệ thống chọn đường dùng phương án dự phòng | VERIFYING |
-| T2 | Minh đáp ứng bước kiểm tra mật khẩu | Vẫn VERIFYING vì chưa đủ bộ điều kiện |
-| T3 | Mã dự phòng hợp lệ được kiểm tra và tiêu thụ, kết quả được gắn với giao dịch | Bộ bằng chứng được đánh giá theo chính sách |
-| T4 | Đủ điều kiện cấp quyền thay MFA | AUTHORIZED; quyền chỉ dành cho thao tác đó |
-| T5 | Minh thiết lập yếu tố mới trong ngữ cảnh tạm thời và chứng minh sử dụng được nó | Chưa tự mở quyền khác; backend chuẩn bị thay đổi được phép |
-| T6 | Backend kiểm tra lại quyền và trạng thái bảo mật, áp dụng thay MFA nhất quán | CHANGE_APPLIED; quyền tương ứng đã tiêu thụ |
-| T7 | Các tác động bắt buộc sau thay đổi được xác nhận | COMPLETED theo định nghĩa của dịch vụ |
+| T0 | Minh starts an MFA replacement request | CREATED; account unchanged |
+| T1 | System selects backup-option path | VERIFYING |
+| T2 | Minh passes password check | Still VERIFYING as full condition set is not yet met |
+| T3 | Valid backup code checked and consumed, outcome bound to transaction | Evidence set evaluated against policy |
+| T4 | Eligible to grant MFA replacement permission | AUTHORIZED; grant scoped solely to that operation |
+| T5 | Minh configures new factor in temporary context and proves usability | Does not open other permissions; backend prepares permitted change |
+| T6 | Backend re-checks grant and security state, applies MFA replacement consistently | CHANGE_APPLIED; corresponding grant consumed |
+| T7 | Mandatory post-change effects confirmed | COMPLETED per service definition |
 
-Xác nhận yếu tố mới tại T5 chứng minh phương tiện mới hoạt động. Quyền gắn phương tiện đó với tài khoản đến từ quyết định recovery, không phải từ chính khóa hoặc bí mật mới tạo.
+Confirming the new factor at T5 proves the new factor works. Permission to bind that factor to the account comes from the recovery decision, not from the newly created key or secret itself.
 
-### 12.1. Phản hồi tại T6 bị mất
+### 12.1. Response Lost at T6
 
-Minh không nhận được phản hồi nên nhấn xác nhận lần nữa. Với cùng khóa idempotency và cùng nội dung, backend trả kết quả đã ghi sau khi kiểm tra ngữ cảnh, thay vì thay MFA thêm một lần.
+Minh does not receive a response and clicks confirm again. With the same idempotency key and payload, the backend returns the recorded outcome after checking context, instead of replacing MFA a second time.
 
-Nếu không có cơ chế retry tương ứng, backend vẫn phải từ chối dùng lại quyền đã tiêu thụ và cung cấp đường đọc kết quả an toàn. Không thể giải quyết bằng cách cho quyền đã dùng hoạt động lại.
+Without a corresponding retry mechanism, the backend must still reject reusing the consumed grant and provide a safe result-reading path. This cannot be solved by letting a used grant become active again.
 
-### 12.2. Người ngoài yêu cầu recovery khác giữa T4 và T6
+### 12.2. Outsider Requests Another Recovery Between T4 and T6
 
-Yêu cầu công khai của người ngoài không tự có quyền xóa MFA hoặc vô hiệu mọi session của Minh.
+An outsider's public request has no authority to delete MFA or invalidate all of Minh's sessions.
 
-Nếu một thay đổi bảo mật khác có thẩm quyền thực sự xảy ra trong thời gian đó, backend kiểm tra phiên bản hiện tại tại T6. Khi quyết định cũ không còn hợp lệ, nó không áp dụng theo quyền cũ.
+If another authorized security change actually occurs in the meantime, the backend checks the current version at T6. When the old decision is no longer valid, it does not apply under the old grant.
 
-### 12.3. Thu hồi ở một dịch vụ liên quan tạm thời thất bại
+### 12.3. Revocation in a Related Service Temporarily Fails
 
-Nếu thu hồi đó là điều kiện bắt buộc để hoàn tất, giao dịch vẫn ở CHANGE_APPLIED với công việc còn chờ. Hệ thống retry hoặc chuyển đối soát; không nói rằng MFA chưa được thay.
+If that revocation is a mandatory condition for completion, the transaction stays in CHANGE_APPLIED with pending work. The system retries or escalates to reconciliation; it does not claim MFA was not replaced.
 
-Không cần Minh nhập lại mã dự phòng đã tiêu thụ chỉ để hệ thống làm nốt công việc sau thay đổi. Đồng thời không cấp lại một quyền thay MFA mới chỉ vì tác động bên ngoài đang lỗi.
+Minh does not need to re-enter the consumed backup code just for the system to finish post-change tasks. Nor is a new MFA replacement grant issued merely because a downstream effect is failing.
 
-## 13. Nhật ký và các tình huống cần đặc tả
+## 13. Logging and Scenarios Requiring Specification
 
-Nhật ký nên tái dựng được chuỗi chuyển tiếp, gồm định danh giao dịch, trạng thái trước và sau, revision, loại lệnh, chủ thể hoặc dịch vụ thực hiện, phiên bản chính sách, tham chiếu bằng chứng và kết quả tác động.
+Logs should allow reconstructing the transition chain, including transaction ID, before and after states, revision, command type, acting principal or service, policy version, evidence references, and effect outcomes.
 
-Cần phân biệt lệnh đã nhận với sự kiện đã hoàn tất. “Đã yêu cầu thu hồi session” khác với “nơi thực thi đã xác nhận hiệu lực thu hồi”.
+Distinguish commands received from completed events. "Session revocation requested" differs from "enforcement point confirmed revocation effective."
 
-Không ghi OTP, token recovery nguyên vẹn, mật khẩu hoặc bí mật mã dự phòng. Dữ liệu liên hệ và hồ sơ thẩm định cũng cần quyền truy cập phù hợp.
+Do not log OTPs, raw recovery tokens, passwords, or backup code secrets. Contact details and review records also require proper access controls.
 
-| Tình huống | Bảo đảm cần mô tả |
+| Scenario | Guarantee to specify |
 | --- | --- |
-| Client tự gửi trạng thái AUTHORIZED | Không có quyền chuyển nếu backend chưa đủ điều kiện |
-| Đúng mã nhưng sai mục đích hoặc tài khoản | Không tạo bằng chứng dùng cho thao tác đích |
-| Hai tiến trình kiểm tra cùng thử thách | Không tạo nhiều kết quả sử dụng mới |
-| Gửi lại mã rồi callback cũ đến muộn | Không làm sống lại thử thách bị thay thế |
-| Mã hết hạn nhưng bộ dọn dẹp chưa chạy | API vẫn từ chối mã quá hạn |
-| Hủy và áp dụng xảy ra đồng thời | Chỉ một kết quả nhất quán được ghi nhận |
-| Giao dịch hoặc quyền hết hạn trước áp dụng | Không thay thông tin xác thực bằng quyền đó |
-| Thay đổi bảo mật sau khi cấp quyền | Đánh giá lại, không dùng quyết định đã cũ |
-| Hai lần áp dụng cùng một quyền | Không tạo hai thay đổi độc lập |
-| Retry sau khi phản hồi bị mất | Trả kết quả nhất quán hoặc hướng đọc kết quả an toàn |
-| Lỗi sau khi thay đổi đã áp dụng | Giữ dấu vết phần đã xong và phần còn chờ |
-| Công việc hết hạn chạy sau CHANGE_APPLIED | Không biến thay đổi thật thành một giao dịch chưa xảy ra |
-| Người ngoài biết định danh giao dịch | Không tự đọc được dữ liệu nhạy cảm, hủy hoặc tiếp tục mọi bước |
-| Mở liên kết bằng trình quét | Không tự hoàn tất thay đổi nhạy cảm chỉ bằng tải trang |
-| Đã hoàn tất recovery nhưng thiếu điều kiện đăng nhập | Không tự cấp phiên đầy đủ hoặc quyền quản trị |
+| Client self-submits AUTHORIZED state | No transition authority if backend conditions are unmet |
+| Correct code but wrong purpose or account | Produces no evidence usable for target operation |
+| Two processes check the same challenge | Does not produce multiple fresh usage outcomes |
+| Resend code then old callback arrives late | Does not revive superseded challenge |
+| Code expired while cleanup has not run | API still rejects overdue code |
+| Cancel and apply happen concurrently | Only one consistent outcome is recorded |
+| Transaction or grant expires before apply | No credentials modified via that grant |
+| Security change after grant issuance | Re-evaluate; do not rely on stale decision |
+| Two applications of the same grant | Do not produce two independent changes |
+| Retry after lost response | Return consistent result or safe result-reading path |
+| Error after change already applied | Preserve trace of completed parts and pending parts |
+| Expiration job runs after CHANGE_APPLIED | Does not turn a real change into an unhappened transaction |
+| Outsider knows transaction ID | Cannot automatically read sensitive data, cancel, or resume every step |
+| Link opened by scanner | Does not automatically complete sensitive changes via page load |
+| Recovery completed while lacking sign-in criteria | Does not automatically grant full session or admin privileges |
 
-Đây là đầu vào cho đặc tả và kiểm thử triển khai. Một mô hình trạng thái chỉ có ích khi các điều kiện chuyển được thực thi thật ở backend, kể cả khi có lỗi, retry và xử lý đồng thời.
+This serves as input for implementation specifications and testing. A state model is useful only when transition rules are genuinely enforced on the backend, including under errors, retries, and concurrent processing.
 
-Hành trình recovery cần làm rõ ba ranh giới: **đã kiểm tra được bằng chứng**, **đã cấp quyền cho một thao tác** và **đã áp dụng thay đổi cùng các tác động cần thiết**. Giữ được ba ranh giới này giúp hệ thống hỗ trợ người dùng mất phương tiện xác thực mà không biến một bước xác minh đơn lẻ thành quyền kiểm soát tài khoản ngoài dự kiến.
+The recovery journey needs to keep three boundaries clear: **evidence verified**, **grant issued for an operation**, and **change applied along with required effects**. Preserving these three boundaries enables the system to support users who lost authentication factors without turning a single verification step into unintended account control.

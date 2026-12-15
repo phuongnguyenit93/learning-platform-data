@@ -1,126 +1,126 @@
-# Kiểm tra key sau generation: xác minh khóa mật mã trước khi đưa vào sử dụng
+# Post-Generation Key Validation: Verifying Cryptographic Keys Before Putting Them Into Use
 
-## 1. Một khóa được tạo thành công đã đủ an toàn chưa?
+## 1. Is a Successfully Created Key Already Safe?
 
-Giả sử một dịch vụ Java yêu cầu KMS tạo **AES-256 key** để bảo vệ dữ liệu thanh toán. API trả về mã định danh và trạng thái thành công. Nhóm vận hành lập tức đưa key vào production. Sau đó mới phát hiện:
+Suppose a Java service asks KMS to generate an **AES-256 key** to protect payment data. The API returns an identifier and success status. Operations immediately pushes the key into production. Only later do they discover:
 
-- Key được sinh trong **tài khoản hoặc region thử nghiệm**, không phải môi trường production dự kiến.
-- Key có thuộc tính **exportable** dù chính sách yêu cầu không xuất được vật liệu khóa.
-- Key được tạo cho **Encrypt/Decrypt**, nhưng ứng dụng cần một **KEK dùng Wrap/Unwrap** với semantics khác.
-- Nhóm service account được cấp **Decrypt** rộng hơn quyền nghiệp vụ.
-- Private signing key được sinh đúng thuật toán, nhưng public verification key đã lưu không tương ứng.
-- Khóa bị trùng **key ID/alias** trong registry, khiến ứng dụng chọn một key cũ.
-- Một bản backup chưa được kiểm tra có thể làm mất khả năng khôi phục ciphertext về sau.
+- The key was generated inside a **test account or region**, not the intended production environment.
+- The key has an **exportable** attribute even though policy demands non-exportable key material.
+- The key was created for **Encrypt/Decrypt**, whereas the app needed a **KEK for Wrap/Unwrap** with different semantics.
+- A group of service accounts was granted **Decrypt** more broadly than business permissions allow.
+- The private signing key was generated under the right algorithm, yet the stored public verification key does not match it.
+- The key collided with an existing **key ID/alias** in the registry, causing the app to pick an old key.
+- An untested backup could later cause permanent failure to recover ciphertexts.
 
-Như vậy, **generation thành công không đồng nghĩa khóa đã sẵn sàng được sử dụng**.
+Thus, **successful generation does not mean a key is ready for use**.
 
-**Kiểm tra key sau generation (post-generation key validation)** là chuỗi bước xác minh khóa vừa được sinh có **đúng loại, đúng tham số, đúng mục đích, đúng ranh giới quản lý, hoạt động mật mã nhất quán và có cấu hình vòng đời/kiểm soát truy cập** trước khi kích hoạt cho nghiệp vụ.
+**Post-generation key validation** is the sequence of checks verifying that a newly generated key has the **right type, parameters, purpose, management boundary, consistent cryptographic operation, and lifecycle/access-control configuration** before activating it for business workloads.
 
-Điểm quan trọng:
+Key point:
 
-> Một phép thử Encrypt/Decrypt hoặc Sign/Verify thành công chỉ chứng minh **một số tính chất chức năng**, không tự chứng minh **khóa có entropy đủ tốt, được tạo trong HSM đúng cấu hình, không bị sao chép, non-exportable thật hoặc an toàn trước mọi kiểu tấn công**.
+> A passing Encrypt/Decrypt or Sign/Verify test proves only **certain functional properties**; it does not by itself prove **sufficient key entropy, generation inside a properly configured HSM, absence of copies, genuine non-exportability, or safety against every class of attack**.
 
-Trong module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài này nằm ở chương **Key generation**, nối khâu sinh khóa với **key inventory, phân quyền, KMS/HSM, envelope encryption, cryptoperiod, rotation, revocation, destruction và audit**.
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, this lesson sits in the **Key generation** chapter, connecting key creation to **key inventory, authorization, KMS/HSM, envelope encryption, cryptoperiods, rotation, revocation, destruction, and auditing**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **generation success, structural validation, functional validation và operational acceptance**.
-2. Xây dựng checklist kiểm tra một khóa mới theo **key type, algorithm, size, curve, usage, exportability, state và purpose**.
-3. Hiểu **nguồn entropy/CSPRNG, provenance, self-test, pairwise consistency test và health checks**; biết giới hạn suy luận từ một mẫu khóa.
-4. Kiểm tra đúng **cặp public/private key** với chữ ký số hoặc phép thỏa thuận khóa được kiểm soát.
-5. Nhận diện rủi ro **invalid public key, wrong curve, low-order point, key mismatch và key substitution**.
-6. Kiểm tra thao tác thử với **AES-GCM, HMAC, KEK wrapping, chữ ký số, X25519/ECDH** mà không đưa dữ liệu production vào test.
-7. Xác nhận khóa **KMS/HSM non-exportable** bằng metadata/attestation/challenge phù hợp thay vì yêu cầu xuất raw key.
-8. Thiết kế **acceptance gates** trước khi chuyển khóa sang ACTIVE, gắn owner/custodian, IAM, key ID/version và audit evidence.
-9. Hiểu cách **quarantine, revoke, regenerate** khi một bài kiểm tra thất bại, tránh dùng khóa nghi vấn.
-10. Đọc và áp dụng ví dụ **Java 17** minh họa kiểm tra khóa đối xứng, Ed25519 và X25519.
+1. Distinguish **generation success, structural validation, functional validation, and operational acceptance**.
+2. Build a validation checklist for new keys covering **key type, algorithm, size, curve, usage, exportability, state, and purpose**.
+3. Understand **entropy/CSPRNG sources, provenance, self-tests, pairwise consistency tests, and health checks**, knowing what cannot be inferred from a single key sample.
+4. Properly verify **public/private key pairs** with digital signatures or controlled key agreement.
+5. Recognize risks of **invalid public keys, wrong curves, low-order points, key mismatches, and key substitution**.
+6. Run test operations for **AES-GCM, HMAC, KEK wrapping, digital signatures, and X25519/ECDH** without sending production data into tests.
+7. Verify **non-exportable KMS/HSM** keys using appropriate metadata/attestation/challenges instead of requesting raw key exports.
+8. Design **acceptance gates** before transitioning keys to ACTIVE, binding owner/custodian, IAM, key ID/version, and audit evidence.
+9. Handle **quarantine, revocation, and regeneration** when validation fails, avoiding questionable keys.
+10. Read and apply a **Java 17** example demonstrating validation of symmetric, Ed25519, and X25519 keys.
 
-## 2. Kiểm tra key sau generation nằm ở đâu trong key lifecycle?
+## 2. Where Does Post-Generation Key Validation Sit in the Key Lifecycle?
 
-Quy trình khái niệm:
+Conceptual workflow:
 
 ~~~mermaid
 flowchart LR
-    REQ["Yêu cầu tạo khóa + approved policy"] --> GEN["Generate/Import trong ranh giới tin cậy"]
+    REQ["Key creation request + approved policy"] --> GEN["Generate/Import inside trusted boundary"]
     GEN --> P["Post-generation validation"]
-    P --> DEC{"Qua acceptance gates?"}
-    DEC -->|"Không"| Q["Quarantine / disable / investigate"]
-    Q --> RET["Regenerate hoặc khắc phục có phê duyệt"]
+    P --> DEC{"Passes acceptance gates?"}
+    DEC -->|"No"| Q["Quarantine / disable / investigate"]
+    Q --> RET["Regenerate or remediate with approval"]
     RET --> GEN
-    DEC -->|"Có"| REG["Register key ID/version, owner, custodian"]
-    REG --> IAM["Cấp IAM/usage hẹp + Activate"]
+    DEC -->|"Yes"| REG["Register key ID/version, owner, custodian"]
+    REG --> IAM["Grant narrow IAM/usage + Activate"]
     IAM --> USE["Use key: Encrypt / Sign / Wrap..."]
     USE --> LIFE["Audit, review, rotate, revoke, destroy"]
 ~~~
 
-**Tách "generated" khỏi "active"** giúp tránh khóa chưa được xác minh đã bị ứng dụng sử dụng. Một số KMS tạo khóa ở trạng thái Enabled ngay; nếu hệ thống cần acceptance gate, phải dùng **quy trình cấp quyền/alias routing/key policy** để không cho workload production sử dụng trước khi hoàn tất, thay vì giả định mọi provider có native state “PENDING_VALIDATION”.
+**Separating "generated" from "active"** keeps unverified keys out of application traffic. Some KMSs create keys in an Enabled state immediately; when a system needs an acceptance gate, enforce **permission provisioning / alias routing / key policies** to block production workloads until validation finishes, rather than assuming every provider has a native `PENDING_VALIDATION` state.
 
-### 2.1. Ba lớp kiểm tra
+### 2.1. Three Validation Layers
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Examples |
 | --- | --- | --- |
-| **Structural/parameter validation** | Khóa có đúng định dạng, loại, thuật toán, kích cỡ và thuộc tính? | AES 256-bit, RSA public exponent hợp lệ theo profile, X25519 đúng type, exportability |
-| **Cryptographic functional validation** | Vật liệu khóa/cặp khóa hoạt động nhất quán trong thuật toán dự kiến? | AES-GCM encrypt/decrypt và reject tag sai; Ed25519 sign/verify; ECDH hai bên nhận cùng secret |
-| **Operational/governance acceptance** | Khóa có đúng nơi quản lý, purpose, IAM, metadata, lifecycle và evidence? | KMS key ID/region, key policy, owner/custodian, rotation, audit, recovery |
+| **Structural/parameter validation** | Does the key match format, type, algorithm, size, and attributes? | AES 256-bit, policy-valid RSA public exponent, exact X25519 type, exportability |
+| **Cryptographic functional validation** | Does key material / key pair behave consistently in the target algorithm? | AES-GCM encrypt/decrypt and rejecting tampered tags; Ed25519 sign/verify; ECDH two parties deriving matching secret |
+| **Operational/governance acceptance** | Are custody location, purpose, IAM, metadata, lifecycle, and evidence right? | KMS key ID/region, key policy, owner/custodian, rotation, audit, recovery |
 
-**Một lớp không thay thế hai lớp còn lại.** Có khóa AES đúng 32 byte và round-trip AES-GCM thành công nhưng sinh bằng **mật khẩu hard-code**. Có khóa HSM sinh đúng chuẩn nhưng quyền Sign mở cho nhiều workload không liên quan.
+**One layer cannot replace the other two.** An AES key can be 32 bytes and pass AES-GCM round-trips yet be generated from a **hard-coded password**. An HSM key can be properly generated yet expose `Sign` permissions to unrelated workloads.
 
-### 2.2. Các phép kiểm tra cần được thực hiện ở đâu?
+### 2.2. Where Must Checks Execute?
 
-- **Ngay trong cryptographic module/provider:** self-tests, RNG health tests, pairwise consistency tests theo đặc tả/module thích hợp; ứng dụng không nên tự mô phỏng một chứng nhận an toàn.
-- **Tại key creation service:** kiểm tra request profile, tenant, key type, exportability, key usage, provider response.
-- **Tại KMS/HSM control plane:** metadata, state, IAM/key policy, HSM partition, audit, attestation nếu hỗ trợ.
-- **Tại ứng dụng Java:** phép thử chức năng bằng **test messages**, định dạng key và policy gate; không yêu cầu lấy raw material không cần thiết.
-- **Tại security governance:** owner/custodian, phê duyệt, inventory, recovery, review và incident plan.
+- **Inside the cryptographic module/provider:** self-tests, RNG health tests, and pairwise consistency tests per applicable spec/module; applications should not mimic formal certification.
+- **At the key creation service:** validate request profiles, tenant, key type, exportability, key usage, and provider responses.
+- **At the KMS/HSM control plane:** metadata, state, IAM/key policy, HSM partition, auditing, and attestation if supported.
+- **In the Java application:** functional checks using **test messages**, key formatting, and policy gates; never extract unnecessary raw material.
+- **In security governance:** owner/custodian, approvals, inventory, recovery, reviews, and incident plans.
 
-## 3. Phân biệt key material, key reference và evidence
+## 3. Distinguishing Key Material, Key References, and Evidence
 
-Trong một HSM/KMS hiện đại, **khóa có thể không xuất được**. Ứng dụng nhận **key reference** (ID, ARN/resource name, alias, handle) và gọi thao tác qua API; nó không nhận raw private key/KEK.
+In modern HSMs/KMSs, **keys may be non-exportable**. Applications receive a **key reference** (ID, ARN/resource name, alias, handle) and call operations via API; they never touch raw private keys or KEKs.
 
-| Đối tượng | Minh họa | Nên kiểm tra bằng gì? |
+| Object | Illustration | How Should It Be Checked? |
 | --- | --- | --- |
-| **Raw symmetric key** | Byte bí mật của AES/HMAC trong runtime demo | Độ dài nếu được phép truy cập; test primitive |
-| **Private key non-exportable** | HSM signing key | Key attributes + Sign challenge có kiểm soát; Verify bằng public key tin cậy |
-| **Public key** | DER/X.509 encoded Ed25519/RSA/EC | Parse theo thuật toán/profile, kiểm tra trust, constraints |
-| **Key pair reference** | Private signing handle + public key material | Pairwise consistency/challenge + mapping key ID |
-| **KMS key reference** | ID/alias/version/region/provider | Describe key, key policy, grant, state và source metadata |
-| **Wrapped DEK** | DEK bọc bằng KEK | KMS/context test có quyền, kiểm tra format/version |
-| **Key inventory record** | Owner/custodian/purpose/state/cryptoperiod | Đối soát với trạng thái thực tế |
-| **Attestation/evidence** | Metadata được ký hoặc audit provider | Verify provenance, chain, freshness, scope |
+| **Raw symmetric key** | Secret bytes of AES/HMAC in runtime demo | Check length if accessible; test primitive |
+| **Non-exportable private key** | HSM signing key | Key attributes + controlled Sign challenge; Verify with trusted public key |
+| **Public key** | DER/X.509 encoded Ed25519/RSA/EC | Parse per algorithm/profile, check trust, constraints |
+| **Key pair reference** | Private signing handle + public key material | Pairwise consistency/challenge + key ID mapping |
+| **KMS key reference** | ID/alias/version/region/provider | Describe key, key policy, grants, state, and source metadata |
+| **Wrapped DEK** | DEK wrapped under KEK | Authorized KMS/context test, verify format/version |
+| **Key inventory record** | Owner/custodian/purpose/state/cryptoperiod | Reconcile against actual state |
+| **Attestation/evidence** | Signed metadata or provider audit | Verify provenance, chain, freshness, scope |
 
-### 3.1. Key ID không phải bằng chứng khóa đúng
+### 3.1. A Key ID Is Not Proof of the Right Key
 
-Nếu ứng dụng để client tự gửi `keyId` rồi tin rằng “có ID nghĩa là được dùng”, attacker có thể thử các key IDs không thuộc tenant/purpose của mình.
+If an app accepts client-supplied `keyId` and assumes "having an ID means allowed to use," an attacker can probe key IDs belonging to other tenants or purposes.
 
-Key ID/alias cần được **ánh xạ từ trusted registry hoặc configuration**; khi review phải xác minh **phiên bản vật liệu khóa thực sự** liên quan, nhất là sau rotation hoặc khi alias chuyển sang key mới.
+Key IDs/aliases must be **resolved from a trusted registry or configuration**; during review, verify the **actual backing key-material version**, especially post-rotation or when aliases repoint.
 
-### 3.2. Public key có thể công khai nhưng không mặc nhiên đáng tin
+### 3.2. Public Keys May Be Public, Yet Not Implicitly Trusted
 
-Một public key hợp lệ về cú pháp không tự chứng minh đó là **khóa của đối tác đúng danh tính**. Attacker có thể tự sinh cặp khóa, xuất public key và trả về kết quả Verify=true với chữ ký của họ.
+A syntactically valid public key does not prove it belongs to the **right partner identity**. An attacker can generate their own key pair, publish the public key, and make Verify=true pass on their forged signature.
 
-Cần thêm **nguồn trust**: certificate/PKI, JWKS endpoint đã được cấu hình, registry có integrity, fingerprint được phân phối đáng tin hoặc quy trình pinning khi phù hợp.
+You also need a **trust source**: certificate/PKI, preconfigured JWKS endpoint, integrity-protected registry, reliably distributed fingerprint, or pinning where appropriate.
 
-## 4. Kiểm tra trước tiên: yêu cầu sinh khóa có đúng profile?
+## 4. First Check: Does the Key Generation Request Match Profile?
 
-Một lớp kiểm tra rất sớm là xác nhận **request tạo key** khớp chính sách, chứ không phải đợi nhận kết quả rồi mới đoán.
+An early validation layer confirms the **key creation request** matches policy before waiting to inspect outputs afterward.
 
-### 4.1. Các trường cần có trong request/profile
+### 4.1. Fields Required in Requests/Profiles
 
 - **Key type:** symmetric, asymmetric signing, asymmetric key agreement, MAC, KEK, root.
 - **Algorithm/primitive:** AES, HMAC-SHA256, Ed25519, X25519, RSA-PSS, curve profile...
-- **Key size/parameters:** số bit, curve, exponent, mode/profile được phép.
+- **Key size/parameters:** bit length, curve, exponent, allowed mode/profile.
 - **Purpose/key usage:** Encrypt/Decrypt, Sign/Verify, Wrap/Unwrap, Derive.
-- **Environment/tenant/data class:** production, staging, đối tác, phạm vi dữ liệu.
+- **Environment/tenant/data class:** production, staging, partner, data scope.
 - **Origin:** generated in KMS/HSM, imported material, on-device generation.
-- **Exportability:** policy cho phép xuất, chỉ wrap, hay non-exportable.
+- **Exportability:** exportable, wrap-only, or non-exportable policy.
 - **Lifecycle:** activation date, cryptoperiod, rotation schedule, revocation policy.
 - **Ownership:** key owner, custodian, service principal, approval record.
-- **Recovery:** backup, replication, escrow/quorum hoặc intentionally ephemeral.
-- **Audit:** key ID/version, creation request ID, creator/approver và policy version.
+- **Recovery:** backup, replication, escrow/quorum, or intentionally ephemeral.
+- **Auditing:** key ID/version, creation request ID, creator/approver, and policy version.
 
-### 4.2. Policy profile ví dụ
+### 4.2. Example Policy Profile
 
 ~~~yaml
 policyProfileId: billing-dek-generation-v2
@@ -148,11 +148,11 @@ activationRequires:
   - audit-evidence
 ~~~
 
-Đây là **mẫu chính sách giả định**; không phải lệnh gọi KMS thật hoặc yêu cầu rằng mọi DEK đều có cùng cách sinh/kích thước. **AES-128** và **AES-256** đều có ứng dụng hợp lệ tùy threat model và profile.
+This is a **hypothetical policy template**; not a real KMS command or a rule that every DEK shares the same generation method or size. Both **AES-128** and **AES-256** are valid depending on threat model and profile.
 
-### 4.3. Không tin response mà bỏ qua context
+### 4.3. Never Trust a Response While Ignoring Context
 
-Nếu creation request nhằm tạo signing key của **release service production**, response phải được đối chiếu với:
+If a creation request targeted a **production release service** signing key, reconcile the response against:
 
 ~~~text
 expected:
@@ -164,180 +164,180 @@ expected:
     signer principal scope = release pipeline only
 
 observed:
-    thuật toán, key reference, provider, partition,
+    algorithm, key reference, provider, partition,
     attributes, allowed operations, owner/approval
 ~~~
 
-Một response có trạng thái `SUCCESS` nhưng thuật toán/usage/exportability khác expected là **validation failure**, không phải “cảnh báo để xử lý sau”.
+A `SUCCESS` response whose algorithm/usage/exportability mismatches `expected` is a **validation failure**, not a "warning to handle later."
 
-## 5. Nguồn sinh khóa và entropy: điều gì kiểm chứng được?
+## 5. Key Generation Source and Entropy: What Can Be Verified?
 
-### 5.1. CSPRNG và entropy là yêu cầu nguồn gốc, không phải “trông ngẫu nhiên”
+### 5.1. CSPRNG and Entropy Are Provenance Requirements, Not "Looking Random"
 
-**Cryptographically Secure Pseudo-Random Number Generator (CSPRNG)** được dùng để sinh vật liệu bí mật hoặc seed theo thiết kế được phê duyệt.
+A **Cryptographically Secure Pseudo-Random Number Generator (CSPRNG)** produces secret material or seeds under an approved design.
 
-Các thuộc tính cần có:
+Required properties:
 
-- Seed/key material được lấy từ **nguồn entropy phù hợp**, không dựa vào timestamp, username hay giá trị dễ đoán.
-- RNG/DRBG được sử dụng đúng cách và theo cấu hình/validation module thích hợp.
-- Không dùng `java.util.Random` để tạo khóa bí mật.
-- Không hard-code seed của `SecureRandom` bằng chuỗi cố định cho production.
-- Không “tăng độ dài” secret yếu bằng `SHA-256(secret)` rồi coi entropy đã tăng.
-- Kiểm soát môi trường, snapshot/VM cloning, lỗi RNG initialization theo threat model.
+- Seeds/key material come from an **appropriate entropy source**, never timestamps, usernames, or predictable values.
+- RNG/DRBG is properly used and aligns with suitable module config/validation.
+- Never use `java.util.Random` to create secret keys.
+- Never hardcode `SecureRandom` seeds to fixed strings in production.
+- Never "lengthen" weak secrets via `SHA-256(secret)` pretending entropy grew.
+- Account for environment, snapshot/VM cloning, and RNG init errors per threat model.
 
-**Không có phép kiểm tra thống kê đơn lẻ trên một khóa 256 bit có thể chứng minh key có 256 bit entropy.** Một chuỗi toàn ký tự trông phức tạp vẫn có thể được tạo hoàn toàn dự đoán được từ seed cứng.
+**No statistical check on a single 256-bit key can prove it holds 256 bits of entropy.** Complex-looking characters can still come deterministically from a hardcoded seed.
 
-### 5.2. Sau generation nên kiểm tra RNG bằng cách nào?
+### 5.2. How to Check RNG Post-Generation?
 
-| Phương án | Có giá trị gì? | Không chứng minh được gì? |
+| Method | What Value Does It Have? | What Does It Fail to Prove? |
 | --- | --- | --- |
-| Kiểm tra **nguồn key generation** và provider | Xác minh đường tạo khóa dùng CSPRNG/HSM đã duyệt | Không tự chứng minh mọi triển khai/provider đều hoàn hảo |
-| Kiểm tra phiên bản, cấu hình, FIPS validation khi có yêu cầu | Biết phạm vi module/thuật toán/operating mode được đánh giá | Không có nghĩa mọi ứng dụng dùng module đều an toàn |
-| RNG health tests theo thiết kế module | Phát hiện một số lỗi nguồn entropy/DRBG | Không phải bằng chứng tuyệt đối chống backdoor/seed compromise |
-| Pairwise consistency tests | Phát hiện sự không khớp một số cặp khóa và thao tác | Không đo entropy hoặc bảo đảm secret không bị sao chép |
-| Kiểm tra trùng key trong registry/trên luồng phát hành | Có thể phát hiện lỗi hiếm hoặc import trùng | Không thể chứng minh độ ngẫu nhiên khi không thấy trùng |
-| Test chức năng Encrypt/Sign | Xác nhận primitive hoạt động trong một đường sử dụng | Không chứng minh seed mạnh |
+| Check **key generation source** and provider | Confirms creation path used approved CSPRNG/HSM | Does not prove every provider implementation is flawless |
+| Check version, config, FIPS validation if required | Clarifies evaluated module/algorithm/operating-mode scope | Does not mean every app calling the module is secure |
+| Module-designed RNG health tests | Detects certain entropy/DRBG faults | Not absolute proof against backdoors/seed compromise |
+| Pairwise consistency tests | Catches mismatched key pairs and broken ops | Does not measure entropy or guarantee no copies exist |
+| Check duplicate keys in registry/issuance stream | Can spot rare bugs or duplicate imports | Cannot prove randomness when no duplicates appear |
+| Encrypt/Sign functional test | Confirms primitive executes on a usage path | Does not prove strong seeds |
 
-Nếu một HSM/KMS đã quản lý key generation và self-tests trong ranh giới đã được đánh giá, ứng dụng **không nên bắt buộc xuất raw key** để tự tính histogram hoặc thử kiểm tra randomness. Hãy xác minh **cấu hình, provenance và evidence** từ nhà cung cấp theo phạm vi yêu cầu.
+When an HSM/KMS manages key generation and self-tests inside an evaluated boundary, applications **must not demand exporting raw keys** to plot histograms or run randomness tests. Verify **configuration, provenance, and vendor evidence** within required scope.
 
-### 5.3. Known-answer test không dùng để kiểm tra một khóa ngẫu nhiên
+### 5.3. Known-Answer Tests Are Not for Checking Random Keys
 
-**Known-answer test (KAT)** dùng input/key/test vector **đã biết** để kiểm tra implementation cho ra output kỳ vọng. Đây là **test của thuật toán/provider**.
+A **Known-Answer Test (KAT)** uses **known** inputs/keys/test vectors to verify an implementation outputs expected results. That tests the **algorithm/provider**.
 
-**Pairwise consistency test (PCT)** kiểm tra cặp private/public key có thực hiện đúng chức năng tương ứng, ví dụ **ký bằng private và Verify bằng public**, hoặc **key agreement có cùng kết quả giữa hai phía** theo giao thức.
+A **Pairwise Consistency Test (PCT)** checks that a private/public key pair performs matching operations consistently, e.g., **signing with private and Verifying with public**, or **key agreement yielding identical secrets for both sides** per protocol.
 
-Không nên gộp:
+Do not conflate:
 
-- KAT: một bộ test vector có kết quả định trước.
-- PCT: kiểm tra sự nhất quán của một cặp khóa được sinh.
-- RNG health test: kiểm tra điều kiện vận hành RNG theo thiết kế.
-- Key validation: xác minh thuộc tính và điều kiện để key được dùng.
-- Security audit: đánh giá tổng thể threat model/IAM/provenance/lifecycle.
+- KAT: fixed test vectors with predetermined answers.
+- PCT: consistency check on a newly generated key pair.
+- RNG health test: verifying RNG operating conditions per design.
+- Key validation: checking attributes and readiness before key use.
+- Security audit: holistic evaluation of threat model/IAM/provenance/lifecycle.
 
-Một HSM có thể thực hiện tests nội bộ theo chuẩn áp dụng; **không tái tạo một cơ chế chứng nhận** bằng vài đoạn code thử.
+An HSM may execute internal tests per applicable standards; **do not try to recreate certification** using a couple of app-level test snippets.
 
-## 6. Structural validation theo từng loại khóa
+## 6. Structural Validation by Key Type
 
-### 6.1. AES/DEK đối xứng
+### 6.1. Symmetric AES/DEK
 
-Những điều kiện thường gặp:
+Common requirements:
 
-- **Key algorithm/type** đúng AES.
-- Key length thuộc tập profile cho phép, thường 128/192/256 bit trong AES; không nhận key length tùy ý.
-- Secret được **sinh từ CSPRNG/KMS**, không phải password thô.
-- Đúng **usage** và key state, không được dùng DEK làm signing key/KEK nếu policy không cho phép.
-- Nếu raw key được phép hiện diện ở JVM, thời gian tồn tại phải ngắn và tránh log/dump.
-- Với **AES-GCM**, key length hợp lệ vẫn chưa đủ: **nonce uniqueness, AAD, tag handling, usage limits** phải được thiết kế ngay từ đầu.
+- Exact **key algorithm/type** AES.
+- Key length matches policy allowlist, typically 128/192/256 bits for AES; reject arbitrary lengths.
+- Secret **generated by CSPRNG/KMS**, never raw passwords.
+- Exact **usage** and key state; never use a DEK as signing key/KEK unless policy permits.
+- If raw keys may appear in the JVM, lifetimes must be short without logs/dumps.
+- For **AES-GCM**, valid key length alone is insufficient: **nonce uniqueness, AAD, tag handling, and usage limits** must be designed from day one.
 
-**Lưu ý:** `SecretKey.getEncoded()` có thể trả `null` với key non-exportable. Điều này **không phải lỗi** nếu policy yêu cầu key nằm trong HSM. Hãy kiểm tra attribute qua provider thay vì coi việc không xuất được là không hợp lệ.
+**Note:** `SecretKey.getEncoded()` may return `null` for non-exportable keys. That is **not a defect** when policy requires keys to stay inside the HSM. Check attributes via the provider rather than treating non-exportability as invalid.
 
-### 6.2. HMAC/MAC key
+### 6.2. HMAC/MAC Keys
 
-- Secret có đủ entropy theo profile và độ dài phù hợp.
-- Key được gắn với `HmacSHA256` hoặc thuật toán MAC đã duyệt.
-- Mục đích dùng khóa được tách khỏi khóa AES/KEK/root.
-- Kiểm tra API có thực sự cho **GenerateMac/VerifyMac**, hay cấp raw HMAC secret cho mọi verifier.
-- Một kiểm tra chức năng có thể dùng **test message**, tạo MAC và xác minh trên đường xử lý được cho phép.
-- Nếu VerifyMac được cung cấp qua HSM, không cố xuất HMAC key chỉ để tự tính tag tại ứng dụng.
+- Secret carries adequate entropy per profile and appropriate length.
+- Bound to `HmacSHA256` or approved MAC algorithm.
+- Purpose separated from AES/KEK/root keys.
+- Verify whether the API runs **`GenerateMac/VerifyMac`** inside HSM or distributes raw HMAC secrets to verifiers.
+- Functional check can use a **test message** to compute a MAC and verify it along an authorized path.
+- If `VerifyMac` runs inside the HSM, never export the HMAC key just to compute tags in the app.
 
-Có MAC hợp lệ không chứng minh thông điệp **mới**; cần anti-replay nếu use case yêu cầu.
+A valid MAC does not prove message **freshness**; add anti-replay where use cases demand.
 
-### 6.3. KEK và wrapping key
+### 6.3. KEK and Wrapping Keys
 
-Một KEK phải có đúng **wrapping algorithm/key class** và ranh giới lưu trữ. Các câu hỏi:
+A KEK must carry the right **wrapping algorithm/key class** and storage boundary. Questions:
 
-- Đây là **KEK** hay DEK? Có dùng sai KEK để mã hóa hàng triệu bản ghi trực tiếp không?
-- Cơ chế Wrap/Unwrap có **kiểm tra tính toàn vẹn** phù hợp?
-- Có dùng AES-KW/KWP, AEAD wrapping hoặc KMS API được phê duyệt?
-- Có `key ID/version, encryption context, purpose` cho wrapped DEK?
-- KEK có non-exportable khi chính sách yêu cầu?
-- Có thể **recovery/rotate** mà không mất khả năng mở wrapped DEKs lịch sử?
+- Is this a **KEK** or a DEK? Is the KEK wrongly encrypting millions of records directly?
+- Does Wrap/Unwrap provide proper **integrity checking**?
+- Does it use approved AES-KW/KWP, AEAD wrapping, or KMS APIs?
+- Do wrapped DEKs retain `key ID/version, encryption context, purpose`?
+- Is the KEK non-exportable when policy requires?
+- Can it **recover/rotate** without losing the ability to unwrap historical DEKs?
 
-Không dùng **AES-ECB** tự chế để bọc DEK. Không thử Wrap/Unwrap trên raw **production DEK** từ một hệ thống khác ngoài luồng đã phê duyệt.
+Never build homemade **AES-ECB** DEK wrappers. Never test Wrap/Unwrap using raw **production DEKs** from another system outside approved workflows.
 
-### 6.4. Cặp RSA
+### 6.4. RSA Pairs
 
-Đối với RSA, review profile thường gồm:
+For RSA, profile reviews typically verify:
 
-- Key pair thuộc thuật toán RSA phù hợp và được sinh từ provider đáng tin.
-- **Modulus size** đạt ngưỡng tối thiểu của profile hiện hành, không tự chọn giá trị thấp cho tiện.
-- Public exponent hợp lệ theo policy (một lựa chọn thông dụng là **65537**); không xem con số này thay các kiểm tra khác.
-- Định dạng public key/credential đúng; key version và usage rõ.
-- Nếu dùng **RSA-PSS để Sign**, phải cấu hình đúng hash/MGF/salt theo profile.
-- Nếu dùng **RSA-OAEP để encrypt/wrap**, phải chọn hash/MGF/label phù hợp và tuân thủ giới hạn kích thước input.
-- Dùng **private-public PCT** với operation dự kiến theo quyền cho phép, không suy luận từ việc modulus có độ dài đúng.
+- Key pair matches RSA algorithm and came from a trusted provider.
+- **Modulus size** meets current profile minimum; never shrink it for convenience.
+- Public exponent fits policy (common choice is **65537**); never rely on this number alone instead of other checks.
+- Valid public key/credential encoding; explicit key version and usage.
+- If using **RSA-PSS to Sign**, configure hash/MGF/salt parameters per profile.
+- If using **RSA-OAEP to encrypt/wrap**, choose appropriate hash/MGF/label and enforce input size bounds.
+- Run **private-public PCT** with the intended operation under granted permissions, rather than inferring from modulus bit length alone.
 
-**RSA-PSS không phải RSA-OAEP.** Cùng thuật toán nền RSA nhưng mục đích và tham số khác nhau; key usage cần được thiết kế/giới hạn.
+**RSA-PSS is not RSA-OAEP.** Same underlying RSA primitive, yet different purposes and parameters; key usage should be constrained accordingly.
 
-### 6.5. Cặp EC/ECDSA và Ed25519
+### 6.5. EC/ECDSA and Ed25519 Pairs
 
-- **Curve/key type** khớp profile; không coi mọi EC public point là hợp lệ trên mọi curve.
-- Public key được parse và xác thực **đúng format, domain parameters, point validity** theo yêu cầu thuật toán.
-- Private key/ public key có thực sự là một cặp tương ứng?
-- Private signing key không xuất được nếu policy yêu cầu.
-- Một **challenge signature** trên test payload giúp kiểm tra đường Sign/Verify.
-- Public verification key phải được gắn với **key ID, issuer, purpose và trust** đúng.
+- **Curve/key type** matches profile; never assume any EC public point is valid on any curve.
+- Parse and validate public keys for **exact format, domain parameters, and point validity** per algorithm rules.
+- Do private and public keys genuinely correspond?
+- Private signing key is non-exportable when policy requires.
+- A **challenge signature** over a test payload verifies the Sign/Verify path.
+- Public verification keys bind to **key ID, issuer, purpose, and trust**.
 
-Với **Ed25519**, có thể sinh cặp bằng JCA trong môi trường demo và thử Sign/Verify. Điều này **không tự chứng minh nguồn seed bí mật đủ ngẫu nhiên**. Việc Verify thành công với public key không tin cậy cũng **không chứng minh danh tính**.
+For **Ed25519**, a demo can generate pairs via JCA and test Sign/Verify. That **does not prove the secret seed had enough entropy**. Passing Verify with an untrusted public key also **proves no identity**.
 
-### 6.6. X25519/ECDH key agreement
+### 6.6. X25519/ECDH Key Agreement
 
-Với X25519:
+For X25519:
 
-- Key type `X25519` phải đúng mục đích agreement, không dùng làm signing key.
-- Provider/giao thức phải xử lý **invalid/low-order public inputs** theo yêu cầu của thuật toán.
-- X25519 xử lý u-coordinate theo quy tắc của thuật toán; không áp dụng mù quáng validation cho ECDSA curves sang X25519.
-- Shared secret **toàn zero** phải bị từ chối ở nơi giao thức yêu cầu; không dùng nó để sinh traffic key.
-- Shared secret là **input cho KDF/key schedule**, không dùng thẳng làm AES key.
-- **Authentication** của peer và transcript là điều kiện chống MITM, riêng ECDH không có.
-- Phân biệt **static vs ephemeral private key** và cryptoperiod/forward secrecy thực tế.
+- Key type `X25519` matches agreement purpose; never use as a signing key.
+- Provider/protocol must handle **invalid/low-order public inputs** per algorithm spec.
+- X25519 handles u-coordinates per its own spec; never blindly apply ECDSA curve validations to X25519.
+- **All-zero** shared secrets must be rejected where the protocol requires; never derive traffic keys from them.
+- Shared secret is an **input to a KDF/key schedule**, never used directly as an AES key.
+- Peer and transcript **authentication** is essential against MITM; ECDH alone lacks it.
+- Distinguish **static vs. ephemeral private keys** and actual cryptoperiod/forward secrecy.
 
-Với ECDH trên các Weierstrass curves như P-256, public point validation và domain parameters có những quy tắc **khác** X25519. Nên sử dụng **provider/giao thức đã được phân tích** thay vì tự viết parse/kiểm tra điểm.
+For ECDH on Weierstrass curves like P-256, public-point validation and domain parameters follow **different** rules from X25519. Use **analyzed providers/protocols** instead of custom point parsing/validation.
 
-## 7. Functional validation: nên thử gì và không nên thử gì?
+## 7. Functional Validation: What to Test and What Not to Test
 
-Sau khi metadata đúng, một số phép kiểm tra chức năng giúp phát hiện **sai cặp khóa, key mapping, provider configuration hoặc key operation path**.
+Once metadata checks pass, functional tests catch **mismatched key pairs, bad key mappings, provider misconfigurations, or broken operation paths**.
 
-### 7.1. Ma trận test phù hợp
+### 7.1. Appropriate Test Matrix
 
-| Key type / use case | Sanity test có thể phù hợp | Điểm phải cẩn thận |
+| Key Type / Use Case | Suitable Sanity Test | Pitfalls to Watch |
 | --- | --- | --- |
-| AES-GCM DEK local demo | Encrypt test payload, Decrypt đúng AAD, sửa tag thì phải reject | Không dùng nonce trùng với key production; không log plaintext/key |
-| HMAC-SHA256 | Tạo MAC của test message, kiểm tra tag đúng và sửa thông điệp phải fail | Không gửi secret cho verifier không được phép |
-| Ed25519 signing pair | Sign challenge, Verify với public key từ trusted key reference, sửa message thì fail | Phải có quyền Sign thử, audit, không ký payload nghiệp vụ giả |
-| RSA-PSS signing pair | Sign/Verify với PSS parameters đúng profile | Không fallback sang PKCS#1 v1.5 nếu profile không cho |
-| X25519 agreement demo | Hai bên agreement tạo cùng shared secret, kiểm tra non-zero | Không dùng shared secret thô làm traffic key |
-| KEK Wrap/Unwrap | Wrap/Unwrap **test DEK** bằng key ID/context được phép | Tránh trả/export test DEK nếu policy không cho; audit |
-| KMS asymmetric decrypt key | Encrypt với public key hợp lệ, Decrypt test ciphertext qua KMS khi được phép | Chỉ dùng key có usage Decrypt, không thay Sign |
-| Root/HSM master key | Self-test/attestation và key attributes từ HSM | **Không** yêu cầu xuất master key để self-test tại app |
-| Ephemeral session key | Provider/protocol handshakes và test fixtures | Không lưu lâu session secret để “kiểm tra” |
+| Local demo AES-GCM DEK | Encrypt test payload, Decrypt with matching AAD, tampered tag must reject | Never reuse nonces against production keys; never log plaintext/keys |
+| HMAC-SHA256 | Compute MAC of test message, verify valid tag and ensure tampered message fails | Never send secrets to unauthorized verifiers |
+| Ed25519 signing pair | Sign challenge, Verify against public key from trusted ref, tampered message fails | Must hold test Sign permission, audit, never sign fake business payloads |
+| RSA-PSS signing pair | Sign/Verify with profile-compliant PSS parameters | Never fall back to PKCS#1 v1.5 if profile forbids it |
+| X25519 agreement demo | Two-party agreement yields matching non-zero shared secret | Never use raw shared secret as traffic key |
+| KEK Wrap/Unwrap | Wrap/Unwrap a **test DEK** with authorized key ID/context | Never return/export test DEK if policy forbids; audit |
+| KMS asymmetric decrypt key | Encrypt under valid public key, Decrypt test ciphertext via KMS when permitted | Use only Decrypt-enabled keys, never swap for Sign |
+| Root/HSM master key | HSM self-tests/attestation and key attributes | **Never** demand exporting master keys for app-side self-tests |
+| Ephemeral session key | Provider/protocol handshakes and test fixtures | Never persist session secrets long-term "for inspection" |
 
-### 7.2. Kiểm tra kết quả âm (negative tests)
+### 7.2. Negative Testing
 
-Không chỉ thử phép toán đúng. Nếu phạm vi cho phép và có dữ liệu giả:
+Do not test only happy paths. Where scoped and using synthetic data:
 
-- AES-GCM: sai **AAD**, sửa **ciphertext** hoặc **tag** phải bị từ chối.
-- Sign/Verify: sửa message hoặc dùng public key khác phải Verify=false.
-- HMAC: sửa message hoặc tag phải xác minh thất bại.
-- KMS: workload không có quyền phải nhận **AccessDenied**, không tự rơi về local key.
-- KMS context: sai tenant/purpose phải fail nếu policy/provider enforce điều kiện đó.
-- Alias/key version: không được âm thầm chọn key sai vì ID không rõ.
-- Lifecycle: key **disabled/retired** phải từ chối operation mới bị cấm.
+- AES-GCM: wrong **AAD**, altered **ciphertext**, or altered **tag** must fail.
+- Sign/Verify: altered message or wrong public key must yield Verify=false.
+- HMAC: altered message or tag must fail verification.
+- KMS: unauthorized workloads must get **AccessDenied**, never falling back to a local key.
+- KMS context: mismatched tenant/purpose must fail when policy/provider enforces it.
+- Alias/key version: never silently select a wrong key due to ambiguous IDs.
+- Lifecycle: **disabled/retired** keys must reject disallowed new operations.
 
-**Negative test không được triển khai bằng cách cố ý phá ciphertext production hoặc liên tục dò key ID ngoài phạm vi**. Dùng test key, sandbox hoặc test input được phê duyệt.
+**Never run negative tests by corrupting production ciphertexts or probing out-of-scope key IDs.** Use approved test keys, sandboxes, or test inputs.
 
-### 7.3. Tách “key generation validation” khỏi protocol test
+### 7.3. Separate "Key Generation Validation" from Protocol Testing
 
-Một cặp X25519 mới có thể có private/public hợp lệ nhưng việc đưa nó vào protocol **không có xác thực peer** vẫn cho phép MITM. Một Ed25519 pair ký đúng nhưng ứng dụng không kiểm tra `issuer` và `audience` vẫn chấp nhận token giả về mặt nghiệp vụ.
+A new X25519 pair may have valid private/public keys yet placing it into a protocol **lacking peer authentication** still allows MITM. An Ed25519 pair may sign validly yet an app omitting `issuer` and `audience` checks still accepts forged business tokens.
 
-Do đó phải giữ hai tầng:
+Keep two layers distinct:
 
-- **Validate key material/operation**: khóa có đúng và hoạt động được?
-- **Validate application protocol**: khóa dùng đúng danh tính, đúng thông điệp, chống replay và đúng authorization không?
+- **Validate key material/operations**: is the key properly formed and functional?
+- **Validate application protocol**: is the key bound to the right identity, message format, replay protection, and authorization?
 
-## 8. Pairwise consistency test (PCT) và public-key validation
+## 8. Pairwise Consistency Test (PCT) and Public-Key Validation
 
-### 8.1. PCT cho signing key pair
+### 8.1. PCT for Signing Key Pairs
 
 ~~~mermaid
 sequenceDiagram
@@ -345,142 +345,142 @@ sequenceDiagram
     participant H as HSM/KMS or JCA provider
     participant V as Independent verifier
     participant I as Key inventory/audit
-    G->>H: Generate signing key pair theo approved profile
+    G->>H: Generate signing key pair per approved profile
     H-->>G: Key ID + public key + attributes
-    G->>G: Tạo test challenge không nhạy cảm
-    G->>H: Sign(challenge) theo quyền test
+    G->>G: Create non-sensitive test challenge
+    G->>H: Sign(challenge) under test permission
     H-->>G: Signature
-    G->>V: Public key từ key reference + challenge + signature
+    G->>V: Public key from key reference + challenge + signature
     V-->>G: Verify true/false
-    G->>I: Chỉ ghi key ID, algorithm, result và evidence
-    Note over G,H: Không export private key
+    G->>I: Log only key ID, algorithm, result, and evidence
+    Note over G,H: Never export private key
 ~~~
 
-Nếu Verify=false, có thể là:
+If Verify=false, possible causes include:
 
-- Public key không đi cùng private key đang được dùng.
-- Key alias/version trỏ nhầm.
-- Algorithm/signature parameters không nhất quán.
-- Challenge bytes bị biến đổi do encoding/serialization.
-- HSM/KMS trả signature format khác verifier kỳ vọng.
-- Public key/trust mapping bị thay trái phép.
+- Public key does not correspond to the active private key.
+- Key alias/version points to the wrong object.
+- Algorithm/signature parameters are inconsistent.
+- Challenge bytes changed due to encoding/serialization bugs.
+- HSM/KMS emitted a signature format different from verifier expectations.
+- Public key/trust mapping was tampered with.
 
-**PCT thất bại cần điều tra và không kích hoạt khóa.** Không tự “thử đại tất cả public keys” rồi chọn cái Verify được nếu không có registry và proof of identity.
+**A failed PCT requires investigation and halting key activation.** Never "loop through all public keys" and pick whichever verifies without registry proof of identity.
 
-### 8.2. Public-key structural validation và trust là hai thứ riêng
+### 8.2. Public-Key Structural Validation and Trust Are Distinct
 
-Ví dụ một public key RSA có đúng DER và modulus hợp lệ chưa có nghĩa nó thuộc **bank.example**. Cần xác minh **certificate chain/hostname/pinning/JWKS issuer** theo chính sách.
+An RSA public key having valid DER and modulus does not mean it belongs to **bank.example**. Verify **certificate chain/hostname/pinning/JWKS issuer** per policy.
 
-Trong key establishment, public key của đối tác còn phải phù hợp với **curve, subgroup/low-order validation và protocol**. Một public key sai format có thể bị từ chối **trước khi** dùng private key để tính shared secret.
+In key establishment, peer public keys must also pass **curve, subgroup/low-order validation, and protocol checks**. Malformed public keys should be rejected **before** computing shared secrets with your private key.
 
-### 8.3. Không trích public/private key để so byte
+### 8.3. Never Extract Private Keys to Compare Bytes
 
-Trong nhiều lược đồ, public key có thể được dẫn xuất từ private key, nhưng việc so sánh không nên buộc private key rời HSM. Hãy dùng **supported PCT, attested key attributes hoặc test challenge**. Không in private key PEM hoặc seed để debug.
+In many schemes, public keys derive from private keys, yet comparing them must never force private keys out of an HSM. Rely on **supported PCTs, attested key attributes, or test challenges**. Never print private key PEMs or seeds to debug.
 
-### 8.4. PCT không thay entropy assessment
+### 8.4. PCT Does Not Replace Entropy Assessment
 
-Hai khóa được sinh từ seed dự đoán được vẫn có thể hoàn toàn **nhất quán** và Sign/Verify thành công. PCT chỉ kiểm tra tính tương ứng/chức năng của cặp trong phạm vi bài test.
+Two keys generated from a predictable seed will still be completely **consistent** and pass Sign/Verify. PCT only verifies pair correspondence/functionality within the test's scope.
 
-## 9. Kiểm tra key trong KMS/HSM: không xuất secret
+## 9. Checking Keys in KMS/HSM Without Exporting Secrets
 
-### 9.1. Tối thiểu xác minh control-plane metadata
+### 9.1. Minimum Control-Plane Metadata Verification
 
-| Nhóm | Trường/điều kiện cần đối chiếu |
+| Group | Fields / Conditions to Reconcile |
 | --- | --- |
 | **Identity** | Provider, account/project, region, partition, key ID, alias, version |
-| **Origin** | Generated in approved KMS/HSM hoặc imported theo approval |
+| **Origin** | Generated in approved KMS/HSM or imported under approval |
 | **Key type** | Symmetric, HMAC, asymmetric signing/encryption/agreement |
-| **Algorithm** | Curve, key size, permitted signing/encryption scheme |
-| **Usage** | Allowed operations đúng purpose; không dư Decrypt/Sign |
-| **Exportability** | Non-exportable hoặc export policy phù hợp |
-| **State** | Enabled/Active theo điều kiện activation; chưa scheduled deletion sai |
+| **Algorithm** | Curve, key size, permitted signing/encryption schemes |
+| **Usage** | Allowed operations match purpose; no extraneous Decrypt/Sign |
+| **Exportability** | Non-exportable or compliant export policy |
+| **State** | Enabled/Active per activation criteria; no unintended pending deletion |
 | **Lifecycle** | Activation/cryptoperiod, rotation, revocation, recovery, destruction |
-| **IAM/grants** | Workload identity đúng key/action/environment, SoD |
-| **Audit** | Creation event, key attribute changes, test operations, approval evidence |
+| **IAM/grants** | Workload identity scoped to exact key/action/environment, SoD |
+| **Auditing** | Creation event, key attribute changes, test ops, approval evidence |
 
-Key attributes có thể khác theo nhà cung cấp. **Không giả định một API DescribeKey chung trả đủ exportability hoặc key material provenance** cho mọi KMS/HSM. Khi chứng minh compliance, cần nêu **provider-specific source và giới hạn**.
+Key attributes vary across vendors. **Never assume one generic `DescribeKey` call exposes full exportability or material provenance** on every KMS/HSM. When proving compliance, document **provider-specific sources and limits**.
 
-### 9.2. HSM/KMS attestation (nếu nền tảng hỗ trợ)
+### 9.2. HSM/KMS Attestation (When Platform-Supported)
 
-Một số nền tảng hỗ trợ **attestation** cho khóa hoặc thiết bị. Khi sử dụng:
+Some platforms offer **attestation** for keys or hardware. When using it:
 
-1. Kiểm tra **attestation identity, certificate chain và trust root** phù hợp.
-2. Kiểm tra **freshness/challenge/nonce** nếu cơ chế hỗ trợ.
-3. Đối chiếu **key ID hoặc public key, algorithm, attributes, device/partition**.
-4. Kiểm tra bằng chứng được tạo trong **đúng security boundary** dự kiến.
-5. Xác nhận version/firmware/module policy theo yêu cầu hệ thống.
-6. Ghi evidence reference, thời điểm, verification result; không đưa raw secret vào audit.
+1. Verify **attestation identity, certificate chain, and trust root**.
+2. Check **freshness/challenge/nonce** if supported.
+3. Reconcile **key ID or public key, algorithm, attributes, device/partition**.
+4. Confirm the evidence came from the expected **security boundary**.
+5. Confirm firmware/module versions/policies meet system requirements.
+6. Record evidence reference, timestamp, and verification result without writing raw secrets to audits.
 
-Attestation **phụ thuộc khả năng nhà cung cấp** và semantics của statement. Một tờ chứng nhận HSM hoặc chữ “FIPS” trên sản phẩm **không tự bảo đảm mỗi cấu hình key và IAM cụ thể đã đạt mọi tiêu chí**.
+Attestation **depends on provider capabilities** and statement semantics. An HSM certificate or "FIPS" product badge **does not guarantee a specific key and IAM config meets all requirements**.
 
-### 9.3. Key non-exportable cần được đánh giá đúng
+### 9.3. Assessing Non-Exportable Keys Accurately
 
-**Non-exportable** nghĩa là key material không thể được xuất dưới hình thức bị cấm qua interface, theo tính năng và ranh giới được bảo đảm. Nhưng:
+**Non-exportable** means key material cannot be exported in forbidden forms via interfaces within assured boundaries. Yet:
 
-- Caller có quyền KMS **Sign** có thể tạo chữ ký trên payload trái phép.
-- Caller có quyền **Unwrap** có thể nhận plaintext DEK nếu mô hình cho phép.
-- Key administrator có quyền thay policy/grants có thể mở rộng khả năng dùng khóa.
-- Backup/recovery có thể tạo đường truy cập khác với API thường.
-- Một HSM đúng chuẩn vẫn cần IAM, audit và business authorization.
+- A caller with KMS **Sign** permission can sign unauthorized payloads.
+- A caller with **Unwrap** permission can receive plaintext DEKs if the model allows.
+- A key admin able to edit policies/grants can expand key access.
+- Backup/recovery paths may work differently from normal APIs.
+- A compliant HSM still requires IAM, auditing, and business authorization.
 
-**Kiểm tra khóa sau sinh phải bao gồm quyền sử dụng và quyền quản trị**, không chỉ key strength.
+**Post-generation validation must check usage and admin permissions**, not just key strength.
 
-### 9.4. Tự kiểm tra quyền tối thiểu
+### 9.4. Verifying Least Privilege
 
-Trước khi đưa key vào production, các test quyền có thể xác nhận:
+Prior to production cutover, permission tests can verify:
 
 ~~~text
 production writer:
-  ALLOW Encrypt hoặc GenerateDataKey trong phạm vi cần
+  ALLOW Encrypt or GenerateDataKey within required scope
   DENY Sign, Export, ChangeKeyPolicy
 
 production reader:
-  ALLOW Decrypt/Unwrap đúng key và context
+  ALLOW Decrypt/Unwrap for exact key and context
   DENY Export, Destroy, Sign
 
 security auditor:
-  ALLOW đọc metadata/audit theo policy
+  ALLOW read metadata/audits per policy
   DENY Decrypt, Sign, Unwrap
 
 key custodian:
-  ALLOW công việc quản trị được duyệt
-  DENY Decrypt/Sign nếu không có nhiệm vụ riêng
+  ALLOW approved governance tasks
+  DENY Decrypt/Sign unless separately mandated
 ~~~
 
-Không kiểm tra bằng cách thử gọi với **principal thực sự không được ủy quyền** trong production. Sử dụng test identity và key scope được cho phép, phối hợp cùng IAM review và audit.
+Never test by invoking production keys with **genuinely unauthorized principals** in prod. Use test identities and authorized test key scopes alongside IAM reviews and audits.
 
-## 10. Kiểm tra key đối với envelope encryption
+## 10. Validating Keys for Envelope Encryption
 
-Một hệ thống dùng **DEK** để mã hóa dữ liệu và **KEK trong KMS** để wrap DEK.
+A system uses a **DEK** to encrypt data and a **KMS KEK** to wrap the DEK.
 
 ~~~mermaid
 flowchart TD
-    P["Yêu cầu tạo DEK/KEK"] --> K["KMS tạo hoặc cung cấp key material"]
+    P["DEK/KEK creation request"] --> K["KMS creates or supplies key material"]
     K --> M["Validate key metadata, purpose, usage, state"]
     M --> TEST["Controlled functional test"]
-    TEST --> DEC{"Tất cả gates PASS?"}
-    DEC -->|"Không"| Q["Quarantine / no production traffic"]
-    DEC -->|"Có"| REG["Record key ID/version + owner/custodian"]
-    REG --> DEK["Generate test DEK / Wrap với KEK"]
+    TEST --> DEC{"All gates PASS?"}
+    DEC -->|"No"| Q["Quarantine / no production traffic"]
+    DEC -->|"Yes"| REG["Record key ID/version + owner/custodian"]
+    REG --> DEK["Generate test DEK / Wrap with KEK"]
     DEK --> AEAD["AES-GCM Encrypt test data: nonce + AAD + tag"]
     AEAD --> UN["Authorized Unwrap + Decrypt + verify"]
-    UN --> EVD["Audit: metadata + outcome, không raw secret"]
+    UN --> EVD["Audit: metadata + outcome, no raw secret"]
 ~~~
 
-### 10.1. Cần xác nhận những gì?
+### 10.1. What Must Be Confirmed?
 
-- **Key ID/KEK version** trỏ đúng môi trường, không dùng alias sai.
-- **Key purpose** là wrap/unwrap DEKs, không tự mở quyền Decrypt dữ liệu khác.
-- **DEK** được sinh mạnh và có identity/version đủ truy vết nếu cần.
-- **Wrapped DEK** được lưu với key reference và encryption context cần thiết.
-- **AES-GCM data package** lưu nonce, tag và AAD format/schema version.
-- **Unwrap** với context sai phải bị từ chối khi provider policy/binding yêu cầu.
-- **Decrypt** với AAD tenant/record sai phải fail, không “thử bỏ AAD”.
-- **Key destroy/rotation** không làm mất dữ liệu backup cũ chưa migration.
+- **Key ID/KEK version** targets the right environment, never a wrong alias.
+- **Key purpose** is wrapping/unwrapping DEKs, without opening Decrypt on unrelated data.
+- **DEKs** are strongly generated with traceable identities/versions if needed.
+- **Wrapped DEKs** store exact key references and required encryption context.
+- **AES-GCM data packages** store nonce, tag, and AAD format/schema version.
+- **Unwrap** with wrong context fails when enforced by policy/provider.
+- **Decrypt** with wrong tenant/record AAD fails—never "try dropping AAD."
+- **Key deletion/rotation** does not break unmigrated historical backups.
 
-### 10.2. KMS encryption context khác AAD của dữ liệu
+### 10.2. KMS Encryption Context Differs from Data AAD
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -491,27 +491,27 @@ Ví dụ:
 }
 ~~~
 
-Một số KMS dùng **encryption context** như AAD trong quá trình mã hóa/wrap DEK. Nhưng dữ liệu được ứng dụng mã hóa bằng AES-GCM có thể dùng **AAD khác**: tenant ID, invoice ID, schema version.
+Some KMSs pass **encryption context** as AAD when wrapping/encrypting DEKs. Meanwhile, app-encrypted AES-GCM data uses **its own AAD**: tenant ID, invoice ID, schema version.
 
-Khi validation, phải kiểm tra **cả hai lớp trong giới hạn kiến trúc**. Không dùng context do client tự khai làm bằng chứng principal đã được phân quyền với tenant đó.
+During validation, verify **both layers within architectural bounds**. Never treat client-declared context as proof the principal is authorized for that tenant.
 
-### 10.3. Thử khả năng khôi phục mà không tạo rủi ro mới
+### 10.3. Testing Recovery Without Introducing New Risks
 
-Một test tốt nên dùng **DEK test** và payload vô hại, không sử dụng dữ liệu thật để tiện kiểm. Nếu muốn xác minh backup phục hồi, dùng **restore rehearsal trong môi trường kiểm soát** với quyền và evidence riêng.
+Good tests use **test DEKs** and harmless payloads rather than real data. To verify backup recovery, run **restore rehearsals in controlled environments** with dedicated permissions and evidence.
 
-Một KEK đã được KMS tạo và Wrap test DEK thành công **không tự bảo đảm nó còn tồn tại sau một sự cố region/HSM**. Cần review recovery/backup/replication theo provider và cryptoperiod.
+A KMS KEK wrapping a test DEK **does not guarantee availability across a region/HSM outage**. Review recovery/backup/replication per provider and cryptoperiod.
 
-## 11. Java 17: kiểm tra khóa AES-GCM, Ed25519 và X25519
+## 11. Java 17: Validating AES-GCM, Ed25519, and X25519 Keys
 
-Ví dụ sau có thể biên dịch và chạy bằng JDK 17 với các provider mặc định phù hợp. Nó minh họa **khóa sinh trong JVM cho mục đích học tập**, gồm:
+This example compiles and runs on JDK 17 with standard default providers. It illustrates **JVM-generated keys for educational purposes**, performing:
 
-1. Kiểm tra key algorithm và độ dài AES từ local `KeyGenerator`.
-2. Thử **AES-GCM** encrypt/decrypt với AAD, kiểm tra tag khi bị sửa.
-3. Kiểm tra **Ed25519 key pair** bằng Sign/Verify và negative test.
-4. Kiểm tra **X25519 key agreement** của hai cặp ephemeral dùng trong test, shared secrets phải khớp và không toàn zero.
-5. In **kết quả PASS**, không in raw keys/shared secrets.
+1. Checking AES key algorithm and length from local `KeyGenerator`.
+2. Testing **AES-GCM** encrypt/decrypt with AAD, verifying rejection on tampered tags.
+3. Testing **Ed25519 key pair** via Sign/Verify and negative test.
+4. Testing **X25519 key agreement** across two test ephemeral pairs, verifying matching non-all-zero shared secrets.
+5. Printing **PASS results** without printing raw keys/shared secrets.
 
-**Giới hạn quan trọng:** khóa AES trong demo được phép truy cập dưới dạng `getEncoded()` vì nó là khóa local. Với key HSM non-exportable, `getEncoded()` có thể trả `null`; production phải thay kiểm tra trực tiếp bằng **metadata/attestation/KMS operation**. Hai keypairs X25519 trong test chỉ minh họa agreement; không xác thực peer hay xây dựng TLS.
+**Important limitations:** the demo AES key supports `getEncoded()` because it is local. On non-exportable HSM keys, `getEncoded()` may return `null`; production must substitute **metadata/attestation/KMS operation checks**. The two X25519 pairs in the test only illustrate agreement; they do not authenticate peers or implement TLS.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -546,8 +546,8 @@ public final class PostGenerationKeyValidationDemo {
         require("AES".equalsIgnoreCase(key.getAlgorithm()),
             "Key must be AES");
 
-        // Chỉ dành cho KEY LOCAL EXPORTABLE của ví dụ.
-        // Không dùng getEncoded() để thử xuất khóa HSM.
+        // ONLY for the LOCAL EXPORTABLE KEY in this example.
+        // Never call getEncoded() trying to export HSM keys.
         byte[] encoded = key.getEncoded();
         require(encoded != null, "Demo key must be locally encodable");
         try {
@@ -557,7 +557,7 @@ public final class PostGenerationKeyValidationDemo {
         }
 
         byte[] nonce = new byte[GCM_NONCE_BYTES];
-        RNG.nextBytes(nonce);  // Nonce mới cho lần encrypt thử này.
+        RNG.nextBytes(nonce);  // Fresh nonce for this test encryption.
 
         byte[] aad = "test|tenant-A|record-154"
             .getBytes(StandardCharsets.UTF_8);
@@ -579,7 +579,7 @@ public final class PostGenerationKeyValidationDemo {
         require(MessageDigest.isEqual(plaintext, restored),
             "AES-GCM round trip mismatch");
 
-        // Negative test: sửa tag và bảo đảm bị từ chối.
+        // Negative test: flip tag and ensure rejection.
         byte[] modified = ciphertextAndTag.clone();
         modified[modified.length - 1] ^= 1;
 
@@ -602,9 +602,9 @@ public final class PostGenerationKeyValidationDemo {
     private static void validateEd25519(KeyPair pair)
             throws Exception {
 
-        // Một số provider trả getAlgorithm() = "EdDSA" cho
-        // Ed25519; kiểm tra interface + named parameters thay vì
-        // so sánh chuỗi algorithm theo cách phụ thuộc provider.
+        // Some providers return getAlgorithm() = "EdDSA" for
+        // Ed25519; check interfaces + named parameters instead of
+        // provider-dependent algorithm string equality.
         require(pair.getPublic()
                     instanceof java.security.interfaces.EdECPublicKey
                 && pair.getPrivate()
@@ -710,7 +710,7 @@ public final class PostGenerationKeyValidationDemo {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 AES-256-GCM: PASS
@@ -719,41 +719,41 @@ X25519 key agreement check: PASS
 All demo functional checks passed.
 ~~~
 
-### 11.1. Giải thích chi tiết các điểm an toàn
+### 11.1. Detailed Explanation of Security Points
 
-1. **JCA/JCE chuẩn:** code dùng `KeyGenerator`, `Cipher`, `Signature`, `KeyAgreement`; không tự viết AES/Ed25519/X25519.
-2. **AES key length:** kiểm tra 32 byte cho profile AES-256 của ví dụ. Với các profile khác cần thay expected size.
-3. **Không giả định khóa production phải exportable:** test `getEncoded()` chỉ áp dụng local demo.
-4. **GCM nonce:** sinh nonce riêng cho lần Encrypt thử. Việc lặp phép thử trên cùng key production cần chiến lược nonce và hạn mức, không được chỉ chạy lại cùng nonce/test vector.
-5. **AAD:** dùng trước `doFinal` ở cả Encrypt/Decrypt, bảo đảm byte tham chiếu đồng nhất.
-6. **Tag verification:** sửa authentication tag làm `AEADBadTagException`; không dùng plaintext nếu xác thực thất bại.
-7. **Ed25519 PCT:** private Sign và public Verify trên challenge, kể cả negative test với message bị sửa.
-8. **X25519 consistency:** hai bên tính shared secret; so sánh kết quả và từ chối all-zero trong demo.
-9. **Shared secret handling:** byte arrays được xóa best-effort; tuy nhiên JVM/provider vẫn có thể giữ bản sao ngoài tầm kiểm soát.
-10. **Test data không nhạy cảm:** không đưa plaintext production vào test hoặc logs.
-11. **No credential dumps:** kết quả chỉ là PASS, không in raw AES key, Ed25519 private material hoặc ECDH secrets.
-12. **Fail closed:** bất kỳ phép thử nào fail đều ném exception; không kích hoạt key production từ kết quả mơ hồ.
+1. **Standard JCA/JCE:** code uses `KeyGenerator`, `Cipher`, `Signature`, `KeyAgreement`; never hand-rolling AES/Ed25519/X25519.
+2. **AES key length:** checks 32 bytes for the example's AES-256 profile. Adjust expected size for other profiles.
+3. **Never assume production keys are exportable:** `getEncoded()` applies solely to the local demo.
+4. **GCM nonce:** generates a fresh nonce for this test encryption. Repeating tests against a production key requires a proper nonce strategy and invocation caps, never replaying the same nonce/test vector.
+5. **AAD:** applied before `doFinal` on both Encrypt/Decrypt, ensuring identical reference bytes.
+6. **Tag verification:** flipping the authentication tag triggers `AEADBadTagException`; never consume plaintext if verification fails.
+7. **Ed25519 PCT:** private Sign and public Verify on a challenge, including a negative test with modified message.
+8. **X25519 consistency:** both sides derive shared secret; compare outputs and reject all-zero in the demo.
+9. **Shared secret handling:** byte arrays cleared best-effort; still, the JVM/provider may hold copies outside caller control.
+10. **Non-sensitive test data:** never put production plaintext into tests or logs.
+11. **No credential dumps:** prints only PASS, never raw AES keys, Ed25519 private material, or ECDH secrets.
+12. **Fail closed:** any failing check throws an exception; never activate production keys from ambiguous outcomes.
 
-### 11.2. Điều demo KHÔNG chứng minh
+### 11.2. What the Demo Does NOT Prove
 
-- **Không chứng minh entropy của RNG/seed**: kể cả Sign/Verify và Encrypt/Decrypt hoàn hảo vẫn có thể xuất hiện nếu seed yếu.
-- Không xác minh **KMS/HSM attestation, module validation, firmware, hardware boundary**.
-- Không cấu hình **IAM/KeyPolicy/grants**, chủ sở hữu, custodian, key state hoặc audit.
-- Không xác thực **danh tính đối tác** trong X25519; key agreement test không thay authenticated TLS 1.3.
-- Không tạo **HKDF traffic keys**, không có một protocol trao đổi khóa đầy đủ.
-- Không xác minh **các quy tắc chống replay**, công bố public key và trust store.
-- Không kiểm tra **nhiều instance dùng chung DEK** tránh nonce reuse.
-- Không mô phỏng **key backup/restore/rotation** hoặc alias versioning.
-- Không bảo đảm **wipe tuyệt đối** raw key trong JVM.
-- Không kiểm chứng rằng provider dùng crypto module đáp ứng một bộ tiêu chuẩn cụ thể.
+- **Does not prove RNG/seed entropy**: even flawless Sign/Verify and Encrypt/Decrypt can occur with a weak seed.
+- Does not verify **KMS/HSM attestation, module validation, firmware, or hardware boundaries**.
+- Does not configure **IAM/KeyPolicy/grants**, owners, custodians, key states, or auditing.
+- Does not authenticate **peer identity** in X25519; key agreement tests cannot replace authenticated TLS 1.3.
+- Does not derive **HKDF traffic keys** or implement a full key-exchange protocol.
+- Does not verify **anti-replay rules**, public key distribution, or trust stores.
+- Does not test **multiple instances sharing a DEK** avoiding nonce reuse.
+- Does not simulate **key backup/restore/rotation** or alias versioning.
+- Does not guarantee **absolute wiping** of raw keys in the JVM.
+- Does not verify the provider uses a module certified under a specific standard.
 
-**Đừng biến đoạn demo thành "security certification".** Nó là bài thực hành về **functional acceptance tests** và một phần quan sát giới hạn của kiểm tra khóa.
+**Never turn a demo into "security certification."** It is a hands-on exercise in **functional acceptance tests** and observing the limits of key checking.
 
-## 12. Nâng lên production: quy trình nghiệm thu khóa không xuất được
+## 12. Scaling to Production: Acceptance Workflow for Non-Exportable Keys
 
-Với **KMS/HSM key non-exportable**, quy trình phải khác local demo.
+For **non-exportable KMS/HSM keys**, the workflow differs from the local demo.
 
-### 12.1. Ví dụ signing key production
+### 12.1. Production Signing Key Example
 
 ~~~mermaid
 sequenceDiagram
@@ -766,76 +766,77 @@ sequenceDiagram
     S->>H: CreateKey(algorithm, usage, attributes)
     H-->>S: Key reference + public key + metadata
     S->>S: Verify provider, region, key state, usage, exportability
-    S->>H: Sign(test challenge) nếu policy cho phép
+    S->>H: Sign(test challenge) if policy permits
     H-->>S: Test signature
-    S->>T: Verify challenge với bound public key
+    S->>T: Verify challenge with bound public key
     T-->>S: PCT result
     S->>I: Record metadata + approvals + test evidence
     S-->>O: Ready for controlled activation
-    Note over S,H: Private key không rời KMS/HSM
+    Note over S,H: Private key never leaves KMS/HSM
 ~~~
 
-**Không tự động gọi Sign với một signing key đang được workload nghiệp vụ sử dụng** nếu chưa có quyền test hoặc có rủi ro tạo một chữ ký bên ngoài mục đích. Dùng **challenge rõ namespace** và ghi audit; với provider tích hợp self-test nội bộ có thể sử dụng evidence từ self-test thay vì yêu cầu app tự gọi.
+**Do not blindly call Sign on a signing key already serving business workloads** without test authorization or if it risks issuing an out-of-purpose signature. Use a **clearly namespaced challenge** and audit it; for providers with internal self-tests, rely on self-test evidence instead of app-driven signing calls.
 
-### 12.2. Ví dụ KEK production
+### 12.2. Production KEK Example
 
-- Xác nhận `keyClass=KEK`, algorithm, key state và **wrap/unwrap** được phép.
-- Xác nhận **key non-exportable**, provider/location đúng.
-- Dùng **test DEK riêng** trong luồng được phê duyệt.
-- Wrap test DEK với context đúng, unwrap lại trong môi trường thử.
-- Sai context/không có IAM quyền phải bị từ chối nếu policy/provider enforce.
-- Không xuất key material KEK; không ghi test DEK vào audit.
-- Chỉ kích hoạt production sau khi inventory, backup/recovery policy, owner/custodian, version và grants được kiểm tra.
+- Confirm `keyClass=KEK`, algorithm, key state, and allowed **wrap/unwrap**.
+- Confirm **non-exportable key** and right provider/location.
+- Use a **dedicated test DEK** inside an approved workflow.
+- Wrap the test DEK with right context and unwrap it in a test environment.
+- Wrong context / missing IAM rights must fail when enforced by policy/provider.
+- Never export KEK material; never log test DEKs in audits.
+- Activate for production only after verifying inventory, backup/recovery policy, owner/custodian, version, and grants.
 
-### 12.3. Kết quả test có thể là “not applicable”
+### 12.3. Test Outcomes Can Be "Not Applicable"
 
-Không phải mọi key đều có ý nghĩa chạy **Sign/Verify** hoặc **Encrypt/Decrypt**:
+Not every key meaningfully runs **Sign/Verify** or **Encrypt/Decrypt**:
 
-- HMAC key không phải signing private key Ed25519.
-- Root key chỉ nên dùng **DeriveKey** qua HSM; có thể không có raw key visibility.
-- Ephemeral TLS keys được quản lý bởi protocol/provider, không phải inventory dài hạn.
-- Public verification key không có private key bên verifier để làm PCT.
-- Imported public key cần **validation/trust** hơn là “Encrypt thử” tùy use case.
+- An HMAC key is not an Ed25519 signing private key.
+- A root key may only allow **`DeriveKey`** inside HSM, with zero raw key visibility.
+- Ephemeral TLS keys are protocol/provider-managed, not long-term inventory entries.
+- A public verification key has no private key at the verifier for PCT.
+- An imported public key needs **validation/trust** rather than "test Encrypt" depending on use case.
 
-Nếu test không áp dụng, ghi `NOT_APPLICABLE` kèm lý do, **không ép dùng sai purpose chỉ để hoàn thành checklist**.
-## 13. Acceptance gate trước khi đưa key vào sử dụng
+Where a test does not apply, record `NOT_APPLICABLE` with justification—**never force out-of-purpose usage just to tick a checklist**.
 
-Không nên chuyển trực tiếp từ "KMS CreateKey thành công" sang "ứng dụng production được phép dùng khóa". Một quy trình nghiệm thu cần chặn key chưa đạt yêu cầu, có thể gồm sáu cổng:
+## 13. Acceptance Gates Before Putting a Key Into Service
+
+Never jump straight from "KMS CreateKey succeeded" to "production apps may use this key." An acceptance process should block unverified keys via six gates:
 
 ~~~mermaid
 flowchart TD
     A["Key created + reference"] --> P{"Approved algorithm/profile?"}
-    P -->|"Không"| Q["Quarantine, không route production traffic"]
-    P -->|"Có"| O{"Origin, storage, exportability?"}
-    O -->|"Không"| Q
-    O -->|"Có"| S{"Key type, attributes, usage?"}
-    S -->|"Không"| Q
-    S -->|"Có"| F{"PCT/functional test phù hợp?"}
-    F -->|"Không"| Q
-    F -->|"Có"| G{"IAM, owner/custodian, recovery?"}
-    G -->|"Không"| Q
-    G -->|"Có"| E{"Evidence và approval đầy đủ?"}
-    E -->|"Không"| Q
-    E -->|"Có"| ACT["Controlled activation + audit"]
-    Q --> X["Investigate, regenerate hoặc retest theo policy"]
+    P -->|"No"| Q["Quarantine, block production traffic"]
+    P -->|"Yes"| O{"Origin, storage, exportability?"}
+    O -->|"No"| Q
+    O -->|"Yes"| S{"Key type, attributes, usage?"}
+    S -->|"No"| Q
+    S -->|"Yes"| F{"Appropriate PCT/functional test?"}
+    F -->|"No"| Q
+    F -->|"Yes"| G{"IAM, owner/custodian, recovery?"}
+    G -->|"No"| Q
+    G -->|"Yes"| E{"Complete evidence and approvals?"}
+    E -->|"No"| Q
+    E -->|"Yes"| ACT["Controlled activation + audit"]
+    Q --> X["Investigate, regenerate, or retest per policy"]
 ~~~
 
-| Gate | Kiểm tra chính | Evidence cần thiết |
+| Gate | Primary Checks | Required Evidence |
 | --- | --- | --- |
-| **Policy/profile** | Key class, algorithm, size, environment, purpose | Approved request và profile version |
-| **Provenance** | Approved CSPRNG/KMS/HSM, origin, location và non-exportability | Provider metadata/attestation nếu hỗ trợ |
+| **Policy/profile** | Key class, algorithm, size, environment, purpose | Approved request and profile version |
+| **Provenance** | Approved CSPRNG/KMS/HSM, origin, location, and non-exportability | Provider metadata/attestation if supported |
 | **Structure** | Curve, usage, key ID/version/alias, public/private mapping | Key attributes, structural validation |
-| **Function** | Thử đúng operation, PCT và negative tests khi thích hợp | Functional test record, key reference |
-| **Governance** | IAM least privilege, owner/custodian, cryptoperiod, backup | Key inventory, IAM snapshot, runbook |
-| **Activation** | Approval, evidence integrity và routing policy | Change ticket, decision/audit record |
+| **Function** | Test right operation, PCT, and negative tests where appropriate | Functional test record, key reference |
+| **Governance** | Least-privilege IAM, owner/custodian, cryptoperiod, backup | Key inventory, IAM snapshot, runbook |
+| **Activation** | Approvals, evidence integrity, and routing policy | Change ticket, decision/audit record |
 
-**Các trạng thái workflow** có thể gồm `PENDING_VALIDATION`, `VALIDATING`, `READY_FOR_APPROVAL`, `ACTIVE`, `QUARANTINED`, `REJECTED`. Đây là **trạng thái tầng quản trị**, không phải tên native bắt buộc của mọi KMS. Nếu provider tạo key ở trạng thái Enabled ngay, phải dùng **key policy/alias routing/quy trình cấp quyền** để chặn workload dùng khóa chưa được nghiệm thu.
+**Workflow states** can include `PENDING_VALIDATION`, `VALIDATING`, `READY_FOR_APPROVAL`, `ACTIVE`, `QUARANTINED`, `REJECTED`. These are **governance-layer states**, not required native KMS states. If a provider creates keys Enabled immediately, enforce **key policies/alias routing/grant workflows** to prevent workloads from consuming unaccepted keys.
 
-**Không tự chuyển PASS khi thiếu bằng chứng.** Dùng `INSUFFICIENT_EVIDENCE` cho nguồn chưa đủ tin cậy, `NOT_EVALUATED` cho chưa kiểm tra và `NOT_APPLICABLE` có lý do cho test không phù hợp. Với ephemeral TLS keys, backup có thể không nên tồn tại; với KEK phục vụ backup dài hạn, recovery là một điều kiện trọng yếu.
+**Never auto-pass when evidence is missing.** Record `INSUFFICIENT_EVIDENCE` for unverified sources, `NOT_EVALUATED` if skipped, and `NOT_APPLICABLE` with rationale for irrelevant checks. Ephemeral TLS keys likely should not be backed up; KEKs guarding long-term backups treat recovery as mandatory.
 
-## 14. Đăng ký key inventory sau validation
+## 14. Registering Key Inventory After Validation
 
-Một khóa vừa sinh cần được gắn trách nhiệm vận hành trước khi dùng:
+A newly created key must receive operational accountability before use:
 
 ~~~yaml
 keyId: kms-billing-kek-production-example
@@ -857,76 +858,76 @@ validationEvidenceRef: "evidence://post-generation-check"
 activationApprovalRef: "change://key-activation"
 ~~~
 
-Ví dụ này chỉ chứa metadata giả định; **không ghi raw DEK/KEK/private key, HMAC secret, password hoặc recovery shares vào inventory**.
+This example holds hypothetical metadata only; **never write raw DEKs/KEKs/private keys, HMAC secrets, passwords, or recovery shares into inventory**.
 
-### 14.1. Key ID không đồng nghĩa key material duy nhất
+### 14.1. Key ID Does Not Imply Unique Key Material
 
-- Key ID/alias có thể giúp chọn khóa, nhưng **không tự chứng minh entropy hoặc uniqueness của vật liệu**.
-- Alias có thể đổi đích khi rotate, phải bảo vệ quyền thay alias và cập nhật cache.
-- Public key hợp lệ phải gắn đúng private key reference **và** trust identity.
-- Nếu import/replicate key theo thiết kế, cùng key material có thể cố ý xuất hiện ở các security boundaries đã phê duyệt; cần policy rõ.
-- Inventory cần khớp trạng thái thật của provider, không chỉ các giá trị do người dùng tự điền.
+- Key IDs/aliases help select keys, yet **never prove material entropy or uniqueness**.
+- Aliases can repoint during rotation; guard alias-update permissions and refresh caches.
+- Valid public keys must bind both the right private key reference **and** trust identity.
+- When importing/replicating keys by design, the same material may intentionally reside across approved security boundaries; document explicit policy.
+- Inventory must match actual provider state, not merely user-entered form values.
 
-### 14.2. Owner/custodian
+### 14.2. Owner and Custodian
 
-**Key owner** xác định nghiệp vụ và mức rủi ro; **key custodian** tổ chức bảo quản, rotation/recovery và chứng cứ. KMS/HSM admin thực thi thay đổi có quyền hạn; security reviewer đối soát độc lập. Với key nhạy cảm, không để một principal tự tạo key, tự cấp Decrypt, tự ghi PASS và tự xóa audit.
+**Key owner** defines business purpose and risk tolerance; **key custodian** handles custody, rotation/recovery, and evidence. KMS/HSM admins execute authorized changes; security reviewers reconcile independently. For sensitive keys, never let one principal create a key, grant themselves Decrypt, stamp PASS, and delete audit logs.
 
-## 15. Kiểm tra quyền KMS/HSM trước activation
+## 15. Verifying KMS/HSM Permissions Before Activation
 
-| Vai trò | Có thể cần | Không mặc định cần |
+| Role | May Need | Should Not Receive by Default |
 | --- | --- | --- |
-| Billing writer | Encrypt/GenerateDataKey cho tenant được phép | Decrypt toàn bộ lịch sử, Sign, Destroy |
-| Billing reader | Decrypt/Unwrap đúng key và bản ghi | CreateGrant, Export |
-| Release signer | Sign đúng signing key/payload profile | Đọc raw private key hoặc thay trust |
-| Signature verifier | Verify với public key tin cậy | Private signing key |
-| Custodian | Quản trị key lifecycle theo ticket | Decrypt/Sign mọi nội dung |
-| Auditor | Read-only key metadata và audit | Unwrap/Sign/Export |
-| Recovery operator | Restore qua approval/quorum theo scope | Quyền break-glass vô hạn |
+| Billing writer | Encrypt/GenerateDataKey for authorized tenants | Decrypt all history, Sign, Destroy |
+| Billing reader | Decrypt/Unwrap exact key and records | CreateGrant, Export |
+| Release signer | Sign with exact signing key/payload profile | Read raw private keys or alter trust |
+| Signature verifier | Verify using trusted public key | Private signing key |
+| Custodian | Manage key lifecycle per ticket | Decrypt/Sign arbitrary payloads |
+| Auditor | Read-only key metadata and audits | Unwrap/Sign/Export |
+| Recovery operator | Restore via scoped approval/quorum | Unbounded permanent break-glass access |
 
-Kiểm tra **effective permissions**, không chỉ khai báo trực tiếp: group inheritance, assumed role, resource policy, grants, các điều kiện IAM và cross-account paths tùy nền tảng. Role có **CreateGrant/ChangePolicy** có thể tự nâng quyền Decrypt/Sign nên cũng phải review.
+Inspect **effective permissions**, not just direct statements: group inheritance, assumed roles, resource policies, grants, IAM conditions, and cross-account paths per platform. Roles holding **`CreateGrant`/`ChangePolicy`** can escalate themselves to Decrypt/Sign, so review them too.
 
-Một KMS trả Decrypt thành công **không chứng minh người dùng được phép đọc hóa đơn thuộc tenant khác**. KMS encryption context có thể ràng buộc wrapped DEK, nhưng **AAD của AES-GCM trên dữ liệu** và **business authorization principal–tenant–resource** vẫn phải có riêng.
+A KMS returning Decrypt success **does not prove a caller is authorized to read another tenant's invoice**. KMS encryption context can bind wrapped DEKs, yet **AES-GCM AAD on data** and **principal–tenant–resource business authorization** must still exist separately.
 
-## 16. Khi kiểm tra thất bại: quarantine và xử lý đúng nguyên nhân
+## 16. When Validation Fails: Quarantine and Remediate Root Causes
 
 ~~~mermaid
 flowchart TD
     F["Validation FAIL"] --> B["Block activation + preserve evidence"]
-    B --> D{"Phân loại lỗi"}
-    D -->|"Wrong size/curve/exportability"| R["Regenerate nếu không sửa an toàn được"]
+    B --> D{"Classify failure"}
+    D -->|"Wrong size/curve/exportability"| R["Regenerate if unfixable safely"]
     D -->|"Pairwise/crypto failure"| C["Investigate key mapping, provider, params"]
     D -->|"Weak RNG/provenance"| I["Security incident assessment"]
-    D -->|"IAM/grants quá rộng"| G["Constrain grants + retest effective permissions"]
-    D -->|"Backup/evidence thiếu"| E["Recovery test / gather evidence"]
+    D -->|"Overly broad IAM/grants"| G["Constrain grants + retest effective permissions"]
+    D -->|"Missing backup/evidence"| E["Recovery test / gather evidence"]
     R --> T["Rerun all required gates"]
     C --> T
     I --> T
     G --> T
     E --> T
-    T --> A{"Đạt và được phê duyệt?"}
-    A -->|"Không"| Q["Remain quarantined"]
-    A -->|"Có"| X["Controlled activation"]
+    T --> A{"Passed and approved?"}
+    A -->|"No"| Q["Remain quarantined"]
+    A -->|"Yes"| X["Controlled activation"]
 ~~~
 
-| Kết quả không đạt | Điều có thể sai | Phản ứng phù hợp |
+| Failure Finding | What Might Be Wrong | Appropriate Response |
 | --- | --- | --- |
-| AES key length sai | Key profile/request không đúng | Không dùng, tạo lại đúng profile |
-| Signing PCT fail | Public/private mismatch, alias/version, signature params | Quarantine và đối chiếu source/format |
-| X25519 all-zero/invalid input | Public key hoặc phép agreement không hợp lệ | Reject, kiểm tra provider/protocol |
-| GCM tag bị sửa nhưng Decrypt vẫn trả plaintext | Fail-open hoặc lỗi primitive | Dừng triển khai, sửa API usage |
-| RNG/seed có thể dự đoán | Key material có nguy cơ bị đoán | Điều tra, regenerate; re-encrypt nếu key đã dùng |
-| KEK exportable trái policy | Lưu trữ/security boundary sai | Tạo lại ở nơi đúng, xem xét có lộ vật liệu không |
-| KMS Decrypt/Unwrap grant quá rộng | Key usage compromise tiềm năng | Giới hạn IAM, audit, retest |
-| Alias sai tenant/environment | Key substitution/cross-tenant risk | Sửa trusted mapping, đánh giá dữ liệu đã dùng |
-| Không có owner/custodian | Thiếu người chịu trách nhiệm | Bổ sung trước approval |
-| Thiếu recovery/restore evidence | Dữ liệu có thể không khôi phục về sau | Giữ ở trạng thái chưa nghiệm thu khi cần |
-| Attestation/evidence không hợp lệ | Không chứng minh được thuộc tính cần thiết | Không coi là PASS |
+| Wrong AES key length | Bad key profile/request | Do not use; recreate under right profile |
+| Signing PCT fails | Public/private mismatch, alias/version, signature params | Quarantine and reconcile source/format |
+| X25519 all-zero/invalid input | Bad public key or agreement execution | Reject, inspect provider/protocol |
+| Modified GCM tag still returns plaintext | Fail-open or primitive bug | Halt deployment, fix API usage |
+| Predictable RNG/seed | Key material at guessing risk | Investigate, regenerate; re-encrypt if key was used |
+| Exportable KEK violating policy | Wrong storage/security boundary | Recreate in right boundary; check if material leaked |
+| Overly broad KMS Decrypt/Unwrap grant | Potential key-usage compromise | Tighten IAM, audit, retest |
+| Alias points to wrong tenant/env | Key substitution/cross-tenant risk | Fix trusted mapping, assess data already written |
+| Missing owner/custodian | No lifecycle accountability | Assign before approval |
+| Missing recovery/restore evidence | Future data unrecoverability risk | Hold unaccepted until resolved |
+| Invalid attestation/evidence | Cannot prove required attributes | Never mark PASS |
 
-**Regenerate** thường thích hợp khi thuật toán/curve sai, seed yếu, raw key đã lộ hoặc thuộc tính bất biến như non-exportability không đáp ứng. Nhưng nếu key đã dùng để mã hóa dữ liệu, không tự hủy key cũ: phải kiểm tra wrapped DEKs, ciphertext, backup, signatures và retention. Đổi KEK mà vẫn dùng **DEK đã lộ** không làm dữ liệu cũ trở lại bí mật.
+**Regeneration** usually fits wrong algorithms/curves, weak seeds, leaked raw keys, or immutable attribute errors like unintended exportability. Yet if a key already encrypted data, never destroy the old key blindly: inspect wrapped DEKs, ciphertexts, backups, signatures, and retention. Rotating a KEK while keeping a **leaked DEK** does not make old data secret again.
 
-## 17. Audit và evidence cho key acceptance
+## 17. Auditing and Evidence for Key Acceptance
 
-Một bản ghi nghiệm thu giả định:
+A hypothetical acceptance record:
 
 ~~~json
 {
@@ -952,178 +953,178 @@ Một bản ghi nghiệm thu giả định:
 }
 ~~~
 
-Một chuỗi `"PASS"` do bất kỳ app nào tự ghi không đủ: phải xác minh **source, time, scope, integrity, actor và approval**. Audit nên ghi **key ID/version, key attributes đã cho phép công bố, action, result, policy version và evidence references**.
+A self-declared `"PASS"` string from any app is insufficient: verify **source, time, scope, integrity, actor, and approval**. Audits should log **key ID/version, publishable key attributes, action, result, policy version, and evidence references**.
 
-**Không log:** raw KEK/DEK, private signing key, MAC key, recovery shares, ECDH shared secrets, TLS traffic keys, password/token hay plaintext nhạy cảm. Metadata key IDs và tenant references cũng phải được bảo vệ theo rủi ro.
+**Never log:** raw KEKs/DEKs, private signing keys, MAC keys, recovery shares, ECDH shared secrets, TLS traffic keys, passwords/tokens, or sensitive plaintext. Key IDs and tenant references also merit risk-scaled protection.
 
-Bằng chứng từ KMS/HSM và workflow phê duyệt nên được bảo vệ chống sửa/xóa trái phép; key administrator không nên đồng thời có quyền xóa mọi audit logs.
+KMS/HSM evidence and approval records must resist unauthorized modification/deletion; key administrators should not simultaneously hold permission to purge audit logs.
 
-### 17.1. Kiểm tra không kết thúc khi activation
+### 17.1. Validation Does Not End at Activation
 
-Sau khi key ACTIVE, cần:
+Once a key is ACTIVE:
 
-- Giám sát changes của key attributes, IAM/grants, alias/version và trust store.
-- Kiểm tra cryptoperiod, giới hạn số lần dùng, nonce strategy, rotation.
-- Rà soát owner/custodian và quyền service accounts.
-- Phát hiện bất thường Sign/Decrypt/Unwrap/Derive.
-- Test backup/restore theo retention.
-- Có runbook thu hồi, rekey, rewrap/re-encrypt và destroy.
-- Điều tra nếu provider/module hoặc tiêu chuẩn liên quan thay đổi.
+- Monitor changes to key attributes, IAM/grants, aliases/versions, and trust stores.
+- Track cryptoperiods, invocation limits, nonce strategies, and rotation.
+- Review owners/custodians and service account permissions.
+- Detect anomalous Sign/Decrypt/Unwrap/Derive spikes.
+- Test backup/restore per retention policy.
+- Maintain runbooks for revocation, rekeying, rewrap/re-encrypt, and destruction.
+- Investigate if providers/modules or relevant standards change.
 
-**PASS ở ngày generation không chứng minh trạng thái an toàn suốt vòng đời.**
+**Passing on generation day does not guarantee lifelong security.**
 
-## 18. Tình huống A: signing key đúng thuật toán nhưng public key không khớp
+## 18. Scenario A: Signing Key Has Right Algorithm Yet Public Key Mismatches
 
-ReleaseService sinh private signing key Ed25519 trong HSM, gắn alias mới `release-v4`. Nhưng registry phân phối public key `release-v3` với nhãn v4. PCT Sign(challenge) bằng v4 rồi Verify bằng public key đang công bố trả false.
+ReleaseService generates an Ed25519 private signing key inside an HSM and attaches a new alias `release-v4`. However, the registry distributes public key `release-v3` under label v4. Running PCT Sign(challenge) with v4 and Verifying against the published public key returns false.
 
-Hành động:
+Actions:
 
-1. **Quarantine** việc route Sign production tới v4.
-2. Kiểm tra key ID/version, alias và public fingerprint từ nguồn đáng tin.
-3. Xác minh challenge bytes, format chữ ký và parameters.
-4. Sửa registry qua approval, không tự thử mọi public key rồi chọn khóa bất kỳ Verify được.
-5. Chạy lại PCT, negative tests và trust distribution checks.
-6. Giữ public v3 cho Verify lịch sử khi chính sách yêu cầu.
+1. **Quarantine** routing production Sign traffic to v4.
+2. Inspect key ID/version, alias, and public fingerprint from trusted sources.
+3. Verify challenge bytes, signature format, and parameters.
+4. Fix the registry via approval—never loop over every public key picking whichever verifies.
+5. Re-run PCT, negative tests, and trust-distribution checks.
+6. Retain public v3 for historical verification per policy.
 
-Với KMS non-exportable, **không xuất raw private key** để đối chiếu. PCT giúp phát hiện mismatch; **trust identity** vẫn cần xác minh độc lập.
+With non-exportable KMS keys, **never export the raw private key** to compare. PCT catches mismatches; **trust identity** still needs independent verification.
 
-## 19. Tình huống B: key AES-256 hợp lệ về độ dài nhưng seed yếu
+## 19. Scenario B: AES-256 Key Has Valid Length Yet Weak Seed
 
-Một helper tạo AES key bằng `SHA-256(timestamp + machineId)`. Key có đúng 32 byte, AES-GCM test thành công và tag sửa bị từ chối. Nhưng attacker có thể tái tạo key nếu đoán được inputs.
+A helper creates an AES key via `SHA-256(timestamp + machineId)`. The key is 32 bytes, AES-GCM passes, and modified tags fail. Yet an attacker can reconstruct the key by guessing inputs.
 
-Điều này chứng minh **functional test không đo entropy**. Cần:
+This proves **functional tests do not measure entropy**. Required actions:
 
-- Thay helper bằng CSPRNG/KMS/HSM approved path.
-- Kiểm tra các services và backups đã sử dụng key yếu.
-- Tạo DEK mới, re-encrypt khi đã mã hóa dữ liệu và rủi ro chấp nhận không còn.
-- Không coi bọc key yếu trong KEK mạnh là tăng entropy cho DEK.
-- Bổ sung code review/static checks cho đường sinh khóa.
+- Replace the helper with an approved CSPRNG/KMS/HSM path.
+- Scope all services and backups that used the weak key.
+- Generate fresh DEKs and re-encrypt data where confidentiality risk warrants.
+- Never assume wrapping a weak key under a strong KEK increases DEK entropy.
+- Add code review / static checks on key-generation paths.
 
-## 20. Tình huống C: KEK non-exportable nhưng Unwrap quá rộng
+## 20. Scenario C: Non-Exportable KEK Yet Overly Broad Unwrap
 
-KMS sinh KEK đúng thuật toán và đánh dấu non-exportable. Phép Wrap/Unwrap test thành công. Tuy nhiên, role `reporting-worker` có thể Unwrap DEKs trên nhiều tenant dù nó không cần đọc dữ liệu.
+KMS creates a KEK with the right algorithm and non-exportable setting. Wrap/Unwrap functional tests pass. However, role `reporting-worker` can Unwrap DEKs across multiple tenants despite needing no data access.
 
-Đây là **operational acceptance failure**. Khóa có thể đúng toán học nhưng sai quyền. Phải giảm grants, kiểm tra đường AssumeRole/CreateGrant, chạy negative IAM tests trong phạm vi được phép, xem usage logs và phân quyền nghiệp vụ. Nếu key chưa bị lạm dụng và vẫn đúng boundary, **không nhất thiết phải regenerate**; quyết định dựa vào điều tra và policy.
+This is an **operational acceptance failure**. The key is mathematically valid yet over-privileged. Trim grants, check `AssumeRole`/`CreateGrant` paths, run authorized negative IAM tests, inspect usage logs, and enforce business authorization. If the key wasn't abused and remains within boundary, **regeneration may be unnecessary**; decide based on investigation and policy.
 
-## 21. Tình huống D: backup không còn KEK
+## 21. Scenario D: Backup Lacks KEK
 
-Một hệ thống đã rotate KEK-v1 sang v2. Key-v2 được sinh đúng và functional test PASS. Nhóm vận hành lên lịch xóa KEK-v1 trong khi backup lịch sử còn chứa wrapped DEKs dưới v1.
+A system rotated KEK-v1 to v2. Key-v2 generated cleanly and functional tests PASSED. Operations schedules KEK-v1 for deletion while historical backups still hold wrapped DEKs under v1.
 
-**Backup checksum đúng không chứng minh khả năng giải mã.** Trước khi hủy v1 phải kiểm kê dependencies, tìm key version/context/AAD/nonce/tag, thử restore hoặc migration hợp lệ, có owner approval và lưu bằng chứng.
+**A passing backup checksum does not prove decryptability.** Prior to destroying v1, inventory dependencies, verify key versions/context/AAD/nonce/tags, test valid restores or migrations, get owner approval, and keep evidence.
 
-## 22. Checklist nghiệm thu khóa sau generation
+## 22. Post-Generation Key Acceptance Checklist
 
-1. Request có đúng approved policy/profile, mục đích, environment và tenant?
-2. Key class, algorithm và allowed operations có phù hợp use case?
-3. Key size, curve/domain parameters và key format đúng profile?
-4. Nguồn generation là CSPRNG/DRBG/KMS/HSM đáng tin, không seed cố định?
-5. Có xác minh provider, account, region, partition và origin?
-6. Exportability/non-exportability đáp ứng policy?
-7. Có quản lý key ID/version/alias và nguồn mapping đáng tin?
-8. Public key có được kiểm tra format và trust identity riêng?
-9. Với RSA, có kiểm tra modulus/exponent và PSS/OAEP usage phù hợp?
-10. Với X25519/EC, có validation public input và điều kiện reject shared secret không hợp lệ?
-11. Có thực hiện PCT hoặc test operation phù hợp, không thử sai key purpose?
-12. AES-GCM test dùng nonce mới, AAD đúng và tag verification?
-13. Negative tests sửa tag/AAD/message có fail-closed?
-14. Có chiến lược không lặp nonce dưới cùng key cho multi-instance?
-15. HMAC/KEK test không yêu cầu xuất secret trái policy?
-16. Test payload dùng dữ liệu giả, không lấy production secrets?
-17. Test kết quả không log raw keys, PRK hoặc shared secrets?
-18. Key owner/custodian/approver được xác định rõ?
-19. IAM/KMS key policy/grants có nguyên tắc least privilege và SoD?
-20. Decrypt/Unwrap/Sign/Derive/Export được tách quyền phù hợp?
-21. Có đối soát effective access, quyền gián tiếp và cross-account?
-22. Có phân biệt KMS encryption context với AAD và business authorization?
-23. Key inventory chứa metadata/approval/evidence refs nhưng không raw key?
-24. Lifecycle state và cryptoperiod có được đặt trước activation?
-25. Key đã được bật từ provider có bị chặn usage đến khi nghiệm thu xong?
-26. Có rotation, revocation, emergency disable và destruction policy?
-27. Có kế hoạch recovery phù hợp loại key, không backup ephemeral keys vô cớ?
-28. Có test restore với KEK/version/context cho dữ liệu dài hạn?
-29. Có evidence từ source có thẩm quyền và xác minh integrity?
-30. Kết quả thiếu evidence được ghi rõ, không tự PASS?
-31. Validation failure có quarantine/regenerate/retest runbook?
-32. Raw key/DEK/private key không được xuất để “kiểm tra” trái policy?
-33. Có audit key creation, validation, approval và activation?
-34. Có review các metadata security-sensitive như trust store/public fingerprint?
-35. Có kiểm tra phiên bản/alias sau rotation?
-36. Có chính sách xử lý nếu RNG yếu hoặc key material đã lộ?
-37. Có kiểm tra không xóa KEK khi backup còn phụ thuộc?
-38. Có monitoring quyền KMS/HSM, key state và usage drift?
-39. Có phân quyền nghiệp vụ theo tenant/resource tách khỏi IAM key?
-40. Có xác định giới hạn những gì PCT/functional tests **không** chứng minh?
+1. Does the request match approved policy/profile, purpose, environment, and tenant?
+2. Do key class, algorithm, and allowed operations match the use case?
+3. Do key size, curve/domain parameters, and key format match the profile?
+4. Is generation sourced from trusted CSPRNG/DRBG/KMS/HSM without fixed seeds?
+5. Are provider, account, region, partition, and origin verified?
+6. Does exportability/non-exportability satisfy policy?
+7. Are key ID/version/alias and mappings sourced reliably?
+8. Are public keys checked separately for format and trust identity?
+9. For RSA, are modulus/exponent and PSS/OAEP usages verified?
+10. For X25519/EC, are public-input validations and invalid shared-secret rejections verified?
+11. Were PCT or suitable operation tests run without misusing key purpose?
+12. Do AES-GCM tests use fresh nonces, exact AAD, and tag verification?
+13. Do negative tests modifying tag/AAD/message fail closed?
+14. Is a non-repeating nonce strategy enforced across multi-instance usage?
+15. Do HMAC/KEK tests avoid exporting secrets against policy?
+16. Do test payloads use synthetic data rather than production secrets?
+17. Do test logs exclude raw keys, PRKs, or shared secrets?
+18. Are key owner/custodian/approver clearly assigned?
+19. Do IAM/KMS policies/grants enforce least privilege and SoD?
+20. Are Decrypt/Unwrap/Sign/Derive/Export permissions properly segregated?
+21. Were effective permissions, indirect paths, and cross-account access reconciled?
+22. Are KMS encryption contexts distinguished from AAD and business authorization?
+23. Does key inventory record metadata/approval/evidence refs without raw keys?
+24. Are lifecycle state and cryptoperiod set prior to activation?
+25. Are provider-enabled keys blocked from traffic until acceptance finishes?
+26. Are rotation, revocation, emergency disable, and destruction policies ready?
+27. Does the recovery plan match key type without needlessly backing up ephemeral keys?
+28. Were restores tested with KEK/version/context for long-lived data?
+29. Is evidence sourced authoritatively and integrity-verified?
+30. Are missing-evidence items explicitly marked rather than auto-passed?
+31. Do validation failures trigger quarantine/regenerate/retest runbooks?
+32. Are raw keys/DEKs/private keys barred from export "just to inspect" against policy?
+33. Are key creation, validation, approval, and activation audited?
+34. Are security-sensitive metadata like trust stores/public fingerprints reviewed?
+35. Are versions/aliases verified post-rotation?
+36. Are remediation plans ready for weak RNG or leaked key material?
+37. Is KEK deletion blocked while dependent backups remain?
+38. Are KMS/HSM permissions, key states, and usage drift monitored?
+39. Is tenant/resource business authorization enforced separately from key IAM?
+40. Are the limits of what PCT/functional tests **cannot** prove explicitly documented?
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**Câu 1.** `CreateKey=SUCCESS` có nghĩa key an toàn để dùng production chưa?
+**Question 1.** Does `CreateKey=SUCCESS` mean the key is safe for production?
 
-**Đáp án:** Chưa. Cần kiểm tra **key type, algorithm/params, origin, storage, exportability, IAM, usage, owner/custodian, lifecycle, functional consistency và evidence/approval**.
+**Answer:** No. You must check **key type, algorithm/params, origin, storage, exportability, IAM, usage, owner/custodian, lifecycle, functional consistency, and evidence/approvals**.
 
-**Câu 2.** AES key dài 32 byte và AES-GCM round-trip thành công có chứng minh 256 bit entropy không?
+**Question 2.** Does a 32-byte AES key passing AES-GCM round-trips prove 256 bits of entropy?
 
-**Đáp án:** Không. Key có thể sinh từ seed đoán được. Phải đánh giá **CSPRNG/provider/provenance**, không suy luận entropy từ độ dài hoặc phép thử.
+**Answer:** No. The key could come from a predictable seed. Evaluate **CSPRNG/provider/provenance**, rather than inferring entropy from length or functional tests.
 
-**Câu 3.** PCT khác KAT ra sao?
+**Question 3.** How does PCT differ from KAT?
 
-**Đáp án:** PCT kiểm tra **cặp khóa mới** nhất quán; KAT so thuật toán/provider với **test vector đã biết**. Cả hai không chứng minh mọi thuộc tính bảo mật.
+**Answer:** PCT verifies a **newly generated key pair** is consistent; KAT checks an algorithm/provider against **known test vectors**. Neither proves all security properties.
 
-**Câu 4.** Tại sao không dùng `getEncoded()` để kiểm tra raw KEK trong HSM?
+**Question 4.** Why not call `getEncoded()` to inspect a raw KEK in an HSM?
 
-**Đáp án:** Key có thể non-exportable theo policy. Dùng **metadata/attestation và operation thử được phép** thay vì phá ranh giới bảo vệ.
+**Answer:** The key may be non-exportable per policy. Use **metadata/attestation and authorized test operations** rather than breaking protection boundaries.
 
-**Câu 5.** Ed25519 signature Verify=true với public key do client gửi đã chứng minh danh tính chưa?
+**Question 5.** Does an Ed25519 signature verifying true against a client-sent public key prove identity?
 
-**Đáp án:** Chưa. Public key phải được ràng buộc với **trusted issuer/PKI/JWKS/registry** phù hợp.
+**Answer:** No. The public key must bind to a **trusted issuer/PKI/JWKS/registry**.
 
-**Câu 6.** Vì sao X25519 shared secret all-zero cần bị từ chối?
+**Question 6.** Why must all-zero X25519 shared secrets be rejected?
 
-**Đáp án:** Đó là trạng thái không hợp lệ theo xử lý X25519/protocol; không nên dùng shared secret đó để dẫn xuất traffic key. Còn cần authenticated handshake.
+**Answer:** It is an invalid state under X25519/protocol handling; never derive traffic keys from it. Authenticated handshakes are still needed.
 
-**Câu 7.** Có thể dùng cùng nonce cố định cho tất cả AES-GCM test encrypt dưới một DEK không?
+**Question 7.** Can all AES-GCM test encryptions under one DEK reuse a fixed nonce?
 
-**Đáp án:** Không. **Nonce reuse dưới cùng GCM key** có thể phá bí mật và toàn vẹn, kể cả payload chỉ dùng trong thử nghiệm.
+**Answer:** No. **Nonce reuse under the same GCM key** breaks confidentiality and integrity, even on test payloads.
 
-**Câu 8.** Vì sao test sửa authentication tag hoặc AAD?
+**Question 8.** Why test modifying the authentication tag or AAD?
 
-**Đáp án:** Để xác minh Decrypt **fail closed** khi xác thực thất bại, không trả plaintext chưa xác thực.
+**Answer:** To confirm Decrypt **fails closed** when authentication fails, never returning unauthenticated plaintext.
 
-**Câu 9.** KEK non-exportable có bảo đảm workload không lạm dụng Unwrap/Decrypt không?
+**Question 9.** Does a non-exportable KEK guarantee workloads cannot abuse Unwrap/Decrypt?
 
-**Đáp án:** Không. Workload có thể gọi API để nhận DEK/plaintext. Cần IAM least privilege, giám sát và business authorization.
+**Answer:** No. Workloads can call APIs to obtain DEKs/plaintext. You need least-privilege IAM, monitoring, and business authorization.
 
-**Câu 10.** PCT giữa private signer v4 và public key đăng ký v4 fail. Có nên thử mọi public key cho tới khi Verify được?
+**Question 10.** PCT between private signer v4 and registered public key v4 fails. Should you try every public key until one verifies?
 
-**Đáp án:** Không. Phải quarantine và điều tra **key reference, alias, format, challenge bytes và trusted public key mapping**.
+**Answer:** No. Quarantine and inspect **key reference, alias, format, challenge bytes, and trusted public-key mapping**.
 
-**Câu 11.** Functional test KEK Wrap/Unwrap PASS có chứng minh backup lịch sử khôi phục được không?
+**Question 11.** Does a passing KEK Wrap/Unwrap functional test prove historical backups can restore?
 
-**Đáp án:** Chưa. Cần bảo đảm **KEK/version, wrapped DEK, ciphertext, context, AAD/nonce/tag và recovery access** rồi thử restore có kiểm soát.
+**Answer:** Not yet. Ensure **KEK/version, wrapped DEK, ciphertext, context, AAD/nonce/tag, and recovery permissions**, then run controlled restore drills.
 
-**Câu 12.** Key được tạo sai curve nhưng chưa dùng thì nên làm gì?
+**Question 12.** An unused key was generated with the wrong curve; what should happen?
 
-**Đáp án:** Không activation; **regenerate** đúng approved profile khi thuộc tính không sửa an toàn được, đồng thời lưu audit.
+**Answer:** Do not activate; **regenerate** under the approved profile when attributes cannot be safely corrected, keeping audit records.
 
-**Câu 13.** Nếu DEK sinh từ nguồn yếu và được wrap dưới KEK mạnh, DEK có đủ entropy không?
+**Question 13.** If a DEK from a weak source is wrapped under a strong KEK, does the DEK gain enough entropy?
 
-**Đáp án:** Không. Wrapping không tăng entropy của DEK. Nếu đã dùng để mã hóa, cần đánh giá rekey/re-encrypt.
+**Answer:** No. Wrapping adds zero entropy to the DEK. If already used to encrypt data, evaluate rekeying/re-encryption.
 
-**Câu 14.** Vì sao không backup mọi ephemeral session keys?
+**Question 14.** Why avoid backing up ephemeral session keys?
 
-**Đáp án:** Backup có thể phá mục tiêu **xóa ephemeral secrets/forward secrecy**; recovery policy phải theo key purpose.
+**Answer:** Backups can defeat **ephemeral secret erasure / forward secrecy**; recovery policies must fit key purpose.
 
-**Câu 15.** Một JSON validation tự khai `PASS` không có evidence có đủ không?
+**Question 15.** Is a self-reported `"PASS"` JSON without evidence sufficient?
 
-**Đáp án:** Không. Cần kiểm tra nguồn, thời điểm, scope, integrity, người phê duyệt và kết quả thao tác thật.
+**Answer:** No. Verify source, timestamp, scope, integrity, approvers, and actual operation outputs.
 
-**Câu 16.** Kiểm tra sau generation có thay access review, rotation hoặc incident response không?
+**Question 16.** Does post-generation validation replace access reviews, rotation, or incident response?
 
-**Đáp án:** Không. Key attributes, IAM, alias, trust, cryptoperiod và dữ liệu phụ thuộc có thể thay đổi sau activation; cần giám sát và quản lý liên tục.
+**Answer:** No. Key attributes, IAM, aliases, trust, cryptoperiods, and dependencies can change post-activation; continuous monitoring and governance remain required.
 
-## 24. Kết luận
+## 24. Conclusion
 
-**Kiểm tra key sau generation là cổng chuyển từ khóa đã được tạo sang khóa được phép sử dụng trong một phạm vi có kiểm soát.** Một key cần đáp ứng **thuật toán và thuộc tính đúng, nguồn sinh đủ tin cậy, cặp khóa/primitive hoạt động nhất quán, IAM/key usage, key ID/version, owner/custodian, cryptoperiod, recovery và audit**.
+**Post-generation key validation is the gate turning a created key into a key authorized for use within a controlled scope.** A key needs **exact algorithms and attributes, trustworthy generation origin, consistent key-pair/primitive execution, scoped IAM/key usage, key ID/version, owner/custodian, cryptoperiod, recovery, and auditing**.
 
-Trong Java, JCA/JCE có thể minh họa **AES-GCM round-trip/tag rejection, Ed25519 pairwise consistency và X25519 agreement**, nhưng không thay thế **entropy/provenance assessment, HSM/KMS attestation, trust binding, IAM effective permissions và thiết kế key lifecycle**.
+In Java, JCA/JCE demonstrates **AES-GCM round-trip/tag rejection, Ed25519 pairwise consistency, and X25519 agreement**, yet cannot replace **entropy/provenance assessment, HSM/KMS attestation, trust binding, effective IAM checks, and key-lifecycle design**.
 
-**Generation thành công là điểm khởi đầu; khóa chỉ sẵn sàng khi các điều kiện nghiệm thu đúng mục đích có bằng chứng và được phê duyệt.**
+**Successful generation is the starting line; a key is ready only when purpose-matched acceptance criteria are backed by evidence and approved.**

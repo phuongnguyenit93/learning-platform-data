@@ -1,49 +1,49 @@
-# Accessibility của form
+# Form Accessibility
 
-Form xác thực là nơi người dùng phải nhập, kiểm tra và gửi những thông tin có mức độ nhạy cảm cao. Nếu nhãn không được gắn với trường nhập, lỗi chỉ được biểu thị bằng màu sắc, focus không di chuyển đúng chỗ hoặc password manager không hoạt động, người dùng có thể không hoàn tất được đăng nhập hay đổi mật khẩu. Những khó khăn này ảnh hưởng đặc biệt đến người dùng bàn phím, trình đọc màn hình, phóng đại giao diện, thiết bị cảm ứng và người có hạn chế về vận động hoặc nhận thức.
+Authentication forms are where users must enter, verify, and submit highly sensitive information. If labels are not bound to input fields, errors are indicated solely by color, focus fails to move appropriately, or password managers break, users may be unable to complete sign-in or password changes. These barriers disproportionately impact keyboard users, screen reader users, screen magnification users, touch-device users, and people with motor or cognitive disabilities.
 
-Accessibility của form password hashing cần được xem xét xuyên suốt trải nghiệm tạo tài khoản, đăng nhập, đổi mật khẩu và khôi phục. Giao diện phải giúp người dùng nhập bí mật chính xác và sửa lỗi, trong khi server vẫn áp dụng chính sách xác minh và bảo vệ dữ liệu. Mật khẩu được băm ở server bằng KDF phù hợp; khả năng tiếp cận không làm thay đổi yêu cầu đó.
+Accessibility for password hashing forms must be considered across account creation, sign-in, password change, and recovery experiences. The UI must help users enter secrets accurately and correct mistakes, while the server enforces verification policies and data protection. Passwords are hashed on the server with an appropriate KDF; accessibility does not change that requirement.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế form đăng nhập và đặt mật khẩu có nhãn, cấu trúc và thứ tự focus rõ ràng.
-- Hỗ trợ bàn phím, trình đọc màn hình, phóng to giao diện và password manager.
-- Hiển thị lỗi theo cách người dùng có thể nhận biết, hiểu và sửa được.
-- Làm nút hiện/ẩn mật khẩu và chỉ báo độ mạnh có thể sử dụng bằng nhiều phương thức.
-- Hỗ trợ mật khẩu dài, Unicode, paste và autofill mà không làm thay đổi dữ liệu ngoài ý muốn.
-- Phân biệt lỗi nhập liệu với lỗi xác minh KDF và thông báo an toàn khi có sự cố.
-- Kiểm thử accessibility trên các luồng đăng ký, đăng nhập, đổi và reset mật khẩu.
+- Design sign-in and password-creation forms with clear labels, structure, and focus order.
+- Support keyboards, screen readers, screen zoom, and password managers.
+- Display errors in ways users can perceive, understand, and fix.
+- Make show/hide password buttons and strength indicators usable across input modalities.
+- Support long passwords, Unicode, paste, and autofill without unintended data alteration.
+- Distinguish input errors from KDF verification errors and communicate safely during incidents.
+- Test accessibility across registration, sign-in, password change, and reset flows.
 
-## Vì sao accessibility quan trọng với xác thực mật khẩu?
+## Why Accessibility Matters for Password Authentication
 
-Một form khó sử dụng có thể khiến người dùng:
+An inaccessible form can cause users to:
 
-- Nhập sai vì không biết trường nào đang được focus.
-- Không nhận ra lỗi vì thông báo chỉ đổi màu hoặc xuất hiện ở vị trí không được đọc.
-- Không thể bật nút hiện mật khẩu bằng bàn phím hoặc không biết nút đang ở trạng thái nào.
-- Không thể dùng password manager vì trang chặn paste hoặc đặt thuộc tính autocomplete sai.
-- Mất nội dung đã nhập khi một trường khác có lỗi.
-- Không hoàn thành được CAPTCHA hoặc bước xác minh bổ sung không có phương án thay thế.
-- Bị đăng xuất do timeout mà không nhận được thông báo hoặc mất dữ liệu biểu mẫu.
+- Type into the wrong field because they cannot tell which input has focus.
+- Miss errors because messages only change color or appear somewhere not announced.
+- Be unable to activate the show password button via keyboard or know its current state.
+- Be unable to use a password manager because the page blocks paste or sets wrong `autocomplete` attributes.
+- Lose entered values when another field has an error.
+- Fail to complete CAPTCHAs or extra verification steps lacking accessible alternatives.
+- Be signed out due to session timeout without warning or lose form contents.
 
-Với xác thực, hậu quả còn có thể ảnh hưởng đến bảo mật. Khi form gây khó khăn, người dùng có xu hướng chọn mật khẩu dễ gõ, ngắn hoặc tái sử dụng. Họ cũng có thể tìm cách lưu mật khẩu ở nơi không an toàn. Một giao diện dễ tiếp cận giúp người dùng dùng mật khẩu dài, độc nhất và password manager.
+In authentication, usability failures can also harm security. When forms create friction, users tend to pick easy-to-type, short, or reused passwords. They may also resort to storing passwords in unsafe places. An accessible interface empowers users to adopt long, unique passwords and password managers.
 
-Accessibility không chỉ là việc thêm thuộc tính ARIA. Cần có cấu trúc HTML ngữ nghĩa, nhãn rõ, thao tác bàn phím, thông báo lỗi có thể được công nghệ hỗ trợ nhận biết và hành vi nhất quán trên các thiết bị.
+Accessibility is more than sprinkling ARIA attributes. It requires semantic HTML structure, clear labels, keyboard operation, error announcements perceivable by assistive technologies, and consistent behavior across devices.
 
-## Cấu trúc form và nhãn trường nhập
+## Form Structure and Input Labels
 
-### Dùng label gắn trực tiếp với input
+### Bind Labels Directly to Inputs
 
-Mỗi trường nhập cần có nhãn nhìn thấy được và được liên kết bằng thuộc tính for/id hoặc cơ chế tương đương của framework. Placeholder chỉ là gợi ý ngắn; không thay thế label vì placeholder có thể biến mất khi người dùng nhập và thường có độ tương phản thấp.
+Every input needs a visible label associated via `for`/`id` attributes or the framework's equivalent. Placeholders are only short hints; never replace labels with placeholders because placeholders disappear while typing and often have low contrast.
 
-Ví dụ form đăng nhập:
+Sign-in form example:
 
 ~~~html
 <form action="/login" method="post">
   <div>
-    <label for="login-email">Email hoặc tên đăng nhập</label>
+    <label for="login-email">Email or username</label>
     <input
       id="login-email"
       name="identifier"
@@ -54,7 +54,7 @@ Ví dụ form đăng nhập:
   </div>
 
   <div>
-    <label for="login-password">Mật khẩu</label>
+    <label for="login-password">Password</label>
     <input
       id="login-password"
       name="password"
@@ -64,44 +64,44 @@ Ví dụ form đăng nhập:
     >
   </div>
 
-  <button type="submit">Đăng nhập</button>
+  <button type="submit">Sign in</button>
 </form>
 ~~~
 
-Nếu dùng email làm định danh, có thể dùng type="email" khi phù hợp với quy tắc định danh. Nếu hệ thống hỗ trợ cả email và username, type="text" có thể phù hợp hơn. Không áp đặt validation phía client khiến một định danh hợp lệ theo server bị từ chối.
+If email is the identifier, `type="email"` can be used when aligned with identifier rules. If the system supports both email and username, `type="text"` may fit better. Never enforce client-side validation that rejects identifiers the server considers valid.
 
-Label nên mô tả rõ mục đích của trường. Các nhãn như “Thông tin”, “Giá trị” hoặc chỉ có biểu tượng không cung cấp đủ ngữ cảnh. Với biểu tượng có chức năng, cần có tên truy cập được bằng công nghệ hỗ trợ.
+Labels should clearly describe the field's purpose. Generic labels like "Information", "Value", or icon-only controls lack context. Functional icons require an accessible name readable by assistive technologies.
 
-### Nhóm các trường có liên quan
+### Group Related Fields
 
-Dùng fieldset và legend để nhóm các trường thuộc cùng một câu hỏi hoặc bước xác thực, chẳng hạn chọn phương thức MFA hoặc nhập mã khôi phục. Nhóm phải có tên dễ hiểu và thứ tự đọc hợp lý.
+Use `fieldset` and `legend` to group fields belonging to the same question or verification step, such as choosing an MFA method or entering a recovery code. Groups need clear names and logical reading order.
 
 ~~~html
 <fieldset>
-  <legend>Chọn cách xác minh danh tính</legend>
+  <legend>Choose how to verify your identity</legend>
 
   <label>
     <input type="radio" name="method" value="authenticator">
-    Ứng dụng xác thực
+    Authenticator app
   </label>
 
   <label>
     <input type="radio" name="method" value="recovery">
-    Mã khôi phục
+    Recovery code
   </label>
 </fieldset>
 ~~~
 
-Không nhóm mọi trường trong một fieldset lớn nếu điều đó khiến trình đọc màn hình phải nghe một legend lặp lại quá nhiều. Chỉ nhóm khi có quan hệ ngữ nghĩa thực sự.
+Do not wrap every field in one large `fieldset` if it forces screen readers to repeat the legend excessively. Group only when there is a genuine semantic relationship.
 
-### Chỉ dẫn và yêu cầu của trường
+### Field Instructions and Requirements
 
-Nếu người dùng cần biết định dạng hoặc quy tắc trước khi nhập, đặt hướng dẫn cạnh label hoặc trường và liên kết với input qua aria-describedby. Không để hướng dẫn quan trọng chỉ xuất hiện khi hover.
+If users need to know formats or rules before typing, place instructions near the label or field and link them to the input via `aria-describedby`. Never hide essential instructions behind hover-only tooltips.
 
 ~~~html
-<label for="new-password">Mật khẩu mới</label>
+<label for="new-password">New password</label>
 <p id="password-help">
-  Dùng mật khẩu dài và độc nhất. Bạn có thể dán mật khẩu từ password manager.
+  Use a long, unique password. You can paste a password from a password manager.
 </p>
 <input
   id="new-password"
@@ -113,28 +113,28 @@ Nếu người dùng cần biết định dạng hoặc quy tắc trước khi n
 >
 ~~~
 
-Nếu có nhiều hướng dẫn, nên tách nội dung thành các đoạn ngắn. Người dùng cần nghe được label, trạng thái bắt buộc và hướng dẫn mà không phải đoán ý nghĩa của placeholder.
+If there are multiple instructions, break content into short paragraphs. Users need to hear the label, required status, and instructions without guessing placeholder meanings.
 
-## Thứ tự bàn phím và focus
+## Keyboard Order and Focus
 
-### Mọi chức năng phải dùng được bằng bàn phím
+### Every Function Must Be Keyboard-Accessible
 
-Người dùng phải có thể di chuyển qua trường nhập, nút, liên kết và điều khiển bằng Tab, Shift+Tab, Enter và Space theo hành vi chuẩn của trình duyệt. Không tạo điều khiển chỉ hoạt động khi rê chuột. Không dùng tabindex dương để ép thứ tự focus vì điều này thường làm thứ tự tương tác khó dự đoán.
+Users must be able to navigate inputs, buttons, links, and controls using `Tab`, `Shift+Tab`, `Enter`, and `Space` following standard browser behavior. Never build controls that work only on hover. Never use positive `tabindex` values to force focus order, as doing so creates unpredictable navigation.
 
-Thứ tự đọc nên đưa tiêu đề và hướng dẫn đến trước các trường. Thứ tự focus bàn phím đi qua các điều khiển có thể tương tác theo trình tự hợp lý:
+Reading order should place headings and instructions before inputs. Keyboard focus order moves across interactive controls in a logical sequence:
 
-1. Trường định danh.
-2. Trường mật khẩu.
-3. Nút hiện/ẩn mật khẩu nếu có.
-4. Liên kết khôi phục mật khẩu.
-5. Nút gửi form.
-6. Liên kết hỗ trợ hoặc phương thức thay thế.
+1. Identifier field.
+2. Password field.
+3. Show/hide password button, if present.
+4. Password recovery link.
+5. Form submit button.
+6. Support links or alternative sign-in options.
 
-Tiêu đề và hướng dẫn vẫn cần có trong thứ tự đọc của tài liệu, nhưng không cần thêm vào thứ tự Tab nếu chúng không phải điều khiển tương tác. Thứ tự thực tế có thể khác theo thiết kế, nhưng không được làm người dùng phải nhảy qua các phần không liên quan hoặc bỏ sót chức năng.
+Headings and instructions belong in the document reading order, but do not add them to the `Tab` order unless they are interactive controls. Actual order may vary by design, but must never jump over unrelated sections or skip controls.
 
-### Focus phải nhìn thấy rõ
+### Focus Must Be Clearly Visible
 
-Không xóa outline mặc định nếu chưa cung cấp trạng thái focus thay thế có độ tương phản đủ. Viền focus phải dễ nhận biết trên cả nền sáng và tối. Focus không bị che bởi sticky header, popup, bàn phím ảo hoặc vùng cuộn.
+Do not remove default focus outlines without providing a replacement focus style with sufficient contrast. Focus rings must be clearly visible on both light and dark backgrounds. Focus must never be hidden behind sticky headers, popups, virtual keyboards, or scroll containers.
 
 ~~~css
 input:focus-visible,
@@ -145,37 +145,37 @@ a:focus-visible {
 }
 ~~~
 
-Đây là ví dụ minh họa; màu thực tế phải được kiểm tra với nền và theme của sản phẩm. Không dựa vào việc chỉ đổi màu nền rất nhẹ để biểu thị focus.
+This is an illustrative example; actual colors must be verified against your product's backgrounds and themes. Do not rely on subtle background tint changes alone to indicate focus.
 
-### Di chuyển focus sau khi gửi form có lỗi
+### Moving Focus After Form Submission With Errors
 
-Nếu form có nhiều lỗi, có thể hiển thị phần tóm tắt lỗi ở đầu form và đưa focus tới vùng tóm tắt sau khi server trả về lỗi. Tóm tắt cần có tiêu đề rõ, danh sách liên kết đến trường tương ứng và thông báo rằng form chưa được gửi thành công.
+If a form has multiple errors, display an error summary at the top of the form and move focus to the summary after the server returns errors. The summary should have a clear heading, a list of links jumping to each invalid field, and a statement that the form was not submitted.
 
-Với một lỗi duy nhất ở trường đang được focus, có thể giữ focus tại trường và công bố lỗi bằng aria-describedby hoặc live region. Không di chuyển focus liên tục mỗi khi người dùng gõ hoặc mỗi lần validation chạy.
+For a single error on the currently focused field, you can keep focus on the field and announce the error via `aria-describedby` or a live region. Do not jump focus constantly on every keystroke or every validation check.
 
-Ví dụ:
+Example:
 
 ~~~html
 <div id="form-errors" tabindex="-1" aria-labelledby="error-title">
-  <h2 id="error-title">Không thể gửi biểu mẫu</h2>
+  <h2 id="error-title">Unable to submit form</h2>
   <ul>
-    <li><a href="#new-password">Mật khẩu mới chưa đáp ứng yêu cầu.</a></li>
+    <li><a href="#new-password">New password does not meet requirements.</a></li>
   </ul>
 </div>
 ~~~
 
-Sau khi render phần tóm tắt, ứng dụng có thể đưa focus đến vùng đó bằng cơ chế focus của framework. Chỉ thực hiện sau một hành động gửi form có lỗi; không tự ý giành focus khi người dùng đang đọc hoặc nhập.
+After rendering the summary, the app can move focus to that region via the framework's focus mechanism. Do this only after an explicit form submission with errors; never steal focus while the user is reading or typing.
 
-## Thiết kế thông báo lỗi có thể tiếp cận
+## Designing Accessible Error Messages
 
-### Kết hợp văn bản, vị trí và trạng thái
+### Combine Text, Placement, and State
 
-Không chỉ dùng màu đỏ hoặc biểu tượng để đánh dấu trường sai. Cần có thông báo bằng chữ, được đặt gần trường và được liên kết với input.
+Do not rely only on red borders or icons to mark invalid fields. Provide a text message placed near the field and programmatically associated with the input.
 
 ~~~html
-<label for="new-password">Mật khẩu mới</label>
+<label for="new-password">New password</label>
 <p id="new-password-help">
-  Dùng mật khẩu dài và độc nhất.
+  Use a long, unique password.
 </p>
 <input
   id="new-password"
@@ -187,50 +187,50 @@ Không chỉ dùng màu đỏ hoặc biểu tượng để đánh dấu trườn
   required
 >
 <p id="new-password-error">
-  Mật khẩu chưa đạt độ dài tối thiểu. Hãy dùng một cụm từ dài hơn.
+  The password does not meet the minimum length. Please use a longer passphrase.
 </p>
 ~~~
 
-Chỉ đặt aria-invalid="true" khi trường thực sự có lỗi. Khi người dùng sửa dữ liệu và lỗi đã được giải quyết, cập nhật trạng thái và nội dung liên kết tương ứng.
+Set `aria-invalid="true"` only when the field actually has an error. Once the user fixes the input and the error is resolved, update the state and associated error text accordingly.
 
-Thông báo cần nói rõ vấn đề và cách sửa. “Không hợp lệ” không đủ hữu ích. “Mật khẩu mới chưa đạt độ dài tối thiểu. Hãy dùng một cụm từ dài hơn.” giúp người dùng hiểu hành động tiếp theo.
+Messages must clearly state what is wrong and how to fix it. "Invalid" is unhelpful. "The new password does not meet the minimum length. Please use a longer passphrase." gives the user clear next steps.
 
-### Công bố lỗi động
+### Announcing Dynamic Errors
 
-Khi lỗi xuất hiện sau khi gửi form mà không tải lại trang, trình đọc màn hình cần được thông báo. Có thể dùng role="alert" cho thông báo lỗi khẩn cấp xuất hiện sau hành động của người dùng hoặc aria-live="polite" cho nội dung cập nhật ít khẩn cấp hơn.
+When errors appear after submission without a full page reload, screen readers must be notified. Use `role="alert"` for urgent errors appearing after user action or `aria-live="polite"` for less urgent status updates.
 
 ~~~html
 <p id="login-error" role="alert">
-  Thông tin đăng nhập chưa chính xác. Hãy kiểm tra và thử lại.
+  The sign-in credentials are incorrect. Please check and try again.
 </p>
 ~~~
 
-Không đặt role="alert" trên mọi ký tự thay đổi trong lúc người dùng gõ mật khẩu. Nếu strength meter thông báo quá thường xuyên, trình đọc màn hình có thể bị ngắt lời liên tục. Chỉ công bố thay đổi quan trọng, có chủ đích và có thể hiểu được.
+Do not place `role="alert"` on updates triggered by every character typed in a password field. If a strength meter announces changes too frequently, screen readers will repeatedly interrupt the user. Announce only meaningful, intentional, and understandable state changes.
 
-Không dùng một vùng live region rỗng để phát đi hàng loạt thông báo giống nhau. Hãy kiểm tra thực tế với các trình đọc màn hình phổ biến vì cách công bố có thể khác nhau theo trình duyệt và công nghệ hỗ trợ.
+Do not reuse an empty live region to fire repeated identical announcements. Test directly with common screen readers because announcement behavior varies across browsers and assistive technologies.
 
-### Không rò rỉ trạng thái tài khoản qua thông báo
+### Do Not Leak Account Status Through Messages
 
-Accessibility không yêu cầu hiển thị chi tiết tài khoản tồn tại hay không. Khi đăng nhập thất bại, tài khoản không tồn tại và mật khẩu không khớp nên có phản hồi công khai tương đương.
+Accessibility does not require exposing whether an account exists. When sign-in fails, non-existent accounts and mismatched passwords should return equivalent public responses.
 
-Ví dụ:
+Example:
 
-> Thông tin đăng nhập chưa chính xác. Hãy kiểm tra email và mật khẩu rồi thử lại.
+> The sign-in credentials are incorrect. Please check your email and password and try again.
 
-Cần giữ tính nhất quán ở nội dung, status code, cấu trúc response, redirect và các hành vi có thể quan sát khác. Thông báo dễ hiểu vẫn có thể bảo vệ thông tin tài khoản.
+Maintain consistency across wording, status codes, response schemas, redirects, and other observable behaviors. Clear messages can still protect account privacy.
 
-Khi reset mật khẩu, dùng nội dung như:
+For password resets, use wording such as:
 
-> Nếu địa chỉ email này có tài khoản, chúng tôi sẽ gửi hướng dẫn đặt lại mật khẩu.
+> If an account exists for this email address, we will send password reset instructions.
 
-Không hiển thị hoặc đọc to trạng thái nội bộ như tài khoản đã tồn tại, bị khóa, chưa xác minh hay có profile hash nào. Hỗ trợ người dùng qua quy trình đã xác minh danh tính.
+Do not display or read aloud internal states such as account existence, lockout status, unverified state, or hash profile. Assist users through identity-verified support workflows.
 
-## Nút hiện/ẩn mật khẩu
+## Show/Hide Password Button
 
-Nút hiện mật khẩu có thể giúp người dùng kiểm tra lỗi gõ, đặc biệt trên thiết bị cảm ứng hoặc khi nhập chuỗi dài. Nút này cần có tên truy cập rõ, thao tác được bằng bàn phím và không gửi form khi được kích hoạt.
+A show password button helps users catch typing errors, particularly on touchscreens or when entering long strings. The button needs a clear accessible name, keyboard operation, and must not submit the form when activated.
 
 ~~~html
-<label for="login-password">Mật khẩu</label>
+<label for="login-password">Password</label>
 <div class="password-field">
   <input
     id="login-password"
@@ -242,213 +242,213 @@ Nút hiện mật khẩu có thể giúp người dùng kiểm tra lỗi gõ, đ
     type="button"
     aria-controls="login-password"
   >
-    Hiện mật khẩu
+    Show password
   </button>
 </div>
 ~~~
 
-Khi người dùng kích hoạt, ứng dụng chuyển input type từ password sang text và cập nhật trạng thái/nội dung nút nhất quán. Có hai cách phổ biến:
+When activated, the application toggles input `type` between `password` and `text` and updates button state/text consistently. Two common approaches exist:
 
-- Dùng nút toggle với aria-pressed và tên cố định như “Hiện mật khẩu”, trạng thái pressed biểu thị đang hiện.
-- Dùng tên hành động thay đổi như “Hiện mật khẩu” và “Ẩn mật khẩu”, đồng thời không dùng aria-pressed nếu không triển khai mô hình toggle button.
+- Use a toggle button with `aria-pressed` and a fixed label like "Show password", where pressed indicates visible.
+- Use a dynamic action label such as "Show password" and "Hide password", omitting `aria-pressed` if not following the toggle-button pattern.
 
-Chọn một mô hình và kiểm thử với screen reader. Không vừa đổi tên nút vừa dùng aria-pressed theo cách gây thông tin lặp hoặc mâu thuẫn.
+Pick one pattern and test with screen readers. Never both rename the button and use `aria-pressed` in ways that create redundant or contradictory announcements.
 
-Giữ focus trên nút sau khi chuyển trạng thái để người dùng có thể tiếp tục thao tác. Không làm mất nội dung input khi đổi type. Nếu nút có icon mắt, cần có accessible name; icon trang trí nên được ẩn khỏi cây accessibility.
+Keep focus on the button after toggling so users can continue operating smoothly. Never clear input contents when changing `type`. If the button uses an eye icon, ensure it has an accessible name and hide decorative icon graphics from the accessibility tree.
 
-Trên thiết bị dùng chung, có thể tự ẩn mật khẩu khi người dùng rời khỏi trường hoặc sau một khoảng thời gian hợp lý, nhưng cần tránh làm người dùng bất ngờ khi đang đọc hoặc kiểm tra. Nếu tự động ẩn, không xóa nội dung và không chuyển focus bất ngờ.
+On shared devices, you may auto-mask the password when the user leaves the field or after a reasonable timeout, while avoiding surprising users mid-inspection. When auto-masking, never clear the value or jump focus unexpectedly.
 
-## Hỗ trợ password manager, paste và autofill
+## Supporting Password Managers, Paste, and Autofill
 
-Password manager giúp người dùng tạo và sử dụng mật khẩu dài, độc nhất. Form nên cho phép paste và autofill. Không chặn thao tác dán bằng JavaScript và không đặt autocomplete="off" cho trường mật khẩu chỉ để buộc người dùng nhớ hoặc tự gõ.
+Password managers help users generate and use long, unique passwords. Forms should allow paste and autofill. Never block pasting via JavaScript and never set `autocomplete="off"` on password fields solely to force manual memorization or typing.
 
-Dùng autocomplete token phù hợp:
+Use accurate `autocomplete` tokens:
 
-| Luồng | Trường | autocomplete |
+| Flow | Field | autocomplete |
 |---|---|---|
-| Đăng nhập | Tên người dùng/email | username |
-| Đăng nhập | Mật khẩu hiện tại | current-password |
-| Đăng ký | Tên người dùng/email | username |
-| Đăng ký | Mật khẩu mới | new-password |
-| Đổi mật khẩu | Mật khẩu hiện tại | current-password |
-| Đổi mật khẩu | Mật khẩu mới | new-password |
-| Reset mật khẩu | Mật khẩu mới | new-password |
-| Xác minh OTP | Mã dùng một lần | one-time-code |
+| Sign-in | Username/email | `username` |
+| Sign-in | Current password | `current-password` |
+| Registration | Username/email | `username` |
+| Registration | New password | `new-password` |
+| Password change | Current password | `current-password` |
+| Password change | New password | `new-password` |
+| Password reset | New password | `new-password` |
+| OTP verification | One-time code | `one-time-code` |
 
-Nếu form có hai trường mật khẩu mới và xác nhận mật khẩu, cả hai có thể dùng new-password. Tuy nhiên, chỉ thêm trường xác nhận khi thực sự cần thiết; password manager và nút hiện mật khẩu thường giúp giảm lỗi nhập mà không bắt người dùng gõ hai lần.
+If a form includes both new password and confirmation fields, both can use `new-password`. However, include a confirmation field only when genuinely necessary; password managers and show-password buttons typically reduce entry errors without forcing double typing.
 
-Không đặt thuộc tính name hoặc id khó nhận biết như field1/password2 nếu có thể dùng tên mô tả. Cấu trúc và autocomplete rõ ràng giúp trình duyệt cũng như password manager nhận diện đúng trường.
+Avoid obscure `name` or `id` attributes like `field1`/`password2` when descriptive names work. Clear markup and `autocomplete` values help browsers and password managers map fields reliably.
 
-Không biến password manager thành một phần bắt buộc của quy trình. Người dùng vẫn cần có thể nhập thủ công bằng bàn phím hoặc phương thức hỗ trợ khác.
+Do not make a password manager mandatory for completing the flow. Users must still be able to enter credentials manually via keyboard or assistive input methods.
 
-## Chính sách mật khẩu và khả năng tiếp cận
+## Password Policy and Accessibility
 
-### Giải thích chính sách bằng ngôn ngữ dễ hiểu
+### Explain Policy in Plain Language
 
-Khi người dùng tạo hoặc đổi mật khẩu, giao diện nên nêu yêu cầu cần thiết trước khi họ gửi form. Ví dụ:
+When users create or change passwords, state requirements before they submit the form. For example:
 
-- Dùng mật khẩu dài và độc nhất cho tài khoản.
-- Có thể dùng cụm từ gồm nhiều từ.
-- Password manager được hỗ trợ.
-- Không dùng lại mật khẩu của tài khoản khác.
-- Nếu mật khẩu bị từ chối vì đã xuất hiện trong danh sách mật khẩu phổ biến hoặc bị lộ, hãy chọn mật khẩu khác.
+- Use a long, unique password for this account.
+- Multi-word passphrases are allowed.
+- Password managers are supported.
+- Do not reuse passwords from other accounts.
+- If a password is rejected because it appears in a common or breached password list, choose another password.
 
-Tránh các thông báo mơ hồ như “Mật khẩu yếu”. Nếu hệ thống từ chối, giải thích lý do ở mức người dùng có thể hành động mà không tiết lộ dữ liệu nội bộ.
+Avoid vague notices like "Weak password". When the system rejects an input, explain why at a level users can act upon without leaking internal data.
 
-Không ép buộc quy tắc thành phần như phải có một chữ hoa, một chữ số và một ký tự đặc biệt nếu không có yêu cầu phù hợp. Những quy tắc này thường tạo ra mật khẩu có mẫu dễ đoán và gây thêm gánh nặng ghi nhớ.
+Do not enforce composition rules like requiring an uppercase letter, digit, and special character without sound justification. Such rules often produce predictable patterns and increase memory burden.
 
-### Không chỉ dùng màu cho strength meter
+### Do Not Rely on Color Alone for Strength Meters
 
-Nếu có chỉ báo độ mạnh, phải cung cấp nhãn văn bản, ví dụ “Yếu”, “Trung bình”, “Tốt” hoặc mô tả cụ thể điều người dùng có thể cải thiện. Không dùng màu đỏ/vàng/xanh đơn độc.
+If you include a strength indicator, pair it with text labels such as "Weak", "Fair", "Good", or specific actionable guidance on how to improve. Never use red/yellow/green colors alone.
 
-Một strength meter không phải bằng chứng bảo mật và không thể thay thế việc kiểm tra mật khẩu phổ biến/bị lộ. Thuật toán đánh giá cần tránh đưa ra độ chính xác giả tạo hoặc khuyến khích người dùng thêm ký tự theo mẫu dễ đoán.
+A strength meter is not security proof and cannot replace checking against common/breached passwords. Evaluators should avoid false precision or nudging users toward predictable character substitutions.
 
-Không công bố mọi thay đổi của meter qua live region ở mỗi phím gõ. Có thể cập nhật phần hiển thị trực quan liên tục, nhưng chỉ công bố trạng thái ở các mốc hợp lý hoặc sau khi người dùng rời trường. Nếu có hướng dẫn cải thiện, dùng câu ngắn và rõ.
+Do not announce every meter change via a live region on every keystroke. Visual updates can be continuous, while screen-reader announcements occur only at meaningful milestones or after the user leaves the field. Keep improvement tips short and clear.
 
-### Độ dài, Unicode và ký tự đặc biệt
+### Length, Unicode, and Special Characters
 
-Mật khẩu có thể chứa dấu tiếng Việt, ký tự ngoài ASCII, emoji và khoảng trắng. Giao diện không nên chặn ký tự hợp lệ hoặc tự động trim, xóa hay thay thế ký tự mà không thông báo.
+Passwords may contain Vietnamese diacritics, non-ASCII characters, emoji, and spaces. The UI should not block valid characters or silently trim, delete, or replace characters.
 
-Độ dài có thể được đo theo ký tự Unicode hoặc byte tùy thiết kế, nhưng phải có quy tắc rõ ràng và nhất quán ở đăng ký, đăng nhập, đổi và reset. Nếu có giới hạn tối đa do thư viện hoặc hệ thống, thông báo trước và không cắt ngắn âm thầm.
+Length may be measured in Unicode characters or bytes depending on design, provided rules are explicit and consistent across registration, sign-in, password change, and reset. If a maximum limit exists due to libraries or infrastructure, announce it upfront and never truncate silently.
 
-Một số triển khai bcrypt có giới hạn đầu vào 72 byte. Với mật khẩu Unicode, số byte có thể lớn hơn số ký tự. Nếu hệ thống đang dùng bcrypt, cần có chính sách tương thích và migration rõ ràng; không để giao diện hứa chấp nhận chuỗi dài hơn giới hạn xử lý thực tế.
+Some bcrypt implementations enforce a 72-byte input limit. With Unicode passwords, byte counts can exceed character counts. If the system uses bcrypt, maintain clear compatibility and migration policies; never let the UI promise lengths longer than the backend actually processes.
 
-Nếu ứng dụng chuẩn hóa Unicode, phải dùng cùng quy tắc khi tạo hash và xác minh. Không thay đổi normalization giữa các phiên bản mà không có kế hoạch tương thích. Không tự ý chuẩn hóa ở frontend theo một cách khác với server.
+If the app normalizes Unicode, apply the exact same rule during hashing and verification. Never change normalization between versions without a compatibility plan. Never normalize on the frontend differently from the server.
 
-### Hỗ trợ người dùng có hạn chế vận động hoặc nhận thức
+### Supporting Users With Motor or Cognitive Disabilities
 
-- Nút, liên kết và vùng bấm đủ lớn để thao tác cảm ứng.
-- Không yêu cầu kéo thả hoặc thao tác chính xác theo thời gian.
-- Không bắt buộc nhập lại thông tin đã có sẵn nếu không cần thiết.
-- Hướng dẫn chia thành bước ngắn và dùng ngôn ngữ trực tiếp.
-- Không tự động chuyển trang khi người dùng chưa kịp đọc thông báo.
-- Cho phép thời gian đủ để hoàn thành xác minh; nếu session hết hạn, thông báo rõ và hướng dẫn bắt đầu lại.
-- Nếu cần CAPTCHA hoặc challenge, cung cấp phương án thay thế dễ tiếp cận và không phụ thuộc duy nhất vào khả năng nhìn hoặc nghe.
+- Make buttons, links, and hit targets large enough for touch interaction.
+- Avoid requiring drag-and-drop or timed precision gestures.
+- Avoid forcing re-entry of already supplied information unnecessarily.
+- Break instructions into short steps using direct language.
+- Never auto-redirect before users have time to read messages.
+- Allow adequate time to complete verification; if a session expires, state so clearly and guide users to restart.
+- When CAPTCHAs or challenges are needed, provide accessible alternatives that do not rely exclusively on sight or hearing.
 
-## Thiết kế cho từng luồng xác thực
+## Designing per Authentication Flow
 
-### Đăng nhập
+### Sign-In
 
-Form đăng nhập nên có label cho identifier và mật khẩu, autocomplete username/current-password, nút submit có tên rõ và liên kết khôi phục mật khẩu. Không bắt buộc người dùng nhập email theo một kiểu chữ hoa/thường nếu server xử lý khác.
+Sign-in forms need labels for identifier and password, `username`/`current-password` autocomplete, a clearly named submit button, and a password recovery link. Never force users to type emails in a specific casing if the server handles casing differently.
 
-Khi xác thực thất bại, hiển thị lỗi chung. Khi bị rate limit, giải thích rằng người dùng cần chờ rồi thử lại; nếu có Retry-After thực tế, giao diện có thể trình bày thời gian chờ. Không hiển thị bộ đếm lần thử còn lại nếu chính sách bảo mật không cho phép.
+On authentication failure, display a generic error. When rate-limited, explain that the user needs to wait and retry; if a real `Retry-After` duration is available, the UI may present the wait time. Do not display remaining attempt counters if security policy forbids it.
 
-Nếu KDF timeout, worker bận hoặc hệ thống không đọc được verifier, hiển thị lỗi dịch vụ tạm thời. Không nói mật khẩu sai khi chưa hoàn tất xác minh. Request ID có thể giúp đội hỗ trợ tra cứu mà không yêu cầu người dùng gửi mật khẩu.
+If the KDF times out, workers are busy, or the verifier cannot be read, display a temporary service error. Never claim the password is wrong when verification did not finish. Request IDs can help support investigate without asking users for passwords.
 
-### Đăng ký
+### Registration
 
-Hiển thị rõ yêu cầu mật khẩu mới, cho phép password manager và paste, và đặt lỗi cạnh trường tương ứng. Nếu identifier đã được sử dụng và sản phẩm cần tránh account enumeration, phản hồi công khai phải nhất quán với trường hợp đủ điều kiện đăng ký.
+Clearly display new-password requirements, allow password managers and paste, and place errors beside the relevant field. If an identifier is already taken and the product prevents account enumeration, keep the public response consistent with an eligible registration.
 
-Khi có xác minh email, hướng dẫn người dùng kiểm tra hộp thư và thư rác, nhưng không hiển thị trạng thái nội bộ của tài khoản cho người chưa được xác thực.
+When email verification is used, guide users to check their inbox and spam folder without exposing internal account state to unauthenticated callers.
 
-### Đổi mật khẩu
+### Password Change
 
-Yêu cầu mật khẩu hiện tại nếu chính sách cần xác minh lại danh tính. Dùng autocomplete current-password và new-password. Nêu rõ trường nào là mật khẩu hiện tại và trường nào là mật khẩu mới.
+Require the current password when policy mandates re-authentication. Use `current-password` and `new-password` autocomplete values. Clearly distinguish the current-password field from the new-password field.
 
-Sau khi thành công, thông báo phải mô tả kết quả thật: mật khẩu đã cập nhật, các phiên khác có bị revoke hay không và người dùng có cần đăng nhập lại trên thiết bị khác hay không. Không nói rằng các phiên đã bị đăng xuất nếu hệ thống chỉ thay hash mà không thu hồi session.
+Upon success, the message must describe the actual result: whether the password updated, whether other sessions were revoked, and whether the user must sign in again on other devices. Never claim other sessions were signed out if the system only updated the hash without revoking sessions.
 
-### Reset mật khẩu
+### Password Reset
 
-Phản hồi yêu cầu reset cần chung cho địa chỉ có hoặc không có tài khoản. Liên kết reset phải có thời hạn và dùng một lần. Form reset dùng autocomplete new-password, label và thông báo lỗi truy cập được.
+Reset-request responses must be identical for registered and unregistered addresses. Reset links must be time-limited and single-use. Reset forms use `new-password` autocomplete, labels, and accessible error messages.
 
-Nếu token không hợp lệ hoặc hết hạn, thông báo hướng dẫn yêu cầu liên kết mới. Không đưa token vào URL analytics, log hoặc nội dung thông báo. Sau reset, thông tin về session bị thu hồi phải chính xác với hành vi hệ thống.
+If a token is invalid or expired, instruct users to request a new link. Never include tokens in analytics URLs, logs, or message bodies. Post-reset session revocation messages must match actual system behavior.
 
-### MFA và mã khôi phục
+### MFA and Recovery Codes
 
-Mã OTP nên có label rõ, hỗ trợ paste và autocomplete="one-time-code" khi phù hợp. Không buộc người dùng nhập từng chữ số vào nhiều ô riêng biệt nếu điều đó cản trở autofill, paste hoặc screen reader. Nếu thiết kế nhiều ô, cần đảm bảo chúng hoạt động như một trường logic thống nhất.
+OTP inputs need clear labels, paste support, and `autocomplete="one-time-code"` when appropriate. Do not force digit-by-digit entry across separate boxes if doing so breaks autofill, paste, or screen readers. If using multi-box inputs, ensure they behave as one unified logical field.
 
-Không chỉ dựa vào đồng hồ đếm ngược để thông báo mã sắp hết hạn. Cung cấp thông tin bằng chữ và cho phép yêu cầu mã mới theo giới hạn. Phương thức khôi phục phải có hướng dẫn rõ, nhưng không tiết lộ phương thức chưa đăng ký của tài khoản chưa xác minh.
+Do not rely solely on visual countdown timers to warn of code expiration. Provide text status and allow requesting a new code within limits. Recovery options need clear instructions without revealing unregistered methods on unverified accounts.
 
-## Trạng thái gửi form và phản hồi không làm người dùng mất dữ liệu
+## Form Submission States and Preventing Data Loss
 
-Khi form đang gửi, nút có thể hiển thị “Đang xử lý…” và ngăn gửi lặp. Nhưng trạng thái này cần được công bố bằng văn bản hoặc live region và không làm mất focus không cần thiết.
+While submitting, the button may show "Processing…" and prevent duplicate submissions. However, announce that status via text or a live region without unexpectedly stealing focus.
 
-Nếu request thất bại vì lỗi mạng hoặc dịch vụ tạm thời, giữ lại các trường không nhạy cảm như email khi phù hợp. Với mật khẩu, cân nhắc xóa giá trị theo chính sách bảo mật và thời gian giữ trong bộ nhớ; không tự động ghi hoặc khôi phục mật khẩu từ local storage, session storage hay URL.
+If a request fails due to network or transient service errors, retain non-sensitive fields like email when appropriate. For passwords, clear or handle values per security policy and memory retention rules; never persist or restore passwords from local storage, session storage, or URLs.
 
-Không để nút submit bị disabled vô thời hạn nếu request không hoàn tất. Có timeout và trạng thái retry rõ ràng. Tránh gửi lặp thao tác reset hoặc đổi mật khẩu mà không có idempotency/kiểm soát phù hợp.
+Never leave submit buttons disabled indefinitely if a request stalls. Provide timeouts and clear retry states. Prevent duplicate submissions of reset or password-change actions without proper idempotency or safeguards.
 
-Nếu session hết hạn khi người dùng đang nhập form, thông báo phải nói rõ cần đăng nhập lại. Không chuyển hướng im lặng làm mất nội dung. Khi có thể, giữ lại dữ liệu không nhạy cảm và cho phép người dùng tiếp tục an toàn sau khi xác thực lại.
+If a session expires while the user is filling out a form, clearly inform them they must sign in again. Never redirect silently and wipe form input. When feasible, preserve non-sensitive inputs and let users resume safely after re-authenticating.
 
-## Tương phản, phóng to và bố cục thích ứng
+## Contrast, Zoom, and Responsive Layout
 
-Thông báo lỗi, label, văn bản trợ giúp và viền focus cần đủ tương phản với nền. Không dùng placeholder màu nhạt đến mức khó đọc. Cần kiểm tra ở theme sáng/tối và trạng thái hover, focus, disabled, invalid.
+Error messages, labels, help text, and focus outlines must maintain adequate contrast against backgrounds. Avoid faint, hard-to-read placeholders. Test across light/dark themes and hover, focus, disabled, and invalid states.
 
-Form nên hoạt động khi phóng to trang tới 200% và ở viewport hẹp mà không yêu cầu cuộn ngang cho nội dung thông thường. Trên mobile, bàn phím ảo không che trường đang nhập hoặc nút submit. Các thông báo lỗi dài cần tự xuống dòng, không bị cắt hoặc che bởi modal.
+Forms should remain functional at 200% zoom and in narrow viewports without requiring horizontal scrolling for normal content. On mobile, virtual keyboards must not obscure the active input or submit button. Long error messages must wrap cleanly without clipping or overlapping modals.
 
-Không dùng chỉ báo lỗi có kích thước quá nhỏ. Khoảng cách giữa trường và thông báo cần đủ để người dùng hiểu lỗi thuộc về trường nào. Khi có nhiều trường, giữ thứ tự thị giác và thứ tự DOM nhất quán.
+Do not use tiny error indicators. Keep spacing between inputs and messages clear so users know which field an error belongs to. With multiple fields, keep visual order aligned with DOM order.
 
-Nếu dùng modal đăng nhập, focus phải được giữ trong modal khi nó mở, có tên truy cập được, đóng được bằng bàn phím theo thiết kế và trả focus về điều khiển đã mở modal khi đóng. Không mở modal tự động khi trang tải nếu người dùng chưa yêu cầu.
+When using a sign-in modal, trap focus inside the modal while open, provide an accessible dialog name, allow closing via keyboard per design, and return focus to the trigger control on close. Never auto-open modals on page load without user intent.
 
-## Không biến challenge bảo mật thành rào cản không thể vượt qua
+## Do Not Turn Security Challenges Into Insurmountable Barriers
 
-CAPTCHA hình ảnh hoặc âm thanh có thể không tiếp cận được với một số người dùng. Nếu hệ thống cần challenge bổ sung do rủi ro đăng nhập, cung cấp lựa chọn khác như xác minh qua thiết bị đã đăng ký, passkey, MFA hoặc quy trình hỗ trợ đã xác minh.
+Visual or audio CAPTCHAs can be inaccessible to some users. If a system requires an extra challenge due to sign-in risk, provide alternatives such as registered-device verification, passkeys, MFA, or an identity-verified support flow.
 
-Không dùng câu đố chỉ dựa vào màu sắc, kéo thả, nhận diện âm thanh hoặc giới hạn thời gian quá ngắn làm con đường duy nhất. Challenge cần có hướng dẫn, thông báo lỗi và phương án thử lại có kiểm soát.
+Never make puzzles relying solely on color, drag-and-drop, audio recognition, or overly tight time limits the sole verification path. Challenges need clear instructions, error feedback, and controlled retry options.
 
-Rate limit cũng cần tránh khóa cứng tài khoản dựa trên một nguồn đơn lẻ. Người dùng hợp lệ có thể bị người khác cố tình làm cạn số lần thử. Thông báo nên đưa ra cách tiếp tục an toàn mà không tiết lộ ngưỡng chống tấn công chi tiết.
+Rate limiting should also avoid hard-locking accounts based on a single source. Legitimate users can be locked out if someone intentionally exhausts attempt limits. Messages should explain safe ways to continue without exposing detailed anti-abuse thresholds.
 
-## Kiểm thử accessibility cho form password
+## Testing Accessibility for Password Forms
 
-Không nên chỉ dựa vào một công cụ quét tự động. Cần kết hợp kiểm tra mã, kiểm thử bàn phím, trình đọc màn hình, phóng to và thử nghiệm với người dùng khi có điều kiện.
+Do not rely solely on automated scanners. Combine code audits, keyboard testing, screen reader testing, zoom testing, and user testing where possible.
 
-### Ma trận kiểm thử
+### Testing Matrix
 
-| Kịch bản | Cách kiểm tra | Kỳ vọng |
+| Scenario | How to Test | Expectation |
 |---|---|---|
-| Nhãn trường | Dùng trình đọc màn hình đọc từng input | Đọc đúng label, loại trường và trạng thái bắt buộc |
-| Hướng dẫn mật khẩu | Focus trường mật khẩu mới | Đọc được hướng dẫn liên kết qua aria-describedby |
-| Lỗi validation | Gửi form với dữ liệu không hợp lệ | Lỗi được công bố, gắn đúng trường và có cách sửa |
-| Điều hướng bàn phím | Chỉ dùng Tab, Shift+Tab, Enter, Space | Mọi chức năng có thể truy cập và thứ tự hợp lý |
-| Focus sau lỗi | Gửi form có nhiều lỗi | Focus đến vùng tóm tắt hoặc trường lỗi theo thiết kế |
-| Nút hiện/ẩn | Kích hoạt bằng bàn phím và screen reader | Tên/trạng thái đúng, focus không mất, giá trị không bị xóa |
-| Password manager | Autofill username và mật khẩu | Điền đúng trường theo autocomplete |
-| Paste | Dán mật khẩu dài | Không bị chặn hoặc biến đổi ngoài ý muốn |
-| Unicode | Nhập dấu tiếng Việt, emoji và khoảng trắng | Server tạo và xác minh theo cùng quy tắc |
-| Zoom/reflow | Phóng to 200% và kiểm tra viewport hẹp | Không mất nội dung hoặc chức năng |
-| Tương phản | Kiểm tra label, lỗi, focus và disabled | Nội dung và trạng thái đủ phân biệt |
-| Screen reader live region | Gửi form và nhận lỗi động | Thông báo được đọc một lần, đúng thời điểm |
-| Timeout/session expiry | Để phiên hết hạn khi form đang mở | Người dùng nhận thông báo và bước tiếp theo rõ |
-| Rate limit | Gửi quá nhiều lần trong môi trường test | Thông báo chờ dễ hiểu, không lộ trạng thái tài khoản |
-| KDF internal error | Mô phỏng timeout hoặc verifier lỗi | Không nhầm với mật khẩu sai và không bỏ qua xác minh |
+| Field labels | Navigate each input with a screen reader | Correct label, field type, and required state announced |
+| Password instructions | Focus the new-password field | Instructions linked via `aria-describedby` are announced |
+| Validation errors | Submit form with invalid data | Errors announced, bound to the right field, and actionable |
+| Keyboard navigation | Use only `Tab`, `Shift+Tab`, `Enter`, `Space` | Every control reachable in logical order |
+| Focus after error | Submit form with multiple errors | Focus moves to summary or error field as designed |
+| Show/hide button | Activate via keyboard and screen reader | Accurate name/state, focus retained, value intact |
+| Password manager | Autofill username and password | Populates matching fields via `autocomplete` |
+| Paste | Paste a long password | Not blocked or unexpectedly altered |
+| Unicode | Enter Vietnamese diacritics, emoji, and spaces | Server creates and verifies using identical rules |
+| Zoom/reflow | Zoom to 200% and test narrow viewports | No lost content or broken functionality |
+| Contrast | Inspect labels, errors, focus, and disabled states | Text and states have sufficient distinction |
+| Screen reader live region | Submit form and receive dynamic error | Message read once at the right time |
+| Timeout/session expiry | Let session expire while form is open | Clear notice and next steps shown |
+| Rate limit | Submit repeatedly in test environment | Clear wait message without leaking account existence |
+| KDF internal error | Simulate timeout or malformed verifier | Not confused with wrong password and never skips verification |
 
-### Kiểm thử thủ công bằng bàn phím
+### Manual Keyboard Testing
 
-Một quy trình đơn giản:
+A simple walkthrough:
 
-1. Tải trang và không dùng chuột.
-2. Nhấn Tab để di chuyển qua từng điều khiển.
-3. Kiểm tra focus indicator ở mọi trường, nút và liên kết.
-4. Dùng Shift+Tab để quay lại.
-5. Nhập dữ liệu và gửi bằng Enter hoặc Space tùy điều khiển.
-6. Gây lỗi validation và kiểm tra focus, thông báo, liên kết tới trường.
-7. Bật/tắt hiện mật khẩu bằng bàn phím.
-8. Kiểm tra có thể dùng password manager hoặc paste nếu môi trường hỗ trợ.
-9. Mở/đóng modal hoặc challenge và xác nhận focus được quản lý đúng.
+1. Load the page without touching the mouse.
+2. Press `Tab` to step through every control.
+3. Verify focus indicators on every input, button, and link.
+4. Use `Shift+Tab` to move backward.
+5. Enter data and submit using `Enter` or `Space` as appropriate.
+6. Trigger validation errors and inspect focus, messages, and field links.
+7. Toggle show/hide password via keyboard.
+8. Verify password manager or paste works where supported.
+9. Open/close modals or challenges and confirm focus is managed properly.
 
-### Kiểm thử với trình đọc màn hình
+### Screen Reader Testing
 
-Kiểm tra tối thiểu trên các tổ hợp trình duyệt và công nghệ hỗ trợ phù hợp với nền tảng mục tiêu. Ví dụ, NVDA với Firefox/Chrome trên Windows, VoiceOver với Safari trên macOS/iOS và TalkBack với Chrome trên Android.
+Test at minimum on browser and assistive technology pairings suited to target platforms—for example, NVDA with Firefox/Chrome on Windows, VoiceOver with Safari on macOS/iOS, and TalkBack with Chrome on Android.
 
-Cần nghe thử:
+Listen specifically for:
 
-- Tên form và heading.
-- Label, hướng dẫn và trạng thái bắt buộc.
-- Lỗi sau khi submit.
-- Trạng thái nút hiện/ẩn mật khẩu.
-- Thông báo rate limit hoặc lỗi dịch vụ.
-- Trạng thái gửi và kết quả thành công.
-- Liên kết tới trường bị lỗi và vị trí focus sau khi kích hoạt.
+- Form name and headings.
+- Labels, instructions, and required states.
+- Errors after submission.
+- Show/hide password button state.
+- Rate-limit or service-error messages.
+- Submission status and success outcome.
+- Links to invalid fields and focus location after activation.
 
-Kết quả có thể khác nhau giữa các phiên bản. Ghi lại hệ điều hành, trình duyệt, phiên bản screen reader và bước tái hiện để nhóm phát triển sửa đúng nguyên nhân.
+Results can vary across versions. Record OS, browser, screen reader version, and reproduction steps so developers can fix the root cause.
 
-## Ví dụ: form đổi mật khẩu có lỗi truy cập được
+## Example: Accessible Password Change Form With Errors
 
-Ví dụ sau thể hiện một trường mật khẩu mới có label, hướng dẫn, lỗi, autocomplete và nút hiện/ẩn. Phần JavaScript chỉ minh họa cách thay đổi trạng thái hiển thị; validation bảo mật vẫn phải được thực hiện ở server.
+The following example illustrates a new-password field with a label, instructions, error message, `autocomplete`, and show/hide button. JavaScript demonstrates display toggling only; security validation must still run on the server.
 
 ~~~html
 <form id="change-password" action="/password/change" method="post">
   <div>
-    <label for="current-password">Mật khẩu hiện tại</label>
+    <label for="current-password">Current password</label>
     <input
       id="current-password"
       name="current_password"
@@ -459,9 +459,9 @@ Ví dụ sau thể hiện một trường mật khẩu mới có label, hướng
   </div>
 
   <div>
-    <label for="new-password">Mật khẩu mới</label>
+    <label for="new-password">New password</label>
     <p id="new-password-help">
-      Dùng mật khẩu dài và độc nhất. Bạn có thể dán từ password manager.
+      Use a long, unique password. You can paste from a password manager.
     </p>
     <input
       id="new-password"
@@ -477,16 +477,16 @@ Ví dụ sau thể hiện một trường mật khẩu mới có label, hướng
       id="toggle-new-password"
       aria-controls="new-password"
     >
-      Hiện mật khẩu
+      Show password
     </button>
   </div>
 
-  <button type="submit">Cập nhật mật khẩu</button>
+  <button type="submit">Update password</button>
   <p id="form-status" aria-live="polite"></p>
 </form>
 ~~~
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ~~~javascript
 const passwordInput = document.getElementById("new-password");
@@ -496,78 +496,76 @@ toggleButton.addEventListener("click", () => {
   const willShow = passwordInput.type === "password";
 
   passwordInput.type = willShow ? "text" : "password";
-  toggleButton.textContent = willShow ? "Ẩn mật khẩu" : "Hiện mật khẩu";
+  toggleButton.textContent = willShow ? "Hide password" : "Show password";
 });
 ~~~
 
-Ví dụ trên dùng tên hành động thay đổi: “Hiện mật khẩu” và “Ẩn mật khẩu”, vì vậy không cần aria-pressed. Nếu chọn mô hình toggle button, có thể giữ tên cố định và cập nhật aria-pressed thay cho việc đổi tên. Không kết hợp hai mô hình một cách mâu thuẫn.
+The example uses dynamic action labels: "Show password" and "Hide password", so `aria-pressed` is omitted. If using a toggle-button pattern instead, keep the name fixed and update `aria-pressed` rather than renaming it. Never mix both patterns inconsistently.
 
-Khi server trả lỗi validation, client có thể đặt nội dung vào new-password-error, bỏ thuộc tính hidden và đặt aria-invalid="true". Nếu lỗi đã được sửa, xóa aria-invalid và nội dung lỗi. Không đưa giá trị mật khẩu vào form-status, log hoặc analytics.
+When the server returns validation errors, the client can populate `new-password-error`, remove `hidden`, and set `aria-invalid="true"`. Once fixed, remove `aria-invalid` and clear the error text. Never put password values into `form-status`, logs, or analytics.
 
-## Những lỗi accessibility thường gặp
+## Common Accessibility Mistakes
 
-| Lỗi | Ảnh hưởng | Cách sửa |
+| Mistake | Impact | Fix |
 |---|---|---|
-| Dùng placeholder thay label | Người dùng khó biết trường khi nhập hoặc khi đọc bằng screen reader | Dùng label liên kết trực tiếp |
-| Chặn paste | Cản password manager và người dùng vận động hạn chế | Cho phép paste và autofill |
-| autocomplete="off" cho mật khẩu | Làm password manager khó nhận diện trường | Dùng current-password hoặc new-password |
-| Lỗi chỉ đổi màu viền | Người mù màu hoặc screen reader không nhận ra | Thêm thông báo văn bản và aria-describedby |
-| Nút hiện mật khẩu chỉ có icon | Không có tên truy cập rõ | Thêm accessible name và trạng thái |
-| Nút hiện mật khẩu mặc định submit | Nhấn nút có thể gửi form ngoài ý muốn | Đặt type="button" |
-| Dùng tabindex dương | Thứ tự focus khó dự đoán | Giữ thứ tự DOM tự nhiên |
-| Xóa outline focus | Người dùng bàn phím mất dấu vị trí | Thiết kế focus indicator rõ |
-| Lỗi động không được công bố | Người dùng screen reader không biết submit thất bại | Dùng error summary/live region có chủ đích |
-| Tự động xóa mật khẩu khi có lỗi bất kỳ | Người dùng phải nhập lại và có thể chọn bí mật yếu hơn | Chỉ xử lý trường nhạy cảm theo chính sách, giữ trường không nhạy cảm phù hợp |
-| CAPTCHA không có phương án thay thế | Người dùng không thể hoàn tất xác thực | Cung cấp phương thức xác minh thay thế |
-| Chỉ kiểm tra accessibility bằng scanner | Bỏ sót lỗi focus, thông báo và hành vi thực tế | Kết hợp tự động, bàn phím, screen reader và thử nghiệm người dùng |
+| Using placeholders instead of labels | Users lose field context when typing or using screen readers | Use directly bound `<label>` elements |
+| Blocking paste | Hinders password managers and motor-impaired users | Allow paste and autofill |
+| Setting `autocomplete="off"` on passwords | Prevents password managers from recognizing fields | Use `current-password` or `new-password` |
+| Indicating errors only via border color | Colorblind and screen reader users miss errors | Add text messages and `aria-describedby` |
+| Icon-only show password button | Lacks clear accessible name | Add accessible name and state |
+| Show password button defaults to submit | Clicking submits the form accidentally | Set `type="button"` |
+| Positive `tabindex` values | Unpredictable focus order | Preserve natural DOM order |
+| Removing focus outlines | Keyboard users lose track of position | Design high-contrast focus indicators |
+| Dynamic errors not announced | Screen reader users do not know submission failed | Use purposeful error summaries or live regions |
+| Clearing passwords on any error | Forces re-entry and encourages weaker secrets | Handle sensitive fields per policy; keep valid non-sensitive fields |
+| CAPTCHA with no accessible alternative | Users cannot complete authentication | Provide alternative verification methods |
+| Testing accessibility with scanners alone | Misses focus, messaging, and real interaction bugs | Combine automation, keyboard, screen reader, and user testing |
 
-## Checklist trước khi phát hành
+## Pre-Release Checklist
 
-- [ ] Mỗi trường có label nhìn thấy được và liên kết chính xác với input.
-- [ ] Hướng dẫn và lỗi được liên kết bằng cơ chế accessibility phù hợp.
-- [ ] Có thể hoàn tất mọi luồng chỉ bằng bàn phím.
-- [ ] Focus indicator rõ và không bị che.
-- [ ] Focus sau lỗi được quản lý có chủ đích.
-- [ ] Lỗi được thông báo bằng văn bản, không chỉ bằng màu hoặc icon.
-- [ ] Nút hiện/ẩn mật khẩu có tên, trạng thái và hành vi bàn phím đúng.
-- [ ] Password manager, paste và autocomplete được hỗ trợ.
-- [ ] Mật khẩu dài, Unicode và khoảng trắng được xử lý nhất quán.
-- [ ] Thông báo đăng nhập không tiết lộ tài khoản tồn tại hay không.
-- [ ] Lỗi KDF được phân biệt với mật khẩu không khớp.
-- [ ] Không log hoặc hiển thị password, hash, salt, pepper hay token.
-- [ ] Giao diện hoạt động khi phóng to và trên viewport hẹp.
-- [ ] Thông báo tương thích với screen reader và bản địa hóa.
-- [ ] CAPTCHA/challenge có phương án thay thế dễ tiếp cận.
-- [ ] Đã kiểm thử đăng ký, đăng nhập, đổi và reset mật khẩu trên thiết bị mục tiêu.
+- [ ] Every field has a visible label properly bound to its input.
+- [ ] Instructions and errors are linked via appropriate accessibility attributes.
+- [ ] Every flow can be completed using keyboard alone.
+- [ ] Focus indicators are clearly visible and unobscured.
+- [ ] Focus after errors is managed deliberately.
+- [ ] Errors are communicated via text, not solely by color or icons.
+- [ ] Show/hide password buttons have accurate names, state, and keyboard behavior.
+- [ ] Password managers, paste, and `autocomplete` are supported.
+- [ ] Long passwords, Unicode, and whitespace are handled consistently.
+- [ ] Sign-in errors do not leak whether an account exists.
+- [ ] KDF errors are distinguished from password mismatches.
+- [ ] Passwords, hashes, salts, peppers, and tokens are never logged or displayed.
+- [ ] Forms remain usable under zoom and narrow viewports.
+- [ ] Messages are compatible with screen readers and localization.
+- [ ] CAPTCHAs and challenges offer accessible alternatives.
+- [ ] Registration, sign-in, password change, and reset flows are tested on target devices.
 
-## Tự kiểm tra
+## Self-Check
 
-**1. Vì sao placeholder không thay thế được label?**
+**1. Why can't a placeholder replace a label?**
 
-Placeholder thường biến mất khi nhập, có thể có độ tương phản thấp và không cung cấp nhãn ổn định cho người dùng. Label cần được gắn trực tiếp với trường để người dùng và công nghệ hỗ trợ nhận biết mục đích của input.
+Placeholders typically disappear on input, often have low contrast, and do not provide a persistent label for users. Labels must be directly bound to fields so users and assistive technologies understand input purpose.
 
-**2. Nên dùng autocomplete nào cho mật khẩu đăng nhập và mật khẩu mới?**
+**2. Which autocomplete values should be used for sign-in passwords vs. new passwords?**
 
-Dùng current-password cho mật khẩu đang có và new-password cho mật khẩu được tạo hoặc thay đổi. Với trường định danh, dùng username; với mã OTP, có thể dùng one-time-code.
+Use `current-password` for existing passwords and `new-password` for passwords being created or changed. For identifiers, use `username`; for OTP codes, `one-time-code` can be used.
 
-**3. Khi hiển thị lỗi, vì sao không nên chỉ đổi viền input sang màu đỏ?**
+**3. When displaying errors, why shouldn't you only turn the input border red?**
 
-Màu sắc không đủ để truyền đạt lỗi cho mọi người dùng. Cần có nội dung bằng chữ, liên kết với trường và được công bố cho trình đọc màn hình.
+Color alone cannot convey errors to all users. Text content bound to the field and announced to screen readers is required.
 
-**4. Nút hiện mật khẩu cần có những đặc điểm gì?**
+**4. What characteristics must a show password button have?**
 
-Có tên truy cập rõ, thao tác được bằng bàn phím, dùng type="button", cập nhật trạng thái nhất quán và giữ focus. Khi đổi type, nội dung input phải được giữ nguyên.
+A clear accessible name, keyboard operability, `type="button"`, consistent state updates, and preserved focus. Changing input `type` must keep the entered value intact.
 
-**5. Vì sao cần cho phép paste và password manager?**
+**5. Why must paste and password managers be allowed?**
 
-Chúng giúp người dùng sử dụng mật khẩu dài và độc nhất, giảm lỗi gõ và hỗ trợ người có hạn chế vận động. Chặn paste làm tăng gánh nặng mà không cải thiện bảo mật password hashing.
+They help users adopt long, unique passwords, reduce typing errors, and assist users with motor impairments. Blocking paste increases friction without improving password hashing security.
 
-**6. Nếu KDF timeout, thông báo nào phù hợp?**
+**6. If the KDF times out, what message is appropriate?**
 
-Thông báo dịch vụ tạm thời không khả dụng hoặc đang bận, kèm hướng dẫn thử lại. Timeout không chứng minh mật khẩu sai và không được dẫn đến việc bỏ qua xác minh.
+A temporary service unavailability or busy message with guidance to try again. A timeout does not prove the password is wrong and must never lead to bypassing verification.
 
-**7. Có nên đưa thông báo tài khoản không tồn tại cho người dùng screen reader để rõ ràng hơn không?**
+**7. Should you announce "account does not exist" to screen reader users for extra clarity?**
 
-Không. Cần bảo vệ thông tin tài khoản cho mọi người dùng. Dùng phản hồi chung cho tài khoản không tồn tại và mật khẩu sai, đồng thời cung cấp bước tiếp theo hữu ích như liên kết khôi phục.
-
-
+No. Account privacy must be protected for all users. Use the same generic response for non-existent accounts and wrong passwords, while providing helpful next steps such as recovery links.

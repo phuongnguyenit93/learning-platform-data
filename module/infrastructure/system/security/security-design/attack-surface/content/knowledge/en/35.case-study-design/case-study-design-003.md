@@ -1,212 +1,212 @@
-# Lập inventory cho cloud service
+# Building a Cloud Service Inventory
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một tổ chức có thể vận hành hàng trăm dịch vụ cloud trên nhiều tài khoản, project, subscription, region và môi trường. Ngoài máy ảo và mạng, hệ thống còn có API gateway, database managed, object storage, queue, serverless function, nền tảng container, dịch vụ danh tính, khóa mã hóa và tích hợp SaaS. Nếu chỉ kiểm kê máy chủ, nhiều thành phần đang nhận dữ liệu, cấp quyền hoặc mở kết nối sẽ không xuất hiện trong danh mục tài sản.
+An organization may operate hundreds of cloud services across multiple accounts, projects, subscriptions, regions, and environments. Beyond virtual machines and networks, the system also includes API gateways, managed databases, object storage, queues, serverless functions, container platforms, identity services, encryption keys, and SaaS integrations. If you only inventory servers, many components receiving data, granting permissions, or opening connections will not appear in the asset catalog.
 
-Trong case study này, người học xây dựng inventory cho một hệ thống thương mại điện tử chạy trên cloud. Bài tập tập trung vào việc xác định dịch vụ, tài nguyên triển khai, chủ sở hữu, dữ liệu, danh tính, điểm vào, kết nối và bằng chứng xác minh để phục vụ quản lý bề mặt tấn công.
+In this case study, learners build an inventory for a cloud-hosted e-commerce system. The exercise focuses on identifying services, deployed resources, owners, data, identities, entry points, connections, and verification evidence to support attack surface management.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt cloud service, resource instance và điểm vào của dịch vụ.
-- Thu thập inventory từ control plane, IaC, CMDB, DNS, log và quan sát runtime.
-- Thiết kế cấu trúc bản ghi có thể liên kết tài sản với danh tính, dữ liệu, mạng và phụ thuộc.
-- Phát hiện tài nguyên chưa rõ chủ sở hữu, endpoint công khai, quyền quá rộng và cấu hình drift.
-- Xác minh inventory và duy trì nó theo vòng đời của dịch vụ.
+- Distinguish between a cloud service, a resource instance, and a service entry point.
+- Gather inventory data from the control plane, IaC, CMDB, DNS, logs, and runtime observation.
+- Design a record structure capable of linking assets with identities, data, networks, and dependencies.
+- Detect resources with unclear owners, public endpoints, overly broad permissions, and configuration drift.
+- Verify the inventory and maintain it across the service lifecycle.
 
-## 1. Bối cảnh case study
+## 1. Case Study Context
 
-Doanh nghiệp giả định **Orchid Commerce** vận hành nền tảng bán hàng trực tuyến. Hệ thống có môi trường production và staging, được triển khai trên hai cloud account riêng. Người dùng truy cập website và API; đội vận hành quản trị qua mạng truy cập riêng; một đối tác vận chuyển gửi webhook cập nhật trạng thái đơn hàng.
+A fictional enterprise, **Orchid Commerce**, operates an online shopping platform. The system has production and staging environments deployed across two separate cloud accounts. Users access the website and APIs; operations teams manage the platform through a private access network; a shipping partner sends webhooks to update order statuses.
 
-Kiến trúc được mô tả ở mức khái quát như sau:
+The architecture is described at a high level as follows:
 
 ```mermaid
 flowchart TD
-    U[Khách hàng] --> CDN[CDN và WAF]
+    U[Customer] --> CDN[CDN and WAF]
     CDN --> GW[API Gateway]
-    GW --> AUTH[Dịch vụ danh tính]
+    GW --> AUTH[Identity service]
     GW --> ORD[Order service]
     ORD --> DB[(Orders database)]
     ORD --> Q[Order event queue]
-    Q --> WORK[Worker xử lý đơn]
-    WORK --> SHIP[Đối tác vận chuyển]
+    Q --> WORK[Order processing worker]
+    WORK --> SHIP[Shipping partner]
     ORD --> OBJ[(Object storage)]
-    ADMIN[Đội vận hành qua VPN] --> BASTION[Bastion hoặc admin gateway]
-    BASTION --> OBS[Logging và monitoring]
-    KMS[KMS và secret store] -.-> DB
+    ADMIN[Operations team via VPN] --> BASTION[Bastion or admin gateway]
+    BASTION --> OBS[Logging and monitoring]
+    KMS[KMS and secret store] -.-> DB
     KMS -.-> OBJ
 ```
 
-Sơ đồ là mô hình nghiệp vụ để bắt đầu rà soát. Inventory thực tế phải được xác minh từ cấu hình cloud và các nguồn vận hành; không được xem sơ đồ này là bằng chứng rằng mọi thành phần đã tồn tại hoặc đang được cấu hình đúng.
+This diagram is a business model to start the review. The actual inventory must be verified against cloud configurations and operational sources; this diagram must not be treated as proof that every component exists or is properly configured.
 
-Đội bảo mật nhận được yêu cầu rà soát vì một số đội đã tạo tài nguyên trực tiếp trong console để thử nghiệm. Danh mục CMDB hiện tại chủ yếu ghi máy ảo và database, trong khi IaC có thêm queue, function và bucket. Mục tiêu là tạo một inventory thống nhất, tìm tài nguyên chưa được khai báo và xác định điểm nào làm tăng bề mặt tấn công.
+The security team received a review request because several teams created resources directly in the console for experimentation. The current CMDB primarily tracks VMs and databases, while IaC also includes queues, functions, and buckets. The goal is to build a unified inventory, find undeclared resources, and identify which items expand the attack surface.
 
-## 2. Phân biệt dịch vụ, tài nguyên và điểm vào
+## 2. Distinguishing Services, Resources, and Entry Points
 
-Ba khái niệm này liên quan nhưng có mức mô tả khác nhau:
+These three concepts are related but represent different levels of description:
 
-| Khái niệm | Ý nghĩa | Ví dụ trong case study |
+| Concept | Meaning | Example in Case Study |
 |---|---|---|
-| Cloud service | Khả năng hoặc thành phần dịch vụ được cung cấp để ứng dụng sử dụng | Managed database, object storage, API gateway, queue, key management |
-| Resource instance | Đối tượng cụ thể được tạo trong account, project hoặc region | Database `orders-prod`, bucket `orders-attachments-prod`, queue `order-events-prod` |
-| Entry point | Giao diện hoặc cơ chế qua đó người dùng, hệ thống khác hoặc dữ liệu đi vào thành phần | API route, public bucket endpoint, webhook URL, queue publish permission, admin console |
+| Cloud service | Capability or service component provided for applications to use | Managed database, object storage, API gateway, queue, key management |
+| Resource instance | Concrete object created within an account, project, or region | Database `orders-prod`, bucket `orders-attachments-prod`, queue `order-events-prod` |
+| Entry point | Interface or mechanism through which users, other systems, or data enter a component | API route, public bucket endpoint, webhook URL, queue publish permission, admin console |
 
-Một cloud service có thể có nhiều instance ở các môi trường khác nhau. Một instance có thể có nhiều điểm vào hoặc nhiều đường kết nối. Ví dụ, một managed database có endpoint mạng riêng, quyền truy cập qua IAM, cổng quản trị của nhà cung cấp và các đường sao lưu. Inventory cần thể hiện các quan hệ này thay vì chỉ ghi một dòng tên sản phẩm.
+A cloud service may have multiple instances across different environments. An instance may have multiple entry points or connection paths. For example, a managed database has a private network endpoint, IAM access permissions, provider management plane access, and backup paths. The inventory should capture these relationships instead of recording a single line with just the product name.
 
-Phạm vi inventory gồm cả dịch vụ do cloud provider quản lý và thành phần do tổ chức tự triển khai trên nền tảng cloud. Các dịch vụ SaaS hoặc tích hợp bên thứ ba cũng cần được ghi nhận khi chúng xử lý dữ liệu, cấp danh tính hoặc tạo đường kết nối vào hệ thống.
+Inventory scope covers both cloud-provider managed services and components self-deployed by the organization on the cloud platform. SaaS services or third-party integrations should also be recorded when they process data, issue identities, or create connection paths into the system.
 
-## 3. Xác định phạm vi và đơn vị kiểm kê
+## 3. Defining Scope and Inventory Units
 
-Trước khi thu thập dữ liệu, nhóm rà soát cần thống nhất phạm vi. Với Orchid Commerce, phạm vi bao gồm:
+Before gathering data, the review team must agree on the scope. For Orchid Commerce, the scope includes:
 
-- Hai cloud account: production và staging.
-- Các region đang được sử dụng theo cấu hình và hồ sơ triển khai.
-- Tài nguyên tính toán, mạng, lưu trữ, dữ liệu, danh tính, tích hợp, quản trị và bảo mật.
-- Các endpoint công khai, private endpoint, kết nối VPN, kết nối liên tài khoản và tích hợp đối tác.
-- Dịch vụ SaaS có quyền truy cập dữ liệu đơn hàng hoặc có khả năng triển khai thay đổi vào môi trường cloud.
+- Two cloud accounts: production and staging.
+- Regions in active use according to configuration and deployment records.
+- Compute, network, storage, data, identity, integration, management, and security resources.
+- Public endpoints, private endpoints, VPN connections, cross-account connections, and partner integrations.
+- SaaS services with access to order data or the ability to deploy changes into the cloud environment.
 
-Mỗi bản ghi cần xác định đơn vị mà nó đại diện. Có thể dùng một bản ghi cho dịch vụ logic như `order-processing`, rồi liên kết tới nhiều instance và resource ID. Cách này giúp người đọc hiểu vai trò nghiệp vụ và vẫn truy xuất được cấu hình cụ thể.
+Each record must specify the unit it represents. You can use one record for a logical service like `order-processing`, then link to multiple instances and resource IDs. This helps readers understand business roles while still tracing concrete configurations.
 
-Không gộp các instance khác môi trường thành một bản ghi nếu chúng có quyền, dữ liệu hoặc khả năng tiếp cận khác nhau. Production và staging có thể dùng cùng một mẫu IaC nhưng khác dữ liệu, danh tính, endpoint và quyền truy cập. Những khác biệt đó có ý nghĩa bảo mật.
+Do not merge instances from different environments into one record if they have different permissions, data, or reachability. Production and staging may share an IaC template yet differ in data, identities, endpoints, and access permissions. Those differences carry security significance.
 
-## 4. Nguồn dữ liệu để xây dựng inventory
+## 4. Data Sources for Building the Inventory
 
-Không một nguồn nào đủ để mô tả toàn bộ bề mặt tấn công. Nhóm rà soát cần kết hợp nguồn khai báo, nguồn cấu hình thực tế và nguồn quan sát.
+No single source is sufficient to describe the entire attack surface. The review team must combine declarative sources, actual configuration sources, and observational sources.
 
-| Nguồn | Dữ liệu có thể thu thập | Giới hạn cần lưu ý |
+| Source | Data Collectible | Limitations to Note |
 |---|---|---|
-| Cloud asset inventory và control plane API | Resource ID, loại dịch vụ, account, region, trạng thái, tag, cấu hình và quan hệ tài nguyên | Có thể thiếu tài nguyên ngoài phạm vi quyền đọc hoặc dịch vụ chưa được tích hợp vào inventory |
-| IaC và repository | Cấu hình dự kiến, module, tham số, dependency, thay đổi theo phiên bản | Không phản ánh đầy đủ thao tác thủ công hoặc drift sau triển khai |
-| CMDB và service catalog | Tên dịch vụ, owner, môi trường, mức độ quan trọng, mục đích | Có thể lỗi thời hoặc chỉ theo dõi một số loại tài sản |
-| DNS, chứng thư và load balancer | Hostname, listener, public endpoint, domain và quan hệ định tuyến | Một hostname có thể trỏ tới nhiều backend; bản ghi cũ có thể còn tồn tại |
-| IAM và policy inventory | User, role, service account, trust policy, quyền và credential tham chiếu | Cần liên kết danh tính với workload hoặc người dùng thực sự sử dụng |
-| Network flow và audit log | Luồng kết nối, hoạt động quản trị, thay đổi cấu hình và truy cập tài nguyên | Thời gian lưu log, độ bao phủ và độ lệch đồng hồ có thể khác nhau |
-| Runtime, container và service mesh | Workload đang chạy, image, route, service-to-service traffic và identity | Chỉ phản ánh trạng thái tại thời điểm quan sát |
-| Billing và usage report | Dịch vụ đang tiêu thụ tài nguyên, region hoặc account có hoạt động | Chi phí không chứng minh tài nguyên đang mở truy cập hoặc có rủi ro cụ thể |
-| Cloud security posture và configuration scanner | Vi phạm baseline, quyền công khai, mã hóa và cấu hình nguy hiểm | Kết quả phụ thuộc phạm vi, rule và quyền truy cập của công cụ |
+| Cloud asset inventory and control plane APIs | Resource ID, service type, account, region, status, tags, configuration, and resource relationships | May miss resources outside read permissions or services not yet integrated into inventory |
+| IaC and repositories | Intended configuration, modules, parameters, dependencies, versioned changes | Does not fully reflect manual actions or post-deployment drift |
+| CMDB and service catalog | Service name, owner, environment, criticality, purpose | May be stale or track only certain asset types |
+| DNS, certificates, and load balancers | Hostnames, listeners, public endpoints, domains, and routing relationships | One hostname may point to multiple backends; stale records may persist |
+| IAM and policy inventory | Users, roles, service accounts, trust policies, permissions, and referenced credentials | Needs linking identities to the workloads or users actually consuming them |
+| Network flow and audit logs | Connection flows, administrative activities, config changes, and resource access | Log retention, coverage, and clock skew may vary |
+| Runtime, containers, and service mesh | Running workloads, images, routes, service-to-service traffic, and identities | Reflects only the state at the observation timestamp |
+| Billing and usage reports | Services consuming resources, active regions or accounts | Cost does not prove a resource is publicly open or poses a specific risk |
+| Cloud security posture and configuration scanners | Baseline violations, public permissions, encryption, and risky configurations | Results depend on tool scope, rules, and read permissions |
 
-Khi kết hợp nguồn, cần giữ metadata về nguồn gốc, thời điểm thu thập, phạm vi account/region và quyền đọc đã sử dụng. Nếu hai nguồn mâu thuẫn, không tự chọn một giá trị; ghi nhận sai lệch và xác minh từ control plane hoặc chủ sở hữu.
+When combining sources, retain metadata on provenance, collection timestamp, account/region scope, and read permissions used. If two sources conflict, do not arbitrarily pick one value; record the discrepancy and verify from the control plane or owner.
 
-## 5. Mô hình dữ liệu inventory
+## 5. Inventory Data Model
 
-Inventory nên hỗ trợ trả lời các câu hỏi: dịch vụ nào tồn tại, phục vụ mục đích gì, ai chịu trách nhiệm, dữ liệu nào đi qua, danh tính nào có quyền, dịch vụ có thể được truy cập từ đâu và bằng chứng xác minh nằm ở đâu.
+The inventory should help answer: which services exist, what purpose they serve, who is responsible, what data flows through, which identities have access, from where the service is reachable, and where verification evidence resides.
 
-### 5.1. Các nhóm trường cơ bản
+### 5.1 Core Field Groups
 
-| Nhóm | Trường đề xuất |
+| Group | Suggested Fields |
 |---|---|
-| Định danh | service_id, resource_id, provider, resource_type, tên hiển thị |
-| Phạm vi cloud | organization, account/subscription/project, region, zone, environment |
-| Nghiệp vụ | mục đích, business capability, service criticality, data classification |
-| Trách nhiệm | owner team, technical contact, operational contact, risk owner |
-| Trạng thái | lifecycle state, created_at, last_seen, last_verified, planned_retirement |
-| Mạng và điểm vào | endpoint, exposure, protocol, port, source range, route, DNS name |
-| Danh tính | attached role, service identity, trust relationship, access scope, secret reference |
-| Dữ liệu | data types, source, destination, encryption, retention, backup |
-| Quan hệ | depends_on, called_by, publishes_to, reads_from, connected_to |
-| Kiểm soát | logging, monitoring, network policy, access policy, encryption, backup |
-| Bằng chứng | source system, configuration reference, change ID, verification result, timestamp |
+| Identification | service_id, resource_id, provider, resource_type, display name |
+| Cloud scope | organization, account/subscription/project, region, zone, environment |
+| Business | purpose, business capability, service criticality, data classification |
+| Accountability | owner team, technical contact, operational contact, risk owner |
+| Status | lifecycle state, created_at, last_seen, last_verified, planned_retirement |
+| Network & entry points | endpoint, exposure, protocol, port, source range, route, DNS name |
+| Identity | attached role, service identity, trust relationship, access scope, secret reference |
+| Data | data types, source, destination, encryption, retention, backup |
+| Relationships | depends_on, called_by, publishes_to, reads_from, connected_to |
+| Controls | logging, monitoring, network policy, access policy, encryption, backup |
+| Evidence | source system, configuration reference, change ID, verification result, timestamp |
 
-### 5.2. Phân biệt dữ liệu đã xác minh và dữ liệu khai báo
+### 5.2 Separating Verified Data from Declared Data
 
-Một trường như `owner` có thể được lấy từ tag do người triển khai nhập, từ service catalog hoặc được chủ sở hữu xác nhận. Ba nguồn này không có độ tin cậy như nhau. Nên ghi nguồn và trạng thái xác minh để người dùng inventory biết giá trị nào đã được xác nhận.
+A field such as `owner` might come from deployer-entered tags, from the service catalog, or from direct owner confirmation. These three sources do not carry equal confidence. Record the source and verification status so inventory consumers know which values are confirmed.
 
-Tương tự, `exposure: private` có thể là giá trị khai báo trong IaC. Nhóm rà soát cần kiểm tra public IP, route, load balancer, firewall, DNS và các đường truy cập liên tài khoản để xác minh khả năng tiếp cận thực tế.
+Similarly, `exposure: private` may be a declared IaC value. The review team needs to inspect public IPs, routes, load balancers, firewalls, DNS, and cross-account access paths to verify actual reachability.
 
-### 5.3. Quan hệ giữa các bản ghi
+### 5.3 Relationships Between Records
 
-Sử dụng ID ổn định để liên kết dịch vụ logic, resource instance, danh tính, dữ liệu và điểm vào. Ví dụ, `order-processing` có thể phụ thuộc vào `orders-prod-db`, đọc từ `orders-attachments-prod` và phát thông điệp vào `order-events-prod`. Role `order-worker-role` được gắn với worker, trong khi API gateway là điểm vào của yêu cầu từ khách hàng.
+Use stable IDs to link logical services, resource instances, identities, data, and entry points. For example, `order-processing` may depend on `orders-prod-db`, read from `orders-attachments-prod`, and publish messages to `order-events-prod`. Role `order-worker-role` is attached to the worker, while the API gateway is the entry point for customer requests.
 
-Quan hệ giúp truy vấn đường tấn công. Nếu một endpoint công khai gọi service có role đọc database, inventory có thể chỉ ra đường từ Internet tới dữ liệu đơn hàng và các kiểm soát trên từng chặng.
+Relationships enable querying attack paths. If a public endpoint calls a service holding a role that reads the database, the inventory can trace the path from the Internet to order data and the controls along each hop.
 
-## 6. Các nhóm cloud service cần kiểm kê
+## 6. Cloud Service Categories to Inventory
 
-| Nhóm | Đối tượng cần ghi | Câu hỏi về bề mặt tấn công |
+| Category | Items to Record | Attack Surface Questions |
 |---|---|---|
-| Compute | VM, autoscaling group, container cluster, node, serverless function | Workload nào đang chạy? Image và runtime nào? Có public IP hoặc quyền metadata không? |
-| Network | VPC/VNet, subnet, route, firewall, load balancer, NAT, VPN, peering | Đường vào/ra nào tồn tại? Mạng nào được kết nối? Có luồng giữa production và staging không? |
-| API và integration | API gateway, ingress, webhook, event bus, queue, service mesh | Ai có thể gọi, publish hoặc subscribe? Payload và xác thực được kiểm soát thế nào? |
-| Data và storage | Database, cache, object storage, file share, snapshot, backup | Dữ liệu gì được lưu? Ai đọc/ghi? Có chia sẻ công khai hoặc liên account không? |
-| Identity | Human user, group, role, workload identity, service principal, OAuth app | Quyền nào được cấp? Trust policy cho phép ai? Credential có thời hạn và luân chuyển không? |
-| Secrets và cryptography | Secret store, KMS key, certificate, signing key | Ai đọc hoặc sử dụng được? Có rotation, audit và ràng buộc key policy không? |
-| Observability | Audit log, metrics, tracing, SIEM connector, alert rule | Sự kiện quan trọng có được ghi nhận? Ai có thể sửa hoặc xóa log? |
-| Management | Console, bastion, CI/CD runner, deployment service, admin API | Ai có quyền quản trị và triển khai? Có MFA, network restriction và audit không? |
-| Third party | SaaS, managed integration, vendor connector, partner account | Dữ liệu nào được chia sẻ? Token có quyền gì? Có đường truy cập vào production không? |
+| Compute | VMs, autoscaling groups, container clusters, nodes, serverless functions | What workloads are running? Which images and runtimes? Are there public IPs or metadata access permissions? |
+| Network | VPCs/VNets, subnets, routes, firewalls, load balancers, NAT, VPN, peering | What ingress/egress paths exist? Which networks are connected? Is there flow between production and staging? |
+| API & integration | API gateways, ingress, webhooks, event buses, queues, service mesh | Who can call, publish, or subscribe? How are payloads and authentication controlled? |
+| Data & storage | Databases, caches, object storage, file shares, snapshots, backups | What data is stored? Who reads/writes? Is there public or cross-account sharing? |
+| Identity | Human users, groups, roles, workload identities, service principals, OAuth apps | What permissions are granted? Whom do trust policies allow? Do credentials expire and rotate? |
+| Secrets & cryptography | Secret stores, KMS keys, certificates, signing keys | Who can read or use them? Are rotation, auditing, and key policy constraints in place? |
+| Observability | Audit logs, metrics, tracing, SIEM connectors, alert rules | Are critical events logged? Who can alter or delete logs? |
+| Management | Console, bastions, CI/CD runners, deployment services, admin APIs | Who holds admin and deployment privileges? Are MFA, network restrictions, and audits enabled? |
+| Third party | SaaS, managed integrations, vendor connectors, partner accounts | What data is shared? What privileges do tokens hold? Is there an access path into production? |
 
-Các dịch vụ dùng chung như KMS, logging và CI/CD có thể ảnh hưởng tới nhiều workload. Cần đánh dấu phạm vi tác động và quyền quản trị của chúng, vì một danh tính có quyền sửa policy hoặc pipeline có thể ảnh hưởng nhiều tài sản cùng lúc.
+Shared services like KMS, logging, and CI/CD can impact many workloads. Mark their blast radius and administrative permissions, as an identity able to modify policies or pipelines can affect multiple assets simultaneously.
 
-## 7. Quy trình lập inventory cho Orchid Commerce
+## 7. Inventory Workflow for Orchid Commerce
 
-### Bước 1: Xác nhận phạm vi account và region
+### Step 1: Confirm Account and Region Scope
 
-Lấy danh sách account production và staging từ nguồn quản trị tổ chức. Xác nhận region được phép sử dụng, vai trò đọc inventory và phạm vi dịch vụ. Ghi lại account hoặc region không thể truy cập để tránh hiểu nhầm rằng danh mục đã đầy đủ.
+Obtain the list of production and staging accounts from organizational governance sources. Confirm allowed regions, inventory reader roles, and service scope. Document any inaccessible accounts or regions to avoid falsely assuming the catalog is complete.
 
-### Bước 2: Thu thập resource từ control plane
+### Step 2: Collect Resources from the Control Plane
 
-Truy vấn danh mục tài nguyên theo account, region và loại dịch vụ. Lấy ID, loại, trạng thái, tag, thời gian tạo, địa chỉ, policy và quan hệ mà provider cung cấp. Phân trang đầy đủ và ghi lại lỗi API, giới hạn quyền hoặc loại tài nguyên không được hỗ trợ.
+Query the resource catalog by account, region, and service type. Collect IDs, types, statuses, tags, creation times, addresses, policies, and provider-supplied relationships. Paginate completely and log API errors, permission limits, or unsupported resource types.
 
-### Bước 3: Hợp nhất với IaC và service catalog
+### Step 3: Reconcile with IaC and the Service Catalog
 
-Đối chiếu resource ID hoặc định danh tương đương với cấu hình IaC và service catalog. Tìm tài nguyên có trong cloud nhưng không có trong IaC; tài nguyên trong IaC nhưng chưa triển khai; và bản ghi CMDB không còn thấy trong control plane. Mỗi trường hợp cần được phân loại trước khi kết luận là tài nguyên mồ côi hoặc drift.
+Compare resource IDs or equivalent identifiers against IaC configurations and the service catalog. Find resources present in the cloud but missing from IaC; resources in IaC not yet deployed; and CMDB records no longer seen in the control plane. Classify each case before concluding it is an orphaned resource or drift.
 
-### Bước 4: Bổ sung owner và mục đích
+### Step 4: Enrich Owner and Purpose
 
-Dùng tag, change record và service catalog để tìm owner. Nếu thiếu hoặc mâu thuẫn, liên hệ đầu mối dịch vụ qua quy trình nội bộ. Tài nguyên không rõ chủ sở hữu cần được gắn trạng thái `owner_unconfirmed` và chuyển xử lý theo mức rủi ro.
+Use tags, change records, and the service catalog to identify owners. If missing or conflicting, contact service leads through internal processes. Resources with unknown owners must be flagged `owner_unconfirmed` and routed for remediation by risk level.
 
-### Bước 5: Ánh xạ danh tính, dữ liệu và kết nối
+### Step 5: Map Identities, Data, and Connections
 
-Liên kết role và service identity với workload; ghi quyền truy cập tới storage, database, queue và secret. Từ network policy, route, endpoint và flow log, xác định các kết nối. Từ data catalog, schema và cấu hình ứng dụng, xác định loại dữ liệu được xử lý.
+Link roles and service identities to workloads; document access permissions to storage, databases, queues, and secrets. From network policies, routes, endpoints, and flow logs, identify connections. From data catalogs, schemas, and application configs, identify processed data types.
 
-### Bước 6: Kiểm tra exposure và cấu hình bảo mật
+### Step 6: Inspect Exposure and Security Configuration
 
-Đánh giá public endpoint, cổng mở, quyền công khai, trust policy, quyền quản trị, mã hóa, log và backup. Kiểm tra cả cấu hình mong đợi lẫn trạng thái thực tế. Ưu tiên xác minh những dịch vụ có dữ liệu nhạy cảm hoặc quyền ảnh hưởng rộng.
+Assess public endpoints, open ports, public permissions, trust policies, administrative privileges, encryption, logging, and backups. Check both intended configuration and actual state. Prioritize verifying services holding sensitive data or broad-impact privileges.
 
-### Bước 7: Chuẩn hóa, khử trùng lặp và gắn bằng chứng
+### Step 7: Normalize, Deduplicate, and Attach Evidence
 
-Chuẩn hóa tên, ID, account, region và môi trường. Hợp nhất bản ghi trùng chỉ khi xác nhận chúng đại diện cho cùng một instance. Giữ riêng các instance có quyền, dữ liệu hoặc exposure khác nhau. Mỗi kết luận quan trọng cần liên kết tới nguồn bằng chứng và thời điểm kiểm tra.
+Standardize names, IDs, accounts, regions, and environments. Merge duplicate records only after confirming they represent the exact same instance. Keep instances with different permissions, data, or exposure separate. Each key finding must link to its evidence source and check timestamp.
 
-### Bước 8: Phân loại sai lệch và giao xử lý
+### Step 8: Classify Discrepancies and Assign Remediation
 
-Gắn trạng thái cho tài nguyên: đã xác minh, thiếu owner, chưa được khai báo, drift, không còn hoạt động, ngoại lệ hoặc cần điều tra. Giao owner và thời hạn xử lý. Những phát hiện về public exposure, quyền quản trị quá rộng hoặc secret có thể truy cập cần được ưu tiên cao.
+Assign statuses to resources: verified, missing owner, undeclared, drift, inactive, exception, or under investigation. Assign owners and due dates. Findings involving public exposure, overly broad administrative privileges, or accessible secrets require high priority.
 
-### Bước 9: Thiết lập cập nhật liên tục
+### Step 9: Establish Continuous Updates
 
-Kết nối inventory với sự kiện tạo, sửa, xóa resource; pipeline IaC; thay đổi IAM; DNS; firewall và cấu hình chia sẻ dữ liệu. Chạy đối soát định kỳ để phát hiện drift và tài nguyên mới. Mỗi thay đổi cần cập nhật thời điểm xác minh và người chịu trách nhiệm.
+Connect the inventory to resource create/modify/delete events; IaC pipelines; IAM changes; DNS; firewalls; and data-sharing configurations. Run periodic reconciliations to detect drift and new resources. Each change should update the verification timestamp and responsible person.
 
-## 8. Kết quả rà soát minh họa
+## 8. Illustrative Review Findings
 
-Sau khi đối chiếu các nguồn, nhóm phát hiện những tình huống sau. Đây là dữ liệu giả định phục vụ bài tập, không phải kết quả từ một cloud account thực tế.
+After cross-checking sources, the team identified the following situations. This is synthetic data for the exercise, not results from an actual cloud account.
 
-| Resource | Phát hiện | Rủi ro hoặc câu hỏi cần xử lý | Hành động tiếp theo |
+| Resource | Finding | Risk or Question to Address | Next Action |
 |---|---|---|---|
-| `orders-prod-db` | Có trong cloud inventory và CMDB; owner đã xác nhận | Cần xác minh private endpoint, quyền truy cập và backup | Kiểm tra network policy, IAM, encryption và restore evidence |
-| `orders-attachments-prod` | Bucket có policy chia sẻ rộng hơn thiết kế | Có thể làm lộ tệp đơn hàng hoặc tệp khách hàng | Xác minh quyền thực tế, giới hạn principal và kiểm tra access log |
-| `order-events-prod` | Có trong IaC nhưng chưa có owner trong CMDB | Không rõ đội vận hành và mục đích consumer | Xác định publisher/consumer, owner và retention |
-| `test-export-function` | Có trong production account nhưng không có trong service catalog | Có thể là function thử nghiệm còn tồn tại | Xác minh người tạo, trigger, role, dữ liệu và quyết định giữ hoặc gỡ |
-| `legacy-admin-role` | Trust policy cho phép principal từ account khác đảm nhận role | Có thể tạo đường truy cập liên account ngoài dự kiến | Xác minh quan hệ đối tác, giới hạn trust và kiểm tra audit log |
-| `central-logging` | Dịch vụ dùng chung cho cả hai account | Quyền sửa hoặc xóa log có phạm vi ảnh hưởng rộng | Rà soát quyền quản trị, retention và tính toàn vẹn log |
+| `orders-prod-db` | Present in cloud inventory and CMDB; owner confirmed | Need to verify private endpoint, access permissions, and backups | Check network policy, IAM, encryption, and restore evidence |
+| `orders-attachments-prod` | Bucket has sharing policy broader than designed | Could expose order files or customer attachments | Verify effective permissions, restrict principals, and check access logs |
+| `order-events-prod` | Present in IaC but missing owner in CMDB | Operating team and consumer purpose unclear | Identify publishers/consumers, owner, and retention |
+| `test-export-function` | Present in production account but absent from service catalog | May be a leftover test function | Verify creator, triggers, role, data, and decide to keep or remove |
+| `legacy-admin-role` | Trust policy allows principal from another account to assume role | Could create an unintended cross-account access path | Verify partner relationship, restrict trust, and check audit logs |
+| `central-logging` | Shared service across both accounts | Permission to alter or delete logs has wide blast radius | Review administrative permissions, retention, and log integrity |
 
-Không tự động xóa `test-export-function` hoặc thu hồi `legacy-admin-role` chỉ dựa trên tên. Nhóm cần xác định owner, phụ thuộc và hoạt động thực tế, sau đó thực hiện thay đổi qua quy trình được phê duyệt. Nếu có dấu hiệu phơi bày dữ liệu hoặc truy cập trái phép, áp dụng quy trình ứng phó tương ứng.
+Do not automatically delete `test-export-function` or revoke `legacy-admin-role` based solely on their names. The team must determine owners, dependencies, and actual activity, then apply changes through an approved process. If there are signs of data exposure or unauthorized access, follow the appropriate incident response procedure.
 
-## 9. Đánh giá mức độ ưu tiên
+## 9. Prioritization Assessment
 
-Inventory có thể chứa hàng nghìn tài nguyên. Để chọn thứ tự xác minh, hãy kết hợp khả năng bị tiếp cận, độ nhạy dữ liệu, quyền danh tính, mức quan trọng và khả năng phát hiện.
+An inventory may contain thousands of resources. To order verification work, combine reachability, data sensitivity, identity privileges, criticality, and observability.
 
-| Yếu tố | Mức cần chú ý cao khi | Ví dụ |
+| Factor | High Attention Needed When | Example |
 |---|---|---|
-| Exposure | Public hoặc kết nối từ miền không tin cậy | Database có public endpoint; bucket cho phép truy cập rộng |
-| Data sensitivity | Xử lý dữ liệu khách hàng, bí mật hoặc dữ liệu được quản lý | Object storage chứa tệp đơn hàng |
-| Privilege | Role có quyền quản trị, cấp quyền hoặc đọc nhiều loại tài sản | Role có thể sửa IAM policy và đọc secret |
-| Reachability | Có đường kết nối tới nhiều dịch vụ hoặc account | Workload có quyền truy cập nhiều subnet và storage |
-| Criticality | Là thành phần cốt lõi hoặc điểm lỗi chung | API gateway, identity provider, central logging |
-| Observability | Thiếu log, cảnh báo hoặc owner | Function production không rõ người vận hành |
-| Change activity | Vừa tạo, vừa đổi policy hoặc có drift | Security group được mở rộng ngoài IaC |
+| Exposure | Public or reachable from untrusted domains | Database with public endpoint; bucket allowing broad access |
+| Data sensitivity | Processes customer data, secrets, or regulated data | Object storage holding order attachments |
+| Privilege | Role can administer, grant permissions, or read many asset types | Role able to edit IAM policies and read secrets |
+| Reachability | Has connection paths to many services or accounts | Workload permitted to access multiple subnets and storage |
+| Criticality | Core component or single point of failure | API gateway, identity provider, central logging |
+| Observability | Missing logs, alerts, or owner | Production function with unknown operator |
+| Change activity | Newly created, recently changed policy, or experiencing drift | Security group widened outside IaC |
 
-Có thể dùng thang điểm nội bộ để sắp xếp công việc, nhưng không nên để điểm số thay thế đánh giá chuyên môn. Một cấu hình public có khả năng lộ dữ liệu nhạy cảm cần được xử lý ngay cả khi một số trường metadata còn thiếu.
+An internal scoring rubric can help order tasks, but scores should not replace expert judgment. A public configuration capable of exposing sensitive data needs immediate attention even if some metadata fields are still missing.
 
-## 10. Mẫu bản ghi cloud service
+## 10. Cloud Service Record Template
 
-Mẫu dưới đây minh họa cách mô tả một resource instance và liên kết nó với dịch vụ logic. Tên trường có thể được điều chỉnh cho CMDB hoặc công cụ inventory của tổ chức.
+The sample below illustrates how to describe a resource instance and link it to a logical service. Field names can be adapted to your organization's CMDB or inventory tool.
 
 ```yaml
 service_id: commerce-order-processing
@@ -219,7 +219,7 @@ scope:
   region: "region-a"
   environment: "production"
 business:
-  purpose: "Lưu trữ đơn hàng và trạng thái xử lý"
+  purpose: "Store orders and processing state"
   criticality: "high"
   data_classification: "confidential"
 ownership:
@@ -255,68 +255,68 @@ evidence:
   - "network-policy-review"
 ```
 
-Đây là cấu trúc minh họa. Giá trị `true` hoặc `private` trong một bản ghi chỉ nên được dùng khi có nguồn xác minh tương ứng. Không lưu mật khẩu, access key, token hoặc nội dung dữ liệu khách hàng trong inventory; dùng ID tham chiếu tới kho bí mật và hệ thống bằng chứng được kiểm soát quyền truy cập.
+This is an illustrative structure. Values like `true` or `private` in a record should only be used when backed by corresponding verification evidence. Do not store passwords, access keys, tokens, or customer data payloads in the inventory; use reference IDs pointing to secret stores and access-controlled evidence systems.
 
-## 11. Kiểm tra chất lượng inventory
+## 11. Inventory Quality Checks
 
-Một inventory hữu ích cần được đánh giá về độ bao phủ, độ chính xác và khả năng truy vết.
+A useful inventory must be evaluated for coverage, accuracy, and traceability.
 
-| Tiêu chí | Cách kiểm tra | Dấu hiệu cần cải thiện |
+| Criterion | How to Check | Signs Improvement Is Needed |
 |---|---|---|
-| Bao phủ account/region | So sánh danh sách phạm vi được phê duyệt với kết quả truy vấn | Account hoặc region chưa được quét, lỗi quyền không được ghi lại |
-| Bao phủ loại dịch vụ | Đối chiếu danh mục loại resource được hỗ trợ với loại đang tồn tại | Thiếu serverless, queue, identity, storage hoặc dịch vụ managed |
-| Định danh | Kiểm tra resource ID, provider và scope | Trùng bản ghi hoặc không thể truy xuất về resource gốc |
-| Owner | Đo tỷ lệ resource có owner được xác nhận | Owner rỗng, tag không hợp lệ hoặc owner không còn phụ trách |
-| Exposure | So sánh cấu hình endpoint, route, policy và flow | Trạng thái private/public chỉ dựa trên tag khai báo |
-| Quan hệ | Truy vấn service-to-resource, identity-to-resource và data flow | Không thể xác định workload nào gọi database hoặc đọc bucket |
-| Bằng chứng | Kiểm tra nguồn, thời điểm và người xác minh | Giá trị không có nguồn hoặc đã quá hạn xác minh |
-| Vòng đời | Đối chiếu created, last_seen, last_verified và retirement | Resource ngừng dùng vẫn còn quyền, endpoint hoặc dữ liệu |
+| Account/region coverage | Compare approved scope list against query results | Accounts or regions unscanned; permission errors unlogged |
+| Service type coverage | Compare supported resource types against existing types | Missing serverless, queues, identities, storage, or managed services |
+| Identification | Check resource ID, provider, and scope | Duplicate records or inability to trace back to source resource |
+| Owner | Measure ratio of resources with confirmed owners | Empty owners, invalid tags, or owners no longer responsible |
+| Exposure | Compare endpoint, route, policy, and flow configs | Private/public status based only on declared tags |
+| Relationships | Query service-to-resource, identity-to-resource, and data flows | Cannot tell which workload calls a database or reads a bucket |
+| Evidence | Check source, timestamp, and verifier | Values lack sources or have expired verifications |
+| Lifecycle | Compare created, last_seen, last_verified, and retirement | Retired resources still hold permissions, endpoints, or data |
 
-Đo tỷ lệ bao phủ cần nêu rõ mẫu số. Ví dụ, “95% tài nguyên có owner” cần cho biết tổng số tài nguyên trong account và các loại resource bị loại trừ. Nếu quyền đọc bị giới hạn, báo cáo phải ghi rõ khoảng trống thay vì trình bày tỷ lệ như độ bao phủ toàn diện.
+Coverage metrics must state the denominator clearly. For example, "95% of resources have an owner" must specify the total number of resources in the account and any excluded resource types. If read permissions are limited, the report must explicitly note the gaps rather than presenting the percentage as full coverage.
 
-## 12. Quản lý drift và vòng đời
+## 12. Managing Drift and Lifecycle
 
-Inventory cần được cập nhật khi tài nguyên thay đổi. Những thay đổi quan trọng gồm tạo hoặc xóa endpoint, mở cổng, sửa route, cấp role, thay trust policy, thay đổi bucket policy, bật public sharing, đổi khóa mã hóa, tạo snapshot và tắt log.
+The inventory must be updated when resources change. Key changes include creating or deleting endpoints, opening ports, modifying routes, granting roles, changing trust policies, altering bucket policies, enabling public sharing, rotating/changing encryption keys, taking snapshots, and disabling logging.
 
-Quy trình duy trì có thể gồm:
+A maintenance workflow can include:
 
-1. Nhận sự kiện thay đổi từ cloud audit log, pipeline và hệ thống quản lý thay đổi.
-2. Liên kết sự kiện với resource ID, người hoặc workload khởi tạo và change ID.
-3. So sánh trạng thái thực tế với IaC, baseline và inventory đã duyệt.
-4. Đánh giá thay đổi ảnh hưởng tới exposure, identity, data flow và service dependency.
-5. Giao xử lý cho owner; xác minh lại sau khi sửa và lưu bằng chứng.
-6. Khi ngừng dịch vụ, thu hồi credential, role, DNS, route, public IP và tích hợp; xử lý dữ liệu, snapshot và backup theo chính sách.
+1. Ingest change events from cloud audit logs, pipelines, and change management systems.
+2. Link events to resource ID, initiating human or workload, and change ID.
+3. Compare actual state against IaC, baselines, and the approved inventory.
+4. Assess how changes impact exposure, identity, data flows, and service dependencies.
+5. Assign remediation to the owner; re-verify after fixes and store evidence.
+6. Upon service retirement, revoke credentials, roles, DNS, routes, public IPs, and integrations; handle data, snapshots, and backups per policy.
 
-Tài nguyên đã dừng workload chưa chắc đã hết rủi ro. Bucket, key, DNS record, role hoặc snapshot có thể vẫn tồn tại và tạo đường truy cập độc lập. Quy trình decommission cần xác nhận các thành phần phụ trợ đã được xử lý.
+Stopping a compute workload does not eliminate risk. Buckets, keys, DNS records, roles, or snapshots may remain and provide independent access paths. Decommission procedures must verify that auxiliary components have been addressed.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Chỉ kiểm kê máy ảo:** bỏ sót API gateway, function, queue, bucket, role, key và dịch vụ dùng chung.
-- **Đồng nhất service với instance:** gộp production và staging dù quyền, dữ liệu và exposure khác nhau.
-- **Chỉ tin tag:** owner hoặc môi trường khai báo có thể sai hoặc đã lỗi thời.
-- **Chỉ dùng IaC:** bỏ qua thay đổi thủ công và tài nguyên được tạo bởi console hoặc API.
-- **Chỉ dùng cloud inventory:** thiếu ngữ cảnh nghiệp vụ, luồng dữ liệu, quan hệ ứng dụng và mức độ quan trọng.
-- **Bỏ qua danh tính:** ghi database và bucket nhưng không biết role nào có thể đọc hoặc thay policy.
-- **Không giữ nguồn gốc dữ liệu:** không biết trường nào lấy từ control plane, CMDB hay xác nhận của owner.
-- **Không quản lý vòng đời:** tài nguyên thử nghiệm, role cũ, endpoint và snapshot còn tồn tại sau khi dự án kết thúc.
-- **Báo cáo độ bao phủ quá mức:** không nêu account, region, loại dịch vụ hoặc quyền đọc chưa được kiểm tra.
+- **Inventorying only virtual machines:** misses API gateways, functions, queues, buckets, roles, keys, and shared services.
+- **Equating service with instance:** merging production and staging despite differing permissions, data, and exposure.
+- **Trusting tags blindly:** declared owner or environment tags may be wrong or outdated.
+- **Relying solely on IaC:** misses manual changes and resources created via console or API.
+- **Relying solely on cloud inventory:** lacks business context, data flows, application relationships, and criticality.
+- **Ignoring identities:** listing databases and buckets without knowing which roles can read them or alter policies.
+- **Not retaining data provenance:** unable to tell whether a field came from the control plane, CMDB, or owner confirmation.
+- **Neglecting lifecycle management:** test resources, old roles, endpoints, and snapshots persist after a project ends.
+- **Overreporting coverage:** failing to state accounts, regions, service types, or read permissions not inspected.
 
-## 14. Checklist hoàn thành case study
+## 14. Case Study Completion Checklist
 
-- [ ] Phạm vi account, region, environment và dịch vụ bên thứ ba được xác định.
-- [ ] Cloud service được phân biệt với resource instance và entry point.
-- [ ] Dữ liệu được thu thập từ control plane, IaC, CMDB, DNS, IAM, log và runtime.
-- [ ] Mỗi resource có ID, provider, type, scope, mục đích và lifecycle state.
-- [ ] Owner và risk owner được xác nhận hoặc đánh dấu chưa xác minh.
-- [ ] Endpoint, network exposure, route và kết nối liên account được ghi nhận.
-- [ ] Role, service identity, trust policy và quyền truy cập dữ liệu được liên kết.
-- [ ] Data classification, encryption, backup, retention và luồng dữ liệu được ghi nhận.
-- [ ] Dịch vụ dùng chung và bên thứ ba có phạm vi tác động rõ ràng.
-- [ ] Tài nguyên ngoài IaC, thiếu owner hoặc có drift được phân loại và giao xử lý.
-- [ ] Bản ghi có nguồn, thời điểm, bằng chứng và trạng thái xác minh.
-- [ ] Có quy trình cập nhật inventory khi tạo, sửa, thay quyền và ngừng tài nguyên.
-- [ ] Báo cáo nêu rõ account, region, loại dịch vụ và giới hạn quyền chưa được bao phủ.
+- [ ] Account, region, environment, and third-party service scope are defined.
+- [ ] Cloud services are distinguished from resource instances and entry points.
+- [ ] Data is gathered from control plane, IaC, CMDB, DNS, IAM, logs, and runtime.
+- [ ] Each resource has an ID, provider, type, scope, purpose, and lifecycle state.
+- [ ] Technical and risk owners are confirmed or marked unverified.
+- [ ] Endpoints, network exposure, routes, and cross-account connections are documented.
+- [ ] Roles, service identities, trust policies, and data access permissions are linked.
+- [ ] Data classification, encryption, backups, retention, and data flows are documented.
+- [ ] Shared and third-party services have clear blast-radius scopes.
+- [ ] Resources outside IaC, lacking owners, or exhibiting drift are classified and assigned.
+- [ ] Records carry sources, timestamps, evidence, and verification status.
+- [ ] Processes exist to update the inventory on resource creation, modification, permission change, and retirement.
+- [ ] Reports clearly state unscanned accounts, regions, service types, and permission limits.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Inventory cloud service cần mô tả cả dịch vụ logic, resource instance và các điểm vào, đồng thời liên kết chúng với owner, danh tính, dữ liệu, mạng và phụ thuộc. Kết hợp control plane, IaC, CMDB, DNS, IAM, log và runtime giúp tìm tài nguyên bị bỏ sót và xác minh cấu hình thực tế. Khi inventory được cập nhật theo thay đổi và có bằng chứng rõ ràng, đội bảo mật có thể hiểu bề mặt tấn công, ưu tiên xử lý và theo dõi rủi ro trong suốt vòng đời cloud service.
+A cloud service inventory must describe logical services, resource instances, and entry points while linking them to owners, identities, data, networks, and dependencies. Combining control plane, IaC, CMDB, DNS, IAM, logs, and runtime uncovers missed resources and verifies actual configurations. When kept up to date with changes and backed by clear evidence, security teams can understand the attack surface, prioritize remediation, and track risk across the cloud service lifecycle.

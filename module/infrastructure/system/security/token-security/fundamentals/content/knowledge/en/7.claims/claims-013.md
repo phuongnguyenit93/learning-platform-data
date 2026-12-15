@@ -1,8 +1,8 @@
-# Không coi claim là dữ liệu luôn mới nhất
+# Never Treat Claims as Always Up-to-Date Data
 
-## 1. Tình huống mở đầu: token còn hạn, quyền đã bị thu hồi
+## 1. Opening Scenario: Token Unexpired, Permission Revoked
 
-Giả sử hệ thống quản lý đơn hàng có một authorization server và Orders API. Lúc **10:00**, nhân viên An đăng nhập và nhận access token chứa:
+Suppose an order management system has an authorization server and an Orders API. At **10:00**, employee An logs in and receives an access token containing:
 
 ```json
 {
@@ -16,142 +16,142 @@ Giả sử hệ thống quản lý đơn hàng có một authorization server v�
 }
 ```
 
-Các giá trị timestamp chỉ minh họa cho khoảng hiệu lực **15 phút**, không nhằm biểu diễn chính xác các mốc đồng hồ trong câu chuyện. Đến **10:04**, quản trị viên thu hồi vai trò `order-editor` của An vì An được chuyển sang bộ phận khác. Lúc **10:07**, ứng dụng vẫn trình access token ban đầu để sửa đơn hàng.
+The timestamp values only illustrate a **15-minute** validity window, not exact wall-clock moments in the story. By **10:04**, an administrator revokes An's `order-editor` role because An transferred to another department. At **10:07**, the application still presents the original access token to edit an order.
 
-Nếu Orders API chỉ kiểm tra **chữ ký, `iss`, `aud`, `exp` và `scope` nằm trong token**, nó có thể vẫn thấy `orders:write` và chấp nhận thao tác. Chữ ký vẫn đúng; token chưa hết hạn; nhưng quyền **hiện tại** của An đã thay đổi.
+If the Orders API only validates **signature, `iss`, `aud`, `exp`, and `scope` inside the token**, it may still see `orders:write` and allow the operation. The signature is still valid; the token has not expired; yet An's **current** permissions have changed.
 
-Đây là cốt lõi của bài học:
+This is the core of the lesson:
 
-> **Claim hợp lệ về mặt mật mã không đồng nghĩa claim đang phản ánh trạng thái mới nhất của hệ thống.** Token mô tả một thông tin hoặc quyết định được đưa vào token tại thời điểm phát hành/ghi nhận. Muốn biết thông tin nào còn đúng ngay bây giờ, hệ thống phải có **nguồn sự thật và cơ chế cập nhật/kiểm tra phù hợp**.
+> **A cryptographically valid claim does not mean the claim reflects the system's latest state.** A token records information or decisions placed into it at issuance/recording time. To know what remains true right now, the system must have **an authoritative source of truth and appropriate update/check mechanisms**.
 
-Bài thuộc chương **Claims** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Nó nối mô hình tin cậy của token với JWT, opaque token, access/refresh token, OAuth 2.0/OIDC, kiểm tra claims, `scope`, `audience`, thời hạn, lưu trữ, thu hồi và giảm tác hại khi token bị lấy cắp hoặc phát lại.
+This lesson belongs to the **Claims** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. It connects the token trust model to JWTs, opaque tokens, access/refresh tokens, OAuth 2.0/OIDC, claim validation, `scope`, `audience`, expiration, storage, revocation, and mitigating damage from stolen or replayed tokens.
 
-## 2. Claim là gì và vì sao có thể cũ?
+## 2. What Is a Claim and Why Can It Go Stale?
 
-**Claim** là một khẳng định hoặc thuộc tính gắn với token hay một đối tượng bảo mật. Trong JWT, claims thường nằm trong JSON payload. Ví dụ:
+A **claim** is an assertion or attribute attached to a token or security object. In a JWT, claims typically reside in the JSON payload. Examples:
 
-- `iss`: bên phát hành token.
-- `sub`: chủ thể được token nói đến, theo ngữ nghĩa của issuer và loại token.
-- `aud`: bên nhận mà token hướng đến.
-- `iat`: thời điểm phát hành.
-- `nbf`: thời điểm sớm nhất được chấp nhận.
-- `exp`: thời điểm token hết hạn.
-- `scope`, `roles`, `groups`, `tenant_id`: các thuộc tính/quyền do hệ thống hoặc token profile quy định.
+- `iss`: token issuer.
+- `sub`: subject the token refers to, per issuer and token-type semantics.
+- `aud`: intended recipient of the token.
+- `iat`: issuance time.
+- `nbf`: earliest time accepted.
+- `exp`: token expiration time.
+- `scope`, `roles`, `groups`, `tenant_id`: attributes/permissions defined by the system or token profile.
 
-Không phải claim nào cũng có cùng ý nghĩa. `iss`, `sub`, `aud`, `iat`, `nbf` và `exp` là các JWT registered claim names. Các trường như `roles` hoặc `tenant_id` là **claim ứng dụng/profile**; OAuth 2.0 không mặc định định nghĩa một cấu trúc `roles` chung cho mọi hệ thống. `scope` có ngữ nghĩa theo OAuth và có thể được biểu diễn trong access token hoặc metadata introspection tùy profile.
+Not all claims share the same semantics. `iss`, `sub`, `aud`, `iat`, `nbf`, and `exp` are JWT registered claim names. Fields like `roles` or `tenant_id` are **application/profile claims**; OAuth 2.0 does not define a universal `roles` structure across all systems. `scope` follows OAuth semantics and can appear in an access token or introspection metadata depending on profile.
 
-Một JWT được ký số bảo vệ **tính toàn vẹn của thông điệp đã phát hành** và cho phép xác minh bên ký theo cấu hình tin cậy. Chữ ký **không có đường dây tự động** tới cơ sở dữ liệu nhân sự, nhóm người dùng, hồ sơ khách hàng hoặc trạng thái tài nguyên.
+A digitally signed JWT protects **the integrity of the issued message** and enables verifying the signer under trusted configuration. A signature **has no live wire** back to HR databases, user groups, customer profiles, or resource states.
 
 ```mermaid
 sequenceDiagram
     participant AS as Authorization Server
     participant C as Client
-    participant Admin as Quản trị
-    participant DB as Nguồn quyền hiện tại
+    participant Admin as Administrator
+    participant DB as Current Permission Source
     participant API as Orders API
-    AS->>DB: Đọc thông tin quyền lúc cấp token
-    DB-->>AS: An có orders:write
-    AS-->>C: Access token có scope/role lúc phát hành
-    Admin->>DB: 10:04 - thu hồi quyền của An
-    C->>API: 10:07 - gọi API bằng token cũ
-    API->>API: Verify chữ ký, iss, aud, exp: đạt
-    Note over API: Claim cũ vẫn tồn tại trong token
-    API->>DB: Kiểm tra quyền hiện hành (nếu chính sách yêu cầu)
-    DB-->>API: An không còn orders:write
-    API-->>C: Từ chối thao tác ghi
+    AS->>DB: Read permission info at token issuance
+    DB-->>AS: An has orders:write
+    AS-->>C: Access token with scope/role at issuance time
+    Admin->>DB: 10:04 - revoke An's permission
+    C->>API: 10:07 - call API with old token
+    API->>API: Verify signature, iss, aud, exp: pass
+    Note over API: Stale claim still exists inside token
+    API->>DB: Check current permissions (if policy requires)
+    DB-->>API: An no longer has orders:write
+    API-->>C: Reject write operation
 ```
 
-Trạng thái của token và trạng thái của nghiệp vụ là **hai thứ có thể thay đổi độc lập**. Một số claim là thuộc tính khá ổn định; số khác thay đổi liên tục. Độ mới cần thiết phải được xác định theo **mức độ rủi ro của quyết định sử dụng claim**, không chỉ theo hình thức JWT hay opaque.
+Token state and business state are **two things that can change independently**. Some claims are relatively stable attributes; others change constantly. Required freshness must be determined by **the risk level of the decision consuming the claim**, not merely whether the format is JWT or opaque.
 
-## 3. Phân biệt bốn kiểm tra thường bị trộn lẫn
+## 3. Distinguishing Four Commonly Conflated Checks
 
-| Kiểm tra | Câu hỏi thực sự | Ví dụ | Có chứng minh quyền hiện tại không? |
-| --- | --- | --- | --- |
-| **Tính xác thực/toàn vẹn** | Token có đúng do issuer tin cậy cấp và chưa bị sửa không? | Chữ ký JWT hợp lệ; opaque token được introspect | **Không** |
-| **Hiệu lực thời gian** | Token đã đến lúc dùng và chưa hết hạn chưa? | `nbf <= now < exp` | **Không** |
-| **Đúng nơi, đúng loại** | Token được cấp cho API này và có đúng chức năng không? | `aud` là Orders API, token là access token | **Không** |
-| **Quyền và trạng thái hiện tại** | Chủ thể/client còn quyền làm việc này với tài nguyên này không? | Quyền `orders:write` chưa bị thu hồi, đúng tenant | **Có thể**, nếu kiểm tra nguồn đủ mới và đáng tin |
+| Check | Real Question | Example | Proves Current Permissions? |
+|---|---|---|---|
+| **Authenticity / integrity** | Was the token genuinely issued by a trusted issuer and untampered? | Valid JWT signature; introspected opaque token | **No** |
+| **Time validity** | Has the token reached start time and not yet expired? | `nbf <= now < exp` | **No** |
+| **Right place, right type** | Was the token issued for this API and right purpose? | `aud` is Orders API, token is an access token | **No** |
+| **Current permissions and state** | Does the subject/client still hold permission for this action on this resource? | `orders:write` not revoked, right tenant | **Potentially yes**, if checked against a sufficiently fresh and trusted source |
 
-API cần đi qua **tất cả những điều kiện phù hợp** trước khi cho phép truy cập. Việc xác minh claim cũ không được phép tự “nâng” quyền.
+The API must pass **all appropriate conditions** before granting access. Verifying a stale claim must never "elevate" privileges.
 
-### 3.1. `iat`, `nbf` và `exp` không phải đồng hồ cập nhật hồ sơ
+### 3.1. `iat`, `nbf`, and `exp` Are Not Profile-Sync Clocks
 
-- `iat` (*issued at*) nói **khi nào token được phát hành**, không phải lần cuối hồ sơ/role được đồng bộ.
-- `nbf` (*not before*) giới hạn thời điểm sớm nhất được sử dụng, không bảo đảm role mới nhất.
-- `exp` (*expiration*) giới hạn thời điểm chấp nhận token; token **có thể bị vô hiệu sớm hơn** hoặc một claim nghiệp vụ có thể đã cũ từ trước khi `exp` đến.
-- `auth_time` trong OIDC, khi có, cho biết thời điểm xác thực người dùng theo định nghĩa OIDC, **không phải thời điểm kiểm tra gần nhất mọi quyền hoặc thuộc tính hồ sơ**.
-- `jti` nếu có chỉ định danh token theo profile, **không tự động** biểu thị trạng thái thu hồi. Muốn dùng `jti` trong denylist phải có dữ liệu và quy trình kiểm tra tương ứng.
+- `iat` (*issued at*) states **when the token was issued**, not when the profile/roles were last synced.
+- `nbf` (*not before*) bounds the earliest usable time, not role freshness.
+- `exp` (*expiration*) bounds token acceptance time; a token **can be invalidated earlier** or a business claim may already have gone stale before `exp` arrives.
+- `auth_time` in OIDC, when present, indicates user authentication time per OIDC definition, **not when all permissions or profile attributes were last checked**.
+- `jti`, if present, only identifies the token per profile and **does not automatically** indicate revocation status. Using `jti` in a denylist requires corresponding data and verification logic.
 
-**Token có `exp` còn 30 phút không đảm bảo claims còn đúng trong 30 phút đó.** Nó chỉ đặt một giới hạn thời gian chấp nhận token theo quy tắc xác minh.
+**A token with 30 minutes left before `exp` does not guarantee claims remain accurate for those 30 minutes.** It only sets a time bound on accepting the token under verification rules.
 
-### 3.2. Scope không đồng nghĩa vai trò luôn hiện hành
+### 3.2. Scope Does Not Mean Always-Current Roles
 
-`scope` thường thể hiện **phạm vi truy cập được cấp cho client/token**, không phải bản sao hoàn chỉnh của hệ thống quyền người dùng. Một token có `orders:write` không mặc nhiên cho phép sửa mọi đơn hàng. API còn phải kiểm tra quyền trên đối tượng, tenant, trạng thái tài khoản và các ràng buộc nghiệp vụ.
+`scope` typically expresses **the access scope granted to the client/token**, not a live mirror of the entire user permission system. A token with `orders:write` does not automatically authorize editing all orders. The API must still check object permissions, tenant, account status, and business constraints.
 
-Nếu tổ chức thu hồi quyền của An **sau khi token được cấp**, giá trị `scope` trong token đã ký thường **không tự thay đổi**. Cách dùng an toàn cho API yêu cầu quyền hiện hành là:
+If an organization revokes An's permission **after the token was issued**, the `scope` value inside a signed token normally **does not change on its own**. A safe model for APIs requiring current permissions is:
 
 ```text
-Quyền hiệu lực tại API
-  = quyền nằm trong giới hạn token đã được cấp
-  ∩ quyền/chính sách hiện tại áp dụng cho chủ thể và tài nguyên
+Effective permissions at API
+  = permissions within the granted token bounds
+  ∩ current permissions/policies applying to subject and resource
 ```
 
-Đây là một **mô hình tư duy**; phép tính thực tế có thể dựa trên policy engine, RBAC, ABAC hoặc quy tắc phức tạp. Mấu chốt là quyền hiện tại có thể **giảm** so với quyền trong token, và API không lấy claim tự khai của client để bổ sung quyền.
+This is a **mental model**; actual evaluation may rely on a policy engine, RBAC, ABAC, or complex rules. The key is that current permissions can **shrink** compared to what is inside the token, and the API never accepts client-supplied claims to expand permissions.
 
-## 4. Những claim nào dễ trở nên lỗi thời?
+## 4. Which Claims Easily Become Outdated?
 
-| Claim/thuộc tính | Điều gì có thể thay đổi sau phát hành? | Rủi ro khi tin bản cũ | Hướng xử lý |
-| --- | --- | --- | --- |
-| `roles`, `groups` | Người dùng bị thêm/xóa khỏi vai trò, nhóm | Tiếp tục có quyền quản trị hoặc thao tác nhạy cảm | Kiểm tra quyền hiện hành cho tác vụ rủi ro cao; cơ chế invalidation/version khi phù hợp |
-| `scope` | Chính sách cấp quyền hoặc grant bị thu hồi | Token tiếp tục được chấp nhận theo phạm vi cũ | Access token ngắn hạn, revocation và/hoặc policy check tùy mức cần hiệu lực ngay |
-| `tenant_id`, membership | Người dùng rời tenant, chuyển tổ chức | Truy cập chéo tenant | Kiểm tra tenant/resource từ nguồn có thẩm quyền, tách namespace định danh |
-| `email`, `name`, `picture` | Hồ sơ được cập nhật | Hiển thị sai; gửi liên hệ tới email cũ | Lấy hồ sơ mới từ API/profile source khi cần; không dùng email làm khóa ủy quyền |
-| `account_status` | Tài khoản bị khóa, vô hiệu hóa, yêu cầu reset | Người dùng bị chặn vẫn tiếp tục truy cập | Kiểm tra trạng thái hiện hành hoặc thu hồi token/phiên đúng hạn |
-| `plan`, `subscription` | Thuê bao hết hạn/đổi gói | Dùng tính năng đã mất quyền | Kiểm tra dữ liệu thuê bao hiện hành tại điểm thực hiện |
-| `risk_level`, `device_trust` | Rủi ro/thiết bị thay đổi | Bỏ qua yêu cầu xác thực tăng cường | Dùng risk engine hoặc tín hiệu hiện hành; policy bước tăng cường |
-| `iss`, `aud` | Chính sách tin cậy/cấu hình resource thay đổi | Token dùng sai issuer/resource | Xác minh theo cấu hình tin cậy hiện hành; không thay bằng dữ liệu request |
+| Claim / Attribute | What Can Change After Issuance? | Risk of Trusting Stale Values | Mitigation |
+|---|---|---|---|
+| `roles`, `groups` | User added/removed from roles or groups | Retaining admin rights or sensitive actions | Check current permissions for high-risk tasks; invalidation/versioning where appropriate |
+| `scope` | Grant policy or grant revoked | Token keeps getting accepted under old scope | Short-lived access tokens, revocation, and/or policy checks depending on immediacy needs |
+| `tenant_id`, membership | User leaves tenant or transfers orgs | Cross-tenant access | Verify tenant/resource from authoritative source; separate identifier namespaces |
+| `email`, `name`, `picture` | Profile updated | Wrong display; sending contacts to old email | Fetch fresh profile from authoritative API/source when needed; never use email as authz key |
+| `account_status` | Account locked, disabled, password reset required | Blocked user continues accessing | Check current account status or revoke tokens/sessions promptly |
+| `plan`, `subscription` | Subscription expires / tier changes | Using features no longer entitled | Check current subscription data at execution time |
+| `risk_level`, `device_trust` | Risk or device posture changes | Bypassing step-up authentication | Consult risk engine or live signals; step-up policies |
+| `iss`, `aud` | Trust policy / resource config changes | Token accepted under wrong issuer/resource | Validate against current trusted configuration; never substitute request data |
 
-Một số thuộc tính như `sub` là **định danh ổn định trong ngữ cảnh issuer** và phù hợp để liên kết tới bản ghi hiện hành. Tuy nhiên, không được đồng nhất một `sub` giữa các issuer; cặp **(`iss`, `sub`)** thường là điểm xuất phát an toàn hơn cho việc tìm chủ thể. Với client credentials, access token có thể đại diện cho **client/workload**, nên quy tắc kiểm tra cần dùng đúng loại principal, không mặc định đó là người dùng.
+Some attributes like `sub` are **stable identifiers within the issuer's context** and suited for linking to current records. However, never equate one `sub` across issuers; the **(`iss`, `sub`)** pair is typically a safer starting point for resolving subjects. With client credentials, an access token may represent a **client/workload**, so checks must apply the right principal type rather than assuming a human user.
 
-## 5. Vòng đời khiến claim bị cũ: ví dụ theo dòng thời gian
+## 5. Lifecycle Causing Claims to Go Stale: Timeline Example
 
-Xét JWT access token đã ký, chỉ được Orders API chấp nhận và có thời hạn 15 phút:
+Consider a signed JWT access token accepted only by the Orders API with a 15-minute lifetime:
 
-| Thời điểm | Sự kiện | Trạng thái access token | Trạng thái quyền hiện hành |
-| --- | --- | --- | --- |
-| 10:00 | AS cấp token có `orders:write` | Mới phát hành, còn hạn | Có quyền |
-| 10:04 | Admin thu hồi `orders:write` | Các byte token cũ **không đổi** | Không còn quyền |
-| 10:07 | Client gửi token cũ tới Orders API | Chữ ký vẫn hợp lệ, chưa hết hạn | Không còn quyền |
-| 10:15 | Token đến `exp` | Hết hạn và phải bị từ chối | Không còn quyền |
+| Time | Event | Access Token State | Current Permission State |
+|---|---|---|---|
+| 10:00 | AS issues token with `orders:write` | Newly issued, unexpired | Has permission |
+| 10:04 | Admin revokes `orders:write` | Bytes of old token **unchanged** | No longer has permission |
+| 10:07 | Client sends old token to Orders API | Signature still valid, unexpired | No longer has permission |
+| 10:15 | Token reaches `exp` | Expired and must be rejected | No longer has permission |
 
-Nếu API **chỉ** kiểm tra JWT tại chỗ và quyền lấy từ claims trong token, thì trong ví dụ có thể có cửa sổ khoảng **11 phút** từ lúc quyền bị thu hồi đến lúc token hết hạn. Đó là thời gian tối đa còn lại của token **trong kịch bản giả định**; không phải bảo đảm chung cho mọi hệ thống.
+If the API **only** verifies the JWT locally and pulls permissions from token claims, in this example there can be an **11-minute** window from permission revocation until token expiry. That is the maximum remaining token lifetime **in this hypothetical scenario**; not a general guarantee for every system.
 
-Nếu client còn refresh token và authorization server vẫn dựa trên **nguồn quyền cũ**, token mới cũng có thể tiếp tục mang quyền sai. Vì vậy **thời hạn access token ngắn chỉ giới hạn khoảng sống của từng token**, không bảo đảm quyết định cấp quyền sau này đã được cập nhật.
+If the client also holds a refresh token and the authorization server still reads from an **old permission source**, newly minted tokens may continue carrying wrong permissions. Thus **short access token lifetimes only bound individual token lifespans**, without guaranteeing subsequent grant decisions reflect updated state.
 
 ```mermaid
 flowchart TD
-    A["Token được phát hành với role = editor"] --> B["Admin thu hồi role trong hệ thống quyền"]
-    B --> C["Client tiếp tục dùng access token chưa hết hạn"]
-    C --> D{"API kiểm tra quyền hiện hành?"}
-    D -- "Không" --> E["Nguy cơ chấp nhận quyền cũ tới khi token hết hạn/được chặn"]
-    D -- "Có" --> F{"Nguồn chính sách trả quyền ghi hiện hành?"}
-    F -- "Có" --> G["Tiếp tục kiểm tra tài nguyên và cho phép nếu hợp lệ"]
-    F -- "Không" --> H["Từ chối thao tác"]
+    A["Token issued with role = editor"] --> B["Admin revokes role in permission system"]
+    B --> C["Client keeps using unexpired access token"]
+    C --> D{"Does API check current permissions?"}
+    D -- "No" --> E["Risk of honoring stale permission until expiry/blocking"]
+    D -- "Yes" --> F{"Does policy source return current write permission?"}
+    F -- "Yes" --> G["Proceed to resource checks and allow if valid"]
+    F -- "No" --> H["Reject operation"]
 ```
 
-## 6. JWT, opaque token và introspection: khác nhau ở độ mới như thế nào?
+## 6. JWTs, Opaque Tokens, and Introspection: How Do They Differ in Freshness?
 
-### 6.1. JWT tự chứa (*self-contained*)
+### 6.1. Self-Contained JWTs
 
-Một API có thể kiểm tra chữ ký JWT và claims **tại chỗ**, không cần gọi AS trên mỗi request. Ưu điểm là hiệu năng, tính độc lập trước sự cố mạng. Đánh đổi: token có thể tiếp tục được chấp nhận cho đến `exp` nếu API **không có cơ chế kiểm tra thay đổi chính sách hoặc thu hồi bổ sung**.
+An API can verify JWT signatures and claims **locally**, without calling the AS on every request. Benefits include performance and resilience to network outages. Trade-off: tokens can continue being accepted until `exp` if the API **lacks supplemental policy-change or revocation checks**.
 
-Chữ ký JWT hợp lệ chỉ chứng minh **bản khẳng định chưa bị sửa so với nội dung đã ký**. Nó không chứng minh hệ thống cấp quyền chưa thay đổi từ lúc ký.
+A valid JWT signature only proves **the assertion was not altered since signing**. It does not prove the authorization system has remained unchanged since signing.
 
-### 6.2. Opaque token và tra cứu trạng thái
+### 6.2. Opaque Tokens and State Lookups
 
-Opaque access token thường là một chuỗi client/API không tự diễn giải. Resource server có thể gọi **OAuth 2.0 Token Introspection** (RFC 7662) hoặc cơ chế tra cứu đáng tin cậy để biết token có `active` không, audience nào, scope nào và các metadata khác.
+An opaque access token is typically a string the client/API cannot interpret by itself. The resource server can call **OAuth 2.0 Token Introspection** (RFC 7662) or a trusted lookup mechanism to learn whether the token is `active`, its audience, scope, and other metadata.
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```json
 {
@@ -164,40 +164,40 @@ Phản hồi minh họa:
 }
 ```
 
-**`active: true` không đồng nghĩa tất cả thuộc tính người dùng, role hay quyền trên từng bản ghi đều mới nhất.** Kết quả phụ thuộc vào cách AS duy trì trạng thái, policy mà introspection áp dụng và **caching** ở AS, API gateway hoặc resource server. Nếu introspection trả thông tin cũ từ bộ đệm, opaque token cũng có thể dẫn đến quyết định cũ.
+**`active: true` does not mean all user attributes, roles, or per-record permissions are up to date.** Results depend on how the AS maintains state, the policy introspection applies, and **caching** at the AS, API gateway, or resource server. If introspection returns stale cached data, opaque tokens can also produce stale decisions.
 
-Ngược lại, JWT cũng có thể dùng **denylist/token version/kiểm tra quyền hiện hành** để phản ánh thay đổi kịp thời. Vì vậy:
+Conversely, JWTs can also use **denylists/token versions/live permission checks** to reflect changes promptly. Therefore:
 
-> **JWT không mặc định luôn cũ hơn opaque; opaque không mặc định luôn cập nhật tức thời.** Độ mới là đặc tính của **kiến trúc xác minh, nguồn dữ liệu, chính sách thu hồi và cache**, không chỉ của hình thức token.
+> **JWTs are not inherently always staler than opaque tokens; opaque tokens are not inherently always instantly up to date.** Freshness is a property of **verification architecture, data sources, revocation policies, and caching**, not just token format.
 
-### 6.3. Khi introspection không sẵn sàng
+### 6.3. When Introspection Is Unavailable
 
-Nếu API cần introspection/policy check để cho phép truy cập mà dịch vụ này gặp sự cố, API **không được tự xem token là hợp lệ chỉ vì muốn duy trì lưu lượng**. Với thao tác nhạy cảm, áp dụng nguyên tắc **fail closed**: không cho phép khi không đủ bằng chứng hiện hành. Có thể trả lỗi dịch vụ tạm thời phù hợp, ví dụ `503`, thay vì mạo nhận token chắc chắn sai bằng `401 invalid_token`.
+If an API requires introspection/policy checks to grant access and that service fails, the API **must never assume tokens are valid merely to keep traffic flowing**. For sensitive operations, apply **fail closed**: deny when current evidence is lacking. Return an appropriate temporary service error such as `503` rather than falsely claiming the token is definitely invalid with `401 invalid_token`.
 
-Cần thiết kế khả dụng và caching có giới hạn **trước** khi xảy ra sự cố; không tắt kiểm tra bảo mật khi dependency gặp lỗi.
+Design availability and bounded caching **before** incidents occur; never disable security checks when a dependency fails.
 
-## 7. Khi nào cần lấy dữ liệu mới từ nguồn có thẩm quyền?
+## 7. When Must Fresh Data Be Fetched from an Authoritative Source?
 
-Không phải claim nào cũng phải truy vấn database trên **mọi** request. Thay vào đó, phân loại theo **tính biến động và mức thiệt hại nếu dữ liệu cũ**.
+Not every claim requires a database query on **every** request. Classify by **volatility and potential damage if stale**.
 
-| Quyết định | Ví dụ | Nhu cầu độ mới thường phù hợp |
-| --- | --- | --- |
-| Hiển thị tên/avatar ở UI | Header “Xin chào An” | Có thể chấp nhận tạm thời dữ liệu profile cũ, sau đó làm mới |
-| Đọc dữ liệu ít nhạy cảm | Danh sách công khai/đọc giới hạn | Token thời hạn ngắn và policy cache giới hạn có thể đủ |
-| Sửa/xóa dữ liệu của tenant | Sửa đơn hàng, chuyển chủ sở hữu | Kiểm tra quyền hiện hành và quyền với bản ghi theo yêu cầu hệ thống |
-| Quyền quản trị hoặc tài chính | Hoàn tiền, xóa tài khoản, tăng hạn mức | Cần kiểm tra chặt trạng thái quyền và rủi ro tại thời điểm thực hiện |
-| Khóa tài khoản/ứng cứu sự cố | Thiết bị bị mất, lộ token, nhân viên nghỉ việc | Cần cơ chế thu hồi/invalidating phiên hoặc token có hiệu lực theo mục tiêu thời gian rõ |
-| Truy cập dữ liệu có phân loại cao | Dữ liệu sức khỏe, tài chính, nội bộ nhạy cảm | Nguồn chính sách tin cậy, thời gian cache nhỏ hoặc xác minh hiện hành khi cần |
+| Decision | Example | Typically Appropriate Freshness Need |
+|---|---|---|
+| Displaying name/avatar in UI | Header "Hello An" | Can temporarily tolerate stale profile data, then refresh |
+| Reading low-sensitivity data | Public lists / bounded reads | Short-lived tokens and bounded policy caches may suffice |
+| Editing/deleting tenant data | Editing orders, transferring ownership | Check current permissions and record rights per system needs |
+| Administrative or financial actions | Refunds, account deletion, raising limits | Strict verification of current permission state and risk at execution time |
+| Account lock / incident response | Lost device, leaked token, departing employee | Session/token invalidation mechanisms meeting clear time targets |
+| Accessing highly classified data | Health, financial, sensitive internal records | Trusted policy source, tiny cache windows, or live verification when needed |
 
-Cần phân biệt **yêu cầu tính mới** với **nguồn gốc tin cậy**. Ngay cả dữ liệu mới vừa gửi từ client cũng **không** phải nguồn ủy quyền đáng tin. Quyền truy cập phải dựa trên token đã xác minh và nguồn chính sách/tài nguyên do hệ thống kiểm soát.
+Distinguish **freshness requirements** from **source trustworthiness**. Even fresh data just sent by the client is **not** a trusted authorization source. Access rights must rest on verified tokens and server-controlled policy/resource sources.
 
-## 8. Cách thiết kế phân quyền không phụ thuộc quyền cũ trong token
+## 8. Designing Authorization Without Relying on Stale Token Claims
 
-Một cách tư duy thực dụng là để access token cung cấp **ngữ cảnh có thể xác minh** (issuer, principal, audience, phạm vi tối đa, hạn dùng) rồi thực hiện **quyết định nhạy cảm theo trạng thái hiện hành** tại API hoặc authorization service.
+A practical approach is letting the access token supply **verifiable context** (issuer, principal, audience, maximum scope, expiration) while making **sensitive decisions against current state** at the API or authorization service.
 
-### 8.1. Tách xác thực token khỏi quyết định quyền nghiệp vụ
+### 8.1. Separating Token Authentication from Business Authorization
 
-Ví dụ request:
+Example request:
 
 ```http
 PATCH /orders/42 HTTP/1.1
@@ -208,7 +208,7 @@ Content-Type: application/json
 {"status":"SHIPPED"}
 ```
 
-Pseudo-code khái niệm:
+Conceptual pseudocode:
 
 ```text
 function updateOrder(request, orderId):
@@ -220,7 +220,7 @@ function updateOrder(request, orderId):
     )
     if token.invalid: reject401("invalid_token")
 
-    # Token chỉ giới hạn phạm vi ĐÃ CẤP, không chứng minh quyền hiện hành.
+    # Token only bounds GRANTED scope; does not prove current permissions.
     if not token.scopes.contains("orders:write"):
         reject403("insufficient_scope")
 
@@ -248,24 +248,24 @@ function updateOrder(request, orderId):
     return success()
 ```
 
-Đây là **pseudo-code minh họa**, không phải middleware production. Việc dùng `revokedSince(token.issuedAt)` chỉ hợp lệ khi nguồn thời điểm thu hồi **được thiết kế đáng tin, có chính sách đồng hồ và đồng bộ phù hợp**. Hệ thống có thể dùng `tokenVersion` thay thế. Kiểm tra thực tế còn phải bao gồm `iss`, `aud`, `exp`, `nbf`, chữ ký hoặc introspection, thuật toán, loại token và các giới hạn profile.
+This is **illustrative pseudocode**, not production middleware. Using `revokedSince(token.issuedAt)` is only valid when the revocation timestamp source **is reliably designed with proper clock and sync policies**. Systems can use `tokenVersion` instead. Production checks must also cover `iss`, `aud`, `exp`, `nbf`, signature or introspection, algorithms, token type, and profile bounds.
 
-Điểm quan trọng: **vừa cần quyền trong token, vừa cần quyền hiện hành** nếu chính sách đòi cả hai. Không được bỏ qua `scope` vì database mới cho biết người dùng có quyền rộng hơn; cũng không được tin `scope` cũ khi database đã thu hồi quyền.
+Crucial point: **both token permissions and current permissions are needed** if policy requires both. Never bypass `scope` just because the database shows broader user rights; likewise never trust a stale `scope` once the database has revoked access.
 
-### 8.2. Đọc quyền hiện hành cùng tài nguyên
+### 8.2. Checking Current Permissions Alongside the Resource
 
-Với hệ thống nhiều tenant, phân quyền có thể phụ thuộc vào trạng thái **của chính đối tượng**:
+In multi-tenant systems, authorization can depend on the state **of the object itself**:
 
-- Đơn hàng đã chuyển sang tenant khác?
-- Đơn hàng đã khóa và không cho sửa?
-- Quyền nhóm của người dùng đã thay đổi?
-- Hợp đồng/thuê bao của tenant hiện có cho phép tính năng này?
+- Has the order been transferred to another tenant?
+- Is the order locked against edits?
+- Have the user's group permissions changed?
+- Does the tenant's current contract/subscription still permit this feature?
 
-API nên kiểm tra những điều kiện này ở **thời điểm quyết định hoặc ghi thay đổi**. Với hành động có rủi ro tranh chấp (*race condition*), có thể cần giao dịch dữ liệu, điều kiện cập nhật có version hoặc policy enforcement tại database. Đọc quyền trước rồi để một khoảng dài mới thực hiện thao tác có thể tạo lỗ hổng **time-of-check to time-of-use (TOCTOU)**.
+The API should evaluate these conditions at **decision or write time**. For actions vulnerable to race conditions, database transactions, versioned conditional updates, or database-level policy enforcement may be needed. Checking permissions long before committing changes creates a **time-of-check to time-of-use (TOCTOU)** vulnerability.
 
-### 8.3. Không lấy trực tiếp quyền từ giao diện
+### 8.3. Never Take Permissions Directly from the UI
 
-Các nguồn sau **không được** dùng làm bằng chứng duy nhất để cấp quyền:
+The following sources **must never** be used as sole proof to grant access:
 
 ```text
 X-Role: admin
@@ -274,38 +274,38 @@ X-Role: admin
 localStorage.role = "editor"
 ```
 
-Dữ liệu client tự gửi có thể hữu ích để **chọn chế độ hiển thị hoặc lọc yêu cầu**, nhưng API phải xác minh token rồi áp dụng quyền và trạng thái dữ liệu từ nguồn do server tin cậy.
+Client-sent data can help **choose display modes or filter requests**, yet the API must verify the token and apply permissions and data state from server-trusted sources.
 
-## 9. Các chiến lược giảm độ trễ khi quyền thay đổi
+## 9. Strategies to Reduce Latency When Permissions Change
 
-Không có một cơ chế duy nhất phù hợp mọi ứng dụng. Có thể phối hợp các phương án:
+No single mechanism fits every application. Combine options thoughtfully:
 
-| Chiến lược | Cách hoạt động | Ưu điểm | Giới hạn |
-| --- | --- | --- | --- |
-| **Access token sống ngắn** | `exp` gần thời điểm phát hành | Giới hạn thời gian dùng một token cũ | Không thu hồi ngay; refresh mới có thể tiếp tục chứa quyền cũ nếu AS chưa cập nhật |
-| **Policy check trực tiếp** | API hỏi nguồn quyền tại điểm truy cập | Phản ánh thay đổi theo nguồn hiện hành | Tăng độ trễ/phụ thuộc; phải xử lý sự cố và race |
-| **Introspection/trạng thái tập trung** | API hỏi AS về token và metadata | Có thể kiểm tra thu hồi tập trung | Cache và replication vẫn tạo khoảng trễ |
-| **Token denylist / `jti` revocation** | Resource server tra danh sách token bị chặn | Chặn token cụ thể trước `exp` | Cần kho trạng thái, phân phối và dọn mục hết hạn |
-| **`tokenVersion`/security stamp** | AS gắn version, API so với version hiện hành | Có thể vô hiệu hóa nhóm token cũ của tài khoản/client | **Phải truy vấn hoặc cache version hiện hành**; chỉ ghi version trong JWT chưa đủ |
-| **Event-driven invalidation** | Thay đổi quyền phát sự kiện xóa cache/đánh dấu phiên | Giảm truy vấn liên tục | Event trễ, mất hoặc xử lý sai thứ tự có thể để lại khoảng cũ |
-| **Phiên server-side/BFF** | Backend giữ trạng thái phiên và token | Quản lý đăng xuất/phiên tập trung dễ hơn ở một số kiến trúc | Phiên và policy cache vẫn cần invalidation và phân quyền từng yêu cầu |
-| **Step-up authentication** | Yêu cầu xác thực bổ sung cho thao tác nhạy cảm | Tăng mức bảo đảm người dùng trong bối cảnh rủi ro | **Không thay thế** kiểm tra quyền hiện hành |
+| Strategy | How It Works | Pros | Limitations |
+|---|---|---|---|
+| **Short-lived access tokens** | `exp` close to issuance time | Bounds how long a stale token can be used | Not instant revocation; new refreshes may still carry old rights if AS is stale |
+| **Direct policy check** | API queries permission source at access time | Reflects live source changes | Increases latency/dependencies; must handle outages and races |
+| **Introspection / centralized state** | API queries AS for token and metadata | Supports centralized revocation checks | Caches and replication still introduce lag |
+| **Token denylist / `jti` revocation** | Resource server checks blocked token list | Blocks specific tokens before `exp` | Needs state store, distribution, and expiry cleanup |
+| **`tokenVersion` / security stamp** | AS embeds version; API compares with current version | Invalidates batches of old account/client tokens | **Must query or cache live version**; putting version in JWT alone is useless |
+| **Event-driven invalidation** | Permission changes emit events clearing caches/marking sessions | Reduces continuous polling | Delayed, lost, or out-of-order events leave stale windows |
+| **Server-side session / BFF** | Backend holds session state and tokens | Easier centralized logout/session control in some architectures | Sessions and policy caches still need invalidation and per-request checks |
+| **Step-up authentication** | Requires extra authentication for sensitive actions | Strengthens user assurance in risky contexts | **Does not replace** checking current permissions |
 
-### 9.1. TTL và giới hạn “cũ” phải được định nghĩa
+### 9.1. TTLs and "Staleness" Bounds Must Be Explicitly Defined
 
-Giả sử:
+Suppose:
 
-- Access token sống tối đa **10 phút**.
-- Bộ đệm quyền của API có TTL **60 giây**.
-- Sự kiện thu hồi được đẩy tới các node, nhưng có thể trễ.
+- Access token lives at most **10 minutes**.
+- API permission cache has a **60-second** TTL.
+- Revocation events are pushed to nodes, though they can be delayed.
 
-Không thể kết luận đơn giản “cửa sổ cũ chắc chắn chỉ 60 giây” nếu cache có thể được tái điền từ một replica chưa đồng bộ hoặc event bị mất. **Cửa sổ cũ thực tế** phụ thuộc vào thời điểm token được cấp, khi nào chính sách được cập nhật, vòng đời cache, replication, sự cố và các đường kiểm tra cụ thể.
+You cannot simply conclude "the stale window is strictly 60 seconds" if caches can repopulate from an unsynced replica or events drop. **Actual staleness window** depends on when the token was issued, when policy updated, cache lifecycles, replication, failures, and exact check paths.
 
-Hệ thống nên định nghĩa **mục tiêu tối đa cho khoảng trễ thu hồi** (*revocation propagation objective*) theo rủi ro. Nếu tổ chức yêu cầu ngắt quyền quản trị gần như ngay lập tức, một JWT không có kiểm tra trạng thái và chỉ dựa vào `exp` dài là lựa chọn không phù hợp.
+Systems should define a **revocation propagation objective** aligned with risk. If the organization requires cutting admin access nearly instantaneously, a stateless JWT relying solely on a long `exp` is the wrong choice.
 
-### 9.2. Token version và thời điểm “không cấp trước”
+### 9.2. Token Version and "Not Valid Before" Timestamps
 
-Một mẫu thường gặp:
+A common pattern:
 
 ```json
 {
@@ -318,82 +318,82 @@ Một mẫu thường gặp:
 }
 ```
 
-Cơ sở dữ liệu hiện hành ghi `security_version = 8` sau khi khóa tài khoản hoặc thay đổi nhạy cảm. API có thể từ chối token version 7 **nếu** nó kiểm tra version trong nguồn hiện hành/đệm có chính sách đồng bộ đáng tin.
+The live database records `security_version = 8` after an account lock or sensitive change. The API can reject token version 7 **if** it checks the version in a live/cached source with reliable synchronization policies.
 
-**Chỉ thêm claim `security_version` vào JWT mà không so với trạng thái hiện hành không tạo khả năng thu hồi.** Khi dùng thời điểm `tokens_valid_after`, phải xét đồng hồ, so sánh mốc thời gian và tính nhất quán; version tăng đơn điệu thường giúp tránh một số lỗi đồng hồ nhưng vẫn cần quản trị state.
+**Merely adding a `security_version` claim to a JWT without comparing against live state provides zero revocation capability.** When using a `tokens_valid_after` timestamp, account for clocks, timestamp comparisons, and consistency; monotonically increasing versions often avoid clock issues while still requiring state management.
 
-### 9.3. Khi sự kiện thu hồi đến trong lúc request đang chạy
+### 9.3. When a Revocation Event Arrives Mid-Request
 
-Với giao dịch tài chính hoặc thao tác thay quyền, có thể xuất hiện:
+For financial transactions or permission-changing operations, you may encounter:
 
-1. API kiểm tra quyền tại thời điểm A.
-2. Admin thu hồi quyền tại thời điểm B.
-3. API ghi dữ liệu tại thời điểm C.
+1. API checks permissions at time A.
+2. Admin revokes permissions at time B.
+3. API writes data at time C.
 
-Nếu B nằm giữa A và C, chỉ “check quyền trước request” chưa đủ để bảo đảm quyết định phản ánh B. Hệ thống cần định nghĩa rõ **điểm tuyến tính hóa của quyết định quyền** và sử dụng giao dịch, khóa, version hoặc kiểm tra lại trước commit khi nghiệp vụ yêu cầu. Không nên hứa “thu hồi tức thì” khi không có thiết kế đồng bộ cụ thể chứng minh được điều đó.
+If B occurs between A and C, merely "checking permissions before the request" does not guarantee the decision reflects B. The system must define a clear **linearization point for the authorization decision** and use transactions, locks, versions, or pre-commit re-checks when business rules demand it. Never promise "instant revocation" without a concrete synchronization design proving it.
 
-## 10. OAuth 2.0/OIDC và từng loại token
+## 10. OAuth 2.0/OIDC and Each Token Type
 
-### 10.1. Access token
+### 10.1. Access Tokens
 
-Access token cho client quyền truy cập **resource server được chỉ định**, theo `scope`, `aud` và các ràng buộc khác. Resource server phải xác minh token theo profile. Nếu endpoint đòi **quyền hiện hành**, nó không thể mặc định coi mọi claim quyền trong token vẫn mới.
+Access tokens grant clients access to a **designated resource server**, governed by `scope`, `aud`, and other constraints. The resource server must validate tokens per profile. If an endpoint demands **current permissions**, it cannot blindly treat permission claims inside the token as fresh.
 
-- Access token JWT có thể được xác minh cục bộ nhưng cần biện pháp bổ sung khi quyền thay đổi phải có hiệu lực sớm.
-- Access token opaque có thể introspect, nhưng phải biết AS có phản ánh trạng thái hiện hành không và phản hồi có bị cache không.
-- Với OAuth **client credentials**, token có thể mô tả quyền **ứng dụng/workload**; thay đổi quyền client cũng có vấn đề độ mới tương tự quyền người dùng.
+- JWT access tokens can be verified locally, yet need supplemental mechanisms when permission changes must take effect promptly.
+- Opaque access tokens can be introspected, yet you must know whether the AS reflects live state and whether responses are cached.
+- With OAuth **client credentials**, tokens can describe **application/workload** permissions; changing client permissions raises the same freshness issues as user permissions.
 
-### 10.2. Refresh token
+### 10.2. Refresh Tokens
 
-Refresh token được gửi tới **authorization server**, không được dùng làm access token tại API nghiệp vụ. Khi client xin access token mới, AS phải thực hiện các kiểm tra theo grant/client, chính sách, ràng buộc và trạng thái phù hợp.
+Refresh tokens are sent to the **authorization server**, never used as access tokens at business APIs. When a client requests a new access token, the AS must run grant/client, policy, constraint, and status checks.
 
-Thu hồi hoặc rotation refresh token giúp hạn chế việc tiếp tục cấp token. Tuy nhiên:
+Revoking or rotating refresh tokens restricts continued token minting. However:
 
-- **Thu hồi refresh token không tự động vô hiệu mọi access token đã cấp**, nhất là JWT được resource server xác minh độc lập.
-- Một access token mới chỉ phản ánh quyền mới nếu AS thực sự **đọc/chấp hành nguồn quyền hiện hành** khi cấp.
-- Refresh token reuse detection cần phản ứng an toàn khi có dấu hiệu bị đánh cắp; tính đúng đắn của việc cấp quyền vẫn cần được kiểm soát riêng.
+- **Revoking a refresh token does not automatically invalidate already-issued access tokens**, especially JWTs verified independently by resource servers.
+- A new access token only reflects updated permissions if the AS genuinely **reads/enforces current permission sources** at issuance.
+- Refresh token reuse detection must respond safely to suspected theft; correctness of granted permissions still requires separate enforcement.
 
-### 10.3. ID token trong OIDC
+### 10.3. ID Tokens in OIDC
 
-ID token phục vụ **OIDC client** xác minh sự kiện xác thực. Nó có thể chứa `name`, `email` hoặc các claims hồ sơ khác tùy phạm vi và issuer. Những thông tin này là ảnh chụp theo luồng xác thực/cấp token, **không phải dữ liệu profile trực tuyến cập nhật tự động**.
+ID tokens let an **OIDC client** verify an authentication event. They may contain `name`, `email`, or other profile claims depending on scope and issuer. That data is a snapshot from the authentication/issuance flow, **not automatically updated live profile data**.
 
-Khi ứng dụng cần email hiện tại để liên hệ, nó nên lấy qua API/profile source có thẩm quyền với quy tắc cấp quyền và cache phù hợp. Không dùng ID token làm access token của API. Không coi `email_verified` trong một ID token cũ là bằng chứng rằng email hiện tại chưa thay đổi; ngữ nghĩa của nó phụ thuộc chính giá trị email và trạng thái ở thời điểm claim được tạo.
+When an application needs current email for contact, it should fetch it via an authoritative API/profile source under proper authorization and caching rules. Never use ID tokens as API access tokens. Never treat `email_verified` in an old ID token as proof the current email has not changed; its meaning applies to the exact email value and state when the claim was created.
 
-OIDC có `auth_time` và khả năng yêu cầu xác thực mới (ví dụ `max_age` trong ngữ cảnh phù hợp). **Xác thực lại danh tính không tự chứng minh quyền nghiệp vụ chưa bị thu hồi**; đây là hai kiểm tra khác nhau.
+OIDC provides `auth_time` and mechanisms to request fresh authentication (such as `max_age` where applicable). **Re-authenticating identity does not prove business permissions have not been revoked**; those are two distinct checks.
 
-### 10.4. Logout và trạng thái phiên
+### 10.4. Logout and Session State
 
-Đăng xuất có thể xóa cookie/session phía ứng dụng hoặc yêu cầu thu hồi refresh token. Việc này **không bảo đảm** tất cả bearer access token đã bị sao chép đều vô hiệu tức thì. Nhiều hệ thống cần phối hợp session revocation, access token TTL, introspection/denylist và chính sách kiểm tra account status.
+Logging out may clear application cookies/sessions or request revoking refresh tokens. That **does not guarantee** all copied bearer access tokens become invalid immediately. Many systems must combine session revocation, short access token TTLs, introspection/denylists, and account status checks.
 
-Sender-constrained token như DPoP/mTLS giảm khả năng dùng lại **chỉ riêng giá trị token bị lấy cắp**, nhưng nếu quyền của chủ thể đã bị thu hồi thì token PoP vẫn có thể mang claims cũ. **PoP không giải quyết bản chất stale claim.**
+Sender-constrained tokens like DPoP/mTLS reduce reuse of **just a stolen token value**, yet if the subject's permissions were revoked, a PoP token can still carry stale claims. **PoP does not solve the core stale-claim problem.**
 
-## 11. Cache claims và authorization: tối ưu có kiểm soát
+## 11. Caching Claims and Authorization: Controlled Optimization
 
-Cache có thể xuất hiện ở:
+Caches can appear at:
 
-- Authorization server khi tổng hợp nhóm/quyền từ identity store.
-- Resource server khi introspection.
-- API gateway khi xác minh token hoặc lưu authorization decision.
-- Policy engine/permission service khi tra vai trò, tenant và ACL.
-- UI khi hiển thị profile.
+- Authorization server when aggregating groups/permissions from identity stores.
+- Resource server during introspection.
+- API gateway when validating tokens or caching authorization decisions.
+- Policy engine/permission service when looking up roles, tenants, and ACLs.
+- UI when rendering profiles.
 
-Một cache an toàn nên có ít nhất các quyết định được viết thành chính sách:
+A safe cache should codify at least these policy decisions:
 
-| Câu hỏi | Ví dụ kiểm soát |
-| --- | --- |
-| **Cache cái gì?** | Public key JWKS, kết quả introspection, nhóm, role hay quyết định có quyền? |
-| **Khóa cache?** | Issuer, token/session identity, audience, principal, tenant, resource, hành động và policy version khi phù hợp |
-| **TTL?** | Dựa trên rủi ro, không vượt hiệu lực token/trạng thái liên quan |
-| **Invalidation?** | Thu hồi token, khóa tài khoản, đổi role, chuyển tenant, thay policy |
-| **Lỗi mạng?** | Có tiếp tục dựa cache còn hợp lệ hay phải từ chối? Xác định theo chính sách |
-| **Quan sát?** | Theo dõi hit, age, invalidation lag, sự kiện thất bại |
+| Question | Example Control |
+|---|---|
+| **What is cached?** | JWKS public keys, introspection results, groups, roles, or allow decisions? |
+| **Cache key?** | Issuer, token/session identity, audience, principal, tenant, resource, action, and policy version where applicable |
+| **TTL?** | Risk-based, never exceeding token or relevant state validity |
+| **Invalidation?** | Token revocation, account lock, role change, tenant transfer, policy change |
+| **Network errors?** | Continue using unexpired cache or reject? Explicitly specified by policy |
+| **Observability?** | Track hit rate, age, invalidation lag, and failure events |
 
-**Đặc biệt:** Không cache kết quả “An được sửa *đơn hàng 42*” rồi dùng cho **mọi đơn hàng** hoặc tenant khác. Cache key phải chứa đầy đủ **ngữ cảnh quyền**; tránh nhầm dữ liệu giữa user/tenant/resource.
+**Specifically:** Never cache "An may edit *order 42*" and reuse it for **all orders** or another tenant. Cache keys must include full **permission context**, avoiding cross-user/tenant/resource leaks.
 
-Dù cache có TTL đúng, một authorization decision có thể cũ **ngay sau** khi vừa được lưu. Với hành động nhạy cảm, cân nhắc kiểm tra tại điểm sử dụng hoặc thiết kế đồng bộ chặt hơn, thay vì chỉ giảm TTL.
+Even with a proper cache TTL, an authorization decision can go stale **immediately after** being cached. For sensitive operations, consider point-of-use checks or tighter synchronization designs rather than merely shrinking TTLs.
 
-## 12. Ví dụ thực tế: chuyển vai trò trong hệ thống nhiều tenant
+## 12. Real-World Example: Role Transfer in a Multi-Tenant System
 
-Hệ thống SaaS có hai tenant: **Alpha** và **Beta**. An từng là quản trị viên Alpha. JWT access token cấp lúc 09:00 chứa:
+A SaaS system has two tenants: **Alpha** and **Beta**. An used to be an Alpha administrator. A JWT access token issued at 09:00 contains:
 
 ```json
 {
@@ -407,7 +407,7 @@ Hệ thống SaaS có hai tenant: **Alpha** và **Beta**. An từng là quản t
 }
 ```
 
-09:05, An bị gỡ khỏi tenant Alpha. 09:07, client gửi:
+At 09:05, An is removed from tenant Alpha. At 09:07, the client sends:
 
 ```http
 POST /tenants/alpha/invoices/456/approve HTTP/1.1
@@ -415,79 +415,79 @@ Host: billing-api.example.com
 Authorization: Bearer <still_unexpired_access_token>
 ```
 
-Một API an toàn cần phân biệt:
+A secure API must distinguish:
 
-1. **Token hợp lệ?** Kiểm tra issuer, audience là Billing API, loại token, chữ ký/introspection, hạn dùng và các quy tắc liên quan.
-2. **Token được cấp đủ scope?** `invoices:approve` là giới hạn cần nhưng chưa đủ.
-3. **An hiện còn membership/permission tại Alpha không?** Hỏi nguồn chính sách thích hợp. Nếu đã bị gỡ, **từ chối**.
-4. **Hóa đơn 456 thực sự thuộc Alpha, ở trạng thái được phép duyệt không?** Kiểm tra dữ liệu hiện hành; không tin `tenant_id` do client gửi.
-5. **Quyết định có nhất quán khi ghi?** Với yêu cầu nhạy cảm, áp dụng giao dịch/conditional update hoặc thiết kế chống race thích hợp.
+1. **Valid token?** Check issuer, audience is Billing API, token type, signature/introspection, expiration, and related rules.
+2. **Sufficient token scope?** `invoices:approve` is a necessary bound, yet insufficient alone.
+3. **Does An currently hold membership/permission in Alpha?** Query the appropriate policy source. If removed, **reject**.
+4. **Does invoice 456 genuinely belong to Alpha and sit in an approvable state?** Check live data; never trust client-sent `tenant_id`.
+5. **Is the decision consistent at write time?** For sensitive requests, apply transactions/conditional updates or proper anti-race designs.
 
-Nếu chỉ xét `roles` trong JWT, thao tác có thể tiếp tục thành công sau khi An đã bị thu hồi quyền. Nếu chỉ xét dữ liệu database mà bỏ `scope`, API có thể vô tình cho client làm việc mà token chưa từng được cấp phép. Cần cả hai.
+Checking only `roles` in the JWT allows operations to keep succeeding after An's permissions were revoked. Checking only the database while ignoring `scope` risks letting clients perform operations the token was never authorized for. Both are needed.
 
-Đối với việc hiển thị tên tenant ở giao diện, việc trễ vài giây có thể không nghiêm trọng. Đối với duyệt hóa đơn hoặc xuất dữ liệu Alpha, độ mới là yêu cầu an ninh quan trọng.
+For rendering a tenant name in the UI, a few seconds of staleness may be harmless. For approving invoices or exporting Alpha data, freshness is a critical security requirement.
 
-## 13. Rủi ro bảo mật khi tin claim đã cũ
+## 13. Security Risks of Trusting Stale Claims
 
-| Lỗi thiết kế | Hậu quả có thể xảy ra | Biện pháp |
-| --- | --- | --- |
-| Coi chữ ký JWT đúng = quyền hiện hành | Người bị thu hồi role vẫn thao tác | Kiểm tra trạng thái/quyền hiện hành khi cần |
-| Chỉ kiểm tra `exp` | Đợi đến khi hết hạn mới ngắt quyền | TTL hợp lý + thu hồi/denylist/policy checks |
-| Coi `scope` là quyền vĩnh viễn | Không phản ánh grant/permission bị thu hồi | Kết hợp token scope với policy hiện hành |
-| Coi introspection `active=true` = mọi role mới nhất | Không phát hiện source/cache cũ | Rõ hợp đồng introspection và cache; kiểm tra quyền dữ liệu |
-| Đổi role trong DB nhưng không invalidating cache | Cửa sổ truy cập trái phép kéo dài | Event/version và mục tiêu propagation có giám sát |
-| Đưa role hiện hành từ request body/header | Client giả mạo quyền | Chỉ tin issuer và nguồn policy server-side |
-| Dùng email từ ID token cũ làm khóa authorization | Sai danh tính khi email đổi/tái sử dụng | Dùng định danh subject ổn định theo issuer |
-| Refresh token bị thu hồi nhưng access token cũ vẫn sống | Tiếp tục gọi API khi sự cố | Chặn access token theo chính sách hoặc giới hạn tuổi thọ |
-| Khóa user nhưng policy service lỗi thì tự cho qua | Fail open | Từ chối khi thiếu bằng chứng bắt buộc |
-| Kiểm tra quyền một lần rồi commit muộn | TOCTOU trong giao dịch nhạy cảm | Chốt quyết định gần thời điểm ghi, version/giao dịch khi cần |
-| PoP token được xem là “quyền luôn đúng” | Claim quyền cũ vẫn được dùng từ thiết bị hợp lệ | Phân tách xác minh khóa và kiểm tra ủy quyền hiện hành |
+| Design Flaw | Potential Consequence | Mitigation |
+|---|---|---|
+| Treating valid JWT signature = current permissions | User with revoked role keeps acting | Check current state/permissions when needed |
+| Checking only `exp` | Waiting until expiry to cut access | Reasonable TTLs + revocation/denylist/policy checks |
+| Treating `scope` as permanent authority | Fails to reflect revoked grants/permissions | Combine token scope with current policy |
+| Treating introspection `active=true` = all roles up to date | Misses stale sources/caches | Clarify introspection and cache contracts; check data permissions |
+| Changing role in DB without invalidating cache | Prolonged unauthorized access window | Events/versions and monitored propagation targets |
+| Taking live roles from request body/header | Client forges privileges | Trust only issuer and server-side policy sources |
+| Using email from an old ID token as authorization key | Wrong identity when email changes/recycles | Use stable issuer-scoped subject identifiers |
+| Revoking refresh token while old access tokens survive | Continued API calls during an incident | Block access tokens per policy or bound lifetimes |
+| Failing open when policy service errors on locked user | Fail open | Reject when mandatory evidence is unavailable |
+| Checking permissions once and committing much later | TOCTOU in sensitive transactions | Finalize decision near write time; versions/transactions when needed |
+| Treating PoP tokens as "always-current permissions" | Stale permission claims still used from valid device | Separate key proof verification from live authorization checks |
 
-## 14. Kiểm thử: thay đổi quyền trong khi token còn hạn
+## 14. Testing: Permission Changes While Token Remains Valid
 
-Giả định Orders API nhận access token `aud = Orders API` và cần `orders:write` cho endpoint ghi. Các ca sau dùng **token thử nghiệm** và nguồn policy có thể điều khiển trong môi trường kiểm thử:
+Assume Orders API accepts access tokens with `aud = Orders API` and requires `orders:write` for write endpoints. The cases below use **test tokens** and a controllable policy source in a test environment:
 
-| Ca kiểm thử | Kết quả mong đợi | Điều cần chứng minh |
-| --- | --- | --- |
-| Token hợp lệ, scope đúng, user đang có quyền ghi | **Cho phép** nếu quyền trên đối tượng cũng đạt | Các lớp xác minh phối hợp đúng |
-| Token hợp lệ, scope đúng; quyền bị thu hồi sau phát hành | **Từ chối** nếu endpoint yêu cầu quyền hiện hành | Không coi role/scope cũ là nguồn sự thật duy nhất |
-| Token hợp lệ nhưng `aud` là Payments API | **Từ chối** | Freshness không thay thế audience |
-| Token đã hết hạn nhưng policy DB nói user có quyền | **Từ chối** | Quyền hiện hành không hợp thức hóa token sai |
-| Token còn hạn nhưng user bị khóa sau phát hành | **Từ chối** theo chính sách | Kiểm tra account state hoặc revocation |
-| User có quyền rộng hơn token scope | **Từ chối thao tác ngoài scope** | Không vượt phạm vi đã cấp |
-| User chuyển tenant; token còn `tenant_id` cũ | **Từ chối truy cập tenant cũ** | Tenant membership hiện hành |
-| Hóa đơn chuyển chủ sở hữu sau khi token cấp | **Từ chối nếu không còn quyền** | Phân quyền dựa tài nguyên hiện hành |
-| JWT có `security_version=7`, state hiện hành = 8 | **Từ chối** nếu dùng version guard | Guard phải đối chiếu trạng thái |
-| Token đã revoke, nhưng introspection cache trả `active=true` | **Không được cho phép vượt chính sách độ mới** | Cache invalidation và TTL đáp ứng yêu cầu |
-| Policy service tạm không truy cập được | **Fail closed** khi policy check bắt buộc | Sự cố không hạ chuẩn xác minh |
-| Quyền bị thu hồi giữa check và commit | Kết quả theo chính sách giao dịch đã định nghĩa | Tránh TOCTOU ở thao tác nhạy cảm |
-| DPoP proof hợp lệ nhưng quyền đã bị thu hồi | **Từ chối** | Sở hữu khóa không chứng minh quyền mới nhất |
+| Test Case | Expected Outcome | What It Proves |
+|---|---|---|
+| Valid token, right scope, user currently has write rights | **Allow** if object rights also pass | Verification layers work together properly |
+| Valid token, right scope; permission revoked post-issuance | **Deny** if endpoint requires current permissions | Stale role/scope is not sole source of truth |
+| Valid token, yet `aud` is Payments API | **Deny** | Freshness does not replace audience |
+| Expired token, yet policy DB says user has rights | **Deny** | Current permissions do not validate invalid tokens |
+| Unexpired token, yet user locked post-issuance | **Deny** per policy | Account state or revocation check works |
+| User holds broader rights than token scope | **Deny out-of-scope operations** | Does not exceed granted scope |
+| User switches tenants; token retains old `tenant_id` | **Deny old-tenant access** | Current tenant membership enforced |
+| Invoice changes owner after token issuance | **Deny if no longer permitted** | Authorization relies on current resource state |
+| JWT has `security_version=7`, live state = 8 | **Deny** if version guard enabled | Guard compares against live state |
+| Token revoked, yet introspection cache returns `active=true` | **Must not violate freshness policy** | Cache invalidation and TTL meet requirements |
+| Policy service temporarily unreachable | **Fail closed** when policy check is mandatory | Outages do not lower verification bar |
+| Permission revoked between check and commit | Outcome matches defined transaction policy | Prevents TOCTOU on sensitive operations |
+| Valid DPoP proof, yet permissions revoked | **Deny** | Key possession does not prove fresh permissions |
 
-Có thể bổ sung kiểm thử độ trễ thực tế: cập nhật quyền tại nguồn chính, quan sát đến khi **mọi** node API bắt đầu từ chối, đo thời gian và so với mục tiêu bảo mật. Test nên bao gồm gateway, replica, cache, đa khu vực và trường hợp event bị trì hoãn; không kết luận chỉ từ một node.
+You can add real-world propagation latency tests: update permissions at the primary source, measure until **every** API node begins denying, and compare against security objectives. Tests should cover gateways, replicas, caches, multi-region setups, and delayed events—never conclude from a single node.
 
-## 15. Checklist trước khi dùng claims trong quyết định bảo mật
+## 15. Checklist Before Using Claims in Security Decisions
 
-1. **Nêu rõ ý nghĩa claim:** `iss`, `sub`, `aud`, `exp`, `scope`, `roles` và metadata ứng dụng được định nghĩa theo issuer/profile nào?
-2. **Xác minh token:** Resource server đã kiểm tra chữ ký hoặc introspection, issuer, audience, hạn dùng và loại token chưa?
-3. **Đặt câu hỏi về độ mới:** Claim nào có thể đổi trong vòng đời token và rủi ro nếu nó cũ là gì?
-4. **Xác định nguồn sự thật:** Quyền hiện hành, trạng thái tài khoản, tenant và quyền trên tài nguyên đến từ đâu?
-5. **Kết hợp giới hạn:** Access token có đủ `scope` nhưng API vẫn kiểm tra quyền nghiệp vụ phù hợp không?
-6. **Thiết kế thu hồi:** Việc khóa tài khoản/đổi role/đăng xuất có cần vô hiệu access token trước `exp` không? Bằng cách nào?
-7. **Kiểm soát cache:** TTL, key, invalidation, version và replication có đáp ứng mục tiêu độ mới không?
-8. **Không fail open:** Khi policy/introspection bắt buộc không sẵn sàng, API từ chối an toàn chứ?
-9. **Bảo vệ dữ liệu:** Không đưa claims nhạy cảm và token vào log; không để client tự bổ sung claim quyền.
-10. **Chống race:** Thao tác quan trọng có kiểm tra quyền gần thời điểm ghi và kiểm soát cạnh tranh cần thiết không?
-11. **Kiểm thử thay đổi giữa phiên:** Có thử khóa user, đổi tenant, thu hồi role/grant khi token còn hạn và khi có refresh không?
-12. **Quan sát:** Có đo thời gian từ sự kiện thu hồi đến khi mọi dịch vụ từ chối và điều tra được lỗi cache/replication không?
+1. **Specify claim meaning:** under which issuer/profile are `iss`, `sub`, `aud`, `exp`, `scope`, `roles`, and app metadata defined?
+2. **Verify the token:** has the resource server checked signature or introspection, issuer, audience, expiration, and token type?
+3. **Question freshness:** which claims can change during a token's lifetime, and what is the risk if stale?
+4. **Identify the source of truth:** where do current permissions, account status, tenant, and resource rights come from?
+5. **Combine boundaries:** if the access token has sufficient `scope`, does the API still check appropriate business permissions?
+6. **Design revocation:** must account locking/role changes/logout invalidate access tokens before `exp`? How?
+7. **Control caches:** do TTLs, keys, invalidation, versions, and replication meet freshness targets?
+8. **Never fail open:** when mandatory policy/introspection is unavailable, does the API fail closed safely?
+9. **Protect data:** exclude sensitive claims and tokens from logs; never let clients inject permission claims.
+10. **Prevent races:** do critical operations check permissions close to write time with proper concurrency controls?
+11. **Test mid-session changes:** did you test user locking, tenant switching, and role/grant revocation while tokens remain valid and across refreshes?
+12. **Observe:** can you measure propagation time from revocation to rejection across all services and diagnose cache/replication lag?
 
-**Kết luận:** Claim là **khẳng định trong một ngữ cảnh và thời điểm**, không phải bảo đảm rằng hệ thống nguồn chưa thay đổi. `iat`, `nbf` và `exp` giúp kiểm soát thời gian của token; chữ ký, `iss` và `aud` giúp kiểm tra nguồn tin cậy và nơi token được chấp nhận; `scope` giới hạn phạm vi được cấp. Với hành động phụ thuộc **quyền hoặc dữ liệu hiện hành**, resource server còn phải áp dụng cơ chế **policy check, thu hồi, version, introspection và cache phù hợp**. Chính việc phân biệt **token còn hợp lệ** với **quyền vẫn còn hợp lệ** mới ngăn được lỗi bảo mật do stale claims.
+**Conclusion:** A claim is an **assertion in a specific context and moment**, not a guarantee that the originating system has remained unchanged. `iat`, `nbf`, and `exp` govern token timing; signatures, `iss`, and `aud` verify trusted provenance and intended recipients; `scope` bounds granted capabilities. For actions depending on **current permissions or live data**, the resource server must also enforce **policy checks, revocation, versioning, introspection, and proper caching**. Distinguishing **"token is still valid"** from **"permissions are still valid"** is what prevents security vulnerabilities caused by stale claims.
 
-## Tài liệu chuẩn để tìm hiểu thêm
+## Standards for Further Reading
 
-- **RFC 7519 — JSON Web Token (JWT):** các registered claims `iat`, `nbf`, `exp`, `iss`, `sub`, `aud` và `jti`.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** mô hình claims, xác minh JWT access token tại resource server.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** trạng thái và metadata token được resource server tra cứu.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** cơ chế yêu cầu thu hồi token tại authorization server và các giới hạn liên quan.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** access token, refresh token và phạm vi ủy quyền.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** hướng dẫn bảo vệ access/refresh token và xử lý rủi ro OAuth.
-- **OpenID Connect Core:** ID token, `auth_time`, `max_age` và các ngữ nghĩa xác thực OIDC.
+- **RFC 7519 — JSON Web Token (JWT):** registered claims `iat`, `nbf`, `exp`, `iss`, `sub`, `aud`, and `jti`.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** claim models and JWT access token validation at resource servers.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** token state and metadata looked up by resource servers.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** requesting token revocation at authorization servers and related limits.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** access tokens, refresh tokens, and authorization scopes.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** protecting access/refresh tokens and handling OAuth risks.
+- **OpenID Connect Core:** ID tokens, `auth_time`, `max_age`, and OIDC authentication semantics.

@@ -1,44 +1,44 @@
-# Actor và subject trong OAuth 2.0 Token Exchange
+# Actor and Subject in OAuth 2.0 Token Exchange
 
-## 1. Vì sao phải phân biệt subject và actor?
+## 1. Why distinguish subject and actor?
 
-Trong kiến trúc service-to-service, một request có thể bắt đầu từ người dùng rồi đi qua nhiều dịch vụ trước khi đến API cuối. Ví dụ Alice yêu cầu xem tồn kho của một sản phẩm. API Gateway chuyển request đến Orders API; Orders API gọi Inventory API để lấy số lượng còn lại.
+In a service-to-service architecture, a request may originate from a user and pass through multiple services before reaching the final API. For example, Alice requests to view a product's inventory. The API Gateway forwards the request to the Orders API; the Orders API calls the Inventory API to fetch remaining stock.
 
-Inventory cần trả lời hai câu hỏi riêng:
+Inventory needs to answer two separate questions:
 
-- **Subject:** quyền hoặc hành động đang được thực hiện thay mặt cho ai? Trong ví dụ, đó là Alice.
-- **Actor:** thành phần nào đang trực tiếp thực hiện hành động thay mặt subject? Ở hop này, đó có thể là Orders API.
+- **Subject:** on whose behalf is the permission or action being performed? In this example, that is Alice.
+- **Actor:** which component is directly performing the action on behalf of the subject? At this hop, that may be the Orders API.
 
-Nếu chỉ truyền `sub=alice`, Inventory biết người dùng liên quan nhưng có thể không biết service nào đã gọi nó. Nếu chỉ truyền `sub=orders-service`, Inventory biết workload gọi nhưng mất thông tin người dùng mà nghiệp vụ cần để kiểm tra quyền hoặc ghi audit.
+If only `sub=alice` is passed, Inventory knows the user involved but may not know which service called it. If only `sub=orders-service` is passed, Inventory knows the calling workload but loses the user information needed by business logic for authorization or auditing.
 
-OAuth 2.0 Token Exchange (RFC 8693) cung cấp cách biểu diễn và trao đổi token để Authorization Server (AS) có thể phát hành token cho resource đích, đồng thời giữ được ngữ nghĩa **subject và actor** khi chính sách cho phép.
+OAuth 2.0 Token Exchange (RFC 8693) provides a way to represent and exchange tokens so that the Authorization Server (AS) can issue a token for the target resource while preserving **subject and actor** semantics when permitted by policy.
 
-Bài học này tập trung vào `subject_token`, `actor_token`, claim `sub`, `act` và `may_act`; phân biệt delegation với impersonation; và cách resource server dùng các thông tin đó để ra quyết định an toàn.
+This lesson focuses on `subject_token`, `actor_token`, and the `sub`, `act`, and `may_act` claims; distinguishing delegation from impersonation; and how resource servers use this information to make secure decisions.
 
-## 2. Định nghĩa subject, actor và OAuth client
+## 2. Defining subject, actor, and OAuth client
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| **Subject** | Token đang đại diện cho ai hoặc chủ thể nào? | Người dùng Alice (`user-123`) |
-| **Actor** | Ai đang hành động thay mặt subject? | `orders-service` |
-| **OAuth client** | Client nào đã gửi yêu cầu đến token endpoint và được AS xác thực? | `orders-service-client` |
-| **Resource server** | API nào sẽ nhận và sử dụng token được cấp? | `inventory-api` |
-| **Authorization Server** | Bên xác thực, áp dụng policy và phát token? | `https://auth.example.test` |
+| **Subject** | Who or which principal does the token represent? | User Alice (`user-123`) |
+| **Actor** | Who is acting on behalf of the subject? | `orders-service` |
+| **OAuth client** | Which client sent the request to the token endpoint and was authenticated by the AS? | `orders-service-client` |
+| **Resource server** | Which API will receive and consume the issued token? | `inventory-api` |
+| **Authorization Server** | Which party authenticates, applies policy, and issues tokens? | `https://auth.example.test` |
 
-Các vai trò có thể trùng nhau về mặt triển khai nhưng không đồng nghĩa về mặt bảo mật:
+These roles may overlap in deployment, but they are not equivalent in security semantics:
 
-- OAuth client là danh tính của ứng dụng đang gọi token endpoint. Nó được xác thực bằng client secret, `private_key_jwt`, mTLS hoặc phương thức được AS hỗ trợ.
-- Actor là bên đang thực hiện hành động thay mặt subject trong ngữ cảnh delegation. Actor có thể được xác định qua `actor_token`, qua danh tính client đã xác thực hoặc nguồn khác mà AS tin cậy.
-- Subject là chủ thể mà token đại diện. Subject có thể là người dùng, service account hoặc một principal khác, tùy token và chính sách.
-- Resource server là bên nhận token. Nó phải kiểm tra token dành cho chính mình và kiểm tra quyền trên tài nguyên cụ thể.
+- **OAuth client** is the identity of the application calling the token endpoint. It is authenticated via client secret, `private_key_jwt`, mTLS, or a method supported by the AS.
+- **Actor** is the party performing the action on behalf of the subject in a delegation context. The actor may be identified via `actor_token`, the authenticated client identity, or another source trusted by the AS.
+- **Subject** is the principal represented by the token. The subject can be a user, service account, or another principal, depending on the token and policy.
+- **Resource server** is the token recipient. It must verify that the token is intended for itself and check permissions on the specific resource.
 
-Không được mặc định `client_id`, `sub` và `act.sub` luôn là cùng một giá trị. Chúng trả lời các câu hỏi khác nhau.
+Do not assume `client_id`, `sub`, and `act.sub` are always the same value. They answer different questions.
 
-## 3. Mô hình delegation: người dùng và service cùng xuất hiện
+## 3. Delegation model: user and service appear together
 
-Giả sử Alice đã được cấp access token để gọi Orders API. Orders cần gọi Inventory API thay mặt Alice, nhưng Inventory chỉ chấp nhận token có audience `api://inventory`.
+Suppose Alice has been issued an access token to call the Orders API. Orders needs to call the Inventory API on Alice's behalf, but Inventory only accepts tokens with audience `api://inventory`.
 
-Luồng delegation có thể diễn ra như sau:
+The delegation flow can proceed as follows:
 
 ```
 sequenceDiagram
@@ -47,36 +47,36 @@ sequenceDiagram
     participant O as Orders API
     participant AS as Authorization Server
     participant I as Inventory API
-    U->>G: Request + access token của Alice
-    G->>O: Chuyển request sau khi xác thực
+    U->>G: Request + Alice's access token
+    G->>O: Forward request after authentication
     O->>AS: Token Exchange: subject token + actor identity
-    AS->>AS: Xác minh subject, actor và policy delegation
-    AS-->>O: Token mới aud=inventory, sub=Alice, act=Orders
-    O->>I: Request + access token mới
-    I->>I: Xác minh issuer, aud, sub, act, scope và quyền
-    I-->>O: Kết quả
+    AS->>AS: Verify subject, actor, and delegation policy
+    AS-->>O: New token aud=inventory, sub=Alice, act=Orders
+    O->>I: Request + new access token
+    I->>I: Verify issuer, aud, sub, act, scope, and permissions
+    I-->>O: Result
     O-->>G: Response
     G-->>U: Response
 ```
 
-Token mới có thể thể hiện:
+The new token can express:
 
-- `sub=user-123`: Alice là subject.
-- `act.sub=orders-service`: Orders API là actor đang thực hiện request thay mặt Alice.
-- `aud=api://inventory`: token dành cho Inventory API.
-- `scope=inventory:read`: quyền được AS cấp cho thao tác đọc tồn kho.
+- `sub=user-123`: Alice is the subject.
+- `act.sub=orders-service`: Orders API is the actor executing the request on Alice's behalf.
+- `aud=api://inventory`: the token is intended for the Inventory API.
+- `scope=inventory:read`: the permission granted by the AS for reading inventory.
 
-Nhờ đó Inventory có thể kiểm tra cả quyền của Alice lẫn quyền/điều kiện của Orders service. Token exchange không tự động cho Alice hoặc Orders thêm quyền; AS chỉ cấp những quyền mà policy cho phép.
+This allows Inventory to evaluate both Alice's permissions and the permissions/conditions of the Orders service. Token exchange does not automatically grant Alice or Orders additional permissions; the AS only grants permissions allowed by policy.
 
-## 4. Impersonation khác delegation như thế nào?
+## 4. How does impersonation differ from delegation?
 
-RFC 8693 phân biệt hai mô hình quan trọng:
+RFC 8693 distinguishes two important models:
 
-### 4.1. Impersonation — hành động như subject
+### 4.1. Impersonation — acting as the subject
 
-Trong impersonation, client được phép hành động như subject. Resource server nhận token có subject là Alice và thường không được thông báo actor nào đã thực hiện việc impersonation thông qua claim `act`.
+In impersonation, a client is permitted to act as the subject. The resource server receives a token whose subject is Alice and is typically not informed via an `act` claim which actor performed the impersonation.
 
-Ví dụ token:
+Example token:
 
 ```
 {
@@ -89,15 +89,15 @@ Ví dụ token:
 }
 ```
 
-Token cho thấy subject là Alice và client ID có thể cho biết client đã yêu cầu token. Tuy nhiên `client_id` không tự động mang ngữ nghĩa actor delegation. Nếu API chỉ dựa vào `sub`, nó có thể không phân biệt được người dùng tự gọi API hay một service đang impersonate người dùng.
+The token shows Alice as the subject and `client_id` may indicate which client requested the token. However, `client_id` does not automatically carry actor delegation semantics. If an API relies solely on `sub`, it may not distinguish whether the user called the API directly or a service is impersonating the user.
 
-Impersonation chỉ phù hợp khi hệ thống có cơ chế cho phép rõ ràng, giới hạn đối tượng được impersonate, scope, audience, thời hạn và audit. Không cho service tự gửi `sub=admin` rồi xem đó là bằng chứng quyền admin.
+Impersonation is only appropriate when the system has explicit authorization controls, restricts who may be impersonated, bounds scope, audience, and lifetime, and maintains auditing. Never let a service send `sub=admin` and treat it as proof of admin privilege.
 
-### 4.2. Delegation — actor hành động thay mặt subject
+### 4.2. Delegation — actor acting on behalf of the subject
 
-Trong delegation, token thể hiện subject và actor riêng biệt. Resource server biết ai là chủ thể được đại diện và ai là bên đang thực hiện hành động.
+In delegation, the token expresses the subject and actor separately. The resource server knows who the represented subject is and who is performing the action.
 
-Ví dụ:
+Example:
 
 ```
 {
@@ -113,39 +113,39 @@ Ví dụ:
 }
 ```
 
-Ở đây:
+Here:
 
-- `sub` xác định Alice.
-- `act.sub` xác định Orders service là actor.
-- `client_id` xác định OAuth client đã yêu cầu token; nó có thể trùng với actor trong ví dụ, nhưng không nên gộp hai khái niệm.
-- `aud` xác định Inventory API là resource được phép nhận token.
+- `sub` identifies Alice.
+- `act.sub` identifies Orders service as the actor.
+- `client_id` identifies the OAuth client that requested the token; it happens to align with the actor in the example, but the two concepts should not be conflated.
+- `aud` identifies Inventory API as the resource permitted to receive the token.
 
-Delegation hữu ích khi resource server cần policy kiểu: Alice có quyền đọc sản phẩm này, nhưng chỉ các workload được phê duyệt mới được gọi Inventory thay mặt Alice.
+Delegation is useful when a resource server needs policies such as: Alice has permission to read this product, but only approved workloads may call Inventory on Alice's behalf.
 
-### 4.3. Bảng so sánh
+### 4.3. Comparison table
 
-| Tiêu chí | Impersonation | Delegation |
+| Criterion | Impersonation | Delegation |
 | --- | --- | --- |
-| Subject trong token | Chủ thể được impersonate | Chủ thể được đại diện |
-| Actor có được biểu diễn rõ? | Thường không qua claim `act` | Có thể được biểu diễn bằng claim `act` |
-| Resource server phân biệt ai thực thi | Khó hơn nếu chỉ có subject | Có thể kiểm tra subject và actor |
-| Audit | Cần nguồn audit bổ sung để biết bên impersonate | Có thể ghi nhận subject và actor từ token đã xác thực |
-| Rủi ro | Dễ mất dấu actor và khó điều tra hành động giả danh | Cần policy rõ cho cả subject và actor |
-| Khi phù hợp | Chỉ khi nghiệp vụ yêu cầu hành động như chính subject và có kiểm soát chặt | Khi một service thực hiện thao tác thay mặt người dùng/service khác |
+| Subject in token | Principal being impersonated | Principal being represented |
+| Is actor explicitly represented? | Usually not via the `act` claim | Can be represented using the `act` claim |
+| Resource server distinguishes executor | Harder if only subject is present | Can check both subject and actor |
+| Audit | Requires additional audit sources to know who impersonated | Can record subject and actor from the verified token |
+| Risk | Easy to lose track of the actor and hard to investigate spoofed actions | Requires clear policies for both subject and actor |
+| When appropriate | Only when business logic requires acting as the subject itself with strict controls | When a service performs operations on behalf of another user/service |
 
-Không có mô hình nào tự động an toàn. Việc lựa chọn phải phù hợp nghiệp vụ, AS và khả năng resource server kiểm tra.
+Neither model is automatically secure. The choice must fit business requirements, the AS, and resource server verification capabilities.
 
-## 5. Các claim `sub`, `act`, `may_act` và `client_id`
+## 5. Claims `sub`, `act`, `may_act`, and `client_id`
 
-### 5.1. `sub`: chủ thể được đại diện
+### 5.1. `sub`: represented subject
 
-`sub` là subject của token. Trong delegation, `sub` thường giữ danh tính của chủ thể ban đầu, chẳng hạn Alice. Resource server không được suy ra quyền chỉ từ `sub`; nó phải xác thực token và áp dụng policy đối với thao tác, tenant và tài nguyên cụ thể.
+`sub` is the subject of the token. In delegation, `sub` typically retains the identity of the original principal, such as Alice. The resource server must not infer permissions solely from `sub`; it must validate the token and apply policy to the specific operation, tenant, and resource.
 
-Subject không bắt buộc luôn là con người. Một token có thể đại diện cho service account hoặc workload nếu AS và hợp đồng token quy định như vậy.
+A subject does not have to be human. A token can represent a service account or workload if defined by the AS and token contract.
 
-### 5.2. `act`: actor đang hành động
+### 5.2. `act`: acting actor
 
-Claim `act` được RFC 8693 định nghĩa để biểu diễn actor trong ngữ cảnh delegation. Nó là một JSON object; trường `sub` bên trong xác định actor.
+The `act` claim is defined by RFC 8693 to represent the actor in a delegation context. It is a JSON object; the `sub` field inside identifies the actor.
 
 ```
 {
@@ -156,13 +156,13 @@ Claim `act` được RFC 8693 định nghĩa để biểu diễn actor trong ng�
 }
 ```
 
-`act` phải được đọc sau khi token được xác thực. Client không thể tự thêm hoặc sửa claim `act` trong JWT rồi mong resource server tin; sửa payload làm chữ ký không còn hợp lệ.
+`act` must be read only after the token is validated. A client cannot add or edit the `act` claim in a JWT and expect the resource server to trust it; modifying the payload invalidates the signature.
 
-### 5.3. Delegation chain: actor lồng nhau
+### 5.3. Delegation chain: nested actors
 
-Một actor có thể đã nhận quyền từ một actor khác. RFC 8693 cho phép claim `act` chứa một claim `act` lồng nhau để thể hiện chuỗi delegation. Actor ở cấp ngoài cùng là actor hiện tại; các actor lồng bên trong thể hiện các bước trước đó trong chuỗi.
+An actor may itself have received authority from another actor. RFC 8693 allows an `act` claim to contain a nested `act` claim to express a delegation chain. The outermost actor is the current actor; nested actors inside represent prior steps in the chain.
 
-Ví dụ:
+Example:
 
 ```
 {
@@ -181,17 +181,17 @@ Ví dụ:
 }
 ```
 
-Cách đọc từ ngoài vào trong:
+Reading from outside in:
 
-1. `inventory-facade` là actor hiện tại đang gọi Inventory.
-2. `orders-service` là actor trước đó đã ủy quyền/khởi tạo bước kế tiếp.
-3. `api-gateway` là actor ở bước trước nữa trong chuỗi.
+1. `inventory-facade` is the current actor calling Inventory.
+2. `orders-service` is the prior actor that delegated/initiated the next step.
+3. `api-gateway` is the actor at the step before that in the chain.
 
-Không nên mặc định mọi AS đều giữ toàn bộ chuỗi actor. AS có thể rút gọn hoặc chỉ phát những thông tin được policy cho phép. Resource server phải hiểu đúng hợp đồng token và giới hạn độ sâu/độ dài nếu xử lý chuỗi lồng nhau.
+Do not assume every AS preserves the entire actor chain. An AS may truncate it or emit only the information allowed by policy. Resource servers must understand the token contract and bound depth/length when processing nested chains.
 
-### 5.4. `may_act`: ai có thể được phép hành động thay mặt subject?
+### 5.4. `may_act`: who may be permitted to act on behalf of the subject?
 
-RFC 8693 mô tả claim `may_act` như một cách biểu thị bên có thể được phép hành động thay mặt subject. Ví dụ subject token có thể mang thông tin:
+RFC 8693 describes the `may_act` claim as a way to indicate a party that may be permitted to act on behalf of the subject. For example, a subject token may carry:
 
 ```
 {
@@ -202,41 +202,41 @@ RFC 8693 mô tả claim `may_act` như một cách biểu thị bên có thể �
 }
 ```
 
-Claim này có thể giúp AS xác định hoặc kiểm tra khả năng delegation. Tuy nhiên, **`may_act` không phải giấy phép tự động để actor lấy mọi token hoặc mọi scope**. AS vẫn phải kiểm tra client authentication, actor identity, audience, scope, policy hiện hành, trạng thái subject và ngữ cảnh yêu cầu. Resource server cũng không được dùng `may_act` như thay thế cho việc xác minh claim `act` trong token đầu ra.
+This claim can help the AS determine or verify delegation eligibility. However, **`may_act` is not an automatic license for an actor to obtain any token or any scope**. The AS must still verify client authentication, actor identity, audience, scope, active policy, subject status, and request context. Resource servers must also never use `may_act` as a substitute for verifying the `act` claim in the output token.
 
-Phân biệt:
+Summary distinction:
 
-| Claim | Ý nghĩa |
+| Claim | Meaning |
 | --- | --- |
-| `sub` | Chủ thể mà token đại diện |
-| `act` | Actor hiện tại đang hành động thay mặt subject trong token được cấp |
-| `may_act` | Thông tin về actor có thể được phép hành động thay mặt subject, theo policy AS |
-| `client_id` | OAuth client đã yêu cầu token |
-| `aud` | Resource server mà token được dành cho |
+| `sub` | Principal represented by the token |
+| `act` | Current actor acting on behalf of the subject in the issued token |
+| `may_act` | Information about an actor potentially permitted to act on behalf of the subject, per AS policy |
+| `client_id` | OAuth client that requested the token |
+| `aud` | Resource server for which the token is intended |
 
-## 6. Token Exchange request: subject token và actor token
+## 6. Token Exchange request: subject token and actor token
 
-RFC 8693 định nghĩa Token Exchange Grant với grant type:
+RFC 8693 defines the Token Exchange Grant with grant type:
 
 ```
 urn:ietf:params:oauth:grant-type:token-exchange
 ```
 
-Các tham số chính:
+Key parameters:
 
-| Tham số | Bắt buộc? | Vai trò |
+| Parameter | Required? | Role |
 | --- | --- | --- |
-| `grant_type` | Có | Xác định Token Exchange Grant |
-| `subject_token` | Có | Token/assertion đại diện cho subject |
-| `subject_token_type` | Có | Loại của subject token |
-| `actor_token` | Không | Token/assertion đại diện cho actor nếu cần |
-| `actor_token_type` | Khi có `actor_token` | Loại của actor token |
-| `requested_token_type` | Không | Loại token đầu ra mong muốn; access token là lựa chọn mặc định theo quy định |
-| `audience` | Không | Resource/audience mong muốn |
-| `resource` | Không | URI resource đích theo cơ chế resource indicators |
-| `scope` | Không | Scope mong muốn cho token mới |
+| `grant_type` | Yes | Identifies the Token Exchange Grant |
+| `subject_token` | Yes | Token/assertion representing the subject |
+| `subject_token_type` | Yes | Type of the subject token |
+| `actor_token` | No | Token/assertion representing the actor if needed |
+| `actor_token_type` | When `actor_token` is present | Type of the actor token |
+| `requested_token_type` | No | Desired output token type; access token is the default per spec |
+| `audience` | No | Desired resource/audience |
+| `resource` | No | Target resource URI per Resource Indicators |
+| `scope` | No | Desired scope for the new token |
 
-Một request minh họa:
+Illustrative request:
 
 ```
 POST /oauth2/token HTTP/1.1
@@ -254,17 +254,17 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 &scope=inventory:read
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `subject_token` chứng minh danh tính subject theo loại token AS chấp nhận.
-- `actor_token` chứng minh danh tính actor nếu flow cần một bằng chứng riêng cho actor.
-- Client authentication xác định client đang gọi token endpoint. Nó là một lớp xác thực riêng, không tự động thay thế `subject_token` hay `actor_token`.
-- `audience` yêu cầu token mới dành cho Inventory API.
-- `scope` yêu cầu quyền tối thiểu cần cho thao tác.
+- `subject_token` proves the subject's identity in a token type accepted by the AS.
+- `actor_token` proves the actor's identity if the flow requires separate proof for the actor.
+- Client authentication identifies the client calling the token endpoint. It is a separate authentication layer and does not automatically replace `subject_token` or `actor_token`.
+- `audience` requests a new token for the Inventory API.
+- `scope` requests the minimum permissions needed for the operation.
 
-AS có thể từ chối nếu không tin issuer của subject token, actor token sai, client không được phép exchange, actor không được phép đại diện subject, resource không hợp lệ hoặc scope vượt quá policy. Token exchange không phải cách “nâng cấp” token tùy ý.
+The AS can deny if it does not trust the subject token's issuer, the actor token is invalid, the client is not permitted to exchange, the actor is not permitted to represent the subject, the resource is invalid, or the scope exceeds policy. Token exchange is not a way to arbitrarily "upgrade" a token.
 
-Phản hồi thành công minh họa:
+Illustrative success response:
 
 ```
 HTTP/1.1 200 OK
@@ -281,25 +281,25 @@ Pragma: no-cache
 }
 ```
 
-Các trường phản hồi thực tế tùy loại token và AS; `issued_token_type` cho biết loại token đã phát hành. Client cần bảo vệ token mới như credential, chỉ gửi đến resource được cấp và không log giá trị token.
+Actual response fields depend on token type and AS; `issued_token_type` indicates the type of token issued. The client must protect the new token as a credential, send it only to the granted resource, and never log the token value.
 
-## 7. AS phải xác minh điều gì trước khi phát token?
+## 7. What must the AS verify before issuing a token?
 
-Token Exchange không bắt buộc AS phải phát token chỉ vì request đúng cú pháp. AS cần có policy rõ ràng cho từng client, subject, actor, resource và scope.
+Token Exchange does not require the AS to issue a token simply because the request is syntactically valid. The AS needs explicit policies for each client, subject, actor, resource, and scope.
 
-Một quy trình quyết định có thể gồm:
+A decision pipeline can include:
 
-1. Xác thực OAuth client đang gọi token endpoint bằng phương thức đã đăng ký.
-2. Kiểm tra grant type và quyền của client được phép dùng Token Exchange.
-3. Xác minh `subject_token`: chữ ký/introspection, issuer, audience phù hợp với AS hoặc trust relationship, hạn, trạng thái và token type.
-4. Nếu có `actor_token`, xác minh actor token tương tự và xác định chính xác actor.
-5. Kiểm tra quan hệ subject–actor: actor có được phép đại diện subject không, có `may_act` hay policy delegation tương ứng không, có bị cấm theo tenant/đối tượng không.
-6. Xác định audience/resource đích; chỉ phát token cho API mà client/actor được phép truy cập.
-7. Tính scope/quyền đầu ra theo principle of least privilege; không tự động hợp nhất mọi scope từ subject token và actor token.
-8. Đặt TTL, token type, sender constraint và claims phù hợp.
-9. Phát token có chữ ký hoặc cơ chế bảo vệ được resource server tin cậy; audit quyết định cấp phát mà không lưu token nguyên văn.
+1. Authenticate the OAuth client calling the token endpoint using its registered method.
+2. Verify the grant type and the client's permission to use Token Exchange.
+3. Verify `subject_token`: signature/introspection, issuer, audience compatible with the AS or trust relationship, expiration, status, and token type.
+4. If `actor_token` is present, verify the actor token similarly and accurately determine the actor.
+5. Check the subject–actor relationship: is the actor allowed to represent the subject, is there a matching `may_act` or delegation policy, is it blocked by tenant/target?
+6. Determine target audience/resource; issue tokens only for APIs the client/actor is permitted to access.
+7. Compute output scope/permissions per the principle of least privilege; do not automatically union all scopes from the subject token and actor token.
+8. Set appropriate TTL, token type, sender constraints, and claims.
+9. Issue a signed token or one protected by mechanisms trusted by the resource server; audit the issuance decision without storing raw tokens.
 
-Mô hình quyền hiệu lực có thể hình dung là giao của các giới hạn liên quan:
+The effective permission model can be envisioned as the intersection of relevant constraints:
 
 \[
 P_{\text{effective}} \subseteq
@@ -309,22 +309,22 @@ P_{\text{client}} \cap
 P_{\text{resource-policy}}
 \]
 
-Đây là mô hình tư duy về **giới hạn quyền**, không phải công thức bắt buộc của RFC. AS có thể áp dụng policy phức tạp hơn, nhưng không nên phát quyền rộng hơn mọi ràng buộc có liên quan.
+This is a mental model of **permission bounds**, not a mandatory formula from the RFC. An AS may apply more complex policies, but should never grant broader permissions than all relevant constraints allow.
 
-## 8. Resource server kiểm tra subject và actor như thế nào?
+## 8. How does the resource server verify subject and actor?
 
-Inventory API nhận access token mới phải xác thực token trước khi dùng bất kỳ claim nào:
+The Inventory API receiving the new access token must validate the token before using any claim:
 
-- Kiểm issuer `iss` và chữ ký/khóa hoặc introspection.
-- Kiểm audience có đúng `api://inventory`.
-- Kiểm token type và các mốc `exp`, `nbf` cần thiết.
-- Kiểm scope `inventory:read`.
-- Đọc `sub` để biết subject được đại diện.
-- Đọc `act.sub` để xác định actor nếu token theo mô hình delegation.
-- Kiểm policy actor có được phép thực hiện thao tác này trên resource/tenant cụ thể không.
-- Ghi audit subject, actor, hành động, resource và kết quả theo dữ liệu đã xác thực.
+- Check issuer `iss` and signature/key or introspection.
+- Check that audience matches `api://inventory`.
+- Check token type and required `exp`, `nbf` bounds.
+- Check scope `inventory:read`.
+- Read `sub` to identify the represented subject.
+- Read `act.sub` to identify the actor if the token uses the delegation model.
+- Check policy on whether the actor is allowed to perform this operation on the specific resource/tenant.
+- Audit subject, actor, action, resource, and outcome using verified data.
 
-Ví dụ quyết định:
+Decision example:
 
 ```
 token = verifyAccessToken(request)
@@ -343,22 +343,22 @@ require tenantPolicyAllows(subject, actor, requestedTenant)
 return inventory.read(requestedItem)
 ```
 
-Đây là pseudocode; các hàm kiểm tra phải dựa trên dữ liệu xác thực và policy thật. Nếu token không có `act`, API không được tự suy actor từ header do client gửi. Policy có thể chấp nhận token không có actor claim trong một số luồng service hoặc impersonation, nhưng phải phân biệt rõ trường hợp đó.
+This is pseudocode; the checks must rely on verified data and real policy. If the token lacks `act`, the API must not infer an actor from a client-sent header. Policy may accept tokens without an actor claim in certain service or impersonation flows, but those cases must be clearly distinguished.
 
-**Audience và scope vẫn độc lập với subject/actor:**
+**Audience and scope remain independent of subject/actor:**
 
-- `sub` trả lời “đại diện cho ai?”
-- `act` trả lời “ai đang hành động thay mặt?”
-- `aud` trả lời “token dành cho API nào?”
-- `scope` trả lời “token cho phép loại hành động nào?”
+- `sub` answers "who is being represented?"
+- `act` answers "who is acting on behalf of them?"
+- `aud` answers "which API is this token for?"
+- `scope` answers "what types of actions does this token allow?"
 
-Đúng subject và actor nhưng sai audience vẫn phải bị từ chối. Đúng audience nhưng thiếu scope hoặc quyền đối tượng cũng phải bị từ chối.
+Correct subject and actor with the wrong audience must still be rejected. Correct audience with missing scope or object-level permission must also be rejected.
 
-## 9. Token exchange qua nhiều service: giữ đúng chuỗi actor
+## 9. Multi-service token exchange: preserving the actor chain accurately
 
-Một request có thể qua Gateway → Orders → Inventory → Warehouse. Khi mỗi service tiếp tục ủy quyền, AS có thể phát token với chuỗi actor lồng nhau nếu policy và định dạng cho phép.
+A request may travel Gateway → Orders → Inventory → Warehouse. As each service delegates further, the AS may issue tokens with a nested actor chain if permitted by policy and format.
 
-Ví dụ token gửi tới Warehouse:
+Example token sent to Warehouse:
 
 ```
 {
@@ -379,139 +379,139 @@ Ví dụ token gửi tới Warehouse:
 }
 ```
 
-Warehouse nhìn thấy actor hiện tại là Inventory service và có thể xem các actor trước đó theo chuỗi. Tuy nhiên, không nên biến chuỗi actor thành một danh sách tùy ý do client gửi. Mỗi bước phải được AS xác minh và phát hành theo policy.
+Warehouse sees the current actor as Inventory service and can inspect prior actors along the chain. However, do not turn the actor chain into an arbitrary list supplied by the client. Every step must be verified and issued by the AS according to policy.
 
-Khi chuỗi delegation dài, cần cân nhắc:
+When delegation chains grow long, consider:
 
-- Giới hạn số lần exchange và độ sâu `act`.
-- Chỉ giữ thông tin actor cần cho authorization/audit.
-- Tránh đưa dữ liệu cá nhân không cần thiết vào token.
-- Đặt TTL phù hợp và scope giảm dần theo từng resource.
-- Ngăn một actor tự đưa chính mình vào chuỗi hoặc thay đổi thứ tự actor.
-- Xác định service nào được phép exchange tiếp và resource nào được phép nhận token.
+- Limiting the number of exchanges and `act` depth.
+- Retaining only actor information needed for authorization/auditing.
+- Avoiding unnecessary personal data inside tokens.
+- Setting appropriate TTLs and progressively narrowing scopes per resource.
+- Preventing an actor from inserting itself or altering actor order.
+- Defining which services are allowed to exchange further and which resources may receive tokens.
 
-Không phải mọi hệ thống đều cần giữ toàn bộ chuỗi. Một số hệ thống ghi lịch sử delegation trong audit store và chỉ đưa actor hiện tại vào token. Cần bảo đảm audit store có thể liên kết an toàn với request/token mà không làm mất khả năng điều tra.
+Not every system needs to keep the entire chain inside the token. Some systems record delegation history in an audit store and include only the current actor in the token. Ensure the audit store can securely correlate requests/tokens without losing investigative visibility.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đồng nhất `sub` với actor | Mất thông tin ai đang thực thi thay mặt subject | Dùng `act` khi token cần thể hiện delegation |
-| Đồng nhất `client_id` với `act.sub` | Nhầm client gọi AS với actor trong ngữ cảnh delegation | Xác định actor theo actor token hoặc policy AS |
-| Tin `may_act` như quyền đã được cấp | Actor có thể được cấp quyền vượt policy | AS phải kiểm tra quan hệ và ngữ cảnh hiện hành |
-| Client tự thêm `act` hoặc `sub` vào JWT | Giả mạo danh tính nếu resource server chỉ decode token | Xác thực chữ ký/issuer/audience; không tin payload chưa verify |
-| Exchange token sang audience bất kỳ | Token bị dùng sai resource | Allowlist resource/audience theo client và actor |
-| Hợp nhất scope của subject và actor | Quyền đầu ra có thể rộng hơn giới hạn của một bên | Tính quyền theo policy giao và least privilege |
-| Dùng token của Orders cho Inventory | Cross-service token substitution | Exchange token mới có audience Inventory |
-| Không giới hạn actor chain | Token phình to, khó audit, tăng bề mặt tấn công | Giới hạn độ sâu và giữ thông tin cần thiết |
-| Gửi subject/actor token vào log | Rò rỉ credential có thể dùng lại | Redact token, chỉ log metadata an toàn |
-| Dùng ID token thay subject access token | Nhầm mục đích OIDC và OAuth access token | Chỉ nhận loại token AS đã cấu hình cho exchange |
-| Không kiểm tra quyền tài nguyên | Scope hợp lệ nhưng vẫn truy cập dữ liệu ngoài phạm vi | Authorization theo subject, actor, tenant và resource |
-| Fallback sang impersonation khi delegation lỗi | Mất dấu actor và có thể vượt quyền | Fail closed; sửa policy hoặc flow exchange |
+| Equating `sub` with actor | Loses information on who is executing on behalf of the subject | Use `act` when the token needs to express delegation |
+| Equating `client_id` with `act.sub` | Conflates the AS-calling client with the actor in a delegation context | Determine actor from actor token or AS policy |
+| Trusting `may_act` as already-granted permission | Actor may receive permissions exceeding policy | AS must verify the relationship and current context |
+| Client self-adding `act` or `sub` to JWT | Identity spoofing if the resource server only decodes tokens | Verify signature/issuer/audience; never trust unverified payloads |
+| Exchanging a token to an arbitrary audience | Token used against the wrong resource | Allowlist resources/audiences per client and actor |
+| Unioning scopes of subject and actor | Output permissions may exceed one party's limits | Compute permissions by intersection policy and least privilege |
+| Using Orders' token for Inventory | Cross-service token substitution | Exchange for a new token with Inventory's audience |
+| Unbounded actor chain | Token bloat, hard to audit, larger attack surface | Limit depth and retain only necessary information |
+| Logging subject/actor tokens | Leakage of reusable credentials | Redact tokens, log only safe metadata |
+| Using an ID token as a subject access token | Conflates OIDC login proof with OAuth API access token | Accept only token types configured at the AS for exchange |
+| Skipping resource-level authorization | Valid scope still permits out-of-bounds data access | Authorize by subject, actor, tenant, and resource |
+| Falling back to impersonation when delegation fails | Loses actor trail and risks privilege escalation | Fail closed; fix policy or exchange flow |
 
-## 11. Bảo vệ token exchange trước replay và đánh cắp
+## 11. Protecting token exchange against replay and theft
 
-`subject_token` và `actor_token` đều là credential. Nếu bị lộ, chúng có thể bị dùng để yêu cầu token mới nếu AS chấp nhận chúng và client có quyền exchange.
+Both `subject_token` and `actor_token` are credentials. If leaked, they can be used to request new tokens if the AS accepts them and a client has exchange privileges.
 
-Các biện pháp cần có:
+Required controls:
 
-- **TLS:** bảo vệ token endpoint và API đích; xác minh chứng chỉ server.
-- **Client authentication:** xác thực client exchange; dùng secret, `private_key_jwt`, mTLS hoặc workload identity theo chính sách.
-- **Token lifetime ngắn:** access token đầu ra chỉ sống đủ lâu cho tác vụ; không cấp TTL dài chỉ để giảm số lần exchange.
-- **Audience giới hạn:** token mới chỉ dành cho resource đích.
-- **Scope tối thiểu:** không chuyển mọi scope từ token đầu vào.
-- **Sender-constrained token:** cân nhắc mTLS-bound hoặc DPoP để giảm khả năng replay bearer token.
-- **Không log token:** che `subject_token`, `actor_token`, `access_token`, client assertion và Authorization header.
-- **Replay controls:** với assertion JWT, kiểm tra `jti`, `exp`, `aud` và chống dùng lại theo policy; với access token, áp dụng TTL, revocation/introspection hoặc sender constraint khi phù hợp.
-- **Audit:** lưu client, subject, actor, audience, scope, kết quả và correlation ID; không lưu bí mật nguyên văn.
-- **Credential rotation:** quản lý vòng đời khóa/chứng chỉ/secret của actor và client; có quy trình thu hồi khi nghi bị lộ.
+- **TLS:** protect the token endpoint and target APIs; verify server certificates.
+- **Client authentication:** authenticate the exchanging client; use secrets, `private_key_jwt`, mTLS, or workload identity per policy.
+- **Short token lifetimes:** output access tokens should live only long enough for the task; do not issue long TTLs merely to reduce exchange frequency.
+- **Restricted audience:** the new token must target only the intended resource.
+- **Least-privilege scope:** do not copy all scopes from the input token.
+- **Sender-constrained tokens:** consider mTLS-bound or DPoP tokens to reduce bearer token replay risk.
+- **No token logging:** mask `subject_token`, `actor_token`, `access_token`, client assertions, and Authorization headers.
+- **Replay controls:** for JWT assertions, check `jti`, `exp`, `aud` and prevent reuse per policy; for access tokens, apply TTL, revocation/introspection, or sender constraints when appropriate.
+- **Audit:** record client, subject, actor, audience, scope, outcome, and correlation ID; never store raw secrets.
+- **Credential rotation:** manage key/certificate/secret lifecycles for actors and clients; maintain revocation procedures upon suspected compromise.
 
-Nếu AS hoặc resource server dùng JWT offline validation, token đã phát hành có thể còn được chấp nhận đến `exp` trừ khi có cơ chế thu hồi/denylist/introspection hoặc khóa ký bị vô hiệu theo policy. Token exchange không tự giải quyết vấn đề thu hồi.
+If the AS or resource server uses offline JWT validation, issued tokens may remain accepted until `exp` unless revocation/denylist/introspection is used or signing keys are invalidated per policy. Token exchange does not by itself solve revocation.
 
-## 12. HTTP lỗi và xử lý thất bại
+## 12. HTTP errors and failure handling
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible cause | Handling |
 | --- | --- | --- |
-| `invalid_client` | OAuth client xác thực thất bại | Kiểm client credential và method; không retry vô hạn |
-| `invalid_grant` | Subject/actor token không hợp lệ, hết hạn, bị thu hồi hoặc grant không được chấp nhận | Xác minh token nguồn và policy; yêu cầu xác thực/ủy quyền lại nếu cần |
-| `invalid_request` | Thiếu `subject_token_type`, `actor_token_type` hoặc tham số sai | Kiểm request theo RFC 8693 và hợp đồng AS |
-| `invalid_scope` | Scope không hợp lệ hoặc vượt quyền | Xin scope được phép; không tự nâng quyền |
-| `unauthorized_client` | Client không được phép sử dụng token exchange | Cập nhật policy/đăng ký qua quy trình quản trị |
-| `unsupported_grant_type` | AS không hỗ trợ Token Exchange Grant | Kiểm khả năng AS và cấu hình |
-| `401 invalid_token` tại resource | Token đầu ra sai, hết hạn, sai issuer/audience hoặc bị thu hồi | Invalidate đúng token và kiểm nguyên nhân |
-| `403 insufficient_scope` | Token hợp lệ nhưng thiếu quyền | Kiểm policy cấp phát và quyền tài nguyên; không refresh lặp vô hạn |
+| `invalid_client` | OAuth client authentication failed | Check client credentials and method; do not retry infinitely |
+| `invalid_grant` | Subject/actor token invalid, expired, revoked, or grant unacceptable | Verify source token and policy; require re-authentication/re-authorization if needed |
+| `invalid_request` | Missing `subject_token_type`, `actor_token_type`, or bad parameters | Validate request against RFC 8693 and AS contract |
+| `invalid_scope` | Invalid or over-privileged scope | Request only permitted scopes; never self-escalate |
+| `unauthorized_client` | Client not permitted to use the Token Exchange Grant | Update policy/registration through governance workflow |
+| `unsupported_grant_type` | AS does not support the Token Exchange Grant | Check AS capabilities and configuration |
+| `401 invalid_token` at resource | Output token wrong, expired, wrong issuer/audience, or revoked | Invalidate the right token and inspect the cause |
+| `403 insufficient_scope` | Token valid but lacks scope/permission | Check issuance policy and resource permissions; do not refresh in an infinite loop |
 
-Client nên có timeout, backoff và giới hạn retry cho token endpoint. Không fallback bằng cách gửi `subject_token` nguyên bản đến API đích nếu exchange thất bại. Nếu không lấy được token đúng audience/actor/scope, dừng thao tác và trả lỗi phù hợp.
+Clients should configure timeouts, backoff, and retry caps for the token endpoint. Never fall back to sending the original `subject_token` to the target API if exchange fails. If a token with the right audience/actor/scope cannot be obtained, stop the operation and return an appropriate error.
 
-## 13. Ví dụ nghiệp vụ: Alice xem tồn kho qua Orders
+## 13. Business example: Alice viewing inventory via Orders
 
-Giả sử:
+Assume:
 
-- Alice có quyền xem đơn hàng và tồn kho của các sản phẩm thuộc tenant của mình.
-- API Gateway xác thực access token của Alice.
-- Orders API được phép gọi Inventory thay mặt Alice.
-- Inventory chỉ nhận access token có `aud=api://inventory`, scope `inventory:read`.
+- Alice has permission to view orders and inventory for products in her tenant.
+- API Gateway validates Alice's access token.
+- Orders API is permitted to call Inventory on Alice's behalf.
+- Inventory only accepts access tokens with `aud=api://inventory` and scope `inventory:read`.
 
-Luồng đúng:
+Correct flow:
 
-1. Gateway chuyển request đến Orders sau khi xác thực token dành cho Orders.
-2. Orders kiểm tra Alice có quyền đọc đơn hàng tương ứng.
-3. Orders gọi AS bằng OAuth client identity của chính nó.
-4. Orders gửi subject token của Alice và actor token/danh tính workload theo cấu hình AS.
-5. AS kiểm tra client được phép exchange, subject hợp lệ, actor được phép đại diện subject, scope và audience phù hợp.
-6. AS phát token mới dành cho Inventory, giữ `sub=Alice`, thể hiện actor Orders qua `act` nếu dùng delegation.
-7. Inventory xác thực token, kiểm audience, scope, subject, actor và quyền đối với sản phẩm/tenant.
-8. Inventory trả kết quả; Orders tiếp tục xử lý và ghi audit.
+1. Gateway routes the request to Orders after validating a token intended for Orders.
+2. Orders verifies Alice has permission to read the corresponding order.
+3. Orders calls the AS using its own OAuth client identity.
+4. Orders sends Alice's subject token and the actor token/workload identity per AS configuration.
+5. The AS verifies the client is allowed to exchange, the subject is valid, the actor is allowed to represent the subject, and scope and audience are appropriate.
+6. The AS issues a new token for Inventory, keeping `sub=Alice` and representing actor Orders via `act` if delegation is used.
+7. Inventory validates the token, checking audience, scope, subject, actor, and permissions on the product/tenant.
+8. Inventory returns the result; Orders continues processing and records audit logs.
 
-Nếu AS chỉ hỗ trợ impersonation, token đầu ra có thể không thể hiện actor qua `act`. Khi đó cần một cơ chế audit đáng tin cậy khác để giữ dấu vết Orders đã thực thi hành động. Không được giả định chỉ vì `client_id=orders-service-client` là đủ chứng minh actor ở mọi hệ thống.
+If the AS only supports impersonation, the output token may not represent the actor via `act`. In that case, another reliable audit mechanism is needed to preserve the trail showing Orders executed the action. Do not assume `client_id=orders-service-client` alone suffices to prove the actor in every system.
 
-## 14. Checklist triển khai và kiểm thử
+## 14. Implementation and testing checklist
 
-Trước khi bật token exchange trong production, cần trả lời:
+Before enabling token exchange in production, answer:
 
-- Subject token được phát hành bởi issuer nào và AS xác minh bằng cách nào?
-- Actor được xác định bằng actor token, client authentication hay workload identity?
-- Client nào được phép exchange cho subject nào?
-- `may_act` có được dùng không, và policy nào xác minh quyền delegation?
-- Token đầu ra giữ subject, phát actor claim và audience ra sao?
-- Resource server kiểm tra `sub`, `act`, `aud`, scope và tenant như thế nào?
-- Delegation chain có được giữ không, giới hạn độ sâu và dữ liệu nào?
-- Token exchange thất bại thì hệ thống dừng hay có phương án được phê duyệt nào?
-- Token và assertion được bảo vệ, thu hồi, audit và giám sát ra sao?
+- Which issuer issued the subject token, and how does the AS verify it?
+- Is the actor determined via actor token, client authentication, or workload identity?
+- Which clients are permitted to exchange for which subjects?
+- Is `may_act` used, and which policy verifies delegation authority?
+- How does the output token preserve the subject and emit the actor claim and audience?
+- How does the resource server check `sub`, `act`, `aud`, scope, and tenant?
+- Is the delegation chain preserved, and what depth and data limits apply?
+- If token exchange fails, does the system halt or have an approved fallback?
+- How are tokens and assertions protected, revoked, audited, and monitored?
 
-Các test tối thiểu:
+Minimum tests:
 
-| Test | Đầu vào | Kết quả mong đợi |
+| Test | Input | Expected result |
 | --- | --- | --- |
-| T1 | Subject Alice hợp lệ, actor Orders được phép, audience Inventory và scope đúng | AS phát token mới theo policy |
-| T2 | Subject token hết hạn | AS từ chối exchange |
-| T3 | Actor token sai chữ ký/issuer | AS từ chối exchange |
-| T4 | Client xác thực hợp lệ nhưng không được phép exchange | AS từ chối |
-| T5 | Actor không được phép đại diện Alice | AS từ chối |
-| T6 | `may_act` chỉ cho phép Service A nhưng actor là Service B | AS từ chối theo policy |
-| T7 | Token đầu ra có `sub=Alice`, `act.sub=Orders` | Inventory phân biệt subject và actor |
-| T8 | Token đầu ra sai `aud` | Inventory từ chối |
-| T9 | Token đúng audience nhưng thiếu `inventory:read` | Inventory từ chối do thiếu scope |
-| T10 | Token bị sửa claim `act` nhưng chữ ký không hợp lệ | Resource server từ chối |
-| T11 | Actor chain vượt giới hạn cấu hình | AS từ chối hoặc rút gọn theo policy đã công bố |
-| T12 | Client gửi ID token trong khi AS chỉ chấp nhận access token làm subject token | AS từ chối loại token không phù hợp |
-| T13 | Subject có quyền đọc nhưng actor không có quyền gọi Inventory | AS/resource policy từ chối |
-| T14 | Token exchange trả `invalid_grant` | Client không fallback sang relay token sai audience |
-| T15 | Token bị phát lại từ nguồn không có sender proof hợp lệ | Bị từ chối khi sender constraint được áp dụng |
+| T1 | Valid subject Alice, permitted actor Orders, audience Inventory, and right scope | AS issues new token per policy |
+| T2 | Expired subject token | AS rejects exchange |
+| T3 | Actor token with invalid signature/issuer | AS rejects exchange |
+| T4 | Client validly authenticated but not allowed to exchange | AS rejects |
+| T5 | Actor not permitted to represent Alice | AS rejects |
+| T6 | `may_act` only permits Service A, but actor is Service B | AS rejects per policy |
+| T7 | Output token has `sub=Alice`, `act.sub=Orders` | Inventory distinguishes subject and actor |
+| T8 | Output token has wrong `aud` | Inventory rejects |
+| T9 | Token has right audience but lacks `inventory:read` | Inventory rejects due to missing scope |
+| T10 | Token has edited `act` claim with invalid signature | Resource server rejects |
+| T11 | Actor chain exceeds configured limit | AS rejects or truncates per documented policy |
+| T12 | Client sends ID token while AS only accepts access tokens as subject tokens | AS rejects unsuitable token type |
+| T13 | Subject has read permission but actor lacks permission to call Inventory | AS/resource policy rejects |
+| T14 | Token exchange returns `invalid_grant` | Client does not fall back to relaying wrong-audience token |
+| T15 | Token replayed from a source without valid sender proof | Rejected when sender constraint is enforced |
 
-## 15. Ghi nhớ và chuẩn tham khảo
+## 15. Takeaways and reference standards
 
-`subject` và `actor` trả lời hai câu hỏi khác nhau. `sub` nhận diện chủ thể mà token đại diện; `act` nhận diện actor đang thực hiện hành động thay mặt subject; `may_act` có thể chỉ ra actor được phép trong ngữ cảnh policy. `client_id` nhận diện OAuth client yêu cầu token, còn `aud` nhận diện resource server được phép nhận token.
+`subject` and `actor` answer two different questions. `sub` identifies the principal represented by the token; `act` identifies the actor performing the action on behalf of the subject; `may_act` can indicate a potentially permitted actor within policy context. `client_id` identifies the OAuth client requesting the token, whereas `aud` identifies the resource server permitted to receive it.
 
-**Delegation giữ rõ cả subject và actor; impersonation thể hiện hành động như subject và thường không biểu diễn actor qua `act`.** AS phải xác minh token nguồn, client, actor, quan hệ ủy quyền, audience và scope trước khi phát token mới. Resource server phải xác minh token đầu ra và áp dụng quyền trên tài nguyên thực tế.
+**Delegation keeps both subject and actor explicit; impersonation represents acting as the subject and typically does not express the actor via `act`.** The AS must verify the source token, client, actor, delegation relationship, audience, and scope before issuing a new token. Resource servers must verify the output token and enforce authorization on actual resources.
 
-Tài liệu chuẩn để đối chiếu:
+Standards for reference:
 
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): `subject_token`, `actor_token`, `act`, `may_act`, delegation và impersonation.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth client, grant, access token và client authentication.
-- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): `iss`, `sub`, `aud`, `exp` và cấu trúc JWT.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token và xác minh phía resource server.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): xác định resource/audience khi xin token.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): xác minh trạng thái và metadata token.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): giảm rủi ro replay bằng proof-of-possession.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): thực hành bảo mật OAuth 2.0 hiện hành.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): `subject_token`, `actor_token`, `act`, `may_act`, delegation, and impersonation.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth clients, grants, access tokens, and client authentication.
+- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): `iss`, `sub`, `aud`, `exp`, and JWT structure.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and resource server verification.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): specifying resource/audience when requesting tokens.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): verifying token status and metadata.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): reducing replay risk with proof-of-possession.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): current OAuth 2.0 security best practices.

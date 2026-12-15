@@ -1,245 +1,245 @@
-# Xóa dữ liệu tạm
+# Deleting Temporary Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **dữ liệu tạm (temporary data)** trong ứng dụng, phân biệt dữ liệu tạm với dữ liệu nguồn, bản sao phục hồi, log/audit, dữ liệu dẫn xuất và dữ liệu đã hết thời hạn lưu.
-- Xác định **vì sao dữ liệu tạm được tạo**, nó cần tồn tại đến lúc nào, ai có quyền truy cập và những nơi có thể còn bản sao.
-- Thiết kế **data minimization trong lưu trữ** theo nguyên tắc: không tạo bản tạm khi không cần; nếu phải tạo thì giữ phạm vi nhỏ nhất và xóa sau khi hoàn thành mục đích.
-- Chọn cơ chế **xóa theo sự kiện, TTL (time-to-live), lịch dọn dẹp, xử lý sự cố/crash** và biện pháp xử lý ngoại lệ phù hợp với rủi ro.
-- Phân biệt **xóa tham chiếu, xóa logic, xóa vật lý và cryptographic erasure**, nhận biết giới hạn với SSD, snapshot, object versioning, cache, backup và processor.
-- Áp dụng phân loại, phân quyền, mã hóa, kiểm soát đường xuất, log an toàn, retention và bằng chứng xóa cho file tạm, database staging, hàng đợi, cloud object và pipeline AI/RAG.
-- Thiết kế quy trình dọn dẹp **idempotent, không xóa nhầm dữ liệu đang dùng hoặc đường dẫn ngoài phạm vi**, có giám sát, kiểm thử và khả năng truy vết.
+- Explain **temporary data** in applications, distinguishing it from source-of-truth data, recovery copies, logs/audits, derived data, and expired-retention data.
+- Identify **why temporary data is created**, how long it needs to exist, who has access, and where copies may reside.
+- Design **storage data minimization** based on the principles: do not create temporary copies unnecessarily; when required, keep scope minimal and delete upon purpose completion.
+- Select **event-driven deletion, TTL (time-to-live), scheduled cleanup, crash/failure handling**, and risk-appropriate exception handling mechanisms.
+- Distinguish **reference deletion, logical deletion, physical deletion, and cryptographic erasure**, recognizing limits with SSDs, snapshots, object versioning, caches, backups, and processors.
+- Apply classification, authorization, encryption, egress control, safe logging, retention, and deletion evidence to temporary files, staging databases, queues, cloud objects, and AI/RAG pipelines.
+- Design cleanup workflows that are **idempotent, prevent accidental deletion of active data or out-of-scope paths**, and support monitoring, testing, and traceability.
 
-Bài thuộc chương **Minimization lưu trữ** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mô-đun hướng đến kiểm kê, phân loại, gắn nhãn nhạy cảm, xác định mục đích/phạm vi chia sẻ, giảm thu thập và bảo vệ dữ liệu qua masking, retention, xóa, log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời. **Xóa dữ liệu tạm** là một điểm kiểm soát thiết yếu vì dữ liệu vốn chỉ cần cho vài giây hoặc vài giờ có thể vô tình tồn tại nhiều tháng trong thư mục, bucket, queue hoặc dịch vụ bên thứ ba.
+This lesson belongs to the **Storage Minimization** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. The module addresses inventorying, classification, sensitivity labeling, purpose/sharing scope definition, collection minimization, and protecting data via masking, retention, deletion, logs, copies, and test data throughout its lifecycle. **Deleting temporary data** is a critical control point because data needed for only seconds or hours can inadvertently linger for months in directories, buckets, queues, or third-party services.
 
-## 1. Dữ liệu tạm là gì?
+## 1. What Is Temporary Data?
 
-**Dữ liệu tạm** là dữ liệu được tạo, sao chép, trích xuất hoặc lưu trong một **giai đoạn trung gian** nhằm hoàn thành một công việc xác định, thay vì là bản lưu chính thức lâu dài của nghiệp vụ. Tính “tạm” phải xuất phát từ **mục đích và vòng đời đã định nghĩa**, không phải chỉ vì tên file có đuôi `.tmp` hay được lưu trong thư mục `/tmp`.
+**Temporary data** is data created, copied, extracted, or stored during an **intermediate stage** to complete a defined task, rather than serving as an authoritative long-term business record. "Temporary" must derive from a **defined purpose and lifecycle**, not merely from a `.tmp` file extension or placement in `/tmp`.
 
-Ví dụ:
+Examples:
 
-- File upload được lưu trên ổ đĩa trước khi virus scan hoặc xử lý ảnh.
-- Bản PDF trung gian khi tạo một báo cáo để người dùng tải xuống.
-- Ảnh preview/thumbnail hoặc OCR text dùng trong bước xác minh tài liệu.
-- Bản CSV export tạm tạo từ cơ sở dữ liệu có thông tin khách hàng.
-- File staging khi job ETL nhập dữ liệu từ hệ thống nguồn.
-- Bản lưu payload khi retry, hàng đợi dead-letter, cache hoặc bản snapshot xử lý lỗi.
-- Dữ liệu prompt, response, file tạm và chunk/embedding trung gian khi chạy pipeline AI/RAG.
-- Thư mục build, CI artifact hoặc dataset thử nghiệm được tạo để chạy một lần.
+- Uploaded files saved to disk prior to virus scanning or image processing.
+- Intermediate PDFs generated when building a user-downloadable report.
+- Preview/thumbnail images or OCR text used during document verification.
+- Temporary CSV exports generated from a database containing customer info.
+- Staging files created while an ETL job ingests data from source systems.
+- Payloads persisted for retries, dead-letter queues, caches, or error snapshots.
+- Prompts, responses, temp files, and intermediate chunks/embeddings in AI/RAG pipelines.
+- Build directories, CI artifacts, or single-run test datasets.
 
-**Không phải mọi dữ liệu tạo ra trong một job đều có thể xóa ngay khi job dừng.** Có trường hợp kết quả cần bàn giao, có yêu cầu đối soát hoặc nghĩa vụ lưu bằng chứng hợp lệ. Ngược lại, một file có tên `final-report.pdf` vẫn có thể chỉ là bản xuất tạm nếu bản chuẩn nằm ở nơi khác.
+**Not all data generated by a job can be deleted the instant the job stops.** Some outputs require handoff, reconciliation, or valid evidence retention. Conversely, a file named `final-report.pdf` may still be a temporary export if the authoritative record lives elsewhere.
 
-### Phân biệt các loại tài sản
+### Distinguishing Asset Types
 
-| Loại | Mục đích | Cách xác định vòng đời |
-| --- | --- | --- |
-| **Dữ liệu nguồn (source of truth)** | Phục vụ nghiệp vụ chính thức, trạng thái đáng tin cậy | Retention và điều kiện xóa theo mục đích/nghĩa vụ |
-| **Dữ liệu tạm (temporary)** | Hỗ trợ một bước xử lý, chuyển đổi hoặc vận chuyển | Xóa khi kết thúc bước hoặc hết TTL đã phê duyệt |
-| **Cache** | Tăng tốc đọc hoặc tính toán | TTL/invalidation theo nguồn và quyền; tránh giữ quá mức |
-| **Dữ liệu staging** | Trung gian giữa các pipeline/nguồn | Xóa sau xác nhận ingest/đối soát; có chính sách lỗi |
-| **Bản export/download** | Chia sẻ kết quả với người/bên nhận | Giới hạn link, thời gian sẵn có và bản lưu tại nơi phục vụ |
-| **Log/audit** | Quan sát, truy vết quyết định, điều tra sự cố | Chế độ lưu riêng, giảm payload, không mặc nhiên xóa cùng temp |
-| **Backup/snapshot** | Phục hồi dữ liệu/sự cố | Chính sách backup và xử lý sau restore riêng |
-| **Dữ liệu dẫn xuất** | OCR, summary, index, feature, report | Có thể tạm hoặc có mục đích độc lập; phải đánh giá riêng |
+| Type | Purpose | Lifecycle Determination |
+|---|---|---|
+| **Source of truth** | Serves official business workflows, authoritative state | Retention and deletion conditions by purpose/obligation |
+| **Temporary data** | Supports a processing, transformation, or transport step | Delete when step completes or approved TTL expires |
+| **Cache** | Accelerates reads or computation | TTL/invalidation aligned with source and permissions; avoid over-retention |
+| **Staging data** | Intermediate buffer between pipelines/sources | Delete after confirmed ingest/reconciliation; define failure policy |
+| **Export/download** | Shares results with users/recipients | Restrict links, availability window, and serving storage |
+| **Log/audit** | Observability, decision traceability, incident investigation | Separate retention, minimized payloads, never blindly deleted alongside temp |
+| **Backup/snapshot** | Data/incident recovery | Separate backup policy and post-restore handling |
+| **Derived data** | OCR, summaries, indexes, features, reports | May be temporary or have an independent purpose; assess separately |
 
-Một asset có thể thay đổi vai trò. Ví dụ OCR text ban đầu là bản tạm; sau đó tổ chức muốn lưu như tài sản tìm kiếm. Đây là **mục đích và vòng đời mới** cần được đánh giá, không thể ngầm biến dữ liệu tạm thành dữ liệu lưu dài hạn vì “có thể dùng sau này”.
+An asset can change roles. For instance, OCR text may start as a temporary artifact; later, the organization may want to store it as a searchable asset. That is a **new purpose and lifecycle** requiring evaluation—never silently convert temporary data into long-term storage "in case it's useful later."
 
-## 2. Vì sao dữ liệu tạm là rủi ro bảo mật?
+## 2. Why Is Temporary Data a Security Risk?
 
-Dữ liệu tạm thường được tạo ở những đường **ít được quản trị hơn database chính**. Nó có thể không có nhãn, quyền yếu hơn, nằm trên ổ dùng chung hoặc bị sao lưu ngoài dự kiến.
+Temporary data is often created along paths **less governed than primary databases**. It may lack labels, carry weaker permissions, sit on shared disks, or get backed up unexpectedly.
 
-Các rủi ro điển hình:
+Typical risks:
 
-1. **Rò rỉ thông tin nhạy cảm:** file upload hoặc CSV tạm chứa số giấy tờ, email, thông tin thanh toán hay token.
-2. **Mở rộng người nhận:** hệ thống antivirus, OCR, queue, log hoặc AI provider nhận dữ liệu tạm mà owner chưa kiểm kê.
-3. **Quá thời hạn cần thiết:** job xử lý thành công nhưng file tạm không được xóa; mỗi lần chạy sinh thêm một bản.
-4. **Đường xóa thiếu:** ứng dụng xóa bản chính nhưng preview, cache, search index và data lake còn dữ liệu.
-5. **Đọc sai tenant:** tên file đoán được hoặc bucket không giới hạn quyền khiến một người tải file của người khác.
-6. **Xóa nhầm:** cleanup dùng đường dẫn không kiểm chứng, xóa cả dữ liệu đang xử lý hoặc tài sản không do job tạo.
-7. **Sự cố phục hồi:** backup hoặc snapshot phục hồi lại dữ liệu tạm đã được xóa/hạn chế.
-8. **Mất tính toàn vẹn:** xóa trước khi transaction/outbox/ETL đã commit và đối soát xong, không thể xây dựng lại dữ liệu.
-9. **Tăng chi phí và độ phức tạp:** file rác, bucket tăng dung lượng, job kiểm kê chậm, xử lý sự cố khó.
-10. **Khó chứng minh tuân thủ:** không biết ai tạo, khi nào hết hạn, bản nào đã xóa và bản nào chưa thể xử lý.
+1. **Sensitive information leakage:** uploads or temp CSVs containing ID numbers, emails, payment details, or tokens.
+2. **Recipient expansion:** antivirus, OCR, queues, logs, or AI providers receive temporary data unrecorded by the owner.
+3. **Retention beyond need:** processing succeeds, yet temp files go undeleted; every run leaves another copy.
+4. **Incomplete deletion paths:** the app deletes the primary record while previews, caches, search indexes, and data lakes keep the data.
+5. **Cross-tenant reads:** predictable filenames or un-scoped buckets allow one user to download another's file.
+6. **Accidental deletion:** cleanup uses unvalidated paths, deleting active data or assets created by other jobs.
+7. **Recovery incidents:** backups or snapshots restore previously deleted/restricted temporary data.
+8. **Integrity loss:** deleting before transactions/outboxes/ETLs commit and reconcile prevents rebuilding data.
+9. **Increased cost and complexity:** orphaned files, growing buckets, slow inventory jobs, harder incident response.
+10. **Difficulty proving compliance:** unknown creator, expiration, deleted items, and pending items.
 
-Lý do xóa không chỉ là tiết kiệm dung lượng. Đây là cách giảm **bề mặt phơi lộ**, giảm khả năng sử dụng sai mục đích và số bản sao cần bảo vệ.
+Deletion is not merely about saving disk space. It reduces the **exposure surface**, lowers misuse potential, and cuts the number of copies requiring protection.
 
-## 3. Nguyên tắc: không lưu khi không cần, xóa sớm khi có thể
+## 3. Principle: Do Not Store Unnecessarily, Delete Early When Possible
 
-Thứ tự ưu tiên thiết kế:
+Design priority order:
 
-1. **Không tạo dữ liệu tạm:** dùng xử lý stream, chuyển đúng trường cần thiết, trả kết quả trực tiếp nếu khả thi.
-2. **Giảm nội dung phải lưu:** chọn trang/field cần xử lý, bỏ PII/secret không phục vụ purpose trước khi tạo bản trung gian.
-3. **Giới hạn phạm vi:** mỗi job/tenant có vùng lưu và quyền phù hợp, không dùng một thư mục mở cho mọi service.
-4. **Giới hạn thời gian:** định nghĩa chính xác sự kiện hoàn tất hoặc TTL; không đặt “lưu đến khi ai đó nhớ xóa”.
-5. **Xóa có kiểm soát:** dọn dữ liệu khi công việc kết thúc, có cơ chế chạy lại sau crash và kiểm chứng kết quả.
-6. **Kiểm kê bản sao:** log, queue, snapshot, cache, export, backup, processor, OCR/RAG và dữ liệu thử nghiệm.
-7. **Bảo vệ trong thời gian tồn tại:** phân loại/nhãn, least privilege, mã hóa phù hợp, audit metadata.
-8. **Đo lường:** số tài sản quá hạn, tuổi dữ liệu, lỗi xóa, đường tạo dữ liệu mới và số bản sao chưa kiểm soát.
+1. **Avoid creating temporary data:** use stream processing, pass only required fields, return results directly when feasible.
+2. **Minimize stored content:** extract only pages/fields needed, strip PII/secrets irrelevant to the purpose before staging.
+3. **Isolate scope:** assign each job/tenant dedicated storage and permissions rather than a shared directory open to all services.
+4. **Bound lifetime:** define exact completion events or TTLs; never set "keep until someone remembers to delete."
+5. **Controlled deletion:** clean up when work finishes, support crash recovery retries, and verify outcomes.
+6. **Inventory copies:** logs, queues, snapshots, caches, exports, backups, processors, OCR/RAG, and test data.
+7. **Protect while alive:** classification/labels, least privilege, appropriate encryption, metadata auditing.
+8. **Measure:** overdue assets, data age, deletion errors, new creation paths, and ungoverned copies.
 
-### Ví dụ giảm dữ liệu trước khi tạo file tạm
+### Example: Reducing Data Before Creating a Temp File
 
-Hệ thống tạo báo cáo chỉ cần `order_id`, `status` và `total_amount`. Việc trích toàn bộ bảng khách hàng chứa số giấy tờ và địa chỉ sang CSV tạm, rồi bỏ cột ở bước xuất file cuối, đã **thu thập/lưu dư** ở giai đoạn trung gian.
+A reporting system only needs `order_id`, `status`, and `total_amount`. Extracting the entire customer table with ID numbers and addresses into a temp CSV and dropping columns at final export **over-collects and over-stores** in the intermediate stage.
 
-Thiết kế tốt hơn: truy vấn chỉ những trường cần và được phép, tạo output trong môi trường kiểm soát, cấp link tải có scope và thời hạn, sau đó xóa output theo chính sách. Nếu báo cáo chỉ cần số tổng hợp, có thể tổng hợp ngay từ query để không tạo từng bản ghi định danh.
+Better design: query only needed and permitted fields, build output in a controlled environment, issue scoped time-limited download links, then delete the output per policy. If the report only needs aggregates, aggregate inside the query to avoid creating identifiable per-record artifacts.
 
-## 4. Tìm dữ liệu tạm ở đâu?
+## 4. Where to Look for Temporary Data
 
-Không giới hạn phạm vi kiểm kê ở `/tmp`. Dữ liệu tạm có thể nằm ở nhiều lớp:
+Do not limit inventorying to `/tmp`. Temporary data spans many layers:
 
-| Lớp | Tài sản thường gặp | Câu hỏi cần hỏi |
-| --- | --- | --- |
-| **RAM/process** | Buffer, object trong memory, payload cache, heap dump | Dữ liệu có bị swap/dump/serialize vào disk hoặc monitoring không? |
-| **File system** | Upload, render, spool, temp CSV/PDF, decompression | Ai tạo, ai đọc, tên file có lộ, quyền và cleanup ở đâu? |
-| **Container/Kubernetes** | Writable layer, `emptyDir`, mounted temp volume | Dữ liệu mất khi pod bị xóa hay vẫn còn ở node/volume khác? |
-| **Database** | Staging table, temp table, bảng import tạm | Ai đọc, có chạy xóa đúng commit và loại bản ghi cũ không? |
-| **Message broker** | Retry message, DLQ, durable queue, event payload | Retention/ack/dead-letter có giữ raw PII hoặc token không? |
-| **Cache** | Redis key, HTTP cache, CDN, query cache | TTL, key theo tenant, invalidation và khả năng backup/replica? |
-| **Object storage** | File upload tạm, multipart parts, export bucket | Bucket versioning, lifecycle, replication, object lock? |
-| **Search/AI** | OCR text, thumbnail, chunk, embedding, prompt cache | Tài sản nào là tạm, bản nào dùng lại, xóa theo source thế nào? |
-| **CI/CD và test** | Build artifact, log, test fixture, debug dump | Có sao chép production, key thật hoặc tài liệu cá nhân không? |
-| **Bên thứ ba** | OCR/ASR, email, analytics, AI provider, monitoring | Họ lưu input, output, log, cache và bản sao bao lâu? |
-| **Backup/archive** | Snapshot volume, DB backup, export lưu trữ | Bản tạm đã lọt vào backup chưa, restore áp lại xóa thế nào? |
+| Layer | Common Assets | Questions to Ask |
+|---|---|---|
+| **RAM/process** | Buffers, in-memory objects, payload caches, heap dumps | Can data swap/dump/serialize to disk or monitoring? |
+| **File system** | Uploads, renders, spools, temp CSV/PDF, decompression | Who creates/reads, do filenames leak info, where are permissions and cleanup? |
+| **Container/Kubernetes** | Writable layers, `emptyDir`, mounted temp volumes | Does data vanish on pod deletion or persist on node/volumes? |
+| **Database** | Staging tables, temp tables, temporary import tables | Who reads, does deletion align with commits and clear old rows? |
+| **Message broker** | Retry messages, DLQs, durable queues, event payloads | Do retention/ack/dead-letter policies retain raw PII or tokens? |
+| **Cache** | Redis keys, HTTP caches, CDNs, query caches | TTL, tenant-scoped keys, invalidation, and backups/replicas? |
+| **Object storage** | Temp uploads, multipart parts, export buckets | Bucket versioning, lifecycle, replication, object lock? |
+| **Search/AI** | OCR text, thumbnails, chunks, embeddings, prompt caches | Which assets are temp vs. reused, and how do deletions follow source? |
+| **CI/CD and tests** | Build artifacts, logs, test fixtures, debug dumps | Are production data, real keys, or personal docs copied? |
+| **Third parties** | OCR/ASR, email, analytics, AI providers, monitoring | How long do they retain inputs, outputs, logs, caches, and copies? |
+| **Backup/archive** | Volume snapshots, DB backups, stored exports | Did temp data enter backups, and how do restores reapply deletions? |
 
-**Bộ nhớ tạm không luôn đồng nghĩa không lưu trên đĩa.** Hệ điều hành có thể swap, crash dump hoặc kernel buffer; một thư viện có thể spool upload lớn ra disk dù ứng dụng nghĩ nó đang xử lý trong memory. Cần hiểu các giới hạn và cấu hình của runtime, framework và hạ tầng đang dùng.
+**Volatile memory does not always mean zero disk writes.** OSes can swap, write crash dumps, or use kernel buffers; libraries may spool large uploads to disk even when the app expects in-memory handling. Understand the limits and configurations of your runtime, framework, and infrastructure.
 
-### Tên “ephemeral” không tự bảo đảm đã xóa an toàn
+### The Name "Ephemeral" Does Not Guarantee Secure Erasure
 
-Một volume `emptyDir` trong Kubernetes thường tồn tại trong vòng đời pod và mất khi pod bị xóa; container restart trong cùng pod có thể vẫn thấy dữ liệu. Chi tiết phụ thuộc loại volume và môi trường. **Không coi ephemeral volume là bằng chứng đáp ứng mọi yêu cầu xóa vật lý**, đặc biệt khi node snapshot, swap, backup hoặc lớp lưu trữ khác có thể tham gia.
+A Kubernetes `emptyDir` volume typically lives for the pod's lifetime and disappears when the pod is deleted; container restarts within the same pod may still see the data. Details depend on volume type and environment. **Do not treat ephemeral volumes as proof of satisfying physical erasure requirements**, especially when node snapshots, swap, backups, or other storage layers may be involved.
 
-## 5. Mỗi dữ liệu tạm cần owner, mục đích và thời hạn
+## 5. Every Temporary Asset Needs an Owner, Purpose, and Expiration
 
-Một hồ sơ đơn giản nên ghi:
+A concise record should capture:
 
-| Nhóm | Metadata gợi ý | Ý nghĩa |
-| --- | --- | --- |
-| Định danh | `temp_asset_id`, `source_asset_ref`, `job_id` | Liên kết dữ liệu tạm với bước xử lý |
-| Nghiệp vụ | `processing_activity_id`, `purpose_ref` | Vì sao cần bản tạm |
-| Chủ sở hữu | `owner_service`, `responsible_team` | Ai chịu trách nhiệm tạo/xóa |
-| Phân loại | `classification`, `tenant_scope`, `sensitive_categories` | Quyền và bảo vệ trong thời gian tồn tại |
-| Vị trí | `storage_backend`, `namespace_ref`, `object_id` | Nơi lưu trong phạm vi hệ thống kiểm soát |
-| Thời gian | `created_at`, `expires_at`, `last_transition_at` | Khi nào dữ liệu được coi quá hạn |
-| Trạng thái | `ACTIVE`, `FINALIZING`, `EXPIRED`, `DELETING`, `DELETED` | Tránh xóa khi còn được dùng hợp lệ |
-| Phụ thuộc | `consumer_refs`, `lease_id`, `downstream_refs` | Ai đang sử dụng và cần đồng bộ |
-| Xóa | `deletion_method_ref`, `cleanup_policy_ref` | Cách xóa dựa trên loại storage |
-| Bằng chứng | `deletion_event_ref`, `exception_ref`, `last_verified_at` | Kết quả thực tế, không chứa payload |
-| Vòng đời | `retention_policy_ref`, `backup_policy_ref` | Nghĩa vụ/giới hạn liên quan |
+| Group | Suggested Metadata | Meaning |
+|---|---|---|
+| Identity | `temp_asset_id`, `source_asset_ref`, `job_id` | Links temporary data to the processing step |
+| Business | `processing_activity_id`, `purpose_ref` | Why the temporary copy is needed |
+| Ownership | `owner_service`, `responsible_team` | Who is accountable for creation/deletion |
+| Classification | `classification`, `tenant_scope`, `sensitive_categories` | Permissions and protection during existence |
+| Location | `storage_backend`, `namespace_ref`, `object_id` | Storage location within controlled scope |
+| Timing | `created_at`, `expires_at`, `last_transition_at` | When data is considered overdue |
+| State | `ACTIVE`, `FINALIZING`, `EXPIRED`, `DELETING`, `DELETED` | Prevents deleting while validly in use |
+| Dependencies | `consumer_refs`, `lease_id`, `downstream_refs` | Who is using it and requires synchronization |
+| Deletion | `deletion_method_ref`, `cleanup_policy_ref` | Deletion mechanism by storage type |
+| Evidence | `deletion_event_ref`, `exception_ref`, `last_verified_at` | Actual outcome without storing payload |
+| Lifecycle | `retention_policy_ref`, `backup_policy_ref` | Related obligations/limits |
 
-**Không lưu dữ liệu nhạy cảm thô trong catalog** để kiểm kê. Nếu tên file chứa họ tên hoặc số giấy tờ, nên dùng ID tham chiếu và giới hạn việc hiển thị đường dẫn. Số lượng, tuổi và trạng thái có thể được quan sát bằng metadata thay vì log raw file.
+**Do not store raw sensitive data in inventory catalogs.** If filenames contain names or ID numbers, use opaque reference IDs and restrict path visibility. Counts, age, and status can be observed via metadata without logging raw files.
 
-## 6. Xác định điểm kết thúc: event-driven hay TTL?
+## 6. Determining the Endpoint: Event-Driven or TTL?
 
-**Xóa theo sự kiện (event-driven cleanup)** áp dụng khi biết công việc nào đã kết thúc: upload được xử lý xong, báo cáo đã tải, import đã đối soát, job đã hủy hoặc phiên xác minh đã đóng.
+**Event-driven cleanup** applies when completion of the task is known: upload processed, report downloaded, import reconciled, job canceled, or verification session closed.
 
-**TTL (time-to-live)** là khoảng thời gian hoặc thời điểm dự kiến hết hạn. Nó tạo giới hạn dự phòng cho file bị bỏ quên hoặc công việc không phát sự kiện hoàn tất.
+**TTL (time-to-live)** is a duration or expected expiration timestamp. It acts as a fallback bound for orphaned files or jobs that fail to emit completion events.
 
-Nên cân nhắc **kết hợp cả hai**: xóa khi hết nhu cầu và sử dụng TTL/sweeper để dọn tài sản bị bỏ lại do lỗi.
+Consider **combining both**: delete immediately when the need ends, and run TTL/sweepers to reclaim assets stranded by failures.
 
-| Cách tiếp cận | Ưu điểm | Giới hạn |
-| --- | --- | --- |
-| `try/finally` trong process | Dọn tốt khi luồng xử lý thoát bình thường hoặc có exception | Không chạy khi process bị kill, node mất hoặc storage không sẵn sàng |
-| Xóa sau transaction/ack | Gắn với mốc nghiệp vụ đã hoàn thành | Cần bảo đảm mốc thật sự durable và downstream không còn cần dữ liệu |
-| TTL tại cache/object | Giảm yêu cầu chạy cleanup riêng | Chỉ hỗ trợ trên backend cụ thể; lifecycle có thể không chạy đúng giây hết hạn |
-| Scheduled sweeper | Thu hồi bản mồ côi do crash, timeout | Phải xác minh ownership, trạng thái và lease; tránh xóa dữ liệu đang chạy |
-| Event/batch reconciliation | Theo dõi nguồn và bản sao xuống downstream | Có thể bất đồng bộ, phải đo lag và retry |
-| Lifecycle policy của cloud storage | Dọn object/phiên upload theo điều kiện cấu hình | Version, multipart parts, replication và hold cần kiểm tra riêng |
+| Approach | Advantages | Limitations |
+|---|---|---|
+| `try/finally` in process | Cleans up on normal exit or exceptions | Does not run if process is killed, node dies, or storage is unavailable |
+| Delete after transaction/ack | Tied to completed business milestone | Must confirm milestone is truly durable and downstream no longer needs data |
+| Cache/object TTL | Reduces custom cleanup jobs | Only supported on specific backends; lifecycle may lag exact second of expiry |
+| Scheduled sweeper | Reclaims orphans from crashes, timeouts | Must verify ownership, state, and leases; avoid deleting active work |
+| Event/batch reconciliation | Tracks source and downstream copies | Can be asynchronous; must measure lag and retry |
+| Cloud storage lifecycle policy | Sweeps objects/uploads per configured rules | Versions, multipart parts, replication, and holds require separate checks |
 
-**TTL không phải retention law hay quyền xóa tự động.** Nếu bản tạm nằm trong phạm vi legal hold hoặc nghĩa vụ giữ hợp lệ, phải có đường xử lý ngoại lệ và tách nội dung cần giữ khỏi bản phục vụ tạm. Ngược lại, không dùng yêu cầu giữ một bản chứng cứ tối thiểu làm lý do lưu mọi bản trung gian.
+**TTL is neither retention law nor automatic deletion authority.** If temporary data falls under a legal hold or valid retention obligation, provide an exception path and isolate required content from ephemeral storage. Conversely, never cite retaining minimal evidence as a reason to keep all intermediate copies.
 
-### TTL tính từ đâu?
+### Where Does TTL Start?
 
-- **`created_at + duration`:** tuổi tồn tại cố định; dễ kiểm soát giới hạn tối đa.
-- **`last_accessed_at + duration`:** phù hợp cache có gia hạn; có thể bị giữ mãi bởi polling hoặc crawler.
-- **`completed_at + duration`:** chỉ bắt đầu sau khi job hoàn thành; cần xử lý job không bao giờ hoàn thành.
-- **`expires_at` do server quyết định:** dễ áp chính sách riêng cho mỗi activity, không tin client tự đặt vô hạn.
-- **Sự kiện đóng activity:** có thể làm file hết mục đích trước TTL và cần xóa sớm hơn.
+- **`created_at + duration`:** fixed maximum age; easy to cap total lifetime.
+- **`last_accessed_at + duration`:** suits renewable caches; can be kept alive indefinitely by polling or crawlers.
+- **`completed_at + duration`:** starts only after job finishes; must handle jobs that never complete.
+- **Server-determined `expires_at`:** enforces per-activity policies without trusting indefinite client inputs.
+- **Activity-closure event:** can end file purpose prior to TTL, requiring earlier deletion.
 
-Với dữ liệu nhạy cảm, tránh gia hạn vô hạn dựa trên lượt đọc. Có thể đặt cả **idle TTL** và **absolute lifetime cap** nếu thực sự cần, kết hợp trạng thái công việc.
+For sensitive data, avoid indefinite extension based on reads. Use both an **idle TTL** and an **absolute lifetime cap** where needed, tied to task state.
 
-## 7. Vòng đời dữ liệu tạm an toàn
+## 7. Safe Temporary Data Lifecycle
 
-Một mô hình trạng thái giúp tách thời gian hợp lệ với quá trình xóa:
+A state model separates valid usage from deletion execution:
 
 ```mermaid
 stateDiagram-v2
-  [*] --> CREATED: Tạo bản tạm được phép
-  CREATED --> ACTIVE: Bắt đầu xử lý
-  ACTIVE --> FINALIZING: Output/transaction đã sẵn sàng
-  FINALIZING --> ELIGIBLE: Hoàn tất, đã đối soát
-  ACTIVE --> ELIGIBLE: Hủy/lỗi và không còn consumer
-  CREATED --> ELIGIBLE: Quá TTL và không có lease hợp lệ
-  ACTIVE --> REVIEW: TTL hết nhưng công việc chưa rõ trạng thái
-  REVIEW --> ELIGIBLE: Xác minh an toàn để xóa
-  REVIEW --> ACTIVE: Job còn cần và được phép tiếp tục
-  ELIGIBLE --> DELETING: Worker nhận quyền cleanup
-  DELETING --> DELETED: Backend xác nhận xóa theo phạm vi
-  DELETING --> RETRY: Lỗi xóa/tạm không sẵn sàng
-  RETRY --> DELETING: Retry có kiểm soát
+  [*] --> CREATED: Create authorized temp asset
+  CREATED --> ACTIVE: Processing begins
+  ACTIVE --> FINALIZING: Output/transaction ready
+  FINALIZING --> ELIGIBLE: Completed, reconciled
+  ACTIVE --> ELIGIBLE: Canceled/failed and no consumers remain
+  CREATED --> ELIGIBLE: Past TTL with no valid lease
+  ACTIVE --> REVIEW: TTL expired but job status unclear
+  REVIEW --> ELIGIBLE: Verified safe to delete
+  REVIEW --> ACTIVE: Job still needs and permitted to continue
+  ELIGIBLE --> DELETING: Worker claims cleanup
+  DELETING --> DELETED: Backend confirms scoped deletion
+  DELETING --> RETRY: Deletion error/temporarily unavailable
+  RETRY --> DELETING: Controlled retry
   DELETED --> [*]
 ```
 
-**Không áp máy móc một state machine cho mọi sản phẩm.** Đây là mô hình minh họa quan hệ giữa hoàn tất nghiệp vụ, hết hạn, trạng thái đang sử dụng và xóa. Trên hệ thống thật cần bổ sung branch `HELD`/`EXCEPTION` khi có nghĩa vụ giữ hoặc sự cố điều tra, và phân biệt `DELETED_AT_PRIMARY` với `ALL_COPIES_RECONCILED`.
+**Never apply one state machine mechanically to every product.** This illustrates relationships among business completion, expiration, active use, and deletion. Real systems need `HELD`/`EXCEPTION` branches for retention obligations or investigations, and must distinguish `DELETED_AT_PRIMARY` from `ALL_COPIES_RECONCILED`.
 
-### Mốc quan trọng: “hoàn tất” phải có bằng chứng
+### Key Milestone: "Completion" Requires Evidence
 
-Với job ETL, “đã chạy hết câu lệnh” không đủ nếu transaction DB chưa commit hoặc consumer chưa ack. Với file upload, “đã nhận request” không đủ nếu bước kiểm tra virus hoặc chuyển tới storage chính còn chạy. Với export, cần xác định người nhận có thật sự cần khoảng thời gian tải lại hay không.
+For ETL jobs, "all statements executed" is insufficient if the DB transaction has not committed or consumers have not acked. For uploads, "request received" is insufficient if malware scanning or transfer to primary storage is still running. For exports, determine whether recipients truly need a re-download window.
 
-Một số hệ thống có thể lưu **kết quả/ticket tối thiểu** sau khi xóa file tạm. Việc lưu kết quả riêng cần purpose, nhãn và retention của chính nó.
+Some systems retain a **minimal outcome/ticket record** after deleting temp files. Retaining that outcome requires its own purpose, label, and retention.
 
-## 8. Xóa logic, xóa vật lý và cryptographic erasure
+## 8. Logical Deletion, Physical Deletion, and Cryptographic Erasure
 
-Các từ “delete”, “purge”, “remove” và “erase” có thể được dùng không nhất quán. Trong tài liệu vận hành, nên ghi chính xác **phạm vi và ý nghĩa kỹ thuật**.
+Terms like "delete," "purge," "remove," and "erase" are often used inconsistently. In operational docs, state the exact **scope and technical meaning**.
 
-| Kiểu xử lý | Điều gì xảy ra? | Điều không thể mặc định |
-| --- | --- | --- |
-| **Ẩn/thu hồi quyền** | Người dùng/API không còn truy cập | Dữ liệu vẫn có thể tồn tại ở backend |
-| **Xóa logic/soft delete** | Bản ghi bị đánh dấu xóa, không còn hiển thị trong nghiệp vụ thông thường | Bytes, lịch sử, replica và backup chưa chắc đã xóa |
-| **Xóa tham chiếu** | Bỏ key/link/metadata trỏ tới object | Object có thể vẫn tồn tại hoặc bị truy cập bằng tham chiếu khác |
-| **Hard delete ở ứng dụng/storage** | Backend xử lý lệnh xóa bản ghi/object theo cơ chế của nó | Không chứng minh mọi bản sao/physical block đã bị ghi đè |
-| **Purge theo lifecycle** | Hệ thống dọn dữ liệu hết thời hạn và version liên quan | Thời điểm thực thi/replica/hold phải kiểm tra thực tế |
-| **Cryptographic erasure** | Làm mất khả năng giải mã bằng cách hủy khóa thích hợp | Cần quản trị khóa độc lập, phạm vi mã hóa đúng, không còn bản plaintext/khóa sao lưu còn dùng được |
-| **Sanitization ở cấp thiết bị** | Dùng cơ chế xóa/phá hủy phù hợp với phương tiện lưu trữ | Không đồng nghĩa một lệnh xóa file có thể thực hiện ở cấp block trên SSD/cloud |
+| Action Type | What Happens? | What Cannot Be Assumed |
+|---|---|---|
+| **Hide/revoke permissions** | Users/APIs lose access | Data may still reside in the backend |
+| **Logical/soft delete** | Record flagged deleted, hidden from normal workflows | Bytes, history, replicas, and backups are not necessarily erased |
+| **Reference deletion** | Removes key/link/metadata pointing to object | Object may still exist or be reached via another reference |
+| **App/storage hard delete** | Backend processes deletion of record/object per its mechanics | Does not prove all copies or physical blocks were overwritten |
+| **Lifecycle purge** | System sweeps expired data and related versions | Execution timing, replicas, and holds must be verified |
+| **Cryptographic erasure** | Destroys appropriate keys to render data undecryptable | Requires independent key governance, scoped encryption, no remaining plaintext/key backups |
+| **Device sanitization** | Uses media-appropriate erasure/destruction | A file delete command cannot execute block-level sanitization on SSDs/cloud |
 
-### SSD, copy-on-write và storage bất biến
+### SSDs, Copy-on-Write, and Immutable Storage
 
-Trên SSD, filesystem copy-on-write, object store hoặc hệ thống có snapshot, **ghi đè file nhiều lần không phải bảo đảm xóa sạch bản vật lý**, do wear leveling, deduplication, block remapping hoặc versioning. Với cloud object, xóa phiên bản hiện hành có thể chỉ tạo **delete marker** nếu bucket bật versioning; các version cũ có thể tiếp tục tồn tại theo cấu hình.
+On SSDs, copy-on-write filesystems, object stores, or snapshot-enabled systems, **multi-pass file overwriting does not guarantee physical erasure** due to wear leveling, deduplication, block remapping, or versioning. In cloud object storage, deleting the current version may only insert a **delete marker** if versioning is enabled; prior versions can persist per configuration.
 
-Vì vậy, lựa chọn mức đảm bảo cần dựa trên **mô hình đe dọa, đặc tính storage, khóa mã hóa, quy trình của nhà cung cấp và nghĩa vụ áp dụng**. Đối với hệ thống cloud, không tự khẳng định đáp ứng yêu cầu xóa thiết bị vật lý từ một lệnh `DELETE` ở API.
+Therefore, select assurance levels based on **threat model, storage characteristics, encryption keys, provider procedures, and applicable obligations**. In cloud environments, never claim physical media erasure from an API `DELETE` call.
 
-### Khi cryptographic erasure có ích?
+### When Is Cryptographic Erasure Useful?
 
-Nếu dữ liệu đã được mã hóa đúng phạm vi bằng khóa độc lập và không có bản plaintext hay bản backup khóa còn sử dụng, hủy khóa có thể làm dữ liệu trở nên không thể giải mã theo giả định mật mã. Nhưng:
+If data is properly encrypted within scope using an independent key and no plaintext or usable key backups remain, destroying the key can render data undecryptable under cryptographic assumptions. However:
 
-- Khóa chia sẻ quá rộng có thể khiến hủy khóa ảnh hưởng cả dữ liệu còn phải giữ.
-- Bản export/plaintext, log, cache và processor copies không được xử lý chỉ bằng hủy khóa nguồn.
-- Mã khóa còn trong backup, key escrow hoặc cache có thể làm giả định hủy khóa không còn đúng.
-- Cần bằng chứng quản trị khóa, loại bỏ version phù hợp và phép kiểm tra đáp ứng mục tiêu.
+- Overly broad shared keys mean key destruction affects data that must be kept.
+- Plaintext exports, logs, caches, and processor copies are untouched by deleting the source key.
+- Keys lingering in backups, key escrow, or caches invalidate erasure assumptions.
+- Requires key-governance evidence, proper version removal, and verification checks matching goals.
 
-**Không dùng “đã mã hóa” làm lý do để bỏ qua minimization hoặc retention.**
+**Never use "encrypted" as an excuse to skip minimization or retention.**
 
-## 9. Bảo vệ dữ liệu tạm khi nó còn tồn tại
+## 9. Protecting Temporary Data While It Exists
 
-Dữ liệu tạm không được phép có bảo vệ yếu hơn chỉ vì ngắn hạn. Với bản sao nguyên nội dung, nhãn và ràng buộc từ nguồn thường tiếp tục áp dụng trừ khi đã có đánh giá khác.
+Temporary data must not receive weaker protection just because it is short-lived. For verbatim copies, source labels and constraints normally continue to apply unless separately evaluated.
 
-Những kiểm soát cần xem xét:
+Controls to consider:
 
-- **Không dùng đường dẫn do client quyết định** để tạo hoặc xóa file; đặt dưới namespace riêng của ứng dụng/tenant.
-- **Tên ngẫu nhiên không chứa PII**, không lộ token hoặc đường dẫn thật trong response/log.
-- **Phân quyền hạn chế**, tránh thư mục shared world-readable; thiết lập quyền phù hợp filesystem, container và workload identity.
-- **Giới hạn dung lượng, số file và thời gian tồn tại** để giảm DoS hoặc tài nguyên bị chiếm.
-- **Mã hóa khi lưu và truyền** theo rủi ro; kiểm soát key và quyền giải mã, kể cả cho người vận hành.
-- **Scope theo tenant/job**, chống đoán ID và kiểm tra người đọc/download.
-- **Không log raw upload, request body, file content, token hoặc key**; audit chỉ lưu metadata cần thiết.
-- **Không gửi sang processor ngoài mục đích** chỉ để “quét” hoặc “backup tạm” nếu chưa đánh giá bên nhận.
-- **Kiểm soát cache**, signed URL, object versioning, nội dung CDN và chính sách invalidation.
-- **Chống race** giữa cleanup, consumer và retry bằng lease/version hoặc cơ chế phù hợp.
+- **Never use client-supplied paths** to create or delete files; confine to app/tenant-owned namespaces.
+- **Random names free of PII**; never expose tokens or real paths in responses/logs.
+- **Restricted permissions**; avoid shared world-readable directories; configure filesystem, container, and workload identity permissions.
+- **Cap size, file count, and lifetime** to mitigate DoS and resource exhaustion.
+- **Encrypt in transit and at rest** per risk; govern keys and decryption permissions, including for operators.
+- **Scope by tenant/job**; prevent ID guessing and authorize readers/downloaders.
+- **Never log raw uploads, request bodies, file contents, tokens, or keys**; audit minimal metadata only.
+- **Do not send to out-of-purpose processors** merely to "scan" or "temp backup" without recipient review.
+- **Govern caches**, signed URLs, object versioning, CDN contents, and invalidation policies.
+- **Prevent races** among cleanup, consumers, and retries using leases/versions or suitable mechanisms.
 
-Một file tạm chứa định danh vẫn là dữ liệu liên quan cá nhân dù chỉ tồn tại vài phút. Quyền truy cập, thông báo, mục đích và dữ liệu lưu bổ sung cần dựa vào chính sách và quy định áp dụng.
+A temporary file containing identifiers remains personal-related data even if it lives only for minutes. Access, notices, purposes, and supplementary storage must follow applicable policies and rules.
 
-## 10. Ví dụ Java: xử lý file tạm và dọn trong finally
+## 10. Java Example: Handling Temp Files and Cleaning Up in `finally`
 
-Ví dụ dưới đây minh họa nguyên tắc với Java. Nội dung đầu vào là dữ liệu giả/được phép xử lý. **Không dùng đoạn mã này như một dịch vụ upload production hoàn chỉnh** vì còn cần kiểm tra quyền người dùng, content type thực, giới hạn kích thước, malware scan, timeouts, chống zip bomb và các biện pháp theo hệ thống.
+The example below illustrates the principle in Java. Input is synthetic/authorized data. **Do not use this snippet as a complete production upload service**—it omits user authorization, true content-type checks, byte limits, malware scanning, timeouts, zip-bomb defenses, and system-specific controls.
 
 ```java
 import java.io.IOException;
@@ -251,99 +251,99 @@ public final class TemporaryDocumentProcessor {
     private final Path appTempDirectory;
 
     public TemporaryDocumentProcessor(Path appTempDirectory) {
-        // Đảm bảo thư mục do ứng dụng quản trị, quyền đã cấu hình
-        // riêng và không dùng trực tiếp user-controlled path.
+        // Ensure directory is app-managed, properly permissioned,
+        // and never uses a user-controlled path directly.
         this.appTempDirectory = appTempDirectory;
     }
 
     public void handle(InputStream approvedInput) throws IOException {
-        // Tạo tên mới, khó đoán, không chứa PII/file name của user.
+        // Generate an unpredictable name free of PII or user filenames.
         Path tempFile = Files.createTempFile(
             appTempDirectory, "job-", ".bin"
         );
 
         try {
-            // Production cần giới hạn số byte từ input và xác minh
-            // định dạng, quyền, nội dung trước khi xử lý.
+            // Production must bound input bytes and verify format,
+            // permissions, and content before processing.
             Files.copy(approvedInput, tempFile,
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 
-            // Xử lý và lưu kết quả chính thức ở nơi được phép.
+            // Process and store authoritative output in an approved location.
             processWithApprovedWorkflow(tempFile);
         } finally {
-            // Dọn ở đường chạy thường/exception; không bảo vệ khi
-            // process bị kill hoặc host crash. Cần sweeper dự phòng.
+            // Cleans up on normal/exception exit; does not protect against
+            // process kill or host crash. A fallback sweeper is required.
             try {
                 Files.deleteIfExists(tempFile);
             } catch (IOException cleanupError) {
-                // Ghi metadata an toàn (job ID / error code),
-                // không log raw path chứa PII hoặc nội dung file.
+                // Record safe metadata (job ID / error code);
+                // never log raw paths with PII or file contents.
                 recordCleanupFailureWithoutPayload(cleanupError);
             }
         }
     }
 
     private void processWithApprovedWorkflow(Path path) throws IOException {
-        // Minh họa: triển khai riêng theo activity được phép.
+        // Illustrative: implement per approved activity.
     }
 
     private void recordCleanupFailureWithoutPayload(IOException e) {
-        // Đưa cleanup failure vào hệ thống theo dõi an toàn.
+        // Forward cleanup failure to a safe monitoring system.
     }
 }
 ```
 
-### Giới hạn quan trọng của ví dụ
+### Important Limitations of This Example
 
-1. `finally` chỉ chạy khi quá trình thực thi tới phần đó. Nếu node mất, tiến trình bị kill hoặc container bị hủy đột ngột, cần cleanup job riêng.
-2. Thư mục `appTempDirectory` phải được cấu hình, tạo với **quyền phù hợp** và cách ly tenant/job khi cần. `createTempFile` không tự thay thế việc kiểm soát ACL của thư mục trên mọi nền tảng.
-3. `Files.copy` trong ví dụ **không giới hạn số byte**; triển khai thật phải chặn file quá lớn và giới hạn dung lượng trước/khi đọc stream.
-4. Khi có asynchronous consumer, không được xóa file sau khi enqueue nếu consumer chưa nhận hoặc đã phụ thuộc vào path đó.
-5. Nếu cleanup thất bại, cần retry/alert; không “nuốt lỗi” rồi cho rằng file đã bị xóa.
-6. Thao tác delete file chỉ có nghĩa trong phạm vi filesystem; không chứng minh snapshot, SSD block hoặc backup đã được sanitization.
-7. Ví dụ dùng `REPLACE_EXISTING` với file mới vừa tạo; ứng dụng production cần tránh các tình huống can thiệp vào đường dẫn, symlink, quyền chia sẻ và kiểm soát race theo môi trường.
+1. `finally` runs only if execution reaches it. If the node dies, the process is killed, or the container is abruptly terminated, a separate cleanup job is required.
+2. `appTempDirectory` must be configured and created with **appropriate permissions** and tenant/job isolation where needed. `createTempFile` does not replace directory ACLs across all platforms.
+3. `Files.copy` here **does not cap byte count**; real implementations must reject oversized files and bound capacity while reading the stream.
+4. With asynchronous consumers, do not delete the file right after enqueuing if consumers have not ingested it or depend on that path.
+5. If cleanup fails, retry/alert; never swallow exceptions and assume the file was deleted.
+6. File deletion applies only to the filesystem layer; it does not prove snapshots, SSD blocks, or backups were sanitized.
+7. The example uses `REPLACE_EXISTING` on a freshly created file; production apps must guard against path manipulation, symlinks, shared permissions, and environment-specific races.
 
-### Nếu có thể, tránh tạo file ngay từ đầu
+### Avoid Creating Files Altogether When Possible
 
-Một số hoạt động có thể xử lý bằng **stream**, sử dụng bộ giới hạn dung lượng và trả output trực tiếp hoặc chỉ lưu kết quả cần thiết. Tuy nhiên, thư viện parser, anti-malware hoặc xử lý ảnh có thể yêu cầu seekable file; cần đánh giá **khả năng streaming thực** của thư viện thay vì giả định tất cả thao tác ở RAM.
+Some operations can use **streams**, applying byte limits and returning outputs directly or persisting only needed results. However, parser, anti-malware, or image libraries may require seekable files; assess **actual streaming capabilities** of libraries rather than assuming everything runs in RAM.
 
-## 11. Scheduled cleanup chịu được crash, retry và concurrency
+## 11. Crash-, Retry-, and Concurrency-Safe Scheduled Cleanup
 
-Một tiến trình dọn dẹp định kỳ có nhiệm vụ tìm tài sản hết hạn hoặc bị bỏ lại. Nó **không nên** quét một thư mục tùy ý rồi xóa mọi file cũ hơn số giờ nhất định.
+A scheduled cleanup process locates expired or orphaned assets. It **should not** blindly scan an arbitrary directory and delete every file older than N hours.
 
-### Thuật toán khái niệm
+### Conceptual Algorithm
 
 ```text
 For each candidate returned by authoritative temp-asset registry:
-  1. Kiểm tra source, owner, tenant, storage namespace, policy version.
-  2. Kiểm tra trạng thái: không còn consumer hợp lệ, đã quá hạn,
-     không có legal hold/ngoại lệ, không còn lease còn hiệu lực.
-  3. Claim cleanup bằng compare-and-set trên revision/lease.
-  4. Kiểm tra lại quyền sở hữu/path/object_id và điều kiện an toàn.
-  5. Xóa tại backend bằng API phù hợp; không dùng path do client gửi.
-  6. Xác minh kết quả theo ngữ nghĩa của backend, xử lý version nếu có.
-  7. Ghi outcome: DELETED / PARTIAL / RETRY / HELD / FAILED.
-  8. Reconcile downstream/backup theo chính sách liên quan.
+  1. Check source, owner, tenant, storage namespace, policy version.
+  2. Check state: no active valid consumers, expired,
+     no legal hold/exception, no active valid lease.
+  3. Claim cleanup via compare-and-set on revision/lease.
+  4. Re-verify ownership/path/object_id and safety conditions.
+  5. Delete at backend via appropriate API; never use client-supplied paths.
+  6. Verify result per backend semantics, handling versions if present.
+  7. Record outcome: DELETED / PARTIAL / RETRY / HELD / FAILED.
+  8. Reconcile downstream/backups per relevant policies.
 ```
 
-### Bốn thuộc tính thiết yếu
+### Four Essential Properties
 
-- **Idempotency:** chạy lại cùng cleanup không xóa nhầm tài sản khác, kể cả khi đã xóa thành công trước đó.
-- **Ownership:** chỉ xóa asset do workflow được phép quản lý, đúng namespace, đúng tenant và đúng backend.
-- **Concurrency safety:** tránh xóa file khi producer/consumer còn sử dụng hợp lệ; cần state/lease/version và xử lý stale worker.
-- **Observability:** phát hiện quá hạn, lỗi dọn, vùng lưu mới bị bỏ sót, độ trễ và phần còn tồn tại.
+- **Idempotency:** re-running the same cleanup does not delete unrelated assets, even after prior success.
+- **Ownership:** delete only assets managed by authorized workflows, matching namespace, tenant, and backend.
+- **Concurrency safety:** avoid deleting files while producers/consumers validly use them; enforce state/lease/version checks and handle stale workers.
+- **Observability:** detect overdue assets, cleanup errors, uninventoried storage zones, lag, and remaining copies.
 
-Một công việc chạy quá TTL không nên bị xóa một cách mù quáng. Cần phân biệt **job bị treo** với job xử lý lâu có quyền tiếp tục, có heartbeat và giới hạn tuyệt đối phù hợp; mọi gia hạn phải có điều kiện.
+A job running past TTL must not be deleted blindly. Distinguish **hung jobs** from legitimate long-running jobs using heartbeats and an appropriate absolute cap; all extensions must be conditional.
 
-### Vì sao không dùng age-only cleanup?
+### Why Avoid Age-Only Cleanup?
 
-Một file có `mtime` cũ có thể vẫn đang được mở, hoặc bị sao chép giữ nguyên timestamp; một file mới hơn có thể đã hết mục đích. Trên hệ thống phân tán, đồng hồ lệch cũng gây sai lệch tuổi.
+A file with an old `mtime` may still be open, or copied preserving timestamps; a newer file may already have finished its purpose. In distributed systems, clock skew also distorts age.
 
-Registry/trạng thái nghiệp vụ đáng tin hơn quy tắc `mtime < now - N` trong nhiều luồng có rủi ro cao. Với thư mục cache thuần túy do ứng dụng quản lý, age-based cleanup có thể phù hợp sau khi xác định rằng tất cả nội dung đều có thể tái tạo và không có consumer cần giữ quá ngưỡng.
+Authoritative registries/business states are more reliable than `mtime < now - N` in high-risk flows. For pure app-managed cache directories, age-based cleanup can work once you confirm all contents are rebuildable and no consumer needs retention past the threshold.
 
-## 12. Mẫu metadata quản trị dữ liệu tạm
+## 12. Sample Temporary Data Governance Metadata
 
-Mẫu YAML sau dùng **ID và dữ liệu giả**, chỉ minh họa cách mô tả policy; không phải cấu hình chuẩn của Kubernetes, AWS, một database hay framework cụ thể.
+The YAML below uses **synthetic IDs and data** solely to illustrate policy description; it is not a runnable config for Kubernetes, AWS, any database, or specific framework.
 
 ```yaml
 temp_asset_id: TEMP-DOC-PROCESS-EXAMPLE-001
@@ -401,62 +401,62 @@ audit:
   evidence_ref: null
 ```
 
-Trong ví dụ, `expires_at` và `delete_on` chỉ mô tả **chính sách cần thực thi**; một dòng YAML không xóa được object. `OCR-TEXT-EXAMPLE-001` có thể là tài sản dẫn xuất cần retention riêng; không tự xóa hoặc giữ mãi mà không đánh giá mục đích. `legal_hold_state: NONE` phải được xác minh từ nguồn có thẩm quyền, không tin giá trị do client tự khai.
+In this example, `expires_at` and `delete_on` merely describe **policy to be enforced**; a YAML line does not delete objects. `OCR-TEXT-EXAMPLE-001` may be a derived asset needing separate retention; do not blindly delete or retain it without evaluating purpose. `legal_hold_state: NONE` must be verified from an authoritative source, never trusted from client input.
 
-## 13. Object storage: xóa object chưa chắc xóa version
+## 13. Object Storage: Deleting an Object May Not Delete Versions
 
-Đối với file tạm được lưu trong bucket/object storage, cần hiểu các lớp:
+For temp files in buckets/object storage, understand these layers:
 
-1. **Object hiện hành:** nơi API đọc bằng key.
-2. **Object version cũ:** tồn tại khi bật versioning; delete có thể tạo marker thay vì xóa phiên bản trước.
-3. **Multipart upload chưa hoàn tất:** những phần dữ liệu đã truyền có thể còn chiếm storage cho tới khi bị abort/lifecycle xử lý.
-4. **Replica/cross-region copy:** có thể có độ trễ hoặc quy tắc retention khác.
-5. **Snapshot/backup/archival tier:** có lifecycle riêng, không phụ thuộc một lệnh delete hiện tại.
-6. **CDN/cache và signed URL:** đường truy cập có thể còn hiệu lực sau thay đổi metadata nếu backend/edge chưa đồng bộ.
-7. **Object lock/hold:** có thể ngăn xóa hoặc trì hoãn theo chính sách.
+1. **Current object:** what APIs read by key.
+2. **Noncurrent object versions:** persist when versioning is enabled; delete may create a marker rather than erasing prior versions.
+3. **Incomplete multipart uploads:** uploaded parts can consume storage until aborted or swept by lifecycle rules.
+4. **Replicas/cross-region copies:** may experience lag or follow different retention rules.
+5. **Snapshots/backups/archival tiers:** have independent lifecycles unaffected by a single live delete.
+6. **CDNs/caches and signed URLs:** access paths can stay valid after metadata changes until edge/backend syncs.
+7. **Object locks/holds:** can block or defer deletion per policy.
 
-### Checklist cho bucket chứa file tạm
+### Checklist for Temp-File Buckets
 
-| Mục | Cần xác minh |
-| --- | --- |
-| Namespace và IAM | Chỉ workload được phép đọc/ghi/xóa; tách môi trường và tenant khi cần |
-| Object naming | Dùng ID opaque, không dùng filename có thông tin khách hàng |
-| TTL/lifecycle | Có rule thực tế cho object, version và multipart upload theo thiết kế |
-| Encryption | Quyền khóa, bản plaintext khác, key rotation và audit |
-| Egress | Signed URL có TTL, phạm vi, revoke/invalidate khi khả thi |
-| Replication | Phạm vi bản sao, vùng xử lý và thời gian đồng bộ |
-| Legal hold | Không tự xóa khi chính sách giữ hợp lệ đang áp dụng |
-| Verification | Hiểu ngữ nghĩa `DELETE` và cách xác nhận theo backend |
-| Evidence | Ghi asset ID, object ref, version/loại xóa, outcome, không ghi raw nội dung |
+| Item | What to Verify |
+|---|---|
+| Namespace and IAM | Only authorized workloads can read/write/delete; isolate environments and tenants as needed |
+| Object naming | Use opaque IDs; avoid filenames containing customer info |
+| TTL/lifecycle | Concrete rules covering objects, versions, and multipart uploads as designed |
+| Encryption | Key permissions, other plaintext copies, key rotation, and auditing |
+| Egress | Signed URLs have TTLs, scope, and revocation/invalidation where feasible |
+| Replication | Copy scope, processing regions, and sync lag |
+| Legal hold | Prevent auto-deletion while valid retention policies apply |
+| Verification | Understand `DELETE` semantics and confirm per backend |
+| Evidence | Log asset ID, object ref, version/delete type, outcome; never log raw content |
 
-**Cloud lifecycle không phải đồng hồ chính xác tuyệt đối.** Rule có thể đánh dấu object đủ điều kiện xóa trước khi dọn thực tế. Khi yêu cầu một mốc chặt, cần hiểu SLA/độ trễ của backend, thiết kế quyền chặn truy cập và giám sát trạng thái pending.
+**Cloud lifecycles are not precision clocks.** Rules may mark objects eligible before actual sweeping occurs. When tight bounds are required, understand backend SLAs/lag, block access via permissions, and monitor pending status.
 
-## 14. Database staging, temp table và job ETL
+## 14. Database Staging, Temp Tables, and ETL Jobs
 
-Trong ETL/ELT, dữ liệu tạm có thể chứa **toàn bộ bản ghi nguồn** trước khi lọc hoặc tổng hợp. Một chiến lược lưu trữ tối thiểu cần giới hạn cả schema staging và lifetime.
+In ETL/ELT, temporary data can hold **entire source records** prior to filtering or aggregation. Storage minimization must constrain both staging schemas and lifetimes.
 
-### Những trường hợp phổ biến
+### Common Cases
 
-- Bảng staging nhận file nhập để kiểm tra schema, rồi merge sang nguồn chuẩn.
-- Bảng tạm phục vụ JOIN hoặc aggregate; một số hệ quản trị tự quản lý bảng temp theo session/transaction.
-- Bản snapshot để chạy thử migration hoặc validate dữ liệu.
-- Data lake raw zone dùng làm vùng nhận dữ liệu trước khi curated.
-- Bảng reject/error chứa các dòng lỗi trong lúc import.
-- CDC/replay buffer chờ downstream xác nhận.
+- Staging tables receiving imports for schema validation before merging into authoritative stores.
+- Temp tables for joins or aggregates; some DBMSs auto-manage temp tables per session/transaction.
+- Snapshots for testing migrations or validating data.
+- Data lake raw zones holding ingested data prior to curation.
+- Reject/error tables holding bad rows during imports.
+- CDC/replay buffers awaiting downstream acknowledgment.
 
-### Khi nào có thể xóa?
+### When Can You Delete?
 
-Chỉ sau khi xác định **điểm commit/ack** phù hợp:
+Only after confirming the appropriate **commit/ack point**:
 
-- Input đã validate và dữ liệu đích đã commit đúng.
-- Những record lỗi đã được xử lý theo một quy trình riêng, không để file tạm tồn tại vô thời hạn.
-- Có bằng chứng đối soát số dòng, checksum/tổng cần thiết hoặc bất biến nghiệp vụ.
-- Consumer hợp lệ không còn phụ thuộc vào raw staging.
-- Không có hold/retention khác cần áp dụng cho bản dữ liệu này.
+- Input validated and target data committed accurately.
+- Error rows routed to a separate workflow so temp files do not linger indefinitely.
+- Reconciliation evidence exists: row counts, required checksums/totals, or business invariants.
+- Valid consumers no longer depend on raw staging.
+- No holds or other retention rules apply to this dataset.
 
-Với source of truth chứa giao dịch, không đánh đồng staging với **event ledger** hoặc dữ liệu phục hồi bắt buộc. Xóa sai dữ liệu còn dùng để replay hoặc đối soát có thể làm mất khả năng xử lý sự cố.
+For transactional sources of truth, do not confuse staging with an **event ledger** or mandatory recovery data. Prematurely deleting data still needed for replay or reconciliation breaks incident recovery.
 
-### Ví dụ mô tả chính sách staging
+### Example Staging Policy Description
 
 ```yaml
 staging_dataset:
@@ -475,71 +475,71 @@ staging_dataset:
   raw_payload_logging: false
 ```
 
-Mẫu này chỉ mô tả mục tiêu quản trị. Database thật cần index/schema, quyền, transaction, quy trình migration và cơ chế purge riêng. Không tự chạy lệnh `TRUNCATE` hoặc `DROP` trên bảng được xem là “staging” khi chưa có bằng chứng sở hữu/phạm vi và tác động.
+This sample only expresses governance intent. Real databases require index/schema design, permissions, transactions, migration processes, and dedicated purge mechanisms. Never run `TRUNCATE` or `DROP` on a table labeled "staging" without verified ownership, scope, and impact.
 
-## 15. Cache, queue và thông tin hết hạn
+## 15. Caches, Queues, and Expired Data
 
-### Cache
+### Caches
 
-Cache có thể là dữ liệu tạm nhưng nhiều cache có **khả năng tái tạo** từ nguồn. Nếu cache chứa identity data, kết quả tìm kiếm hoặc trạng thái giao dịch, cần phân loại đúng và kiểm tra:
+Caches can hold temporary data, and many caches are **rebuildable** from sources. If a cache stores identity data, search results, or transaction states, classify it properly and check:
 
-- Key có scope người dùng/tenant, không dùng chung cho câu hỏi nhạy cảm.
-- TTL không vượt nhu cầu; không gia hạn vô hạn chỉ vì có một consumer polling.
-- Invalidate ngay khi nguồn thay đổi quyền, nhãn, mục đích hoặc bị xóa.
-- Không cache dữ liệu không cần hoặc raw token.
-- Backups/replicas của cache có thể tồn tại và cần chính sách riêng.
+- Keys are scoped by user/tenant, never shared for sensitive queries.
+- TTLs do not exceed need; never renew indefinitely due to polling consumers.
+- Invalidate promptly when source permissions, labels, or purposes change or records are deleted.
+- Never cache unneeded data or raw tokens.
+- Cache backups/replicas may exist and require dedicated policies.
 
-### Queue, retry và dead-letter queue
+### Queues, Retries, and Dead-Letter Queues
 
-Một message được xử lý xong và ack theo cơ chế broker có thể được xóa khỏi hàng đợi phục vụ, nhưng **không mặc nhiên xóa** các bản log, DLQ, snapshot hoặc consumer copy. Trong hệ thống at-least-once delivery, consumer cần idempotency và cơ chế xử lý retry.
+A message processed and acked by a broker may leave the active queue, yet **logs, DLQs, snapshots, or consumer copies are not automatically removed**. In at-least-once delivery systems, consumers require idempotency and retry handling.
 
-Nếu message chứa bản scan giấy tờ hoặc request body đầy đủ, nên cân nhắc **gửi ID tham chiếu tới storage đã phân quyền** thay vì gửi raw payload tới nhiều consumer. Khi dữ liệu nguồn bị xóa, cần xác định message/bản retry có thể còn nội dung hay không.
+If messages carry ID scans or full request bodies, consider **sending reference IDs to authorized storage** instead of broadcasting raw payloads to multiple consumers. When source data is deleted, verify whether in-flight messages or retries still hold content.
 
-### Một lỗi điển hình
+### A Classic Pitfall
 
-Worker nhận message chứa đường dẫn file tạm, nhưng producer xóa file ngay sau khi publish. Broker có thể giữ message lâu hơn vòng đời file, dẫn đến **consumer thất bại**; nếu producer giữ file vô thời hạn để tránh lỗi, lại gây **tồn đọng dữ liệu nhạy cảm**.
+A worker receives a message containing a temp file path, while the producer deletes the file right after publishing. The broker may hold the message longer than the file's lifetime, causing **consumer failures**; if the producer keeps files indefinitely to prevent errors, **sensitive data piles up**.
 
-Giải pháp cần thống nhất **mốc ack, lease/ownership, TTL tối đa, retry và trạng thái terminal**. Khi message thất bại vĩnh viễn, chuyển sang workflow lỗi với retention/cleanup rõ, thay vì để file tạm ở trạng thái “đang xử lý” mãi.
+The fix aligns **ack milestones, leases/ownership, max TTL, retries, and terminal states**. When messages fail permanently, move them to an error workflow with explicit retention/cleanup rather than leaving temp files "in progress" forever.
 
-## 16. Pipeline AI/RAG, OCR và dữ liệu dẫn xuất tạm
+## 16. AI/RAG Pipelines, OCR, and Temporary Derived Data
 
-Một pipeline tài liệu có thể tạo nhiều bản trung gian:
+A document pipeline can spawn multiple intermediate copies:
 
 ```mermaid
 flowchart LR
-  U["Upload được phép"] --> STORE["Temp input có TTL"]
+  U["Authorized upload"] --> STORE["Temp input with TTL"]
   STORE --> OCR["OCR / parser"]
-  OCR --> TXT["Văn bản trích xuất tạm"]
-  TXT --> CHUNK["Chunk / embedding"]
-  CHUNK --> INDEX["Index được duyệt nếu cần"]
-  TXT --> CHECK["Kiểm tra dữ liệu tối thiểu"]
-  CHECK --> RESULT["Kết quả nghiệp vụ tối thiểu"]
-  STORE --> CLEAN["Cleanup theo sự kiện / TTL"]
+  OCR --> TXT["Temp extracted text"]
+  TXT --> CHUNK["Chunks / embeddings"]
+  CHUNK --> INDEX["Approved index if needed"]
+  TXT --> CHECK["Minimal data check"]
+  CHECK --> RESULT["Minimal business result"]
+  STORE --> CLEAN["Event / TTL cleanup"]
   TXT --> CLEAN
   CHUNK --> CLEAN
-  INDEX --> LIFE["Quyền nguồn, retention, sửa/xóa"]
+  INDEX --> LIFE["Source auth, retention, edit/delete"]
   RESULT --> LIFE
-  CLEAN --> AUDIT["Metadata audit, không lưu raw"]
+  CLEAN --> AUDIT["Metadata audit, no raw data"]
 ```
 
-### Không gộp tất cả thành một loại dữ liệu
+### Do Not Lump Everything Into One Category
 
-- **File upload tạm:** có thể xóa sau khi bước xử lý hoàn tất.
-- **OCR text:** có thể chỉ cần cho việc xác minh; nếu lưu lại phải có mục đích và thời hạn riêng.
-- **Chunk/embedding:** nếu tạo để dùng trong RAG, trở thành tài sản dẫn xuất cần nhãn, owner, ACL, tenant và cơ chế xóa/reindex.
-- **Prompt/response:** không nên ghi raw vào log hoặc data lake chỉ để debug.
-- **Kết quả xác minh:** có thể được giữ theo activity riêng, nhưng phải hạn chế trường và retention.
-- **Model/training artifact:** nếu sử dụng dữ liệu cho huấn luyện/evaluation, cần xét purpose và khả năng loại bỏ ảnh hưởng của dữ liệu, không mặc định xóa source đã đủ.
+- **Temp uploaded file:** can be deleted after the processing step completes.
+- **OCR text:** may only be needed for verification; retaining it requires its own purpose and duration.
+- **Chunks/embeddings:** if persisted for RAG, they become derived assets needing labels, owners, ACLs, tenant isolation, and delete/reindex mechanics.
+- **Prompts/responses:** do not log raw to logs or data lakes just for debugging.
+- **Verification result:** may be kept per a separate activity, but minimize fields and retention.
+- **Model/training artifacts:** if data enters training/evaluation, assess purpose and unlearning/removal feasibility; deleting the source alone cannot be assumed sufficient.
 
-Khi tài liệu bị sửa, thu hồi quyền hoặc xóa, cần cập nhật/xóa bản dẫn xuất liên quan theo policy. **Vector không tự là dữ liệu ẩn danh**; việc xóa chunk trong index cũng chưa chắc xóa mọi cache, replica hoặc output đã tạo.
+When documents are edited, revoked, or deleted, update/delete related derived copies per policy. **Vectors are not automatically anonymous**; deleting chunks from an index also does not guarantee clearing caches, replicas, or generated outputs.
 
-### Điểm xuất tới model provider
+### Egress to Model Providers
 
-Trước khi gửi file/text sang provider, nên đánh giá dữ liệu thực sự cần gửi, vai trò của provider, điều kiện sử dụng input/output, việc ghi log/training, subprocessors, vùng xử lý và xóa/trả bản sao. Một “temp prompt” có thể trở thành dữ liệu lưu của một bên khác nếu hợp đồng/cấu hình cho phép; cần kiểm chứng thay vì giả định provider tự xóa cùng lúc ứng dụng xóa file.
+Before sending files/text to a provider, assess what actually needs sending, the provider's role, input/output usage terms, logging/training practices, subprocessors, processing regions, and copy deletion/return. A "temp prompt" can become stored third-party data if contracts or configs allow; verify rather than assuming the provider deletes simultaneously with your app.
 
-## 17. Log, crash dump và observability cũng cần minimization
+## 17. Logs, Crash Dumps, and Observability Need Minimization Too
 
-Một công cụ dọn file tạm có thể vô tình **tạo một bản sao mới** khi ghi log:
+A temp-file cleanup tool can accidentally **create a new copy** when logging:
 
 ```text
 BAD:  cleanup failed for /tmp/upload_NGUOI-DUNG_SO-GIAY-TO.jpg
@@ -553,71 +553,71 @@ BETTER: temp_asset_id=TEMP-EXAMPLE-001
         correlation_id=CORR-EXAMPLE-005
 ```
 
-Audit cần đủ để trả lời **job nào, asset nào, policy nào, khi nào, đã xóa phần gì và còn gì pending**, nhưng không phải giữ nguyên nội dung cần xóa.
+Audits must suffice to answer **which job, which asset, which policy, when, what was deleted, and what remains pending**, without preserving the deleted content itself.
 
-Những nguồn phụ cần kiểm tra:
+Secondary sources to inspect:
 
-- HTTP middleware log request/response body, header, cookie.
-- Exception trace, APM span attribute và crash reporter.
-- Core/heap dump chứa buffer hoặc object đã giải mã.
-- OS swap/pagefile và vùng file tạm của thư viện thứ ba.
-- CI log và debug artifact được giữ lâu hơn công việc.
-- Log của cleanup worker chứa path/token truy cập storage.
-- Monitoring SaaS và processor phụ tiếp tục giữ raw event.
+- HTTP middleware logging request/response bodies, headers, cookies.
+- Exception traces, APM span attributes, and crash reporters.
+- Core/heap dumps holding buffers or decrypted objects.
+- OS swap/pagefiles and third-party library temp areas.
+- CI logs and debug artifacts kept longer than the job.
+- Cleanup worker logs containing storage access paths/tokens.
+- Monitoring SaaS and auxiliary processors retaining raw events.
 
-**Không thể khẳng định “không còn dữ liệu tạm” chỉ vì thư mục được dọn**, nếu heap dump, telemetry hoặc backup vẫn có nội dung. Cần giảm việc tạo bản sao từ đầu và ghi rõ phạm vi xóa được xác minh.
+**You cannot claim "no temporary data remains" solely because a directory was cleared** if heap dumps, telemetry, or backups still hold content. Minimize copy creation upfront and state the exact verified deletion scope.
 
-## 18. Lỗi xóa và ngoại lệ cần xử lý ra sao?
+## 18. Handling Deletion Failures and Exceptions
 
-Một cleanup workflow cần có kết quả rõ ràng thay vì chỉ hai trạng thái “success/fail”.
+A cleanup workflow needs clear outcomes rather than just "success/fail."
 
-| Kết quả | Ý nghĩa | Hành động |
-| --- | --- | --- |
-| `DELETED` | Backend xác nhận thao tác xóa theo phạm vi đã định | Ghi thời điểm/bằng chứng; đối chiếu các bản sao liên quan |
-| `NOT_FOUND` | Object không tìm thấy ở nơi dự kiến | Có thể thành công idempotent, nhưng cần xác minh đúng ID/namespace |
-| `RETRYABLE_ERROR` | Timeout, lỗi kết nối hoặc backend tạm không sẵn sàng | Retry với backoff, deadline và giám sát |
-| `PERMISSION_DENIED` | Worker không có quyền xóa | Điều tra quyền; không tăng quyền mù quáng |
-| `ACTIVE_LEASE` | Consumer hợp lệ còn sử dụng | Hoãn có giới hạn, cảnh báo nếu quá tuổi tối đa |
-| `HELD_BY_POLICY` | Có hold/nghĩa vụ lưu phù hợp | Tách sang vùng và chế độ retention được duyệt nếu cần |
-| `PARTIAL_DELETION` | Xóa chính nhưng một số version/replica/processor còn pending | Ghi phạm vi và xử lý tiếp |
-| `UNVERIFIED` | Lệnh xóa được gọi nhưng chưa có xác nhận theo ngữ nghĩa storage | Không báo “mọi bản sao đã xóa” |
-| `INVALID_OWNERSHIP` | Object/path ngoài namespace hoặc metadata đáng ngờ | Không xóa; chuyển security review |
-| `CONFLICT` | Revision/lease thay đổi trong khi cleanup | Đọc lại trạng thái và quyết định lại |
+| Outcome | Meaning | Action |
+|---|---|---|
+| `DELETED` | Backend confirms deletion within defined scope | Record timestamp/evidence; reconcile related copies |
+| `NOT_FOUND` | Object absent from expected location | May be idempotent success, but verify ID/namespace |
+| `RETRYABLE_ERROR` | Timeout, connection error, or backend temporarily unavailable | Retry with backoff, deadline, and monitoring |
+| `PERMISSION_DENIED` | Worker lacks delete permission | Investigate permissions; never blindly escalate privileges |
+| `ACTIVE_LEASE` | Valid consumer still using asset | Defer within bounds; alert if max age exceeded |
+| `HELD_BY_POLICY` | Valid hold/retention obligation applies | Segregate to approved zone and retention mode if needed |
+| `PARTIAL_DELETION` | Primary deleted, some versions/replicas/processors pending | Record scope and continue processing |
+| `UNVERIFIED` | Delete called without backend-semantic confirmation | Never report "all copies deleted" |
+| `INVALID_OWNERSHIP` | Object/path out of namespace or suspicious metadata | Do not delete; escalate to security review |
+| `CONFLICT` | Revision/lease changed during cleanup | Reload state and re-evaluate |
 
-### Retry cần có giới hạn
+### Retries Must Be Bounded
 
-- Backoff và jitter giúp tránh dồn tải khi storage lỗi.
-- Idempotency tránh xóa sai hoặc tạo trùng evidence khi chạy lại.
-- Giới hạn tuổi, số lần retry và cảnh báo khi backlog quá hạn.
-- Không cấp quyền admin toàn bucket cho cleanup worker chỉ để “chạy được”.
-- Một lệnh trả `404 Not Found` có thể là kết quả kỳ vọng sau delete trước đó nhưng không chứng minh **đúng object** đã từng bị xóa; phải đối chiếu key, namespace, revision và audit.
+- Backoff and jitter prevent thundering herds during storage issues.
+- Idempotency avoids deleting wrong items or duplicating evidence on retry.
+- Cap age and retry attempts, alerting when backlogs go overdue.
+- Never grant bucket-wide admin rights to cleanup workers just to "make it work."
+- A `404 Not Found` may be expected after an earlier delete, yet does not prove **the exact object** was previously deleted; reconcile key, namespace, revision, and audit logs.
 
-### Khi legal hold hoặc vụ việc điều tra đang diễn ra
+### During Active Legal Holds or Investigations
 
-Không để sweeper tự bỏ qua nghĩa vụ giữ hợp lệ. Hold phải đến từ **nguồn có thẩm quyền**, có owner, phạm vi, thời hạn rà soát và quyền hạn chế; không tin field do client tự khai. Có thể cần chuyển từ thư mục phục vụ rộng quyền sang vùng lưu có kiểm soát, nhưng phải tránh nhân bản dữ liệu không cần và ghi rõ quyết định.
+Never let sweepers bypass valid retention obligations. Holds must originate from an **authoritative source**, with an owner, scope, review deadline, and restricted access; never trust client-supplied fields. Moving from broad-access folders to controlled storage may be necessary, while avoiding unnecessary duplication and documenting the decision.
 
-## 19. Giám sát và bằng chứng xóa
+## 19. Monitoring and Deletion Evidence
 
-**Không thể kiểm soát thứ không đo được.** Các metric nên cho thấy cả độ phủ và tính đúng, không chỉ số lượng file được dọn.
+**You cannot govern what you do not measure.** Metrics should reflect coverage and correctness, not just file counts removed.
 
-| Metric | Câu hỏi |
-| --- | --- |
-| `temp_assets_active` | Hiện còn bao nhiêu asset tạm theo backend, purpose, nhãn? |
-| `temp_assets_expired` | Bao nhiêu asset quá hạn và chưa có quyết định xử lý? |
-| `temp_bytes_expired` | Dung lượng quá hạn ước tính theo nguồn? |
-| `cleanup_success_rate` | Tỷ lệ xử lý thành công theo backend và policy? |
-| `cleanup_lag` | Thời gian từ khi đủ điều kiện tới khi backend xác nhận xóa? |
-| `cleanup_retry_backlog` | Bao nhiêu lỗi đang chờ xử lý, tuổi lớn nhất? |
-| `orphan_assets_found` | Có bao nhiêu asset nằm trong storage nhưng không khớp registry? |
-| `active_lease_overdue` | Có công việc treo giữ dữ liệu tạm quá thời gian hợp lệ? |
-| `downstream_deletion_pending` | Bao nhiêu bản cache/index/processor/backup chưa đối soát? |
-| `unexpected_temp_egress` | Có file tạm xuất ra log, BI, email hoặc đối tác ngoài purpose? |
-| `classification_coverage` | Bao nhiêu asset có nhãn, owner, tenant và policy? |
-| `restored_deleted_data_incidents` | Có trường hợp restore làm dữ liệu bị xóa tái xuất hiện? |
+| Metric | Question |
+|---|---|
+| `temp_assets_active` | How many temp assets currently exist by backend, purpose, label? |
+| `temp_assets_expired` | How many assets are overdue without a disposition decision? |
+| `temp_bytes_expired` | Estimated overdue volume by source? |
+| `cleanup_success_rate` | Success rate by backend and policy? |
+| `cleanup_lag` | Time from eligibility to backend confirmation of deletion? |
+| `cleanup_retry_backlog` | How many errors await retry, and max age? |
+| `orphan_assets_found` | How many assets in storage lack registry matches? |
+| `active_lease_overdue` | Are hung jobs holding temp data past valid limits? |
+| `downstream_deletion_pending` | How many caches/indexes/processors/backups await reconciliation? |
+| `unexpected_temp_egress` | Did temp files leak to logs, BI, emails, or out-of-purpose partners? |
+| `classification_coverage` | Share of assets with label, owner, tenant, and policy? |
+| `restored_deleted_data_incidents` | Any cases where restores resurrected deleted data? |
 
-### Bằng chứng cần ghi
+### Evidence to Record
 
-Một deletion event có thể gồm:
+A deletion event may look like:
 
 ```yaml
 deletion_event:
@@ -635,41 +635,41 @@ deletion_event:
   raw_payload_logged: false
 ```
 
-`verified_scope: primary_temp_object` nói rõ chỉ xác nhận **bản object tạm chính**. Nếu còn backup, phiên bản object khác, log hoặc processor, chúng phải có kết quả riêng. Không ghi `ALL_COPIES_DELETED` khi chưa kiểm chứng.
+`verified_scope: primary_temp_object` explicitly confirms only **the primary temp object**. If backups, object versions, logs, or processors remain, they need separate outcomes. Never record `ALL_COPIES_DELETED` without verification.
 
-Bằng chứng xóa cũng là tài sản quản trị: cần phân quyền, chống sửa, retention riêng và minimization. Không cần đưa nội dung file vào chứng cứ để chứng minh sự kiện xóa.
+Deletion evidence is itself a governance asset: enforce access control, tamper resistance, dedicated retention, and minimization. File contents are never needed in evidence to prove deletion.
 
-## 20. Kiểm thử: đường bình thường, lỗi và khôi phục
+## 20. Testing: Happy Paths, Failures, and Recovery
 
-Bộ test cần dùng **dữ liệu giả**, nội dung không thuộc người thật, không có key đang sử dụng và một backend test cô lập.
+Test suites must use **synthetic data**, non-personal content, no active production keys, and isolated test backends.
 
-| Ca kiểm thử | Kết quả kỳ vọng |
-| --- | --- |
-| Job xử lý hoàn tất đúng và không còn consumer | File tạm bị xóa theo trigger, có outcome |
-| Job ném exception giữa chừng | `finally` cố dọn và ghi lỗi nếu không thành công |
-| Process bị kill trước `finally` | Sweeper phát hiện asset mồ côi sau thời hạn và xử lý |
-| Object còn active lease hợp lệ | Không xóa dù tuổi lớn; có kiểm soát absolute cap và review |
-| Lease đã hết nhưng worker cũ còn chạy | CAS/revision/lease logic tránh xóa nhầm hoặc ghi đè trạng thái |
-| Hai cleanup worker cùng nhận candidate | Chỉ một worker claim thành công; chạy lại idempotent |
-| Retry lệnh xóa sau timeout | Không xóa object mới tái sử dụng key; đối chiếu identity/version |
-| Backend trả 404 vì object đã xóa | Ghi kết quả idempotent có kiểm chứng, không tự kết luận tất cả bản sao |
-| Path chứa `../` hoặc symlink tới ngoài vùng quản lý | Từ chối xóa, chuyển review; không dùng path do client gửi |
-| Job tạo tên file chứa số giấy tờ | Test phát hiện; tên opaque được dùng thay thế |
-| Debug log chứa nội dung upload/secret | Sanitizer và contract test chặn raw payload |
-| Object store bật versioning | Phát hiện version/delete marker và áp policy theo từng loại bản |
-| Multipart upload bị bỏ dở | Lifecycle/abort policy dọn parts theo điều kiện |
-| Cache có dữ liệu tenant A rồi người B truy vấn cùng key | Không phục vụ sai tenant; kiểm tra cache scope |
-| RAG chunk còn sau khi file nguồn bị xóa | Lineage/invalidation xử lý theo policy, không tiếp tục retrieval trái quyền |
-| Processor OCR còn bản input tạm | Theo dõi xác nhận xóa/retention theo thỏa thuận |
-| Backup restore file đã xóa | Áp lại quyết định xóa/giới hạn trước khi phục vụ |
-| File tạm có hold hợp lệ | Không xóa sai; giới hạn quyền và ghi exception |
-| Job ETL chưa commit dữ liệu đích | Không xóa staging còn cần cho khôi phục |
-| Dữ liệu tạm đã xóa nhưng audit metadata còn | Audit retention độc lập, không chép raw nội dung |
-| Cleanup storage mất quyền | Báo `PERMISSION_DENIED`, alert; không tự mở toàn bộ quyền bucket |
-| New source tạo file trong vùng không được inventory | Orphan discovery và review, không xóa mù |
-| Test dữ liệu nhạy cảm từ production bị đưa vào staging | Chặn/cần review, ưu tiên synthetic data |
+| Test Case | Expected Result |
+|---|---|
+| Job completes cleanly with no remaining consumers | Temp file deleted per trigger, outcome logged |
+| Job throws an exception mid-run | `finally` attempts cleanup and records error on failure |
+| Process killed before `finally` | Sweeper detects orphaned asset past deadline and cleans up |
+| Object has valid active lease | Not deleted despite age; absolute cap and review enforced |
+| Lease expired while stale worker still runs | CAS/revision/lease logic blocks wrong deletes or state overwrites |
+| Two cleanup workers pick same candidate | Only one claims successfully; re-runs are idempotent |
+| Delete retried after timeout | Does not delete new object reusing key; checks identity/version |
+| Backend returns 404 for deleted object | Logs verified idempotent outcome without claiming all copies |
+| Path contains `../` or symlink outside managed scope | Rejects deletion, escalates to review; never uses client path |
+| Job generates filename with ID number | Test catches it; opaque names enforced instead |
+| Debug log captures upload content/secret | Sanitizer and contract tests block raw payloads |
+| Object store with versioning enabled | Detects versions/delete markers and applies per-type policy |
+| Abandoned multipart upload | Lifecycle/abort policy cleans up parts per rules |
+| Cache holds tenant A data, B queries same key | Never serves cross-tenant; checks cache scoping |
+| RAG chunks remain after source deleted | Lineage/invalidation handles per policy; blocks unauthorized retrieval |
+| OCR processor holds temp input copy | Tracks deletion/retention confirmation per agreement |
+| Backup restores deleted file | Reapplies deletion/restriction decisions before serving |
+| Temp file under valid hold | Not wrongly deleted; access restricted and exception logged |
+| ETL job not yet committed to target | Does not delete staging still needed for recovery |
+| Temp data deleted while audit metadata remains | Independent audit retention, no raw content copied |
+| Cleanup storage loses permissions | Reports `PERMISSION_DENIED`, alerts; never opens whole bucket |
+| New source writes to uninventoried zone | Orphan discovery flags for review, no blind deletes |
+| Sensitive production data placed in staging tests | Blocked/flagged for review, synthetic data preferred |
 
-### Ví dụ test tư duy cho state machine
+### Example State-Machine Mental Tests
 
 ```text
 GIVEN temp_asset.state = ACTIVE
@@ -694,93 +694,93 @@ WHEN service opens for traffic
 THEN replay/apply current access and deletion policies first
 ```
 
-Các assertion trên phải được chuyển thành integration tests phù hợp với database, object store, queue và hạ tầng thật; chỉ kiểm thử trên mock chưa chứng minh hành vi của provider.
+These assertions must be translated into integration tests targeting real databases, object stores, queues, and infrastructure; mock-only tests do not prove provider behavior.
 
-## 21. Các lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-1. **Chỉ xóa trong `finally`:** crash, force kill, node failure hoặc disk lỗi khiến file bị bỏ lại.
-2. **Dùng một TTL chung không xét purpose:** có workflow cần dọn sớm, có workflow cần xác minh hoàn tất trước.
-3. **Xóa dựa duy nhất trên tuổi file:** job còn hợp lệ hoặc timestamp sai có thể gây xóa nhầm.
-4. **Dùng path do client cung cấp:** nguy cơ traversal, symlink hoặc xóa ngoài namespace.
-5. **Không phân tách tenant/job:** file tạm bị đọc, ghi đè hoặc cleanup chéo.
-6. **Đặt tên file bằng email/số giấy tờ:** metadata, log và list bucket tạo thêm rò rỉ.
-7. **Coi soft delete là đã xóa dữ liệu:** bản gốc có thể vẫn ở database.
-8. **Coi cloud DELETE là xóa mọi version:** bucket versioning, replication và hold có thể giữ bản cũ.
-9. **Dùng ghi đè file để bảo đảm xóa sạch SSD:** không phù hợp với mọi lớp lưu trữ.
-10. **Quên multipart upload, DLQ, retry payload:** dữ liệu mồ côi tiếp tục tồn tại.
-11. **Coi file temp đã xóa là xong:** log, cache, OCR, search index, backup và vendor vẫn có thể giữ dữ liệu.
-12. **Không có owner và registry:** không biết temp asset thuộc activity nào hoặc ai được phép xóa.
-13. **Giữ dữ liệu tạm vô hạn vì debug:** cần telemetry tối thiểu, retention và cơ chế hỗ trợ có kiểm soát.
-14. **Xóa staging trước khi commit/ack:** mất dữ liệu cần thiết để đối soát hoặc khôi phục giao dịch.
-15. **Đánh nhãn temp thấp hơn nguồn:** copy của giấy tờ vẫn nhạy cảm dù ở `/tmp`.
-16. **Ghi raw payload khi báo lỗi cleanup:** chính hệ thống xóa tạo bản sao nhạy cảm mới.
-17. **Chỉ dựa vào lifecycle cloud mà không kiểm chứng:** rule chậm, sai prefix, thiếu version hoặc không được áp.
-18. **Thử xóa trên production bằng script không có giới hạn:** dễ xóa dữ liệu ngoài phạm vi hoặc không có đường hồi phục.
-19. **Giữ tất cả theo legal hold không có phạm vi:** mở rộng retention không cần và tăng quyền truy cập.
-20. **Không kiểm thử sau restore:** dữ liệu đã xóa xuất hiện lại ở endpoint hoặc index.
-21. **Không quản trị cryptographic erasure:** khóa được chia sẻ rộng hoặc bản plaintext còn tồn tại.
-22. **Để allowlist/metadata do client quyết định:** kẻ gọi có thể đặt expiry dài vô hạn hoặc đánh dấu hold sai.
-23. **Không có bộ đo cleanup lag:** backlog tích lũy mà tổ chức không biết.
-24. **Tự khẳng định “đã xóa hoàn toàn”:** chỉ có bằng chứng xóa tại một backend và chưa đối chiếu các bản.
+1. **Deleting only in `finally`:** crashes, force kills, node failures, or disk errors strand files.
+2. **Using one blanket TTL without purpose:** some flows need early cleanup, others require completion confirmation first.
+3. **Deleting solely by file age:** active valid jobs or skewed clocks cause premature deletion.
+4. **Using client-supplied paths:** invites traversal, symlinks, or out-of-namespace deletions.
+5. **No tenant/job isolation:** temp files get read, overwritten, or cleaned across tenants.
+6. **Naming files with emails/ID numbers:** metadata, logs, and bucket listings create leaks.
+7. **Equating soft delete with data erasure:** original records can stay in the database.
+8. **Equating cloud DELETE with deleting all versions:** bucket versioning, replication, and holds keep old copies.
+9. **Relying on file overwriting to wipe SSDs:** ineffective across modern storage layers.
+10. **Forgetting multipart uploads, DLQs, retry payloads:** orphaned data keeps living.
+11. **Stopping after temp file deletion:** logs, caches, OCR, search indexes, backups, and vendors may still hold data.
+12. **No owner or registry:** unknown which activity owns a temp asset or who may delete it.
+13. **Keeping temp data indefinitely for debugging:** use minimal telemetry, retention, and controlled support tools.
+14. **Deleting staging before commit/ack:** loses data required for reconciliation or transaction recovery.
+15. **Labeling temp lower than source:** an ID scan copy remains sensitive even in `/tmp`.
+16. **Logging raw payloads on cleanup errors:** the deletion system itself spawns a new sensitive copy.
+17. **Relying blindly on cloud lifecycles without verification:** rules lag, mismatch prefixes, miss versions, or aren't applied.
+18. **Running unguarded deletion scripts in production:** risks wiping out-of-scope data without recovery.
+19. **Holding everything under unscoped legal holds:** bloats retention and widens access.
+20. **Not testing post-restore behavior:** deleted data reappears in endpoints or indexes.
+21. **Poorly governed crypto-erasure:** keys shared broadly or plaintext copies persist.
+22. **Letting clients control allowlists/metadata:** callers can set infinite expirations or fake holds.
+23. **No cleanup lag metrics:** backlogs accumulate unnoticed.
+24. **Claiming "fully deleted":** having deletion proof from only one backend without reconciling copies.
 
-## 22. Bài thực hành: dọn dữ liệu tạm của hệ thống xử lý tài liệu
+## 22. Practice Exercise: Cleaning Up Temporary Data in a Document Processing System
 
-Một nền tảng hỗ trợ có luồng:
+A support platform runs this flow:
 
-- Khách hàng tải ảnh giấy tờ để xác minh một yêu cầu đặc biệt.
-- API lưu file vào `temp-upload-bucket`, phát event cho OCR worker.
-- OCR worker tải ảnh về thư mục tạm, tạo `ocr_text.json`, ảnh preview và kết quả `verification_status`.
-- Một dịch vụ khác dùng OCR text tạo chunk/embedding cho RAG dù chưa có nhu cầu rõ ràng.
-- Middleware ghi full request body trong debug log; queue có DLQ; backup job chụp snapshot bucket.
-- Kết quả đã xác minh được lưu vào ticket nhưng file upload và OCR text không có TTL.
-- Bucket có thể bật versioning; một bên xử lý OCR bên ngoài cũng có bản input.
-- Cleanup scheduler hiện xóa mọi file trong `/tmp` quá một ngày, không kiểm tra owner/lease.
+- Customers upload ID document photos to verify a special request.
+- The API saves files to `temp-upload-bucket` and emits events to an OCR worker.
+- The OCR worker downloads images to a temp directory, generating `ocr_text.json`, preview images, and a `verification_status`.
+- Another service feeds OCR text into RAG chunks/embeddings despite no clear requirement.
+- Middleware logs full request bodies in debug logs; queues have a DLQ; backups snapshot the bucket.
+- Verified results save to tickets, yet uploaded files and OCR text lack TTLs.
+- The bucket may have versioning enabled; an external OCR processor also holds input copies.
+- The cleanup scheduler currently deletes any file in `/tmp` older than one day without checking owners/leases.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân loại những tài sản nào thực sự là **temp**, những tài sản nào cần retention riêng và những tài sản nào không nên được tạo.
-2. Thiết kế **data map** chứa nguồn, consumer, điểm xuất, log, processor, cache/index, backup và bản dẫn xuất.
-3. Đề xuất **trigger xóa sớm** và TTL dự phòng cho từng loại temp asset, không tự đặt thời hạn pháp lý.
-4. Mô tả state machine với `ACTIVE`, `ELIGIBLE`, `DELETING`, `DELETED`, `RETRY`, `HELD`; giải thích hành vi khi job crash hoặc vẫn có lease.
-5. Đề xuất cách ngăn cleanup xóa nhầm file ngoài namespace hoặc file mà consumer còn sử dụng.
-6. Thiết kế phương án xử lý bucket versioning, multipart upload, processor copy, log và backup mà không tuyên bố sai rằng mọi bản đã xóa ngay.
-7. Viết ba test dương, năm test âm và hai test sự cố/restore.
-8. Định nghĩa mẫu audit event/metric để kiểm chứng từng phần của việc xóa, không lưu số giấy tờ hay OCR text.
+1. Classify which assets are truly **temp**, which need separate retention, and which should not be created.
+2. Design a **data map** covering sources, consumers, egress points, logs, processors, caches/indexes, backups, and derived copies.
+3. Propose **early deletion triggers** and fallback TTLs per temp asset type without inventing legal durations.
+4. Describe a state machine with `ACTIVE`, `ELIGIBLE`, `DELETING`, `DELETED`, `RETRY`, `HELD`; explain crash and active-lease behavior.
+5. Propose controls to prevent cleanup from deleting out-of-namespace or actively used files.
+6. Design handling for bucket versioning, multipart uploads, processor copies, logs, and backups without falsely claiming instant global erasure.
+7. Write three positive tests, five negative tests, and two failure/restore tests.
+8. Define an audit event/metric template to verify deletion stages without storing ID numbers or OCR text.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-| Tài sản | Đánh giá | Hướng xử lý |
-| --- | --- | --- |
-| File upload ban đầu | Temp input cho activity xác minh | Nhãn tương ứng dữ liệu nguồn, xóa sau bước hoàn tất được xác nhận, TTL dự phòng |
-| File tải về trên worker | Bản temp của upload | Thư mục riêng, hạn chế quyền, cleanup `finally` và sweeper |
-| OCR text trung gian | Dữ liệu dẫn xuất có thể chứa định danh tương tự ảnh | Chỉ giữ khi cần cho workflow; xóa theo purpose; đánh giá processor |
-| Ảnh preview | Bản dẫn xuất phục vụ kiểm tra | Giới hạn người xem và thời gian tồn tại; dọn cache |
-| `verification_status` | Kết quả có thể phục vụ nghiệp vụ riêng | Chỉ giữ trường cần thiết theo activity/retention riêng |
-| Chunk/embedding RAG | Dẫn xuất không có mục đích rõ cho case này | Đánh giá có nên tạo không; nếu không, ngừng pipeline và xử lý bản đã có |
-| Debug log | Có nguy cơ chứa raw giấy tờ/secret | Ngừng raw logging, xử lý log cũ theo policy, giảm quyền |
-| DLQ/retry payload | Có thể là bản sao input | Hạn chế payload/retention và có quy trình xử lý terminal |
-| Backup/version cũ | Có thể giữ những bản đã xóa ở primary | Xác minh lifecycle/versioning và xử lý sau restore theo policy |
-| Processor OCR | Có thể có input/output/log riêng | Xác minh mục đích, bên nhận, deletion/retention và bằng chứng |
+| Asset | Assessment | Handling |
+|---|---|---|
+| Initial upload file | Temp input for verification activity | Source-aligned label, delete upon confirmed completion, fallback TTL |
+| Worker downloaded file | Temp copy of upload | Isolated directory, restricted permissions, `finally` + sweeper cleanup |
+| Intermediate OCR text | Derived data potentially holding image-equivalent identifiers | Retain only if workflow needs it; delete by purpose; assess processor |
+| Preview image | Derived copy for review | Restrict viewers and lifetime; purge caches |
+| `verification_status` | Outcome potentially serving separate business workflow | Keep only needed fields per separate activity/retention |
+| RAG chunks/embeddings | Derived data lacking clear purpose here | Assess whether to create; if not, stop pipeline and disposition existing copies |
+| Debug logs | Risk holding raw documents/secrets | Stop raw logging, handle old logs per policy, restrict permissions |
+| DLQ/retry payloads | Possible copies of inputs | Minimize payloads/retention and handle terminal states |
+| Backups/noncurrent versions | May retain primary-deleted items | Verify lifecycle/versioning and reconcile post-restore per policy |
+| OCR processor | May retain own inputs/outputs/logs | Verify purpose, recipient, deletion/retention, and evidence |
 
-**Test dương:** xử lý tài liệu hoàn tất thì file temp input được dọn; job fail nhưng không còn consumer thì sweeper thu hồi sau khi đủ điều kiện; output `verification_status` đúng quyền và chỉ chứa thông tin cần thiết.
+**Positive tests:** temp input is cleaned on doc completion; failed job with no active consumers is reclaimed by sweeper once eligible; `verification_status` output enforces authorization and minimal fields.
 
-**Test âm:** người dùng tenant B đoán object ID của A; cleanup được cấp path `../`; job có lease còn hiệu lực bị đề nghị xóa; log lưu raw OCR text; RAG trả chunk từ source đã thu hồi quyền; bản debug thử nghiệm chứa giấy tờ thật không được duyệt.
+**Negative tests:** tenant B user guesses tenant A object ID; cleanup receives `../` path; job with active lease is proposed for deletion; logs capture raw OCR text; RAG returns chunks from a permission-revoked source; unapproved debug dump contains real ID documents.
 
-**Test sự cố:** process bị kill trước `finally` và job dọn phải phát hiện; backup hoặc object version cũ đưa dữ liệu trở lại, hệ thống phải hạn chế quyền và áp lại quyết định xóa/trạng thái hiện hành trước phục vụ.
+**Failure tests:** process killed before `finally` is caught by sweeper; backup or old object version reintroduces data, triggering access restriction and reapplication of current deletion/policy state prior to serving.
 
-**Bằng chứng tối thiểu:** mỗi asset có `owner`, `purpose`, `classification`, `expires_at`, `deletion_trigger`, `cleanup_attempt`, `backend_result`, `verified_scope` và `downstream_state`. Không lưu raw tài liệu hoặc token trong audit; ghi rõ bản nào `DELETED`, bản nào còn `PENDING`.
+**Minimal evidence:** each asset tracks `owner`, `purpose`, `classification`, `expires_at`, `deletion_trigger`, `cleanup_attempt`, `backend_result`, `verified_scope`, and `downstream_state`. Never log raw documents or tokens in audits; clearly report which copies are `DELETED` vs. `PENDING`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Dữ liệu trong `/tmp` có luôn được hệ thống xóa khi ứng dụng crash không?
-- Xóa object hiện hành trên bucket versioning có chắc xóa mọi version không?
-- Một file có `mtime` cũ có chắc không còn consumer sử dụng không?
-- `verification_status` có bắt buộc phải xóa đồng thời với OCR text không?
-- Một event `DELETE_SUCCESS` tại primary có đủ chứng minh processor, log và backup đã xóa không?
-- Mã hóa file tạm có thay thế việc hạn chế thời gian lưu không?
+- Does the OS always clear `/tmp` when an application crashes?
+- Does deleting the current object in a versioned bucket remove all versions?
+- Does an old `mtime` guarantee no consumer is still using the file?
+- Must `verification_status` always be deleted at the same time as OCR text?
+- Does a `DELETE_SUCCESS` event at primary prove processors, logs, and backups are cleared?
+- Does encrypting temp files replace limiting their retention time?
 
-Cả sáu câu trả lời đều là **không**. Cần xác định ngữ nghĩa storage, nghiệp vụ, bản sao và mục đích/retention cho từng tài sản.
+All six answers are **no**. You must determine storage semantics, business logic, copy paths, and per-asset purpose/retention.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Xóa dữ liệu tạm là thực thi nguyên tắc “chỉ lưu dữ liệu trong thời gian thật sự cần cho mục đích hợp lệ”.** Ưu tiên tránh tạo bản tạm; khi bắt buộc phải tạo, cần **owner, nhãn, tenant, phạm vi quyền, mốc hoàn tất/TTL, phương pháp xóa, cơ chế dọn sau crash, idempotency và bằng chứng**. Xóa tại một file hoặc object không mặc nhiên xử lý version, cache, queue, backup, log, processor hay dữ liệu dẫn xuất. Kiểm kê lineage, giới hạn điểm xuất, đối soát kết quả và quản trị retention riêng là điều kiện để giảm lưu trữ thực sự mà không xóa nhầm dữ liệu còn cần cho giao dịch, đối soát hoặc nghĩa vụ hợp lệ.
+**Deleting temporary data enforces the principle "store data only as long as genuinely required for a valid purpose."** Prioritize avoiding temp copies altogether; when unavoidable, enforce **ownership, labels, tenant isolation, scoped permissions, completion triggers/TTLs, proper deletion methods, crash recovery, idempotency, and evidence**. Deleting one file or object does not automatically clear versions, caches, queues, backups, logs, processors, or derived data. Inventorying lineage, bounding egress, reconciling outcomes, and managing separate retention are essential to genuinely minimize storage without accidentally erasing data still needed for transactions, reconciliation, or valid obligations.

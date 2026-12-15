@@ -1,242 +1,242 @@
-# Service account là gì?
+# What Is a Service Account?
 
-## 1. Danh tính dành cho phần mềm thực hiện công việc
+## 1. An Identity for Software Performing Work
 
-**Service account**, hay tài khoản dịch vụ, là một danh tính được tạo để ứng dụng, dịch vụ hoặc tác vụ tự động sử dụng khi truy cập tài nguyên. Nó giúp hệ thống nhận biết phần mềm nào đang gửi yêu cầu và quyết định phần mềm đó được phép làm gì.
+A **service account** is an identity created for an application, service, or automated task to use when accessing resources. It helps systems identify which software is sending a request and decide what that software is permitted to do.
 
-Ví dụ, một batch job Java chạy mỗi đêm để đọc dữ liệu hóa đơn và tạo báo cáo. Công việc phải tiếp tục ngay cả khi người viết chương trình đổi mật khẩu, nghỉ phép hoặc rời công ty. Thay vì chạy bằng tài khoản cá nhân của lập trình viên, job sử dụng service account dành riêng cho chức năng xuất báo cáo.
+For example, a Java batch job runs every night to read invoice data and generate reports. The work must continue even if the programmer who wrote it changes their password, goes on leave, or leaves the company. Instead of running under a developer's personal account, the job uses a dedicated service account for the report export function.
 
-Khi job truy cập database hoặc API, tài khoản dịch vụ là danh tính có thể được ghi trong quyết định cấp quyền và audit log. Người vận hành vẫn chịu trách nhiệm về job, nhưng không cần đưa credential cá nhân của mình vào ứng dụng.
+When the job accesses a database or API, the service account is the identity that can be recorded in authorization decisions and audit logs. Operators remain accountable for the job without needing to embed their personal credentials into the application.
 
-Một service account có thể được dùng bởi:
+A service account can be used by:
 
-- Dịch vụ backend gọi API của dịch vụ khác.
-- Batch job đọc dữ liệu và tạo báo cáo.
-- Pipeline CI/CD triển khai một ứng dụng.
-- Agent giám sát gửi số liệu vận hành.
-- Tiến trình sao lưu hoặc đồng bộ dữ liệu.
+- A backend service calling another service's API.
+- A batch job reading data and generating reports.
+- A CI/CD pipeline deploying an application.
+- A monitoring agent sending operational metrics.
+- A data backup or synchronization process.
 
-Tên gọi và cách triển khai khác nhau giữa hệ điều hành, database, nền tảng container và hệ thống IAM. Điểm chung là danh tính này phục vụ **hoạt động của phần mềm**, với quyền và vòng đời cần được quản lý rõ ràng.
+Naming and implementation details vary across operating systems, databases, container platforms, and IAM systems. What they share is that this identity serves **software operations**, with permissions and a lifecycle that must be clearly managed.
 
-## 2. Service account nằm ở đâu trong mô hình IAM?
+## 2. Where Does a Service Account Fit in the IAM Model?
 
-Để hiểu tài khoản dịch vụ, cần tách bốn khái niệm thường bị gộp làm một.
+To understand service accounts, it is necessary to separate four concepts that are often conflated into one.
 
-| Khái niệm | Ý nghĩa | Ví dụ minh họa |
+| Concept | Meaning | Illustrative example |
 |---|---|---|
-| Danh tính hoặc principal | Chủ thể được hệ thống nhận diện để đưa ra quyết định truy cập | Principal của job `invoice-report-prod` |
-| Credential | Bằng chứng hoặc phương tiện được dùng để chứng minh danh tính | Token truy cập, khóa riêng gắn với chứng thư, secret |
-| Quyền hoặc permission | Hành động được phép thực hiện trên một phạm vi tài nguyên | Đọc hóa đơn đã chốt, ghi file vào vùng báo cáo |
-| Role hoặc nhóm quyền | Cách tập hợp và gán một số quyền cho chủ thể | Role đọc dữ liệu báo cáo |
+| Identity or principal | The entity recognized by the system to make access decisions | The principal of the `invoice-report-prod` job |
+| Credential | Evidence or mechanism used to prove identity | An access token, a private key bound to a certificate, a secret |
+| Permission or privilege | An allowed action over a scope of resources | Reading finalized invoices, writing files to the report area |
+| Role or permission group | A way to bundle and assign multiple permissions to a principal | A report-data reader role |
 
-Service account là **danh tính**, không phải bản thân mật khẩu, token hoặc role của nó.
+A service account is an **identity**, not the password, token, or role itself.
 
-Một service account có thể tồn tại lâu dài trong khi credential được thay nhiều lần. Thay token không nhất thiết tạo danh tính mới. Ngược lại, xóa một token khỏi cấu hình ứng dụng không đồng nghĩa đã xóa tài khoản hoặc thu hồi các credential khác của cùng tài khoản.
+A service account may persist over a long period while its credentials are rotated many times. Replacing a token does not necessarily create a new identity. Conversely, deleting a token from an application configuration does not mean the account has been deleted or other credentials for the same account have been revoked.
 
-Tương tự, tài khoản dịch vụ không tự có quyền quản trị chỉ vì nó được dùng bởi phần mềm. Quyền của nó do chính sách và các grant liên quan quyết định. Một tài khoản chỉ được đọc một bảng dữ liệu vẫn là service account; một tài khoản có quyền quản trị toàn hệ thống cũng là service account, nhưng mang mức rủi ro lớn hơn rất nhiều.
+Similarly, a service account does not automatically possess administrative privileges simply because it is used by software. Its permissions are determined by policies and associated grants. An account permitted only to read a single data table is still a service account; an account with system-wide administrative privileges is also a service account, but carries far greater risk.
 
-### Xác thực và phân quyền là hai câu hỏi riêng
+### Authentication and authorization are two separate questions
 
-**Xác thực** trả lời: “Yêu cầu này thực sự đến từ danh tính nào?” **Phân quyền** trả lời: “Danh tính đó được thực hiện hành động này trên tài nguyên này không?”
+**Authentication** answers: "Which identity is this request genuinely coming from?" **Authorization** answers: "Is that identity allowed to perform this action on this resource?"
 
-Giả sử service account của job đã xác thực thành công với API hóa đơn. Điều đó chưa có nghĩa nó được xóa hóa đơn, thay đổi quyền người dùng hoặc đọc dữ liệu của mọi đơn vị kinh doanh. API vẫn phải áp dụng chính sách cho từng loại thao tác và phạm vi dữ liệu.
+Suppose the job's service account has successfully authenticated to the invoice API. That does not mean it can delete invoices, modify user permissions, or read data across all business units. The API must still enforce policies for each operation type and data scope.
 
-Việc biết tên tài khoản cũng không chứng minh danh tính. Nếu client gửi một header tự đặt là `X-Service-Account: invoice-report-prod`, server không thể chỉ dựa vào chuỗi này để tin rằng client là job hợp lệ. Danh tính phải được suy ra từ một cơ chế xác thực đáng tin cậy và được kiểm tra ở phía nhận.
+Knowing an account name does not prove identity either. If a client sends a self-declared header such as `X-Service-Account: invoice-report-prod`, the server cannot rely solely on that string to trust that the client is the legitimate job. Identity must be derived from a trusted authentication mechanism and verified by the receiving side.
 
-## 3. Khác gì tài khoản người dùng?
+## 3. How Does It Differ from a User Account?
 
-Tài khoản người dùng đại diện cho một con người. Tài khoản dịch vụ đại diện cho phần mềm hoặc chức năng tự động. Sự khác biệt này ảnh hưởng đến cách cấp credential, thiết kế quyền, giám sát và thu hồi.
+A user account represents a human being. A service account represents software or an automated function. This distinction affects how credentials are issued, how permissions are designed, and how monitoring and revocation work.
 
-| Khía cạnh | Tài khoản người dùng | Tài khoản dịch vụ |
+| Aspect | User account | Service account |
 |---|---|---|
-| Chủ thể sử dụng | Một người cụ thể | Ứng dụng, dịch vụ hoặc tác vụ tự động |
-| Cách hoạt động thường gặp | Tương tác qua giao diện, công cụ hoặc phiên đăng nhập | Chạy tự động, có thể liên tục hoặc theo lịch |
-| Chứng minh danh tính | Có thể dùng mật khẩu, MFA, passkey hoặc cơ chế khác phù hợp | Thường dùng credential hoặc cơ chế xác thực phù hợp với máy |
-| Cơ sở cấp quyền | Vai trò công việc và nhiệm vụ của người dùng | Nhu cầu kỹ thuật của workload trên tài nguyên cụ thể |
-| Thay đổi vòng đời | Chuyển nhóm, đổi chức vụ, nghỉ việc | Triển khai, thay đổi chức năng, chuyển môi trường, ngừng vận hành |
-| Trách nhiệm quản lý | Gắn với người sở hữu tài khoản | Phải có owner là người hoặc nhóm chịu trách nhiệm |
+| Acting entity | A specific person | An application, service, or automated task |
+| Typical operation | Interactive via UI, tools, or login sessions | Automated execution, either continuous or scheduled |
+| Proof of identity | May use passwords, MFA, passkeys, or other suitable mechanisms | Typically uses credentials or authentication mechanisms suited for machines |
+| Basis for permissions | User's job role and responsibilities | Technical needs of the workload on specific resources |
+| Lifecycle triggers | Team transfer, role change, departure | Deployment, feature change, environment change, decommissioning |
+| Management accountability | Tied to the account holder | Must have an owner who is an accountable person or team |
 
-Service account thường không cần đăng nhập tương tác như một người dùng. Khi nền tảng hỗ trợ, nên hạn chế những kiểu đăng nhập không cần thiết. Tuy nhiên, “không tương tác” không có nghĩa là “không cần bảo vệ”: credential của nó có thể được chương trình sử dụng với tốc độ cao và trong thời gian dài.
+A service account typically does not need interactive login like a human user. Where the platform supports it, unnecessary login types should be restricted. However, "non-interactive" does not mean "unprotected": its credentials may be used programmatically at high speed and over long durations.
 
-Không nên giải quyết việc ứng dụng không nhập được mã MFA bằng cách nhúng mật khẩu tài khoản cá nhân rồi bỏ MFA cho người đó. Cần sử dụng cơ chế dành cho workload, đồng thời kiểm soát chặt người có quyền quản trị, cấp credential hoặc thay đổi chính sách của tài khoản dịch vụ.
+You should not solve an application's inability to enter MFA codes by embedding a personal account password and disabling MFA for that person. Mechanisms built for workloads should be used instead, while tightly controlling who can administer the service account, issue credentials, or modify its policies.
 
-Owner của service account không đồng nghĩa ứng dụng chạy dưới danh tính cá nhân của owner. Owner là bên chịu trách nhiệm giải thích mục đích, duyệt nhu cầu quyền, xử lý cảnh báo và xác nhận khi tài khoản không còn cần thiết.
+Having a service account owner does not mean the application runs under the owner's personal identity. The owner is the party responsible for explaining the account's purpose, approving permission needs, handling alerts, and confirming when the account is no longer needed.
 
-## 4. Service account, workload identity và các thuật ngữ gần nhau
+## 4. Service Accounts, Workload Identity, and Related Terms
 
-**Workload identity** là khái niệm rộng về việc nhận diện và xác thực phần mềm đang chạy. Service account là một cách biểu diễn hoặc cung cấp danh tính cho workload trong nhiều nền tảng.
+**Workload identity** is the broad concept of identifying and authenticating running software. A service account is one way of representing or providing an identity for a workload across many platforms.
 
-Một workload có thể có một service account riêng. Nhiều replica của cùng một dịch vụ cũng có thể dùng chung một danh tính logic. Ngược lại, một ứng dụng có thể cần các danh tính khác nhau cho runtime và pipeline triển khai vì hai chức năng có nhu cầu quyền khác nhau.
+One workload may have its own dedicated service account. Multiple replicas of the same service may also share a single logical identity. Conversely, an application may require separate identities for runtime and for the deployment pipeline because the two functions have different permission needs.
 
-Một số thuật ngữ cần hiểu theo phạm vi của hệ thống đang sử dụng:
+Several terms must be understood within the scope of the system in use:
 
-- **Tài khoản hệ điều hành:** quyết định tiến trình chạy với user, group và quyền truy cập cục bộ nào. Một tài khoản được tạo riêng để chạy daemon có thể là service account ở lớp hệ điều hành.
-- **Tài khoản database:** được database nhận diện để kiểm tra quyền đối với schema, bảng hoặc thao tác. Tài khoản này có thể dành riêng cho ứng dụng.
-- **Principal trên nền tảng IAM:** là chủ thể mà nền tảng dùng để xác thực và gán quyền đối với API hoặc tài nguyên do nó quản lý.
-- **Managed identity hoặc danh tính được nền tảng quản lý:** giảm việc ứng dụng phải tự lưu trữ credential dài hạn, nhưng mô hình principal và cấp quyền cụ thể phụ thuộc nền tảng.
-- **OAuth client:** định danh một client trong giao thức OAuth. Một client hoạt động thay mặt chính nó có thể gắn với danh tính ứng dụng, nhưng không thể mặc định mọi OAuth client đều là service account hoặc có cùng mô hình quyền.
+- **Operating system account:** determines which user, group, and local access permissions a process runs with. An account created specifically to run a daemon can be a service account at the OS layer.
+- **Database account:** recognized by the database to check permissions on schemas, tables, or operations. This account may be dedicated to an application.
+- **IAM platform principal:** the entity that the platform uses to authenticate and assign permissions for APIs or resources it manages.
+- **Managed identity or platform-managed identity:** reduces the need for the application to store long-lived credentials itself, though the specific principal and authorization model depend on the platform.
+- **OAuth client:** identifies a client in the OAuth protocol. A client acting on its own behalf may be associated with an application identity, but one cannot assume every OAuth client is a service account or shares the same permission model.
 
-Các đối tượng ở những lớp này không tự động trở thành một danh tính duy nhất. Tiến trình chạy dưới user `report-worker` trên hệ điều hành vẫn có thể kết nối database bằng một tài khoản khác và gọi API bằng một principal khác nữa. Cần biết chính xác hệ thống đích đang nhìn thấy chủ thể nào.
+Objects across these layers do not automatically collapse into a single identity. A process running under the OS user `report-worker` can still connect to a database using a different account and call an API using yet another principal. You must know precisely which principal each target system sees.
 
-## 5. Một tài khoản dịch vụ thực hiện yêu cầu như thế nào?
+## 5. How Does a Service Account Make a Request?
 
-Xét mô hình trong đó workload nhận token từ một bên cấp credential. Luồng cơ bản gồm các bước:
+Consider a model in which a workload obtains a token from a credential issuer. The basic flow consists of the following steps:
 
-1. Workload được gắn với một danh tính đã cấp phát.
-2. Workload chứng minh đủ điều kiện để nhận credential, chẳng hạn thông qua cơ chế của nền tảng hoặc một assertion từ nguồn tin cậy.
-3. Bên cấp xác minh yêu cầu và cấp token phù hợp.
-4. Workload gửi token khi gọi tài nguyên đích qua kết nối được bảo vệ.
-5. Tài nguyên kiểm tra token và áp dụng chính sách phân quyền.
-6. Hệ thống ghi nhận danh tính, thao tác, tài nguyên và kết quả truy cập.
+1. The workload is bound to a provisioned identity.
+2. The workload proves eligibility to receive a credential, such as through a platform mechanism or an assertion from a trusted source.
+3. The issuer verifies the request and issues an appropriate token.
+4. The workload sends the token when calling the target resource over a protected connection.
+5. The resource validates the token and enforces authorization policies.
+6. The system logs the identity, operation, resource, and access outcome.
 
 ```mermaid
 sequenceDiagram
-    participant W as Workload Java
-    participant I as Bên cấp credential
-    participant R as API tài nguyên
-    W->>I: Yêu cầu token kèm bằng chứng danh tính
-    I->>I: Xác minh workload và điều kiện cấp
-    I-->>W: Token có phạm vi và thời hạn
-    W->>R: Yêu cầu nghiệp vụ kèm token
-    R->>R: Kiểm tra token và quyền truy cập
-    R-->>W: Kết quả hoặc từ chối
+    participant W as Java Workload
+    participant I as Credential Issuer
+    participant R as Resource API
+    W->>I: Request token with proof of identity
+    I->>I: Verify workload and issuance conditions
+    I-->>W: Scoped, time-limited token
+    W->>R: Business request with token
+    R->>R: Validate token and access permissions
+    R-->>W: Result or denial
 ```
 
-Đây là mô hình minh họa, không phải mọi service account đều dùng token hay một dịch vụ cấp riêng. Một ứng dụng có thể xác thực trực tiếp với database hoặc sử dụng chứng thư để thiết lập mTLS. Trong mô hình nào, bên nhận vẫn cần cơ sở đáng tin cậy để nhận diện chủ thể và đánh giá quyền.
+This is an illustrative model; not every service account uses tokens or a separate issuance service. An application may authenticate directly to a database or use certificates to establish mTLS. In any model, the receiving party still needs a trustworthy basis to identify the principal and evaluate permissions.
 
-Credential ngắn hạn giúp giới hạn thời gian một credential bị lấy cắp có thể được sử dụng. Nhưng nếu kẻ tấn công còn kiểm soát workload hoặc đường cấp credential, họ có thể tiếp tục lấy credential mới. Vì vậy, phải bảo vệ cả môi trường chạy và quyền nhận credential, không chỉ giảm thời hạn token.
+Short-lived credentials help limit the window during which a stolen credential can be used. However, if an attacker still controls the workload or the credential issuance path, they can continue obtaining new credentials. Therefore, both the runtime environment and the permission to obtain credentials must be protected, not just token lifetimes reduced.
 
-Một token được cấp cho API báo cáo cũng không nên mặc nhiên dùng được ở API quản trị. Các ràng buộc như đối tượng nhận token, thời hạn và phạm vi quyền phải được áp dụng theo cơ chế cụ thể của hệ thống.
+A token issued for a reporting API should also not be implicitly usable against an administrative API. Constraints such as intended token audience, lifetime, and permission scope must be enforced according to the system's specific mechanisms.
 
-## 6. Ví dụ: thiết kế danh tính cho batch job Java
+## 6. Example: Designing an Identity for a Java Batch Job
 
-Giả sử ứng dụng Java `invoice-report` chạy mỗi đêm để tạo báo cáo. Nhu cầu nghiệp vụ của nó là:
+Suppose a Java application `invoice-report` runs nightly to generate reports. Its business needs are:
 
-- Đọc dữ liệu hóa đơn đã chốt trong phạm vi được giao.
-- Ghi file mới vào vùng lưu trữ báo cáo.
-- Gửi một sự kiện thông báo báo cáo đã hoàn tất.
+- Read finalized invoice data within an assigned scope.
+- Write new files to the report storage area.
+- Publish an event notifying that the report has completed.
 
-Nó không cần tạo người dùng, cấp role, sửa hóa đơn hoặc xóa toàn bộ vùng lưu trữ.
+It does not need to create users, assign roles, modify invoices, or delete the entire storage area.
 
-Có thể mô tả ý định thiết kế như sau. Các trường dưới đây chỉ là thông tin minh họa, không phải cú pháp triển khai của một nhà cung cấp IAM:
+The design intent can be described as follows. The fields below are illustrative information only, not deployment syntax for a specific IAM provider:
 
 ```yaml
 principal: invoice-report-prod
 workload: invoice-report
 environment: production
 owner: finance-platform-team
-purpose: Tao bao cao hoa don hang dem
+purpose: Generate nightly invoice reports
 allowed_operations:
   - read_closed_invoices_in_assigned_scope
   - create_report_objects_in_assigned_location
   - publish_report_completed_event
 ```
 
-Từ nhu cầu đó, nhóm triển khai ánh xạ sang các role, grant hoặc chính sách mà từng hệ thống đích hỗ trợ. Nếu nền tảng không có một role khớp hoàn toàn, cần thiết kế phạm vi quyền phù hợp hoặc xem lại cách truy cập; không tự động chọn role quản trị cho tiện.
+From those needs, the implementation team maps them to the roles, grants, or policies supported by each target system. If the platform lacks an exact matching role, an appropriate permission scope must be designed or the access pattern reconsidered; do not automatically pick an administrative role for convenience.
 
-### Tách runtime khỏi triển khai
+### Separating runtime from deployment
 
-Pipeline CI/CD có thể cần triển khai phiên bản mới của `invoice-report`. Quyền triển khai không phải quyền nghiệp vụ của job đang chạy.
+A CI/CD pipeline may need to deploy a new version of `invoice-report`. Deployment permissions are not business permissions of the running job.
 
-Nên phân biệt hai danh tính:
+Two identities should be separated:
 
-| Danh tính | Nhiệm vụ | Quyền điển hình theo phạm vi cần thiết |
+| Identity | Responsibility | Typical permissions within required scope |
 |---|---|---|
-| Danh tính triển khai | Cập nhật workload và cấu hình được phép | Thay phiên bản ứng dụng, gắn cấu hình trong phạm vi triển khai |
-| Danh tính runtime | Thực hiện tác vụ báo cáo | Đọc dữ liệu được giao, tạo file báo cáo, gửi sự kiện |
+| Deployment identity | Update permitted workloads and configurations | Replace application version, attach configuration within deployment scope |
+| Runtime identity | Perform reporting tasks | Read assigned data, create report files, emit events |
 
-Nếu danh tính runtime có quyền tự sửa chính sách hoặc cấp thêm quyền, một lỗ hổng trong ứng dụng có thể trở thành đường nâng quyền. Nếu danh tính triển khai có thể thay code hoặc gắn một danh tính runtime mạnh hơn, quyền đó cũng cần được xem là nhạy cảm.
+If the runtime identity has permission to modify its own policies or grant itself additional permissions, an application vulnerability can become a privilege escalation path. If the deployment identity can replace code or attach a stronger runtime identity, that permission must also be treated as sensitive.
 
-### Tách môi trường
+### Separating environments
 
-Môi trường phát triển và production thường cần principal riêng. Việc dùng chung credential khiến một cấu hình ở máy phát triển có thể trở thành đường truy cập dữ liệu production, đồng thời làm audit khó phân biệt nguồn.
+Development and production environments typically require separate principals. Sharing credentials allows a configuration on a developer machine to become an access path to production data, while also making it difficult for audits to distinguish the source.
 
-Tên có hậu tố `prod` chỉ giúp người đọc hiểu mục đích; nó không phải ranh giới bảo mật. Ranh giới thực sự nằm ở principal, chính sách, trust và tài nguyên mà hệ thống thực thi.
+A name with the suffix `prod` only helps human readers understand its purpose; it is not a security boundary. The real boundary lies in the principals, policies, trust relationships, and resources enforced by the system.
 
-### Kiểm chứng cả điều được phép và điều bị cấm
+### Verifying both allowed and denied actions
 
-Sau khi gán quyền, không chỉ kiểm tra job tạo được báo cáo. Cần kiểm tra những hành động ngoài phạm vi, chẳng hạn thao tác sửa hóa đơn hoặc đọc khu vực dữ liệu khác, bị từ chối đúng như thiết kế.
+After assigning permissions, do not verify only that the job can generate reports. You must verify that out-of-scope actions—such as modifying invoices or reading another data area—are denied as designed.
 
-Việc kiểm tra này phải dùng dữ liệu và môi trường thích hợp để không gây tác động nghiệp vụ. Mục tiêu là chứng minh quyền khớp nhu cầu, thay vì kết luận “ứng dụng chạy được nên quyền đã đúng”.
+This testing must use appropriate data and environments so as not to cause business impact. The goal is to prove that permissions match requirements, rather than concluding "the application runs, so the permissions must be right."
 
-## 7. Cấp credential cho service account
+## 7. Issuing Credentials for a Service Account
 
-Service account không bắt buộc phải có mật khẩu hoặc một file khóa dài hạn. Cơ chế cấp credential phụ thuộc môi trường chạy và hệ thống đích.
+A service account does not have to use a password or a long-lived key file. The credential issuance mechanism depends on the runtime environment and target system.
 
-| Cách tiếp cận | Đặc điểm | Điểm phải quản lý |
+| Approach | Characteristics | What must be managed |
 |---|---|---|
-| Credential do nền tảng cấp ngắn hạn | Ứng dụng nhận credential dựa trên danh tính của môi trường chạy | Workload nào được nhận credential, trust, thời hạn, quyền trên tài nguyên |
-| Federation | Đổi bằng chứng từ một hệ thống tin cậy lấy credential ở hệ thống khác | Issuer, subject, điều kiện đổi token và phạm vi tin cậy |
-| Chứng thư và khóa riêng | Dùng cơ chế mật mã để chứng minh quyền sở hữu khóa | Bảo vệ khóa riêng, cấp phát, gia hạn và thu hồi |
-| Secret hoặc khóa tĩnh | Tương đối dễ tích hợp với hệ thống cũ | Lưu trữ an toàn, phân phối, rotation, phát hiện lộ và thu hồi |
+| Platform-issued short-lived credentials | The application obtains credentials based on the runtime environment's identity | Which workloads may receive credentials, trust, lifetime, resource permissions |
+| Federation | Exchanges proof from one trusted system for credentials in another system | Issuer, subject, token exchange conditions, and trust scope |
+| Certificates and private keys | Uses cryptography to prove key possession | Private key protection, issuance, renewal, and revocation |
+| Static secrets or keys | Relatively easy to integrate with legacy systems | Secure storage, distribution, rotation, leak detection, and revocation |
 
-Khi môi trường hỗ trợ phù hợp, cơ chế cấp credential ngắn hạn tự động có thể giảm nhu cầu phát tán secret dài hạn. Điều này không loại bỏ việc quản lý owner, quyền, audit và vòng đời của principal.
+When appropriately supported by the environment, automated short-lived credential issuance can reduce the need to distribute long-lived secrets. This does not eliminate managing the owner, permissions, audit, and lifecycle of the principal.
 
-Nếu phải dùng secret tĩnh, không đặt trực tiếp trong mã nguồn hoặc commit vào repository. Nên dùng cơ chế lưu trữ và phân phối secret có kiểm soát, hạn chế bên được đọc và lập kế hoạch thay credential. Không ghi secret vào log để hỗ trợ debug.
+If static secrets must be used, do not place them directly in source code or commit them to a repository. Use controlled secret storage and distribution mechanisms, restrict who can read them, and plan credential rotation. Do not log secrets for debugging purposes.
 
-Không phân phối credential runtime cho cả nhóm để mọi người tiện đăng nhập dưới danh tính dịch vụ. Khi người vận hành cần kiểm tra, nên dùng danh tính cá nhân cùng quyền quản trị hoặc cơ chế đóng vai có giới hạn và audit phù hợp. Quyền sử dụng hoặc đóng vai service account cũng là một quyền cần được kiểm soát.
+Do not distribute runtime credentials to an entire team so everyone can conveniently log in under the service identity. When operators need to inspect something, they should use their personal identities with administrative privileges or a scoped impersonation/role-assumption mechanism with appropriate auditing. Permission to use or assume a service account is itself a privilege that must be controlled.
 
-## 8. Vòng đời của tài khoản dịch vụ
+## 8. Lifecycle of a Service Account
 
-Một service account không nên được tạo rồi để tồn tại vô hạn mà không có người chịu trách nhiệm. Vòng đời tối thiểu bao gồm:
+A service account should not be created and left to exist indefinitely without an accountable party. At minimum, the lifecycle includes:
 
-1. **Yêu cầu và xác định mục đích:** workload nào cần tài khoản, tại sao cần và tài nguyên nào liên quan.
-2. **Cấp phát:** tạo principal trong đúng môi trường, ghi owner và định danh có thể truy vết.
-3. **Cấp quyền:** gán quyền ít nhất cần thiết, xem cả quyền gián tiếp và quyền nhận credential.
-4. **Cấp credential và sử dụng:** triển khai cách xác thực phù hợp, bảo vệ credential và thu thập audit.
-5. **Rà soát và thay đổi:** đánh giá quyền khi chức năng, môi trường, owner hoặc mức nhạy cảm thay đổi.
-6. **Thu hồi và kết thúc:** ngừng cấp credential mới, xử lý credential và phiên hiện có, gỡ quyền và ngăn tự động hóa tạo lại truy cập cũ.
+1. **Request and purpose definition:** which workload needs the account, why it is needed, and which resources are involved.
+2. **Provisioning:** creating the principal in the right environment, recording the owner and a traceable identifier.
+3. **Permission assignment:** granting the least privilege required, accounting for indirect permissions and credential-issuance permissions.
+4. **Credential issuance and use:** implementing an appropriate authentication mechanism, protecting credentials, and collecting audit logs.
+5. **Review and modification:** evaluating permissions when functionality, environment, owner, or sensitivity changes.
+6. **Revocation and retirement:** stopping new credential issuance, handling existing credentials and sessions, removing permissions, and preventing automation from recreating old access.
 
-Thay credential và rà soát quyền là hai công việc khác nhau. Rotation giúp thay bằng chứng xác thực; nó không tự giảm quyền dư thừa. Một token mới của cùng service account vẫn có thể thừa hưởng quyền quá rộng nếu chính sách không được thay đổi.
+Rotating credentials and reviewing permissions are two distinct tasks. Rotation replaces authentication proof; it does not automatically reduce excessive permissions. A new token for the same service account can still inherit overly broad permissions if policies are not changed.
 
-Khi workload ngừng hoạt động, chỉ xóa cấu hình ứng dụng chưa chắc đã thu hồi principal ở hệ thống đích. Ngược lại, xóa principal cũng không bảo đảm mọi token hoặc phiên đã cấp lập tức mất hiệu lực. Cần xử lý theo cách từng hệ thống xác thực, phân quyền và quản lý phiên.
+When a workload is decommissioned, merely removing application configuration does not guarantee the principal is revoked at the target system. Conversely, deleting the principal does not guarantee all issued tokens or active sessions immediately become invalid. Handling must follow how each system performs authentication, authorization, and session management.
 
-## 9. Audit và trách nhiệm khi nhiều instance dùng chung tài khoản
+## 9. Audit and Accountability When Multiple Instances Share an Account
 
-Audit log nên cho biết principal nào thực hiện hành động gì, trên tài nguyên nào, khi nào và kết quả ra sao. Với service account, log còn cần thông tin giúp truy nguồn workload: môi trường, instance, execution ID hoặc request ID khi hệ thống hỗ trợ.
+Audit logs should indicate which principal performed what action, on which resource, when, and with what outcome. For service accounts, logs also need information that helps trace back to the workload source: environment, instance, execution ID, or request ID when supported by the system.
 
-Nếu mười replica cùng dùng `invoice-report-prod`, principal giúp nhận diện chức năng ứng dụng, nhưng một mình nó chưa chỉ ra replica nào gửi yêu cầu. Có thể cần đối chiếu audit ở bên cấp credential, log nền tảng và log ứng dụng để xác định execution cụ thể.
+If ten replicas share `invoice-report-prod`, the principal identifies the application function, but on its own it does not indicate which replica sent the request. It may be necessary to correlate audit logs from the credential issuer, platform logs, and application logs to identify a specific execution.
 
-Điều này khác với dùng chung một service account cho nhiều ứng dụng không liên quan. Trong trường hợp đó, quyền thường bị cộng dồn, khó phân biệt ai cần quyền nào và khó thu hồi mà không ảnh hưởng ứng dụng khác.
+This differs from sharing one service account across multiple unrelated applications. In that case, permissions tend to accumulate, making it hard to distinguish who needs which permission and difficult to revoke access without impacting other applications.
 
-Mức độ tách danh tính nên phản ánh ranh giới chức năng, môi trường, quyền và nhu cầu truy vết. Không nhất thiết tạo một principal lâu dài cho mọi tiến trình ngắn hạn; nhưng không nên gom các workload có nhu cầu và mức tin cậy khác nhau chỉ để giảm số tài khoản.
+The granularity of identity separation should reflect boundaries of function, environment, permissions, and traceability needs. It is not necessary to create a long-lived principal for every short-lived process; however, workloads with different needs and trust levels should not be lumped together merely to reduce account count.
 
-Audit cũng cần theo dõi hoạt động quản lý: ai tạo tài khoản, ai cấp credential, ai đổi policy và ai cho phép một workload sử dụng danh tính này. Một yêu cầu nghiệp vụ mang danh tính dịch vụ có thể bắt nguồn từ một thay đổi quản trị trước đó.
+Auditing must also track administrative activity: who created the account, who issued credentials, who modified policies, and who authorized a workload to use the identity. A business request carrying a service identity may trace back to an earlier administrative change.
 
-## 10. Những hiểu nhầm thường gặp
+## 10. Common Misconceptions
 
-### “Service account là một mật khẩu dùng chung”
+### "A service account is a shared password"
 
-Tài khoản là chủ thể; mật khẩu hoặc secret chỉ là một dạng credential. Chia sẻ secret rộng rãi làm mất khả năng kiểm soát ai có thể hành động dưới danh tính đó.
+The account is the principal; a password or secret is only one form of credential. Broadly sharing a secret eliminates control over who can act under that identity.
 
-### “Phần mềm nội bộ thì có thể dùng tài khoản admin”
+### "Internal software can use an admin account"
 
-Vị trí trong mạng không thay thế giới hạn quyền. Khi ứng dụng bị khai thác hoặc credential bị lộ, phạm vi thiệt hại phụ thuộc quyền thực tế của service account.
+Network location does not replace permission boundaries. When an application is exploited or a credential is leaked, the blast radius depends on the service account's effective permissions.
 
-### “Tạo tài khoản riêng là đã đạt least privilege”
+### "Creating a separate account already achieves least privilege"
 
-Tách danh tính giúp đặt ranh giới và truy vết, nhưng phải tiếp tục giới hạn quyền. Một tài khoản riêng với role toàn quyền vẫn vi phạm nguyên tắc ít quyền nhất.
+Separating identities helps establish boundaries and traceability, but permissions must still be restricted. A dedicated account with a full-access role still violates the principle of least privilege.
 
-### “Không có người đăng nhập nên không cần owner”
+### "No human logs in, so no owner is needed"
 
-Chính vì tài khoản chạy tự động và có thể tồn tại qua nhiều đợt thay nhân sự, cần owner rõ ràng để xử lý cảnh báo và quyết định khi nào thu hồi.
+Precisely because the account runs automatically and can outlast multiple staff turnovers, a clear owner is needed to handle alerts and decide when to retire it.
 
-### “Đăng nhập thành công nghĩa là được phép làm mọi việc”
+### "Successful login means permission to do anything"
 
-Xác thực chỉ xác định danh tính. Quyền đối với hành động, tài nguyên và dữ liệu vẫn cần được đánh giá riêng.
+Authentication only establishes identity. Permissions for actions, resources, and data must still be evaluated separately.
 
-### “Dùng credential tự động thì không còn rủi ro credential”
+### "Using automated credentials eliminates credential risk"
 
-Credential ngắn hạn vẫn có thể bị sử dụng trong thời gian còn hiệu lực. Nếu môi trường chạy hoặc quyền nhận credential bị chiếm, kẻ tấn công có thể tiếp tục nhận credential mới. Cơ chế tự động giảm một số gánh nặng vận hành, nhưng không thay thế kiểm soát truy cập.
+Short-lived credentials can still be abused while valid. If the runtime environment or permission to obtain credentials is compromised, an attacker can continue obtaining new credentials. Automation reduces some operational burden, but does not replace access control.
 
-### “Chỉ cần đổi tên tài khoản để chuyển ứng dụng”
+### "Just rename the account to repurpose it for another application"
 
-Tên hiển thị không quyết định toàn bộ quan hệ quyền. Việc chuyển tài khoản sang một mục đích khác có thể giữ lại grant, trust hoặc đường cấp credential cũ. Nhu cầu mới cần được đánh giá lại theo danh tính và quyền thực tế.
+The display name does not determine all permission relationships. Repurposing an account may retain old grants, trust relationships, or credential issuance paths. New requirements must be re-evaluated based on actual identity and permissions.
 
-## 11. Cách nhận diện một thiết kế service account có thể quản lý được
+## 11. How to Recognize a Manageable Service Account Design
 
-Với mỗi tài khoản dịch vụ, nhóm vận hành nên giải thích được: workload nào sử dụng nó, ai chịu trách nhiệm, nó được cấp credential bằng cách nào, được truy cập tài nguyên nào và sẽ bị thu hồi ra sao.
+For every service account, the operations team should be able to explain: which workload uses it, who is accountable for it, how it receives credentials, which resources it can access, and how it will be revoked.
 
-Một thiết kế tốt cho phép thay credential mà không thay danh tính tùy tiện, thay owner mà không đưa tài khoản cá nhân vào runtime, và thay chức năng ứng dụng mà vẫn rà soát lại quyền. Audit phải giúp nối hoạt động máy với quyết định quản lý của con người.
+A sound design allows rotating credentials without arbitrarily changing identities, changing owners without introducing personal accounts into runtime, and changing application features while reviewing permissions. Auditing must make it possible to connect machine activity back to human administrative decisions.
 
-Service account đem lại một ranh giới rõ ràng giữa phần mềm thực hiện công việc và người quản lý phần mềm đó. Giá trị của ranh giới này chỉ phát huy khi đi cùng quyền tối thiểu, cơ chế xác thực phù hợp, owner rõ ràng và việc quản lý xuyên suốt vòng đời workload.
+Service accounts provide a clear boundary between the software performing the work and the people managing that software. The value of this boundary is realized only when paired with least privilege, suitable authentication mechanisms, clear ownership, and end-to-end workload lifecycle management.

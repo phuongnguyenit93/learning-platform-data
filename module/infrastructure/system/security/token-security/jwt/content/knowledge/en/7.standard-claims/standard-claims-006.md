@@ -1,12 +1,12 @@
-# `iat`: Thời điểm phát hành JWT và chính sách tuổi tối đa
+# `iat`: JWT Issued-At Time and Maximum Age Policies
 
-## 1. `iat` biểu thị điều gì?
+## 1. What Does `iat` Represent?
 
-Trong JSON Web Token (JWT), **`iat` (Issued At)** là *registered claim* xác định thời điểm token được phát hành. Claim này cho biết token được tạo ra vào lúc nào theo đồng hồ của bên phát hành.
+In a JSON Web Token (JWT), **`iat` (Issued At)** is a *registered claim* identifying the time at which the token was issued. This claim indicates when the token was created according to the issuer's clock.
 
-Theo [RFC 7519, mục 4.1.6](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.6), giá trị `iat` là một `NumericDate`. Claim này có thể được dùng để xác định tuổi của JWT. Bản thân `iat` không làm token bắt đầu có hiệu lực, không đặt thời điểm hết hạn và cũng không chứng minh rằng người dùng vừa xác thực tại thời điểm đó.
+According to [RFC 7519, Section 4.1.6](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.6), the `iat` value is a `NumericDate`. This claim can be used to determine the age of the JWT. `iat` itself does not make a token become active, does not set an expiration time, and does not prove that the user just authenticated at that moment.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -18,24 +18,24 @@ Ví dụ payload:
 }
 ```
 
-Trong ví dụ, `iat` ghi nhận thời điểm phát hành; `exp` đặt thời điểm hết hạn. Hai claim trả lời hai câu hỏi khác nhau:
+In this example, `iat` records the issuance timestamp; `exp` sets the expiration timestamp. The two claims answer different questions:
 
-- `iat`: Token được phát hành lúc nào?
-- `exp`: Token không còn được chấp nhận từ thời điểm nào?
+- `iat`: When was the token issued?
+- `exp`: From what time onward is the token no longer accepted?
 
-`iat` giúp bên nhận đánh giá token mới hay cũ theo một chính sách tuổi tối đa. Điều này có thể hữu ích khi hệ thống muốn giới hạn thời gian một token được sử dụng, kể cả khi `exp` được đặt xa hơn.
+`iat` enables the recipient to evaluate whether a token is fresh or stale under a maximum-age policy. This can be useful when the system wants to limit how long a token may be used, even if `exp` is set further in the future.
 
-## 2. `iat` sử dụng NumericDate
+## 2. `iat` Uses NumericDate
 
-Giá trị `iat` phải là **NumericDate** theo định nghĩa tại [RFC 7519, mục 2](https://www.rfc-editor.org/rfc/rfc7519#section-2). NumericDate là số giây tính từ Unix epoch:
+The value of `iat` must be a **NumericDate** as defined in [RFC 7519, Section 2](https://www.rfc-editor.org/rfc/rfc7519#section-2). NumericDate is the number of seconds since the Unix epoch:
 
 ```text
 1970-01-01T00:00:00Z
 ```
 
-Đây là mốc UTC, bỏ qua giây nhuận. NumericDate có thể là số nguyên hoặc số không nguyên để biểu diễn phần lẻ của giây.
+This is a UTC reference point, ignoring leap seconds. NumericDate may be an integer or a non-integer value representing fractional seconds.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -43,87 +43,87 @@ Ví dụ:
 }
 ```
 
-Một số dạng dữ liệu cần phân biệt:
+Data formats to distinguish:
 
-| Giá trị JSON | Đánh giá | Lý do |
+| JSON value | Assessment | Reason |
 | --- | --- | --- |
-| `1893452400` | Hợp lệ về kiểu | NumericDate dạng số nguyên, đơn vị giây |
-| `1893452400.5` | Hợp lệ về kiểu | NumericDate có phần lẻ của giây |
-| `"1893452400"` | Không hợp lệ | Chuỗi JSON, không phải giá trị số |
-| `null` | Không hợp lệ | Không phải NumericDate |
-| `true` | Không hợp lệ | Boolean không phải NumericDate |
-| `{ "seconds": 1893452400 }` | Không hợp lệ | Object không phải NumericDate |
+| `1893452400` | Valid type | Integer NumericDate, in seconds |
+| `1893452400.5` | Valid type | NumericDate with fractional seconds |
+| `"1893452400"` | Invalid | JSON string, not a numeric value |
+| `null` | Invalid | Not a NumericDate |
+| `true` | Invalid | Boolean is not a NumericDate |
+| `{ "seconds": 1893452400 }` | Invalid | Object is not a NumericDate |
 
-Không tự ép chuỗi thành số và không tự đoán đơn vị dựa trên độ lớn. Một giá trị phát hành nhầm theo mili giây vẫn có kiểu JSON là number; chỉ kiểm tra kiểu dữ liệu không thể xác định chắc chắn lỗi đơn vị. Bên phát hành và bên nhận phải thống nhất NumericDate theo giây, kiểm thử dữ liệu và có thể áp dụng giới hạn hợp lý theo chính sách. Không âm thầm chia cho 1.000 theo phỏng đoán.
+Do not coerce strings into numbers and do not guess units based on magnitude. A value mistakenly minted in milliseconds still has JSON type `number`; type checking alone cannot prove a unit mistake. The issuer and recipient must agree on NumericDate in seconds, test issued data, and optionally apply reasonable policy bounds. Never silently divide by 1,000 based on guesswork.
 
-Nếu đồng hồ của hệ thống cung cấp thời gian theo mili giây, cần chuyển về giây trước khi so sánh:
+If the system's clock provides time in milliseconds, convert it to seconds before comparing:
 
 ```text
 nowEpochSeconds = currentUnixTimeMilliseconds / 1000
 ```
 
-Không so sánh trực tiếp `iat` theo giây với thời gian hiện tại theo mili giây. Cũng cần giữ đủ độ chính xác nếu hệ thống dùng NumericDate có phần lẻ của giây.
+Do not compare `iat` in seconds directly against a current time in milliseconds. Also preserve sufficient precision if the system uses NumericDate with fractional seconds.
 
-## 3. `iat` là thời điểm phát hành, không phải thời điểm xác thực người dùng
+## 3. `iat` Is Issuance Time, Not User Authentication Time
 
-Đây là khác biệt quan trọng khi sử dụng JWT trong hệ thống đăng nhập.
+This is a critical distinction when using JWTs in login systems.
 
-`iat` cho biết **token hiện tại được phát hành khi nào**. Nó không nhất thiết cho biết:
+`iat` tells you **when the current token was issued**. It does not necessarily tell you:
 
-- Người dùng đã nhập mật khẩu hoặc hoàn tất xác thực lúc nào.
-- Người dùng đã thực hiện MFA lúc nào.
-- Phiên đăng nhập bắt đầu lúc nào.
-- Người dùng đã tương tác gần nhất với ứng dụng lúc nào.
+- When the user entered their password or completed authentication.
+- When the user performed MFA.
+- When the login session started.
+- When the user most recently interacted with the application.
 
-Ví dụ, người dùng đăng nhập lúc 08:00 và nhận refresh token. Đến 10:00, client dùng refresh token để xin access token mới. Access token mới có `iat` gần 10:00, dù lần xác thực người dùng gần nhất vẫn diễn ra lúc 08:00.
+For example, a user logs in at 08:00 and receives a refresh token. At 10:00, the client uses the refresh token to request a new access token. The new access token has an `iat` near 10:00, even though the last user authentication still occurred at 08:00.
 
-Nếu hệ thống cần xác minh **độ mới của lần xác thực**, phải sử dụng thông tin phù hợp với giao thức. Trong OpenID Connect, claim `auth_time` biểu thị thời điểm người dùng được xác thực; khi yêu cầu xác thực gần đây bằng `max_age`, client kiểm tra `auth_time` theo quy tắc của OpenID Connect. Không dùng `iat` thay thế `auth_time`.
+If the system needs to verify **authentication freshness**, it must use protocol-appropriate information. In OpenID Connect, the `auth_time` claim represents when the user was authenticated; when requesting recent authentication via `max_age`, the client checks `auth_time` per OpenID Connect rules. Never substitute `iat` for `auth_time`.
 
-| Thông tin | Ý nghĩa | Không nên diễn giải thành |
+| Information | Meaning | Must not be interpreted as |
 | --- | --- | --- |
-| `iat` | Thời điểm token được phát hành | Thời điểm người dùng đăng nhập hoặc MFA |
-| `auth_time` (OpenID Connect) | Thời điểm người dùng được xác thực | Thời điểm access token hiện tại được tạo |
-| Thời điểm bắt đầu phiên | Theo mô hình quản lý phiên của hệ thống | Thời điểm phát hành của mọi token trong phiên |
-| Thời điểm hoạt động gần nhất | Lần tương tác được hệ thống ghi nhận | Thời điểm phát hành token |
+| `iat` | Time when the token was issued | Time when the user logged in or completed MFA |
+| `auth_time` (OpenID Connect) | Time when the user was authenticated | Time when the current access token was created |
+| Session start time | Per the system's session-management model | Issuance time of every token in the session |
+| Last activity time | Most recent interaction recorded by the system | Token issuance time |
 
-Phân biệt các mốc này giúp tránh một lỗi thiết kế: refresh access token mới rồi xem người dùng như vừa xác thực lại, dù refresh có thể không yêu cầu người dùng nhập lại thông tin xác thực.
+Distinguishing these timestamps avoids a classic design flaw: refreshing a new access token and treating the user as having just re-authenticated, even though refreshing may not require re-entering credentials.
 
-## 4. `iat` có bắt buộc trong mọi JWT không?
+## 4. Is `iat` Mandatory in Every JWT?
 
-Ở cấp JWT tổng quát, `iat` là một registered claim **tùy chọn**. RFC 7519 không yêu cầu mọi JWT phải chứa claim này. Nếu claim có mặt, nó phải mang giá trị NumericDate hợp lệ.
+At the generic JWT level, `iat` is an **optional** registered claim. RFC 7519 does not require every JWT to contain this claim. When present, it must carry a valid NumericDate value.
 
-Tuy nhiên, profile hoặc giao thức cụ thể có thể yêu cầu `iat`. Ví dụ:
+However, a specific profile or protocol may require `iat`. For example:
 
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) đưa `iat` vào tập claim bắt buộc của JWT access token theo profile này.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html#IDToken) yêu cầu ID token có claim `iat` và quy định cách xác minh ID token.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) includes `iat` in the set of mandatory claims for JWT access tokens under that profile.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html#IDToken) requires ID tokens to contain the `iat` claim and specifies how to verify ID tokens.
 
-Do đó, chính sách bên nhận cần xác định rõ:
+Consequently, the recipient's policy must specify clearly:
 
-| Tình huống | Hành vi phù hợp |
+| Situation | Appropriate behavior |
 | --- | --- |
-| JWT không có `iat`, profile không yêu cầu claim này và không áp dụng max-age | Không áp dụng kiểm tra dựa trên `iat`; tiếp tục các kiểm tra khác |
-| Profile hoặc chính sách max-age yêu cầu `iat` nhưng token thiếu claim | Từ chối |
-| `iat` có mặt và là NumericDate hợp lệ | Có thể áp dụng kiểm tra thời gian theo profile/chính sách |
-| `iat` có mặt nhưng sai kiểu dữ liệu | Từ chối token không hợp lệ |
-| `iat` nằm trong tương lai vượt quá dung sai được phép | Từ chối theo chính sách kiểm tra thời gian |
+| JWT has no `iat`, profile does not require it, and no max-age applies | Do not apply `iat`-based checks; continue other checks |
+| Profile or max-age policy requires `iat` but token lacks the claim | Reject |
+| `iat` is present and is a valid NumericDate | Apply time checks per profile/policy |
+| `iat` is present with an invalid data type | Reject invalid token |
+| `iat` lies in the future beyond allowed tolerance | Reject per time-validation policy |
 
-Không nên âm thầm coi token thiếu `iat` là token vừa được phát hành. Nếu không có thời điểm phát hành, hệ thống không thể tính tuổi token từ claim này.
+Do not silently treat a token lacking `iat` as newly issued. Without an issuance timestamp, the system cannot compute token age from this claim.
 
-## 5. Tính tuổi token từ `iat`
+## 5. Computing Token Age from `iat`
 
-Khi `iat` và thời gian hiện tại dùng cùng đơn vị NumericDate, tuổi token có thể được tính:
+When `iat` and the current time use the same NumericDate unit, token age can be calculated as:
 
 \[
 \text{tokenAge} = \text{now} - \text{iat}
 \]
 
-Trong đó:
+Where:
 
-- `now`: thời gian hiện tại tại bên xác minh, tính bằng giây từ Unix epoch.
-- `iat`: thời điểm phát hành được ghi trong JWT, cũng tính bằng giây.
-- `tokenAge`: thời gian đã trôi qua kể từ khi token được phát hành.
+- `now`: current time at the verifier, in seconds since the Unix epoch.
+- `iat`: issuance time recorded in the JWT, also in seconds.
+- `tokenAge`: elapsed time since the token was issued.
 
-Ví dụ:
+Example:
 
 ```text
 iat = 1893452400
@@ -134,92 +134,92 @@ tokenAge = 1893453000 - 1893452400
          = 10 minutes
 ```
 
-Nếu `now` nhỏ hơn `iat`, kết quả tuổi token là số âm. Điều này có thể xảy ra khi đồng hồ lệch hoặc giá trị `iat` nằm trong tương lai. Hệ thống không nên bỏ qua trường hợp này; cần có chính sách xử lý timestamp tương lai và clock skew.
+If `now` is less than `iat`, the resulting token age is negative. This can happen due to clock skew or an `iat` value in the future. The system should not ignore this case; it needs a policy for handling future timestamps and clock skew.
 
-Tuổi token là thời gian kể từ khi token được phát hành, không phải thời gian còn lại trước khi token hết hạn. Thời gian còn lại theo `exp` được tính từ `exp - now`; hai phép tính phục vụ hai chính sách khác nhau.
+Token age is the time elapsed since the token was issued, not the remaining time before expiration. Remaining lifetime per `exp` is calculated from `exp - now`; the two calculations serve different policies.
 
-## 6. Chính sách tuổi tối đa (Maximum Token Age)
+## 6. Maximum Token Age Policy
 
-RFC 7519 cho phép dùng `iat` để xác định tuổi JWT, nhưng **không tự định nghĩa một giá trị tuổi tối đa chung cho mọi token**. Bên nhận hoặc profile cần quy định ngưỡng phù hợp với mục đích sử dụng.
+RFC 7519 allows using `iat` to determine JWT age, yet **does not define a single universal maximum age for all tokens**. The recipient or profile must set a threshold suited to the use case.
 
-Ví dụ, API có thể đặt chính sách: access token không được cũ hơn 15 phút tại thời điểm xử lý request. Khi đó:
+For example, an API may enforce a policy that an access token must be no older than 15 minutes at request-processing time. Then:
 
 \[
 \text{now} - \text{iat} \leq \text{maxAge}
 \]
 
-Với `maxAge = 900` giây:
+With `maxAge = 900` seconds:
 
-| Tuổi token | Kết quả theo chính sách max-age | Giải thích |
+| Token age | Max-age policy result | Explanation |
 | --- | --- | --- |
-| 899 giây | Chấp nhận bước max-age | Chưa vượt giới hạn |
-| 900 giây | Chấp nhận bước max-age | Đúng giới hạn tối đa nếu chính sách dùng `<=` |
-| 901 giây | Từ chối | Đã vượt giới hạn |
+| 899 seconds | Pass max-age check | Below the limit |
+| 900 seconds | Pass max-age check | Exactly at the limit if policy uses `<=` |
+| 901 seconds | Reject | Exceeded the limit |
 
-Ranh giới trên là ví dụ về chính sách được chọn. Hệ thống có thể quy định cách xử lý khác, nhưng phải diễn đạt rõ và dùng nhất quán giữa các thành phần.
+The boundary above is an example of a chosen policy. A system may define a different handling rule, but it must be stated explicitly and applied consistently across components.
 
-### Vì sao cần max-age nếu đã có `exp`?
+### Why Use Max-Age When `exp` Already Exists?
 
-`exp` và max-age giới hạn hai khía cạnh khác nhau:
+`exp` and max-age constrain two different aspects:
 
-- `exp` là thời điểm hết hạn tuyệt đối do bên phát hành ghi trong token.
-- Max-age là giới hạn tuổi token mà bên nhận hoặc profile áp dụng khi xử lý.
+- `exp` is the absolute expiration time recorded in the token by the issuer.
+- Max-age is the token-age limit enforced by the recipient or profile during processing.
 
-Ví dụ token được phát hành lúc 08:00, có `exp` lúc 12:00, nhưng API chỉ chấp nhận token có tuổi tối đa 15 phút. Lúc 08:20, token chưa đến `exp` nhưng đã vượt max-age nên API từ chối.
+For instance, a token is issued at 08:00 with `exp` at 12:00, yet an API accepts only tokens with a maximum age of 15 minutes. At 08:20, the token has not reached `exp` yet has exceeded max-age, so the API rejects it.
 
-Max-age có thể là một ràng buộc chặt hơn `exp`. Khi cả hai được áp dụng, token phải đồng thời chưa hết hạn theo `exp` và chưa vượt tuổi tối đa theo `iat`.
+Max-age can act as a tighter constraint than `exp`. When both are enforced, the token must simultaneously be unexpired per `exp` and within max-age per `iat`.
 
-### Chọn ngưỡng max-age
+### Choosing a Max-Age Threshold
 
-Không có một ngưỡng phù hợp cho mọi ứng dụng. Cần xem xét:
+No single threshold fits every application. Consider:
 
-- Loại token và tài nguyên mà token có thể truy cập.
-- Mức độ nhạy cảm của dữ liệu và thao tác.
-- Thời hạn `exp` mà issuer đặt.
-- Tần suất client có thể lấy token mới.
-- Cách refresh token và khả năng thu hồi token.
-- Độ lệch đồng hồ giữa issuer và các bên nhận.
-- Yêu cầu xác thực mới hoặc xác thực đa yếu tố của nghiệp vụ.
+- The token type and the resources the token can access.
+- The sensitivity of the data and operations.
+- The `exp` lifetime set by the issuer.
+- How often clients can obtain new tokens.
+- How tokens are refreshed and revocation capabilities.
+- Clock skew between the issuer and recipients.
+- Business requirements for fresh authentication or MFA.
 
-Không nên đặt max-age quá ngắn khiến client liên tục phải xin token mới, nhưng cũng không nên đặt quá dài chỉ để giảm số lần refresh. Hãy xác định ngưỡng theo mô hình đe dọa và kiểm thử trong điều kiện vận hành thực tế.
+Avoid setting max-age so short that clients constantly have to fetch new tokens, but also avoid setting it too long merely to reduce refresh calls. Choose the threshold based on your threat model and test under realistic operational conditions.
 
-## 7. Xử lý `iat` nằm trong tương lai và clock skew
+## 7. Handling Future-Dated `iat` and Clock Skew
 
-Đồng hồ bên phát hành và bên nhận có thể lệch nhau. Vì vậy, một token hợp lệ có thể có `iat` hơi lớn hơn `now` theo đồng hồ của bên nhận.
+Clocks on the issuer and recipient can be skewed relative to each other. As a result, a valid token may have an `iat` slightly greater than `now` according to the recipient's clock.
 
-Gọi:
+Let:
 
-- `iat`: thời điểm phát hành trong token.
-- `now`: thời gian hiện tại tại bên nhận.
-- `L`: dung sai clock skew không âm, tính bằng giây.
+- `iat`: issuance timestamp in the token.
+- `now`: current time at the recipient.
+- `L`: non-negative clock-skew tolerance, in seconds.
 
-Một chính sách thường dùng để kiểm tra timestamp tương lai là:
+A common policy for checking future timestamps is:
 
 \[
 \text{iat} \leq \text{now} + L
 \]
 
-Nếu `iat` lớn hơn `now + L`, token có thời điểm phát hành ở tương lai vượt quá dung sai cho phép và nên bị từ chối theo chính sách này.
+If `iat` exceeds `now + L`, the token has a future issuance timestamp beyond the allowed tolerance and should be rejected under this policy.
 
-Ví dụ `now = 1893452400`, `L = 30` giây:
+Example with `now = 1893452400`, `L = 30` seconds:
 
-| `iat` | Kết quả kiểm tra tương lai | Giải thích |
+| `iat` | Future-check result | Explanation |
 | --- | --- | --- |
-| `1893452370` | Chấp nhận bước kiểm tra tương lai | Phát hành trước thời gian hiện tại |
-| `1893452400` | Chấp nhận bước kiểm tra tương lai | Trùng thời gian hiện tại |
-| `1893452430` | Chấp nhận trong dung sai | Tương lai đúng 30 giây |
-| `1893452431` | Từ chối theo chính sách | Tương lai vượt quá dung sai |
+| `1893452370` | Pass future check | Issued before current time |
+| `1893452400` | Pass future check | Matches current time |
+| `1893452430` | Accept within tolerance | Exactly 30 seconds in the future |
+| `1893452431` | Reject per policy | Future offset exceeds tolerance |
 
-RFC 7519 định nghĩa ý nghĩa của `iat`, nhưng không quy định một phép kiểm tra timestamp tương lai duy nhất cho mọi ứng dụng. Ngưỡng `L` và hành vi từ chối phải được xác định bởi profile hoặc chính sách triển khai. Leeway nên nhỏ; đồng bộ đồng hồ vẫn là biện pháp chính.
+RFC 7519 defines the meaning of `iat`, but does not prescribe a single future-timestamp check for all applications. The threshold `L` and rejection behavior must be defined by the profile or deployment policy. Tolerance should stay small; clock synchronization remains the primary control.
 
-### Kết hợp max-age và clock skew
+### Combining Max-Age and Clock Skew
 
-Một chính sách minh họa có thể yêu cầu:
+An illustrative policy may require:
 
-1. `iat` không được nằm trong tương lai quá `L` giây.
-2. Tuổi token không vượt quá `maxAge`, có thể cộng một dung sai nhỏ nếu chính sách cho phép.
+1. `iat` is not more than `L` seconds in the future.
+2. Token age does not exceed `maxAge`, optionally plus a small tolerance if policy permits.
 
-Biểu diễn:
+Expressed as:
 
 \[
 \text{iat} \leq \text{now} + L_{future}
@@ -229,43 +229,43 @@ Biểu diễn:
 \text{now} - \text{iat} \leq \text{maxAge} + L_{age}
 \]
 
-`L_future` và `L_age` có thể là cùng một cấu hình hoặc hai giá trị riêng. Không nên mặc định cộng leeway nhiều lần ở nhiều tầng xác minh. Việc nới max-age cũng kéo dài tuổi token được chấp nhận, nên chỉ dùng khi cần thiết.
+`L_future` and `L_age` may share the same configuration or be two separate values. Do not accidentally add leeway multiple times across verification layers. Relaxing max-age also extends the accepted age of tokens, so use it only when necessary.
 
-## 8. `iat` trong vòng đời access token và refresh token
+## 8. `iat` in the Access Token and Refresh Token Lifecycle
 
-Trong hệ thống sử dụng access token và refresh token, mỗi lần issuer phát hành một access token mới, `iat` của token mới phản ánh thời điểm phát hành mới đó.
+In a system using access tokens and refresh tokens, each time the issuer mints a new access token, the new token's `iat` reflects that new issuance time.
 
-Ví dụ:
+Example:
 
-| Sự kiện | Thời điểm | `iat` của access token |
+| Event | Time | Access token `iat` |
 | --- | --- | --- |
-| Người dùng xác thực và nhận access token A | 08:00 | 08:00 |
-| Client dùng refresh token xin access token B | 09:00 | 09:00 |
-| Client tiếp tục refresh và nhận access token C | 10:00 | 10:00 |
+| User authenticates and receives access token A | 08:00 | 08:00 |
+| Client uses refresh token to request access token B | 09:00 | 09:00 |
+| Client refreshes again and receives access token C | 10:00 | 10:00 |
 
-Nếu max-age chỉ dựa trên `iat`, token C có tuổi gần bằng 0 tại thời điểm phát hành, dù phiên đăng nhập hoặc lần xác thực ban đầu đã tồn tại từ 08:00. Vì vậy:
+If max-age relies solely on `iat`, token C has an age near 0 when issued, even though the login session or initial authentication existed since 08:00. Therefore:
 
-- Max-age của **token** giới hạn tuổi kể từ lần phát hành token hiện tại.
-- Max-age của **phiên** giới hạn thời gian kể từ khi phiên bắt đầu theo mô hình của hệ thống.
-- Freshness của **lần xác thực người dùng** giới hạn thời gian kể từ lần xác thực thực sự.
+- **Token** max-age limits age since the current token was issued.
+- **Session** max-age limits time since the session began under the system's model.
+- **User authentication** freshness limits time since actual user authentication.
 
-Ba chính sách này không tương đương. Nếu cần giới hạn tuổi phiên hoặc yêu cầu người dùng xác thực lại sau một khoảng thời gian, hệ thống cần dữ liệu phiên hoặc claim phù hợp như `auth_time` trong OpenID Connect, thay vì chỉ kiểm tra `iat` của access token mới.
+These three policies are not equivalent. If you need to cap session age or force user re-authentication after a period, the system needs session data or an appropriate claim such as `auth_time` in OpenID Connect, rather than checking only the `iat` of a refreshed access token.
 
-`iat` cũng không tự thu hồi token cũ khi issuer phát hành token mới. Nếu token cũ chưa hết hạn và chưa bị thu hồi, nó có thể vẫn được chấp nhận nếu vượt qua các kiểm tra khác. Muốn vô hiệu hóa sớm cần cơ chế thu hồi hoặc trạng thái phiên phù hợp.
+`iat` also does not automatically revoke older tokens when the issuer mints a new one. If an earlier token has not expired and has not been revoked, it may still be accepted if it passes other checks. Early invalidation requires appropriate revocation mechanisms or session state.
 
-## 9. `iat` không thay thế `nbf`, `exp` và `jti`
+## 9. `iat` Does Not Replace `nbf`, `exp`, and `jti`
 
-Các claim này có thể xuất hiện cùng nhau nhưng có vai trò riêng:
+These claims can appear together but serve distinct roles:
 
-| Claim | Ý nghĩa | Câu hỏi được trả lời |
+| Claim | Meaning | Question answered |
 | --- | --- | --- |
-| `iat` | Thời điểm phát hành | Token được tạo khi nào? |
-| `nbf` | Thời điểm bắt đầu hiệu lực | Token được chấp nhận từ khi nào? |
-| `exp` | Thời điểm hết hạn | Token không còn được chấp nhận từ khi nào? |
-| `jti` | Định danh JWT | Token cụ thể này có ID nào? |
-| `auth_time` (OpenID Connect) | Thời điểm người dùng được xác thực | Người dùng xác thực lần gần nhất khi nào? |
+| `iat` | Issued-at time | When was the token created? |
+| `nbf` | Activation time | From when is the token accepted? |
+| `exp` | Expiration time | From when is the token no longer accepted? |
+| `jti` | JWT ID | What ID identifies this specific token? |
+| `auth_time` (OpenID Connect) | User authentication time | When did the user last authenticate? |
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -276,27 +276,27 @@ Ví dụ:
 }
 ```
 
-Token được phát hành tại `iat`, chưa được sử dụng trước `nbf`, hết hạn tại `exp` và có định danh `jti` để tham chiếu. `iat` không phải ID duy nhất và không thay thế `jti` trong denylist hoặc hệ thống theo dõi token.
+The token was issued at `iat`, must not be used before `nbf`, expires at `exp`, and has identifier `jti` for reference. `iat` is not a unique ID and does not replace `jti` in denylists or token-tracking systems.
 
-## 10. Xác minh `iat` an toàn
+## 10. Verifying `iat` Safely
 
-Với JWS, payload JWT thường có thể được giải mã Base64URL mà không cần khóa. Kẻ tấn công có thể tự tạo payload hoặc sửa `iat` để làm token trông mới hơn. Vì vậy, một giá trị `iat` hợp lý **không chứng minh token được phát hành tại thời điểm đó**.
+In JWS, the JWT payload can typically be Base64URL-decoded without any key. An attacker can craft a payload or alter `iat` to make a token look newer. Thus, a plausible `iat` value **does not prove the token was issued at that time**.
 
-Bên nhận phải xác minh bảo vệ mật mã theo định dạng và profile, giới hạn thuật toán và khóa theo cấu hình tin cậy, rồi mới dùng claims để đánh giá tuổi token. Không chấp nhận JWT chỉ vì đã giải mã được payload hoặc vì `iat` nằm trong khoảng mong đợi.
+The recipient must verify cryptographic protection according to the format and profile, restrict algorithms and keys via trusted configuration, and only then use claims to evaluate token age. Never accept a JWT simply because its payload was decoded or because `iat` falls inside the expected range.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Kiểm tra cấu trúc JWT và xác minh chữ ký/MAC hoặc cơ chế bảo vệ mật mã tương ứng.
-2. Đọc claims từ token đã xác minh.
-3. Xác nhận `iat` có mặt nếu profile hoặc chính sách max-age yêu cầu.
-4. Kiểm tra `iat` là NumericDate hợp lệ, không ép kiểu tùy tiện.
-5. Lấy thời gian hiện tại từ nguồn đồng hồ đáng tin cậy, cùng đơn vị giây.
-6. Kiểm tra timestamp tương lai theo clock-skew tolerance đã cấu hình.
-7. Nếu có max-age, tính tuổi token và so sánh với ngưỡng.
-8. Tiếp tục kiểm tra `exp`, `nbf`, issuer, audience, token type và quyền.
-9. Chỉ chấp nhận token nếu tất cả điều kiện bắt buộc đều đạt.
+1. Validate the JWT structure and verify the signature/MAC or corresponding cryptographic protection.
+2. Read claims from the verified token.
+3. Confirm `iat` is present if required by the profile or max-age policy.
+4. Confirm `iat` is a valid NumericDate without arbitrary type coercion.
+5. Obtain the current time from a trusted clock in the same unit of seconds.
+6. Check future timestamps against the configured clock-skew tolerance.
+7. If max-age is enforced, compute token age and compare against the threshold.
+8. Continue checking `exp`, `nbf`, issuer, audience, token type, and permissions.
+9. Accept the token only if all mandatory conditions pass.
 
-Giả mã minh họa:
+Illustrative pseudocode:
 
 ```text
 REQUIRE_IAT = true
@@ -337,29 +337,29 @@ function validateRequest(token):
     accept(claims)
 ```
 
-Đây là giả mã mô tả chính sách, không phải API của một thư viện cụ thể. Ví dụ yêu cầu `iat` và đặt max-age 15 phút; với JWT tổng quát, có thể không bắt buộc `iat` nếu không áp dụng chính sách cần claim này. Trong thực tế, nên dùng thư viện JWT được duy trì tốt và cấu hình rõ claim bắt buộc, max-age, clock skew, issuer, audience, thuật toán và khóa.
+This is policy-illustrating pseudocode, not a specific library's API. The example requires `iat` and sets a 15-minute max-age; for generic JWTs, `iat` need not be mandatory unless a policy requires this claim. In production, use a well-maintained JWT library and explicitly configure mandatory claims, max-age, clock skew, issuer, audience, algorithms, and keys.
 
-## 11. Các lỗi thường gặp khi sử dụng `iat`
+## 11. Common Mistakes When Using `iat`
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Coi `iat` là thời điểm đăng nhập | Đánh giá sai độ mới của xác thực người dùng | Dùng `auth_time` hoặc dữ liệu phiên phù hợp |
-| Coi `iat` là thời điểm bắt đầu hiệu lực | Token được chấp nhận trước `nbf` | Kiểm tra `nbf` độc lập |
-| Coi `iat` là thời điểm hết hạn | Không có ranh giới kết thúc rõ ràng | Dùng `exp` và/hoặc chính sách max-age |
-| Không kiểm tra tuổi token dù chính sách yêu cầu | Token cũ vẫn được chấp nhận nếu `exp` còn xa | Tính `now - iat` và so với max-age |
-| Tự coi token thiếu `iat` là vừa phát hành | Bỏ qua giới hạn tuổi token | Từ chối khi profile/max-age yêu cầu `iat` |
-| Chấp nhận `iat` ở tương lai không giới hạn | Timestamp bất hợp lý có thể làm sai tính tuổi | Đặt giới hạn future skew và đồng bộ đồng hồ |
-| Đọc `iat` từ payload chưa xác minh | Kẻ tấn công có thể sửa thời điểm phát hành | Chỉ tin claims sau xác minh mật mã |
-| So sánh giây với mili giây | Tính tuổi token sai nghiêm trọng | Dùng NumericDate theo giây ở cả hai phía |
-| Ép chuỗi hoặc kiểu dữ liệu khác thành số | Dữ liệu sai định dạng có thể vượt kiểm tra | Kiểm tra NumericDate nghiêm ngặt |
-| Làm mới access token rồi coi phiên vừa được xác thực | Vượt chính sách tuổi phiên hoặc freshness của xác thực | Tách token age, session age và authentication age |
-| Dùng `iat` thay cho `jti` để thu hồi | Không có định danh riêng cho từng token | Dùng `jti` hoặc cơ chế định danh token thích hợp |
+| Treating `iat` as login time | Misjudges user authentication freshness | Use `auth_time` or appropriate session data |
+| Treating `iat` as activation time | Tokens get accepted before `nbf` | Check `nbf` independently |
+| Treating `iat` as expiration time | No true expiration boundary | Use `exp` and/or a max-age policy |
+| Failing to check token age despite policy | Old tokens remain accepted if `exp` is far away | Compute `now - iat` and compare to max-age |
+| Treating a token missing `iat` as newly issued | Bypasses token-age restriction | Reject when profile/max-age requires `iat` |
+| Accepting unbounded future `iat` | Unreasonable timestamps skew age calculation | Set a future-skew bound and synchronize clocks |
+| Reading `iat` from an unverified payload | Attackers can alter issuance time | Trust claims only after cryptographic verification |
+| Comparing seconds with milliseconds | Severely corrupts token age computation | Use NumericDate in seconds on both sides |
+| Coercing strings or other types to numbers | Malformed data may pass checks | Enforce strict NumericDate type checks |
+| Refreshing an access token and treating the session as newly authenticated | Bypasses session age or authentication freshness policy | Separate token age, session age, and authentication age |
+| Using `iat` instead of `jti` for revocation | No per-token unique identifier | Use `jti` or an appropriate token-identification mechanism |
 
-## 12. Tình huống thực tế
+## 12. Real-World Scenario
 
-Một API quản lý kho chấp nhận access token có `exp` sau 60 phút, nhưng chính sách nội bộ yêu cầu token được phát hành không quá 15 phút trước mỗi request. Chính sách này giúp giảm thời gian một access token bị lộ có thể được sử dụng.
+An inventory management API accepts access tokens with `exp` 60 minutes out, but internal policy requires that the token was issued no more than 15 minutes before each request. This policy reduces the window during which a leaked access token can be used.
 
-Token được cấp lúc 08:00:
+The token is issued at 08:00:
 
 ```json
 {
@@ -372,52 +372,52 @@ Token được cấp lúc 08:00:
 }
 ```
 
-Với max-age 15 phút và không có dung sai tuổi:
+With a 15-minute max-age and zero age tolerance:
 
-- Lúc 08:10: tuổi token là 10 phút; đạt bước max-age.
-- Lúc 08:15: tuổi token đúng 15 phút; đạt nếu chính sách cho phép bằng ngưỡng.
-- Lúc 08:16: tuổi token là 16 phút; bị từ chối do vượt max-age, dù `exp` vẫn còn ở tương lai.
+- At 08:10: token age is 10 minutes; passes max-age check.
+- At 08:15: token age is exactly 15 minutes; passes if policy allows equality at the threshold.
+- At 08:16: token age is 16 minutes; rejected for exceeding max-age, even though `exp` is still in the future.
 
-Client có thể xin access token mới thông qua luồng refresh được phép. Token mới sẽ có `iat` mới. Nếu nghiệp vụ còn yêu cầu người dùng vừa xác thực hoặc vừa hoàn tất MFA, hệ thống phải kiểm tra thời điểm xác thực thực tế thay vì chỉ dựa vào `iat` mới của access token.
+The client can request a new access token via an authorized refresh flow. The new token will carry a new `iat`. If the business operation also requires the user to have recently authenticated or completed MFA, the system must check the actual authentication timestamp rather than relying solely on the refreshed access token's new `iat`.
 
-## 13. Kịch bản kiểm thử `iat`
+## 13. `iat` Test Scenarios
 
-Giả sử profile yêu cầu `iat`, chính sách max-age là 900 giây và clock-skew tolerance là 30 giây. Nên kiểm thử tối thiểu:
+Suppose the profile requires `iat`, max-age policy is 900 seconds, and clock-skew tolerance is 30 seconds. Test at a minimum:
 
-| Trường hợp | Kỳ vọng | Mục tiêu |
+| Case | Expected outcome | Objective |
 | --- | --- | --- |
-| `iat` là NumericDate hợp lệ, tuổi token nhỏ hơn 900 giây | Chấp nhận bước max-age | Token còn mới |
-| Tuổi token đúng 900 giây | Chấp nhận nếu chính sách dùng `<=` | Ranh giới max-age |
-| Tuổi token lớn hơn 900 giây và ngoài dung sai | Từ chối | Token quá cũ |
-| `iat` nằm trong tương lai nhưng không quá 30 giây | Chấp nhận bước kiểm tra future skew nếu chính sách cho phép | Clock skew nhỏ |
-| `iat` nằm trong tương lai hơn 30 giây | Từ chối | Timestamp tương lai bất hợp lý |
-| `iat` bị thiếu khi profile yêu cầu | Từ chối | Claim bắt buộc |
-| `iat` bị thiếu khi profile không yêu cầu và không có max-age | Không từ chối vì riêng `iat` | Claim tùy chọn |
-| `iat` là chuỗi, boolean, object hoặc `null` | Từ chối | Kiểm tra kiểu NumericDate |
-| `iat` được phát hành nhầm theo mili giây | Xử lý theo hợp đồng và giới hạn thời gian đã cấu hình | Không tự đoán đơn vị |
-| `iat` trông hợp lệ nhưng chữ ký không hợp lệ | Từ chối toàn bộ token | Không tin claims chưa xác minh |
-| `iat` mới nhưng `exp` đã hết hạn | Từ chối toàn bộ token | Kiểm tra expiration độc lập |
-| `iat` mới nhưng issuer hoặc audience sai | Từ chối toàn bộ token | Tuổi token không thay thế kiểm tra nguồn và recipient |
-| Access token mới sau refresh nhưng `auth_time` cũ | Đánh giá theo chính sách freshness xác thực riêng | Không nhầm token age với authentication age |
+| `iat` is a valid NumericDate, token age under 900 seconds | Pass max-age check | Token is still fresh |
+| Token age equals 900 seconds | Pass if policy uses `<=` | Max-age boundary |
+| Token age exceeds 900 seconds and outside tolerance | Reject | Token is too old |
+| `iat` in the future by no more than 30 seconds | Pass future-skew check if policy permits | Minor clock skew |
+| `iat` more than 30 seconds in the future | Reject | Unreasonable future timestamp |
+| `iat` missing when required by profile | Reject | Mandatory claim |
+| `iat` missing when not required by profile and no max-age applies | Do not reject on `iat` alone | Optional claim |
+| `iat` is a string, boolean, object, or `null` | Reject | NumericDate type validation |
+| `iat` mistakenly issued in milliseconds | Handle per contract and configured time bounds | Do not guess units |
+| Plausible `iat` but invalid signature | Reject entire token | Never trust unverified claims |
+| Fresh `iat` but `exp` already expired | Reject entire token | Independent expiration check |
+| Fresh `iat` but wrong issuer or audience | Reject entire token | Token age does not replace source and recipient checks |
+| New access token after refresh with old `auth_time` | Evaluate under separate auth freshness policy | Do not confuse token age with authentication age |
 
-Nên kiểm thử cả đồng hồ bên nhận chạy nhanh và chậm, max-age bằng 0 hoặc ở mức tối đa theo cấu hình, leeway bằng 0, và lỗi lấy thời gian. Khi không có đồng hồ đáng tin cậy, hệ thống không được mặc định rằng token còn mới.
+Also test fast and slow recipient clocks, max-age of 0 or at the configured maximum, zero leeway, and time-retrieval failures. When a trusted clock is unavailable, the system must never assume the token is fresh by default.
 
-## 14. Nguyên tắc cần ghi nhớ
+## 14. Key Principles to Remember
 
-1. `iat` xác định thời điểm JWT được phát hành; nó không tự đặt thời điểm bắt đầu hoặc kết thúc hiệu lực.
-2. `iat` sử dụng NumericDate, tính bằng giây từ Unix epoch UTC; không phải mili giây hay chuỗi ngày giờ.
-3. `iat` là claim tùy chọn trong JWT tổng quát, nhưng profile hoặc chính sách max-age có thể bắt buộc claim này.
-4. Có thể tính tuổi token bằng `now - iat` và so sánh với max-age do profile hoặc ứng dụng quy định.
-5. Kiểm tra timestamp tương lai và clock skew theo chính sách rõ ràng; không chấp nhận `iat` tương lai không giới hạn.
-6. `iat` là thời điểm phát hành token, không phải thời điểm người dùng xác thực; OpenID Connect dùng `auth_time` cho mốc xác thực.
-7. `iat` không thay thế `nbf`, `exp`, `jti`, issuer, audience hoặc kiểm tra quyền.
-8. Chỉ dùng `iat` sau khi xác minh bảo vệ mật mã; payload có thể đọc được không phải bằng chứng về thời điểm phát hành.
+1. `iat` specifies when the JWT was issued; it does not itself set an activation or expiration time.
+2. `iat` uses NumericDate, measured in seconds since the UTC Unix epoch; not milliseconds or date-time strings.
+3. `iat` is optional in generic JWTs, though a profile or max-age policy may mandate it.
+4. Token age can be computed as `now - iat` and compared against a max-age defined by the profile or application.
+5. Check future timestamps and clock skew per an explicit policy; do not accept unbounded future `iat` values.
+6. `iat` is token issuance time, not user authentication time; OpenID Connect uses `auth_time` for authentication time.
+7. `iat` does not replace `nbf`, `exp`, `jti`, issuer, audience, or authorization checks.
+8. Use `iat` only after verifying cryptographic protection; a readable payload is not proof of issuance time.
 
-### Tài liệu chuẩn tham khảo
+### Standard References
 
-- [RFC 7519 — JSON Web Token (JWT), mục 2 và 4.1.6](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa NumericDate và claim `iat`.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành xác minh chữ ký, thuật toán, khóa và claims theo ngữ cảnh.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): các claim bắt buộc và quy tắc cho JWT access token.
-- [OpenID Connect Core 1.0, mục 2, 3.1.2.1 và 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html): `iat`, `auth_time`, `max_age` và xác minh ID token.
+- [RFC 7519 — JSON Web Token (JWT), Sections 2 and 4.1.6](https://www.rfc-editor.org/rfc/rfc7519): definitions of NumericDate and the `iat` claim.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): practices for verifying signatures, algorithms, keys, and contextual claims.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): mandatory claims and rules for JWT access tokens.
+- [OpenID Connect Core 1.0, Sections 2, 3.1.2.1, and 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html): `iat`, `auth_time`, `max_age`, and ID token validation.
 
-**Kết luận:** `iat` ghi nhận thời điểm JWT được phát hành và có thể dùng để tính tuổi token. Muốn giới hạn tuổi tối đa, bên nhận phải xác minh token trước, kiểm tra `iat` là NumericDate hợp lệ, áp dụng ngưỡng max-age cùng chính sách clock skew, đồng thời phân biệt tuổi token với tuổi phiên và độ mới của lần xác thực người dùng.
+**Conclusion:** `iat` records when a JWT was issued and can be used to compute token age. To enforce a maximum age, the recipient must verify the token first, validate that `iat` is a valid NumericDate, apply the max-age threshold alongside a clock-skew policy, and keep token age distinct from session age and user authentication freshness.

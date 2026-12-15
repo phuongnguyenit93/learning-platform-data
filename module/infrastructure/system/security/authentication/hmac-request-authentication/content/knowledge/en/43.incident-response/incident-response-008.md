@@ -1,72 +1,72 @@
-# Điều tra security log khi xảy ra sự cố xác thực HTTP request bằng HMAC
+# Investigating security logs during HMAC HTTP request authentication incidents
 
-## 1. Mục tiêu: từ một dòng 401 đến kết luận điều tra có căn cứ
+## 1. Objective: from a 401 line to an evidence-backed conclusion
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client tạo chữ ký HMAC với **shared secret** trên **canonical request** theo hợp đồng ký (HTTP method, URI/path/query, các signed headers và/hoặc hash của raw body). Server chọn khóa theo key ID/version, tự dựng canonical request, xác minh HMAC, kiểm tra timestamp và nonce chống replay, rồi tạo principal đã xác thực. **Authorization** là bước tiếp theo, độc lập với việc chữ ký có hợp lệ hay không.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, clients generate HMAC signatures with a **shared secret** over a **canonical request** per signing contract (HTTP method, URI/path/query, signed headers, and/or hash of raw body). The server selects a key by key ID/version, reconstructs the canonical request, verifies the HMAC, checks timestamp and nonce against replay, and creates an authenticated principal. **Authorization** is the next step, independent of signature validity.
 
-Khi production xuất hiện nhiều `401 Unauthorized`, một số `403 Forbidden` hoặc yêu cầu từ một đối tác đột ngột thất bại, việc đọc một dòng log rồi kết luận “bị tấn công” hoặc “khách hàng ký sai” là không đủ. Các nguyên nhân khả dĩ gồm:
+When production shows elevated `401 Unauthorized`, some `403 Forbidden`, or sudden partner failures, reading one log line and concluding "under attack" or "client signed wrong" is insufficient. Possible causes include:
 
-- Client cấu hình sai secret, signed headers, Base64 hoặc canonical URI.
-- Gateway rewrite path/query/host, normalize header hoặc thay đổi body encoding.
-- Client retry với timestamp/nonce cũ, bị chặn replay đúng như thiết kế.
-- Key rotation kết thúc overlap nhưng một client vẫn dùng key đã bị thu hồi.
-- Key store/nonce store mất khả dụng; server **fail closed** với lỗi hạ tầng.
-- Một ứng dụng cố ý dò key ID, thử chữ ký, gửi nhiều request bất thường.
-- HMAC đã xác thực thành công nhưng authorization policy hoặc tenant ownership từ chối.
-- Có dấu hiệu lộ shared secret và request ký hợp lệ phát sinh từ nguồn bất thường.
+- Client misconfigured secret, signed headers, Base64, or canonical URI.
+- Gateway rewrote path/query/host, normalized headers, or altered body encoding.
+- Client retried with an old timestamp/nonce and was rightly blocked by anti-replay.
+- Key rotation overlap ended while a client kept using a revoked key.
+- Key store/nonce store became unavailable; server **failed closed** with infrastructure errors.
+- An application deliberately probed key IDs, tested signatures, or sent anomalous traffic.
+- HMAC authenticated successfully, yet authorization policy or tenant ownership denied access.
+- Signs of shared secret exposure with validly signed requests originating from anomalous sources.
 
-**Điều tra security log** là quá trình thu thập, đối chiếu, phân loại và kiểm chứng các **security events** để tái dựng điều gì đã xảy ra, đánh giá mức ảnh hưởng và quyết định cách ứng phó. Mục tiêu không chỉ là tìm một chuỗi trong log, mà là tránh suy diễn sai **ai đã được xác thực**, **vì sao request bị chặn** và **liệu dữ liệu/nghiệp vụ có bị tác động**.
+**Security log investigation** is collecting, correlating, classifying, and verifying **security events** to reconstruct what happened, assess impact, and decide response actions. The goal is not just finding a string in logs, but avoiding false inferences about **who authenticated**, **why requests were blocked**, and **whether data/business operations were affected**.
 
-Sau bài này, người học cần có thể:
+After this lesson, learners should be able to:
 
-1. Thiết kế event schema đủ hữu ích cho điều tra mà không chứa HMAC secret hoặc dữ liệu nhạy cảm.
-2. Phân biệt **key ID do client khai** với **key ID/principal đã được server chứng thực**.
-3. Dựng timeline theo request ID, trace ID, route và mốc thời gian ở gateway, service, key/nonce store.
-4. Phân biệt authentication failure `401`, authorization denial `403` và dependency outage `5xx`.
-5. Điều tra replay, canonicalization mismatch, key rotation và nghi ngờ credential compromise.
-6. Viết truy vấn tổng hợp, đối chiếu với metrics/traces và đánh giá độ tin cậy của bằng chứng.
-7. Thực hiện các bước bảo toàn chứng cứ, cô lập sự cố, khắc phục và xác minh sau khắc phục.
-8. Kiểm thử logging trong Spring Security Servlet/MVC và WebFlux để incident response có dữ liệu đúng.
+1. Design an event schema useful for investigation without containing HMAC secrets or sensitive data.
+2. Distinguish **client-claimed key IDs** from **server-verified key IDs/principals**.
+3. Build timelines by request ID, trace ID, route, and timestamps across gateways, services, and key/nonce stores.
+4. Distinguish authentication failures (`401`), authorization denials (`403`), and dependency outages (`5xx`).
+5. Investigate replays, canonicalization mismatches, key rotations, and suspected credential compromises.
+6. Write aggregation queries, correlate metrics/traces, and evaluate evidence reliability.
+7. Execute evidence preservation, containment, remediation, and post-remediation verification.
+8. Test logging in Spring Security Servlet/MVC and WebFlux so incident response has accurate data.
 
-## 2. Security log, audit log, access log, trace và metric khác nhau thế nào?
+## 2. How do security logs, audit logs, access logs, traces, and metrics differ?
 
-Một nguồn dữ liệu duy nhất hiếm khi trả lời được toàn bộ câu hỏi điều tra.
+A single data source rarely answers every investigative question.
 
-| Nguồn | Ví dụ dữ liệu | Giá trị trong điều tra | Giới hạn |
+| Source | Example data | Investigative value | Limitations |
 | --- | --- | --- | --- |
-| **Security event log** | `hmac.auth.rejected`, `replay_detected`, `authorization.denied` | Xác định **quyết định bảo mật** | Có thể thiếu khi logger/collector mất dữ liệu |
-| **Audit log** | Credential đã xác minh, chính sách/phiên bản được áp dụng, request ID | Theo dõi hành động có trách nhiệm giải trình | Cần bảo vệ truy cập và tính toàn vẹn |
-| **HTTP access log** | Method, route, response status, edge hop, latency | Đếm lưu lượng và xác định request có tới gateway/service | Status không chỉ ra chính xác nguyên nhân HMAC |
-| **Distributed trace** | Các span ở gateway, verifier, key lookup, nonce reserve | Biết request đi qua đâu và độ trễ ở mỗi hop | Sampling/cancellation có thể làm thiếu một phần |
-| **Metrics** | Tỷ lệ `401`/`403`/`5xx`, replay, signature mismatch, store timeout | Phát hiện xu hướng và phạm vi sự cố | Không đủ để truy ngược từng request |
-| **Deployment/config events** | Bản release, cấu hình gateway, key policy, rotation cutoff | Đối chiếu sự cố với thay đổi hệ thống | Bản ghi thay đổi không tự chứng minh nguyên nhân |
-| **Key/nonce store telemetry** | Thời gian lookup, reserve timeout/conflict, replication | Tìm lỗi hạ tầng, race và failover | Thường không có danh tính client nếu thiết kế đúng |
+| **Security event log** | `hmac.auth.rejected`, `replay_detected`, `authorization.denied` | Identifies **security decisions** | Can have gaps if loggers/collectors drop data |
+| **Audit log** | Verified credential, applied policy/version, request ID | Tracks accountable actions | Requires access and integrity protection |
+| **HTTP access log** | Method, route, response status, edge hop, latency | Counts traffic and confirms requests hit gateway/service | Status alone does not pinpoint exact HMAC cause |
+| **Distributed trace** | Spans at gateway, verifier, key lookup, nonce reserve | Shows request path and per-hop latency | Sampling/cancellations can omit portions |
+| **Metrics** | `401`/`403`/`5xx` rates, replays, signature mismatches, store timeouts | Detects trends and incident scope | Insufficient to trace individual requests |
+| **Deployment/config events** | Releases, gateway configs, key policies, rotation cutoffs | Correlates incidents with system changes | Change records alone do not prove causation |
+| **Key/nonce store telemetry** | Lookup latency, reserve timeouts/conflicts, replication | Finds infra errors, races, and failovers | Often lacks client identity if properly designed |
 
-Một `401` trên access log chỉ chứng minh HTTP layer **đã cố gắng trả** mã đó; không đủ để kết luận chữ ký sai, key bị revoke hay có tấn công. Tương tự, `hmac.auth.accepted` không chứng minh authorization `allowed` và cũng không chứng minh controller đã hoàn thành giao dịch.
+A `401` in access logs only proves the HTTP layer **attempted to return** that status; it cannot prove a bad signature, revoked key, or attack. Similarly, `hmac.auth.accepted` does not prove authorization `allowed` nor that the controller completed a transaction.
 
-**Quy tắc điều tra:** xác định *nguồn phát sự kiện*, *ranh giới tin cậy*, *độ đầy đủ* và *ngữ nghĩa* trước khi sử dụng event làm bằng chứng.
+**Investigative rule:** establish *event origin*, *trust boundaries*, *completeness*, and *semantics* before using any event as evidence.
 
-## 3. Threat model cho chính quá trình điều tra
+## 3. Threat model for the investigation process itself
 
-Log là tài sản nhạy cảm. Kẻ tấn công không chỉ muốn vượt HMAC; họ có thể muốn **làm sai lệch bằng chứng** hoặc **lấy credential qua công cụ điều tra**.
+Logs are sensitive assets. Attackers don't only try to bypass HMAC; they may try to **falsify evidence** or **steal credentials via investigative tooling**.
 
-Một số rủi ro:
+Risks include:
 
-1. **Giả mạo danh tính trong log:** attacker gửi `X-Key-Id` của một đối tác khác. Nếu log tự ghi “partner-A attempted access”, người điều tra có thể quy kết nhầm.
-2. **Log injection:** header/path chứa ký tự điều khiển hoặc encoding tạo dòng log giả sau khi parser decode.
-3. **Log flooding:** hàng triệu key ID/nonce/path khác nhau làm tràn storage, tăng cardinality hoặc che event quan trọng.
-4. **Rò dữ liệu từ debug log:** developer in shared secret, expected signature, raw `Authorization` hoặc canonical request chứa dữ liệu khách hàng.
-5. **Mất log/trace:** collector outage, sampling, pipeline drop, timestamp skew hoặc pod restart tạo khoảng trống bằng chứng.
-6. **Thao túng metadata proxy:** client giả mạo `Forwarded`/`X-Original-URI` khiến timeline hoặc canonical target bị hiểu sai.
-7. **Sửa/xóa chứng cứ:** quyền truy cập log quá rộng, retention ngắn hoặc không có dấu vết export.
+1. **Identity spoofing in logs:** attacker sends another partner's `X-Key-Id`. If logs blindly write "partner-A attempted access", investigators may misattribute.
+2. **Log injection:** headers/paths contain control characters or encodings that forge log lines after parser decoding.
+3. **Log flooding:** millions of distinct key IDs/nonces/paths exhaust storage, spike cardinality, or drown critical events.
+4. **Data leaks from debug logs:** developers print shared secrets, expected signatures, raw `Authorization`, or canonical requests carrying customer data.
+5. **Log/trace loss:** collector outages, sampling, pipeline drops, clock skew, or pod restarts create evidence gaps.
+6. **Proxy metadata manipulation:** clients spoof `Forwarded`/`X-Original-URI`, misleading timelines or canonical targets.
+7. **Evidence tampering/deletion:** overly broad log access, short retention, or missing export trails.
 
-Do đó incident response có **hai yêu cầu đồng thời**: log đủ hữu ích để phân tích, và mọi dữ liệu/đường thu thập phải duy trì **confidentiality, integrity và access control**.
+Incident response therefore carries **dual requirements**: logs must be informative enough to analyze, and all collected data/pipelines must preserve **confidentiality, integrity, and access control**.
 
-## 4. Key ID chưa xác thực không phải danh tính đã xác minh
+## 4. Unverified Key ID is not a verified identity
 
-Đây là khác biệt quan trọng nhất khi điều tra HMAC.
+This is the most important distinction in HMAC investigations.
 
-Ví dụ request do Internet gửi:
+Example Internet-originated request:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -76,66 +76,66 @@ X-Request-Nonce: request-unknown-0001
 X-Signature: <client-supplied-signature>
 ```
 
-Trước khi server kiểm tra HMAC, `partner-acme-v3` chỉ là **giá trị attacker có thể tự khai**. Dù server tìm thấy một key record trùng ID, đó vẫn **không chứng minh** bên sở hữu credential đã gửi request. Sau khi signature, timestamp, nonce và key policy đều được xác minh, server mới có căn cứ tạo principal từ **credential record tin cậy**.
+Before the server checks HMAC, `partner-acme-v3` is only a **value any attacker can self-declare**. Even if the server finds a matching key record, that **still does not prove** the credential owner sent the request. Only after signature, timestamp, nonce, and key policy all pass does the server have grounds to build a principal from the **trusted credential record**.
 
-| Thuộc tính log | Nguồn | Khi nào được tin? |
+| Log attribute | Source | When trusted? |
 | --- | --- | --- |
-| `key_id_present` | Parser HTTP | Có thể ghi trước xác thực, chỉ là boolean |
-| `claimed_key_id` | Header do client gửi | **Không được xem là authenticated identity**; không log raw theo mặc định |
-| `key_id_syntax_valid` | Parser/grammar | Chỉ cho biết định dạng, không cho biết key có tồn tại |
-| `key_lookup_result` | Trusted registry | Metadata nội bộ có thể hỗ trợ điều tra; không tiết lộ qua response |
-| `verified_key_tag` | Pseudonym từ **stored key record** đã chứng thực | Chỉ xuất ở event authentication accepted |
-| `verified_client_tag` | Client identity ánh xạ server-side | Chỉ sau xác thực đầy đủ |
-| `principal/authorities` | Server policy sau xác thực | Dùng trong authorization và audit đã phân quyền |
-| `source_ip` | Network metadata | Có thể là IP ingress/proxy/NAT, **không phải bằng chứng ai sở hữu key** |
+| `key_id_present` | HTTP parser | Safe before auth, boolean only |
+| `claimed_key_id` | Client-sent header | **Never treat as authenticated identity**; do not log raw by default |
+| `key_id_syntax_valid` | Parser/grammar | Shows syntax only, not whether key exists |
+| `key_lookup_result` | Trusted registry | Internal metadata aiding investigation; never expose in responses |
+| `verified_key_tag` | Pseudonym from verified **stored key record** | Emit only on authentication accepted events |
+| `verified_client_tag` | Server-side mapped client identity | Only after full authentication |
+| `principal/authorities` | Server policy post-auth | Used in authorization and access-controlled audits |
+| `source_ip` | Network metadata | May be ingress/proxy/NAT IP; **not proof of key ownership** |
 
-**Không ghi** `verified_key_tag` vào event chữ ký sai chỉ vì key ID lookup được. Nếu muốn phân nhóm brute force trên một credential được nhắc tới trong request thất bại, nên dùng một nhãn phụ thuộc chính sách riêng với ý nghĩa rõ là **claimed/unverified**; hạn chế xuất dữ liệu này ra dashboard rộng rãi. Trong nhiều hệ thống, `key_id_present`, route, source class và reason code là đủ cho điều tra ban đầu.
+**Never emit** `verified_key_tag` on bad-signature events merely because key lookup matched. To cluster brute-force attempts naming one credential in failed requests, use a separate policy-governed label clearly marked **claimed/unverified** and limit broad dashboard exposure. In many systems, `key_id_present`, route, source class, and reason code suffice for initial triage.
 
-### 4.1. Pseudonym hóa khác với mã hóa secret
+### 4.1. Pseudonymization differs from hashing the secret
 
-Nếu cần tương quan theo credential đã xác minh, có thể sinh `verified_key_tag` từ stored key ID bằng một **khóa logging riêng** do secret manager quản lý. Không băm/HMAC trực tiếp **shared secret dùng ký HTTP** để tạo fingerprint đưa vào log.
+To correlate verified credentials, derive `verified_key_tag` from the stored key ID using a **dedicated logging key** managed by the secret manager. Never hash or HMAC the **HTTP signing shared secret** directly to create log fingerprints.
 
-Một tag không làm nó “vô hại” với privacy: vẫn có thể liên kết hoạt động giữa nhiều request. Quy định retention, quyền truy cập và rotation cho log tag; tag cũng không được dùng làm nhãn Prometheus vô hạn cardinality.
+Using a tag does not make it "privacy-harmless": activity across requests remains linkable. Enforce retention, access controls, and tag-key rotation; never use tags as unbounded-cardinality Prometheus labels.
 
-## 5. Event taxonomy: thống nhất tên sự kiện trước khi có sự cố
+## 5. Event taxonomy: standardize event names before an incident
 
-Một event schema nên do hệ thống định nghĩa bằng enum/allowlist, không tạo tùy tiện từ exception message.
+An event schema should be defined via system enums/allowlists, never arbitrarily built from exception messages.
 
-| Event | Khi phát | Ý nghĩa |
+| Event | When emitted | Meaning |
 | --- | --- | --- |
-| `hmac.auth.rejected` | Credential thiếu/sai, signature mismatch, timestamp sai, replay | **Authentication không thành công**; chưa có principal đã chứng thực |
-| `hmac.auth.accepted` | HMAC, timestamp, nonce atomic và key state đều hợp lệ | Principal đã được xác thực; chưa khẳng định có quyền |
-| `hmac.auth.unavailable` | Key/nonce store hoặc verifier dependency không thể đưa ra quyết định an toàn | **Fail closed**; thường trả lỗi `5xx` |
-| `hmac.authz.denied` | Principal đã xác thực nhưng không đủ quyền/tenant policy | Authorization từ chối; thường `403` |
-| `hmac.authz.allowed` | Policy chấp nhận | Có quyền đến bước nghiệp vụ |
-| `hmac.credential.rotated` | Credential lifecycle được thay đổi bởi kênh quản trị | Sự kiện quản trị, không phải HTTP client authentication |
-| `hmac.credential.revoked` | Secret/key version bị thu hồi | Cần đối chiếu với request đến sau cutoff |
-| `hmac.policy.changed` | Canonical protocol/algorithm/signed-header policy thay đổi | Hỗ trợ tương quan với lỗi signature |
-| `hmac.audit.pipeline.degraded` | Audit sink mất khả năng ghi theo chính sách | Giới hạn độ tin cậy của log hiện tại |
+| `hmac.auth.rejected` | Missing/bad credential, signature mismatch, bad timestamp, replay | **Authentication failed**; no verified principal exists |
+| `hmac.auth.accepted` | HMAC, timestamp, atomic nonce, and key state all valid | Principal authenticated; permissions not yet confirmed |
+| `hmac.auth.unavailable` | Key/nonce store or verifier dependency cannot decide safely | **Fail closed**; typically returns `5xx` |
+| `hmac.authz.denied` | Authenticated principal lacks permissions/tenant policy | Authorization denied; typically `403` |
+| `hmac.authz.allowed` | Policy allows | Authorized to enter business logic |
+| `hmac.credential.rotated` | Credential lifecycle altered via admin channel | Admin event, not HTTP client authentication |
+| `hmac.credential.revoked` | Secret/key version revoked | Correlate against requests arriving post-cutoff |
+| `hmac.policy.changed` | Canonical protocol/algorithm/signed-header policy changed | Helps correlate signature errors |
+| `hmac.audit.pipeline.degraded` | Audit sink lost ability to write per policy | Bounds reliability of current logs |
 
-**Ghi chú quan trọng:** event `accepted` chỉ được phát **sau khi toàn bộ bước xác thực hoàn thành**. HMAC match nhưng nonce replay hoặc key revoked vẫn phải bị từ chối. Không phát “accepted” rồi phát “rejected” cho cùng request chỉ vì bước nonce được đặt sau phép so sánh HMAC.
+**Important note:** `accepted` must be emitted **only after all authentication checks complete**. A matching MAC with a replayed nonce or revoked key must still reject. Never emit "accepted" and then "rejected" for the same request simply because nonce checks run after MAC comparison.
 
-### 5.1. Phân loại mã lỗi có kiểm soát
+### 5.1. Controlled reason code classification
 
-| `reason_code` nội bộ | Nguyên nhân | HTTP thường dùng | Diễn giải trong điều tra |
+| Internal `reason_code` | Cause | Typical HTTP | Investigative interpretation |
 | --- | --- | --- | --- |
-| `missing_credential` | Header auth bắt buộc vắng mặt | `401` | Có thể do client/gateway hoặc request quét |
-| `malformed_credential` | Header sai grammar, duplicate, quá dài | `400`/`401` theo contract | Không phải chữ ký đã được kiểm tra |
-| `invalid_credentials` | Unknown key, key không hợp lệ hoặc signature không khớp theo policy public | `401` | Không khẳng định người sở hữu key đã gửi |
-| `signature_mismatch` | Expected MAC không khớp | `401` | Cần kiểm tra signed bytes/canonical version, không dump bytes |
-| `timestamp_out_of_window` | Request cũ/tương lai quá cửa sổ | Thường `401` | Có thể clock skew hoặc replay |
-| `replay_detected` | Nonce đã được reserve theo policy | Thường `401` | Có thể retry hợp lệ hoặc tấn công phát lại |
-| `unsupported_algorithm` | Algorithm/protocol không được phép | `401`/`400` | Điều tra downgrade hoặc migration |
-| `credential_revoked` | Credential không còn hợp lệ | `401` chung | Theo dõi cutoff; không lộ revoke ra Internet |
-| `key_store_unavailable` | Không thể tra key an toàn | `503`/`5xx` | Outage, **không** coi là client ký sai |
-| `nonce_store_unavailable` | Không thể bảo đảm chống replay | `503`/`5xx` | Outage, không gán nhãn replay |
-| `insufficient_authority` | Principal hợp lệ nhưng thiếu scope | `403` | Điều tra IAM/tenant/policy, không phải lỗi HMAC |
+| `missing_credential` | Required auth header absent | `401` | Possible client/gateway issue or scanning |
+| `malformed_credential` | Header fails grammar, duplicate, oversized | `400`/`401` per contract | Signature not even verified |
+| `invalid_credentials` | Unknown/invalid key or bad signature per public policy | `401` | Does not assert key owner sent it |
+| `signature_mismatch` | Expected MAC did not match | `401` | Inspect signed bytes/canonical version without dumping bytes |
+| `timestamp_out_of_window` | Request too old/future beyond window | Typically `401` | Possible clock skew or replay |
+| `replay_detected` | Nonce already reserved per policy | Typically `401` | Possible legitimate retry or replay attack |
+| `unsupported_algorithm` | Disallowed algorithm/protocol | `401`/`400` | Investigate downgrade or migration |
+| `credential_revoked` | Credential no longer valid | Generic `401` | Track cutoff; do not leak revocation to Internet |
+| `key_store_unavailable` | Cannot safely look up key | `503`/`5xx` | Outage, **do not** treat as bad client signing |
+| `nonce_store_unavailable` | Cannot guarantee anti-replay | `503`/`5xx` | Outage, do not label as replay |
+| `insufficient_authority` | Valid principal lacking scope | `403` | Investigate IAM/tenant/policy, not HMAC bug |
 
-Response công khai có thể **gộp nhiều lý do** thành lỗi authentication chung để tránh oracle liệt kê key. Log nội bộ chỉ giữ mã chi tiết nếu policy cho phép và quyền đọc được giới hạn.
+Public responses may **collapse multiple reasons** into a generic auth error to prevent key-enumeration oracles. Internal logs retain detailed codes only if policy permits and read access is restricted.
 
-## 6. Thiết kế security event có cấu trúc, không ghi secret
+## 6. Designing structured security events without logging secrets
 
-Event mẫu khi authentication thành công:
+Sample event for successful authentication:
 
 ```json
 {
@@ -156,7 +156,7 @@ Event mẫu khi authentication thành công:
 }
 ```
 
-Event trên là **dữ liệu giả minh họa**. `authz_outcome=not_evaluated` làm rõ authorization chưa được quyết định. Một event từ chối sau đó có cùng `request_id` nhưng khác `event_type`:
+The above is **illustrative fake data**. `authz_outcome=not_evaluated` clarifies authorization has not run yet. A subsequent denial event shares `request_id` with a different `event_type`:
 
 ```json
 {
@@ -170,7 +170,7 @@ Event trên là **dữ liệu giả minh họa**. `authz_outcome=not_evaluated` 
 }
 ```
 
-Event khi xác thực bị từ chối:
+Event when authentication is rejected:
 
 ```json
 {
@@ -186,24 +186,24 @@ Event khi xác thực bị từ chối:
 }
 ```
 
-**Không thêm** `verified_key_tag` vào event trên, vì verifier chưa xác minh được credential. Nếu HTTP proxy/service áp dụng status khác, cần phân biệt `http_status_planned` (được security handler quyết định) với `http_status_sent` hoặc edge-observed status. Một client đóng kết nối trước khi nhận response không làm mất thực tế server đã quyết định từ chối.
+**Do not add** `verified_key_tag` to the event above, because the verifier did not verify the credential. If an HTTP proxy/service applies a different status, distinguish `http_status_planned` (decided by security handler) from `http_status_sent` or edge-observed status. A client closing the connection before receiving the response does not erase the server's rejection decision.
 
-### 6.1. Danh sách trường không nên có trong event
+### 6.1. Fields that must never appear in events
 
-**Không log**:
+**Never log**:
 
-- Shared secret, raw HMAC key bytes, secret cũ/mới trong rotation, key từ secret manager.
-- Supplied `Authorization`/`X-Signature` và **expected signature**.
-- Canonical request nguyên văn chứa path/query/header/body, raw body hoặc payload JSON nghiệp vụ.
-- Nonce/timestamp nguyên bản khi không có lý do đã phê duyệt; ưu tiên skew bucket và replay reason.
-- Full `Forwarded`/`X-Forwarded-*` từ client chưa tin cậy.
-- Arbitrary `ex.getMessage()`, `toString()` của config/credential object, stack variables nhạy cảm.
+- Shared secrets, raw HMAC key bytes, old/new rotation secrets, secret manager keys.
+- Supplied `Authorization`/`X-Signature` and **expected signatures**.
+- Verbatim canonical requests containing paths/queries/headers/bodies, raw bodies, or business JSON payloads.
+- Raw nonces/timestamps without approved justification; prefer skew buckets and replay reasons.
+- Full untrusted client `Forwarded`/`X-Forwarded-*` headers.
+- Arbitrary `ex.getMessage()`, `toString()` of config/credential objects, or sensitive stack variables.
 
-Không dùng hash của shared secret để so các phiên bản key trong log. Nếu cần xác định **key version** được sử dụng sau xác thực, dùng alias/pseudonym từ trusted credential registry, không lộ key material.
+Never hash the shared secret to compare key versions in logs. To identify which **key version** was used post-authentication, use an alias/pseudonym from the trusted credential registry without exposing key material.
 
-## 7. Tái dựng dòng thời gian từ nhiều hop
+## 7. Reconstructing multi-hop timelines
 
-Một sự cố HMAC thường có ít nhất hai hệ thống tham gia: gateway và service. Có thể có thêm secret manager, nonce store, tracing collector và service nghiệp vụ.
+An HMAC incident typically involves at least two systems: gateway and service. Additional participants may include secret managers, nonce stores, tracing collectors, and business services.
 
 ```mermaid
 sequenceDiagram
@@ -218,7 +218,7 @@ sequenceDiagram
     H->>K: Resolve key ID/version + policy
     K-->>H: Key record / failure
     H->>H: Canonicalize + verify MAC
-    H->>N: Reserve nonce atomically (nếu MAC/freshness hợp lệ)
+    H->>N: Reserve nonce atomically (if MAC/freshness valid)
     N-->>H: New / duplicate / unavailable
     H-->>G: 2xx / 401 / 403 / 5xx
     G-->>C: Response
@@ -226,84 +226,84 @@ sequenceDiagram
     H-->>A: Security decision event
 ```
 
-Sơ đồ là luồng minh họa: nếu HMAC sai, service không nhất thiết gọi nonce store. Khi lỗi xảy ra trước khi key lookup, có thể không có sự kiện ở dependency.
+The diagram is illustrative: if HMAC fails, the service need not call the nonce store. When errors occur before key lookup, there may be no dependency events.
 
-### 7.1. Chọn mốc thời gian chuẩn
+### 7.1. Choosing canonical timestamps
 
-- Ưu tiên `event_time` UTC theo định dạng thống nhất, kèm nhận biết độ chính xác đồng hồ.
-- Ghi `ingest_time` của collector **riêng** với thời điểm event phát sinh.
-- Theo dõi clock skew giữa gateway/pod/Redis; log xuất hiện trễ không nhất thiết có nghĩa request xử lý trễ.
-- Không sắp xếp timeline chỉ bằng timestamp client gửi: `X-Request-Timestamp` là **untrusted claim** trước khi HMAC được kiểm chứng.
-- Đối với hệ nhiều vùng, xem xét độ trễ gửi log và việc collector nhận event không theo thứ tự thực thi.
+- Prefer consistent UTC `event_time` formatting with clock accuracy awareness.
+- Record collector `ingest_time` **separately** from event occurrence time.
+- Monitor clock skew across gateways/pods/Redis; delayed log ingestion does not mean delayed request processing.
+- Never order timelines solely by client-sent timestamps: `X-Request-Timestamp` is an **untrusted claim** before HMAC verification.
+- In multi-region setups, account for log shipping latency and collectors receiving events out of execution order.
 
-### 7.2. Correlation ID phải có nguồn tin cậy
+### 7.2. Correlation IDs must come from a trusted source
 
-Một `X-Request-Id` từ Internet có thể do client tự đặt hoặc cố tình trùng với request khác. Ingress nên validate format/length, ghi đè hoặc tạo ID mới theo policy; downstream dùng ID đã chuẩn hóa.
+An Internet-supplied `X-Request-Id` can be arbitrarily set or deliberately collide with another request. Ingress should validate format/length, overwrite, or mint new IDs per policy; downstream uses the normalized ID.
 
-Khi trace không liên tục do gateway không propagate context, có thể correlate bằng **một tổ hợp** timestamp window, route template, hop identity, edge-generated request ID và connection/request metadata đã được phép. Đừng “đoán” hai request là một chỉ vì timestamp và path giống nhau.
+When traces break because a gateway didn't propagate context, correlate using a **combination** of timestamp windows, route templates, hop identities, edge-generated request IDs, and permitted connection/request metadata. Never "guess" two requests are identical merely from matching timestamps and paths.
 
-### 7.3. Ví dụ timeline có thể giải thích
+### 7.3. Example explainable timeline
 
-| UTC | Hệ thống | Event (đã rút gọn) | Diễn giải |
+| UTC | System | Event (abbreviated) | Interpretation |
 | --- | --- | --- | --- |
-| 04:10:00.000 | Gateway | `request.received req-91b5 /api/orders/42` | Request đi tới edge |
-| 04:10:00.005 | Service | `hmac.auth.accepted req-91b5` | HMAC + freshness/nonce hợp lệ |
-| 04:10:00.008 | Service | `hmac.authz.denied req-91b5` | Bị chặn do thiếu quyền |
-| 04:10:00.010 | Gateway | `response 403 req-91b5` | Phản hồi cuối là 403 |
-| 04:10:02.000 | Gateway | `request.received req-91b6 /api/orders/43` | Request thứ hai |
-| 04:10:02.009 | Service | `hmac.auth.rejected req-91b6 signature_mismatch` | Không vượt authentication |
-| 04:10:02.012 | Gateway | `response 401 req-91b6` | Phản hồi cuối 401 |
+| 04:10:00.000 | Gateway | `request.received req-91b5 /api/orders/42` | Request reaches edge |
+| 04:10:00.005 | Service | `hmac.auth.accepted req-91b5` | HMAC + freshness/nonce valid |
+| 04:10:00.008 | Service | `hmac.authz.denied req-91b5` | Blocked for insufficient permission |
+| 04:10:00.010 | Gateway | `response 403 req-91b5` | Final response is 403 |
+| 04:10:02.000 | Gateway | `request.received req-91b6 /api/orders/43` | Second request |
+| 04:10:02.009 | Service | `hmac.auth.rejected req-91b6 signature_mismatch` | Failed authentication |
+| 04:10:02.012 | Gateway | `response 401 req-91b6` | Final response is 401 |
 
-Hai request có path gần nhau **không đủ** kết luận cùng client hay có hoạt động chiếm quyền. Request thứ hai không có verified identity. Cần thêm bằng chứng: cấu hình proxy, release change, traffic pattern, quyền API, audit từ các request đã chứng thực.
+Two requests with nearby paths are **insufficient** to conclude the same client or hijacking activity. The second request lacks a verified identity. Gather additional evidence: proxy configs, release changes, traffic patterns, API permissions, and audits of authenticated requests.
 
-## 8. Quy trình triage trong 15 phút đầu
+## 8. First 15-minute triage procedure
 
-Thời gian dưới đây là **một khung tác nghiệp minh họa**, không thay thế SLA/runbook của tổ chức. Tập trung vào việc thu thập bằng chứng tối thiểu trước khi thay đổi cấu hình.
+The timings below are an **illustrative operational framework**, not a substitute for organizational SLAs/runbooks. Focus on gathering minimum evidence before changing configurations.
 
-### Bước 1 — Xác định loại tín hiệu
+### Step 1 — Identify signal type
 
-Sự cố được phát hiện từ đâu?
+Where was the incident detected?
 
-- Tỷ lệ `401`/`403`/`5xx` tăng trên gateway/service?
-- Alert `replay_detected` hoặc `signature_mismatch`?
-- Đối tác báo “mọi request đều bị 401” sau khi rotate key?
-- SIEM phát hiện request thành công bất thường của credential?
-- Health key/nonce store báo xuống hoặc logs/traces thiếu đột ngột?
+- `401`/`403`/`5xx` rate increase on gateway/service?
+- `replay_detected` or `signature_mismatch` alert?
+- Partner reporting "all requests returning 401" after key rotation?
+- SIEM detecting anomalous successful requests for a credential?
+- Key/nonce store health failing or logs/traces suddenly missing?
 
-Ghi nguồn cảnh báo, thời điểm phát hiện, phạm vi route/region/pod và mức ảnh hưởng **đã xác minh**. Đừng coi một sự kiện `401` đơn lẻ là tấn công.
+Record alert source, detection time, affected routes/regions/pods, and **verified** impact. Never treat a single `401` event as an attack.
 
-### Bước 2 — Phân loại sơ bộ
+### Step 2 — Preliminary classification
 
-| Quan sát | Hướng điều tra ban đầu |
+| Observation | Initial investigative direction |
 | --- | --- |
-| Chỉ `missing_credential` tăng sau deploy gateway | Header stripping, filter/security matcher, client config |
-| `signature_mismatch` tăng ở nhiều client sau rewrite | Canonical URI/host/header/body contract |
-| `timestamp_out_of_window` tăng trên nhiều route | Clock skew, queue/delay, client timestamp format |
-| `replay_detected` tăng ở một SDK sau retry | Client tái sử dụng nonce, retry sau timeout |
-| `nonce_store_unavailable`/`key_store_unavailable` tăng | Dependency outage, fail closed, capacity |
-| `403` tăng nhưng `hmac.auth.accepted` ổn định | Authority/tenant/resource policy |
-| Accepted request xuất hiện sau revoke cutoff | Policy/cache invalidation/security incident cần ưu tiên |
-| Request ký hợp lệ từ nguồn bất thường | Nghi ngờ credential compromise; cần xác minh thêm |
+| Only `missing_credential` spikes after gateway deploy | Header stripping, filter/security matchers, client config |
+| `signature_mismatch` spikes across multiple clients after rewrite | Canonical URI/host/header/body contract |
+| `timestamp_out_of_window` spikes across multiple routes | Clock skew, queuing/delays, client timestamp format |
+| `replay_detected` spikes for one SDK after retries | Client reusing nonces, retries after timeouts |
+| `nonce_store_unavailable`/`key_store_unavailable` spikes | Dependency outage, fail closed, capacity |
+| `403` spikes while `hmac.auth.accepted` stays steady | Authority/tenant/resource policy |
+| Accepted requests appear after revocation cutoff | Policy/cache invalidation/high-priority security incident |
+| Validly signed requests from anomalous sources | Suspected credential compromise; requires deeper verification |
 
-### Bước 3 — Giữ phạm vi và bằng chứng
+### Step 3 — Preserve scope and evidence
 
-Ghi time range UTC, deployment IDs, gateway config versions, policy changes, trace IDs và index/log pipeline liên quan. Bảo toàn log trong phạm vi được phép trước khi retention hoặc rotation log làm mất dữ liệu. Nếu có nghi ngờ secret lộ, **không tìm và sao chép raw secret vào báo cáo**.
+Record UTC time ranges, deployment IDs, gateway config versions, policy changes, trace IDs, and relevant index/log pipelines. Preserve permitted logs before log rotation or retention drops them. If secret exposure is suspected, **do not search for and copy raw secrets into reports**.
 
-### Bước 4 — Chọn thao tác giảm thiểu an toàn
+### Step 4 — Choose safe mitigations
 
-- Không disable HMAC, timestamp hoặc nonce checking để “phục hồi 2xx”.
-- Nếu dependency không xác minh an toàn: **fail closed**, trả lỗi hạ tầng phù hợp, khôi phục service/store.
-- Nếu nghi credential bị lộ: kích hoạt runbook credential rotation/revocation có phối hợp, bảo vệ bằng chứng và thông báo đúng kênh.
-- Nếu gateway canonical contract sai: rollback/sửa cấu hình qua quy trình thay đổi; đối chiếu test vectors trước khi mở traffic rộng.
+- Never disable HMAC, timestamp, or nonce checking to "restore 2xx".
+- If dependencies cannot verify safely: **fail closed**, return appropriate infrastructure errors, recover services/stores.
+- If credential compromise is suspected: activate coordinated credential rotation/revocation runbooks, protect evidence, and notify via right channels.
+- If gateway canonical contract is broken: roll back/fix config via change control; validate against test vectors before reopening broad traffic.
 
-## 9. Truy vấn log: từ tổng quan đến request cụ thể
+## 9. Log queries: from overview to specific requests
 
-Các truy vấn dưới đây là **mẫu ngữ nghĩa** để chuyển sang OpenSearch/Elasticsearch SQL, BigQuery, ClickHouse, Loki hoặc SIEM đang dùng. Không giả định hệ thống đã tồn tại bảng thật hoặc tên cột giống hệt ví dụ.
+The queries below are **semantic templates** to adapt to OpenSearch/Elasticsearch SQL, BigQuery, ClickHouse, Loki, or your SIEM. Do not assume identical table or column names already exist.
 
-### 9.1. Phân nhóm quyết định bảo mật theo thời gian
+### 9.1. Grouping security decisions over time
 
 ```sql
--- Ví dụ SQL trên một bảng event giả định.
+-- Example SQL over a hypothetical event table.
 SELECT
     date_trunc('minute', event_time) AS minute_utc,
     event_type,
@@ -323,9 +323,9 @@ GROUP BY 1, 2, 3, 4
 ORDER BY minute_utc, events DESC;
 ```
 
-Cách gọi `date_trunc` và bind parameters tùy hệ SQL. Kết quả giúp xem sự cố tập trung theo phút, reason hoặc route. Nếu log bị sampling/dropped, `COUNT(*)` là số **event thu được**, không phải tổng số request thật.
+`date_trunc` syntax and parameter binding vary by SQL engine. Results show spikes by minute, reason, or route. If logs are sampled/dropped, `COUNT(*)` reflects **captured events**, not true total requests.
 
-### 9.2. Dựng timeline theo request ID tin cậy
+### 9.2. Reconstructing timeline by trusted request ID
 
 ```sql
 SELECT
@@ -342,9 +342,9 @@ WHERE request_id = :trusted_request_id
 ORDER BY event_time, ingest_time;
 ```
 
-Để an toàn, tham số query lấy từ request ID **đã được ingress tạo/chuẩn hóa**; khi một ID xuất hiện ở nhiều request do client spoof hoặc backend tái sử dụng, phải đối chiếu thêm context.
+For safety, pass a request ID **generated/normalized by ingress**; if one ID appears across multiple requests due to client spoofing or backend reuse, correlate additional context.
 
-### 9.3. So sánh trước/sau deployment
+### 9.3. Comparing pre/post deployment
 
 ```sql
 SELECT
@@ -360,11 +360,11 @@ GROUP BY 1, 2, 3
 ORDER BY rejected_events DESC;
 ```
 
-Nếu `signature_mismatch` tăng ở đúng version gateway mới, đó là **tương quan**, chưa phải bằng chứng quyết định. Cần kiểm tra signed path/query/header contract bằng test vectors và có thể A/B hay rollback có kiểm soát.
+If `signature_mismatch` spikes specifically on a new gateway version, that is **correlation**, not decisive proof. Verify signed path/query/header contracts using test vectors and controlled A/B or rollback.
 
-### 9.4. Metrics bổ trợ bằng PromQL
+### 9.4. Supporting metrics with PromQL
 
-Giả sử ứng dụng **tự định nghĩa** meter `hmac.requests.rejected` được xuất thành `hmac_requests_rejected_total`:
+Assuming the application **defines** meter `hmac.requests.rejected` exported as `hmac_requests_rejected_total`:
 
 ```promql
 sum by (reason, route) (
@@ -372,26 +372,26 @@ sum by (reason, route) (
 )
 ```
 
-Metric này hữu ích để xác định thời điểm tăng bất thường. Không đưa raw key ID, signature, nonce, request ID hoặc raw URI vào nhãn metric. Một metric counter reset sau pod restart phải được diễn giải bằng `rate()`/`increase()`, không so các giá trị cumulative tùy ý.
+This metric helps pinpoint when anomalies started. Never put raw key IDs, signatures, nonces, request IDs, or raw URIs into metric labels. Counter resets on pod restarts must be interpreted with `rate()`/`increase()`, not raw cumulative comparisons.
 
-## 10. Điều tra tăng 401: signature mismatch, key state hay canonicalization?
+## 10. Investigating 401 spikes: signature mismatch, key state, or canonicalization?
 
-Khi `401` tăng, hãy tách các giả thuyết và bằng chứng:
+When `401`s spike, separate hypotheses and evidence:
 
-| Giả thuyết | Tín hiệu phù hợp | Cách kiểm chứng an toàn |
+| Hypothesis | Matching signals | Safe verification |
 | --- | --- | --- |
-| Client dùng sai secret/version | Lỗi tập trung ở phiên bản SDK hoặc giai đoạn rotation | Kiểm tra provisioning/version metadata, test bằng credential test |
-| Gateway đổi public path/query | Tăng sau deploy gateway, một số route bị ảnh hưởng | Test signed public target qua edge; so config version |
-| Header bị strip/normalize sai | `missing_credential` hoặc mismatch sau proxy | Kiểm tra policy forwarding, signed header set ID |
-| Body bytes bị chuyển đổi | Mismatch chỉ với request có body hoặc Content-Encoding | Test raw body bytes giả, hash/encoding contract |
-| Client đồng hồ lệch | `timestamp_out_of_window` tăng theo một nhóm SDK | Đồng bộ thời gian, đo skew bucket đã kiểm soát |
-| Client retry nonce cũ | `replay_detected` tăng sau timeout/retry | So client retry implementation và nonce store result |
-| Attacker thử credential | Nhiều malformed/invalid signatures, traffic pattern bất thường | Đối chiếu nhiều tín hiệu; không quy kết chỉ dựa IP |
-| Key registry/nonce store outage | `hmac.auth.unavailable`/`5xx` | Theo dõi dependency failures, không gán nhầm 401 |
+| Client using wrong secret/version | Errors clustered on an SDK version or rotation window | Check provisioning/version metadata; test with test credential |
+| Gateway altered public path/query | Spikes post-gateway deploy on specific routes | Test signed public target through edge; compare config versions |
+| Headers stripped/normalized wrongly | `missing_credential` or mismatch post-proxy | Inspect forwarding policy, signed header set ID |
+| Body bytes transformed | Mismatch only on requests with bodies or `Content-Encoding` | Test fake raw body bytes, hash/encoding contract |
+| Client clock skewed | `timestamp_out_of_window` rises for an SDK cohort | Sync time, measure controlled skew buckets |
+| Client retrying old nonce | `replay_detected` spikes post-timeout/retry | Inspect client retry logic and nonce store outcome |
+| Attacker probing credentials | Many malformed/invalid signatures, anomalous traffic patterns | Correlate multiple signals; never attribute by IP alone |
+| Key registry/nonce store outage | `hmac.auth.unavailable`/`5xx` | Monitor dependency failures; never mislabel as 401 |
 
-### 10.1. Đừng dump canonical request để tìm mismatch
+### 10.1. Do not dump canonical requests to debug mismatches
 
-Canonical request có thể chứa URL query mang token, signed header `Authorization` hoặc hash body liên kết dữ liệu nhạy cảm. Không in full canonical bytes, expected signature hay shared secret. Thay vào đó log:
+Canonical requests can contain query tokens, signed `Authorization` headers, or body hashes linked to sensitive data. Never print full canonical bytes, expected signatures, or shared secrets. Log instead:
 
 ```json
 {
@@ -406,161 +406,161 @@ Canonical request có thể chứa URL query mang token, signed header `Authoriz
 }
 ```
 
-Đối chiếu với **golden vectors chỉ chứa dữ liệu giả** và cấu hình canonicalization giữa client/gateway/service. Nếu cần thông tin sâu hơn trong một điều tra được phê duyệt, phải có cơ chế thu thập nhạy cảm riêng với quyền truy cập và retention giới hạn; không bật debug dump bừa bãi trên production.
+Compare against **golden vectors containing only fake data** and canonicalization configs across client/gateway/service. If deeper data is needed during an approved investigation, use a dedicated sensitive-collection mechanism with strict access and retention; never enable unrestricted debug dumps in production.
 
-### 10.2. 401 không phải số lượng attacker
+### 10.2. 401 counts are not attacker counts
 
-Một hệ thống gửi retry không hợp lệ có thể tạo hàng nghìn `401`/phút từ một SDK lỗi. Ngược lại, một kẻ có shared secret thật có thể gửi request **được xác thực thành công** nên không xuất hiện trong biểu đồ `401`. Phân tích an ninh phải bao gồm cả **accepted events** với nguồn, thời gian và hành vi nghiệp vụ bất thường, không chỉ failures.
+A buggy SDK retrying invalid requests can generate thousands of `401`s per minute. Conversely, an attacker holding a real shared secret can send requests **that authenticate successfully** and never appear on `401` charts. Security analysis must inspect **accepted events** for anomalous sources, timing, and business behavior—not just failures.
 
-## 11. Điều tra replay và nonce store
+## 11. Investigating replays and the nonce store
 
-Một request HMAC hợp lệ vẫn có thể bị phát lại nếu timestamp còn nằm trong cửa sổ và attacker/client gửi lại nguyên thông điệp. **HMAC không tự chống replay**. Nonce store cần giữ trạng thái dùng một lần theo phạm vi credential phù hợp, thường dùng primitive atomic như `SET ... NX EX` trong Redis hoặc unique constraint ở database.
+A valid HMAC request can still be replayed while its timestamp sits within window if an attacker/client resends the exact message. **HMAC does not prevent replay on its own.** The nonce store must track single-use state per appropriate credential scope, typically using atomic primitives like Redis `SET ... NX EX` or database unique constraints.
 
-### 11.1. Những thông tin cần từ log/metric
+### 11.1. Information needed from logs/metrics
 
-- `reason_code=replay_detected` và request/trace ID.
-- Route template, gateway hop/region, thời điểm quyết định.
-- `clock_skew_bucket` thay vì raw timestamp nếu cần.
-- Nonce reserve result `new` / `duplicate` / `unavailable`.
-- Latency, timeout, memory/eviction, keyspace và failover của nonce store.
-- Client retry/version/timeout policy qua cấu hình hoặc telemetry đáng tin.
-- Nếu đã được chứng thực, verified client/key tag ở accepted event trước đó.
+- `reason_code=replay_detected` and request/trace ID.
+- Route template, gateway hop/region, decision timestamp.
+- `clock_skew_bucket` instead of raw timestamps where suitable.
+- Nonce reservation result `new` / `duplicate` / `unavailable`.
+- Nonce store latency, timeouts, memory/evictions, keyspace, and failovers.
+- Client retry/version/timeout policy from configs or reliable telemetry.
+- If authenticated, verified client/key tag on the preceding accepted event.
 
-**Không log raw nonce mặc định.** Nếu quy trình điều tra cần tương quan nonce giữa hai request, cân nhắc một **nonce correlation tag** có miền và thời hạn rõ ràng, tính từ dữ liệu phù hợp bằng khóa logging riêng, và chỉ khi privacy/security policy cho phép. Tag nonce không phải danh tính đã xác thực; event replay rejected vẫn không được gán “authenticated client” chỉ vì nonce/key ID trùng một accepted event trước đó.
+**Never log raw nonces by default.** If investigations need to link nonces across two requests, consider a **nonce correlation tag** with explicit domain and lifetime, computed from suitable inputs with a separate logging key only when privacy/security policies permit. A nonce tag is not an authenticated identity; replay-rejected events must never gain "authenticated client" status merely because their nonce/key ID matches an earlier accepted event.
 
-### 11.2. Dấu hiệu có thể gây nhầm
+### 11.2. Signals that can mislead
 
-- **Legitimate retry:** client không nhận response, gửi lại request đã ký với cùng nonce; server đúng khi chặn lần sau.
-- **Request replay thật:** một request bị lấy lại/phát từ nguồn khác; cần bằng chứng về cơ chế replay, không suy từ một event duy nhất.
-- **Duplicate client nonce:** SDK có lỗi RNG/counter, nhiều request nghiệp vụ khác nhau dùng nonce trùng.
-- **Nonce store outage:** không thể reserve nonce an toàn, phải fail closed bằng `5xx`, **không** phát `replay_detected` nếu store chưa đưa ra kết luận duplicate.
-- **Race hai replica:** nếu `exists()` rồi `set()`, cùng nonce có thể được hai instance chấp nhận; số replay detected ít không chứng minh an toàn.
-- **TTL/eviction sai:** nonce được quên trước khi cửa sổ timestamp kết thúc, tạo khả năng chấp nhận lại.
+- **Legitimate retry:** client missed the response and resent the signed request with the same nonce; server rightly blocks the repeat.
+- **True request replay:** a captured request replayed from another source; requires evidence of replay mechanics rather than inferring from one event.
+- **Duplicate client nonce:** buggy SDK RNG/counter causes distinct business requests to reuse nonces.
+- **Nonce store outage:** unable to reserve nonces safely; must fail closed with `5xx`, **never** emitting `replay_detected` if the store did not prove duplication.
+- **Two-replica race:** `exists()` then `set()` allows two instances to accept the same nonce; low `replay_detected` counts do not prove safety.
+- **Wrong TTL/eviction:** nonces are forgotten before the timestamp window closes, enabling re-acceptance.
 
-### 11.3. Bài test tái lập để xác minh giả thuyết
+### 11.3. Reproduction tests to verify hypotheses
 
 ```text
-A. Ký request đúng, nonce N mới -> accepted.
-B. Gửi lại đúng request và N -> rejected as replay.
-C. Ký request mới với nonce M -> accepted.
-D. Hai request cùng N trên hai replica -> tối đa một accepted.
-E. Tắt nonce store trong môi trường test -> fail closed, không accepted.
+A. Validly sign request, fresh nonce N -> accepted.
+B. Resend exact same request and N -> rejected as replay.
+C. Sign new request with fresh nonce M -> accepted.
+D. Two requests with same N on two replicas -> at most one accepted.
+E. Disable nonce store in test environment -> fail closed, none accepted.
 ```
 
-Chạy trên fixture test riêng, không dùng key thật của đối tác hoặc dữ liệu production. Với request có side effect, tách idempotency logic khỏi nonce: **nonce mới không ngăn lặp giao dịch nghiệp vụ**.
+Run on dedicated test fixtures without real partner keys or production data. For side-effecting requests, separate idempotency logic from nonces: **fresh nonces do not stop duplicate business transactions**.
 
-## 12. Điều tra key rotation, revoke và nghi ngờ lộ credential
+## 12. Investigating key rotation, revocation, and suspected credential leaks
 
-Key rotation thường có các giai đoạn `current`, `previous_allowed` trong khoảng overlap và `revoked`. Khi một client tiếp tục dùng key cũ sau cutoff, signature có thể được tính đúng bằng secret cũ nhưng **server phải từ chối** theo lifecycle policy.
+Key rotation typically has `current`, `previous_allowed` during overlap, and `revoked` stages. When a client keeps using an old key past cutoff, signatures computed with the old secret may still be mathematically valid, yet **the server must reject them** per lifecycle policy.
 
-Bảng nhận định:
+Assessment table:
 
-| Dấu hiệu | Giả thuyết | Hành động xác minh |
+| Signal | Hypothesis | Verification action |
 | --- | --- | --- |
-| Rejected tăng ngay sau cutoff | Client chưa chuyển key, cache policy stale | Đối chiếu rotation plan, key state theo registry |
-| Accepted với `previous_allowed` gần cutoff | Client vẫn đang migration | Giao tiếp đối tác qua kênh đã xác thực |
-| Accepted sau **revocation có hiệu lực** | Có thể lỗi cache/invalidation hoặc policy nghiêm trọng | Ưu tiên điều tra, xem audit của nhiều node |
-| Accepted từ vùng/route/hành vi bất thường | Có thể credential compromise | Xác minh nguồn, request pattern và nghiệp vụ |
-| Unknown key ID tăng hàng loạt | Có thể enumeration/probing | Rate limit và kiểm tra đầu vào; tránh công khai key inventory |
-| Secret xuất hiện trong log/trace | Credential exposure | Kích hoạt incident runbook, rotate/revoke |
+| Rejections spike right after cutoff | Client didn't switch keys, stale policy cache | Check rotation plan, key state in registry |
+| Accepted with `previous_allowed` near cutoff | Client still migrating | Contact partner via authenticated channel |
+| Accepted after **effective revocation** | Possible cache/invalidation bug or severe policy breach | High-priority investigation, inspect multi-node audits |
+| Accepted from anomalous region/route/behavior | Possible credential compromise | Verify source, request patterns, and business actions |
+| Bulk unknown key IDs spike | Possible enumeration/probing | Rate limit and validate input; avoid exposing key inventory |
+| Secret appears in logs/traces | Credential exposure | Activate incident runbook, rotate/revoke |
 
-**Không suy rằng một key đã bị lộ chỉ vì `401` tăng**. Ngược lại, có bằng chứng shared secret đã vào log/CI artifact thì không nên chờ xuất hiện request bất thường mới xử lý.
+**Do not assume a key leaked solely because `401`s rose.** Conversely, once evidence shows a shared secret entered logs/CI artifacts, do not wait for anomalous requests before acting.
 
-### 12.1. Nếu nghi hoặc xác nhận secret bị lộ
+### 12.1. If secret exposure is suspected or confirmed
 
-1. Cô lập quyền xem log/artifact, bảo toàn chứng cứ về nơi secret đã xuất hiện **mà không nhân bản secret vào ticket**.
-2. Xác định credential và môi trường bị ảnh hưởng qua kho quản lý khóa, metadata và quyền truy cập được kiểm soát.
-3. Chuẩn bị key mới theo quy trình tin cậy; cập nhật client với cơ chế provisioning an toàn.
-4. **Revoke/rotate** secret có nguy cơ lộ theo mức độ khẩn cấp và hậu quả nghiệp vụ; rút ngắn overlap nếu phù hợp.
-5. Kiểm tra cache key, multi-instance và gateway: không instance nào được chấp nhận key đã revoke sau khi policy có hiệu lực.
-6. Dò lại accepted events trong cửa sổ có nguy cơ, liên kết với nghiệp vụ, quyền và tác động thực tế; **không quy kết thủ phạm chỉ từ IP**.
-7. Đánh giá backup/log export/retention và nghĩa vụ thông báo theo chính sách.
+1. Restrict access to logs/artifacts and preserve evidence of where the secret appeared **without duplicating the secret into tickets**.
+2. Identify affected credentials and environments via the key store, metadata, and access-controlled records.
+3. Prepare new keys via trusted workflows; update clients via secure provisioning mechanisms.
+4. **Revoke/rotate** at-risk secrets according to urgency and business impact; shorten overlaps where appropriate.
+5. Check key caches, multi-instance setups, and gateways: no instance may accept a revoked key after policy effective time.
+6. Re-audit accepted events in the risk window, linking to business operations, permissions, and actual impact; **never attribute perpetrators solely from IP**.
+7. Assess backups/log exports/retention and notification obligations per policy.
 
-Một secret đã từng vào log không tự trở nên an toàn chỉ vì xóa một bản sao; collector, snapshot hoặc backup có thể còn giữ dữ liệu. Rotation/revocation là kiểm soát quan trọng để hạn chế khả năng tiếp tục ký request trái phép.
+A secret that once entered logs does not become safe merely by deleting one copy; collectors, snapshots, or backups may retain it. Rotation/revocation is critical to limit ongoing unauthorized signing.
 
-### 12.2. Algorithm migration và downgrade
+### 12.2. Algorithm migration and downgrade
 
-Nếu API đang hỗ trợ HMAC-SHA256 và HMAC-SHA512 trong giai đoạn chuyển tiếp, log có thể có `algorithm_class` từ **server allowlist**. Khi điều tra thuật toán bị từ chối, phân biệt:
+If an API supports both HMAC-SHA256 and HMAC-SHA512 during migration, logs may include `algorithm_class` from a **server allowlist**. When investigating rejected algorithms, distinguish:
 
-- Header `alg` chưa được chứng thực: chỉ là client request metadata.
-- Algorithm đã được verifier chấp nhận theo key policy và đã xác thực: có thể ghi ở accepted event.
-- Algorithm cũ đã hết hạn: phải reject, không thử fallback các thuật toán.
-- Gateway thay `X-HMAC-Alg` hoặc client retry xuống thuật toán thấp hơn sau `401`: cần đối chiếu contract và policy.
+- Unverified `alg` header: merely client request metadata.
+- Verifier-accepted algorithm per key policy after authentication: may be logged on accepted events.
+- Expired legacy algorithm: must reject, never fall back across algorithms.
+- Gateway rewriting `X-HMAC-Alg` or client retrying down to a weaker algorithm after `401`: compare against contract and policy.
 
-Không dùng raw `alg` tùy ý làm nhãn metric, và không thử `all key × all algorithm × all canonical formats` để “cứu” request đang lỗi.
+Never put arbitrary raw `alg` strings into metric labels, and never try `all keys × all algorithms × all canonical formats` to "rescue" failing requests.
 
-## 13. 403 và authorization: không đổ lỗi cho HMAC
+## 13. 403 and authorization: do not blame HMAC
 
-Một request có HMAC hợp lệ, timestamp/nonce mới và key active vẫn có thể bị từ chối vì scope hoặc tenant ownership.
+A request with a valid HMAC, fresh timestamp/nonce, and active key can still be denied due to scopes or tenant ownership.
 
 ```mermaid
 flowchart TD
-    A["Request trên route protected"] --> B{"HMAC + timestamp + nonce\n+ key state hợp lệ?"}
-    B -->|Không| C["401 auth rejected\nhoặc 5xx nếu dependency lỗi"]
-    B -->|Có| D["Authentication accepted\nverified identity"]
-    D --> E{"Authorities + tenant/resource\npolicy cho phép?"}
-    E -->|Không| F["403 authz denied"]
-    E -->|Có| G["Controller/service"]
-    G --> H["HTTP 2xx/4xx/5xx theo nghiệp vụ"]
+    A["Request on protected route"] --> B{"HMAC + timestamp + nonce\n+ key state valid?"}
+    B -->|No| C["401 auth rejected\nor 5xx on dependency error"]
+    B -->|Yes| D["Authentication accepted\nverified identity"]
+    D --> E{"Authorities + tenant/resource\npolicy permit?"}
+    E -->|No| F["403 authz denied"]
+    E -->|Yes| G["Controller/service"]
+    G --> H["HTTP 2xx/4xx/5xx per business logic"]
 ```
 
-Ví dụ sau key rotation, một client vẫn ký hợp lệ nhưng credential mới chưa được ánh xạ authority `orders:create`. Quan sát:
+For example, after key rotation a client signs validly yet the new credential lacks the `orders:create` authority mapping. Observation:
 
 ```text
 hmac.auth.accepted -> hmac.authz.denied -> HTTP 403
 ```
 
-Nguyên nhân cần kiểm tra authority mapping và IAM policy, **không phải sửa HMAC algorithm hay secret**. Nếu policy che sự tồn tại của tài nguyên bằng `404`, log nội bộ cần diễn giải đúng authorization decision thay vì coi mọi `404` là route không tồn tại.
+The fix requires checking authority mappings and IAM policy—**not changing HMAC algorithms or secrets**. If policy hides resource existence with `404`, internal logs must record the authorization decision accurately rather than misreading every `404` as a nonexistent route.
 
-Không ghi raw tenant/resource ID nhạy cảm tràn lan. Nếu cần điều tra cross-tenant access, dùng truy vấn audit có phân quyền trên metadata nội bộ, không lấy toàn bộ payload ra dashboard chung.
+Do not log sensitive raw tenant/resource IDs broadly. To investigate cross-tenant access, run access-controlled audit queries on internal metadata rather than exporting full payloads to general dashboards.
 
-## 14. Gateway và canonical request: nhận diện lỗi theo hop
+## 14. Gateway and canonical request: identifying per-hop errors
 
-Gateway/reverse proxy có thể thay method, scheme/host, path, query, signed headers hoặc body encoding. Client có thể ký:
+Gateways/reverse proxies can alter methods, schemes/hosts, paths, queries, signed headers, or body encodings. A client might sign:
 
 ```text
 POST https://api.example.test/v1/orders?region=vn
 ```
 
-trong khi service nhận:
+while the service receives:
 
 ```text
 POST http://orders-service:8080/internal/orders?region=vn
 ```
 
-Nếu hợp đồng ký public URI, verifier phải biết **đúng public request target được nhận tại trusted ingress**, hoặc HMAC phải được xác minh ở edge trước rewrite. `Forwarded` không tiêu chuẩn hóa original path/query; các header như `X-Original-URI` hoặc `X-Forwarded-Prefix` cần chính sách sanitize/overwrite và trust boundary rõ ràng.
+If the contract signs the public URI, the verifier must know **the exact public request target received at the trusted ingress**, or HMAC must be verified at the edge before rewriting. `Forwarded` does not standardize original path/query; headers like `X-Original-URI` or `X-Forwarded-Prefix` require explicit sanitization/overwriting policies and trust boundaries.
 
-### 14.1. Dấu hiệu cần đối chiếu trong log
+### 14.1. Signals to correlate in logs
 
-| Tín hiệu | Có thể gợi ý |
+| Signal | Possible hint |
 | --- | --- |
-| Signature mismatch chỉ sau gateway deploy | Path/query/header rewriting đổi |
-| Chỉ route có URL encoding đặc biệt lỗi | Raw path vs decoded/normalized URI contract |
-| Chỉ JSON/large body lỗi | Body rewrite, compression, whitespace hoặc payload handling |
-| Header `Authorization` có ở edge nhưng thiếu ở service | Header stripping, routing hoặc security policy |
-| Thay host/scheme thì lỗi | Host/proto là signed field nhưng proxy metadata không đúng |
-| Service nhận thêm/mất Content-Type | Signed header value không khớp |
-| Lỗi chỉ trên HTTP/2 | `:path`/`:authority` translation hoặc HTTP client behavior |
+| Signature mismatch only post-gateway deploy | Path/query/header rewriting changed |
+| Only routes with special URL encoding fail | Raw path vs. decoded/normalized URI contract |
+| Only JSON/large bodies fail | Body rewrite, compression, whitespace, or payload handling |
+| `Authorization` header present at edge yet missing at service | Header stripping, routing, or security policy |
+| Failures when changing host/scheme | Host/proto is a signed field yet proxy metadata is wrong |
+| Service gains/loses `Content-Type` | Signed header value mismatch |
+| Errors only over HTTP/2 | `:path`/`:authority` translation or HTTP client behavior |
 
-Các dấu hiệu trên là **giả thuyết điều tra**. Xác minh bằng test vectors giả và test E2E qua gateway, không dump raw production header/body.
+These signals are **investigative hypotheses**. Verify using fake test vectors and E2E gateway tests rather than dumping raw production headers/bodies.
 
-### 14.2. Điều tra log loss giữa gateway và service
+### 14.2. Investigating log loss between gateway and service
 
-Không tìm thấy service event cho một edge request có thể vì:
+Missing service events for an edge request can happen because:
 
-- Gateway chặn request trước upstream.
-- Request không đến service (routing/TLS/network).
-- Service crash/timeout trước khi tạo event.
-- Collector drop/sampling hoặc clock/ingest delay.
-- Request đi vào một security chain khác không có HMAC audit.
+- Gateway blocked the request before upstream.
+- Request never reached the service (routing/TLS/network).
+- Service crashed/timed out before emitting events.
+- Collector dropped/sampled or had clock/ingest lag.
+- Request entered a different security chain lacking HMAC audits.
 
-Cần kiểm tra gateway routing logs, HTTP completion, pod lifecycle, metrics và tracing sampling trước khi kết luận attacker đã bypass verifier.
+Check gateway routing logs, HTTP completion codes, pod lifecycles, metrics, and trace sampling before concluding an attacker bypassed the verifier.
 
-## 15. Java/Spring Security Servlet: phát sự kiện đúng thời điểm
+## 15. Java/Spring Security Servlet: emitting events at the right moment
 
-Mục tiêu của ví dụ là **tách hẳn audit event khỏi raw HTTP request và secret**. Ở Spring MVC, custom HMAC filter có thể là `OncePerRequestFilter` trong `SecurityFilterChain`. Không nên để verifier tự log mọi bước rồi entry point lại log lần hai.
+The example's goal is **strictly separating audit events from raw HTTP requests and secrets**. In Spring MVC, a custom HMAC filter can be a `OncePerRequestFilter` inside `SecurityFilterChain`. Avoid having the verifier log every step and the entry point log a second time.
 
-### 15.1. Typed event và reason code
+### 15.1. Typed events and reason codes
 
 ```java
 public enum HmacAuthReason {
@@ -619,15 +619,15 @@ public final class HmacAudit {
 }
 ```
 
-Các kiểu `VerifiedKeyTag`/logger imports do ứng dụng cung cấp. **Không** cho `HmacAudit` nhận `SecretKey`, `byte[] sharedSecret`, `HttpServletRequest` hay `Map<String,Object>` tùy ý. Chỉ nhận các trường có schema giới hạn. SLF4J placeholder `{}` không tự làm dữ liệu an toàn nếu developer truyền raw credential.
+Types like `VerifiedKeyTag` and logger imports are application-provided. **Never** pass `SecretKey`, `byte[] sharedSecret`, `HttpServletRequest`, or arbitrary `Map<String,Object>` to `HmacAudit`. Accept only schema-bounded fields. SLF4J `{}` placeholders do not sanitize data if developers pass raw credentials.
 
-### 15.2. Vị trí phát accepted/rejected
+### 15.2. Where to emit accepted/rejected
 
 ```java
-// Trong custom HMAC filter, minh họa các nhánh.
+// Inside custom HMAC filter, illustrating branches.
 final VerifiedHmacIdentity verified;
 try {
-    verified = verifier.verify(request); // MAC + timestamp + nonce atomic
+    verified = verifier.verify(request); // MAC + timestamp + atomic nonce
 } catch (HmacCredentialException ex) {
     audit.rejected(requestId, route, ex.reason());
     SecurityContextHolder.clearContext();
@@ -635,8 +635,8 @@ try {
     return;
 }
 
-// verified phải chứa stored key ID lấy từ trusted registry,
-// principal đã authenticated và request wrapper nếu đọc body.
+// verified must hold stored key ID from trusted registry,
+// authenticated principal, and request wrapper if body was read.
 SecurityContext context = SecurityContextHolder.createEmptyContext();
 context.setAuthentication(verified.authentication());
 SecurityContextHolder.setContext(context);
@@ -646,22 +646,22 @@ audit.accepted(
         route,
         keyTagFactory.fromVerifiedStoredId(verified.storedKeyId()));
 
-// Authn accepted không có nghĩa authz allowed hoặc business succeeded.
+// Authn accepted does not mean authz allowed or business succeeded.
 chain.doFilter(verified.requestForChain(), response);
 ```
 
-Đây là fragment minh họa, không phải class standalone. Trong code thực:
+This is an illustrative fragment, not a standalone class. In real code:
 
-- `verifier.verify(...)` chỉ trả thành công sau **signature, key state, timestamp, nonce atomic**.
-- Nonce/key store timeout phải được xử lý bằng **đường hạ tầng riêng** (`5xx`/`unavailable`), không catch mọi exception thành `invalid_credentials`.
-- Nếu verifier đọc body, `requestForChain()` phải phát lại **đúng bytes đã được xác minh**.
-- Phát rejected **một lần**: hoặc filter phát, hoặc `AuthenticationEntryPoint` phát, không cả hai.
-- Phát accepted một lần theo **logical request/attempt**; Servlet async/error dispatch có thể chạy lại filter.
-- `chain.doFilter(...)` nằm ngoài `catch(AuthenticationException)`; exception authorization ở downstream không được biến thành signature mismatch.
+- `verifier.verify(...)` returns success only after **signature, key state, timestamp, and atomic nonce**.
+- Nonce/key store timeouts must follow a **separate infrastructure path** (`5xx`/`unavailable`), never caught into `invalid_credentials`.
+- If the verifier reads the body, `requestForChain()` must replay **the exact verified bytes**.
+- Emit rejected **once**: either the filter emits it or `AuthenticationEntryPoint` does, never both.
+- Emit accepted once per **logical request/attempt**; Servlet async/error dispatches can re-invoke filters.
+- `chain.doFilter(...)` sits outside `catch(AuthenticationException)` so downstream authorization exceptions never turn into signature mismatches.
 
-### 15.3. MDC không được gây nhiễm chéo log
+### 15.3. MDC must not cross-contaminate logs
 
-Trong Servlet đồng bộ, có thể đặt request ID và verified key tag sau authentication:
+In synchronous Servlets, set request ID and verified key tag after authentication:
 
 ```java
 try (MDC.MDCCloseable rid =
@@ -672,13 +672,13 @@ try (MDC.MDCCloseable rid =
 }
 ```
 
-MDC thường gắn với thread; phải cleanup trong `finally`/`MDCCloseable`. Với async dispatcher/executor, cần kiểm tra propagation/cleanup riêng. **Không bao giờ** đặt shared secret, raw signature hoặc canonical request vào MDC.
+MDC is typically thread-bound; clean up in `finally`/`MDCCloseable`. With async dispatchers/executors, configure propagation/cleanup explicitly. **Never** put shared secrets, raw signatures, or canonical requests into MDC.
 
-## 16. Spring WebFlux: điều tra trong pipeline reactive
+## 16. Spring WebFlux: investigating reactive pipelines
 
-Ở WebFlux, `SecurityWebFilterChain`, `AuthenticationWebFilter` và `ReactiveAuthenticationManager` thường xử lý HMAC qua `Mono`/`Flux`. Không dựa vào `ThreadLocal` để suy ra request nào đang được xử lý: Reactor có thể đổi thread giữa các operator.
+In WebFlux, `SecurityWebFilterChain`, `AuthenticationWebFilter`, and `ReactiveAuthenticationManager` typically process HMAC via `Mono`/`Flux`. Never rely on `ThreadLocal` to identify the active request: Reactor can switch threads between operators.
 
-Một thiết kế reactive có thể phát event sau khi verifier đã hoàn tất:
+A reactive design can emit events once the verifier finishes:
 
 ```java
 public Mono<Authentication> authenticate(HmacEvidence evidence) {
@@ -697,84 +697,84 @@ public Mono<Authentication> authenticate(HmacEvidence evidence) {
 }
 ```
 
-`HmacEvidence`, `VerifiedHmacIdentity`, `verifier` và `tagger` là API ứng dụng giả định. Không lấy `trustedRequestId()` trực tiếp từ raw header client chưa validate. Không log toàn bộ `evidence` vì có thể chứa supplied signature và body.
+`HmacEvidence`, `VerifiedHmacIdentity`, `verifier`, and `tagger` are hypothetical application APIs. Never take `trustedRequestId()` directly from unvalidated raw client headers. Never log the full `evidence` object since it may hold supplied signatures and bodies.
 
-**Lưu ý side effect/reactive semantics:**
+**Side-effect/reactive semantics notes:**
 
-- `doOnNext` chỉ chạy sau verification thành công; publisher phải có contract kiểm tra **nonce atomic** trước khi emit.
-- `doOnError` có thể được gọi theo subscription; `retry()`/resubscription có thể khiến event lặp hoặc trạng thái nonce thay đổi. Thiết kế audit event theo attempt ID hoặc owner duy nhất.
-- Không tự `subscribe()` chỉ để log, không `block()` trên Netty event loop.
-- Với `Flux<DataBuffer>` signed body, cần size limit, release pooled buffers đúng cách và replay exact body bytes cho downstream.
-- Tracing correlation có thể dùng Reactor Context và context propagation được cấu hình; kiểm thử tránh gắn nhầm request ID/key tag giữa các scheduler.
-- Với audit sink I/O blocking, dùng queue/bounded async publisher phù hợp, không block event loop. Nếu audit bắt buộc theo quy định nghiệp vụ, cần policy bền vững riêng (ví dụ transactional outbox) và quyết định fail closed ở đúng ranh giới.
+- `doOnNext` executes only after verification succeeds; the publisher contract must check **atomic nonces** before emitting.
+- `doOnError` runs per subscription; `retry()`/resubscription can duplicate events or mutate nonce state. Key audit events by attempt ID or single owner.
+- Never call `subscribe()` just to log, and never `block()` on the Netty event loop.
+- For `Flux<DataBuffer>` signed bodies, enforce size limits, release pooled buffers properly, and replay exact body bytes downstream.
+- Tracing correlation can use Reactor Context with configured context propagation; test to ensure request IDs/key tags never leak across schedulers.
+- For blocking audit sinks, use bounded async queues/publishers without blocking the event loop. If auditing is legally mandatory, design durable persistence (e.g., transactional outbox) and fail-closed boundaries accordingly.
 
-## 17. Bảo toàn chứng cứ và chain of custody
+## 17. Evidence preservation and chain of custody
 
-Điều tra đúng kỹ thuật nhưng bằng chứng bị sửa hoặc phát tán dữ liệu nhạy cảm vẫn có thể thất bại.
+Technically sound investigations can still fail if evidence is tampered with or leaks sensitive data.
 
-### 17.1. Lưu giữ với phạm vi tối thiểu
+### 17.1. Minimal-scope preservation
 
-- Xác định thời gian UTC, hệ thống, log indices, account truy cập và lý do thu thập.
-- Áp chính sách bảo toàn/retention có phê duyệt; tránh xóa log trước khi phân tích.
-- Ghi thời điểm export, người/chủ thể thực hiện, nguồn dữ liệu, filter query, phiên bản schema.
-- Tính digest (ví dụ SHA-256) của **artifact export** khi cần kiểm tra tính toàn vẹn; lưu digest riêng với metadata chuỗi bàn giao. Điều này **khác** với việc băm shared secret để ghi log.
-- Phân quyền tối thiểu, mã hóa khi truyền/lưu, tách dữ liệu đã làm sạch với bằng chứng gốc trong kho được bảo vệ.
-- Không gửi raw log chứa credential hoặc PII qua chat/ticket thông thường; báo cáo sử dụng event IDs, thống kê và trường đã redacted.
+- Record UTC time range, systems, log indices, accessing accounts, and collection rationale.
+- Apply approved preservation/retention policies; avoid deleting logs before analysis.
+- Record export timestamp, operator/actor, data source, filter query, and schema version.
+- Compute a digest (e.g., SHA-256) of the **exported artifact** when integrity verification is required; store the digest separately with chain-of-custody metadata. This **differs** from hashing shared secrets for logging.
+- Enforce least privilege, encryption in transit/at rest, and isolate sanitized data from original evidence in a protected store.
+- Never send raw logs containing credentials or PII over ordinary chat/tickets; reports use event IDs, statistics, and redacted fields.
 
-### 17.2. Đánh giá độ đầy đủ
+### 17.2. Assessing completeness
 
-Một bảng điều tra nên ghi:
+An investigation sheet should record:
 
-| Nguồn | Time range | Có đủ không? | Hạn chế |
+| Source | Time range | Sufficient? | Limitations |
 | --- | --- | --- | --- |
-| Gateway access logs | UTC start/end | Đã xác minh/chưa rõ | Sampling, request bị chặn sớm |
-| HMAC security events | UTC start/end | Đã xác minh/chưa rõ | Event sink outage, duplicate attempts |
-| Nonce store telemetry | UTC start/end | Đã xác minh/chưa rõ | Không có log từng nonce, eviction |
-| Credential lifecycle audit | UTC start/end | Đã xác minh/chưa rõ | Key cache propagation delay |
-| Distributed traces | UTC start/end | Đã xác minh/chưa rõ | Span sampling/missing context |
-| Deployment/config changes | UTC start/end | Đã xác minh/chưa rõ | Rollback thiếu metadata |
+| Gateway access logs | UTC start/end | Verified/unknown | Sampling, early-blocked requests |
+| HMAC security events | UTC start/end | Verified/unknown | Event sink outages, duplicate attempts |
+| Nonce store telemetry | UTC start/end | Verified/unknown | No per-nonce logs, evictions |
+| Credential lifecycle audit | UTC start/end | Verified/unknown | Key cache propagation lag |
+| Distributed traces | UTC start/end | Verified/unknown | Span sampling/missing context |
+| Deployment/config changes | UTC start/end | Verified/unknown | Rollbacks lacking metadata |
 
-Không nói “không có request đáng ngờ” nếu hệ thống đã mất log trong 20 phút. Kết luận phải tách **đã kiểm tra**, **không có bằng chứng**, **bằng chứng thiếu** và **đã loại trừ bằng kiểm thử**.
+Never claim "no suspicious requests" if logs dropped for 20 minutes. Conclusions must separate **checked**, **no evidence found**, **missing evidence**, and **ruled out by testing**.
 
-### 17.3. Tránh làm tổn hại bằng chứng khi truy vấn
+### 17.3. Avoid corrupting evidence while querying
 
-Đừng chạy script tự sửa/xóa log để “dọn dữ liệu” trong lúc điều tra. Truy vấn nên read-only. Khi cần tạo bản redacted cho chia sẻ, giữ bản gốc trong kho bảo vệ theo policy, ghi lại quy trình redaction và quyền truy cập.
+Never run scripts that modify or delete logs to "clean data" during an investigation. Queries should be read-only. When preparing redacted copies for sharing, keep originals in the protected store per policy and document the redaction process and access permissions.
 
-## 18. Kiểm thử độ tin cậy của security logging
+## 18. Testing security logging reliability
 
-Chính logging pipeline cũng cần được kiểm thử như một thành phần bảo mật. Một hệ thống có HMAC đúng nhưng ghi sai `reason_code` khiến incident response đi sai hướng.
+The logging pipeline itself must be tested as a security component. Accurate HMAC coupled with the wrong `reason_code` sends incident response in the wrong direction.
 
-| Ca thử | Kết quả HMAC | Event mong đợi |
+| Test case | HMAC outcome | Expected event |
 | --- | --- | --- |
-| Thiếu credential | `401` | `hmac.auth.rejected`, `missing_credential`, không verified tag |
-| Key ID giả, signature sai | `401` | Không gắn danh tính client đã xác thực |
-| Path/body thay sau khi ký | `401` | `signature_mismatch` khi đã tới verifier |
-| Timestamp quá hạn | Thường `401` | `timestamp_out_of_window`, không accepted |
-| Replay nonce | Thường `401` | `replay_detected`, không accepted cho lần lặp |
-| HMAC đúng, nonce mới | Authentication accepted | Một `hmac.auth.accepted` với verified tag |
-| HMAC đúng, thiếu authority | `403` | Auth accepted riêng và `hmac.authz.denied` |
-| Nonce store timeout | `503`/`5xx` | `hmac.auth.unavailable`, không fake replay |
-| Key store timeout | `503`/`5xx` | Outage reason, không fake signature mismatch |
-| Key bị revoke | `401` | Rejected, không accepted sau cutoff |
-| Key rotation overlap | Theo policy | Accepted chỉ với key/version còn cho phép |
-| Gateway rewrite sai | `401` khi mismatch | Contract version và gateway route class an toàn |
-| Duplicate headers/CRLF | `400`/`401` theo contract | Không log injection hoặc raw header |
-| Audit collector chậm/mất kết nối | Theo audit policy | Không bypass HMAC, nhận biết log loss |
-| WebFlux retry/cancel | Theo verifier | Không ghi accepted trùng hoặc leak DataBuffer |
-| Servlet async/error dispatch | Theo handler | Không đếm rejected/accepted trùng |
-| Secret manager exception chứa sentinel | `5xx`, fail closed | Không in secret/exception message nhạy cảm |
+| Missing credential | `401` | `hmac.auth.rejected`, `missing_credential`, no verified tag |
+| Spoofed key ID, bad signature | `401` | No authenticated client identity attached |
+| Path/body altered after signing | `401` | `signature_mismatch` once reaching verifier |
+| Expired timestamp | Typically `401` | `timestamp_out_of_window`, not accepted |
+| Replayed nonce | Typically `401` | `replay_detected`, no accepted on repeat |
+| Valid HMAC, fresh nonce | Authentication accepted | One `hmac.auth.accepted` with verified tag |
+| Valid HMAC, missing authority | `403` | Separate auth accepted and `hmac.authz.denied` |
+| Nonce store timeout | `503`/`5xx` | `hmac.auth.unavailable`, never fake replay |
+| Key store timeout | `503`/`5xx` | Outage reason, never fake signature mismatch |
+| Revoked key | `401` | Rejected, never accepted post-cutoff |
+| Key rotation overlap | Per policy | Accepted only with still-permitted key/version |
+| Broken gateway rewrite | `401` on mismatch | Safe contract version and gateway route class |
+| Duplicate headers/CRLF | `400`/`401` per contract | No log injection or raw headers |
+| Slow/disconnected audit collector | Per audit policy | No HMAC bypass, log loss detectable |
+| WebFlux retry/cancel | Per verifier | No duplicate accepted or `DataBuffer` leaks |
+| Servlet async/error dispatch | Per handler | No double-counted rejected/accepted |
+| Secret manager exception containing sentinel | `5xx`, fail closed | Never prints secret/sensitive exception message |
 
-### 18.1. Test bằng sentinel không dùng secret production
+### 18.1. Sentinel testing without production secrets
 
-Dùng secret, chữ ký và body token **chỉ dành cho môi trường test**, đặt sentinel nhận diện trong từng nguồn. Thu log qua appender/test sink, kết quả HTTP, span exporter và metric registry.
+Use **test-only** secrets, signatures, and body tokens embedding distinct sentinels per source. Capture logs via test appenders/sinks alongside HTTP results, span exporters, and metric registries.
 
 ```java
 String fakeSecret = "TEST_ONLY_HMAC_SECRET_NEVER_LOG_7281";
 String fakeSignature = "TEST_ONLY_SIGNATURE_NEVER_LOG_3921";
 String fakeBodyToken = "TEST_ONLY_BODY_TOKEN_NEVER_LOG_6419";
 
-// Kích hoạt fixture trên nhánh authn accepted, rejected,
-// replay, key/nonce store unavailable và 403 authorization.
+// Exercise fixtures on authn accepted, rejected,
+// replay, unavailable key/nonce stores, and 403 authorization paths.
 
 String captured = testLogSink.allText();
 
@@ -784,15 +784,15 @@ assertFalse(captured.contains(fakeBodyToken));
 assertTrue(captured.contains("hmac.auth."));
 ```
 
-Đây là pseudocode cho test sink do ứng dụng cung cấp. Ngoài formatted message, cần kiểm tra **structured key-value fields**, SLF4J arguments, MDC, JSON encoder output, exception serialization, APM spans, proxy access log và CI artifacts. Không dump toàn bộ captured log trong assertion failure vì bản báo cáo CI có thể vô tình chứa đúng sentinel mà test đang tìm.
+This is pseudocode for an application-provided test sink. Beyond formatted messages, inspect **structured key-value fields**, SLF4J arguments, MDC, JSON encoder output, exception serialization, APM spans, proxy access logs, and CI artifacts. Never dump the entire captured log inside an assertion failure message, as CI reports could accidentally contain the exact sentinel being guarded against.
 
-### 18.2. Test tính đúng của event sau xác thực
+### 18.2. Testing post-authentication event correctness
 
 ```java
 @Test
 void signedButReplayedRequestMustNotCreateAcceptedEvent() {
-    // Fixture tạo chữ ký đúng, cùng nonce hai lần.
-    // Lần đầu accepted; lần sau rejected as replay.
+    // Fixture creates valid signature, sends same nonce twice.
+    // First accepted; second rejected as replay.
     var first = runSignedRequestWithNonce("nonce-replay-test");
     var second = runSameSignedRequest();
 
@@ -804,41 +804,41 @@ void signedButReplayedRequestMustNotCreateAcceptedEvent() {
 }
 ```
 
-Các helper/return types là API giả định của test fixture. Với endpoint có side effect, dùng môi trường và dữ liệu test an toàn; status success có thể khác `200` theo API. Quan trọng là audit accepted chỉ xuất hiện sau **atomic replay check**, không phải ngay sau MAC comparison.
+Helper/return types are hypothetical test-fixture APIs. On side-effecting endpoints, use safe test environments and data; success status may differ from `200` per API. What matters is that accepted audits appear only after the **atomic replay check**, never immediately after MAC comparison.
 
-### 18.3. Test log injection và cardinality
+### 18.3. Testing log injection and cardinality
 
-Fuzz `X-Key-Id`, nonce, query và forwarded headers với giá trị dài, ký tự điều khiển/encoding, duplicate fields. Kiểm tra event name, reason_code, route template và metric labels **không xuất phát từ raw input**. Không kiểm thử chỉ bằng cách tìm newline trong formatted string; structured logging encoder cũng cần được kiểm tra đúng escaping.
+Fuzz `X-Key-Id`, nonces, queries, and forwarded headers with long values, control/encoded characters, and duplicate fields. Verify event names, `reason_code`, route templates, and metric labels **never derive from raw input**. Do not test solely by scanning formatted strings for newlines; test structured JSON logging encoders for proper escaping too.
 
-## 19. Bài thực hành: điều tra sự cố sau triển khai gateway
+## 19. Practice lab: investigating an incident after gateway deployment
 
-Giả sử `order-api` bảo vệ `POST /api/orders` bằng HMAC-SHA256. Client ký method, canonical public URI, `Content-Type` và SHA-256 raw JSON body, timestamp và nonce. Gateway rewrite `/v1/orders` sang `/internal/orders`. Service chạy nhiều replica, tra key version từ credential registry, dùng Redis nonce store atomic và yêu cầu authority `orders:create`.
+Suppose `order-api` protects `POST /api/orders` with HMAC-SHA256. Clients sign method, canonical public URI, `Content-Type`, SHA-256 of raw JSON body, timestamp, and nonce. The gateway rewrites `/v1/orders` to `/internal/orders`. The service runs multiple replicas, looks up key versions in a credential registry, uses an atomic Redis nonce store, and requires the `orders:create` authority.
 
-Tình huống giả định (mọi số liệu là **mẫu học tập**, không phải sự cố thực):
+Hypothetical scenario (all numbers are **learning samples**, not a real incident):
 
-- 04:00 UTC: gateway triển khai bản mới.
-- 04:03 UTC: `signature_mismatch` tăng mạnh ở route tạo đơn hàng.
-- 04:05 UTC: một số client báo retry lại request và nhận `replay_detected`.
-- 04:07 UTC: team phát hiện key rotation overlap cũng đang diễn ra.
-- 04:10 UTC: một số `403` tăng sau thay đổi authority mapping.
-- 04:12 UTC: telemetry nonce store báo latency tăng nhưng chưa xác định outage.
+- 04:00 UTC: gateway deploys a new release.
+- 04:03 UTC: `signature_mismatch` spikes sharply on the order-creation route.
+- 04:05 UTC: several clients report retrying requests and receiving `replay_detected`.
+- 04:07 UTC: team discovers a key rotation overlap is also active.
+- 04:10 UTC: several `403`s rise following an authority mapping change.
+- 04:12 UTC: nonce store telemetry shows increased latency, though outage is not confirmed.
 
-### 19.1. Nhiệm vụ điều tra
+### 19.1. Investigation tasks
 
-1. **Khoanh vùng:** xác định UTC window, vùng triển khai, version gateway/service và route chịu ảnh hưởng; kiểm tra collector có mất log không.
-2. **Phân loại:** tách `signature_mismatch`, `replay_detected`, `key_store_unavailable`, `nonce_store_unavailable` và `insufficient_authority` thành các nhóm riêng.
-3. **Dựng timeline:** nối edge event với service event qua trusted request ID/trace ID, không dùng raw key ID làm identity.
-4. **Xây giả thuyết:** so sánh canonical public path, rewrite policy, signed header set và body bytes với **test vectors giả**; không dump request production.
-5. **Điều tra replay:** xem retry có tái sử dụng timestamp/nonce không; kiểm tra Redis atomic reserve, timeout và TTL; xác định liệu replay là hành vi mong đợi.
-6. **Điều tra rotation:** đối chiếu key state/cutoff với accepted/rejected events, kiểm tra cache propagation mà không đọc hoặc log secret.
-7. **Điều tra 403:** kiểm tra principal đã authenticated, authority mapping `orders:create` và tenant policy.
-8. **Đánh giá compromise:** chỉ đánh dấu nghi ngờ khi có bằng chứng hỗ trợ, như secret exposure hoặc accepted behavior bất thường; không quy kết cho đối tác dựa key ID giả.
-9. **Đề xuất mitigation:** sửa/rollback gateway có kiểm soát, khắc phục nonce store, cập nhật client retry hoặc credential migration; tuyệt đối không bỏ qua HMAC/anti-replay.
-10. **Giữ bằng chứng:** xuất event đã chọn theo policy, ghi version/schema, UTC window, integrity digest, người truy cập và giới hạn độ đầy đủ.
-11. **Xác minh sau khắc phục:** chạy positive/negative HMAC vectors qua gateway và theo dõi `401`/`403`/`5xx`, accepted throughput, latency và replay decisions.
-12. **Hậu kiểm:** cập nhật runbook, logging schema, cảnh báo, test gateway/rotation và chính sách lưu giữ bằng chứng.
+1. **Scope:** identify UTC window, deployment regions, gateway/service versions, and affected routes; check whether collectors dropped logs.
+2. **Classify:** separate `signature_mismatch`, `replay_detected`, `key_store_unavailable`, `nonce_store_unavailable`, and `insufficient_authority` into distinct groups.
+3. **Build timeline:** link edge events to service events via trusted request ID/trace ID without treating raw key ID as identity.
+4. **Form hypotheses:** compare canonical public path, rewrite policy, signed header set, and body bytes against **fake test vectors**; never dump production requests.
+5. **Investigate replay:** check whether retries reused timestamps/nonces; inspect Redis atomic reservations, timeouts, and TTLs; determine if replay rejections reflect expected behavior.
+6. **Investigate rotation:** correlate key states/cutoffs against accepted/rejected events and check cache propagation without reading or logging secrets.
+7. **Investigate 403s:** check authenticated principals, `orders:create` authority mappings, and tenant policies.
+8. **Assess compromise:** flag suspected compromise only with supporting evidence like secret exposure or anomalous accepted behavior; never blame partners from spoofed key IDs.
+9. **Propose mitigations:** controlled gateway fix/rollback, nonce store remediation, client retry updates, or credential migration; never bypass HMAC/anti-replay.
+10. **Preserve evidence:** export selected events per policy, recording version/schema, UTC window, integrity digest, accessor, and completeness limits.
+11. **Post-remediation verification:** run positive/negative HMAC vectors through the gateway and monitor `401`/`403`/`5xx`, accepted throughput, latency, and replay decisions.
+12. **Postmortem:** update runbooks, logging schemas, alerts, gateway/rotation tests, and evidence retention policies.
 
-### 19.2. Mẫu báo cáo điều tra ngắn
+### 19.2. Short investigation report template
 
 ```text
 Incident ID:       IR-HMAC-EXAMPLE-001
@@ -856,18 +856,18 @@ Next actions:      owner, deadline, validation and follow-up
 Sensitive data:    no raw secret/signature/body in report
 ```
 
-Không viết “root cause là gateway” chỉ vì deploy trùng thời điểm tăng `401`; cần test hoặc bằng chứng đối chiếu. Không viết “không có compromise” nếu accepted events hoặc log của một vùng chưa được thu thập.
+Never write "root cause is the gateway" merely because a deploy coincided with a `401` spike; require test or cross-checked proof. Never write "no compromise" if accepted events or logs from a region remain uncollected.
 
-### 19.3. Tiêu chí hoàn thành bài thực hành
+### 19.3. Lab completion criteria
 
-- Dựng được timeline nhiều hop với nguồn ID và time semantics đáng tin.
-- Có phân loại đúng **401 authentication**, **403 authorization**, **5xx dependency outage**.
-- Không gán danh tính đối tác cho request có key ID giả nhưng chưa xác thực.
-- Phân biệt replay thật, retry nonce cũ, nonce store timeout và lỗi atomic/TTL.
-- Có bằng chứng test cho canonical path/header/body qua gateway và key rotation policy.
-- Không đưa shared secret, expected/supplied signature, raw canonical request hoặc dữ liệu khách hàng vào log/truy vấn export công khai.
-- Báo cáo mức độ tin cậy, khoảng trống log và chuỗi quản lý chứng cứ.
-- Mitigation giữ nguyên HMAC verification, freshness, nonce atomic và kiểm tra quyền.
-- Có regression tests, metric/alert và tiêu chí kết thúc sự cố dựa trên dữ liệu.
+- Multi-hop timeline built using trusted IDs and time semantics.
+- Accurate separation of **401 authentication**, **403 authorization**, and **5xx dependency outage**.
+- Never attributed partner identity to requests with unverified spoofed key IDs.
+- Distinguished real replays, old-nonce retries, nonce store timeouts, and atomicity/TTL bugs.
+- Test evidence covering canonical paths/headers/bodies through the gateway and key rotation policies.
+- Zero shared secrets, expected/supplied signatures, raw canonical requests, or customer data in logs/public query exports.
+- Reported confidence levels, log gaps, and chain of custody.
+- Mitigations preserve HMAC verification, freshness, atomic nonces, and permission checks.
+- Regression tests, metrics/alerts, and data-driven closure criteria established.
 
-**Kết luận:** Điều tra security log trong xác thực HMAC không phải chỉ tìm `401` hay đếm signature mismatch. Đó là việc chứng minh **request đã đi qua những ranh giới tin cậy nào, ở bước nào bị từ chối hay được chấp nhận và bằng chứng nào hỗ trợ kết luận**. Một hệ thống có event schema rõ ràng, correlation đáng tin, log không lộ secret, anti-replay/key lifecycle được quan sát chính xác và khả năng bảo toàn chứng cứ sẽ giúp xử lý sự cố hiệu quả mà không đánh đổi chính các bảo đảm bảo mật của HMAC.
+**Conclusion:** Investigating security logs in HMAC authentication is not merely finding `401`s or counting signature mismatches. It is proving **which trust boundaries requests crossed, at which step they were rejected or accepted, and what evidence backs the conclusion**. A system with clear event schemas, reliable correlation, secret-free logs, accurately observed anti-replay/key lifecycles, and sound evidence preservation enables effective incident response without sacrificing HMAC's own security guarantees.

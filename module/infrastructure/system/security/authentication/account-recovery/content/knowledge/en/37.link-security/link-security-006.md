@@ -1,153 +1,153 @@
-# Link forwarding behavior — Hành vi khi chuyển tiếp liên kết khôi phục
+# Link forwarding behavior — Behavior when recovery links are forwarded
 
-## 1. Chuyển tiếp link có thể chuyển tiếp cả quyền khôi phục
+## 1. Forwarding a link can forward recovery privilege too
 
-Trong luồng khôi phục tài khoản, **link forwarding behavior** là cách hệ thống xử lý khi liên kết gửi cho một người được mở bởi người khác hoặc trong một ngữ cảnh khác. Điều này xảy ra khi người dùng chuyển tiếp email cho đồng nghiệp, dán URL vào cuộc trò chuyện, gửi ảnh chụp có mã QR, hoặc nhờ bộ phận hỗ trợ mở link.
+In an account recovery flow, **link forwarding behavior** is how the system handles a link sent to one person when it is opened by someone else or in a different context. This happens when a user forwards an email to a colleague, pastes the URL into a chat, sends a screenshot containing a QR code, or asks support to open the link.
 
-Giả sử hệ thống gửi cho Lan:
+Suppose the system sends Lan:
 
 ```text
 https://accounts.example.com/recovery/open?token=<secret>
 ```
 
-Lan chuyển nguyên email cho Minh. Nếu máy chủ chỉ kiểm tra token, Minh có thể được cấp đúng quyền khôi phục mà Lan được cấp. Máy chủ nhìn thấy một bí mật hợp lệ; nó không tự biết ai đã nhận email đầu tiên hay vì sao URL xuất hiện trên trình duyệt hiện tại.
+Lan forwards the entire email to Minh. If the server only checks the token, Minh can be granted the exact same recovery privilege Lan was granted. The server sees a valid secret; it does not inherently know who originally received the email or why the URL appeared on the current browser.
 
-Khái niệm bearer token mô tả loại token mà người giữ token có thể sử dụng mà không phải chứng minh sở hữu một khóa mật mã riêng. Đây là định nghĩa trong [RFC 6750, mục 1.2](https://www.rfc-editor.org/rfc/rfc6750.html#section-1.2). RFC này nói về OAuth; bài học áp dụng **phép suy luận tương tự** cho link khôi phục nếu việc giữ bí mật trong URL là bằng chứng duy nhất được yêu cầu.
+The concept of a bearer token describes a type of token that the bearer can use without having to prove possession of a separate cryptographic key. This is defined in [RFC 6750, section 1.2](https://www.rfc-editor.org/rfc/rfc6750.html#section-1.2). That RFC covers OAuth; this lesson applies **the same line of reasoning** to recovery links if possessing the secret in the URL is the only required proof.
 
-Có ba tình huống cần phân biệt:
+Three scenarios must be distinguished:
 
-| Tình huống | Điều gì thực sự thay đổi? | Câu hỏi thiết kế |
+| Scenario | What actually changes? | Design question |
 | --- | --- | --- |
-| Chuyển tiếp email hoặc sao chép URL cho người khác | Bí mật khôi phục có thêm người biết | Người nhận bản sao có đủ quyền để hoàn tất hay còn thiếu bằng chứng độc lập? |
-| Chính chủ mở link trên điện thoại thay vì máy tính | Ngữ cảnh trình duyệt thay đổi | Luồng có hỗ trợ chuyển thiết bị một cách rõ ràng không? |
-| Gateway email hoặc trình xem trước truy cập URL | Có lượt truy cập trước người dùng | Lượt đọc có làm mất token hoặc thay đổi tài khoản không? |
+| Forwarding an email or copying a URL to someone else | Additional people now know the recovery secret | Does a copy recipient have enough privilege to finish, or is independent evidence missing? |
+| The rightful owner opens the link on a phone instead of a desktop | The browser context changes | Does the flow explicitly support device handoff? |
+| An email gateway or previewer accesses the URL | There is a visit before the user | Does that read consume the token or alter the account? |
 
-HTTP redirect là một cơ chế khác: máy chủ trả về một địa chỉ để trình duyệt điều hướng. Redirect có thể nằm trên đường đi của link, nhưng không giải quyết được việc một người đã sao chép bí mật.
+An HTTP redirect is a different mechanism: the server returns an address for the browser to navigate to. A redirect can lie along the link's path, but it does not solve the fact that someone has already copied the secret.
 
-## 2. Những bảo vệ thường bị hiểu quá mức
+## 2. Protections that are often overestimated
 
-Token ngẫu nhiên, thời hạn ngắn và dùng một lần giúp giới hạn việc đoán hoặc tái sử dụng. Chúng không xác định người đang cầm token.
+Random, short-lived, single-use tokens help limit guessing or reuse. They do not identify who is holding the token.
 
-Ví dụ, một token chỉ được dùng một lần vẫn có thể bị Minh dùng trước Lan. Tính chất dùng một lần khi đó ngăn Lan dùng lại; nó không bảo đảm người đầu tiên là chính chủ.
+For example, a single-use token can still be used by Minh before Lan. Single-use then stops Lan from reusing it; it does not guarantee the first user is the rightful owner.
 
-Tương tự:
+Similarly:
 
-- HTTPS bảo vệ đường truyền đến endpoint, nhưng người nhận vẫn có thể chủ động chia sẻ URL.
-- Chữ ký của token giúp kiểm tra tính toàn vẹn, nhưng một bản sao nguyên vẹn vẫn có chữ ký hợp lệ.
-- Trường `accountId` ràng buộc token với tài khoản cần phục hồi, nhưng không chứng minh danh tính người mở link.
-- Địa chỉ email ghi trong token xác định đích phát hành; việc đối chiếu lại cùng địa chỉ đó không bổ sung bí mật mới.
-- Nút “Tiếp tục” thể hiện một thao tác, nhưng người được chuyển tiếp link cũng có thể bấm nút.
+- HTTPS protects transit to the endpoint, yet the recipient can still actively share the URL.
+- A token signature verifies integrity, yet an intact copy still has a valid signature.
+- An `accountId` field binds the token to the account to be recovered, yet does not prove the identity of the person opening the link.
+- An email address recorded inside the token identifies the issuance destination; matching against that same address adds no new secret.
+- A "Continue" button expresses an action, yet someone forwarded the link can also click the button.
 
-Vì vậy cần mô tả bảo đảm thật chính xác: **link hợp lệ chứng minh người gửi yêu cầu hiện tại đang có link**, trừ khi hệ thống còn yêu cầu một bằng chứng khác.
+Therefore, the guarantee must be stated accurately: **a valid link proves the sender of the current request currently possesses the link**, unless the system also requires additional evidence.
 
-## 3. Xác định quyền mà link thực sự cấp
+## 3. Determine what privilege the link actually grants
 
-Trước khi chọn giải pháp chống chuyển tiếp, hãy quyết định link được phép làm gì. Một liên kết mở hồ sơ khôi phục có rủi ro khác với liên kết được phép xóa MFA hoặc đăng ký passkey mới.
+Before choosing anti-forwarding controls, decide what the link is allowed to do. A link that opens a recovery case carries different risk from a link allowed to delete MFA or register a new passkey.
 
-Bảng dưới là chính sách minh họa cho một sản phẩm giả định; không phải yêu cầu chung cho mọi hệ thống.
+The table below is an illustrative policy for a hypothetical product; it is not a universal requirement for every system.
 
-| Thao tác | Vai trò của link email | Điều kiện bổ sung trong ví dụ |
+| Action | Role of the email link | Additional condition in the example |
 | --- | --- | --- |
-| Xem hướng dẫn tiếp tục khôi phục | Mở trang tiếp nhận | Không thay đổi credential |
-| Đặt lại mật khẩu của tài khoản thông thường | Một bằng chứng trong hồ sơ khôi phục | Áp dụng chính sách rủi ro đã công bố; giữ yêu cầu MFA khi đăng nhập |
-| Thay email khôi phục hoặc vô hiệu hóa MFA | Mở yêu cầu cần xác minh thêm | Mã khôi phục đã cấp trước hoặc phương thức xác minh độc lập phù hợp |
-| Đăng ký passkey thay thế khi đã mất mọi thiết bị | Liên kết với hồ sơ đang xử lý | Hoàn tất quy trình phục hồi danh tính, không suy quyền từ email đơn lẻ |
-| Khôi phục tài khoản quản trị | Khởi tạo hồ sơ giới hạn | Bằng chứng mạnh hơn và quy trình phê duyệt riêng của tổ chức |
+| View instructions to continue recovery | Opens intake page | No credential changes |
+| Reset password of a standard account | One piece of evidence in the recovery case | Apply published risk policy; keep MFA requirement on login |
+| Change recovery email or disable MFA | Opens a request requiring further verification | Previously issued recovery code or appropriate independent verification method |
+| Register a replacement passkey when all devices are lost | Links to the in-progress case | Complete identity recovery workflow; do not infer privilege from email alone |
+| Recover an admin account | Initializes a restricted case | Stronger evidence and organization's separate approval process |
 
-Việc cho phép email đơn lẻ đặt lại mật khẩu là một quyết định về mức bảo đảm. Nếu lựa chọn này được chấp nhận, tài liệu vận hành phải thừa nhận rằng người có bản sao link có thể sử dụng quyền đó khi chưa có kiểm soát bổ sung.
+Allowing email alone to reset a password is an assurance-level decision. If that choice is accepted, operational documentation must acknowledge that anyone holding a copy of the link can use that privilege absent additional controls.
 
-Với MFA, lựa chọn cơ chế phục hồi phụ thuộc mô hình đe dọa và cách người dùng mất yếu tố xác thực. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) thảo luận các phương án phục hồi và sự đánh đổi giữa chúng. Từ đó, bài học đề xuất tách quyền đặt lại mật khẩu khỏi quyền thay thế yếu tố xác thực.
+For MFA, choosing a recovery mechanism depends on the threat model and how the user lost their authentication factor. The [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa) discusses recovery options and their trade-offs. Based on that, this lesson recommends separating password-reset privilege from authentication-factor replacement privilege.
 
-## 4. Một luồng tham khảo chịu được việc mở link ngoài dự kiến
+## 4. A reference flow resilient to unexpected link opens
 
-Thiết kế dưới đây là **ví dụ do bài học đề xuất**, gồm hai pha: tiếp nhận link và hoàn tất hành động. Mục tiêu là không để một lượt mở URL tự động biến thành thay đổi credential.
+The design below is an **example proposed by this lesson**, consisting of two phases: link intake and action completion. The goal is to prevent a single URL open from automatically turning into a credential change.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt yêu cầu
-    participant S as Dịch vụ khôi phục
-    participant E as Hộp thư đã đăng ký
-    participant O as Trình duyệt mở link
+    participant B as Requesting browser
+    participant S as Recovery service
+    participant E as Registered mailbox
+    participant O as Link-opening browser
 
-    B->>S: Yêu cầu khôi phục
-    S->>E: Gửi link gắn với một hồ sơ
-    O->>S: GET trang mở link
-    S-->>O: Trang tiếp nhận, chưa thay credential
-    O->>S: POST tiếp tục với token và bảo vệ CSRF
-    S->>S: Kiểm tra hồ sơ, ràng buộc và chính sách rủi ro
-    alt Cần thêm bằng chứng
-        S-->>O: Yêu cầu phương thức xác minh độc lập
-    else Đủ điều kiện cho hành động được phép
-        S-->>O: Cho tiếp tục trong phiên khôi phục giới hạn
+    B->>S: Request recovery
+    S->>E: Send link tied to a case
+    O->>S: GET link-opening page
+    S-->>O: Intake page, no credential change yet
+    O->>S: POST continue with token and CSRF protection
+    S->>S: Check case, bindings, and risk policy
+    alt Additional evidence needed
+        S-->>O: Require independent verification method
+    else Eligible for permitted action
+        S-->>O: Allow continuation in restricted recovery session
     end
-    O->>S: POST hoàn tất hành động
-    S->>S: Kiểm tra lại và cập nhật nguyên tử
-    S-->>O: Hoàn tất, hướng dẫn đăng nhập theo luồng thường
+    O->>S: POST complete action
+    S->>S: Re-verify and update atomically
+    S-->>O: Complete, guide to sign in via normal flow
 ```
 
-Ở ví dụ này:
+In this example:
 
-1. Hồ sơ khôi phục có định danh nội bộ, tài khoản đích và loại hành động cố định.
-2. `GET` và `HEAD` không đặt lại mật khẩu, không xóa MFA, không đánh dấu token đã dùng.
-3. Khi người dùng chủ động tiếp tục, máy chủ tạo ngữ cảnh khôi phục ngắn hạn nếu các điều kiện cho phép.
-4. Phiên khôi phục chỉ được gọi các endpoint của hành động đã cấp. Nó không phải phiên đăng nhập thông thường.
-5. Ở bước hoàn tất, máy chủ kiểm tra lại token, thời hạn và mọi bằng chứng yêu cầu, rồi xử lý dùng một lần cùng thay đổi credential.
+1. The recovery case has an internal identifier, target account, and fixed action type.
+2. `GET` and `HEAD` do not reset passwords, delete MFA, or mark the token as used.
+3. When the user actively continues, the server creates a short-lived recovery context if conditions permit.
+4. The recovery session can only call endpoints for the granted action. It is not a normal login session.
+5. At completion, the server re-checks the token, expiration, and all required evidence, then executes single-use consumption alongside the credential change.
 
-Việc giữ thao tác đọc không gây ra hành động nghiệp vụ nhạy cảm phù hợp ngữ nghĩa safe methods của [RFC 9110, mục 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1). Áp dụng ở đây giúp lượt truy cập tự động không làm mất quyền khôi phục. Tuy nhiên, POST hay nút xác nhận cũng không chứng minh người thao tác là chính chủ; không dựa riêng vào chúng để chống người nhận link chuyển tiếp.
+Keeping read operations free of sensitive business actions aligns with safe-method semantics in [RFC 9110, section 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1). Applying it here keeps automated visits from destroying recovery privilege. However, POST or a confirmation button still does not prove the operator is the rightful owner; do not rely on them alone to stop someone who received a forwarded link.
 
-## 5. Ràng buộc link với ngữ cảnh: chọn điều gì có giá trị
+## 5. Binding links to context: choosing what has value
 
-### Ràng buộc với trình duyệt đã yêu cầu
+### Binding to the requesting browser
 
-Một cách triển khai là lưu bí mật ngẫu nhiên trong cookie của trình duyệt khởi tạo, đồng thời lưu giá trị đối chiếu trong hồ sơ. Khi tiếp tục, máy chủ yêu cầu cả token email lẫn bằng chứng ngữ cảnh này.
+One implementation stores a random secret in a cookie on the initiating browser while storing a reference value in the case. When continuing, the server requires both the email token and this context proof.
 
-Cookie phải được máy chủ kiểm tra. Thêm một `requestId` công khai vào URL mà không có bí mật ngữ cảnh không tạo ra ràng buộc chống sao chép.
+The cookie must be verified by the server. Adding a public `requestId` to the URL without a context secret creates no anti-copy binding.
 
-Cách này có thể ngăn Minh sử dụng **chỉ bản sao URL** trên trình duyệt của Minh. Tuy nhiên nó có giới hạn quan trọng:
+This can prevent Minh from using **just the copied URL** in Minh's browser. However, it has important limitations:
 
-- Nếu Minh tự khởi tạo yêu cầu cho tài khoản của Lan, Minh có thể đã giữ cookie khởi tạo. Nếu Lan tiếp tục chuyển link cho Minh, hai điều kiện lại cùng hội tụ.
-- Kẻ lấy được cả token lẫn bí mật trình duyệt có thể vượt qua ràng buộc này.
-- Người dùng thật mở mail bằng một trình duyệt khác cũng có thể thiếu cookie cần thiết.
+- If Minh initiated the request for Lan's account himself, Minh may already hold the initiating cookie. If Lan then forwards the link to Minh, both conditions converge again.
+- Someone who obtains both the token and the browser secret can bypass this binding.
+- The real user opening mail in a different browser may also lack the required cookie.
 
-Vì vậy ràng buộc trình duyệt là kiểm soát tính liên tục của yêu cầu, không phải kết luận chắc chắn về danh tính.
+Thus, browser binding is a request-continuity control, not a definitive conclusion about identity.
 
-### Ràng buộc với thiết bị hoặc authenticator đã đăng ký
+### Binding to a registered device or authenticator
 
-Một thiết bị tin cậy còn hoạt động có thể cung cấp bằng chứng độc lập, chẳng hạn xác nhận bằng credential đã gắn với tài khoản. Nhưng khi người dùng mất chính thiết bị đó, không thể yêu cầu nó như điều kiện duy nhất cho mọi luồng phục hồi.
+A still-active trusted device can provide independent evidence, such as confirming with a credential bound to the account. Yet when the user loses that very device, it cannot be required as the sole condition for every recovery flow.
 
-Phải có nhánh phục hồi được thiết kế trước. Không tự bỏ toàn bộ điều kiện chỉ vì yêu cầu đến từ trình duyệt mới.
+A recovery branch must be designed in advance. Do not silently drop all conditions merely because a request comes from a new browser.
 
-### Dùng IP và User-Agent làm tín hiệu phụ
+### Using IP and User-Agent as secondary signals
 
-IP và User-Agent hữu ích để phát hiện thay đổi ngữ cảnh, nhưng không phải bí mật sở hữu tài khoản. Người dùng có thể chuyển mạng; nhiều người có thể dùng chung IP; chuỗi User-Agent cũng không xác thực được người gửi.
+IP and User-Agent are useful for detecting context changes, not secrets proving account ownership. Users can switch networks; many users can share an IP; a User-Agent string also does not authenticate the sender.
 
-Nếu chính sách dùng các tín hiệu này, nên thể hiện kết quả thành “cần thêm xác minh” hoặc nhánh phù hợp khác. Tránh tuyên bố “cùng IP thì không thể là link được chuyển tiếp”.
+If policy uses these signals, express the outcome as "requires additional verification" or another appropriate branch. Avoid claiming "same IP means it cannot be a forwarded link".
 
-## 6. Hỗ trợ chính chủ chuyển thiết bị
+## 6. Supporting device switching for the rightful owner
 
-Giả sử Lan bắt đầu trên máy tính nhưng đọc email trên điện thoại. Chính sách bắt buộc cookie máy tính ở mọi bước sẽ khiến Lan bị chặn dù không chia sẻ link cho ai.
+Suppose Lan starts on a desktop computer but reads email on a phone. A policy requiring the desktop cookie at every step will block Lan even without sharing the link with anyone.
 
-Một nhánh chuyển thiết bị có thể được thiết kế như sau:
+A device-switching branch can be designed as follows:
 
-1. Điện thoại chỉ mở trang giải thích rằng yêu cầu đã bắt đầu trong ngữ cảnh khác.
-2. Hệ thống cho biết cần quay lại trình duyệt khởi tạo, hoặc chọn một phương thức phục hồi khác đã được chấp nhận.
-3. Nếu hỗ trợ chuyển giao sang điện thoại, việc chuyển giao phải gắn với đúng hồ sơ và mức bằng chứng yêu cầu.
-4. Ngữ cảnh cũ chỉ bị thay thế khi chuyển giao thành công theo chính sách; một lượt mở link đơn thuần không chiếm quyền ngữ cảnh đang có.
-5. Hồ sơ hết hạn không được sống lại chỉ vì thiết bị mới mở URL.
+1. The phone only opens a page explaining that the request was started in another context.
+2. The system indicates returning to the initiating browser, or choosing another accepted recovery method.
+3. If handoff to the phone is supported, the handoff must bind to the right case and required level of evidence.
+4. The old context is only replaced when handoff succeeds per policy; a plain link open does not hijack the existing context.
+5. An expired case must not be revived merely because a new device opens the URL.
 
-Mã ghép nối hiển thị trên màn hình có thể hỗ trợ trải nghiệm chuyển thiết bị, nhưng bản thân mã đó cũng có thể bị chuyển tiếp. Một màn hình hiển thị mã khớp nhau chưa đủ để chứng minh chủ tài khoản đã chấp thuận.
+An on-screen pairing code can assist the device-switching UX, but the code itself can also be forwarded. One screen displaying a matching code is not enough to prove the account owner approved it.
 
-Điểm cần diễn đạt cho người dùng là bước tiếp theo có thể thực hiện được. Ví dụ:
+What must be communicated to the user is an actionable next step. For example:
 
-> Yêu cầu này được bắt đầu trên một trình duyệt khác. Hãy quay lại trình duyệt đó để tiếp tục, hoặc chọn một phương thức khôi phục khác.
+> This request was started on another browser. Return to that browser to continue, or choose another recovery method.
 
-Không cung cấp nút “Bỏ qua bảo vệ thiết bị” nếu phía sau nút đó chỉ còn cùng link đã bị chuyển tiếp.
+Do not provide a "Skip device protection" button if behind that button only the same forwarded link remains.
 
-## 7. Chống tranh chấp sử dụng: token một lần phải được xử lý nguyên tử
+## 7. Preventing race conditions: single-use tokens must be processed atomically
 
-Nếu Lan và Minh đều có link, hai yêu cầu hoàn tất có thể đến gần như cùng lúc. Mẫu “đọc chưa dùng, đổi credential, sau đó đánh dấu đã dùng” có thể cho phép cả hai vượt qua bước đọc.
+If both Lan and Minh have the link, two completion requests can arrive almost simultaneously. A "read unused, change credential, then mark used" pattern can allow both to pass the read step.
 
-Một bản ghi tham khảo:
+A reference record:
 
 ```text
 RecoveryChallenge
@@ -161,9 +161,9 @@ RecoveryChallenge
   required_evidence_policy
 ```
 
-Các giá trị `account_id` và `purpose` được xác định ở máy chủ. Không lấy tài khoản đích từ form rồi tin rằng một token bất kỳ được quyền tác động đến tài khoản đó.
+`account_id` and `purpose` values are determined on the server. Do not take the target account from a form and assume any token is authorized to affect that account.
 
-Ví dụ mã giả cho thiết kế giữ token chưa dùng đến bước hoàn tất:
+Pseudocode example for a design keeping the token unused until completion:
 
 ```text
 completeRecovery(rawToken, recoveryContext, submittedChange):
@@ -190,83 +190,83 @@ completeRecovery(rawToken, recoveryContext, submittedChange):
     commit transaction
 ```
 
-Đây là mã giả, không phải chương trình hoàn chỉnh. Ví dụ giả định các thay đổi cốt lõi có thể thực hiện trong cùng ranh giới giao dịch. Nếu credential hoặc session nằm ở dịch vụ khác, cần cơ chế phối hợp và chặn quyền sử dụng trong khoảng chuyển tiếp; không coi một lời gọi bất đồng bộ là thu hồi đã hoàn tất.
+This is pseudocode, not a complete program. The example assumes core changes can execute within the same transaction boundary. If credentials or sessions live in another service, coordination and blocking usage during the transition window are needed; do not treat an asynchronous call as completed revocation.
 
-Thông báo được đưa vào hàng đợi bền vững trong giao dịch, rồi gửi sau commit. Không gửi email thành công trước khi thay đổi tài khoản thực sự được xác nhận.
+Notifications are placed into a durable queue inside the transaction and sent after commit. Do not send a success email before the account change is actually confirmed.
 
-Một thiết kế khác có thể tiêu thụ token khi đổi sang recovery grant. Khi đó grant thay thế phải tiếp tục có phạm vi, thời hạn và cơ chế chống dùng lại riêng. Không được tiêu thụ link rồi tạo ra một grant có thể sao chép và sử dụng vô hạn.
+Another design may consume the token when exchanging for a recovery grant. In that case, the replacement grant must continue to have its own scope, expiration, and anti-reuse mechanism. Do not consume the link only to create a grant that can be copied and used indefinitely.
 
-## 8. Giảm khả năng URL đi qua nơi không cần biết bí mật
+## 8. Reducing ways URLs pass through places that do not need the secret
 
-Chuyển tiếp có thể do con người chủ động, nhưng cũng có thể xảy ra qua cách tích hợp sản phẩm. Ví dụ, người dùng dán link vào ticket và hệ thống hỗ trợ ghi nguyên URL vào lịch sử lâu dài.
+Forwarding can be intentional by humans, but can also happen through product integrations. For example, a user pastes the link into a ticket and the support system saves the raw URL into long-term history.
 
-Trong thiết kế tham khảo:
+In the reference design:
 
-- Email bảo mật không bọc link qua dịch vụ theo dõi lượt bấm quảng cáo.
-- Trang khôi phục không gửi URL chứa token vào analytics, error tracking hoặc công cụ chat hỗ trợ.
-- Bộ lọc log ở ingress và ứng dụng che tham số bí mật trước khi ghi.
-- Token không xuất hiện trong thông báo lỗi, tên sự kiện hoặc nội dung thông báo cho hỗ trợ.
-- Endpoint tiếp tục điều hướng đến đích cố định trong ứng dụng, không chuyển token sang URL bên ngoài từ tham số người dùng.
-- Trang nhạy cảm trả `Cache-Control: no-store`; không coi header này là khả năng xóa mọi bản sao đã được tạo.
+- Security emails do not wrap links through marketing click-tracking services.
+- Recovery pages do not send URLs containing tokens to analytics, error tracking, or support chat tools.
+- Log filters at ingress and the application mask secret parameters before writing.
+- Tokens do not appear in error messages, event names, or messages sent to support.
+- Continuation endpoints navigate to fixed destinations in the application, never forwarding tokens to external URLs from user parameters.
+- Sensitive pages return `Cache-Control: no-store`; do not treat this header as an ability to delete copies already created.
 
-Với referrer, chính sách `Referrer-Policy: no-referrer` yêu cầu trình duyệt không gửi thông tin referrer từ tài liệu đó. Cơ chế này được mô tả trong [W3C Referrer Policy](https://www.w3.org/TR/referrer-policy/#referrer-policy-no-referrer). Nó không ngăn người dùng sao chép thanh địa chỉ và không che URL khỏi máy chủ đã nhận request ban đầu.
+For referrers, the `Referrer-Policy: no-referrer` policy instructs browsers not to send referrer information from that document. This mechanism is described in [W3C Referrer Policy](https://www.w3.org/TR/referrer-policy/#referrer-policy-no-referrer). It does not prevent users from copying the address bar and does not hide the URL from the server that received the initial request.
 
-Sau khi thiết lập ngữ cảnh khôi phục, có thể chuyển đến URL sạch và chỉ giữ bí mật cần thiết trong ngữ cảnh phía máy chủ. Việc làm sạch URL giảm các lần lộ tiếp theo; nó không thu hồi bản URL người khác đã có.
+After establishing the recovery context, the flow can redirect to a clean URL and retain only necessary secrets in server-side context. Cleaning the URL reduces subsequent exposures; it does not revoke copies of the URL others already hold.
 
-## 9. Liên hệ với mất MFA, passkey và session
+## 9. Relation to lost MFA, passkeys, and sessions
 
-Trong module khôi phục tài khoản, link có thể là điểm vào cho nhiều tình huống mất quyền truy cập. Phải giữ riêng các quyền sau:
+In the account recovery module, links can be entry points for multiple access-loss scenarios. The following privileges must be kept separate:
 
 ```text
-Được mở hồ sơ khôi phục
-    không tự suy ra
-Được thay mật khẩu
-    không tự suy ra
-Được vô hiệu hóa MFA hoặc đăng ký passkey thay thế
-    không tự suy ra
-Được truy cập dữ liệu tài khoản
+Allowed to open recovery case
+    does not automatically imply
+Allowed to change password
+    does not automatically imply
+Allowed to disable MFA or register replacement passkey
+    does not automatically imply
+Allowed to access account data
 ```
 
-Ví dụ, link thuộc hồ sơ `RESET_PASSWORD` không được dùng tại endpoint `REPLACE_AUTHENTICATOR`. Đổi tên endpoint hoặc truyền một `action` khác từ phía trình duyệt không được thay đổi mục đích đã cấp.
+For example, a link belonging to a `RESET_PASSWORD` case must not be usable at a `REPLACE_AUTHENTICATOR` endpoint. Changing the endpoint name or passing a different `action` from the browser must not alter the granted purpose.
 
-Khi người dùng phục hồi thành công, cần xử lý cả phiên khôi phục và các phiên đăng nhập chịu ảnh hưởng. Nếu hệ thống kết luận tài khoản có thể đã bị chiếm đoạt, việc chỉ thay mật khẩu có thể để lại những đường truy cập khác.
+When the user completes recovery, both the recovery session and affected login sessions must be handled. If the system concludes the account may have been compromised, changing only the password may leave other access paths open.
 
-OWASP khuyến nghị token khôi phục có thời hạn, dùng một lần, và sau khi đặt lại mật khẩu nên đăng nhập theo cơ chế thông thường thay vì tự động đăng nhập. Tài liệu cũng nêu lựa chọn vô hiệu hóa các phiên hiện có. Xem [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
+OWASP recommends recovery tokens be time-limited, single-use, and after password reset the user should sign in via the normal mechanism rather than automatic login. The document also mentions the option to invalidate existing sessions. See [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
 
-Trong ví dụ này, thông báo hoàn tất được gửi đến kênh đã được xác lập theo chính sách. Thông báo chỉ nêu loại thay đổi và cách phản hồi nếu không phải người dùng thực hiện; không đính kèm token hoặc link có quyền phục hồi tương đương.
+In this example, the completion notification is sent to a channel established by policy. The notification states only the type of change and how to respond if the user did not perform it; do not attach a token or a link with equivalent recovery privilege.
 
-## 10. Xử lý khi người dùng báo đã chuyển tiếp link
+## 10. Handling cases where a user reports forwarding a link
 
-Giả sử Lan cho biết đã gửi URL vào một nhóm chat. Xóa tin nhắn khỏi nhóm không chứng minh tất cả người nhận đã xóa bản sao.
+Suppose Lan reports sending the URL into a group chat. Deleting the message from the group does not prove all recipients deleted their copies.
 
-Cách xử lý tham khảo là:
+The reference handling is:
 
-1. Thu hồi challenge bị lộ và các recovery grant được tạo từ challenge đó.
-2. Nếu hành động chưa hoàn tất, bắt đầu lại theo chính sách, với bí mật mới và bằng chứng cần thiết.
-3. Nếu credential đã thay đổi, coi đây là một tình huống nghi ngờ chiếm đoạt cần phục hồi quyền kiểm soát rộng hơn.
-4. Xem xét các session, authenticator và thông tin khôi phục đã bị thay đổi trong khoảng liên quan.
-5. Lưu dấu vết bằng định danh hồ sơ nội bộ; không thu thập token thô làm “bằng chứng”.
+1. Revoke the exposed challenge and recovery grants created from that challenge.
+2. If the action has not completed, start over per policy, with a new secret and required evidence.
+3. If credentials have already changed, treat this as a suspected takeover situation requiring broader restoration of control.
+4. Review sessions, authenticators, and recovery details changed within the relevant timeframe.
+5. Keep records using internal case identifiers; do not collect raw tokens as "evidence".
 
-Thu hồi một challenge không đồng nghĩa khóa toàn bộ tài khoản. Tránh biến khả năng gửi yêu cầu khôi phục hoặc mở một link bất thường thành công cụ gây từ chối dịch vụ cho chính chủ.
+Revoking a challenge is not equivalent to locking the entire account. Avoid turning the ability to submit a recovery request or open an unusual link into a denial-of-service tool against the rightful owner.
 
-Bộ phận hỗ trợ có thể yêu cầu mã hồ sơ không bí mật để tra cứu. Nếu quy trình hỗ trợ yêu cầu người dùng gửi nguyên link khôi phục, chính quy trình đó đang tạo thêm người giữ quyền.
+Support staff can request a non-secret case ID for lookup. If a support process asks users to send the original recovery link, that process itself is creating additional holders of the privilege.
 
-## 11. Ba tình huống để áp dụng cách suy luận
+## 11. Three scenarios to apply this reasoning
 
-### Lan chuyển email cho đồng nghiệp để nhờ đọc hướng dẫn
+### Lan forwards the email to a colleague to ask for help reading instructions
 
-Nếu link đủ để đặt lại mật khẩu, đồng nghiệp có thể sử dụng quyền đó. Việc email ban đầu gửi đúng địa chỉ Lan không làm bản sao mất hiệu lực.
+If the link is enough to reset the password, the colleague can use that privilege. The fact that the email was originally sent to Lan's address does not invalidate the copy.
 
-Thiết kế phù hợp phải giới hạn quyền của link theo mức bảo đảm đã chọn, đồng thời cung cấp trang hướng dẫn không chứa bí mật để người dùng có thể chia sẻ khi cần trợ giúp.
+Proper design must limit the link's privileges according to the chosen assurance level, while providing secret-free instruction pages users can share when needing help.
 
-### Lan mở link trên điện thoại và bị thiếu cookie khởi tạo
+### Lan opens the link on her phone and lacks the initiating cookie
 
-Đây có thể là thao tác hợp lệ. Sự khác biệt thiết bị chỉ cho biết ngữ cảnh không liên tục, chưa kết luận được hành vi gian lận.
+This can be a legitimate operation. The device difference only indicates discontinuous context, not yet fraudulent behavior.
 
-Cần đưa Lan vào nhánh chuyển thiết bị hoặc phương thức phục hồi khác. Không âm thầm bỏ điều kiện ràng buộc, cũng không tiêu thụ token chỉ để trả về lỗi thiếu cookie.
+Lan should be routed into a device-switching branch or another recovery method. Neither silently drop the binding condition nor consume the token merely to return a missing-cookie error.
 
-### Người lạ dùng link trước chính chủ
+### A stranger uses the link before the rightful owner
 
-Nếu không còn bằng chứng khác và chính sách cho phép link tự hoàn tất, tính chất dùng một lần không cứu được chính chủ. Nó chỉ xác định rằng quyền đã được sử dụng.
+If there is no other evidence and policy lets the link complete on its own, the single-use property cannot save the rightful owner. It only establishes that the privilege has already been used.
 
-Kết luận thiết kế cần rút ra là: muốn người chỉ nhận bản sao không hoàn tất được, phải có điều kiện mà bản sao đó không mang theo. Điều kiện ấy có thể là bằng chứng độc lập phù hợp, hoặc ràng buộc với ngữ cảnh đã được xác minh; sức mạnh và giới hạn của từng điều kiện phải được mô tả rõ.
+The design takeaway is: for someone holding only a copy not to be able to complete recovery, there must be a condition that the copy does not carry. That condition can be appropriate independent evidence, or binding to a verified context; the strength and limitations of each condition must be stated clearly.

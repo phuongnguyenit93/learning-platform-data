@@ -1,109 +1,109 @@
-# Impersonated subject — Chủ thể được đại diện trong phân quyền
+# Impersonated Subject — Represented Subjects in Authorization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **impersonated subject** là gì và phân biệt **người thực sự thao tác (actor)** với **người mà hệ thống đang hành động thay (effective subject)**.
-2. Phân biệt impersonation có kiểm soát với đăng nhập thông thường, ủy quyền (delegation) và hành vi giả mạo danh tính trái phép.
-3. Mô tả cách xét quyền bằng **subject, action, resource, context** khi có phiên đại diện, kết hợp RBAC, ABAC, quyền đối tượng và tenant.
-4. Thiết kế kiểm tra phía server để không vượt quyền của actor, của người được đại diện hoặc phạm vi phiên đại diện.
-5. Thiết kế audit trail và kiểm thử chống giả mạo, leo thang đặc quyền, truy cập chéo tenant và thực thi thao tác nhạy cảm.
+1. Explain what an **impersonated subject** is and distinguish **the actual operating party (actor)** from **the party on whose behalf the system is acting (effective subject)**.
+2. Differentiate controlled impersonation from normal login, delegation, and unauthorized identity spoofing.
+3. Describe how to evaluate permissions using **subject, action, resource, and context** during an impersonation session, combining RBAC, ABAC, object-level, and tenant permissions.
+4. Design server-side checks that never exceed the permissions of the actor, the represented user, or the impersonation session scope.
+5. Design audit trails and test against spoofing, privilege escalation, cross-tenant access, and execution of sensitive operations.
 
-## 1. Impersonated subject là ai?
+## 1. Who Is the Impersonated Subject?
 
-Trong authorization, **impersonated subject** là **danh tính đích được sử dụng làm chủ thể hiệu lực** khi một người hoặc dịch vụ khác thực hiện hành động thay cho danh tính đó. Tính năng này thường được gọi là *impersonation*, *act as* hoặc *switch user*.
+In authorization, an **impersonated subject** is the **target identity used as the effective subject** when another person or service performs actions on behalf of that identity. This feature is commonly called *impersonation*, *act as*, or *switch user*.
 
-Ví dụ trong ứng dụng hỗ trợ khách hàng nhiều doanh nghiệp:
+Example in a multi-tenant customer support application:
 
-- Nhân viên hỗ trợ **An** đăng nhập bằng tài khoản riêng, cần tái hiện lỗi hiển thị mà khách hàng **Bình** gặp phải.
-- Hệ thống cho phép An mở **phiên đại diện cho Bình** trong thời gian giới hạn để xem những ticket Bình được phép xem.
-- Khi đọc ticket `TK-42`, **actor** là An, nhưng **effective subject** được dùng để xét quyền đọc ticket có thể là Bình.
-- Server vẫn phải giữ bằng chứng rằng **An là người thực sự yêu cầu**. Không được ghi nhận hành động như thể Bình tự đăng nhập và thao tác.
+- Support agent **An** logs in with An's own account to reproduce a display issue experienced by customer **Bình**.
+- The system allows An to open a time-limited **impersonation session for Bình** to view tickets Bình is permitted to see.
+- When reading ticket `TK-42`, the **actor** is An, while the **effective subject** used to evaluate ticket read permissions may be Bình.
+- The server must still retain proof that **An is the actual requester**. Actions must never be recorded as if Bình logged in and performed them directly.
 
-Điểm phân biệt cốt lõi: **impersonated subject không phải người đã chứng minh quyền sở hữu phiên đăng nhập hiện tại**. Đây là danh tính mà một actor đã xác thực được phép đại diện theo chính sách tường minh.
+Core distinction: **the impersonated subject is not the party that proved ownership of the current login session**. It is an identity that an authenticated actor is permitted to represent under an explicit policy.
 
-### Các khái niệm dễ nhầm
+### Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa trong tình huống trên | Có thể dùng để cấp quyền gì? |
+| Concept | Meaning in the Scenario Above | What Permissions Can It Grant? |
 | --- | --- | --- |
-| **Authenticated principal** | Danh tính có bằng chứng xác thực trong phiên hiện tại: **An** | Chứng minh ai thực sự kết nối, kiểm tra quyền bắt đầu/sử dụng impersonation |
-| **Actor / original subject** | Bên thực sự khởi tạo thao tác: **An** | Kiểm tra có được thực hiện hành động *act as* hay không; gắn audit |
-| **Impersonated / effective subject** | Danh tính mà thao tác được thực hiện thay: **Bình** | Kiểm tra quyền nghiệp vụ của Bình trên ticket |
-| **Action** | `ticket.read` | Xác định chính xác thao tác đang xin phép |
-| **Resource** | Ticket `TK-42` thuộc tenant `T-A` | Xác định đối tượng và phạm vi cần bảo vệ |
-| **Context** | Phiên đại diện còn hạn, tenant khớp, yêu cầu có phê duyệt, mức xác thực bổ sung hợp lệ | Hạn chế thời điểm, mục đích, phạm vi và điều kiện cho phép |
+| **Authenticated principal** | Identity holding authentication proof in the current session: **An** | Proves who is actually connected; checks permission to start/use impersonation |
+| **Actor / original subject** | Party actually initiating the operation: **An** | Checks whether *act as* is allowed; attached to audit logs |
+| **Impersonated / effective subject** | Identity on whose behalf the action runs: **Bình** | Evaluates Bình's business permissions on the ticket |
+| **Action** | `ticket.read` | Identifies the exact requested operation |
+| **Resource** | Ticket `TK-42` belonging to tenant `T-A` | Identifies the object and scope to protect |
+| **Context** | Unexpired impersonation session, matching tenant, approved request, valid step-up authentication | Constrains time, purpose, scope, and allowed conditions |
 
-Từ **principal** thường chỉ thực thể được xác thực, nhưng cách đặt tên ở từng thư viện và giao thức có thể khác. Một token truyền xuống dịch vụ có thể mang danh tính hiệu lực của Bình; vì vậy thiết kế phải **giữ riêng danh tính actor gốc** qua toàn bộ chuỗi dịch vụ, không dựa vào một trường `userId` mơ hồ để đoán ai thực sự thực hiện thao tác.
+The term **principal** usually refers to the authenticated entity, though naming conventions vary across libraries and protocols. A token passed downstream to a service might carry Bình's effective identity; therefore, the design must **preserve the original actor identity separately** across the entire service chain rather than relying on an ambiguous `userId` field to guess who actually performed the action.
 
-### Impersonation khác delegation thế nào?
+### How Does Impersonation Differ from Delegation?
 
-| Cơ chế | Bản chất | Điểm cần kiểm tra |
+| Mechanism | Nature | What Must Be Checked |
 | --- | --- | --- |
-| Đăng nhập thông thường | An hành động với tư cách chính An | Chính sách dành cho An |
-| **Impersonation được phê duyệt** | An được phép hành động *như Bình* trong một phạm vi nhất định | Quyền *act as* của An **và** quyền nghiệp vụ của Bình **và** phạm vi phiên |
-| **Delegation / on-behalf-of** | Bình chủ động hoặc theo quy trình cho An/dịch vụ một tập quyền được ủy thác | Bằng chứng ủy quyền, scope, thời hạn và chính sách của cả các bên |
-| Giả mạo trái phép | An tự nhận mình là Bình bằng cách sửa header/token/ID hoặc chiếm phiên | Phải bị từ chối; đây là lỗ hổng xác thực hoặc phân quyền |
+| Normal login | An acts as An | Policies for An |
+| **Approved impersonation** | An is allowed to act *as Bình* within a defined scope | An's *act as* permission **and** Bình's business permissions **and** session scope |
+| **Delegation / on-behalf-of** | Bình actively or via workflow grants An/a service a delegated set of permissions | Delegation proof, scope, expiration, and policies for all parties |
+| Unauthorized spoofing | An claims to be Bình by tampering with headers/tokens/IDs or hijacking a session | Must be denied; this is an authentication or authorization vulnerability |
 
-Thuật ngữ trong thực tế có thể chồng lấn: một số nền tảng gọi luồng ủy quyền là impersonation hoặc ngược lại. Điều quan trọng là **mô hình niềm tin và điều kiện cấp quyền đã định nghĩa**, không chỉ tên API.
+Terminology overlaps in practice: some platforms call a delegation flow impersonation or vice versa. What matters is the **defined trust model and authorization conditions**, not just API names.
 
-## 2. Vì sao hệ thống cần impersonated subject?
+## 2. Why Do Systems Need an Impersonated Subject?
 
-Các trường hợp hợp lý gồm:
+Legitimate use cases include:
 
-- **Hỗ trợ kỹ thuật:** tái hiện trải nghiệm và kiểm tra lỗi quyền hiển thị cho người dùng.
-- **Vận hành thay theo quy trình:** nhân viên có phê duyệt xử lý một thao tác giới hạn khi khách hàng không tự thực hiện được.
-- **Quy trình quản trị có kiểm soát:** quản trị viên kiểm tra chính sách theo góc nhìn thành viên khác trong phạm vi tổ chức.
-- **Dịch vụ hành động thay người dùng:** một job hoặc service dùng quyền đại diện có scope rõ ràng để thực hiện công việc đã được ủy thác.
+- **Technical support:** reproducing user experiences and investigating permission or UI display bugs.
+- **Workflow-authorized assisted operations:** staff with approval performing a limited action when a customer cannot complete it themselves.
+- **Controlled administrative workflows:** administrators verifying policies from another member's perspective within an organization.
+- **Services acting on behalf of users:** a job or service using delegated representation with explicit scope to carry out an authorized task.
 
-Nhu cầu hỗ trợ không có nghĩa là mọi thao tác của tài khoản đích đều được phép. Ví dụ nhân viên hỗ trợ có thể được xem giao diện ticket của Bình nhưng **không** được đổi mật khẩu, bật API token, xóa dữ liệu, chuyển tiền, cấp quyền quản trị hoặc xem bí mật nhạy cảm chỉ vì đang ở chế độ *act as*.
+Support needs do not imply every operation of the target account is permitted. For example, a support agent may be allowed to view Bình's ticket UI, yet **must not** change passwords, generate API tokens, delete data, transfer funds, grant admin roles, or view sensitive secrets merely because they are in *act as* mode.
 
-Một cách thiết kế an toàn là **định nghĩa danh sách thao tác được phép trong phiên đại diện** và từ chối các hành động ngoài danh sách. Các hành động đặc quyền, đặc biệt những hành động không thể đảo ngược hoặc tạo thêm quyền, nên có chính sách riêng hoặc yêu cầu quy trình phê duyệt bổ sung.
+A safe design is to **define an allowlist of operations permitted during an impersonation session** and deny all actions outside that list. Privileged operations—especially irreversible ones or those creating new permissions—should have separate policies or require additional approval workflows.
 
-## 3. Công thức ra quyết định khi có phiên đại diện
+## 3. Decision Formula During an Impersonation Session
 
-Với yêu cầu trực tiếp, hệ thống đánh giá:
+For a direct request, the system evaluates:
 
 ~~~text
 authorize(subject, action, resource, context) -> Permit / Deny
 ~~~
 
-Với impersonation, ít nhất cần **hai lớp quyết định**, cộng với ranh giới của phiên:
+With impersonation, at least **two decision layers** are needed, plus session boundaries:
 
 ~~~text
-1. actor được phép impersonate target trong ngữ cảnh này?
-2. target được phép thực hiện action trên resource này?
-3. phiên impersonation cho phép action/resource/context này?
+1. Is actor permitted to impersonate target in this context?
+2. Is target permitted to perform action on this resource?
+3. Does the impersonation session permit this action/resource/context?
 
-Permit cuối cùng = (1) AND (2) AND (3)
+Final Permit = (1) AND (2) AND (3)
 ~~~
 
-Điều kiện này là mô hình **giao quyền giao nhau (intersection)** phù hợp với luồng hỗ trợ có giới hạn. Một số sản phẩm có mô hình *delegated rights* khác, nhưng phải biểu diễn ngoại lệ đó thành policy được duyệt và kiểm thử riêng; không tự động lấy **hợp** hai tập quyền của An và Bình.
+This condition is an **intersection** model suited for constrained support flows. Some products use different *delegated rights* models, but such exceptions must be expressed as separately approved and tested policies; never automatically take the **union** of An's and Bình's permission sets.
 
-### Ví dụ cụ thể
+### Concrete Example
 
-Giả sử:
+Suppose:
 
-- **An** có role `support_agent` và membership `active` tại tenant `T-A`.
-- **Bình** là người dùng `active` thuộc `T-A`, là owner của ticket `TK-42`.
-- Có yêu cầu hỗ trợ `CASE-19` đã được phê duyệt; An đã hoàn tất xác thực bổ sung.
-- Phiên đại diện cho Bình chỉ cho phép `ticket.read` đối với **ticket thường** trong `T-A`, còn hạn 15 phút.
+- **An** has role `support_agent` and `active` membership in tenant `T-A`.
+- **Bình** is an `active` user in `T-A`, owner of ticket `TK-42`.
+- There is an approved support case `CASE-19`; An has completed step-up authentication.
+- The impersonation session for Bình allows only `ticket.read` on **normal tickets** in `T-A`, valid for 15 minutes.
 
-| Yêu cầu của An trong phiên đại diện | Quyết định | Giải thích |
+| An's Request in Impersonation Session | Decision | Explanation |
 | --- | --- | --- |
-| Đọc `TK-42` thuộc Bình, tenant `T-A`, phân loại thường | **Permit** | Actor hợp lệ, Bình được đọc và scope phiên cho phép |
-| Sửa `TK-42` | **Deny** | Scope chỉ có `ticket.read` |
-| Đọc `TK-99` thuộc tenant `T-B` | **Deny** | Vượt phạm vi tenant |
-| Đọc `TK-77` của người khác mà Bình không được xem | **Deny** | Target không có quyền trên resource |
-| Đọc ticket nhạy cảm của Bình | **Deny** | Loại tài nguyên nằm ngoài scope của phiên |
-| Đọc `TK-42` sau khi phiên hết hạn | **Deny** | Ngữ cảnh không còn thỏa mãn |
-| Thực hiện `user.role.grant` | **Deny** | Không nằm trong danh sách hành động cho phép |
+| Read `TK-42` owned by Bình, tenant `T-A`, normal classification | **Permit** | Valid actor, Bình can read it, and session scope permits it |
+| Update `TK-42` | **Deny** | Scope only includes `ticket.read` |
+| Read `TK-99` belonging to tenant `T-B` | **Deny** | Exceeds tenant scope |
+| Read `TK-77` owned by someone else that Bình cannot view | **Deny** | Target lacks permission on the resource |
+| Read Bình's sensitive ticket | **Deny** | Resource classification is outside session scope |
+| Read `TK-42` after session expiration | **Deny** | Context is no longer satisfied |
+| Perform `user.role.grant` | **Deny** | Not in the allowed actions list |
 
-Ngay cả khi An có quyền quản trị rộng, phiên “xem như Bình” vẫn cần được giới hạn theo chính sách của phiên. Ngược lại, nếu Bình có quyền xem một ticket nhưng An không được phép tạo phiên đại diện, cũng phải **Deny**.
+Even if An holds broad administrative permissions, an “act as Bình” session must still be bounded by the session's policy. Conversely, if Bình has permission to view a ticket but An is not authorized to open an impersonation session, the decision must also be **Deny**.
 
-### Không gộp hai danh tính vào một `userId`
+### Do Not Collapse Both Identities into One `userId`
 
-Mô hình request hữu ích:
+A useful request context model:
 
 ~~~json
 {
@@ -116,67 +116,67 @@ Mô hình request hữu ích:
 }
 ~~~
 
-Đây là biểu diễn **ngữ cảnh nội bộ sau khi server đã xác minh**, **không phải** JSON mà client được phép tự khai để có quyền. Chỉ `resourceId` hoặc mã phiên opaque có thể đến từ request; các danh tính, scope và trạng thái phê duyệt phải được lấy từ phiên đăng nhập và kho tin cậy.
+This represents **internal context after server verification**, **not** JSON that a client may self-assert to gain access. Only `resourceId` or an opaque session identifier may come from the request; identities, scope, and approval status must come from the login session and trusted storage.
 
-## 4. Vòng đời của một phiên impersonation an toàn
+## 4. Lifecycle of a Secure Impersonation Session
 
 ~~~mermaid
 flowchart TD
-    A["Actor đăng nhập bằng tài khoản thật"] --> B["Yêu cầu đại diện cho target"]
-    B --> C["Kiểm tra role, tenant, lý do, phê duyệt và step-up"]
-    C --> D{"Được phép khởi tạo?"}
-    D -->|Không| E["Từ chối và ghi audit"]
-    D -->|Có| F["Server tạo phiên ngắn hạn có scope rõ ràng"]
-    F --> G["Actor gọi API kèm mã phiên"]
-    G --> H["Server xác minh actor, target, TTL, thu hồi và scope"]
-    H --> I["Resolve resource và kiểm tra quyền của effective subject"]
-    I --> J{"Permit cuối cùng?"}
-    J -->|Không| E
-    J -->|Có| K["Thực thi action trong phạm vi cho phép"]
-    K --> L["Audit actor + target + resource + kết quả"]
-    L --> M["Kết thúc/hết hạn/thu hồi phiên"]
+    A["Actor logs in with real account"] --> B["Request to impersonate target"]
+    B --> C["Check role, tenant, reason, approval, and step-up"]
+    C --> D{"Allowed to start?"}
+    D -->|No| E["Deny and audit"]
+    D -->|Yes| F["Server creates short-lived scoped session"]
+    F --> G["Actor calls API with session identifier"]
+    G --> H["Server verifies actor, target, TTL, revocation, and scope"]
+    H --> I["Resolve resource and check effective subject permissions"]
+    I --> J{"Final Permit?"}
+    J -->|No| E
+    J -->|Yes| K["Execute action within allowed scope"]
+    K --> L["Audit actor + target + resource + result"]
+    L --> M["End/expire/revoke session"]
 ~~~
 
-### Bước 1 — Bắt đầu phiên
+### Step 1 — Starting the Session
 
-Server xác thực **actor thực** và kiểm tra quyền tạo phiên đại diện. Một policy ví dụ có thể yêu cầu:
+The server authenticates the **actual actor** and checks permission to start an impersonation session. An example policy might require:
 
-1. Actor là nhân viên hỗ trợ đang hoạt động tại **đúng tenant**.
-2. Target tồn tại, đang hoạt động và thuộc tenant đã được phê duyệt.
-3. Có ticket hỗ trợ gắn mục đích rõ ràng, trạng thái cho phép thao tác và phê duyệt thích hợp.
-4. Actor vừa hoàn thành bước xác thực bổ sung nếu rủi ro yêu cầu.
-5. Scope chỉ gồm `ticket.read`, tenant `T-A`, tài nguyên có phân loại thường; hết hạn ngắn.
+1. Actor is an active support agent in the **exact tenant**.
+2. Target exists, is active, and belongs to the approved tenant.
+3. There is a support ticket with a clear purpose, an active status permitting work, and appropriate approval.
+4. Actor recently completed step-up authentication if risk requires it.
+5. Scope covers only `ticket.read`, tenant `T-A`, normal-classification resources, with a short expiration.
 
-Không nên triển khai `POST /impersonate?userId=...` theo kiểu ai đăng nhập cũng có thể chọn bất kỳ tài khoản nào. API khởi tạo phải kiểm tra *ai có quyền impersonate ai, để làm gì, trong phạm vi nào*.
+Never implement `POST /impersonate?userId=...` such that any logged-in user can pick an arbitrary account. The initiation API must check *who is allowed to impersonate whom, for what purpose, and within what scope*.
 
-### Bước 2 — Duy trì danh tính gốc
+### Step 2 — Preserving the Original Identity
 
-Server phát hành **phiên/credential đại diện riêng** hoặc lưu trạng thái phiên ở server, có liên kết bất biến đến actor, target, tenant, scope, thời điểm hết hạn và mã quy trình phê duyệt. Token nên được ký/xác minh, giới hạn đối tượng nhận (*audience*) và mục đích sử dụng; nếu dùng mã phiên opaque, trạng thái và thu hồi phải được kiểm tra từ kho tin cậy.
+The server issues a **dedicated impersonation session/credential** or stores session state server-side, immutably bound to the actor, target, tenant, scope, expiration timestamp, and approval workflow ID. Tokens should be signed/verified, restricted by *audience* and intended usage; if using opaque session IDs, state and revocation must be checked against trusted storage.
 
-Không dùng mật khẩu của Bình, không chia sẻ access token đăng nhập thật của Bình, không sửa tùy tiện claim `sub` và bỏ mất actor gốc. Nếu hệ thống sử dụng luồng token exchange/on-behalf-of, cần bảo đảm các claim thể hiện được **cả actor lẫn effective subject** theo định dạng được hỗ trợ và ràng buộc scope đúng dịch vụ.
+Never use Bình's password, never share Bình's real login access token, and never arbitrarily overwrite the `sub` claim while dropping the original actor. If the system uses token exchange/on-behalf-of flows, ensure claims express **both the actor and the effective subject** in a supported format and bind scopes strictly to the right services.
 
-### Bước 3 — Kiểm tra quyền cho từng request
+### Step 3 — Checking Permissions on Every Request
 
-Với mỗi request trong phiên:
+For each request within the session:
 
-- Xác minh principal đăng nhập vẫn chính là actor đã được cấp phiên.
-- Kiểm tra phiên đại diện chưa hết hạn/chưa bị thu hồi và không đổi actor, target, tenant hoặc scope.
-- Tải membership/trạng thái actor và target theo yêu cầu về tính cập nhật của chính sách.
-- Resolve resource từ dữ liệu phía server; kiểm tra quan hệ owner và tenant thực.
-- Đánh giá quyền nghiệp vụ của **effective subject** với action/resource/context.
-- Đánh giá thêm scope của phiên và các điều kiện giới hạn riêng; **deny by default** nếu bất kỳ điều kiện bắt buộc nào thiếu.
+- Verify the authenticated login principal is still the actor issued the session.
+- Check that the impersonation session is neither expired nor revoked and has not altered actor, target, tenant, or scope.
+- Load current membership/status of actor and target per policy freshness requirements.
+- Resolve the resource from server-side data; verify actual owner and tenant relationships.
+- Evaluate business permissions of the **effective subject** against action/resource/context.
+- Evaluate the session scope and specific restrictions; **deny by default** if any required condition is missing.
 
-**Không chỉ kiểm tra quyền ở lúc tạo phiên.** Quyền của Bình, trạng thái tenant, nội dung tài nguyên hoặc quyền của An có thể thay đổi trong khi phiên còn hạn.
+**Never check permissions only at session creation time.** Bình's permissions, tenant status, resource attributes, or An's permissions may change while the session is still valid.
 
-### Bước 4 — Kết thúc và thu hồi
+### Step 4 — Ending and Revoking
 
-Người dùng phải có thao tác **Thoát chế độ đại diện** rõ ràng. Giao diện nên hiển thị trạng thái “Đang thao tác thay Bình”, actor thực và tenant liên quan, tránh thao tác nhầm. Server hỗ trợ kết thúc phiên chủ động, thu hồi khi đóng ticket/phê duyệt bị hủy hoặc actor/target mất quyền, và tự hết hạn theo TTL.
+Users must have a clear **Exit impersonation** action. The UI should prominently display “Acting on behalf of Bình,” the real actor, and the relevant tenant to prevent accidental actions. The server must support explicit session termination, revocation when the ticket closes, approval is canceled, or actor/target loses access, as well as automatic TTL expiration.
 
-Việc chỉ đổi biểu tượng trên UI hoặc xóa trạng thái JavaScript **không đủ** để thu hồi một phiên còn hợp lệ tại server.
+Merely changing a UI badge or clearing JavaScript state **is not enough** to revoke a session that remains valid on the server.
 
-## 5. Ví dụ TypeScript: hai lớp authorization tại server
+## 5. TypeScript Example: Two-Layer Server-Side Authorization
 
-Đây là ví dụ giản lược cho sản phẩm hỗ trợ ticket. Policy cố ý **chỉ cho đọc ticket thường do target sở hữu**, với actor là support agent thuộc đúng tenant và phiên đã được phê duyệt. Các hàm truy cập database và xác minh phiên ở tầng HTTP được thể hiện sau.
+This is a simplified example for a ticket support product. The policy intentionally **allows reading only normal tickets owned by the target**, with an actor who is a support agent in the right tenant and an approved session. Database access and HTTP session verification functions are shown afterward.
 
 ~~~ts
 type Actor = { id: string; authenticated: boolean };
@@ -220,7 +220,7 @@ type ImpersonationRequest = {
   session: ImpersonationSession;
   action: string;
   resource: Ticket;
-  nowMs: number; // Thời gian do server cung cấp.
+  nowMs: number; // Server-provided timestamp.
 };
 
 function authorizeImpersonatedTicketRead(
@@ -232,7 +232,7 @@ function authorizeImpersonatedTicketRead(
   } = input;
   const deny = (reason: string): Decision => ({ effect: "Deny", reason });
 
-  // Lớp 1: actor có thể sử dụng phiên impersonation này?
+  // Layer 1: Can the actor use this impersonation session?
   if (!actor.authenticated || actor.id !== session.actorId) {
     return deny("INVALID_ACTOR");
   }
@@ -249,7 +249,7 @@ function authorizeImpersonatedTicketRead(
     return deny("ACTOR_CANNOT_IMPERSONATE");
   }
 
-  // Lớp 2: phiên có cho phép đúng action/resource/tenant không?
+  // Layer 2: Does the session permit this exact action/resource/tenant?
   if (action !== "ticket.read" ||
       !session.allowedActions.includes(action)) {
     return deny("ACTION_OUT_OF_SCOPE");
@@ -259,7 +259,7 @@ function authorizeImpersonatedTicketRead(
     return deny("RESOURCE_OUT_OF_SCOPE");
   }
 
-  // Lớp 3: effective subject có được đọc ticket này không?
+  // Layer 3: Can the effective subject read this ticket?
   if (target.status !== "active" ||
       !targetMembership ||
       targetMembership.userId !== target.id ||
@@ -275,19 +275,19 @@ function authorizeImpersonatedTicketRead(
 }
 ~~~
 
-Đây là một **ví dụ policy cụ thể**, không phải quy tắc chung rằng mọi hệ thống đều chỉ cho support xem ticket do target sở hữu. Nếu ứng dụng có cơ chế chia sẻ ticket, thay điều kiện owner bằng policy đọc ticket thực tế của target; vẫn phải giữ ranh giới actor và phiên đại diện.
+This is a **specific policy example**, not a universal rule that every system limits support to viewing only target-owned tickets. If an application supports ticket sharing, replace the owner check with the target's actual ticket-read policy while preserving actor and session boundaries.
 
-### Handler resolve dữ liệu từ server
+### Handler Resolving Server-Side Data
 
 ~~~ts
 async function getTicketAsUser(request: Request, ticketId: string) {
-  // Các hàm requireActor, db và response helpers là mã minh họa.
+  // requireActor, db, and response helpers are illustrative code.
   const actor = await requireActor(request);
   const sessionId = await getImpersonationSessionId(request);
   const session = await db.findImpersonationSession(sessionId);
   if (!session) return forbidden();
 
-  // Không cho client chỉ định hoặc tự thay actorId/targetId.
+  // Never allow client to specify or swap actorId/targetId.
   if (session.actorId !== actor.id) return forbidden();
 
   const [target, actorMembership, targetMembership, resource] =
@@ -326,15 +326,15 @@ async function getTicketAsUser(request: Request, ticketId: string) {
 }
 ~~~
 
-Trong sản phẩm thực, `db.findImpersonationSession` phải xác minh tính hợp lệ của credential/mã phiên; `requireActor` phải dùng danh tính từ cơ chế xác thực tin cậy. Các ràng buộc quan trọng như phê duyệt, step-up và scope nên được **xác minh khi tạo phiên** và kiểm tra lại khi sử dụng nếu chúng có thể bị thu hồi. Với hành động ghi, cần kiểm soát race condition (*time-of-check/time-of-use*) bằng transaction, version hoặc điều kiện cập nhật phù hợp. Không lấy `targetId` hoặc `actorRole` từ body làm cơ sở cấp quyền.
+In a real product, `db.findImpersonationSession` must validate the credential/session identifier; `requireActor` must use an identity from a trusted authentication mechanism. Key constraints such as approval, step-up, and scope should be **verified at session creation** and re-checked on use if revocable. For write operations, prevent race conditions (*time-of-check/time-of-use*) using transactions, versioning, or conditional updates. Never take `targetId` or `actorRole` from the body as a basis for granting permissions.
 
-Ví dụ trả `forbidden()` để dễ đọc; triển khai có thể dùng `404` để tránh tiết lộ tài nguyên tồn tại. Dù chọn phản hồi nào, không đưa tên người sở hữu, tenant hoặc chi tiết policy nhạy cảm ra client khi bị từ chối.
+The example returns `forbidden()` for readability; implementations may return `404` to avoid disclosing resource existence. Whichever response is chosen, never leak owner names, tenants, or sensitive policy details to the client on denial.
 
-## 6. Kiểm soát thêm cho dữ liệu, tenant và dịch vụ nền
+## 6. Additional Controls for Data, Tenants, and Background Services
 
-### 6.1. Chặn truy cập ngang và chéo tenant
+### 6.1. Blocking Horizontal and Cross-Tenant Access
 
-Trong ứng dụng multi-tenant, một actor là support của `T-A` không được đổi `targetId` sang người thuộc `T-B`. Tương tự, dù Bình được đại diện trong `T-A`, ID một ticket thuộc `T-B` cũng không được truy cập. Kiểm tra:
+In a multi-tenant application, an actor supporting `T-A` must not switch `targetId` to a user in `T-B`. Likewise, even while impersonating Bình in `T-A`, a ticket ID belonging to `T-B` must remain inaccessible. Verify:
 
 ~~~text
 actorMembership.tenantId == session.tenantId
@@ -342,13 +342,13 @@ targetMembership.tenantId == session.tenantId
 resource.tenantId == session.tenantId
 ~~~
 
-Ba quan hệ phải dựa trên dữ liệu tin cậy. Đừng coi tenant trong URL hay tên tổ chức trên giao diện là chứng cứ.
+All three relationships must rely on trusted data. Never treat a tenant in a URL or an organization name in the UI as evidence.
 
-Lỗi **Broken Object Level Authorization (BOLA/IDOR)** có thể xảy ra nếu server chỉ kiểm tra quyền mở phiên, sau đó chấp nhận mọi `ticketId`. Cần đánh giá quyền của target **trên từng đối tượng**.
+**Broken Object Level Authorization (BOLA/IDOR)** occurs if the server checks permission only when opening the session and then accepts any `ticketId`. Evaluate target permissions **on every individual object**.
 
-### 6.2. Danh sách, tìm kiếm và xuất dữ liệu
+### 6.2. Listings, Search, and Data Exports
 
-Nếu một phiên impersonation cho phép `ticket.read`, API danh sách chỉ nên trả những ticket mà **target được đọc và phiên cho phép**. Áp bộ lọc quyền trước khi phân trang, đếm, tìm kiếm hoặc xuất dữ liệu. Ví dụ policy chỉ cho ticket thường do target sở hữu:
+If an impersonation session allows `ticket.read`, listing APIs must return only tickets that **the target can read and the session allows**. Apply permission filters before pagination, counting, searching, or exporting. For example, a policy permitting only normal tickets owned by the target:
 
 ~~~sql
 SELECT t.id, t.subject, t.status
@@ -360,23 +360,23 @@ ORDER BY t.created_at DESC
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-Truy vấn chỉ minh họa điều kiện đối tượng; trước khi chạy, server vẫn phải xác nhận actor, target, phiên và action. Không nên dùng `WHERE tenant_id = :client_tenant_id` hoặc tải mọi ticket rồi lọc ở trình duyệt.
+This query illustrates only the object filter; before running it, the server must still verify the actor, target, session, and action. Never write `WHERE tenant_id = :client_tenant_id` or fetch all tickets and filter in the browser.
 
-Với export hoặc job nền, phải xét rõ **ai là actor, target là ai, scope nào áp dụng và ai được tải kết quả**. Service account có quyền truy cập database rộng không được tự động bỏ qua ràng buộc phiên. Nếu job chạy sau khi phiên hết hạn, policy cần quy định dứt khoát có được tiếp tục hay hủy; với dữ liệu nhạy cảm nên tái đánh giá quyền tại thời điểm đọc/xuất.
+For exports or background jobs, explicitly establish **who the actor is, who the target is, what scope applies, and who may download the output**. A service account with broad database access must never automatically bypass session constraints. If a job runs after the session expires, policy must decide decisively whether it continues or aborts; for sensitive data, re-evaluate permissions at read/export time.
 
-### 6.3. Thao tác gây thay đổi hoặc nâng quyền
+### 6.3. State-Changing or Privilege-Granting Operations
 
-Các endpoint `user.changePassword`, `role.grant`, `apiKey.create`, `billing.refund` hoặc `document.share` cần policy riêng. Không suy ra quyền viết từ quyền đọc, cũng không cho phép actor dùng phiên đại diện để tự cấp quyền cho mình. Với hành động khó đảo ngược, có thể yêu cầu chủ tài khoản thực hiện trực tiếp hoặc một quy trình phê duyệt có dấu vết độc lập.
+Endpoints such as `user.changePassword`, `role.grant`, `apiKey.create`, `billing.refund`, or `document.share` need separate policies. Never infer write access from read access, nor allow an actor to use an impersonation session to grant themselves permissions. For irreversible actions, require the account owner to perform them directly or enforce an approval workflow with independent tracking.
 
-### 6.4. Caching và các phiên liên tiếp
+### 6.4. Caching and Sequential Sessions
 
-Một kết quả Permit dành cho actor An đại diện Bình không được tái sử dụng cho actor khác, target khác hoặc tenant khác. Nếu có cache quyết định, khóa cache cần bao gồm các yếu tố ảnh hưởng đến policy (actor, target, action, resource, tenant, phiên, phiên bản/quyền) và có cơ chế hết hạn/thu hồi. Cũng phải xác định rõ khi nào các phiên đăng nhập thông thường, phiên impersonation và session của nhân viên hỗ trợ được hủy.
+A `Permit` result for actor An impersonating Bình must not be reused for another actor, another target, or another tenant. If decisions are cached, cache keys must include all policy-affecting factors (actor, target, action, resource, tenant, session, policy/permission version) with expiration and invalidation mechanisms. Also define clearly when normal login sessions, impersonation sessions, and support staff sessions are terminated.
 
-## 7. Audit: ghi ai thực sự làm gì thay ai
+## 7. Auditing: Recording Who Actually Did What on Whose Behalf
 
-Audit trail là phần bắt buộc trong thiết kế thực tế vì impersonation khiến người dùng hiệu lực khác với người thực hiện hành động.
+An audit trail is mandatory in real-world designs because impersonation separates the effective user from the executing user.
 
-Một bản ghi phù hợp có thể chứa:
+An appropriate record may contain:
 
 ~~~json
 {
@@ -396,73 +396,73 @@ Một bản ghi phù hợp có thể chứa:
 }
 ~~~
 
-Mốc thời gian và ID chỉ mang tính minh họa. Tùy yêu cầu quản trị, hệ thống còn có thể ghi actor đã được xác thực theo phương thức nào, phiên do ai phê duyệt, thời điểm bắt đầu/kết thúc và lý do thu hồi. Không ghi access token, cookie, mật khẩu, mã OTP hay nội dung ticket nhạy cảm vào log.
+Timestamps and IDs are illustrative. Depending on governance requirements, the system may also log how the actor authenticated, who approved the session, start/end times, and revocation reasons. Never log access tokens, cookies, passwords, OTP codes, or sensitive ticket contents.
 
-Phải phân biệt **“Bình tự xem ticket”** và **“An xem ticket thay Bình”** trong cả audit, điều tra sự cố và khi cần giải trình với khách hàng. Nếu tất cả sự kiện đều ghi `userId=Bình`, hệ thống sẽ mất khả năng truy vết hành vi của nhân viên hỗ trợ.
+Audit logs, incident investigations, and customer accountability must distinguish **“Bình viewed the ticket directly”** from **“An viewed the ticket on behalf of Bình.”** If all events simply log `userId=Bình`, the system loses traceability of support staff actions.
 
-Audit cần bao phủ cả: yêu cầu tạo phiên **được phép/bị từ chối**, sử dụng phiên để đọc/ghi, lỗi đánh giá policy, kết thúc và thu hồi. Log nên có bảo vệ tính toàn vẹn, kiểm soát quyền truy cập và thời hạn lưu trữ phù hợp với yêu cầu tổ chức.
+Auditing should cover: **allowed and denied** session creation requests, using the session for reads/writes, policy evaluation errors, session termination, and revocation. Logs should have integrity protections, access controls, and retention periods matching organizational requirements.
 
-## 8. Các lỗi bảo mật thường gặp
+## 8. Common Security Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Cho client truyền `X-User-Id` rồi tin đó là chủ thể | Mạo danh tùy ý, có thể đọc dữ liệu người khác | Chỉ tin thông tin xác thực và phiên do server xác minh |
-| Chỉ kiểm tra role support khi **bắt đầu** impersonation | Quyền đã thu hồi vẫn tiếp tục dùng trong phiên | Kiểm tra trạng thái phiên và thuộc tính cần thiết mỗi request |
-| Bỏ qua quyền của target trên resource | Actor nhìn thấy cả dữ liệu mà target không được xem | Kết hợp kiểm tra *act as*, quyền target và scope phiên |
-| Dùng quyền actor **hoặc** quyền target | Leo thang đặc quyền nhờ lấy hợp hai tập quyền | Dùng policy kết hợp chặt, có quy tắc ưu tiên và mặc định từ chối |
-| Tin `tenantId`/`ownerId` do client gửi | Vượt ranh giới tenant và sở hữu | Resolve resource, membership và quan hệ từ server |
-| Cho mọi hành động trong phiên | Đổi mật khẩu, tạo key, cấp quyền hoặc xóa dữ liệu | Danh sách action cho phép và hạn chế thao tác nhạy cảm |
-| Không lưu actor gốc trong token/log | Không thể xác định ai thực hiện thao tác | Ghi actor và effective subject riêng xuyên suốt các dịch vụ |
-| Dùng phiên không giới hạn thời gian hoặc không thu hồi | Lạm dụng quyền khi mục đích hỗ trợ đã kết thúc | TTL ngắn, thu hồi, giới hạn phiên và kiểm tra khi dùng |
-| Ẩn nút UI nhưng API không kiểm tra | Có thể gọi trực tiếp API để vượt giới hạn | Enforcement bắt buộc tại server cho mọi endpoint |
-| Chuyển quyền đại diện vô kiểm soát sang job/webhook | Tiếp tục xử lý sau khi phiên hết hạn hoặc mất phạm vi | Ràng buộc scope và chính sách cho từng tác vụ nền |
+| Letting clients pass `X-User-Id` and trusting it as the subject | Arbitrary impersonation, reading others' data | Trust only server-verified authentication and session data |
+| Checking the support role only when **starting** impersonation | Revoked permissions continue working inside the session | Check session state and required attributes on every request |
+| Ignoring the target's permissions on the resource | Actor sees data the target isn't allowed to view | Combine *act as* check, target permissions, and session scope |
+| Using actor permissions **or** target permissions | Privilege escalation from taking the union of two sets | Use strict combined policy with precedence rules and default deny |
+| Trusting client-sent `tenantId`/`ownerId` | Bypassing tenant and ownership boundaries | Resolve resource, membership, and relationships server-side |
+| Allowing every action inside the session | Password changes, key creation, role grants, or data deletion | Explicit action allowlist and restrictions on sensitive operations |
+| Dropping the original actor in tokens/logs | Impossible to identify who performed an operation | Record actor and effective subject separately across services |
+| Infinite-lifetime or unrevocable sessions | Abuse of access long after support purpose ended | Short TTL, revocation, session limits, and check-on-use |
+| Hiding UI buttons without API enforcement | Direct API calls bypass restrictions | Mandatory server-side enforcement on every endpoint |
+| Passing impersonated permissions unchecked to jobs/webhooks | Processing continues after session expiration or outside scope | Bind scope and policies to each background task |
 
-**Confused deputy** cũng là một rủi ro đáng chú ý: dịch vụ có quyền kỹ thuật rộng bị lừa sử dụng quyền của mình theo yêu cầu của actor không có thẩm quyền. Ví dụ dịch vụ export có khả năng đọc mọi tenant nhưng nhận `targetId` tùy ý và bỏ qua phiên đại diện. Cách xử lý là kiểm tra quyền ở ranh giới nghiệp vụ, gắn đúng nguồn gốc actor và scope vào lệnh, và không dùng quyền kỹ thuật của dịch vụ thay cho quyết định authorization.
+**Confused deputy** is also a notable risk: a service with broad technical privileges is tricked into using its authority on behalf of an unauthorized actor. For example, an export service able to read all tenants accepts an arbitrary `targetId` and skips checking the impersonation session. Mitigation means checking permissions at business boundaries, attaching verified actor provenance and scope to commands, and never substituting a service's technical privileges for an authorization decision.
 
-## 9. Bài tập tình huống và kiểm thử
+## 9. Scenario Exercise and Testing
 
-Xét hệ thống ticket có ba tenant `T-A`, `T-B` và `T-C`.
+Consider a ticket system with three tenants: `T-A`, `T-B`, and `T-C`.
 
-**Dữ liệu:**
+**Data:**
 
-- An là support agent `active` của `T-A`.
-- Bình là thành viên `active` của `T-A`, sở hữu ticket `TK-1` (normal) và `TK-2` (sensitive).
-- Chi là thành viên `active` của `T-A`, sở hữu `TK-3` (normal).
-- Dung là thành viên `active` của `T-B`, sở hữu `TK-4` (normal).
-- An có phiên đại diện Bình `IMP-1`: đã được phê duyệt, chỉ cho `ticket.read` đối với tài nguyên normal tại `T-A`, chưa hết hạn.
+- An is an `active` support agent for `T-A`.
+- Bình is an `active` member of `T-A`, owning tickets `TK-1` (normal) and `TK-2` (sensitive).
+- Chi is an `active` member of `T-A`, owning `TK-3` (normal).
+- Dung is an `active` member of `T-B`, owning `TK-4` (normal).
+- An holds impersonation session `IMP-1` for Bình: approved, permitting only `ticket.read` for normal resources in `T-A`, unexpired.
 
-| Ca kiểm thử | Expected | Điều kiện cần xác minh |
+| Test Case | Expected | Conditions to Verify |
 | --- | --- | --- |
-| An qua `IMP-1` đọc `TK-1` | **Permit** | Actor hợp lệ, target sở hữu, scope và tenant phù hợp |
-| An qua `IMP-1` đọc `TK-2` | **Deny** | Ticket sensitive nằm ngoài scope |
-| An qua `IMP-1` đọc `TK-3` | **Deny** | Bình không sở hữu ticket |
-| An qua `IMP-1` đọc `TK-4` | **Deny** | Cross-tenant |
-| An qua `IMP-1` sửa `TK-1` | **Deny** | Scope thiếu `ticket.update` |
-| An đổi `targetId` trên request thành Chi | **Deny** | Actor không thể thay target đã gắn với phiên |
-| Người khác dùng mã `IMP-1` để đọc `TK-1` | **Deny** | Actor không khớp phiên |
-| An đọc `TK-1` sau khi `IMP-1` hết hạn | **Deny** | TTL không hợp lệ |
-| An đọc `TK-1` sau khi membership support bị suspended | **Deny** | Quyền actor không còn hiệu lực |
-| An đọc `TK-1` sau khi Bình bị disabled | **Deny** | Target không còn hợp lệ |
-| An đọc `TK-1` sau khi `IMP-1` bị revoked | **Deny** | Phiên không còn hợp lệ |
+| An reads `TK-1` via `IMP-1` | **Permit** | Valid actor, target owns resource, matching scope and tenant |
+| An reads `TK-2` via `IMP-1` | **Deny** | Sensitive ticket is outside scope |
+| An reads `TK-3` via `IMP-1` | **Deny** | Bình does not own the ticket |
+| An reads `TK-4` via `IMP-1` | **Deny** | Cross-tenant |
+| An updates `TK-1` via `IMP-1` | **Deny** | Scope lacks `ticket.update` |
+| An swaps `targetId` in request to Chi | **Deny** | Actor cannot change target bound to session |
+| Another user uses `IMP-1` to read `TK-1` | **Deny** | Actor does not match session |
+| An reads `TK-1` after `IMP-1` expires | **Deny** | Invalid TTL |
+| An reads `TK-1` after support membership is suspended | **Deny** | Actor permission no longer valid |
+| An reads `TK-1` after Bình is disabled | **Deny** | Target no longer valid |
+| An reads `TK-1` after `IMP-1` is revoked | **Deny** | Session no longer valid |
 
-**Câu hỏi thực hành:**
+**Practice Questions:**
 
-1. Nếu API đọc chi tiết chặn `TK-3` nhưng API danh sách vẫn trả `TK-3`, lớp nào đã thiếu kiểm soát?
-2. Nếu chỉ có trường `userId=Bình` trong audit, đội an ninh có xác định được ai thực sự đọc `TK-1` không? Cần bổ sung gì?
-3. Nếu một service nội bộ nhận `X-Effective-User: Bình` từ client và tự dùng quyền database của mình để truy vấn, lỗ hổng nằm ở đâu?
-4. Nếu muốn cho An xem một ticket của Chi do Chi chia sẻ hợp lệ cho Bình, nên sửa thiết kế thế nào?
-5. Nếu quyền của Bình bị thu hồi trong khi job export đang chạy, hệ thống nên đưa ra quyết định gì và kiểm tra tại thời điểm nào?
+1. If the detail read API blocks `TK-3` but the list API still returns `TK-3`, which layer is missing controls?
+2. If audit logs contain only `userId=Bình`, can the security team identify who actually read `TK-1`? What must be added?
+3. If an internal service accepts `X-Effective-User: Bình` from a client and uses its own database privileges to query, where is the vulnerability?
+4. If An should be allowed to view a ticket of Chi's that Chi legitimately shared with Bình, how should the design change?
+5. If Bình's permissions are revoked while an export job is running, what decision should the system make and when should it check?
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-1. Điểm thực thi quyền của **list/search** chưa áp dụng cùng điều kiện resource; phải lọc theo phạm vi được phép trước phân trang, đếm và trả kết quả.
-2. Không. Cần ghi rõ **actorId=An**, **effectiveSubjectId=Bình**, mã phiên và thông tin action/resource/decision.
-3. Client đã được phép điều khiển danh tính hiệu lực mà không có credential và policy đáng tin; đây có thể dẫn đến impersonation trái phép và confused deputy.
-4. Định nghĩa quyền đọc target trên cơ sở **owner hoặc quan hệ chia sẻ thực** trong tenant; vẫn cần phiên impersonation hợp lệ và scope cho ticket đó.
-5. Cần chính sách rõ ràng về thu hồi giữa chừng: thường không tiếp tục đọc/xuất dữ liệu vượt quyền hiện tại; kiểm tra tại bước truy xuất dữ liệu và trước khi phát hành kết quả, dùng cơ chế đồng bộ thích hợp cho tác vụ dài.
+1. The enforcement point for **list/search** has not applied the same resource conditions; filter by permitted scope before pagination, counting, and returning results.
+2. No. Logs must explicitly record **actorId=An**, **effectiveSubjectId=Bình**, session ID, and action/resource/decision details.
+3. The client was allowed to control the effective identity without trusted credentials and policy; this can lead to unauthorized impersonation and confused deputy attacks.
+4. Define the target's read permission based on **owner or actual sharing relationship** within the tenant; a valid impersonation session and scope for that ticket are still required.
+5. A clear mid-flight revocation policy is required: typically stop reading/exporting data beyond current permissions; check at data retrieval and before releasing results, using appropriate synchronization for long-running tasks.
 
-Trong kiểm thử tự động, ngoài việc so sánh `Permit/Deny`, hãy kiểm tra **ảnh hưởng thực tế**: request bị từ chối không đọc/ghi dữ liệu ngoài quyền; export không chứa ticket bị cấm; audit có đủ **actor và effective subject**; phiên hết hạn không được tái sử dụng. Kiểm tra cả gọi API trực tiếp không qua giao diện.
+In automated testing, beyond asserting `Permit/Deny`, verify **actual side effects**: denied requests must not read or mutate out-of-scope data; exports must exclude forbidden tickets; audit logs must include both **actor and effective subject**; expired sessions cannot be reused. Include direct API calls bypassing the UI.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-**Impersonated subject là danh tính được đại diện, không phải bằng chứng người đó tự thao tác.** Một yêu cầu impersonation an toàn phải giữ riêng **actor thật** và **effective subject**, đồng thời trả lời ba câu hỏi: **actor được phép đại diện ai**, **target được phép làm gì với resource**, và **phiên đại diện đang cho phép phạm vi nào**. Quyết định quyền ở server, tenant và quyền cấp đối tượng, thời hạn/thu hồi, audit và kiểm thử phải áp dụng cho mọi đường truy cập. Chỉ một **Permit cuối cùng rõ ràng** mới cho phép thực thi; trường hợp thiếu dữ liệu hoặc kiểm tra thất bại phải **deny by default**.
+**An impersonated subject is a represented identity, not proof that the person acted directly.** A safe impersonation request must keep the **real actor** and **effective subject** separate while answering three questions: **whom the actor is allowed to represent**, **what the target is allowed to do with the resource**, and **what scope the impersonation session permits**. Server-side authorization, tenant and object-level checks, expiration/revocation, auditing, and testing must apply across every access path. Only an **explicit final Permit** allows execution; missing data or failed checks must **deny by default**.

@@ -1,261 +1,261 @@
-# Clipboard control — Kiểm soát clipboard trong môi trường quản trị đặc quyền
+# Clipboard Control — Controlling Clipboards in Privileged Administrative Environments
 
-## 1. Vì sao clipboard là một đường dữ liệu cần quản lý?
+## 1. Why is the clipboard a data path requiring management?
 
-Clipboard giúp người vận hành sao chép ticket ID, địa chỉ tài nguyên, lệnh, log và nhiều loại nội dung khác. Trong môi trường quản trị đặc quyền, cùng chức năng đó cũng có thể:
+The clipboard helps operators copy ticket IDs, resource addresses, commands, logs, and many other kinds of content. In a privileged administrative environment, that same feature can also:
 
-- Đưa mật khẩu, token hoặc dữ liệu nhạy cảm ra khỏi phiên được kiểm soát.
-- Đưa lệnh hoặc nội dung không đáng tin vào máy trạm quản trị.
-- Chuyển dữ liệu giữa hai phiên hoặc hai vùng có mức tin cậy khác nhau.
-- Để lại bản sao trong lịch sử clipboard, công cụ quản lý clipboard hoặc dịch vụ đồng bộ.
+- Move passwords, tokens, or sensitive data out of a controlled session.
+- Bring untrusted commands or content into the administrative workstation.
+- Transfer data between two sessions or two zones with different trust levels.
+- Leave copies in clipboard history, clipboard managers, or sync services.
 
-**Clipboard control** là tập chính sách và cơ chế giới hạn việc đọc, ghi hoặc chuyển nội dung qua clipboard theo ranh giới được xác định.
+**Clipboard control** is the set of policies and mechanisms restricting reading, writing, or transferring content via the clipboard across defined boundaries.
 
-Trong PAM, cần phân biệt hai phạm vi:
+In PAM, two scopes must be distinguished:
 
-1. Clipboard cục bộ trên máy trạm quản trị (PAW).
-2. Clipboard được chuyển hướng giữa PAW và một phiên từ xa.
+1. The local clipboard on the administrative workstation (PAW).
+2. The clipboard redirected between the PAW and a remote session.
 
-Tắt clipboard redirection của phiên từ xa không nhất thiết tắt clipboard bên trong máy từ xa. Ngược lại, quản lý clipboard của PAW không tự bảo đảm gateway hoặc hệ thống đích đã chặn mọi đường sao chép.
+Disabling clipboard redirection for a remote session does not necessarily disable the clipboard inside the remote machine. Conversely, managing the PAW's clipboard does not automatically ensure the gateway or target system has blocked every copy path.
 
-Mục tiêu là cho phép luồng dữ liệu cần thiết cho công việc mà không mặc nhiên mở một đường hai chiều cho mọi nội dung. Kiểm soát này hỗ trợ least privilege, bảo vệ credential và giám sát phiên; nó không thay thế các kiểm soát đó.
+The goal is allowing data flows needed for work without opening a two-way channel for all content by default. This control supports least privilege, credential protection, and session monitoring; it does not replace them.
 
-## 2. Mô hình rủi ro: bí mật đi ra, nội dung không đáng tin đi vào
+## 2. Risk model: secrets going out, untrusted content coming in
 
-### 2.1. Rủi ro bảo mật dữ liệu
+### 2.1. Data confidentiality risks
 
-Một phiên có thể hiển thị:
+A session may display:
 
-- Credential được checkout từ vault.
-- Token hoặc khóa trong output.
-- Cấu hình nhạy cảm.
-- Dữ liệu khách hàng hoặc dữ liệu vận hành.
-- Log chứa thông tin nội bộ.
+- Credentials checked out from the vault.
+- Tokens or keys in output.
+- Sensitive configurations.
+- Customer or operational data.
+- Logs containing internal information.
 
-Nếu cho phép sao chép từ phiên ra PAW rồi từ PAW sang công cụ khác, dữ liệu có thể đi xa hơn phạm vi được duyệt.
+If copying from the session to the PAW and then from the PAW to other tools is allowed, data can travel well beyond the approved scope.
 
-Ngay cả khi người vận hành không cố ý, họ có thể dán nhầm secret vào ticket, cửa sổ chat hoặc phiên khác. Lịch sử clipboard và đồng bộ có thể giữ lại nội dung sau khi phiên đã kết thúc.
+Even unintentionally, operators can paste secrets into a ticket, chat window, or another session. Clipboard history and sync can retain content after the session has ended.
 
-### 2.2. Rủi ro toàn vẹn
+### 2.2. Integrity risks
 
-Chiều ngược lại cũng cần kiểm soát. Nội dung từ email, ticket, website hoặc máy ít tin cậy hơn có thể được dán vào terminal hay giao diện quản trị.
+The reverse direction also needs control. Content from email, tickets, websites, or lower-trust machines could be pasted into terminals or administrative interfaces.
 
-Rủi ro gồm:
+Risks include:
 
-- Dán nhiều dòng mà không nhận ra.
-- Ký tự điều khiển hoặc cách hiển thị gây hiểu sai.
-- Nội dung bị thay đổi bởi phần mềm trên endpoint.
-- Đích hoặc môi trường trong đoạn lệnh không đúng.
-- Dán vào sai cửa sổ đang có quyền cao.
+- Pasting multiple lines without noticing.
+- Control characters or misleading display rendering.
+- Content altered by software on the endpoint.
+- Wrong target or environment in a command snippet.
+- Pasting into the wrong window holding elevated privileges.
 
-Một đoạn văn trông như hướng dẫn không tự trở thành mã hoặc lệnh được phê duyệt.
+A text block that looks like instructions does not automatically become approved code or commands.
 
-### 2.3. Rủi ro lưu giữ
+### 2.3. Retention risks
 
-Xóa nội dung đang hiển thị trong clipboard không chứng minh mọi bản sao đã bị xóa. Nội dung có thể đã nằm trong:
+Clearing visible contents in the clipboard does not prove every copy was removed. Content may already reside in:
 
-- Lịch sử clipboard.
-- Ứng dụng quản lý clipboard.
-- Đồng bộ giữa thiết bị.
-- Ứng dụng đã nhận dữ liệu.
-- Log hoặc bản ghi phiên.
-- Bộ nhớ, file tạm hoặc bản sao lưu.
+- Clipboard history.
+- Clipboard management applications.
+- Cross-device sync.
+- Applications that received the data.
+- Logs or session recordings.
+- Memory, temporary files, or backups.
 
-Vì vậy, thiết kế nên giảm việc đưa bí mật vào clipboard từ đầu, thay vì chỉ dựa vào việc tự xóa sau một khoảng thời gian.
+Therefore, designs should minimize putting secrets into the clipboard in the first place, rather than relying solely on auto-clearing after a period.
 
-### 2.4. Rủi ro chuyển chéo phiên
+### 2.4. Cross-session transfer risks
 
-Một người có thể mở đồng thời phiên production và staging. Nếu cả hai cùng chia sẻ clipboard với PAW, clipboard cục bộ có thể trở thành cầu nối giữa hai vùng.
+One person may have production and staging sessions open simultaneously. If both share a clipboard with the PAW, the local clipboard can become a bridge between the two zones.
 
-Cần đánh giá đường dữ liệu hoàn chỉnh, không chỉ từng phiên riêng lẻ.
+The complete data path must be evaluated, not just each session in isolation.
 
-## 3. Định nghĩa rõ chiều truyền và điểm kiểm soát
+## 3. Clearly define transfer direction and control points
 
-Trong bài học này:
+In this lesson:
 
-- **Local** là PAW mà người vận hành đang sử dụng.
-- **Remote** là môi trường hoặc phiên quản trị từ xa.
-- **Inbound** là local → remote.
-- **Outbound** là remote → local.
+- **Local** is the PAW the operator is using.
+- **Remote** is the remote administrative environment or session.
+- **Inbound** is local → remote.
+- **Outbound** is remote → local.
 
-Một sản phẩm có thể dùng tên chiều khác. Khi cấu hình, phải đối chiếu với đường truyền thực tế, không đoán từ tên tùy chọn.
+A product may use different directional names. When configuring, verify against the actual transfer path rather than guessing from option labels.
 
-| Chiều | Nhu cầu hợp lệ có thể có | Rủi ro chính |
+| Direction | Possible legitimate need | Primary risk |
 |---|---|---|
-| Local → remote | Dán ticket ID hoặc thông tin đã kiểm tra | Đưa nội dung không đáng tin vào vùng quản trị |
-| Remote → local | Lấy thông tin chẩn đoán được phép | Đưa dữ liệu hoặc secret ra ngoài phiên |
-| Hai chiều | Một số tác vụ hỗ trợ cần trao đổi dữ liệu | Kết hợp cả hai loại rủi ro và dễ chuyển chéo phiên |
-| Không chuyển hướng | Công việc có thể thực hiện trong phiên | Cần có đường làm việc thay thế cho nhu cầu thực tế |
+| Local → remote | Pasting ticket IDs or vetted information | Introducing untrusted content into the admin zone |
+| Remote → local | Retrieving permitted diagnostic info | Moving data or secrets outside the session |
+| Bidirectional | Some support tasks require exchanging data | Combines both risks and facilitates cross-session transfer |
+| No redirection | Work can be performed inside the session | Needs an alternative workflow for real needs |
 
-Cho phép một chiều không đồng nghĩa chiều đó luôn an toàn. Nội dung đi vào có thể ảnh hưởng tính toàn vẹn; nội dung đi ra có thể ảnh hưởng tính bí mật.
+Allowing one direction does not mean that direction is always safe. Inbound content can affect integrity; outbound content can affect confidentiality.
 
-Một luồng nhiều hop có thể gồm:
+A multi-hop flow may include:
 
 ~~~text
-Clipboard trên PAW
-    ↔ cơ chế clipboard của client hoặc trình duyệt
-    ↔ gateway hoặc nền tảng phiên
-    ↔ clipboard trong môi trường từ xa
-    ↔ ứng dụng đích
+Clipboard on PAW
+    ↔ client or browser clipboard mechanism
+    ↔ gateway or session platform
+    ↔ clipboard inside remote environment
+    ↔ target application
 ~~~
 
-Nếu có nhiều hop, cần kiểm soát tại từng ranh giới có thể truyền dữ liệu. Một hop bị chặn không bảo đảm mọi đường khác đều bị chặn.
+If there are multiple hops, controls are needed at each boundary capable of transferring data. One blocked hop does not guarantee all other paths are blocked.
 
-## 4. Clipboard không chỉ chứa plain text
+## 4. Clipboards do not contain only plain text
 
-### 4.1. Định dạng có thể khác nhau
+### 4.1. Formats can vary
 
-Tùy hệ điều hành, ứng dụng và giao thức, clipboard có thể chứa:
+Depending on OS, application, and protocol, the clipboard may contain:
 
 - Plain text.
-- Nội dung định dạng như HTML hoặc rich text.
-- Hình ảnh.
-- Tham chiếu file hoặc dữ liệu file qua cơ chế liên quan.
-- Nhiều biểu diễn của cùng một nội dung.
+- Formatted content such as HTML or rich text.
+- Images.
+- File references or file data via related mechanisms.
+- Multiple representations of the same content.
 
-Một chính sách “chỉ cho text” cần được thực thi và kiểm thử trên các định dạng mà triển khai thực sự hỗ trợ. Không chỉ kiểm tra một ứng dụng rồi kết luận mọi ứng dụng có cùng hành vi.
+A “text-only” policy must be enforced and tested across the formats the implementation actually supports. Do not test one application and conclude every application behaves identically.
 
-Chuyển sang plain text có thể giảm một số rủi ro định dạng, nhưng không loại bỏ rủi ro của chính nội dung. Mật khẩu, token và lệnh nguy hiểm đều có thể là plain text.
+Converting to plain text can reduce some formatting risks, yet does not eliminate risks of the content itself. Passwords, tokens, and dangerous commands can all be plain text.
 
-### 4.2. Giới hạn kích thước không phải kiểm soát secret đầy đủ
+### 4.2. Size limits are not complete secret control
 
-Giới hạn số byte hoặc số ký tự có thể hỗ trợ giảm khối lượng hoặc kiểm soát trải nghiệm. Tuy nhiên:
+Byte or character limits can help curb volume or manage user experience. However:
 
-- Secret có thể rất ngắn.
-- Dữ liệu có thể được chia thành nhiều lần.
-- Ký tự và kích thước hiển thị không luôn tương ứng đơn giản.
-- Nội dung nhạy cảm không được xác định chỉ bằng độ dài.
+- Secrets can be very short.
+- Data can be split across multiple transfers.
+- Characters and displayed size do not always correspond simply.
+- Sensitive content is not defined solely by length.
 
-Giới hạn kích thước là một điều kiện phụ, không phải bằng chứng rằng nội dung được phép chuyển.
+Size limits are a secondary constraint, not proof that content is safe to transfer.
 
-### 4.3. Phân loại nội dung có giới hạn
+### 4.3. Content classification has limitations
 
-DLP hoặc kiểm tra nội dung có thể hỗ trợ phát hiện một số loại dữ liệu. Không nên giả định có thể nhận ra mọi secret hoặc mọi đoạn mã không phù hợp.
+DLP or content inspection can assist in detecting certain data types. One should not assume it can recognize every secret or every inappropriate code snippet.
 
-Cần quản lý false positive, false negative và cách xử lý khi không phân loại được. Dữ liệu do người dùng tự gắn nhãn “không nhạy cảm” chưa phải bằng chứng đủ nếu chính sách yêu cầu nguồn phân loại đáng tin cậy.
+False positives, false negatives, and handling when classification fails must be managed. Data self-labeled “non-sensitive” by a user is insufficient evidence if policy requires a trusted classification source.
 
-Một bộ lọc clipboard cũng thường không hiểu đầy đủ ý nghĩa nghiệp vụ của một đoạn text. Cho phép dán một chuỗi không đồng nghĩa cho phép thực thi chuỗi đó trong terminal.
+A clipboard filter also typically does not understand full business semantics of a text snippet. Allowing pasting a string does not mean allowing execution of that string in a terminal.
 
-## 5. Thiết kế chính sách theo công việc và vùng tin cậy
+## 5. Designing policies by work and trust zone
 
-### 5.1. Bắt đầu từ luồng dữ liệu cần thiết
+### 5.1. Start from required data flows
 
-Với mỗi loại công việc, xác định:
+For each type of work, determine:
 
-- Người dùng cần sao chép thông tin gì?
-- Từ ứng dụng và vùng nào?
-- Tới ứng dụng và vùng nào?
-- Có chứa secret hoặc dữ liệu nhạy cảm không?
-- Có thể thay bằng một luồng có cấu trúc và kiểm soát tốt hơn không?
-- Ai có thẩm quyền chấp thuận ngoại lệ?
-- Bằng chứng nào chứng minh luồng đã đúng chính sách?
+- What information must the user copy?
+- From which application and zone?
+- To which application and zone?
+- Does it contain secrets or sensitive data?
+- Can it be replaced by a better-structured and controlled flow?
+- Who has authority to approve exceptions?
+- What evidence proves the flow complied with policy?
 
-Ví dụ, dán ticket ID vào một trường đã kiểm tra khác với dán một script tùy ý vào shell quản trị.
+For example, pasting a ticket ID into a validated field differs from pasting an arbitrary script into an administrative shell.
 
-Nếu cần phân biệt hai trường hợp, ứng dụng phải có điểm kiểm tra thích hợp. Một channel clipboard tổng quát không tự biết nội dung sẽ được dán vào ô ticket hay terminal.
+If the two cases must be distinguished, the application needs appropriate check points. A generic clipboard channel does not know on its own whether content will be pasted into a ticket box or a terminal.
 
-### 5.2. Mức chính sách minh họa
+### 5.2. Illustrative policy levels
 
-| Bối cảnh | Hướng chính sách có thể chọn |
+| Context | Possible policy direction |
 |---|---|
-| Quản trị hệ thống danh tính hoặc vault nhạy cảm | Chặn chuyển hướng hoặc chỉ cho phép ngoại lệ hẹp đã được kiểm soát |
-| Tác vụ có action định sẵn | Ưu tiên form hoặc API có cấu trúc thay vì clipboard vào shell |
-| Chẩn đoán cần xuất log | Dùng cơ chế xuất dữ liệu đã kiểm tra và có nơi nhận rõ |
-| Dán định danh yêu cầu | Dùng trường nhập có schema và xác minh phía máy chủ |
-| Nhà cung cấp truy cập từ xa | Xác định rõ endpoint, chiều truyền và cơ chế phê duyệt dữ liệu |
-| Phiên khẩn cấp | Giữ kiểm soát mặc định; ngoại lệ có phạm vi và thời hạn nếu cần |
+| Administering sensitive identity or vault systems | Block redirection or allow only narrow, controlled exceptions |
+| Tasks with predefined actions | Prefer structured forms or APIs instead of clipboard into shell |
+| Diagnostics requiring log export | Use vetted export mechanisms with clear destinations |
+| Pasting request identifiers | Use schema-validated input fields with server-side verification |
+| Vendor remote access | Explicitly define endpoints, direction, and data-approval mechanisms |
+| Emergency sessions | Keep default controls; scoped and time-bound exceptions if needed |
 
-Đây là các lựa chọn thiết kế, không phải cấu hình bắt buộc giống nhau cho mọi tổ chức.
+These are design options, not identical mandatory configurations for every organization.
 
-### 5.3. Chính sách phải bao phủ danh tính và thời gian
+### 5.3. Policy must cover identity and time
 
-Có thể cần ràng buộc theo:
+Bindings may be required by:
 
-- Principal đã xác thực.
-- Vai trò và entitlement.
-- Tài nguyên hoặc nhóm hệ thống.
+- Authenticated principal.
+- Role and entitlement.
+- Resource or system group.
 - Session ID.
-- Loại dữ liệu và chiều truyền.
-- Định dạng được hỗ trợ.
-- Thời gian và yêu cầu đã được duyệt.
+- Data type and transfer direction.
+- Supported formats.
+- Time and approved request.
 
-Không nên cho phép một người đổi cấu hình clipboard toàn cục chỉ vì họ được duyệt một ngoại lệ cho một phiên.
+One person should not be allowed to alter global clipboard settings merely because they received an exception for one session.
 
-## 6. Thực thi trên PAW, PAM và hệ thống từ xa
+## 6. Enforcement on PAW, PAM, and remote systems
 
-### 6.1. Cấu hình phía máy chủ phải có hiệu lực
+### 6.1. Server-side settings must take effect
 
-Một tùy chọn trên client có thể chỉ thể hiện sở thích người dùng. Nếu chính sách yêu cầu chặn, điểm thực thi phải không cho client tự bật lại để vượt giới hạn.
+A client option may represent only user preference. If policy requires blocking, the enforcement point must prevent the client from re-enabling it to bypass the limit.
 
-Tùy kiến trúc, cơ chế có thể nằm ở:
+Depending on architecture, mechanisms may reside in:
 
-- Chính sách endpoint trên PAW.
-- Client quản trị được quản lý.
-- Gateway hoặc dịch vụ session.
-- Chính sách trên môi trường từ xa.
-- Ứng dụng hoặc form có kiểm tra nội dung.
-- Hệ thống chuyển file hoặc xuất dữ liệu riêng.
+- Endpoint policy on the PAW.
+- Managed administrative clients.
+- Gateways or session services.
+- Policies on the remote environment.
+- Applications or forms with content checks.
+- Dedicated file-transfer or data-export systems.
 
-Cần biết từng cơ chế chặn điều gì và không chặn điều gì.
+One must know what each mechanism blocks and what it does not block.
 
-### 6.2. Đường web và ứng dụng native có thể khác nhau
+### 6.2. Web paths and native applications may differ
 
-Một portal HTML, một client native và một công cụ remote desktop có thể dùng các cơ chế clipboard khác nhau.
+An HTML portal, a native client, and a remote desktop tool can use different clipboard mechanisms.
 
-Quyền clipboard của trình duyệt không tự tương đương với chính sách clipboard của phiên từ xa. Việc một thao tác bị chặn trên web cũng không chứng minh client khác đã bị chặn.
+Browser clipboard permissions do not automatically equal remote-session clipboard policy. An operation being blocked on the web also does not prove other clients are blocked.
 
-Phải kiểm tra các đường được phép, bao gồm reconnect, phiên cũ và phiên được mở từ một công cụ khác.
+All allowed paths must be tested, including reconnects, old sessions, and sessions opened from another tool.
 
-### 6.3. Nhiều phiên và môi trường dùng chung
+### 6.3. Multiple sessions and shared environments
 
-Cần tránh dữ liệu của phiên này xuất hiện ở phiên khác hoặc người dùng khác.
+Data from one session must be prevented from appearing in another session or to another user.
 
-Phải xác minh:
+Verify:
 
-- Clipboard và channel được gắn đúng session.
-- Mở nhiều phiên không làm mất ranh giới.
-- Chuyển người dùng không để lộ nội dung phiên trước.
-- Một session đã kết thúc không tiếp tục truyền dữ liệu.
-- Môi trường gateway dùng chung không tạo clipboard chung ngoài ý định.
+- Clipboards and channels are bound to the right session.
+- Opening multiple sessions does not break boundaries.
+- Switching users does not expose previous session contents.
+- A terminated session does not continue transferring data.
+- Shared gateway environments do not create an unintended shared clipboard.
 
-Dọn clipboard có thể hỗ trợ, nhưng không thay thế cách ly phiên và quyền truy cập phù hợp.
+Clearing the clipboard can assist, yet does not replace session isolation and proper access permissions.
 
-### 6.4. Các đường dữ liệu khác vẫn cần được xem xét
+### 6.4. Other data paths still require review
 
-Tắt clipboard redirection không tự chặn:
+Disabling clipboard redirection does not automatically block:
 
-- Truyền file.
-- Kéo thả.
+- File transfer.
+- Drag-and-drop.
 - Drive redirection.
-- In.
-- Download từ ứng dụng.
-- Chụp màn hình hoặc nhận dạng nội dung từ hình ảnh.
-- Nhập tay.
-- Một kết nối mạng khác có thể mang dữ liệu ra ngoài.
+- Printing.
+- In-app downloads.
+- Screenshots or optical recognition from images.
+- Manual typing.
+- Another network connection capable of carrying data out.
 
-Không nên tuyên bố “không thể lấy dữ liệu ra” chỉ vì clipboard đã bị chặn. Cần quản lý các đường liên quan theo mô hình đe dọa và nhu cầu công việc.
+Do not claim “data cannot be exfiltrated” solely because clipboard was blocked. Related paths must be managed per threat model and operational needs.
 
-## 7. Các luồng thay thế giúp giảm nhu cầu clipboard
+## 7. Alternative workflows that reduce clipboard need
 
-### 7.1. Sử dụng credential qua PAM mà không hiển thị cho người dùng
+### 7.1. Using credentials via PAM without displaying them to users
 
-Nếu kiến trúc hỗ trợ, người vận hành có thể mở phiên hoặc thực hiện tác vụ bằng credential do PAM quản lý mà không cần sao chép mật khẩu.
+When supported by architecture, operators can open sessions or perform tasks using PAM-managed credentials without copying passwords.
 
-Cần kiểm tra cơ chế thực tế. Một tính năng mang tên credential injection không tự chứng minh bí mật không đi qua clipboard hoặc không thể xuất hiện trong log, bộ nhớ hay giao diện.
+Actual mechanisms must be verified. A feature named credential injection does not prove the secret avoids the clipboard or cannot appear in logs, memory, or UI.
 
-Thiết kế nên xác định:
+Design should specify:
 
-- Bí mật được lấy và sử dụng ở đâu.
-- Người dùng hoặc client có nhận bí mật không.
-- Có dùng clipboard trung gian không.
-- Cách xử lý sau sử dụng.
-- Hệ thống đích có thể làm lộ lại bí mật không.
+- Where the secret is retrieved and used.
+- Whether the user or client receives the secret.
+- Whether an intermediate clipboard is used.
+- Post-use handling.
+- Whether the target system can re-expose the secret.
 
-Không chuyển rủi ro từ thao tác copy của con người sang một đường copy tự động không quan sát được.
+Do not shift risk from human copying to an unobservable automated copying path.
 
-### 7.2. Dùng tác vụ và tham số có cấu trúc
+### 7.2. Using structured tasks and parameters
 
-Thay vì dán chuỗi lệnh tùy ý:
+Instead of pasting arbitrary command strings:
 
 ~~~text
 Action: service.restart
@@ -263,156 +263,156 @@ Resource: svc-prod-payments-02
 Request reference: PAM-REQ-4207
 ~~~
 
-Một form hoặc API có thể kiểm tra action, tài nguyên, phê duyệt và tham số. Cách này giảm nhu cầu đưa mã tự do từ vùng ít tin cậy vào môi trường đặc quyền.
+A form or API can validate action, resource, approval, and parameters. This approach reduces the need to bring free-form code from lower-trust zones into privileged environments.
 
-Nội dung được dán vào form vẫn phải được xác minh. Không ghép thẳng giá trị đó thành shell command.
+Content pasted into forms still must be validated. Do not concatenate that value directly into a shell command.
 
-### 7.3. Đưa script và công cụ qua đường phân phối được quản trị
+### 7.3. Bringing scripts and tools via a managed distribution path
 
-Nếu công việc cần script:
+If a task requires scripts:
 
-1. Xác định nguồn và mục đích.
-2. Kiểm tra nội dung và phụ thuộc theo mức rủi ro.
-3. Quản lý phiên bản.
-4. Phân phối qua kho hoặc cơ chế được phép.
-5. Giới hạn quyền thực thi.
-6. Ghi nhận kết quả.
+1. Identify source and purpose.
+2. Inspect content and dependencies according to risk level.
+3. Manage versions.
+4. Distribute via an allowed repository or mechanism.
+5. Restrict execution permissions.
+6. Record outcomes.
 
-Chữ ký hoặc checksum hỗ trợ xác minh nguồn hoặc tính toàn vẹn trong mô hình tương ứng. Chúng không tự chứng minh script phù hợp với công việc hoặc không có hành vi ngoài ý muốn.
+Signatures or checksums assist in verifying origin or integrity within their model. They do not automatically prove the script fits the task or lacks unintended behavior.
 
-### 7.4. Xuất log qua một luồng được kiểm soát
+### 7.4. Exporting logs via a controlled flow
 
-Nếu cần đưa thông tin chẩn đoán ra ticket, có thể dùng cơ chế xuất có phạm vi:
+If diagnostic details must go into a ticket, a scoped export mechanism can be used:
 
-- Chọn dữ liệu và thời gian cần thiết.
-- Loại bỏ hoặc che dữ liệu không cần thiết.
-- Kiểm tra nơi nhận.
-- Gắn với request hoặc incident.
-- Lưu bằng chứng về lần xuất.
+- Select necessary data and time range.
+- Remove or redact unnecessary data.
+- Verify the destination.
+- Link to the request or incident.
+- Save evidence of the export.
 
-Không sao chép toàn bộ output có thể chứa secret chỉ vì một vài dòng cần cho hỗ trợ.
+Do not copy entire outputs potentially containing secrets merely because a few lines are needed for support.
 
-## 8. Dán vào terminal: kiểm soát nội dung và ý định
+## 8. Pasting into terminals: controlling content and intent
 
-### 8.1. Paste có thể dẫn đến thực thi
+### 8.1. Pasting can lead to execution
 
-Tùy terminal, ứng dụng và nội dung, ký tự xuống dòng hoặc thao tác dán có thể khiến lệnh được xử lý theo cách người dùng không dự kiến.
+Depending on terminal, application, and content, newline characters or paste actions can cause commands to execute in ways the user did not expect.
 
-Một số cơ chế hiển thị hoặc paste protection có thể giúp giảm nhầm lẫn, nhưng không nên coi là ranh giới bảo mật đầy đủ.
+Display mechanisms or paste protection can help reduce mistakes, yet should not be treated as a complete security boundary.
 
-Trước khi thao tác đặc quyền, cần biết:
+Before privileged operations, know:
 
-- Nội dung đến từ đâu.
-- Có bao nhiêu dòng và thành phần.
-- Có ký tự hoặc phần không hiển thị rõ không.
-- Tài nguyên và môi trường được nhắc tới.
-- Quyền của phiên hiện tại.
-- Tác dụng phụ và dữ liệu trả về.
+- Where the content originated.
+- How many lines and components it has.
+- Whether non-obvious characters or parts exist.
+- Which resources and environments are referenced.
+- Current session privileges.
+- Side effects and returned data.
 
-Không dựa vào việc đoạn text “trông quen” để cho phép nó chạy.
+Do not rely on text “looking familiar” to let it run.
 
-### 8.2. Clipboard control không thay thế authorization
+### 8.2. Clipboard control does not replace authorization
 
-Cho phép một nội dung đi vào phiên không đồng nghĩa người dùng được quyền thực hiện nội dung đó.
+Allowing content into a session does not mean the user is authorized to execute that content.
 
-PAM hoặc hệ thống đích vẫn cần giới hạn action, tài nguyên và tham số. Nếu người dùng có shell toàn quyền, việc kiểm soát clipboard không tự giới hạn mọi lệnh họ có thể nhập tay.
+PAM or the target system still must restrict actions, resources, and parameters. If a user holds a full-privilege shell, clipboard control does not automatically restrict every command they can type manually.
 
-Ngược lại, một tác vụ JEA hoặc API hạn chế có thể tiếp nhận thông tin cần thiết mà không cho phép mở rộng thành thực thi tùy ý.
+Conversely, a restricted JEA task or API can receive needed inputs without permitting escalation to arbitrary execution.
 
-### 8.3. Nội dung đã kiểm tra có thể bị thay trước khi dùng
+### 8.3. Reviewed content can be altered before use
 
-Nếu endpoint hoặc một công cụ có quyền thay clipboard, nội dung lúc người dùng copy có thể khác lúc paste.
+If the endpoint or a tool has permission to modify the clipboard, content when copied may differ from content when pasted.
 
-PAW, chính sách ứng dụng và bảo vệ endpoint giúp giảm rủi ro. Với tác vụ nhạy cảm, đầu vào có cấu trúc và ràng buộc phía máy chủ thường dễ kiểm chứng hơn việc dựa vào một chuỗi clipboard có thể thay đổi.
+PAW, application policies, and endpoint protection help reduce risk. For sensitive tasks, structured inputs and server-side constraints are generally easier to verify than relying on a mutable clipboard string.
 
-Không coi clipboard là một kênh truyền có tính toàn vẹn chỉ vì người dùng vừa xem nội dung nguồn.
+Do not treat the clipboard as an integrity-protected transmission channel merely because the user just viewed the source content.
 
-## 9. Vòng đời phiên và thay đổi chính sách
+## 9. Session lifecycle and policy changes
 
-### 9.1. Khi mở phiên
+### 9.1. On session open
 
-PAM nên xác định chính sách hiệu lực trước khi cho phép channel truyền dữ liệu. Cần bảo đảm client không gửi nội dung trong khoảng cấu hình chưa áp dụng.
+PAM should determine the effective policy before permitting data-transfer channels. Ensure clients do not send content during windows where settings are not yet applied.
 
-Nếu thiết kế không thực thi được một chế độ yêu cầu, phải báo rõ và xử lý theo chính sách. Không hiển thị “clipboard disabled” trong khi channel vẫn hoạt động.
+If a design cannot enforce a requested mode, report clearly and handle per policy. Do not display “clipboard disabled” while the channel remains active.
 
-### 9.2. Trong phiên
+### 9.2. Mid-session
 
-Nếu quyền hoặc mức rủi ro thay đổi, cần biết sản phẩm có thể cập nhật clipboard policy cho phiên hiện hữu hay không.
+If privileges or risk levels change, know whether the product can update clipboard policy for existing sessions.
 
-Một số kiến trúc có thể cần đóng và tạo lại kết nối để áp dụng thay đổi. Cách xử lý phải được chuẩn bị, xét cả công việc đang chạy và yêu cầu bảo vệ dữ liệu.
+Some architectures may require closing and re-establishing connections to apply changes. Handling must be prepared, accounting for running work and data protection requirements.
 
-Không giả định sửa cấu hình trung tâm luôn tác động ngay tới mọi phiên đã mở.
+Do not assume changing central configuration always affects all already-open sessions immediately.
 
-### 9.3. Reconnect và resume
+### 9.3. Reconnect and resume
 
-Phiên được nối lại phải áp dụng chính sách còn hiệu lực. Không để một lần reconnect khôi phục chế độ clipboard rộng hơn hoặc giữ ngoại lệ đã hết hạn.
+Resumed sessions must apply currently effective policies. Do not let a reconnect restore broader clipboard modes or retain expired exceptions.
 
-Cần kiểm tra cả:
+Check also:
 
-- Client đổi cấu hình trước khi reconnect.
-- Người dùng đổi thiết bị.
-- Phiên được mở qua công cụ khác.
-- Chính sách đã đổi trong lúc mất kết nối.
+- Client altering configuration before reconnecting.
+- User switching devices.
+- Session opened via a different tool.
+- Policy changing while disconnected.
 
-### 9.4. Kết thúc và dọn dữ liệu
+### 9.4. Termination and data cleanup
 
-Có thể dọn nội dung clipboard trong phạm vi hệ thống kiểm soát để giảm dữ liệu còn lại. Nhưng việc dọn phải được mô tả đúng khả năng:
+Clipboard contents within controlled systems can be cleared to reduce leftover data. Yet cleanup must be described accurately within its capabilities:
 
-- Có thể chỉ dọn clipboard hiện tại.
-- Có thể không xóa lịch sử, đồng bộ hoặc dữ liệu ứng dụng đã nhận.
-- Có thể không kiểm soát được endpoint bên ngoài.
-- Không chứng minh bộ nhớ hoặc mọi bản sao đã được xóa.
+- It may clear only the current clipboard.
+- It may not erase history, sync, or data already received by applications.
+- It may not control external endpoints.
+- It does not prove memory or all copies were erased.
 
-Nếu secret đã đi ra ngoài phạm vi, cần đánh giá và xử lý secret đó. Chỉ dọn clipboard không thay thế thu hồi hoặc đổi credential khi cần.
+If secrets moved out of scope, assess and handle those secrets. Clearing the clipboard alone does not replace revocation or credential rotation when needed.
 
-## 10. Ngoại lệ, khả năng sử dụng và truy cập khẩn cấp
+## 10. Exceptions, usability, and emergency access
 
-### 10.1. Ngoại lệ phải đủ hẹp
+### 10.1. Exceptions must be narrow enough
 
-Một ngoại lệ có thể cần chỉ rõ:
+An exception may need to specify:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
-| Người dùng | Kỹ sư được chỉ định |
-| Phiên và tài nguyên | Một phiên trên một hệ thống |
-| Chiều | Chỉ remote → local |
-| Loại dữ liệu | Thông tin chẩn đoán đã được kiểm tra |
-| Thời hạn | Trong khoảng được duyệt |
-| Nơi nhận | Kho hoặc ticket được phép |
-| Người quyết định | Chủ thể có thẩm quyền theo chính sách |
-| Bằng chứng | Request, thời điểm, kết quả và việc hết ngoại lệ |
+| User | Designated engineer |
+| Session and resource | One session on one system |
+| Direction | Remote → local only |
+| Data type | Vetted diagnostic information |
+| Duration | Within approved window |
+| Destination | Permitted repository or ticket |
+| Decision maker | Authorized party per policy |
+| Evidence | Request, timestamp, result, and exception expiration |
 
-Đây là ví dụ về ý định. Một channel clipboard chung có thể không thực thi được mọi ràng buộc theo loại dữ liệu hoặc nơi nhận. Khi không hỗ trợ, cần dùng luồng xuất dữ liệu phù hợp hơn.
+These are examples of intent. A generic clipboard channel may not enforce constraints by data type or destination. When unsupported, use a better-suited data-export flow.
 
-### 10.2. Không mở hai chiều cho mọi phiên để xử lý một nhu cầu
+### 10.2. Do not open bidirectional access for all sessions to solve one need
 
-Nếu chỉ cần xuất một đoạn log, nên xử lý đúng nhu cầu đó. Không nên thay chính sách toàn cục thành cho phép mọi người copy hai chiều rồi dự kiến sẽ tắt lại sau.
+If only one log snippet needs exporting, address that specific need. Do not change global policy to allow everyone bidirectional copying with plans to turn it off later.
 
-Ngoại lệ hết hạn cần được thực thi và xác minh, đặc biệt với phiên đang mở.
+Expired exceptions must be enforced and verified, especially for active sessions.
 
-### 10.3. Khả năng tiếp cận và công việc thực tế
+### 10.3. Accessibility and practical work
 
-Một số người dùng có thể cần cơ chế nhập liệu hoặc công cụ hỗ trợ phù hợp. Chính sách phải có đường làm việc được kiểm soát, không chỉ chặn rồi yêu cầu mọi người tự giải quyết.
+Some users may require suitable input mechanisms or assistive tools. Policies must provide controlled ways to work, rather than blocking and telling everyone to figure it out themselves.
 
-Có thể dùng form có cấu trúc, tác vụ tự động, công cụ được quản lý hoặc một ngoại lệ được đánh giá. Không nên ép người vận hành gõ lại bí mật dài như giải pháp mặc định nếu có thể dùng một cơ chế an toàn hơn.
+Structured forms, automated tasks, managed tools, or evaluated exceptions can be used. Do not force operators to retype long secrets as the default solution when a safer mechanism exists.
 
-### 10.4. Break-glass vẫn cần quản lý đường dữ liệu
+### 10.4. Break-glass still requires data-path management
 
-Khẩn cấp không tự yêu cầu bật clipboard. Nếu cần nới một ràng buộc, phải ghi rõ lý do, phạm vi, người có thẩm quyền và hạn kết thúc.
+Emergencies do not automatically require enabling the clipboard. If a constraint must be relaxed, record the reason, scope, authorized party, and expiration.
 
-Sau sự cố, cần kiểm tra:
+After the incident, verify:
 
-- Dữ liệu nào đã được chuyển theo bằng chứng hiện có.
-- Có secret nào cần xử lý không.
-- Phiên cũ còn hoạt động không.
-- Ngoại lệ đã hết hiệu lực chưa.
-- Chính sách thường đã được khôi phục thực tế chưa.
+- What data was transferred according to available evidence.
+- Whether any secrets need handling.
+- Whether old sessions remain active.
+- Whether exceptions have expired.
+- Whether normal policy has actually been restored.
 
-Không ghi phê duyệt lùi thời gian để làm hồ sơ trông như một lần cho phép thông thường.
+Do not backdate approvals to make records appear like routine pre-authorization.
 
-## 11. Chính sách và logic minh họa
+## 11. Illustrative policy and logic
 
-Cấu hình dưới đây chỉ diễn tả ý định thiết kế, không phải cú pháp của một sản phẩm:
+The configuration below expresses design intent only, not syntax for any product:
 
 ~~~yaml
 clipboard_policy:
@@ -444,9 +444,9 @@ clipboard_policy:
     exclude_reusable_secrets: true
 ~~~
 
-Các mục local_endpoint là yêu cầu quản lý, không khẳng định mọi hệ điều hành đều có cùng chức năng. Phải kiểm tra khả năng thực thi của nền tảng được chọn.
+The `local_endpoint` items are management requirements, not assertions that every OS provides the exact same features. Enforcement capabilities of the chosen platform must be verified.
 
-Mã giả cho một channel có khả năng kiểm tra chuyển dữ liệu:
+Pseudocode for a channel capable of inspecting data transfers:
 
 ~~~text
 authorize_clipboard_transfer(session, transfer):
@@ -468,43 +468,43 @@ authorize_clipboard_transfer(session, transfer):
     record_sanitized_result_without_clipboard_payload()
 ~~~
 
-Đây là mô hình logic. Không nên giả định mọi giao thức cung cấp đủ dữ liệu để kiểm tra từng transfer hoặc biết nội dung sẽ được dán vào ứng dụng nào.
+This is a logical model. Do not assume every protocol provides sufficient data to inspect individual transfers or know into which application content will be pasted.
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu chuyển clipboard] --> B[Xác định phiên, chiều và định dạng]
-    B --> C[Đọc chính sách có hiệu lực]
-    C --> D{Channel và phạm vi được phép?}
-    D -- Không --> E[Chặn và ghi lý do phù hợp]
-    D -- Có --> F[Kiểm tra các điều kiện thực sự được hỗ trợ]
-    F --> G{Điều kiện đạt?}
-    G -- Không --> E
-    G -- Có --> H[Cho chuyển trong phạm vi]
-    H --> I[Ghi metadata và kết quả]
+    A[Clipboard transfer request] --> B[Identify session, direction, and format]
+    B --> C[Load effective policy]
+    C --> D{Channel and scope permitted?}
+    D -- No --> E[Block and record appropriate reason]
+    D -- Yes --> F[Check actually supported conditions]
+    F --> G{Conditions met?}
+    G -- No --> E
+    G -- Yes --> H[Allow transfer within scope]
+    H --> I[Record metadata and result]
 ~~~
 
-## 12. Bằng chứng, DLP và giới hạn quan sát
+## 12. Evidence, DLP, and observability limits
 
-### 12.1. Không tạo kho secret qua log clipboard
+### 12.1. Do not create a secret store via clipboard logs
 
-Một hệ thống ghi nguyên văn mọi nội dung copy có thể vô tình thu thập mật khẩu, token và dữ liệu nhạy cảm vào nơi có nhiều người đọc.
+A system logging verbatim every copied item can inadvertently collect passwords, tokens, and sensitive data into a place read by many people.
 
-Mặc định nên cân nhắc metadata như:
+By default, consider metadata such as:
 
-- Session ID và request ID.
+- Session ID and request ID.
 - Principal.
-- Chính sách và phiên bản.
-- Chiều truyền.
-- Định dạng và kích thước nếu cần.
-- Cho phép hoặc từ chối.
-- Nhóm lý do.
-- Ngoại lệ liên quan.
+- Policy and version.
+- Transfer direction.
+- Format and size if needed.
+- Allow or deny.
+- Reason category.
+- Related exception.
 
-Không mặc định thay nội dung bằng một bản băm rồi coi như hết rủi ro. Với dữ liệu dễ đoán hoặc ngắn, bản băm cũng có thể tạo khả năng đối chiếu ngoài ý muốn.
+Do not assume replacing content with a hash removes all risk. For predictable or short data, hashes can also enable unintended correlation.
 
-Nếu có nhu cầu xử lý nội dung cho DLP hoặc điều tra, cần xác định mục đích, quyền truy cập, thời gian lưu và cách bảo vệ dữ liệu tương ứng.
+If content processing is required for DLP or investigation, define purpose, access permissions, retention, and corresponding data protections.
 
-### 12.2. Ví dụ sự kiện đã lược bỏ nội dung
+### 12.2. Example of a content-redacted event
 
 ~~~json
 {
@@ -521,67 +521,67 @@ Nếu có nhu cầu xử lý nội dung cho DLP hoặc điều tra, cần xác �
 }
 ~~~
 
-Không ghi một nhãn như “đã kiểm tra không có secret” nếu thực tế hệ thống chỉ chặn theo chiều. Bằng chứng phải phản ánh đúng điều đã được quan sát và thực thi.
+Do not record a label such as “verified free of secrets” if the system actually blocked only by direction. Evidence must accurately reflect what was observed and enforced.
 
-### 12.3. DLP không thay thế quyền và cách ly
+### 12.3. DLP does not replace authorization and isolation
 
-DLP có thể không nhận ra mọi dữ liệu đã biến đổi hoặc mọi secret chưa được biết trước. Nó cũng có thể chặn nhầm dữ liệu hợp lệ.
+DLP may fail to recognize transformed data or unknown secrets. It may also block legitimate data falsely.
 
-Cần có tuyến xử lý phù hợp, không để người dùng tự vô hiệu hóa toàn bộ kiểm soát mỗi khi có một lần chặn nhầm.
+A handling route is needed so users do not disable the entire control every time a false positive occurs.
 
-Tương tự, bản ghi phiên không tự ngăn dữ liệu đi ra. Quan sát, ngăn chặn và xử lý sau sự kiện là các khả năng khác nhau.
+Similarly, session recording does not prevent data from leaving on its own. Observation, prevention, and post-event handling are distinct capabilities.
 
-## 13. Tình huống: nhà cung cấp cần lấy log để chẩn đoán
+## 13. Scenario: vendor needs to retrieve logs for diagnostics
 
-Một kỹ sư nhà cung cấp được duyệt truy cập dịch vụ production qua PAM. Chính sách phiên chặn clipboard hai chiều.
+A vendor engineer is approved to access a production service via PAM. Session policy blocks bidirectional clipboard.
 
-Kỹ sư cần:
+The engineer needs to:
 
-- Đưa mã sự cố vào công cụ quản trị.
-- Lấy một số thông tin chẩn đoán để gửi nhóm hỗ trợ.
-- Thực hiện một tác vụ restart được cho phép.
+- Enter an incident ID into the administrative tool.
+- Retrieve some diagnostic information to send to the support team.
+- Perform an authorized restart task.
 
-Một cách xử lý có kiểm soát:
+A controlled way to handle it:
 
-1. Mã sự cố được nhập qua trường có schema và liên kết phía máy chủ.
-2. Tác vụ restart được thực hiện qua action giới hạn, không cần dán script tùy ý.
-3. Log được chọn trong phạm vi thời gian và tài nguyên cần thiết.
-4. Dữ liệu nhạy cảm được xử lý theo quy trình trước khi xuất.
-5. Bản xuất đi tới nơi nhận đã được phép và gắn với request.
-6. Nếu vẫn cần ngoại lệ clipboard, ngoại lệ được giới hạn đúng phiên, chiều và thời gian theo khả năng thực thi.
-7. Sau công việc, quyền truy cập và ngoại lệ được kết thúc, bằng chứng được đối chiếu.
+1. Incident ID is entered via a schema-validated field with server-side linkage.
+2. Restart task is executed via a bounded action, without pasting arbitrary scripts.
+3. Logs are selected within the needed time window and resource scope.
+4. Sensitive data is processed per procedure before export.
+5. Export goes to an authorized recipient and is linked to the request.
+6. If a clipboard exception is still needed, it is scoped to the exact session, direction, and duration per enforcement capability.
+7. Afterward, access and exceptions terminate, and evidence is reconciled.
 
-Nếu một mật khẩu đã bị copy ra ngoài, xóa clipboard trên PAW không chứng minh kỹ sư không còn bản sao. Cần xử lý credential và các đường sử dụng theo đánh giá sự cố.
+If a password was copied outside, clearing the clipboard on the PAW does not prove the engineer no longer has a copy. Credentials and usage paths must be handled per incident assessment.
 
-Nếu client của nhà cung cấp không thuộc phạm vi tổ chức quản lý, khả năng kiểm soát lịch sử và đồng bộ cục bộ có thể hạn chế. Chính sách phải xét endpoint đầu vào và luồng dữ liệu, không chỉ dựa vào việc phiên đi qua portal.
+If the vendor's client sits outside organization management, control over local history and sync may be limited. Policy must account for the incoming endpoint and data flow, not merely that the session passed through the portal.
 
-## 14. Triển khai và kiểm chứng
+## 14. Rollout and verification
 
-Có thể bắt đầu bằng cách lập bản đồ các luồng clipboard đang được dùng, xác định công việc cần giữ và chuẩn bị luồng thay thế trước khi áp dụng chặn.
+Start by mapping clipboard flows currently in use, identifying needed work, and preparing alternative flows before enforcing blocks.
 
-Cần thử với giao thức, client và ứng dụng thực tế. Một kết quả ở môi trường này không tự đại diện cho mọi đường truy cập khác.
+Test with actual protocols, clients, and applications. A result in one environment does not automatically represent every other access path.
 
-| Ca kiểm thử | Kết quả cần đạt |
+| Test case | Expected result |
 |---|---|
-| Chặn local → remote | Nội dung không được chuyển qua channel bị chặn |
-| Chặn remote → local | Nội dung không được chuyển theo chiều bị chặn |
-| Chỉ cho một chiều | Chiều còn lại vẫn bị chặn |
-| Client tự bật chia sẻ clipboard | Không vượt được chính sách bắt buộc |
-| Nội dung HTML, ảnh hoặc định dạng khác | Xử lý đúng khả năng và chính sách đã công bố |
-| Text chứa dữ liệu nhạy cảm | Không được coi là an toàn chỉ vì là plain text |
-| Copy file hoặc kéo thả | Không bị bỏ sót nếu thuộc phạm vi kiểm soát dữ liệu |
-| Copy nội bộ trong phiên từ xa | Hành vi đúng phạm vi chính sách; không nhầm với redirection |
-| Mở đồng thời nhiều phiên | Không chuyển chéo ngoài ranh giới được phép |
-| Người dùng khác đăng nhập môi trường dùng chung | Không nhận nội dung của phiên trước |
-| Reconnect sau khi chính sách thay đổi | Áp dụng chính sách còn hiệu lực |
-| Ngoại lệ hết hạn trong phiên đang mở | Không tiếp tục truyền theo ngoại lệ cũ ngoài cơ chế đã công bố |
-| Dịch vụ policy hoặc kiểm tra nội dung không khả dụng | Không tự mở clipboard rộng hơn |
-| Credential injection được sử dụng | Kiểm chứng đường bí mật thực tế, không chỉ tên tính năng |
-| Dọn clipboard khi kết thúc | Đúng phạm vi có thể kiểm soát; không tuyên bố xóa mọi bản sao |
-| Lịch sử hoặc đồng bộ clipboard | Được quản lý theo chính sách endpoint |
-| Log, DLP và file chẩn đoán | Không tạo bản sao secret ngoài kiểm soát |
-| Luồng xuất log hoặc nhập tham số thay thế | Đáp ứng công việc mà vẫn giữ ranh giới đã định nghĩa |
+| Block local → remote | Content is not transferred through blocked channel |
+| Block remote → local | Content is not transferred in blocked direction |
+| Allow one direction only | The opposite direction remains blocked |
+| Client enables clipboard sharing itself | Cannot bypass mandatory policy |
+| HTML, images, or other formats | Handled per published capability and policy |
+| Text containing sensitive data | Not treated as safe merely because it is plain text |
+| File copy or drag-and-drop | Not overlooked if within data-control scope |
+| Internal copy within remote session | Behavior matches policy scope; not confused with redirection |
+| Multiple simultaneous sessions | No cross-transfer beyond permitted boundaries |
+| Another user signs into shared environment | Does not receive prior session contents |
+| Reconnect after policy change | Effective policy is applied |
+| Exception expires during active session | Does not continue transferring under old exception beyond published mechanism |
+| Policy or content-inspection service unavailable | Does not widen clipboard by default |
+| Credential injection used | Verify actual secret path, not just feature name |
+| Clipboard cleanup at end | Accurate within controllable scope; does not claim all copies erased |
+| Clipboard history or sync | Managed per endpoint policy |
+| Logs, DLP, and diagnostic files | Do not create uncontrolled copies of secrets |
+| Alternative log export or parameter entry flow | Meets work needs while keeping defined boundaries |
 
-Một bài kiểm thử cần quan sát kết quả chuyển dữ liệu thực tế, không chỉ ảnh chụp một tùy chọn “disabled”. Nếu triển khai không hỗ trợ một ràng buộc, cần mô tả rõ giới hạn và chọn cơ chế khác phù hợp.
+A test must observe actual data-transfer results, not merely a screenshot of a “disabled” option. If an implementation cannot support a constraint, clearly document the limitation and choose another suitable mechanism.
 
-Clipboard control có giá trị khi được gắn với ranh giới tin cậy và nhu cầu công việc cụ thể. Trong PAM, thiết kế tốt quản lý cả dữ liệu đi ra, nội dung đi vào, vòng đời phiên và các đường thay thế; đồng thời tránh tạo thêm bản sao bí mật trong chính hệ thống giám sát.
+Clipboard control has value when tied to trust boundaries and specific work needs. In PAM, a sound design manages outbound data, inbound content, session lifecycle, and alternative paths—while avoiding creating extra copies of secrets inside the monitoring system itself.

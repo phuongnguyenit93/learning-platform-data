@@ -1,136 +1,136 @@
-# Runtime compilation: biên dịch lúc chạy và phòng chống code injection
+# Runtime compilation: compiling at runtime and preventing code injection
 
-## 1. Runtime compilation là gì?
+## 1. What is runtime compilation?
 
-**Runtime compilation** là việc chuyển **mã nguồn, biểu thức hoặc một ngôn ngữ trung gian thành mã/biểu diễn thực thi trong lúc ứng dụng đang chạy**, thay vì chỉ biên dịch toàn bộ chương trình khi build hoặc triển khai. Một ứng dụng có thể làm điều này để hỗ trợ plugin, luật nghiệp vụ, biểu thức tính toán, template động, báo cáo hoặc script do quản trị viên định nghĩa.
+**Runtime compilation** is the conversion of **source code, expressions, or an intermediate language into executable code or an executable representation while the application is running**, rather than compiling the entire program only at build or deployment time. An application may do this to support plugins, business rules, calculated expressions, dynamic templates, reports, or administrator-defined scripts.
 
-Các cơ chế liên quan có thể rất khác nhau:
+The mechanisms involved can vary significantly:
 
-- **Biên dịch mã nguồn:** Java `javax.tools.JavaCompiler`, C# Roslyn, một số trình biên dịch JavaScript/WASM hoặc runtime cho phép biên dịch plugin.
-- **Đánh giá một đoạn mã/biểu thức:** JavaScript `eval`/`Function`, Python `eval`/`exec`/`compile`, scripting engine, dynamic expression evaluator.
-- **Nạp mã đã biên dịch:** class loader, dynamic module import hoặc plugin loader.
-- **Biên dịch một DSL (domain-specific language):** parser chuyển bộ lọc/luật nghiệp vụ thành AST, bytecode hoặc một chương trình nội bộ.
+- **Compiling source code:** Java `javax.tools.JavaCompiler`, C# Roslyn, certain JavaScript/WASM compilers, or runtimes supporting plugin compilation.
+- **Evaluating a snippet/expression:** JavaScript `eval`/`Function`, Python `eval`/`exec`/`compile`, scripting engines, dynamic expression evaluators.
+- **Loading compiled code:** class loaders, dynamic module imports, or plugin loaders.
+- **Compiling a DSL (domain-specific language):** parsers translating filters/business rules into ASTs, bytecode, or an internal program.
 
-Những cơ chế này **không có mức rủi ro giống nhau**. Một chương trình JIT tự biên dịch code đã được nhà phát triển viết và kiểm soát **không mặc nhiên là code injection**. Rủi ro xuất hiện khi **dữ liệu từ nguồn ít tin cậy trở thành mã nguồn, biểu thức điều khiển, đường dẫn/module hoặc lựa chọn có thể làm thay đổi quyền thực thi**.
+These mechanisms **do not carry the same risk level**. A JIT compiler compiling code written and controlled by developers **is not by default code injection**. Risk appears when **data from a low-trust source becomes source code, control expressions, paths/modules, or choices capable of altering execution privileges**.
 
-Trong chương **Code injection** của mô-đun **Injection Prevention**, mục tiêu là nhận diện ranh giới **data → source code → compiler/evaluator/loader → quyền thực thi**. Đây là cùng nguyên lý với SQL, NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection: dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hay cú pháp có hiệu lực. Tuy nhiên, phòng vệ phải đúng **ngữ cảnh của sink**; không thể dùng SQL escaping hay HTML encoding để “bảo vệ” một JavaScript compiler.
+Within the **Code injection** chapter of the **Injection Prevention** module, the goal is to identify the boundary **data → source code → compiler/evaluator/loader → execution privileges**. This follows the same principle as SQL, NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection: untrusted data is interpreted as commands, queries, or active syntax. However, defenses must fit the **context of the sink**; you cannot use SQL escaping or HTML encoding to "protect" a JavaScript compiler.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Phân biệt runtime compilation, dynamic evaluation, class loading và JIT thông thường.
-2. Tìm được điểm code injection khi ghép input thành source string hoặc cho caller gửi đoạn mã hoàn chỉnh.
-3. Hiểu vì sao **compile thành công**, kiểu dữ liệu `string`, regex kiểm tra ký tự hay sandbox đơn giản **không chứng minh mã an toàn**.
-4. Ưu tiên chuyển yêu cầu thành **dữ liệu có schema**, enum/allowlist, hàm đã biên dịch sẵn hoặc một DSL bị giới hạn.
-5. Xác định trường hợp thật sự phải chạy mã không tin cậy và thiết kế **isolation, cấp quyền, quota và quan sát** thích hợp.
-6. Viết kiểm thử bảo đảm input không đi vào code template, compiler option, plugin loader hoặc eval sink ngoài chính sách.
+1. Distinguish runtime compilation, dynamic evaluation, class loading, and normal JIT compilation.
+2. Spot code injection points where input is concatenated into source strings or callers submit complete code snippets.
+3. Understand why **successful compilation**, the `string` data type, character-checking regexes, or simple sandboxes **do not prove code is safe**.
+4. Prefer turning requirements into **schema-backed data**, enums/allowlists, pre-compiled functions, or a restricted DSL.
+5. Identify cases where running untrusted code is genuinely required and design appropriate **isolation, authorization, quotas, and observability**.
+6. Write tests ensuring input does not enter code templates, compiler options, plugin loaders, or eval sinks outside policy.
 
-## 2. Ranh giới tin cậy của một hệ thống biên dịch động
+## 2. Trust boundaries of a dynamic compilation system
 
-Một luồng không an toàn thường bắt đầu từ nhu cầu “cấu hình linh hoạt”: người dùng nhập một biểu thức, backend nối nó vào source, biên dịch rồi gọi kết quả dưới quyền service.
+An unsafe flow often begins with a need for "flexible configuration": a user enters an expression, the backend concatenates it into source, compiles it, and invokes the result under service privileges.
 
 ```mermaid
 flowchart TD
-    A["HTTP/JSON/file/config từ nguồn ít tin cậy"] --> B{"Nguồn input được sử dụng thế nào?"}
-    B -->|"Nối thành source / script"| C["Compiler / eval / loader"]
-    C --> D["Code có quyền của service"]
-    D --> E["File, mạng, dữ liệu, secret, tài nguyên"]
-    B -->|"Validate schema / enum"| F["Hàm/AST đã được cho phép"]
-    F --> G["Thực thi nghiệp vụ có giới hạn"]
+    A["HTTP/JSON/file/config from low-trust source"] --> B{"How is the input used?"}
+    B -->|"Concatenated into source / script"| C["Compiler / eval / loader"]
+    C --> D["Code has service privileges"]
+    D --> E["Files, network, data, secrets, resources"]
+    B -->|"Validate schema / enum"| F["Permitted function/AST"]
+    F --> G["Bounded business execution"]
     G --> H["Authorization + quota + output encoding"]
 ```
 
-Từng giai đoạn có rủi ro riêng:
+Each stage carries distinct risks:
 
-| Giai đoạn | Ví dụ | Rủi ro cần đánh giá |
+| Stage | Examples | Risks to evaluate |
 | --- | --- | --- |
-| Nhận đầu vào | JSON `formula`, file script, plugin URL | Người gửi có quyền xác định loại chương trình nào? |
-| Tạo source | Ghép chuỗi vào JavaScript/Python/C# | Input thoát khỏi vị trí literal hoặc thay đổi biểu thức. |
-| Compile/parse | `JavaCompiler`, Roslyn, scripting compiler | Lỗi compiler, tài nguyên, annotation processor/plugin/hook nếu được bật. |
-| Nạp module | Class loader, dynamic import, assembly load | Chạy static initializer, module top-level code, hook khi load. |
-| Evaluate/execute | `eval`, `exec`, gọi function đã compile | Đọc/ghi dữ liệu, gọi OS/network, truy cập secret, gây DoS. |
-| Trả kết quả | XML/HTML/JSON/template/log | Tiếp tục gây injection tại output sink khác nếu xử lý sai. |
+| Receiving input | JSON `formula`, script file, plugin URL | Does the sender have the right to determine what kind of program runs? |
+| Building source | String concatenation into JavaScript/Python/C# | Input escapes literal position or alters the expression. |
+| Compile/parse | `JavaCompiler`, Roslyn, scripting compiler | Compiler bugs, resource exhaustion, annotation processors/plugins/hooks if enabled. |
+| Loading module | Class loader, dynamic import, assembly load | Runs static initializers, module top-level code, load-time hooks. |
+| Evaluate/execute | `eval`, `exec`, invoking compiled function | Reads/writes data, calls OS/network, accesses secrets, causes DoS. |
+| Returning results | XML/HTML/JSON/template/log | May cause injection at another output sink if handled improperly. |
 
-**Điểm quan trọng:** “Biên dịch” và “thực thi” là hai hành động khác nhau về mặt khái niệm, nhưng **biên dịch không đồng nghĩa vô hại**. Một số toolchain có plugin, annotation processor, macro hoặc build hook được chạy **ngay trong giai đoạn compile**. Ngoài ra, compiler nhận dữ liệu lớn có thể tiêu tốn CPU/RAM dù kết quả không bao giờ được thực thi.
+**Key point:** "Compiling" and "executing" are conceptually two different actions, yet **compiling does not equal harmless**. Some toolchains have plugins, annotation processors, macros, or build hooks that execute **during the compilation phase itself**. Furthermore, a compiler fed huge input can consume CPU/RAM even if the result is never executed.
 
-## 3. Các anti-pattern điển hình
+## 3. Typical anti-patterns
 
-### 3.1. JavaScript: nối biểu thức rồi tạo function
+### 3.1. JavaScript: concatenating expressions to create functions
 
 ```js
-// KHÔNG AN TOÀN — minh họa anti-pattern, không dùng cho production.
+// UNSAFE — anti-pattern illustration, do not use in production.
 function unsafeCalculate(rawExpression) {
   const fn = new Function("price", "return (" + rawExpression + ");");
   return fn(100);
 }
 ```
 
-Nếu API dự định cho nhập một phép tính giá, chuỗi `rawExpression` đã đi thẳng vào **JavaScript source code**. Caller không còn chỉ cung cấp một giá trị; họ đang được chọn **chương trình** mà `Function` biên dịch. Cơ chế tương tự xảy ra khi dùng `eval` hoặc đưa chuỗi vào một evaluator có quyền truy cập quá rộng.
+If the API is intended to accept a pricing calculation, `rawExpression` has gone straight into **JavaScript source code**. The caller is no longer supplying only a value; they are choosing the **program** that `Function` compiles. A similar mechanism happens when using `eval` or passing strings into an evaluator with overly broad access.
 
-Không có bảo đảm an toàn chỉ vì đầu vào không chứa dấu chấm phẩy hoặc chỉ dài 100 ký tự. Một biểu thức hợp lệ vẫn có thể truy cập những API mà ngữ cảnh thực thi phơi bày.
+There is no guarantee of safety just because input lacks semicolons or is only 100 characters long. A valid expression can still access any APIs exposed by the execution context.
 
-### 3.2. Python: `compile` rồi `eval`/`exec`
+### 3.2. Python: `compile` then `eval`/`exec`
 
 ```python
-# KHÔNG AN TOÀN — ví dụ về trust boundary bị phá vỡ.
+# UNSAFE — example of a broken trust boundary.
 def unsafe_rule_check(raw_rule: str, price: float) -> bool:
     program = compile(raw_rule, "<user-rule>", "eval")
     return bool(eval(program, {"price": price}))
 ```
 
-`compile` biến chuỗi thành code object; `eval` thực sự đánh giá code đó. Ở một môi trường Python, tên và đối tượng có thể được truy cập theo global/local/builtins mà evaluator cung cấp; cố giảm namespace theo cách ngây thơ **không phải sandbox đáng tin cậy**. Với `exec`, người dùng còn có thể đưa vào nhiều statement, tùy mode và ngữ cảnh.
+`compile` turns a string into a code object; `eval` actually evaluates that code. In a Python environment, names and objects can be accessed according to the globals/locals/builtins provided by the evaluator; naively attempting to shrink the namespace **is not a reliable sandbox**. With `exec`, users can also supply multiple statements, depending on mode and context.
 
-**Không nên coi việc gán `{"price": price}` vào globals hoặc xóa vài builtins là ranh giới bảo mật.** Muốn nhận luật nghiệp vụ, hãy dùng DSL đã giới hạn hoặc tính năng lập trình có isolation thực sự.
+**Do not treat setting `{"price": price}` in globals or removing a few builtins as a security boundary.** To accept business rules, use a restricted DSL or a programming feature with true isolation.
 
-### 3.3. Java: client được cung cấp source cho `JavaCompiler`
+### 3.3. Java: client supplies source to `JavaCompiler`
 
 ```java
-// KHÔNG AN TOÀN — mô hình thiết kế cần tránh.
-// userSource lấy từ HTTP/file ít tin cậy.
+// UNSAFE — design pattern to avoid.
+// userSource comes from low-trust HTTP/file.
 String userSource = requestBody.get("source");
 
-// Nếu đưa userSource cho JavaCompiler và nạp/chạy class tạo ra,
-// ứng dụng đã trao khả năng viết chương trình Java cho người gửi.
-// Biên dịch qua javax.tools không biến source không tin cậy thành an toàn.
+// If userSource is given to JavaCompiler and the generated class is loaded/run,
+// the application has granted the ability to write Java programs to the sender.
+// Compiling via javax.tools does not make untrusted source safe.
 ```
 
-Ngoài code được thực thi sau khi nạp, **javac có thể chạy annotation processor** trong quá trình compilation nếu cấu hình cho phép. Đây là lý do không được chỉ nói “sẽ compile thử, nếu thành công thì chạy”. Việc vô hiệu hóa annotation processing giảm một bề mặt cụ thể, **không biến compiler thành sandbox** và không giải quyết việc thực thi lớp do caller viết.
+Beyond code executed after loading, **javac can run annotation processors** during compilation if configuration permits. This is why you must never say "we will try compiling it, and if it succeeds, run it." Disabling annotation processing reduces one specific surface, **does not sandbox the compiler**, and does not address execution of caller-written classes.
 
-### 3.4. Template có vẻ cố định nhưng nội suy dữ liệu thành code
+### 3.4. Seemingly fixed templates interpolating data into code
 
 ```js
-// KHÔNG AN TOÀN: userName bị ghép vào source literal.
+// UNSAFE: userName is concatenated into a source literal.
 const generatedSource =
   "function greet(){ return 'Hello " + userName + "'; }";
 const greet = new Function(generatedSource + "; return greet;")();
 ```
 
-Một chuỗi có dấu nháy hoặc cú pháp phù hợp có thể làm vỡ ranh giới literal, khiến parser diễn giải source mới. Đừng chuyển vấn đề từ `eval(userInput)` sang `eval("prefix" + userInput + "suffix")` rồi gọi đó là an toàn.
+A string with quotes or suitable syntax can break the literal boundary, causing the parser to interpret new source. Do not shift the problem from `eval(userInput)` to `eval("prefix" + userInput + "suffix")` and call it safe.
 
-Nếu đầu vào chỉ là **tên**, nó phải được truyền thành một **giá trị cho function**, không bao giờ được viết vào source.
+If the input is only a **name**, it must be passed as a **value to a function**, never written into source code.
 
-## 4. Khi nào runtime compilation là hợp lệ?
+## 4. When is runtime compilation legitimate?
 
-Runtime compilation không tự là một lỗ hổng. Hãy phân loại nguồn code và mục đích:
+Runtime compilation is not inherently a vulnerability. Classify the code source and purpose:
 
-| Tình huống | Nguồn chương trình | Hướng triển khai |
+| Scenario | Program origin | Implementation approach |
 | --- | --- | --- |
-| JIT của VM/runtime | Code của ứng dụng đã triển khai | Quản lý dependency, cập nhật runtime và quyền; không gán là injection mặc định. |
-| Biên dịch template server cố định | Source do developer kiểm soát | Kiểm soát pipeline, source path, plugin/processor và đầu ra. |
-| Chọn hàm tính phí | Enum từ API | Gọi hàm đã biên dịch sẵn; **không cần compile** theo request. |
-| Biểu thức báo cáo hạn chế | Data fields/operations có schema | Parser/AST/DSL với allowlist và giới hạn độ phức tạp. |
-| Plugin nội bộ | Artifact do pipeline đáng tin cung cấp | Xác minh provenance, chữ ký/kiểm soát phát hành, policy cấp quyền. |
-| Script do người dùng tự viết | Source không tin cậy theo thiết kế sản phẩm | Xem đây là tính năng **thực thi code của user**; phải cô lập và cấp quyền riêng. |
-| Upload file mã nguồn để chấm bài | Source không tin cậy | Isolated worker/container/microVM, giới hạn CPU/RAM/PID/FS/network và dữ liệu. |
+| VM/runtime JIT | Deployed application code | Manage dependencies, runtime updates, and privileges; not flagged as injection by default. |
+| Compiling fixed server templates | Developer-controlled source | Control pipeline, source paths, plugins/processors, and output. |
+| Selecting fee-calculation function | API enum | Call pre-compiled function; **no need to compile** per request. |
+| Restricted report expressions | Schema-backed data fields/operations | Parser/AST/DSL with allowlist and complexity limits. |
+| Internal plugins | Artifact supplied by trusted pipeline | Verify provenance, signatures/release controls, permission policy. |
+| User-written scripts | Untrusted source by product design | Treat as **user code execution** feature; must isolate and enforce separate permissions. |
+| Uploading source files for grading | Untrusted source | Isolated worker/container/microVM, limits on CPU/RAM/PID/FS/network and data. |
 
-Một API bán hàng chỉ cần tính giảm giá không nên nhận `javaSource` hoặc `javascriptFormula`. “Cho phép nhập code” là quyết định về **quyền thực thi**, không phải chỉ là chi tiết triển khai thuận tiện.
+A sales API that only needs to compute discounts should not accept `javaSource` or `javascriptFormula`. "Allowing code input" is a decision about **execution privilege**, not merely a convenient implementation detail.
 
-## 5. Phòng vệ ưu tiên: không compile dữ liệu từ client
+## 5. Priority defense: never compile client data
 
-### 5.1. Ánh xạ enum đến hàm đã biên dịch sẵn
+### 5.1. Mapping enums to pre-compiled functions
 
-Giả sử API hỗ trợ hai cách tính giá cuối cùng: `standard` và `member`. Thay vì biên dịch biểu thức do caller gửi, backend chỉ nhận tên chính sách, giá đầu vào và thực hiện logic cố định:
+Suppose an API supports two ways to calculate a final price: `standard` and `member`. Instead of compiling caller-sent expressions, the backend only accepts the policy name and input price and executes fixed logic:
 
 ```java
 import java.math.BigDecimal;
@@ -168,22 +168,22 @@ public final class PricePolicy {
 }
 ```
 
-**Vì sao an toàn hơn:**
+**Why this is safer:**
 
-1. Input `rawPolicy` chỉ chọn **một key trong map** của server; nó không được biên dịch thành Java source.
-2. Các function đã có trong binary được kiểm thử, versioned và triển khai theo quy trình phát hành thông thường.
-3. `amount` là một giá trị số được kiểm tra; ở HTTP boundary cần parser/schema nghiêm ngặt cho kiểu số và kích thước.
-4. Quyền dùng chính sách `member` được xác minh **độc lập với việc policy có tồn tại**.
-5. Không phát sinh class loading động, compiler options hay output bytecode từ request.
+1. `rawPolicy` input only selects **a key in a server map**; it is not compiled into Java source.
+2. Functions already exist in the compiled binary, tested, versioned, and deployed via standard release processes.
+3. `amount` is a validated numeric value; at the HTTP boundary, strict parsing/schema checks for numeric type and size are still needed.
+4. Permission to use the `member` policy is verified **independently of whether the policy exists**.
+5. No dynamic class loading, compiler options, or bytecode output arise from requests.
 
-Nếu policy phức tạp hơn, vẫn có thể dùng `Strategy`, rule table, state machine hoặc decision table thay vì cho client viết chương trình.
+If policies grow more complex, you can still use `Strategy`, rule tables, state machines, or decision tables rather than letting clients write programs.
 
-### 5.2. Khi nào dùng một template cố định?
+### 5.2. When to use a fixed template?
 
-Có thể compile một template hoàn toàn do **developer/server kiểm soát**, sau đó truyền dữ liệu qua API thực thi. Ví dụ JavaScript:
+You can compile a template fully controlled by the **developer/server**, then pass data through the execution API. JavaScript example:
 
 ```js
-// Function được viết sẵn, không được tạo từ user input.
+// Pre-written function, not constructed from user input.
 function greet(userName) {
   return "Hello " + userName;
 }
@@ -192,15 +192,15 @@ const userName = validatedNameFromRequest;
 const message = greet(userName);
 ```
 
-Nếu một engine thực sự đòi compile template tại runtime, hãy giữ **toàn bộ source template** cố định/trusted, còn giá trị input ở một **tham số dữ liệu** hoặc môi trường thực thi có kiểu rõ ràng. Không sửa template bằng cách nối raw string, thay thế regex hoặc chèn một “đoạn code nhỏ” từ request.
+If an engine genuinely requires compiling templates at runtime, keep the **entire template source** fixed/trusted, while input values stay in a **data parameter** or strongly typed execution environment. Never modify templates via raw string concatenation, regex replacement, or inserting a "small code snippet" from a request.
 
-## 6. DSL có kiểm soát: chuyển ý định thành dữ liệu có schema
+## 6. Controlled DSLs: turning intent into schema-backed data
 
-Nhiều tính năng được quảng cáo là “custom code” thực chất chỉ cần **bộ lọc, phép so sánh, phép tính hoặc một tập hành động được cho phép**. Trong trường hợp này, định nghĩa một **DSL có cấu trúc** thay vì cho caller viết source JavaScript/Python.
+Many features marketed as "custom code" actually only need **filters, comparisons, calculations, or a permitted set of actions**. In this case, define a **structured DSL** instead of letting callers write JavaScript/Python source.
 
-### 6.1. Mô hình dữ liệu thay thế expression tự do
+### 6.1. Data model replacing free-form expressions
 
-Thay vì nhận:
+Instead of accepting:
 
 ```json
 {
@@ -208,7 +208,7 @@ Thay vì nhận:
 }
 ```
 
-Hãy nhận một dạng cấu trúc do API quy định:
+Accept an API-specified structured form:
 
 ```json
 {
@@ -218,7 +218,7 @@ Hãy nhận một dạng cấu trúc do API quy định:
 }
 ```
 
-Tên field, toán tử và kiểu value đều có thể được kiểm tra tại runtime. Ví dụ TypeScript/Zod:
+Field names, operators, and value types can all be checked at runtime. TypeScript/Zod example:
 
 ```ts
 import { z } from "zod";
@@ -256,39 +256,39 @@ export function matchesOrderRule(
 }
 ```
 
-`ruleSchema` chỉ chấp nhận **hai loại thao tác cụ thể**; không có `eval`, `new Function` hoặc quyền chọn property/path tùy ý. Những phép toán dùng `order` cũng phải được phân quyền và đọc từ nguồn dữ liệu đúng tenant.
+`ruleSchema` accepts only **two specific operation types**; there is no `eval`, `new Function`, or arbitrary property/path selection. Operations using `order` must also be authorized and read from the correct tenant's data source.
 
-**Đây không phải một compiler tổng quát**. Nó là interpreter/dispatcher cho một tập nghiệp vụ nhỏ. Chính việc giảm ngôn ngữ về một tập thao tác đã duyệt tạo nên ranh giới bảo mật rõ hơn.
+**This is not a general-purpose compiler**. It is an interpreter/dispatcher for a small business set. Reducing the language down to an approved set of operations establishes a much clearer security boundary.
 
-### 6.2. Nếu cần DSL lớn: parser → AST → validator → evaluator
+### 6.2. If a larger DSL is needed: parser → AST → validator → evaluator
 
 ```mermaid
 flowchart LR
-    A["Input DSL / structured JSON"] --> B["Parser với grammar cố định"]
-    B --> C["AST đã được kiểu hóa"]
+    A["DSL / structured JSON input"] --> B["Parser with fixed grammar"]
+    B --> C["Typed AST"]
     C --> D["Semantic validation + allowlist"]
     D --> E["Authorization + complexity budget"]
-    E --> F["Interpreter / code generator tin cậy"]
-    F --> G["Kết quả có giới hạn"]
+    E --> F["Trusted interpreter / code generator"]
+    F --> G["Bounded result"]
 ```
 
-Một DSL cần các đặc tính rõ ràng:
+A DSL requires explicit properties:
 
-- **Grammar hẹp:** chỉ những toán tử/field/hàm cần cho nghiệp vụ.
-- **AST có kiểu:** không nhận một node `RawCode`, `RawExpression` hay tên hàm bất kỳ từ client.
-- **Semantic validation:** mỗi toán tử chỉ được áp dụng cho field và kiểu value phù hợp.
-- **Giới hạn độ phức tạp:** số node, độ sâu, số vòng lặp/đệ quy, độ lớn số, số trường và chi phí đánh giá.
-- **Không có quyền phụ:** không cung cấp file I/O, network, reflection, import, process spawn hoặc động tác ghi dữ liệu nếu nghiệp vụ không cần.
-- **Authorization trên dữ liệu:** user chỉ đánh giá biểu thức trên record/field mình được phép xem.
-- **Không tự nới ngôn ngữ:** mỗi khả năng mới của grammar phải qua review như thêm một API có quyền.
+- **Narrow grammar:** only operators/fields/functions required for business needs.
+- **Typed AST:** never accept a `RawCode`, `RawExpression`, or arbitrary client-supplied function-name node.
+- **Semantic validation:** each operator applies only to compatible fields and value types.
+- **Complexity limits:** node count, depth, loops/recursion count, number magnitude, field count, and evaluation cost.
+- **No extra privileges:** do not provide file I/O, network, reflection, imports, process spawning, or data writes unless required by business logic.
+- **Data authorization:** users evaluate expressions only over records/fields they are permitted to view.
+- **No silent language expansion:** every new grammar capability must undergo review like adding a privileged API.
 
-Nếu DSL được compile sang bytecode hoặc SQL, compiler vẫn phải chỉ tạo mã từ **AST đã được xác minh** và phân biệt các data values với code. Không lấy lại source raw của client rồi nội suy vào các template code sau validation.
+If the DSL compiles to bytecode or SQL, the compiler must still generate code only from the **verified AST** and separate data values from code. Never take raw client source again and interpolate it into code templates after validation.
 
-## 7. JavaCompiler: biên dịch nguồn do server kiểm soát
+## 7. JavaCompiler: compiling server-controlled sources
 
-Một số ứng dụng Java thực sự cần biên dịch code phát hành theo yêu cầu. **`javax.tools.JavaCompiler` không phải cơ chế sandbox**; nó là một compiler API. Vì vậy chỉ nên dùng với nguồn và cấu hình **đáng tin cậy** ở ngay ngữ cảnh ứng dụng hiện tại.
+Some Java applications genuinely need on-demand compilation of released code. **`javax.tools.JavaCompiler` is not a sandbox mechanism**; it is a compiler API. Therefore, it should only be used with **trusted** sources and configurations within the current application context.
 
-Ví dụ rút gọn biên dịch một file Java đã được build pipeline/phía server xác minh. **Không có dữ liệu request trong source hoặc compiler options**:
+Abbreviated example compiling a Java file already verified by the build pipeline/server side. **No request data appears in source or compiler options**:
 
 ```java
 import java.nio.file.Path;
@@ -307,10 +307,10 @@ public final class TrustedRuntimeCompile {
             throw new IllegalStateException("JDK compiler unavailable");
         }
 
-        // Những path trên do server quản lý và không được user ghi đè.
+        // The paths above are server-managed and cannot be overwritten by users.
         int exitCode = compiler.run(
             null, null, null,
-            "-proc:none", // Không chạy annotation processors.
+            "-proc:none", // Do not run annotation processors.
             "-d", outputDir.toString(),
             source.toString()
         );
@@ -318,208 +318,208 @@ public final class TrustedRuntimeCompile {
             throw new IllegalStateException("Compilation failed");
         }
 
-        // Chưa nạp hoặc gọi class; đó là một quyết định tin cậy riêng.
+        // Class not yet loaded or invoked; that is a separate trust decision.
     }
 }
 ```
 
-Cần làm rõ các giới hạn của ví dụ:
+Limitations of the example to clarify:
 
-1. `getSystemJavaCompiler()` thường cần môi trường JDK có compiler; không phải mọi runtime Java đều có.
-2. `-proc:none` ngăn annotation processing ở javac theo tùy chọn này, giảm một lớp execution tại compile-time. Nó **không sandbox hóa compiler**, không hạn chế việc một class được nạp/chạy sau đó làm gì.
-3. `source` và `outputDir` phải là đường dẫn do server kiểm soát, **không chỉ là chuỗi path đã qua regex**. Tạo trước output directory với quyền phù hợp và ngăn thay thế file/symlink ngoài ý muốn.
-4. Classpath, module path, compiler plugin, annotation processor, environment và các artifact phụ thuộc đều cần policy. Ví dụ ngắn không hiện thực hóa toàn bộ policy đó.
-5. `JavaCompiler.run` thực hiện công việc trong quá trình của ứng dụng và **không có deadline hủy an toàn tự động**. Nếu source ít tin cậy, cần chuyển compilation sang một worker cô lập, giới hạn tài nguyên — và vẫn **không được** xem việc compile thành công là quyền chạy code đó.
-6. Việc load class Java có thể kích hoạt logic khởi tạo tại thời điểm sử dụng; chạy một method của class được tạo là **thực thi code**, không phải thao tác đọc dữ liệu.
+1. `getSystemJavaCompiler()` typically requires a JDK environment with a compiler; not every Java runtime has one.
+2. `-proc:none` prevents annotation processing in javac via this option, reducing one layer of compile-time execution. It **does not sandbox the compiler**, nor restrict what a loaded/executed class can do afterward.
+3. `source` and `outputDir` must be server-controlled paths, **not just path strings checked by regex**. Pre-create the output directory with appropriate permissions and prevent unintended file/symlink substitution.
+4. Classpath, module path, compiler plugins, annotation processors, environment, and dependent artifacts all require policies. The short example does not implement that entire policy.
+5. `JavaCompiler.run` performs work inside the application process and **has no automatic safe cancellation deadline**. If the source is low-trust, move compilation to an isolated, resource-limited worker—and still **must not** treat successful compilation as permission to run that code.
+6. Loading a Java class can trigger initialization logic at time of use; running a method of the generated class is **code execution**, not a data-read operation.
 
-**Quy tắc:** không thay source cố định bằng `sourceFromRequest` chỉ vì đã bật `-proc:none`, đã hạn chế classpath hoặc đã kiểm tra vài từ khóa. Nếu chức năng cho phép người dùng nộp chương trình Java, đó là một hệ thống chạy **untrusted code** cần kiến trúc cô lập chuyên dụng.
+**Rule:** do not swap fixed source for `sourceFromRequest` merely because `-proc:none` is enabled, the classpath is restricted, or a few keywords were checked. If a feature allows users to submit Java programs, that is an **untrusted code** execution system requiring a dedicated isolation architecture.
 
-## 8. Những ranh giới phụ khi tạo và nạp code
+## 8. Secondary boundaries when generating and loading code
 
-### 8.1. Source không phải là sink duy nhất
+### 8.1. Source is not the only sink
 
-Một hệ thống runtime compilation thường cho phép chỉ định compiler options, path, module name và classpath. Đây cũng là đầu vào nhạy cảm:
+A runtime compilation system often allows specifying compiler options, paths, module names, and classpaths. These are also sensitive inputs:
 
-| Đầu vào ảnh hưởng trình biên dịch | Nguy cơ | Biện pháp phù hợp |
+| Input affecting compiler | Risk | Appropriate measure |
 | --- | --- | --- |
-| Source code / expression | Code injection hoặc chạy chương trình ngoài quyền | Chỉ source tin cậy hoặc isolate theo mô hình untrusted-code execution |
-| Compiler options | Bật processor/plugin, thay output, đổi classpath | Tập option server cố định, policy theo phiên bản compiler |
-| Classpath/module path | Nạp dependency hoặc class do attacker kiểm soát | Artifact registry đáng tin, path cố định, kiểm tra provenance |
-| Annotation processor / macro / plugin | **Code chạy trong lúc compile** | Tắt nếu không cần; nếu cần thì chỉ dùng processor/plugin đáng tin |
-| Source/output folder | Ghi/đọc ngoài vùng cho phép, symlink/TOCTOU | Workspace riêng, quyền filesystem tối thiểu |
-| Class name / package / module | Trỏ tới type không dự kiến, trùng tên | Mapping và namespace do server kiểm soát |
-| Dynamic import / class loader | Thực thi module top-level/static initialization | Chỉ load artifact đã duyệt; coi load là ranh giới thực thi |
-| Error/diagnostic output | Lộ path, source, secret hoặc gây log injection | Chỉ trả mã lỗi phù hợp; log có redaction/quota |
+| Source code / expression | Code injection or running unauthorized programs | Trusted source only or isolate per untrusted-code execution model |
+| Compiler options | Enable processors/plugins, alter output, change classpath | Fixed server option set, policy per compiler version |
+| Classpath/module path | Load attacker-controlled dependencies or classes | Trusted artifact registry, fixed paths, provenance checks |
+| Annotation processor / macro / plugin | **Code runs during compile time** | Disable if unneeded; if needed, use only trusted processors/plugins |
+| Source/output folder | Read/write outside allowed area, symlinks/TOCTOU | Dedicated workspace, minimal filesystem permissions |
+| Class name / package / module | Point to unintended types, name collisions | Server-controlled mappings and namespaces |
+| Dynamic import / class loader | Execute module top-level / static initialization | Load only approved artifacts; treat load as an execution boundary |
+| Error/diagnostic output | Leak paths, source, secrets, or cause log injection | Return only appropriate error codes; redact/cap logs |
 
-**Không bao giờ lấy đường dẫn compiler, plugin hay source từ một trường HTTP chỉ vì nó là string hợp lệ về cú pháp.** Validation kiểu giúp ngăn input sai, còn quyền chọn chương trình và tài nguyên phải do server quản lý.
+**Never take compiler paths, plugins, or source from an HTTP field merely because it is a syntactically valid string.** Type validation prevents malformed input, while program and resource selection must be managed by the server.
 
-### 8.2. Không lẫn runtime compilation với template/rendering
+### 8.2. Do not confuse runtime compilation with template/rendering
 
-Một template engine, biểu thức OGNL/SpEL/MVEL, query DSL hoặc engine XSLT có thể parse và đánh giá cú pháp riêng. Không phải công cụ nào trong số đó cũng là compiler của ngôn ngữ đa dụng, nhưng nếu input được đưa vào **vị trí biểu thức có quyền**, rủi ro vẫn là injection theo ngữ cảnh.
+A template engine, OGNL/SpEL/MVEL expression, query DSL, or XSLT engine can parse and evaluate its own syntax. Not all of these tools are compilers for general-purpose languages, yet if input is placed into a **privileged expression position**, the risk remains contextual injection.
 
-Ví dụ một cấu hình giao diện cần chèn tên khách hàng:
+Example—a UI configuration needing to insert a customer name:
 
-- **Đúng:** truyền `customerName` như data variable để template renderer thực hiện output encoding.
-- **Sai:** nối `customerName` vào *template source* rồi dùng engine có khả năng thực thi biểu thức hoặc gọi method.
-- **Sai ở sink khác:** đã bind data đúng nhưng lại chèn HTML output vào DOM bằng một API không an toàn.
+- **Correct:** pass `customerName` as a data variable so the template renderer performs output encoding.
+- **Wrong:** concatenate `customerName` into *template source* and use an engine capable of evaluating expressions or calling methods.
+- **Wrong at another sink:** bind data properly but insert HTML output into the DOM via an unsafe API.
 
-Cần biết **expression engine thực sự cho phép gọi những hàm và đối tượng nào**. Không giả định escape dấu `{`, `}`, `$` hoặc dấu nháy sẽ đủ bảo vệ mọi DSL.
+You must know **which functions and objects the expression engine actually permits calling**. Do not assume escaping `{`, `}`, `$`, or quotes suffices to protect every DSL.
 
-### 8.3. “Chặn từ khóa nguy hiểm” không tạo sandbox
+### 8.3. "Blocking dangerous keywords" does not create a sandbox
 
-Chặn `import`, `require`, `exec`, `open` hay một vài method name bằng regex không đáng tin cậy: ngôn ngữ có alias, cú pháp tương đương, object graph, Unicode, reflection hoặc nhiều đường gọi API khác. Một chương trình vẫn có thể gây vòng lặp vô hạn hoặc tạo dữ liệu quá lớn mà không cần dùng bất kỳ tên hàm bị cấm nào.
+Blocking `import`, `require`, `exec`, `open`, or a few method names via regex is unreliable: languages have aliases, equivalent syntax, object graphs, Unicode, reflection, or alternative API call paths. A program can also trigger an infinite loop or allocate huge data without using any banned function name.
 
-**Xây allowlist về tính năng** mạnh hơn blacklist về chuỗi ký tự. Với code đa dụng do user viết, dùng **isolation bằng quyền và tài nguyên**, không chỉ lọc source.
+**Building a feature allowlist** is stronger than character-string blacklists. For user-written general-purpose code, use **privilege and resource isolation**, not source filtering alone.
 
-## 9. Nếu bắt buộc chạy code do người dùng viết: thiết kế isolation
+## 9. If user-written code must run: designing isolation
 
-Một sản phẩm như online judge, notebook, plugin marketplace hoặc công cụ tự động hóa có thể **cố ý** cho người dùng nộp code. Đây không còn là “làm sao escape input để tránh code injection”, mà là **thực thi chương trình không tin cậy theo mô hình quyền đã định nghĩa**.
+Products such as online judges, notebooks, plugin marketplaces, or automation tools may **intentionally** let users submit code. This is no longer "how to escape input to avoid code injection," but rather **executing untrusted programs under a defined privilege model**.
 
-Một kiến trúc tham khảo:
+A reference architecture:
 
 ```mermaid
 flowchart TD
-    A["User gửi source"] --> B["Authentication / quota / size limit"]
-    B --> C["Job queue có giới hạn"]
-    C --> D["Worker cô lập, không có secret"]
-    D --> E["Compile trong isolation"]
-    E --> F{"Compile thành công?"}
-    F -->|"Không"| G["Chẩn đoán đã lọc + output cap"]
-    F -->|"Có"| H["Thực thi trong isolation + deadline"]
-    H --> I["Thu hồi toàn bộ sandbox / cleanup"]
+    A["User submits source"] --> B["Authentication / quota / size limit"]
+    B --> C["Bounded job queue"]
+    C --> D["Isolated worker, no secrets"]
+    D --> E["Compile inside isolation"]
+    E --> F{"Compile succeeded?"}
+    F -->|"No"| G["Filtered diagnostics + output cap"]
+    F -->|"Yes"| H["Execute inside isolation + deadline"]
+    H --> I["Teardown entire sandbox / cleanup"]
     G --> I
-    I --> J["Kết quả giới hạn + audit"]
+    I --> J["Bounded result + audit"]
 ```
 
-### Các lớp cần đánh giá
+### Layers to evaluate
 
-| Lớp | Mục đích |
+| Layer | Purpose |
 | --- | --- |
-| **Boundary riêng** | Không compile/chạy source user ngay trong process chứa session, DB credential và quyền nội bộ. |
-| **Identity** | Worker chạy dưới user/role ít quyền; không cấp root hoặc quyền host không cần thiết. |
-| **Filesystem** | Workspace tạm riêng, mount read-only khi có thể, quota và ngăn truy cập host filesystem. |
-| **Network** | Mặc định chặn egress/ingress nếu bài toán không yêu cầu; hạn chế DNS/metadata endpoint. |
-| **Secrets** | Không đưa token, database credentials, cloud metadata hoặc environment của backend vào worker. |
-| **System calls** | Seccomp/AppArmor/SELinux/namespace/VM boundary theo threat model và nền tảng. |
-| **Resource quota** | CPU, wall time, RAM, PID, disk, file descriptor, file output, log byte và concurrency; sử dụng cgroup/container/job limits hoặc cơ chế tương đương theo nền tảng. |
-| **Artifact provenance** | Toolchain, image và dependency được pin/cập nhật; package fetch có chính sách. |
-| **Cleanup** | Thu hồi process tree, container/VM, temp files, handles và trạng thái công việc. |
-| **Monitoring** | Audit theo job ID, người gọi, mức tài nguyên; không log source/secret vượt chính sách. |
+| **Separate boundary** | Never compile/run user source inside the process holding sessions, DB credentials, and internal privileges. |
+| **Identity** | Worker runs under a low-privilege user/role; do not grant root or unnecessary host privileges. |
+| **Filesystem** | Separate temporary workspace, read-only mounts where possible, quotas, and prevent host filesystem access. |
+| **Network** | Block egress/ingress by default if unneeded by the task; restrict DNS/metadata endpoints. |
+| **Secrets** | Do not pass backend tokens, database credentials, cloud metadata, or environment into the worker. |
+| **System calls** | Seccomp/AppArmor/SELinux/namespace/VM boundary per threat model and platform. |
+| **Resource quota** | CPU, wall time, RAM, PID, disk, file descriptors, output files, log bytes, and concurrency; use cgroup/container/job limits or platform equivalents. |
+| **Artifact provenance** | Toolchains, images, and dependencies pinned/updated; package fetching governed by policy. |
+| **Cleanup** | Reclaim process trees, containers/VMs, temp files, handles, and job state. |
+| **Monitoring** | Audit by job ID, caller, resource usage; do not log sources/secrets beyond policy. |
 
-**Container không phải ranh giới tuyệt đối.** Nếu threat model gồm mã cố ý tìm cách vượt sandbox hoặc chạy đa tenant không đáng tin, cân nhắc isolation mạnh hơn như microVM/VM, worker dùng tài nguyên tách biệt, giới hạn syscall, chính sách cập nhật kernel/runtime và defense in depth. Phải kiểm thử những giả định đó trên hạ tầng thực.
+**Containers are not absolute boundaries.** If the threat model includes code intentionally trying to break out of a sandbox or untrusted multi-tenant runs, consider stronger isolation like microVMs/VMs, resource-separated workers, syscall restrictions, kernel/runtime patching policies, and defense in depth. Test those assumptions on real infrastructure.
 
-### Biên dịch và thực thi đều cần hạn mức
+### Both compilation and execution require limits
 
-Ngay cả trước khi code chạy, compiler có thể tiêu thụ tài nguyên lớn với input phức tạp, macro/processor, dependency hay module quá nhiều. Giới hạn source size, dependency graph, số file, CPU/memory, disk, số process và wall-clock budget **cho cả compile lẫn run**.
+Even before code runs, a compiler can consume heavy resources on complex inputs, macros/processors, dependencies, or excessive modules. Limit source size, dependency graphs, file counts, CPU/memory, disk, process counts, and wall-clock budgets **for both compile and run**.
 
-Nếu compile kết thúc sau deadline nhưng descendant còn hoạt động, job vẫn chưa được thu hồi an toàn. Request HTTP timeout hoặc hủy Promise không mặc nhiên kill process của compiler/runtime. Sử dụng supervisor và policy cleanup phù hợp với hệ điều hành/container.
+If compilation finishes after the deadline while descendants remain active, the job has not been safely reclaimed. An HTTP request timeout or canceling a Promise does not automatically kill compiler/runtime processes. Use a supervisor and cleanup policy appropriate to the OS/container.
 
-### Quyền hạn đầu vào, kết quả và retry
+### Input permissions, results, and retries
 
-- Không dùng đầu vào client để quyết định quyền truy cập dataset. Một chương trình chạy trong sandbox chỉ thấy **những file và dịch vụ đã được chủ sở hữu cho phép**.
-- Chuyển dữ liệu vào qua giao diện rõ kiểu; không trao credentials production cho mã không tin cậy.
-- Giới hạn và kiểm tra output, tránh gửi stack trace tiết lộ host path hoặc secret.
-- Với tác vụ có side effect, dùng môi trường staging và chỉ publish kết quả sau khi xác minh hợp lệ.
-- Retry job cần idempotency hoặc chính sách xử lý kết quả dở dang; không tự động chạy lại code không tin cậy vô hạn.
+- Never use client input to decide dataset access permissions. A sandboxed program sees only **files and services authorized by the owner**.
+- Pass data in through strongly typed interfaces; never hand production credentials to untrusted code.
+- Bound and check outputs, avoiding stack traces that reveal host paths or secrets.
+- For tasks with side effects, use a staging environment and publish results only after validating correctness.
+- Job retries require idempotency or partial-result handling policies; do not automatically re-run untrusted code indefinitely.
 
-## 10. Kiểm thử runtime compilation và code injection
+## 10. Testing runtime compilation and code injection
 
-Kiểm thử phải xác nhận **input được xử lý như dữ liệu hoặc quyền thực thi bị cô lập**, không chỉ xác nhận compiler không báo lỗi. Với các ví dụ thử injection, dùng môi trường test có dữ liệu giả và không cấp quyền tới tài nguyên thật.
+Tests must confirm **input is handled as data or execution privileges are isolated**, not merely confirm the compiler threw no errors. For injection test cases, use a test environment with dummy data and no privileges to real resources.
 
-| Ca kiểm thử | Input/điều kiện | Kết quả mong đợi |
+| Test case | Input/condition | Expected result |
 | --- | --- | --- |
-| Chọn policy hợp lệ | `policy=standard` | Gọi đúng hàm server, không chạy compiler/eval. |
-| Policy không tồn tại | `policy=arbitrary` | Bị enum/registry từ chối trước execution. |
-| Chuỗi giống code | `"return 1 + 1"` ở field tên | Là data string hoặc bị schema từ chối; không trở thành function body. |
-| Dấu nháy, ngoặc, ký tự đặc biệt | Input chứa `'`, `"`, `(`, `)`, `;` | Không thay đổi source cố định; không làm thoát literal. |
-| DSL operator ngoài tập | `op=callFunction` | Bị AST/schema từ chối. |
-| DSL field nhạy cảm | `field=secret` | Bị allowlist và policy phân quyền chặn. |
-| DSL sai kiểu | So sánh `total` với object/string | Bị runtime schema từ chối. |
-| DSL quá sâu/lớn | Nhiều node lồng nhau | Bị giới hạn depth/node count/complexity. |
-| Dynamic eval từ request | Caller gửi raw `expression` | Endpoint bình thường không có eval sink; không chạy source. |
-| Compiler option bị điều khiển | Client gửi `compilerFlags`/`classpath` | Không thể thay đổi option/path server. |
-| Annotation processor không được duyệt | Một source có processor/plugin độc lập | Không được nạp/chạy trong pipeline tin cậy. |
-| Plugin/class do caller tải lên | Source/artifact chưa duyệt | Không được nạp trong backend production. |
-| Sandbox thử đọc file ngoài quyền | Mã test truy cập file giả nằm ngoài workspace | Bị từ chối theo filesystem policy. |
-| Sandbox thử truy cập network | Mã test gọi endpoint giả ngoài allowlist | Bị network policy chặn. |
-| Sandbox thử đọc environment | Mã test liệt kê biến môi trường | Không thấy secret/backend credentials. |
-| Code chạy vô hạn | Vòng lặp không kết thúc trong worker | Bị wall-clock/CPU timeout, worker được thu hồi. |
-| Source cực lớn | Input vượt size/file/dependency limit | Bị chặn trước hoặc trong worker có quota. |
-| Output quá lớn | Chương trình tạo log/output liên tục | Áp byte cap, không làm cạn RAM/disk. |
-| Process tree | Code spawn các process phụ trong sandbox | Supervisor/VM cleanup xử lý theo policy. |
-| Nhiều job đồng thời | Request vượt quota | Hàng đợi và concurrency limit kiểm soát tài nguyên. |
-| Output sang HTML | Dữ liệu chứa markup | HTML sink thực hiện context-aware encoding; không tạo XSS. |
-| Second-order injection | Một string giống code đã lưu trong DB | Khi lấy lại vẫn là data; không nối vào dynamic compiler. |
+| Select valid policy | `policy=standard` | Calls exact server function, does not run compiler/eval. |
+| Non-existent policy | `policy=arbitrary` | Rejected by enum/registry before execution. |
+| Code-like string | `"return 1 + 1"` in a name field | Remains a data string or rejected by schema; never becomes a function body. |
+| Quotes, parentheses, special chars | Input contains `'`, `"`, `(`, `)`, `;` | Does not alter fixed source; does not break out of literal. |
+| Out-of-set DSL operator | `op=callFunction` | Rejected by AST/schema. |
+| Sensitive DSL field | `field=secret` | Blocked by allowlist and authorization policy. |
+| Wrong DSL type | Compare `total` to object/string | Rejected by runtime schema. |
+| Overly deep/large DSL | Many nested nodes | Blocked by depth/node count/complexity limits. |
+| Request-driven dynamic eval | Caller sends raw `expression` | Normal endpoint has no eval sink; does not run source. |
+| Controlled compiler options | Client sends `compilerFlags`/`classpath` | Cannot alter server options/paths. |
+| Unapproved annotation processor | Source with independent processor/plugin | Not loaded/run in trusted pipeline. |
+| Caller-uploaded plugin/class | Unapproved source/artifact | Not loaded in production backend. |
+| Sandbox tries out-of-bounds file read | Test code accesses dummy file outside workspace | Denied by filesystem policy. |
+| Sandbox tries network access | Test code calls non-allowlisted dummy endpoint | Blocked by network policy. |
+| Sandbox tries reading environment | Test code lists environment variables | Sees no backend secrets/credentials. |
+| Non-terminating code | Infinite loop in worker | Hit by wall-clock/CPU timeout, worker reclaimed. |
+| Oversized source | Input exceeds size/file/dependency limit | Blocked before or inside quota-enforced worker. |
+| Excessive output | Program produces continuous logs/output | Byte cap enforced, does not exhaust RAM/disk. |
+| Process tree | Code spawns child processes in sandbox | Supervisor/VM cleanup handles per policy. |
+| Concurrent jobs | Requests exceed quota | Queues and concurrency limits control resources. |
+| Output to HTML | Data contains markup | HTML sink performs context-aware encoding; no XSS. |
+| Second-order injection | Code-like string stored in DB | Remains data upon retrieval; not concatenated into dynamic compiler. |
 
-### Kiểm thử đặc tính “source không đổi”
+### Testing the "invariant source" property
 
-Với một tính năng chỉ cần chọn hàm theo policy, unit test có thể assert trực tiếp danh sách function được gọi, **không có lời gọi compile/eval**. Với DSL, assert parser tạo AST đúng tập node, validation từ chối node ngoài danh sách và evaluator chỉ đọc những field được phép.
+For a feature that only selects a function by policy, unit tests can directly assert the list of called functions, with **no compile/eval calls**. For a DSL, assert the parser builds an AST with only permitted nodes, validation rejects unlisted nodes, and the evaluator reads only authorized fields.
 
 ```text
 Given:
-  input là tên policy hoặc rule document có schema
+  input is a policy name or schema-backed rule document
 When:
-  giá trị chứa dấu nháy hoặc text giống code
+  value contains quotes or code-like text
 Then:
-  - không tạo/biên dịch source từ raw input
-  - không gọi eval/new Function/exec trên chuỗi input
-  - chỉ dispatch tới function/AST node trong allowlist
-  - quyền user/tenant được áp dụng trước khi đọc dữ liệu
-  - kết quả được giới hạn và encode tại output sink
+  - no source is generated/compiled from raw input
+  - no eval/new Function/exec is called on the input string
+  - dispatches only to allowlisted functions/AST nodes
+  - user/tenant permissions are applied before reading data
+  - results are bounded and encoded at output sinks
 ```
 
-Nếu sản phẩm chủ ý chạy untrusted source, integration test phải kiểm tra **isolation thực tế** trên hạ tầng tương ứng: filesystem, network, secret, CPU/RAM/PID, timeouts, process tree, artifact cleanup và multi-tenant separation. Không chỉ mock sandbox API rồi kết luận an toàn.
+If the product intentionally runs untrusted source, integration tests must verify **actual isolation** on target infrastructure: filesystem, network, secrets, CPU/RAM/PID, timeouts, process tree, artifact cleanup, and multi-tenant separation. Never simply mock the sandbox API and conclude it is safe.
 
-## 11. Quan sát, ứng phó sự cố và thay đổi thiết kế
+## 11. Observability, incident response, and design changes
 
-Các dấu hiệu cần điều tra có thể gồm:
+Signs warranting investigation may include:
 
-- Tần suất cao của yêu cầu chứa `source`, `expression`, `script` ngoài hợp đồng.
-- Xuất hiện dynamic compiler/evaluator tại endpoint chỉ nên xử lý data.
-- Compiler nhận source hoặc options khác với registry đã phê duyệt.
-- Tăng đột biến CPU/RAM tại worker, nhiều tiến trình hoặc job timeout.
-- Lỗi compile trả chi tiết đường dẫn nội bộ, classpath, module hoặc source nhạy cảm.
-- Tác vụ chạy dưới tài khoản có quá nhiều quyền hoặc thừa biến môi trường chứa secret.
+- High frequency of requests containing out-of-contract `source`, `expression`, or `script`.
+- Presence of a dynamic compiler/evaluator on an endpoint meant solely for data processing.
+- Compiler receiving sources or options differing from the approved registry.
+- Sudden CPU/RAM spikes in workers, high process counts, or job timeouts.
+- Compile errors returning internal path details, classpaths, modules, or sensitive sources.
+- Tasks running under overly privileged accounts or extra environment variables holding secrets.
 
-Khi phát hiện một đường code injection:
+When a code injection path is discovered:
 
-1. **Ngừng** cho nguồn không tin cậy đi vào compiler/eval/load ở đường không được thiết kế cho chạy code.
-2. Xác định phạm vi quyền mà source có thể đạt đến: host, DB, filesystem, network, cloud credentials.
-3. Thay source generation bằng data binding/enum/DSL nếu nghiệp vụ không cần mã tùy ý.
-4. Nếu tính năng phải chạy code, đưa vào isolation riêng và đánh giá lại threat model.
-5. Thêm kiểm thử hồi quy ở cả trust boundary, compiler options và output sink.
-6. Rà soát log/telemetry với chính sách bí mật; không phát tán source hoặc token qua báo cáo lỗi.
+1. **Stop** untrusted sources from entering compiler/eval/load on paths not designed for running code.
+2. Determine the privilege scope the source could reach: host, DB, filesystem, network, cloud credentials.
+3. Replace source generation with data binding/enums/DSLs if business logic does not need arbitrary code.
+4. If the feature must run code, move it into dedicated isolation and re-evaluate the threat model.
+5. Add regression tests across trust boundaries, compiler options, and output sinks.
+6. Audit logs/telemetry against secret policies; do not leak source or tokens via error reports.
 
-Một bản vá chỉ blacklist một từ khóa có thể giảm một biểu hiện của lỗi nhưng thường **không sửa ranh giới data/code**. Sửa kiến trúc là hướng bền vững hơn.
+A patch that merely blocklists a keyword may reduce one symptom of the bug, yet typically **fails to fix the data/code boundary**. Architectural remediation is the durable path.
 
-## 12. Những hiểu lầm thường gặp
+## 12. Common misconceptions
 
-- **“Compile không phải execute nên luôn vô hại.”** Compile có thể dùng nhiều tài nguyên và chạy processor/plugin/macro tùy toolchain.
-- **“Code biên dịch thành công tức là an toàn.”** Compiler kiểm tra cú pháp/kiểu, không xác nhận quyền truy cập hoặc chủ đích của chương trình.
-- **“Regex chặn `import`/`exec` là đủ.”** Ngôn ngữ có nhiều cú pháp tương đương; blacklist không tạo sandbox.
-- **“Hạn chế globals của Python `eval` là một sandbox.”** Không nên dùng cơ chế namespace đơn giản như ranh giới bảo mật cho untrusted Python code.
-- **“Node.js `vm` mặc nhiên cô lập code của attacker.”** `vm` không phải cơ chế bảo mật đầy đủ cho mã không tin cậy; cần isolation thực sự theo threat model.
-- **“Mã do admin nhập luôn đáng tin.”** Quyền của admin có thể bị chiếm đoạt; policy cho plugin/runtime code vẫn phải phân tách.
-- **“Chỉ cần escape chuỗi trước khi nối vào source.”** Không có một escape chung cho expression, literal, identifier, module path và các ngôn ngữ đích.
-- **“Đã dùng AST thì tự an toàn.”** AST có node gọi hàm, raw code hoặc truy cập tài nguyên tùy ý vẫn có thể cấp quyền ngoài hợp đồng.
-- **“Container đồng nghĩa an toàn tuyệt đối.”** Isolation phụ thuộc kernel, cấu hình mount/network, quyền và khả năng vượt sandbox.
-- **“Timeout ngăn code injection.”** Code không mong muốn có thể gây hậu quả trước timeout.
-- **“JSON là dữ liệu nên không thể thành code.”** JSON có thể được mapper đưa vào DSL/compiler/templating sink không an toàn.
-- **“Output từ compiler/runtime tin cậy cho mọi sink.”** Kết quả vẫn có thể chứa HTML/SQL/template/prompt độc hại cần phòng vệ theo ngữ cảnh tiếp theo.
+- **"Compiling is not executing, so it is always harmless."** Compilation can consume heavy resources and run processors/plugins/macros depending on the toolchain.
+- **"Code that compiles cleanly is safe."** Compilers check syntax/types, not access permissions or program intent.
+- **"A regex blocking `import`/`exec` is enough."** Languages have many equivalent syntaxes; blacklists do not make a sandbox.
+- **"Restricting globals in Python `eval` is a sandbox."** Simple namespace mechanisms must not be used as security boundaries for untrusted Python code.
+- **"Node.js `vm` isolates attacker code by default."** `vm` is not a complete security mechanism for untrusted code; genuine isolation aligned with the threat model is needed.
+- **"Admin-entered code is always trusted."** Admin accounts can be compromised; policies for plugins/runtime code must still be separated.
+- **"Just escape strings before concatenating into source."** There is no universal escape for expressions, literals, identifiers, module paths, and target languages.
+- **"Using an AST is automatically safe."** ASTs with nodes for calling functions, raw code, or accessing arbitrary resources can still grant out-of-contract privileges.
+- **"Containers equal absolute safety."** Isolation depends on the kernel, mount/network configuration, privileges, and sandbox escape potential.
+- **"Timeouts prevent code injection."** Unwanted code can cause damage before timing out.
+- **"JSON is data so it cannot become code."** JSON can be fed by mappers into unsafe DSL/compiler/templating sinks.
+- **"Compiler/runtime output is safe for any sink."** Results can still contain malicious HTML/SQL/template/prompt payloads requiring downstream context defenses.
 
-## 13. Checklist code review: Runtime compilation
+## 13. Code review checklist: Runtime compilation
 
-1. Có chỗ nào nhận `source`, `expression`, `formula`, `script`, template, plugin hoặc source fragment từ client/file/DB rồi đưa vào compiler, `eval` hoặc loader không?
-2. Nghiệp vụ thật sự cần **chạy code tùy ý**, hay chỉ cần data values, enum, rule table, Strategy hoặc DSL có giới hạn?
-3. Nếu dùng DSL, grammar/AST, function, field, operator, type và độ phức tạp có allowlist rõ ràng không?
-4. Có nguồn input ít tin cậy nào bị nối vào source string trước khi compile, kể cả qua dữ liệu đã lưu (*second-order injection*) không?
-5. Compiler options, classpath/module path, annotation processor, plugin, source/output folder và dependency có do server/pipeline đáng tin kiểm soát không?
-6. Có phân biệt ranh giới compile, load và execute; có nhận diện code có thể chạy ngay lúc compile/load không?
-7. Khi source user thực sự được phép, quá trình compile và run có diễn ra ngoài backend quyền cao, trong worker cô lập không?
-8. Worker có bị giới hạn user/role, filesystem, network, secrets, CPU, RAM, PID, disk, output, deadline và concurrency không?
-9. Có kiểm tra quyền user/tenant và quyền đọc tài nguyên độc lập với validation/compilation không?
-10. Có quy trình cleanup, hủy process tree, quản lý retry/idempotency và cách xử lý kết quả dở dang không?
-11. Diagnostics và logs có tránh lộ secret, internal paths, source nhạy cảm; output sang HTML/SQL/template/prompt có được encode/bind theo sink không?
-12. Unit/integration test đã chứng minh data không thành code, toolchain options không bị thay đổi và isolation thực sự chặn tài nguyên ngoài quyền chưa?
+1. Is there any place receiving `source`, `expression`, `formula`, `script`, template, plugin, or source fragment from client/file/DB and passing it to a compiler, `eval`, or loader?
+2. Does the business logic truly require **running arbitrary code**, or only data values, enums, rule tables, Strategies, or a restricted DSL?
+3. If using a DSL, do grammar/AST, functions, fields, operators, types, and complexity have explicit allowlists?
+4. Is any low-trust input concatenated into source strings prior to compilation, including via stored data (*second-order injection*)?
+5. Are compiler options, classpath/module path, annotation processors, plugins, source/output folders, and dependencies controlled by the trusted server/pipeline?
+6. Are compile, load, and execute boundaries distinguished; is code that can run right at compile/load time identified?
+7. When user source is genuinely permitted, do compilation and execution occur outside high-privilege backends in isolated workers?
+8. Are workers constrained in user/role, filesystem, network, secrets, CPU, RAM, PID, disk, output, deadline, and concurrency?
+9. Are user/tenant permissions and resource read permissions checked independently of validation/compilation?
+10. Are there procedures for cleanup, process tree termination, retry/idempotency management, and handling partial results?
+11. Do diagnostics and logs avoid exposing secrets, internal paths, and sensitive source; is output to HTML/SQL/templates/prompts sink-encoded/bound?
+12. Have unit/integration tests proven data does not become code, toolchain options cannot be altered, and isolation genuinely blocks out-of-scope resources?
 
-**Nguyên tắc cốt lõi:** **đừng để dữ liệu ít tin cậy trở thành mã nguồn để biên dịch hoặc thực thi**. Với nghiệp vụ thông thường, chọn **hàm đã biên dịch sẵn, giá trị có schema, enum hoặc DSL giới hạn**. Nếu sản phẩm chủ đích nhận code từ user, hãy coi đó là **một quyền thực thi đặc biệt**, phải tách khỏi backend và được bảo vệ bởi isolation, cấp quyền, hạn mức cùng kiểm thử trên môi trường thực.
+**Core principle:** **never let low-trust data become source code to be compiled or executed**. For standard business needs, choose **pre-compiled functions, schema-backed values, enums, or a restricted DSL**. If a product intentionally accepts code from users, treat it as a **special execution privilege** that must be separated from the backend and protected by isolation, authorization, limits, and testing in a realistic environment.

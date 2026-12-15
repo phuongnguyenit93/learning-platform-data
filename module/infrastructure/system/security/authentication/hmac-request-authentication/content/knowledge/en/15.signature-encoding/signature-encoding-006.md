@@ -1,14 +1,14 @@
-# UTF-8 trong Encoding chữ ký HMAC
+# UTF-8 in HMAC Signature Encoding
 
-> **Chương:** Encoding chữ ký  
-> **Bài học:** UTF-8 — quy tắc chuyển văn bản thành bytes để ký và xác minh HTTP request bằng HMAC.  
-> **Phạm vi:** Shared secret, canonical HTTP request gồm method, URI, signed headers và body theo hợp đồng; kiểm thử proxy/gateway, chống replay bằng timestamp/nonce, key rotation và phân biệt xác thực với phân quyền.
+> **Chapter:** Signature encoding  
+> **Lesson:** UTF-8 — rules for converting text into bytes to sign and verify HTTP requests using HMAC.  
+> **Scope:** Shared secret, canonical HTTP request comprising method, URI, signed headers, and body per contract; proxy/gateway testing, timestamp/nonce anti-replay, key rotation, and distinguishing authentication from authorization.
 
-## 1. UTF-8 nằm ở đâu trong quy trình tạo signature?
+## 1. Where does UTF-8 fit in the signature generation flow?
 
-Khi client gọi một API bằng HMAC, chữ ký không được tạo từ một “chuỗi ký tự trừu tượng”. HMAC nhận một **dãy bytes**. Với HTTP request, client phải xác định chính xác cách chuyển các thành phần văn bản như method, URI, timestamp và header đã canonicalize thành bytes.
+When a client calls an API using HMAC, the signature is not computed over an "abstract character string." HMAC accepts a **byte sequence**. For HTTP requests, the client must specify precisely how textual components—such as method, URI, timestamp, and canonicalized headers—are converted into bytes.
 
-Giả sử request:
+Suppose the request is:
 
 ```http
 POST /v1/orders?mode=commit HTTP/1.1
@@ -23,7 +23,7 @@ X-Signature: <base64url-hmac-sha256>
 {"orderId":"ORD-1024","description":"Cà phê","amount":100000}
 ```
 
-Một signing profile minh họa quy định:
+An illustrative signing profile specifies:
 
 ```text
 bodyBytes       = UTF8(jsonTextActuallySent)
@@ -37,179 +37,179 @@ tagBytes        = HMAC_SHA256(sharedSecret, canonicalBytes)
 signatureHeader = BASE64URL_NO_PADDING(tagBytes)
 ```
 
-Trong quy trình này, **UTF-8 xuất hiện trước khi hash và HMAC**:
+In this pipeline, **UTF-8 appears before hashing and HMAC**:
 
-- Chuyển văn bản JSON thành bytes để gửi và tính body hash.
-- Chuyển chuỗi canonical request (nếu hợp đồng định nghĩa nó là văn bản) thành bytes để đưa vào HMAC.
+- Converting JSON text to bytes for transmission and computing the body hash.
+- Converting the canonical request string (if the contract defines it as text) into bytes for input to HMAC.
 
-**UTF-8 không phải thuật toán mã hóa tag HMAC nhị phân để đặt vào header.** Tag gồm các byte tùy ý; muốn gửi qua HTTP header dạng text thì dùng **hex hoặc Base64/Base64URL theo hợp đồng**. Việc làm `new String(tagBytes, UTF_8)` có thể tạo chuỗi lỗi và làm mất thông tin.
+**UTF-8 is not an encoding algorithm for placing a binary HMAC tag into a header.** A tag consists of arbitrary bytes; to transmit it in a text HTTP header, use **hex or Base64/Base64URL per contract**. Calling `new String(tagBytes, UTF_8)` can produce corrupted strings and lose information.
 
-Sau bài này, người học phải phân biệt được **text → UTF-8 bytes → HMAC bytes → Base64URL text**, kiểm tra các biến thể Unicode và thiết kế Java/JCA không phụ thuộc default charset.
+After this lesson, learners must be able to distinguish **text → UTF-8 bytes → HMAC bytes → Base64URL text**, test Unicode variants, and write Java/JCA code free of default-charset dependencies.
 
-## 2. Ba lớp biểu diễn không được nhầm lẫn
+## 2. Three representation layers not to confuse
 
-| Lớp | Ví dụ | Đầu vào/đầu ra | Mục đích |
+| Layer | Example | Input/output | Purpose |
 | --- | --- | --- | --- |
-| Văn bản ứng dụng | `"Cà phê"` | Một chuỗi Unicode | Dữ liệu con người đọc |
-| UTF-8 encoding | Bytes UTF-8 của `"Cà phê"` | Unicode text → bytes | Truyền và đưa vào thuật toán băm/MAC |
-| Hàm băm body | `SHA-256(bodyBytes)` | Bytes → digest 32 bytes | Ràng buộc raw body vào canonical request |
-| HMAC | `HMAC-SHA256(key, canonicalBytes)` | Key + bytes → tag 32 bytes | Xác thực toàn vẹn thông điệp |
-| Base64URL | Ví dụ 43 ký tự ASCII | Tag bytes → chuỗi ASCII | Chuyển tag sang header an toàn theo giao thức |
-| Hex | Ví dụ 64 ký tự `0-9a-f` | Tag bytes → chuỗi ASCII | Cách biểu diễn khác, không hoán đổi với Base64URL |
+| Application text | `"Cà phê"` | A Unicode string | Human-readable data |
+| UTF-8 encoding | UTF-8 bytes of `"Cà phê"` | Unicode text → bytes | Transport and input to hashing/MAC algorithms |
+| Body hash | `SHA-256(bodyBytes)` | Bytes → 32-byte digest | Binds raw body into canonical request |
+| HMAC | `HMAC-SHA256(key, canonicalBytes)` | Key + bytes → 32-byte tag | Authenticates message integrity |
+| Base64URL | e.g., 43 ASCII characters | Tag bytes → ASCII string | Safely transports tag in header per protocol |
+| Hex | e.g., 64 `0-9a-f` characters | Tag bytes → ASCII string | Alternate representation; not interchangeable with Base64URL |
 
-> **Ghi nhớ:** UTF-8 là cách biểu diễn **văn bản thành bytes**. Base64URL và hex là cách biểu diễn **bytes tùy ý thành text**. HMAC là phép tính mật mã có khóa, không phải một phương thức encoding.
+> **Remember:** UTF-8 converts **text into bytes**. Base64URL and hex convert **arbitrary bytes into text**. HMAC is a keyed cryptographic computation, not an encoding method.
 
-### 2.1 UTF-8 là gì?
+### 2.1 What is UTF-8?
 
-UTF-8 là một kiểu mã hóa Unicode theo độ dài biến đổi, dùng từ **1 đến 4 bytes cho mỗi Unicode scalar value hợp lệ**. Các ký tự ASCII trong khoảng U+0000 đến U+007F có cùng giá trị byte đơn trong UTF-8; các ký tự khác dùng nhiều byte.
+UTF-8 is a variable-length Unicode encoding using **1 to 4 bytes per valid Unicode scalar value**. ASCII characters from U+0000 to U+007F map to the same single byte values in UTF-8; other characters use multiple bytes.
 
-| Ký tự | Code point | UTF-8 hex | Số bytes |
+| Character | Code point | UTF-8 hex | Byte count |
 | --- | --- | --- | --- |
 | `A` | U+0041 | `41` | 1 |
-| Dấu cách | U+0020 | `20` | 1 |
+| Space | U+0020 | `20` | 1 |
 | `é` | U+00E9 | `C3 A9` | 2 |
 | `Đ` | U+0110 | `C4 90` | 2 |
 | `中` | U+4E2D | `E4 B8 AD` | 3 |
 | `😀` | U+1F600 | `F0 9F 98 80` | 4 |
 
-Với chuỗi `café`, bytes UTF-8 dạng hex là:
+For the string `café`, the UTF-8 bytes in hex are:
 
 ```text
 "café"
 63 61 66 C3 A9
 
-"cafe\u0301" (e + dấu sắc kết hợp U+0301)
+"cafe\u0301" (e + combining acute accent U+0301)
 63 61 66 65 CC 81
 ```
 
-Hai chuỗi có thể **trông gần giống nhau** nhưng khác code point và khác bytes. HMAC của hai bytes khác nhau sẽ khác, trừ xác suất va chạm mật mã không đáng kể.
+Two strings can **look nearly identical** yet have different code points and different bytes. HMAC over two distinct byte arrays will differ, barring negligible cryptographic collision probability.
 
-### 2.2 Java String không phải UTF-8 bytes
+### 2.2 Java String is not UTF-8 bytes
 
-Trong Java, `String` biểu diễn một chuỗi các đơn vị mã UTF-16 ở cấp API; code point ngoài BMP thường dùng **surrogate pair**. UTF-8 lại là encoding bytes dùng cho các giá trị Unicode hợp lệ.
+In Java, `String` represents a sequence of UTF-16 code units at the API level; code points outside the BMP typically use a **surrogate pair**. UTF-8, by contrast, is a byte encoding for valid Unicode scalar values.
 
-Không viết logic chữ ký bằng cách giả định:
+Do not write signature logic assuming:
 
 ```java
-// SAI về mặt khái niệm: mỗi char Java không phải một byte UTF-8.
+// CONCEPTUALLY WRONG: each Java char is not one UTF-8 byte.
 char[] chars = text.toCharArray();
 ```
 
-Một `char` có thể là một nửa surrogate pair, và một code point có thể trở thành 1–4 bytes UTF-8. Cũng không dùng `String.length()` để suy ra byte length của canonical request.
+A `char` may be half of a surrogate pair, and a single code point can encode to 1–4 UTF-8 bytes. Nor should `String.length()` be used to infer the byte length of a canonical request.
 
-### 2.3 UTF-8 không sửa được dữ liệu bị chuẩn hóa sai
+### 2.3 UTF-8 does not fix poorly canonicalized data
 
-UTF-8 chỉ chuyển chuỗi Unicode đã có thành bytes. Nó **không** tự sắp xếp URI query parameter, normalize JSON, lowercase header names, loại CRLF, normalize Unicode, bảo đảm UTC timestamp hoặc kiểm tra key ID. Các hành động đó thuộc về **hợp đồng canonicalization** và validation riêng.
+UTF-8 only converts an existing Unicode string into bytes. It **does not** sort URI query parameters, normalize JSON, lowercase header names, strip CRLF, normalize Unicode, enforce UTC timestamps, or verify key IDs. Those responsibilities belong to the **canonicalization contract** and separate validation.
 
-## 3. Quy tắc UTF-8 của một hợp đồng ký an toàn
+## 3. UTF-8 rules for a safe signing contract
 
-Để tránh việc Java client, Go service và reverse proxy tạo bytes khác nhau, signing profile cần ghi rõ:
+To prevent a Java client, Go service, and reverse proxy from producing differing bytes, the signing profile must state clearly:
 
-1. **Charset:** mọi chuỗi canonical được ký dạng text phải encode bằng UTF-8, không dùng charset mặc định của máy.
-2. **Định dạng canonical:** thứ tự field, dấu phân cách và escaping phải cố định; ví dụ một byte LF `0x0A` giữa các dòng, **không có LF cuối**.
-3. **BOM:** không được thêm UTF-8 BOM `EF BB BF` vào đầu canonical bytes; với JSON body của bài cũng **từ chối BOM** theo profile ví dụ.
-4. **Input Unicode:** chỉ chấp nhận Unicode hợp lệ; từ chối surrogate đơn lẻ trong Java và byte UTF-8 không hợp lệ khi decode.
-5. **Normalization:** không tự NFC/NFD/uppercase/lowercase văn bản Unicode trước ký. Nếu ứng dụng cần normalization, quy tắc phải được ghi trong profile và áp dụng thống nhất cho cả xác minh lẫn nghiệp vụ.
-6. **HTTP method/URI/headers:** phải canonicalize theo grammar HTTP/URI trước khi UTF-8 encode; không lấy một chuỗi URI đã decode không rõ nguồn rồi ký.
-7. **Body:** xác định ký raw bytes hay canonical JSON bytes, không dùng hai cách lẫn nhau.
-8. **Tag encoding:** quy định chính xác Base64URL không padding hoặc hex, alphabet, length, version; không nhận nhiều dạng dựa trên suy đoán.
-9. **Giới hạn tài nguyên:** giới hạn byte length của body, target, header và canonical message trước khi tính MAC.
-10. **Điểm tin cậy:** server phải dựng lại canonical bytes từ request thực nhận tại một trust boundary đã thống nhất, không tin một `X-Canonical-Bytes` do client tự khai.
+1. **Charset:** every canonical string signed as text must be UTF-8 encoded; never rely on the machine's default charset.
+2. **Canonical format:** field order, delimiters, and escaping must be fixed; e.g., a single LF byte `0x0A` between lines, **no trailing LF**.
+3. **BOM:** never prepend a UTF-8 BOM `EF BB BF` to canonical bytes; for the lesson's JSON body, **also reject BOM** per example profile.
+4. **Unicode input:** accept only valid Unicode; reject lone surrogates in Java and invalid UTF-8 byte sequences on decode.
+5. **Normalization:** never apply NFC/NFD/uppercase/lowercase transformations to Unicode text before signing. If the application requires normalization, the rule must be documented in the profile and applied uniformly across both verification and business logic.
+6. **HTTP method/URI/headers:** canonicalize per HTTP/URI grammar before UTF-8 encoding; never take an ambiguously decoded URI string and sign it.
+7. **Body:** specify signing either raw bytes or canonical JSON bytes—never mix the two.
+8. **Tag encoding:** specify exact unpadded Base64URL or hex, alphabet, length, and version; never accept multiple forms by guessing.
+9. **Resource limits:** cap byte lengths of body, target, headers, and canonical message before computing MAC.
+10. **Trust point:** the server must rebuild canonical bytes from the actually received request at an agreed trust boundary; never trust a client-supplied `X-Canonical-Bytes`.
 
-Các quy tắc này chỉ là **hợp đồng minh họa**, không phải một format HTTP signature áp dụng phổ quát.
+These rules are an **illustrative contract**, not a universal HTTP signature format.
 
-### 3.1 LF khác CRLF, ngay cả khi cùng hiển thị thành dòng mới
+### 3.1 LF differs from CRLF, even when both render as line breaks
 
-Ví dụ:
+Example:
 
 ```text
-"POST\n/v1/orders"    -> byte 50 4F 53 54 0A 2F ...
-"POST\r\n/v1/orders"  -> byte 50 4F 53 54 0D 0A 2F ...
+"POST\n/v1/orders"    -> bytes 50 4F 53 54 0A 2F ...
+"POST\r\n/v1/orders"  -> bytes 50 4F 53 54 0D 0A 2F ...
 ```
 
-Dòng đầu dùng LF (một byte `0A`), dòng thứ hai dùng CRLF (hai byte `0D 0A`). Chúng tạo HMAC khác nhau. Không dùng `System.lineSeparator()` cho canonical request vì hệ điều hành có thể dùng newline khác nhau.
+The first uses LF (one byte `0A`), while the second uses CRLF (two bytes `0D 0A`). They produce different HMACs. Never use `System.lineSeparator()` for canonical requests because operating systems use different line endings.
 
-Trong Java:
+In Java:
 
 ```java
 String canonical = String.join("\n", fields);
-// Không thêm System.lineSeparator() ở cuối.
+// Do not append System.lineSeparator() at the end.
 byte[] bytes = canonical.getBytes(StandardCharsets.UTF_8);
 ```
 
-Nếu muốn ký bytes do các thành phần đã chuẩn hóa cung cấp, cũng có thể dựng trực tiếp buffer bytes với delimiter `0A`, miễn có specification chính xác tương ứng.
+If signing bytes assembled from already-normalized components, you can also build the byte buffer directly with delimiter `0A`, provided the specification defines it precisely.
 
-### 3.2 Tránh UTF-8 BOM
+### 3.2 Avoid UTF-8 BOM
 
-UTF-8 BOM gồm ba byte:
+The UTF-8 BOM consists of three bytes:
 
 ```text
 EF BB BF
 ```
 
-Nếu một bên ký chuỗi canonical có BOM và bên kia không, MAC chắc chắn sẽ lệch với dữ liệu thực tế. UTF-8 không yêu cầu BOM ở đầu canonical request. Hợp đồng `hmac-utf8-v1` của bài chọn **không có BOM**.
+If one party signs a canonical string containing a BOM and the other does not, the MAC will mismatch the actual data. UTF-8 does not require a BOM at the start of a canonical request. This lesson's `hmac-utf8-v1` contract mandates **no BOM**.
 
-Với JSON, một số parser có thể chấp nhận hoặc bỏ BOM; nên chọn chính sách chặt. Nếu body raw bytes chứa BOM, dù parser bỏ nó trước nghiệp vụ thì digest raw body có thể khác. Đừng âm thầm bỏ BOM sau khi đã tính chữ ký hoặc trước khi hash mà không được định nghĩa.
+For JSON, some parsers silently accept or strip a BOM; adopt a strict policy. If raw body bytes contain a BOM, even if a parser strips it before business logic, the raw body digest will differ. Never silently strip a BOM after computing a signature or before hashing unless specified.
 
-## 4. Unicode normalization: NFC và NFD
+## 4. Unicode normalization: NFC and NFD
 
-Hai cách biểu diễn ký tự có dấu:
+Two ways to represent accented characters:
 
 ```text
 NFC: "café"       -> "caf\u00E9"
 NFD: "cafe\u0301"  -> "cafe" + COMBINING ACUTE ACCENT
 ```
 
-Chúng có thể hiển thị giống nhau, nhưng dãy code point khác và UTF-8 bytes khác:
+They may display identically, yet their code point sequences and UTF-8 bytes differ:
 
-| Dạng | UTF-8 hex | Độ dài |
+| Form | UTF-8 hex | Length |
 | --- | --- | --- |
 | `caf\u00E9` | `63 61 66 C3 A9` | 5 bytes |
 | `cafe\u0301` | `63 61 66 65 CC 81` | 6 bytes |
 
-Nếu signing profile ký raw bytes hoặc encode text không normalize, HMAC khác nhau — đây **không phải bug**.
+If a signing profile signs raw bytes or encodes unnormalized text, HMAC outputs differ—this **is not a bug**.
 
-### 4.1 Khi nào nên normalize Unicode?
+### 4.1 When should Unicode be normalized?
 
-Chỉ normalize khi hợp đồng API yêu cầu **các biểu diễn Unicode canonical-equivalent được coi là cùng nội dung**, và cả hệ thống xử lý nghiệp vụ đều áp dụng đúng cùng quy tắc. Ví dụ có thể chọn NFC trước khi lưu tên hiển thị, nhưng không nên dùng lựa chọn đó để tự động thay đổi ID, mật khẩu, dữ liệu cần bảo toàn hay đường dẫn có ngữ nghĩa khác.
+Normalize only when the API contract requires **canonically equivalent Unicode representations to be treated as the same content**, and the entire business processing pipeline applies the exact same rule. For instance, you might choose NFC before storing display names, while avoiding using that choice to automatically alter IDs, passwords, preservation-critical data, or semantically distinct paths.
 
-Nếu chọn NFC:
+If NFC is chosen:
 
-- Quy định **normalize ở giai đoạn nào**: trước khi JSON serialize, sau khi JSON parse, trước URI percent-encoding hay ở bước khác.
-- Đảm bảo backend dùng đúng giá trị đã normalize/verify.
-- Version hóa signing profile vì thay đổi normalization làm thay đổi bytes được ký.
-- Kiểm thử code point ngoài BMP, combining marks, string escapes và normalization ở client đa ngôn ngữ.
+- Specify **at which stage normalization occurs**: before JSON serialization, after JSON parsing, before URI percent-encoding, or elsewhere.
+- Ensure the backend uses the exact normalized/verified value.
+- Version the signing profile because changing normalization alters the signed bytes.
+- Test code points outside the BMP, combining marks, string escapes, and normalization across polyglot clients.
 
-Nếu không có yêu cầu rõ ràng, giữ nguyên bytes/code points và **không tự normalize** trong bước HMAC là lựa chọn dễ kiểm toán hơn.
+Without an explicit requirement, preserving original bytes/code points and **not normalizing** during HMAC is easier to audit.
 
-### 4.2 Không nhầm normalization với case conversion
+### 4.2 Do not confuse normalization with case conversion
 
 ```text
 "USER" != "user"
-"İ" và "i" không nhất thiết là cùng identifier
+"İ" and "i" are not necessarily the same identifier
 ```
 
-Tự gọi `toLowerCase()` hoặc `toUpperCase()` trên field định danh có thể tạo kết quả khác nhau theo locale và Unicode case mapping. Header *names* HTTP có quy tắc case-insensitive ASCII riêng; header *values*, URI path và JSON string không có quy tắc chung cho phép đổi case.
+Calling `toLowerCase()` or `toUpperCase()` on identifier fields can yield different outputs depending on locale and Unicode case mapping. HTTP header *names* follow dedicated ASCII case-insensitivity rules; header *values*, URI paths, and JSON strings have no general rule allowing case folding.
 
-Hợp đồng của bài chỉ định các trường nhận diện như `clientId`, `keyId`, `timestamp`, `nonce` là **ASCII với grammar riêng**. Những trường này không cần Unicode case conversion.
+This lesson's contract constrains identifying fields such as `clientId`, `keyId`, `timestamp`, and `nonce` to **ASCII with explicit grammars**. These fields do not require Unicode case conversion.
 
-## 5. UTF-8 không hợp lệ và sự nguy hiểm của replacement characters
+## 5. Invalid UTF-8 and the danger of replacement characters
 
-Không phải mọi dãy bytes đều là UTF-8 hợp lệ, và không phải mọi `String` Java đều chứa các UTF-16 code units hợp lệ. Một số API chuyển mã **mặc định thay dữ liệu lỗi bằng ký tự thay thế** thay vì từ chối.
+Not every byte sequence is valid UTF-8, and not every Java `String` contains valid UTF-16 code units. Some transcoding APIs **default to replacing malformed data with a replacement character** instead of rejecting it.
 
-Ví dụ đầu vào byte:
+Example byte input:
 
 ```text
 C3 28
 ```
 
-Đây là chuỗi UTF-8 không hợp lệ: byte `C3` cần byte continuation phù hợp, nhưng byte tiếp theo là `28`.
+This is an invalid UTF-8 sequence: byte `C3` requires a matching continuation byte, but the next byte is `28`.
 
-Nếu parser A giải mã lỗi bằng replacement character `U+FFFD` còn parser B từ chối hoặc diễn giải khác, hai phía có thể dùng dữ liệu khác nhau cho HMAC hoặc phân quyền.
+If parser A decodes errors into replacement character `U+FFFD` while parser B rejects or interprets them differently, the two sides may use different data for HMAC or authorization.
 
-### 5.1 Trong Java, khi cần kiểm soát chặt, dùng REPORT
+### 5.1 In Java, when strict control is needed, use REPORT
 
-`String.getBytes(StandardCharsets.UTF_8)` là cách encoding tiện lợi cho **String đã được xác nhận hợp lệ**; nhưng với dữ liệu `String` chứa surrogate không ghép cặp, API encoding có thể **thay thế ký tự malformed**. Đối với trường protocol security-critical, dùng `CharsetEncoder` ở chế độ `CodingErrorAction.REPORT` để từ chối.
+`String.getBytes(StandardCharsets.UTF_8)` is a convenient encoding method for a **String already known to be valid**; however, for a `String` containing an unpaired surrogate, convenient encoding APIs can **substitute malformed characters**. For security-critical protocol fields, use `CharsetEncoder` with `CodingErrorAction.REPORT` to reject them.
 
 ```java
 import java.nio.ByteBuffer;
@@ -243,61 +243,61 @@ public final class StrictUtf8 {
 }
 ```
 
-Đoạn mã trên dùng JDK 17. Nếu `encode` nhận `null`, ứng dụng cần từ chối ở lớp validation trước khi gọi; ví dụ được viết để minh họa kiểm soát encoding/decoding, không phải HTTP parser hoàn chỉnh.
+The code above uses JDK 17. If `encode` receives `null`, the application must reject it in the validation layer beforehand; the example illustrates strict encoding/decoding control rather than a complete HTTP parser.
 
-### 5.2 Vì sao replacement trước ký rất nguy hiểm?
+### 5.2 Why is replacement before signing so dangerous?
 
-Giả sử byte đầu vào A và B khác nhau nhưng đều bị parser thay thành `U+FFFD` trong một vị trí. Nếu server ký text **sau khi replacement**, A và B có thể tạo cùng canonical bytes dù backend/hạ tầng vẫn nhận biết raw bytes khác nhau.
+Suppose distinct byte inputs A and B are both turned into `U+FFFD` by a parser at some position. If the server signs text **after replacement**, A and B can yield identical canonical bytes even though the backend/infrastructure perceives different raw bytes.
 
-Nguyên tắc:
+Principles:
 
-- Đối với raw body signing, hash **raw body bytes** đã được xác định, không hash bản giải mã có replacement.
-- Nếu hợp đồng yêu cầu JSON UTF-8, validate UTF-8 nghiêm ngặt và dùng JSON parser nghiêm ngặt trước nghiệp vụ.
-- Nếu hợp đồng canonicalize từ text, từ chối bất kỳ input malformed nào thay vì silently repair.
-- Không dùng `new String(bytes, UTF_8)` như validator, vì API decode dạng tiện lợi có thể thay dữ liệu lỗi.
+- For raw body signing, hash the **determined raw body bytes**, not a decoded copy containing replacements.
+- If the contract requires UTF-8 JSON, validate strict UTF-8 and use a strict JSON parser before business logic.
+- If the contract canonicalizes from text, reject any malformed input instead of silently repairing it.
+- Never use `new String(bytes, UTF_8)` as a validator, because convenience decoding APIs may substitute invalid data.
 
-## 6. UTF-8 trong HTTP method, URI và header
+## 6. UTF-8 in HTTP method, URI, and headers
 
-Một API HMAC thường có cả dữ liệu ASCII, percent-encoded URI và JSON Unicode. Không được áp dụng một quy tắc “encode mọi thứ UTF-8” thiếu phân biệt.
+An HMAC API commonly combines ASCII metadata, percent-encoded URIs, and Unicode JSON. Never apply an indiscriminate "UTF-8 encode everything" rule.
 
-### 6.1 Method là token HTTP, không phải văn bản Unicode tự do
+### 6.1 Method is an HTTP token, not free-form Unicode text
 
-Phương thức như `GET`, `POST`, `PUT`, `PATCH` hoặc `DELETE` thuộc HTTP token grammar. Trong signing profile minh họa, method được lấy từ request thật, kiểm tra allowlist và giữ đúng chữ hoa/thường:
+Methods such as `GET`, `POST`, `PUT`, `PATCH`, or `DELETE` belong to HTTP token grammar. In the illustrative signing profile, the method is read from the real request, checked against an allowlist, and kept in exact case:
 
 ```text
 POST    -> bytes 50 4F 53 54
-post    -> không được hợp đồng chấp nhận
+post    -> rejected by contract
 ```
 
-Đừng tự `toUpperCase()` để biến method không hợp lệ thành method hợp lệ. Rủi ro chính là phương thức **đã ký khác phương thức backend thực thi**, không phải cách UTF-8 encode bốn ký tự ASCII `POST`.
+Do not call `toUpperCase()` to turn an invalid method into a valid one. The primary risk is that the **signed method differs from the method executed by the backend**, not how UTF-8 encodes the four ASCII characters `POST`.
 
-### 6.2 URI percent-encoding là một bước khác UTF-8 encoding
+### 6.2 URI percent-encoding is a different step from UTF-8 encoding
 
-Với path có Unicode:
+For a path containing Unicode:
 
 ```text
-Tên hiển thị: /v1/items/café
-UTF-8 của é: C3 A9
+Display name: /v1/items/café
+UTF-8 of é: C3 A9
 Percent-encoded URI: /v1/items/caf%C3%A9
 ```
 
-Các ký tự `%C3%A9` trong HTTP request-target là **bytes ASCII** của ký hiệu percent-escape; chúng **không phải** hai raw bytes `C3 A9` nằm trực tiếp trong target.
+The characters `%C3%A9` in an HTTP request-target are **ASCII bytes** of percent-escape notation; they are **not** two raw bytes `C3 A9` placed directly in the target.
 
-Nếu hợp đồng ký *raw request-target*, client ký:
+If the contract signs the *raw request-target*, the client signs:
 
 ```text
 /v1/items/caf%C3%A9
 ```
 
-không tự decode rồi ký `/v1/items/café`. Một proxy có thể thay `%c3%a9` thành `%C3%A9`, decode path hoặc normalize route; theo raw-target profile, những biến đổi này có thể làm MAC lệch. Nếu muốn canonicalize URI, phải có thuật toán riêng về percent-encoding, path/query, duplicates và trust boundary.
+without decoding and signing `/v1/items/café`. A proxy might change `%c3%a9` to `%C3%A9`, decode the path, or normalize the route; under a raw-target profile, those mutations can break the MAC. To canonicalize URIs, define an explicit algorithm covering percent-encoding, path/query, duplicates, and trust boundaries.
 
-Đặc biệt, trong query string, `+` không được mặc định đồng nghĩa khoảng trắng. `java.net.URLDecoder` dùng quy ước *form-urlencoded*; không dùng nó làm canonical URI parser trừ khi profile quy định đúng điều đó.
+Specifically, in a query string, `+` must not by default be treated as a space. `java.net.URLDecoder` follows *form-urlencoded* conventions; never use it as a canonical URI parser unless the profile explicitly specifies that behavior.
 
-### 6.3 Header values không mặc nhiên là Unicode UTF-8
+### 6.3 Header values are not implicitly UTF-8 Unicode
 
-HTTP field names là token ASCII case-insensitive. Giá trị field được diễn giải theo **grammar cụ thể của mỗi header**, không phải mọi field đều là Unicode text UTF-8 tự do. Một số giao thức chỉ cho giá trị token ASCII, một số field có quy tắc quoted-string/structured fields, một số cần cú pháp encoded parameter.
+HTTP field names are case-insensitive ASCII tokens. Field values are interpreted according to **each header's specific grammar**—not every field is free-form UTF-8 Unicode text. Some protocols allow only ASCII tokens, some use quoted-string/structured fields, and some require encoded parameter syntax.
 
-Signing profile của bài chọn:
+This lesson's signing profile selects:
 
 ```text
 content-type:application/json
@@ -307,27 +307,27 @@ x-timestamp:1795800000
 x-nonce:Bph1bgR7mMYnUnkY_UY6NA
 ```
 
-Đây đều là văn bản ASCII hợp lệ; UTF-8 encoding giữ nguyên các byte ASCII. Nếu muốn ký một header chứa văn bản Unicode tùy ý, cần một **quy ước biểu diễn trên wire rõ ràng**, ví dụ encode thành ASCII theo một định dạng được kiểm soát, và test qua client/proxy/gateway. Không tự đưa non-ASCII vào HTTP header rồi giả định mọi HTTP stack chuyển tiếp UTF-8 nguyên vẹn.
+All of these are valid ASCII text; UTF-8 encoding preserves ASCII bytes unchanged. If you need to sign a header containing arbitrary Unicode text, specify an **explicit wire representation convention**—such as encoding to ASCII under a controlled format—and test across clients/proxies/gateways. Never place raw non-ASCII into HTTP headers assuming every HTTP stack forwards UTF-8 intact.
 
-Cần từ chối duplicate signed headers, CRLF/obs-fold, sai cú pháp hoặc các biến đổi khoảng trắng không được hợp đồng cho phép; việc `getBytes(UTF_8)` **không giải quyết** các lỗi này.
+Reject duplicate signed headers, CRLF/obs-fold, malformed syntax, or whitespace changes outside the contract; calling `getBytes(UTF_8)` **does not solve** these bugs.
 
-### 6.4 JSON body bytes và Content-Type
+### 6.4 JSON body bytes and Content-Type
 
-Với request JSON, profile của bài quy định:
+For JSON requests, the lesson's profile specifies:
 
-- `Content-Type: application/json` chính xác và body là UTF-8 JSON.
-- Không chấp nhận Content-Encoding khác identity khi chưa có đặc tả tương ứng.
-- Hash raw body bytes theo hợp đồng sau HTTP transfer framing; không parse rồi serialize lại trước khi hash.
-- Khi backend parse JSON, từ chối malformed UTF-8, duplicate object keys và JSON không đúng schema.
-- Không dùng hai bản body khác nhau cho verifier và handler.
+- Exact `Content-Type: application/json` and body as UTF-8 JSON.
+- Reject non-identity `Content-Encoding` unless covered by an explicit specification.
+- Hash raw body bytes per contract after HTTP transfer framing; never parse and re-serialize before hashing.
+- When the backend parses JSON, reject malformed UTF-8, duplicate object keys, and schema-invalid JSON.
+- Never pass two different body copies to the verifier and the handler.
 
-Một số client có thể tạo body bằng `new String(bytes, charsetKhac)` hoặc truyền text JSON qua HTTP library với charset mặc định; hai phía sẽ có bytes khác nhau dù developer thấy cùng text.
+Some clients construct the body using `new String(bytes, otherCharset)` or pass JSON text to an HTTP library using a default charset; both sides end up with different bytes even though developers see the same text.
 
-**Quy tắc đơn giản:** tạo byte[] JSON UTF-8 **một lần**, hash byte[] đó và gửi chính byte[] đó; server hash byte[] body thực nhận rồi sử dụng cùng payload đã xác minh.
+**Simple rule:** generate the UTF-8 JSON `byte[]` **once**, hash that `byte[]`, and send that exact `byte[]`; the server hashes the received body `byte[]` and passes that same verified payload onward.
 
-## 7. Ví dụ canonical request: các trường ASCII và body Unicode
+## 7. Example canonical request: ASCII fields and Unicode body
 
-Hợp đồng minh họa `hmac-utf8-v1` sử dụng HMAC-SHA256 với shared secret, body JSON raw UTF-8 và một chuỗi canonical gồm các dòng:
+The illustrative contract `hmac-utf8-v1` uses HMAC-SHA256 with a shared secret, raw UTF-8 JSON body, and a line-delimited canonical string:
 
 ```text
 hmac-utf8-v1
@@ -342,43 +342,43 @@ key-2026-11
 <sha256-hex-of-raw-body-bytes>
 ```
 
-Quy định:
+Rules:
 
-1. Dòng đầu là version/profile đã được server cho phép.
-2. Audience ràng buộc chữ ký với API/môi trường cụ thể.
-3. Method và raw target được lấy từ HTTP request thực; URI/query và các header nghiệp vụ ảnh hưởng xử lý phải nằm trong phạm vi ký hoặc được ràng buộc đáng tin.
-4. Content-Type, client ID, key ID, timestamp và nonce là các giá trị đã được validate; các trường trong ví dụ chỉ dùng ASCII.
-5. SHA-256 digest của raw body bytes được biểu diễn bằng **64 ký tự hex chữ thường**.
-6. Ghép bằng một byte LF giữa các dòng; **không có LF cuối, không BOM**.
-7. Encode canonical text bằng UTF-8 ở chế độ strict, dùng bytes đó tính HMAC-SHA256.
-8. Tag 32 bytes được encode thành **Base64URL không padding**, dài 43 ký tự ASCII, để truyền trong header `X-Signature`.
+1. Line 1 is the server-allowed version/profile.
+2. Audience binds the signature to a specific API/environment.
+3. Method and raw target come from the actual HTTP request; URI/query and business headers affecting processing must be covered by signing or bound reliably.
+4. Content-Type, client ID, key ID, timestamp, and nonce are validated values; fields in the example use ASCII only.
+5. SHA-256 digest of raw body bytes is represented in **64 lowercase hex characters**.
+6. Joined with a single LF byte between lines; **no trailing LF, no BOM**.
+7. Encode canonical text in strict UTF-8, and pass those bytes to HMAC-SHA256.
+8. The 32-byte tag is encoded as **unpadded Base64URL**, 43 ASCII characters long, for transmission in the `X-Signature` header.
 
 ```mermaid
 flowchart TD
     A["Raw JSON UTF-8 bytes"] --> B["SHA-256 body digest"]
     B --> C["Lowercase hex 64 chars"]
-    D["Method, raw target, headers, version, audience, timestamp, nonce"] --> E["Validate và dựng canonical text"]
+    D["Method, raw target, headers, version, audience, timestamp, nonce"] --> E["Validate and build canonical text"]
     C --> E
-    E --> F["UTF-8 strict encode, LF, không BOM"]
-    F --> G["HMAC-SHA256 với shared secret"]
-    G --> H["Tag nhị phân 32 bytes"]
-    H --> I["Base64URL no padding, 43 chars"]
+    E --> F["Strict UTF-8 encode, LF, no BOM"]
+    F --> G["HMAC-SHA256 with shared secret"]
+    G --> H["32-byte binary tag"]
+    H --> I["Unpadded Base64URL, 43 chars"]
     I --> J["HTTP signature header"]
 ```
 
-**Lưu ý:** Với các trường canonical ASCII trong profile trên, bytes UTF-8 của chuỗi canonical là ASCII bytes; Unicode trong JSON body tác động đến chữ ký **qua body hash**. Nếu một profile khác đưa trực tiếp text Unicode vào canonical fields, phải encode strict và có quy tắc normalization rõ ràng.
+**Note:** Because canonical fields in the profile above are ASCII, the UTF-8 bytes of the canonical string are ASCII bytes; Unicode inside the JSON body affects the signature **via the body hash**. If another profile places Unicode text directly inside canonical fields, it must use strict encoding and explicit normalization rules.
 
-## 8. Thực hành Java 17: UTF-8, HMAC và Base64URL
+## 8. Java 17 hands-on: UTF-8, HMAC, and Base64URL
 
-Mã dưới đây chạy trên JDK 17 không cần thư viện ngoài. Nó cho thấy:
+The code below runs on JDK 17 with no external libraries. It demonstrates:
 
-- UTF-8 của `café` khác `cafe` theo sau bởi dấu sắc kết hợp.
-- Body JSON có cùng ý nghĩa trực quan nhưng khác Unicode bytes tạo body hash và HMAC khác.
-- Chữ ký là Base64URL của **tag nhị phân**, không phải UTF-8 của tag.
-- Method, target, Content-Type, client ID, key ID, timestamp và nonce đều xuất hiện trong canonical request.
-- Replay nguyên request vẫn xác minh HMAC đúng vì demo **chưa có nonce store**.
+- UTF-8 of composed `café` differs from `cafe` followed by a combining acute accent.
+- JSON bodies with the same visual meaning yet different Unicode bytes produce different body hashes and HMACs.
+- The signature is Base64URL of the **binary tag**, not UTF-8 of the tag.
+- Method, target, Content-Type, client ID, key ID, timestamp, and nonce all appear in the canonical request.
+- Replaying the identical request still passes HMAC verification because the demo **does not yet include a nonce store**.
 
-Trong chương trình, request được mô phỏng bằng Java record. Mã **không tự thực hiện HTTP parsing**, cũng không thay thế một JSON parser/schema production.
+In the program, requests are modeled with a Java record. The code **does not perform HTTP parsing itself**, nor does it replace a production JSON parser/schema validator.
 
 ```java
 import java.nio.ByteBuffer;
@@ -404,7 +404,7 @@ public final class Utf8SignatureDemo {
 
     private Utf8SignatureDemo() {}
 
-    // Lưu bản sao để tránh caller sửa body sau khi ký.
+    // Store a defensive copy so the caller cannot mutate body after signing.
     public record Request(
             String method,
             String rawTarget,
@@ -489,9 +489,9 @@ public final class Utf8SignatureDemo {
                 && (body[0] & 0xff) == 0xef
                 && (body[1] & 0xff) == 0xbb
                 && (body[2] & 0xff) == 0xbf) {
-            return false; // Profile này không cho UTF-8 BOM.
+            return false; // This profile forbids UTF-8 BOM.
         }
-        decodeUtf8Strict(body); // Kiểm tra encoding, không parse JSON.
+        decodeUtf8Strict(body); // Check encoding only, does not parse JSON.
         return true;
     }
 
@@ -516,7 +516,7 @@ public final class Utf8SignatureDemo {
                 r.nonce(),
                 bodyHash);
 
-        // Chính xác UTF-8 + LF, không BOM, không newline cuối.
+        // Strictly UTF-8 + LF, no BOM, no trailing newline.
         return encodeUtf8Strict(canonical);
     }
 
@@ -554,7 +554,7 @@ public final class Utf8SignatureDemo {
             return false;
         }
 
-        // Phải dựng từ request thực, không dùng canonical do client đưa.
+        // Must rebuild from actual request, never use client-supplied canonical.
         byte[] expected = hmac(secret, canonicalBytes(actual));
         return MessageDigest.isEqual(expected, supplied);
     }
@@ -609,7 +609,7 @@ public final class Utf8SignatureDemo {
         System.out.println("Different Unicode valid: "
                 + verify(secret, differentUnicode, signature));
 
-        // Theo hợp đồng demo, method/target không được thay đổi.
+        // Per demo contract, method/target cannot be altered.
         try {
             System.out.println("Changed target valid: "
                     + verify(secret, changedPath, signature));
@@ -636,14 +636,14 @@ public final class Utf8SignatureDemo {
 }
 ```
 
-Lưu thành `Utf8SignatureDemo.java` và chạy trên JDK 17:
+Save as `Utf8SignatureDemo.java` and run on JDK 17:
 
 ```bash
 javac -encoding UTF-8 Utf8SignatureDemo.java
 java Utf8SignatureDemo
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Composed UTF-8: 636166c3a9
@@ -657,64 +657,64 @@ Invalid surrogate rejected: true
 Invalid UTF-8 rejected: true
 ```
 
-### 8.1 Giải thích kết quả và giới hạn
+### 8.1 Explaining results and limitations
 
-- `café` dạng composed và `cafe\u0301` dạng decomposed trông gần giống nhau nhưng khác bytes, nên body digest và HMAC khác.
-- Chữ ký Base64URL không padding của HMAC-SHA256 có 43 ký tự; đây là **ASCII text**, không phải decoded UTF-8 của tag.
-- Thay target ngoài hợp đồng bị từ chối trước khi tính HMAC trong demo. Trong API cho phép nhiều target, target mới phải tạo canonical bytes mới và tag cũ sẽ không khớp.
-- Gửi lại y nguyên request vẫn làm phép so sánh MAC đúng; chưa có replay store nên demo cố tình in `true` cho ca replay.
-- Strict encoder từ chối surrogate đơn lẻ; strict decoder từ chối bytes UTF-8 lỗi.
-- Body được kiểm tra có encoding UTF-8 hợp lệ nhưng **chưa được parse JSON**; production cần parser JSON nghiêm ngặt, từ chối duplicate object keys, giới hạn kích thước/schema và bảo đảm handler dùng cùng dữ liệu được xác minh.
-- Hàm `verify` nhận shared secret trực tiếp **chỉ để học**. Production phải tra secret theo client ID, key ID, audience và version đang được policy cho phép. HTTP adapter phải xử lý header duplicate, method override, proxy rewrite, Content-Type/Content-Encoding và raw body ở đúng trust boundary.
+- Composed `café` and decomposed `cafe\u0301` look almost alike yet have different bytes, so body digest and HMAC differ.
+- Unpadded Base64URL signature of HMAC-SHA256 has 43 characters; this is **ASCII text**, not decoded UTF-8 of the tag.
+- Changing target outside the contract is rejected before computing HMAC in the demo. In APIs allowing multiple targets, the new target generates new canonical bytes and the old tag fails to match.
+- Resending the exact request still passes the MAC comparison; without a replay store, the demo intentionally prints `true` for the replay case.
+- Strict encoder rejects lone surrogates; strict decoder rejects invalid UTF-8 bytes.
+- Body is checked for valid UTF-8 encoding yet **not JSON-parsed**; production needs a strict JSON parser rejecting duplicate object keys, enforcing size/schema limits, and ensuring the handler uses the exact verified data.
+- `verify` accepts the shared secret directly **only for learning**. Production must look up the secret by client ID, key ID, audience, and policy-allowed version. The HTTP adapter must handle duplicate headers, method overrides, proxy rewrites, Content-Type/Content-Encoding, and raw body at the proper trust boundary.
 
-### 8.2 Một sai lầm cần tránh: chuyển tag HMAC thành String UTF-8
+### 8.2 A mistake to avoid: converting HMAC tag to a UTF-8 String
 
 ```java
 byte[] binaryTag = mac.doFinal(canonicalBytes);
 
-// SAI: tag nhị phân không phải UTF-8 text.
+// WRONG: binary tag is not UTF-8 text.
 String unsafeText = new String(binaryTag, StandardCharsets.UTF_8);
 
-// ĐÚNG theo hợp đồng của ví dụ:
+// RIGHT per example contract:
 String safeText = Base64.getUrlEncoder()
         .withoutPadding()
         .encodeToString(binaryTag);
 ```
 
-Dãy bytes HMAC có thể chứa mọi giá trị từ `00` đến `FF`; nhiều dãy không phải UTF-8 hợp lệ. Decoder thay malformed sequences có thể khiến không thể lấy lại tag gốc. Base64URL/hex chỉ là cách mã hóa truyền tải, **không tăng độ mạnh mật mã của HMAC**.
+HMAC byte sequences can contain any value from `00` to `FF`; many sequences are not valid UTF-8. Decoders substituting malformed sequences can prevent recovering the original tag. Base64URL/hex is solely a transport encoding and **does not increase HMAC cryptographic strength**.
 
-## 9. Encoding tag trong HTTP header: UTF-8, Base64URL hay hex?
+## 9. Encoding tags in HTTP headers: UTF-8, Base64URL, or hex?
 
-Câu hỏi “encode chữ ký bằng UTF-8 được không?” cần tách thành hai câu hỏi:
+The question "can a signature be encoded with UTF-8?" must be split into two questions:
 
-1. **Đầu vào HMAC có phải văn bản không?** Nếu có, phải chuyển văn bản canonical thành bytes bằng encoding được quy định, ví dụ UTF-8.
-2. **Đầu ra HMAC là gì?** Là bytes nhị phân; để gửi trong HTTP header dạng text, phải dùng encoding biểu diễn bytes như Base64URL hoặc hex.
+1. **Is the HMAC input text?** If so, canonical text must be converted to bytes using the specified encoding, e.g., UTF-8.
+2. **What is the HMAC output?** Binary bytes; to send them in a text HTTP header, a byte-encoding format such as Base64URL or hex must be used.
 
-| Hình thức tag truyền tải | Tag HMAC-SHA256 32 bytes | Ghi chú |
+| Transport tag form | 32-byte HMAC-SHA256 tag | Notes |
 | --- | --- | --- |
-| Hex chữ thường | 64 ký tự `0-9a-f` | Dễ debug, dài hơn |
-| Base64 thông thường | 44 ký tự với padding `=` (kích thước 32 bytes) | Có thể chứa `+`, `/`; cần quy tắc truyền rõ |
-| Base64URL không padding | **43 ký tự** `A-Z a-z 0-9 _ -` | Phù hợp với profile ví dụ |
-| `new String(tagBytes, UTF_8)` | Không có length text ổn định | **Không phù hợp**, có nguy cơ decode lỗi/mất bytes |
+| Lowercase hex | 64 chars `0-9a-f` | Easy to debug, longer |
+| Standard Base64 | 44 chars with `=` padding (32-byte size) | May contain `+`, `/`; needs explicit transport rules |
+| Unpadded Base64URL | **43 chars** `A-Z a-z 0-9 _ -` | Fits the example profile |
+| `new String(tagBytes, UTF_8)` | No stable text length | **Unsuitable**, risks decode errors/lost bytes |
 
-Không được **hoán đổi** hex với Base64URL chỉ vì cùng biểu diễn một tag nhị phân. Contract cần định nghĩa chính xác encoding, chiều dài, alphabet, padding và version.
+Never **swap** hex with Base64URL merely because both represent a binary tag. The contract must define exact encoding, length, alphabet, padding, and version.
 
-### 9.1 Xác minh tag an toàn
+### 9.1 Verifying tags safely
 
-Quy trình:
+Workflow:
 
-1. Đảm bảo header chữ ký xuất hiện đúng một lần, không trùng hoặc bị gộp.
-2. Kiểm tra định dạng Base64URL không padding đúng 43 ký tự khi dùng HMAC-SHA256 tag đầy đủ.
-3. Decode và kiểm tra chính xác 32 bytes, re-encode để chặn biểu diễn không canonical.
-4. Tính HMAC bằng secret được phép trên **canonical UTF-8 bytes do server dựng lại**.
-5. So sánh bytes bằng `MessageDigest.isEqual`, tránh vòng lặp dừng sớm hoặc so chuỗi không kiểm soát.
-6. Sau đó kiểm tra signed timestamp, claim nonce và phân quyền. Không cho qua nghiệp vụ nếu một bước bắt buộc thất bại.
+1. Ensure the signature header appears exactly once, never duplicated or merged.
+2. Validate unpadded Base64URL format of exact 43 characters when using full HMAC-SHA256 tags.
+3. Decode and verify exact 32 bytes, re-encode to block noncanonical representations.
+4. Compute HMAC with the authorized secret over **server-rebuilt canonical UTF-8 bytes**.
+5. Compare bytes with `MessageDigest.isEqual`, avoiding early-exit loops or unchecked string comparisons.
+6. Next, check the signed timestamp, claim the nonce, and enforce authorization. Never allow business logic through if any mandatory check fails.
 
-Tag bị truncate chỉ được phép nếu giao thức **đặc tả rõ độ dài và đánh giá rủi ro**; profile minh họa dùng tag đầy đủ, không chấp nhận ngắn hơn.
+Truncated tags are permitted only when the protocol **explicitly specifies the length and risk assessment**; the illustrative profile uses a full tag and rejects shorter ones.
 
-## 10. UTF-8, proxy/gateway và sự nhất quán thực tế
+## 10. UTF-8, proxies/gateways, and real-world consistency
 
-Một request có thể đi qua client SDK, CDN, API gateway, reverse proxy, servlet filter rồi tới controller. Mỗi hop có khả năng đổi một phần biểu diễn:
+A request may traverse a client SDK, CDN, API gateway, reverse proxy, servlet filter, and finally a controller. Each hop can alter part of the representation:
 
 ```mermaid
 sequenceDiagram
@@ -722,112 +722,112 @@ sequenceDiagram
     participant G as Gateway
     participant V as HMAC verifier
     participant B as Backend
-    C->>C: Serialize JSON thành UTF-8 bytes
-    C->>C: Hash raw body bytes, dựng canonical UTF-8
-    C->>C: HMAC và Base64URL tag
-    C->>G: HTTP request đã ký
-    G->>G: Có thể rewrite URI, header hoặc decompress
-    G->>V: Request ở trust boundary đã định
-    V->>V: Validate và tái dựng canonical UTF-8 bytes
-    V->>V: Decode tag, HMAC, so sánh bytes
-    alt MAC không khớp hoặc request nhập nhằng
-        V-->>C: Từ chối
-    else HMAC hợp lệ
-        V->>V: Kiểm tra signed timestamp/nonce
-        V->>B: Chuyển chính payload đã xác minh
-        B->>B: Phân quyền và xử lý nghiệp vụ
+    C->>C: Serialize JSON to UTF-8 bytes
+    C->>C: Hash raw body bytes, build canonical UTF-8
+    C->>C: HMAC and Base64URL tag
+    C->>G: Signed HTTP request
+    G->>G: May rewrite URI, headers, or decompress
+    G->>V: Request at defined trust boundary
+    V->>V: Validate and rebuild canonical UTF-8 bytes
+    V->>V: Decode tag, HMAC, compare bytes
+    alt MAC mismatch or ambiguous request
+        V-->>C: Reject
+    else Valid HMAC
+        V->>V: Check signed timestamp/nonce
+        V->>B: Forward exact verified payload
+        B->>B: Authorize and execute business logic
     end
 ```
 
-### 10.1 Những sai lệch phổ biến
+### 10.1 Common discrepancies
 
-| Sai lệch | Nguyên nhân | Cách xử lý |
+| Discrepancy | Cause | Mitigation |
 | --- | --- | --- |
-| Default charset khác nhau | Client dùng platform-default encoding; server dùng UTF-8 | Chỉ định UTF-8 ở cả hai phía |
-| Unicode composed vs decomposed | Chuỗi nhìn giống, bytes khác | Chọn policy normalization rõ hoặc giữ nguyên |
-| Newline CRLF/LF | Windows/client dùng line separator khác | Bắt buộc LF `0A`, không newline cuối |
-| BOM | Một serializer thêm `EF BB BF` | Cấm hoặc xử lý đúng theo profile; ví dụ cấm |
-| Percent-encoded URI khác | Proxy decode/normalize path/query | Ký raw target hoặc canonicalize URI bằng thuật toán/version đã thống nhất |
-| Header value encoding | Non-ASCII field value bị chuyển/loại | Giới hạn ASCII hoặc có profile encoding riêng, kiểm thử gateway |
-| JSON body reformat | Proxy/SDK parse rồi serialize lại | Hash bytes gửi/nhận thực; không re-serialize sau khi ký |
-| Content-Encoding | Gateway gzip/decompress | Chốt bytes trước/sau giải nén trong hợp đồng và kiểm tra chính sách |
-| HTTP/2 → HTTP/1.1 | Pseudo headers/request line khác | Xây canonical từ semantic fields tại trust boundary, không giả định cùng wire bytes |
-| Thư viện decode malformed | Tự thay U+FFFD | Reject malformed UTF-8, không silently repair |
-| Header duplication | Client/gateway/backend chọn giá trị khác nhau | Từ chối duplicate signed headers ở ranh giới quan sát được |
-| Text/canonical do client tự khai | Server verify một bản, xử lý bản khác | Dựng lại từ HTTP request thật |
-| Base64 vs Base64URL | Khác alphabet và padding | Kiểm tra chính xác encoding, không thử nhiều định dạng tùy tiện |
+| Different default charsets | Client uses platform-default encoding; server uses UTF-8 | Specify UTF-8 explicitly on both sides |
+| Composed vs. decomposed Unicode | Strings look alike, bytes differ | Choose an explicit normalization policy or preserve verbatim |
+| CRLF/LF newlines | Windows/client uses different line separator | Mandate LF `0A`, no trailing newline |
+| BOM | A serializer prepends `EF BB BF` | Forbid or handle explicitly per profile; e.g., forbid |
+| Differing percent-encoded URIs | Proxy decodes/normalizes path/query | Sign raw target or canonicalize URI with agreed algorithm/version |
+| Header value encoding | Non-ASCII field value gets converted/stripped | Restrict to ASCII or define explicit encoding profile; test gateway |
+| JSON body reformatted | Proxy/SDK parses then re-serializes | Hash actual sent/received bytes; never re-serialize after signing |
+| Content-Encoding | Gateway gzips/decompresses | Pin bytes before/after decompression in contract and check policy |
+| HTTP/2 → HTTP/1.1 | Pseudo-headers/request-line differ | Build canonical from semantic fields at trust boundary; do not assume identical wire bytes |
+| Library decodes malformed bytes | Substitutes U+FFFD | Reject malformed UTF-8, never silently repair |
+| Header duplication | Client/gateway/backend pick different values | Reject duplicate signed headers at an observable boundary |
+| Self-asserted canonical/text | Server verifies one copy, processes another | Rebuild from real HTTP request |
+| Base64 vs. Base64URL | Different alphabet and padding | Validate exact encoding; never try multiple formats arbitrarily |
 
-### 10.2 HTTP Content-Encoding và compression
+### 10.2 HTTP Content-Encoding and compression
 
-Với `Content-Encoding: gzip`, client có thể ký bytes nén hoặc ký bytes sau giải nén — **đây là hai hợp đồng khác nhau**.
+With `Content-Encoding: gzip`, a client might sign compressed bytes or uncompressed bytes—**these are two different contracts**.
 
-Profile `hmac-utf8-v1` trong bài chỉ chấp nhận raw JSON UTF-8 không nén (hoặc identity theo policy). Điều này loại bỏ sự nhập nhằng “bên gửi ký compressed bytes, bên nhận hash decompressed bytes”. Nếu production cần gzip, hãy version hóa profile, giới hạn decompression resources, ràng buộc Content-Encoding và kiểm tra backend xử lý đúng payload được xác minh.
+Profile `hmac-utf8-v1` in this lesson accepts only uncompressed raw JSON UTF-8 (or identity per policy). This eliminates ambiguity where "the sender signs compressed bytes while the receiver hashes decompressed bytes." If production needs gzip, version the profile, cap decompression resources, bind Content-Encoding, and verify the backend processes the exact verified payload.
 
-Đừng nghĩ gzip, transfer chunking hoặc HTTP/2 DATA framing làm thay đổi “UTF-8 encoding”; chúng là những tầng xử lý khác nhau. HMAC phải ký **bytes chính xác tại điểm đã chọn**.
+Do not assume gzip, transfer chunking, or HTTP/2 DATA framing alters "UTF-8 encoding"; they are separate processing layers. HMAC must sign the **exact bytes at the chosen boundary**.
 
-## 11. Timestamp, nonce, rotation và phân quyền vẫn độc lập
+## 11. Timestamp, nonce, rotation, and authorization remain independent
 
-UTF-8 đúng không làm một request tự trở nên an toàn. Một request được ký đúng bytes vẫn có thể là replay hoặc có hành động không được cấp quyền.
+Valid UTF-8 does not automatically make a request secure. A request signed with exact bytes can still be a replay or an unauthorized action.
 
-### 11.1 Chống replay
+### 11.1 Anti-replay
 
-Timestamp và nonce phải nằm trong canonical bytes đã được HMAC bảo vệ. Server kiểm tra timestamp trong cửa sổ cho phép, ví dụ ±300 giây, rồi claim nonce bằng thao tác **insert-if-absent nguyên tử** trong shared replay store.
+Timestamp and nonce must reside inside the HMAC-protected canonical bytes. The server validates the timestamp within an allowed window, e.g., ±300 seconds, then claims the nonce via an **atomic insert-if-absent** operation in a shared replay store.
 
-Với một request có timestamp tương lai 300 giây được nhận rất sớm, request đó có thể còn hợp lệ gần 600 giây từ lần claim đầu. TTL lưu nonce phải bao phủ toàn bộ khoảng có thể còn hợp lệ, cộng margin phù hợp. Dùng Redis `SET key value NX EX ttl` nếu thỏa yêu cầu consistency, hoặc một kho bền vững với unique constraint cho nghiệp vụ rủi ro cao.
+For a request with a timestamp 300 seconds in the future received very early, that request may remain valid for nearly 600 seconds from the first claim. Nonce storage TTL must cover the entire validity period plus an appropriate margin. Use Redis `SET key value NX EX ttl` if consistency requirements are met, or a durable store with a unique constraint for high-risk operations.
 
-Nếu store lỗi, timeout, failover hay kết quả không xác định, **fail closed** và không chạy nghiệp vụ. Tránh claim nonce trước khi kiểm tra HMAC để không cho request giả tiêu tốn kho trạng thái.
+If the store errors, times out, fails over, or returns an indeterminate outcome, **fail closed** and skip business execution. Avoid claiming the nonce before checking HMAC so forged requests cannot exhaust state storage.
 
-### 11.2 Key rotation và profile version
+### 11.2 Key rotation and profile versions
 
-Key được tra theo tuple chính sách, ví dụ:
+Keys are looked up by policy tuple, for example:
 
 ```text
 (clientId, keyId, audience, signingProfile)
     -> active shared secret
 ```
 
-Key phải được sinh từ CSPRNG và lưu bảo mật, không hardcode trong production. Trong rotation có thể cho một khoảng chuyển tiếp rõ ràng, nhưng key bị thu hồi hoặc hết hạn không được phép ký mới. Không thử mọi key cho đến khi MAC khớp.
+Keys must be generated from a CSPRNG and stored securely, never hardcoded in production. Key rotation may provide an explicit overlap window, yet revoked or expired keys must not be allowed to sign new requests. Never try every key until a MAC matches.
 
-Thay đổi UTF-8 handling (ví dụ thêm NFC normalization, đổi URI canonicalization, thêm charset trong Content-Type) là **thay đổi signing protocol**, cần version mới, golden vectors và chính sách chống downgrade. Không dùng fallback “thử UTF-8, không được thì thử Latin-1” vì điều đó phá tính xác định của canonical bytes.
+Changing UTF-8 handling (e.g., adding NFC normalization, changing URI canonicalization, adding charset in Content-Type) is a **signing protocol change**, requiring a new version, golden vectors, and anti-downgrade policy. Never use a fallback like "try UTF-8, if that fails try Latin-1" because that breaks canonical byte determinism.
 
-### 11.3 Xác thực khác phân quyền và idempotency
+### 11.3 Authentication differs from authorization and idempotency
 
-HMAC hợp lệ cho biết request tương ứng với shared secret được server công nhận trong một ngữ cảnh. Nó **không chứng minh** client được phép sửa đơn hàng của mọi tenant. Backend vẫn phải kiểm tra resource/action/tenant dựa trên danh tính đã chứng thực.
+A valid HMAC tells you the request corresponds to a server-recognized shared secret within a context. It **does not prove** the client is allowed to modify orders of every tenant. The backend must still check resource/action/tenant against the authenticated identity.
 
-Một client có thể retry giao dịch với nonce mới và chữ ký mới; cần transaction ID hoặc idempotency key gắn vào dữ liệu được ký và cơ chế lưu kết quả nghiệp vụ để tránh nhân đôi side effect.
+A client may retry a transaction with a fresh nonce and fresh signature; a transaction ID or idempotency key bound to signed data and a business-result store are needed to prevent duplicate side effects.
 
-## 12. Ma trận kiểm thử UTF-8 trong chữ ký
+## 12. UTF-8 testing matrix for signatures
 
-| Ca kiểm thử | Đầu vào hoặc biến đổi | Kết quả cần đạt |
+| Test case | Input or mutation | Expected result |
 | --- | --- | --- |
-| ASCII cơ bản | Canonical gồm `POST` và `/v1/orders` | Bytes UTF-8 trùng ASCII |
-| Tiếng Việt Unicode | Body chứa `"Cà phê"` | Raw body bytes/digest nhất quán |
-| Composed/NFD | `café` vs `cafe\u0301` | Khác bytes và MAC theo raw signing |
-| Non-BMP | Body chứa `😀` | UTF-8 gồm 4 bytes tương ứng code point |
-| Invalid byte sequence | `C3 28` | Strict decoder từ chối |
-| Surrogate đơn lẻ | Java String có U+D800 không ghép cặp | Strict encoder từ chối |
-| UTF-8 BOM | Body bắt đầu `EF BB BF` | Bị từ chối theo profile ví dụ |
-| Charset khác | JSON được encode Latin-1 rồi khai UTF-8 | Từ chối hoặc hash/MAC không khớp |
-| LF vs CRLF | Thêm `0D` trước mỗi `0A` | Canonical bytes khác, MAC không khớp |
-| LF cuối | Thêm newline cuối canonical | MAC khác |
-| Default charset | Bỏ truyền `StandardCharsets.UTF_8` | Test phát hiện lệch môi trường |
-| URI percent case | `%c3%a9` vs `%C3%A9` | Khác raw bytes; policy quyết định |
-| URI decode | `/caf%C3%A9` vs `/café` text | Không tự chuyển đổi trong raw-target profile |
-| Header Unicode | Đưa non-ASCII tùy ý vào signed header | Chặn nếu contract chỉ cho ASCII |
-| JSON property order | Cùng object, bytes serialize khác | Raw signing tạo MAC khác |
-| JSON duplicate keys | Hai key `amount` trong body | Strict parser/schema từ chối |
-| Content-Encoding | Gateway tự giải nén body | Không kiểm tra trên bytes khác hợp đồng |
-| Changed body amount | Sửa một byte body rồi giữ tag | MAC sai |
-| Signed timestamp | Đổi timestamp rồi giữ tag | MAC sai |
-| Signed nonce | Đổi nonce rồi giữ tag | MAC sai |
-| Exact replay | Giữ toàn bộ request/tag | HMAC vẫn có thể đúng, nonce store từ chối |
-| Replay store timeout | Store không xác nhận claim | Fail closed |
-| Key rotation | Dùng key đã thu hồi | Từ chối dù UTF-8 bytes hợp lệ |
-| Authorization | Client hợp lệ, truy cập tenant khác | Phân quyền từ chối |
+| Basic ASCII | Canonical containing `POST` and `/v1/orders` | UTF-8 bytes match ASCII |
+| Vietnamese Unicode | Body containing `"Cà phê"` | Consistent raw body bytes/digest |
+| Composed/NFD | `café` vs. `cafe\u0301` | Different bytes and MAC under raw signing |
+| Non-BMP | Body containing `😀` | 4-byte UTF-8 for the code point |
+| Invalid byte sequence | `C3 28` | Strict decoder rejects |
+| Lone surrogate | Java String with unpaired U+D800 | Strict encoder rejects |
+| UTF-8 BOM | Body starting with `EF BB BF` | Rejected per example profile |
+| Different charset | JSON encoded in Latin-1 while declared UTF-8 | Rejected or hash/MAC mismatch |
+| LF vs. CRLF | Insert `0D` before each `0A` | Canonical bytes differ, MAC mismatch |
+| Trailing LF | Append trailing newline to canonical | MAC differs |
+| Default charset | Omit `StandardCharsets.UTF_8` | Test catches environment divergence |
+| URI percent casing | `%c3%a9` vs. `%C3%A9` | Different raw bytes; policy decides |
+| URI decode | `/caf%C3%A9` vs. `/café` text | No automatic conversion in raw-target profile |
+| Header Unicode | Put arbitrary non-ASCII into signed header | Block if contract allows ASCII only |
+| JSON property order | Same object, differently serialized bytes | Raw signing yields different MAC |
+| JSON duplicate keys | Two `amount` keys in body | Strict parser/schema rejects |
+| Content-Encoding | Gateway automatically decompresses body | Do not verify over non-contract bytes |
+| Changed body amount | Mutate one body byte then keep tag | Invalid MAC |
+| Signed timestamp | Change timestamp then keep tag | Invalid MAC |
+| Signed nonce | Change nonce then keep tag | Invalid MAC |
+| Exact replay | Keep entire request/tag | HMAC may match; nonce store rejects |
+| Replay store timeout | Store fails to confirm claim | Fail closed |
+| Key rotation | Use revoked key | Reject even if UTF-8 bytes are valid |
+| Authorization | Valid client accesses another tenant | Authorization denies |
 
 ### 12.1 Golden test vectors
 
-Bộ vector nên ghi **hex của bytes**, không chỉ văn bản hiển thị:
+Vectors should record **hex of bytes**, not just display text:
 
 ```text
 profile: hmac-utf8-v1
@@ -847,52 +847,52 @@ hmac_tag_hex: <64-hex>
 signature_base64url: <43-character-value>
 ```
 
-Các chỗ `<...>` là placeholder minh họa, **không phải một test vector đã tính**. Khi tạo bộ thực, cần điền giá trị cố định, kiểm tra chéo giữa Java và implementation độc lập, cùng negative vectors cho malformed UTF-8, surrogate, normalization, newline và invalid Base64URL.
+The `<...>` slots are illustrative placeholders, **not a computed test vector**. When creating an actual suite, fill in fixed values, cross-check between Java and an independent implementation, and include negative vectors for malformed UTF-8, surrogates, normalization, newlines, and invalid Base64URL.
 
-### 12.2 Gỡ lỗi khi MAC không khớp
+### 12.2 Debugging when MAC mismatches
 
-1. Xác nhận signing version, HMAC algorithm, client/key ID, secret và audience.
-2. So sánh **byte length và hex** của canonical input bằng **dữ liệu kiểm thử không nhạy cảm**.
-3. Kiểm tra newline LF/CRLF, LF cuối, BOM và thứ tự field.
-4. Kiểm tra raw URI percent-encoding, query order, method thực và signed headers.
-5. Kiểm tra raw JSON bytes, Content-Encoding, Content-Type và có bước serialize/normalize lại không.
-6. Kiểm tra composed/decomposed Unicode, UTF-8 strict validation và encoding default.
-7. Sau khi canonical bytes trùng nhau mới xem xét HMAC tag encoding Base64URL/hex, padding và so sánh bytes.
-8. Nếu MAC đã qua nhưng request vẫn bị từ chối, kiểm tra signed timestamp/nonce và phân quyền độc lập.
+1. Confirm signing version, HMAC algorithm, client/key ID, secret, and audience.
+2. Compare **byte length and hex** of canonical input using **non-sensitive test data**.
+3. Check LF/CRLF newlines, trailing LF, BOM, and field order.
+4. Check raw URI percent-encoding, query ordering, actual method, and signed headers.
+5. Check raw JSON bytes, Content-Encoding, Content-Type, and whether any re-serialization/normalization occurred.
+6. Check composed/decomposed Unicode, strict UTF-8 validation, and default encodings.
+7. Only after canonical bytes match, inspect Base64URL/hex HMAC tag encoding, padding, and byte comparison.
+8. If MAC passes yet the request is rejected, inspect signed timestamp/nonce and independent authorization.
 
-Không log secret, expected HMAC, toàn bộ raw JSON body nhạy cảm hoặc dữ liệu nhận dạng của khách hàng. Dùng correlation ID, profile, key ID, body byte length và mã lỗi có cấu trúc; chỉ ghi digest chẩn đoán khi đã đánh giá rủi ro lộ thông tin.
+Never log secrets, expected HMACs, sensitive full raw JSON bodies, or customer PII. Use correlation IDs, profile, key ID, body byte length, and structured error codes; record diagnostic digests only after assessing leakage risks.
 
-## 13. Bài tập thực hành
+## 13. Hands-on exercises
 
-**Bài 1 — Byte-level:** Chuyển `"Đơn hàng"`, `"café"`, `"cafe\u0301"` và `"😀"` thành hex UTF-8. Kiểm tra số bytes và lý giải vì sao `String.length()` không bằng số bytes.
+**Exercise 1 — Byte-level:** Convert `"Đơn hàng"`, `"café"`, `"cafe\u0301"`, and `"😀"` to UTF-8 hex. Count bytes and explain why `String.length()` does not equal the byte count.
 
-**Bài 2 — LF:** Dựng canonical text bằng `String.join("\n", ...)` rồi thay bằng `System.lineSeparator()` hoặc thêm newline cuối. So sánh hex và HMAC ở hai trường hợp.
+**Exercise 2 — LF:** Build canonical text using `String.join("\n", ...)` then switch to `System.lineSeparator()` or append a trailing newline. Compare hex and HMAC across both cases.
 
-**Bài 3 — Strict encoding:** Thử encode Java String chứa surrogate đơn lẻ bằng `getBytes(StandardCharsets.UTF_8)` và bằng `CharsetEncoder.REPORT`. Vì sao chữ ký bảo mật nên chọn fail-fast?
+**Exercise 3 — Strict encoding:** Try encoding a Java String containing a lone surrogate with `getBytes(StandardCharsets.UTF_8)` vs. `CharsetEncoder.REPORT`. Why should security signatures choose fail-fast?
 
-**Bài 4 — Raw JSON:** Ký body JSON chứa `café` dạng NFC và dạng NFD. Nếu muốn hai bản được coi như một, cần thay đổi signing profile, JSON parser và business semantics ở đâu?
+**Exercise 4 — Raw JSON:** Sign a JSON body containing NFC `café` and NFD `café`. If both variants should be treated identically, where must the signing profile, JSON parser, and business semantics change?
 
-**Bài 5 — URI:** Client ký `/v1/items/caf%C3%A9` nhưng gateway gửi backend `/v1/items/café` hoặc `/v1/items/caf%c3%a9`. Chọn trust boundary, xác định raw target được ký và viết test vectors.
+**Exercise 5 — URI:** Client signs `/v1/items/caf%C3%A9` while the gateway forwards `/v1/items/café` or `/v1/items/caf%c3%a9` to the backend. Choose the trust boundary, define the signed raw target, and write test vectors.
 
-**Bài 6 — Tag bytes:** Từ tag HMAC-SHA256 32 bytes, tạo hex, Base64 thường có padding và Base64URL không padding. Vì sao ba chuỗi khác nhau nhưng giải mã đúng có thể cho cùng tag bytes, và vì sao verifier **chỉ nên chấp nhận một format**?
+**Exercise 6 — Tag bytes:** From a 32-byte HMAC-SHA256 tag, produce hex, padded standard Base64, and unpadded Base64URL. Why can three different strings decode to the exact same tag bytes, and why should a verifier **accept only one format**?
 
-**Bài 7 — Replay:** Gửi lại request có đúng UTF-8 bytes và tag gốc. Chứng minh HMAC vẫn khớp nhưng shared replay store phải từ chối nonce đã dùng; thử cả tình huống store timeout.
+**Exercise 7 — Replay:** Resend a request with identical UTF-8 bytes and original tag. Prove HMAC still matches yet the shared replay store rejects the used nonce; test store timeout as well.
 
-**Bài 8 — Key migration:** Thiết kế một profile v2 mới dùng NFC normalization trong một trường văn bản đã ký. Chỉ ra bộ test vector, policy/key ID và cách từ chối downgrade.
+**Exercise 8 — Key migration:** Design a new v2 profile using NFC normalization on a signed text field. Specify test vectors, policy/key ID, and how to reject downgrades.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. UTF-8 được dùng **trước** hay **sau** phép tính HMAC trong canonical request?
-2. Vì sao không thể chuyển trực tiếp tag HMAC 32 bytes thành `String` UTF-8 để gửi header?
-3. HMAC-SHA256 tag 32 bytes được biểu diễn thành bao nhiêu ký tự Base64URL không padding và hex chữ thường?
-4. Tại sao hai chuỗi `café` và `cafe\u0301` có thể hiển thị gần giống nhưng có MAC khác?
-5. Vì sao `String.length()` không phải byte length UTF-8 của thông điệp ký?
-6. Sự khác nhau giữa UTF-8 encoding, Unicode normalization và URI percent-encoding là gì?
-7. Vì sao một raw URI target có `%C3%A9` không giống việc ký trực tiếp ký tự `é` theo hợp đồng raw bytes?
-8. Khi dùng `CharsetDecoder` cho request JSON, vì sao nên từ chối malformed UTF-8 thay vì thay bằng U+FFFD?
-9. Điều gì xảy ra khi client dùng CRLF nhưng server dùng LF để dựng canonical text?
-10. Vì sao không nên dùng `URLDecoder` hoặc charset default mà không có signing contract rõ ràng?
-11. Một proxy giải nén gzip hoặc reformat JSON có thể ảnh hưởng đến HMAC thế nào?
-12. UTF-8 và HMAC đúng có tự chống replay hoặc cho phép client thực hiện mọi thao tác không?
+1. Is UTF-8 applied **before** or **after** the HMAC calculation in a canonical request?
+2. Why can a 32-byte HMAC tag not be turned directly into a UTF-8 `String` for header transmission?
+3. How many unpadded Base64URL and lowercase hex characters represent a 32-byte HMAC-SHA256 tag?
+4. Why can `café` and `cafe\u0301` look nearly identical yet produce different MACs?
+5. Why is `String.length()` not the UTF-8 byte length of a signed message?
+6. What is the difference between UTF-8 encoding, Unicode normalization, and URI percent-encoding?
+7. Why is a raw URI target containing `%C3%A9` not the same as directly signing the character `é` under a raw-bytes contract?
+8. When using `CharsetDecoder` on JSON requests, why reject malformed UTF-8 instead of replacing with U+FFFD?
+9. What happens when the client uses CRLF while the server uses LF to build canonical text?
+10. Why should `URLDecoder` or default charsets not be used without an explicit signing contract?
+11. How can a proxy decompressing gzip or reformatting JSON affect HMAC?
+12. Do valid UTF-8 and valid HMAC by themselves prevent replay or permit the client to perform any operation?
 
-**Ghi nhớ:** UTF-8 là **bản hợp đồng chuyển văn bản canonical thành bytes**, không phải thuật toán tạo chữ ký hay encoding để chuyển tag nhị phân thành header. Trong HTTP HMAC, phải xác định charset, newline, BOM, Unicode normalization, raw URI/body và trust boundary rõ ràng; server dựng lại **đúng bytes** từ request được xử lý, dùng key còn hiệu lực để so sánh MAC, rồi tiếp tục chống replay, phân quyền và idempotency nghiệp vụ.
+**Key takeaway:** UTF-8 is the **contract for turning canonical text into bytes**, not a signature algorithm or an encoding for turning a binary tag into a header. In HTTP HMAC, explicitly lock down charset, newlines, BOM, Unicode normalization, raw URI/body, and trust boundaries; the server rebuilds the **exact bytes** from the request being processed, compares MACs with an active key, and then enforces anti-replay, authorization, and business idempotency.

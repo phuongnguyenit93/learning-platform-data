@@ -1,173 +1,173 @@
 # Restrict network exposure
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Attack surface reduction**. Bài học hướng dẫn cách giảm số lượng hệ thống, cổng, giao thức và đường mạng có thể được truy cập từ bên ngoài hoặc từ các vùng không cần thiết. Mỗi dịch vụ có thể truy cập qua mạng là một điểm vào tiềm năng. Giới hạn exposure giúp giảm khả năng bị dò quét, khai thác, di chuyển ngang và truy cập trái phép vào tài sản quan trọng.
+Within module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, this lesson belongs to the chapter **Attack surface reduction**. It covers how to reduce the number of systems, ports, protocols, and network paths reachable externally or from unnecessary zones. Every network-accessible service is a potential entry point. Limiting exposure reduces the likelihood of scanning, exploitation, lateral movement, and unauthorized access to critical assets.
 
-## 1. Network exposure là gì?
+## 1. What is network exposure?
 
-**Network exposure** là mức độ một tài sản hoặc dịch vụ có thể được tiếp cận qua mạng, xét theo nguồn kết nối, địa chỉ, cổng, giao thức, tuyến đường và chính sách truy cập. Một dịch vụ có thể phơi bày công khai ra Internet, chỉ mở trong mạng nội bộ, chỉ cho một subnet hoặc workload cụ thể, hoặc chỉ truy cập qua kênh quản trị được kiểm soát.
+**Network exposure** is the degree to which an asset or service can be reached over a network, considering connection sources, addresses, ports, protocols, routes, and access policies. A service may be exposed publicly to the Internet, opened only within an internal network, restricted to a specific subnet or workload, or accessible solely through a controlled administrative channel.
 
-Exposure không chỉ được xác định bởi việc máy chủ có địa chỉ public hay private. Một dịch vụ dùng địa chỉ private vẫn có thể bị truy cập từ nhiều workload nội bộ nếu routing và firewall quá rộng. Một endpoint công khai có thể được bảo vệ bởi gateway và xác thực, nhưng vẫn cần đánh giá xem nó có thực sự phải công khai hay không.
+Exposure is not determined solely by whether a host has a public or private address. A service using a private address can still be accessed by many internal workloads if routing and firewalls are overly permissive. A public endpoint may be protected by a gateway and authentication, yet still warrants evaluation on whether it truly needs to be public.
 
-Các điểm thường tạo network exposure gồm:
+Common sources of network exposure include:
 
-- Listener TCP/UDP, cổng quản trị, giao diện debug và dịch vụ mặc định.
-- Public IP, load balancer, NAT, port forwarding và route ra Internet.
-- API gateway, reverse proxy, ingress controller và endpoint webhook.
-- Security group, firewall rule, network ACL và Kubernetes NetworkPolicy.
-- SSH, RDP, database console, orchestration dashboard và control plane.
-- Egress từ workload đến Internet, dịch vụ cloud hoặc mạng của đối tác.
-- IPv4, IPv6, DNS record, domain phụ và endpoint tạm thời.
+- TCP/UDP listeners, management ports, debug interfaces, and default services.
+- Public IPs, load balancers, NAT, port forwarding, and Internet routes.
+- API gateways, reverse proxies, ingress controllers, and webhook endpoints.
+- Security groups, firewall rules, network ACLs, and Kubernetes NetworkPolicies.
+- SSH, RDP, database consoles, orchestration dashboards, and control planes.
+- Egress from workloads to the Internet, cloud services, or partner networks.
+- IPv4, IPv6, DNS records, subdomains, and temporary endpoints.
 
-Mục tiêu là chỉ để lộ các dịch vụ và đường kết nối cần thiết cho nghiệp vụ, với nguồn truy cập và quyền hạn rõ ràng.
+The objective is exposing only services and connection paths required for business operations, with explicit allowed sources and permissions.
 
-## 2. Vì sao cần hạn chế exposure?
+## 2. Why restrict exposure?
 
-Kẻ tấn công thường bắt đầu bằng cách tìm địa chỉ, cổng, dịch vụ và phiên bản có thể truy cập. Một dịch vụ không cần công khai nhưng vẫn mở có thể cung cấp thông tin, cho phép thử mật khẩu, khai thác lỗ hổng hoặc làm điểm pivot sang mạng nội bộ.
+Attackers typically begin by discovering reachable addresses, ports, services, and versions. A service that does not need public exposure yet remains open can disclose information, allow password guessing, enable vulnerability exploitation, or act as a pivot into the internal network.
 
-| Exposure không cần thiết | Rủi ro |
+| Unnecessary exposure | Risk |
 |---|---|
-| SSH/RDP mở cho toàn Internet | Dò mật khẩu, khai thác dịch vụ quản trị hoặc lạm dụng credential bị lộ |
-| Database listener mở rộng | Truy cập trực tiếp dữ liệu hoặc thử khai thác engine database |
-| Admin dashboard công khai | Chiếm tài khoản quản trị và thay đổi cấu hình hệ thống |
-| Port debug hoặc metrics công khai | Lộ stack trace, biến môi trường, topology hoặc thông tin vận hành |
-| East-west traffic quá rộng | Workload bị xâm nhập có thể di chuyển ngang đến service khác |
-| Egress không giới hạn | Mã độc hoặc service bị xâm nhập có thể kết nối C2 và gửi dữ liệu ra ngoài |
-| IPv6 không có policy tương đương IPv4 | Bỏ qua firewall hoặc rule chỉ áp dụng cho IPv4 |
-| DNS và endpoint cũ chưa thu hồi | Tài nguyên không còn chủ sở hữu vẫn có thể bị truy cập hoặc chiếm dụng |
+| SSH/RDP open to the entire Internet | Password guessing, management service exploitation, or abuse of leaked credentials |
+| Broadly open database listener | Direct data access or database engine exploitation attempts |
+| Public admin dashboard | Takeover of administrative accounts and system configuration changes |
+| Public debug or metrics ports | Leakage of stack traces, environment variables, topology, or operational data |
+| Overly broad east-west traffic | Compromised workloads can move laterally to other services |
+| Unrestricted egress | Malware or compromised services can contact C2 and exfiltrate data |
+| IPv6 lacking parity with IPv4 policies | Bypass of firewalls or rules applied solely to IPv4 |
+| Unrevoked DNS and legacy endpoints | Unowned resources remain accessible or susceptible to takeover |
 
-Giảm exposure không thay thế xác thực, phân quyền, vá lỗi hay giám sát. Đây là lớp giảm số đường vào và giới hạn khả năng tiếp cận khi một thành phần bị xâm nhập.
+Reducing exposure does not replace authentication, authorization, patching, or monitoring. It serves as a layer that shrinks entry paths and limits reachability when a component is compromised.
 
-## 3. Kiểm kê tài sản và điểm nghe mạng
+## 3. Inventorying assets and network listeners
 
-Trước khi thay đổi firewall, cần biết dịch vụ nào đang nghe, ai sở hữu và luồng nào cần thiết. Kết hợp inventory cloud, cấu hình load balancer, DNS, firewall, service discovery, Kubernetes, host agent và kết quả quét được phép để xác định exposure thực tế.
+Before modifying firewalls, know which services are listening, who owns them, and which flows are required. Combine cloud inventories, load balancer configurations, DNS, firewalls, service discovery, Kubernetes, host agents, and authorized scan results to determine actual exposure.
 
-Với mỗi endpoint hoặc listener, ghi lại:
+For each endpoint or listener, record:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Asset / service | Tên tài sản và dịch vụ sở hữu listener |
+| Asset / service | Name of asset and service owning the listener |
 | Address and family | Public/private IP, hostname, IPv4/IPv6 |
-| Protocol and port | TCP, UDP, HTTP(S), SSH hoặc giao thức khác |
-| Exposure zone | Internet, partner, corporate, application, data hoặc management |
-| Allowed sources | CIDR, security group, identity hoặc workload được phép kết nối |
-| Destination | Service, process, pod, host hoặc database nhận kết nối |
-| Business purpose | Lý do cần mở và người chịu trách nhiệm |
-| Authentication | Cơ chế xác thực ở lớp mạng và ứng dụng |
-| Owner and review date | Chủ sở hữu và ngày rà soát gần nhất |
-| Evidence | Rule, route, listener, DNS record và kết quả xác minh |
+| Protocol and port | TCP, UDP, HTTP(S), SSH, or other protocol |
+| Exposure zone | Internet, partner, corporate, application, data, or management |
+| Allowed sources | CIDRs, security groups, identities, or workloads allowed to connect |
+| Destination | Receiving service, process, pod, host, or database |
+| Business purpose | Reason it must remain open and accountable owner |
+| Authentication | Authentication mechanisms at network and application layers |
+| Owner and review date | Accountable owner and most recent review date |
+| Evidence | Rules, routes, listeners, DNS records, and verification results |
 
-Đặc biệt kiểm tra tài sản tạm thời như preview environment, test server, container service, load balancer cũ và public IP còn gắn với tài nguyên không hoạt động. Những tài sản này thường bị bỏ sót khi quy trình tạo và hủy không cập nhật inventory.
+Pay special attention to temporary assets such as preview environments, test servers, container services, old load balancers, and public IPs still attached to inactive resources. Such assets are often missed when provisioning and teardown workflows omit inventory updates.
 
-## 4. Thiết kế các vùng mạng và luồng được phép
+## 4. Designing network zones and allowed flows
 
-Chia mạng theo chức năng và mức độ nhạy cảm của tài sản. Một mô hình tham khảo gồm vùng Internet/edge, vùng ứng dụng, vùng dữ liệu và vùng quản trị. Chỉ mở các luồng cần thiết giữa các vùng.
+Segment the network by function and asset sensitivity. A reference model includes an Internet/edge zone, application zone, data zone, and management zone. Open only required flows between zones.
 
 ```mermaid
 flowchart TB
     I[Internet] -->|HTTPS 443| E[Edge / WAF / Load balancer]
-    E -->|Chỉ API cần thiết| A[Application subnet]
-    A -->|DB port từ app identity| D[(Database subnet)]
-    M[Admin via ZTNA / VPN / Bastion] -->|Quản trị có xác thực| G[Management plane]
-    G -->|Port và nguồn giới hạn| A
-    G -->|Quyền quản trị được phê duyệt| D
+    E -->|Required APIs only| A[Application subnet]
+    A -->|DB port from app identity| D[(Database subnet)]
+    M[Admin via ZTNA / VPN / Bastion] -->|Authenticated management| G[Management plane]
+    G -->|Restricted ports and sources| A
+    G -->|Approved admin privileges| D
 ```
 
-Trong mô hình này, Internet không kết nối trực tiếp đến database. Chỉ edge nhận HTTPS công khai; ứng dụng chỉ nhận lưu lượng từ edge hoặc service được phê duyệt; database chỉ nhận kết nối từ workload cần truy cập. Kênh quản trị đi qua một đường riêng có xác thực mạnh, audit và quyền giới hạn.
+In this model, the Internet does not connect directly to the database. Only the edge receives public HTTPS; applications accept traffic only from the edge or approved services; databases accept connections only from workloads requiring access. Management channels traverse a dedicated path with strong authentication, auditing, and restricted privileges.
 
-Đối với mỗi luồng, xác định nguồn, đích, giao thức, cổng, danh tính workload, mục đích và chủ sở hữu. Tránh tạo rule kiểu `any-to-any` hoặc mở toàn bộ subnet khi chỉ một service cần kết nối. Dùng nhóm bảo mật hoặc danh tính workload làm nguồn khi nền tảng hỗ trợ, vì địa chỉ IP có thể thay đổi theo autoscaling.
+For each flow, specify source, destination, protocol, port, workload identity, purpose, and owner. Avoid `any-to-any` rules or opening an entire subnet when only one service needs connectivity. Use security groups or workload identities as sources when supported by the platform, because IP addresses can change with autoscaling.
 
-## 5. Hạn chế ingress từ Internet
+## 5. Restricting Internet ingress
 
-### Chỉ công khai endpoint cần thiết
+### Expose only necessary endpoints
 
-Đặt dịch vụ công khai phía sau load balancer, reverse proxy, WAF hoặc API gateway phù hợp. Chỉ publish hostname và port cần thiết. Các giao diện quản trị, debug, metrics và database nên ở mạng riêng hoặc truy cập qua kênh quản trị được kiểm soát.
+Place public services behind an appropriate load balancer, reverse proxy, WAF, or API gateway. Publish only required hostnames and ports. Administrative, debug, metrics, and database interfaces should stay on private networks or be accessed via controlled management channels.
 
-Không gắn public IP cho workload nếu không có yêu cầu rõ ràng. Dùng private subnet và route có kiểm soát cho backend. Khi cần endpoint công khai, xác định loại request được phép, giới hạn kích thước, timeout, rate limit và yêu cầu xác thực ở lớp ứng dụng.
+Do not assign public IPs to workloads without a clear requirement. Use private subnets and controlled routing for backends. When public endpoints are required, specify allowed request types, size limits, timeouts, rate limits, and enforce application-layer authentication.
 
-### Default deny và allowlist nguồn
+### Default deny and source allowlists
 
-Chính sách firewall nên mặc định từ chối lưu lượng không được khai báo. Chỉ cho phép nguồn và cổng cần thiết. Với truy cập quản trị, ưu tiên ZTNA, VPN hoặc bastion có xác thực đa yếu tố, ghi audit và quyền theo người dùng. Nếu dùng allowlist IP, quản lý dải địa chỉ có chủ sở hữu và thời hạn rà soát; không dùng dải tạm thời không kiểm soát.
+Firewall policies should default to denying undeclared traffic. Allow only required sources and ports. For administrative access, prefer ZTNA, VPN, or bastions enforcing MFA, auditing, and per-user privileges. If IP allowlists are used, manage address ranges with owners and review expiries; avoid unmanaged temporary ranges.
 
-### Đóng listener và dịch vụ mặc định
+### Close default listeners and services
 
-Tắt dịch vụ không sử dụng, gỡ cổng debug, giới hạn binding vào loopback hoặc interface cần thiết, và bảo đảm container không publish cổng ngoài ý muốn. Kiểm tra cả process đang nghe và rule mạng: đóng firewall mà vẫn giữ dịch vụ thừa có thể gây rủi ro khi rule thay đổi sau này.
+Disable unused services, remove debug ports, restrict binding to loopback or required interfaces, and ensure containers do not publish unintended ports. Inspect both listening processes and network rules: closing a firewall while keeping redundant services active creates risk if rules later change.
 
-## 6. Giới hạn lưu lượng nội bộ và east-west
+## 6. Restricting internal and east-west traffic
 
-Mạng nội bộ không đồng nghĩa mọi workload đều đáng tin. Nếu một web server bị xâm nhập, kẻ tấn công có thể thử kết nối đến database, cache, message broker, metadata endpoint hoặc control plane. Phân đoạn east-west giúp giảm khả năng di chuyển ngang.
+An internal network does not mean every workload is trustworthy. If a web server is compromised, attackers may attempt connecting to databases, caches, message brokers, metadata endpoints, or the control plane. East-west segmentation reduces lateral movement.
 
-Các biện pháp gồm:
+Measures include:
 
-- Chia subnet, security group hoặc network segment theo vai trò và mức độ nhạy cảm.
-- Dùng Kubernetes NetworkPolicy để giới hạn pod-to-pod traffic theo namespace, label và port khi CNI hỗ trợ.
-- Chỉ cho phép service account hoặc workload identity đã xác minh gọi service cần thiết.
-- Giới hạn cổng quản trị và giao thức điều khiển giữa các vùng.
-- Tách môi trường dev, test, staging và production; không cho phép kết nối chéo mặc định.
-- Hạn chế quyền truy cập metadata service và control plane từ workload không cần thiết.
+- Segmenting subnets, security groups, or network segments by role and sensitivity.
+- Using Kubernetes NetworkPolicies to restrict pod-to-pod traffic by namespace, label, and port where supported by the CNI.
+- Allowing only verified service accounts or workload identities to call required services.
+- Restricting administrative ports and control protocols across zones.
+- Separating dev, test, staging, and production environments; disallow cross-environment connections by default.
+- Restricting access to metadata services and control planes from workloads that do not need them.
 
-Network policy là một lớp kiểm soát. Service vẫn cần xác thực peer, phân quyền theo tài nguyên và bảo vệ dữ liệu ở tầng ứng dụng. Không dựa duy nhất vào địa chỉ IP để chứng minh danh tính.
+Network policy is one layer of control. Services still require peer authentication, resource-level authorization, and application-layer data protection. Do not rely solely on IP addresses as proof of identity.
 
-## 7. Kiểm soát egress và outbound
+## 7. Controlling egress and outbound traffic
 
-Egress là lưu lượng từ hệ thống đi ra ngoài. Nếu không giới hạn, một workload bị xâm nhập có thể tải payload, kết nối máy chủ điều khiển, gửi dữ liệu nhạy cảm hoặc gọi API không được phép.
+Egress is traffic initiated from a system or workload outward. Without restrictions, a compromised workload can download payloads, contact command-and-control servers, exfiltrate sensitive data, or invoke unauthorized APIs.
 
-Thiết kế egress theo mục đích:
+Design egress by purpose:
 
-- Chỉ cho phép workload truy cập các dịch vụ và hostname cần thiết.
-- Dùng egress gateway, proxy hoặc firewall tập trung để áp dụng policy và ghi log.
-- Giới hạn DNS resolver, theo dõi truy vấn bất thường và ngăn truy cập DNS server tùy ý khi phù hợp.
-- Chặn kết nối đến địa chỉ loopback, link-local, metadata endpoint và mạng nội bộ không được phép.
-- Tách quyền giữa tải dependency, gửi telemetry, gọi API đối tác và truy cập Internet thông thường.
-- Giám sát lưu lượng outbound bất thường về đích, cổng, thời lượng, kích thước hoặc tần suất.
+- Allow workloads to reach only required services and hostnames.
+- Use centralized egress gateways, proxies, or firewalls to enforce policy and log traffic.
+- Restrict DNS resolvers, monitor anomalous queries, and prevent arbitrary DNS server access where appropriate.
+- Block connections to loopback, link-local, metadata endpoints, and unauthorized internal networks.
+- Separate permissions among dependency downloads, telemetry shipping, partner API calls, and general Internet access.
+- Monitor anomalous outbound traffic by destination, port, duration, volume, or frequency.
 
-Nếu ứng dụng tải URL do người dùng cung cấp, cần kiểm soát SSRF tại lớp ứng dụng và mạng. Allowlist hostname phải kết hợp kiểm tra IP sau DNS resolution, xử lý redirect an toàn, giới hạn scheme/port, timeout và chặn địa chỉ nội bộ. Egress policy giúp giảm tác động nếu kiểm tra ứng dụng bị bỏ sót.
+If the application fetches user-supplied URLs, enforce SSRF controls at both application and network layers. Hostname allowlists must combine post-DNS-resolution IP checks, safe redirect handling, scheme/port restrictions, timeouts, and blocking internal addresses. Egress policies mitigate impact if application checks are bypassed.
 
-## 8. Bảo vệ IPv4, IPv6, DNS và dịch vụ cloud
+## 8. Protecting IPv4, IPv6, DNS, and cloud services
 
-Không giả định rule IPv4 tự động áp dụng cho IPv6. Kiểm kê cả hai address family, route table, security group, network ACL, host firewall và listener. Nếu không sử dụng IPv6, tắt hoặc kiểm soát theo chính sách nền tảng; nếu sử dụng, áp dụng rule tương đương và kiểm thử độc lập.
+Never assume IPv4 rules automatically cover IPv6. Inventory both address families, route tables, security groups, network ACLs, host firewalls, and listeners. If IPv6 is unused, disable or restrict it per platform policy; if used, apply parity rules and test independently.
 
-Rà soát DNS record công khai và nội bộ: A, AAAA, CNAME, wildcard, record cũ và subdomain trỏ đến tài nguyên đã bị xóa. Khi gỡ dịch vụ, thu hồi record, certificate, listener và public IP liên quan. Tránh để hostname còn trỏ đến một dịch vụ không còn được quản lý.
+Review public and internal DNS records: A, AAAA, CNAME, wildcards, legacy records, and subdomains pointing to deleted resources. When retiring services, revoke associated records, certificates, listeners, and public IPs. Avoid leaving hostnames pointing to unmanaged services.
 
-Trong cloud, kiểm tra đồng thời:
+In the cloud, inspect simultaneously:
 
-- Public IP và cấu hình public access của load balancer, VM, container service và database.
-- Security group, firewall rule, network ACL, route table, NAT gateway và peering.
-- Private endpoint, service endpoint và quyền truy cập giữa cloud account/project.
-- Kubernetes ingress, service type, node port, host network và policy của CNI.
-- Metadata service, control plane, console quản trị và endpoint tự động cấp phát.
+- Public IPs and public access configurations of load balancers, VMs, container services, and databases.
+- Security groups, firewall rules, network ACLs, route tables, NAT gateways, and peering.
+- Private endpoints, service endpoints, and cross-account/project access.
+- Kubernetes ingresses, service types, node ports, host networks, and CNI policies.
+- Metadata services, control planes, management consoles, and auto-provisioned endpoints.
 
-Một cấu hình có thể được mở lại bởi autoscaling, deployment manifest hoặc Infrastructure as Code. Vì vậy, cần sửa ở nguồn cấu hình quản lý thay vì chỉ thay đổi thủ công trên một instance.
+Configurations can be reopened by autoscaling, deployment manifests, or Infrastructure as Code. Therefore, update the managed configuration source rather than making manual changes solely on a single instance.
 
-## 9. Quản trị truy cập từ xa và control plane
+## 9. Remote administrative access and control plane
 
-Truy cập quản trị có thể dẫn đến thay đổi firewall, route, secret, workload hoặc dữ liệu. Không nên để SSH, RDP, database console, hypervisor dashboard hay Kubernetes API công khai nếu không có nhu cầu và kiểm soát đặc biệt.
+Administrative access can lead to altering firewalls, routes, secrets, workloads, or data. Avoid making SSH, RDP, database consoles, hypervisor dashboards, or Kubernetes APIs public without exceptional justification and controls.
 
-Thiết kế kênh quản trị nên có:
+Management channel design should include:
 
-- ZTNA, VPN hoặc bastion được phê duyệt làm điểm truy cập tập trung.
-- MFA và danh tính cá nhân; tránh tài khoản dùng chung.
-- Quyền tạm thời hoặc just-in-time access cho thao tác nhạy cảm.
-- Ghi nhận phiên, lệnh hoặc audit event theo chính sách.
-- Giới hạn nguồn, đích và cổng; tách kênh quản trị khỏi lưu lượng ứng dụng.
-- Quy trình thu hồi quyền khi người dùng hoặc nhà thầu kết thúc nhiệm vụ.
+- Approved ZTNA, VPN, or bastions as centralized entry points.
+- MFA and individual identities; avoid shared accounts.
+- Temporary or just-in-time access for sensitive operations.
+- Session recording, command logging, or audit events per policy.
+- Source, destination, and port restrictions; separate administrative channels from application traffic.
+- Offboarding procedures to revoke access when staff or contractors finish assignments.
 
-Control plane cần được bảo vệ như tài sản có giá trị cao. Chỉ cho phép pipeline và operator được phê duyệt truy cập API quản trị; bảo vệ credential, certificate và endpoint điều khiển bằng policy riêng.
+Protect the control plane as a high-value asset. Permit only approved pipelines and operators to access management APIs; protect credentials, certificates, and control endpoints with dedicated policies.
 
-## 10. Ví dụ: giảm exposure của một ứng dụng web
+## 10. Example: reducing exposure of a web application
 
-Giả sử ứng dụng có frontend, API, worker, database và dashboard quản trị. Ban đầu VM, database và dashboard đều có public IP. Nhiều port mở cho toàn Internet để thuận tiện vận hành.
+Suppose an application consists of a frontend, API, worker, database, and admin dashboard. Initially, the VMs, database, and dashboard all had public IPs, and multiple ports were open to the entire Internet for operational convenience.
 
-Thiết kế lại theo các bước:
+Redesign steps:
 
-1. Chỉ giữ public load balancer ở edge với HTTPS 443.
-2. Đưa API, worker và database vào private subnet; bỏ public IP khỏi các workload này.
-3. Chỉ cho load balancer kết nối đến API trên port ứng dụng đã định nghĩa.
-4. Chỉ cho API và worker cần thiết kết nối database trên port database; worker không cần truy cập Internet trực tiếp.
-5. Chuyển dashboard quản trị vào management network và yêu cầu ZTNA/VPN cùng MFA.
-6. Thiết lập egress gateway để API chỉ gọi các dịch vụ ngoài đã phê duyệt; worker chỉ truy cập queue và storage cần thiết.
-7. Cập nhật IaC, route, DNS và security policy; sau đó kiểm tra lại public exposure từ bên ngoài và luồng nội bộ từ từng vùng.
+1. Keep only the public load balancer at the edge with HTTPS 443.
+2. Place the API, worker, and database in private subnets; remove public IPs from these workloads.
+3. Allow only the load balancer to connect to the API on the defined application port.
+4. Allow only the required API and worker to connect to the database on the database port; workers do not need direct Internet access.
+5. Move the admin dashboard to the management network requiring ZTNA/VPN plus MFA.
+6. Set up an egress gateway so the API calls only approved external services and workers reach only required queues and storage.
+7. Update IaC, routes, DNS, and security policies; then retest external public exposure and internal flows across every zone.
 
-Ví dụ policy ở mức khái niệm:
+Conceptual policy example:
 
 ```text
 INGRESS:
@@ -190,48 +190,48 @@ EGRESS:
   other outbound                 : DENY by default
 ```
 
-Đây là ví dụ minh họa, không phải cấu hình có thể áp dụng trực tiếp. Port, nguồn, đích và nhu cầu egress phải được xác nhận với kiến trúc thực tế. Nếu worker cần tải artifact hoặc gọi dịch vụ ngoài, cấp một luồng riêng có giới hạn thay vì mở Internet tổng thể.
+This is an illustrative example, not a ready-to-apply configuration. Ports, sources, destinations, and egress needs must be verified against actual architecture. If workers need to fetch artifacts or call external services, grant a scoped flow rather than broad Internet access.
 
-## 11. Triển khai thay đổi và tránh gián đoạn
+## 11. Deploying changes and avoiding disruptions
 
-Thay đổi network policy có thể làm gián đoạn dịch vụ hợp lệ. Trước khi áp dụng, thu thập baseline lưu lượng, xác định phụ thuộc, owner và luồng nghiệp vụ. Thử policy ở chế độ quan sát hoặc môi trường staging nếu nền tảng hỗ trợ. Áp dụng theo từng nhóm workload, theo dõi lỗi kết nối và chuẩn bị rollback có kiểm soát.
+Changing network policies can disrupt valid services. Before applying changes, collect a traffic baseline, identify dependencies, owners, and business flows. Test policies in audit/observation mode or staging if supported by the platform. Roll out per workload group, monitor connection errors, and maintain a controlled rollback plan.
 
-Không giữ rule tạm thời vô thời hạn. Mỗi exception cần có lý do, owner, nguồn/đích/cổng cụ thể, biện pháp bù và ngày hết hạn. Khi dịch vụ thay đổi, xóa rule không còn cần thiết và cập nhật sơ đồ luồng.
+Never keep temporary rules indefinitely. Every exception requires a reason, owner, specific source/destination/port, compensating controls, and expiration date. When services change, delete unneeded rules and update flow diagrams.
 
-Đưa cấu hình vào Infrastructure as Code và review thay đổi như code. Dùng policy-as-code để phát hiện rule `0.0.0.0/0` hoặc `::/0` không được phê duyệt, public database, port quản trị công khai và egress không giới hạn. Cảnh báo drift khi cấu hình thực tế khác với trạng thái mong muốn.
+Manage configurations in Infrastructure as Code and review changes like code. Use policy-as-code to detect unapproved `0.0.0.0/0` or `::/0` rules, public databases, public administrative ports, and unrestricted egress. Alert on drift when actual configurations diverge from desired state.
 
-## 12. Kiểm thử và giám sát network exposure
+## 12. Testing and monitoring network exposure
 
-Kiểm thử từ nhiều góc nhìn: Internet, mạng văn phòng, subnet ứng dụng, subnet dữ liệu và management network. Một số tình huống cần xác minh:
+Test from multiple vantage points: Internet, corporate network, application subnets, data subnets, and management networks. Scenarios to verify:
 
-1. Quét có phạm vi các địa chỉ và hostname được phép để xác nhận chỉ listener công khai đã phê duyệt xuất hiện.
-2. Thử truy cập database, cache, broker và dashboard từ Internet; kết nối phải bị chặn.
-3. Thử truy cập east-west từ workload không có quan hệ; network policy và authorization phải từ chối.
-4. Kiểm tra SSH/RDP và control plane chỉ truy cập qua kênh quản trị được duyệt.
-5. Xác minh IPv4 và IPv6 có policy tương đương; không có listener hoặc route bị bỏ sót.
-6. Kiểm tra DNS record, public IP, load balancer và endpoint cũ sau khi gỡ dịch vụ.
-7. Kiểm tra egress đến hostname, port và IP không được phép; xác nhận DNS và proxy policy được áp dụng.
-8. Mô phỏng workload bị xâm nhập trong môi trường thử nghiệm và đánh giá khả năng kết nối sang hệ thống khác.
-9. Thay đổi IaC hoặc deployment manifest theo hướng mở cổng ngoài policy; pipeline phải cảnh báo hoặc chặn.
-10. Kiểm tra exception hết hạn và phát hiện cấu hình drift.
+1. Perform scoped scans of authorized addresses and hostnames to confirm only approved public listeners appear.
+2. Attempt accessing databases, caches, brokers, and dashboards from the Internet; connections must be blocked.
+3. Attempt east-west access from unrelated workloads; network policies and authorization must deny it.
+4. Verify SSH/RDP and control planes are accessible solely via approved management channels.
+5. Verify IPv4 and IPv6 enforce parity policies with no overlooked listeners or routes.
+6. Verify legacy DNS records, public IPs, load balancers, and endpoints after service removal.
+7. Test egress to unauthorized hostnames, ports, and IPs; confirm DNS and proxy policies are enforced.
+8. Simulate a compromised workload in a test environment and assess connectivity to other systems.
+9. Modify IaC or deployment manifests to open out-of-policy ports; pipelines must warn or block.
+10. Audit expired exceptions and detect configuration drift.
 
-Giám sát các chỉ số như số listener công khai, số rule mở rộng, số public IP chưa có owner, số kết nối bị từ chối, egress bất thường, thay đổi security group và thời gian xử lý exception. Kết hợp flow log, firewall log, DNS log, cloud audit và inventory để xác định nguồn, đích, port, principal và thời điểm.
+Track metrics such as public listener count, overly broad rule count, unowned public IPs, denied connections, anomalous egress, security group changes, and exception resolution time. Combine flow logs, firewall logs, DNS logs, cloud audits, and inventories to pinpoint source, destination, port, principal, and timestamp.
 
-## 13. Checklist hạn chế network exposure
+## 13. Checklist for restricting network exposure
 
-- [ ] Có inventory listener, hostname, IP, protocol, port và owner.
-- [ ] Chỉ dịch vụ có mục đích rõ ràng mới được công khai.
-- [ ] Database, cache, broker, dashboard và control plane nằm trong vùng phù hợp.
-- [ ] Ingress dùng default deny và allowlist nguồn/đích/cổng cần thiết.
-- [ ] East-west traffic được phân đoạn theo workload và mức độ nhạy cảm.
-- [ ] Egress được giới hạn theo nhu cầu; có kiểm soát SSRF và metadata endpoint.
-- [ ] IPv4, IPv6, DNS, route và public IP được kiểm kê đồng bộ.
-- [ ] Truy cập quản trị dùng kênh riêng, MFA, audit và quyền giới hạn.
-- [ ] Cấu hình firewall và network policy được quản lý bằng IaC/policy-as-code.
-- [ ] Exception có owner, lý do, thời hạn và biện pháp bù.
-- [ ] Kiểm thử từ bên ngoài và giữa các vùng xác nhận policy thực tế.
-- [ ] Có giám sát thay đổi, drift, listener mới và lưu lượng bất thường.
+- [ ] Inventoried listeners, hostnames, IPs, protocols, ports, and owners.
+- [ ] Only services with clear business justification are public.
+- [ ] Databases, caches, brokers, dashboards, and control planes reside in appropriate zones.
+- [ ] Ingress enforces default deny and allowlists required sources/destinations/ports.
+- [ ] East-west traffic is segmented by workload and sensitivity.
+- [ ] Egress is restricted per requirement; SSRF and metadata endpoint controls are in place.
+- [ ] IPv4, IPv6, DNS, routes, and public IPs are inventoried consistently.
+- [ ] Administrative access uses dedicated channels, MFA, auditing, and restricted privileges.
+- [ ] Firewalls and network policies are managed via IaC/policy-as-code.
+- [ ] Exceptions have owner, reason, expiry, and compensating controls.
+- [ ] External and cross-zone testing confirms policies are actually enforced.
+- [ ] Monitoring covers changes, drift, new listeners, and anomalous traffic.
 
-## Kết luận
+## Conclusion
 
-Giảm network exposure bằng cách biết chính xác dịch vụ nào đang nghe, ai cần truy cập và luồng nào phục vụ nghiệp vụ. Công khai tối thiểu, mặc định từ chối, phân đoạn lưu lượng nội bộ, giới hạn egress và bảo vệ kênh quản trị giúp thu hẹp đường vào và giảm khả năng di chuyển ngang. Kiểm thử từ nhiều vùng cùng quản lý cấu hình bằng IaC giúp duy trì trạng thái này khi hệ thống thay đổi.
+Reduce network exposure by knowing precisely which services are listening, who needs access, and which flows serve the business. Minimal public exposure, default deny, internal traffic segmentation, egress restriction, and protected management channels narrow entry points and limit lateral movement. Cross-zone testing alongside IaC-managed configurations sustains this posture as systems evolve.

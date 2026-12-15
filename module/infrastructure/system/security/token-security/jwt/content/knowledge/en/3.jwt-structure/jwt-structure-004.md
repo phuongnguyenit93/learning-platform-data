@@ -1,19 +1,19 @@
-# Base64url, ký tự phân cách và sự khác biệt với Base64 thông thường
+# Base64url, Separator Characters, and Differences from Standard Base64
 
-## 1. Base64url xuất hiện ở đâu trong JWT?
+## 1. Where Does Base64url Appear in JWT?
 
-JWT thường được truyền dưới dạng chuỗi **Compact Serialization**. Những phần dữ liệu nhị phân hoặc văn bản JSON được chuyển thành chuỗi ký tự để có thể truyền qua các giao thức văn bản. Cơ chế chuyển đổi này là **Base64url**.
+JWTs are typically transmitted as **Compact Serialization** strings. Binary data or JSON text parts are converted into character strings so they can be transmitted over text-based protocols. This conversion mechanism is **Base64url**.
 
-Tên gọi dễ gây nhầm lẫn: Base64url là một biến thể của **Base64**, được định nghĩa trong RFC 4648, mục tiêu là dùng bảng ký tự phù hợp với URL và tên file. Base64url **không phải mã hóa bí mật**, không ký token, không xác minh token và cũng không nén dữ liệu. Nó chỉ chuyển byte thành ký tự có thể biểu diễn an toàn hơn trong nhiều ngữ cảnh truyền tải.
+The name can be misleading: Base64url is a variant of **Base64**, defined in RFC 4648, designed to use a character set suitable for URLs and filenames. Base64url **is not secret encryption**, does not sign tokens, does not verify tokens, and does not compress data. It simply converts bytes into characters that can be represented more safely across many transport contexts.
 
-Với JWT theo dạng JOSE Compact:
+For JWTs in JOSE Compact form:
 
-- **JWS Compact** có ba phần: protected header, payload và signature.
-- **JWE Compact** có năm phần: protected header, encrypted key, initialization vector, ciphertext và authentication tag.
-- Các phần được ngăn cách bằng ký tự dấu chấm ASCII **`.`**.
-- Các phần dữ liệu được biểu diễn bằng Base64url theo quy tắc Compact Serialization; ký tự đệm **`=`** được bỏ.
+- **JWS Compact** has three parts: protected header, payload, and signature.
+- **JWE Compact** has five parts: protected header, encrypted key, initialization vector, ciphertext, and authentication tag.
+- Parts are separated by the ASCII dot character **`.`**.
+- Data parts are represented using Base64url per Compact Serialization rules; **`=`** padding characters are omitted.
 
-Mô hình tổng quát:
+General model:
 
 ~~~text
 JWS Compact:
@@ -27,22 +27,22 @@ BASE64URL(ciphertext).
 BASE64URL(authentication-tag)
 ~~~
 
-Dấu chấm không thuộc bảng ký tự Base64url, vì vậy có thể dùng nó làm ký tự phân cách mà không nhầm với nội dung của từng phần.
+The dot is not in the Base64url alphabet, so it can serve as a separator without colliding with the contents of any part.
 
-## 2. Base64 thông thường hoạt động như thế nào?
+## 2. How Does Standard Base64 Work?
 
-Base64 chuyển một chuỗi byte thành các ký tự có thể đọc và truyền trong môi trường văn bản. Thuật toán lấy từng nhóm **3 byte (24 bit)**, chia thành **4 nhóm 6 bit**, rồi ánh xạ mỗi nhóm 6 bit thành một ký tự trong bảng Base64.
+Base64 converts a byte sequence into readable characters transmissible in text environments. The algorithm takes groups of **3 bytes (24 bits)**, splits them into **4 groups of 6 bits**, and maps each 6-bit group to a character in the Base64 alphabet.
 
-Bảng Base64 chuẩn có 64 ký tự:
+The standard Base64 table has 64 characters:
 
-- `A` đến `Z`: 26 ký tự.
-- `a` đến `z`: 26 ký tự.
-- `0` đến `9`: 10 ký tự.
-- `+` và `/`: 2 ký tự cuối.
+- `A` through `Z`: 26 characters.
+- `a` through `z`: 26 characters.
+- `0` through `9`: 10 characters.
+- `+` and `/`: the last 2 characters.
 
-Mỗi ký tự biểu diễn một giá trị từ 0 đến 63. Do 3 byte đầu vào tạo thành 4 ký tự đầu ra, Base64 làm dữ liệu dài hơn khoảng **một phần ba** (chưa tính padding).
+Each character represents a value from 0 to 63. Because 3 input bytes produce 4 output characters, Base64 expands data by roughly **one-third** (excluding padding).
 
-Ví dụ, ba byte ASCII của từ `JWT` là:
+For example, the three ASCII bytes of the word `JWT` are:
 
 ~~~text
 J  = 0x4A
@@ -53,26 +53,26 @@ Bytes: 4A 57 54
 Base64: SldU
 ~~~
 
-Ở ví dụ này, đầu ra không có ký tự `+` hoặc `/`, nên Base64 thông thường và Base64url giống nhau.
+In this example, the output contains no `+` or `/` characters, so standard Base64 and Base64url are identical.
 
-## 3. Base64url khác Base64 ở điểm nào?
+## 3. How Does Base64url Differ from Base64?
 
-Base64url giữ nguyên phần lớn thuật toán Base64 nhưng thay hai ký tự để giảm vấn đề khi đặt dữ liệu trong URL và tên file:
+Base64url keeps most of the Base64 algorithm intact but replaces two characters to reduce issues when placing data in URLs and filenames:
 
-| Giá trị 6 bit | Base64 chuẩn | Base64url |
+| 6-bit value | Standard Base64 | Base64url |
 | --- | --- | --- |
 | 62 | `+` | `-` |
 | 63 | `/` | `_` |
 
-Các ký tự còn lại (`A-Z`, `a-z`, `0-9`) không thay đổi.
+The remaining characters (`A-Z`, `a-z`, `0-9`) are unchanged.
 
-Một khác biệt nữa nằm ở padding:
+Another difference lies in padding:
 
-- Base64 thông thường thường thêm ký tự `=` để đầu ra có độ dài là bội số của 4.
-- Base64url nói chung có thể được dùng có hoặc không có padding tùy quy định của giao thức.
-- **JWS Compact và JWE Compact yêu cầu Base64url không padding**, nên bỏ mọi ký tự `=` ở cuối mỗi phần.
+- Standard Base64 typically appends `=` characters so the output length is a multiple of 4.
+- Base64url in general may be used with or without padding depending on protocol rules.
+- **JWS Compact and JWE Compact require unpadded Base64url**, so all trailing `=` characters are omitted from each part.
 
-Ví dụ với hai byte `FB FF`:
+Example with two bytes `FB FF`:
 
 ~~~text
 Input bytes:    FB FF
@@ -81,49 +81,49 @@ Base64:         +/8=
 Base64url:      -_8
 ~~~
 
-Ví dụ này minh họa cả hai thay đổi: `+` thành `-`, `/` thành `_`, và padding `=` được bỏ trong biểu diễn Base64url không padding của JOSE Compact.
+This example illustrates both changes: `+` becomes `-`, `/` becomes `_`, and the `=` padding is omitted in the unpadded Base64url representation of JOSE Compact.
 
-### Vì sao thay `+` và `/`?
+### Why Replace `+` and `/`?
 
-Trong một số cách truyền URL hoặc xử lý form, dấu `+` có thể bị diễn giải thành dấu cách; dấu `/` có thể có ý nghĩa phân cấp đường dẫn. Khi dữ liệu nhị phân được chuyển thành Base64url:
+In some URL transmission or form-handling methods, `+` can be interpreted as a space; `/` can carry path-hierarchy meaning. When binary data is converted to Base64url:
 
-- `-` và `_` không có cách diễn giải đặc biệt như `+` và `/` trong những ngữ cảnh nói trên.
-- Dữ liệu ít cần percent-encoding hơn khi đặt trong thành phần URL phù hợp.
-- Token Compact có thể được truyền dưới dạng chuỗi văn bản liền mạch cùng các dấu chấm phân cách.
+- `-` and `_` have no special interpretation like `+` and `/` in those contexts.
+- Data requires less percent-encoding when placed in an appropriate URL component.
+- Compact tokens can be transmitted as a contiguous text string alongside the dot separators.
 
-Điều này không có nghĩa mọi vị trí trong URL đều là nơi thích hợp để đặt token. Token vẫn là thông tin xác thực nhạy cảm; tránh đưa bearer token vào query string vì URL có thể xuất hiện trong lịch sử trình duyệt, log, analytics hoặc header giới thiệu (*Referer*).
+This does not mean every position in a URL is an appropriate place for a token. Tokens remain sensitive authentication credentials; avoid placing bearer tokens in query strings because URLs can appear in browser history, logs, analytics, or `Referer` headers.
 
-## 4. Padding `=` và cách khôi phục khi giải mã
+## 4. `=` Padding and How to Restore It When Decoding
 
-Base64 cần padding để biểu diễn đầy đủ nhóm 24 bit cuối cùng. Tùy số byte đầu vào còn lại, đầu ra Base64 có thể có:
+Base64 requires padding to represent a complete final 24-bit group. Depending on the remaining input bytes, Base64 output may have:
 
-| Số byte còn lại ở nhóm cuối | Base64 có padding | Base64url Compact |
+| Remaining bytes in final group | Padded Base64 | Compact Base64url |
 | --- | --- | --- |
-| 0 | Không cần padding | Không có `=` |
-| 1 | Thêm `==` | Bỏ cả hai `=` |
-| 2 | Thêm `=` | Bỏ `=` |
-| 3 | Không cần padding | Không có `=` |
+| 0 | No padding needed | No `=` |
+| 1 | Append `==` | Omit both `=` |
+| 2 | Append `=` | Omit `=` |
+| 3 | No padding needed | No `=` |
 
-Vì vậy, độ dài chuỗi Base64url không padding có thể có phần dư 0, 2 hoặc 3 khi chia cho 4. Nếu độ dài có phần dư **1**, chuỗi không thể là một biểu diễn Base64 hợp lệ theo quy tắc này và cần bị từ chối.
+Therefore, an unpadded Base64url string length can have a remainder of 0, 2, or 3 modulo 4. If the length has a remainder of **1**, the string cannot be a valid Base64 representation under these rules and must be rejected.
 
-Khi giải mã, một thư viện có thể khôi phục padding nội bộ trước khi thực hiện thao tác Base64. Đây là chi tiết triển khai của bộ giải mã; token JOSE Compact truyền trên dây vẫn phải không có padding.
+When decoding, a library may internally restore padding before performing the Base64 operation. That is an implementation detail of the decoder; a JOSE Compact token transmitted on the wire must still have no padding.
 
-Ví dụ quy tắc khôi phục:
+Example restoration rule:
 
 ~~~text
 remainder = encodedLength mod 4
 
-remainder = 0  -> không cần thêm padding
-remainder = 2  -> thêm "=="
-remainder = 3  -> thêm "="
-remainder = 1  -> từ chối
+remainder = 0  -> no padding needed
+remainder = 2  -> append "=="
+remainder = 3  -> append "="
+remainder = 1  -> reject
 ~~~
 
-**Không tự động chấp nhận mọi dạng Base64 gần giống Base64url.** Với JWT Compact, cần từ chối `+`, `/`, padding `=` xuất hiện trong segment, khoảng trắng, ký tự ngoài bảng cho phép và các chuỗi không đúng định dạng. Việc một thư viện có thể giải mã một đầu vào rộng hơn không có nghĩa đầu vào đó hợp lệ theo định dạng JOSE Compact.
+**Do not automatically accept arbitrary Base64 forms resembling Base64url.** For Compact JWTs, reject `+`, `/`, `=` padding appearing in a segment, whitespace, characters outside the allowed alphabet, and malformed strings. Just because a library can decode a looser input does not mean that input is valid under the JOSE Compact format.
 
-## 5. Ký tự phân cách `.` trong Compact Serialization
+## 5. The `.` Separator Character in Compact Serialization
 
-Dấu chấm ASCII **`.`** phân chia các phần của JWS hoặc JWE Compact. Vì dấu chấm không thuộc bảng ký tự Base64url, mỗi segment có thể được nhận diện rõ ràng.
+The ASCII dot **`.`** separates the parts of a JWS or JWE Compact. Because the dot is not part of the Base64url alphabet, each segment can be clearly identified.
 
 ~~~text
 JWS: headerPart.payloadPart.signaturePart
@@ -137,35 +137,35 @@ JWE: headerPart.encryptedKey.iv.ciphertext.tag
      separator     separator ...     separator
 ~~~
 
-| Dạng token | Số segment | Số dấu chấm | Thứ tự |
+| Token format | Segment count | Dot count | Order |
 | --- | ---: | ---: | --- |
 | JWS Compact | 3 | 2 | Protected Header, Payload, Signature |
 | JWE Compact | 5 | 4 | Protected Header, Encrypted Key, IV, Ciphertext, Authentication Tag |
 
-Dấu chấm là ký tự cấu trúc, không phải dấu chấm thuộc JSON và không phải ký tự được thêm vào bên trong từng segment sau khi Base64url.
+The dot is a structural character, not a dot belonging to JSON and not a character added inside each segment after Base64url encoding.
 
-### Phải giữ cả segment rỗng
+### Empty Segments Must Be Preserved
 
-Một segment có thể rỗng theo quy tắc của loại token và thuật toán. Ví dụ:
+A segment may be empty according to the rules of the token type and algorithm. For example:
 
-- Với JWS không bảo vệ bằng chữ ký (`alg` là `none`), segment signature ở cuối có thể rỗng. Nhiều luồng xác thực bearer token cần từ chối dạng này trừ khi một giao thức riêng cho phép rõ ràng.
-- Với JWE dùng quản lý khóa trực tiếp (`alg = dir`) hoặc ECDH-ES trực tiếp, segment Encrypted Key có thể rỗng.
+- For a JWS without signature protection (`alg` is `none`), the trailing signature segment may be empty. Many bearer token authentication flows must reject this form unless a specific protocol explicitly permits it.
+- For a JWE using direct key management (`alg = dir`) or direct ECDH-ES, the Encrypted Key segment may be empty.
 
-Ví dụ cấu trúc JWE có Encrypted Key rỗng:
+Example of a JWE structure with an empty Encrypted Key:
 
 ~~~text
 protectedHeader..iv.ciphertext.tag
                 ^^
-          segment thứ hai rỗng
+          empty second segment
 ~~~
 
-Hai dấu chấm liên tiếp vẫn biểu thị một segment rỗng nằm giữa chúng. Token vẫn có đủ **năm vị trí segment** và bốn dấu chấm.
+Two consecutive dots still indicate an empty segment between them. The token still has **five segment slots** and four dots.
 
-Vì thế, khi tách chuỗi theo dấu chấm, bộ phân tích phải **giữ lại các phần tử rỗng**, bao gồm phần tử cuối nếu chuỗi kết thúc bằng dấu chấm. Một thao tác split mặc định có thể loại bỏ phần tử rỗng cuối trong một số ngôn ngữ/thư viện; dùng cách tách có bảo toàn phần rỗng hoặc tự kiểm tra vị trí dấu phân cách.
+Therefore, when splitting the string on dots, the parser must **preserve empty elements**, including the trailing element if the string ends with a dot. A default split operation in some languages/libraries may drop trailing empty elements; use a split method that preserves empty parts or inspect delimiter positions directly.
 
-## 6. Cách đọc cấu trúc JWS Compact
+## 6. How to Read the JWS Compact Structure
 
-Ví dụ một JWS Compact có dạng:
+An example JWS Compact looks like:
 
 ~~~text
 eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9
@@ -175,13 +175,13 @@ eyJzdWIiOiJjdXN0b21lci00MiIsInNjb3BlIjoib3JkZXJzOnJlYWQifQ
 <base64url-signature>
 ~~~
 
-Khi viết thành một dòng, token gồm ba segment:
+When written on one line, the token consists of three segments:
 
-1. **Segment 1:** Base64url của UTF-8 JSON protected header.
-2. **Segment 2:** Base64url của payload bytes. Với JWT thông thường, payload là UTF-8 JSON Claims Set.
-3. **Segment 3:** Base64url của byte chữ ký hoặc MAC.
+1. **Segment 1:** Base64url of UTF-8 JSON protected header.
+2. **Segment 2:** Base64url of payload bytes. For a typical JWT, the payload is a UTF-8 JSON Claims Set.
+3. **Segment 3:** Base64url of signature or MAC bytes.
 
-Ví dụ giải mã hai segment đầu cho kết quả:
+Decoding the first two segments in the example gives:
 
 ~~~json
 {
@@ -197,11 +197,11 @@ Ví dụ giải mã hai segment đầu cho kết quả:
 }
 ~~~
 
-Signature trong ví dụ là placeholder nên đây **không phải token có thể xác minh**. Việc giải mã header và payload chỉ cho thấy nội dung biểu diễn; nó không xác minh signature.
+The signature in the example is a placeholder, so this is **not a verifiable token**. Decoding the header and payload only reveals the represented content; it does not verify the signature.
 
-### Dấu chấm cũng nằm trong dữ liệu được ký
+### The Dot Is Also Part of the Signed Data
 
-Với JWS Compact, signing input được tạo từ hai segment nguyên bản và dấu chấm ở giữa:
+For JWS Compact, the signing input is constructed from the two original segments and the dot between them:
 
 ~~~text
 signingInput = ASCII(
@@ -209,25 +209,25 @@ signingInput = ASCII(
 )
 ~~~
 
-Dấu chấm giữa header và payload là một phần của signing input. Không ký chuỗi JSON đã parse, không bỏ dấu chấm, không thay đổi segment rồi mới xác minh. Nếu bất kỳ byte nào của hai segment thay đổi, signing input thay đổi và signature ban đầu không còn phù hợp.
+The dot between the header and payload is part of the signing input. Do not sign parsed JSON strings, do not omit the dot, and do not modify segments before verifying. If any byte of the two segments changes, the signing input changes and the original signature no longer matches.
 
-## 7. Cách đọc cấu trúc JWE Compact
+## 7. How to Read the JWE Compact Structure
 
-JWE Compact có năm segment:
+JWE Compact has five segments:
 
 ~~~text
 protectedHeader.encryptedKey.iv.ciphertext.authenticationTag
 ~~~
 
-| Segment | Nội dung sau khi Base64url decode | Có thể rỗng? |
+| Segment | Content after Base64url decoding | Can it be empty? |
 | --- | --- | --- |
-| 1. Protected Header | UTF-8 JSON mô tả `alg`, `enc` và metadata | Không trong JWE hợp lệ |
-| 2. Encrypted Key | Byte khóa nội dung được bọc/mã hóa | Có, tùy `alg` |
-| 3. IV | Byte initialization vector/nonce | Không; độ dài phụ thuộc thuật toán mã hóa nội dung |
-| 4. Ciphertext | Byte plaintext sau mã hóa | Không với JWT Claims Set JSON; độ dài phụ thuộc nội dung và thuật toán |
-| 5. Authentication Tag | Byte tag xác thực | Không; độ dài phụ thuộc thuật toán mã hóa nội dung |
+| 1. Protected Header | UTF-8 JSON describing `alg`, `enc`, and metadata | No in a valid JWE |
+| 2. Encrypted Key | Wrapped/encrypted content encryption key bytes | Yes, depending on `alg` |
+| 3. IV | Initialization vector/nonce bytes | No; length depends on the content encryption algorithm |
+| 4. Ciphertext | Encrypted plaintext bytes | No for a JSON JWT Claims Set; length depends on content and algorithm |
+| 5. Authentication Tag | Authentication tag bytes | No; length depends on the content encryption algorithm |
 
-Ví dụ minh họa hình thức:
+Structural illustration example:
 
 ~~~text
 eyJhbGciOiJSU0EtT0FFUC0yNTYiLCJlbmMiOiJBMjU2R0NNIn0
@@ -241,116 +241,116 @@ eyJhbGciOiJSU0EtT0FFUC0yNTYiLCJlbmMiOiJBMjU2R0NNIn0
 <base64url-authentication-tag>
 ~~~
 
-Các giá trị trong ví dụ là placeholder để chỉ vị trí segment, không phải Base64url thực tế và không tạo thành JWE có thể giải mã.
+The values in the example are placeholders indicating segment positions, not actual Base64url data, and do not form a decryptable JWE.
 
-Trong JWE Compact, **AAD (Additional Authenticated Data)** là byte ASCII của segment protected header đã Base64url:
+In JWE Compact, **AAD (Additional Authenticated Data)** is the ASCII bytes of the Base64url-encoded protected header segment:
 
 ~~~text
 AAD = ASCII(protectedHeaderSegment)
 ~~~
 
-Bên nhận phải dùng đúng segment header gốc để xác thực tag. Không parse header JSON rồi serialize lại hoặc tạo Base64url mới trước khi giải mã có xác thực.
+The recipient must use the exact original header segment to verify the tag. Do not parse the header JSON and re-serialize it or regenerate Base64url prior to authenticated decryption.
 
-Các segment còn lại được Base64url decode để lấy byte theo yêu cầu của thuật toán; riêng ciphertext vẫn là byte đã mã hóa, không phải JSON có thể đọc trực tiếp. Phải khôi phục CEK và xác thực tag thành công trước khi sử dụng plaintext.
+The remaining segments are Base64url-decoded to obtain bytes per the algorithm's requirements; specifically, ciphertext remains encrypted bytes, not directly readable JSON. The CEK must be recovered and the tag successfully verified before using the plaintext.
 
-## 8. Base64url không phải mã hóa và không phải chữ ký
+## 8. Base64url Is Neither Encryption Nor a Signature
 
-Ba thao tác sau có mục đích khác nhau:
+The following three operations serve distinct purposes:
 
-| Cơ chế | Mục đích | Có giữ bí mật dữ liệu? | Có xác minh toàn vẹn? |
+| Mechanism | Purpose | Keeps data confidential? | Verifies integrity? |
 | --- | --- | --- | --- |
-| **Base64url** | Biểu diễn byte thành ký tự | Không | Không |
-| **JWS Signature/MAC** | Phát hiện sửa đổi và xác thực theo khóa | Không mã hóa payload | Có |
-| **JWE Authenticated Encryption** | Mã hóa nội dung và xác thực dữ liệu mã hóa | Có | Có, theo khóa mã hóa |
+| **Base64url** | Represents bytes as characters | No | No |
+| **JWS Signature/MAC** | Detects tampering and authenticates per key | Does not encrypt payload | Yes |
+| **JWE Authenticated Encryption** | Encrypts content and authenticates encrypted data | Yes | Yes, per encryption key |
 
-Ví dụ, bất kỳ ai có JWS đều có thể Base64url decode header và payload mà không cần khóa ký. Với JWE, Base64url decode segment ciphertext chỉ trả về byte mã hóa; cần CEK và bước giải mã có xác thực mới lấy được plaintext.
+For example, anyone holding a JWS can Base64url-decode the header and payload without the signing key. With JWE, Base64url-decoding the ciphertext segment only yields encrypted bytes; the CEK and authenticated decryption step are needed to retrieve the plaintext.
 
-**Không dùng Base64url để che giấu mật khẩu, khóa bí mật hoặc thông tin cá nhân.** Nếu claim cần được giữ kín, cần dùng JWE hoặc một cơ chế bảo vệ dữ liệu phù hợp. Nếu cần xác minh nhà phát hành, cần chữ ký số/MAC và chính sách khóa đáng tin; JWE được mã hóa bằng khóa công khai của bên nhận không tự chứng minh ai đã tạo token.
+**Do not use Base64url to hide passwords, secret keys, or personal information.** If claims must remain confidential, use JWE or an appropriate data protection mechanism. If issuer authentication is required, a digital signature/MAC and a trusted key policy are needed; a JWE encrypted with the recipient's public key does not inherently prove who created the token.
 
-## 9. Quy trình parse và kiểm tra segment an toàn
+## 9. Safe Segment Parsing and Validation Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận chuỗi Compact"] --> B{"Độ dài đầu vào trong giới hạn?"}
-    B -- "Không" --> X["Từ chối"]
-    B -- "Có" --> C["Tách theo dấu chấm, giữ segment rỗng"]
-    C --> D{"Đúng 3 phần JWS hoặc 5 phần JWE?"}
-    D -- "Không" --> X
-    D -- "Có" --> E["Kiểm tra từng segment theo Base64url Compact"]
-    E --> F{"Alphabet, padding, độ dài và biểu diễn hợp lệ?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Decode các segment theo đúng vai trò"]
-    G --> H["Xác minh JWS hoặc giải mã/xác thực JWE"]
-    H --> I{"Kiểm tra mật mã thành công?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Parse JSON và kiểm tra claim theo chính sách"]
+    A["Receive Compact string"] --> B{"Input length within limits?"}
+    B -- "No" --> X["Reject"]
+    B -- "Yes" --> C["Split on dot, preserving empty segments"]
+    C --> D{"Exactly 3 parts for JWS or 5 parts for JWE?"}
+    D -- "No" --> X
+    D -- "Yes" --> E["Validate each segment per Compact Base64url"]
+    E --> F{"Valid alphabet, padding, length, and encoding?"}
+    F -- "No" --> X
+    F -- "Yes" --> G["Decode segments according to their roles"]
+    G --> H["Verify JWS or decrypt/authenticate JWE"]
+    H --> I{"Cryptographic check succeeded?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Parse JSON and validate claims per policy"]
 ~~~
 
-Một bộ xử lý nên thực hiện các bước sau:
+A processor should perform the following steps:
 
-1. **Giới hạn đầu vào:** đặt giới hạn kích thước token trước khi tách hoặc decode để tránh tiêu thụ quá nhiều bộ nhớ và CPU.
-2. **Xác định loại cấu trúc dự kiến:** giao thức hoặc endpoint phải biết đang chờ JWS hay JWE; không chỉ đoán loại token dựa vào nội dung không đáng tin.
-3. **Tách segment chính xác:** JWS Compact cần ba segment, JWE Compact cần năm segment; giữ cả segment rỗng.
-4. **Kiểm tra Base64url:** chỉ chấp nhận alphabet `A-Z`, `a-z`, `0-9`, `-`, `_`; Compact Serialization không có padding `=`; kiểm tra độ dài và biểu diễn hợp lệ.
-5. **Decode theo vai trò:** segment JSON header/payload, signature, encrypted key, IV, ciphertext và tag có ý nghĩa khác nhau; không xử lý tất cả như JSON text.
-6. **Xác minh hoặc giải mã:** JWS phải xác minh trên signing input nguyên bản; JWE phải giải mã có xác thực với đúng AAD và từ chối khi tag không hợp lệ.
-7. **Kiểm tra nội dung:** chỉ sau bước mật mã thành công mới parse claims và áp dụng chính sách `iss`, `aud`, thời hạn, quyền và các điều kiện khác.
+1. **Bound input:** enforce token size limits before splitting or decoding to prevent excessive memory and CPU consumption.
+2. **Determine expected structure type:** the protocol or endpoint must know whether it expects JWS or JWE; do not simply guess token type based on untrusted content.
+3. **Split segments accurately:** JWS Compact requires three segments, JWE Compact requires five segments; preserve empty segments.
+4. **Validate Base64url:** accept only the `A-Z`, `a-z`, `0-9`, `-`, `_` alphabet; Compact Serialization has no `=` padding; check valid length and representation.
+5. **Decode by role:** JSON header/payload segments, signature, encrypted key, IV, ciphertext, and tag have different meanings; do not treat all of them as JSON text.
+6. **Verify or decrypt:** JWS must verify over the original signing input; JWE must perform authenticated decryption with the exact AAD and reject when the tag is invalid.
+7. **Validate content:** only after the cryptographic step succeeds should claims be parsed and policies for `iss`, `aud`, expiration, permissions, and other conditions applied.
 
-Không được tự sửa token lỗi bằng cách thay `+` thành `-`, `/` thành `_`, bỏ ký tự lạ hoặc xóa padding rồi coi token đã hợp lệ. Nếu token sai định dạng, cần từ chối. Tự động sửa có thể tạo ra nhiều biểu diễn khác nhau cho cùng một dữ liệu và làm các thành phần trong hệ thống hiểu token không nhất quán.
+Do not auto-repair malformed tokens by replacing `+` with `-`, `/` with `_`, stripping unexpected characters, or removing padding and treating the token as valid. If a token is malformed, reject it. Auto-repair can produce multiple representations for the same data and cause system components to interpret tokens inconsistently.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Dùng Base64 chuẩn thay vì Base64url | Segment có thể chứa `+` hoặc `/`, không đúng định dạng JOSE Compact | Dùng encoder Base64url |
-| Giữ dấu `=` padding trong segment Compact | Chuỗi không tuân thủ Base64url không padding của JOSE Compact | Bỏ padding khi encode; decoder khôi phục nội bộ nếu cần |
-| Nghĩ Base64url là mã hóa | Để lộ payload JWS vì ai cũng có thể decode | Dùng JWE nếu cần bảo mật nội dung |
-| Split theo dấu chấm và bỏ phần rỗng | Làm sai số segment, đặc biệt với Encrypted Key rỗng hoặc signature rỗng | Giữ các segment rỗng khi tách |
-| Đếm nhầm số phần | Xử lý nhầm JWS thành JWE hoặc ngược lại | Kiểm tra đúng 3 segment/2 dấu chấm hoặc 5 segment/4 dấu chấm |
-| Chấp nhận khoảng trắng hoặc ký tự ngoài alphabet | Parser có thể xử lý token khác nhau | Kiểm tra định dạng nghiêm ngặt |
-| Decode rồi serialize lại trước khi xác minh | Thay đổi signing input hoặc AAD | Dùng nguyên văn segment gốc |
-| Tự thay `+`, `/` hoặc padding để “cứu” token | Che giấu lỗi tạo token và tạo cách hiểu không thống nhất | Từ chối token sai định dạng |
-| Chỉ kiểm tra đủ segment mà không xác minh mật mã | Token giả mạo vẫn có thể được đưa vào logic ứng dụng | Xác minh JWS hoặc JWE trước khi tin nội dung |
+| Using standard Base64 instead of Base64url | Segments may contain `+` or `/`, violating JOSE Compact format | Use a Base64url encoder |
+| Keeping `=` padding in Compact segments | String violates unpadded Base64url of JOSE Compact | Omit padding when encoding; decoder restores internally if needed |
+| Thinking Base64url is encryption | Exposes JWS payload because anyone can decode it | Use JWE if content confidentiality is needed |
+| Splitting on dots and dropping empty parts | Alters segment count, especially with empty Encrypted Key or empty signature | Preserve empty segments when splitting |
+| Miscounting parts | Mistakenly treats JWS as JWE or vice versa | Enforce exact 3 segments/2 dots or 5 segments/4 dots |
+| Accepting whitespace or non-alphabet characters | Parsers may interpret tokens differently | Enforce strict format validation |
+| Decoding then re-serializing before verification | Alters signing input or AAD | Use original segments verbatim |
+| Manually replacing `+`, `/`, or padding to "salvage" a token | Hides token generation bugs and creates inconsistent interpretations | Reject malformed tokens |
+| Only checking segment count without cryptographic verification | Forged tokens can still enter application logic | Verify JWS or JWE before trusting content |
 
-## 11. Ví dụ thực tế: token đi qua nhiều thành phần hệ thống
+## 11. Practical Example: A Token Traversing Multiple System Components
 
-Một dịch vụ phát hành JWT gửi token đến API qua header HTTP:
+An identity service sends a JWT to an API via an HTTP header:
 
 ~~~http
 Authorization: Bearer <jwt-compact-token>
 ~~~
 
-API nhận được chuỗi Compact và thực hiện:
+The API receives the Compact string and performs:
 
-- Kiểm tra kích thước token và số segment theo loại token được endpoint chấp nhận.
-- Kiểm tra từng segment có đúng alphabet Base64url không padding.
-- Giữ nguyên segment gốc để xác minh JWS hoặc dùng làm AAD khi giải mã JWE.
-- Xác minh signature hoặc authentication tag theo thuật toán và khóa được cấu hình.
-- Sau khi xác minh, parse claim và kiểm tra issuer, audience, thời hạn và quyền.
+- Checks token size and segment count per the token type accepted by the endpoint.
+- Verifies each segment matches the unpadded Base64url alphabet.
+- Preserves original segments to verify JWS or use as AAD when decrypting JWE.
+- Verifies the signature or authentication tag using the configured algorithm and key.
+- After verification, parses claims and checks issuer, audience, expiration, and permissions.
 
-Một hệ thống log hoặc gateway không được tự động decode rồi tái tạo token theo cách serialize riêng. Việc này có thể làm thay đổi signing input hoặc AAD. Nếu cần ghi log để chẩn đoán, nên ghi trạng thái xử lý, mã tương quan và metadata an toàn; không ghi nguyên bearer token.
+A logging system or gateway must not automatically decode and reconstruct the token using its own serialization. Doing so can alter the signing input or AAD. If diagnostic logging is needed, log processing status, correlation IDs, and safe metadata; do not log the raw bearer token.
 
-Base64url làm cho segment có bảng ký tự thuận tiện khi truyền, nhưng **không bảo vệ token khỏi bị đánh cắp**. Cần bảo vệ kênh truyền, lưu trữ, log và vòng đời token theo chính sách phù hợp.
+Base64url gives segments a character set convenient for transmission, but **does not protect the token from theft**. Transport, storage, logs, and token lifecycle must be protected under appropriate policies.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Self-Check
 
-1. Base64url thay những ký tự nào so với Base64 chuẩn?
-2. Vì sao JOSE Compact bỏ ký tự padding `=`?
-3. Tại sao dấu chấm có thể làm ký tự phân cách giữa các segment Base64url?
-4. JWS Compact có bao nhiêu segment và JWE Compact có bao nhiêu segment?
-5. Vì sao thao tác split phải giữ lại segment rỗng?
-6. Segment nào trong JWE có thể rỗng khi dùng `alg = dir`?
-7. Vì sao Base64url decode payload JWS không cần khóa nhưng vẫn chưa chứng minh token hợp lệ?
-8. Dấu chấm giữa header và payload tham gia vào signing input JWS như thế nào?
-9. Vì sao không được parse rồi serialize lại header trước khi dùng nó làm AAD của JWE?
-10. Nếu một segment có ký tự `+`, `/` hoặc `=` trong JWT Compact, bộ xử lý nên làm gì?
+1. Which characters does Base64url replace compared to standard Base64?
+2. Why does JOSE Compact omit `=` padding characters?
+3. Why can the dot serve as a separator between Base64url segments?
+4. How many segments does JWS Compact have, and how many segments does JWE Compact have?
+5. Why must the split operation preserve empty segments?
+6. Which segment in JWE can be empty when using `alg = dir`?
+7. Why does Base64url-decoding a JWS payload require no key yet fail to prove the token is valid?
+8. How does the dot between the header and payload participate in the JWS signing input?
+9. Why must you not parse and re-serialize the header before using it as JWE AAD?
+10. If a segment contains `+`, `/`, or `=` in a Compact JWT, what should the processor do?
 
-**Ghi nhớ:** Base64url là cách biểu diễn byte dùng alphabet `-` và `_` thay cho `+` và `/`; trong JOSE Compact, padding `=` bị bỏ. Dấu chấm ASCII phân chia ba segment của JWS hoặc năm segment của JWE. Khi parse phải kiểm tra đúng số phần, giữ phần rỗng và xác minh mật mã trên dữ liệu gốc. Base64url chỉ giúp truyền dữ liệu; tính toàn vẹn, xác thực và bí mật đến từ cơ chế bảo vệ mật mã phù hợp.
+**Key takeaway:** Base64url is a byte representation using `-` and `_` in place of `+` and `/`; in JOSE Compact, `=` padding is omitted. The ASCII dot separates the three segments of JWS or the five segments of JWE. When parsing, check the exact part count, preserve empty parts, and perform cryptographic verification on the original data. Base64url only facilitates data transport; integrity, authenticity, and confidentiality come from appropriate cryptographic protection mechanisms.
 
-### Tài liệu chuẩn để tra cứu
+### Standard References for Further Reading
 
-- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** bảng ký tự Base64url, padding và quy tắc biểu diễn.
-- **RFC 7515 — JSON Web Signature (JWS):** JWS Compact Serialization, Base64url và signing input.
-- **RFC 7516 — JSON Web Encryption (JWE):** JWE Compact Serialization, năm segment và Additional Authenticated Data.
-- **RFC 7519 — JSON Web Token (JWT):** JWT được biểu diễn bằng JWS/JWE và các yêu cầu liên quan.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xử lý JWT an toàn, xác minh đúng loại token và chính sách thuật toán.
+- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** Base64url alphabet, padding, and encoding rules.
+- **RFC 7515 — JSON Web Signature (JWS):** JWS Compact Serialization, Base64url, and signing input.
+- **RFC 7516 — JSON Web Encryption (JWE):** JWE Compact Serialization, five segments, and Additional Authenticated Data.
+- **RFC 7519 — JSON Web Token (JWT):** JWTs represented via JWS/JWE and related requirements.
+- **RFC 8725 — JSON Web Token Best Current Practices:** secure JWT handling, verifying exact token types, and algorithm policy.

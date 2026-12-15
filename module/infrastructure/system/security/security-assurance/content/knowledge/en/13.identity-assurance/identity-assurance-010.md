@@ -1,469 +1,469 @@
-# Đánh giá độ tin cậy identity trong Security Assurance
+# Evaluating identity assurance in Security Assurance
 
-## 1. Độ tin cậy identity là gì?
+## 1. What is identity assurance?
 
-**Identity assurance** là mức độ có cơ sở để tin rằng một **định danh số được liên kết đúng với người, tổ chức hoặc workload mà nó đại diện**, và quá trình tạo lập, kiểm chứng, gắn phương thức xác thực và duy trì liên kết đó đáp ứng những yêu cầu đã được lựa chọn theo rủi ro.
+**Identity assurance** is the grounded level of confidence that a **digital identifier is accurately bound to the person, organization, or workload it represents**, and that establishing, verifying, attaching authentication factors to, and maintaining that link satisfy risk-selected requirements.
 
-Trong chương **Identity assurance** của module **SECURITY_SECURITY_ASSURANCE**, mục tiêu không phải chỉ hỏi “người này có đăng nhập được không?”. Ta cần đánh giá **có bằng chứng** rằng:
+In the **Identity assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the goal is not merely asking "Can this person log in?". We must evaluate **with evidence** whether:
 
-- Danh tính được khai báo thuộc về đúng thực thể trong phạm vi nghiệp vụ.
-- Dữ liệu/hồ sơ làm căn cứ xác minh có nguồn và độ tin cậy phù hợp.
-- Authenticator được đăng ký cho **đúng identity**, không bị gắn bởi kẻ mạo danh.
-- Mỗi lần xác thực và assertion/token được kiểm tra theo chính sách, giao thức và trust boundary.
-- Quyền truy cập được quyết định theo **principal, role, tenant, đối tượng và thời điểm**, chứ không chỉ dựa vào tên tài khoản.
-- Recovery, thay thiết bị, thay thuộc tính, nghỉ việc và vô hiệu hóa tài khoản không phá vỡ độ tin cậy đã thiết lập.
-- Những tuyên bố “đạt” có **phương pháp, kết quả kiểm thử, audit, phạm vi, giới hạn và người chịu trách nhiệm**.
+- Claimed identities belong to the right entity within business scope.
+- Supporting data/records used for verification have appropriate provenance and trustworthiness.
+- Authenticators are enrolled for the **right identity**, not attached by an impersonator.
+- Every authentication event and assertion/token is checked per policies, protocols, and trust boundaries.
+- Access permissions are decided by **principal, role, tenant, object, and time**, rather than just account names.
+- Recovery, device changes, attribute edits, departures, and account deactivations do not break established trust.
+- "Pass" declarations cite **methods, test outcomes, audits, scope, limits, and accountable owners**.
 
-Ví dụ: một học viên có account LMS đã đăng nhập bằng passkey. Điều đó có thể hỗ trợ kết luận người thực hiện đang kiểm soát authenticator đã đăng ký; nhưng **không tự chứng minh** account được liên kết với đúng hồ sơ sinh viên, người đó còn đang theo học, hay được phép xem điểm của học viên khác.
+For example: a learner holds an LMS account and logs in using a passkey. That may support concluding the actor controls the registered authenticator; yet **it does not prove** the account binds to the right student record, the person is still enrolled, or they are allowed to view another learner's grades.
 
-Identity assurance là cầu nối giữa **risk assessment → security requirements → controls → kiểm thử/audit → evidence → finding/khắc phục → quyết định rủi ro còn lại**.
+Identity assurance bridges **risk assessment → security requirements → controls → testing/audits → evidence → findings/remediation → residual risk decisions**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể: phân biệt proofing/authentication/federation/authorization; hiểu IAL/AAL/FAL; đánh giá evidence và quy trình identity resolution, verification, enrollment, authenticator binding/recovery; thiết kế control và test trong Java/Spring Boot; xử lý trách nhiệm IdP/third-party; lập assurance case có bằng chứng và tổ chức continuous reassessment.
+After this lesson, learners will be able to: distinguish proofing/authentication/federation/authorization; understand IAL/AAL/FAL; evaluate evidence and workflows for identity resolution, verification, enrollment, and authenticator binding/recovery; design controls and tests in Java/Spring Boot; manage IdP/third-party responsibilities; build evidence-backed assurance cases; and organize continuous reassessment.
 
-> **Cách phát biểu đúng:** “Trong phạm vi học viên dùng SSO của release R, các control liên kết hồ sơ và token validation đã vượt qua những phép kiểm thử được liệt kê; luồng recovery qua nhà cung cấp chưa có đủ bằng chứng nên vẫn NOT VERIFIED.” Không dùng một nhãn “Identity verified = true” để kết luận tất cả khâu đều đáng tin.
+> **Accurate phrasing:** "Within the SSO learner scope of release R, record-binding controls and token validation passed the listed tests; provider-side recovery flows lack sufficient evidence and remain NOT VERIFIED." Never use a single `"Identity verified = true"` flag to conclude every stage is trustworthy.
 
-## 2. Phân biệt identity, account, authenticator, session và quyền
+## 2. Distinguishing identity, account, authenticator, session, and privileges
 
-| Khái niệm | Ý nghĩa | Ví dụ ở nền tảng học tập | Điều cần đánh giá |
+| Concept | Meaning | Learning platform example | What to evaluate |
 | --- | --- | --- | --- |
-| **Entity / subject** | Người, tổ chức hay workload cần được đại diện. | Học viên, giáo viên, job đồng bộ điểm. | Thực thể nào có nhu cầu được nhận diện? |
-| **Identity** | Thuộc tính và mối quan hệ dùng để phân biệt entity trong một ngữ cảnh. | Hồ sơ học viên với mã sinh viên ổn định, khóa học và trạng thái. | Nguồn, độ đúng, tính cập nhật và scope. |
-| **Identifier** | Giá trị nhận dạng trong namespace. | Student ID, IdP `sub`, service principal ID. | Có bị đổi/tái sử dụng/trùng ở namespace khác? |
-| **Account** | Bản ghi được cấp và quản lý để truy cập hệ thống. | Local account LMS, IdP account, cloud identity. | Có còn đúng owner, đúng nhu cầu và state? |
-| **Authenticator** | Phương thức/chứng cứ dùng để xác thực quyền kiểm soát một yếu tố. | Password, passkey, security key, OTP, client key. | Binding, strength, phishing/replay resistance, recovery. |
-| **Authentication event** | Lần xác thực credential theo quy trình. | IdP xác thực WebAuthn tại thời điểm T. | Ai/chứng cứ nào được xác minh, độ mới ra sao? |
-| **Assertion/token** | Thông tin được phát hành để truyền kết quả hoặc quyền theo giao thức. | OIDC ID token, OAuth access token. | Issuer, audience, type, signature, lifetime, claims. |
-| **Session** | Trạng thái giữ truy cập sau xác thực. | Session cookie hoặc access token. | Expiry, revocation, step-up và hijacking. |
-| **Authorization** | Quyết định ai được làm gì trên đối tượng nào. | Giáo viên chỉ được sửa điểm lớp đang được giao. | Role + object + tenant + policy + state. |
+| **Entity / subject** | Person, organization, or workload needing representation. | Learner, instructor, grade-sync job. | Which entities require identification? |
+| **Identity** | Attributes and relationships distinguishing an entity in context. | Learner profile with stable student ID, courses, and status. | Provenance, accuracy, freshness, and scope. |
+| **Identifier** | Identifying value within a namespace. | Student ID, IdP `sub`, service principal ID. | Can it change/be reused/collide across namespaces? |
+| **Account** | Record provisioned and managed for system access. | LMS local account, IdP account, cloud identity. | Does it still match owner, business need, and state? |
+| **Authenticator** | Method/credential used to authenticate control of a factor. | Password, passkey, security key, OTP, client key. | Binding, strength, phishing/replay resistance, recovery. |
+| **Authentication event** | Act of verifying a credential per workflow. | IdP validates WebAuthn at time T. | Who/which proof was verified, and how fresh is it? |
+| **Assertion/token** | Information issued to convey outcomes or rights per protocol. | OIDC ID token, OAuth access token. | Issuer, audience, type, signature, lifetime, claims. |
+| **Session** | State preserving access post-authentication. | Session cookie or access token. | Expiry, revocation, step-up, and hijacking. |
+| **Authorization** | Deciding who may do what on which object. | Instructor can edit grades only for assigned classes. | Role + object + tenant + policy + state. |
 
-**Ví dụ:** Xác minh người dùng kiểm soát email chỉ chứng minh một điều về **kênh liên hệ tại một thời điểm**. Nó không chứng minh chủ thể đó là người có tên trên hồ sơ học vụ. Ngược lại, proofing rất tốt cũng không chứng minh phiên đăng nhập hôm nay chưa bị đánh cắp.
+**Example:** verifying a user controls an email proves only one thing about **a contact channel at a point in time**. It does not prove the subject is the person named on the academic record. Conversely, thorough proofing does not prove today's login session hasn't been stolen.
 
-## 3. Bốn câu hỏi khác nhau trong luồng truy cập
+## 3. Four distinct questions in an access flow
 
-1. **Identity proofing:** “Tài khoản đại diện cho ai?” Có đủ căn cứ liên kết entity với identity record?
-2. **Authentication:** “Ai đang kiểm soát authenticator?” Phương thức được xác minh theo cơ chế và điều kiện nào?
-3. **Federation/session:** “Thông tin xác thực được truyền và duy trì thế nào?” Assertion/token có đúng nguồn và mục đích?
-4. **Authorization:** “Được làm gì trên tài nguyên nào?” Danh tính đã xác thực không mặc nhiên có quyền trên mọi bản ghi.
+1. **Identity proofing:** "Whom does the account represent?" Is there sufficient basis linking the entity to the identity record?
+2. **Authentication:** "Who currently controls the authenticator?" By what mechanism and conditions was the factor verified?
+3. **Federation/session:** "How is authentication info conveyed and maintained?" Do assertions/tokens match provenance and purpose?
+4. **Authorization:** "What may be done on which resource?" Authenticated identities do not implicitly hold rights over every record.
 
 ```mermaid
 flowchart LR
-    REAL["Người hoặc workload thực"] --> PROOF["Resolution + proofing"]
-    PROOF --> ID[("Identity record đã liên kết")]
+    REAL["Real person or workload"] --> PROOF["Resolution + proofing"]
+    PROOF --> ID[("Linked identity record")]
     ID --> BIND["Authenticator enrollment/binding"]
     BIND --> AUTHN["Authentication event"]
     AUTHN --> FED["Federation / token / session"]
-    FED --> AUTHZ["Authorization theo object và context"]
-    AUTHZ --> ACCESS["Cho phép hoặc từ chối"]
-    ID --> LIFE["Lifecycle: thay thuộc tính, review, thu hồi"]
+    FED --> AUTHZ["Authorization by object and context"]
+    AUTHZ --> ACCESS["Allow or deny"]
+    ID --> LIFE["Lifecycle: attribute edits, reviews, revocation"]
     LIFE --> BIND
     LIFE --> FED
 ```
 
-| Khâu | Ví dụ thất bại | Vì sao khâu khác không tự giải quyết? |
+| Stage | Failure example | Why other stages fail to solve it automatically |
 | --- | --- | --- |
-| Proofing | Attacker tạo account bằng mã sinh viên của người khác. | MFA sau này có thể bảo vệ **account bị gắn sai ngay từ đầu**. |
-| Binding | Support gắn passkey của attacker cho account thật. | Giấy tờ đã kiểm lúc enrollment không chứng minh lần rebinding đúng. |
-| Authentication | Attacker phishing password hoặc chiếm session. | Hồ sơ identity chính xác không ngăn attacker dùng credential bị lộ. |
-| Federation | API nhận token sai audience hoặc từ issuer không được tin. | Token có chữ ký ở đâu đó không đủ để sử dụng ở API này. |
-| Authorization | Học viên A dùng studentId của B để lấy điểm. | A đăng nhập hợp lệ không chứng minh quyền xem dữ liệu B. |
+| Proofing | Attacker registers an account using someone else's student ID. | Later MFA can end up protecting an **account misbound from day one**. |
+| Binding | Support attaches attacker's passkey to a real account. | Documents checked at enrollment do not prove a rebinding step was legitimate. |
+| Authentication | Attacker phishes passwords or hijacks sessions. | Accurate identity records cannot stop attackers wielding stolen credentials. |
+| Federation | API accepts wrong-audience tokens or untrusted issuers. | A token validly signed somewhere does not justify accepting it at this API. |
+| Authorization | Learner A uses B's `studentId` to fetch grades. | A logging in legitimately proves no right to view B's data. |
 
-**Lưu ý:** Một hệ thống tự định nghĩa “identity confidence” chỉ bằng một cột `verified` dễ bỏ qua các khâu có mục tiêu và bằng chứng hoàn toàn khác nhau.
+**Note:** A system self-defining "identity confidence" via a single `verified` column easily skips stages having completely distinct goals and evidence.
 
-## 4. IAL, AAL và FAL: ba chiều assurance độc lập
+## 4. IAL, AAL, and FAL: three independent assurance dimensions
 
-Bộ hướng dẫn **NIST SP 800-63 – Digital Identity Guidelines** dùng các chiều assurance để phân biệt những điều hệ thống đang cố chứng minh. Khi áp dụng chính thức cần đối chiếu **đúng ấn bản, phần và tiêu chí có hiệu lực** thay vì mặc định mọi phiên bản giống nhau.
+**NIST SP 800-63 – Digital Identity Guidelines** uses assurance dimensions to distinguish what a system attempts to prove. When applying formally, check the **exact effective edition, parts, and criteria** rather than assuming all versions match.
 
-| Chiều | Câu hỏi chủ yếu | Bằng chứng có liên quan | Suy luận sai cần tránh |
+| Dimension | Primary question | Relevant evidence | Flawed inference to avoid |
 | --- | --- | --- | --- |
-| **IAL – Identity Assurance Level** | Identity được proofing và liên kết với chủ thể đáng tin ở mức nào? | Resolution, identity evidence validation/verification, enrollment decisions, controls chống mạo danh. | “Có MFA nên identity thật đã được xác minh.” |
-| **AAL – Authenticator Assurance Level** | Một authentication event có đủ chứng cứ rằng người yêu cầu kiểm soát authenticator đã gắn đúng account? | Loại authenticator, giao thức, binding, anti-replay/phishing properties, session/recovery. | “Đã kiểm giấy tờ nên login có độ tin cậy cao.” |
-| **FAL – Federation Assurance Level** | Relying party dựa vào IdP/assertion qua cơ chế và bảo vệ federation nào? | Trust agreement, protocol config, assertion protection, token validation, binding khi áp dụng. | “Dùng OIDC và JWT nên tự đạt FAL cao.” |
+| **IAL – Identity Assurance Level** | To what degree is the identity proofed and reliably linked to the subject? | Resolution, evidence validation/verification, enrollment decisions, anti-impersonation controls. | "Has MFA, so real identity is verified." |
+| **AAL – Authenticator Assurance Level** | Does an authentication event provide sufficient proof the requester controls the right account's authenticator? | Authenticator type, protocol, binding, anti-replay/phishing traits, sessions/recovery. | "Checked ID documents, so login has high assurance." |
+| **FAL – Federation Assurance Level** | Through which federation mechanisms and protections does the relying party rely on the IdP/assertions? | Trust agreements, protocol configs, assertion protection, token validation, binding where applicable. | "Uses OIDC and JWT, so achieves high FAL." |
 
-Tài liệu NIST có các mức IAL1/IAL2/IAL3, AAL1/AAL2/AAL3 và FAL1/FAL2/FAL3 với **điều kiện cụ thể**. Trong thực tế không được tự gán cấp:
+NIST documents specify levels IAL1/IAL2/IAL3, AAL1/AAL2/AAL3, and FAL1/FAL2/FAL3 with **concrete conditions**. Never assign levels arbitrarily:
 
-- **Có ảnh giấy tờ** không đủ để tuyên bố mức IAL: phải kiểm nguồn, validation, verification, matching và yêu cầu theo phiên bản chuẩn.
-- **Có OTP hoặc passkey** không tự chứng minh toàn bộ AAL nếu recovery, binding, đường đăng nhập cũ hoặc session bypass chưa kiểm.
-- **JWT có chữ ký hợp lệ** không tự đáp ứng FAL: còn intended audience, trust model và protocol requirements.
+- **Having ID photos** is insufficient to claim an IAL level: provenance, validation, verification, matching, and standard-edition requirements must all be checked.
+- **Having OTP or passkeys** does not prove full AAL if recovery, binding, legacy login paths, or session bypasses remain unverified.
+- **Validly signed JWTs** do not automatically satisfy FAL: intended audience, trust models, and protocol requirements still apply.
 
-Ba chiều **không được cộng thành một điểm tổng hợp** kiểu “IAL2 + AAL2 + FAL1 = 5 điểm”. Mỗi chiều bảo vệ một mục tiêu và có cách kiểm chứng khác.
+These three dimensions **cannot be summed into one composite score** like "IAL2 + AAL2 + FAL1 = 5 points." Each dimension protects a different goal and requires distinct verification.
 
-### Assurance profile theo chức năng
+### Functional assurance profiles
 
-Một hệ thống có thể yêu cầu profile khác nhau cho việc xem nội dung công khai, đăng ký học, nộp bài thi, sửa điểm và quản trị production. Nếu chính sách chọn một mức NIST cụ thể, cần lập **ma trận tiêu chí theo đúng ấn bản** và kiểm tra toàn bộ điều kiện thay vì suy theo tên công nghệ.
+A system may require different profiles for browsing public content, course enrollment, taking exams, editing grades, and production administration. When policy selects a specific NIST level, construct a **criteria matrix per the exact edition** and verify every condition rather than guessing from technology names.
 
-## 5. Xác định mục tiêu, phạm vi và mức rủi ro
+## 5. Defining objectives, scope, and risk levels
 
-Không có một mức identity assurance hợp lý cho tất cả loại người dùng và hành động. Cần xem **hậu quả nếu nhận sai người, nếu attacker xác thực được, hoặc nếu role/tenant liên kết sai**.
+No single identity assurance level fits all user groups and actions. Evaluate **consequences if the wrong person is accepted, if an attacker authenticates, or if roles/tenants misbind**.
 
-| Chức năng | Rủi ro chính | Mục tiêu assurance |
+| Function | Primary risk | Assurance objective |
 | --- | --- | --- |
-| Đọc nội dung khóa học công khai | Ít hoặc không có dữ liệu cá nhân. | Có thể không cần proofing/account; giảm thu thập dữ liệu. |
-| Xem bài nộp cá nhân | Lộ dữ liệu học viên, sai hồ sơ. | Liên kết identity với student record, xác thực và phân quyền object. |
-| Nộp bài thi | Người khác nộp thay, sai dữ liệu, tranh chấp. | Identity binding và authentication/session phù hợp quy trình thi. |
-| Giáo viên nhập điểm | Sửa điểm trái quyền, ảnh hưởng toàn vẹn. | Teacher affiliation, step-up khi cần, policy theo lớp và audit. |
-| Reset MFA của admin | Kẻ gian chiếm admin qua helpdesk. | Recovery/reproofing nghiêm ngặt, phê duyệt và audit. |
-| Deploy production | Workload/CI bị mạo danh, phát hành trái phép. | Workload identity, credential provenance và least privilege. |
+| Reading public course content | Little or no personal data. | May need no proofing/account; minimize PII collection. |
+| Viewing personal submissions | Learner data exposure, record mix-ups. | Identity linked to student record, authentication, and object authorization. |
+| Submitting exams | Impersonation/proxy test-taking, corrupted records, disputes. | Identity binding and authentication/sessions aligned with exam procedures. |
+| Instructor entering grades | Unauthorized grade edits, integrity loss. | Teacher affiliation, step-up when needed, per-class policies, and audits. |
+| Admin MFA reset | Attacker hijacks admin via helpdesk. | Strict recovery/reproofing, approvals, and audits. |
+| Production deploy | Workload/CI impersonation, unauthorized releases. | Workload identity, credential provenance, and least privilege. |
 
-### Scope statement mẫu
+### Sample scope statement
 
-> **SCOPE-IDA-01:** Đánh giá quy trình liên kết học viên với hồ sơ hệ thống học vụ, SSO IdP, đăng ký authenticator, account recovery, kiểm JWT access token tại API Spring Boot và authorization theo studentId của production release R. Ngoài scope: thanh toán, kiểm tra hiện diện trong phòng thi và guest/vendor accounts; mọi đường legacy login có thể bypass SSO phải được kiểm kê và giải trình.
+> **SCOPE-IDA-01:** Assess learner linking against academic records, SSO IdP, authenticator registration, account recovery, JWT access token validation at the Spring Boot API, and `studentId`-based authorization for production release R. Out of scope: billing, physical exam-room proctoring, and guest/vendor accounts; any legacy login paths capable of bypassing SSO must be inventoried and accounted for.
 
-Scope nêu được **claim và những giới hạn**: không kiểm phòng thi thì không thể nói hệ thống đã ngăn mọi hình thức thi hộ. Không kiểm recovery thì không thể kết luận toàn bộ vòng đời danh tính đạt.
+Scope explicitly states **claims and limitations**: without checking exam rooms, you cannot claim the system prevents all proxy test-taking. Without checking recovery, you cannot conclude the full identity lifecycle passes.
 
-## 6. Threat modeling: các điểm mạo danh có thể xuất hiện
+## 6. Threat modeling: where impersonation points emerge
 
-| Threat ID | Kịch bản | Khâu liên quan | Hậu quả có thể xảy ra |
+| Threat ID | Scenario | Stage involved | Potential consequence |
 | --- | --- | --- | --- |
-| **THR-IDA-01** | Đăng ký bằng mã học viên của người khác. | Proofing, source binding. | Mạo danh, đọc/nộp bài sai chủ thể. |
-| **THR-IDA-02** | Ghép hai hồ sơ trùng tên vào một account. | Identity resolution. | Lộ PII, điểm và dữ liệu nhầm. |
-| **THR-IDA-03** | Bằng chứng nhận dạng giả hoặc bị chỉnh sửa không được phát hiện. | Evidence validation. | Enrollment sai identity. |
-| **THR-IDA-04** | Giấy tờ hợp lệ nhưng người thực hiện không phải chủ thể trên giấy tờ. | Evidence verification. | Mạo danh qua bằng chứng đánh cắp. |
-| **THR-IDA-05** | Support cho phép gắn passkey mới qua email bị chiếm. | Recovery/rebinding. | Account takeover lâu dài. |
-| **THR-IDA-06** | Phishing/password/session theft. | Authentication/session. | Thực hiện thao tác bằng account thật. |
-| **THR-IDA-07** | JWT hợp lệ cho client khác được API chấp nhận. | Federation/token verification. | Token substitution, truy cập sai ngữ cảnh. |
-| **THR-IDA-08** | Claim `verified` hoặc `studentId` do client tự gửi được backend tin. | Trusted input / linking. | Giả mạo identity state. |
-| **THR-IDA-09** | Giáo viên đã thôi phụ trách lớp nhưng role/assignment không bị thu hồi. | Lifecycle/authorization. | Sửa/xem điểm trái quyền. |
-| **THR-IDA-10** | Workload identity cũ hoặc CI secret bị lộ. | Machine identity. | Ghi dữ liệu/deploy trái phép. |
-| **THR-IDA-11** | Proofing provider/log lưu biometrics hoặc giấy tờ không được bảo vệ. | Privacy/evidence custody. | Lộ thông tin nhạy cảm. |
-| **THR-IDA-12** | IdP mất log, thay key hoặc thay semantics token mà app không cập nhật. | Federation/assurance monitoring. | Mất bằng chứng, xác minh sai hoặc gián đoạn. |
+| **THR-IDA-01** | Registering using another person's student ID. | Proofing, source binding. | Impersonation, reading/submitting under wrong subject. |
+| **THR-IDA-02** | Merging two same-name records into one account. | Identity resolution. | PII, grades, and data exposed to wrong person. |
+| **THR-IDA-03** | Forged or tampered identity evidence goes undetected. | Evidence validation. | Wrong-identity enrollment. |
+| **THR-IDA-04** | Genuine document yet presenter is not the document owner. | Evidence verification. | Impersonation via stolen credentials/documents. |
+| **THR-IDA-05** | Support lets new passkey bind via compromised email. | Recovery/rebinding. | Long-term account takeover. |
+| **THR-IDA-06** | Phishing/password/session theft. | Authentication/sessions. | Performing actions under real account. |
+| **THR-IDA-07** | Valid JWT for another client accepted by API. | Federation/token verification. | Token substitution, out-of-context access. |
+| **THR-IDA-08** | Client-sent `verified` claim or `studentId` trusted by backend. | Trusted input / linking. | Forged identity state. |
+| **THR-IDA-09** | Instructor leaves class yet role/assignment stays unrevoked. | Lifecycle/authorization. | Unauthorized grade viewing/editing. |
+| **THR-IDA-10** | Old workload identity or CI secret exposed. | Machine identity. | Unauthorized data writes/deploys. |
+| **THR-IDA-11** | Proofing provider/logs store unprotected biometrics or documents. | Privacy/evidence custody. | Sensitive data exposure. |
+| **THR-IDA-12** | IdP drops logs, rotates keys, or alters token semantics without app updates. | Federation/assurance monitoring. | Evidence loss, flawed verification, or outages. |
 
-**Threat scenario không tự là finding.** Nếu chỉ mới phát hiện khả năng xảy ra, ghi giả định và kế hoạch assessment; finding cần bằng chứng cho thấy control chưa đáp ứng một tiêu chí trong phạm vi xác định.
+**A threat scenario is not automatically a finding.** If merely identifying a possibility, record assumptions and an assessment plan; findings require evidence showing controls failed criteria within a defined scope.
 
-## 7. Chất lượng identity evidence: nguồn nào đáng tin đến đâu?
+## 7. Identity evidence quality: how trustworthy is each source?
 
-**Identity evidence** có thể là hồ sơ, thông tin do nguồn có thẩm quyền xác lập, giấy tờ nhận dạng, dữ liệu điện tử, xác minh người bảo trợ hay kết quả từ proofing provider. Không có một danh sách “tài liệu X luôn đáng tin” áp dụng cho mọi quốc gia và mục đích.
+**Identity evidence** can be records, info established by authoritative sources, identity documents, electronic data, sponsor verifications, or proofing provider results. No universal list says "document X is always trustworthy" across all countries and purposes.
 
-| Nguồn | Hỗ trợ điều gì? | Giới hạn cần đánh giá |
+| Source | Supports what? | Limits to evaluate |
 | --- | --- | --- |
-| Hệ thống học vụ | Trạng thái học viên, mã hồ sơ, quan hệ lớp/khóa học. | Sai số nhập liệu, hồ sơ trùng, đồng bộ chậm. |
-| HR directory | Quan hệ công tác, trạng thái nhân sự. | Assignment giáo viên có thể quản lý ở nguồn khác. |
-| Giấy tờ nhận dạng | Identity attributes theo loại giấy tờ và phép xác minh. | Giả/hết hạn, ảnh đánh cắp, nguồn dữ liệu. |
-| Verifiable/electronic credential | Claims của issuer theo trust framework phù hợp. | Chữ ký, issuer, status, scope và revocation. |
-| Email đã xác minh | Kiểm soát mailbox tại thời điểm verification. | Không tự chứng minh danh tính pháp lý hay quyền admin. |
-| Phone/OTP | Tín hiệu kiểm soát số điện thoại theo giao thức. | SIM swap, đổi chủ, interception. |
-| Biometric match/liveness | Hỗ trợ một khâu liên kết theo giải pháp đã đánh giá. | False match/reject, spoofing, privacy/bias. |
-| Sponsor/manager attestation | Xác nhận business need hoặc quan hệ. | Người xác nhận có thẩm quyền không; dữ liệu có còn mới? |
-| IdP assertion/token | Claims về authentication/subject theo trust agreement. | Issuer, audience, signature, freshness, semantics. |
+| Academic system | Learner status, record ID, class/course links. | Data entry errors, duplicate records, slow sync. |
+| HR directory | Employment ties, personnel status. | Teaching assignments may live in another source. |
+| Identity documents | Identity attributes per document type and check. | Forged/expired, stolen photos, source data. |
+| Verifiable/electronic credentials | Issuer claims per appropriate trust framework. | Signatures, issuer, status, scope, and revocation. |
+| Verified email | Mailbox control at verification time. | Does not prove legal identity or admin privileges. |
+| Phone/OTP | Signal of phone-number control per protocol. | SIM swaps, number transfer, interception. |
+| Biometric match/liveness | Assists one linking step per evaluated solution. | False match/non-match, spoofing, privacy/bias. |
+| Sponsor/manager attestation | Confirms business need or relationship. | Does attester hold authority; is data current? |
+| IdP assertion/token | Authentication/subject claims per trust agreement. | Issuer, audience, signature, freshness, semantics. |
 
-### Chín tiêu chí đánh giá evidence
+### Nine evidence evaluation criteria
 
-1. **Provenance:** Nguồn phát hành/thu thập, kênh, người/công cụ?
-2. **Authenticity:** Có căn cứ chứng cứ thật, không bị sửa/giả?
-3. **Validity:** Còn hiệu lực và đúng mục đích sử dụng?
-4. **Accuracy:** Thuộc tính có phản ánh đúng entity trong bối cảnh?
-5. **Binding:** Evidence có được liên kết với **người đang yêu cầu**?
-6. **Freshness:** Thu thập lúc nào, có sự kiện làm mất hiệu lực?
-7. **Independence:** Hai nguồn có độc lập thật hay sao chép cùng dữ liệu gốc?
-8. **Integrity/confidentiality:** Chain of custody, quyền xem, retention và bảo vệ dữ liệu?
-9. **Limitations:** Chứng minh điều gì, không chứng minh điều gì, mức bất định nào?
+1. **Provenance:** issuing/collecting source, channel, person/tool?
+2. **Authenticity:** basis that proof is genuine, unaltered/unforged?
+3. **Validity:** unexpired and fit for intended use?
+4. **Accuracy:** do attributes reflect the real entity in context?
+5. **Binding:** is evidence tied to the **exact requester**?
+6. **Freshness:** when collected, any invalidating events since?
+7. **Independence:** are two sources truly independent or copying one root source?
+8. **Integrity/confidentiality:** chain of custody, viewing rights, retention, and data protection?
+9. **Limitations:** what does it prove, what does it fail to prove, and what uncertainty remains?
 
-**Không cộng điểm tùy ý theo số giấy tờ:** ba file ảnh được tải lên từ cùng một nguồn tự khai có thể chỉ lặp lại một lỗi. Nếu nguồn học vụ ghi sai người, việc đối chiếu email và tên lấy từ chính nguồn đó có thể không làm tăng độ tin cậy thực.
+**Never tally arbitrary points by document count:** three uploaded image files from one self-asserted source may simply repeat one error. If the academic source misrecorded a person, matching email and name pulled from that same source adds no real confidence.
 
-## 8. Identity resolution và ngăn gắn nhầm hồ sơ
+## 8. Identity resolution and preventing record misbinding
 
-**Identity resolution** tìm đúng thực thể khi hệ thống có nhiều định danh, người trùng tên, email đổi hoặc dữ liệu từ nhiều nguồn.
+**Identity resolution** finds the right entity when systems have multiple identifiers, colliding names, changed emails, or multi-source data.
 
-### Các tình huống và control
+### Scenarios and controls
 
-| Tình huống | Sai lầm phổ biến | Control phù hợp |
+| Scenario | Common mistake | Appropriate control |
 | --- | --- | --- |
-| Hai sinh viên cùng họ tên | Dùng tên làm khóa duy nhất. | Stable student ID từ nguồn học vụ và matching criteria rõ. |
-| Sinh viên đổi email | Tạo identity mới hoặc chuyển account sang hồ sơ khác. | Identity key ổn định, quy trình xác minh đổi attribute. |
-| Cùng giá trị `sub` từ hai IdP | Map thành một người vì chỉ lưu `sub`. | Khóa liên kết có **issuer + subject** trong namespace hợp lệ. |
-| Hồ sơ trùng cần merge | Merge điểm, bài nộp của hai người trái quyền. | Manual review trường hợp ambiguous, audit, rollback và data integrity checks. |
-| Một người là giáo viên và học viên | Gộp role không xét tenant/phạm vi. | Mô hình nhiều affiliations với quyền riêng, review xung đột. |
-| Người đại diện/giám hộ | Đồng nhất người được ủy quyền với chủ thể hồ sơ. | Relationship/delegation model có scope và expiry. |
+| Two students share a full name | Using name as unique key. | Stable student ID from academic source and clear matching criteria. |
+| Student changes email | Creating new identity or switching account to another record. | Stable identity key, verified attribute-change workflow. |
+| Same `sub` value from two IdPs | Mapping to one person by storing `sub` alone. | Composite linking key with **issuer + subject** in valid namespace. |
+| Duplicate records needing merge | Merging two different people's grades/submissions illicitly. | Manual review for ambiguous cases, audits, rollback, and data integrity checks. |
+| One person is both instructor and learner | Merging roles without tenant/scope boundaries. | Multi-affiliation model with separate permissions, conflict reviews. |
+| Representative/guardian | Equating authorized delegate with record subject. | Scoped, time-bound relationship/delegation model. |
 
-Quy trình tham khảo: xác định stable IDs/namespace → đối chiếu authoritative sources → áp dụng matching rules đã kiểm → review trường hợp mơ hồ → tạo liên kết có audit → kiểm các quyền/bản ghi liên quan → theo dõi sau migration.
+Reference workflow: define stable IDs/namespaces → corroborate authoritative sources → apply tested matching rules → review ambiguous cases → create audited links → check linked permissions/records → monitor post-migration.
 
-**Không dùng email/username tự khai từ request như bằng chứng đủ cho một mapping nhạy cảm**. Một account từ IdP đáng tin có thể đổi email mà `sub` vẫn ổn định; nếu ứng dụng map theo email, sai lệch liên kết có thể dẫn tới rò dữ liệu dù JWT và MFA đúng.
+**Never use self-declared request email/username as sufficient proof for sensitive mappings.** An account at a trusted IdP can change email while `sub` stays stable; mapping by email can cause mislinking and data leaks despite valid JWTs and MFA.
 
-## 9. Identity proofing: resolution, validation, verification và enrollment
+## 9. Identity proofing: resolution, validation, verification, and enrollment
 
-**Identity proofing** xây dựng cơ sở ban đầu rằng người yêu cầu đúng là chủ thể được claim. Mức độ và từng phép kiểm tra phụ thuộc profile rủi ro/chuẩn đã chọn.
+**Identity proofing** builds initial confidence that the requester is indeed the claimed subject. Depth and individual checks depend on the selected risk profile/standard.
 
 ```mermaid
 flowchart TD
-    START["Yêu cầu tạo hoặc liên kết identity"] --> SCOPE["Mục đích, consent/notice và phạm vi"]
-    SCOPE --> RESOLVE["Resolution: chống trùng, xác định nguồn"]
-    RESOLVE --> COLLECT["Thu nhận evidence theo policy"]
-    COLLECT --> VALIDATE["Validation: chứng cứ thật/hợp lệ?"]
-    VALIDATE --> VERIFY["Verification: đúng người yêu cầu?"]
-    VERIFY --> DEC{"Đủ tiêu chí được duyệt?"}
-    DEC -- "Không/không chắc" --> REVIEW["Review, retry/appeal có kiểm soát"]
-    DEC -- "Đạt" --> ENROLL["Enrollment: tạo/link identity record"]
-    ENROLL --> BIND["Gắn authenticator đúng identity"]
+    START["Request to create or link identity"] --> SCOPE["Purpose, consent/notice, and scope"]
+    SCOPE --> RESOLVE["Resolution: deduplicate, identify source"]
+    RESOLVE --> COLLECT["Collect evidence per policy"]
+    COLLECT --> VALIDATE["Validation: evidence genuine/valid?"]
+    VALIDATE --> VERIFY["Verification: right requester?"]
+    VERIFY --> DEC{"Approved criteria met?"}
+    DEC -- "No/uncertain" --> REVIEW["Controlled review, retry/appeal"]
+    DEC -- "Pass" --> ENROLL["Enrollment: create/link identity record"]
+    ENROLL --> BIND["Bind authenticator to exact identity"]
     BIND --> AUD["Audit, evidence, lifecycle triggers"]
     REVIEW --> AUD
 ```
 
-### Validation khác verification
+### Validation differs from verification
 
-- **Validation:** bằng chứng nhận dạng có thực, hợp lệ, còn hiệu lực, thuộc nguồn phù hợp? Ví dụ thông tin giấy tờ qua kiểm tra được chấp nhận.
-- **Verification:** người đang thực hiện proofing có liên kết **đúng với chứng cứ/identity** không? Một giấy tờ thật vẫn có thể do người khác cầm.
-- **Enrollment/binding:** kết quả được sử dụng để tạo/link identity record và đăng ký authenticator. Nếu bước này sai, verification trước đó có thể bị vô hiệu hóa.
+- **Validation:** is the identity evidence real, valid, unexpired, and from an appropriate source? E.g., document details pass accepted checks.
+- **Verification:** is the person undergoing proofing linked **to that exact evidence/identity**? A real document can still be presented by someone else.
+- **Enrollment/binding:** outcomes create/link identity records and register authenticators. If this step breaks, prior verification can be nullified.
 
-### Failure behavior là một phần của control
+### Failure behavior is part of the control
 
-Khi nguồn xác minh down, evidence không rõ hoặc matching ambiguous, hệ thống không nên lặng lẽ cho tài khoản trạng thái “verified” và cấp quyền quan trọng. Cần **review/appeal có thẩm quyền**, giới hạn retry/fraud attempts, telemetry và bảo vệ dữ liệu proofing. Đồng thời phải có phương án tiếp cận công bằng cho người thiếu thiết bị hoặc bằng chứng theo luồng mặc định; không tạo một **backdoor hỗ trợ** thiếu kiểm chứng.
+When verification sources go down, evidence is unclear, or matching is ambiguous, systems must not quietly grant "verified" status and critical privileges. Require **authorized review/appeals**, retry/fraud caps, telemetry, and proofing data protection. Simultaneously ensure fair access paths for users lacking default devices or documents; never create an unverified **support backdoor**.
 
-## 10. Chọn assurance theo nhóm đối tượng và thao tác
+## 10. Choosing assurance by subject group and action
 
-| Nhóm đối tượng | Độ tin cậy cần chứng minh | Biện pháp và assessment gợi ý |
+| Subject group | Confidence needed | Suggested measures and assessment |
 | --- | --- | --- |
-| Người truy cập nội dung công khai | Không có nhu cầu nhận dạng cá nhân nếu dữ liệu công khai. | Tránh thu thập PII không cần thiết. |
-| Học viên học trực tuyến | Đúng hồ sơ học vụ và quyền với dữ liệu cá nhân. | Authoritative records, linking, MFA theo rủi ro, object authorization. |
-| Thí sinh kỳ thi quan trọng | Người nộp bài là đúng người theo quy trình thi được phê duyệt. | Assurance nâng cao theo risk, controls chống mạo danh, audit và review. |
-| Giáo viên/chấm thi | Danh tính và tư cách/assignment hiện tại. | HR/học vụ, MFA phù hợp, role/tenant/object tests. |
-| Admin production | Đúng người có đặc quyền, phiên không bị chiếm và recovery an toàn. | Privileged onboarding, phishing-resistant methods khi phù hợp, PAM/JIT, reauthentication. |
-| Guest/vendor | Identity và sponsor/hợp đồng còn hiệu lực. | Sponsor attestation, guest expiry, SSO/tenant controls. |
-| Service/workload | Request thực sự đến từ workload được phê duyệt. | Workload binding, secret/key lifecycle, least privilege và logging. |
+| Public content visitor | No personal identification needed if data is public. | Avoid collecting unneeded PII. |
+| Online learner | Accurate academic record and personal data rights. | Authoritative records, linking, risk-based MFA, object authorization. |
+| High-stakes exam taker | Submitter is the rightful person per approved exam rules. | Risk-elevated assurance, anti-impersonation controls, audits, and reviews. |
+| Instructor/grader | Identity and active status/assignments. | HR/academic source, suitable MFA, role/tenant/object tests. |
+| Production admin | Right privileged person, unhijacked session, safe recovery. | Privileged onboarding, phishing-resistant methods where fit, PAM/JIT, reauthentication. |
+| Guest/vendor | Identity and active sponsor/contract. | Sponsor attestation, guest expiry, SSO/tenant controls. |
+| Service/workload | Request truly originates from approved workload. | Workload binding, secret/key lifecycles, least privilege, and logging. |
 
-**Step-up authentication** có thể cần cho thao tác nhạy cảm (cấp role admin, đổi email recovery, sửa điểm) dù phiên hiện tại đủ để xem lịch học. **Không nhầm step-up với việc proofing lại giấy tờ trên mọi request**; phải xác định dimension nào cần tăng assurance.
+**Step-up authentication** may be needed for sensitive actions (granting admin roles, editing recovery email, changing grades) even when the current session suffices to view class schedules. **Never confuse step-up with re-proofing ID documents on every request**; identify which dimension needs heightened assurance.
 
-## 11. Authenticator binding và thay phương thức xác thực
+## 11. Authenticator binding and changing authentication methods
 
-Sau proofing, hệ thống cần bảo đảm authenticator (passkey, hardware key, OTP factor, certificate...) được **gắn với đúng account/identity** theo quy trình đã duyệt. Rủi ro lớn thường ở **thêm hoặc khôi phục authenticator**, không chỉ ở kiểm tra mật khẩu.
+Post-proofing, systems must ensure authenticators (passkeys, hardware keys, OTP factors, certificates, etc.) bind to the **exact account/identity** via approved flows. Major risks often sit in **adding or recovering authenticators**, not merely password checks.
 
-Control cần xem:
+Controls to inspect:
 
-1. Ai được phép thêm/xóa authenticator và trên tài khoản nào?
-2. Có reauthentication hoặc step-up đủ cho hành động binding?
-3. Authenticator được tạo/chứng minh quyền kiểm soát bằng protocol nào; có bảo vệ chống replay/CSRF khi cần?
-4. Có thông báo qua kênh phù hợp và audit bản ghi binding, nhưng không lộ secret/private key?
-5. Khi thiết bị bị mất hoặc compromised, authenticator và các phiên liên quan được revoke ra sao?
-6. Có xử lý hai yếu tố/thiết bị, phương án khôi phục và người dùng không thể dùng thiết bị mặc định?
-7. Có đánh giá các đường bypass qua support, recovery, remembered device và legacy client?
+1. Who may add/remove authenticators and on which accounts?
+2. Is reauthentication or step-up required before binding actions?
+3. Via what protocol are authenticators created/proven controlled; are anti-replay/CSRF protections present where needed?
+4. Are notifications sent via right channels and binding records audited without leaking secrets/private keys?
+5. When devices are lost or compromised, how are authenticators and related sessions revoked?
+6. Are two-factor/multi-device setups, recovery options, and users unable to use default devices addressed?
+7. Were bypass paths via support, recovery, remembered devices, and legacy clients evaluated?
 
-**Passkey/WebAuthn** có thể có khả năng chống phishing nhờ ràng buộc theo origin/RP ID khi triển khai đúng. Tuy vậy, một passkey **không tự chứng minh identity pháp lý** hoặc affiliation học vụ; nếu helpdesk có thể gắn passkey attacker bằng một email đơn lẻ, luồng recovery vẫn có thể gây chiếm account.
+**Passkeys/WebAuthn** can resist phishing via origin/RP ID binding when implemented properly. Still, a passkey **does not prove legal identity** or academic affiliation; if helpdesk can bind an attacker's passkey using a lone email, recovery flows can still enable account takeover.
 
-## 12. Recovery và re-proofing: đường tấn công thay vì ngoại lệ nhỏ
+## 12. Recovery and re-proofing: attack paths rather than minor exceptions
 
-Account recovery đôi khi là **đường xác thực yếu nhất** vì attacker cố gắn authenticator mới mà không cần vượt qua MFA hiện tại.
+Account recovery can be the **weakest authentication path** as attackers try attaching new authenticators without passing current MFA.
 
-| Recovery scenario | Threat | Phép kiểm tra cần có |
+| Recovery scenario | Threat | Checks needed |
 | --- | --- | --- |
-| Quên mật khẩu | Mailbox bị chiếm, reset token bị dùng lại. | Token an toàn, có hạn/một lần, rate limit, anti-enumeration, audit. |
-| Mất thiết bị MFA | Support bị social-engineer. | Risk-based verification, approval, re-binding, notify/revoke. |
-| Đổi email/số liên hệ | Attacker chiếm recovery channel và reset tài khoản sau đó. | Reauthentication, xác minh kênh mới, thông báo kênh cũ khi phù hợp. |
-| Account bị khóa do nghi gian lận | Kẻ gian dùng evidence giả để tự mở khóa. | Fraud review, separation of duties, decision log. |
-| Học viên bảo lưu trở lại | Account cũ không còn đúng quyền/record. | Re-resolve, identity proofing khi cần, least-privilege reactivation. |
-| Workload thay key/certificate | Credential mới được gắn với job không được phê duyệt. | Owner approval, workload binding, rotation và effective revocation. |
+| Forgot password | Mailbox hijacked, reset token reused. | Secure tokens, TTL/single-use, rate limits, anti-enumeration, audits. |
+| Lost MFA device | Support social-engineered. | Risk-based verification, approvals, re-binding, notify/revoke. |
+| Change recovery email/phone | Attacker hijacks recovery channel and later resets account. | Reauthentication, verify new channel, notify old channel where fit. |
+| Account locked on suspected fraud | Fraudster uses fake evidence to self-unlock. | Fraud review, separation of duties, decision logs. |
+| Returning leave-of-absence learner | Old account holds stale rights/records. | Re-resolution, proofing when needed, least-privilege reactivation. |
+| Workload rotates keys/certificates | New credentials attached to unapproved jobs. | Owner approvals, workload binding, rotation, and effective revocation. |
 
-### Một recovery flow có thể đánh giá
+### An assessable recovery flow
 
 ```text
-REQ-REC-01: Chỉ rebind authenticator khi đã xác minh đúng
-identity và đạt tiêu chí risk profile được duyệt.
+REQ-REC-01: Rebind authenticator only after verifying rightful
+identity and meeting approved risk-profile criteria.
 
-1. Nhận recovery request qua kênh được phép, chống lạm dụng.
-2. Xác minh người yêu cầu bằng những nguồn và bước phù hợp.
-3. Xử lý ambiguity/escalation; không tự cấp quyền khi thiếu căn cứ.
-4. Nếu được duyệt, gắn authenticator mới đúng identity record.
-5. Thu hồi credential/phiên cũ theo policy; xác minh hiệu lực.
-6. Ghi decision, phương pháp, timestamp, approver reference.
-7. Theo dõi sự kiện đăng nhập hoặc thay đổi nhạy cảm tiếp theo.
+1. Receive recovery request via permitted channel with anti-abuse.
+2. Verify requester using fitting sources and steps.
+3. Handle ambiguity/escalation; never auto-grant when basis lacks.
+4. Once approved, bind new authenticator to right identity record.
+5. Revoke old credentials/sessions per policy; verify effectiveness.
+6. Record decision, method, timestamp, approver reference.
+7. Monitor subsequent login or sensitive change events.
 ```
 
-**Email OTP** có thể xác nhận một kênh nhưng không mặc nhiên đủ để chứng minh identity của admin hoặc người kiểm soát tài sản quan trọng. Nghĩa vụ quy trình và độ sâu phải xuất phát từ rủi ro và chính sách được phê duyệt.
+**Email OTP** may confirm a channel yet is insufficient by default to prove identities of admins or controllers of high-value assets. Procedural obligations and depth must follow risk and approved policies.
 
-## 13. Authentication assurance của lần đăng nhập
+## 13. Authentication assurance of a login event
 
-**Proofing identity tốt** không tự làm authentication hiện tại đủ mạnh. Trong một lần xác thực cần đánh giá:
+**Strong identity proofing** does not automatically make current authentication strong. Within a login event, inspect:
 
-- **Loại authenticator, protocol và cryptographic properties** phù hợp profile.
-- **Binding/enrollment** đã được thực hiện qua luồng đáng tin.
-- **Replay/phishing resistance** trong phạm vi công nghệ và tiêu chí áp dụng.
-- **Authenticator lifecycle:** lost/revoked/compromised/rotated và error handling.
-- **Authentication context:** lúc nào, phương pháp nào, step-up có đủ mới không.
-- **Legacy/bypass paths:** API cũ, app-specific passwords, remembered devices, recovery.
-- **Session handling:** TTL, logout, refresh, invalidation và account disable.
-- **Telemetry:** login, add/remove factor, failed attempts, alert, không ghi secret.
+- **Authenticator type, protocol, and cryptographic properties** matching the profile.
+- **Binding/enrollment** completed through trusted flows.
+- **Replay/phishing resistance** within technology scope and applicable criteria.
+- **Authenticator lifecycle:** lost/revoked/compromised/rotated and error handling.
+- **Authentication context:** when, which method, is step-up fresh enough.
+- **Legacy/bypass paths:** old APIs, app-specific passwords, remembered devices, recovery.
+- **Session handling:** TTL, logout, refresh, invalidation, and account disabling.
+- **Telemetry:** logins, add/remove factors, failed attempts, alerts, logging zero secrets.
 
-Một tenant báo “MFA enabled” có thể vẫn có admin ngoài policy, service legacy password-only, recovery cho phép bỏ MFA hoặc token cũ. Assessor phải kiểm **coverage và negative paths**, không chỉ một ảnh chụp cấu hình.
+A tenant reporting "MFA enabled" may still have out-of-policy admins, password-only legacy services, MFA-bypassing recovery, or stale tokens. Assessors must check **coverage and negative paths**, not just one config screenshot.
 
-## 14. Federation và SSO: trust nhưng phải xác minh
+## 14. Federation and SSO: trust but verify
 
-Với IdP, những trách nhiệm chia nhau giữa **provider, IAM tenant owner, relying party/resource server và application owner**. Việc IdP đã proofing và xác thực không làm API được quyền **tin mọi dữ liệu trong request**.
+With IdPs, responsibilities split across **providers, IAM tenant owners, relying parties/resource servers, and application owners**. Having the IdP proof and authenticate does not authorize APIs to **blindly trust all request payloads**.
 
-| Kiểm soát federation | Câu hỏi kiểm tra | Ví dụ cách xác minh |
+| Federation control | Check question | Verification example |
 | --- | --- | --- |
-| Trusted issuer | Token/assertion từ đúng IdP/tenant được duyệt? | Issuer mismatch test. |
-| Signature, key/algorithm | Chữ ký hợp lệ, key rotation/metadata được quản lý? | Invalid signature, unknown key, rotation exercise. |
-| Intended audience | Token dành cho đúng API/client? | Wrong-audience negative test. |
-| Lifetime/replay | Token hết hạn/chưa hợp lệ hoặc assertion bị replay có bị từ chối? | Expiry/nbf/replay tests theo protocol. |
-| Token type | ID token hay access token được dùng đúng mục đích? | ID-token substitution negative test. |
-| Subject namespace | `issuer + sub` có được phân biệt giữa các tenants? | Same-sub different-issuer test. |
-| Authn context | Claim về MFA/method được hiểu đúng semantics/contract? | Missing/weak-context tests. |
-| Provisioning/lifecycle | Disabled account/role có hiệu lực ở app và session? | Revocation/SCIM tests, downstream review. |
-| Authorization | Account đã xác thực có đúng quyền object/tenant? | BOLA tests, state assertions. |
+| Trusted issuer | Token/assertion from right approved IdP/tenant? | Issuer mismatch test. |
+| Signature, keys/algorithms | Valid signature, managed key rotation/metadata? | Invalid signature, unknown key, rotation drill. |
+| Intended audience | Token meant for exact API/client? | Wrong-audience negative test. |
+| Lifetime/replay | Expired/not-yet-valid tokens or replayed assertions rejected? | Expiry/nbf/replay tests per protocol. |
+| Token type | ID tokens vs. access tokens used for exact purpose? | ID-token substitution negative test. |
+| Subject namespace | `issuer + sub` isolated across tenants? | Same-sub different-issuer test. |
+| Authn context | MFA/method claims interpreted per semantics/contract? | Missing/weak-context tests. |
+| Provisioning/lifecycle | Disabled accounts/roles enforced in apps and sessions? | Revocation/SCIM tests, downstream reviews. |
+| Authorization | Authenticated account holds right object/tenant permissions? | BOLA tests, state assertions. |
 
-### ID token không thay access token
+### ID tokens do not replace access tokens
 
-Trong OIDC, **ID token** mang thông tin về authentication dành cho client/relying party theo giao thức. **Access token** phục vụ truy cập resource server theo audience/scope/định dạng được authorization server quy định. Một API không nên chấp nhận “JWT nào có signature từ IdP cũng được”. Cần kiểm **token type, issuer, audience và intended use** theo kiến trúc cụ thể.
+In OIDC, **ID tokens** carry authentication details for clients/relying parties per protocol. **Access tokens** access resource servers per authorization-server audiences/scopes/formats. APIs must never accept "any JWT signed by the IdP." Check **token type, issuer, audience, and intended use** per concrete architecture.
 
-**Không tự giả định** mọi IdP có cùng nghĩa cho `acr`, `amr` hoặc claim “verified”. Nếu muốn dùng authentication context để cho phép thao tác nhạy cảm, phải xác định semantics, độ mới và negative tests với IdP thực tế.
+**Never assume** all IdPs assign identical meanings to `acr`, `amr`, or `"verified"` claims. To use authentication context for sensitive actions, verify exact semantics, freshness, and negative tests against the real IdP.
 
-## 15. Lifecycle: identity và quyền luôn thay đổi theo thời gian
+## 15. Lifecycle: identities and rights constantly change over time
 
-| Sự kiện | Dữ liệu/niềm tin bị ảnh hưởng | Hành động cần xác minh |
+| Event | Affected data/trust | Actions to verify |
 | --- | --- | --- |
-| Học viên nhập học/tốt nghiệp | Student affiliation và app entitlements. | Provision/deprovision, giữ hồ sơ theo retention. |
-| Giáo viên đổi lớp | Assignment và role theo lớp. | Thu hồi quyền cũ và negative authorization tests. |
-| Đổi tên/email/số | Identity attributes, kênh recovery. | Chứng minh đổi đúng entity, bảo vệ account linking. |
-| Thêm/mất passkey/MFA | Binding, nguy cơ chiếm account. | Recovery/step-up, notify, revoke và audit. |
-| Nhân sự nghỉ việc | Business relationship và access need. | Event-driven offboarding, session/key handling. |
-| Đổi IdP/tenant | Issuer, sub, token semantics và trust boundary. | Federation mapping migration và regression testing. |
-| Account lâu không dùng | Owner/sponsor và nhu cầu truy cập có thể mất hiệu lực. | Inactivity review và disable theo account type. |
-| Credential compromise | Khả năng xác thực hoặc session bị chiếm. | Containment, revoke, reproofing khi cần, investigation. |
+| Student enrolls/graduates | Student affiliation and app entitlements. | Provision/deprovision; keep records per retention. |
+| Instructor changes classes | Per-class assignments and roles. | Revoke old rights and negative authorization tests. |
+| Name/email/phone changes | Identity attributes, recovery channels. | Prove edit belongs to right entity; safeguard account linking. |
+| Adding/losing passkeys/MFA | Binding, takeover risks. | Recovery/step-up, alerts, revocations, and audits. |
+| Personnel departs | Business relationship and access need. | Event-driven offboarding, session/key handling. |
+| Switching IdP/tenant | Issuer, sub, token semantics, and trust boundaries. | Federation mapping migration and regression testing. |
+| Inactive accounts | Owner/sponsor and access needs may expire. | Inactivity reviews and disabling per account type. |
+| Credential compromise | Authentication or session control hijacked. | Containment, revocation, reproofing when needed, investigation. |
 
-Một giáo viên có identity được xác minh đúng lúc tuyển dụng nhưng **không còn quyền sửa điểm lớp cũ** sau khi chuyển nhiệm vụ. Không thể dùng proofing status lâu dài làm thay đổi access-control policy.
+An instructor verified accurately at hiring **retains no right to edit grades for an old class** after reassignment. Long-lived proofing status cannot override access-control policies.
 
-### Session/token sau khi disable
+### Post-disable sessions/tokens
 
-Disable tại IdP có thể chặn login mới, nhưng access token tự chứa còn hiệu lực theo thời hạn hoặc service keys khác vẫn hoạt động. Control và bằng chứng phải mô tả **mức hiệu lực thu hồi**, độ trễ, ứng dụng downstream và cách đo negative access; không nói “immediate revoke” khi công nghệ không đáp ứng.
+Disabling at the IdP may stop new logins, yet self-contained access tokens can remain valid until expiry or other service keys keep working. Controls and evidence must state **actual revocation effectiveness**, latency, downstream apps, and negative access measurements—never claim "immediate revoke" when technology lacks it.
 
-## 16. Non-human identity: workload, CI/CD và service principals
+## 16. Non-human identities: workloads, CI/CD, and service principals
 
-Một service principal không phải người thật, nên không dùng giấy tờ nhận dạng hoặc last interactive login để đánh giá. Các câu hỏi đúng hơn:
+Service principals are not humans, so do not assess them with ID documents or last interactive login timestamps. Better questions:
 
-| Câu hỏi | Evidence hoặc control |
+| Question | Evidence or control |
 | --- | --- |
-| Workload nào có quyền dùng identity? | Inventory, deployment namespace, runner/project owner, service-to-service trust. |
-| Ai tạo/duyệt identity? | IAM provisioning và thay đổi policy có audit. |
-| Credential gắn với workload ra sao? | Short-lived identity khi khả thi, mTLS/workload credentials, key provenance. |
-| Có thể lấy credential từ workload khác? | Workload binding, trust policy, admission và negative tests. |
-| Identity được phép làm gì? | Resource-scoped permissions, effective IAM, DB/storage grants. |
-| Khi job hoặc team bị retire? | Access key/role revocation, staged validation và owner handover. |
-| Tài khoản có bị mạo danh? | Secret exposure monitoring, credential rotation, workload authentication evidence. |
+| Which workloads may use the identity? | Inventory, deployment namespace, runner/project owner, service-to-service trust. |
+| Who creates/approves the identity? | Audited IAM provisioning and policy changes. |
+| How do credentials bind to workloads? | Short-lived identities where feasible, mTLS/workload credentials, key provenance. |
+| Can another workload steal credentials? | Workload binding, trust policies, admission, and negative tests. |
+| What may the identity do? | Resource-scoped permissions, effective IAM, DB/storage grants. |
+| When jobs or teams retire? | Access key/role revocation, staged validation, and owner handovers. |
+| Could accounts be impersonated? | Secret exposure monitoring, credential rotation, workload authentication evidence. |
 
-**Ví dụ:** CI bot được đặt tên `deploy-prod` nhưng có token lưu trong cấu hình của workflow nhận pull request không đáng tin. Tên account không bảo đảm request đến từ runner được phê duyệt. Cần đánh giá **nguồn phát hành credential, binding với workload, scope IAM, expiry và event provenance**.
+**Example:** a CI bot named `deploy-prod` holds tokens stored in workflow configs accepting untrusted pull requests. Account names do not guarantee requests come from approved runners. Assess **credential provenance, workload binding, IAM scope, expiry, and event provenance**.
 
-Một mTLS certificate có thể chứng minh client nắm private key theo cơ chế được cấu hình, **không tự chứng minh** service được cấp quyền thay đổi toàn bộ bảng điểm hoặc key chưa từng bị lộ.
+An mTLS certificate proves clients hold private keys per configured rules; **it does not prove** services are authorized to alter whole gradebooks or that keys never leaked.
 
-## 17. Privacy, fairness và khả năng tiếp cận
+## 17. Privacy, fairness, and accessibility
 
-**Tăng mức identity assurance không có nghĩa phải thu càng nhiều dữ liệu nhạy cảm càng tốt.** Việc thu và xử lý giấy tờ nhận dạng, ảnh khuôn mặt, biometrics hoặc lịch sử xác thực có rủi ro riêng.
+**Raising identity assurance does not mean collecting as much sensitive data as possible.** Collecting and processing ID documents, facial images, biometrics, or authentication histories carries distinct risks.
 
-| Nguyên tắc | Cần đánh giá | Ví dụ |
+| Principle | What to evaluate | Example |
 | --- | --- | --- |
-| **Data minimization** | Thu thuộc tính cần thiết cho mục đích và mức assurance được duyệt. | Chỉ cần xác nhận tư cách học viên, không mặc nhiên giữ bản ảnh giấy tờ lâu dài. |
-| **Purpose limitation** | Dữ liệu proofing không bị dùng sang mục đích không được chấp nhận. | Không dùng ảnh verification cho marketing hoặc analytics tùy ý. |
-| **Retention/deletion** | Có lịch giữ/xóa/ẩn, phân biệt audit và dữ liệu nguyên gốc. | Xóa bản chụp không còn cần nhưng giữ quyết định xác minh theo nghĩa vụ phù hợp. |
-| **Encryption/access controls** | Ai có quyền xem/sửa evidence? Kênh truyền và lưu có an toàn? | Quyền riêng cho reviewer, log truy cập và storage policies. |
-| **Biometric performance** | False match, false non-match, spoofing và bias có được đánh giá? | Test phù hợp với dân số/sử dụng và có xử lý human review. |
-| **Accessibility/inclusion** | Người thiếu thiết bị/giấy tờ mặc định có đường thay thế hợp lệ? | Kênh proofing thay thế nhưng vẫn có kiểm chứng/risk approval. |
-| **Appeal/recourse** | Người bị từ chối có thể yêu cầu review công bằng? | Quy trình review có audit, không tự động kết tội gian lận. |
-| **Data transfer/third parties** | Provider xử lý ở đâu, ai có quyền và hợp đồng/luật áp dụng? | Quy định scope, retention và shared responsibility. |
+| **Data minimization** | Collect only attributes needed for purpose and approved assurance level. | Only need learner status confirmation—do not retain raw ID photos long-term by default. |
+| **Purpose limitation** | Proofing data is not diverted to unapproved uses. | Do not use verification photos for marketing or arbitrary analytics. |
+| **Retention/deletion** | Schedules to retain/delete/anonymize, separating audits from raw data. | Delete unneeded captures while retaining verification decisions per obligations. |
+| **Encryption/access controls** | Who can view/edit evidence? Are transit and storage safe? | Restricted reviewer rights, access logs, and storage policies. |
+| **Biometric performance** | False match, false non-match, spoofing, and bias evaluated? | Population/usage-fitting tests and human review handling. |
+| **Accessibility/inclusion** | Do users lacking default devices/documents have valid alternatives? | Alternative proofing channels maintaining verification/risk approval. |
+| **Appeal/recourse** | Can rejected users request fair reviews? | Audited review workflows avoiding automatic fraud accusations. |
+| **Data transfer/third parties** | Where do providers process data, who has access, what contracts/laws apply? | Scope, retention, and shared-responsibility rules. |
 
-**Tình huống cần cân nhắc:** Người học muốn xem tài liệu công khai không nên phải tải giấy tờ tùy thân chỉ vì hệ thống có khả năng eKYC. Trước khi áp dụng một biện pháp tăng assurance, phải đánh giá **lợi ích giảm rủi ro so với xâm lấn riêng tư, tác động người dùng và nghĩa vụ thực tế**.
+**Scenario to weigh:** Learners browsing public docs should not upload government IDs merely because the platform has eKYC capabilities. Before adding assurance friction, weigh **risk reduction against privacy intrusion, user impact, and real obligations**.
 
-### Fraud signal không phải phán quyết
+### Fraud signals are not verdicts
 
-Một thiết bị lạ, kết quả biometric thấp hoặc tên không khớp có thể xuất phát từ lỗi kỹ thuật, thay đổi hợp lệ hoặc gian lận. Thiết kế cần ghi confidence, evidence và đường review; không tự kết luận “người này gian lận” chỉ từ một số điểm.
+Unfamiliar devices, low biometric scores, or mismatched names can stem from technical glitches, legitimate life changes, or fraud. Designs should log confidence, evidence, and review paths—never declaring "this user is fraudulent" solely from one score.
 
-## 18. Third-party identity assurance và shared responsibility
+## 18. Third-party identity assurance and shared responsibility
 
-Hệ thống có thể dùng IdP, dịch vụ kiểm chứng giấy tờ, SMS/email provider hoặc nhà cung cấp dữ liệu hồ sơ. **Bằng chứng từ provider chỉ có hiệu lực trong scope/kỳ đánh giá và control cụ thể**.
+Systems may use IdPs, document verification vendors, SMS/email providers, or record data providers. **Provider evidence is valid only within specific scopes/periods and controls.**
 
-| Lớp | Provider có thể chịu trách nhiệm | Tổ chức/ứng dụng vẫn cần thực hiện |
+| Layer | Provider may handle | Organization/app still needs to execute |
 | --- | --- | --- |
-| **Proofing provider** | Thu thập/validation/verification theo dịch vụ đã cam kết. | Chọn đúng profile, tích hợp decision, xử lý failures, privacy và provider evidence. |
-| **IdP/SSO** | Xác thực, phát token theo giao thức, log của dịch vụ. | Cấu hình tenant, MFA coverage, identity mapping, token validation, session/recovery. |
-| **Hệ thống học vụ/HR** | Hồ sơ và relationship state theo quy trình nguồn. | Đối chiếu updates, xử lý duplicate, tenant/role mapping, revocation. |
-| **Cloud/KMS/workload IdP** | Cung cấp công nghệ credentials/IAM. | Thiết kế trust policies, least privilege, workload binding và rotation. |
-| **Email/phone channel** | Vận hành kênh giao nhận theo cam kết. | Không coi quyền kiểm soát kênh tự chứng minh danh tính hay quyền thao tác. |
+| **Proofing provider** | Collection/validation/verification per contracted service. | Selecting right profiles, integrating decisions, handling failures, privacy, and provider evidence. |
+| **IdP/SSO** | Authentication, protocol token issuance, service logs. | Tenant configs, MFA coverage, identity mapping, token validation, sessions/recovery. |
+| **Academic/HR systems** | Source-process records and relationship states. | Reconciling updates, handling duplicates, tenant/role mappings, revocation. |
+| **Cloud/KMS/workload IdP** | Supplying credentials/IAM tech. | Designing trust policies, least privilege, workload binding, and rotation. |
+| **Email/phone channels** | Operating delivery channels per SLA. | Never treating channel control as proof of identity or action rights. |
 
-### Checklist evidence của provider
+### Provider evidence checklist
 
-1. Báo cáo/chứng nhận **phạm vi nào, kỳ nào**, với ngoại lệ gì?
-2. Quy trình và nguồn evidence có phù hợp profile tổ chức yêu cầu?
-3. Những **customer responsibilities / complementary controls** nào phải tự làm?
-4. Quy trình khi provider thay phương pháp, chuyển region, thay subcontractor hoặc bị incident?
-5. Có đủ dữ liệu về results, decision reason, timestamp, rule version và độ tin cậy không?
-6. Có bảo vệ/retention dữ liệu nhận dạng và điều kiện audit theo hợp đồng?
-7. Có cơ chế giám sát false positive/negative và appeal khi phù hợp?
+1. Which **scope and period** do reports/certifications cover, with what exceptions?
+2. Do workflows and evidence sources fit the organization's required profile?
+3. Which **customer responsibilities / complementary controls** must we run ourselves?
+4. How are provider method changes, region shifts, subcontractors, or incidents handled?
+5. Is there sufficient data on results, decision reasons, timestamps, rule versions, and confidence?
+6. Are identity data protections/retention and contractual audit rights enforced?
+7. Are false positive/negative rates monitored with appeals where fit?
 
-**Một báo cáo SOC 2 hoặc chứng chỉ ISO/IEC 27001** của nhà cung cấp không tự chứng minh mọi enrollment, token mapping và quyền trong tenant của tổ chức đã đạt.
+**A vendor's SOC 2 report or ISO/IEC 27001 certification** does not automatically prove every enrollment, token mapping, and permission inside your organization's tenant passes.
 
-## 19. Kế hoạch đánh giá identity assurance theo bằng chứng
+## 19. Evidence-based identity assurance assessment plan
 
-Một assessment đáng tin không bắt đầu bằng câu hỏi đơn lẻ “có KYC/MFA không?”. Nó cần **tuyên bố có thể kiểm chứng**:
+Credible assessments never start with a lone question "Do we have KYC/MFA?". They require **verifiable statements**:
 
-1. **Define claims:** identity record gắn đúng học viên; token API đến từ đúng issuer/audience; người dùng được step-up khi cần.
-2. **Define scope:** use cases, identity sources, đối tượng, tenant, release, môi trường và phần loại trừ.
-3. **Select criteria:** mục tiêu nghiệp vụ, risk scenarios, yêu cầu nội bộ và mức IAL/AAL/FAL nếu có theo phiên bản được chọn.
-4. **Map controls:** proofing, matching, binding, authentication, recovery, federation, authorization và lifecycle.
-5. **Choose assessment methods:** examine config/hồ sơ, test positive/negative/failure paths, interview/observe operating process khi cần.
-6. **Gather evidence:** rule versions, build, environment, source, timestamps, test reports, review samples, provider scope.
-7. **Determine state:** PASS, FAIL, NOT VERIFIED, N/A, EXCEPTION cùng giới hạn và rủi ro.
-8. **Act and reassess:** remediation/retest, risk decision, monitoring và triggers đổi claim.
+1. **Define claims:** identity records link to exact learners; API tokens come from exact issuers/audiences; users step-up when needed.
+2. **Define scope:** use cases, identity sources, subjects, tenants, releases, environments, and exclusions.
+3. **Select criteria:** business goals, risk scenarios, internal requirements, and IAL/AAL/FAL levels per selected edition if applicable.
+4. **Map controls:** proofing, matching, binding, authentication, recovery, federation, authorization, and lifecycles.
+5. **Choose assessment methods:** examine configs/records, test positive/negative/failure paths, interview/observe operations where needed.
+6. **Gather evidence:** rule versions, builds, environments, provenance, timestamps, test reports, review samples, provider scopes.
+7. **Determine states:** PASS, FAIL, NOT VERIFIED, N/A, EXCEPTION with limitations and risks.
+8. **Act and reassess:** remediation/retests, risk decisions, monitoring, and claim-change triggers.
 
 ```mermaid
 flowchart TD
-    A["Mục tiêu nghiệp vụ / risk profile"] --> B["Tiêu chí identity, authentication, federation"]
-    B --> C["Control inventory và ownership"]
+    A["Business goals / risk profile"] --> B["Identity, authentication, federation criteria"]
+    B --> C["Control inventory and ownership"]
     C --> D["Assessment: examine, test, observe"]
-    D --> E{"Có đủ bằng chứng?"}
-    E -- "Đạt tiêu chí" --> F["PASS trong scope + monitor"]
-    E -- "Thất bại" --> G["Finding + remediation + retest"]
-    E -- "Thiếu dữ liệu" --> H["NOT VERIFIED + bổ sung assessment"]
+    D --> E{"Sufficient evidence?"}
+    E -- "Criteria met" --> F["PASS in scope + monitor"]
+    E -- "Failed" --> G["Finding + remediation + retest"]
+    E -- "Missing data" --> H["NOT VERIFIED + supplement assessment"]
     G --> D
     H --> D
-    F --> I["Sự kiện/đổi policy, IdP, identity hoặc quyền"]
+    F --> I["Events/edits to policy, IdP, identity, or rights"]
     I --> A
 ```
 
-### Ba lớp đánh giá cần phân biệt
+### Three assessment layers to distinguish
 
-| Lớp | Câu hỏi | Ví dụ evidence |
+| Layer | Question | Evidence examples |
 | --- | --- | --- |
-| **Design adequacy** | Quy trình dự kiến có giải quyết threat scenario và risk profile? | Proofing design, recovery policy, trust model, threat assessment. |
-| **Implementation effectiveness** | Code, IdP config, matching và IAM thực thi đúng, không bypass? | Token negative tests, mapping tests, review implementation, config. |
-| **Operating effectiveness** | Trong kỳ đánh giá, control có chạy đều và failures được xử lý? | Enrollment samples, recovery cases, incident/appeal logs, drift monitoring. |
+| **Design adequacy** | Do planned workflows address threat scenarios and risk profiles? | Proofing designs, recovery policies, trust models, threat assessments. |
+| **Implementation effectiveness** | Do code, IdP configs, matching, and IAM execute accurately without bypasses? | Token negative tests, mapping tests, implementation reviews, configs. |
+| **Operating effectiveness** | During the period, did controls run consistently and were failures handled? | Enrollment samples, recovery cases, incident/appeal logs, drift monitoring. |
 
-**Không lấy implementation PASS thay kết luận operating effectiveness** nếu source telemetry đã ngừng hoạt động hoặc reviewer bỏ qua những case cần xét.
+**Never substitute implementation PASS for operating effectiveness** if telemetry stopped flowing or reviewers skipped mandatory cases.
 
-## 20. Control baseline và ma trận assurance
+## 20. Control baseline and assurance matrix
 
-Các ID `IDA-01` đến `IDA-16` là **mẫu nội bộ minh họa**, không tự tương đương điều khoản của NIST hoặc ISO.
+IDs `IDA-01` through `IDA-16` are **illustrative internal examples**, not direct equivalents to NIST or ISO clauses.
 
-| Control ID | Điều kiện cần đạt | Control owner và evidence điển hình |
+| Control ID | Condition to achieve | Typical control owner and evidence |
 | --- | --- | --- |
-| **IDA-01** | Có identity inventory, nguồn authority, loại account, namespace và owner. | IAM/system owner; reconciliation và review inventory. |
-| **IDA-02** | Identity resolution chống nhầm/duplicate, ambiguity được review. | Proofing/app owner; matching tests, case records. |
-| **IDA-03** | Evidence validation theo nguồn và phương pháp được phê duyệt. | Proofing/provider owner; validation procedure, provenance. |
-| **IDA-04** | Verification liên kết đúng người yêu cầu với identity evidence. | Proofing owner; positive/negative tests, review samples. |
-| **IDA-05** | Enrollment/authenticator binding chỉ sau khi đạt điều kiện. | IAM/auth owner; binding flow tests và audit. |
-| **IDA-06** | Authentication/MFA bao phủ các đường được yêu cầu, không bypass. | IAM/app owner; policy export, legacy/recovery tests. |
-| **IDA-07** | Federation kiểm đúng issuer, audience, signature, lifetime, token type. | IdP integration owner; negative token tests. |
-| **IDA-08** | Mapping account dùng namespace-aware stable IDs, không dùng email đơn lẻ cho quyết định nhạy cảm. | App/identity owner; migration/mapping review. |
-| **IDA-09** | Recovery/rebinding có verification, approval, revocation và audit. | IAM/support owner; recovery abuse and race tests. |
-| **IDA-10** | Session và step-up phù hợp với rủi ro hành động. | Session owner; reauthentication/revocation tests. |
-| **IDA-11** | HR/học vụ/vendor changes làm cập nhật identity attributes/entitlements đúng. | Business source + IAM; offboarding/role tests. |
-| **IDA-12** | Workload identity có owner, provenance, least privilege và lifecycle. | Cloud/DevSecOps; workload trust/negative IAM tests. |
-| **IDA-13** | Proofing data được bảo vệ, tối thiểu hóa và retention phù hợp. | Privacy/security; inventory, access/retention tests. |
-| **IDA-14** | Fraud/ambiguous case có review và appeal theo chính sách. | Fraud/proofing owner; case sampling và SLA. |
-| **IDA-15** | Evidence có source, build, time, decision và finding workflow. | Security assurance owner; artifact review. |
-| **IDA-16** | Thay nguồn identity/IdP/credential/role kích hoạt reassessment. | Control owners; impact records, regression tests. |
+| **IDA-01** | Identity inventory exists with authoritative sources, account types, namespaces, and owners. | IAM/system owner; reconciliation and inventory reviews. |
+| **IDA-02** | Identity resolution prevents misbinding/duplicates; ambiguities reviewed. | Proofing/app owner; matching tests, case records. |
+| **IDA-03** | Evidence validation uses approved sources and methods. | Proofing/provider owner; validation procedures, provenance. |
+| **IDA-04** | Verification links the exact requester to identity evidence. | Proofing owner; positive/negative tests, review samples. |
+| **IDA-05** | Enrollment/authenticator binding happens only after conditions pass. | IAM/auth owner; binding flow tests and audits. |
+| **IDA-06** | Authentication/MFA covers required paths without bypasses. | IAM/app owner; policy exports, legacy/recovery tests. |
+| **IDA-07** | Federation validates exact issuer, audience, signature, lifetime, token type. | IdP integration owner; negative token tests. |
+| **IDA-08** | Account mapping uses namespace-aware stable IDs, never lone emails for sensitive decisions. | App/identity owner; migration/mapping reviews. |
+| **IDA-09** | Recovery/rebinding includes verification, approvals, revocation, and audits. | IAM/support owner; recovery abuse and race tests. |
+| **IDA-10** | Sessions and step-up fit action risk. | Session owner; reauthentication/revocation tests. |
+| **IDA-11** | HR/academic/vendor changes update identity attributes/entitlements accurately. | Business source + IAM; offboarding/role tests. |
+| **IDA-12** | Workload identities hold owners, provenance, least privilege, and lifecycles. | Cloud/DevSecOps; workload trust/negative IAM tests. |
+| **IDA-13** | Proofing data protected, minimized, with matching retention. | Privacy/security; inventories, access/retention tests. |
+| **IDA-14** | Fraud/ambiguous cases get reviews and appeals per policy. | Fraud/proofing owner; case sampling and SLAs. |
+| **IDA-15** | Evidence records provenance, build, timestamp, decisions, and finding workflows. | Security assurance owner; artifact reviews. |
+| **IDA-16** | Changes to identity sources/IdPs/credentials/roles trigger reassessment. | Control owners; impact records, regression tests. |
 
-**Một control có owner nhưng thiếu test hoặc evidence phù hợp phải là NOT VERIFIED**, không tự đánh PASS. Một control không áp dụng phải có **lý do và người review**, không dùng N/A để che gap.
+**A control with an owner yet missing tests or evidence must be NOT VERIFIED**, never auto-marked PASS. An N/A control needs **rationale and reviewer sign-off**, never using N/A to mask gaps.
 
-## 21. Ví dụ Spring Security: token hợp lệ vẫn phải liên kết đúng identity
+## 21. Spring Security example: valid tokens must still bind the right identity
 
-Giả sử `grade-service` là **OAuth 2.0 Resource Server** nhận **JWT access tokens** từ IdP đã phê duyệt. Bước bảo vệ cần gồm:
+Suppose `grade-service` is an **OAuth 2.0 Resource Server** receiving **JWT access tokens** from an approved IdP. Safeguards must include:
 
-1. Resource server kiểm chữ ký, issuer, expiry/time và **audience dành cho API**.
-2. `sub` được diễn giải trong **namespace của issuer/tenant**, không coi email là stable identifier.
-3. App ánh xạ principal IdP sang bản ghi identity nội bộ qua liên kết được tạo từ enrollment đáng tin.
-4. Đọc/sửa dữ liệu phải kiểm **authorization theo object/class/tenant**, không chỉ sự hiện diện của token.
-5. Recovery/disable/role change phải có đường cập nhật/revoke theo policy, không để cache giữ quyền vô hạn.
+1. Resource server validates signature, issuer, expiry/timestamps, and **API-intended audience**.
+2. `sub` is interpreted within the **issuer/tenant namespace**, never treating email as a stable identifier.
+3. App maps the IdP principal to an internal identity record via links created during trusted enrollment.
+4. Reading/editing data checks **object/class/tenant authorization**, not merely token presence.
+5. Recovery/disable/role changes have update/revocation paths per policy, never letting caches keep privileges indefinitely.
 
-### 21.1. Cấu hình Resource Server có kiểm tra audience
+### 21.1. Resource Server configuration with audience validation
 
-Đây là **ví dụ Java/Spring Boot/Spring Security minh họa**, các API và phiên bản phải được rà soát theo dự án thật. Mẫu cấu hình `SecurityApiProperties` để cung cấp issuer và audience qua configuration có quản lý, không ghi các giá trị thật vào bài học.
+This is an **illustrative Java/Spring Boot/Spring Security example**; APIs and versions must match your real project. `SecurityApiProperties` supplies issuer and audience via managed configuration without hardcoding real values into the lesson.
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -524,9 +524,9 @@ class ApiSecurityConfiguration {
 }
 ```
 
-**Giới hạn bảo mật:** Resource Server framework quản lý phần xác minh JWT theo cấu hình, nhưng mã trên **chưa chứng minh** token type/intended use, toàn bộ quy tắc JWK/algorithm, key rotation, session, CSRF/CORS hoặc issuer availability. Một API phải định nghĩa và kiểm chính sách **access token** theo authorization server; **không chấp nhận OIDC ID token thay access token** chỉ vì cả hai là JWT có chữ ký. `SecurityApiProperties` phải được cung cấp đúng qua cấu hình production được quản lý và xét tới override/drift.
+**Security limitations:** The Resource Server framework handles configured JWT verification, yet this code **does not prove** token type/intended use, full JWK/algorithm rules, key rotation, sessions, CSRF/CORS, or issuer availability. APIs must define and enforce **access token** policies per authorization server; **never accept OIDC ID tokens in place of access tokens** merely because both are signed JWTs. `SecurityApiProperties` must come from governed production config while checking for overrides/drift.
 
-### 21.2. Tách IdP subject khỏi studentId và authorization
+### 21.2. Separating IdP subject from studentId and authorization
 
 ```java
 // Pseudocode: application-specific interfaces and types are illustrative.
@@ -556,78 +556,78 @@ public class GradeAccessService {
 }
 ```
 
-**Điểm assurance:**
+**Assurance points:**
 
-- Principal phải đến từ **authentication context đã được framework xác minh**, không từ request body/query/header tùy ý.
-- Bảng identity links phải được tạo/cập nhật qua enrollment với source authority đáng tin, có kiểm uniqueness, quyền ghi, audit, xử lý đổi issuer/tenant.
-- `GradeAccessPolicy` phải xét quyền theo **lớp, học viên, tenant, trạng thái và object cụ thể**; `isAuthenticated()` không đủ.
-- Mã minh họa **không** xử lý đầy đủ lỗi, transaction/race, phiên/refresh token, MFA/recovery hay các đường batch/admin. Assessment phải bao phủ những phần thuộc scope.
+- Principals must originate from the **framework-verified authentication context**, never arbitrary request bodies/queries/headers.
+- Identity link tables must be created/updated via trusted-source enrollment enforcing uniqueness, write privileges, audits, and issuer/tenant switches.
+- `GradeAccessPolicy` must check permissions by **class, learner, tenant, status, and specific object**; `isAuthenticated()` is insufficient.
+- This illustrative snippet **omits** full error handling, transactions/races, sessions/refresh tokens, MFA/recovery, and batch/admin paths. Assessments must cover all in-scope components.
 
-## 22. Bộ test kiểm chứng identity assurance
+## 22. Identity assurance verification test suite
 
-Một bài test tốt cần so sánh **expected behavior và actual behavior**, bao gồm trạng thái dữ liệu và kết quả policy, không chỉ HTTP code.
+Good tests compare **expected behavior against actual behavior**, covering data state and policy outcomes—not just HTTP status codes.
 
-| Test ID | Tình huống | Kết quả cần chứng minh |
+| Test ID | Scenario | Outcome to prove |
 | --- | --- | --- |
-| **TC-IDA-01** | Học viên hợp lệ được tạo identity link từ nguồn học vụ. | Stable ID đúng, decision có audit, enrollment đúng scope. |
-| **TC-IDA-02** | Hai học viên cùng tên nhưng khác mã. | Không merge/link nhầm hồ sơ. |
-| **TC-IDA-03** | User đổi email nhưng không đổi identity chính. | Account vẫn gắn đúng record, không rò dữ liệu và không tạo identity mới trái phép. |
-| **TC-IDA-04** | Evidence giả/hết hạn/sai nguồn trong mô phỏng. | Validation bị từ chối hoặc được chuyển review; không tự PASS. |
-| **TC-IDA-05** | Evidence thật nhưng người yêu cầu không khớp. | Verification thất bại/review theo policy, không enrollment trái quyền. |
-| **TC-IDA-06** | Retry enrollment sau timeout và duplicate request. | Không tạo hai account/role sai hoặc bypass trạng thái pending. |
-| **TC-IDA-07** | Thêm passkey/MFA khi thiếu step-up/approval bắt buộc. | Không được bind; có security event phù hợp. |
-| **TC-IDA-08** | Authenticator bị thu hồi được dùng lại. | Bị từ chối; session/credential state phù hợp. |
-| **TC-IDA-09** | Recovery qua kênh chưa đủ verification. | Không cấp authenticator mới hoặc bypass policy. |
-| **TC-IDA-10** | Người dùng thiếu MFA thử legacy login. | Không bypass yêu cầu xác thực. |
-| **TC-IDA-11** | JWT sai chữ ký, issuer, hết hạn hoặc chưa hợp lệ. | Resource server từ chối, không tạo principal có quyền. |
-| **TC-IDA-12** | JWT đúng chữ ký nhưng `aud` dành cho API khác. | Từ chối token. |
-| **TC-IDA-13** | ID token OIDC được gửi thay API access token. | Từ chối theo intended-use/token-type policy. |
-| **TC-IDA-14** | Hai issuers phát `sub` cùng chuỗi. | Không map vào cùng AppIdentityLink nếu không có linking phê duyệt. |
-| **TC-IDA-15** | Học viên A dùng token hợp lệ đọc điểm B. | Bị từ chối, không lộ kết quả hoặc metadata B. |
-| **TC-IDA-16** | Giáo viên rời lớp/nhân sự nghỉ việc, token cũ còn hạn. | Đúng revocation/authorization freshness policy. |
-| **TC-IDA-17** | IdP/proofing source/policy lookup ngừng hoạt động. | Failure mode phù hợp; không mặc nhiên tin claim chưa xác minh. |
-| **TC-IDA-18** | Workload dùng credential từ runner/job trái phép. | Workload binding và IAM không cho vượt scope. |
-| **TC-IDA-19** | Account admin thay recovery contact/authenticator. | Step-up, verification, notice/revocation và audit theo policy. |
-| **TC-IDA-20** | Provider trả “PASS” nhưng không cung cấp metadata/procedure đủ. | NOT VERIFIED cho claim vượt quá evidence. |
-| **TC-IDA-21** | Log proofing chứa giấy tờ/PII không cần thiết. | Redaction, retention và access controls đúng. |
-| **TC-IDA-22** | Đổi issuer/IdP rules giữa hai releases. | Impact assessment và regression tests được cập nhật. |
-| **TC-IDA-23** | Người dùng bị false rejection cần review. | Có appeal an toàn, không tạo backdoor. |
-| **TC-IDA-24** | Account đã disable dùng refresh/access token cũ. | Đúng giới hạn TTL/revocation đã duyệt, có evidence. |
+| **TC-IDA-01** | Valid learner receives identity link from academic source. | Accurate stable ID, audited decision, scoped enrollment. |
+| **TC-IDA-02** | Two learners share a name yet have distinct IDs. | Records never merge/misbind. |
+| **TC-IDA-03** | User changes email without changing primary identity. | Account stays bound to right record; zero leaks or illicit new identities. |
+| **TC-IDA-04** | Simulated forged/expired/wrong-source evidence. | Validation rejects or routes to review; never auto-PASS. |
+| **TC-IDA-05** | Genuine evidence yet requester mismatches. | Verification fails/routes to review per policy; zero unauthorized enrollment. |
+| **TC-IDA-06** | Enrollment retried after timeout and duplicate requests. | Creates no duplicate accounts/wrong roles or pending bypasses. |
+| **TC-IDA-07** | Adding passkey/MFA without mandatory step-up/approval. | Not bound; emits matching security event. |
+| **TC-IDA-08** | Revoked authenticator reused. | Rejected; session/credential states remain sound. |
+| **TC-IDA-09** | Recovery via insufficiently verified channel. | Grants no new authenticator or policy bypass. |
+| **TC-IDA-10** | User lacking MFA tries legacy login. | Cannot bypass authentication requirements. |
+| **TC-IDA-11** | JWT with wrong signature, issuer, expired, or not yet valid. | Resource server rejects; no privileged principal created. |
+| **TC-IDA-12** | Validly signed JWT yet `aud` targets another API. | Token rejected. |
+| **TC-IDA-13** | OIDC ID token sent instead of API access token. | Rejected per intended-use/token-type policy. |
+| **TC-IDA-14** | Two issuers emit identical `sub` strings. | Never map to same AppIdentityLink without approved linking. |
+| **TC-IDA-15** | Learner A uses valid token to read B's grades. | Denied; leaks no results or metadata for B. |
+| **TC-IDA-16** | Instructor leaves class/staff departs while old token stays unexpired. | Matches approved revocation/authorization freshness policy. |
+| **TC-IDA-17** | IdP/proofing source/policy lookup goes down. | Fitting failure mode; never blindly trusts unverified claims. |
+| **TC-IDA-18** | Workload uses credentials from unauthorized runner/job. | Workload binding and IAM block scope escalation. |
+| **TC-IDA-19** | Admin account edits recovery contact/authenticator. | Step-up, verification, notices/revocations, and audits per policy. |
+| **TC-IDA-20** | Provider returns "PASS" without supplying adequate metadata/procedure. | NOT VERIFIED for claims exceeding evidence. |
+| **TC-IDA-21** | Proofing logs capture unneeded documents/PII. | Redaction, retention, and access controls work properly. |
+| **TC-IDA-22** | Issuer/IdP rules change between two releases. | Impact assessment and regression tests updated. |
+| **TC-IDA-23** | Falsely rejected user needs review. | Fair appeal path exists without creating backdoors. |
+| **TC-IDA-24** | Disabled account uses old refresh/access tokens. | Meets approved TTL/revocation limits with evidence. |
 
-### Chất lượng test cần có gì?
+### What test quality requires
 
-- **Positive cases** cho người dùng hợp lệ, nguồn hợp lệ, token hợp lệ, quyền đúng object.
-- **Negative cases** cho identity sai, token sai, role/tenant/object trái quyền và recovery bypass.
-- **Failure cases** cho provider timeout, log thiếu, nguồn dữ liệu mâu thuẫn, retry và race.
-- **Coverage** cho batch, API legacy, admin, mobile, SSO và non-human identities thuộc scope.
-- **Evidence** có build/policy, môi trường, dữ liệu giả, phương pháp, expected/actual và limitations.
+- **Positive cases** for valid users, valid sources, valid tokens, and right-object access.
+- **Negative cases** for wrong identities, wrong tokens, unauthorized roles/tenants/objects, and recovery bypasses.
+- **Failure cases** for provider timeouts, dropped logs, conflicting data sources, retries, and races.
+- **Coverage** across batch jobs, legacy APIs, admin portals, mobile, SSO, and in-scope non-human identities.
+- **Evidence** citing build/policy, environment, synthetic data, methods, expected/actual, and limitations.
 
-**Không thử identity fraud bằng giấy tờ thật của người khác hoặc tài khoản thật ngoài phạm vi được ủy quyền.** Dữ liệu test phải giả/có phép và không tạo tác động production ngoài kế hoạch.
+**Never test identity fraud using real third-party documents or unauthorized live accounts.** Test data must be synthetic/authorized and avoid unplanned production impact.
 
-## 23. Assurance evidence package và giới hạn suy luận
+## 23. Assurance evidence package and inference limits
 
-| Artifact | Điều nó có thể chứng minh | Giới hạn cần ghi |
+| Artifact | What it can prove | Limitations to note |
 | --- | --- | --- |
-| Policy, risk profile | Mục tiêu, scope, assurance criteria và thẩm quyền. | Policy chưa chứng minh được thực thi. |
-| Identity source inventory | Các nguồn authoritative, namespace và owners. | Inventory có thể thiếu hoặc lỗi thời. |
-| Proofing workflow/provider report | Cách validation/verification và kết quả trong scope. | Provider scope, exceptions, sampling, quality. |
-| Identity-link mapping tests | Khả năng chống trùng/gắn nhầm theo test. | Không bao phủ mọi biến thể và migrated data nếu thiếu mẫu. |
-| MFA/binding config và negative tests | Yêu cầu authenticator và recovery ở paths đã kiểm. | Có thể còn bypass ở legacy/guest/bot. |
-| Token-validation tests | Issuer, signature, audience/type/time ở API đúng build. | Không tự chứng minh identity proofing hoặc authorization. |
-| Object authorization tests | Principal được/không được truy cập bản ghi. | Không tự chứng minh IAM tenant/provider. |
-| Access/lifecycle review | Account, role, session và quyền đã cập nhật theo event. | Asynchronous propagation và token lifetime. |
-| Provider independent assessment | Controls đã được đánh giá trong kỳ và phạm vi provider. | Customer/tenant controls và CUECs. |
-| Findings/retest/risk decisions | Sai lệch, xử lý và mức rủi ro còn lại. | Ticket closed chưa chắc có retest. |
+| Policy, risk profile | Objectives, scope, assurance criteria, and authority. | Policies do not prove execution. |
+| Identity source inventory | Authoritative sources, namespaces, and owners. | Inventories can omit entries or drift out of date. |
+| Proofing workflow/provider reports | Validation/verification methods and outcomes in scope. | Provider scope, exceptions, sampling, quality. |
+| Identity-link mapping tests | Deduplication/anti-misbinding in tested cases. | May miss edge cases and migrated data lacking samples. |
+| MFA/binding configs and negative tests | Authenticator and recovery controls on checked paths. | Bypasses may linger in legacy/guest/bot paths. |
+| Token-validation tests | Issuer, signature, audience/type/lifetime on exact API build. | Does not prove proofing or authorization. |
+| Object authorization tests | Whether principals access records appropriately. | Does not prove IAM tenant/provider setups. |
+| Access/lifecycle reviews | Accounts, roles, sessions, and rights updated on events. | Async propagation lag and token lifetimes. |
+| Provider independent assessments | Controls evaluated during provider's period and scope. | Customer/tenant controls and CUECs. |
+| Findings/retests/risk decisions | Deviations, treatments, and residual risk levels. | Closed tickets do not guarantee retesting occurred. |
 
-### Evidence phải có provenance và thời gian
+### Evidence needs provenance and timestamps
 
-Mỗi artifact nên có **control ID, scope, environment, identity source/tenant, build, IdP config version, ngày giờ, người/công cụ, test data, result, giới hạn và tham chiếu thay đổi**. Một ảnh chụp “verified=true” không có nguồn và quy trình xác minh **không đủ** để kết luận người dùng đã được proofing ở mức cần thiết.
+Every artifact should cite **control ID, scope, environment, identity source/tenant, build, IdP config version, date/time, executor/tool, test data, outcome, limits, and change refs**. A screenshot saying "verified=true" lacking provenance and verification procedures **is insufficient** to conclude users were proofed to required levels.
 
-Evidence thường chứa dữ liệu rất nhạy cảm (giấy tờ, biometrics, định danh, lịch sử login). Cần tách **dữ liệu nguyên gốc** khỏi **bản ghi quyết định/audit**, lưu qua reference phân quyền và theo retention được duyệt; không đưa thông tin xác thực thật hoặc dữ liệu học viên thật vào ticket công khai.
+Evidence often contains highly sensitive data (documents, biometrics, identifiers, login histories). Separate **raw data** from **decision/audit records**, store via access-controlled references per approved retention, and never paste real auth info or live learner data into public tickets.
 
-## 24. Control register YAML minh họa
+## 24. Illustrative control register YAML
 
-Mẫu dưới **không phải chuẩn YAML chính thức của NIST hoặc schema metadata bài học**, chỉ là ví dụ quản trị control để dễ traceability:
+The template below is **not an official NIST YAML standard or lesson metadata schema**, merely a governance example aiding traceability:
 
 ```yaml
 controlId: IDA-CORE-01
@@ -704,277 +704,277 @@ reassessment:
     - "Identity misbinding, impersonation or account takeover"
 ```
 
-Đặc biệt, `currentResult: NOT_VERIFIED` là trạng thái phù hợp trước khi có assessment. Việc có policy, owner và danh sách test **không phải bằng chứng control đạt**.
+Specifically, `currentResult: NOT_VERIFIED` is the proper pre-assessment state. Having policies, owners, and test lists **is not evidence controls pass**.
 
-## 25. PASS, FAIL, NOT VERIFIED và độ bất định
+## 25. PASS, FAIL, NOT VERIFIED, and uncertainty
 
-| Trạng thái | Cách hiểu | Ví dụ |
+| Status | Interpretation | Example |
 | --- | --- | --- |
-| **PASS** | Có bằng chứng control đáp ứng tiêu chí trong scope/time window. | API từ chối JWT sai audience ở build R. |
-| **FAIL** | Có bằng chứng control không đạt yêu cầu. | Support cho phép rebinding MFA mà không thực hiện verification bắt buộc. |
-| **NOT VERIFIED** | Thiếu dữ liệu, nguồn không đáng tin, test chưa chạy hoặc coverage thiếu. | Provider trả nhãn PASS nhưng không có bằng chứng phù hợp cho claim. |
-| **N/A** | Control không áp dụng với mô hình đã xác minh; có lý do. | Quy trình giấy tờ cá nhân không áp dụng cho workload-only principal. |
-| **EXCEPTION** | Control áp dụng nhưng chưa đạt, có xử lý/chấp nhận rủi ro đúng thẩm quyền. | Tính năng cũ tạm hạn chế, có hạn và compensating control được kiểm. |
+| **PASS** | Evidence shows control meets criteria within scope/time window. | API rejects wrong-audience JWT on build R. |
+| **FAIL** | Evidence shows control fails requirements. | Support permits MFA rebinding without mandatory verification. |
+| **NOT VERIFIED** | Missing data, untrusted sources, unrun tests, or incomplete coverage. | Provider returns PASS label without fitting claim evidence. |
+| **N/A** | Control inapplicable to verified model; rationale documented. | Personal ID document process inapplicable to workload-only principals. |
+| **EXCEPTION** | Control applies yet fails, under authorized risk treatment/acceptance. | Legacy feature temporarily restricted with verified expiry and compensating control. |
 
-Không chuyển `FAIL` thành `PASS` sau khi một ngoại lệ được ký. Không lấy “18/20 controls PASS” để phê duyệt nếu hai mục không đạt là **recovery bypass MFA** và **resource server chấp nhận sai audience**.
+Never flip `FAIL` to `PASS` after an exception is signed. Never use "18/20 controls PASS" to approve release if the two failures are **recovery bypassing MFA** and **resource servers accepting wrong audiences**.
 
-### Phân biệt bốn loại đánh giá
+### Distinguishing four assessment types
 
-- **Confidence của evidence:** bằng chứng có đầy đủ, đúng nguồn, mới và đáng tin?
-- **Identity proofing outcome:** liên kết identity được xác minh như thế nào?
-- **Authentication/federation assurance:** một phiên hoặc token có đáp ứng profile không?
-- **Risk severity:** control thất bại có hậu quả và điều kiện khai thác nào?
+- **Evidence confidence:** is evidence complete, well-sourced, fresh, and trustworthy?
+- **Identity proofing outcome:** how was identity binding verified?
+- **Authentication/federation assurance:** does a session or token satisfy its profile?
+- **Risk severity:** what consequences and exploitability follow a failed control?
 
-Các kết quả này có thể hỗ trợ ra quyết định nhưng **không cộng thành một số chung** rồi gọi là “identity trust score” có hiệu lực pháp lý hoặc mức NIST chính thức.
+These results aid decision-making yet **cannot be added into a single "identity trust score"** carrying legal validity or official NIST levels.
 
-## 26. Ownership, RACI và separation of duties
+## 26. Ownership, RACI, and separation of duties
 
-Một chuỗi identity assurance thường trải qua nhiều bộ phận:
+An identity assurance chain spans multiple teams:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Identity assurance control owner** | Duy trì control objectives, scope, quality, evidence và remediation. |
-| **Business identity source owner** | Xác nhận dữ liệu học vụ/HR, relationship state và độ chính xác nguồn. |
-| **IAM/IdP owner** | Quản lý tenant, identity provisioning, MFA, recovery và token trust. |
-| **Application owner** | Duy trì identity links, token verification, authorization và session behavior. |
-| **Proofing/third-party owner** | Quản lý provider evidence, privacy, contract, exceptions và risk dependencies. |
-| **Security assessor/GRC** | Thiết kế kiểm chứng, phân tích evidence, kết luận và báo findings. |
-| **Risk owner** | Quyết định residual risk và treatment trong thẩm quyền. |
-| **Privacy/legal** | Xem xét bảo vệ dữ liệu, retention, transfer và nghĩa vụ áp dụng. |
-| **SOC/incident responder** | Phát hiện mạo danh/compromise, containment, điều tra và hậu kiểm. |
+| **Identity assurance control owner** | Maintains control objectives, scope, quality, evidence, and remediation. |
+| **Business identity source owner** | Confirms academic/HR data, relationship states, and source accuracy. |
+| **IAM/IdP owner** | Manages tenants, identity provisioning, MFA, recovery, and token trust. |
+| **Application owner** | Maintains identity links, token verification, authorization, and session behavior. |
+| **Proofing/third-party owner** | Manages provider evidence, privacy, contracts, exceptions, and risk dependencies. |
+| **Security assessor/GRC** | Designs verification, analyzes evidence, concludes, and reports findings. |
+| **Risk owner** | Decides residual risk and treatments within authority. |
+| **Privacy/legal** | Reviews data protection, retention, transfers, and applicable obligations. |
+| **SOC/incident responder** | Detects impersonation/compromises, containment, investigation, and post-reviews. |
 
-### RACI minh họa
+### Illustrative RACI
 
-R = Responsible, A = Accountable, C = Consulted, I = Informed. Đây là mẫu **tổ chức nội bộ**, không phải một ma trận bắt buộc cho mọi đơn vị.
+R = Responsible, A = Accountable, C = Consulted, I = Informed. This is an **internal organizational template**, not a mandatory matrix for every unit.
 
-| Hoạt động | IDA control owner | Business source owner | IAM/App engineering | Assessor | Risk owner |
+| Activity | IDA control owner | Business source owner | IAM/App engineering | Assessor | Risk owner |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Chọn yêu cầu proofing/assurance theo risk | **A/R** | C | C | C | C |
-| Duy trì dữ liệu source authority | C | **A/R** | I | C | I |
-| Triển khai identity link/authenticator/federation | **A** | C | **R** | C | I |
-| Thu thập evidence và xử lý missing records | **A** | R | R | C | I |
-| Thiết kế/đánh giá control độc lập phù hợp | C | C | C | **A/R** | I |
-| Khắc phục token/recovery/mapping bypass | **A** | C | **R** | C | C |
-| Chấp nhận residual risk trong thẩm quyền | C | C | C | C | **A/R** |
-| Theo dõi changes/drift và reassessment | **A** | R | R | C | C |
+| Select risk-based proofing/assurance levels | **A/R** | C | C | C | C |
+| Maintain authoritative source data | C | **A/R** | I | C | I |
+| Implement identity links/authenticators/federation | **A** | C | **R** | C | I |
+| Gather evidence and handle missing records | **A** | R | R | C | I |
+| Design/assess controls with proper independence | C | C | C | **A/R** | I |
+| Remediate token/recovery/mapping bypasses | **A** | C | **R** | C | C |
+| Accept residual risk within authority | C | C | C | C | **A/R** |
+| Monitor changes/drift and reassessment | **A** | R | R | C | C |
 
-Ở hệ thống rủi ro cao, người viết control không nên là **người duy nhất tự xác nhận** điều kiện đã đạt khi governance yêu cầu assessment độc lập. Release/incident authority có thể là vai trò riêng, không tự đồng nhất với risk owner hoặc control owner.
+In high-risk systems, the control author should not be the **sole self-certifier** claiming criteria passed when governance demands independent assessment. Release/incident authority may be a separate role rather than equating to risk or control owners.
 
-## 27. Case study: SSO đúng nhưng hồ sơ sinh viên bị gắn nhầm
+## 27. Case study: valid SSO yet student record misbound
 
-### Bối cảnh
+### Context
 
-Một hệ thống LMS dùng `email` làm khóa liên kết giữa IdP và hệ thống học vụ. Hai người có tên gần giống nhau; email của một hồ sơ bị nhập sai, sau đó email được thay đổi. Job mapping dựa trên email gán account của A vào hồ sơ B.
+An LMS uses `email` as the linking key between the IdP and academic system. Two people have nearly identical names; one record's email was mistyped, and later an email changed. A mapping job using email binds A's account to B's record.
 
-**Kết quả:** A đăng nhập SSO, MFA thành công, API chấp nhận JWT đúng issuer, nhưng lại trả điểm và bài nộp của B. Nhóm vận hành ban đầu nói “xác thực đúng, nên identity đáng tin”.
+**Outcome:** A logs in via SSO, passes MFA, and the API accepts the issuer-valid JWT, yet returns B's grades and submissions. Operations initially claims "authentication worked, so identity is trustworthy."
 
-### Phân tích
+### Analysis
 
-| Lớp | Bằng chứng hiện có | Đánh giá |
+| Layer | Existing evidence | Assessment |
 | --- | --- | --- |
-| Proofing tại IdP | A đã được xác thực theo cơ chế IdP. | Không chứng minh identity link của LMS đúng B. |
-| Authentication | A dùng authenticator đã đăng ký. | Không phải nguồn lỗi chính của mapping. |
-| Federation | Token signature/issuer/audience đúng. | Chỉ xác thực principal trong namespace IdP. |
-| Identity linking | Email thiếu ổn định gây liên kết sai record. | **Finding** ở identity resolution/linking. |
-| Authorization | API kiểm login rồi đọc dữ liệu qua studentId đã map sai. | Thiếu defense-in-depth trên dữ liệu nhạy cảm/mapping. |
-| Evidence coverage | SSO happy-path tests PASS, chưa test đổi email/trùng ID. | Claim toàn diện **chưa được chứng minh**. |
+| Proofing at IdP | A authenticated per IdP mechanism. | Does not prove LMS identity link matches B. |
+| Authentication | A used registered authenticator. | Not the primary root of mapping failure. |
+| Federation | Token signature/issuer/audience valid. | Only authenticates principal within IdP namespace. |
+| Identity linking | Unstable email caused wrong record binding. | **Finding** in identity resolution/linking. |
+| Authorization | API checked login then read data via mis-mapped `studentId`. | Lacks defense-in-depth on sensitive data/mappings. |
+| Evidence coverage | SSO happy-path tests PASS; email edits/ID collisions untested. | Comprehensive claim **unproven**. |
 
-### Kế hoạch xử lý
+### Remediation plan
 
-1. **Containment:** hạn chế đường đọc sai; xem xét session và dữ liệu có thể đã lộ theo incident/privacy process.
-2. **Root-cause:** kiểm bản ghi source, rule matching, lịch sử đổi email và quyền sửa identity links.
-3. **Thiết kế lại:** dùng IdP key có namespace (issuer, subject), liên kết với stable student ID theo nguồn học vụ và quy trình xác minh.
-4. **Migration:** rà soát links hiện hữu, trường hợp ambiguous đưa vào review; không merge/xóa hàng loạt thiếu rollback.
-5. **Assessment:** chạy `TC-IDA-02/03/14/15` và migration/negative tests trên build được sửa, kiểm không đọc nhầm data.
-6. **Evidence:** data reconciliation, test report, audit đã ẩn dữ liệu, review và change record.
-7. **Risk reassessment:** đánh giá số account bị ảnh hưởng, nguyên nhân control failure, rủi ro còn lại và phạm vi mở rộng tới giáo viên/admin.
+1. **Containment:** block wrong-read paths; review potentially exposed sessions and data per incident/privacy workflows.
+2. **Root-cause:** inspect source records, matching rules, email-change history, and privileges to edit identity links.
+3. **Redesign:** use namespaced IdP keys (`issuer`, `subject`) bound to stable student IDs from academic sources via verification workflows.
+4. **Migration:** audit existing links, routing ambiguous cases to manual review; avoid bulk merges/deletes without rollbacks.
+5. **Assessment:** execute `TC-IDA-02/03/14/15` plus migration/negative tests on fixed builds, verifying no cross-record reads.
+6. **Evidence:** data reconciliation, test reports, redacted audits, reviews, and change records.
+7. **Risk reassessment:** quantify affected accounts, control failure roots, residual risk, and potential spread to instructors/admins.
 
-**Bài học:** SSO, MFA và JWT có thể hoạt động đúng kỹ thuật nhưng identity–app binding vẫn sai. Mỗi lớp cần owner, yêu cầu và bằng chứng riêng.
+**Lesson:** SSO, MFA, and JWTs can operate technically cleanly while identity–app binding remains wrong. Each layer needs separate owners, requirements, and evidence.
 
-## 28. Finding, remediation và ngoại lệ
+## 28. Findings, remediation, and exceptions
 
-| Trường finding | Ví dụ |
+| Finding field | Example |
 | --- | --- |
 | Finding ID | `FIND-IDA-04` |
 | Control/requirement | `IDA-08` – identity-to-account linking. |
-| Scope | LMS SSO, production release R, đổi email/matching workflow. |
-| Expected | Liên kết không thể ghép nhầm người do email thay đổi. |
-| Actual | Test tạo ra account A đọc hồ sơ B. |
-| Evidence | Synthetic identities, trace và response đã che dữ liệu, build/timestamp. |
-| Risk impact | Disclosure/vi phạm toàn vẹn hồ sơ; cần điều tra quy mô thực. |
+| Scope | LMS SSO, production release R, email-change/matching workflow. |
+| Expected | Linking cannot mismerge people upon email changes. |
+| Actual | Test lets Account A read Record B. |
+| Evidence | Synthetic identities, redacted traces and responses, build/timestamp. |
+| Risk impact | Disclosure/record integrity breach; requires investigating real exposure scale. |
 | Remediation owner | Identity integration/service owner. |
-| Closure criteria | Rule mới và migration/negative tests PASS, kiểm data reconciliation. |
-| Approval | Risk/release/incident authority theo quy trình. |
+| Closure criteria | New rules and migration/negative tests PASS; data reconciliation verified. |
+| Approval | Risk/release/incident authority per workflow. |
 
-**Không tự kết luận đã có gian lận thật** chỉ từ lỗi ghép hồ sơ; phải phân biệt khả năng rủi ro, finding kỹ thuật và điều tra truy cập thực tế.
+**Do not assume actual fraud occurred** solely from a linking bug; distinguish risk exposure, technical findings, and forensic access investigations.
 
-### Hồ sơ exception nếu được phép
+### Exception records if permitted
 
-Ghi requirement chưa đạt, scope, nguyên nhân, risk scenario, bằng chứng, compensating controls đã kiểm, owner, approver có thẩm quyền, ngày hết hạn, remediation và retest. Một support recovery legacy yếu **không trở thành an toàn** vì đã được risk owner chấp nhận tạm thời. Nếu nghĩa vụ bắt buộc không cho ngoại lệ, phải escalation và thực hiện biện pháp tuân thủ.
+Document unmet requirement, scope, root cause, risk scenario, evidence, verified compensating controls, owner, authorized approver, expiration date, remediation, and retests. A weak legacy support recovery flow **does not become secure** because a risk owner granted temporary acceptance. If mandatory obligations forbid exceptions, escalate and enforce compliance actions.
 
-## 29. Continuous assurance và chỉ số theo dõi
+## 29. Continuous assurance and monitoring metrics
 
-| Giai đoạn | Hoạt động | Evidence |
+| Phase | Activity | Evidence |
 | --- | --- | --- |
-| **Design** | Risk scenarios, assurance profile, identity sources và privacy review. | Risk/proofing design, control mapping. |
-| **Implementation** | Matching, authenticator binding, recovery, token/session verification. | Code/config review, positive/negative tests. |
-| **Release** | Kiểm coverage, IdP trust, role mapping, findings và decision. | Build ID, tests, policy version, sign-off. |
-| **Production** | Monitor identity changes, login/recovery anomalies, drift/sensor health. | IAM/IdP/SIEM events, case reviews. |
-| **Periodic review** | Proofing samples, access review, provider assessments, support drills. | Evidence, issue register, results. |
-| **After incident/change** | Reassess impacted links, credentials, roles, assertions và risk. | Incident timeline, remediation/retest. |
+| **Design** | Risk scenarios, assurance profiles, identity sources, and privacy reviews. | Risk/proofing designs, control mappings. |
+| **Implementation** | Matching, authenticator binding, recovery, token/session verification. | Code/config reviews, positive/negative tests. |
+| **Release** | Check coverage, IdP trust, role mappings, findings, and decisions. | Build IDs, tests, policy versions, sign-offs. |
+| **Production** | Monitor identity edits, login/recovery anomalies, drift/sensor health. | IAM/IdP/SIEM events, case reviews. |
+| **Periodic review** | Proofing samples, access reviews, provider assessments, support drills. | Evidence, issue registers, outcomes. |
+| **Post-incident/change** | Reassess impacted links, credentials, roles, assertions, and risks. | Incident timelines, remediation/retests. |
 
-### KPI/KRI có thể theo dõi
+### KPIs/KRIs to track
 
-- **Identity inventory coverage:** bao nhiêu nguồn/tenants/accounts có owner và stable IDs.
-- **Misbinding/duplicate findings:** số trường hợp và thời gian xử lý theo phạm vi được biết.
-- **Proofing decision coverage:** tỷ lệ decisions có evidence, reviewer, outcome và version.
-- **Authentication policy coverage:** bao nhiêu đường dùng MFA/step-up đúng yêu cầu, bao nhiêu bypass chưa kiểm.
-- **Recovery/rebinding anomalies:** số sự kiện cần review và thời gian phản ứng.
-- **Federation negative-test coverage:** tỷ lệ API/clients được kiểm issuer, audience, token type, expiry.
-- **Stale roles/identities:** quyền còn tồn tại sau business events và thời gian verified revocation.
-- **Evidence freshness:** phần trăm control có artifact phù hợp với build/IdP configuration hiện hành.
-- **Provider shared-control coverage:** trách nhiệm phía tổ chức đã được review và kiểm chứng.
-- **Incident/finding closure effectiveness:** remediation đã retest PASS, không chỉ ticket đóng.
+- **Identity inventory coverage:** share of sources/tenants/accounts with owners and stable IDs.
+- **Misbinding/duplicate findings:** counts and resolution times within known scope.
+- **Proofing decision coverage:** ratio of decisions with evidence, reviewers, outcomes, and versions.
+- **Authentication policy coverage:** paths enforcing required MFA/step-up vs. untested bypasses.
+- **Recovery/rebinding anomalies:** events needing review and response times.
+- **Federation negative-test coverage:** % of APIs/clients tested for issuer, audience, token type, expiry.
+- **Stale roles/identities:** privileges lingering post-business events and verified revocation times.
+- **Evidence freshness:** % of controls with artifacts matching current builds/IdP configs.
+- **Provider shared-control coverage:** customer-side responsibilities reviewed and verified.
+- **Incident/finding closure effectiveness:** remediations retested PASS, not just closed tickets.
 
-Không đưa chỉ số “100% verified identity” khi chưa định nghĩa verified là **khâu nào, nguồn nào, trong thời gian nào**. Không dùng tổng số giấy tờ thu được làm đại diện cho chất lượng assurance.
+Never publish `"100% verified identity"` without defining verified for **which stage, which source, and what timeframe**. Never use raw document counts as a proxy for assurance quality.
 
-### Trigger reassessment
+### Reassessment triggers
 
-1. Thay IdP, issuer, JWKS, OIDC client, audience hoặc token semantics.
-2. Thay student/HR source, stable IDs, rules matching, tenant/role relationship.
-3. Thêm proofing provider, biometric process, dữ liệu nhận dạng mới hoặc data region.
-4. Thay MFA/passkey enrollment, recovery/reauthentication hoặc session/token lifetime.
-5. Thêm chức năng sửa điểm, admin role, batch import/export, account delegation.
-6. Incident impersonation, account takeover, misbinding, recovery fraud, PII leak.
-7. Provider report hết hạn, có exception đáng kể hoặc thay shared responsibility.
-8. Thay service/workload identity, CI secret, role trust hoặc đường break-glass.
+1. Changes to IdP, issuer, JWKS, OIDC client, audience, or token semantics.
+2. Changes to student/HR sources, stable IDs, matching rules, or tenant/role relationships.
+3. Adding proofing providers, biometric workflows, new ID data types, or data regions.
+4. Changes to MFA/passkey enrollment, recovery/reauthentication, or session/token lifetimes.
+5. Adding grade editing, admin roles, batch import/export, or account delegation features.
+6. Incidents of impersonation, account takeover, misbinding, recovery fraud, or PII leaks.
+7. Expiring provider reports, notable exceptions, or shifted shared responsibilities.
+8. Changes to service/workload identities, CI secrets, role trust, or break-glass paths.
 
-Mỗi trigger cần **impact assessment** để biết control/test/evidence nào phải đánh giá lại. Không nhất thiết chạy lại toàn bộ chương trình, nhưng cũng không được coi báo cáo của release cũ là bằng chứng vĩnh viễn.
+Each trigger requires an **impact assessment** to pinpoint which controls/tests/evidence need re-evaluation. Rerunning the entire program is not always needed, yet prior-release reports cannot serve as perpetual proof.
 
-## 30. Những sai lầm phổ biến
+## 30. Common mistakes
 
-| Lỗi | Vì sao sai? | Cách khắc phục |
+| Error | Why wrong? | Fix |
 | --- | --- | --- |
-| “Có MFA nên biết chắc người thật là ai.” | MFA chứng minh một phương thức xác thực, không tự proofing identity. | Tách IAL và AAL, đánh giá enrollment/binding. |
-| “Email verified là hồ sơ sinh viên verified.” | Email có thể đổi/chuyển chủ và không chứng minh business identity. | Dùng authoritative stable identifiers. |
-| “JWT signature đúng nên API nhận được.” | Sai audience/type/issuer vẫn có thể là token không phù hợp. | Validation theo protocol và intended use. |
-| “Proofing provider PASS nghĩa là mọi thứ đạt.” | Scope/đường recovery, app links và customer controls có thể thiếu. | Review evidence/contract và test integration. |
-| “IAL, AAL, FAL cộng thành một điểm trust.” | Đây là ba chiều khác mục tiêu. | Chọn profile theo rủi ro và tiêu chí từng chiều. |
-| “Verified một lần đủ mãi mãi.” | Attribute, affiliation và authenticator có thể đổi hoặc bị xâm phạm. | Lifecycle/reproofing khi cần và reassessment. |
-| “Có IdP là ứng dụng không còn trách nhiệm.” | App phải kiểm token, mapping, session và object authorization. | Shared responsibility matrix. |
-| “Role TEACHER đủ để sửa mọi điểm.” | Quyền phụ thuộc lớp/tenant/object. | Negative access tests. |
-| “Càng thu nhiều giấy tờ càng an toàn.” | Có thể tăng privacy/biometric risks không cần thiết. | Data minimization và phương pháp tương xứng. |
-| “Biometric liveness PASS là chắc đúng người.” | Có false positives/negatives và spoofing. | Test method, human review và appeal. |
-| “Email OTP đủ phục hồi admin.” | Mailbox compromise và support social engineering. | Risk-based verification và authenticator rebinding controls. |
-| “Token bị revoke ngay khi IdP disable account.” | Self-contained token có thể vẫn hoạt động tới lúc hết hạn. | Kiểm revocation/TTL và effective access. |
-| “Unit test JWT PASS nghĩa production đạt.” | Tenant/config/keys/legacy paths và release có thể khác. | Effective config tests và impact assessment. |
-| “Không có fraud alert nghĩa là không có fraud.” | Log/connector/alert rule có thể thiếu hoặc lỗi. | Telemetry health, synthetic tests và investigation. |
-| “Exception ký xong nghĩa control PASS.” | Acceptance không thay đổi trạng thái triển khai. | Giữ gap riêng, retest sau remediation. |
+| "MFA exists, so we know who the real person is." | MFA proves an auth factor, not identity proofing. | Separate IAL and AAL; assess enrollment/binding. |
+| "Email verified means student record verified." | Emails change/transfer and do not prove business identity. | Use authoritative stable identifiers. |
+| "JWT signature passes, so API accepts it." | Wrong audience/type/issuer still makes tokens unfit. | Validate per protocol and intended use. |
+| "Proofing provider PASS means everything passes." | Scope/recovery paths, app links, and customer controls may fail. | Review evidence/contracts and run integration tests. |
+| "IAL, AAL, FAL sum into one trust score." | These are three dimensions with distinct goals. | Select risk profiles and per-dimension criteria. |
+| "Verified once lasts forever." | Attributes, affiliations, and authenticators change or compromise. | Lifecycle/reproofing when needed and reassessment. |
+| "Having an IdP removes app responsibility." | Apps must verify tokens, mappings, sessions, and object authz. | Shared responsibility matrix. |
+| "TEACHER role suffices to edit any grade." | Rights depend on class/tenant/object. | Negative access tests. |
+| "More documents collected means safer." | Can needlessly inflate privacy/biometric risks. | Data minimization and proportional methods. |
+| "Biometric liveness PASS guarantees the right person." | False positives/negatives and spoofing occur. | Test methods, human reviews, and appeals. |
+| "Email OTP suffices to recover admins." | Mailbox compromises and support social engineering. | Risk-based verification and authenticator rebinding controls. |
+| "Tokens revoke instantly when IdP disables accounts." | Self-contained tokens work until expiration. | Inspect revocation/TTLs and effective access. |
+| "JWT unit tests PASS means production passes." | Tenants/configs/keys/legacy paths and builds can differ. | Effective config tests and impact assessments. |
+| "Zero fraud alerts means zero fraud." | Logs/connectors/alert rules may fail or miss coverage. | Telemetry health, synthetic tests, and investigations. |
+| "Signed exception means control PASS." | Acceptance does not alter implementation status. | Track gaps separately; retest post-remediation. |
 
-## 31. Bài tập tình huống và gợi ý trả lời
+## 31. Case scenarios and solution hints
 
-### A. Token hợp lệ nhưng dành cho API khác
+### A. Valid token yet meant for a different API
 
-Spring Boot nhận JWT có chữ ký đúng, chưa hết hạn nhưng audience dành cho ứng dụng quản trị khác.
+Spring Boot receives a validly signed, unexpired JWT whose audience targets another admin app.
 
-**Hỏi:** Mối nguy và bài test?
+**Question:** Threat and tests?
 
-**Định hướng:** Federation/token substitution; chạy `TC-IDA-12/13`, kiểm token type, audience, issuer và intended use. Không gán lỗi này cho identity proofing.
+**Direction:** Federation/token substitution; run `TC-IDA-12/13`, checking token type, audience, issuer, and intended use. Do not misattribute this flaw to identity proofing.
 
-### B. Hai học viên cùng tên và một người đổi email
+### B. Two students sharing a name and one changes email
 
-App map theo email, trả bài nộp của người B khi A đăng nhập đúng.
+The app maps by email, returning Person B's submissions when A logs in legitimately.
 
-**Hỏi:** MFA có giải quyết không?
+**Question:** Does MFA solve this?
 
-**Định hướng:** Không. Identity resolution/linking và object authorization cần stable ID + namespace, ambiguity review và negative tests.
+**Direction:** No. Identity resolution/linking and object authorization need stable IDs + namespaces, ambiguity reviews, and negative tests.
 
-### C. Helpdesk reset MFA theo mã sinh viên/ngày sinh
+### C. Helpdesk resets MFA using student ID/birth date
 
-Một người gọi biết thông tin có thể tìm được công khai, xin reset authenticator.
+A caller supplies publicly discoverable info and requests an authenticator reset.
 
-**Hỏi:** Evidence đủ chưa?
+**Question:** Is the evidence enough?
 
-**Định hướng:** Chưa mặc nhiên đủ; cần recovery verification theo risk, approval, audit, chống social engineering và kiểm session/credential bị ảnh hưởng.
+**Direction:** Not by default; require risk-based recovery verification, approvals, audits, anti-social-engineering, and checks on impacted sessions/credentials.
 
-### D. Giấy tờ thật nhưng người sử dụng không phải chủ sở hữu
+### D. Genuine document yet presenter is not the owner
 
-Hệ thống validation giấy tờ PASS nhưng không xác minh người gửi.
+Document validation passes yet fails to verify the sender.
 
-**Hỏi:** Khâu thiếu?
+**Question:** Which stage is missing?
 
-**Định hướng:** Verification/binding người yêu cầu với evidence; validity của giấy tờ chỉ là một thành phần.
+**Direction:** Verification/binding of the requester to the evidence; document validity is only one component.
 
-### E. Provider eKYC thay phương pháp
+### E. eKYC provider changes methodology
 
-Provider chuyển từ review có giám sát sang tự động; tổ chức vẫn dùng evidence của năm trước.
+The provider switches from supervised review to fully automated; the organization reuses last year's evidence.
 
-**Hỏi:** Có được giữ kết luận assurance cũ?
+**Question:** Can the old assurance conclusion stand?
 
-**Định hướng:** Không tự động; cần change-impact assessment, provider scope, false decisions, privacy, fraud và test tích hợp.
+**Direction:** Not automatically; requires change-impact assessment, provider scope, false decisions, privacy, fraud, and integration tests.
 
-### F. Giáo viên vẫn được xác minh identity nhưng đã nghỉ dạy
+### F. Instructor still identity-verified yet stopped teaching
 
-Role sửa điểm lớp A không bị thu hồi.
+Grade-editing rights for Class A remain unrevoked.
 
-**Hỏi:** Có phải cứ nâng IAL là giải quyết?
+**Question:** Does raising IAL fix this?
 
-**Định hướng:** Không. Đây là identity/attribute lifecycle và object authorization; cần nguồn phân công, revocation và negative tests.
+**Direction:** No. This is identity/attribute lifecycle and object authorization; requires assignment sources, revocation, and negative tests.
 
-### G. Passkey chống phishing nhưng support recovery yếu
+### G. Phishing-resistant passkey alongside weak support recovery
 
-Ứng dụng đăng nhập bằng passkey nhưng support cho phép thêm authenticator qua email chưa xác minh đúng.
+The app uses passkeys for login yet support allows adding authenticators via poorly verified email.
 
-**Hỏi:** Độ tin cậy còn ở đâu?
+**Question:** Where does trust stand?
 
-**Định hướng:** Binding/recovery là đường takeover; phải đánh giá người yêu cầu, approval, audit, revoke và notify.
+**Direction:** Binding/recovery is a takeover vector; assess requester verification, approvals, audits, revocations, and notifications.
 
-### H. CI token không còn owner
+### H. Ownerless CI token
 
-Bot cũ giữ token deploy production dù team giải thể.
+An old bot retains production deploy tokens after its team disbanded.
 
-**Hỏi:** Kiểm thế nào?
+**Question:** How to inspect?
 
-**Định hướng:** Workload identity provenance, owner, effective IAM scope, key usage, staged revocation và negative tests; không dùng quy tắc human proofing/last interactive login.
+**Direction:** Workload identity provenance, owner, effective IAM scope, key usage, staged revocation, and negative tests; never apply human proofing/last-interactive-login rules.
 
-## 32. Checklist thực hành và tài liệu tham khảo
+## 32. Practical checklist and references
 
-Trước khi tuyên bố đã **đánh giá độ tin cậy identity**, hãy kiểm tra:
+Before declaring **identity assurance has been evaluated**, check:
 
-1. **Scope:** Có định nghĩa nhóm người/workload, use cases, app, tenant, environment và release?
-2. **Claims:** Phân biệt proofing, authentication, federation, authorization và session?
-3. **Risk:** Mức cần đạt dựa trên consequences, threat model và business need?
-4. **IAL/AAL/FAL:** Nếu gán mức, có phiên bản chuẩn và kiểm đủ từng criterion?
-5. **Inventory:** Stable identity IDs, namespaces, owner và authoritative data sources?
-6. **Resolution:** Test duplicate, đổi email, relink, merge/split và ambiguous case?
-7. **Evidence:** Nguồn, validity, authenticity, freshness, independence và privacy?
-8. **Verification:** Đã liên kết đúng người yêu cầu với identity evidence?
-9. **Enrollment/binding:** Authenticator được gắn khi đủ điều kiện, tránh bypass/CSRF?
-10. **Recovery:** Có risk-based verification, revoked credentials, notify, appeal và audit?
-11. **Authentication:** MFA/passkey/legacy paths và step-up đúng profile?
-12. **Federation:** Issuer, audience, signature, expiry, token type, trust và subject namespace?
-13. **Authorization:** Role/tenant/class/object được kiểm theo principal và state thực?
-14. **Lifecycle:** Học vụ/HR/contract events, stale accounts, session/key revocation?
-15. **Workload:** Service/CI identities có origin, owner, least privilege và rotation?
-16. **Privacy:** Minimization, access/retention/biometric risks và alternative channels?
-17. **Provider:** Shared responsibility, contract/assessment scope và customer controls?
-18. **Assessment:** Positive/negative/failure tests, build/environment/time, assessor và limits?
-19. **Status/risks:** PASS, FAIL, NOT VERIFIED, N/A, EXCEPTION được tách rõ?
-20. **Continuous:** Findings có remediation/retest; triggers và evidence freshness được giám sát?
+1. **Scope:** defined user/workload groups, use cases, apps, tenants, environments, and releases?
+2. **Claims:** separated proofing, authentication, federation, authorization, and sessions?
+3. **Risk:** target levels grounded in consequences, threat models, and business needs?
+4. **IAL/AAL/FAL:** if assigning levels, cited standard edition and verified every criterion?
+5. **Inventory:** stable identity IDs, namespaces, owners, and authoritative data sources?
+6. **Resolution:** tested duplicates, email edits, relinking, merges/splits, and ambiguous cases?
+7. **Evidence:** provenance, validity, authenticity, freshness, independence, and privacy?
+8. **Verification:** bound the right requester to identity evidence?
+9. **Enrollment/binding:** authenticators bound only when qualified, preventing bypasses/CSRF?
+10. **Recovery:** risk-based verification, revoked credentials, alerts, appeals, and audits?
+11. **Authentication:** MFA/passkeys/legacy paths and step-up aligned with profiles?
+12. **Federation:** issuer, audience, signature, expiry, token type, trust, and subject namespaces?
+13. **Authorization:** roles/tenants/classes/objects verified per principal and actual state?
+14. **Lifecycle:** academic/HR/contract events, stale accounts, session/key revocation?
+15. **Workloads:** service/CI identities hold provenance, owners, least privilege, and rotation?
+16. **Privacy:** minimization, access/retention/biometric risks, and alternative channels?
+17. **Providers:** shared responsibilities, contract/assessment scope, and customer controls?
+18. **Assessment:** positive/negative/failure tests, build/environment/time, assessors, and limits?
+19. **Status/risks:** PASS, FAIL, NOT VERIFIED, N/A, EXCEPTION clearly separated?
+20. **Continuous:** findings have remediation/retests; triggers and evidence freshness monitored?
 
-**Ghi nhớ:** Đánh giá độ tin cậy identity là đánh giá **chuỗi liên kết giữa chủ thể thực, identity record, authenticator, authentication event, federation token và quyền truy cập**. Mỗi liên kết có những kiểm soát và bằng chứng riêng. **Security assurance** chỉ có căn cứ khi các claims được kiểm chứng theo **rủi ro, phạm vi, phiên bản, bằng chứng, giới hạn và thẩm quyền** — rồi được đánh giá lại khi người dùng và hệ thống thay đổi.
+**Remember:** Evaluating identity assurance means evaluating **the chain connecting real subjects, identity records, authenticators, authentication events, federation tokens, and access permissions**. Each link carries distinct controls and evidence. **Security assurance** is grounded only when claims are verified against **risks, scope, versions, evidence, limits, and authority**—and reassessed as users and systems evolve.
 
-### Tài liệu tham khảo định hướng
+### Guiding reference materials
 
-- **NIST SP 800-63 – Digital Identity Guidelines:** tham khảo về các chiều assurance và mô hình identity; đối chiếu phiên bản được chọn trước khi gán IAL/AAL/FAL.
-- **NIST SP 800-63A:** tham khảo về identity proofing/enrollment, identity evidence, validation và verification.
-- **NIST SP 800-63B:** tham khảo về authentication, authenticator lifecycle, security properties, recovery và session.
-- **NIST SP 800-63C:** tham khảo về federation và assertion security.
-- **NIST SP 800-53 và 800-53A:** các security/privacy controls và phương pháp đánh giá bằng examine, interview, test.
-- **NIST Cybersecurity Framework:** mục tiêu quản trị rủi ro, bảo vệ danh tính và cải tiến liên tục.
-- **OWASP ASVS, Authentication Cheat Sheet và Multifactor Authentication Cheat Sheet:** các yêu cầu và phương pháp kiểm chứng authentication, recovery, authorization.
-- **OpenID Connect Core và OAuth 2.0 Security Best Current Practice:** quy tắc giao thức, token validation và federation integration.
-- **WebAuthn/FIDO2 specifications:** cơ sở kỹ thuật về public-key authenticators và tính chống phishing trong phạm vi công nghệ.
-- **ISO/IEC 27001 và ISO/IEC 27002:** khung quản trị, identity/access management, trách nhiệm và kiểm toán theo phạm vi.
+- **NIST SP 800-63 – Digital Identity Guidelines:** reference for assurance dimensions and identity models; verify selected edition before assigning IAL/AAL/FAL.
+- **NIST SP 800-63A:** reference for identity proofing/enrollment, identity evidence, validation, and verification.
+- **NIST SP 800-63B:** reference for authentication, authenticator lifecycles, security properties, recovery, and sessions.
+- **NIST SP 800-63C:** reference for federation and assertion security.
+- **NIST SP 800-53 and 800-53A:** security/privacy controls and assessment methods via examine, interview, test.
+- **NIST Cybersecurity Framework:** risk governance goals, identity protection, and continuous improvement.
+- **OWASP ASVS, Authentication Cheat Sheet, and Multifactor Authentication Cheat Sheet:** requirements and verification methods for authentication, recovery, and authorization.
+- **OpenID Connect Core and OAuth 2.0 Security Best Current Practice:** protocol rules, token validation, and federation integration.
+- **WebAuthn/FIDO2 specifications:** technical foundations for public-key authenticators and phishing resistance within technology scope.
+- **ISO/IEC 27001 and ISO/IEC 27002:** governance frameworks, identity/access management, accountability, and scoped audits.
 
-Các đoạn mã, control IDs, ma trận, tình huống và YAML trong bài là **mẫu học tập**, không phải chứng nhận một hệ thống production đã đạt IAL/AAL/FAL hoặc một yêu cầu tuân thủ cụ thể. Khi áp dụng, phải xác định **tiêu chuẩn/phiên bản, rủi ro, bằng chứng thật, phạm vi và người có quyền phê duyệt**.
+Code snippets, control IDs, matrices, scenarios, and YAML in this lesson are **educational samples**, not certification that a production system meets IAL/AAL/FAL or specific compliance mandates. In practice, establish **standards/editions, risks, real evidence, scope, and authorized approvers**.

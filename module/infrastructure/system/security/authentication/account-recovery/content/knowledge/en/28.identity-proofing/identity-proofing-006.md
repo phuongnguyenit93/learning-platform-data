@@ -1,121 +1,121 @@
 # Identity proofing rejection
 
-## Mục tiêu và phạm vi
+## Objectives and scope
 
-**Identity proofing rejection** là quyết định không chấp nhận một hồ sơ xác minh danh tính theo những yêu cầu đã định. Trong khôi phục tài khoản, quyết định này có nghĩa nhánh bằng chứng đang xét chưa đủ căn cứ để tiếp tục hoặc hoàn tất thao tác recovery được yêu cầu.
+**Identity proofing rejection** is the decision not to accept an identity proofing case under defined requirements. In account recovery, this decision means the evidence branch under review lacks sufficient basis to continue or complete the requested recovery operation.
 
-Trong chương **Identity Proofing** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bài học đặt rejection vào luồng người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Mục tiêu là bảo vệ tài khoản trước bằng chứng giả, không phù hợp hoặc chưa đủ, đồng thời tạo đường xử lý rõ ràng cho người dùng hợp lệ gặp lỗi hoặc bị từ chối nhầm.
+In the **Identity Proofing** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this lesson places rejection within flows where users lose their password, MFA, passkey, or authentication device. The goal is protecting accounts against forged, unsuitable, or insufficient evidence, while providing clear resolution paths for legitimate users encountering errors or wrongful rejections.
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt từ chối hồ sơ với thiếu dữ liệu, lỗi kỹ thuật và chờ xem xét.
-- Xác định bước proofing nào không đạt và hệ quả đối với recovery.
-- Ngăn kết quả xác minh một con người bị dùng sai để chiếm tài khoản khác.
-- Thiết kế trạng thái, reason code, thông báo, retry và redress có kiểm soát.
-- Giữ giới hạn session, token dùng một lần và quyền thay đổi authenticator khi proofing chưa được chấp nhận.
-- Lưu dấu vết đủ để điều tra mà không làm lộ giấy tờ hoặc dữ liệu sinh trắc học.
+- Distinguish case rejection from missing data, technical errors, and pending review.
+- Identify which proofing step failed and its consequences for recovery.
+- Prevent verification of one person from being misused to take over another account.
+- Design controlled statuses, reason codes, notifications, retries, and redress.
+- Keep sessions, single-use tokens, and authenticator modification rights restricted when proofing is not accepted.
+- Retain sufficient audit trails for investigation without exposing documents or biometric data.
 
-Các trạng thái, API, cấu trúc bản ghi và chính sách dưới đây là thiết kế minh họa. Chúng không phải bộ tiêu chí bắt buộc cho mọi hệ thống hoặc bằng chứng hệ thống đã đạt một IAL/AAL cụ thể. Bài không quy định một thời hạn lưu trữ hay loại giấy tờ áp dụng chung cho mọi khu vực.
+The statuses, APIs, record structures, and policies below are illustrative designs. They are neither mandatory criteria for every system nor proof that a system achieved a specific IAL/AAL. This lesson does not prescribe a universal retention period or document list across all regions.
 
-## 1. Từ chối điều gì, trong phạm vi nào?
+## 1. Rejecting what, and within what scope?
 
-### 1.1. Kết quả proofing khác kết luận gian lận
+### 1.1. A proofing outcome differs from a fraud conclusion
 
-Không chấp nhận hồ sơ có thể xuất phát từ nhiều nguyên nhân: tài liệu không đạt yêu cầu, thông tin không thể xác nhận, không chứng minh được người trình là chủ của bằng chứng, hoặc không liên kết được danh tính với tài khoản cần phục hồi.
+Non-acceptance of a case can stem from many causes: document failing requirements, information unverifiable, failure to prove the presenter owns the evidence, or inability to link the identity to the account needing recovery.
 
-Những nguyên nhân này không đồng nghĩa người gửi cố ý gian lận. Một ảnh mờ, thay đổi tên hợp lệ hoặc nguồn xác minh không khả dụng có ý nghĩa khác với bằng chứng đã được xác nhận là giả mạo.
+These causes do not equate to intentional fraud by the submitter. A blurry photo, legitimate name change, or unavailable verification source carries a different meaning from evidence confirmed as forged.
 
-Có thể ghi rõ phạm vi quyết định:
-
-```text
-Quyết định: không chấp nhận hồ sơ proofing phiên bản 3
-Mục đích: cung cấp bằng chứng cho yêu cầu thay MFA
-Phạm vi: recovery transaction hiện tại của đúng tài khoản
-Hệ quả: không cấp quyền thay MFA từ hồ sơ này
-Không tự suy ra: người gửi là tội phạm hoặc mọi phiên hợp lệ phải bị khóa
-```
-
-Nếu có dấu hiệu compromise riêng, hệ thống có thể áp dụng biện pháp bảo vệ tài khoản theo policy sự cố. Biện pháp đó cần căn cứ và phạm vi riêng, không được phát sinh chỉ vì một file tải lên không đọc được.
-
-### 1.2. Ba lớp kết quả phải được tách
-
-| Lớp | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| Kết quả kiểm tra bằng chứng | Thành phần nào đã được kiểm tra và kết quả là gì? | Tài liệu hợp lệ nhưng chưa xác nhận được người trình |
-| Quyết định proofing | Tổ hợp kết quả có đạt profile đã yêu cầu không? | Chưa đạt, cần xem xét hoặc bị từ chối |
-| Quyết định recovery | Bằng chứng hiện có có đủ cho hành động và tài khoản này không? | Chưa cho gỡ MFA dù một danh tính đã được xác minh |
-
-NIST mô tả proofing qua resolution, validation và verification: xác định danh tính, kiểm tra bằng chứng/thuộc tính, rồi xác nhận người trình là người gắn với bằng chứng đó. Những bước này giúp phân biệt loại thất bại thay vì gộp tất cả thành một cờ `verified=false`. [NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/)
-
-Một nhà cung cấp trả `verified=true` không tự quyết định người đó được lấy lại tài khoản nào. Hệ thống recovery còn phải kiểm tra account binding, trạng thái bảo mật, thời hạn và phạm vi hành động.
-
-## 2. Phân loại kết quả để tránh từ chối sai nguyên nhân
-
-Một mô hình kết quả nội bộ có thể gồm:
-
-| Kết quả | Ý nghĩa | Xử lý tiếp theo minh họa |
-| --- | --- | --- |
-| `NEEDS_CORRECTION` | Dữ liệu chưa đủ chất lượng hoặc chưa hoàn chỉnh | Hướng dẫn bổ sung trong hạn mức cho phép |
-| `UNAVAILABLE` | Chưa có kết luận do lỗi hệ thống hoặc nguồn xác minh | Retry kỹ thuật có giới hạn; chưa cấp quyền |
-| `REVIEW_REQUIRED` | Tình huống cần đánh giá theo quy trình riêng | Chuyển reviewer đủ thẩm quyền |
-| `REJECTED` | Hồ sơ đã được đánh giá và không đạt yêu cầu của nhánh này | Lưu quyết định, hướng dẫn bước tiếp theo được phép |
-| `VERIFIED` | Đạt profile proofing đã định | Chuyển kết quả cho policy recovery đánh giá |
-
-Không đổi `UNAVAILABLE` thành `VERIFIED` khi nhà cung cấp lỗi, cũng không ghi thành “sai danh tính” chỉ để có một kết quả cuối. Quyền nhạy cảm chưa được cấp trong cả hai trường hợp, nhưng dữ liệu vận hành và cách hỗ trợ người dùng phải khác nhau.
-
-Một số reason code nội bộ minh họa:
-
-| Nhóm | Reason code | Điều cần lưu ý |
-| --- | --- | --- |
-| Chất lượng đầu vào | `CAPTURE_UNREADABLE` | Chưa đủ dữ liệu để kết luận bằng chứng giả |
-| Khả năng đáp ứng profile | `EVIDENCE_TYPE_NOT_SUPPORTED` | Loại bằng chứng không được nhánh này chấp nhận |
-| Validation | `EVIDENCE_VALIDATION_FAILED` | Phải biết nguồn kiểm tra và tiêu chí đã áp dụng |
-| Verification | `PRESENTER_BINDING_NOT_ESTABLISHED` | Không tự diễn giải thành người gửi đã gian lận |
-| Liên kết tài khoản | `ACCOUNT_LINK_NOT_ESTABLISHED` | Danh tính được xác minh chưa đủ gắn với tài khoản đích |
-| Tính hợp lệ của tiến trình | `PROOFING_CONTEXT_EXPIRED` | Bằng chứng có thể đúng nhưng yêu cầu hiện tại không còn hiệu lực |
-| Hạ tầng | `VALIDATION_SOURCE_TIMEOUT` | Không đưa vào thống kê từ chối danh tính như một kết luận thực chất |
-
-Reason code phải có định nghĩa, mức độ chắc chắn, khả năng retry, khả năng redress và mức thông tin được phép công khai. Chuỗi lỗi tùy ý từ vendor không nên trở thành policy hoặc thông báo trực tiếp cho người dùng.
-
-## 3. Không xác minh nhầm con người cho nhầm tài khoản
-
-Giả sử Mai có giấy tờ thật và vượt qua bước xác nhận người trình. Mai yêu cầu phục hồi tài khoản của Lan bằng cách cung cấp email của Lan.
-
-Nếu hệ thống chỉ kiểm tra “có một người thật với giấy tờ thật” rồi cấp quyền đặt lại MFA, proofing đã bị sử dụng sai. Còn thiếu mối liên hệ đáng tin cậy giữa danh tính vừa xác minh và tài khoản cần khôi phục.
-
-NIST yêu cầu repeated identity proofing trong recovery xác nhận danh tính nhất quán với tài khoản đã được thiết lập trước đó. Không có proofing ban đầu thì không thể mặc nhiên dùng reproofing như một đường phục hồi tài khoản theo mô hình này. [NIST SP 800-63B-4 — Repeated Identity Proofing](https://pages.nist.gov/800-63-4/sp800-63b/events/#repeated-identity-proofing)
-
-Thiết kế cần trả lời:
-
-1. Tài khoản trước đây đã được gắn với danh tính nào, bằng cơ sở tin cậy nào?
-2. Hồ sơ mới đang chứng minh điều gì và có đạt yêu cầu của hành động không?
-3. Các thuộc tính khác nhau có thể do thay đổi hợp lệ, dữ liệu cũ, hay một chủ thể khác?
-4. Có đường recovery khác đã được thiết lập trước, chẳng hạn authenticator còn lại hoặc recovery code, mà policy cho phép không?
-
-Không bắt mọi tài khoản vốn chưa có quan hệ định danh phải nộp giấy tờ để “chứng minh sở hữu”. Thu thập thêm dữ liệu cá nhân không tự tạo ra lịch sử liên kết tài khoản. Khi không có account link phù hợp, phải giữ kết quả chưa đủ căn cứ và dùng nhánh recovery được thiết kế cho loại tài khoản đó.
-
-Việc đọc được một email mới nhập trong recovery cũng chỉ chứng minh quyền tiếp cận kênh mới theo cơ chế kiểm tra. Nó không sửa được lỗi thiếu account binding của hồ sơ bị từ chối.
-
-## 4. Quyết định rejection phải có nguồn và phiên bản
-
-### 4.1. Luồng đánh giá
+Decision scope can be stated explicitly:
 
 ```text
-Đầu vào trong recovery context có giới hạn
-    -> kiểm tra quyền nộp và binding của hồ sơ
-    -> kiểm tra chất lượng và tính đầy đủ
-    -> validation/verification theo profile
-    -> đánh giá liên kết với tài khoản đã biết
-    -> áp dụng policy, thời hạn và tín hiệu rủi ro
-    -> ghi quyết định có phiên bản
-    -> trả thông báo và bước tiếp theo theo quyền được biết
+Decision: reject proofing case revision 3
+Purpose: provide evidence for MFA replacement request
+Scope: current recovery transaction for the specific account
+Consequence: do not grant MFA replacement rights from this case
+Must not infer: submitter is a criminal or all valid sessions must be locked
 ```
 
-Tín hiệu rủi ro có thể dẫn tới tăng kiểm tra hoặc chuyển review. Một score không có ngữ nghĩa và nguồn rõ ràng không đủ thay thế điều kiện bắt buộc của proofing. Ngược lại, nhiều tín hiệu thuận lợi không bù được account binding sai.
+If separate compromise indicators exist, the system may apply account protection measures per incident policy. Those measures need their own basis and scope, and must not trigger solely because an uploaded file was unreadable.
 
-Không dùng kết quả OCR đọc được họ tên như bằng chứng rằng giấy tờ là thật. Cũng không dùng một lần face match thành công để bỏ qua các yêu cầu validation còn thiếu của profile.
+### 1.2. Three result layers must be separated
 
-### 4.2. Bản ghi quyết định minh họa
+| Layer | Question | Example |
+| --- | --- | --- |
+| Evidence check result | Which component was checked and what was the outcome? | Document is valid, yet presenter was not confirmed |
+| Proofing decision | Does the combined outcome satisfy the required profile? | Not met, review needed, or rejected |
+| Recovery decision | Does available evidence suffice for this action and account? | Do not allow MFA removal even though an identity was verified |
+
+NIST describes proofing through resolution, validation, and verification: identifying an identity, checking evidence/attributes, and confirming the presenter is bound to that evidence. These steps help distinguish failure types rather than collapsing everything into a `verified=false` flag. [NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/)
+
+A provider returning `verified=true` does not decide which account that person may recover. The recovery system must still verify account binding, security state, expiration, and action scope.
+
+## 2. Classifying outcomes to avoid rejecting for the wrong cause
+
+An internal outcome model can include:
+
+| Outcome | Meaning | Illustrative next handling |
+| --- | --- | --- |
+| `NEEDS_CORRECTION` | Data lacks sufficient quality or completeness | Guide supplementation within permitted limits |
+| `UNAVAILABLE` | Inconclusive due to system or verification source error | Bounded technical retry; no permissions granted |
+| `REVIEW_REQUIRED` | Situation requiring evaluation via separate procedure | Route to authorized reviewer |
+| `REJECTED` | Case evaluated and failed requirements for this branch | Store decision, guide permitted next steps |
+| `VERIFIED` | Satisfied defined proofing profile | Pass outcome to recovery policy for evaluation |
+
+Do not turn `UNAVAILABLE` into `VERIFIED` when a provider fails, nor record it as “wrong identity” just to force a final outcome. Sensitive permissions remain ungranted in both cases, yet operational data and user support must differ.
+
+Illustrative internal reason codes:
+
+| Group | Reason code | Key considerations |
+| --- | --- | --- |
+| Input quality | `CAPTURE_UNREADABLE` | Insufficient data to conclude forged evidence |
+| Profile suitability | `EVIDENCE_TYPE_NOT_SUPPORTED` | Evidence type not accepted by this branch |
+| Validation | `EVIDENCE_VALIDATION_FAILED` | Must know the verification source and criteria applied |
+| Verification | `PRESENTER_BINDING_NOT_ESTABLISHED` | Do not automatically interpret as submitter fraud |
+| Account linkage | `ACCOUNT_LINK_NOT_ESTABLISHED` | Verified identity cannot sufficiently bind to target account |
+| Process validity | `PROOFING_CONTEXT_EXPIRED` | Evidence might be valid, yet current request expired |
+| Infrastructure | `VALIDATION_SOURCE_TIMEOUT` | Do not include in identity rejection stats as a substantive finding |
+
+Reason codes require definitions, certainty levels, retry eligibility, redress eligibility, and permitted public disclosure levels. Arbitrary vendor error strings should not become policy or direct user-facing messages.
+
+## 3. Do not verify the right person for the wrong account
+
+Suppose Mai has a genuine document and passes presenter verification. Mai requests recovery of Lan's account by supplying Lan's email.
+
+If the system merely checks “there is a real person with a genuine document” and grants MFA reset rights, proofing has been misused. A trustworthy link between the newly verified identity and the account needing recovery is missing.
+
+NIST requires repeated identity proofing in recovery to confirm an identity consistent with the previously established account. Without initial proofing, reproofing cannot be used by default as an account recovery path under this model. [NIST SP 800-63B-4 — Repeated Identity Proofing](https://pages.nist.gov/800-63-4/sp800-63b/events/#repeated-identity-proofing)
+
+The design must answer:
+
+1. Which identity was the account previously bound to, and on what trust basis?
+2. What does the new case prove, and does it meet the action's requirements?
+3. Could differing attributes stem from legitimate changes, stale data, or a different subject?
+4. Are there other pre-established recovery paths, such as a remaining authenticator or recovery codes, permitted by policy?
+
+Do not force accounts lacking an identity relationship to submit documents to “prove ownership”. Collecting more personal data does not fabricate account-linkage history. When no suitable account link exists, keep an insufficient-basis outcome and use the recovery branch designed for that account type.
+
+Reading an email newly entered during recovery also proves access only to that new channel per its verification mechanism. It does not fix a missing account-binding failure of a rejected case.
+
+## 4. Rejection decisions must have provenance and versioning
+
+### 4.1. Evaluation flow
+
+```text
+Input within scoped recovery context
+    -> check submission rights and case binding
+    -> check quality and completeness
+    -> validation/verification per profile
+    -> evaluate linkage to known account
+    -> apply policy, expiration, and risk signals
+    -> record versioned decision
+    -> return notice and next steps per need-to-know permissions
+```
+
+Risk signals may lead to heightened checks or routing to review. A score lacking clear semantics and provenance cannot replace mandatory proofing conditions. Conversely, multiple favorable signals cannot compensate for wrong account binding.
+
+Do not use OCR reading a full name as proof that the document is genuine. Also do not use a single successful face match to skip missing validation requirements of the profile.
+
+### 4.2. Illustrative decision record
 
 ```json
 {
@@ -140,52 +140,52 @@ Không dùng kết quả OCR đọc được họ tên như bằng chứng rằn
 }
 ```
 
-Đây là dữ liệu nội bộ, không phải response mặc định của API. Không sao chép ảnh giấy tờ, selfie, số định danh hoặc raw vendor payload vào bản ghi quyết định và log chỉ để tiện truy vết.
+This is internal data, not a default API response. Do not copy document photos, selfies, ID numbers, or raw vendor payloads into decision records and logs merely for tracing convenience.
 
-`submissionRevision` xác định bộ bằng chứng đã được xét. `decisionRevision` xác định lần ra quyết định. Nếu sau đó có xem xét lại, giữ bản ghi cũ và thêm quyết định mới tham chiếu quyết định được thay thế; không sửa lịch sử thành “chưa từng bị từ chối”.
+`submissionRevision` identifies the evidence bundle evaluated. `decisionRevision` identifies the decision iteration. If later reconsidered, keep the old record and append a new decision referencing the superseded one; do not rewrite history as “never rejected”.
 
-`decisionSource` cũng không đồng nghĩa người gọi có thể tự khai nguồn tin cậy. Server phải xác thực callback hoặc reviewer, kiểm tra quyền và ánh xạ nguồn vào một danh tính dịch vụ/nhân sự đã được quản lý.
+`decisionSource` also does not mean callers can self-declare a trusted source. The server must authenticate callbacks or reviewers, check permissions, and map sources to managed service/personnel identities.
 
-## 5. Áp dụng rejection vào trạng thái recovery một cách nhất quán
+## 5. Applying rejection consistently to recovery state
 
-### 5.1. Vòng đời hồ sơ và quyết định cấp quyền
+### 5.1. Case lifecycle and authorization decisions
 
 ```mermaid
 stateDiagram-v2
     [*] --> COLLECTING
-    COLLECTING --> CHECKING: Gửi bộ bằng chứng
-    CHECKING --> NEEDS_CORRECTION: Chưa đủ chất lượng
-    NEEDS_CORRECTION --> COLLECTING: Nộp revision mới được phép
-    CHECKING --> WAITING_RETRY: Lỗi nguồn xác minh
-    WAITING_RETRY --> CHECKING: Retry có kiểm soát
-    CHECKING --> REVIEW_REQUIRED: Cần xem xét
-    REVIEW_REQUIRED --> REJECTED: Không đạt yêu cầu
-    REVIEW_REQUIRED --> VERIFIED: Đạt yêu cầu
-    CHECKING --> REJECTED: Policy quyết định không đạt
-    CHECKING --> VERIFIED: Đạt profile
+    COLLECTING --> CHECKING: Submit evidence bundle
+    CHECKING --> NEEDS_CORRECTION: Insufficient quality
+    NEEDS_CORRECTION --> COLLECTING: Permitted new revision submitted
+    CHECKING --> WAITING_RETRY: Verification source error
+    WAITING_RETRY --> CHECKING: Controlled retry
+    CHECKING --> REVIEW_REQUIRED: Review needed
+    REVIEW_REQUIRED --> REJECTED: Requirements not met
+    REVIEW_REQUIRED --> VERIFIED: Requirements met
+    CHECKING --> REJECTED: Policy decides failure
+    CHECKING --> VERIFIED: Profile satisfied
     REJECTED --> [*]
     VERIFIED --> [*]
 ```
 
-Sơ đồ mô tả một vòng xử lý hồ sơ, chưa phải toàn bộ quy trình recovery. `VERIFIED` không trực tiếp có nghĩa `RECOVERY_COMPLETED`. `REJECTED` không tự có nghĩa `ACCOUNT_DISABLED`.
+The diagram depicts one case-processing cycle, not the entire recovery workflow. `VERIFIED` does not directly mean `RECOVERY_COMPLETED`. `REJECTED` does not automatically mean `ACCOUNT_DISABLED`.
 
-Redress là tiến trình xem xét lại quyết định, có quyền và audit riêng. Trong lúc redress đang chờ, quyết định rejection hiện hành vẫn không cung cấp quyền thay MFA. Nếu có kết luận mới, server áp dụng revision mới qua quy trình được kiểm soát và đánh giá lại điều kiện recovery.
+Redress is a decision-reconsideration process with its own permissions and audit trail. While redress is pending, the active rejection decision still grants no MFA-replacement rights. If a new conclusion is reached, the server applies a new revision via a controlled workflow and re-evaluates recovery conditions.
 
-### 5.2. Những hiệu ứng phải xảy ra khi từ chối
+### 5.2. Effects that must occur on rejection
 
-Một transaction xử lý rejection có thể cần:
+A rejection-handling transaction may need to:
 
-- Lưu quyết định, revision bằng chứng và reason code nội bộ.
-- Cập nhật kết quả hiện hành của hồ sơ đúng phiên bản.
-- Chặn việc cấp grant dựa trên bộ bằng chứng bị từ chối.
-- Vô hiệu hóa quyền tạm được tạo riêng để chờ quyết định của hồ sơ này, nếu policy có loại quyền đó.
-- Ghi audit và công việc thông báo qua outbox nếu có side effect ngoài transaction.
+- Store the decision, evidence revision, and internal reason codes.
+- Update the case's current outcome with the right version.
+- Block grant issuance based on the rejected evidence bundle.
+- Invalidate provisional rights created specifically while awaiting this case's decision, if policy uses such rights.
+- Record audit entries and notification tasks via an outbox if side effects occur outside the transaction.
 
-Không cấp trước grant thay MFA rồi trông chờ job rejection thu hồi kịp. Các quyền nhạy cảm phải phụ thuộc vào quyết định hiện hành ngay tại điểm cấp và điểm sử dụng.
+Do not pre-issue MFA-replacement grants and rely on a rejection job to revoke them in time. Sensitive permissions must depend on the current decision at both issuance and consumption points.
 
-Cũng không thu hồi tùy tiện mọi phiên của chủ tài khoản chỉ vì một người chưa đáng tin nộp hồ sơ thất bại. Nếu việc gửi yêu cầu dễ làm chủ tài khoản bị khóa, endpoint rejection có thể trở thành công cụ từ chối dịch vụ.
+Also do not arbitrarily revoke all of the account owner's sessions simply because an untrusted party submitted a failing case. If submitting requests easily locks out the account owner, the rejection endpoint can become a denial-of-service tool.
 
-### 5.3. Mã giả về ranh giới xử lý
+### 5.3. Pseudocode for processing boundaries
 
 ```text
 applyProofingResult(trustedResult):
@@ -219,33 +219,33 @@ applyProofingResult(trustedResult):
     return publicProjectionForAuthorizedCaller(decision)
 ```
 
-Đây là mã giả về hợp đồng và transaction, không phải thư viện chạy sẵn. `trustedResult` phải đến từ verifier hoặc nhân sự có quyền, không phải JSON `verified=true` do client gửi. Khóa và kiểm tra version phải phối hợp với đường cấp grant để không có request cạnh tranh vượt qua bằng quyết định cũ.
+This is contract and transaction pseudocode, not a drop-in library. `trustedResult` must originate from a verifier or authorized staff member, not a client-sent JSON `verified=true`. Locking and version checks must coordinate with the grant-issuance path so competing requests cannot bypass using a stale decision.
 
-Nếu callback của submission cũ tới sau một quyết định mới, ghi nhận sự kiện đến muộn theo policy; không cho nó ghi đè kết quả hiện hành. Hai callback trùng nhau không được tạo hai thông báo, hai revision có ý nghĩa khác nhau hoặc một lần cấp quyền mới.
+If a callback for an old submission arrives after a new decision, log the late event per policy; do not let it overwrite the current outcome. Duplicate callbacks must not produce duplicate notifications, meaningful new revisions, or another grant issuance.
 
-Một lỗi lưu trữ hoặc timeout xử lý chưa phải một quyết định rejection được commit. API cần biểu diễn trạng thái chưa rõ kết quả và hỗ trợ tra cứu idempotent; không trả “đã bị từ chối danh tính” nếu transaction thực tế chưa lưu thành công.
+A storage error or processing timeout is not a committed rejection decision. The API must represent an uncertain state and support idempotent lookup; never return “identity rejected” if the transaction did not actually commit.
 
-## 6. Thông báo đủ rõ nhưng không tạo công cụ dò dữ liệu
+## 6. Clear notifications without creating a data-probing oracle
 
-### 6.1. Ba đối tượng nhận ba mức thông tin
+### 6.1. Three audiences receive three levels of detail
 
-| Đối tượng | Thông tin có thể phù hợp | Thông tin không nên trả mặc định |
+| Audience | Potentially appropriate information | Information that should not be returned by default |
 | --- | --- | --- |
-| Người gọi endpoint công khai, chưa có quyền với hồ sơ | Hướng dẫn bắt đầu hoặc tiếp tục qua kênh hợp lệ | Tài khoản có tồn tại, có giấy tờ gì, đã bị gắn cờ nào |
-| Người có quyền truy cập recovery case giới hạn | Trạng thái case và bước tiếp theo có thể thực hiện | Thuộc tính bí mật trong tài khoản đích hoặc ngưỡng phát hiện gian lận |
-| Reviewer được phân công | Reason code, evidence reference và dữ kiện cần xét | Dữ liệu ngoài case, quyền xem toàn bộ giấy tờ của mọi tài khoản |
+| Public endpoint caller without case access | Guidance to start or continue through a valid channel | Whether account exists, which documents exist, which flags were set |
+| Caller with scoped recovery case access | Case status and permissible next steps | Secret attributes of target account or fraud detection thresholds |
+| Assigned reviewer | Reason codes, evidence references, and facts for review | Data outside the case, access to view all documents across all accounts |
 
-OWASP lưu ý lỗi của login và recovery có thể làm lộ sự tồn tại hoặc trạng thái tài khoản qua nội dung, mã HTTP và thời gian phản hồi. Với proofing rejection, cần xem xét cùng rủi ro ở các endpoint chưa xác lập quyền truy cập hồ sơ. [OWASP — Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
+OWASP notes that login and recovery errors can leak account existence or status via message body, HTTP status codes, and response timing. For proofing rejection, assess the same risk on endpoints where case access is not yet established. [OWASP — Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
 
-Một thông báo an toàn cho người có quyền với hồ sơ có thể là:
+A safe notice for someone authorized on the case could be:
 
-> Hồ sơ hiện tại chưa đáp ứng yêu cầu xác minh để tiếp tục khôi phục tài khoản. Bạn có thể xem hướng dẫn bổ sung hoặc yêu cầu xem xét lại trong mục hỗ trợ của hồ sơ.
+> The current submission did not meet verification requirements to proceed with account recovery. You can view supplementary guidance or request a review in the case support section.
 
-Nếu nguyên nhân chỉ là ảnh không đọc được, có thể hướng dẫn cụ thể hơn: chụp đủ góc, tránh lóa, dùng file gốc theo yêu cầu được công bố. Không cần tiết lộ trường thông tin nào khớp dữ liệu của tài khoản đích.
+If the cause is purely an unreadable photo, more specific guidance can be given: capture all corners, avoid glare, use an original file per published requirements. There is no need to disclose which fields matched the target account's data.
 
-Tránh thông báo như “ngày sinh đúng nhưng số giấy tờ khác hai chữ số” hoặc hiển thị email recovery đầy đủ của chủ tài khoản cho một người chưa chứng minh quyền. Những phản hồi này có thể giúp điều chỉnh hồ sơ giả qua nhiều lần thử.
+Avoid messages like “date of birth matched, but document number differed by two digits” or displaying the owner's full recovery email to someone who has not proven authority. Such responses help refine forged submissions across repeated attempts.
 
-### 6.2. Response API minh họa
+### 6.2. Illustrative API response
 
 ```json
 {
@@ -258,128 +258,128 @@ Tránh thông báo như “ngày sinh đúng nhưng số giấy tờ khác hai c
 }
 ```
 
-Response chỉ dành cho caller đã được kiểm tra quyền với case. Cờ giao diện như `canReplaceAuthenticator=false` không thay kiểm tra quyền ở endpoint thực thi. Client sửa cờ thành `true` cũng không được làm thay đổi quyết định của server.
+The response is strictly for a caller whose case access has been verified. UI flags like `canReplaceAuthenticator=false` do not replace authorization checks at execution endpoints. A client altering the flag to `true` must never alter server decisions.
 
-Một case ID khó đoán giúp giảm dò tìm nhưng chưa phải quyền truy cập. Xem trạng thái, tải bằng chứng và yêu cầu review đều phải được gắn với context, chống CSRF khi dùng cookie và kiểm tra quyền ở server.
+An unguessable case ID reduces enumeration yet is not access authorization. Viewing status, uploading evidence, and requesting review must all bind to context, enforce CSRF protection when using cookies, and check permissions server-side.
 
-## 7. Retry và bổ sung bằng chứng không được xóa lịch sử
+## 7. Retries and supplementary evidence must not erase history
 
-### 7.1. Chọn hành động theo loại thất bại
+### 7.1. Choose actions by failure type
 
-| Loại kết quả | Retry phù hợp | Điều cần giữ |
+| Result type | Appropriate retry | What to preserve |
 | --- | --- | --- |
-| Ảnh không đọc được | Nộp bản chụp mới đúng hướng dẫn | Case binding, hạn nộp và hạn mức |
-| Nguồn validation bị timeout | Retry kỹ thuật có backoff | Không biến thành thất bại danh tính thực chất |
-| Thiếu bằng chứng theo profile | Bổ sung loại được policy chấp nhận | Không tự thay bằng dữ liệu dễ lấy hơn |
-| Thuộc tính có thể thay đổi hợp lệ | Review hoặc bằng chứng giải thích được chấp nhận | Quan hệ với danh tính và tài khoản trước đó |
-| Không đạt validation/verification | Redress hoặc phương án được thiết kế | Quyết định cũ, nguồn kiểm tra và giới hạn rủi ro |
-| Context đã hết hạn | Khởi tạo hoặc tiếp tục theo cơ chế riêng | Không tự gia hạn token hay quyền của context cũ |
+| Unreadable photo | Submit new capture per instructions | Case binding, deadlines, and quotas |
+| Validation source timed out | Technical retry with backoff | Do not turn into a substantive identity failure |
+| Missing profile evidence | Supplement with policy-accepted type | Do not substitute with easier-to-obtain data |
+| Attribute may have changed legitimately | Review or accepted explanatory evidence | Relationship to prior identity and account |
+| Failed validation/verification | Redress or designed alternative path | Prior decision, check source, and risk limits |
+| Context expired | Re-initiate or continue via separate mechanism | Do not auto-extend tokens or rights of old context |
 
-Mỗi bộ bằng chứng mới cần revision mới để biết kết quả thuộc bộ nào. Không sửa file evidence cũ tại chỗ rồi để audit nói rằng quyết định trước đã đánh giá chính file mới.
+Each new evidence bundle needs a new revision to track which bundle a result belongs to. Do not overwrite old evidence files in place and let audit trails imply a prior decision evaluated the new file.
 
-Không hướng dẫn người dùng chỉnh sửa nội dung giấy tờ hoặc biến đổi ảnh để vượt qua detector. Hướng dẫn bổ sung nên tập trung vào chất lượng thu nhận, loại bằng chứng được chấp nhận và đường hỗ trợ phù hợp.
+Do not instruct users to edit document content or alter images to bypass detectors. Supplementary guidance should focus on capture quality, accepted evidence types, and appropriate support channels.
 
-### 7.2. Hạn mức ngoài từng submission
+### 7.2. Quotas beyond a single submission
 
-Giới hạn nên xét nhiều phạm vi: case, recovery transaction, tài khoản đích, phương thức, nguồn truy cập và chi phí nhà cung cấp. Chỉ đếm theo một submission sẽ cho phép tạo submission mới để thử không giới hạn.
+Limits should span multiple scopes: case, recovery transaction, target account, method, access source, and provider cost. Counting only per submission allows creating new submissions for unlimited attempts.
 
-Lỗi kỹ thuật có thể tiêu tốn ngân sách tài nguyên hoặc retry, nhưng không nên tự tăng cùng bộ đếm kết luận “sai danh tính”. Ngược lại, tách hai bộ đếm không có nghĩa cho phép gọi vendor vô hạn khi lỗi kéo dài.
+Technical errors may consume resource or retry budgets, yet should not automatically increment the “wrong identity” counter. Conversely, separating the two counters does not permit infinite vendor calls during prolonged outages.
 
-Tạo case mới, đổi reviewer hoặc mở ticket mới không được tự xóa các hạn mức đang áp dụng. Cần liên kết các tiến trình theo tham chiếu nội bộ phù hợp, tránh lan truyền dữ liệu cá nhân vượt nhu cầu.
+Creating a new case, switching reviewers, or opening a new ticket must not reset active quotas. Workflows should link via appropriate internal references, avoiding spreading personal data beyond need.
 
-Nếu dùng token tiếp tục hồ sơ hoặc token xác nhận bước recovery, token phải có phạm vi, thời hạn và quy tắc dùng một lần khi phù hợp. Việc biết hoặc dùng token đúng không tự biến một quyết định rejection thành approval; token chỉ chứng minh quyền làm bước mà nó được cấp.
+If using a case-continuation token or recovery-step confirmation token, the token must have scope, expiration, and single-use rules where applicable. Possessing or using a valid token does not turn a rejection decision into approval; the token only proves permission to execute the step it was issued for.
 
-## 8. Redress và review là quy trình bảo đảm, không phải bỏ qua policy
+## 8. Redress and review are assurance processes, not policy bypasses
 
-NIST yêu cầu cơ chế redress cho các vấn đề proofing, gồm thất bại, chậm trễ và khó khăn; cơ chế cần dễ tìm, dễ dùng và được đánh giá hiệu quả. Đây là cơ sở để thiết kế đường xử lý người dùng hợp lệ bị từ chối nhầm. [NIST SP 800-63A-4 — Redress Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#redress-requirements)
+NIST requires redress mechanisms for proofing issues, including failures, delays, and difficulties; mechanisms must be easy to find, easy to use, and evaluated for effectiveness. This forms the basis for handling legitimate users wrongly rejected. [NIST SP 800-63A-4 — Redress Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#redress-requirements)
 
-Một yêu cầu xem xét lại nên có:
+A reconsideration request should include:
 
-1. Tham chiếu case và quyết định đang được yêu cầu xem xét.
-2. Quyền gửi yêu cầu, kênh trao đổi được bảo vệ và thời hạn xử lý rõ ràng.
-3. Lý do xem xét lại hoặc bằng chứng bổ sung đúng phạm vi.
-4. Reviewer có đào tạo, quyền hạn và dữ liệu cần thiết để áp dụng policy.
-5. Kết luận mới có lý do, người chịu trách nhiệm và quan hệ với quyết định cũ.
+1. Reference to the case and decision under review.
+2. Submission authorization, protected communication channel, and clear turnaround expectations.
+3. Rationale for reconsideration or properly scoped supplementary evidence.
+4. Reviewers with training, authority, and necessary data to apply policy.
+5. A new conclusion with rationale, accountable party, and link to the prior decision.
 
-Việc một người gọi điện và kể đúng thông tin có thể tìm công khai không đủ để support bấm “bỏ qua proofing”. Áp lực về thời gian, chức danh hay giá trị tài khoản cũng không tự trở thành bằng chứng danh tính.
+Someone calling in and reciting publicly searchable facts is insufficient for support to click “bypass proofing”. Time pressure, job title, or account value do not become identity evidence either.
 
-Với thao tác có tác động cao, hệ thống có thể yêu cầu phê duyệt độc lập hoặc phân tách người thu nhận hồ sơ và người quyết định ngoại lệ. Đây là lựa chọn quản trị rủi ro cần được ghi rõ, không phải giả định mọi review thủ công đều mạnh hơn hệ thống tự động.
+For high-impact actions, the system may require independent approval or separation between case intake and exception decision-makers. This is a risk-governance choice to document explicitly, not an assumption that every manual review is stronger than automation.
 
-Một kết quả tìm kiếm sinh trắc học trùng ứng viên cũng có thể là false positive. Trong phạm vi NIST, kết quả nhận dạng 1:N không được dùng để từ chối enrollment mà thiếu review thủ công xác nhận. Không diễn giải quy tắc này thành “mọi loại rejection đều phải có người duyệt”; phải xác định đúng cơ chế và phạm vi áp dụng. [NIST SP 800-63A-4 — Requirements for the Use of Biometrics](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics)
+A biometric search candidate match can also be a false positive. Within NIST's scope, 1:N identification results must not be used to reject enrollment without confirming manual review. Do not misread this rule as “every kind of rejection requires human review”; determine the exact mechanism and scope of application. [NIST SP 800-63A-4 — Requirements for the Use of Biometrics](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics)
 
-Nếu review chuyển kết luận thành đạt, không chỉ sửa một trường `approved=true`. Cần tạo revision quyết định mới, kiểm tra bằng chứng còn phù hợp, trạng thái bảo mật chưa thay đổi và recovery context vẫn được phép tiếp tục. Nếu context cũ đã hết hạn, việc tiếp tục phải qua cơ chế tái lập quyền truy cập được thiết kế.
+If review changes the conclusion to passing, do not merely toggle an `approved=true` field. Create a new decision revision, verify evidence remains valid, security state has not changed, and the recovery context is still permitted to proceed. If the old context expired, continuation must pass through the designed access-reestablishment mechanism.
 
-## 9. Giữ session và authenticator ở trạng thái an toàn
+## 9. Keeping sessions and authenticators in a safe state
 
-Sau rejection, phiên recovery có thể còn quyền xem hướng dẫn hoặc gửi redress trong phạm vi cho phép. Nó không được tự nâng thành phiên đăng nhập đầy đủ.
+After rejection, the recovery session may retain permission to view guidance or submit redress within permitted bounds. It must not auto-elevate to a full login session.
 
-Các thao tác sau vẫn phải bị chặn nếu chưa có quyết định cấp quyền đáp ứng policy:
+The following operations must remain blocked without a policy-compliant authorization decision:
 
-- Đặt mật khẩu mới thay cho chủ tài khoản.
-- Gỡ hoặc thay MFA hiện hành.
-- Gắn passkey mới vào tài khoản đích.
-- Đổi email, số điện thoại hoặc recovery contact.
-- Xuất recovery code hoặc tạo API key.
+- Setting a new password on behalf of the account owner.
+- Removing or replacing active MFA.
+- Binding a new passkey to the target account.
+- Changing email, phone number, or recovery contact.
+- Exporting recovery codes or creating API keys.
 
-Dữ liệu authenticator đang chuẩn bị, chẳng hạn một secret TOTP chưa liên kết, phải có vòng đời riêng. Hồ sơ bị từ chối không được khiến dữ liệu tạm trở thành credential hoạt động; job dọn chậm cũng không tạo quyền sử dụng.
+Staged authenticator data, such as an unbound TOTP secret, must have its own lifecycle. A rejected case must not turn staged data into an active credential; slow cleanup jobs must not create usable privileges either.
 
-Nếu proofing thất bại nhưng người dùng còn một authenticator độc lập mà policy chấp nhận, hệ thống có thể cho dùng đường xác thực hoặc recovery tương ứng. Điều đó không phải đổi nhãn hồ sơ rejection thành thành công; đường khác phải tự đáp ứng yêu cầu của nó và không bỏ qua một security hold còn hiệu lực.
+If proofing fails yet the user holds an independent authenticator accepted by policy, the system may permit the corresponding authentication or recovery path. That does not flip the rejected case's label to success; the alternate path must satisfy its own requirements and must not bypass an active security hold.
 
-Các thông báo bảo mật nên đi qua cơ chế và kênh được policy cho phép, với nội dung tối thiểu. Không gửi ảnh giấy tờ, lý do gian lận chi tiết hoặc dữ liệu tài khoản vào một email mới nhập chỉ vì nó xuất hiện trong form proofing. Nếu cần thông báo chủ tài khoản về yêu cầu đáng ngờ, phải cân nhắc quyền riêng tư, spam và tính đáng tin của kênh đã có.
+Security notifications should flow through policy-permitted mechanisms and channels with minimal content. Do not send document photos, detailed fraud reasons, or account data to a newly entered email simply because it appeared in the proofing form. If alerting the account owner about a suspicious request, weigh privacy, spam, and trustworthiness of existing channels.
 
-## 10. Bảo vệ dữ liệu của cả hồ sơ bị từ chối
+## 10. Protecting data even for rejected cases
 
-Rejection không làm dữ liệu cá nhân trở thành dữ liệu ít nhạy cảm hơn. Ảnh giấy tờ, video và dữ liệu sinh trắc học của người không được chấp nhận vẫn cần kiểm soát truy cập và vòng đời lưu trữ rõ ràng.
+Rejection does not make personal data less sensitive. Document photos, videos, and biometric data of non-accepted individuals still require access controls and clear retention lifecycles.
 
-Một thiết kế có thể tách:
+A design may separate:
 
-| Kho dữ liệu | Nội dung | Kiểm soát chính |
+| Data store | Contents | Primary controls |
 | --- | --- | --- |
-| Case store | Trạng thái, revision, binding và reason code | Kiểm tra quyền theo case và tenant |
-| Evidence store | Tài liệu hoặc dữ liệu thu nhận thực sự cần giữ | Mã hóa, quyền đọc tối thiểu, hạn lưu riêng |
-| Audit store | Ai quyết định, theo policy nào, lúc nào | Bảo vệ tính toàn vẹn và truy vết |
-| Notification outbox | Tham chiếu và template thông báo | Không chứa bản sao giấy tờ hoặc token nhạy cảm dư thừa |
+| Case store | Status, revisions, bindings, and reason codes | Access checks by case and tenant |
+| Evidence store | Documents or captured data genuinely needing retention | Encryption, least-privilege read access, dedicated retention limit |
+| Audit store | Who decided, under which policy, when | Integrity protection and traceability |
+| Notification outbox | References and notification templates | No redundant document copies or sensitive tokens |
 
-Quyền của reviewer nên gắn với nhiệm vụ và được ghi nhận khi truy cập bằng chứng. Một đường dẫn tải có chữ ký và thời hạn ngắn vẫn cần được phát hành sau kiểm tra quyền; không coi URL dài là cách thay thế toàn bộ authorization.
+Reviewer permissions should bind to assigned tasks and log evidence access. A signed short-lived download link must still be issued after authorization checks; do not treat a long URL as a substitute for full authorization.
 
-Không đặt giấy tờ vào ticket công khai, email chuyển tiếp rộng hoặc log ứng dụng. Không lưu thêm toàn bộ dữ liệu chỉ vì “có thể cần khiếu nại”, cũng không xóa ngay mọi dấu vết khiến việc xem xét lại không còn căn cứ.
+Do not put documents into public tickets, wide-distribution forwarded emails, or application logs. Neither retain all data indefinitely “in case of appeals” nor immediately purge every trace such that reconsideration loses all basis.
 
-Lịch giữ và xóa cần phân biệt bản gốc nhạy cảm, kết quả kiểm tra và audit tối thiểu; xác định theo nhu cầu, rủi ro và yêu cầu áp dụng cho dịch vụ. Nếu có nhà cung cấp xử lý bằng chứng, phạm vi lưu bản sao, xóa và truy cập bên họ cũng phải được quản lý. Không thể suy ra nghĩa vụ lưu trữ cụ thể chỉ từ trạng thái `REJECTED`.
+Retention and deletion schedules must distinguish sensitive originals, check results, and minimal audit trails; determine them by need, risk, and service requirements. If a provider processes evidence, copy retention, deletion, and access on their side must also be managed. Specific retention obligations cannot be inferred solely from the `REJECTED` status.
 
-## 11. Hai tình huống giúp kiểm tra cách hiểu
+## 11. Two scenarios to test comprehension
 
-### 11.1. Người dùng hợp lệ đổi tên nhưng dữ liệu cũ chưa cập nhật
+### 11.1. Legitimate user changed name but legacy data is outdated
 
-Lan mất điện thoại MFA. Hồ sơ proofing mới có tên khác hồ sơ đã gắn với tài khoản vì một thay đổi hợp lệ. Hệ thống tự động chưa thể thiết lập tính nhất quán.
+Lan loses her MFA phone. The new proofing submission has a different name from the account's linked profile due to a legitimate change. Automation cannot establish consistency.
 
-Một cách xử lý phù hợp là ghi lý do chưa xác lập account link, giữ quyền thay MFA chưa được cấp, và đưa Lan tới hướng review hoặc bổ sung bằng chứng được chấp nhận. Reviewer xem dữ liệu có liên quan, áp dụng policy về thay đổi thuộc tính và ghi kết luận mới có căn cứ.
+An appropriate response is recording the reason account linkage is unresolved, keeping MFA-replacement rights ungranted, and guiding Lan toward review or accepted supplementary evidence. A reviewer inspects relevant data, applies attribute-change policy, and records a grounded new conclusion.
 
-Không nên yêu cầu Lan nộp đi nộp lại cùng tài liệu mà không có thay đổi nào có thể giải quyết nguyên nhân. Cũng không nên bỏ qua mọi khác biệt chỉ vì Lan giải thích bằng lời. Đường review phải có khả năng xử lý thay đổi hợp lệ mà vẫn bảo vệ tài khoản khỏi người khác biết tên cũ.
+Lan should not be forced to resubmit the same document repeatedly when nothing can resolve the mismatch. Nor should differences be ignored solely based on Lan's verbal explanation. The review path must handle legitimate changes while protecting the account from strangers who know the old name.
 
-Nếu revision mới đạt yêu cầu, policy recovery tiếp tục đánh giá các điều kiện còn lại, chẳng hạn trạng thái hold và quyền liên kết MFA mới. Kết quả proofing không tự hoàn tất toàn bộ recovery.
+If the new revision passes, recovery policy evaluates remaining conditions, such as hold state and new MFA binding rights. The proofing outcome does not complete all of recovery alone.
 
-### 11.2. Giấy tờ thật nhưng người trình chưa được xác nhận
+### 11.2. Genuine document yet presenter is unconfirmed
 
-Một người có bản sao giấy tờ thật của chủ tài khoản nhưng không vượt qua bước xác nhận người trình. Hệ thống phải giữ hồ sơ không đạt hoặc chuyển review theo tiêu chí đã định; việc giấy tờ thật không bù cho bước verification còn thiếu.
+Someone holds a copy of the account owner's genuine document yet fails presenter verification. The system must keep the case unapproved or route to review per defined criteria; having a genuine document does not compensate for the missing verification step.
 
-Nếu người đó yêu cầu support gửi mã tới email mới để “xác nhận thay”, mã đúng chỉ chứng minh khả năng nhận thư ở kênh mới. Nó không giải quyết thất bại verification ban đầu.
+If that person asks support to send a code to a new email to “verify instead”, a valid code only proves ability to receive mail at the new channel. It does not resolve the initial verification failure.
 
-Trong cả hai tình huống, thông báo nên giúp người dùng hiểu bước có thể làm tiếp mà không công khai dữ liệu đối chiếu bí mật hay ngưỡng kiểm tra. Quyết định, quyền được cấp và audit phải nhất quán giữa API, reviewer và nhà cung cấp.
+In both scenarios, notices should help users understand permissible next steps without disclosing secret matching data or check thresholds. Decisions, granted permissions, and audit trails must stay consistent across APIs, reviewers, and providers.
 
-## 12. Theo dõi chất lượng rejection mà không đánh đổi an toàn
+## 12. Monitoring rejection quality without trading off safety
 
-| Chỉ số | Câu hỏi hỗ trợ vận hành |
+| Metric | Operational question supported |
 | --- | --- |
-| Tỷ lệ từng nhóm reason code | Hệ thống đang gặp chất lượng ảnh, validation hay account binding? |
-| Tỷ lệ lỗi kỹ thuật tách riêng | Vendor hoặc hạ tầng có đang bị nhầm thành rejection? |
-| Số lần nộp và tạo case cho cùng tiến trình | Có vòng lặp UX hoặc lạm dụng để reset hạn mức không? |
-| Thời gian chờ review/redress | Người hợp lệ có bị giữ trong trạng thái không rõ kết quả không? |
-| Tỷ lệ quyết định thay đổi sau review | Policy, công nghệ hoặc dữ liệu nào cần được khảo sát thêm? |
-| Sự cố chiếm tài khoản sau recovery | Một đường approval có đang bỏ qua loại thất bại quan trọng không? |
-| Số truy cập và vòng đời evidence | Có quyền đọc hoặc lưu trữ vượt nhu cầu không? |
+| Share of each reason code group | Is the system facing image quality, validation, or account binding issues? |
+| Separate technical error rate | Are vendor or infrastructure failures being misclassified as rejections? |
+| Submissions and case creations per process | Are there UX loops or abuse resetting quotas? |
+| Review/redress wait times | Are legitimate users stuck in ambiguous states? |
+| Post-review decision reversal rate | Which policies, technologies, or data need deeper investigation? |
+| Post-recovery account takeover incidents | Is an approval path bypassing a critical failure type? |
+| Evidence access counts and lifecycle | Are read permissions or retention exceeding necessity? |
 
-Tỷ lệ đổi quyết định sau redress không tự là tỷ lệ false rejection của toàn bộ người dùng: chỉ một phần người bị từ chối có thể yêu cầu review, và bản review cũng cần được đánh giá chất lượng. Tương tự, tăng tỷ lệ approval không tự chứng minh hệ thống tốt hơn nếu rủi ro chiếm tài khoản tăng.
+The post-redress reversal rate is not automatically the false rejection rate across all users: only a subset of rejected users request review, and reviews themselves need quality evaluation. Likewise, a rising approval rate does not prove a better system if account takeover risk rises.
 
-Khi phân tích khác biệt về thiết bị, kênh hoặc nhu cầu tiếp cận, dùng dữ liệu tối thiểu và quy trình bảo vệ riêng tư phù hợp. Mục tiêu là tìm nguyên nhân có thể khắc phục và đường thay thế đạt bảo đảm tương đương, không tùy tiện hạ yêu cầu cho một nhóm hoặc thu thập thêm thuộc tính nhạy cảm để làm đẹp báo cáo.
+When analyzing disparities across devices, channels, or accessibility needs, use minimal data and privacy-preserving processes. The goal is finding fixable causes and alternative paths achieving equivalent assurance, not arbitrarily lowering requirements for a group or collecting extra sensitive attributes to polish reports.
 
-Một quyết định rejection có thể được giải thích tốt khi hệ thống biết bộ bằng chứng nào đã được xét, yêu cầu nào chưa đạt, ai hoặc dịch vụ nào quyết định, quyền recovery nào đang bị chặn và người dùng còn đường xử lý nào được phép. Giữ rõ các mối liên hệ này giúp bảo vệ chủ tài khoản mà vẫn tạo cơ hội sửa lỗi có căn cứ cho người dùng hợp lệ.
+A rejection decision is well-explained when the system knows which evidence bundle was examined, which requirements failed, who or which service decided, which recovery rights remain blocked, and which resolution paths remain open to the user. Preserving these relationships protects account owners while giving legitimate users a grounded opportunity to correct errors.

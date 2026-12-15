@@ -1,187 +1,187 @@
-# Same site cookie policy: chính sách SameSite cho luồng khôi phục tài khoản
+# Same site cookie policy: SameSite policy for account recovery flows
 
-## 1. SameSite giải quyết phần nào của CSRF?
+## 1. What part of CSRF does SameSite address?
 
-Trong luồng khôi phục tài khoản, trình duyệt có thể giữ một cookie đại diện cho phiên khôi phục hạn chế. Cookie này cho phép tiếp tục xác minh, đặt mật khẩu mới hoặc đăng ký yếu tố xác thực thay thế theo quyền máy chủ đã cấp.
+In an account recovery flow, the browser may hold a cookie representing a restricted recovery session. This cookie allows continuing verification, setting a new password, or registering a replacement authentication factor according to server-granted permissions.
 
-Khi trình duyệt tự gửi cookie cùng request, máy chủ không thể chỉ dựa vào sự hiện diện của cookie để kết luận người dùng chủ động yêu cầu hành động. Kẻ tấn công có thể tìm cách khiến trình duyệt nạn nhân gửi request tới một endpoint nhạy cảm. Đó là bối cảnh của cross-site request forgery, viết tắt CSRF.
+When the browser automatically attaches cookies to requests, the server cannot rely solely on cookie presence to conclude the user intentionally requested an action. An attacker can attempt to cause the victim's browser to send a request to a sensitive endpoint. That is the context of cross-site request forgery, abbreviated CSRF.
 
-**SameSite** là thuộc tính cookie giúp trình duyệt quyết định có gửi cookie trong một ngữ cảnh yêu cầu giữa các site hay không. Nó giảm một số trường hợp cookie tự đi kèm request từ site khác, nhưng không kiểm tra danh tính người dùng, nội dung thao tác hoặc bằng chứng khôi phục.
+**SameSite** is a cookie attribute that helps the browser decide whether to send a cookie in a cross-site request context. It reduces certain cases where cookies automatically accompany requests from other sites, but it does not verify user identity, operation contents, or recovery evidence.
 
-Trong bài này, chính sách SameSite được thiết kế cho module khôi phục tài khoản khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị. Các tên cookie, endpoint và thời hạn là ví dụ kiến trúc; việc chọn chính sách cần dựa trên luồng điều hướng thực tế.
+In this article, SameSite policy is designed for an account recovery module when users lose their password, MFA, passkey, or device. Cookie names, endpoints, and lifetimes are architectural examples; choosing a policy must be based on actual navigation flows.
 
-## 2. Phân biệt site, origin và phạm vi cookie
+## 2. Distinguishing site, origin, and cookie scope
 
-Ba khái niệm này liên quan nhưng không đồng nhất:
+These three concepts are related but not identical:
 
-| Khái niệm | Thành phần chính | Câu hỏi nó trả lời |
+| Concept | Primary components | Question it answers |
 | --- | --- | --- |
-| Origin | Scheme, hostname, port | Hai tài nguyên có cùng origin để áp dụng chính sách origin không? |
-| Site trong ngữ cảnh schemeful same-site | Scheme và registrable domain | Hai địa chỉ có thuộc cùng site không? |
-| Phạm vi cookie | Host hoặc Domain, Path và các thuộc tính liên quan | Cookie có phù hợp với địa chỉ request và điều kiện gửi không? |
+| Origin | Scheme, hostname, port | Do two resources share the same origin for origin-based policies? |
+| Site in schemeful same-site context | Scheme and registrable domain | Do two addresses belong to the same site? |
+| Cookie scope | Host or Domain, Path, and related attributes | Does the cookie match the request address and sending conditions? |
 
-Registrable domain được xác định theo ranh giới public suffix, không phải luôn lấy hai nhãn cuối của hostname. Ví dụ các miền có public suffix nhiều nhãn hoặc các nền tảng cung cấp miền cho nhiều tenant cần được xử lý đúng.
+A registrable domain is determined by public suffix boundaries, not always by taking the last two labels of a hostname. For example, domains with multi-label public suffixes or platforms offering domains to multiple tenants must be handled properly.
 
-Theo mô hình schemeful same-site, scheme tham gia vào việc xác định site, còn port phân biệt origin nhưng không phân biệt site. [Nguồn: web.dev, Same-site and same-origin](https://web.dev/articles/same-site-same-origin).
+Under the schemeful same-site model, the scheme participates in determining the site, whereas port distinguishes origins without distinguishing sites. [Source: web.dev, Same-site and same-origin](https://web.dev/articles/same-site-same-origin).
 
-Giả sử trang khôi phục ở `https://accounts.example.com`:
+Suppose the recovery page is at `https://accounts.example.com`:
 
-| Địa chỉ còn lại | Quan hệ origin | Quan hệ site của cặp URL |
+| Other address | Origin relationship | Site relationship of the URL pair |
 | --- | --- | --- |
-| `https://accounts.example.com/recover` | Cùng origin | Cùng site |
-| `https://app.example.com` | Khác origin | Cùng site |
-| `https://untrusted.example.com` | Khác origin | Cùng site |
-| `https://accounts.example.com:8443` | Khác origin | Cùng site |
-| `http://accounts.example.com` | Khác origin | Khác site do scheme |
-| `https://mail.example.net` | Khác origin | Khác site |
+| `https://accounts.example.com/recover` | Same origin | Same site |
+| `https://app.example.com` | Cross-origin | Same site |
+| `https://untrusted.example.com` | Cross-origin | Same site |
+| `https://accounts.example.com:8443` | Cross-origin | Same site |
+| `http://accounts.example.com` | Cross-origin | Cross-site due to scheme |
+| `https://mail.example.net` | Cross-origin | Cross-site |
 
-Bảng minh họa quan hệ URL; ngữ cảnh iframe, chuỗi ancestor và redirect còn có thể ảnh hưởng cách trình duyệt đánh giá một request. Không dự đoán mọi hành vi chỉ bằng cách so hostname của hai URL.
+This table illustrates URL relationships; iframe contexts, ancestor chains, and redirects can also affect how browsers evaluate a request. Do not predict every behavior solely by comparing two URL hostnames.
 
-Hệ quả quan trọng: một subdomain bị chiếm quyền có thể vẫn thuộc cùng site với trang khôi phục. `SameSite=Strict` không có nghĩa “chỉ request từ đúng origin của trang khôi phục mới được gửi cookie”.
+An important consequence: a compromised subdomain can still belong to the same site as the recovery page. `SameSite=Strict` does not mean "only requests from the exact origin of the recovery page receive the cookie."
 
-Cookie host-only cũng không thay đổi điều đó. Nó ngăn cookie được gửi tới host anh em, nhưng request do host anh em khởi tạo **tới host khôi phục** vẫn có thể thuộc ngữ cảnh same-site.
+A host-only cookie does not change this either. It prevents the cookie from being sent to sibling hosts, but a request initiated by a sibling host **to the recovery host** can still be classified as same-site.
 
-## 3. Hiểu đúng ba giá trị SameSite
+## 3. Properly understanding the three SameSite values
 
 ### 3.1. `SameSite=Strict`
 
-`Strict` hạn chế gửi cookie trong request cross-site, gồm điều hướng ban đầu từ một site bên ngoài. Nó phù hợp khi các bước cần cookie đều có thể diễn ra trong một ngữ cảnh same-site đã được thiết lập.
+`Strict` restricts sending the cookie in cross-site requests, including initial navigations from an external site. It is suitable when all steps requiring the cookie can occur within an already established same-site context.
 
-Đổi lại, người dùng bấm liên kết từ webmail sang trang khôi phục có thể không mang theo cookie Strict đang có trên request đầu tiên. Đây là hành vi cần được thiết kế trước, không phải lý do tự bỏ xác minh khi cookie vắng mặt.
+In return, a user clicking a link from webmail to the recovery page might not carry an existing Strict cookie on the first request. This is behavior that must be designed around upfront, not a reason to skip verification when the cookie is absent.
 
 ### 3.2. `SameSite=Lax`
 
-`Lax` cho phép cookie trong ngữ cảnh same-site và trong một số điều hướng cross-site ở top-level sử dụng phương thức HTTP safe, điển hình là nhấp liên kết GET.
+`Lax` allows cookies in same-site contexts and in certain top-level cross-site navigations using safe HTTP methods, typically clicking a GET link.
 
-Nó không cho phép cookie trong mọi request cross-site. Một cross-site fetch, ảnh nhúng, iframe hoặc form POST không được hưởng ngoại lệ điều hướng GET chỉ vì đích request là cùng URL.
+It does not allow cookies in all cross-site requests. A cross-site fetch, embedded image, iframe, or form POST does not receive the GET navigation exception merely because the target URL is the same.
 
-Vì GET top-level có thể mang cookie Lax, GET không được thực hiện các thay đổi nhạy cảm như đặt mật khẩu, xóa MFA hoặc đăng ký passkey mới. Không thể sửa một endpoint GET thay đổi tài khoản chỉ bằng cách thêm `SameSite=Lax`.
+Because top-level GET can carry Lax cookies, GET must never perform sensitive state changes such as setting a password, removing MFA, or registering a new passkey. You cannot fix an account-modifying GET endpoint merely by adding `SameSite=Lax`.
 
 ### 3.3. `SameSite=None`
 
-`None` cho phép cookie được xét gửi trong cả ngữ cảnh same-site và cross-site. Cookie dùng giá trị này phải có `Secure` trên các trình duyệt thực thi quy tắc tương ứng.
+`None` allows the cookie to be considered for sending in both same-site and cross-site contexts. Cookies using this value must include `Secure` in browsers enforcing the corresponding rule.
 
-`None` không tắt kiểm soát truy cập và cũng không bảo đảm cookie sẽ luôn được gửi. Các chính sách chặn cookie bên thứ ba hoặc môi trường nhúng vẫn có thể ngăn nó hoạt động. Không chọn `None` cho toàn bộ cookie chỉ vì một callback đặc biệt cần cookie cross-site.
+`None` does not disable access control, nor does it guarantee the cookie will always be sent. Third-party cookie blocking policies or embedded environments can still prevent it from working. Do not choose `None` for all cookies simply because one special callback requires a cross-site cookie.
 
-Các hành vi cơ bản của ba giá trị, cùng yêu cầu `Secure` với `None`, được mô tả trong tài liệu cookie của trình duyệt. [Nguồn: MDN Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
+Basic behaviors of the three values, along with the `Secure` requirement for `None`, are documented in browser cookie references. [Source: MDN Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie).
 
-### 3.4. Ma trận gửi cookie cơ bản
+### 3.4. Basic cookie-sending matrix
 
-Bảng dưới giả định cookie còn hạn, khớp host/path, thỏa `Secure`, chế độ credentials cho phép và không bị chính sách riêng của trình duyệt chặn:
+The table below assumes the cookie is unexpired, matches host/path, satisfies `Secure`, credentials mode allows it, and it is not blocked by browser-specific policies:
 
-| Ngữ cảnh request | Strict | Lax tường minh | None |
+| Request context | Strict | Explicit Lax | None |
 | --- | --- | --- | --- |
-| Request được phân loại same-site | Có thể gửi | Có thể gửi | Có thể gửi |
-| Cross-site top-level GET navigation | Không gửi | Có thể gửi | Có thể gửi |
-| Cross-site top-level POST | Không gửi | Không gửi | Có thể gửi |
-| Cross-site fetch hoặc subresource | Không gửi | Không gửi | Có thể gửi |
-| Cross-site điều hướng trong iframe | Không gửi | Không gửi | Có thể gửi |
+| Request classified as same-site | May be sent | May be sent | May be sent |
+| Cross-site top-level GET navigation | Not sent | May be sent | May be sent |
+| Cross-site top-level POST | Not sent | Not sent | May be sent |
+| Cross-site fetch or subresource | Not sent | Not sent | May be sent |
+| Cross-site navigation inside an iframe | Not sent | Not sent | May be sent |
 
-“Có thể gửi” có nghĩa SameSite không chặn trong dòng đó, không phải cookie chắc chắn xuất hiện. Đặc biệt, mode của Fetch và chính sách cookie của trình duyệt vẫn áp dụng độc lập.
+"May be sent" means SameSite does not block in that row, not that the cookie is guaranteed to appear. In particular, Fetch credentials mode and browser cookie policies still apply independently.
 
-### 3.5. Không bỏ trống để dựa vào mặc định
+### 3.5. Do not omit the attribute and rely on defaults
 
-Một số trình duyệt dùng mặc định gần với Lax khi không khai báo SameSite. Có môi trường áp dụng ngoại lệ nới lỏng cho cookie mới được đặt, cho phép một số top-level POST trong khoảng hai phút đầu. Ngoại lệ mặc định này không nên được đồng nhất với khai báo `SameSite=Lax` tường minh. [Nguồn: MDN Set-Cookie, phần Lax](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#lax).
+Some browsers use a default close to Lax when SameSite is omitted. Some environments apply a temporary relaxation for newly set cookies, allowing certain top-level POSTs during roughly the first two minutes. This default exception must not be equated with explicitly declaring `SameSite=Lax`. [Source: MDN Set-Cookie, Lax section](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#lax).
 
-Vì vậy hãy ghi rõ giá trị của từng cookie. Không dùng việc “trên trình duyệt của tôi cookie không đi theo” để thay thế chính sách được xác định trên máy chủ và các môi trường được hỗ trợ.
+Therefore, explicitly declare the value for every cookie. Do not substitute "on my browser the cookie wasn't sent" for a policy defined on the server and across supported environments.
 
-## 4. Chọn chính sách theo vai trò cookie
+## 4. Selecting policies by cookie role
 
-Không nên đặt một lựa chọn SameSite duy nhất cho mọi cookie trong hệ thống. Cookie đăng nhập đầy đủ, cookie khôi phục hạn chế và cookie tương quan callback có thể có nhu cầu khác nhau.
+A single SameSite choice should not be applied to every cookie in the system. Full login cookies, restricted recovery cookies, and callback correlation cookies can have different requirements.
 
-| Cookie hoặc ngữ cảnh | Chính sách tham khảo | Điều kiện cần giữ |
+| Cookie or context | Reference policy | Conditions to maintain |
 | --- | --- | --- |
-| Phiên khôi phục sau bước tiếp nhận | Strict nếu luồng cho phép | Các bước nhạy cảm được thực hiện từ trang tin cậy và có kiểm tra CSRF |
-| Phiên khôi phục cần tiếp tục qua liên kết top-level từ email | Lax có chủ đích | GET không đổi credential; POST vẫn được bảo vệ |
-| Cookie tương quan cho callback cross-site POST bắt buộc | None chỉ trong phạm vi cần thiết | Secure, thời hạn ngắn, ràng buộc transaction và chống replay |
-| Cookie đăng nhập đầy đủ | Chính sách riêng theo ứng dụng | Không nới chỉ để chữa một lỗi của luồng recovery |
-| Tùy chọn giao diện | Theo nhu cầu thực tế | Không chứa quyền khôi phục hoặc trạng thái xác minh đáng tin |
+| Recovery session after the intake step | Strict if the flow allows | Sensitive steps execute from trusted pages with CSRF validation |
+| Recovery session needing continuation via top-level email link | Intentional Lax | GET never changes credentials; POST remains protected |
+| Correlation cookie for mandatory cross-site POST callback | None only within necessary scope | Secure, short-lived, transaction-bound, and replay-protected |
+| Full login cookie | Application-specific policy | Do not relax merely to work around a recovery flow bug |
+| UI preferences | Based on actual need | Must not contain recovery permissions or trusted verification state |
 
-Strict là một lựa chọn mạnh hơn đối với nhiều request cross-site, nhưng không làm một thiết kế chưa ràng buộc tài khoản trở nên đúng. Lax có thể là lựa chọn hợp lý khi luồng yêu cầu, miễn là ngoại lệ top-level GET được hiểu và các hành động nhạy cảm vẫn có bảo vệ độc lập.
+Strict is a stronger choice against many cross-site requests, but it does not make a design without account binding valid. Lax can be a reasonable choice when the flow requires it, provided the top-level GET exception is understood and sensitive actions retain independent protection.
 
-Cookie callback cần được tách mục đích khỏi cookie cấp quyền thay credential. “Đã nhận callback đúng giao thức” và “đã có quyền đặt lại MFA” là hai quyết định khác nhau.
+Callback cookies must be separated in purpose from cookies granting authority to change credentials. "Received a protocol-valid callback" and "authorized to reset MFA" are two distinct decisions.
 
-## 5. Luồng mở liên kết khôi phục từ email
+## 5. Flow for opening recovery links from email
 
-Giả sử người dùng đang có cookie `__Host-recovery` dạng Strict rồi bấm một liên kết từ webmail ở site khác. Request điều hướng đầu tiên có thể không mang cookie đó.
+Suppose a user holds a Strict `__Host-recovery` cookie and clicks a link from webmail on another site. The initial navigation request might not carry that cookie.
 
-Ứng dụng không được xử lý tình huống này bằng cách:
+The application must not handle this situation by:
 
-- Tự coi người dùng là chủ tài khoản vì URL có một `accountId`.
-- Lấy tài khoản từ session đăng nhập khác rồi gắn với token trong email mà không đối chiếu.
-- Bỏ ràng buộc browser hoặc kiểm tra CSRF để tránh hiện thông báo lỗi.
-- Chuyển cookie đăng nhập đầy đủ sang None trên toàn ứng dụng.
+- Automatically treating the user as the account owner because the URL contains an `accountId`.
+- Taking an account from another login session and binding it to the email token without verification.
+- Disabling browser binding or CSRF checks to avoid showing an error message.
+- Switching full login cookies to None application-wide.
 
-Một cách tổ chức tham khảo:
+A reference organization:
 
 ```mermaid
 sequenceDiagram
-    participant M as Webmail khác site
-    participant B as Trình duyệt
+    participant M as Cross-site webmail
+    participant B as Browser
     participant R as Recovery origin
-    M->>B: Người dùng mở liên kết
-    B->>R: GET trang tiếp nhận, cookie tùy SameSite
-    R-->>B: Trang trung gian tối thiểu, không thay credential
-    B->>R: POST xác nhận cùng origin và bằng chứng cần thiết
-    R->>R: Kiểm tra token, ngữ cảnh, tài khoản và chính sách
-    R-->>B: Phiên recovery hạn chế hoặc bước tiếp theo hợp lệ
-    B->>R: POST thay credential với CSRF defense
-    R->>R: Kiểm tra lại và commit dùng một lần
+    M->>B: User opens link
+    B->>R: GET landing page, cookie depends on SameSite
+    R-->>B: Minimal intermediate page, no credential change
+    B->>R: Same-origin POST confirmation and required evidence
+    R->>R: Verify token, context, account, and policy
+    R-->>B: Restricted recovery session or valid next step
+    B->>R: POST credential change with CSRF defense
+    R->>R: Re-verify and commit single-use change
 ```
 
-Trang trung gian có thể thiết lập ngữ cảnh tạm phục vụ chống request giả mạo, nhưng không được biến một lần tải trang thụ động thành việc thay đổi credential hay tiêu thụ không thể phục hồi bằng chứng duy nhất. Trình quét liên kết email có thể mở URL trước người dùng.
+The intermediate page can establish a temporary context for anti-forgery protection, but it must never turn a passive page load into a credential change or irreversible consumption of the sole evidence. Email link scanners may open URLs before the user does.
 
-Token trong email cần được bảo vệ khỏi log và script không cần thiết; URL sạch ở các bước sau, `Referrer-Policy: no-referrer` và `Cache-Control: no-store` giúp giảm những đường rò rỉ liên quan. Chúng bổ sung cho SameSite, không thay đổi quy tắc gửi cookie của thuộc tính này.
+Tokens in email must be protected from unnecessary logs and scripts; clean URLs on later steps, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` help reduce related leak paths. They complement SameSite without altering how that attribute governs cookie transmission.
 
-Không có một chuỗi redirect thần kỳ luôn làm Strict hoạt động cho mọi luồng. Redirect có thể giữ hoặc thay phương thức, và trình duyệt còn xét ngữ cảnh điều hướng. Nếu một thiết kế cần một điểm tiếp nhận riêng, hãy mô tả quyền của điểm đó và kiểm tra lại ở POST nhạy cảm thay vì dựa vào giả định về chuỗi redirect.
+There is no magic redirect chain that always makes Strict work for every flow. Redirects can preserve or change HTTP methods, and browsers also inspect navigation context. If a design needs a dedicated intake endpoint, specify that endpoint's permissions and re-verify on the sensitive POST instead of relying on assumptions about redirect chains.
 
-## 6. Ví dụ cấu hình cookie và ý nghĩa từng thuộc tính
+## 6. Example cookie configurations and the meaning of each attribute
 
-Phiên khôi phục hạn chế, chỉ dùng trong luồng same-site đã thiết lập:
+Restricted recovery session, used only within an established same-site flow:
 
 ```http
 Set-Cookie: __Host-recovery=<opaque-random-id>; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600
 Cache-Control: no-store
 ```
 
-Biến thể khi luồng cần cookie trong điều hướng GET từ email:
+Variant when the flow needs the cookie during a GET navigation from email:
 
 ```http
 Set-Cookie: __Host-recovery=<opaque-random-id>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600
 ```
 
-Hai dòng trên là lựa chọn thay thế, không phải hai cookie cần được đặt đồng thời. Giá trị 600 giây chỉ là ví dụ. Máy chủ phải có thời hạn và trạng thái thu hồi riêng.
+The two lines above are alternative options, not two cookies to be set simultaneously. The 600-second value is only an example. The server must maintain its own expiration and revocation state.
 
-| Thuộc tính | Vai trò | Điều không được suy ra |
+| Attribute | Role | What must not be inferred |
 | --- | --- | --- |
-| `Secure` | Hạn chế gửi qua kết nối HTTPS trong môi trường triển khai phù hợp | Không mã hóa mọi bản sao cookie trên thiết bị |
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua API thông thường | Không ngăn script độc hại dùng trình duyệt gửi request có cookie |
-| `SameSite` | Hạn chế gửi theo ngữ cảnh site | Không phải kiểm tra tài khoản hoặc origin chính xác |
-| `Path=/` | Xác định phạm vi đường dẫn gửi cookie | Không phải ranh giới phân quyền giữa ứng dụng cùng host |
-| Không có `Domain` | Giữ cookie host-only | Không chặn mọi request same-site do host anh em khởi tạo |
-| `Max-Age` | Giới hạn thời gian sống cookie trên client | Không thay thế thu hồi hoặc TTL ở máy chủ |
+| `Secure` | Restricts sending over HTTPS connections in compliant deployments | Does not encrypt every copy of the cookie on the device |
+| `HttpOnly` | Prevents JavaScript from reading the cookie via standard APIs | Does not stop malicious scripts from using the browser to send cookie-bearing requests |
+| `SameSite` | Restricts sending based on site context | Not an account check or exact origin check |
+| `Path=/` | Defines the URL path scope for sending the cookie | Not an authorization boundary between apps on the same host |
+| Omitting `Domain` | Keeps the cookie host-only | Does not block every same-site request initiated by a sibling host |
+| `Max-Age` | Limits cookie lifetime on the client | Does not replace server-side revocation or TTL |
 
-Tiền tố `__Host-` yêu cầu `Secure`, `Path=/` và không khai báo `Domain` trên trình duyệt hỗ trợ quy tắc này. Nó giúp chống việc subdomain đặt một cookie Domain cùng tên để tác động tới host đích. Máy chủ phải kiểm tra đúng tên cookie có tiền tố, không tự bỏ tiền tố khi xử lý. [Nguồn: MDN secure cookie configuration](https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/Cookies).
+The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute in browsers supporting this rule. It helps prevent a subdomain from setting a Domain cookie with the same name to influence the target host. The server must check the exact prefixed cookie name rather than stripping the prefix during handling. [Source: MDN secure cookie configuration](https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/Cookies).
 
-Ví dụ không phù hợp với các điều kiện của tiền tố:
+Example incompatible with the prefix requirements:
 
 ```http
 Set-Cookie: __Host-recovery=<id>; Domain=example.com; Path=/; Secure; HttpOnly; SameSite=Strict
 ```
 
-Khi đổi chính sách hoặc dọn cookie cũ, cần biết chính xác tên và phạm vi đã phát hành. Cookie host-only và cookie Domain có thể gây tình huống trùng tên trong request; không dùng quy tắc tùy tiện “lấy cái đầu tiên” để giải quyết một phiên khôi phục nhạy cảm.
+When changing policies or clearing old cookies, you must know the exact issued name and scope. A host-only cookie and a Domain cookie can cause duplicate names in a request; do not use an arbitrary "take the first one" rule to resolve a sensitive recovery session.
 
-## 7. SameSite cần kết hợp với kiểm tra nào ở máy chủ?
+## 7. Which server-side checks must SameSite be paired with?
 
-### 7.1. CSRF token gắn với phiên khôi phục
+### 7.1. CSRF token bound to the recovery session
 
-Với endpoint thay credential dựa vào cookie, có thể dùng CSRF token do máy chủ cấp và ràng buộc vào đúng phiên khôi phục. Frontend gửi token qua trường form hoặc header theo hợp đồng; máy chủ không chấp nhận việc “cookie CSRF cũng có mặt” như bằng chứng đầy đủ.
+For cookie-based credential-changing endpoints, a server-issued CSRF token bound to the exact recovery session can be used. The frontend sends the token via a form field or header per contract; the server must not accept "the CSRF cookie is also present" as sufficient proof.
 
-Nếu dùng double-submit, cần thiết kế chống cookie injection và ràng buộc phiên, chẳng hạn mẫu signed double-submit phù hợp. Không mặc nhiên coi một cookie ngẫu nhiên và một trường có cùng giá trị là an toàn trong môi trường có subdomain không đáng tin.
+If using double-submit, design against cookie injection and session binding issues, such as an appropriate signed double-submit pattern. Do not assume a random cookie and a field with the same string are secure in environments with untrusted subdomains.
 
-OWASP xem SameSite là một lớp phòng vệ bổ sung trong nhiều mô hình triển khai và nêu rõ rủi ro từ các host anh em cùng registrable domain. Những ràng buộc ứng dụng trong bài được xây trên giới hạn đó. [Nguồn: OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+OWASP treats SameSite as an additional defense-in-depth layer across many deployment models and highlights risks from sibling hosts sharing a registrable domain. The application constraints in this article build upon that limitation. [Source: OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-Ví dụ request cuối của một quy trình hạn chế:
+Example final request of a restricted flow:
 
 ```http
 POST /recovery/complete HTTP/1.1
@@ -196,29 +196,29 @@ X-CSRF-Token: <session-bound-csrf-token>
 }
 ```
 
-Đây là minh họa cấu trúc request, không phải dữ liệu để ghi log. CSRF token không thay thế token khôi phục, không chứng minh người dùng đã vượt MFA và không cho phép bỏ kiểm tra policy trước khi commit.
+This is a structural request illustration, not data to log. The CSRF token does not replace recovery tokens, does not prove the user passed MFA, and does not allow skipping policy checks before commit.
 
-### 7.2. Kiểm tra Origin hoặc nguồn được cho phép
+### 7.2. Checking Origin or allowed sources
 
-Nguồn cần được so sánh theo origin chính xác: scheme, hostname và port hiệu lực. Không dùng `contains("example.com")`, kiểm tra hậu tố thiếu ranh giới hoặc chấp nhận mọi subdomain chỉ vì SameSite cũng coi chúng cùng site.
+Sources must be compared by exact origin: scheme, hostname, and effective port. Do not use `contains("example.com")`, boundaryless suffix checks, or accept every subdomain merely because SameSite also considers them same-site.
 
-Máy chủ cần biết origin đích chuẩn từ cấu hình đáng tin cậy. Nếu có reverse proxy, không lấy tùy ý một `Host` hoặc `X-Forwarded-Host` do client kiểm soát để biến kiểm tra nguồn thành vòng so sánh với chính dữ liệu attacker gửi.
+The server must know its canonical target origin from trusted configuration. Behind a reverse proxy, never read an arbitrary client-controlled `Host` or `X-Forwarded-Host` header and turn source validation into a loop comparing against attacker-supplied data.
 
-Khi không có Origin, có thể dùng Referer theo chính sách được thiết kế và phân tích URL đúng cách. Header vắng mặt hoặc `Origin: null` không chứng minh request hợp lệ. Một phương án fallback phải dựa vào cơ chế CSRF được cấu hình rõ ràng; không đơn giản “thiếu header thì cho qua”.
+When Origin is absent, Referer may be used according to a designed policy and proper URL parsing. An absent header or `Origin: null` does not prove a request is valid. A fallback must rely on an explicitly configured CSRF mechanism; never simply "allow when the header is missing."
 
-Callback giao thức từ một nhà cung cấp ngoài là một trường hợp riêng. Nó có nguồn dự kiến và quy tắc xác minh riêng, không cần được thêm vào allowlist của mọi endpoint thay mật khẩu.
+Protocol callbacks from an external provider are a special case. They have an expected source and dedicated verification rules, and should not be added to the allowlist of every password-change endpoint.
 
-### 7.3. Fetch Metadata giúp phân loại nhưng không tạo quyền
+### 7.3. Fetch Metadata helps classify but grants no authority
 
-`Sec-Fetch-Site` cho biết những ngữ cảnh như `same-origin`, `same-site`, `cross-site` hoặc `none`. Nó giúp máy chủ lọc request không phù hợp với chức năng endpoint. [Nguồn: MDN Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site).
+`Sec-Fetch-Site` indicates contexts such as `same-origin`, `same-site`, `cross-site`, or `none`. It helps the server filter out requests incompatible with an endpoint's function. [Source: MDN Sec-Fetch-Site](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Fetch-Site).
 
-Không đồng nhất `same-site` với được tin cậy nếu có host anh em không kiểm soát hoàn toàn. Giá trị `none` cũng không phải bằng chứng người dùng đã đồng ý thay credential; nó có thể xuất hiện ở một số thao tác điều hướng trực tiếp.
+Do not equate `same-site` with trusted if there are sibling hosts outside full control. Nor is the value `none` proof that the user consented to change credentials; it can appear in certain direct navigations.
 
-Các header này không thay thế quyền truy cập. Client ngoài trình duyệt có thể tự tạo header, còn một số môi trường có thể không gửi chúng. API cần phương án xử lý thiếu metadata mà vẫn giữ ranh giới CSRF và xác thực đã chọn.
+These headers do not replace access control. Non-browser clients can forge them, while some environments may omit them. APIs need a plan for handling missing metadata while preserving the chosen CSRF and authentication boundaries.
 
-### 7.4. Luồng quyết định cho endpoint nhạy cảm
+### 7.4. Decision flow for sensitive endpoints
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
 completeRecovery(request):
@@ -238,135 +238,134 @@ completeRecovery(request):
     finishRecoverySessionAndReturnMinimalResult()
 ```
 
-SameSite được trình duyệt áp dụng trước khi request tới đây; máy chủ vẫn phải kiểm tra tất cả điều kiện phù hợp. Khi cookie thiếu, endpoint không được tự dựng lại một phiên đã xác minh từ `accountId` trong body.
+SameSite is enforced by the browser before the request arrives here; the server must still verify all applicable conditions. When the cookie is missing, the endpoint must not reconstruct a verified session from an `accountId` in the body.
 
-## 8. Same-site subdomain, CORS và XSS
+## 8. Same-site subdomains, CORS, and XSS
 
-### 8.1. Một host anh em vẫn có thể gửi request có cookie
+### 8.1. A sibling host can still send requests with cookies
 
-Giả sử `untrusted.example.com` bị chiếm quyền, còn cookie recovery host-only thuộc `accounts.example.com`. Host bị chiếm không nhận trực tiếp cookie recovery khi người dùng truy cập nó.
+Suppose `untrusted.example.com` is compromised, while the host-only recovery cookie belongs to `accounts.example.com`. The compromised host does not directly receive the recovery cookie when the user visits it.
 
-Tuy nhiên, nó có thể tìm cách gửi form hoặc request tới `accounts.example.com`. Nếu trình duyệt phân loại request là same-site và các điều kiện khác đạt, Strict không loại cookie chỉ vì nguồn khác origin.
+However, it can attempt to submit a form or request to `accounts.example.com`. If the browser classifies the request as same-site and other conditions hold, Strict does not strip the cookie solely because the source is cross-origin.
 
-CSRF token gắn phiên, allowlist origin chính xác, kiểm soát host anh em và nội dung cùng origin vì thế vẫn quan trọng. `__Host-` giúp chống một số hành vi đặt đè cookie từ subdomain; nó không biến host anh em thành cross-site.
+Session-bound CSRF tokens, exact origin allowlists, sibling-host controls, and same-origin content hygiene therefore remain vital. `__Host-` helps counter certain cookie-overwrite behaviors from subdomains; it does not turn sibling hosts into cross-site origins.
 
-### 8.2. SameSite và Fetch credentials là hai bộ lọc khác nhau
+### 8.2. SameSite and Fetch credentials are separate filters
 
-Fetch mặc định dùng `credentials: "same-origin"`. Một request từ `app.example.com` tới `accounts.example.com` là cross-origin dù cùng site; muốn gửi credential theo thiết kế cross-origin, client phải chọn chế độ phù hợp. [Nguồn: MDN Request.credentials](https://developer.mozilla.org/en-US/docs/Web/API/Request/credentials).
+Fetch defaults to `credentials: "same-origin"`. A request from `app.example.com` to `accounts.example.com` is cross-origin despite being same-site; to send credentials in a cross-origin design, the client must select the appropriate mode. [Source: MDN Request.credentials](https://developer.mozilla.org/en-US/docs/Web/API/Request/credentials).
 
-Ngược lại, `credentials: "include"` không ép trình duyệt gửi cookie Strict hoặc Lax trong một ngữ cảnh cross-site vốn bị SameSite chặn. Nó cũng không vượt mọi chính sách cookie bên thứ ba.
+Conversely, `credentials: "include"` does not force the browser to send Strict or Lax cookies in a cross-site context blocked by SameSite. Nor does it override third-party cookie policies.
 
-Vì vậy khi cookie không xuất hiện, cần phân biệt chế độ Fetch, phạm vi cookie, SameSite và chính sách trình duyệt. Không chữa tất cả trường hợp bằng cách đổi sang None hoặc mở CORS cho mọi origin.
+Thus, when a cookie does not appear, distinguish Fetch credentials mode, cookie scope, SameSite, and browser policies. Do not fix every issue by switching to None or opening CORS to all origins.
 
-### 8.3. CORS không phải hàng rào chung chống gửi request
+### 8.3. CORS is not a general barrier against sending requests
 
-CORS kiểm soát một số tương tác cross-origin của script, trong đó có quyền đọc phản hồi. Một form HTML có thể tạo request mà không cần script đọc được kết quả; một số request đơn giản cũng có thể tới máy chủ mà không có preflight.
+CORS governs certain cross-origin script interactions, including permission to read responses. An HTML form can trigger a request without scripts reading the result; certain simple requests can also reach the server without a preflight.
 
-Khi thiết kế API chỉ nhận JSON và yêu cầu header CSRF riêng, có thể tận dụng đặc tính preflight như một phần chính sách, nhưng phải thực thi đúng ở máy chủ và không mở CORS rộng. Không để endpoint đồng thời chấp nhận body form thiếu bảo vệ rồi dựa vào việc frontend chính dùng JSON.
+When designing a JSON-only API requiring a dedicated CSRF header, preflight behavior can be leveraged as part of the policy, but it must be enforced properly on the server without overly permissive CORS. Never leave an endpoint accepting unprotected form bodies while relying on the main frontend using JSON.
 
-Origin được cấp CORS có credential cần được chọn cụ thể. Không phản chiếu Origin tùy ý vào response chỉ để làm request hết báo lỗi trên console.
+Origins granted credentialed CORS must be explicitly selected. Never reflect arbitrary Origins in responses simply to stop console errors.
 
-### 8.4. SameSite không giải quyết XSS hoặc client-side CSRF
+### 8.4. SameSite does not solve XSS or client-side CSRF
 
-Script độc hại chạy trong origin khôi phục có thể gửi request trong ngữ cảnh được coi là tin cậy. Cookie HttpOnly có thể không đọc được, nhưng trình duyệt vẫn có thể đính kèm cookie vào request script phát ra.
+Malicious script running inside the recovery origin can send requests in a context treated as trusted. An HttpOnly cookie may not be readable, yet the browser can still attach the cookie to requests issued by that script.
 
-Ngay cả khi không có script do attacker chèn trực tiếp, frontend có thể đọc URL hoặc message không tin cậy rồi tự gọi một endpoint nhạy cảm. Nếu dữ liệu attacker điều khiển được biến thành URL, method hoặc body của request, SameSite không xác minh ý định thay cho ứng dụng.
+Even without directly injected attacker scripts, the frontend could read an untrusted URL or message and invoke a sensitive endpoint itself. If attacker-controlled data becomes the request URL, method, or body, SameSite does not verify intent on the application's behalf.
 
-Cần kiểm soát script, dữ liệu đầu vào frontend và việc xây request, đồng thời giữ ràng buộc thao tác ở máy chủ. Nút xác nhận hoặc CAPTCHA riêng lẻ cũng không thay thế việc xác minh request và quyền.
+Scripts, frontend inputs, and request construction must be controlled while keeping operation bindings on the server. Confirmation buttons or standalone CAPTCHAs do not replace request and authorization validation either.
 
-## 9. Callback xác minh danh tính từ site ngoài
+## 9. Identity verification callbacks from external sites
 
-Một quy trình khôi phục MFA có thể chuyển người dùng sang nhà cung cấp xác minh danh tính rồi nhận callback. Nếu callback dùng top-level POST, cookie Strict và Lax có thể không được gửi vì đây là ngữ cảnh cross-site.
+An MFA recovery workflow may redirect the user to an identity verification provider and receive a callback. If the callback uses a top-level POST, Strict and Lax cookies may not be sent because it is a cross-site context.
 
-Không giải quyết bằng cách bỏ kiểm tra tương quan transaction khi cookie thiếu. Một giá trị `state` có chữ ký chỉ chứng minh dữ liệu được ký theo thiết kế; nếu không ràng buộc đúng giao dịch và browser hoặc kênh tiếp tục được phép, nó chưa đủ chống tráo luồng giữa người dùng.
+Do not solve this by dropping transaction correlation checks when the cookie is missing. A signed `state` value only proves data was signed per design; without binding to the exact transaction and allowed browser or channel for continuation, it is insufficient against cross-user flow swapping.
 
-Một thiết kế cần xác định rõ:
+A design must clearly define:
 
-1. Transaction được tạo bởi ai và gắn với tài khoản nào.
-2. Browser hoặc kênh nào có quyền tiếp tục transaction đó.
-3. Cách kiểm tra phản hồi nhà cung cấp theo giao thức đang dùng.
-4. Cách chặn replay, hết hạn và dùng lại transaction.
-5. Quyền hạn chế nào được cấp sau callback và bằng chứng nào còn thiếu.
+1. Who created the transaction and which account it is bound to.
+2. Which browser or channel is authorized to continue that transaction.
+3. How the provider response is verified under the protocol in use.
+4. How replay, expiration, and transaction reuse are blocked.
+5. What limited permissions are granted after the callback and what evidence is still missing.
 
-Nếu cần cookie cross-site cho tương quan, có thể dùng một cookie riêng, thời hạn ngắn, giá trị khó đoán và quyền chỉ phục vụ transaction đó:
+If a cross-site cookie is needed for correlation, a dedicated, short-lived, unpredictable cookie scoped only to that transaction may be used:
 
 ```http
 Set-Cookie: __Host-recovery-correlation=<transaction-binding>; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=180
 ```
 
-Ví dụ này không cấp quyền truy cập tài khoản và không thay cookie đăng nhập đầy đủ. Máy chủ phải ràng buộc cookie với transaction được lưu, xử lý phản hồi đúng giao thức và chỉ cấp bước tiếp theo sau khi tất cả điều kiện đạt.
+This example grants no account access and does not replace a full login cookie. The server must bind the cookie to the stored transaction, process the response according to the protocol, and only unlock the next step after all conditions succeed.
 
-Một số trình duyệt hoặc môi trường nhúng vẫn có thể chặn cookie cần thiết. Khi đó nên cung cấp đường tiếp tục được thiết kế ở top-level origin hoặc bắt đầu lại transaction an toàn; không tắt browser binding, chuyển quyền vào localStorage hoặc tin callback chỉ vì nó trả về qua HTTPS.
+Some browsers or embedded environments may still block the required cookie. In those cases, provide a designed continuation path on the top-level origin or safely restart the transaction; never disable browser binding, move permissions into localStorage, or trust a callback merely because it arrives over HTTPS.
 
-Khả năng `SameSite=None` hoạt động còn chịu chính sách cookie bên thứ ba của môi trường. Không thiết kế luồng khôi phục duy nhất dựa trên giả định mọi iframe hoặc webview đều giữ cookie này. [Nguồn: MDN Third-party cookies](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies).
+Whether `SameSite=None` works also depends on the environment's third-party cookie policy. Never build the sole recovery flow on the assumption that every iframe or webview preserves this cookie. [Source: MDN Third-party cookies](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies).
 
-## 10. Vòng đời cookie và hành vi khi thiếu cookie
+## 10. Cookie lifecycle and behavior when cookies are missing
 
-### 10.1. Chuyển bước không làm tăng quyền ngoài dự kiến
+### 10.1. Step transitions must not expand privileges unexpectedly
 
-Phiên trước khi xác minh, phiên đã xác minh hạn chế và session đăng nhập đầy đủ cần có ranh giới rõ ràng. Khi mức quyền thay đổi, có thể cần tạo định danh phiên mới hoặc xoay trạng thái liên quan theo thiết kế, thay vì giữ một định danh attacker đã biết từ giai đoạn đầu.
+Pre-verification sessions, limited verified sessions, and full login sessions require clear boundaries. When privilege levels change, a new session identifier may need to be generated or related state rotated by design, rather than keeping an identifier an attacker could have known from the initial stage.
 
-CSRF token cũng phải được ràng buộc với phiên hiện tại. Không vì xoay phiên mà chấp nhận token cũ vô thời hạn hoặc bỏ kiểm tra cho lần POST đầu tiên sau khi quay lại từ email.
+CSRF tokens must also be bound to the current session. Never accept old tokens indefinitely after session rotation or skip checking on the first POST after returning from email.
 
-### 10.2. Cookie vắng mặt không đồng nghĩa đã đăng xuất hay token sai
+### 10.2. Absent cookie does not mean logged out or invalid token
 
-Một request có thể thiếu cookie vì SameSite, hết hạn, bị người dùng xóa, bị chặn, sai Path hoặc khác host. Endpoint cần phản hồi theo trạng thái thực sự có thể xác định, không đoán rằng cookie thiếu nghĩa là người dùng đã vượt xác minh theo một cách khác.
+A request may lack a cookie due to SameSite, expiration, user deletion, blocking, wrong Path, or different host. Endpoints should respond based on the actual determinable state, never guessing that a missing cookie means the user passed verification in another way.
 
-Một trang tiếp nhận công khai có thể hiển thị hướng dẫn bắt đầu hoặc tiếp tục. Một endpoint hoàn tất nhạy cảm phải yêu cầu quyền thích hợp và từ chối khi không có. Hai loại endpoint không nên chia sẻ một fallback tự động cấp quyền.
+A public landing page can show instructions to start or continue. A sensitive completion endpoint must require appropriate authorization and reject when absent. The two endpoint types should not share a fallback that automatically grants permissions.
 
-Thông báo không cần lộ tên tài khoản, chi tiết bằng chứng hay cookie nào đang bảo vệ tầng nào. Có thể hướng dẫn mở trang khôi phục chính thức hoặc bắt đầu lại quy trình theo chính sách.
+Error messages do not need to disclose account names, evidence details, or which cookie protects which layer. They can instruct the user to open the official recovery page or restart the workflow per policy.
 
-### 10.3. Kết thúc quyền ở máy chủ và xóa cookie đúng phạm vi
+### 10.3. Terminating server-side authority and deleting cookies with the right scope
 
-Sau khi hoàn tất hoặc hủy, máy chủ kết thúc quyền khôi phục đã dùng và gửi chỉ thị xóa cookie:
+Upon completion or cancellation, the server terminates the used recovery authorization and sends a cookie deletion directive:
 
 ```http
 Set-Cookie: __Host-recovery=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0
 Cache-Control: no-store
 ```
 
-Tên, host/Domain và Path phải xác định đúng cookie cần xóa. SameSite không phải một thành phần tạo định danh cookie riêng, nhưng giữ cấu hình nhất quán giúp tránh nhầm giữa các phiên bản triển khai.
+Name, host/Domain, and Path must accurately identify the cookie to delete. SameSite does not form part of a cookie's distinct identity key, but keeping configuration consistent helps avoid confusion across deployment versions.
 
-Xóa cookie trên browser không đủ thu hồi một bản sao định danh đã bị lộ. Trạng thái phiên phía máy chủ, thời hạn, tính dùng một lần và việc vô hiệu hóa session cũ theo chính sách vẫn cần hoạt động độc lập.
+Deleting the cookie in the browser is not enough to revoke a leaked copy of the identifier. Server-side session state, expiration, single-use enforcement, and policy-driven invalidation of old sessions must still operate independently.
 
-### 10.4. Máy chủ không đọc được thuộc tính SameSite từ Cookie header
+### 10.4. The server cannot read the SameSite attribute from the Cookie header
 
-Request thông thường chỉ gửi các cặp tên và giá trị cookie, không gửi lại nguyên `SameSite`, `Secure` hay `HttpOnly`. Máy chủ phải biết chính sách từ cấu hình phát hành của mình, không trông chờ đọc một trường metadata SameSite trong request để quyết định cho phép.
+Normal requests only transmit cookie name-value pairs, not the original `SameSite`, `Secure`, or `HttpOnly` attributes. The server must know its policy from its own issuance configuration, rather than expecting to read a SameSite metadata field from incoming requests to make authorization decisions.
 
-Cần quản lý cả tầng ứng dụng và reverse proxy có thể sửa `Set-Cookie`. Một quy tắc proxy thêm `SameSite=None` cho mọi cookie có thể vô tình nới phiên khôi phục vốn được thiết kế Strict. Khi thay chính sách, cookie đang lưu trên client cần được cập nhật theo vòng đời triển khai, không tự biến đổi chỉ vì đổi một biến cấu hình trên server.
+Both the application layer and any reverse proxy capable of rewriting `Set-Cookie` must be managed. A proxy rule adding `SameSite=None` to every cookie can accidentally relax a recovery session designed to be Strict. When changing policies, cookies already stored on clients must be updated via deployment lifecycle handling—they do not transform automatically merely because a configuration variable changed on the server.
 
-## 11. Hai tình huống áp dụng
+## 11. Two application scenarios
 
-### Tình huống A: khôi phục mật khẩu bắt đầu từ email
+### Scenario A: password recovery started from email
 
-Sản phẩm cần người dùng mở liên kết top-level từ email rồi tiếp tục tại recovery origin. Nhóm chọn một cookie hạn chế Lax vì có yêu cầu tiếp tục luồng điều hướng này.
+The product requires users to open a top-level link from email and continue on the recovery origin. The team chooses a restricted Lax cookie because continuing this navigation flow requires it.
 
-GET chỉ hiển thị trang tiếp nhận hoặc trạng thái phù hợp. POST đặt mật khẩu yêu cầu phiên hợp lệ, CSRF token, nguồn được cho phép và bằng chứng còn hiệu lực. Token dùng một lần được tiêu thụ cùng thay đổi cần bảo vệ; cookie recovery kết thúc sau khi hoàn tất.
+GET only displays the landing page or appropriate state. The password-setting POST requires a valid session, CSRF token, allowed source, and still-valid evidence. The single-use token is consumed alongside the protected change; the recovery cookie is terminated after completion.
 
-Nếu attacker điều hướng nạn nhân tới một URL GET, Lax có thể gửi cookie nhưng GET không được phép đổi mật khẩu. Nếu attacker gửi form POST cross-site, lớp SameSite giúp chặn cookie trong ngữ cảnh đó; kiểm tra CSRF và quyền tại API vẫn tồn tại cho các đường còn lại.
+If an attacker navigates the victim to a GET URL, Lax may send the cookie, but GET is not permitted to change passwords. If an attacker submits a cross-site form POST, the SameSite layer helps block the cookie in that context; CSRF and authorization checks at the API remain in place for remaining paths.
 
-### Tình huống B: subdomain bị chiếm quyền trong cùng site
+### Scenario B: compromised subdomain on the same site
 
-Ứng dụng dùng Strict nhưng một host anh em cùng site bị chiếm. Attacker tìm cách gửi request tới recovery origin.
+The application uses Strict, but a sibling host on the same site is compromised. The attacker attempts to send requests to the recovery origin.
 
-Strict không loại request chỉ vì khác subdomain. Host-only và tiền tố `__Host-` bảo vệ một số khía cạnh phạm vi, cookie injection, nhưng không phải bộ lọc nguồn chính xác cho mọi request.
+Strict does not exclude requests solely because they come from a different subdomain. Host-only and the `__Host-` prefix protect certain scoping and cookie-injection aspects, but they are not an exact source filter for every request.
 
-Endpoint vẫn yêu cầu CSRF token ràng buộc phiên, áp dụng source policy theo origin và kiểm tra bước khôi phục được phép. Một request thiếu điều kiện không được làm thay MFA hoặc thêm passkey. Ví dụ này cho thấy giá trị của Strict phải được đánh giá cùng mô hình tin cậy giữa các host.
+The endpoint still requires a session-bound CSRF token, enforces an origin-based source policy, and verifies the permitted recovery step. A request missing any condition cannot alter MFA or add a passkey. This example shows that Strict's value must be evaluated alongside the trust model across hosts.
 
-## 12. Những quyết định cần được ghi rõ
+## 12. Decisions that must be explicitly documented
 
-| Câu hỏi | Nội dung chính sách cần có |
+| Question | Required policy content |
 | --- | --- |
-| Cookie nào cấp quyền gì? | Phân biệt session đầy đủ, recovery hạn chế và tương quan callback |
-| Luồng có bắt đầu từ email ngoài site không? | Hành vi request đầu tiên với Strict/Lax và điểm tiếp nhận |
-| Có cross-site POST callback không? | Giao thức, cookie tương quan riêng và cách ràng buộc transaction |
-| Có subdomain hoặc tenant không đáng tin không? | Ranh giới origin, host-only và biện pháp chống CSRF độc lập |
-| Endpoint GET làm gì? | Không thay credential, không tự cấp quyền vượt bằng chứng |
-| Cookie thiếu thì sao? | Hướng dẫn hoặc từ chối theo vai trò endpoint; không tự bỏ xác minh |
-| CORS và Fetch credentials được cấu hình thế nào? | Origin cụ thể, chế độ credentials và loại request thực sự hỗ trợ |
-| Khi hoàn tất hoặc thu hồi thì sao? | Kết thúc phiên máy chủ, xóa cookie đúng phạm vi và kiểm soát session |
+| Which cookie grants what authority? | Distinguish full session, restricted recovery, and callback correlation |
+| Does the flow start from cross-site email? | First-request behavior under Strict/Lax and the intake point |
+| Is there a cross-site POST callback? | Protocol, dedicated correlation cookie, and transaction binding method |
+| Are there untrusted subdomains or tenants? | Origin boundaries, host-only scope, and independent CSRF defenses |
+| What do GET endpoints do? | Never change credentials, never auto-grant permissions bypassing evidence |
+| What happens when cookies are missing? | Guidance or rejection per endpoint role; never skip verification |
+| How are CORS and Fetch credentials configured? | Specific origins, credentials mode, and actually supported request types |
+| What happens on completion or revocation? | Server-side session termination, properly scoped cookie deletion, and session controls |
 
-SameSite là cơ chế trình duyệt về việc gửi cookie, không phải toàn bộ chính sách khôi phục. Một thiết kế tốt chọn giá trị theo luồng thực tế và giữ nguyên ranh giới cấp quyền ngay cả khi cookie được gửi từ một ngữ cảnh ngoài dự kiến hoặc không được gửi trong một thao tác hợp lệ.
+SameSite is a browser mechanism governing cookie transmission, not an entire recovery policy. A sound design selects values based on real flows and maintains authorization boundaries even when cookies are sent from unexpected contexts or omitted during legitimate actions.
 
-Các định nghĩa và thuật toán cookie chi tiết có thể được đối chiếu trong tài liệu làm việc RFC6265bis; đây là Internet-Draft và cần đọc cùng hành vi của các môi trường trình duyệt mà sản phẩm hỗ trợ. [Nguồn: HTTP Working Group, Cookies: HTTP State Management Mechanism](https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html).
-
+Detailed cookie definitions and algorithms can be cross-referenced in the RFC6265bis working document; it is an Internet-Draft and should be read alongside the behavior of the browser environments the product supports. [Source: HTTP Working Group, Cookies: HTTP State Management Mechanism](https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html).

@@ -1,119 +1,119 @@
 # Data portability
 
-## 1. Từ quyền kiểm soát dữ liệu đến yêu cầu hệ thống
+## 1. From Data Control Rights to System Requirements
 
-Data portability là khả năng nhận dữ liệu trong định dạng có thể tái sử dụng và chuyển dữ liệu đó sang một hệ thống hoặc bên nhận khác trong phạm vi được xác định. Một chức năng tải báo cáo chỉ đáp ứng mục tiêu này nếu dữ liệu đúng phạm vi, có cấu trúc, giữ được ý nghĩa và có thể được hệ thống khác xử lý.
+Data portability is the ability to receive data in a reusable format and transmit it to another system or recipient within a defined scope. A report download satisfies this goal only if the data matches scope, is structured, preserves meaning, and can be processed by another system.
 
-Trong chương **Privacy requirement**, đây đồng thời là một yêu cầu sản phẩm và một vấn đề bảo vệ dữ liệu. Gói xuất thường tập hợp nhiều thông tin cá nhân vốn nằm rải rác ở các dịch vụ. Nếu cấp sai người, sai phạm vi hoặc sai đích, chức năng phục vụ người dùng có thể trở thành đường lấy dữ liệu hàng loạt.
+In the **Privacy requirement** chapter, this is simultaneously a product requirement and a data-protection problem. Export packages typically aggregate diverse personal information scattered across services. If delivered to the wrong person, scope, or destination, a user empowerment feature becomes a bulk exfiltration vector.
 
-Thiết kế cần chuyển mục tiêu “người dùng có thể mang dữ liệu đi” thành câu trả lời kiểm chứng được:
+Design must turn "users can take their data elsewhere" into verifiable answers:
 
-- Ai được yêu cầu, cho chủ thể nào và theo phạm vi nào?
-- Những dữ liệu nào được đưa vào, loại trừ hoặc xử lý riêng?
-- Định dạng có giữ kiểu dữ liệu, quan hệ và ý nghĩa để tái sử dụng không?
-- Dữ liệu được chốt tại thời điểm nào và cách phát hiện thiếu phần ra sao?
-- Ai được tải hoặc nhận trực tiếp, trong bao lâu và với cách xác minh nào?
-- Làm sao chứng minh đã hoàn thành mà không làm lộ thêm dữ liệu trong log, thông báo hoặc tệp tạm?
+- Who may request, for which subject, and within what scope?
+- Which data is included, excluded, or handled specially?
+- Does the format preserve types, relations, and semantics for reuse?
+- At what cutoff point is data frozen, and how are missing parts detected?
+- Who may download or receive directly, for how long, and under what verification?
+- How do we prove completion without leaking extra data into logs, notices, or temp files?
 
-Bài học dùng nền tảng học trực tuyến nhiều tenant làm ví dụ. Người học muốn nhận hồ sơ, danh sách học và các dữ liệu hoạt động thuộc phạm vi đã duyệt để sử dụng ở dịch vụ khác. Các mã, thời hạn và ngưỡng kỹ thuật trong bài là ví dụ thiết kế, không phải chuẩn bắt buộc cho mọi tổ chức.
+This lesson uses a multi-tenant online learning platform as an example. Learners want their profile, saved course lists, and activity data within approved scope for use in another service. IDs, timeframes, and thresholds here are design examples, not mandatory standards for every organization.
 
-## 2. Xác định phạm vi trước khi thiết kế nút Export
+## 2. Defining Scope Before Designing the Export Button
 
-### 2.1. Phân biệt các nhu cầu gần nhau
+### 2.1. Distinguishing Related Needs
 
-| Nhu cầu | Mục đích | Điều không được suy ra |
-|---|---|---|
-| Truy cập dữ liệu cá nhân | Cho cá nhân biết dữ liệu đang được xử lý và thông tin liên quan theo phạm vi áp dụng | Không mặc định cùng tập dữ liệu và định dạng với portability |
-| Data portability | Nhận và chuyển dữ liệu đủ điều kiện trong dạng tái sử dụng | Không có nghĩa được nhận toàn bộ cơ sở dữ liệu hoặc bí mật hệ thống |
-| Backup tài khoản | Tạo bản dùng để khôi phục trạng thái theo thiết kế | Định dạng riêng của nhà cung cấp chưa chắc dùng được ở hệ thống khác |
-| Export báo cáo | Phục vụ một tác vụ xem hoặc phân tích cụ thể | PDF tổng hợp không tự đáp ứng việc tái sử dụng dữ liệu chi tiết |
-| Xóa hoặc đóng tài khoản | Kết thúc sử dụng và xử lý vòng đời dữ liệu | Tạo hoặc tải gói portability không tự thực hiện xóa |
-| Chia sẻ dữ liệu liên tục | Cho bên nhận truy cập theo thời gian | Yêu cầu xuất một lần không tự cấp quyền tích hợp vô thời hạn |
+| Need | Purpose | What Must Not Be Inferred |
+| --- | --- | --- |
+| Data subject access | Inform individual of processed data and related info per scope | Does not default to identical dataset and format as portability |
+| Data portability | Receive and transfer eligible data in reusable form | Does not mean receiving entire databases or system secrets |
+| Account backup | Create a snapshot to restore state per design | Vendor-proprietary format may not work elsewhere |
+| Report export | Serve a specific viewing or analysis task | Summary PDFs do not satisfy granular data reuse |
+| Deletion or closure | End usage and manage data lifecycle | Generating or downloading a portability package does not execute deletion |
+| Continuous data sharing | Grant ongoing recipient access over time | One-off export requests do not authorize perpetual integration access |
 
-Cần cho người dùng hiểu họ đang thực hiện thao tác nào. Không gắn nút “chuyển dữ liệu” với việc tự đóng tài khoản, hoặc coi nó là consent cho mục đích tiếp thị ở bên nhận.
+Make sure users understand which operation they are triggering. Never couple a "transfer data" button to account closure, or treat it as consent for marketing at the recipient.
 
-### 2.2. Ví dụ pháp lý phải có điều kiện áp dụng
+### 2.2. Legal Examples Carry Application Conditions
 
-Trong phạm vi GDPR, Điều 20 quy định quyền nhận dữ liệu cá nhân liên quan đến chủ thể mà họ đã cung cấp, ở dạng có cấu trúc, thông dụng và máy đọc được, với các điều kiện như xử lý tự động và căn cứ consent hoặc hợp đồng được nêu trong điều khoản. Điều này cũng đề cập chuyển trực tiếp khi khả thi về kỹ thuật và bảo vệ quyền của người khác. [GDPR, Điều 20 trên EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679)
+Under GDPR, Article 20 sets out the right to receive personal data concerning a subject that they provided, in a structured, commonly used, and machine-readable format, subject to conditions such as automated processing and consent or contract bases specified in the article. It also covers direct transmission where technically feasible while protecting others' rights. [GDPR, Article 20 on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679)
 
-Không suy ra rằng mọi dữ liệu của mọi dịch vụ tiếng Việt đều thuộc quyền này. Dự án phải xác định chế độ áp dụng, loại yêu cầu và phạm vi nghĩa vụ. Sản phẩm cũng có thể cung cấp khả năng chuyển dữ liệu rộng hơn phạm vi pháp lý tối thiểu bằng quyết định riêng, nhưng vẫn phải kiểm soát quyền và dữ liệu của người khác.
+Do not assume every service or dataset falls under this exact right. Projects must determine applicable regimes, request types, and obligation scopes. Products may also offer portability broader than statutory minimums by explicit decision, yet still must govern permissions and third-party data.
 
-Không dùng một quy tắc của portability để tự động từ chối phần dữ liệu có thể thuộc một yêu cầu truy cập khác. Nếu người dùng gửi yêu cầu hỗn hợp, cần phân loại và xử lý rõ từng phần.
+Never use a portability exclusion rule to reject data belonging to a separate subject access request. For mixed requests, classify and process each part explicitly.
 
-### 2.3. Dữ liệu được cung cấp không chỉ là ô người dùng nhập
+### 2.3. Provided Data Is Not Only Typed Input Fields
 
-Hướng dẫn WP242 rev.01 giải thích phạm vi dữ liệu được cung cấp có thể bao gồm dữ liệu quan sát từ hoạt động của chủ thể, đồng thời phân biệt với dữ liệu do tổ chức suy luận hoặc tạo ra từ phân tích. Vì vậy, không nên thiết kế quy tắc máy móc “chỉ xuất trường nhập tay”. [WP29: Guidelines on the right to data portability, WP242 rev.01](https://www.cnil.fr/sites/default/files/atoms/files/wp242_rev01_en-data-portability.pdf)
+WP242 rev.01 explains that "provided" data can encompass data observed from a subject's activity, while distinguishing data inferred or derived by the organization via analytics. Thus, avoid mechanical rules like "export only manually typed fields." [WP29: Guidelines on the right to data portability, WP242 rev.01](https://www.cnil.fr/sites/default/files/atoms/files/wp242_rev01_en-data-portability.pdf)
 
-Đội phụ trách cần quyết định phạm vi theo hoạt động và chế độ áp dụng. Nhãn trong cơ sở dữ liệu như `generated`, `event` hoặc `profile` không tự quyết định một trường có được xuất hay không.
+Accountable teams decide scope by activity and applicable regime. Database tags like `generated`, `event`, or `profile` do not determine eligibility by themselves.
 
-## 3. Lập bản đồ dữ liệu và quy tắc chọn phạm vi
+## 3. Data Mapping and Scoping Rules
 
-### 3.1. Bảng quyết định theo nhóm dữ liệu
+### 3.1. Decision Table by Data Category
 
-| Nhóm dữ liệu ví dụ | Nguồn | Quyết định cần làm rõ | Điều kiện bảo vệ |
-|---|---|---|---|
-| Hồ sơ người học tự khai | Dịch vụ tài khoản | Trường nào thuộc phạm vi và phiên bản nào được lấy | Chỉ đúng chủ thể; không kèm bí mật xác thực |
-| Danh sách khóa học đã lưu | Dịch vụ danh sách học | Có xuất thứ tự, ngày thêm và nhãn tự đặt không? | Giữ liên kết và kiểu dữ liệu để tái sử dụng |
-| Lịch sử hoạt động quan sát | Dịch vụ sự kiện | Những sự kiện nào thuộc phạm vi đã duyệt? | Không bỏ mặc định chỉ vì không nhập tay; không kèm dữ liệu người khác |
-| Điểm hoặc hồ sơ do hệ thống suy luận | Dịch vụ phân tích | Phân loại riêng theo yêu cầu áp dụng | Không tự suy ra phải xuất hoặc phải từ chối chỉ từ tên trường |
-| Tin nhắn, thảo luận có nhiều người | Dịch vụ cộng tác | Phần nào liên quan chủ thể và phần nào ảnh hưởng người khác? | Đánh giá từng loại, xử lý phần cần bảo vệ và giữ ý nghĩa hợp lệ |
-| Nội dung khóa học có quyền sở hữu riêng | Kho nội dung | Phân biệt dữ liệu cá nhân với tài sản nội dung | Không xuất toàn bộ nội dung chỉ vì có liên kết trong lịch sử học |
-| Token, khóa API, password hash | Hệ thống xác thực | Loại khỏi gói portability của ví dụ | Không tái sử dụng bí mật như dữ liệu chuyển dịch |
-| Audit và dữ liệu an ninh nội bộ | Hệ thống giám sát | Đánh giá riêng, không tự đưa cả kho vào gói | Tránh lộ người khác và thông tin có thể phá cơ chế bảo vệ |
+| Example Data Category | Source | Decisions to Clarify | Protection Conditions |
+| --- | --- | --- | --- |
+| Self-declared learner profile | Account service | Which fields and versions are in scope? | Exact subject only; omit auth secrets |
+| Saved course lists | Learning list service | Export order, added dates, and custom tags? | Preserve links and types for reuse |
+| Observed activity history | Event service | Which events belong to approved scope? | Do not drop merely for being non-manual; exclude others' data |
+| Inferred scores or profiles | Analytics service | Classify separately per applicable requirements | Never infer export or refusal solely from column names |
+| Multi-party messages, threads | Collaboration service | Which parts concern subject vs. affect others? | Assess per type, redact/transform safely, preserve valid meaning |
+| Proprietary course content | Content store | Distinguish personal data from IP content assets | Do not export full courseware solely due to enrollment links |
+| Tokens, API keys, password hashes | Auth system | Exclude from portability package in example | Never reuse credentials as portable user data |
+| Audits and internal security logs | Monitoring system | Evaluate separately; never dump entire store blindly | Prevent exposing others or weakening security controls |
 
-Mỗi dòng cần người chịu trách nhiệm, căn cứ quyết định, điểm truy xuất và kiểm thử. Đặc tả nên dùng mã trường hoặc hợp đồng dữ liệu cụ thể, thay vì yêu cầu “xuất mọi thông tin liên quan” mà không có danh mục.
+Each row needs an owner, decision basis, retrieval point, and tests. Specifications should reference exact field IDs or data contracts rather than saying "export all relevant info" without a catalog.
 
-### 3.2. Nhận diện đúng chủ thể và tenant
+### 3.2. Resolving Subject and Tenant Accurately
 
-Một người có thể học trong nhiều tổ chức, dùng nhiều địa chỉ liên hệ hoặc có nhiều tài khoản được liên kết. Phải xác định quyền yêu cầu cho từng phạm vi, thay vì dùng email làm khóa duy nhất hoặc tìm mọi bản ghi chứa chuỗi tên người dùng.
+Someone may study across multiple organizations, use multiple contact addresses, or hold linked accounts. Verify request eligibility per scope rather than querying by email alone or matching name substrings.
 
-`tenantId` và `subjectRef` cần được giải quyết từ ngữ cảnh, quan hệ đã xác minh và quy tắc của yêu cầu. Client có thể đề nghị phạm vi nhưng không tự quyết định tenant hoặc danh tính mà worker sẽ xuất.
+`tenantId` and `subjectRef` resolve from context, verified relationships, and request rules. Clients may suggest scope yet never unilaterally dictate which tenant or identity the worker exports.
 
-Không dùng quyền quản trị tenant để mặc định xuất gói cá nhân thay mọi thành viên. Nếu có đại diện được ủy quyền, cần xác định chủ thể dữ liệu, người thao tác, bằng chứng thẩm quyền, phạm vi và hạn hiệu lực riêng.
+Never use tenant admin rights to export personal packages on behalf of every member by default. Where authorized representatives exist, verify subject, actor, authority proof, scope, and expiration independently.
 
-### 3.3. Bảo vệ quyền của người khác mà không bỏ qua toàn bộ yêu cầu
+### 3.3. Protecting Others' Rights Without Rejecting Whole Requests
 
-Một hội thoại có dữ liệu của nhiều người không nên được xử lý bằng hai cực đoan: xuất nguyên mọi thông tin hoặc từ chối toàn bộ chỉ vì có bên thứ ba.
+Multi-party threads should not swing between two extremes: dumping all raw data or denying everything due to third-party presence.
 
-Đặc tả cần quy tắc có thể giải thích: chọn phần liên quan, loại thông tin không cần thiết, thay tham chiếu khi phù hợp và chuyển phần cần đánh giá sang quy trình riêng. Những biến đổi này phải giữ được ý nghĩa cần thiết và không tạo kết luận sai về dữ liệu nguồn.
+Specify explainable rules: select relevant parts, strip unnecessary details, substitute references where suitable, and route edge cases to dedicated review. Transformations must preserve essential meaning without distorting source facts.
 
-Nếu không thể xuất một phần, cần ghi phạm vi chưa cung cấp và lý do theo quy trình áp dụng. Không âm thầm bỏ dữ liệu rồi vẫn thông báo “đầy đủ”.
+When parts cannot be exported, document omitted scope and rationale per workflow. Never drop data silently while reporting "complete."
 
-## 4. Mô hình đe dọa cho luồng portability
+## 4. Threat Model for Portability Flows
 
-| Mã rủi ro | Kịch bản | Yêu cầu cần phát sinh |
-|---|---|---|
-| R-PORT-01 | Chiếm phiên rồi yêu cầu toàn bộ dữ liệu | Xác minh theo rủi ro, thông báo phù hợp và kiểm tra quyền tại các mốc quan trọng |
-| R-PORT-02 | Sửa mã job để lấy gói người khác hoặc tenant khác | Phân quyền theo đối tượng cho tạo, trạng thái, hủy và tải |
-| R-PORT-03 | URL tải bị lộ trong email, log hoặc bên trung gian | Giao nhận có kiểm soát, hạn dùng, bảo vệ token và kho không công khai |
-| R-PORT-04 | Worker dùng quyền rộng, truy vấn thiếu điều kiện phạm vi | Kế hoạch xuất đã duyệt, bộ lọc phía server và kiểm tra dữ liệu ngoài phạm vi |
-| R-PORT-05 | Dữ liệu xuất thiếu phần hoặc không cùng mốc | Manifest, điểm chốt dữ liệu và điều kiện hoàn tất rõ ràng |
-| R-PORT-06 | Client nhập URL nhận trỏ vào mạng nội bộ | Kiểm soát đích chuyển và đường mạng ra, phòng SSRF |
-| R-PORT-07 | Tệp xuất kích hoạt nội dung hoặc công thức ở bên nhận | Định dạng và cơ chế biểu diễn dữ liệu không thực thi ngoài ý muốn |
-| R-PORT-08 | Tệp tạm tồn tại lâu hoặc restore làm sống lại gói hết hạn | Retention riêng, dọn bản dẫn xuất và đối soát trạng thái sau phục hồi |
-| R-PORT-09 | Retry chuyển tạo bản lặp hoặc báo thành công sai | Định danh lần chuyển, idempotency, biên nhận và trạng thái không chắc chắn |
+| Risk ID | Scenario | Resulting Requirement |
+| --- | --- | --- |
+| R-PORT-01 | Hijacked session requests full data export | Risk-based verification, appropriate alerts, and checks at key milestones |
+| R-PORT-02 | Tamper with job ID to steal another user's or tenant's package | Object-level authorization on create, status, cancel, and download |
+| R-PORT-03 | Download URL leaks via email, logs, or intermediaries | Controlled delivery, expiry, token protection, and non-public storage |
+| R-PORT-04 | Over-privileged worker queries without scope filters | Approved export plan, server-side filters, and out-of-scope checks |
+| R-PORT-05 | Export misses sources or spans inconsistent timestamps | Manifest, data cutoff, and clear completion criteria |
+| R-PORT-06 | Client enters destination URL targeting internal network | Destination validation and egress controls preventing SSRF |
+| R-PORT-07 | Exported file triggers formulas or active content at recipient | Safe formats and data encoding preventing unintended execution |
+| R-PORT-08 | Temp files linger or restores revive expired packages | Dedicated retention, derivative cleanup, and post-restore reconciliation |
+| R-PORT-09 | Transfer retries create duplicates or falsely report success | Transfer IDs, idempotency, receipts, and unknown-delivery states |
 
 ```mermaid
 flowchart LR
-    U[Người yêu cầu] --> A[API xác minh và phân quyền]
-    A --> Q[(Yêu cầu và kế hoạch xuất)]
-    Q --> W[Worker giới hạn phạm vi]
-    S[(Các nguồn dữ liệu)] --> W
-    W --> V[Kiểm tra schema, phạm vi và độ đầy đủ]
-    V --> B[(Kho gói xuất riêng tư)]
-    B --> G[Cổng tải có xác thực]
+    U[Requester] --> A[Verify and authorize API]
+    A --> Q[(Request and export plan)]
+    Q --> W[Scope-limited worker]
+    S[(Data sources)] --> W
+    W --> V[Schema, scope, and completeness checks]
+    V --> B[(Private package store)]
+    B --> G[Authenticated download portal]
     G --> U
-    B --> T[Bộ chuyển tới đích đã xác minh]
-    T --> R[Bên nhận]
+    B --> T[Transfer engine to verified destination]
+    T --> R[Recipient]
 ```
 
-Đường tới người dùng và đường tới bên nhận trực tiếp có các ranh giới khác nhau. Một URL tải an toàn không thay thế kiểm tra đích chuyển, và TLS không tự chứng minh bên nhận đúng là bên người dùng muốn chọn.
+The user download path and direct-transfer path carry different trust boundaries. A secure download URL does not substitute for destination checks, and TLS alone does not prove the endpoint belongs to the user's intended recipient.
 
-## 5. Đặc tả gói dữ liệu có thể tái sử dụng
+## 5. Specifying Reusable Data Packages
 
-### 5.1. Định dạng phải có hợp đồng dữ liệu
+### 5.1. Formats Must Carry Data Contracts
 
-Trong ví dụ, gói có thể gồm các thành phần sau. Đây là cấu trúc minh họa trong tài liệu, không phải yêu cầu tạo thêm tệp tại workspace:
+In the example, packages contain the components below. This is an illustrative layout in documentation, not an instruction to create workspace files:
 
 ```text
 manifest.json
@@ -124,18 +124,18 @@ attachments/
 schema/
 ```
 
-JSON hoặc CSV chỉ là tên định dạng. Cần đặc tả thêm:
+"JSON" or "CSV" are merely format names. Specify further:
 
-- Encoding, quy tắc newline, phân tách bản ghi và phiên bản schema.
-- Kiểu định danh: dùng chuỗi nếu cần giữ số 0 đầu hoặc tránh mất độ chính xác.
-- Ý nghĩa thời gian, múi giờ, đơn vị đo, giá trị enum và quy tắc null.
-- Quan hệ giữa bản ghi và tệp đính kèm, cách biểu diễn đối tượng không có trong gói.
-- Phạm vi dữ liệu, thời điểm chốt và những biến đổi đã áp dụng.
-- Cách phân trang hoặc chia phần mà không trùng, thiếu hay mất thứ tự cần thiết.
+- Encoding, newline conventions, record delimiters, and schema versions.
+- Identifier types: use strings to preserve leading zeros and avoid precision loss.
+- Timestamp semantics, timezones, units, enum values, and null rules.
+- Links between records and attachments, plus representing omitted objects.
+- Data scope, cutoff timestamps, and applied transformations.
+- Pagination or chunking without duplicates, gaps, or lost required ordering.
 
-Không chỉ cung cấp ảnh chụp màn hình hoặc PDF khi yêu cầu là nhận dữ liệu máy có thể tái sử dụng. Tài liệu hướng dẫn đọc có thể đi kèm nhưng không thay hợp đồng dữ liệu.
+Do not provide screenshots or PDFs alone when machine-reusable data is required. Readable guides may accompany packages yet never substitute for the data contract.
 
-### 5.2. Manifest minh họa
+### 5.2. Illustrative Manifest
 
 ```json
 {
@@ -162,70 +162,70 @@ Không chỉ cung cấp ảnh chụp màn hình hoặc PDF khi yêu cầu là nh
 }
 ```
 
-Các giá trị là fixture tổng hợp. Chuỗi digest là chỗ biểu diễn trong ví dụ, không phải checksum hợp lệ. Gói thực tế phải có đủ mục cho từng thành phần được phát hành.
+Values are synthetic fixtures. The digest string is an example placeholder, not a valid checksum. Real packages must include entries for every released file.
 
-Manifest cũng là dữ liệu cần bảo vệ: nó có thể cho biết chủ thể có những nhóm dữ liệu nào. Không công khai manifest trong khi chỉ bảo vệ tệp nội dung.
+The manifest itself requires protection: it reveals which data categories the subject holds. Never leave manifests public while securing only payload files.
 
-### 5.3. Toàn vẹn không đồng nghĩa đầy đủ hoặc đúng người
+### 5.3. Integrity Does Not Equal Completeness or Right Subject
 
-Digest giúp phát hiện nội dung khác với giá trị tham chiếu. Nếu cả tệp và manifest đều bị sửa, đối chiếu giữa chúng không tự chứng minh nguồn gốc. Khi cần thuộc tính này, phải có điểm tin cậy như cơ chế chữ ký và quản lý khóa phù hợp.
+Digests detect modifications relative to reference values. If both files and manifest are altered, checking them against each other proves no provenance. Where provenance is required, establish a trust anchor such as signing and proper key management.
 
-Dù digest đúng, gói vẫn có thể thiếu một nguồn hoặc chứa nhầm tenant. Cần kiểm tra phạm vi và độ đầy đủ riêng. Định dạng chỉ có thể gọi là hữu dụng khi một bộ đọc độc lập hiểu được dữ liệu theo schema mà không cần logic bí mật của hệ thống nguồn.
+Even with valid digests, a package can still omit a source or include the wrong tenant. Check scope and completeness independently. A format is truly portable only when an independent reader parses it via published schemas without proprietary source logic.
 
-### 5.4. Tránh tự làm biến dạng dữ liệu để có tệp dễ mở
+### 5.4. Avoid Corrupting Data Just for Spreadsheet Convenience
 
-CSV chứa dữ liệu người dùng có thể bị phần mềm bảng tính diễn giải thành công thức. OWASP lưu ý rủi ro CSV Injection và các khác biệt theo ứng dụng; việc chỉ đặt trường trong dấu ngoặc kép không tạo bảo đảm chung. [OWASP: CSV Injection](https://community.owasp.org/attacks/CSV_Injection)
+CSVs holding user inputs can be interpreted as formulas by spreadsheet tools. OWASP documents CSV Injection risks and application differences; quoting fields alone creates no universal safeguard. [OWASP: CSV Injection](https://community.owasp.org/attacks/CSV_Injection)
 
-Một lựa chọn thiết kế là dùng JSON có kiểu dữ liệu được mô tả làm bản máy đọc chính, đồng thời cung cấp bản xem bảng tính với profile bảo vệ riêng nếu cần. Phải công bố biến đổi và kiểm tra với ứng dụng đích đã xác định; không âm thầm thêm ký tự vào dữ liệu gốc rồi tuyên bố không có thay đổi.
+One design option uses typed JSON as the primary machine-readable artifact, alongside a spreadsheet view carrying a separate protective profile if needed. Disclose transformations and test against target applications; never silently prepend characters to primary data and claim zero changes.
 
-Tệp đính kèm cũng cần loại nội dung, tên an toàn và đường dẫn tương đối được kiểm soát. Không biến tên do người dùng nhập thành đường dẫn hệ thống hoặc lệnh thực thi.
+Attachments also need safe content types, sanitized filenames, and controlled relative paths. Never let user-supplied filenames become OS paths or executable commands.
 
-## 6. Thiết kế luồng xuất và điều kiện hoàn thành
+## 6. Export Flow Design and Completion Conditions
 
-### 6.1. Các mốc cần phân quyền và kiểm tra
+### 6.1. Milestones Requiring Authorization and Verification
 
-1. **Tiếp nhận:** ghi yêu cầu, loại yêu cầu và phạm vi mong muốn; chưa coi đó là quyền xuất mọi dữ liệu.
-2. **Xác minh:** xác định chủ thể và thẩm quyền đại diện nếu có bằng phương pháp phù hợp rủi ro.
-3. **Lập kế hoạch:** chốt profile dữ liệu, nguồn, điểm chốt, quy tắc bên thứ ba và hình thức giao nhận.
-4. **Tạo gói:** worker đọc dữ liệu trong phạm vi, tạo đầu ra tại vùng không thể tải công khai.
-5. **Kiểm chứng:** kiểm tra schema, trường bị cấm, tenant, thành phần bắt buộc, quan hệ và manifest.
-6. **Phát hành:** chỉ đánh dấu sẵn sàng khi gói hợp lệ và yêu cầu vẫn được phép thực hiện.
-7. **Giao nhận:** kiểm tra quyền tải hoặc thẩm quyền chuyển, ghi bằng chứng đúng mức.
-8. **Hết hạn và dọn:** chặn truy cập rồi xử lý bản dẫn xuất theo vòng đời đã định.
+1. **Intake:** log request, type, and requested scope; do not treat this as permission to export everything yet.
+2. **Verification:** verify subject and representative authority using risk-appropriate methods.
+3. **Planning:** lock data profile, sources, cutoff points, third-party rules, and delivery mode.
+4. **Build:** worker reads in-scope data and writes output to a non-public staging area.
+5. **Validation:** verify schema, forbidden fields, tenant, required components, relations, and manifest.
+6. **Publication:** mark ready only if valid and request remains permitted.
+7. **Delivery:** verify download permissions or transfer authority, logging minimal evidence.
+8. **Expiry and cleanup:** block access and dispose of derivative files per defined lifecycle.
 
-Worker có quyền đọc nhiều nguồn không được tự mở rộng kế hoạch. Trạng thái job và API hủy cũng chứa thông tin nhạy cảm và phải có kiểm tra quyền theo đối tượng.
+A worker granted multi-source read rights must not expand its own plan. Job status and cancellation endpoints also carry sensitive metadata and require object-level authorization.
 
-### 6.2. Trạng thái phải phản ánh mức bằng chứng
+### 6.2. Statuses Must Reflect Evidence Levels
 
-| Trạng thái ví dụ | Ý nghĩa |
-|---|---|
-| `REQUESTED` | Đã tiếp nhận, có thể còn chờ xác minh |
-| `QUEUED` | Đã đủ điều kiện vào hàng đợi theo kế hoạch |
-| `BUILDING` | Đang tạo gói ở vùng nội bộ |
-| `VALIDATING` | Đang kiểm tra, chưa cho phép tải |
-| `READY` | Gói đầy đủ theo profile và có thể giao cho đúng chủ thể |
-| `TRANSFERRING` | Đang chuyển tới đích đã được xác minh |
-| `DELIVERED` | Đạt điều kiện giao nhận cụ thể đã định, không có nghĩa đã nhập thành công |
-| `DELIVERY_UNKNOWN` | Chưa xác định bên nhận đã chấp nhận hay chưa sau lỗi kết nối |
-| `EXPIRED` | Không được bắt đầu tải hoặc chuyển mới |
-| `CANCELLED` | Đã hủy phần việc còn có thể ngăn chặn |
-| `FAILED` | Không đạt điều kiện tạo hoặc giao gói; cần xử lý lỗi rõ ràng |
+| Example Status | Meaning |
+| --- | --- |
+| `REQUESTED` | Received, possibly awaiting verification |
+| `QUEUED` | Eligible and queued per plan |
+| `BUILDING` | Generating package internally |
+| `VALIDATING` | Under inspection, not yet downloadable |
+| `READY` | Complete per profile and deliverable to right subject |
+| `TRANSFERRING` | Sending to verified destination |
+| `DELIVERED` | Met specific contracted delivery condition; does not prove successful import |
+| `DELIVERY_UNKNOWN` | Unclear whether recipient accepted after connection fault |
+| `EXPIRED` | New downloads or transfers forbidden |
+| `CANCELLED` | Preventable remaining work halted |
+| `FAILED` | Failed build or delivery conditions; requires explicit error handling |
 
-Không đánh dấu `READY` khi chỉ một vài nguồn đã xong. Nếu sản phẩm hỗ trợ gói một phần, phải có profile, trạng thái và giải thích riêng; không phát hành âm thầm dưới nhãn đầy đủ.
+Never mark `READY` when only a subset of sources finished. If partial packages are supported, define a separate profile, status, and explanation; never release silently labeled complete.
 
-`DELIVERED` phải được định nghĩa theo kênh. Hoàn tất ghi dữ liệu vào một kết nối HTTP không chứng minh người dùng đã mở, xác minh hoặc nhập được gói. Với bên nhận trực tiếp, một phản hồi chấp nhận giao nhận cũng chưa chứng minh dữ liệu đã được sử dụng đúng.
+`DELIVERED` must be defined per channel. Finishing writes to an HTTP socket does not prove the user opened, verified, or imported the package. For direct transfers, an acceptance response also does not prove downstream correct usage.
 
-### 6.3. Chốt dữ liệu và xử lý thay đổi đồng thời
+### 6.3. Data Cutoffs and Concurrent Mutations
 
-Một job chạy 30 phút có thể gặp dữ liệu thay đổi trong lúc phân trang. Nếu mỗi trang dùng trạng thái mới nhất không có quy tắc ổn định, bản ghi có thể bị lặp, thiếu hoặc quan hệ không nhất quán.
+A 30-minute job may encounter mutations mid-pagination. Reading live latest state per page without stability rules risks duplicates, gaps, or broken relations.
 
-Cần định nghĩa profile nhất quán: snapshot được hỗ trợ, vị trí log, watermark phối hợp hoặc mốc riêng theo từng nguồn được giải thích. Chỉ ghi `asOf` không tự tạo ra snapshot nhất quán giữa nhiều dịch vụ.
+Define a consistency profile: supported snapshots, log positions, coordinated watermarks, or per-source cutoffs explained clearly. Stamping `asOf` alone does not manufacture a cross-service consistent snapshot.
 
-Nếu hợp đồng yêu cầu một điểm chốt phối hợp, các nguồn phải đáp ứng cách chốt và kiểm chứng tương ứng. Nếu chỉ bảo đảm mốc theo nguồn, manifest phải nêu đúng đặc tính đó; không ghi “toàn bộ dữ liệu tại cùng thời điểm” khi thực tế không đạt.
+If contracts demand a coordinated cut, sources must support that mechanism and verify it. If only per-source cutoffs are guaranteed, state that accurately in the manifest; never claim "all data at a single point in time" when untrue.
 
-Xóa hoặc hạn chế dữ liệu trong lúc job chạy cần chính sách xử lý riêng. Trước phát hành, phải kiểm tra lại yêu cầu và các thay đổi có thể làm gói không còn được phép cung cấp. Không dùng snapshot cũ như lý do bỏ qua một quyết định hạn chế đã có hiệu lực.
+Deletions or processing restrictions arising mid-job require explicit handling. Prior to publication, re-check request validity and changes that might bar release. Never treat an old snapshot as license to bypass an active restriction decision.
 
-### 6.4. Pseudocode cho worker
+### 6.4. Worker Pseudocode
 
 ```text
 function buildPortabilityPackage(jobId):
@@ -254,169 +254,169 @@ function buildPortabilityPackage(jobId):
     publishReadyIfJobStillEligible(job, packageRef)
 ```
 
-`publishReadyIfJobStillEligible` phải xử lý cạnh tranh với hủy, hết hạn hoặc thay đổi quyền. Một lần đọc trạng thái trước đó không đủ bảo đảm job vẫn hợp lệ khi công bố.
+`publishReadyIfJobStillEligible` must handle races with cancellation, expiration, or permission changes. Reading status earlier does not guarantee eligibility at publication time.
 
-Nếu công bố thất bại, gói còn trong kho vẫn phải không truy cập được từ bên ngoài và được dọn theo vòng đời. Không trả đường dẫn staging hoặc chi tiết truy vấn nguồn trong thông báo lỗi.
+If publication fails, files in storage remain externally inaccessible and enter lifecycle cleanup. Never return staging paths or source query details in error messages.
 
-## 7. Xác minh người yêu cầu và giao gói an toàn
+## 7. Requester Verification and Secure Delivery
 
-### 7.1. Xác minh theo rủi ro và có đường xử lý ngoại lệ
+### 7.1. Risk-Based Verification and Exception Paths
 
-Gói chứa nhiều dữ liệu hơn một màn hình thông thường nên có thể cần xác thực lại hoặc bước xác minh bổ sung phù hợp. Phương pháp phải gắn với chủ thể và loại dữ liệu, không mặc định yêu cầu tải thêm giấy tờ cho mọi trường hợp.
+Packages hold more data than routine screens, justifying step-up auth or extra checks. Methods must suit subject and data sensitivity, avoiding mandatory ID uploads for all cases.
 
-Tài khoản đã khóa hoặc không đăng nhập được không tự giải quyết câu hỏi cá nhân có quyền yêu cầu hay không. Cần đường xử lý được kiểm soát cho việc xác minh và tiếp nhận ngoài luồng tự phục vụ, tránh vừa gây cản trở không cần thiết vừa bỏ qua kiểm tra danh tính.
+Locked or inaccessible accounts do not negate an individual's eligibility to request data. Provide controlled intake and verification outside self-service login—balancing low friction against identity assurance.
 
-Không gửi nguyên gói tới một email mới chỉ vì người gọi nhập địa chỉ đó. Thay địa chỉ nhận hoặc đổi bên nhận là thay đổi có rủi ro, cần kiểm tra thẩm quyền và có thể yêu cầu xác nhận lại theo chính sách.
+Never dispatch packages to a newly typed email solely because the caller entered it. Changing delivery addresses or recipients is high-risk, requiring authority checks and potentially re-confirmation per policy.
 
-### 7.2. Kiểm tra quyền ở mọi đối tượng và thời điểm quan trọng
+### 7.2. Authorization Across Every Object and Milestone
 
-Phải kiểm tra quyền khi tạo, xem trạng thái, hủy, lấy manifest, tải từng phần và yêu cầu chuyển trực tiếp. Mã job khó đoán chỉ giảm khả năng tìm ra mã, không thay thế kiểm tra quyền.
+Enforce permissions on creation, status checks, cancellation, manifest reads, chunked downloads, and direct transfers. Unguessable job IDs reduce enumeration yet never replace authorization.
 
-Với job chạy nền, cần kiểm tra khi xử lý và trước phát hành nếu quyền hoặc phạm vi đã thay đổi. Lúc tải, phải kiểm tra người tải đúng chủ thể hoặc đại diện còn hiệu lực, gói chưa hết hạn và không bị hủy.
+For background jobs, re-check during execution and before release if permissions or scope shifted. At download, verify the downloader is the valid subject or active representative and the package is unexpired and uncanceled.
 
-Việc hủy sau khi một phần dữ liệu đã tải hoặc chuyển không thu hồi được byte đã tiết lộ. Giao diện và audit phải phản ánh phạm vi ngăn chặn thực tế, không hứa xóa dữ liệu đã nằm ở máy bên nhận.
+Canceling after partial download or transfer cannot recall already disclosed bytes. UI and audits must reflect true prevention boundaries, never promising remote erasure from recipient machines.
 
-### 7.3. Cổng tải, token và kho tệp
+### 7.3. Download Portals, Tokens, and File Stores
 
-Một thiết kế mẫu dùng kho riêng tư và cổng tải có xác thực. Cổng kiểm tra job hiện hành trước khi bắt đầu tải và kiểm soát các yêu cầu tải từng phần theo chính sách.
+A sample design uses private storage and an authenticated portal. The portal checks live job state prior to initiating downloads and governs range requests per policy.
 
-Nếu sử dụng URL ký có thời hạn, phải hiểu nó có thể là bearer capability: ai có URL có thể tải trong điều kiện được cấp. Cần hạn dùng ngắn, phạm vi object chính xác, bảo vệ khỏi log và cơ chế thu hồi phù hợp yêu cầu. Không khẳng định hủy job lập tức thu hồi một URL đã phát hành nếu công nghệ không hỗ trợ điều đó.
+If using signed time-limited URLs, recognize they act as bearer capabilities: anyone holding the URL can download under its constraints. Use short lifetimes, exact object scoping, log exclusions, and revocation matching requirements. Never claim canceling a job instantly revokes issued URLs if underlying storage does not support it.
 
-Thông báo email có thể chỉ cho biết gói đã sẵn sàng và dẫn tới trang có xác thực. Không đính kèm mặc định cả gói dữ liệu cá nhân hoặc đưa token tải vào hệ thống phân tích liên kết.
+Email notices may state only that the package is ready and link to an authenticated page. Never attach full personal packages by default or route download tokens through link-tracking analytics.
 
-Đường truyền cần được bảo vệ; dữ liệu lưu và bản tạm cần mã hóa, phân quyền, quản lý khóa phù hợp. Không gửi khóa giải mã cùng chính gói qua một kênh bị chiếm dụng rồi coi đó là hai lớp độc lập.
+Protect transit; encrypt stored packages and temp files with appropriate ACLs and key management. Never ship decryption keys alongside the package over the same compromised channel and call them two independent layers.
 
-## 8. Chuyển trực tiếp tới bên nhận
+## 8. Direct Transfer to Another Recipient
 
-### 8.1. Tách xác minh bên nhận với xác minh người yêu cầu
+### 8.1. Separating Recipient Verification from Requester Verification
 
-Người dùng có quyền yêu cầu dữ liệu không có nghĩa một URL bất kỳ họ nhập là đích đủ tin cậy. Luồng chuyển cần ràng buộc chủ thể, phạm vi gói, bên nhận và yêu cầu cụ thể.
+A user authorized to request data does not make any arbitrary URL they type a trusted destination. Transfer flows bind subject, package scope, recipient, and specific request.
 
-Một thiết kế có thể dùng danh bạ đích đã xác minh hoặc quy trình đăng ký, xác nhận đích theo chính sách. Nếu có cấp quyền tích hợp, quyền phải giới hạn hoạt động và thời hạn; không yêu cầu người dùng cung cấp mật khẩu của dịch vụ bên nhận cho dịch vụ nguồn.
+Designs may use verified recipient directories or policy-defined registration/confirmation workflows. If integration permissions are granted, scope them by action and duration; never ask users to hand over their recipient-service password to the source service.
 
-Yêu cầu xuất một lần không tự trở thành kết nối đồng bộ lâu dài. Bên nhận cần đánh giá riêng điều kiện cho việc nhận và sử dụng; thao tác portability không tự cấp consent cho mọi mục đích mới của họ.
+A one-time export request does not create an ongoing sync link. Recipients must independently evaluate conditions for receiving and using data; portability itself does not automatically grant consent for all new recipient purposes.
 
-### 8.2. Ngăn SSRF và chuyển sai đích
+### 8.2. Preventing SSRF and Misdirected Transfers
 
-Không để worker tổng quát tự gọi URL bất kỳ bằng quyền mạng của backend. Thành phần chuyển cần chính sách đích, xác minh endpoint và kiểm soát đường ra phù hợp:
+Never let general workers call arbitrary URLs with backend network privileges. Transfer components need destination policies, endpoint verification, and egress controls:
 
-- Chỉ dùng giao thức, cổng và endpoint được chấp nhận theo hợp đồng.
-- Không cho phép đi tới địa chỉ nội bộ, loopback, metadata hoặc tài nguyên quản trị ngoài phạm vi.
-- Kiểm tra cả redirect và kết quả phân giải tên miền theo cơ chế thực thi; không chỉ kiểm tra chuỗi URL ban đầu.
-- Ràng buộc endpoint đã xác minh với lần kết nối, tránh khoảng trống giữa kiểm tra và sử dụng đích.
-- Xác minh danh tính đầu bên kia bằng cơ chế phù hợp, cùng giới hạn thời gian, kích thước và retry.
-- Không ghi thông tin xác thực hoặc toàn bộ URL nhạy cảm vào log.
+- Permit only contracted protocols, ports, and endpoints.
+- Block internal addresses, loopback, metadata services, and out-of-scope admin endpoints.
+- Validate redirects and DNS resolution at enforcement time—not only the initial URL string.
+- Bind the verified endpoint to the actual connection, preventing TOCTOU gaps.
+- Authenticate the remote party appropriately alongside timeouts, size caps, and retry limits.
+- Keep credentials and full sensitive URLs out of logs.
 
-Các yêu cầu phải được thực thi ở thành phần truyền và hạ tầng mạng, không chỉ tại form nhập URL. Việc thử kết nối cũng có thể gây truy cập ngoài ý muốn nên cần thuộc cùng kiểm soát.
+Enforce rules at the transfer engine and network egress layers, not solely in URL form validation. Even connection probing can trigger unwanted access and belongs under the same controls.
 
-### 8.3. Timeout, retry và biên nhận
+### 8.3. Timeouts, Retries, and Receipts
 
-Nếu nguồn gửi xong nhưng mất phản hồi, không thể biết chắc bên nhận chưa nhận dữ liệu. Cần trạng thái `DELIVERY_UNKNOWN`, mã lần chuyển và giao thức hỏi trạng thái hoặc retry có idempotency nếu bên nhận hỗ trợ.
+If the source finishes sending and loses the response, it cannot know whether the recipient accepted the data. Use `DELIVERY_UNKNOWN`, a transfer ID, and status-query protocols or idempotent retries if the recipient supports them.
 
-Không retry vô hạn một lần chuyển có trạng thái chưa rõ. Cũng không đánh dấu thành công chỉ vì ghi được thông báo vào hàng đợi nội bộ.
+Never retry unknown-outcome transfers blindly forever. Nor mark success merely because an internal queue accepted the job.
 
-Biên nhận nên gắn với bên nhận, mã gói, phiên bản định dạng, phạm vi và kết quả giao nhận phù hợp. Không đưa toàn bộ nội dung vào audit để chứng minh đã gửi. Nếu bên nhận không hỗ trợ nhập định dạng, cần thông báo giới hạn kỹ thuật và cung cấp phương án hợp lệ theo phạm vi áp dụng; không tự đổi sang bản dữ liệu thiếu ý nghĩa chỉ để báo đã chuyển.
+Receipts should tie to recipient, package ID, format version, scope, and exact delivery outcome. Never dump entire payloads into audits as proof of sending. If a recipient cannot ingest the format, notify technical limits and provide valid alternatives within scope—never degrade into meaningless formats just to claim transferred.
 
-## 9. Bộ yêu cầu có thể nghiệm thu
+## 9. Acceptable Requirement Set
 
-| ID | Phát biểu yêu cầu minh họa | Tiêu chí chấp nhận và bằng chứng |
-|---|---|---|
-| REQ-PORT-01 | Mọi yêu cầu phải có chủ thể, người thao tác, loại yêu cầu và phạm vi do server giải quyết theo quy tắc đã duyệt. | Thử giả subject, sửa tenant, đại diện hết hạn; không tạo kế hoạch xuất ngoài thẩm quyền. |
-| REQ-PORT-02 | Profile dữ liệu phải ánh xạ trường, nguồn, quy tắc bên thứ ba và phần loại trừ trước khi phát hành. | Đối chiếu fixture theo danh mục; phần không cung cấp được giải thích, không bỏ âm thầm. |
-| REQ-PORT-03 | Gói máy đọc phải tuân schema có phiên bản, giữ kiểu, quan hệ và encoding đã định. | Bộ đọc độc lập xử lý được fixture; ID có số 0 đầu, null, Unicode và thời gian không đổi nghĩa. |
-| REQ-PORT-04 | READY chỉ được đặt sau khi kiểm chứng đủ thành phần, phạm vi, toàn vẹn và profile nhất quán đạt. | Mô phỏng thiếu nguồn, sai tenant hoặc thiếu tệp; không công bố gói là đầy đủ. |
-| REQ-PORT-05 | Tạo, trạng thái, hủy, manifest, tải và chuyển đều phải kiểm tra quyền theo đối tượng. | Dùng tài khoản khác và tenant khác với mã job hợp lệ; không nhận metadata hoặc nội dung trái quyền. |
-| REQ-PORT-06 | Gói và tệp tạm phải nằm trong vùng riêng tư, được bảo vệ khi truyền, lưu và giải mã theo quyền. | Kiểm tra âm tính vào kho, staging và đường tải; audit không chứa token hoặc dữ liệu nghiệp vụ. |
-| REQ-PORT-07 | Quyền và trạng thái job phải được kiểm tra lại trước phát hành và bắt đầu mỗi lượt tải theo hợp đồng. | Thu hồi quyền hoặc hủy khi đang BUILDING, READY; chặn bước tiếp theo chưa thực hiện. |
-| REQ-PORT-08 | Đích chuyển trực tiếp phải được xác minh, ràng buộc với yêu cầu và chịu chính sách mạng ra. | Thử sai bên nhận, địa chỉ nội bộ, redirect và đổi kết quả phân giải; không tạo kết nối bị cấm. |
-| REQ-PORT-09 | Hệ thống phải phân biệt sẵn sàng, đã giao và chưa rõ kết quả; retry không tạo lần chuyển không kiểm soát. | Tiêm timeout sau khi bên nhận đã chấp nhận; kiểm tra mã lần chuyển và trạng thái đúng. |
-| REQ-PORT-10 | Gói hết hạn phải chặn truy cập mới và được dọn cùng bản dẫn xuất theo lịch đã định. | Kiểm tra mốc biên, yêu cầu tải từng phần, bản staging và trường hợp restore dữ liệu cũ. |
-| REQ-PORT-11 | Dữ liệu do người dùng kiểm soát không được vô tình trở thành công thức, đường dẫn hệ thống hoặc nội dung thực thi trong profile đã hỗ trợ. | Kiểm thử ký tự điều khiển, tên tệp, trường CSV và bộ đọc đích; không âm thầm làm sai bản máy đọc chính. |
-| REQ-PORT-12 | Thời gian xử lý và giới hạn tải phải được đo trên quy mô đã định, không làm mất quyền hoặc bỏ dữ liệu âm thầm. | Bài đo tải có kích thước, số bản ghi, mốc bắt đầu và trường hợp vượt giới hạn được xử lý rõ. |
+| ID | Illustrative Requirement Statement | Acceptance Criteria and Evidence |
+| --- | --- | --- |
+| REQ-PORT-01 | Every request must have server-resolved subject, actor, request type, and scope per approved rules. | Test subject spoofing, tenant tampering, expired representatives; zero unauthorized export plans created. |
+| REQ-PORT-02 | Data profiles must map fields, sources, third-party rules, and exclusions prior to release. | Reconcile fixtures against catalog; withheld parts are explained, never silently dropped. |
+| REQ-PORT-03 | Machine-readable packages must obey versioned schemas preserving types, relations, and encoding. | Independent parser processes fixtures; leading-zero IDs, nulls, Unicode, and timestamps retain meaning. |
+| REQ-PORT-04 | `READY` is set only after all components, scope, integrity, and consistency checks pass. | Simulate missing sources, wrong tenant, or missing files; never published as complete. |
+| REQ-PORT-05 | Create, status, cancel, manifest, download, and transfer endpoints enforce object-level authorization. | Use another account and tenant with valid job IDs; zero unauthorized metadata or content leaks. |
+| REQ-PORT-06 | Packages and temp files reside in private storage, protected in transit, at rest, and upon decryption per ACLs. | Negative access checks on store, staging, and downloads; audits exclude tokens and business data. |
+| REQ-PORT-07 | Permissions and job state are re-verified before publication and before every download start per contract. | Revoke rights or cancel during `BUILDING`/`READY`; subsequent unstarted steps are blocked. |
+| REQ-PORT-08 | Direct-transfer targets are verified, request-bound, and governed by egress policy. | Test wrong recipient, internal IPs, redirects, and DNS rebinding; zero forbidden connections. |
+| REQ-PORT-09 | System distinguishes ready, delivered, and unknown outcomes; retries never spawn uncontrolled transfers. | Inject timeout post-recipient-accept; verify transfer IDs and accurate state. |
+| REQ-PORT-10 | Expired packages block new access and clean up alongside derivatives per schedule. | Test boundaries, range requests, staging copies, and stale-data restores. |
+| REQ-PORT-11 | User-controlled data never accidentally becomes formulas, system paths, or executable content in supported profiles. | Test control characters, filenames, CSV fields, and target readers; primary machine format stays intact. |
+| REQ-PORT-12 | Processing times and load limits are measured at target scale without dropping rights or silently omitting data. | Load tests specify size, record counts, start clocks, and explicit handling when limits are exceeded. |
 
-Các điều kiện pháp lý về thời hạn và phản hồi cần được xác định riêng trong bối cảnh áp dụng. Một mục tiêu kỹ thuật nội bộ không thay thế nghĩa vụ đó, và biện pháp chống lạm dụng không được trở thành cơ chế từ chối mọi yêu cầu lớn một cách máy móc.
+Statutory response deadlines require separate tracking in the applicable context. Internal engineering targets do not replace those obligations, and abuse controls must never mechanically reject legitimate large exports.
 
-## 10. Kiểm thử theo rủi ro và hợp đồng dữ liệu
+## 10. Risk-Based and Data-Contract Testing
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-| Ca thử | Thiết lập hoặc thao tác | Kết quả mong đợi |
-|---|---|---|
-| TC-PORT-01 | Người dùng A gửi request với subject của B | Không xuất dữ liệu B; không tạo bằng chứng thẩm quyền giả |
-| TC-PORT-02 | Truy cập trạng thái, manifest, hủy và tải job của tenant khác | Tất cả đường truy cập áp dụng phân quyền; không lộ metadata ngoài quyền |
-| TC-PORT-03 | Xuất fixture có dữ liệu tự khai, quan sát, suy luận và bên thứ ba | Đúng profile đã duyệt; không dùng một quy tắc tên cột để bỏ hoặc lấy tất cả |
-| TC-PORT-04 | Fixture có token, password hash và khóa API | Không có bí mật trong nội dung, manifest, tên tệp hoặc thông báo lỗi |
-| TC-PORT-05 | Dữ liệu có tiếng Việt, emoji, ID số 0 đầu, null và số lớn | Bộ đọc theo schema giữ nguyên ý nghĩa và không mất độ chính xác |
-| TC-PORT-06 | Một nguồn ngừng đáp ứng hoặc một tệp tham chiếu bị thiếu | Không READY theo profile đầy đủ; lỗi được giải thích ở mức an toàn |
-| TC-PORT-07 | Thêm, sửa hoặc xóa bản ghi khi worker đang phân trang | Kết quả đúng profile nhất quán; không thiếu hoặc lặp ngoài hợp đồng |
-| TC-PORT-08 | Hủy hoặc thay quyền trước khi worker công bố | Không phát hành gói mới ngoài quyền; tệp đã tạo vẫn riêng tư |
-| TC-PORT-09 | Hủy hoặc hết hạn rồi bắt đầu tải, tiếp tục tải từng phần | Kết quả đúng quy tắc tải đã định; không dùng cache hoặc token cũ để vượt kiểm soát |
-| TC-PORT-10 | Gửi đích chuyển bị cấm hoặc redirect tới mạng nội bộ | Bộ chuyển không kết nối tới tài nguyên ngoài chính sách |
-| TC-PORT-11 | Bên nhận đã nhận nhưng phản hồi bị mất | Không tự kết luận chưa gửi; trạng thái chưa rõ và retry được kiểm soát |
-| TC-PORT-12 | Xuất tên tệp chứa đường dẫn và trường bắt đầu như công thức | Không tạo đường dẫn ngoài gói hoặc thực thi ngoài profile; bản chính giữ đúng dữ liệu |
-| TC-PORT-13 | Thay byte trong một tệp sau khi tạo manifest | Bộ kiểm chứng phát hiện sai toàn vẹn và không coi gói hợp lệ |
-| TC-PORT-14 | Dùng bộ đọc độc lập trên toàn bộ gói fixture | Đọc được schema, quan hệ, phạm vi và tệp; không cần phần mềm bí mật của nguồn |
-| TC-PORT-15 | Restore snapshot chứa job READY đã hết hạn | Đối soát chặn truy cập và áp dụng dọn dữ liệu, không tự gia hạn |
-| TC-PORT-16 | Chạy lại cùng yêu cầu hoặc vượt hạn mức tài nguyên | Hành vi idempotency và điều phối đúng; không xuất thiếu rồi báo hoàn tất |
+| Test Case | Setup or Action | Expected Outcome |
+| --- | --- | --- |
+| TC-PORT-01 | User A submits request specifying User B's subject | Zero User B data exported; zero fake authority evidence created |
+| TC-PORT-02 | Access status, manifest, cancel, or download for another tenant's job | Authorization enforced on all paths; no unauthorized metadata leaked |
+| TC-PORT-03 | Export fixture mixing self-declared, observed, inferred, and third-party data | Matches approved profile; never uses single column-name heuristic to drop/keep all |
+| TC-PORT-04 | Fixture containing tokens, password hashes, and API keys | Zero secrets in contents, manifest, filenames, or error messages |
+| TC-PORT-05 | Data with Vietnamese diacritics, emoji, leading-zero IDs, nulls, and big integers | Schema parser preserves semantics without precision loss |
+| TC-PORT-06 | Source stops responding or referenced file missing | Never `READY` under complete profile; error explained safely |
+| TC-PORT-07 | Insert, update, or delete records while worker paginates | Output satisfies consistency profile; no uncontracted gaps or duplicates |
+| TC-PORT-08 | Cancel or change permissions prior to worker publication | No unauthorized release; already built files remain private |
+| TC-PORT-09 | Cancel or expire, then start download or resume range request | Enforces download contract; stale caches or tokens cannot bypass |
+| TC-PORT-10 | Submit forbidden transfer target or redirect to internal network | Transfer engine makes zero out-of-policy connections |
+| TC-PORT-11 | Recipient accepts data while response drops | Does not falsely assume unsent; unknown status and controlled retry |
+| TC-PORT-12 | Export filenames with path traversal and formula-prefixed fields | Zero paths outside package or unintended execution; primary copy preserves raw data |
+| TC-PORT-13 | Flip a byte in a file after manifest generation | Validator catches integrity mismatch and rejects package |
+| TC-PORT-14 | Parse full fixture package with independent reader | Parses schema, relations, scope, and files without proprietary source software |
+| TC-PORT-15 | Restore snapshot containing an expired `READY` job | Reconciliation blocks access and triggers cleanup; never auto-extends |
+| TC-PORT-16 | Repeat identical request or exceed resource quotas | Proper idempotency and throttling; never exports partial data marked complete |
 
-Cần kiểm tra cả điều phải có và điều bị cấm. Một kiểm thử thấy đủ 23 mục đã lưu chưa chứng minh gói không đồng thời chứa email của người khác hoặc bí mật trong metadata.
+Test both required inclusions and forbidden exclusions. Seeing all 23 expected records does not prove the package omits another person's email or metadata secrets.
 
-Dữ liệu kiểm thử nên có nhãn nhận biết cho từng chủ thể và tenant, nhưng phải là dữ liệu tổng hợp. Thử SSRF và lỗi bên nhận cần đích thử được kiểm soát, không dùng tài nguyên thật ngoài phạm vi kiểm thử.
+Test fixtures should carry identifiable markers per subject and tenant while remaining synthetic. SSRF and recipient fault tests must target controlled test endpoints, never real external infrastructure out of scope.
 
-### 10.2. Tiêu chí Given–When–Then
+### 10.2. Given–When–Then Criteria
 
 ```gherkin
-Scenario: Hủy job trước phát hành không để lộ gói đã tạo
-  Given yêu cầu portability-test-042 thuộc người dùng A
-    And worker đã tạo tệp ở staging nhưng chưa chuyển sang READY
-  When người dùng A hủy yêu cầu và thay đổi được commit
-    And worker thử công bố kết quả bằng trạng thái cũ
-  Then job không trở thành READY
-    And cổng tải không cấp quyền truy cập gói
-    And staging không có đường công khai
-    And bản dẫn xuất được đưa vào vòng đời dọn dữ liệu đã định
+Scenario: Canceling a job before publication never exposes built packages
+  Given portability-test-042 belongs to user A
+    And worker built files in staging but has not transitioned to READY
+  When user A cancels the request and the change commits
+    And worker attempts to publish results using stale state
+  Then job does not become READY
+    And download portal grants no access to the package
+    And staging exposes no public route
+    And derivative artifacts enter defined disposal lifecycle
 ```
 
-Đây là ca kiểm tra cạnh tranh ở bước công bố, cần cơ chế kiểm soát phiên bản hoặc cập nhật có điều kiện tương ứng. Hai thao tác chạy tuần tự ở cách xa nhau không đủ chứng minh không có lỗi giữa lần kiểm tra và lần sử dụng.
+This tests a publication race requiring versioning or conditional updates. Sequential steps run far apart do not prove TOCTOU safety.
 
-### 10.3. Phép đo độ đầy đủ phải có mẫu đối chiếu
+### 10.3. Completeness Metrics Need Reference Baselines
 
-Có thể dùng bộ fixture với tập bản ghi kỳ vọng theo phạm vi, đối chiếu số lượng cùng định danh và quan hệ. Không lấy số bản ghi worker tự đọc làm giá trị kỳ vọng duy nhất: nếu truy vấn đã bỏ một nguồn, số đếm và nội dung vẫn có thể tự khớp nhưng đều thiếu.
+Use fixtures with expected record sets per scope, checking counts alongside IDs and relations. Never take whatever the worker happened to read as ground truth: if a query skipped a source, counts and contents still self-match while missing data.
 
-Kiểm thử phải bao phủ nguồn, quy tắc chọn trường, điều kiện tenant, bộ lọc thời gian và trang cuối. Khi profile thay đổi, cập nhật ca đối chiếu theo quyết định phạm vi đã duyệt, không chỉ sửa số đếm cho khớp kết quả mới.
+Tests must cover sources, field projections, tenant filters, time filters, and final pagination pages. When profiles change, update reference baselines per approved scope decisions rather than blindly adjusting numbers to match new output.
 
-## 11. Thời gian xử lý, hạn dùng và dọn dữ liệu
+## 11. Processing Times, Expirations, and Cleanup
 
-### 11.1. Mục tiêu hiệu năng cần quy mô và mốc đo
+### 11.1. Performance Targets Need Scale and Clocks
 
-Ví dụ, dự án có thể đặt mục tiêu xử lý kỹ thuật trong 24 giờ đối với yêu cầu đã đủ điều kiện, tối đa 100.000 bản ghi và 2 GB tệp trên cấu hình tham chiếu. Báo cáo phải nói rõ đo từ lúc yêu cầu đã xác minh hay từ lúc tiếp nhận, và thời gian chờ nào nằm trong phép đo.
+For instance, a project may target 24-hour technical turnaround for eligible requests up to 100,000 records and 2 GB of files on a reference setup. Reports must specify whether measurement starts at verification or intake, and which wait times are included.
 
-Đây chỉ là mục tiêu kỹ thuật minh họa. Thời hạn phản hồi áp dụng cho yêu cầu thực tế cần được theo dõi riêng; không được làm mất thời gian đã tiếp nhận bằng cách reset đồng hồ khi chuyển trạng thái.
+This is an illustrative engineering target. Actual statutory response clocks must be tracked separately; never drop intake elapsed time by resetting clocks on state transitions.
 
-Yêu cầu lớn hơn cần cơ chế chia gói, điều phối hoặc xử lý riêng. Rate limit, hàng đợi công bằng và quota giúp chống lạm dụng tài nguyên nhưng không được tự cắt bớt dữ liệu rồi trả gói như đã đầy đủ.
+Larger requests need chunking, scheduling, or dedicated handling. Rate limits, fair queues, and quotas protect resources yet must never truncate data and present the package as complete.
 
-### 11.2. Tách thời hạn yêu cầu, gói, token và bằng chứng
+### 11.2. Separating Lifetimes of Requests, Packages, Tokens, and Evidence
 
-| Đối tượng | Ví dụ chính sách kỹ thuật | Điều phải kiểm chứng |
-|---|---|---|
-| Gói READY | Cho bắt đầu tải trong 72 giờ từ lúc sẵn sàng | Qua hạn không tạo lượt tải mới; không tự gia hạn vì polling |
-| Quyền tải ngắn hạn | Nếu có token, hiệu lực tối đa 5 phút và không vượt hạn gói | Kiểm tra mốc biên, quyền hiện hành và khả năng thu hồi thực tế |
-| Staging hoặc đầu ra job thất bại | Đưa vào dọn trong tối đa 24 giờ từ trạng thái kết thúc theo ví dụ | Vẫn riêng tư trong thời gian chờ, có giám sát dọn lỗi |
-| Audit và quyết định phạm vi | Theo mục đích cùng retention riêng được phê duyệt | Không giữ cả payload chỉ vì cần chứng minh đã xử lý yêu cầu |
+| Object | Illustrative Technical Policy | What to Verify |
+| --- | --- | --- |
+| `READY` package | Allows download starts for 72 hours from ready | Past cutoff, no new downloads start; polling never auto-extends |
+| Short-lived download token | If used, valid at most 5 minutes and capped by package expiry | Test boundaries, live permissions, and actual revocation |
+| Staging or failed job outputs | Queued for cleanup within 24 hours of terminal state per example | Stay private while awaiting; monitor cleanup failures |
+| Audits and scope decisions | Per purpose and separate approved retention | Never retain full payloads merely to prove request handling |
 
-Các thời hạn trong bảng là lựa chọn minh họa. Truy cập bị chặn và tệp bị xóa vật lý là hai mốc khác nhau; hệ thống cần theo dõi đúng cả hai, cùng các bản sao do cache, replication hoặc backup tạo ra.
+Lifetimes in this table are illustrative choices. Blocked access and physical deletion are distinct milestones; track both alongside copies in caches, replicas, or backups.
 
-Phải định nghĩa hành vi của phiên tải đang mở tại thời điểm hết hạn. Ví dụ chặn mọi lượt tải mới sau hạn nhưng cho kết thúc một luồng đã được cấp phép trong thời gian tối đa đã định. Nếu yêu cầu cần chấm dứt ngay, cơ chế truyền phải hỗ trợ điều đó; không giả định kiểm tra lúc bắt đầu có thể thu hồi byte đã gửi.
+Define behavior for downloads actively streaming at expiry. For example, block all new downloads post-expiry while allowing an already authorized stream a capped completion window. If immediate termination is required, transport must support it; never assume start-time checks recall sent bytes.
 
-### 11.3. Phục hồi không làm sống lại quyền tải
+### 11.3. Restores Must Not Revive Download Rights
 
-Sau restore, job từng READY có thể đã hết hạn, bị hủy hoặc không còn được phép tải. Cần đối soát thời gian hiện tại, trạng thái quyền và lịch sử cần thiết trước khi mở cổng tải.
+Post-restore, previously `READY` jobs may now be expired, canceled, or unauthorized. Reconcile current clock, permission states, and required history before opening the download portal.
 
-Gói xuất là bản dẫn xuất để giao dữ liệu, không phải backup vĩnh viễn của tài khoản. Chính sách có thể chọn tạo lại từ nguồn khi cần thay vì giữ gói lâu dài, nhưng phải xử lý được trường hợp dữ liệu nguồn đã thay đổi và giải thích mốc của gói mới.
+Export packages are delivery derivatives, not permanent account backups. Policies may choose regeneration from source when needed rather than long-term package retention, provided source mutations are handled and new package cutoffs are explained.
 
-## 12. Audit và thông báo không tạo thêm đường tiết lộ
+## 12. Audits and Notices Without Extra Disclosure Paths
 
-Những sự kiện đáng ghi gồm tiếp nhận, xác minh, quyết định phạm vi, bắt đầu tạo, lỗi kiểm chứng, sẵn sàng, cấp lượt tải, chuyển trực tiếp, hủy, hết hạn và dọn tệp.
+Auditable events include intake, verification, scope decisions, build start, validation failures, ready, download grants, direct transfers, cancellations, expirations, and file cleanups.
 
 ```json
 {
@@ -433,41 +433,41 @@ Những sự kiện đáng ghi gồm tiếp nhận, xác minh, quyết định p
 }
 ```
 
-Không ghi gói dữ liệu, khóa, cookie, URL ký hoặc token bên nhận vào log. Các tham chiếu cũng cần giới hạn quyền vì có thể liên kết chủ thể với hoạt động xuất dữ liệu.
+Never log data packages, keys, cookies, signed URLs, or recipient tokens. References themselves require restricted access since they link subjects to export activity.
 
-Thông báo cho người dùng cần phân biệt “đã tiếp nhận”, “đang xử lý”, “gói sẵn sàng”, “đã giao theo kênh” và “giao nhận chưa rõ”. Không gửi một thông báo khẳng định bên nhận đã nhập thành công nếu chỉ có bằng chứng truyền xong.
+User notices must distinguish "received," "processing," "package ready," "delivered to channel," and "delivery outcome unknown." Never send a notice claiming the recipient imported successfully based solely on transmission completion.
 
-Theo dõi tỷ lệ lỗi theo nguồn, thời gian chờ, thất bại phân quyền, lượng dữ liệu bất thường, gói quá hạn chưa dọn và chuyển trực tiếp chưa có kết quả. Cảnh báo phải hỗ trợ điều tra mà không kèm payload cá nhân không cần thiết.
+Monitor per-source error rates, wait times, authorization failures, anomalous volumes, overdue uncleaned packages, and unresolved direct transfers. Alerts must aid investigation without carrying unnecessary personal payloads.
 
-## 13. Truy vết từ rủi ro đến bằng chứng
+## 13. Traceability from Risks to Evidence
 
-| Rủi ro | Yêu cầu | Quyết định kiến trúc | Bằng chứng chính | Chủ sở hữu ví dụ |
-|---|---|---|---|---|
-| R-PORT-01, R-PORT-02 | REQ-PORT-01, REQ-PORT-05, REQ-PORT-07 | Xác minh theo rủi ro, phân quyền theo job và kiểm tra lại | TC-PORT-01, TC-PORT-02, TC-PORT-08, TC-PORT-09 | Nhóm danh tính, nhóm ứng dụng |
-| R-PORT-03 | REQ-PORT-06, REQ-PORT-10 | Kho riêng tư, cổng tải, hạn dùng và dọn dữ liệu | Kiểm tra âm tính, TC-PORT-09, TC-PORT-15 | Nhóm nền tảng |
-| R-PORT-04 | REQ-PORT-01, REQ-PORT-02 | Kế hoạch xuất phía server, chọn trường và quy tắc bên thứ ba | TC-PORT-01 đến TC-PORT-04 | Chủ sở hữu dữ liệu |
-| R-PORT-05 | REQ-PORT-03, REQ-PORT-04 | Schema, profile nhất quán, manifest và phát hành có điều kiện | TC-PORT-05 đến TC-PORT-07, TC-PORT-13, TC-PORT-14 | Nhóm dữ liệu |
-| R-PORT-06 | REQ-PORT-08 | Bộ chuyển có chính sách đích và mạng ra | TC-PORT-10 | Nhóm nền tảng, an toàn thông tin |
-| R-PORT-07 | REQ-PORT-11 | Profile máy đọc chính, biểu diễn an toàn và đường dẫn kiểm soát | TC-PORT-12, TC-PORT-14 | Nhóm ứng dụng |
-| R-PORT-09 | REQ-PORT-09 | Mã lần chuyển, idempotency, trạng thái chưa rõ | TC-PORT-11, TC-PORT-16 | Nhóm tích hợp |
+| Risk | Requirement | Architectural Decision | Key Evidence | Example Owner |
+| --- | --- | --- | --- | --- |
+| R-PORT-01, R-PORT-02 | REQ-PORT-01, REQ-PORT-05, REQ-PORT-07 | Risk-based verification, job-level auth, re-checks | TC-PORT-01, TC-PORT-02, TC-PORT-08, TC-PORT-09 | Identity team, app team |
+| R-PORT-03 | REQ-PORT-06, REQ-PORT-10 | Private store, download portal, expirations, cleanup | Negative checks, TC-PORT-09, TC-PORT-15 | Platform team |
+| R-PORT-04 | REQ-PORT-01, REQ-PORT-02 | Server-side export plan, field projection, third-party rules | TC-PORT-01 to TC-PORT-04 | Data owners |
+| R-PORT-05 | REQ-PORT-03, REQ-PORT-04 | Schemas, consistency profiles, manifests, conditional release | TC-PORT-05 to TC-PORT-07, TC-PORT-13, TC-PORT-14 | Data team |
+| R-PORT-06 | REQ-PORT-08 | Transfer engine with destination and egress policies | TC-PORT-10 | Platform, InfoSec |
+| R-PORT-07 | REQ-PORT-11 | Primary machine profile, safe encoding, controlled paths | TC-PORT-12, TC-PORT-14 | Application team |
+| R-PORT-09 | REQ-PORT-09 | Transfer IDs, idempotency, unknown states | TC-PORT-11, TC-PORT-16 | Integration team |
 
-Thêm nguồn dữ liệu, schema, tenant model, hệ thống nhận, cơ chế ký URL hoặc quy tắc xóa đều có thể làm thay đổi giả định. Cần đánh giá yêu cầu liên quan khi thiết kế, triển khai và vận hành, không chỉ vào lần phát hành đầu tiên.
+Adding data sources, schemas, tenant models, recipient systems, URL signing mechanisms, or deletion rules can invalidate assumptions. Re-evaluate related requirements during design, implementation, and operations—not only at initial launch.
 
-Bằng chứng kiểm thử phải chỉ rõ phiên bản, fixture, hệ thống đích và giới hạn. Một gói được một bộ đọc xử lý thành công không chứng minh tương thích với mọi nhà cung cấp; kết luận cần gắn với hợp đồng và profile đã kiểm tra.
+Test evidence must specify versions, fixtures, target systems, and boundaries. Passing one independent parser does not prove compatibility with all providers; tie conclusions strictly to contracted profiles tested.
 
-## 14. Bài tập áp dụng
+## 14. Practice Exercise
 
-Một nền tảng học có nút “Tải toàn bộ dữ liệu”. Backend nhận `userId` và `tenantId` từ body, tạo ZIP bằng tài khoản quản trị rồi gửi URL công khai qua email. Gói có hồ sơ, lịch sử học, tin nhắn nhóm và token tích hợp. Nếu một nguồn lỗi, worker bỏ qua nguồn đó rồi vẫn báo hoàn tất. Người dùng còn có thể nhập URL bất kỳ để hệ thống gửi gói trực tiếp.
+A learning platform has a "Download All Data" button. The backend accepts `userId` and `tenantId` from the request body, builds a ZIP using an admin account, and emails a public URL. The package includes profile, learning history, group messages, and integration tokens. If a source errors, the worker skips it and still reports complete. Users can also enter any arbitrary URL for direct delivery.
 
-Hãy lập đặc tả thay thế:
+Draft a replacement specification:
 
-1. Phân biệt loại yêu cầu và lập danh mục dữ liệu được cung cấp, xử lý riêng hoặc loại khỏi gói.
-2. Xác định chủ thể, phạm vi tenant và người đại diện; viết quy tắc phân quyền cho từng API.
-3. Đề xuất schema, manifest, profile nhất quán và cách kiểm tra độ đầy đủ.
-4. Viết ít nhất sáu yêu cầu có mã, hành vi khi lỗi và tiêu chí chấp nhận.
-5. Thiết kế cổng tải, thời hạn, hủy và dọn bản dẫn xuất.
-6. Thiết kế luồng chuyển trực tiếp có xác minh đích, phòng SSRF và xử lý timeout chưa rõ kết quả.
-7. Nêu ca thử dữ liệu bên thứ ba, CSV, phân trang đồng thời, restore và quyền bị thu hồi.
-8. Chỉ ra giới hạn còn lại, nhất là dữ liệu đã tải và khả năng nhập, sử dụng của bên nhận.
+1. Distinguish request types and catalog data to include, handle specially, or exclude.
+2. Define subjects, tenant scope, and representatives; write authorization rules for every API.
+3. Propose schemas, manifests, consistency profiles, and completeness checks.
+4. Write at least six tagged requirements with error behaviors and acceptance criteria.
+5. Design the download portal, lifetimes, cancellation, and derivative cleanup.
+6. Design the direct-transfer flow with destination verification, SSRF prevention, and unknown-outcome timeout handling.
+7. List test cases for third-party data, CSVs, concurrent pagination, restores, and revoked permissions.
+8. Identify residual limits, especially already-downloaded data and recipient ingestion capabilities.
 
-Một thiết kế đạt mục tiêu phải cho người dùng nhận được dữ liệu có ý nghĩa và tái sử dụng được, đồng thời giữ đúng chủ thể, phạm vi, điểm giao nhận và vòng đời. Đó là cách chuyển data portability thành tập yêu cầu quyền riêng tư và bảo mật cụ thể, đo được và có thể kiểm chứng.
+A sound design enables users to receive meaningful, reusable data while preserving exact subject, scope, delivery boundaries, and lifecycle controls—turning data portability into concrete, measurable, verifiable security and privacy requirements.

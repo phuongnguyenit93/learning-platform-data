@@ -1,24 +1,24 @@
-# Password KDF cần tài nguyên
+# Password KDFs Must Be Resource-Intensive
 
-**Chương:** Hash function và KDF  
-**Chủ đề:** Password KDF cần tài nguyên  
-**Phạm vi module:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2 và thực hành salt, tham số chi phí, nâng cấp hash, bảo vệ luồng đăng nhập.
+**Chapter:** Hash Functions and KDFs  
+**Topic:** Password KDFs Must Be Resource-Intensive  
+**Module Scope:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — storing and verifying passwords securely against offline guessing; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salting, cost parameters, hash upgrades, and login-flow protection.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích tại sao một **password KDF** được thiết kế để **tốn tài nguyên có kiểm soát**, khác với hash mật mã thông dụng được tối ưu để tính nhanh.
-2. Phân tích tác động của **thời gian xử lý, CPU, bộ nhớ và khả năng chạy song song** đến chi phí đoán mật khẩu trong tình huống lộ cơ sở dữ liệu.
-3. So sánh đặc tính tài nguyên của **Argon2id, scrypt, bcrypt và PBKDF2** mà không quy đồng các tham số của chúng.
-4. Thiết lập quy trình đo, chọn và theo dõi **work factor** trên phần cứng thật, có tính đến số yêu cầu xác minh đồng thời và nguy cơ từ chối dịch vụ.
-5. Thực hiện lưu mật khẩu có **salt**, xác minh bằng API của thư viện và **nâng cấp hash** khi tham số cũ không còn phù hợp.
+1. Explain why a **password KDF** is designed to **consume controlled resources**, unlike general-purpose cryptographic hashes optimized for speed.
+2. Analyze the impact of **processing time, CPU, memory, and parallelism** on password-guessing cost when a database is exposed.
+3. Compare the resource characteristics of **Argon2id, scrypt, bcrypt, and PBKDF2** without equating their parameters directly.
+4. Establish a process to benchmark, select, and monitor **work factors** on real hardware, accounting for concurrent verifications and denial-of-service risk.
+5. Implement password storage with **salts**, verification via library APIs, and **hash upgrades** when legacy parameters become outdated.
 
-## 1. Vì sao password hashing cần cố ý tiêu tốn tài nguyên?
+## 1. Why Must Password Hashing Intentionally Consume Resources?
 
-Phần lớn hàm hash mật mã như SHA-256 được thiết kế để tính nhanh trên nhiều loại dữ liệu. Điều đó hữu ích khi kiểm tra tính toàn vẹn tệp hoặc tạo dấu vân tay dữ liệu. Tuy nhiên, khi lưu mật khẩu, **tính nhanh là bất lợi** nếu cơ sở dữ liệu hash bị sao chép.
+Most cryptographic hash functions such as SHA-256 are designed to compute quickly across diverse data. That is beneficial when verifying file integrity or generating data fingerprints. When storing passwords, however, **high speed becomes a liability** if the hash database is copied.
 
-Giả sử một bản ghi chứa:
+Suppose a record contains:
 
 ```text
 username  = minh
@@ -28,194 +28,194 @@ salt      = <random-per-password-salt>
 hash      = <derived-verifier>
 ```
 
-Kẻ tấn công có bảng này thường không cần gọi API đăng nhập. Họ chọn một mật khẩu ứng viên, chạy đúng thuật toán cùng salt và tham số trong bản ghi, rồi so kết quả. Việc thử này diễn ra **offline** và có thể được chạy trên nhiều CPU/GPU hoặc hệ thống chuyên dụng.
+An attacker holding this table generally does not need to call the login API. They pick a candidate password, run the exact algorithm with the record's salt and parameters, and compare results. This testing runs **offline** and can scale across many CPUs, GPUs, or specialized hardware.
 
-Một password KDF hợp lý buộc cả máy chủ hợp lệ **và** kẻ tấn công phải trả một mức chi phí đáng kể cho **mỗi ứng viên**. Máy chủ thường chỉ cần xác minh vài lần cho mỗi phiên đăng nhập; kẻ tấn công muốn kiểm tra hàng triệu hoặc hàng tỷ ứng viên. Đây là bất đối xứng mà password KDF khai thác.
+A sound password KDF forces both the legitimate server **and** the attacker to pay a substantial cost for **each candidate**. The server usually verifies only a few times per login session; an attacker wants to test millions or billions of candidates. This asymmetry is what a password KDF exploits.
 
-| Tính chất | Hash mật mã thông dụng (ví dụ SHA-256) | Password KDF (ví dụ Argon2id) |
+| Property | General Cryptographic Hash (e.g., SHA-256) | Password KDF (e.g., Argon2id) |
 | --- | --- | --- |
-| Mục tiêu thiết kế | Tính hash dữ liệu hiệu quả | Làm đắt việc thử nhiều mật khẩu ứng viên |
-| Tham số chi phí | Không có cơ chế work factor tương đương | Có chi phí thời gian, bộ nhớ hoặc số vòng lặp điều chỉnh được |
-| Salt riêng mỗi mật khẩu | Không có sẵn trong lời gọi hash tổng quát | Được thư viện/password-hash format hỗ trợ hoặc yêu cầu sử dụng |
-| Kháng dò đoán offline | SHA-256 trực tiếp quá nhanh cho mục tiêu này | Tăng chi phí của **mỗi** phép thử, tùy thuật toán và tham số |
-| Xác minh | Tự viết so sánh dễ sai | Dùng API verify chuyên dụng của thư viện |
+| Design goal | Compute data digests efficiently | Make testing many candidate passwords expensive |
+| Cost parameters | No equivalent work-factor mechanism | Tunable time, memory, or iteration cost |
+| Unique per-password salt | Not built into general-purpose hash calls | Supported or required by libraries/password-hash formats |
+| Offline guessing resistance | Direct SHA-256 is far too fast for this goal | Raises the cost of **each** trial, depending on algorithm and parameters |
+| Verification | Hand-rolled comparisons are error-prone | Use the library's dedicated verify API |
 
-**Password hashing khác mã hóa thông thường:** mã hóa cho phép khôi phục dữ liệu khi có khóa giải mã; password KDF tạo một bộ xác minh một chiều để kiểm tra mật khẩu ứng viên, không có thao tác giải mã lấy lại mật khẩu gốc. Password KDF cũng khác KDF để dẫn xuất khóa từ **bí mật đã có entropy cao**, như HKDF: không nên lấy HKDF hoặc SHA-256 trực tiếp thay cho password hashing.
+**Password hashing differs from general encryption:** encryption allows recovering data when holding the decryption key; a password KDF creates a one-way verifier to check candidate passwords without any decryption operation to recover the original password. Password KDFs also differ from KDFs that derive keys from **high-entropy secrets**, such as HKDF: never substitute HKDF or SHA-256 directly for password hashing.
 
-## 2. Mô hình đe dọa quyết định ý nghĩa của chi phí
+## 2. The Threat Model Determines the Meaning of Cost
 
-Trước khi chọn thuật toán, phải tách hai tình huống:
+Before selecting an algorithm, separate two scenarios:
 
-### Dò đoán trực tuyến (*online guessing*)
+### Online Guessing
 
-Kẻ tấn công gửi yêu cầu tới endpoint đăng nhập, thử các mật khẩu ứng viên và quan sát kết quả. Tốc độ thử bị chi phối bởi độ trễ mạng, chính sách giới hạn yêu cầu, tài nguyên máy chủ, MFA/passkey và phát hiện bất thường.
+An attacker sends requests to the login endpoint, tries candidate passwords, and observes responses. Guessing speed is governed by network latency, rate-limiting policies, server resources, MFA/passkeys, and anomaly detection.
 
-Một KDF tốn tài nguyên có thể giảm số phép xác minh trong một giây, **nhưng không đủ** để bảo vệ endpoint online. Nếu mọi request giả mạo đều khiến máy chủ lập tức dùng nhiều CPU/RAM, KDF quá nặng còn có thể làm hệ thống bị từ chối dịch vụ.
+A resource-intensive KDF reduces how many verifications fit in one second, **yet is not sufficient** to protect an online endpoint on its own. If every spoofed request immediately triggers heavy CPU/RAM usage on the server, an overly heavy KDF can expose the system to denial of service.
 
-### Dò đoán ngoại tuyến (*offline guessing*)
+### Offline Guessing
 
-Kẻ tấn công đã có bảng hash và salt, tự kiểm tra ứng viên trên hạ tầng của họ. Rate limit, CAPTCHA và thời gian chờ tại endpoint đăng nhập **không giới hạn** phép thử này.
+An attacker already possesses the hash and salt table and tests candidates locally on their own infrastructure. Rate limiting, CAPTCHAs, and wait delays at the login endpoint **cannot restrict** these attempts.
 
-Password KDF, salt ngẫu nhiên riêng từng bản ghi, mật khẩu khó đoán và bảo vệ dữ liệu/bí mật là những thành phần quan trọng khi DB bị lộ.
+A password KDF, unique random salts per record, hard-to-guess passwords, and data/secret protection are critical defenses when a DB leaks.
 
 ```mermaid
 flowchart TD
-    A["Kẻ tấn công muốn đoán mật khẩu"] --> B{"Đã có bản sao hash + salt?"}
-    B -->|Chưa| C["Thử trực tuyến qua endpoint đăng nhập"]
-    B -->|Có| D["Thử ứng viên ngoại tuyến trên phần cứng riêng"]
-    C --> E["Rate limit, phát hiện tự động hóa, MFA/passkey"]
-    D --> F["Password KDF có chi phí thích hợp + mật khẩu mạnh"]
-    E --> G["Giảm khả năng chiếm tài khoản"]
+    A["Attacker wants to guess passwords"] --> B{"Already has hash + salt dump?"}
+    B -->|No| C["Guess online via login endpoint"]
+    B -->|Yes| D["Test candidates offline on own hardware"]
+    C --> E["Rate limiting, automation detection, MFA/passkeys"]
+    D --> F["Appropriately costed password KDF + strong passwords"]
+    E --> G["Reduce account takeover likelihood"]
     F --> G
 ```
 
-**Không đánh đồng:** tăng thời gian verify trên máy chủ làm mỗi request tốn tài nguyên hơn, nhưng hiệu quả chống offline phụ thuộc cả kiến trúc thuật toán và khả năng tối ưu phần cứng của kẻ tấn công. Không thể từ một phép đo trên CPU máy chủ suy ra chính xác tốc độ GPU của đối phương.
+**Do not conflate them:** increasing verification time on the server makes each request costlier, yet offline defense effectiveness also depends on algorithm architecture and the attacker's hardware optimization capabilities. You cannot extrapolate an adversary's exact GPU speed from a single CPU measurement on your server.
 
-## 3. Các loại chi phí của một password KDF
+## 3. Types of Cost in a Password KDF
 
-### 3.1. Chi phí thời gian và CPU
+### 3.1. Time and CPU Cost
 
-**Work factor** có thể làm tăng số bước tính toán cần thiết cho mỗi lần hash/verify. Ví dụ PBKDF2 tăng số vòng lặp; bcrypt dùng cost theo thang logarit; Argon2id có tham số số lượt đi qua bộ nhớ.
+A **work factor** increases the number of computational steps required per hash/verify. For example, PBKDF2 increases iteration count; bcrypt uses a logarithmic cost; Argon2id takes a parameter for passes over memory.
 
-Nói chung, tăng chi phí thường làm tăng độ trễ của lần xác minh trên máy chủ. Tuy nhiên mối quan hệ không phải lúc nào cũng tuyến tính giữa các thiết bị, và không thể so sánh trực tiếp giá trị tham số của các thuật toán khác nhau.
+In general, raising cost increases verification latency on the server. However, the scaling relationship is not always linear across devices, and parameter values from different algorithms cannot be compared directly.
 
-### 3.2. Chi phí bộ nhớ (*memory hardness*)
+### 3.2. Memory Cost (*Memory Hardness*)
 
-Một KDF có tính **memory-hard** buộc quá trình tính toán phải truy cập một vùng bộ nhớ đáng kể, làm việc chạy rất nhiều phép thử song song trở nên tốn RAM hoặc băng thông bộ nhớ.
+A **memory-hard** KDF forces computation to access a substantial memory region, making massively parallel trials expensive in RAM or memory bandwidth.
 
-Ví dụ một cấu hình sử dụng khoảng **64 MiB cho mỗi phép xác minh** sẽ cần khoảng **2.560 MiB (2,5 GiB)** bộ nhớ cho **40 phép chạy đồng thời**, trước khi tính overhead và các dịch vụ khác. Đây là phép tính sức chứa phía máy chủ, **không phải** dự đoán lượng RAM/GPU mà một kẻ tấn công nhất định buộc phải sử dụng.
+For example, a configuration using roughly **64 MiB per verification** needs about **2,560 MiB (2.5 GiB)** of memory for **40 concurrent runs**, before overhead and other services. This is a server capacity calculation, **not** a prediction of the RAM/GPU footprint a particular attacker must use.
 
-Tính memory-hard làm việc mở rộng song song trở nên đắt hơn, đặc biệt khi bộ nhớ và băng thông trên GPU/ASIC là tài nguyên giới hạn. Nhưng không có thuật toán nào bảo đảm “GPU không thể chạy” hoặc “không thể brute force”.
+Memory hardness makes parallel scaling costlier, especially where memory and bandwidth on GPUs/ASICs are constrained resources. Still, no algorithm guarantees "GPUs cannot run it" or "brute force is impossible."
 
-### 3.3. Song song bên trong một phép KDF và song song giữa các yêu cầu
+### 3.3. Intra-KDF Parallelism vs. Inter-Request Concurrency
 
-Cần phân biệt rõ:
+Make a sharp distinction:
 
-- **Song song trong một lần Argon2id:** tham số `parallelism` (thường ký hiệu `p`) điều khiển số lane và mức song song được hỗ trợ; **không** có nghĩa tổng RAM mặc định phải nhân với `p`. Tham số memory cost mô tả tổng vùng bộ nhớ làm việc của một phép tính theo cách biểu diễn của thuật toán.
-- **Nhiều lần verify diễn ra đồng thời:** nếu `C` yêu cầu cùng chạy, mức sử dụng RAM xấp xỉ tăng theo `C × m`, cộng overhead. Đây mới là hệ số nhân quan trọng khi xây dựng sức chứa máy chủ.
-- **Song song phía kẻ tấn công:** có thể phân phối các ứng viên lên nhiều máy. Tham số KDF làm tăng chi phí mỗi phép thử, nhưng không đặt một rate limit toàn cục cho đối phương.
+- **Parallelism within one Argon2id execution:** the `parallelism` parameter (often denoted `p`) controls the number of lanes and supported internal concurrency; it does **not** mean total RAM is automatically multiplied by `p`. The memory cost parameter describes the total working memory region for one computation per the algorithm's definition.
+- **Multiple concurrent verifications:** if `C` requests execute simultaneously, RAM usage scales roughly as `C × m`, plus overhead. This is the crucial multiplier when sizing server capacity.
+- **Attacker-side parallelism:** candidates can be distributed across many machines. KDF parameters increase per-trial cost, but impose no global rate limit on an adversary.
 
-### 3.4. Chi phí không chỉ nằm trong lời gọi KDF
+### 3.4. Costs Beyond the KDF Call
 
-Endpoint xác thực còn phải nhận request, parse JSON, chuẩn hóa Unicode theo chính sách, tra cứu DB, đọc credential, quản lý phiên và ghi sự kiện. Một password KDF mạnh không cho phép bỏ qua các giới hạn kích thước đầu vào, thời gian chờ và hàng đợi.
+An authentication endpoint must also receive requests, parse JSON, normalize Unicode per policy, query the DB, read credentials, manage sessions, and log events. A strong password KDF does not excuse omitting input size caps, timeouts, and queue limits.
 
-## 4. So sánh Argon2id, scrypt, bcrypt và PBKDF2 theo tài nguyên
+## 4. Comparing Argon2id, scrypt, bcrypt, and PBKDF2 by Resource Profile
 
-| Thuật toán | Cơ chế chi phí chính | Tham số thường gặp | Điểm mạnh / giới hạn thực tiễn |
+| Algorithm | Primary Cost Mechanism | Common Parameters | Practical Strengths / Limitations |
 | --- | --- | --- | --- |
-| **Argon2id** | Thời gian **và bộ nhớ**; thiết kế memory-hard | `memory_cost` (KiB ở nhiều API), `time_cost`, `parallelism` | Lựa chọn tốt cho hệ thống mới khi có thư viện đáng tin cậy; phải đo bộ nhớ dưới tải |
-| **scrypt** | CPU và bộ nhớ; thiết kế memory-hard | `N` hoặc `n`, `r`, `p` | Phương án phù hợp khi Argon2id không khả dụng; cấu hình phải khớp giới hạn thư viện, phần cứng |
-| **bcrypt** | Work factor CPU (Blowfish key setup) | `cost` / `rounds` theo logarit cơ số 2 | Có hệ sinh thái lâu đời; không memory-hard theo cùng nghĩa với Argon2id/scrypt, nhiều triển khai giới hạn **72 byte đầu vào** |
-| **PBKDF2-HMAC** | Số vòng tính HMAC; thường có khả năng song song trên phần cứng chuyên dụng | `iterations`, PRF/HMAC, salt, độ dài đầu ra | Hữu ích trong môi trường yêu cầu tương thích/chuẩn; không memory-hard, cần chọn số vòng đủ lớn theo hướng dẫn hiện hành |
+| **Argon2id** | Time **and memory**; memory-hard design | `memory_cost` (KiB in many APIs), `time_cost`, `parallelism` | Strong choice for new systems when trusted libraries exist; must benchmark memory under load |
+| **scrypt** | CPU and memory; memory-hard design | `N` or `n`, `r`, `p` | Suitable option when Argon2id is unavailable; configuration must respect library and hardware limits |
+| **bcrypt** | CPU work factor (Blowfish key setup) | `cost` / `rounds` on base-2 log scale | Mature ecosystem; not memory-hard like Argon2id/scrypt; many implementations limit **inputs to 72 bytes** |
+| **PBKDF2-HMAC** | HMAC iteration count; typically parallelizable on specialized hardware | `iterations`, PRF/HMAC, salt, output length | Useful where compatibility/standards compliance is required; not memory-hard, requires high iteration counts per current guidance |
 
-Các thông số **không chuyển đổi trực tiếp**. `time_cost=3` của Argon2id không tương đương `cost=3` của bcrypt, `p=1` trong Argon2id không có ý nghĩa y hệt `p=1` của scrypt, và 100.000 vòng PBKDF2 không thể so sánh với 100.000 “vòng Argon2id”.
+Parameters **do not convert directly**. Argon2id `time_cost=3` does not equal bcrypt `cost=3`, `p=1` in Argon2id does not mean the exact same thing as `p=1` in scrypt, and 100,000 PBKDF2 iterations cannot be compared to 100,000 "Argon2id rounds."
 
-**SHA-256 hoặc SHA-512 trực tiếp, kể cả khi nối thêm salt, không phải sự thay thế phù hợp cho password KDF.** Salt và work factor giải quyết hai vấn đề khác nhau; thiếu một trong hai làm giảm mức phòng thủ.
+**Direct SHA-256 or SHA-512, even with an appended salt, is not a suitable substitute for a password KDF.** Salts and work factors solve two distinct problems; missing either degrades defense.
 
 ### Argon2id
 
-Argon2id kết hợp đặc tính của các biến thể Argon2 để phù hợp với password hashing trong nhiều tình huống. Các tham số quan trọng:
+Argon2id blends properties of Argon2 variants to suit password hashing across many scenarios. Key parameters:
 
-- **`memory_cost` / `m`**: tổng bộ nhớ làm việc; ví dụ trong `argon2-cffi`, `65536` KiB tương đương 64 MiB cho một phép tính.
-- **`time_cost` / `t`**: số lượt tính/đi qua vùng nhớ, ảnh hưởng thời gian xử lý.
-- **`parallelism` / `p`**: số lane và tính song song; ảnh hưởng cách triển khai sử dụng CPU và bộ nhớ, nên benchmark theo nền tảng.
-- **Độ dài salt/hash**: điều khiển dữ liệu ngẫu nhiên riêng cho từng mật khẩu và kết quả dẫn xuất, **không thể thay thế** m/t/p.
+- **`memory_cost` / `m`**: total working memory; for example, in `argon2-cffi`, `65536` KiB equals 64 MiB for one computation.
+- **`time_cost` / `t`**: number of passes/iterations over the memory region, affecting processing duration.
+- **`parallelism` / `p`**: lane count and parallelism; affects how the implementation utilizes CPU and memory, so benchmark per platform.
+- **Salt/hash lengths**: control per-password random data and derived output, **cannot replace** m/t/p.
 
-Không chỉ nhìn vào t. Một cấu hình t lớn nhưng bộ nhớ quá nhỏ có thể không tạo được đặc tính chi phí mong muốn trước phần cứng chạy song song. Ngược lại, m rất lớn có thể gây quá tải máy chủ dưới tải cao.
+Do not look only at `t`. A large `t` with too little memory may fail to deliver the intended cost profile against parallel hardware. Conversely, a very large `m` can overload the server under heavy traffic.
 
 ### scrypt
 
-Các tham số phổ biến là `N` (work factor, thường là lũy thừa 2), `r` (block size) và `p` (parallelization parameter). Một ước lượng thường dùng cho bộ nhớ làm việc cốt lõi là **khoảng `128 × N × r` byte**, chưa tính overhead hoặc chi phí triển khai; mức tiêu thụ và thời gian thực tế còn phụ thuộc thư viện, p và hệ thống.
+Common parameters are `N` (work factor, usually a power of 2), `r` (block size), and `p` (parallelization parameter). A standard estimate for core working memory is **roughly `128 × N × r` bytes**, excluding overhead or implementation costs; actual consumption and runtime also depend on the library, `p`, and system behavior.
 
-Không tăng N/r/p theo suy đoán. Một bộ tham số có thể hợp lệ trên máy thử nghiệm nhưng không đáp ứng được bộ nhớ và số request đồng thời ở môi trường triển khai.
+Never raise `N`/`r`/`p` by guesswork. A parameter set that succeeds on a test laptop may exceed memory and concurrency limits in deployment.
 
 ### bcrypt
 
-Với bcrypt, tăng `cost` thêm một đơn vị thường xấp xỉ làm tăng gấp đôi lượng công việc cốt lõi. Dù vậy, tốc độ thực tế phụ thuộc triển khai và phần cứng. bcrypt vẫn có vai trò trong hệ thống hiện có, nhưng cần lưu ý **mật khẩu dài hơn 72 byte**: một số phiên bản thư viện từ chối, một số cách triển khai cũ cắt âm thầm. Phải kiểm tra hành vi thư viện đang sử dụng.
+With bcrypt, incrementing `cost` by one roughly doubles the core work. Still, actual throughput depends on implementation and hardware. bcrypt remains useful in legacy systems, but note **passwords longer than 72 bytes**: some library versions reject them, while older implementations silently truncate. Check the exact behavior of your library.
 
-Không âm thầm cắt chuỗi mật khẩu để “vừa” giới hạn bcrypt. Nếu chuyển dần sang Argon2id, nên xác minh hash cũ theo đúng thuật toán và chính sách cũ, rồi tạo hash mới từ **mật khẩu gốc đã xác minh thành công**.
+Never silently truncate password strings to "fit" bcrypt's limit. When migrating gradually to Argon2id, verify legacy hashes under the old algorithm and policy, then create the new hash from the **successfully verified original password**.
 
 ### PBKDF2
 
-PBKDF2 dựa trên một hàm giả ngẫu nhiên như HMAC, tăng chi phí bằng số vòng lặp. PBKDF2 không áp đặt vùng bộ nhớ làm việc lớn như Argon2id hoặc scrypt, vì vậy cần đánh giá khác biệt giữa hiệu năng CPU máy chủ và khả năng tối ưu trên GPU/ASIC của đối phương. Trong môi trường có yêu cầu tuân thủ cụ thể, PBKDF2-HMAC được triển khai và cấu hình đúng có thể là lựa chọn thực tiễn; vẫn phải chọn số vòng theo khuyến nghị hiện hành, benchmark và theo dõi định kỳ.
+PBKDF2 relies on a pseudorandom function such as HMAC and scales cost via iteration count. PBKDF2 does not enforce a large working memory footprint like Argon2id or scrypt, so evaluate the gap between server CPU performance and adversarial GPU/ASIC optimization. In environments with specific compliance mandates, properly implemented and configured PBKDF2-HMAC can be a practical choice; still choose iteration counts per current guidance, benchmark, and review periodically.
 
-## 5. Salt, pepper và chi phí: ba cơ chế không thể thay thế nhau
+## 5. Salt, Pepper, and Cost: Three Non-Interchangeable Mechanisms
 
-**Salt** là dữ liệu ngẫu nhiên được tạo **riêng cho mỗi mật khẩu** và thường được lưu cùng hash. Hai người dùng có cùng mật khẩu nhưng salt khác nhau sẽ có hash khác nhau; kẻ tấn công không thể dùng nguyên xi một bảng kết quả tính trước chung cho mọi bản ghi.
+A **salt** is random data generated **uniquely per password** and usually stored with the hash. Two users sharing a password with different salts get different hashes; an attacker cannot apply one shared precomputed table verbatim across all records.
 
-**Work factor** quy định lượng công việc cho **mỗi phép thử**. Nếu chỉ tăng salt mà dùng SHA-256 trực tiếp, kẻ tấn công vẫn tính mỗi ứng viên rất nhanh.
+A **work factor** specifies the amount of work for **each trial**. If you only enlarge the salt while using SHA-256 directly, attackers still evaluate every candidate very rapidly.
 
-**Pepper** là bí mật bổ sung nằm ngoài DB, chẳng hạn trong secret manager/HSM, và chỉ nên dùng khi tổ chức có năng lực quản lý, phân quyền, khôi phục và xoay vòng phù hợp. Pepper có thể làm tăng sức chống chịu khi **chỉ DB bị lộ**, nhưng không có giá trị như kỳ vọng nếu pepper cũng bị lộ cùng ứng dụng và dữ liệu.
+A **pepper** is an additional secret kept outside the DB—for instance in a secret manager/HSM—and should only be used when the organization can manage, authorize, recover, and rotate it properly. A pepper can increase resilience when **only the DB leaks**, yet loses its expected value if leaked alongside the application and data.
 
-| Cơ chế | Giải quyết chính | Không tự giải quyết |
+| Mechanism | Primary Problem Solved | Does Not Solve on Its Own |
 | --- | --- | --- |
-| Salt độc lập | Chống tái sử dụng tính toán trước, hạn chế tiết lộ mật khẩu trùng giữa tài khoản | Một mật khẩu yếu vẫn có thể bị đoán |
-| Work factor / memory hardness | Làm mỗi ứng viên đắt hơn | Không bảo vệ khi kẻ tấn công đã có mật khẩu đúng |
-| Pepper được giữ riêng | Thêm một bí mật ngoài DB vào mô hình lộ dữ liệu | Quản lý bí mật bị lộ chung, mất pepper hoặc xoay vòng sai |
-| Rate limit/MFA | Bảo vệ đường đăng nhập trực tuyến và giảm tác động mật khẩu bị lộ | Không hạn chế thử đoán offline trên bản sao hash |
+| Independent salt | Prevents precomputation reuse, hides identical passwords across accounts | A weak password can still be guessed |
+| Work factor / memory hardness | Makes each candidate costlier | Does not protect if the attacker already has the right password |
+| Separately stored pepper | Adds an off-DB secret to the data-breach model | Joint secret/DB compromise, lost pepper, or broken rotation |
+| Rate limiting / MFA | Protects online login paths and mitigates leaked passwords | Does not throttle offline guessing on leaked hash dumps |
 
-Nên giao việc tạo salt cho **thư viện password hashing đã được duy trì**, sử dụng nguồn ngẫu nhiên an toàn. Không sinh salt từ thời gian hiện tại, username hoặc một chuỗi cố định. Không tự thay đổi định dạng hash, cách đưa salt/pepper vào thuật toán theo công thức riêng.
+Delegate salt generation to a **maintained password hashing library** using a secure random source. Never derive salts from current time, username, or a constant string. Never modify the hash format or salt/pepper combination with ad-hoc formulas.
 
-## 6. Chọn tham số bằng đo đạc trên hệ thống thật
+## 6. Choosing Parameters by Measuring on Real Systems
 
-Không có một bộ tham số KDF duy nhất phù hợp mọi hệ thống. Mục tiêu là đạt chi phí cao hợp lý cho đối phương trong khi máy chủ vẫn có thể xác minh đăng nhập hợp lệ với độ trễ, bộ nhớ và chi phí vận hành cho phép.
+There is no single KDF parameter set right for every system. The goal is achieving reasonably high cost for adversaries while keeping legitimate login verification within acceptable latency, memory, and operational budgets.
 
-### Bước 1 — Chọn thư viện và baseline
+### Step 1 — Choose a Library and Baseline
 
-Ưu tiên thư viện có hỗ trợ **Argon2id** ổn định, tạo salt an toàn, verify theo hash format và kiểm tra cần rehash. Chọn bộ tham số ban đầu từ tài liệu cập nhật của thư viện hoặc hướng dẫn chuyên môn; ví dụ minh họa trong bài dùng **64 MiB, 3 lượt, 1 lane**, không phải con số bắt buộc.
+Prefer a library with stable **Argon2id** support, safe salt generation, format-aware verification, and rehash checks. Select initial parameters from up-to-date library documentation or expert guidance; the illustrative values in this lesson (**64 MiB, 3 passes, 1 lane**) are not mandatory targets.
 
-Với scrypt, bcrypt hoặc PBKDF2, chọn tham số theo tài liệu riêng của thuật toán. Đừng sao chép giá trị m/t/p của Argon2id sang thuật toán khác.
+For scrypt, bcrypt, or PBKDF2, pick parameters from each algorithm's own documentation. Never copy Argon2id `m`/`t`/`p` values onto another algorithm.
 
-### Bước 2 — Đo cả hash và verify
+### Step 2 — Benchmark Both Hash and Verify
 
-Đo trên phần cứng và môi trường gần với production:
+Measure on hardware and environments close to production:
 
-- Độ trễ của `hash` lúc tạo/đổi mật khẩu và `verify` lúc đăng nhập.
-- p50, p95, p99, CPU, RAM làm việc và tốc độ xử lý khi có các mức tải đồng thời.
-- Chi phí của việc cấp phát và giải phóng bộ nhớ, hàng đợi, garbage collection hoặc container limits.
-- Sai khác giữa loại máy/kiến trúc CPU, số core, NUMA, giới hạn bộ nhớ, phiên bản thư viện.
+- Latency of `hash` on password creation/change and `verify` on login.
+- p50, p95, p99, CPU, working RAM, and throughput across concurrency levels.
+- Overhead of memory allocation/deallocation, queues, garbage collection, or container limits.
+- Differences across machine types/CPU architectures, core counts, NUMA, memory caps, and library versions.
 
-Mỗi phép đo nên có nhiều mẫu, bước warm-up hợp lý và mật khẩu kiểm thử giả lập. Không ghi mật khẩu thực vào benchmark/log.
+Each benchmark should run multiple samples with proper warm-up and synthetic test passwords. Never record real passwords in benchmarks or logs.
 
-### Bước 3 — Ước tính sức chứa bộ nhớ
+### Step 3 — Estimate Memory Capacity
 
-Giả sử **minh họa** một phép Argon2id sử dụng 64 MiB, hệ thống cho tối đa 40 phép verify đồng thời:
+Suppose **illustratively** one Argon2id operation uses 64 MiB and the system allows at most 40 concurrent verifications:
 
 ```text
-Bộ nhớ KDF gần đúng = số verify đồng thời × memory_cost mỗi verify
+Approximate KDF memory = concurrent verifications × memory_cost per verification
 
-40 × 64 MiB = 2.560 MiB ≈ 2,5 GiB
+40 × 64 MiB = 2,560 MiB ≈ 2.5 GiB
 
-RAM triển khai cần thêm:
-  + bộ nhớ runtime và ứng dụng
-  + DB/cache client, buffer, queue và overhead
-  + dư địa cho biến động và các dịch vụ cùng máy
+Deployment RAM also requires:
+  + runtime and application memory
+  + DB/cache clients, buffers, queues, and overhead
+  + headroom for spikes and co-located services
 ```
 
-Đây **không phải** dự báo hiệu năng đủ để chọn kích thước máy. Thực tế còn chịu giới hạn CPU, băng thông bộ nhớ và chính sách chạy song song của thư viện. Ví dụ nhiều container cùng đặt giới hạn 40 phép verify có thể làm tổng mức tải trên một node lớn hơn đáng kể nếu không có ngân sách tài nguyên chung.
+This is **not** a complete sizing forecast. Real behavior is also constrained by CPU, memory bandwidth, and the library's threading policies. For instance, multiple containers each capping at 40 concurrent verifications can drive total node load substantially higher without a shared resource budget.
 
-### Bước 4 — Thử với lưu lượng xấu
+### Step 4 — Test Under Adverse Traffic
 
-Đo cả tình huống:
+Benchmark edge scenarios as well:
 
-- Nhiều người dùng đăng nhập đúng cùng lúc sau khi dịch vụ vừa khởi động lại.
-- Một nguồn tự động thử mật khẩu sai liên tục vào nhiều tài khoản.
-- Nhiều IP phân tán thử cùng một tài khoản (distributed guessing).
-- Nhiều request dùng chuỗi dài gần giới hạn input.
-- Thời điểm bật thêm MFA, kết nối DB chậm hoặc một worker khác dùng RAM lớn.
+- Many legitimate users logging in simultaneously right after a service restart.
+- Automated sources continuously submitting wrong passwords across many accounts.
+- Distributed IPs targeting a single account (distributed guessing).
+- High volumes of requests with input strings near the length limit.
+- Concurrent spikes in MFA calls, slow DB connections, or memory-heavy sibling workers.
 
-Giới hạn request, concurrency và bộ nhớ giúp endpoint tránh bị quá tải khi phải chạy KDF tốn tài nguyên. Không dùng tham số KDF quá nặng như một cách duy nhất để chống brute force online.
+Request caps, concurrency limits, and memory bounds keep the endpoint from collapsing while running expensive KDFs. Never rely on excessively heavy KDF parameters as the sole defense against online brute force.
 
-### Bước 5 — Ghi lại chính sách và kế hoạch nâng cấp
+### Step 5 — Document Policy and Upgrade Plan
 
-Lưu rõ thuật toán, phiên bản, tham số, phương pháp xử lý đầu vào và mốc benchmark. Theo dõi qua thời gian và nâng cấu hình khi năng lực máy chủ hoặc bối cảnh đe dọa thay đổi. Bản ghi hash phải có đủ thông tin cho việc **xác minh bản ghi cũ** sau khi ứng dụng thay đổi cấu hình mặc định.
+Explicitly record algorithm, version, parameters, input normalization policy, and benchmark baselines. Monitor over time and raise settings as server capacity or the threat landscape evolves. Stored hash records must retain enough information to **verify legacy records** after default settings change.
 
-## 7. Ví dụ Python: Argon2id có salt, verify và nâng cấp hash
+## 7. Python Example: Argon2id with Salt, Verification, and Hash Upgrades
 
-Ví dụ sử dụng thư viện `argon2-cffi` để trình bày luồng cơ bản. Tham số là **minh họa để học cách cấu hình**, cần benchmark và đối chiếu tài liệu hiện hành trước khi dùng trong môi trường thật.
+This example uses `argon2-cffi` to demonstrate the core flow. Parameters are **illustrative for learning configuration**; benchmark and consult current documentation before real-world use.
 
 ```python
-# Cài đặt trong môi trường dự án: python -m pip install argon2-cffi
+# Install in project environment: python -m pip install argon2-cffi
 
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -223,15 +223,15 @@ from argon2.exceptions import InvalidHashError, VerificationError
 password_hasher = PasswordHasher(
     type=Type.ID,
     time_cost=3,
-    memory_cost=65536,  # KiB: 64 MiB mỗi phép hash/verify
+    memory_cost=65536,  # KiB: 64 MiB per hash/verify operation
     parallelism=1,
     hash_len=32,
     salt_len=16,
 )
 
 def create_password_hash(password: str) -> str:
-    # Thư viện tự sinh salt ngẫu nhiên riêng cho mỗi lần hash.
-    # Không lưu mật khẩu gốc vào DB hoặc log.
+    # Library generates a unique random salt for each hash.
+    # Never store the original password in the DB or logs.
     return password_hasher.hash(password)
 
 def verify_and_upgrade(
@@ -242,37 +242,37 @@ def verify_and_upgrade(
     except (VerificationError, InvalidHashError):
         return False, None
 
-    # Hash cũ vẫn có thể xác minh dù cấu hình hiện hành đã thay đổi.
+    # Legacy hashes can still be verified even after current settings change.
     if password_hasher.check_needs_rehash(stored_hash):
         return True, password_hasher.hash(candidate)
 
     return True, None
 ```
 
-**Cách dùng đúng trong ứng dụng:**
+**Proper application usage:**
 
-1. Áp dụng chính sách kích thước input và giới hạn lạm dụng trước các phép KDF tốn kém.
-2. Tìm bộ xác minh mật khẩu của tài khoản; xử lý tài khoản không tồn tại sao cho không dễ lộ thông tin qua thông báo hoặc khác biệt thời gian.
-3. Chạy `verify_and_upgrade`; nếu sai, phản hồi lỗi xác thực chung và ghi sự kiện tối thiểu, không log mật khẩu.
-4. Nếu đúng, hoàn tất yêu cầu bổ sung như MFA/risk check theo chính sách trước khi cấp phiên.
-5. Nếu có hash mới, cập nhật DB **có điều kiện**: chỉ thay hash nếu giá trị cũ chưa bị thay thế bởi phiên đăng nhập song song hoặc thao tác đổi mật khẩu.
-6. Bản ghi mới có salt riêng; không tự tái sử dụng salt cũ cho lần rehash.
+1. Enforce input size policies and abuse limits before expensive KDF calls.
+2. Look up the account's password verifier; handle nonexistent accounts without easily leaking existence via messages or timing gaps.
+3. Run `verify_and_upgrade`; on failure, return a generic authentication error and emit minimal telemetry without logging passwords.
+4. On success, complete additional requirements like MFA/risk checks per policy before issuing a session.
+5. If a new hash is returned, update the DB **conditionally**: replace only if the old hash was not already changed by a concurrent login or password update.
+6. The new record has its own fresh salt; never reuse the old salt when rehashing.
 
-Ví dụ tập trung vào password KDF, **chưa bao gồm** rate limit, quản lý phiên, reset-password, cơ chế cập nhật dữ liệu tranh chấp, audit và xử lý sự cố. Những phần này phải được tích hợp ở hệ thống thật.
+This example focuses on the password KDF and **omits** rate limiting, session management, password resets, race-condition handling, auditing, and incident response. Those components must be integrated in production systems.
 
-Chuỗi Argon2id do thư viện tạo có thể có cấu trúc như:
+An Argon2id string produced by the library may look like:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-encoded>$<hash-encoded>
 ```
 
-Đây là **mẫu cấu trúc**, không phải giá trị hash thật. Định dạng mang thông tin thuật toán, tham số, salt và kết quả dẫn xuất để việc xác minh và nâng cấp được thực hiện chính xác. Không tách chuỗi thủ công để tự so sánh hash, hãy dùng API `verify` của thư viện.
+This is a **format template**, not a real hash value. The format carries algorithm, parameter, salt, and derived output details so verification and upgrades work accurately. Never split strings manually to compare hashes yourself; use the library's `verify` API.
 
-## 8. Benchmark minh họa và cách đọc kết quả
+## 8. Illustrative Benchmark and Reading Results
 
-Đo kiểm nên thực hiện **trong môi trường kiểm thử có kiểm soát**, với tải đại diện. Đo một lần đơn lẻ thường không đủ vì hệ điều hành và phần cứng có nhiều biến động.
+Benchmarks should run **in a controlled test environment** under representative load. A single run is usually insufficient because OS and hardware behavior fluctuates.
 
-Ví dụ mã tham khảo (không phải bộ benchmark production):
+Reference script (not a production benchmark suite):
 
 ```python
 import statistics
@@ -290,7 +290,7 @@ ph = PasswordHasher(
 test_password = "synthetic-test-password-only"
 latencies_ms = []
 
-# Minh họa đo tuần tự, KHÔNG thay thế thử tải đồng thời.
+# Sequential illustration; does NOT replace concurrent load testing.
 for _ in range(30):
     t0 = time.perf_counter()
     encoded_hash = ph.hash(test_password)
@@ -302,151 +302,151 @@ print("Median (hash + verify):", statistics.median(latencies_ms), "ms")
 print("Worst sample:", max(latencies_ms), "ms")
 ```
 
-Mẫu trên đo **cả hash và verify trong một vòng**, nên không được diễn giải thành độ trễ của **một lần verify**. Khi đánh giá login, hãy đo verify riêng với hash đã tạo sẵn, và đo p95/p99 dưới nhiều mức concurrent requests. Thực hiện benchmark với dữ liệu giả và giới hạn tài nguyên kiểm thử phù hợp.
+This sample measures **both hash and verify in one loop**, so do not interpret it as the latency of a **single verify**. When evaluating logins, measure verify separately against pre-generated hashes and record p95/p99 across multiple concurrent request levels. Benchmark using synthetic data and proper test resource limits.
 
-Một bảng kết quả có ích cho quyết định vận hành có thể ghi:
+A helpful results table for operational decisions might record:
 
-| Cấu hình | Median verify (ms) | p95 verify (ms) | RAM mỗi phép | Mức đồng thời an toàn | Ghi chú |
+| Configuration | Median Verify (ms) | p95 Verify (ms) | RAM per Call | Safe Concurrency | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Argon2id m/t/p — cấu hình A | *Đo trên hệ thống* | *Đo trên hệ thống* | *Đo* | *Đo* | Baseline |
-| Argon2id m/t/p — cấu hình B | *Đo trên hệ thống* | *Đo trên hệ thống* | *Đo* | *Đo* | RAM tăng |
-| scrypt N/r/p — cấu hình C | *Đo trên hệ thống* | *Đo trên hệ thống* | *Đo* | *Đo* | Dự phòng |
-| PBKDF2-HMAC — cấu hình D | *Đo trên hệ thống* | *Đo trên hệ thống* | *Đo* | *Đo* | Tương thích |
+| Argon2id m/t/p — Config A | *Measure on system* | *Measure on system* | *Measure* | *Measure* | Baseline |
+| Argon2id m/t/p — Config B | *Measure on system* | *Measure on system* | *Measure* | *Measure* | Increased RAM |
+| scrypt N/r/p — Config C | *Measure on system* | *Measure on system* | *Measure* | *Measure* | Fallback |
+| PBKDF2-HMAC — Config D | *Measure on system* | *Measure on system* | *Measure* | *Measure* | Compatibility |
 
-Không điền số phỏng đoán vào các cột đo. Một con số latency của máy phát triển không chứng minh dịch vụ chịu được tải của production.
+Never enter guessed numbers in measurement columns. Latency on a developer laptop does not prove the service can handle production traffic.
 
-## 9. Chi phí KDF và khả năng bị từ chối dịch vụ
+## 9. KDF Cost and Denial-of-Service Exposure
 
-Password KDF cố ý đắt, nên endpoint đăng nhập là nơi có thể bị khai thác để **tiêu thụ tài nguyên máy chủ**. Kẻ tấn công không cần biết mật khẩu đúng để buộc hệ thống thực hiện nhiều phép verify khi xử lý các tài khoản tồn tại.
+Because password KDFs are intentionally expensive, the login endpoint can be abused to **exhaust server resources**. An attacker does not need to know valid passwords to force the system into heavy verifications against existing accounts.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu đăng nhập qua TLS"] --> B["Kiểm tra kích thước và giới hạn tốc độ"]
-    B --> C{"Có được xử lý tiếp?"}
-    C -->|Không| D["Từ chối/giãn nhịp/challenge theo chính sách"]
-    C -->|Có| E["Giới hạn số KDF đồng thời và hàng đợi"]
-    E --> F["Đọc credential, chạy password KDF verify"]
-    F --> G{"Hợp lệ?"}
-    G -->|Không| H["Ghi lỗi tối thiểu, phản hồi chung"]
-    G -->|Có| I["MFA / kiểm tra rủi ro; cấp phiên nếu đạt"]
+    A["Login request over TLS"] --> B["Validate size and rate limits"]
+    B --> C{"Proceed?"}
+    C -->|No| D["Reject/throttle/challenge per policy"]
+    C -->|Yes| E["Apply concurrent KDF cap and queue limits"]
+    E --> F["Load credential, run password KDF verify"]
+    F --> G{"Valid?"}
+    G -->|No| H["Log minimal error, generic response"]
+    G -->|Yes| I["MFA / risk check; issue session if passed"]
 ```
 
-Các lớp phòng vệ cần phối hợp:
+Coordinated defense layers:
 
-- **Rate limit nhiều chiều:** theo tài khoản, nguồn truy cập và dấu hiệu tự động hóa; tránh chính sách chỉ theo IP hoặc khóa vĩnh viễn tài khoản do vài lần sai.
-- **Giới hạn đầu vào trước KDF:** quy định độ dài mật khẩu đủ rộng cho passphrase nhưng hữu hạn; giới hạn request body để ngăn chuỗi khổng lồ.
-- **Hàng đợi và giới hạn đồng thời:** đặt số phép KDF đang chạy tối đa theo ngân sách CPU/RAM. Quá tải thì từ chối hoặc xử lý có điều tiết, tránh để hàng đợi tăng vô hạn.
-- **Theo dõi tài nguyên:** cảnh báo p95/p99 verify, số yêu cầu bị giới hạn, bộ nhớ đỉnh, OOM, timeout và tỷ lệ xác thực thất bại.
-- **MFA/passkey:** giảm tác động mật khẩu bị đoán hoặc tái sử dụng; phòng vệ này không thay thế KDF cho các tài khoản còn lưu mật khẩu.
-- **Phản hồi nhất quán:** hạn chế tiết lộ sự tồn tại tài khoản; giải pháp giảm sai khác thời gian phải được thiết kế với ngân sách KDF để không mở đường DoS giá rẻ.
-- **Đường phụ:** reset-password, mã OTP, email link hoặc API mobile cũng cần kiểm soát lạm dụng và không được tạo lối vòng qua phòng vệ đăng nhập.
+- **Multi-dimensional rate limiting:** by account, traffic source, and automation signals; avoid IP-only rules or permanent account lockouts after a few failures.
+- **Pre-KDF input limits:** set a password length cap generous enough for passphrases yet bounded; cap request body size to block oversized strings.
+- **Queues and concurrency limits:** bound maximum concurrent KDF operations to CPU/RAM budgets. Under overload, reject or shed load gracefully rather than letting queues grow unbounded.
+- **Resource monitoring:** alert on verify p95/p99, throttled requests, peak memory, OOM events, timeouts, and auth failure rates.
+- **MFA/passkeys:** reduce impact of guessed or reused passwords; these controls do not replace KDFs for accounts still using passwords.
+- **Consistent responses:** avoid leaking account existence; timing-equalization mitigations must stay within the KDF budget so they do not create a cheap DoS vector.
+- **Secondary paths:** password reset, OTPs, email links, or mobile APIs also require abuse controls and must not bypass login protections.
 
-**Một sai lầm phổ biến:** “Argon2id càng tốn RAM càng an toàn, nên tăng lên mức máy chủ vừa hết bộ nhớ.” Cấu hình như vậy có thể khiến vài đăng nhập hợp lệ đồng thời gây lỗi dịch vụ, hoặc tạo điều kiện để kẻ tấn công đánh cạn tài nguyên. Mục tiêu là **chi phí cao có kiểm soát**, gắn với ngân sách vận hành.
+**A common mistake:** "More RAM for Argon2id is always safer, so set it right up to the server's memory ceiling." Such settings can cause a handful of simultaneous legitimate logins to fail or let attackers exhaust resources easily. The goal is **controlled high cost** tied to an operational budget.
 
-## 10. Nâng cấp work factor theo vòng đời mật khẩu
+## 10. Upgrading Work Factors Across the Password Lifecycle
 
-Khi phần cứng mạnh hơn hoặc các khuyến nghị thay đổi, hệ thống có thể cần tăng tham số KDF. Không nên chỉ sửa cấu hình rồi giả định tất cả hash cũ cũng đã mạnh hơn: hash cũ vẫn được tạo với thông số cũ.
+As hardware improves or recommendations evolve, a system may need higher KDF parameters. Never update settings and assume all old hashes became stronger: legacy hashes still encode the old parameters.
 
-### Luồng nâng cấp an toàn
+### Safe Upgrade Flow
 
-1. Lưu hash theo định dạng có thể nhận biết thuật toán và tham số, như encoded format do thư viện cung cấp.
-2. Khi người dùng đăng nhập, xác minh với đúng thuật toán, salt và tham số gắn trong **hash hiện có**.
-3. Sau verify thành công, nếu hash sử dụng thuật toán hoặc tham số đã cũ, tạo hash mới từ **mật khẩu gốc vừa xác minh** bằng cấu hình hiện hành, salt mới.
-4. Cập nhật có điều kiện để không ghi đè hash mới khi có thay đổi mật khẩu hoặc yêu cầu song song.
-5. Với tài khoản lâu không đăng nhập, cân nhắc quy trình đổi mật khẩu hoặc khôi phục an toàn. Không thể lấy mật khẩu gốc từ hash để chuyển đổi offline.
-6. Theo dõi tỷ lệ bản ghi còn dùng cấu hình cũ và kế hoạch loại bỏ hỗ trợ legacy khi phù hợp.
+1. Store hashes in a format identifying algorithm and parameters, such as the encoded string provided by the library.
+2. When a user logs in, verify using the exact algorithm, salt, and parameters embedded in the **existing hash**.
+3. Upon successful verification, if the hash uses an outdated algorithm or parameters, compute a new hash from the **verified original password** using current settings and a fresh salt.
+4. Update conditionally so you do not overwrite a newer hash from a concurrent password change or parallel request.
+5. For accounts inactive for a long time, consider a secure password change or recovery workflow. Original passwords cannot be extracted from hashes for offline conversion.
+6. Track the share of records still on legacy settings and plan legacy support deprecation when appropriate.
 
-Đổi từ bcrypt/PBKDF2 sang Argon2id cũng theo nguyên tắc này nhưng cần **bộ xác minh tương thích** cho từng định dạng hash. Nếu bản ghi cũ bị **cắt ở 72 byte theo thư viện bcrypt**, cần hiểu hành vi thực tế trước khi nâng cấp để tránh biến đổi âm thầm ý nghĩa của mật khẩu.
+Migrating from bcrypt/PBKDF2 to Argon2id follows the same principle, requiring a **compatible verifier** for each hash format. If legacy records were **truncated at 72 bytes by a bcrypt library**, understand the exact behavior before upgrading to avoid silently changing password semantics.
 
-**Không rehash hash cũ như thể nó là mật khẩu gốc.** Việc bọc thêm một KDF ngoài chuỗi hash cũ không tương đương tạo hash mới từ mật khẩu thật và có thể gây phức tạp bảo mật, tương thích.
+**Never rehash an old hash as if it were the original password.** Wrapping an extra KDF around an old hash string is not equivalent to hashing the real password anew and creates security and compatibility complications.
 
-## 11. Sai lầm thường gặp khi nói “KDF cần tài nguyên”
+## 11. Common Misconceptions About "Resource-Intensive KDFs"
 
-| Cách hiểu hoặc triển khai sai | Vì sao sai | Hướng sửa |
+| Misconception or Flawed Implementation | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| “Hash càng nhanh càng tốt” | Tốc độ rất cao giúp kẻ tấn công kiểm tra nhiều mật khẩu offline | Dùng password KDF với work factor |
-| “Chỉ cần SHA-256 cộng salt” | Salt không làm mỗi phép thử đắt hơn đáng kể | Chọn Argon2id/scrypt/bcrypt/PBKDF2 phù hợp |
-| “Argon2id khiến GPU không dùng được” | Kẻ tấn công vẫn có thể tối ưu hoặc chạy song song | Hiểu memory hardness là tăng **chi phí**, không phải miễn nhiễm |
-| “Tăng `p` tức là tăng RAM gấp `p`” | Trong Argon2id, `m` biểu diễn tổng vùng nhớ làm việc của một phép tính theo thuật toán | Đọc tài liệu API, đo thực tế và phân biệt concurrent requests |
-| “Chi phí trên máy tôi = chi phí trên máy kẻ tấn công” | Kiến trúc và giá thành phần cứng khác nhau | Dùng threat model và chuẩn khuyến nghị, không suy diễn từ một benchmark |
-| “Cứ tăng KDF đến khi login chậm vài giây” | Làm giảm trải nghiệm và tạo rủi ro DoS | Benchmark dưới tải, đo p95/p99, có ngân sách tài nguyên |
-| “Salt phải được giữ bí mật” | Salt thường được lưu cùng hash; mục đích chính là làm bản ghi khác nhau | Sinh salt ngẫu nhiên riêng, quản lý pepper nếu cần bí mật riêng |
-| “PBKDF2 100.000 vòng mạnh ngang Argon2id t=100.000” | Đơn vị và thiết kế thuật toán khác nhau | Không so sánh các con số tham số trực tiếp |
-| “Thay cấu hình là hash cũ tự được nâng cấp” | Hash cũ vẫn mang tham số trước đó | Verify theo định dạng cũ, rehash sau xác minh thành công |
-| “Rate limit ngăn phá hash khi DB bị lộ” | Offline guessing không cần gọi API | KDF đủ chi phí, salt riêng, mật khẩu mạnh và bảo vệ DB |
-| “Có KDF rồi không cần bảo vệ API đăng nhập” | Chính KDF có thể bị lạm dụng để tiêu thụ tài nguyên | Rate limit, giới hạn đồng thời, MFA và quan sát tải |
+| "Faster hashes are always better." | High speed lets attackers test huge numbers of passwords offline | Use a password KDF with a work factor |
+| "Just use SHA-256 plus a salt." | Salt does not make each trial significantly costlier | Choose Argon2id/scrypt/bcrypt/PBKDF2 appropriately |
+| "Argon2id makes GPUs useless." | Attackers can still optimize or parallelize | Understand memory hardness raises **cost**, not immunity |
+| "Increasing `p` multiplies RAM by `p`." | In Argon2id, `m` denotes total working memory for one computation per algorithm spec | Read API docs, measure directly, distinguish concurrent requests |
+| "My machine's cost equals the attacker's cost." | Hardware architectures and economics differ | Use threat models and standards guidance, not one local benchmark |
+| "Crank KDF until logins take several seconds." | Hurts UX and creates DoS risk | Benchmark under load, measure p95/p99, enforce resource budgets |
+| "Salts must be kept secret." | Salts are stored with hashes; their purpose is per-record uniqueness | Generate unique random salts; manage a pepper if an external secret is needed |
+| "100,000 PBKDF2 rounds equal Argon2id `t=100000`." | Units and algorithm designs differ completely | Never compare raw parameter numbers across algorithms |
+| "Changing settings upgrades old hashes automatically." | Old hashes retain their original parameters | Verify under old format, rehash after valid verification |
+| "Rate limiting stops hash cracking if the DB leaks." | Offline guessing bypasses the API | Use sufficiently costed KDF, unique salts, strong passwords, and DB security |
+| "With a KDF, login API protection isn't needed." | The KDF itself can be abused to exhaust resources | Rate limiting, concurrency caps, MFA, and load monitoring |
 
-## 12. Checklist đánh giá một thiết kế
+## 12. Design Review Checklist
 
-| Điều cần xác minh | Câu hỏi kiểm tra |
+| Verification Item | Review Question |
 | --- | --- |
-| Thuật toán phù hợp | Có dùng password KDF được duy trì, không phải hash tổng quát trực tiếp? |
-| Salt riêng | Mỗi mật khẩu có salt đủ ngẫu nhiên, không trùng cố ý giữa tài khoản? |
-| Tham số rõ ràng | Hash lưu được phiên bản thuật toán và tham số cần cho verify? |
-| Chi phí trên phần cứng thật | Đã đo độ trễ, CPU và RAM trên môi trường gần production? |
-| Sức chứa đồng thời | Đã giới hạn số phép verify cùng lúc và bộ nhớ cực đại? |
-| Chống offline | Đã tính đến trường hợp DB hash + salt bị lộ mà rate limit không còn tác dụng? |
-| Chống online | Có rate limit, phát hiện bất thường, MFA/passkey và chống nghẽn KDF? |
-| Unicode/đầu vào dài | Có chính sách xử lý đầu vào nhất quán và không cắt âm thầm, nhất là bcrypt? |
-| Nâng cấp | Có verify hash legacy, check rehash và cập nhật an toàn khi đăng nhập? |
-| Bí mật và log | Không lưu plaintext password, không ghi token/pepper/hash vào log tùy tiện? |
-| Vận hành định kỳ | Có thời điểm xem lại cấu hình, tỷ lệ hash cũ và chỉ số tải? |
+| Suitable algorithm | Is a maintained password KDF used rather than a direct general-purpose hash? |
+| Unique salt | Does each password have a sufficiently random salt, never intentionally shared across accounts? |
+| Explicit parameters | Do stored hashes record the algorithm version and parameters needed for verification? |
+| Real hardware cost | Have latency, CPU, and RAM been measured in a production-like environment? |
+| Concurrency capacity | Are concurrent verifications and peak memory explicitly capped? |
+| Offline resilience | Have you accounted for a hash + salt DB leak where rate limits no longer apply? |
+| Online resilience | Are rate limiting, anomaly detection, MFA/passkeys, and KDF saturation controls in place? |
+| Unicode / long inputs | Is input handling consistent with no silent truncation, especially for bcrypt? |
+| Upgrades | Are legacy hash verification, rehash checks, and safe updates on login implemented? |
+| Secrets and logs | Are plaintext passwords omitted, and tokens/peppers/hashes kept out of arbitrary logs? |
+| Periodic operations | Is there a cadence to review parameters, legacy hash ratios, and load metrics? |
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercise
 
-Một ứng dụng có **4 máy chạy dịch vụ xác thực**, mỗi máy có giới hạn bộ nhớ chặt. Đội phát triển dự định chuyển từ PBKDF2 sang Argon2id, đồng thời dùng cấu hình minh họa **64 MiB trên một lần verify**. Mỗi máy có thể nhận hàng chục request đăng nhập cùng lúc.
+An application runs **4 authentication server instances**, each with tight memory limits. The engineering team plans to migrate from PBKDF2 to Argon2id using an illustrative configuration of **64 MiB per verification**. Each server can receive dozens of simultaneous login requests.
 
-**Câu hỏi 1.** Có thể cho mỗi máy chạy 80 phép verify Argon2id đồng thời chỉ vì CPU còn rảnh không?
+**Question 1.** Can each server allow 80 concurrent Argon2id verifications simply because CPU still has idle headroom?
 
-**Gợi ý trả lời:** Không nên. 80 phép × 64 MiB đã tương đương khoảng 5 GiB bộ nhớ làm việc cốt lõi cho KDF, chưa tính bộ nhớ ứng dụng và overhead. Phải thiết kế concurrency limit theo ngân sách RAM và đo tải.
+**Suggested answer:** No. 80 runs × 64 MiB already equals roughly 5 GiB of core KDF working memory, excluding application memory and overhead. Set concurrency limits from the RAM budget and load testing.
 
-**Câu hỏi 2.** Tại sao tăng thời gian verify từ mức thấp lên mức cao không chứng minh kẻ tấn công chỉ thử được ít ứng viên hơn đúng bằng tỷ lệ thời gian đo trên một máy chủ?
+**Question 2.** Why does increasing verify latency from a low level to a high level not prove an attacker can only test proportionally fewer candidates as measured on a single server?
 
-**Gợi ý trả lời:** Phần cứng GPU/ASIC, băng thông bộ nhớ, kiến trúc song song và cách tối ưu thuật toán có thể khác nhiều. Cần phân biệt benchmark phục vụ tải máy chủ và ước lượng chi phí của đối phương.
+**Suggested answer:** GPU/ASIC hardware, memory bandwidth, parallel architectures, and algorithmic optimizations can differ substantially. Distinguish server-load benchmarks from adversary cost estimates.
 
-**Câu hỏi 3.** Nếu một bản ghi PBKDF2 cũ vẫn còn trong DB, việc ứng dụng chuyển mặc định sang Argon2id có làm bản ghi đó thành Argon2id không?
+**Question 3.** If a legacy PBKDF2 record remains in the DB, does switching the application default to Argon2id convert that record into Argon2id?
 
-**Gợi ý trả lời:** Không. Phải xác minh hash cũ với định dạng và tham số cũ, rồi rehash từ mật khẩu gốc sau khi xác minh thành công.
+**Suggested answer:** No. It must be verified with the legacy format and parameters, then rehashed from the original password after successful verification.
 
-**Câu hỏi 4.** Trong tình huống DB bị lộ, tại sao rate limit 5 lần/phút không bảo vệ dữ liệu hash cũ?
+**Question 4.** In a DB breach scenario, why does a 5-requests/minute rate limit fail to protect legacy hash records?
 
-**Gợi ý trả lời:** Kẻ tấn công tự chạy ứng viên offline với bản sao dữ liệu mà không sử dụng endpoint đăng nhập. Rate limit chỉ áp dụng tại dịch vụ online.
+**Suggested answer:** Attackers test candidates offline against the copied data without hitting the login endpoint. Rate limits only apply to the online service.
 
-**Câu hỏi 5.** Nếu máy chủ chịu được tham số KDF nặng ở 1 người dùng, tại sao vẫn phải benchmark khi có hàng trăm yêu cầu?
+**Question 5.** If a server handles heavy KDF parameters cleanly for 1 user, why must it still be benchmarked at hundreds of requests?
 
-**Gợi ý trả lời:** Bộ nhớ và CPU tăng theo số thao tác đồng thời, còn băng thông bộ nhớ/hàng đợi và các dịch vụ cùng máy có thể tạo độ trễ lớn hoặc OOM. Cần kiểm chứng tải đại diện, p95/p99 và phương án điều tiết.
+**Suggested answer:** Memory and CPU scale with concurrent operations, while memory bandwidth, queuing, and co-located services can trigger severe latency or OOM failures. Validate with representative load, p95/p99 metrics, and throttling controls.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-**1. Password KDF “chậm” có phải là lỗi thiết kế không?**  
-Không. Chi phí có thể điều chỉnh là đặc tính cố ý để làm việc thử đoán hàng loạt tốn kém. Vấn đề là chọn **mức chi phí hợp lý** cho cả phòng thủ lẫn vận hành.
+**1. Is a "slow" password KDF a design flaw?**  
+No. Tunable cost is an intentional property to make bulk guessing expensive. The engineering task is picking a **balanced cost** for both defense and operations.
 
-**2. Memory-hard có nghĩa mật khẩu yếu trở thành không thể đoán không?**  
-Không. Mật khẩu quá phổ biến vẫn có thể nằm trong những ứng viên đầu tiên; KDF chỉ tăng chi phí mỗi phép thử.
+**2. Does memory-hard mean weak passwords become unguessable?**  
+No. Very common passwords may still be among the earliest guesses; a KDF only raises per-trial cost.
 
-**3. Argon2id `memory_cost=65536` trong `argon2-cffi` là bao nhiêu?**  
-Đơn vị là KiB nên giá trị này biểu thị 64 MiB cho một lần thực thi theo cấu hình thư viện.
+**3. What does Argon2id `memory_cost=65536` in `argon2-cffi` mean?**  
+The unit is KiB, so this represents 64 MiB for one execution per library configuration.
 
-**4. Vì sao dùng salt riêng mà vẫn cần work factor?**  
-Salt làm giảm khả năng tái sử dụng kết quả tính trước và che việc trùng mật khẩu giữa các bản ghi; work factor làm từng lần đoán tốn CPU/bộ nhớ/thời gian.
+**4. Why is a work factor still needed alongside unique salts?**  
+Salts curb reuse of precomputed results and hide password matches across records; work factors make each guess consume CPU/memory/time.
 
-**5. Bcrypt cost=12 có tương đương Argon2id time_cost=12 không?**  
-Không. Cơ chế, thang đo và thiết kế tài nguyên khác nhau; phải dùng tài liệu và benchmark của từng thuật toán.
+**5. Is bcrypt `cost=12` equivalent to Argon2id `time_cost=12`?**  
+No. Mechanisms, scales, and resource designs differ; consult each algorithm's documentation and benchmarks.
 
-**6. Khi nào được nâng cấp hash trong quy trình đăng nhập?**  
-Sau khi **verify mật khẩu gốc thành công**, rồi tạo hash mới bằng cấu hình hiện hành và lưu có điều kiện. Không cần biết hoặc lưu plaintext password lâu dài.
+**6. When should a hash be upgraded in the login flow?**  
+After **successfully verifying the original password**, compute a new hash with current settings and update conditionally. Long-term plaintext password storage is unnecessary.
 
-**7. KDF có thay thế MFA, rate limit hoặc bảo vệ phiên không?**  
-Không. Các cơ chế đó phục vụ phòng tấn công online và chiếm tài khoản; KDF chủ yếu làm đắt việc đoán từng ứng viên, đặc biệt khi hash bị lộ.
+**7. Does a KDF replace MFA, rate limiting, or session protection?**  
+No. Those defend against online attacks and account takeover; a KDF primarily raises per-candidate guessing costs, especially if hashes leak.
 
-## Tóm tắt
+## Summary
 
-Một password KDF an toàn được thiết kế để **tiêu tốn tài nguyên có kiểm soát**: đủ tốn kém để tăng chi phí dò đoán ngoại tuyến, nhưng vẫn đáp ứng khả năng xác minh mật khẩu của hệ thống thật. Argon2id và scrypt bổ sung yếu tố bộ nhớ; bcrypt dựa nhiều vào work factor CPU; PBKDF2 dựa trên số vòng HMAC. Hãy dùng salt riêng, thư viện verify đáng tin cậy, đo tải trước khi chọn tham số, giới hạn đồng thời để chống DoS và nâng cấp hash sau lần đăng nhập thành công. Độ mạnh của KDF, chất lượng mật khẩu và phòng vệ luồng đăng nhập cần được thiết kế cùng nhau.
+A secure password KDF is built to **consume controlled resources**: expensive enough to raise offline guessing costs, yet sustainable for real-world authentication traffic. Argon2id and scrypt add memory requirements; bcrypt relies heavily on a CPU work factor; PBKDF2 relies on HMAC iterations. Use unique salts, trusted verification libraries, load benchmarks when selecting parameters, concurrency limits to prevent DoS, and hash upgrades upon successful logins. KDF strength, password quality, and login-flow defenses must be engineered together.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — lựa chọn Argon2id, scrypt, bcrypt, PBKDF2, salt, pepper và work factor.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — cấu trúc Argon2id, tham số bộ nhớ, thời gian và tính song song.
-- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — tham số và đặc tính tài nguyên của scrypt.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — hướng dẫn quản lý mật khẩu, bộ xác minh và các biện pháp xác thực.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — chống brute force online và bảo vệ luồng đăng nhập.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — choosing Argon2id, scrypt, bcrypt, PBKDF2, salts, peppers, and work factors.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2id structure, memory, time, and parallelism parameters.
+- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt parameters and resource characteristics.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — guidance on passwords, verifiers, and authentication controls.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — online brute-force defense and login-flow protection.

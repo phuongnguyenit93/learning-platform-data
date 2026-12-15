@@ -1,29 +1,29 @@
-# Internet gateway và NAT gateway trong bảo mật mạng cloud
+# Internet Gateway and NAT Gateway in Cloud Network Security
 
-**Internet gateway** và **NAT gateway** là hai thành phần quan trọng khi thiết kế kết nối giữa mạng cloud riêng của tổ chức với Internet hoặc các miền mạng khác. Tuy cùng có thể xuất hiện trên đường đi của lưu lượng ra Internet, chúng **không làm cùng một việc**. Internet gateway cung cấp hoặc gắn với một đường kết nối Internet cho mạng ảo theo mô hình của nhà cung cấp; NAT gateway thực hiện **dịch địa chỉ mạng và cổng** để nhiều tài nguyên có thể sử dụng địa chỉ nguồn bên ngoài theo chính sách, thường phục vụ kết nối **outbound** từ những workload không được cấp public IPv4 trực tiếp.
+An **Internet gateway** and a **NAT gateway** are two core components when designing connectivity between an organization's private cloud network and the Internet or other network domains. Although both can appear along the path of Internet-bound traffic, they **do not perform the same job**. An Internet gateway provides or attaches an Internet connectivity path for a virtual network under the provider's model; a NAT gateway performs **network address and port translation** so multiple resources can share external source addresses per policy, typically serving **outbound** connections from workloads not directly assigned public IPv4 addresses.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, người học cần đặt hai gateway này bên cạnh **route table, subnet, security group, network ACL, firewall/NGFW, DNS, proxy, VPN, IDS/IPS, IAM và giám sát cloud**. Một kết nối mạng chỉ được coi là an toàn khi hiểu rõ **đường đi, hướng được phép khởi tạo kết nối, danh tính tài nguyên, quy tắc truy cập và khả năng quan sát**; chỉ đặt máy sau một NAT gateway không phải là biện pháp bảo vệ đầy đủ.
+In the **SECURITY_NETWORK_SECURITY** module, learners should examine these two gateways alongside **route tables, subnets, security groups, network ACLs, firewalls/NGFWs, DNS, proxies, VPNs, IDS/IPS, IAM, and cloud monitoring**. A network connection is considered secure only when **its path, permitted connection initiation direction, resource identity, access rules, and observability** are clear; simply placing hosts behind a NAT gateway is not complete protection.
 
-Bài học sử dụng **kiến trúc tổng quát** và một số ví dụ theo các mô hình AWS, Azure, Google Cloud. Các nền tảng có khác biệt thực sự về cách tạo route, gắn gateway, loại NAT, tính sẵn sàng và tính phí. Vì vậy, ví dụ và pseudo-policy dưới đây diễn tả **nguyên tắc thiết kế**, không phải công thức cấu hình có thể áp nguyên trạng lên mọi cloud.
+This lesson uses **general architecture** alongside examples modeled on AWS, Azure, and Google Cloud. Platforms differ meaningfully in how routes are created, how gateways attach, NAT types, availability, and pricing. Therefore, the examples and pseudo-policies below express **design principles**, not copy-paste configuration recipes across all clouds.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt **Internet gateway, NAT gateway, NAT instance, egress firewall, forward proxy và load balancer**.
-2. Giải thích **public/private IPv4**, subnet route table, default route, next hop, local route và điều kiện để một máy thực sự truy cập Internet.
-3. Mô tả đường đi của một phiên **private workload → NAT gateway → Internet → response**, bao gồm source NAT/port translation.
-4. Phân biệt **kết nối outbound do private host khởi tạo** với **kết nối inbound không được mong đợi**.
-5. Thiết kế route và chính sách cho **public subnet, private application subnet, isolated data subnet** mà không đồng nhất tên subnet với mức bảo mật tuyệt đối.
-6. So sánh những khác biệt về sản phẩm và cách gắn NAT/Internet access trên **AWS, Azure và Google Cloud**.
-7. Hiểu **IPv6, egress-only Internet gateway, NAT64/DNS64, dual-stack** và nguy cơ đường đi IPv6 vượt ngoài chính sách IPv4.
-8. Nhận diện vấn đề **cạn SNAT ports, connection tracking, timeouts, IP allowlist, NAT log correlation**.
-9. Đánh giá **multi-AZ/zone, failover, blast radius, capacity, cost** và phụ thuộc DNS/identity khi xây dựng đường Internet egress.
-10. Có runbook và bộ **positive/negative tests** để chứng minh đúng lưu lượng được phép, đúng lưu lượng bị từ chối và dịch vụ vẫn hoạt động trong tình huống lỗi.
+1. Distinguish **Internet gateways, NAT gateways, NAT instances, egress firewalls, forward proxies, and load balancers**.
+2. Explain **public/private IPv4**, subnet route tables, default routes, next hops, local routes, and the conditions required for a host to genuinely reach the Internet.
+3. Trace the path of a **private workload → NAT gateway → Internet → response** session, including source NAT/port translation.
+4. Distinguish **outbound connections initiated by private hosts** from **unsolicited inbound connections**.
+5. Design routes and policies for **public subnets, private application subnets, and isolated data subnets** without equating subnet names to absolute security levels.
+6. Compare product and NAT/Internet attachment differences across **AWS, Azure, and Google Cloud**.
+7. Understand **IPv6, egress-only Internet gateways, NAT64/DNS64, dual-stack**, and the risk of IPv6 paths bypassing IPv4 policies.
+8. Identify **SNAT port exhaustion, connection tracking, timeouts, IP allowlists, and NAT log correlation** issues.
+9. Evaluate **multi-AZ/zone, failover, blast radius, capacity, cost**, and DNS/identity dependencies when building Internet egress paths.
+10. Maintain a runbook and **positive/negative test suite** proving intended traffic passes, forbidden traffic is denied, and services survive failure scenarios.
 
-## 2. Mô hình tinh thần: ai kết nối ai, ai dịch địa chỉ?
+## 2. Mental model: who connects to whom, who translates addresses?
 
-Một sơ đồ đơn giản:
+A simple diagram:
 
 ```mermaid
 flowchart LR
@@ -38,44 +38,44 @@ flowchart LR
     NAT --> IGW
 ```
 
-Sơ đồ mô tả một mô hình **đường IPv4 outbound điển hình**, không phải cấu trúc triển khai giống hệt trên mọi nhà cung cấp. Ở AWS, một **public NAT gateway** thường nằm trong public subnet và dùng đường qua Internet gateway để ra Internet; ở Azure hay Google Cloud, NAT service không có cùng cách gắn vào public subnet/route như vậy.
+This diagram illustrates a **typical outbound IPv4 path model**, not an identical deployment structure across every provider. In AWS, a **public NAT gateway** typically resides in a public subnet and uses a path through an Internet gateway to reach the Internet; in Azure or Google Cloud, NAT services do not attach to public subnets/routes in the exact same way.
 
-**Hai câu hỏi khác nhau:**
+**Two separate questions:**
 
-- **Internet gateway / Internet access:** Mạng ảo có đường định tuyến và khả năng kết nối tới Internet không?
-- **NAT gateway:** Khi một gói ra khỏi mạng riêng, **địa chỉ nguồn/port của nó được chuyển đổi thành gì** và phản hồi được ánh xạ về phiên nào?
+- **Internet gateway / Internet access:** Does the virtual network have a routing path and capability to reach the Internet?
+- **NAT gateway:** When a packet leaves the private network, **what are its source address/port translated into**, and how are replies mapped back to the session?
 
-Một **router có default route ra Internet** không tự bảo đảm máy chủ có địa chỉ công khai và có thể nhận kết nối từ ngoài. Một **NAT gateway** cũng không tự quyết định người dùng hay ứng dụng nào được truy cập dịch vụ cụ thể.
+A **router with a default route to the Internet** does not guarantee a host holds a public address or can receive external connections. Nor does a **NAT gateway** automatically decide which users or applications may access specific services.
 
-### 2.1. So sánh chức năng
+### 2.1. Functional comparison
 
-| Thành phần | Chức năng chính | Không nên suy ra |
-| --- | --- | --- |
-| **Internet gateway (IGW)** | Cung cấp điểm/khả năng kết nối giữa virtual network và Internet theo mô hình cloud | Tự kiểm soát ứng dụng hoặc tự cho mọi VM nhận inbound |
-| **NAT gateway** | Dịch địa chỉ/cổng cho kết nối theo chính sách, phổ biến ở outbound IPv4 | Là firewall, IDS/IPS hoặc DLP đầy đủ |
-| **Route table** | Chọn next hop/target theo prefix đích và route priority | Có tuyến là ứng dụng được phân quyền |
-| **Security group** | Firewall logic ở tài nguyên/interface theo nền tảng | Thay thế certificate/mTLS hay kiểm tra danh tính user |
-| **Network ACL / firewall rule** | Kiểm soát traffic ở subnet/network/host theo sản phẩm | Tự biết nội dung HTTPS và quyền API |
-| **Network firewall/NGFW** | Kiểm soát sâu theo rule, destination, threat signatures khi hỗ trợ | Tự sửa vulnerability của ứng dụng |
-| **Forward proxy** | Đại diện client, có thể kiểm soát HTTP CONNECT/URL/identity | Tự ngăn đường direct egress nếu network không chặn |
-| **Load balancer/reverse proxy** | Nhận kết nối inbound, phân phối tới backend | NAT gateway thay thế được ingress publishing |
-| **Private service endpoint** | Kết nối private tới dịch vụ cloud hỗ trợ | Bảo đảm mọi dịch vụ đều có endpoint private |
+| Component | Primary function | Do not infer |
+|---|---|---|
+| **Internet gateway (IGW)** | Provides the connectivity point/capability between a virtual network and the Internet per cloud model | Automatically controls applications or lets every VM receive inbound |
+| **NAT gateway** | Translates addresses/ports for connections per policy, commonly outbound IPv4 | Acts as a full firewall, IDS/IPS, or DLP |
+| **Route table** | Selects next hop/target by destination prefix and route priority | Having a route means the app is authorized |
+| **Security group** | Logical firewall at resource/interface level per platform | Replaces certificates/mTLS or user identity checks |
+| **Network ACL / firewall rule** | Controls traffic at subnet/network/host per product | Understands HTTPS content or API permissions |
+| **Network firewall/NGFW** | Deep rule, destination, and threat-signature inspection where supported | Fixes application vulnerabilities automatically |
+| **Forward proxy** | Acts on client's behalf; can enforce HTTP CONNECT/URL/identity | Automatically stops direct egress if network permits bypass |
+| **Load balancer/reverse proxy** | Accepts inbound connections and distributes to backends | NAT gateway replaces ingress publishing |
+| **Private service endpoint** | Private connectivity to supported cloud services | Guarantees every service has a private endpoint |
 
-## 3. Các khái niệm nền: VPC/VNet, subnet và route
+## 3. Foundational concepts: VPC/VNet, subnets, and routes
 
-Nhà cung cấp cloud thường cho phép tổ chức tạo **mạng ảo** như VPC hoặc VNet, chia dải IP thành subnet và quản trị các route, firewall rules và kết nối liên mạng.
+Cloud providers let organizations create **virtual networks** such as VPCs or VNets, divide IP spaces into subnets, and manage routes, firewall rules, and inter-network connectivity.
 
-### 3.1. Ba lớp cần tách
+### 3.1. Three layers to separate
 
-1. **Addressing:** VM/pod/interface có private IP, public IP, IPv6 hoặc nhiều địa chỉ?
-2. **Routing:** Đường tới destination được chọn là local, gateway Internet, NAT, firewall, VPN, transit hub hay endpoint khác?
-3. **Security policy:** Traffic có bị chặn bởi security group, network ACL, OS firewall, network firewall, identity hoặc application authorization?
+1. **Addressing:** Does the VM/pod/interface have a private IP, public IP, IPv6, or multiple addresses?
+2. **Routing:** Is the path to the destination local, an Internet gateway, NAT, firewall, VPN, transit hub, or another endpoint?
+3. **Security policy:** Is traffic blocked by a security group, network ACL, OS firewall, network firewall, identity, or application authorization?
 
-Có địa chỉ công khai nhưng **không có đường route hoặc bị firewall chặn** vẫn không tạo ứng dụng reachable. Có default route nhưng một IPv4 private host **không có cơ chế dịch địa chỉ nguồn phù hợp** có thể không giao tiếp Internet thành công trong mô hình thông thường.
+Having a public address yet **lacking a route or being blocked by a firewall** still leaves an app unreachable. Having a default route while a private IPv4 host **lacks an appropriate source address translation mechanism** may prevent Internet communication in standard models.
 
-### 3.2. Longest-prefix match và default route
+### 3.2. Longest-prefix match and default routes
 
-Bảng route minh họa:
+Illustrative route table:
 
 ```text
 10.20.0.0/16      -> local virtual-network route
@@ -83,77 +83,77 @@ Bảng route minh họa:
 0.0.0.0/0         -> NAT path for selected private subnet
 ```
 
-Packet tới **10.30.20.10** thường chọn tuyến **10.30.0.0/16**, không đi default route. Packet tới một địa chỉ Internet không khớp route cụ thể hơn mới đi qua **0.0.0.0/0**. Trong IPv6, default route là **::/0**, không liên quan trực tiếp tới chính sách 0.0.0.0/0.
+Packets to **10.30.20.10** typically match **10.30.0.0/16**, bypassing the default route. Only packets to an Internet address lacking a more specific route traverse **0.0.0.0/0**. In IPv6, the default route is **::/0**, independent of 0.0.0.0/0 policies.
 
-**Không coi default route là policy truy cập.** Một tuyến 0.0.0.0/0 đưa traffic tới next hop nhưng firewall, policy ứng dụng và cả việc destination có tồn tại hay không vẫn quyết định kết quả.
+**Do not treat a default route as an access policy.** A `0.0.0.0/0` route sends traffic to a next hop, yet firewalls, application policies, and destination availability still govern the outcome.
 
-## 4. Public subnet và private subnet thực chất là gì?
+## 4. What are public and private subnets really?
 
-Ở nhiều hướng dẫn kiến trúc, người ta nói:
+Many architecture guides state:
 
-- **Public subnet:** có đường tới Internet gateway hoặc công cụ public Internet access phù hợp.
-- **Private subnet:** workload không có direct public inbound; kết nối ra ngoài có thể đi NAT, egress firewall hoặc private endpoints.
-- **Isolated subnet:** không có default route tới Internet; chỉ nối những dịch vụ nội bộ/được phê duyệt.
+- **Public subnet:** has a path to an Internet gateway or equivalent public Internet access mechanism.
+- **Private subnet:** workloads receive no direct public inbound; outbound connections may traverse NAT, egress firewalls, or private endpoints.
+- **Isolated subnet:** has no default route to the Internet; connects only to internal/approved services.
 
-Tuy nhiên, **tên subnet không phải một cơ chế kiểm soát bảo mật có hiệu lực tự thân**. Quan trọng là những route, IP assignments và firewall policy đã cấu hình.
+However, **subnet names are not self-enforcing security controls**. What matters are the configured routes, IP assignments, and firewall policies.
 
-### 4.1. Public route khác public reachability
+### 4.1. Public route differs from public reachability
 
-Trong kiến trúc AWS IPv4 quen thuộc, subnet có **0.0.0.0/0 → Internet gateway** thường được gọi là public subnet. Nhưng một EC2 instance chỉ có private IPv4 không vì thế mà tự giao tiếp Internet trực tiếp qua IGW bằng IPv4 nếu thiếu public IPv4/Elastic IP hoặc cơ chế phù hợp khác.
+In familiar AWS IPv4 architectures, a subnet with **0.0.0.0/0 → Internet gateway** is often called a public subnet. Yet an EC2 instance holding only a private IPv4 cannot automatically communicate directly with the Internet over IPv4 via the IGW if it lacks a public IPv4/Elastic IP or another suitable mechanism.
 
-Ngược lại, một EC2 instance có public IPv4 ở subnet có route IGW vẫn có thể bị **security group, NACL hoặc host firewall chặn inbound**.
+Conversely, an EC2 instance with a public IPv4 in a subnet with an IGW route can still have **inbound traffic blocked by security groups, NACLs, or host firewalls**.
 
-### 4.2. Private không có nghĩa không kết nối được outbound
+### 4.2. Private does not mean incapable of outbound connections
 
-Một private application server có thể cần:
+A private application server may need to:
 
-- Tải bản vá hệ điều hành.
-- Gửi telemetry tới SaaS được phê duyệt.
-- Gọi API đối tác.
-- Truy cập package registry.
-- Kết nối dịch vụ cloud mà chưa có private endpoint.
+- Download OS patches.
+- Send telemetry to an approved SaaS.
+- Call a partner API.
+- Access a package registry.
+- Connect to a cloud service lacking a private endpoint.
 
-Thiết kế nên cung cấp **egress được kiểm soát**, không đặt mọi private VM thành public server chỉ để hỗ trợ update. NAT gateway là một lựa chọn cho nhu cầu này.
+Designs should provide **controlled egress** rather than turning every private VM into a public server just to pull updates. A NAT gateway is one option for this requirement.
 
-## 5. Internet gateway: chức năng và ranh giới
+## 5. Internet gateway: function and boundaries
 
-Trong mô hình cloud có thành phần tên **Internet gateway**, gateway thường là điểm kết nối giữa mạng ảo và Internet. Với **AWS VPC Internet Gateway**, đây là thành phần gắn với VPC và được route table trỏ tới cho các đích Internet khi cần.
+In cloud models featuring an **Internet gateway** component, the gateway typically acts as the connection point between the virtual network and the Internet. With an **AWS VPC Internet Gateway**, this component attaches to the VPC and is targeted by route tables for Internet destinations as needed.
 
-Cần phân biệt:
+Distinguish:
 
-- **Đường route qua IGW**: xác định nơi gửi traffic.
-- **Public IPv4/Elastic IP hoặc global IPv6**: khả năng địa chỉ được Internet định tuyến tới theo mô hình provider.
-- **Security group/NACL/host firewall**: kiểm soát inbound/outbound.
-- **Dịch vụ lắng nghe**: ứng dụng thực sự bind ở địa chỉ/port và xác thực request ra sao.
+- **Route through IGW:** determines where traffic is forwarded.
+- **Public IPv4/Elastic IP or global IPv6:** addressability routable from the Internet per provider model.
+- **Security group/NACL/host firewall:** controls inbound/outbound traffic.
+- **Listening service:** which address/port the application actually binds to and how it authenticates requests.
 
-### 5.1. IGW không phải reverse proxy
+### 5.1. An IGW is not a reverse proxy
 
-IGW không tự thực hiện HTTPS termination, WAF policy, authentication user hoặc load balancing HTTP. Nếu muốn công bố một API public nhưng giữ application servers private, kiến trúc thường dùng **public load balancer/reverse proxy/WAF trước backend private**, không chỉ cấp public IP cho backend.
+An IGW does not perform HTTPS termination, WAF enforcement, user authentication, or HTTP load balancing. To publish a public API while keeping application servers private, architectures typically place a **public load balancer/reverse proxy/WAF in front of private backends** instead of assigning public IPs to backends.
 
-### 5.2. IGW không tự là security boundary đầy đủ
+### 5.2. An IGW is not a complete security boundary
 
-Có Internet route không phải mọi traffic đều được phép, nhưng cũng không thể dựa vào “network nằm sau IGW” như dấu hiệu an toàn. Cần:
+Having an Internet route does not mean all traffic is allowed, yet neither can "a network behind an IGW" be assumed secure. You need to:
 
-1. Chỉ cấp public address cho **thành phần có nhu cầu trực tiếp**.
-2. Thiết kế ingress qua load balancer, WAF/API gateway hoặc endpoint được bảo vệ.
-3. Dùng security group, network ACL và host firewall **deny-by-default** theo phạm vi.
-4. Không đưa database/management interface ra Internet chỉ vì subnet đã có IGW route.
-5. Có inventory public IP, DNS, certificates, exposed ports và owners.
-6. Giám sát route changes, public IP attachments và firewall rule drift.
+1. Assign public addresses only to **components with a direct need**.
+2. Design ingress through load balancers, WAFs/API gateways, or hardened endpoints.
+3. Enforce **deny-by-default** scoping on security groups, network ACLs, and host firewalls.
+4. Never expose databases/management interfaces to the Internet merely because a subnet has an IGW route.
+5. Maintain an inventory of public IPs, DNS records, certificates, exposed ports, and owners.
+6. Monitor route changes, public IP attachments, and firewall rule drift.
 
-## 6. NAT gateway: giải quyết bài toán egress IPv4
+## 6. NAT gateway: solving IPv4 egress
 
-**Network Address Translation (NAT)** dịch thông tin địa chỉ nguồn/đích theo mô hình; trong kết nối outbound thường là **SNAT (source NAT)**, đôi khi bao gồm dịch cổng (*PAT/NAPT*).
+**Network Address Translation (NAT)** rewrites source/destination address details per model; for outbound connections this is typically **SNAT (source NAT)**, often paired with port translation (*PAT/NAPT*).
 
-Một ví dụ:
+Example:
 
-- Workload A có private IP **10.20.10.15**.
-- Workload B có private IP **10.20.10.16**.
-- Cả hai kết nối tới API bên ngoài trên TCP/443.
-- NAT gateway có public egress IP **198.51.100.20** trong ví dụ minh họa.
-- Destination bên ngoài nhìn thấy kết nối đến từ **198.51.100.20** với các cổng nguồn được NAT ánh xạ.
+- Workload A has private IP **10.20.10.15**.
+- Workload B has private IP **10.20.10.16**.
+- Both connect to an external API on TCP/443.
+- The NAT gateway holds public egress IP **198.51.100.20** in this illustration.
+- The external destination sees connections arriving from **198.51.100.20** with NAT-mapped source ports.
 
-**198.51.100.0/24** là dải dành cho tài liệu, không phải IP egress sử dụng được trên Internet thực tế.
+**198.51.100.0/24** is a documentation range, not an egress IP usable on the real Internet.
 
 ```mermaid
 flowchart LR
@@ -167,17 +167,17 @@ flowchart LR
     NAT -->|"198.51.100.20:40002"| Internet
 ```
 
-Cùng một source port ở hai private hosts có thể được ánh xạ thành **hai cổng ngoài khác nhau** để phân biệt các luồng theo ngữ cảnh kết nối. NAT implementation cụ thể có thể dùng thuật toán cấp cổng khác; sơ đồ không quy định mọi NAT gateway phải cấp các cổng 40001/40002.
+Identical source ports on two private hosts can be mapped to **two different external ports** to distinguish flows by connection context. Specific NAT implementations may use different port allocation algorithms; the diagram does not mandate that every NAT gateway assigns ports 40001/40002.
 
-### 6.1. NAT không che giấu “ai là ai” trước tổ chức
+### 6.1. NAT does not hide "who is who" from the organization
 
-Đích bên ngoài thường chỉ nhìn thấy public egress IP sau NAT. Nhưng tổ chức vận hành vẫn phải có khả năng liên kết **workload → private IP/source port → NAT mapping → public IP/translated port → destination** khi điều tra.
+The external target typically sees only the public egress IP behind NAT. However, the operating organization must still be able to correlate **workload → private IP/source port → NAT mapping → public IP/translated port → destination** during investigations.
 
-Nếu không có mapping log hoặc telemetry tương ứng, nhiều workload có chung public IP sẽ khiến việc gán một kết nối cho đúng asset trở nên khó khăn.
+Without matching mapping logs or telemetry, sharing one public IP across many workloads makes attributing a connection to the right asset difficult.
 
-## 7. Luồng gói tin outbound và return path
+## 7. Outbound packet flow and return path
 
-Hãy xét một VM private gọi HTTPS tới một API ngoài Internet.
+Consider a private VM making an HTTPS call to an API on the Internet.
 
 ```mermaid
 sequenceDiagram
@@ -198,49 +198,49 @@ sequenceDiagram
     Note over VM,API: HTTPS handshake and application request after TCP connectivity
 ```
 
-Sơ đồ phản ánh đường IPv4 của một thiết kế tiêu biểu. Với Google Cloud hoặc Azure, những bước cung cấp Internet connectivity và dịch nguồn có thể được triển khai khác, không nhất thiết có một IGW/route target được hiển thị cùng tên.
+The diagram reflects a typical IPv4 design path. In Google Cloud or Azure, the steps delivering Internet connectivity and source translation may be implemented differently and may not expose an IGW/route target under the exact same name.
 
-### 7.1. Vì sao NAT gateway outbound thường không tạo inbound public service?
+### 7.1. Why an outbound NAT gateway normally does not expose an inbound public service
 
-NAT gateway kiểu outbound thiết lập mapping khi **workload phía trong khởi tạo** phiên hợp lệ. Một Internet client gửi kết nối mới tới public egress IP mà **không có mapping hoặc quy tắc inbound tương ứng** thường không được chuyển thẳng tới một private workload tùy ý.
+An outbound NAT gateway establishes mappings when an **internal workload initiates** a valid session. An Internet client sending a new connection to the public egress IP **without an existing mapping or corresponding inbound rule** is normally not forwarded to an arbitrary private workload.
 
-Điều này là một tính chất của mô hình outbound NAT, **không phải bằng chứng NAT gateway là firewall đầy đủ**. Phải kiểm tra đúng dịch vụ NAT của provider vì có loại NAT/port mapping dành cho những mục đích khác.
+This is a property of the outbound NAT model, **not proof that a NAT gateway is a complete firewall**. Check the provider's exact NAT service, as other NAT/port-mapping variants serve different purposes.
 
-### 7.2. Return traffic vẫn cần security policy
+### 7.2. Return traffic still needs security policy alignment
 
-NAT ánh xạ response về host gốc, nhưng gói vẫn có thể bị:
+NAT maps responses back to the originating host, yet packets can still fail due to:
 
-- Stateless network ACL chặn ở cổng nguồn/đích phù hợp.
-- Host firewall hoặc security control từ chối.
-- Timeout state hoặc cổng SNAT đã giải phóng.
-- Lỗi route, tunnel hay kết nối upstream.
-- Ứng dụng/TLS từ chối vì certificate hoặc AuthZ.
+- Stateless network ACLs blocking the applicable source/destination ports.
+- Host firewalls or security controls rejecting traffic.
+- State timeout or released SNAT ports.
+- Route, tunnel, or upstream link errors.
+- Application/TLS rejection due to certificates or AuthZ.
 
-Trạng thái “NAT gateway available” không chứng minh mọi request được hoàn thành.
+A "NAT gateway available" status does not prove every request will succeed.
 
-## 8. SNAT, DNAT, PAT/NAPT: ba ý niệm cần tách
+## 8. SNAT, DNAT, PAT/NAPT: three concepts to separate
 
-| Kỹ thuật | Điều thay đổi | Ví dụ/ứng dụng |
-| --- | --- | --- |
-| **SNAT** | Thay địa chỉ nguồn, đôi khi cổng nguồn | Private VM gọi Internet qua egress address |
-| **DNAT** | Thay địa chỉ đích, đôi khi cổng đích | Inbound publishing hoặc điều hướng tới server trong một kiến trúc cụ thể |
-| **PAT/NAPT** | Dịch cả địa chỉ và port theo trạng thái | Nhiều flows cùng chia sẻ public IPv4 |
-| **NAT64** | Dịch giữa IPv6 và IPv4 theo thiết kế | IPv6-only workload truy cập một số IPv4 destinations |
-| **No NAT / routed connection** | Giữ nguyên địa chỉ IP theo chính sách định tuyến | Private interconnect, VPN, peering, một số IPv6 paths |
+| Technique | What changes | Example / use case |
+|---|---|---|
+| **SNAT** | Changes source IP, sometimes source port | Private VM calls Internet via an egress address |
+| **DNAT** | Changes destination IP, sometimes destination port | Inbound publishing or redirecting to a server in a specific design |
+| **PAT/NAPT** | Statefully translates both address and port | Multiple flows share a public IPv4 |
+| **NAT64** | Translates between IPv6 and IPv4 per design | IPv6-only workload accesses certain IPv4 destinations |
+| **No NAT / routed connection** | Preserves IP addresses per routing policy | Private interconnect, VPN, peering, certain IPv6 paths |
 
-### 8.1. Cái gì không phải NAT?
+### 8.1. What is NOT NAT?
 
-- Một **reverse proxy** chấm dứt kết nối HTTP và tạo request upstream mới; đây không đơn thuần là thay IP header.
-- Một **public load balancer** có thể dùng nhiều cơ chế mạng và proxy khác nhau; đừng gọi tất cả đều là NAT gateway.
-- **Firewall** kiểm tra quyền kết nối; NAT chỉ làm một phần thao tác chuyển đổi địa chỉ, dù cùng nằm trên thiết bị firewall.
-- **DNS** ánh xạ hostname thành địa chỉ, không thực hiện packet NAT.
-- **Encryption/VPN** bảo vệ đường truyền, không đồng nghĩa tự động SNAT.
+- A **reverse proxy** terminates the HTTP connection and opens a new upstream request; it is not merely rewriting IP headers.
+- A **public load balancer** may use various network and proxy mechanisms; do not label all of them NAT gateways.
+- **Firewalls** enforce connection permissions; NAT performs only address translation, even when running on the same firewall appliance.
+- **DNS** maps hostnames to addresses; it does not perform packet NAT.
+- **Encryption/VPN** protects traffic in transit; it does not automatically imply SNAT.
 
-Trong triển khai thực tế, một thiết bị có thể đảm nhận nhiều chức năng. Phải xác minh chức năng bằng **data path và chính sách cụ thể** thay vì tên marketing.
+In real deployments, one appliance can perform multiple roles. Verify behavior using the **actual data path and policies** rather than marketing names.
 
 ## 9. Public/private application architecture
 
-Một mô hình quen thuộc: Internet chỉ được truy cập đến load balancer/WAF, application server không có public IPv4, database không có đường Internet.
+A familiar pattern: the Internet can reach only the load balancer/WAF, application servers have no public IPv4, and the database has no Internet path.
 
 ```mermaid
 flowchart TD
@@ -260,36 +260,36 @@ flowchart TD
     IGW --> E
 ```
 
-Đường kết nối từ **APP → DB** phải đi qua ranh giới được phân quyền, không tự dùng default route tới NAT. **Database subnet** không cần default route ra Internet nếu mọi dependency có thể đi private; đây thường là mục tiêu giảm bề mặt tấn công, nhưng vẫn cần phương án cập nhật, backup và quản trị có kiểm soát.
+The **APP → DB** connection must traverse an authorized boundary rather than taking a default route to NAT. The **database subnet** needs no Internet default route if all dependencies can stay private; this commonly shrinks the attack surface, though controlled updates, backups, and administration remain necessary.
 
-### 9.1. Trách nhiệm từng lớp
+### 9.1. Responsibilities by layer
 
-| Lớp | Quyết định | Ví dụ chính sách |
-| --- | --- | --- |
-| Public DNS | Hostname công khai tới edge nào | api.example.net → LB |
-| Public ingress | Ai được kết nối và TLS/WAF áp ra sao | Internet → LB TCP/443 |
-| LB → application | Backend nào và identity nào được tin | LB SG → APP SG TCP/8443 |
-| APP → DB | Service nào được đọc/ghi dữ liệu | APP role → DB TCP/5432 theo network và database AuthZ |
-| APP → NAT | Workload nào có Internet egress | APP subnet route + firewall egress |
-| NAT → external | Public egress source và mapping nào | Approved SaaS destinations; quan sát flow |
-| Operations | Ai được thay route/SG/NAT? | IAM least privilege + change review |
+| Layer | Decision | Example policy |
+|---|---|---|
+| Public DNS | Which edge serves the public hostname | `api.example.net` → LB |
+| Public ingress | Who may connect and how TLS/WAF apply | Internet → LB TCP/443 |
+| LB → application | Which backends and identities are trusted | LB SG → APP SG TCP/8443 |
+| APP → DB | Which service may read/write data | APP role → DB TCP/5432 per network and database AuthZ |
+| APP → NAT | Which workloads have Internet egress | APP subnet route + egress firewall |
+| NAT → external | Which public egress source and mapping apply | Approved SaaS destinations; flow observation |
+| Operations | Who may edit routes/SGs/NAT? | Least-privilege IAM + change review |
 
-**Rủi ro “private subnet = trusted”:** nếu app A bị tấn công, nó vẫn có thể lạm dụng egress hoặc đường tới DB. Vì vậy cần **service identity, firewall policy, WAF/API authorization, workload security và giám sát**.
+**Risk of "private subnet = trusted":** if App A is compromised, it can still abuse egress or the path to the DB. Hence **service identity, firewall policies, WAF/API authorization, workload security, and monitoring** are all required.
 
-## 10. Routing ví dụ: thiết kế AWS-style có kiểm soát
+## 10. Routing example: controlled AWS-style design
 
-Đây là **một mô hình tham khảo theo khái niệm AWS VPC IPv4** với hai subnet và một public NAT gateway. Không áp nguyên mẫu vào môi trường khác; ngay cả trong AWS cần kiểm tra VPC CIDR, AZ, route-table association, attachment và endpoint.
+This is a **conceptual AWS VPC IPv4 reference pattern** with subnets and a public NAT gateway. Do not apply it verbatim to other environments; even within AWS, check VPC CIDR, AZs, route-table associations, attachments, and endpoints.
 
-### 10.1. Ví dụ địa chỉ
+### 10.1. Addressing example
 
 - VPC CIDR: **10.20.0.0/16**.
 - Public subnet-A: **10.20.0.0/24**.
 - Private app subnet-A: **10.20.10.0/24**.
 - Isolated DB subnet-A: **10.20.20.0/24**.
-- NAT gateway public-A nằm trong public subnet-A, có public egress IPv4 phù hợp.
-- Internet gateway được gắn với VPC.
+- Public NAT gateway-A resides in public subnet-A with an appropriate public egress IPv4.
+- Internet gateway is attached to the VPC.
 
-### 10.2. Route tables minh họa
+### 10.2. Illustrative route tables
 
 ```text
 PUBLIC-RT-A
@@ -308,188 +308,188 @@ Destination           Target
 (no Internet default route)
 ```
 
-**Lưu ý:** kiểu route này diễn giải logic, không phải output của cloud CLI. Trong AWS, public NAT gateway có thiết kế liên quan public subnet/Elastic IP và một đường Internet gateway cho Internet egress. Nhưng **private NAT gateway** là loại khác phục vụ mục tiêu kết nối private, không nên coi hai loại NAT gateway là tương đương.
+**Note:** these routes illustrate logic, not cloud CLI output. In AWS, a public NAT gateway design involves a public subnet/Elastic IP and an Internet gateway path for Internet egress. By contrast, a **private NAT gateway** is a separate type serving private connectivity goals; do not treat the two NAT gateway types as equivalent.
 
-### 10.3. Vì sao NAT gateway cần vị trí và route phù hợp?
+### 10.3. Why a NAT gateway needs the right placement and routes
 
-Nếu một public NAT gateway được đặt ở subnet không có **đường tiếp cận Internet theo mô hình của provider**, workload sẽ không thể ra Internet như dự tính chỉ vì route private subnet đã trỏ về NAT. Tương tự, nếu private subnet trỏ default tới IGW nhưng workload không có public IPv4, đó không tự là giải pháp thay NAT.
+If a public NAT gateway is placed in a subnet lacking an **Internet reachability path under the provider's model**, workloads will fail to reach the Internet as expected even if the private subnet's route points to NAT. Similarly, if a private subnet points default traffic to an IGW while workloads lack public IPv4s, that does not substitute for NAT.
 
-### 10.4. Không dùng NAT cho traffic VPC local
+### 10.4. Do not send VPC-local traffic through NAT
 
-Route local tới cùng VPC CIDR thường được ưu tiên bởi prefix cụ thể hơn. Traffic APP → DB trong cùng mạng ảo không nên đi vòng ra NAT gateway để quay về. Nếu muốn lọc east-west traffic, cần **subnet/host firewall, network firewall, service identity và segmentation**, không đánh đổi thiết kế route chỉ để “bắt mọi packet qua NAT”.
+Local routes within the same VPC CIDR typically take precedence via a more specific prefix. Traffic from APP → DB within the same virtual network should not hairpin out through a NAT gateway and back. To filter east-west traffic, use **subnet/host firewalls, network firewalls, service identity, and segmentation** rather than distorting routes just to "force every packet through NAT."
 
-## 11. Các provider khác nhau thế nào?
+## 11. How do providers differ?
 
-**Không phải cloud nào cũng có một tài nguyên Internet gateway hoạt động như AWS IGW** hoặc NAT gateway phải đặt trong public subnet.
+**Not every cloud has an Internet gateway resource operating identically to an AWS IGW** or requires placing a NAT gateway inside a public subnet.
 
-| Chủ đề | AWS VPC — mô hình phổ biến | Azure VNet — mô hình phổ biến | Google Cloud VPC — mô hình phổ biến |
-| --- | --- | --- | --- |
-| Kết nối Internet cho VM/public service | Route/IGW, public addressing và security controls | Hạ tầng Internet routing + public IP/LB và NSG/policy phù hợp | Routes/Internet path, external IP/LB và VPC firewall |
-| NAT outbound managed | **NAT Gateway** theo subnet và route target; có loại public/private | **Azure NAT Gateway** gắn với subnet, dùng public IP/prefix cho outbound | **Cloud NAT** được cấu hình trong region qua Cloud Router; dịch outbound theo phạm vi phù hợp |
-| Điểm quản trị route | VPC route tables gắn subnet | System routes, user-defined routes và subnet associations theo sản phẩm | VPC routes, dynamic routing/policies và NAT configuration theo mô hình |
-| Public IPv4 cho workload private | Không cần public IPv4 ở từng private VM khi đi qua public NAT gateway | NAT gateway có thể cung cấp outbound IP chung cho subnet | Cloud NAT giúp eligible instances không có external IPv4 ra Internet |
-| Inbound tới backend | Public LB, public IP và các ingress products | Public LB/Application Gateway/Front Door hoặc dịch vụ tương đương | External LB/other ingress products |
-| Kiểm soát firewall | Security Groups/NACL, firewall products | NSG/Azure Firewall và controls khác | VPC Firewall Rules/policies và security products |
+| Topic | AWS VPC — common model | Azure VNet — common model | Google Cloud VPC — common model |
+|---|---|---|---|
+| Internet access for VMs/public services | Routes/IGW, public addressing, and security controls | Internet routing fabric + Public IP/LB and appropriate NSG/policy | Routes/Internet path, external IP/LB, and VPC firewall |
+| Managed outbound NAT | **NAT Gateway** per subnet and route target; public/private types | **Azure NAT Gateway** associated with subnet, using public IPs/prefixes for outbound | **Cloud NAT** configured regionally via Cloud Router; translates outbound within scope |
+| Route management point | VPC route tables attached to subnets | System routes, user-defined routes, and subnet associations per product | VPC routes, dynamic routing/policies, and NAT configuration per model |
+| Public IPv4 for private workloads | No per-VM public IPv4 needed when using public NAT gateway | NAT gateway can provide shared outbound IPs for the subnet | Cloud NAT lets eligible instances without external IPv4 reach the Internet |
+| Inbound to backends | Public LB, public IP, and ingress products | Public LB/Application Gateway/Front Door or equivalents | External LB/other ingress products |
+| Firewall controls | Security Groups/NACLs, firewall products | NSGs/Azure Firewall and other controls | VPC Firewall Rules/policies and security products |
 
-**Không dùng bảng này như danh sách tính năng đầy đủ hoặc hướng dẫn CLI cụ thể.** Loại tài nguyên, cách gán route, độ ưu tiên route, subnet constraints, NAT behavior, IP quotas, HA và cost phải kiểm tra theo **dịch vụ/vùng/phiên bản kiến trúc hiện hành của nhà cung cấp**.
+**Do not use this table as an exhaustive feature list or CLI guide.** Resource types, route attachment, route precedence, subnet constraints, NAT behavior, IP quotas, HA, and cost must be checked against the **provider's current service/region/architecture documentation**.
 
-### 11.1. Điểm dễ nhầm khi chuyển từ AWS sang Azure
+### 11.1. Common pitfalls moving from AWS to Azure
 
-Trong nhiều thiết kế Azure, NAT Gateway được **associate với subnet** làm đường outbound source NAT mặc định theo quy tắc ưu tiên và định tuyến nền tảng, không cấu hình bằng một route target Internet gateway giống mô hình AWS VPC trên. Nếu có **user-defined route ép traffic qua firewall/NVA**, đường đi thực sự có thể khác. Vì vậy phải kiểm tra **effective routes** và actual source IP, không chỉ sự hiện diện của NAT resource.
+In many Azure designs, a NAT Gateway is **associated with a subnet** as the default outbound source NAT path per platform precedence and routing rules, rather than configured via an Internet gateway route target like the AWS VPC pattern above. If a **user-defined route forces traffic through a firewall/NVA**, the actual path may differ. Therefore, inspect **effective routes** and actual source IPs rather than just checking whether a NAT resource exists.
 
-### 11.2. Điểm dễ nhầm khi chuyển sang Google Cloud
+### 11.2. Common pitfalls moving to Google Cloud
 
-Google Cloud **Cloud NAT** là một dịch vụ NAT managed được cấu hình cho resource và region phù hợp, thường phối hợp Cloud Router ở **control plane**. Điều này không có nghĩa từng packet outbound phải đi qua một router VM mà người dùng quản trị, cũng không có nghĩa phải đặt một NAT instance trong public subnet.
+Google Cloud **Cloud NAT** is a managed NAT service configured for eligible resources and regions, typically coordinated with Cloud Router on the **control plane**. This does not mean each outbound packet passes through a user-managed router VM, nor that you must place a NAT instance in a public subnet.
 
-Một Cloud NAT configuration **không tự cung cấp internet policy/app firewall**; đường route, VPC firewall, resource eligibility và routing topology vẫn cần đúng.
+A Cloud NAT configuration **does not automatically provide an Internet policy/app firewall**; routes, VPC firewalls, resource eligibility, and routing topology still must be right.
 
-### 11.3. Một subnet có thể có nhiều khả năng egress
+### 11.3. One subnet can have multiple egress possibilities
 
-Trong cloud hybrid, lưu lượng có thể đi qua:
+In hybrid clouds, traffic may leave via:
 
-- NAT gateway cho Internet IPv4 thông thường.
-- Network firewall/NVA rồi mới ra Internet.
-- VPN/private interconnect tới egress tại data center.
-- Private endpoint để truy cập dịch vụ cloud cụ thể.
-- Proxy/TLS inspection cho một số ứng dụng web.
-- IPv6 egress qua đường riêng.
+- A NAT gateway for standard IPv4 Internet.
+- A network firewall/NVA before reaching the Internet.
+- A VPN/private interconnect to egress at the data center.
+- Private endpoints to reach specific cloud services.
+- A proxy/TLS inspection tier for certain web applications.
+- IPv6 egress over a separate path.
 
-Phải lập **bảng route + policy theo destination/source**, không suy rằng “subnet đã gắn NAT” nghĩa mọi packet của nó đều đi NAT.
+Build a **route + policy table by destination/source**, rather than assuming "subnet has NAT attached" means every packet uses NAT.
 
-## 12. Public IP, public ingress và ý nghĩa thực tế của “không có public IP”
+## 12. Public IP, public ingress, and the practical meaning of "no public IP"
 
-Một private workload **không có external IPv4** thường không thể nhận một kết nối Internet IPv4 trực tiếp chỉ bằng việc người ngoài biết private IP. Tuy nhiên, nó vẫn có thể **trở thành điểm nhận traffic ngoài qua thành phần trung gian**:
+A private workload **without an external IPv4** normally cannot accept a direct IPv4 Internet connection solely by an outsider knowing its private IP. However, it can still **receive external traffic through an intermediary component**:
 
-- Public load balancer chuyển request tới backend private.
-- API gateway kết nối nội bộ hoặc private integration.
-- Reverse proxy/CDN truy cập origin theo private link hoặc controlled ingress.
-- VPN, peering hoặc transit hub cho mạng khác truy cập.
-- Serverless/function integration hoặc event bus kích hoạt xử lý.
+- A public load balancer forwarding requests to private backends.
+- An API gateway integrating internally or privately.
+- A reverse proxy/CDN reaching the origin via private link or controlled ingress.
+- VPN, peering, or a transit hub allowing another network access.
+- Serverless/function integration or event bus triggering processing.
 
-**“Không có public IP” không đồng nghĩa “không có exposed attack surface”.** Cần xem toàn bộ entry points, IAM, application API, network path và data flows.
+**"No public IP" does not mean "no exposed attack surface."** Inspect all entry points, IAM, application APIs, network paths, and data flows.
 
-### 12.1. NAT gateway không thay load balancer inbound
+### 12.1. NAT gateway does not replace an inbound load balancer
 
-Nếu tổ chức muốn công bố **api.example.net** tới người dùng Internet, thiết kế nên xem public LB/reverse proxy/WAF hoặc dịch vụ API ingress tương đương. NAT outbound **không** tự tạo listener HTTPS, certificate hoặc policy inbound đến backend.
+If an organization wants to expose **api.example.net** to Internet users, the design should consider a public LB/reverse proxy/WAF or equivalent API ingress service. Outbound NAT **does not** create an HTTPS listener, certificate, or inbound policy to backends.
 
-Một NAT instance tùy chỉnh có thể dùng DNAT/port forwarding nếu được cấu hình, nhưng khi đó nó không còn là cùng use case với **managed outbound NAT gateway** trong kiến trúc tiêu chuẩn.
+A self-managed NAT instance can perform DNAT/port forwarding if configured, yet it then diverges from the standard **managed outbound NAT gateway** use case.
 
-## 13. NAT gateway không phải firewall
+## 13. A NAT gateway is not a firewall
 
-Một lỗi khái niệm phổ biến là: **“Private VM nằm sau NAT thì đã an toàn vì Internet không mở inbound.”**
+A common conceptual mistake is: **"A private VM behind NAT is secure because the Internet cannot open inbound."**
 
-Câu này chỉ nói được một phần về **kiểu kết nối inbound không được khởi tạo**. Nếu private VM được phép gửi request tới bất kỳ đích nào, mã độc trên VM vẫn có thể gọi command-and-control, exfiltrate dữ liệu hoặc dùng HTTPS tới đích không được phê duyệt.
+That statement covers only part of **unsolicited inbound connection initiation**. If a private VM is permitted to send requests to any destination, malware on the VM can still call command-and-control servers, exfiltrate data, or use HTTPS to unapproved destinations.
 
-### 13.1. So sánh NAT và firewall
+### 13.1. Comparing NAT and firewalls
 
-| Câu hỏi | NAT gateway | Firewall/NGFW |
-| --- | --- | --- |
-| Thay đổi source/destination IP/port? | Có, theo NAT policy | Có thể kèm NAT nếu sản phẩm hỗ trợ |
-| Xác thực danh tính ứng dụng hoặc user? | Thông thường không | Có thể tích hợp identity-aware policies tùy sản phẩm |
-| Chặn domain/URL độc hại? | Không mặc định | Có thể thông qua DNS/SWG/NGFW/app inspection |
-| Phát hiện malware/IPS signature? | Không mặc định | Có thể với IPS/NGFW nếu cấu hình |
-| Chặn kết nối mới không có mapping? | Thuộc tính của outbound stateful NAT | Chính sách firewall riêng |
-| Ghi mapping giữa private/public flow? | Có thể có telemetry/log tương ứng | Firewall thường ghi quyết định cho phép/từ chối |
-| Quyết định một API request có quyền DELETE? | Không | Thường cần API/application AuthZ |
+| Question | NAT gateway | Firewall/NGFW |
+|---|---|---|
+| Modifies source/destination IP/port? | Yes, per NAT policy | Can include NAT if supported by product |
+| Authenticates app or user identity? | Typically no | Can integrate identity-aware policies depending on product |
+| Blocks malicious domains/URLs? | Not by default | Possible via DNS/SWG/NGFW/app inspection |
+| Detects malware/IPS signatures? | Not by default | Possible with IPS/NGFW if configured |
+| Blocks new unmapped inbound connections? | Property of outbound stateful NAT | Explicit firewall policy |
+| Logs private/public flow mappings? | May provide matching telemetry/logs | Firewalls typically log allow/deny decisions |
+| Decides whether an API request may DELETE? | No | Typically requires API/application AuthZ |
 
-### 13.2. Thiết kế egress defense in depth
+### 13.2. Designing egress defense in depth
 
-1. Firewall/security group **chỉ mở những cổng/đích cần thiết**, theo khả năng quản lý.
-2. Dùng **DNS policy/allowlist/secure web gateway** nếu cần kiểm soát domain hoặc URL.
-3. Dùng **network firewall/NGFW** cho yêu cầu lọc sâu hoặc threat detection.
-4. **Endpoint/workload EDR** hoặc runtime controls phát hiện tiến trình bất thường.
-5. API bên ngoài dùng **TLS certificate validation, mTLS/OAuth** theo nhu cầu.
-6. NAT logs/flow logs hỗ trợ điều tra, nhưng không thay event logs từ ứng dụng.
-7. IAM chỉ cho workloads đủ quyền sử dụng cloud services, kể cả khi egress network được phép.
+1. Firewalls/security groups **open only required ports/destinations** within manageable scope.
+2. Use **DNS policies/allowlists/secure web gateways** when domain or URL control is needed.
+3. Use **network firewalls/NGFWs** for deep filtering or threat detection requirements.
+4. **Endpoint/workload EDR** or runtime controls detect anomalous processes.
+5. External APIs enforce **TLS certificate validation and mTLS/OAuth** as needed.
+6. NAT logs/flow logs aid investigation, yet do not replace application event logs.
+7. IAM grants workloads only minimal permissions for cloud services, even when network egress is permitted.
 
-## 14. Security group, network ACL và host firewall
+## 14. Security groups, network ACLs, and host firewalls
 
-Trong một kiến trúc AWS-style, có thể gặp:
+In an AWS-style architecture, you may encounter:
 
-- **Security Group (SG):** cơ chế firewall stateful gắn với network interface/resource được hỗ trợ.
-- **Network ACL (NACL):** cơ chế lọc subnet thường là stateless trong mô hình AWS, với inbound và outbound rules.
-- **Host firewall:** iptables/nftables, Windows Firewall hoặc agent policy bên trong VM.
-- **Network Firewall/NVA:** enforcement tập trung ở vùng mạng khác.
+- **Security Group (SG):** stateful firewall mechanism attached to supported network interfaces/resources.
+- **Network ACL (NACL):** subnet-level filter—typically stateless in the AWS model—with inbound and outbound rules.
+- **Host firewall:** iptables/nftables, Windows Firewall, or agent policies inside the VM.
+- **Network Firewall/NVA:** centralized enforcement in another network zone.
 
-### 14.1. Stateful vs stateless
+### 14.1. Stateful vs. stateless
 
-Một **stateful firewall** có thể cho phép gói phản hồi của một connection được phép theo connection state, mà không nhất thiết cần rule đối xứng cho từng ephemeral return port. Một **stateless ACL** cần quy tắc phù hợp ở cả hai hướng theo thông tin packet.
+A **stateful firewall** can allow reply packets for a permitted connection using connection state without necessarily needing symmetric rules for every ephemeral return port. A **stateless ACL** requires matching rules in both directions based on packet headers.
 
-Ví dụ private VM kết nối TCP/443 tới external API, cổng nguồn có thể là một ephemeral port. Nếu một NACL stateless chặn return traffic tới cổng ephemeral thích hợp, **NAT có translation hợp lệ nhưng ứng dụng vẫn timeout**.
+For example, when a private VM connects on TCP/443 to an external API, its source port may be an ephemeral port. If a stateless NACL blocks return traffic to that ephemeral port, **NAT holds a valid translation yet the application still times out**.
 
-**Không gán đặc tính stateful/stateless của AWS SG/NACL cho mọi sản phẩm Azure/GCP.** Phải đọc đúng service semantics của provider đang triển khai.
+**Do not assume AWS SG/NACL stateful/stateless properties apply identically to Azure/GCP products.** Always read the exact service semantics of the active provider.
 
-### 14.2. NAT gateway và security group
+### 14.2. NAT gateways and security groups
 
-Với **AWS managed NAT Gateway**, không nên giả định có thể gắn security group trực tiếp cho NAT gateway theo cách gắn vào EC2 instance. Policy bảo vệ thường đặt ở **nguồn workload, subnet NACL, firewall egress và các lớp khác**. NAT instance tự quản trị lại có host firewall/security group như một VM, nhưng tổ chức phải chịu trách nhiệm vận hành bản vá, HA và throughput.
+For an **AWS managed NAT Gateway**, do not assume you can attach a security group directly to the NAT gateway as you would to an EC2 instance. Protective policies are typically placed at the **workload source, subnet NACL, egress firewall, and other layers**. A self-managed NAT instance has a host firewall/security group like any VM, yet the organization assumes responsibility for patching, HA, and throughput.
 
-### 14.3. Network ACL không thay quyền ứng dụng
+### 14.3. Network ACLs do not replace application permissions
 
-NACL cho phép traffic từ một địa chỉ không có nghĩa caller đã được xác thực với API. Ngay cả nếu response qua NAT thành công, resource server vẫn phải kiểm tra **token, scope, user/service identity và object-level authorization**.
+A NACL permitting traffic from an address does not mean the caller is authenticated to the API. Even when a response succeeds through NAT, the resource server must still verify **tokens, scopes, user/service identity, and object-level authorization**.
 
-## 15. IPv6: Internet access không giống IPv4 NAT
+## 15. IPv6: Internet access does not mirror IPv4 NAT
 
-IPv6 có không gian địa chỉ rộng hơn. Trong nhiều mô hình cloud, workload có thể dùng **global IPv6 address** và được định tuyến ra Internet mà **không cần NAT44**. Vì vậy, nếu chỉ kiểm soát IPv4 0.0.0.0/0 qua NAT, một đường **::/0** có thể tạo luồng Internet khác nếu IPv6 được bật.
+IPv6 offers a far larger address space. In many cloud models, workloads can use **global IPv6 addresses** and route to the Internet **without NAT44**. Thus, controlling only IPv4 `0.0.0.0/0` through NAT leaves **::/0** as another Internet path if IPv6 is enabled.
 
-### 15.1. Ba câu hỏi cần hỏi riêng
+### 15.1. Three separate questions to ask
 
-1. Workload có **IPv6 address** không và loại địa chỉ nào?
-2. Route **::/0** đi tới next hop nào: Internet gateway, egress-only gateway, firewall hay không có route?
-3. Security policy IPv6 có ngăn các luồng **inbound và outbound ngoài phạm vi** không?
+1. Does the workload have an **IPv6 address**, and of what type?
+2. Where does the **::/0** route point: Internet gateway, egress-only gateway, firewall, or no route?
+3. Do IPv6 security policies block **out-of-scope inbound and outbound** flows?
 
-Không thấy public IPv4 không chứng minh workload **không thể truy cập Internet** nếu nó có đường IPv6.
+The absence of a public IPv4 does not prove a workload **cannot access the Internet** if an IPv6 path exists.
 
 ### 15.2. Egress-only Internet gateway
 
-Trong **AWS VPC IPv6**, có thành phần **egress-only Internet Gateway** hỗ trợ traffic IPv6 outbound và phản hồi cho kết nối được thiết lập, đồng thời không cho phép Internet khởi tạo kết nối inbound tùy ý theo mô hình đó. Nó **không đồng nghĩa** NAT IPv4 và không cần dịch địa chỉ nguồn IPv6 theo kiểu NAT44.
+In **AWS VPC IPv6**, an **egress-only Internet Gateway** supports outbound IPv6 traffic and replies to established connections, while preventing the Internet from initiating arbitrary inbound connections under that model. It is **not identical** to IPv4 NAT and does not require NAT44-style source address translation for IPv6.
 
-Vẫn cần **IPv6 security group/NACL, routing, DNS AAAA và IAM/app policies**. Thiết kế phải được kiểm thử với cả **0.0.0.0/0** và **::/0**.
+**IPv6 security groups/NACLs, routing, DNS AAAA, and IAM/app policies** remain necessary. Designs must be tested against both **0.0.0.0/0** and **::/0**.
 
-### 15.3. NAT64 và DNS64
+### 15.3. NAT64 and DNS64
 
-Một số môi trường **IPv6-only** cần truy cập các dịch vụ chỉ có IPv4. **NAT64** là kỹ thuật dịch IPv6↔IPv4, thường kết hợp **DNS64** để hỗ trợ ứng dụng dùng DNS tìm đích IPv4.
+Some **IPv6-only** environments must reach IPv4-only services. **NAT64** translates between IPv6 and IPv4, often paired with **DNS64** so DNS-using apps can reach IPv4 destinations.
 
-Cần hiểu:
+Key points:
 
-- NAT64 **khác NAT44**, không chỉ đổi nguồn private IPv4 thành public IPv4.
-- DNS64 có thể tổng hợp bản ghi AAAA từ A theo chính sách, nhưng không phải mọi ứng dụng dùng DNS đều hoạt động giống nhau.
-- DNSSEC validation, IPv4 literals, embedded IPv4 và protocol specifics có thể tạo vấn đề tương thích.
-- Các khả năng NAT64/DNS64 được managed cloud cung cấp **khác nhau theo provider và dịch vụ**.
-- Kiểm soát egress, nguồn log và mapping phải bao phủ cả hai address families.
+- NAT64 **differs from NAT44**; it does more than translate a private IPv4 source into a public IPv4.
+- DNS64 can synthesize AAAA records from A records per policy, yet not all DNS-aware applications behave identically.
+- DNSSEC validation, IPv4 literals, embedded IPv4, and protocol specifics can cause compatibility issues.
+- Managed cloud NAT64/DNS64 capabilities **vary by provider and service**.
+- Egress controls, log sources, and mappings must cover both address families.
 
-**Không tắt IPv6 vô điều kiện để tránh cấu hình.** Hãy định nghĩa đúng đường IPv6 và kiểm thử policy, hoặc quyết định không triển khai IPv6 theo kế hoạch kiến trúc có phê duyệt.
+**Do not unconditionally disable IPv6 just to avoid configuring it.** Properly define IPv6 paths and test policies, or formally decide not to deploy IPv6 under an approved architectural plan.
 
-## 16. Địa chỉ egress cố định và IP allowlist của đối tác
+## 16. Fixed egress addresses and partner IP allowlists
 
-Nhiều dịch vụ B2B dùng **source IP allowlist**. Đối tác yêu cầu mọi request API từ tổ chức đến từ một số public IPv4 đã khai báo.
+Many B2B services rely on **source IP allowlists**. Partners require all API requests from your organization to arrive from a declared set of public IPv4 addresses.
 
-NAT gateway có thể giúp gom traffic nhiều private workloads sau một tập **public egress IP** theo mô hình cấu hình. Nhưng cần xét:
+A NAT gateway can aggregate traffic from multiple private workloads behind one or more **public egress IPs** per configuration. Consider:
 
-- NAT gateway có **một hay nhiều public IP**?
-- Các vùng/zone/region có dùng egress IP khác nhau?
-- Khi failover, IP ra ngoài có giữ nguyên không?
-- Có đường Internet khác khiến traffic bỏ NAT không?
-- Có sử dụng IPv6 trực tiếp tới đối tác không?
-- Outbound qua **proxy, VPN hoặc interconnect** có địa chỉ nguồn khác không?
-- Nhà cung cấp có cơ chế thay IP/rotation khi nâng cấp hoặc phục hồi không?
+- Does the NAT gateway have **one or multiple public IPs**?
+- Do different zones/regions use different egress IPs?
+- During failover, does the outbound IP remain unchanged?
+- Could another Internet path allow traffic to bypass NAT?
+- Is IPv6 used directly toward the partner?
+- Does outbound traffic over a **proxy, VPN, or interconnect** carry a different source IP?
+- Does the provider change/rotate IPs during upgrades or recovery?
 
-### 16.1. IP allowlist không phải authentication hoàn chỉnh
+### 16.1. An IP allowlist is not complete authentication
 
-Một public egress IP có thể đại diện cho **nhiều workloads**. Đối tác biết một request đến từ IP được phép nhưng **không chứng minh service nào phát request đó**.
+A single public egress IP can represent **many workloads**. The partner knows a request arrived from a permitted IP, yet **cannot verify which service sent it**.
 
-Kênh B2B cần thêm **mTLS, OAuth 2.0 client credentials, signed requests hoặc API authentication** theo rủi ro; source-IP allowlist chỉ là một lớp mạng bổ sung.
+B2B channels require **mTLS, OAuth 2.0 client credentials, signed requests, or API authentication** commensurate with risk; source-IP allowlisting is only an additional network layer.
 
-### 16.2. Hai zone, hai egress IP
+### 16.2. Two zones, two egress IPs
 
-Giả sử APP-A ở Zone A đi NAT-A và APP-B ở Zone B đi NAT-B. Nếu đối tác chỉ allowlist public IP NAT-A, các request từ Zone B có thể bị **403/connection drop**, dù DNS/TLS và application credentials giống nhau.
+Suppose APP-A in Zone A uses NAT-A and APP-B in Zone B uses NAT-B. If the partner allowlists only NAT-A's public IP, requests from Zone B may hit **403/connection drops**, even with identical DNS/TLS and application credentials.
 
-Phải đăng ký đủ **approved egress IP set**, lập kế hoạch failover và xác minh bằng telemetry từ dịch vụ đích/endpoint kiểm tra có phép, không đoán theo IP của VM.
+Register the complete **approved egress IP set**, plan failover, and verify via telemetry at the authorized target/test endpoint rather than guessing from VM IPs.
 
-## 17. High availability: zone, region và rủi ro dùng chung NAT
+## 17. High availability: zones, regions, and shared NAT risks
 
-NAT gateway là điểm tập trung traffic. Khi thiết kế **multi-AZ/multi-zone**, cần xem **failure domain, dependency, route association và egress IP**, không chỉ số lượng VM.
+A NAT gateway is a traffic aggregation point. When designing **multi-AZ/multi-zone**, examine **failure domains, dependencies, route associations, and egress IPs**—not just VM counts.
 
-### 17.1. Mô hình per-zone
+### 17.1. Per-zone model
 
 ```mermaid
 flowchart TD
@@ -502,32 +502,32 @@ flowchart TD
     B --> NB --> Net
 ```
 
-Với AWS, thiết kế **NAT gateway riêng cho từng Availability Zone** thường được dùng nhằm tránh sự phụ thuộc không cần thiết vào một NAT gateway đặt ở AZ khác. Đây là quyết định thiết kế availability/cost, không phải một quy tắc mà mọi provider có tài nguyên zone tương ứng.
+In AWS, **per-Availability-Zone NAT gateways** are commonly used to avoid unnecessary cross-AZ dependencies on a NAT gateway in another zone. This is an availability/cost design trade-off, not a rule assuming every provider has identical zonal resources.
 
-### 17.2. Một NAT dùng chung nhiều zone
+### 17.2. One NAT shared across multiple zones
 
-Có thể tạo điểm tập trung và giảm số lượng NAT resources trong một số kiến trúc, nhưng cần đánh giá:
+Sharing one NAT concentrates traffic and reduces NAT resource count in certain designs, yet you must evaluate:
 
-- Nếu NAT zone lỗi, các workloads zone khác có mất outbound không?
-- Cross-zone traffic có thêm phí/độ trễ không?
-- Route table có cơ chế **failover được tự động hóa, kiểm soát và thử nghiệm** không?
-- Egress IP có thay khi chuyển NAT không?
-- Flow mapping/session cũ có phục hồi tự động không?
-- Proxy, firewall, DNS và external allowlists có phụ thuộc cùng một đường không?
+- If the NAT zone fails, do workloads in other zones lose outbound connectivity?
+- Does cross-zone traffic incur added fees or latency?
+- Do route tables have **automated, controlled, and tested failover**?
+- Does the egress IP change upon switching NAT?
+- Do existing flow mappings/sessions recover automatically?
+- Do proxies, firewalls, DNS, and external allowlists depend on the same path?
 
-**Không giả định managed NAT luôn tự thực hiện failover cross-zone hoặc cross-region theo cách ứng dụng cần.** Tính khả dụng của dịch vụ managed và route topology thực tế là hai vấn đề riêng.
+**Do not assume managed NAT automatically fails over cross-zone or cross-region the way your application expects.** Managed service availability and actual route topology are separate concerns.
 
 ### 17.3. Region-level disaster recovery
 
-Nếu toàn region không sẵn sàng, egress có thể chuyển sang region dự phòng với **public IP khác**, VPC/VNet routes, DNS và credentials khác. Cần đồng bộ inventory allowlists, application dependencies và secrets theo phương án DR, đồng thời chấp nhận rằng một số kết nối cũ sẽ bị cắt khi chuyển đường.
+If an entire region becomes unavailable, egress may shift to a standby region with **different public IPs**, VPC/VNet routes, DNS, and credentials. Synchronize allowlist inventories, application dependencies, and secrets under the DR plan, while accepting that active connections will drop during rerouting.
 
-## 18. SNAT port exhaustion và khả năng mở rộng
+## 18. SNAT port exhaustion and scalability
 
-Một NAT gateway có **số lượng cổng và state mappings hữu hạn**. Nếu rất nhiều connections xuất phát từ private hosts tới cùng destination IP:port hoặc số đích/cổng hạn chế, có thể xuất hiện **SNAT port exhaustion** hoặc lỗi cấp mapping, tùy thuật toán và quotas của nhà cung cấp.
+A NAT gateway has a **finite number of ports and state mappings**. If high concurrency originates from private hosts toward the same destination IP:port or a narrow set of targets/ports, **SNAT port exhaustion** or mapping allocation errors can occur depending on provider algorithms and quotas.
 
-### 18.1. Hiểu bằng ví dụ
+### 18.1. Understanding by example
 
-Nhiều workers cùng gọi:
+Multiple workers call:
 
 ```text
 Destination: 203.0.113.10:443
@@ -542,146 +542,146 @@ NAT:
   finite source-port mappings per public egress address / destination tuple
 ```
 
-Giới hạn thực tế **không đơn giản luôn là 65.535 connections cho cả gateway**. Nó phụ thuộc provider, public IP count, protocol, destination tuple, port allocation, timeouts, scaling và mapping algorithm.
+The real limit **is not simply a flat 65,535 connections for the entire gateway**. It depends on the provider, public IP count, protocol, destination tuple, port allocation, timeouts, scaling, and mapping algorithm.
 
-### 18.2. Dấu hiệu
+### 18.2. Symptoms
 
-- Một số workload timeout khi tải tăng, một số vẫn hoạt động.
-- TCP connection attempts tăng mạnh, nhưng external API ít nhận request.
-- NAT telemetry báo **port allocation errors/drops** khi provider có chỉ số đó.
-- Nhiều ngắn hạn connections thay vì tái sử dụng keep-alive/HTTP/2.
-- Một destination SaaS cụ thể bị ảnh hưởng trong khi các destination khác bình thường.
-- Concurrency bùng lên sau deployment, queue retry storm hoặc service error.
+- Some workloads time out under load spikes while others keep working.
+- TCP connection attempts surge, yet the external API sees few requests.
+- NAT telemetry reports **port allocation errors/drops** where the provider exposes such metrics.
+- Heavy short-lived connection churn instead of keep-alive/HTTP/2 reuse.
+- One specific SaaS destination fails while others work normally.
+- Concurrency spikes after a deployment, queue retry storm, or service error.
 
-### 18.3. Hướng giảm rủi ro
+### 18.3. Mitigation strategies
 
-1. Dùng **HTTP connection pooling/keep-alive** phù hợp với ứng dụng và proxy.
-2. Giảm **unbounded retry**; có exponential backoff/jitter và retry budget.
-3. Tăng **egress public IP capacity** hoặc phân tách NAT paths theo khả năng provider.
-4. Phân phối workload/đích qua các NAT resources khi kiến trúc cho phép.
-5. Dùng **private endpoints** cho cloud APIs được hỗ trợ để bớt phụ thuộc NAT.
-6. Đo số active connections, new connections/s, port allocation errors và end-to-end latency.
-7. Kiểm tra **idle timeout** và protocol behavior, không đặt timeout cực ngắn gây phá kết nối hợp lệ.
-8. Làm **load test được phê duyệt** với mức tải có giới hạn, tránh gây nghẽn shared Internet egress production.
+1. Use **HTTP connection pooling/keep-alive** suited to the application and proxies.
+2. Curb **unbounded retries**; apply exponential backoff/jitter and retry budgets.
+3. Expand **egress public IP capacity** or split NAT paths per provider capabilities.
+4. Distribute workloads/destinations across NAT resources when architecture allows.
+5. Use **private endpoints** for supported cloud APIs to reduce NAT dependency.
+6. Measure active connections, new connections/s, port allocation errors, and end-to-end latency.
+7. Check **idle timeouts** and protocol behavior; avoid ultra-short timeouts that break legitimate connections.
+8. Run **approved load tests** under bounded load without saturating shared production Internet egress.
 
-### 18.4. Không nhầm với CPU hoặc application timeout
+### 18.4. Do not confuse with CPU or application timeouts
 
-Không phải mọi connection reset/timeout đều là SNAT exhaustion. Cần đối chiếu **NAT metrics + application retry/connection counts + packet drops + destination health + firewall logs** trước khi kết luận. Một lỗi API 429 hoặc 503 là dấu hiệu rate limit/backend overload, không tự là cạn NAT port.
+Not every connection reset or timeout is SNAT exhaustion. Correlate **NAT metrics + application retry/connection counts + packet drops + destination health + firewall logs** before concluding. HTTP 429 or 503 responses indicate rate limiting or backend overload, not automatically NAT port exhaustion.
 
-## 19. Connection tracking, idle timeouts và giao thức không phải TCP
+## 19. Connection tracking, idle timeouts, and non-TCP protocols
 
-NAT cần phân biệt luồng. Với TCP/UDP, state thường liên quan **5-tuple**:
+NAT must distinguish flows. For TCP/UDP, state typically keys on the **5-tuple**:
 
 ```text
 (src IP, src port, dst IP, dst port, transport protocol)
 ```
 
-Sau dịch, NAT dùng mapping tương ứng và trạng thái để xử lý packet trả về. Thời gian giữ mapping khác theo **protocol, connection state và nhà cung cấp**.
+After translation, NAT uses the corresponding mapping and state to handle return packets. Mapping lifetimes differ by **protocol, connection state, and provider**.
 
-### 19.1. TCP keep-alive và reuse
+### 19.1. TCP keep-alive and reuse
 
-Một ứng dụng mở hàng nghìn TCP connections mới tới cùng API có thể dùng nhiều cổng hơn ứng dụng tái sử dụng kết nối hợp lệ. HTTP/2 có thể multiplex nhiều requests trên một connection, nhưng cần kiểm tra server/client hỗ trợ và khả năng cân tải.
+An app opening thousands of fresh TCP connections to the same API consumes more ports than one reusing connections properly. HTTP/2 can multiplex multiple requests over one connection, though server/client support and load balancing must be verified.
 
-Không bật keep-alive vô hạn: idle connections vẫn tốn tài nguyên và bị ảnh hưởng bởi timeout của NAT, firewall, proxy và server.
+Do not set infinite keep-alive: idle connections still consume state resources and remain subject to NAT, firewall, proxy, and server timeouts.
 
-### 19.2. UDP, QUIC và timeout
+### 19.2. UDP, QUIC, and timeouts
 
-QUIC/HTTP/3 dùng UDP. NAT mapping cho UDP có thể hết hạn khi idle, khiến session di chuyển mạng hoặc không duy trì được đường theo cách client kỳ vọng. Kiểm thử cần xét **UDP/443, packet loss, NAT idle timeout, path migration và firewall policy**, không suy rằng HTTPS qua TCP đã pass là HTTP/3 sẽ hoạt động.
+QUIC/HTTP/3 uses UDP. UDP NAT mappings can expire when idle, disrupting network migration or failing to preserve paths as clients expect. Testing must check **UDP/443, packet loss, NAT idle timeouts, path migration, and firewall policies**—never assume passing TCP HTTPS guarantees HTTP/3 works.
 
-### 19.3. ICMP và path MTU
+### 19.3. ICMP and path MTU
 
-Một số thông điệp ICMP/ICMPv6 cần thiết cho chẩn đoán và **Path MTU Discovery**. Chặn tất cả ICMP có thể tạo lỗi “ping nhỏ được nhưng upload lớn thất bại”. Cách NAT hỗ trợ ICMP và packet fragments khác nhau theo provider; cần dựa vào telemetry và khả năng dịch vụ thực tế.
+Certain ICMP/ICMPv6 messages are essential for diagnostics and **Path MTU Discovery**. Blocking all ICMP can trigger "small pings work yet large uploads fail" issues. How NAT handles ICMP and packet fragments varies by provider; rely on telemetry and actual service capabilities.
 
-## 20. NAT gateway, private endpoints và tối thiểu hóa Internet egress
+## 20. NAT gateways, private endpoints, and minimizing Internet egress
 
-Không phải mọi đích ngoài subnet đều cần đi Internet. Nhiều cloud cung cấp **private endpoints/service endpoints/PrivateLink/VPC endpoints** hoặc các cơ chế kết nối private đến dịch vụ tương ứng.
+Not every destination outside a subnet requires the Internet. Many clouds offer **private endpoints/service endpoints/PrivateLink/VPC endpoints** or private access mechanisms to respective services.
 
-Ví dụ một private workload cần:
+For instance, a private workload might need to:
 
-- Đọc object storage.
-- Đẩy log/metrics tới cloud monitoring service.
-- Kéo container image.
-- Truy cập secret manager hoặc key management.
-- Gọi API managed database.
+- Read object storage.
+- Push logs/metrics to a cloud monitoring service.
+- Pull container images.
+- Access a secrets manager or key management.
+- Call a managed database API.
 
-Một số dịch vụ có thể đi qua **endpoint private** thay vì NAT–Internet path, tùy provider/region/configuration.
+Several services can traverse a **private endpoint** instead of the NAT–Internet path, depending on provider, region, and configuration.
 
-### 20.1. Lợi ích
+### 20.1. Benefits
 
-- Giảm dependency vào NAT gateway/public Internet egress.
-- Giảm bề mặt tiếp xúc Internet cho một nhóm dịch vụ.
-- Có thể hỗ trợ đường dữ liệu riêng, policy theo endpoint/resource.
-- Giảm số connections/cost đi qua NAT trong một số trường hợp.
-- Cải thiện phân loại và quan sát luồng giữa workloads và cloud services.
+- Reduces dependency on NAT gateways/public Internet egress.
+- Shrinks Internet exposure for a subset of services.
+- Supports dedicated data paths and endpoint/resource-scoped policies.
+- Reduces NAT connection volume/cost in certain scenarios.
+- Improves flow classification and observability between workloads and cloud services.
 
-### 20.2. Không coi private endpoint tự là quyền
+### 20.2. Do not treat a private endpoint as authorization
 
-Private endpoint vẫn cần **IAM/resource policies, DNS phù hợp, firewall/security group và kiểm soát dữ liệu**. Một private IP đến object storage không chứng minh service được phép đọc mọi bucket.
+Private endpoints still require **IAM/resource policies, proper DNS, firewalls/security groups, and data controls**. A private IP to object storage does not prove a service may read every bucket.
 
-**Không dịch vụ nào cũng có private endpoint**, và cùng một service có thể khác về DNS/region/quota/cost. Khi chuyển đích từ public endpoint sang private endpoint, kiểm tra **private DNS, TLS hostname, SDK behavior và routing**.
+**Not every service offers a private endpoint**, and even the same service can differ by DNS, region, quota, and cost. When migrating from a public endpoint to a private endpoint, verify **private DNS, TLS hostnames, SDK behavior, and routing**.
 
-## 21. DNS và Internet egress: gói không đi như tên miền
+## 21. DNS and Internet egress: packets do not route by domain name
 
-Một application thường kết nối tới **hostname**, nhưng route table xét **IP destination**. Quá trình phân giải tên có thể dùng resolver của cloud, DNS forwarder, private zone hoặc DoH trong ứng dụng.
+An application typically connects to a **hostname**, yet route tables evaluate **destination IPs**. Name resolution may use cloud resolvers, DNS forwarders, private zones, or in-app DoH.
 
-### 21.1. Luồng điển hình
+### 21.1. Typical flow
 
 ```mermaid
 flowchart TD
-    App["Application gọi\napi.partner.example"]
+    App["Application calls\napi.partner.example"]
     DNS["Resolver / private DNS\nA + AAAA lookup"]
     Policy["Egress policy\nDNS, firewall, proxy"]
     Route["Route table\nIPv4/IPv6"]
-    NAT["NAT nếu đường IPv4\ncần source translation"]
+    NAT["NAT if IPv4 path\nneeds source translation"]
     Dest["Partner API"]
     App --> DNS --> Policy --> Route --> NAT --> Dest
 ```
 
-Sơ đồ đơn giản hóa; thực tế kiểm tra DNS và network policy có thể ở nhiều vị trí và IPv6 path có thể **không đi NAT44**.
+This diagram is simplified; in practice, DNS checks and network policies may reside in multiple locations, and IPv6 paths may **bypass NAT44**.
 
-### 21.2. Vấn đề thường gặp
+### 21.2. Common issues
 
-- DNS trả **AAAA** và client chọn IPv6 ngoài chính sách.
-- DNS record thay IP theo CDN/geo-DNS, trong khi firewall allowlist chỉ có một IP cũ.
-- Private DNS zone làm hostname resolve về private endpoint khác đường dự kiến.
-- Resolver phân giải được nhưng NAT route/ACL không cho TCP tới đích.
-- Proxy là thành phần phân giải DNS, không phải application host.
-- Truy vấn DNS qua một đường được phép nhưng request thực đi đường khác.
-- Cloud-specific metadata hostname/IP cần kiểm soát đặc biệt vì SSRF.
+- DNS returns **AAAA** and the client picks an off-policy IPv6 path.
+- DNS records change IPs via CDN/geo-DNS while a firewall allowlist holds a stale IP.
+- A private DNS zone resolves a hostname to a private endpoint different from the expected path.
+- The resolver resolves the name, yet NAT routes/ACLs block TCP to the destination.
+- A proxy performs DNS resolution rather than the application host.
+- DNS queries traverse a permitted path while actual requests take a different route.
+- Cloud-specific metadata hostnames/IPs require special controls against SSRF.
 
-**DNS filtering không thay thế egress filtering**, và một fixed egress IP không chứng minh request đã đi tới đúng hostname; cần TLS hostname validation và kiểm soát application-level authorization.
+**DNS filtering does not replace egress filtering**, and a fixed egress IP does not prove requests reached the right hostname; TLS hostname validation and application-level authorization remain mandatory.
 
-## 22. SSRF, cloud metadata và những đích nhạy cảm
+## 22. SSRF, cloud metadata, and sensitive destinations
 
-**Server-Side Request Forgery (SSRF)** có thể khiến một backend phát request tới đích do attacker kiểm soát hoặc chọn đích nội bộ không được phép.
+**Server-Side Request Forgery (SSRF)** can trick a backend into sending requests to attacker-controlled targets or unauthorized internal destinations.
 
-Nếu application có quyền Internet egress rộng, nó có thể bị lợi dụng để gửi request tới:
+If an application has broad Internet egress, it may be abused to send requests to:
 
-- **Cloud instance metadata endpoints** hoặc các dịch vụ cung cấp credentials nếu cấu hình bảo vệ yếu.
-- Loopback hoặc local services.
+- **Cloud instance metadata endpoints** or credential-issuing services if protections are weak.
+- Loopback or local services.
 - Private IP management APIs.
 - Internal control-plane endpoints.
-- Đích Internet dùng exfiltration hoặc callback.
+- Internet targets for exfiltration or callbacks.
 
-### 22.1. Vì sao NAT không giải quyết SSRF?
+### 22.1. Why NAT does not solve SSRF
 
-NAT gateway chủ yếu dịch địa chỉ để traffic đi ra, không tự kiểm tra liệu application **có nên gọi URL đó** hay request có xuất phát từ user input nguy hiểm.
+A NAT gateway mainly translates addresses for outbound traffic; it does not check whether the application **should call that URL** or whether the request stemmed from unsafe user input.
 
-Một số metadata endpoints có đường **link-local/local** đặc thù và không đi qua NAT Internet thông thường. Vì vậy chính sách “mọi Internet egress qua NAT” **không bảo đảm** đã chặn request tới metadata.
+Several metadata endpoints use specialized **link-local/local** paths and never traverse normal Internet NAT. Hence a policy "all Internet egress goes through NAT" **does not guarantee** requests to metadata are blocked.
 
-### 22.2. Phòng vệ nhiều lớp
+### 22.2. Multi-layer defense
 
-- Ứng dụng có **URL/destination allowlist**, chống redirect và kiểm tra input theo ngữ cảnh.
-- Runtime/host firewall và cloud network policy giới hạn loopback/link-local/metadata access khi hỗ trợ.
-- Dùng cơ chế metadata hardening của provider và **workload IAM least privilege**.
-- Egress proxy/NGFW với chính sách đích cụ thể khi phù hợp.
-- Không chuyển tiếp **Authorization headers/tokens** sang hostname khác không được phép.
-- Kiểm tra **IPv4, IPv6, DNS rebinding, redirects** ở biên đáng tin theo ứng dụng.
-- Giám sát truy cập metadata và credential usage bất thường.
+- Applications enforce **URL/destination allowlists**, redirect guards, and context-aware input validation.
+- Runtime/host firewalls and cloud network policies restrict loopback/link-local/metadata access where supported.
+- Enable provider metadata hardening mechanisms and **workload least-privilege IAM**.
+- Use egress proxies/NGFWs with specific destination policies where suitable.
+- Never forward **Authorization headers/tokens** to unauthorized hostnames.
+- Test **IPv4, IPv6, DNS rebinding, and redirects** at trusted application boundaries.
+- Monitor metadata access and anomalous credential usage.
 
-## 23. Centralized egress, firewall và hub-and-spoke
+## 23. Centralized egress, firewalls, and hub-and-spoke
 
-Một tổ chức lớn có thể không muốn mỗi VPC/VNet đều tự mở Internet egress. Thay vào đó, nó xây **hub-and-spoke** với egress firewall/proxy/NAT tập trung.
+A large organization may avoid letting every VPC/VNet open its own Internet egress. Instead, it builds a **hub-and-spoke** with centralized egress firewalls/proxies/NAT.
 
 ```mermaid
 flowchart LR
@@ -696,77 +696,77 @@ flowchart LR
     Hub --> FW --> NAT --> Net
 ```
 
-### 23.1. Ưu điểm
+### 23.1. Advantages
 
-- Chính sách egress tập trung theo zone/workload.
-- Một tập outbound IP/telemetry để quản lý kết nối với đối tác.
-- Dễ áp DNS/SWG/NGFW/DLP khi kiến trúc cần.
-- Có thể chuẩn hóa logs, policy-as-code và route validation.
+- Centralized egress policy by zone/workload.
+- Consolidated outbound IP set/telemetry for managing partner connections.
+- Easier enforcement of DNS/SWG/NGFW/DLP when required by architecture.
+- Standardized logs, policy-as-code, and route validation.
 
-### 23.2. Rủi ro
+### 23.2. Risks
 
-- Tạo **single point of failure** nếu hub/firewall/NAT không có HA phù hợp.
-- Cross-zone/region data transfer costs và latency.
-- Khó xử lý **asymmetric routing** với stateful firewall.
-- Route leak giữa spoke và tenant, hoặc traffic bypass inspection.
-- Khi policy quá rộng, một spoke bị chiếm có thể truy cập vùng khác.
-- Khó quy chiếu source workload nếu NAT nhiều lần, thiếu flow correlation.
+- Creates a **single point of failure** if hub/firewalls/NAT lack proper HA.
+- Cross-zone/region data transfer costs and latency.
+- Harder handling of **asymmetric routing** with stateful firewalls.
+- Route leaks between spokes and tenants, or traffic bypassing inspection.
+- When policies are overly broad, a compromised spoke can reach other zones.
+- Hard to attribute source workloads after multi-layer NAT if flow correlation is missing.
 
-### 23.3. Không mặc định mọi traffic phải hairpin qua hub
+### 23.3. Do not force every flow to hairpin through the hub by default
 
-Một số workload cần private endpoint cục bộ hoặc direct regional service connectivity để giảm latency/cost. Điều quan trọng là **policy rõ cho từng đích**, không phải mô hình centralized luôn hơn mọi mô hình distributed.
+Some workloads need local private endpoints or direct regional service connectivity to reduce latency/cost. What matters is **explicit policy per destination**, not assuming centralized always beats distributed.
 
-## 24. Điều khiển truy cập: IAM, route changes và cấu hình gateway
+## 24. Access control: IAM, route changes, and gateway configuration
 
-Một hệ thống có thể cấu hình SG/NACL rất chặt nhưng vẫn bị thay đổi nếu người có quyền cloud IAM vô tình:
+A system can have tight SG/NACL rules yet still be altered if someone with cloud IAM permissions inadvertently:
 
-- Tạo public IP và gán vào VM nhạy cảm.
-- Thêm route **0.0.0.0/0 → IGW** cho subnet chưa được phê duyệt.
-- Chuyển private route sang NAT hoặc firewall không phù hợp.
-- Xóa security group rules cần thiết.
-- Bật auto-assign public address cho workload.
-- Tạo bypass qua một Internet-facing load balancer mới.
-- Thay cấu hình NAT public IP hoặc network attachment khiến đối tác không nhận request.
+- Creates a public IP and attaches it to a sensitive VM.
+- Adds a **0.0.0.0/0 → IGW** route to an unapproved subnet.
+- Switches a private route to an unintended NAT or firewall.
+- Deletes critical security group rules.
+- Enables auto-assign public addressing for workloads.
+- Creates a bypass via a new Internet-facing load balancer.
+- Alters NAT public IP or network attachment settings, breaking partner requests.
 
-### 24.1. Least privilege cho control plane
+### 24.1. Least privilege for the control plane
 
-- Tách quyền **network architect, operator, security reviewer, workload deployer**.
-- Giới hạn quyền sửa **route table, gateway, public IP, subnet, firewall policy**.
-- Dùng approval, pull request, infrastructure-as-code (IaC) và audit logs.
-- Có policy guardrails ngăn gán public IP cho tài nguyên không được phép.
-- Phát hiện drift so với baseline routes/security groups.
-- Giám sát public endpoint exposure và thay đổi egress IP inventory.
-- Kiểm thử rollback trước khi áp rule diện rộng.
+- Separate **network architect, operator, security reviewer, and workload deployer** roles.
+- Restrict permissions to edit **route tables, gateways, public IPs, subnets, and firewall policies**.
+- Require approvals, pull requests, infrastructure-as-code (IaC), and audit logs.
+- Enforce policy guardrails blocking public IP assignment on unauthorized resources.
+- Detect drift from baseline routes/security groups.
+- Monitor public endpoint exposure and changes to egress IP inventories.
+- Test rollbacks before applying broad rules.
 
-**Cloud control-plane security và data-plane security là hai ranh giới riêng**. Bảo vệ traffic sẽ không lâu bền nếu bất kỳ workload role nào cũng có quyền thay route/firewall bên ngoài.
+**Cloud control-plane security and data-plane security are two distinct boundaries.** Traffic protection will not endure if any workload role can rewrite external routes/firewalls.
 
-## 25. Network observability: cần xem những bảng/log nào?
+## 25. Network observability: which tables and logs to inspect?
 
-Để điều tra một private VM không ra Internet, không chỉ nhìn NAT gateway status. Nên thu thập bằng chứng qua nhiều lớp:
+When investigating a private VM lacking Internet access, do not look only at NAT gateway status. Gather multi-layer evidence:
 
-| Nguồn | Cần kiểm tra | Trả lời câu hỏi |
-| --- | --- | --- |
-| **Cloud route tables/effective routes** | Prefix, next hop, subnet association, priority | Traffic dự định đi đâu? |
-| **Instance NIC/IP inventory** | Private/public IPv4, IPv6, subnet, zone | VM có địa chỉ gì? |
-| **NAT gateway metrics** | Active/new connections, data processed, port errors, drops | NAT có xử lý và đủ capacity? |
-| **NAT mappings/flow logs nếu có** | Source private IP:port ↔ translated IP:port, destination | Ai thực sự phát connection? |
-| **VPC/VNet flow logs** | Source/destination, ports, protocol, allow/deny, bytes | Network policy có chặn? |
-| **Firewall/NGFW/SWG** | Rule ID, action, DNS/domain policy, TLS metadata | Traffic bị từ chối vì sao? |
-| **DNS query/answer** | Resolver, A/AAAA, private/public zones | Application chọn destination nào? |
-| **VM/OS network state** | Interface, route, DNS, connection states | Lỗi ở host hay cloud fabric? |
-| **TLS/application logs** | Certificate, HTTP status, AuthN/AuthZ, retry | Kết nối được nhưng ứng dụng thất bại? |
-| **Provider audit/IaC history** | Người thay route/NAT/SG, thời gian, policy version | Sự cố có liên quan thay đổi? |
-| **External partner logs** | Egress IP, HTTP status/rate limits, TLS | Bên nhận nhìn thấy địa chỉ/credential nào? |
+| Source | What to check | Question answered |
+|---|---|---|
+| **Cloud route tables/effective routes** | Prefix, next hop, subnet association, priority | Where is traffic intended to go? |
+| **Instance NIC/IP inventory** | Private/public IPv4, IPv6, subnet, zone | Which addresses does the VM have? |
+| **NAT gateway metrics** | Active/new connections, data processed, port errors, drops | Is NAT processing traffic with sufficient capacity? |
+| **NAT mappings/flow logs if available** | Source private IP:port ↔ translated IP:port, destination | Who actually initiated the connection? |
+| **VPC/VNet flow logs** | Source/destination, ports, protocol, allow/deny, bytes | Did network policy block it? |
+| **Firewall/NGFW/SWG** | Rule ID, action, DNS/domain policy, TLS metadata | Why was traffic denied? |
+| **DNS queries/answers** | Resolver, A/AAAA, private/public zones | Which destination did the app pick? |
+| **VM/OS network state** | Interfaces, routes, DNS, connection states | Is the fault on the host or cloud fabric? |
+| **TLS/application logs** | Certificates, HTTP status, AuthN/AuthZ, retries | Did connection succeed while app failed? |
+| **Provider audit/IaC history** | Who modified route/NAT/SG, timestamp, policy version | Is the incident tied to a change? |
+| **External partner logs** | Egress IP, HTTP status/rate limits, TLS | Which address/credential did the receiver see? |
 
-### 25.1. NAT log không luôn cung cấp mọi mapping
+### 25.1. NAT logs do not always expose every mapping
 
-Một số managed NAT products có **flow logs/metrics ở những cấp khác nhau**, nhưng không phải dịch vụ nào xuất **bảng dịch từng flow** theo cùng định dạng hoặc tự lưu lâu dài. Khi điều tra, có thể phải kết hợp **VPC flow logs, host connection telemetry, proxy logs và application trace IDs**.
+Some managed NAT products offer **flow logs/metrics at varying levels**, yet not every service exports a **per-flow translation table** in the same format or retains it long-term. Investigations may require combining **VPC flow logs, host connection telemetry, proxy logs, and application trace IDs**.
 
-Nếu nhiều private workloads cùng chia sẻ public IP, chỉ có external log với source public IP là **chưa đủ** kết luận workload nào gửi request.
+When multiple private workloads share a public IP, an external log showing only the source public IP is **insufficient** to identify which workload sent the request.
 
-## 26. Mẫu event và quan sát lưu lượng
+## 26. Sample event and traffic observation
 
-Ví dụ một record phân tích luồng do nhóm vận hành dựng từ các nguồn được phép (không phải output mặc định của một provider):
+Example of a flow analysis record assembled by an operations team from authorized sources (not a default output of any single provider):
 
 ```json
 {
@@ -790,130 +790,130 @@ Ví dụ một record phân tích luồng do nhóm vận hành dựng từ các 
 }
 ```
 
-**Dữ liệu minh họa:** public IP thuộc dải dành cho tài liệu. Trong hệ thống thật, chỉ điền translated port khi có **bằng chứng đáng tin** từ NAT logs/correlation, không suy đoán. Không ghi access tokens, secrets hoặc payload nhạy cảm vào event mạng.
+**Illustrative data:** public IPs belong to documentation ranges. In real systems, populate translated ports only from **reliable telemetry evidence** in NAT logs/correlation, never by guessing. Never log access tokens, secrets, or sensitive payloads in network events.
 
-### 26.1. Cảnh báo nên có
+### 26.1. Alerts to maintain
 
-- NAT state không sẵn sàng hoặc đường route trở nên bất thường.
-- **Port allocation failures**, drops hoặc connection attempts tăng bất thường.
-- Egress public IP thay đổi ngoài change window.
-- Public IP được gán cho workload private ngoài policy.
-- IPv6 default route xuất hiện ở vùng không dự định truy cập Internet.
-- Tăng traffic tới danh sách đích lạ/metadata service.
-- Cloud audit ghi thay đổi route/IGW/NAT/security group không có ticket.
-- External partner bắt đầu trả **403/429** theo source IP.
-- Chi phí data transfer/NAT đột biến kèm retry storm hoặc workload tăng số kết nối.
+- NAT state unavailable or route path turns anomalous.
+- **Port allocation failures**, drops, or unexpected spikes in connection attempts.
+- Egress public IP changes outside a change window.
+- Public IP assigned to a private workload outside policy.
+- IPv6 default route appears in a zone not intended for Internet access.
+- Traffic surges to unfamiliar destinations/metadata services.
+- Cloud audit logs record route/IGW/NAT/security group edits without a ticket.
+- External partners start returning **403/429** by source IP.
+- Data transfer/NAT cost spike paired with retry storms or rising connection counts.
 
-**Cảnh báo phải đủ ngữ cảnh để phân biệt misconfiguration với xâm nhập**, không tự coi mọi surge traffic là malicious.
+**Alerts need enough context to distinguish misconfigurations from compromises**, rather than assuming every traffic surge is malicious.
 
-## 27. Quy trình chẩn đoán: private workload không truy cập Internet
+## 27. Diagnostic workflow: private workload cannot reach the Internet
 
 ```mermaid
 flowchart TD
-    A["Private VM báo không gọi được external API"]
-    B{"DNS trả A/AAAA\nđúng đích?"}
-    C["Xem resolver/private zone\nDNS failures"]
-    D{"Route đúng cho\nIPv4/IPv6 destination?"}
-    E["Xem effective route,\nsubnet association, next hop"]
-    F{"Security policy\ncho phép flow?"}
-    G["Xem SG/NACL/host firewall\nnetwork firewall rules"]
-    H{"NAT/egress path\nhealthy và đủ ports?"}
-    I["Xem NAT metrics,\nport allocation, egress IP"]
-    J{"TLS và ứng dụng\nxác thực thành công?"}
-    K["Xem cert, HTTP status,\nAPI auth, rate limit"]
-    L["Xác minh đúng đường\nvà negative tests"]
+    A["Private VM reports external API call failure"]
+    B{"Does DNS return right\nA/AAAA target?"}
+    C["Check resolver/private zones\nDNS failures"]
+    D{"Valid route for\nIPv4/IPv6 destination?"}
+    E["Check effective route,\nsubnet association, next hop"]
+    F{"Does security policy\nallow the flow?"}
+    G["Check SG/NACL/host firewall\nnetwork firewall rules"]
+    H{"Is NAT/egress path\nhealthy with enough ports?"}
+    I["Check NAT metrics,\nport allocation, egress IP"]
+    J{"Do TLS and app\nauth succeed?"}
+    K["Check certs, HTTP status,\nAPI auth, rate limits"]
+    L["Verify right path\nand negative tests"]
     A --> B
-    B -- Không --> C --> L
-    B -- Có --> D
-    D -- Không --> E --> L
-    D -- Có --> F
-    F -- Không --> G --> L
-    F -- Có --> H
-    H -- Không --> I --> L
-    H -- Có --> J
-    J -- Không --> K --> L
-    J -- Có --> L
+    B -- No --> C --> L
+    B -- Yes --> D
+    D -- No --> E --> L
+    D -- Yes --> F
+    F -- No --> G --> L
+    F -- Yes --> H
+    H -- No --> I --> L
+    H -- Yes --> J
+    J -- No --> K --> L
+    J -- Yes --> L
 ```
 
-### 27.1. Bước kiểm tra chuẩn
+### 27.1. Standard verification steps
 
-1. Xác định source **VM/pod, private IP, subnet, route table, zone, destination IP:port**.
-2. Xác minh **DNS A/AAAA**, thời điểm và resolver.
-3. Đọc **effective route** cho destination; không chỉ nhìn một route table bất kỳ.
-4. Kiểm tra source interface security group, network ACL, host firewall, network firewall.
-5. Xác minh **NAT/egress resource** hoạt động đúng provider route model.
-6. Kiểm tra SNAT allocation errors, connection limit, NAT idle timeout.
-7. Đối chiếu egress public IP và allowlist của đối tác.
-8. Đọc TLS/application status, tránh sửa network khi thực tế là HTTP 401/403.
-9. Kiểm tra return path/stateful firewall và các connection drops.
-10. Xác minh được phép/bị chặn đúng bằng **positive/negative tests**, sau đó ghi change evidence.
+1. Identify source **VM/pod, private IP, subnet, route table, zone, destination IP:port**.
+2. Verify **DNS A/AAAA**, timestamp, and resolver.
+3. Read the **effective route** for the destination; do not inspect an arbitrary route table.
+4. Check source interface security group, network ACL, host firewall, and network firewall.
+5. Verify the **NAT/egress resource** is healthy under the provider's route model.
+6. Check SNAT allocation errors, connection limits, and NAT idle timeouts.
+7. Cross-check the egress public IP against the partner's allowlist.
+8. Inspect TLS/application status to avoid editing network settings for an HTTP 401/403.
+9. Check return path/stateful firewalls and connection drops.
+10. Verify intended allow/deny behavior via **positive/negative tests**, then record change evidence.
 
-### 27.2. Dấu hiệu đủ mạnh để phân biệt
+### 27.2. Signals strong enough to differentiate causes
 
-| Triệu chứng | Khả năng cần xem | Không nên kết luận |
-| --- | --- | --- |
-| DNS NXDOMAIN | DNS zone/resolver/name | NAT gateway hỏng |
-| TCP timeout | Route, NACL/SG, NAT, network firewall, destination | Chắc chắn lỗi application token |
-| TCP reset | Host/firewall/proxy/destination behavior | Chắc chắn port exhaustion |
-| TLS certificate error | CA trust, hostname, time, proxy | Cần mở SG toàn bộ |
-| HTTP 401 | API authentication credential | NAT không dịch IP |
-| HTTP 403 từ partner | Source IP allowlist hoặc authorization | Chỉ có một nguyên nhân |
-| HTTP 429 | Quota/rate limit ở ứng dụng/partner | NAT cạn cổng |
-| NAT port allocation errors | Connection surge, pool/port capacity | App server bị lỗi logic |
-| Chỉ Zone B lỗi | NAT-B, route association, zone policy, allowlist | Toàn Internet outage |
-| IPv4 ổn, IPv6 lỗi | ::/0, SG IPv6, DNS AAAA, dual-stack | NAT44 xử lý cả IPv6 |
-| Ping thành công, HTTPS lỗi | TLS, firewall L7, proxy, certificate, MTU | Network hoàn toàn khỏe |
-| Chỉ lỗi sau idle | NAT timeout, keepalive, TCP/UDP state, server idle | Certificate chắc chắn hết hạn |
+| Symptom | Possibilities to check | Premature conclusion to avoid |
+|---|---|---|
+| DNS NXDOMAIN | DNS zone/resolver/name | NAT gateway broken |
+| TCP timeout | Route, NACL/SG, NAT, network firewall, destination | Definitely an application token error |
+| TCP reset | Host/firewall/proxy/destination behavior | Definitely port exhaustion |
+| TLS certificate error | CA trust, hostname, clock, proxy | Must open SG completely |
+| HTTP 401 | API authentication credential | NAT failed to translate IP |
+| HTTP 403 from partner | Source IP allowlist or authorization | Only one possible cause |
+| HTTP 429 | Quota/rate limit at app/partner | NAT ran out of ports |
+| NAT port allocation errors | Connection surge, pool/port capacity | App server logic bug |
+| Only Zone B fails | NAT-B, route association, zone policy, allowlist | Total Internet outage |
+| IPv4 fine, IPv6 fails | `::/0`, IPv6 SG, DNS AAAA, dual-stack | NAT44 handles IPv6 too |
+| Ping works, HTTPS fails | TLS, L7 firewall, proxy, certificate, MTU | Network is completely healthy |
+| Fails only after idle | NAT timeout, keepalive, TCP/UDP state, server idle | Certificate definitely expired |
 
-## 28. Lệnh kiểm tra chỉ đọc trên workload Linux
+## 28. Read-only inspection commands on a Linux workload
 
-Chỉ thực hiện với **máy và tài khoản được cấp quyền quản trị**. Các lệnh sau không chỉnh route/firewall và không sinh tải đáng kể khi dùng đúng.
+Execute only on **hosts and administrative accounts you are authorized to access**. The following commands do not modify routes/firewalls and generate negligible load when used properly.
 
 ```bash
-# Địa chỉ và giao diện hiện tại
+# Current addresses and interfaces
 ip -br addr
 ip -4 route show
 ip -6 route show
 ip rule show
 
-# Quyết định route cho destination minh họa
+# Route decision for an illustrative destination
 ip -4 route get 203.0.113.10
 
-# Kiểm tra DNS của endpoint theo công cụ sẵn có
+# Check endpoint DNS with available system tools
 getent ahosts api.partner.example
 
-# Quan sát kết nối TCP và trạng thái socket
+# Observe TCP connections and socket states
 ss -tn
 ```
 
-**Quan trọng:** trong managed cloud, hệ điều hành guest có thể thấy **default route tới virtual router của subnet**, không nhìn thấy cloud route table target là IGW hay NAT. Muốn biết NAT route thật, cần xem **cloud control plane/effective routes** của subnet/attachment.
+**Important:** in managed clouds, the guest OS often sees only a **default route to the subnet's virtual router**, hiding whether the cloud route table target is an IGW or NAT. To determine the true NAT route, inspect **cloud control plane/effective routes** for the subnet/attachment.
 
-### 28.1. Test HTTPS có phép
+### 28.1. Authorized HTTPS tests
 
 ```bash
-# Chỉ kiểm tra endpoint được phê duyệt, không truyền secrets
+# Test only approved endpoints; do not pass secrets
 curl -I -v https://api.partner.example/
 
-# Nếu cần phân biệt IPv4/IPv6 theo chính sách và công cụ hỗ trợ
+# If policy and tools require separating IPv4/IPv6
 curl -4 -I -v https://api.partner.example/
 curl -6 -I -v https://api.partner.example/
 ```
 
-- **curl -I** dùng HTTP HEAD; endpoint không hỗ trợ HEAD có thể trả 405 dù TLS/network đúng.
-- **-4/-6** giúp kiểm tra riêng address family, nhưng chỉ hiệu quả nếu DNS/route/protocol thực sự hỗ trợ.
-- Không dùng tùy chọn bỏ kiểm tra TLS certificate để “chứng minh” egress an toàn.
-- Không truy cập website dò public IP không được phê duyệt; nếu cần xác minh source IP, dùng **diagnostic endpoint nội bộ/đối tác được phép** và ghép với flow logs.
+- **curl -I** issues an HTTP HEAD; an endpoint disallowing HEAD may return 405 even when TLS/networking succeed.
+- **-4/-6** isolate address families, yet work only if DNS/routes/protocols genuinely support them.
+- Never pass flags disabling TLS certificate verification to "prove" egress works safely.
+- Never hit unapproved public IP-echo websites; to confirm source IP, use an **approved internal/partner diagnostic endpoint** paired with flow logs.
 
-### 28.2. Không chỉnh route để chẩn đoán thiếu bằng chứng
+### 28.2. Do not edit routes to diagnose without evidence
 
-Những lệnh như **ip route add/del, sửa SG, đổi NAT route hoặc thay public IP** sẽ tác động tới dịch vụ. Trong bước điều tra chỉ nên quan sát, xây giả thuyết, sau đó thay đổi qua **change review có rollback**.
+Commands such as **ip route add/del, editing SGs, switching NAT routes, or changing public IPs** impact live services. During investigation, observe, form hypotheses, and then execute changes via **change review with rollback**.
 
-## 29. Quan sát cloud control plane an toàn
+## 29. Safe observation of the cloud control plane
 
-Trên một tài khoản AWS được cấp quyền chỉ đọc, ví dụ những API có thể hữu ích:
+On an AWS account with read-only permissions, helpful APIs include:
 
 ```bash
-# Ví dụ AWS CLI read-only; cần cấu hình account/region/permission hợp lệ
+# Read-only AWS CLI examples; require valid account/region/permissions
 aws ec2 describe-vpcs
 aws ec2 describe-subnets
 aws ec2 describe-route-tables
@@ -924,258 +924,258 @@ aws ec2 describe-security-groups
 aws ec2 describe-network-acls
 ```
 
-Các lệnh là minh họa cho **AWS**, không phải cú pháp Azure/GCP. Kết quả có thể rất lớn; trong production phải **scope region/account/VPC/subnet** theo ID được duyệt và tránh công bố inventory nhạy cảm. Không mặc định tài khoản đọc được mọi region.
+These commands illustrate **AWS**, not Azure/GCP syntax. Outputs can be huge; in production, **scope by approved region/account/VPC/subnet** IDs and avoid exposing sensitive inventory. Do not assume an account can read every region.
 
-Với **Azure** cần kiểm tra các tài nguyên NAT Gateway association, subnet effective routes/NSG, Azure Firewall nếu có. Với **Google Cloud** cần kiểm tra Cloud NAT configuration/metrics, Cloud Router liên quan, subnet/source eligibility, VPC routes/firewall rules. Cú pháp CLI và tính năng thay đổi theo công cụ; không gán lệnh AWS cho các môi trường đó.
+On **Azure**, inspect NAT Gateway associations, subnet effective routes/NSGs, and Azure Firewall if present. On **Google Cloud**, inspect Cloud NAT configuration/metrics, related Cloud Routers, subnet/source eligibility, and VPC routes/firewall rules. CLI syntax and capabilities vary by tool version; do not transfer AWS commands onto those platforms.
 
-### 29.1. Không suy đoán security state từ một màn hình
+### 29.1. Do not infer security state from one screen
 
-Một NAT gateway “Available” vẫn có thể:
+A NAT gateway showing "Available" may still:
 
-- Không được route table/virtual network dùng cho workload đó.
-- Có public IP không nằm trong partner allowlist.
-- Đang quá tải kết nối/cổng tới một đích.
-- Có flow bị SG/NACL/firewall chặn trước/sau NAT.
-- Có egress IPv6 đi theo đường khác.
-- Không phải resource đang phục vụ workload lỗi.
+- Not be referenced by the workload's route table/virtual network.
+- Hold a public IP missing from the partner allowlist.
+- Be saturated on connections/ports toward a destination.
+- Have flows blocked by an SG/NACL/firewall before or after NAT.
+- Have IPv6 egress taking an alternate route.
+- Not be the resource serving the failing workload.
 
-Hãy dựa trên **source workload → effective route → egress target → flow/metric → destination response**.
+Verify along **source workload → effective route → egress target → flows/metrics → destination response**.
 
-## 30. Các tình huống vận hành
+## 30. Operational scenarios
 
-### 30.1. Case A — Public subnet có IGW nhưng EC2 không ra Internet
+### 30.1. Case A — Public subnet has an IGW yet EC2 lacks Internet access
 
-**Bối cảnh:** một EC2 instance chỉ có private IPv4 nằm trong public subnet và route 0.0.0.0/0 tới IGW. Người vận hành cho rằng nó phải cập nhật package được.
+**Context:** an EC2 instance holding only a private IPv4 sits in a public subnet with `0.0.0.0/0` routed to an IGW. The operator expects it to pull package updates.
 
-**Nguyên nhân có thể:** thiếu public IPv4 hoặc một cơ chế egress phù hợp khác, cùng khả năng SG/NACL/DNS sai.
+**Possible causes:** missing public IPv4 or an alternative egress mechanism, plus potential SG/NACL/DNS errors.
 
-**Điều tra:** xem NIC public IPv4 association, subnet/route table, security policy, DNS và địa chỉ đích.
+**Investigation:** inspect NIC public IPv4 association, subnet/route table, security policies, DNS, and destination addresses.
 
-**Khắc phục:** nếu workload cần private, chuyển sang **private subnet + NAT/egress phù hợp** thay vì cấp public IP mặc định. Nếu workload thực sự là public server, cấp/kiểm soát public addressing theo thiết kế và giữ inbound SG tối thiểu.
+**Remediation:** if the workload should remain private, move it to a **private subnet + NAT/controlled egress** instead of assigning a public IP by default. If it is genuinely a public server, assign/govern public addressing per design while keeping inbound SGs minimal.
 
-### 30.2. Case B — Private app truy cập được Internet nhưng không gọi được API đối tác
+### 30.2. Case B — Private app reaches the Internet yet fails partner API
 
-**Bối cảnh:** APP-A và APP-B đều gọi được một số destination, nhưng APP-B nhận **403 từ partner API**.
+**Context:** APP-A and APP-B can reach general destinations, yet APP-B receives **403 from the partner API**.
 
-**Khả năng:** APP-B ở Zone B đi qua NAT-B có public IP khác NAT-A; partner chỉ allowlist NAT-A. Hoặc token/scope của APP-B sai.
+**Possibilities:** APP-B in Zone B traverses NAT-B with a different public IP than NAT-A; the partner allowlisted only NAT-A. Or APP-B's token/scope is invalid.
 
-**Điều tra:** xác nhận partner nhìn thấy source public IP nào và HTTP 403 thực sự đến từ đâu; xem NAT path, route table và app credentials.
+**Investigation:** confirm which source public IP the partner saw and where the HTTP 403 originated; check NAT paths, route tables, and app credentials.
 
-**Khắc phục:** cập nhật **approved egress IP set** với đối tác và giữ API AuthN/AuthZ, hoặc sửa đúng token nếu đó là nguyên nhân. Không mở tất cả SG/NACL chỉ vì 403.
+**Remediation:** register the complete **approved egress IP set** with the partner while keeping API AuthN/AuthZ intact, or fix the token if that is the cause. Never open all SGs/NACLs merely because of a 403.
 
-### 30.3. Case C — Sau deploy, hàng loạt HTTPS outbound timeout
+### 30.3. Case C — Post-deploy surge of outbound HTTPS timeouts
 
-**Bối cảnh:** batch workers tăng số requests/second và liên tục tạo TCP connections mới tới một external service.
+**Context:** batch workers ramp up requests/second and continuously open new TCP connections to an external service.
 
-**Giả thuyết:** SNAT port allocation errors; cũng có thể destination rate limiting hoặc firewall/CPU constraints.
+**Hypothesis:** SNAT port allocation errors; alternatively destination rate limiting or firewall/CPU constraints.
 
-**Điều tra:** NAT metrics, active/new connection counts, application retry behavior, destination-specific failures và transport timestamps.
+**Investigation:** NAT metrics, active/new connection counts, application retry behavior, destination-specific failures, and transport timestamps.
 
-**Khắc phục:** connection reuse, retry budgets, đánh giá tăng NAT/public IP capacity và chia đường egress theo kiến trúc. Kiểm thử dưới tải giới hạn trước khi mở rộng production.
+**Remediation:** connection reuse, retry budgets, evaluating increased NAT/public IP capacity, and architectural egress splitting. Test under bounded load before production scaling.
 
-### 30.4. Case D — IPv4 qua NAT được kiểm soát nhưng IPv6 bypass
+### 30.4. Case D — IPv4 through NAT is controlled, yet IPv6 bypasses
 
-**Bối cảnh:** công ty giám sát IPv4 egress trên NAT/NGFW nhưng một workload dual-stack có ::/0 tới Internet path khác và kết nối IPv6 ngoài chính sách.
+**Context:** the company monitors IPv4 egress on NAT/NGFW, yet a dual-stack workload has `::/0` to another Internet path and connects off-policy over IPv6.
 
-**Điều tra:** IPv6 assignments, ::/0 effective routes, SG/NACL IPv6, DNS AAAA, app protocol choice và path metrics.
+**Investigation:** IPv6 assignments, `::/0` effective routes, IPv6 SGs/NACLs, DNS AAAA, app protocol choice, and path metrics.
 
-**Khắc phục:** thiết kế policy IPv6 tương đương hoặc tách đường IPv6 theo yêu cầu, không chỉ thêm rule NAT44. Xác minh các destinations bị cấm không thể ra qua cả IPv4 lẫn IPv6.
+**Remediation:** enforce equivalent IPv6 policies or isolate IPv6 paths as required, rather than only adding NAT44 rules. Verify prohibited destinations are blocked on both IPv4 and IPv6.
 
-### 30.5. Case E — NAT gateway zone A lỗi, zone B vẫn khỏe nhưng outbound app mất
+### 30.5. Case E — Zone A NAT gateway fails; Zone B is healthy yet app loses outbound
 
-**Bối cảnh:** ứng dụng deploy ở nhiều zone nhưng cả APP-A và APP-B đều dùng NAT-A.
+**Context:** the application spans multiple zones, yet both APP-A and APP-B use NAT-A.
 
-**Nguyên nhân:** route dependency cross-zone; NAT-A hoặc network path của zone A lỗi gây ảnh hưởng nhiều workloads.
+**Cause:** cross-zone route dependency; NAT-A or Zone A network path failure impacts multiple workloads.
 
-**Khắc phục:** theo risk/cost, xây per-zone egress hoặc failover automation có giám sát, xác minh egress IP và firewall/partner allowlists cho đường dự phòng. Ghi rõ mức hỗ trợ và điều kiện của provider.
+**Remediation:** based on risk/cost, deploy per-zone egress or monitored failover automation, verifying egress IPs and firewall/partner allowlists for backup paths. Document provider support and conditions.
 
-### 30.6. Case F — Database private có thể tải dữ liệu trực tiếp ra ngoài
+### 30.6. Case F — Private database can exfiltrate data directly outbound
 
-**Bối cảnh:** data subnet được gọi là “isolated”, nhưng route table lại có default path tới NAT và SG/egress policy quá rộng.
+**Context:** the data subnet is labeled "isolated," yet its route table contains a default path to NAT and an overly broad SG/egress policy.
 
-**Rủi ro:** workload hoặc tiến trình bị chiếm có thể exfiltrate dữ liệu dù DB không có public IPv4.
+**Risk:** a compromised workload or process can exfiltrate data despite the DB lacking a public IPv4.
 
-**Điều tra:** effective routes, egress SG/firewall, DNS, VPC flow logs, host process và data access logs.
+**Investigation:** effective routes, egress SGs/firewalls, DNS, VPC flow logs, host processes, and data access logs.
 
-**Khắc phục:** bỏ Internet route nếu không cần, chỉ cấp private endpoints/dịch vụ update hợp lệ, áp IAM/DB AuthZ và giám sát. **Tên subnet “isolated” không thay thế evidence cấu hình.**
+**Remediation:** remove the Internet route if unneeded, provide only private endpoints/approved update services, enforce IAM/DB AuthZ, and monitor. **A subnet named "isolated" does not replace configuration evidence.**
 
-## 31. Threat modeling: điểm nào có thể bị lợi dụng?
+## 31. Threat modeling: what can be abused?
 
-| Tài sản/ranh giới | Threat | Cách giảm rủi ro |
-| --- | --- | --- |
-| **Public route/IGW** | Workload private bị gán public address/trở thành exposed | Guardrails, route/public IP inventory, least privilege IAM |
-| **Public-facing LB** | API bị DDoS, scanning hoặc WAF bypass | WAF, DDoS controls, TLS/PKI, app AuthZ |
-| **NAT egress** | Malware dùng được Internet outbound | Firewall/NGFW, DNS policy, workload protection |
-| **Shared egress IP** | Khó quy trách nhiệm, partner allowlist quá rộng | Logs, workload identity, per-zone/IP segmentation |
-| **SNAT ports** | Resource exhaustion hoặc retry storm | Capacity, connection reuse, alerts, rate limits |
-| **Route tables** | Direct path bỏ qua firewall hoặc NAT | IaC guardrails, route drift detection, negative tests |
-| **IPv6** | ::/0 bypass IPv4 egress controls | IPv6 route/security parity, telemetry |
-| **Cloud metadata** | SSRF lấy temporary credentials | Metadata hardening, IAM least privilege, egress controls |
-| **Cloud IAM** | Sửa NAT, route, SG, public IP ngoài quy trình | RBAC/IAM, MFA, audit, approval |
-| **Single-zone NAT** | One-zone failure làm hỏng nhiều workloads | Multi-zone design, failover tests |
-| **Private endpoint** | Endpoint tự trở thành đường truy cập data ngoài policy | IAM, resource policy, private DNS, network controls |
-| **Network logging** | Không xác định được workload gây kết nối | NAT/flow/host/app correlation |
-| **TLS/CA trust** | Kết nối ra ngoài tới server giả qua DNS/route sai | Certificate/hostname validation, identity-aware API |
+| Asset/boundary | Threat | Risk mitigation |
+|---|---|---|
+| **Public route/IGW** | Private workload gets public address/becomes exposed | Guardrails, route/public IP inventory, least-privilege IAM |
+| **Public-facing LB** | API hit by DDoS, scanning, or WAF bypass | WAF, DDoS controls, TLS/PKI, app AuthZ |
+| **NAT egress** | Malware reaches Internet outbound | Firewall/NGFW, DNS policy, workload protection |
+| **Shared egress IP** | Poor attribution, overly broad partner allowlists | Logs, workload identity, per-zone/IP segmentation |
+| **SNAT ports** | Resource exhaustion or retry storms | Capacity, connection reuse, alerts, rate limits |
+| **Route tables** | Direct path bypasses firewall or NAT | IaC guardrails, route drift detection, negative tests |
+| **IPv6** | `::/0` bypasses IPv4 egress controls | IPv6 route/security parity, telemetry |
+| **Cloud metadata** | SSRF steals temporary credentials | Metadata hardening, least-privilege IAM, egress controls |
+| **Cloud IAM** | Unauthorized changes to NAT, routes, SGs, public IPs | RBAC/IAM, MFA, audit, approvals |
+| **Single-zone NAT** | Single-zone failure breaks multiple workloads | Multi-zone design, failover tests |
+| **Private endpoint** | Endpoint becomes off-policy data access path | IAM, resource policies, private DNS, network controls |
+| **Network logging** | Unable to identify which workload initiated connection | NAT/flow/host/app correlation |
+| **TLS/CA trust** | Outbound connects to spoofed server via DNS/route error | Certificate/hostname validation, identity-aware APIs |
 
-### 31.1. Ba lớp có thể kiểm soát độc lập
+### 31.1. Three layers that must be controlled independently
 
-- **Control plane:** ai được thay gateway, route, SG, public IP, private endpoints.
-- **Data plane:** traffic đi đâu, qua NAT/firewall nào, có bị chặn đúng không.
-- **Application/identity:** workload nào phát traffic, TLS/credential có đúng peer và quyền hay không.
+- **Control plane:** who may modify gateways, routes, SGs, public IPs, and private endpoints.
+- **Data plane:** where traffic travels, which NAT/firewall it traverses, and whether unauthorized flows are blocked.
+- **Application/identity:** which workload originates traffic, and whether TLS/credentials match the peer and permissions.
 
-Phòng vệ chỉ một lớp sẽ tạo điểm mù. Ví dụ, SG egress mở TCP/443 tới mọi IP có thể giúp ứng dụng hoạt động, nhưng **không tự xác nhận domain/hostname đáng tin hoặc ngăn API key bị lạm dụng**.
+Defending only one layer leaves blind spots. For instance, an egress SG allowing TCP/443 to all IPs lets the app run, yet **neither validates trusted domains/hostnames nor prevents API key abuse**.
 
-## 32. Runbook ứng phó: egress bất thường hoặc mất kết nối
+## 32. Incident response runbook: anomalous egress or lost connectivity
 
-### Bước 1 — Xác định bối cảnh
+### Step 1 — Establish context
 
-Ghi rõ **account/subscription/project, region/zone, VPC/VNet, subnet, workload, private IP, destination, timestamp và thay đổi gần đây**. Phân loại:
+Record **account/subscription/project, region/zone, VPC/VNet, subnet, workload, private IP, destination, timestamp, and recent changes**. Classify:
 
-- **Availability:** traffic hợp lệ không đi được?
-- **Security:** traffic ngoài policy đang đi được?
-- **Identity/partner:** egress IP mới, mTLS/token bị từ chối?
-- **Capacity/cost:** NAT port exhaustion, bytes/requests hoặc bill tăng?
+- **Availability:** valid traffic cannot get through?
+- **Security:** off-policy traffic is getting out?
+- **Identity/partner:** new egress IP, mTLS/token rejected?
+- **Capacity/cost:** NAT port exhaustion, bytes/requests, or billing spike?
 
-### Bước 2 — Giữ bằng chứng
+### Step 2 — Preserve evidence
 
-Thu thập có kiểm soát:
+Collect under access control:
 
 - Effective routes, gateway/NAT state, public IP allocations.
-- SG/NACL/firewall rules và cloud audit events.
+- SG/NACL/firewall rules and cloud audit events.
 - NAT metrics, VPC flow logs, host connection logs.
 - DNS query answers, IPv4/IPv6 paths.
-- HTTPS/TLS/application result và external partner feedback.
-- Policy/IaC version trước và sau thay đổi.
+- HTTPS/TLS/application outcomes and external partner feedback.
+- Policy/IaC versions before and after changes.
 
-Không sao chép secrets, tokens, private keys vào ticket hoặc logs; giới hạn retention dữ liệu mạng theo yêu cầu bảo mật.
+Never copy secrets, tokens, or private keys into tickets or logs; enforce data retention limits on network telemetry per security requirements.
 
-### Bước 3 — Cô lập đúng điểm sai
+### Step 3 — Isolate the exact failure point
 
-- **Route drift:** khôi phục route đúng nơi, không sửa lan rộng toàn VPC.
-- **Firewall/NACL reject:** kiểm tra rule và return path, chỉ mở flow cần thiết.
-- **NAT exhaustion:** giảm retry storms, tối ưu pooling/capacity có kiểm soát.
-- **Egress IP changed:** đối chiếu registered IP set và phương án HA.
-- **IPv6 bypass:** áp controls tương ứng IPv6.
-- **SSRF/exfiltration nghi ngờ:** cô lập workload, hạn chế egress, giữ evidence và phối hợp incident response.
-- **Partner API 401/403:** xem AuthN/AuthZ và allowlist, không mặc định là lỗi NAT.
+- **Route drift:** restore the right route selectively without broad VPC edits.
+- **Firewall/NACL reject:** verify rules and return paths; open only required flows.
+- **NAT exhaustion:** curb retry storms; tune pooling/capacity safely.
+- **Egress IP changed:** reconcile registered IP set and HA strategy.
+- **IPv6 bypass:** apply corresponding IPv6 controls.
+- **Suspected SSRF/exfiltration:** isolate workload, restrict egress, preserve evidence, and engage incident response.
+- **Partner API 401/403:** check AuthN/AuthZ and allowlists rather than assuming NAT broke.
 
-### Bước 4 — Xác minh hồi phục và an toàn
+### Step 4 — Verify recovery and safety
 
-1. Workload hợp lệ gọi được API được phép bằng TLS/credential đúng.
-2. Workload bị cấm **không** gọi được đích nhạy cảm theo cả IPv4/IPv6.
-3. Không phát sinh route bypass qua public IP hoặc alternate subnet path.
-4. NAT mapping/connection metrics và application success rate ổn định.
-5. Partner thấy **public egress IP thuộc danh sách được phê duyệt**.
-6. Public ingress không mở thêm endpoint ngoài ý định.
-7. Runbook, IaC và alerts được cập nhật sau sự cố.
+1. Authorized workloads call permitted APIs with valid TLS/credentials.
+2. Forbidden workloads **cannot** reach sensitive targets over either IPv4 or IPv6.
+3. No bypass route emerged via public IPs or alternate subnet paths.
+4. NAT mapping/connection metrics and application success rates stabilize.
+5. Partners observe **public egress IPs belonging to the approved list**.
+6. Public ingress opens no unintended endpoints.
+7. Runbooks, IaC, and alerts are updated post-incident.
 
-## 33. Ma trận kiểm thử Internet gateway/NAT gateway
+## 33. Internet gateway / NAT gateway test matrix
 
-| ID | Điều kiện kiểm thử trong lab/phạm vi được phép | Kết quả mong đợi |
-| --- | --- | --- |
-| **T01** | Public VM có địa chỉ Internet phù hợp + IGW route + allow rules | Kết nối outbound hợp lệ |
-| **T02** | Public subnet có IGW route nhưng VM chỉ có private IPv4 | Không giả định IPv4 Internet direct hoạt động |
-| **T03** | Private VM có default route tới public NAT gateway hợp lệ | Outbound HTTPS được dịch nguồn và thành công |
-| **T04** | Internet host thử inbound trực tiếp vào private VM sau outbound NAT | Không tự có inbound listener/mapping |
-| **T05** | Private VM thiếu default route và không có private endpoint | Không có Internet egress ngoài policy |
-| **T06** | Security group egress từ chối destination/port | Flow bị chặn dù NAT available |
-| **T07** | NACL stateless chặn ephemeral return port trong lab | Return flow thất bại có bằng chứng |
-| **T08** | DB isolated subnet không có Internet route | Không được truy cập external API ngoài ngoại lệ |
-| **T09** | APP → DB cùng VPC qua local route | Không đi vòng NAT; DB AuthZ vẫn áp |
-| **T10** | Zone A đi NAT-A, Zone B đi NAT-B | Hai egress IP và route được xác nhận |
-| **T11** | Partner allowlist chỉ chứa NAT-A | Zone B bị từ chối như policy dự đoán |
-| **T12** | Partner allowlist đủ IP của hai zone | Kết nối thành công qua hai đường được phê duyệt |
-| **T13** | Tăng connection concurrency trong lab có kiểm soát | Quan sát port allocation/capacity và alert phù hợp |
-| **T14** | Client giữ connection reuse/keep-alive | Giảm churn cổng theo kỳ vọng của workload |
-| **T15** | NAT zone/path lỗi trong bài test DR có phê duyệt | Failover/route recovery theo SLO |
-| **T16** | IPv6 dual-stack có ::/0 | Chỉ đi đường/egress policy được duyệt |
-| **T17** | IPv4 bị chặn theo policy, ứng dụng thử IPv6 | Không bypass ngoài thiết kế |
-| **T18** | IPv6-only workload cần IPv4 destination khi hỗ trợ NAT64 | NAT64/DNS64 hoạt động đúng phạm vi |
-| **T19** | Dịch vụ cloud có private endpoint | Traffic đi đường private và IAM vẫn kiểm tra |
-| **T20** | VM gọi cloud metadata ngoài quyền theo lab policy | Bị giới hạn bởi metadata/IAM/runtime controls |
-| **T21** | Workload bị SSRF đưa URL nhạy cảm trong lab | App/network egress policy từ chối |
-| **T22** | Route table bị thay không có phê duyệt trong thử nghiệm | Drift/alert/guardrail phát hiện |
-| **T23** | Thay NAT public IP có kế hoạch | Inventory/partner allowlist/monitoring cập nhật |
-| **T24** | API trả HTTP 401/403 dù NAT kết nối được | Không suy NAT hỏng; phân biệt AuthN/AuthZ |
-| **T25** | DNS A/AAAA thay đổi do hợp lệ | Route/firewall/proxy policy xử lý đúng |
-| **T26** | API tải nội dung lớn/UDP hoạt động | MTU/idle timeout/protocol policy không gây lỗi ngoài kỳ vọng |
-| **T27** | Tạo traffic giả lập theo hai workloads dùng chung NAT | Ghép đúng workload qua flow/host/app evidence |
-| **T28** | Rollback route/SG/NAT change đã phê duyệt | Traffic hợp lệ phục hồi và negative tests còn pass |
-| **T29** | Public LB → private backend | Chỉ LB/trusted ingress được kết nối tới backend |
-| **T30** | Public IP đột nhiên xuất hiện ở subnet private trong lab | Security guardrail/alert theo policy |
-| **T31** | Centralized firewall/NAT hub có hai spokes | Phân đoạn ngăn transit trái phép |
-| **T32** | Chuyển egress sang DR region theo bài test | IP/route/IAM/DNS được xác minh ở region dự phòng |
+| ID | Test condition in authorized lab/scope | Expected result |
+|---|---|---|
+| **T01** | Public VM has valid Internet IP + IGW route + allow rules | Legitimate outbound connections succeed |
+| **T02** | Public subnet has IGW route yet VM has only private IPv4 | Do not assume direct IPv4 Internet works |
+| **T03** | Private VM has default route to valid public NAT gateway | Outbound HTTPS is source-translated and succeeds |
+| **T04** | Internet host attempts direct inbound to private VM behind outbound NAT | No automatic inbound listener/mapping |
+| **T05** | Private VM lacks default route and private endpoint | No Internet egress outside policy |
+| **T06** | Security group egress denies destination/port | Flow blocked even though NAT is available |
+| **T07** | Stateless NACL blocks ephemeral return port in lab | Return flow fails with evidence |
+| **T08** | Isolated DB subnet has no Internet route | Cannot reach external APIs absent approved exception |
+| **T09** | APP → DB in same VPC via local route | Does not hairpin through NAT; DB AuthZ still applies |
+| **T10** | Zone A uses NAT-A, Zone B uses NAT-B | Both egress IPs and routes confirmed |
+| **T11** | Partner allowlist contains only NAT-A | Zone B rejected as policy predicts |
+| **T12** | Partner allowlist includes IPs from both zones | Connections succeed across both approved paths |
+| **T13** | Controlled connection concurrency ramp in lab | Port allocation/capacity and matching alerts observed |
+| **T14** | Client maintains connection reuse/keep-alive | Port churn drops as expected for workload |
+| **T15** | NAT zone/path failure in approved DR test | Failover/route recovery meets SLO |
+| **T16** | Dual-stack IPv6 has `::/0` | Uses only approved egress path/policy |
+| **T17** | IPv4 blocked by policy, app tries IPv6 | No off-design bypass |
+| **T18** | IPv6-only workload needs IPv4 target where NAT64 supported | NAT64/DNS64 works within intended scope |
+| **T19** | Cloud service has private endpoint | Traffic traverses private path while IAM still enforces |
+| **T20** | VM calls cloud metadata without permission per lab policy | Restricted by metadata/IAM/runtime controls |
+| **T21** | Workload receives SSRF payload with sensitive URL in lab | App/network egress policy denies |
+| **T22** | Unapproved route table edit simulated in test | Drift/alert/guardrail detects |
+| **T23** | Planned NAT public IP change | Inventory/partner allowlist/monitoring updated |
+| **T24** | API returns HTTP 401/403 despite working NAT | Do not blame NAT; distinguish AuthN/AuthZ |
+| **T25** | Legitimate DNS A/AAAA change | Route/firewall/proxy policies handle properly |
+| **T26** | API handles large payloads/UDP traffic | MTU/idle timeouts/protocol policies cause no unexpected failures |
+| **T27** | Generate simulated traffic from two workloads sharing NAT | Correctly attribute each workload via flow/host/app evidence |
+| **T28** | Roll back approved route/SG/NAT change | Valid traffic recovers and negative tests remain passing |
+| **T29** | Public LB → private backend | Only LB/trusted ingress reaches backend |
+| **T30** | Public IP unexpectedly appears in private subnet in lab | Security guardrail/alert triggers per policy |
+| **T31** | Centralized firewall/NAT hub with two spokes | Segmentation prevents unauthorized transit |
+| **T32** | Egress switched to DR region in test | IPs/routes/IAM/DNS verified in standby region |
 
-Các negative tests phải thực hiện trên **tài nguyên, địa chỉ, tài khoản và đường kết nối được phép**; tránh dò quét hoặc gây quá tải nhà cung cấp/đối tác. Test thay route/NAT trong production cần maintenance approval và rollback cụ thể.
+Negative tests must execute solely against **authorized resources, addresses, accounts, and links**; avoid scanning or overloading providers/partners. Route/NAT tests in production require maintenance approval and explicit rollback.
 
-## 34. Những sai lầm thường gặp
+## 34. Common mistakes
 
-| Nhận định sai | Vì sao sai | Cách làm đúng |
-| --- | --- | --- |
-| “Có IGW thì mọi VM trong VPC đều ra Internet” | Route, địa chỉ và firewall khác nhau | Kiểm tra từng subnet/VM/effective route |
-| “Public subnet nghĩa VM tự có public IPv4” | Route và public address assignment khác nhau | Kiểm kê NIC, EIP/public IP và policy |
-| “Private subnet nghĩa tuyệt đối không có Internet” | NAT hoặc IPv6 có thể tạo outbound path | Đọc route cả IPv4 lẫn IPv6 |
-| “NAT gateway là firewall” | NAT dịch địa chỉ, không tự kiểm soát app/destination | Kết hợp SG/NACL/NGFW/DNS/identity |
-| “Không có public IP nghĩa API không thể bị tấn công” | LB, peering, VPN, endpoints vẫn có đường vào | Threat model mọi ingress paths |
-| “NAT gateway dùng để public HTTPS server” | Managed outbound NAT không thay ingress LB | Public LB/WAF/API gateway |
-| “NAT là mã hóa” | Đổi địa chỉ không bảo vệ dữ liệu | Dùng TLS/mTLS/VPN phù hợp |
-| “VM có 0.0.0.0/0 ở guest OS nghĩa đi qua NAT” | Guest default route có thể chỉ trỏ virtual router | Xem cloud effective routes |
-| “SG/NACL là một” | Stateful và stateless semantics có thể khác | Hiểu riêng từng lớp |
-| “Một NAT gateway tự HA cross-region” | Failure domain/route thay theo provider | Thiết kế/test DR và multi-zone |
-| “Một public egress IP nhận diện đúng service” | Nhiều workloads chia sẻ IP | Workload identity + NAT/flow correlation |
-| “Partner allowlist một IP đủ cho tất cả AZ” | Mỗi zone/region có thể egress IP khác | Kiểm kê toàn bộ egress paths |
-| “65.535 là limit đơn giản của mọi NAT” | Port allocation phụ thuộc provider và destination tuple | Đo quotas/metrics thực tế |
-| “Bất kỳ timeout nào là SNAT exhaustion” | DNS, SG, TLS, API, load cũng gây timeout | Điều tra theo từng tầng |
-| “Có private endpoint thì khỏi IAM” | Endpoint là đường mạng, không cấp quyền data | Resource IAM/AuthZ/endpoint policy |
-| “Chặn IPv4 là chặn Internet” | IPv6 ::/0 có thể là đường khác | Security parity cho dual-stack |
-| “Metadata phải đi qua Internet NAT” | Metadata thường dùng đường local/link-local đặc thù | Metadata hardening + IAM + SSRF defenses |
-| “Cloud NAT của mọi hãng cấu hình route giống AWS” | Product models khác đáng kể | Dựa trên provider route/effective config |
-| “NAT logs luôn chứa mọi flow mapping” | Telemetry/granularity khác nhau | Ghép NAT metrics, VPC flows, app/host logs |
-| “Chỉ cần thấy NAT Available là ứng dụng khỏe” | Có thể lỗi TLS, AuthZ hoặc partner allowlist | Test ứng dụng end-to-end |
+| Misconception | Why it is wrong | Proper practice |
+|---|---|---|
+| "Having an IGW means every VM in the VPC reaches the Internet" | Routes, addresses, and firewalls differ | Inspect each subnet/VM/effective route |
+| "Public subnet means VMs automatically get public IPv4" | Routing and public address assignment are separate | Inventory NICs, EIPs/public IPs, and policies |
+| "Private subnet means zero Internet access" | NAT or IPv6 can provide outbound paths | Check both IPv4 and IPv6 routes |
+| "NAT gateway is a firewall" | NAT translates addresses; it does not enforce app/destination auth | Combine SG/NACL/NGFW/DNS/identity |
+| "No public IP means API cannot be attacked" | LBs, peering, VPNs, endpoints still offer entry paths | Threat model all ingress paths |
+| "NAT gateway publishes an HTTPS server" | Managed outbound NAT does not replace an ingress LB | Public LB/WAF/API gateway |
+| "NAT provides encryption" | Changing addresses does not protect data | Use TLS/mTLS/VPN as appropriate |
+| "VM showing `0.0.0.0/0` in guest OS means it goes via NAT" | Guest default route may just point to the virtual router | Inspect cloud effective routes |
+| "SG and NACL are identical" | Stateful and stateless semantics can differ | Understand each layer separately |
+| "One NAT gateway is automatically cross-region HA" | Failure domains/routes vary by provider | Design and test DR and multi-zone |
+| "One public egress IP identifies a single service" | Multiple workloads share IPs | Workload identity + NAT/flow correlation |
+| "Partner allowlisting one IP covers all AZs" | Each zone/region may have different egress IPs | Inventory all egress paths |
+| "65,535 is a simple universal limit for every NAT" | Port allocation depends on provider and destination tuple | Measure actual quotas/metrics |
+| "Every timeout is SNAT exhaustion" | DNS, SGs, TLS, APIs, and load also cause timeouts | Investigate layer by layer |
+| "Having a private endpoint removes the need for IAM" | Endpoints provide network paths, not data permissions | Resource IAM/AuthZ/endpoint policies |
+| "Blocking IPv4 blocks the Internet" | IPv6 `::/0` can form another path | Dual-stack security parity |
+| "Metadata must go through Internet NAT" | Metadata typically uses local/link-local paths | Metadata hardening + IAM + SSRF defenses |
+| "Cloud NAT on all providers configures routes like AWS" | Product models differ substantially | Rely on provider routes/effective configs |
+| "NAT logs always capture every flow mapping" | Telemetry/granularity differ | Correlate NAT metrics, VPC flows, app/host logs |
+| "Seeing NAT Available means the app is healthy" | TLS, AuthZ, or partner allowlists can fail | Test applications end-to-end |
 
-## 35. Checklist triển khai an toàn
+## 35. Safe deployment checklist
 
-- [ ] Có sơ đồ VPC/VNet, subnet, CIDR, vùng/zone, IPv4/IPv6 và owners.
-- [ ] Phân loại đúng public ingress, private app, isolated data và egress services.
-- [ ] Các subnet chỉ có **route cần thiết**, không tự thêm 0.0.0.0/0 và ::/0.
-- [ ] Public addresses chỉ cấp cho tài nguyên thực sự có nhu cầu, có inventory/audit.
-- [ ] Public LB/WAF/API gateway được dùng cho inbound theo yêu cầu thay vì dùng NAT outbound.
-- [ ] Private workloads không cần public IPv4 có egress path được kiểm soát nếu nghiệp vụ yêu cầu.
-- [ ] Đã kiểm tra Internet gateway/NAT route **theo mô hình provider cụ thể**.
-- [ ] Không dùng một template AWS route table để cấu hình NAT cho Azure/GCP mà không kiểm tra.
-- [ ] Đường APP → DB hoặc private services không bị chuyển ra NAT trái kiến trúc.
-- [ ] Firewall/SG/NACL/host rules có scope theo nguồn, đích, port và trạng thái.
-- [ ] SG/NACL stateful/stateless đã được kiểm thử với return traffic và ephemeral ports.
-- [ ] NAT không bị coi là sự thay thế NGFW, DNS security hoặc application AuthZ.
-- [ ] Egress policies có mục tiêu hostname/IP/service cụ thể khi cần.
-- [ ] Không có direct egress bypass qua alternate route, public IP, IPv6 hoặc proxy.
-- [ ] Dual-stack/IPv6 ::/0, SG IPv6 và DNS AAAA có policy tương đương.
-- [ ] Egress-only IPv6 gateway hoặc NAT64/DNS64 chỉ dùng khi được thiết kế, kiểm thử đúng.
-- [ ] Partner source-IP allowlist bao gồm **tất cả egress IP thực tế**, cả failover/DR.
-- [ ] API bên ngoài vẫn xác thực bằng TLS/mTLS/OAuth, không chỉ source IP.
-- [ ] NAT port/connection capacity, SNAT allocation failures và throughput được theo dõi.
-- [ ] Apps dùng connection pooling/retry budgets; không gây connection storms.
-- [ ] NAT multi-zone/region và shared failure domains có đánh giá rủi ro/chi phí.
-- [ ] Route failover, egress IP và return path được kiểm thử với phương án khôi phục.
-- [ ] Cloud private endpoints được ưu tiên cho dịch vụ phù hợp theo yêu cầu bảo mật và chi phí.
-- [ ] Private endpoints vẫn có IAM, DNS, firewall và resource policies đúng.
-- [ ] Workload có phòng vệ SSRF, metadata access controls và IAM least privilege.
-- [ ] Cloud network control plane IAM giới hạn quyền sửa gateway/routes/public IP/firewall.
-- [ ] IaC review, drift detection và cloud audit ghi nhận thay đổi ngoài quy trình.
-- [ ] Có giám sát NAT metrics, VPC/VNet flow logs, DNS, firewall, host và application.
-- [ ] NAT translation/public IP mapping được tương quan với workload/trace ID khi cần.
-- [ ] Không lưu raw credentials/tokens/payload nhạy cảm trong flow/event logs.
-- [ ] Đã kiểm thử cho phép và từ chối theo IPv4/IPv6, route, firewall, DNS, TLS/AuthZ.
-- [ ] Đã thử ít nhất một tình huống NAT/zone/partner allowlist failure có rollback.
-- [ ] Có runbook cho mất outbound, SNAT exhaustion, egress IP drift, IPv6 bypass và SSRF.
-- [ ] Cost telemetry bao gồm NAT processing, public IP, data transfer, logging và cross-zone paths.
-- [ ] Exceptions có owner, expiry, approval và bằng chứng thu hồi.
-- [ ] Tất cả thử nghiệm chỉ áp dụng trên tài sản/đối tác đã cho phép.
+- [ ] Maintain diagrams of VPCs/VNets, subnets, CIDRs, regions/zones, IPv4/IPv6, and owners.
+- [ ] Properly classify public ingress, private app, isolated data, and egress services.
+- [ ] Subnets carry only **necessary routes**, without arbitrary `0.0.0.0/0` and `::/0`.
+- [ ] Public addresses are granted only to resources with genuine need, under inventory/audit.
+- [ ] Public LBs/WAFs/API gateways serve inbound requirements rather than outbound NAT.
+- [ ] Private workloads lacking public IPv4 have controlled egress paths if business logic requires.
+- [ ] Internet gateway/NAT routes are verified **against the exact provider model**.
+- [ ] Do not blindly reuse an AWS route table template to configure NAT in Azure/GCP.
+- [ ] APP → DB or private service paths are not forced out to NAT against architecture.
+- [ ] Firewall/SG/NACL/host rules are scoped by source, destination, port, and state.
+- [ ] Stateful/stateless SG/NACL behavior is tested with return traffic and ephemeral ports.
+- [ ] NAT is never treated as a substitute for NGFW, DNS security, or application AuthZ.
+- [ ] Egress policies target specific hostnames/IPs/services where needed.
+- [ ] No direct egress bypass exists via alternate routes, public IPs, IPv6, or proxies.
+- [ ] Dual-stack/IPv6 `::/0`, IPv6 SGs, and DNS AAAA have equivalent policies.
+- [ ] Egress-only IPv6 gateways or NAT64/DNS64 are used only when properly designed and tested.
+- [ ] Partner source-IP allowlists cover **all real egress IPs**, including failover/DR.
+- [ ] External APIs still authenticate via TLS/mTLS/OAuth rather than source IP alone.
+- [ ] NAT port/connection capacity, SNAT allocation failures, and throughput are monitored.
+- [ ] Apps use connection pooling/retry budgets to avoid connection storms.
+- [ ] Multi-zone/region NAT and shared failure domains undergo risk/cost evaluation.
+- [ ] Route failover, egress IPs, and return paths are tested with recovery plans.
+- [ ] Cloud private endpoints are preferred for eligible services based on security and cost needs.
+- [ ] Private endpoints still enforce proper IAM, DNS, firewalls, and resource policies.
+- [ ] Workloads enforce SSRF defenses, metadata access controls, and least-privilege IAM.
+- [ ] Cloud network control-plane IAM restricts edits to gateways/routes/public IPs/firewalls.
+- [ ] IaC reviews, drift detection, and cloud audits capture out-of-process changes.
+- [ ] Monitor NAT metrics, VPC/VNet flow logs, DNS, firewalls, hosts, and applications.
+- [ ] NAT translation/public IP mappings correlate to workload/trace IDs as needed.
+- [ ] Never store raw credentials/tokens/sensitive payloads in flow/event logs.
+- [ ] Positive and negative tests pass across IPv4/IPv6, routes, firewalls, DNS, TLS/AuthZ.
+- [ ] At least one NAT/zone/partner allowlist failure scenario has been tested with rollback.
+- [ ] Runbooks exist for lost outbound, SNAT exhaustion, egress IP drift, IPv6 bypass, and SSRF.
+- [ ] Cost telemetry covers NAT processing, public IPs, data transfer, logging, and cross-zone paths.
+- [ ] Exceptions carry owners, expiry, approvals, and revocation evidence.
+- [ ] All tests run strictly against authorized assets/partners.
 
-## 36. Tổng kết
+## 36. Summary
 
-**Internet gateway** và **NAT gateway** đều liên quan kết nối mạng cloud, nhưng có chức năng khác nhau. **Internet gateway** cung cấp một đường kết nối Internet theo mô hình provider và phối hợp với địa chỉ/route/firewall. **NAT gateway** chủ yếu thực hiện **dịch nguồn và trạng thái kết nối cho outbound**, cho phép nhiều private IPv4 workloads sử dụng một hoặc nhiều public egress addresses mà không cần cấp public IPv4 riêng cho từng máy.
+**Internet gateways** and **NAT gateways** both relate to cloud network connectivity, yet serve distinct functions. An **Internet gateway** provides an Internet connectivity path per provider model, working alongside addressing, routes, and firewalls. A **NAT gateway** primarily handles **source translation and connection state for outbound flows**, allowing many private IPv4 workloads to share one or more public egress addresses without assigning separate public IPv4s to every host.
 
-Vận hành an toàn không dừng ở việc chọn route **0.0.0.0/0**. Phải hiểu **subnet associations, public/private addressing, stateful/stateless controls, source translation, ephemeral ports, IPv6 routes, DNS, partner allowlist, multi-zone availability và hành vi thật của AWS/Azure/GCP**. Đặc biệt, **NAT không tự là firewall, không xác thực dịch vụ và không ngăn dữ liệu bị lộ nếu egress/application policy quá rộng**.
+Secure operations do not stop at adding a **0.0.0.0/0** route. You must understand **subnet associations, public/private addressing, stateful/stateless controls, source translation, ephemeral ports, IPv6 routes, DNS, partner allowlists, multi-zone availability, and actual AWS/Azure/GCP behavior**. Crucially, **NAT is not a firewall, does not authenticate services, and does not prevent data leaks if egress/application policies are overly broad**.
 
-Trong **SECURITY_NETWORK_SECURITY**, Internet/NAT gateways cần được thiết kế cùng **network segmentation, SG/NACL/NGFW, TLS/PKI, DNS security, VPN, IAM, Zero Trust, private endpoints, IDS/IPS/NDR và đa tầng giám sát**. Tiêu chí thành công là **đúng workload có đúng đường outbound cần thiết; inbound không được phép không xuất hiện; hoạt động được khi lỗi/failover; và mọi flow, thay đổi cùng quyết định chặn/cho phép đều có bằng chứng kiểm chứng được**.
+Within **SECURITY_NETWORK_SECURITY**, Internet/NAT gateways must be engineered alongside **network segmentation, SG/NACL/NGFW, TLS/PKI, DNS security, VPNs, IAM, Zero Trust, private endpoints, IDS/IPS/NDR, and multi-layer monitoring**. Success means **the right workloads have the exact outbound paths needed; unauthorized inbound never appears; operations endure failures/failovers; and every flow, change, and allow/deny decision is backed by verifiable evidence**.

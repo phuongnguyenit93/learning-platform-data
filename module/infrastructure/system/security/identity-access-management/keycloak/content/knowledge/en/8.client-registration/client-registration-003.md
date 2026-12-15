@@ -1,51 +1,51 @@
-# Client ID, client secret và mã định danh nội bộ
+# Client ID, Client Secret, and Internal Identifier
 
-Trong Keycloak, một client có thể đồng thời có tên hiển thị, Client ID, mã định danh nội bộ và thông tin xác thực như client secret. Những giá trị này phục vụ các mục đích khác nhau. Nhầm lẫn giữa chúng thường gây lỗi đăng nhập, gọi sai Admin REST API hoặc làm lộ bí mật vào trình duyệt và kho mã nguồn.
+In Keycloak, a client can simultaneously have a display name, a Client ID, an internal identifier, and credentials such as a client secret. These values serve different purposes. Confusing them often causes login failures, incorrect Admin REST API calls, or secrets leaking into browsers and source repositories.
 
-Cách phân biệt cốt lõi là:
+The core distinction is:
 
-- **Client ID** cho biết ứng dụng nào đang tham gia giao thức.
-- **Client secret** là một loại thông tin xác thực để client phù hợp chứng minh danh tính của nó.
-- **Mã định danh nội bộ** giúp Keycloak và công cụ quản trị trỏ đến đúng đối tượng client.
+- **Client ID** indicates which application is participating in the protocol.
+- **Client secret** is a credential for an eligible client to prove its identity.
+- **Internal identifier** helps Keycloak and administrative tools point to the exact client object.
 
-Một định danh không tự trở thành bằng chứng xác thực chỉ vì khó đoán. Ngược lại, secret phải được bảo vệ theo vòng đời thông tin xác thực, dù tên client hoàn toàn công khai.
+An identifier does not become authentication proof just because it is hard to guess. Conversely, a secret must be protected throughout the credential lifecycle, even when the client name is completely public.
 
-## 1. Bảng phân biệt nhanh
+## 1. Quick Comparison Table
 
-| Giá trị | Ví dụ minh họa | Nơi thường sử dụng | Có phải bí mật? |
+| Value | Illustrative Example | Common Usage | Is It a Secret? |
 |---|---|---|---|
-| Client ID | `finance-web` | Tham số `client_id`, cấu hình ứng dụng, hợp đồng giao thức | Không phải thông tin xác thực |
-| Tên hiển thị | `Cổng Tài chính` | Giao diện quản trị hoặc giao diện liên quan | Không phải thông tin xác thực |
-| Client secret | Một giá trị do hệ thống quản lý thông tin xác thực cung cấp | Xác thực confidential client theo phương thức đã cấu hình | Có |
-| ID nội bộ của client | `7b59b1a0-2b5c-4bc2-9d43-5d9cf8e6a012` | Đường dẫn Admin REST API và liên kết quản trị | Không thay thế secret |
+| Client ID | `finance-web` | `client_id` parameter, application configuration, protocol contract | Not a credential |
+| Display name | `Finance Portal` | Admin UI or related UI | Not a credential |
+| Client secret | A value provided by the credential management system | Authenticate confidential client per configured method | Yes |
+| Client internal ID | `7b59b1a0-2b5c-4bc2-9d43-5d9cf8e6a012` | Admin REST API paths and administrative references | Does not replace secret |
 
-Ví dụ biểu diễn client đã lược bỏ nhiều field:
+Example of a client representation with many fields omitted:
 
 ```json
 {
   "id": "7b59b1a0-2b5c-4bc2-9d43-5d9cf8e6a012",
   "clientId": "finance-web",
-  "name": "Cổng Tài chính",
+  "name": "Finance Portal",
   "protocol": "openid-connect",
   "enabled": true
 }
 ```
 
-Ở đây:
+Here:
 
 ```text
-id        -> đối tượng quản trị nội bộ
-clientId  -> tên nhận diện client trong giao thức/cấu hình
-name      -> tên cho con người đọc
+id        -> internal administrative object
+clientId  -> name identifying client in protocol/configuration
+name      -> human-readable name
 ```
 
-Các response và file cấu hình khác có thể mang thêm thông tin nhạy cảm. Không xuất toàn bộ biểu diễn client ra log chỉ vì ví dụ rút gọn trên không chứa secret.
+Other responses and configuration files may carry additional sensitive information. Do not dump the full client representation to logs simply because the abbreviated example above contains no secret.
 
-## 2. Client ID là định danh giao thức
+## 2. Client ID Is a Protocol Identifier
 
-Với OIDC, client gửi `client_id` để Keycloak xác định cấu hình ứng dụng đang yêu cầu đăng nhập hoặc token.
+With OIDC, the client sends `client_id` so Keycloak can determine which application configuration is requesting login or tokens.
 
-Ví dụ một phần authorization request:
+Example of a partial authorization request:
 
 ```text
 client_id=finance-web
@@ -53,29 +53,29 @@ response_type=code
 scope=openid
 ```
 
-Một request đầy đủ còn cần redirect URI, các tham số bảo vệ luồng và những giá trị khác theo cấu hình. Client ID chỉ chọn ứng dụng; nó không chứng minh bên gửi request thực sự là chủ sở hữu ứng dụng đó.
+A complete request also needs a redirect URI, flow protection parameters, and other values per configuration. The Client ID only selects the application; it does not prove the sender of the request actually owns that application.
 
-### Phạm vi duy nhất
+### Uniqueness Scope
 
-Client ID được quản lý trong phạm vi realm. Hai realm khác nhau có thể có cùng Client ID `finance-web` nhưng đại diện cho hai đối tượng khác nhau.
+Client IDs are managed at the realm scope. Two different realms can have the same Client ID `finance-web` yet represent two distinct objects.
 
-Vì vậy, cấu hình thực tế phải xác định ít nhất:
+Therefore, an actual configuration must specify at least:
 
 ```text
 issuer/realm + client_id
 ```
 
-Không chỉ ghi `client_id=finance-web` rồi để ứng dụng tự suy đoán realm theo tên người dùng hoặc dữ liệu không tin cậy. Đối với nền tảng nhiều tenant, việc chọn sai issuer có thể dẫn đến nhầm ranh giới danh tính và quyền.
+Do not just write `client_id=finance-web` and let the application guess the realm from a username or untrusted data. For multi-tenant platforms, picking the wrong issuer can lead to mixing up identity and permission boundaries.
 
-### Client ID có thể nhìn thấy ở phía người dùng
+### Client ID Is Visible on the User Side
 
-Trong một luồng đăng nhập trình duyệt, Client ID thường xuất hiện trong request đến authorization endpoint. Vì vậy không thiết kế bảo mật dựa trên giả định người ngoài không biết Client ID.
+In a browser login flow, the Client ID typically appears in the request to the authorization endpoint. Therefore, do not design security around the assumption that outsiders do not know the Client ID.
 
-Có thể dùng một tên dài hoặc ngẫu nhiên nếu có lý do vận hành, nhưng tính khó đoán không thay thế xác thực client, kiểm tra redirect URI, PKCE hoặc xác minh token.
+A long or random name can be used if there is an operational reason, but unpredictability does not replace client authentication, redirect URI checks, PKCE, or token verification.
 
-### Quy ước đặt tên
+### Naming Conventions
 
-Một tên phù hợp nên ổn định, có chủ sở hữu và phản ánh vai trò ứng dụng:
+A good name should be stable, have an owner, and reflect the application's role:
 
 ```text
 finance-web
@@ -84,142 +84,142 @@ billing-worker
 support-portal
 ```
 
-Tránh dùng tên hiển thị thay cho định danh giao thức hoặc nhét bí mật vào tên:
+Avoid using display names as protocol identifiers or stuffing secrets into the name:
 
 ```text
-Cổng Tài chính mới nhất
+Latest Finance Portal
 finance-web-secret-...
-client-cua-minh-tam-thoi
+my-temporary-client
 ```
 
-Quy ước như chữ thường ASCII và dấu gạch nối giúp giảm sai sót, nhưng là quy ước của tổ chức, không phải bằng chứng bảo mật. Tên môi trường chỉ nên được thêm khi phù hợp với mô hình triển khai; nếu môi trường đã tách bằng realm hoặc hệ thống riêng, cần giữ cấu hình rõ ràng và nhất quán.
+Conventions like lowercase ASCII and hyphens help reduce mistakes, but they are organizational conventions, not security guarantees. Environment names should only be added when aligned with the deployment model; if environments are already separated by realms or distinct systems, keep configurations clear and consistent.
 
-## 3. Client secret là thông tin xác thực của client
+## 3. Client Secret Is a Client Credential
 
-Client secret là một bí mật chia sẻ được dùng trong phương thức xác thực client tương ứng. Nó giúp một client có khả năng giữ bí mật chứng minh danh tính với Keycloak, chẳng hạn khi gọi token endpoint.
+A client secret is a shared secret used in the corresponding client authentication method. It helps a secret-capable client prove its identity to Keycloak, such as when calling the token endpoint.
 
-Client secret không phải:
+A client secret is not:
 
-- Mật khẩu của người dùng.
-- Access token hoặc refresh token.
-- Khóa ký token của realm.
-- Mã định danh nội bộ của client.
-- Bằng chứng rằng client được phép làm mọi việc.
+- A user's password.
+- An access token or refresh token.
+- The realm's token signing key.
+- The client's internal identifier.
+- Proof that the client is allowed to do everything.
 
-Xác thực client thành công chỉ giải quyết câu hỏi “đây có phải client được đăng ký theo phương thức đó không?”. Keycloak còn phải kiểm tra luồng được bật, authorization code hoặc grant tương ứng, quyền của chủ thể, scope và các chính sách khác.
+Successful client authentication only answers the question "is this the client registered under that method?". Keycloak must also verify enabled flows, the authorization code or corresponding grant, subject permissions, scopes, and other policies.
 
-### Confidential client và public client
+### Confidential Client vs. Public Client
 
-| Loại môi trường | Khả năng giữ bí mật | Cách tiếp cận |
+| Environment Type | Secret-Keeping Capability | Approach |
 |---|---|---|
-| Backend do tổ chức vận hành | Có thể bảo vệ secret bằng cơ chế máy chủ phù hợp | Có thể dùng confidential client và phương thức xác thực đã chọn |
-| Tiến trình máy chạy trên hạ tầng được quản lý | Có thể sử dụng kho bí mật hoặc thông tin xác thực máy | Dùng danh tính máy, quyền tối thiểu |
-| Ứng dụng chạy hoàn toàn trong trình duyệt | Không giữ được secret tĩnh trước người dùng | Public client, dùng cơ chế bảo vệ luồng phù hợp như Authorization Code với PKCE |
-| Ứng dụng native phân phối đến thiết bị người dùng | Không thể coi secret nhúng chung là bí mật an toàn | Thiết kế public client theo nền tảng và luồng phù hợp |
+| Organization-operated backend | Can protect secret via appropriate server mechanisms | Can use confidential client and chosen auth method |
+| Machine process running on managed infrastructure | Can use secrets store or machine credentials | Use machine identity, least privilege |
+| App running entirely in browser | Cannot keep static secret from user | Public client, use appropriate flow protections such as Authorization Code with PKCE |
+| Native app distributed to user devices | Cannot treat shared embedded secret as secure | Design public client per platform and appropriate flow |
 
-Các phiên bản giao diện Keycloak có thể biểu diễn điều này bằng Client authentication bật/tắt hoặc các thuật ngữ cấu hình khác. Cần xem đúng phương thức xác thực đang chọn, không chỉ tìm xem có field secret hay không.
+Keycloak UI versions may represent this via Client authentication on/off or other configuration terms. Check the actual authentication method selected, not just whether a secret field appears.
 
-Một file `.env` được đóng gói vào mã frontend không phải kho bí mật. Mã được làm rối, ứng dụng mobile được biên dịch hoặc secret bị che trong giao diện cũng không biến nó thành bí mật mà client công khai có thể bảo vệ đáng tin cậy.
+A `.env` file bundled into frontend code is not a secrets store. Obfuscated code, compiled mobile apps, or secrets masked in the UI also do not turn a value into a secret that a public client can reliably protect.
 
-Nếu một hệ thống có cả frontend và backend, phải xác định nơi thực sự trao đổi token và giữ thông tin xác thực. Không đưa secret của backend cho trình duyệt để tiện tái sử dụng cấu hình.
+If a system has both a frontend and a backend, you must determine where tokens are actually exchanged and credentials are held. Do not pass the backend's secret to the browser just to reuse configuration conveniently.
 
-### Không phải client nào cũng dùng shared secret
+### Not Every Client Uses a Shared Secret
 
-Một confidential client có thể dùng phương thức xác thực khác được hỗ trợ và cấu hình phù hợp, chẳng hạn cơ chế dựa trên khóa bất đối xứng. Khi đó cần quản lý đúng private key, public key và thuật toán liên quan, thay vì tiếp tục giả định mọi client đều có một chuỗi secret.
+A confidential client may use another supported and appropriately configured authentication method, such as an asymmetric key-based mechanism. In that case, you must properly manage the private key, public key, and related algorithms rather than continuing to assume every client has a secret string.
 
-Sự lựa chọn phương thức phải phù hợp với phiên bản, client library và yêu cầu vận hành. Không tự đổi phương thức trên Keycloak mà chưa chuẩn bị phía ứng dụng.
+The method choice must fit the version, client library, and operational requirements. Do not change the method in Keycloak without preparing the application side.
 
-## 4. Ví dụ sử dụng tại token endpoint
+## 4. Usage Example at the Token Endpoint
 
-Giả sử backend `finance-web` dùng Authorization Code và phương thức xác thực bằng client secret. Một token request có thể có dạng:
+Suppose backend `finance-web` uses Authorization Code and client secret authentication. A token request may look like:
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token
-Authorization: Basic <giá trị do thư viện OAuth tạo từ thông tin xác thực client>
+Authorization: Basic <value generated by OAuth library from client credentials>
 Content-Type: application/x-www-form-urlencoded
 
-grant_type=authorization_code&code=<authorization-code>&redirect_uri=<redirect-uri-da-ma-hoa>&code_verifier=<pkce-verifier>
+grant_type=authorization_code&code=<authorization-code>&redirect_uri=<encoded-redirect-uri>&code_verifier=<pkce-verifier>
 ```
 
-Thư viện phải sử dụng đúng Client ID và secret, đồng thời mã hóa theo phương thức OAuth đã cấu hình. Không tự ghép chuỗi thiếu xử lý ký tự đặc biệt rồi giả định mọi secret đều hoạt động.
+The library must use the right Client ID and secret, while encoding them per the configured OAuth method. Do not manually concatenate strings without handling special characters and assume every secret works.
 
-Trong ví dụ:
+In the example:
 
-- Client ID được dùng để nhận diện `finance-web` trong bước xác thực client.
-- Secret chứng minh quyền sử dụng thông tin xác thực của client.
-- Authorization code liên kết với kết quả cấp phép của luồng.
-- Redirect URI và PKCE được kiểm tra theo điều kiện tương ứng.
+- Client ID is used to identify `finance-web` in the client authentication step.
+- Secret proves authorization to use the client's credentials.
+- Authorization code links to the flow's grant result.
+- Redirect URI and PKCE are checked per corresponding conditions.
 
-Secret đúng không làm một authorization code hết hạn trở lại hợp lệ. Secret đúng cũng không cho phép dùng code đã cấp cho client khác.
+A valid secret does not make an expired authorization code valid again. Nor does a valid secret allow using a code issued to a different client.
 
-Với client credentials, client còn cần được cấu hình cho luồng và service account phù hợp. Secret không tự gán role cho service account hoặc mở mọi scope.
+With client credentials, the client also needs to be configured for the flow and appropriate service account. A secret does not automatically assign roles to a service account or open all scopes.
 
-Không đưa secret vào URL query để xác thực. URL dễ xuất hiện trong lịch sử, log, hệ thống quan sát và thông tin chuyển tiếp. Dùng phương thức mà server và client đã thống nhất, qua kết nối bảo mật, với công cụ không ghi lộ credential.
+Do not pass secrets in URL queries for authentication. URLs easily appear in history, logs, observability systems, and referrer information. Use the method agreed upon by server and client, over a secure connection, with tooling that does not log credentials.
 
-## 5. Mã định danh nội bộ dùng cho quản trị
+## 5. Internal Identifier Used for Administration
 
-Keycloak thường cấp một ID nội bộ cho đối tượng client. Trong Admin REST API, nhiều đường dẫn yêu cầu ID này, không yêu cầu Client ID.
+Keycloak typically assigns an internal ID to the client object. In the Admin REST API, many paths require this ID rather than the Client ID.
 
-Ví dụ:
+For example:
 
 ```http
 GET /admin/realms/workforce/clients/{client-internal-id}
 Authorization: Bearer <admin-access-token>
 ```
 
-Nếu `{client-internal-id}` được thay bằng `finance-web` trong khi API yêu cầu ID nội bộ, request có thể không tìm được đối tượng. Điều này không chứng minh client chưa tồn tại.
+If `{client-internal-id}` is replaced by `finance-web` when the API expects the internal ID, the request may fail to find the object. This does not prove the client does not exist.
 
-### Tìm ID từ Client ID
+### Looking Up the ID from the Client ID
 
-Có thể truy vấn danh sách client theo Client ID:
+You can query the client list by Client ID:
 
 ```http
 GET /admin/realms/workforce/clients?clientId=finance-web
 Authorization: Bearer <admin-access-token>
 ```
 
-Công cụ quản trị cần đọc response, kiểm tra đúng `clientId` và lấy field `id`. Không lấy phần tử đầu tiên một cách mù quáng nếu chưa xác minh kết quả truy vấn.
+Administrative tooling should parse the response, verify the exact `clientId`, and extract the `id` field. Do not blindly pick the first element without verifying the query result.
 
-Ví dụ kết quả rút gọn:
+Abbreviated result example:
 
 ```json
 [
   {
     "id": "7b59b1a0-2b5c-4bc2-9d43-5d9cf8e6a012",
     "clientId": "finance-web",
-    "name": "Cổng Tài chính"
+    "name": "Finance Portal"
   }
 ]
 ```
 
-Sau đó gọi tài nguyên theo ID nội bộ:
+Then call the resource by its internal ID:
 
 ```http
 GET /admin/realms/workforce/clients/7b59b1a0-2b5c-4bc2-9d43-5d9cf8e6a012
 Authorization: Bearer <admin-access-token>
 ```
 
-Query parameters cần được mã hóa đúng. Nếu công cụ liệt kê nhiều client, phải xử lý phân trang và điều kiện tìm kiếm theo endpoint đang dùng.
+Query parameters must be properly encoded. If tooling lists many clients, it must handle pagination and search parameters per the endpoint used.
 
-### Đừng dùng ID nội bộ thay Client ID trong OIDC
+### Do Not Use the Internal ID Instead of Client ID in OIDC
 
-Một lỗi đối xứng là lấy ID từ URL quản trị rồi gửi:
+A symmetric mistake is taking the ID from the admin URL and sending:
 
 ```text
 client_id=7b59b1a0-2b5c-4bc2-9d43-5d9cf8e6a012
 ```
 
-Nếu Client ID thật là `finance-web`, đây là giá trị sai cho giao thức. Hai ID có thể cùng là chuỗi, nhưng không thay thế nhau.
+If the real Client ID is `finance-web`, this is the wrong value for the protocol. Both IDs may be strings, but they are not interchangeable.
 
-### Không giả định ID giống nhau giữa các môi trường
+### Do Not Assume IDs Are Identical Across Environments
 
-Development, staging và production có thể cùng Client ID nhưng ID nội bộ khác nhau. Khi tự động hóa, hãy phân giải trong đúng realm/môi trường hoặc sử dụng dữ liệu triển khai đã được xác minh.
+Development, staging, and production may share the same Client ID while having different internal IDs. When automating, resolve within the exact realm/environment or use verified deployment data.
 
-Không sao chép cứng một ID quản trị từ môi trường thử nghiệm sang production rồi coi đó là định danh giao thức dùng chung.
+Do not hardcode an admin ID from a test environment into production and treat it as a shared protocol identifier.
 
-## 6. Không nhầm với các định danh trong token
+## 6. Do Not Confuse with Identifiers Inside Tokens
 
-Một access token OIDC có thể chứa:
+An OIDC access token may contain:
 
 ```json
 {
@@ -235,55 +235,55 @@ Một access token OIDC có thể chứa:
 }
 ```
 
-Payload này chỉ minh họa, không phải token đầy đủ. Cấu trúc cụ thể phụ thuộc cấu hình mapper và luồng phát hành.
+This payload is illustrative only, not a complete token. Specific structure depends on mapper configurations and issuance flows.
 
-| Field | Ý nghĩa cần phân biệt |
+| Field | Distinction to Note |
 |---|---|
-| `iss` | Bên phát hành và ngữ cảnh realm |
-| `sub` | Chủ thể của token; không mặc định là Client ID |
-| `azp` | Client được xác định trong luồng phát hành tương ứng |
-| `aud` | Bên nhận dự kiến của token |
-| `resource_access` | Namespace client role theo cấu hình mapper |
-| `kid` ở JWT header khi có | Định danh khóa ký, không phải ID nội bộ của client |
+| `iss` | Issuer and realm context |
+| `sub` | Token subject; not by default the Client ID |
+| `azp` | Client identified in the corresponding issuance flow |
+| `aud` | Intended recipient of the token |
+| `resource_access` | Client role namespace per mapper configuration |
+| `kid` in JWT header when present | Signing key identifier, not the client's internal ID |
 
-Không dùng client secret làm khóa kiểm chữ ký một JWT được ký bằng thuật toán bất đối xứng như RS256. API phải xác minh theo khóa công khai và metadata của issuer, cùng thuật toán, audience, thời hạn và các điều kiện yêu cầu.
+Do not use the client secret as the signature verification key for a JWT signed with an asymmetric algorithm like RS256. APIs must verify using the issuer's public key and metadata, along with algorithm, audience, expiration, and required conditions.
 
-Nếu một API gọi introspection endpoint bằng thông tin xác thực client, đó là xác thực request introspection. Nó khác với việc dùng secret để kiểm chữ ký JWT cục bộ.
+If an API calls the introspection endpoint using client credentials, that authenticates the introspection request. It is different from using a secret to verify JWT signatures locally.
 
-## 7. SAML cũng có định danh client nhưng cơ chế khác
+## 7. SAML Also Has a Client Identifier, but Different Mechanisms
 
-Trong một client SAML, Client ID thường liên quan đến Entity ID/issuer của service provider theo cấu hình tích hợp. Không áp dụng máy móc ý nghĩa `client_id` và client secret của token endpoint OIDC vào SAML.
+In a SAML client, the Client ID typically corresponds to the service provider's Entity ID/issuer per integration configuration. Do not mechanically apply the OIDC token endpoint semantics of `client_id` and client secret to SAML.
 
-SAML thường cần xem xét các yếu tố như:
+SAML typically requires considering elements such as:
 
-- Entity ID của service provider.
-- Assertion Consumer Service URL và endpoint liên quan.
-- Chữ ký request/assertion.
-- Chứng thư và private key tương ứng.
-- Audience, recipient và thời hạn assertion.
+- Service provider Entity ID.
+- Assertion Consumer Service URL and related endpoints.
+- Request/assertion signatures.
+- Corresponding certificates and private keys.
+- Assertion audience, recipient, and validity period.
 
-Chứng thư công khai không phải client secret. Private key là bí mật phải được bảo vệ. Khóa ký của Keycloak và khóa của service provider cũng không phải cùng một đối tượng chỉ vì cả hai tham gia một tích hợp.
+A public certificate is not a client secret. A private key is a secret that must be protected. Keycloak's signing key and the service provider's key are also not the same object simply because both participate in one integration.
 
-Mã định danh nội bộ vẫn phục vụ quản trị client trong Keycloak. Vì vậy, ngay cả với SAML vẫn phải phân biệt định danh giao thức, định danh quản trị và thông tin mật dùng cho mật mã.
+The internal identifier still serves client administration in Keycloak. Thus, even with SAML, protocol identifiers, administrative identifiers, and cryptographic secrets must be distinguished.
 
-## 8. Đăng ký client còn có những credential khác
+## 8. Client Registration Also Involves Other Credentials
 
-Trong các luồng đăng ký client được hỗ trợ, có thể gặp initial access token hoặc registration access token. Chúng không phải client secret.
+In supported client registration flows, you may encounter initial access tokens or registration access tokens. They are not client secrets.
 
-| Giá trị | Mục đích điển hình |
+| Value | Typical Purpose |
 |---|---|
-| Initial access token | Cho phép thực hiện đăng ký client trong phạm vi được cấp |
-| Registration access token | Quản lý đăng ký client theo cơ chế đăng ký tương ứng |
-| Admin access token | Thực hiện thao tác quản trị theo quyền của chủ thể quản trị |
-| Client secret | Xác thực client bằng phương thức shared secret đã cấu hình |
+| Initial access token | Permits performing client registration within the granted scope |
+| Registration access token | Manages client registration under the corresponding registration mechanism |
+| Admin access token | Performs administrative operations per the admin subject's permissions |
+| Client secret | Authenticates a client via the configured shared secret method |
 
-Không đưa registration access token vào field client secret. Không dùng admin access token như credential lâu dài của ứng dụng chỉ vì nó gọi được nhiều API.
+Do not put a registration access token into the client secret field. Do not use an admin access token as a long-lived application credential just because it can call many APIs.
 
-File xuất cấu hình hoặc kết quả đăng ký có thể chứa nhiều loại thông tin nhạy cảm cùng lúc. Chỉ phân phối từng giá trị cho đúng thành phần cần sử dụng và quản lý theo vòng đời của nó.
+Exported configuration files or registration responses may contain multiple types of sensitive data at once. Distribute each value only to the exact component that needs it and manage it according to its lifecycle.
 
-## 9. Lưu trữ và phân phối secret
+## 9. Storing and Distributing Secrets
 
-Một cấu hình ứng dụng có thể tách dữ liệu công khai khỏi tham chiếu bí mật:
+An application configuration can separate public data from secret references:
 
 ```yaml
 identity:
@@ -292,157 +292,157 @@ identity:
   client_secret_reference: secrets/production/finance-web/oauth-client
 ```
 
-Đây là cấu hình minh họa của ứng dụng, không phải schema cấu hình bắt buộc của Keycloak. Thành phần triển khai phải giải quyết secret reference bằng cơ chế được quản lý.
+This is an illustrative application configuration, not a mandatory Keycloak configuration schema. The deployment component must resolve the secret reference through a managed mechanism.
 
-Nguyên tắc vận hành:
+Operational principles:
 
-- Mỗi ứng dụng và môi trường dùng thông tin xác thực phù hợp, tránh chia sẻ một secret cho nhiều trách nhiệm không liên quan.
-- Chỉ những workload và người vận hành cần thiết được đọc secret.
-- Không ghi secret vào log, thông báo lỗi, ticket, ảnh chụp hoặc tài liệu hướng dẫn.
-- Không commit secret hay file export chứa secret vào kho mã nguồn.
-- Không để quy trình build frontend đóng gói secret của backend.
-- Có thể theo dõi phiên bản credential và thời điểm cập nhật mà không lưu giá trị secret trong bằng chứng.
+- Each application and environment uses appropriate credentials, avoiding sharing one secret across unrelated responsibilities.
+- Only necessary workloads and operators are allowed to read the secret.
+- Do not log secrets in logs, error messages, tickets, screenshots, or documentation.
+- Do not commit secrets or export files containing secrets to source repositories.
+- Do not let the frontend build process bundle backend secrets.
+- Track credential versions and update timestamps without storing secret values in evidence.
 
-Biến môi trường là một phương tiện phân phối cấu hình trong một số hệ thống, không tự là giải pháp bảo vệ đầy đủ. Cần đánh giá ai đọc được cấu hình tiến trình, log triển khai và công cụ chẩn đoán. Lựa chọn kho bí mật phải đi cùng kiểm soát truy cập và quy trình cập nhật.
+Environment variables are a configuration delivery mechanism in some systems, not a complete protection solution on their own. Assess who can read process configurations, deployment logs, and diagnostic tools. Choosing a secrets store must go hand in hand with access controls and update procedures.
 
-Không dùng chung client secret của production với development để tránh phải cấu hình lại. Một sự cố ở môi trường ít được bảo vệ hơn có thể ảnh hưởng trực tiếp credential production.
+Do not share a production client secret with development to avoid reconfiguration. An incident in a less protected environment can directly impact production credentials.
 
-## 10. Xoay vòng client secret
+## 10. Rotating Client Secrets
 
-Rotation thay secret đang dùng bằng thông tin xác thực mới. Việc này cần phối hợp Keycloak và tất cả bản sao ứng dụng sử dụng secret.
+Rotation replaces the active secret with a new credential. This requires coordinating Keycloak and all application instances using the secret.
 
-### Không mặc định luôn có khoảng chồng lấn
+### Do Not Assume an Overlap Window Always Exists
 
-Khả năng giữ secret cũ trong thời gian chuyển tiếp, chính sách hết hạn và hành vi tái tạo phụ thuộc phiên bản, phương thức xác thực và client policies đang cấu hình.
+The ability to keep the old secret during a transition period, expiration policies, and regeneration behavior depend on version, authentication method, and configured client policies.
 
-Không giả định Keycloak luôn chấp nhận hai secret hoặc secret cũ sẽ tiếp tục hợp lệ sau khi bấm regenerate. Nếu hệ thống chưa cấu hình và kiểm chứng cơ chế chồng lấn, kế hoạch phải tính đến thời điểm chuyển đổi phối hợp.
+Do not assume Keycloak always accepts two secrets or that the old secret will remain valid after clicking regenerate. If the system has not configured and verified an overlap mechanism, the plan must account for a coordinated cutover point.
 
-### Quy trình rotation
+### Rotation Procedure
 
-1. Kiểm kê consumer: các replica, worker, tác vụ nền và môi trường đang dùng credential.
-2. Xác định cơ chế rotation và hành vi của secret cũ trong cấu hình hiện tại.
-3. Tạo credential mới bằng thao tác quản trị được kiểm soát.
-4. Cập nhật kho bí mật và consumer theo kế hoạch, bao gồm cache hoặc tiến trình cần nạp lại cấu hình.
-5. Kiểm tra việc xác thực client bằng credential mới.
-6. Ngừng chấp nhận credential cũ theo chính sách được hỗ trợ.
-7. Xác minh consumer không còn phụ thuộc bản cũ và ghi bằng chứng hoàn tất.
+1. Inventory consumers: replicas, workers, background jobs, and environments using the credential.
+2. Identify the rotation mechanism and behavior of the old secret in the current configuration.
+3. Generate the new credential through a controlled administrative operation.
+4. Update the secrets store and consumers per plan, including caches or processes needing configuration reload.
+5. Verify client authentication using the new credential.
+6. Stop accepting the old credential per supported policy.
+7. Verify consumers no longer depend on the old version and record completion evidence.
 
-Với shared secret, Admin REST API có thao tác quản trị tạo mới/tái tạo tại tài nguyên tương ứng, chẳng hạn:
+For shared secrets, the Admin REST API has an administrative operation to generate/regenerate at the corresponding resource, such as:
 
 ```http
 POST /admin/realms/{realm}/clients/{client-internal-id}/client-secret
 Authorization: Bearer <admin-access-token>
 ```
 
-Đây là thao tác thay đổi thông tin xác thực, không phải request kiểm tra trạng thái vô hại. Không gọi thử trong script chẩn đoán và không retry mù quáng khi chưa biết lần gọi trước đã tạo secret mới hay chưa. Response có thể chứa credential nhạy cảm nên phải xử lý bằng đường quản lý bí mật, không in ra log.
+This is a credential-mutating operation, not a harmless status check request. Do not test-call it in diagnostic scripts and do not blindly retry without knowing whether the previous call already generated a new secret. The response may contain sensitive credentials, so it must be handled via the secrets management path, never printed to logs.
 
-### Rotation không tự thu hồi mọi token đã phát hành
+### Rotation Does Not Automatically Revoke All Issued Tokens
 
-Thay client secret chủ yếu tác động đến khả năng client tiếp tục xác thực bằng credential đó. Access token đã ký không tự biến mất hoặc đổi payload.
+Changing a client secret primarily affects the client's ability to continue authenticating with that credential. Already signed access tokens do not vanish or alter their payloads automatically.
 
-Có thể xảy ra:
+What can happen:
 
-- Request xin token mới bằng secret cũ bị từ chối.
-- Access token cũ vẫn được API chấp nhận đến khi hết hiệu lực theo cơ chế triển khai.
-- Refresh request của confidential client thất bại nếu ứng dụng chưa nạp credential mới.
-- Một replica cập nhật thành công nhưng replica khác vẫn dùng secret cũ, gây lỗi chập chờn.
+- New token requests using the old secret are rejected.
+- Old access tokens are still accepted by APIs until expiration per deployment mechanism.
+- Refresh requests from the confidential client fail if the app has not loaded the new credential.
+- One replica updates successfully while another still uses the old secret, causing intermittent failures.
 
-Nếu rotation do lộ bí mật, phải đánh giá token và phiên được tạo trong khoảng thời gian bị ảnh hưởng, cùng quyền service account và hành động tại API. Rotation đơn thuần không chứng minh sự cố đã được xử lý toàn bộ.
+If rotation is due to secret exposure, evaluate tokens and sessions created during the affected window, as well as service account permissions and API actions. Rotation alone does not prove the entire incident has been resolved.
 
-## 11. Thay đổi Client ID và xóa–tạo lại client
+## 11. Changing Client ID and Deleting–Recreating a Client
 
-Client ID thường trở thành một hợp đồng tích hợp. Đổi nó có thể ảnh hưởng:
+The Client ID often becomes an integration contract. Changing it can affect:
 
-- Cấu hình `client_id` ở ứng dụng và công cụ triển khai.
-- Những claim hoặc audience được cấu hình theo Client ID.
-- Namespace client role trong token.
-- Policy, mapper, cấu hình gọi API và công cụ vận hành.
-- Các tích hợp đăng nhập, đăng xuất và phiên liên quan.
+- `client_id` configuration in applications and deployment tools.
+- Claims or audiences configured by Client ID.
+- Client role namespaces in tokens.
+- Policies, mappers, API call configurations, and operational tools.
+- Related login, logout, and session integrations.
 
-Mức tác động cụ thể phụ thuộc cách hệ thống cấu hình và những reference đang tồn tại. Không xem đổi Client ID là sửa một nhãn hiển thị.
+The exact impact depends on how the system is configured and what references exist. Do not treat changing the Client ID like editing a display label.
 
-Nếu chỉ cần đổi tên con người nhìn thấy, hãy đánh giá field tên hiển thị thay vì lập tức thay Client ID. Nếu thực sự cần đổi định danh, kiểm kê consumer và lên kế hoạch chuyển đổi token/phiên cùng hợp đồng claim.
+If only the human-visible name needs changing, evaluate the display name field instead of immediately changing the Client ID. If changing the identifier is truly required, inventory consumers and plan token/session and claim contract migration.
 
-Xóa rồi tạo lại một client cùng Client ID có thể tạo ID nội bộ khác và làm mất cấu hình, role mappings hoặc liên kết quản trị. Tên giống nhau không chứng minh đó là cùng đối tượng trước đây.
+Deleting and recreating a client with the same Client ID can generate a different internal ID and lose configurations, role mappings, or administrative bindings. Having the same name does not prove it is the same object as before.
 
-Công cụ triển khai có thể sử dụng logic:
+Deployment tools can use logic such as:
 
 ```text
-tìm client theo Client ID trong đúng realm
-xác minh đối tượng và trạng thái dự kiến
-nếu tồn tại:
-    cập nhật những field đã được quản lý và phê duyệt
-nếu chưa tồn tại:
-    tạo theo quy trình đăng ký
-không xóa–tạo lại chỉ để tránh xử lý khác biệt
+find client by Client ID in the right realm
+verify expected object and state
+if exists:
+    update managed and approved fields
+if not exists:
+    create via registration workflow
+do not delete-recreate just to avoid handling diffs
 ```
 
-Không tái tạo secret mỗi lần chạy triển khai nếu không có yêu cầu rotation. Thao tác đó có thể làm các consumer mất đồng bộ mà không tạo thêm giá trị bảo mật thực tế.
+Do not regenerate the secret on every deployment run unless rotation is required. That operation can desynchronize consumers without adding real security value.
 
-## 12. Chẩn đoán lỗi theo đúng loại giá trị
+## 12. Diagnosing Errors by Value Type
 
 ### `invalid_client`
 
-Lỗi này có thể liên quan đến nhiều nguyên nhân: sai realm, sai Client ID, client bị tắt, phương thức xác thực không phù hợp, secret sai hoặc đã thay đổi. Không kết luận ngay rằng chỉ cần tạo secret mới.
+This error can stem from many causes: wrong realm, wrong Client ID, disabled client, mismatched authentication method, wrong secret, or rotated secret. Do not immediately conclude you just need to generate a new secret.
 
-Trình tự kiểm tra:
+Verification sequence:
 
 ```text
-đúng issuer/realm?
-đúng Client ID giao thức?
-client đang bật?
-phương thức xác thực hai phía có khớp?
-consumer có dùng đúng phiên bản credential?
-request có được mã hóa đúng?
+right issuer/realm?
+right protocol Client ID?
+client enabled?
+do authentication methods match on both sides?
+is the consumer using the right credential version?
+is the request properly encoded?
 ```
 
-Chỉ kiểm tra sự tồn tại và phiên bản secret bằng thông tin vận hành an toàn; không yêu cầu người dùng gửi secret vào ticket.
+Verify secret existence and version only via safe operational metadata; never ask users to paste secrets into tickets.
 
-### Admin API không tìm thấy client
+### Admin API Cannot Find Client
 
-Kiểm tra realm và việc endpoint đang yêu cầu ID nội bộ hay Client ID. Dùng truy vấn quản trị để phân giải thay vì thử ngẫu nhiên nhiều chuỗi ID.
+Check the realm and whether the endpoint expects an internal ID or a Client ID. Use an administrative query to resolve it instead of guessing random ID strings.
 
-Quyền quản trị cũng có thể ảnh hưởng khả năng xem hoặc thao tác tài nguyên. Không mở rộng quyền toàn realm chỉ để chữa một lỗi tra cứu khi chưa xác định nguyên nhân.
+Administrative permissions can also affect the ability to view or manipulate resources. Do not grant realm-wide permissions just to fix a lookup error before identifying the cause.
 
-### `unauthorized_client` hoặc lỗi grant
+### `unauthorized_client` or Grant Errors
 
-Client có thể đã xác thực nhưng không được phép dùng loại luồng đang yêu cầu. Secret đúng không bật thay cấu hình Authorization Code, service account hay grant tương ứng.
+The client may have authenticated yet not be permitted to use the requested flow type. A valid secret does not override the configuration for Authorization Code, service accounts, or the corresponding grant.
 
 ### `invalid_grant`
 
-Lỗi có thể nằm ở authorization code, redirect URI, PKCE, refresh token hoặc điều kiện luồng. Không coi đây là bằng chứng chắc chắn client secret đã sai. Cần xem log và response theo ngữ cảnh, tránh làm lộ credential khi tăng mức chẩn đoán.
+The error may lie in the authorization code, redirect URI, PKCE, refresh token, or flow conditions. Do not take this as definitive proof that the client secret is wrong. Inspect logs and responses in context while avoiding leaking credentials when increasing diagnostic verbosity.
 
-### Lỗi xuất hiện theo từng replica
+### Errors Appearing Per Replica
 
-Kiểm tra phiên bản secret được nạp, thời điểm cập nhật và cache cấu hình của từng consumer. Sự khác biệt giữa các replica có thể tạo lỗi ngẫu nhiên sau rotation dù Keycloak hoạt động bình thường.
+Check the loaded secret version, update timestamp, and configuration cache on each consumer. Differences across replicas can cause sporadic errors after rotation even when Keycloak is functioning normally.
 
-## 13. Tình huống áp dụng
+## 13. Applied Scenario
 
-Một hệ thống có SPA `finance-ui`, backend `finance-backend` và API `billing-api`. Đội triển khai vô tình lấy secret của backend đưa vào cấu hình build SPA. Đồng thời, script quản trị dùng `clientId` trong endpoint yêu cầu ID nội bộ.
+A system has an SPA `finance-ui`, a backend `finance-backend`, and an API `billing-api`. The deployment team accidentally placed the backend's secret into the SPA's build configuration. At the same time, an administrative script used `clientId` in an endpoint expecting an internal ID.
 
-Hai lỗi cần được xử lý độc lập:
+The two errors must be handled independently:
 
-1. Secret đã phân phối tới trình duyệt phải được đánh giá như credential có thể đã lộ. Cần loại bỏ khỏi frontend, rotation theo quy trình và kiểm tra việc sử dụng liên quan.
-2. Script cần phân giải `clientId` sang `id` trong đúng realm trước khi gọi tài nguyên quản trị.
+1. The secret distributed to the browser must be assessed as a potentially compromised credential. Remove it from the frontend, rotate it following the procedure, and audit related usage.
+2. The script needs to resolve `clientId` to `id` in the right realm before calling the administrative resource.
 
-Không giải quyết lỗi thứ nhất bằng cách đổi Client ID cho khó đoán. Không giải quyết lỗi thứ hai bằng cách regenerate secret. Mỗi giá trị phục vụ một mục đích khác nhau.
+Do not fix the first error by changing the Client ID to something hard to guess. Do not fix the second error by regenerating the secret. Each value serves a different purpose.
 
-Mô hình đích cần xác định rõ thành phần nào là public client, thành phần nào xác thực bằng credential máy chủ, token được trao đổi ở đâu và API kiểm tra audience/role nào. Cấu hình trong trình duyệt chỉ chứa thông tin có thể công khai; secret nằm ở consumer có khả năng bảo vệ nó.
+The target model must clearly distinguish which component is a public client, which authenticates with server credentials, where tokens are exchanged, and which audience/roles the API checks. Browser configuration contains only public-safe information; secrets reside with consumers capable of protecting them.
 
-## 14. Các kiểm chứng cần hoàn thành
+## 14. Verifications to Complete
 
-| Trường hợp | Kết quả cần xác nhận |
+| Case | Result to Confirm |
 |---|---|
-| Request OIDC dùng Client ID đúng và realm đúng | Chọn đúng cấu hình client |
-| Request dùng ID nội bộ thay `client_id` | Không được coi là định danh giao thức đúng |
-| Admin API dùng Client ID tại chỗ yêu cầu internal ID | Công cụ phát hiện và phân giải đúng |
-| Người biết Client ID nhưng không có credential cần thiết | Không xác thực được như confidential client |
-| Frontend được kiểm tra mã và cấu hình phát hành | Không chứa secret máy chủ |
-| Service account có secret đúng nhưng thiếu quyền | Không được cấp quyền nghiệp vụ còn thiếu |
-| Rotation giữa nhiều replica | Consumer dùng credential mới nhất quán |
-| Secret cũ được loại bỏ | Không tiếp tục xác thực client bằng bản cũ |
-| Access token phát hành trước rotation | Hiệu lực được đánh giá riêng, không suy đoán đã bị thu hồi |
-| Client ID được đổi hoặc client được tạo lại | Các phụ thuộc được kiểm kê và kiểm chứng |
-| Tích hợp SAML | Phân biệt Entity ID, ID quản trị và khóa/chứng thư |
+| OIDC request uses right Client ID and right realm | Selects the right client configuration |
+| Request uses internal ID instead of `client_id` | Not treated as a valid protocol identifier |
+| Admin API uses Client ID where internal ID is required | Tooling detects and resolves properly |
+| Someone knows Client ID without required credentials | Cannot authenticate as a confidential client |
+| Frontend code and release config are inspected | Contains no server secret |
+| Service account has valid secret but lacks permissions | Not granted missing business permissions |
+| Rotation across multiple replicas | Consumers use new credential consistently |
+| Old secret is removed | Client can no longer authenticate with the old version |
+| Access tokens issued prior to rotation | Validity evaluated separately; not assumed revoked |
+| Client ID changed or client recreated | Dependencies inventoried and verified |
+| SAML integration | Distinguishes Entity ID, administrative ID, and keys/certificates |
 
-Quản lý client rõ ràng bắt đầu từ việc đặt đúng câu hỏi: cần nhận diện ứng dụng, nhận diện đối tượng quản trị hay chứng minh danh tính của client? Khi ba mục đích này được tách rõ, việc đăng ký, tích hợp, rotation và xử lý sự cố trở nên chính xác hơn.
+Clear client management starts by asking the right question: do we need to identify the application, identify the administrative object, or prove the client's identity? When these three purposes are separated cleanly, registration, integration, rotation, and troubleshooting become far more accurate.

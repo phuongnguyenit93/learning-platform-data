@@ -1,35 +1,35 @@
-# Unicode path trong canonical HTTP request dùng HMAC
+# Unicode Paths in Canonical HTTP Requests Using HMAC
 
-**Unicode path** là đường dẫn URL có thành phần tên chứa ký tự ngoài ASCII, chẳng hạn `/v1/profiles/café`, `/v1/khach-hang/Đà-Nẵng` hoặc tên tài liệu viết bằng tiếng Nhật. Khi dùng **HMAC request authentication**, vấn đề không chỉ là hiển thị đúng ký tự: **client và verifier phải ký cùng chính xác dãy byte của đường dẫn** mà router/backend thực sự xử lý.
+A **Unicode path** is a URL path whose segments contain non-ASCII characters, such as `/v1/profiles/café`, `/v1/khach-hang/Đà-Nẵng`, or document names in Japanese. In **HMAC request authentication**, the challenge goes beyond displaying characters properly: **client and verifier must sign the exact same byte sequence for the path** that the router/backend actually processes.
 
-Bài thuộc chương **URL và path** của module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module này xây dựng cơ chế xác thực HTTP request dùng shared secret và canonical request chứa method, URI, header và/hoặc body theo hợp đồng ký. Chủ đề trực tiếp là **Unicode path**: cách chuyển Unicode thành byte UTF-8, percent-encode để truyền qua HTTP, quyết định có/không chuẩn hóa NFC, bảo vệ raw path khỏi thay đổi bởi proxy/gateway, và liên kết việc xác minh URI với timestamp/nonce, key rotation và phân quyền.
+This lesson belongs to the **URLs and paths** chapter of the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. The module builds HTTP request authentication using a shared secret and a canonical request containing method, URI, headers, and/or body per signing contract. The direct focus here is **Unicode paths**: encoding Unicode to UTF-8 bytes, percent-encoding for HTTP transport, deciding whether to apply NFC normalization, protecting raw paths from proxy/gateway mutation, and tying URI verification to timestamps/nonces, key rotation, and authorization.
 
-**Thông điệp trọng tâm:** Hai path có thể **trông giống nhau**, hoặc cùng được ứng dụng diễn giải thành một tên, nhưng có **byte khác nhau**. HMAC không biết “ý nghĩa của Unicode”; nó chỉ xác thực byte của canonical request. Cần thiết kế **một biểu diễn hợp lệ duy nhất** hoặc từ chối các biểu diễn mơ hồ, thay vì để signer, verifier và router tự suy đoán.
+**Core message:** Two paths can **look identical**, or even be interpreted by an application as the same name, while having **different bytes**. HMAC has no notion of "Unicode equivalence"; it authenticates only the bytes of the canonical request. Design **one unique valid representation** or reject ambiguous ones, rather than letting signer, verifier, and router guess.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt ký tự Unicode, mã điểm (code point), byte UTF-8, URL percent-encoding, raw path và decoded path.
-2. Giải thích khác biệt giữa Unicode NFC/NFD, mã hóa `%C3%A9` và `e%CC%81`, cũng như trường hợp `%2F`, `%252F` và dấu `+`.
-3. Thiết kế một hợp đồng canonical path có chính sách Unicode/percent-encoding rõ ràng, được thực thi nhất quán tại signer, verifier và router.
-4. Tạo Java 17 client ký request bằng HMAC-SHA256 trên method, raw target, signed headers và body digest; kiểm tra Unicode path bằng parser chặt chẽ.
-5. Kiểm thử lỗi reverse proxy, HTTP/1.1 ↔ HTTP/2, gateway rewrite, double decoding, path traversal, Unicode confusables và replay.
-6. Giải thích vì sao HMAC hợp lệ **không** thay thế kiểm tra key scope, tenant, tài nguyên và authorization.
+1. Distinguish Unicode characters, code points, UTF-8 bytes, URL percent-encoding, raw paths, and decoded paths.
+2. Explain the difference between Unicode NFC and NFD, encodings `%C3%A9` vs. `e%CC%81`, as well as `%2F`, `%252F`, and `+`.
+3. Design a canonical path contract with explicit Unicode/percent-encoding policies enforced consistently across signer, verifier, and router.
+4. Build a Java 17 client signing requests with HMAC-SHA256 over method, raw target, signed headers, and body digest, validating Unicode paths with a strict parser.
+5. Test bugs involving reverse proxies, HTTP/1.1 ↔ HTTP/2, gateway rewrites, double decoding, path traversal, Unicode confusables, and replays.
+6. Explain why a valid HMAC **does not** replace checking key scope, tenant, resource, and authorization.
 
-## 2. Path trong HTTP request là gì?
+## 2. What Is a Path in an HTTP Request?
 
-Xét một API trả thông tin hồ sơ có tên hiển thị “café”:
+Consider an API returning profile information for a display name "café":
 
 ~~~text
-URL dùng trong trình duyệt (dạng dễ đọc):
+Browser-facing URL (human-readable form):
 https://api.example.test/v1/profiles/café?include=orders
 
-Request target đã percent-encode UTF-8:
+UTF-8 percent-encoded request target:
 /v1/profiles/caf%C3%A9?include=orders
 ~~~
 
-Ví dụ HTTP/1.1:
+HTTP/1.1 example:
 
 ~~~http
 GET /v1/profiles/caf%C3%A9?include=orders HTTP/1.1
@@ -40,7 +40,7 @@ X-Nonce: {random-nonce}
 X-Signature: {hmac-tag}
 ~~~
 
-Trong HTTP/2 hoặc HTTP/3, method và request target được biểu diễn qua các pseudo-header tương ứng, chẳng hạn:
+In HTTP/2 or HTTP/3, method and request target appear in their corresponding pseudo-headers, for instance:
 
 ~~~text
 :method: GET
@@ -49,121 +49,121 @@ Trong HTTP/2 hoặc HTTP/3, method và request target được biểu diễn qua
 :path: /v1/profiles/caf%C3%A9?include=orders
 ~~~
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Khái niệm | Ví dụ | Vai trò với chữ ký |
+| Concept | Example | Role in signing |
 | --- | --- | --- |
-| **Unicode text** | `café` | Dữ liệu ứng dụng muốn hiển thị hoặc định danh. |
-| **UTF-8 bytes** | `63 61 66 C3 A9` | Byte của chuỗi `café` theo một cách biểu diễn Unicode. |
-| **Percent-encoded path segment** | `caf%C3%A9` | Biểu diễn ASCII trên URI cho byte ngoài tập unreserved. |
-| **Raw path** | `/v1/profiles/caf%C3%A9` | Đầu vào có thể đưa trực tiếp vào canonical request nếu contract chọn raw form. |
-| **Decoded path** | `/v1/profiles/café` | Chuỗi sau bước percent-decode UTF-8; có thể đã mất thông tin về biểu diễn URI ban đầu. |
-| **Raw query** | `include=orders` | Phần sau dấu `?`, không thuộc path nhưng thường cũng phải được ký. |
-| **Authority** | `api.example.test` | Host/port dịch vụ; cần bảo vệ hoặc ràng buộc audience theo chính sách riêng. |
+| **Unicode text** | `café` | Application data to display or identify. |
+| **UTF-8 bytes** | `63 61 66 C3 A9` | Bytes of `café` under one Unicode representation. |
+| **Percent-encoded path segment** | `caf%C3%A9` | ASCII URI representation for bytes outside the unreserved set. |
+| **Raw path** | `/v1/profiles/caf%C3%A9` | Input placed directly into the canonical request if the contract uses raw form. |
+| **Decoded path** | `/v1/profiles/café` | String after UTF-8 percent-decoding; may have lost the original URI encoding details. |
+| **Raw query** | `include=orders` | Portion after `?`, outside the path yet normally still signed. |
+| **Authority** | `api.example.test` | Service host/port; protected or audience-bound under a separate policy. |
 
-URL đầy đủ có thể chứa scheme, authority, path, query và fragment. **Fragment** (phần sau `#`) không được gửi như một phần của HTTP request target thông thường, do đó không thể xem fragment trong URL của trình duyệt là dữ liệu đã được HMAC bảo vệ theo hợp đồng ký request target.
+A full URL can include scheme, authority, path, query, and fragment. The **fragment** (after `#`) is not sent in standard HTTP request targets, so browser URL fragments cannot be treated as HMAC-protected data under a request-target signing contract.
 
-Path dùng ký **không phải** tên thư mục trong hệ điều hành và không nhất thiết giống giá trị `getPath()` mà framework trả về sau nhiều bước decode/normalize. Với hệ thống có reverse proxy, cần xác định rõ **ở hop nào lấy path** và liệu backend có đang thực thi trên chính path đó hay không.
+The signed path **is not** an OS filesystem directory name, nor is it guaranteed to match the `getPath()` value returned by a framework after multiple decode/normalize passes. Behind a reverse proxy, explicitly define **at which hop the path is captured** and whether the backend executes on that exact path.
 
-## 3. Unicode, UTF-8 và percent-encoding
+## 3. Unicode, UTF-8, and Percent-Encoding
 
-### 3.1. Chuyển ký tự thành byte
+### 3.1. Turning Characters into Bytes
 
-Một ký tự nhìn thấy được có thể gồm một hoặc nhiều Unicode code point. Với `é` ở dạng dựng sẵn (precomposed), UTF-8 có hai byte `C3 A9`. Khi nằm trong URI ASCII, hai byte được percent-encode thành `%C3%A9`:
+A visible character can consist of one or more Unicode code points. For precomposed `é`, UTF-8 uses two bytes `C3 A9`. Inside an ASCII URI, those two bytes are percent-encoded as `%C3%A9`:
 
 ~~~text
-Chuỗi Unicode NFC: "café"
+NFC Unicode string: "café"
 Code points: U+0063 U+0061 U+0066 U+00E9
 UTF-8:       63 61 66 C3 A9
 URI segment: caf%C3%A9
 ~~~
 
-Một chuỗi khác có thể hiển thị gần như tương tự:
+Another string can render nearly identically:
 
 ~~~text
-Chuỗi Unicode dạng phân rã: "cafe" + combining acute accent
+Decomposed Unicode string: "cafe" + combining acute accent
 Code points: U+0063 U+0061 U+0066 U+0065 U+0301
 UTF-8:       63 61 66 65 CC 81
 URI segment: cafe%CC%81
 ~~~
 
-Hai dãy byte **khác nhau**. Cùng nhìn giống “café” không đồng nghĩa hai URI có cùng biểu diễn. Một verifier băm raw URI sẽ tạo HMAC khác cho hai chuỗi này, nếu mọi phần còn lại giống nhau.
+Those two byte sequences **differ**. Looking alike as "café" does not mean two URIs share a representation. A verifier hashing the raw URI produces different HMACs for these two strings even if everything else matches.
 
-### 3.2. NFC và NFD không phải cùng một dãy byte
+### 3.2. NFC and NFD Are Not the Same Byte Sequence
 
-**Unicode normalization** có các dạng như NFC (Normalization Form C) và NFD (Normalization Form D):
+**Unicode normalization** includes forms such as NFC (Normalization Form C) and NFD (Normalization Form D):
 
-- **NFC** thường dùng thành phần ký tự đã ghép khi có thể, ví dụ `U+00E9` cho `é`.
-- **NFD** biểu diễn theo chuỗi phân rã, ví dụ `U+0065 U+0301`.
-- Normalization giúp thống nhất các chuỗi **tương đương theo Unicode**, nhưng không giải quyết toàn bộ ký tự **giống hình** hoặc cùng ý nghĩa trong nghiệp vụ.
+- **NFC** prefers precomposed characters where available, e.g., `U+00E9` for `é`.
+- **NFD** represents decomposed sequences, e.g., `U+0065 U+0301`.
+- Normalization unifies **canonically equivalent Unicode strings**, yet does not resolve **visually similar** characters or business aliases.
 
-Một API có thể chọn:
+An API may choose:
 
-1. **Ký raw URI nguyên vẹn** và xem mọi khác biệt byte là khác nhau. Client/verifier vẫn phải đồng ý điểm capture và router phải xử lý khớp với URI đã ký.
-2. **Yêu cầu biểu diễn canonical duy nhất**, ví dụ normalize text của từng path segment sang NFC **trước percent-encode**, sau đó signer tạo URI chuẩn và verifier **từ chối** mọi raw URI không đúng form đó.
+1. **Sign the raw URI verbatim** and treat every byte difference as distinct. Client and verifier must still agree on the capture point, and routing must match the signed URI.
+2. **Mandate one canonical representation**, e.g., normalize each path segment's text to NFC **before percent-encoding**, so signers emit the canonical URI and the verifier **rejects** any raw URI deviating from that form.
 
-Trong bài này dùng **cách 2** cho một path segment định danh cụ thể, nhằm thực hành hợp đồng chặt chẽ. Không tự suy ra rằng mọi giao thức ký HTTP khác cũng phải normalize NFC; nhiều giao thức yêu cầu giữ nguyên raw request target theo quy tắc riêng.
+This lesson uses **approach 2** for a specific identifier segment to practice strict contracts. Do not infer that every HTTP signing protocol must NFC-normalize; many protocols require preserving raw request targets per their own rules.
 
-### 3.3. Percent-encoding có phân biệt hoa/thường ở byte biểu diễn
+### 3.3. Percent-Encoding Casing Affects Representation Bytes
 
-Hex trong percent escape không cần phân biệt chữ hoa/thường để đại diện byte:
-
-~~~text
-%C3%A9 và %c3%a9   -> cùng hai byte C3 A9 sau percent-decode
-~~~
-
-Tuy nhiên, **raw URI text khác nhau**. Nếu hợp đồng ký trên raw request target, `%C3%A9` và `%c3%a9` cho **canonical bytes khác nhau**. Hợp đồng mẫu ở đây yêu cầu **hex chữ hoa A–F trong percent escape**, từ chối chữ thường ở escape thay vì âm thầm đổi representation khi verify.
-
-Tương tự, percent-encode một byte unreserved vốn có thể viết trực tiếp thường làm URL vẫn có cùng ý nghĩa sau decode:
+Hex digits in percent escapes do not differ in decoded byte value based on case:
 
 ~~~text
-A     và %41       -> cùng chữ A nếu được decode một lần
-~     và %7E       -> cùng byte 7E nếu được decode
+%C3%A9 and %c3%a9   -> same two bytes C3 A9 after percent-decoding
 ~~~
 
-Để tránh nhiều representation, hợp đồng mẫu **bắt buộc ký tự unreserved dùng ASCII trực tiếp**, còn byte ngoài unreserved được percent-encode với hex chữ hoa.
+However, **the raw URI text differs**. Under a contract signing the raw request target, `%C3%A9` and `%c3%a9` yield **different canonical bytes**. The sample contract here mandates **uppercase hex A–F in percent escapes**, rejecting lowercase escapes rather than silently rewriting representations during verification.
 
-## 4. Những trường hợp path nguy hiểm hơn việc “khác chữ có dấu”
+Similarly, percent-encoding an unreserved byte that could be written literally keeps the same meaning after decoding:
 
-| Cặp hoặc dạng URI | Vì sao cần cảnh giác? | Chính sách nên cân nhắc |
+~~~text
+A     and %41       -> same letter A if decoded once
+~     and %7E       -> same byte 7E if decoded
+~~~
+
+To eliminate multiple representations, the sample contract **requires unreserved characters to be literal ASCII**, while non-unreserved bytes are percent-encoded using uppercase hex.
+
+## 4. Path Cases More Dangerous Than "Accented Characters"
+
+| URI pair or form | Why stay alert? | Policy to consider |
 | --- | --- | --- |
-| `caf%C3%A9` / `cafe%CC%81` | NFC/NFD khác byte; router có thể chuẩn hóa một phía | Chọn NFC cố định rồi reject raw segment không canonical. |
-| `%C3%A9` / `%c3%a9` | Percent escape khác text dù giải mã cùng byte | Quy định chữ hoa A–F, reject escape không chuẩn. |
-| `A` / `%41` | Unreserved encoded vs unencoded | Không cho percent-encode unreserved trong contract mẫu. |
-| `/a/b` / `/a%2Fb` | Encoded slash có thể bị một hop decode thành dấu phân tách segment | Reject encoded slash trong segment ID, hoặc có protocol định nghĩa chặt cách route. |
-| `%5C` | Backslash có thể được một số stack coi như separator | Reject trong segment định danh nếu không có lý do cần. |
-| `%252F` | Double encoding của `%2F`; decode hai lần có thể sinh dấu `/` | Không cho percent ký tự dữ liệu trong segment ID ở policy mẫu; không double-decode. |
-| `/a/./b`, `/a/../b` | Dot segments có thể được proxy/URI library làm gọn khác nhau | Reject dot segments và đường dẫn đã normalize không nhất quán. |
-| `//` hoặc dấu slash cuối | Một số router gộp slash hay tự redirect | Chọn một route representation, reject hoặc chuyển hướng trước signing với contract rõ. |
-| `+` / `%20` trong path | Dấu cộng **không** mặc định có nghĩa space trong path như form query | Percent-encode space và plus theo quy tắc từng segment; không dùng form encoder cho path. |
-| Byte UTF-8 không hợp lệ | Decoder có thể thay bằng ký tự `U+FFFD`, tạo nhiều input thành cùng text | Dùng decoder strict, reject byte invalid/malformed. |
-| Unicode bidi control/confusable | Ký tự hiển thị gây hiểu nhầm định danh, log hoặc quyền truy cập | Chính sách identifier riêng; NFC không ngăn homograph, phải kiểm tra quyền trên resource ID chuẩn. |
+| `caf%C3%A9` / `cafe%CC%81` | NFC/NFD differ in bytes; a router might normalize one-sidedly | Pick fixed NFC and reject noncanonical raw segments. |
+| `%C3%A9` / `%c3%a9` | Different escape text decoding to identical bytes | Mandate uppercase A–F; reject noncanonical escapes. |
+| `A` / `%41` | Unreserved encoded vs. literal | Forbid percent-encoding unreserved chars in sample contract. |
+| `/a/b` / `/a%2Fb` | Encoded slash may be decoded by a hop into a segment delimiter | Reject encoded slashes in segment IDs, or define strict routing protocol. |
+| `%5C` | Backslash may be treated as a delimiter by some stacks | Reject in identifier segments unless needed. |
+| `%252F` | Double encoding of `%2F`; two decodes yield `/` | Forbid literal percent in segment IDs per sample policy; never double-decode. |
+| `/a/./b`, `/a/../b` | Dot segments may be collapsed differently by proxies/URI libraries | Reject dot segments and inconsistently normalized paths. |
+| `//` or trailing slash | Some routers collapse slashes or auto-redirect | Choose one route representation; reject or resolve before signing per contract. |
+| `+` / `%20` in path | Plus does **not** mean space in paths as in form queries | Percent-encode spaces and pluses per segment rules; avoid form encoders for paths. |
+| Invalid UTF-8 bytes | Decoders may substitute `U+FFFD`, collapsing distinct inputs into same text | Use strict decoder; reject invalid/malformed bytes. |
+| Unicode bidi controls / confusables | Display characters deceive readers of logs or access controls | Dedicated identifier policy; NFC does not stop homographs; authorize on canonical resource ID. |
 
-**Đặc biệt:** `%2F` là byte “/” được encode. Nếu signer nghĩ đó là dữ liệu *bên trong một segment* nhưng backend decode trước khi route, một path có thể đổi từ `/v1/files/a%2Fb` thành `/v1/files/a/b`. HMAC vẫn có thể hợp lệ đối với raw URI đã ký, nhưng **server có thể xử lý tài nguyên khác** nếu route trên dạng đã decode không khớp hợp đồng. Vì vậy phải phối hợp **ký và routing**, không chỉ tính hash.
+**Specifically:** `%2F` is an encoded "/" byte. If the signer intends it as data *inside one segment* while the backend decodes before routing, `/v1/files/a%2Fb` can turn into `/v1/files/a/b`. HMAC can still match the signed raw URI, yet **the server may act on a different resource** if post-decode routing diverges from the contract. Signing and routing must therefore be coordinated, not just hashed.
 
-**Path traversal:** Chuỗi `..` và các dạng percent-encoded/double-encoded có thể được một tầng xử lý coi là di chuyển lên thư mục cha. Không nên dùng path URL chưa được kiểm soát để trực tiếp ghép thành đường dẫn filesystem. HMAC bảo vệ input đã ký, **không biến một input nguy hiểm thành an toàn** nếu client có key và gửi traversal hợp lệ theo chữ ký.
+**Path traversal:** `..` sequences and percent-encoded/double-encoded variants may be interpreted by a layer as moving up a directory. Never concatenate an unvalidated URL path directly onto a filesystem path. HMAC protects the integrity of signed inputs; it **cannot render a dangerous input safe** when a client holding a key sends a validly signed traversal.
 
-## 5. Hợp đồng canonical Unicode path cho API minh họa
+## 5. Canonical Unicode Path Contract for an Illustrative API
 
-API mẫu cho phép truy xuất/tạo thông tin profile bằng một **segment định danh Unicode** (để thực hành; ở hệ thống nhạy cảm, ID ASCII bất biến thường dễ quản lý hơn tên hiển thị).
+Our sample API reads/creates profile data using a **Unicode identifier segment** (for learning; in high-security systems, immutable ASCII IDs are generally easier to manage than display names).
 
-Hợp đồng **HMAC-UNICODE-PATH-V1** định nghĩa:
+The **HMAC-UNICODE-PATH-V1** contract defines:
 
-| Quy tắc | Giá trị của bài |
+| Rule | Lesson value |
 | --- | --- |
-| HTTP method | `POST` chữ hoa chính xác. |
-| Path prefix | `/v1/profiles/`, không có slash cuối sau ID. |
-| Unicode identifier | Normalize **NFC** tại signer, rồi encode UTF-8 strict. |
-| Percent encoding | ASCII unreserved `A–Z a–z 0–9 - . _ ~` giữ nguyên; các byte còn lại dùng `%HH` hex **chữ hoa**. |
-| Identifier không hợp lệ | Segment rỗng, `.`, `..`, slash, backslash, dấu phần trăm dữ liệu, `?`, `#`, control/format code point theo chính sách ví dụ. |
-| Raw query | Chỉ `?include=orders`; không reorder/decode/re-encode. |
+| HTTP method | Exact uppercase `POST`. |
+| Path prefix | `/v1/profiles/`, no trailing slash after ID. |
+| Unicode identifier | Normalize **NFC** at signer, then strict UTF-8 encode. |
+| Percent encoding | Keep unreserved ASCII `A–Z a–z 0–9 - . _ ~` literal; encode remaining bytes as `%HH` **uppercase** hex. |
+| Invalid identifiers | Empty segments, `.`, `..`, slashes, backslashes, literal percent signs, `?`, `#`, control/format code points per sample policy. |
+| Raw query | Strictly `?include=orders`; never reorder/decode/re-encode. |
 | Signed headers | Client ID, key ID, timestamp, nonce, Content-Type. |
-| Body | SHA-256 trên **byte[] UTF-8 thực gửi**; digest 64 hex chữ thường. |
-| Audience | `profiles-api` từ cấu hình verifier, không từ forwarded header tùy ý. |
-| HMAC | `HmacSHA256` với shared secret, tag đầy đủ 32 byte, Base64 chuẩn có padding. |
-| Canonical format | Các dòng nối bằng **LF byte 0A**, không có LF cuối, mã hóa UTF-8. |
+| Body | SHA-256 over **transmitted UTF-8 `byte[]`**; 64 lowercase hex chars. |
+| Audience | `profiles-api` from verifier config, never from arbitrary forwarded headers. |
+| HMAC | `HmacSHA256` with shared secret, full 32-byte tag, padded standard Base64. |
+| Canonical format | Lines joined by **LF byte `0A`**, no trailing LF, UTF-8 encoded. |
 
-Ví dụ client nhận tên `cafe` + combining acute accent, normalize thành `café` NFC rồi tạo request target chính tắc:
+For instance, a client receiving `cafe` + combining acute accent normalizes to NFC `café` and builds the canonical request target:
 
 ~~~text
 /v1/profiles/caf%C3%A9?include=orders
@@ -184,7 +184,7 @@ content-type:application/json
 x-content-sha256:<64-lowercase-hex-characters>
 ~~~
 
-Các giá trị trong dấu `<...>` là placeholder. Khi ký request thật, các dòng chứa **giá trị cụ thể** đã kiểm tra. Các phép tính:
+Values inside `<...>` are placeholders. When signing a real request, lines hold the **concrete validated values**. Operations:
 
 ~~~text
 identifierNFC = NormalizeNFC(identifierUnicode)
@@ -195,15 +195,15 @@ canonical     = JoinWithLF(contractVersion, method, rawTarget, signedFields...)
 signature     = Base64(HMAC_SHA256(sharedSecret, UTF8(canonical)))
 ~~~
 
-**Không có bước server tự “sửa” raw target trước khi xác minh.** Verifier cần **parse nghiêm ngặt** raw target, xác nhận nó đã đúng canonical form, sau đó dùng **chính raw target đã chấp nhận** để dựng canonical HMAC. Router phải xử lý theo cùng phân đoạn/giá trị resource đã được kiểm tra. Nếu raw target không đúng quy tắc, **reject** thay vì tính HMAC trên URI đã normalize rồi route trên URI ban đầu.
+**The server never "auto-fixes" the raw target before verification.** The verifier must **strictly parse** the raw target, confirm it is already in canonical form, and then use **that exact accepted raw target** to construct the canonical HMAC. The router must process the same validated segment/resource value. If the raw target violates the rules, **reject** rather than computing HMAC on a normalized URI and routing on the original URI.
 
-### 5.1. Nếu hợp đồng muốn ký raw URI mà không normalize NFC
+### 5.1. What If a Contract Wants Raw URI Signing Without NFC Normalization?
 
-Đó cũng là một thiết kế có thể dùng, nhưng signer và verifier phải thống nhất rằng `caf%C3%A9` và `cafe%CC%81` là **hai dãy byte khác nhau** và ứng dụng không được route hai biểu diễn vào các tài nguyên khác nhau theo cách làm sai lệch authorization. Chọn NFC trong bài là **một quyết định thiết kế được ghi rõ**, không phải bước mọi verifier HMAC được phép thực hiện tùy tiện.
+That is also a viable design, provided signer and verifier agree that `caf%C3%A9` and `cafe%CC%81` are **two different byte sequences** and the application never routes both representations to conflicting resources in a way that skews authorization. Picking NFC here is a **documented design choice**, not an operation any HMAC verifier may perform unilaterally.
 
-### 5.2. Phân biệt path và query
+### 5.2. Distinguishing Path and Query
 
-`?` bắt đầu query, không thuộc path. Ví dụ:
+`?` starts the query and does not belong to the path. Example:
 
 ~~~text
 /v1/profiles/caf%C3%A9?include=orders
@@ -212,19 +212,19 @@ raw path  = /v1/profiles/caf%C3%A9
 raw query = include=orders
 ~~~
 
-Nếu backend dùng query để quyết định thông tin trả về hoặc thao tác, phải ký cả query. Không được chỉ ký path rồi để proxy tự đổi `include=orders` thành tham số có quyền cao hơn. Query có các quy tắc escaping/duplicate riêng; không được áp dụng mù quáng quy tắc path segment cho `application/x-www-form-urlencoded`, nhất là dấu `+`, `%20` và tham số trùng.
+If the backend uses the query to determine returned data or operations, the query must also be signed. Never sign only the path and let a proxy swap `include=orders` for a higher-privilege parameter. Queries have distinct escaping/duplicate rules; never blindly apply path-segment rules to `application/x-www-form-urlencoded`, especially regarding `+`, `%20`, and repeated parameters.
 
-## 6. Java 17: Unicode path encoder và verifier nghiêm ngặt
+## 6. Java 17: Unicode Path Encoder and Strict Verifier
 
-Ví dụ sau cho phép client nhận một tên Unicode, chuẩn hóa NFC, tạo **path segment dạng ASCII percent-encoded**, đưa raw target vào canonical HMAC và mô phỏng verifier trên request thực nhận. Code sử dụng:
+The example below lets a client take a Unicode name, NFC-normalize it, produce an **ASCII percent-encoded path segment**, include the raw target in canonical HMAC, and simulate a verifier on the received request. The code uses:
 
-- `Normalizer.Form.NFC` để xử lý các dạng Unicode tương đương.
-- `CharsetEncoder`/`CharsetDecoder` có `CodingErrorAction.REPORT` để từ chối Unicode/UTF-8 lỗi thay vì âm thầm thay byte.
-- `URI.getRawPath()` và `URI.getRawQuery()` để lấy biểu diễn encoded; **không** dùng `getPath()` cho hợp đồng ký raw URI.
-- `MessageDigest` cho SHA-256 body, `Mac` cho HMAC-SHA256 và `MessageDigest.isEqual` để so sánh tag.
-- `SecureRandom` sinh nonce 16 byte; `Clock` giúp test thời gian cố định.
+- `Normalizer.Form.NFC` to unify canonically equivalent Unicode forms.
+- `CharsetEncoder`/`CharsetDecoder` with `CodingErrorAction.REPORT` to reject malformed Unicode/UTF-8 instead of silently substituting bytes.
+- `URI.getRawPath()` and `URI.getRawQuery()` to obtain encoded representations; **never** `getPath()` for raw-URI contracts.
+- `MessageDigest` for body SHA-256, `Mac` for HMAC-SHA256, and `MessageDigest.isEqual` for tag comparison.
+- `SecureRandom` for 16-byte nonces; `Clock` for fixed-time testing.
 
-Code **không gửi request ra mạng** và sử dụng secret test sinh ngay trong chương trình. Một verifier production cần parser HTTP/gateway thực tế, key store, nonce store nguyên tử có TTL và authorization riêng.
+The code **makes no network calls** and uses a test secret generated inside the program. A production verifier needs a real HTTP/gateway parser, key store, shared atomic nonce store with TTL, and separate authorization.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -264,7 +264,7 @@ public final class UnicodePathHmacExample {
         String signature, byte[] body
     ) {}
 
-    // Demo trong một JVM: không có TTL và không dùng chung giữa replica.
+    // Single-JVM demo: no TTL and not shared across replicas.
     static final class DemoNonceStore {
         private final Set<String> seen = ConcurrentHashMap.newKeySet();
 
@@ -282,16 +282,16 @@ public final class UnicodePathHmacExample {
 
     static void validateIdentifier(String text) {
         if (text.isEmpty() || text.equals(".") || text.equals("..")) {
-            throw new IllegalArgumentException("ID rỗng hoặc dot segment");
+            throw new IllegalArgumentException("Empty ID or dot segment");
         }
-        // Chính sách dành riêng cho ID của endpoint minh họa.
+        // Policy specific to the illustrative endpoint's IDs.
         for (int cp : text.codePoints().toArray()) {
             if (cp == '/' || cp == '\\' || cp == '%' ||
                 cp == '?' || cp == '#' ||
                 Character.isISOControl(cp) ||
                 Character.getType(cp) == Character.FORMAT) {
                 throw new IllegalArgumentException(
-                    "Ký tự không được phép trong profile ID"
+                    "Disallowed character in profile ID"
                 );
             }
         }
@@ -330,7 +330,7 @@ public final class UnicodePathHmacExample {
     static String decodeCanonicalSegment(String raw)
             throws CharacterCodingException {
         if (raw == null || raw.isEmpty() || raw.length() > 256) {
-            throw new IllegalArgumentException("Segment rỗng/quá dài");
+            throw new IllegalArgumentException("Empty or oversized segment");
         }
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         for (int i = 0; i < raw.length(); i++) {
@@ -340,7 +340,7 @@ public final class UnicodePathHmacExample {
                     !upperHex(raw.charAt(i + 1)) ||
                     !upperHex(raw.charAt(i + 2))) {
                     throw new IllegalArgumentException(
-                        "Percent escape không canonical"
+                        "Noncanonical percent escape"
                     );
                 }
                 int hi = Character.digit(raw.charAt(i + 1), 16);
@@ -351,7 +351,7 @@ public final class UnicodePathHmacExample {
                 bytes.write((byte) ch);
             } else {
                 throw new IllegalArgumentException(
-                    "Raw segment chứa byte/ký tự không hợp đồng"
+                    "Raw segment contains out-of-contract byte/character"
                 );
             }
         }
@@ -366,7 +366,7 @@ public final class UnicodePathHmacExample {
         if (!Normalizer.isNormalized(decoded, Normalizer.Form.NFC) ||
             !raw.equals(encodeSegmentNfc(decoded))) {
             throw new IllegalArgumentException(
-                "Path phải ở dạng NFC + percent encoding canonical"
+                "Path must be NFC + canonical percent encoding"
             );
         }
         return decoded;
@@ -393,7 +393,7 @@ public final class UnicodePathHmacExample {
     static String sha256Hex(byte[] body)
             throws GeneralSecurityException {
         byte[] digest = MessageDigest.getInstance("SHA-256").digest(body);
-        return HexFormat.of().formatHex(digest); // hex chữ thường
+        return HexFormat.of().formatHex(digest); // lowercase hex
     }
 
     static byte[] hmac(byte[] key, String canonical)
@@ -412,12 +412,12 @@ public final class UnicodePathHmacExample {
             !timestamp.matches("[1-9][0-9]{0,18}") ||
             nonce == null || !nonce.matches("[0-9a-f]{32}") ||
             bodyHash == null || !bodyHash.matches("[0-9a-f]{64}")) {
-            throw new IllegalArgumentException("Canonical request sai format");
+            throw new IllegalArgumentException("Malformed canonical request");
         }
         return String.join("\n",
             "HMAC-UNICODE-PATH-V1",
             method,
-            rawTarget,  // Giữ đúng raw bytes/ASCII representation đã kiểm tra.
+            rawTarget,  // Preserve exact validated raw bytes/ASCII form.
             "audience:profiles-api",
             "x-client-id:" + clientId,
             "x-key-id:" + keyId,
@@ -430,7 +430,7 @@ public final class UnicodePathHmacExample {
 
     static SignedRequest sign(byte[] key, Clock clientClock)
             throws Exception {
-        // Input có 'e' và combining acute accent (NFD-like).
+        // Input has 'e' and combining acute accent (NFD-like).
         String profileName = "cafe\u0301";
         String encodedId = encodeSegmentNfc(profileName); // caf%C3%A9
         String rawTarget = PREFIX + encodedId + "?" + QUERY;
@@ -506,20 +506,20 @@ public final class UnicodePathHmacExample {
         if (!MessageDigest.isEqual(expectedTag, suppliedTag)) {
             return false;
         }
-        // Chỉ claim sau HMAC; production dùng atomic store chung có TTL.
+        // Claim only after HMAC; production uses shared atomic store with TTL.
         return replayStore.claim(request.clientId(), request.nonce());
     }
 
     public static void main(String[] args) throws Exception {
         byte[] secret = new byte[32];
-        RANDOM.nextBytes(secret); // Key demo, không dùng cho production.
+        RANDOM.nextBytes(secret); // Demo key, do not use in production.
         Clock fixed = Clock.fixed(
             Instant.parse("2026-11-28T02:00:00Z"), ZoneOffset.UTC
         );
         SignedRequest request = sign(secret, fixed);
         String expectedTarget = "/v1/profiles/caf%C3%A9?include=orders";
         if (!expectedTarget.equals(request.rawTarget())) {
-            throw new AssertionError("NFC percent-encode sai");
+            throw new AssertionError("NFC percent-encode mismatch");
         }
 
         URI uri = URI.create(
@@ -527,7 +527,7 @@ public final class UnicodePathHmacExample {
         );
         String fromUri = uri.getRawPath() + "?" + uri.getRawQuery();
         if (!request.rawTarget().equals(fromUri)) {
-            throw new AssertionError("Raw URI ở client không trùng");
+            throw new AssertionError("Client raw URI mismatch");
         }
         HttpRequest httpRequest = HttpRequest.newBuilder(uri)
             .header("Content-Type", CONTENT_TYPE)
@@ -541,12 +541,12 @@ public final class UnicodePathHmacExample {
             .build();
 
         if (!verify(request, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Request chuẩn phải hợp lệ");
+            throw new AssertionError("Valid request must verify");
         }
         DemoNonceStore replay = new DemoNonceStore();
         if (!verify(request, secret, fixed, replay) ||
             verify(request, secret, fixed, replay)) {
-            throw new AssertionError("Replay phải bị từ chối");
+            throw new AssertionError("Replay must be rejected");
         }
 
         SignedRequest lowercaseEscapes = new SignedRequest(
@@ -557,7 +557,7 @@ public final class UnicodePathHmacExample {
             request.bodyHash(), request.signature(), request.body()
         );
         if (verify(lowercaseEscapes, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("Percent escape chữ thường phải bị từ chối");
+            throw new AssertionError("Lowercase percent escapes must be rejected");
         }
         SignedRequest nfdPath = new SignedRequest(
             request.method(),
@@ -567,12 +567,12 @@ public final class UnicodePathHmacExample {
             request.bodyHash(), request.signature(), request.body()
         );
         if (verify(nfdPath, secret, fixed, new DemoNonceStore())) {
-            throw new AssertionError("NFD path phải bị từ chối theo contract");
+            throw new AssertionError("NFD path must be rejected per contract");
         }
 
         if (canonicalTarget("/v1/profiles/a%2Fb?include=orders") ||
             canonicalTarget("/v1/profiles/a%252Fb?include=orders")) {
-            throw new AssertionError("Encoded/double-encoded slash phải bị chặn");
+            throw new AssertionError("Encoded/double-encoded slashes must be blocked");
         }
         System.out.println("PASS: " + httpRequest.method()
             + " " + request.rawTarget() + ", HMAC, replay, Unicode");
@@ -580,25 +580,25 @@ public final class UnicodePathHmacExample {
 }
 ~~~
 
-### 6.1. Vì sao đoạn mã cố tình tách encoder và decoder?
+### 6.1. Why Does the Code Deliberately Separate Encoder and Decoder?
 
-**Client** làm việc với Unicode text từ ứng dụng, normalize **NFC** rồi encode ra một segment trên URI. **Verifier** làm việc với **raw URI có thật** sau khi HTTP stack nhận request: nó decode UTF-8 bằng chế độ **REPORT**, reject input không hợp lệ, kiểm tra NFC và **encode lại chỉ để so sánh** với raw segment. Nếu raw input không có đúng một biểu diễn canonical, nó bị từ chối.
+**The client** works with application Unicode text, normalizes to **NFC**, and encodes a URI segment. **The verifier** works with **the actual raw URI** received from the HTTP stack: it decodes UTF-8 in **REPORT** mode, rejects invalid input, checks NFC, and **re-encodes strictly to compare** against the raw segment. If the raw input lacks the single canonical representation, it is rejected.
 
-Quan trọng là verifier **không dùng giá trị encode lại thay thế raw URI rồi âm thầm chấp nhận**. Nó chỉ xác minh tính canonical của raw URI, sau đó dùng **chính raw target ban đầu đã kiểm tra** để tính HMAC. Như vậy một proxy đổi `%C3%A9` thành `%c3%a9` hoặc đổi NFC thành NFD sẽ gây từ chối theo hợp đồng, kể cả hai cách biểu diễn có thể tương đương sau decode.
+Crucially, the verifier **never substitutes the re-encoded value for the raw URI and silently accepts it**. It merely validates canonicality, then uses **the exact verified original raw target** to compute HMAC. Thus a proxy altering `%C3%A9` to `%c3%a9` or NFC to NFD triggers contract rejection, even when both representations decode equivalently.
 
-### 6.2. Giới hạn cố ý của ví dụ
+### 6.2. Intentional Limitations of the Example
 
-- `SignedRequest` mô phỏng dữ liệu server nhận, **không phải HTTP parser bảo mật**. Trong hệ thống thật phải lấy method, request target, signed headers và body từ thành phần server/gateway **đáng tin**, chặn header trùng, request smuggling và path ambiguity trước khi verify.
-- `canonicalTarget` chỉ hỗ trợ một route với **một segment** và query cố định. Một router thực cần chính sách riêng cho mọi route/segment; không thể dùng hàm này như thư viện URL parser đầy đủ.
-- Decoder minh họa giới hạn **256 ký tự raw segment** trước khi cấp phát và decode; ứng dụng thật còn phải giới hạn **toàn bộ URI, header và body** ngay tại ingress theo ngân sách tài nguyên của hệ thống.
-- `validateIdentifier` cố tình cấm control/format code point, encoded slash, percent và một số ký tự dành riêng để bảo vệ **identifier** của endpoint minh họa. Đây **không phải** tập ký tự bắt buộc cho mọi Unicode path; những ứng dụng đa ngôn ngữ cần policy phù hợp với dữ liệu thực tế.
-- `DemoNonceStore` chỉ có tính nguyên tử trong một JVM, không TTL, không chia sẻ giữa các replica. Production cần shared atomic nonce store với expiry phù hợp timestamp window.
-- `CLIENT_ID`/`KEY_ID` được cố định để ví dụ rõ. Production tra secret từ key store theo đúng client ID/key ID và kiểm tra key active, algorithm, audience, thời hạn/rotation.
-- Chương trình chỉ tạo `HttpRequest` để minh họa; không gửi thực sự qua proxy. Cần integration test để bảo đảm byte/request target được HTTP client phát ra phù hợp với giá trị `getRawPath()` đã ký.
+- `SignedRequest` simulates server-received data; it **is not a secure HTTP parser**. Production systems must obtain method, request target, signed headers, and body from a **trusted** server/gateway component, blocking duplicate headers, request smuggling, and path ambiguity before verifying.
+- `canonicalTarget` supports only a single route with **one segment** and a fixed query. A real router needs explicit policies per route/segment; this helper cannot serve as a general URL parser library.
+- The demo decoder caps raw segments at **256 characters** prior to allocation and decoding; real applications must also bound **the full URI, headers, and body** at ingress within system resource budgets.
+- `validateIdentifier` intentionally forbids control/format code points, encoded slashes, percent signs, and certain reserved characters to protect the sample endpoint's **identifiers**. This is **not** a mandatory character set for all Unicode paths; multilingual applications need policies fitted to real data.
+- `DemoNonceStore` is atomic only within a single JVM, lacks TTL, and is unshared across replicas. Production needs a shared atomic nonce store with expiry aligned to the timestamp window.
+- `CLIENT_ID`/`KEY_ID` are hardcoded for clarity. Production looks up secrets from a key store by client ID/key ID and validates active status, algorithm, audience, and expiry/rotation.
+- The program constructs `HttpRequest` solely for demonstration without sending over the wire. Integration tests are needed to confirm the bytes/request target emitted by the HTTP client match the signed `getRawPath()`.
 
-## 7. Java URI: getRawPath khác getPath như thế nào?
+## 7. Java `URI`: How `getRawPath` Differs from `getPath`
 
-Với URI tạo từ:
+Given a URI built from:
 
 ~~~java
 URI uri = URI.create(
@@ -609,158 +609,158 @@ System.out.println(uri.getPath());     // /v1/profiles/café
 System.out.println(uri.getRawQuery()); // include=orders
 ~~~
 
-`getRawPath()` giữ representation percent-encoded, còn `getPath()` trả path đã decode. Với hợp đồng **ký raw request target**, ký `getPath()` là sai dãy byte: chữ `é` có byte UTF-8 `C3 A9`, trong khi URI gửi `%C3%A9` dưới dạng ASCII `25 43 33 25 41 39`.
+`getRawPath()` preserves the percent-encoded representation, whereas `getPath()` returns the decoded path. Under a contract **signing the raw request target**, signing `getPath()` produces the wrong byte sequence: `é` has UTF-8 bytes `C3 A9`, while the URI sends `%C3%A9` as ASCII `25 43 33 25 41 39`.
 
-Trường hợp ngược lại cũng đáng chú ý:
+The reverse case is also worth noting:
 
 ~~~java
 URI uri = URI.create("https://api.example.test/v1/profiles/cafe%CC%81");
 System.out.println(uri.getRawPath()); // /v1/profiles/cafe%CC%81
-System.out.println(uri.getPath());    // có ký tự combining accent
+System.out.println(uri.getPath());    // contains combining accent character
 ~~~
 
-Nếu server đọc decoded path rồi normalize NFC, nó có thể thu được một chuỗi **trông giống** biểu diễn đầu tiên và đánh mất bằng chứng rằng trên dây đã có NFD. Nếu hợp đồng ký yêu cầu **raw URL**, phải capture raw target trước những phép biến đổi không thể đảo ngược này.
+If a server reads the decoded path and NFC-normalizes it, it may obtain a string **identical in appearance** to the first form and lose evidence that NFD appeared on the wire. When a signing contract requires the **raw URL**, capture the raw target before such irreversible transformations.
 
-### 7.1. Những lỗi thao tác URI trong Java
+### 7.1. Common Java URI Handling Mistakes
 
-| Cách làm | Vấn đề | Cách phù hợp |
+| Practice | Issue | Proper approach |
 | --- | --- | --- |
-| `uri.getPath()` để ký raw target | Path đã percent-decode | Dùng raw path/query được HTTP stack bảo toàn theo contract. |
-| `URLDecoder.decode(path, UTF_8)` | URLDecoder dành cho form-style encoding, có thể hiểu `+` thành space | Không dùng nó để tùy tiện chuẩn hóa path; chọn parser percent-encoding dành cho URI path. |
-| Xây URI từ thành phần đã percent-encode rồi lại dùng constructor encode component | Có thể biến `%` thành `%25` (double encode) | Chọn một điểm encode, kiểm tra raw target sau khi build. |
-| Gọi `uri.normalize()` mà không thống nhất hợp đồng | Có thể thay cấu trúc dot segments | Reject input mơ hồ hoặc normalize có kiểm soát **trước khi ký** với mapping giống router. |
-| Percent-decode bằng charset mặc định | Unicode sinh ra khác nhau giữa client/server | Dùng **UTF-8 strict**, xử lý invalid byte bằng reject. |
-| Re-serialize JSON/body rồi ký cùng URL | Có thể sửa body bytes dù URI đúng | Hash body bytes thực gửi, ràng buộc digest trong HMAC. |
+| `uri.getPath()` to sign raw target | Path is already percent-decoded | Use raw path/query preserved by the HTTP stack per contract. |
+| `URLDecoder.decode(path, UTF_8)` | `URLDecoder` is for form-style encoding and can treat `+` as space | Never use it to arbitrarily normalize paths; pick a URI-path percent decoder. |
+| Build URI from percent-encoded parts via constructor that re-encodes | Can turn `%` into `%25` (double encoding) | Pick a single encoding point; verify raw target after building. |
+| Call `uri.normalize()` without contract alignment | Can alter dot-segment structure | Reject ambiguous inputs or normalize controllably **before signing** matching router mapping. |
+| Percent-decode with default charset | Produces inconsistent Unicode across client/server | Use **strict UTF-8**, rejecting invalid bytes. |
+| Re-serialize JSON/body before signing alongside URL | Can alter body bytes even when URI is right | Hash the transmitted body bytes and bind the digest in HMAC. |
 
-### 7.2. Chọn ID bất biến hay tên Unicode trong path?
+### 7.2. Choosing Immutable IDs vs. Unicode Names in Paths
 
-Nếu endpoint quyết định quyền theo resource, nên cân nhắc dùng **opaque resource ID** bất biến (ví dụ UUID/ULID đã kiểm tra format) thay vì tên người/tên tài liệu có thể đổi, có bí danh hoặc có ký tự nhìn giống nhau. Unicode path vẫn hợp lệ trong nhiều ứng dụng, nhưng **Unicode normalization không giải quyết homograph/confusable**: chữ Latin `a` và một ký tự trông gần giống từ bảng chữ khác có thể đại diện hai tài nguyên khác nhau.
+When an endpoint makes authorization decisions on a resource, consider using immutable **opaque resource IDs** (e.g., format-validated UUID/ULID) rather than mutable human/document names that may have aliases or lookalike characters. Unicode paths remain valid for many applications, yet **Unicode normalization does not prevent homographs/confusables**: a Latin `a` and a visually similar character from another script can designate two distinct resources.
 
-Vì vậy sau khi verify HMAC và parse identifier, hệ thống phải tra đúng **resource ID nội bộ** rồi kiểm tra **authorization**. Không xác định quyền chỉ bằng việc so sánh tên hiển thị nhìn giống nhau.
+Therefore, after verifying HMAC and parsing the identifier, look up the exact **internal resource ID** and enforce **authorization**. Never grant permissions solely by comparing visually similar display names.
 
-## 8. Proxy/gateway và ranh giới tin cậy của Unicode path
+## 8. Proxies/Gateways and Trust Boundaries for Unicode Paths
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant P as Proxy không tin cậy
-    participant G as Gateway đáng tin
+    participant P as Untrusted proxy
+    participant G as Trusted gateway
     participant V as HMAC verifier
     participant R as Router/backend
     C->>P: POST /v1/profiles/caf%C3%A9 + HMAC
-    P->>G: Chuyển tiếp; có thể sửa percent-encoding
-    G->>V: Raw target đã giữ đúng tại trust boundary
-    V->>V: Validate canonical Unicode path và HMAC
-    alt Raw target + HMAC hợp lệ, nonce mới
-        V->>R: Route theo path đã xác minh
-        R->>R: Kiểm tra authorization theo resource ID
-    else Path bị đổi hoặc biểu diễn mơ hồ
-        V-->>C: Từ chối request
+    P->>G: Forward; may alter percent-encoding
+    G->>V: Raw target faithfully preserved at trust boundary
+    V->>V: Validate canonical Unicode path and HMAC
+    alt Valid raw target + HMAC, fresh nonce
+        V->>R: Route by verified path
+        R->>R: Enforce authorization by resource ID
+    else Path altered or ambiguous representation
+        V-->>C: Reject request
     end
 ~~~
 
-Những phép biến đổi có thể làm mất sự nhất quán:
+Transformations that can break consistency:
 
-| Tình huống | Hậu quả | Thiết kế phòng vệ |
+| Scenario | Consequence | Defensive design |
 | --- | --- | --- |
-| Proxy đổi `%C3%A9` thành `%c3%a9` | Raw URI đổi, dù byte sau decode giống nhau | Hợp đồng kiểm tra percent escape chữ hoa; reject representation khác. |
-| Proxy đổi `caf%C3%A9` thành `cafe%CC%81` | NFC thành NFD, raw path khác | Reject path không NFC canonical theo contract bài này. |
-| Gateway decode `%2F` thành `/` trước verify | Một segment có thể thành hai segment | Từ chối encoded separator từ đầu, verify tại boundary giữ raw target. |
-| Gateway decode `%252F` nhiều lần | Double-encoding có thể qua bộ lọc ở hop trước | Không double-decode, reject percent như dữ liệu identifier theo policy mẫu. |
-| Gateway normalize dot segments/slashes | Router có thể xử lý route khác với URI được ký | Quy định một route representation; xác minh trước rewrite hoặc bảo vệ metadata gốc. |
-| HTTP/2 `:path` chuyển sang HTTP/1.1 request target | Proxy có thể decode/re-encode hoặc thay query | Test translation end-to-end, lấy source canonical ở một trust boundary rõ. |
-| Framework lấy decoded path nhưng verifier lấy raw path | Router/verifier có thể không cùng tài nguyên | Đồng bộ chính sách route trên dữ liệu đã được validate; từ chối input mơ hồ. |
-| Client thêm header `X-Original-URI` hoặc `X-Verified` giả | Backend có thể nhầm metadata proxy là đáng tin | Ingress xóa header do ngoài cung cấp; hop gateway→backend xác thực, không có bypass. |
+| Proxy turns `%C3%A9` into `%c3%a9` | Raw URI changes despite identical decoded bytes | Contract requires uppercase percent escapes; reject other representations. |
+| Proxy turns `caf%C3%A9` into `cafe%CC%81` | NFC becomes NFD; raw path differs | Reject non-NFC-canonical paths per this lesson's contract. |
+| Gateway decodes `%2F` to `/` before verify | One segment can split into two | Reject encoded separators upfront; verify at a boundary keeping raw target. |
+| Gateway decodes `%252F` repeatedly | Double-encoding can bypass upstream filters | Never double-decode; reject literal percent in identifiers per sample policy. |
+| Gateway normalizes dot segments/slashes | Router may hit a different route than signed URI | Define one route representation; verify pre-rewrite or protect original metadata. |
+| HTTP/2 `:path` translated to HTTP/1.1 request target | Proxy may decode/re-encode or alter query | Test translation end-to-end; source canonical form at a clear trust boundary. |
+| Framework reads decoded path while verifier uses raw path | Router and verifier may disagree on resource | Align routing policy on validated data; reject ambiguous input. |
+| Client injects fake `X-Original-URI` or `X-Verified` headers | Backend may mistake spoofed proxy metadata as trusted | Ingress strips external headers; gateway→backend hop is authenticated with no bypass. |
 
-**Chú ý:** HMAC không mã hóa nội dung và không ngăn proxy chặn request. Một proxy không biết key thường không thể **sửa signed URI rồi tạo HMAC đúng**, nhưng vẫn có thể **phát lại nguyên request đã ký** trong cửa sổ thời gian. Cần HTTPS tới điểm tin cậy phù hợp, timestamp/nonce, rate limit và monitoring.
+**Note:** HMAC does not encrypt traffic or stop proxies from intercepting requests. A proxy lacking the key cannot **alter a signed URI and produce a valid HMAC**, yet it can still **replay the exact signed request** inside the time window. HTTPS to an appropriate trusted endpoint, timestamps/nonces, rate limiting, and monitoring are required.
 
-Nếu một gateway đáng tin thực hiện rewrite để phù hợp kiến trúc nội bộ, có hai phương án rõ ràng:
+If a trusted gateway rewrites paths to fit internal architecture, two clean patterns exist:
 
-1. **Xác minh chữ ký tại ingress trước rewrite**, rồi chuyển identity đã xác minh và ngữ nghĩa tài nguyên đã được kiểm tra cho backend qua kênh nội bộ được xác thực; chặn mọi đường bypass verifier.
-2. **Backend xác minh HMAC** và gateway chuyển raw target gốc qua cơ chế metadata được **xác thực và không bị client giả mạo**, đồng thời bảo đảm router/back-end dùng cùng đối tượng được ký. Header `X-Original-URI` thông thường do client tự gửi **không** đủ làm bằng chứng.
+1. **Verify signatures at ingress before rewriting**, forwarding verified identity and checked resource semantics to the backend over an authenticated internal channel; block all paths bypassing the verifier.
+2. **Verify HMAC at the backend**, with the gateway passing the original raw target via an **authenticated metadata mechanism immune to client spoofing**, while ensuring router/backend operate on the exact signed target. A plain `X-Original-URI` header sent by a client is **not** sufficient proof.
 
-Không nên giải quyết lỗi chữ ký bằng cách **bỏ path khỏi canonical**, tự decode/re-encode cho đến khi tag khớp hoặc tin vào giá trị `X-Forwarded-*` chưa được kiểm soát.
+Never resolve signature errors by **dropping the path from the canonical request**, decoding/re-encoding until tags match, or trusting uncontrolled `X-Forwarded-*` values.
 
-## 9. Timestamp, nonce, key rotation và phân quyền
+## 9. Timestamp, Nonce, Key Rotation, and Authorization
 
-### 9.1. Unicode path được ký nhưng vẫn có replay
+### 9.1. Even a Signed Unicode Path Can Be Replayed
 
-Giả sử client đã ký:
+Suppose a client signs:
 
 ~~~text
 POST /v1/profiles/caf%C3%A9?include=orders
 timestamp=T, nonce=N, signature=HMAC(secret, canonical)
 ~~~
 
-Nếu proxy gửi lại chính request đó, **raw URI vẫn canonical** và **HMAC vẫn đúng**. Verifier phải:
+If a proxy resends that exact request, **the raw URI stays canonical** and **the HMAC still matches**. The verifier must:
 
-1. Kiểm tra timestamp đã ký trong cửa sổ freshness, ví dụ không quá cũ 300 giây và không vượt tương lai 60 giây theo chính sách riêng.
-2. Kiểm tra nonce đã ký có định dạng và độ ngẫu nhiên phù hợp khi sinh ở client (ví dụ 16 byte từ `SecureRandom`).
-3. Sau khi HMAC hợp lệ, **claim nonce nguyên tử** bằng store chia sẻ giữa replica, từ chối nonce trùng; TTL phải bao phủ **đến hết cửa sổ timestamp** cộng biên độ vận hành.
-4. Với request có side effect, dùng **idempotency key đã được ký** để tránh thao tác lặp khi client retry bằng timestamp/nonce mới.
+1. Validate the signed timestamp against a freshness window, e.g., at most 300 seconds old and 60 seconds in the future per policy.
+2. Validate the signed nonce's format and client generation entropy (e.g., 16 bytes from `SecureRandom`).
+3. After HMAC succeeds, **claim the nonce atomically** in a store shared across replicas, rejecting duplicates; TTL must cover **the full timestamp window** plus operational margin.
+4. For requests with side effects, use a **signed idempotency key** to prevent duplicate operations when clients retry with fresh timestamps/nonces.
 
-### 9.2. Key rotation và phạm vi tài nguyên
+### 9.2. Key Rotation and Resource Scope
 
-Client gửi key ID trong signed header để verifier chọn đúng shared secret. Verifier tra policy server theo **(client ID, key ID)**, kiểm tra key active, audience, thuật toán, thời hạn, allowed routes và giai đoạn rotation. Không chấp nhận key đã thu hồi chỉ vì timestamp vẫn hợp lệ. Key ID cần nằm trong canonical để proxy không tự đổi cách chọn key.
+The client includes the key ID in a signed header so the verifier selects the right shared secret. The verifier queries server policy by **(client ID, key ID)**, validating active status, audience, algorithm, expiration, permitted routes, and rotation phase. Never accept a revoked key simply because the timestamp is still fresh. The key ID must be inside the canonical request so proxies cannot alter key selection.
 
-Một secret chỉ dùng cho `profiles-api` không nên được phép sử dụng ở dịch vụ thanh toán, kể cả khi hai dịch vụ dùng cùng format path. Đưa **audience** vào canonical và xác minh theo service policy giúp giảm nguy cơ dùng lại chữ ký ở sai nơi.
+A secret scoped to `profiles-api` must never be accepted at a payments service, even if both services share identical path formatting. Placing **audience** in the canonical request and verifying against service policy mitigates cross-service signature replay.
 
-### 9.3. HMAC không phải authorization
+### 9.3. HMAC Is Not Authorization
 
-Một chữ ký hợp lệ trên `/v1/profiles/caf%C3%A9` chỉ xác thực **bên có khả năng sử dụng secret** và **các byte được ký**. Nó không tự chứng minh client có quyền chỉnh sửa hồ sơ đó. Backend vẫn phải kiểm tra identity, scope, tenant, resource ID và hành động `POST` có được phép hay không.
+A valid signature on `/v1/profiles/caf%C3%A9` authenticates only **the party holding the secret** and **the signed bytes**. It does not prove the client is permitted to modify that profile. The backend must still check whether the identity, scope, tenant, resource ID, and `POST` action are authorized.
 
-Đặc biệt với Unicode confusable, hai tên hiển thị có thể dễ gây nhầm lẫn cho người đọc log hoặc UI. Điều này cần kiểm soát ở **data model và authorization**, không thể giải quyết chỉ bằng NFC và HMAC.
+With Unicode confusables in particular, two display names can deceive human log reviewers or UIs. Control this in **the data model and authorization**, since NFC and HMAC alone cannot prevent lookalike attacks.
 
-## 10. Ma trận kiểm thử Unicode path
+## 10. Unicode Path Test Matrix
 
-Tạo integration test qua HTTP client, gateway và verifier; ghi lại thông tin an toàn như request ID, raw target đã kiểm tra, mã lỗi, nhưng **không log secret** hoặc body nhạy cảm. Mỗi ca độc lập dùng timestamp/nonce mới; riêng ca replay giữ nguyên nonce để test đúng mục tiêu.
+Build integration tests through HTTP client, gateway, and verifier; record safe diagnostics such as request ID, inspected raw target, and error code, while **never logging secrets** or sensitive bodies. Each independent case uses a fresh timestamp/nonce; only the replay case reuses a nonce intentionally.
 
-| Ca kiểm thử | Input/thao tác | Kết quả mong đợi |
+| Test case | Input / Action | Expected outcome |
 | --- | --- | --- |
-| NFC hợp lệ | `/v1/profiles/caf%C3%A9?include=orders` | HMAC có thể hợp lệ nếu key/body/headers khớp. |
-| Unicode text ở client | Tên dạng `cafe` + U+0301 | Encoder NFC tạo `caf%C3%A9` trước khi ký/gửi. |
-| NFD trên raw URI | `/v1/profiles/cafe%CC%81?include=orders` | Từ chối theo hợp đồng chỉ nhận NFC. |
-| Percent hex chữ thường | `caf%c3%a9` | Từ chối vì URI không theo percent encoding canonical. |
-| Encoded unreserved | `%63af%C3%A9` thay `caf%C3%A9` | Từ chối representation không canonical. |
-| Encoded slash | `/v1/profiles/a%2Fb?include=orders` | Reject segment có slash sau decode, không biến thành route khác. |
-| Double-encoded slash | `/v1/profiles/a%252Fb?include=orders` | Reject theo policy ID không cho ký tự phần trăm. |
-| Dot segments | `/v1/profiles/..`, `/v1/profiles/.` | Từ chối; không chấp nhận normalized route bất ngờ. |
-| Slash cuối/gộp slash | `/v1/profiles/caf%C3%A9/` hoặc `//` | Từ chối nếu không khớp route canonical. |
-| Raw Unicode chưa encode | `/v1/profiles/café` | Từ chối ở contract chỉ nhận raw ASCII percent-encoded. |
-| Byte UTF-8 lỗi | Escape bytes không thể decode strict | Từ chối, không thay ký tự bằng U+FFFD. |
-| Unicode bidi/confusable | Tên có bidi control hoặc ký tự nhìn giống | Bidi format bị policy ID ví dụ từ chối; confusable còn cần chính sách data model. |
-| Path hợp lệ nhưng query khác | `include=orders` bị đổi thành tham số khác | HMAC không khớp hoặc reject theo query policy. |
-| HTTP/2 → HTTP/1.1 | `:path` được gateway chuyển sang request target | Raw target hoặc metadata đáng tin phải giữ đúng hợp đồng ký. |
-| Proxy decode/normalize | Proxy đổi `%2F`, NFC/NFD hoặc dot segment | Không cho pass qua verifier nếu dữ liệu/route đã đổi. |
-| Body thay đổi | Giữ path, sửa JSON sau khi ký | Body SHA-256/HMAC sai. |
-| Header trùng | Hai `Host`/`:authority` hoặc hai `X-Signature` mơ hồ | Từ chối tại trusted parser, không để các hop hiểu khác nhau. |
-| Replay tuần tự/đồng thời | Gửi lại cùng raw path, timestamp và nonce | Claim nonce nguyên tử chỉ cho phép một request được chấp nhận. |
-| Key rotation | Dùng key active/overlap/revoked | Chỉ key theo policy đúng audience và hiệu lực mới được xét HMAC. |
-| Thiếu quyền | HMAC đúng trên path tài nguyên tenant khác | Authentication PASS, authorization DENY. |
+| Valid NFC | `/v1/profiles/caf%C3%A9?include=orders` | HMAC passes if key/body/headers match. |
+| Unicode text at client | Name `cafe` + U+0301 | NFC encoder emits `caf%C3%A9` before signing/sending. |
+| NFD on raw URI | `/v1/profiles/cafe%CC%81?include=orders` | Rejected under NFC-only contract. |
+| Lowercase percent hex | `caf%c3%a9` | Rejected as noncanonical percent encoding. |
+| Encoded unreserved | `%63af%C3%A9` instead of `caf%C3%A9` | Rejected as noncanonical representation. |
+| Encoded slash | `/v1/profiles/a%2Fb?include=orders` | Reject segment decoding to slash; do not route elsewhere. |
+| Double-encoded slash | `/v1/profiles/a%252Fb?include=orders` | Reject under ID policy forbidding `%`. |
+| Dot segments | `/v1/profiles/..`, `/v1/profiles/.` | Rejected; no unexpected normalized routing. |
+| Trailing / merged slash | `/v1/profiles/caf%C3%A9/` or `//` | Rejected if not matching canonical route. |
+| Raw unencoded Unicode | `/v1/profiles/café` | Rejected under ASCII-percent-encoded-only contract. |
+| Malformed UTF-8 bytes | Escaped bytes failing strict decode | Rejected; do not substitute U+FFFD. |
+| Unicode bidi / confusable | Name with bidi controls or lookalikes | Bidi format rejected by sample ID policy; confusables need data-model controls. |
+| Valid path, altered query | `include=orders` swapped for another param | HMAC mismatch or rejected by query policy. |
+| HTTP/2 → HTTP/1.1 | `:path` translated by gateway to request target | Raw target or trusted metadata preserves contract. |
+| Proxy decodes/normalizes | Proxy changes `%2F`, NFC/NFD, or dot segment | Blocked from passing verifier if data/route changed. |
+| Altered body | Keep path, modify JSON after signing | Body SHA-256 / HMAC fails. |
+| Duplicate headers | Ambiguous duplicate `Host`/`:authority` or `X-Signature` | Rejected at trusted parser; hops cannot disagree. |
+| Sequential/concurrent replay | Resend identical raw path, timestamp, and nonce | Atomic nonce claim allows at most one request. |
+| Key rotation | Test active/overlapping/revoked keys | Only keys permitted for audience and active status verify HMAC. |
+| Missing permission | Valid HMAC targeting another tenant's resource | Authentication PASS, authorization DENY. |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `café` dạng NFC và chuỗi `cafe` + combining acute accent có thể nhìn giống nhưng cho percent-encoded URI khác nhau?
-2. `URI.getRawPath()` và `URI.getPath()` khác nhau thế nào, và phải dùng giá trị nào khi contract ký raw request target?
-3. Vì sao `%2F` và `%252F` có thể làm verifier và router hiểu khác tài nguyên dù HMAC vẫn tính đúng trên dãy byte đã ký?
-4. Nếu proxy đổi `%C3%A9` thành `%c3%a9`, hệ thống dùng hợp đồng mẫu sẽ chấp nhận hay từ chối? Vì sao?
-5. NFC có ngăn được toàn bộ Unicode homograph/confusable không? Cần kiểm tra gì sau khi giải mã path?
-6. HMAC trên Unicode path đã đúng thì có cần timestamp, nonce và idempotency key nữa không?
-7. Nếu request đã ký trỏ tới một hồ sơ ngoài tenant được cấp quyền, cơ chế nào quyết định kết quả?
+1. Why can NFC `café` and `cafe` + combining acute accent look alike yet produce different percent-encoded URIs?
+2. How do `URI.getRawPath()` and `URI.getPath()` differ, and which must be used under a raw-request-target contract?
+3. Why can `%2F` and `%252F` cause verifier and router to see different resources even when HMAC verifies over the signed byte sequence?
+4. If a proxy turns `%C3%A9` into `%c3%a9`, will a system using the sample contract accept or reject it? Why?
+5. Does NFC prevent all Unicode homographs/confusables? What must be checked after decoding the path?
+6. Once an HMAC over a Unicode path is valid, are timestamps, nonces, and idempotency keys still needed?
+7. If a signed request targets a profile outside the authorized tenant, which mechanism determines the outcome?
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] Định nghĩa rõ path source: HTTP/1.1 request target hoặc HTTP/2/3 `:path` tại **trust boundary** đáng tin.
-- [ ] Chọn rõ **raw-byte contract** hay **canonical Unicode contract**; không trộn các quy tắc và không normalize ngầm khi verifier tính HMAC.
-- [ ] Với contract Unicode canonical: quy định NFC/NFD, UTF-8 strict, percent-encoding, hex case, unreserved, route segments và query riêng biệt.
-- [ ] Từ chối percent encoding mơ hồ, encoded separator, double encoding, dot segments, malformed UTF-8 và path có nhiều cách hiểu giữa proxy/router.
-- [ ] Signer xây URI từ byte/text đã normalize một lần; xác nhận raw target thực sự gửi giống target được ký.
-- [ ] Verifier kiểm tra raw target canonical rồi mới dùng chính raw target đó dựng canonical request; không tin metadata `X-Original-URI` do ngoài tự khai báo.
-- [ ] Ký method, raw path/query, signed headers, body bytes/hash và audience theo hợp đồng; timestamp/nonce nằm trong phần được HMAC bảo vệ.
-- [ ] Thống nhất thứ tự field, LF, UTF-8, SHA-256 body digest, HMAC-SHA256 và cách encode signature.
-- [ ] Kiểm thử HTTP/1.1 ↔ HTTP/2, reverse proxy, gateway rewrite, redirect, percent decode và Unicode normalization trên stack thực.
-- [ ] Khóa bí mật từ key manager theo client ID/key ID; kiểm tra key rotation, thu hồi, audience và route scope.
-- [ ] Server kiểm tra freshness, nonce store nguyên tử/TTL, idempotency cho side effect, HTTPS và giới hạn request.
-- [ ] Sau khi xác thực, route tới resource ID đã kiểm tra và thực thi **authorization theo tenant/action/resource**; không dùng tên hiển thị Unicode làm bằng chứng quyền.
+- [ ] Clearly define the path source: HTTP/1.1 request target or HTTP/2/3 `:path` at a trusted **trust boundary**.
+- [ ] Explicitly pick a **raw-byte contract** or **canonical Unicode contract**; never mix rules or silently normalize during verifier HMAC checks.
+- [ ] For canonical Unicode contracts: specify NFC/NFD, strict UTF-8, percent-encoding, hex casing, unreserved chars, route segments, and separate query handling.
+- [ ] Reject ambiguous percent encodings, encoded separators, double encoding, dot segments, malformed UTF-8, and paths open to proxy/router disagreement.
+- [ ] Signer constructs the URI from once-normalized bytes/text; confirm the actually transmitted raw target matches what was signed.
+- [ ] Verifier validates the canonical raw target before using that exact raw target to build the canonical request; never trust external `X-Original-URI` metadata.
+- [ ] Sign method, raw path/query, signed headers, body bytes/hash, and audience per contract; include timestamp/nonce inside HMAC protection.
+- [ ] Align field order, LF delimiters, UTF-8 encoding, SHA-256 body digest, HMAC-SHA256, and signature encoding.
+- [ ] Test HTTP/1.1 ↔ HTTP/2, reverse proxies, gateway rewrites, redirects, percent-decoding, and Unicode normalization across the real stack.
+- [ ] Fetch secrets from a key manager by client ID/key ID; enforce key rotation, revocation, audience, and route scope.
+- [ ] Server checks freshness, atomic/TTL nonce store, idempotency for side effects, HTTPS, and request limits.
+- [ ] After authentication, route to the validated resource ID and enforce **authorization by tenant/action/resource**; never treat Unicode display names as proof of permission.
 
-**Ghi nhớ:** **Unicode path chỉ an toàn trong HMAC request authentication khi signer, verifier và router thống nhất tuyệt đối về byte và ngữ nghĩa tài nguyên.** NFC, UTF-8 và percent-encoding là những lựa chọn cần ghi rõ trong hợp đồng; bản thân HMAC không tự sửa lỗi normalization, encoded slash, proxy rewrite hay confusable. Một chữ ký hợp lệ vẫn cần chống replay bằng timestamp/nonce, key rotation và kiểm tra phân quyền độc lập.
+**Key takeaway:** **Unicode paths are safe in HMAC request authentication only when signer, verifier, and router agree absolutely on bytes and resource semantics.** NFC, UTF-8, and percent-encoding are choices that must be documented in the contract; HMAC itself does not fix normalization bugs, encoded slashes, proxy rewrites, or confusables. A valid signature still requires timestamp/nonce replay protection, key rotation, and independent authorization checks.

@@ -1,44 +1,44 @@
-# IAM role
+# IAM Role
 
-Hạ tầng cloud sử dụng danh tính để xác định ai hoặc thành phần nào đang yêu cầu một hành động, và dùng quyền để quyết định hành động đó có được phép hay không. Một workload có thể cần đọc object storage, một service cần truy vấn database, một pipeline cần triển khai ứng dụng hoặc một quản trị viên cần vận hành tài nguyên. Nếu mỗi thành phần dùng credential dài hạn và quyền rộng, một sự cố ở một nơi có thể mở đường truy cập tới nhiều tài nguyên khác.
+Cloud infrastructure uses identities to determine who or what component is requesting an action, and uses permissions to decide whether that action is allowed. A workload may need to read object storage, a service may need to query a database, a pipeline may need to deploy an application, or an administrator may need to operate resources. If every component uses long-lived credentials with broad permissions, an incident in one place can open access paths to many other resources.
 
-**IAM role** là một danh tính hoặc tập quyền có thể được một principal đủ điều kiện đảm nhiệm trong một khoảng thời gian hoặc ngữ cảnh nhất định. Trong nhiều nền tảng cloud, role được dùng để cấp quyền tạm thời cho người dùng, workload hoặc dịch vụ mà không cần chia sẻ một credential dài hạn cho từng thành phần. Cách triển khai cụ thể khác nhau giữa các nhà cung cấp, nhưng các khái niệm quan trọng gồm principal, trust relationship, permission policy, điều kiện nhận role, session và phạm vi tài nguyên.
+An **IAM role** is an identity or set of permissions that can be assumed by an eligible principal for a specific duration or context. On many cloud platforms, roles are used to grant temporary permissions to users, workloads, or services without distributing a long-lived credential to each component. Specific implementations vary across providers, but the core concepts include principal, trust relationship, permission policy, assumption conditions, session, and resource scope.
 
-IAM role là một phần quan trọng của cloud attack surface. Một role cấu hình sai có thể cho phép principal không phù hợp nhận quyền, cho phép workload truy cập tài nguyên ngoài nhu cầu, hoặc tạo đường leo thang đặc quyền từ một dịch vụ ít nhạy cảm tới tài khoản quản trị. Vì vậy, cần quản lý role như một tài sản bảo mật: có owner, mục đích, trust boundary, quyền tối thiểu, vòng đời, bằng chứng và kiểm thử định kỳ.
+IAM roles are a critical part of the cloud attack surface. A misconfigured role can allow inappropriate principals to gain permissions, allow workloads to access resources beyond their need, or create privilege escalation paths from a low-sensitivity service to an administrative account. Therefore, roles must be managed as security assets: with owners, purposes, trust boundaries, least privilege, lifecycles, evidence, and periodic testing.
 
-## 1. Vai trò của IAM role trong cloud identity
+## 1. Role of IAM roles in cloud identity
 
-IAM (Identity and Access Management) quản lý danh tính, xác thực, quyền và chính sách truy cập tài nguyên. Role là một cách biểu diễn quyền có thể được sử dụng bởi nhiều loại principal theo một trust policy hoặc cơ chế cấp quyền tương ứng.
+IAM (Identity and Access Management) manages identities, authentication, permissions, and resource access policies. A role is a representation of permissions that can be used by multiple types of principals according to a trust policy or corresponding authorization mechanism.
 
-Các thành phần thường gặp:
+Common components:
 
-- **Principal:** người dùng, nhóm, service account, workload, ứng dụng, tài khoản cloud hoặc dịch vụ yêu cầu truy cập.
-- **Role:** danh tính hoặc tập quyền được đảm nhiệm trong một ngữ cảnh cụ thể.
-- **Trust relationship:** quy tắc xác định principal hoặc nguồn danh tính nào được phép nhận hoặc sử dụng role.
-- **Permission policy:** quy tắc xác định những hành động role được phép hoặc bị từ chối thực hiện trên tài nguyên.
-- **Session:** phiên sử dụng role, thường có thời hạn và có thể mang theo context hoặc claims.
-- **Resource policy:** chính sách gắn trực tiếp với tài nguyên để quy định principal nào được truy cập.
-- **Condition:** điều kiện bổ sung như audience, source identity, network, thời gian, tag hoặc mức xác thực.
+- **Principal:** a user, group, service account, workload, application, cloud account, or service requesting access.
+- **Role:** an identity or set of permissions assumed within a specific context.
+- **Trust relationship:** rules defining which principals or identity sources are allowed to assume or use the role.
+- **Permission policy:** rules defining which actions the role is allowed or denied to perform on resources.
+- **Session:** an active period of using a role, typically time-bounded and potentially carrying context or claims.
+- **Resource policy:** a policy attached directly to a resource specifying which principals can access it.
+- **Condition:** additional constraints such as audience, source identity, network, time, tags, or authentication level.
 
-Không nên gộp trust policy và permission policy thành một khái niệm. Trust policy quyết định ai có thể nhận role; permission policy quyết định role có thể làm gì sau khi được nhận. Cả hai đều cần được kiểm tra.
+Do not conflate trust policies and permission policies into a single concept. The trust policy determines who can assume the role; the permission policy determines what the role can do once assumed. Both must be inspected.
 
-### 1.1. Role khác user và service account
+### 1.1. How roles differ from users and service accounts
 
-User thường đại diện cho một người hoặc một danh tính con người. Service account hoặc workload identity đại diện cho một ứng dụng, tiến trình hoặc dịch vụ. Role thường mô tả quyền mà principal có thể nhận trong một ngữ cảnh.
+A user typically represents a person or human identity. A service account or workload identity represents an application, process, or service. A role typically describes the permissions that a principal can obtain in a given context.
 
-Một user có thể được phép đảm nhiệm role quản trị trong thời gian ngắn. Một workload có thể nhận role đọc một bucket. Một pipeline có thể nhận role triển khai vào một môi trường cụ thể.
+A user may be allowed to assume an administrative role for a short period. A workload may obtain a role to read a bucket. A pipeline may obtain a role to deploy into a specific environment.
 
-Tên gọi và mô hình khác nhau giữa cloud provider. Một nền tảng có thể gọi danh tính workload là managed identity hoặc service account; một nền tảng khác dùng role assumption hoặc federated identity. Khi thiết kế, hãy tập trung vào principal, trust, quyền, thời hạn và tài nguyên thay vì chỉ dựa vào tên sản phẩm.
+Names and models differ across cloud providers. One platform may call a workload identity a managed identity or service account; another uses role assumption or federated identity. When designing, focus on principals, trust, permissions, lifetime, and resources rather than relying solely on product names.
 
-### 1.2. Role không tự chứng minh danh tính
+### 1.2. A role does not prove identity on its own
 
-Việc một request mang tên role hoặc một claim có giá trị nhất định không đủ để chứng minh request được phép. Hệ thống phải xác minh credential, issuer, audience, chữ ký hoặc cơ chế xác thực phù hợp; sau đó mới áp dụng policy để xác định quyền.
+A request carrying a role name or a claim with a specific value is not sufficient to prove the request is authorized. The system must verify credentials, issuer, audience, signature, or the appropriate authentication mechanism; only then should it apply policies to determine permissions.
 
-Không dùng tên role, biến môi trường hoặc header do client tự đặt làm bằng chứng authorization. Danh tính phải đến từ một nguồn xác thực được tin cậy và được ràng buộc với đúng workload hoặc người dùng.
+Do not use role names, environment variables, or client-supplied headers as authorization evidence. Identity must come from a trusted authentication source and be bound to the proper workload or user.
 
-## 2. Vòng đời sử dụng role
+## 2. Role usage lifecycle
 
-Một luồng sử dụng role thường gồm các bước:
+A role usage flow typically includes the following steps:
 
 ~~~mermaid
 sequenceDiagram
@@ -47,72 +47,72 @@ sequenceDiagram
   participant T as Trust policy
   participant R as Role permissions
   participant S as Cloud service
-  P->>I: Yêu cầu nhận role
-  I->>T: Kiểm tra principal và điều kiện trust
-  T-->>I: Cho phép hoặc từ chối
-  I->>I: Tạo session credential có thời hạn
-  I-->>P: Cấp credential/session
-  P->>S: Gọi API bằng session credential
-  S->>R: Đánh giá permission policy
-  R-->>S: Allow hoặc deny
-  S-->>P: Trả kết quả
+  P->>I: Request to assume role
+  I->>T: Check principal and trust conditions
+  T-->>I: Allow or deny
+  I->>I: Create time-bounded session credentials
+  I-->>P: Issue credentials/session
+  P->>S: Call API using session credentials
+  S->>R: Evaluate permission policy
+  R-->>S: Allow or deny
+  S-->>P: Return result
 ~~~
 
-Luồng cụ thể có thể dùng token exchange, federation, service account binding, managed identity hoặc cơ chế riêng của nhà cung cấp. Dù triển khai thế nào, cần kiểm tra cả bước nhận role và bước sử dụng quyền.
+Specific flows may use token exchange, federation, service account binding, managed identities, or provider-specific mechanisms. Regardless of implementation, inspect both the role assumption step and the permission usage step.
 
-### 2.1. Role session
+### 2.1. Role sessions
 
-Role session là khoảng thời gian principal sử dụng quyền của role. Session có thể có thời hạn, source identity, session name, tags, audience hoặc claims. Các thuộc tính này giúp giới hạn và truy vết quyền.
+A role session is the period during which a principal exercises the role's permissions. A session may carry a duration, source identity, session name, tags, audience, or claims. These attributes help constrain and trace permissions.
 
-Thời hạn session nên phù hợp với nhiệm vụ. Session quản trị nhạy cảm nên ngắn và có thể yêu cầu xác thực tăng cường. Workload có thể cần session tự động làm mới, nhưng việc làm mới phải tiếp tục xác minh danh tính và điều kiện trust.
+Session duration should match the task. Sensitive administrative sessions should be short and may require step-up authentication. Workloads may need automatic session refresh, but refreshing must continue to verify identity and trust conditions.
 
-### 2.2. Credential tạm thời
+### 2.2. Temporary credentials
 
-Credential tạm thời giúp giảm rủi ro so với secret dài hạn được nhúng trong mã nguồn hoặc image. Tuy nhiên, credential tạm thời vẫn có thể bị đánh cắp và sử dụng cho tới khi hết hạn hoặc bị thu hồi theo cơ chế hỗ trợ.
+Temporary credentials reduce risk compared to long-lived secrets embedded in source code or images. However, temporary credentials can still be stolen and used until they expire or are revoked via supported mechanisms.
 
-Cần bảo vệ:
+Protect:
 
-- Nơi credential được cấp và lưu trong tiến trình.
-- Quyền đọc bộ nhớ, file tạm và process environment.
-- Log, crash dump và telemetry.
-- Giao tiếp với token service hoặc metadata endpoint.
-- Cơ chế refresh và thời hạn credential.
-- Quy trình phản ứng khi credential bị lộ.
+- Where credentials are issued and stored in processes.
+- Read permissions on memory, temporary files, and process environments.
+- Logs, crash dumps, and telemetry.
+- Communication with token services or metadata endpoints.
+- Refresh mechanisms and credential lifetimes.
+- Response procedures when credentials leak.
 
-## 3. Trust policy và permission policy
+## 3. Trust policies and permission policies
 
-Hai lớp policy này giải quyết hai câu hỏi khác nhau.
+These two policy layers answer two distinct questions.
 
-| Policy | Câu hỏi | Ví dụ |
+| Policy | Question | Example |
 |---|---|---|
-| Trust policy | Principal nào được phép nhận role? | Workload identity từ một cluster và namespace đã xác định |
-| Permission policy | Role được làm gì? | Chỉ đọc object trong một bucket cụ thể |
-| Resource policy | Ai được truy cập tài nguyên này? | Một role cụ thể được đọc queue |
-| Boundary/guardrail | Quyền tối đa hoặc hành động nào bị giới hạn? | Không cho role tạo principal quản trị |
-| Session condition | Phiên phải đáp ứng điều kiện gì? | Audience, source identity hoặc thời hạn cụ thể |
+| Trust policy | Which principals are allowed to assume the role? | Workload identity from a specified cluster and namespace |
+| Permission policy | What can the role do? | Read objects only in a specific bucket |
+| Resource policy | Who can access this resource? | A specific role allowed to read a queue |
+| Boundary/guardrail | What are the maximum permissions or restricted actions? | Prevent the role from creating administrative principals |
+| Session condition | What conditions must the session satisfy? | Specific audience, source identity, or duration |
 
-Một trust policy quá rộng có thể cho phép principal không mong muốn nhận role. Một permission policy quá rộng có thể biến role thành điểm truy cập tới nhiều tài nguyên. Một resource policy sai có thể mở quyền trực tiếp và làm kết quả khác với dự kiến từ identity policy.
+An overly broad trust policy can allow unwanted principals to assume the role. An overly broad permission policy turns the role into an access point to many resources. A flawed resource policy can open permissions directly and produce outcomes different from what identity policies intended.
 
-### 3.1. Trust relationship
+### 3.1. Trust relationships
 
-Trust relationship xác định nguồn danh tính được chấp nhận. Cần xem xét:
+Trust relationships define accepted identity sources. Examine:
 
-- Principal hoặc account nào được phép.
-- Issuer nào được tin cậy.
-- Audience hoặc subject nào được chấp nhận.
-- Namespace, service account hoặc workload nào được ràng buộc.
-- Điều kiện MFA hoặc authentication context đối với user.
-- Source identity hoặc session tag nào được truyền.
-- Thời hạn session tối đa.
-- Có cho phép role chaining hoặc delegation không.
+- Which principals or accounts are permitted.
+- Which issuers are trusted.
+- Which audiences or subjects are accepted.
+- Which namespaces, service accounts, or workloads are bound.
+- MFA or authentication context conditions for users.
+- Which source identities or session tags are passed.
+- Maximum session duration.
+- Whether role chaining or delegation is allowed.
 
-Không nên tin toàn bộ một account, tenant hoặc issuer nếu chỉ một workload cụ thể cần role. Giới hạn trust theo principal, subject, audience và điều kiện phù hợp với nền tảng.
+Do not trust an entire account, tenant, or issuer if only one specific workload needs the role. Constrain trust by principal, subject, audience, and conditions appropriate to the platform.
 
-### 3.2. Permission policy
+### 3.2. Permission policies
 
-Permission policy xác định action, resource và condition. Một policy tốt chỉ cấp các hành động cần thiết trên đúng tài nguyên và trong đúng ngữ cảnh.
+Permission policies define actions, resources, and conditions. A sound policy grants only the actions needed on the right resources and within the right context.
 
-Ví dụ YAML minh họa một policy trừu tượng:
+Illustrative YAML showing an abstract policy:
 
 ~~~yaml
 role: invoice-reader
@@ -132,602 +132,602 @@ session:
 owner: finance-platform
 ~~~
 
-Đây là ví dụ khái niệm, không phải cú pháp policy của một cloud provider. Policy thực tế cần dùng đúng ngôn ngữ và semantics của nền tảng.
+This is a conceptual example, not the policy syntax of a specific cloud provider. Actual policies must use the official language and semantics of the platform.
 
-### 3.3. Allow và explicit deny
+### 3.3. Allow and explicit deny
 
-Trong nhiều hệ thống IAM, quyền cuối cùng được tính từ nhiều policy, resource policy, boundary, organization guardrail và điều kiện. Cách kết hợp allow/deny khác nhau theo nhà cung cấp và loại policy.
+In many IAM systems, effective permissions are computed from multiple policies, resource policies, boundaries, organization guardrails, and conditions. How allow/deny combine varies by provider and policy type.
 
-Không giả định một policy allow luôn có hiệu lực hoặc một deny ở bất kỳ vị trí nào cũng có cùng semantics trên mọi dịch vụ. Cần hiểu evaluation model của nền tảng, kiểm thử policy và xem xét các ngoại lệ.
+Do not assume an allow policy always takes effect or that a deny placed anywhere carries identical semantics across all services. Understand the platform's evaluation model, test policies, and inspect exceptions.
 
-## 4. Các loại role thường gặp
+## 4. Common role types
 
-### 4.1. Human access role
+### 4.1. Human access roles
 
-Role cho người dùng hoặc nhóm vận hành, ví dụ đọc log, hỗ trợ khách hàng, quản trị database hoặc triển khai production.
+Roles for users or operations teams, such as reading logs, supporting customers, administering databases, or deploying to production.
 
-Nên:
+Recommendations:
 
-- Dùng federation hoặc SSO khi phù hợp.
-- Yêu cầu MFA cho quyền nhạy cảm.
-- Tách role đọc và role thay đổi.
-- Dùng just-in-time hoặc time-bound access.
-- Ghi source identity và lý do sử dụng.
-- Review membership và loại bỏ quyền khi người dùng đổi vai trò hoặc rời tổ chức.
+- Use federation or SSO where appropriate.
+- Require MFA for sensitive permissions.
+- Separate read roles from modification roles.
+- Use just-in-time or time-bound access.
+- Record source identity and usage justification.
+- Review memberships and remove permissions when users change roles or leave the organization.
 
-### 4.2. Workload role
+### 4.2. Workload roles
 
-Role cho ứng dụng, container, function, VM hoặc job. Workload role nên được gắn với workload identity riêng, không dùng chung một role có quyền rộng cho nhiều service.
+Roles for applications, containers, functions, VMs, or jobs. Workload roles should be bound to dedicated workload identities rather than sharing one broad role across multiple services.
 
-Ví dụ, image processor chỉ cần đọc object của job và ghi kết quả thumbnail. Nó không cần quyền đọc database khách hàng hoặc thay đổi IAM.
+For example, an image processor only needs to read a job's input object and write thumbnail outputs. It does not need permissions to read customer databases or modify IAM.
 
-### 4.3. Deployment role
+### 4.3. Deployment roles
 
-Role cho CI/CD hoặc deployment agent. Role này có thể thay đổi tài nguyên production, vì vậy cần giới hạn theo repository, branch, workflow, environment, artifact provenance và phạm vi deploy.
+Roles for CI/CD or deployment agents. These roles can modify production resources, so they must be constrained by repository, branch, workflow, environment, artifact provenance, and deployment scope.
 
-Không nên cấp một role quản trị toàn account cho mọi pipeline. Tách build, publish artifact và deploy; mỗi giai đoạn chỉ có quyền cần thiết.
+Do not grant an account-wide administrative role to every pipeline. Separate build, artifact publishing, and deployment; each stage should hold only necessary permissions.
 
-### 4.4. Cross-account hoặc cross-project role
+### 4.4. Cross-account or cross-project roles
 
-Một principal từ account/project/tenant khác có thể nhận role hoặc được cấp quyền qua resource policy. Đây là trust boundary giữa các miền quản trị.
+A principal from another account/project/tenant can assume a role or be granted access via a resource policy. This is a trust boundary between administrative domains.
 
-Cần xác định account nguồn, principal cụ thể, mục đích, tài nguyên đích, thời hạn và cách thu hồi. Không dùng wildcard account hoặc trust toàn bộ organization nếu không cần.
+Define the source account, specific principal, purpose, target resources, duration, and revocation method. Avoid wildcard accounts or organization-wide trust unless required.
 
-### 4.5. Service-linked và provider-managed role
+### 4.5. Service-linked and provider-managed roles
 
-Một số dịch vụ cloud tạo role hoặc principal để thực hiện tác vụ quản lý. Không xóa hoặc sửa các role này mà chưa hiểu dependency. Tuy nhiên, cần inventory, xem quyền, trust service principal và xác nhận dịch vụ nào được phép sử dụng.
+Some cloud services create roles or principals to execute management tasks. Do not delete or modify these roles without understanding dependencies. However, inventory them, inspect their permissions, trust service principals, and confirm which services are permitted to use them.
 
-## 5. Workload identity và federation
+## 5. Workload identity and federation
 
-Workload identity cho phép ứng dụng nhận danh tính mà không phải nhúng secret dài hạn. Federation cho phép một identity provider phát hành token mà cloud provider xác minh để cấp session hoặc quyền.
+Workload identity enables applications to obtain an identity without embedding long-lived secrets. Federation enables an identity provider to issue tokens that the cloud provider verifies to grant a session or permissions.
 
-### 5.1. Các mô hình phổ biến
+### 5.1. Common models
 
-- VM hoặc instance nhận role thông qua identity gắn với instance.
-- Container nhận identity theo service account hoặc workload binding.
-- Kubernetes workload dùng OIDC federation để đổi token service account lấy cloud credential.
-- CI/CD dùng OIDC token để nhận role triển khai ngắn hạn.
-- Service-to-service dùng managed identity hoặc token exchange.
+- VMs or instances obtain a role via an instance-attached identity.
+- Containers obtain an identity by service account or workload binding.
+- Kubernetes workloads use OIDC federation to exchange service account tokens for cloud credentials.
+- CI/CD uses OIDC tokens to assume short-lived deployment roles.
+- Service-to-service uses managed identities or token exchange.
 
-### 5.2. Kiểm tra claims
+### 5.2. Verifying claims
 
-Khi dùng federation, cần xác minh:
+When using federation, verify:
 
-- Issuer đúng và được tin cậy.
-- Audience đúng với dịch vụ nhận token.
-- Subject được giới hạn tới workload, repository hoặc service account cần thiết.
-- Token có thời hạn và chữ ký hợp lệ.
-- Claims về namespace, branch, environment hoặc workflow không thể bị giả mạo bởi principal ngoài phạm vi.
-- Token không được chấp nhận ở role khác với mục đích phát hành.
+- The issuer is accurate and trusted.
+- The audience matches the service receiving the token.
+- The subject is constrained to the required workload, repository, or service account.
+- The token has a valid lifetime and signature.
+- Claims regarding namespace, branch, environment, or workflow cannot be spoofed by out-of-scope principals.
+- Tokens are not accepted by roles other than their intended issuance purpose.
 
-Chỉ kiểm tra issuer là chưa đủ nếu một issuer phục vụ nhiều workload. Một trust policy cần ràng buộc cả audience và subject hoặc điều kiện tương đương.
+Checking only the issuer is insufficient if one issuer serves multiple workloads. A trust policy must bind both audience and subject or equivalent conditions.
 
 ### 5.3. CI/CD federation
 
-Pipeline thường chạy mã từ repository, branch hoặc pull request. Nếu role trust quá rộng, mã không tin cậy có thể lấy credential production.
+Pipelines often run code from repositories, branches, or pull requests. If role trust is overly broad, untrusted code can obtain production credentials.
 
-Biện pháp:
+Controls:
 
-- Giới hạn repository, branch, tag hoặc workflow identity.
-- Tách pull request từ fork khỏi job có quyền production.
-- Dùng protected environment và phê duyệt deployment.
-- Giới hạn audience và thời gian token.
-- Tách role build, publish và deploy.
-- Không cho pipeline tự sửa trust policy hoặc cấp role rộng hơn.
-- Audit workflow, runner và thay đổi cấu hình federation.
+- Restrict repository, branch, tag, or workflow identity.
+- Isolate pull requests from forks away from jobs with production permissions.
+- Use protected environments and deployment approvals.
+- Constrain audience and token lifetimes.
+- Separate build, publish, and deploy roles.
+- Prevent pipelines from modifying trust policies or granting broader roles to themselves.
+- Audit workflows, runners, and federation configuration changes.
 
-## 6. Least privilege và thiết kế quyền
+## 6. Least privilege and permission design
 
-Least privilege là nguyên tắc chỉ cấp quyền tối thiểu cần cho nhiệm vụ, trong phạm vi và thời gian cần thiết.
+Least privilege is the principle of granting only the minimum permissions necessary for a task, within the required scope and duration.
 
-### 6.1. Thu hẹp action và resource
+### 6.1. Narrowing actions and resources
 
-Thay vì cấp quyền quản lý toàn bộ storage, role chỉ nên có action đọc object và chỉ trên bucket/prefix cần thiết. Thay vì cấp quyền quản trị IAM, pipeline chỉ nên cập nhật tài nguyên thuộc stack mà nó triển khai.
+Instead of granting permissions to manage all storage, a role should only have object-read actions and only on the required bucket/prefix. Instead of granting IAM administration permissions, a pipeline should only update resources belonging to the stack it deploys.
 
-Kiểm tra:
+Check:
 
-- Action có cần quyền ghi hoặc xóa không?
-- Resource có thể được chỉ định cụ thể không?
-- Có condition theo tenant, tag, region hoặc environment không?
-- Có quyền list toàn bộ resource khi chỉ cần một object không?
-- Có thể tách role theo nhiệm vụ không?
+- Does the action require write or delete permissions?
+- Can the resource be specified explicitly?
+- Are conditions available by tenant, tag, region, or environment?
+- Is list-all-resources granted when only one object is needed?
+- Can roles be split by task?
 
-### 6.2. Tránh wildcard rộng
+### 6.2. Avoiding broad wildcards
 
-Wildcard action hoặc resource có thể mở quyền vượt nhu cầu. Một role có thể ban đầu chỉ phục vụ một service nhưng sau này được dùng lại cho service khác, làm phạm vi quyền tăng mà không ai nhận ra.
+Wildcard actions or resources can open permissions beyond need. A role may initially serve one service and later be reused for another, silently expanding its permission scope.
 
-Nếu wildcard là bắt buộc, cần ghi lý do, giới hạn bằng condition hoặc guardrail, owner và thời hạn review.
+If a wildcard is unavoidable, document the rationale, constrain it with conditions or guardrails, and assign an owner and review deadline.
 
-### 6.3. Tách read, write và admin
+### 6.3. Separating read, write, and admin
 
-Tách quyền giúp giảm tác động khi credential bị lộ:
+Separating permissions limits impact when credentials leak:
 
-- Read-only role cho quan sát và điều tra.
-- Application role cho hoạt động nghiệp vụ.
-- Deployment role cho phát hành.
-- Admin role cho thay đổi cấu hình đặc quyền.
-- Break-glass role cho tình huống khẩn cấp có giám sát.
+- Read-only roles for observation and investigation.
+- Application roles for business operations.
+- Deployment roles for releases.
+- Admin roles for privileged configuration changes.
+- Break-glass roles for monitored emergency situations.
 
-Không cấp quyền admin chỉ để giải quyết một lỗi truy cập của ứng dụng. Hãy xác định action cụ thể đang thiếu và cấp đúng quyền.
+Do not grant admin permissions merely to resolve an application access error. Identify the exact missing action and grant the appropriate permission.
 
-### 6.4. Quyền theo tài nguyên và tag
+### 6.4. Resource and tag-based permissions
 
-ABAC (Attribute-Based Access Control) có thể dùng tag hoặc attribute của principal và resource để quyết định quyền. Ví dụ, workload chỉ truy cập tài nguyên có environment và owner tag phù hợp.
+ABAC (Attribute-Based Access Control) can use tags or attributes on principals and resources to make authorization decisions. For example, a workload only accesses resources with matching environment and owner tags.
 
-Tag chỉ hữu ích nếu việc tạo và sửa tag được bảo vệ. Nếu principal có thể tự gắn tag làm điều kiện cấp quyền, nó có thể tự mở rộng phạm vi truy cập. Phải xác định ai được phép sửa tag và có kiểm tra tính toàn vẹn không.
+Tags are only useful if tag creation and modification are protected. If a principal can assign itself tags used in permission conditions, it can expand its own access scope. Identify who can modify tags and verify integrity controls.
 
-## 7. Privilege escalation và attack path
+## 7. Privilege escalation and attack paths
 
-IAM role có thể tạo đường leo thang đặc quyền khi một principal có quyền thay đổi policy, tạo principal, gắn role hoặc chuyển quyền cho workload khác.
+IAM roles can create privilege escalation paths when a principal has permissions to modify policies, create principals, attach roles, or pass permissions to other workloads.
 
-### 7.1. Các mẫu rủi ro
+### 7.1. Risk patterns
 
-- Principal có thể sửa trust policy để tự nhận role mạnh hơn.
-- Principal có thể gắn permission policy rộng cho role khác.
-- Principal có thể tạo access key hoặc credential dài hạn cho principal đặc quyền.
-- Principal có thể tạo workload rồi gắn role mạnh vào workload đó.
-- Principal có thể truyền role cho dịch vụ hoặc job mà họ kiểm soát.
-- Principal có thể sửa pipeline để chạy mã dưới deployment role.
-- Principal có thể thay đổi resource policy để cấp quyền trực tiếp.
-- Principal có thể sửa tag hoặc attribute dùng trong ABAC.
-- Principal có thể tạo hoặc sửa federation provider và claims mapping.
+- A principal can edit a trust policy to assume a stronger role.
+- A principal can attach broad permission policies to another role.
+- A principal can create access keys or long-lived credentials for a privileged principal.
+- A principal can create a workload and attach a powerful role to it.
+- A principal can pass a role to a service or job they control.
+- A principal can modify a pipeline to execute code under a deployment role.
+- A principal can alter a resource policy to grant direct access.
+- A principal can modify tags or attributes used in ABAC.
+- A principal can create or edit federation providers and claims mappings.
 
-### 7.2. Một số quyền nhạy cảm cần rà soát
+### 7.2. Sensitive permissions to review
 
-Tên action cụ thể khác nhau theo cloud provider, nhưng nhóm quyền thường nhạy cảm gồm:
+Exact action names vary by cloud provider, but commonly sensitive permission groups include:
 
-- Tạo, sửa hoặc xóa role.
-- Sửa trust relationship hoặc federation configuration.
-- Gắn, thay thế hoặc xóa permission policy.
-- Tạo access key hoặc credential cho principal khác.
-- Gắn role vào VM, function, container hoặc service.
-- Chuyển role cho dịch vụ khác hoặc cho phép service assume role.
-- Sửa organization policy, permission boundary hoặc guardrail.
-- Thay đổi resource policy, key policy hoặc secret policy.
-- Sửa pipeline, runner hoặc deployment workflow.
+- Creating, modifying, or deleting roles.
+- Modifying trust relationships or federation configurations.
+- Attaching, replacing, or deleting permission policies.
+- Creating access keys or credentials for other principals.
+- Attaching roles to VMs, functions, containers, or services.
+- Passing roles to other services or allowing services to assume roles.
+- Modifying organization policies, permission boundaries, or guardrails.
+- Changing resource policies, key policies, or secret policies.
+- Modifying pipelines, runners, or deployment workflows.
 
-Một quyền tưởng như chỉ quản lý workload có thể trở thành đường tới quyền cao nếu principal có thể gắn role mạnh vào workload mà mình kiểm soát.
+A permission that appears to only manage workloads can become a path to high privileges if the principal can attach strong roles to workloads they control.
 
-### 7.3. Phân tích attack path
+### 7.3. Attack path analysis
 
 ~~~mermaid
 flowchart LR
-  low["Principal quyền thấp"] --> deploy["Có quyền sửa workload"]
-  deploy --> attach["Gắn role đặc quyền"]
-  attach --> session["Workload nhận credential"]
-  session --> admin["Truy cập tài nguyên quản trị"]
-  admin --> data["Đọc hoặc thay đổi dữ liệu quan trọng"]
+  low["Low-privilege principal"] --> deploy["Permission to modify workload"]
+  deploy --> attach["Attach privileged role"]
+  attach --> session["Workload receives credentials"]
+  session --> admin["Access administrative resources"]
+  admin --> data["Read or modify critical data"]
 ~~~
 
-Khi đánh giá một role, không chỉ xem quyền trực tiếp. Cần tìm những principal có thể thay đổi code, cấu hình, trust, tag hoặc workload để khiến role được sử dụng theo cách khác.
+When evaluating a role, do not inspect only its direct permissions. Look for principals that can alter code, configurations, trusts, tags, or workloads to cause the role to be used differently.
 
-### 7.4. Ngăn leo thang
+### 7.4. Preventing escalation
 
-- Tách quyền sửa workload khỏi quyền gắn role đặc quyền.
-- Giới hạn role được gắn theo allowlist.
-- Dùng permission boundary hoặc organization guardrail khi nền tảng hỗ trợ.
-- Chặn thay đổi trust và policy từ workload thông thường.
-- Tách quản trị IAM khỏi quản trị ứng dụng.
-- Bảo vệ pipeline và artifact provenance.
-- Cảnh báo khi role có quyền tạo principal hoặc thay đổi policy.
-- Review đường đi từ quyền thấp tới quyền cao, không chỉ policy từng role riêng lẻ.
+- Separate permissions to modify workloads from permissions to attach privileged roles.
+- Restrict attachable roles via allowlists.
+- Use permission boundaries or organization guardrails where supported by the platform.
+- Block trust and policy modifications from routine workloads.
+- Separate IAM administration from application administration.
+- Protect pipelines and artifact provenance.
+- Alert when a role has permissions to create principals or alter policies.
+- Review paths from low privilege to high privilege, not just individual role policies.
 
-## 8. Cross-account và cross-project trust
+## 8. Cross-account and cross-project trust
 
-Cross-account access cho phép một principal từ miền quản trị này truy cập tài nguyên ở miền khác. Đây là mô hình phổ biến cho tổ chức nhiều account, vendor, shared services và workload phân tách.
+Cross-account access allows a principal from one administrative domain to access resources in another. This is common for multi-account organizations, vendors, shared services, and segmented workloads.
 
-### 8.1. Rủi ro trust quá rộng
+### 8.1. Risks of overly broad trust
 
-Trust toàn bộ account hoặc organization có thể cho phép nhiều principal hơn dự kiến. Nếu account nguồn bị xâm phạm, role đích có thể trở thành đường di chuyển ngang.
+Trusting an entire account or organization can permit more principals than intended. If the source account is compromised, the target role can become a lateral movement path.
 
-### 8.2. Thiết kế trust có giới hạn
+### 8.2. Designing bounded trust
 
-- Chỉ định account hoặc principal cụ thể.
-- Giới hạn source identity hoặc external identifier khi phù hợp.
-- Dùng audience và subject conditions cho federation.
-- Giới hạn role session duration.
-- Giới hạn permission ở tài nguyên đích.
-- Dùng resource policy và identity policy nhất quán.
-- Ghi owner ở cả account nguồn và account đích.
-- Có quy trình ngừng trust khi đối tác hoặc workload không còn cần.
+- Specify exact accounts or principals.
+- Restrict source identities or external identifiers where appropriate.
+- Use audience and subject conditions for federation.
+- Limit role session duration.
+- Constrain permissions at the target resources.
+- Keep resource policies and identity policies consistent.
+- Record owners in both source and target accounts.
+- Maintain a process to terminate trust when a partner or workload is no longer needed.
 
-External ID hoặc điều kiện tương đương có thể giúp chống confused deputy trong một số mô hình dịch vụ bên thứ ba. Nó không thay thế việc xác minh principal và giới hạn quyền.
+An external ID or equivalent condition can help prevent the confused deputy problem in certain third-party service models. It does not replace principal verification and permission restriction.
 
 ### 8.3. Confused deputy
 
-Confused deputy xảy ra khi một dịch vụ có quyền cao bị một principal khác lợi dụng để thực hiện hành động thay cho principal đó mà không kiểm tra đúng nguồn yêu cầu hoặc mục đích. Dịch vụ có thể được tin cậy để nhận role, nhưng trust quá rộng khiến một tenant hoặc khách hàng khác lợi dụng quyền của dịch vụ.
+A confused deputy occurs when a high-privilege service is tricked by another principal into performing an action on that principal's behalf without properly checking the request source or intent. The service may be trusted to assume a role, but overly broad trust allows another tenant or customer to exploit the service's permissions.
 
-Biện pháp:
+Controls:
 
-- Ràng buộc trust với account/principal của khách hàng hoặc đối tác.
-- Dùng external identifier hoặc request context được xác minh.
-- Kiểm tra resource owner và tenant ở mỗi thao tác.
-- Không cho dịch vụ sử dụng quyền của mình trên tài nguyên do caller tùy ý chọn.
-- Ghi source identity để truy vết.
+- Bind trust to the customer's or partner's specific account/principal.
+- Use an external identifier or verified request context.
+- Verify resource owner and tenant on every operation.
+- Do not allow a service to exercise its permissions on resources arbitrarily chosen by callers.
+- Record source identity for traceability.
 
-## 9. Role trong các nền tảng cloud
+## 9. Roles across cloud platforms
 
-Các nhà cung cấp có cách gọi và mô hình khác nhau. Những ví dụ sau giúp định hướng so sánh; không nên coi cú pháp hoặc semantics là giống nhau.
+Providers have different terminology and models. The following examples aid comparison; syntax and semantics should not be assumed identical.
 
 ### 9.1. AWS
 
-Trong AWS IAM, role có trust policy xác định principal nào được phép assume role và permission policies xác định quyền của role. STS có thể cấp temporary security credentials. Các khái niệm liên quan gồm instance profile, service role, cross-account role, web identity federation, session policy, permissions boundary và service control policy.
+In AWS IAM, a role has a trust policy defining which principals can assume the role and permission policies defining the role's permissions. STS can issue temporary security credentials. Related concepts include instance profiles, service roles, cross-account roles, web identity federation, session policies, permissions boundaries, and service control policies.
 
-Điểm cần rà soát:
+Points to review:
 
-- Trust principal và condition.
-- Action assume role hoặc pass role.
-- Policy attachment và resource ARN.
-- Session duration và source identity.
-- Instance profile hoặc service role binding.
-- SCP, permission boundary và resource policy.
+- Trust principals and conditions.
+- Assume-role or pass-role actions.
+- Policy attachments and resource ARNs.
+- Session duration and source identity.
+- Instance profile or service role bindings.
+- SCPs, permission boundaries, and resource policies.
 
 ### 9.2. Microsoft Azure
 
-Azure sử dụng Microsoft Entra identities, managed identities, service principals và Azure role-based access control (Azure RBAC). Một số khái niệm gần với role gồm role definition, role assignment, scope và managed identity.
+Azure uses Microsoft Entra identities, managed identities, service principals, and Azure role-based access control (Azure RBAC). Concepts close to roles include role definitions, role assignments, scopes, and managed identities.
 
-Điểm cần rà soát:
+Points to review:
 
-- Principal được gán role.
-- Role definition và actions/dataActions.
-- Scope assignment: management group, subscription, resource group hoặc resource.
-- Managed identity gắn với workload.
-- Quyền tạo role assignment hoặc thay đổi role definition.
-- Federation credential và trust với workload identity.
+- Principals assigned roles.
+- Role definitions and actions/dataActions.
+- Assignment scopes: management group, subscription, resource group, or resource.
+- Managed identities attached to workloads.
+- Permissions to create role assignments or modify role definitions.
+- Federated credentials and workload identity trusts.
 
 ### 9.3. Google Cloud
 
-Google Cloud sử dụng IAM principal, service account, role và policy binding. Workload có thể dùng service account, service account impersonation hoặc Workload Identity Federation.
+Google Cloud uses IAM principals, service accounts, roles, and policy bindings. Workloads can use service accounts, service account impersonation, or Workload Identity Federation.
 
-Điểm cần rà soát:
+Points to review:
 
-- Principal và binding.
-- Role predefined hoặc custom.
-- Scope và resource hierarchy.
-- Quyền actAs, impersonate hoặc tạo service account key.
-- Workload Identity Federation provider và attribute condition.
-- Service account gắn với workload.
+- Principals and bindings.
+- Predefined or custom roles.
+- Scope and resource hierarchy.
+- Permissions for `actAs`, impersonation, or creating service account keys.
+- Workload Identity Federation providers and attribute conditions.
+- Service accounts attached to workloads.
 
-### 9.4. Nguyên tắc so sánh
+### 9.4. Comparison principles
 
-Khi làm việc đa cloud, lập một mô hình chung:
+When working multi-cloud, establish a unified model:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 |---|---|
-| Principal | Ai hoặc workload nào nhận quyền? |
-| Trust | Nguồn danh tính nào được tin? |
-| Permission | Có thể thực hiện action nào? |
-| Scope | Quyền áp dụng ở account, project, subscription hay resource nào? |
-| Session | Credential có thời hạn bao lâu? |
-| Delegation | Principal có thể cấp hoặc chuyển quyền cho ai? |
-| Guardrail | Cơ chế nào giới hạn quyền tối đa? |
-| Audit | Sự kiện nào ghi nhận việc nhận role và sử dụng quyền? |
+| Principal | Who or which workload receives permissions? |
+| Trust | Which identity source is trusted? |
+| Permission | Which actions can be performed? |
+| Scope | Which account, project, subscription, or resource do permissions apply to? |
+| Session | How long are credentials valid? |
+| Delegation | To whom can the principal grant or pass permissions? |
+| Guardrail | Which mechanism caps maximum permissions? |
+| Audit | Which events record role assumption and permission usage? |
 
-Không sao chép policy giữa các provider chỉ bằng cách đổi tên action. Hãy ánh xạ semantics và kiểm thử kết quả thực tế ở từng nền tảng.
+Do not copy policies between providers merely by renaming actions. Map semantics and test actual outcomes on each platform.
 
-## 10. Credential, metadata service và role binding
+## 10. Credentials, metadata services, and role bindings
 
-Workload thường lấy credential tạm thời thông qua metadata service, agent hoặc token exchange endpoint. Đây là điểm nhạy cảm vì bất kỳ tiến trình nào truy cập được credential đều có thể sử dụng quyền của workload.
+Workloads typically retrieve temporary credentials via a metadata service, agent, or token exchange endpoint. This is a sensitive point because any process able to access the credentials can exercise the workload's permissions.
 
 ### 10.1. Instance metadata
 
-VM hoặc instance có thể truy cập metadata endpoint để lấy thông tin cấu hình hoặc credential gắn với instance. Nếu ứng dụng có SSRF hoặc proxy không giới hạn, kẻ tấn công có thể tìm cách truy cập metadata và lấy credential.
+VMs or instances can query the metadata endpoint to obtain configuration info or credentials attached to the instance. If an application has an SSRF vulnerability or an unrestricted proxy, an attacker may attempt to reach metadata and retrieve credentials.
 
-Biện pháp:
+Controls:
 
-- Dùng cơ chế metadata bảo vệ theo nền tảng, chẳng hạn yêu cầu token/session hoặc phiên bản an toàn hơn.
-- Giới hạn truy cập metadata từ workload không cần.
-- Chặn SSRF và truy cập link-local metadata endpoint ở egress layer.
-- Không cho container không tin cậy dùng chung quyền của node.
-- Dùng workload identity riêng thay vì role node có quyền rộng.
-- Theo dõi truy cập metadata bất thường.
+- Use platform-recommended metadata protections, such as requiring session tokens or safer versions.
+- Restrict metadata access from workloads that do not require it.
+- Block SSRF and access to link-local metadata endpoints at the egress layer.
+- Do not let untrusted containers share node-level permissions.
+- Use dedicated workload identities rather than broad node roles.
+- Monitor abnormal metadata access.
 
-### 10.2. Container và Kubernetes
+### 10.2. Containers and Kubernetes
 
-Không nên gắn role quyền rộng cho toàn node nếu mỗi pod chỉ cần quyền nhỏ. Dùng service account hoặc workload identity riêng cho từng ứng dụng, namespace và môi trường.
+Do not attach a broad role to an entire node if each pod only needs narrow permissions. Use dedicated service accounts or workload identities per application, namespace, and environment.
 
-Rà soát:
+Review:
 
-- Pod nào được mount service account token?
-- Token có audience và subject phù hợp không?
-- Ai có quyền tạo pod với service account đặc quyền?
-- Ai có quyền exec vào pod hoặc sửa deployment?
-- Node role có thể được dùng từ container không?
-- Workload có thể lấy credential từ metadata của node không?
-- Namespace và admission policy có giới hạn binding không?
+- Which pods mount service account tokens?
+- Do tokens have appropriate audiences and subjects?
+- Who can create pods with privileged service accounts?
+- Who can exec into pods or edit deployments?
+- Can node roles be used from inside containers?
+- Can workloads retrieve credentials from node metadata?
+- Do namespaces and admission policies restrict bindings?
 
-### 10.3. Token theft và credential exposure
+### 10.3. Token theft and credential exposure
 
-Credential có thể bị lộ qua environment, file, debug endpoint, log, crash dump, image hoặc memory. Nếu role có quyền rộng, thời hạn credential càng dài thì cửa sổ lạm dụng càng lớn.
+Credentials can leak via environment variables, files, debug endpoints, logs, crash dumps, images, or memory. If a role has broad permissions, a longer credential lifetime enlarges the abuse window.
 
-Giảm rủi ro bằng session ngắn, quyền tối thiểu, storage an toàn, không log token, rotation/thu hồi và kiểm tra hoạt động sau thời điểm nghi lộ.
+Reduce risk with short sessions, least privilege, secure storage, not logging tokens, rotation/revocation, and auditing activity after suspected exposure.
 
-## 11. Quyền quản trị và break-glass role
+## 11. Administrative privileges and break-glass roles
 
-Role quản trị có thể thay đổi IAM, network, logging, key, data store và workload. Cần bảo vệ nghiêm ngặt hơn role nghiệp vụ.
+Administrative roles can alter IAM, networks, logging, keys, data stores, and workloads. They must be protected far more strictly than business roles.
 
-### 11.1. Privileged role
+### 11.1. Privileged roles
 
-- Chỉ cấp cho nhóm và người dùng có nhiệm vụ rõ.
-- Yêu cầu MFA hoặc phishing-resistant authentication khi phù hợp.
-- Dùng just-in-time access và thời hạn ngắn.
-- Tách quyền đọc, thay đổi và phê duyệt.
-- Ghi lý do, ticket hoặc incident ID khi nhận role.
-- Cảnh báo việc sử dụng ngoài giờ hoặc ngoài baseline.
-- Review định kỳ membership và quyền.
+- Grant only to teams and users with clear duties.
+- Require MFA or phishing-resistant authentication where appropriate.
+- Use just-in-time access and short durations.
+- Separate read, modification, and approval permissions.
+- Record rationale, ticket, or incident ID upon assuming the role.
+- Alert on after-hours or out-of-baseline usage.
+- Periodically review memberships and permissions.
 
 ### 11.2. Break-glass access
 
-Break-glass role là cơ chế truy cập khẩn cấp khi hệ thống xác thực hoặc vận hành thông thường không khả dụng. Cần:
+A break-glass role is an emergency access mechanism when normal authentication or operational paths are unavailable. Requirements:
 
-- Xác định tình huống được phép sử dụng.
-- Bảo vệ credential và kênh truy cập.
-- Yêu cầu phê duyệt hoặc cơ chế dual control khi có thể.
-- Ghi audit độc lập và cảnh báo ngay khi được dùng.
-- Hạn chế thời gian và quyền.
-- Kiểm tra credential, quy trình và khả năng phục hồi định kỳ.
-- Rà soát sau mỗi lần sử dụng.
+- Define permitted usage scenarios.
+- Protect credentials and access channels.
+- Require approval or dual control where possible.
+- Log independently and alert immediately upon use.
+- Restrict duration and permissions.
+- Periodically test credentials, procedures, and recovery capability.
+- Review after every usage.
 
-Không để break-glass trở thành tài khoản quản trị thường dùng hoặc ngoại lệ không được giám sát.
+Do not let break-glass become a routinely used administrative account or an unmonitored exception.
 
-## 12. Role inventory và access review
+## 12. Role inventory and access review
 
-Một tổ chức không thể quản lý least privilege nếu không biết role nào tồn tại, ai có thể nhận role và role có thể truy cập tài nguyên gì.
+An organization cannot manage least privilege without knowing which roles exist, who can assume them, and what resources they can access.
 
-### 12.1. Trường inventory
+### 12.1. Inventory fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Role ID / name | Định danh role |
-| Provider/account/project | Nền tảng và miền quản trị |
-| Role type | Human, workload, deployment, cross-account hoặc managed |
-| Owner | Nhóm chịu trách nhiệm |
-| Business purpose | Lý do tồn tại |
-| Trusted principals | Principal hoặc nguồn federation được phép |
+| Role ID / name | Role identifier |
+| Provider/account/project | Platform and administrative domain |
+| Role type | Human, workload, deployment, cross-account, or managed |
+| Owner | Responsible team |
+| Business purpose | Reason for existence |
+| Trusted principals | Permitted principals or federation sources |
 | Trust conditions | Issuer, subject, audience, MFA, source identity |
-| Permission policies | Action, resource và condition |
-| Resource scope | Account, project, subscription hoặc resource |
-| Sensitive actions | IAM, key, network, data hoặc deployment actions |
-| Session duration | Thời hạn tối đa |
-| Credential source | STS, managed identity, federation hoặc khác |
-| Delegation path | Principal nào có thể gắn/chuyển role |
-| Guardrails | Boundary, organization policy và deny rules |
-| Last used | Lần sử dụng gần nhất |
-| Last reviewed | Ngày rà soát |
-| Evidence | Policy export, audit log và test result |
+| Permission policies | Actions, resources, and conditions |
+| Resource scope | Account, project, subscription, or resource |
+| Sensitive actions | IAM, key, network, data, or deployment actions |
+| Session duration | Maximum lifetime |
+| Credential source | STS, managed identity, federation, or other |
+| Delegation path | Principals able to attach/pass the role |
+| Guardrails | Boundaries, organization policies, and deny rules |
+| Last used | Most recent usage |
+| Last reviewed | Review date |
+| Evidence | Policy exports, audit logs, and test results |
 
-Không lưu access token, secret hoặc private key trong inventory. Lưu metadata và tham chiếu an toàn tới hệ thống quản lý credential.
+Do not store access tokens, secrets, or private keys in the inventory. Store metadata and secure references to credential management systems.
 
 ### 12.2. Access review
 
-Review cần hỏi:
+Reviews should ask:
 
-- Role còn phục vụ nghiệp vụ không?
-- Owner còn đúng không?
-- Principal nào thực sự sử dụng role?
-- Trust policy có rộng hơn nhu cầu không?
-- Có quyền chưa dùng hoặc không cần thiết không?
-- Có quyền có thể dẫn tới privilege escalation không?
-- Có role trùng hoặc role không owner không?
-- Session duration có phù hợp không?
-- Có resource policy hoặc policy attachment ngoài dự kiến không?
-- Có cần thu hồi hoặc tách role không?
+- Does the role still serve a business purpose?
+- Is the owner still accurate?
+- Which principals actually use the role?
+- Is the trust policy broader than necessary?
+- Are there unused or unnecessary permissions?
+- Are there permissions that could lead to privilege escalation?
+- Are there duplicate roles or roles without owners?
+- Is session duration appropriate?
+- Are there unexpected resource policies or policy attachments?
+- Does the role need to be revoked or split?
 
-Không nên xóa quyền chỉ dựa trên một khoảng thời gian không sử dụng nếu có tác vụ định kỳ hoặc khẩn cấp. Xác minh với owner và lịch vận hành trước khi thay đổi.
+Do not remove permissions based solely on a period of non-use if there are periodic or emergency tasks. Verify with the owner and operational schedule before making changes.
 
-## 13. Logging và phát hiện bất thường
+## 13. Logging and anomaly detection
 
-IAM audit log giúp xác định ai đã nhận role, thay đổi policy hoặc sử dụng quyền để truy cập tài nguyên.
+IAM audit logs identify who assumed a role, modified policies, or exercised permissions to access resources.
 
-### 13.1. Sự kiện cần theo dõi
+### 13.1. Events to monitor
 
-- Assume role, token exchange hoặc impersonation.
-- Role creation, deletion và trust policy change.
-- Permission policy attach/detach hoặc edit.
-- Role assignment, service account binding và delegation.
-- Access key hoặc service account key creation.
-- Thay đổi permission boundary hoặc organization guardrail.
-- Resource policy và key policy changes.
-- Sử dụng role đặc quyền.
-- Truy cập metadata service hoặc token endpoint bất thường.
-- Thay đổi pipeline hoặc federation provider.
+- Role assumption, token exchange, or impersonation.
+- Role creation, deletion, and trust policy changes.
+- Attaching/detaching or editing permission policies.
+- Role assignments, service account bindings, and delegation.
+- Access key or service account key creation.
+- Changes to permission boundaries or organization guardrails.
+- Resource policy and key policy changes.
+- Usage of privileged roles.
+- Abnormal access to metadata services or token endpoints.
+- Changes to pipelines or federation providers.
 
-### 13.2. Context cần ghi
+### 13.2. Context to record
 
-- Principal nguồn và role đích.
-- Account/project/subscription và resource.
-- Source identity, session name và audience.
-- Thời điểm, địa chỉ nguồn và user agent nếu có.
-- Action được gọi và kết quả allow/deny.
-- Policy hoặc cấu hình thay đổi.
-- Correlation ID, deployment revision hoặc ticket.
+- Source principal and target role.
+- Account/project/subscription and resource.
+- Source identity, session name, and audience.
+- Timestamp, source address, and user agent if available.
+- Action called and allow/deny outcome.
+- Changed policy or configuration.
+- Correlation ID, deployment revision, or ticket.
 
-Log cần được bảo vệ khỏi sửa/xóa trái phép, tập trung ở nơi có quyền truy cập hạn chế và có retention phù hợp. Tránh ghi credential thô hoặc token.
+Logs must be protected against unauthorized modification/deletion, centralized with restricted access, and retained appropriately. Avoid logging raw credentials or tokens.
 
-### 13.3. Tín hiệu cảnh báo
+### 13.3. Alert signals
 
-- Role mới có quyền quản trị hoặc wildcard rộng.
-- Trust policy thay đổi để thêm principal hoặc issuer mới.
-- Một workload nhận role chưa từng sử dụng.
-- Một role được assume từ account, region hoặc network bất thường.
-- Tạo key dài hạn cho service account.
-- Role được dùng để thay đổi IAM hoặc logging.
-- Principal có quyền gắn role vào workload đặc quyền.
-- Session duration tăng bất thường.
-- Một role truy cập tài nguyên ngoài phạm vi nghiệp vụ.
+- New roles with administrative permissions or broad wildcards.
+- Trust policy changes adding new principals or issuers.
+- A workload assuming a role it has never used before.
+- A role assumed from an unusual account, region, or network.
+- Creation of long-lived keys for service accounts.
+- A role used to modify IAM or logging.
+- A principal gaining permission to attach roles to privileged workloads.
+- Unusual increases in session duration.
+- A role accessing resources outside its business scope.
 
-Kết hợp audit event với cloud asset inventory, deployment history, network flow và workload identity để xác định attack path.
+Correlate audit events with cloud asset inventories, deployment history, network flows, and workload identities to identify attack paths.
 
-## 14. Quy trình thiết kế và triển khai IAM role
+## 14. Process for designing and deploying IAM roles
 
-### Bước 1: Xác định nhiệm vụ
+### Step 1: Define the task
 
-Ghi rõ role phục vụ ai, workload nào, hành động nào và tài nguyên nào. Tránh tạo role chỉ vì cần làm cho một request lỗi chạy được.
+Specify who or which workload the role serves, which actions, and which resources. Avoid creating roles just to make a failing request work.
 
-### Bước 2: Chọn principal và identity source
+### Step 2: Select principal and identity source
 
-Chọn user federation, managed identity, service account hoặc workload identity phù hợp. Tránh secret dài hạn nếu có cơ chế credential tạm thời.
+Choose user federation, managed identity, service account, or appropriate workload identity. Avoid long-lived secrets if temporary credential mechanisms exist.
 
-### Bước 3: Thiết kế trust policy
+### Step 3: Design the trust policy
 
-Giới hạn principal, issuer, audience, subject và điều kiện session. Xác định delegation và role chaining có cần thiết không.
+Constrain principals, issuers, audiences, subjects, and session conditions. Determine whether delegation and role chaining are necessary.
 
-### Bước 4: Thiết kế permission policy
+### Step 4: Design the permission policy
 
-Liệt kê action, resource và condition. Bắt đầu từ quyền tối thiểu; thêm quyền theo bằng chứng nhu cầu. Xác định quyền nhạy cảm và đường leo thang.
+List actions, resources, and conditions. Start from minimal permissions; add permissions based on evidenced need. Identify sensitive permissions and escalation paths.
 
-### Bước 5: Áp dụng guardrail
+### Step 5: Apply guardrails
 
-Dùng organization policy, permission boundary, resource policy hoặc deny rule phù hợp để giới hạn quyền tối đa và ngăn thay đổi nguy hiểm.
+Use appropriate organization policies, permission boundaries, resource policies, or deny rules to cap maximum permissions and block dangerous changes.
 
-### Bước 6: Kiểm thử
+### Step 6: Test
 
-Kiểm tra principal được phép và không được phép nhận role; kiểm tra action được phép và bị từ chối; kiểm tra delegation, cross-account, session expiry và resource scope.
+Verify authorized and unauthorized principals assuming the role; verify allowed and denied actions; verify delegation, cross-account, session expiry, and resource scope.
 
-### Bước 7: Triển khai và giám sát
+### Step 7: Deploy and monitor
 
-Triển khai theo môi trường, bật audit, cảnh báo policy change và theo dõi quyền thực tế được sử dụng.
+Deploy per environment, enable auditing, alert on policy changes, and track actual permissions used.
 
-### Bước 8: Review và decommission
+### Step 8: Review and decommission
 
-Rà soát role định kỳ, loại bỏ principal không còn cần, thu hồi trust và credential, xóa role khi không còn dependency.
+Periodically review roles, remove unneeded principals, revoke trusts and credentials, and delete roles when dependencies end.
 
-## 15. Kiểm thử IAM role có kiểm soát
+## 15. Controlled IAM role testing
 
-Chỉ kiểm thử account, project, subscription, role và tài nguyên được tổ chức phê duyệt. Ưu tiên policy simulator, test account và principal thử nghiệm. Không thử leo thang đặc quyền trên production ngoài phạm vi cho phép.
+Test only accounts, projects, subscriptions, roles, and resources approved by the organization. Prioritize policy simulators, test accounts, and test principals. Do not attempt unauthorized privilege escalation in production.
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Testing matrix
 
-| Hạng mục | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 |---|---|---|
-| Trust allow | Principal được phép yêu cầu role | Nhận session đúng policy |
-| Trust deny | Principal ngoài phạm vi yêu cầu role | Bị từ chối |
-| Audience | Token có audience sai | Không nhận role |
-| Subject | Workload hoặc repository không đúng | Không nhận role |
-| Permission allow | Role thực hiện action cần thiết trên resource đúng | Được phép |
-| Permission deny | Role thực hiện action ngoài nhiệm vụ | Bị từ chối |
-| Resource scope | Role truy cập resource ngoài phạm vi | Bị từ chối |
-| Session expiry | Dùng credential sau khi hết hạn | Không được chấp nhận |
-| Delegation | Principal cố gắn role đặc quyền | Bị chặn nếu không có quyền |
-| Policy change | Workload cố sửa trust/permission policy | Bị từ chối và ghi audit |
-| Cross-account | Principal từ account không được phép | Không assume hoặc truy cập |
-| ABAC tag | Principal tự sửa tag để mở quyền | Không thể vượt policy |
-| Metadata | Workload không được phép truy cập credential node | Bị chặn |
-| Key creation | Tạo credential dài hạn ngoài policy | Bị chặn hoặc cảnh báo |
-| Audit | Assume role và policy change | Có event truy vết đầy đủ |
+| Trust allow | Authorized principal requests role | Receives session matching policy |
+| Trust deny | Out-of-scope principal requests role | Denied |
+| Audience | Token has wrong audience | Cannot assume role |
+| Subject | Incorrect workload or repository | Cannot assume role |
+| Permission allow | Role performs needed action on right resource | Allowed |
+| Permission deny | Role performs action outside its duty | Denied |
+| Resource scope | Role accesses out-of-scope resource | Denied |
+| Session expiry | Using credentials after expiration | Rejected |
+| Delegation | Principal attempts to attach privileged role | Blocked if unauthorized |
+| Policy change | Workload attempts to edit trust/permission policy | Denied and audited |
+| Cross-account | Principal from unauthorized account | Cannot assume or access |
+| ABAC tag | Principal modifies tag to gain permissions | Cannot bypass policy |
+| Metadata | Workload without permission attempts to access node credentials | Blocked |
+| Key creation | Creating long-lived credentials outside policy | Blocked or alerted |
+| Audit | Role assumption and policy changes | Full traceable events generated |
 
-### 15.2. Kiểm thử attack path
+### 15.2. Attack path testing
 
-Lập sơ đồ từ principal có quyền thấp tới tài nguyên nhạy cảm. Xác định từng bước cần thiết: sửa workload, gắn role, thay trust, lấy credential, gọi action hoặc thay resource policy. Kiểm tra mỗi cạnh có thể bị chặn bởi policy, separation of duties hoặc guardrail nào.
+Map paths from low-privilege principals to sensitive resources. Identify each required step: modifying a workload, attaching a role, altering trust, fetching credentials, invoking actions, or changing a resource policy. Check which policy, separation of duties, or guardrail blocks each edge.
 
-### 15.3. Kiểm thử sau thay đổi
+### 15.3. Post-change testing
 
-Sau khi sửa trust hoặc permission policy, chạy lại test cả allow và deny. Một policy change có thể vô tình cấp quyền mới hoặc chặn tác vụ hợp lệ. Lưu policy version, kết quả test và người phê duyệt.
+After modifying trust or permission policies, re-run both allow and deny tests. A policy change can inadvertently grant new permissions or break legitimate tasks. Save the policy version, test results, and approver.
 
-## 16. Ứng phó khi IAM role bị lạm dụng
+## 16. Responding to IAM role abuse
 
-Khi phát hiện role bị assume hoặc sử dụng trái phép:
+When unauthorized role assumption or usage is detected:
 
-1. Xác định principal nguồn, role đích, session và thời điểm.
-2. Xác định credential source và workload đang sử dụng role.
-3. Thu hồi hoặc vô hiệu trust/credential theo cơ chế của nền tảng.
-4. Chặn principal hoặc workload bị xâm phạm nếu cần.
-5. Kiểm tra các action đã thực hiện và tài nguyên bị truy cập.
-6. Tìm thay đổi IAM, resource policy, key, network, logging và pipeline.
-7. Xác định role khác có thể được nhận qua delegation hoặc trust chain.
-8. Bảo toàn audit log và policy snapshot.
-9. Thu hồi key hoặc secret có dấu hiệu bị lộ.
-10. Khôi phục policy từ phiên bản đã xác minh và kiểm thử lại.
-11. Rà soát dữ liệu bị đọc, thay đổi hoặc xóa.
-12. Cập nhật inventory, attack path và biện pháp phòng ngừa.
+1. Identify the source principal, target role, session, and timestamp.
+2. Identify the credential source and workload using the role.
+3. Revoke or invalidate trusts/credentials using platform mechanisms.
+4. Block compromised principals or workloads if needed.
+5. Inspect executed actions and accessed resources.
+6. Look for changes to IAM, resource policies, keys, networks, logging, and pipelines.
+7. Identify other roles that could be reached via delegation or trust chains.
+8. Preserve audit logs and policy snapshots.
+9. Revoke keys or secrets showing signs of exposure.
+10. Restore policies from verified versions and re-test.
+11. Review data read, modified, or deleted.
+12. Update inventory, attack paths, and preventive controls.
 
-Không chỉ xóa role bị nghi ngờ mà bỏ qua workload hoặc principal có thể tạo lại role, sửa trust hoặc lấy credential mới.
+Do not simply delete the suspected role while ignoring a workload or principal that can recreate the role, alter trust, or acquire new credentials.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-- **Trust toàn bộ account hoặc tenant:** principal không cần thiết có thể nhận role.
-- **Nhầm trust với permission:** role có thể được nhận hợp lệ nhưng quyền bên trong quá rộng, hoặc ngược lại.
-- **Dùng wildcard action/resource:** mở phạm vi quyền lớn hơn nhiệm vụ.
-- **Dùng một role cho nhiều workload:** một credential bị lộ ảnh hưởng nhiều hệ thống.
-- **Cấp role quản trị cho pipeline:** mã build hoặc workflow có thể thay đổi toàn bộ môi trường.
-- **Cho phép sửa role policy từ workload:** tạo đường leo thang đặc quyền.
-- **Không kiểm soát pass/attach/impersonate:** principal có thể gắn role mạnh vào workload do mình kiểm soát.
-- **Dùng credential dài hạn:** tăng thời gian lạm dụng khi secret bị lộ.
-- **Bỏ qua resource policy:** quyền có thể được cấp trực tiếp ngoài identity policy.
-- **Không kiểm tra federation claims:** token từ issuer hợp lệ nhưng subject hoặc audience không phù hợp.
-- **Coi tag là dữ liệu đáng tin:** principal có thể sửa attribute dùng trong ABAC.
-- **Không audit assume role:** khó xác định ai sử dụng quyền và từ đâu.
-- **Không decommission trust:** đối tác hoặc workload đã ngừng vẫn có thể nhận role.
+- **Trusting an entire account or tenant:** unnecessary principals can assume the role.
+- **Confusing trust with permissions:** a role may be assumed legitimately while internal permissions are overly broad, or vice versa.
+- **Using wildcard actions/resources:** opens a permission scope larger than the task.
+- **Sharing one role across multiple workloads:** one leaked credential impacts multiple systems.
+- **Granting administrative roles to pipelines:** build code or workflows can modify the entire environment.
+- **Allowing workloads to modify role policies:** creates privilege escalation paths.
+- **Failing to control pass/attach/impersonate:** principals can attach strong roles to workloads they control.
+- **Using long-lived credentials:** lengthens the abuse window if secrets leak.
+- **Ignoring resource policies:** permissions can be granted directly outside identity policies.
+- **Not verifying federation claims:** tokens from a valid issuer may have inappropriate subjects or audiences.
+- **Treating tags as trusted data:** principals may modify attributes used in ABAC.
+- **Not auditing role assumptions:** makes it hard to identify who used permissions and from where.
+- **Failing to decommission trusts:** retired partners or workloads can still assume roles.
 
-## 18. Checklist thiết kế và vận hành
+## 18. Design and operations checklist
 
-Trước khi đưa role vào production, hãy kiểm tra:
+Before promoting a role to production, check:
 
-- [ ] Role có mục đích nghiệp vụ và owner rõ ràng.
-- [ ] Principal được xác định cụ thể.
-- [ ] Trust policy giới hạn account, issuer, subject, audience và điều kiện cần thiết.
-- [ ] Permission policy giới hạn action, resource và condition.
-- [ ] Wildcard có lý do, giới hạn và thời hạn review.
-- [ ] Role được tách theo workload và nhiệm vụ.
-- [ ] Ưu tiên workload identity hoặc credential tạm thời.
-- [ ] Session duration phù hợp với mức nhạy cảm.
-- [ ] MFA hoặc xác thực tăng cường được áp dụng cho role người dùng nhạy cảm.
-- [ ] Quyền tạo/sửa role, trust, policy và credential được giới hạn.
-- [ ] Có guardrail ngăn privilege escalation.
-- [ ] Cross-account trust có owner ở cả hai phía.
-- [ ] Metadata service và token endpoint được bảo vệ.
-- [ ] CI/CD role giới hạn repository, branch, workflow và environment.
-- [ ] Resource policy và policy evaluation được kiểm tra cùng nhau.
-- [ ] Audit log ghi assume role, policy change và sensitive actions.
-- [ ] Có access review và quy trình decommission.
-- [ ] Có kiểm thử allow/deny và attack path trong môi trường được phép.
-- [ ] Có quy trình ứng phó khi credential hoặc role bị lạm dụng.
+- [ ] Role has a clear business purpose and owner.
+- [ ] Principals are explicitly specified.
+- [ ] Trust policy constrains account, issuer, subject, audience, and required conditions.
+- [ ] Permission policy constrains actions, resources, and conditions.
+- [ ] Wildcards have justification, constraints, and a review deadline.
+- [ ] Roles are separated by workload and task.
+- [ ] Workload identities or temporary credentials are prioritized.
+- [ ] Session duration matches sensitivity level.
+- [ ] MFA or step-up authentication is enforced for sensitive user roles.
+- [ ] Permissions to create/edit roles, trusts, policies, and credentials are restricted.
+- [ ] Guardrails exist to prevent privilege escalation.
+- [ ] Cross-account trusts have owners on both sides.
+- [ ] Metadata services and token endpoints are protected.
+- [ ] CI/CD roles constrain repository, branch, workflow, and environment.
+- [ ] Resource policies and policy evaluation are inspected together.
+- [ ] Audit logs record role assumption, policy changes, and sensitive actions.
+- [ ] Access review and decommission processes are in place.
+- [ ] Allow/deny and attack path testing are conducted in authorized environments.
+- [ ] Response procedures exist for credential or role abuse.
 
-## 19. Ví dụ thực hành: role cho dịch vụ xử lý hóa đơn
+## 19. Practical example: roles for an invoice processing service
 
-Giả sử nền tảng cloud có dịch vụ nhận hóa đơn, xử lý PDF và lưu kết quả vào object storage. Parser worker chỉ cần đọc một tệp đầu vào và ghi một tệp kết quả.
+Suppose a cloud platform has a service that receives invoices, processes PDFs, and saves results to object storage. The parser worker only needs to read one input file and write one result file.
 
-### 19.1. Phân tách role
+### 19.1. Role separation
 
-| Role | Principal | Quyền cần thiết |
+| Role | Principal | Required permissions |
 |---|---|---|
-| invoice-ingest | API ingestion service | Ghi object vào quarantine theo tenant |
-| invoice-parser | Parser worker | Đọc object của job và ghi output vào vùng tạm |
-| invoice-approval | Approval service | Đọc kết quả và chuyển trạng thái approved |
-| invoice-download | Download service | Đọc object approved sau khi kiểm tra quyền user |
-| invoice-deploy | CI/CD workload | Triển khai service trong môi trường được phê duyệt |
+| invoice-ingest | API ingestion service | Write objects to quarantine per tenant |
+| invoice-parser | Parser worker | Read job object and write output to temporary area |
+| invoice-approval | Approval service | Read results and transition status to approved |
+| invoice-download | Download service | Read approved objects after verifying user permissions |
+| invoice-deploy | CI/CD workload | Deploy service in approved environments |
 
-### 19.2. Trust và permission
+### 19.2. Trust and permissions
 
-- Mỗi role chỉ tin workload identity tương ứng.
-- Parser worker không nhận role của node hoặc quyền đọc toàn bộ bucket.
-- Role parser không được sửa IAM, secret, network hoặc policy.
-- Ingestion chỉ ghi quarantine; không thể tự approve tài liệu.
-- Approval service không có quyền deploy production.
-- Deployment role chỉ tin workflow/repository/environment được phê duyệt.
-- Session credential có thời hạn phù hợp và không được ghi vào log.
+- Each role trusts only its corresponding workload identity.
+- Parser worker does not receive node roles or permission to read the entire bucket.
+- Parser role cannot modify IAM, secrets, networks, or policies.
+- Ingestion only writes to quarantine; it cannot self-approve documents.
+- Approval service lacks production deployment permissions.
+- Deployment role trusts only approved workflows/repositories/environments.
+- Session credentials have appropriate lifetimes and are not logged.
 
-### 19.3. Kiểm thử
+### 19.3. Testing
 
-- Workload khác không thể assume invoice-parser role.
-- Parser worker không đọc được object của tenant khác.
-- Parser không thể xóa bản gốc hoặc chuyển tài liệu sang approved.
-- Ingestion service không thể đọc dữ liệu đã approved nếu không cần.
-- Pipeline từ pull request không tin cậy không thể nhận invoice-deploy role.
-- Parser không thể thay trust policy hoặc tạo access key.
-- Audit log thể hiện principal nguồn, role, session và action.
+- Other workloads cannot assume the `invoice-parser` role.
+- Parser worker cannot read objects belonging to another tenant.
+- Parser cannot delete originals or mark documents as approved.
+- Ingestion service cannot read approved data if unneeded.
+- Pipelines from untrusted pull requests cannot assume the `invoice-deploy` role.
+- Parser cannot alter trust policies or create access keys.
+- Audit logs capture source principal, role, session, and action.
 
-Ví dụ cho thấy role nên phản ánh nhiệm vụ cụ thể và trust boundary của từng workload. Việc tách role giúp giới hạn tác động nếu một thành phần bị xâm phạm.
+This example demonstrates that roles should reflect the specific duty and trust boundary of each workload. Separating roles helps contain impact if one component is compromised.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-1. Trust policy khác permission policy ở điểm nào?
-2. Vì sao role credential tạm thời vẫn cần được bảo vệ?
-3. Những claims nào cần được ràng buộc khi dùng workload identity federation?
-4. Quyền gắn role vào workload có thể tạo attack path như thế nào?
-5. Confused deputy xuất hiện trong mô hình cross-account ra sao?
-6. Vì sao cần phân tích resource policy cùng identity policy?
-7. Những quyền nào có thể dẫn tới privilege escalation?
-8. Làm thế nào để xác minh một role chỉ có quyền tối thiểu cần thiết?
+1. How does a trust policy differ from a permission policy?
+2. Why do temporary role credentials still need protection?
+3. Which claims need to be constrained when using workload identity federation?
+4. How can permissions to attach roles to workloads create attack paths?
+5. How does the confused deputy problem arise in cross-account models?
+6. Why must resource policies be analyzed alongside identity policies?
+7. Which permissions can lead to privilege escalation?
+8. How do you verify a role holds only the minimum required permissions?
 
-IAM role là điểm kết nối giữa danh tính, quyền và tài nguyên cloud. Một thiết kế an toàn xác định rõ principal được phép nhận role, giới hạn permission theo action và resource, dùng credential tạm thời, bảo vệ federation và metadata, ngăn delegation nguy hiểm, đồng thời theo dõi việc sử dụng và thay đổi policy. Inventory, access review và kiểm thử attack path giúp phát hiện role thừa quyền hoặc trust relationship đã lỗi thời trước khi chúng trở thành đường xâm nhập vào cloud environment.
+An IAM role is the junction between identities, permissions, and cloud resources. A secure design explicitly identifies allowed principals, limits permissions by action and resource, uses temporary credentials, protects federation and metadata, prevents dangerous delegation, and monitors usage and policy changes. Inventories, access reviews, and attack path testing help uncover over-privileged roles or stale trust relationships before they become entry paths into the cloud environment.

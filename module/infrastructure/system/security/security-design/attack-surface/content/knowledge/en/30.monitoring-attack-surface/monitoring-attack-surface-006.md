@@ -1,95 +1,95 @@
 # Cloud exposure monitoring
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể giải thích cloud exposure và vì sao trạng thái phơi lộ thay đổi liên tục; kiểm kê tài nguyên, identity, endpoint và đường truy cập trên cloud; kết hợp control-plane event, configuration inventory, network telemetry và dữ liệu DNS để phát hiện exposure; đánh giá khả năng truy cập cùng mức độ nhạy cảm của asset; xây dựng baseline, alert và quy trình xác minh an toàn; đồng thời xử lý misconfiguration, credential exposure và attack path với owner, thời hạn và bằng chứng rõ ràng.
+After this lesson, you will be able to explain cloud exposure and why exposure states change continuously; inventory cloud resources, identities, endpoints, and access paths; combine control-plane events, configuration inventories, network telemetry, and DNS data to detect exposure; evaluate reachability alongside asset sensitivity; build baselines, alerts, and safe verification workflows; and remediate misconfigurations, credential exposures, and attack paths with clear owners, deadlines, and evidence.
 
-## 1. Cloud exposure là gì?
+## 1. What is cloud exposure?
 
-**Cloud exposure** là trạng thái trong đó tài nguyên, dữ liệu, dịch vụ hoặc quyền truy cập trên cloud có thể được tiếp cận từ một phạm vi rộng hơn dự kiến. Phạm vi đó có thể là Internet công cộng, tenant khác, account/project khác, partner, workload nội bộ hoặc principal bên ngoài tổ chức.
+**Cloud exposure** is a state in which cloud resources, data, services, or access permissions can be reached from a broader scope than intended. That scope may be the public Internet, another tenant, another account/project, partners, internal workloads, or principals outside the organization.
 
-Exposure không chỉ là một địa chỉ IP public. Một bucket có policy cho phép anonymous read, một database có public endpoint, một role tin cậy account bên ngoài, một snapshot được chia sẻ, một serverless function có URL công khai hoặc một service account có quyền quá rộng đều có thể tạo đường tiếp cận tới asset.
+Exposure is not merely a public IP address. A bucket with a policy allowing anonymous reads, a database with a public endpoint, a role trusting an external account, a shared snapshot, a serverless function with a public URL, or an overly privileged service account can all create reachability paths to assets.
 
-Cloud exposure monitoring là quá trình liên tục phát hiện, đánh giá và theo dõi những thay đổi làm tăng hoặc giảm khả năng tiếp cận tài nguyên. Hoạt động này kết hợp inventory, configuration state, identity relationship, network reachability, data classification và threat context.
+Cloud exposure monitoring is the continuous process of detecting, assessing, and tracking changes that increase or decrease resource reachability. This activity combines inventory, configuration state, identity relationships, network reachability, data classification, and threat context.
 
-Ví dụ về exposure:
+Examples of exposure:
 
-- Object storage cho phép public read hoặc public write.
-- Security group/firewall mở cổng quản trị cho mọi địa chỉ Internet.
-- Managed database có public endpoint và credential yếu hoặc thiếu network restriction.
-- VM có public IP, dịch vụ quản trị đang lắng nghe và bản vá chậm.
-- API gateway hoặc serverless function cho phép anonymous invocation ngoài thiết kế.
-- Container registry, image, backup hoặc snapshot được chia sẻ rộng.
-- IAM role có trust policy cho principal bên ngoài không được xác minh.
-- Kubernetes API, dashboard hoặc management endpoint reachable từ mạng rộng.
-- Secret hoặc access key bị đặt trong image, log, metadata hoặc repository.
-- DNS record hoặc CDN origin vô tình trỏ tới backend chưa được bảo vệ.
+- Object storage allowing public read or public write.
+- Security groups/firewalls opening administrative ports to all Internet addresses.
+- Managed databases with public endpoints and weak credentials or missing network restrictions.
+- VMs with public IPs, listening administrative services, and slow patching.
+- API gateways or serverless functions permitting anonymous invocation outside design.
+- Container registries, images, backups, or snapshots shared broadly.
+- IAM roles with trust policies for unverified external principals.
+- Kubernetes APIs, dashboards, or management endpoints reachable from broad networks.
+- Secrets or access keys placed in images, logs, metadata, or repositories.
+- DNS records or CDN origins accidentally pointing to unprotected backends.
 
-## 2. Vì sao cần giám sát liên tục?
+## 2. Why is continuous monitoring needed?
 
-Cloud resource có thể được tạo, thay đổi, chia sẻ và xóa trong vài phút thông qua console, API, IaC, CI/CD, autoscaling hoặc service tự động. Một lần kiểm tra định kỳ không đủ để phát hiện mọi thay đổi giữa hai lần scan.
+Cloud resources can be created, modified, shared, and deleted within minutes via consoles, APIs, IaC, CI/CD, autoscaling, or automated services. Periodic point-in-time checks are insufficient to catch every change occurring between scans.
 
-Exposure có thể xuất hiện khi:
+Exposure can arise when:
 
-- Developer mở tạm một port để debug rồi quên đóng.
-- Deployment mới tạo public load balancer hoặc serverless URL.
-- Policy được sửa để xử lý sự cố nhưng không được thu hồi.
-- Snapshot, backup hoặc object được chia sẻ sang account khác.
-- Role trust relationship được mở rộng để tích hợp partner.
-- DNS hoặc CDN thay đổi origin và bỏ qua security gateway.
-- Workload mới nhận public IP hoặc service account quá nhiều quyền.
-- Một tài nguyên cũ bị bỏ quên nhưng vẫn reachable.
-- Credential bị lộ khiến private endpoint trở nên có thể truy cập.
+- A developer temporarily opens a port for debugging and forgets to close it.
+- A new deployment creates a public load balancer or serverless URL.
+- A policy is modified to handle an incident but is never reverted.
+- Snapshots, backups, or objects are shared with another account.
+- A role trust relationship is broadened for partner integration.
+- DNS or CDN changes origins and bypasses a security gateway.
+- A new workload receives a public IP or an overly privileged service account.
+- An old forgotten resource remains reachable.
+- Compromised credentials make a private endpoint accessible.
 
-Monitoring giúp rút ngắn thời gian từ lúc exposure xuất hiện đến lúc được phát hiện, xác minh và xử lý. Mục tiêu là duy trì inventory đáng tin, phát hiện drift nhanh và ưu tiên đúng asset có rủi ro cao.
+Monitoring shortens the window between when exposure appears and when it is detected, verified, and remediated. The goal is maintaining a reliable inventory, detecting drift quickly, and prioritizing high-risk assets accurately.
 
-## 3. Exposure khác với public address
+## 3. Exposure versus public addressing
 
-Public address là một tín hiệu, không phải kết luận đầy đủ về mức độ phơi lộ.
+A public address is a signal, not a complete conclusion about exposure severity.
 
-| Tình huống | Diễn giải |
+| Scenario | Interpretation |
 |---|---|
-| VM có public IP nhưng firewall chặn mọi inbound | Có public addressing, nhưng reachability có thể bị giới hạn |
-| Storage không có public IP nhưng policy cho phép principal bên ngoài | Có thể bị truy cập qua API control/data plane |
-| Database private nhưng workload bị compromise có quyền đọc | Exposure nội bộ qua identity và network path |
-| Public load balancer chỉ route tới endpoint đã xác thực | Internet reachable, nhưng access control vẫn có thể bảo vệ |
-| Snapshot được share cho account bên ngoài | Data exposure qua sharing policy |
-| Role trust cho external principal | Identity exposure; principal có thể assume role nếu điều kiện đáp ứng |
+| VM has a public IP but firewall blocks all inbound traffic | Public addressing exists, but reachability may be restricted |
+| Storage has no public IP but policy allows external principals | Can be accessed via control/data-plane APIs |
+| Private database but a compromised workload has read permission | Internal exposure via identity and network paths |
+| Public load balancer routes only to authenticated endpoints | Internet-reachable, yet access controls may still protect it |
+| Snapshot shared with an external account | Data exposure through sharing policy |
+| Role trusts an external principal | Identity exposure; principal can assume the role if conditions are met |
 
-Cần tách các khái niệm:
+Separate these concepts:
 
-- **Addressing:** tài nguyên có địa chỉ hoặc hostname public hay không.
-- **Reachability:** có đường mạng hoặc API path để tới tài nguyên hay không.
-- **Authorization:** principal nào được phép thực hiện action nào.
-- **Data exposure:** dữ liệu nào có thể đọc, sửa, tải xuống hoặc chia sẻ.
-- **Exploitability:** attacker có thể tận dụng đường truy cập để gây tác động nào.
-- **Business impact:** asset, tenant, hoạt động hoặc nghĩa vụ nào bị ảnh hưởng.
+- **Addressing:** whether a resource has a public address or hostname.
+- **Reachability:** whether a network or API path exists to reach the resource.
+- **Authorization:** which principals are permitted to perform which actions.
+- **Data exposure:** what data can be read, modified, downloaded, or shared.
+- **Exploitability:** what impact an attacker can achieve by leveraging the access path.
+- **Business impact:** which assets, tenants, operations, or obligations are affected.
 
-Không đánh đồng public IP với vulnerability, và cũng không kết luận private resource là an toàn nếu identity, sharing hoặc control-plane path vẫn mở.
+Do not equate a public IP with a vulnerability, and do not assume a private resource is safe if identity, sharing, or control-plane paths remain open.
 
-## 4. Phạm vi cần giám sát
+## 4. Monitoring scope
 
-Cloud exposure inventory nên bao phủ nhiều lớp:
+A cloud exposure inventory should span multiple layers:
 
-| Lớp | Tài nguyên hoặc quan hệ cần theo dõi |
+| Layer | Resources or relationships to track |
 |---|---|
-| Account và organization | Account/project/subscription, folder, organization policy, delegated admin |
-| Identity | User, role, service account, workload identity, federation, trust policy, access key |
-| Network | VPC/VNet, subnet, route, public IP, firewall, security group, peering, VPN, load balancer |
-| Compute | VM, autoscaling group, container host, serverless function, managed runtime |
-| Container | Cluster, node, pod, ingress, service, registry, image, admission policy |
-| Data | Object storage, database, cache, warehouse, file share, snapshot, backup |
-| Application | API gateway, CDN, web app, app service, webhook, serverless URL |
-| Management | Console, remote access, Kubernetes API, bastion, debug/profiling endpoint |
-| Secret và key | Secret manager, KMS key, certificate, signing key, credential |
-| Integration | Message broker, event bus, SaaS connector, partner link, cross-account role |
-| External namespace | DNS zone, domain, certificate, public repository, artifact registry |
+| Account and organization | Accounts/projects/subscriptions, folders, organization policies, delegated admins |
+| Identity | Users, roles, service accounts, workload identities, federation, trust policies, access keys |
+| Network | VPC/VNet, subnets, routes, public IPs, firewalls, security groups, peering, VPN, load balancers |
+| Compute | VMs, autoscaling groups, container hosts, serverless functions, managed runtimes |
+| Container | Clusters, nodes, pods, ingresses, services, registries, images, admission policies |
+| Data | Object storage, databases, caches, warehouses, file shares, snapshots, backups |
+| Application | API gateways, CDNs, web apps, app services, webhooks, serverless URLs |
+| Management | Consoles, remote access, Kubernetes APIs, bastions, debug/profiling endpoints |
+| Secrets and keys | Secret managers, KMS keys, certificates, signing keys, credentials |
+| Integration | Message brokers, event buses, SaaS connectors, partner links, cross-account roles |
+| External namespace | DNS zones, domains, certificates, public repositories, artifact registries |
 
-Inventory phải bao gồm cả tài nguyên ephemeral, tài nguyên do managed service tạo và quan hệ chia sẻ giữa account/project. Tài nguyên không có owner hoặc không xuất hiện trong CMDB vẫn có thể tồn tại và reachable.
+The inventory must cover ephemeral resources, resources created by managed services, and cross-account/project sharing relationships. Resources without an owner or missing from the CMDB can still exist and be reachable.
 
-## 5. Xác định trust boundary và exposure path
+## 5. Identifying trust boundaries and exposure paths
 
-Để hiểu exposure, mô hình hóa đường đi từ source tới asset:
+To understand exposure, model the path from source to asset:
 
 ~~~text
 Internet / partner / workload / operator
@@ -110,108 +110,112 @@ Internet / partner / workload / operator
        Storage / database / queue / secret
 ~~~
 
-Ở mỗi bước, đặt câu hỏi:
+At each step, ask:
 
-- Source nào có thể khởi tạo request hoặc assume identity?
-- Có hostname, IP, API endpoint hoặc sharing link nào dẫn tới tài nguyên?
-- Network rule, route, proxy và service mesh có cho phép đường đi không?
-- Authentication và authorization được thực thi ở đâu?
-- Workload identity có thể truy cập asset nào?
-- Có thể bypass gateway qua backend endpoint trực tiếp không?
-- Data được trả về hoặc thay đổi có nhạy cảm không?
-- Có audit và detection cho action đó không?
+- Which sources can initiate requests or assume identities?
+- Which hostnames, IPs, API endpoints, or sharing links lead to the resource?
+- Do network rules, routes, proxies, and the service mesh permit the path?
+- Where are authentication and authorization enforced?
+- Which assets can the workload identity access?
+- Can the gateway be bypassed via a direct backend endpoint?
+- Is the returned or modified data sensitive?
+- Are auditing and detection active for that action?
 
-Một exposure finding cần mô tả path cụ thể. Ví dụ: Internet → public API gateway → function execution role → object storage chứa dữ liệu tenant. Path này hữu ích hơn một cảnh báo chung rằng “function có public URL”.
+An exposure finding should describe a concrete path. For example: Internet → public API gateway → function execution role → object storage containing tenant data. This path is far more actionable than a generic alert stating "function has a public URL."
 
-## 6. Nguồn dữ liệu cho cloud exposure monitoring
+## 6. Data sources for cloud exposure monitoring
 
-Không có một nguồn dữ liệu duy nhất phản ánh toàn bộ exposure. Kết hợp nhiều nguồn và lưu nguồn gốc, timestamp, độ mới cùng độ tin cậy.
+No single data source captures all exposure. Combine multiple sources and retain provenance, timestamps, freshness, and confidence.
 
 ### 6.1. Cloud asset/configuration inventory
 
-Inventory API hoặc configuration service cung cấp danh sách resource, thuộc tính, tag, account, region, policy và trạng thái. Dữ liệu này giúp phát hiện tài nguyên mới, cấu hình thay đổi và resource không có owner.
+Inventory APIs or configuration services provide resource lists, attributes, tags, accounts, regions, policies, and states. This data helps detect new resources, configuration changes, and unowned resources.
 
-Kiểm tra:
+Check:
 
 - Account/project/subscription coverage.
-- Region và service coverage.
-- Resource type được hỗ trợ.
-- Thời điểm snapshot và độ trễ cập nhật.
-- Trạng thái resource bị xóa hoặc không còn tồn tại.
-- Permission của collector có đủ read-only scope cần thiết không.
-- API pagination, throttling và lỗi thu thập.
+- Region and service coverage.
+- Supported resource types.
+- Snapshot timing and update latency.
+- Deleted or non-existent resource states.
+- Whether collector permissions include necessary read-only scopes.
+- API pagination, throttling, and collection errors.
 
-Inventory thiếu account hoặc region có thể tạo false negative. Ghi rõ coverage gap thay vì coi dữ liệu trống là không có exposure.
+An inventory missing accounts or regions creates false negatives. Document coverage gaps explicitly rather than treating empty data as no exposure.
 
-### 6.2. Control-plane audit event
+### 6.2. Control-plane audit events
 
-Control-plane log ghi lại thao tác tạo, sửa, xóa resource và thay đổi policy. Đây là tín hiệu quan trọng để phát hiện thay đổi ngay sau khi xảy ra.
+Control-plane logs record create, update, and delete operations on resources and policy changes. They are critical for detecting changes shortly after they occur.
 
-Ví dụ event:
+Example events:
 
-- Security group ingress/egress rule changed.
+- Security group ingress/egress rules changed.
 - Bucket/container public access policy changed.
-- Role trust policy hoặc IAM permission changed.
-- Database public access hoặc firewall setting changed.
-- Snapshot/share permission changed.
-- Load balancer listener hoặc target changed.
-- DNS record hoặc CDN origin changed.
-- Logging, monitoring hoặc security control bị disable.
+- Role trust policy or IAM permissions changed.
+- Database public access or firewall settings changed.
+- Snapshot/share permissions changed.
+- Load balancer listener or targets changed.
+- DNS records or CDN origin changed.
+- Logging, monitoring, or security controls disabled.
 
-Event stream giúp biết ai thực hiện thay đổi và khi nào. Cần đối chiếu với trạng thái hiện tại vì event có thể bị trễ, mất hoặc không phản ánh drift do provider-managed behavior.
+Event streams reveal who made a change and when. Reconcile them with current state because events may be delayed, dropped, or fail to reflect drift from provider-managed behavior.
 
 ### 6.3. Network telemetry
 
-Network flow log, firewall log, DNS query log, load balancer access log và service mesh telemetry giúp xác minh đường giao tiếp thực tế.
+Network flow logs, firewall logs, DNS query logs, load balancer access logs, and service mesh telemetry help verify actual communication paths.
 
-Các câu hỏi:
+Questions:
 
-- Source/destination nào thực sự trao đổi traffic?
-- Port/protocol nào đang được dùng?
-- Có truy cập từ Internet hoặc source không thuộc allowlist không?
-- Có egress tới địa chỉ/domain bất thường không?
-- Có request tới management port hoặc data service không?
-- Traffic có đi qua gateway/WAF như thiết kế không?
+- Which sources/destinations actually exchange traffic?
+- Which ports/protocols are in use?
+- Is there access from the Internet or non-allowlisted sources?
+- Is there egress to unusual addresses/domains?
+- Are requests hitting management ports or data services?
+- Does traffic traverse the gateway/WAF as designed?
 
-Không có traffic quan sát được không chứng minh endpoint không reachable. Network telemetry chỉ ghi nhận hoạt động trong cửa sổ quan sát và theo phạm vi sensor.
+Lack of observed traffic does not prove an endpoint is unreachable. Network telemetry captures activity only within the observation window and sensor scope.
 
-### 6.4. Identity và authorization telemetry
+### 6.4. Identity and authorization telemetry
 
-Theo dõi sign-in, role assumption, token issuance, service account use, policy change và access decision. Identity relationship thường tạo exposure mà network scan không nhìn thấy.
+Monitor sign-ins, role assumptions, token issuances, service account usage, policy changes, and access decisions. Identity relationships often create exposure invisible to network scans.
 
-Tập trung vào:
+Focus on:
 
-- External principal hoặc federation mới.
-- Trust policy không có audience/subject condition phù hợp.
-- Role có quyền wildcard hoặc resource scope quá rộng.
-- Access key dài hạn không owner hoặc không dùng.
-- Service account được dùng từ workload/region không dự kiến.
-- Permission boundary, organization policy hoặc guardrail bị thay đổi.
-- Credential được dùng sau thời gian dài không hoạt động.
+- New external principals or federations.
+- Trust policies lacking proper audience/subject conditions.
+- Roles with wildcard actions/resources.
+- Human users with long-lived access keys or unnecessary privileged roles.
+- Service accounts shared across multiple workloads.
+- Unrotated or unowned credentials.
+- Removed permission boundaries, organization policies, or guardrails.
+- Role assumptions from anomalous source IPs/devices/workloads.
+- Tokens or keys used after a principal has been disabled.
 
-### 6.5. DNS, certificate và external discovery
+Evaluate effective permissions, encompassing identity policies, resource policies, groups, inherited roles, permission boundaries, and explicit denies. A single policy document does not reveal full effective access.
 
-DNS record, certificate transparency, domain inventory và CDN configuration có thể phát hiện hostname mới hoặc endpoint cũ vẫn tồn tại.
+### 6.5. DNS, certificates, and external discovery
 
-Đối chiếu:
+DNS records, certificate transparency, domain inventories, and CDN configurations can reveal new hostnames or surviving legacy endpoints.
 
-- Domain/subdomain đã được tổ chức đăng ký.
-- DNS A/AAAA/CNAME và alias record.
-- Certificate còn hiệu lực và SAN.
-- Public endpoint được khai báo trong asset inventory.
-- CDN origin và backend listener.
-- Domain trỏ tới resource đã xóa hoặc account không còn owner.
+Cross-check:
 
-Hostname mới không tự động là exposure nghiêm trọng. Cần xác định owner, resource đích, authentication và dữ liệu được phục vụ.
+- Domains/subdomains registered by the organization.
+- DNS A/AAAA/CNAME and alias records.
+- Active certificates and SANs.
+- Public endpoints declared in the asset inventory.
+- CDN origins and backend listeners.
+- Domains pointing to deleted resources or unowned accounts.
 
-## 7. Event-driven và periodic monitoring
+A new hostname is not automatically a critical exposure. Identify the owner, target resource, authentication, and served data.
 
-Hai cách tiếp cận bổ sung nhau:
+## 7. Event-driven and periodic monitoring
 
-- **Event-driven:** xử lý control-plane event gần thời gian thực để phát hiện thay đổi quan trọng.
-- **Periodic reconciliation:** quét inventory và policy theo lịch để phát hiện drift, event bị bỏ lỡ hoặc resource không có event tương ứng.
+The two approaches complement each other:
 
-Mô hình tham khảo:
+- **Event-driven:** processes control-plane events in near real time to detect significant changes.
+- **Periodic reconciliation:** scans inventory and policies on a schedule to catch drift, missed events, or resources lacking corresponding events.
+
+Reference model:
 
 ~~~text
 Cloud audit events ----+
@@ -228,75 +232,75 @@ Network/DNS telemetry+                         v
                                       Retest -> Close finding
 ~~~
 
-Event-driven giảm detection latency nhưng có thể bỏ lỡ event do permission, delivery hoặc service coverage. Periodic scan giúp đối soát trạng thái thực tế nhưng có khoảng trống giữa các lần chạy. Dùng cả hai và theo dõi freshness.
+Event-driven monitoring lowers detection latency but can miss events due to permissions, delivery issues, or service coverage. Periodic scans reconcile actual state but leave gaps between runs. Use both and track freshness.
 
-## 8. Baseline và policy mong đợi
+## 8. Baselines and expected policies
 
-Baseline mô tả trạng thái cloud được phê duyệt cho từng loại resource và environment.
+A baseline describes the approved cloud state for each resource type and environment.
 
-Ví dụ:
+Examples:
 
-- Production database không có public endpoint trừ exception được duyệt.
-- Storage chứa dữ liệu nhạy cảm không cho anonymous access.
-- Inbound management port chỉ nhận từ bastion/management network.
-- Public API phải có authentication hoặc policy public access được định nghĩa rõ.
-- Cross-account role chỉ tin account/principal cụ thể với condition bắt buộc.
-- Workload identity chỉ có permission trên resource cần thiết.
-- Public snapshot/image sharing bị chặn theo policy.
-- Security logging và flow logging không được disable ngoài quy trình.
-- Resource production phải có owner, environment, data classification và service identifier.
+- Production databases have no public endpoint unless an approved exception exists.
+- Storage containing sensitive data disallows anonymous access.
+- Inbound management ports accept traffic only from bastion/management networks.
+- Public APIs enforce authentication or explicitly defined public-access policies.
+- Cross-account roles trust only specific accounts/principals with mandatory conditions.
+- Workload identities hold permissions only on necessary resources.
+- Public snapshot/image sharing is blocked by policy.
+- Security logging and flow logging cannot be disabled outside process.
+- Production resources have owner, environment, data classification, and service identifiers.
 
-Baseline nên được version control, review và gắn với môi trường. Không sao chép một policy cứng cho mọi service; một static website public có thể hợp lệ, còn bucket backup public thường không.
+Baselines should be version-controlled, reviewed, and scoped by environment. Do not copy a single rigid policy across all services; a public static website may be legitimate, while a public backup bucket usually is not.
 
-## 9. Phân loại exposure
+## 9. Classifying exposure
 
-Phân loại giúp chọn đúng response và giảm alert noise.
+Classification guides appropriate responses and reduces alert noise.
 
-| Mức/phạm vi | Mô tả | Ví dụ |
+| Level/scope | Description | Example |
 |---|---|---|
-| Public anonymous | Không cần identity để truy cập | Bucket anonymous read |
-| Public authenticated | Internet reachable, cần account/auth | Public API với login |
-| External principal | Account/identity ngoài tổ chức có quyền | Cross-account role hoặc shared snapshot |
-| Partner-restricted | Chỉ partner được xác định truy cập | Private integration với partner |
-| Internal workload | Workload trong network/mesh nội bộ | Service-to-service API |
-| Privileged management | Operator hoặc control-plane path | Console, bastion, cluster admin |
-| Private but identity-exposed | Network private nhưng principal rộng có quyền | Database chỉ private nhưng role nhiều account có thể truy cập |
+| Public anonymous | No identity required to access | Bucket anonymous read |
+| Public authenticated | Internet-reachable, account/auth required | Public API with login |
+| External principal | External account/identity holds permissions | Cross-account role or shared snapshot |
+| Partner-restricted | Only identified partners may access | Private partner integration |
+| Internal workload | Workloads within internal network/mesh | Service-to-service API |
+| Privileged management | Operator or control-plane path | Console, bastion, cluster admin |
+| Private but identity-exposed | Private network, yet broad principals have access | Private database accessible by roles across many accounts |
 
-Phân loại theo reachability và authorization, không chỉ theo label do resource owner tự khai báo.
+Classify by reachability and authorization, not merely by self-declared tags from resource owners.
 
-## 10. Đánh giá mức độ rủi ro
+## 10. Assessing risk levels
 
-Một finding nên kết hợp exposure, asset sensitivity, identity, reachability và business context.
+A finding should combine exposure, asset sensitivity, identity, reachability, and business context.
 
-Yếu tố đánh giá:
+Assessment factors:
 
-- **Reachability:** public, external, partner, internal hoặc privileged.
-- **Access mode:** anonymous, authenticated, assumed role, signed URL hoặc workload identity.
-- **Permission:** read, write, delete, execute, administer, export.
-- **Asset sensitivity:** public, internal, confidential, regulated hoặc secret.
-- **Blast radius:** một resource, một tenant, nhiều tenant hay toàn account/organization.
-- **Exploitability:** điều kiện để attacker sử dụng path.
-- **Duration:** exposure tồn tại bao lâu và có đang hoạt động không.
-- **Control coverage:** MFA, WAF, network restriction, encryption, audit, rate limit.
-- **Owner và business purpose:** tài nguyên có hợp lệ và được quản lý không.
+- **Reachability:** public, external, partner, internal, or privileged.
+- **Access mode:** anonymous, authenticated, assumed role, signed URL, or workload identity.
+- **Permissions:** read, write, delete, execute, administer, export.
+- **Asset sensitivity:** public, internal, confidential, regulated, or secret.
+- **Blast radius:** single resource, single tenant, multiple tenants, or entire account/organization.
+- **Exploitability:** conditions required for an attacker to leverage the path.
+- **Duration:** how long the exposure has existed and whether it is actively used.
+- **Control coverage:** MFA, WAF, network restrictions, encryption, auditing, rate limits.
+- **Owner and business purpose:** whether the resource is legitimate and managed.
 
-Ví dụ, một public static site chứa nội dung đã phê duyệt có thể là exposure hợp lệ. Một public storage container chứa backup database có thể là critical. Một role trust external account chỉ có quyền đọc một object công khai khác với role có thể assume admin trên production.
+For instance, a public static site hosting approved content can be an acceptable exposure. A public storage container holding database backups can be critical. A role trusting an external account with read access to one public object differs vastly from a role able to assume admin in production.
 
-Không chỉ cộng điểm theo số rule vi phạm. Hãy dựng attack path để xác định attacker có thể đi từ entry point tới asset nào và qua những control nào.
+Do not simply sum violated rules. Construct an attack path to determine which assets an attacker can reach from an entry point and through which controls.
 
-## 11. Exposure graph và attack path
+## 11. Exposure graphs and attack paths
 
-Graph giúp kết nối resource, identity, policy và network path.
+Graphs connect resources, identities, policies, and network paths.
 
-Node có thể gồm:
+Nodes may include:
 
-- External principal, user, service account hoặc workload identity.
-- DNS name, public IP, load balancer và API endpoint.
-- VM, function, container, cluster hoặc managed service.
-- Storage, database, queue, secret và KMS key.
-- Account/project/subscription, tenant và environment.
+- External principals, users, service accounts, or workload identities.
+- DNS names, public IPs, load balancers, and API endpoints.
+- VMs, functions, containers, clusters, or managed services.
+- Storage, databases, queues, secrets, and KMS keys.
+- Accounts/projects/subscriptions, tenants, and environments.
 
-Edge có thể biểu diễn:
+Edges can represent:
 
 - `resolves_to`, `routes_to`, `connects_to`.
 - `assumes_role`, `trusts`, `can_invoke`.
@@ -304,7 +308,7 @@ Edge có thể biểu diễn:
 - `contains`, `runs_as`, `uses_secret`.
 - `exposed_through`, `protected_by`.
 
-Ví dụ attack path:
+Example attack path:
 
 ~~~text
 Public function URL
@@ -319,416 +323,416 @@ Execution role has broad object-storage read
 Sensitive backup bucket
 ~~~
 
-Monitoring cần phát hiện không chỉ URL public mà cả quyền của function và sensitivity của bucket. Nếu một edge thay đổi, risk của toàn path có thể thay đổi dù từng resource riêng lẻ chưa bị đánh dấu critical.
+Monitoring must detect not only the public URL, but also the function's permissions and the bucket's sensitivity. If a single edge changes, the risk of the entire path can shift even if individual resources were not previously flagged as critical.
 
-## 12. Network exposure cần theo dõi
+## 12. Network exposure to monitor
 
-### 12.1. Public IP và listener
+### 12.1. Public IPs and listeners
 
-Theo dõi resource mới nhận public IPv4/IPv6, listener mới, port mapping và thay đổi bind address. Phân biệt public address với service đang lắng nghe và firewall thực tế.
+Monitor resources receiving new public IPv4/IPv6 addresses, new listeners, port mappings, and bind address changes. Distinguish public addressing from actively listening services and effective firewalls.
 
-Kiểm tra:
+Check:
 
-- Port quản trị như SSH/RDP hoặc management protocol.
-- Database/cache/message broker port.
-- Kubernetes API, dashboard và node management.
-- Debug/profiler endpoint.
-- Service cũ hoặc listener không có owner.
-- Source range quá rộng và rule shadowing.
+- Administrative ports such as SSH/RDP or management protocols.
+- Database/cache/message broker ports.
+- Kubernetes APIs, dashboards, and node management.
+- Debug/profiling endpoints.
+- Legacy services or unowned listeners.
+- Overly broad source ranges and rule shadowing.
 
-### 12.2. Security group, firewall và route
+### 12.2. Security groups, firewalls, and routes
 
-Alert khi:
+Alert when:
 
-- Inbound rule mở tới `0.0.0.0/0` hoặc `::/0` cho port nhạy cảm.
-- Egress được mở rộng tới mọi destination.
-- Network ACL/firewall rule bị xóa hoặc nới rộng.
-- Route table thêm Internet gateway hoặc route bất thường.
-- Peering/transit gateway nối thêm network chưa được duyệt.
-- Network policy hoặc segmentation bị disable.
+- Inbound rules open to `0.0.0.0/0` or `::/0` for sensitive ports.
+- Egress is widened to all destinations.
+- Network ACL/firewall rules are deleted or relaxed.
+- Route tables add Internet gateways or unusual routes.
+- Peering/transit gateways attach unapproved networks.
+- Network policies or segmentation are disabled.
 
-Đánh giá effective path qua nhiều lớp. Một rule riêng lẻ có thể không tạo reachability nếu route/listener khác chặn; ngược lại, nhiều rule kết hợp có thể mở đường ngoài dự kiến.
+Evaluate the effective path across multiple layers. An individual rule may not create reachability if another route/listener blocks it; conversely, multiple rules combined can open an unintended path.
 
-### 12.3. Load balancer, CDN và API gateway
+### 12.3. Load balancers, CDNs, and API gateways
 
-Theo dõi listener, certificate, backend pool, health check, routing rule, WAF association, origin và access policy. Một CDN có thể public trong khi origin backend cần được khóa để không bypass CDN/WAF.
+Monitor listeners, certificates, backend pools, health checks, routing rules, WAF associations, origins, and access policies. A CDN may be public while the origin backend must be locked down to prevent bypassing the CDN/WAF.
 
-Kiểm tra:
+Check:
 
-- Public listener mới hoặc listener đổi protocol/port.
-- Backend target mới ngoài inventory.
-- Origin access control bị nới lỏng.
-- WAF/rate limit/auth middleware bị gỡ.
-- Host/path rule route tới admin/debug backend.
-- Direct origin access ngoài thiết kế.
+- New public listeners or protocol/port changes on listeners.
+- New backend targets outside the inventory.
+- Relaxed origin access controls.
+- Removed WAF/rate-limit/auth middleware.
+- Host/path rules routing to admin/debug backends.
+- Direct origin access outside design.
 
-## 13. Data exposure cần theo dõi
+## 13. Data exposure to monitor
 
-Tài nguyên dữ liệu thường có impact lớn vì có thể chứa thông tin khách hàng, credential, backup hoặc intellectual property.
+Data resources typically carry high impact because they can hold customer records, credentials, backups, or intellectual property.
 
-Theo dõi:
+Monitor:
 
-- Bucket/container policy, ACL và public access block.
-- Database endpoint, network rule và identity permission.
-- Snapshot, image, backup và export sharing.
-- Object-level access point hoặc signed URL.
-- Data warehouse sharing, external table và cross-account link.
-- Search index, cache và analytics endpoint.
-- KMS key policy, grant và key deletion schedule.
-- Secret manager access policy và secret version.
+- Bucket/container policies, ACLs, and public access blocks.
+- Database endpoints, network rules, and identity permissions.
+- Snapshot, image, backup, and export sharing.
+- Object-level access points or signed URLs.
+- Data warehouse sharing, external tables, and cross-account links.
+- Search indices, caches, and analytics endpoints.
+- KMS key policies, grants, and key deletion schedules.
+- Secret manager access policies and secret versions.
 
-Đối chiếu data classification với exposure. Resource tag có thể thiếu hoặc sai; kết hợp schema/catalog, owner, data discovery và metadata được phê duyệt. Không tải nội dung nhạy cảm về monitoring platform chỉ để phân loại nếu metadata hoặc scan an toàn đã đủ.
+Cross-check data classification against exposure. Resource tags may be missing or wrong; combine schemas/catalogs, owners, data discovery, and approved metadata. Do not pull sensitive content into the monitoring platform solely for classification when metadata or safe scans suffice.
 
-## 14. Identity và permission exposure
+## 14. Identity and permission exposure
 
-Network private không ngăn một principal có quyền rộng truy cập dữ liệu qua API.
+Private networks do not prevent an overly privileged principal from accessing data via APIs.
 
-Theo dõi:
+Monitor:
 
-- Trust relationship mới với account/organization ngoài.
-- Federated identity provider, audience, subject và claim condition.
-- Role có wildcard action/resource.
-- Human user có access key dài hạn hoặc privileged role không cần thiết.
-- Service account dùng bởi nhiều workload.
-- Credential không rotate hoặc không có owner.
-- Permission boundary/organization guardrail bị gỡ.
-- Role assumption từ source IP/device/workload bất thường.
-- Token hoặc key được dùng sau khi principal bị disable.
+- New trust relationships with external accounts/organizations.
+- Federated identity providers, audiences, subjects, and claim conditions.
+- Roles with wildcard actions/resources.
+- Human users with long-lived access keys or unneeded privileged roles.
+- Service accounts shared across multiple workloads.
+- Unrotated or unowned credentials.
+- Removed permission boundaries/organization guardrails.
+- Role assumptions from unusual source IPs/devices/workloads.
+- Tokens or keys used after a principal is disabled.
 
-Đánh giá permission effective, bao gồm identity policy, resource policy, group, inherited role, permission boundary và explicit deny. Một policy document riêng lẻ không cho thấy toàn bộ quyền thực tế.
+Evaluate effective permissions, including identity policies, resource policies, groups, inherited roles, permission boundaries, and explicit denies. A standalone policy document does not show total actual permissions.
 
-## 15. Container, Kubernetes và serverless exposure
+## 15. Container, Kubernetes, and serverless exposure
 
 ### 15.1. Kubernetes
 
-Theo dõi:
+Monitor:
 
-- API server endpoint public hoặc CIDR allowlist bị mở rộng.
-- Ingress/LoadBalancer service mới.
-- Dashboard hoặc management UI public.
-- `hostNetwork`, `hostPort`, privileged pod và hostPath ngoài baseline.
-- RBAC cấp `cluster-admin`, `secrets`, `pods/exec` hoặc impersonation quá rộng.
-- NetworkPolicy bị xóa hoặc namespace không có policy cần thiết.
-- Service account token mount và workload identity binding.
-- Image registry public hoặc image chưa được verify.
+- Public API server endpoints or expanded CIDR allowlists.
+- New Ingress/LoadBalancer services.
+- Public dashboards or management UIs.
+- `hostNetwork`, `hostPort`, privileged pods, and hostPath outside baseline.
+- RBAC granting `cluster-admin`, `secrets`, `pods/exec`, or overly broad impersonation.
+- Deleted NetworkPolicies or namespaces lacking required policies.
+- Service account token mounts and workload identity bindings.
+- Public image registries or unverified images.
 
 ### 15.2. Serverless
 
-Theo dõi:
+Monitor:
 
-- Function URL hoặc invocation policy public.
-- API gateway route mới và authentication setting.
-- Execution role permission expansion.
-- Environment variable/secret reference change.
-- Event source mapping từ account hoặc queue ngoài.
-- Layer/package mới và runtime deprecation.
-- Concurrency/timeout/memory setting làm tăng exposure hoặc impact.
+- Public function URLs or invocation policies.
+- New API gateway routes and authentication settings.
+- Execution role permission expansions.
+- Environment variable/secret reference changes.
+- Event source mappings from external accounts or queues.
+- New layers/packages and runtime deprecations.
+- Concurrency/timeout/memory settings increasing exposure or impact.
 
-### 15.3. Container registry
+### 15.3. Container registries
 
-Theo dõi registry/repository public, image tag mutation, anonymous pull, artifact sharing và credential. Image public có thể là chủ ý, nhưng không nên chứa secret, internal endpoint hoặc build artifact nhạy cảm.
+Monitor public registries/repositories, image tag mutations, anonymous pulls, artifact sharing, and credentials. Public images may be intentional, yet should not contain secrets, internal endpoints, or sensitive build artifacts.
 
-## 16. External sharing và cross-account access
+## 16. External sharing and cross-account access
 
-Cloud resource có thể được chia sẻ qua resource policy, organization trust, invitation, signed URL, snapshot, image hoặc data share.
+Cloud resources can be shared via resource policies, organization trusts, invitations, signed URLs, snapshots, images, or data shares.
 
 Review:
 
-- Principal/account nhận quyền có được xác định cụ thể không?
-- Sharing scope là một resource hay toàn collection?
-- Quyền read/write/admin có cần thiết không?
-- Có expiry, owner và approval không?
-- Có log access và revoke mechanism không?
-- Account nhận có thuộc partner được duyệt không?
-- Cross-region/cross-organization data transfer có được phép không?
+- Are receiving principals/accounts explicitly identified?
+- Is the sharing scope a single resource or an entire collection?
+- Are read/write/admin permissions necessary?
+- Are expiry, owner, and approval present?
+- Are access logs and revocation mechanisms in place?
+- Does the receiving account belong to an approved partner?
+- Is cross-region/cross-organization data transfer permitted?
 
-Không coi external sharing là lỗi mặc định. Xác minh business relationship, data classification và access scope trước khi kết luận.
+Do not treat external sharing as a defect by default. Verify business relationships, data classification, and access scope before concluding.
 
 ## 17. Drift detection
 
-**Configuration drift** xảy ra khi trạng thái thực tế khác baseline hoặc desired state trong IaC/policy repository.
+**Configuration drift** occurs when the actual state diverges from the baseline or desired state in IaC/policy repositories.
 
-Nguồn drift:
+Sources of drift:
 
-- Console change thủ công.
-- API call từ automation ngoài pipeline.
-- IaC apply thiếu hoặc state bị lệch.
-- Managed service tự thay đổi thuộc tính phụ thuộc.
-- Emergency exception không được revert.
-- Resource được tạo bởi account/project khác.
-- Tag/owner bị xóa hoặc sửa.
+- Manual console changes.
+- API calls from automation outside pipelines.
+- Incomplete IaC applies or state divergence.
+- Managed services automatically altering dependent attributes.
+- Unreverted emergency exceptions.
+- Resources created by another account/project.
+- Deleted or modified tags/owners.
 
-Phát hiện drift bằng cách so sánh:
+Detect drift by comparing:
 
 - Current cloud configuration.
-- IaC plan/state và approved configuration.
-- Security baseline/policy-as-code.
-- Change ticket/approval và deployment record.
-- Control-plane audit event.
+- IaC plans/state and approved configurations.
+- Security baselines/policy-as-code.
+- Change tickets/approvals and deployment records.
+- Control-plane audit events.
 
-Không tự động revert mọi drift. Một số thay đổi có thể là incident response hoặc provider-managed update. Tạo finding, xác định owner và change reference, sau đó xử lý theo mức độ rủi ro.
+Do not automatically revert every drift. Some changes may stem from incident response or provider-managed updates. Create a finding, identify the owner and change reference, and remediate according to risk.
 
-## 18. Công cụ và dịch vụ hỗ trợ
+## 18. Supporting tools and services
 
-Các nhóm công cụ có thể hỗ trợ cloud exposure monitoring:
+Tool categories supporting cloud exposure monitoring:
 
-- **CSPM (Cloud Security Posture Management):** đánh giá cấu hình cloud so với policy/baseline.
-- **CNAPP:** kết hợp posture, workload, identity và vulnerability context.
-- **Cloud-native inventory/configuration:** thu thập resource và configuration history.
-- **Cloud audit service:** ghi nhận control-plane API và administrative event.
-- **Network telemetry:** flow log, firewall, DNS, gateway và service mesh.
-- **External attack surface management:** phát hiện domain, IP, certificate và endpoint public thuộc tổ chức.
-- **SIEM/SOAR:** tương quan alert, enrichment, ticket và response workflow.
-- **IaC scanning/policy-as-code:** phát hiện cấu hình sai trước khi deploy.
+- **CSPM (Cloud Security Posture Management):** evaluates cloud configuration against policies/baselines.
+- **CNAPP:** combines posture, workload, identity, and vulnerability context.
+- **Cloud-native inventory/configuration:** collects resources and configuration history.
+- **Cloud audit services:** record control-plane API and administrative events.
+- **Network telemetry:** flow logs, firewalls, DNS, gateways, and service meshes.
+- **External attack surface management:** discovers domains, IPs, certificates, and public endpoints belonging to the organization.
+- **SIEM/SOAR:** correlates alerts, enrichment, ticketing, and response workflows.
+- **IaC scanning/policy-as-code:** detects misconfigurations before deployment.
 
-Ví dụ dịch vụ theo nền tảng gồm AWS Config/CloudTrail và các dịch vụ security posture; Azure Resource Graph/Activity Log và các dịch vụ Defender; Google Cloud Asset Inventory/Cloud Audit Logs và các dịch vụ Security Command Center. Tên, tính năng và phạm vi tích hợp thay đổi theo edition, region và cấu hình; cần xác minh coverage thực tế trong tenant.
+Platform examples include AWS Config/CloudTrail and security posture services; Azure Resource Graph/Activity Log and Defender services; Google Cloud Asset Inventory/Cloud Audit Logs and Security Command Center services. Names, features, and integration scopes vary by edition, region, and configuration; verify actual coverage in the tenant.
 
-Công cụ không tự động bảo đảm inventory đầy đủ. Kiểm tra account onboarding, permission, connector health, region, service support, API throttling và freshness. Dùng nhiều nguồn để đối chiếu các asset quan trọng.
+Tools do not automatically guarantee complete inventory. Check account onboarding, permissions, connector health, regions, service support, API throttling, and freshness. Use multiple sources to reconcile critical assets.
 
-## 19. Thiết kế detection rule
+## 19. Designing detection rules
 
-Một detection rule nên mô tả điều kiện, context, severity và hành động tiếp theo.
+A detection rule should define conditions, context, severity, and next actions.
 
-Ví dụ rule:
+Example rules:
 
-| Detection | Điều kiện gợi ý | Context cần enrich |
+| Detection | Suggested condition | Context to enrich |
 |---|---|---|
-| Public storage | Anonymous access hoặc public policy mới | Data classification, object count, owner |
-| Admin port open | Inbound management port mở tới Internet | Asset criticality, listener, approved source |
-| Public database | Public endpoint và broad network rule | Database type, data sensitivity, identity |
-| External trust expansion | Trust policy thêm principal/account mới | Owner, partner allowlist, action scope |
-| Public snapshot/image | Sharing scope mở rộng | Source resource, data label, account recipient |
-| Security control disabled | Logging/WAF/guardrail bị tắt | Actor, change ticket, duration |
-| New public endpoint | Domain/IP/load balancer/function URL mới | Service owner, auth mode, backend path |
-| Stale exposed resource | Public resource không có owner/traffic/deployment | Last activity, resource dependencies |
+| Public storage | Anonymous access or new public policy | Data classification, object count, owner |
+| Admin port open | Inbound management port opened to the Internet | Asset criticality, listener, approved sources |
+| Public database | Public endpoint and broad network rules | Database type, data sensitivity, identity |
+| External trust expansion | Trust policy adds new principal/account | Owner, partner allowlist, action scope |
+| Public snapshot/image | Sharing scope expanded | Source resource, data label, recipient account |
+| Security control disabled | Logging/WAF/guardrail turned off | Actor, change ticket, duration |
+| New public endpoint | New domain/IP/load balancer/function URL | Service owner, auth mode, backend path |
+| Stale exposed resource | Public resource without owner/traffic/deployment | Last activity, resource dependencies |
 
-Rule nên có:
+Rules should include:
 
 - Stable event/resource identifier.
-- Source và timestamp.
-- Điều kiện phát hiện và policy version.
+- Source and timestamp.
+- Detection condition and policy version.
 - Asset/owner/environment/tenant.
-- Evidence của configuration hoặc event.
-- Severity, confidence và lý do.
-- Runbook, SLA và response owner.
+- Configuration or event evidence.
+- Severity, confidence, and rationale.
+- Runbook, SLA, and response owner.
 
-## 20. Alert quality và giảm false positive
+## 20. Alert quality and reducing false positives
 
-Alert quá nhiều khiến đội vận hành bỏ qua cảnh báo quan trọng. Cần enrich, deduplicate và gắn context.
+Excessive alerts cause operations teams to ignore critical warnings. Enrich, deduplicate, and attach context.
 
-Biện pháp:
+Measures:
 
-- Dùng resource ID thay vì chỉ tên hiển thị.
-- Kết hợp current state với event history.
-- Kiểm tra approved exception và change window.
-- Tương quan public endpoint với data/identity graph.
-- Deduplicate theo resource, rule và configuration version.
-- Suppress có thời hạn và owner; không suppress wildcard vĩnh viễn.
-- Tách “potential exposure” khỏi “verified reachable”.
-- Ghi confidence và missing evidence.
-- Reopen finding khi trạng thái resource thay đổi.
+- Use resource IDs rather than display names alone.
+- Combine current state with event history.
+- Check approved exceptions and change windows.
+- Correlate public endpoints with data/identity graphs.
+- Deduplicate by resource, rule, and configuration version.
+- Suppress with an expiry and owner; never apply permanent wildcard suppressions.
+- Separate "potential exposure" from "verified reachable."
+- Record confidence and missing evidence.
+- Reopen findings when resource state changes.
 
-Không suppress finding chỉ vì resource có tag `public` hoặc `approved`. Tag là metadata có thể sai; cần approval record và scope thực tế.
+Do not suppress a finding merely because a resource carries a `public` or `approved` tag. Tags are metadata that can be wrong; require approval records and actual scope.
 
-## 21. Exposure validation an toàn
+## 21. Safe exposure validation
 
-Detection từ configuration có thể cần xác minh reachability và authorization. Validation phải dùng phương pháp ít tác động và đúng scope.
+Configuration-based detections may require verifying reachability and authorization. Validation must use low-impact, strictly scoped methods.
 
-Quy trình:
+Workflow:
 
-1. Xác nhận account/project, resource ID, environment và owner.
-2. Đọc policy, route, listener và sharing relationship từ API có quyền read-only.
-3. Đối chiếu public address, DNS, gateway và effective firewall path.
-4. Xác định authentication/authorization mode và principal được phép.
-5. Dùng test identity và synthetic object/endpoint nếu cần request thử.
-6. Thực hiện request tối thiểu từ vantage point được phê duyệt.
-7. Không tải nội dung nhạy cảm, enumerate object hoặc brute-force credential.
-8. Ghi source, timestamp, method, result và evidence đã redact.
-9. Phân biệt reachability với quyền đọc/ghi thực tế.
-10. Dừng nếu validation tạo side effect, tải lớn hoặc phát hiện dữ liệu thật ngoài scope.
+1. Confirm account/project, resource ID, environment, and owner.
+2. Read policies, routes, listeners, and sharing relationships via read-only APIs.
+3. Reconcile public addresses, DNS, gateways, and effective firewall paths.
+4. Identify authentication/authorization modes and permitted principals.
+5. Use test identities and synthetic objects/endpoints if test requests are needed.
+6. Issue minimal requests from approved vantage points.
+7. Do not download sensitive content, enumerate objects, or brute-force credentials.
+8. Record source, timestamp, method, result, and redacted evidence.
+9. Distinguish reachability from actual read/write permissions.
+10. Stop if validation causes side effects, heavy load, or discovers real out-of-scope data.
 
-Không thực hiện scan Internet-wide, khai thác, brute-force hoặc tải dữ liệu khách hàng để xác minh một cấu hình. Policy/configuration evidence thường đủ để tạo finding; active validation chỉ thực hiện trong scope cụ thể.
+Do not perform Internet-wide scans, exploitation, brute-forcing, or customer data downloads to prove a misconfiguration. Policy/configuration evidence is generally sufficient to raise a finding; active validation is executed only within specific scope.
 
-## 22. Triage và ưu tiên finding
+## 22. Triage and finding prioritization
 
-Finding cần được đánh giá theo exposure path, không chỉ theo rule name.
+Findings must be assessed by exposure path, not solely by rule name.
 
-Thông tin cần ghi:
+Information to record:
 
-- Resource ID, type, account/project, region và environment.
-- Owner, service và business purpose.
-- Exposure class và thời điểm bắt đầu.
-- Public endpoint, network path hoặc external principal.
-- Effective permission và data classification.
-- Attack path tới asset downstream.
-- Control hiện có và điểm có thể bypass.
-- Evidence, confidence và nguồn dữ liệu.
-- Remediation, owner, due date và exception.
+- Resource ID, type, account/project, region, and environment.
+- Owner, service, and business purpose.
+- Exposure class and start time.
+- Public endpoint, network path, or external principal.
+- Effective permissions and data classification.
+- Attack path to downstream assets.
+- Existing controls and potential bypass points.
+- Evidence, confidence, and data sources.
+- Remediation, owner, due date, and exceptions.
 
-Ưu tiên tham khảo:
+Reference prioritization:
 
-| Mức ưu tiên | Ví dụ |
+| Priority | Examples |
 |---|---|
-| Critical | Anonymous write vào storage production; public management endpoint có quyền thực thi; external principal có admin access vào account nhạy cảm |
-| High | Database chứa dữ liệu nhạy cảm reachable từ Internet; public snapshot có dữ liệu nội bộ; role trust mở rộng và có quyền đọc secret |
-| Medium | Public service có auth nhưng thiếu control phụ; resource public không có owner; management port giới hạn ở dải source rộng |
-| Low | Public endpoint đã được phê duyệt, data công khai, control và owner đầy đủ nhưng cần review định kỳ |
+| Critical | Anonymous write on production storage; public management endpoint with execution rights; external principal with admin access to sensitive accounts |
+| High | Database containing sensitive data reachable from the Internet; public snapshot with internal data; broadened role trust with secret read access |
+| Medium | Public service with auth yet missing secondary controls; unowned public resource; management port restricted to a broad source range |
+| Low | Approved public endpoint with public data, full controls, and owner requiring periodic review |
 
-Mức độ cuối cùng phụ thuộc exploitability, data, identity, compensating controls và business context. Không gán severity chỉ theo loại resource.
+Final severity depends on exploitability, data, identity, compensating controls, and business context. Do not assign severity solely by resource type.
 
-## 23. Remediation và containment
+## 23. Remediation and containment
 
-Biện pháp xử lý cần phù hợp với path:
+Remediation actions should fit the path:
 
-- Thu hồi public ACL/policy hoặc external sharing không cần thiết.
-- Thu hẹp security group, firewall, route và ingress.
-- Tắt public endpoint hoặc chuyển sang private access path.
-- Khóa direct origin access và đưa traffic qua gateway/WAF được duyệt.
-- Thu hẹp IAM role/trust policy và revoke credential.
-- Xóa hoặc thay thế secret bị lộ; rotate key và token.
-- Cô lập resource, snapshot hoặc image có dữ liệu nhạy cảm.
-- Bật lại audit logging, flow logging, WAF hoặc security guardrail.
-- Cập nhật IaC và policy-as-code để ngăn tái tạo cấu hình sai.
-- Gán owner và đặt expiry cho exception cần thiết.
+- Revoke unnecessary public ACLs/policies or external sharing.
+- Narrow security groups, firewalls, routes, and ingresses.
+- Disable public endpoints or transition to private access paths.
+- Lock down direct origin access and route traffic through approved gateways/WAFs.
+- Narrow IAM roles/trust policies and revoke credentials.
+- Delete or replace exposed secrets; rotate keys and tokens.
+- Isolate resources, snapshots, or images containing sensitive data.
+- Re-enable audit logging, flow logging, WAF, or security guardrails.
+- Update IaC and policy-as-code to prevent recreating misconfigurations.
+- Assign owners and set expiries for necessary exceptions.
 
-Trước khi thay đổi, đánh giá dependency và availability impact. Nếu exposure critical đang hoạt động, containment có thể cần ưu tiên, nhưng vẫn phải giữ evidence và phối hợp owner/incident commander theo quy trình tổ chức.
+Before making changes, evaluate dependencies and availability impact. If a critical exposure is active, containment may take precedence, while preserving evidence and coordinating with the owner/incident commander per organizational procedure.
 
-## 24. Quy trình xử lý cloud exposure
+## 24. Cloud exposure handling workflow
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. **Detect:** nhận event, drift hoặc finding từ inventory/telemetry.
-2. **Enrich:** lấy owner, service, account, region, data label và identity.
-3. **Validate:** xác nhận current state, reachability và permission trong scope.
-4. **Prioritize:** xác định asset, attack path, severity và thời gian exposure.
-5. **Contain:** thu hẹp access, revoke sharing/credential hoặc disable endpoint theo approval/incident process.
-6. **Remediate:** sửa policy, network, identity hoặc deployment source.
-7. **Prevent recurrence:** cập nhật IaC, guardrail, baseline và change review.
-8. **Retest:** xác minh exposure path đã đóng và legitimate traffic còn hoạt động.
-9. **Close:** lưu evidence, owner sign-off, residual risk và exception expiry.
-10. **Learn:** cập nhật detection rule, inventory coverage và runbook.
+1. **Detect:** receive events, drift, or findings from inventory/telemetry.
+2. **Enrich:** gather owner, service, account, region, data labels, and identities.
+3. **Validate:** confirm current state, reachability, and permissions in scope.
+4. **Prioritize:** determine assets, attack paths, severity, and exposure duration.
+5. **Contain:** narrow access, revoke sharing/credentials, or disable endpoints per approval/incident process.
+6. **Remediate:** fix policies, networking, identities, or deployment sources.
+7. **Prevent recurrence:** update IaC, guardrails, baselines, and change reviews.
+8. **Retest:** verify the exposure path is closed and legitimate traffic still works.
+9. **Close:** retain evidence, owner sign-off, residual risk, and exception expiry.
+10. **Learn:** update detection rules, inventory coverage, and runbooks.
 
-## 25. Monitoring control plane và chính hệ thống giám sát
+## 25. Monitoring the control plane and the monitoring system itself
 
-Attacker có thể tìm cách tắt hoặc làm suy giảm telemetry trước khi thay đổi resource.
+Attackers may attempt to disable or degrade telemetry before modifying resources.
 
-Giám sát:
+Monitor:
 
-- Audit log bị disable hoặc đổi destination.
-- Configuration collector/agent bị sửa.
-- Security account hoặc monitoring role bị thay đổi.
-- API permission của inventory collector bị thu hẹp.
-- Event delivery lag, queue backlog hoặc source gap.
-- SIEM connector mất heartbeat.
-- Retention giảm hoặc storage policy cho phép xóa log.
-- Alert rule bị sửa hoặc suppression tăng bất thường.
-- Clock skew hoặc timestamp bất thường.
+- Disabled audit logs or changed log destinations.
+- Modified configuration collectors/agents.
+- Changes to security accounts or monitoring roles.
+- Narrowed API permissions for inventory collectors.
+- Event delivery lag, queue backlogs, or source gaps.
+- SIEM connectors losing heartbeats.
+- Reduced retention or storage policies allowing log deletion.
+- Modified alert rules or abnormal spikes in suppressions.
+- Clock skew or anomalous timestamps.
 
-Đặt monitoring cho chính monitoring pipeline. Tách quyền quản trị collector và log storage khỏi workload account khi có thể; ghi audit mọi thay đổi đối với sensor, connector và detection rule.
+Place monitoring on the monitoring pipeline itself. Separate collector and log-storage administrative privileges from workload accounts where possible; audit every change to sensors, connectors, and detection rules.
 
-## 26. Metrics và coverage
+## 26. Metrics and coverage
 
-Đo hiệu quả bằng cả coverage, tốc độ phát hiện và khả năng xử lý.
+Measure effectiveness across coverage, detection speed, and remediation execution.
 
-Metrics gợi ý:
+Suggested metrics:
 
-- Tỷ lệ account/project/subscription đã onboard.
-- Tỷ lệ region và resource type có inventory coverage.
-- Thời gian từ control-plane change tới detection.
-- Inventory freshness và event delivery latency.
-- Số public endpoint mới theo ngày/tuần.
-- Số critical/high exposure đang mở.
-- Mean time to acknowledge, validate và remediate.
-- Tỷ lệ finding có owner và data classification.
-- Tỷ lệ exception còn hiệu lực và quá hạn.
-- Số exposure tái xuất hiện sau remediation.
-- Tỷ lệ finding được xác minh bằng current state.
-- Tỷ lệ sensor/connector healthy và event gap.
+- Percentage of accounts/projects/subscriptions onboarded.
+- Percentage of regions and resource types with inventory coverage.
+- Time from control-plane change to detection.
+- Inventory freshness and event delivery latency.
+- Number of new public endpoints per day/week.
+- Number of open critical/high exposures.
+- Mean time to acknowledge, validate, and remediate.
+- Percentage of findings with owners and data classifications.
+- Percentage of valid versus overdue exceptions.
+- Number of exposures recurring after remediation.
+- Percentage of findings verified against current state.
+- Percentage of healthy sensors/connectors and event gaps.
 
-Không tối ưu chỉ theo số lượng alert đóng. Có thể giảm số alert bằng cách suppress sai. Kết hợp metric về coverage, false negative review, exception expiry và recurrence.
+Do not optimize solely by closed alert count. Alert counts can be lowered by improper suppression. Combine metrics on coverage, false-negative reviews, exception expiries, and recurrence.
 
-## 27. Ví dụ: phát hiện bucket backup bị public
+## 27. Example: detecting a public backup bucket
 
-Một team tạo bucket để lưu backup database production. Trong một lần khắc phục lỗi truy cập, policy được nới để cho phép principal rộng đọc object. Thay đổi được thực hiện trực tiếp qua console và không cập nhật IaC.
+A team creates a bucket to store production database backups. During an access troubleshooting session, the policy is relaxed to grant broad principals read access to objects. The change is made directly via the console without updating IaC.
 
-Monitoring phát hiện:
+Monitoring detects:
 
-- Control-plane event cho thấy bucket policy thay đổi.
-- Configuration inventory xác nhận policy hiện tại có principal public.
-- Data catalog gắn bucket với backup production.
-- Resource graph cho thấy bucket thuộc account production và có backup gần đây.
-- Audit log xác định actor, timestamp và request/change reference.
+- Control-plane event showing the bucket policy changed.
+- Configuration inventory confirming current policy contains a public principal.
+- Data catalog linking the bucket to production backups.
+- Resource graph showing the bucket belongs to a production account with recent backups.
+- Audit logs identifying actor, timestamp, and request/change reference.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. Xác minh bucket ID, owner, policy và data classification.
-2. Xác nhận policy public hiện vẫn tồn tại.
-3. Đánh giá object scope và khả năng truy cập; không tải nội dung backup để chứng minh.
-4. Thu hồi public permission theo incident/change process.
-5. Kiểm tra access log và identity telemetry trong khoảng exposure.
-6. Rotate credential nếu có bằng chứng secret bị lộ trong backup.
-7. Cập nhật IaC, policy-as-code và guardrail để chặn public policy.
-8. Retest anonymous access bằng request tối thiểu với object test hoặc policy simulation.
-9. Đóng finding khi current policy, access path và preventive control đều được xác minh.
+1. Verify bucket ID, owner, policy, and data classification.
+2. Confirm the public policy is still active.
+3. Assess object scope and accessibility; do not download backup contents to prove it.
+4. Revoke public permissions per incident/change process.
+5. Inspect access logs and identity telemetry during the exposure window.
+6. Rotate credentials if there is evidence secrets were exposed in backups.
+7. Update IaC, policy-as-code, and guardrails to block public policies.
+8. Retest anonymous access with minimal requests against a test object or policy simulation.
+9. Close the finding once current policy, access paths, and preventive controls are verified.
 
-Ví dụ này cho thấy event đơn lẻ cần được enrich với data sensitivity và current state để tạo finding có ưu tiên phù hợp.
+This example illustrates that a single event must be enriched with data sensitivity and current state to raise a properly prioritized finding.
 
-## 28. Ví dụ: external role trust mở rộng
+## 28. Example: external role trust expansion
 
-Một role trong production được cấu hình để partner assume nhằm đồng bộ dữ liệu. Một thay đổi thêm principal/account khác vào trust policy và bỏ điều kiện audience/subject vốn giới hạn workload.
+A production role is configured for partner assumption to synchronize data. A change adds another principal/account to the trust policy and removes the audience/subject conditions that restricted the workload.
 
-Monitoring phát hiện:
+Monitoring detects:
 
-- Trust policy version mới có principal ngoài allowlist.
-- Control-plane event xác định actor thay đổi.
-- Effective permission cho thấy role có quyền đọc storage và secret metadata.
-- Identity telemetry ghi nhận lần assume role từ account mới.
+- New trust policy version containing a non-allowlisted principal.
+- Control-plane event identifying the actor behind the change.
+- Effective permissions showing the role can read storage and secret metadata.
+- Identity telemetry recording role assumptions from the new account.
 
 Response:
 
-- Xác minh partner/account mới có change approval hay không.
-- Tạm thời thu hẹp trust policy hoặc revoke session theo incident process.
-- Kiểm tra session, token và resource access đã phát sinh.
-- Khôi phục condition cụ thể cho issuer, audience, subject và external identity.
-- Xác minh role không còn quyền wildcard và resource scope đã giới hạn.
-- Thêm test policy và alert cho trust expansion trong tương lai.
+- Verify whether the new partner/account has change approval.
+- Temporarily narrow the trust policy or revoke sessions per incident process.
+- Inspect sessions, tokens, and resource accesses that occurred.
+- Restore specific conditions for issuer, audience, subject, and external identity.
+- Verify the role no longer holds wildcard permissions and resource scope is constrained.
+- Add policy tests and alerts for future trust expansions.
 
-## 29. Những hiểu lầm thường gặp
+## 29. Common misconceptions
 
-- **“Public IP nghĩa là bị xâm nhập.”** Public addressing là một thuộc tính; cần xác minh listener, policy, identity và impact.
-- **“Private subnet là an toàn.”** External sharing, identity và compromised workload vẫn có thể mở đường truy cập.
-- **“Một CSPM scan là đủ.”** Cần event-driven detection, periodic reconciliation và telemetry.
-- **“Không có traffic nghĩa không reachable.”** Có thể endpoint chưa được sử dụng trong cửa sổ quan sát.
-- **“Mọi public resource đều là lỗi.”** Static content hoặc public API có thể được phê duyệt.
-- **“Tag public-approved chứng minh đã được duyệt.”** Cần owner, scope và approval record.
-- **“Cloud audit log bao phủ mọi hoạt động.”** Cần kiểm tra service/region/account coverage và delivery gap.
-- **“Chỉ network exposure mới quan trọng.”** IAM trust, sharing policy và data access cũng tạo exposure.
-- **“Đóng alert là đã sửa.”** Phải xác minh current state và preventive control.
-- **“Tự động revert mọi drift luôn an toàn.”** Có thể phá incident response hoặc deployment hợp lệ.
-- **“Scanner có quyền admin sẽ đầy đủ hơn.”** Collector nên dùng read-only permission tối thiểu và coverage được kiểm chứng.
-- **“Không có finding nghĩa không có exposure.”** Có thể thiếu sensor, account, resource type hoặc region.
+- **"A public IP means compromised."** Public addressing is an attribute; verify listeners, policies, identities, and impact.
+- **"Private subnets are safe."** External sharing, identity, and compromised workloads can still open access paths.
+- **"A single CSPM scan is enough."** Event-driven detection, periodic reconciliation, and telemetry are also required.
+- **"No traffic means unreachable."** The endpoint may simply not have been accessed during the observation window.
+- **"Every public resource is a bug."** Static content or public APIs may be approved.
+- **"A public-approved tag proves approval."** Require owner, scope, and an approval record.
+- **"Cloud audit logs cover all activity."** Check service/region/account coverage and delivery gaps.
+- **"Only network exposure matters."** IAM trusts, sharing policies, and data access also create exposure.
+- **"Closing an alert means fixed."** Current state and preventive controls must be verified.
+- **"Auto-reverting all drift is always safe."** It can disrupt incident response or legitimate deployments.
+- **"A scanner with admin rights is more complete."** Collectors should use least-privilege read-only permissions with verified coverage.
+- **"No findings means no exposure."** Sensors, accounts, resource types, or regions may be missing.
 
-## 30. Checklist cloud exposure monitoring
+## 30. Cloud exposure monitoring checklist
 
-- [ ] Đã onboard toàn bộ account/project/subscription và region cần giám sát chưa?
-- [ ] Inventory có bao gồm resource ephemeral, managed service và external sharing không?
-- [ ] Có thu thập current configuration và control-plane event không?
-- [ ] Network flow, DNS, firewall, gateway và load balancer telemetry có coverage phù hợp không?
-- [ ] Identity trust, role assumption, service account và permission change có được theo dõi không?
-- [ ] Storage, database, snapshot, backup, registry và secret policy có được đánh giá không?
-- [ ] Kubernetes, container và serverless endpoint có trong inventory không?
-- [ ] DNS/certificate/CDN origin có được đối chiếu với resource owner không?
-- [ ] Baseline phân biệt public resource hợp lệ với exposure ngoài ý muốn không?
-- [ ] Exposure graph liên kết source, identity, network path và downstream asset không?
-- [ ] Detection rule có owner, evidence, confidence, severity và runbook không?
-- [ ] Event-driven detection được đối soát bằng periodic reconciliation không?
-- [ ] Inventory freshness, API permission, connector health và event gap được giám sát không?
-- [ ] Validation dùng read-only API, test identity và synthetic data khi phù hợp không?
-- [ ] Finding có owner, SLA, remediation và exception expiry không?
-- [ ] Response giữ evidence, kiểm tra access history và retest sau sửa không?
-- [ ] Monitoring pipeline và detection rule được bảo vệ khỏi việc bị disable không?
-- [ ] Metrics đo coverage, detection latency, remediation time và recurrence không?
+- [ ] Are all monitored accounts/projects/subscriptions and regions onboarded?
+- [ ] Does the inventory cover ephemeral resources, managed services, and external sharing?
+- [ ] Are both current configurations and control-plane events collected?
+- [ ] Do network flows, DNS, firewalls, gateways, and load balancer telemetry have adequate coverage?
+- [ ] Are identity trusts, role assumptions, service accounts, and permission changes tracked?
+- [ ] Are storage, database, snapshot, backup, registry, and secret policies evaluated?
+- [ ] Are Kubernetes, container, and serverless endpoints in the inventory?
+- [ ] Are DNS/certificates/CDN origins reconciled against resource owners?
+- [ ] Do baselines distinguish valid public resources from unintended exposure?
+- [ ] Does the exposure graph link sources, identities, network paths, and downstream assets?
+- [ ] Do detection rules have owners, evidence, confidence, severity, and runbooks?
+- [ ] Is event-driven detection reconciled via periodic scans?
+- [ ] Are inventory freshness, API permissions, connector health, and event gaps monitored?
+- [ ] Does validation use read-only APIs, test identities, and synthetic data where appropriate?
+- [ ] Do findings have owners, SLAs, remediation, and exception expiries?
+- [ ] Does response preserve evidence, check access history, and retest after fixes?
+- [ ] Are the monitoring pipeline and detection rules protected against tampering/disabling?
+- [ ] Do metrics measure coverage, detection latency, remediation time, and recurrence?
 
-## Kết luận
+## Conclusion
 
-Cloud exposure thay đổi cùng resource, identity, network, data sharing và deployment. Monitoring hiệu quả cần kết hợp inventory hiện tại, control-plane event, network/DNS telemetry, identity relationship và data classification để dựng được đường truy cập tới asset. Baseline, drift detection, alert có context, validation an toàn và response có owner giúp phát hiện sớm cấu hình phơi lộ, ưu tiên đúng rủi ro và ngăn exposure tái xuất hiện. Cần giám sát cả coverage và sức khỏe của chính pipeline để tránh coi dữ liệu thiếu là bằng chứng rằng cloud không có exposure.
+Cloud exposure changes alongside resources, identities, networking, data sharing, and deployments. Effective monitoring combines current inventory, control-plane events, network/DNS telemetry, identity relationships, and data classification to map access paths to assets. Baselines, drift detection, context-rich alerts, safe validation, and owner-driven responses detect exposed configurations early, prioritize risk accurately, and prevent exposure recurrence. Coverage and health of the monitoring pipeline itself must also be monitored so missing data is never mistaken for proof of zero cloud exposure.
